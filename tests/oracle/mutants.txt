@@ -3,13 +3,14 @@
 #       LINE replaced exactly, including indentation (an empty REPLACEMENT leaves
 #       an empty line), diverges on
 #       TRACE (a non-tip20 trace: its first HEAD ops unless TL_HEAVY)
-#   native|NAME|PROGRAM|TRACE|OP|N               the N-th conditional jump of OP's
-#       native code flipped diverges on the native side only
+#   module|NAME|PROGRAM|TRACE|OP|N               the N-th (from 0) if of OP's function
+#       in the program's gen0 module whose condition compares with == or !=,
+#       flipped, diverges on the native side only
 #   live|NAME|PROGRAM|-|LINE|REPLACEMENT         caught by a live session (TL_REF)
 source|claim_rewards-no-policy|examples/tip20.tl|tip20-T15-0|    require may_send[TOKEN] && may_receive[sender] else PolicyForbids;|
-native|transfer-paused-jcc|examples/tip20.tl|tip20-T7-0|transfer|0
-native|transfer-overflow-jcc|examples/tip20.tl|tip20-T7-0|transfer|5
-native|mint-jcc|examples/tip20.tl|tip20-T7-0|mint|0
+module|transfer-paused-if|examples/tip20.tl|tip20-T7-0|transfer|0
+module|transfer-overflow-if|examples/tip20.tl|tip20-T7-0|transfer|9
+module|mint-if|examples/tip20.tl|tip20-T7-0|mint|0
 live|claim_rewards-no-policy|examples/tip20.tl|-|    require may_send[TOKEN] && may_receive[sender] else PolicyForbids;|
 live|permit-no-nonce|examples/tip20.tl|-|    permit_nonces[owner] += 1;|
 live|permit-no-root-key-check|examples/tip20.tl|-|    require !root_key_retired[owner] else RootKeyRetired;|
@@ -22,10 +23,10 @@ source|fm-post-tx-credits-payer|examples/fees.tl|fee_manager-T15|        collect
 source|fm-distribute-no-pause-check|examples/fees.tl|fee_manager-T15|        require !token_paused[token] else ContractPaused;|
 source|fm-rebalance-pays-sender|examples/fees.tl|fee_manager-T15|    balance[user_token][to] += amount_out;|    balance[user_token][sender] += amount_out;
 source|fm-pre-tx-no-reservation|examples/fees.tl|fee_manager-T15|            reservation[user_token][validator_token] = price_out;|
-native|fm-pre-tx-jcc|examples/fees.tl|fee_manager-T15|collect_fee_pre_tx|0
-native|fm-rebalance-jcc|examples/fees.tl|fee_manager-T15|rebalance_swap|0
-native|fm-mint-jcc|examples/fees.tl|fee_manager-T15|mint|0
-native|fm-burn-jcc|examples/fees.tl|fee_manager-T15|burn|1
+module|fm-pre-tx-if|examples/fees.tl|fee_manager-T15|collect_fee_pre_tx|0
+module|fm-rebalance-if|examples/fees.tl|fee_manager-T15|rebalance_swap|0
+module|fm-mint-if|examples/fees.tl|fee_manager-T15|mint|0
+module|fm-burn-if|examples/fees.tl|fee_manager-T15|burn|0
 source|fm-post-tx-no-token-check|examples/fees.tl|fee_manager-T15-1|    require is_tip20[fee_token] else InvalidToken;|
 source|fm-two-hop-strict-first-leg|examples/fees.tl|fee_manager-T15-1|            require reserve_validator[user_token][quote_token[user_token]] > 0 && reserve_validator[user_token][quote_token[user_token]] >= price_out else InsufficientLiquidity;|            require reserve_validator[user_token][quote_token[user_token]] > 0 && reserve_validator[user_token][quote_token[user_token]] > price_out else InsufficientLiquidity;
 source|fm-rebalance-strict-fm-balance|examples/fees.tl|fee_manager-T15-1|    require amount_out <= fm_balance[user_token] else InsufficientBalance;|    require amount_out < fm_balance[user_token] else InsufficientBalance;
@@ -49,9 +50,9 @@ source|v-add-no-inbound-write|examples/precompiles/validator_config.tl|validator
 source|v-rotate-keeps-old-record|examples/precompiles/validator_config.tl|validator_config-T15|            v_pubkey[sender] = NO_WORD;|
 source|v-rotate-index-swapped|examples/precompiles/validator_config.tl|validator_config-T15|            v_index[new_validator] = idx;|            v_index[new_validator] = v_index[sender];
 source|v-add-index-off-by-one|examples/precompiles/validator_config.tl|validator_config-T15|    v_index[new_validator] = validator_count;|    v_index[new_validator] = validator_count + 1;
-native|v-add-jcc|examples/precompiles/validator_config.tl|validator_config-T15|add_validator|0
-native|v-change-owner-jcc|examples/precompiles/validator_config.tl|validator_config-T15|change_owner|0
-native|v-status-jcc|examples/precompiles/validator_config.tl|validator_config-T15|change_validator_status|1
+module|v-add-if|examples/precompiles/validator_config.tl|validator_config-T15|add_validator|0
+module|v-change-owner-if|examples/precompiles/validator_config.tl|validator_config-T15|change_owner|0
+module|v-status-if|examples/precompiles/validator_config.tl|validator_config-T15|change_validator_status|0
 source|dex-ask-no-policy|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15|    require quote_ok[DEX][sender] else PolicyForbids;|
 source|dex-flip-tick-order|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15|    require flip_tick <= tick else InvalidFlipTick;|
 source|dex-no-seq-inc|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15|    order_seq += 1;|
@@ -62,15 +63,15 @@ source|dex-ask-fill-pays-taker|examples/precompiles/stablecoin_dex.tl|stablecoin
 source|dex-no-bid-quote-cap|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15-1|    require quote_amount <= max_u128 else InsufficientBalance;|
 source|dex-cancel-rem-gt1|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15-1|    if bid_rem[id] > 0 {|    if bid_rem[id] > 1 {
 source|dex-swap-in-short-err|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15-1|        require !base_wallet_short[sender] && amount_in - base_bal[sender] <= max_u128 - base_bal_total - ask_total else InsufficientBalance;|        require !base_wallet_short[sender] && amount_in - base_bal[sender] <= max_u128 - base_bal_total - ask_total else InvalidFlipTick;
-native|dex-place-ask-jcc|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15|place_ask|2
-native|dex-swap-out-jcc|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15|swap_exact_out_ask|1
+module|dex-place-ask-if|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15|place_ask|2
+module|dex-swap-out-if|examples/precompiles/stablecoin_dex.tl|stablecoin_dex-T15|swap_exact_out_ask|0
 source|kc-no-burn-check|examples/precompiles/account_keychain.tl|account_keychain-T15|    require !witnesses[sender][witness] else KeyAuthorizationWitnessAlreadyBurned;|
 source|kc-revoke-no-exists|examples/precompiles/account_keychain.tl|account_keychain-T15|    require key_expiry[sender][key_id] != 0 else KeyNotFound;|
 source|kc-revoke-no-flag|examples/precompiles/account_keychain.tl|account_keychain-T15|    key_revoked[sender][key_id] = true;|
 source|kc-limit-no-max|examples/precompiles/account_keychain.tl|account_keychain-T15|    limit_max[limit_key][token] = amount;|
 source|kc-expiry-ge|examples/precompiles/account_keychain.tl|account_keychain-T15|        require expiry > block_timestamp else ExpiryInPast;|        require expiry >= block_timestamp else ExpiryInPast;
-native|kc-revoke-jcc|examples/precompiles/account_keychain.tl|account_keychain-T15|revoke_key|0
-native|kc-authorize-jcc|examples/precompiles/account_keychain.tl|account_keychain-T15|authorize_key|1
+module|kc-revoke-if|examples/precompiles/account_keychain.tl|account_keychain-T15|revoke_key|0
+module|kc-authorize-if|examples/precompiles/account_keychain.tl|account_keychain-T15|authorize_key|0
 source|kc-invalid-parent|examples/precompiles/account_keychain.tl|account_keychain-T15-1|    require !invalid_parent[sender] else InvalidKeyId;|
 source|kc-delegate-code|examples/precompiles/account_keychain.tl|account_keychain-T15-1|        require valid_delegate[key_id] else InvalidKeyId;|
 source|kc-retired-key|examples/precompiles/account_keychain.tl|account_keychain-T15-1|        require !retired_root[key_id] else InvalidSignatureType;|
@@ -85,41 +86,41 @@ source|tf-usd-no-check|examples/precompiles/tip20_factory.tl|tip20_factory-T15| 
 source|tf-reserved-le|examples/precompiles/tip20_factory.tl|tip20_factory-T15|    require token_id < RESERVED_SIZE else AddressNotReserved;|    require token_id <= RESERVED_SIZE else AddressNotReserved;
 source|tf-no-logo-check|examples/precompiles/tip20_factory.tl|tip20_factory-T15|        require !logo_uri_invalid[logo_uri] else InvalidLogoURI;|
 source|tf-no-write|examples/precompiles/tip20_factory.tl|tip20_factory-T15|    is_tip20[token_id] = true;|
-native|tf-create-jcc|examples/precompiles/tip20_factory.tl|tip20_factory-T15|create_token|0
-native|tf-reserved-jcc|examples/precompiles/tip20_factory.tl|tip20_factory-T15|create_token_reserved_address|1
+module|tf-create-if|examples/precompiles/tip20_factory.tl|tip20_factory-T15|create_token|0
+module|tf-reserved-if|examples/precompiles/tip20_factory.tl|tip20_factory-T15|create_token_reserved_address|0
 source|ar-valid-reason|examples/precompiles/address_registry.tl|address_registry-T15|    require valid_master[sender] else InvalidMasterAddress;|    require valid_master[sender] else ProofOfWorkFailed;
 source|ar-no-master-write|examples/precompiles/address_registry.tl|address_registry-T15|    master[master_id] = sender;|
 source|ar-pow-reason|examples/precompiles/address_registry.tl|address_registry-T15|    require pow_ok[sender][salt] else ProofOfWorkFailed;|    require pow_ok[sender][salt] else InvalidMasterAddress;
-native|ar-register-jcc|examples/precompiles/address_registry.tl|address_registry-T15|register_virtual_master|0
-native|ar-register-jcc2|examples/precompiles/address_registry.tl|address_registry-T15|register_virtual_master|2
+module|ar-register-if|examples/precompiles/address_registry.tl|address_registry-T15|register_virtual_master|0
+module|ar-register-if2|examples/precompiles/address_registry.tl|address_registry-T15|register_virtual_master|1
 source|ar-resolve-no-check|examples/precompiles/address_registry.tl|address_registry-T15|            require master[virt_id[to]] != ZERO else VirtualAddressUnregistered;|
 source|ar-resolve-virtual-self|examples/precompiles/address_registry.tl|address_registry-T15|        out_addr = master[virt_id[addr]];|        out_addr = addr;
 source|ar-decode-tag-id|examples/precompiles/address_registry.tl|address_registry-T15|        out_tag = virt_tag[addr];|        out_tag = virt_id[addr];
 source|ar-implicit-no-dex|examples/precompiles/address_registry.tl|address_registry-T15|    } else if addr == DEX {|    } else if addr == ZERO {
 source|ar-get-master-stale|examples/precompiles/address_registry.tl|address_registry-T15|    out_addr = master[master_id];|
-native|ar-resolve-jcc|examples/precompiles/address_registry.tl|address_registry-T15|resolve_recipient|1
+module|ar-resolve-if|examples/precompiles/address_registry.tl|address_registry-T15|resolve_recipient|0
 source|rg-no-authority|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|    require is_recovery_authority[sender] else UnauthorizedClaimer;|
 source|rg-claim-ge|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|    require amount > 0 else InvalidReceipt;|    require amount >= 0 else InvalidReceipt;
 source|rg-no-nonce-write|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|        nonce += 1;|
 source|rg-claim-gt1|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|    require amount > 0 else InvalidReceipt;|    require amount > 1 else InvalidReceipt;
 source|rg-no-spending-limit|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15-1|    require !spending_limit_exceeded else SpendingLimitExceeded;|
-native|rg-burn-jcc|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|burn_blocked_receipt|0
-native|rg-store-jcc|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|store_blocked|1
+module|rg-burn-if|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|burn_blocked_receipt|0
+module|rg-store-if|examples/precompiles/receive_policy_guard.tl|receive_policy_guard-T15|store_blocked|0
 source|ca-no-primitive-root|examples/precompiles/configurable_account.tl|configurable_account-T15|    require upgrade_eligibility == PRIMITIVE_ROOT else PrimitiveRootRequired;|
 source|ca-version-le|examples/precompiles/configurable_account.tl|configurable_account-T15|    require current_version < U64_MAX else InvalidConfig;|    require current_version <= U64_MAX else InvalidConfig;
 source|ca-no-version-write|examples/precompiles/configurable_account.tl|configurable_account-T15|    config_version[sender] += 1;|
-native|ca-update-jcc|examples/precompiles/configurable_account.tl|configurable_account-T15|update_config|0
-native|ca-upgrade-jcc|examples/precompiles/configurable_account.tl|configurable_account-T15|upgrade_account|2
+module|ca-update-if|examples/precompiles/configurable_account.tl|configurable_account-T15|update_config|0
+module|ca-upgrade-if|examples/precompiles/configurable_account.tl|configurable_account-T15|upgrade_account|0
 source|cc-no-epoch-write|examples/precompiles/current_committee.tl|current_committee-T15|    epoch = new_epoch;|
 source|cc-no-ids-write|examples/precompiles/current_committee.tl|current_committee-T15|    ids = public_keys;|
 source|cc-epoch-off|examples/precompiles/current_committee.tl|current_committee-T15|    epoch = new_epoch;|    epoch = new_epoch / 2;
-native|cc-set-jcc|examples/precompiles/current_committee.tl|current_committee-T15|set_committee_members|0
+module|cc-set-if|examples/precompiles/current_committee.tl|current_committee-T15|set_committee_members|0
 source|z-no-policy-check|examples/precompiles/zone_factory.tl|zone_factory-T15|    require transfer_policy_set[token] else TokenTransferPolicyNotSet;|
 source|z-no-sequencer-check|examples/precompiles/zone_factory.tl|zone_factory-T15|    require !sequencer_set_invalid[config] else InvalidSequencerSet;|
 source|z-id-end-off|examples/precompiles/zone_factory.tl|zone_factory-T15|    require next_zone_id < 4294967295 else UnderOverflow;|    require next_zone_id < 4294967294 else UnderOverflow;
 source|z-no-config-write|examples/precompiles/zone_factory.tl|zone_factory-T15|    zone_config[next_zone_id] = config;|
-native|z-create-jcc|examples/precompiles/zone_factory.tl|zone_factory-T15|create_zone|0
-native|z-transfer-jcc|examples/precompiles/zone_factory.tl|zone_factory-T15|transfer_ownership|0
+module|z-create-if|examples/precompiles/zone_factory.tl|zone_factory-T15|create_zone|0
+module|z-transfer-if|examples/precompiles/zone_factory.tl|zone_factory-T15|transfer_ownership|0
 source|z-no-closed-loop-check|examples/precompiles/zone_factory.tl|zone_factory-T15|    require !closed_loop_invalid[config] else InvalidClosedLoopConfig;|
 source|z-no-admin-check|examples/precompiles/zone_factory.tl|zone_factory-T15|    require !admin_zero[config] else InvalidAdmin;|
 source|z-no-metadata-check|examples/precompiles/zone_factory.tl|zone_factory-T15|    require !metadata_too_long[token] else TokenMetadataTooLong;|
@@ -131,21 +132,21 @@ source|v2-rotate-no-holder-write|examples/precompiles/validator_config_v2.tl|val
 source|v2-migrate-index-off|examples/precompiles/validator_config_v2.tl|validator_config_v2-T15|        require idx + validator_count + 1 == cfg[V1_COUNT] - cfg[SKIPPED] else InvalidMigrationIndex;|        require idx + validator_count == cfg[V1_COUNT] - cfg[SKIPPED] else InvalidMigrationIndex;
 source|v2-iim-no-epoch|examples/precompiles/validator_config_v2.tl|validator_config_v2-T15|    cfg[NEXT_EPOCH] = v1_config[V1_NEXT_DKG];|
 source|v2-migrate-no-empty-v1|examples/precompiles/validator_config_v2.tl|validator_config_v2-T15-1|        require v1_config[V1_COUNT] != 0 else EmptyV1ValidatorSet;|
-native|v2-add-jcc|examples/precompiles/validator_config_v2.tl|validator_config_v2-T15|add_validator|1
-native|v2-deactivate-jcc|examples/precompiles/validator_config_v2.tl|validator_config_v2-T15|deactivate_validator|0
-native|v2-migrate-jcc|examples/precompiles/validator_config_v2.tl|validator_config_v2-T15|migrate_validator|2
+module|v2-add-if|examples/precompiles/validator_config_v2.tl|validator_config_v2-T15|add_validator|0
+module|v2-deactivate-if|examples/precompiles/validator_config_v2.tl|validator_config_v2-T15|deactivate_validator|0
+module|v2-migrate-if|examples/precompiles/validator_config_v2.tl|validator_config_v2-T15|migrate_validator|0
 source|sc-mode-no-check|examples/precompiles/storage_credits.tl|storage_credits-T15|    require mode <= DIRECT else InvalidMode;|
 source|sc-direct-credit-gt1|examples/precompiles/storage_credits.tl|storage_credits-T15|        if credit_mode[owner] == DIRECT && credits[owner] > 0 && budget[owner] > 0 {|        if credit_mode[owner] == DIRECT && credits[owner] > 1 && budget[owner] > 0 {
 source|sc-mint-cap-le|examples/precompiles/storage_credits.tl|storage_credits-T15|        if credits[owner] < U64_MAX {|        if credits[owner] <= U64_MAX {
 source|sc-end-budget-no-write|examples/precompiles/storage_credits.tl|storage_credits-T15|    budget[owner] = 0;|
-native|sc-create-jcc|examples/precompiles/storage_credits.tl|storage_credits-T15|sstore_create|0
-native|sc-mode-jcc|examples/precompiles/storage_credits.tl|storage_credits-T15|set_mode|0
+module|sc-create-if|examples/precompiles/storage_credits.tl|storage_credits-T15|sstore_create|0
+module|sc-mode-if|examples/precompiles/storage_credits.tl|storage_credits-T15|set_mode|0
 source|cr-no-zero-deposit|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|    require deposit > 0 else ZeroDeposit;|
 source|cr-close-capture-lt|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|    require capture - settled[channel] <= escrow[channel] else AmountExceedsDeposit;|    require capture - settled[channel] < escrow[channel] else AmountExceedsDeposit;
 source|cr-settle-no-settled-write|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|    settled[channel] += delta;|
 source|cr-top-up-no-payer-check|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|    require sender == payer else NotPayer;|
-native|cr-open-jcc|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|open|0
-native|cr-settle-jcc|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|settle|1
+module|cr-open-if|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|open|0
+module|cr-settle-if|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|settle|0
 source|cr-withdraw-grace-off|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|    require now - CLOSE_GRACE_PERIOD >= close_requested_at[channel] else CloseNotReady;|    require now - CLOSE_GRACE_PERIOD > close_requested_at[channel] else CloseNotReady;
 source|cr-top-up-headroom-lt|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|            require additional <= headroom[channel] else DepositOverflow;|            require additional < headroom[channel] else DepositOverflow;
 source|cr-request-close-restamps|examples/precompiles/tip20_channel_reserve.tl|tip20_channel_reserve-T15|    if close_requested_at[channel] == 0 {|    if close_requested_at[channel] < U64_MAX {
@@ -166,17 +167,17 @@ source|sv-admin-root-ne|examples/precompiles/signature_verifier.tl|signature_ver
 source|sv-legacy-reason|examples/precompiles/signature_verifier.tl|signature_verifier-T15|    require !legacy[sig] else InvalidFormat;|    require !legacy[sig] else InvalidSignature;
 source|sv-recover-reason|examples/precompiles/signature_verifier.tl|signature_verifier-T15|    require prim_recovers[sig][hash] else InvalidSignature;|    require prim_recovers[sig][hash] else InvalidFormat;
 source|sv-verify-ne|examples/precompiles/signature_verifier.tl|signature_verifier-T15|    if prim_signer[sig][hash] == who {|    if prim_signer[sig][hash] != who {
-native|sv-kc-jcc|examples/precompiles/signature_verifier.tl|signature_verifier-T15|verify_keychain|5
-native|sv-admin-jcc|examples/precompiles/signature_verifier.tl|signature_verifier-T15|verify_keychain_admin|5
-native|sv-recover-jcc|examples/precompiles/signature_verifier.tl|signature_verifier-T15|recover|0
+module|sv-kc-if|examples/precompiles/signature_verifier.tl|signature_verifier-T15|verify_keychain|0
+module|sv-admin-if|examples/precompiles/signature_verifier.tl|signature_verifier-T15|verify_keychain_admin|0
+module|sv-recover-if|examples/precompiles/signature_verifier.tl|signature_verifier-T15|recover|0
 source|sv-kc-expiry-one|examples/precompiles/signature_verifier.tl|signature_verifier-T15-1|        if !key_revoked[account][kc_key[sig][hash]] && key_expiry[account][kc_key[sig][hash]] != 0 {|        if !key_revoked[account][kc_key[sig][hash]] && key_expiry[account][kc_key[sig][hash]] != 1 {
 source|sv-admin-inner-reason|examples/precompiles/signature_verifier.tl|signature_verifier-T15-1|op verify_keychain_admin(sender: address, account: address, hash: bytes32, sig: u64) {|op verify_keychain_admin(sender: address, account: address, hash: bytes32, sig: u64) { if keychain[sig] && !legacy[sig] { require inner_primitive[sig] else InvalidSignature; }
 source|zv-portal-ne|examples/precompiles/zone_verifier.tl|zone_verifier-T15|    if sender == portal_of[zone_id] {|    if sender != portal_of[zone_id] {
 source|zv-no-proof-any|examples/precompiles/zone_verifier.tl|zone_verifier-T15|            if config_no_proof[config] && proof_empty[proof] {|            if config_no_proof[config] {
 source|zv-verdict-stays|examples/precompiles/zone_verifier.tl|zone_verifier-T15|    verdict = 0;|
 source|zv-attested-not|examples/precompiles/zone_verifier.tl|zone_verifier-T15|            if attested[zone_id][proof] {|            if !attested[zone_id][proof] {
-native|zv-portal-jcc|examples/precompiles/zone_verifier.tl|zone_verifier-T15|verify|0
-native|zv-attested-jcc|examples/precompiles/zone_verifier.tl|zone_verifier-T15|verify|3
+module|zv-portal-if|examples/precompiles/zone_verifier.tl|zone_verifier-T15|verify|0
+module|zv-attested-if|examples/precompiles/zone_verifier.tl|zone_verifier-T15|verify|1
 # Live canaries: every program of the live gate has planted bugs a live session
 # against tl-ref must catch.
 live|fm-post-tx-credits-payer|examples/fees.tl|-|        collected_fees[beneficiary][fee_token] += actual_spending;|        collected_fees[fee_payer][fee_token] += actual_spending;
@@ -214,11 +215,11 @@ live|sv-kc-expiry-le|examples/precompiles/signature_verifier.tl|-|            if
 live|sv-kc-expiry-one|examples/precompiles/signature_verifier.tl|-|        if !key_revoked[account][kc_key[sig][hash]] && key_expiry[account][kc_key[sig][hash]] != 0 {|        if !key_revoked[account][kc_key[sig][hash]] && key_expiry[account][kc_key[sig][hash]] != 1 {
 live|zv-portal-ne|examples/precompiles/zone_verifier.tl|-|    if sender == portal_of[zone_id] {|    if sender != portal_of[zone_id] {
 live|zv-no-proof-any|examples/precompiles/zone_verifier.tl|-|            if config_no_proof[config] && proof_empty[proof] {|            if config_no_proof[config] {
-native|n-increment-jcc|examples/precompiles/nonce.tl|nonce-T15|increment_nonce|2
-native|n-expiring-jcc|examples/precompiles/nonce.tl|nonce-T15|check_and_mark_expiring_nonce|4
-native|r-create-jcc|examples/precompiles/tip403_registry.tl|tip403_registry-T15|create_policy|2
-native|r-receive-jcc|examples/precompiles/tip403_registry.tl|tip403_registry-T15|set_receive_policy|2
-native|r-blacklist-jcc|examples/precompiles/tip403_registry.tl|tip403_registry-T15|modify_policy_blacklist|1
-native|r-compound-jcc|examples/precompiles/tip403_registry.tl|tip403_registry-T15|create_compound_policy|5
+module|n-increment-if|examples/precompiles/nonce.tl|nonce-T15|increment_nonce|0
+module|n-expiring-if|examples/precompiles/nonce.tl|nonce-T15|check_and_mark_expiring_nonce|0
+module|r-create-if|examples/precompiles/tip403_registry.tl|tip403_registry-T15|create_policy|0
+module|r-receive-if|examples/precompiles/tip403_registry.tl|tip403_registry-T15|set_receive_policy|0
+module|r-blacklist-if|examples/precompiles/tip403_registry.tl|tip403_registry-T15|modify_policy_blacklist|0
+module|r-compound-if|examples/precompiles/tip403_registry.tl|tip403_registry-T15|create_compound_policy|0
 source|mint-cap-lt|examples/tip20.tl|tip20-T15-0|    require amount <= supply_cap - total_supply else SupplyCapExceeded;|    require amount < supply_cap - total_supply else SupplyCapExceeded;
 source|mint-no-overflow|examples/tip20.tl|tip20-T15-9|    require amount <= max_u256 - total_supply else UnderOverflow;|

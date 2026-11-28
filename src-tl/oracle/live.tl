@@ -1,5 +1,7 @@
 // The oracle's live driver core (build after rt.tl u256.tl lex.tl parse.tl
-// num.tl prover.tl check.tl interp.tl sys.tl x86.tl gen.tl oracle/native.tl
+// num.tl prover.tl check.tl interp.tl sys.tl oracle/trc.tl, the native side
+// (exec/word.tl node/pc_lg.tl x86.tl errs.tl, the program's gen0 module and
+// oracle/native_g0.tl, or oracle/native_off.tl alone) and
 // oracle/replay.tl, then the generators oracle/gen_*.tl; the driver is
 // drivers/oracle_live.tl). It runs tl-ref (oracle/src/bin/tl-ref.rs) as a
 // child over two pipes, generates a random session of docs/ARCHITECTURE.md, Oracle

@@ -4,21 +4,23 @@
 # gzipped; docs/ARCHITECTURE.md, "Oracle"). No Rust and no cargo: TL0C
 # builds every driver, and every replay, comparison and trace mutation is tl.
 #
-#   - each trace of traces.txt replays with every op matched on interp.tl
-#     and on gen.tl's native code, and its cover line as listed (the
-#     programs beyond tip20 replay their first HEAD ops unless TL_HEAVY
-#     or the trace holds no more);
+#   - each program's gen0 module (src-tl/gen0.tl, the code the node links;
+#     src-tl/node/pc_lg_<name>.tl must be it byte for byte) is linked into a
+#     replay of its own (oracle/native_g0.tl), and each trace of traces.txt
+#     replays with every op matched on interp.tl and on that module, and its
+#     cover line as listed (the programs beyond tip20 replay their first
+#     HEAD ops unless TL_HEAVY or the trace holds no more);
 #   - the trace mutator's flipped outcome and flipped cell are reported as
 #     exactly those two divergences, and HEAD and identity keep a verdict;
 #   - every planted bug of mutants.txt is caught: a source edit diverges on
-#     its trace, a flipped jcc in an op's native code diverges on the native
-#     side alone;
+#     its trace (interp.tl alone, oracle/native_off.tl), a flipped condition
+#     in an op's gen0 module diverges on the native side alone;
 #   - with TL_REF (oracle/target/release/tl-ref, built by cargo in oracle/),
 #     the live driver matches the reference and catches the live mutants.
 #
 #   TL0C=path    the compiler (default seed/tlc, else target/release/tlc)
-#   FRONT=dir    the tl0 front end and backend (rt u256 lex parse num prover
-#                check interp x86 errs gen) the drivers are built from (default
+#   FRONT=dir    the tl0 front end (rt u256 lex parse num prover check interp
+#                x86 errs) the drivers are built from (default
 #                src-tl); a program the front end rejects is skipped, loudly
 #   ONLY=word    run only checks whose name contains word
 #   TL_HEAVY=1   replay every trace whole
@@ -64,8 +66,10 @@ build() {
 }
 
 S=$ROOT/src-tl
-CORE="$FRONT/rt.tl $FRONT/u256.tl $FRONT/lex.tl $FRONT/parse.tl $FRONT/num.tl $FRONT/prover.tl $FRONT/check.tl $FRONT/interp.tl $S/sys.tl $FRONT/x86.tl $FRONT/errs.tl $FRONT/gen.tl $S/oracle/trc.tl $S/oracle/native.tl $S/oracle/replay.tl"
-# The replay with gen0's module as its native side (tests below add the module).
+# The replay with no native side (interp.tl against the reference alone).
+CORE="$FRONT/rt.tl $FRONT/u256.tl $FRONT/lex.tl $FRONT/parse.tl $FRONT/num.tl $FRONT/prover.tl $FRONT/check.tl $FRONT/interp.tl $S/sys.tl $S/oracle/trc.tl $S/oracle/native_off.tl $S/oracle/replay.tl"
+# The replay with gen0's module as its native side (the module, then
+# oracle/native_g0.tl oracle/replay.tl and the driver follow).
 CORE_G0="$FRONT/rt.tl $FRONT/u256.tl $FRONT/lex.tl $FRONT/parse.tl $FRONT/num.tl $FRONT/prover.tl $FRONT/check.tl $FRONT/interp.tl $S/sys.tl $FRONT/x86.tl $FRONT/errs.tl $S/oracle/trc.tl $S/exec/word.tl $S/node/pc_lg.tl"
 JOBS=${JOBS:-$(nproc 2>/dev/null || echo 2)}
 throttle() { while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; done; }
@@ -78,17 +82,89 @@ build gen0 $FRONT/rt.tl $S/sys.tl $FRONT/u256.tl $FRONT/num.tl $FRONT/lex.tl $FR
 cat "$T/b.replay" "$T/b.mutate" "$T/b.gen0"
 grep -q '^PASS' "$T/b.replay" && grep -q '^PASS' "$T/b.mutate" && grep -q '^PASS' "$T/b.gen0" || exit 1
 pass=$((pass + 3))
-if [ -n "${TL_REF:-}" ]; then
-  # shellcheck disable=SC2086
-  build live $CORE $S/oracle/live.tl $S/oracle/gen_tip20.tl $S/oracle/gen_fee_manager.tl \
-    $S/oracle/gen_tip403_registry.tl $S/oracle/gen_nonce.tl $S/oracle/gen_validator_config.tl \
-    $S/oracle/gen_stablecoin_dex.tl $S/oracle/gen_account_keychain.tl \
-    $S/oracle/gen_tip20_factory.tl $S/oracle/gen_address_registry.tl \
-    $S/oracle/gen_receive_policy_guard.tl $S/oracle/gen_configurable_account.tl \
-    $S/oracle/gen_current_committee.tl $S/oracle/gen_zone_factory.tl $S/oracle/gen_validator_config_v2.tl \
-    $S/oracle/gen_storage_credits.tl $S/oracle/gen_tip20_channel_reserve.tl \
-    $S/oracle/gen_signature_verifier.tl $S/oracle/gen_zone_verifier.tl $S/drivers/oracle_live.tl || exit 1
 fi
+LIVE_GEN="$S/oracle/live.tl $S/oracle/gen_tip20.tl $S/oracle/gen_fee_manager.tl
+  $S/oracle/gen_tip403_registry.tl $S/oracle/gen_nonce.tl $S/oracle/gen_validator_config.tl
+  $S/oracle/gen_stablecoin_dex.tl $S/oracle/gen_account_keychain.tl
+  $S/oracle/gen_tip20_factory.tl $S/oracle/gen_address_registry.tl
+  $S/oracle/gen_receive_policy_guard.tl $S/oracle/gen_configurable_account.tl
+  $S/oracle/gen_current_committee.tl $S/oracle/gen_zone_factory.tl $S/oracle/gen_validator_config_v2.tl
+  $S/oracle/gen_storage_credits.tl $S/oracle/gen_tip20_channel_reserve.tl
+  $S/oracle/gen_signature_verifier.tl $S/oracle/gen_zone_verifier.tl $S/drivers/oracle_live.tl"
+
+# module PROG DIR [OP N]: gen0's module for PROG (prefix g0m, without the
+# node bindings: the replay has its own g0m_get and g0m_put) in DIR/mod.tl;
+# with OP N (from the program's module when it is built), the N-th (from 0)
+# if of op OP's function whose condition compares with == or != has it
+# flipped (a backend bug only the native side shows), the line written to
+# DIR/flip; exit 3 when there is no such if.
+module() {
+  local m=$T/p.$(basename "$1" .tl)/mod.tl
+  if [ $# = 4 ] && [ -f "$m" ]; then cp "$m" "$2/mod.tl"; else
+    "$T/gen0" "$ROOT/$1" g0m > "$2/mod.full" || return 1
+    sed '/^\/\/ ---- node bindings (gen0/,/^\/\/ ---- end of node bindings/d' "$2/mod.full" > "$2/mod.tl" || return 1
+    rm -f "$2/mod.full"
+  fi
+  [ $# = 2 ] && return 0
+  perl -e 'my ($f, $op, $n, $o) = @ARGV; open my $h, "<", $f or die; my @l = <$h>; close $h; my ($in, $k, $done) = (0, 0, 0);
+    for (@l) {
+      if (/^fn g0m_\Q$op\E\(/) { $in = 1; next }
+      if ($in && /^\}/) { $in = 0; next }
+      next unless $in && !$done && /^\s*if .* (==|!=) .*\{$/;
+      if ($k++ == $n) { s/^(.*) (==|!=) /"$1 " . ($2 eq "==" ? "!=" : "==") . " "/e; open my $g, ">", $o or die; print $g $_; $done = 1 }
+    }
+    exit 3 unless $done; open my $w, ">", $f or die; print $w @l;' "$2/mod.tl" "$3" "$4" "$2/flip"
+}
+# replay_of DIR: build DIR/replay with DIR/mod.tl as its native side.
+replay_of() {
+  # shellcheck disable=SC2086
+  T=$1 build replay $CORE_G0 "$1/mod.tl" $S/oracle/native_g0.tl $S/oracle/replay.tl $S/drivers/oracle_replay.tl
+}
+
+# Each program this run replays gets its module and its replay ($T/p.<name>)
+# before any check starts; the module the node links
+# (src-tl/node/pc_lg_<name>.tl, prefix tlg_<name>) must be gen0's output for
+# the program as it stands.
+if [ -z "${LIST:-}" ]; then
+  LIST=1 bash "$D/run.sh" > "$T/mine" || exit 1
+  progs=$( { sed -n 's/^[0-9]* trace //p' "$T/mine" | while read -r n; do awk -v n="$n" '!/^#/ && $1 == n { print $2 }' "$D/traces.txt"; done
+    grep -q ' mutator$' "$T/mine" && echo examples/tip20.tl
+    } | sort -u)
+  for prog in $progs; do
+    b=$(basename "$prog" .tl)
+    {
+      G=$T/p.$b; mkdir -p "$G"
+      if ! module "$prog" "$G"; then bad "module $b" "gen0 rejects $prog"
+      elif [ -f "$S/node/pc_lg_$b.tl" ] && ! (cd "$ROOT" && "$T/gen0" "$prog" "tlg_$b" | cmp -s - "$S/node/pc_lg_$b.tl"); then
+        bad "module $b" "src-tl/node/pc_lg_$b.tl is stale: regenerate it with gen0 $prog tlg_$b"
+      elif replay_of "$G" > "$G/b.out"; then ok "module $b"
+      else bad "module $b" "build: $(tail -c 300 "$G/b.out")"
+      fi
+    } > "$T/m.$b" &
+    throttle
+  done
+  wait
+  for prog in $progs; do
+    b=$(basename "$prog" .tl)
+    cat "$T/m.$b"
+    if grep -q '^PASS' "$T/m.$b"; then pass=$((pass + 1)); else fail=$((fail + 1)); failed="$failed module_$b"; fi
+  done
+fi
+# rp PROG: RP, the replay of PROG with its module.
+rp() { RP=$T/p.$(basename "$1" .tl)/replay; }
+
+# live_of PROG: LV, the live driver with PROG's module (built once); the
+# live mutants use $T/live, with no native side.
+live_of() {
+  local G=$T/p.$(basename "$1" .tl)
+  LV=$G/live
+  [ -x "$LV" ] && return 0
+  # shellcheck disable=SC2086
+  T=$G build live $CORE_G0 "$G/mod.tl" $S/oracle/native_g0.tl $S/oracle/replay.tl $LIVE_GEN > "$G/bl.out" && [ -x "$LV" ]
+}
+if [ -n "${TL_REF:-}" ] && [ -z "${LIST:-}" ]; then
+  # shellcheck disable=SC2086
+  build live $CORE $LIVE_GEN || exit 1
 fi
 
 # The trace NAME unpacked (TRC), and its first HEAD ops (TRC_HEAD).
@@ -109,17 +185,17 @@ trace_head() {
 # prints no summary.
 # O: the current check's replay output.
 O=$T/out
+# RP: the replay binary (rp PROG sets it to PROG's; $T/replay has no
+# native side).
 replay() {
-  "$T/replay" "$@" < /dev/null > "$O" 2>&1
+  "$RP" "$@" < /dev/null > "$O" 2>&1
   CODE=$?
 }
 rejected() { [ $CODE != 0 ] && ! grep -q '^replay: ' "$O" && grep -q '^error \|^diag' "$O"; }
-# native_ok N FILE: the native side matched all N ops of FILE's run with no
-# divergence, each run natively or left by gen.tl to gen0 (for loops,
-# rollback ops: the native cells then take the interpreter's writes).
+# native_ok N FILE: the native side (the module) matched all N ops of FILE's
+# run with no divergence.
 native_ok() {
-  grep -qxE "native: [0-9]+ ops, [0-9]+ matched, 0 divergences \(0 cells(\), skipped \(gen0\) [0-9]+|\))" "$2" &&
-    [ "$(sed -n 's/^native: \([0-9]*\) ops, \([0-9]*\) matched, .*skipped (gen0) \([0-9]*\)$/\1 \2 \3/p; s/^native: \([0-9]*\) ops, \([0-9]*\) matched, .*cells)$/\1 \2 0/p' "$2" | awk '$1 == $2 { print $1 + $3 }')" = "$1" ]
+  grep -qx "native: $1 ops, $1 matched, 0 divergences (0 cells)" "$2"
 }
 
 clean() { # ops: both sides matched every op
@@ -159,6 +235,8 @@ while read -r name prog ops cover; do
   job "trace $name" || continue
   if ! trace "$name"; then bad "trace $name" "cannot unpack" > "$T/r.$nj"; continue; fi
   if [ $full = 0 ] && ! trace_head "$name"; then bad "trace $name" "head $HEAD: $(cat "$T/$name.mh.out")" > "$T/r.$nj"; continue; fi
+  rp "$prog"
+  if [ ! -x "$RP" ]; then bad "trace $name" "no replay with $prog's module" > "$T/r.$nj"; continue; fi
   {
   if [ $full = 1 ]; then
     replay "$ROOT/$prog" "$TRC"
@@ -181,6 +259,7 @@ done < "$D/traces.txt"
 if want mutator && job mutator && trace tip20-T15-0; then
   {
   P=$ROOT/examples/tip20.tl
+  rp "$P"
   "$T/mutate" "$TRC" "$T/m.trc" 123 201 7 < /dev/null > "$T/m.out"
   fs=$(sed -n 's/^mutate: flip step \([0-9]*\)$/\1/p' "$T/m.out")
   cs=$(sed -n 's/^mutate: cell step \([0-9]*\) index .*/\1/p' "$T/m.out")
@@ -240,7 +319,7 @@ if want "mutation edit" && job "mutation edit"; then
   } > "$T/r.$nj"
 fi
 while IFS='|' read -r kind name prog tr a b; do
-  case $kind in source|native) ;; *) continue ;; esac
+  case $kind in source|module) ;; *) continue ;; esac
   want "mutant $name" || continue
   job "mutant $name" || continue
   case $tr in tip20-*) trace "$tr" && t=$TRC ;; *) [ -n "${TL_HEAVY:-}" ] && trace "$tr" && t=$TRC || { trace_head "$tr" && t=$TRC_HEAD; } ;; esac ||
@@ -248,68 +327,32 @@ while IFS='|' read -r kind name prog tr a b; do
   {
   if [ "$kind" = source ]; then
     edit "$ROOT/$prog" "$a" "$b" "$T/mutant.$nj.tl" || { bad "mutant $name" "line not in $prog: $a"; exit; }
+    RP=$T/replay
     replay "$T/mutant.$nj.tl" "$t"
     if rejected; then skipped "mutant $name" "the front end rejects $prog"; exit; fi
     d=$(grep '^replay: ' "$O" | sed -n 's/.* \([0-9]*\) divergences.*/\1/p')
     if [ $CODE = 1 ] && [ "${d:-0}" -gt 0 ]; then ok "mutant $name ($d divergent ops on $tr)"; else bad "mutant $name" "survives $tr: exit $CODE: $(summary)"; fi
   else
-    replay "$ROOT/$prog" "$t" --native-mutant "$a" "$b"
-    if rejected; then skipped "mutant $name" "the front end rejects $prog"; exit; fi
+    # The program's module with if b of op a flipped.
+    G=$T/mm.$nj; mkdir -p "$G"
+    module "$prog" "$G" "$a" "$b"; c=$?
+    [ $c = 3 ] && { bad "mutant $name" "op $a has no if $b in its module"; exit; }
+    [ $c = 0 ] || { bad "mutant $name" "gen0 rejects $prog"; exit; }
+    replay_of "$G" > "$G/b.out" || { bad "mutant $name" "build: $(tail -c 300 "$G/b.out")"; exit; }
+    RP=$G/replay
+    replay "$ROOT/$prog" "$t"
     d=$(grep '^native: .* ops, ' "$O" | sed -n 's/.* \([0-9]*\) divergences.*/\1/p')
-    if [ $CODE = 1 ] && grep -q "^native: $a flipped jcc at 0x" "$O" &&
-       grep -q '^replay: .* 0 divergences (0 cells)$' "$O" && [ "${d:-0}" -gt 0 ]; then
-      ok "mutant $name ($d divergent ops on $tr, native only)"
+    if [ $CODE = 1 ] && grep -q '^replay: .* 0 divergences (0 cells)$' "$O" && [ "${d:-0}" -gt 0 ]; then
+      ok "mutant $name ($d divergent ops on $tr, native only: $(sed 's/^ *//' "$G/flip"))"
     else
       bad "mutant $name" "exit $CODE: $(summary)"
     fi
+    rm -rf "$G"
   fi
   } > "$T/r.$nj" &
   throttle
 done < "$D/mutants.txt"
 
-# ---- gen0 modules: the tl0 module the node links, per program ----
-# gen0 (src-tl/gen0.tl) turns each checked program into a tl0 module;
-# oracle/native_g0.tl runs it as the replay's native side, so every trace of
-# the program (its first HEAD ops unless TL_HEAVY; tip20's whole) checks the
-# generated code against the reference too.
-for prog in $(awk '!/^#/ && NF { print $2 }' "$D/traces.txt" | sort -u); do
-  b=$(basename "$prog" .tl)
-  want "gen0 $b" || continue
-  job "gen0 $b" || continue
-  ts=""
-  for name in $(awk -v p="$prog" '!/^#/ && $2 == p { print $1 "," $3 }' "$D/traces.txt"); do
-    ops=${name#*,}; name=${name%,*}
-    case $name in tip20-*|v1-tip20-*) trace "$name" && t=$TRC ;; *) { [ -n "${TL_HEAVY:-}" ] || [ "$ops" -le "$HEAD" ]; } && trace "$name" && t=$TRC || { trace_head "$name" && t=$TRC_HEAD; } ;; esac ||
-      { t=; break; }
-    ts="$ts $name=$t"
-  done
-  [ -n "$ts" ] && [ -n "$t" ] || { bad "gen0 $b" "cannot unpack its traces" > "$T/r.$nj"; continue; }
-  {
-  G=$T/g0.$nj; mkdir -p "$G"
-  # The node bindings (gen0's "node" declarations) need the node; the
-  # replay has its own g0m_get and g0m_put (oracle/native_g0.tl).
-  if ! "$T/gen0" "$ROOT/$prog" g0m | sed '/^\/\/ ---- node bindings (gen0/,/^\/\/ ---- end of node bindings/d' > "$G/mod.tl"; then
-    bad "gen0 $b" "gen0 rejects $prog"; exit
-  fi
-  # A module the node links (node/pc_lg_<b>.tl, prefix tlg_<b>) is gen0's
-  # output for the program as it stands.
-  if [ -f "$S/node/pc_lg_$b.tl" ] && ! (cd "$ROOT" && "$T/gen0" "$prog" "tlg_$b" | cmp -s - "$S/node/pc_lg_$b.tl"); then
-    bad "gen0 $b" "src-tl/node/pc_lg_$b.tl is stale: regenerate it with gen0 $prog tlg_$b"; exit
-  fi
-  T=$G build replay $CORE_G0 "$G/mod.tl" $S/oracle/native_g0.tl $S/oracle/replay.tl $S/drivers/oracle_replay.tl > "$G/b.out"
-  grep -q '^PASS' "$G/b.out" || { bad "gen0 $b" "build: $(tail -c 300 "$G/b.out")"; exit; }
-  n=0; okall=1
-  for nt in $ts; do
-    "$G/replay" "$ROOT/$prog" "${nt#*=}" < /dev/null > "$G/out" 2>&1
-    c=$?
-    l=$(grep '^native: ' "$G/out")
-    set -- $(echo "$l" | tr -c '0-9\n' ' ')
-    if [ $c = 0 ] && [ -n "${1:-}" ] && [ "$1" = "$2" ] && [ "$3" = 0 ]; then n=$((n + $1)); else okall=0; echo "FAIL gen0 $b: ${nt%%=*}: exit $c: $l"; fi
-  done
-  if [ $okall = 1 ]; then ok "gen0 $b ($n ops over$(echo "$ts" | sed 's/=[^ ]*//g'))"; fi
-  } > "$T/r.$nj" &
-  throttle
-done
 [ -z "${LIST:-}" ] || exit 0
 wait
 k=0
@@ -330,8 +373,9 @@ O=$T/out
 
 # ---- canary coverage ----
 # Every program of the live gate (and tip20.tl) has planted bugs of each
-# kind in mutants.txt: a source edit its trace catches, a flipped jcc only
-# the native side shows, and a source edit a live session catches.
+# kind in mutants.txt: a source edit its trace catches, a flipped condition
+# in its gen0 module only the native side shows, and a source edit a live
+# session catches.
 LIVE_PROGS="fees nonce validator_config tip403_registry stablecoin_dex account_keychain
   tip20_factory address_registry receive_policy_guard configurable_account
   current_committee zone_factory validator_config_v2 storage_credits tip20_channel_reserve
@@ -340,18 +384,19 @@ if want "canary coverage" && case ${SHARD:-1/1} in 1/*) true ;; *) false ;; esac
   miss=""
   for p in tip20 $LIVE_PROGS; do
     f=examples/precompiles/$p.tl; [ $p = fees ] && f=examples/fees.tl; [ $p = tip20 ] && f=examples/tip20.tl
-    for k in source native live; do
+    for k in source module live; do
       grep -q "^$k|[^|]*|$f|" "$D/mutants.txt" || miss="$miss $p:$k"
     done
   done
-  if [ -z "$miss" ]; then ok "canary coverage ($(echo tip20 $LIVE_PROGS | wc -w) programs, source native live)"; else bad "canary coverage" "missing$miss"; fi
+  if [ -z "$miss" ]; then ok "canary coverage ($(echo tip20 $LIVE_PROGS | wc -w) programs, source module live)"; else bad "canary coverage" "missing$miss"; fi
 fi
 
 # ---- live, against tl-ref ----
 if [ -n "${TL_REF:-}" ] && want live; then
   P=$ROOT/examples/tip20.tl
+  live_of "$P" || bad "live tip20" "build: $(tail -c 300 "$T/p.tip20/bl.out")"
   for fork in 7 15; do
-    "$T/live" "$P" "$TL_REF" $fork 0x7e576000 700 1 < /dev/null > "$T/out" 2>&1
+    "$LV" "$P" "$TL_REF" $fork 0x7e576000 700 1 < /dev/null > "$T/out" 2>&1
     CODE=$?
     last=$(grep '^live: ' "$T/out" | tail -n 1)
     # live: N ops (K ok), M matched, D divergences, P permits (Q ok)
@@ -390,7 +435,10 @@ if [ -n "${TL_REF:-}" ] && want live; then
   done < "$D/mutants.txt"
   for p in $LIVE_PROGS; do
     f=examples/precompiles/$p.tl; [ $p = fees ] && f=examples/fees.tl
-    "$T/live" "$ROOT/$f" "$TL_REF" 15 0x7e578000 400 2 < /dev/null > "$T/out" 2>&1
+    G=$T/p.$(basename "$f" .tl); mkdir -p "$G"
+    [ -f "$G/mod.tl" ] || module "$f" "$G" || { bad "live $p" "gen0 rejects $f"; continue; }
+    live_of "$f" || { bad "live $p" "build: $(tail -c 300 "$G/bl.out")"; continue; }
+    "$LV" "$ROOT/$f" "$TL_REF" 15 0x7e578000 400 2 < /dev/null > "$T/out" 2>&1
     CODE=$?
     if [ $CODE != 0 ] && ! grep -q '^live: ' "$T/out" && grep -q '^error \|^diag' "$T/out"; then skipped "live $p" "the front end rejects $f"; continue; fi
     last=$(grep '^live: ' "$T/out" | tail -n 1)

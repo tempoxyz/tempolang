@@ -83,7 +83,7 @@ tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse
 progs      rt.tl tests/lib/progs.tl drivers/progs.tl
 u256       rt.tl u256.tl ../tests/drivers/u256_limbs.tl
 parse_tables rt.tl u256.tl lex.tl parse.tl drivers/parse_tables.tl
-oracle_replay rt.tl u256.tl lex.tl parse.tl num.tl prover.tl check.tl interp.tl sys.tl x86.tl errs.tl gen.tl oracle/trc.tl oracle/native.tl oracle/replay.tl drivers/oracle_replay.tl
+oracle_replay rt.tl u256.tl lex.tl parse.tl num.tl prover.tl check.tl interp.tl sys.tl oracle/trc.tl oracle/native_off.tl oracle/replay.tl drivers/oracle_replay.tl
 '
 # tlc is built from src-tl/tlc.files, as the seed is.
 PROGRAMS="$PROGRAMS

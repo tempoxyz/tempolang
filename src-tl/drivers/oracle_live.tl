@@ -1,6 +1,6 @@
 // The oracle's live driver (built from rt.tl u256.tl lex.tl parse.tl num.tl
-// prover.tl check.tl interp.tl sys.tl x86.tl errs.tl gen.tl
-// oracle/native.tl oracle/replay.tl oracle/live.tl oracle/gen_tip20.tl
+// prover.tl check.tl interp.tl sys.tl oracle/trc.tl, a native side as
+// drivers/oracle_replay.tl's, oracle/replay.tl oracle/live.tl oracle/gen_tip20.tl
 // oracle/gen_fee_manager.tl oracle/gen_tip403_registry.tl oracle/gen_nonce.tl
 // oracle/gen_validator_config.tl oracle/gen_stablecoin_dex.tl
 // oracle/gen_account_keychain.tl oracle/gen_tip20_factory.tl
@@ -21,8 +21,8 @@
 // account_keychain, tip20_factory, address_registry, receive_policy_guard,
 // configurable_account, current_committee, zone_factory,
 // validator_config_v2, storage_credits, tip20_channel_reserve,
-// signature_verifier, zone_verifier), comparing it on interp.tl and
-// gen.tl's native code with Tempo's
+// signature_verifier, zone_verifier), comparing it on interp.tl and,
+// with gen0's module for PROGRAM linked, that module with Tempo's
 // reference after every op. Numbers are decimal or 0x hex. With TRACE the
 // whole session is also written there as a v2 trace, which oracle_replay
 // replays with the same verdicts. Prints a "divergence ..." line per
@@ -116,7 +116,7 @@ fn main() -> u64 {
     lv_prog = lv_prog_of_path(prog);
     interp_init();
     nat_init();
-    rp_native = 1;
+    rp_native = NAT_ON;
     let av = arena_alloc(16);
     store64(av, tlref);
     let pid = sys_spawn_pipes(av);
