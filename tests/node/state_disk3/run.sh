@@ -503,7 +503,9 @@ done
 # from their keep and at least 40 of the 48 pipelined ones; inline r3 runs
 # no stager. Merges every block and every 32 with every merge checking r3's
 # records, a 1 MiB budget, the split mempool process reading through it
-# (it waits for the stager's epoch), the pipelined phase, the nonce
+# (it waits for the stager's epoch; with TL_D3R_LAG=1 it reads misses from
+# a view behind the table instead, the 1 MiB budget evicting under it), the
+# pipelined phase, the nonce
 # workload with destroys, kills and reopens: alike or at a commit. Canaries:
 # a given root off by a bit (TL_D3_R3_CANARY=10), a record's leaf count
 # off by one (TL_D3_R3_PCAN=5, exit 119 from the stager's merge) and the
@@ -526,7 +528,7 @@ cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
 rx=0
 TL_D3_R3=1 TL_D3_R3_W=0 TL_D3_STX=1 "$W/s3" "$STEPS" 1 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
 if [ "$rx" = 0 ] && ! grep -q '^stx ' "$W/x.out"; then cmp_runs "stager: inline r3 runs none" "$W/f.out" "$W/x.out"; else bad "stager inline: exit $rx $(grep '^stx ' "$W/x.out")"; fi
-for e in "TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_D3_MERGE_K=32 TL_V2_RECHECK=1 TL_D3_R3_W=4" "TL_V3_RT_MIB=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=0 TL_V3_RT_MIB=1"; do
+for e in "TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_D3_MERGE_K=32 TL_V2_RECHECK=1 TL_D3_R3_W=4" "TL_V3_RT_MIB=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=0 TL_V3_RT_MIB=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=1 TL_D3R_LAG=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=0 TL_V3_RT_MIB=1 TL_D3R_LAG=1"; do
   for s in 1 2; do
     "$W/sf" "$STEPS" "$s" 0 16 "$W/a.kv" 1 < "$W/g.lines" > "$W/f.out" || :
     cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"

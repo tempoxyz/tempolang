@@ -3136,6 +3136,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v3_rt.tl` | `v3t_wp` | v3t_wof0 is 0 or the 4096-byte private page v3t_wof made in v3t_init (its only assignment); halts on 0 |
 | `src-tl/store/v3_rt.tl` | `v3t_shm` | raw syscalls: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE), halting when it fails, so the result maps n bytes shared with the processes forked after it; then madvise(p, n, MADV_HUGEPAGE) of that mapping, its result ignored |
 | `src-tl/store/v3_rt.tl` | `v3t_madv_pop` | raw syscall: madvise(p + off, len, MADV_POPULATE_WRITE) of the n-byte mapping p names, only when off + len is within it (else 1, nothing done): its pages present and writable, their contents unchanged; the result (0, or a negative errno) |
+| `src-tl/store/v3_rt.tl` | `v3t_rd_nap` | raw syscall: nanosleep(2) of the 20 us timespec it writes into its own 16-byte v3t_ts; the result ignored; writes nothing else |
 | `src-tl/sys.tl` | `sys_open` | syscall: open(2), retried on EINTR |
 | `src-tl/sys.tl` | `sys_argv_raw` | copies argument i into sys_arg[0..4095] (4096 bytes): its length |
 | `src-tl/sys.tl` | `sys_execve` | execve(2): av is a 0-terminated array of NUL-terminated string addresses the caller built, av[0] the path; sys_envp is the saved 0-terminated envp |

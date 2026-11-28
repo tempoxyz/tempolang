@@ -664,7 +664,23 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   undone wipe. The head's root and block are the last handed (`d3_head_root`, `sf_store_block`).
 - **The split mempool process** pins table epoch E, waits until the stager's done >= E before it takes
   a view, and a miss holds when the stager's started is still E after the read (`d3x_miss_ok` in place
-  of `v3t_rd_miss_ok`: the view is then exactly E's).
+  of `v3t_rd_miss_ok`: the view is then exactly E's). With **TL_D3R_LAG=1** (off by default until the
+  box A/B) it waits for nobody: it pins the table's newest epoch E, moves its view on only to what the
+  stager finalized (done d before the move, started u after it), and a miss holds by
+  `v3t_rd_lag_ok` (store/v3_rt.tl "forked readers whose store view lags the table"): every key a
+  committed block changes is resident at the commit and eviction drops only entries stamped below its
+  limit (the validator's view + 1, published at header word 32), so a miss read from a view holding every
+  block up to d is E's value when limit - 1 <= d, u <= E, eviction's sequence (header 16, odd while a pass
+  moves index cells) was even and unchanged around the probe and the read, and for a slot no wipe
+  committed past d (header 24). Otherwise it pins newer and moves the view on, waiting for the stager
+  only when the limit or a wipe passed every finalized block (`d3r_lag_view(need)`). has_storage's
+  stored storage root still reads at E exactly (`d3r_exact`). Why: on the bench box at 75 GiB
+  (docs/engine/disk3_profile.md "10 vs 75 GiB") the mempool process spent 10-23% of its time in
+  `d3x_pin_wait` and its RPC stalled 0.9-1.8 s at each of the stager's merge adoptions (every ~10 s),
+  4.7-6.6 s of intake lost per 60 s phase against 1.9-3.4 s at 10 GiB. Tests: tests/store/v3_rt.sh's
+  lagging reader (READER=2: a ring store finalized behind the table, the owner's eviction limit at a view
+  behind it; canaries 7-9 caught), tests/node/state_disk3/run.sh's stager runs with the split mempool
+  process and TL_D3R_LAG=1.
 - **r3 does not restart** while the stager runs: a restart forks workers that read this process's
   summaries, which no longer follow the store. So no epoch restarts (the workers' generation pins hold
   r3's base pages for the run, and their resident tries grow with what the run touches), and after an

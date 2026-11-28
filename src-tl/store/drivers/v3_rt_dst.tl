@@ -48,8 +48,9 @@
 // CANARY sets v3t_canary (1: a slot read ignores the wipe, 2: a revert
 // keeps the versions it made, 3: eviction drops entries with versions,
 // 4: a forked reader ignores the seqlock, 5: a forked reader trusts every
-// miss, 6: a batched probe loses its group's first key), which must make it
-// fail at some seed. Every full check also compares the batched probes
+// miss, 6: a batched probe loses its group's first key; with READER 2: 7 a
+// lagging reader ignores eviction's limit, 8 eviction's sequence, 9 the last
+// committed wipe), which must make it fail at some seed. Every full check also compares the batched probes
 // (v3t_afind_many, v3t_sfind_many) of every key and a few absent ones with
 // the single probes (kinds 23, 24).
 //
@@ -63,7 +64,8 @@
 // must be the ring's state at the epoch it pinned. The owner spins inside
 // each change (v3t_slow) so the reader meets them. The reader's counts
 // print as "rd reads= hits= misses= repins= torn= skipped= fails=" before
-// the last line; its fails count in fail=.
+// the last line; its fails count in fail=. READER 2: the same reader with a
+// store view that lags the table (see "READER 2" below).
 //
 // The last line: "v3_rt_dst seed= steps= blocks= commits= drops= aborts=
 // reverts= evicted= wscans= reads= fail=N"; the first 8 mismatches before it with
@@ -908,6 +910,7 @@ fn rd_commit() -> u64 {
     // (the store's epoch moves first, as before v2_finalize)
     v3t_store_ahead();
     rr_snap(v3t_rd_epoch() + 1, r + 1);
+    rr_lag_done();
     // the store's finalize takes a while (a WAL record, a delta layer)
     // before the table commits: readers meet that window
     if rr_on == 1 {
@@ -956,6 +959,7 @@ fn rd_commit() -> u64 {
 }
 
 fn rd_evict(abud: u64, sbud: u64) -> u64 {
+    rr_lag_lim();
     rd_evicted = rd_evicted + v3t_evict(abud, sbud);
     return 0;
 }
@@ -1268,8 +1272,140 @@ fn rr_one(i: u64, sl: u64, ev0: u64) -> u64 {
     return ev;
 }
 
+// --- READER 2: a reader whose store view lags the table (store/v3_rt.tl
+// v3t_rd_lag_ok, node/state_disk3_rd.tl TL_D3R_LAG) ---------------------------
+// The owner's store (the ring) is finalized behind the table as disk3's
+// stager does: a done epoch (ctl word 96) that trails the ring's newest by a
+// random amount, and the owner's own view (rr_vview, at most done) bounds
+// eviction (v3t_evict_lim(view + 1)), as the node's lagging reads do. The
+// reader pins the table's epoch without waiting, keeps a view of the ring at
+// some done epoch d for up to 64 reads, answers misses from it when
+// v3t_rd_lag_ok says they hold, and checks every value it takes against the
+// ring at the epoch it pinned. Canaries 7 (the limit ignored), 8 (eviction's
+// sequence ignored) and 9 (the last wipe ignored) must fail.
+
+var rr_mode: u64;                // 1 exact (rr_one), 2 lagging
+var rr_vview: u64;               // the owner's view (eviction keeps what changed past it)
+var rr_lagd: u64;                // the reader's view: the ring's epoch d
+
+// After each commit's snapshot: the done epoch moves on at random (never
+// past the ring's newest, never so far behind that the ring overwrote it).
+fn rr_lag_done() -> u64 {
+    if rr_mode != 2 {
+        return 0;
+    }
+    let sh = rr_c(0);
+    let d = rr_c(12);
+    if sh > d + 400 {
+        d = sh - 400;
+    }
+    if rd_below(3) == 0 && sh > d {
+        d = d + rd_below(sh - d + 1);
+    }
+    store64(rr_ctl + 96, d);
+    return 0;
+}
+
+// Before each eviction: the owner's view moves on at random up to done, and
+// eviction keeps every entry stamped past it.
+fn rr_lag_lim() -> u64 {
+    if rr_mode != 2 {
+        return 0;
+    }
+    let d = rr_c(12);
+    if rd_below(2) == 0 && d > rr_vview {
+        rr_vview = rr_vview + rd_below(d - rr_vview + 1);
+    }
+    v3t_evict_lim(rr_vview + 1);
+    return 0;
+}
+
+// The reader's view moved to the newest done epoch, waiting (naps) until it
+// holds need; 0 when the run ended first.
+fn rr_lag_view(need: u64) -> u64 {
+    let it = 0;
+    while rr_c(12) < need && rr_c(1) == 0 && it < 100000000 fuel 100000000 {
+        v3t_rd_nap();
+        it = it + 1;
+    }
+    rr_lagd = rr_c(12);
+    if rr_lagd < need {
+        return 0;
+    }
+    return 1;
+}
+
+// One read as rr_one, with misses from the lagging view.
+fn rr_one_lag(i: u64, sl: u64, ev0: u64) -> u64 {
+    let ev = ev0;
+    let t = 0;
+    while t < 100000 fuel 100000 {
+        let s0 = v3t_rd_evseq();
+        let r = 0;
+        if sl == 0 {
+            r = v3t_rd_a(rd_ap(i), bufaddr(rr_out), ev);
+        } else {
+            r = v3t_rd_s(rd_ap(i), rd_sp(sl - 1), bufaddr(rr_v), ev);
+        }
+        rr_cinc(2);
+        if r == 1 {
+            rr_path = 0;
+            rr_cinc(3);
+            if sl == 0 {
+                rr_chk_a(i, ev);
+            } else {
+                rr_chk_s(i, sl - 1, ev);
+            }
+            return ev;
+        }
+        if r == 3 {
+            rr_cinc(6);
+        } else if r == 2 {
+            rr_cinc(5);
+            ev = v3t_rd_epoch();
+        } else {
+            let d = rr_lagd;
+            if sl == 0 {
+                rr_store_a_at(i, d);
+            } else {
+                let m = RD_SW0 + (i * RD_NS + sl - 1) * 4;
+                let k = 0;
+                while k < 4 fuel 4 {
+                    store64(bufaddr(rr_v) + 8 * k, rr_w(d, m + k));
+                    k = k + 1;
+                }
+            }
+            let isl = 0;
+            if sl != 0 {
+                isl = 1;
+            }
+            if rr_gone(d) == 0 && v3t_rd_lag_ok(ev, d, d, s0, isl) == 1 {
+                rr_path = 200;
+                rr_cinc(4);
+                if sl == 0 {
+                    rr_chk_a(i, ev);
+                } else {
+                    rr_chk_s(i, sl - 1, ev);
+                }
+                return ev;
+            }
+            rr_cinc(5);
+            ev = v3t_rd_epoch();
+            let need = v3t_rd_lag_need(ev, isl);
+            if rr_lag_view(need) == 0 {
+                return ev;
+            }
+        }
+        t = t + 1;
+    }
+    return ev;
+}
+
 fn rr_child() -> u64 {
     rd_rng = wadd(rd_rng, 0x5851F42D4C957F2D);
+    if rr_mode == 2 {
+        return rr_child_lag();
+    }
     let ev = v3t_rd_epoch();
     let left = 0;
     let n = 0;
@@ -1289,6 +1425,50 @@ fn rr_child() -> u64 {
     }
     syscall6(231, 0, 0, 0, 0, 0, 0);
     return 0;
+}
+
+fn rr_child_lag() -> u64 {
+    let ev = v3t_rd_epoch();
+    rr_lagd = rr_c(12);
+    let left = 0;
+    let n = 0;
+    while rr_c(1) == 0 && n < 100000000 fuel 100000000 {
+        if left == 0 {
+            // a fresh pin (the table's newest, no wait), sometimes a fresh view
+            ev = v3t_rd_epoch();
+            if rd_below(2) == 0 {
+                rr_lagd = rr_c(12);
+            }
+            left = 1 + rd_below(64);
+        }
+        left = left - 1;
+        let i = rd_below(RD_NA);
+        let sl = 0;
+        if rd_below(5) >= 2 {
+            sl = 1 + rd_below(RD_NS);
+        }
+        ev = rr_one_lag(i, sl, ev);
+        n = n + 1;
+    }
+    syscall6(231, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// The ring's account i at epoch d into rr_out (rr_store_a's layout).
+fn rr_store_a_at(i: u64, d: u64) -> u64 {
+    let o = bufaddr(rr_out);
+    let b = i * RD_AWD;
+    store64(o, rr_w(d, b));
+    store64(o + 8, rr_w(d, b + 1));
+    let k = 0;
+    while k < 4 fuel 4 {
+        store64(o + 16 + 8 * k, rr_w(d, b + 2 + k));
+        store64(o + 48 + 8 * k, rr_w(d, b + 6 + k));
+        store64(o + 80 + 8 * k, rr_w(d, b + 10 + k));
+        k = k + 1;
+    }
+    store64(o + 112, 0);
+    return d;
 }
 
 fn rr_start() -> u64 {
@@ -1416,7 +1596,11 @@ fn main() -> u64 {
         }
         i = i + 1;
     }
-    if rd_argn(4, 0) == 1 {
+    rr_mode = rd_argn(4, 0);
+    if rr_mode == 1 || rr_mode == 2 {
+        if rr_mode == 2 {
+            v3t_evict_lim(1);
+        }
         rr_start();
     }
     rd_step = 0;
@@ -1458,6 +1642,10 @@ fn main() -> u64 {
         rd_bad(21, v3t_stat(2), v3t_stat(3), v3t_stat(7), 0);
     }
     // everything evicted (clean, two CLOCK rounds), then refilled
+    if rr_mode == 2 {
+        store64(rr_ctl + 96, rr_c(0));
+        rr_vview = rr_c(0);
+    }
     rd_evict(0, 0);
     if v3t_stat(0) != 0 || v3t_stat(1) != 0 {
         rd_bad(22, 0, 0, v3t_stat(0), v3t_stat(1));

@@ -753,6 +753,18 @@ fn d3x_pin_wait(ev: u64) -> u64 {
     return 0;
 }
 
+// The stager's epochs for a reader whose view lags the table
+// (node/state_disk3_rd.tl TL_D3R_LAG): the last it finalized (a view taken
+// after reading it holds every block up to it) and the one it is
+// finalizing (a view taken before reading it holds none past it).
+fn d3x_done() -> u64 {
+    return d3x_cr(D3X_DONE);
+}
+
+fn d3x_started() -> u64 {
+    return d3x_cr(D3X_STARTED);
+}
+
 // The mempool process: a read of the store at the view taken for epoch ev
 // holds when the stager has not started a later block (its view is ev's).
 fn d3x_miss_ok(ev: u64) -> u64 {

@@ -16,7 +16,11 @@
 # while the owner commits, evicts and reuses entries; every value it takes
 # must be the committed state at the epoch it pinned. Canaries 4 (the
 # reader ignores the seqlock) and 5 (it trusts a miss the store answered
-# from a view past its epoch) must fail with a reader too. Batched probes
+# from a view past its epoch) must fail with a reader too. A lagging reader
+# (READER=2: misses from a store view behind the table, as the split mempool
+# process reads with TL_D3R_LAG=1) again, seeds 1..SEEDS and two long runs;
+# canaries 7 (it ignores eviction's limit), 8 (eviction's sequence: long
+# runs) and 9 (the last committed wipe) must fail with it. Batched probes
 # (v3t_afind_many / v3t_sfind_many) of every key and some absent ones equal
 # the single probes at every full check; canary 6 (a group's first key
 # lost) must fail.
@@ -101,6 +105,29 @@ done
 rone 103 $((STEPS * 20))
 rone $base $STEPS
 echo "v3_rt: reader: $rl"
+# the lagging reader (READER 2): misses from a store view behind the table
+lone() {
+    out=$(run "$T/v3_rt_dst" "$1" "$2" 0 2 2>&1); rc=$?
+    last=$(echo "$out" | tail -n 1)
+    rl=$(echo "$out" | grep '^rd reads=' | tail -n 1)
+    runs=$((runs + 1))
+    case "$last" in
+        *" fail=0") [ $rc -eq 0 ] && case "$rl" in "rd reads="[1-9]*) return 0 ;; esac ;;
+    esac
+    echo "v3_rt FAIL lagging reader seed $1 steps $2 rc=$rc: $last / $rl"
+    echo "$out" | grep '^rd fail' | head -n 3
+    fail=1
+    return 1
+}
+s=1
+while [ $s -le $SEEDS ]; do
+    lone $s $STEPS
+    s=$((s + 1))
+done
+lone 104 $((STEPS * 20))
+lone 105 $((STEPS * 20))
+lone $base $STEPS
+echo "v3_rt: lagging reader: $rl"
 [ $fail -eq 0 ] && echo "v3_rt: runs=$runs ok"
 "$TLC" build0 $(sed 's|^|src-tl/|' src-tl/tests/v3_rt_fork.files) -o "$T/v3_rt_fork" >/dev/null || { echo "v3_rt: fork build FAILED"; exit 1; }
 fk=0
@@ -114,12 +141,15 @@ for m in 0 1 2 3 4 5 6; do
     done
 done
 echo "v3_rt: one writer: $fk runs, last: $(echo "$out" | tail -n 1)"
-for c in 1 2 3 4 5 6; do
+for c in 1 2 3 4 5 6 7 8 9; do
     s=1; caught=0
-    rd=0
+    rd=0; st=$STEPS
     [ $c -ge 4 ] && rd=1
+    # 7-9: the lagging reader; 8 (a probe under eviction's shift) needs long runs
+    [ $c -ge 7 ] && rd=2
+    [ $c -eq 8 ] && st=$((STEPS * 20))
     while [ $s -le 40 ] && [ $caught = 0 ]; do
-        out=$(run "$T/v3_rt_dst" $s $STEPS $c $rd 2>&1); rc=$?
+        out=$(run "$T/v3_rt_dst" $s $st $c $rd 2>&1); rc=$?
         case "$out" in *" fail=0") [ $rc -eq 0 ] || caught=$s ;; *) caught=$s ;; esac
         s=$((s + 1))
     done

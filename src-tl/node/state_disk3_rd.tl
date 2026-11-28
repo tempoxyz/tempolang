@@ -68,6 +68,17 @@ const D3R_CSB = 6291456;
 var d3r_on: u64;             // 1: this process reads as a forked reader
 var d3r_ev: u64;             // the pinned epoch
 var d3r_vev: u64;            // the epoch the store view was moved at, + 1 (0 none)
+// TL_D3R_LAG=1 (with the stager): misses from a store view behind the table,
+// no wait on the stager at a pin (store/v3_rt.tl v3t_rd_lag_ok)
+var d3r_lag: u64;
+var d3r_vd: u64;             // the view holds every block up to this epoch
+var d3r_vu: u64;             // and none past this one (while no adoption moved it)
+var d3r_vad: u64;            // v2e_adoptions() when it was taken (sd2r_begin moves it after one)
+var d3r_s0: u64;             // eviction's sequence before the current probe
+var d3r_kslot: u64;          // the current read: 1 a slot, 0 an account
+var d3r_n_wait: u64;         // pins that waited for the stager
+var d3r_n_lag: u64;          // misses answered from a view behind the pinned epoch
+var d3r_k_lag: [u8; 16] = "TL_D3R_LAG=";
 var d3r_inblk: u64;
 var d3r_wp: u64;
 var d3r_ab: u64;
@@ -105,7 +116,8 @@ var d3r_n_hs1: u64;
 
 // Counters: 0 reads, 1 store reads, 2 views pinned again, 3 torn copies,
 // 4 has_storage answered 1 over zeroed slots, 5 store reads the cache
-// answered.
+// answered, 6 pins that waited for the stager, 7 misses answered from a
+// view behind the pinned epoch (TL_D3R_LAG).
 @total fn d3r_stat(i: u64) -> u64 {
     if i == 0 {
         return d3r_n_reads;
@@ -122,6 +134,12 @@ var d3r_n_hs1: u64;
     if i == 5 {
         return d3r_n_chit;
     }
+    if i == 6 {
+        return d3r_n_wait;
+    }
+    if i == 7 {
+        return d3r_n_lag;
+    }
     return d3r_n_hs1;
 }
 
@@ -132,8 +150,16 @@ var d3r_n_hs1: u64;
 fn d3r_pin() -> u64 {
     let ev = v3t_rd_epoch();
     d3r_ev = ev;
+    if d3r_lag == 1 {
+        // no wait: the view moves on only to what the stager finalized
+        d3r_lag_view(0);
+        return ev;
+    }
     if d3r_vev != wadd(ev, 1) {
         // the stager's store at ev before a view of it (node/state_disk3_stx.tl)
+        if d3x_on == 1 && d3x_done() < ev {
+            d3r_n_wait = wadd(d3r_n_wait, 1);
+        }
         d3x_pin_wait(ev);
         sd2r_advance();
         d3r_vev = wadd(ev, 1);
@@ -141,14 +167,80 @@ fn d3r_pin() -> u64 {
     return ev;
 }
 
+// TL_D3R_LAG: the store view moved on to the stager's newest when it
+// finalized past the view (or a merge was adopted since), after waiting until
+// it finalized need (0: never waits; a miss's rule asks for more only after
+// eviction's limit passed the view or a wipe committed past it).
+fn d3r_lag_view(need: u64) -> u64 {
+    if d3x_done() < need {
+        d3r_n_wait = wadd(d3r_n_wait, 1);
+        d3x_pin_wait(need);
+    }
+    let d = d3x_done();
+    if d3r_vev != 0 && d == d3r_vd && v2e_adoptions() == d3r_vad {
+        return 0;
+    }
+    d3r_vad = v2e_adoptions();
+    sd2r_advance();
+    d3r_vd = d;
+    d3r_vu = d3x_started();
+    d3r_vev = 1;
+    return 0;
+}
+
 // A store read at the view taken for ev holds: the store's epoch still ev
 // (store/v3_rt.tl), or with the stager its started epoch
 // (node/state_disk3_stx.tl).
 fn d3r_miss_ok(ev: u64) -> u64 {
+    if d3r_lag == 1 {
+        let u = d3r_vu;
+        if v2e_adoptions() != d3r_vad {
+            // an adoption since the view: sd2r_begin may have moved it on
+            u = d3x_started();
+        }
+        if v3t_rd_lag_ok(ev, d3r_vd, u, d3r_s0, d3r_kslot) == 1 {
+            if d3r_vd < ev {
+                d3r_n_lag = wadd(d3r_n_lag, 1);
+            }
+            return 1;
+        }
+        return 0;
+    }
     if d3x_on == 1 {
         return d3x_miss_ok(ev);
     }
     return v3t_rd_miss_ok(ev);
+}
+
+// TL_D3R_LAG: before a probe whose miss the store may answer (eviction's
+// sequence, store/v3_rt.tl v3t_rd_evseq), k 1 a slot, 0 an account.
+fn d3r_probe(k: u64) -> u64 {
+    if d3r_lag == 1 {
+        d3r_kslot = k;
+        d3r_s0 = v3t_rd_evseq();
+    }
+    return 0;
+}
+
+// TL_D3R_LAG: the view at the pinned epoch exactly (waits for the stager;
+// pins newer when the view holds a block past it), for a store read no lag
+// rule covers (has_storage's stored storage root).
+fn d3r_exact() -> u64 {
+    if d3r_lag != 1 {
+        return 0;
+    }
+    let t = 0;
+    while t < D3R_TRIES fuel D3R_TRIES {
+        d3r_lag_view(d3r_ev);
+        if d3r_vu <= d3r_ev && v2e_adoptions() == d3r_vad {
+            return 0;
+        }
+        d3r_n_repin = wadd(d3r_n_repin, 1);
+        d3r_ev = v3t_rd_epoch();
+        t = t + 1;
+    }
+    exit(98);
+    return 0;
 }
 
 // Its private overlay, mapped once (in this process only).
@@ -183,6 +275,10 @@ fn d3r_start(slot: u64) -> u64 {
     d3r_init();
     d3r_on = 1;
     d3r_vev = 0;
+    d3r_lag = 0;
+    if d3x_on == 1 {
+        d3r_lag = d3s_env(bufaddr(d3r_k_lag), 11, d3_env_read(), 0);
+    }
     d3r_pin();
     return 0;
 }
@@ -355,6 +451,10 @@ fn d3r_again(r: u64, t: u64) -> u64 {
     } else {
         d3r_n_repin = wadd(d3r_n_repin, 1);
         d3r_pin();
+        if d3r_lag == 1 && r == 0 {
+            // a miss the view could not answer: what it must hold now
+            d3r_lag_view(v3t_rd_lag_need(d3r_ev, d3r_kslot));
+        }
     }
     if t > 16 {
         v2wd_nap(20);
@@ -370,6 +470,7 @@ fn d3r_again(r: u64, t: u64) -> u64 {
     d3r_n_reads = wadd(d3r_n_reads, 1);
     let t = 0;
     while t < D3R_TRIES fuel D3R_TRIES {
+        d3r_probe(0);
         let r = v3t_rd_a(addr, out, d3r_ev);
         if r == 1 {
             return 0;
@@ -420,6 +521,7 @@ fn d3r_again(r: u64, t: u64) -> u64 {
     d3r_n_reads = wadd(d3r_n_reads, 1);
     let t = 0;
     while t < D3R_TRIES fuel D3R_TRIES {
+        d3r_probe(1);
         let r = v3t_rd_s(addr, slot, out32, d3r_ev);
         if r == 1 {
             return 0;
@@ -619,8 +721,10 @@ fn d3r_abort() -> u64 {
     d3r_cacct(addr20, c);
     let st = v3t_r(c, 128, 112);
     if st == 0 {
-        // unknown in the table: the store's storage root
+        // unknown in the table: the store's storage root (at the pinned
+        // epoch exactly: no lag rule covers a storage root)
         st = 1;
+        d3r_exact();
         if sd2r_account(addr20, bufaddr(d3r_v2a)) == 1 && v3t_eq32(bufaddr(d3r_v2a), 136, 72, bufaddr(d3_eroot), 32, 0) == 0 {
             st = 2;
         }

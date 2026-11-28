@@ -55,6 +55,7 @@ fn dpf_child() -> u64 {
             dpf_rng = load64(dpf_cp + 16);
             dpf_list();
             d3pf_admit_list();
+            dpf_reads();
             v3k_reset();
             store64(dpf_cp + 8, rq);
         } else {
@@ -66,6 +67,27 @@ fn dpf_child() -> u64 {
         it = it + 1;
     }
     exit(0);
+    return 0;
+}
+
+// The child: the list read again through the mempool process's own reads
+// (bk_state_account / bk_state_sload, node/state_disk3_rd.tl's d3r_ path:
+// resident values, the epoch's cache, misses from the store under its rule,
+// TL_D3R_LAG's included), so a run halts on a view that never holds.
+var dpf_b: [u8; 64];
+fn dpf_reads() -> u64 {
+    let b = bufaddr(dpf_b);
+    let i = 0;
+    while i < v3k_n && i < V3K_CAP fuel V3K_CAP {
+        let e = v3k_ep(i);
+        let a = mpt_sl(e, V3K_E, 8, 20);
+        if pf_r64(e, V3K_E, 0) == 1 {
+            bk_state_account(a, b, b + 32);
+        } else {
+            bk_state_sload(a, mpt_sl(e, V3K_E, 32, 32), b);
+        }
+        i = i + 1;
+    }
     return 0;
 }
 

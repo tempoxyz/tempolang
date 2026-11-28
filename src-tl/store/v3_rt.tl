@@ -96,7 +96,7 @@ const V3T_CNTM = 268435440;      // the change count's bits
 const V3T_SQM = 18446744073709551608; // the seqlock's bits (busy, count, stamp)
 const V3T_STS = 28;              // the stamp's shift
 const V3T_STMAX = 68719476735;   // stamps (36 bits)
-const V3T_HDB = 4096;            // the shared header: 0 the table's epoch | 8 the store's
+const V3T_HDB = 4096;            // the shared header: 0 the table's epoch | 8 the store's | 16 eviction's sequence (odd while it moves index cells) | 24 the last epoch that committed a wipe | 32 eviction's stamp limit (v3t_evict_lim)
 
 // An overlay slot (a pending block): never a block number or an entry.
 unit V3Ov;
@@ -168,15 +168,18 @@ var v3t_tip: u64;                        // the sealed slot the state stands on 
 var v3t_n_evict_a: u64;
 var v3t_n_evict_s: u64;
 var v3t_n_wscan: u64;
-var v3t_canary: u64;                     // tests only: 1 a read ignores the wipe, 2 a revert keeps created versions, 3 eviction drops a dirty entry, 4 a reader ignores the seqlock, 5 a reader trusts every miss, 6 a batched probe loses a group's first key
+var v3t_canary: u64;                     // tests only: 1 a read ignores the wipe, 2 a revert keeps created versions, 3 eviction drops a dirty entry, 4 a reader ignores the seqlock, 5 a reader trusts every miss, 6 a batched probe loses a group's first key, 7 a lagging reader ignores eviction's limit, 8 its sequence, 9 a lagging slot read ignores the last wipe
 // forked readers
 var v3t_hdr: u64;                        // V3T_HDB, shared
-var v3t_evlim: u64;                      // eviction's stamp limit (v3t_evict_lim; 0 none)
+var v3t_evlim: u64;                      // eviction's stamp limit (v3t_evict_lim; 0 none; published at 32)
+var v3t_evseq: u64;                      // eviction passes * 2 (published at 16; odd during one)
+var v3t_wep: u64;                        // the last epoch whose commit carried a wipe (published at 24)
 var v3t_epoch: u64;                      // commits so far (published at 0)
 var v3t_sepoch: u64;                     // the store's epoch (published at 8): v3t_epoch, or one more while a block finalizes
 var v3t_nst: u64;                        // the stamp a commit gives what it changes
 var v3t_slow: u64;                       // tests only: spins inside each change, so readers meet it
 var v3t_slowx: u64;
+var v3t_ts: [u8; 16];                    // v3t_rd_nap's timespec
 var v3t_wof0: u64;                       // the owner's handle page (v3t_wof, in v3t_init)
 var v3t_m_own: [u8; 64] = "\nv3_rt: an insert outside the table's owner (forked), site ";
 const V3T_E_OWN = 92;                    // v3t_own's exit
@@ -1671,6 +1674,8 @@ fn v3t_commit1(x: u64) -> u64 {
     if v3t_sepoch < v3t_epoch {
         v3t_store_set(v3t_epoch);
     }
+    // before the epoch: a reader that pins it sees its wipes
+    v3t_w(v3t_hd(), V3T_HDB, 24, v3t_wep);
     v3t_w(v3t_hd(), V3T_HDB, 0, v3t_epoch);
     return 0;
 }
@@ -1691,6 +1696,7 @@ fn v3t_commit1(x: u64) -> u64 {
         v3t_cp32(p, V3T_AE, 128, q, V3T_AV, 96);
         v3t_cp32(p, V3T_AE, 160, q, V3T_AV, 128);
         if v3t_r(q, V3T_AV, 40) != 0 {
+            v3t_wep = v3t_nst;
             v3t_w(p, V3T_AE, 192, 0);
             if v3t_r(p, V3T_AE, 200) > 0 {
                 v3t_wipe_scan(e);
@@ -1863,6 +1869,7 @@ fn v3t_ix_del(six: u64, h: u64, e: u64) -> u64 {
         if dh >= dj {
             v3t_ixw(six, hole, c);
             hole = j;
+            v3t_spin();
         }
         j = (j + 1) & m;
         n = n + 1;
@@ -1893,15 +1900,36 @@ fn v3t_ixw(six: u64, i: u64, c: u64) -> u64 {
 // evicted (0: no limit): disk3's stager (node/state_disk3_stx.tl) finalizes
 // blocks after the table commits them, and the node reads the store at a
 // view that holds every block before lim only.
+// Published (header word 32) for forked readers whose store view lags the
+// table (v3t_rd_lag_ok).
 fn v3t_evict_lim(lim: u64) -> u64 {
     v3t_evlim = lim;
-    return 0;
+    return v3t_w(v3t_hd(), V3T_HDB, 32, lim);
+}
+
+// Eviction's sequence word (header 16) one more: odd while a pass may move
+// index cells (v3t_ix_del's backward shift can hide a resident key from a
+// forked reader's probe meanwhile), even after it.
+fn v3t_evmark() -> u64 {
+    v3t_evseq = wadd(v3t_evseq, 1);
+    return v3t_w(v3t_hd(), V3T_HDB, 16, v3t_evseq);
 }
 
 fn v3t_evict(abud: u64, sbud: u64) -> u64 {
     if v3t_open != V3T_NONE {
         return 0;
     }
+    if v3t_sn <= sbud && v3t_an <= abud {
+        return 0;
+    }
+    v3t_evmark();
+    let gs = v3t_evict_ss(sbud);
+    let got = wadd(gs, v3t_evict_aa(abud));
+    v3t_evmark();
+    return got;
+}
+
+fn v3t_evict_ss(sbud: u64) -> u64 {
     let got = 0;
     let steps = 0;
     let lim = wmul(v3t_shw, 2);
@@ -1914,6 +1942,11 @@ fn v3t_evict(abud: u64, sbud: u64) -> u64 {
         got = wadd(got, v3t_evict_s1(e));
         steps = steps + 1;
     }
+    return got;
+}
+
+fn v3t_evict_aa(abud: u64) -> u64 {
+    let got = 0;
     let k = 0;
     let lim2 = wmul(v3t_ahw, 2);
     while v3t_an > abud && v3t_ahw > 0 && k < lim2 && k < V3T_AMAX2 fuel V3T_AMAX2 {
@@ -2185,6 +2218,7 @@ fn v3t_rd_miss_ok(ev: u64) -> u64 {
                 return v3t_rd_end(w1, v3t_r(p, V3T_AE, 0), ev);
             }
         }
+        v3t_spin();
         i = wadd(i, 1);
         n = n + 1;
     }
@@ -2211,6 +2245,7 @@ fn v3t_rd_miss_ok(ev: u64) -> u64 {
                 return v3t_rd_end(w1, v3t_r(p, V3T_SE, 0), ev);
             }
         }
+        v3t_spin();
         i = wadd(i, 1);
         n = n + 1;
     }
@@ -2227,6 +2262,83 @@ fn v3t_rd_miss_ok(ev: u64) -> u64 {
         return 2;
     }
     return 1;
+}
+
+// --- forked readers whose store view lags the table (node/state_disk3_rd.tl
+// TL_D3R_LAG) ---------------------------------------------------------------------
+// A reader that pins the table's epoch ev but answers a miss from a store
+// view behind it (the stager finalizes blocks after the table commits them,
+// node/state_disk3_stx.tl) waits for nobody: the miss is the committed value
+// at ev when no block in (view, ev] changed the key. Every key a committed
+// block changes is resident at the commit (it has a version), and eviction
+// drops only entries stamped below its limit (v3t_evict_lim, published at
+// 32), so a key the probe did not find last changed below that limit; the
+// view holds every block up to d, so the answer holds when the limit - 1 <= d,
+// the probe saw every resident key (eviction's sequence, published at 16,
+// even and unchanged around the probe and the store read: its backward shift
+// moves cells), the view holds no block past ev (u <= ev; else pin newer),
+// and, for a slot, no wipe committed in (d, ev] (published at 24: a committed
+// destroy changes slots that were never resident).
+
+// Eviction's sequence before such a probe: even (waits while a pass runs,
+// between the owner's blocks).
+fn v3t_rd_evseq() -> u64 {
+    let s = v3t_r(v3t_hd(), V3T_HDB, 16);
+    let it = 0;
+    while (s & 1) == 1 && v3t_canary != 8 && it < 100000000 fuel 100000000 {
+        v3t_rd_nap();
+        s = v3t_r(v3t_hd(), V3T_HDB, 16);
+        it = it + 1;
+    }
+    if (s & 1) == 1 && v3t_canary != 8 {
+        return v3t_halt(V3T_HALT);
+    }
+    return s;
+}
+
+@trusted("raw syscall: nanosleep(2) of the 20 us timespec it writes into its own 16-byte v3t_ts; the result ignored; writes nothing else") fn v3t_rd_nap() -> u64 {
+    store64(bufaddr(v3t_ts), 0);
+    store64(bufaddr(v3t_ts) + 8, 20000);
+    syscall6(35, bufaddr(v3t_ts), 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// A miss (slot 1: of a slot) answered by a store view holding every block
+// up to d and none past u, its probe after v3t_rd_evseq gave s0: 1 when the
+// answer is the committed value at ev; 0 not (pin the table's newest epoch,
+// move the view on if it moved, and read again; v3t_rd_lag_need says what
+// the view must hold).
+fn v3t_rd_lag_ok(ev: u64, d: u64, u: u64, s0: u64, slot: u64) -> u64 {
+    if u > ev || d > u {
+        return 0;
+    }
+    if v3t_canary != 8 && v3t_r(v3t_hd(), V3T_HDB, 16) != s0 {
+        return 0;
+    }
+    if v3t_canary != 7 && v3t_rd_lag_need(ev, slot) > d {
+        return 0;
+    }
+    return 1;
+}
+
+// The oldest block a lagging view must hold for a miss at ev (slot 1: of
+// a slot) to hold: eviction's limit - 1 (at most ev: with no limit, or one
+// past ev, the view must be ev's), and for a slot the last wipe committed
+// (past ev it may hide one at or before ev: then past ev, so the reader pins
+// newer).
+fn v3t_rd_lag_need(ev: u64, slot: u64) -> u64 {
+    let lim = v3t_r(v3t_hd(), V3T_HDB, 32);
+    let need = ev;
+    if lim != 0 && wsub(lim, 1) < ev {
+        need = wsub(lim, 1);
+    }
+    if slot == 1 && v3t_canary != 9 {
+        let w = v3t_r(v3t_hd(), V3T_HDB, 24);
+        if w > need {
+            need = w;
+        }
+    }
+    return need;
 }
 
 // The budgets v3t_init derived (entries).

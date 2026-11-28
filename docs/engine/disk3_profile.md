@@ -292,3 +292,57 @@ The first row of each config ran with perf attached.
     (wip/w2-union-carry, which the owner's v2l_drop could use).
   - The fix would be the stager publishing its own union with each view.
 
+
+## 10 vs 75 GiB (d3scale, 2026-11-27, late night)
+
+Data: m4-metal-large FRA, EPYC 9254 at 4.15 GHz, CPUS=0-7 MEM_CAP=24G COLD=1, TXGEN_PIPES=4, 50k
+offered, 60 s phases, main ce3170ca, N=2, loadprof run.sh with perf on the serial thread (psamp's 1 s
+snapshots of every process and 10 ms of the serial thread; the node logs' stats lines; symbols
+m2b-val.syms). Results: 10 GiB cold 23,960 / 23,947, warm 23,356 / 23,684; 75 GiB cold 21,728 / 21,914,
+warm 18,489 / 18,139 tx/s.
+
+Nothing is saturated at 75 GiB: the serial thread idles more (np_poll 28% cold at 10 GiB, 31.5% cold and
+40.4% warm at 75), the pool runs dry between blocks, and the RPC hold (pool past two blocks) engaged for
+16.4 s of the 10 GiB cold phase and 16.2 s at 75 cold but **0.13 / 0.16 s in the last 24 / 30 s of the
+75 GiB warm phase**: intake is the cap there, and the closed-loop sender turns each stall of the RPC into a lower
+offered rate. Where intake goes (the mempool process admits every transaction before the RPC answers;
+psamp's in-phase samples of its one thread, both runs):
+
+| | 10 cold | 10 warm | 75 cold | 75 warm |
+|---|---|---|---|---|
+| running | 61-73% | 64-72% | 63% | 45-60% |
+| d3x_pin_wait (waits for the stager's epoch) | 10-14% | 10-11% | 10-11% | 12-23% |
+| pread of the store (v2d_read, D and R) | 0 | 0 | 0 | 10-20% |
+| RPC polls over 200 ms (sum per phase, node log max_us) | 1.9-2.1 s | 2.2-3.4 s | 6.0-6.6 s | 4.7-5.8 s |
+| longest RPC poll | 0.50 s | 0.45 s | 1.41 s | 1.77 s |
+
+- **The long stalls are the stager's merge adoptions.** Every ~10 s the stager reaps a merge and adopts it
+  (store/v2_merge.tl v2m_adopt: the whole index read again, every page it names marked, the free list
+  rebuilt; then each reader reloads its index, store/v2.tl v2_rd_load). The stager spends 0.6-1.3 s of
+  CPU and 110-160k minor faults on each at 75 GiB against 0.4-0.5 s and ~55k at 10 GiB, finalizes
+  nothing meanwhile, and the mempool process's next pin waits in d3x_pin_wait for it: every intake stall
+  over 0.5 s at 75 GiB falls within a second of an adoption (stalls at 21.7, 32.7, 42.6, 51.9, 61.9 s of
+  the first run; the stager's adoption samples at 22.2, 33.3, 42.4, 51.4, 62.5 s).
+- **The waits are a tax at 10 GiB too:** 10-14% of the mempool process's time, at every epoch it pins
+  (it waits until the stager finalized the block the table just committed).
+- **75 GiB warm adds reads from the device.** The warm phase signs from a fresh set of senders and pays
+  random recipients; its merges (forked by the stager) run 2-10 s, 23% of it in D on v2d_read, and the
+  mempool process's admission misses (one pread chain per transaction, before the answer) block 10-20%
+  of its time. The 24G cgroup is at its cap at both sizes (25.77 GB peak, page cache included); over the
+  75 GiB warm phase the mempool process grows 4.9 -> 6.9 GB and the validator 7.3 -> 8.1 GB.
+- Not the cap: the front workers (75-81% S in epoll), the sender recovery workers (88-96% S), r3's
+  workers (85-93% S on their futex), the serial thread's CPU per transaction (26.9 -> 27.7 us).
+
+Cut (W1, behind TL_D3R_LAG, docs/engine/disk3.md 11): the mempool process pins the table's epoch without
+waiting for the stager and answers misses from a view behind it under v3t_rd_lag_ok. Asks: W2, an
+adoption that does not read the whole index again (only the chunks the merge rewrote, or the merge child
+exporting them), and readers that take the new view's index the same way; W4, admission's read-ahead
+(d3pf_admit, flushed after the slice validated today) issued before the slice validates, so
+pl_validate's misses hit the page cache instead of a pread chain per transaction.
+
+Startup (ce3170ca): ready went 2.43 -> 5.45 s with r3's warm-up, which the store's open waits for (2.15 s
+at 75 GiB, "state_disk3: r3 warm-up done ms 2153"). The warm-up only reveals and hashes the Nonce
+precompile's trie in r3's workers' idle time and never touches the root block, so nothing has to wait for
+it: TL_D3_WARM_BG=1 posts it and goes on, and d3_idle logs "r3 warm-up done (background) ms N" once it is
+done. Default unchanged until the box A/B: it keeps the warm-up's gain only if the warm-up ends before the
+first loaded blocks, which the bench's idle gap after ready gives it.
