@@ -1927,7 +1927,8 @@ first table's): neither was rerun here.
   not landed) changed nothing measurable (bloat1gf 372 / 432 tx/s against
   388 / 385): by then the state differs. That is M2's one root per block and
   M3's batched rehash (keccak256_many), root workers and resident top.
-- **A dirty bucket costs its leaf count.** store/drivers/v2_bench.tl on a
+- **A dirty bucket costs its leaf count.** A per-block engine bench (since
+  deleted; store/drivers/v2_root_bench.tl times roots now) on a
   hosted Hand (two owners of 1.6M slots, 1,800 slot writes a block): root
   1.1 s with ~390 leaves per bucket (18k page reads, 235k branch hashes)
   against 0.11 s with ~24 (`TL_V2_BUCKET=32`); commit ~0.1 s either way
