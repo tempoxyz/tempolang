@@ -6,8 +6,8 @@
 # (1) every crypto library links together in one program; (2) no top-level
 # var/const/fn/struct name of a crypto library is defined by any other
 # library under src-tl/ (drivers, tests, programs with main and the node's
-# crypto stubs and the bench-backend*
-# benchmark copies are skipped).  usage: tests/crypto/clash.sh [TLC]
+# crypto stubs and the bench-backend
+# benchmark are skipped).  usage: tests/crypto/clash.sh [TLC]
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
