@@ -3169,6 +3169,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_sys.tl` | `xo_wait4` | raw syscall: wait4(pid, xo_wst, nohang ? WNOHANG : 0, NULL), the status into its own 8-byte xo_wst, copied to xo_wstat |
 | `src-tl/xe/xe_sys.tl` | `xo_allowed` | raw syscall: sched_getaffinity(0, 128, xo_amask) into its own 128-byte global array, zeroed first |
 | `src-tl/xe/xe_sys.tl` | `xo_environ` | raw syscalls: open(2) of the NUL-terminated path in its own xo_envp read-only, read(2) into the caller's cap bytes at b (its declared span), close(2) |
+| `src-tl/xe/xe_sys.tl` | `xo_readf` | raw syscalls: open(2) of the path in its own 128-byte xo_path read-only (xo_path_put keeps byte 127 NUL), read(2) of at most 63 bytes into its own 64-byte xo_fbuf, close(2) |
 | `src-tl/xe/xe_topo.tl` | `xn_sh` | xn_sh0 is 0 or the XN_SHB-byte shared mapping xn_init made with xo_map (its only assignment); halts on 0 |
 | `src-tl/xe/xe_topo.tl` | `xn_wp` | xn_sh() maps XN_SHB bytes; i <= XN_SHB - 8 is checked (halts otherwise), so the word at sh + i lies inside it |
 <!-- trusted:end -->

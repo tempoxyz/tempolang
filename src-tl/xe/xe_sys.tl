@@ -364,3 +364,97 @@ var xo_envp: [u8; 24] = "/proc/self/environ";
     return n;
 }
 
+
+// A small file whose NUL-terminated path is in xo_path (xo_path_put
+// builds it) into xo_fbuf: its length, 0 when it cannot be read.
+var xo_path: [u8; 128];
+var xo_fbuf: [u8; 64];
+@trusted("raw syscalls: open(2) of the path in its own 128-byte xo_path read-only (xo_path_put keeps byte 127 NUL), read(2) of at most 63 bytes into its own 64-byte xo_fbuf, close(2)") fn xo_readf() -> u64 {
+    xo_path[127] = 0;
+    let fd = syscall6(2, bufaddr(xo_path), 0, 0, 0, 0, 0);
+    if xo_bad(fd) == 1 {
+        return 0;
+    }
+    let r = syscall6(0, fd, bufaddr(xo_fbuf), 63, 0, 0, 0);
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    if xo_bad(r) == 1 || r > 63 {
+        return 0;
+    }
+    return r;
+}
+
+// Byte i of xo_path (i < 127; the path ends at the first NUL).
+@total fn xo_path_put(i: u64, c: u64) -> u64 {
+    if i < 127 {
+        xo_path[i] = c & 255;
+    }
+    return 0;
+}
+
+var xo_l3a: [u8; 32] = "/sys/devices/system/cpu/cpu";
+var xo_l3b: [u8; 24] = "/cache/index3/id";
+
+// The id of the L3 cache CPU cpu sits behind (CPUs with one id share an
+// L3: one CCD on Zen), from sysfs; XO_NOL3 when it cannot be read.
+const XO_NOL3 = 18446744073709551615;
+@total fn xo_l3id(cpu: u64) -> u64 {
+    if cpu >= 1024 {
+        return XO_NOL3;
+    }
+    let n = 0;
+    let i = 0;
+    while i < 32 && xo_l3a[i] != 0 fuel 32 {
+        xo_path_put(n, xo_l3a[i]);
+        n = wadd(n, 1);
+        i = i + 1;
+    }
+    // the CPU's decimal digits (at most 4)
+    let started = 0;
+    let k = 0;
+    while k < 4 fuel 4 {
+        let d = 1;
+        if k == 0 {
+            d = 1000;
+        } else if k == 1 {
+            d = 100;
+        } else if k == 2 {
+            d = 10;
+        }
+        let q = (cpu / d) % 10;
+        if q != 0 || started == 1 || k == 3 {
+            xo_path_put(n, '0' + q);
+            n = wadd(n, 1);
+            started = 1;
+        }
+        k = k + 1;
+    }
+    i = 0;
+    while i < 24 && xo_l3b[i] != 0 fuel 24 {
+        xo_path_put(n, xo_l3b[i]);
+        n = wadd(n, 1);
+        i = i + 1;
+    }
+    xo_path_put(n, 0);
+    let len = xo_readf();
+    if len == 0 {
+        return XO_NOL3;
+    }
+    let v = 0;
+    let got = 0;
+    i = 0;
+    while i < len && i < 64 fuel 64 {
+        let c = xo_fbuf[i];
+        if c >= '0' && c <= '9' && v < 100000000 {
+            v = v * 10 + (c - '0');
+            got = 1;
+        } else {
+            break;
+        }
+        i = i + 1;
+    }
+    if got == 0 {
+        return XO_NOL3;
+    }
+    return v;
+}
+

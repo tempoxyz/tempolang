@@ -39,6 +39,13 @@
 // is hot (xn_crowded) every wait spins a few polls only and then sleeps on
 // its futex, so nothing spins against a process it waits for.
 //
+// Rings: xn_qnew makes a ring like xq_new and adds xn_set_xopt's options
+// when its two ends are pinned behind different L3 caches (xn_cross, from
+// sysfs at xn_init: CPUs 0-5 vs 6-11 on the bench box). The shard pool
+// (xn_pool) has the phase-A barrier and the shards' credit-delta rings;
+// xn_pool_ws adds one write-set ring per shard to L (xe_st.tl's XS_SLE
+// slots, taken with xw_take).
+//
 // Startup (xn_init, then the caller maps its rings with the role ids, then
 // xn_start): everything shared is mapped before the first fork; each role
 // is forked exactly once, sets PR_SET_PDEATHSIG (it dies with the
@@ -434,6 +441,7 @@ var xn_m_hot: [u8; 40] = "\nxe_topo: bad table: a hot role shares ";
             xn_pcpu[a] = xo_cpu_nth(c % xn_ncpu);
             xn_folded = 1;
         }
+        xn_l3[a] = xo_l3id(xn_pcpu[a]);
         a = a + 1;
     }
     a = 1;
@@ -1171,6 +1179,7 @@ var xn_lgen: u64;         // the last command generation this shard took
 var xn_pgen: u64;         // L: the last generation posted
 var xn_dq: [u64; 256];    // delta ring from shard i to shard j at 16 i + j (+1; 0: none)
 var xn_bar: u64;          // the phase-A barrier (xn_pool)
+var xn_ws: [u64; 16];     // shard k's write-set ring to L (+1; 0: none)
 
 @total fn xn_shl(k: u64) -> u64 {
     return XN_POOL + XN_PL + 128 * (k % XN_SMAX);
@@ -1301,6 +1310,79 @@ session XnBlock {
     return v - 1;
 }
 
+// Shard k's write-set ring to L (a plain ring id), XQ_NONE when none was
+// made (xn_pool_ws).
+@total fn xn_wsring(k: u64) -> u64 {
+    let v = xn_ws[k % XN_SMAX];
+    if v == 0 {
+        return XQ_NONE;
+    }
+    return v - 1;
+}
+
+// One write-set ring per shard, before xn_start: cap entries of esz bytes
+// (XS_SLE for xe_st.tl's entries), produced by shard k, consumed by L
+// (xe_st.tl xw_take). 0, or 1 without shards or L, after the start, or
+// when a ring cannot be made.
+fn xn_pool_ws(cap: u64, esz: u64) -> u64 {
+    let ns = xn_kn[XN_K_S];
+    let l = xn_rid(XN_K_L, 0);
+    if ns == 0 || l == 0 || xn_started != 0 {
+        return 1;
+    }
+    let k = 0;
+    while k < ns && k < XN_SMAX fuel 16 {
+        let q = xn_qnew(cap, esz, xn_rid(XN_K_S, k), l);
+        if q == XQ_NONE {
+            return 1;
+        }
+        xn_ws[k] = q + 1;
+        k = k + 1;
+    }
+    return 0;
+}
+
+// ---- rings across L3 caches ----
+//
+// Each role's pinned CPU has an L3 id (sysfs cache/index3/id, read at
+// xn_init; on Zen one L3 per CCD). A ring whose ends sit behind different
+// L3s moves every line across the fabric, so xn_qnew gives such rings the
+// options xn_set_xopt chose (xe_ring.tl's non-temporal payload option
+// once it lands; 0 until then).
+
+var xn_l3: [u64; 64];     // L3 id of each role's pinned CPU (XO_NOL3: unknown)
+var xn_xopt: u64;         // options xn_qnew adds to a cross-L3 ring
+
+// 1 when roles r1 and r2 are pinned behind different L3 caches (both
+// known), else 0.
+@total fn xn_cross(r1: u64, r2: u64) -> u64 {
+    let a = xn_l3[r1 % XN_RMAX];
+    let b = xn_l3[r2 % XN_RMAX];
+    if a == XO_NOL3 || b == XO_NOL3 || a == b {
+        return 0;
+    }
+    return 1;
+}
+
+@total fn xn_l3_of(r: u64) -> u64 {
+    return xn_l3[r % XN_RMAX];
+}
+
+@total fn xn_set_xopt(opt: u64) -> u64 {
+    xn_xopt = opt;
+    return 0;
+}
+
+// xq_new(cap, esz, prole, crole, opt) with xn_set_xopt's options when the
+// two roles' CPUs are behind different L3 caches. Before xn_start.
+fn xn_qnew(cap: u64, esz: u64, prole: u64, crole: u64) -> u64 {
+    let opt = 0;
+    if xn_cross(prole, crole) == 1 {
+        opt = xn_xopt;
+    }
+    return xq_new(cap, esz, prole, crole, opt);
+}
+
 // The pool's phase-A barrier (an xe_ring.tl barrier id; XQ_NONE with
 // fewer than two shards).
 @total fn xn_pool_bar() -> u64 {
@@ -1331,7 +1413,7 @@ fn xn_pool(cap: u64, esz: u64, kind: u64) -> u64 {
         let j = 0;
         while j < ns && j < XN_SMAX fuel 16 {
             if i != j {
-                let q = xq_new(cap, esz, xn_rid(XN_K_S, i), xn_rid(XN_K_S, j), 0);
+                let q = xn_qnew(cap, esz, xn_rid(XN_K_S, i), xn_rid(XN_K_S, j));
                 if q == XQ_NONE {
                     return 1;
                 }

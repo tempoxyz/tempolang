@@ -4,7 +4,10 @@
 // table is folded onto them when it names more: xn_init says so), pushing
 // synthetic records through every handoff with per-front ordering and
 // per-record checksums, the shards' debits and credits checked per block
-// by L and the totals by Z against the generator's; then the same
+// by L and the totals by Z against the generator's, each shard's write-set
+// entries (one per record of its stripe, in xe_st.tl's XS_SLE slot layout)
+// published on its xn_pool_ws ring and taken by L per block with counts
+// and checksums checked; then the same
 // topology with shard 1 killing itself at a block, which must take every
 // role down with XN_DEAD naming it; then a role step minted in the wrong
 // process (no role, a shard posting L's block, a front worker taking A's
@@ -21,6 +24,10 @@ const XU_MAXN = 268435456;
 const XU_MARK = 18446744073709551615;
 const XU_FUEL = 1099511627776;
 const XU_WARM = 64;            // blocks before a shard's page faults count
+const XU_SLE = 128;            // a write-set ring slot: xe_st.tl's XS_SLE layout
+                               // (kid | kind << 32 @0, value 32 @8, old value 32 @40)
+var xu_wsn: u64;               // L: write-set entries taken
+var xu_wck: u64;               // checksum of the write-set entries just published or taken
 
 var xu_spec: [u8; 32] = "F:0,1 A:2 L:3 S:4,5 Z:6";
 var xu_qf: [u64; 2];
@@ -261,6 +268,10 @@ fn xu_lead(me: XnMe) -> u64 {
     let ca = xq_cons(xu_qa, 300);
     let pl = xq_prod(xu_ql, 301);
     let pz = xq_prod(xu_qz, 302);
+    let cw0 = xq_cons(xn_wsring(0), 303);
+    let cw1 = xq_cons(xn_wsring(1), 304);
+    let sw0 = xn_cq(me, xn_wsring(0), 0);
+    let sw1 = xn_cq(me, xn_wsring(1), 0);
     let sa = xn_cq(me, xu_qa, 0);
     let sl = xn_cq(me, xu_ql, 1);
     let sz = xn_cq(me, xu_qz, 1);
@@ -274,6 +285,7 @@ fn xu_lead(me: XnMe) -> u64 {
         // gather up to XU_BMAX refs
         let n = 0;
         let sum = 0;
+        let wck = 0;
         let t0 = xn_busy0(me);   // busy: everything but the waits
         let j = 0;
         while n < XU_BMAX && wadd(got, n) < total && j < XU_FUEL fuel XU_FUEL {
@@ -293,7 +305,9 @@ fn xu_lead(me: XnMe) -> u64 {
             while i < k && n + i < XU_BMAX && i < XU_BMAX fuel 1024 {
                 let s = load64(xq_at(ca, fr, i, 8));
                 store64(xu_ref(wadd(n, i)), s);
-                sum = wadd(sum, load64(xu_slot(s) + 24));
+                let a = load64(xu_slot(s) + 24);
+                sum = wadd(sum, a);
+                wck = wadd(wck, xu_wsum(wadd(s, 1), a, load64(xu_slot(s) + 16)));
                 i = i + 1;
             }
             xq_rel(ca, fr, i);
@@ -331,6 +345,17 @@ fn xu_lead(me: XnMe) -> u64 {
         if deb != sum || cre != sum || cnt != n {
             xu_fail(12, blk, n);
         }
+        // every shard's write-set entries for the block, from its ring
+        let w0 = xn_user(xn_rid(XN_K_S, 0), 7);
+        let w1 = xn_user(xn_rid(XN_K_S, 1), 7);
+        let g0 = xu_ws_take(me, cw0, sw0, w0);
+        let c0 = xu_wck;
+        let g1 = xu_ws_take(me, cw1, sw1, w1);
+        let c1 = xu_wck;
+        if wadd(g0, g1) != n || c0 != xn_user(xn_rid(XN_K_S, 0), 8) || c1 != xn_user(xn_rid(XN_K_S, 1), 8) || wadd(c0, c1) != wck {
+            xu_fail(14, blk, wadd(g0, g1));
+        }
+        xu_wsn = wadd(xu_wsn, wadd(g0, g1));
         // the refs back to A
         let sent = 0;
         let w = 0;
@@ -373,6 +398,7 @@ fn xu_lead(me: XnMe) -> u64 {
     }
     xn_user_set(me, 0, blk);
     xn_user_set(me, 4, xu_err);
+    xn_user_set(me, 7, xu_wsn);
     xn_stop(me);
     return xn_leave(me, 0);
 }
@@ -455,6 +481,95 @@ fn xu_xchg(me: XnMe, pd: XqP, cd: XqC, nout: u64, sp: u64, sc: u64) -> u64 {
     return credit;
 }
 
+// The write-set entry of slot s (an amount a to account d), and its checksum.
+@total fn xu_wsum(kk: u64, a: u64, d: u64) -> u64 {
+    return xu_mix(kk ^ xu_mix(a ^ xu_mix(d)));
+}
+
+// Publish one write-set entry per record of this shard's stripe of the
+// block on its ring to L (never full: it holds a block's worth, and L takes
+// them all before the next block). The entries published; their checksum
+// in xu_wck.
+fn xu_ws_pub(me: XnMe, p: XqP, cs: u64, base: u64, n: u64, k: u64) -> u64 {
+    let ck = 0;
+    let sent = 0;
+    let i = 0;
+    let it = 0;
+    while i < n && i < XU_BMAX && it < XU_FUEL fuel XU_FUEL {
+        it = it + 1;
+        let fw = xq_reserve(p, 64);
+        if fw == 0 {
+            xq_wait_room(p, 64, xn_polls(xq_role()));
+            continue;
+        }
+        let m = xq_free_n(fw);
+        let j = 0;
+        while j < m && i < n && i < XU_BMAX && j < 64 fuel 1024 {
+            if (i & 1) == k {
+                let s = load64(xu_ref(wadd(base, i)));
+                let e = xu_slot(s);
+                let a = load64(e + 24);
+                let d = load64(e + 16);
+                let kk = wadd(s, 1);
+                let w = xq_slot(p, fw, j, XU_SLE);
+                store64(w, kk);
+                store64(w + 8, a);
+                store64(w + 16, 0);
+                store64(w + 24, 0);
+                store64(w + 32, 0);
+                store64(w + 40, d);
+                store64(w + 48, 0);
+                store64(w + 56, 0);
+                store64(w + 64, 0);
+                ck = wadd(ck, xu_wsum(kk, a, d));
+                j = j + 1;
+            }
+            i = i + 1;
+        }
+        xq_pub(p, fw, j);
+        xn_cq_add(me, cs, j);
+        sent = wadd(sent, j);
+    }
+    xu_wck = ck;
+    return sent;
+}
+
+// L: take want write-set entries from shard ring c, checking each against
+// its record slot. The entries taken; their checksum in xu_wck.
+fn xu_ws_take(me: XnMe, c: XqC, cs: u64, want: u64) -> u64 {
+    let ck = 0;
+    let got = 0;
+    let it = 0;
+    while got < want && it < XU_FUEL fuel XU_FUEL {
+        it = it + 1;
+        let fq = xq_peek(c, wsub(want, got));
+        if fq == 0 {
+            xq_wait(c, xn_polls(xq_role()));
+            continue;
+        }
+        let m = xq_full_n(fq);
+        let j = 0;
+        while j < m && j < XU_BMAX fuel 1024 {
+            let w = xq_at(c, fq, j, XU_SLE);
+            let kk = load64(w);
+            let a = load64(w + 8);
+            let d = load64(w + 40);
+            let s = wsub(kk, 1);
+            let e = xu_slot(s);
+            if kk == 0 || load64(e + 24) != a || load64(e + 16) != d {
+                xu_fail(13, kk, a);
+            }
+            ck = wadd(ck, xu_wsum(kk, a, d));
+            j = j + 1;
+        }
+        xq_rel(c, fq, j);
+        xn_cq_add(me, cs, j);
+        got = wadd(got, j);
+    }
+    xu_wck = ck;
+    return got;
+}
+
 fn xu_shard(me: XnMe, k: u64) -> u64 {
     let ns = xn_count(XN_K_S);
     if ns != 2 {
@@ -466,6 +581,8 @@ fn xu_shard(me: XnMe, k: u64) -> u64 {
     let cd = xq_cons(xn_dring(o, k), 402);
     let sp = xn_cq(me, xn_dring(k, o), 1);
     let sc = xn_cq(me, xn_dring(o, k), 0);
+    let pw = xq_prod(xn_wsring(k), 404);
+    let sw = xn_cq(me, xn_wsring(k), 1);
     // page faults per block: none once the rings' pages were first touched
     xm_fault_warm(XU_WARM);
     let it = 0;
@@ -508,6 +625,9 @@ fn xu_shard(me: XnMe, k: u64) -> u64 {
             }
             i = i + 1;
         }
+        let nws = xu_ws_pub(me, pw, sw, base, n, k);
+        xn_user_set(me, 7, nws);
+        xn_user_set(me, 8, xu_wck);
         if k == 1 && blk == xu_killb {
             xo_kill(xo_getpid(), 9);
         }
@@ -692,7 +812,7 @@ fn xu_run(kill: u64) -> u64 {
     xu_qa = xq_new(65536, 8, xn_rid(XN_K_A, 0), xn_rid(XN_K_L, 0), 0);
     xu_ql = xq_new(65536, 8, xn_rid(XN_K_L, 0), xn_rid(XN_K_A, 0), 0);
     xu_qz = xq_new(1024, 32, xn_rid(XN_K_L, 0), xn_rid(XN_K_Z, 0), 0);
-    if xn_pool(4096, 16, XQ_FLAT) != 0 {
+    if xn_pool(4096, 16, XQ_FLAT) != 0 || xn_pool_ws(XU_BMAX, XU_SLE) != 0 {
         return 1;
     }
     // the record slots and the block's refs: xe_mem.tl regions, which
@@ -771,6 +891,8 @@ fn xu_run(kill: u64) -> u64 {
     }
     put(' '); put('e'); put('r'); put('r'); put('='); put_num(errs);
     put(' '); put('f'); put('o'); put('l'); put('d'); put('e'); put('d'); put('='); put_num(xn_is_folded());
+    put(' '); put('w'); put('s'); put('='); put_num(xn_user(L, 7));
+    put(' '); put('c'); put('r'); put('o'); put('s'); put('s'); put('='); put_num(xn_cross(xn_rid(XN_K_F, 0), L));
     put(' '); put('s'); put('h'); put('a'); put('r'); put('d'); put('_'); put('f'); put('a'); put('u'); put('l'); put('t'); put('s'); put('='); put_num(fsum);
     put(' '); put('f'); put('a'); put('u'); put('l'); put('t'); put('y'); put('_'); put('b'); put('l'); put('o'); put('c'); put('k'); put('s'); put('='); put_num(fbad);
     put(' '); put('s'); put('t'); put('='); put_num(st);
@@ -779,7 +901,7 @@ fn xu_run(kill: u64) -> u64 {
     put_num(h0); put(','); put_num(h1); put(','); put_num(h2);
     put(10);
     flush();
-    if st != 0 || errs != 0 || recs != wmul(xu_n, XU_NF) || xn_user(Z, 2) != want || xn_user(Z, 0) != xn_user(L, 0) {
+    if st != 0 || errs != 0 || recs != wmul(xu_n, XU_NF) || xn_user(L, 7) != recs || xn_user(Z, 2) != want || xn_user(Z, 0) != xn_user(L, 0) {
         return 1;
     }
     if h0 != XN_HALT || h1 != XN_HALT || h2 != XQ_HALT || fbad != 0 {
