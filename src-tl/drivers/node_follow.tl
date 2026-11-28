@@ -1503,16 +1503,6 @@ fn ys_environ(b: u64) -> u64 {
     return n;
 }
 
-// The number after the environment's variable key (klen bytes with its
-// "="), 0 when it is not set.
-fn ys_envnum(key: u64, klen: u64) -> u64 {
-    let b = mmap(65536);
-    let n = ys_environ(b);
-    let v = imp_px_getenv(b, n, key, klen, 0);
-    syscall6(11, b, 65536, 0, 0, 0, 0);
-    return v;
-}
-
 // A hex number at b[i..n) into ys_arg[0]; the index after it.
 fn ys_hex(b: u64, i: u64, n: u64) -> u64 {
     let v = 0;
@@ -1692,7 +1682,7 @@ fn ys_start(want: u64, ahead: u64, off: u64, cnt: u64) -> u64 {
     // MAP_NORESERVE and forked workers that keep the parent's mappings
     ys_mfd = 0;
     let m = 18446744073709551615;
-    if ys_envnum(bufaddr(ys_kfork), 10) != 1 {
+    if imp_env(bufaddr(ys_kfork), 10, 0) != 1 {
         let mfd = syscall6(319, bufaddr(ys_mname), 0, 0, 0, 0, 0);
         if slt(mfd, 0) == 0 && syscall6(77, mfd, ys_len, 0, 0, 0, 0) == 0 {
             m = syscall6(9, 0, ys_len, 3, 16385, mfd, 0);

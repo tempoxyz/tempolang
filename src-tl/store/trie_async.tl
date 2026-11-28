@@ -274,8 +274,7 @@ fn ta_await() -> u64 {
         // TL_ROOTCOPY (default 1): the root processes copy the trie nodes
         // they change instead of writing the pages they share (store/
         // mpt_mem.tl mm_cow_mark); 0 writes them in place
-        let eb = mmap(TA_ENVCAP);
-        ta_rcopy = imp_px_getenv(eb, pax_env_read(eb, TA_ENVCAP), bufaddr(ta_k_rc), 12, 1);
+        ta_rcopy = imp_env(bufaddr(ta_k_rc), 12, 1);
         pv_ts = ta_tmp + 96;
         // MAP_SHARED | MAP_ANONYMOUS
         let m = syscall6(9, 0, 4096, 3, 0x21, wsub(0, 1), 0);
@@ -817,7 +816,6 @@ const PV_BSB = 2097152;       // their bytes, 16 x PV_BSZ
 
 var ta_rcopy: u64;            // TL_ROOTCOPY (ta_start): path copying in the root processes
 var ta_k_rc: [u8; 16] = "TL_ROOTCOPY=";
-const TA_ENVCAP = 1048576;
 var ta_nw: u64;               // root processes (D's second number; 0, 1: one)
 var ta_minc: u64;             // members a storage root needs to be split (D's third; default 16)
 var pv_w: u64;                // this process's index (0: the verifier)

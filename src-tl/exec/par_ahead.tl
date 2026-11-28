@@ -137,7 +137,6 @@ var pax_txw: u64;            // transactions a window takes (TL_PARX_TXS, else p
 var pax_txs: u64;            // committer: window transactions so far
 var pax_lnmax: u64;          // committer: the longest window log
 var pax_txn: u64;            // window transactions the driver counted (pax_start)
-var pax_env: [u8; 24] = "/proc/self/environ";
 var pax_k1: [u8; 16] = "TL_PARX=";
 var pax_k2: [u8; 16] = "TL_PARX_WIN=";
 var pax_k3: [u8; 16] = "TL_PARX_WAIT=";
@@ -598,23 +597,6 @@ fn pax_napn(i: u64) -> u64 {
     return i;
 }
 
-// /proc/self/environ into b[0..cap): its length.
-@trusted("open, read and close of /proc/self/environ into the caller's cap bytes at b") fn pax_env_read(b: u64, cap: u64) -> u64 {
-    let n = 0;
-    let fd = syscall6(2, bufaddr(pax_env), 0, 0, 0, 0, 0);
-    if slt(fd, 0) == 0 {
-        while n < cap fuel 1024 {
-            let r = syscall6(0, fd, b + n, cap - n, 0, 0, 0);
-            if slt(r, 1) == 1 {
-                break;
-            }
-            n = n + r;
-        }
-        syscall6(3, fd, 0, 0, 0, 0, 0);
-    }
-    return n;
-}
-
 fn pax_init() -> u64 {
     if pax_off != 0 {
         return 0;
@@ -623,23 +605,17 @@ fn pax_init() -> u64 {
     pax_snd = rt_alloc(64);
     pax_bn = rt_alloc(8 * 65536);
     pax_lb = PAX_NONE;
-    let cap = 1048576;
-    let b = rt_mmap(cap);
-    let n = pax_env_read(b, cap);
-    if n > cap {
-        n = cap;
-    }
-    let w = imp_px_getenv(b, n, bufaddr(pax_k1), 8, 0);
-    let win = imp_px_getenv(b, n, bufaddr(pax_k2), 12, 1024);
-    imp_pa_wait = imp_px_getenv(b, n, bufaddr(pax_k3), 13, 2);
+    let w = imp_env(bufaddr(pax_k1), 8, 0);
+    let win = imp_env(bufaddr(pax_k2), 12, 1024);
+    imp_pa_wait = imp_env(bufaddr(pax_k3), 13, 2);
     pax_wdef = 0;
     if imp_pa_wait == 2 {
         imp_pa_wait = 0;         // unset: waiting when pax_place gives every worker its own core (pax_wauto)
         pax_wdef = 1;
     }
-    let pin = imp_px_getenv(b, n, bufaddr(pax_k4), 12, 1);
-    let smt = imp_px_getenv(b, n, bufaddr(pax_k5), 12, 0);
-    pax_d = imp_px_getenv(b, n, bufaddr(pax_k6), 10, 1099511627776);
+    let pin = imp_env(bufaddr(pax_k4), 12, 1);
+    let smt = imp_env(bufaddr(pax_k5), 12, 0);
+    pax_d = imp_env(bufaddr(pax_k6), 10, 1099511627776);
     if pax_d == 1099511627776 {
         pax_d = 1;               // unset: pax_place may raise it to 3 or 4 (pax_dauto)
         if imp_rc != 0 && pax_dline > pax_d {
@@ -648,18 +624,18 @@ fn pax_init() -> u64 {
     } else {
         pax_dauto = 0;
     }
-    pax_txw = imp_px_getenv(b, n, bufaddr(pax_k7), 12, 0);
-    pax_rec = imp_px_getenv(b, n, bufaddr(pax_k8), 12, 1);
-    pax_sched = imp_px_getenv(b, n, bufaddr(pax_k9), 12, 1);
-    pax_scap = imp_px_getenv(b, n, bufaddr(pax_k10), 16, 400);
-    pax_nc = imp_px_getenv(b, n, bufaddr(pax_k11), 9, 1);
-    exec_par_omode(imp_px_getenv(b, n, bufaddr(pax_k12), 12, 1));
-    pax_spec = imp_px_getenv(b, n, bufaddr(pax_k13), 13, 1);
-    pax_ps = imp_px_getenv(b, n, bufaddr(pax_k14), 14, 0);
-    pax_ex = imp_px_getenv(b, n, bufaddr(pax_k15), 12, 3);
-    pax_es = imp_px_getenv(b, n, bufaddr(pax_k16), 14, 2);
-    let cut = imp_px_getenv(b, n, bufaddr(pax_k17), 12, 100);
-    pax_rh = imp_px_getenv(b, n, bufaddr(pax_k18), 12, 1);
+    pax_txw = imp_env(bufaddr(pax_k7), 12, 0);
+    pax_rec = imp_env(bufaddr(pax_k8), 12, 1);
+    pax_sched = imp_env(bufaddr(pax_k9), 12, 1);
+    pax_scap = imp_env(bufaddr(pax_k10), 16, 400);
+    pax_nc = imp_env(bufaddr(pax_k11), 9, 1);
+    exec_par_omode(imp_env(bufaddr(pax_k12), 12, 1));
+    pax_spec = imp_env(bufaddr(pax_k13), 13, 1);
+    pax_ps = imp_env(bufaddr(pax_k14), 14, 0);
+    pax_ex = imp_env(bufaddr(pax_k15), 12, 3);
+    pax_es = imp_env(bufaddr(pax_k16), 14, 2);
+    let cut = imp_env(bufaddr(pax_k17), 12, 100);
+    pax_rh = imp_env(bufaddr(pax_k18), 12, 1);
     exec_par_smode(pax_spec, 0);
     if win == 0 {
         win = 1;

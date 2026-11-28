@@ -631,41 +631,16 @@ fn vg_rpc_anchor() -> u64 {
 // result), f (finalization seen), c (committed)).
 var vg_tr_k: [u8; 16] = "TL_TRACE=";
 fn vg_tr_init() -> u64 {
-    let cap = 65536;
-    let b = nd_alloc(cap);
-    let n = 0;
-    let fd = sys_open(bufaddr(imp_px_env), 0, 0);
-    if slt(fd, 0) == 0 {
-        let it = 0;
-        while n < cap && it < 64 fuel 64 {
-            let r = syscall6(0, fd, b + n, cap - n, 0, 0, 0);
-            if slt(r, 1) == 1 {
-                break;
-            }
-            if r > cap - n {
-                rt_fatal(70);
-            }
-            n = n + r;
-            it = it + 1;
-        }
-        if it == 64 && n < cap {
-            rt_fatal(99);   // the old loop's fuel ran out
-        }
-        syscall6(3, fd, 0, 0, 0, 0, 0);
-    }
-    if n > cap {
-        n = cap;
-    }
-    let t = imp_px_getenv(b, n, bufaddr(vg_tr_k), 9, 0);
+    let t = imp_env(bufaddr(vg_tr_k), 9, 0);
     if t > 8 {
         t = 8;
     }
     mp_tr = t;
     vd_tr = t;
-    vd_es_on = imp_px_getenv(b, n, bufaddr(vd_es_k), 6, 1);
+    vd_es_on = imp_env(bufaddr(vd_es_k), 6, 1);
     // TL_RPC_HOLD_READY (node/vr_hold.tl), read before the mempool process forks
-    vrh_rn = imp_px_getenv(b, n, bufaddr(vrh_k), 18, 0);
-    vd_rx3_on = imp_px_getenv(b, n, bufaddr(vd_rx3_k), 7, 0);
+    vrh_rn = imp_env(bufaddr(vrh_k), 18, 0);
+    vd_rx3_on = imp_env(bufaddr(vd_rx3_k), 7, 0);
     return 0;
 }
 

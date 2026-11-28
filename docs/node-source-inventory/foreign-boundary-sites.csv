@@ -212,9 +212,6 @@ src-tl/exec/aot_prof.tl,211,ap_sys,syscall6,"syscall6(2, bufaddr(ap_outp), 577, 
 src-tl/exec/aot_prof.tl,214,ap_sys,syscall6,"syscall6(1, fd, bufaddr(ap_ln), ap_ll, 0, 0, 0)",Linux ABI / local process boundary
 src-tl/exec/aot_prof.tl,216,ap_sys,syscall6,"syscall6(3, fd, 0, 0, 0, 0, 0)",Linux ABI / local process boundary
 src-tl/exec/par_ahead.tl,549,pax_shm,syscall6,"syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0)",Linux ABI / local process boundary
-src-tl/exec/par_ahead.tl,559,pax_env_read,syscall6,"syscall6(2, bufaddr(pax_env), 0, 0, 0, 0, 0)",Linux ABI / local process boundary
-src-tl/exec/par_ahead.tl,562,pax_env_read,syscall6,"syscall6(0, fd, b + n, cap - n, 0, 0, 0)",Linux ABI / local process boundary
-src-tl/exec/par_ahead.tl,568,pax_env_read,syscall6,"syscall6(3, fd, 0, 0, 0, 0, 0)",Linux ABI / local process boundary
 src-tl/exec/par_ahead.tl,2159,pax_read,syscall6,"syscall6(2, bufaddr(pax_path), 0, 0, 0, 0, 0)",Linux ABI / local process boundary
 src-tl/exec/par_ahead.tl,2163,pax_read,syscall6,"syscall6(0, fd, bufaddr(pax_rd), 511, 0, 0, 0)",Linux ABI / local process boundary
 src-tl/exec/par_ahead.tl,2164,pax_read,syscall6,"syscall6(3, fd, 0, 0, 0, 0, 0)",Linux ABI / local process boundary
