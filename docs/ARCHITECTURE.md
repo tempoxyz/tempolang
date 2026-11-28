@@ -20,9 +20,9 @@ the compiler itself written in tempolang.
 4. **Compilation is checked, not trusted.** Generated code is checked against
    its source by translation validation: the native code must agree with the
    interpreter.
-   (tv0.tl validates gen0's modules, the code the node links, one level
-   above tl0c; tv.tl validates gen.tl, which no product runs, until both go
-   in "One tl-ledger backend" under Verification.)
+   (tv0.tl validates every op of gen0's modules, the code the node links,
+   one level above tl0c; gen.tl and its validator tv.tl are retired, see
+   "One tl-ledger backend" under Verification.)
 
 ## Results
 
@@ -9214,7 +9214,19 @@ on its own:
    step) are deleted.
 4. tlc loses gen and dst; gen.tl, drivers/gen.tl and the gen-only x86.tl
    helpers are deleted with the gen goldens. Gate: every group; the follower
-   and validator ELFs byte-identical (tl0c is untouched).
+   and validator ELFs byte-identical (tl0c is untouched). Done with step 5:
+   tlc gen, src-tl/gen.tl, drivers/gen.tl, tv.tl, drivers/tv.tl,
+   scripts/tv.sh, dst/native.tl and x86.tl's asm_off32, asm_alu_mem and
+   asm_mov_rr are deleted (about 4,000 lines of tl), with
+   tests/golden/gen.tar.gz (2,026 cases) and tlc.tar.gz's 234 gen cases;
+   the seed is 1,564,126 -> 1,510,878 bytes. gen0 no longer links x86.tl:
+   it used only the call-depth limit ASM_MAX_DEPTH, now in rt.tl, and every
+   gen0 build list (tv0.sh, tests/oracle/run.sh, tests/gen0/run.sh,
+   tests/bugrev/run.sh, meter.sh, scorecard.sh, mutate.sh and the DST's
+   lists) drops it together. tv0.sh's planted edits include the DST's two
+   gen0 mutants (10 of 10 refuted), and scripts/mutate.sh's backend area is
+   gen0: a mutant is killed when its gen0 prints a node module tv0 rejects
+   or the DST catches it.
 5. tv.tl retires with gen.tl: its lifter reads gen.tl's x86 (add/adc limb
    chains, xor/or equality chains over rdi[] cell pointers) and does not
    apply to tl0c's output, which is general compiled tl0. Its replacement
@@ -9320,7 +9332,7 @@ on its own:
 
    Decision: gen.tl and tv.tl are deleted together (step 4 with this step);
    tv0 is built and gated first, so per-op validation covers gen0's modules
-   before tv.tl goes. Until step 4 lands, group tv runs both.
+   before tv.tl goes. Group tv runs tv0 alone.
 
 ## Oracle
 
