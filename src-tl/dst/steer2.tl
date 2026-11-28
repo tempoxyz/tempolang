@@ -24,7 +24,7 @@
 // "v2 ops N never-ok K require-led-never-revert R" and exits 3 when an op
 // never succeeded or an op that starts with a require never reverted
 // (the vacuity check of tests/dst.rs's dst_check).
-// Needs dst/store.tl, dst/native.tl, dst/modes.tl; build before dst/main.tl.
+// Needs dst/store.tl, dst/native_g0.tl, dst/modes.tl; build before dst/main.tl.
 
 var s2_now: u64;
 var s2_trans: [u64; MAX_STATES];

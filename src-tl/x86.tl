@@ -8,8 +8,7 @@
 // Registers are their x86 numbers (RAX = 0 .. R15 = 15), masked exactly as
 // src/x86.rs masks them. A displacement or 32-bit immediate is a value in
 // 0..2^32 holding the i32 in two's complement (tl0 values are u64 and its
-// subtraction traps below zero): -200 is asm_neg32(200). asm_off32 adds a
-// non-negative offset to one, wrapping like i32 addition.
+// subtraction traps below zero): -200 is asm_neg32(200).
 //
 // Where src/x86.rs panics (a label bound twice, an rsp/r12 base, an unbound
 // label at finish, a patch past the end), this file exits with a code
@@ -72,11 +71,6 @@ var asm_fix_label: [u64; ASM_MAX_FIXUPS];
 // -m as an i32 in two's complement, for 0 <= m <= 2^31.
 @total fn asm_neg32(m: u64) -> u64 {
     return (ASM_2_32 - (m & ASM_M32)) & ASM_M32;
-}
-
-// The i32 d plus the offset k, wrapped to 32 bits.
-@total fn asm_off32(d: u64, k: u64) -> u64 {
-    return ((d & ASM_M32) + (k & ASM_M32)) & ASM_M32;
 }
 
 // A program past the assembler's tables is a compile error that names
@@ -216,25 +210,6 @@ var asm_full_msg: [u8; 128] = "error: generated code past ASM_CAP bytes\n\0error
     asm_rex(1, src_reg, dst);
     asm_byte(opcode);
     asm_byte(0xc0 | ((src_reg & 7) << 3) | (dst & 7));
-    return 0;
-}
-
-// op dst, [base + disp]: the r64, r/m64 form of an ALU opcode given as its
-// r/m64, r64 form (ALU_ADD 01 -> 03, ADC 11 -> 13, SUB 29 -> 2b, SBB 19 ->
-// 1b, XOR 31 -> 33, OR 09 -> 0b).
-@total fn asm_alu_mem(opcode: u64, dst: u64, base: u64, disp: u64) -> u64 {
-    if opcode > 253 {
-        rt_fatal(1);
-    }
-    asm_rex(1, dst, base);
-    asm_byte(opcode + 2);
-    asm_mem(dst, base, disp);
-    return 0;
-}
-
-// mov dst, src (64-bit, 89 /r).
-@total fn asm_mov_rr(dst: u64, src_reg: u64) -> u64 {
-    asm_alu(0x89, dst, src_reg);
     return 0;
 }
 
