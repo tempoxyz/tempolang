@@ -157,7 +157,6 @@ const EA_PC = 1048576;
 @trusted("node/val_rpc.tl's vr_fr_one of the RFR_ES-byte front-worker ring entry e (@legacy, not checked yet)") @span(e, RFR_ES) fn eal_vr_fr_one(e: u64) -> u64 { return vr_fr_one(e); }
 @trusted("node/val_rpc.tl's vr_anchor of the n block bytes at b (@legacy, not checked yet)") fn eal_vr_anchor(b: u64, n: u64) -> u64 { return vr_anchor(b, n); }
 @trusted("node/val_rpc.tl's spv_sink of the n bytes at p and the 32 bytes at h32 (@legacy, not checked yet)") fn eal_spv_sink(p: u64, n: u64, h32: u64) -> u64 { return spv_sink(p, n, h32); }
-@trusted("node/propose.tl's pr_init (@legacy, not checked yet)") fn eal_pr_init() -> u64 { return pr_init(); }
 @trusted("the state front's state_begin_block (node/state_api.tl or drivers/engine_admit_state.tl, @legacy or trusted)") fn eal_state_begin_block(number: u64, root32: u64) -> u64 { return state_begin_block(number, root32); }
 @trusted("the state front's state_abort (node/state_api.tl or drivers/engine_admit_state.tl, @legacy or trusted)") fn eal_state_abort() -> u64 { return state_abort(); }
 @trusted("the state front's state_account of the 20 bytes at a20 into the 32-byte bal32 and codehash32 (@legacy or trusted)") fn eal_state_account(a20: u64, bal32: u64, ch32: u64) -> u64 { return state_account(a20, bal32, ch32); }
@@ -1612,7 +1611,7 @@ fn main() -> u64 {
         exit(2);
     }
     if_txquiet = 1;
-    eal_pr_init();
+    pr_init();
     if eal_vr_listen(0) != 0 {
         exit(42);
     }

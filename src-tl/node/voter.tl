@@ -236,7 +236,6 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 // accessors after them.
 
 @total fn vtx_imp_seal(blk: u64) -> u64 { return imp_seal(blk); }
-@trusted("node/propose.tl's rcw_state (@legacy, not checked yet)") fn vtx_rcw_state(s: u64) -> u64 { return rcw_state(s); }
 @trusted("node/val_rpc.tl's vt_committed (@legacy, not checked yet)") @effect(final) fn vtx_committed(s: u64) -> u64 { return vt_committed(s); }
 @trusted("the state front's state_abort: node/state_api.tl's, or drivers/engine_admit_state.tl's (@legacy, not checked yet) in the admit bench's count build") fn vtx_state_abort() -> u64 { return state_abort(); }
 @trusted("the state front's state_commit: node/state_api.tl's, or drivers/engine_admit_state.tl's (@legacy, not checked yet) in the admit bench's count build") fn vtx_state_commit() -> u64 { return state_commit(); }
@@ -1028,10 +1027,6 @@ var vt_hm: [u64; 10];
     if e == 0 { rt_fatal(70); return 0; }
     return e + 32;
 }
-@trusted("rcw_res is assigned only in rcw_state (node/propose.tl), to rcw_job(p), an RCW_SZ-byte job in the ring rcw_start maps (never unmapped), when rcw_state returns 1: the job's bytes (word 3 its IF_* result, bytes 32..52 the recovered sender); halts on 0") @span(return, RCW_SZ) fn vtx_rcw_res() -> u64 {
-    if rcw_res == 0 { rt_fatal(70); return 0; }
-    return rcw_res;
-}
 fn vt_mempool_hints(hdr: u64) -> u64 {
     let t0 = imp_now_us();
     let r = vt_mp_hints(hdr);
@@ -1087,7 +1082,7 @@ fn vt_mp_hints(hdr: u64) -> u64 {
         mh_mark(s);
         if s < MP_N && mp_st[s] == MP_OK && pr_hf[s] == hf1 && pr_hs[s] == 1 {
             vtx_hint_flag(k, 0);
-            mem_copy(vtx_hint_from(k), pr_from + s * 32, 20);
+            mem_copy(vtx_hint_from(k), pr_from_at(s), 20);
             got = wadd(got, 1);
             vt_hm_n(0, 1);
         } else {
@@ -1103,11 +1098,11 @@ fn vt_mp_hints(hdr: u64) -> u64 {
                 let rs = 0;
                 let took = 0;
                 if s < MP_N {
-                    rs = vtx_rcw_state(s);
+                    rs = rcw_state(s);
                 }
-                if rs == 1 && mem_ld64(vtx_rcw_res(), VT_RW_W, 3) == IF_OK {
+                if rs == 1 && mem_ld64(rcw_job(rcw_rp), VT_RW_W, 3) == IF_OK {
                     vtx_hint_flag(k, 0);
-                    rlp_copy(vtx_hint_from(k), mem_sl(vtx_rcw_res(), RCW_SZ, 32, 20), 20);
+                    rlp_copy(vtx_hint_from(k), mem_sl(rcw_job(rcw_rp), RCW_SZ, 32, 20), 20);
                     got = wadd(got, 1);
                     vt_n_rwhint = wadd(vt_n_rwhint, 1);
                     vt_hm_n(2, 1);
@@ -1193,14 +1188,6 @@ var vt_rw_got: u64;                // the last block's senders taken so
 var vt_rw_jobs: u64;               // and of those, from the workers' jobs
 var vt_n_rw: u64;                  // all blocks' (the summary)
 var vt_n_rwpost: u64;              // jobs posted before the body check
-// Recovery job p's RCW_SZ bytes in the workers' ring (node/propose.tl;
-// node/val_glue.tl's intake queue posts jobs through it too). Budget:
-// today's static bound, ratchets down (target: the bound of rcw_job's
-// multiply-add).
-@insns(47) @trusted("rcw_base is 0 or the RCW_N * RCW_SZ (+ 4096)-byte shared ring rcw_start maps (its only nonzero assignment; never unmapped), and rcw_job(p) is job p % RCW_N's RCW_SZ bytes in it; halts on 0") @span(return, RCW_SZ) fn vtx_rcw_job(p: u64) -> u64 {
-    if rcw_base == 0 { rt_fatal(70); return 0; }
-    return rcw_job(p);
-}
 // This process's recovery workers, 0 when there are none. Budget: today's
 // static bound, ratchets down.
 @insns(22)
@@ -1217,7 +1204,7 @@ fn vt_rw_workers() -> u64 {
 // not kept, do not fit a job, or its job is still a ring behind.
 // Budget: today's static bound, ratchets down (rlp_copy_s at its fuel; target
 // ~400: two copies of at most RCW_PAY bytes and five word stores).
-@insns(5787829221065098)
+@insns(5787829221065125)
 @span(h32, 32) fn vt_rw_post(t: u64, h32: u64) -> u64 {
     let r = dec_tx_raw(t);
     if r >= POOL {
@@ -1228,7 +1215,7 @@ fn vt_rw_workers() -> u64 {
         return 0;
     }
     let p = rcw_post;
-    let j = vtx_rcw_job(p);
+    let j = rcw_job(p);
     if p >= RCW_N && mem_ld64(j, VT_RW_W, 1) != wadd(p - RCW_N, 1) {
         return 0;
     }
@@ -1246,12 +1233,12 @@ fn vt_rw_workers() -> u64 {
 // not this transaction's job (reused by now).
 // Budget: today's static bound, ratchets down (target ~100: three loads,
 // a 32-byte compare, a 20-byte copy).
-@insns(2893927019446491)
+@insns(2893927019446516)
 @span(h32, 32, out20, 20) fn vt_rw_state(p1: u64, h32: u64, out20: u64) -> u64 {
     if p1 == 0 {
         return 2;
     }
-    let j = vtx_rcw_job(p1 - 1);
+    let j = rcw_job(p1 - 1);
     if mem_ld64(j, VT_RW_W, 0) != p1 || mem_eq(mem_sl(j, RCW_SZ, 96, 32), h32, 32) == 0 {
         return 2;
     }
@@ -1275,7 +1262,7 @@ fn vt_rw_workers() -> u64 {
 // cache, or a recovery job for the entry (done or not).
 // Budget: today's static bound, ratchets down (mp_find and sc_get at their
 // fuel; target ~300: a probe of each table).
-@insns(4068106139538259)
+@insns(4068106139538322)
 @pre(k < MP_HXN) fn vt_rw_pooled(k: u64, hf1: u64) -> u64 {
     let h = mp_hxp(k);
     let s = mp_find(h);
@@ -1285,7 +1272,7 @@ fn vt_rw_workers() -> u64 {
     if sc_get(h) != 0 {
         return 1;
     }
-    if s < MP_N && vtx_rcw_state(s) != 0 {
+    if s < MP_N && rcw_state(s) != 0 {
         return 1;
     }
     return 0;

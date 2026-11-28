@@ -171,7 +171,7 @@ session Build {
 @budget(stage=select.merge, us_tx=0.3, ratchet=12.5, field=P.merge_us, per=PP.nt)
 @budget(stage=select.cls, us_tx=0.1, ratchet=4.0, field=P.cls_us, per=PP.nt)
 @budget(stage=select.pick, us_tx=0.1, ratchet=0.9, field=PP.sel_us-P.cls_us-P.merge_us|P.s*1000-P.cls_us-P.merge_us, per=PP.nt)
-@trusted("node/propose.tl's pr_begin (@legacy, not checked yet)") fn pp_xbegin(parent: u64, view: u64, ts_ms: u64) -> Selected { return pr_begin(parent, view, ts_ms); }
+@span(parent, 32) fn pp_xbegin(parent: u64, view: u64, ts_ms: u64) -> Selected { return pr_begin(parent, view, ts_ms); }
 @budget(stage=execute, us_tx=5.0, ratchet=26, field=PP.exe_us|P.x*1000, per=PP.nt)
 @trusted("node/propose.tl's pr_build with node/import.tl's imp_b_defer (@legacy, not checked yet): pr_begin's selection executed with no state root, then its transactions root (pr_root) and receipts root and bloom (imp_rq_roots over imp_rq_buf, mapped here when no verifier did), and pr_end's work-per-transaction estimate (pr_xns, pr_zns) updated from it; 0 with the block open, else a PP_E_* code with the state rewound") fn pp_xbuild(b: Selected, view: u64) -> u64 {
     if imp_rq_buf == 0 {
@@ -202,11 +202,11 @@ session Build {
         vt_rewind();
         return PP_E_SKIP;
     }
-    if pr_root(ts, view) != 0 || imp_rq_roots(imp_rq_buf, imp_rq_cnt, pr_rr, pr_bl) != 0 {
+    if pr_root(ts, view) != 0 || imp_rq_roots(imp_rq_buf, imp_rq_cnt, bufaddr(pr_rr), bufaddr(pr_bl)) != 0 {
         vt_rewind();
         return PP_E_EXEC;
     }
-    hd_zero(pr_sr, 32);
+    hd_zero(bufaddr(pr_sr), 32);
     // the build's work per transaction, kept as pr_end keeps it (without
     // the state root, which is the store's here), so the next selection's
     // cap (pr_selcap) fits the deadline rather than staying PR_COLD
@@ -239,8 +239,9 @@ session Build {
     }
     return 1;
 }
-@trusted("node/propose.tl's pr_block (@legacy, not checked yet): the block of pr_sel on the parent record into pr_buf; its length") fn pp_xblock(ts: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: u64) -> u64 { return pr_block(ts, view, sr32, txr32, rr32, bloom, gas); }
-@trusted("node/propose.tl's vt_node_propose (@legacy, not checked yet)") fn pp_xpropose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 { return vt_node_propose(parent, view, ts_ms, out); }
+// node/propose.tl's pr_block: the block of pr_sel on the parent record into pr_buf; its length.
+fn pp_xblock(ts: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: u64) -> u64 { return pr_block(ts, view, sr32, txr32, rr32, bloom, gas); }
+@span(parent, 32, out, 32) fn pp_xpropose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 { return vt_node_propose(parent, view, ts_ms, out); }
 @trusted("store/state.tl's state_sload / state_sstore (@legacy, not checked yet) on pp_hbuf (96 bytes): the open block's EIP-2935 history slot (num - 1) % 8191 rewritten from old32 to new32 when it holds old32; 1 when rewritten") fn pp_xhist(num: u64, old32: u64, new32: u64) -> u64 {
     let a = bufaddr(pp_hbuf);
     let k = a + 32;
@@ -266,12 +267,9 @@ session Build {
     }
     return 0;
 }
-@trusted("pr_buf (node/propose.tl) is the PR_CAP-byte arena block pr_init allocates (its only assignment; the arena never frees); halts on n > PR_CAP") @span(return, n) fn pp_xbytes(n: u64) -> u64 {
-    if n > PR_CAP || pr_buf == 0 {
-        rt_fatal(70);
-        return 0;
-    }
-    return pr_buf;
+// The first n bytes of node/propose.tl's pr_buf; halts on n > PR_CAP.
+@span(return, n) fn pp_xbytes(n: u64) -> u64 {
+    return mem_sl(pr_bufm(), PR_CAP, 0, n);
 }
 @trusted("pr_buf (node/propose.tl) is the PR_CAP-byte arena block pr_init allocates: the n bytes at p (a candidate slot's raw bytes and length) copied there as the last block built (pr_p = n); halts on n > PR_CAP") fn pp_xbuf(p: u64, n: u64) -> u64 {
     if n > PR_CAP || pr_buf == 0 {
@@ -355,9 +353,9 @@ fn pp_keep(r: u64, parent: u64) -> u64 {
     mem_copy(bufaddr(pp_pd) + 32 * q, parent, 32);
     pp_nm[q] = wadd(imp_p_number, 1);
     pp_tm[q] = pr_b_ts;
-    mem_copy(bufaddr(pp_tx) + 32 * q, pr_txroot, 32);
-    mem_copy(bufaddr(pp_rc) + 32 * q, pr_rr, 32);
-    mem_copy(bufaddr(pp_bm) + 256 * q, pr_bl, 256);
+    mem_copy(bufaddr(pp_tx) + 32 * q, bufaddr(pr_txroot), 32);
+    mem_copy(bufaddr(pp_rc) + 32 * q, bufaddr(pr_rr), 32);
+    mem_copy(bufaddr(pp_bm) + 256 * q, bufaddr(pr_bl), 256);
     pp_gs[q] = pr_gas;
     pp_lc[q] = 0;
     pp_xn[q] = vt_extra_n;
@@ -414,7 +412,7 @@ session BlockPipe {
 // PP_PROV: the pending block's provisional digest, whose hash no
 // BLOCKHASH may see). Executed with the block open, else 0 with the state
 // rewound (pp_bhre 1 when it read a parent's hash not known yet).
-fn pp_exec(r: u64, parent: u64, view: u64, ts: u64, mode: u64) -> Executed {
+@span(parent, 32) fn pp_exec(r: u64, parent: u64, view: u64, ts: u64, mode: u64) -> Executed {
     let q = pp_r(r);
     pp_bhre = 0;
     imp_b_preal = 0;
@@ -505,9 +503,9 @@ fn pp_post(x: Executed, parent: u64, view: u64) -> Posted {
     }
     pp_psel(q, 1);
     pp_prec(q, 1);
-    mem_copy(pr_txroot, bufaddr(pp_tx) + 32 * q, 32);
-    mem_copy(pr_rr, bufaddr(pp_rc) + 32 * q, 32);
-    mem_copy(pr_bl, bufaddr(pp_bm) + 256 * q, 256);
+    mem_copy(bufaddr(pr_txroot), bufaddr(pp_tx) + 32 * q, 32);
+    mem_copy(bufaddr(pr_rr), bufaddr(pp_rc) + 32 * q, 32);
+    mem_copy(bufaddr(pr_bl), bufaddr(pp_bm) + 256 * q, 256);
     pr_gas = pp_gs[q];
     let t2 = imp_now_us();
     // its transactions kept as their bytes (node/codec.tl dec_lazy): the

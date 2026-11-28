@@ -401,7 +401,7 @@ fn spv_child(armed: PdArmed) -> u64 {
     // (node/val_harness.tl vh_fork_idle)
     vh_fork_idle(1);
     vr_fr_n = spvl_rfr_start(vr_fr_k);
-    vgl_rcw_start(vg_recw);
+    rcw_start(vg_recw);
     vh_fork_idle(0);
     vg_inrun = 1;
     let busy = 0;

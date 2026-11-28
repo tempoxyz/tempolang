@@ -124,8 +124,6 @@ var xpp_tmp: [u8; XPP_REFB];
 var xpp_wd: [u8; 32];
 var xpp_kw: [u8; 32];
 
-@trusted("node/propose.tl's pr_init (@legacy, not checked yet)") fn xpl_pr_init() -> u64 { return pr_init(); }
-@trusted("node/propose.tl's pr_at_parent (@legacy, not checked yet)") @span(parent, 32) fn xpl_pr_at_parent(parent: u64) -> u64 { return pr_at_parent(parent); }
 
 @once fn xpp_init() -> u64 {
     if xpp_ready_once == 1 {
@@ -1005,7 +1003,7 @@ fn xfn_back(i: u64) -> u64 {
 // execution failed whole, its refs back to the queue).
 @span(parent, 32, out, 32) fn xg_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     vt_init();
-    xpl_pr_init();
+    pr_init();
     xsv_init();
     xpp_init();
     xpp_t0 = imp_now_us();
@@ -1023,7 +1021,7 @@ fn xfn_back(i: u64) -> u64 {
     xpp_l_fed = xe_src_v0_feed(0);
     xpp_l_feed = wsub(imp_now_us(), tf);
     pr_stg[PR_G_CLS] = xpp_l_feed;
-    let nanc = xpl_pr_at_parent(parent);
+    let nanc = pr_at_parent(parent);
     if nanc == VT_NONE {
         return xpp_fail(vt_propose_code);
     }

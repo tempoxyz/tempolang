@@ -1783,7 +1783,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 91.5% of src-tl function lines.
 
-Ratchet: legacy files <= 22 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 21 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 87.4% when crypto/bls12381_jit.tl and its bench driver drivers/bls_bench.tl dropped @legacy (304,370 of 348,203 function lines, 87.41%). Raised to 86.4% when crypto/bn254_jit.tl dropped @legacy (299,336 of
 346,179 function lines, 86.47%).
@@ -2238,7 +2238,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/engine_admit.tl` | `eal_vr_fr_one` | node/val_rpc.tl's vr_fr_one of the RFR_ES-byte front-worker ring entry e (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `eal_vr_anchor` | node/val_rpc.tl's vr_anchor of the n block bytes at b (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `eal_spv_sink` | node/val_rpc.tl's spv_sink of the n bytes at p and the 32 bytes at h32 (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_pr_init` | node/propose.tl's pr_init (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `eal_state_begin_block` | the state front's state_begin_block (node/state_api.tl or drivers/engine_admit_state.tl, @legacy or trusted) |
 | `src-tl/drivers/engine_admit.tl` | `eal_state_abort` | the state front's state_abort (node/state_api.tl or drivers/engine_admit_state.tl, @legacy or trusted) |
 | `src-tl/drivers/engine_admit.tl` | `eal_state_account` | the state front's state_account of the 20 bytes at a20 into the 32-byte bal32 and codehash32 (@legacy or trusted) |
@@ -2269,7 +2268,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/engine_decode.tl` | `dbx_epoll_wait` | raw syscall: epoll_wait(ep) of one event into its own 16-byte dbx_ev, timeout 0 |
 | `src-tl/drivers/engine_decode.tl` | `dbx_futex_wake` | raw syscall: futex FUTEX_WAKE of one waiter on its own 8-byte word dbx_fw |
 | `src-tl/drivers/interp.tl` | `cmd_op` | lang3 array arguments are stored raw into the di_ab arena block (DI_AWORDS * 32 bytes), each count checked against DI_AWORDS before the stores |
-| `src-tl/drivers/node_build_prop.tl` | `nb_propose` | node/propose.tl's vt_node_propose (@legacy, not checked yet) |
 | `src-tl/drivers/sx_validator.tl` | `vd_fsync` | fsync(2) syscall: no memory argument |
 | `src-tl/drivers/ws_client.tl` | `wc_argv1` | argv: copies command-line argument 1 into the 16-byte wc_arg, at most 16 bytes |
 | `src-tl/drivers/xe_intake.tl` | `xit_argv` | argv: copies command-line argument i (at most 23 bytes) into the 24-byte xit_arg |
@@ -2788,15 +2786,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/pc_p384_jit.tl` | `p384j_rd` | raw loads of p384v's first and last words at base = bufaddr(p384v_at) + 8, the address the layout puts p384v at |
 | `src-tl/node/pc_tip20.tl` | `np_t20_kc_appr` | forwards to pc_sys.tl's @legacy np_kc_approve, which reads acct20 and tok20 (20 bytes) and the words old and new (32), the spans required here |
 | `src-tl/node/pc_tip20.tl` | `np_t20_tok` | np_t20_a is the called TIP-20's 20-byte address, which pc.tl np_dispatch (np_is_tip20(addr20)) and hd_ftt_call (handler_ft.tl) assign before any TIP-20 code runs; pc.tl's assignment from a parameter keeps it from being a span global |
-| `src-tl/node/pipe.tl` | `pp_xbegin` | node/propose.tl's pr_begin (@legacy, not checked yet) |
 | `src-tl/node/pipe.tl` | `pp_xbuild` | node/propose.tl's pr_build with node/import.tl's imp_b_defer (@legacy, not checked yet): pr_begin's selection executed with no state root, then its transactions root (pr_root) and receipts root and bloom (imp_rq_roots over imp_rq_buf, mapped here when no verifier did), and pr_end's work-per-transaction estimate (pr_xns, pr_zns) updated from it; 0 with the block open, else a PP_E_* code with the state rewound |
 | `src-tl/node/pipe.tl` | `pp_xseal` | node/propose.tl's pr_seal of the open block under node/import.tl's imp_b_defer (@legacy, not checked yet): kept verified with its overlay and the state left at it (pr_fx_kid); 1 when sealed with its overlay, else 0 |
-| `src-tl/node/pipe.tl` | `pp_xblock` | node/propose.tl's pr_block (@legacy, not checked yet): the block of pr_sel on the parent record into pr_buf; its length |
-| `src-tl/node/pipe.tl` | `pp_xpropose` | node/propose.tl's vt_node_propose (@legacy, not checked yet) |
 | `src-tl/node/pipe.tl` | `pp_xhist` | store/state.tl's state_sload / state_sstore (@legacy, not checked yet) on pp_hbuf (96 bytes): the open block's EIP-2935 history slot (num - 1) % 8191 rewritten from old32 to new32 when it holds old32; 1 when rewritten |
-| `src-tl/node/pipe.tl` | `pp_xbytes` | pr_buf (node/propose.tl) is the PR_CAP-byte arena block pr_init allocates (its only assignment; the arena never frees); halts on n > PR_CAP |
 | `src-tl/node/pipe.tl` | `pp_xbuf` | pr_buf (node/propose.tl) is the PR_CAP-byte arena block pr_init allocates: the n bytes at p (a candidate slot's raw bytes and length) copied there as the last block built (pr_p = n); halts on n > PR_CAP |
 | `src-tl/node/pipe_cand.tl` | `ppc_kill_group` | kill(2): SIGKILL of the caller's process group (pid 0); no memory argument |
+| `src-tl/node/propose.tl` | `pr_x_begin_block` | the state backend's state_begin_block of slot s's block number with no parent root pointer (0, which the backends read as the zero root) |
 | `src-tl/node/rlp.tl` | `enc_at` | wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP |
 | `src-tl/node/rlp.tl` | `mem_copy` | raw memmove: callers pass an n-byte destination and source (they may overlap) |
 | `src-tl/node/rpc_access.tl` | `rcl_head_state` | node/rpc.tl's rpc_head_state (@legacy, not checked yet): positions the state at request param i's block |
@@ -2844,24 +2839,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vg_gkey` | vg_g_keys is 0 or the 32 * VG_GMAX-byte arena block vg_gossip_line allocated (its only assignment; the arena never frees); halts on 0 and on j >= VG_GMAX |
 | `src-tl/node/val_glue.tl` | `vg_gbp` | vg_gb is 0 or the VG_GB_CAP-byte block node_gossip_tx allocated (its only assignment); halts on 0 and on n > VG_GB_CAP |
 | `src-tl/node/val_glue.tl` | `vgb_blk` | each block is 0 or the block of its size made at its only assignment, never freed: vg_st_tx and vg_st_rx nd_alloc(VG_ST_CAP) in vg_st_init, vg_sb_tx nd_alloc(VG_SB_CAP), vg_sb_rq nd_alloc(VG_ST_CAP) and vg_sb_buf nd_alloc(VG_SB_NMAX * VG_SB_CAP) in vg_sb_init; halts on 0, on another w and on n past the block's size |
-| `src-tl/node/val_glue.tl` | `vgb_from` | pr_from is 0 or the MP_N * 32-byte arena block pr_init allocates (its only assignment; the arena never frees); halts on 0 and on s >= MP_N |
 | `src-tl/node/val_glue.tl` | `vg_dwbp` | vg_dwb is 0 or the VG_DWB-byte block allocated here (its only assignment); nd_alloc halts rather than return 0 |
 | `src-tl/node/val_glue.tl` | `vgc_snb` | sn_path and sn_tmp are assigned only in node/snap.tl's sn_init, each to arena_alloc(4096) (the arena never frees); halts on 0 |
 | `src-tl/node/val_glue.tl` | `vgl_sf_bl_root` | the state backend's sf_bl_root (node/state_full.tl, node/state_disk3.tl) is 0 or its 32-byte bloated root (bufaddr of a 32-byte global): the state files' root into the 32 bytes at out32, 0 when none was loaded |
-| `src-tl/node/val_glue.tl` | `vgl_pr_begin` | node/propose.tl's pr_begin (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_pr_end` | node/propose.tl's pr_end (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_pr_fork` | node/propose.tl's pr_fork (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_pr_fx_sel` | node/propose.tl's pr_fx_sel (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_pr_fx_reap` | node/propose.tl's pr_fx_reap (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_pr_fx_take` | node/propose.tl's pr_fx_take (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_pr_init` | node/propose.tl's pr_init (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_pr_preclassify` | node/propose.tl's pr_preclassify (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_pr_sb_take` | node/propose.tl's pr_sb_take (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_pr_sp_build` | node/propose.tl's pr_sp_build (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_pr_spec` | node/propose.tl's pr_spec (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_pr_subblock` | node/propose.tl's pr_subblock (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_rcw_dispatch` | node/propose.tl's rcw_dispatch (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_rcw_start` | node/propose.tl's rcw_start (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_snap_write` | node/snap.tl's snap_write (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_state_sload` | store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
 | `src-tl/node/val_glue.tl` | `vgl_vr_anchor` | node/val_rpc.tl's vr_anchor (@legacy, not checked yet) |
@@ -2870,8 +2850,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_vr_poll_until` | node/val_rpc.tl's vr_poll_until (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vr_pool_has` | node/val_rpc.tl's vr_pool_has (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vr_pool_raw` | node/val_rpc.tl's vr_pool_raw (@legacy, not checked yet) |
-| `src-tl/node/val_glue_prop.tl` | `vgl_vt_node_propose` | node/propose.tl's node_propose (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_rcw_state` | node/propose.tl's rcw_state (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_committed` | node/val_rpc.tl's vt_committed (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_state_abort` | the state front's state_abort: node/state_api.tl's, or drivers/engine_admit_state.tl's (@legacy, not checked yet) in the admit bench's count build |
 | `src-tl/node/voter.tl` | `vtx_state_commit` | the state front's state_commit: node/state_api.tl's, or drivers/engine_admit_state.tl's (@legacy, not checked yet) in the admit bench's count build |
@@ -2885,8 +2863,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/voter.tl` | `vtx_hint_flag` | imp_hint is the IMP_MAX_TX * 21-byte arena block imp_init allocates (node/import.tl, its only assignment; the arena never frees): stores v at byte 0 of hint k; halts on 0, on k >= IMP_MAX_TX and on v > 255 |
 | `src-tl/node/voter.tl` | `vtx_hint_from` | imp_hint is the IMP_MAX_TX * 21-byte arena block imp_init allocates (node/import.tl, its only assignment; the arena never frees): bytes 1..21 of hint k, its sender; halts on 0 and on k >= IMP_MAX_TX |
 | `src-tl/node/voter.tl` | `vtx_sc_from` | e is a nonzero sc_get result (node/mempool.tl): an SC_SZ-byte entry of the sender cache sc_tab, whose bytes 32..52 hold the sender; halts on 0 |
-| `src-tl/node/voter.tl` | `vtx_rcw_res` | rcw_res is assigned only in rcw_state (node/propose.tl), to rcw_job(p), an RCW_SZ-byte job in the ring rcw_start maps (never unmapped), when rcw_state returns 1: the job's bytes (word 3 its IF_* result, bytes 32..52 the recovered sender); halts on 0 |
-| `src-tl/node/voter.tl` | `vtx_rcw_job` | rcw_base is 0 or the RCW_N * RCW_SZ (+ 4096)-byte shared ring rcw_start maps (its only nonzero assignment; never unmapped), and rcw_job(p) is job p % RCW_N's RCW_SZ bytes in it; halts on 0 |
 | `src-tl/node/voter.tl` | `vtx_rx_unmap` | munmap(2) of vt_rx_mem[e], the vt_rx_cap[e]-byte mapping vt_rx_save made (the only assignment of both, made together); its caller zeroes vt_rx_cap[e] and maps a new one; halts on e >= VT_RXN |
 | `src-tl/node/voter.tl` | `vtx_rxm` | vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_rx_save, to nd_mmap(cap) / cap, and unmapped only there after which vt_rx_cap[e] is 0, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e] |
 | `src-tl/node/vpx.tl` | `vpx_ctlp` | vpx_ctl is 0 or the 4096-byte shared control page vpx_init maps with nd_shm (its only assignment; never unmapped); halts on 0 |
@@ -2894,7 +2870,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vpx.tl` | `vpx_payp` | vpx_pay is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_bufp` | vpx_buf is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_ehp` | vpx_eh is 0 or the VPX_HDR-byte arena block vpx_init allocates (its only assignment; the arena never frees); halts on 0 |
-| `src-tl/node/vpx.tl` | `vpx_fxp` | pr_fx is 0 or the PR_FX_SZ-byte shared mapping node/propose.tl's pr_fork made (its only assignment, never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/node/vpx.tl` | `vpx_mmap` | mmap (tl's builtin) of n private bytes, at start-up only (vpx_init) |
 | `src-tl/node/vpx.tl` | `vpx_alloc` | arena_alloc (tl's builtin) of n zeroed bytes, at start-up only (vpx_init) |
@@ -3117,7 +3092,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_aix.tl` | `xai_run` | xai_t is 0 or xm_at(XM_R_AIX, XAI_CE * (xai_cap + XAI_PCAP) + XAI_SB) (set once in xai_init, xai_cap a power of two set once in xai_plan); h & (xai_cap - 1) < xai_cap, so its XAI_PCAP cells (XAI_RB bytes) end at most at cell xai_cap + XAI_PCAP - 1, inside the cells; halts on 0 |
 | `src-tl/xe/xe_aix.tl` | `xai_shdr` | xai_s is 0 or xai_t + XAI_CE * (xai_cap + XAI_PCAP) (set once in xai_init), the region's last XAI_SB bytes; halts on 0 |
 | `src-tl/xe/xe_aix.tl` | `xai_sent` | xai_s is 0 or the region's last XAI_SB bytes (xai_init); entry j < XAI_OVF lies at 64 + XAI_CE * j inside them; halts on 0 or j out of range |
-| `src-tl/xe/xe_glue.tl` | `xgl_vt_node_propose` | node/propose.tl's vt_node_propose (@legacy, not checked yet) |
 | `src-tl/xe/xe_mem.tl` | `xm_at` | xm_base is 0 or xm_open's shared mapping of xm_size + pad bytes rounded up to the pad (its only assignment, never unmapped), so xm_size bytes from it are mapped; id is checked below XM_RMAX and planned, n checked at most its planned length, and every planned region lies inside xm_total <= xm_size bytes (xm_plan), so the n bytes at xm_base + its offset are mapped; halts otherwise |
 | `src-tl/xe/xe_mem.tl` | `xm_all` | xm_base is 0 or xm_open's shared mapping of xm_size + pad bytes rounded up to the pad (both set once there, never unmapped), so xm_size bytes from it are mapped; n is checked at most xm_size; halts otherwise |
 | `src-tl/xe/xe_nb.tl` | `xe_getenv` | node/import.tl imp_env (@legacy): reads /proc/self/environ once into its own mapping and parses the value of the key's klen bytes (a global byte array of the caller's) |
@@ -3132,8 +3106,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_par.tl` | `xy_ent` | entry e (esz bytes) of chunk c in arena s: c is checked below XY_NCH and 16 + (e + 1) * esz within the chunk, and a chunk or the slack page follows every chunk, so 48 bytes from the entry are mapped |
 | `src-tl/xe/xe_par.tl` | `xy_msg` | a message address taken from this round's lists (an entry of a chunk in an arena, kept in a table or a deferred list): checked to lie in the arenas with 48 bytes left, which every chunk entry has (a chunk or the slack page follows each chunk) |
 | `src-tl/xe/xe_par.tl` | `xy_slw` | the write-set slice of shard s from offset off, checked at most XY_SLWL so XE_WSB bytes follow inside the slice |
-| `src-tl/xe/xe_pipe.tl` | `xpl_pr_init` | node/propose.tl's pr_init (@legacy, not checked yet) |
-| `src-tl/xe/xe_pipe.tl` | `xpl_pr_at_parent` | node/propose.tl's pr_at_parent (@legacy, not checked yet) |
 | `src-tl/xe/xe_pool.tl` | `xh_cp` | xh_ctl is 0 or the XH_CTLB-byte shared mapping xh_open made (its only assignment); halts on 0 |
 | `src-tl/xe/xe_pool.tl` | `xh_word` | xh_ctl is 0 or the XH_CTLB-byte shared mapping xh_open made; off is checked to leave 8 bytes inside it (a halt otherwise); halts on 0 |
 | `src-tl/xe/xe_ring.tl` | `xq_reg` | xq_base[q] is 0 or the shared mapping of at least XQ_HDR bytes xq_mk made for q (its only assignment); q is checked below xq_n; halts on 0 |

@@ -44,7 +44,6 @@ var xgg_k16: [u8; 8] = "slow";
 var xgg_k17: [u8; 8] = "old";
 var xg_n_old: u64;
 
-@trusted("node/propose.tl's vt_node_propose (@legacy, not checked yet)") fn xgl_vt_node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 { return vt_node_propose(parent, view, ts_ms, out); }
 
 // The speculative child off for good (vg_spec is sticky): only a lone
 // validator's xe path turns it off (node/pipe_glue.tl ppg_nospec).
@@ -57,7 +56,7 @@ var xg_n_old: u64;
 @span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     let nv = vd_n;
     if nv > 1 {
-        return xgl_vt_node_propose(parent, view, ts_ms, out);
+        return vt_node_propose(parent, view, ts_ms, out);
     }
     xgg_nospec(nv);
     let r = xg_propose(parent, view, ts_ms, out);
@@ -65,7 +64,7 @@ var xg_n_old: u64;
         if xpp_xfail == 1 {
             // its execution failed whole: the old path builds this one
             xg_n_old = wadd(xg_n_old, 1);
-            return xgl_vt_node_propose(parent, view, ts_ms, out);
+            return vt_node_propose(parent, view, ts_ms, out);
         }
         return r;
     }

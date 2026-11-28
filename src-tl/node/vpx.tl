@@ -113,10 +113,6 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
 @span(return, WM_PAY) fn vpx_wpayp() -> u64 {
     return imp_wm_py();
 }
-@trusted("pr_fx is 0 or the PR_FX_SZ-byte shared mapping node/propose.tl's pr_fork made (its only assignment, never unmapped); halts on 0") @span(return, PR_FX_SZ) fn vpx_fxp() -> u64 {
-    if pr_fx == 0 { rt_fatal(70); return 0; }
-    return pr_fx;
-}
 @span(return, PX_HDR * IMP_MAX_TX) fn vpx_hdrs() -> u64 {
     if imp_px_w == 0 { rt_fatal(70); }
     return ipx_mem();
@@ -230,7 +226,7 @@ fn vpx_wm_busy() -> u64 {
     if imp_wm_box == 0 || pr_fx_pid[0] == 0 || pr_fx == 0 {
         return 0;
     }
-    if vpx_ld64(vpx_fxp(), PR_FX_SZ / 8, 1) == 1 {
+    if vpx_ld64(pr_fxm(), PR_FX_SZ / 8, 1) == 1 {
         return 1;
     }
     return 0;

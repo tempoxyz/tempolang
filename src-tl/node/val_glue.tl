@@ -1048,7 +1048,7 @@ fn vg_vx_prewarm() -> u64 {
     vg_vx_pw = 1;
     flush();
     vh_fork_idle(1);
-    vgl_rcw_start(vg_recw);
+    rcw_start(vg_recw);
     vh_fork_idle(0);
     let t0 = sk_now_ms();
     let it0 = 0;
@@ -1063,7 +1063,7 @@ fn vg_vx_prewarm() -> u64 {
     let it1 = 0;
     while it1 < 100000000 && pr_pcq < mp_tail && idle < 20000 fuel 100000000 {
         let q = pr_pcq;
-        vgl_pr_preclassify(wadd(ts, 1), 1000);
+        pr_preclassify(wadd(ts, 1), 1000);
         if pr_pcq == q {
             idle = idle + 1;
             store64(bufaddr(vga_tmp), 0);
@@ -1394,7 +1394,7 @@ fn node_start(gen: u64) -> u64 {
     let pa = nd_alloc(64);
     let pb = nd_alloc(64);
     let pc = nd_alloc(1048576);
-    vgl_pr_init();
+    pr_init();
     nfin_init();
     // no per-transaction TXG debug lines (every block is executed here)
     if_txquiet = 1;
@@ -1636,7 +1636,7 @@ fn node_start(gen: u64) -> u64 {
         // sender recovery workers for the mempool (propose.tl rcw_start)
         flush();
         vh_fork_idle(1);
-        let nw = vgl_rcw_start(vg_recw);
+        let nw = rcw_start(vg_recw);
         // and for the senders of peers' blocks the pool lacks (voter.tl
         // vt_vs_start)
         let nv = vt_vs_start();
@@ -2034,7 +2034,7 @@ fn vg_iq_post() -> u64 {
         let jp = VG_IQ_SELF;
         if n <= RCW_PAY {
             let pos = rcw_post;
-            let j = vtx_rcw_job(pos);
+            let j = rcw_job(pos);
             if pos >= RCW_N && load64(j + 8) != wadd(pos - RCW_N, 1) {
                 vt_n_rcw_full = wadd(vt_n_rcw_full, 1);
                 return 0;               // no free job: later
@@ -2084,7 +2084,7 @@ fn vg_iq_admit(end: u64) -> u64 {
             let claim = 0;
             let cjp = 0;
             if jp != 0 && jp != VG_IQ_SELF {
-                let j = vtx_rcw_job(jp - 1);
+                let j = rcw_job(jp - 1);
                 if load64(j) == jp {
                     if load64(j + 8) == jp {
                         use = jp;
@@ -2187,8 +2187,6 @@ fn node_intake(now: u64) -> u64 {
     return a;
 }
 
-// Recovery job p's RCW_SZ bytes in the workers' ring: node/voter.tl's
-// vtx_rcw_job.
 
 var vg_m_rpcw: [u8; 8] = " rpcw ";
 var vg_m_gskip: [u8; 8] = " gskip ";
@@ -2448,10 +2446,10 @@ fn vg_co_send() -> u64 {
     if vg_co == 0 || pr_fx_gen == vg_co_gen {
         return 0;
     }
-    if vgl_pr_fx_sel() == 0 {
+    if pr_fx_sel() == 0 {
         return 0;
     }
-    let h = vpx_fxp();
+    let h = pr_fxm();
     if sx_leader(load64(h + 32)) != sx_me[sx_inst] {
         return 0;                    // only once we know we lead its view
     }
@@ -2492,13 +2490,13 @@ fn vg_co_wait(view: u64) -> u64 {
     if vg_co == 0 || pr_fx_pid[0] == 0 || pr_fx == 0 || pr_fx_gen == vg_co_gen {
         return 0;
     }
-    let h = vpx_fxp();
+    let h = pr_fxm();
     if load64(h) != pr_fx_gen || load64(h + 32) != view {
         return 0;
     }
     let t0 = sk_now_ms();
     let k = 0;
-    while k < 100000000 && vgl_pr_fx_sel() == 0 && load64(h + 8) == 1 && sk_now_ms() < wadd(t0, VG_CO_WAIT_MS) fuel 100000000 {
+    while k < 100000000 && pr_fx_sel() == 0 && load64(h + 8) == 1 && sk_now_ms() < wadd(t0, VG_CO_WAIT_MS) fuel 100000000 {
         k = k + 1;
         store64(bufaddr(vga_tmp), 0);
         store64(bufaddr(vga_tmp) + 8, 200000);
@@ -2665,7 +2663,7 @@ fn vg_st_try() -> u64 {
         vd_tr_ev('y', load64(b + 10), k);
     }
     let t0 = sk_now_ms();
-    let v = vgl_pr_spec(parent, load64(b + 10), load64(b + 26), bufaddr(vg_st_dig));
+    let v = pr_spec(parent, load64(b + 10), load64(b + 26), bufaddr(vg_st_dig));
     if vd_tr != 0 {
         vd_tr_ev('z', load64(b + 10), v);
     }
@@ -3656,7 +3654,7 @@ fn vg_sb_bcap() -> u64 {
     pr_sb_mask = 1 << vd_me;
     pr_sb_cap = vg_sb_bcap();
     let t0 = sk_now_ms();
-    let v = vgl_pr_subblock(parent, load64(b + 10), load64(b + 26));
+    let v = pr_subblock(parent, load64(b + 10), load64(b + 26));
     let dt = wsub(sk_now_ms(), t0);
     pr_sb_np = 0;
     pr_sb_cap = 0;
@@ -3897,12 +3895,6 @@ fn vg_sb_try() -> u64 {
     return rl;
 }
 
-// Pool slot s's sender in node/propose.tl's pr_from (32 bytes a slot).
-@trusted("pr_from is 0 or the MP_N * 32-byte arena block pr_init allocates (its only assignment; the arena never frees); halts on 0 and on s >= MP_N") @span(return, 32) fn vgb_from(s: u64) -> u64 {
-    if pr_from == 0 || s >= MP_N { rt_fatal(99); return 0; }
-    return pr_from + s * 32;
-}
-
 // The young transactions sub-block q carries that our pool lacks, added.
 fn vg_sb_add(q: u64) -> u64 {
     if q >= VG_SB_NMAX { rt_fatal(99); return 0; }   // callers pass q < vg_sb_np <= VG_SB_NMAX
@@ -3943,12 +3935,12 @@ fn vg_sb_append(q: u64) -> u64 {
         let took = 1;
         if s != MP_NONE {
             if s >= MP_N { rt_fatal(99); return 0; }   // mp_find: a slot or MP_NONE
-            if vg_sb_mark[s] != vg_sb_v && (pr_hs[s] != 1 || pr_sb_of(vgb_from(s), vg_sb_np) == q) {
+            if vg_sb_mark[s] != vg_sb_v && (pr_hs[s] != 1 || pr_sb_of(pr_from_at(s), vg_sb_np) == q) {
                 let rk = 0;
                 if rl > 0 {
                     rk = mem_sl(b, VG_SB_CAP, h + VG_SB_TREC + ((bl + 7) & 18446744073709551608), rl);
                 }
-                took = vgl_pr_sb_take(s, rk);
+                took = pr_sb_take(s, rk);
                 if took != 0 {
                     vg_sb_mark[s] = vg_sb_v;
                 }
@@ -4058,7 +4050,7 @@ fn vg_sb_count(q: u64) -> u64 {
     while i < own && i < PR_MAXTX fuel PR_MAXTX {
         let s = vg_sb_own[i];
         if s < MP_N && vg_sb_mark[s] != vg_sb_v {
-            if vgl_pr_sb_take(s, 0) == 0 {
+            if pr_sb_take(s, 0) == 0 {
                 break;
             }
             vg_sb_mark[s] = vg_sb_v;
@@ -4214,7 +4206,7 @@ fn vg_dl_run() -> u64 {
     }
     vg_dl_on = 0;
     if pr_fx_ps != 0 {
-        vgl_pr_fx_take(bufaddr(vg_dl_par), vg_dl_view, vg_dl_ts, bufaddr(vg_dl_out));   // the deferred overlay (propose.tl pr_fx_load)
+        pr_fx_take(bufaddr(vg_dl_par), vg_dl_view, vg_dl_ts, bufaddr(vg_dl_out));   // the deferred overlay (propose.tl pr_fx_load)
     }
     return 0;
 }
@@ -4224,9 +4216,9 @@ fn node_idle(now: u64) -> u64 {
     if vg_inrun == 1 && mp_fd != 0 && now >= vg_idle_t && now - vg_idle_t >= VG_IDLE_MS {
         vg_idle_t = now;
         mp_poll(now);
-        vgl_rcw_dispatch();
+        rcw_dispatch();
         if pr_ready == 1 {
-            vgl_pr_preclassify(now, VG_IDLE_PRE_MS);
+            pr_preclassify(now, VG_IDLE_PRE_MS);
         }
     }
     vg_spec_cut();
@@ -4269,13 +4261,13 @@ var vg_n_sp_skip: u64;             // speculative builds not started or cut shor
 // The forked child still building for a view that another validator
 // turned out to lead (its seed came after the fork): stop it.
 fn vg_spec_cut() -> u64 {
-    if pr_fx_pid[0] == 0 || pr_fx == 0 || mem_ld64(vpx_fxp(), PR_FX_SZ / 8, 1) != 1 {
+    if pr_fx_pid[0] == 0 || pr_fx == 0 || mem_ld64(pr_fxm(), PR_FX_SZ / 8, 1) != 1 {
         return 0;
     }
-    if vg_other_leads(mem_ld64(vpx_fxp(), PR_FX_SZ / 8, 4)) == 0 {
+    if vg_other_leads(mem_ld64(pr_fxm(), PR_FX_SZ / 8, 4)) == 0 {
         return 0;
     }
-    vgl_pr_fx_reap();
+    pr_fx_reap(0);
     vg_n_sp_skip = wadd(vg_n_sp_skip, 1);
     return 1;
 }
@@ -4341,9 +4333,9 @@ fn vg_spec_run() -> u64 {
         if vd_tr != 0 {
             vd_tr_ev('q', vg_sp_view, 0);
         }
-        return vgl_pr_fork(par, vg_sp_view, now);
+        return pr_fork(par, vg_sp_view, now);
     }
-    return vgl_pr_sp_build(par, vg_sp_view, now);
+    return pr_sp_build(par, vg_sp_view, now);
 }
 
 @span(digest, 32, bytes, len) fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
@@ -4699,7 +4691,7 @@ var vg_pa_ms: u64;
     }
     if sbr == 1 {
         r = vg_sb_seal(parent, view, out);
-    } else if vg_st_on == 1 && vgl_pr_fx_take(parent, view, ts_ms, out) == 1 {
+    } else if vg_st_on == 1 && pr_fx_take(parent, view, ts_ms, out) == 1 {
         // a speculative child already built it: nothing to stream
         vt_n_propose = wadd(vt_n_propose, 1);
         r = 1;
@@ -4969,7 +4961,7 @@ var vg_pa_ms: u64;
     vg_stats(0);
     // what arrived meanwhile, classified now rather than in our next build
     mp_poll(sk_now_ms());
-    vgl_pr_preclassify(sk_now_ms(), VG_PRECLASS_MS);
+    pr_preclassify(sk_now_ms(), VG_PRECLASS_MS);
     return 0;
 }
 
@@ -5672,20 +5664,8 @@ session Build {
     -> Selected by vgl_pr_begin;
     Selected -> by vgl_pr_end;
 }
-@trusted("node/propose.tl's pr_begin (@legacy, not checked yet)") fn vgl_pr_begin(parent: u64, view: u64, ts_ms: u64) -> Selected { return pr_begin(parent, view, ts_ms); }
-@trusted("node/propose.tl's pr_end (@legacy, not checked yet)") fn vgl_pr_end(b: Selected, parent: u64, view: u64, out: u64) -> u64 { return pr_end(b, parent, view, out); }
-@trusted("node/propose.tl's pr_fork (@legacy, not checked yet)") fn vgl_pr_fork(parent: u64, view: u64, ts_ms: u64) -> u64 { return pr_fork(parent, view, ts_ms); }
-@trusted("node/propose.tl's pr_fx_sel (@legacy, not checked yet)") fn vgl_pr_fx_sel() -> u64 { return pr_fx_sel(); }
-@trusted("node/propose.tl's pr_fx_reap (@legacy, not checked yet)") fn vgl_pr_fx_reap() -> u64 { return pr_fx_reap(0); }
-@trusted("node/propose.tl's pr_fx_take (@legacy, not checked yet)") fn vgl_pr_fx_take(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 { return pr_fx_take(parent, view, ts_ms, out); }
-@trusted("node/propose.tl's pr_init (@legacy, not checked yet)") fn vgl_pr_init() -> u64 { return pr_init(); }
-@trusted("node/propose.tl's pr_preclassify (@legacy, not checked yet)") fn vgl_pr_preclassify(ts_ms: u64, max_ms: u64) -> u64 { return pr_preclassify(ts_ms, max_ms); }
-@trusted("node/propose.tl's pr_sb_take (@legacy, not checked yet)") fn vgl_pr_sb_take(s: u64, rk: u64) -> u64 { return pr_sb_take(s, rk); }
-@trusted("node/propose.tl's pr_sp_build (@legacy, not checked yet)") fn vgl_pr_sp_build(parent: u64, view: u64, ts_ms: u64) -> u64 { return pr_sp_build(parent, view, ts_ms); }
-@trusted("node/propose.tl's pr_spec (@legacy, not checked yet)") fn vgl_pr_spec(parent: u64, view: u64, ts: u64, out: u64) -> u64 { return pr_spec(parent, view, ts, out); }
-@trusted("node/propose.tl's pr_subblock (@legacy, not checked yet)") fn vgl_pr_subblock(parent: u64, view: u64, ts: u64) -> u64 { return pr_subblock(parent, view, ts); }
-@trusted("node/propose.tl's rcw_dispatch (@legacy, not checked yet)") fn vgl_rcw_dispatch() -> u64 { return rcw_dispatch(); }
-@trusted("node/propose.tl's rcw_start (@legacy, not checked yet)") fn vgl_rcw_start(n: u64) -> u64 { return rcw_start(n); }
+@span(parent, 32) fn vgl_pr_begin(parent: u64, view: u64, ts_ms: u64) -> Selected { return pr_begin(parent, view, ts_ms); }
+@span(parent, 32, out, 32) fn vgl_pr_end(b: Selected, parent: u64, view: u64, out: u64) -> u64 { return pr_end(b, parent, view, out); }
 @trusted("node/snap.tl's snap_write (@legacy, not checked yet)") fn vgl_snap_write(epoch_len: u64) -> u64 { return snap_write(epoch_len); }
 @trusted("store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { return state_sload(addr20, slot32, out32); }
 @trusted("node/val_rpc.tl's vr_anchor (@legacy, not checked yet)") fn vgl_vr_anchor(raw: u64, n: u64) -> u64 { return vr_anchor(raw, n); }

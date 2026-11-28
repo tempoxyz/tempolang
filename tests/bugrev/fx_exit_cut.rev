@@ -7,7 +7,7 @@
 class=resource-lifecycle
 fix="this commit (FxChild outlives, drain fx_exit)"
 file=node/val_glue.tl
-edit='s/    vgl_pr_fx_reap\(\);\n    vg_n_sp_skip/    rt_fatal(70);\n    vg_n_sp_skip/'
+edit='s/    pr_fx_reap\(0\);\n    vg_n_sp_skip/    rt_fatal(70);\n    vg_n_sp_skip/'
 build=validator
 expect=124
 at='rt_fatal\(70\)'

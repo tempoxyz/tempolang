@@ -1248,11 +1248,11 @@ fn nbk_sealer(bms: u64, ts0: u64) -> u64 {
             ok = 0;
         }
         let t1 = nb_us();
-        if ok == 1 && state_root(pr_sr) != IF_OK {
+        if ok == 1 && state_root(bufaddr(pr_sr)) != IF_OK {
             ok = 0;
         }
         let t2 = nb_us();
-        if ok == 1 && imp_rq_roots(nbk_rq(k), load64(sl), pr_rr, pr_bl) != 0 {
+        if ok == 1 && imp_rq_roots(nbk_rq(k), load64(sl), bufaddr(pr_rr), bufaddr(pr_bl)) != 0 {
             ok = 0;
         }
         pr_gas = load64(sl + 16);
@@ -1398,11 +1398,7 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
     mp_on = 0;                  // the selector's mempool: blocks drop nothing here
     sf_ws_code = 1;             // the selector reads nonces and balances, never code
     if nbk_on == 1 {
-        let km = syscall6(9, 0, NBK_HDR + NBP_D * IMP_RQ_CAP, 3, 16417, 18446744073709551615, 0);
-        if km > 18446744073709547520 {
-            px_exit(70);
-        }
-        nbs = km;
+        nbs = pr_dk_open();         // NBK_HDR + NBP_D * IMP_RQ_CAP bytes (node/propose.tl PR_DK_MAP)
         mem_copy(nbs + PR_DK_H, bufaddr(vt_tip), 32);   // block 0's (built before the forks)
         flush();
         let kp = syscall6(57, 0, 0, 0, 0, 0, 0);
@@ -1412,7 +1408,6 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
         if kp > 18446744073709547520 {
             px_exit(70);
         }
-        pr_dk = nbs;
         pr_dk_pid = kp;
         pr_dk_bh = 0;
         imp_b_defer = 1;

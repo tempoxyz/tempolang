@@ -350,7 +350,7 @@ var xsv_v0_w: [u8; 32];
             return 1;
         }
     }
-    if vtx_rcw_state(s) == 1 && rcw_res != 0 {
+    if rcw_state(s) == 1 && rcw_res != 0 {
         // the job's status (u64) and sender at rcw_res + 24 and + 32
         mem_copy(bufaddr(xsv_v0_w), wadd(rcw_res, 24), 28);
         if load64(bufaddr(xsv_v0_w)) == IF_OK {
