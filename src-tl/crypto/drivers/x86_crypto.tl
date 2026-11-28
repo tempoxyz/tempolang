@@ -52,21 +52,21 @@ fn cm() -> u64 {
 
 // Every mnemonic the listings print, space-terminated: put_word(k) prints
 // word k and a space (words 0..13 x86_crypto.tl's forms, then x86_jit.tl's
-// SHA-NI forms from 14, AVX-512 keccak from 27, zmm from 37, IFMA from 58 and
-// its scalar code from 68).
-const XC_WN = 623;
-var xc_words: [u8; 623] = "mulx adcx adox vpmadd52luq vpmadd52huq vpxorq vpandq vpaddq vpternlogq vprolq vpsrlq vpsllq vmovdqu64 vmovdqu64 movdqa paddd punpckhqdq pshufb pshufd palignr pblendw sha256rnds2 sha256msg1 sha256msg2 movdqu movdqu cpuid vpxorq vpxorq vpternlogq vprolq vmovdqa64 vmovq vmovq xgetbv jz testq vpxorq vpxorq vpternlogq vprolq vmovdqa64 vpxorq vmovdqu64 vmovdqu64 vmovdqu8 vpgatherqq kxnorw kmovw kmovq vzeroupper bzhi cmovb orq jb jmp call sub vpmadd52luq vpmadd52huq vpmadd52luq vpmadd52huq vpaddq vpsubq vpandq vpsrlq vpsllq vpaddq vpsraq vporq vpandq vpaddq vpsubq vporq vpxorq vptestmq vmovdqa64 kmovw vpternlogq vmovdqa64 ";
+// SHA-NI forms from 14, AVX-512 keccak from 27, zmm from 37, IFMA from 58,
+// its scalar code from 68 and the ChaCha20/Poly1305 zmm forms from 80).
+const XC_WN = 702;
+var xc_words: [u8; 702] = "mulx adcx adox vpmadd52luq vpmadd52huq vpxorq vpandq vpaddq vpternlogq vprolq vpsrlq vpsllq vmovdqu64 vmovdqu64 movdqa paddd punpckhqdq pshufb pshufd palignr pblendw sha256rnds2 sha256msg1 sha256msg2 movdqu movdqu cpuid vpxorq vpxorq vpternlogq vprolq vmovdqa64 vmovq vmovq xgetbv jz testq vpxorq vpxorq vpternlogq vprolq vmovdqa64 vpxorq vmovdqu64 vmovdqu64 vmovdqu8 vpgatherqq kxnorw kmovw kmovq vzeroupper bzhi cmovb orq jb jmp call sub vpmadd52luq vpmadd52huq vpmadd52luq vpmadd52huq vpaddq vpsubq vpandq vpsrlq vpsllq vpaddq vpsraq vporq vpandq vpaddq vpsubq vporq vpxorq vptestmq vmovdqa64 kmovw vpternlogq vmovdqa64 vpbroadcastd vpbroadcastq vpaddd vpunpckldq vpunpckhdq vpunpcklqdq vpunpckhqdq ";
 
 fn put_word(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < XC_WN && w < k fuel 623 {
+    while i < XC_WN && w < k fuel 702 {
         if xc_words[i] == ' ' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < XC_WN && xc_words[i] != ' ' fuel 623 {
+    while i < XC_WN && xc_words[i] != ' ' fuel 702 {
         put(xc_words[i]);
         i = i + 1;
     }
@@ -77,7 +77,7 @@ fn main() -> u64 {
     let asm = argc() < 2;
     rng = 12345;
     let n = 0;
-    while n < 10000 fuel 10000 {
+    while n < 10700 fuel 10700 {
       if n >= 1400 {
         if !asm {
             xj_code = bufaddr(xc_buf);
@@ -98,6 +98,9 @@ fn main() -> u64 {
         }
         if n >= 8800 {
             xk = 74 + (n - 8800) % 12;
+        }
+        if n >= 10000 {
+            xk = 86 + (n - 10000) % 7;
         }
         xj_case(xk, asm);
         if !asm {
@@ -353,6 +356,9 @@ fn sval(m: u64, neg: u64) -> u64 {
 }
 
 fn xj_case(k: u64, asm: u64) -> u64 {
+    if k >= 86 {
+        return xjc_case(k, asm);
+    }
     if k >= 74 {
         return xjg_case(k, asm);
     }
@@ -1242,3 +1248,68 @@ fn xjg_case(k: u64, asm: u64) -> u64 {
     return xjz_mov(d, b);
 }
 
+// ---- crypto/x86_jit.tl zmm forms of the 16-block ChaCha20 and IFMA
+// Poly1305 kernels (7 kinds): vpbroadcastd / vpbroadcastq from memory,
+// vpaddd {1to16}, vpunpckldq / hdq / lqdq / hqdq.
+
+fn put_bc16() -> u64 {
+    put('{');
+    put_s3('1', 't', 'o');
+    put('1');
+    put('6');
+    return put('}');
+}
+
+fn xjc_case(k: u64, asm: u64) -> u64 {
+    let a = next(32);
+    let b = next(32);
+    let d = next(32);
+    let g = next(16);
+    let dm = next(2147483648);
+    let dneg = next(2);
+    if next(4) == 0 {
+        dm = next(256);
+    }
+    let disp = sval(dm, dneg);
+    let j = k - 86;
+    if asm {
+        if j <= 2 {
+            put_d32();
+        }
+        put_word(80 + j);
+        if j <= 2 {
+            put_mem(dm, dneg, g);
+            if j == 2 {
+                put_bc16();
+                cm();
+                put_z(a);
+            }
+            cm();
+            return put_z(d);
+        }
+        put_z(b);
+        cm();
+        put_z(a);
+        cm();
+        return put_z(d);
+    }
+    if j == 0 {
+        return xjz_vpbroadcastd_m(d, g, disp);
+    }
+    if j == 1 {
+        return xjz_vpbroadcastq_m(d, g, disp);
+    }
+    if j == 2 {
+        return xjz_vpaddd_bc(d, a, g, disp);
+    }
+    if j == 3 {
+        return xjz_vpunpckldq(d, a, b);
+    }
+    if j == 4 {
+        return xjz_vpunpckhdq(d, a, b);
+    }
+    if j == 5 {
+        return xjz_vpunpcklqdq(d, a, b);
+    }
+    return xjz_vpunpckhqdq(d, a, b);
+}

@@ -2135,7 +2135,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/bn254_precompile.tl` | `bnp_g1` | call into crypto (bn254.tl's Fp decode of bnp_buf[o..o+64), o <= 128, slot copies and curve check) |
 | `src-tl/crypto/bn254_precompile.tl` | `bnp_affine_be` | call into crypto (bn254.tl's bn_pt_affine and bn_fp_to_be writing the 64 bytes at out) |
 | `src-tl/crypto/bn254_precompile.tl` | `bnp_pair_one` | call into crypto (bn254.tl's Fp decode of bnp_buf[64..192), G2 curve and subgroup checks and bn_pair_add) |
-| `src-tl/crypto/chacha20poly1305.tl` | `ct_cp_jcall` | calls chacha_jit.tl's generated code: k 0 cp_jit_cc (cj_cc_build) reads the control block c (cp_jctl) and the 256 n bytes at its src and writes the 256 n bytes at its dst; k 1 cp_jit_py (cj_py_build) updates the accumulator in c (cp_jpc) and reads the 16 n bytes at the address in its word 6 |
+| `src-tl/crypto/chacha20poly1305.tl` | `ct_cp_jcall` | calls chacha_jit.tl's generated code: k 0 cp_jit_cc (cj_cc_build) and k 2 cp_jit_cc16 (cj_cc16_build) read the control block c (cp_jctl) and the 256 n (k 0) or 1024 n (k 2) bytes at its src and write as many at its dst; k 1 cp_jit_py (cj_py_build) and k 3 cp_jit_pz (cj_pz_build) update the accumulator in c (cp_jpc, k 3 also its scratch at 104..320) and read the 16 n (k 1) or 128 n (k 3) bytes at the address in its word 6 |
 | `src-tl/crypto/ctx86.tl` | `cx_open` | open(2) of a NUL-terminated path in a 512-byte global (cx_path, cx_arg) |
 | `src-tl/crypto/ctx86.tl` | `cx_argv1` | copies argv 1 into cx_arg[0..511] |
 | `src-tl/crypto/drivers/bls_bench.tl` | `bb_argv` | the argv intrinsic: at most 16 bytes of argument i into the 16-byte bb_arg; its length |
@@ -8812,21 +8812,36 @@ Bench commands (box or devnet):
 
   The transport's ChaCha20-Poly1305 (cp_seal, cp_open) also runs on
   generated code once `cp_use_jit` (crypto/chacha_jit.tl) is called, as
-  the validator's node_start does. ChaCha20 runs four blocks at a time on
-  AVX-512: one block per 128-bit lane of zmm0..3 (columns, then diagonals
-  by vpshufd, rotations by vprold), and a 4x4 transpose of 128-bit lanes
-  (vshufi64x2) turns the rows into 256 bytes of keystream, XORed with the
-  data in place. A seal or open takes the one-time key and the first 192
-  bytes from one such group (blocks 0..3) and the rest in groups from
-  block 4; a partial group is XORed from keystream in a buffer. Poly1305
-  runs in radix 2^64 on plain x86-64 (mul and adc: h0 r0 + h1 s1, h0 r1 +
-  h1 r0 + h2 s1, h2 r0 with s1 = 5 r1 / 4, then the partial reduction by
-  2^130 = 5), so a CPU without AVX-512 keeps the tl0 ChaCha20 rounds and
-  still gets it; the tag is finished by the tl0 code from the same value in
-  26-bit limbs. `tests/crypto/chacha20poly1305/run.sh` runs every vector on
-  both builds and seals and opens every length 0..1,100 with four aad
-  lengths on the generated code, with and without the generated ChaCha20,
-  against the tl0 rounds (in place too, and with a flipped tag bit).
+  the validator's node_start does. ChaCha20 runs sixteen blocks (1 KiB)
+  at a time on AVX-512, word-sliced: zmm w holds state word w of the 16
+  blocks (counters 0..15 in word 12), so the four quarter rounds of a round
+  are four independent vpaddd / vpxord / vprold chains, and a 16x16 dword
+  transpose (vpunpck{l,h}dq, vpunpck{l,h}qdq, then a 4x4 transpose of
+  128-bit lanes by vshufi64x2) turns the words into 1 KiB of keystream,
+  XORed with the data in place. The rest of a message runs four blocks at
+  a time (one block per 128-bit lane of zmm0..3: columns, then diagonals by
+  vpshufd), which also makes the one-time key and the first 192 bytes
+  (blocks 0..3); a partial group is XORed from keystream in a buffer.
+  Poly1305 runs in radix 2^64 on plain x86-64 (mul and adc: h0 r0 + h1 s1,
+  h0 r1 + h1 r0 + h2 s1, h2 r0 with s1 = 5 r1 / 4, then the partial
+  reduction by 2^130 = 5), so a CPU without AVX-512 keeps the tl0 ChaCha20
+  rounds and still gets it. On a CPU with AVX-512 IFMA, runs of 32 or more
+  blocks go eight at a time through vpmadd52luq/huq in radix 2^44 (one
+  block per qword lane; each step h = (h + 8 blocks) r^8, the last
+  multiplies lane j by r^(8 - j), the lanes are then summed back into the
+  radix-2^64 accumulator); r^2..r^8 come from r in the same code on each
+  call. The tag is finished by the tl0 code from the same value in 26-bit
+  limbs. `tests/crypto/chacha20poly1305/run.sh` runs every vector on the
+  generated code and seals and opens every length 0..1,100 with four aad
+  lengths, and 150 sampled lengths up to 70,000 (the kernels' 1 KiB,
+  128-byte and 512-byte edges, 4 KiB, 16 k +- 1) with aad up to 1,029
+  bytes, all-ones inputs and a block counter that wraps, against the tl0
+  rounds (in place too, and with a flipped tag bit): with everything
+  generated, without the 16-block ChaCha20, with the scalar Poly1305 only,
+  and with Poly1305 alone generated. A 3.4 MB seal on the hosted EPYC 9554
+  (shared Hand, eight alternating runs, medians; indicative): 2.51 ms with
+  the four-block ChaCha20 and scalar Poly1305, 0.96 ms now (open 2.39 ->
+  0.96 ms; ChaCha20 alone 1.43 -> 0.65 ms).
   A seal on the hosted EPYC (shared Hand, nice 15, three interleaved runs):
 
   | seal | 64 B | 256 B | 1 KiB | 16 KiB |
