@@ -357,12 +357,14 @@ const XE_U64 = 18446744073709551615;
         xe_none(m, r, XE_INV_PRICE);
         return wo;
     }
-    if gl > load64(mi + XM_GASLIM) || gl > XE_TXCAP || gl < intr || gl < floor {
-        xe_none(m, r, XE_INV_GAS);
+    // hd_aa's order: an expired valid_before (vb != 0, now >= vb) before
+    // the gas limits; vb == 0 only after the fee check (below).
+    if vb != 0 && vb <= now {
+        xe_none(m, r, XE_INV_TIME);
         return wo;
     }
-    if vb <= now {
-        xe_none(m, r, XE_INV_TIME);
+    if gl > load64(mi + XM_GASLIM) || gl > XE_TXCAP || gl < intr || gl < floor {
+        xe_none(m, r, XE_INV_GAS);
         return wo;
     }
     let st = XE_OK;
@@ -398,6 +400,10 @@ const XE_U64 = 18446744073709551615;
             return wo;
         }
     }
+    if vb == 0 {
+        xe_none(m, r, XE_INV_TIME);
+        return wo;
+    }
     // ---- the expiring nonce (hd_ftn_mark), read only
     let h = r + 80;
     let ptr = load64(mi + XM_PTR);
@@ -409,7 +415,7 @@ const XE_U64 = 18446744073709551615;
     let oldc = 0;                    // the evicted hash's cell + 1
     let evict = 0;
     if (parts & XP_NONCE) != 0 {
-        if vb - now > XE_WINDOW {
+        if vb <= now || vb - now > XE_WINDOW {
             st = XE_INV_TIME;
         } else {
             let hc = xe_seen_find(m, h);
