@@ -13,30 +13,52 @@
 //   3 RESET ns, ns state kinds (0 scalar, 1 map, 2 two-key map), n, then
 //     n key words of 4 limbs: the pool; every cell 0
 //   4 CALL op rollback nargs, then nargs words of 4 limbs
-// The reply to a CALL, on stdout: r (0, the 1-based error, LR_FAULT, or
+// The reply to a CALL, on stdout: r (0, the 1-based error, LR_FAULT,
+// GH_WALK + s when walk statement s went past interp.tl's limits, or
 // GH_MISS when the module named a key outside the pool), n, then
-// n x (state, a, b, 4 limbs): every cell the op wrote, with its value
-// after the op. A rollback op that fails puts back what it wrote (the
-// writes are still listed, with their old values). The host writes
-// GH_READY first and exits 0 at the end of stdin.
+// n x (state, a, b, 4 limbs): every cell the op wrote, once each in the
+// order of their first writes, with its value after the op. A rollback op
+// that fails puts back what it wrote (the cells are still listed, with
+// their old values). The host writes GH_READY first and exits 0 at the end
+// of stdin.
+//
+// Walks: interp.tl reverts a walk with its token once it would start a
+// link past IT_WALK_FUEL (65,536) links, or with IT_WALK_JR (16,384)
+// writes journalled in the op, its stand-in for the gas the node meters on
+// every link read; the DST has no gas, so a cyclic list would run the
+// module to its 2^24-link cap. scripts/dst-host.sh puts a call of gh_walk
+// at the top of each walk loop of the host's copy of the module (gen0's
+// "while lr_iszero(CUR) == 0 && jS < 16777216 ..." head, jS the walk's
+// links so far, where interp.tl's n counts the same), which ends the op
+// with GH_WALK + S under interp.tl's own condition. Then every write of
+// the op is put back, as interp.tl's revert does for any op, and the
+// reply lists the cells with their old values, as for a rollback op.
 
 const GH_READY = 8314034186051424256;
 const GH_MISS = 4294967294;
 const GH_STATES = 64;
 const GH_POOL = 32;
 const GH_CELLS = 65536;
-const GH_LOG = 4096;
+// interp.tl's journal: its op's statements and a walk's IT_WALK_JR more
+const GH_LOG = 81920;
+const GH_WALK = 1099511627776;
+const GH_WALK_FUEL = 65536;
+const GH_WALK_JR = 16384;
 
 var gh_c: [u64; 262144];
 var gh_pool: [u64; 128];
 var gh_kind: [u64; 64];
 @range(32) var gh_np: u64;
 var gh_miss: u64;
-var gh_ls: [u64; 4096];
-var gh_la: [u64; 4096];
-var gh_lb: [u64; 4096];
-var gh_old: [u64; 16384];
-@range(4097) var gh_nlog: u64;
+var gh_ls: [u64; 81920];
+var gh_la: [u64; 81920];
+var gh_lb: [u64; 81920];
+var gh_old: [u64; 327680];
+@range(81921) var gh_nlog: u64;
+// gh_call's reply: gh_seen[cell] is gh_stamp once the cell is counted and
+// gh_stamp + 1 once it is listed.
+var gh_seen: [u64; 65536];
+var gh_stamp: u64;
 var gh_args: [u8; 384];
 var gh_in: [u8; 65536];
 @range(65536) var gh_ip: u64;
@@ -206,7 +228,7 @@ var pa_len: u64;
     let j = 0;
     while j < 4 fuel 4 {
         let q = n * 4 + j;
-        if q >= 16384 {
+        if q >= 327680 {
             return 0;
         }
         gh_old[q] = gh_cell_get(ix, j);
@@ -227,10 +249,19 @@ var pa_len: u64;
     return 0;
 }
 
+// 1 when a walk at the top of a loop with j links behind it would go past
+// interp.tl's limits (see the header): the op then ends with GH_WALK + S.
+@total fn gh_walk(j: u64) -> u64 {
+    if j >= GH_WALK_FUEL || gh_nlog >= GH_WALK_JR {
+        return 1;
+    }
+    return 0;
+}
+
 // Put back a failed rollback op's writes, newest first.
 @total fn gh_rollback() -> u64 {
     let k = gh_nlog;
-    while k > 0 fuel 4097 {
+    while k > 0 fuel 81921 {
         k = k - 1;
         if k >= GH_LOG {
             return 0;
@@ -239,7 +270,7 @@ var pa_len: u64;
         let j = 0;
         while j < 4 fuel 4 {
             let q = k * 4 + j;
-            if q >= 16384 {
+            if q >= 327680 {
                 return 0;
             }
             gh_cell_set(ix, j, gh_old[q]);
@@ -265,29 +296,60 @@ fn gh_call() -> u64 {
     gh_nlog = 0;
     gh_miss = 0;
     let r = g0m_call(op, bufaddr(gh_args));
-    if r != 0 && rb != 0 {
+    let wk = 0;
+    if r >= GH_WALK && r - GH_WALK < GH_WALK {
+        wk = 1;
+    }
+    if (r != 0 && rb != 0) || wk != 0 {
         gh_rollback();
     }
     if gh_miss != 0 {
         r = GH_MISS;
     }
     gh_put(r);
-    let n = gh_nlog;
-    gh_put(n);
+    gh_reply();
+    flush();
+    return 0;
+}
+
+// The cells the op wrote, each once (see the header): their count, then
+// each cell.
+fn gh_reply() -> u64 {
+    if gh_stamp > 18446744073709551612 {
+        // unreachable in a run: 2^63 calls
+        exit(3);
+        return 0;
+    }
+    gh_stamp = gh_stamp + 2;
+    let st = gh_stamp;
+    let nl = gh_nlog;
+    let n = 0;
     let k = 0;
-    while k < n && k < GH_LOG fuel GH_LOG {
-        gh_put(gh_ls[k]);
-        gh_put(gh_la[k]);
-        gh_put(gh_lb[k]);
+    while k < nl && k < GH_LOG fuel GH_LOG {
         let ix = gh_ix(gh_ls[k], gh_la[k], gh_lb[k]);
-        let j = 0;
-        while j < 4 fuel 4 {
-            gh_put(gh_cell_get(ix, j));
-            j = j + 1;
+        if ix < GH_CELLS && gh_seen[ix] != st && n < GH_CELLS {
+            gh_seen[ix] = st;
+            n = n + 1;
         }
         k = k + 1;
     }
-    flush();
+    gh_put(n);
+    k = 0;
+    while k < nl && k < GH_LOG fuel GH_LOG {
+        let ix = gh_ix(gh_ls[k], gh_la[k], gh_lb[k]);
+        if ix < GH_CELLS && gh_seen[ix] == st {
+            gh_seen[ix] = st + 1;
+            gh_put(gh_ls[k]);
+            gh_put(gh_la[k]);
+            gh_put(gh_lb[k]);
+            let j = 0;
+            while j < 4 fuel 4 {
+                gh_put(gh_cell_get(ix, j));
+                j = j + 1;
+            }
+        }
+        k = k + 1;
+    }
     return 0;
 }
 
