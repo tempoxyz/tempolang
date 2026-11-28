@@ -31,13 +31,15 @@
 // status: 0 when every op matched, 1 on any divergence, 2 on a rejected
 // program or a broken session.
 
+var lv_av: [u8; 16];     // TL-REF's argv: the path, then NULL
+
 fn lv_count_diags() -> u64 {
     let n = 0;
     let i = 0;
     let bol = 1;
     while i < n_out fuel OUT_CAP {
         if bol && i + 4 <= n_out && out[i] == 'd' && out[i + 1] == 'i' && out[i + 2] == 'a' && out[i + 3] == 'g' {
-            n = n + 1;
+            n = wadd(n, 1);
         }
         bol = out[i] == '\n';
         i = i + 1;
@@ -45,9 +47,9 @@ fn lv_count_diags() -> u64 {
     return n;
 }
 
-// A decimal or 0x hex number at the NUL-terminated string p; exits 2 on
-// anything else.
-fn lv_num(p: u64) -> u64 {
+// A decimal or 0x hex number at the NUL-terminated string p (a sys_argv
+// result) of at most 32 digits; exits 2 on anything else.
+@span(p, 4097) fn lv_num(p: u64) -> u64 {
     let v = 0;
     let i = 0;
     let hex = load8(p) == '0' && load8(p + 1) == 'x';
@@ -56,8 +58,10 @@ fn lv_num(p: u64) -> u64 {
     }
     if load8(p + i) == 0 {
         exit(2);
+        return 0;
     }
-    while load8(p + i) != 0 fuel 32 {
+    let k = 0;
+    while k < 32 && load8(p + i) != 0 fuel 32 {
         let c = load8(p + i);
         let d = 0;
         if c >= '0' && c <= '9' {
@@ -68,6 +72,7 @@ fn lv_num(p: u64) -> u64 {
             d = c - 'A' + 10;
         } else {
             exit(2);
+            return 0;
         }
         if hex {
             v = wadd(wmul(v, 16), d);
@@ -75,6 +80,11 @@ fn lv_num(p: u64) -> u64 {
             v = wadd(wmul(v, 10), d);
         }
         i = i + 1;
+        k = k + 1;
+    }
+    if load8(p + i) != 0 {
+        exit(2);
+        return 0;
     }
     return v;
 }
@@ -117,12 +127,11 @@ fn main() -> u64 {
     interp_init();
     nat_init();
     rp_native = NAT_ON;
-    let av = arena_alloc(16);
-    store64(av, tlref);
-    let pid = sys_spawn_pipes(av);
+    store64(bufaddr(lv_av), tlref);
+    let pid = sys_spawn_pipes(bufaddr(lv_av));
     lv_init(sys_wfd, sys_rfd, rec);
     let i = 0;
-    while i < seeds fuel 1000000 {
+    while i < seeds && i < 1000000 fuel 1000000 {
         lv_seed(fork, wadd(seed, i), steps);
         i = i + 1;
     }
@@ -138,4 +147,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;
