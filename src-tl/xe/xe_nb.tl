@@ -287,12 +287,13 @@ fn xe_init() -> u64 {
     hd_put64be(tp + 24, 0x28f55a4df523b3ef);
     xe_tbloom = xi_bloom(tp, 32);
     xe_rt_init();
-    // the seen table's pages faulted in now, before the clock: the kernel
-    // touches two random cells a transaction (a page fault each on first
-    // touch, about 1 us a transaction over the bench's 48,000 otherwise)
+    // the seen table's pages (and the expiries after it) faulted in now,
+    // before the clock: the kernel touches two random cells a transaction
+    // (a page fault each on first touch, about 1 us a transaction over the
+    // bench's 48,000 otherwise)
     let mm = xe_mm();
     let pg = 0;
-    while pg < 32768 fuel 32768 {
+    while pg < 22528 fuel 22528 {    // (XE_MISC - XE_SEEN) / 4096
         store8(mm + XE_SEEN + 4096 * pg, 0);
         pg = pg + 1;
     }
