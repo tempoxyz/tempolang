@@ -9,6 +9,7 @@ xe/xe_st.tl
 xe/xe_cold_mem.tl
 xe/xe_ring.tl
 xe/xe_topo.tl
+xe/xe_fe.tl
 # r3's provider over the in-memory store (xe/xe_r3p_mem.tl) links with r3
 # itself, once the node calls r3 (a function nothing calls is an entry
 # point, whose region proofs do not hold: r3.tl fails with error 65 as dead
