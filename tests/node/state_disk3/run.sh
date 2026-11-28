@@ -519,15 +519,17 @@ done
 # alike, and with TL_D3H_CHECK=1 (seed 1; TL_D3R_SEEN=2 as well in seed 5)
 # every answer the seen set gave compared with the store at the same view
 # (exit 75 on a difference, which this test reads from the output: the
-# reader is a child), answers given; every
-# 8th view held until a hash marked after it has left the record table,
-# whose seen slot must then read 0 at that view (the oracle). Canaries: the
+# reader is a child), answers given; the first view (pinned at the first
+# block) held until a hash marked after it has left the record table,
+# whose seen slot must then read 0 at that view (the oracle, reached in
+# every run: the view re-pinned, as the epoch bound makes it), and every
+# later 8th view at most about 2 s for the same. Canaries: the
 # generation and held words ignored (TL_D3H_CHECK=2, the owner's canary
 # knob, or TL_D3R_SEEN=3: answers from the builder's half-built tables,
 # before the owner holds them and its own canary can fire) caught by the
 # reader's store check; the epoch bound
 # ignored (TL_D3R_SEEN=4: a value synced after the view) caught by the
-# oracle, in seed 1 or 3.
+# oracle, in seed 1 and in seed 3.
 rds_wait() { local t=0; while pgrep -f "$W/i.v2" > /dev/null && [ $t -lt 100 ]; do sleep 0.1; t=$((t + 1)); done; }
 rds_run() { # seed TL_D3R_SEEN extra-env
   cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
@@ -546,19 +548,22 @@ for s in 1 5; do
   v=$(echo "$l" | sed -n 's/.* answered \([0-9]*\) named \([0-9]*\) fell back gen\/epoch\/unheld \([0-9]*\) \([0-9]*\) \([0-9]*\) checked\/unchecked \([0-9]*\) \([0-9]*\)/\1 \2 \3 \4 \5 \6 \7/p')
   set -- ${v:-x x x x x x x}
   o=$(grep '^state_disk3: rd seen oracle checked' "$W/h.out" | tail -n 1)
-  if [ "$rf/$rh" != 0/0 ] || [ "$1" = x ] || grep -q 'differs' "$W/h.out" || [ "$6" -lt 1 ] || [ -z "$o" ]; then
+  # the oracle reached: "... checked <c> repinned <r> older <naps>", c + r > 0
+  orc=$(echo "$o" | sed -n 's/.* checked \([0-9]*\) repinned \([0-9]*\) .*/\1 + \2/p')
+  orc=$((${orc:-0}))
+  if [ "$rf/$rh" != 0/0 ] || [ "$1" = x ] || grep -q 'differs' "$W/h.out" || [ "$6" -lt 1 ] || [ -z "$o" ] || [ "$orc" -lt 1 ]; then
     bad "split seen answers seed $s: exit full=$rf disk3=$rh: [$l] [$o] $(grep -m1 differs "$W/h.out" || :)"
   else cmp_runs "split seen answers seed $s ($1 answered, $2 named, $6 equal to the store, $7 not compared; fell back: $3 generation, $4 re-pinned, $5 not held; ${o#state_disk3: rd seen })" "$W/f.out" "$W/h.out"; fi
 done
 rds_run 1 1 TL_D3H_CHECK=2
 if grep -q '^state_disk3: rd seen answer differs' "$W/h.out"; then ok "split seen canary (TL_D3H_CHECK=2: generation and held ignored) caught: $(grep -m1 '^state_disk3: rd seen answer differs' "$W/h.out")"
 else bad "split seen canary (TL_D3H_CHECK=2: generation and held ignored) not caught: exit $rh $(grep -m1 'nonce answer differs' "$W/h.out" || :)"; fi
-caught=""
+caught=""; missed=""
 for s in 1 3; do
   rds_run "$s" 4 ""
-  if grep -q '^state_disk3: rd seen oracle differs' "$W/h.out"; then caught="$caught $s: $(grep -m1 '^state_disk3: rd seen oracle differs' "$W/h.out")"; fi
+  if grep -q '^state_disk3: rd seen oracle differs' "$W/h.out"; then caught="$caught $s: $(grep -m1 '^state_disk3: rd seen oracle differs' "$W/h.out")"; else missed="$missed $s"; fi
 done
-[ -n "$caught" ] && ok "split seen canary (epoch bound ignored) caught in seed$caught" || bad "split seen canary (epoch bound ignored) not caught"
+[ -z "$missed" ] && ok "split seen canary (epoch bound ignored) caught in seed$caught" || bad "split seen canary (epoch bound ignored) not caught in seed$missed"
 # the stager (TL_D3_STX=1 with r3's forked workers, node/state_disk3_stx.tl):
 # a forked process owns the store and stages and finalizes every committed
 # block the validator hands it; the validator reads the store at a view that

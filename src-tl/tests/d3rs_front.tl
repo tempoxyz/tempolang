@@ -15,7 +15,15 @@
 //     (noted) and must be 0 unless the view moved on (a re-pin, as the
 //     epoch bound makes it); the canary TL_D3R_SEEN=4 (the bound ignored)
 //     answers the synced nonzero value at E, and this stops it
-//     ("state_disk3: rd seen oracle differs", exit 75);
+//     ("state_disk3: rd seen oracle differs", exit 75). The 5th view
+//     (pinned a few ms after the first block, before almost every mark)
+//     is held until the oracle reads or this process's parent is gone
+//     (one last try at the final state): a seen entry written after E
+//     stays in the record table for hundreds of commits under the 1 MiB
+//     budget (CLOCK eviction; seeds 1 and 3 find one about 340 commits
+//     in), more than the 2 s every later 8th view is held spans, so
+//     without this hold a run reached the case only when a held view
+//     happened to span the right commits;
 //   - ring[i] at random and recent indices and the seen slot of the hash
 //     each holds, and a fresh hash's seen slot, each noted as the handler
 //     notes its own (the build's d_seen_note): with TL_D3R_SEEN=2 every
@@ -138,19 +146,33 @@ fn drs_child() -> u64 {
         if p >= D3H_CAP {
             p = 0;
         }
-        // every 8th view held while the owner commits, syncs and evicts,
-        // until the oracle reads (at most about 2 s); the others read at
-        // once, 2 ms apart
-        let q = 0;
-        if (it & 7) != 0 {
-            q = 100;
+        // the 5th view and every 8th from the 9th held while the owner
+        // commits, syncs and evicts, until the oracle reads (at most about
+        // 2 s; the 5th until it reads or the parent is gone, see the top);
+        // the others read at once, 2 ms apart (the first four too, while
+        // seed 1's builder fills the tables: TL_D3H_CHECK=2's canary is
+        // caught there, before the owner holds them)
+        let qn = 100;
+        if it == 4 {
+            qn = 100000000;
         }
-        while q < 100 fuel 100 {
+        let q = qn;
+        if it == 4 || (it > 4 && (it & 7) == 0) {
+            q = 0;
+        }
+        while q < qn fuel 100000000 {
             v2wd_nap(20000);
+            let gone = 0;
+            if syscall6(110, 0, 0, 0, 0, 0, 0) != pp {
+                gone = 1;
+            }
             if d3r_ev != e0 || drs_oracle(n, b, p, e0) == 1 {
-                q = 100;
+                q = qn;
             } else {
                 drs_nos = drs_nos + 1;
+                if gone == 1 {
+                    q = qn;
+                }
             }
             q = q + 1;
         }
