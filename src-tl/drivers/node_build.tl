@@ -1896,8 +1896,8 @@ fn main() -> u64 {
             nb_kw(8, pr_stg[PR_G_SEAL]);
             nb_kw(9, tf - te);
             nb_kw(10, mp_live);
-            nb_kv('c', 'a', 'p', pr_selcap);
             nb_usf(0, pr_us_exec);
+            nb_kv('c', 'a', 'p', pr_selcap);
             if ins == 1 {
                 nb_ins_kv(pr_ins_exec);
             }
@@ -1962,6 +1962,7 @@ fn main() -> u64 {
     nb_kw(19, ntx * 1000000 / (t_admit + t_rec + 1));
     nb_kw(20, ntx * 1000000 / (sel + 1));
     nb_kw(21, ntx * 1000000 / (t_exec + 1));
+    nb_usf(1, ntx * 1000000 / (t_exec_f + 1));
     nb_kw(22, ntx * 1000000 / (t_root + 1));
     nb_kw(23, ntx * 1000000 / (t_seal + 1));
     nb_kw(24, ntx * 1000000 / (t_fin + 1));
@@ -1973,7 +1974,6 @@ fn main() -> u64 {
     nb_kw(29, vt_n_build_skip);
     nb_kw(30, vt_n_build_cut);
     nb_kw(31, nb_n - nb_used + mp_live);
-    nb_usf(1, ntx * 1000000 / (t_exec_f + 1));
     if ins == 1 {
         nb_ins_kv(nb_ins_tot);
         if imp_ins_fd != 0 {
