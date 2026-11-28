@@ -30,6 +30,8 @@ var ak_hf1: u64;                   // the fork + 1 it must have been classified 
 
 // Copies entry s's job (rcw_res, which rcw_state just found done) out of
 // the shared ring into ak_rec, for fork hf.
+@ensures(result == 0 && ak_s <= MP_N)
+@modifies(ak_s, ak_hf1, ak_rec)
 @total fn ak_take(s: u64, hf: u64) -> u64 {
     ak_s = MP_N;
     if rcw_res == 0 || s >= MP_N {
@@ -44,6 +46,8 @@ var ak_hf1: u64;                   // the fork + 1 it must have been classified 
 // The predicate: ak_rec is entry s's own job, done, for its bytes (tx hash
 // mp_h[s]), classified under fork ak_hf1 - 1 with its sender recovered.
 // Reads only the copy and the thread's own memory.
+@ensures(result <= 1)
+@modifies(ak_rec)
 @total fn ak_ok(s: u64) -> u64 {
     if s >= MP_N || s != ak_s || ak_hf1 == 0 {
         return 0;
@@ -64,6 +68,7 @@ var ak_hf1: u64;                   // the fork + 1 it must have been classified 
 
 // pr_classify's fields of entry a from its worker's classification (the
 // copy's words at the job offsets rcw_cls wrote): entry a is MP_OK, 1.
+@ensures(result <= 1)
 @total fn ak_fill(a: AdmOk) -> u64 {
     if a >= MP_N {
         return 0;
@@ -118,6 +123,7 @@ var ak_hf1: u64;                   // the fork + 1 it must have been classified 
 // Entry s from its worker's job (rcw_state(s) 1, rcw_res the job) under
 // fork hf: 1 taken (pr_classify then links it), 0 when the copy does not
 // check (pr_classify classifies it itself).
+@ensures(result <= 1)
 @total fn ak_admit(s: u64, hf: u64) -> u64 {
     ak_take(s, hf);
     if ak_ok(s) == 0 {
