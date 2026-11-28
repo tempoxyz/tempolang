@@ -133,6 +133,7 @@ op is_zone_portal(p: u256) {
 // isZonePortal() is generated too; createZone and zones() stay hand-written
 // (pc_zone.tl's np_zf_rest), so the inputs below are never read by a
 // generated call.
+node checked;
 node account np_zf_addr;
 node slot owner = 0 field 8 20;
 node slot next_zone_id = 0 field 28 4;

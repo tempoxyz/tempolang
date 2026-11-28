@@ -1,14 +1,16 @@
-# #460: zc_region (node/pc_zone.tl) doubled its size from 64 KiB until it
-# covered nb; for nb above 2^63 the doubling stopped short (k reached 47 and
-# the next wmul would wrap) and it mapped a region smaller than nb, so the
-# zone call wrote past it instead of halting with rt_fatal(97). zc_region is
-# @total and returns @span(return, nb) from nd_mmap(m): without the m < nb
-# halt the span of m bytes it maps does not cover nb. Put back the
-# fall-through.
+# #460: zc_region (node/pc_zone.tl) doubled a mapping from 64 KiB until it
+# covered nb; for nb above 2^63 the doubling stopped short and it mapped a
+# region smaller than nb, so the zone call wrote past it instead of halting.
+# The closed-loop check now sorts its records in one fixed mapping of
+# ZC_MAXM records and flags (zc_scrb, @span(return, ZC_SCRN)); the bound
+# that keeps a call's lists inside it is zc_closed_loop's m > ZC_MAXM test
+# (out of gas, past any input within the gas cap). Without it the flags'
+# zeroing (hd_zero, @pre(n <= 1048576) over a span of ZC_MAXM bytes) is
+# handed a count the mapping may not cover. Put back the missing bound.
 class=capacity
 fix="#460 (f7e06ea4)"
 file=node/pc_zone.tl
-edit='s/    if m < nb \{\n        rt_fatal\(97\);[^\n]*\n[^\n]*\n    \}\n//'
+edit='s/    let m = aln \+ gwn \+ sqn;\n    if m > ZC_MAXM \{\n        return 2;\n    \}\n/    let m = aln + gwn + sqn;\n/'
 build=validator
-expect=65
-at='return nd_mmap\(m\)'
+expect=72
+at='hd_zero\(fl, m\)'

@@ -173,11 +173,12 @@ var tlg_zone_factory_w: u64;
     return tlg_zone_factory_w;
 }
 
-fn tlg_zone_factory_const(c: u64) -> u64 {
-    return 32 * c + 544 + tlg_zone_factory_ws();
+@pre(c < 1) @span(return, 32) fn tlg_zone_factory_const(c: u64) -> u64 {
+    let w = tlg_zone_factory_ws();
+    return w + 544 + 32 * c;
 }
 
-fn tlg_zone_factory_call(op: u64, a: u64) -> u64 {
+@span(a, 256) fn tlg_zone_factory_call(op: u64, a: u64) -> u64 {
     if op == 0 {
         return tlg_zone_factory_transfer_ownership(a);
     }
@@ -194,6 +195,19 @@ fn tlg_zone_factory_call(op: u64, a: u64) -> u64 {
 var tlg_zone_factory_nb: u64;
 var tlg_zone_factory_m: u64;
 var tlg_zone_factory_err: u64;
+
+// The precompile's account (node account np_zf_addr), set by np_init before any
+// call.
+var tlg_zone_factory_a0: [u8; 32];
+
+@span(return, 20) fn tlg_zone_factory_acct() -> u64 {
+    if np_zf_addr != 0 {
+        return np_zf_addr;
+    }
+    // unreachable: np_init sets it before the first call
+    rt_fatal(98);
+    return bufaddr(tlg_zone_factory_a0);
+}
 var tlg_zone_factory_pb: u64;
 var tlg_zone_factory_pl: u64;
 var tlg_zone_factory_pd: u64;
@@ -206,16 +220,21 @@ var tlg_zone_factory_in_admin_zero: u64;
 var tlg_zone_factory_in_sequencer_set_invalid: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-fn tlg_zone_factory_nw() -> u64 {
-    if tlg_zone_factory_nb == 0 {
-        tlg_zone_factory_nb = nd_alloc(864);
-        hd_zero(tlg_zone_factory_nb, 864);
+@once @span(return, 864) fn tlg_zone_factory_nw() -> u64 {
+    if tlg_zone_factory_nb != 0 {
+        return tlg_zone_factory_nb;
     }
-    return tlg_zone_factory_nb;
+    tlg_zone_factory_nb = nd_alloc(864);
+    if tlg_zone_factory_nb != 0 {
+        hd_zero(tlg_zone_factory_nb, 864);
+        return tlg_zone_factory_nb;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(864);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.
-fn tlg_zone_factory_slot(s: u64, k0: u64, k1: u64) -> u64 {
+@span(return, 64) fn tlg_zone_factory_slot(s: u64, k0: u64, k1: u64) -> u64 {
     let b = tlg_zone_factory_nw();
     if s == tlg_zone_factory_S_owner {
         hd_u64_32(b + 64, 0);
@@ -233,7 +252,7 @@ fn tlg_zone_factory_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return b + 64;
 }
 
-@grant(rawstate) fn tlg_zone_factory_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@grant(rawstate) @span(d, 32, k0, 32, k1, 32) fn tlg_zone_factory_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_zone_factory_S_portal_out {
         return lr_copy(d, tlg_zone_factory_nw() + 640);
     }
@@ -267,47 +286,45 @@ fn tlg_zone_factory_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_zone_factory_err != NP_OK {
             return 0;
         }
-        let r = np_sload(np_zf_addr, sl, sl + 32);
+        let r = np_sload(tlg_zone_factory_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_zone_factory_err = r;
             return 0;
         }
     } else {
-        hd_sload(np_zf_addr, sl, sl + 32);
+        hd_sload(tlg_zone_factory_acct(), sl, sl + 32);
     }
     return w_from_be(d, sl, 32, 32);
 }
 
-@grant(rawstate) fn tlg_zone_factory_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@grant(rawstate) @span(k0, 32, k1, 32, v, 32) fn tlg_zone_factory_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if s == tlg_zone_factory_S_portal_out {
         return lr_copy(tlg_zone_factory_nw() + 640, v);
     }
     if s == tlg_zone_factory_S_owner {
-        let pw = tlg_zone_factory_pword(s, k0, k1, 0);
+        tlg_zone_factory_pword(s, k0, k1, 0);
         if tlg_zone_factory_m != 0 && gas_tempo >= Fork.T4 && tlg_zone_factory_err == NP_OK {
             // a field store loads its word again (Packable::store)
-            let r = np_sload(np_zf_addr, tlg_zone_factory_pbuf(), tlg_zone_factory_pbuf() + 64);
+            let r = np_sload(tlg_zone_factory_acct(), tlg_zone_factory_pbuf(), tlg_zone_factory_pbuf() + 64);
             if r != NP_OK {
                 tlg_zone_factory_err = r;
             }
         }
-        let tv = tlg_zone_factory_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 8, tv + 12, 20);
+        w_to_be(tlg_zone_factory_pbuf() + 64, 0, v);
+        hd_copy(tlg_zone_factory_pbuf() + 32 + 8, tlg_zone_factory_pbuf() + 64 + 12, 20);
         return tlg_zone_factory_pdone();
     }
     if s == tlg_zone_factory_S_next_zone_id {
-        let pw = tlg_zone_factory_pword(s, k0, k1, 0);
+        tlg_zone_factory_pword(s, k0, k1, 0);
         if tlg_zone_factory_m != 0 && gas_tempo >= Fork.T4 && tlg_zone_factory_err == NP_OK {
             // a field store loads its word again (Packable::store)
-            let r = np_sload(np_zf_addr, tlg_zone_factory_pbuf(), tlg_zone_factory_pbuf() + 64);
+            let r = np_sload(tlg_zone_factory_acct(), tlg_zone_factory_pbuf(), tlg_zone_factory_pbuf() + 64);
             if r != NP_OK {
                 tlg_zone_factory_err = r;
             }
         }
-        let tv = tlg_zone_factory_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 28, tv + 28, 4);
+        w_to_be(tlg_zone_factory_pbuf() + 64, 0, v);
+        hd_copy(tlg_zone_factory_pbuf() + 32 + 28, tlg_zone_factory_pbuf() + 64 + 28, 4);
         return tlg_zone_factory_pdone();
     }
     let sl = tlg_zone_factory_slot(s, k0, k1);
@@ -316,13 +333,13 @@ fn tlg_zone_factory_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_zone_factory_err != NP_OK {
             return 0;
         }
-        let r = np_sstore(np_zf_addr, sl, sl + 32);
+        let r = np_sstore(tlg_zone_factory_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_zone_factory_err = r;
         }
         return 0;
     }
-    return hd_sstore(np_zf_addr, sl, sl + 32);
+    return hd_sstore(tlg_zone_factory_acct(), sl, sl + 32);
 }
 
 // A packed persistent cell's word (field cells of one slot), as the
@@ -337,15 +354,20 @@ fn tlg_zone_factory_slot(s: u64, k0: u64, k1: u64) -> u64 {
 // three words it read and did not write (slot and word at + 96, + 160,
 // + 224), as the reference reads a struct once into a local: a read of one
 // of them is not loaded again; any write forgets them.
-fn tlg_zone_factory_pbuf() -> u64 {
-    if tlg_zone_factory_pb == 0 {
-        tlg_zone_factory_pb = nd_alloc(288);
-        hd_zero(tlg_zone_factory_pb, 288);
+@once @span(return, 288) fn tlg_zone_factory_pbuf() -> u64 {
+    if tlg_zone_factory_pb != 0 {
+        return tlg_zone_factory_pb;
     }
-    return tlg_zone_factory_pb;
+    tlg_zone_factory_pb = nd_alloc(288);
+    if tlg_zone_factory_pb != 0 {
+        hd_zero(tlg_zone_factory_pb, 288);
+        return tlg_zone_factory_pb;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(288);
 }
 
-@grant(rawstate) fn tlg_zone_factory_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {
+@grant(rawstate) @span(return, 32) fn tlg_zone_factory_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {
     let sl = tlg_zone_factory_slot(s, k0, k1);
     let b = tlg_zone_factory_pbuf();
     if tlg_zone_factory_pl == 0 {
@@ -383,7 +405,7 @@ fn tlg_zone_factory_pbuf() -> u64 {
     if tlg_zone_factory_m != 0 && rd != 0 {
         tlg_zone_factory_pl = 1;
         if tlg_zone_factory_err == NP_OK {
-            let r = np_sload(np_zf_addr, b, b + 32);
+            let r = np_sload(tlg_zone_factory_acct(), b, b + 32);
             if r != NP_OK {
                 tlg_zone_factory_err = r;
             }
@@ -391,14 +413,14 @@ fn tlg_zone_factory_pbuf() -> u64 {
         return b + 32;
     }
     tlg_zone_factory_pl = tlg_zone_factory_m;
-    hd_peek(np_zf_addr, b, b + 32);
+    hd_peek(tlg_zone_factory_acct(), b, b + 32);
     return b + 32;
 }
 
 @grant(rawstate) fn tlg_zone_factory_pdone() -> u64 {
     let b = tlg_zone_factory_pbuf();
     if tlg_zone_factory_m == 0 {
-        return hd_sstore(np_zf_addr, b, b + 32);
+        return hd_sstore(tlg_zone_factory_acct(), b, b + 32);
     }
     tlg_zone_factory_pd = 1;
     return 0;
@@ -407,9 +429,9 @@ fn tlg_zone_factory_pbuf() -> u64 {
 fn tlg_zone_factory_pflush() -> u64 {
     if tlg_zone_factory_pd != 0 && tlg_zone_factory_err == NP_OK {
         let b = tlg_zone_factory_pbuf();
-        let r = np_group_load(np_zf_addr, b);
+        let r = np_group_load(tlg_zone_factory_acct(), b);
         if r == NP_OK {
-            r = np_sstore(np_zf_addr, b, b + 32);
+            r = np_sstore(tlg_zone_factory_acct(), b, b + 32);
         }
         if r != NP_OK {
             tlg_zone_factory_err = r;
@@ -421,7 +443,7 @@ fn tlg_zone_factory_pflush() -> u64 {
 }
 
 // The precompile's call: input inp[0..n].
-fn tlg_zone_factory_abi(c20: u64, inp: u64, n: u64) -> u64 {
+@span(c20, 20, inp, n) fn tlg_zone_factory_abi(c20: u64, inp: u64, n: u64) -> u64 {
     let r = np_use(np_input_cost(n));
     if r != NP_OK {
         return r;
@@ -433,11 +455,13 @@ fn tlg_zone_factory_abi(c20: u64, inp: u64, n: u64) -> u64 {
     if np_abi_ok(PA_ZF, inp, n) == 0 {
         return np_rev_empty();
     }
+    let a = tlg_zone_factory_nw() + 128;
+    let o = np_o();
+    let t = tlg_zone_factory_nw() + 384;
     if sel == 0xf2fde38b {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_zone_factory_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -468,7 +492,6 @@ fn tlg_zone_factory_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_zone_factory_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         tlg_zone_factory_m = 1;
         tlg_zone_factory_err = NP_OK;
@@ -486,8 +509,7 @@ fn tlg_zone_factory_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return np_ret64(load64(tlg_zone_factory_nw() + 640));
     }
     if sel == 0x8da5cb5b {
-        let o = np_o();
-        r = np_sload(np_zf_addr, tlg_zone_factory_slot(tlg_zone_factory_S_owner, 0, 0), o);
+        r = np_sload(tlg_zone_factory_acct(), tlg_zone_factory_slot(tlg_zone_factory_S_owner, 0, 0), o);
         if r != NP_OK {
             return r;
         }
@@ -497,8 +519,7 @@ fn tlg_zone_factory_abi(c20: u64, inp: u64, n: u64) -> u64 {
         return NP_OK;
     }
     if sel == 0x266db436 {
-        let o = np_o();
-        r = np_sload(np_zf_addr, tlg_zone_factory_slot(tlg_zone_factory_S_next_zone_id, 0, 0), o);
+        r = np_sload(tlg_zone_factory_acct(), tlg_zone_factory_slot(tlg_zone_factory_S_next_zone_id, 0, 0), o);
         if r != NP_OK {
             return r;
         }
@@ -511,7 +532,7 @@ fn tlg_zone_factory_abi(c20: u64, inp: u64, n: u64) -> u64 {
 }
 
 // An op's result as the call's: a declared error's revert, P_err.
-@total fn tlg_zone_factory_rev(e: u64) -> u64 {
+fn tlg_zone_factory_rev(e: u64) -> u64 {
     if tlg_zone_factory_err != NP_OK {
         return tlg_zone_factory_err;
     }
@@ -559,7 +580,6 @@ fn tlg_zone_factory_log_transfer_ownership(a: u64) -> u64 {
     hd_put64be(t + 24, 0xe3b4186f6b6457e0);
     w_to_be(t, 32, a);
     w_to_be(t, 64, a + 32);
-    return np_emit(np_zf_addr, 3, t, t + 128, 0);
+    return np_emit(tlg_zone_factory_acct(), 3, t, t + 128, 0);
 }
 // ---- end of node bindings ----
-@legacy;

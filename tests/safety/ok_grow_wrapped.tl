@@ -2,7 +2,7 @@
 // (tl0c/safety.tl, guarded blocks): grow() is @total, so it maps through an
 // @trusted allocation wrapper (mm, as node/hex.tl's nd_mmap) rather than the
 // intrinsic, and its caller's "if n > cap" block is still not run-phase
-// allocation (61), as node/pc_zone.tl's zc_scratch over zc_region.
+// allocation (61), as node/pc_zone.tl's zc_scratch over zc_region was.
 // Runs: exit 42
 var hb: [u8; 8];
 var buf: u64;
