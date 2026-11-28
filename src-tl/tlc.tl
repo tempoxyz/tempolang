@@ -3111,6 +3111,51 @@ fn tlc_facts_cmd(a: u64) -> u64 {
     return load8(a) == 'f' && load8(a + 1) == 'a' && load8(a + 2) == 'c' && load8(a + 3) == 't' && load8(a + 4) == 's' && load8(a + 5) == 0;
 }
 
+// tlc desugar0: the plain tl0 of the program on stdin (what tl0c compiles).
+fn ds0_is_cmd(a: u64) -> u64 {
+    return load8(a) == 'd' && load8(a + 1) == 'e' && load8(a + 2) == 's' && load8(a + 3) == 'u' && load8(a + 4) == 'g' && load8(a + 5) == 'a' && load8(a + 6) == 'r' && load8(a + 7) == '0' && load8(a + 8) == 0;
+}
+
+fn ds0_main() -> u64 {
+    read_all();
+    ds0_run();
+    let i = 0;
+    while i < len fuel MAX_SRC {
+        if n_out == OUT_CAP {
+            flush();
+        }
+        put(src[i]);
+        i = i + 1;
+    }
+    flush();
+    return 0;
+}
+
+
+// 1 if argument string a is "desugar".
+fn dsl_is_cmd(a: u64) -> u64 {
+    return load8(a) == 'd' && load8(a + 1) == 'e' && load8(a + 2) == 's' && load8(a + 3) == 'u' && load8(a + 4) == 'g' && load8(a + 5) == 'a' && load8(a + 6) == 'r' && load8(a + 7) == 0;
+}
+
+// tlc desugar FILE: the plain program FILE's sugar forms stand for
+// (lex.tl dsl_run), what every other command reads.
+fn tlc_desugar() -> u64 {
+    if sys_load_src(sys_argv(2)) != 0 {
+        tlc_z(sys_argv(2));
+        tlc_s(TS_NOREAD);
+        tlc_eflush();
+        rt_fatal(1);
+    }
+    dsl_run();
+    let i = 0;
+    while i < len fuel MAX_SRC {
+        put(src[i]);
+        i = i + 1;
+    }
+    flush();
+    return 0;
+}
+
 // tlc run FILE: drivers/interp.tl's commands on stdin, the program from FILE.
 fn tlc_run() -> u64 {
     if sys_load_src(sys_argv(2)) != 0 {
@@ -3189,6 +3234,9 @@ fn main() -> u64 {
     if sf_is_check0(cmd) && argc() == 2 {
         return tl0c_check0();
     }
+    if ds0_is_cmd(cmd) && argc() == 2 {
+        return ds0_main();
+    }
     if mt_is_meter0(cmd) && argc() == 2 {
         return tl0c_meter0();
     }
@@ -3214,6 +3262,9 @@ fn main() -> u64 {
     }
     if tlc_cost_cmd(cmd) && argc() == 3 {
         return tlc_cost();
+    }
+    if dsl_is_cmd(cmd) && argc() == 3 {
+        return tlc_desugar();
     }
     if tlc_facts_cmd(cmd) && argc() == 3 {
         return tlc_facts();

@@ -741,6 +741,8 @@ fn cy_check() -> u64 {
         }
         k = k + 1;
     }
+    // fn f() -> ! (tl0c/lex.tl ds0_fn): f never returns, by the rule above (183).
+    ds0_never_check();
     i = 0;
     while i < n_fl fuel SF_FN {
         cy_scan(i);
@@ -779,5 +781,38 @@ fn cy_check() -> u64 {
     cy_putw(3);
     put_num(cy_tru);
     sf_putw(24);
+    return 0;
+}
+// The sugar "fn f() -> !" (tl0c/lex.tl, ds0_fn) is "fn f() -> u64" whose
+// body never returns by cy_die_fn's rule: a top-level call of exit or of a
+// function that never returns, or a trap. Error 183 at f's name otherwise.
+@total fn ds0_never_check() -> u64 {
+    let r = 0;
+    while r < ds0_nnv && r < DS_NV fuel DS_NV {
+        let i = 0;
+        while i < n_fl && i < SF_FN fuel SF_FN {
+            let s = fl_sym[i];
+            let t = fl_tok[i];
+            let n = ds0_nvl[r];
+            if s < SYM_CAP && t > 0 && t <= MAX_TOK && n <= 4096 && sym_len[s] == n && tok_line[t - 1] == ds0_nvline[r] {
+                let b = sym_start[s];
+                let o = ds0_nvo[r];
+                let k = 0;
+                while k < n && b < POOL_CAP && o < DS_NVB fuel 4096 {
+                    let q1 = b + k;
+                    let q2 = o + k;
+                    if q1 >= POOL_CAP || q2 >= DS_NVB || sym_pool[q1] != ds0_nvb[q2] {
+                        break;
+                    }
+                    k = k + 1;
+                }
+                if k == n && cy_die[i] == 0 {
+                    sf_viol(183, ds0_nvline[r]);
+                }
+            }
+            i = i + 1;
+        }
+        r = r + 1;
+    }
     return 0;
 }
