@@ -1,0 +1,797 @@
+// state_disk3_kid.tl: STATE_FILES=disk3's forked build child, the store
+// side (prefix d3c_; docs/engine/disk3.md "Forked build child"). The next
+// leader's build of block N+1 runs in a process forked from the validator
+// on top of P: a sealed block not committed yet, possibly several pending
+// slots above the committed head. The child reads as a forked reader
+// (node/state_disk3_rd.tl: committed values at a pinned epoch, misses
+// through a v2 reader slot of its own, never a shared write) with the
+// writes of the path from the committed head to P preloaded into its
+// private overlay as a base layer below its journal, executes the block
+// there, and dumps its own writes (ovl_dump) for the validator to load
+// into a block opened on P (ovl_load).
+//
+//   open    d3c_open (the store's open, before anything forks) reserves the
+//           child's v2 reader slot, pinning nothing while no child is armed.
+//   owner   d3c_arm(P) before the fork, positioned at P with no block open
+//           (or an empty one): the path from the committed head to P; the
+//           stager's ring entry of each kept slot at its bottom
+//           (node/state_disk3_stx.tl, built at the keep in shared memory
+//           mapped before any fork: no copy here); the rest exported into a
+//           private buffer the child inherits (every key those slots wrote,
+//           at its value at P; an account one of them destroyed as a
+//           delete before them); the slot pinned at the store's newest view.
+//           d3c_park(a, pid) after the fork; d3c_reaped() once the child
+//           reads no more (reaped, or it published its write set: it reads
+//           nothing after), which unpins the slot for the next one.
+//   child   d3c_claim(a) right after the fork: the reader slot claimed
+//           (d3r_start, v3t_rdhold_set: word 8 of its own page, so its own
+//           children read nothing, exit 92), then every op applied to the
+//           overlay as its base, oldest slot first, the export last: a ring
+//           entry's ops read straight from the ring (no copy: its pages
+//           are shared, a copy's would fault in), then checked against the
+//           lowest cut since the arm and the ring's write end (moved: exit
+//           81, the validator builds in its own process; what a moved ring
+//           put in the overlay is the doomed child's own memory). Then state_begin_block, the block's
+//           execution, ovl_seal (it keeps the digest) and ovl_dump.
+//   output  ovl_dump(0 or the sealed digest, out, cap): the child's own
+//           writes in node/state_full.tl's write-set records (d3r_dump),
+//           with kind 4 (8 kind | 24 address) for an account it destroyed;
+//           ovl_load(p, n) on the validator applies them to its open block
+//           through the table's write calls (journaled, streamed into r3,
+//           kept by a seal), with the checks node/state_full.tl's makes.
+//
+// Soundness: nothing but P and the slots below it commits while the child
+// reads (a commit of anything else first kills it and refuses its write
+// set: d3c_commit, from node/state_disk3.tl d3_commit1), so a committed
+// epoch the child pins (at its claim, at its block's begin, or newer when a
+// value it reads is newer) is a prefix of the path, whose writes the base shadows with the same values,
+// destroys included (a base wipe zeroes every slot of the account the base
+// does not hold); eviction and the stager's lagging view change only where
+// a committed value comes from (the forked-reader rules), never which ones
+// exist up to the pin. has_storage over slots the path or the block zeroed
+// would need the store's slots listed: the child stops there (exit 82).
+//
+// Exits in the child: 81 the ring moved under its copy, 82 a has_storage
+// it cannot answer exactly, 83 no claim (not a fork of the table's owner,
+// not armed, a malformed op), 84 the base does not fit the overlay.
+//
+// Checked.
+
+const D3C_XB = 134217728;          // the export's op buffer (private, inherited by the child)
+const D3C_PN = 1040;               // path slots at most (the table's overlay slots)
+const D3C_OB = 192;                // an op's scratch (node/state_disk3_stx.tl D3X_OB)
+const D3C_X_MOVED = 81;
+const D3C_X_HS = 82;
+const D3C_X_BAD = 83;
+const D3C_X_FULL = 84;
+const D3C_WS_NONE = 18446744073709551615;
+
+// One child at a time. A token is the armed reader slot (v2e_reserve's id
+// + 1): made only by d3c_arm, which refuses while one is armed; it ends
+// once in each process: in the child at its claim, in the validator parked
+// with the child's pid (d3c_park) or given back when the fork failed
+// (d3c_unarm); a parked one comes out (d3c_unpark) only to be released
+// (d3c_release), which unpins the slot. Only those steps write d3c_tok
+// (122), a claim takes an armed token (112, 127) and a token left unended
+// or used twice is 124 or 123.
+session D3cKid {
+    -> D3cArmed by d3c_arm;
+    D3cArmed -> by d3c_claim;
+    D3cArmed -> by d3c_park;
+    D3cArmed -> by d3c_unarm;
+    -> D3cArmed by d3c_unpark;
+    D3cArmed -> by d3c_release;
+    parks d3c_tok;
+}
+
+var d3c_tok: [u64; 1];
+var d3c_slot: u64;                 // the child's v2 reader slot (v2e_reserve's id + 1, 0 none)
+var d3c_armed: u64;                // 1 from an arm to its release
+var d3c_cpid: u64;                 // the parked child's pid
+var d3c_xb: u64;                   // D3C_XB bytes, private
+var d3c_path: [u64; 1040];         // the path from the committed head to P, oldest first
+var d3c_pn: u64;
+var d3c_kn: u64;                   // its bottom slots handed as ring entries
+var d3c_rs: [u64; 1040];           // per ring slot: its ops' first byte (absolute), bytes and count
+var d3c_rb: [u64; 1040];
+var d3c_ro: [u64; 1040];
+var d3c_xn: u64;                   // export bytes
+var d3c_xo: u64;                   // export ops
+var d3c_kid: u64;                  // 1 in a claimed child
+var d3c_wp0: u64;                  // the child: the base's last write position
+var d3c_sealed: u64;
+var d3c_sdig: [u8; 32];
+var d3c_pdig: [u8; 33280];         // per path slot: its digest at the arm
+var d3c_nc: u64;                   // path slots committed since the arm
+var d3c_taint: u64;                // 1: something off the path committed while the child was armed
+// TL_D3C_CAN (tests): 1 no base preloaded, 2 the base's wipes dropped, 3
+// the ring moved under the copy (the validator counts a cut after the
+// fork), 4 the child writes the table (92), 5 it reaches r3's stream (100)
+var d3c_can: u64;
+var d3c_kcan: [u8; 16] = "TL_D3C_CAN=";
+var d3c_ob: [u8; 192];
+var d3c_ab: [u8; 112];
+var d3c_hd: [u8; 24];
+var d3c_h: [u8; 32];
+var d3c_sv: [u8; 32];
+// counters (the validator's): arms, refusals, slots handed as ring entries,
+// slots exported, export ops, bytes and ns, write sets loaded and their
+// records; (the child's) its base's ns, ops and bytes copied from the ring
+var d3c_n_arm: u64;
+var d3c_n_ref: u64;
+var d3c_n_ring: u64;
+var d3c_n_exp: u64;
+var d3c_n_xops: u64;
+var d3c_n_xbytes: u64;
+var d3c_n_xns: u64;
+var d3c_n_load: u64;
+var d3c_n_lrec: u64;
+var d3c_n_taint: u64;
+var d3c_pre_ns: u64;
+var d3c_pre_ops: u64;
+var d3c_pre_rbytes: u64;
+
+// Counters: 0 arms, 1 refusals, 2 slots handed as ring entries, 3 slots
+// exported, 4 export ops, 5 export bytes, 6 export ns, 7 write sets loaded,
+// 8 their records; the child's 9 base ns, 10 base ops, 11 ring bytes
+// copied, 12 path slots, 13 of them ring entries; 14 children killed by a
+// commit off their path, 15 path slots committed since the last arm.
+@total fn d3c_stat(i: u64) -> u64 {
+    if i == 0 {
+        return d3c_n_arm;
+    }
+    if i == 1 {
+        return d3c_n_ref;
+    }
+    if i == 2 {
+        return d3c_n_ring;
+    }
+    if i == 3 {
+        return d3c_n_exp;
+    }
+    if i == 4 {
+        return d3c_n_xops;
+    }
+    if i == 5 {
+        return d3c_n_xbytes;
+    }
+    if i == 6 {
+        return d3c_n_xns;
+    }
+    if i == 7 {
+        return d3c_n_load;
+    }
+    if i == 8 {
+        return d3c_n_lrec;
+    }
+    if i == 9 {
+        return d3c_pre_ns;
+    }
+    if i == 10 {
+        return d3c_pre_ops;
+    }
+    if i == 11 {
+        return d3c_pre_rbytes;
+    }
+    if i == 12 {
+        return d3c_pn;
+    }
+    if i == 13 {
+        return d3c_kn;
+    }
+    if i == 14 {
+        return d3c_n_taint;
+    }
+    return d3c_nc;
+}
+
+@span(return, D3C_XB) fn d3c_xbuf() -> u64 {
+    if d3c_xb == 0 {
+        exit(95);
+    }
+    return mpt_sl(d3c_xb, D3C_XB, 0, D3C_XB);
+}
+
+// --- the validator ------------------------------------------------------------------
+
+// At the store's open (node/state_disk3.tl sb_store_load), before the
+// stager forks: the child's reader slot reserved and its pin dropped (a
+// reserved slot pins the generation it was reserved at: d3c_arm pins it
+// again for each child), the op buffer mapped (the block path maps nothing).
+fn d3c_open() -> u64 {
+    d3c_can = d3_env_num(bufaddr(d3c_kcan), 11, 0, 0);
+    if d3c_xb == 0 {
+        d3c_xb = mpt_block(D3C_XB, 1);
+    }
+    d3c_slot = 0;
+    let s = v2e_reserve();
+    if s != 0 {
+        d3c_slot = s;
+        d3c_unpin();
+    }
+    return 0;
+}
+
+// The digest of the current position's sealed tip, or 0 at the committed
+// head (tests: d3c_arm of where the validator stands).
+fn d3c_tip() -> u64 {
+    let t = v3t_tip_slot();
+    if t >= D3_OV {
+        return 0;
+    }
+    return d3_digp(t);
+}
+
+// The op in d3c_ob (kind, its bytes n) started.
+fn d3c_op(kind: u64, n: u64) -> u64 {
+    let o = bufaddr(d3c_ob);
+    pf_zero(o, D3C_OB);
+    pf_w64(o, D3C_OB, 0, kind);
+    pf_w64(o, D3C_OB, 8, n);
+    return 0;
+}
+
+// The op in d3c_ob appended to the export: 0, or 1 when it does not fit.
+fn d3c_xput() -> u64 {
+    let o = bufaddr(d3c_ob);
+    let n = pf_r64(o, D3C_OB, 8);
+    if n > D3C_OB || d3c_xn > D3C_XB - n {
+        return 1;
+    }
+    rlp_copy_from(d3c_xbuf(), D3C_XB, d3c_xn, o, D3C_OB, 0, n);
+    d3c_xn = wadd(d3c_xn, n);
+    d3c_xo = wadd(d3c_xo, 1);
+    return 0;
+}
+
+// Path slots from..to-1 exported in node/state_disk3_stx.tl's op format
+// (the hashed keys left zero: the child stages nothing): every account they
+// wrote once, as a delete when the position's newest wipe of it is theirs
+// (no kept slot below them destroys) and as a put when it exists at P; then
+// every slot they wrote once, at its value at P (zero under a wipe after
+// it). The validator is positioned at P. 0, or 1 when it does not fit.
+fn d3c_export(from: u64, to: u64) -> u64 {
+    if from >= to {
+        return 0;
+    }
+    let o = bufaddr(d3c_ob);
+    let b = bufaddr(d3c_ab);
+    let ep = v3t_stamp_new();
+    let i = from;
+    while i < to && i < D3C_PN fuel D3C_PN {
+        let v = v3t_ov_alist(d3c_path[i]);
+        let k = 0;
+        while v != 0 && k < V3T_AVMAX fuel V3T_AVMAX {
+            let e = v3t_av_ent(v);
+            if v3t_stamp(v3t_own(D3_O_KID), 1, e, ep) == 1 {
+                v3t_aget(e, b);
+                if v3t_awipe(e) != 0 {
+                    d3c_op(D3X_OPDEL, 72);
+                    rlp_copy_from(o, D3C_OB, 16, v3t_aaddr(e), 20, 0, 20);
+                    if d3c_xput() != 0 {
+                        return 1;
+                    }
+                }
+                if v3t_r(b, 112, 0) == 1 {
+                    d3c_op(D3X_OPPUT, 176);
+                    rlp_copy_from(o, D3C_OB, 16, v3t_aaddr(e), 20, 0, 20);
+                    pf_w64(o, D3C_OB, 72, v3t_r(b, 112, 8));
+                    rlp_copy_from(o, D3C_OB, 80, b, 112, 16, 32);
+                    rlp_copy_from(o, D3C_OB, 112, b, 112, 48, 32);
+                    rlp_copy_from(o, D3C_OB, 144, b, 112, 80, 32);
+                    if d3c_xput() != 0 {
+                        return 1;
+                    }
+                }
+            }
+            v = v3t_av_next(v);
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    i = from;
+    while i < to && i < D3C_PN fuel D3C_PN {
+        let u = v3t_ov_slist(d3c_path[i]);
+        let k2 = 0;
+        while u != 0 && k2 < V3T_SVMAX fuel V3T_SVMAX {
+            let s = v3t_sv_ent(u);
+            if v3t_stamp(v3t_own(D3_O_KID), 2, s, ep) == 1 {
+                d3c_op(D3X_OPSLOT, 168);
+                rlp_copy_from(o, D3C_OB, 16, v3t_aaddr(v3t_sacct(s)), 20, 0, 20);
+                rlp_copy_from(o, D3C_OB, 72, v3t_sslot32(s), 32, 0, 32);
+                v3t_sget(s, mpt_sl(o, D3C_OB, 136, 32));
+                if d3c_xput() != 0 {
+                    return 1;
+                }
+            }
+            u = v3t_sv_next(u);
+            k2 = k2 + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn d3c_refuse() -> u64 {
+    d3c_n_ref = wadd(d3c_n_ref, 1);
+    return 0;
+}
+
+// Before forking a build child on P (digest d32; 0 or the head's: the
+// committed head), with the validator positioned at P and no block open on
+// it, or an empty one: the child's token (its reader slot), or 0 (refused:
+// build in this process) when a child is still armed, P is not where the
+// validator stands, its path is longer than the table's slots, the export
+// does not fit, or no reader slot is free.
+fn d3c_arm(d32: u64) -> D3cArmed {
+    d3_init();
+    if v3t_isown() == 0 || d3_store != 1 || d3c_armed != 0 || d3c_tok[0] != 0 || d3c_slot == 0 || d3c_xb == 0 {
+        d3c_refuse();
+        return 0;
+    }
+    let x = d3_slot_of(d32);
+    if x == D3_NONE - 1 || x != v3t_tip_slot() {
+        d3c_refuse();
+        return 0;
+    }
+    let o = v3t_open_slot();
+    if o != V3T_NONE && v3t_ov_count(o) != 0 {
+        d3c_refuse();
+        return 0;
+    }
+    // the path, newest first, then turned
+    let n = 0;
+    let y = x;
+    while y != V3T_NONE && n < D3C_PN fuel D3C_PN {
+        d3c_path[n] = y;
+        y = v3t_par(y);
+        n = n + 1;
+    }
+    if y != V3T_NONE {
+        d3c_refuse();
+        return 0;
+    }
+    let lo = 0;
+    let hi = n;
+    while lo < hi && hi <= D3C_PN fuel D3C_PN {
+        hi = hi - 1;
+        if lo < hi {
+            let t = d3c_path[lo];
+            d3c_path[lo] = d3c_path[hi];
+            d3c_path[hi] = t;
+        }
+        lo = lo + 1;
+    }
+    // the kept slots at its bottom whose entries the stager's ring holds
+    // (cuts counted from here: d3x_ring_ok)
+    d3x_kid_arm();
+    let k = 0;
+    let rb = 0;
+    let h = bufaddr(d3c_hd);
+    while k < n && k < d3_nk && k < 64 fuel 64 {
+        if d3_kept[k] != d3c_path[k] || d3x_kentry(d3c_path[k], h) != 0 {
+            break;
+        }
+        d3c_rs[k] = pf_r64(h, 24, 0);
+        d3c_rb[k] = pf_r64(h, 24, 8);
+        d3c_ro[k] = pf_r64(h, 24, 16);
+        rb = wadd(rb, d3c_rb[k]);
+        k = k + 1;
+    }
+    // the rest exported
+    let t0 = r3s_now();
+    d3c_xn = 0;
+    d3c_xo = 0;
+    if d3c_export(k, n) != 0 || d3c_xn > D3C_XB || rb > D3C_XB - d3c_xn {
+        d3c_refuse();
+        return 0;
+    }
+    d3c_n_xns = wadd(d3c_n_xns, wsub(r3s_now(), t0));
+    // the slot pinned at the store's newest view: the generation and the
+    // delta layers the child inherits stay until it takes its own view
+    v2e_release(d3c_slot);
+    let s = v2e_reserve();
+    d3c_slot = s;
+    if s == 0 {
+        d3c_refuse();
+        return 0;
+    }
+    d3c_pn = n;
+    d3c_kn = k;
+    let j = 0;
+    while j < n && j < D3C_PN fuel D3C_PN {
+        v3t_cp32(bufaddr(d3c_pdig), 33280, wmul(j, 32), d3_digp(d3c_path[j]), 32, 0);
+        j = j + 1;
+    }
+    d3c_nc = 0;
+    d3c_taint = 0;
+    d3c_armed = 1;
+    d3c_n_arm = wadd(d3c_n_arm, 1);
+    d3c_n_ring = wadd(d3c_n_ring, k);
+    d3c_n_exp = wadd(d3c_n_exp, wsub(n, k));
+    d3c_n_xops = wadd(d3c_n_xops, d3c_xo);
+    d3c_n_xbytes = wadd(d3c_n_xbytes, d3c_xn);
+    return s;
+}
+
+// After the fork, in the validator: the child (pid) parked until it reads
+// no more.
+fn d3c_park(a: D3cArmed, pid: u64) -> u64 {
+    d3c_tok[0] = a;
+    d3c_cpid = pid;
+    if d3c_can == 3 {
+        d3x_kid_bump();
+    }
+    return 0;
+}
+
+// The fork failed: the slot unpinned.
+fn d3c_unarm(a: D3cArmed) -> u64 {
+    d3c_unpin();
+    return 0;
+}
+
+fn d3c_unpark() -> D3cArmed {
+    let a = d3c_tok[0];
+    d3c_tok[0] = 0;
+    d3c_cpid = 0;
+    return a;
+}
+
+fn d3c_release(a: D3cArmed) -> u64 {
+    d3c_unpin();
+    return 0;
+}
+
+// The slot still reserved, pinning nothing (the child's view goes). The
+// take is a reader's step: this process's own reader generation (it reads
+// the store at a view of its own with the stager) is kept as it was.
+fn d3c_unpin() -> u64 {
+    if d3c_slot != 0 {
+        let rg = v2e_rgen;
+        let p = v2e_take(d3c_slot);
+        if p != 0 {
+            v2e_unpin(p);
+        }
+        v2e_rgen = rg;
+    }
+    d3c_armed = 0;
+    return 0;
+}
+
+// The parked child reads no more (reaped, or it published its write set and
+// reads nothing after): its slot free for the next one.
+fn d3c_reaped() -> u64 {
+    let a = d3c_unpark();
+    if a != 0 {
+        d3c_release(a);
+    }
+    return 0;
+}
+
+// The parked child's pid (0 none).
+@total fn d3c_child() -> u64 {
+    return d3c_cpid;
+}
+
+// Before the validator commits slot x (node/state_disk3.tl d3_commit1):
+// while a child is armed, its path's slots may commit, oldest first (each
+// the slot and digest the arm recorded); anything else kills the parked
+// child (SIGKILL, before the commit writes anything) and refuses its write
+// set (ovl_load answers IF_INVALID until the next arm), since an epoch
+// pinned after this commit would not be a prefix of its path.
+fn d3c_commit(x: u64) -> u64 {
+    if d3c_armed == 0 || d3c_taint == 1 {
+        return 0;
+    }
+    if d3c_nc < d3c_pn && d3c_nc < D3C_PN && x < D3_OV {
+        if x == d3c_path[d3c_nc] && v3t_eq32(d3_digp(x), 32, 0, bufaddr(d3c_pdig), 33280, wmul(d3c_nc, 32)) == 1 {
+            d3c_nc = wadd(d3c_nc, 1);
+            return 0;
+        }
+    }
+    d3c_taint = 1;
+    d3c_n_taint = wadd(d3c_n_taint, 1);
+    if d3c_cpid != 0 {
+        v2wd_kill(d3c_cpid);
+    }
+    return 0;
+}
+
+// 1 when the last armed child's write set may be loaded (nothing off its
+// path committed while it was armed).
+@total fn d3c_ws_ok() -> u64 {
+    if d3c_taint == 1 {
+        return 0;
+    }
+    return 1;
+}
+
+// --- the child ------------------------------------------------------------------------
+
+// Right after the fork, in the child: it reads as a forked reader over the
+// armed slot with the path's writes as its overlay's base. Returns 0; exits
+// (81, 83, 84) when it cannot.
+fn d3c_claim(a: D3cArmed) -> u64 {
+    if v3t_isown() == 1 || d3r_on != 0 || d3c_armed != 1 || d3c_slot == 0 {
+        exit(D3C_X_BAD);
+    }
+    d3c_kid = 1;
+    // it dies with the validator (exits 79 at once if that one is gone)
+    v2wd_pdeath(d3_pid);
+    d3r_start(d3c_slot);
+    v3t_rdhold_set();
+    if d3c_can == 4 {
+        // a write to the table: the owner's token halts here (92)
+        v3t_own(D3_O_KID);
+        exit(D3C_X_BAD);
+    }
+    if d3c_can == 5 && d3s_up == 1 {
+        // r3's stream: its producer's token halts here (100)
+        r3_prod(D3S_P_CLOSE);
+        exit(D3C_X_BAD);
+    }
+    let t0 = r3s_now();
+    d3r_base_begin();
+    if d3c_can != 1 {
+        d3c_preload();
+    }
+    d3c_wp0 = d3r_base_end();
+    d3c_pre_ns = wsub(r3s_now(), t0);
+    return 0;
+}
+
+// TL_D3C_CAN=3: the check waits until the validator published its cut.
+fn d3c_wait_moved() -> u64 {
+    let it = 0;
+    while d3x_cutlo() == 18446744073709551615 && it < 1000000 fuel 1000000 {
+        v2wd_nap(20);
+        it = it + 1;
+    }
+    return 0;
+}
+
+// The kept slots' ring entries applied, oldest first, then checked; then
+// the export's ops.
+fn d3c_preload() -> u64 {
+    let smin = 18446744073709551615;
+    let emax = 0;
+    let i = 0;
+    while i < d3c_kn && i < D3C_PN fuel D3C_PN {
+        let s = d3c_rs[i];
+        let nb = d3c_rb[i];
+        if s < smin {
+            smin = s;
+        }
+        if wadd(s, nb) > emax {
+            emax = wadd(s, nb);
+        }
+        d3c_ring_apply(s, nb, d3c_ro[i]);
+        d3c_pre_rbytes = wadd(d3c_pre_rbytes, nb);
+        i = i + 1;
+    }
+    if d3c_kn > 0 {
+        d3c_ring_check(smin, emax, 0);
+    }
+    d3c_xapply(d3c_xn, d3c_xo);
+    return 0;
+}
+
+// After applying ring ops (or before giving up on one that does not parse
+// or fit, code): exit 81 when the ring moved under them, else exit with code
+// (0: return).
+fn d3c_ring_check(smin: u64, emax: u64, code: u64) -> u64 {
+    if d3c_can == 3 {
+        d3c_wait_moved();
+    }
+    if d3x_ring_ok(smin, emax) == 0 {
+        exit(D3C_X_MOVED);
+    }
+    if code != 0 {
+        exit(code);
+    }
+    return 0;
+}
+
+// One op (its kind, n bytes at q) into the base: 0, or the exit code for a
+// malformed op (83) or a full overlay (84).
+@span(q, n) fn d3c_op1(kind: u64, q: u64, n: u64) -> u64 {
+    if d3r_base_room() == 0 {
+        return D3C_X_FULL;
+    }
+    if kind == D3X_OPDEL && n >= 72 {
+        let wipe = 1;
+        if d3c_can == 2 {
+            wipe = 0;
+        }
+        d3r_base_del(mpt_sl(q, n, 16, 20), wipe);
+    } else if kind == D3X_OPPUT && n >= 176 {
+        d3r_base_put(mpt_sl(q, n, 16, 20), pf_r64(q, n, 72), mpt_sl(q, n, 80, 32), mpt_sl(q, n, 112, 32), mpt_sl(q, n, 144, 32));
+    } else if kind == D3X_OPSLOT && n >= 168 {
+        d3r_base_slot(mpt_sl(q, n, 16, 20), mpt_sl(q, n, 72, 32), mpt_sl(q, n, 136, 32));
+    } else if kind != D3X_OPCODE {
+        // (a code is in the shared cache already: set before the fork)
+        return D3C_X_BAD;
+    }
+    d3c_pre_ops = wadd(d3c_pre_ops, 1);
+    return 0;
+}
+
+// A ring entry's ops (nb bytes from absolute position pos, nops of them),
+// each read into the op scratch (the ring's pages are shared: nothing
+// faults in). One that does not parse or fit stops the child: 81 when the
+// ring moved, else 83 or 84.
+fn d3c_ring_apply(pos: u64, nb: u64, nops: u64) -> u64 {
+    let o = bufaddr(d3c_ob);
+    let p = 0;
+    let i = 0;
+    while i < nops && i < 4294967296 fuel 4294967296 {
+        if p > nb || nb - p < 16 {
+            return d3c_ring_check(pos, wadd(pos, nb), D3C_X_BAD);
+        }
+        d3x_get_at(wadd(pos, p), o, D3C_OB, 0, 16);
+        let kind = pf_r64(o, D3C_OB, 0);
+        let n = pf_r64(o, D3C_OB, 8);
+        if n < 16 || n > D3C_OB || n > nb - p {
+            return d3c_ring_check(pos, wadd(pos, nb), D3C_X_BAD);
+        }
+        d3x_get_at(wadd(pos, wadd(p, 16)), o, D3C_OB, 16, n - 16);
+        let rc = d3c_op1(kind, mpt_sl(o, D3C_OB, 0, n), n);
+        if rc != 0 {
+            return d3c_ring_check(pos, wadd(pos, nb), rc);
+        }
+        p = wadd(p, n);
+        i = i + 1;
+    }
+    if p != nb {
+        return d3c_ring_check(pos, wadd(pos, nb), D3C_X_BAD);
+    }
+    return 0;
+}
+
+// The export's ops (nb bytes at the op buffer's start, nops of them).
+fn d3c_xapply(nb: u64, nops: u64) -> u64 {
+    let buf = d3c_xbuf();
+    if nb > D3C_XB {
+        exit(D3C_X_BAD);
+    }
+    let p = 0;
+    let i = 0;
+    while i < nops && i < 4294967296 fuel 4294967296 {
+        if p > nb || nb - p < 16 {
+            exit(D3C_X_BAD);
+        }
+        let kind = pf_r64(buf, D3C_XB, p);
+        let n = pf_r64(buf, D3C_XB, wadd(p, 8));
+        if n < 16 || n > D3C_OB || n > nb - p {
+            exit(D3C_X_BAD);
+        }
+        let rc = d3c_op1(kind, mpt_sl(buf, D3C_XB, p, n), n);
+        if rc != 0 {
+            exit(rc);
+        }
+        p = wadd(p, n);
+        i = i + 1;
+    }
+    if p != nb {
+        exit(D3C_X_BAD);
+    }
+    return 0;
+}
+
+// has_storage over slots zeroed by the base or the block, or an unknown
+// stored root (node/state_disk3_rd.tl d3r_has_storage): the child stops.
+fn d3c_inexact() -> u64 {
+    if d3c_kid == 1 {
+        flush();
+        exit(D3C_X_HS);
+    }
+    return 0;
+}
+
+// ovl_seal in the child: the open block keeps the digest (ovl_dump's), and
+// stays the overlay it dumps.
+@span(d32, 32) fn d3c_seal(d32: u64) -> u64 {
+    if d3r_inblk == 0 || d3c_sealed == 1 {
+        return IF_INVALID;
+    }
+    v3t_cp32(bufaddr(d3c_sdig), 32, 0, d32, 32, 0);
+    d3c_sealed = 1;
+    return IF_OK;
+}
+
+// --- write sets ------------------------------------------------------------------------
+
+// The block's write set at out (cap bytes) in the build child (d32: 0, or
+// the digest ovl_seal kept): its length, or 18446744073709551615 (anywhere
+// else, or when it does not fit).
+fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 {
+    if d3c_kid != 1 || d3r_on != 1 || d3r_inblk != 1 || out == 0 || cap == 0 {
+        return D3C_WS_NONE;
+    }
+    if d32 != 0 {
+        if d3c_sealed == 0 || v3t_eq32(d3_raw(d32, 32), 32, 0, bufaddr(d3c_sdig), 32, 0) == 0 {
+            return D3C_WS_NONE;
+        }
+    }
+    return d3r_dump(d3_raw(out, cap), cap, d3c_wp0);
+}
+
+// A write set (ovl_dump's, n bytes at p) applied to the validator's open
+// block as execution writes (journaled, streamed into r3, kept by a seal):
+// kind 4 a destroy (of an account that exists), kind 1 an account (exists 0:
+// a destroy), kind 2 a slot (as an sstore: nothing when it holds the value),
+// kind 3 a code into the shared cache (its hash checked). IF_OK, or
+// IF_INVALID on a bad record, no block open, another process, or a child
+// whose path a commit left (d3c_commit; the caller drops the block).
+fn ovl_load(p: u64, n: u64) -> u64 {
+    d3_init();
+    if v3t_isown() == 0 || d3_store != 1 || p == 0 || d3_need_block() == 1 || d3c_taint == 1 {
+        return IF_INVALID;
+    }
+    d3_owner();
+    let q = d3_raw(p, n);
+    let cur = bufaddr(d3c_sv);
+    let w = 0;
+    let k = 0;
+    while w < n && k < 4294967296 fuel 4294967296 {
+        let left = n - w;
+        if left < 8 {
+            return IF_INVALID;
+        }
+        let kind = pf_r64(q, n, w);
+        if kind == 4 && left >= 32 {
+            let e = d3_acct(mpt_sl(q, n, wadd(w, 8), 20));
+            if v3t_aexists(e) == 1 {
+                d3_wrote();
+                d3s_akill(e, bufaddr(d3_kempty));
+            }
+            w = wadd(w, 32);
+        } else if kind == 1 && left >= 144 {
+            let e1 = d3_acct(mpt_sl(q, n, wadd(w, 8), 20));
+            if pf_r64(q, n, wadd(w, 40)) == 0 {
+                if v3t_aexists(e1) == 1 {
+                    d3_wrote();
+                    d3s_akill(e1, bufaddr(d3_kempty));
+                }
+            } else {
+                d3_wrote();
+                d3s_aput(e1, 1, pf_r64(q, n, wadd(w, 32)), mpt_sl(q, n, wadd(w, 48), 32), mpt_sl(q, n, wadd(w, 80), 32), mpt_sl(q, n, wadd(w, 112), 32));
+            }
+            w = wadd(w, 144);
+        } else if kind == 2 && left >= 96 {
+            let s = d3_slot(mpt_sl(q, n, wadd(w, 8), 20), mpt_sl(q, n, wadd(w, 32), 32));
+            let a = v3t_sacct(s);
+            let val = mpt_sl(q, n, wadd(w, 64), 32);
+            v3t_sget(s, cur);
+            if v3t_aexists(a) == 0 || v3t_eq32(cur, 32, 0, val, 32, 0) == 0 {
+                d3_wrote();
+                d3_touch(a);
+                d3s_sput(s, val);
+            }
+            w = wadd(w, 96);
+        } else if kind == 3 && left >= 48 {
+            let len = pf_r64(q, n, wadd(w, 40));
+            let pad = wmul(wadd(len, 7) / 8, 8);
+            if len > D3_CODE_CAP || pad > left - 48 {
+                return IF_INVALID;
+            }
+            let code = mpt_sl(q, n, wadd(w, 48), len);
+            let hash = mpt_sl(q, n, wadd(w, 8), 32);
+            st_keccak256(code, len, bufaddr(d3c_h));
+            if v3t_eq32(bufaddr(d3c_h), 32, 0, hash, 32, 0) == 0 {
+                return IF_INVALID;
+            }
+            if len > 0 {
+                d3_cadd(v3t_own(D3_O_LOAD), hash, code, len, 0);
+            }
+            w = wadd(w, wadd(48, pad));
+        } else {
+            return IF_INVALID;
+        }
+        d3c_n_lrec = wadd(d3c_n_lrec, 1);
+        k = k + 1;
+    }
+    d3c_n_load = wadd(d3c_n_load, 1);
+    return IF_OK;
+}

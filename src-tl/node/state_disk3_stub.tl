@@ -46,9 +46,8 @@ fn prestate_load_file(path: u64) -> u64 {
 // The persistence hook of store/state.tl: no ST_BK_WARM here.
 @total fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 { return 0; }
 
-// No write-set mirror, dumps or loads (node/iface_state_stub.tl's).
-@total fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 { return 18446744073709551615; }
-@total fn ovl_load(p: u64, n: u64) -> u64 { return IF_INVALID; }
+// No write-set mirror (node/iface_state_stub.tl's); ovl_dump and ovl_load
+// are the build child's (node/state_disk3_kid.tl).
 @total fn ovl_ws_apply(p: u64, n: u64) -> u64 { return IF_INVALID; }
 @total fn ovl_mirror(base: u64, cap: u64, w: u64, a: u64, nw: u64) -> u64 { return 0; }
 @total fn ovl_mirror_bad() -> u64 { return 1; }

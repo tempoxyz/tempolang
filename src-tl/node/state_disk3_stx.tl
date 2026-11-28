@@ -75,6 +75,8 @@ const D3X_SPID = 56;               // the stager's pid (validator)
 const D3X_DROOT = 64;              // the store's root, 32 bytes (stager)
 const D3X_NS = 128;                // ns the stager spent finalizing (stager)
 const D3X_NREC = 136;              // records handed (stager)
+const D3X_HMAX = 144;              // the ring's write end, published before each write (validator)
+const D3X_CUTLO = 152;             // the lowest position a cut moved the head back to since d3x_kid_arm (validator)
 
 var d3x_on: u64;                   // 1: the stager owns the store (validator, mempool process); 2 in the stager
 var d3x_key: [u8; 16] = "TL_D3_STX=";
@@ -362,6 +364,9 @@ fn d3x_room(from: u64, n: u64) -> u64 {
 // n bytes of src appended to the entry started at from.
 @span(src, sn) fn d3x_app(from: u64, src: u64, sn: u64, si: u64, n: u64) -> u64 {
     d3x_room(from, n);
+    // a forked build child copying a kept entry checks this after its copy
+    // (node/state_disk3_kid.tl, d3x_ring_ok)
+    d3x_cw(D3X_HMAX, wadd(d3x_head, n));
     d3x_put_at(d3x_head, src, sn, si, n);
     d3x_head = wadd(d3x_head, n);
     return 0;
@@ -550,9 +555,84 @@ fn d3x_cut(q: u64) -> u64 {
         return 0;
     }
     d3x_n_cut = wadd(d3x_n_cut, wsub(d3x_alloc, q));
-    d3x_head = d3x_er(q, 0);
+    // published before the head moves back (node/state_disk3_kid.tl, d3x_ring_ok)
+    let at = d3x_er(q, 0);
+    if at < d3x_cr(D3X_CUTLO) {
+        d3x_cw(D3X_CUTLO, at);
+    }
+    d3x_head = at;
     d3x_alloc = q;
     return 0;
+}
+
+// --- the forked build child's view of kept entries (node/state_disk3_kid.tl) ---------------
+
+// Kept slot x's entry (built at its keep, not published: x is pending) into
+// out: its ops' first byte (absolute), their bytes and their count. 0, or 1
+// when x has none (no stager, or x was not built: the caller exports it).
+@span(out, 24) fn d3x_kentry(x: u64, out: u64) -> u64 {
+    if d3x_on != 1 || x >= D3_OV {
+        return 1;
+    }
+    let q = d3x_kq[x];
+    if q < d3x_put || q >= d3x_alloc || d3x_er(q, 2) != d3_onum[x] {
+        return 1;
+    }
+    let h = bufaddr(d3x_hd);
+    let pos = d3x_er(q, 0);
+    d3x_get_at(pos, h, D3X_HB, 0, D3X_HB);
+    pf_w64(out, 24, 0, wadd(pos, D3X_HB));
+    pf_w64(out, 24, 8, pf_r64(h, D3X_HB, 24));
+    pf_w64(out, 24, 16, pf_r64(h, D3X_HB, 16));
+    return 0;
+}
+
+// At a build child's arm, before its entries are read: no cut since.
+fn d3x_kid_arm() -> u64 {
+    if d3x_on != 1 || d3x_c == 0 {
+        return 0;
+    }
+    return d3x_cw(D3X_CUTLO, 18446744073709551615);
+}
+
+// The lowest position a cut moved the head back to since the last arm
+// (18446744073709551615: none; 0 with no stager).
+fn d3x_cutlo() -> u64 {
+    if d3x_on != 1 || d3x_c == 0 {
+        return 0;
+    }
+    return d3x_cr(D3X_CUTLO);
+}
+
+// In a forked build child, after copying the ring's bytes [smin, emax)
+// (absolute positions) of entries handed at its arm: 1 when none of them
+// can have been written since. A byte is rewritten only after a cut moves
+// the head back to or below it (the cut's position published before the
+// head moves, the lowest since the arm) or once the head passes it by the
+// ring's size (the write end published before each write, d3x_app), so a
+// copy made before both words were read is the entries' when no cut went
+// below emax and the write end is within a ring of smin. Entries above the
+// child's (another fork's kept slots, popped) do not stop it.
+fn d3x_ring_ok(smin: u64, emax: u64) -> u64 {
+    if d3x_c == 0 {
+        return 0;
+    }
+    if d3x_cr(D3X_CUTLO) < emax {
+        return 0;
+    }
+    if d3x_cr(D3X_HMAX) > wadd(smin, D3X_AB) {
+        return 0;
+    }
+    return 1;
+}
+
+// TL_D3C_CAN=3 (tests): a cut to position 0 published with nothing cut, so
+// a build child copying entries meets a moved ring.
+fn d3x_kid_bump() -> u64 {
+    if d3x_on != 1 || d3x_c == 0 {
+        return 0;
+    }
+    return d3x_cw(D3X_CUTLO, 0);
 }
 
 // --- the stager -------------------------------------------------------------------------
@@ -698,6 +778,7 @@ fn d3x_open() -> u64 {
     v2_root(bufaddr(d3x_hroot));
     d3x_hblk = v2_block();
     pf_zero(d3x_cbase(), D3X_CRB);
+    d3x_cw(D3X_CUTLO, 18446744073709551615);
     let ep = v3t_epoch;
     d3x_cw(D3X_STARTED, ep);
     d3x_cw(D3X_DONE, ep);

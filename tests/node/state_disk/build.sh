@@ -46,6 +46,8 @@ fn pp_st_drop(block: u64) -> u64 { if pp_fk_blk == block + 1 { pp_fk_blk = 0; } 
 fn d_pipe_kill() -> u64 { return 0; }
 fn d_pipe_stat() -> u64 { return 0; }
 fn d_seen_note(k32: u64) -> u64 { return 0; }
+fn d_kid(step: u64) -> u64 { return 0; }
+fn d_kid_end(step: u64) -> u64 { return 0; }
 @legacy;
 PPEOF
 EXTRA="$S/node/store_load_stub.tl $TMPD/kept0.tl $TMPD/pp_fake.tl"
@@ -64,7 +66,7 @@ if [ "$MODE" = disk3 ]; then
   # (node/handler.tl hd_seen_at; d3h_answer1 takes it)
   cat > "$TMPD/d3_shim.tl" <<'EOF'
 @span(out, 32) fn eng_root(out: u64) -> u64 { return d3_store_root(out); }
-fn eng_kept_fast() -> u64 { if d3s_stat(0) == 1 { d3s_report(); } return d3_kept_fins(); }
+fn eng_kept_fast() -> u64 { dkc_line(); if d3s_stat(0) == 1 { d3s_report(); } return d3_kept_fins(); }
 fn imp_env(key: u64, klen: u64, def: u64) -> u64 { return def; }
 var sf_canary: u64;
 var d_hkb: [u8; 32];
@@ -92,7 +94,7 @@ EOF
   # (node/state_disk3_pfstub.tl)
   # shellcheck disable=SC2086
   "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/crypto/keccak_jit.tl $T/mpt.tl $T/state_root.tl $SF \
-    $S/node/state_disk3_pfstub.tl $S/tests/d3pf_front.tl $S/tests/d3rs_front.tl "$TMPD/d3_shim.tl" ${DRIVER:+$S/sys.tl} "${DRIVER:-$S/drivers/node_state_disk.tl}" -o "$OUT"
+    $S/node/state_disk3_pfstub.tl $S/tests/d3pf_front.tl $S/tests/d3rs_front.tl $S/tests/d3c_front.tl "$TMPD/d3_shim.tl" ${DRIVER:+$S/sys.tl} "${DRIVER:-$S/drivers/node_state_disk.tl}" -o "$OUT"
   exit 0
 fi
 # shellcheck disable=SC2086

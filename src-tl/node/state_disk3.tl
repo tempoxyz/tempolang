@@ -83,6 +83,8 @@ const D3_O_SRNE = 16;              // an account's stored-storage emptiness lear
 const D3_O_STORE = 17;             // the store's epoch published ahead (v3t_store_ahead)
 const D3_O_STAMP = 18;             // staging's dedup stamp (v3t_stamp)
 const D3_O_EVLIM = 19;             // eviction's stamp limit (v3t_evict_lim, node/state_disk3_stx.tl)
+const D3_O_KID = 20;               // the build child's export dedup (node/state_disk3_kid.tl d3c_export)
+const D3_O_LOAD = 21;              // a loaded write set's code (node/state_disk3_kid.tl ovl_load)
 const D3_E_NORD = 92;              // a forked process's state call without a reader slot (d3_rd)
 
 var d3_ready: u64;
@@ -406,7 +408,7 @@ fn d3_cptr(c: u64) -> u64 {
 
 // The caller's buffer of n bytes at p (node/iface.tl's calls pass roots,
 // digests and paths as raw addresses; 0 is checked before this).
-@trusted("p is a caller's buffer of n bytes: a 32-byte root or digest the node passes, or a NUL-terminated path read only up to its NUL") @span(return, n) fn d3_raw(p: u64, n: u64) -> u64 {
+@trusted("p is a caller's buffer of n bytes: a 32-byte root or digest the node passes, a NUL-terminated path read only up to its NUL, or the write-set buffer of n bytes ovl_dump and ovl_load are given") @span(return, n) fn d3_raw(p: u64, n: u64) -> u64 {
     return p;
 }
 
@@ -1446,6 +1448,9 @@ fn d3_commit1(x: u64) -> u64 {
     if x >= D3_OV {
         return d3_die(95);
     }
+    // a forked build child armed on a path x is not on: killed first
+    // (node/state_disk3_kid.tl)
+    d3c_commit(x);
     v3t_position(x);
     // the block the pipeline deferred: its root first, and kept with it
     // when it can be (node/state_disk3_pipe.tl)
@@ -1646,6 +1651,11 @@ fn ovl_open(d32: u64) -> u64 {
 
 @span(d32, 32) fn ovl_seal(d32: u64) -> u64 {
     d3_init();
+    if d3c_kid == 1 {
+        // the forked build child: its block keeps the digest
+        // (node/state_disk3_kid.tl)
+        return d3c_seal(d32);
+    }
     if d3_ovopen == 0 || d3_inblk == 0 || d3_find(d32) != D3_NONE {
         return IF_INVALID;
     }
@@ -1984,6 +1994,9 @@ fn sb_store_load(path: u64) -> u64 {
     if d3_env_num(bufaddr(d3_dwk), 12, 0, 0) == 1 {
         d3h_poll(1);
     }
+    // the forked build child's reader slot (node/state_disk3_kid.tl),
+    // reserved before the stager forks
+    d3c_open();
     // TL_D3_STX=1: the stager owns the store from here on
     // (node/state_disk3_stx.tl)
     d3x_open();

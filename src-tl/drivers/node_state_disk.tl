@@ -722,7 +722,17 @@ fn main() -> u64 {
                 if state_begin_block(s, d_parent_root(p)) != IF_OK {
                     d_fail('B', s);
                 }
-                d_block(s);
+                // disk3's forked build child (src-tl/tests/d3c_front.tl,
+                // TL_D3C_T=1) executes it and its write set is loaded here
+                // instead (1); 0: executed here (full mode: always); 2: this
+                // is the child, which leaves its write set and exits
+                let kd = d_kid(s);
+                if kd != 1 {
+                    d_block(s);
+                    if kd == 2 {
+                        d_kid_end(s);
+                    }
+                }
                 if d_rand() % 8 == 0 {
                     ovl_drop(0);
                     d_aborted = d_aborted + 1;

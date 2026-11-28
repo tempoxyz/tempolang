@@ -46,6 +46,9 @@
 # pipelined run killed (SIGKILL) and reopened starts at a commit; canaries
 # (the keep at an attach staged with the open block shown; a root taken
 # off by a bit) caught. PIPE_ONLY=1: only these.
+# Build child (W1, node/state_disk3_kid.tl): blocks built by forked children
+# over the path preloaded and loaded by the validator, and watchers reading
+# while it commits; see kid_runs. KID_ONLY=1: only these.
 # Usage: bash tests/node/state_disk3/run.sh [seeds (default 4)] [steps (default 400)]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -159,6 +162,100 @@ pipe_runs() {
     else bad "pipe: killed at $ms ms, reopen exit $rk root $g: $(head -c 200 "$W/pk.out" | tr '\n' ' ')"; fi
   done
 }
+# the forked build child (node/state_disk3_kid.tl, driven by
+# src-tl/tests/d3c_front.tl): with TL_D3C_T=1, half the random phase's
+# blocks opened on a sealed block 1-3 pending slots above the head are
+# executed by a child forked on the position, as a forked reader with the
+# path's writes preloaded as its overlay's base (the stager's ring entries
+# for the kept slots at its bottom, an export for the rest), and the
+# validator loads the child's write set (ovl_load) and roots and seals it
+# as its own: every G, E, R and C line alike with full mode, with v2's
+# roots, r3 inline, the stager at 1 worker and at 2 with a 1 MiB budget,
+# some blocks loaded, ring entries handed with the stager, and no child
+# exit but 0, 81 (the ring moved) or 82 (a has_storage it cannot answer),
+# so no child reached the table's writes (92) or r3's stream (100). With
+# TL_D3C_T=2, watchers: a child reads every key the workload can touch at
+# P in rounds while the validator goes on (its path's commits, evictions,
+# drops; a commit off its path kills it first), each read equal to the
+# validator's at P before the fork: some ok, none bad. Canaries: no base
+# (TL_D3C_CAN=1) differs, and its watchers read bad; the base's wipes
+# dropped (2) differs in some seed; the ring moved under the copy (3) makes
+# every child with ring entries stop (81) and the run stays alike; a child
+# that writes the table (4) stops with 92 and one that reaches r3's stream
+# (5) with 100. KID_ONLY=1: only these.
+kidv() { grep "^$2 " "$1" | tail -1 | tr ' ' '\n' | sed -n "s/^$3=//p"; }
+kid_one() { # tag full.out mode env...
+  local tag=$1 t=$3; shift 3
+  cp --sparse=always "$W/a.v2" "$W/k.v2"; rm -f "$W/k.v2.wal"
+  local rk=0
+  env TL_D3C_T="$t" "$@" "$W/s3" "$STEPS" "$KS" 0 16 "$W/k.v2" 1 < "$W/g.lines" > "$W/kd.out" 2>&1 || rk=$?
+  if [ "$rk" != 0 ]; then bad "$tag: exit $rk: $(grep -m1 'state_disk3\|v3_rt' "$W/kd.out")"; return 1; fi
+  return 0
+}
+kid_runs() {
+  for KS in $(seq 1 "$SEEDS"); do
+    "$W/sf" "$STEPS" "$KS" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/kf.out" || bad "kid seed $KS: full run exit $?"
+    for e in "TL_D3_R3=0" "TL_D3_R3=1 TL_D3_R3_W=0" "TL_D3_R3=1 TL_D3_R3_W=1 TL_D3_STX=1" "TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_V3_RT_MIB=1"; do
+      t="kid seed $KS $e"
+      # shellcheck disable=SC2086
+      if kid_one "$t" "$W/kf.out" 1 $e; then
+        lo=$(kidv "$W/kd.out" kid loaded); ot=$(kidv "$W/kd.out" kid other); rg=$(kidv "$W/kd.out" kid ring)
+        if [ "${lo:-0}" -ge 10 ] && [ "$ot" = 0 ] && { [ "${e#*STX}" = "$e" ] || [ "${rg:-0}" -ge 1 ]; }; then
+          cmp_runs "$t: $lo blocks built by children and loaded, $rg ring slots, $(kidv "$W/kd.out" kid hs) has_storage stops" "$W/kf.out" "$W/kd.out"
+        else bad "$t: $(grep '^kid ' "$W/kd.out")"; fi
+      fi
+      t="kid watchers seed $KS $e"
+      # shellcheck disable=SC2086
+      if kid_one "$t" "$W/kf.out" 2 $e; then
+        wo=$(kidv "$W/kd.out" watch ok); wb=$(kidv "$W/kd.out" watch bad); wt=$(kidv "$W/kd.out" watch other)
+        if [ "${wo:-0}" -ge 1 ] && [ "$wb" = 0 ] && [ "$wt" = 0 ]; then
+          cmp_runs "$t: $wo watched alike ($(kidv "$W/kd.out" watch path_commits) path commits under them), $(kidv "$W/kd.out" watch killed) killed by a commit off the path" "$W/kf.out" "$W/kd.out"
+        else bad "$t: $(grep '^watch ' "$W/kd.out")"; fi
+      fi
+    done
+  done
+  # canaries over seeds 1-3
+  local c1=0 c1w=0 c2=0
+  for KS in 1 2 3; do
+    "$W/sf" "$STEPS" "$KS" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/kf.out" || :
+    if kid_one "kid canary 1 seed $KS" "$W/kf.out" 1 TL_D3C_CAN=1; then
+      diff <(grep '^[GERC] ' "$W/kf.out") <(grep '^[GERC] ' "$W/kd.out") > /dev/null || c1=$((c1 + 1))
+    fi
+    if kid_one "kid canary 1 watchers seed $KS" "$W/kf.out" 2 TL_D3C_CAN=1; then
+      [ "$(kidv "$W/kd.out" watch bad)" -ge 1 ] && c1w=$((c1w + 1))
+    fi
+    if kid_one "kid canary 2 seed $KS" "$W/kf.out" 1 TL_D3C_CAN=2; then
+      diff <(grep '^[GERC] ' "$W/kf.out") <(grep '^[GERC] ' "$W/kd.out") > /dev/null || c2=$((c2 + 1))
+    fi
+  done
+  [ "$c1" -ge 1 ] && ok "kid: no base preloaded caught in $c1 of 3 seeds" || bad "kid: the no-base canary not caught"
+  [ "$c1w" -ge 1 ] && ok "kid: no base preloaded read bad by watchers in $c1w of 3 seeds" || bad "kid: the no-base canary not caught by watchers"
+  [ "$c2" -ge 1 ] && ok "kid: the base's wipes dropped caught in $c2 of 3 seeds" || bad "kid: the dropped-wipe canary not caught"
+  KS=1
+  "$W/sf" "$STEPS" 1 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/kf.out" || :
+  if kid_one "kid canary 3" "$W/kf.out" 1 TL_D3_R3=1 TL_D3_R3_W=1 TL_D3_STX=1 TL_D3C_CAN=3; then
+    mv=$(kidv "$W/kd.out" kid moved); ot=$(kidv "$W/kd.out" kid other); lo=$(kidv "$W/kd.out" kid loaded); rg=$(kidv "$W/kd.out" kid ring)
+    if [ "${mv:-0}" -ge 1 ] && [ "$ot" = 0 ] && [ "$rg" = 0 ] && [ "${lo:-0}" -ge 1 ]; then
+      cmp_runs "kid: the ring moved under the copy: $mv children stopped (81), $lo without ring entries loaded" "$W/kf.out" "$W/kd.out"
+    else bad "kid canary 3: $(grep '^kid ' "$W/kd.out")"; fi
+  fi
+  for cs in "4 92 TL_D3_R3=0" "5 100 TL_D3_R3=1 TL_D3_R3_W=1"; do
+    read -r c code e <<< "$cs"
+    # shellcheck disable=SC2086
+    if kid_one "kid canary $c" "$W/kf.out" 1 TL_D3C_CAN=$c $e; then
+      lo=$(kidv "$W/kd.out" kid loaded); la=$(kidv "$W/kd.out" kid last); ot=$(kidv "$W/kd.out" kid other)
+      if [ "$lo" = 0 ] && [ "${ot:-0}" -ge 1 ] && [ "$la" = "$code" ]; then
+        cmp_runs "kid: a child stopped by canary $c exits $code ($ot of them)" "$W/kf.out" "$W/kd.out"
+      else bad "kid canary $c: $(grep '^kid ' "$W/kd.out")"; fi
+    fi
+  done
+}
+if [ -n "${KID_ONLY:-}" ]; then
+  kid_runs
+  echo "state_disk3: $PASS passed, $FAIL failed"
+  [ "$FAIL" = 0 ]
+  exit
+fi
 if [ -n "${PIPE_ONLY:-}" ]; then
   pipe_runs
   echo "state_disk3: $PASS passed, $FAIL failed"
@@ -742,5 +839,6 @@ for sm in "3 1" "2 2"; do
   if [ "$rf/$rh" = 0/0 ] && [ -n "$(stx "$W/h.out" taken)" ]; then cmp_runs "stager nonce seed $s mode $m" "$W/f.out" "$W/h.out"
   else bad "stager nonce seed $s mode $m: exit full=$rf disk3=$rh: $(grep -m1 'state_disk3' "$W/h.out")"; fi
 done
+kid_runs
 echo "state_disk3: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

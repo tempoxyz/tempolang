@@ -21,6 +21,7 @@ node/state_full.tl nor store/mpt_mem.tl:
 | src-tl/node/state_disk3_pipe.tl | the pipelined node's store interface, `pp_st_*` (`d3p_*`, checked; section 10) |
 | src-tl/node/state_disk3_stx.tl | the stager: a forked process that owns datadir v2 with TL_D3_STX=1 (`d3x_*`, checked; section 11) |
 | src-tl/store/v3_r3p.tl | r3's provider over datadir v2 (`v3p_*`, checked; section 4) |
+| src-tl/node/state_disk3_kid.tl | the forked build child's store side: arm, claim, base preload, ovl_dump/ovl_load (`d3c_*`, checked; section 12) |
 | src-tl/node/state_disk3_stub.tl | the rest of the validator's symbol set, stubbed (section 6) |
 | src-tl/node/rpc_proof_disk3.tl | eth_getProof unavailable (section 6) |
 | node/sources.sh `STATE_FILES=disk3` | v2's store files + v3_rt.tl + the backend; mpt.tl first, as disk2 |
@@ -185,7 +186,7 @@ V2 datadir tool imports for disk3 too.
   the prefetch's fills, 7 the nonce feeder's adopt, 8-10 `d3s_aput`, `d3s_sput`, `d3s_akill`, 11-14
   `d3s_revert`, `d3s_abort`, `d3s_drop`, `d3s_commit1`, 15 `d3_evict_idle`, 16 `v3t_aset_srne`'s
   caller, 17 `v3t_store_ahead`'s, 18 `v3t_stamp`'s (staging's dedup), 19 `v3t_evict_lim`'s (the
-  stager's view)). `d3s_own` (93 with r3 up) and `d3_owner` (93, by pid) stay as
+  stager's view), 20 the build child's export (`d3c_export`), 21 a loaded write set's code (`ovl_load`)). `d3s_own` (93 with r3 up) and `d3_owner` (93, by pid) stay as
   the run-time backstop. What takes no token writes only the process's own words (`v3t_position`,
   `v3t_begin`, `v3t_seal`, `v3t_veil`), a hit's referenced bit (`v3t_aget`, `v3t_sget`, behind
   `d3_rd`) or is called from the stager (node/state_disk3_stx.tl: staging's dedup stamp `v3t_stamp`, eviction's
@@ -194,8 +195,9 @@ V2 datadir tool imports for disk3 too.
   (`v3t_isown`, one load, where st_fork_rd's load was) runs the backend; a forked process reads as a
   forked reader (section 3.1: committed values, misses through its reader slot, never inserting) only
   when it holds the v2 reader slot reserved for it, word 8 of its own copy of the page
-  (`v3t_rdhold_set`, so its children do not), and any other forked process (the speculative build
-  child, a recovery, parallel or verifier worker, a front worker, the mempool process's own children)
+  (`v3t_rdhold_set`, so its children do not: the split mempool process, and a build child armed
+  with `d3c_arm` that claims with `d3c_claim`, section 12), and any other forked process (a speculative build
+  child that did not claim, a recovery, parallel or verifier worker, a front worker, the mempool process's own children)
   halts there (exit 92, `state_disk3: a forked process read the state with no reader slot: pid P`)
   before it touches the table. store/drivers/v3_rt_fork.tl (tests/store/v3_rt.sh) and
   bugrev/v3_fork_fill, bugrev/v3_own_token, bugrev/v3_own_write keep it so.
@@ -512,13 +514,14 @@ the key or wiped its owner and nothing T held was popped; DST in tests/store/v3_
 
 node/state_disk3_stub.tl answers what node/state_store.tl answers:
 
-- write-set mirror and dumps: `ovl_dump` (none), `ovl_load`, `ovl_ws_apply`, `ovl_mirror*`, `sf_ml_op`:
+- write-set mirror: `ovl_ws_apply`, `ovl_mirror*`, `sf_ml_op` (`ovl_dump` and `ovl_load` are the build child's,
+  section 12):
   TL_PAR's persistent verifier workers (node/vpx.tl) need them (the split mempool process does not:
   section 3.1);
 - the speculative builder's fork (node/propose.tl pr_fork) shares the table and halts at its first state
   read (92, `d3_rd`; before 2026-11-27 it read, filled and wrote the table, then halted at its first write,
-  93): off in loads (TL_SPEC=0 in buildbench); a forked builder needs a private copy or a reader protocol
-  over the pending blocks (the forked reader sees committed values only);
+  93): off in loads (TL_SPEC=0 in buildbench); the store's side of a forked builder over the pending
+  blocks is section 12 (W3's glue calls it);
 - record hints (`state_hint_*`), slots overlays (`st_q_*`, `st_x_*`), fork hygiene (`state_fork_skip`,
   `state_cow_own`; `mm_fork_idle` is node/state_disk3.tl's: section 3.1), `state_dirty_drop`,
   `state_par_settle`, `state_pool_prefault`;
@@ -842,3 +845,98 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   mempool process (TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 at TL_V3_PF_BLK 1 and 0); the pipelined phase; the
   nonce workload with TL_D3H_CHECK=1, destroys of the precompile too; kills and reopens; canaries (a root
   off by a bit, a record off by one with exit 119, the attach's keep with the open block shown) caught.
+
+## 12. The forked build child (W1 d3child, node/state_disk3_kid.tl)
+
+The next leader's build of block N+1 runs in a forked child on top of P (a sealed, verified block not
+committed yet, possibly several pending slots above the committed head), as pr_fx_child does on full state,
+and leaves its block's write set for the validator to load. W3 owns the glue (pr_fork, the take); this is
+the store's side. The child reads as a forked reader (section 3.1) whose private overlay holds, as a base
+layer below its journal, the writes of the path from the committed head to P.
+
+**The API for W3** (all on disk3 builds; full mode keeps its own ovl_dump/ovl_load):
+
+| Where | Call | Semantics |
+|---|---|---|
+| validator, before the fork | `d3c_arm(d32: u64) -> D3cArmed` | P's digest (0 or the head's: the committed head). The validator must stand at P (`ovl_open(P)` or right after sealing P) with no block open, or an empty one. Returns the child's token (its v2 reader slot id + 1), or 0: refused, build in this process (a child still armed, P not where it stands, a path longer than the table's slots, an export that does not fit, no free reader slot). Cost: the export of path slots the stager's ring does not hold (none when every pending slot was kept with the stager on). |
+| child, right after the fork | `d3c_claim(a: D3cArmed) -> u64` | Claims the reader slot (`d3r_start`, `v3t_rdhold_set`) and preloads the base; returns 0 or exits (81 the ring moved under the copy, 83 not armed or a malformed op, 84 the base does not fit the overlay). Then: `state_begin_block(N + 1, 0)` (the parent root is not checked in reader mode), execute, `ovl_seal(d)` (it records the digest; the block stays the overlay it dumps), `ovl_dump(d or 0, out, cap)`. Never `ovl_open`/`ovl_home`/`ovl_drop`/`ovl_commit`/`bk_state_commit` (93); `state_root` answers IF_UNAVAILABLE (the validator roots: its r3). A has_storage it cannot answer exactly exits 82. |
+| validator, after the fork | `d3c_park(a: D3cArmed, pid: u64)` / `d3c_unarm(a)` | The child's pid parked (fork ok) or the slot given back (fork failed). |
+| validator, once the child reads no more | `d3c_reaped()` | Reaped, or it published its write set (it reads nothing after): the slot unpinned and free for the next arm. |
+| validator, the take | `ovl_open(P)`, `state_begin_block(N + 1, root(P))`, `ovl_load(p, n) -> IF_OK/IF_INVALID`, then root (r3 close) and `ovl_seal` | Applies the write set to the open block through the table's write calls (journaled, streamed into r3, kept by the seal). IF_INVALID: a bad record, no block open, another process, or a child a commit off its path tainted (`d3c_ws_ok() == 0`): drop the block and build in this process. |
+
+`d3c_child()` is the parked pid, `d3c_stat(i)` the counters. The token is session D3cKid (made only by
+`d3c_arm`, which refuses while one is armed; ended once per process: the child's claim, the validator's park or
+unarm; a parked one comes out only to be released, by `d3c_reaped`), so a second claim from one arm is 123 and a
+claim of an unchecked arm 127; only the session's steps write `d3c_tok` (122).
+
+**The base.** For each slot of the path, oldest first: a kept slot at its bottom with the stager on hands
+its ring entry (section 11: built at its keep, staging ops with raw keys, in shared memory mapped before
+any fork), whose ops the child reads straight from the ring through a 192-byte scratch (no copy: the ring's
+pages are shared, a copy's would fault in); the rest (no stager, a slot not kept: a destroy, a root not from
+r3's close at it, another fork's chain) are exported by the validator at the arm into a private buffer the
+child inherits: every account they wrote once (a delete first when the position's newest wipe of it is
+theirs, then its value at P when it exists), then every slot they wrote once at its value at P. Kept slots
+are a chain from the head, so the ring part is a prefix of the path and the export its suffix; applied in
+that order with write positions that only grow, a delete (a wipe in the overlay, `d3r_base_del`) zeroes
+every slot of the account the base does not hold after it. In the random workload's runs about 25% of path
+slots came from the ring with the stager on (31 of 104 in seed 1; the rest are the random parents' forks).
+After applying the ring ops the child checks two words the validator publishes before it writes the ring:
+the lowest position a cut moved the head back to since the arm (`d3x_kid_arm` resets it; a cut of another
+fork's kept slots above the child's entries does not stop it) and the ring's write end (`D3X_HMAX`,
+before every `d3x_app`). Bytes [s, e) of its entries were not rewritten when no cut went below e and the write
+end is within a ring's size of s; else exit 81, and the validator builds in its own process. A malformed or
+oversized op in a ring entry checks the ring first (81 when it moved).
+
+**The reader's overlay with a base** (node/state_disk3_rd.tl): base records carry written word 1, the
+block's writes 3 (bit 1: ovl_dump's records); the overlay is read with a base held even outside a block
+(`d3r_ov`); a block's end undoes its journal and drops only the records it made (`d3r_to_base`: no base
+record's probe chain runs through a cell made after the base). The overlay keeps its sizes (65,536 accounts,
+262,144 slots); the base takes at most half of each (84 past it).
+
+**The write set** (`d3r_dump`): node/state_full.tl's records (kind 1 account 144 B, kind 2 slot 96 B, kind 3 code
+48 B + the code padded) plus kind 4 (8 kind | 24 address) for an account the block destroyed, first; kind 3
+for a code the block set that the shared cache does not hold, before its account; then each slot the block
+wrote that reads its value (one written before the block's own destroy of its account reads zero, which
+the kind 4 gives). Full mode's ovl_load refuses kind 4, so a disk3 write set never loads there. `ovl_load`
+applies kind 4 and kind 1 with exists 0 as a destroy (of an account that exists), kind 1 as `d3s_aput`, kind 2
+as an sstore (nothing when it holds the value), kind 3 into the shared cache after checking its hash.
+
+**Soundness.** The child pins a committed epoch at its claim and at its block's begin, and a newer one when
+a value it reads is newer. Nothing but P and the slots below it commits while it is armed: `d3_commit1(x)`
+calls `d3c_commit(x)` first, which lets the path's slots commit oldest first (slot and digest as the arm
+recorded them) and otherwise kills the parked child (SIGKILL, before the commit writes anything) and taints
+it (`ovl_load` refuses until the next arm), so W3 need not remember. Every epoch the child can pin is then a
+prefix of the path, whose writes the base shadows with the same values (a committed wipe zeroes committed
+values of slots the base does not hold; the base's wipe zeroes them too). Eviction and the stager's lagging
+view only change where a committed value comes from (the forked-reader rules of sections 3.1 and 11), never
+which committed values exist up to the pin. Codes the path set are in the shared code cache before the
+fork. has_storage (EIP-7610): the reader answers from the overlay (base and block), the visible wipe and the
+stored storage root; over slots the overlay zeroed with stored storage left, or a zero (unknown) stored root
+from a given finalization, it would need the store's slots listed, so the child exits 82 there (`d3c_inexact`;
+0 of ~140 children in the gate's seeds, 1 in seed 4's dropped-wipe canary run). A block whose write set
+would carry an account left absent without a destroy (no write call makes one) dumps nothing.
+
+**Tests** (tests/node/state_disk3/run.sh `kid_runs`, KID_ONLY=1; src-tl/tests/d3c_front.tl drives
+drivers/node_state_disk.tl's random phase, whose `d_kid` full mode answers 0): TL_D3C_T=1 builds half the
+blocks opened 1-3 pending slots above the head in a child and loads them (68 and 75 per seed at 300 steps),
+alike with full mode under v2's roots, r3 inline, the stager at 1 worker and at 2 with a 1 MiB budget;
+TL_D3C_T=2 forks watchers that read all 17k keys the workload can touch, three rounds each, while the
+validator goes on (its path's commits, evictions, drops; 14-19 alike per run, 4-7 killed by a commit off
+their path); any child exit but 0, 81, 82 fails, so no child reached the table's writes (92) or r3's stream
+(100). Canaries: no base (TL_D3C_CAN=1, 3 of 3 seeds and their watchers read bad), the base's wipes dropped
+(2, seed 1), the ring moved (3: every child with ring entries stops 81, alike), a table write (4, 92), r3's
+stream (5, 100).
+
+**Smoke** (this Hand, shared and noisy: ratios only; TL_D3C_BENCH=10000: chains of 1-3 blocks of 10,000
+writes each from the head, N=3 interleaved rounds). With the stager (every slot a ring entry): the arm 4-23
+us (no export), the child's base 2.8-7.0 ms for 1 slot (9.6k ops), 4.1-9.2 ms for 2, 5.7-12.3 ms for 3
+(28.9k ops): about 0.2-0.3 us per op past a fixed ~2.5 ms, the first-touch faults of the overlay's
+index (4 MiB of slot cells; the private pages are new in the child). Without the stager (export): the arm
+1.2-3.1 ms per 10k-op slot on the validator (the export walks the slots' version lists), the child's base
+2.6-3.1 ms for 1 slot, 4.4-5.7 for 2, 6.1-7.4 for 3. The index first: an index sized to the base (or huge
+pages for it) would take most of the fixed part.
+
+Next (W3's glue): call `d3c_arm` where pr_fork forks (after sealing P), `d3c_claim` in its child before the
+first state call, `d3c_park` after the fork and `d3c_reaped` in pr_fx_reaped / pr_fx_end (or once the child
+posted), and `ovl_load` in the take; lift if_par_veto for that fork only (sb_store_load sets it for every
+fork).

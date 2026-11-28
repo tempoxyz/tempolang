@@ -33,18 +33,30 @@
 //
 // has_storage over private writes that zeroed stored slots answers 1
 // (storage left) without listing the store's slots (d3r_n_hs1 counts it):
-// only admission's simulated CREATEs ask it.
+// only admission's simulated CREATEs ask it. A forked build child
+// (node/state_disk3_kid.tl) needs the exact answer (a wrong CREATE outcome
+// is an invalid block), so it stops there instead (exit 82: the validator
+// builds in its own process).
+//
+// The build child's base layer (d3r_base_*): the writes of the path from
+// the committed head to the block it builds on, preloaded into the overlay
+// before its block opens, without a journal. A record's written word is 1
+// for the base's, 3 once the block wrote it (bit 1: ovl_dump's records);
+// a block's end (abort, begin) undoes its journal and drops the records it
+// made, so the base stays. Every record the base holds was made before any
+// of the block's, so no probe chain of a base record runs through a cell a
+// block's record took, and dropping those cells keeps the base findable.
 //
 // Exits: 93 a commit, a root or an overlay move here; 95 the overlay
 // full; 98 no view after D3R_TRIES (node/state_disk2_rd.tl's).
 
 const D3R_AE = 160;          // account: addr (24) | 24 written | 32 exists | 40 nonce | 48 balance | 80 code hash | 112 cc | 144 wipe | 152 its cell
 const D3R_SE = 112;          // slot: addr (24) | 24 slot | 56 written | 64 write position | 72 value | 104 its cell
-const D3R_AN = 65536;
+const D3R_AN = 65536;        // records (the build child's base takes up to half of each)
 const D3R_SN = 262144;
 const D3R_AB = 10485760;     // D3R_AN * D3R_AE
 const D3R_SB = 29360128;     // D3R_SN * D3R_SE
-const D3R_ACAP = 131072;     // index cells (powers of two)
+const D3R_ACAP = 131072;     // index cells (powers of two; each page the child's base touches is a fault)
 const D3R_SCAP = 524288;
 const D3R_AIXB = 1048576;
 const D3R_SIXB = 4194304;
@@ -103,6 +115,9 @@ var d3r_m_cchk: [u8; 48] = "state_disk3: rd cache answer differs, kind ";
 var d3r_fo: [u8; 128];
 var d3r_fv: [u8; 32];
 var d3r_inblk: u64;
+var d3r_bon: u64;            // 1: the overlay holds a base layer (the build child's preload)
+var d3r_ban: u64;            // its account records
+var d3r_bsn: u64;            // its slot records
 var d3r_wp: u64;
 var d3r_ab: u64;
 var d3r_sb: u64;
@@ -440,8 +455,11 @@ fn d3r_start(slot: u64) -> u64 {
     return d3_die(95);
 }
 
-// The overlay emptied (a block's end).
+// The overlay emptied (a block's end); with a base layer, back to the base.
 fn d3r_clear() -> u64 {
+    if d3r_bon == 1 {
+        return d3r_to_base();
+    }
     let i = 1;
     while i <= d3r_an && i <= D3R_AN fuel D3R_AN {
         v3t_w(d3r_aixc(v3t_r(d3r_a(i), D3R_AE, 152)), 8, 0, 0);
@@ -456,6 +474,237 @@ fn d3r_clear() -> u64 {
     d3r_sn = 0;
     d3r_jn = 0;
     return 0;
+}
+
+// The block's writes undone (its journal, newest first) down to cp.
+fn d3r_undo_to(cp: u64) -> u64 {
+    let n = 0;
+    while d3r_jn > cp && n < D3R_JN fuel D3R_JN {
+        d3r_jn = d3r_jn - 1;
+        let j = d3r_j(d3r_jn);
+        let r = v3t_r(j, D3R_JE, 8);
+        if v3t_r(j, D3R_JE, 0) == 1 {
+            rlp_copy_from(d3r_a(r), D3R_AE, 24, j, D3R_JE, 16, 128);
+        } else {
+            rlp_copy_from(d3r_s(r), D3R_SE, 24, j, D3R_JE, 16, 80);
+        }
+        n = n + 1;
+    }
+    return 0;
+}
+
+// The overlay back to its base layer: the block's writes undone, the records
+// it made dropped (their cells: no base record's probe runs through them).
+fn d3r_to_base() -> u64 {
+    d3r_undo_to(0);
+    let k = 0;
+    while k < D3R_AN fuel D3R_AN {
+        let i = wadd(d3r_ban, wadd(k, 1));
+        if i > d3r_an || i > D3R_AN {
+            break;
+        }
+        v3t_w(d3r_aixc(v3t_r(d3r_a(i), D3R_AE, 152)), 8, 0, 0);
+        k = k + 1;
+    }
+    let k2 = 0;
+    while k2 < D3R_SN fuel D3R_SN {
+        let i2 = wadd(d3r_bsn, wadd(k2, 1));
+        if i2 > d3r_sn || i2 > D3R_SN {
+            break;
+        }
+        v3t_w(d3r_sixc(v3t_r(d3r_s(i2), D3R_SE, 104)), 8, 0, 0);
+        k2 = k2 + 1;
+    }
+    d3r_an = d3r_ban;
+    d3r_sn = d3r_bsn;
+    d3r_jn = 0;
+    return 0;
+}
+
+// 1 when the overlay is read: a block is open, or a base layer is held.
+@total fn d3r_ov() -> u64 {
+    if d3r_inblk == 1 || d3r_bon == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// --- the build child's base layer (node/state_disk3_kid.tl d3c_preload) -----------
+
+// Started empty, outside any block.
+fn d3r_base_begin() -> u64 {
+    d3r_bon = 0;
+    d3r_inblk = 0;
+    d3r_clear();
+    return 0;
+}
+
+// Room for one more base record of each kind, half of each left for the
+// block: 1, or 0 (the preload does not fit).
+@total fn d3r_base_room() -> u64 {
+    if d3r_an >= D3R_AN / 2 || d3r_sn >= D3R_SN / 2 {
+        return 0;
+    }
+    return 1;
+}
+
+// Account addr deleted (absent; with wipe 1 its storage wiped from here on).
+@span(addr, 20) fn d3r_base_del(addr: u64, wipe: u64) -> u64 {
+    let r = d3r_afind(addr, 1);
+    let p = d3r_a(r);
+    v3t_w(p, D3R_AE, 24, 1);
+    v3t_w(p, D3R_AE, 32, 0);
+    v3t_w(p, D3R_AE, 40, 0);
+    v3t_z32(p, D3R_AE, 48);
+    v3t_cp32(p, D3R_AE, 80, bufaddr(d3_kempty), 32, 0);
+    v3t_z32(p, D3R_AE, 112);
+    if wipe == 1 {
+        d3r_wp = wadd(d3r_wp, 1);
+        v3t_w(p, D3R_AE, 144, d3r_wp);
+    }
+    return r;
+}
+
+// Account addr as it exists after the path (its wipe mark stays).
+@span(addr, 20, bal, 32, ch, 32, cc, 32) fn d3r_base_put(addr: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+    let r = d3r_afind(addr, 1);
+    let p = d3r_a(r);
+    v3t_w(p, D3R_AE, 24, 1);
+    v3t_w(p, D3R_AE, 32, 1);
+    v3t_w(p, D3R_AE, 40, nonce);
+    v3t_cp32(p, D3R_AE, 48, bal, 32, 0);
+    v3t_cp32(p, D3R_AE, 80, ch, 32, 0);
+    v3t_cp32(p, D3R_AE, 112, cc, 32, 0);
+    return r;
+}
+
+// Slot (addr, slot) as the path left it, written after every base wipe so far.
+@span(addr, 20, slot, 32, v, 32) fn d3r_base_slot(addr: u64, slot: u64, v: u64) -> u64 {
+    let r = d3r_sfind(addr, slot, 1);
+    let p = d3r_s(r);
+    d3r_wp = wadd(d3r_wp, 1);
+    v3t_w(p, D3R_SE, 56, 1);
+    v3t_w(p, D3R_SE, 64, d3r_wp);
+    v3t_cp32(p, D3R_SE, 72, v, 32, 0);
+    return r;
+}
+
+// The base done: kept from here on. Its last write position (a later write
+// position is the block's).
+fn d3r_base_end() -> u64 {
+    d3r_ban = d3r_an;
+    d3r_bsn = d3r_sn;
+    d3r_jn = 0;
+    d3r_bon = 1;
+    return d3r_wp;
+}
+
+// Counts of the base: 0 accounts, 1 slots.
+@total fn d3r_base_n(i: u64) -> u64 {
+    if i == 0 {
+        return d3r_ban;
+    }
+    return d3r_bsn;
+}
+
+// The block's own writes (records whose written word has bit 1) at o (cap
+// bytes) in node/state_full.tl's write-set records: kind 4 (8 kind | 24
+// address: 32 bytes) for each account it destroyed (its wipe past wp0, the
+// base's last write position), first; then kind 3 (8 kind | 32 hash | 8
+// length | the code padded to 8 bytes) for a code it set that the shared
+// cache does not hold, before kind 1 for each account it wrote that exists
+// (144: 8 kind | 24 address | 8 nonce | 8 exists | 32 balance | 32 code hash
+// | 32 commitment); then kind 2 for each slot it wrote that reads its value
+// (96: 8 kind | 24 address | 32 slot | 32 value; a slot written before the
+// block's own destroy of its account reads zero, which the kind 4 gives).
+// The bytes, or 18446744073709551615 when they do not fit (or an account
+// the block left absent without destroying it, which no write call makes).
+@span(o, cap) fn d3r_dump(o: u64, cap: u64, wp0: u64) -> u64 {
+    let w = 0;
+    let r = 1;
+    while r <= d3r_an && r <= D3R_AN fuel D3R_AN {
+        let pw = d3r_a(r);
+        if (v3t_r(pw, D3R_AE, 24) & 2) == 2 && v3t_r(pw, D3R_AE, 144) > wp0 {
+            if w > cap || cap - w < 32 {
+                return 18446744073709551615;
+            }
+            pf_w64(o, cap, w, 4);
+            rlp_copy_from(o, cap, wadd(w, 8), pw, D3R_AE, 0, 24);
+            w = wadd(w, 32);
+        }
+        r = r + 1;
+    }
+    r = 1;
+    while r <= d3r_an && r <= D3R_AN fuel D3R_AN {
+        let p = d3r_a(r);
+        if (v3t_r(p, D3R_AE, 24) & 2) == 2 {
+            if v3t_r(p, D3R_AE, 32) == 0 {
+                if v3t_r(p, D3R_AE, 144) <= wp0 {
+                    return 18446744073709551615;
+                }
+            } else {
+                let ch = mpt_sl(p, D3R_AE, 80, 32);
+                if v3t_eq32(ch, 32, 0, bufaddr(d3_kempty), 32, 0) == 0 && d3_cfind(ch) == 0 {
+                    let m = d3r_cfind(ch);
+                    if m != 0 {
+                        let e = d3r_ce(m);
+                        let len = v3t_r(e, D3R_CE, 40);
+                        let pad = wmul(wadd(len, 7) / 8, 8);
+                        if len > D3R_CODE_CAP || w > cap {
+                            return 18446744073709551615;
+                        }
+                        let room = cap - w;
+                        if room < 48 || room - 48 < pad {
+                            return 18446744073709551615;
+                        }
+                        pf_w64(o, cap, w, 3);
+                        v3t_cp32(o, cap, wadd(w, 8), ch, 32, 0);
+                        pf_w64(o, cap, wadd(w, 40), len);
+                        if pad > 0 {
+                            pf_zero(mpt_sl(o, cap, wadd(w, 48), pad), pad);
+                        }
+                        rlp_copy_from(o, cap, wadd(w, 48), d3r_cbytes(v3t_r(e, D3R_CE, 32), len), len, 0, len);
+                        w = wadd(w, wadd(48, pad));
+                    }
+                }
+                if w > cap || cap - w < 144 {
+                    return 18446744073709551615;
+                }
+                pf_w64(o, cap, w, 1);
+                rlp_copy_from(o, cap, wadd(w, 8), p, D3R_AE, 0, 24);
+                pf_w64(o, cap, wadd(w, 32), v3t_r(p, D3R_AE, 40));
+                pf_w64(o, cap, wadd(w, 40), 1);
+                v3t_cp32(o, cap, wadd(w, 48), p, D3R_AE, 48);
+                v3t_cp32(o, cap, wadd(w, 80), p, D3R_AE, 80);
+                v3t_cp32(o, cap, wadd(w, 112), p, D3R_AE, 112);
+                w = wadd(w, 144);
+            }
+        }
+        r = r + 1;
+    }
+    r = 1;
+    while r <= d3r_sn && r <= D3R_SN fuel D3R_SN {
+        let q = d3r_s(r);
+        if (v3t_r(q, D3R_SE, 56) & 2) == 2 {
+            let wipe = 0;
+            let a = d3r_afind(mpt_sl(q, D3R_SE, 0, 20), 0);
+            if a != 0 {
+                wipe = v3t_r(d3r_a(a), D3R_AE, 144);
+            }
+            if wipe <= wp0 || v3t_r(q, D3R_SE, 64) > wipe {
+                if w > cap || cap - w < 96 {
+                    return 18446744073709551615;
+                }
+                pf_w64(o, cap, w, 2);
+                rlp_copy_from(o, cap, wadd(w, 8), q, D3R_SE, 0, 24);
+                v3t_cp32(o, cap, wadd(w, 32), q, D3R_SE, 24);
+                v3t_cp32(o, cap, wadd(w, 64), q, D3R_SE, 72);
+                w = wadd(w, 96);
+            }
+        }
+        r = r + 1;
+    }
+    return w;
 }
 
 // Record r of kind (1 account, 2 slot) journaled before a write.
@@ -523,7 +772,8 @@ fn d3r_again(r: u64, t: u64) -> u64 {
 
 // The store's account record b (v2_account's 136-byte layout; found 1 when
 // it holds one) as v3t_rd_a's layout into out: exists @0, nonce @8,
-// balance @16, code hash @48, cc @80, stored storage @112 (1 empty, 2 not).
+// balance @16, code hash @48, cc @80, stored storage @112 (1 empty, 2 not,
+// 3 unknown: a zero root, which has_storage takes as not empty).
 @span(b, 136, out, 128) fn d3r_arec(found: u64, b: u64, out: u64) -> u64 {
     pf_zero(out, 128);
     if found == 1 {
@@ -538,6 +788,10 @@ fn d3r_again(r: u64, t: u64) -> u64 {
         v3t_w(out, 128, 112, 2);
         if v3t_eq32(b, 136, 72, bufaddr(d3_eroot), 32, 0) == 1 {
             v3t_w(out, 128, 112, 1);
+        }
+        if v3t_zero(mpt_sl(b, 136, 72, 32)) == 1 {
+            // unknown (a given finalization's zero root): 3
+            v3t_w(out, 128, 112, 3);
         }
     } else {
         v3t_w(out, 128, 112, 1);
@@ -747,10 +1001,10 @@ fn d3r_cchk_bad(kind: u64) -> u64 {
 // the stored storage mark 0 when the overlay wrote it).
 @span(addr, 20, out, 128) fn d3r_aget(addr: u64, out: u64) -> u64 {
     let r = 0;
-    if d3r_inblk == 1 {
+    if d3r_ov() == 1 {
         r = d3r_afind(addr, 0);
     }
-    if r != 0 && v3t_r(d3r_a(r), D3R_AE, 24) == 1 {
+    if r != 0 && (v3t_r(d3r_a(r), D3R_AE, 24) & 1) == 1 {
         let p = d3r_a(r);
         v3t_w(out, 128, 0, v3t_r(p, D3R_AE, 32));
         v3t_w(out, 128, 8, v3t_r(p, D3R_AE, 40));
@@ -766,7 +1020,7 @@ fn d3r_cchk_bad(kind: u64) -> u64 {
 
 // The wipe mark of addr in the overlay (0 none).
 @span(addr, 20) fn d3r_wipe(addr: u64) -> u64 {
-    if d3r_inblk == 0 {
+    if d3r_ov() == 0 {
         return 0;
     }
     let r = d3r_afind(addr, 0);
@@ -779,12 +1033,12 @@ fn d3r_cchk_bad(kind: u64) -> u64 {
 @span(addr, 20, slot, 32, out32, 32) fn d3r_sget(addr: u64, slot: u64, out32: u64) -> u64 {
     let w = d3r_wipe(addr);
     let r = 0;
-    if d3r_inblk == 1 {
+    if d3r_ov() == 1 {
         r = d3r_sfind(addr, slot, 0);
     }
     if r != 0 {
         let p = d3r_s(r);
-        if v3t_r(p, D3R_SE, 56) == 1 && (w == 0 || v3t_r(p, D3R_SE, 64) > w) {
+        if (v3t_r(p, D3R_SE, 56) & 1) == 1 && (w == 0 || v3t_r(p, D3R_SE, 64) > w) {
             return v3t_cp32(out32, 32, 0, p, D3R_SE, 72);
         }
     }
@@ -800,7 +1054,7 @@ fn d3r_cchk_bad(kind: u64) -> u64 {
     let r = d3r_afind(addr, 1);
     d3r_jpush(1, r);
     let p = d3r_a(r);
-    v3t_w(p, D3R_AE, 24, 1);
+    v3t_w(p, D3R_AE, 24, 3);
     v3t_w(p, D3R_AE, 32, exists);
     v3t_w(p, D3R_AE, 40, nonce);
     v3t_cp32(p, D3R_AE, 48, bal, 32, 0);
@@ -894,9 +1148,9 @@ fn d3r_abort() -> u64 {
     let zeroed = 0;
     let v = bufaddr(d3r_sv);
     let i = 1;
-    while d3r_inblk == 1 && i <= d3r_sn && i <= D3R_SN fuel D3R_SN {
+    while d3r_ov() == 1 && i <= d3r_sn && i <= D3R_SN fuel D3R_SN {
         let p = d3r_s(i);
-        if v3t_r(p, D3R_SE, 56) == 1 && v3t_aeq(p, D3R_SE, 0, addr20) == 1 {
+        if (v3t_r(p, D3R_SE, 56) & 1) == 1 && v3t_aeq(p, D3R_SE, 0, addr20) == 1 {
             d3r_sget(addr20, mpt_sl(p, D3R_SE, 24, 32), v);
             if v3t_zero(v) == 0 {
                 return 1;
@@ -918,13 +1172,24 @@ fn d3r_abort() -> u64 {
         d3r_exact();
         if sd2r_account(addr20, bufaddr(d3r_v2a)) == 1 && v3t_eq32(bufaddr(d3r_v2a), 136, 72, bufaddr(d3_eroot), 32, 0) == 0 {
             st = 2;
+            if v3t_zero(mpt_sl(bufaddr(d3r_v2a), 136, 72, 32)) == 1 {
+                st = 3;
+            }
         }
+    }
+    if st == 3 {
+        // a root a given finalization left unknown (zero): storage taken to
+        // be left, which the build child cannot answer on
+        d3c_inexact();
+        st = 2;
     }
     if st == 1 {
         return 0;
     }
     if zeroed == 1 {
         d3r_n_hs1 = wadd(d3r_n_hs1, 1);
+        // the build child cannot answer 1 on a guess (node/state_disk3_kid.tl)
+        d3c_inexact();
     }
     return 1;
 }
@@ -953,7 +1218,7 @@ fn d3r_abort() -> u64 {
     d3r_jpush(2, r);
     let p = d3r_s(r);
     d3r_wp = wadd(d3r_wp, 1);
-    v3t_w(p, D3R_SE, 56, 1);
+    v3t_w(p, D3R_SE, 56, 3);
     v3t_w(p, D3R_SE, 64, d3r_wp);
     v3t_cp32(p, D3R_SE, 72, val32, 32, 0);
     return IF_OK;
@@ -1098,18 +1363,7 @@ fn d3r_revert(cp: u64) -> u64 {
     if cp > d3r_jn {
         return IF_INVALID;
     }
-    let n = 0;
-    while d3r_jn > cp && n < D3R_JN fuel D3R_JN {
-        d3r_jn = d3r_jn - 1;
-        let j = d3r_j(d3r_jn);
-        let r = v3t_r(j, D3R_JE, 8);
-        if v3t_r(j, D3R_JE, 0) == 1 {
-            rlp_copy_from(d3r_a(r), D3R_AE, 24, j, D3R_JE, 16, 128);
-        } else {
-            rlp_copy_from(d3r_s(r), D3R_SE, 24, j, D3R_JE, 16, 80);
-        }
-        n = n + 1;
-    }
+    d3r_undo_to(cp);
     return IF_OK;
 }
 
