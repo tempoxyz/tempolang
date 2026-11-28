@@ -327,7 +327,10 @@ var ic_reg: u64;                 // its ModRM reg field
             k = TZ_K_SYS;
         } else if b == 0x0b {
             k = TZ_K_NOP;
-        } else if b == 0x31 || b == 0xa2 || b == 0x06 || b == 0x07 || b == 0x08 || b == 0x09 || b == 0x0e || b == 0x30 || b == 0x32 || b == 0x33 || b == 0x34 || b == 0x35 || b == 0x37 || b == 0x77 || b == 0xa0 || b == 0xa1 || b == 0xa8 || b == 0xa9 || b == 0xaa {
+        } else if b == 0x31 {
+            // rdtsc
+            k = TZ_K_SER;
+        } else if b == 0xa2 || b == 0x06 || b == 0x07 || b == 0x08 || b == 0x09 || b == 0x0e || b == 0x30 || b == 0x32 || b == 0x33 || b == 0x34 || b == 0x35 || b == 0x37 || b == 0x77 || b == 0xa0 || b == 0xa1 || b == 0xa8 || b == 0xa9 || b == 0xaa {
             k = TZ_K_ALU;
         } else if b >= 0xc8 && b <= 0xcf {
             k = TZ_K_SHIFT;
@@ -338,6 +341,9 @@ var ic_reg: u64;                 // its ModRM reg field
             }
             if b == 0xaf {
                 k = TZ_K_MUL;
+            } else if b == 0xae && ic_at(o) >= 0xe8 {
+                // lfence, mfence, sfence (register-form 0f ae /5 /6 /7)
+                k = TZ_K_SER;
             } else if b == 0x18 || b == 0x1f || b == 0x0d || b == 0xae {
                 k = TZ_K_NOP;
             } else if b == 0xb6 || b == 0xb7 || b == 0xbe || b == 0xbf {
@@ -453,6 +459,10 @@ var ic_reg: u64;                 // its ModRM reg field
         k = TZ_K_POP;
     } else if op == 0x90 {
         k = TZ_K_NOP;
+        if rep {
+            // pause (f3 90)
+            k = TZ_K_SER;
+        }
     } else if op == 0x9c {
         k = TZ_K_PUSH;
     } else if op == 0x9d {

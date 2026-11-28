@@ -1902,9 +1902,10 @@ var t0_nc: u64;
     return 0;
 }
 
-// load64 / load8 / store64 / store8 at [base + v] (t0_ad_take's base: rax
-// or t0_ad_r - 1): kind 0 mov rax, [m]; 1 movzx eax, byte [m]; 2 mov [m],
-// rcx; 3 mov [m], cl.
+// load64 / load8 / store64 / store8 / load32 / store32 at [base + v]
+// (t0_ad_take's base: rax or t0_ad_r - 1): kind 0 mov rax, [m]; 1 movzx
+// eax, byte [m]; 2 mov [m], rcx; 3 mov [m], cl; 4 mov eax, [m]; 5 mov [m],
+// ecx.
 @total fn t0_ad_emit(kind: u64, v: u64) -> u64 {
     let b = 0;
     if t0_ad_r != 0 {
@@ -1923,6 +1924,14 @@ var t0_nc: u64;
         t0_ad_mem(0, b, v);
     } else if kind == 2 {
         asm_rex(1, 1, b);
+        asm_byte(0x89);
+        t0_ad_mem(1, b, v);
+    } else if kind == 4 {
+        asm_rex(0, 0, b);
+        asm_byte(0x8b);
+        t0_ad_mem(0, b, v);
+    } else if kind == 5 {
+        asm_rex(0, 1, b);
         asm_byte(0x89);
         t0_ad_mem(1, b, v);
     } else {
@@ -2996,6 +3005,8 @@ var r2_ot: u64;
             gen_call(dep - 1, n);
             if n == S_LOAD8 {
                 t0_ub_set(255);
+            } else if n == S_LOAD32 {
+                t0_ub_set(4294967295);
             }
         } else {
             k = T0_K_NAME;
@@ -4226,11 +4237,11 @@ const IL_KLVL = 4;
         kind = 2;
     } else if n == S_ADC || n == S_SBB {
         kind = 5;
-    } else if n == S_CARRY || n == S_CALLDEPTH {
+    } else if n == S_CARRY || n == S_CALLDEPTH || n == S_MFENCE || n == S_PAUSE || n == S_RDTSC {
         kind = 4;
-    } else if n == S_EXIT || n == S_NEG || n == S_ARENA || n == S_MMAP || n == S_LOAD64 || n == S_LOAD8 {
+    } else if n == S_EXIT || n == S_NEG || n == S_ARENA || n == S_MMAP || n == S_LOAD64 || n == S_LOAD8 || n == S_LOAD32 {
         kind = 1;
-    } else if n == S_WADD || n == S_WSUB || n == S_WMUL || n == S_SAR || n == S_SLT || n == S_STORE64 || n == S_STORE8 {
+    } else if n == S_WADD || n == S_WSUB || n == S_WMUL || n == S_SAR || n == S_SLT || n == S_STORE64 || n == S_STORE8 || n == S_STORE32 {
         kind = 2;
     } else if n == S_READ || n == S_WRITE || n == S_ARGV {
         kind = 3;
@@ -4276,7 +4287,7 @@ const IL_KLVL = 4;
             let a1 = e0 + 1;
             if kind == 2 && t0_simple_at(a1, P_RP) {
                 gen_value(gen_expr(dep - 1, 1));
-                if n == S_STORE64 || n == S_STORE8 {
+                if n == S_STORE64 || n == S_STORE8 || n == S_STORE32 {
                     sdisp = t0_ad_take();
                 }
                 want_p(P_COMMA);
@@ -4401,6 +4412,14 @@ const IL_KLVL = 4;
             } else {
                 asm_load_rax_mrax();
             }
+        } else if n == S_LOAD32 {
+            // mov eax, [rax] (zero-extends)
+            let dv = t0_ad_take();
+            if dv != 0 {
+                t0_ad_emit(4, dv - 1);
+            } else {
+                asm_b2(0x8b, 0x00);
+            }
         } else if n == S_NOT {
             // not rax
             asm_b3(0x48, 0xf7, 0xd0);
@@ -4481,6 +4500,22 @@ const IL_KLVL = 4;
             } else {
                 asm_b3(0x48, 0xd3, 0xc8);
             }
+        } else if n == S_STORE32 {
+            // mov rdx, rcx; shr rdx, 32; jne trap (unless the value is
+            // known to be below 2^32); mov [rax], ecx; mov rax, rcx
+            if u1 > 4294967295 && t0_pv_call(cs0) == 0 {
+                asm_b3(0x48, 0x89, 0xca);
+                asm_b2(0x48, 0xc1);
+                asm_b2(0xea, 0x20);
+                asm_jcc(CC_NE, t0_g_trap);
+            }
+            if sdisp != 0 {
+                t0_ad_emit(5, sdisp - 1);
+            } else {
+                asm_b2(0x89, 0x08);
+            }
+            asm_b3(0x48, 0x89, 0xc8);
+            t0_sv_end = asm_len;
         } else if n == S_STORE64 {
             // mov [rax], rcx; mov rax, rcx (xchg rax, rcx is 3 uops)
             if sdisp != 0 {
@@ -4636,6 +4671,22 @@ const IL_KLVL = 4;
             t0_ncall = 1;
             // mov rax, r10
             asm_b3(0x4c, 0x89, 0xd0);
+        } else if n == S_MFENCE {
+            // mfence; xor eax, eax
+            asm_b3(0x0f, 0xae, 0xf0);
+            asm_b2(0x31, 0xc0);
+        } else if n == S_PAUSE {
+            // pause; xor eax, eax
+            asm_b2(0xf3, 0x90);
+            asm_b2(0x31, 0xc0);
+        } else if n == S_RDTSC {
+            // lfence; rdtsc; shl rdx, 32; or rax, rdx (rdx is never a
+            // local's register or a pending argument here: mulhi's rule)
+            asm_b3(0x0f, 0xae, 0xe8);
+            asm_b2(0x0f, 0x31);
+            asm_b2(0x48, 0xc1);
+            asm_b2(0xe2, 0x20);
+            asm_b3(0x48, 0x09, 0xd0);
         } else {
             asm_mov_imm(RCX, t0_rt_at(16));
             asm_b3(0x48, 0x8b, 0x01);

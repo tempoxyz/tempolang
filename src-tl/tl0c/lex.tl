@@ -54,7 +54,7 @@ const P_AT = 31;
 const P_NONE = 99;
 
 // Symbols of kw_text's words: the keywords (S_CONST..S_CONTINUE), the type
-// names, main and the intrinsics (S_EXIT..S_CALLDEPTH).
+// names, main and the intrinsics (S_EXIT..S_STORE32).
 const S_CONST = 0;
 const S_STRUCT = 1;
 const S_VAR = 2;
@@ -104,7 +104,14 @@ const S_NOT = 43;
 const S_BSWAP = 44;       // bswap(x): x's eight bytes in reverse order
 const S_PREFETCH = 45;    // prefetch(a): asks for a's cache line, never faults; 0
 const S_CALLDEPTH = 46;   // calldepth(): the call depth the prologues keep in r10
-const S_NW_LAST = S_CALLDEPTH;
+// Shared-memory forms (docs/ARCHITECTURE.md, tl0): one instruction or a
+// short fixed sequence each, inline.
+const S_MFENCE = 47;      // mfence(): a full fence (no later load passes an earlier store); 0
+const S_PAUSE = 48;       // pause(): one spin-wait hint; 0
+const S_RDTSC = 49;       // rdtsc(): lfence; rdtsc: the time-stamp counter
+const S_LOAD32 = 50;      // load32(a): the 4 bytes at a, little-endian
+const S_STORE32 = 51;     // store32(a, v): v (below 2^32, else a trap) into the 4 bytes at a; v
+const S_NW_LAST = S_STORE32;
 
 const MAX_TOK = 2097152;
 const SYM_CAP = 131072;
@@ -129,7 +136,7 @@ var sym_pool: [u8; POOL_CAP];
 var str_pool: [u8; STR_CAP];
 @capacity(STR_CAP, fatal) var n_str: u64;
 
-var kw_text: [u8; 512] = "const struct var fn let if else while fuel return break continue u64 u8 main exit read write wadd wsub wmul sar slt neg arena_alloc mmap load64 load8 store64 store8 argc argv mprotect call2 syscall6 bufaddr arena_reserve mulhi adc sbb carry rotl rotr not bswap prefetch calldepth ";
+var kw_text: [u8; 512] = "const struct var fn let if else while fuel return break continue u64 u8 main exit read write wadd wsub wmul sar slt neg arena_alloc mmap load64 load8 store64 store8 argc argv mprotect call2 syscall6 bufaddr arena_reserve mulhi adc sbb carry rotl rotr not bswap prefetch calldepth mfence pause rdtsc load32 store32 ";
 
 // ---- errors ----
 // A compile error writes "tl0c: error <code> line <line>" to stderr and

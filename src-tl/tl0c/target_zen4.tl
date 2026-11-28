@@ -72,7 +72,8 @@ const TZ_K_ICALL = 16;   // call through a register or memory (call2)
 const TZ_K_NOP = 17;     // nop, ud2, prefetch
 const TZ_K_STR = 18;     // a rep string op (one instruction, rcx steps)
 const TZ_K_UNK = 19;     // a byte the decoder does not know (one instruction each)
-const TZ_NK = 20;
+const TZ_K_SER = 20;     // mfence, lfence, sfence, pause, rdtsc: microcoded or ordering
+const TZ_NK = 21;
 
 // Issue cost per class in hundredths of a cycle: the reciprocal throughput
 // on the class's pipes (25 = four a cycle) [AMD 2.9-2.11, UOPS ZEN4].
@@ -96,6 +97,10 @@ const TZ_C_ICALL = 50;
 const TZ_C_NOP = 17;     // dispatch slot only (6 a cycle)
 const TZ_C_STR = 100;    // one step (rcx is not known statically)
 const TZ_C_UNK = 100;
+// RDTSC's reciprocal throughput, 35 cycles [UOPS ZEN4]; mfence and pause
+// are dearer still (60-100 cycles back to back measured on a Zen 4c EPYC
+// 8224P under a hypervisor), so this is a floor for the class.
+const TZ_C_SER = 3500;
 
 // Latency per class in cycles on the critical path [AMD 2.12, UOPS ZEN4].
 const TZ_L_ALU = 1;
@@ -138,6 +143,7 @@ const TZ_CPI_CC = 50;
     if k == TZ_K_ICALL { return TZ_C_ICALL; }
     if k == TZ_K_NOP { return TZ_C_NOP; }
     if k == TZ_K_STR { return TZ_C_STR; }
+    if k == TZ_K_SER { return TZ_C_SER; }
     return TZ_C_UNK;
 }
 
