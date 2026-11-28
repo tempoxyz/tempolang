@@ -32,6 +32,12 @@ line, node/state_disk3_pipe.tl's PD line). PD's counters are running totals, rea
 number after "PD", r3's wait), keep_us (12th) and commit_us (13th), each taken as the difference from the previous
 PD line. F.txs is the transactions of the blocks an F line committed. A field may not mix F with P, PP or PD.
 
+Offline stages have no such field yet: xe's intake front end (src-tl/xe/xe_fe.tl: xe_fe_stage with xe_fe_answer 1.5
+us/tx, xe_fe_batch's four keccaks 0.35, docs/engine/xe_intake.md section 2.3) carries its targets as comment lines
+("// budget (comment): stage=fe_stage us_tx=1.5 ..."), which the attribute's grammar would refuse (no P, PP, PD or
+F field measures them), and scripts/engine/xe_intake_bench.sh measures them (its fe_parse and fe_keccak lines). They
+become @budget lines when the xe node prints a per-block line with the front workers' times.
+
 ## Measurement
 
 One record per P line (block number), joined with that number's PP and PD lines, or one per F line. A record

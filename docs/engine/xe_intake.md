@@ -274,3 +274,52 @@ hugetlb pages and prefetching, xe_aix.tl's header). Removing parts one at a time
 index) put 100-140 ns in the raw-bytes copy, about 50 in the pending-table probe and 40 in the fee
 division. Next steps toward 0.5 us: xai_insert_many over the batch (its prefetching), and a pass that
 touches each record's pending and debit cells ahead of the checks.
+
+## 6. The front end (landed)
+
+src-tl/xe/xe_fe.tl (checked, in xe.files; not wired into node/rpc_fw.tl yet, which comes with admission):
+
+- `xe_fe_init()`, `xe_fe_cfg(chain, gtx, gzero, gfloor, gexp)`: the staging area (256 records, signing payloads,
+  per-slot hashes and ids) and the head's facts the hot shape and the intrinsic gas take.
+- `xe_fe_stage(req, n, raw, rcap) -> status` (@must): one request at req[0..n). 0 staged (record
+  `xe_fe_rec(xe_fe_count() - 1)`, the request took `xe_fe_used()` bytes, so pipelined requests follow), 1 not mine
+  (the existing path takes it, malformed ones included), 2 incomplete, 3 full (batch first). The fast path takes
+  "POST / HTTP/1.1" with only content-length, content-type, host, accept, accept-encoding and user-agent headers, a
+  JSON object with exactly jsonrpc, id (number, plain string or null), method and params in any order and any
+  whitespace, and a canonical 0x76, 0x01, 0x02, 0x04 or legacy transaction of at most 2048 bytes, hex-decoded 16
+  digits a step (SWAR validation and packing) straight into the caller's raw arena (raw stays there until the
+  batch). One RLP walk fills the record and decides the hot shape (section 2.1, plus a recipient word with 12 zero
+  high bytes); the sender's signing payload is sliced from the raw bytes (a fee payer's 0x76 rewrites two items, a
+  legacy one appends the EIP-155 chain id).
+- `xe_fe_batch()` (`_hash`, `_recover`, `_seen`): tx and signing hashes in one keccak256_many, the senders in one
+  batched recovery (srq_*), then replay hashes and seen slots in one keccak256_many each. Sender (flag bit 1) only
+  for a direct secp256k1 signature (a 65-byte 0x76 signature, any EIP-1559/2930/7702 or legacy one); replay hash
+  and seen slot only for a hot record with its sender; a non-hot record's other fields are 0. pos and raw_ref are
+  the caller's.
+- `xe_fe_answer(i, d, dn) -> len`: HTTP/1.1 200 with {"jsonrpc":"2.0","id":<id>,"result":"0x<hash>"}, byte for byte
+  rpc_one's answer under fw_head's keep-alive head. `xe_fe_copy(i, d)` copies a record to a ring slot;
+  `xe_fe_reset()` frees the batch.
+
+Budgets: 1.5 us/tx for xe_fe_stage + xe_fe_answer and 0.35 for the keccaks are comment lines on the functions (no node
+log line measures them yet, docs/engine/budgets.md). Check: tests/xe/fe.sh (GROUP=xe ONLY=xe_fe) runs
+drivers/xe_intake.tl MODE 1 over node_load's kinds and mutations, an EIP-155 legacy transfer and the rpc_front
+fixture: every record field, flag and answer equals the reference path's (codec decode, recover_sender,
+tx_direct_secp, af_shape, af_wfin's replay hash, af_map's seen slot, rpc_one), plus 20 request shapes.
+
+Bench: `N=20000 RUNS=7 CPU=0 sh scripts/engine/xe_intake_bench.sh` (TXGEN=<ndjson> for txgen's bytes; CMP=0 skips
+decode_bench.sh's comparison; run_box.sh step xe_intake). Hosted Hand, indicative only (AMD EPYC 8224P, shared with
+other agents, N=20000, RUNS=5, no pinning; not a bench-box result), ns/tx best:
+
+| Stage | xe front end | Today (decode_bench.sh, same run) |
+|---|---|---|
+| HTTP head | 409 (fe_head) | 1,824 (http_head) |
+| JSON + hex | 1,046 (fe_json_hex) | 5,795 (json 2,757 + hex 3,038) |
+| decode | 672 (fe_walk: record, hot shape, signing payload) | 500 (decode) + 1,646 (sighash's re-encode and keccak) |
+| answer | 501 | 937 |
+| HTTP + JSON + hex + decode + answer | **2,749** (fe_parse: fe_stage 2,239 + fe_answer) | 9,059 |
+| four keccaks | **960** (fe_keccak: fe_hash 508 + fe_seen 447) | 3,079 (keccak 650 + sighash 1,646 + replay 783; seen slot not measured) |
+| recovery | 11,849 (fe_recover, batch 256) | 11,892 (recover_b256) |
+| total | 15,796 (fe_total) | 24,045 (total_b256) |
+
+On the box (about 2x the Hand per decode_bench's earlier runs) that puts parse near the 1.5 us target and the
+keccaks near 0.4-0.5 against 0.35: the bench box run is the measurement that counts.
