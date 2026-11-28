@@ -657,6 +657,16 @@ build0 < tests/safety/ok_ensures_delta.tl
 !1 check0 < tests/safety/reject_modifies.tl => tests/safety/reject_modifies.report
 !1 build0 < tests/safety/reject_modifies_addr.tl => tests/safety/reject_modifies_addr.out
 !1 check0 < tests/safety/reject_modifies_addr.tl => tests/safety/reject_modifies_addr.report
+check0 < tests/safety/ok_ensures_when.tl => tests/safety/ok_ensures_when.report
+build0 < tests/safety/ok_ensures_when.tl
+!1 build0 < tests/safety/reject_ensures_when.tl => tests/safety/reject_ensures_when.out
+!1 check0 < tests/safety/reject_ensures_when.tl => tests/safety/reject_ensures_when.report
+!1 build0 < tests/safety/reject_ensures_when_use.tl => tests/safety/reject_ensures_when_use.out
+!1 check0 < tests/safety/reject_ensures_when_use.tl => tests/safety/reject_ensures_when_use.report
+!1 build0 < tests/safety/reject_ensures_when_stale.tl => tests/safety/reject_ensures_when_stale.out
+!1 check0 < tests/safety/reject_ensures_when_stale.tl => tests/safety/reject_ensures_when_stale.report
+!1 build0 < tests/safety/reject_ensures_when_term.tl => tests/safety/reject_ensures_when_term.out
+!1 check0 < tests/safety/reject_ensures_when_term.tl => tests/safety/reject_ensures_when_term.report
 # Proven sums (tl0c/safety.tl sf_pv_final): tlc build0 sums lists the +
 # sums compiled without their jb trap; pv_span_cut.tl is pv_sums.tl with
 # sum8's @span cut, whose p + i keeps its trap.
