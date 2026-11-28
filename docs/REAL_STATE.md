@@ -585,6 +585,45 @@ N=2 alternating):
   Its warm phase holds its cold rate (32,264 against 24,245 at M2c). No
   pipeline died.
 
+### public-mix on the bench box, Rust vs disk3 (2026-11-28)
+
+txgen's default preset public-mix through scripts/storage/load.sh (mixed
+presets since 117e4f8: fixed count weights from scripts/storage/mixw.py,
+since tempolang's RPC has no eth_simulateV1; the reference node's faucet on
+its own RPC port since a3b1e341). Main a3b1e341, bundle
+0.1.0-tempolang+a3b1e341421e, bloat10gf, `PRESET=public-mix PHASES=cold`
+(the preset's fixture setup runs once per node), CPUS=0-7, MEM_CAP=24G,
+COLD=1, 50k offered, txgen's default `--max-pending`. Bench box 28: EPYC
+9254, performance governor, clock gate one core 4,150 / cores 0-7 4,050 MHz,
+**loopback conntrack off** (raw-table NOTRACK on lo, the bench policy from
+this row on). Two runs per arm, alternating (Rust, disk3, disk3, Rust).
+
+| Metric | Rust tempo | **disk3 a3b1e341** |
+|---|---|---|
+| Included tx/s | 4,875 / 4,600 | **5,218 / 5,209** (1.10x Rust, median) |
+| Mgas/s | 445 / 423 | 469 / 468 |
+| Sent in the phase | 544,427 / 519,297 | 622,621 / 624,406 |
+| RPC answered (offered) | 6,049 / 5,770 tx/s | 6,918 / 6,938 tx/s |
+| Block p50 / p99 | 274 / 14,867 ms; 271 / 17,340 ms | 368 / 462 ms; 369 / 451 ms |
+| Blocks in the window | 139 / 134 | 269 / 267 |
+| Device read per tx | 16.1 / 16.5 KB | 9.3 / 8.9 KB |
+| Node CPU over the phase | 336 / 339 s | 295 / 290 s |
+
+- Block composition (txgen's report, both arms alike): transfer 35.5% of
+  transactions / 26% of gas, transfer_memo 55.5% / 43%, mint 1.3% / 1.0%,
+  mpp_open_only 3.7% / 14.3%, zone_deposit 2.3% / 7%, zone_withdraw 0.4% /
+  1.9%, vault_deposit 0.7% / 4.5%, vault_withdraw 0.5% / 2.6%; 82.3-82.8k gas
+  per transaction. Against the preset's gas shares (25 / 40 / 1 / 15 / 5 /
+  4 / 6 / 4) the zone and vault entries land within 2 points.
+- About 2.3% of transfers revert in both arms (5,000-9,000 per run), and
+  0.04% of mints; none of the fixture calls revert.
+- Neither node takes 50k: both include 5-6k tx/s with about 20% of sends
+  not yet included at the window's end, and Rust stalls up to 15-17 s at
+  p99. txgen keeps its default `--max-pending` here, which caps tx/s at
+  max-pending / inclusion latency, so these rows measure the pair under that
+  harness cap. A `TXGEN_SEND_ARGS="--max-pending 0"` run is the next
+  public-mix row before it is read as node capacity.
+
 ### NVMe 4 KiB random reads on the bench box (2026-11-26)
 
 fio 3.36 on bench box 9's data disk (Samsung PM9A3 MZQL23T8HCLS,
