@@ -35,10 +35,32 @@
 //                     parameters' bytes are the caller's regions
 //                     (tl0c/region.tl) and are not part of the frame.
 //
+//     @ensures(C when P)  C holds at the returns where P can hold (tl-ledger's
+//                     "ensures C when P", docs/PROPERTIES.md). P is conjuncts
+//                     like C's whose terms are result, a parameter, old(x)
+//                     +/- K, a number or a const (no bare global: it reads
+//                     the state on entry or the result, never the one at
+//                     the return). A return whose facts disprove a conjunct
+//                     of P owes nothing; at the others result is first
+//                     narrowed by P's conjuncts on it, then C is proven. A
+//                     function may carry several @ensures, each its own
+//                     clause, so "C1 when result == 0" and "C2 when result
+//                     != 0" both fit. A caller assumes C after the call when
+//                     its facts prove P (the arguments, the result's range
+//                     after the other clauses), or later: for "let r =
+//                     f(..);" or "r = f(..);" C is assumed on a branch that
+//                     narrows r until P holds (inside "if r == 0 { .. }"),
+//                     while r and every global C names keep the versions
+//                     they had after the call (es_let, es_narrowed). "when"
+//                     is a word of the clause, not a term.
+//
 // A term that is none of the above, old() of anything else, result in a
-// function without a return type, or a @modifies name that is no global is
-// 134 at the attribute. tlc check0 prints "ensures fns N returns M calls K"
-// and "modifies fns N reached M" when a program uses them.
+// function without a return type, a global in a when-condition, or a
+// @modifies name that is no global is 134 at the attribute. tlc check0
+// prints "ensures fns N returns M calls K", "ensures when N vacuous M
+// assumed K" (when-clauses, returns where one held vacuously, and the
+// times a caller assumed one) and "modifies fns N reached M" when a
+// program uses them.
 //
 // Bug class it stops: glue state that must be clear when a step ends (an
 // owed side step, a mode flag) left set on some path, and a helper that
@@ -46,6 +68,12 @@
 
 const ES_STK = 65536;      // the @modifies call-graph walk's stack (SF_FN)
 const ES_CG = 32;          // old(g) terms of one callee, saved before a call
+const ES_NC = 16;          // @ensures clauses of one function
+const ES_PA = 16;          // a call's arguments a clause may read
+const ES_PN = 8;           // open when-clauses (es_let), reused round robin
+const ES_PV = 8;           // old(g) terms and globals of one open clause
+const ES_PNA = 128;        // ES_PN * ES_PA
+const ES_PNV = 64;         // ES_PN * ES_PV
 
 var es_ens: [u64; SYM_CAP];     // @ensures: its "(" token + 1 per function
 var es_mod: [u64; SYM_CAP];     // @modifies: its "(" token + 1
@@ -108,14 +136,51 @@ var es_sy: u64;
 var es_vis: [u64; ES_STK];
 var es_stk: [u64; ES_STK];
 var es_ep: u64;
+// The call whose clauses es_call_post assumes: its arguments' intervals
+// and locals (es_cside0 reads them while es_src is 0).
+var es_lalo: [u64; ES_PA];
+var es_lahi: [u64; ES_PA];
+var es_las: [u64; ES_PA];
+var es_lna: u64;
+var es_src: u64;
+// The last call left when-clauses open: its callee + 1 (0 none) and
+// sf_ncall then (es_let).
+var es_lj: u64;
+var es_lseq: u64;
+// Open when-clauses (es_let): the local that holds the result and its
+// version, the callee + 1 (0: free), the clause's "(", the arguments, the
+// old(g) globals as they were before the call, and the globals C names
+// with their versions after it.
+var es_pr: [u64; ES_PN];
+var es_prv: [u64; ES_PN];
+var es_pj: [u64; ES_PN];
+var es_po: [u64; ES_PN];
+var es_pna: [u64; ES_PN];
+var es_palo: [u64; ES_PNA];
+var es_pahi: [u64; ES_PNA];
+var es_pnc: [u64; ES_PN];
+var es_pcg: [u64; ES_PNV];
+var es_pclo: [u64; ES_PNV];
+var es_pchi: [u64; ES_PNV];
+var es_png: [u64; ES_PN];
+var es_pgs: [u64; ES_PNV];
+var es_pgv: [u64; ES_PNV];
+var es_pnext: u64;
+var es_npend: u64;
+// The result's interval while a return's when-condition narrows it.
+var es_glo: u64;
+var es_ghi: u64;
 // Counts for tlc check0.
+var es_nwhen: u64;
+var es_nvac: u64;
+var es_nwas: u64;
 var es_nfn: u64;
 var es_nret: u64;
 var es_ncall: u64;
 var es_nmod: u64;
 var es_nreach: u64;
 
-var es_words: [u8; 16] = "result\0old\0";
+var es_words: [u8; 24] = "result\0old\0when\0";
 
 // ---- pass 1 ----
 
@@ -129,7 +194,9 @@ var es_words: [u8; 16] = "result\0old\0";
         fail_at(1, 0);
     }
     if m == 0 {
-        es_pe = t + 1;
+        if es_pe == 0 {
+            es_pe = t + 1;
+        }
     } else {
         es_pm = t + 1;
     }
@@ -161,14 +228,14 @@ var es_words: [u8; 16] = "result\0old\0";
 
 // ---- terms ----
 
-// Whether symbol s spells es_words' word w (0 result, 1 old).
+// Whether symbol s spells es_words' word w (0 result, 1 old, 2 when).
 @total fn es_is(s: u64, w: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
     let i = 0;
     let k = 0;
-    while k < w && i < 16 fuel 16 {
+    while k < w && i < 24 fuel 24 {
         if es_words[i] == 0 {
             k = k + 1;
         }
@@ -180,7 +247,7 @@ var es_words: [u8; 16] = "result\0old\0";
     while j < n && j < 8 fuel 8 {
         let q = i + j;
         let p = st + j;
-        if q >= 16 || p >= POOL_CAP {
+        if q >= 24 || p >= POOL_CAP {
             return 0;
         }
         if es_words[q] == 0 || sym_pool[p] != es_words[q] {
@@ -189,7 +256,7 @@ var es_words: [u8; 16] = "result\0old\0";
         j = j + 1;
     }
     let q = i + n;
-    return n < 8 && q < 16 && es_words[q] == 0;
+    return n < 8 && q < 24 && es_words[q] == 0;
 }
 
 // The term at t of function j's clause: es_tk (0 when it is no term),
@@ -300,18 +367,18 @@ var es_words: [u8; 16] = "result\0old\0";
 // ---- messages ----
 
 var es_ptxt: [u8; 96] = "-> == != <= >= << >> && || ( ) { } [ ] ; : , . + - * / % & | ^ ! < > = @ ";
-var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0 does not list \0, stored in \0 reaches call2 in \0@ensures term is not result, a parameter, a scalar global, a number, a const or old(x) +/- K\0@modifies names no global\0";
+var es_msg: [u8; 384] = "@ensures(\0) not proven at this return\0@modifies of \0 does not list \0, stored in \0 reaches call2 in \0@ensures term is not result, a parameter, a scalar global, a number, a const or old(x) +/- K\0@modifies names no global\0@ensures when-condition term is not result, a parameter, a number, a const or old(x) +/- K\0";
 
 @total fn es_putw(w: u64) -> u64 {
     let i = 0;
     let k = 0;
-    while k < w && i < 256 fuel 256 {
+    while k < w && i < 384 fuel 384 {
         if es_msg[i] == 0 {
             k = k + 1;
         }
         i = i + 1;
     }
-    while i < 192 && es_msg[i] != 0 fuel 192 {
+    while i < 384 && es_msg[i] != 0 fuel 384 {
         err_put(es_msg[i]);
         i = i + 1;
     }
@@ -417,13 +484,21 @@ var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0
 }
 
 // 130: the conjunct a..u of the clause, not proven at a return on line.
-@total fn es_fail130(line: u64, a: u64, u: u64) -> u64 {
+// 130: the conjunct a..u of the clause (its when-condition w..e, when w
+// is not e), not proven at a return on line.
+@total fn es_fail130(line: u64, a: u64, u: u64, w: u64, e: u64) -> u64 {
     if es_quiet(130, line) {
         return 0;
     }
     es_head(130, line);
     es_putw(0);
     es_puttoks(a, u);
+    if w < e && w < MAX_TOK {
+        err_put(' ');
+        es_puttoks(w, w + 1);
+        err_put(' ');
+        es_puttoks(w + 1, e);
+    }
     es_putw(1);
     return es_end();
 }
@@ -448,7 +523,8 @@ var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0
     return es_end();
 }
 
-// 134 at line: a malformed term (w 6) or @modifies name (w 7).
+// 134 at line: a malformed term (w 6), @modifies name (w 7) or
+// when-condition term (w 8).
 @total fn es_fail134(line: u64, w: u64) -> u64 {
     if es_quiet(134, line) {
         return 0;
@@ -505,29 +581,107 @@ var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0
         fail_at(1, 0);
     }
     let o = es_open(es_ens[s]);
-    let line = sf_tl(o);
-    let e = sf_match(o);
-    if e >= MAX_TOK - 8 || o >= e {
-        fail_at(1, 0);
-    }
-    let a = o + 1;
     let ret = es_has_ret(i);
+    let nc = 0;
+    while o != SF_NONE && nc < ES_NC fuel ES_NC {
+        nc = nc + 1;
+        let line = sf_tl(o);
+        let e = sf_match(o);
+        if e >= MAX_TOK - 8 || o >= e {
+            fail_at(1, 0);
+        }
+        let w = es_when(o, e);
+        if es_vpart(o + 1, w, i, ret, 0) == 0 {
+            return es_fail134(line, 6);
+        }
+        if w != e {
+            es_nwhen = sf_add64(es_nwhen, 1);
+            if es_vpart(w + 1, e, i, ret, 1) == 0 {
+                return es_fail134(line, 8);
+            }
+        }
+        o = es_cnext(e);
+    }
+    return 0;
+}
+
+// The conjuncts a0..e (e: the clause's ")" or its when) well formed, at
+// least one: result only with a return type, and in a when-condition (g)
+// no bare global.
+@total fn es_vpart(a0: u64, e: u64, i: u64, ret: u64, g: u64) -> u64 {
+    let a = a0;
     let it = 0;
     while a < e && it < MAX_TOK fuel MAX_TOK {
         it = it + 1;
         let u = es_conj(a, e, i);
         if u == SF_NONE || u >= MAX_TOK - 8 {
-            return es_fail134(line, 6);
+            return 0;
         }
         if ret == 0 && (es_ak == ES_K_RES || es_bk == ES_K_RES) {
-            return es_fail134(line, 6);
+            return 0;
+        }
+        if g && (es_ak == ES_K_GLB || es_bk == ES_K_GLB) {
+            return 0;
         }
         a = u + 1;
     }
-    if a == o + 1 {
-        return es_fail134(line, 6);
+    return a != a0;
+}
+
+// The next @ensures clause's "(" among the attributes after the clause
+// ending at e (its ")"), or SF_NONE.
+@total fn es_cnext(e: u64) -> u64 {
+    if e >= MAX_TOK - 4 {
+        fail_at(1, 0);
     }
-    return 0;
+    let t = e + 1;
+    let it = 0;
+    while it < 64 fuel 64 {
+        it = it + 1;
+        if t >= MAX_TOK - 4 {
+            return SF_NONE;
+        }
+        if !sf_isp(t, P_AT) || tok_kind[t + 1] != TK_IDENT {
+            return SF_NONE;
+        }
+        if !sf_isp(t + 2, P_LP) {
+            t = t + 2;
+        } else if sf_word_of(sf_ts(t + 1)) == 22 {
+            return t + 2;
+        } else {
+            let m = sf_match(t + 2);
+            if m >= MAX_TOK - 4 {
+                return SF_NONE;
+            }
+            t = m + 1;
+        }
+    }
+    return SF_NONE;
+}
+
+// The clause o..e's (its "(" and ")") "when" outside parentheses, else e.
+@total fn es_when(o: u64, e: u64) -> u64 {
+    if e >= MAX_TOK || o >= e {
+        fail_at(1, 0);
+    }
+    let t = o + 1;
+    let d = 0;
+    while t < e fuel MAX_TOK {
+        if sf_isp(t, P_LP) {
+            if d >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            d = d + 1;
+        } else if sf_isp(t, P_RP) {
+            if d > 0 {
+                d = d - 1;
+            }
+        } else if d == 0 && tok_kind[t] == TK_IDENT && es_is(sf_ts(t), 2) {
+            return t;
+        }
+        t = t + 1;
+    }
+    return e;
 }
 
 // Every @modifies name is a global: 134 otherwise.
@@ -727,28 +881,62 @@ var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
+    es_pclear();
     es_cur = es_ens[s];
     if es_cur == 0 {
         return 0;
     }
     let o = es_open(es_cur);
-    let e = sf_match(o);
-    if e >= MAX_TOK - 8 {
-        fail_at(1, 0);
+    let nc = 0;
+    while o != SF_NONE && nc < ES_NC fuel ES_NC {
+        nc = nc + 1;
+        let e = sf_match(o);
+        if e >= MAX_TOK - 8 || o >= e {
+            fail_at(1, 0);
+        }
+        let w = es_when(o, e);
+        if es_snaps(o + 1, w, i) == 0 {
+            es_cur = 0;
+            return 0;
+        }
+        if w != e && es_snaps(w + 1, e, i) == 0 {
+            es_cur = 0;
+            return 0;
+        }
+        o = es_cnext(e);
     }
-    let t = o + 1;
+    return 0;
+}
+
+// Every term of the conjuncts a0..e: its entry state (0: malformed).
+@total fn es_snaps(a0: u64, e: u64, i: u64) -> u64 {
+    let t = a0;
     let it = 0;
     while t < e && it < MAX_TOK fuel MAX_TOK {
         it = it + 1;
         let u = es_conj(t, e, i);
         if u == SF_NONE || u >= MAX_TOK - 8 {
-            es_cur = 0;
             return 0;
         }
         es_snap(es_ak, es_ax);
         es_snap(es_bk, es_bx);
         t = u + 1;
     }
+    return 1;
+}
+
+// A new walk: no when-clause is open.
+@total fn es_pclear() -> u64 {
+    es_lj = 0;
+    if es_npend == 0 {
+        return 0;
+    }
+    let q = 0;
+    while q < ES_PN fuel ES_PN {
+        es_pj[q] = 0;
+        q = q + 1;
+    }
+    es_npend = 0;
     return 0;
 }
 
@@ -1019,17 +1207,89 @@ var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0
         return 0;
     }
     let i = sf_cur;
-    let o = es_open(es_cur);
-    let e = sf_match(o);
-    if e >= MAX_TOK - 8 {
-        fail_at(1, 0);
-    }
     es_nret = sf_add64(es_nret, 1);
-    let t = o + 1;
+    let o = es_open(es_cur);
+    let nc = 0;
+    while o != SF_NONE && nc < ES_NC fuel ES_NC {
+        nc = nc + 1;
+        let e = sf_match(o);
+        if e >= MAX_TOK - 8 || o >= e {
+            fail_at(1, 0);
+        }
+        let w = es_when(o, e);
+        es_glo = rlo;
+        es_ghi = rhi;
+        let live = 1;
+        if w != e {
+            live = es_rguard(w + 1, e, i, rs);
+            if live == 0 {
+                es_nvac = sf_add64(es_nvac, 1);
+            }
+        }
+        if live {
+            es_rpart(line, o + 1, w, e, i, es_glo, es_ghi, rs);
+        }
+        o = es_cnext(e);
+    }
+    return 0;
+}
+
+// The when-condition a0..e of the walked function's clause at a return,
+// the result in [es_glo, es_ghi] (rs its local): 0 when the return's facts
+// disprove a conjunct (the clause holds vacuously); else 1, with the
+// result narrowed by its conjuncts on result.
+@total fn es_rguard(a0: u64, e: u64, i: u64, rs: u64) -> u64 {
+    let a = a0;
     let it = 0;
-    while t < e && it < MAX_TOK fuel MAX_TOK {
+    while a < e && it < MAX_TOK fuel MAX_TOK {
         it = it + 1;
-        let u = es_conj(t, e, i);
+        let u = es_conj(a, e, i);
+        if u == SF_NONE || u >= MAX_TOK - 8 {
+            return 1;
+        }
+        let op = es_op;
+        let ak = es_ak;
+        let bk = es_bk;
+        let bx = es_bx;
+        let bv = es_bv;
+        let bn = es_bneg;
+        es_bad = 0;
+        es_side(ak, es_ax, es_av, es_aneg, es_glo, es_ghi, rs);
+        let alo = es_lo;
+        let ahi = es_hi;
+        let la = es_sy;
+        es_side(bk, bx, bv, bn, es_glo, es_ghi, rs);
+        if es_bad == 0 {
+            if es_holds(sf_negate(op), alo, ahi, la, es_lo, es_hi, es_sy) {
+                return 0;
+            }
+            if ak == ES_K_RES && bk != ES_K_RES {
+                if es_narrow(op, es_glo, es_ghi, es_lo, es_hi) == 0 {
+                    return 0;
+                }
+                es_glo = es_lo;
+                es_ghi = es_hi;
+            } else if bk == ES_K_RES && ak != ES_K_RES {
+                if es_narrow(es_flip(op), es_glo, es_ghi, alo, ahi) == 0 {
+                    return 0;
+                }
+                es_glo = es_lo;
+                es_ghi = es_hi;
+            }
+        }
+        a = u + 1;
+    }
+    return 1;
+}
+
+// The conjuncts a0..w of the walked function's clause (o's when-condition
+// w..e) at a return whose value is in [rlo, rhi]: each holds, else 130.
+@total fn es_rpart(line: u64, a0: u64, w: u64, e: u64, i: u64, rlo: u64, rhi: u64, rs: u64) -> u64 {
+    let t = a0;
+    let it = 0;
+    while t < w && it < MAX_TOK fuel MAX_TOK {
+        it = it + 1;
+        let u = es_conj(t, w, i);
         if u == SF_NONE || u >= MAX_TOK - 8 {
             return 0;
         }
@@ -1051,7 +1311,7 @@ var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0
             ord = es_delta(bx, es_flip(op), es_av, es_aneg);
         }
         if ord == 0 && (es_bad != 0 || es_holds(op, alo, ahi, la, es_lo, es_hi, es_sy) == 0) {
-            es_fail130(line, t, u);
+            es_fail130(line, t, u, w, e);
         }
         t = u + 1;
     }
@@ -1072,11 +1332,28 @@ var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0
     }
     let j = sf_fn_of(n);
     let o = es_open(es_ens[n]);
-    let e = sf_match(o);
-    if e >= MAX_TOK - 8 {
-        fail_at(1, 0);
+    let nc = 0;
+    while o != SF_NONE && nc < ES_NC fuel ES_NC {
+        nc = nc + 1;
+        let e = sf_match(o);
+        if e >= MAX_TOK - 8 || o >= e {
+            fail_at(1, 0);
+        }
+        let w = es_when(o, e);
+        if es_cpre(o + 1, w, j) == 0 {
+            return 0;
+        }
+        if w != e && es_cpre(w + 1, e, j) == 0 {
+            return 0;
+        }
+        o = es_cnext(e);
     }
-    let t = o + 1;
+    return 0;
+}
+
+// The old(g) globals of conjuncts a0..e of callee j's clause (0: malformed).
+@total fn es_cpre(a0: u64, e: u64, j: u64) -> u64 {
+    let t = a0;
     let it = 0;
     while t < e && it < MAX_TOK fuel MAX_TOK {
         it = it + 1;
@@ -1092,7 +1369,7 @@ var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0
         }
         t = u + 1;
     }
-    return 0;
+    return 1;
 }
 
 @total fn es_cg_put(g: u64) -> u64 {
@@ -1119,31 +1396,39 @@ var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0
         return 0;
     }
     let o = es_open(es_ens[s]);
-    let e = sf_match(o);
-    if e >= MAX_TOK - 8 {
-        fail_at(1, 0);
-    }
-    let t = o + 1;
-    let it = 0;
-    while t < e && it < MAX_TOK fuel MAX_TOK {
-        it = it + 1;
-        let u = es_conj(t, e, j);
-        if u == SF_NONE || u >= MAX_TOK - 8 {
-            return 0;
+    let nc = 0;
+    while o != SF_NONE && nc < ES_NC fuel ES_NC {
+        nc = nc + 1;
+        let e = sf_match(o);
+        if e >= MAX_TOK - 8 || o >= e {
+            fail_at(1, 0);
         }
-        if es_op == P_EQEQ && es_ax == g && es_bx == g && es_av == 0 && es_bv == 0 && ((es_ak == ES_K_GLB && es_bk == ES_K_OLDG) || (es_ak == ES_K_OLDG && es_bk == ES_K_GLB)) {
-            return 1;
+        // A when-clause keeps g only where its condition holds.
+        if es_when(o, e) == e {
+            let t = o + 1;
+            let it = 0;
+            while t < e && it < MAX_TOK fuel MAX_TOK {
+                it = it + 1;
+                let u = es_conj(t, e, j);
+                if u == SF_NONE || u >= MAX_TOK - 8 {
+                    return 0;
+                }
+                if es_op == P_EQEQ && es_ax == g && es_bx == g && es_av == 0 && es_bv == 0 && ((es_ak == ES_K_GLB && es_bk == ES_K_OLDG) || (es_ak == ES_K_OLDG && es_bk == ES_K_GLB)) {
+                    return 1;
+                }
+                t = u + 1;
+            }
         }
-        t = u + 1;
+        o = es_cnext(e);
     }
     return 0;
 }
 
-// A caller-side side of callee j's conjunct (arguments at base, na of
-// them): es_lo, es_hi, es_sy; 0 when it is the result or a global (a
-// target, not a value).
-@total fn es_cside(k: u64, x: u64, pk: u64, v: u64, n: u64, base: u64, na: u64) -> u64 {
-    let r = es_cside0(k, x, pk, v, base, na);
+// A caller-side side of a callee's conjunct (the call's arguments, or an
+// open when-clause's, es_src): es_lo, es_hi, es_sy; 0 when it is the result
+// or a global (a target, not a value).
+@total fn es_cside(k: u64, x: u64, pk: u64, v: u64, n: u64) -> u64 {
+    let r = es_cside0(k, x, pk, v);
     if r != 0 && (k == ES_K_OLDP || k == ES_K_OLDG) {
         es_bad = 0;
         es_shift(v, n);
@@ -1154,7 +1439,7 @@ var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0
     return r;
 }
 
-@total fn es_cside0(k: u64, x: u64, pk: u64, v: u64, base: u64, na: u64) -> u64 {
+@total fn es_cside0(k: u64, x: u64, pk: u64, v: u64) -> u64 {
     es_sy = SF_NONE;
     es_lo = 0;
     es_hi = T0_U64_MAX;
@@ -1164,29 +1449,63 @@ var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0
         return 1;
     }
     if k == ES_K_PAR || k == ES_K_OLDP {
-        if pk < na && base < SF_ARGS && pk < SF_ARGS {
-            let ix = base + pk;
-            if ix >= SF_ARGS {
-                fail_at(1, 0);
+        if pk >= ES_PA {
+            return 1;
+        }
+        if es_src == 0 {
+            if pk < es_lna {
+                es_lo = es_lalo[pk];
+                es_hi = es_lahi[pk];
+                let a = es_las[pk];
+                if a < SYM_CAP && sf_loc[a] != 0 {
+                    es_sy = a;
+                }
             }
-            es_lo = sf_asl[ix];
-            es_hi = sf_ash[ix];
-            let a = sf_ass[ix];
-            if a < SYM_CAP && sf_loc[a] != 0 {
-                es_sy = a;
-            }
+            return 1;
+        }
+        let q = es_src - 1;
+        if q >= ES_PN {
+            fail_at(1, 0);
+        }
+        let ix = q * ES_PA + pk;
+        if ix >= ES_PNA {
+            fail_at(1, 0);
+        }
+        if pk < es_pna[q] {
+            es_lo = es_palo[ix];
+            es_hi = es_pahi[ix];
         }
         return 1;
     }
     if k == ES_K_OLDG {
-        let i = 0;
-        while i < es_ncg fuel ES_CG {
-            if es_cg[i] == x {
-                es_lo = es_clo[i];
-                es_hi = es_chi[i];
-                return 1;
+        if es_src == 0 {
+            let i = 0;
+            while i < es_ncg fuel ES_CG {
+                if es_cg[i] == x {
+                    es_lo = es_clo[i];
+                    es_hi = es_chi[i];
+                    return 1;
+                }
+                i = i + 1;
             }
-            i = i + 1;
+        } else {
+            let q = es_src - 1;
+            if q >= ES_PN {
+                fail_at(1, 0);
+            }
+            let i = 0;
+            while i < es_pnc[q] && i < ES_PV fuel ES_PV {
+                let ix = q * ES_PV + i;
+                if ix >= ES_PNV {
+                    fail_at(1, 0);
+                }
+                if es_pcg[ix] == x {
+                    es_lo = es_pclo[ix];
+                    es_hi = es_pchi[ix];
+                    return 1;
+                }
+                i = i + 1;
+            }
         }
         if x < SYM_CAP {
             es_hi = sf_ghi(x);
@@ -1282,22 +1601,85 @@ var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0
 // globals it names.
 @total fn es_call_post(j: u64, base: u64, na: u64) -> u64 {
     let s = sf_fs(j);
+    es_lj = 0;
     if es_ens[s] == 0 {
         return 0;
-    }
-    let o = es_open(es_ens[s]);
-    let e = sf_match(o);
-    if e >= MAX_TOK - 8 {
-        fail_at(1, 0);
     }
     if sf_quiet == 0 && sf_infer == 0 {
         es_ncall = sf_add64(es_ncall, 1);
     }
-    let t = o + 1;
+    // The arguments, as the clause's terms read them.
+    es_src = 0;
+    es_lna = 0;
+    let k = 0;
+    while k < na && k < ES_PA fuel ES_PA {
+        if base >= SF_ARGS {
+            fail_at(1, 0);
+        }
+        let ix = base + k;
+        if ix >= SF_ARGS {
+            fail_at(1, 0);
+        }
+        es_lalo[k] = sf_asl[ix];
+        es_lahi[k] = sf_ash[ix];
+        es_las[k] = sf_ass[ix];
+        k = k + 1;
+        es_lna = k;
+    }
+    // The clauses without a condition, then each when-clause whose
+    // condition the facts prove (under the result they narrowed); one they
+    // leave open waits for es_let.
+    let pass = 0;
+    while pass < 2 fuel 2 {
+        let o = es_open(es_ens[s]);
+        let nc = 0;
+        while o != SF_NONE && nc < ES_NC fuel ES_NC {
+            nc = nc + 1;
+            let e = sf_match(o);
+            if e >= MAX_TOK - 8 || o >= e {
+                fail_at(1, 0);
+            }
+            let w = es_when(o, e);
+            if pass == 0 && w == e {
+                es_cons(j, o + 1, w, 0);
+            } else if pass == 1 && w != e {
+                let g = es_cguard(j, w + 1, e, sf_rlo, sf_rhi, SF_NONE);
+                if g == 2 {
+                    es_cons(j, o + 1, w, 0);
+                    es_was();
+                } else if g == 1 {
+                    if j >= SF_FN {
+                        fail_at(1, 0);
+                    }
+                    es_lj = j + 1;
+                    es_lseq = sf_ncall;
+                }
+            }
+            o = es_cnext(e);
+        }
+        pass = pass + 1;
+    }
+    return 0;
+}
+
+// A caller assumed a when-clause.
+@total fn es_was() -> u64 {
+    if sf_quiet == 0 && sf_infer == 0 {
+        es_nwas = sf_add64(es_nwas, 1);
+    }
+    return 0;
+}
+
+// The conjuncts a0..w of callee j's clause hold after the call: they
+// narrow its value (sf_rlo, sf_rhi) and the globals they name. q: 0 right
+// after the call, else open clause q - 1 (es_src), whose globals count
+// only while their versions are the ones after the call.
+@total fn es_cons(j: u64, a0: u64, w: u64, q: u64) -> u64 {
+    let t = a0;
     let it = 0;
-    while t < e && it < MAX_TOK fuel MAX_TOK {
+    while t < w && it < MAX_TOK fuel MAX_TOK {
         it = it + 1;
-        let u = es_conj(t, e, j);
+        let u = es_conj(t, w, j);
         if u == SF_NONE || u >= MAX_TOK - 8 {
             return 0;
         }
@@ -1312,11 +1694,11 @@ var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0
         let apk = es_apk;
         let an = es_aneg;
         let bn = es_bneg;
-        let bval = es_cside(bk, bx, bpk, bv, bn, base, na);
+        let bval = es_cside(bk, bx, bpk, bv, bn);
         let blo = es_lo;
         let bhi = es_hi;
         let bs = es_sy;
-        let aval = es_cside(ak, ax, apk, av, an, base, na);
+        let aval = es_cside(ak, ax, apk, av, an);
         if ak == ES_K_RES && bval {
             if es_narrow(op, sf_rlo, sf_rhi, blo, bhi) {
                 sf_rlo = es_lo;
@@ -1328,29 +1710,261 @@ var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0
                 sf_rhi = es_hi;
             }
         } else if ak == ES_K_GLB && bval {
-            es_glob(ax, op, blo, bhi, bs);
+            if q == 0 || es_pver(q - 1, ax) {
+                es_glob(ax, op, blo, bhi, bs);
+            }
         } else if bk == ES_K_GLB && aval {
-            es_glob(bx, es_flip(op), es_lo, es_hi, es_sy);
+            if q == 0 || es_pver(q - 1, bx) {
+                es_glob(bx, es_flip(op), es_lo, es_hi, es_sy);
+            }
         }
         t = u + 1;
     }
     return 0;
 }
 
+// Callee j's when-condition a0..e for the call's arguments (es_src) and a
+// result in [rlo, rhi] (rs its local): 2 when every conjunct holds, 0
+// when one is disproved, else 1.
+@total fn es_cguard(j: u64, a0: u64, e: u64, rlo: u64, rhi: u64, rs: u64) -> u64 {
+    let r = 2;
+    let t = a0;
+    let it = 0;
+    while t < e && it < MAX_TOK fuel MAX_TOK {
+        it = it + 1;
+        let u = es_conj(t, e, j);
+        if u == SF_NONE || u >= MAX_TOK - 8 {
+            return 1;
+        }
+        let op = es_op;
+        let bk = es_bk;
+        let bx = es_bx;
+        let bpk = es_bpk;
+        let bv = es_bv;
+        let bn = es_bneg;
+        let aval = es_gside(es_ak, es_ax, es_apk, es_av, es_aneg, rlo, rhi, rs);
+        let alo = es_lo;
+        let ahi = es_hi;
+        let la = es_sy;
+        let bval = es_gside(bk, bx, bpk, bv, bn, rlo, rhi, rs);
+        if aval == 0 || bval == 0 {
+            r = 1;
+        } else if es_holds(op, alo, ahi, la, es_lo, es_hi, es_sy) == 0 {
+            if es_holds(sf_negate(op), alo, ahi, la, es_lo, es_hi, es_sy) {
+                return 0;
+            }
+            r = 1;
+        }
+        t = u + 1;
+    }
+    return r;
+}
+
+// es_cside, with the result in [rlo, rhi] (rs its local).
+@total fn es_gside(k: u64, x: u64, pk: u64, v: u64, n: u64, rlo: u64, rhi: u64, rs: u64) -> u64 {
+    if k == ES_K_RES {
+        es_lo = rlo;
+        es_hi = rhi;
+        es_sy = rs;
+        return 1;
+    }
+    return es_cside(k, x, pk, v, n);
+}
+
+// Global g of open clause q still has the version it had after the call.
+@total fn es_pver(q: u64, g: u64) -> u64 {
+    if q >= ES_PN || g >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let i = 0;
+    while i < es_png[q] && i < ES_PV fuel ES_PV {
+        let ix = q * ES_PV + i;
+        if ix >= ES_PNV {
+            fail_at(1, 0);
+        }
+        if es_pgs[ix] == g {
+            return es_pgv[ix] == sf_ver[g] && sf_loc[g] == 3;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// "let n = f(..);" or "n = f(..);" (s0 the call, semi its ";") right after
+// es_call_post left some of f's when-clauses open: each becomes open on n,
+// for es_narrowed.
+@total fn es_let(n: u64, s0: u64, semi: u64) -> u64 {
+    if es_lj == 0 || es_lseq != sf_ncall || n >= SYM_CAP {
+        es_lj = 0;
+        return 0;
+    }
+    let j = es_lj - 1;
+    es_lj = 0;
+    if s0 >= MAX_TOK - 2 || semi >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if tok_kind[s0] != TK_IDENT || !sf_isp(s0 + 1, P_LP) || sf_loc[n] == 0 {
+        return 0;
+    }
+    let m = sf_match(s0 + 1);
+    if m >= MAX_TOK - 1 || m + 1 != semi {
+        return 0;
+    }
+    let f = sf_ts(s0);
+    if !sf_user(f) || sf_fn_of(f) != j {
+        return 0;
+    }
+    es_src = 0;
+    let o = es_open(es_ens[f]);
+    let nc = 0;
+    while o != SF_NONE && nc < ES_NC fuel ES_NC {
+        nc = nc + 1;
+        let e = sf_match(o);
+        if e >= MAX_TOK - 8 || o >= e {
+            fail_at(1, 0);
+        }
+        let w = es_when(o, e);
+        if w != e && es_cguard(j, w + 1, e, sf_vlo[n], sf_vhi[n], SF_NONE) == 1 {
+            es_popen(n, j, o, w);
+        }
+        o = es_cnext(e);
+    }
+    return 0;
+}
+
+// Open callee j's when-clause o (its when w) on local n: the call's
+// arguments and old(g) globals, and the globals C names (tracked from
+// here) with their versions now.
+@total fn es_popen(n: u64, j: u64, o: u64, w: u64) -> u64 {
+    if n >= SYM_CAP || j >= SF_FN {
+        fail_at(1, 0);
+    }
+    let q = es_pnext % ES_PN;
+    es_pnext = sf_add64(es_pnext, 1);
+    es_pr[q] = n;
+    es_prv[q] = sf_ver[n];
+    es_pj[q] = j + 1;
+    es_po[q] = o;
+    let k = 0;
+    while k < es_lna && k < ES_PA fuel ES_PA {
+        let ix = q * ES_PA + k;
+        if ix >= ES_PNA {
+            fail_at(1, 0);
+        }
+        es_palo[ix] = es_lalo[k];
+        es_pahi[ix] = es_lahi[k];
+        k = k + 1;
+    }
+    es_pna[q] = k;
+    k = 0;
+    while k < es_ncg && k < ES_PV fuel ES_PV {
+        let ix = q * ES_PV + k;
+        if ix >= ES_PNV {
+            fail_at(1, 0);
+        }
+        es_pcg[ix] = es_cg[k];
+        es_pclo[ix] = es_clo[k];
+        es_pchi[ix] = es_chi[k];
+        k = k + 1;
+    }
+    es_pnc[q] = k;
+    es_png[q] = 0;
+    let t = o + 1;
+    let it = 0;
+    while t < w && it < MAX_TOK fuel MAX_TOK {
+        it = it + 1;
+        let u = es_conj(t, w, j);
+        if u == SF_NONE || u >= MAX_TOK - 8 {
+            es_pj[q] = 0;
+            return 0;
+        }
+        if es_ak == ES_K_GLB {
+            es_pglob(q, es_ax);
+        }
+        if es_bk == ES_K_GLB {
+            es_pglob(q, es_bx);
+        }
+        t = u + 1;
+    }
+    es_npend = 1;
+    return 0;
+}
+
+@total fn es_pglob(q: u64, g: u64) -> u64 {
+    if q >= ES_PN || g >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let ng = es_png[q];
+    if ng >= ES_PV {
+        return 0;
+    }
+    sf_gtrack(g);
+    let ix = q * ES_PV + ng;
+    if ix >= ES_PNV {
+        fail_at(1, 0);
+    }
+    es_pgs[ix] = g;
+    es_pgv[ix] = sf_ver[g];
+    es_png[q] = ng + 1;
+    return 0;
+}
+
+// sf_constrain narrowed local x: an open when-clause on x whose condition
+// now holds (x and the call's globals unchanged since) is assumed.
+@total fn es_narrowed(x: u64) -> u64 {
+    if es_npend == 0 || x >= SYM_CAP {
+        return 0;
+    }
+    if sf_loc[x] == 0 || sf_vlo[x] > sf_vhi[x] {
+        return 0;
+    }
+    let q = 0;
+    while q < ES_PN fuel ES_PN {
+        let pj = es_pj[q];
+        if pj != 0 && es_pr[q] == x && es_prv[q] == sf_ver[x] {
+            let j = pj - 1;
+            let o = es_po[q];
+            let e = sf_match(o);
+            if e >= MAX_TOK - 8 || o >= e {
+                fail_at(1, 0);
+            }
+            let w = es_when(o, e);
+            let src = es_src;
+            es_src = q + 1;
+            if w != e && es_cguard(j, w + 1, e, sf_vlo[x], sf_vhi[x], x) == 2 {
+                let slo = sf_rlo;
+                let shi = sf_rhi;
+                sf_rlo = sf_vlo[x];
+                sf_rhi = sf_vhi[x];
+                es_cons(j, o + 1, w, q + 1);
+                if sf_rlo <= sf_rhi && (sf_rlo != sf_vlo[x] || sf_rhi != sf_vhi[x]) {
+                    sf_set(x, sf_loc[x], sf_rlo, sf_rhi);
+                }
+                sf_rlo = slo;
+                sf_rhi = shi;
+                es_was();
+            }
+            es_src = src;
+        }
+        q = q + 1;
+    }
+    return 0;
+}
+
 // ---- report ----
 
-var es_txt: [u8; 64] = "ensures fns \0 returns \0 calls \0modifies fns \0 reached \0";
+var es_txt: [u8; 128] = "ensures fns \0 returns \0 calls \0modifies fns \0 reached \0ensures when \0 vacuous \0 assumed \0";
 
 @total fn es_rputw(w: u64) -> u64 {
     let i = 0;
     let k = 0;
-    while k < w && i < 64 fuel 64 {
+    while k < w && i < 128 fuel 128 {
         if es_txt[i] == 0 {
             k = k + 1;
         }
         i = i + 1;
     }
-    while i < 64 && es_txt[i] != 0 fuel 64 {
+    while i < 128 && es_txt[i] != 0 fuel 128 {
         put(es_txt[i]);
         i = i + 1;
     }
@@ -1366,6 +1980,15 @@ var es_txt: [u8; 64] = "ensures fns \0 returns \0 calls \0modifies fns \0 reache
         put_num(es_nret);
         es_rputw(2);
         put_num(es_ncall);
+        put('\n');
+    }
+    if es_nwhen != 0 {
+        es_rputw(5);
+        put_num(es_nwhen);
+        es_rputw(6);
+        put_num(es_nvac);
+        es_rputw(7);
+        put_num(es_nwas);
         put('\n');
     }
     if es_nmod != 0 {
