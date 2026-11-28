@@ -4539,7 +4539,8 @@ fn sf_pv_report() -> u64 {
 }
 
 // A trap site of kind k (1 + 2 - 3 * 4 / 5 % 6 << 7 >> 8 index 9 shift
-// count 10 carry 11 store8 12 syscall 13 u8 store 14 fuel 15 raw): unproven
+// count 10 carry 11 store8 / store32 value 12 syscall 13 u8 store 14 fuel
+// 15 raw): unproven
 // ones are listed by tlc check0 as "site L kind K".
 fn sf_sitek(ok: u64, line: u64, k: u64) -> u64 {
     if ok == 0 && sf_rep && sf_quiet == 0 && sf_infer == 0 && sf_nus < SF_US {
@@ -6589,6 +6590,18 @@ fn sf_call(n: u64) -> u64 {
         sf_vop(n, base, na, line);
         if n == S_VISZERO || n == S_VEQ {
             sf_rhi = 1;
+        }
+    } else if n == S_LOAD32 {
+        if rg_raw(base, 4) == 0 {
+            sf_raw(line);
+        }
+        sf_rhi = 4294967295;
+    } else if n == S_STORE32 {
+        sf_sitek(a1 <= 4294967295, line, 11);
+        sf_opt = sf_csub(at, 1);
+        sf_pv_note(a1 <= 4294967295, 0);
+        if rg_raw(base, 4) == 0 {
+            sf_raw(line);
         }
     } else if (n == S_LOAD64 || n == S_STORE64) && rg_raw(base, 8) {
         // Inside a region (tl0c/region.tl).
