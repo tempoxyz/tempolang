@@ -45,6 +45,17 @@ def "main render-spec" [--preset: string, --out-dir: string] {
     print $spec.spec_path
 }
 
+# 1 when the preset (aliases.json resolved) deploys fixtures at fixed nonces in
+# its setup, else 0: helpers.nu's public-mix family and the vault presets,
+# whose pipeline refuses a chain where that setup already ran, so they run once
+# per node (load.sh: one phase, one pipeline).
+def "main fixture-preset" [--preset: string] {
+    let name = ($preset | str trim)
+    let aliases = (open ([ (txgen-presets-dir) "aliases.json" ] | path join))
+    let resolved = ($aliases | get -o $name | default $name)
+    print (if $resolved in $TXGEN_HELPER_PUBLIC_MIX_PRESETS or $resolved in ["vault-deposit" "vault-withdraw"] { 1 } else { 0 })
+}
+
 # One txgen phase against one node: txgen-run-preset-pipeline with the
 # arguments bench-e2e.nu's run-local-e2e-phase passes. TXGEN_TEMPO_BIN and
 # TXGEN_BENCH_BIN select the binaries.

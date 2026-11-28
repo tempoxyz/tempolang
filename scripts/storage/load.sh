@@ -18,6 +18,21 @@
 #   warm  on the same running node, right after cold
 # (PHASES: the phases to run, default "cold warm"; PHASES=cold for a node
 # whose warm phase is not a number, docs/REAL_STATE.md "Ceiling")
+# Mixed presets (a mix of two or more entries, e.g. PRESET=public-mix): tempo's
+# pipeline reads mix weights as gas shares through txgen's --gas-weighted-mix,
+# which samples gas with eth_simulateV1; tempolang's RPC has none, so the flag
+# is dropped for both implementations (the wrapper below) and, with LOAD_MIX=gas
+# (the default), the spec runs from a copy of tempo's txgen assets in
+# $out/txgen whose mix weights mixw.py turned into count weights proportional
+# to share / gas per transaction (its GAS table, each entry's source beside it;
+# LOAD_MIX_GAS="entry=gas,..." overrides), so the included gas shares are the
+# preset's and both implementations get the same stream. The derived weights
+# go to stderr and $out/mix-weights. LOAD_MIX=count runs the preset's weights
+# as counts. A one-entry preset (tip20) runs unchanged either way. A preset
+# that deploys fixtures in its setup (public-mix and its family, the vault
+# presets: txgen.nu fixture-preset) runs once per node, so it takes PHASES=cold
+# (its default), TXGEN_PIPES=1 and WORKLOAD=hot; it needs the dataset's chain
+# 1337 with T10+ (zone portals) and nonzero bloat, as tempo's pipeline checks.
 # Per phase, from the node's own blocks over RPC (load_sum.py; txgen's report
 # exists only when every transaction was included): tps, mgas_s, block time
 # p50/p99 over the blocks after the first 5, and read_b_per_tx: bytes the
@@ -97,7 +112,8 @@ rm -rf "$dd"; cp -a "$src" "$dd"
 # pipeline always passes it, and it only reweights a mix from eth_simulateV1
 # samples (tempolang's validator RPC has no eth_simulateV1). A one-template
 # preset (tip20: tip20_weight=1.0, the rest 0) generates the same stream
-# either way; a mixed preset would not, so only one-template presets run here.
+# either way; a mixed preset runs with count weights mixw.py derived from its
+# gas shares instead (LOAD_MIX, header; the spec rewrite after render-spec).
 # Its generate gets --signing-workers TXGEN_WORKERS (default 8; txgen's own
 # default of 2 signs about 1,400 tx/s, under what either node includes), and
 # txgen runs on TXGEN_CPUS (default: the cores after CPUS's, off the node's).
@@ -150,6 +166,27 @@ tnu node-args --tempo-bin "$bin" --genesis "$nd/genesis.json" --datadir "$dd" --
   --keys "$nd/127.0.0.1:8000" --http-port "$PORT" > "$out/argv.raw" 2> "$out/argv.removed"
 awk 'f; /^ARGV$/ { f = 1 }' "$out/argv.raw" > "$out/argv"; [ -s "$out/argv" ] || sb_die "load: no node argv ($out/argv.raw)"
 spec=$(tnu render-spec --preset "$PRESET" --out-dir "$out" | tail -n 1)
+# A mixed preset (header, LOAD_MIX): its mix as count weights from its gas
+# shares, in a copy of the txgen assets (the pipeline reads the vault and zone
+# presets beside the spec, and keys on the spec's file name)
+LOAD_MIX=${LOAD_MIX:-gas}
+case $LOAD_MIX in gas | count) ;; *) sb_die "load: LOAD_MIX is gas or count" ;; esac
+mixed=$(python3 -I "$SB_ROOT/scripts/storage/mixw.py" --check "$spec") || sb_die "load: cannot read the mix of $spec"
+if [ "$mixed" = 1 ] && [ "$LOAD_MIX" = gas ]; then
+  [ "$(basename "$(dirname "$spec")")" = presets ] || sb_die "load: LOAD_MIX=gas needs a preset from tempo's presets directory, not $spec"
+  rm -rf "$out/txgen"; cp -a "$(dirname "$(dirname "$spec")")" "$out/txgen"
+  python3 -I "$SB_ROOT/scripts/storage/mixw.py" "$spec" "$out/txgen/presets/$(basename "$spec")" > "$out/mix-weights" ||
+    sb_die "load: no count weights for $PRESET (LOAD_MIX_GAS, scripts/storage/mixw.py)"
+  spec=$out/txgen/presets/$(basename "$spec")
+  sed "s/^/storage: load $impl $ds $PRESET mix: /" "$out/mix-weights" >&2
+fi
+# A preset with fixtures in its setup runs once per node (header)
+if [ "$(tnu fixture-preset --preset "$PRESET" | tail -n 1)" = 1 ]; then
+  PHASES=${PHASES:-cold}
+  case " $PHASES " in *" warm "*) sb_die "load: PRESET=$PRESET deploys its fixtures once per node: PHASES=cold only" ;; esac
+  [ "$TXGEN_PIPES" = 1 ] || sb_die "load: PRESET=$PRESET needs TXGEN_PIPES=1 (its setup runs once)"
+  [ "$WORKLOAD" = hot ] || sb_die "load: PRESET=$PRESET runs with WORKLOAD=hot only"
+fi
 # Each phase signs from its own LOAD_ACCOUNTS (txgen.nu pipeline's --accounts,
 # 1,000) of the dump's signable accounts: generate-state-bloat derives the
 # first 10,000 of txgen's mnemonic and gives every holder BLOAT_BALANCE of

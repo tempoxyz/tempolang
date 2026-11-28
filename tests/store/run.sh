@@ -157,6 +157,8 @@ part 2 && [ -f tests/store/v2_kill.sh ] && { sh tests/store/v2_kill.sh ${V2_KILL
 part 1 && [ -f tests/store/v3_pf.sh ] && { sh tests/store/v3_pf.sh || fail=1; }
 # the bloat holders WORKLOAD=cold loads send to (scripts/storage/holders.py)
 part 1 && [ -f tests/store/holders.sh ] && { sh tests/store/holders.sh || fail=1; }
+# the count weights mixed-preset loads run with (scripts/storage/mixw.py)
+part 1 && [ -f tests/store/mixw.sh ] && { sh tests/store/mixw.sh || fail=1; }
 # datadir v2 import (store/v2_import.tl): workers, buckets and preimages alike; needs python3
 part 1 && [ -f tests/store/v2_import.sh ] && command -v python3 >/dev/null && { sh tests/store/v2_import.sh || fail=1; }
 # datadir v2 (Store Format 3: the datadir tool over store/v2.tl,
