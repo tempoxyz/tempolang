@@ -6,7 +6,8 @@
 // input's vg_block_ms after the pending one closed, or at once when that
 // one stopped at a size or deadline cap) and with no speculative child
 // (vg_spec 0); more than one validator idles the
-// pipeline (out of its first version). Our own DKG dealer log in a
+// pipeline (out of its first version) and keeps main's speculative child
+// (vg_spec as the node input set it). Our own DKG dealer log in a
 // proposal's extra data is carried (pp_xok; node/pipe.tl "Extra data"). Before node_propose's P line, each
 // pipelined proposal prints
 //   PP <view> <number> piped=<1: executed in an earlier call> pre_ms=<the
@@ -111,6 +112,18 @@ var ppg_k23: [u8; 8] = "full";
     return wadd(t, pr_ms);
 }
 
+// The speculative child off (node/val_glue.tl vg_spec): only a lone
+// validator's pipeline replaces it, n the validator count (vd_n). vg_spec
+// is sticky (set once from VG_SPEC or the node input's P line), so turning
+// it off in a call that then gave a network of several validators to the
+// old path took main's speculative builds (vg_spec_want, vg_co_want) from
+// every later view; @pre(n <= 1) makes a call outside the lone path error
+// 72 (bugrev/pipe_spec_multi).
+@pre(n <= 1) fn ppg_nospec(n: u64) -> u64 {
+    vg_spec = 0;
+    return 0;
+}
+
 // @budget(stage=glue, us_tx=0.3, ratchet=0.5, field=P.wait_us-PP.call_us, per=P.t)
 @span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     pp_init();
@@ -139,8 +152,8 @@ var ppg_k23: [u8; 8] = "full";
         ppg_bms = vg_block_ms;
     }
     vg_block_ms = ppg_bms;
-    vg_spec = 0;
-    if vd_n > 1 {
+    let nv = vd_n;
+    if nv > 1 {
         pp_flush();
         pp_n_idle = wadd(pp_n_idle, 1);
         if pp_xpropose(parent, view, ts_ms, out) != 1 {
@@ -149,6 +162,7 @@ var ppg_k23: [u8; 8] = "full";
         ppc_keep(out);
         return ppc_voted();
     }
+    ppg_nospec(nv);
     // our own DKG dealer log (node/val_glue.tl node_propose, vg_can_log:
     // below the epoch's boundary) changes no execution: the pipeline
     // carries it in the header it seals (node/pipe.tl, "Extra data");
