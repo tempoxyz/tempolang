@@ -9,7 +9,8 @@
 // Sources (public):
 //   [AMD]   AMD, "Software Optimization Guide for the AMD Zen4
 //           Microarchitecture", publication 57647, rev. 1.00 (2023):
-//           2.1 (6 macro-ops dispatched a cycle, 8 retired), 2.9-2.11
+//           2.1 (6 macro-ops dispatched a cycle, 8 retired), 2.9 (32-byte
+//           fetch, 32 KiB L1I) and 2.9.1 (6.75K-op op cache), 2.9-2.11
 //           (4 integer ALUs, 3 AGUs: 3 loads or 2 stores a cycle; 2
 //           branches a cycle), 2.12 (cache sizes and latencies), 2.20
 //           (AVX-512 executed on 256-bit data paths).
@@ -49,6 +50,9 @@ const TZ_L3 = 33554432;            // L3 bytes a CCD (128 MiB in 4 CCDs) [EPYC]
 const TZ_L3_LAT = 50;              // cycles inside the CCD [C&C]
 const TZ_DRAM_NS = 100;            // ns past L3 [C&C]
 const TZ_DRAM_LAT = 290;           // cycles at the base clock (100 ns x 2.9 GHz)
+const TZ_L1I = 32768;              // L1I bytes a core, 8-way [AMD 2.9]
+const TZ_OPCACHE = 6912;           // op cache: 6.75K ops, 64 sets x 8 ways [AMD 2.9.1]
+const TZ_FETCH = 32;               // instruction bytes fetched a cycle [AMD 2.9]
 
 // ---- instruction classes: tl0c/cost.tl ic_dec puts every instruction it
 // decodes in one ----
@@ -111,11 +115,164 @@ const TZ_L_MULHI = 3;    // MUL r64 (rdx:rax)
 const TZ_L_DIV = 18;     // DIV r64: 10-18
 const TZ_L_VEC = 3;
 const TZ_L_SYS = 70;
+const TZ_L_NOP = 0;      // no result
+const TZ_L_STR = 1;      // one step, as TZ_C_STR prices it
+const TZ_L_UNK = 1;
 
 // A callee priced by @cost(N, "reason") has no code to decode: its N
 // instructions cost TZ_CPI_CC hundredths of a cycle each (an integer stream
 // at about 2 instructions a cycle).
 const TZ_CPI_CC = 50;
+
+// ---- wide compares and moves ----
+// A word-wise compare or move steps TZ_WORD_BYTES (a GPR); a vector one
+// TZ_WIDE_BYTES, the datapath width: a 512-bit (zmm) op runs as two
+// 256-bit halves (TZ_ZMM_SPLIT), so it halves the instruction count but
+// not the cycles, and 256-bit loads issue two a cycle, not three [AMD 2.11,
+// 2.20].
+const TZ_WORD_BYTES = 8;
+const TZ_WIDE_BYTES = TZ_VEC_BITS / 8;          // 32: ymm
+const TZ_ZMM_SPLIT = 1;                         // TZ_VEC_BITS < 512
+const TZ_WIDE_LOADS = 2;                        // 256-bit loads a cycle [AMD 2.11]
+
+// The forms a wide compare, move or zero test emits, each priced on its
+// own (uops.info ZEN4, measured: reciprocal throughput in hundredths of a
+// cycle, latency in cycles, "<=" bounds taken as the value). A 64-byte
+// operation is two ymm forms; a 16-byte one the xmm forms (TZ_F_X*); a
+// tail under 16 bytes is 8-byte GPR mov, xor, or and test (TZ_K_LOAD,
+// TZ_K_STORE, TZ_K_ALU).
+const TZ_F_VLOAD = 0;      // vmovdqu ymm, m256: 1 uop
+const TZ_F_VSTORE = 1;     // vmovdqu m256, ymm: 1 uop (FP45)
+const TZ_F_VPTEST = 2;     // vptest ymm, ymm (to flags): 2 uops (FP12 + FP45)
+const TZ_F_VPXOR = 3;      // vpxor ymm, ymm, ymm: FP0123 (zeroing idiom: no uop)
+const TZ_F_VPOR = 4;       // vpor ymm, ymm, ymm: FP0123
+const TZ_F_VPCMPEQB = 5;   // vpcmpeqb ymm, ymm, ymm: FP0123
+const TZ_F_VPMOVMSKB = 6;  // vpmovmskb r32, ymm: FP45
+const TZ_F_XLOAD = 7;      // vmovdqu xmm, m128: 1 uop
+const TZ_F_XSTORE = 8;     // vmovdqu m128, xmm: 1 uop (FP45)
+const TZ_F_XPTEST = 9;     // vptest xmm, xmm (to flags): 2 uops (FP12 + FP45)
+const TZ_F_XPXOR = 10;     // vpxor xmm, xmm, xmm: FP0123 (zeroing idiom: no uop)
+const TZ_F_XPOR = 11;      // vpor xmm, xmm, xmm: FP0123
+const TZ_F_XPCMPEQB = 12;  // vpcmpeqb xmm, xmm, xmm: FP0123
+const TZ_F_XPMOVMSKB = 13; // vpmovmskb r32, xmm: FP45
+const TZ_NF = 14;
+const TZ_FC_VLOAD = 50;    // two 256-bit loads a cycle
+const TZ_FC_VSTORE = 100;  // one 256-bit store a cycle
+const TZ_FC_VPTEST = 100;
+const TZ_FC_VPXOR = 25;
+const TZ_FC_VPOR = 25;
+const TZ_FC_VPCMPEQB = 25;
+const TZ_FC_VPMOVMSKB = 100;
+const TZ_FC_XLOAD = 50;
+const TZ_FC_XSTORE = 100;
+const TZ_FC_XPTEST = 100;
+const TZ_FC_XPXOR = 25;
+const TZ_FC_XPOR = 25;
+const TZ_FC_XPCMPEQB = 25;
+const TZ_FC_XPMOVMSKB = 100;
+const TZ_FL_VLOAD = 8;     // address to register
+const TZ_FL_VSTORE = 9;    // data to memory
+const TZ_FL_VPTEST = 9;    // to flags
+const TZ_FL_VPXOR = 1;
+const TZ_FL_VPOR = 1;
+const TZ_FL_VPCMPEQB = 1;
+const TZ_FL_VPMOVMSKB = 7; // vector to GPR
+const TZ_FL_XLOAD = 8;
+const TZ_FL_XSTORE = 8;
+const TZ_FL_XPTEST = 7;
+const TZ_FL_XPXOR = 1;
+const TZ_FL_XPOR = 1;
+const TZ_FL_XPCMPEQB = 1;
+const TZ_FL_XPMOVMSKB = 5;
+
+// The issue cost (hundredths of a cycle) of one wide form f (TZ_F_*).
+@total fn tz_f_cost(f: u64) -> u64 {
+    if f == TZ_F_VLOAD { return TZ_FC_VLOAD; }
+    if f == TZ_F_VSTORE { return TZ_FC_VSTORE; }
+    if f == TZ_F_VPTEST { return TZ_FC_VPTEST; }
+    if f == TZ_F_VPXOR { return TZ_FC_VPXOR; }
+    if f == TZ_F_VPOR { return TZ_FC_VPOR; }
+    if f == TZ_F_VPCMPEQB { return TZ_FC_VPCMPEQB; }
+    if f == TZ_F_VPMOVMSKB { return TZ_FC_VPMOVMSKB; }
+    if f == TZ_F_XLOAD { return TZ_FC_XLOAD; }
+    if f == TZ_F_XSTORE { return TZ_FC_XSTORE; }
+    if f == TZ_F_XPTEST { return TZ_FC_XPTEST; }
+    if f == TZ_F_XPXOR { return TZ_FC_XPXOR; }
+    if f == TZ_F_XPOR { return TZ_FC_XPOR; }
+    if f == TZ_F_XPCMPEQB { return TZ_FC_XPCMPEQB; }
+    return TZ_FC_XPMOVMSKB;
+}
+
+// The latency (cycles) of one wide form f (TZ_F_*).
+@total fn tz_f_lat(f: u64) -> u64 {
+    if f == TZ_F_VLOAD { return TZ_FL_VLOAD; }
+    if f == TZ_F_VSTORE { return TZ_FL_VSTORE; }
+    if f == TZ_F_VPTEST { return TZ_FL_VPTEST; }
+    if f == TZ_F_VPXOR { return TZ_FL_VPXOR; }
+    if f == TZ_F_VPOR { return TZ_FL_VPOR; }
+    if f == TZ_F_VPCMPEQB { return TZ_FL_VPCMPEQB; }
+    if f == TZ_F_VPMOVMSKB { return TZ_FL_VPMOVMSKB; }
+    if f == TZ_F_XLOAD { return TZ_FL_XLOAD; }
+    if f == TZ_F_XSTORE { return TZ_FL_XSTORE; }
+    if f == TZ_F_XPTEST { return TZ_FL_XPTEST; }
+    if f == TZ_F_XPXOR { return TZ_FL_XPXOR; }
+    if f == TZ_F_XPOR { return TZ_FL_XPOR; }
+    if f == TZ_F_XPCMPEQB { return TZ_FL_XPCMPEQB; }
+    return TZ_FL_XPMOVMSKB;
+}
+
+// ---- registers (x86-64) ----
+// gen.tl keeps a function's hottest locals in registers for its whole body
+// (rc_assign). Of the 16 GPRs [AMD 2.10], 8 are not available: rsp and rbp
+// (the frame), rax, rcx and rdx (expression scratch and the register
+// arguments), rsi and rdi (string ops and syscall arguments; a leaf keeps
+// two locals there besides), r10 (the call depth). The rest are rbx,
+// r12-r15, r8, r9 and r11.
+const TZ_GPRS = 16;
+const TZ_GPR_RESERVED = 8;
+const TZ_RC_NREG = TZ_GPRS - TZ_GPR_RESERVED;   // 8
+// A local is kept in a register only when its weighted uses exceed this.
+// Derived: caching one costs a save and a restore (TZ_C_STORE + TZ_C_LOAD,
+// 83) and saves about a load a use (TZ_C_LOAD, 33): break-even above
+// TZ_RC_MIN_DERIVED = 2 uses. Hand-tuned 3; 2 pending A/B.
+const TZ_RC_MIN_DERIVED = (TZ_C_STORE + TZ_C_LOAD) / TZ_C_LOAD;
+const TZ_RC_MIN = 3;
+
+// ---- backend heuristics ----
+// Not CPU numbers but assumptions about the code the CPU runs; they live
+// here so the backend's tuning has one source.
+//
+// rc_use weighs a use by 1 << (TZ_LOOP_W_LOG2 x enclosing loops): the
+// expected trip count of a loop whose bound is not used. Hand-tuned 1 (2x a
+// loop); the common static estimate is 32 trips (LLVM's
+// BranchProbabilityInfo loop back-edge weights 124:4), log2 5, pending A/B.
+// TZ_LOOP_W_CAP caps the shift so the weighted counts stay far below 2^63.
+const TZ_LOOP_W_LOG2 = 1;
+const TZ_LOOP_W_DERIVED = 5;
+const TZ_LOOP_W_CAP = 30;
+//
+// Inlining limits, in body tokens (gen.tl il_scan, il_ok, il_kok). tl0c
+// emits about 1.09 instructions and 5.7 bytes a source token (tlc's own
+// ELF: 299,070 instructions, 1,570,760 bytes, 274,778 tokens). A call costs
+// about 13 instructions (push rbp, mov, sub, the depth cmp and jae, the
+// argument's store, mov rsp, pop, ret; call and the depth update), more
+// with saved registers. TZ_IL_SMALL (inlined anywhere): hand-tuned 128;
+// the body that costs no more than its call is TZ_IL_SMALL_DERIVED = 12
+// tokens, pending A/B (inlining also folds constants and keeps locals in
+// the caller's registers, which this does not price). TZ_IL_MAX (inlined
+// inside a loop): hand-tuned 256 (about 280 instructions, 1.5 KiB); the
+// machine gives only a ceiling, a loop with its inlined bodies inside the
+// op cache: TZ_OPCACHE / 1.09, about 6,300 tokens.
+const TZ_IL_SMALL = 128;
+const TZ_IL_SMALL_DERIVED = 12;
+const TZ_IL_MAX = 256;
+const TZ_IL_MAX_CEIL = TZ_OPCACHE * 100 / 109;
+
+// ---- prefetch ----
+// The prefetch() intrinsic's hint: prefetcht0 (ModRM reg 1), into every
+// level, since the hinted line is used within the reorder window (TZ_ROB)
+// and is small against L1D [AMD 2.12].
+const TZ_PREFETCH_HINT = 1;
 
 // The issue cost (hundredths of a cycle) of one instruction of class k.
 @total fn tz_cost(k: u64) -> u64 {
@@ -139,6 +296,30 @@ const TZ_CPI_CC = 50;
     if k == TZ_K_NOP { return TZ_C_NOP; }
     if k == TZ_K_STR { return TZ_C_STR; }
     return TZ_C_UNK;
+}
+
+// The latency (cycles on the critical path) of one instruction of class k.
+@total fn tz_lat(k: u64) -> u64 {
+    if k == TZ_K_ALU { return TZ_L_ALU; }
+    if k == TZ_K_LEA { return TZ_L_LEA; }
+    if k == TZ_K_SHIFT { return TZ_L_SHIFT; }
+    if k == TZ_K_LOAD { return TZ_L_LOAD; }
+    if k == TZ_K_STORE { return TZ_L_STORE; }
+    if k == TZ_K_LDOP { return TZ_L_LDOP; }
+    if k == TZ_K_JCC { return TZ_L_BRANCH; }
+    if k == TZ_K_JMP { return TZ_L_BRANCH; }
+    if k == TZ_K_CALL { return TZ_L_CALL; }
+    if k == TZ_K_RET { return TZ_L_CALL; }
+    if k == TZ_K_MUL { return TZ_L_MUL; }
+    if k == TZ_K_DIV { return TZ_L_DIV; }
+    if k == TZ_K_VEC { return TZ_L_VEC; }
+    if k == TZ_K_SYS { return TZ_L_SYS; }
+    if k == TZ_K_PUSH { return TZ_L_STORE; }
+    if k == TZ_K_POP { return TZ_L_LOAD; }
+    if k == TZ_K_ICALL { return TZ_L_CALL; }
+    if k == TZ_K_NOP { return TZ_L_NOP; }
+    if k == TZ_K_STR { return TZ_L_STR; }
+    return TZ_L_UNK;
 }
 
 // Constant division (gen.tl t0_div_by_mul): a divide by a constant d runs

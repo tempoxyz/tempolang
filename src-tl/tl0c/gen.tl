@@ -140,7 +140,7 @@ const T0_SLOT_MAX = 2305843009213693951;
 
 const RC_SLOTS = 8192;
 const RC_N = 8448;
-const RC_NREG = 8;
+const RC_NREG = TZ_RC_NREG;     // tl0c/target_zen4.tl
 var rc_mode: u64;
 var rc_cnt: [u64; RC_N];
 var rc_reg: [u8; RC_N];
@@ -181,9 +181,10 @@ var rc_save_base: u64;
         return 0;
     }
     if rc_mode == 1 {
-        let sh = n_loops;         // 2x per enclosing loop
-        if sh > 30 {
-            sh = 30;
+        // TZ_LOOP_W_LOG2 per enclosing loop (tl0c/target_zen4.tl)
+        let sh = n_loops * TZ_LOOP_W_LOG2;
+        if sh > TZ_LOOP_W_CAP {
+            sh = TZ_LOOP_W_CAP;
         }
         if rc_cnt[k] == 0 {
             let n = rc_n;
@@ -431,7 +432,7 @@ var t0_ad_r: u64;
     while rc_nused < RC_NREG && it < 10 fuel 10 {
         it = it + 1;
         let best = RC_N;
-        let bc = 3;
+        let bc = TZ_RC_MIN;
         let i = 0;
         while i < rc_n && i < RC_N fuel RC_N {
             let k = rc_list[i];
@@ -3319,8 +3320,8 @@ var sa_v: u64;
 // traps, and a real call inside an inlined body raises the counter by the
 // inline level around it, so every depth trap fires where it did.
 
-const IL_MAX = 256;
-const IL_SMALL = 128;
+const IL_MAX = TZ_IL_MAX;       // tl0c/target_zen4.tl
+const IL_SMALL = TZ_IL_SMALL;
 const IL_STK = 4096;
 // Per function symbol: its expanded body tokens (0: not inlined), its
 // index in fl_* + 1, the parameters its body assigns (bit k).
@@ -4408,7 +4409,7 @@ const IL_KLVL = 4;
             asm_b3(0x48, 0x0f, 0xc8);
         } else if n == S_PREFETCH {
             // prefetcht0 [rax]; xor eax, eax (a hint: no fault, no result)
-            asm_b3(0x0f, 0x18, 0x08);
+            asm_b3(0x0f, 0x18, TZ_PREFETCH_HINT << 3);
             asm_b2(0x31, 0xc0);
         } else if n == S_ARENA_RESERVE {
             // Trap on 0 bytes or an arena already mapped; [rt_vars + 24] =
