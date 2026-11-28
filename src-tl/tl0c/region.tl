@@ -364,7 +364,6 @@ fn rg_param(i: u64, p: u64, k: u64) -> u64 {
         // A span global (rg_gspans) the interval prover knows nonzero.
         let k = rg_gsp[n];
         if k != 0 && sf_vlo[n] != 0 && k <= SF_ADDR_TOP {
-            sf_pv_gs();
             let c = rg_gcs[n];
             if c != 0 {
                 // K times the cap global's value (fixed before g is

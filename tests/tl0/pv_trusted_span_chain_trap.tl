@@ -1,7 +1,8 @@
 // expect: trap
 // As pv_trusted_span_trap, one call further: outer's span (unmet by its
-// @trusted caller) proves inner's at its only, checked, call. inner's
-// region facts rest on it, so its p + i keeps its carry check and traps.
+// @trusted caller) proves inner's at its only, checked, call. outer checks
+// on entry that its span does not wrap, so inner's facts hold, and the
+// call traps there.
 @span(p, n) fn inner(p: u64, n: u64, i: u64) -> u64 {
     if i < n {
         return p + i;
