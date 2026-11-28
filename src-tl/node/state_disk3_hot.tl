@@ -837,6 +837,16 @@ var d3hf_nr: u64;                   // entries inserted: ring, seen
 var d3hf_ns: u64;
 var d3hf_nx: u64;                   // tuples refused (index or hash changed)
 var d3hf_nb: u64;                   // buffers adopted
+// What the last adoption left resident (d3hf_adopt): every ring index from
+// d3hf_rcs on, d3hf_rcn of them, with what the seen table named; it still
+// is while no entry was evicted, no sync changed the tables and no wipe
+// scan ran since (d3hf_rmark), so the next adoption starts past it.
+var d3hf_rcs: u64;
+var d3hf_rcn: u64;
+var d3hf_rmk: u64;
+var d3hf_nk: u64;                   // indices adoptions skipped as resident
+var d3hf_wr: [u64; 16];             // a group's home cells: ring slots, seen slots
+var d3hf_ws: [u64; 16];
 var d3hf_t1: [u8; 32];
 var d3hf_t2: [u8; 32];
 var d3hf_m: [u8; 48] = "state_disk3: nonce feeder differs at";
@@ -990,9 +1000,66 @@ fn d3hf_ptr() -> u64 {
     return 0;
 }
 
+// The table changes under which a resident window may not stay resident:
+// evictions, the tables' syncs and wipe scans so far (0 never matches: the
+// first adoption has nothing to keep).
+fn d3hf_rmark() -> u64 {
+    return wadd(wadd(wadd(v3t_stat(4), v3t_stat(5)), wadd(v3t_stat(6), d3h_syncs)), 1);
+}
+
+// Indices from p on the last adoption left resident (0 when it may not
+// hold any more).
+fn d3hf_kept(p: u64) -> u64 {
+    if d3hf_rcn == 0 || d3hf_rmk != d3hf_rmark() || p >= D3H_CAP || d3hf_rcs >= D3H_CAP {
+        return 0;
+    }
+    let d = wsub(wadd(p, D3H_CAP), d3hf_rcs);
+    if d >= D3H_CAP {
+        d = wsub(d, D3H_CAP);
+    }
+    if d > d3hf_rcn {
+        return 0;
+    }
+    return d3hf_rcn - d;
+}
+
+// Tuples j0 .. j0 + m of buffer b warmed: the home cells of their ring and
+// seen slots, then the entries they name (store/v3_rt.tl v3t_shome,
+// v3t_swent), so the group's index misses overlap.
+fn d3hf_warm(b: u64, j0: u64, m: u64) -> u64 {
+    let own = bufaddr(d3h_naddr);
+    let g = 0;
+    while g < 16 fuel 16 {
+        if g >= m || wadd(j0, g) >= D3HF_N {
+            break;
+        }
+        let t = d3hf_t(b, wadd(j0, g));
+        d3hf_wr[g] = v3t_shome(own, mpt_sl(t, D3HF_TE, 32, 32));
+        d3hf_ws[g] = 0;
+        if v3t_zero(mpt_sl(t, D3HF_TE, 96, 32)) == 0 {
+            d3hf_ws[g] = v3t_shome(own, mpt_sl(t, D3HF_TE, 128, 32));
+        }
+        g = g + 1;
+    }
+    let q = 0;
+    while q < 16 fuel 16 {
+        if q >= g {
+            break;
+        }
+        v3t_swent(d3hf_wr[q]);
+        v3t_swent(d3hf_ws[q]);
+        q = q + 1;
+    }
+    return 0;
+}
+
 // Buffer b (request d3hf_p, d3hf_n): every index from the pointer p on
 // made resident; the window covered from p is what was (d3hf_covers).
+// Indices the last adoption left resident are skipped (d3hf_kept): probing
+// them again finds every entry it would insert.
 fn d3hf_adopt(b: u64, p: u64) -> u64 {
+    let kept = d3hf_kept(p);
+    d3hf_rcn = 0;
     let own = bufaddr(d3h_naddr);
     let a = d3_acct(own);
     if d3_scold(a) != 1 {
@@ -1015,7 +1082,19 @@ fn d3hf_adopt(b: u64, p: u64) -> u64 {
     d3hf_cn = 0;
     let j = k;
     let i = p;
+    if kept > 0 && kept < D3H_CAP {
+        // the start of the window is resident already
+        d3hf_cn = kept;
+        d3hf_nk = wadd(d3hf_nk, kept);
+        j = wadd(k, kept);
+        i = wadd(p, kept) % D3H_CAP;
+    }
+    let wj = j;
     while j < d3hf_n && j < D3HF_N fuel D3HF_N {
+        if j == wj {
+            d3hf_warm(b, j, wsub(d3hf_n, j));
+            wj = wadd(j, 16);
+        }
         let t = d3hf_t(b, j);
         if pf_r64(t, D3HF_TE, 0) != i + 1 {
             d3hf_nx = wadd(d3hf_nx, 1);
@@ -1053,6 +1132,9 @@ fn d3hf_adopt(b: u64, p: u64) -> u64 {
         }
         j = j + 1;
     }
+    d3hf_rcs = d3hf_cs;
+    d3hf_rcn = d3hf_cn;
+    d3hf_rmk = d3hf_rmark();
     return 0;
 }
 
@@ -1143,6 +1225,7 @@ var d3h_m5: [u8; 16] = " to store ";
 var d3h_m6: [u8; 16] = " off ";
 var d3h_m8: [u8; 32] = " fed ring/seen/refused/bufs ";
 var d3h_m9: [u8; 16] = " new ";
+var d3h_m10: [u8; 16] = " kept ";
 
 @total @span(p, n) fn d3h_puts(p: u64, n: u64) -> u64 {
     let i = 0;
@@ -1159,7 +1242,8 @@ var d3h_m9: [u8; 16] = " new ";
 
 // "state_disk3: nonce ring <n> seen <s> ms <ms> syncs <k> answers
 // ring/seen/absent <r> <s> <a> to store <f> fed ring/seen/refused/bufs
-// <r> <s> <x> <b> new <a of them noted>[ off <why>]"
+// <r> <s> <x> <b> new <a of them noted> kept <indices adoptions
+// skipped>[ off <why>]"
 fn d3h_log(n: u64) -> u64 {
     d3h_puts(bufaddr(d3h_m0), 48);
     put_num(n);
@@ -1187,6 +1271,8 @@ fn d3h_log(n: u64) -> u64 {
     put_num(d3hf_nb);
     d3h_puts(bufaddr(d3h_m9), 16);
     put_num(d3h_hn);
+    d3h_puts(bufaddr(d3h_m10), 16);
+    put_num(d3hf_nk);
     if d3h_st == 2 {
         d3h_puts(bufaddr(d3h_m6), 16);
         put_num(d3h_why);

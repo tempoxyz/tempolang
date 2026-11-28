@@ -632,6 +632,22 @@ ring, 40 blocks of 2,000 marks, N=3 interleaved, populate on in both): execution
 per mark; ring and seen misses answered on the hot path 80,000 -> 6,000 (the first blocks, before the
 first window), 79,024 of each inserted between blocks.
 
+**Adoptions skip what the last one left resident, and warm the rest** (d3probe, 2026-11-28). A window is
+three times the last block's advance plus 1,024 indices, so each index was adopted about three times, and
+every adoption probed both its slots again (a hit: two dependent misses; the feeder's inserts were 4.2% of
+the serial thread at ~30k tx/s, docs/engine/disk3_profile.md). An adoption now records the run it covered
+(`d3hf_rcs`, `d3hf_rcn`) with a mark of the table changes that could undo it (`d3hf_rmark`: evictions,
+the tables' syncs, wipe scans); the next adoption starts past that run when the mark is unchanged and the
+pointer is inside it (probing those indices again would insert nothing: their entries are resident, and
+without a sync the seen table names what it named), and the window it reports covered (`d3hf_covers`)
+still starts at the pointer. The rest is probed in groups of 16 whose home cells, then entries, are
+loaded first (`d3hf_warm` over store/v3_rt.tl's `v3t_shome` / `v3t_swent`), so a group's index misses
+overlap. The log line adds "kept N" (indices skipped). nonce_bench.sh (100k ring, 40 blocks of 2,000):
+111,888 indices skipped over 38 adoptions, the same 79,024 ring and seen entries inserted; commit and
+between-blocks time per block within noise on this Hand (its table is cache-resident). On the box the
+skip only holds while the table stays under its budget: an eviction between two adoptions makes the next
+one probe its whole window again (warmed).
+
 **A new hash's seen slot** (2026-11-27): every expiring-nonce transaction reads seen[R] of its new
 replay hash R, always zero, which the tables do not name, so it went to the store (~9 us a read on the
 bench box: selection's read, and the mark's where selection's fill is not there). The handler notes each seen slot key it hashes
