@@ -295,7 +295,7 @@ the by-construction API is the only way in.
 `@refines(ledger.op)` on a tl0 function says its result, every state
 cell it writes and the gas it charges equal the tl-ledger op's on every
 input (error 135). Discharge is translation validation, as
-`src-tl/tv.tl` does for the native x86 backend against `interp.tl`:
+`src-tl/tv0.tl` does for gen0's modules against `interp.tl`:
 both sides run symbolically over u256 terms per alias case and path,
 and must agree on outcome, cells and reads. gen0 emits `@refines` on every
 `pc_lg_*` function it generates, so "proven-generated" is a checked
