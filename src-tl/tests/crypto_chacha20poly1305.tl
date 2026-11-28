@@ -24,4 +24,3 @@ fn main() -> u64 {
     tcp_one(bufaddr(tcp_f2));
     return ci_done(bufaddr(tcp_lab));
 }
-@legacy;

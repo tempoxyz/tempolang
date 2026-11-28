@@ -24,4 +24,3 @@ fn main() -> u64 {
     ttr_one(bufaddr(ttr_f1));
     return ci_done(bufaddr(ttr_lab));
 }
-@legacy;

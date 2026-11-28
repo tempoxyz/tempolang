@@ -16,4 +16,3 @@ fn main() -> u64 {
     ci_self(bufaddr(tw_lab), ci_lastnum(2), ci_lastnum(4));
     return ci_done(bufaddr(tw_lab));
 }
-@legacy;

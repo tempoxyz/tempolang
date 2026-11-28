@@ -32,4 +32,3 @@ fn main() -> u64 {
     tb2f_one(bufaddr(tb2f_f1), 1);
     return ci_done(bufaddr(tb2f_lab));
 }
-@legacy;

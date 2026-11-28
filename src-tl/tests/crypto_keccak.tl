@@ -33,4 +33,3 @@ fn main() -> u64 {
     tk_one(2, bufaddr(tk_labp));
     return ci_done(bufaddr(tk_lab));
 }
-@legacy;

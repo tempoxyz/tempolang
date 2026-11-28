@@ -19,4 +19,3 @@ fn main() -> u64 {
     ci_expect(bufaddr(te_lab), bufaddr(te_exp), 0, 0);
     return ci_done(bufaddr(te_lab));
 }
-@legacy;

@@ -54,4 +54,3 @@ fn main() -> u64 {
     }
     return ci_done(bufaddr(te_all));
 }
-@legacy;
