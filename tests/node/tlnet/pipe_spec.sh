@@ -27,12 +27,12 @@
 # (tests/store/temposb_gen.py, PAIRS pairs a block, as
 # tests/node/pipe_devnet makes it), its node input tl-datadir's.
 # usage: tests/node/tlnet/pipe_spec.sh <tlc>   (from the repository root; needs curl, jq)
-# env: BIN (the validator; default PIPE_PROPOSE=1 STATE_FILES=full built
+# env: TLNET_BIN (the validator; default PIPE_PROPOSE=1 STATE_FILES=full built
 #      from this tree), VAL_ENV (its environment, default "TL_PIPE=1"; ""
 #      for a plain build), FIN (30), NONCES (240), CHUNK (8), FEED_MS (300),
 #      WAIT (seconds, 240), PORT (RPC base port, 18980), SPEC_MIN (1),
 #      KEEP (copy the logs there on failure), VAL_STATE (full or disk3; disk2 is retired:
-#      BIN's backend), DT (the V2 datadir tool for disk3;
+#      TLNET_BIN's backend), DT (the V2 datadir tool for disk3;
 #      default built, scripts/harness/build-datadir.sh V2=1), PAIRS (2000)
 #      (the consensus ports are the localnet's 8200..8600: one run per
 #      host, tests/node/tlnet/lock.sh)
@@ -44,7 +44,7 @@ OUT=$(mktemp -d)
 PIDS=""
 stop() { for p in $PIDS; do kill $p 2> /dev/null || :; done; for p in $PIDS; do wait $p 2> /dev/null || :; done; PIDS=""; }
 trap 'stop; rm -rf "$OUT"' EXIT
-V=${BIN:-}
+V=${TLNET_BIN:-}
 ST=${VAL_STATE:-full}
 case $ST in full|disk3) ;; *) echo "tlnet pipe_spec: VAL_STATE is full or disk3 (disk2 is retired)"; exit 2 ;; esac
 if [ -z "$V" ]; then V=$OUT/val; PIPE_PROPOSE=1 STATE_FILES=$ST sh scripts/node-devnet/build-validator.sh "$TLC" "$V"; fi

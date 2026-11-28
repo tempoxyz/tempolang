@@ -19,7 +19,7 @@
 # admin_clearTxpool then answers 0.
 # usage: tests/node/tlnet/harness.sh <tlc>   (from the repository root; needs
 #        curl, jq, python3)
-# env: BIN (a validator already built from this tree), PORT (RPC base port,
+# env: TLNET_BIN (a validator already built from this tree), PORT (RPC base port,
 #      default 18780), NFUND, KEEP (copy the logs there on failure)
 set -eu
 TLC=$1
@@ -42,7 +42,7 @@ S=$(pwd)/src-tl
 OUT=$(mktemp -d)
 PIDS=""
 trap 'for p in $PIDS; do kill $p 2> /dev/null || :; done; rm -rf "$OUT"' EXIT
-V=${BIN:-}
+V=${TLNET_BIN:-}
 if [ -z "$V" ]; then V=$OUT/val; sh scripts/node-devnet/build-validator.sh "$TLC" "$V"; fi
 for x in rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl \
   crypto/secp256k1_sign.tl drivers/tx_sign.tl; do cat "$S/$x"; printf '\n\034'; done | "$TLC" build0 > "$OUT/sign"

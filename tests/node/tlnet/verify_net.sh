@@ -27,7 +27,7 @@
 # Then prints the mean of each split over the blocks with transactions
 # (smoke numbers of this host, not a benchmark).
 # usage: tests/node/tlnet/verify_net.sh <tlc>   (from the repository root; needs curl, jq)
-# env: BIN (the validator; default STATE_FILES=VAL_STATE built from this
+# env: TLNET_BIN (the validator; default STATE_FILES=VAL_STATE built from this
 #      tree), VAL_STATE (disk3, disk2 or full), VAL_ENV (default
 #      "TL_PAR=4 TL_GOSSIP_DEEP=0"), GOSSIP (1; 0: no G line, so every
 #      sender is recovered in verify), NONCES (2000), CHUNK (250), FEED_MS
@@ -45,7 +45,7 @@ stop() { for p in $PIDS; do kill $p 2> /dev/null || :; done; for p in $PIDS; do 
 trap 'stop; rm -rf "$OUT"' EXIT
 ST=${VAL_STATE:-disk3}
 case $ST in full|disk2|disk3) ;; *) echo "tlnet verify_net: VAL_STATE is full, disk2 or disk3"; exit 2 ;; esac
-V=${BIN:-}
+V=${TLNET_BIN:-}
 if [ -z "$V" ]; then V=$OUT/val; STATE_FILES=$ST sh scripts/node-devnet/build-validator.sh "$TLC" "$V" > "$OUT/build.log" 2>&1 || { tail -n 3 "$OUT/build.log"; echo "tlnet verify_net: FAIL validator build"; exit 1; }; fi
 VE=${VAL_ENV-TL_PAR=4 TL_GOSSIP_DEEP=0}
 GS=${GOSSIP:-1}

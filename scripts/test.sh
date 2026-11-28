@@ -792,23 +792,23 @@ if [ -f tests/node/tlnet/run.sh ] && case ",${GROUP:-}," in *,tlnet,*) true ;; *
   if sh scripts/node-devnet/build-validator.sh "$TL0C" "$T/tlnet_val" > "$T/tlnet_build.log" 2>&1; then
     if TLNET_BIN=$T/tlnet_val sh tests/node/tlnet/run.sh "$TL0C" > "$T/tlnet.log" 2>&1; then ok "tlnet ($(grep -c ': ok$\|of 5$' "$T/tlnet.log") checks)"; else bad tlnet "$(grep FAIL "$T/tlnet.log" | head -n 3 | tr '\n' ' ')"; fi
     took tlnet
-    if BIN=$T/tlnet_val sh tests/node/tlnet/rpc.sh "$TL0C" > "$T/tlnet_rpc.log" 2>&1; then ok "tlnet_rpc ($(grep -c ': ok$' "$T/tlnet_rpc.log") checks; $(grep '^latency:' "$T/tlnet_rpc.log" | cut -c10-))"; else bad tlnet_rpc "$(grep FAIL "$T/tlnet_rpc.log" | head -n 3 | tr '\n' ' ')"; fi
+    if TLNET_BIN=$T/tlnet_val sh tests/node/tlnet/rpc.sh "$TL0C" > "$T/tlnet_rpc.log" 2>&1; then ok "tlnet_rpc ($(grep -c ': ok$' "$T/tlnet_rpc.log") checks; $(grep '^latency:' "$T/tlnet_rpc.log" | cut -c10-))"; else bad tlnet_rpc "$(grep FAIL "$T/tlnet_rpc.log" | head -n 3 | tr '\n' ' ')"; fi
     took tlnet_rpc
     # tests/node/tlnet/p2p.sh: the follower syncs from the five over devp2p
     # alone (eth/68 blocks, tempo/1 certificates), every block checked
-    if BIN=$T/tlnet_val sh tests/node/tlnet/p2p.sh "$TL0C" > "$T/tlnet_p2p.log" 2>&1; then ok "tlnet_p2p ($(grep -c ': ok$' "$T/tlnet_p2p.log") checks; $(grep '^sync:' "$T/tlnet_p2p.log" | cut -c7-))"; else bad tlnet_p2p "$(grep FAIL "$T/tlnet_p2p.log" | head -n 3 | tr '\n' ' ')"; fi
+    if TLNET_BIN=$T/tlnet_val sh tests/node/tlnet/p2p.sh "$TL0C" > "$T/tlnet_p2p.log" 2>&1; then ok "tlnet_p2p ($(grep -c ': ok$' "$T/tlnet_p2p.log") checks; $(grep '^sync:' "$T/tlnet_p2p.log" | cut -c7-))"; else bad tlnet_p2p "$(grep FAIL "$T/tlnet_p2p.log" | head -n 3 | tr '\n' ' ')"; fi
     took tlnet_p2p
     # tests/node/tlnet/es_fault.sh: one of the five sends early seed
     # partials that are missing, bad, no point, of another epoch or
     # duplicated; the five finalize and agree, the others recover seeds
-    if BIN=$T/tlnet_val sh tests/node/tlnet/es_fault.sh "$TL0C" > "$T/tlnet_es.log" 2>&1; then ok "tlnet_es_fault ($(grep -c ': ok$' "$T/tlnet_es.log") checks)"; else bad tlnet_es_fault "$(grep FAIL "$T/tlnet_es.log" | head -n 3 | tr '
+    if TLNET_BIN=$T/tlnet_val sh tests/node/tlnet/es_fault.sh "$TL0C" > "$T/tlnet_es.log" 2>&1; then ok "tlnet_es_fault ($(grep -c ': ok$' "$T/tlnet_es.log") checks)"; else bad tlnet_es_fault "$(grep FAIL "$T/tlnet_es.log" | head -n 3 | tr '
 ' ' ')"; fi
     took tlnet_es_fault
     # tests/node/tlnet/pipe_spec.sh: the pipelined build (PIPE_PROPOSE=1,
     # TL_PIPE=1) among the five, fed transfers: the pipeline idles and they
     # keep main's speculative builds (spec built/used and forks above 0)
     if PIPE_PROPOSE=1 sh scripts/node-devnet/build-validator.sh "$TL0C" "$T/tlnet_pipe" > "$T/tlnet_pipe_build.log" 2>&1; then
-      if BIN=$T/tlnet_pipe sh tests/node/tlnet/pipe_spec.sh "$TL0C" > "$T/tlnet_pipe.log" 2>&1; then ok "tlnet_pipe_spec ($(grep -c ': ok$' "$T/tlnet_pipe.log") checks; $(grep -o 'spec built/used [0-9]*/[0-9]*, spec forks [0-9]*' "$T/tlnet_pipe.log"))"; else bad tlnet_pipe_spec "$(grep FAIL "$T/tlnet_pipe.log" | head -n 3 | tr '\n' ' ')"; fi
+      if TLNET_BIN=$T/tlnet_pipe sh tests/node/tlnet/pipe_spec.sh "$TL0C" > "$T/tlnet_pipe.log" 2>&1; then ok "tlnet_pipe_spec ($(grep -c ': ok$' "$T/tlnet_pipe.log") checks; $(grep -o 'spec built/used [0-9]*/[0-9]*, spec forks [0-9]*' "$T/tlnet_pipe.log"))"; else bad tlnet_pipe_spec "$(grep FAIL "$T/tlnet_pipe.log" | head -n 3 | tr '\n' ' ')"; fi
     else
       bad tlnet_pipe_spec "pipelined validator build: $(tail -n 3 "$T/tlnet_pipe_build.log" | tr '\n' ' ')"
     fi

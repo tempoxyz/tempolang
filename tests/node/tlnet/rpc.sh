@@ -24,7 +24,7 @@
 # one it was sent to (each lands in the next proposer's block; with
 # GOSSIP=0 only its own validator ever holds it, so that check is skipped).
 # usage: tests/node/tlnet/rpc.sh <tlc>   (from the repository root; needs curl, jq)
-# env: BIN (a validator already built from this tree), PORT (RPC base port,
+# env: TLNET_BIN (a validator already built from this tree), PORT (RPC base port,
 #      default 18780), KEEP (copy logs there on failure), WAIT (seconds per
 #      receipt, default 180), NLAT (latency transactions, default 10),
 #      GOSSIP (0: no "G" line, for the numbers without gossip),
@@ -41,7 +41,7 @@ S=$(pwd)/src-tl
 OUT=$(mktemp -d)
 PIDS=""
 trap 'for p in $PIDS; do kill $p 2> /dev/null || :; done; rm -rf "$OUT"' EXIT
-V=${BIN:-}
+V=${TLNET_BIN:-}
 if [ -z "$V" ]; then V=$OUT/val; sh scripts/node-devnet/build-validator.sh "$TLC" "$V"; fi
 for x in rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl \
   crypto/secp256k1_sign.tl drivers/tx_sign.tl; do cat "$S/$x"; printf '\n\034'; done | "$TLC" build0 > "$OUT/sign"

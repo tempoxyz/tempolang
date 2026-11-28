@@ -15,7 +15,7 @@
 # certificate, no reorg or gap, and the hashes the follower imported are the
 # validators' finalized digests (their F lines).
 # usage: tests/node/tlnet/p2p.sh <tl0c>   (the seed; from the repository root; needs jq)
-# env: BIN (a validator already built from this tree), FOLLOW_BIN (a
+# env: TLNET_BIN (a validator already built from this tree), FOLLOW_BIN (a
 #      node_follow built with STATE_FILES=full), FETCH_BIN (a p2p_fetch),
 #      PORT (devp2p base port, default 18790), CATCH (default 60), COUNT
 #      (default 120), KEEP (copy logs there on failure)
@@ -27,7 +27,7 @@ D=$(pwd)/tests/node/tlnet
 OUT=$(mktemp -d)
 PIDS=""
 trap 'for p in $PIDS; do kill $p 2> /dev/null || :; done; rm -rf "$OUT"' EXIT
-V=${BIN:-}
+V=${TLNET_BIN:-}
 if [ -z "$V" ]; then V=$OUT/val; sh scripts/node-devnet/build-validator.sh "$TLC" "$V" > /dev/null; fi
 FB=${FOLLOW_BIN:-}
 if [ -z "$FB" ]; then FB=$OUT/follow; STATE_FILES=full TL0C=$TLC sh scripts/node-follow/build.sh tests/crypto/tlc.sh "$FB" > /dev/null; fi

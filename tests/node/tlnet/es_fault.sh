@@ -19,7 +19,7 @@
 # one-by-one check, then the slot reopens for the votes' partials), and in
 # the other modes none may have.
 # usage: tests/node/tlnet/es_fault.sh <tlc>   (from the repository root)
-# env: BIN (a validator already built from this tree), MODES, FIN, WAIT,
+# env: TLNET_BIN (a validator already built from this tree), MODES, FIN, WAIT,
 #      PORT (RPC base port, default 18880), KEEP (copy logs there on failure)
 set -eu
 TLC=$1
@@ -28,7 +28,7 @@ OUT=$(mktemp -d)
 PIDS=""
 stop() { for p in $PIDS; do kill $p 2> /dev/null || :; done; for p in $PIDS; do wait $p 2> /dev/null || :; done; PIDS=""; }
 trap 'stop; rm -rf "$OUT"' EXIT
-V=${BIN:-}
+V=${TLNET_BIN:-}
 if [ -z "$V" ]; then V=$OUT/val; sh scripts/node-devnet/build-validator.sh "$TLC" "$V"; fi
 . "$D/lock.sh"
 tlnet_lock
