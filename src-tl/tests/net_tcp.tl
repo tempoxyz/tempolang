@@ -2,20 +2,23 @@
 // listener (a forked child), for SAKE V0/V1 x CUPS V0/V1: handshake, 20
 // echoed messages from 0 to 70000 bytes, and a dialer that expects the
 // wrong listener key (rejected by both sides). The listening socket binds
-// 127.0.0.1:0 and reads its port back with getsockname, so runs never clash.
+// a free 127.0.0.1 port tried from one the pid picks, so runs never clash.
 
-var tt_pass: u64;
-var tt_fail: u64;
-var tt_sa: [u8; 16];
-var tt_len: [u8; 8];
+const TT_MAX = 1000000;
+@capacity(TT_MAX, drop) var tt_pass: u64;
+@capacity(TT_MAX, drop) var tt_fail: u64;
 var tt_ns: [u8; 8] = "tl-tcp";
 
 fn tt_check(ok: u64, id: u64) -> u64 {
     if ok != 0 {
-        tt_pass = tt_pass + 1;
+        if tt_pass < TT_MAX {
+            tt_pass = tt_pass + 1;
+        }
         return 0;
     }
-    tt_fail = tt_fail + 1;
+    if tt_fail < TT_MAX {
+        tt_fail = tt_fail + 1;
+    }
     put('F');
     put(' ');
     put_num(id);
@@ -37,13 +40,15 @@ fn tt_key(dst: u64, seed: u64) -> u64 {
 // (echoed too); exit 0 on success, else 10 + the failing code.
 fn tt_child(lfd: u64, sv: u64, cv: u64, sk: u64, want: u64) -> u64 {
     let fd = sk_accept(lfd);
-    let c = arena_alloc(NS_BYTES);
+    let c = rt_alloc(NS_BYTES);
     let r = nc_listen(c, fd, sv, cv, sk, bufaddr(tt_ns), 6, want);
     if r != 0 {
         exit(10 + r);
     }
-    let buf = arena_alloc(100000);
-    while 1 fuel 1000 {
+    let buf = rt_alloc(100000);
+    let it = 0;
+    while it < 1000 fuel 1000 {
+        it = it + 1;
         let n = nc_recv(c, fd, buf, 100000, 10000);
         if n == NS_FAIL || n == NC_TIMEOUT {
             exit(2);
@@ -59,14 +64,31 @@ fn tt_child(lfd: u64, sv: u64, cv: u64, sk: u64, want: u64) -> u64 {
     return 0;
 }
 
+// Listen on 127.0.0.1 at a free port (getsockname is not a typed syscall):
+// up to 512 ports of 10000..31999 from one the pid picks; the port in
+// tt_lport, U64_ALL when none binds.
+var tt_lport: u64;
+fn tt_listen() -> u64 {
+    let base = syscall6(39, 0, 0, 0, 0, 0, 0) % 22000;
+    let k = 0;
+    while k < 512 fuel 512 {
+        let port = 10000 + (base + k * 43) % 22000;
+        let fd = sk_listen(2130706433, port);
+        if fd != U64_ALL {
+            tt_lport = port;
+            return fd;
+        }
+        k = k + 1;
+    }
+    return U64_ALL;
+}
+
 // One run: returns the dialer's code (0 ok) and leaves the child's in tt_child_rc.
 var tt_child_rc: u64;
 fn tt_run(sv: u64, cv: u64, ka: u64, kb: u64, expect_pk: u64) -> u64 {
-    let lfd = sk_listen(2130706433, 0);
-    store64(bufaddr(tt_len), 16);
-    syscall6(51, lfd, bufaddr(tt_sa), bufaddr(tt_len), 0, 0, 0);
-    let port = tt_sa[2] * 256 + tt_sa[3];
-    let pka = arena_alloc(32);
+    let lfd = tt_listen();
+    let port = tt_lport;
+    let pka = rt_alloc(32);
     ed25519_pubkey(ka, pka);
     flush();
     let pid = syscall6(SYS_FORK, 0, 0, 0, 0, 0, 0);
@@ -75,11 +97,11 @@ fn tt_run(sv: u64, cv: u64, ka: u64, kb: u64, expect_pk: u64) -> u64 {
     }
     sys_close(lfd);
     let fd = sk_connect(2130706433, port);
-    let c = arena_alloc(NS_BYTES);
+    let c = rt_alloc(NS_BYTES);
     let r = nc_dial(c, fd, sv, cv, ka, bufaddr(tt_ns), 6, expect_pk);
     if r == 0 {
-        let msg = arena_alloc(70000);
-        let got = arena_alloc(70000);
+        let msg = rt_alloc(70000);
+        let got = rt_alloc(70000);
         let k = 0;
         while k < 20 && r == 0 fuel 20 {
             let n = (k * k * 177) % 69999 + 1;
@@ -107,9 +129,9 @@ fn tt_run(sv: u64, cv: u64, ka: u64, kb: u64, expect_pk: u64) -> u64 {
 }
 
 fn main() -> u64 {
-    let ka = arena_alloc(32);
-    let kb = arena_alloc(32);
-    let pkb = arena_alloc(32);
+    let ka = rt_alloc(32);
+    let kb = rt_alloc(32);
+    let pkb = rt_alloc(32);
     tt_key(ka, 1);
     tt_key(kb, 2);
     ed25519_pubkey(kb, pkb);
@@ -133,4 +155,3 @@ fn main() -> u64 {
     flush();
     return tt_fail != 0;
 }
-@legacy;

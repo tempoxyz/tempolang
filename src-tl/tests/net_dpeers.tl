@@ -17,8 +17,12 @@
 //   outbound  a "peer" target is dialed, the handshake runs as recipient
 //             here, and the target is not dialed again while connected
 
-var tc_pass: u64;
-var tc_fail: u64;
+const TC_MAX = 1000000;
+// tc_b's bytes, and the big Transactions buffer's
+const TC_BN = 65536;
+const TC_BIG = 1048576;
+@capacity(TC_MAX, drop) var tc_pass: u64;
+@capacity(TC_MAX, drop) var tc_fail: u64;
 var tc_kpath: [u8; 64] = "/tmp/tl_net_dpeers_key_";
 var tc_cfg: [u8; 512];
 var tc_gen: [u8; 32];
@@ -33,15 +37,19 @@ var tc_hb: [u8; 32];
 var tc_hc: [u8; 32];      // the hash the pool "has"
 var tc_got: [u8; 256];
 var tc_gotn: u64;
-var tc_ntx: u64;
+@capacity(TC_MAX, drop) var tc_ntx: u64;
 var tc_port: u64;
 
 fn tc_check(ok: u64, id: u64) -> u64 {
     if ok != 0 {
-        tc_pass = tc_pass + 1;
+        if tc_pass < TC_MAX {
+            tc_pass = tc_pass + 1;
+        }
         return 0;
     }
-    tc_fail = tc_fail + 1;
+    if tc_fail < TC_MAX {
+        tc_fail = tc_fail + 1;
+    }
     put('F');
     put(' ');
     put_num(id);
@@ -52,11 +60,11 @@ fn tc_check(ok: u64, id: u64) -> u64 {
 
 // --- the pool hooks -----------------------------------------------------------
 
-fn node_dw_have(h: u64) -> u64 {
+@span(h, 32) fn node_dw_have(h: u64) -> u64 {
     return dw_eq(h, bufaddr(tc_hc), 32);
 }
 
-fn node_dw_get(h: u64) -> u64 {
+@span(h, 32) fn node_dw_get(h: u64) -> u64 {
     if dw_eq(h, bufaddr(tc_ha), 32) == 1 {
         dw_gp = bufaddr(tc_txa);
         return 41;
@@ -72,15 +80,19 @@ fn node_dw_block(h: u64, num: u64) -> u64 {
     return 0;
 }
 
-var tc_nlive: u64;
+@capacity(TC_MAX, drop) var tc_nlive: u64;
 fn node_dw_live(i: u64) -> u64 {
-    tc_nlive = tc_nlive + 1;
+    if tc_nlive < TC_MAX {
+        tc_nlive = tc_nlive + 1;
+    }
     dw_ann_add(i, bufaddr(tc_txa), 41, bufaddr(tc_ha));
     return dw_ann_to(i);
 }
 
-fn node_dw_tx(raw: u64, n: u64) -> u64 {
-    tc_ntx = tc_ntx + 1;
+@span(raw, n) fn node_dw_tx(raw: u64, n: u64) -> u64 {
+    if tc_ntx < TC_MAX {
+        tc_ntx = tc_ntx + 1;
+    }
     if n <= 256 {
         rx_cp(bufaddr(tc_got), raw, n);
         tc_gotn = n;
@@ -90,12 +102,134 @@ fn node_dw_tx(raw: u64, n: u64) -> u64 {
 
 // --- helpers ------------------------------------------------------------------
 
-fn tc_line(s: u64) -> u64 {
+// The NUL-terminated config line at s (cap bytes) through dw_config.
+@span(s, cap) @pre(cap <= 512)
+fn tc_line(s: u64, cap: u64) -> u64 {
     let n = 0;
-    while load8(s + n) != 0 fuel 512 {
+    while n < cap && load8(s + n) != 0 fuel 512 {
         n = n + 1;
     }
+    if n > cap {
+        rt_fatal(70);
+        return 0;
+    }
     return dw_config(s, n);
+}
+
+// The decimal v at byte k of b (bn bytes) and a NUL after it; the NUL's
+// offset. (At most 20 digits and the NUL: k + 21 < 54 <= bn.)
+@span(b, bn) @pre(k <= 32)
+fn tc_dec(b: u64, bn: u64, k: u64, v: u64) -> u64 {
+    if bn < 54 {
+        rt_fatal(70);
+        return 0;
+    }
+    let p = 1;
+    let it = 0;
+    while it < 19 && p <= 1000000000000000000 && v / p >= 10 fuel 19 {
+        it = it + 1;
+        p = p * 10;
+    }
+    let j = 0;
+    while j < 20 && p > 0 fuel 20 {
+        store8(b + k + j, '0' + v / p % 10);
+        j = j + 1;
+        p = p / 10;
+    }
+    store8(b + k + j, 0);
+    return k + j;
+}
+
+// The key file's removal and mode check run /bin/rm and /usr/bin/stat
+// through sys_run_capture (argv a0..a3 then 0; stdout kept in tc_out), so
+// no raw unlink(2) or stat(2) is needed here.
+var tc_rm: [u8; 16] = "/bin/rm";
+var tc_rmf: [u8; 8] = "-f";
+var tc_st: [u8; 16] = "/usr/bin/stat";
+var tc_stc: [u8; 8] = "-c";
+var tc_sta: [u8; 8] = "%a";
+var tc_av: [u64; 8];
+var tc_out: [u8; 64];
+
+fn tc_run(a0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
+    tc_av[0] = a0;
+    tc_av[1] = a1;
+    tc_av[2] = a2;
+    tc_av[3] = a3;
+    tc_av[4] = 0;
+    return sys_run_capture(tc_av, bufaddr(tc_out), 64);
+}
+
+// rm -f of the NUL-terminated path at p.
+fn tc_unlink(p: u64) -> u64 {
+    return tc_run(bufaddr(tc_rm), bufaddr(tc_rmf), p, 0);
+}
+
+// 1 when stat -c %a of the path at p prints 600 (mode 0600).
+fn tc_mode600(p: u64) -> u64 {
+    let n = tc_run(bufaddr(tc_st), bufaddr(tc_stc), bufaddr(tc_sta), p);
+    if sys_status == 0 && n == 4 && tc_out[0] == '6' && tc_out[1] == '0' && tc_out[2] == '0' && tc_out[3] == 10 {
+        return 1;
+    }
+    return 0;
+}
+
+// n bytes at a inside the message dp_recv left (dp_msg, dp_n), with a + off
+// computed as the old code did (halting where it wrapped).
+@span(return, n)
+fn tc_in(a: u64, off: u64, n: u64) -> u64 {
+    return dw_in_msg(mem_add(a, off), n);
+}
+
+// Byte k of the message dp_recv left.
+fn tc_byte(k: u64) -> u64 {
+    let mn = dp_n;
+    if k >= mn {
+        rt_fatal(70);
+        return 0;
+    }
+    let m = dw_in_msg(dp_msg, mn);
+    return load8(m + k);
+}
+
+// dp_read_hello, dp_read_status and dp_reason over the message dp_recv left.
+fn tc_hello_in() -> u64 {
+    let mn = dp_n;
+    let m = dw_in_msg(dp_msg, mn);
+    return dp_read_hello(m, mn);
+}
+
+fn tc_status_in() -> u64 {
+    let mn = dp_n;
+    let m = dw_in_msg(dp_msg, mn);
+    return dp_read_status(m, mn);
+}
+
+fn tc_reason_in() -> u64 {
+    let mn = dp_n;
+    let m = dw_in_msg(dp_msg, mn);
+    return dp_reason(m, mn);
+}
+
+// A short length (an RLP header or item written here, a Hello or Status
+// of at most DP_MSG bytes); halts past 4096.
+fn tc_short(k: u64) -> u64 {
+    if k > 4096 {
+        rt_fatal(70);
+        return 0;
+    }
+    return k;
+}
+
+// rx_new over rx_blk, so the connection carries its RX_SIZE span. The
+// recipient's remote key is tc_nokey's zeros instead of 0: rx_keys has
+// zeroed RX_RPUB already, so the copy leaves the same bytes.
+var tc_nokey: [u8; 64];
+@span(priv, 32, rpub, 64, return, RX_SIZE)
+fn tc_conn(priv: u64, rpub: u64) -> u64 {
+    let c = rx_blk();
+    rx_keys(c, priv, rpub);
+    return c;
 }
 
 // tc_cfg = word, then the decimal v (when v != U64_ALL)
@@ -106,18 +240,8 @@ fn tc_cfg_num(w0: u64, w1: u64, w2: u64, w3: u64, v: u64) -> u64 {
     store8(b + 2, w2);
     store8(b + 3, w3);
     store8(b + 4, ' ');
-    let k = 5;
-    let p = 1;
-    while v / p >= 10 fuel 19 {
-        p = p * 10;
-    }
-    while p > 0 fuel 20 {
-        store8(b + k, '0' + v / p % 10);
-        k = k + 1;
-        p = p / 10;
-    }
-    store8(b + k, 0);
-    return tc_line(b);
+    tc_dec(b, 512, 5, v);
+    return tc_line(b, 512);
 }
 
 // Pump dw_poll until fd is readable: 1, or 0 after ~3 s.
@@ -162,17 +286,19 @@ fn tc_key(dst: u64, seed: u64) -> u64 {
     return 0;
 }
 
-// A client connection to the listener through auth, ack, both Hellos and
-// both Statuses (genesis g): the RLPx state, fd in tc_fd; 0 on failure.
+// A client connection c (an rx_blk block) to the listener through auth,
+// ack, both Hellos and both Statuses (genesis g): 1, fd in tc_fd; 0 on
+// failure.
 var tc_fd: u64;
-fn tc_dial(seed: u64, g: u64) -> u64 {
+@span(c, RX_SIZE, g, 32)
+fn tc_dial(c: u64, seed: u64, g: u64) -> u64 {
     let fd = sk_connect(0x7f000001, tc_port);
     if fd == U64_ALL {
         return 0;
     }
     tc_fd = fd;
     tc_key(bufaddr(tc_priv), seed);
-    let c = rx_new(bufaddr(tc_priv), bufaddr(dw_pub));
+    rx_keys(c, bufaddr(tc_priv), bufaddr(dw_pub));
     tc_key(bufaddr(tc_eph), seed + 100);
     tc_key(bufaddr(tc_eph) + 32, seed + 200);
     rx_set_eph(c, bufaddr(tc_eph), bufaddr(tc_eph) + 32);
@@ -184,30 +310,38 @@ fn tc_dial(seed: u64, g: u64) -> u64 {
     if tc_pump(fd) == 0 {
         return 0;
     }
+    if tc_b == 0 {
+        return 0;
+    }
     let b = tc_b;
     if sk_read_exact(fd, b, 2, 2000) != 0 {
         return 0;
     }
     let sz = (load8(b) << 8) | load8(b + 1);
-    if sk_read_exact(fd, b + 2, sz, 2000) != 0 || rx_read_ack(c, b, sz + 2) != 0 {
+    if sz > TC_BN - 2 || sk_read_exact(fd, b + 2, sz, 2000) != 0 || rx_read_ack(c, b, sz + 2) != 0 {
         return 0;
     }
-    n = dp_hello(b, c + RX_PUB);
+    n = tc_short(dp_hello(b, c + RX_PUB));
     dp_send(c, fd, 0, b, n);
-    if tc_recv(c, fd) != 0 || dp_read_hello(dp_msg, dp_n) != 0 || dw_eq(dp_rkey, bufaddr(dw_pub), 64) == 0 {
+    if tc_recv(c, fd) != 0 || tc_hello_in() != 0 || dw_eq(tc_in(dp_rkey, 0, 64), bufaddr(dw_pub), 64) == 0 {
         return 0;
     }
     store64(c + RX_SNAPPY, 1);
     let fh = fi_compute(g, 0, 0, sk_now_ms() / 1000);
-    n = dp_status(b, 4217, bufaddr(dw_head), g, fh, fi_next);
+    n = tc_short(dp_status(b, 4217, bufaddr(dw_head), g, fh, fi_next));
     dp_send(c, fd, 0x10, b, n);
-    return c;
+    return 1;
 }
 
 // [rid, [hash...]] or [types, [sizes], [hashes]] helpers: a list of the
 // 32-byte hashes at hs (m of them) at out; its length.
+@span(out, 108, hs, 96) @pre(m <= 3)
 fn tc_hashes(out: u64, hs: u64, m: u64) -> u64 {
     let h = rlp_put_hdr_s(out, 9, 0, 0xc0, 33 * m);
+    if h > 9 {
+        rt_fatal(70);
+        return 0;
+    }
     let j = 0;
     while j < m fuel 16 {
         store8(out + h + 33 * j, 0xa0);
@@ -217,11 +351,29 @@ fn tc_hashes(out: u64, hs: u64, m: u64) -> u64 {
     return h + 33 * m;
 }
 
-// Wrap b[s..s+k] (already written at b + s) in a list header ending at s.
-fn tc_wrap(b: u64, s: u64, k: u64) -> u64 {
+// Wrap b[s..s+k] (already written at b + s) in a list header ending at s
+// and send it as message id on c.
+@span(c, RX_SIZE, b, TC_BN)
+fn tc_wsend(c: u64, fd: u64, id: u64, b: u64, s: u64, k: u64) -> u64 {
     let h = rlp_put_hdr_len(k);
+    if h > 9 || h > s || s > 64 || k > TC_BN - 128 {
+        rt_fatal(70);
+        return 0;
+    }
     rlp_put_hdr_s(b + s - h, 9, 0, 0xc0, k);
-    return h;
+    return dp_send(c, fd, id, b + s - h, k + h);
+}
+
+// tc_wsend on the TC_BIG-byte buffer.
+@span(c, RX_SIZE, b, TC_BIG)
+fn tc_wsend_big(c: u64, fd: u64, id: u64, b: u64, s: u64, k: u64) -> u64 {
+    let h = rlp_put_hdr_len(k);
+    if h > 9 || h > s || s > 64 || k > TC_BIG - 128 {
+        rt_fatal(70);
+        return 0;
+    }
+    rlp_put_hdr_s(b + s - h, 9, 0, 0xc0, k);
+    return dp_send(c, fd, id, b + s - h, k + h);
 }
 
 // --- the tests ----------------------------------------------------------------
@@ -230,31 +382,21 @@ fn tc_keys() -> u64 {
     // a fresh path: /tmp/tl_net_dpeers_key_<pid>
     let pid = syscall6(39, 0, 0, 0, 0, 0, 0);
     let p = bufaddr(tc_kpath);
-    let k = 23;
-    let v = pid;
-    let d = 1;
-    while v / d >= 10 fuel 19 {
-        d = d * 10;
+    let k = tc_dec(p, 64, 23, pid);
+    if k > 52 {
+        rt_fatal(70);
+        return 0;
     }
-    while d > 0 fuel 20 {
-        store8(p + k, '0' + v / d % 10);
-        k = k + 1;
-        d = d / 10;
-    }
-    store8(p + k, 0);
-    syscall6(87, p, 0, 0, 0, 0, 0);
+    tc_unlink(p);
     rx_cp(bufaddr(dw_kpath), p, k + 1);
     tc_check(dw_key() == 1, 1);
-    let pub1 = arena_alloc(64);
+    let pub1 = rt_alloc(64);
     rx_cp(pub1, bufaddr(dw_pub), 64);
-    let st = arena_alloc(256);
-    // stat: mode at offset 24 (x86-64 struct stat)
-    syscall6(4, p, st, 0, 0, 0, 0);
-    tc_check((load64(st + 24) & 511) == 384, 2);
+    tc_check(tc_mode600(p) == 1, 2);
     store8(bufaddr(dw_pub), 0);
     tc_check(dw_key() == 0 && dw_eq(pub1, bufaddr(dw_pub), 64) == 1, 3);
     // a key file that is not a key
-    let bad = arena_alloc(64);
+    let bad = rt_alloc(64);
     let i = 0;
     while i < 64 fuel 64 {
         store8(bad + i, 'z');
@@ -262,7 +404,7 @@ fn tc_keys() -> u64 {
     }
     sys_write_file(p, bad, 64);
     tc_check(dw_key() == 2, 4);
-    syscall6(87, p, 0, 0, 0, 0, 0);
+    // sys_write_file truncates: the next key overwrites this one
     // the zero scalar is refused too
     i = 0;
     while i < 64 fuel 64 {
@@ -271,33 +413,36 @@ fn tc_keys() -> u64 {
     }
     sys_write_file(p, bad, 64);
     tc_check(dw_key() == 2, 5);
-    syscall6(87, p, 0, 0, 0, 0, 0);
+    tc_unlink(p);
     // the run's key: created again at the same path
     tc_check(dw_key() == 1, 6);
     return 0;
 }
 
 fn tc_inbound() -> u64 {
+    if tc_b == 0 {
+        return 0;
+    }
     let b = tc_b;
-    let c = tc_dial(1, bufaddr(tc_gen));
-    tc_check(c != 0, 10);
-    if c == 0 {
+    let c = rx_blk();
+    let up = tc_dial(c, 1, bufaddr(tc_gen));
+    tc_check(up != 0, 10);
+    if up == 0 {
         return 0;
     }
     let fd = tc_fd;
     // the server's Status, then it counts us live
-    tc_check(tc_recv(c, fd) == 0x10 && dp_read_status(dp_msg, dp_n) == 0 && dw_eq(dp_sgen, bufaddr(tc_gen), 32) == 1 && dp_snet == 4217, 11);
+    tc_check(tc_recv(c, fd) == 0x10 && tc_status_in() == 0 && dw_eq(tc_in(dp_sgen, 0, 32), bufaddr(tc_gen), 32) == 1 && dp_snet == 4217, 11);
     dw_poll(sk_now_ms());
     tc_check(dw_n_live == 1, 12);
     // turned live: the pool (node_dw_live: tx a) announced to it alone
-    tc_check(tc_nlive == 1 && tc_recv(c, fd) == 0x18 && dp_n > 32 && dw_eq(dp_msg + dp_n - 32, bufaddr(tc_ha), 32) == 1 && dw_n_apool == 1, 19);
+    tc_check(tc_nlive == 1 && tc_recv(c, fd) == 0x18 && dp_n > 32 && dw_eq(tc_in(dp_msg, dp_n - 32, 32), bufaddr(tc_ha), 32) == 1 && dw_n_apool == 1, 19);
     // Transactions [typed, legacy]
     let s = 16;
-    let k = rlp_put_bytes_s(b + s, 41 + 9, 0, bufaddr(tc_txa), 41);
+    let k = tc_short(rlp_put_bytes_s(b + s, 41 + 9, 0, bufaddr(tc_txa), 41));
     rx_cp(b + s + k, bufaddr(tc_txb), 4);
     k = k + 4;
-    let h = tc_wrap(b, s, k);
-    dp_send(c, fd, 0x12, b + s - h, k + h);
+    tc_wsend(c, fd, 0x12, b, s, k);
     let t = 0;
     while tc_ntx < 2 && t < 500 fuel 500 {
         dw_poll(sk_now_ms());
@@ -307,7 +452,7 @@ fn tc_inbound() -> u64 {
     tc_check(tc_ntx == 2 && tc_gotn == 4 && dw_eq(bufaddr(tc_got), bufaddr(tc_txb), 4) == 1, 13);
     // NewPooledTransactionHashes [types, [sizes], [a, b, c]]: a and b
     // requested (c is in the pool)
-    let hs = arena_alloc(96);
+    let hs = rt_alloc(96);
     rx_cp(hs, bufaddr(tc_ha), 32);
     rx_cp(hs + 32, bufaddr(tc_hb), 32);
     rx_cp(hs + 64, bufaddr(tc_hc), 32);
@@ -321,27 +466,25 @@ fn tc_inbound() -> u64 {
     store8(b + s + 6, 4);
     store8(b + s + 7, 9);
     k = 8 + tc_hashes(b + s + 8, hs, 3);
-    h = tc_wrap(b, s, k);
-    dp_send(c, fd, 0x18, b + s - h, k + h);
+    tc_wsend(c, fd, 0x18, b, s, k);
     let id = tc_recv(c, fd);
     tc_check(id == 0x19, 14);
     let rid = 0;
     if id == 0x19 {
-        let q = dw_rid_of(dp_msg, dp_msg + dp_n);
+        let q = dw_rid_of(dp_msg, mem_add(dp_msg, dp_n));
         rid = rd_val;
-        let ok = q != U64_ALL && rlp_list(q, dp_msg + dp_n) == 0 && rd_len == 66;
-        tc_check(ok && dw_eq(rd_off + 1, bufaddr(tc_ha), 32) == 1 && dw_eq(rd_off + 34, bufaddr(tc_hb), 32) == 1, 15);
+        let ok = q != U64_ALL && rlp_list(q, mem_add(dp_msg, dp_n)) == 0 && rd_len == 66;
+        tc_check(ok && dw_eq(tc_in(rd_off, 1, 32), bufaddr(tc_ha), 32) == 1 && dw_eq(tc_in(rd_off, 34, 32), bufaddr(tc_hb), 32) == 1, 15);
     }
     // PooledTransactions [rid, [a]]
     let n0 = tc_ntx;
     s = 64;
-    k = rlp_put_u64_s(b + s, 9, 0, rid);
+    k = tc_short(rlp_put_u64_s(b + s, 9, 0, rid));
     // [a]: one 42-byte item, a one-byte list header
-    let k2 = rlp_put_bytes_s(b + s + k + 1, 41 + 9, 0, bufaddr(tc_txa), 41);
+    let k2 = tc_short(rlp_put_bytes_s(b + s + k + 1, 41 + 9, 0, bufaddr(tc_txa), 41));
     rlp_put_hdr_s(b + s + k, 9, 0, 0xc0, k2);
     k = k + 1 + k2;
-    h = tc_wrap(b, s, k);
-    dp_send(c, fd, 0x1a, b + s - h, k + h);
+    tc_wsend(c, fd, 0x1a, b, s, k);
     t = 0;
     while tc_ntx == n0 && t < 500 fuel 500 {
         dw_poll(sk_now_ms());
@@ -361,9 +504,8 @@ fn tc_inbound() -> u64 {
     store8(b + s + 6, 4);
     store8(b + s + 7, 9);
     k = 8 + tc_hashes(b + s + 8, hs, 3);
-    h = tc_wrap(b, s, k);
     let req0 = dw_n_req;
-    dp_send(c, fd, 0x18, b + s - h, k + h);
+    tc_wsend(c, fd, 0x18, b, s, k);
     store8(b, 0xc0);
     dp_send(c, fd, 2, b, 1);
     tc_check(tc_recv(c, fd) == 3 && dw_n_req == req0, 17);
@@ -371,35 +513,33 @@ fn tc_inbound() -> u64 {
     rx_cp(hs + 32, bufaddr(tc_priv), 32);
     rx_cp(hs, bufaddr(tc_hb), 32);
     s = 64;
-    k = rlp_put_u64_s(b + s, 9, 0, 7);
+    k = tc_short(rlp_put_u64_s(b + s, 9, 0, 7));
     k = k + tc_hashes(b + s + k, hs, 2);
-    h = tc_wrap(b, s, k);
-    dp_send(c, fd, 0x19, b + s - h, k + h);
+    tc_wsend(c, fd, 0x19, b, s, k);
     id = tc_recv(c, fd);
-    let e = dp_msg + dp_n;
+    let e = mem_add(dp_msg, dp_n);
     let q = dw_rid_of(dp_msg, e);
-    tc_check(id == 0x1a && rd_val == 7 && q != U64_ALL && rlp_list(q, e) == 0 && rd_len == 4 && dw_eq(rd_off, bufaddr(tc_txb), 4) == 1, 18);
+    tc_check(id == 0x1a && rd_val == 7 && q != U64_ALL && rlp_list(q, e) == 0 && rd_len == 4 && dw_eq(tc_in(rd_off, 0, 4), bufaddr(tc_txb), 4) == 1, 18);
     // GetBlockHeaders [9, [...]] -> BlockHeaders [9, []]
     s = 64;
-    k = rlp_put_u64_s(b + s, 9, 0, 9);
+    k = tc_short(rlp_put_u64_s(b + s, 9, 0, 9));
     store8(b + s + k, 0xc4);
     store8(b + s + k + 1, 1);
     store8(b + s + k + 2, 1);
     store8(b + s + k + 3, 0x80);
     store8(b + s + k + 4, 0x80);
     k = k + 5;
-    h = tc_wrap(b, s, k);
-    dp_send(c, fd, 0x13, b + s - h, k + h);
+    tc_wsend(c, fd, 0x13, b, s, k);
     id = tc_recv(c, fd);
-    tc_check(id == 0x14 && dp_n == 3 && load8(dp_msg) == 0xc2 && load8(dp_msg + 1) == 9 && load8(dp_msg + 2) == 0xc0, 19);
+    tc_check(id == 0x14 && dp_n == 3 && tc_byte(0) == 0xc2 && tc_byte(1) == 9 && tc_byte(2) == 0xc0, 19);
     // our announcement: NewPooledTransactionHashes [[2], [41], [a]]
     dw_announce(bufaddr(tc_txa), 41, bufaddr(tc_ha));
     id = tc_recv(c, fd);
-    tc_check(id == 0x18 && dp_n == 38 && load8(dp_msg + 1) == 2 && load8(dp_msg + 3) == 41 && dw_eq(dp_msg + 6, bufaddr(tc_ha), 32) == 1, 20);
+    tc_check(id == 0x18 && dp_n == 38 && tc_byte(1) == 2 && tc_byte(3) == 41 && dw_eq(tc_in(dp_msg, 6, 32), bufaddr(tc_ha), 32) == 1, 20);
     // a big Transactions message (300 transactions of 3000 bytes, about
     // 900 KB before snappy, many frames' worth of reads) arrives whole
-    let big = arena_alloc(1048576);
-    let bt = arena_alloc(3000);
+    let big = rt_alloc(TC_BIG);
+    let bt = rt_alloc(3000);
     let i = 0;
     while i < 3000 fuel 3000 {
         store8(bt + i, (i * 7 + i / 13) & 255);
@@ -411,12 +551,20 @@ fn tc_inbound() -> u64 {
     i = 0;
     while i < 300 fuel 300 {
         store8(bt + 1, i & 255);
-        k = k + rlp_put_bytes_s(big + s + k, 3000 + 9, 0, bt, 3000);
+        if k > TC_BIG - 8192 {
+            rt_fatal(70);
+            return 0;
+        }
+        let w = rlp_put_bytes_s(big + s + k, 3000 + 9, 0, bt, 3000);
+        if w > 3009 {
+            rt_fatal(70);
+            return 0;
+        }
+        k = k + w;
         i = i + 1;
     }
-    h = tc_wrap(big, s, k);
     n0 = tc_ntx;
-    dp_send(c, fd, 0x12, big + s - h, k + h);
+    tc_wsend_big(c, fd, 0x12, big, s, k);
     t = 0;
     while tc_ntx < n0 + 300 && t < 3000 fuel 3000 {
         dw_poll(sk_now_ms());
@@ -425,17 +573,19 @@ fn tc_inbound() -> u64 {
     }
     tc_check(tc_ntx == n0 + 300, 21);
     // a second connection with the same key once the first is live: refused
-    let c2 = tc_dial(1, bufaddr(tc_gen));
+    let c2 = rx_blk();
+    let up2 = tc_dial(c2, 1, bufaddr(tc_gen));
     let fd2 = tc_fd;
-    tc_check(c2 != 0 && tc_recv(c2, fd2) == 0x10 && tc_recv(c2, fd2) == 1 && dp_reason(dp_msg, dp_n) == 5, 22);
+    tc_check(up2 != 0 && tc_recv(c2, fd2) == 0x10 && tc_recv(c2, fd2) == 1 && tc_reason_in() == 5, 22);
     sys_close(fd2);
     // a Status with another genesis: Disconnect (0x10)
-    let g2 = arena_alloc(32);
+    let g2 = rt_alloc(32);
     rx_cp(g2, bufaddr(tc_gen), 32);
     store8(g2, load8(g2) ^ 1);
-    let c3 = tc_dial(2, g2);
+    let c3 = rx_blk();
+    let up3 = tc_dial(c3, 2, g2);
     let fd3 = tc_fd;
-    tc_check(c3 != 0 && tc_recv(c3, fd3) == 0x10 && tc_recv(c3, fd3) == 1 && dp_reason(dp_msg, dp_n) == 0x10, 23);
+    tc_check(up3 != 0 && tc_recv(c3, fd3) == 0x10 && tc_recv(c3, fd3) == 1 && tc_reason_in() == 0x10, 23);
     sys_close(fd3);
     tc_check(dw_n_live == 1, 24);
     // the peer leaves: Disconnect, and the server drops it
@@ -466,21 +616,21 @@ fn tc_silent() -> u64 {
         i = i + 1;
     }
     let t1 = sk_now_ms();
-    tc_check(t1 - t0 < 2000, 30);
+    tc_check(t1 >= t0 && t1 - t0 < 2000, 30);
     let used = 0;
     let j = 0;
     while j < DW_MAX fuel DW_MAX {
-        if dw_st[j] == DW_AUTHW {
+        if dw_st[j] == DW_AUTHW && used < DW_MAX {
             used = used + 1;
         }
         j = j + 1;
     }
     tc_check(used == 3, 31);
-    dw_poll(sk_now_ms() + DW_HS_MS + 1000);
+    dw_poll(mem_add(mem_add(sk_now_ms(), DW_HS_MS), 1000));
     used = 0;
     j = 0;
     while j < DW_MAX fuel DW_MAX {
-        if dw_st[j] != DW_FREE {
+        if dw_st[j] != DW_FREE && used < DW_MAX {
             used = used + 1;
         }
         j = j + 1;
@@ -500,7 +650,7 @@ fn tc_silent() -> u64 {
 fn tc_free_ports(pid: u64) -> u64 {
     let k = 0;
     while k < 3500 fuel 3500 {
-        let p = 24000 + ((pid + k) % 3500) * 2;
+        let p = 24000 + ((pid % 3500 + k) % 3500) * 2;
         let a = sk_listen(0x7f000001, p);
         let b = sk_listen(0x7f000001, p + 1);
         if a != U64_ALL {
@@ -523,7 +673,7 @@ fn tc_outbound() -> u64 {
     let lfd = sk_listen(0x7f000001, port);
     tc_check(lfd != U64_ALL, 40);
     tc_key(bufaddr(tc_priv), 9);
-    let pub = arena_alloc(64);
+    let pub = rt_alloc(64);
     ei_pub(bufaddr(tc_priv), pub);
     let cfg = bufaddr(tc_cfg);
     let p = cfg;
@@ -533,23 +683,21 @@ fn tc_outbound() -> u64 {
     rx_cp(p + 5, bufaddr(dw_w_enode), 8);
     dw_tohex(pub, 64, p + 13);
     rx_cp(p + 141, w, 0);
-    let q = p + 141;
-    store8(q, '@');
-    rx_cp(q + 1, bufaddr(tc_ip), 9);
-    q = q + 10;
-    store8(q, ':');
-    let k = 1;
+    store8(p + 141, '@');
+    rx_cp(p + 142, bufaddr(tc_ip), 9);
+    store8(p + 151, ':');
     let d = 10000;
-    while d > 0 fuel 5 {
-        store8(q + k, '0' + port / d % 10);
-        k = k + 1;
+    let j = 0;
+    while j < 5 && d > 0 fuel 5 {
+        store8(p + 152 + j, '0' + port / d % 10);
+        j = j + 1;
         d = d / 10;
     }
-    store8(q + k, 0);
-    tc_check(tc_line(cfg) == 0 && dw_nt == 1, 41);
+    store8(p + 152 + j, 0);
+    tc_check(tc_line(cfg, 512) == 0 && dw_nt == 1, 41);
     let out0 = dw_n_out;
     dw_poll(sk_now_ms());
-    tc_check(dw_n_out == out0 + 1, 42);
+    tc_check(dw_n_out == mem_add(out0, 1), 42);
     // the dial arrives within 5 s, or the check fails (never a blocking
     // accept that no dial will end)
     if sk_wait(lfd, 5000) != 1 {
@@ -559,24 +707,27 @@ fn tc_outbound() -> u64 {
     }
     let fd = sk_accept(lfd);
     tc_check(fd != U64_ALL, 43);
-    let c = rx_new(bufaddr(tc_priv), 0);
+    let c = tc_conn(bufaddr(tc_priv), bufaddr(tc_nokey));
     tc_key(bufaddr(tc_eph), 77);
     tc_key(bufaddr(tc_eph) + 32, 78);
     rx_set_eph(c, bufaddr(tc_eph), bufaddr(tc_eph) + 32);
+    if tc_b == 0 {
+        return 0;
+    }
     let b = tc_b;
     let ok = tc_pump(fd) == 1 && sk_read_exact(fd, b, 2, 2000) == 0;
     let sz = (load8(b) << 8) | load8(b + 1);
-    ok = ok && sk_read_exact(fd, b + 2, sz, 2000) == 0 && rx_read_auth(c, b, sz + 2) == 0;
+    ok = ok && sz <= TC_BN - 2 && sk_read_exact(fd, b + 2, sz, 2000) == 0 && rx_read_auth(c, b, sz + 2) == 0;
     tc_check(ok && dw_eq(c + RX_RPUB, bufaddr(dw_pub), 64) == 1, 44);
     tc_key(bufaddr(tc_rnd), 79);
     let n = rx_ack(c, bufaddr(tc_rnd), 50);
     sk_write_all(fd, c + RX_ACK, n);
-    n = dp_hello(b, c + RX_PUB);
+    n = tc_short(dp_hello(b, c + RX_PUB));
     dp_send(c, fd, 0, b, n);
-    tc_check(tc_recv(c, fd) == 0 && dp_read_hello(dp_msg, dp_n) == 0, 45);
+    tc_check(tc_recv(c, fd) == 0 && tc_hello_in() == 0, 45);
     store64(c + RX_SNAPPY, 1);
     let fh = fi_compute(bufaddr(tc_gen), 0, 0, sk_now_ms() / 1000);
-    n = dp_status(b, 4217, bufaddr(tc_gen), bufaddr(tc_gen), fh, fi_next);
+    n = tc_short(dp_status(b, 4217, bufaddr(tc_gen), bufaddr(tc_gen), fh, fi_next));
     dp_send(c, fd, 0x10, b, n);
     tc_check(tc_recv(c, fd) == 0x10, 46);
     let t = 0;
@@ -587,8 +738,8 @@ fn tc_outbound() -> u64 {
     }
     tc_check(dw_n_live == 1, 47);
     // connected: no second dial, even past the redial period
-    dw_poll(sk_now_ms() + DW_DIAL_MS + 100);
-    tc_check(dw_n_out == out0 + 1, 48);
+    dw_poll(mem_add(mem_add(sk_now_ms(), DW_DIAL_MS), 100));
+    tc_check(dw_n_out == mem_add(out0, 1), 48);
     // the peer gone and its listener closed: a redial is refused, and
     // counts as a failed dial, not a bad peer
     sys_close(fd);
@@ -602,7 +753,7 @@ fn tc_outbound() -> u64 {
         sk_sleep_ms(1);
         t = t + 1;
     }
-    tc_check(dw_n_dfail == f0 + 1 && dw_n_bad == b0, 49);
+    tc_check(dw_n_dfail == mem_add(f0, 1) && dw_n_bad == b0, 49);
     return 0;
 }
 
@@ -624,7 +775,7 @@ fn tc_rate() -> u64 {
 var tc_ip: [u8; 16] = "127.0.0.1";
 
 fn main() -> u64 {
-    tc_b = arena_alloc(65536);
+    tc_b = rt_alloc(TC_BN);
     let i = 0;
     while i < 41 fuel 41 {
         tc_txa[i] = (i * 13 + 1) & 255;
@@ -644,13 +795,13 @@ fn main() -> u64 {
     let pid = syscall6(39, 0, 0, 0, 0, 0, 0);
     tc_port = tc_free_ports(pid);
     tc_cfg_num('p', 'o', 'r', 't', tc_port);
-    tc_line(bufaddr(tc_fk));
+    tc_line(bufaddr(tc_fk), 32);
     tc_check(dw_start(bufaddr(tc_gen), 4217) == 0 && dw_on == 1 && dw_net == 4217, 7);
     tc_inbound();
     tc_silent();
     tc_outbound();
     tc_rate();
-    syscall6(87, bufaddr(tc_kpath), 0, 0, 0, 0, 0);
+    tc_unlink(bufaddr(tc_kpath));
     put_num(tc_pass);
     put(' ');
     put('o');
@@ -664,4 +815,3 @@ fn main() -> u64 {
 }
 
 var tc_fk: [u8; 32] = "forks 0 t0,t1,b0";
-@legacy;

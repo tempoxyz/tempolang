@@ -8,8 +8,8 @@
 // before get_hex stores past it.
 
 var nh_rng: u64;
-var nh_out: u64;
-var nh_ref: u64;
+var nh_out: [u8; 256];
+var nh_ref: [u8; 256];
 
 fn nh_next() -> u64 {
     nh_rng = wadd(wmul(nh_rng, 6364136223846793005), 1442695040888963407);
@@ -28,71 +28,82 @@ fn nh_digit(v: u64, style: u64) -> u64 {
 
 // One case: align, prefix 0x?, n digits in style, terminator kind; 0 if ok.
 fn nh_case(align: u64, pfx: u64, n: u64, style: u64, term: u64) -> u64 {
-    in_len = 0;
+    if align > 16 || n > 160 {
+        return 5;
+    }
+    let m = 0;
     let i = 0;
     while i < align fuel 16 {
-        inb[in_len] = ' ';
-        in_len = in_len + 1;
+        inb[m] = ' ';
+        m = m + 1;
         i = i + 1;
     }
     if pfx == 1 {
-        inb[in_len] = '0';
-        inb[in_len + 1] = 'x';
-        in_len = in_len + 2;
+        inb[m] = '0';
+        inb[m + 1] = 'x';
+        m = m + 2;
     }
     i = 0;
+    let hi = 0;
     while i < n fuel 160 {
         let v = nh_next() % 16;
         if i % 2 == 0 {
-            store8(nh_ref + i / 2, v * 16);
+            hi = v * 16;
+            nh_ref[i / 2] = hi;
         } else {
-            store8(nh_ref + i / 2, load8(nh_ref + i / 2) + v);
+            nh_ref[i / 2] = (hi & 240) + v;
         }
-        inb[in_len] = nh_digit(v, style);
-        in_len = in_len + 1;
+        inb[m] = nh_digit(v, style);
+        m = m + 1;
         i = i + 1;
     }
     if term == 1 {
-        inb[in_len] = ' ';
-        in_len = in_len + 1;
-        inb[in_len] = 'x';
-        in_len = in_len + 1;
+        inb[m] = ' ';
+        m = m + 1;
+        inb[m] = 'x';
+        m = m + 1;
     } else if term == 2 {
-        inb[in_len] = '\n';
-        in_len = in_len + 1;
+        inb[m] = '\n';
+        m = m + 1;
     }
+    in_len = m;
     ip = 0;
     // cap is the token's own length: get_hex fills it and stores nothing past it
-    store8(nh_out + n / 2, 0xa5);
-    let got = get_hex(nh_out, n / 2);
-    if got != n / 2 {
+    let h = n / 2;
+    nh_out[h] = 0xa5;
+    let got = get_hex(bufaddr(nh_out), h);
+    if got != h {
         return 1;
     }
-    if load8(nh_out + n / 2) != 0xa5 {
+    if nh_out[h] != 0xa5 {
         return 4;
     }
     i = 0;
-    while i < n / 2 fuel 80 {
-        if load8(nh_out + i) != load8(nh_ref + i) {
+    while i < h fuel 80 {
+        if nh_out[i] != nh_ref[i] {
             return 2;
         }
         i = i + 1;
     }
     // the token's end is where the next read starts
-    if term == 1 && inb[ip] != ' ' {
-        return 3;
+    if term == 1 {
+        let p = ip;
+        if p >= IN_CAP {
+            return 3;
+        }
+        if inb[p] != ' ' {
+            return 3;
+        }
     }
     return 0;
 }
 
 fn main() -> u64 {
-    nh_out = arena_alloc(256);
-    nh_ref = arena_alloc(256);
     if argc() == 2 {
         read_in();
         ip = 0;
         get_tag();
-        get_hex(nh_out, 256);
+        get_hex(bufaddr(nh_out), 256);
         return 0;
     }
     // "long 20": the token into a 20-byte destination (exit 5 past it)
@@ -100,7 +111,7 @@ fn main() -> u64 {
         read_in();
         ip = 0;
         get_tag();
-        if get_hex(nh_out, 20) > 20 {
+        if get_hex(bufaddr(nh_out), 20) > 20 {
             return 1;
         }
         return 0;
@@ -117,7 +128,9 @@ fn main() -> u64 {
                 let e = 0;
                 if n > 0 || k / 6 != 1 {
                     e = nh_case(align, k % 2, n, (k / 2) % 3, k / 6);
-                    cases = cases + 1;
+                    if cases < 1000000 {
+                        cases = cases + 1;
+                    }
                 }
                 if e != 0 {
                     put_num(n);
@@ -142,4 +155,3 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@legacy;
