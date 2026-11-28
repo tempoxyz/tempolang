@@ -2169,6 +2169,7 @@ fn pr_preclassify(ts_ms: u64, max_ms: u64) -> u64 {
     return n;
 }
 
+// @budget(stage=select.pick, us_tx=0.1, ratchet=0.9, field=PP.sel_us-P.cls_us-P.merge_us|P.s*1000-P.cls_us-P.merge_us, per=PP.nt)
 fn pr_select(ts_ms: u64, view: u64) -> u64 {
     pr_nsel = 0;
     pr_ccgen = pr_ccgen + 1;            // a new parent: no cached balance holds

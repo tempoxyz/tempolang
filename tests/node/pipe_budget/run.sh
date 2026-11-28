@@ -40,7 +40,7 @@ awk '$1 == "total" { t = $NF + 0 } END { exit !(t > 0 && t <= 10) }' "$T/out" ||
 pass "list (every stage on its function, targets <= 10 us/tx)"
 
 $B --strict "$D/load_d3pk.log" "$D/bench_d3pp.log" > "$T/out" 2>&1 || die "fixture over a ratchet"
-grep -q '^budget: PASS (14 stages within their ratchets)$' "$T/out" || die "fixture: not every stage measured"
+grep -q '^budget: PASS (15 stages within their ratchets)$' "$T/out" || die "fixture: not every stage measured"
 pass "fixture within every ratchet"
 $B --gap "$D/load_d3pk.log" "$D/bench_d3pp.log" > "$T/out" 2>&1 || die "gap"
 grep -q '^total ' "$T/out" && grep -q '^execute ' "$T/out" || die "gap: no table"

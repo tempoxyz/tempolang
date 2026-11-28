@@ -49,6 +49,7 @@ and sd.
 | select | pp_xbegin (pipe.tl) | PP sel_us (P s= x 1000 in older logs) / PP nt | 0.5 | 16 | 13.09 / 8.05 / 8.35 |
 | select.merge | pp_xbegin | P merge_us / PP nt | 0.3 | 12.5 | 10.31 / 6.08 / 7.51 |
 | select.cls | pp_xbegin | P cls_us / PP nt | 0.1 | 4.0 | 3.19 / 0.03 / 0.16 |
+| select.pick | pr_select (propose.tl: the selection's own walk) | PP sel_us (P s= x 1000) - P cls_us - P merge_us / PP nt | 0.1 | 0.9 | 0.30 / 0.71 / - (the fixture's two runs) |
 | execute | pp_xbuild (pipe.tl) | PP exe_us (P x= x 1000) / PP nt | 5.0 | 26 | 16.43 / 21.58 / 20.49 |
 | post | pp_post (pipe.tl) | PP dfr_us + psl_us / PP nt | 0.5 | 0.35 | - / 0.28 / 0.27 |
 | attach | pp_attach (pipe.tl) | P root_us / P t | 0.3 | 5.3 | 4.38 / 3.24 / 1.68 |
