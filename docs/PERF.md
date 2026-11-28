@@ -392,6 +392,89 @@ Where the time goes (Nov 15-16 profiles; builder stages and the landed interval 
   past 4 cores (Moderato: 1,033 / 1,618 / 1,819 / 1,900 / 1,912 Mgas/s at
   1 / 2 / 4 / 8 / 16 cores, 1,260 at 48).
 
+## Perf: intake
+
+The RPC intake lane (docs/ENGINE.md: front worker plus admission, the
+largest CPU item). Box: an m4-metal-large (AMD EPYC
+9124, 16 cores / 32 CPUs, performance governor, kernel 7.0), Nov 28, on main
+56fd043.
+
+Changes (node/rpc_json.tl):
+
+- rq_hex decodes a raw transaction's hex sixteen digits a step: rq_hex8 is
+  a branch-free SWAR decode of eight digits in a word (each range checked by
+  where an add sets a byte's top bit, letters folded with | 0x20, the
+  nibble as (c & 15) + 9 * bit 6, packed with three shift-and-mask steps);
+  the byte loop only takes the tail. rq_hex8 was checked against hex_val
+  for every byte value at every position of the word (a mutant fails it).
+- rj_hex writes eight bytes as sixteen hex digits a step: rj_hex4 spreads
+  four bytes' nibbles into 16-bit lanes and adds '0', plus 39 where a digit
+  is above 9. Every hex answer goes through it (the transaction hash of
+  eth_sendRawTransaction, blocks, receipts, logs); checked the same way.
+
+Both stay checked (no new @trusted, no @legacy); the region checker proves
+their loads and stores only in its own forms (i < d && d - i >= 16 as the
+loop condition, the existing break guard on the output offset): i + 16 <= d
+is error 65.
+
+decode_bench (scripts/engine/decode_bench.sh, CPU 4, N=20000, RUNS=7, best
+ns per tx, interleaved invocations):
+
+| stage | main 56fd043 | + rq_hex8 | + rj_hex4 |
+|---|---|---|---|
+| hex (rq_hex, 514 digits) | 1,539 / 1,543 / 1,534 | 407 / 418 / 404 | |
+| answer (rj_* + head) | 503 / 504 / 503 | | 235 / 235 / 235 |
+| front worker phase 1 (fw_rpc 1, with batched recovery) | 14,195 / 14,189 / 14,211 | 13,034 / 13,014 / 13,041 | |
+| front worker phases 1+2 | 15,729 / 15,732 / 15,739 | 14,610 / 14,595 / 14,617 | 14,305 / 14,364 |
+| 100-call batches, phases 1+2 | 16,680 / 16,682 / 16,688 | 15,561 / 15,550 / 15,568 | 15,381 |
+| total 1-9 (b256) | 14,498 / 14,519 / 14,514 | 13,411 / 13,422 / 13,429 | 13,318 |
+
+Every pass checked hex against the input bytes, the senders and the staged
+hash (fail=0) and the answer bytes (answer0 identical). The rj_hex4 column
+keeps only the A/B rounds that ran while the lone A/B below was not signing
+(its blast signs on every CPU, CPU 4 too, and doubled some passes of both
+arms); the answer stage was lower in all six pairs (-127 to -306 ns).
+
+Landed, scripts/bench-box/ab.sh MODES=lone N=3 (one validator, TL_MEMPOOL=0,
+LONE_CPUS=8-15, LOAD_CPUS=0-3,16-19, 50,000 tx/s offered from 48 senders),
+every run valid (conflicts 0, fail 0):
+
+- main vs + rq_hex8: 26,389.7 ±257.1 -> 26,828.0 ±164.4 tx/s (+1.66%, CI
+  [-330.6, 1,207.3], noise). Lone mode is bound by the build path (p50
+  build ~205 ms for ~13.5k txs a block), not by intake.
+- main vs + rq_hex8 + rj_hex4: 26,273.0 ±262.2 -> 26,600.3 ±133.2 tx/s
+  (+1.25%, CI [-417.5, 1,072.2], noise).
+
+Rejected (perf-intake-dev, not published): string scans four words a step
+(rq_plain_run in rq_str_end_i and rq_skip_i): json 1,050 -> 1,678 ns/tx, a
+loss (the checked form's guards per word cost more than the scan saved);
+the staged transaction hashes taken per loop with keccak256_many
+(fw_kq / fw_khash): no gain in the driver's 100-call batches.
+
+Where a front worker's CPU goes under load (perf -g at 499 Hz on the
+validator CPUs through one lone run with + rq_hex8, symbols from tlc build0
+syms): fw_parse 79.6% inclusive (11.0% self), rpc_handle 49.2%, recovery
+(fw_sender -> ec_recover_batch) 21-25%, fw_hold 20.5% (8.6% self: whenever
+the hold word is set it runs rwp_has(body, "eth_send"), a byte-by-byte
+search of the whole ~700-byte body that fw_parse has just run),
+kernel 17.4%, rq_skip_i 12.6% (the params array is skipped three times: rq_get
+of id, rq_get of params, rq_elems), fw_hline 11.5% (each header found by
+walking the head and calling rh_ieq at every newline), rq_hex 1.0%. The
+mempool process's thread: 60.8% kernel, node_intake 55.3% inclusive,
+imp_now_us 13.1% (a clock read per poll); the recovery workers 84% kernel.
+
+Next, by that profile: (1) fw_parse's snd passed to fw_hold, and rwp_has
+anchored on a needle byte hex never holds ('t' of "eth_send", '_') with a
+SWAR scan: ~20% of a front worker; (2) one header pass recording
+Content-Length, Connection and Upgrade (fw_hline 11.5%); (3) one JSON pass
+keeping each top-level key's value span, so params is skipped once
+(rq_skip_i 12.6%); (4) the mempool thread's clock reads and kernel time;
+(5) syscalls: ~12 us a request on this kernel (decode_bench SYS=1:
+epoll_wait 596 ns, epoll_ctl 555, futex wake 576, the send/read loop 15.3
+us per five calls) against ~14.6 us of user work, so io_uring with batched
+sends is the largest remaining item after recovery.
+
+
 ## Backlog
 
 Ranked by expected gain x confidence / cost. L = landed tx/s, R = replay.
