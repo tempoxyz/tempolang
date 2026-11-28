@@ -85,6 +85,10 @@ const RD_CPS = 41;              // first checkpoint state
 const RD_LIVE = 24;             // pending blocks at most
 const RD_NONE = 18446744073709551615;
 
+const RD_NST = 49;              // model states
+const RD_MN = 79380;            // RD_W * RD_NST
+
+const RD_E_IDX = 75;            // exit: a model word index outside rd_m
 var rd_m: [u64; 79380];         // 49 states of RD_W words
 var rd_tst: [u64; 40];          // 0 free, 1 open, 2 sealed
 var rd_tpar: [u64; 40];
@@ -113,7 +117,6 @@ var rd_zero: [u8; 32];
 var rd_hka: [u8; 384];          // keccak of each address
 var rd_hks: [u8; 768];          // keccak of each slot key
 var rd_seen: [u64; 288];
-var rd_arg: [u8; 64];
 var rd_text: [u8; 256] = "v3_rt_dst seed=| steps=| blocks=| commits=| drops=| aborts=| reverts=| evicted=| reads=| fail=|mismatch step=| kind=| acct=| slot=| got=| want=| tip=| open=| wscans=|";
 
 fn rd_say(id: u64) -> u64 {
@@ -142,17 +145,21 @@ fn rd_saynum(id: u64, v: u64) -> u64 {
     return put_num(v);
 }
 
+// Argument i's decimal digits (its first 32 bytes), d when there is none.
 fn rd_argn(i: u64, d: u64) -> u64 {
     if argc() <= i {
         return d;
     }
-    let n = argv(i, rd_arg, 0, 32);
+    let n = sys_argv_raw(i);
+    if n > 32 {
+        n = 32;
+    }
     let v = 0;
     let j = 0;
     while j < n fuel 64 {
-        let c = rd_arg[j];
+        let c = sys_arg[j];
         if c >= '0' && c <= '9' {
-            v = v * 10 + c - '0';
+            v = wadd(wmul(v, 10), c - '0');
         }
         j = j + 1;
     }
@@ -176,12 +183,28 @@ fn rd_below(n: u64) -> u64 {
 
 // --- the model ----------------------------------------------------------------------
 
+// Model word k (halts outside rd_m).
+fn rd_mg(k: u64) -> u64 {
+    if k >= RD_MN {
+        return pf_halt(RD_E_IDX);
+    }
+    return rd_m[k];
+}
+
+fn rd_ms(k: u64, v: u64) -> u64 {
+    if k >= RD_MN {
+        return pf_halt(RD_E_IDX);
+    }
+    rd_m[k] = v;
+    return 0;
+}
+
 fn rd_aw(s: u64, i: u64) -> u64 {
-    return s * RD_W + i * RD_AWD;
+    return wadd(wmul(s, RD_W), wmul(i, RD_AWD));
 }
 
 fn rd_sw(s: u64, i: u64, j: u64) -> u64 {
-    return s * RD_W + RD_SW0 + (i * RD_NS + j) * 4;
+    return wadd(wadd(wmul(s, RD_W), RD_SW0), wmul(wadd(wmul(i, RD_NS), j), 4));
 }
 
 // The model state the current position sees.
@@ -196,9 +219,14 @@ fn rd_cur() -> u64 {
 }
 
 fn rd_copy(d: u64, s: u64) -> u64 {
+    if d >= RD_NST || s >= RD_NST {
+        return pf_halt(RD_E_IDX);
+    }
+    let dw = d * RD_W;
+    let sw = s * RD_W;
     let k = 0;
     while k < RD_W fuel 1620 {
-        rd_m[d * RD_W + k] = rd_m[s * RD_W + k];
+        rd_m[dw + k] = rd_m[sw + k];
         k = k + 1;
     }
     return 0;
@@ -207,17 +235,22 @@ fn rd_copy(d: u64, s: u64) -> u64 {
 // The flag words of state s: account i (1 written in this block, 2
 // destroyed in it), slot (i, j) (1 written).
 fn rd_fa(s: u64, i: u64) -> u64 {
-    return s * RD_W + RD_FL + i;
+    return wadd(wadd(wmul(s, RD_W), RD_FL), i);
 }
 
 fn rd_fs(s: u64, i: u64, j: u64) -> u64 {
-    return s * RD_W + RD_FL + RD_NA + i * RD_NS + j;
+    return wadd(wadd(wmul(s, RD_W), RD_FL + RD_NA), wadd(wmul(i, RD_NS), j));
 }
 
+
 fn rd_clrfl(s: u64) -> u64 {
+    if s >= RD_NST {
+        return pf_halt(RD_E_IDX);
+    }
+    let sw = s * RD_W;
     let k = RD_FL;
     while k < RD_W fuel 300 {
-        rd_m[s * RD_W + k] = 0;
+        rd_m[sw + k] = 0;
         k = k + 1;
     }
     return 0;
@@ -227,53 +260,53 @@ fn rd_clrfl(s: u64) -> u64 {
 // (3/8, few distinct), or random.
 fn rd_rword(m: u64) -> u64 {
     let r = rd_below(8);
-    rd_m[m] = 0;
-    rd_m[m + 1] = 0;
-    rd_m[m + 2] = 0;
-    rd_m[m + 3] = 0;
+    rd_ms(m, 0);
+    rd_ms(wadd(m, 1), 0);
+    rd_ms(wadd(m, 2), 0);
+    rd_ms(wadd(m, 3), 0);
     if r >= 3 && r < 6 {
-        rd_m[m + 3] = 1 + rd_below(5);
+        rd_ms(wadd(m, 3), 1 + rd_below(5));
     }
     if r >= 6 {
-        rd_m[m] = rd_rand();
-        rd_m[m + 1] = rd_rand();
-        rd_m[m + 2] = rd_rand();
-        rd_m[m + 3] = rd_rand();
+        rd_ms(m, rd_rand());
+        rd_ms(wadd(m, 1), rd_rand());
+        rd_ms(wadd(m, 2), rd_rand());
+        rd_ms(wadd(m, 3), rd_rand());
     }
     return 0;
 }
 
-fn rd_setw(m: u64, p: u64) -> u64 {
-    rd_m[m] = load64(p);
-    rd_m[m + 1] = load64(p + 8);
-    rd_m[m + 2] = load64(p + 16);
-    rd_m[m + 3] = load64(p + 24);
+@span(p, 32) fn rd_setw(m: u64, p: u64) -> u64 {
+    rd_ms(m, pf_r64(p, 32, 0));
+    rd_ms(wadd(m, 1), pf_r64(p, 32, 8));
+    rd_ms(wadd(m, 2), pf_r64(p, 32, 16));
+    rd_ms(wadd(m, 3), pf_r64(p, 32, 24));
     return 0;
 }
 
 fn rd_zw(m: u64) -> u64 {
-    rd_m[m] = 0;
-    rd_m[m + 1] = 0;
-    rd_m[m + 2] = 0;
-    rd_m[m + 3] = 0;
+    rd_ms(m, 0);
+    rd_ms(wadd(m, 1), 0);
+    rd_ms(wadd(m, 2), 0);
+    rd_ms(wadd(m, 3), 0);
     return 0;
 }
 
 // rd_bb + off := model words m..m+3
 fn rd_tobb(off: u64, m: u64) -> u64 {
-    let p = bufaddr(rd_bb) + off;
-    store64(p, rd_m[m]);
-    store64(p + 8, rd_m[m + 1]);
-    store64(p + 16, rd_m[m + 2]);
-    store64(p + 24, rd_m[m + 3]);
+    let p = bufaddr(rd_bb);
+    pf_w64(p, 128, off, rd_mg(m));
+    pf_w64(p, 128, wadd(off, 8), rd_mg(wadd(m, 1)));
+    pf_w64(p, 128, wadd(off, 16), rd_mg(wadd(m, 2)));
+    pf_w64(p, 128, wadd(off, 24), rd_mg(wadd(m, 3)));
     return 0;
 }
 
-fn rd_eqw(p: u64, m: u64) -> u64 {
-    if load64(p) != rd_m[m] || load64(p + 8) != rd_m[m + 1] {
+@span(p, 32) fn rd_eqw(p: u64, m: u64) -> u64 {
+    if pf_r64(p, 32, 0) != rd_mg(m) || pf_r64(p, 32, 8) != rd_mg(wadd(m, 1)) {
         return 0;
     }
-    if load64(p + 16) != rd_m[m + 2] || load64(p + 24) != rd_m[m + 3] {
+    if pf_r64(p, 32, 16) != rd_mg(wadd(m, 2)) || pf_r64(p, 32, 24) != rd_mg(wadd(m, 3)) {
         return 0;
     }
     return 1;
@@ -297,7 +330,7 @@ fn rd_nsealed() -> u64 {
     let i = 0;
     while i < RD_MB fuel 40 {
         if rd_tst[i] == 2 {
-            n = n + 1;
+            n = wadd(n, 1);
         }
         i = i + 1;
     }
@@ -327,7 +360,7 @@ fn rd_pick() -> u64 {
 // --- mismatches ---------------------------------------------------------------------
 
 fn rd_bad(kind: u64, a: u64, s: u64, got: u64, want: u64) -> u64 {
-    rd_fail = rd_fail + 1;
+    rd_fail = wadd(rd_fail, 1);
     if rd_fail <= 8 {
         rd_saynum(10, rd_step);
         rd_saynum(11, kind);
@@ -345,12 +378,17 @@ fn rd_bad(kind: u64, a: u64, s: u64, got: u64, want: u64) -> u64 {
 
 // --- the table, filled from the committed state (the store) --------------------------
 
-fn rd_ap(i: u64) -> u64 {
-    return bufaddr(rd_addr) + 32 * i;
+@span(return, 32) fn rd_ap(i: u64) -> u64 {
+    return mpt_sl(bufaddr(rd_addr), 384, wmul(32, i), 32);
 }
 
-fn rd_sp(j: u64) -> u64 {
-    return bufaddr(rd_slot) + 32 * j;
+@span(return, 32) fn rd_sp(j: u64) -> u64 {
+    return mpt_sl(bufaddr(rd_slot), 768, wmul(32, j), 32);
+}
+
+// rd_bb[off..off + 32)
+@span(return, 32) fn rd_bbp(off: u64) -> u64 {
+    return mpt_sl(bufaddr(rd_bb), 128, off, 32);
 }
 
 fn rd_aentry(i: u64) -> u64 {
@@ -359,20 +397,19 @@ fn rd_aentry(i: u64) -> u64 {
         return e;
     }
     let b = rd_aw(0, i);
-    rd_tobb(0, b + 2);
-    rd_tobb(32, b + 6);
-    rd_tobb(64, b + 10);
+    rd_tobb(0, wadd(b, 2));
+    rd_tobb(32, wadd(b, 6));
+    rd_tobb(64, wadd(b, 10));
     let srne = 1;
     let j = 0;
     while j < RD_NS fuel 24 {
         let m = rd_sw(0, i, j);
-        if (rd_m[m] | rd_m[m + 1] | rd_m[m + 2] | rd_m[m + 3]) != 0 {
+        if (rd_mg(m) | rd_mg(wadd(m, 1)) | rd_mg(wadd(m, 2)) | rd_mg(wadd(m, 3))) != 0 {
             srne = 2;
         }
         j = j + 1;
     }
-    let bb = bufaddr(rd_bb);
-    return v3t_afill(v3t_own(0), rd_ap(i), rd_m[b], rd_m[b + 1], bb, bb + 32, bb + 64, srne);
+    return v3t_afill(v3t_own(0), rd_ap(i), rd_mg(b), rd_mg(wadd(b, 1)), rd_bbp(0), rd_bbp(32), rd_bbp(64), srne);
 }
 
 fn rd_sentry(i: u64, j: u64) -> u64 {
@@ -390,7 +427,7 @@ fn rd_sentry(i: u64, j: u64) -> u64 {
         v3t_sfind(rd_ap(i2), rd_sp(j2));
     }
     rd_tobb(96, rd_sw(0, i, j));
-    return v3t_sfill(v3t_own(0), a, rd_ap(i), rd_sp(j), bufaddr(rd_bb) + 96);
+    return v3t_sfill(v3t_own(0), a, rd_ap(i), rd_sp(j), rd_bbp(96));
 }
 var rd_rng2: u64;
 
@@ -414,22 +451,22 @@ fn rd_chk_acct(i: u64) -> u64 {
     let o = bufaddr(rd_out);
     v3t_aget(e, o);
     let b = rd_aw(s, i);
-    let ex = rd_m[b];
-    rd_reads = rd_reads + 1;
-    if load64(o) != ex {
-        rd_bad(1, i, 0, load64(o), ex);
+    let ex = rd_mg(b);
+    rd_reads = wadd(rd_reads, 1);
+    if pf_r64(o, 112, 0) != ex {
+        rd_bad(1, i, 0, pf_r64(o, 112, 0), ex);
     }
-    if load64(o + 8) != rd_m[b + 1] {
-        rd_bad(2, i, 0, load64(o + 8), rd_m[b + 1]);
+    if pf_r64(o, 112, 8) != rd_mg(wadd(b, 1)) {
+        rd_bad(2, i, 0, pf_r64(o, 112, 8), rd_mg(wadd(b, 1)));
     }
-    if rd_eqw(o + 16, b + 2) == 0 {
-        rd_bad(3, i, 0, load64(o + 40), rd_m[b + 5]);
+    if rd_eqw(mpt_sl(o, 112, 16, 32), wadd(b, 2)) == 0 {
+        rd_bad(3, i, 0, pf_r64(o, 112, 40), rd_mg(wadd(b, 5)));
     }
-    if ex == 1 && rd_eqw(o + 48, b + 6) == 0 {
-        rd_bad(4, i, 0, load64(o + 72), rd_m[b + 9]);
+    if ex == 1 && rd_eqw(mpt_sl(o, 112, 48, 32), wadd(b, 6)) == 0 {
+        rd_bad(4, i, 0, pf_r64(o, 112, 72), rd_mg(wadd(b, 9)));
     }
-    if rd_eqw(o + 80, b + 10) == 0 {
-        rd_bad(5, i, 0, load64(o + 104), rd_m[b + 13]);
+    if rd_eqw(mpt_sl(o, 112, 80, 32), wadd(b, 10)) == 0 {
+        rd_bad(5, i, 0, pf_r64(o, 112, 104), rd_mg(wadd(b, 13)));
     }
     let x = v3t_aexists(e);
     if x != ex {
@@ -439,7 +476,7 @@ fn rd_chk_acct(i: u64) -> u64 {
     if sr == 1 && rd_cempty(i) == 0 {
         rd_bad(8, i, 0, sr, 2);
     }
-    if rd_below(6) == 0 && rd_eq32(v3t_ahk(e), bufaddr(rd_hka) + 32 * i) == 0 {
+    if rd_below(6) == 0 && rd_eq32(v3t_ahk(e), mpt_sl(bufaddr(rd_hka), 384, wmul(32, i), 32)) == 0 {
         rd_bad(9, i, 0, 0, 1);
     }
     return 0;
@@ -450,7 +487,7 @@ fn rd_cempty(i: u64) -> u64 {
     let j = 0;
     while j < RD_NS fuel 24 {
         let m = rd_sw(0, i, j);
-        if (rd_m[m] | rd_m[m + 1] | rd_m[m + 2] | rd_m[m + 3]) != 0 {
+        if (rd_mg(m) | rd_mg(wadd(m, 1)) | rd_mg(wadd(m, 2)) | rd_mg(wadd(m, 3))) != 0 {
             return 0;
         }
         j = j + 1;
@@ -458,22 +495,16 @@ fn rd_cempty(i: u64) -> u64 {
     return 1;
 }
 
-fn rd_eq32(a: u64, b: u64) -> u64 {
-    if load64(a) != load64(b) || load64(a + 8) != load64(b + 8) {
-        return 0;
-    }
-    if load64(a + 16) != load64(b + 16) || load64(a + 24) != load64(b + 24) {
-        return 0;
-    }
-    return 1;
+@span(a, 32, b, 32) fn rd_eq32(a: u64, b: u64) -> u64 {
+    return v3t_eq32(a, 32, 0, b, 32, 0);
 }
 
 // The account index of the 20 bytes at p, RD_NA when none.
-fn rd_aidx(p: u64) -> u64 {
+@span(p, 20) fn rd_aidx(p: u64) -> u64 {
     let i = 0;
     while i < RD_NA fuel 12 {
         let a = rd_ap(i);
-        if load64(p) == load64(a) && load64(p + 8) == load64(a + 8) && (load64(p + 16) & 0xFFFFFFFF) == (load64(a + 16) & 0xFFFFFFFF) {
+        if pf_r64(p, 20, 0) == pf_r64(a, 32, 0) && pf_r64(p, 20, 8) == pf_r64(a, 32, 8) && pf_r32(p, 20, 16) == pf_r32(a, 32, 16) {
             return i;
         }
         i = i + 1;
@@ -481,7 +512,7 @@ fn rd_aidx(p: u64) -> u64 {
     return RD_NA;
 }
 
-fn rd_sidx(p: u64) -> u64 {
+@span(p, 32) fn rd_sidx(p: u64) -> u64 {
     let j = 0;
     while j < RD_NS fuel 24 {
         if rd_eq32(p, rd_sp(j)) == 1 {
@@ -518,12 +549,12 @@ fn rd_chk_lists(x: u64) -> u64 {
     let nk = 0;
     let i2 = 0;
     while i2 < RD_NA fuel 12 {
-        let fl = rd_m[rd_fa(s, i2)];
+        let fl = rd_mg(rd_fa(s, i2));
         if (fl & 1) != rd_seen[i2] {
             rd_bad(25, i2, x, rd_seen[i2], fl & 1);
         }
         if (fl & 2) == 2 {
-            nk = nk + 1;
+            nk = wadd(nk, 1);
         }
         i2 = i2 + 1;
     }
@@ -554,7 +585,7 @@ fn rd_chk_lists(x: u64) -> u64 {
     }
     k = 0;
     while k < 288 fuel 288 {
-        let fs = rd_m[s * RD_W + RD_FL + RD_NA + k];
+        let fs = rd_mg(wadd(wadd(wmul(s, RD_W), RD_FL + RD_NA), k));
         if fs != rd_seen[k] {
             rd_bad(29, k / RD_NS, k % RD_NS, rd_seen[k], fs);
         }
@@ -584,11 +615,11 @@ fn rd_chk_slot(i: u64, j: u64) -> u64 {
     let o = bufaddr(rd_o32);
     v3t_sget(e, o);
     let m = rd_sw(s, i, j);
-    rd_reads = rd_reads + 1;
+    rd_reads = wadd(rd_reads, 1);
     if rd_eqw(o, m) == 0 {
-        rd_bad(7, i, j, load64(o + 24) ^ load64(o), rd_m[m + 3] ^ rd_m[m]);
+        rd_bad(7, i, j, pf_r64(o, 32, 24) ^ pf_r64(o, 32, 0), rd_mg(wadd(m, 3)) ^ rd_mg(m));
     }
-    if rd_below(6) == 0 && rd_eq32(v3t_shs(e), bufaddr(rd_hks) + 32 * j) == 0 {
+    if rd_below(6) == 0 && rd_eq32(v3t_shs(e), mpt_sl(bufaddr(rd_hks), 768, wmul(32, j), 32)) == 0 {
         rd_bad(10, i, j, 0, 1);
     }
     return 0;
@@ -601,26 +632,30 @@ var rd_bo: [u8; 2560];
 fn rd_chk_batch() -> u64 {
     let kb = bufaddr(rd_bk);
     let n = 0;
-    while n < RD_NA + 4 fuel 16 {
+    while n < 16 fuel 16 {
+        let o = 20 * n;
         if n < RD_NA {
-            rlp_copy(kb + 20 * n, rd_ap(n), 20);
+            rlp_copy(mpt_sl(kb, 16384, o, 20), rd_ap(n), 20);
         } else {
-            store64(kb + 20 * n, rd_rand());
-            store64(kb + 20 * n + 8, rd_rand());
-            store64(kb + 20 * n + 12, rd_rand());
+            pf_w64(kb, 16384, o, rd_rand());
+            pf_w64(kb, 16384, o + 8, rd_rand());
+            pf_w64(kb, 16384, o + 12, rd_rand());
         }
         n = n + 1;
+    }
+    if n > 16 {
+        return pf_halt(RD_E_IDX);
     }
     let got = v3t_afind_many(kb, 20 * n, bufaddr(rd_bo), 2560);
     let want = 0;
     let k = 0;
     while k < n fuel 16 {
-        let e = v3t_afind(kb + 20 * k);
+        let e = v3t_afind(mpt_sl(kb, 16384, wmul(20, k), 20));
         if e != 0 {
-            want = want + 1;
+            want = wadd(want, 1);
         }
-        if load64(bufaddr(rd_bo) + 8 * k) != e {
-            rd_bad(23, k, 0, load64(bufaddr(rd_bo) + 8 * k), e);
+        if pf_r64(bufaddr(rd_bo), 2560, wmul(8, k)) != e {
+            rd_bad(23, k, 0, pf_r64(bufaddr(rd_bo), 2560, wmul(8, k)), e);
         }
         k = k + 1;
     }
@@ -634,33 +669,39 @@ fn rd_chk_batch() -> u64 {
     while c < 10 fuel 10 {
         let j = 0;
         while j < RD_NS fuel 24 {
-            rlp_copy(kb + 52 * n, rd_ap((i + c) % RD_NA), 20);
-            rlp_copy(kb + 52 * n + 20, rd_sp(j), 32);
-            n = n + 1;
+            let o = wmul(52, n);
+            rlp_copy(mpt_sl(kb, 16384, o, 20), rd_ap(wadd(i, c) % RD_NA), 20);
+            rlp_copy(mpt_sl(kb, 16384, wadd(o, 20), 32), rd_sp(j), 32);
+            n = wadd(n, 1);
             j = j + 1;
         }
         c = c + 1;
     }
     k = 0;
     while k < 7 fuel 7 {
-        rlp_copy(kb + 52 * n, rd_ap(k), 20);
-        store64(kb + 52 * n + 20, rd_rand());
-        store64(kb + 52 * n + 28, 0);
-        store64(kb + 52 * n + 36, 0);
-        store64(kb + 52 * n + 44, rd_rand());
-        n = n + 1;
+        let o = wmul(52, n);
+        rlp_copy(mpt_sl(kb, 16384, o, 20), rd_ap(k), 20);
+        pf_w64(kb, 16384, wadd(o, 20), rd_rand());
+        pf_w64(kb, 16384, wadd(o, 28), 0);
+        pf_w64(kb, 16384, wadd(o, 36), 0);
+        pf_w64(kb, 16384, wadd(o, 44), rd_rand());
+        n = wadd(n, 1);
         k = k + 1;
+    }
+    if n > 300 {
+        return pf_halt(RD_E_IDX);
     }
     got = v3t_sfind_many(kb, 52 * n, bufaddr(rd_bo), 2560);
     want = 0;
     k = 0;
-    while k < n fuel 320 {
-        let e = v3t_sfind(kb + 52 * k, kb + 52 * k + 20);
+    while k < n && k < 320 fuel 320 {
+        let o = wmul(52, k);
+        let e = v3t_sfind(mpt_sl(kb, 16384, o, 20), mpt_sl(kb, 16384, wadd(o, 20), 32));
         if e != 0 {
-            want = want + 1;
+            want = wadd(want, 1);
         }
-        if load64(bufaddr(rd_bo) + 8 * k) != e {
-            rd_bad(24, k, 0, load64(bufaddr(rd_bo) + 8 * k), e);
+        if pf_r64(bufaddr(rd_bo), 2560, wmul(8, k)) != e {
+            rd_bad(24, k, 0, pf_r64(bufaddr(rd_bo), 2560, wmul(8, k)), e);
         }
         k = k + 1;
     }
@@ -709,45 +750,44 @@ fn rd_chk_pos() -> u64 {
 // --- the open block's writes ----------------------------------------------------------
 
 fn rd_aput(i: u64) -> u64 {
-    let w = rd_open + 1;
+    let w = wadd(rd_open, 1);
     let b = rd_aw(w, i);
     let k = rd_below(4);
-    if rd_m[b] == 0 || k == 0 {
-        rd_m[b + 1] = rd_below(4);
-        rd_rword(b + 2);
-        rd_rword(b + 6);
-        rd_rword(b + 10);
+    if rd_mg(b) == 0 || k == 0 {
+        rd_ms(wadd(b, 1), rd_below(4));
+        rd_rword(wadd(b, 2));
+        rd_rword(wadd(b, 6));
+        rd_rword(wadd(b, 10));
     } else if k == 1 {
-        rd_m[b + 1] = rd_m[b + 1] + 1;
+        rd_ms(wadd(b, 1), wadd(rd_mg(wadd(b, 1)), 1));
     } else if k == 2 {
-        rd_rword(b + 2);
+        rd_rword(wadd(b, 2));
     } else {
-        rd_rword(b + 10);
+        rd_rword(wadd(b, 10));
         if rd_below(2) == 0 {
-            rd_rword(b + 6);
+            rd_rword(wadd(b, 6));
         }
     }
-    rd_m[b] = 1;
-    rd_m[rd_fa(w, i)] = rd_m[rd_fa(w, i)] | 1;
+    rd_ms(b, 1);
+    rd_ms(rd_fa(w, i), rd_mg(rd_fa(w, i)) | 1);
     let e = rd_aentry(i);
-    rd_tobb(0, b + 2);
-    rd_tobb(32, b + 6);
-    rd_tobb(64, b + 10);
-    let bb = bufaddr(rd_bb);
-    return v3t_aput(v3t_own(0), e, 1, rd_m[b + 1], bb, bb + 32, bb + 64);
+    rd_tobb(0, wadd(b, 2));
+    rd_tobb(32, wadd(b, 6));
+    rd_tobb(64, wadd(b, 10));
+    return v3t_aput(v3t_own(0), e, 1, rd_mg(wadd(b, 1)), rd_bbp(0), rd_bbp(32), rd_bbp(64));
 }
 
 fn rd_akill(i: u64) -> u64 {
-    let w = rd_open + 1;
+    let w = wadd(rd_open, 1);
     let b = rd_aw(w, i);
     let e = rd_aentry(i);
     v3t_akill(v3t_own(0), e, bufaddr(rd_che));
-    rd_m[rd_fa(w, i)] = 3;
-    rd_m[b] = 0;
-    rd_m[b + 1] = 0;
-    rd_zw(b + 2);
-    rd_setw(b + 6, bufaddr(rd_che));
-    rd_zw(b + 10);
+    rd_ms(rd_fa(w, i), 3);
+    rd_ms(b, 0);
+    rd_ms(wadd(b, 1), 0);
+    rd_zw(wadd(b, 2));
+    rd_setw(wadd(b, 6), bufaddr(rd_che));
+    rd_zw(wadd(b, 10));
     let j = 0;
     while j < RD_NS fuel 24 {
         rd_zw(rd_sw(w, i, j));
@@ -757,25 +797,25 @@ fn rd_akill(i: u64) -> u64 {
 }
 
 fn rd_sput(i: u64, j: u64) -> u64 {
-    let w = rd_open + 1;
+    let w = wadd(rd_open, 1);
     let b = rd_aw(w, i);
-    if rd_m[b] == 0 {
+    if rd_mg(b) == 0 {
         // the backend's touch before an sstore on an absent account
         let a = rd_aentry(i);
         v3t_aput(v3t_own(0), a, 1, 0, bufaddr(rd_zero), bufaddr(rd_che), bufaddr(rd_zero));
-        rd_m[rd_fa(w, i)] = rd_m[rd_fa(w, i)] | 1;
-        rd_m[b] = 1;
-        rd_m[b + 1] = 0;
-        rd_zw(b + 2);
-        rd_setw(b + 6, bufaddr(rd_che));
-        rd_zw(b + 10);
+        rd_ms(rd_fa(w, i), rd_mg(rd_fa(w, i)) | 1);
+        rd_ms(b, 1);
+        rd_ms(wadd(b, 1), 0);
+        rd_zw(wadd(b, 2));
+        rd_setw(wadd(b, 6), bufaddr(rd_che));
+        rd_zw(wadd(b, 10));
     }
     let m = rd_sw(w, i, j);
-    rd_m[rd_fs(w, i, j)] = 1;
+    rd_ms(rd_fs(w, i, j), 1);
     rd_rword(m);
     let e = rd_sentry(i, j);
     rd_tobb(96, m);
-    return v3t_sput(v3t_own(0), e, bufaddr(rd_bb) + 96);
+    return v3t_sput(v3t_own(0), e, rd_bbp(96));
 }
 
 fn rd_checkpoint() -> u64 {
@@ -783,8 +823,8 @@ fn rd_checkpoint() -> u64 {
         return 0;
     }
     rd_cpv[rd_cpn] = v3t_checkpoint();
-    rd_copy(RD_CPS + rd_cpn, rd_open + 1);
-    rd_cpn = rd_cpn + 1;
+    rd_copy(RD_CPS + rd_cpn, wadd(rd_open, 1));
+    rd_cpn = wadd(rd_cpn, 1);
     return 0;
 }
 
@@ -792,27 +832,31 @@ fn rd_revert() -> u64 {
     if rd_cpn == 0 {
         return 0;
     }
-    let k = rd_below(rd_cpn);
+    let k = rd_below(rd_cpn) % 8;      // rd_cpn <= 8: k unchanged
     let r = v3t_revert(v3t_own(0), rd_cpv[k]);
     if r != 0 {
         rd_bad(13, k, 0, r, 0);
     }
-    rd_copy(rd_open + 1, RD_CPS + k);
+    rd_copy(wadd(rd_open, 1), RD_CPS + k);
     rd_cpn = k + 1;
-    rd_reverts = rd_reverts + 1;
+    rd_reverts = wadd(rd_reverts, 1);
     return 0;
 }
 
 fn rd_seal() -> u64 {
+    let o = rd_open;
+    if o >= RD_MB {
+        return pf_halt(RD_E_IDX);
+    }
     if rd_below(4) == 0 {
-        rd_chk_lists(rd_open);
+        rd_chk_lists(o);
     }
     let x = v3t_seal();
-    if x != rd_open {
-        rd_bad(14, 0, 0, x, rd_open);
+    if x != o {
+        rd_bad(14, 0, 0, x, o);
     }
-    rd_tst[rd_open] = 2;
-    rd_tip = rd_open;
+    rd_tst[o] = 2;
+    rd_tip = o;
     rd_open = RD_NONE;
     rd_cpn = 0;
     return 0;
@@ -820,11 +864,15 @@ fn rd_seal() -> u64 {
 
 fn rd_abort() -> u64 {
     v3t_abort(v3t_own(0));
-    rd_tst[rd_open] = 0;
-    rd_tpar[rd_open] = RD_NONE;
+    let o = rd_open;
+    if o >= RD_MB {
+        return pf_halt(RD_E_IDX);
+    }
+    rd_tst[o] = 0;
+    rd_tpar[o] = RD_NONE;
     rd_open = RD_NONE;
     rd_cpn = 0;
-    rd_aborts = rd_aborts + 1;
+    rd_aborts = wadd(rd_aborts, 1);
     return 0;
 }
 
@@ -849,9 +897,9 @@ fn rd_begin() -> u64 {
     let x = v3t_begin();
     if x != want || x >= RD_MB {
         rd_bad(15, 0, 0, x, want);
-        if x >= RD_MB {
-            return 0;
-        }
+    }
+    if x >= RD_MB {
+        return 0;
     }
     rd_tst[x] = 1;
     rd_tpar[x] = rd_tip;
@@ -859,7 +907,7 @@ fn rd_begin() -> u64 {
     rd_clrfl(x + 1);
     rd_open = x;
     rd_cpn = 0;
-    rd_blocks = rd_blocks + 1;
+    rd_blocks = wadd(rd_blocks, 1);
     return 0;
 }
 
@@ -874,7 +922,7 @@ fn rd_drop(x: u64) -> u64 {
     if r != 0 {
         rd_bad(16, x, 0, r, 0);
     }
-    if rd_tip != RD_NONE && rd_under(rd_tip, x) == 1 {
+    if rd_tip != RD_NONE && x < RD_MB && rd_under(rd_tip, x) == 1 {
         rd_tip = rd_tpar[x];
     }
     let i = 0;
@@ -893,7 +941,7 @@ fn rd_drop(x: u64) -> u64 {
         }
         i = i + 1;
     }
-    rd_drops = rd_drops + 1;
+    rd_drops = wadd(rd_drops, 1);
     return 0;
 }
 
@@ -903,7 +951,7 @@ fn rd_commit() -> u64 {
     if rd_tip != RD_NONE {
         r = rd_tip;
         let n = 0;
-        while rd_tpar[r] != RD_NONE && n < 64 fuel 64 {
+        while r < RD_MB && rd_tpar[r] != RD_NONE && n < 64 fuel 64 {
             r = rd_tpar[r];
             n = n + 1;
         }
@@ -927,10 +975,13 @@ fn rd_commit() -> u64 {
             return 0;
         }
     }
+    if r >= RD_MB {
+        return pf_halt(RD_E_IDX);
+    }
     // the store first (as v2_finalize before the table's commit)
     // (the store's epoch moves first, as before v2_finalize)
     v3t_store_ahead(v3t_own(0));
-    rr_snap(v3t_rd_epoch() + 1, r + 1);
+    rr_snap(wadd(v3t_rd_epoch(), 1), r + 1);
     rr_lag_done();
     // the store's finalize takes a while (a WAL record, a delta layer)
     // before the table commits: readers meet that window
@@ -975,13 +1026,13 @@ fn rd_commit() -> u64 {
     if rd_tip == r {
         rd_tip = RD_NONE;
     }
-    rd_commits = rd_commits + 1;
+    rd_commits = wadd(rd_commits, 1);
     return 0;
 }
 
 fn rd_evict(abud: u64, sbud: u64) -> u64 {
     rr_lag_lim();
-    rd_evicted = rd_evicted + v3t_evict(v3t_own(0), abud, sbud);
+    rd_evicted = wadd(rd_evicted, v3t_evict(v3t_own(0), abud, sbud));
     return 0;
 }
 
@@ -1063,6 +1114,9 @@ fn rd_step1() -> u64 {
 
 const RR = 1024;                 // epochs the ring keeps
 const RR_W = 1320;               // RD_FL: a committed state's words
+const RR_B = 10813440;           // the ring's bytes: RR * RR_W * 8
+const RR_EB = 10560;             // an epoch's bytes: RR_W * 8
+
 var rr_on: u64;
 var rr_ring: u64;                // RR * RR_W words, shared
 var rr_ctl: u64;                 // shared: 0 store epoch | 8 done | 16.. counts | 128.. first fail
@@ -1094,18 +1148,54 @@ fn rr_say(id: u64) -> u64 {
     return 0;
 }
 
+// The shared ring and control page (rr_start maps them; halts before).
+@span(return, RR_B) fn rr_ringp() -> u64 {
+    if rr_ring == 0 {
+        exit(RD_E_IDX);
+    }
+    return mpt_sl(rr_ring, RR_B, 0, RR_B);
+}
+
+@span(return, 4096) fn rr_ctlp() -> u64 {
+    if rr_ctl == 0 {
+        exit(RD_E_IDX);
+    }
+    return mpt_sl(rr_ctl, 4096, 0, 4096);
+}
+
+// Control word i (< 512).
 fn rr_c(i: u64) -> u64 {
-    return load64(rr_ctl + 8 * i);
+    if i >= 512 {
+        return pf_halt(RD_E_IDX);
+    }
+    return load64(rr_ctlp() + 8 * i);
+}
+
+fn rr_cset(i: u64, v: u64) -> u64 {
+    if i >= 512 {
+        return pf_halt(RD_E_IDX);
+    }
+    store64(rr_ctlp() + 8 * i, v);
+    return 0;
 }
 
 fn rr_cinc(i: u64) -> u64 {
-    store64(rr_ctl + 8 * i, load64(rr_ctl + 8 * i) + 1);
+    if i >= 512 {
+        return pf_halt(RD_E_IDX);
+    }
+    let c = rr_ctlp();
+    store64(c + 8 * i, wadd(load64(c + 8 * i), 1));
     return 0;
 }
 
 // The ring's word w of epoch ev.
 fn rr_w(ev: u64, w: u64) -> u64 {
-    return load64(rr_ring + 8 * ((ev % RR) * RR_W + w));
+    return pf_r64(rr_ringp(), RR_B, wmul(8, wadd((ev % RR) * RR_W, w)));
+}
+
+// The ring word of slot (i, j)'s first value word.
+fn rr_sm(i: u64, j: u64) -> u64 {
+    return wadd(RD_SW0, wmul(wadd(wmul(i, RD_NS), j), 4));
 }
 
 // Model state st's committed words into the ring as epoch ev, the store's epoch
@@ -1114,22 +1204,28 @@ fn rr_snap(ev: u64, st: u64) -> u64 {
     if rr_on == 0 {
         return 0;
     }
+    if st >= RD_NST {
+        return pf_halt(RD_E_IDX);
+    }
+    let ring = rr_ringp();
+    let base = (ev % RR) * RR_W;
+    let sw = st * RD_W;
     let k = 0;
     while k < RR_W fuel 1320 {
-        store64(rr_ring + 8 * ((ev % RR) * RR_W + k), rd_m[st * RD_W + k]);
+        pf_w64(ring, RR_B, 8 * (base + k), rd_m[sw + k]);
         k = k + 1;
     }
-    store64(rr_ctl, ev);
+    rr_cset(0, ev);
     return 0;
 }
 
 fn rr_fail(kind: u64, ev: u64, key: u64, got: u64, want: u64) -> u64 {
     if rr_c(8) == 0 {
-        store64(rr_ctl + 128, kind + rr_path);
-        store64(rr_ctl + 136, ev);
-        store64(rr_ctl + 144, key);
-        store64(rr_ctl + 152, got);
-        store64(rr_ctl + 160, want);
+        rr_cset(16, wadd(kind, rr_path));
+        rr_cset(17, ev);
+        rr_cset(18, key);
+        rr_cset(19, got);
+        rr_cset(20, want);
     }
     rr_cinc(8);
     return 0;
@@ -1137,7 +1233,7 @@ fn rr_fail(kind: u64, ev: u64, key: u64, got: u64, want: u64) -> u64 {
 
 // 1 when the ring's epoch ev may have been overwritten since.
 fn rr_gone(ev: u64) -> u64 {
-    if rr_c(0) >= ev + RR - 2 {
+    if rr_c(0) >= wadd(ev, RR - 2) {
         rr_cinc(7);
         return 1;
     }
@@ -1145,26 +1241,35 @@ fn rr_gone(ev: u64) -> u64 {
 }
 
 // Account i as read (rr_out, v3t_rd_a's layout) against the ring at ev.
+// Epoch ev's RR_W words of the ring.
+@span(return, RR_EB) fn rr_ep(ev: u64) -> u64 {
+    return mpt_sl(rr_ringp(), RR_B, (ev % RR) * RR_EB, RR_EB);
+}
+
 fn rr_chk_a(i: u64, ev: u64) -> u64 {
+    if i >= RD_NA {
+        return pf_halt(RD_E_IDX);
+    }
     let o = bufaddr(rr_out);
-    let b = i * RD_AWD;
+    let ep = rr_ep(ev);
+    let b = 8 * i * RD_AWD;
     let bad = 0;
-    let ex = rr_w(ev, b);
+    let ex = load64(ep + b);
     if load64(o) != ex {
         bad = 1;
     }
-    if load64(o + 8) != rr_w(ev, b + 1) {
+    if load64(o + 8) != load64(ep + b + 8) {
         bad = 2;
     }
     let k = 0;
     while k < 4 fuel 4 {
-        if load64(o + 16 + 8 * k) != rr_w(ev, b + 2 + k) {
+        if load64(o + 16 + 8 * k) != load64(ep + b + 16 + 8 * k) {
             bad = 3;
         }
-        if ex == 1 && load64(o + 48 + 8 * k) != rr_w(ev, b + 6 + k) {
+        if ex == 1 && load64(o + 48 + 8 * k) != load64(ep + b + 48 + 8 * k) {
             bad = 4;
         }
-        if load64(o + 80 + 8 * k) != rr_w(ev, b + 10 + k) {
+        if load64(o + 80 + 8 * k) != load64(ep + b + 80 + 8 * k) {
             bad = 5;
         }
         k = k + 1;
@@ -1172,64 +1277,95 @@ fn rr_chk_a(i: u64, ev: u64) -> u64 {
     if load64(o + 112) == 1 {
         let j = 0;
         while j < RD_NS fuel 24 {
-            let m = RD_SW0 + (i * RD_NS + j) * 4;
-            if (rr_w(ev, m) | rr_w(ev, m + 1) | rr_w(ev, m + 2) | rr_w(ev, m + 3)) != 0 {
+            let m = 8 * (RD_SW0 + (i * RD_NS + j) * 4);
+            if (load64(ep + m) | load64(ep + m + 8) | load64(ep + m + 16) | load64(ep + m + 24)) != 0 {
                 bad = 6;
             }
             j = j + 1;
         }
     }
     if bad != 0 && rr_gone(ev) == 0 {
-        rr_fail(bad, ev, i, load64(o + 8), rr_w(ev, b + 1));
+        rr_fail(bad, ev, i, load64(o + 8), load64(ep + b + 8));
+    }
+    return 0;
+}
+
+// The ring's account i at epoch d into rr_out (v3t_rd_a's layout, no
+// storage mark).
+fn rr_put_a(i: u64, d: u64) -> u64 {
+    if i >= RD_NA {
+        return pf_halt(RD_E_IDX);
+    }
+    let o = bufaddr(rr_out);
+    let ep = rr_ep(d);
+    let b = 8 * i * RD_AWD;
+    store64(o, load64(ep + b));
+    store64(o + 8, load64(ep + b + 8));
+    let k = 0;
+    while k < 4 fuel 4 {
+        store64(o + 16 + 8 * k, load64(ep + b + 16 + 8 * k));
+        store64(o + 48 + 8 * k, load64(ep + b + 48 + 8 * k));
+        store64(o + 80 + 8 * k, load64(ep + b + 80 + 8 * k));
+        k = k + 1;
+    }
+    store64(o + 112, 0);
+    return d;
+}
+
+// The ring's slot (i, j) at epoch d into rr_v.
+fn rr_put_s(i: u64, j: u64, d: u64) -> u64 {
+    if i >= RD_NA || j >= RD_NS {
+        return pf_halt(RD_E_IDX);
+    }
+    let ep = rr_ep(d);
+    let m = 8 * (RD_SW0 + (i * RD_NS + j) * 4);
+    let v = bufaddr(rr_v);
+    let k = 0;
+    while k < 4 fuel 4 {
+        store64(v + 8 * k, load64(ep + m + 8 * k));
+        k = k + 1;
     }
     return 0;
 }
 
 // The store's account i (the ring's newest epoch) into rr_out.
 fn rr_store_a(i: u64) -> u64 {
-    let o = bufaddr(rr_out);
-    let sh = rr_c(0);
-    let b = i * RD_AWD;
-    store64(o, rr_w(sh, b));
-    store64(o + 8, rr_w(sh, b + 1));
-    let k = 0;
-    while k < 4 fuel 4 {
-        store64(o + 16 + 8 * k, rr_w(sh, b + 2 + k));
-        store64(o + 48 + 8 * k, rr_w(sh, b + 6 + k));
-        store64(o + 80 + 8 * k, rr_w(sh, b + 10 + k));
-        k = k + 1;
-    }
-    store64(o + 112, 0);
-    return sh;
+    return rr_put_a(i, rr_c(0));
 }
 
 fn rr_chk_s(i: u64, j: u64, ev: u64) -> u64 {
-    let m = RD_SW0 + (i * RD_NS + j) * 4;
+    if i >= RD_NA || j >= RD_NS {
+        return pf_halt(RD_E_IDX);
+    }
+    let m = rr_sm(i, j);
+    let mb = 8 * (RD_SW0 + (i * RD_NS + j) * 4);
+    let ep = rr_ep(ev);
     let v = bufaddr(rr_v);
     let bad = 0;
     let k = 0;
     while k < 4 fuel 4 {
-        if load64(v + 8 * k) != rr_w(ev, m + k) {
+        if load64(v + 8 * k) != load64(ep + mb + 8 * k) {
+
             bad = 7;
         }
         k = k + 1;
     }
     if bad != 0 && rr_gone(ev) == 0 {
         if rr_c(8) == 0 {
-            store64(rr_ctl + 168, rr_c(0));
-            store64(rr_ctl + 176, load64(v3t_hdr + 8));
-            store64(rr_ctl + 184, v3t_rd_epoch());
-            store64(rr_ctl + 192, v3t_rd_a(rd_ap(i), bufaddr(rr_out), 1000000));
-            store64(rr_ctl + 200, load64(bufaddr(rr_out)));
+            rr_cset(21, rr_c(0));
+            rr_cset(22, pf_r64(v3t_hd(), V3T_HDB, 8));
+            rr_cset(23, v3t_rd_epoch());
+            rr_cset(24, v3t_rd_a(rd_ap(i), bufaddr(rr_out), 1000000));
+            rr_cset(25, pf_r64(bufaddr(rr_out), 128, 0));
             let e = 0;
             while e < 200 fuel 200 {
-                if rr_w(e, m + 3) != 0 && e <= rr_c(0) { store64(rr_ctl + 208, e); }
+                if rr_w(e, wadd(m, 3)) != 0 && e <= rr_c(0) { rr_cset(26, e); }
                 e = e + 1;
             }
-            store64(rr_ctl + 216, rr_w(ev, i * RD_AWD));
-            store64(rr_ctl + 224, rr_w(rr_c(0), i * RD_AWD));
+            rr_cset(27, rr_w(ev, wmul(i, RD_AWD)));
+            rr_cset(28, rr_w(rr_c(0), wmul(i, RD_AWD)));
         }
-        rr_fail(bad, ev, 1000 * i + j, load64(v + 24), rr_w(ev, m + 3));
+        rr_fail(bad, ev, wadd(wmul(1000, i), j), pf_r64(v, 32, 24), rr_w(ev, wadd(m, 3)));
     }
     return 0;
 }
@@ -1267,13 +1403,7 @@ fn rr_one(i: u64, sl: u64, ev0: u64) -> u64 {
             if sl == 0 {
                 rr_store_a(i);
             } else {
-                let sh = rr_c(0);
-                let m = RD_SW0 + (i * RD_NS + sl - 1) * 4;
-                let k = 0;
-                while k < 4 fuel 4 {
-                    store64(bufaddr(rr_v) + 8 * k, rr_w(sh, m + k));
-                    k = k + 1;
-                }
+                rr_put_s(i, sl - 1, rr_c(0));
             }
             if v3t_rd_miss_ok(ev) == 1 {
                 rr_path = 100;
@@ -1317,13 +1447,13 @@ fn rr_lag_done() -> u64 {
     }
     let sh = rr_c(0);
     let d = rr_c(12);
-    if sh > d + 400 {
+    if sh > d && sh - d > 400 && sh >= 400 {
         d = sh - 400;
     }
     if rd_below(3) == 0 && sh > d {
-        d = d + rd_below(sh - d + 1);
+        d = wadd(d, rd_below(wadd(sh - d, 1)));
     }
-    store64(rr_ctl + 96, d);
+    rr_cset(12, d);
     return 0;
 }
 
@@ -1335,9 +1465,9 @@ fn rr_lag_lim() -> u64 {
     }
     let d = rr_c(12);
     if rd_below(2) == 0 && d > rr_vview {
-        rr_vview = rr_vview + rd_below(d - rr_vview + 1);
+        rr_vview = wadd(rr_vview, rd_below(wadd(d - rr_vview, 1)));
     }
-    v3t_evict_lim(v3t_own(0), rr_vview + 1);
+    v3t_evict_lim(v3t_own(0), wadd(rr_vview, 1));
     return 0;
 }
 
@@ -1389,12 +1519,7 @@ fn rr_one_lag(i: u64, sl: u64, ev0: u64) -> u64 {
             if sl == 0 {
                 rr_store_a_at(i, d);
             } else {
-                let m = RD_SW0 + (i * RD_NS + sl - 1) * 4;
-                let k = 0;
-                while k < 4 fuel 4 {
-                    store64(bufaddr(rr_v) + 8 * k, rr_w(d, m + k));
-                    k = k + 1;
-                }
+                rr_put_s(i, sl - 1, d);
             }
             let isl = 0;
             if sl != 0 {
@@ -1477,23 +1602,11 @@ fn rr_child_lag() -> u64 {
 
 // The ring's account i at epoch d into rr_out (rr_store_a's layout).
 fn rr_store_a_at(i: u64, d: u64) -> u64 {
-    let o = bufaddr(rr_out);
-    let b = i * RD_AWD;
-    store64(o, rr_w(d, b));
-    store64(o + 8, rr_w(d, b + 1));
-    let k = 0;
-    while k < 4 fuel 4 {
-        store64(o + 16 + 8 * k, rr_w(d, b + 2 + k));
-        store64(o + 48 + 8 * k, rr_w(d, b + 6 + k));
-        store64(o + 80 + 8 * k, rr_w(d, b + 10 + k));
-        k = k + 1;
-    }
-    store64(o + 112, 0);
-    return d;
+    return rr_put_a(i, d);
 }
 
 fn rr_start() -> u64 {
-    rr_ring = v3t_shm(RR * RR_W * 8);
+    rr_ring = v3t_shm(RR_B);
     rr_ctl = v3t_shm(4096);
     rr_on = 1;
     v3t_slow = 64;
@@ -1511,7 +1624,7 @@ fn rr_finish() -> u64 {
     if rr_on == 0 {
         return 0;
     }
-    store64(rr_ctl + 8, 1);
+    rr_cset(1, 1);
     syscall6(61, rr_pid, bufaddr(rr_st), 0, 0, 0, 0);
     let i = 0;
     while i < 7 fuel 7 {
@@ -1522,23 +1635,23 @@ fn rr_finish() -> u64 {
     put(10);
     if rr_c(8) > 0 {
         rr_say(7);
-        put_num(load64(rr_ctl + 128));
+        put_num(rr_c(16));
         rr_say(8);
-        put_num(load64(rr_ctl + 136));
+        put_num(rr_c(17));
         rr_say(9);
-        put_num(load64(rr_ctl + 144));
+        put_num(rr_c(18));
         rr_say(10);
-        put_num(load64(rr_ctl + 152));
+        put_num(rr_c(19));
         rr_say(11);
-        put_num(load64(rr_ctl + 160));
-        let d = 168;
-        while d <= 224 fuel 10 {
+        put_num(rr_c(20));
+        let d = 21;
+        while d <= 28 fuel 10 {
             put(32);
-            put_num(load64(rr_ctl + d));
-            d = d + 8;
+            put_num(rr_c(d));
+            d = d + 1;
         }
         put(10);
-        rd_fail = rd_fail + rr_c(8);
+        rd_fail = wadd(rd_fail, rr_c(8));
     }
     flush();
     return 0;
@@ -1599,14 +1712,14 @@ fn main() -> u64 {
     while i < RD_NA fuel 12 {
         if rd_below(3) != 0 {
             let b = rd_aw(0, i);
-            rd_m[b] = 1;
-            rd_m[b + 1] = rd_below(5);
-            rd_rword(b + 2);
-            rd_setw(b + 6, bufaddr(rd_che));
+            rd_ms(b, 1);
+            rd_ms(wadd(b, 1), rd_below(5));
+            rd_rword(wadd(b, 2));
+            rd_setw(wadd(b, 6), bufaddr(rd_che));
             if rd_below(2) == 0 {
-                rd_rword(b + 6);
+                rd_rword(wadd(b, 6));
             }
-            rd_rword(b + 10);
+            rd_rword(wadd(b, 10));
             let j = 0;
             while j < RD_NS fuel 24 {
                 if rd_below(2) == 0 {
@@ -1624,14 +1737,20 @@ fn main() -> u64 {
         }
         rr_start();
     }
+    if steps > 100000000 {
+        return pf_halt(RD_E_IDX);
+    }
     rd_step = 0;
-    while rd_step < steps fuel 100000000 {
+    let t = 0;
+    while t < steps fuel 100000000 {
         rd_step1();
-        rd_step = rd_step + 1;
-        if rd_step % 400 == 0 {
+        t = t + 1;
+        rd_step = t;
+        if t % 400 == 0 {
             rd_full();
         }
     }
+
     // the end: every key at the head and at random positions
     if rd_open != RD_NONE {
         if rd_below(2) == 0 {
@@ -1664,7 +1783,7 @@ fn main() -> u64 {
     }
     // everything evicted (clean, two CLOCK rounds), then refilled
     if rr_mode == 2 {
-        store64(rr_ctl + 96, rr_c(0));
+        rr_cset(12, rr_c(0));
         rr_vview = rr_c(0);
     }
     rd_evict(0, 0);
@@ -1691,4 +1810,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;

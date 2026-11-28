@@ -45,7 +45,7 @@ T=${TMPDIR:-/tmp}/tl-store-v3rt.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-"$TLC" build0 src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl $S/v3_rt.tl $S/drivers/v3_rt_dst.tl -o "$T/v3_rt_dst" >/dev/null || { echo "v3_rt: build FAILED"; exit 1; }
+"$TLC" build0 src-tl/rt.tl src-tl/sys.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl $S/v3_rt.tl $S/drivers/v3_rt_dst.tl -o "$T/v3_rt_dst" >/dev/null || { echo "v3_rt: build FAILED"; exit 1; }
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 if [ -n "${ONE:-}" ]; then
     # shellcheck disable=SC2086
