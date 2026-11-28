@@ -465,4 +465,3 @@ var fe_args: u64;
     return np_emit(bufaddr(fe_fmb), 4, tp, d, 128);
 }
 
-@legacy;
