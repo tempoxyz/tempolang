@@ -3164,6 +3164,8 @@ const IL_STK = 4096;
 var il_cost: [u64; SYM_CAP];
 var il_fi: [u64; SYM_CAP];
 var il_asg: [u64; SYM_CAP];
+// Too long to inline, but might be once its constant arguments fold its ifs.
+var il_big: [u8; SYM_CAP];
 var il_on: u64;
 // The first local of the body being compiled, the index of the function
 // whose body it is, and the inline nesting level.
@@ -3178,6 +3180,77 @@ var il_sa: [u64; IL_STK];
 var il_sn: u64;
 // Returns compiled as a jump (gen_stmt's and il_call's).
 var t0_nret: u64;
+
+// ---- constant arguments of inlined calls ----
+// An inlined call's argument that is a lone number or const (t0_cval), for
+// a u64 parameter the callee never assigns, binds the parameter as a const
+// while its body compiles (cn_def / cn_val, which every name lookup reads
+// right after the body's locals): its uses compile as immediates, and an
+// if on it folds (t0_kfold). Only the bindings of the body being compiled
+// are in force: il_call takes the caller's out around a nested body.
+var il_ks: [u64; IL_STK];   // the parameter
+var il_kv: [u64; IL_STK];   // its value
+var il_kd: [u8; IL_STK];    // cn_def before
+var il_ko: [u64; IL_STK];   // cn_val before
+var il_kn: u64;
+var il_kb: u64;             // the first binding of the body being compiled
+
+// Takes bindings [a, b) out of force, the latest first.
+@total fn il_kundo(a: u64, b: u64) -> u64 {
+    if b > IL_STK {
+        fail_at(1, 0);
+    }
+    let i = b;
+    while i > a && i <= IL_STK fuel IL_STK {
+        i = i - 1;
+        let s = il_ks[i];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        cn_def[s] = il_kd[i];
+        cn_val[s] = il_ko[i];
+    }
+    return 0;
+}
+
+// Puts bindings [a, b) in force.
+@total fn il_kdo(a: u64, b: u64) -> u64 {
+    if b > IL_STK {
+        fail_at(1, 0);
+    }
+    let i = a;
+    while i < b fuel IL_STK {
+        let s = il_ks[i];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        cn_def[s] = 1;
+        cn_val[s] = il_kv[i];
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Whether s is a parameter bound in the body being compiled.
+@total fn il_kbound(s: u64) -> u64 {
+    let i = il_kb;
+    while i < il_kn && i < IL_STK fuel IL_STK {
+        if il_ks[i] == s {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Whether parameter k of function i (fl index) is declared u64.
+@total fn il_pu64(i: u64, k: u64) -> u64 {
+    let t = il_ptok(i, k);
+    if t >= MAX_TOK - 3 {
+        return 0;
+    }
+    return tok_kind[t] == TK_IDENT && tok_kind[t + 1] == TK_P && tok_val[t + 1] == P_COLON && tok_kind[t + 2] == TK_IDENT && tok_val[t + 2] == S_U64 && tok_kind[t + 3] == TK_P;
+}
 
 // The token of parameter k of function i (fl index).
 @total fn il_ptok(i: u64, k: u64) -> u64 {
@@ -3252,6 +3325,7 @@ var t0_nret: u64;
         il_fi[s] = i + 1;
         il_cost[s] = 0;
         il_asg[s] = 0;
+        il_big[s] = 0;
         let b = t0_find_lb(fl_tok[i]);
         let e = t0_block_end(b);
         if e > MAX_TOK || b >= MAX_TOK {
@@ -3269,14 +3343,16 @@ var t0_nret: u64;
             }
         }
         let t = b + 1;
-        while ok && t + 1 < e && t < T0_TOK2 fuel MAX_TOK {
+        // big: only the length stopped it (the assignments are still read)
+        let big = il_on && e >= b2 && fn_np[s] <= 64 && !ok;
+        while (ok || big) && t + 1 < e && t < T0_TOK2 fuel MAX_TOK {
             if tok_kind[t] == TK_IDENT && tok_val[t] > S_CONTINUE && tok_kind[t + 1] == TK_P {
                 let v = tok_val[t];
                 if v >= SYM_CAP {
                     fail_at(1, 0);
                 }
                 let nv = tok_val[t + 1];
-                if nv == P_LP && fn_def[v] && il_cost[v] != 0 && il_fi[v] <= i {
+                if nv == P_LP && ok && fn_def[v] && il_cost[v] != 0 && il_fi[v] <= i {
                     let ic = il_cost[v];
                     // cost > IL_MAX clears ok and ends the scan.
                     if ic > IL_MAX || cost > IL_MAX {
@@ -3285,6 +3361,7 @@ var t0_nret: u64;
                     cost = cost + ic;
                     if cost > IL_MAX {
                         ok = 0;
+                        big = 1;
                     }
                 } else if nv == P_EQ {
                     if s >= SYM_CAP {
@@ -3295,11 +3372,14 @@ var t0_nret: u64;
             }
             if tok_kind[t] == TK_IDENT && tok_val[t] == S_LET && tok_kind[t + 2] == TK_P && tok_val[t + 2] == P_COLON {
                 ok = 0;
+                big = 0;
             }
             t = t + 1;
         }
         if ok {
             il_cost[s] = cost;
+        } else if big {
+            il_big[s] = 1;
         }
         i = i + 1;
     }
@@ -3379,7 +3459,23 @@ var t0_nret: u64;
             fail_at(1, 0);
         }
         let e = tok_val[p + 1];
-        if na < np && tok_kind[p] == TK_IDENT && tok_val[p] > S_CONTINUE && tok_kind[p + 1] == TK_P && (e == P_COMMA || e == P_RP) && ((il_asg[n] >> na) & 1) == 0 {
+        if na < np && tok_kind[p + 1] == TK_P && (e == P_COMMA || e == P_RP) && ((il_asg[n] >> na) & 1) == 0 && il_pu64(fi, na) {
+            // a lone number or const: the parameter is bound to it
+            let v = t0_cval(p);
+            if t0_cv_ok {
+                let sn = il_sn;
+                if sn >= IL_STK {
+                    fail_at(1, 0);
+                }
+                il_sd[sn] = v;
+                il_su[sn] = T0_NOB;
+                il_sa[sn] = 2;
+                il_sn = sn + 1;
+                t0_adv();
+                alias = 1;
+            }
+        }
+        if alias == 0 && na < np && tok_kind[p] == TK_IDENT && tok_val[p] > S_CONTINUE && tok_kind[p + 1] == TK_P && (e == P_COMMA || e == P_RP) && ((il_asg[n] >> na) & 1) == 0 {
             let d = gen_local(tok_val[p]);
             if d != 0 {
                 let sn = il_sn;
@@ -3449,6 +3545,11 @@ var t0_nret: u64;
     let r0 = t0_nret;
     il_lvl = lv + 1;
     il_lb = n_loc;
+    // the caller's bindings out of force, this body's in
+    let kb0 = il_kb;
+    let kn0 = il_kn;
+    il_kundo(kb0, kn0);
+    il_kb = kn0;
     let k = 0;
     if np > 64 {
         fail_at(1, 0);
@@ -3462,12 +3563,26 @@ var t0_nret: u64;
         if pt >= MAX_TOK {
             fail_at(1, 0);
         }
-        gen_push_local(tok_val[pt], il_sd[j]);
-        if il_sa[j] == 0 {
-            t0_bm_set(il_sd[j], il_su[j]);
+        if il_sa[j] == 2 {
+            let kn = il_kn;
+            let ps = tok_val[pt];
+            if kn >= IL_STK || ps >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            il_ks[kn] = ps;
+            il_kv[kn] = il_sd[j];
+            il_kd[kn] = cn_def[ps];
+            il_ko[kn] = cn_val[ps];
+            il_kn = kn + 1;
+        } else {
+            gen_push_local(tok_val[pt], il_sd[j]);
+            if il_sa[j] == 0 {
+                t0_bm_set(il_sd[j], il_su[j]);
+            }
         }
         k = k + 1;
     }
+    il_kdo(kn0, il_kn);
     il_sn = st;
     il_cur = fi;
     t0_pre_entry(dep - 1, fi);
@@ -3499,6 +3614,12 @@ var t0_nret: u64;
             }
         } else {
             gen_stmt(dep - 1);
+            if t0_dead {
+                // a folded if left by return: the rest never runs
+                t0_dead = 0;
+                tp = t0_skip_rest(tp);
+                fell = 0;
+            }
         }
         steps = steps + 1;
     }
@@ -3506,6 +3627,13 @@ var t0_nret: u64;
         asm_mov_imm(RAX, 0);
     }
     if t0_nret != r0 {
+        // a jmp to the end right before it goes
+        let al = asm_len;
+        let nf = asm_n_fixups;
+        if fell == 0 && al >= 5 && nf > 0 && asm_bound_at != al + 1 && asm_code[al - 5] == 0xe9 && asm_fix_at[nf - 1] == al - 4 && asm_fix_label[nf - 1] == g_ret {
+            asm_len = al - 5;
+            asm_n_fixups = nf - 1;
+        }
         // Other paths join here: what rax was known to be no longer holds.
         asm_bind(g_ret);
         t0_cc_end = 0;
@@ -3513,6 +3641,10 @@ var t0_nret: u64;
         t0_ea_end = 0;
     }
     t0_nret = r0;
+    il_kundo(kn0, il_kn);
+    il_kn = kn0;
+    il_kb = kb0;
+    il_kdo(kb0, kn0);
     tp = tp0;
     n_loc = nl;
     il_lb = lb;
@@ -3645,6 +3777,263 @@ const T0_RA_MAX = 3;
     return 0;
 }
 
+// ---- inlining a long function whose constant arguments fold it ----
+// A call of an il_big function with constant arguments is inlined when
+// what its body compiles to with them bound (t0_kfold on its top-level
+// ifs; nothing after an if whose taken block ends in return) is no longer
+// than an inlined function may be.
+const IL_KLVL = 4;
+
+// The tokens of [a, b) plus the inlined lengths of the calls among them.
+@total fn il_krange(a: u64, b: u64, fi: u64) -> u64 {
+    let c = 0;
+    let t = a;
+    if b >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    while t < b fuel MAX_TOK {
+        if c > IL_MAX * 4 {
+            return c;
+        }
+        c = c + 1;
+        if tok_kind[t] == TK_IDENT && tok_val[t] > S_CONTINUE && tok_kind[t + 1] == TK_P && tok_val[t + 1] == P_LP {
+            let v = tok_val[t];
+            if v >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            if fn_def[v] && il_fi[v] <= fi {
+                let ic = il_cost[v];
+                if ic > IL_MAX {
+                    fail_at(1, 0);
+                }
+                c = c + ic;
+            }
+        }
+        t = t + 1;
+    }
+    return c;
+}
+
+// The end of the statement at t (one past its ; or its last block, after
+// any else chain).
+@total fn il_kstmt(t: u64) -> u64 {
+    let i = t;
+    let depth = 0;
+    while i < MAX_TOK && tok_kind[i] != TK_EOF fuel MAX_TOK {
+        if tok_kind[i] == TK_P && i + 1 < MAX_TOK {
+            let v = tok_val[i];
+            if v == P_LP || v == P_LS || v == P_LB {
+                if depth >= MAX_TOK {
+                    fail_at(1, 0);
+                }
+                depth = depth + 1;
+            } else if (v == P_RP || v == P_RS) && depth > 0 {
+                depth = depth - 1;
+            } else if v == P_RB && depth > 0 {
+                depth = depth - 1;
+                if depth == 0 && !(tok_kind[i + 1] == TK_IDENT && tok_val[i + 1] == S_ELSE) {
+                    return i + 1;
+                }
+            } else if depth == 0 && v == P_SEMI {
+                return i + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return i;
+}
+
+// cost + r, or IL_MAX + 1 past IL_MAX.
+@total fn il_kadd(cost: u64, r: u64) -> u64 {
+    if cost > IL_MAX || r > IL_MAX {
+        return IL_MAX + 1;
+    }
+    return cost + r;
+}
+
+// The folded length of the body block at b of function fi (with its
+// constant parameters bound), or IL_MAX + 1 when longer than IL_MAX.
+@total fn il_kbody(b: u64, fi: u64) -> u64 {
+    let e = t0_block_end(b);
+    if e == 0 || e >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let end = e - 1;
+    let cost = 0;
+    let t = b + 1;
+    let ns = 0;
+    while t < end && cost <= IL_MAX && ns < 4096 fuel 4096 {
+        ns = ns + 1;
+        if tok_kind[t] == TK_IDENT && tok_val[t] == S_IF {
+            let c = t + 1;
+            let done = 0;
+            let steps = 0;
+            // an if and its else ifs, as far as they fold
+            while done == 0 && steps < 64 fuel 64 {
+                steps = steps + 1;
+                let kf = t0_kfold(c);
+                if kf == 0 || kf == 3 {
+                    let se = il_kstmt(t);
+                    cost = il_kadd(cost, il_krange(t, se, fi));
+                    t = se;
+                    done = 1;
+                } else {
+                    let lb = t0_kf_lb;
+                    let be = t0_kf_skip(lb);
+                    if kf == 2 {
+                        cost = il_kadd(cost, il_krange(lb, be, fi));
+                        // its block ends in return: nothing after it runs
+                        if be >= 3 && tok_kind[be - 2] == TK_P && tok_val[be - 2] == P_SEMI && il_kret(lb, be) {
+                            return cost;
+                        }
+                        let se = il_kstmt(t);
+                        t = se;
+                        done = 1;
+                    } else if be < MAX_TOK - 1 && tok_kind[be] == TK_IDENT && tok_val[be] == S_ELSE {
+                        if tok_kind[be + 1] == TK_IDENT && tok_val[be + 1] == S_IF {
+                            c = be + 2;
+                        } else {
+                            let ee = t0_kf_skip(be + 1);
+                            cost = il_kadd(cost, il_krange(be + 1, ee, fi));
+                            t = ee;
+                            done = 1;
+                        }
+                    } else {
+                        t = be;
+                        done = 1;
+                    }
+                }
+            }
+        } else {
+            let se = il_kstmt(t);
+            if se <= t {
+                fail_at(1, 0);
+            }
+            cost = il_kadd(cost, il_krange(t, se, fi));
+            t = se;
+        }
+    }
+    if cost > IL_MAX || t < end {
+        return IL_MAX + 1;
+    }
+    return cost;
+}
+
+// Whether the last statement of the block [lb, be) is a return.
+@total fn il_kret(lb: u64, be: u64) -> u64 {
+    if be < 2 || be >= MAX_TOK {
+        return 0;
+    }
+    let i = lb + 1;
+    let last = 0;
+    let ns = 0;
+    while i < be - 1 && ns < 4096 fuel 4096 {
+        ns = ns + 1;
+        last = i;
+        let se = il_kstmt(i);
+        if se <= i {
+            return 0;
+        }
+        i = se;
+    }
+    if last == 0 || i < be - 1 {
+        return 0;
+    }
+    return tok_kind[last] == TK_IDENT && tok_val[last] == S_RETURN;
+}
+
+// Whether the call of n after its "(" (at tp) is inlined because its
+// constant arguments fold it short enough.
+@total fn il_kcan(n: u64) -> u64 {
+    if n >= SYM_CAP || il_sn > IL_STK {
+        fail_at(1, 0);
+    }
+    if il_big[n] == 0 || il_on == 0 || fn_def[n] == 0 || il_lvl >= IL_KLVL || il_fi[n] > il_cur || il_fi[n] == 0 {
+        return 0;
+    }
+    let np = fn_np[n];
+    if np > 64 || il_sn + np > IL_STK || np == 0 {
+        return 0;
+    }
+    let f1 = il_fi[n];
+    if f1 == 0 {
+        return 0;
+    }
+    let fi = f1 - 1;
+    // the constant arguments, bound as il_call would bind them (the
+    // caller's locals and bindings out of sight)
+    let kn0 = il_kn;
+    let k = 0;
+    let t = tp;
+    let depth = 0;
+    let start = t;
+    let any = 0;
+    while t < MAX_TOK && tok_kind[t] != TK_EOF && k < np fuel MAX_TOK {
+        if tok_kind[t] == TK_P {
+            let v = tok_val[t];
+            if v == P_LP || v == P_LS {
+                if depth >= MAX_TOK {
+                    fail_at(1, 0);
+                }
+                depth = depth + 1;
+            } else if (v == P_RP || v == P_RS) && depth > 0 {
+                depth = depth - 1;
+            } else if depth == 0 && (v == P_COMMA || v == P_RP) {
+                if t > start && t - start == 1 && ((il_asg[n] >> k) & 1) == 0 && il_pu64(fi, k) {
+                    let cv = t0_cval(start);
+                    if t0_cv_ok {
+                        let kn = il_kn;
+                        let pt = il_ptok(fi, k);
+                        if kn >= IL_STK || pt >= MAX_TOK {
+                            fail_at(1, 0);
+                        }
+                        let ps = tok_val[pt];
+                        if ps >= SYM_CAP {
+                            fail_at(1, 0);
+                        }
+                        il_ks[kn] = ps;
+                        il_kv[kn] = cv;
+                        il_kn = kn + 1;
+                        any = 1;
+                    }
+                }
+                k = k + 1;
+                start = t + 1;
+                if v == P_RP {
+                    break;
+                }
+            }
+        }
+        t = t + 1;
+    }
+    if any == 0 {
+        il_kn = kn0;
+        return 0;
+    }
+    let lb = il_lb;
+    il_lb = n_loc;
+    let kb0 = il_kb;
+    il_kundo(kb0, kn0);
+    // il_kd / il_ko of the tentative bindings, then in force
+    let j = kn0;
+    while j < il_kn && j < IL_STK fuel IL_STK {
+        let s = il_ks[j];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        il_kd[j] = cn_def[s];
+        il_ko[j] = cn_val[s];
+        j = j + 1;
+    }
+    il_kdo(kn0, il_kn);
+    let cost = il_kbody(t0_find_lb(fl_tok[fi]), fi);
+    il_kundo(kn0, il_kn);
+    il_kn = kn0;
+    il_kdo(kb0, kn0);
+    il_lb = lb;
+    return cost <= IL_SMALL || (n_loops != 0 && cost <= IL_MAX);
+}
+
 @rec(T0_DEPTH256) fn gen_call(dep: u64, n: u64) -> u64 {
     if dep == 0 {
         t0_fail(48);
@@ -3652,7 +4041,7 @@ const T0_RA_MAX = 3;
     if n >= SYM_CAP {
         fail_at(1, 0);
     }
-    if il_can(n) {
+    if il_can(n) || il_kcan(n) {
         return il_call(dep - 1, n);
     }
     // 0 a function, 1 one argument, 2 two (rax, rcx), 3 (x, buf, y, z), 4 argc,
@@ -4074,6 +4463,12 @@ const T0_RA_MAX = 3;
         let ex = tk_is_kw(S_RETURN) || tk_is_kw(S_BREAK) || tk_is_kw(S_CONTINUE);
         gen_stmt(dep - 1);
         t0_exit = ex;
+        if t0_dead {
+            // a folded if that always leaves: the rest never runs
+            t0_dead = 0;
+            t0_exit = 1;
+            tp = t0_skip_rest(tp);
+        }
         steps = steps + 1;
     }
     n_loc = nl;
@@ -4082,11 +4477,200 @@ const T0_RA_MAX = 3;
 }
 
 // After "if": cond, block, then else block or else if.
+// ---- ifs on constants ----
+// An if whose condition is X op Y (a comparison of two numbers or consts,
+// bound parameters included), or X op Y && ... with no || outside
+// parentheses, folds: a false one compiles only its else, a true one only
+// its block (with the rest of the condition, if any). When the block that
+// runs always leaves, t0_dead tells the enclosing block that the rest of
+// it never runs.
+var t0_dead: u64;
+var t0_kf_lb: u64;    // the folded if's block
+var t0_kf_at: u64;    // the rest of its condition (after &&)
+
+// 0: no fold; 1 false; 2 true; 3 true so far, the rest at t0_kf_at.
+@total fn t0_kfold(c: u64) -> u64 {
+    if c >= MAX_TOK - 4 {
+        return 0;
+    }
+    if tok_kind[c + 1] != TK_P {
+        return 0;
+    }
+    let op = tok_val[c + 1];
+    if !(op == P_EQEQ || op == P_NE || op == P_LT || op == P_LE || op == P_GT || op == P_GE) {
+        return 0;
+    }
+    let a = t0_cval(c);
+    if t0_cv_ok == 0 {
+        return 0;
+    }
+    let b = t0_cval(c + 2);
+    if t0_cv_ok == 0 {
+        return 0;
+    }
+    let r = 0;
+    if op == P_EQEQ {
+        r = a == b;
+    } else if op == P_NE {
+        r = a != b;
+    } else if op == P_LT {
+        r = a < b;
+    } else if op == P_LE {
+        r = a <= b;
+    } else if op == P_GT {
+        r = a > b;
+    } else {
+        r = a >= b;
+    }
+    if tok_kind[c + 3] != TK_P {
+        return 0;
+    }
+    let nx = tok_val[c + 3];
+    if nx == P_LB {
+        t0_kf_lb = c + 3;
+        return 1 + r;
+    }
+    if nx != P_ANDAND {
+        return 0;
+    }
+    // the block: the first { outside parentheses; no || before it
+    let t = c + 4;
+    let depth = 0;
+    while t < MAX_TOK && tok_kind[t] != TK_EOF fuel MAX_TOK {
+        if tok_kind[t] == TK_P {
+            let v = tok_val[t];
+            if v == P_LP || v == P_LS {
+                if depth >= MAX_TOK {
+                    fail_at(1, 0);
+                }
+                depth = depth + 1;
+            } else if v == P_RP || v == P_RS {
+                if depth == 0 {
+                    return 0;
+                }
+                depth = depth - 1;
+            } else if depth == 0 && v == P_OROR {
+                return 0;
+            } else if depth == 0 && v == P_LB {
+                t0_kf_lb = t;
+                t0_kf_at = c + 4;
+                if r {
+                    return 3;
+                }
+                return 1;
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// The token after the block at b.
+@total fn t0_kf_skip(b: u64) -> u64 {
+    if b >= MAX_TOK || tok_kind[b] != TK_P || tok_val[b] != P_LB {
+        t0_fail(10);
+    }
+    return t0_block_end(b);
+}
+
+// The } that closes the block whose statements continue at t.
+@total fn t0_skip_rest(t: u64) -> u64 {
+    let i = t;
+    let depth = 0;
+    while i < MAX_TOK && tok_kind[i] != TK_EOF fuel MAX_TOK {
+        if tok_kind[i] == TK_P {
+            let v = tok_val[i];
+            if v == P_LB {
+                if depth >= MAX_TOK {
+                    fail_at(1, 0);
+                }
+                depth = depth + 1;
+            } else if v == P_RB {
+                if depth == 0 {
+                    return i;
+                }
+                depth = depth - 1;
+            }
+        }
+        i = i + 1;
+    }
+    t0_fail(10);
+    return t;
+}
+
+// A folded if (after its condition's fold, t0_kf_lb its block): only the
+// branch that runs is compiled.
+@rec(T0_DEPTH256) fn t0_kif(dep: u64, taken: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
+    let dead = 0;
+    if taken {
+        tp = t0_kf_lb;
+        let s0 = bm_n;
+        gen_block(dep - 1);
+        dead = t0_exit;
+        t0_bm_join(s0, s0);
+        // the else chain never runs
+        let steps = 0;
+        while steps < MAX_TOK && eat_kw(S_ELSE) fuel MAX_TOK {
+            if eat_kw(S_IF) {
+                let t = tp;
+                let depth = 0;
+                while t < MAX_TOK && tok_kind[t] != TK_EOF && !(depth == 0 && tok_kind[t] == TK_P && tok_val[t] == P_LB) fuel MAX_TOK {
+                    if tok_kind[t] == TK_P && (tok_val[t] == P_LP || tok_val[t] == P_LS) {
+                        if depth >= MAX_TOK {
+                            fail_at(1, 0);
+                        }
+                        depth = depth + 1;
+                    } else if tok_kind[t] == TK_P && (tok_val[t] == P_RP || tok_val[t] == P_RS) && depth > 0 {
+                        depth = depth - 1;
+                    }
+                    t = t + 1;
+                }
+                tp = t;
+            }
+            tp = t0_kf_skip(tp);
+            steps = steps + 1;
+        }
+    } else {
+        tp = t0_kf_skip(t0_kf_lb);
+        if eat_kw(S_ELSE) {
+            let s2 = bm_n;
+            if eat_kw(S_IF) {
+                let nl = n_loc;
+                let ns = n_slots;
+                gen_if(dep - 1);
+                dead = t0_dead;
+                n_loc = nl;
+                n_slots = ns;
+            } else {
+                gen_block(dep - 1);
+                dead = t0_exit;
+            }
+            t0_bm_join(s2, s2);
+        }
+    }
+    t0_dead = dead;
+    t0_cc_end = 0;
+    t0_ub_end = 0;
+    t0_ea_end = 0;
+    return 0;
+}
+
 @rec(T0_DEPTH256) fn gen_if(dep: u64) -> u64 {
     if dep == 0 {
         t0_fail(48);
     }
     t0_deep();
+    let kf = t0_kfold(tp);
+    if kf == 1 || kf == 2 {
+        return t0_kif(dep - 1, kf == 2);
+    }
+    if kf == 3 {
+        // true && rest: the if on the rest
+        tp = t0_kf_at;
+    }
     let f = asm_label();
     let end = asm_label();
     let c0 = tp;
@@ -4121,6 +4705,8 @@ const T0_RA_MAX = 3;
             let nl = n_loc;
             let ns = n_slots;
             gen_if(dep - 1);
+            // the then block may fall through
+            t0_dead = 0;
             n_loc = nl;
             n_slots = ns;
         } else {
@@ -4368,8 +4954,8 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     if eat_kw(S_LET) {
         let n = p_ident();
         // 117: a let may not shadow a const (the checks read a const's
-        // value wherever its name appears).
-        if n < SYM_CAP && cn_def[n] != 0 {
+        // value wherever its name appears); a bound parameter is no const.
+        if n < SYM_CAP && cn_def[n] != 0 && il_kbound(n) == 0 {
             t0_fail(117);
         }
         if eat_p(P_COLON) {
