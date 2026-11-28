@@ -39,6 +39,7 @@ HARDFORK=${HARDFORK:-T13}; PAIRS=${PAIRS:-1}
 OUT=${OUT:-results/netbench-$(date -u +%Y%m%dT%H%M%SZ)}
 case "$TL_REF" in [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;; *) TL_REF=$(git rev-parse --verify "origin/$TL_REF^{commit}" 2> /dev/null || echo "$TL_REF") ;; esac
 dispatch() { # name ref
+  name=$1
   set -- gh workflow run "$WF" -R "$R" --ref "$BR" -f cloud=aws -f baseline="$2" -f feature="$2" \
     -f baseline-hardfork="$HARDFORK" -f feature-hardfork="$HARDFORK" -f preset="$PRESET" -f duration="$DURATION" \
     -f bloat="$BLOAT" -f validator-count="$VALIDATORS" -f regions="$REGIONS" -f tps="$TPS" -f accounts="$ACCOUNTS" \
@@ -51,11 +52,14 @@ dispatch() { # name ref
     id=$(gh run list -R "$R" --workflow "$WF" --branch "$BR" --event workflow_dispatch --json databaseId,createdAt \
       -q "[.[] | select(.createdAt >= \"$t0\")] | sort_by(.createdAt) | .[0].databaseId // empty")
   done
-  [ -n "$id" ] || { echo "netbench: $1: no run found after dispatch" >&2; return 1; }
-  echo "netbench: $1 https://github.com/$R/actions/runs/$id" | tee -a "$OUT/runs"
-  gh run watch "$id" -R "$R" --exit-status > "$OUT/$1.watch" 2>&1 || echo "netbench: $1 run $id failed (see $OUT/$1.watch)" >&2
-  gh run download "$id" -R "$R" -D "$OUT/$1" > /dev/null 2>&1 || :
-  gh run view "$id" -R "$R" --log > "$OUT/$1.log" 2>&1 || :
+  [ -n "$id" ] || { echo "netbench: $name: no run found after dispatch" >&2; return 1; }
+  echo "netbench: $name https://github.com/$R/actions/runs/$id" | tee -a "$OUT/runs"
+  # poll rather than gh run watch: a watch dies when its token expires mid-run
+  st=; while [ "$st" != completed ]; do sleep 30; st=$(gh run view "$id" -R "$R" --json status -q .status 2> /dev/null || echo unknown); done
+  c=$(gh run view "$id" -R "$R" --json conclusion -q .conclusion 2> /dev/null || echo unknown)
+  echo "$c" > "$OUT/$name.watch"; [ "$c" = success ] || echo "netbench: $name run $id: $c" >&2
+  gh run download "$id" -R "$R" -D "$OUT/$name" > /dev/null 2>&1 || :
+  gh run view "$id" -R "$R" --log > "$OUT/$name.log" 2>&1 || :
 }
 mkdir -p "$OUT"
 echo "netbench: $IMPL tempolang:$IMPL@$TL_REF vs Rust $RUST_REF, $VALIDATORS validators in $REGIONS, bloat ${BLOAT} GiB, $TPS tx/s for ${DURATION} s, $ROUNDS rounds" | tee "$OUT/plan"
