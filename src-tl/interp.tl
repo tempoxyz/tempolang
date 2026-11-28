@@ -148,18 +148,19 @@ fn interp_reset() -> u64 {
 
 // The one arena allocation site of the interpreter's blocks.
 fn ip_alloc(n: u64) -> u64 {
-    return arena_alloc(n);
+    return rt_alloc(n);
 }
 
-// t + off, the start of a 112-byte window inside the n-byte block t: the
-// result has 112 bytes mapped, so accesses into an entry, a journal record
-// or a value stack slot prove against it.
-@span(t, n)
-@total fn ip_rec(t: u64, n: u64, off: u64) -> u64 {
+// The k bytes at byte offset off of block t's n bytes, as a region. The
+// blocks' addresses live in globals (tab, tab_old, jr, vs: ip_alloc's, of
+// the sizes kept beside them) and an array argument's words in it_aptr (the
+// n bytes its caller passed it_arr_set), so this is the one place either
+// becomes a region; the window's bounds are checked here.
+@trusted("t is the base of n mapped bytes: an ip_alloc block of the size kept beside it (tab_cap, tab_old_bytes, jr_bytes, vs_bytes) or the array words it_arr_set's caller passed; off <= n and k <= n - off are checked (halts otherwise), so t + off maps k bytes") @span(return, k) fn ip_win(t: u64, n: u64, off: u64, k: u64) -> u64 {
     if off > n {
         fail(K_LIMIT, 0);
     }
-    if n - off < 112 {
+    if n - off < k {
         fail(K_LIMIT, 0);
     }
     return t + off;
@@ -167,8 +168,8 @@ fn ip_alloc(n: u64) -> u64 {
 
 // The 112 bytes at byte offset off of block b: the state table (IP_TAB),
 // the table st_grow moves out of (IP_OLD), the journal (IP_JR) or the
-// value stack (IP_VS). Their addresses live in globals, so this is the one
-// place they become regions; the journal and the value stack have IP_PAD
+// value stack (IP_VS). Their addresses live in globals, which ip_win makes
+// regions; the journal and the value stack have IP_PAD
 // bytes past their last record, so each record has 112 bytes mapped.
 fn blk_at(b: u64, off: u64) -> u64 {
     let t = tab;
@@ -183,7 +184,7 @@ fn blk_at(b: u64, off: u64) -> u64 {
         t = vs;
         n = vs_bytes;
     }
-    return ip_rec(t, n, off);
+    return ip_win(t, n, off, 112);
 }
 
 fn ent(i: u64) -> u64 {
@@ -992,7 +993,7 @@ fn exec_block(s: u64) -> u64 {
                 if j >= MAX_ALEN {
                     fail(K_LIMIT, 0);
                 }
-                let src_w = it_aptr[ap] + j * 32;
+                let src_w = ip_win(it_aptr[ap], n * 32, j * 32, 32);
                 let q = 0;
                 while q < 4 fuel 4 {
                     limb[(IS_ARG + ep) * 4 + q] = load64(src_w + q * 8);
@@ -1082,11 +1083,11 @@ fn interp_call(op: u64) -> u64 {
 // Whether the arguments in IS_ARG.. fit op's parameter types: an address
 // at most 2^160 - 1, a u64 at most 2^64 - 1 (interp.rs asserts both).
 fn it_args_ok(op: u64) -> u64 {
+    if op >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
     let p = 0;
     while p < op_np[op] && p < MAX_PARAMS fuel MAX_PARAMS {
-        if op >= MAX_OPS {
-            fail(K_LIMIT, 0);
-        }
         let t = it_pa_ty_at(op, p);
         if it_pa_role_at(op, p) != 0 {
             // an array (its elements the caller's) or a loop's element
@@ -1419,4 +1420,3 @@ fn st_hash() -> u64 {
     return pa_ty[j];
 }
 
-@legacy;

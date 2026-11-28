@@ -1665,7 +1665,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 56.4% of src-tl function lines.
 
-Ratchet: legacy files <= 368 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 367 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 47.0% when Validator Config V2's deactivateValidator became
 generated (164,791 of 350,494 function lines, 47.02%). Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
@@ -2484,6 +2484,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/word.tl` | `w_load_be32` | passes the 32-byte cell d and the 32 bytes at p |
 | `src-tl/exec/word.tl` | `w_store_be32` | passes the 32 bytes at p and the 32-byte cell a |
 | `src-tl/exec/word.tl` | `w_from_be` | passes buf[off..off+n], n <= 32, and the 32-byte cell d |
+| `src-tl/interp.tl` | `ip_win` | t is the base of n mapped bytes: an ip_alloc block of the size kept beside it (tab_cap, tab_old_bytes, jr_bytes, vs_bytes) or the array words it_arr_set's caller passed; off <= n and k <= n - off are checked (halts otherwise), so t + off maps k bytes |
 | `src-tl/launcher/linux.tl` | `lp_age_dupfd_abi` | Linux x86-64 fcntl syscall 72, F_DUPFD_CLOEXEC 1030, minimum fd 3; scalar arguments and raw kernel result |
 | `src-tl/launcher/linux.tl` | `lp_age_default` | sigaction x86-64 32-byte kernel layout, static zero default action, 8-byte signal set |
 | `src-tl/launcher/linux.tl` | `lp_age_waitid_abi` | Linux x86-64 waitid syscall 247, P_PID 1, options 16777221; kernel writes fixed static 128-byte lpa_info, si_pid is 32 bits at offset 16; raw result |
@@ -3140,7 +3141,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/sys.tl` | `sys_argv_raw` | copies argument i into sys_arg[0..4095] (4096 bytes): its length |
 | `src-tl/sys.tl` | `sys_execve` | execve(2): av is a 0-terminated array of NUL-terminated string addresses the caller built, av[0] the path; sys_envp is the saved 0-terminated envp |
 | `src-tl/tl0c/parse.tl` | `t0_depth_now` | the runtime's call-depth counter: r10, which every prologue and epilogue keeps |
-| `src-tl/tlc.tl` | `tlc_f` | raw load of field off of the diagnostic record tlc_r points to |
 <!-- trusted:end -->
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables
