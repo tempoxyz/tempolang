@@ -2,6 +2,31 @@
 
 Status: in progress (2026-11-28). The xe engine (src-tl/xe/, STATE_FILES=xe) targets 100,000+ landed tx/s in memory on one node (bench box m4-metal-large, EPYC 9254, node on CPUS=0-7), state roots identical to the reference. At 100k tx/s on 8 cores the budget is ~80 us of CPU per transaction in total and at most 10 us per transaction on any serial stage. Each lane writes its own section; numbers come only from bench boxes, N >= 3, with the commit they ran on.
 
+## The workload xe is measured on (IFACE)
+
+Two loads, both through scripts/storage/load.sh against the same bloat datasets as the reference (bloat10gf, then bloat75gf):
+
+- **tip20** (txgen's tip20 preset, both phases): the hot shape alone, a 0x76 transfer of pathUSD or AlphaUSD on an expiring nonce. This is the throughput axis the kernel targets.
+- **public-mix** (txgen's realistic preset, `PRESET=public-mix PHASES=cold`, one pipeline): the realistic mix. Its gas shares come from mixw.py's count weights, since tempolang's RPC has no eth_simulateV1. Its setup deploys vault and zone-portal fixtures, so it runs once per node.
+
+Measured composition of public-mix (bench box, bloat10gf, 50k offered, a3b1e341, both arms; docs/REAL_STATE.md 27d669bc):
+
+| Template | % of txs | % of gas | xe tier |
+|---|---|---|---|
+| transfer (TIP-20 transfer) | 35.5 | 26 | hot shape |
+| transfer_memo (transferWithMemo) | 55.5 | 43 | hot shape once the memo form lands (SCHED, ADMIT) |
+| mint | 1.3 | 1 | general, footprint depth 0 |
+| mpp_open_only (MPP channel open) | 3.7 | 14.3 | general, footprint scheduling |
+| zone_deposit | 2.3 | 7 | general, footprint scheduling |
+| zone_withdraw | 0.4 | 1.9 | general, footprint scheduling |
+| vault_deposit | 0.7 | 4.5 | general, footprint scheduling |
+| vault_withdraw | 0.5 | 2.6 | general, footprint scheduling |
+| **total** | 100 | 100 (82.5k gas/tx) | ~91% of txs hot |
+
+Included tx/s on that run: Rust 1.19.0 4,875 / 4,600, disk3 5,218 / 5,209. Both arms are capped by txgen's default --max-pending, so the next row runs --max-pending 0.
+
+About 2.3% of transfers reverted in both arms. That was a harness artifact, not a property of the mix. load.sh gave txgen the dump's file size as --bloat-mib, and txgen sizes its existing-recipients pool from that. The file also holds the filled 3M-entry nonce ring (366 MiB) and chunk headers, so ~3.5% of recipients lay past the dump's holders at zero balances. Their 0 -> x TIP-1060 credit (245,000 gas) pushed plain transfers to the 300,000 gas limit and memo transfers past it: 3.5% of recipients x 61% memo share = ~2.1% of transfers, plus the extra gas in the 82.5k/tx. load.sh now derives --bloat-mib from the dump's holder count. Runs before that fix overstate gas per tx and include those reverts; reruns after it should show ~0 transfer reverts.
+
 ## 1. Where 100k is won: the per-transaction cost model (SCHED)
 
 Status: v0, 2026-11-28. Every measured row cites the benchmark and the commit it ran on; rows marked *(target)* are budgets, not measurements. Box: m4-metal-large (EPYC 9254, CPUs 0-5 share one L3/CCD, 6-11 the next), governor performance, 4.04 GHz all-core on CPUs 0-7 under load (scripts/engine/hwinfo.sh plus memlat's clock check), 1,536 reserved 2 MiB hugepages, shmem THP off, main e65bdd2, N=3 interleaved, medians.

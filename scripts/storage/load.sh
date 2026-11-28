@@ -99,6 +99,22 @@ sb_nu_ok || sb_die "load: txgen's pipeline needs nu >= $SB_NU_MIN, found $(nu --
 command -v uv > /dev/null || sb_die "load: txgen's pipeline needs uv (tempo's helpers.nu runs uv run ... yq; scripts/storage/setup.sh bin installs it into $SD/bin)"
 SB_IMPL_VERSION=$(sb_impl_version "$impl" "$bin")
 sb_counts "$SD/$ds"; bloat_mib=$(( ${DUMP_BYTES:-0} / 1048576 ))
+# txgen sizes its existing-recipients pool (fixture presets: public-mix's
+# transfers and mints) as generate-state-bloat's accounts per token for
+# --bloat-mib, so that must be the size the dump was generated with, not its
+# file size: the file also holds chunk headers and the filled 3M-entry
+# nonce ring (366 MiB), which put ~3.5% of recipients past the dump's
+# holders at 10 GiB, at zero balances: their 0 -> x TIP-1060 credit (245,000
+# gas) pushed transfers to the 300,000 gas limit and every memo transfer to
+# them out of gas. The dump's holder count gives the exact size back:
+# floor((HOLDERS * TOKENS * 64 + TOKENS * 104) / 2^20), whose accounts per
+# token never exceed HOLDERS.
+if [ -f "$SD/$ds/state_bloat.bin" ]; then
+  hv=$(python3 -I "$SB_ROOT/scripts/storage/holders.py" "$SD/$ds/state_bloat.bin" "${SIGNABLE:-10000}") ||
+    sb_die "load: no holders in $SD/$ds/state_bloat.bin"
+  eval "$hv"
+  bloat_mib=$(( (HOLDERS * TOKENS * 64 + TOKENS * 104) / 1048576 ))
+fi
 mkdir -p "$SD/logs"; log=$SD/logs/load-$impl-$ds-$(date +%s).log; out=$log.d; mkdir -p "$out"
 url=http://127.0.0.1:$PORT
 [ -z "$(sb_head "$url")" ] || sb_die "load: something already answers on $url"
@@ -215,8 +231,6 @@ hot) ;;
 cold)
   [ -f "$SD/$ds/state_bloat.bin" ] || sb_die "load: WORKLOAD=cold needs the dataset's dump ($SD/$ds/state_bloat.bin)"
   sg=${SIGNABLE:-10000}
-  hv=$(python3 -I "$SB_ROOT/scripts/storage/holders.py" "$SD/$ds/state_bloat.bin" "$sg") || sb_die "load: WORKLOAD=cold: no holders in $SD/$ds/state_bloat.bin"
-  eval "$hv"
   LOAD_ACCOUNTS=${LOAD_ACCOUNTS:-$((sg / 2))}
   [ $((LOAD_ACCOUNTS * 2)) -le "$sg" ] || sb_die "load: WORKLOAD=cold: two phases of LOAD_ACCOUNTS=$LOAD_ACCOUNTS senders need more than the dump's $sg signable holders"
   mkdir -p "$out/cold"
