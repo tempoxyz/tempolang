@@ -1783,7 +1783,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 88.5% of src-tl function lines.
 
-Ratchet: legacy files <= 56 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 55 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 87.4% when crypto/bls12381_jit.tl and its bench driver drivers/bls_bench.tl dropped @legacy (304,370 of 348,203 function lines, 87.41%). Raised to 86.4% when crypto/bn254_jit.tl dropped @legacy (299,336 of
 346,179 function lines, 86.47%).
@@ -2271,7 +2271,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/engine_decode.tl` | `dbx_futex_wake` | raw syscall: futex FUTEX_WAKE of one waiter on its own 8-byte word dbx_fw |
 | `src-tl/drivers/interp.tl` | `cmd_op` | lang3 array arguments are stored raw into the di_ab arena block (DI_AWORDS * 32 bytes), each count checked against DI_AWORDS before the stores |
 | `src-tl/drivers/node_build_prop.tl` | `nb_propose` | node/propose.tl's vt_node_propose (@legacy, not checked yet) |
-| `src-tl/drivers/node_dkg.tl` | `tp_if_sload` | the test driver's stand-in for exec/tempo.tl's tp_if_sload: this file's state_sload over the vector's slot table |
 | `src-tl/drivers/sx_validator.tl` | `vd_fsync` | fsync(2) syscall: no memory argument |
 | `src-tl/drivers/ws_client.tl` | `wc_argv1` | argv: copies command-line argument 1 into the 16-byte wc_arg, at most 16 bytes |
 | `src-tl/dst/main.tl` | `dst_main` | the DST entry tlc.tl calls: lex.tl's lex, parse.tl's program and dst_run (dst/main.tl, @legacy until interp.tl, parse.tl and gen.tl are checked by the compiler swarm); z1 <= MAX_SRC checked |

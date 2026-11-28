@@ -1,7 +1,7 @@
 // T15 boundary DKG check driver (node/dkg.tl), for tests/node/dkg/run.sh.
 // Build: rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl
 // crypto/sha512.tl crypto/ed25519.tl, the BLS12-381 MinSig files,
-// node/iface.tl node/dkg.tl drivers/node_dkg.tl.
+// node/iface.tl node/dkg.tl sys.tl drivers/node_dkg.tl.
 //
 // Reads vectors on stdin, one case per V line:
 //   V <name> <number> <epoch length>
@@ -30,13 +30,14 @@
 // "N <slot>" instead (tests/node/dkg/fetch.sh fetches those).
 
 const ND_MAXS = 8192;
-var nd_arg: [u8; 64];
+const ND_STB = 524288;   // nd_st's bytes: 64 * ND_MAXS
+const ND_XCAP = 1048576; // nd_extra's and nd_tmp's bytes
 var nd_need: u64;
-var nd_st: u64;          // stored slots: 32-byte slot, 32-byte value
+var nd_st: [u8; ND_STB];       // stored slots: 32-byte slot, 32-byte value
 @capacity(ND_MAXS, fatal) var nd_ns: u64;
-var nd_extra: u64;
+var nd_extra: [u8; ND_XCAP];
 var nd_xl: u64;
-var nd_tmp: u64;
+var nd_tmp: [u8; ND_XCAP];
 var nd_name: u64;        // case name: start in src
 var nd_namee: u64;       // and end
 var nd_num: u64;
@@ -54,13 +55,13 @@ const NDL_OK = 11;
 
 fn nd_word(k: u64) -> u64 {
     let i = 0;
-    while k > 0 fuel 128 {
+    while i < 127 && k > 0 fuel 128 {
         if nd_lbl[i] == ' ' {
             k = k - 1;
         }
         i = i + 1;
     }
-    while nd_lbl[i] != ' ' fuel 128 {
+    while i < 128 && nd_lbl[i] != ' ' fuel 128 {
         put(nd_lbl[i]);
         i = i + 1;
     }
@@ -76,17 +77,47 @@ fn nd_kv(k: u64, v: u64) -> u64 {
     return 0;
 }
 
-// node/dkg.tl reads state through exec/tempo.tl's tp_if_sload, which this
-// build does not link.
-@trusted("the test driver's stand-in for exec/tempo.tl's tp_if_sload: this file's state_sload over the vector's slot table") fn tp_if_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
-    return state_sload(addr20, slot32, out32);
+// The k bytes at off in nd_extra (b = 0) or nd_tmp (b = 1); halts past the
+// buffer.
+@span(return, k) fn nd_buf(b: u64, off: u64, k: u64) -> u64 {
+    if b == 0 {
+        return mem_sl(bufaddr(nd_extra), ND_XCAP, off, k);
+    }
+    return mem_sl(bufaddr(nd_tmp), ND_XCAP, off, k);
 }
 
-fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
+// k bytes from buffer sb at soff to buffer db at doff.
+fn nd_copy(db: u64, doff: u64, sb: u64, soff: u64, k: u64) -> u64 {
+    if k > ND_XCAP {
+        rt_fatal(70);
+        return 0;
+    }
+    hd_copy(nd_buf(db, doff, k), nd_buf(sb, soff, k), k);
+    return 0;
+}
+
+// nd_extra[off] ^= m.
+fn nd_xor(off: u64, m: u64) -> u64 {
+    if off >= ND_XCAP {
+        rt_fatal(70);
+        return 0;
+    }
+    nd_extra[off] = (nd_extra[off] ^ m) & 255;
+    return 0;
+}
+
+// node/dkg.tl reads state through exec/tempo.tl's tp_if_sload, which this
+// build does not link: here it reads the vector's slot table.
+@span(addr20, 20, slot32, 32, out32, 32) fn tp_if_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
+    let ns = nd_ns;
+    if ns > ND_MAXS {
+        rt_fatal(70);
+        return 0;
+    }
     let i = 0;
-    while i < nd_ns fuel ND_MAXS {
-        if dkg_cmp(nd_st + 64 * i, slot32) == 1 {
-            hd_copy(out32, nd_st + 64 * i + 32, 32);
+    while i < ns fuel ND_MAXS {
+        if dkg_cmp(mem_sl(bufaddr(nd_st), ND_STB, 64 * i, 32), slot32) == 1 {
+            hd_copy(out32, mem_sl(bufaddr(nd_st), ND_STB, 64 * i + 32, 32), 32);
             return IF_OK;
         }
         i = i + 1;
@@ -105,28 +136,37 @@ fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
 }
 
 fn nd_sp() -> u64 {
-    while nd_p < len && src[nd_p] == ' ' fuel MAX_SRC {
-        nd_p = nd_p + 1;
+    let p = nd_p;
+    let n = len;
+    while p < n && src[p] == ' ' fuel MAX_SRC {
+        p = p + 1;
     }
+    nd_p = p;
     return 0;
 }
 
 fn nd_eol() -> u64 {
-    while nd_p < len && src[nd_p] != 10 fuel MAX_SRC {
-        nd_p = nd_p + 1;
+    let p = nd_p;
+    let n = len;
+    while p < n && src[p] != 10 fuel MAX_SRC {
+        p = p + 1;
     }
+    nd_p = p;
     return 0;
 }
 
 fn nd_dec() -> u64 {
     nd_sp();
+    let p = nd_p;
+    let ln = len;
     let v = 0;
     let n = 0;
-    while n < 21 && nd_p < len && src[nd_p] >= '0' && src[nd_p] <= '9' fuel 21 {
-        v = v * 10 + src[nd_p] - '0';
-        nd_p = nd_p + 1;
+    while n < 21 && p < ln && src[p] >= '0' && src[p] <= '9' fuel 21 {
+        v = wadd(wmul(v, 10), wsub(src[p], '0'));
+        p = p + 1;
         n = n + 1;
     }
+    nd_p = p;
     return v;
 }
 
@@ -134,51 +174,74 @@ fn nd_dec() -> u64 {
 fn nd_tok() -> u64 {
     nd_sp();
     let s = nd_p;
-    while nd_p < len && src[nd_p] != ' ' && src[nd_p] != 10 fuel MAX_SRC {
-        nd_p = nd_p + 1;
+    let p = s;
+    let n = len;
+    while p < n && src[p] != ' ' && src[p] != 10 fuel MAX_SRC {
+        p = p + 1;
     }
+    nd_p = p;
     return s;
 }
 
-// A hex token (optional 0x) into dst: right-aligned in a zeroed 32-byte
-// word when word = 1. Returns its byte count.
-fn nd_hex(dst: u64, word: u64) -> u64 {
+// A hex token (optional 0x) into dst (cap bytes): right-aligned in a zeroed
+// 32-byte word when word = 1. Returns its byte count.
+@span(dst, cap) fn nd_hex(dst: u64, cap: u64, word: u64) -> u64 {
     let s = nd_tok();
-    if nd_p - s >= 2 && src[s] == '0' && src[s + 1] == 'x' {
+    let e = nd_p;
+    if e < s || e > MAX_SRC {
+        rt_fatal(70);
+        return 0;
+    }
+    if e - s >= 2 && src[s] == '0' && src[s + 1] == 'x' {
         s = s + 2;
     }
-    let nb = (nd_p - s) / 2;
+    if s > e {
+        rt_fatal(70);
+        return 0;
+    }
+    let nb = (e - s) / 2;
+    let off = 0;
     if word == 1 {
-        dkg_u64_32(dst, 0);
+        dkg_u64_32(mem_sl(dst, cap, 0, 32), 0);
         if nb > 32 {
             exit(5);
         }
-        dst = dst + 32 - nb;
+        off = 32 - nb;
+    }
+    if nb > MAX_SRC {
+        rt_fatal(70);
+        return 0;
     }
     let i = 0;
     while i < nb fuel 16777216 {
-        let h = hex_val(src[s + 2 * i]);
-        let l = hex_val(src[s + 2 * i + 1]);
+        let h = hex_val(at(s + 2 * i));
+        let l = hex_val(at(s + 2 * i + 1));
         if h > 15 || l > 15 {
             exit(5);
+            return 0;
         }
-        store8(dst + i, h * 16 + l);
+        let j = off + i;
+        if j >= cap {
+            rt_fatal(70);
+            return 0;
+        }
+        mem_st8(dst, cap, j, (h * 16 + l) & 255);
         i = i + 1;
     }
     return nb;
 }
 
 // UInt LEB128 of v at p: its length.
-fn nd_leb(p: u64, v: u64) -> u64 {
+@span(p, 10) fn nd_leb(p: u64, v: u64) -> u64 {
     let n = 0;
-    while 1 fuel 10 {
+    while n < 10 fuel 10 {
         let b = v & 127;
         v = v >> 7;
         if v == 0 {
-            store8(p + n, b);
+            mem_st8(p, 10, n, b);
             return n + 1;
         }
-        store8(p + n, b | 128);
+        mem_st8(p, 10, n, (b | 128) & 255);
         n = n + 1;
     }
     return n;
@@ -189,59 +252,84 @@ fn nd_mutate() -> u64 {
     if nd_mut == 0 {
         return 0;
     }
-    let c = src[nd_mut];
-    let d = src[nd_mut + 1];
-    let e = src[nd_mut + 2];
+    let c = at(nd_mut);
+    let d = at(wadd(nd_mut, 1));
+    let e = at(wadd(nd_mut, 2));
+    let xl = nd_xl;
+    if xl > ND_XCAP {
+        rt_fatal(70);
+        return 0;
+    }
     if c == 't' && e == 'a' {
-        store8(nd_extra + nd_xl, 0);
-        nd_xl = nd_xl + 1;
+        if xl >= ND_XCAP {
+            rt_fatal(70);
+            return 0;
+        }
+        nd_extra[xl] = 0;
+        nd_xl = xl + 1;
         return 0;
     }
     if c == 't' && e == 'u' {
-        nd_xl = nd_xl - 1;
+        if xl == 0 {
+            rt_fatal(70);
+            return 0;
+        }
+        nd_xl = xl - 1;
         return 0;
     }
-    if dkg_decode(nd_extra, nd_xl) != 0 {
+    if dkg_decode(nd_buf(0, 0, xl), xl) != 0 {
         exit(6);
     }
-    if c == 'e' {
-        let n = nd_leb(nd_tmp, dkg_epoch + 1);
-        hd_copy(nd_tmp + n, nd_extra + dkg_ep_len, nd_xl - dkg_ep_len);
-        nd_xl = nd_xl - dkg_ep_len + n;
-        hd_copy(nd_extra, nd_tmp, nd_xl);
+    let el = dkg_ep_len;
+    if el > xl {
+        rt_fatal(70);
         return 0;
     }
+    if c == 'e' {
+        let n = nd_leb(nd_buf(1, 0, 10), wadd(dkg_epoch, 1));
+        nd_copy(1, n, 0, el, xl - el);
+        let nx = xl - el + n;
+        nd_copy(0, 0, 1, 0, nx);
+        nd_xl = nx;
+        return 0;
+    }
+    let ca = dkg_np_cnt_at;
+    let pa = dkg_np_at;
+    let fa = dkg_full_at;
+    let np = dkg_np;
     if c == 'd' {
-        hd_copy(nd_tmp, nd_extra, dkg_np_cnt_at);
-        let at = dkg_np_cnt_at + nd_leb(nd_tmp + dkg_np_cnt_at, dkg_np - 1);
-        hd_copy(nd_tmp + at, nd_extra + dkg_np_at, 32 * (dkg_np - 1));
-        at = at + 32 * (dkg_np - 1);
-        hd_copy(nd_tmp + at, nd_extra + dkg_full_at, nd_xl - dkg_full_at);
-        nd_xl = at + nd_xl - dkg_full_at;
-        hd_copy(nd_extra, nd_tmp, nd_xl);
+        if np == 0 || np > ND_XCAP || ca > ND_XCAP || fa > xl {
+            rt_fatal(70);
+            return 0;
+        }
+        nd_copy(1, 0, 0, 0, ca);
+        let at2 = ca + nd_leb(nd_buf(1, ca, 10), np - 1);
+        nd_copy(1, at2, 0, pa, 32 * (np - 1));
+        at2 = at2 + 32 * (np - 1);
+        nd_copy(1, at2, 0, fa, xl - fa);
+        let nx = at2 + (xl - fa);
+        nd_copy(0, 0, 1, 0, nx);
+        nd_xl = nx;
         return 0;
     }
     if c == 'f' && d == 'l' {
-        let a = nd_extra + dkg_np_at + 31;
-        store8(a, load8(a) ^ 128);
+        nd_xor(wadd(pa, 31), 128);
         return 0;
     }
     if c == 's' {
-        let a = nd_extra + dkg_np_at;
-        hd_copy(nd_tmp, a, 32);
-        hd_copy(a, a + 32, 32);
-        hd_copy(a + 32, nd_tmp, 32);
+        nd_copy(1, 0, 0, pa, 32);
+        nd_copy(0, pa, 0, wadd(pa, 32), 32);
+        nd_copy(0, wadd(pa, 32), 1, 0, 32);
         return 0;
     }
     if c == 'g' {
         // the last byte of x.c1 of the first public polynomial coefficient
         // (count < 128: one varint byte)
-        let a = nd_extra + dkg_ep_len + 32 + 1 + 4 + 1 + 47;
-        store8(a, load8(a) ^ 1);
+        nd_xor(wadd(el, 32 + 1 + 4 + 1 + 47), 1);
         return 0;
     }
     if c == 'f' && d == 'u' {
-        store8(nd_extra + dkg_full_at, load8(nd_extra + dkg_full_at) ^ 1);
+        nd_xor(fa, 1);
         return 0;
     }
     exit(7);
@@ -254,13 +342,14 @@ fn nd_run() -> u64 {
     }
     nd_have = 0;
     nd_mutate();
-    let r = dkg_boundary_check(nd_num, nd_el, nd_extra, nd_xl);
+    let xl = nd_xl;
+    let r = dkg_boundary_check(nd_num, nd_el, nd_buf(0, 0, xl), xl);
     nd_ns = 0;
     nd_mut = 0;
     if nd_need == 1 {
         return 0;
     }
-    nd_cases = nd_cases + 1;
+    nd_cases = wadd(nd_cases, 1);
     nd_word(14);
     put(' ');
     put_src(nd_name, nd_namee);
@@ -286,7 +375,7 @@ fn nd_run() -> u64 {
         put('c');
         put('t');
         put(':');
-        nd_word(NDL_REJ + dkg_reason - 1);
+        nd_word(wsub(wadd(NDL_REJ, dkg_reason), 1));
     } else {
         nd_word(NDL_OK + 2);
     }
@@ -299,19 +388,30 @@ fn nd_parse_line() -> u64 {
     let k = nd_tok();
     let want = nd_dec();
     let s = nd_tok();
-    let got = 0;
-    if src[k] == 's' {
-        got = dkg_sock_ok(bufaddr(src) + s, nd_p - s);
-    } else {
-        got = dkg_ip_ok(bufaddr(src) + s, nd_p - s);
+    let e = nd_p;
+    if e < s {
+        rt_fatal(70);
+        return 0;
     }
-    nd_parse = nd_parse + 1;
+    let l = e - s;
+    if l > DKG_STRCAP {
+        rt_fatal(70);
+        return 0;
+    }
+    let t = mem_sl(bufaddr(src), MAX_SRC, s, l);
+    let got = 0;
+    if at(k) == 's' {
+        got = dkg_sock_ok(t, l);
+    } else {
+        got = dkg_ip_ok(t, l);
+    }
+    nd_parse = wadd(nd_parse, 1);
     if got != want {
-        nd_parse_bad = nd_parse_bad + 1;
+        nd_parse_bad = wadd(nd_parse_bad, 1);
         if nd_need == 0 {
-            put_src(k, k + 3);
+            put_src(k, wadd(k, 3));
             put(' ');
-            put_src(s, nd_p);
+            put_src(s, e);
             put(' ');
             put('F');
             put('A');
@@ -325,24 +425,24 @@ fn nd_parse_line() -> u64 {
 
 fn main() -> u64 {
     if argc() > 1 {
-        argv(1, nd_arg, 0, 63);
-        if nd_arg[0] == 'n' {
+        sys_argv_raw(1);
+        if sys_arg[0] == 'n' {
             nd_need = 1;
         }
     }
     dkg_init();
-    nd_st = arena_alloc(64 * ND_MAXS);
-    nd_extra = arena_alloc(1048576);
-    nd_tmp = arena_alloc(1048576);
     read_all();
     nd_p = 0;
-    while nd_p < len fuel 16777216 {
+    let it = 0;
+    while it < 16777216 && nd_p < len fuel 16777216 {
+        it = it + 1;
         nd_sp();
-        if nd_p >= len {
+        let p = nd_p;
+        if p >= len {
             break;
         }
-        let c = src[nd_p];
-        nd_p = nd_p + 1;
+        let c = src[p];
+        nd_p = p + 1;
         if c == 'V' {
             nd_run();
             nd_name = nd_tok();
@@ -352,15 +452,16 @@ fn main() -> u64 {
             nd_have = 1;
             nd_xl = 0;
         } else if c == 'E' {
-            nd_xl = nd_hex(nd_extra, 0);
+            nd_xl = nd_hex(bufaddr(nd_extra), ND_XCAP, 0);
         } else if c == 'S' {
             nd_tok();
-            if nd_ns >= ND_MAXS {
+            let ns = nd_ns;
+            if ns >= ND_MAXS {
                 exit(8);
             }
-            nd_hex(nd_st + 64 * nd_ns, 1);
-            nd_hex(nd_st + 64 * nd_ns + 32, 1);
-            nd_ns = nd_ns + 1;
+            nd_hex(mem_sl(bufaddr(nd_st), ND_STB, 64 * ns, 32), 32, 1);
+            nd_hex(mem_sl(bufaddr(nd_st), ND_STB, 64 * ns + 32, 32), 32, 1);
+            nd_ns = ns + 1;
         } else if c == 'M' {
             nd_mut = nd_tok();
             nd_mute = nd_p;
@@ -368,8 +469,9 @@ fn main() -> u64 {
             nd_parse_line();
         }
         nd_eol();
-        if nd_p < len {
-            nd_p = nd_p + 1;
+        let q = nd_p;
+        if q < len {
+            nd_p = q + 1;
         }
     }
     nd_run();
@@ -386,4 +488,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;
