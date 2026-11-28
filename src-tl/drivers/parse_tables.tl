@@ -70,15 +70,34 @@ fn tables() -> u64 {
         sp();
         put_num(op_nt[i]);
         let k = 0;
-        while k < op_nt[i] fuel MAX_TERMS {
+        let nt = op_nt[i];
+        if nt > MAX_TERMS {
+            rt_fatal(70);
+            return 0;
+        }
+        while k < nt fuel MAX_TERMS {
             sp();
-            put_key(tm_k[op_t0[i] + k]);
+            let t = wadd(op_t0[i], k);
+            if t >= 65536 {
+                rt_fatal(70);
+                return 0;
+            }
+            put_key(tm_k[t]);
             k = k + 1;
         }
         nl();
         k = 0;
-        while k < op_ng[i] fuel MAX_GUARDS {
-            let g = op_g0[i] + k;
+        let ng = op_ng[i];
+        if ng > MAX_GUARDS {
+            rt_fatal(70);
+            return 0;
+        }
+        while k < ng fuel MAX_GUARDS {
+            let g = wadd(op_g0[i], k);
+            if g >= MAX_OGS {
+                rt_fatal(70);
+                return 0;
+            }
             indent(1);
             put('o');
             put('g');
@@ -160,4 +179,3 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@legacy;

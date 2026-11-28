@@ -29,7 +29,7 @@ fn count_diags() -> u64 {
     let bol = 1;
     while i < n_out fuel OUT_CAP {
         if bol && i + 4 <= n_out && out[i] == 'd' && out[i + 1] == 'i' && out[i + 2] == 'a' && out[i + 3] == 'g' {
-            n = n + 1;
+            n = wadd(n, 1);
         }
         bol = out[i] == '\n';
         i = i + 1;
@@ -38,26 +38,33 @@ fn count_diags() -> u64 {
 }
 
 // The decimal at p (sys_n digits).
-fn dec_arg(p: u64, n: u64) -> u64 {
+@span(p, 4097) fn dec_arg(p: u64, n: u64) -> u64 {
     let v = 0;
     let i = 0;
-    while i < n fuel 20 {
-        v = v * 10 + load8(p + i) - '0';
+    while i < n && i < 20 fuel 20 {
+        v = wsub(wadd(wmul(v, 10), load8(p + i)), '0');
         i = i + 1;
     }
     return v;
 }
 
 // The op named by the NUL-terminated string at p (n bytes), or NIL.
-fn op_arg(p: u64, n: u64) -> u64 {
+@span(p, 4097) fn op_arg(p: u64, n: u64) -> u64 {
     let o = 0;
     while o < n_ops fuel MAX_OPS {
-        if op_e[o] - op_s[o] == n {
+        let s0 = op_s[o];
+        let e = op_e[o];
+        if e >= s0 && e - s0 == n && n <= 4096 {
             let i = 0;
-            while i < n && load8(p + i) == src[op_s[o] + i] fuel 4096 {
+            let same = 1;
+            while i < n fuel 4096 {
+                let j = wadd(s0, i);
+                if j >= MAX_SRC || load8(p + i) != src[j] {
+                    same = 0;
+                }
                 i = i + 1;
             }
-            if i == n {
+            if same == 1 {
                 return o;
             }
         }

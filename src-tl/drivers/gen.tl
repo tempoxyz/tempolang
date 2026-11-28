@@ -14,7 +14,12 @@ var gd_text: [u8; 175] = " bytes of x86-64 (SysV: rdi = cell pointers, rsi = arg
 fn gd_puts(o: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 256 {
-        put(gd_text[o + i]);
+        let j = wadd(o, i);
+        if j >= 175 {
+            rt_fatal(70);
+            return 0;
+        }
+        put(gd_text[j]);
         i = i + 1;
     }
     return 0;
@@ -34,7 +39,7 @@ fn gd_hex4(v: u64) -> u64 {
     put('0');
     put('x');
     let n = 4;
-    while (v >> (4 * n)) != 0 && n < 16 fuel 16 {
+    while n < 16 && (v >> (4 * n)) != 0 fuel 16 {
         n = n + 1;
     }
     while n > 0 fuel 16 {
@@ -46,7 +51,7 @@ fn gd_hex4(v: u64) -> u64 {
 
 fn gd_digits(v: u64) -> u64 {
     let n = 1;
-    while v >= 10 fuel 20 {
+    while v >= 10 && n < 20 fuel 20 {
         v = v / 10;
         n = n + 1;
     }
@@ -109,11 +114,21 @@ fn main() -> u64 {
         put_src(op_s[o], op_e[o]);
         gd_puts(89, 10);
         let k = 0;
-        while k < g_op_ns[o] fuel G_MAX_SLOTS {
+        let ns = g_op_ns[o];
+        if ns > G_MAX_SLOTS {
+            rt_fatal(70);
+            return 1;
+        }
+        while k < ns fuel G_MAX_SLOTS {
             if k != 0 {
                 gd_puts(161, 2);
             }
-            g_put_slot(o, g_all_slot[g_op_s0[o] + k]);
+            let j = wadd(g_op_s0[o], k);
+            if j >= G_ALL_SLOTS {
+                rt_fatal(70);
+                return 1;
+            }
+            g_put_slot(o, g_all_slot[j]);
             k = k + 1;
         }
         gd_puts(163, 2);
@@ -131,4 +146,3 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@legacy;
