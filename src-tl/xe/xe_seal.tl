@@ -4,7 +4,8 @@
 // pr_root (the transactions root), node/import.tl imp_rq_roots and
 // imp_receipt_enc (the receipts root and bloom) over the logs
 // node/handler.tl hd_logs_build lists. Prefix xsl_. Build after rt.tl,
-// crypto/keccak.tl, crypto/keccak_f.tl, rlp.tl and store/mpt.tl; call
+// crypto/keccak.tl, crypto/keccak_f.tl, rlp.tl, store/mpt.tl and
+// xe/xe_rec.tl (src-tl/xe/xe.files lists it after the node); call
 // keccak_use_jit() once in the process first, as r3_start does, so
 // keccak256_many hashes 8 messages a pass.
 //
@@ -50,7 +51,8 @@
 // only the addresses it has not seen, 8 at a time (xsl_bpre).
 //
 // Use: xsl_init(fee token) once; per block, for each transaction k < n,
-// xsl_put (the hot shape: its raw bytes, its record, status, gas used, fee)
+// xsl_put or xsl_put_xr (the hot shape: its raw bytes, its record (XR),
+// status, gas used, fee)
 // or xsl_put_gen (any other: its raw bytes and its receipt's bytes, gas used
 // and bloom), then xsl_block(n, out). xsl_val and xsl_root are the ordered
 // trie alone over (address, length) values.
@@ -66,14 +68,10 @@ const XSL_VMAX = 1048576;         // a value's bytes, at most
 const XSL_HB = 4096;              // messages a hash batch, at most
 const XSL_NLEV = 40;              // levels, at most (each at most two per key nibble)
 
-// The receipt input record (admission's per-transaction record): the
-// amount (u128, little-endian words) and the sender's, the recipient's
-// and the token's 20 bytes.
-const XSL_RB = 256;
-const XSL_R_AMT = 48;
-const XSL_R_SND = 192;
-const XSL_R_RCP = 212;
-const XSL_R_TOK = 232;
+// A hot receipt's inputs come from the transaction's decoded record (XR,
+// xe/xe_rec.tl, linked first): the amount (XR_AMT, u128 as two
+// little-endian words) and the sender's, the recipient's and the token's
+// 20 bytes (XR_SENDER, XR_TO, XR_TOKEN).
 
 const XSL_LOG = 157;              // one hot log: 0xf8 0x9b, then 155 bytes
 const XSL_BCN = 65536;            // xsl_bc entries
@@ -108,7 +106,7 @@ var xsl_tp: [u64; XSL_MAXN];      // raw transaction k (value k of xsl_root): it
 var xsl_tl: [u64; XSL_MAXN];      // and length
 var xsl_qp: [u64; XSL_MAXN];      // xsl_put_gen's receipt bytes: address
 var xsl_ql: [u64; XSL_MAXN];      // and length (0: a hot receipt)
-var xsl_rp: [u64; XSL_MAXN];      // xsl_put's record (XSL_RB bytes)
+var xsl_rp: [u64; XSL_MAXN];      // xsl_put's record (XR_SZ bytes)
 var xsl_rs: [u64; XSL_MAXN];      // status | gas used << 8
 var xsl_rf: [u64; XSL_MAXN];      // the fee (token units)
 var xsl_bad: u64;                 // a put was refused since the last xsl_block
@@ -471,7 +469,7 @@ fn xsl_shape(n: u64) -> u64 {
     return xsl_qp[k];
 }
 
-@trusted("xsl_rp[k] is the address of an XSL_RB-byte record: xsl_put's contract with its caller, which keeps it mapped and unchanged until xsl_block returns; k < XSL_MAXN is checked (halts otherwise)") @span(return, XSL_RB) fn xsl_rec(k: u64) -> u64 {
+@trusted("xsl_rp[k] is the address of an XR_SZ-byte record: xsl_put's contract with its caller, which keeps it mapped and unchanged until xsl_block returns; k < XSL_MAXN is checked (halts otherwise)") @span(return, XR_SZ) fn xsl_rec(k: u64) -> u64 {
     if k >= XSL_MAXN {
         return xsl_halt();
     }
@@ -634,11 +632,11 @@ fn xsl_vhlen(t: u64, i: u64, vl: u64) -> u64 {
     // the logs: the token's Transfer, then the fee's
     o = o + rlp_put_hdr_s(b, cap, o, 0xc0, lp);
     if ok {
-        xsl_log(mpt_sl(b, cap, o, XSL_LOG), r + XSL_R_TOK, r + XSL_R_SND, r + XSL_R_RCP, load64(r + XSL_R_AMT + 8), load64(r + XSL_R_AMT));
+        xsl_log(mpt_sl(b, cap, o, XSL_LOG), r + XR_TOKEN, r + XR_SENDER, r + XR_TO, load64(r + XR_AMT + 8), load64(r + XR_AMT));
         o = o + XSL_LOG;
     }
     if fee != 0 {
-        xsl_log(mpt_sl(b, cap, o, XSL_LOG), bufaddr(xsl_ftok), r + XSL_R_SND, bufaddr(xsl_fm), 0, fee);
+        xsl_log(mpt_sl(b, cap, o, XSL_LOG), bufaddr(xsl_ftok), r + XR_SENDER, bufaddr(xsl_fm), 0, fee);
         o = o + XSL_LOG;
     }
     if o != off + rl {
@@ -1048,9 +1046,9 @@ fn xsl_prep(n: u64) -> u64 {
         xsl_cum[k] = cum;
         if xsl_ql[k] == 0 {
             let r0 = xsl_rec(k);
-            xsl_bpre(mpt_sl(r0, XSL_RB, XSL_R_TOK, 20));
-            xsl_bpre(mpt_sl(r0, XSL_RB, XSL_R_SND, 20));
-            xsl_bpre(mpt_sl(r0, XSL_RB, XSL_R_RCP, 20));
+            xsl_bpre(mpt_sl(r0, XR_SZ, XR_TOKEN, 20));
+            xsl_bpre(mpt_sl(r0, XR_SZ, XR_SENDER, 20));
+            xsl_bpre(mpt_sl(r0, XR_SZ, XR_TO, 20));
         }
         k = k + 1;
     }
@@ -1060,9 +1058,9 @@ fn xsl_prep(n: u64) -> u64 {
         if xsl_ql[k] == 0 {
             let r = xsl_rec(k);
             // each read before the next lookup, which may take its entry
-            xsl_mt[k] = xsl_bm(mpt_sl(r, XSL_RB, XSL_R_TOK, 20), 3);
-            xsl_ms[k] = xsl_bm(mpt_sl(r, XSL_RB, XSL_R_SND, 20), 4);
-            xsl_mr[k] = xsl_bm(mpt_sl(r, XSL_RB, XSL_R_RCP, 20), 4);
+            xsl_mt[k] = xsl_bm(mpt_sl(r, XR_SZ, XR_TOKEN, 20), 3);
+            xsl_ms[k] = xsl_bm(mpt_sl(r, XR_SZ, XR_SENDER, 20), 4);
+            xsl_mr[k] = xsl_bm(mpt_sl(r, XR_SZ, XR_TO, 20), 4);
             if (xsl_rs[k] & 255) == 1 {
                 xsl_bits(bl, xsl_mt[k]);
                 xsl_bits(bl, xsl_m_t);
@@ -1134,7 +1132,7 @@ fn xsl_val(k: u64, p: u64, l: u64) -> u64 {
 }
 
 // Transaction k of the next block in the hot shape: its raw bytes (rl at
-// raw), its record (XSL_RB bytes at rec: amount, sender, recipient,
+// raw), its record (XR_SZ bytes at rec: amount, sender, recipient,
 // token), its status (1: the call succeeded, 0: it reverted), gas used
 // (below 2^32) and fee (token units; 0 at a zero price: no fee log). The
 // bytes stay mapped and unchanged until xsl_block returns. 0, else
@@ -1150,6 +1148,20 @@ fn xsl_put(k: u64, raw: u64, rl: u64, rec: u64, st: u64, gas: u64, fee: u64) -> 
     xsl_rs[k] = st | (gas << 8);
     xsl_rf[k] = fee;
     return 0;
+}
+
+// xsl_put from the transaction's decoded record rec (XR_SZ bytes, kept
+// until xsl_block returns): its raw bytes at raw + its XR_RAW offset
+// (raw the producer's raw arena of cap bytes, xr_raw_len bytes, checked
+// inside it), with the kernel's status, gas used and fee.
+@span(rec, XR_SZ) fn xsl_put_xr(k: u64, rec: u64, raw: u64, cap: u64, st: u64, gas: u64, fee: u64) -> u64 {
+    let ro = load64(rec + XR_RAW);
+    let rl = xr_raw_len(rec);
+    if ro > cap || rl > cap - ro {
+        xsl_bad = 1;
+        return XSL_E_PUT;
+    }
+    return xsl_put(k, wadd(raw, ro), rl, rec, st, gas, fee);
 }
 
 // Transaction k of the next block in any other shape: its raw bytes, its

@@ -17,3 +17,4 @@ xe/xe_topo.tl
 #   store/r3_sys.tl
 #   store/r3.tl
 #   xe/xe_r3p_mem.tl
+xe/xe_seal.tl

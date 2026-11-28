@@ -3116,6 +3116,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_ring.tl` | `xq_regn` | xq_base[q] maps xq_bytes[q] bytes (xq_mk sets both, their only assignment); q is checked below xq_n and n against xq_bytes[q] (halts otherwise) |
 | `src-tl/xe/xe_ring.tl` | `xq_sl8` | base maps 4096 bytes (its declared span) and off <= 4088 (the precondition), so base + off maps 8 |
 | `src-tl/xe/xe_ring.tl` | `xq_rp` | xq_rp0 is 0 or the 4096-byte private page xo_wof made in xq_roleinit (its only assignment); halts on 0 |
+| `src-tl/xe/xe_seal.tl` | `xsl_tsrc` | xsl_tp[k] is the address of xsl_tl[k] readable bytes: xsl_val, xsl_put and xsl_put_gen's contract with their caller, which keeps them mapped and unchanged until xsl_root or xsl_block returns; k < XSL_MAXN and l == xsl_tl[k] are checked (halts otherwise) |
+| `src-tl/xe/xe_seal.tl` | `xsl_qsrc` | xsl_qp[k] is the address of xsl_ql[k] readable bytes: xsl_put_gen's contract with its caller, which keeps them mapped and unchanged until xsl_block returns; k < XSL_MAXN and l == xsl_ql[k] are checked (halts otherwise) |
+| `src-tl/xe/xe_seal.tl` | `xsl_rec` | xsl_rp[k] is the address of an XR_SZ-byte record: xsl_put's contract with its caller, which keeps it mapped and unchanged until xsl_block returns; k < XSL_MAXN is checked (halts otherwise) |
 | `src-tl/xe/xe_st.tl` | `xs_pmap` | mmap(2) MAP_PRIVATE   MAP_ANONYMOUS   MAP_POPULATE of n bytes; halts when it fails, so the result maps n zeroed bytes |
 | `src-tl/xe/xe_st.tl` | `xs_wof` | mmap(2) of one private page, then madvise(2) MADV_WIPEONFORK: every later fork's child sees it zero-filled; halts when either fails |
 | `src-tl/xe/xe_st.tl` | `xs_getpid` | raw syscall: getpid |

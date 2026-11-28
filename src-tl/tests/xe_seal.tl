@@ -29,7 +29,7 @@
 
 const XT_POOL = 268435456;        // values, records and reference receipts
 const XT_RREF = 134217728;        // reference receipts from here (offsets xt_qo)
-const XT_RECB = 100663296;        // records from here (XSL_RB each)
+const XT_RECB = 100663296;        // records from here (XR_SZ each)
 const XT_MAXN = 131072;
 const XT_NA = 3000;
 
@@ -406,25 +406,25 @@ var xr_bh: [u8; 32];
     return 0;
 }
 
-@trusted("test: a record's XSL_RB bytes at rec") @span(return, 20) fn xt_rf(rec: u64, o: u64) -> u64 {
+@trusted("test: a record's XR_SZ bytes at rec") @span(return, 20) fn xt_rf(rec: u64, o: u64) -> u64 {
     return rec + o;
 }
 
 // Reference receipt k (hot: its record at rec, status, cumulative gas cum,
 // fee) at the reference area's offset qo: its length, its bloom ORed into
 // xt_bl (and left in xt_rb).
-@trusted("the reference receipt: rec is a record of XSL_RB bytes in the pool") fn xt_ref_rcpt(k: u64, rec: u64, st: u64, cum: u64, fee: u64, qo: u64) -> u64 {
+@trusted("the reference receipt: rec is a record of XR_SZ bytes in the pool") fn xt_ref_rcpt(k: u64, rec: u64, st: u64, cum: u64, fee: u64, qo: u64) -> u64 {
     // the log list (handler_ft.tl's token Transfer, then hd_logs_build's fee Transfer)
     enc_init();
     let s = enc_list_begin();
     if st == 1 {
-        xt_word(bufaddr(xt_w1), xt_rf(rec, XSL_R_SND));
-        xt_word(bufaddr(xt_w2), xt_rf(rec, XSL_R_RCP));
-        xt_be(bufaddr(xt_amt), load64(rec + XSL_R_AMT + 8), load64(rec + XSL_R_AMT));
-        xt_enc_log(xt_rf(rec, XSL_R_TOK));
+        xt_word(bufaddr(xt_w1), xt_rf(rec, XR_SENDER));
+        xt_word(bufaddr(xt_w2), xt_rf(rec, XR_TO));
+        xt_be(bufaddr(xt_amt), load64(rec + XR_AMT + 8), load64(rec + XR_AMT));
+        xt_enc_log(xt_rf(rec, XR_TOKEN));
     }
     if fee != 0 {
-        xt_word(bufaddr(xt_w1), xt_rf(rec, XSL_R_SND));
+        xt_word(bufaddr(xt_w1), xt_rf(rec, XR_SENDER));
         xt_word(bufaddr(xt_w2), bufaddr(xt_fm));
         xt_be(bufaddr(xt_amt), 0, fee);
         xt_enc_log(bufaddr(xt_tok));
@@ -502,15 +502,15 @@ var xr_bh: [u8; 32];
         xt_len[k] = rl;
         xt_fill(off, rl);
         store8(xt_p(off, 1), 0x76);
-        let rec = xt_p(XT_RECB + XSL_RB * k, XSL_RB);
-        xt_fill(XT_RECB + XSL_RB * k, XSL_RB);
+        let rec = xt_p(XT_RECB + XR_SZ * k, XR_SZ);
+        xt_fill(XT_RECB + XR_SZ * k, XR_SZ);
         let s = (r >> 8) % na;
         let t = (r >> 24) % na;
-        rlp_copy(rec + XSL_R_SND, xt_a(s), 20);
-        rlp_copy(rec + XSL_R_RCP, xt_a(t), 20);
-        rlp_copy(rec + XSL_R_TOK, xt_t((r >> 40) % 5), 20);
+        rlp_copy(rec + XR_SENDER, xt_a(s), 20);
+        rlp_copy(rec + XR_TO, xt_a(t), 20);
+        rlp_copy(rec + XR_TOKEN, xt_t((r >> 40) % 5), 20);
         if (r >> 44) % 3 != 0 {
-            store64(rec + XSL_R_AMT + 8, 0);
+            store64(rec + XR_AMT + 8, 0);
         }
         let st = 1;
         let fee = (xt_next() & 0xffffffffffff) + 1;
@@ -538,6 +538,11 @@ var xr_bh: [u8; 32];
         if bench == 0 && k % 10 == 7 {
             xt_gen[k] = 1;
             e = xsl_put_gen(k, xt_p(off, rl), rl, xt_p(XT_RREF + qo, ql), ql, gas, bufaddr(xt_rb));
+        } else if k % 2 == 1 {
+            // through the record: its raw bytes by offset and length
+            store64(rec + XR_RAW, off);
+            store64(rec + XR_LEN, rl);
+            e = xsl_put_xr(k, rec, xt_p(0, XT_RECB), XT_RECB, st, gas, fee);
         } else {
             e = xsl_put(k, xt_p(off, rl), rl, rec, st, gas, fee);
         }
@@ -615,7 +620,7 @@ fn xt_mode3() -> u64 {
     // a status flipped in xe_seal's inputs only: receipt and root must differ
     xt_mkblock(300, XT_NA, 0);
     let k = 41;
-    xsl_put(k, xt_p(xt_off[k], xt_len[k]), xt_len[k], xt_p(XT_RECB + XSL_RB * k, XSL_RB), 1 - xt_st[k], xt_gas[k], xt_fee[k]);
+    xsl_put(k, xt_p(xt_off[k], xt_len[k]), xt_len[k], xt_p(XT_RECB + XR_SZ * k, XR_SZ), 1 - xt_st[k], xt_gas[k], xt_fee[k]);
     let b0 = xt_bad;
     xt_check(300);
     let c2 = xt_bad > b0;
@@ -755,7 +760,7 @@ fn xt_cum_of(k: u64) -> u64 {
     while r < reps fuel 1000 {
         k = 0;
         while k < n && k < XT_MAXN fuel XT_MAXN {
-            xsl_put(k, xt_p(xt_off[k], xt_len[k]), xt_len[k], xt_p(XT_RECB + XSL_RB * k, XSL_RB), xt_st[k], xt_gas[k], xt_fee[k]);
+            xsl_put(k, xt_p(xt_off[k], xt_len[k]), xt_len[k], xt_p(XT_RECB + XR_SZ * k, XR_SZ), xt_st[k], xt_gas[k], xt_fee[k]);
             k = k + 1;
         }
         let a = xt_now();
