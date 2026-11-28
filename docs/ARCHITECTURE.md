@@ -2985,6 +2985,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/r3.tl` | `r3_wp` | r3_wp0 is 0 or the 4096-byte private page r3s_wof made in r3_respawn (its only assignment); halts on 0 |
 | `src-tl/store/r3.tl` | `r3_sh` | r3_sh0 is 0 or the R3_SHB-byte shared mapping r3s_shm made in r3_start (its only assignment); halts on 0 |
 | `src-tl/store/r3.tl` | `r3_pool` | r3_pw is a global array of R3_PW words, R3_PB bytes: its address (an argument naming a global array passes its address) maps R3_PB bytes |
+| `src-tl/store/r3.tl` | `r3_wse` | r3_wsb is 0 or the R3_WSE * r3_wscap-byte shared mapping r3_ws_attach was given (its contract; r3_wscap a power of two, both set only there, before the workers fork); i is masked by r3_wscap - 1; halts on 0 |
+| `src-tl/store/r3.tl` | `r3_kte` | r3_ktb is 0 or the R3_WSKE * r3_ktcap-byte shared mapping r3_ws_attach was given (its contract; r3_ktcap a power of two, both set only there, before the workers fork); kid is masked by r3_ktcap - 1; halts on 0 |
 | `src-tl/store/r3_sys.tl` | `r3s_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it |
 | `src-tl/store/r3_sys.tl` | `r3s_wof` | raw syscalls: mmap(NULL, 4096, PROT_READ   PROT_WRITE, MAP_PRIVATE   MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero |
 | `src-tl/store/r3_sys.tl` | `r3s_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent, a negative errno (above 2^64 - 4096) when it fails |

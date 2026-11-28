@@ -23,9 +23,20 @@
 #  - one producer (store/drivers/r3_fork.tl; docs/engine/r3.md "One
 #    producer"): a child forked after r3 started calls each publish entry
 #    with a token it makes itself (r3_slot, r3_acct, r3_delacct, r3_close,
-#    r3_stop, r3_kill_all), inline and at 1, 4 and 16 workers: it halts in
-#    r3_prod before writing anything, and the parent's later root is the
-#    one a run without the child makes.
+#    r3_stop, r3_kill_all, r3_wsr), inline and at 1, 4 and 16 workers: it
+#    halts in r3_prod before writing anything, and the parent's later root
+#    is the one a run without the child makes (r3_wsr: the parent's slots
+#    through a write set, the run without the child through r3_slot).
+#  - write-set ranges (WS 1..3, docs/engine/r3.md "Write-set ranges"): the
+#    same operations with every slot write in an attached write set posted
+#    as WSR records (short ranges, ranges mixed with SLOT records, one
+#    range a block applied in pieces between hash-ahead passes), inline and
+#    at 1, 4 and 16 workers: every root, storage-root and bucket record
+#    equals the model's, so the r3_slot runs' too, and each block's ranges
+#    are done (r3_ws_done) once its root is; entries of other kinds mixed
+#    into the ranges are skipped, each worker's count (r3_wstat 16) equal
+#    to the driver's; canary 15 (a worker drops its last entry of each
+#    range) must fail.
 # Usage: sh tests/store/r3_dst.sh [SEEDS] [BLOCKS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -77,6 +88,28 @@ for a in "101 3 4 0" "102 3 0 0" "103 3 8 50000"; do
     runs=$((runs + 1))
     case "$out" in *" bad=0 "*) [ $rc -eq 0 ] || { echo "r3 FAIL big rc=$rc: $out"; fail=1; } ;; *) echo "r3 FAIL big rc=$rc ($a): $out"; fail=1 ;; esac
 done
+# write-set ranges: WS 1 (short ranges), 2 (mixed with SLOT records),
+# 3 (long ranges, applied in pieces)
+nws=0
+for s in 1 2 3 4; do
+    for r in 0 1 4 16; do
+        f=$(( (s + r) % 3 * 5 ))
+        lag=$(( (s + r / 2) % 2 ))
+        ws=$(( (s + r) % 3 + 1 ))
+        out=$(timeout 300 "$T/dst" $s "$BLOCKS" $r $f 0 1500 $(( (s + r) % 3 )) $lag 0 2 $(( (s + r) % 4 )) 0 $ws 2>&1); rc=$?
+        runs=$((runs + 1)); nws=$((nws + 1))
+        case "$out" in *" bad=0 "*" bkbad=0 bkmiss=0 wsr="*" wsbad=0"*) [ $rc -eq 0 ] || { echo "r3 FAIL ws rc=$rc seed=$s R=$r: $out"; fail=1; } ;; *) echo "r3 FAIL ws rc=$rc seed=$s R=$r ws=$ws flush=$f lag=$lag: $out"; fail=1 ;; esac
+    done
+done
+for r in 0 4 16; do
+    out=$(timeout 300 "$T/dst" 106 3 $r 7 0 100000 1 0 15 5 0 0 3 2>&1); rc=$?
+    runs=$((runs + 1)); nws=$((nws + 1))
+    case "$out" in *" bad=0 "*" wsbad=0"*) [ $rc -eq 0 ] || { echo "r3 FAIL ws big rc=$rc R=$r: $out"; fail=1; } ;; *) echo "r3 FAIL ws big rc=$rc R=$r: $out"; fail=1 ;; esac
+done
+for r in 0 4; do
+    timeout 120 "$T/dst" 1 12 $r 3 15 800 1 0 0 2 0 0 3 >/dev/null 2>&1; rc=$?
+    if [ $rc -eq 0 ]; then echo "r3 FAIL canary 15 at R=$r was not caught"; fail=1; fi
+done
 # 12-14: v2 bucket records (BKD 2): none made, counts that never change,
 # each area's first record dropped
 for c in 12 13 14; do
@@ -97,7 +130,7 @@ for c in 1 2 3 8; do
 done
 nfork=0
 for r in 0 1 4 16; do
-    for m in 0 1 2 3 4 5 6; do
+    for m in 0 1 2 3 4 5 6 7; do
         out=$(timeout 120 "$T/fork" $r $m 2>&1); rc=$?
         nfork=$((nfork + 1))
         case "$out" in *" ok=1"*) [ $rc -eq 0 ] || { echo "r3 FAIL fork R=$r mode=$m rc=$rc: $out"; fail=1; } ;; *) echo "r3 FAIL fork R=$r mode=$m rc=$rc: $out"; fail=1 ;; esac
@@ -111,5 +144,5 @@ while read -r name root; do
         [ $rc -eq 0 ] || { echo "r3 FAIL genesis $name R=$r: $out (want $root)"; fail=1; }
     done
 done < tests/store/vectors/state_roots.txt
-[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs, 14 canaries caught, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
+[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges), 15 canaries caught, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
 exit $fail

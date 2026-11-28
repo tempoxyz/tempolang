@@ -1,7 +1,7 @@
 // r3_dst.tl: the r3 root engine (store/r3.tl) against store/mpt_mem.tl's
 // root of a model, from scratch, every block.
 //
-//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM]]]]
+//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM [WS]]]]]
 //
 // A random base state (accounts, some with large storage; keys random or
 // clustered under long shared prefixes, down to the last nibble, so tries
@@ -27,7 +27,19 @@
 // have one (in non-lag runs). WARM 1: right after the start, 8 fixed
 // owners' tries are warmed (r3_warm: revealed and hashed in the workers'
 // idle time, between the blocks' records). CANARY 1..3 plants an engine bug
-// (store/r3.tl r3_config), which must make a root differ.
+// (store/r3.tl r3_config), which must make a root differ. WS 1: every slot
+// write goes into a write-set ring and key table attached to r3
+// (r3_ws_attach) instead of a SLOT record, posted as WSR records (r3_wsr)
+// before each r3_delacct, at random points and at the close; WS 2: each
+// write picks a SLOT record or the write set at random (the pending range
+// posted before a SLOT record), so both kinds mix in every ring; WS 3: as
+// WS 1 with no random points (long ranges, applied in pieces). The
+// operations are the same as WS 0's (the write-set choices draw from their
+// own generator), so every root, storage-root and bucket record equals the
+// model's in each mode; after each root N the ranges of block N must be
+// done (r3_ws_done); entries of other kinds mixed in at random must be
+// skipped, each worker's count (r3_wstat 16) equal to the driver's. CANARY
+// 15 drops each range's last entry per worker.
 
 const DA = 1024;          // accounts
 const DS = 262144;        // slot entries
@@ -303,13 +315,90 @@ fn d_r() -> u64 {
     return s;
 }
 
+// ---- WS 1, 2: slot writes through a write set (store/r3.tl WSR) ----
+//
+// The ring has DWCAP 40-byte entries (kid | kind 0 << 32, the value); entry
+// s's kid is (s + 1) * 16 + the first nibble of its hashed slot, so the low
+// nibble is the slot's first nibble as r3 requires, and its key-table row
+// (hashed owner @0, hashed slot @32) is written with each write (the same
+// bytes every time). Both are written through r3's own accessors once
+// attached (r3_wse, r3_kte).
+const DWCAP = 1048576;
+const DKCAP = 8388608;
+var d_ws: u64;             // WS
+var d_wrng: u64;           // the write set's choices
+var d_wh: u64;             // the ring's head (monotonic)
+var d_wp: u64;             // its first entry not posted yet
+var d_wsn: u64;            // WSR records posted
+var d_wsbad: u64;          // ranges not done after their block's root, or skip counts that differ
+var d_wsnoise: u64;        // entries of other kinds put in (every worker must skip them)
+var d_wmark: [u64; 64];    // the ring's head at block n's close, by n % 64
+
+fn d_wr() -> u64 {
+    let x = d_wrng;
+    x = x ^ (x << 13);
+    x = x ^ (x >> 7);
+    x = x ^ (x << 17);
+    d_wrng = x;
+    return x;
+}
+
+// Post the pending range as one WSR.
+@total fn d_ws_flush() -> u64 {
+    if d_ws == 0 || d_wh == d_wp {
+        return 0;
+    }
+    r3_wsr(r3_prod(0), d_wp, wsub(d_wh, d_wp));
+    d_wp = d_wh;
+    d_wsn = wadd(d_wsn, 1);
+    return 0;
+}
+
+// Entry s's write of value p into the write set (posted later).
+@span(p, 32) fn d_ws_put(s: u64, a: u64, p: u64) -> u64 {
+    if wsub(d_wh, d_wp) >= DWCAP / 2 {
+        d_ws_flush();
+    }
+    // the ring holds at most two blocks' entries (LAG 1), far below DWCAP
+    if r3_ws_done(wsub(wadd(d_wh, 1), DWCAP)) == 0 && d_wh >= DWCAP {
+        d_wsbad = wadd(d_wsbad, 1);
+        return 1;
+    }
+    let kid = ((s % DS + 1) << 4) | (pf_r8(d_skp(s), 32, 0) >> 4);
+    let ke = r3_kte(kid);
+    d_cp(mpt_sl(ke, 128, 0, 32), d_k(a));
+    d_cp(mpt_sl(ke, 128, 32, 32), d_skp(s));
+    let e = r3_wse(d_wh);
+    store64(e, kid);
+    d_cp(mpt_sl(e, 40, 8, 32), p);
+    d_wh = wadd(d_wh, 1);
+    // now and then an entry of another kind (an account's, which a
+    // producer posts as ACCT or DEL itself): every worker skips it unread
+    if d_wr() % 8 == 0 {
+        let e2 = r3_wse(d_wh);
+        store64(e2, kid | ((1 + d_wr() % 5) << 32));
+        d_cp(mpt_sl(e2, 40, 8, 32), p);
+        d_wh = wadd(d_wh, 1);
+        d_wsnoise = wadd(d_wsnoise, 1);
+    }
+    if d_ws != 3 && d_wr() % 16 == 0 {
+        d_ws_flush();
+    }
+    return 0;
+}
+
 // Write value p (zero: delete) to entry s, in the model and the engine.
 @span(p, 32) fn d_write(s: u64, p: u64) -> u64 {
     let a = d_sa[s % DS];
     // the account's leaf (its storage root) changes only with a value
     let same = pf_cmp(d_svp(s), p);
     d_cp(d_svp(s), p);
-    r3_slot(r3_prod(0), d_k(a), d_skp(s), p);
+    if d_ws == 1 || d_ws == 3 || (d_ws == 2 && d_wr() % 2 == 0) {
+        d_ws_put(s, a, p);
+    } else {
+        d_ws_flush();
+        r3_slot(r3_prod(0), d_k(a), d_skp(s), p);
+    }
     d_touch(1, a, d_skp(s));
     if same != 1 {
         d_touch(0, a, d_k(a));
@@ -1178,7 +1267,9 @@ var d_mask: u64;           // argument 9: the operations allowed (bits, below; 0
         d_put_acct(a2);
         return 0;
     }
-    // delete (sometimes re-create at once, with new storage)
+    // delete (sometimes re-create at once, with new storage): the
+    // write set's earlier writes go first, as in a SLOT run
+    d_ws_flush();
     r3_delacct(r3_prod(0), d_k(a2));
     d_dead[a2 % DA] = 1;
     d_touch(0, a2, d_k(a2));
@@ -1250,6 +1341,19 @@ fn main() -> u64 {
     if argc() > 10 {
         r3_config_ahead(d_num(10, 5));
     }
+    d_ws = d_num(13, 0);
+    if d_ws > 3 {
+        d_ws = 3;
+    }
+    d_wrng = rotl(seed, 7) ^ 4101842887655102017;
+    if d_ws != 0 {
+        // shared before r3_start: the workers inherit the mappings
+        if r3_ws_attach(r3s_shm(40 * DWCAP), DWCAP, r3s_shm(128 * DKCAP), DKCAP) != 0 {
+            put_num(98);
+            flush();
+            return 2;
+        }
+    }
     d_rng = rotl(seed, 23) ^ 88172645463325252 ^ seed;
     keccak_use_jit();
     mm_init();
@@ -1299,6 +1403,8 @@ fn main() -> u64 {
             j = j + 1;
         }
         total = wadd(total, m);
+        d_ws_flush();
+        d_wmark[n % 64] = d_wh;
         r3_close(r3_prod(0), wadd(bn, n));
         d_ref_root(mpt_sl(bufaddr(d_exp), 2048, 32 * ((wadd(bn, n)) % 64), 32));
         let rd = n;
@@ -1317,6 +1423,11 @@ fn main() -> u64 {
                 return 3;
             }
             let sbad = 0;
+            // root rd made: every worker read past its ranges
+            if d_ws != 0 && r3_ws_done(d_wmark[rd % 64]) != 1 {
+                d_wsbad = wadd(d_wsbad, 1);
+                sbad = 1;
+            }
             if lag == 0 {
                 sbad = d_check_sroots(wadd(bn, rd));
                 sbad = wadd(sbad, d_check_bk(wadd(bn, rd)));
@@ -1348,6 +1459,17 @@ fn main() -> u64 {
         }
     }
     put_src(0, 0);
+    // every worker skipped exactly the other kinds' entries
+    if d_ws != 0 {
+        let w = 0;
+        while w < r && w < 16 fuel 16 {
+            if r3_wstat(w, 16) != d_wsnoise {
+                d_wsbad = wadd(d_wsbad, 1);
+                bad = wadd(bad, 1);
+            }
+            w = w + 1;
+        }
+    }
     let hs = r3_wstat(0, 5);
     r3_stop(r3_prod(0));
     d_print(seed, r, blocks, total, ok, bad, first, hs);
@@ -1410,6 +1532,11 @@ fn d_print(seed: u64, r: u64, blocks: u64, total: u64, ok: u64, bad: u64, first:
     put_num(d_bkbadn);
     d_word(14);
     put_num(d_bkmiss);
+    if d_ws != 0 {
+        put(' '); put('w'); put('s'); put('r'); put('='); put_num(d_wsn);
+        put(' '); put('w'); put('s'); put('b'); put('a'); put('d'); put('='); put_num(d_wsbad);
+        put(' '); put('w'); put('s'); put('s'); put('k'); put('i'); put('p'); put('='); put_num(d_wsnoise);
+    }
     put(10);
     flush();
     return 0;
