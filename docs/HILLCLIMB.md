@@ -36,6 +36,7 @@ not landed):
 | The committer's record wait spins without sched_yield on its own core (TL_PARX_SPIN=1, imp_px_exec) | 50e7509 twice, ENV_B | 13,022 +-37 -> 13,050 +-18 (+0.21%, CI [-25, 80]) | noise |
 | Both flags against main | 6977d0c vs 50e7509 + both | 13,135 +-30 -> 13,001 +-28 (-1.02%, CI [-225, -42]) | loss: the binary with the flags off runs ~1% under main's (12,988-13,022 against 13,135-13,142 in the same hour), code placement; not landed |
 | Transparent huge pages box-wide (enabled=always against madvise; main's binary, 3 pairs) | sysfs | madvise 13,148 / 13,124 / 13,154, always 13,161 / 13,163 / 13,100 | noise: the node madvises its big maps already |
+| Two root processes, 13 workers (TL_PARX_D=2; main's binary twice, ENV_B, after the pipe lane's run at 17:03) | 6977d0c twice | 13,165 +-33 -> 10,008 +-70 Mgas/s (-23.98%, CI [-3,317, -2,996]) | loss: the root work does not fit on two CPUs; the three root CPUs are as tight as the workers |
 
 Next: give the workers less to do, not the committer: worker wexec is
 the path (sender recovery in phase 1, first slot reads in hd_ent, the
