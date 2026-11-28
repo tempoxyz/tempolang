@@ -29,7 +29,8 @@
 //          transition whose
 //          signature does not match its line, a global of a state type, or
 //          a linear token passed, returned or stored as a plain u64 (or
-//          other than by its name)
+//          other than by its name; a use may return its own token's
+//          value, a read like f + 0)
 //     123  a token used after a transition consumed it (or after it was
 //          moved into another local or returned)
 //     124  a token dropped: a live token at a return, break, continue or
@@ -45,7 +46,8 @@
 //     127  a token passed to a transition or a use before it is checked
 //          non-zero: a step that failed (returned 0) cannot be advanced,
 //          so the result of each step is checked ("if X == 0 { return
-//          ...; }" or inside "if X != 0 { ... }") before the next; a
+//          ...; }", inside "if X != 0 { ... }" or in the else of
+//          "if X == 0 { ... } else { ... }") before the next; a
 //          function's own token parameters were checked by its caller,
 //          and a token a start that cannot fail made (its body's one
 //          return is its last statement, a non-zero literal) is checked
@@ -1770,7 +1772,9 @@ var ses_pstore: u64;
         if tm {
             un_fail(124, line);
         }
-        if r != 0 && s != 0 && s != SES_GONE && s != SES_NULL {
+        // A use's own token returned as a number is a read, as f + 0 is:
+        // the caller still holds it.
+        if r != 0 && s != 0 && s != SES_GONE && s != SES_NULL && s != SES_BORROW {
             un_fail(122, line);
         }
     }
