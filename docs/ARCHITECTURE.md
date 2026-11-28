@@ -1750,10 +1750,13 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 84.4% of src-tl function lines.
+Ratchet: checked >= 85.4% of src-tl function lines.
 
-Ratchet: legacy files <= 117 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 107 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
+Raised to 85.4% when the hash drivers (keccak, keccak_many, sha256,
+sha512, ripemd160, blake2f, blake3, hmac, transcript, hash_bench) dropped
+@legacy (298,784 of 349,814 function lines, 85.41%).
 Raised to 81.7% when crypto/secp256k1_jit.tl and its drivers secp256k1_jit_check.tl, ecrecover_bench.tl and ecrecover_batch_bench.tl dropped @legacy (285,401 of 349,099 function lines, 81.75%). Raised to 47.0% when Validator Config V2's deactivateValidator became
 generated (164,791 of 350,494 function lines, 47.02%). Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
 and addValidator became generated (164,279 of 349,896 function lines,
@@ -2062,7 +2065,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/aes_ctr.tl` | `ax_new` | a new AX_SIZE-byte context in the arena; arena_alloc halts when the arena is full |
 | `src-tl/crypto/aes_ctr.tl` | `ax_iv8` | byte i < 16 of the caller's 16-byte IV, or 0 when iv is 0 |
 | `src-tl/crypto/blake2f.tl` | `b2f_rounds` | b2f_sg[s + 15] with s a multiple of 16 below 160 (wraps at 160), entries < 16 index b2f_m; r < 2^32 rounds |
-| `src-tl/crypto/blake2f.tl` | `b2f_jit_run` | calls b2f_jit, the code of crypto/x86_jit.tl xj_blake2b_build, which reads and writes only the 33 words of b2f_st |
 | `src-tl/crypto/bls12381_curve.tl` | `curve_init` | calls bj_init, the run-once JIT emitter |
 | `src-tl/crypto/bls12381_curve.tl` | `g1_in_subgroup` | a is p itself or its normalized copy at T_SG, chosen at run time |
 | `src-tl/crypto/bls12381_curve.tl` | `g2_in_subgroup` | a is p itself or its normalized copy at T_SG, chosen at run time |
@@ -2109,6 +2111,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/ctx86.tl` | `cx_open` | open(2) of a NUL-terminated path in a 512-byte global (cx_path, cx_arg) |
 | `src-tl/crypto/ctx86.tl` | `cx_argv1` | copies argv 1 into cx_arg[0..511] |
 | `src-tl/crypto/ctx86.tl` | `cx_compile` | tl0c's lexer, scopes, parser and generator: tl0c/gen.tl keeps @legacy for its recursive generator |
+| `src-tl/crypto/drivers/keccak_many.tl` | `km_guard` | mmap(2) of 128 KiB (mmap halts when it fails) and mprotect(2) PROT_NONE of its upper 64 KiB: the lower KM_PG bytes stay mapped |
 | `src-tl/crypto/hooks.tl` | `srq_flush` | raw stores of each 20-byte address to the destination secp256k1_recover queued (its out20, a 20-byte @span there); i < srq_n <= EB_MAX |
 | `src-tl/crypto/hooks.tl` | `sha256` | call into crypto (sha256.tl) |
 | `src-tl/crypto/jit_map.tl` | `jm_env_read` | raw mmap, open, read, close and munmap (2) of /proc/self/environ into its own 1 MiB mapping; n < cap holds for the scan |

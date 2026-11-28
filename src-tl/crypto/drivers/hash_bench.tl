@@ -1,8 +1,9 @@
 // Hash throughput in CPU time (CLOCK_PROCESS_CPUTIME_ID), no Python: run by
-// tests/crypto/bench.sh. Build: tlc build0 rt.tl crypto/keccak.tl
-// crypto/keccak_f.tl crypto/sha256.tl crypto/x86_jit.tl crypto/keccak_jit.tl
-// crypto/sha256_shani.tl crypto/sha512.tl crypto/ripemd160.tl
-// crypto/blake2f.tl crypto/blake3.tl crypto/drivers/hash_bench.tl
+// tests/crypto/bench.sh. Build: tlc build0 rt.tl sys.tl crypto/keccak.tl
+// crypto/keccak_f.tl crypto/sha256.tl crypto/jit_map.tl crypto/x86_jit.tl
+// crypto/keccak_jit.tl crypto/sha256_shani.tl crypto/sha512.tl
+// crypto/ripemd160.tl crypto/blake2f.tl crypto/blake3.tl
+// crypto/drivers/hash_bench.tl
 //
 //   hash_bench ALG [MS]   ALG: keccak256 keccak256jit sha256 sha256jit
 //                         sha256ni sha512 ripemd160 blake3 blake2f
@@ -18,13 +19,15 @@
 // "skipped" without cpu support. Each rate repeats its hash until MS of CPU
 // time has passed. Public data, not constant time.
 
+const HB_SIZE = 1048640;
+
 var hb_ts: [u8; 16];
 var hb_arg: [u8; 32];
 var hb_alg: u64;
-var hb_buf: u64;
-var hb_out: u64;
 var hb_target: u64;
 var hb_el: u64;
+var hb_buf: [u8; HB_SIZE];
+var hb_out: [u8; 256];
 
 var hb_n0: [u8; 16] = "keccak256";
 var hb_n1: [u8; 16] = "sha256";
@@ -47,33 +50,39 @@ fn hb_ns() -> u64 {
         exit(90);
     }
     let p = bufaddr(hb_ts);
-    return load64(p) * 1000000000 + load64(p + 8);
+    return wadd(wmul(load64(p), 1000000000), load64(p + 8));
 }
 
-fn hb_puts(a: u64) -> u64 {
+// The NUL-terminated string in the n bytes at a.
+@span(a, n) fn hb_puts(a: u64, n: u64) -> u64 {
     let i = 0;
-    while load8(a + i) != 0 fuel 4096 {
+    while i < n && load8(a + i) != 0 fuel 4096 {
         put(load8(a + i));
         i = i + 1;
     }
     return 0;
 }
 
-// argv(i) into hb_arg, NUL-terminated (argv does not clear the rest)
+// Argument i into hb_arg, NUL-terminated (at most 31 bytes).
 fn hb_argv(i: u64) -> u64 {
+    let a = sys_argv(i);
     let j = 0;
     while j < 32 fuel 32 {
         hb_arg[j] = 0;
         j = j + 1;
     }
-    argv(i, hb_arg, 0, 31);
+    j = 0;
+    while j < 31 fuel 31 {
+        hb_arg[j] = load8(a + j);
+        j = j + 1;
+    }
     return 0;
 }
 
-// hb_arg equals the NUL-terminated name at a
-fn hb_is(a: u64) -> u64 {
+// hb_arg equals the NUL-terminated name in the 16 bytes at a.
+@span(a, 16) fn hb_is(a: u64) -> u64 {
     let i = 0;
-    while i < 31 fuel 32 {
+    while i < 16 fuel 16 {
         if hb_arg[i] != load8(a + i) {
             return 0;
         }
@@ -86,24 +95,27 @@ fn hb_is(a: u64) -> u64 {
 }
 
 // One hash of n bytes at hb_buf + o.
+@pre(n <= 1048576 && o < 32)
 fn hb_one(n: u64, o: u64) -> u64 {
     let a = hb_alg;
-    let p = hb_buf + o;
+    let p = bufaddr(hb_buf) + o;
+    let out = bufaddr(hb_out);
     if a == 0 {
-        keccak256(p, n, hb_out);
+        keccak256(p, n, out);
     } else if a == 1 || a == 2 {
-        sha256_to(p, n, hb_out);
+        sha256_to(p, n, out);
     } else if a == 3 {
-        sha512_to(p, n, hb_out);
+        sha512_to(p, n, out);
     } else if a == 4 {
-        ripemd160_to(p, n, hb_out);
+        ripemd160_to(p, n, out);
     } else if a == 5 {
-        b3_hash(p, n, hb_out, 32);
+        b3_hash(p, n, out, 32);
     } else {
         // n / 128 compressions of 12 rounds; h at hb_out, t after the block
+        let nb = n / 128;
         let k = 0;
-        while k < n / 128 fuel 1099511627776 {
-            blake2f(12, hb_out, p + 128 * k, hb_out + 64, 0);
+        while k < nb fuel 8192 {
+            blake2f(12, out, p + 128 * k, out + 64, 0);
             k = k + 1;
         }
     }
@@ -112,18 +124,21 @@ fn hb_one(n: u64, o: u64) -> u64 {
 
 // Repeat hashes of n bytes until hb_target ns of CPU time; returns the
 // count, hb_el the CPU ns taken.
+@pre(n <= 1048576)
 fn hb_run(n: u64) -> u64 {
     let c = 0;
     let batch = 1;
     let t0 = hb_ns();
-    while 1 fuel 1099511627776 {
+    let it = 0;
+    while it < 1099511627776 fuel 1099511627776 {
+        it = it + 1;
         let i = 0;
-        while i < batch fuel 1099511627776 {
-            hb_one(n, (c + i) & 31);
+        while i < batch && i < 65536 fuel 65536 {
+            hb_one(n, wadd(c, i) & 31);
             i = i + 1;
         }
-        c = c + batch;
-        hb_el = hb_ns() - t0;
+        c = wadd(c, batch);
+        hb_el = wsub(hb_ns(), t0);
         if hb_el >= hb_target {
             break;
         }
@@ -142,38 +157,44 @@ fn hb_dec1(v: u64) -> u64 {
     return 0;
 }
 
+@pre(n <= 1048576)
 fn hb_rate(n: u64) -> u64 {
     let c = hb_run(n);
-    return c * 1000000000 / hb_el;
+    let el = hb_el;
+    if el == 0 {
+        el = 1;
+    }
+    return wmul(c, 1000000000) / el;
 }
 
 // MiB/s x 10 for n-byte hashes
+@pre(n <= 1048576)
 fn hb_mib10(n: u64) -> u64 {
     let c = hb_run(n);
-    return (c * n * 10 / 1024) * 1000000 / (hb_el / 1000 + 1) / 1024;
+    return wmul(wmul(wmul(c, n), 10) / 1024, 1000000) / (hb_el / 1000 + 1) / 1024;
 }
 
 fn main() -> u64 {
     if argc() < 2 {
-        hb_puts(bufaddr(hb_m_use));
+        hb_puts(bufaddr(hb_m_use), 128);
         put('\n');
         flush();
         return 2;
     }
     hb_argv(1);
-    hb_alg = 99;
-    if hb_is(bufaddr(hb_n0)) { hb_alg = 0; }
-    if hb_is(bufaddr(hb_n1)) { hb_alg = 1; }
-    if hb_is(bufaddr(hb_n2)) { hb_alg = 2; }
-    if hb_is(bufaddr(hb_n3)) { hb_alg = 3; }
-    if hb_is(bufaddr(hb_n4)) { hb_alg = 4; }
-    if hb_is(bufaddr(hb_n5)) { hb_alg = 5; }
-    if hb_is(bufaddr(hb_n6)) { hb_alg = 6; }
-    if hb_is(bufaddr(hb_n7)) { hb_alg = 7; }
-    if hb_is(bufaddr(hb_n8)) { hb_alg = 8; }
-    if hb_is(bufaddr(hb_n9)) { hb_alg = 9; }
-    if hb_alg == 99 {
-        hb_puts(bufaddr(hb_m_use));
+    let alg = 99;
+    if hb_is(bufaddr(hb_n0)) { alg = 0; }
+    if hb_is(bufaddr(hb_n1)) { alg = 1; }
+    if hb_is(bufaddr(hb_n2)) { alg = 2; }
+    if hb_is(bufaddr(hb_n3)) { alg = 3; }
+    if hb_is(bufaddr(hb_n4)) { alg = 4; }
+    if hb_is(bufaddr(hb_n5)) { alg = 5; }
+    if hb_is(bufaddr(hb_n6)) { alg = 6; }
+    if hb_is(bufaddr(hb_n7)) { alg = 7; }
+    if hb_is(bufaddr(hb_n8)) { alg = 8; }
+    if hb_is(bufaddr(hb_n9)) { alg = 9; }
+    if alg == 99 {
+        hb_puts(bufaddr(hb_m_use), 128);
         put('\n');
         flush();
         return 2;
@@ -183,49 +204,51 @@ fn main() -> u64 {
         hb_argv(2);
         let v = 0;
         let j = 0;
-        while hb_arg[j] >= '0' && hb_arg[j] <= '9' fuel 16 {
-            v = v * 10 + hb_arg[j] - '0';
+        while j < 16 && v < 100000000 fuel 16 {
+            let d = hb_arg[j];
+            if d < '0' || d > '9' {
+                break;
+            }
+            v = v * 10 + d - '0';
             j = j + 1;
         }
         hb_target = v * 1000000;
         hb_argv(1);
     }
-    if hb_alg == 2 && sha256_use_shani() != 1 {
-        hb_puts(bufaddr(hb_n2));
-        hb_puts(bufaddr(hb_m_skip));
+    if alg == 2 && sha256_use_shani() != 1 {
+        hb_puts(bufaddr(hb_n2), 16);
+        hb_puts(bufaddr(hb_m_skip), 32);
         put('\n');
         flush();
         return 0;
     }
-    if hb_alg == 7 {
+    if alg == 7 {
         b2f_jit = xj_blake2b_build();
     }
-    if hb_alg == 9 {
+    if alg == 9 {
         sha256_use_x86();
-        hb_alg = 1;
+        alg = 1;
     }
-    if hb_alg == 8 {
+    if alg == 8 {
         keccak_use_jit();
-        hb_alg = 0;
+        alg = 0;
     }
-    let size = 1048576 + 64;
-    hb_buf = arena_alloc(size);
-    hb_out = arena_alloc(256);
+    hb_alg = alg;
     let i = 0;
-    while i < size / 8 fuel 1048576 {
-        store64(hb_buf + 8 * i, wmul(i + 1, 0x9e3779b97f4a7c15));
+    while i < 131080 fuel 131080 {
+        store64(bufaddr(hb_buf) + 8 * i, wmul(i + 1, 0x9e3779b97f4a7c15));
         i = i + 1;
     }
-    hb_puts(bufaddr(hb_arg));
+    hb_puts(bufaddr(hb_arg), 32);
     put(':');
     put(' ');
-    if hb_alg >= 6 {
+    if alg >= 6 {
         let r = hb_rate(128);
         put_num(r);
         put(' ');
-        hb_puts(bufaddr(hb_m_cs));
-        hb_dec1(r * 1280 / 1048576);
-        hb_puts(bufaddr(hb_m_mib));
+        hb_puts(bufaddr(hb_m_cs), 32);
+        hb_dec1(wmul(r, 1280) / 1048576);
+        hb_puts(bufaddr(hb_m_mib), 16);
     } else {
         put('3');
         put('2');
@@ -233,14 +256,14 @@ fn main() -> u64 {
         put('B');
         put(' ');
         put_num(hb_rate(32));
-        hb_puts(bufaddr(hb_m_hs));
+        hb_puts(bufaddr(hb_m_hs), 16);
         put('6');
         put('4');
         put(' ');
         put('B');
         put(' ');
         put_num(hb_rate(64));
-        hb_puts(bufaddr(hb_m_hs));
+        hb_puts(bufaddr(hb_m_hs), 16);
         put('1');
         put(' ');
         put('K');
@@ -248,7 +271,7 @@ fn main() -> u64 {
         put('B');
         put(' ');
         hb_dec1(hb_mib10(1024));
-        hb_puts(bufaddr(hb_m_mib));
+        hb_puts(bufaddr(hb_m_mib), 16);
         put(',');
         put(' ');
         put('1');
@@ -258,10 +281,9 @@ fn main() -> u64 {
         put('B');
         put(' ');
         hb_dec1(hb_mib10(1048576));
-        hb_puts(bufaddr(hb_m_mib));
+        hb_puts(bufaddr(hb_m_mib), 16);
     }
     put('\n');
     flush();
     return 0;
 }
-@legacy;

@@ -1,11 +1,8 @@
-// Test driver for src-tl/crypto/sha256.tl (build: tlc build0 rt.tl
-// crypto/sha256.tl crypto/drivers/sha256.tl -o sha256). One hex message per
-// line on stdin (empty line = empty message); prints its SHA-256, computed
-// both in one call and streamed in pieces of 1, 7, 64 and 65 bytes; any
-// disagreement prints MISMATCH and exits 1. "sha256 bench N" hashes 1 MiB
-// N times.
+// Test driver for src-tl/crypto/sha256.tl, linked by tests/crypto_sha256.tl.
+// One hex message per line on stdin (empty line = empty message); prints
+// its SHA-256, computed both in one call and streamed in pieces of 1, 7, 64
+// and 65 bytes; any disagreement prints MISMATCH and exits 1.
 
-var arg: [u8; 16];
 var first: [u8; 32];
 
 fn hx(c: u64) -> u64 {
@@ -26,13 +23,17 @@ fn nib(v: u64) -> u64 {
     return 'a' + v - 10;
 }
 
+@span(mem, n) @pre(n <= MAX_SRC && piece <= 65)
 fn streamed(mem: u64, n: u64, piece: u64) -> u64 {
     sha256_init();
     let p = 0;
-    while p < n fuel MAX_SRC {
+    let it = 0;
+    while p < n && it < MAX_SRC fuel MAX_SRC {
+        it = it + 1;
+        let rest = n - p;
         let k = piece;
-        if n - p < k {
-            k = n - p;
+        if rest < piece {
+            k = rest;
         }
         sha256_update(mem + p, k);
         p = p + k;
@@ -49,35 +50,28 @@ fn streamed(mem: u64, n: u64, piece: u64) -> u64 {
 }
 
 fn sha256_drv_main() -> u64 {
-    if argc() >= 3 {
-        argv(2, arg, 0, 16);
-        let n = 0;
-        let j = 0;
-        while arg[j] >= '0' && arg[j] <= '9' fuel 16 {
-            n = n * 10 + arg[j] - '0';
-            j = j + 1;
-        }
-        let buf = arena_alloc(1048576);
-        let i = 0;
-        while i < n fuel 100000 {
-            sha256_mem(buf, 1048576);
-            i = i + 1;
-        }
-        return 0;
-    }
     read_all();
-    let mem = arena_alloc(MAX_SRC);
+    let mem = rt_alloc(MAX_SRC);
     let pos = 0;
     let bad = 0;
-    while pos < len fuel MAX_SRC {
+    let ln = 0;
+    while pos < len && ln < MAX_SRC fuel MAX_SRC {
+        ln = ln + 1;
         let e = pos;
         while e < len && src[e] != '\n' fuel MAX_SRC {
             e = e + 1;
         }
-        let n = (e - pos) / 2;
+        let n = 0;
+        if e > pos {
+            n = (e - pos) / 2;
+        }
         let i = 0;
         while i < n fuel MAX_SRC {
-            store8(mem + i, hx(src[pos + 2 * i]) * 16 + hx(src[pos + 2 * i + 1]));
+            let a = pos + 2 * i;
+            if a + 1 >= len {
+                break;
+            }
+            store8(mem + i, hx(src[a]) * 16 + hx(src[a + 1]));
             i = i + 1;
         }
         sha256_mem(mem, n);
@@ -89,7 +83,10 @@ fn sha256_drv_main() -> u64 {
             i = i + 1;
         }
         put('\n');
-        bad = bad + streamed(mem, n, 1) + streamed(mem, n, 7) + streamed(mem, n, 64) + streamed(mem, n, 65);
+        bad = bad | streamed(mem, n, 1);
+        bad = bad | streamed(mem, n, 7);
+        bad = bad | streamed(mem, n, 64);
+        bad = bad | streamed(mem, n, 65);
         pos = e + 1;
     }
     if bad != 0 {
@@ -100,4 +97,3 @@ fn sha256_drv_main() -> u64 {
     flush();
     return 0;
 }
-@legacy;

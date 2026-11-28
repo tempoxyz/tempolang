@@ -123,8 +123,8 @@ fn b2f_rounds(r: u64) -> u64 {
     return 0;
 }
 
-// Runs nb 10-round blocks of the generated code b2f_jit on b2f_st.
-@trusted("calls b2f_jit, the code of crypto/x86_jit.tl xj_blake2b_build, which reads and writes only the 33 words of b2f_st")
+// Runs nb 10-round blocks of the generated code b2f_jit on b2f_st (the
+// call into it is rt.tl's rt_call2).
 fn b2f_jit_run(nb: u64) -> u64 {
     return rt_call2(b2f_jit, b2f_st, nb);
 }
