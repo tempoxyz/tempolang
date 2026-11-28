@@ -983,7 +983,12 @@ keeps its name private to its file. Intrinsic names (the syscalls, the arena,
 `mulhi`, `adc`, `sbb`, `carry`, `rotl`, `rotr`, `not`, `bswap`,
 `prefetch`, ...) are reserved: `bswap(x)` is one bswap instruction and
 `prefetch(a)` one prefetcht0 of a's line (a hint, so any address; it
-returns 0); `calldepth()` the call depth. An argument naming a global array
+returns 0); `calldepth()` the call depth; `vcopy(d, s, n)`, `vzero(d, n)`,
+`viszero(a, n)` and `veq(a, b, n)`, n a number or const in 16..256, copy
+(all read before any is written), zero, test and compare n bytes in 32-byte
+ymm chunks (16-byte xmm below 32; the last chunk overlapping when 32 does
+not divide n; AVX2), each address proven to hold n bytes like load64's 8,
+viszero and veq one vptest a branch takes directly. An argument naming a global array
 or struct passes its address. The call depth lives in r10 (each prologue
 increments and checks it, each epilogue decrements it; a leaf, a function
 whose body makes no call and reads no calldepth(), only compares it: the

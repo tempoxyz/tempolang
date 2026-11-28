@@ -104,7 +104,13 @@ const S_NOT = 43;
 const S_BSWAP = 44;       // bswap(x): x's eight bytes in reverse order
 const S_PREFETCH = 45;    // prefetch(a): asks for a's cache line, never faults; 0
 const S_CALLDEPTH = 46;   // calldepth(): the call depth the prologues keep in r10
-const S_NW_LAST = S_CALLDEPTH;
+// The wide memory forms (gen.tl t0_vop): n a number or const, 16 <= n <= 256,
+// moved and compared in 32-byte ymm chunks (16-byte xmm below 32 bytes).
+const S_VCOPY = 47;       // vcopy(d, s, n): n bytes s -> d, all read before any written; 0
+const S_VZERO = 48;       // vzero(d, n): n zero bytes at d; 0
+const S_VISZERO = 49;     // viszero(a, n): 1 when the n bytes at a are all zero, else 0
+const S_VEQ = 50;         // veq(a, b, n): 1 when the n bytes at a equal those at b, else 0
+const S_NW_LAST = S_VEQ;
 
 const MAX_TOK = 2097152;
 const SYM_CAP = 131072;
@@ -132,7 +138,7 @@ var sym_pool: [u8; POOL_CAP];
 var str_pool: [u8; STR_CAP];
 @capacity(STR_CAP, fatal) var n_str: u64;
 
-var kw_text: [u8; 512] = "const struct var fn let if else while fuel return break continue u64 u8 main exit read write wadd wsub wmul sar slt neg arena_alloc mmap load64 load8 store64 store8 argc argv mprotect call2 syscall6 bufaddr arena_reserve mulhi adc sbb carry rotl rotr not bswap prefetch calldepth ";
+var kw_text: [u8; 512] = "const struct var fn let if else while fuel return break continue u64 u8 main exit read write wadd wsub wmul sar slt neg arena_alloc mmap load64 load8 store64 store8 argc argv mprotect call2 syscall6 bufaddr arena_reserve mulhi adc sbb carry rotl rotr not bswap prefetch calldepth vcopy vzero viszero veq ";
 
 // ---- errors ----
 // A compile error writes "tl0c: error <code> line <line>" to stderr and
