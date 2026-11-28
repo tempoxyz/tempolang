@@ -27,6 +27,12 @@ check tests/aara/ok_when.tl => tests/aara/golden/ok_when.check.out
 !1 check tests/aara/reject_twice.tl => tests/aara/golden/reject_twice.check.out
 !1 cost tests/aara/reject_walk.tl => tests/aara/golden/reject_walk.cost.out
 !1 check tests/aara/reject_walk.tl => tests/aara/golden/reject_walk.check.out
+cost tests/aara/ok_lin_order.tl => tests/aara/golden/ok_lin_order.cost.out
+check tests/aara/ok_lin_order.tl => tests/aara/golden/ok_lin_order.check.out
+!1 cost tests/aara/reject_lin_order.tl => tests/aara/golden/reject_lin_order.cost.out
+!1 check tests/aara/reject_lin_order.tl => tests/aara/golden/reject_lin_order.check.out
+!1 cost tests/aara/reject_lin_product.tl => tests/aara/golden/reject_lin_product.cost.out
+!1 check tests/aara/reject_lin_product.tl => tests/aara/golden/reject_lin_product.check.out
 # tlc cost over examples/ (the fast ones; aara.heavy has the rest): each op's
 # vector agrees with check.tl's worst path where the op has no loop (an
 # op whose inferred ops differed would print E177 or the checker's count).

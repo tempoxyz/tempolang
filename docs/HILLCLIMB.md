@@ -510,8 +510,10 @@ check commands; it changes no code generation.
           cost (sload 6 + len(accounts), sstore 5 + len(accounts), keccak 2 + 2 * len(accounts), log 2 + len(accounts)) {
 
   Each entry is a resource (`sload`, `sstore`, `keccak`, `log`, `ops`)
-  and terms `N`, `K * len(X)` or `len(X)` joined by `+`, X a list
-  parameter or a walk's cursor. Resources it leaves out are not claimed. The
+  and terms `N`, `K * len(X)`, `len(X) * K` or `len(X)` joined by `+`
+  in any order, X a list parameter or a walk's cursor: the canonical
+  `RES C + K * len(X)` and tl0c's linear-budget order (`len(X) * K + C`)
+  both read; a term with two sizes or two numbers is E170. Resources it leaves out are not claimed. The
   scalar `cost N` is unchanged (and still refused on an op with a loop,
   parse.tl's 72).
 
@@ -573,13 +575,14 @@ suffices: tl-ledger loops are at an op's top level and never nest
 
 ### Tests
 
-- tests/aara: ok_list, ok_array, ok_when, ok_walk and reject_below,
-  reject_below_const, reject_walk, reject_resource, reject_len,
-  reject_twice, reject_syntax, reject_host, reject_list_type, each through
-  `tlc cost` and `tlc check` (26 runs, goldens in tests/aara/golden), plus
-  `tlc cost` over examples/ (20 fast files in src-tl/tests/aara.run, the 6
-  whose check takes minutes, tip403_registry among them, in aara.heavy for
-  TL_HEAVY=1): src-tl/tests/aara.run has 46 runs, all passing.
+- tests/aara: ok_list, ok_array, ok_when, ok_walk, ok_lin_order and
+  reject_below, reject_below_const, reject_walk, reject_resource,
+  reject_len, reject_twice, reject_syntax, reject_host, reject_list_type,
+  reject_lin_order, reject_lin_product, each through `tlc cost` and
+  `tlc check` (32 runs, goldens in tests/aara/golden), plus `tlc cost`
+  over examples/ (20 fast files in src-tl/tests/aara.run, the 6 whose check
+  takes minutes, tip403_registry among them, in aara.heavy for
+  TL_HEAVY=1): src-tl/tests/aara.run has 52 runs, all passing.
 - tests/aara/agree.py over those goldens: of the 243 ops of the 26 example
   programs, the 240 without a loop all infer exactly check.tl's worst-path
   ops, and 236 of them its reads and writes too (the other 4 take the worst

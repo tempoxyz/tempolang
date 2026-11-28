@@ -48,7 +48,8 @@
 // has v_entry and each P_x at least the solution's (aa_certify: it is the
 // least). A stated clause is checked with the same prover (lin.tl ln_ge):
 // S(n) - B(n) >= 0 for every 0 <= |x| <= N. A clause entry is a resource
-// and terms N, K * len(X) or len(X), joined by + in any order.
+// and terms N, K * len(X), len(X) * K or len(X), joined by + in any order
+// (so "RES C + K * len(X)" and tl0c's order "len(X) * K + C" both read).
 //
 // Diagnostics (error[cost]: E170..E178): 170 a malformed clause, 171 an
 // unknown resource, 172 len(X) of a name that is not a sized list or walk
@@ -1271,7 +1272,7 @@ var aa_err: u64;
 }
 
 // Term ti of lin.tl's table into resource res's stated form: N, len(X) of
-// one of the op's sizes or N * len(X), else an error
+// one of the op's sizes, N * len(X) or len(X) * N, else an error
 // printed (at its first problem in source order): 0, or 1 after it.
 @total fn aa_clause_term(path: u64, o: u64, t0: u64, res: u64, ti: u64) -> u64 {
     if ti >= LN_MAXT || res >= AA_NR {
@@ -1295,12 +1296,6 @@ var aa_err: u64;
             put_src(ln_as[ai], ln_ae[ai]);
             aa_s(18);
             return aa_error_end();
-        }
-        // len(X) ends its term: whatever follows is at its fifth token
-        let nf = ln_tnn[ti] + na;
-        let first = ln_to[ti] == ln_ao[ai];
-        if (first && nf > 1) || (!first && nf > 2) {
-            return aa_bad_clause(path, o, aa_off_tok(t0, ln_ao[ai]) + 4);
         }
     }
     if bad != LN_NIL {
