@@ -1,6 +1,6 @@
 # disk3: the layer-2 backend over a resident record table
 
-Owner: W1 (engine swarm, lead thread c17488bd; W1 thread a8f3798d). Status: M2a (5b9b57cf): roots through
+Owner: W1 (engine swarm). Status: M2a (5b9b57cf): roots through
 W2's r3 by default with finalization taking r3's roots and bucket records (section 4), admission prefetch on
 in v2 bundles (section 5), the expiring-nonce ring resident; matches STATE_FILES=full root for root
 (tests/node/state_disk3). Numbers from the hosted Hand are smoke only.
