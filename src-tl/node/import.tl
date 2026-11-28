@@ -2973,7 +2973,9 @@ var imp_nc_k: [u8; 16] = "TL_NOCOW=";
 // ---- TL_PX_SCHED: conflict groups for TL_PARX (exec/par_ahead.tl) ----
 // Phase 1 notes, per window transaction, the keys it is predicted to touch
 // (imp_px_keys, PXS_EW words in a shared side table): word 0 its flags,
-// words 1..3 key words (an address hashed, low 2 bits PXS_E or PXS_A). The
+// words 1..3 key words (an address hashed, low 2 bits PXS_E or PXS_A; or
+// from T8, for a spec-defined TIP-20 call, gen0's footprint's: imp_pxf_call,
+// a word at the caller's parameter PXF_C until worker 0 resolves it). The
 // sender's key comes from the header once it is recovered. An exact key
 // (PXS_E) is one a record reads as a value: the sender's nonce and balance,
 // a transferFrom's owner, a contract a call goes to. An additive key
@@ -3174,6 +3176,10 @@ var pxs_lbl: [u8; 64] = " parx_sched= parx_sgrp= parx_smax= parx_spin= parx_sref
             return nk | 16;
         }
         let q = pool_span(inp, il);
+        let g = imp_pxf_gen(imp_pxf_mode(), ta, q, il, e, nk);
+        if g != PXS_NONE {
+            return g;
+        }
         let sel = (load8(q) << 24) | (load8(q + 1) << 16) | (load8(q + 2) << 8) | load8(q + 3);
         let q16 = q + 16;
         if sel == 0xa9059cbb || sel == 0x95777d59 {
@@ -3302,6 +3308,279 @@ var pxs_lbl: [u8; 64] = " parx_sched= parx_sgrp= parx_smax= parx_spin= parx_sref
     }
     store64(e, fl);
     return 0;
+}
+
+// ---- generated footprints for phase 1 (TL_PX_FP, default 1) ----
+// From T8 the keys of a spec-defined TIP-20 call (transfer, transferFrom,
+// mint, burn, their memo forms, burnBlocked, burnAt, approve) come from
+// gen0's footprints of the op it runs (tlg_tip20_core_fp: examples/
+// tip20_core.tl, whose ops move the balances; approve's cell, allowances,
+// is tip20_node's and the same, so its op is tip20_core's too), not from
+// the hand-written cases of imp_pxs_call (which TL_PX_FP=0 keeps, as
+// before T8, whose rewards step reads balances as values). An entry the op writes nowhere (class 1) is no key; an exact one
+// (class 3) is PXS_E, and so is an additive one the node reads directly
+// (it keeps delta windows only behind a host: flags bit 16); an additive
+// one through a host is PXS_A, and when its key is an address (flags bit
+// 64) it is that holder's account word, imp_pxs_hash's, as the sender's
+// balance and the hand-written cases key it: a contract a later call runs
+// may read its own balance as a value, which the call's exact account word
+// then joins; the caller's own is the header's, so none (TL_PX_FP=2,
+// diagnostics: the slot's word instead). Any other key's word is the same
+// function of the slot whatever named it: imp_pxf_fin of a linear sum (mod 2^59) of the
+// account's, the binding's word id's and the two key words' hashes, with
+// no keccak (phase 1 asks for no slots). Phase 1 does not know the sender
+// yet, so a key at the caller's parameter (the plain forms' from, the
+// spender, approve's owner) is left with that key word zero and stored as
+// PXS_C: (sum << 5) | (k1 the caller) << 4 | (k0 the caller) << 3 | exact
+// << 2 | 3; worker 0 (imp_px_sched, pass 1) adds the caller's share from
+// the header's sender (imp_pxf_res), so allowance[owner][spender] is one
+// word whether approve's caller or transferFrom's named it.
+const PXF_MAX = 48;          // entries a footprint here may hold (tlg_tip20_core_FP_MAX)
+const PXF_C = 3;
+const PXF_M59 = 576460752303423487;
+const PXF_K0 = 0x9E3779B97F4A7C15;
+const PXF_K1 = 0xC2B2AE3D27D4EB4F;
+const PXF_KW = 0x165667B19E3779F9;
+var pxf_on: u64;             // 1 once TL_PX_FP is read
+var pxf_mv: u64;             // TL_PX_FP
+var pxf_k1: [u8; 16] = "TL_PX_FP=";
+var pxf_a: [u8; 256];        // the op's arguments
+var pxf_out: [u8; 6144];     // its footprint (PXF_MAX entries)
+var pxf_w: [u8; 32];
+var pxf_z: u64;              // the hash of the zero word, once pxf_zk
+var pxf_zk: u64;
+var pxf_op: u64;
+var pxf_cp: u64;             // the caller's parameter (PXS_NONE: none)
+var pxf_rf: u64;             // imp_pxs_call's flags for the call
+
+@total fn imp_pxf_mode() -> u64 {
+    if pxf_on == 0 {
+        pxf_mv = imp_env(bufaddr(pxf_k1), 9, 1);
+        pxf_on = 1;
+    }
+    return pxf_mv;
+}
+
+// The hash of the 32 bytes at p.
+@total @span(p, 32) fn imp_pxf_h32(p: u64) -> u64 {
+    let h = 0x6A09E667F3BCC908;
+    let i = 0;
+    while i < 4 fuel 4 {
+        h = wmul(h ^ load64(p + 8 * i), 0x9E3779B97F4A7C15);
+        h = h ^ (h >> 29);
+        i = i + 1;
+    }
+    return h;
+}
+
+// The hash of the 20-byte address at a, as its key word (left-padded).
+@total @span(a, 20) fn imp_pxf_h20(a: u64) -> u64 {
+    let w = bufaddr(pxf_w);
+    store64(w, 0);
+    store64(w + 8, 0);
+    mem_copy(w + 12, a, 20);
+    return imp_pxf_h32(w);
+}
+
+@total fn imp_pxf_zh() -> u64 {
+    if pxf_zk == 0 {
+        let w = bufaddr(pxf_w);
+        let i = 0;
+        while i < 4 fuel 4 {
+            store64(w + 8 * i, 0);
+            i = i + 1;
+        }
+        pxf_z = imp_pxf_h32(w);
+        pxf_zk = 1;
+    }
+    return pxf_z;
+}
+
+// The key word of linear sum v: exact (PXS_E) or additive (PXS_A).
+@total fn imp_pxf_fin(v: u64, ex: u64) -> u64 {
+    let h = v & PXF_M59;
+    h = wmul(h ^ (h >> 31), 0xBF58476D1CE4E5B9);
+    h = h ^ (h >> 27);
+    h = wmul(h, 0x94D049BB133111EB);
+    h = h ^ (h >> 31);
+    h = h & 18446744073709551612;
+    if h == 0 {
+        h = 4;
+    }
+    if ex != 0 {
+        return h | PXS_E;
+    }
+    return h | PXS_A;
+}
+
+// Worker 0: the key word of PXS_C word x for the sender at snd (20 bytes).
+@total @span(snd, 20) fn imp_pxf_res(x: u64, snd: u64) -> u64 {
+    let v = x >> 5;
+    let d = wsub(imp_pxf_h20(snd), imp_pxf_zh());
+    if (x & 8) != 0 {
+        v = wadd(v, wmul(PXF_K0, d));
+    }
+    if (x & 16) != 0 {
+        v = wadd(v, wmul(PXF_K1, d));
+    }
+    return imp_pxf_fin(v, (x >> 2) & 1);
+}
+
+// The call inp[0..n] to a TIP-20 as a spec-defined op: 1 with pxf_op,
+// pxf_cp, pxf_rf and its arguments at pxf_a (the caller's left
+// zero), else 0.
+@total @span(inp, n) fn imp_pxf_dec(inp: u64, n: u64) -> u64 {
+    if n < 36 {
+        return 0;
+    }
+    let sel = (load8(inp) << 24) | (load8(inp + 1) << 16) | (load8(inp + 2) << 8) | load8(inp + 3);
+    let a = bufaddr(pxf_a);
+    let z = 0;
+    while z < 32 fuel 32 {
+        store64(a + 8 * z, 0);
+        z = z + 1;
+    }
+    pxf_cp = 0;
+    pxf_rf = 16;
+    if sel == 0xa9059cbb || sel == 0x95777d59 {
+        // transfer(from = caller, to, amount)
+        pxf_op = tlg_tip20_core_O_transfer;
+        pxf_rf = 0;
+        w_from_be(a + 32, inp + 16, 0, 20);
+    } else if (sel == 0x23b872dd || sel == 0x929c2539) && n >= 68 {
+        // transfer_from(spender = caller, from, to, amount)
+        pxf_op = tlg_tip20_core_O_transfer_from;
+        w_from_be(a + 32, inp + 16, 0, 20);
+        w_from_be(a + 64, inp + 48, 0, 20);
+    } else if sel == 0x40c10f19 || sel == 0xe44f0b12 {
+        // mint(to, amount)
+        pxf_op = tlg_tip20_core_O_mint;
+        pxf_cp = PXS_NONE;
+        pxf_rf = 16 | 64;
+        w_from_be(a, inp + 16, 0, 20);
+    } else if sel == 0x42966c68 || sel == 0x38f23b0b {
+        // burn(from = caller, amount)
+        pxf_op = tlg_tip20_core_O_burn;
+        pxf_rf = 16 | 128;
+    } else if sel == 0xec0cf3dc || sel == 0x9803f216 {
+        // burnBlocked and burnAt: burn(from = the first argument, amount)
+        pxf_op = tlg_tip20_core_O_burn;
+        pxf_cp = PXS_NONE;
+        pxf_rf = 16 | 128;
+        w_from_be(a, inp + 16, 0, 20);
+    } else if sel == 0x095ea7b3 {
+        // approve(owner = caller, spender, amount): tip20_node's op, whose
+        // cell is tip20_core's (allowances at slot 10, written by =)
+        pxf_op = tlg_tip20_core_O_approve;
+        w_from_be(a + 32, inp + 16, 0, 20);
+    } else {
+        return 0;
+    }
+    return 1;
+}
+
+// The footprint of the decoded op at token c20 into pxf_out (slots when
+// sl): its entries.
+@total @span(c20, 20) fn imp_pxf_fp(c20: u64, sl: u64) -> u64 {
+    if tlg_tip20_core_FP_MAX > PXF_MAX {
+        return 0;
+    }
+    return tlg_tip20_core_fp(pxf_op, c20, bufaddr(pxf_a), bufaddr(pxf_out), sl);
+}
+
+// Phase 1: the keys of the TIP-20 call inp[0..n] at token c20 into
+// side-table words at e from nk (exact keys first), with imp_pxs_call's
+// flags; PXS_NONE when it is no spec-defined op.
+@total @span(c20, 20, inp, n, e, 32) fn imp_pxf_call(c20: u64, inp: u64, n: u64, e: u64, nk: u64) -> u64 {
+    if imp_pxf_dec(inp, n) == 0 {
+        return PXS_NONE;
+    }
+    let m = imp_pxf_fp(c20, 0);
+    let pass = 0;
+    while pass < 2 fuel 2 {
+        let i = 0;
+        while i < m && i < PXF_MAX fuel 48 {
+            let en = bufaddr(pxf_out) + 128 * i;
+            let f = load64(en + 56);
+            let c = f & 3;
+            let ex = 0;
+            if c == 3 || (c == 2 && (f & 16) == 0) {
+                ex = 1;
+            }
+            if c != 1 && ex == 0 && pass == 1 && (f & 64) != 0 && pxf_mv == 1 {
+                // an additive cell keyed by an address: that holder's
+                // account word (a contract may read its own balance, and
+                // a sender's is the header's: none here)
+                if ((f >> 8) & 255) != wadd(pxf_cp, 1) && nk < PXS_EW {
+                    store64(e + 8 * nk, imp_pxs_hash(en + 76, PXS_A));
+                    nk = nk + 1;
+                }
+            } else if c != 1 && ex == 1 - pass && nk < PXS_EW {
+                let v = wadd(imp_pxf_h20(en + 32), wmul(f >> 32, PXF_KW));
+                v = wadd(v, wmul(imp_pxf_h32(en + 64), PXF_K0));
+                v = wadd(v, wmul(imp_pxf_h32(en + 96), PXF_K1));
+                let c0 = 0;
+                let c1 = 0;
+                if pxf_cp != PXS_NONE && ((f >> 8) & 255) == wadd(pxf_cp, 1) {
+                    c0 = 1;
+                }
+                if pxf_cp != PXS_NONE && ((f >> 16) & 255) == wadd(pxf_cp, 1) {
+                    c1 = 1;
+                }
+                if c0 + c1 == 0 {
+                    store64(e + 8 * nk, imp_pxf_fin(v, ex));
+                } else {
+                    store64(e + 8 * nk, ((v & PXF_M59) << 5) | (c1 << 4) | (c0 << 3) | (ex << 2) | PXF_C);
+                }
+                nk = nk + 1;
+            }
+            i = i + 1;
+        }
+        pass = pass + 1;
+    }
+    return nk | pxf_rf;
+}
+
+// Phase 1 (imp_pxs_call): from T8 unless TL_PX_FP (mode) is 0,
+// imp_pxf_call's keys of the TIP-20 call; PXS_NONE otherwise.
+@total @span(c20, 20, inp, n, e, 32) fn imp_pxf_gen(mode: u64, c20: u64, inp: u64, n: u64, e: u64, nk: u64) -> u64 {
+    if mode == 0 || imp_pxs_t8() != 1 {
+        return PXS_NONE;
+    }
+    return imp_pxf_call(c20, inp, n, e, nk);
+}
+
+// Worker 0 (imp_px_sched, pass 1): side-table word x, a PXF_C word
+// resolved for the sender at snd.
+@total @span(snd, 20) fn imp_pxf_word(x: u64, snd: u64) -> u64 {
+    if (x & 3) == PXF_C {
+        return imp_pxf_res(x, snd);
+    }
+    return x;
+}
+
+// For admission and prefetch: the storage footprint of the call inp[0..n]
+// by sender snd (20 bytes) to the TIP-20 at c20 (20 bytes), when it runs a
+// spec-defined op (imp_pxf_dec's): its entries, exact slots included, at
+// out (128 bytes each, at most PXF_MAX; gen0's layout, docs/HILLCLIMB.md
+// "Implemented: footprint"), the count; PXS_NONE otherwise. The keys are
+// the op's (the balances, allowance, supply and cap it may touch), not the
+// call's prelude (the token's paused, policy and reward words), and they
+// hold at every fork (before T8 the rewards step reads more).
+@total @span(c20, 20, snd, 20, inp, n, out, 6144) fn imp_fp_call(c20: u64, snd: u64, inp: u64, n: u64, out: u64) -> u64 {
+    if imp_is_tip20(c20) == 0 || imp_pxf_dec(inp, n) == 0 {
+        return PXS_NONE;
+    }
+    if pxf_cp == 0 {
+        // every caller imp_pxf_dec names is the op's first parameter
+        w_from_be(bufaddr(pxf_a), snd, 0, 20);
+    }
+    let m = imp_pxf_fp(c20, 1);
+    if m > PXF_MAX {
+        return PXS_NONE;
+    }
+    mem_copy(out, bufaddr(pxf_out), 128 * m);
+    return m;
 }
 
 const PXS_ARRSZ = 134217728;     // 8 * PXS_TXW * 1048576
@@ -3513,7 +3792,7 @@ const PXS_HTSZ = 33554432;       // 32 * PXS_HCAP
             if (fl & 1) == 1 {
                 let q = 1;
                 while q < PXS_EW && j < 6 fuel 4 {
-                    let x_1 = load64(e + 8 * q);
+                    let x_1 = imp_pxf_word(load64(e + 8 * q), h_1 + 32);
                     if x_1 != 0 {
                         store64(kb_1 + 8 * j, x_1);
                         j = j + 1;
