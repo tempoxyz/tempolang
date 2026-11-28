@@ -820,7 +820,8 @@ fn rc_dec(ty: TxType, n: u64) -> u64 {
             store8(x + 15 - nl, 0x80 + 55 + nl);
             let k = 0;
             while k < nl fuel 8 {
-                store8(x + 16 - nl + k, (n >> (8 * (nl - 1 - k))) & 255);
+                let sh = wsub(wsub(nl, 1), k) & 7;
+                store8(x + (16 - nl + k), (n >> (8 * sh)) & 255);
                 k = k + 1;
             }
             s = 15 - nl;
@@ -998,8 +999,8 @@ fn rc_create_addr(nonce: u64) -> u64 {
         let bl = nl - 1;
         rc_cb[22] = 0x80 + bl;
         let k = 0;
-        while k < bl fuel 8 {
-            rc_cb[23 + k] = (nonce >> (8 * (bl - 1 - k))) & 255;
+        while k < bl && k < 8 fuel 8 {
+            rc_cb[23 + k] = (nonce >> (8 * (wsub(wsub(bl, 1), k) & 7))) & 255;
             k = k + 1;
         }
     }
@@ -1040,7 +1041,7 @@ fn rc_open() -> u64 {
     rc_save_pn = pn;
     if rc_many == 1 {
         rc_cp = state_checkpoint();
-    } else if state_begin_block(rc_imp64(BE_NUMBER) + 1, 0) != IF_OK {
+    } else if state_begin_block(wadd(rc_imp64(BE_NUMBER), 1), 0) != IF_OK {
         return 1;
     }
     let env = rc_envp();
@@ -1641,13 +1642,13 @@ fn rc_et_init() -> u64 {
         let i = 0;
         while i < al fuel 512 {
             if rc_ec(as + i) == ',' {
-                nf = nf + 1;
+                nf = wadd(nf, 1);
             }
             i = i + 1;
         }
     }
-    if 4 + 32 * nf > n {
-        return 0;
+    if nf > 1024 || 4 + 32 * nf > n {
+        return 0;               // (nf <= 513: al < 512)
     }
     rc_m_item(bufaddr(rc_pfx), 640, rc_et_cat[e]);
     rc_m_bytes(rc_et_bytes(nm, nl), nl);
@@ -1733,7 +1734,9 @@ fn rc_et_init() -> u64 {
 // 1 when the n bytes at p are valid UTF-8.
 @span(p, n) @pre(n <= 16777216) fn rc_utf8(p: u64, n: u64) -> u64 {
     let i = 0;
-    while i < n fuel 16777216 {
+    let it = 0;
+    while it < 16777216 && i < n fuel 16777216 {
+        it = it + 1;
         let c = load8(p + i);
         if c < 0x80 {
             i = i + 1;

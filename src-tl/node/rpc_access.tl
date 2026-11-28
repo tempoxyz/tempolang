@@ -202,8 +202,8 @@ fn ra_lt(x: u64, y: u64, kind: u64) -> u64 {
 
 fn ra_sorted() -> u64 {
     if ra_ai == 0 {
-        ra_ai = mmap(RA_AIB);
-        ra_ki = mmap(RA_KIB);
+        ra_ai = nd_mmap(RA_AIB);
+        ra_ki = nd_mmap(RA_KIB);
     }
     let na = al_an;
     let nk = al_kn;
@@ -331,7 +331,7 @@ fn ra_err_msg(k: u64, gl: u64) -> u64 {
         return 0;
     }
     if ra_buf == 0 {
-        ra_buf = mmap(65536);
+        ra_buf = nd_mmap(65536);
     }
     if ra_buf == 0 {
         rt_fatal(99);
