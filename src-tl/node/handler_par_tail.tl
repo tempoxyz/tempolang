@@ -725,8 +725,9 @@ fn px_fd_flush() -> u64 {
 }
 
 // The state records a record's hints name (its account and slot reads and
-// writes), asked for before exec_par_commit1 checks them one at a time, so
-// their cache misses overlap instead of following each other.
+// writes), every line of them, asked for before exec_par_commit1 checks
+// them one at a time, so their cache misses overlap instead of following
+// each other.
 @span(rec, n) fn px_hpf(rec: u64, n: u64) -> u64 {
     if rec >= PX_RMAX || n >= PX_NMAX {
         exit(70);
@@ -743,6 +744,7 @@ fn px_fd_flush() -> u64 {
             break;
         }
         let h = 0;
+        let z = 152;             // the record's bytes (store/state.tl ST_S_SIZE; ST_A_SIZE 304)
         if k == PX_R_SLOT {
             if n - off < 160 {
                 exit(70);
@@ -755,6 +757,7 @@ fn px_fd_flush() -> u64 {
             }
             let q136 = rec + off;
             h = load64(q136 + 128);
+            z = 304;
         } else if k == PX_W_SLOT {
             if n - off < 104 {
                 exit(70);
@@ -767,9 +770,15 @@ fn px_fd_flush() -> u64 {
             }
             let q112 = rec + off;
             h = load64(q112 + 104);
+            z = 304;
         }
         if h != 0 {
-            prefetch(h);
+            let b = 0;           // every line of it: the check reads its key, the write its fields
+            while b < z fuel 5 {
+                prefetch(wadd(h, b));
+                b = b + 64;
+            }
+            prefetch(wadd(h, z - 1));
         }
         let rm = wsub(n, off);   // off <= n (checked at the top)
         if k == PX_R_SLOT && rm >= 160 {
