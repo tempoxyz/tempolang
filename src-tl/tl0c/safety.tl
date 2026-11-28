@@ -3550,6 +3550,7 @@ fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, l
     }
     if op == P_SLASH {
         sf_sitek(blo >= 1, line, 4);
+        sf_pv_note(blo >= 1, 0);
         sf_rlo = 0;
         if bhi != 0 {
             sf_rlo = alo / bhi;
@@ -3563,6 +3564,7 @@ fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, l
     }
     if op == P_PCT {
         sf_sitek(blo >= 1, line, 5);
+        sf_pv_note(blo >= 1, 0);
         if ahi < blo {
             sf_rlo = alo;
             sf_rhi = ahi;
@@ -3577,6 +3579,7 @@ fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, l
     }
     if op == P_SHL {
         sf_sitek(bhi <= 63, line, 6);
+        sf_pv_note(bhi <= 63, 0);
         sf_rlo = 0;
         sf_rhi = T0_U64_MAX;
         // An empty count interval (blo > bhi, a path its conditions rule
@@ -3589,6 +3592,7 @@ fn sf_binop(op: u64, alo: u64, ahi: u64, blo: u64, bhi: u64, ls: u64, rs: u64, l
     }
     if op == P_SHR {
         sf_sitek(bhi <= 63, line, 7);
+        sf_pv_note(bhi <= 63, 0);
         sf_rlo = 0;
         if bhi <= 63 {
             sf_rlo = alo >> bhi;
@@ -4181,6 +4185,10 @@ fn sf_call(n: u64) -> u64 {
         sf_rhi = mulhi(sf_ash[base], sf_ash[base + 1]);
     } else if n == S_SAR || n == S_ROTL || n == S_ROTR {
         sf_sitek(a1 <= 63, line, 9);
+        // proven on every real walk: gen.tl leaves out the count check
+        // (sf_pvs at the call's "(")
+        sf_opt = sf_csub(at, 1);
+        sf_pv_note(a1 <= 63, 0);
     } else if n == S_ADC || n == S_SBB {
         sf_sitek(a2 <= 1, line, 10);
     } else if n == S_LOAD8 {
@@ -4190,6 +4198,8 @@ fn sf_call(n: u64) -> u64 {
         sf_rhi = 255;
     } else if n == S_STORE8 {
         sf_sitek(a1 <= 255, line, 11);
+        sf_opt = sf_csub(at, 1);
+        sf_pv_note(a1 <= 255, 0);
         if rg_raw(base, 1) == 0 {
             sf_raw(line);
         }
