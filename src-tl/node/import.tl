@@ -2738,6 +2738,14 @@ var imp_st_t: u64;
 var imp_st: [u64; 12];
 var imp_st_k: [u8; 16] = "TL_STAGES=";
 var imp_st_hx: [u8; 8] = " st_hx=";
+// imp_execute1's senders (node/val_glue.tl's vx line snd=, which zeroes
+// them): taken from hints, recovered here, left to TL_PAR's workers, and
+// the us of the sender loop and of hd_ftk_block after it
+var imp_sn_hint: u64;
+var imp_sn_rec: u64;
+var imp_sn_px: u64;
+var imp_sn_us: u64;
+var imp_sn_ftk: u64;
 var imp_wb_tx: u64;      // TL_WBTX=1: write back per tx (tempo.tl tp_bat off)
 var imp_wb_k1: [u8; 8] = "TL_WBTX=";
 var imp_wb_k2: [u8; 16] = "TL_WBCANARY=";
@@ -5807,6 +5815,7 @@ fn imp_st_root(out32: u64) -> u64 {
     let nd = imp_px_need_m();
     let hb = imp_hint_m();
     let hxb = imp_hx_m();
+    let sn0 = imp_now_us();
     let k = 0;
     while k < n fuel IMP_MAX_TX {
         let t0 = wadd(pool_v(txs), k);
@@ -5819,11 +5828,13 @@ fn imp_st_root(out32: u64) -> u64 {
         if hinted == 1 && load8(hb + k * 21) == 0 {
             mem_copy(snd, hb + k * 21 + 1, 20);
             imp_hinted = wadd(imp_hinted, 1);
+            imp_sn_hint = wadd(imp_sn_hint, 1);
             if hx == 0 {
                 hd_hx_none(rec);
             }
         } else if imp_px_on != 0 && load8(sy + k) == 0 {
             store8(nd + k, 1);  // a worker recovers it
+            imp_sn_px = wadd(imp_sn_px, 1);
             hd_hx_none(rec);
         } else {
             let pos = srq_n;
@@ -5831,6 +5842,7 @@ fn imp_st_root(out32: u64) -> u64 {
                 pos = srq_arm(snd);
             }
             s = recover_sender(t0, snd);
+            imp_sn_rec = wadd(imp_sn_rec, 1);
             srq_disarm();
             if qd == 1 && srq_n > pos && imp_sqn < 256 {
                 imp_sq_k[imp_sqn] = k;
@@ -5865,8 +5877,11 @@ fn imp_st_root(out32: u64) -> u64 {
     if qe != 0 {
         return qe;
     }
+    let sn1 = imp_now_us();
+    imp_sn_us = wadd(imp_sn_us, wsub(sn1, sn0));
     hd_hx = imp_hx;
     hd_ftk_block(pool_v(txs), n, imp_senders_m(), imp_px_on);   // sets hd_hx_t0, hd_hx_n
+    imp_sn_ftk = wadd(imp_sn_ftk, wsub(imp_now_us(), sn1));
     imp_st_mark(ST_SND);
     imp_exec_reached = 1;
     let pe = imp_pre_execution(blk);

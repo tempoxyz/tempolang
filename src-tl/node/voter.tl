@@ -207,6 +207,26 @@ var vt_vx_us: u64;          // their us
 var vt_vx_tx: u64;          // their transactions
 var vt_vx_last: u64;        // the last one's us
 var vt_vx_ltx: u64;         // and its transactions
+// The vx line's split of node_verify (node/val_glue.tl vg_vx_more's nvs=):
+// us per step since its snapshot (vg_vx_snap zeroes them), each slot one
+// step of vt_node_verify / vt_at / vt_apply:
+//   0 vt_node_verify before vt_path   1 vt_path
+//   2 vt_at's overlay search + state_abort   3 ovl_open   4 vt_parent_at
+//   5 vt_rewind_rec (no overlay to start from)
+//   6 vt_apply's decode   7 hash, context and header checks   8 body
+//   9 vt_mempool_hints   10 imp_execute   11 imp_advance   12 vt_ad_save
+//   13 the verdict's marks   14 vt_rx_save   15 ovl_seal   16 ovl_open
+//   17 vt_rewind_rec after vt_at
+// vt_nv_t is the last step's end (the rest up to the vx line is its own
+// slot there).
+var vt_nvs: [u64; 18];
+var vt_nv_t: u64;
+@total @pre(i < 18) fn vt_nv(i: u64, t0: u64) -> u64 {
+    let t = imp_now_us();
+    vt_nvs[i] = wadd(vt_nvs[i], wsub(t, t0));
+    vt_nv_t = t;
+    return t;
+}
 var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 
 // ---- checked access ----
@@ -585,9 +605,11 @@ fn vt_ctx_ok() -> u64 {
         px_exit(70);
         return 0;
     }
+    let q = imp_now_us();
     imp_st_mark(ST_IO);
     let e = vt_decode_kept(vt_raw[s], vt_len[s], mem_sl(bufaddr(vt_dig), VT_N * 32, s * 32, 32));
     imp_st_mark(ST_DEC);
+    q = vt_nv(6, q);
     if e == U_CAP {
         return U_CAP;
     }
@@ -613,19 +635,25 @@ fn vt_ctx_ok() -> u64 {
         }
     }
     imp_st_mark(ST_HDR);
+    q = vt_nv(7, q);
     e = vtx_imp_body(0);
     imp_st_mark(ST_BODY);
+    q = vt_nv(8, q);
     if e != 0 {
         return e;
     }
     vt_mempool_hints(hdr);
+    q = vt_nv(9, q);
     e = vtx_imp_execute(0);
+    q = vt_nv(10, q);
     if e != 0 {
         return e;
     }
     imp_advance(0);
+    q = vt_nv(11, q);
     vt_ad_save();
     imp_st_mark(ST_COMMIT);
+    vt_nv(12, q);
     return 0;
 }
 
@@ -644,6 +672,18 @@ var vt_hx_got: u64;                // the last block's: senders it took (node/va
 var vt_hx_us: u64;                 // and its hints' time
 var vt_n_rwhint: u64;              // of those, from a recovery worker's job
 var vt_hint_d: [u8; 32];           // the block the hints were made for
+// The vx line's hm= (node/val_glue.tl vg_vx_more), since its snapshot:
+// senders taken 0 classified under the block's fork, 1 from the sender
+// cache, 2 from a recovery worker's job; not taken 3 not in the pool
+// (mp_find), 4 classified under another fork, 5 in the pool neither new nor
+// MP_OK, 6 not classified and no worker job (none posted, or its ring slot
+// reused), 7 its job not done yet, 8 its job failed; 9 transactions of
+// blocks the hints did not look at (pool off, empty or not ready).
+var vt_hm: [u64; 10];
+@total @pre(i < 10) fn vt_hm_n(i: u64, n: u64) -> u64 {
+    vt_hm[i] = wadd(vt_hm[i], n);
+    return 0;
+}
 @trusted("imp_hint is the IMP_MAX_TX * 21-byte arena block imp_init allocates (node/import.tl, its only assignment; the arena never frees): stores v at byte 0 of hint k; halts on 0, on k >= IMP_MAX_TX and on v > 255") fn vtx_hint_flag(k: u64, v: u64) -> u64 {
     if imp_hint == 0 || k >= IMP_MAX_TX || v > 255 { rt_fatal(70); return 0; }
     store8(imp_hint + k * 21, v);
@@ -672,12 +712,13 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
     return r;
 }
 fn vt_mp_hints(hdr: u64) -> u64 {
-    if mp_on == 0 || mp_live == 0 || pr_ready == 0 {
-        vt_hx_got = 0;
-        return 0;
-    }
     let txs = fld(0, B_TXS);
     let n = vtx_pl(txs);
+    if mp_on == 0 || mp_live == 0 || pr_ready == 0 {
+        vt_hx_got = 0;
+        vt_hm_n(9, n);
+        return 0;
+    }
     if n == 0 || n > IMP_MAX_TX {
         return 0;
     }
@@ -709,6 +750,7 @@ fn vt_mp_hints(hdr: u64) -> u64 {
             vtx_hint_flag(k, 0);
             mem_copy(vtx_hint_from(k), pr_from + s * 32, 20);
             got = wadd(got, 1);
+            vt_hm_n(0, 1);
         } else {
             // not classified (yet): the sender cache's (mempool.tl sc_get),
             // else the recovery worker's job for the entry
@@ -717,11 +759,31 @@ fn vt_mp_hints(hdr: u64) -> u64 {
                 vtx_hint_flag(k, 0);
                 mem_copy(vtx_hint_from(k), vtx_sc_from(e), 20);
                 got = wadd(got, 1);
-            } else if s < MP_N && vtx_rcw_state(s) == 1 && vtx_rcw_code() == IF_OK {
-                vtx_hint_flag(k, 0);
-                mem_copy(vtx_hint_from(k), vtx_rcw_from(), 20);
-                got = wadd(got, 1);
-                vt_n_rwhint = wadd(vt_n_rwhint, 1);
+                vt_hm_n(1, 1);
+            } else {
+                let rs = 0;
+                if s < MP_N {
+                    rs = vtx_rcw_state(s);
+                }
+                if rs == 1 && vtx_rcw_code() == IF_OK {
+                    vtx_hint_flag(k, 0);
+                    mem_copy(vtx_hint_from(k), vtx_rcw_from(), 20);
+                    got = wadd(got, 1);
+                    vt_n_rwhint = wadd(vt_n_rwhint, 1);
+                    vt_hm_n(2, 1);
+                } else if s >= MP_N {
+                    vt_hm_n(3, 1);
+                } else if mp_st[s] == MP_OK && pr_hs[s] == 1 {
+                    vt_hm_n(4, 1);
+                } else if mp_st[s] != MP_OK && mp_st[s] != MP_NEW {
+                    vt_hm_n(5, 1);
+                } else if rs == 0 {
+                    vt_hm_n(6, 1);
+                } else if rs == 2 {
+                    vt_hm_n(7, 1);
+                } else {
+                    vt_hm_n(8, 1);
+                }
             }
         }
         k = k + 1;
@@ -920,27 +982,32 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
     }
     let k = 0;
     let ov = 0;
+    let q = imp_now_us();
     if ovl_on() == 1 && vt_have_tip == 1 {
         k = n;
         while k > 0 && ovl_has(vt_dg(vt_link(k - 1))) == 0 fuel VT_DEPTH {
             k = k - 1;
         }
         vtx_state_abort();
+        q = vt_nv(2, q);
         let op = 0;
         if k > 0 {
             op = ovl_open(vt_dg(vt_link(k - 1)));
         } else {
             op = ovl_open(bufaddr(vt_tip));
         }
+        q = vt_nv(3, q);
         if op == IF_OK && vt_parent_at(k) == 0 {
             ov = 1;
             vt_n_cached = wadd(vt_n_cached, k);
         } else {
             k = 0;
         }
+        q = vt_nv(4, q);
     }
     if ov == 0 {
         vt_rewind_rec();
+        vt_nv(5, q);
     }
     let i = k;
     while i < n fuel VT_DEPTH {
@@ -972,10 +1039,14 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
             vt_rewind();
             return e;
         }
+        let q2 = vt_nv(13, t1);
         vt_rx_save(bufaddr(vt_dig) + c * 32, imp_exec_reached);
+        q2 = vt_nv(14, q2);
         if ov == 1 {
             if ovl_seal(vt_dg(c)) == IF_OK {
+                q2 = vt_nv(15, q2);
                 ovl_open(vt_dg(c));
+                vt_nv(16, q2);
             } else {
                 ov = 0;
             }
@@ -1030,6 +1101,7 @@ fn vt_prune() -> u64 {
 }
 
 @grant(decode) @span(parent, 32, digest, 32) fn vt_node_verify(parent: u64, digest: u64) -> u64 {
+    let q = imp_now_us();
     vt_init();
     vt_n_verify = wadd(vt_n_verify, 1);
     let s = vt_find(digest);
@@ -1064,7 +1136,9 @@ fn vt_prune() -> u64 {
         vt_n_invalid = wadd(vt_n_invalid, 1);
         return 0;
     }
+    q = vt_nv(0, q);
     let n = vt_path(s);
+    q = vt_nv(1, q);
     if n == VT_NONE {
         vt_n_pending = wadd(vt_n_pending, 1);
         return 2;
@@ -1075,7 +1149,9 @@ fn vt_prune() -> u64 {
         return 0;
     }
     let e = vt_at(n, 1, 1);
+    q = imp_now_us();
     vt_rewind_rec();
+    vt_nv(17, q);
     vt_last_code = e;
     let r = vt_verdict(e);
     if r == 1 {
