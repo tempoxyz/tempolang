@@ -8,10 +8,15 @@
 // valid test or 'X <out hex>' when "in" is "INVALID" (out must fail to
 // decode).
 
-fn rv_tree(d: u64) -> u64 {
-    if d > JS_DEPTH {
+// dep counts the levels left: RV_REC at the top, so a value more than
+// JS_DEPTH deep fails at the same token as the old d > JS_DEPTH check.
+const RV_REC = 513;
+
+@rec(RV_REC) fn rv_tree(dep: u64) -> u64 {
+    if dep == 0 {
         js_pos = js_t0;
         js_fail();
+        return 0;
     }
     if js_tok == JS_NUM {
         js_put_quantity(0);
@@ -20,10 +25,14 @@ fn rv_tree(d: u64) -> u64 {
     }
     if js_tok == JS_STR {
         let n = js_str();
-        if n >= 1 && load8(js_scratch) == '#' {
+        if n > JS_CAP {
+            js_fail();
+            return 0;
+        }
+        if n >= 1 && span_ld8(js_sb(), JS_CAP, 0) == '#' {
             js_put_quantity(1);
         } else {
-            js_put_bytes(js_scratch, n);
+            js_put_scratch(n);
         }
         js_next();
         return 0;
@@ -31,9 +40,11 @@ fn rv_tree(d: u64) -> u64 {
     js_want(JS_LBRACK);
     put('[');
     if js_tok != JS_RBRACK {
-        while 1 fuel JS_STEPS {
+        let lp = 0;
+        while lp < JS_STEPS fuel JS_STEPS {
+            lp = lp + 1;
             put(' ');
-            rv_tree(d + 1);
+            rv_tree(dep - 1);
             if js_tok == JS_COMMA {
                 js_next();
                 continue;
@@ -55,7 +66,9 @@ fn rv_test() -> u64 {
     let out_at = JS_NONE;
     js_want(JS_LBRACE);
     if js_tok != JS_RBRACE {
-        while 1 fuel JS_STEPS {
+        let lp = 0;
+        while lp < JS_STEPS fuel JS_STEPS {
+            lp = lp + 1;
             let k_in = js_str_is(2, js_w('i', 'n', 0, 0, 0, 0, 0, 0));
             let k_out = js_str_is(3, js_w('o', 'u', 't', 0, 0, 0, 0, 0));
             js_want(JS_STR);
@@ -76,9 +89,11 @@ fn rv_test() -> u64 {
     }
     js_want(JS_RBRACE);
     let resume = js_t0;
-    if in_at == JS_NONE || out_at == JS_NONE {
+    // in_at and out_at are JS_NONE or a js_t0 (<= JS_CAP).
+    if in_at > JS_CAP || out_at > JS_CAP {
         js_pos = resume;
         js_fail();
+        return 0;
     }
     js_seek(name);
     put('T');
@@ -91,7 +106,7 @@ fn rv_test() -> u64 {
     if !invalid && !marker {
         put('I');
         put(' ');
-        rv_tree(0);
+        rv_tree(RV_REC);
         put(10);
     }
     js_seek(out_at);
@@ -111,7 +126,9 @@ fn main() -> u64 {
     js_init();
     js_want(JS_LBRACE);
     if js_tok != JS_RBRACE {
-        while 1 fuel JS_STEPS {
+        let lp = 0;
+        while lp < JS_STEPS fuel JS_STEPS {
+            lp = lp + 1;
             rv_test();
             if js_tok == JS_COMMA {
                 js_next();
@@ -125,4 +142,3 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@legacy;

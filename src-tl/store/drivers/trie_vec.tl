@@ -12,6 +12,11 @@
 var tv_arg: [u8; 64];
 var tv_secure: u64;
 
+// argv 1 into tv_arg[0..64]: its length.
+@trusted("argv: copies argument 1 into tv_arg[0..64)") fn tv_argv1() -> u64 {
+    return argv(1, tv_arg, 0, 64);
+}
+
 fn tv_op_value() -> u64 {
     if js_tok == JS_NULL {
         js_next();
@@ -58,7 +63,9 @@ fn tv_ops() -> u64 {
         if js_tok == JS_RBRACE {
             return 0;
         }
-        while 1 fuel JS_STEPS {
+        let lp = 0;
+        while lp < JS_STEPS fuel JS_STEPS {
+            lp = lp + 1;
             tv_op();
             if js_tok == JS_COMMA {
                 js_next();
@@ -72,7 +79,9 @@ fn tv_ops() -> u64 {
     if js_tok == JS_RBRACK {
         return 0;
     }
-    while 1 fuel JS_STEPS {
+    let lp = 0;
+    while lp < JS_STEPS fuel JS_STEPS {
+        lp = lp + 1;
         js_want(JS_LBRACK);
         tv_op();
         js_want(JS_RBRACK);
@@ -96,7 +105,9 @@ fn tv_test() -> u64 {
     let root_at = JS_NONE;
     js_want(JS_LBRACE);
     if js_tok != JS_RBRACE {
-        while 1 fuel JS_STEPS {
+        let lp = 0;
+        while lp < JS_STEPS fuel JS_STEPS {
+            lp = lp + 1;
             let k_in = js_str_is(2, js_w('i', 'n', 0, 0, 0, 0, 0, 0));
             let k_root = js_str_is(4, js_w('r', 'o', 'o', 't', 0, 0, 0, 0));
             js_want(JS_STR);
@@ -121,7 +132,8 @@ fn tv_test() -> u64 {
     }
     js_want(JS_RBRACE);
     let resume = js_t0;
-    if in_at != JS_NONE && root_at != JS_NONE {
+    // in_at and root_at are JS_NONE or a js_t0 (<= JS_CAP).
+    if in_at <= JS_CAP && root_at <= JS_CAP {
         js_seek(name);
         put('T');
         put(' ');
@@ -145,13 +157,15 @@ fn tv_test() -> u64 {
 
 fn main() -> u64 {
     if argc() > 1 {
-        let n = argv(1, tv_arg, 0, 64);
+        let n = tv_argv1();
         tv_secure = n == 6 && tv_arg[0] == 's' && tv_arg[1] == 'e' && tv_arg[2] == 'c' && tv_arg[3] == 'u' && tv_arg[4] == 'r' && tv_arg[5] == 'e';
     }
     js_init();
     js_want(JS_LBRACE);
     if js_tok != JS_RBRACE {
-        while 1 fuel JS_STEPS {
+        let lp = 0;
+        while lp < JS_STEPS fuel JS_STEPS {
+            lp = lp + 1;
             tv_test();
             if js_tok == JS_COMMA {
                 js_next();
@@ -165,4 +179,3 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@legacy;

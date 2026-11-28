@@ -6,10 +6,14 @@
 
 fn jt_str() -> u64 {
     let n = js_str();
+    if n > JS_CAP {
+        js_fail();
+        return 0;
+    }
     put(34);
     let k = 0;
-    while k < n fuel JS_STEPS {
-        let b = load8(js_scratch + k);
+    while k < n && k < JS_CAP fuel JS_STEPS {
+        let b = span_ld8(js_sb(), JS_CAP, k);
         if b == 34 || b == 92 {
             put(92);
             put(b);
@@ -43,10 +47,15 @@ fn jt_str() -> u64 {
     return 0;
 }
 
-fn jt_value(d: u64) -> u64 {
-    if d > JS_DEPTH {
+// dep counts the levels left: JT_REC at the top, so a value more than
+// JS_DEPTH deep fails at the same token as the old d > JS_DEPTH check.
+const JT_REC = 513;
+
+@rec(JT_REC) fn jt_value(dep: u64) -> u64 {
+    if dep == 0 {
         js_pos = js_t0;
         js_fail();
+        return 0;
     }
     let t = js_tok;
     if t == JS_STR {
@@ -67,8 +76,10 @@ fn jt_value(d: u64) -> u64 {
             js_next();
             return 0;
         }
-        while 1 fuel JS_STEPS {
-            jt_value(d + 1);
+        let lp = 0;
+        while lp < JS_STEPS fuel JS_STEPS {
+            lp = lp + 1;
+            jt_value(dep - 1);
             if js_tok == JS_COMMA {
                 put(',');
                 js_next();
@@ -87,7 +98,9 @@ fn jt_value(d: u64) -> u64 {
             js_next();
             return 0;
         }
-        while 1 fuel JS_STEPS {
+        let lp = 0;
+        while lp < JS_STEPS fuel JS_STEPS {
+            lp = lp + 1;
             if js_tok != JS_STR {
                 js_pos = js_t0;
                 js_fail();
@@ -96,7 +109,7 @@ fn jt_value(d: u64) -> u64 {
             js_next();
             js_want(JS_COLON);
             put(':');
-            jt_value(d + 1);
+            jt_value(dep - 1);
             if js_tok == JS_COMMA {
                 put(',');
                 js_next();
@@ -114,10 +127,9 @@ fn jt_value(d: u64) -> u64 {
 
 fn main() -> u64 {
     js_init();
-    jt_value(0);
+    jt_value(JT_REC);
     js_end();
     put(10);
     flush();
     return 0;
 }
-@legacy;
