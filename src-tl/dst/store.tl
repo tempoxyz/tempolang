@@ -641,4 +641,3 @@ fn store_invariants() -> u64 {
     return a + b;
 }
 
-@legacy;

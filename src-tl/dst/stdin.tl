@@ -12,4 +12,3 @@ fn main() -> u64 {
     }
     return dst_main(z1, z1, total, 0);
 }
-@legacy;
