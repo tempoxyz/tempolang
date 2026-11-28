@@ -15,12 +15,11 @@ export STATE_FILES
 HEAD="$S/rt.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 NBP="$S/drivers/node_build_prop.tl"
-# the store interface: the in-memory fake for STATE_FILES=full only; a disk
-# store (sources.sh SF_DISK != 0) links its own pp_st_* (disk2:
-# node/state_disk2.tl and state_disk2_pipe.tl; disk3:
-# node/state_disk3_pipe.tl), so the fake would clash. The overlay rename
-# (pp_st_rename) is node/pipe_st_sf.tl's over node/state_full.tl for full
-# and disk2, disk3's own in node/state_disk3_pipe.tl.
+# the store interface: the in-memory fake for STATE_FILES=full only; disk3
+# (sources.sh SF_DISK=3) links its own pp_st_* (node/state_disk3_pipe.tl),
+# so the fake would clash. The overlay rename (pp_st_rename) is
+# node/pipe_st_sf.tl's over node/state_full.tl for full, disk3's own in
+# node/state_disk3_pipe.tl.
 PST=${PIPE_ST-}
 [ -n "$PST" ] || [ "${SF_DISK:-0}" != 0 ] || PST="$S/node/pipe_st_full.tl"
 [ "${SF_DISK:-0}" = 3 ] || PST="$PST $S/node/pipe_st_sf.tl"

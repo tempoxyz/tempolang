@@ -1,12 +1,12 @@
 #!/bin/sh
-# Networked tempolang (disk3 by default; IMPL=disk2 for the old node) against Rust tempo on AWS: a 4-validator devnet of each on
+# Networked tempolang (disk3: IMPL; disk2 is retired, pack.sh refuses it) against Rust tempo on AWS: a 4-validator devnet of each on
 # bloat10g state, through tempoxyz/tempo-multi-region-benchmark's
 # bench-e2e-multi-region workflow on its test branch tempolang-bench-test
 # (never merged there), which builds tempolang:$IMPL@REF with
 # STATE_FILES=$IMPL scripts/harness/pack.sh (disk3 since its 82de964), uploads it to the benchmark S3
 # bucket and runs it as a prebuilt zempo-interface client. That workflow runs
 # one implementation per run (baseline and feature both tempolang, or
-# neither), so disk2 and Rust are separate runs, alternated ROUNDS times so a
+# neither), so tempolang and Rust are separate runs, alternated ROUNDS times so a
 # drift of the cloud falls on both.
 #
 # Spends AWS money (the workflow's own role, benchmark-runner in account
@@ -16,7 +16,7 @@
 #   GO=1 sh scripts/netbench/aws.sh             # dispatch, watch, download
 #   SMOKE=1 GO=1 sh scripts/netbench/aws.sh     # one tempolang run only (~$8)
 #
-# env: IMPL (default disk3: STATE_FILES of the pack; disk2), SMOKE (1: one
+# env: IMPL (default disk3: STATE_FILES of the pack; disk2 is retired), SMOKE (1: one
 #      tempolang run, no Rust), TL_REF (default main: the tempolang commit), RUST_REF
 #      (default tempo/v1.19.0, docs/REAL_STATE.md's reference), ROUNDS
 #      (default 3), VALIDATORS (4), REGIONS (us-east-1), BLOAT (10, GiB),

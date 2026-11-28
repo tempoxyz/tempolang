@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # stages.py SYMS PERF_DATA NODE_LOG OFF [TOP]: the serial thread's on-CPU
 # samples (perf record -e cpu-clock -F 499 -t <validator tid>, no -g: -g
-# halves disk2's and disk3's rate) assigned to the build stage running at
+# halves disk3's rate, as it did disk2's) assigned to the build stage running at
 # each sample's time, from the node log's P lines (build start w-b, then
 # selection s, execution x, seal) and F lines (finalize: fin_us before w),
 # each stage's functions by area and name, over the cold phase. OFF is
