@@ -1,5 +1,6 @@
 // Self-checking vector files for the crypto drivers (drivers/x25519.tl,
-// drivers/chacha20poly1305.tl): one vector per line on stdin, blank-separated
+// chacha20poly1305.tl, ripemd160.tl, blake2f.tl, blake3.tl, hmac.tl and
+// transcript.tl): one vector per line on stdin, blank-separated
 // fields, hex for bytes ("-" for empty), its expected result last; blank
 // lines and '#' lines are comments. A driver loops
 //     while vf_next() { its_vec(); }
@@ -162,11 +163,11 @@ fn vf_get(k: u64, m: u64) -> u64 {
     return vf_get_at(k, 0, m);
 }
 
-// Field k as a decimal number (at most 17 digits).
-@pre(k < VF_NT)
-fn vf_num(k: u64) -> u64 {
+// Field k's bytes from j0 on as a decimal number (at most 17 digits).
+@pre(k < VF_NT && j0 <= 17)
+fn vf_num_from(k: u64, j0: u64) -> u64 {
     let v = 0;
-    let p = vf_ts[k];
+    let p = vf_ts[k] + j0;
     let e = vf_te[k];
     let j = 0;
     while j < 17 && p < e && v < 100000000000000000 fuel 17 {
@@ -180,6 +181,12 @@ fn vf_num(k: u64) -> u64 {
         p = p + 1;
     }
     return v;
+}
+
+// Field k as a decimal number (at most 17 digits).
+@pre(k < VF_NT)
+fn vf_num(k: u64) -> u64 {
+    return vf_num_from(k, 0);
 }
 
 // 1 when field k is the word "fail".

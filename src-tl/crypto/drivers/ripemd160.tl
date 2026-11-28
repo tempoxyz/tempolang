@@ -1,5 +1,5 @@
 // Test driver for src-tl/crypto/ripemd160.tl, linked by
-// tests/crypto_ripemd160.tl with drivers/vec_lib.tl. Self-checking: one
+// tests/crypto_ripemd160.tl with drivers/vecfile.tl. Self-checking: one
 // vector per line on stdin, hex fields ("-" empty), its expected result
 // last; '#' lines are comments:
 //   r MSG DIGEST             ripemd160_to (20 bytes)
@@ -8,29 +8,29 @@
 // Prints MISMATCH lines and "ripemd160: ok / total vectors"; exit 1 unless
 // all pass.
 
-var rmdd_m_sum: [u8; 32] = "ripemd160: ";
+var rmdd_m_sum: [u8; 16] = "ripemd160";
 var rmdd_o: [u8; 32];
 
 fn rmdd_vec() -> u64 {
-    let c = vl_c0();
+    let c = vf_op();
     let o = bufaddr(rmdd_o);
     if c == 'r' || c == 'p' {
-        let m = vl_bytes(1);
-        let n = vl_blen(1);
+        let n = vf_blen(1);
+        let m = vf_get(1, n);
         if c == 'r' {
             ripemd160_to(m, n, o);
-            return vl_check(vl_eq(o, 20, 2), o, 20);
+            return vf_check(vf_eq(o, 20, 2), o, 20);
         }
         let w = ripemd160_precompile(m, n, o);
-        return vl_check(w == 32 && vl_eq(o, 32, 2), o, 32);
+        return vf_check(w == 32 && vf_eq(o, 32, 2), o, 32);
     }
     if c == 'R' {
         // R COUNT BYTEHEX DIGEST: COUNT copies of one byte
-        let k = vl_num(1);
+        let k = vf_num(1);
         if k > MAX_SRC {
             exit(5);
         }
-        let b = vl_bytes(2);
+        let b = vf_get(2, 1);
         let v = load8(b);
         let big = rt_alloc(k);
         let i = 0;
@@ -39,7 +39,7 @@ fn rmdd_vec() -> u64 {
             i = i + 1;
         }
         ripemd160_to(big, k, o);
-        return vl_check(vl_eq(o, 20, 3), o, 20);
+        return vf_check(vf_eq(o, 20, 3), o, 20);
     }
     exit(5);
     return 0;
@@ -48,9 +48,9 @@ fn rmdd_vec() -> u64 {
 fn ripemd160_drv_main() -> u64 {
     read_all();
     let it = 0;
-    while it < MAX_SRC && vl_next() == 1 fuel MAX_SRC {
+    while it < MAX_SRC && vf_next() == 1 fuel MAX_SRC {
         it = it + 1;
         rmdd_vec();
     }
-    return vl_done(bufaddr(rmdd_m_sum), 32);
+    return vf_done(bufaddr(rmdd_m_sum), 16);
 }

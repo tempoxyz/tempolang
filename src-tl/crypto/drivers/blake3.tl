@@ -1,5 +1,5 @@
 // Test driver for src-tl/crypto/blake3.tl, linked by tests/crypto_blake3.tl
-// with drivers/vec_lib.tl. Self-checking: one vector per line on stdin, hex
+// with drivers/vecfile.tl. Self-checking: one vector per line on stdin, hex
 // fields ("-" empty), its expected result last; '#' lines are comments. IN
 // is hex or "pN", the official vectors' input (N bytes, byte i = i mod 251):
 //   h IN OUT          BLAKE3 hash, len(OUT) bytes of output
@@ -7,25 +7,30 @@
 //   d CTX IN OUT      derive_key, CTX the context string
 // Each is checked one-shot, streamed in 1- (inputs up to 8 KiB), 63-,
 // 1024- and 1025-byte pieces, and read back from an XOF offset of a third
-// of the output. Inputs hold at most BD_INCAP bytes and outputs BD_OCAP.
+// of the output. Inputs hold at most BD_INCAP bytes, outputs BD_OCAP and
+// keys or contexts BD_KEY.
 // Prints MISMATCH lines and "blake3: ok / total vectors"; exit 1 unless
 // all pass.
 
 const BD_INCAP = 131072;
 const BD_OCAP = 1024;
 
-var bd_m_sum: [u8; 32] = "blake3: ";
+const BD_KEY = 512;
+
+var bd_m_sum: [u8; 16] = "blake3";
 var bd_in: [u8; BD_INCAP];
+var bd_key: [u8; BD_KEY];
 var bd_o: [u8; BD_OCAP];
 var bd_x: [u8; BD_OCAP];
 var bd_t: [u8; BD_OCAP];
 var bd_pc: [u8; 1032];
 
-// Token k as input bytes in bd_in: "pN" is the official vectors' pattern
+// Field k as input bytes in bd_in: "pN" is the official vectors' pattern
 // (byte i = i mod 251) of N bytes, otherwise hex. Returns the length.
+@pre(k < VF_NT)
 fn bd_input(k: u64) -> u64 {
-    if vl_char(k) == 'p' {
-        let v = vl_num_from(k, 1);
+    if at(vf_ts[k]) == 'p' {
+        let v = vf_num_from(k, 1);
         if v > BD_INCAP {
             exit(5);
         }
@@ -36,12 +41,21 @@ fn bd_input(k: u64) -> u64 {
         }
         return v;
     }
-    return vl_hex_to(k, bufaddr(bd_in), BD_INCAP);
+    let n = vf_blen(k);
+    if n > BD_INCAP {
+        exit(5);
+    }
+    let i = 0;
+    while i < n && i < BD_INCAP fuel BD_INCAP {
+        bd_in[i] = vf_byte(k, i);
+        i = i + 1;
+    }
+    return n;
 }
 
 // The hasher for the vector's kind: keyed (the 32 bytes at key), derive
 // (context the kn bytes at key) or plain.
-@span(key, VL_TOKCAP) @pre(kn <= VL_TOKCAP)
+@span(key, BD_KEY) @pre(kn <= BD_KEY)
 fn bd_begin(mode: u64, key: u64, kn: u64) -> u64 {
     if mode == 'k' {
         return b3_init_keyed(key);
@@ -69,7 +83,7 @@ fn bd_piece(p: u64, k: u64) -> u64 {
 
 // bd_in's first n bytes streamed in pieces of the given size; 1 when the
 // outn bytes of output match bd_o.
-@span(key, VL_TOKCAP) @pre(kn <= VL_TOKCAP && n <= BD_INCAP && piece <= 1025 && outn <= BD_OCAP)
+@span(key, BD_KEY) @pre(kn <= BD_KEY && n <= BD_INCAP && piece <= 1025 && outn <= BD_OCAP)
 fn bd_pieces(mode: u64, key: u64, kn: u64, n: u64, piece: u64, outn: u64) -> u64 {
     bd_begin(mode, key, kn);
     let p = 0;
@@ -96,20 +110,28 @@ fn bd_pieces(mode: u64, key: u64, kn: u64, n: u64, piece: u64, outn: u64) -> u64
 }
 
 fn bd_vec() -> u64 {
-    let c = vl_c0();
+    let c = vf_op();
     let f = 1;
     if c == 'k' || c == 'd' {
         f = 2;
     } else if c != 'h' {
         exit(5);
     }
-    let key = vl_slot(1);
+    let key = bufaddr(bd_key);
     let kn = 0;
     if f == 2 {
-        kn = vl_hex_to(1, key, VL_TOKCAP);
+        kn = vf_blen(1);
+        if kn > BD_KEY {
+            exit(5);
+        }
+        let i = 0;
+        while i < kn fuel BD_KEY {
+            bd_key[i] = vf_byte(1, i);
+            i = i + 1;
+        }
     }
     let n = bd_input(f);
-    let outn = vl_blen(f + 1);
+    let outn = vf_blen(f + 1);
     if outn > BD_OCAP {
         exit(5);
     }
@@ -148,15 +170,15 @@ fn bd_vec() -> u64 {
         }
         i = i + 1;
     }
-    return vl_check(same & vl_eq(o, outn, f + 1), o, outn);
+    return vf_check(same & vf_eq(o, outn, f + 1), o, outn);
 }
 
 fn blake3_drv_main() -> u64 {
     read_all();
     let it = 0;
-    while it < MAX_SRC && vl_next() == 1 fuel MAX_SRC {
+    while it < MAX_SRC && vf_next() == 1 fuel MAX_SRC {
         it = it + 1;
         bd_vec();
     }
-    return vl_done(bufaddr(bd_m_sum), 32);
+    return vf_done(bufaddr(bd_m_sum), 16);
 }
