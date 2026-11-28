@@ -27,7 +27,7 @@ Naming: the state backend's root function is `state_root(out32)` (`src-tl/store/
 - **Flush/hash:** `mm_flush_run` (~`mpt_mem.tl:925-1010`) computes heights; all nodes of one height are encoded into a scratch buffer and hashed in one `keccak256_many` (`mm_hash_batch`, `mpt_mem.tl:961`). `mm_fl_queue` (~`:985`) inlines nodes whose RLP is under 32 B. Prefetch stubs (`mm_pf_*`, `mm_pw_add`) and `st_sync_order` (sort by first 12 hash bits, `state.tl:1739`) keep the walk cache-friendly.
 - **RLP:** `mm_enc_in` with `rlp_put_*`; `mpt_wrap_s` / `mpt_ref` (`mpt.tl:578/566`): inline if under 32 B else keccak.
 - **From-scratch reference inside the tree:** `state_root_full` (`state.tl:2400`) via `sr_*` (`state_root.tl:23-137`) over the batch builder `mpt_root` (`mpt.tl:904`; `mpt_build` `:640`, alloy-trie HashBuilder shape). Tests compare incremental vs this.
-- **Ordered tries** (tx, receipts, withdrawals roots): `trie_begin/put/root` in `store/trie_iface.tl:51-118` over `mpt_mark/put/root`, with a 4-slot memo for one-entry tries (`:15-27`). `node/iface_trie.tl` is the all-`IF_UNAVAILABLE` stub used when the store lane isn't linked.
+- **Ordered tries** (tx, receipts, withdrawals roots): `trie_begin/put/root` in `store/trie_iface.tl:51-118` over `mpt_mark/put/root`, with a 4-slot memo for one-entry tries (`:15-27`).
 - Forked variants: TL_PARX workers set `st_hlazy` to skip slot-key hashing (`mpt.tl:20-30`); `state_cow_own` (`state.tl:1507`) makes forked builders copy trie paths.
 
 ### A2. Which keccak

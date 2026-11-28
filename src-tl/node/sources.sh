@@ -25,16 +25,12 @@ else
   CRYPTO="$CRYPTO $HJ/hash_jit_stub.tl"
   echo "crypto: stubs"
 fi
-if [ -f "$T/trie_iface.tl" ]; then
-  # RLP is the shared src-tl/rlp.tl, which the codec list links (node builds
-  # name "$S/rlp.tl $S/node/rlp.tl").
-  TRIE="$T/mpt.tl $T/trie_iface.tl"
-  # older tl-store trees carry their own keccak.tl (main: crypto/keccak.tl in CRYPTO)
-  if [ -f "$T/keccak.tl" ]; then TRIE="$T/keccak.tl $TRIE"; fi
-  echo "tries: $T"
-else
-  TRIE="$S/node/iface_trie.tl"; echo "tries: stubs"
-fi
+# RLP is the shared src-tl/rlp.tl, which the codec list links (node builds
+# name "$S/rlp.tl $S/node/rlp.tl").
+TRIE="$T/mpt.tl $T/trie_iface.tl"
+# older tl-store trees carry their own keccak.tl (main: crypto/keccak.tl in CRYPTO)
+if [ -f "$T/keccak.tl" ]; then TRIE="$T/keccak.tl $TRIE"; fi
+echo "tries: $T"
 X=${EXEC_DIR:-$S/exec}
 if [ -f "$X/node_adapter.tl" ]; then
   # tl-exec's build.d lists, paths relative to its worktree root, minus what
@@ -93,10 +89,9 @@ if [ -f "$X/node_adapter.tl" ]; then
     case " $EXEC " in *"/store/$(basename "$f") "*|*"/src-tl/$(basename "$f") "*) TRIE=$(echo " $TRIE " | sed "s| $f | |");; esac
   done
 else
-  EXEC="$S/node/iface_exec_stub.tl"; echo "exec: stubs"
+  echo "sources.sh: no $X/node_adapter.tl (EXEC_DIR must be a tl-exec tree)" >&2; exit 1
 fi
-if [ -z "${PC_FILES+x}" ] && [ -f "$S/node/pc.tl" ] && [ -f "$X/node_adapter.tl" ]; then PC_FILES="$S/node/pc*.tl"; fi
-PC=${PC_FILES:-$S/node/iface_pc_stub.tl}
+PC=${PC_FILES:-$S/node/pc*.tl}
 # pc_dex.tl owns its price binding. The default pc*.tl glob also includes
 # pc_lg.tl and pc_lg_dex_price_kernel.tl. Keep those dependencies when a
 # caller supplies explicit PC_FILES containing DEX but omitting the runtime/core.

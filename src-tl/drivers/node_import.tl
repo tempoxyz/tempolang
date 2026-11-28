@@ -1,6 +1,6 @@
 // Block import driver (built from rt.tl node/hex.tl node/keccak.tl
 // node/rlp.tl node/codec.tl node/tempo.tl node/vectors.tl node/iface.tl,
-// then either node/iface_trie.tl (stub tries) or tl-store's store/keccak.tl
+// then tl-store's store/keccak.tl
 // store/rlp.tl store/mpt.tl store/trie_iface.tl (real ordered-list roots),
 // then node/import.tl drivers/node_import.tl). Reads the vectors of
 // node/fetch.sh on stdin (B <number> <hash> <ntx> / T <tx hash> / R <raw block hex>, and

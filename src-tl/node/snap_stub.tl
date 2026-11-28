@@ -33,4 +33,3 @@ var sn_lpath: u64;
 fn snap_image_write(epoch_len: u64) -> u64 {
     return px_exit(8);
 }
-@legacy;

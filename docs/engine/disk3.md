@@ -465,7 +465,7 @@ the key or wiped its owner and nothing T held was popped; DST in tests/store/v3_
 
 ## 6. Stubs (follow-ups)
 
-node/state_disk3_stub.tl answers what node/iface_state_stub.tl and node/state_store.tl answer:
+node/state_disk3_stub.tl answers what node/state_store.tl answers:
 
 - write-set mirror and dumps: `ovl_dump` (none), `ovl_load`, `ovl_ws_apply`, `ovl_mirror*`, `sf_ml_op`:
   TL_PAR's persistent verifier workers (node/vpx.tl) need them (the split mempool process does not:

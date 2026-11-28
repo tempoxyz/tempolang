@@ -3,9 +3,9 @@
 # usage: src-tl/node/check.sh <tlc> <contiguous vector files...> [--strided <files...>]
 # (the import driver checks parent links, so it runs on contiguous ranges only)
 # Crypto comes from src-tl/crypto (keccak, secp256k1 hooks; P256/WebAuthn
-# when crypto/p256.tl is there) and tries from src-tl/store when those lanes
-# are in the tree; otherwise node/keccak.tl, node/crypto_stub*.tl and
-# node/iface_trie.tl stand in. CRYPTO_DIR / STORE_DIR point elsewhere.
+# when crypto/p256.tl is there) when that lane is in the tree, otherwise
+# node/keccak.tl and node/crypto_stub*.tl stand in; tries from src-tl/store.
+# CRYPTO_DIR / STORE_DIR point elsewhere.
 # Every summary line printed is a measured count; the run fails on any
 # fail, reject, accepted-mutant or sender_bad line.
 set -eu
