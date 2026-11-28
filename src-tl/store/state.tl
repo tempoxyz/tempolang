@@ -378,14 +378,17 @@ var st_mfn: [u8; 16];      // a memfd's name
 }
 
 @total @span(p, 32) fn st_zero32(p: u64) -> u64 {
-    store64(p, 0);
-    store64(p + 8, 0);
-    store64(p + 16, 0);
-    store64(p + 24, 0);
+    vzero(p, 32);
     return 0;
 }
 
+// Front to back a word at a time; when d is before s, or 32 bytes or
+// more past it (wsub(d, s) >= 32), that is vcopy's memmove.
 @total @span(d, 32, s, 32) fn st_cp32(d: u64, s: u64) -> u64 {
+    if wsub(d, s) >= 32 {
+        vcopy(d, s, 32);
+        return 0;
+    }
     store64(d, load64(s));
     store64(d + 8, load64(s + 8));
     store64(d + 16, load64(s + 16));
@@ -394,10 +397,7 @@ var st_mfn: [u8; 16];      // a memfd's name
 }
 
 @total @span(p, 32) fn st_is_zero32(p: u64) -> u64 {
-    if (load64(p) | load64(p + 8) | load64(p + 16) | load64(p + 24)) == 0 {
-        return 1;
-    }
-    return 0;
+    return viszero(p, 32);
 }
 
 // n bytes equal (n a multiple of 8, at most 512)
@@ -777,7 +777,7 @@ var st_hint_n: u64;   // offers taken
         return 0;
     }
     let r = st_srec(i);
-    if load64(r + 8) != load64(slot32) || load64(r + 16) != load64(slot32 + 8) || load64(r + 24) != load64(slot32 + 16) || load64(r + 32) != load64(slot32 + 24) {
+    if veq(r + 8, slot32, 32) == 0 {
         return 0;
     }
     return st_hint_acct(load64(r), addr20);
@@ -822,14 +822,8 @@ var st_hs_n: u64;      // stats: offers taken
 
 @total @span(k32, 32, h32, 32) fn bk_state_hslot_offer(k32: u64, h32: u64) -> u64 {
     let b = bufaddr(st_hs_b);
-    store64(b, load64(k32));
-    store64(b + 8, load64(k32 + 8));
-    store64(b + 16, load64(k32 + 16));
-    store64(b + 24, load64(k32 + 24));
-    store64(b + 32, load64(h32));
-    store64(b + 40, load64(h32 + 8));
-    store64(b + 48, load64(h32 + 16));
-    store64(b + 56, load64(h32 + 24));
+    st_cp32(b, k32);
+    st_cp32(b + 32, h32);
     st_hs_v = 1;
     return 1;
 }
@@ -841,7 +835,7 @@ var st_hs_n: u64;      // stats: offers taken
         return 0;
     }
     let b = bufaddr(st_hs_b);
-    if st_hs_v == 1 && load64(b) == load64(slot32) && load64(b + 8) == load64(slot32 + 8) && load64(b + 16) == load64(slot32 + 16) && load64(b + 24) == load64(slot32 + 24) {
+    if st_hs_v == 1 && veq(b, slot32, 32) {
         store64(dst, load64(b + 32));
         store64(dst + 8, load64(b + 40));
         store64(dst + 16, load64(b + 48));

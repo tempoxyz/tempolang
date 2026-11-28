@@ -1563,8 +1563,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
             if op >= 0x10 && op <= 0x14 {
                 let vc = 0;
                 if op == 0x14 {
-                    vc = ((load64(a) ^ load64(b)) | (load64(a + 8) ^ load64(b + 8))
-                        | (load64(a + 16) ^ load64(b + 16)) | (load64(a + 24) ^ load64(b + 24))) == 0;
+                    vc = veq(a, b, 32);
                 } else if op == 0x10 {
                     vc = w_lt(a, b);
                 } else if op == 0x11 {
@@ -1586,7 +1585,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
                 continue;
             }
             if op == 0x15 {
-                let vz = (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0;
+                let vz = viszero(a, 32);
                 if q < cl && load8(jd + q) == 168 && ev_fcj(cb, cl, jd, q, vz, sp) == 1 {
                     continue;
                 }
