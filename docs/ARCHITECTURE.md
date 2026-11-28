@@ -2093,10 +2093,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/bn254_precompile.tl` | `bnp_pair_one` | call into crypto (bn254.tl's Fp decode of bnp_buf[64..192), G2 curve and subgroup checks and bn_pair_add) |
 | `src-tl/crypto/chacha20poly1305.tl` | `ct_cp_jcall` | calls chacha_jit.tl's generated code: k 0 cp_jit_cc (cj_cc_build) reads the control block c (cp_jctl) and the 256 n bytes at its src and writes the 256 n bytes at its dst; k 1 cp_jit_py (cj_py_build) updates the accumulator in c (cp_jpc) and reads the 16 n bytes at the address in its word 6 |
 | `src-tl/crypto/ctx86.tl` | `cx_open` | open(2) of a NUL-terminated path in a 512-byte global (cx_path, cx_arg) |
-| `src-tl/crypto/ctx86.tl` | `cx_read_src` | read(2) into src[off..MAX_SRC], off <= MAX_SRC checked here |
-| `src-tl/crypto/ctx86.tl` | `cx_read_lst` | read(2) into cx_list[m..65535], m <= 65535 checked here |
 | `src-tl/crypto/ctx86.tl` | `cx_argv1` | copies argv 1 into cx_arg[0..511] |
-| `src-tl/crypto/ctx86.tl` | `cx_close` | close(2) of an fd this file opened |
 | `src-tl/crypto/ctx86.tl` | `cx_compile` | tl0c's lexer, scopes, parser and generator: tl0c/gen.tl keeps @legacy for its recursive generator |
 | `src-tl/crypto/hooks.tl` | `srq_flush` | raw stores of each 20-byte address to the destination secp256k1_recover queued (its out20, a 20-byte @span there); i < srq_n <= EB_MAX |
 | `src-tl/crypto/hooks.tl` | `sha256` | call into crypto (sha256.tl) |

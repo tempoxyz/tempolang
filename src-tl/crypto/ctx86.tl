@@ -52,7 +52,7 @@ fn cx_open(p: u64) -> u64 {
 }
 
 // read(2) from fd into src[off..MAX_SRC] and into cx_list[m..65535].
-@trusted("read(2) into src[off..MAX_SRC], off <= MAX_SRC checked here")
+@total
 fn cx_read_src(fd: u64, off: u64) -> u64 {
     if off > MAX_SRC {
         return 0;
@@ -60,7 +60,7 @@ fn cx_read_src(fd: u64, off: u64) -> u64 {
     return read(fd, src, off, MAX_SRC - off);
 }
 
-@trusted("read(2) into cx_list[m..65535], m <= 65535 checked here")
+@total
 fn cx_read_lst(fd: u64, m: u64) -> u64 {
     if m > 65535 {
         return 0;
@@ -74,7 +74,7 @@ fn cx_argv1() -> u64 {
     return argv(1, cx_arg, 0, 511);
 }
 
-@trusted("close(2) of an fd this file opened")
+@total
 fn cx_close(fd: u64) -> u64 {
     syscall6(3, fd, 0, 0, 0, 0, 0);
     return 0;
