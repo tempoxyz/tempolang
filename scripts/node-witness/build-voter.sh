@@ -8,5 +8,5 @@ S=src-tl
 HEAD="$S/rt.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 CERT=${CERT_FILES:-$S/node/vt_cert_none.tl}
-"$TLC" build0 $HEAD $CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/node/mempool.tl $S/node/voter.tl $S/node/propose.tl $S/node/admok.tl $S/node/pr_hx.tl $S/node/pr_held.tl $CERT $S/node/val_rpc_none.tl $S/drivers/node_voter.tl -o "$O"
+"$TLC" build0 $HEAD $CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/node/mempool.tl $S/node/voter.tl $S/node/propose.tl $S/node/admok.tl $S/node/pr_lane.tl $S/node/pr_hx.tl $S/node/pr_held.tl $CERT $S/node/val_rpc_none.tl $S/drivers/node_voter.tl -o "$O"
 

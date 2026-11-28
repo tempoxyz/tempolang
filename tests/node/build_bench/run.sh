@@ -41,6 +41,9 @@
 # stay linked until a selection passes them, and when pr_link_to walked
 # past them from the lane's end, each arrival met all of them (lwalk
 # ~360,000 for 1,800 transfers here; a third of an offline build of 80,000).
+# With TL_LOOSE_KEY=0 each selection walks the loose lane for its heap key
+# and halts unless the walk found its first entry's arrival, the key the
+# selection takes without the walk (node/pr_lane.tl).
 # usage: tests/node/build_bench/run.sh <tlc>   (a stdin build0 like seed/tlc)
 # env: BUILD_BENCH_ONLY (run only the scenarios whose name contains it)
 set -eu
@@ -117,7 +120,7 @@ want "cold check" '^RESULT check all_ok=1 blocks=8$'
 run warm $B PAR=2 TL_PAR_MIN=1 TL_PAR_TIME=1 TL_WARM_BUILD=1
 want "warm builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* skip=0 cut=0 left=0 .* wm_hands=[1-9][0-9]* wm_miss=0 '
 want "warm check" '^RESULT check all_ok=1 blocks=[1-9]'
-run expiring $B MIX="0 0 0 0 1" VALID=25
+run expiring $B MIX="0 0 0 0 1" VALID=25 TL_LOOSE_KEY=0
 want "expiring builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* skip=0 cut=0 left=0$'
 want "expiring check" '^RESULT check all_ok=1 blocks=[1-9]'
 if [ $skip = 0 ]; then
