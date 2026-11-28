@@ -8,7 +8,7 @@
 //                       gives the diagnostics)
 
 // flow.tl's diagnostics flush; tlc.tl, which defines it for tlc, is not in this build.
-@trusted("raw write(2) of out[0..n_out], n_out <= OUT_CAP") fn tlc_eflush() -> u64 {
+@total fn tlc_eflush() -> u64 {
     sys_write_part(2, bufaddr(out), 0, n_out);
     n_out = 0;
     return 0;

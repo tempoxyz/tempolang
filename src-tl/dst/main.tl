@@ -1139,7 +1139,7 @@ fn put_w(s: u64, e: u64) -> u64 {
 // listing) and src[z2 + 1..total] (the code); the seed arguments start
 // after argv[ab] (dst/stdin.tl reads all three from stdin, tlc dst makes
 // the listing and code with gen.tl).
-fn dst_main(z1: u64, z2: u64, total: u64, ab: u64) -> u64 {
+@trusted("the DST entry tlc.tl calls: lex.tl's lex, parse.tl's program and dst_run (dst/main.tl, @legacy until interp.tl, parse.tl and gen.tl are checked by the compiler swarm); z1 <= MAX_SRC checked") fn dst_main(z1: u64, z2: u64, total: u64, ab: u64) -> u64 {
     if z1 > MAX_SRC {
         fail(K_LIMIT, 0);
     }
