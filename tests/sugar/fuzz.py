@@ -154,7 +154,7 @@ try:
                 c2, o2, e2 = run([TLC, 'check0'], b)
                 # a rewrite may move a token to another line (a for loop's
                 # let and step, a ? test): diagnostics compare without lines
-                strip = lambda x: re.sub(rb'line [0-9]+', b'line #', x)
+                strip = lambda x: re.sub(rb'(line|site) [0-9]+', rb'\1 #', x)
                 res.append((c1, elf, strip(e1), c2, strip(o2), strip(e2)))
             if res[0] != res[1]:
                 nd += 1

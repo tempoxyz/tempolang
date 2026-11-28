@@ -1323,3 +1323,234 @@ fixed point. Measured Nov 28 on bench boxes (box-server, FRA2):
 - Not measured: the gens memoisation on the validator's landed path (the
   builder bench in the gens section measured -0.036% instructions).
 
+
+## Implemented: sugar
+
+Status: Rust-style syntax for both languages, on branch hillclimb/sugar.
+Every form is a pure desugaring in front of the lexer: tl0c/lex.tl's
+ds0_run (the first call of t0_lex) and lex.tl's dsl_run (the first call of
+lex()) rewrite the source text into the plain program it stands for and
+keep every token on its line, so the parser, every check, the code
+generators and the diagnostics see exactly the hand-desugared program. A
+source with no sugar is not touched at all (the scan finds no form and
+leaves src alone), so every existing program compiles byte for byte as
+before. tlc desugar0 < F (tl0) and tlc desugar F (tl-ledger) print the
+plain text. No parser or checker hunk was needed: the only changes outside
+the two lexers are capck.tl's -> ! check (ds0_never_check, after cy_die's
+fixpoint), ir_go's tail (a rewritten program's interpreter commands move
+with it, dsl_tail) and the two tlc commands. Both desugarers are checked:
+all 59 ds0_* and 24 dsl_* functions are @total and prove every trap site
+(table reads go through accessors that answer for any index; index
+arithmetic wraps), ds0_never_check too; no @trusted was added, and
+scripts/meter.sh --check (53.5% checked, trusted table current) and
+scripts/scorecard.sh --check pass. The compiler's own sources use none of
+the sugar, so the previous seed builds them; the seed is rebuilt to a fixed
+point (stage1 == stage2 == stage3).
+
+### tl0
+
+| sugar | plain |
+|---|---|
+| `#[total] #[pre(i < N)] fn f(..)`, `#[capacity(8, fatal)] var n: u64;` | `@total @pre(i < N) fn f(..)`, `@capacity(8, fatal) var n: u64;` (every attribute) |
+| `#![legacy]`, `#![name(args)]` | `@legacy;`, `@name(args);` |
+| `unit SxEnt<'Sx>;` | `unit SxEnt@Sx;` |
+| `fn f(e: SxEnt<'Sx>) -> SxEnt<'Sx>`, `[SxEnt<'Sx>; 6]` | `fn f(e: SxEnt) -> SxEnt`, `[SxEnt; 6]` (SxEnt must be a unit of 'Sx, 184) |
+| `gen 'Sx ends by ..`, `#[pure_in('Sx, keccak256)]`, `#[cache('Sx)]` | `gen Sx ends by ..`, `@pure_in(Sx, keccak256)`, `@cache(Sx)` |
+| `for i in 0..N { S }` | `let i = 0; while i < N fuel N { S i = i + 1; }` |
+| `for i in A..=B { S }`, `for i in A..B fuel F { S }` | `let i = A; while i <= B fuel C { .. }` (C = B - A + 1 evaluated, or F) |
+| `continue;` in a for body | `i = i + 1; continue;` (a nested while's continue is left alone) |
+| `let t = f(x)?;`, `t = f(x)?;` | `let t = f(x); if t == 0 { return 0; }` (`return;` in a function without a result) |
+| `f(x)?;` | `if f(x) == 0 { return 0; }` |
+| `let mut x = 1;`, `fn f(mut a: u64)` | `let x = 1;`, `fn f(a: u64)` |
+| `#![mut_checked]` | nothing; in that file a let without mut (and a for variable) is never assigned (182) |
+| `42u64`, `7u8`, `0xffu64`, `1_000_000` | `42`, `7`, `0xff`, `1_000_000` (tl0 already dropped underscores) |
+| `u64::MAX`, `u8::MAX` | `18446744073709551615`, `255` |
+| `x += 5;` (also -= *= &= \|= ^= <<= >>=), `arr[i] -= 1;` | `x = x + 5;`, `arr[i] = arr[i] - 1;` |
+| `x -= a - b;` | `x = x - (a - b);` (parentheses when E binds as loosely as the operator) |
+| `fn die(c: u64) -> ! { exit(c); }` | `fn die(c: u64) -> u64 { exit(c); }`, checked never to return (183) |
+
+Where the grammar forced a choice:
+
+- tl0's fuel is one number or const token, so a for loop's fuel is B
+  itself when A is 0 and B one token (what hand-written loops say), else
+  the count B - A (+ 1 for ..=) evaluated from literals, consts (the
+  program's const table) and u64::MAX, or the loop's own fuel N. A bound
+  that is a parameter or a let is 180. A one-token bound this source does
+  not declare at all (a const of another file, as tlc meter0 reads one file
+  alone) is taken as a const: fuel B, which bounds B - A too.
+- The loop variable stays declared after the loop (the plain let does);
+  under #![mut_checked] it is immutable inside the body, as in Rust.
+- ? needs a let, an assignment to a name or an expression statement, ending
+  with ?;. The function must return u64, a unit or session state (return
+  0;) or nothing (return;): a u8, array, struct or -> ! result is 181.
+- A compound assignment's place is duplicated, so it may not contain a call
+  (184): Rust evaluates the place once.
+- -> ! becomes -> u64 (callers may use the call as a value, as Rust's !
+  coerces), and capck.tl's never-returns rule (cy_die_fn: a top-level exit
+  or call of a never-returning function, or a trap) must hold, else 183.
+- #![mut_checked] reads lets only: a parameter may still be assigned (mut
+  on a parameter is accepted and dropped either way).
+
+Before and after (tests/sugar/t0_question_*.tl, the session protocol of
+tests/session/ok_tx.tl):
+
+    fn run(v: u64) -> Committed {                 fn run(v: u64) -> Committed {
+        let p = tx_open(v)?;                          let p = tx_open(v); if p == 0 { return 0; }
+        let ok = tx_validate(p)?;                     let ok = tx_validate(p); if ok == 0 { return 0; }
+        let e = tx_exec(ok)?;                         let e = tx_exec(ok); if e == 0 { return 0; }
+        return tx_commit(e);                          return tx_commit(e);
+    }                                             }
+
+The session checker sees the plain form, so the token-checked-before-use
+rule (127) holds for the sugared one by construction.
+
+### tl-ledger
+
+| sugar | plain |
+|---|---|
+| `fn transfer(..) {`, `pub fn transfer(..)`, `pub op ..` | `op transfer(..) {` |
+| `require!(amount <= balance[from], InsufficientBalance);`, `ensure!(..)` | `require amount <= balance[from] else InsufficientBalance;` |
+| `Map<Address, U256>`, `Map<Address, Map<Address, U256>>` | `map[address] u256`, `map[address][address] u256` |
+| `Vec<Address, 16>`, `List<Address, 16>` | `list[address; <= 16]` |
+| `Address U256 U128 U64 Bool Bytes32` after a `:` or in a generic | `address u256 u128 u64 bool bytes32` |
+| `state { balance: Map<Address, U256>, total_supply: U256 }` (and `extern { .. }`) | `state balance: map[address] u256; state total_supply: u256;`, each on its field's line |
+| `#[facts { .. }] fn f(..)` | `op f(..) facts { .. }` (the clause on the op's line, comments dropped) |
+| `#[rollback] #[cost(sload 6 + len(xs), ..)] fn f(..)`, `#[cost(5)]` | `op f(..) rollback cost (sload 6 + len(xs), ..)`, `cost 5` (after the zone clauses, before ensures, modifies and the body) |
+
+A malformed form (an unknown attribute, Map<K> without a value) is left as
+written, so the parser reports it as a syntax error at its line. Because a
+#[facts] clause moves to its fn's line, a facts error names that line
+rather than the item's.
+
+examples/tip20_core.tl is now written this way (every line of every op body
+where it was):
+
+    state balance: map[address] u256;             state {
+    state allowance: map[address][address] u256;      balance: Map<Address, U256>,
+    state total_supply: u256;                         allowance: Map<Address, Map<Address, U256>>,
+    state supply_cap: u256;                           total_supply: U256,
+                                                      supply_cap: U256,
+    extern invalid_recipient: map[address] bool;  }
+                                                  extern invalid_recipient: Map<Address, Bool>;
+    op transfer(from: address, to: address,       #[facts {
+                amount: u256)                         footprint depth 0: balance[from], ..;
+        facts {                                       ..
+            footprint depth 0: balance[from], ..; }]
+            ..                                    pub fn transfer(from: Address, to: Address, amount: U256) {
+        }                                             require!(!invalid_recipient[to], InvalidRecipient);
+    {                                                 require!(amount <= balance[from], InsufficientBalance);
+        require !invalid_recipient[to] else ..;       balance[from] -= amount;
+        require amount <= balance[from] else ..;      balance[to] += amount;
+        balance[from] -= amount;                  }
+        balance[to] += amount;
+    }
+
+and src-tl/node/handler_ft.tl's annotations are attributes with generations
+as lifetimes: #[cache('Sx)] var hd_ftc_e: [SxEnt<'Sx>; 6];,
+#[pure_in('Sx, keccak256)] #[stage(c0: block, c1: block, c2: block)] fn
+hd_ftg_vt(..) -> SxEnt<'Sx>, #[stage(chain)] const .., and every other
+#[span]/#[pre]/#[grant]/#[effect] (90 attributes, 17 SxEnt<'Sx> types).
+
+### Errors (tl0c, 180-184; unused before)
+
+| error | meaning |
+|---|---|
+| 180 | a malformed for (for NAME in A..B { or A..=B), or a bound that is not a constant (a parameter or a let) without fuel N |
+| 181 | ? not at the end of a let, an assignment to a name or an expression statement (nested, in a return, with a compound assignment), or in a function whose result is not u64, a unit or nothing |
+| 182 | under #![mut_checked], an assignment (= or op=) to a let without mut or to a for variable |
+| 183 | fn f() -> ! whose body may return (capck.tl's cy_die rule; listed by check0 as violation 183) |
+| 184 | a malformed attribute, a lifetime outside unit U<'G>, T<'G>, gen 'G and an attribute's arguments, T<'G> where T is a unit of another generation or of none, a compound assignment's place with a call, a path other than u64::MAX and u8::MAX |
+
+180, 181, 182 and 184 print a message after the line ("tl0c: error 180
+line 5: for: the bound is not a constant (..); write for NAME in A..B fuel
+N"). tl-ledger adds no error: its misuses are syntax errors of the plain
+parser.
+
+### Tests
+
+- tests/sugar/run.sh (scripts/test.sh runs it after the drivers, with the
+  drivers' tlc t_sugar): 8 tl0 pairs (t0_attrs, t0_gens, t0_for,
+  t0_question, t0_mut, t0_numbers, t0_compound, t0_never; each X_sugar.tl
+  and its hand-desugared X_plain.tl give the same build0 ELF bytes and the
+  same check0 output, and the sugared program runs to its "Runs: exit N")
+  and 4 tl-ledger pairs (led_fn, led_types, led_attrs, led_facts_reject:
+  the same tlc check, cost, facts and gen listing and code bytes, the last a
+  failing facts clause reported identically): 20 checks, all passing.
+- src-tl/tests/sugar.{files,run} (the drivers group): 11 rejects with their
+  messages (reject_for_nonconst, reject_for_malformed, reject_q_result,
+  reject_q_place, reject_mut, reject_mut_for, reject_never,
+  reject_lifetime, reject_gen_mismatch, reject_attr,
+  reject_compound_call) and tlc desugar0 of each tl0 pair printing its
+  plain twin byte for byte: 19 runs, all passing.
+- Updated for new text, not new behaviour: src-tl/tests/canaries.tl
+  desugars tip20_core.tl before mutating it, seven canary anchors
+  ("}\n\nop mint", which the #[facts] lines now separate) became the
+  transfer lines before them (src-tl/tests/lib/canary_table.tl; they match
+  the old file too), and tests/golden-tl/canaries.out's op lines moved
+  (transfer 52 -> 60, mint 67 -> 77, burn 85 -> 94).
+
+### Fuzz
+
+tests/sugar/fuzz.py TLC [--node] rewrites real programs into the sugar
+forms with tests/sugar/sugarize.py (attributes to #[..], module ones to
+#![..], unit U@G to U<'G>, @pure_in(G)/@cache(G) and gen G to lifetimes,
+"let V = A; while V < B fuel F { S V = V + 1; }" to for, "let t = f(..); if
+t == 0 { return 0; }" to ?, x = x op E to x op= E, let to let mut with
+#![mut_checked] wherever the function assigns the name, numbers with _
+separators and u64/u8 suffixes, 18446744073709551615 to u64::MAX, -> u64 of
+a function that starts with exit to -> !; op to fn, map/list types to
+Map/Vec, scalar types to Address/U256/.., require to require!, runs of
+state lines to a state block, facts/rollback/cost clauses to attributes)
+and requires byte-identical output. results on this branch's seed:
+
+- tl-ledger: all 26 programs of examples/ and examples/precompiles/
+  rewritten (237 fn, 862 require!, 1,199 types, 25 state blocks, 4 #[facts],
+  2 #[cost], 15 #[rollback]): tlc gen's listing and code, gen0's module
+  (the 18 with node bindings) and tlc check identical for all 26 (check and
+  gen of account_keychain and tip403_registry, minutes each, with --heavy).
+- self: the 40 compiler files of tlc.files rewritten (448 for loops, 1,637
+  compound assignments, 1,834 let mut under #![mut_checked], 1,270
+  attributes, 21 ?, ...): the tlc built from them is the seed's 2,052,651
+  bytes.
+- tests: 405 programs of tests/safety, gens, session and units: build0's
+  ELF identical and check0's output identical up to line numbers (a for
+  loop's let and step and a ? test move to the header's line): 0 differ
+  (1,049 attributes, 127 for, 22 unit U<'G>, 54 lifetimes, 19 -> !).
+- node (--node): 411 files under src-tl/node, exec, crypto, store, lib and
+  net rewritten (3,542 for, 8,916 compound, 11,139 let mut, 12,163
+  attributes, 149 ?, 41 -> !, 463 u64::MAX, 36,101 numbers): the validator
+  (sha256 a909eb1e..) and the follower (34f0803b..) built from them are the
+  originals' bytes.
+
+The first runs found two bugs, both fixed: the desugarer copied the newline
+before a for body's brace twice when the header spanned two lines (a line
+shift in check0's diagnostics, never in the ELF), and a single file read
+alone (tlc meter0) rejected T<'G> and for bounds whose declarations live
+in other files.
+
+### Byte identity
+
+- The bootstrap reaches a fixed point with the sugar code in (seed/tlc
+  2,052,651 bytes, sha256 0b763a15..); the new seed builds the validator
+  (scripts/node-devnet/build-validator.sh, 7,447,349 bytes, sha256
+  a909eb1e..) and the follower (STATE_FILES=full
+  scripts/node-follow/build.sh, 6,647,101 bytes, sha256 34f0803b..) to the
+  bytes the previous seed (hillclimb/all e8af3de) builds, and so do they
+  with handler_ft.tl in its attribute and lifetime form.
+- examples/tip20_core.tl in Rust style gives the plain file's tlc check,
+  cost and facts output, tlc gen's listing and code, tlc run's answers, the
+  DST trace (tlc dst 0x5eed0001 1 2000: sha256 591824f8.., tests/tlc.run's)
+  and gen0's module: src-tl/node/pc_lg_tip20_core.tl regenerates byte for
+  byte.
+
+### Not done, and why
+
+- Sugar in the compiler's own sources: they must build with the previous
+  seed, so they stay plain (the fuzz shows tlc builds itself identically
+  from a sugared copy).
+- Line-exact diagnostics for a #[facts] clause item: the clause moves to
+  its fn's line (the plain parser keeps only the clause's token span).
+- A for loop over a non-constant range picks the user's fuel; there is no
+  iterator protocol (tl-ledger's existing for x in list is unchanged).
+- hillclimb/derive.py (the regex prototype) does not read the Rust-style
+  tip20_core.tl; tlc facts supersedes it.
