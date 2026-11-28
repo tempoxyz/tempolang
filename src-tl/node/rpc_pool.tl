@@ -234,6 +234,17 @@ fn pl_init() -> u64 {
     return 0;
 }
 
+@total @span(return, BE_SIZE) fn pl_envp() -> u64 {
+    if pl_env == 0 { exit(99); }
+    return pl_env;
+}
+
+// Word off of the head block's env (pl_env).
+@total fn pl_envw(off: u64) -> u64 {
+    if off > BE_SIZE - 8 { exit(99); }
+    return load64(mem_sl(pl_envp(), BE_SIZE, off, 8));
+}
+
 @total @pre(k <= 15) fn pl_tw(k: u64) -> u64 {
     return pl_w + 32 * k;
 }
@@ -437,9 +448,9 @@ fn pl_u64f(f: u64) -> u64 {
 // The intrinsic gas of a non-0x76 transaction t (exec/tx.tl's rule,
 // counted before the fee token is resolved, as the Rust pool's validate_tx
 // checks it first) into pl_ireq and its floor into pl_freq.
-fn pl_intrinsic(t: u64) -> u64 {
-    let s = pv[t];
-    let ty = TxType(po[t]);
+@total fn pl_intrinsic(t: u64) -> u64 {
+    let s = pool_v(t);
+    let ty = TxType(pool_o(t));
     let df = fld(s, 5);
     let tf = fld(s, 3);
     let al = 0;
@@ -456,26 +467,34 @@ fn pl_intrinsic(t: u64) -> u64 {
             au = fld(s, 9);
         }
     }
-    let d = po[df];
-    let n = pl[df];
+    // every list below is shorter than the transaction, which pl_validate
+    // holds to PL_MAXIN bytes
+    let n = pool_l(df);
     let zeros = 0;
-    let i = 0;
-    while i < n fuel PL_BUFCAP {
-        if load8(d + i) == 0 {
-            zeros = zeros + 1;
+    if n <= PL_MAXIN {
+        let d = pool_span(df, n);
+        let i = 0;
+        while i < n fuel PL_MAXIN {
+            if load8(d + i) == 0 {
+                zeros = wadd(zeros, 1);
+            }
+            i = i + 1;
         }
-        i = i + 1;
     }
-    let nz = n - zeros;
-    let g = gp(GP_TX) + gp(GP_TX_DATA_ZERO) * zeros + gp(GP_TX_DATA_NONZERO) * nz;
-    if pl[tf] == 0 {
-        g = g + gp(GP_TX_CREATE) + gp(GP_INITCODE_WORD) * ((n + 31) / 32);
+    let nz = 0;
+    if n > zeros {
+        nz = n - zeros;
+    }
+    let g = wadd(gp(GP_TX), wadd(wmul(gp(GP_TX_DATA_ZERO), zeros), wmul(gp(GP_TX_DATA_NONZERO), nz)));
+    if pool_l(tf) == 0 {
+        g = wadd(g, wadd(gp(GP_TX_CREATE), wmul(gp(GP_INITCODE_WORD), wadd(n, 31) / 32)));
     }
     if al != 0 {
+        let na = pool_l(al);
         let k = 0;
-        while k < pl[al] fuel 4096 {
-            let it = pv[al] + k;
-            g = g + gp(GP_TX_ACCESS_ADDR) + gp(GP_TX_ACCESS_KEY) * pl[fld(it, 1)];
+        while k < na && k < PL_MAXIN fuel PL_MAXIN {
+            let it = wadd(pool_v(al), k);
+            g = wadd(g, wadd(gp(GP_TX_ACCESS_ADDR), wmul(gp(GP_TX_ACCESS_KEY), pool_l(fld(it, 1)))));
             k = k + 1;
         }
     }
@@ -484,22 +503,23 @@ fn pl_intrinsic(t: u64) -> u64 {
         newacc = 1;
     }
     if au != 0 {
-        g = g + gp(GP_AUTH_EMPTY) * pl[au];
+        let nu = pool_l(au);
+        g = wadd(g, wmul(gp(GP_AUTH_EMPTY), nu));
         let k2 = 0;
-        while k2 < pl[au] fuel 4096 {
-            if pv[fld(pv[au] + k2, 2)] == 0 {
-                newacc = newacc + 1;
+        while k2 < nu && k2 < PL_MAXIN fuel PL_MAXIN {
+            if pool_v(fld(wadd(pool_v(au), k2), 2)) == 0 {
+                newacc = wadd(newacc, 1);
             }
             k2 = k2 + 1;
         }
     }
-    if na_tempo(load64(pl_env + BE_HARDFORK)) >= Fork.T1 {
-        g = g + gp(GP_NEW_ACCOUNT) * newacc;
+    if na_tempo(pl_envw(BE_HARDFORK)) >= Fork.T1 {
+        g = wadd(g, wmul(gp(GP_NEW_ACCOUNT), newacc));
     }
     pl_ireq = g;
     pl_freq = 0;
     if gp(GP_TX_FLOOR_PER_TOKEN) != 0 {
-        pl_freq = gp(GP_TX) + gp(GP_TX_FLOOR_PER_TOKEN) * (zeros + 4 * nz);
+        pl_freq = wadd(gp(GP_TX), wmul(gp(GP_TX_FLOOR_PER_TOKEN), wadd(zeros, wmul(4, nz))));
     }
     return 0;
 }
@@ -2268,7 +2288,7 @@ fn rpool_prefetch(a: u64, e: u64) -> u64 {
         }
         q = q + 22;
         // the next string opening with 0x
-        while q + 3 <= e && (load8(q) != '"' || load8(q + 1) != '0' || load8(q + 2) != 'x') fuel 4096 {
+        while q + 3 <= e && (load8(q) != '"' || load8(q + 1) != '0' || load8(q + 2) != 'x') fuel 16777216 {
             q = q + 1;
         }
         if q + 3 > e {
