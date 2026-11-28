@@ -43,7 +43,8 @@
 // a version, through v3t_rd_a / v3t_rd_s, and never writes. Each entry's
 // word 0 is its seqlock as well as its flags: bits 0-2 the flags, bit 3
 // busy (set while the owner changes the committed value or reuses the
-// entry), bits 4-27 a count of those changes, bits 28-63 the entry's
+// entry), bit 4 the xe mark (v3t_xo_*), bits 5-27 a count of those
+// changes, bits 28-63 the entry's
 // STAMP, the epoch (commits so far, v3t_epoch) at which its committed
 // value last changed; a fill stamps the store's epoch (its value is the
 // store's). A shared header page publishes the table's epoch after each
@@ -89,10 +90,11 @@ const V3T_OV = 1040;             // overlay slots: 1024 sealed, the open one, sp
 const V3T_NONE = 18446744073709551615;
 const V3T_HALT = 95;
 const V3T_IDX = 1099511627775;   // an index cell's entry index (low 40 bits)
-const V3T_FLM = 7;               // word 0: the flags
+const V3T_FLM = 23;              // word 0: the flags (bits 0-2) and the xe mark (bit 4)
 const V3T_BUSY = 8;              // the owner is changing the committed value
-const V3T_CNT1 = 16;             // one change (bits 4-27)
-const V3T_CNTM = 268435440;      // the change count's bits
+const V3T_XO = 16;               // xe-owned: the committed value is stale until xe hands it back (v3t_xo_*)
+const V3T_CNT1 = 32;             // one change (bits 5-27)
+const V3T_CNTM = 268435424;      // the change count's bits
 const V3T_SQM = 18446744073709551608; // the seqlock's bits (busy, count, stamp)
 const V3T_STS = 28;              // the stamp's shift
 const V3T_STMAX = 68719476735;   // stamps (36 bits)
@@ -180,7 +182,9 @@ var v3t_tip: u64;                        // the sealed slot the state stands on 
 var v3t_n_evict_a: u64;
 var v3t_n_evict_s: u64;
 var v3t_n_wscan: u64;
-var v3t_canary: u64;                     // tests only: 1 a read ignores the wipe, 2 a revert keeps created versions, 3 eviction drops a dirty entry, 4 a reader ignores the seqlock, 5 a reader trusts every miss, 6 a batched probe loses a group's first key, 7 a lagging reader ignores eviction's limit, 8 its sequence, 9 a lagging slot read ignores the last wipe, 10 a fill trusts a stale miss (another key's, or index cells changed since)
+var v3t_n_xo: u64;                       // entries xe-owned now (v3t_xo_*)
+var v3t_rd_xo: u64;                      // a forked reader: 1 when a probe since v3t_rd_xo_clear met an xe-owned entry
+var v3t_canary: u64;                     // tests only: 11 eviction drops an xe-owned entry, 12 a reader trusts one, 13 a lagging reader answers one from a lagging view; 1 a read ignores the wipe, 2 a revert keeps created versions, 3 eviction drops a dirty entry, 4 a reader ignores the seqlock, 5 a reader trusts every miss, 6 a batched probe loses a group's first key, 7 a lagging reader ignores eviction's limit, 8 its sequence, 9 a lagging slot read ignores the last wipe, 10 a fill trusts a stale miss (another key's, or index cells changed since)
 // The last miss (v3t_sfind / v3t_afind, in the probing process's private
 // memory): the key a probe did not find, its hash, the empty cell that
 // ended the walk and the index's generation (v3t_ixg: one more at every
@@ -2168,6 +2172,9 @@ fn v3t_evict_s1(o: V3Own, e: u64) -> u64 {
     if (fl & 1) == 0 || (v3t_r(p, V3T_SE, 8) != 0 && v3t_canary != 3) {
         return 0;
     }
+    if (fl & V3T_XO) != 0 && v3t_canary != 11 {
+        return 0;
+    }
     if v3t_evlim != 0 && (fl >> 28) >= v3t_evlim {
         return 0;
     }
@@ -2192,6 +2199,9 @@ fn v3t_evict_a1(o: V3Own, e: u64) -> u64 {
     let p = v3t_a(e);
     let fl = v3t_r(p, V3T_AE, 0);
     if (fl & 1) == 0 || v3t_r(p, V3T_AE, 8) != 0 || v3t_r(p, V3T_AE, 200) != 0 {
+        return 0;
+    }
+    if (fl & V3T_XO) != 0 && v3t_canary != 11 {
         return 0;
     }
     if v3t_evlim != 0 && (fl >> 28) >= v3t_evlim {
@@ -2222,6 +2232,146 @@ fn v3t_store_ahead(o: V3Own) -> u64 {
 fn v3t_store_set(o: V3Own, ep: u64) -> u64 {
     v3t_sepoch = ep;
     return v3t_w(v3t_hd(), V3T_HDB, 8, ep);
+}
+
+// --- xe-owned entries (node/state_disk3_xe.tl; docs/engine/disk3.md section 12) ------
+// In xe mode the execution engine's arenas hold the tip of every key it
+// loaded (node/state_disk3_xe.tl d3_fill_ahead), so from xe's first write
+// to the key until it hands the key back (d3_release, once the stager
+// finalized its last write) the entry's committed value is stale. The entry
+// carries the xe mark (word 0 bit 4, V3T_XO) meanwhile:
+//   - eviction never drops a marked entry (v3t_evict_s1 / v3t_evict_a1);
+//   - a forked reader takes it as a miss (v3t_rd_a / v3t_rd_s) answered by
+//     the store at its pinned epoch exactly: v3t_rd_lag_need asks a
+//     lagging reader for the view at ev itself after such a probe, since
+//     xe's writes are in no entry and the lag rule's "a key not resident
+//     last changed below eviction's limit" does not hold for them;
+//   - marking a slot entry makes its account's stored-storage mark unknown
+//     (1 -> 0): xe may write the account's storage, so an empty mark would
+//     answer the account's other slots zero without the store;
+//   - the hand-back (v3t_xo_rel_a / v3t_xo_rel_s) writes the final committed
+//     value, clears the mark and stamps the table's epoch (at least the
+//     epoch of the key's last write, which committed before the release).
+// The table's epoch moves at xe's commits (v3t_xe_commit; xe mode makes no
+// overlay slots here), and a committed destroy zeroes the account's
+// resident slot entries (v3t_xe_wipe, before that commit).
+
+@total fn v3t_xo_a(e: u64) -> u64 {
+    return (v3t_r(v3t_a(e), V3T_AE, 0) & V3T_XO) >> 4;
+}
+
+@total fn v3t_xo_s(e: u64) -> u64 {
+    return (v3t_r(v3t_s(e), V3T_SE, 0) & V3T_XO) >> 4;
+}
+
+@total fn v3t_xo_n() -> u64 {
+    return v3t_n_xo;
+}
+
+// Entry p (n bytes) marked xe-owned, its committed value and stamp kept: 1,
+// or 0 when it already was.
+@span(p, n) fn v3t_xo_set(o: V3Own, p: u64, n: u64) -> u64 {
+    if (v3t_r(p, n, 0) & V3T_XO) != 0 {
+        return 0;
+    }
+    let w0 = v3t_sq_on(p, n);
+    v3t_sq_put(p, n, w0, (w0 & V3T_FLM) | V3T_XO, w0 >> V3T_STS);
+    v3t_n_xo = wadd(v3t_n_xo, 1);
+    return 1;
+}
+
+fn v3t_xo_mark_a(o: V3Own, e: u64) -> u64 {
+    return v3t_xo_set(o, v3t_a(e), V3T_AE);
+}
+
+fn v3t_xo_mark_s(o: V3Own, e: u64) -> u64 {
+    let a = v3t_r(v3t_s(e), V3T_SE, 24);
+    if v3t_asrne(a) == 1 {
+        v3t_aset_srne(o, a, 0);
+    }
+    return v3t_xo_set(o, v3t_s(e), V3T_SE);
+}
+
+// The mark cleared (it ends the change v3t_sq_on began: w0).
+@span(p, n) fn v3t_xo_end(p: u64, n: u64, w0: u64) -> u64 {
+    v3t_sq_put(p, n, w0, w0 & V3T_FLM & 7, v3t_epoch);
+    if v3t_n_xo > 0 {
+        v3t_n_xo = v3t_n_xo - 1;
+    }
+    return 0;
+}
+
+// Account entry e handed back by xe with its final committed state (exists
+// 0: absent, the rest ignored): 0, or 1 when it was not xe-owned (nothing
+// changed).
+@span(bal, 32, ch, 32, cc, 32) fn v3t_xo_rel_a(o: V3Own, e: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+    let p = v3t_a(e);
+    if (v3t_r(p, V3T_AE, 0) & V3T_XO) == 0 {
+        return 1;
+    }
+    let w0 = v3t_sq_on(p, V3T_AE);
+    if exists == 1 {
+        v3t_w(p, V3T_AE, 80, 1);
+        v3t_w(p, V3T_AE, 88, nonce);
+        v3t_cp32(p, V3T_AE, 96, bal, 32, 0);
+        v3t_cp32(p, V3T_AE, 128, ch, 32, 0);
+        v3t_cp32(p, V3T_AE, 160, cc, 32, 0);
+    } else {
+        v3t_w(p, V3T_AE, 80, 0);
+        v3t_w(p, V3T_AE, 88, 0);
+        v3t_z32(p, V3T_AE, 96);
+        v3t_z32(p, V3T_AE, 128);
+        v3t_z32(p, V3T_AE, 160);
+    }
+    return v3t_xo_end(p, V3T_AE, w0);
+}
+
+// Slot entry e handed back with its final committed value: as v3t_xo_rel_a.
+@span(val, 32) fn v3t_xo_rel_s(o: V3Own, e: u64, val: u64) -> u64 {
+    let p = v3t_s(e);
+    if (v3t_r(p, V3T_SE, 0) & V3T_XO) == 0 {
+        return 1;
+    }
+    let w0 = v3t_sq_on(p, V3T_SE);
+    v3t_cp32(p, V3T_SE, 128, val, 32, 0);
+    return v3t_xo_end(p, V3T_SE, w0);
+}
+
+// Account entry a destroyed by the xe block the next v3t_xe_commit (or
+// v3t_commit1) commits: every resident slot entry of it committed as zero
+// (xe-owned ones too: xe hands them back with their values), its storage
+// mark unknown, the wipe published with that commit.
+fn v3t_xe_wipe(o: V3Own, a: u64) -> u64 {
+    v3t_nst = wadd(v3t_epoch, 1);
+    v3t_wep = v3t_nst;
+    let pa = v3t_a(a);
+    let wa = v3t_sq_on(pa, V3T_AE);
+    v3t_w(pa, V3T_AE, 192, 0);
+    v3t_sq_off(pa, V3T_AE, wa, wa >> V3T_STS);
+    if v3t_r(pa, V3T_AE, 200) > 0 {
+        v3t_wipe_scan(o, a);
+    }
+    return 0;
+}
+
+// An xe block committed (no overlay slot here): the table's epoch one
+// more, published after its wipes (as v3t_commit1).
+fn v3t_xe_commit(o: V3Own) -> u64 {
+    v3t_nst = wadd(v3t_epoch, 1);
+    v3t_epoch = v3t_nst;
+    if v3t_sepoch < v3t_epoch {
+        v3t_store_set(o, v3t_epoch);
+    }
+    v3t_w(v3t_hd(), V3T_HDB, 24, v3t_wep);
+    v3t_w(v3t_hd(), V3T_HDB, 0, v3t_epoch);
+    return v3t_epoch;
+}
+
+// A forked reader: no xe-owned entry met from here on (before a probe whose
+// miss a lagging view may answer: v3t_rd_lag_need).
+@total fn v3t_rd_xo_clear() -> u64 {
+    v3t_rd_xo = 0;
+    return 0;
 }
 
 // --- batched probes ------------------------------------------------------------------
@@ -2438,6 +2588,11 @@ fn v3t_rd_miss_ok(ev: u64) -> u64 {
             let p = v3t_a(e);
             let w1 = v3t_r(p, V3T_AE, 0);
             if (w1 & 1) == 1 && v3t_aeq(p, V3T_AE, 24, addr) == 1 {
+                if (w1 & V3T_XO) != 0 && v3t_canary != 12 {
+                    // xe holds its value: the store's at the pinned epoch
+                    v3t_rd_xo = 1;
+                    return 0;
+                }
                 v3t_w(out, 128, 0, v3t_r(p, V3T_AE, 80));
                 v3t_w(out, 128, 8, v3t_r(p, V3T_AE, 88));
                 v3t_cp32(out, 128, 16, p, V3T_AE, 96);
@@ -2470,6 +2625,10 @@ fn v3t_rd_miss_ok(ev: u64) -> u64 {
             let p = v3t_s(e);
             let w1 = v3t_r(p, V3T_SE, 0);
             if (w1 & 1) == 1 && v3t_eq32(p, V3T_SE, 64, slot, 32, 0) == 1 && v3t_aeq(p, V3T_SE, 32, addr) == 1 {
+                if (w1 & V3T_XO) != 0 && v3t_canary != 12 {
+                    v3t_rd_xo = 1;
+                    return 0;
+                }
                 v3t_cp32(out32, 32, 0, p, V3T_SE, 128);
                 return v3t_rd_end(w1, v3t_r(p, V3T_SE, 0), ev);
             }
@@ -2552,9 +2711,11 @@ fn v3t_rd_lag_ok(ev: u64, d: u64, u: u64, s0: u64, slot: u64) -> u64 {
 
 // The oldest block a lagging view must hold for a miss at ev (slot 1: of
 // a slot) to hold: eviction's limit - 1 (at most ev: with no limit, or one
-// past ev, the view must be ev's), and for a slot the last wipe committed
+// past ev, the view must be ev's), for a slot the last wipe committed
 // (past ev it may hide one at or before ev: then past ev, so the reader pins
-// newer).
+// newer), and ev itself when a probe since v3t_rd_xo_clear met an xe-owned
+// entry (the lag rule's "a key not resident last changed below eviction's
+// limit" does not hold for a key xe holds).
 fn v3t_rd_lag_need(ev: u64, slot: u64) -> u64 {
     let lim = v3t_r(v3t_hd(), V3T_HDB, 32);
     let need = ev;
@@ -2566,6 +2727,11 @@ fn v3t_rd_lag_need(ev: u64, slot: u64) -> u64 {
         if w > need {
             need = w;
         }
+    }
+    if v3t_rd_xo == 1 && v3t_canary != 13 {
+        // a probe met an xe-owned entry: xe's writes are in no entry, so
+        // only the view at ev itself answers it
+        need = ev;
     }
     return need;
 }

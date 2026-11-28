@@ -70,6 +70,28 @@
 // READER 3: a directed lagging read whose probe straddles an eviction pass
 // on every run (see "READER 3" below; STEPS unused).
 //
+// XE (a 5th argument of 1): xe-owned entries (store/v3_rt.tl v3t_xo_*,
+// node/state_disk3_xe.tl). Between blocks the run marks random clean keys
+// xe-owned (an account with no version, a slot whose entry and account
+// have none), hands random marked ones back (v3t_xo_rel_a / v3t_xo_rel_s
+// with the committed state's value, then read and compared), and commits
+// xe-only blocks (v3t_xe_commit). Every commit, a block's or xe's, first
+// writes about half of the marked keys in the committed state and every
+// live block's state (xe holds their tip: the table's entries stay stale),
+// and sometimes destroys a marked account (v3t_xe_wipe: its resident slot
+// entries zeroed; the model clears it in every state) and makes it again.
+// Blocks never write a marked key (nor destroy an account with a marked
+// slot, nor write the slots of a marked account), as xe's keys are xe's
+// alone. Owner reads skip marked keys; after every eviction every marked
+// key must still be resident and marked (kind 25), and the marks counted
+// as the model's (26); a hand-back of a marked key must succeed (27) and a
+// mark of a clean unmarked one too (28). Readers (READER 1 and 2) read
+// marked keys as misses: every value from the ring at the pinned epoch.
+// Canaries 11 (eviction drops a marked entry), 12 (a reader trusts a
+// marked entry's stale value) and 13 (a lagging reader answers a marked
+// key from a view behind its epoch, READER 2) must fail. The run prints
+// "xe marks= releases= writes= wipes= commits=" before the last line.
+//
 // The last line: "v3_rt_dst seed= steps= blocks= commits= drops= aborts=
 // reverts= evicted= wscans= reads= fail=N"; the first 8 mismatches before it with
 // their step and kind (1-6 account fields and aexists, 7 a slot, 11-12
@@ -120,6 +142,17 @@ var rd_zero: [u8; 32];
 var rd_hka: [u8; 384];          // keccak of each address
 var rd_hks: [u8; 768];          // keccak of each slot key
 var rd_seen: [u64; 288];
+// XE mode: the marked keys (1), and counts
+var rd_xe: u64;
+var rd_xa: [u64; 12];
+var rd_xs: [u64; 288];
+var rd_xn: u64;                 // keys marked now
+var rd_n_xmark: u64;
+var rd_n_xrel: u64;
+var rd_n_xw: u64;
+var rd_n_xwipe: u64;
+var rd_n_xc: u64;
+var rd_xtext: [u8; 64] = "xe marks=| releases=| writes=| wipes=| commits=|";
 var rd_text: [u8; 256] = "v3_rt_dst seed=| steps=| blocks=| commits=| drops=| aborts=| reverts=| evicted=| reads=| fail=|mismatch step=| kind=| acct=| slot=| got=| want=| tip=| open=| wscans=|";
 
 fn rd_say(id: u64) -> u64 {
@@ -449,6 +482,10 @@ fn rd_rand2() -> u64 {
 // --- reads --------------------------------------------------------------------------
 
 fn rd_chk_acct(i: u64) -> u64 {
+    if rd_xe == 1 && i < RD_NA && rd_xa[i] == 1 {
+        // xe holds its value (the entry is stale until the hand-back)
+        return 0;
+    }
     let s = rd_cur();
     let e = rd_aentry(i);
     let o = bufaddr(rd_out);
@@ -613,6 +650,9 @@ fn rd_chk_all_lists() -> u64 {
 }
 
 fn rd_chk_slot(i: u64, j: u64) -> u64 {
+    if rd_xe == 1 && rd_xsm(i, j) == 1 {
+        return 0;
+    }
     let s = rd_cur();
     let e = rd_sentry(i, j);
     let o = bufaddr(rd_o32);
@@ -753,6 +793,9 @@ fn rd_chk_pos() -> u64 {
 // --- the open block's writes ----------------------------------------------------------
 
 fn rd_aput(i: u64) -> u64 {
+    if rd_xe == 1 && i < RD_NA && rd_xa[i] == 1 {
+        return 0;
+    }
     let w = wadd(rd_open, 1);
     let b = rd_aw(w, i);
     let k = rd_below(4);
@@ -781,6 +824,9 @@ fn rd_aput(i: u64) -> u64 {
 }
 
 fn rd_akill(i: u64) -> u64 {
+    if rd_xe == 1 && rd_xany(i) == 1 {
+        return 0;
+    }
     let w = wadd(rd_open, 1);
     let b = rd_aw(w, i);
     let e = rd_aentry(i);
@@ -800,6 +846,9 @@ fn rd_akill(i: u64) -> u64 {
 }
 
 fn rd_sput(i: u64, j: u64) -> u64 {
+    if rd_xe == 1 && i < RD_NA && (rd_xa[i] == 1 || rd_xsm(i, j) == 1) {
+        return 0;
+    }
     let w = wadd(rd_open, 1);
     let b = rd_aw(w, i);
     if rd_mg(b) == 0 {
@@ -981,6 +1030,8 @@ fn rd_commit() -> u64 {
     if r >= RD_MB {
         return pf_halt(RD_E_IDX);
     }
+    // xe's writes of the block's marked keys (XE)
+    rd_xe_writes();
     // the store first (as v2_finalize before the table's commit)
     // (the store's epoch moves first, as before v2_finalize)
     v3t_store_ahead(v3t_own(0));
@@ -1036,7 +1087,353 @@ fn rd_commit() -> u64 {
 fn rd_evict(abud: u64, sbud: u64) -> u64 {
     rr_lag_lim();
     rd_evicted = wadd(rd_evicted, v3t_evict(v3t_own(0), abud, sbud));
+    rd_xe_chk();
     return 0;
+}
+
+// --- XE: xe-owned keys ------------------------------------------------------------------
+
+fn rd_xsm(i: u64, j: u64) -> u64 {
+    return rd_xsq(wadd(wmul(i, RD_NS), j));
+}
+
+// Slot q's mark (q = i * 24 + j).
+fn rd_xsq(q: u64) -> u64 {
+    if q >= 288 {
+        return pf_halt(RD_E_IDX);
+    }
+    return rd_xs[q];
+}
+
+fn rd_xsq_set(q: u64, v: u64) -> u64 {
+    if q >= 288 {
+        return pf_halt(RD_E_IDX);
+    }
+    rd_xs[q] = v;
+    return 0;
+}
+
+fn rd_xa_set(i: u64, v: u64) -> u64 {
+    if i >= RD_NA {
+        return pf_halt(RD_E_IDX);
+    }
+    rd_xa[i] = v;
+    return 0;
+}
+
+// 1 when account i or a slot of it is marked.
+fn rd_xany(i: u64) -> u64 {
+    if i >= RD_NA {
+        return pf_halt(RD_E_IDX);
+    }
+    if rd_xa[i] == 1 {
+        return 1;
+    }
+    let j = 0;
+    while j < RD_NS fuel 24 {
+        if rd_xsm(i, j) == 1 {
+            return 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Account words of (i) from model state 0 into rd_bb (bal @0, ch @32, cc @64).
+fn rd_xe_acct_bb(i: u64) -> u64 {
+    let b = rd_aw(0, i);
+    rd_tobb(0, wadd(b, 2));
+    rd_tobb(32, wadd(b, 6));
+    rd_tobb(64, wadd(b, 10));
+    return b;
+}
+
+// A random clean key marked xe-owned.
+fn rd_xe_mark() -> u64 {
+    let i = rd_below(RD_NA);
+    if i >= RD_NA {
+        return pf_halt(RD_E_IDX);
+    }
+    let a = rd_aentry(i);
+    if v3t_r(v3t_a(a), V3T_AE, 8) != 0 {
+        return 0;
+    }
+    if rd_below(3) == 0 {
+        if rd_xa[i] == 1 {
+            return 0;
+        }
+        if v3t_xo_mark_a(v3t_own(0), a) != 1 {
+            rd_bad(28, i, 0, 0, 1);
+        }
+        rd_xa_set(i, 1);
+    } else {
+        let j = rd_below(RD_NS);
+        if rd_xsm(i, j) == 1 {
+            return 0;
+        }
+        let e = rd_sentry(i, j);
+        if v3t_r(v3t_s(e), V3T_SE, 8) != 0 {
+            return 0;
+        }
+        if v3t_xo_mark_s(v3t_own(0), e) != 1 {
+            rd_bad(28, i, j, 0, 1);
+        }
+        rd_xsq_set(wadd(wmul(i, RD_NS), j), 1);
+    }
+    rd_xn = wadd(rd_xn, 1);
+    rd_n_xmark = wadd(rd_n_xmark, 1);
+    return 1;
+}
+
+// Marked key k (accounts 0..11, then slots) handed back with the committed
+// state's value, then read.
+fn rd_xe_rel1(k: u64) -> u64 {
+    if k < RD_NA {
+        if rd_xa[k] == 0 {
+            return 0;
+        }
+        let e = v3t_afind(rd_ap(k));
+        if e == 0 || v3t_xo_a(e) != 1 {
+            rd_bad(25, k, 0, e, 1);
+            return 0;
+        }
+        let b = rd_xe_acct_bb(k);
+        if v3t_xo_rel_a(v3t_own(0), e, rd_mg(b), rd_mg(wadd(b, 1)), rd_bbp(0), rd_bbp(32), rd_bbp(64)) != 0 {
+            rd_bad(27, k, 0, 1, 0);
+        }
+        rd_xa_set(k, 0);
+        rd_xn = wsub(rd_xn, 1);
+        rd_n_xrel = wadd(rd_n_xrel, 1);
+        return rd_chk_acct(k);
+    }
+    let q = wsub(k, RD_NA);
+    if q >= 288 || rd_xsq(q) == 0 {
+        return 0;
+    }
+    let i = q / RD_NS;
+    let j = q % RD_NS;
+    let e = v3t_sfind(rd_ap(i), rd_sp(j));
+    if e == 0 || v3t_xo_s(e) != 1 {
+        rd_bad(25, i, j, e, 1);
+        return 0;
+    }
+    rd_tobb(96, rd_sw(0, i, j));
+    if v3t_xo_rel_s(v3t_own(0), e, rd_bbp(96)) != 0 {
+        rd_bad(27, i, j, 1, 0);
+    }
+    rd_xsq_set(q, 0);
+    rd_xn = wsub(rd_xn, 1);
+    rd_n_xrel = wadd(rd_n_xrel, 1);
+    return rd_chk_slot(i, j);
+}
+
+fn rd_xe_release() -> u64 {
+    if rd_xn == 0 {
+        return 0;
+    }
+    let k = rd_below(300);
+    let n = 0;
+    while n < 300 fuel 300 {
+        let q = wadd(k, n) % 300;
+        if q < RD_NA {
+            if rd_xa[q] == 1 {
+                return rd_xe_rel1(q);
+            }
+        } else if rd_xsq(wsub(q, RD_NA)) == 1 {
+            return rd_xe_rel1(q);
+        }
+        n = n + 1;
+    }
+    return 0;
+}
+
+// Model word m (4 words) := src (4 words) in state 0 and every live block's.
+fn rd_xe_set_all(m0: u64, src: u64) -> u64 {
+    let v0 = rd_mg(src);
+    let v1 = rd_mg(wadd(src, 1));
+    let v2 = rd_mg(wadd(src, 2));
+    let v3 = rd_mg(wadd(src, 3));
+    let x = 0;
+    while x < 41 fuel 41 {
+        if x == 0 || rd_tst[x - 1] != 0 {
+            let m = wadd(m0, wmul(x, RD_W));
+            rd_ms(m, v0);
+            rd_ms(wadd(m, 1), v1);
+            rd_ms(wadd(m, 2), v2);
+            rd_ms(wadd(m, 3), v3);
+        }
+        x = x + 1;
+    }
+    return 0;
+}
+
+fn rd_xe_set1_all(m0: u64, v: u64) -> u64 {
+    let x = 0;
+    while x < 41 fuel 41 {
+        if x == 0 || rd_tst[x - 1] != 0 {
+            rd_ms(wadd(m0, wmul(x, RD_W)), v);
+        }
+        x = x + 1;
+    }
+    return 0;
+}
+
+// 1 when no resident slot entry of account i has a version.
+fn rd_xe_slots_clean(i: u64) -> u64 {
+    let j = 0;
+    while j < RD_NS fuel 24 {
+        let e = v3t_sfind(rd_ap(i), rd_sp(j));
+        if e != 0 && v3t_r(v3t_s(e), V3T_SE, 8) != 0 {
+            return 0;
+        }
+        j = j + 1;
+    }
+    return 1;
+}
+
+// xe's writes in the commit being made: about half of the marked keys
+// changed in the committed state and every live block's (no block writes
+// them), a marked account sometimes destroyed and made again.
+fn rd_xe_writes() -> u64 {
+    if rd_xe != 1 || rd_xn == 0 {
+        return 0;
+    }
+    let i = 0;
+    while i < RD_NA fuel 12 {
+        if rd_xa[i] == 1 && rd_below(2) == 0 {
+            let b = rd_aw(0, i);
+            if rd_below(8) == 0 && rd_xe_slots_clean(i) == 1 {
+                // a destroy: the account and its storage in every state
+                let a = v3t_afind(rd_ap(i));
+                if a != 0 {
+                    v3t_xe_wipe(v3t_own(0), a);
+                }
+                rd_xe_set1_all(b, 0);
+                rd_xe_set1_all(wadd(b, 1), 0);
+                rd_zw(wadd(b, 2));
+                rd_xe_set_all(wadd(b, 2), wadd(b, 2));
+                rd_setw(wadd(b, 6), bufaddr(rd_che));
+                rd_xe_set_all(wadd(b, 6), wadd(b, 6));
+                rd_zw(wadd(b, 10));
+                rd_xe_set_all(wadd(b, 10), wadd(b, 10));
+                let j = 0;
+                while j < RD_NS fuel 24 {
+                    let m = rd_sw(0, i, j);
+                    rd_zw(m);
+                    rd_xe_set_all(m, m);
+                    j = j + 1;
+                }
+                rd_n_xwipe = wadd(rd_n_xwipe, 1);
+            }
+            if rd_below(4) != 0 {
+                if rd_mg(b) == 0 {
+                    rd_setw(wadd(b, 6), bufaddr(rd_che));
+                    rd_xe_set_all(wadd(b, 6), wadd(b, 6));
+                }
+                rd_xe_set1_all(b, 1);
+                rd_xe_set1_all(wadd(b, 1), wadd(rd_mg(wadd(b, 1)), 1));
+                rd_rword(wadd(b, 2));
+                rd_xe_set_all(wadd(b, 2), wadd(b, 2));
+                if rd_below(2) == 0 {
+                    rd_rword(wadd(b, 10));
+                    rd_xe_set_all(wadd(b, 10), wadd(b, 10));
+                }
+            }
+            rd_n_xw = wadd(rd_n_xw, 1);
+        }
+        i = i + 1;
+    }
+    let q = 0;
+    while q < 288 fuel 288 {
+        if rd_xsq(q) == 1 && rd_below(2) == 0 {
+            let ii = q / RD_NS;
+            let m = rd_sw(0, ii, q % RD_NS);
+            if rd_mg(rd_aw(0, ii)) == 1 {
+                rd_rword(m);
+            } else {
+                rd_zw(m);
+            }
+            rd_xe_set_all(m, m);
+            rd_n_xw = wadd(rd_n_xw, 1);
+        }
+        q = q + 1;
+    }
+    return 0;
+}
+
+// An xe-only commit between blocks: its writes, the store, the table's epoch.
+fn rd_xe_commit() -> u64 {
+    rd_xe_writes();
+    v3t_store_ahead(v3t_own(0));
+    rr_snap(wadd(v3t_rd_epoch(), 1), 0);
+    rr_lag_done();
+    v3t_xe_commit(v3t_own(0));
+    rd_n_xc = wadd(rd_n_xc, 1);
+    return 0;
+}
+
+// Every marked key resident and marked, and counted (after an eviction).
+fn rd_xe_chk() -> u64 {
+    if rd_xe != 1 {
+        return 0;
+    }
+    let i = 0;
+    while i < RD_NA fuel 12 {
+        if rd_xa[i] == 1 {
+            let e = v3t_afind(rd_ap(i));
+            if e == 0 || v3t_xo_a(e) != 1 {
+                rd_bad(25, i, 0, e, 1);
+            }
+        }
+        let j = 0;
+        while j < RD_NS fuel 24 {
+            if rd_xsm(i, j) == 1 {
+                let f = v3t_sfind(rd_ap(i), rd_sp(j));
+                if f == 0 || v3t_xo_s(f) != 1 {
+                    rd_bad(25, i, 100 + j, f, 1);
+                }
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    if v3t_xo_n() != rd_xn {
+        rd_bad(26, 0, 0, v3t_xo_n(), rd_xn);
+    }
+    return 0;
+}
+
+// Between blocks (XE): a mark, a hand-back or an xe-only commit.
+fn rd_xe_step() -> u64 {
+    let r = rd_below(10);
+    if r < 5 {
+        return rd_xe_mark();
+    }
+    if r < 8 {
+        return rd_xe_release();
+    }
+    return rd_xe_commit();
+}
+
+fn rd_xe_say(id: u64, v: u64) -> u64 {
+    let seg = 0;
+    let i = 0;
+    while i < 64 fuel 64 {
+        let c = rd_xtext[i];
+        if c == 0 {
+            break;
+        }
+        if c == '|' {
+            seg = seg + 1;
+            if seg > id {
+                break;
+            }
+        } else if seg == id {
+            put(c);
+        }
+        i = i + 1;
+    }
+    return put_num(v);
 }
 
 fn rd_step1() -> u64 {
@@ -1062,6 +1459,11 @@ fn rd_step1() -> u64 {
         } else {
             rd_read();
         }
+        rd_chk_pos();
+        return 0;
+    }
+    if rd_xe == 1 && rd_below(8) == 0 {
+        rd_xe_step();
         rd_chk_pos();
         return 0;
     }
@@ -1495,6 +1897,7 @@ fn rr_one_lag(i: u64, sl: u64, ev0: u64) -> u64 {
     let t = 0;
     while t < 100000 fuel 100000 {
         let s0 = v3t_rd_evseq();
+        v3t_rd_xo_clear();
         let r = 0;
         if sl == 0 {
             r = v3t_rd_a(rd_ap(i), bufaddr(rr_out), ev);
@@ -1865,6 +2268,7 @@ fn main() -> u64 {
         }
         i = i + 1;
     }
+    rd_xe = rd_argn(5, 0);
     if rr_mode == 1 || rr_mode == 2 {
         if rr_mode == 2 {
             v3t_evict_lim(v3t_own(0), 1);
@@ -1914,6 +2318,22 @@ fn main() -> u64 {
     rd_chk_pos();
     if v3t_stat(2) != 0 || v3t_stat(3) != 0 || v3t_stat(7) != 0 {
         rd_bad(21, v3t_stat(2), v3t_stat(3), v3t_stat(7), 0);
+    }
+    // every marked key kept by an eviction to nothing, then handed back
+    if rd_xe == 1 {
+        rd_evict(0, 0);
+        let q = 0;
+        while q < 300 fuel 300 {
+            rd_xe_rel1(q);
+            q = q + 1;
+        }
+        rd_xe_chk();
+        rd_xe_say(0, rd_n_xmark);
+        rd_xe_say(1, rd_n_xrel);
+        rd_xe_say(2, rd_n_xw);
+        rd_xe_say(3, rd_n_xwipe);
+        rd_xe_say(4, rd_n_xc);
+        put(10);
     }
     // everything evicted (clean, two CLOCK rounds), then refilled
     if rr_mode == 2 {

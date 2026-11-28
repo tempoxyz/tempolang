@@ -567,7 +567,10 @@ node/state_disk3_stub.tl answers what node/state_store.tl answers:
   of epochs (the store, whose epoch moves before the table's, as `v2_finalize` does), and every value the
   reader takes, resident or from the store, must be the ring's state at the epoch it pinned. Seeds
   1..8, a 60,000-step run and a rotating seed; canaries 4 (the seqlock ignored) and 5 (a miss trusted)
-  each caught. It caught the first miss rule (no eviction since the pin and the newest evicted stamp at
+  each caught. xe-owned entries (section 12, the driver's 5th argument): keys marked xe-owned between blocks,
+  written at every commit in the model only, handed back and compared, alone and with both readers; canaries
+  11 (eviction drops a marked entry), 12 (a reader trusts one) and 13 (a lagging reader answers one from a view
+  behind its epoch) each caught. It caught the first miss rule (no eviction since the pin and the newest evicted stamp at
   most E), which missed that the store finalizes a destroy of slots never resident before the table
   commits it. One writer (store/drivers/v3_rt_fork.tl, seeds 1..8 of each mode): a forked reader holding
   the reader slot reads 20,000 random keys, resident and missed, only through the reader protocol and
@@ -945,3 +948,24 @@ Next (W3's glue): call `d3c_arm` where pr_fork forks (after sealing P), `d3c_cla
 first state call, `d3c_park` after the fork and `d3c_reaped` in pr_fx_reaped / pr_fx_end (or once the child
 posted), and `ovl_load` in the take; lift if_par_veto for that fork only (sb_store_load sets it for every
 fork).
+
+## 12. The xe seam: xe-owned entries (W1)
+
+The in-memory execution engine xe keeps the tip of every key it touches in its own arenas, so disk3 makes no
+versions for its blocks. store/v3_rt.tl carries what that needs from the record table:
+
+- **The xe mark** (word 0 bit 4, `V3T_XO`; the change count moved to bits 5-27). `v3t_xo_mark_a` /
+  `v3t_xo_mark_s` mark a resident entry when xe loads the key; from xe's first write until it hands the key back
+  the entry's committed value is stale. Marking a slot makes its account's stored-storage mark unknown (1 -> 0),
+  since xe may write that account's storage. The hand-back (`v3t_xo_rel_a`, `v3t_xo_rel_s`, once the stager
+  finalized the key's last write) writes the final committed value, clears the mark and stamps the table's epoch.
+- **Eviction** never drops a marked entry (`v3t_evict_s1`, `v3t_evict_a1`).
+- **Forked readers** take a marked entry as a miss (`v3t_rd_a`, `v3t_rd_s`), answered by the store at the
+  pinned epoch exactly: after such a probe (`v3t_rd_xo`, cleared by `v3t_rd_xo_clear` before each probe a
+  lagging view may answer) `v3t_rd_lag_need` asks a lagging reader for the view at its epoch itself, because the
+  lag rule's premise (a key not resident last changed below eviction's limit) does not hold for xe's keys.
+- **Commits** without overlay slots: `v3t_xe_commit` moves and publishes the table's epoch; `v3t_xe_wipe`, before
+  it, zeroes a destroyed account's resident slot entries and publishes the wipe with that commit.
+
+Tests: tests/store/v3_rt.sh's xe runs and canaries 11-13 (section 8).
+
