@@ -733,7 +733,7 @@ fn trf_logs_visible(f: u64) -> u64 {
     if trq_log == 0 {
         return 0;
     }
-    let g = f + 1;
+    let g = wadd(f, 1);
     let t = 0;
     while g != 0 && t < TR_MAXF fuel TR_MAXF {
         let failed = tr_fw(g - 1, TRF_ST / 8) != EV_OK;
@@ -967,7 +967,10 @@ fn trf_4byte() -> u64 {
     }
     let i = 0;
     while i < k && i < 24 fuel 24 {
-        store8(d + i, load8(t + (k - 1 - i)));
+        let j = wsub(wsub(k, 1), i);
+        if j < 24 {
+            store8(d + i, load8(t + j));
+        }
         i = i + 1;
     }
     return k;

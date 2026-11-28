@@ -151,13 +151,13 @@ fn rpt_subtraces(f: u64) -> u64 {
     let t = 0;
     while c != 0 && t < TR_MAXF fuel TR_MAXF {
         if rpt_excluded(c - 1) == 0 {
-            n = n + 1;
+            n = wadd(n, 1);
         }
         c = tr_fw(c - 1, TRF_NEXT / 8);
         t = t + 1;
     }
     if tr_fw(f, TRF_SD / 8) == 1 {
-        n = n + 1;
+        n = wadd(n, 1);
     }
     return n;
 }
