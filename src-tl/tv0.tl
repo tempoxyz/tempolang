@@ -128,6 +128,9 @@ const T0N_HV = 10;
 // Loops per path, and the module's outcome after one loop step.
 const T0_LOOPS = 64;
 const T0_STEP = 4294967296;
+// c at a loop head: unknown (what the previous step left), so the body must
+// set it before an if reads it.
+const T0_CUNK = 9223372036854775808;
 const MP_AND = 9766;
 
 // Fact kinds: a comparison (0 less, 1 equal, 2 greater, 3 not equal) and
@@ -2110,6 +2113,10 @@ fn t0_mcond(s: u64) -> u64 {
     let n = ms_f[s];
     let v = 0;
     if ck == MC_C {
+        if t0_mc == T0_CUNK {
+            t0_mfail = W0_LOOP;
+            return 0;
+        }
         v = t0_mc;
     } else if ck == MC_CMP {
         let x = t0_wget(ms_b[s]);
@@ -2293,6 +2300,7 @@ var t0_wm: [u64; T0_SL];
         v = t0_node(T0N_HV, 4, ep, 0, 0);
     }
     t0_wset(slot, v);
+    t0_mc = T0_CUNK;
     if d == 0 {
         if k == M0_WALK {
             t0_unite(v, t0_kz());
