@@ -235,6 +235,7 @@ var vg_sp_any: u64;               // 1 once a speculative build was wanted
 var vg_m_sp: [u8; 24] = " spec built/used ";
 var vg_m_fk: [u8; 32] = " spec forks/waits/lost ";
 var vg_m_skip: [u8; 32] = " spec other leader ";
+var vg_m_mh: [u8; 40] = " held blocks/marked/skipped/read ";  // node/pr_held.tl: kept blocks marked, entries marked, selection skips without a state read, replay/expiry drops that read state
 var vg_m_px: [u8; 32] = " par blocks/rep/run ";      // with TL_PAR: verified, rebuilt and built (children's included)
 var vg_m_pre: [u8; 80] = " preclassified/senders from mempool/selection full/cap/slow ";
 var vg_m_bt: [u8; 88] = " built txs/blocks/retry/empty/skip/early/cut/fee/expired/fallback/max_ms/basefee ";
@@ -478,6 +479,14 @@ var vg_m_bt: [u8; 88] = " built txs/blocks/retry/empty/skip/early/cut/fee/expire
         na_enum(vt_n_spec_lost);
         na_eputs(vg_m_skip, 32);
         na_enum(vg_n_sp_skip);
+        na_eputs(vg_m_mh, 40);
+        na_enum(vt_n_mh_blk);
+        na_eput('/');
+        na_enum(vt_n_mh_mark);
+        na_eput('/');
+        na_enum(vt_n_mh_skip);
+        na_eput('/');
+        na_enum(wsub(vt_n_build_expired, vt_n_mh_skip));
         if vg_co != 0 {
             na_eputs(vg_m_co, 24);
             na_enum(vg_n_co_sent);
