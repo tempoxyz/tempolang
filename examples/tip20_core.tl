@@ -43,14 +43,26 @@ invariant cap_bound: supply_cap <= max_u128;
 invariant supply_bound: total_supply <= supply_cap;
 invariant conserve: sum(balance) == total_supply;
 
-op transfer(from: address, to: address, amount: u256) {
+op transfer(from: address, to: address, amount: u256)
+    // amount moves from from to to (a self-transfer is a no-op); nothing
+    // else changes, the supply included.
+    modifies balance[from], balance[to]
+    ensures balance[from] == old(balance[from]) - amount && balance[to] == old(balance[to]) + amount when from != to
+    ensures balance[from] == old(balance[from]) when from == to
+    ensures total_supply == old(total_supply)
+    completes when !invalid_recipient[to] && amount <= balance[from]
+{
     require !invalid_recipient[to] else InvalidRecipient;
     require amount <= balance[from] else InsufficientBalance;
     balance[from] -= amount;
     balance[to] += amount;
 }
 
-op mint(to: address, amount: u256) {
+op mint(to: address, amount: u256)
+    modifies total_supply, balance[to]
+    ensures total_supply == old(total_supply) + amount && balance[to] == old(balance[to]) + amount
+    completes when !invalid_recipient[to] && amount <= supply_cap - total_supply
+{
     require !invalid_recipient[to] else InvalidRecipient;
     require amount <= max_u256 - total_supply else UnderOverflow;
     require amount <= supply_cap - total_supply else SupplyCapExceeded;
@@ -58,17 +70,33 @@ op mint(to: address, amount: u256) {
     balance[to] += amount;
 }
 
-op burn(from: address, amount: u256) {
+op burn(from: address, amount: u256)
+    modifies balance[from], total_supply
+    ensures balance[from] == old(balance[from]) - amount && total_supply == old(total_supply) - amount
+    completes when amount <= balance[from]
+{
     require amount <= balance[from] else InsufficientBalance;
     balance[from] -= amount;
     total_supply -= amount;
 }
 
-op approve(owner: address, spender: address, amount: u256) {
+op approve(owner: address, spender: address, amount: u256)
+    modifies allowance[owner][spender]
+    ensures allowance[owner][spender] == amount
+{
     allowance[owner][spender] = amount;
 }
 
-op transfer_from(spender: address, from: address, to: address, amount: u256) {
+op transfer_from(spender: address, from: address, to: address, amount: u256)
+    // The transfer, after the allowance is consumed (max_u256 is infinite).
+    modifies allowance[from][spender], balance[from], balance[to]
+    ensures balance[from] == old(balance[from]) - amount && balance[to] == old(balance[to]) + amount when from != to
+    ensures balance[from] == old(balance[from]) when from == to
+    ensures allowance[from][spender] == old(allowance[from][spender]) - amount when allowance[from][spender] != max_u256
+    ensures allowance[from][spender] == max_u256 when allowance[from][spender] == max_u256
+    ensures total_supply == old(total_supply)
+    completes when !invalid_recipient[to] && amount <= allowance[from][spender] && amount <= balance[from]
+{
     require !invalid_recipient[to] else InvalidRecipient;
     require amount <= allowance[from][spender] else InsufficientAllowance;
     require amount <= balance[from] else InsufficientBalance;
@@ -79,7 +107,11 @@ op transfer_from(spender: address, from: address, to: address, amount: u256) {
     balance[to] += amount;
 }
 
-op set_supply_cap(cap: u256) {
+op set_supply_cap(cap: u256)
+    modifies supply_cap
+    ensures supply_cap == cap
+    completes when cap >= total_supply && cap <= max_u128
+{
     require cap >= total_supply else InvalidSupplyCap;
     require cap <= max_u128 else SupplyCapExceeded;
     supply_cap = cap;
