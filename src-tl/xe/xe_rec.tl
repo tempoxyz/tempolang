@@ -10,7 +10,9 @@
 //
 // line 0   0  u32 sender_idx | 4 u32 recip_idx (account indexes, XR_NOIDX unresolved)
 //          8  u16 token_col | 10 u16 fee_col (balance columns, XR_NOCOL: general tier)
-//         12  u32 flags (XR_F_*; bits 8-15 the refusal code)
+//         12  u32 flags: bits 0-3 XR_F_*, bits 4-7 the hot kind (XR_K_*), bits 8-15 the
+//             refusal code, bits 16-27 the calldata's offset in the raw bytes (the
+//             memo of transferWithMemo is the 32 bytes at raw + offset + 68)
 //         16  u64 gas_limit | 24 u64 valid_before | 32 u64 max_fee_per_gas
 //         40  u64 max_priority_fee_per_gas | 48 u128 amount
 // line 1  64  u64 pos (the producer's ring position) | 72 u32 raw_len | 76 u32 intrinsic gas
@@ -44,10 +46,10 @@ const XR_SEEN_KID = 252;     // u32
 const XR_F_HOT = 1;          // the hot shape (af_shape's and hd_ft_admit's)
 const XR_F_SENDER = 2;       // the sender was recovered
 const XR_F_ADMIT = 4;        // admitted
-const XR_K_SHIFT = 4;        // flags bits 4-7: the hot kind
-const XR_K_TRANSFER = 1;     // transfer(to, amount)
-const XR_K_MEMO = 2;         // transferWithMemo(to, amount, memo)
-const XR_CD_SHIFT = 16;      // flags bits 16-27: the calldata's offset in the raw bytes (memo = raw + off + 68)
+const XR_K_SHIFT = 4;        // flags bits 4-7: which hot call
+const XR_K_TRANSFER = 1;     // transfer(to, amount): 0xa9059cbb, 68 bytes of calldata
+const XR_K_MEMO = 2;         // transferWithMemo(to, amount, memo): 0x95777d59, 100 bytes
+const XR_CD_SHIFT = 16;      // flags bits 16-27: the calldata's offset in the raw bytes
 const XR_NOIDX = 4294967295;
 const XR_NOCOL = 65535;
 

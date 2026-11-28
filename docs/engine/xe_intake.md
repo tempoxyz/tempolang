@@ -72,6 +72,25 @@ busy phase; shares of each process's samples):
 - Validator's recovery workers: generated code 44-49% (they recover again what the front worker recovered,
   on the fallback path), encoders ~15% (re-encoding the signing payload), decode 5-6%.
 
+Intake's stages on the same box (scripts/engine/decode_bench.sh CPU=0 SYS=1 and admit_bench.sh CPU=0,
+N=20000 / 40000, RUNS=7, 3 rounds; tempolang 8e72567f; best ns/tx, rounds within 1%):
+
+| Stage (node code) | ns/tx |
+|---|---|
+| HTTP head / JSON parse / hex (514 digits) | 713 / 852 / 1,120 |
+| tx hash (keccak) / RLP decode / signing hash (re-encode + keccak) / replay hash | 385 / 345 / 884 / 488 |
+| answer | 401 |
+| sender recovery: scalar / batched 8 / 64 / 256 | 29,190 / 7,863 / 7,396 / 7,340 |
+| one request through the front worker's code, batch 256 (pipeline_b256) | 13,495 |
+| syscalls per request over TCP loopback (est.) | 10,242 |
+| admission in the mempool process, the worker's precompute used (vr_fr_one: ring_pre) / not used | 1,791 / 3,802 |
+| admission with scalar recovery (pl_admit, a tx with no worker) | 33,560 |
+
+So userspace intake today is ~12.5 us/tx in the front worker (5.2 of byte loops and hashes, 7.3 of recovery)
+plus ~1.8 in admission, before the consensus side classifies and decodes again; the 10 us userspace target is
+byte loops 5.2 -> 1.5, hashes 1.8 -> 0.35 (8-way), admission 1.8 -> 0.5, recovery 7.3 (GLV, wNAF and big G
+tables already; the crypto's to cut further).
+
 What it says for xe: intake and admission are two thirds of the node's CPU (58 of 87 us/tx at the defaults)
 and the largest single item is the front workers' 40 us/tx, of which ~13 us is system time and ~9 us
 recovery. The 10 us target needs (1) far fewer syscalls per request (txgen sends one transaction per POST:
@@ -114,7 +133,7 @@ slot's line for the nonce insert; admission prefetches it into the executing cor
 | 0 | 4 | 4 | recip_idx: the recipient's account index, or 0xFFFFFFFF | A |
 | 0 | 8 | 2 | token_col: the hot TIP-20's balance column, or 0xFFFF (the general tier) | A |
 | 0 | 10 | 2 | fee_col: the fee token's column | A |
-| 0 | 12 | 4 | flags: bit 0 hot shape, bit 1 sender recovered, bit 2 admitted, bits 8-15 the refusal code | F, A |
+| 0 | 12 | 4 | flags: bit 0 hot shape, bit 1 sender recovered, bit 2 admitted; bits 4-7 the hot kind (1 transfer, 2 transferWithMemo); bits 8-15 the refusal code; bits 16-27 the calldata's offset in the raw bytes (a memo is the 32 bytes at raw + offset + 68, read only by the sealer for its event) | F, A |
 | 0 | 16 | 8 | gas_limit | F |
 | 0 | 24 | 8 | valid_before | F |
 | 0 | 32 | 8 | max_fee_per_gas (the hot shape requires < 2^64) | F |
@@ -142,8 +161,9 @@ filled yet runs the general tier. Admission's reads of committed balances and th
 kernel's writers and are advisory: the kernel checks everything again.
 
 The hot shape is the intersection of af_shape's (node/adm_fast.tl) and hd_ft_admit's (node/handler_ft.tl):
-a 0x76 transaction with the chain's id, one call to a TIP-20 address with 68 bytes of calldata starting with
-transfer's selector, value 0, no access list, no authorization list, no key authorization, no fee payer, fee
+a 0x76 transaction with the chain's id, one call to a TIP-20 address with either transfer's calldata (68
+bytes, 0xa9059cbb) or transferWithMemo's (100 bytes, 0x95777d59: 55.5% of the public mix; the state change is
+a transfer's, the memo only reaches the event), value 0, no access list, no authorization list, no key authorization, no fee payer, fee
 token pathUSD, nonce key 2^256-1 (expiring), a plain secp256k1 signature, and fees and amount within the
 widths above. A transaction outside it keeps flags bit 0 clear and runs the general tier (today's exec path).
 
