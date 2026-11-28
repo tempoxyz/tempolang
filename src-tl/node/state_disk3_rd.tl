@@ -79,6 +79,14 @@ var d3r_kslot: u64;          // the current read: 1 a slot, 0 an account
 var d3r_n_wait: u64;         // pins that waited for the stager
 var d3r_n_lag: u64;          // misses answered from a view behind the pinned epoch
 var d3r_k_lag: [u8; 16] = "TL_D3R_LAG=";
+var d3r_n_pin: u64;          // pins (a line of the counters every 262144)
+var d3r_m: [u8; 24] = "state_disk3: rd lag=";
+var d3r_m1: [u8; 8] = " pins=";
+var d3r_m2: [u8; 8] = " reads=";
+var d3r_m3: [u8; 8] = " misses=";
+var d3r_m4: [u8; 8] = " repins=";
+var d3r_m5: [u8; 8] = " waits=";
+var d3r_m6: [u8; 8] = " lagged=";
 var d3r_inblk: u64;
 var d3r_wp: u64;
 var d3r_ab: u64;
@@ -150,6 +158,10 @@ var d3r_n_hs1: u64;
 fn d3r_pin() -> u64 {
     let ev = v3t_rd_epoch();
     d3r_ev = ev;
+    d3r_n_pin = wadd(d3r_n_pin, 1);
+    if (d3r_n_pin & 262143) == 0 {
+        d3r_line();
+    }
     if d3r_lag == 1 {
         // no wait: the view moves on only to what the stager finalized
         d3r_lag_view(0);
@@ -165,6 +177,29 @@ fn d3r_pin() -> u64 {
         d3r_vev = wadd(ev, 1);
     }
     return ev;
+}
+
+// "state_disk3: rd lag= pins= reads= misses= repins= waits= lagged=" (the
+// mempool process's own line, every 262144 pins: waits are pins that
+// waited for the stager, lagged the misses a view behind the pinned epoch
+// answered).
+fn d3r_line() -> u64 {
+    d3_say(bufaddr(d3r_m), 24);
+    put_num(d3r_lag);
+    d3_say(bufaddr(d3r_m1), 8);
+    put_num(d3r_n_pin);
+    d3_say(bufaddr(d3r_m2), 8);
+    put_num(d3r_n_reads);
+    d3_say(bufaddr(d3r_m3), 8);
+    put_num(d3r_n_miss);
+    d3_say(bufaddr(d3r_m4), 8);
+    put_num(d3r_n_repin);
+    d3_say(bufaddr(d3r_m5), 8);
+    put_num(d3r_n_wait);
+    d3_say(bufaddr(d3r_m6), 8);
+    put_num(d3r_n_lag);
+    put(10);
+    return flush();
 }
 
 // TL_D3R_LAG: the store view moved on to the stager's newest when it

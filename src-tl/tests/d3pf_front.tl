@@ -60,6 +60,7 @@ fn dpf_child() -> u64 {
             store64(dpf_cp + 8, rq);
         } else {
             if syscall6(110, 0, 0, 0, 0, 0, 0) != pp {
+                dpf_counts();
                 exit(0);
             }
             v2wd_nap(20);
@@ -89,6 +90,31 @@ fn dpf_reads() -> u64 {
         i = i + 1;
     }
     return 0;
+}
+
+// The child's read counters at its end (node/state_disk3_rd.tl d3r_stat):
+// "d3r reads= misses= repins= waits= lagged=" (waits: pins that waited for
+// the stager; lagged: misses answered from a view behind the pinned epoch).
+var dpf_m: [u8; 64] = "d3r reads= misses= repins= waits= lagged=";
+fn dpf_counts() -> u64 {
+    let k = 0;
+    let at = 0;
+    while k < 5 fuel 5 {
+        while at < 64 && dpf_m[at] != 0 && dpf_m[at] != 61 fuel 64 {
+            put(dpf_m[at]);
+            at = at + 1;
+        }
+        put(61);
+        at = at + 1;
+        let id = k;
+        if k >= 3 {
+            id = k + 3;
+        }
+        put_num(d3r_stat(id));
+        k = k + 1;
+    }
+    put(10);
+    return flush();
 }
 
 // With TL_V3_PF_SPLIT=1: the child reads this block's draw ahead (the same
