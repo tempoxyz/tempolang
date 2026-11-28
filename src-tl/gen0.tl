@@ -1278,6 +1278,9 @@ fn g0_ckswap() -> u64 {
     let o = 0;
     while o < n_ops fuel MAX_OPS {
         g0_oprsv(o);
+        if n_nd != 0 {
+            g0_fpname(o);
+        }
         g_errors(op_body[o]);
         o = o + 1;
     }
@@ -5996,6 +5999,7 @@ fn g0_node() -> u64 {
     if g0_hasck {
         g0_uf(2);
     }
+    g0_fpemit();
     g0_n(31);
     return 0;
 }
@@ -10259,4 +10263,838 @@ fn g0_mod(a: u64, b: u64) -> u64 {
         fail(K_LIMIT, 0);
     }
     return a % b;
+}
+
+// ---- footprints (docs/HILLCLIMB.md 3.1, "Implemented: footprint") ----
+// For every op of a node-bound program, gen0 emits (inside the node
+// bindings, after P_slot) P_fp_OP(c20, a, out, sl): the op's depth-0
+// storage keys, the cells whose keys are its parameters and constants,
+// each with its algebra, as gen0's own reading of the checked op gives
+// it, and P_fp(op, c20, a, out, sl), P_fpd(op), P_FP_MAX, P_FPD_OP. An
+// entry is 128 bytes at out: the 32-byte slot (P_slot's, when sl != 0;
+// else zero), the 20-byte account (c20, or an account cell's key), the
+// flags word at 56 and the key words, big-endian, at 64 and 96. Flags:
+// bits 0..1 the class, per (op, cell): 1 read (the op writes it nowhere),
+// 2 additive (written only by += and -=, read only by monotone requires:
+// lhs <= rhs, <, >=, > whose sides are sums, differences, products and
+// quotients the cell enters in one direction), 3 exact (anything else: a
+// write by =, a read in a let, an if, a value, a key, a non-monotone
+// require, or a field of a packed word written); 4 a require needs the
+// cell at least something (a lower window), 32 at most something (an
+// upper window); 8 written; 16 the binding goes through the node's host
+// (node slot C = N host LD ST: where the node keeps its delta windows);
+// 64 and 128 the first and second key is an address;
+// bits 8..15 and 16..23 the parameter + 1 of each key (0: a constant or
+// none); bits 32..63 the binding's word id (one per storage word family:
+// cells packed in one word share it). P_FPD_OP is the depth: 0 when the
+// entries are every key the op may touch, d when some key needs d cell
+// reads first (those keys are not entries), 255 when no fixed number of
+// reads reaches them (a loop's element, a walk's cursor, a record, string
+// or list cell, or more than G0_FPN keys). Transient cells, ghosts and
+// inputs are not storage the op owns and have no entries.
+const G0_FPN = 48;
+const G0_FPU_RG = 1;
+const G0_FPU_RO = 2;
+const G0_FPU_WD = 4;
+const G0_FPU_WS = 8;
+const G0_FPU_UP = 16;
+const G0_FPU_DN = 32;
+var g0_fps: [u64; 48];
+var g0_fp0: [u64; 48];
+var g0_fp1: [u64; 48];
+@capacity(G0_FPN, drop) var g0_fpn: u64;
+var g0_fpu: [u64; MAX_STATES];
+var g0_fpd: u64;
+var g0_fpx: u64;
+var g0_fpo: u64;
+// the op's parameters no key may name (bit p): a loop's element, a walk's cursor
+var g0_fpum: u64;
+// the require atom whose reads are being noted (NIL: none)
+var g0_fpat: u64;
+var g0_fpmx: u64;
+var g0_fpt: [u8; 1904] = "\n// ---- footprints (gen0, docs/HILLCLIMB.md 3.1): each op's depth-0 storage\n// keys, an entry of 128 bytes at out: the slot (32 bytes, zero unless sl),\n// the account (20), flags (a u64 at 56: class 1 read, 2 additive, 3 exact;\n// 4 and 32 a require's lower and upper window on it; 8 written; 16 through\n// a host; 64 and 128 an address key; each key's parameter + 1 at bits 8\n// and 16; the binding's word id from bit 32) and the key words\n// (big-endian, at 64 and 96). $_FPD_OP: the\n// depth (0 every key; d keys after d reads are left out; 255 no fixed depth).\n// Ops of one footprint share the first one's $_fp_OP; one with none has none.\n@span(out, 128, c20, 20, k0, 32, k1, 32) fn $_fpk(out: u64, c20: u64, sl: u64, s: u64, k0: u64, k1: u64, f: u64) -> u64 {\n    w_to_be(out, 64, k0);\n    w_to_be(out, 96, k1);\n    hd_zero(out, 32);\n    hd_copy(out + 32, c20, 20);\n    hd_zero(out + 52, 4);\n    store64(out + 56, f);\n~    if s == ~ {\n        // an account cell: slot N of the account its key names\n        hd_copy(out + 32, out + 76, 20);\n        hd_zero(out + 96, 32);\n        if sl != 0 {\n            hd_u64_32(out, ~);\n        }\n        return 0;\n    }\n~    if sl != 0 {\n        hd_copy(out, $_slot(s, k0, k1), 32);\n    }\n    return 0;\n}\n~\nconst $_FPD_~ = ~;\n~@span(c20, 20, a, 256, out, ~) fn $_fp_~(c20: u64, a: u64, out: u64, sl: u64) -> u64 {\n~    let w = $_ws();\n~    $_fpk(out~ + ~, c20, sl, ~);\n~    return ~;\n}\n~\nconst $_FP_MAX = ~;\n\n// The footprint of op op (ops of one footprint share a function).\n@span(c20, 20, a, 256, out, ~) fn $_fp(op: u64, c20: u64, a: u64, out: u64, sl: u64) -> u64 {\n~    if op == ~ {\n        return $_fp_~(c20, a, out, sl);\n    }\n~    return 0;\n}\n\n@total fn $_fpd(op: u64) -> u64 {\n~ {\n        return $_FPD_~;\n    }\n~    return 255;\n}\n~gen0: line ~: op `~` is named as the footprint function of another op in the module it generates ($_fp_OP): rename it\n~";
+var g0_fptk: [u64; 32];
+
+// Fragment k of g0_fpt ('~'-separated, '$' the prefix).
+fn g0_fpf(k: u64) -> u64 {
+    if g0_fptk[0] == 0 {
+        let i = 0;
+        let n = 1;
+        while i < 1904 && g0_fpt[i] != 0 && n < 32 fuel 1904 {
+            if g0_fpt[i] == '~' {
+                g0_fptk[n] = i + 1;
+                n = n + 1;
+            }
+            i = i + 1;
+        }
+        if i >= 1904 {
+            fail(K_LIMIT, 0);
+        }
+        g0_fptk[0] = 1;
+    }
+    let p = 0;
+    if k > 0 && k < 32 {
+        p = g0_fptk[k];
+    }
+    while p < 1904 && g0_fpt[p] != '~' && g0_fpt[p] != 0 fuel 1904 {
+        if g0_fpt[p] == '$' {
+            g0_pre();
+        } else {
+            put(g0_fpt[p]);
+        }
+        p = p + 1;
+    }
+    if p >= 1904 {
+        fail(K_LIMIT, 0);
+    }
+    return 0;
+}
+
+// What an access of state s is to a footprint: 0 not storage the op owns
+// (a ghost, an input, a fork flag, a transient word), 1 a slot P_slot
+// names, 2 an account cell (slot N of the account its key names), 3 a
+// cell whose words the node reads through other means (a record, a
+// string, a list, a record view or a model cell).
+fn g0_fpkind(s: u64) -> u64 {
+    if s >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    if g0_sa[s] != 0 {
+        return 2;
+    }
+    if g0_sb[s] != 1 {
+        if g0_sb[s] >= 5 {
+            return 3;
+        }
+        return 0;
+    }
+    if g0_st[s] != 0 {
+        return 0;
+    }
+    if g0_slst[s] != 0 || g0_sstr[s] != 0 || g0_rc[s] != 0 {
+        return 3;
+    }
+    return 1;
+}
+
+// Whether parameter p of op g0_fpo is no key a footprint can name: past
+// its parameters, an array or a loop's element, or a walk's cursor.
+fn g0_fpunk(p: u64) -> u64 {
+    if p >= g0_at_op_np(g0_fpo) || p >= 64 {
+        return 1;
+    }
+    if g0_at_pa_role(g0_add(g0_at_op_p0(g0_fpo), p)) != 0 || ((g0_fpum >> p) & 1) != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+@total fn g0_fpmax2(a: u64, b: u64) -> u64 {
+    if a == NIL || b == NIL {
+        return NIL;
+    }
+    if a > b {
+        return a;
+    }
+    return b;
+}
+
+// Notes an access of cell s at key codes k0, k1 (at depth d: the reads
+// its keys need first; NIL none fixed) with use u (0: a read in require
+// atom g0_fpat, its use from the atom's direction in s).
+fn g0_fpacc(s: u64, k0: u64, k1: u64, d: u64, u: u64) -> u64 {
+    if s >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    if u == 0 {
+        let dir = g0_fpadir(g0_fpat, s);
+        if dir == 1 {
+            u = G0_FPU_RG | G0_FPU_UP;
+        } else if dir == 2 {
+            u = G0_FPU_RG | G0_FPU_DN;
+        } else if dir == 0 {
+            u = G0_FPU_RG;
+        } else {
+            u = G0_FPU_RO;
+        }
+    }
+    g0_fpu[s] = g0_fpu[s] | u;
+    let kd = g0_fpkind(s);
+    if kd == 0 {
+        return 0;
+    }
+    if kd == 3 || d == NIL {
+        g0_fpx = 1;
+        return 0;
+    }
+    if d > 0 {
+        if d > g0_fpd {
+            g0_fpd = d;
+        }
+        return 0;
+    }
+    let i = 0;
+    while i < g0_fpn fuel 48 {
+        if g0_fps[i] == s && g0_fp0[i] == k0 && g0_fp1[i] == k1 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    if g0_fpn >= G0_FPN {
+        g0_fpx = 1;
+        return 0;
+    }
+    g0_fps[g0_fpn] = s;
+    g0_fp0[g0_fpn] = k0;
+    g0_fp1[g0_fpn] = k1;
+    g0_fpn = g0_fpn + 1;
+    return 0;
+}
+
+// The depth of key code k (0: a parameter, a constant or none; d + 1: a
+// cell read at depth d; NIL: no fixed depth), noting the reads it makes.
+fn g0_fpkey(k: u64) -> u64 {
+    return g0_fpkey_d(ASM_MAX_DEPTH, k);
+}
+
+// g0_fpkey with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g0_fpkey_d(dep: u64, k: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    if k == NO_KEY || (k >= KEY_CONST && k < KEY_CELL) {
+        return 0;
+    }
+    if k < KEY_CONST {
+        if g0_fpunk(k) {
+            return NIL;
+        }
+        return 0;
+    }
+    if k < KEY_CELL {
+        return 0;
+    }
+    if k < KEY_SCALAR {
+        let c = k - KEY_CELL;
+        let d = 0;
+        if g0_fpunk(c & 7) {
+            d = NIL;
+        }
+        g0_fpacc(c >> 3, c & 7, NO_KEY, d, G0_FPU_RO);
+        if d == NIL {
+            return NIL;
+        }
+        return 1;
+    }
+    if k < KEY_NODE {
+        g0_fpacc(k - KEY_SCALAR, NO_KEY, NO_KEY, 0, G0_FPU_RO);
+        return 1;
+    }
+    let n = k - KEY_NODE;
+    let d = g0_fpmax2(g0_fpkey_d(dep - 1, g0_at_kn_k0(n)), g0_fpkey_d(dep - 1, g0_at_kn_k1(n)));
+    g0_fpacc(g0_at_kn_st(n), g0_at_kn_k0(n), g0_at_kn_k1(n), d, G0_FPU_RO);
+    // past ASM_MAX_DEPTH reads no fixed depth is kept anyway (255)
+    if d == NIL || d >= ASM_MAX_DEPTH {
+        return NIL;
+    }
+    return d + 1;
+}
+
+// Notes the reads of expression id with use u.
+fn g0_fpexp(id: u64, u: u64) -> u64 {
+    return g0_fpexp_d(ASM_MAX_DEPTH, id, u);
+}
+
+// g0_fpexp with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g0_fpexp_d(dep: u64, id: u64, u: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    let k = g0_at_ek(id);
+    if k == 3 {
+        return g0_fpacc(g0_at_e_a(id), NO_KEY, NO_KEY, 0, u);
+    }
+    if k == 4 {
+        let d = g0_fpmax2(g0_fpkey(g0_at_e_b(id)), g0_fpkey(g0_at_e_c(id)));
+        return g0_fpacc(g0_at_e_a(id), g0_at_e_b(id), g0_at_e_c(id), d, u);
+    }
+    if k == 9 || k == 10 {
+        return g0_fpexp_d(dep - 1, g0_at_e_a(id), u);
+    }
+    if k == 5 || k == 6 || k == 11 || k == 12 {
+        g0_fpexp_d(dep - 1, g0_at_e_a(id), u);
+        return g0_fpexp_d(dep - 1, g0_at_e_b(id), u);
+    }
+    return 0;
+}
+
+// Whether key code k reads state s.
+fn g0_fpkr(k: u64, s: u64) -> u64 {
+    return g0_fpkr_d(ASM_MAX_DEPTH, k, s);
+}
+
+// g0_fpkr with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g0_fpkr_d(dep: u64, k: u64, s: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    if k < KEY_CELL || k == NO_KEY {
+        return 0;
+    }
+    if k < KEY_SCALAR {
+        return ((k - KEY_CELL) >> 3) == s;
+    }
+    if k < KEY_NODE {
+        return k - KEY_SCALAR == s;
+    }
+    let n = k - KEY_NODE;
+    if g0_at_kn_st(n) == s {
+        return 1;
+    }
+    return g0_fpkr_d(dep - 1, g0_at_kn_k0(n), s) || g0_fpkr_d(dep - 1, g0_at_kn_k1(n), s);
+}
+
+// Two directions combined: 0 none, 1 up, 2 down, 3 neither.
+@total fn g0_fpcomb(a: u64, b: u64) -> u64 {
+    if a == 0 {
+        return b;
+    }
+    if b == 0 || a == b {
+        return a;
+    }
+    return 3;
+}
+
+@total fn g0_fpneg(a: u64) -> u64 {
+    if a == 1 {
+        return 2;
+    }
+    if a == 2 {
+        return 1;
+    }
+    return a;
+}
+
+// The direction expression id moves in as cell s grows (values are
+// unsigned and the checker proved no step wraps): 0 it does not read s,
+// 1 up, 2 down, 3 neither (or s is a key).
+fn g0_fpm(id: u64, s: u64) -> u64 {
+    return g0_fpm_d(ASM_MAX_DEPTH, id, s);
+}
+
+// g0_fpm with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g0_fpm_d(dep: u64, id: u64, s: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    let k = g0_at_ek(id);
+    if k == 3 {
+        return g0_at_e_a(id) == s;
+    }
+    if k == 4 {
+        if g0_fpkr(g0_at_e_b(id), s) || g0_fpkr(g0_at_e_c(id), s) {
+            return 3;
+        }
+        return g0_at_e_a(id) == s;
+    }
+    if k == 9 || k == 10 {
+        return g0_fpm_d(dep - 1, g0_at_e_a(id), s);
+    }
+    if k == 5 || k == 11 {
+        return g0_fpcomb(g0_fpm_d(dep - 1, g0_at_e_a(id), s), g0_fpm_d(dep - 1, g0_at_e_b(id), s));
+    }
+    if k == 6 || k == 12 {
+        return g0_fpcomb(g0_fpm_d(dep - 1, g0_at_e_a(id), s), g0_fpneg(g0_fpm_d(dep - 1, g0_at_e_b(id), s)));
+    }
+    return 0;
+}
+
+// The direction require atom t holds in as cell s grows: 1 it keeps
+// holding when s grows (a lower window), 2 when s shrinks (an upper
+// window), 0 it does not read s, 3 neither (an equality, or s on both
+// sides in opposite senses).
+fn g0_fpadir(t: u64, s: u64) -> u64 {
+    if t == NIL || g0_at_ak(t) == 1 {
+        return 3;
+    }
+    let l = g0_fpm(g0_at_a_y(t), s);
+    let r = g0_fpm(g0_at_a_z(t), s);
+    let op = g0_at_a_x(t);
+    if op == 0 || op == 1 {
+        return g0_fpcomb(g0_fpneg(l), r);
+    }
+    if op == 2 || op == 3 {
+        return g0_fpcomb(l, g0_fpneg(r));
+    }
+    if l == 0 && r == 0 {
+        return 0;
+    }
+    return 3;
+}
+
+// Notes every access of the statements from s.
+fn g0_fpblk(s: u64) -> u64 {
+    return g0_fpblk_d(ASM_MAX_DEPTH, s);
+}
+
+// The require atoms i .. i + n of a statement read with use u (0: each
+// atom's direction, g0_fpat).
+fn g0_fpatoms(i: u64, n: u64, u: u64) -> u64 {
+    let e = g0_add(i, n);
+    let fa = 0;
+    while fa < MAX_ATOMS && i < e fuel MAX_ATOMS {
+        fa = fa + 1;
+        if g0_at_ak(i) != 1 {
+            if u == 0 {
+                g0_fpat = i;
+            }
+            g0_fpexp(g0_at_a_y(i), u);
+            g0_fpexp(g0_at_a_z(i), u);
+            if u == 0 {
+                g0_fpat = NIL;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// g0_fpblk with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g0_fpblk_d(dep: u64, s: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    let fk = 0;
+    while fk < MAX_STMTS && s != NIL fuel MAX_STMTS {
+        fk = fk + 1;
+        let k = g0_at_sk(s);
+        if k == 0 {
+            g0_fpatoms(g0_at_s_a(s), g0_at_s_b(s), 0);
+        } else if k == 1 {
+            g0_fpexp(g0_at_s_b(s), G0_FPU_RO);
+        } else if k == 2 {
+            g0_fpexp(g0_at_s_f(s), G0_FPU_RO);
+            let k0 = NO_KEY;
+            let k1 = NO_KEY;
+            let d = 0;
+            if g0_at_s_a(s) != 0 {
+                k0 = g0_at_s_c(s);
+                k1 = g0_at_s_d(s);
+                d = g0_fpmax2(g0_fpkey(k0), g0_fpkey(k1));
+            }
+            let u = G0_FPU_WS;
+            if g0_at_s_e(s) != 0 {
+                u = G0_FPU_WD;
+            }
+            g0_fpacc(g0_at_s_b(s), k0, k1, d, u);
+        } else if k == 3 {
+            g0_fpatoms(g0_at_s_a(s), g0_at_s_b(s), G0_FPU_RO);
+            g0_fpblk_d(dep - 1, g0_at_s_c(s));
+            if g0_at_s_d(s) != NIL {
+                g0_fpblk_d(dep - 1, g0_at_s_d(s));
+            }
+        } else if k == 4 && g0_at_s_b(s) == NIL {
+            // a walk: its cursor (a parameter) takes cells' values
+            let c = g0_at_s_a(s);
+            if c < 64 {
+                g0_fpum = g0_fpum | (1 << c);
+            }
+            g0_fpx = 1;
+            g0_fpexp(g0_at_s_wh(s), G0_FPU_RO);
+            g0_fpblk_d(dep - 1, g0_at_s_c(s));
+            let wn = g0_at_s_wn(s);
+            if g0_at_st_kind(wn) == 0 {
+                g0_fpacc(wn, NO_KEY, NO_KEY, 0, G0_FPU_RO);
+            } else {
+                g0_fpacc(wn, c, NO_KEY, NIL, G0_FPU_RO);
+            }
+        } else if k == 4 {
+            g0_fpblk_d(dep - 1, g0_at_s_c(s));
+        }
+        s = g0_at_s_next(s);
+    }
+    return 0;
+}
+
+// The flags of entry i of the op just read (g0_fpblk).
+fn g0_fpflags(i: u64) -> u64 {
+    if i >= G0_FPN {
+        fail(K_LIMIT, 0);
+    }
+    let s = g0_fps[i];
+    if s >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    let u = g0_fpu[s];
+    let f = 1;
+    if (u & (G0_FPU_WD | G0_FPU_WS)) != 0 {
+        f = 3;
+        if (u & (G0_FPU_WS | G0_FPU_RO)) == 0 && g0_sw[s] == 0 && g0_sp[s] == 0 {
+            f = 2;
+        }
+        f = f | 8;
+    }
+    if (f & 3) != 3 && (u & G0_FPU_RO) == 0 && (u & G0_FPU_UP) != 0 {
+        f = f | 4;
+    }
+    if (f & 3) != 3 && (u & G0_FPU_RO) == 0 && (u & G0_FPU_DN) != 0 {
+        f = f | 32;
+    }
+    if g0_shl[s] != 0 {
+        f = f | 16;
+    }
+    if st_kind[s] >= 1 && st_k0ty[s] == 0 {
+        f = f | 64;
+    }
+    if st_kind[s] == 2 && st_k1ty[s] == 0 {
+        f = f | 128;
+    }
+    let k0 = g0_fp0[i];
+    let k1 = g0_fp1[i];
+    if k0 < 64 {
+        f = f | ((k0 + 1) << 8);
+    }
+    if k1 < 64 {
+        f = f | ((k1 + 1) << 16);
+    }
+    return f | (g0_fpwid(s) << 32);
+}
+
+@total fn g0_fph(h: u64, v: u64) -> u64 {
+    h = (wmul(h, 33) ^ (v & 4294967295)) & 4294967295;
+    return (wmul(h, 33) ^ (v >> 32)) & 4294967295;
+}
+
+// The word id of state s's binding: one per storage word family (the
+// binding's kind, slot, inner and word offsets and key types; packed
+// cells of one word share it).
+fn g0_fpwid(s: u64) -> u64 {
+    if s >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    let h = g0_fph(2166136261, g0_fpkind(s));
+    if g0_sd[s] != 0 {
+        h = g0_fph(h, 1);
+    } else {
+        h = g0_fph(h, 2);
+        h = g0_fph(h, g0_slotnum(g0_sv[s]));
+    }
+    h = g0_fph(h, st_kind[s]);
+    h = g0_fph(h, st_k0ty[s]);
+    h = g0_fph(h, st_k1ty[s]);
+    h = g0_fph(h, g0_sin[s]);
+    h = g0_fph(h, g0_sk[s]);
+    h = g0_fph(h, g0_svec[s]);
+    if h == 0 {
+        h = 1;
+    }
+    return h;
+}
+
+// The location of key code k of an entry: a parameter, a constant or the
+// zero word.
+fn g0_fploc(k: u64) -> u64 {
+    if k < 64 {
+        return g0_loc(G0_ARG + k);
+    }
+    if k >= KEY_CONST && k < KEY_CELL {
+        return g0_loc(G0_C0 + k - KEY_CONST);
+    }
+    return g0_loc(0);
+}
+
+// Exits 4 when a node-bound program's op name starts with fp_ (its P_fp_
+// name could be another op's footprint function), before any output.
+fn g0_fpname(o: u64) -> u64 {
+    if o >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    let s = op_s[o];
+    let e = op_e[o];
+    if e > s && e - s > 3 && g0_at_src(s) == 'f' && g0_at_src(s + 1) == 'p' && g0_at_src(s + 2) == '_' {
+        n_out = 0;
+        g0_fpf(28);
+        put_num(op_line[o]);
+        g0_fpf(29);
+        put_src(s, e);
+        g0_fpf(30);
+        tlc_eflush();
+        exit(4);
+    }
+    return 0;
+}
+
+// Whether a key code's location is the scratch's (a constant or none).
+@total fn g0_fpw(k: u64) -> u64 {
+    return k >= 64;
+}
+
+// Marks the cursors of the walks from statement s (parameters a cell
+// sets: no key of them has a fixed depth).
+fn g0_fpwalks(s: u64) -> u64 {
+    return g0_fpwalks_d(ASM_MAX_DEPTH, s);
+}
+
+// g0_fpwalks with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(ASM_MAX_DEPTH) fn g0_fpwalks_d(dep: u64, s: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    let fk = 0;
+    while fk < MAX_STMTS && s != NIL fuel MAX_STMTS {
+        fk = fk + 1;
+        let k = g0_at_sk(s);
+        let c = g0_at_s_a(s);
+        if k == 4 && g0_at_s_b(s) == NIL && c < 64 {
+            g0_fpum = g0_fpum | (1 << c);
+        }
+        if k == 3 {
+            g0_fpwalks_d(dep - 1, g0_at_s_c(s));
+            if g0_at_s_d(s) != NIL {
+                g0_fpwalks_d(dep - 1, g0_at_s_d(s));
+            }
+        }
+        if k == 4 {
+            g0_fpwalks_d(dep - 1, g0_at_s_c(s));
+        }
+        s = g0_at_s_next(s);
+    }
+    return 0;
+}
+
+// v as 0x and 16 hex digits (an entry's flags: the word id, then the
+// keys' parameters and the class bits, readable in place).
+fn g0_fphex(v: u64) -> u64 {
+    put('0');
+    put('x');
+    let i = 0;
+    while i < 16 fuel 16 {
+        let d = (v >> (60 - 4 * i)) & 15;
+        if d < 10 {
+            put('0' + d);
+        } else {
+            put('a' + d - 10);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Every op's entries (g0_fpcomp), in a pool: op o's are g0_fpb[o] ..
+// g0_fpb[o] + g0_fpk[o], its depth g0_fpdd[o]; g0_fpcn[o] the first op of
+// the same entries (whose function o shares).
+const G0_FPP = 8192;
+var g0_fpqs: [u64; 8192];
+var g0_fpq0: [u64; 8192];
+var g0_fpq1: [u64; 8192];
+var g0_fpqf: [u64; 8192];
+@capacity(G0_FPP, fatal) var g0_fpqn: u64;
+var g0_fpb: [u64; MAX_OPS];
+var g0_fpk: [u64; MAX_OPS];
+var g0_fpdd: [u64; MAX_OPS];
+var g0_fpcn: [u64; MAX_OPS];
+
+// Op o's entries and depth into the pool.
+fn g0_fpcomp(o: u64) -> u64 {
+    g0_fpo = o;
+    g0_fpn = 0;
+    g0_fpd = 0;
+    g0_fpx = 0;
+    g0_fpum = 0;
+    g0_fpat = NIL;
+    let i = 0;
+    while i < n_states fuel MAX_STATES {
+        g0_fpu[i] = 0;
+        i = i + 1;
+    }
+    g0_fpwalks(op_body[o]);
+    g0_fpblk(op_body[o]);
+    let d = g0_fpd;
+    if g0_fpx != 0 || d > 254 {
+        d = 255;
+    }
+    g0_fpdd[o] = d;
+    g0_fpb[o] = g0_fpqn;
+    g0_fpk[o] = g0_fpn;
+    if g0_fpn > g0_fpmx {
+        g0_fpmx = g0_fpn;
+    }
+    i = 0;
+    while i < g0_fpn fuel 48 {
+        if g0_fpqn >= G0_FPP {
+            g0_nbad();
+        }
+        g0_fpqs[g0_fpqn] = g0_fps[i];
+        g0_fpq0[g0_fpqn] = g0_fp0[i];
+        g0_fpq1[g0_fpqn] = g0_fp1[i];
+        g0_fpqf[g0_fpqn] = g0_fpflags(i);
+        g0_fpqn = g0_fpqn + 1;
+        i = i + 1;
+    }
+    // the first op of the same entries
+    g0_fpcn[o] = o;
+    let p = 0;
+    while p < o && g0_fpn > 0 fuel MAX_OPS {
+        if g0_fpcn[p] == p && g0_fpsame(p, o) {
+            g0_fpcn[o] = p;
+            return 0;
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+// Whether ops p and o have the same entries.
+fn g0_fpsame(p: u64, o: u64) -> u64 {
+    if p >= MAX_OPS || o >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    let n = g0_fpk[o];
+    if g0_fpk[p] != n {
+        return 0;
+    }
+    let i = 0;
+    while i < n && i < G0_FPN fuel 48 {
+        let x = g0_add(g0_fpb[p], i);
+        let y = g0_add(g0_fpb[o], i);
+        if g0_fpq_at(0, x) != g0_fpq_at(0, y) || g0_fpq_at(1, x) != g0_fpq_at(1, y) || g0_fpq_at(2, x) != g0_fpq_at(2, y) || g0_fpq_at(3, x) != g0_fpq_at(3, y) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// Pool entry x's state (w 0), keys (1, 2) or flags (3), x checked against
+// the pool's G0_FPP entries.
+fn g0_fpq_at(w: u64, x: u64) -> u64 {
+    if x >= G0_FPP {
+        fail(K_LIMIT, 0);
+    }
+    if w == 0 {
+        return g0_fpqs[x];
+    }
+    if w == 1 {
+        return g0_fpq0[x];
+    }
+    if w == 2 {
+        return g0_fpq1[x];
+    }
+    return g0_fpqf[x];
+}
+
+// Op o's footprint function (o the first of its entries, which it has).
+fn g0_fpfun(o: u64) -> u64 {
+    if o >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    let n = g0_fpk[o];
+    let b = g0_fpb[o];
+    g0_fpf(8);
+    put_num(128 * n);
+    g0_fpf(9);
+    put_src(op_s[o], op_e[o]);
+    g0_fpf(10);
+    let uw = 0;
+    let i = 0;
+    while i < n && i < G0_FPN fuel 48 {
+        if g0_fpw(g0_fpq_at(1, g0_add(b, i))) || g0_fpw(g0_fpq_at(2, g0_add(b, i))) {
+            uw = 1;
+        }
+        i = i + 1;
+    }
+    if uw {
+        g0_fpf(11);
+    }
+    i = 0;
+    while i < n && i < G0_FPN fuel 48 {
+        let x = g0_add(b, i);
+        g0_fpf(12);
+        if i > 0 {
+            g0_fpf(13);
+            put_num(128 * i);
+        }
+        g0_fpf(14);
+        put_num(g0_fpq_at(0, x));
+        put(',');
+        put(' ');
+        g0_fploc(g0_fpq_at(1, x));
+        put(',');
+        put(' ');
+        g0_fploc(g0_fpq_at(2, x));
+        put(',');
+        put(' ');
+        g0_fphex(g0_fpq_at(3, x));
+        g0_fpf(15);
+        i = i + 1;
+    }
+    g0_fpf(16);
+    put_num(n);
+    g0_fpf(17);
+    return 0;
+}
+
+// The footprint functions (in the node bindings, after P_slot).
+fn g0_fpemit() -> u64 {
+    g0_fpmx = 1;
+    g0_fpqn = 0;
+    let o = 0;
+    while o < n_ops fuel MAX_OPS {
+        g0_fpcomp(o);
+        o = o + 1;
+    }
+    // P_fpk: an account cell's slot is N of its key's account
+    g0_fpf(0);
+    let i = 0;
+    while i < n_states fuel MAX_STATES {
+        if g0_sa[i] != 0 {
+            g0_fpf(1);
+            put_num(i);
+            g0_fpf(2);
+            put_num(g0_slotnum(g0_sv[i]));
+            g0_fpf(3);
+        }
+        i = i + 1;
+    }
+    g0_fpf(4);
+    o = 0;
+    while o < n_ops fuel MAX_OPS {
+        g0_fpf(5);
+        put_src(op_s[o], op_e[o]);
+        g0_fpf(6);
+        put_num(g0_fpdd[o]);
+        g0_fpf(7);
+        if g0_fpk[o] > 0 && g0_fpcn[o] == o {
+            g0_fpfun(o);
+        }
+        o = o + 1;
+    }
+    g0_fpf(18);
+    put_num(g0_fpmx);
+    g0_fpf(19);
+    put_num(128 * g0_fpmx);
+    g0_fpf(20);
+    o = 0;
+    while o < n_ops fuel MAX_OPS {
+        if g0_fpk[o] > 0 {
+            g0_fpf(21);
+            put_num(o);
+            g0_fpf(22);
+            put_src(op_s[g0_fpcn[o]], op_e[g0_fpcn[o]]);
+            g0_fpf(23);
+        }
+        o = o + 1;
+    }
+    g0_fpf(24);
+    o = 0;
+    while o < n_ops fuel MAX_OPS {
+        g0_fpf(21);
+        put_num(o);
+        g0_fpf(25);
+        put_src(op_s[o], op_e[o]);
+        g0_fpf(26);
+        o = o + 1;
+    }
+    g0_fpf(27);
+    return 0;
 }

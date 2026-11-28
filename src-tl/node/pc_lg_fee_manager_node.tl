@@ -1895,4 +1895,237 @@ fn tlg_fee_manager_node_log_set_validator_token(a: u64) -> u64 {
     w_to_be(t, 64, a + 32);
     return np_emit(tlg_fee_manager_node_acct(), 3, t, t + 128, 0);
 }
+
+// ---- footprints (gen0, docs/HILLCLIMB.md 3.1): each op's depth-0 storage
+// keys, an entry of 128 bytes at out: the slot (32 bytes, zero unless sl),
+// the account (20), flags (a u64 at 56: class 1 read, 2 additive, 3 exact;
+// 4 and 32 a require's lower and upper window on it; 8 written; 16 through
+// a host; 64 and 128 an address key; each key's parameter + 1 at bits 8
+// and 16; the binding's word id from bit 32) and the key words
+// (big-endian, at 64 and 96). tlg_fee_manager_node_FPD_OP: the
+// depth (0 every key; d keys after d reads are left out; 255 no fixed depth).
+// Ops of one footprint share the first one's tlg_fee_manager_node_fp_OP; one with none has none.
+@span(out, 128, c20, 20, k0, 32, k1, 32) fn tlg_fee_manager_node_fpk(out: u64, c20: u64, sl: u64, s: u64, k0: u64, k1: u64, f: u64) -> u64 {
+    w_to_be(out, 64, k0);
+    w_to_be(out, 96, k1);
+    hd_zero(out, 32);
+    hd_copy(out + 32, c20, 20);
+    hd_zero(out + 52, 4);
+    store64(out + 56, f);
+    if sl != 0 {
+        hd_copy(out, tlg_fee_manager_node_slot(s, k0, k1), 32);
+    }
+    return 0;
+}
+
+const tlg_fee_manager_node_FPD_m = 0;
+
+const tlg_fee_manager_node_FPD_n = 0;
+
+const tlg_fee_manager_node_FPD_scale = 0;
+
+const tlg_fee_manager_node_FPD_min_liquidity = 0;
+
+const tlg_fee_manager_node_FPD_user_token = 0;
+@span(c20, 20, a, 256, out, 128) fn tlg_fee_manager_node_fp_user_token(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
+    let w = tlg_fee_manager_node_ws();
+    tlg_fee_manager_node_fpk(out, c20, sl, 1, a, w, 0x19c567c700000141);
+    return 1;
+}
+
+const tlg_fee_manager_node_FPD_validator_token = 0;
+@span(c20, 20, a, 256, out, 128) fn tlg_fee_manager_node_fp_validator_token(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
+    let w = tlg_fee_manager_node_ws();
+    tlg_fee_manager_node_fpk(out, c20, sl, 0, a, w, 0x67e83f2600000141);
+    return 1;
+}
+
+const tlg_fee_manager_node_FPD_collected_fee = 0;
+@span(c20, 20, a, 256, out, 128) fn tlg_fee_manager_node_fp_collected_fee(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
+    tlg_fee_manager_node_fpk(out, c20, sl, 2, a, a + 32, 0x0e9cfe26000201c1);
+    return 1;
+}
+
+const tlg_fee_manager_node_FPD_pool = 0;
+@span(c20, 20, a, 256, out, 256) fn tlg_fee_manager_node_fp_pool(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
+    let w = tlg_fee_manager_node_ws();
+    tlg_fee_manager_node_fpk(out, c20, sl, 3, a, w, 0xd6e0fe2600000101);
+    tlg_fee_manager_node_fpk(out + 128, c20, sl, 4, a, w, 0xd6e0fe2600000101);
+    return 2;
+}
+
+const tlg_fee_manager_node_FPD_get_pool_id = 0;
+
+const tlg_fee_manager_node_FPD_get_pool = 0;
+@span(c20, 20, a, 256, out, 256) fn tlg_fee_manager_node_fp_get_pool(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
+    let w = tlg_fee_manager_node_ws();
+    tlg_fee_manager_node_fpk(out, c20, sl, 3, a + 64, w, 0xd6e0fe2600000301);
+    tlg_fee_manager_node_fpk(out + 128, c20, sl, 4, a + 64, w, 0xd6e0fe2600000301);
+    return 2;
+}
+
+const tlg_fee_manager_node_FPD_get_total_supply = 0;
+@span(c20, 20, a, 256, out, 128) fn tlg_fee_manager_node_fp_get_total_supply(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
+    let w = tlg_fee_manager_node_ws();
+    tlg_fee_manager_node_fpk(out, c20, sl, 5, a, w, 0x474b4f0100000101);
+    return 1;
+}
+
+const tlg_fee_manager_node_FPD_liquidity_balance = 0;
+@span(c20, 20, a, 256, out, 128) fn tlg_fee_manager_node_fp_liquidity_balance(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
+    tlg_fee_manager_node_fpk(out, c20, sl, 6, a, a + 32, 0x1399e02200020181);
+    return 1;
+}
+
+const tlg_fee_manager_node_FPD_set_user_token = 0;
+@span(c20, 20, a, 256, out, 128) fn tlg_fee_manager_node_fp_set_user_token(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
+    let w = tlg_fee_manager_node_ws();
+    tlg_fee_manager_node_fpk(out, c20, sl, 1, a, w, 0x19c567c70000014b);
+    return 1;
+}
+
+const tlg_fee_manager_node_FPD_set_validator_token = 0;
+@span(c20, 20, a, 256, out, 128) fn tlg_fee_manager_node_fp_set_validator_token(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
+    let w = tlg_fee_manager_node_ws();
+    tlg_fee_manager_node_fpk(out, c20, sl, 0, a, w, 0x67e83f260000014b);
+    return 1;
+}
+
+const tlg_fee_manager_node_FPD_rebalance_swap = 0;
+@span(c20, 20, a, 256, out, 256) fn tlg_fee_manager_node_fp_rebalance_swap(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
+    let w = tlg_fee_manager_node_ws();
+    tlg_fee_manager_node_fpk(out, c20, sl, 4, a + 160, w, 0xd6e0fe260000060b);
+    tlg_fee_manager_node_fpk(out + 128, c20, sl, 3, a + 160, w, 0xd6e0fe260000060b);
+    return 2;
+}
+
+const tlg_fee_manager_node_FPD_burn = 0;
+@span(c20, 20, a, 256, out, 512) fn tlg_fee_manager_node_fp_burn(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
+    let w = tlg_fee_manager_node_ws();
+    tlg_fee_manager_node_fpk(out, c20, sl, 6, a + 160, a + 128, 0x1399e0220005068b);
+    tlg_fee_manager_node_fpk(out + 128, c20, sl, 3, a + 160, w, 0xd6e0fe260000060b);
+    tlg_fee_manager_node_fpk(out + 256, c20, sl, 4, a + 160, w, 0xd6e0fe260000060b);
+    tlg_fee_manager_node_fpk(out + 384, c20, sl, 5, a + 160, w, 0x474b4f010000060b);
+    return 4;
+}
+
+const tlg_fee_manager_node_FPD_mint = 0;
+@span(c20, 20, a, 256, out, 512) fn tlg_fee_manager_node_fp_mint(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
+    let w = tlg_fee_manager_node_ws();
+    tlg_fee_manager_node_fpk(out, c20, sl, 3, a + 160, w, 0xd6e0fe2600000601);
+    tlg_fee_manager_node_fpk(out + 128, c20, sl, 4, a + 160, w, 0xd6e0fe260000060b);
+    tlg_fee_manager_node_fpk(out + 256, c20, sl, 5, a + 160, w, 0x474b4f010000060b);
+    tlg_fee_manager_node_fpk(out + 384, c20, sl, 6, a + 160, a + 96, 0x1399e0220004068b);
+    return 4;
+}
+
+const tlg_fee_manager_node_FPD_distribute_fees = 0;
+@span(c20, 20, a, 256, out, 128) fn tlg_fee_manager_node_fp_distribute_fees(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
+    tlg_fee_manager_node_fpk(out, c20, sl, 2, a, a + 32, 0x0e9cfe26000201cb);
+    return 1;
+}
+
+const tlg_fee_manager_node_FP_MAX = 4;
+
+// The footprint of op op (ops of one footprint share a function).
+@span(c20, 20, a, 256, out, 512) fn tlg_fee_manager_node_fp(op: u64, c20: u64, a: u64, out: u64, sl: u64) -> u64 {
+    if op == 4 {
+        return tlg_fee_manager_node_fp_user_token(c20, a, out, sl);
+    }
+    if op == 5 {
+        return tlg_fee_manager_node_fp_validator_token(c20, a, out, sl);
+    }
+    if op == 6 {
+        return tlg_fee_manager_node_fp_collected_fee(c20, a, out, sl);
+    }
+    if op == 7 {
+        return tlg_fee_manager_node_fp_pool(c20, a, out, sl);
+    }
+    if op == 9 {
+        return tlg_fee_manager_node_fp_get_pool(c20, a, out, sl);
+    }
+    if op == 10 {
+        return tlg_fee_manager_node_fp_get_total_supply(c20, a, out, sl);
+    }
+    if op == 11 {
+        return tlg_fee_manager_node_fp_liquidity_balance(c20, a, out, sl);
+    }
+    if op == 12 {
+        return tlg_fee_manager_node_fp_set_user_token(c20, a, out, sl);
+    }
+    if op == 13 {
+        return tlg_fee_manager_node_fp_set_validator_token(c20, a, out, sl);
+    }
+    if op == 14 {
+        return tlg_fee_manager_node_fp_rebalance_swap(c20, a, out, sl);
+    }
+    if op == 15 {
+        return tlg_fee_manager_node_fp_burn(c20, a, out, sl);
+    }
+    if op == 16 {
+        return tlg_fee_manager_node_fp_mint(c20, a, out, sl);
+    }
+    if op == 17 {
+        return tlg_fee_manager_node_fp_distribute_fees(c20, a, out, sl);
+    }
+    return 0;
+}
+
+@total fn tlg_fee_manager_node_fpd(op: u64) -> u64 {
+    if op == 0 {
+        return tlg_fee_manager_node_FPD_m;
+    }
+    if op == 1 {
+        return tlg_fee_manager_node_FPD_n;
+    }
+    if op == 2 {
+        return tlg_fee_manager_node_FPD_scale;
+    }
+    if op == 3 {
+        return tlg_fee_manager_node_FPD_min_liquidity;
+    }
+    if op == 4 {
+        return tlg_fee_manager_node_FPD_user_token;
+    }
+    if op == 5 {
+        return tlg_fee_manager_node_FPD_validator_token;
+    }
+    if op == 6 {
+        return tlg_fee_manager_node_FPD_collected_fee;
+    }
+    if op == 7 {
+        return tlg_fee_manager_node_FPD_pool;
+    }
+    if op == 8 {
+        return tlg_fee_manager_node_FPD_get_pool_id;
+    }
+    if op == 9 {
+        return tlg_fee_manager_node_FPD_get_pool;
+    }
+    if op == 10 {
+        return tlg_fee_manager_node_FPD_get_total_supply;
+    }
+    if op == 11 {
+        return tlg_fee_manager_node_FPD_liquidity_balance;
+    }
+    if op == 12 {
+        return tlg_fee_manager_node_FPD_set_user_token;
+    }
+    if op == 13 {
+        return tlg_fee_manager_node_FPD_set_validator_token;
+    }
+    if op == 14 {
+        return tlg_fee_manager_node_FPD_rebalance_swap;
+    }
+    if op == 15 {
+        return tlg_fee_manager_node_FPD_burn;
+    }
+    if op == 16 {
+        return tlg_fee_manager_node_FPD_mint;
+    }
+    if op == 17 {
+        return tlg_fee_manager_node_FPD_distribute_fees;
+    }
+    return 255;
+}
 // ---- end of node bindings ----
