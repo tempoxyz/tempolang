@@ -629,6 +629,41 @@ r3-rust [46119761778](https://github.com/tempoxyz/tempo-multi-region-benchmark/a
   Rerun: `GO=1 ROUNDS=3 TL_REF=5a44c733b01b7a232d3228c634ef778b07ab2733 sh scripts/netbench/aws.sh`
   (SMOKE=1 for one tempolang run; without GO it prints the workflow inputs).
 
+**Uncapped 6-run matrix, disk3 at f44592f5 (always-gossip, e28baa34) vs
+Rust 1.19.0** (2026-11-28, run by W2, thread 45ae2df8): the matrix setup
+plus bench-args `--max-pending 0` on both arms (bench-args.json lists it in
+all 12 phases). Before it, W2's always-gossip A/B gave disk3 15,428-15,782
+tx/s against 12,904-13,071 without it (capped harness). Runs: r1-disk3
+[46132013511](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46132013511),
+r1-rust [46132044886](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46132044886),
+r2-rust [46133502899](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46133502899),
+r2-disk3 [46133533527](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46133533527),
+r3-disk3 [46134788742](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46134788742),
+r3-rust [46134818589](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46134818589).
+Uncapped, txgen's `tps` is its send rate (26-34k/s, 0.6-1.8M sends refused
+per phase), so the rows give **included** tx/s (txgen-report
+`run_stats.avg_tps`: the blocks' transactions over 90 s; scripts/netbench/breakdown.py).
+
+| Metric (median [min-max] over 6 phases) | Rust tempo | **disk3 f44592f5** |
+|---|---|---|
+| Included tx/s | 13,357 [12,988-13,561] | **13,804 [13,420-13,983]** (1.03x Rust) |
+| Sends accepted per phase | 1.26M | 1.71M |
+| Blocks / tx per block | 166 / 7,264 | 102 / 12,124 |
+| Block interval p50 | 541 ms | 909 ms |
+| Interval model | 247-332 ms + 29-41 us/tx | 196-285 ms + 50-55 us/tx |
+| Inclusion latency p50 / p99 | 4.7 / 10.0 s | 8.8 / 19.0 s |
+| RPC latency p50 / p99 | 0.67 / 99 ms | 1.73 / 102 ms |
+| Build | 256-260 ms (35-37 us/tx) | 304-310 ms (execute ~207) |
+| Peer path | newPayload 155-160 ms (22 us/tx) | arrival to next build 511-528 ms (40-71 ms + 37-39 us/tx) |
+
+- **Uncapped, disk3 is 3% ahead of Rust networked**, and both networks are
+  now capped by their block pipeline, not txgen. disk3 accepts 36% more
+  sends into a deeper pool (TL_POOL_PENDING 120k), so its blocks are larger
+  and slower and its inclusion latency is twice Rust's. Its cap is the peer
+  path: each validator admits ~1.7M sends plus every peer's gossiped copy on
+  the thread that verifies, so intake competes with verification (W3).
+  Analysis: [docs/engine/netbench_gap.md](https://github.com/tempoxyz/tempolang/blob/main/docs/engine/netbench_gap.md), "Uncapped matrix" (9eb42f08).
+
 ## 75 GiB: bloat75gf, Rust tempo vs disk2 (2026-11-24)
 
 Stage 3 (docs/DISK_NODE.md §9 step 7) at 75 GiB, with the method of
