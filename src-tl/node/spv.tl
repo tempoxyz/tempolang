@@ -77,7 +77,7 @@ fn spv_nap(us: u64) -> u64 {
 fn spv_start() -> u64 {
     // over a disk store: with TL_SPLITVAL=1, when the store serves forked
     // readers (st_fork_rd 1, node/state_disk2.tl)
-    if vr_on == 0 || spv_role != 0 || st_fetch > st_fork_rd || vgl_imp_env(bufaddr(spv_k), 12, wmul(spv_dflt, wsub(1, st_fetch))) != 1 {
+    if vr_on == 0 || spv_role != 0 || st_fetch > st_fork_rd || imp_env(bufaddr(spv_k), 12, wmul(spv_dflt, wsub(1, st_fetch))) != 1 {
         return 0;
     }
     spv_ctl = nd_shm(4096);

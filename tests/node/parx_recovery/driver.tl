@@ -140,8 +140,8 @@ fn main() -> u64 {
     pr_want(106, px_oon, 1);
 
     imp_px_on = 2; imp_pa_gen = 1; imp_pa_g = 2;
-    imp_pa_tab = pr_mem; imp_pa_hdr = pr_mem + 4096;
-    imp_px_mem = pr_mem; imp_px_nk = 2; imp_px_w = 2;
+    imp_pa_tab = pr_mem; imp_pa_hdr = pr_mem + IMP_PA_HDR0;   // headers where import.tl's imp_pa_at reads them
+    imp_px_mem = nd_mmap_shared(PX_MEMSZ); imp_px_nk = 2; imp_px_w = 2;   // the span global's own mapping
     imp_px_pool = 0; imp_px_unk[0] = 0; imp_px_unk[1] = 0;
     imp_px_bad = 0; imp_px_dall = 0; imp_px_aff = 0;
     imp_pa_wait = 1; imp_px_xptr = 0; imp_px_tim = 0;
