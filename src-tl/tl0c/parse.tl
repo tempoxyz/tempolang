@@ -824,6 +824,7 @@ fn decls() -> u64 {
     elf_data_len = 8;
     data_size = 8;
     un_scan();
+    gn_scan();
     tp = 0;
     // Each item takes a token, so the tokens bound the loop.
     let it = 0;
@@ -833,10 +834,13 @@ fn decls() -> u64 {
         if t >= MAX_TOK {
             fail_at(1, 0);
         }
-        // unit and sealed items (tl0c/units.tl).
+        // unit and sealed items (tl0c/units.tl), gen items (tl0c/gens.tl).
         let len = un_item_at(t);
+        if len == 0 {
+            len = gn_item_at(t);
+        }
         if len != 0 {
-            if len > 8 && ses_item_at(t) == 0 {
+            if len > 8 && ses_item_at(t) == 0 && gn_item_at(t) == 0 {
                 fail_at(1, 0);
             }
             tp = t + len;
@@ -856,6 +860,7 @@ fn decls() -> u64 {
                 if n >= SYM_CAP {
                     fail_at(1, 0);
                 }
+                gn_attr_const(n);
                 want_p(P_EQ);
                 let v = ce_value(ce_expr(1));
                 want_p(P_SEMI);
@@ -879,6 +884,7 @@ fn decls() -> u64 {
                 }
                 let nl = tok_line[t - 1];
                 sf_attr_var(n);
+                gn_attr_var(n);
                 want_p(P_COLON);
                 let t = p_ty();
                 let init = 0;
@@ -904,6 +910,11 @@ fn decls() -> u64 {
                 n_vr = n_vr + 1;
             } else if eat_kw(S_FN) {
                 decl_fn();
+                let nf = n_fl;
+                if nf == 0 || nf > MAX_FN {
+                    fail_at(1, 0);
+                }
+                gn_attr_fn(fl_sym[nf - 1]);
             } else {
                 t0_fail(15);
             }
@@ -912,6 +923,8 @@ fn decls() -> u64 {
     if un_tk(tp) != TK_EOF {
         fail_at(1, 0);
     }
+    // the memo slots first (tl0c/gens.tl): each a disp32
+    gn_layout();
     layout_vars();
     bg_final();
     if fn_def[S_MAIN] == 0 {

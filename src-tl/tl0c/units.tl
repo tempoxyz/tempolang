@@ -141,6 +141,7 @@ var un_chk: [u8; SYM_CAP];
 var un_ref: [u64; SYM_CAP];
 var un_lr: [u64; UN_LOG];
 var un_lg: [u64; UN_LOG];
+var un_lgg: [u64; UN_LOG];   // gn_lgen (tl0c/gens.tl)
 // The last expression's symbol + 1 when it was one name alone, else 0.
 var un_rname: u64;
 // Whether the last statement of the last block left it (return, break,
@@ -211,6 +212,10 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
     }
     if un_tp(t + 2, P_SEMI) {
         return 3;
+    }
+    // "unit U@G;": a value of generation G (tl0c/gens.tl)
+    if isu && un_tp(t + 2, P_AT) && un_tk(t + 3) == TK_IDENT && un_tp(t + 4, P_SEMI) {
+        return 5;
     }
     if un_tp(t + 2, P_EQ) == 0 || un_tk(t + 3) != TK_IDENT {
         return 0;
@@ -298,6 +303,26 @@ fn un_word(y: u64, off: u64, n: u64) -> u64 {
             let len = un_item_at(t);
             if len > 0 && ses_item_at(t) != 0 {
                 ses_decl(t, len);
+                skip = len - 1;
+            } else if len == 5 && un_tp(t + 2, P_AT) {
+                // "unit U@G;": a value of generation G (tl0c/gens.tl)
+                let n = un_tv(t + 1);
+                let gs = un_tv(t + 3);
+                if n >= SYM_CAP || gs >= SYM_CAP {
+                    fail_at(1, 0);
+                }
+                if n <= S_NW_LAST || un_kind[n] != 0 {
+                    fail_at(114, tok_line[t]);
+                }
+                un_kind[n] = 1;
+                un_dtok[n] = t;
+                gn_ug[n] = gs + 1;
+                un_any = 1;
+                let nd = un_ndecl;
+                if nd >= SYM_CAP {
+                    fail_at(1, 0);
+                }
+                un_ndecl = nd + 1;
                 skip = len - 1;
             } else if len > 0 {
                 let n = un_tv(t + 1);
@@ -873,6 +898,9 @@ fn un_call(n: u64) -> u64 {
             }
         } else {
             ses_barg(atm, line);
+            if k == 1 && (n == S_STORE64 || n == S_STORE8) {
+                gn_store(0, a, line);
+            }
         }
         k = k + 1;
         if eat_p(P_COMMA) == 0 {
@@ -886,6 +914,7 @@ fn un_call(n: u64) -> u64 {
     if fk {
         un_forked();
     }
+    gn_call_ends(n);
     if user {
         return un_ret[n];
     }
@@ -907,6 +936,7 @@ fn un_call(n: u64) -> u64 {
     un_lc[un_nlog] = un_chk[n];
     un_lr[un_nlog] = un_ref[n];
     un_lg[un_nlog] = un_fg[n];
+    un_lgg[un_nlog] = gn_lgen[n];
     un_nlog = un_nlog + 1;
     return 0;
 }
@@ -921,6 +951,7 @@ fn un_call(n: u64) -> u64 {
     un_chk[n] = 0;
     un_ref[n] = 0;
     un_fg[n] = un_nfork;
+    gn_bind(n, u);
     return 0;
 }
 
@@ -929,7 +960,14 @@ fn un_call(n: u64) -> u64 {
     if n >= SYM_CAP {
         fail_at(1, 0);
     }
-    if un_isl[n] == 0 || un_fg[n] == un_nfork {
+    if un_isl[n] == 0 {
+        return 0;
+    }
+    if gn_ugen(un_lu[n]) != 0 {
+        un_log(n);
+        gn_bind(n, un_lu[n]);
+    }
+    if un_fg[n] == un_nfork {
         return 0;
     }
     un_log(n);
@@ -950,6 +988,7 @@ fn un_call(n: u64) -> u64 {
     if u > SYM_CAP {
         fail_at(1, 0);
     }
+    gn_stale(n, u, line);
     if un_fk[u - 1] != 0 && un_fg[n] < un_nfork {
         un_fail(118, line);
     }
@@ -1197,6 +1236,7 @@ fn un_set_ref(n: u64, r: u64) -> u64 {
         un_chk[n] = un_lc[un_nlog];
         un_ref[n] = un_lr[un_nlog];
         un_fg[n] = un_lg[un_nlog];
+        gn_lgen[n] = un_lgg[un_nlog];
         ses_undo(un_nlog, n);
     }
     return 0;
@@ -1255,6 +1295,7 @@ fn un_stmt() -> u64 {
         if un_loop_forks(tp) {
             un_forked();
         }
+        gn_loop_ends(tp);
         un_expr(1);
         ses_barg(ses_tmp, line);
         want_kw(S_FUEL);
@@ -1312,6 +1353,11 @@ fn un_stmt() -> u64 {
         let r = un_rname;
         let tm = ses_tmp;
         un_into(l, u, 110, line);
+        // a generation's value into a global (tl0c/gens.tl, 155)
+        let tg = tok_val[t];
+        if tok_kind[t] == TK_IDENT && tg < SYM_CAP && un_isl[tg] == 0 && gv_def[tg] {
+            gn_store(tg + 1, u, line);
+        }
         ses_assign(x, l, r, tm, line);
         if x != 0 && un_chk[x - 1] != 0 {
             un_set_chk(x - 1, 0);
@@ -1539,6 +1585,7 @@ fn un_func(i: u64) -> u64 {
     un_cf = un_file_of(fl_tok[i]);
     tp = fl_tok[i];
     un_nfork = 0;
+    gn_fstart();
     ses_fstart();
     want_p(P_LP);
     let k = 0;
