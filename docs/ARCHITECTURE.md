@@ -9193,9 +9193,9 @@ on its own:
    module, one pipe round trip per op. A DST built per program with the
    module linked would cost about 2.4 s of tl0c per program (the DST's own
    files), which fuzz_native's 109 and fuzz_tlc's hundreds of accepted
-   programs cannot pay. tlc loses dst: tlc.run's dst lines and the golden tlc
-   dst-tip20 case are dst.run lines, fuzz_tlc's ledger modes and lang2 run
-   the dst program. Every frozen sha256 is unchanged. The gen0 DST found a
+   programs cannot pay. tlc loses dst: tlc.run's and lang3.run's dst lines and the
+   golden tlc dst-tip20 case are dst.run lines, fuzz_tlc's ledger modes and
+   lang2 run the dst program. Every frozen sha256 is unchanged. The gen0 DST found a
    gen0 miscompile at once: a let declared in a branch and read after it
    read the word an earlier call or op left (tests/dst/stale.tl); gen0 now
    zeroes such lets at the op's entry (no committed pc_lg module has one).
