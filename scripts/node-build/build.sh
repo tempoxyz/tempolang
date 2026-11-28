@@ -11,9 +11,6 @@ TLC=$1; O=$2
 S=src-tl
 STATE_FILES=${STATE_FILES:-full}
 export STATE_FILES
-# the xe engine (src-tl/xe, on with TL_XE=1) for the full state; other
-# backends link its stub
-if [ "$STATE_FILES" = full ]; then XE_FILES="$S/xe/xe_kern.tl $S/xe/xe_idx.tl $S/xe/xe_nst.tl $S/xe/xe_nb.tl $S/xe/xe_shadow.tl"; else XE_FILES=; fi
 . "$S/node/sources.sh" > /dev/null
 HEAD="$S/rt.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"

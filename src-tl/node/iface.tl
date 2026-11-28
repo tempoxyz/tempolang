@@ -15,6 +15,7 @@ const IF_OK = 0;
 const IF_UNAVAILABLE = 1;   // stub: the owning lane has not implemented it
 const IF_INVALID = 2;       // the input is invalid (block must be rejected)
 const IF_NOT_PRECOMPILE = 3; // precompile dispatch: no precompile at that address
+const XE_PASS = 1000;       // src-tl/xe's xe_run_tx: not run by xe, the import runs exec_tx
 
 // Block environment: an arena record of BE_SIZE bytes filled by
 // imp_block_env() from the header, read by exec_tx and precompiles.

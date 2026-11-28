@@ -203,11 +203,13 @@ DKG=$(echo "$DKG" | sed "s|$C/ed25519.tl $C/sha512.tl|$C/sha512.tl $C/ed25519.tl
 # build with its own front sets STATE_API (scripts/node-follow/build.sh sets
 # it empty: node/rpc_trace_state.tl answers them).
 STATE_API=${STATE_API-$S/node/state_api.tl}
-# The xe engine's hooks in node/import.tl's build branch: the stub
+# The xe hooks in node/import.tl's build branch: the stub
 # (src-tl/xe/xe_none.tl: every transaction runs exec_tx) unless the build
-# names the engine's files (scripts/node-build/build.sh).
-XE=${XE_FILES:-$S/xe/xe_none.tl}
-HOOKS="$STATE_API $PC $ST $EXEC ${HANDLER_FILES:-} $XE $DKG"
+# links xe's files (STATE_FILES=xe: XE_FILES, which the build scripts link
+# after the node).
+XE_HOOK=$S/xe/xe_none.tl
+[ -z "$XE_FILES" ] || XE_HOOK=
+HOOKS="$STATE_API $PC $ST $EXEC ${HANDLER_FILES:-} $XE_HOOK $DKG"
 # FIN=1: node/fin.tl (finalization certificates, network identity) over
 # consensus/codec.tl + verify.tl and CRYPTO_DIR's BLS files; FINS links
 # after HOOKS (exec, when it lists them, already carries the BLS files).

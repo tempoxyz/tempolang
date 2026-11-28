@@ -40,7 +40,7 @@ for inp in txg exp mix; do
   out=$(W=$W ACCOUNTS=${ACCOUNTS:-2000} PER=4 FEED=1500 VALID=25 MIX="$mix" TXG=$txg XE=1 CHECK=1 TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { f "$inp: bench failed: $(echo "$out" | tail -3)"; continue; }
   echo "$out" | grep '^RESULT check' | sed "s/^/xe_m1: $inp: /"
   echo "$out" | grep -q '^RESULT check all_ok=1' || f "$inp: the validator did not import the xe chain"
-  nb=$B/nb; in=$(ls -t "$W"/in-* | head -1)
+  nb=$B/nb-xe; in=$(ls -t "$W"/in-* | head -1)
   r=$(TL_XE=1 "$nb" 500 1500 0 0 0 0 0 1 0 < "$in" 2> /dev/null | grep '^RESULT') || { f "$inp: TL_XE=1 builder failed"; continue; }
   [ "$(kv all_built "$r")" = 1 ] && [ "$(kv left "$r")" = 0 ] || f "$inp: not every block built: $r"
   xt=$(kv xe_tx "$r"); xp=$(kv xe_pass "$r")

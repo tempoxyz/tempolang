@@ -21,7 +21,6 @@
 // (src-tl/xe/xe_shadow.tl), TL_XE_CANARY=1 adds 1 to one balance xe writes
 // in its first run, so a chain comparison must fail.
 
-const XE_PASS = 1000;            // not an IF_* code: the caller runs exec_tx
 const XE_RUNMAX = 4096;          // transactions a run
 const XE_RECB = 524288;          // XE_RUNMAX * XE_REC
 const XE_TS = 256;               // per-transaction scratch
@@ -288,6 +287,15 @@ fn xe_init() -> u64 {
     hd_put64be(tp + 24, 0x28f55a4df523b3ef);
     xe_tbloom = xi_bloom(tp, 32);
     xe_rt_init();
+    // the seen table's pages faulted in now, before the clock: the kernel
+    // touches two random cells a transaction (a page fault each on first
+    // touch, about 1 us a transaction over the bench's 48,000 otherwise)
+    let mm = xe_mm();
+    let pg = 0;
+    while pg < 32768 fuel 32768 {
+        store8(mm + XE_SEEN + 4096 * pg, 0);
+        pg = pg + 1;
+    }
     let mi = xe_misc();
     store64(mi + XM_PARTS, XP_FEE | XP_XFER | XP_NONCE);
     store64(mi + XM_FM, xi_fm);

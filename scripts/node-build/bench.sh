@@ -76,7 +76,9 @@ one "$B/load" rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha25
 # PIPE_PROPOSE=1: the builder with the pipelined propose (scripts/node-build/build.sh;
 # on with TL_PIPE=1), checked by the default validator
 NB=$B/nb; [ "${PIPE_PROPOSE:-0}" = 1 ] && NB=$B/nb-pp
-[ -x "$NB" ] || sh scripts/node-build/build.sh "$TLC" "$NB" > /dev/null
+# XE: the builder with xe's files (STATE_FILES=xe), whatever STATE_FILES says
+NBS=${STATE_FILES:-full}; [ "${XE:-0}" != 0 ] && NB=$NB-xe && NBS=xe
+[ -x "$NB" ] || STATE_FILES=$NBS sh scripts/node-build/build.sh "$TLC" "$NB" > /dev/null
 if [ "$CHECK" = 1 ] && [ ! -x "$B/val" ]; then env -u PIPE_PROPOSE sh scripts/node-devnet/build-validator.sh "${TL0C:-seed/tlc}" "$B/val" > /dev/null; fi
 case $GENESIS in *.gz) gzip -dc "$GENESIS" > "$W/genesis.json" ;; *) cp "$GENESIS" "$W/genesis.json" ;; esac
 # BH: two contracts in the genesis that read block hashes, each storing the

@@ -21,3 +21,10 @@ xe/xe_fe.tl
 xe/xe_seal.tl
 xe/xe_adm.tl
 xe/xe_seam_node.tl
+# the serial kernel in the offline builder (X-M1, docs/engine/xe_m1.md): on
+# with TL_XE=1 in a STATE_FILES=xe build of scripts/node-build/build.sh
+xe/xe_kern.tl
+xe/xe_idx.tl
+xe/xe_nst.tl
+xe/xe_nb.tl
+xe/xe_shadow.tl
