@@ -9,7 +9,7 @@
 // checks both on random and edge inputs, bit for bit). Public data only:
 // nothing here is constant time. Link after crypto/bn254.tl (bn_khex).
 //
-// An Fp element is a 32-byte slot of the arena block bnj_mem: four 64-bit
+// An Fp element is a 32-byte slot of the global block bnj_m: four 64-bit
 // limbs, little endian, Montgomery form (x * 2^256 mod p), fully reduced.
 // Fp2 / Fp6 / Fp12 use crypto/bn254.tl's tower and slot layout (2, 6, 12
 // consecutive slots). Montgomery products scan the operands with the
@@ -75,7 +75,7 @@ const BNJ_AND = 0x21;
 // A routine's frame: its argument addresses rdi rsi rbx rcx at rsp + 0, 8,
 // 16, 24, temps from BNJ_ST. Operands of the call helpers (bnj_addr):
 // BNJ_PK k + off is the address saved at rsp + 8 k plus off bytes, BNJ_TK +
-// off the frame temp at rsp + off, BNJ_AK + off the address of bnj_mem plus
+// off the frame temp at rsp + off, BNJ_AK + off the address of bnj_m plus
 // off. Element sizes in bytes: BNJ_E1 (Fp), BNJ_E2, BNJ_E6.
 const BNJ_SD = 0;
 const BNJ_SA = 8;
@@ -88,7 +88,7 @@ const BNJ_E1 = 32;
 const BNJ_E2 = 64;
 const BNJ_E6 = 192;
 
-// Slots of bnj_mem: constants (bnj_init), then tl-side temps and the
+// Slots of bnj_m: constants (bnj_init), then tl-side temps and the
 // pairing state.
 const BJS_ZERO = 0;
 const BJS_ONE = 1;
@@ -119,9 +119,12 @@ var bnj_tried: u64;
 // 1: crypto/bn254_precompile.tl stays on crypto/bn254.tl (tests, no-JIT mode)
 var bnj_off: u64;
 var bnj_code: u64;
-@capacity(BNJ_PAGE, trusted) var bnj_pos: u64;
-var bnj_mem: u64;
-var bnj_buf: u64;
+@capacity(BNJ_PAGE, fatal) var bnj_pos: u64;
+// The slots: BJS_N and 12 more (780 of 32 bytes), so a copy of up to 12
+// slots from any slot below BJS_N stays inside; and the current input's
+// padded copy.
+var bnj_m: [u8; 24960];
+var bnj_bb: [u8; 192];
 var bnj_cpu: [u8; 16];
 var bnj_t: [u64; 8];
 var bnj_s: [u64; 8];
@@ -190,6 +193,10 @@ var bnj_f_mladd: u64;
 // ---- encoder ----
 
 fn bnj_b(x: u64) -> u64 {
+    if bnj_code == 0 || bnj_pos >= BNJ_PAGE {
+        exit(92);
+        return 0;
+    }
     store8(bnj_code + bnj_pos, x & 255);
     bnj_pos = bnj_pos + 1;
     return 0;
@@ -448,6 +455,7 @@ fn bnj_condsub() -> u64 {
 // t = (a b [+ c e]) / 2^256 mod p, fully reduced, for a, c < 2p and b, e <
 // p (one product: below 1.5 p before the subtraction; two: below 2 p).
 // Operands are [reg + disp] with reg among rsi rbx rcx rbp rsp (kept).
+@pre(bd < 16777216 && ed < 16777216)
 fn bnj_mont(np: u64, ar: u64, ad: u64, br: u64, bd: u64, cr: u64, cd: u64, er: u64, ed: u64) -> u64 {
     bnj_tzero();
     let i = 0;
@@ -559,7 +567,7 @@ fn bnj_addr(reg: u64, op: u64) -> u64 {
         return bnj_lea(reg, BNJ_RSP, off);
     }
     if k == 14 {
-        return bnj_movi(reg, bnj_mem + off);
+        return bnj_movi(reg, wadd(bufaddr(bnj_m), off));
     }
     bnj_ld(reg, BNJ_RSP, 8 * k);
     if off != 0 {
@@ -616,7 +624,7 @@ fn bnj_obase(op: u64, reg: u64) -> u64 {
         return 0;
     }
     if k == 14 {
-        bnj_movi(reg, bnj_mem + off);
+        bnj_movi(reg, wadd(bufaddr(bnj_m), off));
         bnj_ob = reg;
         bnj_od = 0;
         return 0;
@@ -1331,7 +1339,7 @@ fn bnj_entry(n: u64, r: u64) -> u64 {
     bnj_push(13);
     bnj_push(14);
     bnj_push(15);
-    bnj_movi(BNJ_RAX, bnj_mem);
+    bnj_movi(BNJ_RAX, bufaddr(bnj_m));
     bnj_imuli(BNJ_RDI, BNJ_RDI, BNJ_E1);
     bnj_alu(BNJ_ADD, BNJ_RDI, BNJ_RAX);
     if n == 3 {
@@ -1353,6 +1361,14 @@ fn bnj_entry(n: u64, r: u64) -> u64 {
     bnj_pop(BNJ_RBX);
     bnj_b(0xc3);
     return f;
+}
+
+// mprotect(2) of the page: prot 5 (read + exec) while generated code runs, 3
+// (read + write) while it is written.
+@trusted("mprotect(2) of the BNJ_PAGE-byte page p (bnj_code, rt_mmap's mapping of BNJ_PAGE bytes) to prot 5 (read + exec) or 3 (read + write): the page stays mapped, so its span holds; bnj_b writes it only between a prot 3 and the next prot 5, and bnj_init's prot 5 is the last")
+fn bnj_protect(p: u64, prot: u64) -> u64 {
+    mprotect(p, BNJ_PAGE, prot);
+    return 0;
 }
 
 // cpuid leaf 7's ebx (0 when the CPU has no leaf 7), through a probe
@@ -1383,43 +1399,47 @@ fn bnj_cpuid7_ebx() -> u64 {
     bnj_b(0x0c);
     bnj_b(0x5b);
     bnj_b(0xc3);
-    mprotect(bnj_code, BNJ_PAGE, 5);
-    call2(bnj_code, 0, p);
+    bnj_protect(bnj_code, 5);
+    rt_call2(bnj_code, 0, p);
     let r = 0;
     if load8(p) >= 7 || load8(p + 1) != 0 {
-        call2(bnj_code, 7, p);
+        rt_call2(bnj_code, 7, p);
         r = load8(p + 4) | (load8(p + 5) << 8) | (load8(p + 6) << 16) | (load8(p + 7) << 24);
     }
-    mprotect(bnj_code, BNJ_PAGE, 3);
+    bnj_protect(bnj_code, 3);
     return r;
 }
 
 // ---- tl-side slot access ----
 
 fn bnj_w(s: u64, i: u64) -> u64 {
-    return load64(bnj_mem + 32 * s + 8 * i);
+    return load64(bufaddr(bnj_m) + 32 * s + 8 * i);
 }
 
 fn bnj_setw(s: u64, i: u64, v: u64) -> u64 {
-    store64(bnj_mem + 32 * s + 8 * i, v);
+    store64(bufaddr(bnj_m) + 32 * s + 8 * i, v);
     return 0;
 }
 
 // Copy n slots (n <= 12).
+@pre(d < BJS_N && a < BJS_N && n <= 12)
 fn bnj_cp(d: u64, a: u64, n: u64) -> u64 {
+    let w = 4 * n;
     let i = 0;
-    while i < 4 * n fuel 48 {
-        store64(bnj_mem + 32 * d + 8 * i, load64(bnj_mem + 32 * a + 8 * i));
+    while i < w fuel 48 {
+        store64(bufaddr(bnj_m) + 32 * d + 8 * i, load64(bufaddr(bnj_m) + 32 * a + 8 * i));
         i = i + 1;
     }
     return 0;
 }
 
 // 1 when slots a and b (n each) hold the same limbs.
+@pre(a < BJS_N && b < BJS_N && n <= 12)
 fn bnj_eqn(a: u64, b: u64, n: u64) -> u64 {
+    let w = 4 * n;
     let i = 0;
-    while i < 4 * n fuel 48 {
-        if load64(bnj_mem + 32 * a + 8 * i) != load64(bnj_mem + 32 * b + 8 * i) {
+    while i < w fuel 48 {
+        if load64(bufaddr(bnj_m) + 32 * a + 8 * i) != load64(bufaddr(bnj_m) + 32 * b + 8 * i) {
             return 0;
         }
         i = i + 1;
@@ -1427,10 +1447,12 @@ fn bnj_eqn(a: u64, b: u64, n: u64) -> u64 {
     return 1;
 }
 
+@pre(a < BJS_N && n <= 12)
 fn bnj_is0(a: u64, n: u64) -> u64 {
+    let w = 4 * n;
     let i = 0;
-    while i < 4 * n fuel 48 {
-        if load64(bnj_mem + 32 * a + 8 * i) != 0 {
+    while i < w fuel 48 {
+        if load64(bufaddr(bnj_m) + 32 * a + 8 * i) != 0 {
             return 0;
         }
         i = i + 1;
@@ -1439,63 +1461,63 @@ fn bnj_is0(a: u64, n: u64) -> u64 {
 }
 
 fn bnj_mul(d: u64, a: u64, b: u64) -> u64 {
-    return call2(bnj_f_mul, d, a | (b << 16));
+    return rt_call2(bnj_f_mul, d, a | (b << 16));
 }
 
 fn bnj_add(d: u64, a: u64, b: u64) -> u64 {
-    return call2(bnj_f_add, d, a | (b << 16));
+    return rt_call2(bnj_f_add, d, a | (b << 16));
 }
 
 fn bnj_sub(d: u64, a: u64, b: u64) -> u64 {
-    return call2(bnj_f_sub, d, a | (b << 16));
+    return rt_call2(bnj_f_sub, d, a | (b << 16));
 }
 
 fn bnj_f2add(d: u64, a: u64, b: u64) -> u64 {
-    return call2(bnj_f_f2add, d, a | (b << 16));
+    return rt_call2(bnj_f_f2add, d, a | (b << 16));
 }
 
 fn bnj_f2sub(d: u64, a: u64, b: u64) -> u64 {
-    return call2(bnj_f_f2sub, d, a | (b << 16));
+    return rt_call2(bnj_f_f2sub, d, a | (b << 16));
 }
 
 fn bnj_f2mul(d: u64, a: u64, b: u64) -> u64 {
-    return call2(bnj_f_f2mul, d, a | (b << 16));
+    return rt_call2(bnj_f_f2mul, d, a | (b << 16));
 }
 
 fn bnj_f2sqr(d: u64, a: u64) -> u64 {
-    return call2(bnj_f_f2sqr, d, a);
+    return rt_call2(bnj_f_f2sqr, d, a);
 }
 
 fn bnj_f2xi(d: u64, a: u64) -> u64 {
-    return call2(bnj_f_f2xi, d, a);
+    return rt_call2(bnj_f_f2xi, d, a);
 }
 
 fn bnj_f6sub(d: u64, a: u64, b: u64) -> u64 {
-    return call2(bnj_f_f6sub, d, a | (b << 16));
+    return rt_call2(bnj_f_f6sub, d, a | (b << 16));
 }
 
 fn bnj_f6v(d: u64, a: u64) -> u64 {
-    return call2(bnj_f_f6v, d, a);
+    return rt_call2(bnj_f_f6v, d, a);
 }
 
 fn bnj_f6mul(d: u64, a: u64, b: u64) -> u64 {
-    return call2(bnj_f_f6mul, d, a | (b << 16));
+    return rt_call2(bnj_f_f6mul, d, a | (b << 16));
 }
 
 fn bnj_f12mul(d: u64, a: u64, b: u64) -> u64 {
-    return call2(bnj_f_f12mul, d, a | (b << 16));
+    return rt_call2(bnj_f_f12mul, d, a | (b << 16));
 }
 
 fn bnj_cyc(d: u64, a: u64) -> u64 {
-    return call2(bnj_f_cycsqr, d, a);
+    return rt_call2(bnj_f_cycsqr, d, a);
 }
 
 fn bnj_frob(d: u64, a: u64) -> u64 {
-    return call2(bnj_f_frob, d, a);
+    return rt_call2(bnj_f_frob, d, a);
 }
 
 fn bnj_conj12(d: u64, a: u64) -> u64 {
-    return call2(bnj_f_conj12, d, a);
+    return rt_call2(bnj_f_conj12, d, a);
 }
 
 // ---- conversions, inversion ----
@@ -1745,6 +1767,10 @@ fn bnj_khex(d: u64, k: u64) -> u64 {
 var bnj_jm_names: [u8; 823] = "bn254_mul bn254_add bn254_sub bn254_f2add bn254_f2sub bn254_f2mul bn254_f2sqr bn254_f2xi bn254_f2mfp bn254_f2conj bn254_f6add bn254_f6sub bn254_f6v bn254_f6mul bn254_f6m01 bn254_f6m0 bn254_f12mul bn254_f12sqr bn254_cpair0 bn254_cpair1 bn254_add2z bn254_sub2z bn254_cycsqr bn254_mulline bn254_frob bn254_conj12 bn254_psi bn254_g1add bn254_g1dbl bn254_g2add bn254_g2dbl bn254_mldbl bn254_mladd bn254_mul_entry bn254_add_entry bn254_sub_entry bn254_f2add_entry bn254_f2sub_entry bn254_f2mul_entry bn254_f2sqr_entry bn254_f2xi_entry bn254_f6add_entry bn254_f6sub_entry bn254_f6v_entry bn254_f6mul_entry bn254_f12mul_entry bn254_f12sqr_entry bn254_cycsqr_entry bn254_frob_entry bn254_conj12_entry bn254_psi_entry bn254_g1add_entry bn254_g1dbl_entry bn254_g2add_entry bn254_g2dbl_entry bn254_mldbl_entry bn254_mladd_entry";
 
 fn bnj_jm() -> u64 {
+    // a mapped page lies below 2^47 (jm_page's contract)
+    if bnj_code >= 0x800000000000 {
+        return 0;
+    }
     jm_mark(bnj_r_mul);
     jm_mark(bnj_r_add);
     jm_mark(bnj_r_sub);
@@ -1778,30 +1804,30 @@ fn bnj_jm() -> u64 {
     jm_mark(bnj_r_g2dbl);
     jm_mark(bnj_r_mldbl);
     jm_mark(bnj_r_mladd);
-    jm_mark(bnj_f_mul - bnj_code);
-    jm_mark(bnj_f_add - bnj_code);
-    jm_mark(bnj_f_sub - bnj_code);
-    jm_mark(bnj_f_f2add - bnj_code);
-    jm_mark(bnj_f_f2sub - bnj_code);
-    jm_mark(bnj_f_f2mul - bnj_code);
-    jm_mark(bnj_f_f2sqr - bnj_code);
-    jm_mark(bnj_f_f2xi - bnj_code);
-    jm_mark(bnj_f_f6add - bnj_code);
-    jm_mark(bnj_f_f6sub - bnj_code);
-    jm_mark(bnj_f_f6v - bnj_code);
-    jm_mark(bnj_f_f6mul - bnj_code);
-    jm_mark(bnj_f_f12mul - bnj_code);
-    jm_mark(bnj_f_f12sqr - bnj_code);
-    jm_mark(bnj_f_cycsqr - bnj_code);
-    jm_mark(bnj_f_frob - bnj_code);
-    jm_mark(bnj_f_conj12 - bnj_code);
-    jm_mark(bnj_f_psi - bnj_code);
-    jm_mark(bnj_f_g1add - bnj_code);
-    jm_mark(bnj_f_g1dbl - bnj_code);
-    jm_mark(bnj_f_g2add - bnj_code);
-    jm_mark(bnj_f_g2dbl - bnj_code);
-    jm_mark(bnj_f_mldbl - bnj_code);
-    jm_mark(bnj_f_mladd - bnj_code);
+    jm_mark(wsub(bnj_f_mul, bnj_code));
+    jm_mark(wsub(bnj_f_add, bnj_code));
+    jm_mark(wsub(bnj_f_sub, bnj_code));
+    jm_mark(wsub(bnj_f_f2add, bnj_code));
+    jm_mark(wsub(bnj_f_f2sub, bnj_code));
+    jm_mark(wsub(bnj_f_f2mul, bnj_code));
+    jm_mark(wsub(bnj_f_f2sqr, bnj_code));
+    jm_mark(wsub(bnj_f_f2xi, bnj_code));
+    jm_mark(wsub(bnj_f_f6add, bnj_code));
+    jm_mark(wsub(bnj_f_f6sub, bnj_code));
+    jm_mark(wsub(bnj_f_f6v, bnj_code));
+    jm_mark(wsub(bnj_f_f6mul, bnj_code));
+    jm_mark(wsub(bnj_f_f12mul, bnj_code));
+    jm_mark(wsub(bnj_f_f12sqr, bnj_code));
+    jm_mark(wsub(bnj_f_cycsqr, bnj_code));
+    jm_mark(wsub(bnj_f_frob, bnj_code));
+    jm_mark(wsub(bnj_f_conj12, bnj_code));
+    jm_mark(wsub(bnj_f_psi, bnj_code));
+    jm_mark(wsub(bnj_f_g1add, bnj_code));
+    jm_mark(wsub(bnj_f_g1dbl, bnj_code));
+    jm_mark(wsub(bnj_f_g2add, bnj_code));
+    jm_mark(wsub(bnj_f_g2dbl, bnj_code));
+    jm_mark(wsub(bnj_f_mldbl, bnj_code));
+    jm_mark(wsub(bnj_f_mladd, bnj_code));
     return jm_page(bnj_code, bnj_pos, bufaddr(bnj_jm_names));
 }
 
@@ -1812,13 +1838,11 @@ fn bnj_jm() -> u64 {
         return bnj_on;
     }
     bnj_tried = 1;
-    bnj_code = mmap(BNJ_PAGE);
+    bnj_code = rt_mmap(BNJ_PAGE);
     let b7 = bnj_cpuid7_ebx();
     if ((b7 >> 8) & 1) == 0 || ((b7 >> 19) & 1) == 0 {
         return 0;
     }
-    bnj_mem = arena_alloc(32 * BJS_N);
-    bnj_buf = arena_alloc(192);
     bnj_pos = 0;
     bnj_q64(BNJ_P0);
     bnj_q64(BNJ_P1);
@@ -1884,13 +1908,10 @@ fn bnj_jm() -> u64 {
     bnj_f_g2dbl = bnj_entry(2, bnj_r_g2dbl);
     bnj_f_mldbl = bnj_entry(2, bnj_r_mldbl);
     bnj_f_mladd = bnj_entry(3, bnj_r_mladd);
-    if bnj_pos > BNJ_PAGE {
-        exit(92);
-    }
     if jm_on() == 1 {
         bnj_jm();
     }
-    mprotect(bnj_code, BNJ_PAGE, 5);
+    bnj_protect(bnj_code, 5);
     // constants: R^2, 0, raw 1, then the curve and tower constants in
     // Montgomery form (crypto/bn254.tl's raw K_* times R^2)
     bnj_setw(BJS_R2, 0, BNJ_R20);
@@ -1945,25 +1966,27 @@ fn bnj_ready() -> u64 {
 
 // ---- precompiles (crypto/bn254_precompile.tl's contracts) ----
 
-// bnj_buf[0..m) = in[s..s+m) with bytes at or past n read as zero.
+// bnj_bb[0..m) = in[s..s+m) with bytes at or past n read as zero.
+@span(inp, n) @pre(s <= 192000000 && m <= 192)
 fn bnj_load(inp: u64, n: u64, s: u64, m: u64) -> u64 {
     let i = 0;
     while i < m fuel 192 {
         let b = 0;
-        if s + i < n {
-            b = load8(inp + s + i);
+        let q = s + i;
+        if q < n {
+            b = load8(inp + q);
         }
-        store8(bnj_buf + i, b);
+        store8(bufaddr(bnj_bb) + i, b);
         i = i + 1;
     }
     return 0;
 }
 
-// Projective G1 point slots j..j+2 from bnj_buf[o..o+64); 0 when invalid:
+// Projective G1 point slots j..j+2 from bnj_bb[o..o+64); 0 when invalid:
 // a coordinate >= p, or not (0, 0) (infinity, (0 : 1 : 0)) and not on
 // y^2 = x^3 + 3.
 fn bnj_g1(o: u64, j: u64) -> u64 {
-    if bnj_from_be(j, bnj_buf + o) == 0 || bnj_from_be(j + 1, bnj_buf + o + 32) == 0 {
+    if bnj_from_be(j, bufaddr(bnj_bb) + o) == 0 || bnj_from_be(j + 1, bufaddr(bnj_bb) + o + 32) == 0 {
         return 0;
     }
     if bnj_is0(j, 2) == 1 {
@@ -2000,6 +2023,7 @@ fn bnj_out_g1(j: u64, out: u64) -> u64 {
     return 64;
 }
 
+@span(inp, n, out, 64)
 fn bnj_add_precompile(inp: u64, n: u64, out: u64) -> u64 {
     bnj_load(inp, n, 0, 128);
     let a = BJS_PA;
@@ -2007,10 +2031,11 @@ fn bnj_add_precompile(inp: u64, n: u64, out: u64) -> u64 {
     if bnj_g1(0, a) == 0 || bnj_g1(64, b) == 0 {
         return 0;
     }
-    call2(bnj_f_g1add, a, a | (b << 16));
+    rt_call2(bnj_f_g1add, a, a | (b << 16));
     return bnj_out_g1(a, out);
 }
 
+@span(inp, n, out, 64)
 fn bnj_mul_precompile(inp: u64, n: u64, out: u64) -> u64 {
     bnj_load(inp, n, 0, 96);
     let a = BJS_PA;
@@ -2025,18 +2050,18 @@ fn bnj_mul_precompile(inp: u64, n: u64, out: u64) -> u64 {
     let started = 0;
     let i = 0;
     while i < 32 fuel 32 {
-        let byte = load8(bnj_buf + 64 + i);
+        let byte = load8(bufaddr(bnj_bb) + 64 + i);
         let k = 0;
         while k < 8 fuel 8 {
             if started == 1 {
-                call2(bnj_f_g1dbl, acc, acc);
+                rt_call2(bnj_f_g1dbl, acc, acc);
             }
             if ((byte >> (7 - k)) & 1) == 1 {
                 if started == 0 {
                     bnj_cp(acc, a, 3);
                     started = 1;
                 } else {
-                    call2(bnj_f_g1add, acc, acc | (a << 16));
+                    rt_call2(bnj_f_g1add, acc, acc | (a << 16));
                 }
             }
             k = k + 1;
@@ -2057,25 +2082,26 @@ fn bnj_g2_member(q: u64) -> u64 {
     bnj_cp(a, q, 6);
     let i = 1;
     while i < 63 fuel 63 {
-        call2(bnj_f_g2dbl, a, a);
+        rt_call2(bnj_f_g2dbl, a, a);
         if ((BNJ_U >> (62 - i)) & 1) == 1 {
-            call2(bnj_f_g2add, a, a | (q << 16));
+            rt_call2(bnj_f_g2add, a, a | (q << 16));
         }
         i = i + 1;
     }
-    call2(bnj_f_psi, b, a);
-    call2(bnj_f_psi, c, b);
-    call2(bnj_f_g2add, s, a | (q << 16));
-    call2(bnj_f_g2add, s, s | (b << 16));
-    call2(bnj_f_g2add, s, s | (c << 16));
-    call2(bnj_f_psi, c, c);
-    call2(bnj_f_g2dbl, c, c);
+    rt_call2(bnj_f_psi, b, a);
+    rt_call2(bnj_f_psi, c, b);
+    rt_call2(bnj_f_g2add, s, a | (q << 16));
+    rt_call2(bnj_f_g2add, s, s | (b << 16));
+    rt_call2(bnj_f_g2add, s, s | (c << 16));
+    rt_call2(bnj_f_psi, c, c);
+    rt_call2(bnj_f_g2dbl, c, c);
     bnj_f2sub(c + 2, BJS_ZERO2, c + 2);
-    call2(bnj_f_g2add, s, s | (c << 16));
+    rt_call2(bnj_f_g2add, s, s | (c << 16));
     return bnj_is0(s + 4, 2);
 }
 
 // One Miller loop over the first m states, then BJS_ACC *= its value.
+@pre(m <= BNJ_NB)
 fn bnj_miller(m: u64) -> u64 {
     let f = BJS_F;
     bnj_cp(f, BJS_ONE, 1);
@@ -2086,17 +2112,17 @@ fn bnj_miller(m: u64) -> u64 {
     }
     i = 0;
     while i < 64 fuel 64 {
-        call2(bnj_f_f12sqr, f, f);
+        rt_call2(bnj_f_f12sqr, f, f);
         let k = 0;
         while k < m fuel 16 {
-            call2(bnj_f_mldbl, f, BJS_ST + BNJ_SS * k);
+            rt_call2(bnj_f_mldbl, f, BJS_ST + BNJ_SS * k);
             k = k + 1;
         }
         if ((BNJ_LOOP_LO >> (63 - i)) & 1) == 1 {
             k = 0;
             while k < m fuel 16 {
                 let s = BJS_ST + BNJ_SS * k;
-                call2(bnj_f_mladd, f, s | ((s + 8) << 16));
+                rt_call2(bnj_f_mladd, f, s | ((s + 8) << 16));
                 k = k + 1;
             }
         }
@@ -2110,19 +2136,21 @@ fn bnj_miller(m: u64) -> u64 {
         let t = BJS_PA + 36;
         bnj_cp(t, s + 8, 4);
         bnj_cp(t + 4, BJS_ONE2, 2);
-        call2(bnj_f_psi, t, t);
+        rt_call2(bnj_f_psi, t, t);
         bnj_cp(s + 12, t, 4);
-        call2(bnj_f_mladd, f, s | ((s + 12) << 16));
-        call2(bnj_f_psi, t, t);
+        rt_call2(bnj_f_mladd, f, s | ((s + 12) << 16));
+        rt_call2(bnj_f_psi, t, t);
         bnj_f2sub(t + 2, BJS_ZERO2, t + 2);
         bnj_cp(s + 12, t, 4);
-        call2(bnj_f_mladd, f, s | ((s + 12) << 16));
+        rt_call2(bnj_f_mladd, f, s | ((s + 12) << 16));
         k = k + 1;
     }
     bnj_f12mul(BJS_ACC, BJS_ACC, f);
     return 0;
 }
 
+// n <= 192 * 10^6, as crypto/bn254_precompile.tl's bn254_pairing_precompile.
+@span(inp, n, out, 32) @pre(n <= 192000000)
 fn bnj_pairing_precompile(inp: u64, n: u64, out: u64) -> u64 {
     if n % 192 != 0 {
         return 0;
@@ -2136,10 +2164,11 @@ fn bnj_pairing_precompile(inp: u64, n: u64, out: u64) -> u64 {
     }
     let p = BJS_PA;
     let q = BJS_PA + 6;
-    let a = bnj_buf;
+    let a = bufaddr(bnj_bb);
     let m = 0;
     let k = 0;
-    while k < n / 192 fuel 1000000 {
+    let np = n / 192;
+    while k < np fuel 1000000 {
         bnj_load(inp, n, k * 192, 192);
         if bnj_g1(0, p) == 0 {
             return 0;
@@ -2174,7 +2203,7 @@ fn bnj_pairing_precompile(inp: u64, n: u64, out: u64) -> u64 {
             bnj_cp(s + 6, p, 2);
             bnj_cp(s + 8, q, 4);
             m = m + 1;
-            if m == BNJ_NB {
+            if m >= BNJ_NB {
                 bnj_miller(m);
                 m = 0;
             }
@@ -2193,4 +2222,3 @@ fn bnj_pairing_precompile(inp: u64, n: u64, out: u64) -> u64 {
     store8(out + 31, bnj_eqn(acc, BJS_ONE, 1) & bnj_is0(acc + 1, 11));
     return 32;
 }
-@legacy;

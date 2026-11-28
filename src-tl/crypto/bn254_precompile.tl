@@ -93,25 +93,6 @@ fn bnp_out_g1(j: u64, out: u64) -> u64 {
     return 64;
 }
 
-@trusted("call into crypto (bn254_jit.tl's bnj_ready)") fn bnp_jit() -> u64 {
-    return bnj_ready();
-}
-
-@trusted("call into crypto (bn254_jit.tl's bnj_add_precompile over the caller's n input and 64 output bytes)")
-@span(inp, n, out, 64) fn bnp_jit_add(inp: u64, n: u64, out: u64) -> u64 {
-    return bnj_add_precompile(inp, n, out);
-}
-
-@trusted("call into crypto (bn254_jit.tl's bnj_mul_precompile over the caller's n input and 64 output bytes)")
-@span(inp, n, out, 64) fn bnp_jit_mul(inp: u64, n: u64, out: u64) -> u64 {
-    return bnj_mul_precompile(inp, n, out);
-}
-
-@trusted("call into crypto (bn254_jit.tl's bnj_pairing_precompile over the caller's n input and 32 output bytes)")
-@span(inp, n, out, 32) fn bnp_jit_pair(inp: u64, n: u64, out: u64) -> u64 {
-    return bnj_pairing_precompile(inp, n, out);
-}
-
 @total fn bnp_add() -> u64 {
     bn_pt_add(BNP_J3, BNP_J1, BNP_J2);
     return 0;
@@ -124,8 +105,8 @@ fn bnp_out_g1(j: u64, out: u64) -> u64 {
 
 @span(inp, n, out, 64)
 fn bn254_add_precompile(inp: u64, n: u64, out: u64) -> u64 {
-    if bnp_jit() == 1 {
-        return bnp_jit_add(inp, n, out);
+    if bnj_ready() == 1 {
+        return bnj_add_precompile(inp, n, out);
     }
     bnp_setup();
     bnp_load(inp, n, 0, 128);
@@ -138,8 +119,8 @@ fn bn254_add_precompile(inp: u64, n: u64, out: u64) -> u64 {
 
 @span(inp, n, out, 64)
 fn bn254_mul_precompile(inp: u64, n: u64, out: u64) -> u64 {
-    if bnp_jit() == 1 {
-        return bnp_jit_mul(inp, n, out);
+    if bnj_ready() == 1 {
+        return bnj_mul_precompile(inp, n, out);
     }
     bnp_setup();
     bnp_load(inp, n, 0, 96);
@@ -194,8 +175,8 @@ fn bnp_pair_one() -> u64 {
 // than any block holds.
 @span(inp, n, out, 32) @pre(n <= 192000000)
 fn bn254_pairing_precompile(inp: u64, n: u64, out: u64) -> u64 {
-    if bnp_jit() == 1 {
-        return bnp_jit_pair(inp, n, out);
+    if bnj_ready() == 1 {
+        return bnj_pairing_precompile(inp, n, out);
     }
     if n % 192 != 0 {
         return 0;

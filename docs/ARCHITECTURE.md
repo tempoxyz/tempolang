@@ -1750,10 +1750,12 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 85.9% of src-tl function lines.
+Ratchet: checked >= 86.4% of src-tl function lines.
 
-Ratchet: legacy files <= 105 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 104 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
+Raised to 86.4% when crypto/bn254_jit.tl dropped @legacy (299,336 of
+346,179 function lines, 86.47%).
 Raised to 85.4% when the hash drivers (keccak, keccak_many, sha256,
 sha512, ripemd160, blake2f, blake3, hmac, transcript, hash_bench) dropped
 @legacy (298,784 of 349,814 function lines, 85.41%).
@@ -2100,12 +2102,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/bls12381_jit.tl` | `ct_g1_lookup` | dispatches to JIT-generated code through call2 on fe slots |
 | `src-tl/crypto/bls12381_jit.tl` | `ct_g2_lookup` | dispatches to JIT-generated code through call2 on fe slots |
 | `src-tl/crypto/bls12381_pairing.tl` | `miller_multi` | a pair's line table tb comes from bl_lb (BL_GEN or a BL_CACHE entry), set at run time |
+| `src-tl/crypto/bn254_jit.tl` | `bnj_protect` | mprotect(2) of the BNJ_PAGE-byte page p (bnj_code, rt_mmap's mapping of BNJ_PAGE bytes) to prot 5 (read + exec) or 3 (read + write): the page stays mapped, so its span holds; bnj_b writes it only between a prot 3 and the next prot 5, and bnj_init's prot 5 is the last |
 | `src-tl/crypto/bn254_precompile.tl` | `bnp_g1` | call into crypto (bn254.tl's Fp decode of bnp_buf[o..o+64), o <= 128, slot copies and curve check) |
 | `src-tl/crypto/bn254_precompile.tl` | `bnp_affine_be` | call into crypto (bn254.tl's bn_pt_affine and bn_fp_to_be writing the 64 bytes at out) |
-| `src-tl/crypto/bn254_precompile.tl` | `bnp_jit` | call into crypto (bn254_jit.tl's bnj_ready) |
-| `src-tl/crypto/bn254_precompile.tl` | `bnp_jit_add` | call into crypto (bn254_jit.tl's bnj_add_precompile over the caller's n input and 64 output bytes) |
-| `src-tl/crypto/bn254_precompile.tl` | `bnp_jit_mul` | call into crypto (bn254_jit.tl's bnj_mul_precompile over the caller's n input and 64 output bytes) |
-| `src-tl/crypto/bn254_precompile.tl` | `bnp_jit_pair` | call into crypto (bn254_jit.tl's bnj_pairing_precompile over the caller's n input and 32 output bytes) |
 | `src-tl/crypto/bn254_precompile.tl` | `bnp_pair_one` | call into crypto (bn254.tl's Fp decode of bnp_buf[64..192), G2 curve and subgroup checks and bn_pair_add) |
 | `src-tl/crypto/chacha20poly1305.tl` | `ct_cp_jcall` | calls chacha_jit.tl's generated code: k 0 cp_jit_cc (cj_cc_build) reads the control block c (cp_jctl) and the 256 n bytes at its src and writes the 256 n bytes at its dst; k 1 cp_jit_py (cj_py_build) updates the accumulator in c (cp_jpc) and reads the 16 n bytes at the address in its word 6 |
 | `src-tl/crypto/ctx86.tl` | `cx_open` | open(2) of a NUL-terminated path in a 512-byte global (cx_path, cx_arg) |
