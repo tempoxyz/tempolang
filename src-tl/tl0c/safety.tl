@@ -1358,7 +1358,7 @@ fn sf_gh_call(n: u64) -> u64 {
         let b = sf_gix[g];
         if sf_loc[g] == 3 && (b != 0 || all) && es_keeps(j, g) == 0 {
             let hit = all;
-            if hit == 0 && b <= sf_ncap {
+            if hit == 0 && b != 0 && b <= sf_ncap {
                 let bi = b - 1;
                 let x = j * sf_gw + bi / 64;
                 if x >= SF_MBW {
