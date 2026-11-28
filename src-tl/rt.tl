@@ -6,6 +6,10 @@
 const MAX_SRC = 16777216;
 const OUT_CAP = 65536;
 const STEPS = 4194304;
+// The call-depth trap: tl0c's code traps past this many nested calls (the
+// depth word at x86.tl's ASM_DEPTH_ADDR), which also bounds every @rec
+// depth budget.
+const ASM_MAX_DEPTH = 10000;
 
 var src: [u8; MAX_SRC];
 @range(MAX_SRC) var len: u64;

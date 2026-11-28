@@ -1,6 +1,6 @@
 // gen0: tl-ledger program -> tl0 module (src-tl/gen0.tl). Built from rt.tl
-// sys.tl u256.tl num.tl lex.tl parse.tl prover.tl check.tl x86.tl flow.tl
-// errs.tl gen0.tl and this file.
+// sys.tl u256.tl num.tl lex.tl parse.tl prover.tl check.tl flow.tl errs.tl
+// gen0.tl and this file.
 //
 //   gen0 FILE PREFIX    parse and check FILE as tlc check does; when it is
 //                       accepted, print its module with names PREFIX_*;
