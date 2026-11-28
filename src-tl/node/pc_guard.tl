@@ -11,7 +11,7 @@
 // A blocked inbound TIP-20 transfer or mint (pc_tip20.tl np_t20_inbound,
 // T6+) leaves gd_pend set with the originator, receiver, reason and
 // recovery authority; the transfer or mint then moves the funds to the
-// guard and calls gd_store (store_blocked: next nonce, receipt balance,
+// guard and calls gd_store_m (store_blocked: next nonce, receipt balance,
 // TransferBlocked).
 //
 // Also TIP-403 setReceivePolicy, receivePolicy and validateReceivePolicy
@@ -35,7 +35,7 @@ var gd_rc: u64;          // receipt, 320 bytes
 var gd_t_blocked: u64;
 var gd_t_claimed: u64;
 var gd_t_burned: u64;
-var gd_pend: u64;        // 1: an inbound was blocked and waits for gd_store
+var gd_pend: u64;        // 1: an inbound was blocked and waits for gd_store_m
 var gd_orig: u64;        // 20
 var gd_to: u64;          // 20
 var gd_rec: u64;         // 20, recovery authority
@@ -165,7 +165,7 @@ var gd_cn: u64;
     return 0;
 }
 
-// receipt_key[n] (node input receipt_key host gd_key_at): the key gd_store
+// receipt_key[n] (node input receipt_key host gd_key_at): the key gd_store_m
 // hashed for the receipt of nonce n, metered there.
 @total @span(k0, 32, out32, 32) fn gd_key_at(k0: u64, out32: u64) -> u64 {
     hd_copy(out32, gd_bw(15), 32);
@@ -195,15 +195,8 @@ var gd_cn: u64;
 // generated store_blocked (node entry store_blocked), which writes the next
 // nonce and the receipt's balance; the receipt hashed here is its key
 // (gd_key_at serves it).
-fn gd_store(tok: u64, amount: u64, kind: u64, memo32: u64) -> u64 {
-    if memo32 != 0 {
-        return gd_store_m(tok, amount, kind, memo32);
-    }
-    return gd_store_m(tok, amount, kind, np_t20_z32());
-}
-
-// gd_store with a memo word always (no memo: the zero word, which leaves
-// the zeroed receipt's memo as it is).
+// memo32 is the memo word (no memo: the zero word, which leaves the zeroed
+// receipt's memo as it is).
 @total @span(tok, 20, memo32, 32) @pre(kind <= 1) fn gd_store_m(tok: u64, amount: u64, kind: u64, memo32: u64) -> u64 {
     gd_pend = 0;
     let k = gd_bw(0);
@@ -484,8 +477,6 @@ var gd_mode: u64;
     w_to_be(p, 0, a);
     return gd_rlog(bufaddr(gd_tbub), p + 12, p + 12, 0);
 }
-
-@legacy;
 
 // The guard's selectors the generated call (tlg_receive_policy_guard_abi,
 // node abi_group PA_GUARD else np_guard_rest) does not declare: it has

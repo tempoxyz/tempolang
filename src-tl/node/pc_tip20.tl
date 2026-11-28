@@ -98,7 +98,7 @@ var np_t20_ops: [u64; 64];   // executed op counts by np_t20_opi
 }
 
 // validate_inbound_or_block (T6+): a block leaves gd_pend set (pc_guard.tl);
-// the transfer or mint then moves the funds to the guard and calls gd_store.
+// the transfer or mint then moves the funds to the guard and calls gd_store_m.
 @total @span(tok, 20, orig20, 20, to20, 20) fn np_t20_inbound(tok: Tip20Addr, orig20: u64, to20: u64) -> u64 {
     gd_pend = 0;
     if gas_tempo < Fork.T6 {
