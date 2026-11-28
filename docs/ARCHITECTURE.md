@@ -1907,7 +1907,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/epoch.tl` | `ep_hpar` | ep_h_b / ep_h_n are assigned only in ep_hdr: zeroed at its start, set to its b / n only at its successful end, after ep_h_parent (field 0, rd_len 32) was set by that same call; b maps n bytes by ep_hdr's @span(b, n) and stays mapped (the arena never frees); halts unless ep_h_b != 0 and ep_h_parent..+32 lies inside ep_h_b..+ep_h_n |
 | `src-tl/consensus/epoch.tl` | `ep_rename` | rename(2) syscall |
 | `src-tl/consensus/epoch.tl` | `ep_readall` | open(2)/read(2) syscalls into the caller's buffer s..s+cap |
-| `src-tl/consensus/hooks_stub.tl` | `hs_rv_want` | node hook: the resolver fetch request |
 | `src-tl/consensus/outcome.tl` | `oc_tmp_m` | oc_tmp is 0 or the 64-byte mapping oc_init made (its only assignment); halts on 0 |
 | `src-tl/consensus/outcome.tl` | `oc_dl_m` | oc_dl is 0 or the OC_DLB-byte mapping oc_init made (its only assignment); halts on 0 |
 | `src-tl/consensus/outcome.tl` | `oc_e1_m` | oc_e1 is 0 or the 96-byte mapping oc_init made (its only assignment); halts on 0 |
@@ -2161,7 +2160,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/engine_decode.tl` | `dbx_epoll_ctl` | raw syscall: epoll_ctl(ep, op, fd) with its own 16-byte event dbx_ev |
 | `src-tl/drivers/engine_decode.tl` | `dbx_epoll_wait` | raw syscall: epoll_wait(ep) of one event into its own 16-byte dbx_ev, timeout 0 |
 | `src-tl/drivers/engine_decode.tl` | `dbx_futex_wake` | raw syscall: futex FUTEX_WAKE of one waiter on its own 8-byte word dbx_fw |
-| `src-tl/drivers/gen0.tl` | `tlc_eflush` | raw write(2) of out[0..n_out], n_out <= OUT_CAP |
 | `src-tl/drivers/interp.tl` | `cmd_op` | lang3 array arguments are stored raw into the di_ab arena block (DI_AWORDS * 32 bytes), each count checked against DI_AWORDS before the stores; calls run_op |
 | `src-tl/drivers/interp.tl` | `cmd_put` | calls interp.tl's st_put, the @legacy differential-spec interpreter (compiler swarm); its slot indexes are G_K0, G_K1, G_V |
 | `src-tl/drivers/interp.tl` | `run_op` | calls interp.tl's interp_call, st_count, st_hash and it_check_invariants, the @legacy differential-spec interpreter (compiler swarm) |
@@ -2172,6 +2170,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/node_build_prop.tl` | `nb_propose` | node/propose.tl's vt_node_propose (@legacy, not checked yet) |
 | `src-tl/drivers/sx_validator.tl` | `vd_fsync` | fsync(2) syscall: no memory argument |
 | `src-tl/drivers/ws_client.tl` | `wc_argv1` | argv: copies command-line argument 1 into the 16-byte wc_arg, at most 16 bytes |
+| `src-tl/dst/main.tl` | `dst_main` | the DST entry tlc.tl calls: lex.tl's lex, parse.tl's program and dst_run (dst/main.tl, @legacy until interp.tl, parse.tl and gen.tl are checked by the compiler swarm); z1 <= MAX_SRC checked |
 | `src-tl/exec/alist.tl` | `al_ap` | al_a is 0 or the 20 * AL_AMAX-byte block al_init made (its only assignment); halts on 0 |
 | `src-tl/exec/alist.tl` | `al_ahtp` | al_aht is 0 or the 8 * AL_AHT-byte block al_init made (its only assignment); halts on 0 |
 | `src-tl/exec/alist.tl` | `al_kp` | al_k is 0 or the 32 * AL_KMAX-byte block al_init made (its only assignment); halts on 0 |
@@ -2214,7 +2213,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/blocktest.tl` | `bt_rw` | checks s..s + l inside the block rlp [bt_in, bt_in + bt_inl) bt_decode was given (its @span(p, n)), the genesis rlp [bt_gb, bt_gb + bt_gbl) (st_hexb's @span(return, n), bt_genesis its only writer), or an accepted block bt_accb(a) maps; halts otherwise |
 | `src-tl/exec/blocktest.tl` | `bt_lgdata` | logs.tl's lg_data: lg_head reserved log k's whole record in the LG_HEAP-byte log heap, its lg_dlen(k) data bytes after the topics; k < lg_count() and n == lg_dlen(k) checked; halts otherwise |
 | `src-tl/exec/blocktest.tl` | `bt_name_alloc` | rt_alloc(n + 8) is a span of n + 8 bytes, so its first n are one; arena_alloc halts when the arena is full |
-| `src-tl/exec/blocktest.tl` | `bz_ecrecover_address` | crypto/ecrecover.tl's ecrecover_address, not checked yet: recovers ec_addr from ec_in; 0 when the signature is invalid |
 | `src-tl/exec/blocktest.tl` | `bz_mpt_put` | store/mpt.tl's mpt_put: k holds kl bytes (bt_kb) and v vl bytes of the block rlp bt_import decoded, whose bounds blocktest does not carry as spans yet |
 | `src-tl/exec/blocktest.tl` | `bz_sha256_to` | crypto/sha256.tl's sha256_to, not checked yet: sha256 of src[0..n] into dst |
 | `src-tl/exec/drivers/authscratch.tl` | `as_guard` | tz_auth is the 32 * 6 * TZ_MAXAUTH-byte block tz_init made (its only assignment), at least 32 bytes; halts unless it starts where tz_t's 512-byte scratch block ends |
@@ -2233,7 +2231,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/drivers/diff_fee.tl` | `df_data` | tz_data is the TZ_DATACAP-byte buffer tz_init allocates (its only assignment); halts on 0 |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_tx` | handler.tl's tx globals, not checked yet: block env e (BE_SIZE bytes), no fee log, keychain off, no unsupported route, sender = fee payer = address word w |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_set_user` | handler.tl's hd_fee_set_user, not checked yet: the 32-byte to (none when h is 0, a create) and n calldata bytes at data |
-| `src-tl/exec/drivers/diff_fee.tl` | `df_hd_dex_in` | handler.tl's hd_fee_dex_in, not checked yet: the 32-byte to (none when h is 0, a create) and n calldata bytes at data |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_tw` | handler.tl's hd_tw, not checked yet: scratch word k < 24 of hd_w |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_map_payer` | handler.tl's hd_map, not checked yet: mapping slot of the 20-byte fee payer at base slot into the 32 bytes at k |
 | `src-tl/exec/drivers/diff_fee.tl` | `df_hd_fsload` | handler.tl's hd_fsload, not checked yet: slot k of fee contract t (0 fee manager, 1 pathUSD, 2 OUSD) into the 32 bytes at v |
@@ -2360,7 +2357,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/root.tl` | `er_sr_account` | store/state_root.tl's sr_account: 20- and 32-byte arguments in er_b |
 | `src-tl/exec/root.tl` | `er_sr_slot` | store/state_root.tl's sr_slot: 32-byte key and value in er_b |
 | `src-tl/exec/root.tl` | `er_sr_root` | store/state_root.tl's sr_root: the root into the caller's 32 bytes |
-| `src-tl/exec/span.tl` | `span_ld64` | raw arena load; @pre and a halting check keep word i inside the n-word span |
 | `src-tl/exec/state.tl` | `sx_lw` | raw load: p is one of the lists and n its length (SX_MAXA words for the account lists, SX_MAXS for the entry lists) |
 | `src-tl/exec/state.tl` | `sx_lw_set` | raw store: p is one of the lists and n its length (SX_MAXA words for the account lists, SX_MAXS for the entry lists) |
 | `src-tl/exec/state.tl` | `sx_rsort` | allocates the 8388608-byte scratch and 8192-byte counts once, then passes them with the 8n-byte span p as nb = 8n <= 8388608 |
@@ -2386,8 +2382,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/state.tl` | `sx_shash_of` | raw limb access: its word arguments are 32-byte cells |
 | `src-tl/exec/state.tl` | `sx_dla_at` | raw load of dirty-list entry q of the SX_MAXA cells sx_dl_on allocates |
 | `src-tl/exec/statetest.tl` | `st_t0p` | every assignment of st_t0 (here and in blocktest.tl) is a w_new() (32 bytes) or st_argv's rt_alloc(72); halts on 0 |
-| `src-tl/exec/statetest.tl` | `st_ld8` | raw byte load; @pre and a halting check keep i inside the span |
-| `src-tl/exec/statetest.tl` | `st_st8` | raw byte store; @pre and a halting check keep i inside the span |
 | `src-tl/exec/statetest.tl` | `st_st64` | p maps n bytes (its @span); i < n / 8 is checked (halts otherwise), so p + 8 * i maps 8 bytes |
 | `src-tl/exec/statetest.tl` | `st_argv_raw` | argv builtin: argv[i] into the 64-byte st_arg, at most 64 bytes |
 | `src-tl/exec/statetest.tl` | `st_argb` | st_ab and st_fbuf are 0 or st_argv's 72-byte rt_alloc buffers (their only assignments); halts on 0 or l > 64 |
@@ -2548,7 +2542,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/p2p_fetch.tl` | `pf_cg` | pf_c is 0 or the RX_SIZE-byte block pf_session got from rx_blk (pf_dial, its only assignment); halts on 0 |
 | `src-tl/net/p2p_fetch.tl` | `pf_arg_fk` | argv: copies argument i into pf_fk[0..4095), its length |
 | `src-tl/net/p2p_fetch.tl` | `pf_arg_pa` | argv: copies argument i into pf_pa[0..4095), its length |
-| `src-tl/net/p2p_fetch.tl` | `pf_exit` | exits the process with code |
 | `src-tl/net/p2p_fetch.tl` | `pf_rcg` | pf_rc is 0 or the PF_RCN-byte mapping rt_alloc made in main (its only assignment); halts on 0 |
 | `src-tl/net/p2p_fetch.tl` | `pf_hbg` | pf_hb is 0 or the PF_HBN-byte mapping rt_alloc made in main (its only assignment); halts on 0 |
 | `src-tl/net/p2p_fetch.tl` | `pf_bbg` | pf_bb is 0 or the PF_BBN-byte mapping rt_alloc made in main (its only assignment); halts on 0 |
@@ -2872,6 +2865,17 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/vpx.tl` | `vpl_sf_ml_op` | node/state_full.tl's sf_ml_op (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_imp_px_pdone` | node/import.tl's imp_px_pdone (@legacy, not checked yet) |
 | `src-tl/node/vpx.tl` | `vpl_imp_px_hot` | node/import.tl's imp_px_hot (@legacy, not checked yet) |
+| `src-tl/oracle/native.tl` | `nat_gen_compile` | calls gen.tl's compile() until gen.tl is checked by the compiler swarm |
+| `src-tl/oracle/native.tl` | `nat_map` | mmap of n bytes, gen.tl's nat_len code bytes and nat_handler's NAT_STUB-byte stub copied below n (n leaves NAT_STUB past the code rounded to 16), mprotect, rt_sigaction |
+| `src-tl/oracle/native.tl` | `nat_exec` | interp.tl's st_grow, key_val and st_find (until interp.tl is checked by the compiler swarm) for op's g_op_ns[op] <= NAT_MAX_SLOTS slots into nat_cellp's NAT_MAX_SLOTS words, then generated code: the entry stub nat_compile mapped, op's code at nat_code + g_op_off[op] |
+| `src-tl/oracle/native_g0.tl` | `g0n_journal` | calls interp.tl's journal until interp.tl is checked by the compiler swarm |
+| `src-tl/oracle/native_g0.tl` | `nat_g_errors` | calls gen.tl's g_errors until gen.tl is checked by the compiler swarm |
+| `src-tl/oracle/native_g0.tl` | `g0n_const` | g0m_const(c) for c < n_consts, the module's own constant count (gen0 emits no name for it) |
+| `src-tl/oracle/native_g0.tl` | `g0n_rollback` | calls interp.tl's rollback until interp.tl is checked by the compiler swarm |
+| `src-tl/oracle/replay.tl` | `side_st_put` | calls interp.tl's st_put until interp.tl is checked by the compiler swarm |
+| `src-tl/oracle/replay.tl` | `side_get` | calls interp.tl's st_get until interp.tl is checked by the compiler swarm |
+| `src-tl/oracle/replay.tl` | `side_call` | calls interp.tl's interp_call until interp.tl is checked by the compiler swarm |
+| `src-tl/oracle/replay.tl` | `rp_jr` | raw load from interp.tl's journal block (blk_at(IP_JR, ..)), entry i < jr_n, until interp.tl is checked by the compiler swarm |
 | `src-tl/proto/mc.tl` | `mc_slot` | mc_states_mem maps mc_alloc * KW words (mc_init sets both together); k < mc_alloc is checked, so the slot's KW words lie inside it |
 | `src-tl/proto/mc.tl` | `mc_tp` | mc_tmp is 0 or the KW * 8 + 8-byte mapping mc_init made (its only assignment); halts on 0 |
 | `src-tl/proto/mc.tl` | `mc_rp` | mc_r1..mc_r4 are 0 or the KW * 8 + 8-byte mappings mc_init made (their only assignments); halts on 0 or k past 4 |
@@ -2886,10 +2890,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/proto/mc_hc.tl` | `hc_qat` | hc_q maps hc_qalloc * KW words (hc_init sets both together); off + KW * 8 <= hc_qalloc * KW * 8 is checked, else it halts |
 | `src-tl/proto/mc_hc.tl` | `hc_chat` | hc_chain is 0 or the KW * 8 * HC_CHAIN-byte mapping hc_init made (its only assignment); halts on 0 or k past HC_CHAIN |
 | `src-tl/proto/mc_hc.tl` | `hc_sp` | hc_tmp, hc_cur, hc_viol_state, hc_target and hc_pred are 0 or the KW * 8 + 8-byte mappings hc_init made (their only assignments); halts on 0 or k past 5 |
-| `src-tl/proto/simplex_oracle.tl` | `or_exit` | exit(2) when the oracle pipe closes |
-| `src-tl/proto/simplex_oracle.tl` | `ob_flush` | write(2) of the oracle pipe buffer |
-| `src-tl/proto/simplex_oracle.tl` | `e_flush` | write(2) of the stderr report buffer |
-| `src-tl/proto/simplex_oracle.tl` | `ib_fill` | read(2) of the oracle pipe |
 | `src-tl/proto/simplex_sym.tl` | `sy_sp` | sy_orig, sy_cand, sy_best and sy_save are 0 or KW * 8 + 8-byte mappings from mem_alloc8 (their only assignments); halts on 0 or k past 4 |
 | `src-tl/rlp.tl` | `rlp_hdr` | raw byte loads in [p, lim): each is checked against lim first |
 | `src-tl/rlp.tl` | `rlp_uint` | raw byte loads of rd_off..rd_off+rd_len, which rlp_str checked against lim |
