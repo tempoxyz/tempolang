@@ -23,34 +23,43 @@ var gca_msgs: [u8; GCA_MSG_LEN] = "update_configset_authorityupgrade_accountregi
 var gca_op: [u64; 4];
 var gca_wt: [u64; 4];
 var gca_st_ver: u64;
-var gca_w: u64;
+var gca_w: [u8; 32];
 
-fn gca_name(w: u64, o: u64, n: u64) -> u64 {
+// The name word gca_msgs[o..o + n] at w; halts past the table (callers pass constants).
+@span(w, 32) fn gca_name(w: u64, o: u64, n: u64) -> u64 {
+    if o > GCA_MSG_LEN {
+        lv_die(2);
+        return 0;
+    }
     lv_wzero(w);
     let i = 0;
-    while i < n fuel 32 {
-        store8(w + i, gca_msgs[o + i]);
+    while i < n && i < 32 fuel 32 {
+        let k = o + i;
+        if k >= GCA_MSG_LEN {
+            lv_die(2);
+            return 0;
+        }
+        store8(w + i, gca_msgs[k]);
         i = i + 1;
     }
     return 0;
 }
 
 fn gen_configurable_account_init() -> u64 {
-    gca_name(rq_w, 0, 13);
-    gca_op[0] = lv_need_op_w(rq_w);
+    gca_name(lv_rqw(0), 0, 13);
+    gca_op[0] = lv_need_op_w(lv_rqw(0));
     gca_wt[0] = 5;
-    gca_name(rq_w, 13, 13);
-    gca_op[1] = lv_need_op_w(rq_w);
+    gca_name(lv_rqw(0), 13, 13);
+    gca_op[1] = lv_need_op_w(lv_rqw(0));
     gca_wt[1] = 3;
-    gca_name(rq_w, 26, 15);
-    gca_op[2] = lv_need_op_w(rq_w);
+    gca_name(lv_rqw(0), 26, 15);
+    gca_op[2] = lv_need_op_w(lv_rqw(0));
     gca_wt[2] = 4;
-    gca_name(rq_w, 41, 8);
-    gca_op[3] = lv_need_op_w(rq_w);
+    gca_name(lv_rqw(0), 41, 8);
+    gca_op[3] = lv_need_op_w(lv_rqw(0));
     gca_wt[3] = 2;
-    gca_name(rq_w, 49, 14);
-    gca_st_ver = lv_need_state_w(rq_w);
-    gca_w = arena_alloc(32);
+    gca_name(lv_rqw(0), 49, 14);
+    gca_st_ver = lv_need_state_w(lv_rqw(0));
     return 0;
 }
 
@@ -62,10 +71,10 @@ fn gen_configurable_account_start(seed: u64) -> u64 {
 }
 
 fn gca_env(o: u64, n: u64, a: u64, b: u64) -> u64 {
-    gca_name(rq_w, o, n);
-    lv_wcopy(rq_w + 32, a);
-    lv_wsmall(rq_w + 64, b);
-    lv_wzero(rq_w + 96);
+    gca_name(lv_rqw(0), o, n);
+    lv_wcopy(lv_rqw(1), a);
+    lv_wsmall(lv_rqw(2), b);
+    lv_wzero(lv_rqw(3));
     lv_env4();
     lv_cells();
     return 0;
@@ -90,8 +99,8 @@ fn gca_run(k: u64) -> u64 {
 // set_authority(origin, directly_authorized, eligibility) as an op.
 fn gca_authority(o: u64, d: u64, e: u64) -> u64 {
     gca_clear();
-    lv_wcopy(lv_arg(0), lv_addr + o * 32);
-    lv_wcopy(lv_arg(1), lv_addr + d * 32);
+    lv_wcopy(lv_arg(0), lv_addrw(o));
+    lv_wcopy(lv_arg(1), lv_addrw(d));
     lv_wsmall(lv_arg(2), e);
     return gca_run(1);
 }
@@ -105,26 +114,27 @@ fn gca_elig() -> u64 {
 
 fn gen_configurable_account_step(step: u64) -> u64 {
     if lv_below(200) == 0 {
-        gca_env(99, 7, lv_zw, 0);
+        gca_env(99, 7, lv_zww(), 0);
     }
     if lv_below(10) == 0 {
         let m = 0;
         if lv_below(3) == 0 {
             m = 1 + lv_below(9);
         }
-        lv_wsmall(gca_w, m);
-        gca_env(106, 4, gca_w, lv_below(5) == 0);
+        lv_wsmall(bufaddr(gca_w), m);
+        gca_env(106, 4, bufaddr(gca_w), lv_below(5) == 0);
     }
     if lv_below(40) == 0 {
-        gca_env(110, 4, lv_addr + lv_below(lv_naddr) * 32, lv_below(3));
+        gca_env(110, 4, lv_addrw(lv_below(lv_naddr)), lv_below(3));
     }
     let x = lv_below(gca_wt[0] + gca_wt[1] + gca_wt[2] + gca_wt[3]);
     let k = 0;
     while k < 3 fuel 4 {
-        if x < gca_wt[k] {
+        let wt = gca_wt[k];
+        if x < wt {
             break;
         }
-        x = x - gca_wt[k];
+        x = x - wt;
         k = k + 1;
     }
     let s = lv_below(lv_na);
@@ -147,8 +157,8 @@ fn gen_configurable_account_step(step: u64) -> u64 {
             gca_authority(s, s, gca_elig());
         }
         gca_clear();
-        lv_wcopy(lv_arg(0), lv_addr + s * 32);
-        lv_get(LV_X, gca_st_ver, lv_addr + s * 32, lv_zw);
+        lv_wcopy(lv_arg(0), lv_addrw(s));
+        lv_get(LV_X, gca_st_ver, lv_addrw(s), lv_zww());
         let v = limb[LV_X * 4];
         let r = lv_below(10);
         if r == 0 && v < U64_MAX {
@@ -168,11 +178,11 @@ fn gen_configurable_account_step(step: u64) -> u64 {
             gca_authority(s, s, gca_elig());
         }
         gca_clear();
-        lv_wcopy(lv_arg(0), lv_addr + s * 32);
+        lv_wcopy(lv_arg(0), lv_addrw(s));
         return gca_run(2);
     }
     gca_clear();
-    lv_wcopy(lv_arg(0), lv_addr + s * 32);
+    lv_wcopy(lv_arg(0), lv_addrw(s));
     let v = lv_below(5);
     let r = lv_below(6);
     if r == 0 {
@@ -183,4 +193,3 @@ fn gen_configurable_account_step(step: u64) -> u64 {
     lv_wsmall(lv_arg(1), v);
     return gca_run(3);
 }
-@legacy;

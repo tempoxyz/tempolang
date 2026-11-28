@@ -34,12 +34,12 @@
 // tl side right after a CELLS reply, so they are the reference's.
 
 const GT_X = 65548;
-const GT_MSG_LEN = 496;
+const GT_MSG_LEN = 469;
 const GT_N_OPS = 18;
 const GT_CAP = 24;
 const GT_OPEN = 8;
 
-var gt_msgs: [u8; GT_MSG_LEN] = "create_policycreate_policy_with_accountscreate_compound_policyset_policy_adminmodify_policy_whitelistmodify_policy_blacklistset_receive_policymigrate_transfer_policy_idset_token_transfer_policypolicy_id_counterpolicy_admingenesiscountergen_tip403_registry: the program lacks gen_tip403_registry: bad universe\nlegacyis_authorized_asget_policy_id_counterpolicy_existspolicy_datacompound_policy_datatoken_policy_idtoken_transfer_policy_idcheck_receive_policyreceive_policymigrate_transfer_policy_ids";
+var gt_msgs: [u8; GT_MSG_LEN] = "create_policycreate_policy_with_accountscreate_compound_policyset_policy_adminmodify_policy_whitelistmodify_policy_blacklistset_receive_policymigrate_transfer_policy_idset_token_transfer_policypolicy_id_counterpolicy_admingenesiscountergen_tip403_registry: the program lacks gen_tip403_registry: bad universe\nlegacyis_authorized_asget_policy_id_counterpolicy_existspolicy_datacompound_policy_datatoken_policy_idtoken_transfer_policy_idcheck_receive_policyreceive_policy";
 var gt_op: [u64; GT_N_OPS];
 var gt_wt: [u64; GT_N_OPS];
 var gt_ready: u64;
@@ -52,13 +52,29 @@ var gt_edits: u64;
 var gt_open_id: u64;
 var gt_seed: u64;
 
+// Whether src[s..e] spells gt_msgs[o..o + n]; halts where an index or
+// difference would leave its range (spans come from the parser).
 fn gt_src_is(s: u64, e: u64, o: u64, n: u64) -> u64 {
+    if e < s {
+        lv_die(2);
+        return 0;
+    }
     if e - s != n {
+        return 0;
+    }
+    if n > 64 || s > MAX_SRC || o > GT_MSG_LEN {
+        lv_die(2);
         return 0;
     }
     let i = 0;
     while i < n fuel 64 {
-        if src[s + i] != gt_msgs[o + i] {
+        let a = s + i;
+        let b = o + i;
+        if a >= MAX_SRC || b >= GT_MSG_LEN {
+            lv_die(2);
+            return 0;
+        }
+        if src[a] != gt_msgs[b] {
             return 0;
         }
         i = i + 1;
@@ -67,9 +83,18 @@ fn gt_src_is(s: u64, e: u64, o: u64, n: u64) -> u64 {
 }
 
 fn gt_say(o: u64, n: u64) -> u64 {
+    if o > GT_MSG_LEN {
+        lv_die(2);
+        return 0;
+    }
     let i = 0;
-    while i < n fuel 64 {
-        put(gt_msgs[o + i]);
+    while i < n && i < 64 fuel 64 {
+        let b = o + i;
+        if b >= GT_MSG_LEN {
+            lv_die(2);
+            return 0;
+        }
+        put(gt_msgs[b]);
         i = i + 1;
     }
     return 0;
@@ -175,29 +200,38 @@ fn gen_tip403_registry_start(seed: u64) -> u64 {
     return 0;
 }
 
-fn gt_addr(i: u64) -> u64 {
-    return lv_addr + i * 32;
+@span(return, 32) fn gt_addr(i: u64) -> u64 {
+    return lv_addrw(i);
 }
 
-fn gt_any() -> u64 {
+@span(return, 32) fn gt_any() -> u64 {
     return gt_addr(lv_below(lv_naddr));
 }
 
-fn gt_act() -> u64 {
+@span(return, 32) fn gt_act() -> u64 {
     return gt_addr(lv_below(4));
 }
 
-// Any address but zero (msg.sender).
-fn gt_sender() -> u64 {
-    let a = gt_any();
-    while a == gt_addr(4) fuel 1000000 {
-        a = gt_any();
+// The index of any address but zero (msg.sender); index 4 is address(0).
+fn gt_sender_i() -> u64 {
+    let a = lv_below(lv_naddr);
+    let k = 0;
+    while a == 4 && k < 1000000 fuel 1000000 {
+        a = lv_below(lv_naddr);
+        k = k + 1;
+    }
+    if a == 4 {
+        lv_die(2);
     }
     return a;
 }
 
+@span(return, 32) fn gt_sender() -> u64 {
+    return gt_addr(gt_sender_i());
+}
+
 // A policy id: an existing one three times in four, else any of the
-// universe's; the word's index in lv_pol.
+// universe's; the word's index in lv_polw(0).
 fn gt_id() -> u64 {
     if lv_below(4) != 0 {
         return lv_below(gt_nexist);
@@ -205,31 +239,31 @@ fn gt_id() -> u64 {
     return lv_below(lv_npol);
 }
 
-fn gt_pol(i: u64) -> u64 {
-    return lv_pol + i * 32;
+@span(return, 32) fn gt_pol(i: u64) -> u64 {
+    return lv_polw(i);
 }
 
 // The admin of policy word p (the address of the universe policy_admin[p]
 // holds), or the zero word (builtin and uncreated ids read address(0)).
-fn gt_admin(p: u64) -> u64 {
-    lv_get(GT_X, gt_st_admin, p, lv_zw);
+@span(return, 32, p, 32) fn gt_admin(p: u64) -> u64 {
+    lv_get(GT_X, gt_st_admin, p, lv_zww());
     let x = GT_X * 4;
     let i = 0;
-    while i < lv_naddr fuel LV_MAX_U {
+    while i < lv_naddr && i < LV_MAX_U fuel LV_MAX_U {
         let a = gt_addr(i);
         if load64(a) == limb[x] && load64(a + 8) == limb[x + 1] && load64(a + 16) == limb[x + 2] && load64(a + 24) == limb[x + 3] {
             return a;
         }
         i = i + 1;
     }
-    return lv_zw;
+    return lv_zww();
 }
 
 // msg.sender of an admin-gated op on policy word p: its admin half the time
 // (when it has one), else any sender one time in four, else an actor.
-fn gt_admin_or_any(p: u64) -> u64 {
+@span(return, 32, p, 32) fn gt_admin_or_any(p: u64) -> u64 {
     let admin = gt_admin(p);
-    if lv_below(2) == 0 && admin != lv_zw {
+    if lv_below(2) == 0 && admin != lv_zww() {
         return admin;
     }
     if lv_below(4) == 0 {
@@ -265,42 +299,56 @@ fn gt_flag(w: u64) -> u64 {
 }
 
 fn gt_env(o: u64, n: u64, a: u64) -> u64 {
-    gt_name(rq_w, o, n);
-    lv_wsmall(rq_w + 32, a);
-    lv_wzero(rq_w + 64);
-    lv_wzero(rq_w + 96);
+    gt_name(lv_rqw(0), o, n);
+    lv_wsmall(lv_rqw(1), a);
+    lv_wzero(lv_rqw(2));
+    lv_wzero(lv_rqw(3));
     lv_ask(T_ENV, 4);
-    lv_envs = lv_envs + 1;
-    gt_edits = gt_edits + 1;
+    lv_envs = lv_add(lv_envs, 1);
+    gt_edits = lv_add(gt_edits, 1);
     lv_ask(T_CELLS, 0);
     return 0;
 }
 
-// EXTERNS2, OP k with lv_args, CELLS.
-// gt_nx words after the op's arguments in lv_args: its array argument's
+// EXTERNS2, OP k with lv_arg(0), CELLS.
+// gt_nx words after the op's arguments in lv_arg(0): its array argument's
 // elements after the first (accounts or migration tokens; the
 // frame's encoding, oracle/replay.tl do_op), reset by gt_run.
 var gt_nx: u64;
 
 fn gt_run(k: u64) -> u64 {
+    if k >= GT_N_OPS {
+        lv_die(2);
+        return 0;
+    }
     return gt_run_op(gt_op[k]);
 }
 
 fn gt_run_op(op: u64) -> u64 {
     lv_ask(T_EXTERNS2, 0);
-    lv_name_src(rq_w, op_s[op], op_e[op]);
-    let n = rp_nargs(op) + gt_nx;
+    if op >= n_ops {
+        lv_die(2);
+        return 0;
+    }
+    lv_name_src(lv_rqw(0), op_s[op], op_e[op]);
+    let na = rp_nargs(op);
+    if na > 8 || gt_nx > 8 {
+        lv_die(9);
+        return 0;
+    }
+    let n = na + gt_nx;
     if n > 8 {
         lv_die(9);
+        return 0;
     }
     gt_nx = 0;
     let p = 0;
     while p < n fuel 8 {
-        lv_wcopy(rq_w + (p + 1) * 32, lv_arg(p));
+        lv_wcopy(lv_rqw(p + 1), lv_arg(p));
         p = p + 1;
     }
     if lv_ask(T_OP, n + 1) == 0 {
-        lv_ops_ok = lv_ops_ok + 1;
+        lv_ops_ok = lv_add(lv_ops_ok, 1);
     }
     lv_ask(T_CELLS, 0);
     return 0;
@@ -308,7 +356,7 @@ fn gt_run_op(op: u64) -> u64 {
 
 // The tl side's effective policy counter, max(stored, 2).
 fn gt_next_id() -> u64 {
-    lv_get(GT_X, gt_st_counter, lv_zw, lv_zw);
+    lv_get(GT_X, gt_st_counter, lv_zww(), lv_zww());
     let c = limb[GT_X * 4];
     if c < 2 {
         c = 2;
@@ -363,36 +411,6 @@ fn gt_open(i: u64) -> u64 {
     return gt_run(2);
 }
 
-// Prepared batch input adapter, deliberately not selected by the legacy
-// _step interface yet. The Rust adapter exposes mutable legacy and reserved
-// binding cells, per-token migration eligibility, and one plural batch call
-// returning its count. The existing singular OP and live selection remain.
-// CELLS compares mutable legacy state after either single or batch ops.
-// Frame encoding has at least one element, so empty arrays and dirty-address
-// fork behavior require the separate real ABI/native regressions.
-// The canonical batch has source-checker and native parity gates; this helper
-// is not evidence of randomized plural-batch coverage until live.tl selects it.
-fn gen_tip403_registry_batch_step(step: u64) -> u64 {
-    let op = gt_find_op(469, 27);
-    lv_wcopy(lv_arg(0), gt_act());
-    // Even cases: duplicate legacy A, legacy B, duplicate A. Odd cases:
-    // invalid prefix, already-bound token, valid pathUSD, legacy B. These
-    // are actual array frame elements, never a host-provided batch count.
-    if step % 2 == 0 {
-        lv_wcopy(lv_arg(1), gt_addr(8));
-        lv_wcopy(lv_arg(2), gt_addr(8));
-        lv_wcopy(lv_arg(3), gt_addr(9));
-        lv_wcopy(lv_arg(4), gt_addr(8));
-    } else {
-        lv_wcopy(lv_arg(1), gt_addr(4));
-        lv_wcopy(lv_arg(2), gt_addr(10));
-        lv_wcopy(lv_arg(3), gt_addr(7));
-        lv_wcopy(lv_arg(4), gt_addr(9));
-    }
-    gt_nx = 3;
-    return gt_run_op(op);
-}
-
 fn gen_tip403_registry_step(step: u64) -> u64 {
     if step < GT_OPEN {
         return gt_open(step);
@@ -410,7 +428,7 @@ fn gen_tip403_registry_step(step: u64) -> u64 {
         lv_wsmall(lv_arg(3), 1);
         return gt_run(4 + (step == GT_OPEN + 1));
     }
-    lv_get(GT_X, gt_st_counter, lv_zw, lv_zw);
+    lv_get(GT_X, gt_st_counter, lv_zww(), lv_zww());
     let stored = limb[GT_X * 4];
     if limb[GT_X * 4 + 1] != 0 || limb[GT_X * 4 + 2] != 0 || limb[GT_X * 4 + 3] != 0 {
         stored = U64_MAX;
@@ -435,25 +453,27 @@ fn gen_tip403_registry_step(step: u64) -> u64 {
     }
     if counter >= 6 && counter < GT_CAP {
         if lv_below(150) == 0 {
-            gt_env(229, 7, U64_MAX - 1 + lv_below(2));
+            gt_env(229, 7, lv_add(U64_MAX - 1, lv_below(2)));
             return 0;
         }
     }
     // Existing ids: those below the counter (the universe's ids ascend).
     gt_counter = counter;
-    gt_nexist = 0;
-    while gt_nexist < lv_npol && load64(gt_pol(gt_nexist)) < counter fuel LV_MAX_U {
-        gt_nexist = gt_nexist + 1;
+    let ne = 0;
+    while ne < lv_npol && ne < LV_MAX_U && load64(gt_pol(ne)) < counter fuel LV_MAX_U {
+        ne = ne + 1;
     }
+    gt_nexist = ne;
     let x = lv_below(32);
     let k = 0;
     let i = 0;
     while i < GT_N_OPS fuel GT_N_OPS {
-        if x < gt_wt[i] {
+        let wt = gt_wt[i];
+        if x < wt {
             k = i;
             break;
         }
-        x = x - gt_wt[i];
+        x = x - wt;
         i = i + 1;
     }
     let op = gt_op[k];
@@ -470,7 +490,7 @@ fn gen_tip403_registry_step(step: u64) -> u64 {
         // T2, a virtual one later) follows the writes before it
         gt_nx = lv_below(4);
         let j = 0;
-        while j < gt_nx fuel 3 {
+        while j < gt_nx && j < 3 fuel 3 {
             lv_wcopy(lv_arg(4 + j), gt_any());
             j = j + 1;
         }
@@ -480,45 +500,45 @@ fn gen_tip403_registry_step(step: u64) -> u64 {
         lv_wcopy(lv_arg(2), gt_pol(gt_id()));
         lv_wcopy(lv_arg(3), gt_pol(gt_id()));
     } else if k == 3 {
-        let p = gt_pol(gt_id());
-        lv_wcopy(lv_arg(0), gt_admin_or_any(p));
-        lv_wcopy(lv_arg(1), p);
+        let pi = gt_id();
+        lv_wcopy(lv_arg(0), gt_admin_or_any(gt_pol(pi)));
+        lv_wcopy(lv_arg(1), gt_pol(pi));
         lv_wcopy(lv_arg(2), gt_any());
     } else if k == 4 || k == 5 {
-        let p = gt_pol(gt_id());
-        lv_wcopy(lv_arg(0), gt_admin_or_any(p));
-        lv_wcopy(lv_arg(1), p);
+        let pi = gt_id();
+        lv_wcopy(lv_arg(0), gt_admin_or_any(gt_pol(pi)));
+        lv_wcopy(lv_arg(1), gt_pol(pi));
         lv_wcopy(lv_arg(2), gt_any());
         gt_flag(lv_arg(3));
     } else if k == 6 {
-        let s = lv_zw;
+        let si = 0;
         if lv_below(5) == 0 {
-            s = gt_sender();
+            si = gt_sender_i();
         } else {
-            s = gt_act();
+            si = lv_below(4);
         }
         let r = lv_below(4);
-        let ra = gt_addr(4);
+        let rai = 4;
         if r == 1 {
-            ra = s;
+            rai = si;
         } else if r >= 2 {
-            ra = gt_any();
+            rai = lv_below(lv_naddr);
         }
-        lv_wcopy(lv_arg(0), s);
+        lv_wcopy(lv_arg(0), gt_addr(si));
         lv_wcopy(lv_arg(1), gt_pol(gt_id()));
         lv_wcopy(lv_arg(2), gt_pol(gt_id()));
-        lv_wcopy(lv_arg(3), ra);
+        lv_wcopy(lv_arg(3), gt_addr(rai));
     } else if k == 7 {
-        let t = gt_addr(4);
+        let ti = 4;
         if lv_below(4) != 0 {
-            t = gt_addr(7 + lv_below(4));
+            ti = lv_add(7, lv_below(4));
         } else {
-            t = gt_any();
+            ti = lv_below(lv_naddr);
         }
         lv_wcopy(lv_arg(0), gt_act());
-        lv_wcopy(lv_arg(1), t);
+        lv_wcopy(lv_arg(1), gt_addr(ti));
     } else if k == 8 {
-        lv_wcopy(lv_arg(0), gt_addr(8 + lv_below(3)));
+        lv_wcopy(lv_arg(0), gt_addr(lv_add(8, lv_below(3))));
         lv_wcopy(lv_arg(1), gt_pol(lv_below(gt_nexist)));
     } else if k == 9 {
         // is_authorized_as(policy_id, user, role): role 1..4 (sender,
@@ -529,19 +549,19 @@ fn gen_tip403_registry_step(step: u64) -> u64 {
     } else if k == 14 {
         // token_policy_id(token): a TIP-20 (pathUSD or a token), as every
         // transfer, mint, fee and DEX check asks it.
-        lv_wcopy(lv_arg(0), gt_addr(7 + lv_below(4)));
+        lv_wcopy(lv_arg(0), gt_addr(lv_add(7, lv_below(4))));
     } else if k == 15 {
         // token_transfer_policy_id(token): a TIP-20, else any address
         // (InvalidToken).
-        let t = gt_addr(7 + lv_below(4));
+        let ti = lv_add(7, lv_below(4));
         if lv_below(4) == 0 {
-            t = gt_any();
+            ti = lv_below(lv_naddr);
         }
-        lv_wcopy(lv_arg(0), t);
+        lv_wcopy(lv_arg(0), gt_addr(ti));
     } else if k == 16 {
         // check_receive_policy(token, sender, receiver): a receiver that
         // may have set a receive policy (set_receive_policy's senders).
-        lv_wcopy(lv_arg(0), gt_addr(7 + lv_below(4)));
+        lv_wcopy(lv_arg(0), gt_addr(lv_add(7, lv_below(4))));
         lv_wcopy(lv_arg(1), gt_any());
         if lv_below(5) == 0 {
             lv_wcopy(lv_arg(2), gt_sender());
@@ -562,4 +582,3 @@ fn gen_tip403_registry_step(step: u64) -> u64 {
     }
     return gt_run(k);
 }
-@legacy;

@@ -27,28 +27,38 @@ var gtf_q: u64;
 var gtf_t: u64;
 var gtf_cand: [u64; LV_MAX_U];
 
-fn gtf_name(w: u64, o: u64, n: u64) -> u64 {
+// The name word gtf_msgs[o..o + n] at w; halts past the table (callers pass constants).
+@span(w, 32) fn gtf_name(w: u64, o: u64, n: u64) -> u64 {
+    if o > GTF_MSG_LEN {
+        lv_die(2);
+        return 0;
+    }
     lv_wzero(w);
     let i = 0;
-    while i < n fuel 32 {
-        store8(w + i, gtf_msgs[o + i]);
+    while i < n && i < 32 fuel 32 {
+        let k = o + i;
+        if k >= GTF_MSG_LEN {
+            lv_die(2);
+            return 0;
+        }
+        store8(w + i, gtf_msgs[k]);
         i = i + 1;
     }
     return 0;
 }
 
 fn gen_tip20_factory_init() -> u64 {
-    gtf_name(rq_w, 0, 12);
-    gtf_op[0] = lv_need_op_w(rq_w);
+    gtf_name(lv_rqw(0), 0, 12);
+    gtf_op[0] = lv_need_op_w(lv_rqw(0));
     gtf_wt[0] = 5;
-    gtf_name(rq_w, 12, 22);
-    gtf_op[1] = lv_need_op_w(rq_w);
+    gtf_name(lv_rqw(0), 12, 22);
+    gtf_op[1] = lv_need_op_w(lv_rqw(0));
     gtf_wt[1] = 3;
-    gtf_name(rq_w, 34, 29);
-    gtf_op[2] = lv_need_op_w(rq_w);
+    gtf_name(lv_rqw(0), 34, 29);
+    gtf_op[2] = lv_need_op_w(lv_rqw(0));
     gtf_wt[2] = 3;
-    gtf_name(rq_w, 63, 8);
-    gtf_st = lv_need_state_w(rq_w);
+    gtf_name(lv_rqw(0), 63, 8);
+    gtf_st = lv_need_state_w(lv_rqw(0));
     return 0;
 }
 
@@ -65,18 +75,23 @@ fn gen_tip20_factory_start(seed: u64) -> u64 {
 fn gtf_quote(w: u64) -> u64 {
     let n = 0;
     let i = 0;
-    while i < lv_npol fuel LV_MAX_U {
-        lv_get(LV_X, gtf_st, lv_pol + i * 32, lv_zw);
-        if !u_is_zero(LV_X) {
+    while i < lv_npol && i < LV_MAX_U fuel LV_MAX_U {
+        lv_get(LV_X, gtf_st, lv_polw(i), lv_zww());
+        if !u_is_zero(LV_X) && n < LV_MAX_U {
             gtf_cand[n] = i;
             n = n + 1;
         }
         i = i + 1;
     }
     if n > 0 && lv_below(5) != 0 {
-        return lv_wcopy(w, lv_pol + gtf_cand[lv_below(n)] * 32);
+        let c = lv_below(n);
+        if c >= LV_MAX_U {
+            lv_die(2);
+            return 0;
+        }
+        return lv_wcopy(w, lv_polw(gtf_cand[c]));
     }
-    return lv_wcopy(w, lv_pol + lv_below(lv_npol) * 32);
+    return lv_wcopy(w, lv_polw(lv_below(lv_npol)));
 }
 
 // A currency word at w: USD half the time, EUR, "" or a salt.
@@ -90,17 +105,17 @@ fn gtf_currency(w: u64) -> u64 {
     } else if r == 7 {
         i = lv_below(5);
     }
-    return lv_wcopy(w, lv_b32 + i * 32);
+    return lv_wcopy(w, lv_b32w(i));
 }
 
 // How many of the universe's ids hold a token.
 fn gtf_deployed() -> u64 {
     let n = 0;
     let i = 0;
-    while i < lv_npol fuel LV_MAX_U {
-        lv_get(LV_X, gtf_st, lv_pol + i * 32, lv_zw);
+    while i < lv_npol && i < LV_MAX_U fuel LV_MAX_U {
+        lv_get(LV_X, gtf_st, lv_polw(i), lv_zww());
         if !u_is_zero(LV_X) {
-            n = n + 1;
+            n = lv_add(n, 1);
         }
         i = i + 1;
     }
@@ -111,10 +126,10 @@ fn gtf_mode(q: u64, t: u64) -> u64 {
     if q != gtf_q || t != gtf_t {
         gtf_q = q;
         gtf_t = t;
-        gtf_name(rq_w, 78, 4);
-        lv_wsmall(rq_w + 32, q);
-        lv_wsmall(rq_w + 64, t);
-        lv_wzero(rq_w + 96);
+        gtf_name(lv_rqw(0), 78, 4);
+        lv_wsmall(lv_rqw(1), q);
+        lv_wsmall(lv_rqw(2), t);
+        lv_wzero(lv_rqw(3));
         lv_env4();
         lv_cells();
     }
@@ -123,10 +138,10 @@ fn gtf_mode(q: u64, t: u64) -> u64 {
 
 fn gen_tip20_factory_step(step: u64) -> u64 {
     if lv_below(150) == 0 {
-        gtf_name(rq_w, 71, 7);
-        lv_wzero(rq_w + 32);
-        lv_wzero(rq_w + 64);
-        lv_wzero(rq_w + 96);
+        gtf_name(lv_rqw(0), 71, 7);
+        lv_wzero(lv_rqw(1));
+        lv_wzero(lv_rqw(2));
+        lv_wzero(lv_rqw(3));
         lv_env4();
         lv_cells();
     }
@@ -161,16 +176,16 @@ fn gen_tip20_factory_step(step: u64) -> u64 {
     }
     if k < 2 {
         // create_token[_with_logo](sender, salt, token_id W, quote_id, currency[, logo_uri])
-        lv_wcopy(lv_arg(0), lv_addr + lv_below(lv_na) * 32);
-        lv_wcopy(lv_arg(1), lv_b32 + lv_below(5) * 32);
+        lv_wcopy(lv_arg(0), lv_addrw(lv_below(lv_na)));
+        lv_wcopy(lv_arg(1), lv_b32w(lv_below(5)));
         gtf_quote(lv_arg(3));
         gtf_currency(lv_arg(4));
         if k == 1 {
-            let ui = 7 + lv_below(5);
+            let ui = lv_add(7, lv_below(5));
             if lv_below(3) == 0 {
                 ui = 8;
             }
-            lv_wcopy(lv_arg(5), lv_b32 + ui * 32);
+            lv_wcopy(lv_arg(5), lv_b32w(ui));
         }
         lv_externs2(gtf_op[k], 1);
         lv_witness(gtf_op[k]);
@@ -182,7 +197,7 @@ fn gen_tip20_factory_step(step: u64) -> u64 {
         if t == 7 {
             t = lv_below(lv_npol);
         }
-        lv_wcopy(lv_arg(0), lv_pol + t * 32);
+        lv_wcopy(lv_arg(0), lv_polw(t));
         gtf_quote(lv_arg(1));
         gtf_currency(lv_arg(2));
         lv_externs2(gtf_op[k], 1);
@@ -191,4 +206,3 @@ fn gen_tip20_factory_step(step: u64) -> u64 {
     lv_cells();
     return 0;
 }
-@legacy;
