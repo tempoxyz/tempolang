@@ -1278,11 +1278,13 @@ fn tlc_check(is_gen: u64) -> u64 {
     let lost = tlc_lost(path);
     // flow.tl's information-flow pass (nothing, 0, without labels).
     let nf = flow_check(path);
+    // aara.tl: every stated cost vector clause (nothing without one).
+    let na = aara_check(path);
     let nr = ck_nrec;
-    if nr >= SF_INF || lost >= SF_INF || nf >= SF_INF {
+    if nr >= SF_INF || lost >= SF_INF || nf >= SF_INF || na >= SF_INF {
         fail(K_LIMIT, 0);
     }
-    let nerr = nr + lost + nf;
+    let nerr = nr + lost + nf + na;
     if nerr > 0 {
         tlc_z(path);
         tlc_s(TS_REJ);
@@ -1368,10 +1370,12 @@ fn tlc_cost() -> u64 {
             tlc_l3(13);
         }
         put('\n');
+        // aara.tl: the op's cost vector over its sizes, and its stated clause
+        aara_op_line(path, o, ck_wrd[o], ck_wwr[o], ck_wset[o] && !ck_oprej[o]);
         o = o + 1;
     }
     flush();
-    if ck_nrec != 0 || ck_nlost != 0 {
+    if ck_nrec != 0 || ck_nlost != 0 || aa_nerr != 0 {
         rt_fatal(1);
     }
     return 0;

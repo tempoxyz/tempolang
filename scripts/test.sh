@@ -162,6 +162,25 @@ if grp core && want quotient_bounds; then
   took quotient_bounds
 fi
 
+# AARA (tests/aara, docs/HILLCLIMB.md "Implemented: aara"): random ledger
+# programs' cost bounds (tlc cost) against the interpreter's real storage
+# reads, writes, hashes and logs, and tlc cost's agreement with check.tl's
+# worst path over examples/ (the goldens); TL_HEAVY=1 adds the analysis
+# mutants, each of which must be caught. Its tlc cost and check goldens run
+# as src-tl/tests/aara.run.
+if grp core && want aara/fuzz && command -v python3 > /dev/null; then
+  if TL0C="$TL0C" sh tests/aara/fuzz.sh 0xaa7a0000 40 > "$T/aara_fuzz" 2>&1 \
+    && python3 -B tests/aara/agree.py tests/aara/golden/examples/*.cost.out >> "$T/aara_fuzz" 2>&1; then
+    ok "aara/fuzz ($(grep -o '[0-9]* calls' "$T/aara_fuzz" | head -1), $(grep -o '[0-9]* loop-free' "$T/aara_fuzz" | head -1) ops agree)"
+  else
+    bad aara/fuzz "$(grep -m2 'FAIL' "$T/aara_fuzz" | tr '\n' ' ' | cut -c1-300)"
+  fi
+  if [ -n "${TL_HEAVY:-}" ]; then
+    if TL0C="$TL0C" sh tests/aara/fuzz.sh mutants 40 > "$T/aara_mut" 2>&1; then ok "aara/mutants ($(tail -n 1 "$T/aara_mut"))"; else bad aara/mutants "$(grep -m2 'FAIL' "$T/aara_mut" | tr '\n' ' ' | cut -c1-300)"; fi
+  fi
+  took aara
+fi
+
 if grp core; then
 
 # Golden files: tests/golden/<driver>.tar.gz (scripts/golden.sh) holds

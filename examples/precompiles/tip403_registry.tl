@@ -207,7 +207,10 @@ op create_policy(sender: address, admin: address, requested_type: u256)
     }
 }
 
-op create_policy_with_accounts(sender: address, admin: address, requested_type: u256, accounts: address[524288]) rollback {
+// Its cost per account (tlc cost, aara.tl): the second loop's policy_set
+// write and its created_out key read; is_virtual is an input, not storage.
+op create_policy_with_accounts(sender: address, admin: address, requested_type: u256, accounts: list[address; <= 524288]) rollback
+    cost (sload 6 + len(accounts), sstore 5 + len(accounts), keccak 2 + 2 * len(accounts), log 2 + len(accounts)) {
     if !pre_t2 {
         require requested_type <= BLACKLIST else IncompatiblePolicyType;
     }
@@ -770,7 +773,10 @@ op check_receive_policy(token: address, sender: address, receiver: address)
 // bound; parse.tl MAX_ALEN = 1048576 admits it, and gen0's ABI array
 // helpers use the same 524288 ceiling. Real ABI runtime gates cover sparse
 // full-capacity fixtures; they do not establish universal equivalence.
-op migrate_transfer_policy_ids(sender: address, tokens: address[524288]) {
+// Its cost per token (tlc cost, aara.tl; view_out is a ghost the spec
+// counts as a cell): three reads and four writes.
+op migrate_transfer_policy_ids(sender: address, tokens: list[address; <= 524288])
+    cost (sload 3 * len(tokens), sstore 1 + 4 * len(tokens), keccak 5 * len(tokens), log 0) {
     view_out = 0;
     for token in tokens {
         if migration_is_tip20[token] {
