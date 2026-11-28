@@ -138,12 +138,13 @@ var sk_one: [u8; 8];
     return 0;
 }
 
-@trusted("clock_gettime(2) syscall into sk_ts") fn sk_now_ms() -> u64 {
+@trusted("clock_gettime(2) syscall into sk_ts") fn sk_now_us() -> u64 {
     syscall6(SK_CLOCK, 0, bufaddr(sk_ts), 0, 0, 0, 0);
     let s = load64(bufaddr(sk_ts));
     let ns = load64(bufaddr(sk_ts) + 8);
-    return s * 1000 + ns / 1000000;
+    return s * 1000000 + ns / 1000;
 }
+fn sk_now_ms() -> u64 { return sk_now_us() / 1000; }
 
 @trusted("getrandom(2) loop into the caller's buffer buf..buf+n") fn sk_random(buf: u64, n: u64) -> u64 {
     let k = 0;

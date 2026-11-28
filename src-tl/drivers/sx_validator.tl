@@ -181,6 +181,19 @@ var vd_cert_dup: u64;
 var vd_fin: u64;
 var vd_fin_mine: u64;
 var vd_ch3: u64;
+// The main loop's time (us), printed on the stat line as "loop ms": per
+// channel (0-6, 7 any other) the poll that returned its message and its
+// handling, then polls with no message (waits), node_intake, node_idle
+// (the mempool pump, gossip out), the rest of each turn and all of it.
+const VD_LU = 21;
+var vd_lu: [u64; 21];
+var vd_m_lu: [u8; 64] = " loop ms poll ch0-7/handle ch0-7/wait/intake/idle/rest/all ";
+fn vd_lu_add(i: u64, d: u64) -> u64 {
+    if i < VD_LU {
+        vd_lu[i] = wadd(vd_lu[i], d);
+    }
+    return 0;
+}
 var vd_ch4: u64;
 var vd_choth: u64;
 var vd_blocks: u64;
@@ -2942,6 +2955,15 @@ fn vd_stats() -> u64 {
     na_enum(dk_n_logs);
     na_eput(47);
     na_enum(dk_n_logack);
+    na_eputs(bufaddr(vd_m_lu), 59);
+    let li = 0;
+    while li < VD_LU fuel 21 {
+        if li > 0 {
+            na_eput(47);
+        }
+        na_enum(vd_lu[li] / 1000);
+        li = li + 1;
+    }
     na_eput(10);
     na_eflush();
     return 0;
@@ -3210,8 +3232,10 @@ fn main() -> u64 {
     let turns = 0;
     while now < end && turns < 4294967296 fuel 4294967296 {
         turns = turns + 1;
+        let u0 = sk_now_us();
         let got = np_poll(wait);
-        now = sk_now_ms();
+        let u1 = sk_now_us();
+        now = u1 / 1000;
         let t_poll = now;
         // Consensus first: transaction intake (the queue of peers'
         // transactions and the RPC's requests, node/val_glue.tl
@@ -3221,13 +3245,17 @@ fn main() -> u64 {
         // behind the flood. Channel 6 below only queues.
         if got == 0 || burst >= VD_BURST {
             burst = 0;
+            let ui = sk_now_us();
             ihot = vd_node_intake(now);
             now = sk_now_ms();
+            vd_lu_add(17, wsub(sk_now_us(), ui));
         } else {
             burst = burst + 1;
         }
         // a busy node (its intake, its RPC) waits less
+        let ud = sk_now_us();
         let hot = vd_node_idle(now);
+        vd_lu_add(18, wsub(sk_now_us(), ud));
         if ihot > hot {
             hot = ihot;
         }
@@ -3237,7 +3265,16 @@ fn main() -> u64 {
         } else if hot == 1 {
             wait = 1;
         }
+        let uh = sk_now_us();
+        if got == 0 {
+            vd_lu_add(16, wsub(u1, u0));
+        }
         if got == 1 {
+            let lch = np_ch;
+            if lch > 7 {
+                lch = 7;
+            }
+            vd_lu_add(lch, wsub(u1, u0));
             // the message as a span inside the receive buffer (halts if not)
             let mn = np_len;
             let m = mem_sl(np_g_buf(), NP_RCAP, wsub(np_msg, np_buf), mn);
@@ -3307,9 +3344,11 @@ fn main() -> u64 {
             if (vd_nmsg & 3) == 0 {
                 vq_check();
             }
+            vd_lu_add(wadd(8, lch), wsub(sk_now_us(), uh));
         } else {
             vq_check();
         }
+        let ur = sk_now_us();
         if cct_drain(now) > 0 {
             vd_flush();
         }
@@ -3362,6 +3401,8 @@ fn main() -> u64 {
         if jpath != 0 && sx_jlen[0] > SX_JCAP / 2 {
             jr_compact();
         }
+        vd_lu_add(19, wsub(sk_now_us(), ur));
+        vd_lu_add(20, wsub(sk_now_us(), u0));
         let busy = wsub(sk_now_ms(), t_poll);
         if busy > vd_busy_max {
             vd_busy_max = busy;
