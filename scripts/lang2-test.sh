@@ -88,7 +88,7 @@ run keys dst 0x5eed0001 2 10000
 # --- stage: prover scaling (feature i, agent 112) ---
 golden many_atoms "$OUT/tlc" check tests/lang2/many_atoms.tl
 golden many_atoms_bad "$OUT/tlc" check tests/lang2/many_atoms_bad.tl
-b0 "$OUT/prover_props" rt.tl u256.tl num.tl prover.tl tests/prover_props.tl
+b0 "$OUT/prover_props" rt.tl sys.tl u256.tl num.tl prover.tl tests/prover_props.tl
 golden prover_props-2000 "$OUT/prover_props" 2000
 # --- end stage: prover scaling ---
 

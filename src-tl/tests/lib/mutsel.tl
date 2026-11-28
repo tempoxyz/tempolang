@@ -1,18 +1,14 @@
 // Mutant selector for scripts/mutate.sh (mutant schemata): the runner
 // rewrites each sampled site of a source file into both versions, chosen at
 // run time by tlmut (if tlmut == K { mutated } else { original }), appends
-// this file to the build list and calls tlmut_init() first thing in main.
+// this file to the build list (and sys.tl, for sys_open, when the list has
+// none) and calls tlmut_init() first thing in main.
 // One build then serves every sampled mutant: TLMUT=K in the environment
 // selects mutant K; without TLMUT (or with 0) the program is the original.
 
 var tlmut: u64;
 var tlmut_path: [u8; 24] = "/proc/self/environ";
 var tlmut_buf: [u8; 65536];
-
-@trusted("open(2) of tlmut_path, a fixed NUL-terminated string")
-fn tlmut_open() -> u64 {
-    return syscall6(2, bufaddr(tlmut_path), 0, 0, 0, 0, 0);
-}
 
 // read(2) into the rest of the cap bytes at p past n.
 @span(p, cap) fn tlmut_read(fd: u64, p: u64, cap: u64, n: u64) -> u64 {
@@ -24,7 +20,7 @@ fn tlmut_open() -> u64 {
 
 fn tlmut_init() -> u64 {
     tlmut = 0;
-    let fd = tlmut_open();
+    let fd = sys_open(bufaddr(tlmut_path), 0, 0);
     if fd > 1048576 {
         return 0;
     }

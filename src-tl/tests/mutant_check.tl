@@ -92,13 +92,10 @@ var mu_l_read: [u8; 40] = "mutant_check: cannot read a file\n";
     return U64_ALL;
 }
 
-@trusted("forwards to parse.tl's program(), a @legacy file")
-fn mu_program() -> u64 {
-    return program();
-}
-
-@trusted("forwards to check.tl's check(), a @legacy file")
-fn mu_check() -> u64 {
+// Parse and check the lexed program, as drivers/check.tl does.
+@trusted("forwards to parse.tl's program() and check.tl's check(), @legacy files")
+fn mu_parse_check() -> u64 {
+    program();
     return check();
 }
 
@@ -166,8 +163,7 @@ fn main() -> u64 {
     if lex() != 0 {
         fail(K_SYNTAX, lex_line);
     }
-    mu_program();
-    mu_check();
+    mu_parse_check();
     flush();
     return 0;
 }

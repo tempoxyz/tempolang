@@ -79,44 +79,75 @@ fn fc_sum(a: u64, b: u64) -> u64 {
     return a + b;
 }
 
-@trusted("forwards to parse.tl's program(), a @legacy file")
+const FC_L_PROGRAM = 0;
+const FC_L_CHECK = 1;
+const FC_L_INIT = 2;
+const FC_L_RESET = 3;
+const FC_L_CALL = 4;
+const FC_L_INV = 5;
+const FC_L_PUT = 6;
+const FC_L_GET = 7;
+
+// The one call into the still-@legacy compiler files: parse.tl's program,
+// check.tl's check and interp.tl's interp_init, interp_reset, interp_call,
+// it_check_invariants, st_put and st_get, chosen by k with up to four
+// arguments; the checked wrappers below name each.
+@trusted("forwards call k to parse.tl's program, check.tl's check or interp.tl's interp_init, interp_reset, interp_call, it_check_invariants, st_put or st_get, @legacy files")
+fn fc_legacy(k: u64, a: u64, b: u64, c: u64, d: u64) -> u64 {
+    if k == FC_L_PROGRAM {
+        return program();
+    }
+    if k == FC_L_CHECK {
+        return check();
+    }
+    if k == FC_L_INIT {
+        return interp_init();
+    }
+    if k == FC_L_RESET {
+        return interp_reset();
+    }
+    if k == FC_L_CALL {
+        return interp_call(a);
+    }
+    if k == FC_L_INV {
+        return it_check_invariants();
+    }
+    if k == FC_L_PUT {
+        return st_put(a, b, c, d);
+    }
+    return st_get(a, b, c, d);
+}
+
 fn fc_program() -> u64 {
-    return program();
+    return fc_legacy(FC_L_PROGRAM, 0, 0, 0, 0);
 }
 
-@trusted("forwards to check.tl's check(), a @legacy file")
 fn fc_check_prog() -> u64 {
-    return check();
+    return fc_legacy(FC_L_CHECK, 0, 0, 0, 0);
 }
 
-@trusted("forwards to interp.tl's interp_init(), a @legacy file")
 fn fc_interp_init() -> u64 {
-    return interp_init();
+    return fc_legacy(FC_L_INIT, 0, 0, 0, 0);
 }
 
-@trusted("forwards to interp.tl's interp_reset(), a @legacy file")
 fn fc_interp_reset() -> u64 {
-    return interp_reset();
+    return fc_legacy(FC_L_RESET, 0, 0, 0, 0);
 }
 
-@trusted("forwards to interp.tl's interp_call(), a @legacy file")
 fn fc_interp_call(op: u64) -> u64 {
-    return interp_call(op);
+    return fc_legacy(FC_L_CALL, op, 0, 0, 0);
 }
 
-@trusted("forwards to interp.tl's it_check_invariants(), a @legacy file")
 fn fc_invariants() -> u64 {
-    return it_check_invariants();
+    return fc_legacy(FC_L_INV, 0, 0, 0, 0);
 }
 
-@trusted("forwards to interp.tl's st_put(), a @legacy file")
 fn fc_st_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
-    return st_put(s, k0, k1, v);
+    return fc_legacy(FC_L_PUT, s, k0, k1, v);
 }
 
-@trusted("forwards to interp.tl's st_get(), a @legacy file")
 fn fc_st_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
-    return st_get(d, s, k0, k1);
+    return fc_legacy(FC_L_GET, d, s, k0, k1);
 }
 
 // A decimal or 0x hex argument (sys_argv's 4097 bytes, NUL-terminated).

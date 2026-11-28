@@ -179,6 +179,8 @@ sample() { # sites.tsv N SEED
 # the same file, drop that site (restoring the original line) and retry.
 build_prog() { # name list...
   local name=$1; shift
+  # mutsel opens /proc/self/environ through sys.tl's sys_open.
+  case " $* " in *" src-tl/sys.tl "*) ;; *) set -- "$@" src-tl/sys.tl ;; esac
   local f tries=0
   while :; do
     : > "$W/build.$name.src"; : > "$W/build.$name.map"

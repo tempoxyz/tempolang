@@ -1,6 +1,6 @@
 // Property tests for src-tl/prover.tl against brute force, the tl0 port of
-// tests/prover_props.rs (built from rt.tl u256.tl num.tl prover.tl
-// tests/prover_props.tl). The prover may answer "not proved" whenever it
+// tests/prover_props.rs (built from rt.tl sys.tl u256.tl num.tl
+// prover.tl tests/prover_props.tl). The prover may answer "not proved" whenever it
 // likes, but it must never claim something false: infeasible(rows) must be
 // 0 whenever an integer point satisfies every row, and prove_nonneg(facts,
 // goal) must be 0 whenever an integer point satisfies the facts with
@@ -27,7 +27,6 @@ var pp_state: u64;
 var pp_c: [u64; PP_MAXR];
 var pp_a: [u64; 64];
 var pp_x: [u64; PP_MAXV];
-var pp_arg: [u8; 32];
 var pp_fail: u64;
 
 // ---- SplitMix64, as tests/prover_props.rs's Rng ----
@@ -578,19 +577,14 @@ fn pp_inc(v: u64) -> u64 {
     return v + 1;
 }
 
-@trusted("copies argument 1 into pp_arg[0..20) (32 bytes): its length")
-fn pp_argv1() -> u64 {
-    return argv(1, pp_arg, 0, 20);
-}
-
 fn main() -> u64 {
     let seeds = 20000;
     if argc() > 1 {
-        let k = pp_argv1();
+        let k = sys_argv_raw(1);
         seeds = 0;
         let i = 0;
         while i < k && i < 20 fuel 20 {
-            let c = pp_arg[i];
+            let c = sys_arg[i];
             if c < '0' || c > '9' {
                 exit(2);
             }
