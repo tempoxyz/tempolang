@@ -1,6 +1,6 @@
 // tl0c two-state function specs (docs/PROPERTIES.md, "tl0 properties"):
-// what a function guarantees when it returns, and which globals it may
-// store, stated on the function and checked on every build.
+// what a function guarantees when it returns, and which globals and spans
+// it may write, stated on the function and checked on every build.
 //
 //     @ensures(C)     at every return (and at a fall off the end), C holds.
 //                     C is conjuncts "a op b" joined by &&, op one of
@@ -24,6 +24,33 @@
 //                     relation between a global and an argument local is
 //                     kept, and a global the clause keeps (g == old(g))
 //                     keeps its facts across the call (sf_gh_call).
+//     @ensures(C when P)  C holds at the returns where P can hold (tl-ledger's
+//                     "ensures C when P", docs/PROPERTIES.md). P is conjuncts
+//                     like C's whose terms are result, a parameter, old(x)
+//                     +/- K, a number or a const (no bare global: it reads
+//                     the state on entry or the result, never the one at
+//                     the return). A return whose facts disprove a conjunct
+//                     of P owes nothing; at the others result is first
+//                     narrowed by P's conjuncts on it, then C is proven. A
+//                     function may carry several @ensures, each its own
+//                     clause, so "C1 when result == 0" and "C2 when result
+//                     != 0" both fit. A caller assumes C after the call when
+//                     its facts prove P (the arguments, the result's range
+//                     after the other clauses), or later: for "let r =
+//                     f(..);" or "r = f(..);" C is assumed on a branch that
+//                     narrows r until P holds (inside "if r == 0 { .. }"),
+//                     while r and every global C names keep the versions
+//                     they had after the call (es_let, es_narrowed). "when"
+//                     is a word of the clause, not a term.
+//     u64at(p, K)     a term of C (not of P): the little-endian word at
+//                     p + K, p a parameter the function's @span names and K
+//                     a number or const, as load64(p + K) reads it when the
+//                     function returns. Proven at a return from the word
+//                     facts below (store64(p + K, v) puts v's interval
+//                     there); after a call whose argument for p is a local
+//                     b or b + K0, the clause narrows the caller's word fact
+//                     at b + K0 + K (es_mword), the form a code generator
+//                     can take as "the word at b + K0 + K is in [lo, hi]".
 //     @modifies(g, ...)  the function, and everything it calls, store no
 //                     global outside the list: a scalar global assigned,
 //                     an array or struct global stored through an index or
@@ -48,45 +75,34 @@
 // parameter (at its current version) and K a number or const, is in
 // [lo, hi] after "store64(b + K, v);" and until something may write it:
 // another raw store (one to b + K' at least 8 bytes away keeps it), a
-// builtin that is not pure, a store to an element, a field or a global
-// whose address is taken, a branch or loop that does any of these (joined
-// back), or a call. A call keeps every fact when its callee has @modifies
-// and neither it nor anything it calls writes memory (es_mw: no raw store,
-// no element or field store, no impure builtin, no call2), which is what a
-// callee that lists none of its spans and writes only scalar globals is,
-// so a caller keeps what it knew about the bytes it passed. load64(b + K)
-// of a kept word gets its interval.
-//
-//     @ensures(C when P)  C holds at the returns where P can hold (tl-ledger's
-//                     "ensures C when P", docs/PROPERTIES.md). P is conjuncts
-//                     like C's whose terms are result, a parameter, old(x)
-//                     +/- K, a number or a const (no bare global: it reads
-//                     the state on entry or the result, never the one at
-//                     the return). A return whose facts disprove a conjunct
-//                     of P owes nothing; at the others result is first
-//                     narrowed by P's conjuncts on it, then C is proven. A
-//                     function may carry several @ensures, each its own
-//                     clause, so "C1 when result == 0" and "C2 when result
-//                     != 0" both fit. A caller assumes C after the call when
-//                     its facts prove P (the arguments, the result's range
-//                     after the other clauses), or later: for "let r =
-//                     f(..);" or "r = f(..);" C is assumed on a branch that
-//                     narrows r until P holds (inside "if r == 0 { .. }"),
-//                     while r and every global C names keep the versions
-//                     they had after the call (es_let, es_narrowed). "when"
-//                     is a word of the clause, not a term.
+// builtin that is not pure, a store to an element or field of a global
+// whose address some mention takes (or of anything else), a store to such
+// a global, a branch or loop that does any of these (joined back), or a
+// call. A call keeps every fact when its callee has @modifies and neither
+// it nor anything it calls writes memory (es_mw: no raw store, no impure
+// builtin, no call2, no store such a global's bytes could alias), which is
+// what a callee that lists none of its spans and writes only scalar
+// globals is, so a caller keeps what it knew about the bytes it passed
+// through an unlisted span. load64(b + K) of a kept word gets its
+// interval. (A callee that writes through a listed span clobbers every
+// fact: nothing yet proves the span it writes apart from the others.)
 //
 // A term that is none of the above, old() of anything else, result in a
-// function without a return type, a global in a when-condition, or a
-// @modifies name that is no global is 134 at the attribute. tlc check0
-// prints "ensures fns N returns M calls K", "ensures when N vacuous M
-// assumed K" (when-clauses, returns where one held vacuously, and the
-// times a caller assumed one) and "modifies fns N reached M" when a
-// program uses them.
+// function without a return type, a global or u64at in a when-condition, a
+// u64at of anything but a @span parameter and a constant offset, or a
+// @modifies name that is neither a global nor a @span parameter is 134 at
+// the attribute. tlc check0 prints, for a program that uses them, "ensures
+// fns N returns M calls K", "ensures when N vacuous M assumed K"
+// (when-clauses, returns where one held vacuously, and the times a caller
+// assumed one), "ensures words N assumed K" (u64at terms, and the word
+// facts callers took from them), "modifies fns N reached M" and "modifies
+// spans N read-only M calls kept K" (listed and unlisted @span parameters,
+// and calls across which a caller kept live word facts).
 //
 // Bug class it stops: glue state that must be clear when a step ends (an
-// owed side step, a mode flag) left set on some path, and a helper that
-// grows a hidden write to state its callers believe it leaves alone.
+// owed side step, a mode flag) left set on some path, a helper that grows
+// a hidden write to state or bytes its callers believe it leaves alone,
+// and a result code whose meaning (what the call did) the caller misreads.
 
 const ES_STK = 65536;      // the @modifies call-graph walk's stack (SF_FN)
 const ES_CG = 32;          // old(g) terms of one callee, saved before a call
@@ -124,11 +140,14 @@ const ES_K_PAR = 3;
 const ES_K_GLB = 4;
 const ES_K_OLDP = 5;
 const ES_K_OLDG = 6;
+const ES_K_WORD = 7;
 var es_tk: u64;
 var es_tx: u64;
 var es_tpk: u64;
 var es_tv: u64;
 var es_tneg: u64;
+// es_term met a malformed u64at( (134's word 11).
+var es_wbad: u64;
 // A parsed conjunct: both sides and the operator.
 var es_ak: u64;
 var es_ax: u64;
@@ -163,6 +182,10 @@ var es_ep: u64;
 var es_lalo: [u64; ES_PA];
 var es_lahi: [u64; ES_PA];
 var es_las: [u64; ES_PA];
+// Each argument's address shape (es_mshape): base local (SF_NONE: none)
+// and offset, for u64at targets.
+var es_lab: [u64; ES_PA];
+var es_lak: [u64; ES_PA];
 var es_lna: u64;
 var es_src: u64;
 // The last call left when-clauses open: its callee + 1 (0 none) and
@@ -211,6 +234,8 @@ var es_nspl: u64;
 var es_nspu: u64;
 var es_nkept: u64;
 var es_nwhen: u64;
+var es_nword: u64;
+var es_nwas2: u64;
 var es_nvac: u64;
 var es_nwas: u64;
 var es_nfn: u64;
@@ -219,7 +244,7 @@ var es_ncall: u64;
 var es_nmod: u64;
 var es_nreach: u64;
 
-var es_words: [u8; 24] = "result\0old\0when\0";
+var es_words: [u8; 24] = "result\0old\0when\0u64at\0";
 
 // ---- pass 1 ----
 
@@ -267,7 +292,8 @@ var es_words: [u8; 24] = "result\0old\0when\0";
 
 // ---- terms ----
 
-// Whether symbol s spells es_words' word w (0 result, 1 old, 2 when).
+// Whether symbol s spells es_words' word w (0 result, 1 old, 2 when, 3
+// u64at).
 @total fn es_is(s: u64, w: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
@@ -319,6 +345,30 @@ var es_words: [u8; 24] = "result\0old\0when\0";
         return t;
     }
     let s = sf_ts(t);
+    if es_is(s, 3) && sf_isp(t + 1, P_LP) {
+        // u64at(p, K): p a @span parameter, K a number or const.
+        es_wbad = 1;
+        if tok_kind[t + 2] != TK_IDENT || !sf_isp(t + 3, P_COMMA) || !sf_isp(t + 5, P_RP) {
+            return t;
+        }
+        let p = sf_ts(t + 2);
+        let k = sf_pidx(j, p);
+        if k == SF_NONE || es_spanp(sf_fs(j), p) == 0 {
+            return t;
+        }
+        if tok_kind[t + 4] == TK_NUM {
+            es_tv = tok_val[t + 4];
+        } else if tok_kind[t + 4] == TK_IDENT && cn_def[sf_ts(t + 4)] {
+            es_tv = cn_val[sf_ts(t + 4)];
+        } else {
+            return t;
+        }
+        es_wbad = 0;
+        es_tk = ES_K_WORD;
+        es_tx = p;
+        es_tpk = k;
+        return t + 6;
+    }
     if es_is(s, 1) && sf_isp(t + 1, P_LP) {
         if tok_kind[t + 2] != TK_IDENT || !sf_isp(t + 3, P_RP) {
             return t;
@@ -406,18 +456,18 @@ var es_words: [u8; 24] = "result\0old\0when\0";
 // ---- messages ----
 
 var es_ptxt: [u8; 96] = "-> == != <= >= << >> && || ( ) { } [ ] ; : , . + - * / % & | ^ ! < > = @ ";
-var es_msg: [u8; 384] = "@ensures(\0) not proven at this return\0@modifies of \0 does not list \0, stored in \0 reaches call2 in \0@ensures term is not result, a parameter, a scalar global, a number, a const or old(x) +/- K\0@modifies names no global or span parameter\0@ensures when-condition term is not result, a parameter, a number, a const or old(x) +/- K\0 does not list span \0, written or passed on in \0";
+var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0 does not list \0, stored in \0 reaches call2 in \0@ensures term is not result, a parameter, a scalar global, a number, a const or old(x) +/- K\0@modifies names no global or span parameter\0@ensures when-condition term is not result, a parameter, a number, a const or old(x) +/- K\0 does not list span \0, written or passed on in \0@ensures u64at(p, K) needs a @span parameter p and a number or const K\0";
 
 @total fn es_putw(w: u64) -> u64 {
     let i = 0;
     let k = 0;
-    while k < w && i < 384 fuel 384 {
+    while k < w && i < 512 fuel 512 {
         if es_msg[i] == 0 {
             k = k + 1;
         }
         i = i + 1;
     }
-    while i < 384 && es_msg[i] != 0 fuel 384 {
+    while i < 512 && es_msg[i] != 0 fuel 512 {
         err_put(es_msg[i]);
         i = i + 1;
     }
@@ -459,7 +509,7 @@ var es_msg: [u8; 384] = "@ensures(\0) not proven at this return\0@modifies of \0
         } else if k == TK_P {
             let v = tok_val[t];
             let sp = v != P_LP && v != P_RP;
-            if sp {
+            if sp && v != P_COMMA {
                 err_put(' ');
             }
             let i = 0;
@@ -578,8 +628,8 @@ var es_msg: [u8; 384] = "@ensures(\0) not proven at this return\0@modifies of \0
     return es_end();
 }
 
-// 134 at line: a malformed term (w 6), @modifies name (w 7) or
-// when-condition term (w 8).
+// 134 at line: a malformed term (w 6), @modifies name (w 7),
+// when-condition term (w 8) or u64at term (w 11).
 @total fn es_fail134(line: u64, w: u64) -> u64 {
     if es_quiet(134, line) {
         return 0;
@@ -617,7 +667,7 @@ var es_msg: [u8; 384] = "@ensures(\0) not proven at this return\0@modifies of \0
         i = i + 1;
     }
     // Word facts, and which functions may write memory.
-    if es_nmod != 0 {
+    if es_nmod != 0 || es_nword != 0 {
         es_mw_all();
         es_mon = n_sym < SYM_CAP - 3 * ES_MC - 2;
     }
@@ -652,12 +702,20 @@ var es_msg: [u8; 384] = "@ensures(\0) not proven at this return\0@modifies of \0
             fail_at(1, 0);
         }
         let w = es_when(o, e);
+        es_wbad = 0;
         if es_vpart(o + 1, w, i, ret, 0) == 0 {
+            if es_wbad {
+                return es_fail134(line, 11);
+            }
             return es_fail134(line, 6);
         }
         if w != e {
             es_nwhen = sf_add64(es_nwhen, 1);
+            es_wbad = 0;
             if es_vpart(w + 1, e, i, ret, 1) == 0 {
+                if es_wbad {
+                    return es_fail134(line, 11);
+                }
                 return es_fail134(line, 8);
             }
         }
@@ -681,8 +739,14 @@ var es_msg: [u8; 384] = "@ensures(\0) not proven at this return\0@modifies of \0
         if ret == 0 && (es_ak == ES_K_RES || es_bk == ES_K_RES) {
             return 0;
         }
-        if g && (es_ak == ES_K_GLB || es_bk == ES_K_GLB) {
+        if g && (es_ak == ES_K_GLB || es_bk == ES_K_GLB || es_ak == ES_K_WORD || es_bk == ES_K_WORD) {
             return 0;
+        }
+        if g == 0 && es_ak == ES_K_WORD {
+            es_nword = sf_add64(es_nword, 1);
+        }
+        if g == 0 && es_bk == ES_K_WORD {
+            es_nword = sf_add64(es_nword, 1);
         }
         a = u + 1;
     }
@@ -1504,6 +1568,8 @@ var es_msg: [u8; 384] = "@ensures(\0) not proven at this return\0@modifies of \0
         fail_at(1, 0);
     }
     es_pclear();
+    // A new function: no word fact of another walk is live.
+    es_mkill();
     es_cur = es_ens[s];
     if es_cur == 0 {
         return 0;
@@ -1566,7 +1632,7 @@ var es_msg: [u8; 384] = "@ensures(\0) not proven at this return\0@modifies of \0
     if k == ES_K_GLB || k == ES_K_OLDG {
         sf_gtrack(x);
     }
-    if k == ES_K_GLB || k == ES_K_OLDG || k == ES_K_PAR || k == ES_K_OLDP {
+    if k == ES_K_GLB || k == ES_K_OLDG || k == ES_K_PAR || k == ES_K_OLDP || k == ES_K_WORD {
         if x >= SYM_CAP {
             fail_at(1, 0);
         }
@@ -1790,6 +1856,18 @@ var es_msg: [u8; 384] = "@ensures(\0) not proven at this return\0@modifies of \0
     }
     if x >= SYM_CAP {
         fail_at(1, 0);
+    }
+    if k == ES_K_WORD {
+        // The word fact at p + K, p still its value on entry.
+        if es_mon && sf_ver[x] == es_sver[x] && sf_loc[x] != 0 {
+            let m = es_mfind(x, v);
+            if m < ES_MC {
+                let mv = es_msym(m, 0);
+                es_lo = sf_vlo[mv];
+                es_hi = sf_vhi[mv];
+            }
+        }
+        return 0;
     }
     if k == ES_K_GLB {
         if sf_loc[x] != 0 {
@@ -2245,6 +2323,11 @@ var es_msg: [u8; 384] = "@ensures(\0) not proven at this return\0@modifies of \0
         es_lalo[k] = sf_asl[ix];
         es_lahi[k] = sf_ash[ix];
         es_las[k] = sf_ass[ix];
+        es_lab[k] = SF_NONE;
+        if es_mon && es_mshape(rg_at[ix]) {
+            es_lab[k] = es_mb;
+            es_lak[k] = es_mk;
+        }
         k = k + 1;
         es_lna = k;
     }
@@ -2339,8 +2422,42 @@ var es_msg: [u8; 384] = "@ensures(\0) not proven at this return\0@modifies of \0
             if q == 0 || es_pver(q - 1, bx) {
                 es_glob(bx, es_flip(op), es_lo, es_hi, es_sy);
             }
+        } else if ak == ES_K_WORD && bval && q == 0 {
+            es_mword(apk, av, op, blo, bhi);
+        } else if bk == ES_K_WORD && aval && q == 0 {
+            es_mword(bpk, bv, es_flip(op), es_lo, es_hi);
         }
         t = u + 1;
+    }
+    return 0;
+}
+
+// After a call: the callee's u64at(p, k) op [blo, bhi], p its parameter
+// pk, whose argument was a local b plus K0: the word fact at b + K0 + k
+// (kept by es_mcall, or [0, 2^64 - 1]) narrowed.
+@total fn es_mword(pk: u64, k: u64, op: u64, blo: u64, bhi: u64) -> u64 {
+    if es_mon == 0 || pk >= ES_PA || pk >= es_lna {
+        return 0;
+    }
+    let b = es_lab[pk];
+    let k0 = es_lak[pk];
+    if b >= SYM_CAP || k0 > T0_U64_MAX - k {
+        return 0;
+    }
+    let off = k0 + k;
+    let lo = 0;
+    let hi = T0_U64_MAX;
+    let m = es_mfind(b, off);
+    if m < ES_MC {
+        let mv = es_msym(m, 0);
+        lo = sf_vlo[mv];
+        hi = sf_vhi[mv];
+    }
+    if es_narrow(op, lo, hi, blo, bhi) {
+        es_mset(b, off, es_lo, es_hi);
+        if sf_quiet == 0 && sf_infer == 0 {
+            es_nwas2 = sf_add64(es_nwas2, 1);
+        }
     }
     return 0;
 }
@@ -2575,18 +2692,18 @@ var es_msg: [u8; 384] = "@ensures(\0) not proven at this return\0@modifies of \0
 
 // ---- report ----
 
-var es_txt: [u8; 192] = "ensures fns \0 returns \0 calls \0modifies fns \0 reached \0ensures when \0 vacuous \0 assumed \0modifies spans \0 read-only \0 calls kept \0";
+var es_txt: [u8; 256] = "ensures fns \0 returns \0 calls \0modifies fns \0 reached \0ensures when \0 vacuous \0 assumed \0modifies spans \0 read-only \0 calls kept \0ensures words \0 assumed \0";
 
 @total fn es_rputw(w: u64) -> u64 {
     let i = 0;
     let k = 0;
-    while k < w && i < 192 fuel 192 {
+    while k < w && i < 256 fuel 256 {
         if es_txt[i] == 0 {
             k = k + 1;
         }
         i = i + 1;
     }
-    while i < 192 && es_txt[i] != 0 fuel 192 {
+    while i < 256 && es_txt[i] != 0 fuel 256 {
         put(es_txt[i]);
         i = i + 1;
     }
@@ -2611,6 +2728,13 @@ var es_txt: [u8; 192] = "ensures fns \0 returns \0 calls \0modifies fns \0 reach
         put_num(es_nvac);
         es_rputw(7);
         put_num(es_nwas);
+        put('\n');
+    }
+    if es_nword != 0 {
+        es_rputw(11);
+        put_num(es_nword);
+        es_rputw(12);
+        put_num(es_nwas2);
         put('\n');
     }
     if es_nmod != 0 {
