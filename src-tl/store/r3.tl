@@ -1711,8 +1711,13 @@ var r3_ml1: u64;
     r3_msrc[j] = wadd(bufaddr(r3_mb), s);
     r3_mdst[j] = wadd(bufaddr(r3_mdg), (j << 5));
     r3_mn = j + 1;
+    if r3_ml1 < 32 {
+        r3_mshort = wadd(r3_mshort, 1);
+    }
     return 0;
 }
+
+var r3_mshort: u64;       // messages of the batch under 32 bytes (their own references)
 
 var r3_mpar: [u64; 4096];
 
@@ -1723,21 +1728,28 @@ var r3_mpar: [u64; 4096];
     if n == 0 {
         return 0;
     }
-    let h = 0;
     let j = 0;
-    while j < n && j < R3_MN fuel 4096 {
-        if r3_mlen[j] >= 32 && h < R3_MN {
-            r3_hsrc[h] = r3_msrc[j];
-            r3_hlen[h] = r3_mlen[j];
-            r3_hdst[h] = r3_mdst[j];
-            h = h + 1;
+    if r3_mshort == 0 {
+        // every message is hashed (the usual batch): its own arrays
+        keccak256_many(n, r3_msrc, r3_mlen, r3_mdst);
+        r3_nhash = wadd(r3_nhash, n);
+    } else {
+        let h = 0;
+        while j < n && j < R3_MN fuel 4096 {
+            if r3_mlen[j] >= 32 && h < R3_MN {
+                r3_hsrc[h] = r3_msrc[j];
+                r3_hlen[h] = r3_mlen[j];
+                r3_hdst[h] = r3_mdst[j];
+                h = h + 1;
+            }
+            j = j + 1;
         }
-        j = j + 1;
+        if h > 0 {
+            keccak256_many(h, r3_hsrc, r3_hlen, r3_hdst);
+            r3_nhash = wadd(r3_nhash, h);
+        }
     }
-    if h > 0 {
-        keccak256_many(h, r3_hsrc, r3_hlen, r3_hdst);
-        r3_nhash = wadd(r3_nhash, h);
-    }
+    r3_mshort = 0;
     j = 0;
     while j < n && j < R3_MN fuel 4096 {
         let id = r3_mid[j];
