@@ -264,7 +264,21 @@ var tf_stack: u64;
 // Spawn argv av with stdin from path ip, stdout to op (created 0755),
 // stderr to ep, killed by SIGALRM after secs; its status (128 + signal
 // when a signal ended it, with tf_sig set).
-@trusted("fork, open of the caller's NUL-terminated paths, dup2, alarm, setrlimit and execve of the caller-built argv av (a 0-terminated array of string addresses), wait4 into an 8-byte arena cell")
+// The child's timeout and stack: alarm(secs), and when tf_stack is set
+// setrlimit(RLIMIT_STACK, {tf_stack, tf_stack}) from tf_rl.
+var tf_rl: [u8; 16];
+@trusted("alarm(2) of secs, and setrlimit(2) RLIMIT_STACK from tf_rl's 16 bytes: neither is in tl0c's typed syscall table")
+fn tf_child_limits(secs: u64) -> u64 {
+    syscall6(37, secs, 0, 0, 0, 0, 0);
+    if tf_stack != 0 {
+        let rl = bufaddr(tf_rl);
+        store64(rl, tf_stack);
+        store64(rl + 8, tf_stack);
+        syscall6(160, 3, rl, 0, 0, 0, 0);
+    }
+    return 0;
+}
+
 fn tf_spawn(av: u64, ip: u64, op: u64, ep: u64, secs: u64) -> u64 {
     flush();
     let pid = syscall6(SYS_FORK, 0, 0, 0, 0, 0, 0);
@@ -272,29 +286,24 @@ fn tf_spawn(av: u64, ip: u64, op: u64, ep: u64, secs: u64) -> u64 {
         exit(4);
     }
     if pid == 0 {
-        let fi = syscall6(SYS_OPEN, ip, 0, 0, 0, 0, 0);
-        let fo = syscall6(SYS_OPEN, op, O_WRONLY_CREAT_TRUNC, 493, 0, 0, 0);
-        let fe = syscall6(SYS_OPEN, ep, O_WRONLY_CREAT_TRUNC, 420, 0, 0, 0);
+        let fi = sys_open(ip, 0, 0);
+        let fo = sys_open(op, O_WRONLY_CREAT_TRUNC, 493);
+        let fe = sys_open(ep, O_WRONLY_CREAT_TRUNC, 420);
         if slt(fi, 0) == 1 || slt(fo, 0) == 1 || slt(fe, 0) == 1 {
             exit(126);
         }
         syscall6(SYS_DUP2, fi, 0, 0, 0, 0, 0);
         syscall6(SYS_DUP2, fo, 1, 0, 0, 0, 0);
         syscall6(SYS_DUP2, fe, 2, 0, 0, 0, 0);
-        syscall6(37, secs, 0, 0, 0, 0, 0);
-        if tf_stack != 0 {
-            // setrlimit(RLIMIT_STACK, {tf_stack, tf_stack})
-            let rl = arena_alloc(16);
-            store64(rl, tf_stack);
-            store64(rl + 8, tf_stack);
-            syscall6(160, 3, rl, 0, 0, 0, 0);
-        }
-        let envp = arena_alloc(8);
-        syscall6(SYS_EXECVE, load64(av), av, envp, 0, 0, 0);
+        tf_child_limits(secs);
+        // sys_envp is the same empty envp the child always had
+        sys_execve(av);
         exit(127);
     }
-    let st = arena_alloc(8);
-    while syscall6(SYS_WAIT4, pid, st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+    let st = rt_alloc(8);
+    let it = 0;
+    while it < 1048576 && syscall6(SYS_WAIT4, pid, st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+        it = it + 1;
     }
     let s = load64(st) & 65535;
     tf_sig = (s & 127) != 0;
@@ -304,7 +313,7 @@ fn tf_spawn(av: u64, ip: u64, op: u64, ep: u64, secs: u64) -> u64 {
     return 128 + (s & 127);
 }
 
-@total fn tf_av2(a: u64, b: u64) -> u64 {
+fn tf_av2(a: u64, b: u64) -> u64 {
     let av = rt_alloc(24);
     store64(av, a);
     store64(av + 8, b);
