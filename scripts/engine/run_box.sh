@@ -49,7 +49,6 @@ fio) N=$N bash "$E/fio_suite.sh" "$D" "$O/fio" > "$O/fio_log.txt" 2>&1; python3 
 exec)
   {
   for r in $(seq 1 $N); do
-    (cd "$R" && TL_OPBENCH_OUT=target/eb taskset -c 0 sh scripts/opbench.sh 200000 41)
     for mix in "0 0 0 0 1" 1; do for ts in 0 0-7; do
       rcw=0; [ "$ts" = 0-7 ] && rcw=2
       echo "nb mix=[$mix] taskset=$ts rcw=$rcw round=$r"

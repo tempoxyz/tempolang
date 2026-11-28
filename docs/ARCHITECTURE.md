@@ -9101,8 +9101,9 @@ on its own:
    frozen sha256 of dst.run, fuzz_native.run and tlc.run unchanged (the DST
    prints only what the interpreter and its seed produce), drivers, core,
    lang2.
-3. The unbuilt gen.tl benches go (done for tlbench and tests/batch.tl;
-   opbench stays while scripts/engine/run_box.sh runs it).
+3. The gen.tl benches go: tlbench, tests/batch.tl and opbench (with
+   scripts/opbench*.sh and its run in scripts/engine/run_box.sh's exec
+   step) are deleted.
 4. tlc loses gen and dst; gen.tl, drivers/gen.tl and the gen-only x86.tl
    helpers are deleted with the gen goldens. Gate: every group; the follower
    and validator ELFs byte-identical (tl0c is untouched).

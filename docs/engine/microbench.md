@@ -248,7 +248,9 @@ tempolang's JIT keccak is 3.2x the plain C loop and 1.7x OpenSSL's; its 8-way pa
 
 **opbench** (`scripts/opbench.sh 200000 41`, CPU 0: gen.tl's code for the transfer op, net of an empty stub):
 tip20.tl **4.40 / 4.39 / 4.91 ns**, tip20_core.tl 3.31 / 3.13 / 3.24 ns. (tlbench, the old
-interpreter-vs-native bench, stopped compiling on main with tl0c error 30 and was deleted with `scripts/bench.sh`.)
+interpreter-vs-native bench, stopped compiling on main with tl0c error 30 and was deleted with `scripts/bench.sh`.
+opbench timed gen.tl's code, which no product runs, and was deleted with gen.tl's retirement; the node's
+precompile code is gen0's module, measured by the node-build bench below.)
 
 **Offline block builder** `scripts/node-build/bench.sh` (`src-tl/drivers/node_build.tl`: the full-state tl
 validator's mempool, selection, execution, roots and seal over pre-signed TIP-20 transfers, no network, state in
