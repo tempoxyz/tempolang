@@ -42,7 +42,16 @@
 //      (handler.tl hd_spend). Gas used is never zero, so the actual fee is
 //      zero only at a zero price, where nothing was collected and there is
 //      no fee log: a fee of 0 here means no fee log.
-// Each log is rlp([address, [3 topics], data]), 157 bytes (0xf8 0x9b ..).
+// transferWithMemo(to, amount, memo) (the record's kind XSL_K_MEMO; its
+// memo the 32 bytes at the calldata's offset + 68 in the raw bytes) adds,
+// after the token's Transfer and only when the call succeeded,
+//   1b. TransferWithMemo(sender, to, amount, memo) by the token
+//      (node/pc_tip20.tl np_t20_xfer_tail's np_t20_ev_memo: topics the
+//      TransferWithMemo topic, the sender's and the recipient's words and
+//      the memo; data the amount): 190 bytes (0xf8 0xbc ..).
+// The hot shape has no virtual (TIP-1022) recipient and no receive-policy
+// guard (handler_ft.tl hd_ftt_call), so no forwarding Transfer follows.
+// Each other log is rlp([address, [3 topics], data]), 157 bytes (0xf8 0x9b ..).
 // The bloom has each log's address's and topics' three bits (import.tl
 // imp_bloom_add: 11-bit indices from the first six bytes of keccak256 of
 // the 20 or 32 bytes). The fee token's and the fee manager's bits and the
@@ -74,6 +83,16 @@ const XSL_NLEV = 40;              // levels, at most (each at most two per key n
 // 20 bytes (XR_SENDER, XR_TO, XR_TOKEN).
 
 const XSL_LOG = 157;              // one hot log: 0xf8 0x9b, then 155 bytes
+const XSL_MLOG = 190;             // a TransferWithMemo log: 0xf8 0xbc, then 188 bytes
+
+// The record's hot kind and calldata offset, in its flags (xr_flags):
+// bits 4-7 the kind, bits 16-27 the calldata's offset in the raw bytes.
+// The same values as xe/xe_rec.tl's XR_K_SHIFT, XR_K_TRANSFER, XR_K_MEMO
+// and XR_CD_SHIFT, which replace these once that file defines them.
+const XSL_K_SHIFT = 4;
+const XSL_K_TRANSFER = 1;         // transfer(to, amount): 0xa9059cbb
+const XSL_K_MEMO = 2;             // transferWithMemo(to, amount, memo): 0x95777d59, 100 bytes of calldata
+const XSL_CD_SHIFT = 16;
 const XSL_BCN = 65536;            // xsl_bc entries
 const XSL_BCW = 327680;           // XSL_BCN * 5 words
 const XSL_JN = 1024;              // addresses a hash batch (two messages each)
@@ -109,6 +128,7 @@ var xsl_ql: [u64; XSL_MAXN];      // and length (0: a hot receipt)
 var xsl_rp: [u64; XSL_MAXN];      // xsl_put's record (XR_SZ bytes)
 var xsl_rs: [u64; XSL_MAXN];      // status | gas used << 8
 var xsl_rf: [u64; XSL_MAXN];      // the fee (token units)
+var xsl_mo: [u64; XSL_MAXN];      // a memo's offset in raw transaction k (0: a transfer, no memo)
 var xsl_bad: u64;                 // a put was refused since the last xsl_block
 var xsl_gbl: [u8; 256];           // xsl_put_gen's blooms, ORed
 
@@ -117,6 +137,9 @@ var xsl_cum: [u64; XSL_MAXN];     // cumulative gas after transaction k
 var xsl_mt: [u64; XSL_MAXN];      // hot receipt k's token bits (as a log address)
 var xsl_ms: [u64; XSL_MAXN];      // its sender's bits (as a topic word)
 var xsl_mr: [u64; XSL_MAXN];      // its recipient's bits (as a topic word)
+var xsl_mm: [u64; XSL_MAXN];      // its memo's bits (a successful memo transfer's)
+var xsl_mk: [u64; XSL_HB];        // a memo batch's transactions
+var xsl_md: [u8; 131072];         // and their digests (XSL_HB x 32)
 var xsl_bl: [u8; 256];            // the block's bloom
 
 // ---- bloom constants and the address cache ----
@@ -126,10 +149,8 @@ var xsl_fm: [u8; 32];             // the fee manager 0xfeec.. (20 bytes)
 var xsl_m_t: u64;                 // the Transfer topic's bits
 var xsl_m_ft: u64;                // the fee token's (as a log address)
 var xsl_m_fm: u64;                // the fee manager's (as a topic word)
-var xsl_tw0: u64;                 // the topic's words, as load64 reads them
-var xsl_tw1: u64;
-var xsl_tw2: u64;
-var xsl_tw3: u64;
+var xsl_mtopic: [u8; 32];         // TransferWithMemo(address,address,uint256,bytes32)
+var xsl_m_mt: u64;                // its bits
 var xsl_bc: [u64; XSL_BCW];       // XSL_BCN entries of 5 words: the address's words @0, @8, @12 (bytes 12..20), its bits as an address, as a topic word (0: not yet)
 var xsl_jb: [u8; XSL_JB];         // XSL_JN jobs: the address @64 j, its word @64 j + 32
 var xsl_jd: [u8; XSL_JB];         // their digests, at the same offsets
@@ -194,12 +215,13 @@ var xsl_ready: u64;
     let b0 = m & 2047;
     let b1 = (m >> 11) & 2047;
     let b2 = (m >> 22) & 2047;
-    let o0 = 255 - b0 / 8;
-    let o1 = 255 - b1 / 8;
-    let o2 = 255 - b2 / 8;
-    store8(bl + o0, load8(bl + o0) | (1 << (b0 % 8)));
-    store8(bl + o1, load8(bl + o1) | (1 << (b1 % 8)));
-    store8(bl + o2, load8(bl + o2) | (1 << (b2 % 8)));
+    // shifts and masks, not / 8 and % 8: tl0c emits a division for those
+    let o0 = 255 - (b0 >> 3);
+    let o1 = 255 - (b1 >> 3);
+    let o2 = 255 - (b2 >> 3);
+    store8(bl + o0, load8(bl + o0) | (1 << (b0 & 7)));
+    store8(bl + o1, load8(bl + o1) | (1 << (b1 & 7)));
+    store8(bl + o2, load8(bl + o2) | (1 << (b2 & 7)));
     return 0;
 }
 
@@ -494,6 +516,9 @@ fn xsl_shape(n: u64) -> u64 {
     let lp = 0;
     if (xsl_rs[k] & 255) == 1 {
         lp = XSL_LOG;
+        if xsl_mo[k] != 0 {
+            lp = lp + XSL_MLOG;
+        }
     }
     if xsl_rf[k] != 0 {
         lp = lp + XSL_LOG;
@@ -537,21 +562,21 @@ fn xsl_vhlen(t: u64, i: u64, vl: u64) -> u64 {
     return rlp_hlen(vl);
 }
 
-// One hot log at d: rlp([a, [Transfer, t1's word, t2's word], amount]),
-// the amount hi << 64 | lo as 32 bytes. Overlapping word stores, each
-// later one over the earlier one's spill: f8 9b 94 | a (20) | f8 63 a0 |
-// the topic (32) | a0, 12 zeros, t1 | a0, 12 zeros, t2 | a0, 16 zeros,
-// hi, lo (big-endian).
-@total @span(d, XSL_LOG, a, 20, t1, 20, t2, 20) fn xsl_log(d: u64, a: u64, t1: u64, t2: u64, hi: u64, lo: u64) -> u64 {
-    store64(d, 0x949bf8);
+// A log's first 124 bytes at d: its header h1 (0xf8, its length, then
+// 0x94) and address a, its topic list's header h2 (0xf8, its length, then
+// 0xa0) and first topic (the 32 bytes at tp), then a0, 12 zeros, t1 and
+// a0, 12 zeros, t2 (two addresses as topic words). Overlapping word
+// stores, each later one over the earlier one's spill.
+@total @span(d, 124, a, 20, t1, 20, t2, 20, tp, 32) fn xsl_lhead(d: u64, a: u64, t1: u64, t2: u64, tp: u64, h1: u64, h2: u64) -> u64 {
+    store64(d, h1);
     store64(d + 3, load64(a));
     store64(d + 11, load64(a + 8));
     store64(d + 15, load64(a + 12));
-    store64(d + 23, 0xa063f8);
-    store64(d + 26, xsl_tw0);
-    store64(d + 34, xsl_tw1);
-    store64(d + 42, xsl_tw2);
-    store64(d + 50, xsl_tw3);
+    store64(d + 23, h2);
+    store64(d + 26, load64(tp));
+    store64(d + 34, load64(tp + 8));
+    store64(d + 42, load64(tp + 16));
+    store64(d + 50, load64(tp + 24));
     store64(d + 58, 0xa0);
     store64(d + 63, 0);
     store64(d + 71, load64(t1));
@@ -562,11 +587,39 @@ fn xsl_vhlen(t: u64, i: u64, vl: u64) -> u64 {
     store64(d + 104, load64(t2));
     store64(d + 112, load64(t2 + 8));
     store64(d + 116, load64(t2 + 12));
+    return 0;
+}
+
+// A 32-byte amount hi << 64 | lo at d + 1 after its 0xa0 at d (big-endian).
+@total @span(d, 33) fn xsl_amt(d: u64, hi: u64, lo: u64) -> u64 {
+    store64(d, 0xa0);
+    store64(d + 8, 0);
+    store64(d + 9, 0);
+    store64(d + 17, xsl_bswap(hi));
+    store64(d + 25, xsl_bswap(lo));
+    return 0;
+}
+
+// One hot log at d: rlp([a, [Transfer, t1's word, t2's word], amount]),
+// the amount hi << 64 | lo (f8 9b 94 | a | f8 63 a0 | topic | a0, 12
+// zeros, t1 | a0, 12 zeros, t2 | a0, the amount).
+@total @span(d, XSL_LOG, a, 20, t1, 20, t2, 20) fn xsl_log(d: u64, a: u64, t1: u64, t2: u64, hi: u64, lo: u64) -> u64 {
+    xsl_lhead(d, a, t1, t2, bufaddr(xsl_topic), 0x949bf8, 0xa063f8);
+    xsl_amt(d + 124, hi, lo);
+    return 0;
+}
+
+// A TransferWithMemo log at d: rlp([a, [TransferWithMemo, t1's word, t2's
+// word, memo], amount]) (f8 bc 94 | a | f8 84 a0 | topic | a0, 12 zeros,
+// t1 | a0, 12 zeros, t2 | a0, the memo | a0, the amount).
+@total @span(d, XSL_MLOG, a, 20, t1, 20, t2, 20, memo, 32) fn xsl_mlog(d: u64, a: u64, t1: u64, t2: u64, memo: u64, hi: u64, lo: u64) -> u64 {
+    xsl_lhead(d, a, t1, t2, bufaddr(xsl_mtopic), 0x94bcf8, 0xa084f8);
     store64(d + 124, 0xa0);
-    store64(d + 132, 0);
-    store64(d + 133, 0);
-    store64(d + 141, xsl_bswap(hi));
-    store64(d + 149, xsl_bswap(lo));
+    store64(d + 125, load64(memo));
+    store64(d + 133, load64(memo + 8));
+    store64(d + 141, load64(memo + 16));
+    store64(d + 149, load64(memo + 24));
+    xsl_amt(d + 157, hi, lo);
     return 0;
 }
 
@@ -620,20 +673,33 @@ fn xsl_vhlen(t: u64, i: u64, vl: u64) -> u64 {
     let bl = mpt_sl(bh, 259, 3, 256);
     xsl_bzero(bl);
     let lp = 0;
+    let mo = xsl_mo[k];
     if ok {
         lp = XSL_LOG;
         xsl_bits4(bl, xsl_mt[k], xsl_m_t, xsl_ms[k], xsl_mr[k]);
+        if mo != 0 {
+            lp = lp + XSL_MLOG;
+            xsl_bits(bl, xsl_m_mt);
+            xsl_bits(bl, xsl_mm[k]);
+        }
     }
     if fee != 0 {
         lp = lp + XSL_LOG;
         xsl_bits4(bl, xsl_m_ft, xsl_m_t, xsl_ms[k], xsl_m_fm);
     }
     o = o + 259;
-    // the logs: the token's Transfer, then the fee's
+    // the logs: the token's Transfer (and TransferWithMemo), then the fee's
     o = o + rlp_put_hdr_s(b, cap, o, 0xc0, lp);
     if ok {
-        xsl_log(mpt_sl(b, cap, o, XSL_LOG), r + XR_TOKEN, r + XR_SENDER, r + XR_TO, load64(r + XR_AMT + 8), load64(r + XR_AMT));
+        let hi = load64(r + XR_AMT + 8);
+        let lo = load64(r + XR_AMT);
+        xsl_log(mpt_sl(b, cap, o, XSL_LOG), r + XR_TOKEN, r + XR_SENDER, r + XR_TO, hi, lo);
         o = o + XSL_LOG;
+        if mo != 0 {
+            let tl = xsl_tl[k];
+            xsl_mlog(mpt_sl(b, cap, o, XSL_MLOG), r + XR_TOKEN, r + XR_SENDER, r + XR_TO, mpt_sl(xsl_tsrc(k, tl), tl, mo, 32), hi, lo);
+            o = o + XSL_MLOG;
+        }
     }
     if fee != 0 {
         xsl_log(mpt_sl(b, cap, o, XSL_LOG), bufaddr(xsl_ftok), r + XR_SENDER, bufaddr(xsl_fm), 0, fee);
@@ -1028,9 +1094,56 @@ fn xsl_bflush() -> u64 {
 
 // ---- a block ----
 
-// Each transaction's cumulative gas, each hot receipt's address bits and
-// the block's bloom (xsl_bl): its hot receipts' logs and xsl_put_gen's
-// blooms.
+// a's bits (w 3: as a log address, 4: as a topic word) when its entry
+// holds them, else 0 with its hashes queued (xsl_bpre).
+@span(a, 20) @pre(w >= 3 && w <= 4) fn xsl_bhit(a: u64, w: u64) -> u64 {
+    let e = xsl_bslot(a);
+    if xsl_bkeq(a, e) == 1 && e <= XSL_BCW - 5 {
+        let m = xsl_bc[e + w];
+        if m != 0 {
+            return m;
+        }
+    }
+    xsl_bpre(a);
+    return 0;
+}
+
+// The bits of the memos of the successful memo transfers among 0..n-1,
+// hashed XSL_HB at a time.
+fn xsl_memos(n: u64) -> u64 {
+    let md = bufaddr(xsl_md);
+    let j = 0;
+    let k = 0;
+    while k <= n && k <= XSL_MAXN fuel 131073 {
+        if j == XSL_HB || (k == n && j > 0) {
+            xsl_flush(j);
+            let q = 0;
+            while q < j && q < XSL_HB fuel XSL_HB {
+                let t = xsl_mk[q];
+                if t < XSL_MAXN {
+                    xsl_mm[t] = xsl_pack(mpt_sl(md, 131072, 32 * q, 32), 32);
+                }
+                q = q + 1;
+            }
+            j = 0;
+        }
+        if k < n && k < XSL_MAXN && xsl_ql[k] == 0 && xsl_mo[k] != 0 && (xsl_rs[k] & 255) == 1 && j < XSL_HB {
+            let tl = xsl_tl[k];
+            xsl_hs[j] = mpt_sl(xsl_tsrc(k, tl), tl, xsl_mo[k], 32);
+            xsl_hl[j] = 32;
+            xsl_hd[j] = md + 32 * j;
+            xsl_mk[j] = k;
+            j = j + 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Each transaction's cumulative gas, each hot receipt's address and memo
+// bits and the block's bloom (xsl_bl): its hot receipts' logs and
+// xsl_put_gen's blooms. One lookup per address; the misses are hashed 8
+// at a time (xsl_bflush), then looked up again.
 fn xsl_prep(n: u64) -> u64 {
     if n > XSL_MAXN {
         return XSL_E_N;
@@ -1046,32 +1159,33 @@ fn xsl_prep(n: u64) -> u64 {
         xsl_cum[k] = cum;
         if xsl_ql[k] == 0 {
             let r0 = xsl_rec(k);
-            xsl_bpre(mpt_sl(r0, XR_SZ, XR_TOKEN, 20));
-            xsl_bpre(mpt_sl(r0, XR_SZ, XR_SENDER, 20));
-            xsl_bpre(mpt_sl(r0, XR_SZ, XR_TO, 20));
+            xsl_mt[k] = xsl_bhit(mpt_sl(r0, XR_SZ, XR_TOKEN, 20), 3);
+            xsl_ms[k] = xsl_bhit(mpt_sl(r0, XR_SZ, XR_SENDER, 20), 4);
+            xsl_mr[k] = xsl_bhit(mpt_sl(r0, XR_SZ, XR_TO, 20), 4);
         }
         k = k + 1;
     }
     xsl_bflush();
+    xsl_memos(n);
     k = 0;
     while k < n fuel XSL_MAXN {
         if xsl_ql[k] == 0 {
-            let r = xsl_rec(k);
-            // each read before the next lookup, which may take its entry
-            xsl_mt[k] = xsl_bm(mpt_sl(r, XR_SZ, XR_TOKEN, 20), 3);
-            xsl_ms[k] = xsl_bm(mpt_sl(r, XR_SZ, XR_SENDER, 20), 4);
-            xsl_mr[k] = xsl_bm(mpt_sl(r, XR_SZ, XR_TO, 20), 4);
+            if xsl_mt[k] == 0 || xsl_ms[k] == 0 || xsl_mr[k] == 0 {
+                let r = xsl_rec(k);
+                // each read before the next lookup, which may take its entry
+                xsl_mt[k] = xsl_bm(mpt_sl(r, XR_SZ, XR_TOKEN, 20), 3);
+                xsl_ms[k] = xsl_bm(mpt_sl(r, XR_SZ, XR_SENDER, 20), 4);
+                xsl_mr[k] = xsl_bm(mpt_sl(r, XR_SZ, XR_TO, 20), 4);
+            }
             if (xsl_rs[k] & 255) == 1 {
-                xsl_bits(bl, xsl_mt[k]);
-                xsl_bits(bl, xsl_m_t);
-                xsl_bits(bl, xsl_ms[k]);
-                xsl_bits(bl, xsl_mr[k]);
+                xsl_bits4(bl, xsl_mt[k], xsl_m_t, xsl_ms[k], xsl_mr[k]);
+                if xsl_mo[k] != 0 {
+                    xsl_bits(bl, xsl_m_mt);
+                    xsl_bits(bl, xsl_mm[k]);
+                }
             }
             if xsl_rf[k] != 0 {
-                xsl_bits(bl, xsl_m_ft);
-                xsl_bits(bl, xsl_m_t);
-                xsl_bits(bl, xsl_ms[k]);
-                xsl_bits(bl, xsl_m_fm);
+                xsl_bits4(bl, xsl_m_ft, xsl_m_t, xsl_ms[k], xsl_m_fm);
             }
         }
         k = k + 1;
@@ -1096,10 +1210,12 @@ fn xsl_prep(n: u64) -> u64 {
     xsl_bzero32(ft);
     xsl_cp20(ft, ftok);
     xsl_m_t = xsl_bits1(tp, 32);
-    xsl_tw0 = load64(tp);
-    xsl_tw1 = load64(tp + 8);
-    xsl_tw2 = load64(tp + 16);
-    xsl_tw3 = load64(tp + 24);
+    let mt = bufaddr(xsl_mtopic);
+    store64(mt, xsl_bswap(0x57bc7354aa85aed3));
+    store64(mt + 8, xsl_bswap(0x39e000bccffabbc5));
+    store64(mt + 16, xsl_bswap(0x29466af35f0772c8));
+    store64(mt + 24, xsl_bswap(0xf8ee1145927de7f0));
+    xsl_m_mt = xsl_bits1(mt, 32);
     xsl_m_ft = xsl_bits1(ft, 20);
     let w = bufaddr(xsl_pad);
     xsl_word(w, fm);
@@ -1132,16 +1248,29 @@ fn xsl_val(k: u64, p: u64, l: u64) -> u64 {
 }
 
 // Transaction k of the next block in the hot shape: its raw bytes (rl at
-// raw), its record (XR_SZ bytes at rec: amount, sender, recipient,
-// token), its status (1: the call succeeded, 0: it reverted), gas used
-// (below 2^32) and fee (token units; 0 at a zero price: no fee log). The
-// bytes stay mapped and unchanged until xsl_block returns. 0, else
-// XSL_E_PUT (refused, and the next xsl_block fails).
-fn xsl_put(k: u64, raw: u64, rl: u64, rec: u64, st: u64, gas: u64, fee: u64) -> u64 {
+// raw), its record (XR_SZ bytes at rec: amount, sender, recipient, token,
+// the kind and calldata offset in its flags), its status (1: the call
+// succeeded, 0: it reverted), gas used (below 2^32) and fee (token units;
+// 0 at a zero price: no fee log). The bytes stay mapped and unchanged
+// until xsl_block returns. 0, else XSL_E_PUT (refused, and the next
+// xsl_block fails): a kind other than transfer and transferWithMemo, or a
+// memo's calldata (100 bytes) past the raw bytes.
+@span(rec, XR_SZ) fn xsl_put(k: u64, raw: u64, rl: u64, rec: u64, st: u64, gas: u64, fee: u64) -> u64 {
+    let f = xr_flags(rec);
+    let kind = (f >> XSL_K_SHIFT) & 15;
+    let cd = (f >> XSL_CD_SHIFT) & 0xfff;
+    let mo = 0;
+    if kind == XSL_K_MEMO && cd <= rl && rl - cd >= 100 {
+        mo = cd + 68;
+    } else if kind != XSL_K_TRANSFER {
+        xsl_bad = 1;
+        return XSL_E_PUT;
+    }
     if k >= XSL_MAXN || st > 1 || gas > 0xffffffff || xsl_val(k, raw, rl) != 0 {
         xsl_bad = 1;
         return XSL_E_PUT;
     }
+    xsl_mo[k] = mo;
     xsl_qp[k] = 0;
     xsl_ql[k] = 0;
     xsl_rp[k] = rec;
@@ -1174,6 +1303,7 @@ fn xsl_put(k: u64, raw: u64, rl: u64, rec: u64, st: u64, gas: u64, fee: u64) -> 
     }
     xsl_qp[k] = q;
     xsl_ql[k] = ql;
+    xsl_mo[k] = 0;
     xsl_rp[k] = 0;
     xsl_rs[k] = gas << 8;
     xsl_rf[k] = 0;

@@ -12,15 +12,18 @@
 //                        255, 256, 1000, 40000 and 24 random n, value sizes
 //                        random (1 to 400 bytes, a quarter under 32), and
 //                        of every n to 300 with values of 1 or 2 bytes (inline leaves and branches)
-//   xe_seal 2 SEED N     hot blocks: random hot transactions (reverts,
-//                        zero fees, 4 tokens, 3,000 accounts) with every
+//   xe_seal 2 SEED N M   hot blocks: random hot transactions (M percent
+//                        transferWithMemo, default 55; reverts, zero
+//                        fees, 4 tokens, 3,000 accounts) with every
 //                        tenth one a generic receipt (xsl_put_gen), blocks
 //                        of 0, 1, 2, 17, 129, 300, 2000 and N transactions
 //   xe_seal 3 SEED       the canary: a value byte changed after the
-//                        reference and a status flipped in xe_seal's
-//                        inputs must both be caught (exit 1 when both are)
-//   xe_seal 4 N SEED R   the microbenchmark: N hot transactions (a 190-byte
-//                        transaction, 2,000 accounts), xsl_block cold, then
+//                        reference, a status flipped in xe_seal's inputs
+//                        and a transferWithMemo put as a transfer must all
+//                        be caught (exit 1 when they are)
+//   xe_seal 4 N SEED R M the microbenchmark: N hot transactions (M percent
+//                        transferWithMemo, default 55; a 190-byte transfer,
+//                        a 222-byte memo transfer, 2,000 accounts), xsl_block cold, then
 //                        warm R times, the transactions root alone, and the
 //                        reference path (mpt.tl ordered tries, imp_receipt_enc's
 //                        encoding and imp_logs_bloom); prints ns per transaction
@@ -62,6 +65,9 @@ var xt_out: [u8; 320];
 var xt_ref: [u8; 64];
 var xt_rcpt: [u8; 4096];
 var xt_tsig: [u8; 40] = "Transfer(address,address,uint256)";
+var xt_msig: [u8; 56] = "TransferWithMemo(address,address,uint256,bytes32)";
+var xt_mtopic: [u8; 32];
+var xt_mo: [u64; XT_MAXN];        // 1: a transferWithMemo
 
 @trusted("the argv intrinsic: at most 60 bytes of argument i into the 64-byte xt_arg; its length") fn xt_argv(i: u64) -> u64 {
     return argv(i, xt_arg, 0, 60);
@@ -84,8 +90,8 @@ fn xt_num(i: u64, def: u64) -> u64 {
     return v;
 }
 
-@trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte xt_ts; nanoseconds") fn xt_now() -> u64 {
-    syscall6(228, 1, bufaddr(xt_ts), 0, 0, 0, 0);
+@trusted("raw syscall: clock_gettime(CLOCK_PROCESS_CPUTIME_ID) into its own 16-byte xt_ts; this process's CPU time in nanoseconds (the bench is single-threaded, and CPU time leaves out time other processes take)") fn xt_now() -> u64 {
+    syscall6(228, 2, bufaddr(xt_ts), 0, 0, 0, 0);
     return load64(bufaddr(xt_ts)) * 1000000000 + load64(bufaddr(xt_ts) + 8);
 }
 
@@ -413,7 +419,7 @@ var xr_bh: [u8; 32];
 // Reference receipt k (hot: its record at rec, status, cumulative gas cum,
 // fee) at the reference area's offset qo: its length, its bloom ORed into
 // xt_bl (and left in xt_rb).
-@trusted("the reference receipt: rec is a record of XR_SZ bytes in the pool") fn xt_ref_rcpt(k: u64, rec: u64, st: u64, cum: u64, fee: u64, qo: u64) -> u64 {
+@trusted("the reference receipt: rec is a record of XR_SZ bytes in the pool") fn xt_ref_rcpt(k: u64, rec: u64, st: u64, cum: u64, fee: u64, qo: u64, memo: u64) -> u64 {
     // the log list (handler_ft.tl's token Transfer, then hd_logs_build's fee Transfer)
     enc_init();
     let s = enc_list_begin();
@@ -422,6 +428,19 @@ var xr_bh: [u8; 32];
         xt_word(bufaddr(xt_w2), xt_rf(rec, XR_TO));
         xt_be(bufaddr(xt_amt), load64(rec + XR_AMT + 8), load64(rec + XR_AMT));
         xt_enc_log(xt_rf(rec, XR_TOKEN));
+        if memo != 0 {
+            // pc_tip20.tl np_t20_ev_memo: TransferWithMemo(from, to, amount, memo)
+            let s3 = enc_list_begin();
+            enc_str(rec + XR_TOKEN, 20);
+            let t3 = enc_list_begin();
+            enc_str(bufaddr(xt_mtopic), 32);
+            enc_str(bufaddr(xt_w1), 32);
+            enc_str(bufaddr(xt_w2), 32);
+            enc_str(memo, 32);
+            enc_list_end(t3);
+            enc_str(bufaddr(xt_amt), 32);
+            enc_list_end(s3);
+        }
     }
     if fee != 0 {
         xt_word(bufaddr(xt_w1), xt_rf(rec, XR_SENDER));
@@ -482,7 +501,7 @@ var xr_bh: [u8; 32];
 // A block of n random transactions (accounts from the first na addresses;
 // bench 1: all hot, successful, with fees, 190-byte transactions), put
 // into xe_seal and encoded by the reference: xt_ref gets the reference roots.
-@trusted("test driver: sums of sizes and gas stay far below their limits") fn xt_mkblock(n: u64, na: u64, bench: u64) -> u64 {
+@trusted("test driver: sums of sizes and gas stay far below their limits") fn xt_mkblock(n: u64, na: u64, bench: u64, mpct: u64) -> u64 {
     let off = 0;
     let qo = 0;
     let cum = 0;
@@ -498,6 +517,19 @@ var xr_bh: [u8; 32];
         if bench == 1 {
             rl = 190;
         }
+        // a transferWithMemo (mpct percent): its calldata at cd, the memo at cd + 68
+        let r2 = xt_next();
+        let mo = (r2 % 100) < mpct;
+        let cd = 8 + (r2 >> 8) % 48;
+        if bench == 1 {
+            cd = 54;
+        }
+        if mo {
+            rl = rl + 32;
+            if rl < cd + 100 {
+                rl = cd + 100;
+            }
+        }
         xt_off[k] = off;
         xt_len[k] = rl;
         xt_fill(off, rl);
@@ -509,6 +541,19 @@ var xr_bh: [u8; 32];
         rlp_copy(rec + XR_SENDER, xt_a(s), 20);
         rlp_copy(rec + XR_TO, xt_a(t), 20);
         rlp_copy(rec + XR_TOKEN, xt_t((r >> 40) % 5), 20);
+        // the flags: the kind (bits 4-7), the calldata's offset (16-27), the other bits random
+        let kind = 1;
+        if mo {
+            kind = 2;
+        }
+        let fl = ((r2 >> 32) & 0xf000ff0f) | (kind << 4) | (cd << 16);
+        store64(rec + XR_COLF, (load64(rec + XR_COLF) & 0xffffffff) | (fl << 32));
+        let mp = 0;
+        xt_mo[k] = 0;
+        if mo {
+            mp = xt_p(off + cd + 68, 32);
+            xt_mo[k] = 1;
+        }
         if (r >> 44) % 3 != 0 {
             store64(rec + XR_AMT + 8, 0);
         }
@@ -531,7 +576,7 @@ var xr_bh: [u8; 32];
         xt_gas[k] = gas;
         xt_fee[k] = fee;
         xt_gen[k] = 0;
-        let ql = xt_ref_rcpt(k, rec, st, cum, fee, qo);
+        let ql = xt_ref_rcpt(k, rec, st, cum, fee, qo, mp);
         xt_qo[k] = qo;
         xt_ql[k] = ql;
         let e = 0;
@@ -589,7 +634,7 @@ var xr_bh: [u8; 32];
 }
 
 fn xt_hot(n: u64) -> u64 {
-    xt_mkblock(n, XT_NA, 0);
+    xt_mkblock(n, XT_NA, 0, xt_mpct);
     return xt_check(n);
 }
 
@@ -608,7 +653,7 @@ fn xt_mode2(big: u64) -> u64 {
 
 // ---- mode 3: the canary ----
 
-fn xt_mode3() -> u64 {
+@trusted("test driver: the record of a transaction xt_mkblock wrote") fn xt_mode3() -> u64 {
     // a value byte changed after the reference root: the roots must differ
     xt_vals(500, 0);
     xt_ref_root(0, 500, 0);
@@ -618,17 +663,32 @@ fn xt_mode3() -> u64 {
     xsl_root(500, mpt_sl(o, 320, 0, 32));
     let c1 = xt_eq(mpt_sl(o, 320, 0, 32), mpt_sl(bufaddr(xt_ref), 64, 0, 32), 32) == 0;
     // a status flipped in xe_seal's inputs only: receipt and root must differ
-    xt_mkblock(300, XT_NA, 0);
+    xt_mkblock(300, XT_NA, 0, 55);
     let k = 41;
     xsl_put(k, xt_p(xt_off[k], xt_len[k]), xt_len[k], xt_p(XT_RECB + XR_SZ * k, XR_SZ), 1 - xt_st[k], xt_gas[k], xt_fee[k]);
     let b0 = xt_bad;
     xt_check(300);
     let c2 = xt_bad > b0;
+    // a successful transferWithMemo put as a plain transfer: its memo log missing must be caught
+    xt_mkblock(300, XT_NA, 0, 55);
+    let m = 0;
+    while m < 300 && (xt_mo[m] == 0 || xt_st[m] == 0 || xt_gen[m] == 1) fuel 300 {
+        m = m + 1;
+    }
+    let c3 = 0;
+    if m < 300 {
+        let rec = xt_p(XT_RECB + XR_SZ * m, XR_SZ);
+        store64(rec + XR_COLF, (load64(rec + XR_COLF) & not(0xf000000000)) | (1 << 36));
+        xsl_put(m, xt_p(xt_off[m], xt_len[m]), xt_len[m], rec, xt_st[m], xt_gas[m], xt_fee[m]);
+        let b1 = xt_bad;
+        xt_check(300);
+        c3 = xt_bad > b1;
+    }
     put('x'); put('e'); put('_'); put('s'); put('e'); put('a'); put('l'); put(' ');
     put('c'); put('a'); put('n'); put('a'); put('r'); put('y'); put(' ');
-    put_num(c1); put(' '); put_num(c2); put(10);
+    put_num(c1); put(' '); put_num(c2); put(' '); put_num(c3); put(10);
     flush();
-    if c1 && c2 {
+    if c1 && c2 && c3 {
         exit(1);
     }
     return 0;
@@ -696,6 +756,7 @@ fn xt_mode3() -> u64 {
 }
 
 var xt_cum: [u64; XT_MAXN];
+var xt_mpct: u64;                 // the share of transferWithMemo, percent
 var xt_ks: [u64; 4096];
 var xt_kl: [u64; 4096];
 var xt_kd: [u64; 4096];
@@ -743,7 +804,7 @@ fn xt_cum_of(k: u64) -> u64 {
     if n == 0 || n > XT_MAXN {
         exit(2);
     }
-    xt_mkblock(n, 2000, 1);
+    xt_mkblock(n, 2000, 1, xt_mpct);
     let cum = 0;
     let k = 0;
     while k < n && k < XT_MAXN fuel XT_MAXN {
@@ -893,15 +954,18 @@ fn main() -> u64 {
     xt_fm[0] = 0xfe;
     xt_fm[1] = 0xec;
     keccak256(bufaddr(xt_tsig), 33, bufaddr(xt_topic));
+    keccak256(bufaddr(xt_msig), 49, bufaddr(xt_mtopic));
     xsl_init(bufaddr(xt_tok));
     if mode == 1 {
         xt_mode1();
     } else if mode == 2 {
+        xt_mpct = xt_num(4, 55);
         xt_mode2(xt_num(3, 40000));
     } else if mode == 3 {
         xt_mode3();
         return 0;
     } else {
+        xt_mpct = xt_num(5, 55);
         xt_mode4(xt_num(2, 40000), xt_num(4, 3));
     }
     put_s4('x', 'e', '_', 's'); put_s4('e', 'a', 'l', ' ');
