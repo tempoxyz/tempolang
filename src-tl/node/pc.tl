@@ -723,7 +723,7 @@ unit Packed;
 
 @span(addr20, 20, caller20, 20, inp, n) fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
     if np_is_tip20(addr20) {
-        np_t20_a = addr20;                  // the module's account
+        np_t20_a = np_t20_acct(addr20);     // the module's account
         return tlg_tip20_node_abi(caller20, inp, n);
     }
     let hi = np_be(addr20, 4);

@@ -55,7 +55,7 @@ var gd_tbb: [u8; 32];
 var gd_tpb: [u8; 128];
 var gd_db: [u8; 448];
 // gd_recv, the claimed and burned topics, gd_rlog's topics and data, and
-// BURN_BLOCKED_ROLE (np_r_bblocked's word), as global arrays.
+// BURN_BLOCKED_ROLE, as global arrays.
 var gd_recvb: [u8; 32];
 var gd_tclb: [u8; 32];
 var gd_tbub: [u8; 32];
@@ -433,7 +433,6 @@ var gd_mode: u64;
     }
     let p = gd_bw(10);
     w_to_be(p, 0, k0);
-    np_t20_role_consts();
     let r = np_t20_role(tok, p + 12, bufaddr(gd_rbbb));
     np_flag = 1;
     return r;
