@@ -140,7 +140,7 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-var sf_words: [u8; 160] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost ";
+var sf_words: [u8; 160] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost ensures modifies ";
 // @roots per function symbol (1, or 2 for @roots(report)), the pending one,
 // and per function the strictest dispatcher that calls it (1 strict, 2
 // report, 0 none: not a root).
@@ -433,12 +433,12 @@ var sf_usl: [u64; SF_US];
         fail_at(1, 0);
     }
     while k < n fuel 64 {
-        if k >= 64 || st >= POOL_CAP || ws >= 160 {
+        if k >= 64 || st >= POOL_CAP || ws >= 192 {
             fail_at(1, 0);
         }
         let p = st + k;
         let q = ws + k;
-        if p >= POOL_CAP || q >= 160 {
+        if p >= POOL_CAP || q >= 192 {
             fail_at(1, 0);
         }
         if sym_pool[p] != sf_words[q] {
@@ -460,7 +460,7 @@ var sf_usl: [u64; SF_US];
     let i = 0;
     let w = 1;
     let ws = 0;
-    while i < 160 fuel 160 {
+    while i < 192 fuel 192 {
         let c = sf_words[i];
         if c == 0 {
             return 0;
@@ -495,6 +495,8 @@ fn sf_attrs() -> u64 {
     ef_pc = 0;
     ef_pg = 0;
     af_pp = 0;
+    es_pe = 0;
+    es_pm = 0;
     bg_p0 = bg_n;
     ic_attr_reset();
     sf_psl = 0;
@@ -650,9 +652,17 @@ fn sf_attrs() -> u64 {
             ic_attr_insns();
         } else if w == 23 {
             ic_attr_cost();
+        } else if w == 24 {
+            // @ensures(C), @modifies(g, ...): tl0c/ensures.tl.
+            es_attr(0);
+        } else if w == 25 {
+            es_attr(1);
         }
     }
     if any && tk_is_p(P_SEMI) {
+        if es_pe != 0 || es_pm != 0 {
+            t0_fail(60);
+        }
         bg_not_fn();
         if ic_pending() {
             t0_fail(60);
@@ -677,13 +687,13 @@ fn sf_attrs() -> u64 {
                 t0_fail(60);
             }
             want = S_VAR;
-            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || bg_n != bg_p0 || sf_proot != 0 || ic_pending() {
+            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || bg_n != bg_p0 || sf_proot != 0 || ic_pending() || es_pe != 0 || es_pm != 0 {
                 tp = j;
                 t0_fail(60);
             }
         }
         // @slots alone may also come before a const (tl0c/own.tl).
-        let lone = sf_psl != 0 && sf_pa == 0 && sf_pon == 0 && rg_pspan == 0 && sf_proot == 0 && cy_pn == 0 && sf_pr == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && bg_n == bg_p0 && ic_pending() == 0;
+        let lone = sf_psl != 0 && sf_pa == 0 && sf_pon == 0 && rg_pspan == 0 && sf_proot == 0 && cy_pn == 0 && sf_pr == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && bg_n == bg_p0 && ic_pending() == 0 && es_pe == 0 && es_pm == 0;
         if !(sf_tk(j) == TK_IDENT && sf_tv(j) == want) && !(lone && sf_iskw(j, S_CONST)) {
             tp = j;
             t0_fail(60);
@@ -727,6 +737,7 @@ fn sf_attrs() -> u64 {
     sf_ptr = 0;
     ef_attr_fn(name);
     af_attr_fn(name);
+    es_attr_fn(name);
     bg_attr_fn(name);
     ic_attr_fn(name);
     sf_root[name] = sf_proot;
@@ -1247,9 +1258,11 @@ fn sf_gh_call(n: u64) -> u64 {
     if j >= SF_FN {
         fail_at(1, 0);
     }
-    if sf_mall[j] {
+    let all = sf_mall[j];
+    if all && es_ens[n] == 0 {
         return sf_gh();
     }
+    // A global the callee's @ensures keeps (g == old(g)) keeps its facts.
     let i = 0;
     while i < sf_ngl fuel SF_GL {
         let g = sf_gls[i];
@@ -1257,9 +1270,12 @@ fn sf_gh_call(n: u64) -> u64 {
             fail_at(1, 0);
         }
         let b = sf_gix[g];
-        if sf_loc[g] == 3 && b != 0 {
-            let bi = b - 1;
-            if (sf_mb[j * SF_GW + bi / 64] >> (bi % 64)) & 1 {
+        if sf_loc[g] == 3 && (b != 0 || all) && es_keeps(j, g) == 0 {
+            let bi = 0;
+            if b != 0 {
+                bi = b - 1;
+            }
+            if all || ((sf_mb[j * SF_GW + bi / 64] >> (bi % 64)) & 1) != 0 {
                 sf_set(g, 3, 0, sf_ghi(g));
                 let ic2 = sf_ver[g];
                 if ic2 >= T0_U64_MAX {
@@ -4110,6 +4126,7 @@ fn sf_call(n: u64) -> u64 {
             fail_at(1, 0);
         }
         sf_ncall = c_ncall + 1;
+        es_call_pre(n);
         sf_gh_call(n);
     }
     if sf_user(n) && sf_pcol {
@@ -4206,6 +4223,8 @@ fn sf_call(n: u64) -> u64 {
             sf_rlo = sf_rtlo[j];
             sf_rhi = sf_rthi[j];
         }
+        // The callee's @ensures holds after it (tl0c/ensures.tl).
+        es_call_post(j, base, na);
         return 0;
     }
     sf_asp = base;
@@ -4863,6 +4882,13 @@ fn sf_stmt() -> u64 {
             if sf_dvx == 0 {
                 sf_crlo = sf_min(sf_crlo, sf_rlo);
                 sf_crhi = sf_max(sf_crhi, sf_rhi);
+                // @ensures at this return (tl0c/ensures.tl): the value's
+                // bare local, when it is one, keeps its relations.
+                let rs = SF_NONE;
+                if sf_tk(s0) == TK_IDENT && sf_isp(sf_cadd(s0, 1), P_SEMI) && sf_loc[sf_ts(s0)] != 0 {
+                    rs = sf_ts(s0);
+                }
+                es_ret(tok_line[s0], sf_rlo, sf_rhi, rs);
             }
         } else {
             rg_rbad = 1;
@@ -4873,6 +4899,7 @@ fn sf_stmt() -> u64 {
             rg_rnone(tok_line[c_tl]);
             sf_crlo = 0;
             sf_crhi = T0_U64_MAX;
+            es_ret(tok_line[c_tl], 0, T0_U64_MAX, SF_NONE);
         }
         sf_lastx = 1;
         return sf_sadd(sf_unit, sf_ecost);
@@ -4974,6 +5001,7 @@ fn sf_stmt() -> u64 {
                 fail_at(1, 0);
             }
             sf_ver[gs] = c_ver + 1;
+            es_assigned(gs, s0, c_ver);
         }
         in_store(rt, sf_rhi);
         return sf_sadd(sf_unit, sf_ecost);
@@ -6105,6 +6133,7 @@ fn sf_walk(i: u64) -> u64 {
         }
         sf_assume(ps, pe, 1);
     }
+    es_enter(i, s);
     let cm = sf_nlg;
     cy_reset();
     sf_cy_keep(cm);
@@ -6123,6 +6152,7 @@ fn sf_walk(i: u64) -> u64 {
         sf_crhi = T0_U64_MAX;
         if bdv == 0 {
             rg_rnone(line);
+            es_ret(sf_tl(sf_csub(be, 1)), 0, T0_U64_MAX, SF_NONE);
         }
     }
     if bdv > 255 {
@@ -6502,6 +6532,7 @@ fn sf_check() -> u64 {
     rg_gspans();
     ef_check();
     af_check();
+    es_check();
     cy_check();
     sf_once_reach();
     sf_once_assigns();
@@ -7079,6 +7110,7 @@ fn sf_report() -> u64 {
     ef_report();
     bg_report();
     af_report();
+    es_report();
     sf_roots_report();
     cy_report();
     flush();
