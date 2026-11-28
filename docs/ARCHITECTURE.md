@@ -1004,9 +1004,10 @@ depth limit.
 
 #### tl0 safety: past bug classes as compile errors
 
-Attributes on a function turn on checks that run after the program compiles
+Attributes on a function turn on checks that run before code generation
 (`src-tl/tl0c/safety.tl`; `tlc check0` reports costs, trap sites and
-allocation), so a program without them compiles as before:
+allocation). Their facts change the machine code in one way, proven sums
+(below); otherwise a program without attributes compiles as before:
 
 - `@run` (a run-phase entry: nothing it reaches allocates) and `@init`;
 - `@once`: a first-use initializer. Its body opens with a guard on a global
@@ -1423,6 +1424,24 @@ without a trap: the checker keeps it as a fact on the two locals, dropped
 when either is assigned, and proves the sum or product after it
 (tl0c/parse.tl ce_fold and ty_size, lex.tl's lx_number as two guards,
 own.tl's region ends; tests/safety ok_fit_guard and reject_fit_guard).
+
+#### Proven sums
+
+The checks run before code generation (`tl0c/compile.tl`: sf_check, then
+gen_program), and a `+` they prove cannot carry is compiled without its
+`jb` trap (`safety.tl` sf_pv_note / sf_pv_final, `gen.tl` t0_pv). A sum
+counts when every real walk of it proved it (by intervals, a relation or a
+region), in a checked function or not, with two exceptions where the
+proof rests on a contract an unchecked caller need not meet: a sum proven
+only by a requirement on a parameter (region facts, below) in an open
+function (one an unchecked function calls, or nothing calls) keeps its
+trap, and an open function carrying `@pre` or `@span` keeps every trap.
+Every other `+`, and every `-` and `*`, keeps its check. `tlc build0
+sums` lists each function's proven and kept sums (tests/safety/pv_sums.tl;
+pv_span_cut.tl is the same program without a `@span`, whose `p + i`
+keeps its trap). On the follower, 22,682 sums are proven and 6,954 kept;
+its add / jb-to-trap pairs went from 76,917 to 35,869 (inlining copies
+them).
 
 #### Region facts and inference
 
