@@ -7,12 +7,17 @@
 //                     < <= > >= == !=, each side one term: result (the
 //                     value returned), a parameter (its value on entry), a
 //                     scalar global (its value at the return), a number or
-//                     const, or old(x) with x a parameter or scalar global
-//                     (its value on entry). Proven at each return from the
-//                     walk's facts (safety.tl's intervals and relations;
-//                     a term whose value is unchanged since entry keeps its
+//                     const, or old(x), old(x) + K or old(x) - K with x a
+//                     parameter or scalar global (its value on entry) and K
+//                     a number or const. Proven at each return from the
+//                     walk's facts (safety.tl's intervals and relations; a
+//                     term whose value is unchanged since entry keeps its
 //                     relations, so g == old(g) holds when nothing stored
-//                     g), else 130. Checked in every function, @legacy and
+//                     g; while every store to g is "g = g + e;" g >= old(g)
+//                     holds, "g = g - e;" g <= old(g), and with e a number
+//                     or const the exact change is kept, so g == old(g) + 1
+//                     holds after one "g = g + 1;"), else 130. Checked in
+//                     every function, @legacy and
 //                     @trusted ones included, so a caller may rely on it:
 //                     after a call, the result and the named globals are
 //                     narrowed to what the clause says (sf_call_d), a
@@ -73,16 +78,28 @@ var es_tk: u64;
 var es_tx: u64;
 var es_tpk: u64;
 var es_tv: u64;
+var es_tneg: u64;
 // A parsed conjunct: both sides and the operator.
 var es_ak: u64;
 var es_ax: u64;
 var es_apk: u64;
 var es_av: u64;
+var es_aneg: u64;
 var es_op: u64;
 var es_bk: u64;
 var es_bx: u64;
 var es_bpk: u64;
 var es_bv: u64;
+var es_bneg: u64;
+// A global's exact change since entry, while every store to it has been
+// "g = g + K;" or "g = g - K;" (K a number or const): its version + 1 (0
+// none), and the change's size and sign.
+var es_dv: [u64; SYM_CAP];
+var es_dm: [u64; SYM_CAP];
+var es_dn: [u64; SYM_CAP];
+// A side whose value es_side or es_cside cannot bound (old(x) - K below
+// zero, old(x) + K past 2^64 - 1): its conjunct is not proven or assumed.
+var es_bad: u64;
 // A side's interval and symbol (SF_NONE: no relations).
 var es_lo: u64;
 var es_hi: u64;
@@ -176,13 +193,15 @@ var es_words: [u8; 16] = "result\0old\0";
 }
 
 // The term at t of function j's clause: es_tk (0 when it is no term),
-// es_tx, es_tpk, es_tv; returns the token after it.
+// es_tx, es_tpk, es_tv (a number's value, old(x) + K's K) and es_tneg
+// (old(x) - K); returns the token after it.
 @total fn es_term(t: u64, j: u64) -> u64 {
     es_tk = 0;
     es_tx = SF_NONE;
     es_tpk = SF_NONE;
     es_tv = 0;
-    if t >= MAX_TOK - 4 {
+    es_tneg = 0;
+    if t >= MAX_TOK - 8 {
         fail_at(1, 0);
     }
     if tok_kind[t] == TK_NUM {
@@ -207,6 +226,17 @@ var es_words: [u8; 16] = "result\0old\0";
         } else if sf_gscalar(x) {
             es_tk = ES_K_OLDG;
             es_tx = x;
+        }
+        let pm = sf_isp(t + 4, P_PLUS) || sf_isp(t + 4, P_MINUS);
+        if pm && tok_kind[t + 5] == TK_NUM {
+            es_tv = tok_val[t + 5];
+            es_tneg = sf_isp(t + 4, P_MINUS);
+            return t + 6;
+        }
+        if pm && tok_kind[t + 5] == TK_IDENT && cn_def[sf_ts(t + 5)] {
+            es_tv = cn_val[sf_ts(t + 5)];
+            es_tneg = sf_isp(t + 4, P_MINUS);
+            return t + 6;
         }
         return t + 4;
     }
@@ -239,6 +269,7 @@ var es_words: [u8; 16] = "result\0old\0";
     es_ax = es_tx;
     es_apk = es_tpk;
     es_av = es_tv;
+    es_aneg = es_tneg;
     if es_ak == 0 || t >= e || tok_kind[t] != TK_P || !sf_cmp_op(tok_val[t]) {
         return SF_NONE;
     }
@@ -248,6 +279,7 @@ var es_words: [u8; 16] = "result\0old\0";
     es_bx = es_tx;
     es_bpk = es_tpk;
     es_bv = es_tv;
+    es_bneg = es_tneg;
     if es_bk == 0 || u > e {
         return SF_NONE;
     }
@@ -268,7 +300,7 @@ var es_words: [u8; 16] = "result\0old\0";
 // ---- messages ----
 
 var es_ptxt: [u8; 96] = "-> == != <= >= << >> && || ( ) { } [ ] ; : , . + - * / % & | ^ ! < > = @ ";
-var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0 does not list \0, stored in \0 reaches call2 in \0@ensures term is not result, a parameter, a scalar global, a number, a const or old(x)\0@modifies names no global\0";
+var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0 does not list \0, stored in \0 reaches call2 in \0@ensures term is not result, a parameter, a scalar global, a number, a const or old(x) +/- K\0@modifies names no global\0";
 
 @total fn es_putw(w: u64) -> u64 {
     let i = 0;
@@ -737,8 +769,82 @@ var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0
         }
         es_gev[x] = v + 1;
         es_lev[x] = v + 1;
+        es_dv[x] = v + 1;
+        es_dm[x] = 0;
+        es_dn[x] = 0;
     }
     return 0;
+}
+
+// The signed change (m, n) plus (k, kn), in es_lo (size) and es_hi (sign);
+// 0 when its size passes 2^62.
+@total fn es_sadd(m: u64, n: u64, k: u64, kn: u64) -> u64 {
+    let big = 4611686018427387904;
+    if m > big {
+        return 0;
+    }
+    if k > big {
+        return 0;
+    }
+    if n == kn {
+        if m + k > big {
+            return 0;
+        }
+        es_lo = m + k;
+        es_hi = n;
+    } else if m >= k {
+        es_lo = m - k;
+        es_hi = n;
+    } else {
+        es_lo = k - m;
+        es_hi = kn;
+    }
+    if es_lo == 0 {
+        es_hi = 0;
+    }
+    return 1;
+}
+
+// Signed (am, an) op (bm, bn).
+@total fn es_scmp(op: u64, am: u64, an: u64, bm: u64, bn: u64) -> u64 {
+    let a0 = am == 0;
+    let b0 = bm == 0;
+    let c = 1;      // 0 a < b, 1 a == b, 2 a > b
+    if a0 && b0 {
+        c = 1;
+    } else if (an != 0 && !a0) && (bn == 0 || b0) {
+        c = 0;
+    } else if (an == 0 || a0) && (bn != 0 && !b0) {
+        c = 2;
+    } else if an == 0 {
+        if am < bm {
+            c = 0;
+        } else if am > bm {
+            c = 2;
+        }
+    } else {
+        if am > bm {
+            c = 0;
+        } else if am < bm {
+            c = 2;
+        }
+    }
+    if op == P_EQEQ {
+        return c == 1;
+    }
+    if op == P_NE {
+        return c != 1;
+    }
+    if op == P_LT {
+        return c == 0;
+    }
+    if op == P_LE {
+        return c <= 1;
+    }
+    if op == P_GT {
+        return c == 2;
+    }
+    return c >= 1;
 }
 
 // safety.tl stored scalar global g at statement s0, its version before
@@ -759,6 +865,40 @@ var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0
     }
     if sf_isp(s0 + 3, P_MINUS) && es_lev[g] == ov + 1 {
         es_lev[g] = v + 1;
+    }
+    // g = g + K; or g = g - K;: the exact change goes on.
+    let k = SF_NONE;
+    if tok_kind[s0 + 4] == TK_NUM {
+        k = tok_val[s0 + 4];
+    } else if tok_kind[s0 + 4] == TK_IDENT && cn_def[sf_ts(s0 + 4)] {
+        k = cn_val[sf_ts(s0 + 4)];
+    }
+    let pm = sf_isp(s0 + 3, P_PLUS) || sf_isp(s0 + 3, P_MINUS);
+    if pm && k != SF_NONE && sf_isp(s0 + 5, P_SEMI) && es_dv[g] == ov + 1 {
+        if es_sadd(es_dm[g], es_dn[g], k, sf_isp(s0 + 3, P_MINUS)) {
+            es_dm[g] = es_lo;
+            es_dn[g] = es_hi;
+            es_dv[g] = v + 1;
+        }
+    }
+    return 0;
+}
+
+// "g op old(g) +/- (k, kn)" from g's exact change since entry, or for
+// k == 0 its order (es_order); else 0 (the intervals decide).
+@total fn es_delta(g: u64, op: u64, k: u64, kn: u64) -> u64 {
+    if g >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let v = sf_ver[g];
+    if v >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
+    if es_dv[g] == v + 1 && sf_loc[g] != 0 {
+        return es_scmp(op, es_dm[g], es_dn[g], k, kn);
+    }
+    if k == 0 {
+        return es_order(g, op);
     }
     return 0;
 }
@@ -788,7 +928,42 @@ var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0
 
 // A side of the walked function's clause at a return whose value is in
 // [rlo, rhi] (rs: its bare local, or SF_NONE): es_lo, es_hi, es_sy.
-@total fn es_side(k: u64, x: u64, v: u64, rlo: u64, rhi: u64, rs: u64) -> u64 {
+@total fn es_side(k: u64, x: u64, v: u64, n: u64, rlo: u64, rhi: u64, rs: u64) -> u64 {
+    es_side0(k, x, v, rlo, rhi, rs);
+    if k == ES_K_OLDP || k == ES_K_OLDG {
+        es_shift(v, n);
+    }
+    return 0;
+}
+
+// es_lo..es_hi (es_sy) moved by +/- v (n): es_bad when it leaves the u64s.
+@total fn es_shift(v: u64, n: u64) -> u64 {
+    if v == 0 {
+        return 0;
+    }
+    es_sy = SF_NONE;
+    let lo = es_lo;
+    let hi = es_hi;
+    if n != 0 {
+        if lo < v || hi < v {
+            es_bad = 1;
+            return 0;
+        }
+        es_lo = wsub(lo, v);
+        es_hi = wsub(hi, v);
+        return 0;
+    }
+    if hi > T0_U64_MAX - v || lo > T0_U64_MAX - v {
+        es_bad = 1;
+        return 0;
+    }
+    // Checked above: neither end passes 2^64 - 1.
+    es_lo = wadd(lo, v);
+    es_hi = wadd(hi, v);
+    return 0;
+}
+
+@total fn es_side0(k: u64, x: u64, v: u64, rlo: u64, rhi: u64, rs: u64) -> u64 {
     es_sy = SF_NONE;
     es_lo = 0;
     es_hi = T0_U64_MAX;
@@ -862,18 +1037,20 @@ var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0
         let bk = es_bk;
         let bx = es_bx;
         let bv = es_bv;
-        es_side(es_ak, es_ax, es_av, rlo, rhi, rs);
+        let bn = es_bneg;
+        es_bad = 0;
+        es_side(es_ak, es_ax, es_av, es_aneg, rlo, rhi, rs);
         let alo = es_lo;
         let ahi = es_hi;
         let la = es_sy;
-        es_side(bk, bx, bv, rlo, rhi, rs);
+        es_side(bk, bx, bv, bn, rlo, rhi, rs);
         let ord = 0;
         if es_ak == ES_K_GLB && bk == ES_K_OLDG && es_ax == bx {
-            ord = es_order(bx, op);
+            ord = es_delta(bx, op, bv, bn);
         } else if es_ak == ES_K_OLDG && bk == ES_K_GLB && es_ax == bx {
-            ord = es_order(bx, es_flip(op));
+            ord = es_delta(bx, es_flip(op), es_av, es_aneg);
         }
-        if ord == 0 && es_holds(op, alo, ahi, la, es_lo, es_hi, es_sy) == 0 {
+        if ord == 0 && (es_bad != 0 || es_holds(op, alo, ahi, la, es_lo, es_hi, es_sy) == 0) {
             es_fail130(line, t, u);
         }
         t = u + 1;
@@ -954,7 +1131,7 @@ var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0
         if u == SF_NONE || u >= MAX_TOK - 8 {
             return 0;
         }
-        if es_op == P_EQEQ && es_ax == g && es_bx == g && ((es_ak == ES_K_GLB && es_bk == ES_K_OLDG) || (es_ak == ES_K_OLDG && es_bk == ES_K_GLB)) {
+        if es_op == P_EQEQ && es_ax == g && es_bx == g && es_av == 0 && es_bv == 0 && ((es_ak == ES_K_GLB && es_bk == ES_K_OLDG) || (es_ak == ES_K_OLDG && es_bk == ES_K_GLB)) {
             return 1;
         }
         t = u + 1;
@@ -965,7 +1142,19 @@ var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0
 // A caller-side side of callee j's conjunct (arguments at base, na of
 // them): es_lo, es_hi, es_sy; 0 when it is the result or a global (a
 // target, not a value).
-@total fn es_cside(k: u64, x: u64, pk: u64, v: u64, base: u64, na: u64) -> u64 {
+@total fn es_cside(k: u64, x: u64, pk: u64, v: u64, n: u64, base: u64, na: u64) -> u64 {
+    let r = es_cside0(k, x, pk, v, base, na);
+    if r != 0 && (k == ES_K_OLDP || k == ES_K_OLDG) {
+        es_bad = 0;
+        es_shift(v, n);
+        if es_bad != 0 {
+            return 0;
+        }
+    }
+    return r;
+}
+
+@total fn es_cside0(k: u64, x: u64, pk: u64, v: u64, base: u64, na: u64) -> u64 {
     es_sy = SF_NONE;
     es_lo = 0;
     es_hi = T0_U64_MAX;
@@ -1121,11 +1310,13 @@ var es_msg: [u8; 256] = "@ensures(\0) not proven at this return\0@modifies of \0
         let bpk = es_bpk;
         let av = es_av;
         let apk = es_apk;
-        let bval = es_cside(bk, bx, bpk, bv, base, na);
+        let an = es_aneg;
+        let bn = es_bneg;
+        let bval = es_cside(bk, bx, bpk, bv, bn, base, na);
         let blo = es_lo;
         let bhi = es_hi;
         let bs = es_sy;
-        let aval = es_cside(ak, ax, apk, av, base, na);
+        let aval = es_cside(ak, ax, apk, av, an, base, na);
         if ak == ES_K_RES && bval {
             if es_narrow(op, sf_rlo, sf_rhi, blo, bhi) {
                 sf_rlo = es_lo;
