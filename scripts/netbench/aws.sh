@@ -1,9 +1,9 @@
 #!/bin/sh
-# Networked disk2 against Rust tempo on AWS: a 4-validator devnet of each on
+# Networked tempolang (disk3 by default; IMPL=disk2 for the old node) against Rust tempo on AWS: a 4-validator devnet of each on
 # bloat10g state, through tempoxyz/tempo-multi-region-benchmark's
 # bench-e2e-multi-region workflow on its test branch tempolang-bench-test
-# (never merged there), which builds tempolang:disk2@REF with
-# STATE_FILES=disk2 scripts/harness/pack.sh, uploads it to the benchmark S3
+# (never merged there), which builds tempolang:$IMPL@REF with
+# STATE_FILES=$IMPL scripts/harness/pack.sh (disk3 since its 82de964), uploads it to the benchmark S3
 # bucket and runs it as a prebuilt zempo-interface client. That workflow runs
 # one implementation per run (baseline and feature both tempolang, or
 # neither), so disk2 and Rust are separate runs, alternated ROUNDS times so a
@@ -14,8 +14,10 @@
 #
 #   sh scripts/netbench/aws.sh                  # print the plan
 #   GO=1 sh scripts/netbench/aws.sh             # dispatch, watch, download
+#   SMOKE=1 GO=1 sh scripts/netbench/aws.sh     # one tempolang run only (~$8)
 #
-# env: TL_REF (default main: the tempolang commit, packed as disk2), RUST_REF
+# env: IMPL (default disk3: STATE_FILES of the pack; disk2), SMOKE (1: one
+#      tempolang run, no Rust), TL_REF (default main: the tempolang commit), RUST_REF
 #      (default tempo/v1.19.0, docs/REAL_STATE.md's reference), ROUNDS
 #      (default 3), VALIDATORS (4), REGIONS (us-east-1), BLOAT (10, GiB),
 #      TPS (50000), DURATION (90), ACCOUNTS (1000), MCR (2000: txgen's
@@ -30,7 +32,7 @@ set -eu
 R=tempoxyz/tempo-multi-region-benchmark
 WF=bench-e2e-multi-region.yml
 BR=tempolang-bench-test
-TL_REF=${TL_REF:-main}; RUST_REF=${RUST_REF:-tempo/v1.19.0}; ROUNDS=${ROUNDS:-3}
+IMPL=${IMPL:-disk3}; SMOKE=${SMOKE:-0}; [ "$SMOKE" != 1 ] || ROUNDS=0; TL_REF=${TL_REF:-main}; RUST_REF=${RUST_REF:-tempo/v1.19.0}; ROUNDS=${ROUNDS:-3}
 VALIDATORS=${VALIDATORS:-4}; REGIONS=${REGIONS:-us-east-1}; BLOAT=${BLOAT:-10}; TPS=${TPS:-50000}
 DURATION=${DURATION:-90}; ACCOUNTS=${ACCOUNTS:-1000}; MCR=${MCR:-2000}; PRESET=${PRESET:-tip20}
 HARDFORK=${HARDFORK:-T13}; PAIRS=${PAIRS:-1}
@@ -56,14 +58,15 @@ dispatch() { # name ref
   gh run view "$id" -R "$R" --log > "$OUT/$1.log" 2>&1 || :
 }
 mkdir -p "$OUT"
-echo "netbench: disk2 tempolang:disk2@$TL_REF vs Rust $RUST_REF, $VALIDATORS validators in $REGIONS, bloat ${BLOAT} GiB, $TPS tx/s for ${DURATION} s, $ROUNDS rounds" | tee "$OUT/plan"
+echo "netbench: $IMPL tempolang:$IMPL@$TL_REF vs Rust $RUST_REF, $VALIDATORS validators in $REGIONS, bloat ${BLOAT} GiB, $TPS tx/s for ${DURATION} s, $ROUNDS rounds" | tee "$OUT/plan"
+if [ "$SMOKE" = 1 ]; then ROUNDS=0; dispatch "smoke-$IMPL" "tempolang:$IMPL@$TL_REF"; fi
 r=1
 while [ $r -le "$ROUNDS" ]; do
   # alternate which goes first
   if [ $((r % 2)) = 1 ]; then
-    dispatch "r$r-disk2" "tempolang:disk2@$TL_REF"; dispatch "r$r-rust" "$RUST_REF"
+    dispatch "r$r-$IMPL" "tempolang:$IMPL@$TL_REF"; dispatch "r$r-rust" "$RUST_REF"
   else
-    dispatch "r$r-rust" "$RUST_REF"; dispatch "r$r-disk2" "tempolang:disk2@$TL_REF"
+    dispatch "r$r-rust" "$RUST_REF"; dispatch "r$r-$IMPL" "tempolang:$IMPL@$TL_REF"
   fi
   r=$((r + 1))
 done
