@@ -412,6 +412,12 @@ var sx_rs_cnt: u64;      // 1024 words
 
 // 4-limb helpers on raw arena words (independent of word.tl).
 @trusted("raw limb access: its word arguments are 32-byte cells") fn sx_wcopy(d: u64, a: u64) -> u64 {
+    // vcopy is the same bytes as the words front to back when d is before
+    // a, or 32 bytes or more past it
+    if wsub(d, a) >= 32 {
+        vcopy(d, a, 32);
+        return 0;
+    }
     store64(d, load64(a));
     store64(d + 8, load64(a + 8));
     store64(d + 16, load64(a + 16));
@@ -420,15 +426,12 @@ var sx_rs_cnt: u64;      // 1024 words
 }
 
 @trusted("raw limb access: its word arguments are 32-byte cells") fn sx_wzero(d: u64) -> u64 {
-    store64(d, 0);
-    store64(d + 8, 0);
-    store64(d + 16, 0);
-    store64(d + 24, 0);
+    vzero(d, 32);
     return 0;
 }
 
 @trusted("raw limb access: its word arguments are 32-byte cells") fn sx_weq(a: u64, b: u64) -> u64 {
-    return load64(a) == load64(b) && load64(a + 8) == load64(b + 8) && load64(a + 16) == load64(b + 16) && load64(a + 24) == load64(b + 24);
+    return veq(a, b, 32);
 }
 
 @trusted("raw limb access: its word arguments are 32-byte cells") fn sx_wset64(d: u64, v: u64) -> u64 {

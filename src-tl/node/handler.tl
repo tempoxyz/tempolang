@@ -398,10 +398,7 @@ var hd_mc_miss: u64;
         return 1;
     }
     if klen == 32 {
-        store64(b, load64(key));
-        store64(b + 8, load64(key + 8));
-        store64(b + 16, load64(key + 16));
-        store64(b + 24, load64(key + 24));
+        hd_cp32(b, key);
         return 1;
     }
     return 0;
@@ -428,13 +425,10 @@ var hd_mc_miss: u64;
     let x = wmul(w0 ^ w1 ^ wmul(w2, 31) ^ w3, 0x9e3779b97f4a7c15);
     x = wmul(x ^ s0 ^ wmul(s1 ^ s2 ^ s3, 0xff51afd7ed558ccd), 0x9e3779b97f4a7c15);
     let e = c + 128 * (x >> HD_MC_SH);
-    if load64(e + 96) == 1 && load64(e) == w0 && load64(e + 8) == w1
-        && load64(e + 16) == w2 && load64(e + 24) == w3 && load64(e + 32) == s0
+    // the entry's first half against b's words in one veq
+    if load64(e + 96) == 1 && veq(e, b, 32) && load64(e + 32) == s0
         && load64(e + 40) == s1 && load64(e + 48) == s2 && load64(e + 56) == s3 {
-        store64(out32, load64(e + 64));
-        store64(out32 + 8, load64(e + 72));
-        store64(out32 + 16, load64(e + 80));
-        store64(out32 + 24, load64(e + 88));
+        hd_cp32(out32, e + 64);
         hd_mc_hit = wadd(hd_mc_hit, 1);
         return 0;
     }
@@ -458,10 +452,7 @@ var hd_mc_miss: u64;
     store64(e + 40, s1);
     store64(e + 48, s2);
     store64(e + 56, s3);
-    store64(e + 64, load64(out32));
-    store64(e + 72, load64(out32 + 8));
-    store64(e + 80, load64(out32 + 16));
-    store64(e + 88, load64(out32 + 24));
+    hd_cp32(e + 64, out32);
     store64(e + 96, 1);
     hd_mc_miss = wadd(hd_mc_miss, 1);
     return 0;
