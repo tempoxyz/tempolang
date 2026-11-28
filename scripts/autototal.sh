@@ -20,7 +20,12 @@
 # ("infer NAME": total once its callees' summaries hold), then drops the
 # mark again from every function a check fails in (a call to an unchecked
 # function, 66, is the usual one), until every build checks clean, so a
-# function keeps @total only when it is proven; then drops @legacy; from
+# function keeps @total only when it is proven. A candidate that calls a
+# hook (a name some file under src-tl/ defines bare, with neither @total nor
+# @trusted, beside another definition: a driver's stub, where the @total
+# caller fails with 66) or a promise (@trusted with a reason about its
+# caller and no @span) is never marked ("autototal: skips" on stderr). Then
+# it drops @legacy; from
 # each edited file whose functions are now all @total or @trusted. The
 # report lists per file the share of trap sites proven, the blockers of the
 # unchecked functions by kind (the "site L kind K" lines of check0), and the
@@ -161,6 +166,47 @@ if [ $apply = 1 ]; then
             echo "$f $l $nm" >> "$T/mk"
         fi
     done < "$T/cand"
+    # skip a candidate that calls what a proof of it can't go through: a
+    # hook (a name defined in several files under src-tl/, one with neither
+    # @total nor @trusted: a stub another build links, such as a driver's,
+    # where the @total caller fails with 66) or a promise (@trusted with a
+    # reason about its caller and no @span stating it, such as rt_call2's
+    # JIT page or keccak256_many's arrays: check0 proves the caller without
+    # the obligation the reason puts on it)
+    find src-tl -name '*.tl' ! -path 'src-tl/tests/*' ! -path 'src-tl/bench*' | sort | xargs awk '
+    FNR == 1 { n = 0 }
+    { if ($0 ~ /^[ \t]*@/ && $0 !~ /(^|[ )])(priv )?fn [A-Za-z0-9_]+\(/) { att[++n] = $0; next }
+      if (match($0, /(^|[ )])(priv )?fn [A-Za-z0-9_]+\(/)) {
+        s = substr($0, RSTART, RLENGTH); sub(/^.*fn /, "", s); sub(/\($/, "", s)
+        a = $0; for (i = 1; i <= n; i++) a = a " " att[i]
+        nd[s]++
+        if (a !~ /@total/ && a !~ /@trusted/) bare[s] = 1
+        if (a ~ /@trusted\("[^"]*caller/ && a !~ /@span\(/) prom[s] = 1
+      }
+      n = 0 }
+    END { for (s in nd) if (nd[s] > 1 && (s in bare)) print s, "hook"; else if (s in prom) print s, "promise" }' > "$T/risky"
+    : > "$T/mk2"
+    for f in $(cut -d' ' -f1 "$T/mk" | sort -u); do
+        awk -v F="$f" -v O="$T/mk2" '
+        FILENAME == ARGV[1] { r[$1] = $2; next }
+        FILENAME == ARGV[2] { if ($1 == F) L[$2] = $3; next }
+        (FNR in L) { cur = L[FNR]; ln = FNR; d = 0; open = 0; why = "" }
+        cur != "" {
+            t = $0; gsub(/"([^"\\]|\\.)*"/, "", t); sub(/\/\/.*/, "", t)
+            x = t
+            while (match(x, /[A-Za-z_][A-Za-z0-9_]*\(/)) {
+                c = substr(x, RSTART, RLENGTH - 1); x = substr(x, RSTART + RLENGTH)
+                if (c != cur && (c in r) && why == "") why = r[c] " " c
+            }
+            o = gsub(/\{/, "{", t); e = gsub(/\}/, "}", t); d += o - e; if (o) open = 1
+            if (open && d <= 0) {
+                if (why == "") print F, ln, cur >> O
+                else print "autototal: skips " cur " (" F "): calls " why > "/dev/stderr"
+                cur = ""
+            }
+        }' "$T/risky" "$T/mk" "src-tl/$f"
+    done
+    mv "$T/mk2" "$T/mk"
     mark on "$T/mk"
     # marked exists once every candidate is marked: what a resume needs
     mv "$T/mk" "$T/marked"

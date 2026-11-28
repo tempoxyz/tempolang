@@ -1,7 +1,9 @@
 #!/bin/sh
 # scripts/autototal.sh on a two-file tree it may edit (a copy of the script
 # under a temporary root): --apply marks @total exactly the functions check0
-# proves (one, a callee that traps, a caller of it), AT_EXCL keeps a file
+# proves (one, a callee that traps, a caller of it), skips callers of a hook
+# a stub defines bare and of a @trusted callee whose reason binds its caller,
+# AT_EXCL keeps a file
 # unmarked, the report is the same for AT_JOBS=1 and 4 over several build
 # inputs, and AT_DIR resumes a run stopped after its candidates were marked.
 #
@@ -26,11 +28,20 @@ var tb: [u64; 8];
 fn at_one(x: u64) -> u64 { return 1; }
 fn at_get(i: u64) -> u64 { if i == 0 { return 0; } return at_get(i - 1); }
 fn at_use(i: u64) -> u64 { return at_get(i); }
+@total fn at_hk(x: u64) -> u64 { return x; }
+fn at_fw(x: u64) -> u64 { return at_hk(x); }
+@trusted("reads the caller's word at p") fn at_rd(p: u64) -> u64 { return load64(p); }
+fn at_pc(x: u64) -> u64 { return at_rd(x); }
+EOF
+    # c.tl is in no build: a stub of at_hk, as a driver defines a node hook
+    cat > "$T/r/src-tl/c.tl" <<'EOF'
+@legacy;
+fn at_hk(x: u64) -> u64 { return 0; }
 EOF
     cat > "$T/r/src-tl/b.tl" <<'EOF'
 @legacy;
 fn at_two(x: u64) -> u64 { return 2; }
-fn main() -> u64 { return at_one(0) + at_two(0) - 3 + at_use(5) * 0; }
+fn main() -> u64 { return at_one(0) + at_two(0) - 3 + at_use(5) * 0 + at_fw(0) + at_pc(0) * 0; }
 EOF
     for k in 1 2 3; do inp "$T/r/in/b$k.tl"; done
 }
@@ -42,6 +53,10 @@ has a.tl at_one || bad "at_one not marked"
 has b.tl at_two || bad "at_two not marked"
 has a.tl at_get && bad "at_get marked (recursive)"
 has a.tl at_use && bad "at_use marked (calls an unchecked function)"
+has a.tl at_fw && bad "at_fw marked (calls at_hk, a hook c.tl's stub defines bare)"
+has a.tl at_pc && bad "at_pc marked (calls at_rd, whose @trusted reason puts a promise on its caller)"
+grep -q 'skips at_fw (a.tl): calls hook at_hk' "$T/o1" || bad "no skip line for at_fw: $(grep skips "$T/o1")"
+grep -q 'skips at_pc (a.tl): calls promise at_rd' "$T/o1" || bad "no skip line for at_pc"
 tree
 AT_EXCL='^b\.tl$' at bash scripts/autototal.sh --apply in > "$T/o2" 2>&1 || bad "AT_EXCL --apply exited $?"
 has a.tl at_one || bad "AT_EXCL: at_one not marked"
