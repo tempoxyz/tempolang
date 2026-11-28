@@ -1,10 +1,12 @@
 #!/bin/sh
 # Builds the P-384 / SHA-384 test driver and runs it on p384_vectors.txt,
-# then the differential test of the 64-bit engine against the 32-bit
-# reference (drivers/p384_ref32.tl: vectors, their mutations, crafted
-# signatures, the cache), with the generated field kernels (after checking
-# them against the tl0 bodies) and without them (diff0); exits nonzero on
-# any mismatch. Then times one verify without the cache: bench (a repeated
+# then the differential test of the engine (vectors, their mutations,
+# crafted signatures, the cache: every path must agree) against frozen
+# verdicts: P384_DIFF, the case count, valid count and FNV-1a digest of the
+# verdicts in order, which the former 32-bit reference implementation
+# (drivers/p384_ref32.tl, deleted) agreed with case for case; with the
+# generated field kernels (after checking them against the tl0 bodies) and
+# without them (diff0); exits nonzero on any mismatch. Then times one verify without the cache: bench (a repeated
 # key, through its split table) and bench1 (a key's first verification).
 # usage: tests/node/pc/p384.sh [tlc]   (from the repository root)
 set -eu
@@ -12,10 +14,14 @@ TLC=${1:-${TLC:-$PWD/tests/crypto/tlc.sh}}
 S=src-tl
 O=${TMPDIR:-/tmp}/p384t.$$
 trap 'rm -f "$O"' EXIT
-"$TLC" build0 $S/rt.tl $S/node/pc_p384.tl $S/node/pc_p384_jit.tl $S/drivers/p384_ref32.tl $S/drivers/node_pc_p384.tl -o "$O"
+P384_DIFF="cases=6755 valid=926 .* dig=14820731529177838844$"
+"$TLC" build0 $S/rt.tl $S/node/pc_p384.tl $S/node/pc_p384_jit.tl $S/drivers/node_pc_p384.tl -o "$O"
 "$O" < tests/node/pc/p384_vectors.txt
-"$O" diff < tests/node/pc/p384_vectors.txt
-"$O" diff0 < tests/node/pc/p384_vectors.txt
+for m in diff diff0; do
+  out=$("$O" $m < tests/node/pc/p384_vectors.txt)
+  echo "$out"
+  echo "$out" | tail -n 1 | grep -q "$P384_DIFF" || { echo "p384 $m: verdicts differ from the frozen ones"; exit 1; }
+done
 N=${P384_BENCH:-50}
 for m in bench bench1; do
   t0=$(date +%s%N)

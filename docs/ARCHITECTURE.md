@@ -5765,8 +5765,9 @@ replayed in order: 20.0 ms before, 14.5 ms after with the cache, 43.8 ms
 and 23.3 ms without it (each including process start and, after, the
 0.5 ms G table). The differential test (drivers/node_pc_p384.tl diff and
 diff0) checks the kernels and inversions against the tl0 bodies and every
-vector, mutation and crafted signature against drivers/p384_ref32.tl,
-with and without the key tables.
+vector, mutation and crafted signature against frozen verdicts (a digest
+the former 32-bit reference agreed with case for case), with and without
+the key tables.
 
 tlc build0 syms compiles the same program but prints one "<hex address>
 <name>" line per function (the addresses of the ELF of the same input), and

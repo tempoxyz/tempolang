@@ -43,8 +43,8 @@
 // can only ever return 0 for inputs that verified before. Gas is charged by
 // the callers' schedules, never by this file.
 //
-// The 32-bit-limb engine this replaced is kept as the reference of the
-// differential test (drivers/p384_ref32.tl, tests/node/pc/p384.sh).
+// The 32-bit-limb engine this replaced agreed with it on every case of the
+// differential test (tests/node/pc/p384.sh), whose verdicts are frozen.
 //
 // Names are prefixed p384_ / P384_ / s384_ / S384_ (plus sha384) so the file
 // concatenates with rt.tl and the rest of the node.

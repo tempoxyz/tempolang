@@ -1,5 +1,5 @@
 // P-384 / SHA-384 test driver (build: rt.tl node/pc_p384.tl node/pc_p384_jit.tl
-// drivers/p384_ref32.tl drivers/node_pc_p384.tl; see tests/node/pc/p384.sh). Each stdin line is
+// drivers/node_pc_p384.tl; see tests/node/pc/p384.sh). Each stdin line is
 //
 //   V <hash48> <r48> <s48> <x48> <y48> <expected>   p384_verify (0 valid, 2 invalid)
 //   H <message hex, "-" if empty> <digest48>          sha384
@@ -12,11 +12,12 @@
 // line N times without the cache (p384_verify_nc: from the second on through
 // the key's split table) and prints the verify count; "bench1 N" the same
 // without key tables (p384_notab). With the argument "diff" it runs the
-// differential test below against drivers/p384_ref32.tl (link it before
-// this file) and prints "p384 diff cases=N valid=N big=N hits=N bad=N jit=N
-// tab=N built=N fb=N" (verifications through key tables, tables built,
-// generated additions that hit equal x); "diff0" runs it with the generated
-// code off (node/pc_p384_jit.tl).
+// differential test below and prints "p384 diff cases=N valid=N big=N
+// hits=N bad=N jit=N tab=N built=N fb=N dig=D" (verifications through key
+// tables, tables built, generated additions that hit equal x, the FNV-1a
+// digest of the verdicts in order, which tests/node/pc/p384.sh compares
+// with the frozen one); "diff0" runs it with the generated code off
+// (node/pc_p384_jit.tl).
 
 var p384d_pos: u64;
 var p384d_line: u64;
@@ -121,9 +122,10 @@ fn p384d_summary(s: u64, e: u64, total: u64, pass: u64) -> u64 {
     return 0;
 }
 
-// ---- differential mode ("diff"): the 64-bit engine (p384_verify, cached,
-// and p384_verify_nc with and without the key tables) against the 32-bit
-// reference (drivers/p384_ref32.tl) on every V line, on mutations of each
+// ---- differential mode ("diff"): the engine (p384_verify, cached, and
+// p384_verify_nc with and without the key tables) against itself and the
+// frozen verdicts (the digest; the deleted 32-bit reference agreed with
+// every one) on every V line, on mutations of each
 // (bit flips and edge values in every field, (r, n - s), e + n, -Q, swapped
 // fields) and on signatures crafted from random scalars (u1 G + u2 Q
 // computed by the engine): random keys, Q = +-G with u1 = u2 (the doubling
@@ -164,10 +166,11 @@ const PD_KE = 370;   // 370..378: its edge values
 const PD_NC = 300;   // crafted signatures kept for the cache pass
 
 var pd_rng: u64;
-var pd_lbl: [u8; 64] = "p384 diff cases= valid= big= hits= bad= jit= tab= built= fb=";
+var pd_lbl: [u8; 64] = "p384 diff cases= valid= big= hits= bad= jit= tab= built= fb=dig=";
 var pd_n: u64;
 var pd_valid: u64;
 var pd_bad: u64;
+var pd_dig: u64;    // FNV-1a over the verdicts, in order
 var pd_w: u64;      // 240-byte work input
 var pd_keep: u64;   // PD_NC kept inputs, 240 bytes each
 @capacity(PD_NC, drop) var pd_nkeep: u64;
@@ -285,11 +288,12 @@ fn pd_mul2(dx: u64, dy: u64, u1: u64, u2: u64, qx: u64, qy: u64) -> u64 {
     return 0;
 }
 
-// One input at w (e r s x y): reference, engine through the cache (twice),
-// and engine without it must agree, and match exp unless exp is 9.
+// One input at w (e r s x y): engine through the cache (twice) and without
+// it must agree, and match exp unless exp is 9; the verdict goes into the
+// digest.
 fn pd_check(w: u64, exp: u64) -> u64 {
-    let a = r384_verify(w, w + 48, w + 96, w + 144, w + 192);
     let b = p384_verify(w, w + 48, w + 96, w + 144, w + 192);
+    let a = b;
     let c = p384_verify(w, w + 48, w + 96, w + 144, w + 192);
     let d = b;
     if pd_n % 2 == 0 {
@@ -302,6 +306,7 @@ fn pd_check(w: u64, exp: u64) -> u64 {
     if a == 0 {
         pd_valid = pd_valid + 1;
     }
+    pd_dig = wmul(pd_dig ^ (a + 1), 0x100000001b3);
     if a != b || a != c || a != d || (exp != 9 && a != exp) {
         pd_bad = pd_bad + 1;
         put('D');
@@ -781,6 +786,7 @@ fn pd_init() -> u64 {
     p384_set(PD_GY, 0x7a431d7c90ea0e5f, 0xa60b1ce1d7e819d, 0xe9da3113b5f0b8c0, 0xf8f41dbd289a147c, 0x5d9e98bf9292dc29, 0x3617de4a96262c6f);
     p384_set(PD_NGY, 0x85bce2846f15f1a0, 0xf59f4e30e2817e62, 0x1625ceec4a0f473e, 0x70be242d765eb83, 0xa26167406d6d23d6, 0xc9e821b569d9d390);
     pd_rng = 0x9e3779b97f4a7c15;
+    pd_dig = 0xcbf29ce484222325;
     pd_w = arena_alloc(256);
     pd_keep = arena_alloc(240 * PD_NC);
     return 0;
@@ -824,6 +830,9 @@ fn pd_finish() -> u64 {
     put_num(p384_nbuild);
     pd_word(56, 60);
     put_num(p384_nfb);
+    put(' ');
+    pd_word(60, 64);
+    put_num(pd_dig);
     put('\n');
     flush();
     if pd_bad != 0 || big == 0 || p384_nhit == 0 || p384_ntab == 0 {
