@@ -39,7 +39,7 @@
 // the encoding with a fixed inversion chain). Signing's secrets only flow
 // through ct_ functions and SHA-512 (ct_s5_block). Decoding and the
 // verification's Shamir double-scalar loop work on public data and branch.
-// Speed (CPU time, loaded host, drivers/ed25519.tl bench): sign ~1.35 ms
+// Speed (CPU time, loaded host): sign ~1.35 ms
 // (two fixed-base multiplications of 256 complete additions each), verify
 // ~1.0 ms (Shamir: 256 doublings + ~192 additions), init (table of 2^i B)
 // ~2 ms once. Next: 4-bit windows (signed digits) for both loops, a

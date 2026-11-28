@@ -1,9 +1,11 @@
-// Signing driver (built from rt.tl crypto/sha256.tl crypto/secp256k1.tl
-// crypto/secp256k1_sign.tl crypto/drivers/sign.tl): each stdin line is
-// "key hash" in hex (64 digits each); prints r || s || recid as 130 hex
-// digits, or "err N" with sign_hash's result.
+// Signing driver, linked by src-tl/tests/crypto_sign.tl (crypto_sign.files):
+// each stdin line is "key hash" in hex (64 digits each); prints r || s ||
+// recid as 130 hex digits, or "err N" with sign_hash's result.
 
-var sd_pos: u64;
+@range(MAX_SRC) var sd_pos: u64;
+var sd_key: [u8; 32];
+var sd_hash: [u8; 32];
+var sd_sig: [u8; 72];
 
 fn sd_hexval(c: u64) -> u64 {
     if c >= '0' && c <= '9' {
@@ -26,35 +28,42 @@ fn sd_nib(v: u64) -> u64 {
 }
 
 // Parses 64 hex digits into 32 bytes at addr; returns 0 when malformed.
+@span(addr, 32)
 fn sd_hex32(addr: u64) -> u64 {
-    while sd_pos < len && (src[sd_pos] == ' ' || src[sd_pos] == '\t') fuel MAX_SRC {
-        sd_pos = sd_pos + 1;
+    let p = sd_pos;
+    while p < len && (at(p) == ' ' || at(p) == '\t') fuel MAX_SRC {
+        p = p + 1;
     }
     let i = 0;
     while i < 32 fuel 32 {
-        if sd_pos + 1 >= len {
+        if p + 1 >= len {
+            sd_pos = p;
             return 0;
         }
-        let a = sd_hexval(src[sd_pos]);
-        let b = sd_hexval(src[sd_pos + 1]);
+        let a = sd_hexval(at(p));
+        let b = sd_hexval(at(p + 1));
         if a > 15 || b > 15 {
+            sd_pos = p;
             return 0;
         }
         store8(addr + i, a * 16 + b);
-        sd_pos = sd_pos + 2;
+        p = p + 2;
         i = i + 1;
     }
+    sd_pos = p;
     return 1;
 }
 
 fn sign_drv_main() -> u64 {
     read_all();
-    let key = arena_alloc(32);
-    let hash = arena_alloc(32);
-    let sig = arena_alloc(72);
+    let key = bufaddr(sd_key);
+    let hash = bufaddr(sd_hash);
+    let sig = bufaddr(sd_sig);
     sd_pos = 0;
-    while sd_pos < len fuel MAX_SRC {
-        if src[sd_pos] == '\n' {
+    let it = 0;
+    while it < MAX_SRC && sd_pos < len fuel MAX_SRC {
+        it = it + 1;
+        if at(sd_pos) == '\n' {
             sd_pos = sd_pos + 1;
             continue;
         }
@@ -67,9 +76,8 @@ fn sign_drv_main() -> u64 {
             if rc == 0 {
                 let i = 0;
                 while i < 65 fuel 65 {
-                    let b = load8(sig + i);
-                    put(sd_nib(b >> 4));
-                    put(sd_nib(b & 15));
+                    put(sd_nib(sd_sig[i] >> 4));
+                    put(sd_nib(sd_sig[i] & 15));
                     i = i + 1;
                 }
             } else {
@@ -80,11 +88,12 @@ fn sign_drv_main() -> u64 {
             put('e'); put('r'); put('r'); put(' '); put('p');
         }
         put('\n');
-        while sd_pos < len && src[sd_pos] != '\n' fuel MAX_SRC {
-            sd_pos = sd_pos + 1;
+        let p = sd_pos;
+        while p < len && at(p) != '\n' fuel MAX_SRC {
+            p = p + 1;
         }
+        sd_pos = p;
     }
     flush();
     return 0;
 }
-@legacy;
