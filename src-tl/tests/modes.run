@@ -20,6 +20,7 @@
 !1 build0 < tests/modes/reject_mode_word.tl => tests/modes/reject_mode_word.out
 !1 build0 < tests/modes/reject_once_plain.tl => tests/modes/reject_once_plain.out
 !1 build0 < tests/modes/reject_refine_bounds.tl => tests/modes/reject_refine_bounds.out
+!1 build0 < tests/modes/reject_refine_edge.tl => tests/modes/reject_refine_edge.out
 !1 build0 < tests/modes/reject_refine_low.tl => tests/modes/reject_refine_low.out
 !1 build0 < tests/modes/reject_refine_unproven.tl => tests/modes/reject_refine_unproven.out
 !1 build0 < tests/modes/reject_region_call_ender.tl => tests/modes/reject_region_call_ender.out
@@ -34,6 +35,7 @@
 !1 build0 < tests/modes/reject_region_stale_loop.tl => tests/modes/reject_region_stale_loop.out
 !1 build0 < tests/modes/reject_region_store.tl => tests/modes/reject_region_store.out
 !1 build0 < tests/modes/reject_shared_store.tl => tests/modes/reject_shared_store.out
+!1 build0 < tests/modes/reject_stage_join.tl => tests/modes/reject_stage_join.out
 !1 build0 < tests/modes/reject_unique_nospan.tl => tests/modes/reject_unique_nospan.out
 !1 build0 < tests/modes/reject_unique_overlap.tl => tests/modes/reject_unique_overlap.out
 !1 build0 < tests/modes/reject_unique_params.tl => tests/modes/reject_unique_params.out
@@ -50,6 +52,7 @@ build0 < tests/modes/ok_once.tl
 build0 < tests/modes/ok_refine.tl
 build0 < tests/modes/ok_region.tl
 build0 < tests/modes/ok_unique.tl
+build0 < tests/modes/ok_unique_kept.tl
 build0 < tests/modes/ok_unique_mac.tl
 build0 < tests/modes/ok_zero_alloc.tl
 build0 < tests/modes/ghost_plain.tl
