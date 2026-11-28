@@ -5,6 +5,7 @@ tl0c/lex.tl
 tl0c/scope.tl
 tl0c/enum.tl
 tl0c/parse.tl
+tl0c/target_zen4.tl
 tl0c/gen.tl
 tl0c/safety.tl
 tl0c/region.tl
@@ -13,7 +14,6 @@ tl0c/session.tl
 tl0c/gens.tl
 tl0c/capck.tl
 tl0c/effects.tl
-tl0c/target_zen4.tl
 tl0c/cost.tl
 tl0c/after.tl
 tl0c/ensures.tl

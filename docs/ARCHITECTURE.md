@@ -6215,6 +6215,31 @@ takes it, as before; the ELF is byte-identical). A backend choice that depends o
 number from here; one that changes the code lands only with a same-box
 replay A/B (docs/PERF.md).
 
+It is the single source of tl0c's machine-dependent backend constants (it comes before gen.tl in every
+build list, since a const may only name an earlier one). gen.tl reads:
+
+- **Registers**: RC_NREG = TZ_RC_NREG, 16 GPRs less the 8 the backend reserves (rsp, rbp, rax, rcx,
+  rdx, rsi, rdi, r10) = 8; a local is cached only when its weighted uses exceed TZ_RC_MIN (3,
+  hand-tuned; the save-plus-restore break-even, TZ_RC_MIN_DERIVED, is 2).
+- **Loop weight**: rc_use weighs a use by 1 << (TZ_LOOP_W_LOG2 x enclosing loops), capped at
+  TZ_LOOP_W_CAP (30): 1, i.e. 2x a loop, hand-tuned; a static 32-trip estimate gives 5
+  (TZ_LOOP_W_DERIVED).
+- **Inlining**: IL_SMALL = TZ_IL_SMALL (128 body tokens, inlined anywhere) and IL_MAX = TZ_IL_MAX (256,
+  inside a loop), both hand-tuned. At about 1.09 instructions a token (tlc's own ELF), a body no
+  longer than a call's ~13-instruction overhead is TZ_IL_SMALL_DERIVED = 12 tokens; the op cache
+  (TZ_OPCACHE, 6.75K ops) bounds IL_MAX only from above (TZ_IL_MAX_CEIL, about 6,300).
+- **Prefetch**: the prefetch() intrinsic's hint, TZ_PREFETCH_HINT (1: prefetcht0).
+- **Constant division**: tz_div_by_mul, above.
+
+For other backend work it also gives TZ_WORD_BYTES (8) and TZ_WIDE_BYTES (TZ_VEC_BITS / 8 = 32: a zmm op
+runs as two 256-bit halves, TZ_ZMM_SPLIT, and 256-bit loads issue TZ_WIDE_LOADS = 2 a cycle) for
+word-wise and vector compares and moves, the cost and latency of each ymm form they emit (TZ_F_*:
+vmovdqu load and store, vptest, vpxor, vpor, vpcmpeqb, vpmovmskb, in ymm and xmm; tz_f_cost, tz_f_lat, from uops.info's
+ZEN4 measurements), TZ_L1I and TZ_FETCH (32 bytes a cycle; tl0c aligns no
+function or loop), and tz_lat(k), each class's latency beside tz_cost(k). The *_DERIVED values are not
+used: each replaces its hand-tuned value only after a same-box A/B. Moving the constants here left
+every ELF byte-identical (docs/PERF.md).
+
 #### Pipelined building
 
 PIPE=1 runs the selection in its own process (drivers/node_build.tl
