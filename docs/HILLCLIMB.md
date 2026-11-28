@@ -1517,8 +1517,8 @@ and requires byte-identical output. results on this branch's seed:
   loop's let and step and a ? test move to the header's line): 0 differ
   (1,049 attributes, 127 for, 22 unit U<'G>, 54 lifetimes, 19 -> !).
 - node (--node): 411 files under src-tl/node, exec, crypto, store, lib and
-  net rewritten (3,542 for, 8,916 compound, 11,139 let mut, 12,163
-  attributes, 149 ?, 41 -> !, 463 u64::MAX, 36,101 numbers): the validator
+  net rewritten (2,978 for, 6,970 compound, 8,951 let mut, 9,750
+  attributes, 121 ?, 21 -> !, 411 u64::MAX, 31,621 numbers): the validator
   (sha256 a909eb1e..) and the follower (34f0803b..) built from them are the
   originals' bytes.
 
