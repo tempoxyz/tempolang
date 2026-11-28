@@ -9196,11 +9196,17 @@ on its own:
    reverts a walk past 65,536 links or 16,384 journalled writes with the
    walk's token, while the module meters every link read (the node charges
    gas, so a cycle ends the call out of gas first) and stops at 2^24 links.
-   The DST has no gas, so on a cyclic list (tests/lang3/walk.tl links any
-   ids) the module runs on to its cap: mode 0 reports interp's revert
-   against the module's ok, and modes 1-3 stop the host at 4,096 writes in
-   one op. walk.tl therefore stays out of dst.run until the host models
-   that limit.
+   The DST has no gas, so the host applies interp's limit: dst-host.sh puts
+   one call of g0host.tl's gh_walk at the top of each walk loop of the
+   host's copy of the module (gen0's output is unchanged), which ends the
+   op under interp's own condition (the walk's links so far, the op's
+   writes); the host puts the op's writes back, as interp's revert does,
+   and dst/native_g0.tl reports the revert with the walk's token. The
+   host's write log holds interp's whole journal (81,920 writes, where it
+   stopped at 4,096) and its reply lists each written cell once.
+   tests/lang3/walk.tl (cyclic lists) runs in dst.run in all four modes,
+   and tests/dst/walk_jr.tl ends a walk one write either side of the
+   journal limit, so a host limit one off fails the DST.
 3. The gen.tl benches go: tlbench, tests/batch.tl and opbench (with
    scripts/opbench*.sh and its run in scripts/engine/run_box.sh's exec
    step) are deleted.
