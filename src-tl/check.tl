@@ -255,6 +255,87 @@ var st_cases: u64;
 var st_paths: u64;
 var st_obl: u64;
 
+// ---- hillclimb facts (docs/HILLCLIMB.md, "Implemented: facts") ----
+// With fx_on set (tlc facts, and tlc check of a program with a facts
+// clause) the checker also records, on every live path of every alias
+// case, what each storage access does to its cell; tlc.tl prints the facts
+// and verifies the clauses. Without it nothing here runs, so every other
+// build and command checks exactly as before.
+//
+// A term is one syntactic cell an op accesses (state, k0, k1: KeyRef codes,
+// NO_KEY for a scalar's or map1's missing keys), the op's footprint. An
+// access at keys whose alias-case representatives equal a term's marks
+// that term (so a value read of balance[to] marks balance[from] exact in
+// the case from == to); a monotone guard's window is kept only on the term
+// it names (the committer joins windows per runtime key).
+const FX_MAXT = 16384;
+const FX_OPT = 128;
+const FX_NW = 8;
+const FX_NF = 7;
+const FX_TW = 131072;
+const FX_TF = 114688;
+// Access kinds (a term's flags): used as a key, a value read (an
+// expression, an if, a non-monotone require), a monotone require guard
+// before any write of its state, written with = (an expression, or a
+// literal), with += or -= of an expression, with += or -= of a literal.
+const FX_KEY = 1;
+const FX_VAL = 2;
+const FX_GRD = 4;
+const FX_SET = 8;
+const FX_LIT = 16;
+const FX_ADD = 32;
+const FX_BUMP = 64;
+var fx_on: u64;
+var fx_t_st: [u64; FX_MAXT];
+var fx_t_k0: [u64; FX_MAXT];
+var fx_t_k1: [u64; FX_MAXT];
+var fx_t_fl: [u64; FX_MAXT];
+var fx_t_line: [u64; FX_MAXT];
+var fx_t_nw: [u64; FX_MAXT];
+// The current alias case's key representatives of each term of the op
+// (fx_case), so an access compares, not recomputes, them.
+var fx_t_r0: [u64; FX_MAXT];
+var fx_t_r1: [u64; FX_MAXT];
+// Per term and flag bit: the line and statement of its first access.
+var fx_t_wl: [u64; FX_TF];
+var fx_t_ws: [u64; FX_TF];
+// Per term: its windows, each a guard atom and its shape (tlc.tl fx_rwin).
+var fx_t_wa: [u64; FX_TW];
+var fx_t_wk: [u64; FX_TW];
+@capacity(FX_MAXT, drop) var fx_nt: u64;
+// Per op: its terms, worst-path reads, writes and slot hashes, whether a
+// path ended, and 1 when its facts are incomplete (a table filled).
+var fx_op_t0: [u64; MAX_OPS];
+var fx_op_n: [u64; MAX_OPS];
+var fx_op_rd: [u64; MAX_OPS];
+var fx_op_wr: [u64; MAX_OPS];
+var fx_op_kc: [u64; MAX_OPS];
+var fx_op_end: [u64; MAX_OPS];
+var fx_op_lim: [u64; MAX_OPS];
+var fx_t0: u64;
+@capacity(FX_OPT, drop) var fx_n: u64;
+var fx_o: u64;
+// Per depth: the map terms (bits of term index - fx_t0) the path touched.
+var c_fxk0: [u64; CK_DEPTHS];
+var c_fxk1: [u64; CK_DEPTHS];
+// Per depth: the path's storage reads and writes as tlc cost counts them,
+// without ghosts (module words, not storage).
+var c_fxr: [u64; CK_DEPTHS];
+var c_fxw: [u64; CK_DEPTHS];
+// 1 while a loop body runs as its own entry, and the states it writes.
+var fx_inloop: u64;
+var fx_loopwr: u64;
+// Widths: per state the narrowest of u64 (0), u128 (1), u256 (2) that every
+// write so far was proven to fit, the op and line of the first write not
+// proven to fit u64 (2 s) and u128 (2 s + 1), and the write count.
+var fx_wd: [u64; MAX_STATES];
+var fx_wdo: [u64; 128];
+var fx_wdl: [u64; 128];
+var fx_wn: [u64; MAX_STATES];
+// 1 for a state the program's node declarations make a ghost (a word of
+// the generated module, not storage).
+var fx_ghost: [u64; MAX_STATES];
+
 @total fn ck_init() -> u64 {
     // underflow overflow invariant guard conservation require_after_effect genesis limit then else "stats " "diag "
     ck_nl[0] = 9;
@@ -3413,6 +3494,9 @@ fn ck_cost_end(d: u64) -> u64 {
     if d >= CK_DEPTHS {
         fail(K_LIMIT, 0);
     }
+    if fx_on {
+        fx_path_end(d);
+    }
     let rd = c_crd[d];
     let wr = c_cwr[d];
     if rd >= CK_BIG || wr >= CK_BIG {
@@ -3938,6 +4022,10 @@ fn fork(d: u64, s: u64, taken: u64) -> u64 {
     }
     c_eff[e] = c_eff[d];
     c_wr[e] = c_wr[d];
+    c_fxk0[e] = c_fxk0[d];
+    c_fxk1[e] = c_fxk1[d];
+    c_fxr[e] = c_fxr[d];
+    c_fxw[e] = c_fxw[d];
     c_crd[e] = c_crd[d];
     c_cwr[e] = c_cwr[d];
     c_rds[e] = c_rds[d];
@@ -4217,6 +4305,9 @@ fn exec_assign(d: u64, s: u64) -> u64 {
         }
         ck_pop();
     }
+    if !res && fx_on {
+        fx_width(d, st, v);
+    }
     if !res {
         if s_a[s] == 0 {
             l_copy(ck_sc(d, s_b[s]), v);
@@ -4318,6 +4409,9 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
             }
             let t = sk[s];
             cost_stmt(d, s);
+            if fx_on {
+                fx_stmt(d, s);
+            }
             if ck_op >= MAX_OPS {
                 fail(K_LIMIT, 0);
             }
@@ -4355,6 +4449,11 @@ fn exec_seq(d: u64, kb: u64, kn: u64) -> u64 {
                     i = i + 1;
                 }
                 if c_dead[d] {
+                    // The require always reverts here: its reads were made
+                    // (the facts' worst path counts them).
+                    if fx_on {
+                        fx_path_end(d);
+                    }
                     return 0;
                 }
             } else if t == 1 {
@@ -6196,9 +6295,13 @@ fn run_case() -> u64 {
                     fail(K_LIMIT, 0);
                 }
             }
+            fx_inloop = 1;
+            fx_loopwr = s_e[s];
             if run_entry(s_c[s]) {
+                fx_inloop = 0;
                 return 1;
             }
+            fx_inloop = 0;
             ck_lcount = NIL;
         }
         prev = s;
@@ -6223,6 +6326,10 @@ fn run_entry(body: u64) -> u64 {
     c_kin[0] = 0;
     c_crd[0] = 0;
     c_cwr[0] = 0;
+    c_fxk0[0] = 0;
+    c_fxk1[0] = 0;
+    c_fxr[0] = 0;
+    c_fxw[0] = 0;
     c_nqd[0] = 0;
     let i = 0;
     while i < MAX_PARAMS fuel MAX_PARAMS {
@@ -6401,6 +6508,9 @@ fn partitions(i: u64, used: u64) -> u64 {
             j = j + 1;
         }
         st_cases = ck_inc(st_cases);
+        if fx_on {
+            fx_case();
+        }
         let r = run_case();
         j = 0;
         while j < ck_nt && j < CK_NTERMS fuel CK_NTERMS {
@@ -6534,7 +6644,11 @@ fn check_op(o: u64) -> u64 {
         i = i + 1;
     }
     ck_lim = 0;
+    if fx_on {
+        fx_op_begin(o);
+    }
     let r = partitions(0, 0);
+    fx_inloop = 0;
     // A limit reached on a case that reported nothing still rejects the op.
     if ck_lim != 0 && r == 0 {
         ck_line = ck_limline;
@@ -6630,3 +6744,769 @@ fn check() -> u64 {
     return tm_k[j];
 }
 
+// ---- hillclimb facts: the recording (docs/HILLCLIMB.md, "Implemented: facts") ----
+
+var fx_ginit: u64;
+var fx_cw: [u8; 8] = "ghost";
+
+// Mark the states the node declarations make ghosts ('node ghost CELL').
+fn fx_ghosts() -> u64 {
+    let i = 0;
+    while i < n_nd && i < MAX_NODE fuel MAX_NODE {
+        let t = nd_t[i];
+        let ok = 0;
+        if t < PA_TOKS1 && tk_tag[t] == T_IDENT && tk_tag[t + 1] == T_IDENT {
+            let s = tk_s[t];
+            let e = tk_e[t];
+            if e >= s && e - s == 5 && s <= PA_SRC8 {
+                ok = 1;
+                let k = 0;
+                while k < 5 fuel 5 {
+                    if src[s + k] != fx_cw[k] {
+                        ok = 0;
+                    }
+                    k = k + 1;
+                }
+            }
+            if ok {
+                let st = find_state(tk_s[t + 1], tk_e[t + 1]);
+                if st < MAX_STATES {
+                    fx_ghost[st] = 1;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The op's term (st, k0, k1), added at line if new; NIL for a ghost or a
+// full table (the op's facts then say incomplete).
+fn fx_add_term(st: u64, k0: u64, k1: u64, line: u64) -> u64 {
+    if st >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    if fx_ghost[st] {
+        return NIL;
+    }
+    let i = 0;
+    while i < fx_n && i < FX_OPT fuel FX_OPT {
+        let j = fx_t0 + i;
+        if j >= FX_MAXT {
+            fail(K_LIMIT, 0);
+        }
+        if fx_t_st[j] == st && fx_t_k0[j] == k0 && fx_t_k1[j] == k1 {
+            return j;
+        }
+        i = i + 1;
+    }
+    if fx_n >= FX_OPT || fx_nt >= FX_MAXT {
+        fx_op_lim[fx_o] = 1;
+        return NIL;
+    }
+    let j = fx_nt;
+    fx_nt = fx_nt + 1;
+    fx_n = fx_n + 1;
+    fx_t_st[j] = st;
+    fx_t_k0[j] = k0;
+    fx_t_k1[j] = k1;
+    fx_t_fl[j] = 0;
+    fx_t_line[j] = line;
+    fx_t_nw[j] = 0;
+    let b = 0;
+    while b < FX_NF fuel FX_NF {
+        fx_t_wl[j * FX_NF + b] = 0;
+        fx_t_ws[j * FX_NF + b] = 0;
+        b = b + 1;
+    }
+    return j;
+}
+
+// The terms of KeyRef k's cells (a cell, scalar or node key reads them).
+fn fx_col_key(k: u64, line: u64) -> u64 {
+    return fx_col_key_d(CK_REC, k, line);
+}
+
+// fx_col_key with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn fx_col_key_d(dep: u64, k: u64, line: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    if k == NO_KEY || k < KEY_CELL {
+        return 0;
+    }
+    if k < KEY_SCALAR {
+        fx_add_term((k - KEY_CELL) >> 3, (k - KEY_CELL) & 7, NO_KEY, line);
+        return 0;
+    }
+    if k < KEY_NODE {
+        fx_add_term(k - KEY_SCALAR, NO_KEY, NO_KEY, line);
+        return 0;
+    }
+    let n = k - KEY_NODE;
+    if n >= MAX_KNODES {
+        fail(K_LIMIT, 0);
+    }
+    fx_col_key_d(dep - 1, kn_k0[n], line);
+    fx_col_key_d(dep - 1, kn_k1[n], line);
+    fx_add_term(kn_st[n], kn_k0[n], kn_k1[n], line);
+    return 0;
+}
+
+// The terms of expression e's cells.
+fn fx_col_expr(e: u64, line: u64) -> u64 {
+    return fx_col_expr_d(CK_REC, e, line);
+}
+
+// fx_col_expr with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn fx_col_expr_d(dep: u64, e: u64, line: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    if e >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
+    let k = ek[e];
+    if k == 3 {
+        fx_add_term(e_a[e], NO_KEY, NO_KEY, line);
+    } else if k == 4 {
+        fx_col_key(e_b[e], line);
+        fx_col_key(e_c[e], line);
+        fx_add_term(e_a[e], e_b[e], e_c[e], line);
+    } else if k == 5 || k == 6 || k == 11 || k == 12 {
+        fx_col_expr_d(dep - 1, e_a[e], line);
+        fx_col_expr_d(dep - 1, e_b[e], line);
+    } else if k == 9 || k == 10 {
+        fx_col_expr_d(dep - 1, e_a[e], line);
+    }
+    return 0;
+}
+
+fn fx_col_atoms(a0: u64, n: u64, line: u64) -> u64 {
+    let k = a0;
+    let kend = ck_add(a0, n);
+    while k < kend && k < MAX_ATOMS fuel MAX_ATOMS {
+        if ak[k] == 0 {
+            fx_col_expr(a_y[k], line);
+            fx_col_expr(a_z[k], line);
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Every cell statement list s (its ifs' and loops' bodies too) accesses, in
+// source order. A walk's head cell and next map are read by the loop
+// itself (they give its cursor), so they are terms used as keys.
+@rec(PS_DEPTH) fn fx_col_stmts(dep: u64, s: u64) -> u64 {
+    if dep == 0 {
+        fail(K_LIMIT, 0);
+    }
+    let fk = 0;
+    while fk < MAX_STMTS && s < MAX_STMTS fuel MAX_STMTS {
+        let t = sk[s];
+        let line = s_line[s];
+        if t == 0 || t == 3 {
+            fx_col_atoms(s_a[s], s_b[s], line);
+            if t == 3 {
+                fx_col_stmts(dep - 1, s_c[s]);
+                fx_col_stmts(dep - 1, s_d[s]);
+            }
+        } else if t == 1 {
+            fx_col_expr(s_b[s], line);
+        } else if t == 2 {
+            fx_col_expr(s_f[s], line);
+            if s_a[s] != 0 {
+                fx_col_key(s_c[s], line);
+                fx_col_key(s_d[s], line);
+                fx_add_term(s_b[s], s_c[s], s_d[s], line);
+            } else {
+                fx_add_term(s_b[s], NO_KEY, NO_KEY, line);
+            }
+        } else if t == 4 {
+            if s_b[s] == NIL {
+                let h = s_wh[s];
+                fx_col_expr(h, line);
+                let hj = NIL;
+                if ek[h] == 3 {
+                    hj = fx_add_term(e_a[h], NO_KEY, NO_KEY, line);
+                } else if ek[h] == 4 {
+                    hj = fx_add_term(e_a[h], e_b[h], e_c[h], line);
+                }
+                let ns = s_wn[s];
+                let nj = NIL;
+                if ns < MAX_STATES && st_kind[ns] == 0 {
+                    nj = fx_add_term(ns, NO_KEY, NO_KEY, line);
+                } else {
+                    nj = fx_add_term(ns, s_a[s], NO_KEY, line);
+                }
+                if hj != NIL {
+                    fx_mark(hj, FX_KEY, line, s);
+                }
+                if nj != NIL {
+                    fx_mark(nj, FX_KEY, line, s);
+                }
+            }
+            fx_col_stmts(dep - 1, s_c[s]);
+        }
+        s = s_next[s];
+        fk = fk + 1;
+    }
+    return 0;
+}
+
+// Op o's facts start: its terms, from its body.
+fn fx_op_begin(o: u64) -> u64 {
+    if o >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    if !fx_ginit {
+        fx_ghosts();
+        fx_ginit = 1;
+    }
+    fx_o = o;
+    fx_t0 = fx_nt;
+    fx_n = 0;
+    fx_inloop = 0;
+    fx_op_t0[o] = fx_nt;
+    fx_op_rd[o] = 0;
+    fx_op_wr[o] = 0;
+    fx_op_kc[o] = 0;
+    fx_op_end[o] = 0;
+    fx_op_lim[o] = 0;
+    fx_col_stmts(PS_DEPTH, op_body[o]);
+    fx_op_n[o] = fx_n;
+    return 0;
+}
+
+// An alias case starts: each term's key representatives in it.
+fn fx_case() -> u64 {
+    let i = 0;
+    while i < fx_n && i < FX_OPT fuel FX_OPT {
+        let j = fx_t0 + i;
+        if j >= FX_MAXT {
+            fail(K_LIMIT, 0);
+        }
+        fx_t_r0[j] = key_rep(fx_t_k0[j]);
+        fx_t_r1[j] = key_rep(fx_t_k1[j]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Term j gets access kinds fl, at line (statement s) for each new one.
+fn fx_mark(j: u64, fl: u64, line: u64, s: u64) -> u64 {
+    if j >= FX_MAXT {
+        fail(K_LIMIT, 0);
+    }
+    fx_t_fl[j] = fx_t_fl[j] | fl;
+    let b = 0;
+    while b < FX_NF fuel FX_NF {
+        if (fl >> b) & 1 {
+            let q = j * FX_NF + b;
+            if fx_t_wl[q] == 0 {
+                fx_t_wl[q] = line;
+                fx_t_ws[q] = s;
+            }
+        }
+        b = b + 1;
+    }
+    return 0;
+}
+
+// A window (guard atom a, shape wk) on term j; past FX_NW windows the
+// guard counts as a value read, which is always sound.
+fn fx_addw(j: u64, a: u64, wk: u64, line: u64) -> u64 {
+    if j >= FX_MAXT {
+        fail(K_LIMIT, 0);
+    }
+    let n = fx_t_nw[j];
+    let q = 0;
+    while q < n && q < FX_NW fuel FX_NW {
+        if fx_t_wa[j * FX_NW + q] == a && fx_t_wk[j * FX_NW + q] == wk {
+            return 0;
+        }
+        q = q + 1;
+    }
+    if n >= FX_NW {
+        fx_mark(j, FX_VAL, line, ck_mstmt);
+        return 0;
+    }
+    fx_t_wa[j * FX_NW + n] = a;
+    fx_t_wk[j * FX_NW + n] = wk;
+    fx_t_nw[j] = n + 1;
+    return 0;
+}
+
+// An access of kinds fl to cell (st, k0, k1) on Ctx d: it marks every term
+// at the same keys in this alias case; a guard's window (atom a, shape wk)
+// goes to the term it names, which is also the path's slot hash.
+fn fx_access(d: u64, st: u64, k0: u64, k1: u64, fl: u64, line: u64, a: u64, wk: u64) -> u64 {
+    if st >= MAX_STATES || d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
+    if fx_ghost[st] {
+        return 0;
+    }
+    // An extern is an input: its terms are marked (they are in the
+    // footprint) but it has no storage cost, slot or window.
+    let ext = st_ext[st];
+    let nr = c_fxr[d];
+    let nw = c_fxw[d];
+    if !ext && nr < CK_BIG && nw < CK_BIG {
+        if fl & (FX_SET | FX_LIT | FX_ADD | FX_BUMP) {
+            c_fxw[d] = nw + 1;
+        }
+        if (fl & (FX_SET | FX_LIT)) == 0 {
+            c_fxr[d] = nr + 1;
+        }
+    }
+    let r0 = key_rep(k0);
+    let r1 = key_rep(k1);
+    let i = 0;
+    while i < fx_n && i < FX_OPT fuel FX_OPT {
+        let j = fx_t0 + i;
+        if j >= FX_MAXT {
+            fail(K_LIMIT, 0);
+        }
+        if fx_t_st[j] == st {
+            let same = fx_t_k0[j] == k0 && fx_t_k1[j] == k1;
+            let alias = same;
+            if !same {
+                alias = fx_t_r0[j] == r0 && fx_t_r1[j] == r1;
+            }
+            if alias {
+                fx_mark(j, fl, line, ck_mstmt);
+                if same && fl == FX_GRD && !ext {
+                    fx_addw(j, a, wk, line);
+                }
+                if same && st_kind[st] != 0 && !ext {
+                    if i < 64 {
+                        c_fxk0[d] = c_fxk0[d] | (1 << i);
+                    } else {
+                        c_fxk1[d] = c_fxk1[d] | (1 << (i - 64));
+                    }
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// What evaluating KeyRef k reads: its cells, used as keys.
+fn fx_key(d: u64, k: u64, line: u64) -> u64 {
+    return fx_key_d(CK_REC, d, k, line);
+}
+
+// fx_key with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn fx_key_d(dep: u64, d: u64, k: u64, line: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    if k == NO_KEY || k < KEY_CELL {
+        return 0;
+    }
+    if k < KEY_SCALAR {
+        return fx_access(d, (k - KEY_CELL) >> 3, (k - KEY_CELL) & 7, NO_KEY, FX_KEY, line, NIL, 0);
+    }
+    if k < KEY_NODE {
+        return fx_access(d, k - KEY_SCALAR, NO_KEY, NO_KEY, FX_KEY, line, NIL, 0);
+    }
+    let n = k - KEY_NODE;
+    if n >= MAX_KNODES {
+        fail(K_LIMIT, 0);
+    }
+    fx_key_d(dep - 1, d, kn_k0[n], line);
+    fx_key_d(dep - 1, d, kn_k1[n], line);
+    return fx_access(d, kn_st[n], kn_k0[n], kn_k1[n], FX_KEY, line, NIL, 0);
+}
+
+// Expression e's reads, as value reads.
+fn fx_expr(d: u64, e: u64, line: u64) -> u64 {
+    return fx_expr_d(CK_REC, d, e, line);
+}
+
+// fx_expr with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn fx_expr_d(dep: u64, d: u64, e: u64, line: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    if e >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
+    let k = ek[e];
+    if k == 3 {
+        fx_access(d, e_a[e], NO_KEY, NO_KEY, FX_VAL, line, NIL, 0);
+    } else if k == 4 {
+        fx_key(d, e_b[e], line);
+        fx_key(d, e_c[e], line);
+        fx_access(d, e_a[e], e_b[e], e_c[e], FX_VAL, line, NIL, 0);
+    } else if k == 5 || k == 6 || k == 11 || k == 12 {
+        fx_expr_d(dep - 1, d, e_a[e], line);
+        fx_expr_d(dep - 1, d, e_b[e], line);
+    } else if k == 9 || k == 10 {
+        fx_expr_d(dep - 1, d, e_a[e], line);
+    }
+    return 0;
+}
+
+// 1 if expression e is a state cell (a scalar or a map cell).
+fn fx_iscell(e: u64) -> u64 {
+    if e >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
+    return ek[e] == 3 || ek[e] == 4;
+}
+
+// 1 if evaluating KeyRef k reads state st.
+fn fx_kreads(k: u64, st: u64) -> u64 {
+    return fx_kreads_d(CK_REC, k, st);
+}
+
+// fx_kreads with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn fx_kreads_d(dep: u64, k: u64, st: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    if k == NO_KEY || k < KEY_CELL {
+        return 0;
+    }
+    if k < KEY_SCALAR {
+        return ((k - KEY_CELL) >> 3) == st;
+    }
+    if k < KEY_NODE {
+        return k - KEY_SCALAR == st;
+    }
+    let n = k - KEY_NODE;
+    if n >= MAX_KNODES {
+        fail(K_LIMIT, 0);
+    }
+    if kn_st[n] == st {
+        return 1;
+    }
+    if fx_kreads_d(dep - 1, kn_k0[n], st) {
+        return 1;
+    }
+    return fx_kreads_d(dep - 1, kn_k1[n], st);
+}
+
+// 1 if evaluating expression e reads state st.
+fn fx_reads(e: u64, st: u64) -> u64 {
+    return fx_reads_d(CK_REC, e, st);
+}
+
+// fx_reads with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn fx_reads_d(dep: u64, e: u64, st: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    if e >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
+    let k = ek[e];
+    if k == 3 {
+        return e_a[e] == st;
+    }
+    if k == 4 {
+        if e_a[e] == st {
+            return 1;
+        }
+        if fx_kreads(e_b[e], st) {
+            return 1;
+        }
+        return fx_kreads(e_c[e], st);
+    }
+    if k == 5 || k == 6 || k == 11 || k == 12 {
+        if fx_reads_d(dep - 1, e_a[e], st) {
+            return 1;
+        }
+        return fx_reads_d(dep - 1, e_b[e], st);
+    }
+    if k == 9 || k == 10 {
+        return fx_reads_d(dep - 1, e_a[e], st);
+    }
+    return 0;
+}
+
+// The state of cell expression e.
+fn fx_cst(e: u64) -> u64 {
+    if e >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
+    return e_a[e];
+}
+
+// A monotone guard on cell expression ce (atom a, shape wk): a guard read
+// when its state was not written before it on this path (nor, in a loop
+// body, by the loop or a rollback op's earlier iterations), else a value
+// read.
+fn fx_guard(d: u64, ce: u64, a: u64, wk: u64, line: u64) -> u64 {
+    if d >= CK_DEPTHS || ce >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
+    let st = e_a[ce];
+    if st >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    let k0 = NO_KEY;
+    let k1 = NO_KEY;
+    if ek[ce] == 4 {
+        k0 = e_b[ce];
+        k1 = e_c[ce];
+        fx_key(d, k0, line);
+        fx_key(d, k1, line);
+    }
+    let fl = FX_GRD;
+    if (c_wr[d] >> st) & 1 {
+        fl = FX_VAL;
+    }
+    if fx_inloop && (op_rollback(ck_op) || ((fx_loopwr >> st) & 1)) {
+        fl = FX_VAL;
+    }
+    return fx_access(d, st, k0, k1, fl, line, a, wk);
+}
+
+// Comparison atom k's reads. In a require (guard 1) an atom small <= big
+// (<, >=, > alike) is a monotone guard of one cell c that the rest does
+// not read, in one of these shapes (wk = 2 * shape + strict; tlc.tl fx_rwin
+// renders it):
+//   1 small <= c          c's window: c >= small
+//   2 c <= big            c's cap: c <= big
+//   3 small <= E - c      cap: c <= E - small
+//   4 c + E <= big        cap: c <= big - E (5: E + c)
+// Every other read of the atom is a value read.
+fn fx_atom(d: u64, k: u64, guard: u64, line: u64) -> u64 {
+    if k >= MAX_ATOMS {
+        fail(K_LIMIT, 0);
+    }
+    let op = a_x[k];
+    let l = a_y[k];
+    let r = a_z[k];
+    if l >= MAX_EXPRS || r >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
+    if guard && op <= 3 {
+        let small = l;
+        let big = r;
+        if op >= 2 {
+            small = r;
+            big = l;
+        }
+        let strict = 0;
+        if op == 1 || op == 3 {
+            strict = 1;
+        }
+        if fx_iscell(big) && !fx_reads(small, fx_cst(big)) {
+            fx_expr(d, small, line);
+            return fx_guard(d, big, k, 2 + strict, line);
+        }
+        if fx_iscell(small) && !fx_reads(big, fx_cst(small)) {
+            fx_expr(d, big, line);
+            return fx_guard(d, small, k, 4 + strict, line);
+        }
+        if ek[big] == 6 && fx_iscell(e_b[big]) {
+            let c = e_b[big];
+            if !fx_reads(e_a[big], fx_cst(c)) && !fx_reads(small, fx_cst(c)) {
+                fx_expr(d, e_a[big], line);
+                fx_expr(d, small, line);
+                return fx_guard(d, c, k, 6 + strict, line);
+            }
+        }
+        if ek[small] == 5 && fx_iscell(e_a[small]) {
+            let c = e_a[small];
+            if !fx_reads(e_b[small], fx_cst(c)) && !fx_reads(big, fx_cst(c)) {
+                fx_expr(d, e_b[small], line);
+                fx_expr(d, big, line);
+                return fx_guard(d, c, k, 8 + strict, line);
+            }
+        }
+        if ek[small] == 5 && fx_iscell(e_b[small]) {
+            let c = e_b[small];
+            if !fx_reads(e_a[small], fx_cst(c)) && !fx_reads(big, fx_cst(c)) {
+                fx_expr(d, e_a[small], line);
+                fx_expr(d, big, line);
+                return fx_guard(d, c, k, 10 + strict, line);
+            }
+        }
+    }
+    fx_expr(d, l, line);
+    return fx_expr(d, r, line);
+}
+
+// Statement s's own accesses on Ctx d, before it runs (an if's condition;
+// its branches record as they run; a loop's body as its own entry).
+fn fx_stmt(d: u64, s: u64) -> u64 {
+    if s >= MAX_STMTS {
+        fail(K_LIMIT, 0);
+    }
+    let t = sk[s];
+    let line = s_line[s];
+    if t == 0 || t == 3 {
+        let guard = t == 0;
+        let k = s_a[s];
+        let kend = ck_add(s_a[s], s_b[s]);
+        while k < kend && k < MAX_ATOMS fuel MAX_ATOMS {
+            if ak[k] == 0 {
+                fx_atom(d, k, guard, line);
+            }
+            k = k + 1;
+        }
+        return 0;
+    }
+    if t == 1 {
+        return fx_expr(d, s_b[s], line);
+    }
+    if t != 2 {
+        return 0;
+    }
+    fx_expr(d, s_f[s], line);
+    let k0 = NO_KEY;
+    let k1 = NO_KEY;
+    if s_a[s] != 0 {
+        k0 = s_c[s];
+        k1 = s_d[s];
+        fx_key(d, k0, line);
+        fx_key(d, k1, line);
+    }
+    let e = s_f[s];
+    if e >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
+    let lit = ek[e] == 0;
+    let fl = FX_SET;
+    if s_e[s] == 0 {
+        if lit {
+            fl = FX_LIT;
+        }
+    } else if lit {
+        fl = FX_BUMP;
+    } else {
+        fl = FX_ADD;
+    }
+    return fx_access(d, s_b[s], k0, k1, fl, line, NIL, 0);
+}
+
+// A path of the op's body ends: its reads, writes and slot hashes (the map
+// terms it touched, a hash per key level) count toward the op's worst.
+fn fx_path_end(d: u64) -> u64 {
+    if fx_inloop {
+        return 0;
+    }
+    if d >= CK_DEPTHS {
+        fail(K_LIMIT, 0);
+    }
+    let o = fx_o;
+    if o >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    let t0 = fx_t0;
+    if t0 >= FX_MAXT {
+        fail(K_LIMIT, 0);
+    }
+    let kc = 0;
+    let i = 0;
+    while i < fx_n && i < FX_OPT fuel FX_OPT {
+        let bit = 0;
+        if i < 64 {
+            bit = (c_fxk0[d] >> i) & 1;
+        } else {
+            bit = (c_fxk1[d] >> (i - 64)) & 1;
+        }
+        if bit {
+            let j = t0 + i;
+            if j >= FX_MAXT {
+                fail(K_LIMIT, 0);
+            }
+            let st = fx_t_st[j];
+            if st >= MAX_STATES {
+                fail(K_LIMIT, 0);
+            }
+            kc = ck_add(kc, st_kind[st]);
+        }
+        i = i + 1;
+    }
+    if c_fxr[d] > fx_op_rd[o] {
+        fx_op_rd[o] = c_fxr[d];
+    }
+    if c_fxw[d] > fx_op_wr[o] {
+        fx_op_wr[o] = c_fxw[d];
+    }
+    if kc > fx_op_kc[o] {
+        fx_op_kc[o] = kc;
+    }
+    fx_op_end[o] = 1;
+    return 0;
+}
+
+// The first write of st not proven to fit width idx (0 u64, 1 u128).
+@total fn fx_wfail(st: u64, idx: u64) -> u64 {
+    if st >= MAX_STATES || idx > 1 {
+        fail(K_LIMIT, 0);
+    }
+    let q = st * 2 + idx;
+    if fx_wdl[q] == 0 {
+        fx_wdo[q] = ck_op;
+        fx_wdl[q] = ck_line;
+    }
+    return 0;
+}
+
+// Width (3.6): a write of value v (a Lin) to numeric state st on Ctx d, which
+// the path's facts (the invariants assumed at the op's entry and its
+// requires) prove at most max_u128, and max_u64; a state whose every write
+// on every path of every op is proven so, from an all-zero genesis, holds
+// only such values. The proofs leave the checker's counts and limits as
+// they were.
+fn fx_width(d: u64, st: u64, v: u64) -> u64 {
+    if st >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    if st_ext[st] || st_bool[st] || st_opaque(st) != NIL {
+        return 0;
+    }
+    let wn = fx_wn[st];
+    if wn < 1000000000 {
+        fx_wn[st] = wn + 1;
+    }
+    if fx_wd[st] >= 2 {
+        return 0;
+    }
+    let so = st_obl;
+    let sl = ck_lim;
+    let sll = ck_limline;
+    let top = ck_push();
+    let g = ck_push();
+    if top >= CK_WORDS / CK_LW {
+        fail(K_LIMIT, 0);
+    }
+    l_zero(top);
+    ck_lw[top * CK_LW] = U64_MAX;
+    ck_lw[top * CK_LW + 1] = U64_MAX;
+    let ok = 0;
+    if !l_sub(g, top, v) {
+        ok = prove(d, g);
+    }
+    if !ok {
+        fx_wfail(st, 0);
+        fx_wfail(st, 1);
+        fx_wd[st] = 2;
+    } else if fx_wd[st] == 0 {
+        l_zero(top);
+        ck_lw[top * CK_LW] = U64_MAX;
+        ok = 0;
+        if !l_sub(g, top, v) {
+            ok = prove(d, g);
+        }
+        if !ok {
+            fx_wfail(st, 0);
+            fx_wd[st] = 1;
+        }
+    }
+    ck_pop();
+    ck_pop();
+    st_obl = so;
+    ck_lim = sl;
+    ck_limline = sll;
+    return 0;
+}
