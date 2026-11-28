@@ -10,13 +10,11 @@ check tests/tlc/conj_ok.tl => tests/golden-tl/tlc/conj_ok.out
 !1 check tests/tlc/non_ascii_0.tl => tests/golden-tl/tlc/non_ascii_0.out
 !1 check tests/tlc/non_ascii_1.tl => tests/golden-tl/tlc/non_ascii_1.out
 !1 check tests/tlc/non_ascii_2.tl => tests/golden-tl/tlc/non_ascii_2.out
-# tlc check on every example (tests/selfhost_tlc.rs compared these with the Rust tlc), and tlc dst.
+# tlc check on every example (tests/selfhost_tlc.rs compared these with the Rust tlc). Its former tlc dst lines are in dst.run.
 check examples/tip20_core.tl => tests/golden-tl/tlc/ex_tip20_core.out
 check examples/tip20.tl => tests/golden-tl/tlc/ex_tip20.out
 # tests/fees.rs checker_accepts_fees: 8 ops, 235 alias cases, 339 paths, 4388 proof obligations.
 check examples/fees.tl => tests/golden-tl/tlc/ex_fees.out
-dst examples/tip20_core.tl 0x5eed0001 1 2000 => sha256 591824f8afd6ac4b2ed41f0f1b797e930187bb1f3c3173c9fedd4c684f303429
-dst examples/tip20.tl 0x5eed0001 1 2000 => sha256 4267fab0420c7fe40172c92b64cb98506777fd0183668289a15352b730a2a29b
 # Parse errors: src/parse.rs's messages (parse.tl's fail_m ids), outputs from the Rust tlc at f97fe59~1.
 !1 check tests/tlc/perr_addr_cmp.tl => tests/golden-tl/tlc/perr_addr_cmp.out
 !1 check tests/tlc/perr_addr_num.tl => tests/golden-tl/tlc/perr_addr_num.out
