@@ -2,7 +2,9 @@
 // model: the key table under random interns, frees, revivals and reclaims
 // (a kid is stable until its free block is committed, reused only after,
 // never shared by two live keys; the index finds every live key after any
-// churn), and the write set: a block's range from the owner's entries and
+// churn; every live kid's low nibble is its r3 trie key's first nibble:
+// keccak(slot)'s for a slot, keccak(addr)'s for an account), and the write
+// set: a block's range from the owner's entries and
 // shard slices filled by forked processes, in order, with old values; an
 // owner call in a forked child halts (exit 93).
 //
@@ -12,7 +14,10 @@
 const XT_NA = 16;
 const XT_NS = 64;
 const XT_NU = 1040;       // XT_NA * (XT_NS + 1): slot keys, then one account key per address
-const XT_KCAP = 2048;
+// kids: 256 a class (xe_st.tl kid classes). The 16 addresses share the 64
+// slots, so a slot's class holds 16 keys and the classes are uneven (up to
+// ~10 slots of 64 share a first nibble): 2048 kids left a class full.
+const XT_KCAP = 4096;
 const XT_NAS = 1024;      // XT_NA * XT_NS
 
 var xt_rng: [u8; 8];
@@ -21,7 +26,7 @@ var xt_slot: [u8; 2048];  // XT_NS x 32
 var xt_zero: [u8; 32];
 var xt_kid: [u64; 1040];  // the model: the key's kid, 0 when xe holds none
 var xt_fb: [u64; 1040];   // its freed block, 0 when live or none
-var xt_owner: [u64; 2048]; // kid -> u + 1 (0: free)
+var xt_owner: [u64; 4096]; // kid -> u + 1 (0: free)
 var xt_h: [u8; 32];
 var xt_v: [u8; 32];
 var xt_o: [u8; 32];
@@ -92,6 +97,33 @@ var xt_st: [u8; 8];
     return (s >> 8) & 255;
 }
 
+// 1 when kid's low nibble is the first nibble of key u's r3 trie key
+// (keccak(slot) for a slot, keccak(addr) for an account), hashed here.
+@pre(u < XT_NU) fn xt_class_ok(u: u64, kid: u64) -> u64 {
+    if xt_kind(u) == XS_K_SLOT {
+        keccak256(xt_slotp(u), 32, bufaddr(xt_h));
+    } else {
+        keccak256(xt_ap(xt_a(u)), 20, bufaddr(xt_h));
+    }
+    if (xt_h[0] >> 4) != (kid & 15) {
+        return 0;
+    }
+    return 1;
+}
+
+// After the churn: every key xe holds has a kid of its class.
+fn xt_classes() -> u64 {
+    let u = 0;
+    while u < XT_NU fuel 1040 {
+        let kid = xt_kid[u];
+        if kid != 0 && xt_class_ok(u, kid) == 0 {
+            xt_fail(16, u, kid);
+        }
+        u = u + 1;
+    }
+    return 0;
+}
+
 // Intern key u and check it against the model.
 @pre(u < XT_NU) fn xt_intern(n: u64, u: u64) -> u64 {
     let o = xs_own(1);
@@ -130,6 +162,9 @@ var xt_st: [u8; 8];
     }
     if load64(xk_addr(kid)) != load64(xt_ap(a)) {
         return xt_fail(7, u, kid);
+    }
+    if xt_class_ok(u, kid) == 0 {
+        return xt_fail(15, u, kid);
     }
     xt_kid[u] = kid;
     xt_owner[kid] = u + 1;
@@ -216,6 +251,7 @@ fn xt_keys(ops: u64) -> u64 {
         xt_ops = wadd(xt_ops, 1);
         i = i + 1;
     }
+    xt_classes();
     xt_reclaim(n);
     if xk_stat(1) != xt_recl {
         xt_fail(14, xk_stat(1), xt_recl);
@@ -421,6 +457,7 @@ fn main() -> u64 {
     xt_keys(ops);
     xt_ws(60);
     xt_footprint();
+    xt_classes();
     xt_child_owner();
     mv_puts_lit();
     mv_num(seed);

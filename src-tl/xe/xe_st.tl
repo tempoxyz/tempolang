@@ -18,7 +18,9 @@
 // block f is committed: the owner reuses it only once f <= the committed
 // watermark (xk_reusable), which the owner publishes as
 // min(stager done, r3 closed). An intern of a freed key not yet reclaimed
-// revives the same kid.
+// revives the same kid. A kid's low nibble is the first nibble of its r3
+// trie key (kid classes, xk_intern), so r3's workers split a write set by
+// kid alone.
 //
 // The write set. One 40-byte entry per written key per block:
 //   kid | kind << 32 (one word) @0 | value 32 (big-endian word) @8
@@ -89,10 +91,12 @@ var xs_ix: u64;           // index: 8-byte cells, tag 32 | kid 32 (shared, owner
 var xs_fq: u64;           // freed queue: 16-byte (kid, block) entries, FIFO (private to the owner)
 var xs_fh: u64;           // queue head (next push), monotonic
 var xs_ft: u64;           // queue tail (next pop), monotonic
-var xs_fs: u64;           // free kids stack, 8 bytes each (private)
-@range(268435456) var xs_fsn: u64;
+var xs_fs: u64;           // free kids: 16 stacks (one a class) of xs_kcap / 16 8-byte entries (private)
+var xs_fsc: [u64; 16];    // each class's free kids
 var xs_flast: u64;        // the last free's block (frees come in block order)
-@range(268435456) var xs_next: u64;         // next never-used kid
+var xs_nx: [u64; 16];     // each class's next never-used kid
+var xs_hh: [u8; 32];      // the key being interned: hashed owner
+var xs_hs: [u8; 32];      //   and hashed slot
 var xs_ws: u64;           // write-set ring, XS_WE * xs_wcap (shared)
 var xs_wo: u64;           // old values, 32 * xs_wcap (shared)
 @range(268435456) var xs_wcap: u64;
@@ -322,7 +326,14 @@ fn xs_open(kcap: u64, wcap: u64, nsl: u64, slcap: u64) -> u64 {
     xs_ix = xs_shm(8 * xs_icap);
     xs_fq = xs_pmap(16 * kcap);
     xs_fs = xs_pmap(8 * kcap);
-    xs_next = 1;
+    let c = 0;
+    while c < 16 fuel 16 {
+        xs_nx[c] = c;
+        xs_fsc[c] = 0;
+        c = c + 1;
+    }
+    // kid 0 is none: class 0 starts at 16
+    xs_nx[0] = 16;
     xs_wcap = wcap;
     xs_ws = xs_shm(XS_WE * wcap);
     xs_wo = xs_shm(32 * wcap);
@@ -437,7 +448,23 @@ fn xs_open(kcap: u64, wcap: u64, nsl: u64, slcap: u64) -> u64 {
 // account's group, ABAL, ANONCE, ACH, ACC and DEL, names its one kid):
 // its hashed owner and hashed slot computed once here (an account's slot is
 // zero and its hashed slot stays zero). A freed kid not reclaimed yet is
-// revived (its freed block cleared). 0 when the table is full.
+// revived (its freed block cleared). 0 when the table (or the key's class)
+// is full.
+//
+// Kid classes: a new key's kid has kid & 15 equal to the first nibble of
+// its r3 trie key (the hashed slot for XS_K_SLOT, the hashed owner for an
+// account), so r3's workers, partitioned by that nibble, pick their own
+// entries out of a write set by kid alone (store/r3.tl, write-set ranges).
+// Class c holds the kids c + 16 j (xs_kcap / 16 of them; class 0 starts
+// at 16, kid 0 being none): a never-used one (xs_nx[c]) or one off the
+// class's free stack (xs_fsc[c]).
+@total fn xk_class(kind: u64) -> u64 {
+    if kind == XS_K_SLOT {
+        return xs_hs[0] >> 4;
+    }
+    return xs_hh[0] >> 4;
+}
+
 @total @span(addr20, 20, slot32, 32) fn xk_intern(o: XsOwn, addr20: u64, slot32: u64, kind: u64) -> u64 {
     if kind > XS_K_ABAL {
         return 0;
@@ -456,17 +483,27 @@ fn xs_open(kcap: u64, wcap: u64, nsl: u64, slcap: u64) -> u64 {
         }
         return k;
     }
+    keccak256(addr20, 20, bufaddr(xs_hh));
+    if kind == XS_K_SLOT {
+        keccak256(slot32, 32, bufaddr(xs_hs));
+    } else {
+        xs_zero32(bufaddr(xs_hs));
+    }
+    let cl = xk_class(kind) & 15;
     let kid = 0;
-    if xs_fsn > 0 {
-        xs_fsn = xs_fsn - 1;
-        kid = load64(xs_fse(xs_fsn));
-    } else if xs_next < xs_kcap {
-        kid = xs_next;
-        xs_next = xs_next + 1;
+    let fc = xs_fsc[cl];
+    let nx = xs_nx[cl];
+    if fc > 0 {
+        fc = fc - 1;
+        xs_fsc[cl] = fc;
+        kid = load64(xs_fse(wadd(cl * (xs_kcap >> 4), fc)));
+    } else if nx < xs_kcap {
+        kid = nx;
+        xs_nx[cl] = nx + 16;
     } else {
         return 0;
     }
-    if kid == 0 || kid >= xs_kcap {
+    if kid == 0 || kid >= xs_kcap || (kid & 15) != cl {
         return 0;
     }
     let e = xk_ent(kid);
@@ -474,12 +511,8 @@ fn xs_open(kcap: u64, wcap: u64, nsl: u64, slcap: u64) -> u64 {
     xs_cp32(e + XS_K_SLOTB, slot32);
     store8(e + XS_K_KIND, kind);
     store64(e + XS_K_FREED, 0);
-    keccak256(addr20, 20, e + XS_K_HOWN);
-    if kind == XS_K_SLOT {
-        keccak256(slot32, 32, e + XS_K_HSLOT);
-    } else {
-        xs_zero32(e + XS_K_HSLOT);
-    }
+    xs_cp32(e + XS_K_HOWN, bufaddr(xs_hh));
+    xs_cp32(e + XS_K_HSLOT, bufaddr(xs_hs));
     let tag = xk_hash(addr20, slot32, kind) >> 32;
     store64(xs_icell(c), (tag << 32) | kid);
     store64(ctl + XS_C_NK, wadd(load64(ctl + XS_C_NK), 1));
@@ -552,9 +585,12 @@ fn xs_open(kcap: u64, wcap: u64, nsl: u64, slcap: u64) -> u64 {
                 xk_unindex(c);
             }
             store64(xk_ent(kid) + XS_K_FREED, 0);
-            if xs_fsn < xs_kcap {
-                store64(xs_fse(xs_fsn), kid);
-                xs_fsn = xs_fsn + 1;
+            // back onto its own class's stack (kid & 15 is the class)
+            let cl = kid & 15;
+            let fc = xs_fsc[cl];
+            if fc < (xs_kcap >> 4) {
+                store64(xs_fse(cl * (xs_kcap >> 4) + fc), kid);
+                xs_fsc[cl] = fc + 1;
             }
             got = wadd(got, 1);
         }
