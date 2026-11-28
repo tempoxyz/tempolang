@@ -1738,7 +1738,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 75.6% of src-tl function lines.
 
-Ratchet: legacy files <= 184 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 183 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 47.0% when Validator Config V2's deactivateValidator became
 generated (164,791 of 350,494 function lines, 47.02%). Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
@@ -2550,6 +2550,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/word.tl` | `w_load_be32` | passes the 32-byte cell d and the 32 bytes at p |
 | `src-tl/exec/word.tl` | `w_store_be32` | passes the 32 bytes at p and the 32-byte cell a |
 | `src-tl/exec/word.tl` | `w_from_be` | passes buf[off..off+n], n <= 32, and the 32-byte cell d |
+| `src-tl/interp.tl` | `ip_win` | t is the base of n mapped bytes: an ip_alloc block of the size kept beside it (tab_cap, tab_old_bytes, jr_bytes, vs_bytes) or the array words it_arr_set's caller passed; off <= n and k <= n - off are checked (halts otherwise), so t + off maps k bytes |
 | `src-tl/launcher/linux.tl` | `lp_sp` | launcher C strings: p is a NUL-terminated launcher string (literal global, lp_copy/lp_cat/lp_dec arena copy, sys_argv buffer, lp_env_decode entry, or a suffix of one) and n is at most its length plus its NUL |
 | `src-tl/launcher/linux.tl` | `lp_sys` | Linux x86-64 syscalls from a fixed list (any other number halts): scalar ioctl 16, fcntl 72, flock 73, fsync 74, umask 95, setpgid 109, setsid 112, getpgid 121, socketpair 53 and getrandom 318 into static buffers; stat 4, access 21, chdir 80, rename 82, mkdir 83, rmdir 84, unlink 87 and execve 59 on NUL-terminated launcher paths (lp_sp's strings) with the 0-terminated lp_av/lp_env tables; rt_sigaction 13, rt_sigprocmask 14, signalfd4 289 and waitid 247 on buffers whose spans the calling wrapper proves; raw kernel result |
 | `src-tl/lib/cap.tl` | `cap_key_ld` | raw load of the caller's n-word key array; @pre keeps s below n |
@@ -3137,7 +3138,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/sys.tl` | `sys_argv_raw` | copies argument i into sys_arg[0..4095] (4096 bytes): its length |
 | `src-tl/sys.tl` | `sys_execve` | execve(2): av is a 0-terminated array of NUL-terminated string addresses the caller built, av[0] the path; sys_envp is the saved 0-terminated envp |
 | `src-tl/tl0c/parse.tl` | `t0_depth_now` | the runtime's call-depth counter: r10, which every prologue and epilogue keeps |
-| `src-tl/tlc.tl` | `tlc_f` | raw load of field off of the diagnostic record tlc_r points to |
 | `src-tl/witness_fix/process.tl` | `wf_sys` | raw syscall gate: poll with no descriptors (a sleep), setpgid, kill, prctl, lseek, fcntl, fchmod, fsync and madvise(MADV_DONTNEED) take integers or the caller's own capture block; read takes at most WF_CAP bytes into that block; waitid, fstat, rt_sigaction, rt_sigprocmask, signalfd4 and getdents64 get fixed private buffers of their size here; memfd_create, unlink and rename read NUL-terminated strings, execve also 0-terminated argv/envp tables, the caller built; any other number exits 4 |
 <!-- trusted:end -->
 
