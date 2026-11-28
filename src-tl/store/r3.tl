@@ -427,10 +427,12 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 }
 
 // The common prefix, in nibbles, of node id's key and r3_kw.
+// (Read through the node's span: one check, not one a word.)
 @total fn r3_lcpk(id: u64) -> u64 {
+    let n = r3_nd(id);
     let j = 0;
     while j < 4 fuel 4 {
-        let x = r3_g(id, 1 + j) ^ r3_kw[j];
+        let x = load64(n + 8 + (j << 3)) ^ r3_kw[j];
         if x != 0 {
             return (j << 4) + r3_clzn(x);
         }
@@ -452,7 +454,8 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 }
 
 @total fn r3_keq(id: u64) -> u64 {
-    if r3_g(id, 1) == r3_kw[0] && r3_g(id, 2) == r3_kw[1] && r3_g(id, 3) == r3_kw[2] && r3_g(id, 4) == r3_kw[3] {
+    let n = r3_nd(id);
+    if load64(n + 8) == r3_kw[0] && load64(n + 16) == r3_kw[1] && load64(n + 24) == r3_kw[2] && load64(n + 32) == r3_kw[3] {
         return 1;
     }
     return 0;
@@ -1060,7 +1063,8 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
         if c == 0 {
             return 0;
         }
-        let k = r3_kind(c);
+        let hd = load64(r3_nd(c));
+        let k = hd & 255;
         if k == R3_K_LEAF || k == R3_K_LONG {
             if r3_keq(c) == 0 {
                 return 0;
@@ -1089,7 +1093,7 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
         if k != R3_K_BRANCH && k != R3_K_STUB {
             return r3_halt(R3_HALT + 25);
         }
-        let b = (load64(r3_nd(c)) >> 24) & 255;
+        let b = (hd >> 24) & 255;
         if b > d && r3_lcpk(c) < b {
             return 0;
         }
@@ -1957,7 +1961,8 @@ const R3_QPF = 16;
         if ((r3_bsd[j] >> 8) & 1) == 0 {
             let s2 = r3_branch_msg(bufaddr(r3_mb), R3_MBB, R3_MS * r3_mn, id2);
             r3_q(id2, s2, 0);
-            r3_hset(id2, 8, 1, 0);
+            let hn2 = r3_nd(id2);
+            store64(hn2, load64(hn2) & not(256));
             if r3_mn == R3_MN {
                 r3_qrun(0);
             }
@@ -2029,8 +2034,9 @@ const R3_QPF = 16;
         let d = r3_ljd[i];
         let s = r3_leaf_msg(bufaddr(r3_mb), R3_MBB, R3_MS * r3_mn, id, d);
         r3_q(id, s, r3_ljp[i]);
-        r3_hset(id, 16, 255, d);
-        r3_hset(id, 8, 1, 0);
+        // clean, its reference made at depth d
+        let hn = r3_nd(id);
+        store64(hn, (load64(hn) & not(255 << 16) & not(256)) | ((d & 255) << 16));
         if r3_mn == R3_MN {
             r3_qrun(1);
         }
