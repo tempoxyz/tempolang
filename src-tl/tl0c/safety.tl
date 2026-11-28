@@ -2348,8 +2348,9 @@ fn sf_pv_final() -> u64 {
 // tlc build0 sums: per function with a +, "sum NAME proven P trap T" (P
 // compiled without their carry check, T with it), then the totals, the
 // functions whose region contracts and those whose @pre are checked on
-// entry.
-var sf_pvtxt: [u8; 64] = "sum \0 proven \0 trap \0sums\0 region \0 entry \0";
+// entry, then "loops proven P counter K": the while loops compiled without
+// their fuel counter (the checker proved the fuel lasts) and with it.
+var sf_pvtxt: [u8; 64] = "sum \0 proven \0 trap \0sums\0 region \0 entry \0loops\0 counter \0";
 
 @total fn sf_pvw(w: u64) -> u64 {
     let i = 0;
@@ -2370,6 +2371,8 @@ var sf_pvtxt: [u8; 64] = "sum \0 proven \0 trap \0sums\0 region \0 entry \0";
 fn sf_pv_report() -> u64 {
     let ap = 0;
     let at = 0;
+    let lp = 0;
+    let lk = 0;
     let i = 0;
     while i < n_fl fuel SF_FN {
         let np = 0;
@@ -2378,7 +2381,13 @@ fn sf_pv_report() -> u64 {
         let e = sf_be[i];
         while t <= e && t < MAX_TOK fuel MAX_TOK {
             let v = sf_pvs[t];
-            if v == 4 {
+            if tok_kind[t] == TK_IDENT && tok_val[t] == S_FUEL {
+                if v == 4 {
+                    lp = sf_add64(lp, 1);
+                } else {
+                    lk = sf_add64(lk, 1);
+                }
+            } else if v == 4 {
                 let c_np = np;
                 if c_np >= T0_U64_MAX {
                     fail_at(1, 0);
@@ -2421,6 +2430,12 @@ fn sf_pv_report() -> u64 {
     put_num(sf_npvr);
     sf_pvw(5);
     put_num(sf_npvc);
+    put(10);
+    sf_pvw(6);
+    sf_pvw(1);
+    put_num(lp);
+    sf_pvw(7);
+    put_num(lk);
     put(10);
     return 0;
 }
@@ -5923,6 +5938,10 @@ fn sf_while() -> u64 {
     let it = sf_iters(cs, ce, bs, be, wb, wn);
     sf_wlon = wb;
     sf_sitek(it <= fv, line, 14);
+    // Proven on every real walk (the loop runs at most fv times): gen.tl
+    // gen_while leaves out its fuel counter (sf_pvs at the "fuel").
+    sf_opt = ce;
+    sf_pv_note(it <= fv, 0);
     let n = sf_min(fv, it);
     // the loop's trip bound for @insns (tl0c/cost.tl), from real walks
     if sf_quiet == 0 && sf_infer == 0 && sf_kmode == 0 {

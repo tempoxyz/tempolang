@@ -5114,6 +5114,13 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     }
     let fd = gen_slot();
     let counted = t0_counted(j, fv);
+    // The checker proved the fuel lasts on every real walk (tl0c/safety.tl
+    // sf_while_d: sf_iters' trip bound at most fv, sf_pvs 4 at the "fuel"):
+    // no counter either. Not in a ct_ function, whose loops keep the shape
+    // crypto/ctx86.tl checks.
+    if counted == 0 && t0_pv(j) && t0_ct_fn() == 0 {
+        counted = 1;
+    }
     if counted == 0 {
         t0_imm(fv);
         t0_loc_store(fd);
