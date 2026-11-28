@@ -64,7 +64,32 @@ fn tl0c_syms() -> u64 {
         t0_sym_line(asm_label_pos[lb], s + 1);
         i = i + 1;
     }
+    t0_sym_budgets();
     flush();
+    return 0;
+}
+
+// tl0c_syms' budget lines (tl0c/effects.tl): each budget's function with
+// its address range, up to the next function's start or the code's end.
+fn t0_sym_budgets() -> u64 {
+    let b = 0;
+    while b < bg_count() fuel 1024 {
+        let f = bg_fn_of(b);
+        let i = 0;
+        while i < n_fl fuel MAX_FN {
+            let s = fl_sym[i];
+            if s + 1 == f {
+                let pa = asm_label_pos[fn_label[s]];
+                let pe = asm_len + 1;
+                if i + 1 < n_fl {
+                    pe = asm_label_pos[fn_label[fl_sym[i + 1]]];
+                }
+                bg_syms_line(b, ELF_TEXT_BASE + ELF_HDR, pa, pe);
+            }
+            i = i + 1;
+        }
+        b = b + 1;
+    }
     return 0;
 }
 

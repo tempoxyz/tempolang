@@ -3,21 +3,22 @@
 Status: 2026-11-28, W3. The pipeline's per-block serial stages (node/pipe.tl's session BlockPipe and the
 functions around it) each carry a budget in us per included transaction, written on the function itself. Each
 budget has two numbers: the **target** (what M3 must reach, from docs/ENGINE.md section 4) and the **ratchet** (the
-measured value plus a margin, so a regression fails now). scripts/engine/budget.py reads the budgets from src-tl,
+measured value plus a margin, so a regression fails now). scripts/engine/budget.py reads the budgets from the binary's syms (or src-tl),
 measures every stage from a node log and fails when a stage's median is over its ratchet. When a win lands and a
 box run shows it, lower the ratchet the way docs/scorecard.txt's caps move: never raise one.
 
 ## The attribute
 
-A comment line directly above the function (several may be stacked; nothing but other @budget lines between them
-and the fn line):
+A tl0c attribute on a line of its own directly above the function (several may be stacked; nothing but
+other @budget lines between them and the fn line); tl0c checks it (src-tl/tl0c/effects.tl, error 60,
+docs/ARCHITECTURE.md "Hot-path budgets (@budget)") and carries it to the build's syms file:
 
-    // @budget(stage=execute, us_tx=5.0, ratchet=26, field=PP.exe_us|P.x*1000, per=PP.nt)
+    @budget(stage=execute, us_tx=5.0, ratchet=26, field=PP.exe_us|P.x*1000, per=PP.nt)
     @trusted("...") fn pp_xbuild(b: Selected, view: u64) -> u64 { ... }
 
-Grammar (scripts/engine/budget.py's header holds the same):
+Grammar (scripts/engine/budget.py's header and tl0c hold the same):
 
-    line   := ws "//" ws "@budget(" kv { "," ws kv } ")" ws
+    line   := ws "@budget(" kv { "," ws kv } ")" ws
     kv     := "stage=" name | "us_tx=" num | "ratchet=" num | "field=" expr | "per=" ref   (each once, all five)
     name   := [a-z_]+ [ "." [a-z_]+ ]     a.b is a part of stage a: checked, not summed in the total
     num    := digits [ "." digits ]
@@ -114,7 +115,8 @@ box run's that justify it.
 
 ## The compiler request (tl0c)
 
-Posted for the swarm that owns tl0c (thread 181ecf07):
+Items 1 and 2 are built (the attribute and the syms lines, above); item 3, the static check, is a
+design in docs/ARCHITECTURE.md "Hot-path budgets (@budget)". The request as posted to tl0c's owners:
 
 > W3 needs tl0c to carry per-stage performance budgets on session-state transition functions, the way @bound and
 > @rec carry termination. Today they are comment lines that scripts/engine/budget.py reads; the request is to make

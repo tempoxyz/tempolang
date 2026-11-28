@@ -70,13 +70,20 @@ refused() {
   [ $rc = 2 ] && grep -q "$3" "$T/out" || die "refused $1: exit $rc"
   pass "refused $1"
 }
-refused malformed '// @budget(stage=x, us_tx=1)
+refused malformed '@budget(stage=x, us_tx=1)
 fn x() -> u64 { return 0; }' 'without ratchet='
-refused detached '// @budget(stage=x, us_tx=1, ratchet=2, field=P.seal_us, per=P.t)
+refused detached '@budget(stage=x, us_tx=1, ratchet=2, field=P.seal_us, per=P.t)
 var x: u64;' 'not directly above a fn'
-refused twice '// @budget(stage=x, us_tx=1, ratchet=2, field=P.seal_us, per=P.t)
-// @budget(stage=x, us_tx=1, ratchet=2, field=P.root_us, per=P.t)
+refused twice '@budget(stage=x, us_tx=1, ratchet=2, field=P.seal_us, per=P.t)
+@budget(stage=x, us_tx=1, ratchet=2, field=P.root_us, per=P.t)
 fn x() -> u64 { return 0; }' 'already budgeted'
-refused mixed '// @budget(stage=x, us_tx=1, ratchet=2, field=F.fin_us, per=P.t)
+refused mixed '@budget(stage=x, us_tx=1, ratchet=2, field=F.fin_us, per=P.t)
 fn x() -> u64 { return 0; }' 'mix F'
+# the bench reads the budgets of the binary it ran: tlc build0 syms' budget
+# lines (scripts/node-devnet/build-validator.sh TL_SYMS=1), here of the
+# tl0 test program, list as the source's attributes do
+for f in tests/tl0/budget.tl; do cat "$f"; printf '\n\034'; done | ${TL0C:-seed/tlc} build0 syms > "$T/b.syms" || die "syms build"
+$B --list --syms "$T/b.syms" > "$T/out" || die "syms list"
+awk '$1 == "select.merge" && $2 == "pick" && $NF == "PP.nt" { k = 1 } $1 == "total" && $NF == "1.50" { t = 1 } END { exit !(k && t) }' "$T/out" || die "syms list: not the program's budgets"
+pass "syms (budgets from the binary's syms file)"
 echo "pipe_budget checks=$n"

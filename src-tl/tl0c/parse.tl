@@ -913,6 +913,7 @@ fn decls() -> u64 {
         fail_at(1, 0);
     }
     layout_vars();
+    bg_final();
     if fn_def[S_MAIN] == 0 {
         t0_fail(27);
     }

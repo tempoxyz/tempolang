@@ -11,7 +11,8 @@
 #
 #   sh scripts/harness/pack.sh OUT [VALIDATOR_ELF]
 # builds the validator from seed/tlc (scripts/node-devnet/build-validator.sh)
-# when no ELF is given (run scripts/bootstrap.sh first).
+# when no ELF is given (run scripts/bootstrap.sh first), with its syms
+# (TL_SYMS=1) next to OUT as OUT.syms; a given ELF's ELF.syms is copied there.
 # PIPE_PROPOSE=1 (with STATE_FILES=disk2) builds the pipelined validator
 # (node/pipe.tl; build-validator.sh) and marks the bundle (bin/PIPE), so the
 # front runs it with TL_PIPE=1 unless TL_PIPE is set; with an ELF given,
@@ -23,8 +24,11 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 B=$W/b; mkdir -p "$B/bin" "$B/node"
 if [ -z "$ELF" ]; then
   ELF=$W/sx_validator_full
-  (cd "$R" && PIPE_PROPOSE=${PIPE_PROPOSE:-0} sh scripts/node-devnet/build-validator.sh seed/tlc "$ELF")
+  (cd "$R" && PIPE_PROPOSE=${PIPE_PROPOSE:-0} TL_SYMS=1 sh scripts/node-devnet/build-validator.sh seed/tlc "$ELF")
 fi
+# OUT.syms: the validator's syms (its @budget lines), which
+# scripts/storage/buildbench.sh hands scripts/engine/budget.py (--syms)
+[ ! -f "$ELF.syms" ] || cp "$ELF.syms" "$OUT.syms"
 cp "$ELF" "$B/bin/sx_validator_full"
 [ "${PIPE_PROPOSE:-0}" != 1 ] || echo 1 > "$B/bin/PIPE"
 # STATE_FILES=disk2 or disk3: the node opens datadir v2, so the tool is

@@ -1,19 +1,24 @@
 #!/usr/bin/env python3
 # The serial thread's per-block stage budgets (docs/engine/budgets.md): each
-# budgeted stage function carries a comment attribute directly above it,
-#   // @budget(stage=<name>, us_tx=<target>, ratchet=<current>, field=<expr>, per=<LINE.key>)
-# (grammar below), and this reads those from src-tl, measures each stage's
+# budgeted stage function carries the tl0c attribute
+#   @budget(stage=<name>, us_tx=<target>, ratchet=<current>, field=<expr>, per=<LINE.key>)
+# on a line of its own directly above it (grammar below; tl0c checks it,
+# src-tl/tl0c/effects.tl), and this reads those from the binary's syms file
+# (--syms: tlc build0 syms' "budget" lines, which build-validator.sh writes
+# with TL_SYMS=1) or else from src-tl, measures each stage's
 # us per included transaction from node logs (scripts/storage/buildbench.sh's
 # and load.sh's: the P, PP, PD and F lines) and fails when a stage's median
 # is over its ratchet.
-#   python3 -I scripts/engine/budget.py [--src DIR] [--skip N] [--min-txs N]
-#       [--min-n N] [--gap] [--strict] LOG...   check (exit 1 over a ratchet)
-#   python3 -I scripts/engine/budget.py --list [--src DIR]   the budgets
+#   python3 -I scripts/engine/budget.py [--syms FILE | --src DIR] [--skip N]
+#       [--min-txs N] [--min-n N] [--gap] [--strict] LOG...   check (exit 1 over a ratchet)
+#   python3 -I scripts/engine/budget.py --list [--syms FILE | --src DIR]   the budgets
 #   python3 -I scripts/engine/budget.py --trim [--from N] [--to N] LOG
 #       the P/PP/PD/F lines of blocks N..M (a fixture, tests/node/pipe_budget)
 # Grammar (one attribute per line; several stacked lines may precede one fn;
 # nothing but other @budget lines between them and the fn's line):
-#   line   := ws "//" ws "@budget(" kv { "," ws kv } ")" ws
+#   line   := ws "@budget(" kv { "," ws kv } ")" ws
+# A syms file's line: "budget <fn> <start> <end> stage=.. us_tx=.. ratchet=..
+# field=.. per=.." (the function's address range in the ELF).
 #   kv     := "stage=" name | "us_tx=" num | "ratchet=" num | "field=" expr | "per=" ref
 #   name   := [a-z_]+ [ "." [a-z_]+ ]     (a.b: a part of stage a, not in the total)
 #   num    := digits [ "." digits ]
@@ -34,8 +39,9 @@ import os, re, statistics, sys
 
 PD_NAMES = {'defer': 2, 'refuse': 3, 'attach': 4, 'keep_n': 5, 'settle': 6, 'drop': 7,
             'wait_n': 8, 'wait_us': 9, 'kfin': 10, 'restart': 11, 'keep_us': 12, 'commit_us': 13}
-LINE_RE = re.compile(r'^\s*//\s*@budget\b')
-ATTR_RE = re.compile(r'^\s*//\s*@budget\((.*)\)\s*$')
+LINE_RE = re.compile(r'^\s*@budget\b')
+ATTR_RE = re.compile(r'^\s*@budget\((.*)\)\s*$')
+SYMS_RE = re.compile(r'^budget (\S+) ([0-9a-f]{16}) ([0-9a-f]{16}) stage=(\S+) us_tx=(\S+) ratchet=(\S+) field=(\S+) per=(\S+)$')
 FN_RE = re.compile(r'^\s*(?:@[A-Za-z_]\w*(?:\(.*\))?\s+)*fn\s+([A-Za-z_]\w*)\s*\(')
 NAME_RE = re.compile(r'^[a-z_]+(\.[a-z_]+)?$')
 NUM_RE = re.compile(r'^\d+(\.\d+)?$')
@@ -147,6 +153,26 @@ def extract(src):
     return out
 
 
+def extract_syms(path):
+    out = []
+    with open(path, errors='replace') as fh:
+        for i, l in enumerate(fh):
+            if not l.startswith('budget '):
+                continue
+            where = '%s:%d' % (os.path.basename(path), i + 1)
+            m = SYMS_RE.match(l.rstrip('\n'))
+            if not m:
+                raise BudgetError('%s: malformed budget line' % where)
+            b = parse_attr('@budget(stage=%s, us_tx=%s, ratchet=%s, field=%s, per=%s)' % m.groups()[3:], where)
+            b['where'] = where
+            b['fn'] = m.group(1)
+            b['addr'] = (int(m.group(2), 16), int(m.group(3), 16))
+            out.append(b)
+    if not out:
+        raise BudgetError('%s: no budget lines (built with TL_SYMS=1 from a tree with @budget?)' % path)
+    return out
+
+
 def kv(toks):
     d = {}
     for x in toks:
@@ -241,18 +267,18 @@ def fmt(x, w=8):
 
 
 def main(argv):
-    a = {'src': None, 'skip': 20, 'min_txs': 1000, 'min_n': 5, 'gap': False, 'strict': False,
+    a = {'src': None, 'syms': None, 'skip': 20, 'min_txs': 1000, 'min_n': 5, 'gap': False, 'strict': False,
          'list': False, 'trim': False, 'from': 0, 'to': 1 << 62}
     files = []
     it = iter(argv)
     for x in it:
-        if x in ('--src', '--skip', '--min-txs', '--min-n', '--from', '--to'):
+        if x in ('--src', '--syms', '--skip', '--min-txs', '--min-n', '--from', '--to'):
             v = next(it, None)
             if v is None:
                 print('budget: %s needs a value' % x, file=sys.stderr)
                 return 2
             k = x[2:].replace('-', '_')
-            a[k] = v if k == 'src' else int(v)
+            a[k] = v if k in ('src', 'syms') else int(v)
         elif x in ('--gap', '--strict', '--list', '--trim'):
             a[x[2:]] = True
         elif x.startswith('--'):
@@ -280,7 +306,7 @@ def main(argv):
                         sys.stdout.write(l)
         return 0
     try:
-        budgets = extract(src)
+        budgets = extract_syms(a['syms']) if a['syms'] else extract(src)
     except BudgetError as e:
         print('budget: FAIL: %s' % e, file=sys.stderr)
         return 2

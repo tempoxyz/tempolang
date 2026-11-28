@@ -5975,6 +5975,50 @@ attribute names gets no spans inferred from its callers, so name one with
 its own `@span` (vt_node_finalized) rather than one that relies on them
 (vg_commit). Tests: `tests/safety/ok_after` and `reject_after_{branch,loop,short,order,name}`.
 
+#### Hot-path budgets (@budget)
+
+`@budget(stage=NAME, us_tx=NUM, ratchet=NUM, field=EXPR, per=REF)` on a function states a
+per-stage budget in us per transaction: the target (us_tx) and the ratchet a box run must stay under,
+with the node log fields that measure it (docs/engine/budgets.md has the stages, their sources and the
+measurement; scripts/engine/budget.py checks box logs against them). Grammar, checked by tl0c
+(src-tl/tl0c/effects.tl bg_attr):
+
+    name := [a-z_]+ [ "." [a-z_]+ ]     a.b is a part of stage a (checked, not summed)
+    num  := digits [ "." digits ]
+    expr := sum { "|" sum }; sum := term { ("+" | "-") term }; term := ref [ "*" num ]
+    ref  := ("P" | "PP" | "PD" | "F") "." [a-z_0-9]+
+
+All five keys, each once, in any order; a function may carry several (one line each, directly above
+it); a stage is budgeted once in the program, a part a.b needs a budgeted stage a, and a field with its
+per reads either F lines or P, PP and PD lines. Anything else, or @budget before a var or as a module
+attribute, is error 60 like any malformed attribute (tests/tl0/budget and the twelve budget_* rejects).
+It has no effect on the code (the ELF is byte for byte the one without it). `tlc build0 syms` adds,
+after the functions' lines, one line per budget,
+`budget <fn> <start> <end> stage=.. us_tx=.. ratchet=.. field=.. per=..` (the function's address
+range in the ELF and the values as written; scripts/test.sh syms/budget), and `tlc check0` prints
+`budgets N`. scripts/node-devnet/build-validator.sh writes OUT.syms with TL_SYMS=1,
+scripts/harness/pack.sh ships it as the bundle's OUT.syms, and scripts/storage/buildbench.sh passes it
+to budget.py (--syms), so a bench checks the budgets of the binary it ran (the tree's src-tl otherwise).
+Numbers are printed from the source (lex.tl keeps a number token's source offset in tok_len), so 0.05
+stays 0.05.
+
+Static checking (design, not built). A cost model from a machine description of the EPYC 9254 (per
+instruction class: issue cost and latency on the critical path; per memory access: an L1/L2/L3/DRAM
+cost by the access's region, a span or global array of known size against the cache sizes) gives each
+function an upper bound per call, computed bottom-up over the call graph as tl0c's @bound computes a
+step count: a straight-line block costs the sum of its instructions; a loop costs its body times its
+trip bound (a `fuel` constant, a counted loop's constant bound, or a `@range`/`@capacity` declared
+bound on its counter), and a loop with none makes the function unbounded (reported, as @bound reports
+it); a call costs the callee's bound, except that a callee carrying its own @budget, or `@trusted`, costs
+its declared budget (taken on trust as @trusted takes a property today) and a call2 through a pointer
+is unbounded unless its targets are declared. Per transaction: the function's bound divided by the
+per= count is not static, so a budget names its per-call transaction count bound instead (a constant
+or a `@range` global, such as the block's transaction capacity) and the check compares bound / txs
+with us_tx x clock (target mode, a report) or the ratchet (ratchet mode, a compile error). The first
+users would be the pipeline's stage functions, whose bodies are mostly calls into @legacy code: those
+callees need budgets of their own (or @trusted ones) before the check says anything, so it starts as a
+report of each stage's static bound beside its measured median.
+
 #### Pipelined building
 
 PIPE=1 runs the selection in its own process (drivers/node_build.tl

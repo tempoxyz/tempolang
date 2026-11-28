@@ -73,7 +73,7 @@ report)
       for (i = 1; i <= d; i++) if (!(S[i] in seen)) { seen[S[i]] = 1; incl[S[i]]++ }
       d = 0
     }
-    BEGIN { while ((getline l < syms) > 0) { split(l, f, " "); NS++; A[NS] = hex(f[1]); N[NS] = f[2] } }
+    BEGIN { while ((getline l < syms) > 0) { if (l ~ /^budget /) continue; split(l, f, " "); NS++; A[NS] = hex(f[1]); N[NS] = f[2] } }
     /^[ \t]*$/ { flush_sample(); next }
     /^[^\t]/ { load_map($1); next }
     $1 ~ /^[0-9a-f]+$/ {

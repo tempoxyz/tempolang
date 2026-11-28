@@ -376,6 +376,19 @@ if want syms; then
   else
     bad syms "entry=$entry nfn=$nfn nsym=$nsym"
   fi
+  # @budget's metadata (docs/ARCHITECTURE.md, Hot-path budgets): one
+  # "budget" line per budget after the functions', with the function's
+  # address range and the values as written.
+  for f in tests/tl0/budget.tl; do cat "$f"; printf '\n\034'; done > "$T/bsyms_in"
+  "$TL0C" build0 syms < "$T/bsyms_in" > "$T/bsyms"
+  bl=$(grep '^budget ' "$T/bsyms" | awk '{ $3 = ""; $4 = ""; print }' | tr -s ' ')
+  pk=$(awk '$2 == "pick" { print $1 }' "$T/bsyms"); dn=$(awk '$2 == "done" { print $1 }' "$T/bsyms")
+  if [ "$bl" = "$(printf 'budget pick stage=select us_tx=0.5 ratchet=16 field=PP.sel_us|P.s*1000 per=PP.nt\nbudget pick stage=select.merge us_tx=0.3 ratchet=12.5 field=P.merge_us per=PP.nt\nbudget done stage=done us_tx=0.0 ratchet=0.05 field=PP.call_us-PP.sel_us+PD.wait_us*2 per=P.t\nbudget fin stage=finalize us_tx=1.0 ratchet=4.8 field=F.fin_us per=F.txs')" ] \
+    && grep -q "^budget pick $pk $dn " "$T/bsyms"; then
+    ok "syms/budget"
+  else
+    bad syms/budget "$(echo $bl)"
+  fi
 fi
 
 # HOOK: tl test drivers in src-tl/tests/. Each src-tl/tests/NAME.files (one

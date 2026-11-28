@@ -80,4 +80,11 @@ NC='s|^[[:space:]]*//.*$||'
 # once (validators of one devnet starting together) never write one file
 sed 's|^[[:space:]]*//.*$||' "$SD2/all.tl" | "$TLC" build0 > "$O.tmp.$$"
 chmod +x "$O.tmp.$$"; mv "$O.tmp.$$" "$O"
+# TL_SYMS=1: also O.syms (tlc build0 syms of the same source: the functions'
+# addresses and one "budget" line per @budget, which scripts/engine/budget.py
+# --syms reads, so a bench checks the budgets of the binary it ran)
+if [ "${TL_SYMS:-}" = 1 ]; then
+  sed 's|^[[:space:]]*//.*$||' "$SD2/all.tl" | "$TLC" build0 syms > "$O.syms.tmp.$$"
+  mv "$O.syms.tmp.$$" "$O.syms"
+fi
 [ -n "${KEEP_SRC:-}" ] && cp "$SD2/all.tl" "$KEEP_SRC"; rm -rf "$SD2"

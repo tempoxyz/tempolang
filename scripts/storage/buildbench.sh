@@ -50,8 +50,9 @@
 #   the method's CPUS, MEM_CAP, COLD, SB_CG_ROOT; the reference's source at
 #   $SD/src/tempo (its txgen presets and bench-e2e.nu).
 # BUDGET (auto): after the last round, scripts/engine/budget.py checks every
-#   round's node log against the serial stages' ratchets (the @budget lines
-#   on node/pipe.tl's stage functions in this checkout's src-tl;
+#   round's node log against the serial stages' ratchets (the @budget
+#   attributes on node/pipe.tl's stage functions, read from the bundle's
+#   syms, TL_FRONT.syms from scripts/harness/pack.sh, else this checkout's src-tl;
 #   docs/engine/budgets.md) and the run fails when a stage's median us per
 #   transaction is over its ratchet. auto: when the logs are the pipelined
 #   node's (PP lines); 1: always (no pipelined log fails); 0: never.
@@ -245,7 +246,10 @@ while [ $r -lt "$ROUNDS" ]; do
 done
 if [ "$BUDGET" = 1 ] || { [ "$BUDGET" = auto ] && grep -q '^PP ' $logs; }; then
   bf=$SD/logs/budget-$impl-$ds-$(date +%s).txt
-  bs=0; python3 -I "$SB_ROOT/scripts/engine/budget.py" $logs > "$bf" 2>&1 || bs=$?
+  # the budgets of the binary that ran (its bundle's syms, pack.sh) when
+  # there, else this checkout's src-tl
+  sy=; [ ! -f "$bin.syms" ] || sy="--syms $bin.syms"
+  bs=0; python3 -I "$SB_ROOT/scripts/engine/budget.py" $sy $logs > "$bf" 2>&1 || bs=$?
   cat "$bf"
   sb_emit $ax "$impl" "$ds" budget_ok "$([ $bs = 0 ] && echo 1 || echo 0)" bool
   [ $bs = 0 ] || sb_die "buildbench: the serial stages' budget check failed ($bf)"

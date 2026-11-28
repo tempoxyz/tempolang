@@ -664,7 +664,9 @@ fn t0_lex() -> u64 {
             while i < n && t0_is_word(src[i]) fuel MAX_SRC {
                 i = i + 1;
             }
-            lx_push(TK_NUM, lx_number(start, i, line), 0, line);
+            // tok_len of a number: its source offset + 1 (@budget prints
+            // numbers as written, tl0c/effects.tl)
+            lx_push(TK_NUM, lx_number(start, i, line), start + 1, line);
         } else if c == '\'' {
             let b1 = lx_get(i + 1);
             let b2 = lx_get(i + 2);
