@@ -1,8 +1,8 @@
 // A let that shadows a const syscall number stays in force to the end of
 // its block, past an inner block (and an inner let of the same name) that
 // closes before the use: syscall6(KN, ...) below is brk (12), not getpid,
-// and a @run function may not allocate (61); the let itself now fails
-// first with 117.
+// and a @run function may not allocate (61); the let itself fails with
+// 117 (check0's report), after the safety checks in build0 (61 first).
 var acc: u64;
 const KN = 39;
 
