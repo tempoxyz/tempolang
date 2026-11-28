@@ -1,0 +1,144 @@
+// d3xe_full.tl: drivers/node_state_xe.tl's store calls over
+// STATE_FILES=full (node/state_full.tl through node/state_api.tl): the
+// reference run. A block's writes apply as xe_cold_mem.tl's xc_put does
+// (an account group as set_account, ACH zero a destroy, ACC the
+// commitment); xe's own calls (undo and re-apply, loads, hand-backs, reads,
+// the watermark) do nothing here.
+
+@total fn dz_mode() -> u64 {
+    return 0;
+}
+
+fn dz_init() -> u64 {
+    return 0;
+}
+
+@span(d32, 32) fn dz_head(d32: u64) -> u64 {
+    return 0;
+}
+
+@span(out, 32) fn dz_head_root(out: u64) -> u64 {
+    return state_root(out);
+}
+
+// Key kid's committed value into o (v3t_rd_a's layout for an account, the
+// value at 0 for a slot).
+@span(o, 128) fn dz_load(kid: u64, o: u64) -> u64 {
+    pf_zero(o, 128);
+    let a = dx_ap(dx_kacct(kid));
+    if kid < DX_NA {
+        let ex = state_exists(a);
+        pf_w64(o, 128, 0, ex);
+        if ex == 1 {
+            state_account(a, mpt_sl(o, 128, 16, 32), mpt_sl(o, 128, 48, 32));
+            pf_w64(o, 128, 8, if_nonce);
+            state_config_commitment(a, mpt_sl(o, 128, 80, 32));
+        }
+        return 0;
+    }
+    return state_sload(a, dx_sp(dx_kslotj(kid)), mpt_sl(o, 128, 0, 32));
+}
+
+var dz_bal: [u8; 32];
+
+// Block x (number num) on the head (ph 1) or the pending block pd: its n
+// writes (w, wb bytes) applied in order, its root into out32, sealed as d32.
+@span(pd, 32, pr, 32, w, wb, d32, 32, out32, 32) fn dz_block(x: u64, num: u64, ph: u64, pd: u64, pr: u64, w: u64, wb: u64, n: u64, d32: u64, out32: u64) -> u64 {
+    let r = 0;
+    if ph == 1 {
+        r = ovl_open(0);
+    } else {
+        r = ovl_open(pd);
+    }
+    if r != IF_OK || state_begin_block(num, pr) != IF_OK {
+        dx_bad(80, num);
+        return 1;
+    }
+    let nonce = 0;
+    let k = 0;
+    while k < n && k < DX_WMAX fuel DX_WMAX {
+        let o = wmul(k, DX_WE);
+        if o > wb || wb - o < DX_WE {
+            return pf_halt(DX_E);
+        }
+        let e = mpt_sl(w, wb, o, DX_WE);
+        let kid = pf_r32(e, DX_WE, 0);
+        let kind = pf_r32(e, DX_WE, 4);
+        let v = mpt_sl(e, DX_WE, 8, 32);
+        let a = dx_ap(dx_kacct(kid));
+        if kind == DX_K_SLOT {
+            state_sstore(a, dx_sp(dx_kslotj(kid)), v);
+        } else if kind == DX_K_DEL {
+            state_destroy(a);
+        } else if kind == DX_K_ABAL {
+            rlp_copy_from(bufaddr(dz_bal), 32, 0, v, 32, 0, 32);
+        } else if kind == DX_K_ANONCE {
+            nonce = dx_bdec(v);
+        } else if kind == DX_K_ACH {
+            if v3t_zero(v) == 1 {
+                state_destroy(a);
+            } else {
+                state_set_account(a, nonce, bufaddr(dz_bal), v);
+            }
+        } else {
+            state_set_config_commitment(a, v);
+        }
+        k = k + 1;
+    }
+    state_root(out32);
+    if ovl_seal(d32) != IF_OK {
+        dx_bad(81, num);
+    }
+    return 0;
+}
+
+fn dz_undo(x: u64) -> u64 {
+    return 0;
+}
+
+fn dz_redo(x: u64) -> u64 {
+    return 0;
+}
+
+@span(d32, 32) fn dz_commit(d32: u64) -> u64 {
+    if ovl_commit(d32) != IF_OK {
+        dx_bad(82, 0);
+    }
+    return 0;
+}
+
+@span(d32, 32) fn dz_drop(d32: u64) -> u64 {
+    if ovl_drop(d32) != IF_OK {
+        dx_bad(83, 0);
+    }
+    return 0;
+}
+
+@span(o, 128) fn dz_fill(kid: u64, o: u64) -> u64 {
+    return 0;
+}
+
+@span(bal, 32, ch, 32, cc, 32) fn dz_release(kid: u64, ex: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+    return 0;
+}
+
+@span(o, 128) fn dz_read(kid: u64, o: u64) -> u64 {
+    return 0;
+}
+
+// The store's own root: none here (1).
+@span(out, 32) fn dz_store_root(out: u64) -> u64 {
+    return 1;
+}
+
+fn dz_wm() -> u64 {
+    return 0;
+}
+
+fn dz_idle() -> u64 {
+    return 0;
+}
+
+fn dz_xo_n() -> u64 {
+    return 0;
+}
