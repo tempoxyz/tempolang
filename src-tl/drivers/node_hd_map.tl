@@ -17,17 +17,22 @@ var hm_m2: [u8; 16] = " misses ";
 var hm_m3: [u8; 8] = " bad ";
 var hm_bad: u64;
 
-fn hm_puts(p: u64) -> u64 {
+// The NUL-terminated text in the n bytes at p.
+@span(p, n) @pre(n <= 64) fn hm_puts(p: u64, n: u64) -> u64 {
     let i = 0;
-    while load8(p + i) != 0 fuel 64 {
-        put(load8(p + i));
+    while i < n fuel 64 {
+        let c = load8(p + i);
+        if c == 0 {
+            return 0;
+        }
+        put(c);
         i = i + 1;
     }
     return 0;
 }
 var hm_n: u64;
 
-fn hm_ref(out32: u64, key: u64, klen: u64, slot: u64, b: u64) -> u64 {
+@span(out32, 32, key, klen, b, 64) @pre(klen <= 32) fn hm_ref(out32: u64, key: u64, klen: u64, slot: u64, b: u64) -> u64 {
     hd_zero(b, 64);
     hd_copy(b + 32 - klen, key, klen);
     hd_put64be(b + 56, slot);
@@ -35,31 +40,31 @@ fn hm_ref(out32: u64, key: u64, klen: u64, slot: u64, b: u64) -> u64 {
     return 0;
 }
 
-fn hm_one(key: u64, klen: u64, slot: u64, t: u64) -> u64 {
+@span(key, klen, t, 256) @pre(klen <= 32) fn hm_one(key: u64, klen: u64, slot: u64, t: u64) -> u64 {
     hm_ref(t, key, klen, slot, t + 64);
     hd_map(t + 32, key, klen, slot);
     if mem_eq(t, t + 32, 32) == 0 {
-        hm_bad = hm_bad + 1;
+        hm_bad = wadd(hm_bad, 1);
     }
     hd_zero(t + 128, 32);
     hd_put64be(t + 152, slot);
     hd_map2(t + 32, key, klen, t + 128);
     if mem_eq(t, t + 32, 32) == 0 {
-        hm_bad = hm_bad + 1;
+        hm_bad = wadd(hm_bad, 1);
     }
-    hm_n = hm_n + 2;
+    hm_n = wadd(hm_n, 2);
     return 0;
 }
 
 // key i: 32 bytes of keccak256(i), the first klen used
-fn hm_key(k: u64, i: u64, klen: u64) -> u64 {
-    let b = arena_alloc(8);
+@span(k, 32) fn hm_key(k: u64, i: u64, klen: u64) -> u64 {
+    let b = nd_alloc(8);
     store64(b, i);
     keccak256(b, 8, k);
     return klen;
 }
 
-fn hm_pass(t: u64, k: u64, n: u64, rev: u64) -> u64 {
+@span(t, 256, k, 64) fn hm_pass(t: u64, k: u64, n: u64, rev: u64) -> u64 {
     let j = 0;
     while j < n fuel 1048576 {
         let i = j;
@@ -79,15 +84,15 @@ fn hm_pass(t: u64, k: u64, n: u64, rev: u64) -> u64 {
 }
 
 // hd_map2 of key (32 bytes) at base32 against keccak256(key || base32).
-fn hm_two(key: u64, base32: u64, t: u64) -> u64 {
+@span(key, 32, base32, 32, t, 128) fn hm_two(key: u64, base32: u64, t: u64) -> u64 {
     hd_copy(t + 64, key, 32);
     hd_copy(t + 96, base32, 32);
     keccak256(t + 64, 64, t);
     hd_map2(t + 32, key, 32, base32);
     if mem_eq(t, t + 32, 32) == 0 {
-        hm_bad = hm_bad + 1;
+        hm_bad = wadd(hm_bad, 1);
     }
-    hm_n = hm_n + 1;
+    hm_n = wadd(hm_n, 1);
     return 0;
 }
 
@@ -95,20 +100,23 @@ fn hm_two(key: u64, base32: u64, t: u64) -> u64 {
 // base's): 32,768 pairs per word, so about 8 pairs share their entry (a
 // 12-bit index), and an entry compared on fewer than all eight words hands
 // the second its first's digest.
-fn hm_word_pass(t: u64, k: u64, w: u64) -> u64 {
+@span(t, 256, k, 64) @pre(w < 8) fn hm_word_pass(t: u64, k: u64, w: u64) -> u64 {
     let base = t + 192;
     let j = 0;
     while j < 32768 fuel 32768 {
-        let b = arena_alloc(8);
+        let b = nd_alloc(8);
         store64(b, wadd(j, w << 32));
         keccak256(b, 8, k);
         keccak256(k, 32, base);
         hm_two(k, base, t);
-        let p = k + 8 * w;
-        if w >= 4 {
-            p = base + 8 * (w - 4);
+        let x = wadd(wmul(j, 0x9e3779b97f4a7c15), 1);
+        if w < 4 {
+            let p = k + 8 * w;
+            store64(p, load64(p) ^ x);
+        } else {
+            let q = t + 192 + 8 * (w - 4);
+            store64(q, load64(q) ^ x);
         }
-        store64(p, load64(p) ^ wadd(wmul(j, 0x9e3779b97f4a7c15), 1));
         hm_two(k, base, t);
         j = j + 1;
     }
@@ -118,8 +126,8 @@ fn hm_word_pass(t: u64, k: u64, w: u64) -> u64 {
 fn main() -> u64 {
     na_init();
     np_init();
-    let t = arena_alloc(256);
-    let k = arena_alloc(64);
+    let t = nd_alloc(256);
+    let k = nd_alloc(64);
     let n = 3 * HD_MC_N;
     hm_pass(t, k, n, 0);
     hm_pass(t, k, n, 1);
@@ -129,13 +137,13 @@ fn main() -> u64 {
         hm_word_pass(t, k, w);
         w = w + 1;
     }
-    hm_puts(bufaddr(hm_m0));
+    hm_puts(bufaddr(hm_m0), 16);
     put_num(hm_n);
-    hm_puts(bufaddr(hm_m1));
+    hm_puts(bufaddr(hm_m1), 8);
     put_num(hd_mc_hit);
-    hm_puts(bufaddr(hm_m2));
+    hm_puts(bufaddr(hm_m2), 16);
     put_num(hd_mc_miss);
-    hm_puts(bufaddr(hm_m3));
+    hm_puts(bufaddr(hm_m3), 8);
     put_num(hm_bad);
     put(10);
     flush();
@@ -144,4 +152,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;
