@@ -735,6 +735,15 @@ The build bench's +68% ("Pipelined disk3" above) does not carry to txgen's load.
   same image without changing the governor. Compare rows across boxes or
   governors with that in mind; each row's Rust column, on the same box, is
   the matched reference.
+- Per-transaction CPU budget (from 2026-11-27): every bench-box
+  scoreboard runs `python3 -I scripts/bench-box/budget.py <results.jsonl>`,
+  which derives node CPU per included transaction per load run (load.cpu_ms
+  over both phases, divided by (cold + warm tx/s) x 90 s) and exits 1 when
+  disk3's median exceeds scripts/bench-box/budget.txt's
+  `node_cpu_us_per_tx` (80: ENGINE.md's 100k tx/s on 8 cores). Rust is
+  printed for reference (~326-338 us/tx at 10 GiB, matching ENGINE.md's
+  332). disk3 so far, 10 GiB at 50k: M1 488, M1b 473, M2a 160, M2b 142
+  us/tx (1.78x over); 75 GiB M2b 151; 150k-offered M2b 169.
 - Profiling: do not attach `perf record -g` to the disk2 validator during a
   load. It roughly halves disk2's rate on bloat10gf (about 4.5k against
   about 9k tx/s), so the profile shows a thread waiting for work. Sample its
