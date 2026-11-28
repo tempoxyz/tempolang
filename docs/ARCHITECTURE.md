@@ -2273,6 +2273,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/node_build_prop.tl` | `nb_propose` | node/propose.tl's vt_node_propose (@legacy, not checked yet) |
 | `src-tl/drivers/sx_validator.tl` | `vd_fsync` | fsync(2) syscall: no memory argument |
 | `src-tl/drivers/ws_client.tl` | `wc_argv1` | argv: copies command-line argument 1 into the 16-byte wc_arg, at most 16 bytes |
+| `src-tl/drivers/xe_intake.tl` | `xit_argv` | argv: copies command-line argument i (at most 23 bytes) into the 24-byte xit_arg |
 | `src-tl/dst/native.tl` | `map_code` | maps fresh pages (mmap), copies gen.tl's asm_code[0..asm_len] into them (asm_len <= ASM_CAP) and makes them read-only and executable (mprotect) |
 | `src-tl/dst/rng.tl` | `dst_argv` | calls the argv builtin, which writes at most 64 bytes into dst_abuf ([u8; 64]) |
 | `src-tl/exec/alist.tl` | `al_ap` | al_a is 0 or the 20 * AL_AMAX-byte block al_init made (its only assignment); halts on 0 |

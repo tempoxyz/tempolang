@@ -21,8 +21,8 @@
 #              lang2, drivers (src-tl/tests), evm, oracle, node (tests/node
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
-#              engine's drivers, src-tl/tests/xe_*, also in drivers, and
-#              tests/xe/run.sh when present),
+#              engine's drivers, src-tl/tests/xe_*, also in drivers,
+#              tests/xe/run.sh when present, and tests/xe/fe.sh),
 #              val_full (and par), sync_bench, fin_follow; tlnet, bloat and rpconly run only when named
 #              (their validators run for minutes; tlnet also runs rpconly,
 #              and CI gives them their own job)
@@ -885,6 +885,13 @@ fi
 if [ -f tests/xe/run.sh ] && grp xe && want xe_node; then
   if TL0C="$TL0C" sh tests/xe/run.sh > "$T/xe_node.log" 2>&1; then ok "xe_node ($(tail -n 1 "$T/xe_node.log"))"; else bad xe_node "$(tail -n 3 "$T/xe_node.log" | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_node
+fi
+
+# xe's intake front end (tests/xe/fe.sh: src-tl/xe/xe_fe.tl's records and
+# answers against the reference decode, recovery, replay hashes and answer).
+if [ -f tests/xe/fe.sh ] && grp xe && want xe_fe; then
+  if TL0C="$TL0C" sh tests/xe/fe.sh "$ROOT/tests/crypto/tlc.sh" > "$T/xe_fe.log" 2>&1; then ok "xe_fe ($(tail -n 2 "$T/xe_fe.log" | head -n 1 | cut -c1-200))"; else bad xe_fe "$(tail -n 3 "$T/xe_fe.log" | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_fe
 fi
 
 echo "times:$times"
