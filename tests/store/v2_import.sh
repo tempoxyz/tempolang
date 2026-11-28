@@ -35,7 +35,7 @@ sh scripts/harness/build-datadir.sh "$T/dt2" > /dev/null 2>&1 || { echo "v2_impo
   # shellcheck disable=SC2086
   "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl \
     $S/crypto/keccak.tl $S/crypto/keccak_f.tl $S/store/mpt.tl $S/store/state_root.tl $SF \
-    $S/node/state_full.tl $S/node/state_api.tl $S/drivers/node_state_full.tl -o "$O/sf"
+    $S/node/state_full.tl $S/node/state_api.tl $S/sys.tl $S/drivers/node_state_full.tl -o "$O/sf"
 ) > /dev/null 2>&1 || { echo "v2_import: node_state_full build FAILED"; exit 1; }
 oroot() { "$T/sf" 0 < "$1" | sed -n 's/.*genesis_root=\([0-9a-f]*\).*/0x\1/p' | head -1; }
 sh src-tl/node/genesis.sh tests/store/vectors/tempo_dev.json - > "$T/g.lines" 2> /dev/null || { echo "v2_import: genesis FAILED"; exit 1; }
