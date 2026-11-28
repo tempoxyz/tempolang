@@ -1,0 +1,269 @@
+# xe engine (src-tl/xe/*) and the pipeline's stage functions
+# Static instruction bounds from tl0c's cost.tl ('tlc build0 insns', seed/tlc
+# of wip/l1-insns 4afc7826, on main b1c97810), one line per function:
+#   name <TAB> file:line <TAB> ins N | unbounded: <first cause> <TAB> cyc C
+#   <TAB> top <three largest contributors> [<TAB> roots: ...]
+# ins is the longest path in x86-64 instructions, callees included; cyc the
+# Zen 4 issue-bound estimate (target_zen4.tl). "loop F:L" is the loop at
+# file F line L (paths under src-tl/). For an unbounded function, roots lists
+# the functions on its unbounded call paths whose own code is the cause (a
+# call through a pointer, a loop with no proven trip bound, recursion, or a
+# product past 2^62); the report names only the first cause it meets, so a
+# root can hide a second one (see the notes).
+# Program: see the sections below
+#
+# == Notes ==
+# No src-tl/xe file links into a node program on main b1c97810: neither
+# the offline builder (scripts/node-build/build.sh) nor the validator
+# (scripts/node-devnet/build-validator.sh, any STATE_FILES / PIPE_PROPOSE)
+# names one, and src-tl/node/sources.sh has no xe entry. src-tl/xe holds
+# four files (xe_st.tl, xe_cold_mem.tl, xe_ref.tl, xe_adv.tl), linked only
+# by the test programs src-tl/tests/xe_st.files, xe_cold.files and
+# xe_prop.files, whose bounds follow (constants such as table sizes differ
+# per program, so one function can bound differently in two of them). The
+# engine pieces asked about have no function on main: kernel, credit merge,
+# write-set emit, nonce emit, selection, xi_find, admission, front worker,
+# sealer, finalize and r3 publish (the disk3 seam for xe is in progress on
+# its own wip branch). Of the names asked: xk_intern, xk_find and the cold
+# tier (xe_cold_mem.tl, xc_*) exist.
+# What the tests' programs show:
+#   - xk_intern and xc_put / xc_fill / xc_block / xc_undo are unbounded only
+#     through keccak256_jit / keccak_permute_jit (call2): @cost on those two
+#     (measured 2,829 a one-block hash, 3,390 a permutation) bounds them.
+#   - xk_find = xk_cell's probe loop over the whole table (xe_st.tl:411):
+#     790,750 in xe_st's program, 395,486 in xe_cold's; a probe cap or
+#     @cost with the load factor would make it a few hundred.
+#   - xk_reclaim 3.9e9 (loop xe_st.tl:541 x xk_unindex / xk_cell),
+#     xk_unindex 1.1e6, xw_take 17,419, xw_put 196, xw_sl_put 215.
+#   - xs_own 1.0e13: its failure path prints a message (put, flush), and
+#     rt.tl's flush loop is bounded by the whole output buffer
+#     (rt.tl:41, 1.1e11 a call). The same diagnostic path inflates other
+#     functions that print before they stop (r3_prod in the disk program);
+#     a path that ends in exit or rt_fatal could be priced once, or flush
+#     given @cost with the buffer's real size.
+#   - xe_ref.tl (the reference model): xr_seq_tx 2,444, xr_par_tx 1,779,
+#     xr_seq_block 182,140, xr_par_block 1,766,791, xr_par_plan 256,792,
+#     xr_par_merge 375,145, xr_verify 1,948,961, xr_build 122,229,904.
+# The last section is the pipeline's stage functions (scripts/engine/budget.py
+# --list) in the disk3 validator; their numbers and roots are discussed in
+# budgets_disk.txt.
+#
+## program src-tl/tests/xe_st.files (rt.tl crypto/keccak.tl crypto/keccak_f.tl store/kv_rng.tl store/lines.tl xe/xe_st.tl tests/xe_st.tl )
+xs_shm	xe/xe_st.tl:114	ins 158	cyc 406	top -
+xs_pmap	xe/xe_st.tl:131	ins 52	cyc 159	top -
+xs_wof	xe/xe_st.tl:139	ins 89	cyc 311	top -
+xs_getpid	xe/xe_st.tl:150	ins 40	cyc 85	top -
+xs_cp32	xe/xe_st.tl:155	ins 47	cyc 16	top -
+xs_cp20	xe/xe_st.tl:163	ins 65	cyc 22	top -
+xs_zero32	xe/xe_st.tl:173	ins 27	cyc 9	top -
+xk_ent	xe/xe_st.tl:187	ins 31	cyc 82	top -
+xs_icell	xe/xe_st.tl:194	ins 29	cyc 81	top -
+xs_fqe	xe/xe_st.tl:201	ins 29	cyc 81	top -
+xs_fse	xe/xe_st.tl:208	ins 29	cyc 81	top -
+xw_ent	xe/xe_st.tl:216	ins 33	cyc 83	top -
+xw_oldp	xe/xe_st.tl:223	ins 29	cyc 81	top -
+xs_ctlp	xe/xe_st.tl:230	ins 18	cyc 76	top -
+xw_slh	xe/xe_st.tl:238	ins 38	cyc 85	top -
+xw_sle	xe/xe_st.tl:245	ins 55	cyc 92	top -
+xs_wp	xe/xe_st.tl:252	ins 18	cyc 76	top -
+xs_isown	xe/xe_st.tl:269	ins 29	cyc 80	top -
+xs_own	xe/xe_st.tl:279	ins 10034117351534	cyc 23479995664041	top put_num 4509715664248, loop xe/xe_st.tl:283 4509715662880, loop rt.tl:41 4509715660800
+xs_open	xe/xe_st.tl:306	ins 999	cyc 2731	top -
+xs_committed	xe/xe_st.tl:341	ins 20	cyc 77	top -
+xs_set_committed	xe/xe_st.tl:345	ins 24	cyc 79	top -
+xs_mix	xe/xe_st.tl:352	ins 19	cyc 9	top -
+xk_hash	xe/xe_st.tl:358	ins 131	cyc 46	top -
+xk_hown	xe/xe_st.tl:372	ins 32	cyc 82	top -
+xk_hslot	xe/xe_st.tl:373	ins 32	cyc 82	top -
+xk_slot	xe/xe_st.tl:374	ins 32	cyc 82	top -
+xk_addr	xe/xe_st.tl:375	ins 32	cyc 82	top -
+xk_kind	xe/xe_st.tl:376	ins 33	cyc 82	top -
+xk_freed	xe/xe_st.tl:377	ins 33	cyc 82	top -
+xk_reusable	xe/xe_st.tl:382	ins 43	cyc 87	top -
+xk_same	xe/xe_st.tl:390	ins 143	cyc 47	top -
+xk_cell	xe/xe_st.tl:405	ins 790708	cyc 830609	top loop xe/xe_st.tl:411 790528, xk_hash 131
+xk_find	xe/xe_st.tl:427	ins 790750	cyc 830694	top xk_cell 790708
+xk_intern	xe/xe_st.tl:441	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+xk_free	xe/xe_st.tl:492	ins 113	cyc 249	top -
+xk_unindex	xe/xe_st.tl:509	ins 1114178	cyc 1807863	top loop xe/xe_st.tl:514 1114112, xk_hash 536576
+xk_reclaim	xe/xe_st.tl:538	ins 3901610043	cyc 5404728165	top loop xe/xe_st.tl:541 3901609984, xk_unindex 2281836544, xk_cell 1619369984
+xk_stat	xe/xe_st.tl:569	ins 35	cyc 83	top -
+xw_kid	xe/xe_st.tl:582	ins 36	cyc 83	top -
+xw_kind	xe/xe_st.tl:583	ins 36	cyc 84	top -
+xw_val	xe/xe_st.tl:584	ins 34	cyc 83	top -
+xw_head	xe/xe_st.tl:586	ins 20	cyc 77	top -
+xw_tail	xe/xe_st.tl:587	ins 20	cyc 77	top -
+xw_begin	xe/xe_st.tl:600	ins 56	cyc 229	top -
+xw_put	xe/xe_st.tl:610	ins 196	cyc 416	top -
+xw_end	xe/xe_st.tl:623	ins 26	cyc 79	top -
+xw_off	xe/xe_st.tl:628	ins 11	cyc 4	top -
+xw_release	xe/xe_st.tl:634	ins 50	cyc 227	top -
+xw_sl_open	xe/xe_st.tl:653	ins 18	cyc 7	top -
+xw_sl_put	xe/xe_st.tl:662	ins 215	cyc 218	top -
+xw_sl_close	xe/xe_st.tl:681	ins 12	cyc 5	top -
+xw_sl_pending	xe/xe_st.tl:686	ins 52	cyc 90	top -
+xw_take	xe/xe_st.tl:696	ins 17419	cyc 32922	top loop xe/xe_st.tl:704 17344, xw_put 12544
+## program src-tl/tests/xe_cold.files (rt.tl crypto/keccak.tl crypto/keccak_f.tl rlp.tl store/mpt.tl store/mpt_mem.tl store/state_root.tl store/lines.tl store/kv_rng.tl store/state.tl xe/xe_st.tl xe/xe_cold_mem.tl tests/xe_cold.tl )
+xs_shm	xe/xe_st.tl:114	ins 158	cyc 406	top -
+xs_pmap	xe/xe_st.tl:131	ins 52	cyc 159	top -
+xs_wof	xe/xe_st.tl:139	ins 89	cyc 311	top -
+xs_getpid	xe/xe_st.tl:150	ins 40	cyc 85	top -
+xs_cp32	xe/xe_st.tl:155	ins 47	cyc 16	top -
+xs_cp20	xe/xe_st.tl:163	ins 65	cyc 22	top -
+xs_zero32	xe/xe_st.tl:173	ins 27	cyc 9	top -
+xk_ent	xe/xe_st.tl:187	ins 31	cyc 82	top -
+xs_icell	xe/xe_st.tl:194	ins 29	cyc 81	top -
+xs_fqe	xe/xe_st.tl:201	ins 29	cyc 81	top -
+xs_fse	xe/xe_st.tl:208	ins 29	cyc 81	top -
+xw_ent	xe/xe_st.tl:216	ins 33	cyc 83	top -
+xw_oldp	xe/xe_st.tl:223	ins 29	cyc 81	top -
+xs_ctlp	xe/xe_st.tl:230	ins 18	cyc 76	top -
+xw_slh	xe/xe_st.tl:238	ins 37	cyc 84	top -
+xw_sle	xe/xe_st.tl:245	ins 54	cyc 91	top -
+xs_wp	xe/xe_st.tl:252	ins 18	cyc 76	top -
+xs_isown	xe/xe_st.tl:269	ins 29	cyc 80	top -
+xs_own	xe/xe_st.tl:279	ins 10034117351534	cyc 23479995664041	top put_num 4509715664248, loop xe/xe_st.tl:283 4509715662880, loop rt.tl:41 4509715660800
+xs_open	xe/xe_st.tl:306	ins 999	cyc 2731	top -
+xs_committed	xe/xe_st.tl:341	ins 20	cyc 77	top -
+xs_set_committed	xe/xe_st.tl:345	ins 24	cyc 79	top -
+xs_mix	xe/xe_st.tl:352	ins 19	cyc 9	top -
+xk_hash	xe/xe_st.tl:358	ins 131	cyc 46	top -
+xk_hown	xe/xe_st.tl:372	ins 32	cyc 82	top -
+xk_hslot	xe/xe_st.tl:373	ins 32	cyc 82	top -
+xk_slot	xe/xe_st.tl:374	ins 32	cyc 82	top -
+xk_addr	xe/xe_st.tl:375	ins 32	cyc 82	top -
+xk_kind	xe/xe_st.tl:376	ins 33	cyc 82	top -
+xk_freed	xe/xe_st.tl:377	ins 33	cyc 82	top -
+xk_reusable	xe/xe_st.tl:382	ins 43	cyc 87	top -
+xk_same	xe/xe_st.tl:390	ins 143	cyc 47	top -
+xk_cell	xe/xe_st.tl:405	ins 395444	cyc 415336	top loop xe/xe_st.tl:411 395264, xk_hash 131
+xk_find	xe/xe_st.tl:427	ins 395486	cyc 415421	top xk_cell 395444
+xk_intern	xe/xe_st.tl:441	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+xk_free	xe/xe_st.tl:492	ins 113	cyc 249	top -
+xk_unindex	xe/xe_st.tl:509	ins 557122	cyc 903978	top loop xe/xe_st.tl:514 557056, xk_hash 268288
+xk_reclaim	xe/xe_st.tl:538	ins 975629371	cyc 1351546582	top loop xe/xe_st.tl:541 975629312, xk_unindex 570492928, xk_cell 404934656
+xk_stat	xe/xe_st.tl:569	ins 35	cyc 83	top -
+xw_kid	xe/xe_st.tl:582	ins 36	cyc 83	top -
+xw_kind	xe/xe_st.tl:583	ins 36	cyc 84	top -
+xw_val	xe/xe_st.tl:584	ins 34	cyc 83	top -
+xw_head	xe/xe_st.tl:586	ins 20	cyc 77	top -
+xw_tail	xe/xe_st.tl:587	ins 20	cyc 77	top -
+xw_begin	xe/xe_st.tl:600	ins 56	cyc 229	top -
+xw_put	xe/xe_st.tl:610	ins 196	cyc 416	top -
+xw_end	xe/xe_st.tl:623	ins 26	cyc 79	top -
+xw_off	xe/xe_st.tl:628	ins 11	cyc 4	top -
+xw_release	xe/xe_st.tl:634	ins 50	cyc 227	top -
+xw_sl_open	xe/xe_st.tl:653	ins 18	cyc 7	top -
+xw_sl_put	xe/xe_st.tl:662	ins 213	cyc 217	top -
+xw_sl_close	xe/xe_st.tl:681	ins 12	cyc 5	top -
+xw_sl_pending	xe/xe_st.tl:686	ins 51	cyc 90	top -
+xw_take	xe/xe_st.tl:696	ins 276554	cyc 524774	top loop xe/xe_st.tl:704 276480, xw_put 200704
+xc_count	xe/xe_cold_mem.tl:30	ins 24	cyc 10	top -
+xc_stat	xe/xe_cold_mem.tl:37	ins 17	cyc 7	top -
+xc_word	xe/xe_cold_mem.tl:45	ins 193	cyc 69	top loop xe/xe_cold_mem.tl:48 160
+xc_unword	xe/xe_cold_mem.tl:55	ins 145	cyc 51	top loop xe/xe_cold_mem.tl:58 128
+xc_fill	xe/xe_cold_mem.tl:65	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+xc_vp	xe/xe_cold_mem.tl:96	ins 56	cyc 161	top -
+xc_put	xe/xe_cold_mem.tl:106	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+xc_block	xe/xe_cold_mem.tl:152	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+xc_undo	xe/xe_cold_mem.tl:169	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+## program src-tl/tests/xe_prop.files (rt.tl sys.tl xe/xe_ref.tl xe/xe_adv.tl tests/xe_prop.tl )
+xr_add	xe/xe_ref.tl:126	ins 29	cyc 81	top -
+xr_sub	xe/xe_ref.tl:134	ins 24	cyc 79	top -
+xr_min	xe/xe_ref.tl:142	ins 18	cyc 8	top -
+xr_spend	xe/xe_ref.tl:150	ins 37	cyc 85	top -
+xr_mix	xe/xe_ref.tl:158	ins 16	cyc 7	top -
+xr_bit	xe/xe_ref.tl:163	ins 37	cyc 16	top -
+xr_bal_get	xe/xe_ref.tl:178	ins 32	cyc 83	top -
+xr_bal_set	xe/xe_ref.tl:186	ins 31	cyc 83	top -
+xr_fm_get	xe/xe_ref.tl:195	ins 27	cyc 81	top -
+xr_fm_set	xe/xe_ref.tl:203	ins 30	cyc 82	top -
+xr_col_add	xe/xe_ref.tl:212	ins 55	cyc 161	top -
+xr_cred_get	xe/xe_ref.tl:222	ins 27	cyc 81	top -
+xr_cred_set	xe/xe_ref.tl:230	ins 30	cyc 82	top -
+xr_seen_get	xe/xe_ref.tl:239	ins 27	cyc 81	top -
+xr_seen_set	xe/xe_ref.tl:247	ins 30	cyc 82	top -
+xr_ring_get	xe/xe_ref.tl:256	ins 27	cyc 81	top -
+xr_ring_set	xe/xe_ref.tl:264	ins 30	cyc 82	top -
+xr_ptr_get	xe/xe_ref.tl:273	ins 22	cyc 78	top -
+xr_ptr_set	xe/xe_ref.tl:281	ins 25	cyc 79	top -
+xr_n2d_get	xe/xe_ref.tl:290	ins 27	cyc 81	top -
+xr_n2d_set	xe/xe_ref.tl:298	ins 30	cyc 82	top -
+xr_copy	xe/xe_ref.tl:308	ins 22818	cyc 8141	top loop xe/xe_ref.tl:330 16384, loop xe/xe_ref.tl:314 4096, loop xe/xe_ref.tl:335 1024
+xr_clear	xe/xe_ref.tl:349	ins 14269	cyc 5063	top loop xe/xe_ref.tl:371 10240, loop xe/xe_ref.tl:355 2560, loop xe/xe_ref.tl:376 640
+xr_f	xe/xe_ref.tl:393	ins 32	cyc 83	top -
+xr_fset	xe/xe_ref.tl:401	ins 31	cyc 83	top -
+xr_len	xe/xe_ref.tl:410	ins 33	cyc 152	top -
+xr_setlen	xe/xe_ref.tl:423	ins 27	cyc 80	top -
+xr_txcopy	xe/xe_ref.tl:433	ins 763	cyc 2493	top loop xe/xe_ref.tl:435 736
+xr_append	xe/xe_ref.tl:443	ins 832	cyc 2726	top xr_txcopy 763
+xr_res_set	xe/xe_ref.tl:466	ins 36	cyc 84	top -
+xr_res	xe/xe_ref.tl:482	ins 45	cyc 88	top -
+xr_res_v	xe/xe_ref.tl:503	ins 29	cyc 82	top -
+xr_res_begin	xe/xe_ref.tl:507	ins 2020	cyc 5240	top loop xe/xe_ref.tl:513 1984
+xr_res_bloom	xe/xe_ref.tl:523	ins 30	cyc 81	top -
+xr_res_gas	xe/xe_ref.tl:533	ins 46	cyc 156	top -
+xr_res_n	xe/xe_ref.tl:543	ins 33	cyc 152	top -
+xr_static	xe/xe_ref.tl:560	ins 226	cyc 568	top -
+xr_price	xe/xe_ref.tl:596	ins 83	cyc 237	top -
+xr_mark_check	xe/xe_ref.tl:605	ins 70	cyc 235	top -
+xr_mark_apply	xe/xe_ref.tl:618	ins 137	cyc 534	top -
+xr_sst	xe/xe_ref.tl:652	ins 58	cyc 90	top -
+xr_credits	xe/xe_ref.tl:677	ins 76	cyc 97	top -
+xr_call	xe/xe_ref.tl:713	ins 514	cyc 810	top xr_credits 152, xr_sst 116
+xr_tx_used	xe/xe_ref.tl:794	ins 56	cyc 159	top -
+xr_seq_tx	xe/xe_ref.tl:818	ins 2444	cyc 7221	top xr_call 514, xr_static 226, xr_mark_apply 137
+xr_seq_block	xe/xe_ref.tl:924	ins 182140	cyc 475988	top loop xe/xe_ref.tl:929 157248, xr_seq_tx 156416, xr_copy 22818
+xr_segment	xe/xe_ref.tl:938	ins 1920	cyc 5345	top loop xe/xe_ref.tl:941 1856
+xr_dk_get	xe/xe_ref.tl:964	ins 32	cyc 83	top -
+xr_dk_add	xe/xe_ref.tl:972	ins 55	cyc 161	top -
+xr_cin_get	xe/xe_ref.tl:982	ins 27	cyc 81	top -
+xr_pget	xe/xe_ref.tl:991	ins 22	cyc 78	top -
+xr_pflag	xe/xe_ref.tl:1000	ins 29	cyc 81	top -
+xr_par_plan	xe/xe_ref.tl:1015	ins 256792	cyc 943578	top loop xe/xe_ref.tl:1058 253312, loop xe/xe_ref.tl:1065 249984, loop xe/xe_ref.tl:1040 1920
+xr_par_cin	xe/xe_ref.tl:1082	ins 8867	cyc 25276	top loop xe/xe_ref.tl:1089 7040, loop xe/xe_ref.tl:1084 1792
+xr_bound	xe/xe_ref.tl:1104	ins 23	cyc 9	top -
+xr_par_tx	xe/xe_ref.tl:1113	ins 1779	cyc 4817	top xr_call 514, xr_static 226, xr_price 83
+xr_par_shard	xe/xe_ref.tl:1205	ins 119220	cyc 315150	top loop xe/xe_ref.tl:1216 116608, xr_par_tx 113856, loop xe/xe_ref.tl:1211 2560
+xr_dtot	xe/xe_ref.tl:1227	ins 51	cyc 167	top -
+xr_par_merge	xe/xe_ref.tl:1238	ins 375145	cyc 1134354	top loop xe/xe_ref.tl:1246 308152, loop xe/xe_ref.tl:1250 170272, loop xe/xe_ref.tl:1252 169984
+xr_par_block	xe/xe_ref.tl:1351	ins 1766791	cyc 5132600	top loop xe/xe_ref.tl:1360 954616, loop xe/xe_ref.tl:1216 933888, xr_par_tx 910848
+xr_verify	xe/xe_ref.tl:1402	ins 1948961	cyc 5608599	top xr_par_block 1766791, xr_seq_block 182140
+xr_compact	xe/xe_ref.tl:1414	ins 48449	cyc 159236	top loop xe/xe_ref.tl:1418 48384, loop xe/xe_ref.tl:435 47104
+xr_build	xe/xe_ref.tl:1442	ins 122229904	cyc 357634428	top loop xe/xe_ref.tl:1461 121883255, xr_par_block 114841415, loop xe/xe_ref.tl:1470 3889600
+xr_digest	xe/xe_ref.tl:1510	ins 27211	cyc 27611	top loop xe/xe_ref.tl:1533 15360, loop xe/xe_ref.tl:1547 6080, loop xe/xe_ref.tl:1517 3840
+xa_next	xe/xe_adv.tl:56	ins 28	cyc 11	top -
+xa_below	xe/xe_adv.tl:65	ins 39	cyc 22	top -
+xa_in	xe/xe_adv.tl:73	ins 45	cyc 24	top -
+xa_pct	xe/xe_adv.tl:78	ins 43	cyc 18	top -
+xa_acct	xe/xe_adv.tl:82	ins 51	cyc 95	top -
+xa_tok	xe/xe_adv.tl:91	ins 51	cyc 95	top -
+xa_hash	xe/xe_adv.tl:101	ins 69	cyc 101	top -
+xa_old_hash	xe/xe_adv.tl:113	ins 202	cyc 231	top xa_hash 138
+xa_pick	xe/xe_adv.tl:128	ins 52	cyc 27	top -
+xa_world	xe/xe_adv.tl:143	ins 55925	cyc 57542	top loop xe/xe_adv.tl:178 25300, loop xe/xe_adv.tl:180 25088, xr_clear 14269
+xa_env	xe/xe_adv.tl:216	ins 126	cyc 187	top -
+xa_case	xe/xe_adv.tl:227	ins 216	cyc 86	top loop xe/xe_adv.tl:230 168
+xa_tx	xe/xe_adv.tl:243	ins 2648	cyc 6394	top xa_held 630, xa_rich 628, loop xe/xe_adv.tl:274 416
+xa_sender	xe/xe_adv.tl:301	ins 162	cyc 411	top -
+xa_coll	xe/xe_adv.tl:310	ins 128	cyc 392	top -
+xa_fresh	xe/xe_adv.tl:320	ins 630	cyc 1466	top loop xe/xe_adv.tl:322 568
+xa_held	xe/xe_adv.tl:333	ins 630	cyc 1466	top loop xe/xe_adv.tl:335 568
+xa_rich	xe/xe_adv.tl:346	ins 628	cyc 1590	top loop xe/xe_adv.tl:349 564
+xa_gen	xe/xe_adv.tl:360	ins 7984	cyc 20960	top xa_tx 5296, loop xe/xe_adv.tl:399 1392, xa_fresh 1260
+xa_case_calm	xe/xe_adv.tl:498	ins 83	cyc 32	top -
+xa_block	xe/xe_adv.tl:522	ins 1069938	cyc 2779338	top xa_gen 1045904, loop xe/xe_adv.tl:552 525952, loop xe/xe_adv.tl:537 517568
+## pipeline stages in the disk3 validator (scripts/engine/budget.py --list), with the stage's callers' entry points
+pp_xbegin	node/pipe.tl:174	unbounded: call2 in keccak256_jit	cyc -	top -	roots: b2f_jit_run, b2f_rounds, bj_cpuid7_ebx, blake2f, bnj_add, bnj_conj12, bnj_cpuid7_ebx, bnj_cyc, bnj_f12inv, bnj_f12mul, bnj_f2add, bnj_f2inv, +243 more
+pp_xbuild	node/pipe.tl:176	unbounded: loop node/state_disk3.tl:227	cyc -	top -	roots: b2f_jit_run, b2f_rounds, bj_cpuid7_ebx, blake2f, bnj_add, bnj_conj12, bnj_cpuid7_ebx, bnj_cyc, bnj_f12inv, bnj_f12mul, bnj_f2add, bnj_f2inv, +235 more
+pp_post	node/pipe.tl:492	unbounded: loop node/state_disk3.tl:227	cyc -	top -	roots: b2f_jit_run, b2f_rounds, bj_cpuid7_ebx, blake2f, bnj_add, bnj_conj12, bnj_cpuid7_ebx, bnj_cyc, bnj_f12inv, bnj_f12mul, bnj_f2add, bnj_f2inv, +233 more
+pp_attach	node/pipe.tl:552	unbounded: past 2^62 in d3s_give	cyc -	top -	roots: d3_env_read, d3r_undo_to, d3s_bk_copy, d3s_cap_slot, d3s_give, d3x_drain, d3x_room, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, +12 more
+pp_seal	node/pipe.tl:579	unbounded: loop node/rlp.tl:267	cyc -	top -	roots: d3_env_read, d3r_undo_to, d3s_cap_slot, d3x_drain, dec_field, dec_field_strict, dec_listof, dec_struct, dec_tx, enc_field, enc_len, enc_put, +27 more
+pp_done	node/pipe.tl:629	ins 191	cyc 72	top loop node/pipe.tl:637 120
+pp_propose	node/pipe.tl:839	unbounded: loop node/import.tl:3540	cyc -	top -	roots: b2f_jit_run, b2f_rounds, bj_cpuid7_ebx, blake2f, bnj_add, bnj_conj12, bnj_cpuid7_ebx, bnj_cyc, bnj_f12inv, bnj_f12mul, bnj_f2add, bnj_f2inv, +247 more
+vgl_vt_node_propose	node/pipe_glue.tl:128	unbounded: loop node/import.tl:3540	cyc -	top -	roots: b2f_jit_run, b2f_rounds, b3_update, bj_cpuid7_ebx, blake2f, bnj_add, bnj_conj12, bnj_cpuid7_ebx, bnj_cyc, bnj_f12inv, bnj_f12mul, bnj_f2add, +290 more
+node_propose	node/val_glue.tl:3680	unbounded: loop node/state_disk3.tl:227	cyc -	top -	roots: b2f_jit_run, b2f_rounds, b3_update, bj_cpuid7_ebx, blake2f, bnj_add, bnj_conj12, bnj_cpuid7_ebx, bnj_cyc, bnj_f12inv, bnj_f12mul, bnj_f2add, +292 more
+node_finalized	node/val_glue.tl:3964	unbounded: loop node/state_disk3.tl:227	cyc -	top -	roots: b2f_jit_run, b2f_rounds, b3_update, bj_cpuid7_ebx, blake2f, bnj_add, bnj_conj12, bnj_cpuid7_ebx, bnj_cyc, bnj_f12inv, bnj_f12mul, bnj_f2add, +282 more
+pr_begin	node/propose.tl:2735	unbounded: call2 in keccak256_jit	cyc -	top -	roots: b2f_jit_run, b2f_rounds, bj_cpuid7_ebx, blake2f, bnj_add, bnj_conj12, bnj_cpuid7_ebx, bnj_cyc, bnj_f12inv, bnj_f12mul, bnj_f2add, bnj_f2inv, +243 more
+pr_build	node/propose.tl:2442	unbounded: loop node/propose.tl:426	cyc -	top -	roots: b2f_jit_run, b2f_rounds, bj_cpuid7_ebx, blake2f, bnj_add, bnj_conj12, bnj_cpuid7_ebx, bnj_cyc, bnj_f12inv, bnj_f12mul, bnj_f2add, bnj_f2inv, +233 more
+hd_ft_admit	node/handler_ft.tl:54	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq

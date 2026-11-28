@@ -1,0 +1,470 @@
+# ft lanes (node/handler_ft.tl) and their callees
+# Static instruction bounds from tl0c's cost.tl ('tlc build0 insns', seed/tlc
+# of wip/l1-insns 4afc7826, on main b1c97810), one line per function:
+#   name <TAB> file:line <TAB> ins N | unbounded: <first cause> <TAB> cyc C
+#   <TAB> top <three largest contributors> [<TAB> roots: ...]
+# ins is the longest path in x86-64 instructions, callees included; cyc the
+# Zen 4 issue-bound estimate (target_zen4.tl). "loop F:L" is the loop at
+# file F line L (paths under src-tl/). For an unbounded function, roots lists
+# the functions on its unbounded call paths whose own code is the cause (a
+# call through a pointer, a loop with no proven trip bound, recursion, or a
+# product past 2^62); the report names only the first cause it meets, so a
+# root can hide a second one (see the notes).
+# Program: the offline builder nb (scripts/node-build/build.sh, STATE_FILES=full, handler_ft lanes on; 4,963,393 bytes)
+#
+# == Notes ==
+# Today (no assumptions) all six lanes are unbounded, from a few roots:
+#   hd_eq (node/handler.tl:180)        loop :182 has two assignments to i
+#                                      (i + 8 and i + 1) and only fuel, so
+#                                      sf_iters proves no trip bound (n is
+#                                      also unbounded: no @pre). Reached by all six.
+#   keccak256_jit (crypto/keccak.tl:196) call2 into the generated code
+#   keccak_permute_jit (:169)          call2 into the generated code
+#   keccak256 (:558)                   hidden behind keccak256_jit: its own
+#                                      absorb loop :571 (n - off >= RATE,
+#                                      fuel 2^40) has no bound
+#   keccak256_many (:267), keccak8_group (:347)  fuel-only loops over cnt, call2
+#                                      (hd_ftn_mark only, through hd_ftk_ring)
+#   sx_slot (exec/state.tl:537)        past 2^62: the probe loop (131072
+#                                      trips) times its miss arm, which
+#                                      returns but is composed as if every
+#                                      trip took it: tp_miss_acct ~5.4e15
+#                                      (the full-state backend read)
+#   hd_ftp_check also reaches the RLP encoder's recursion (tree_enc,
+#   enc_field, enc_tx), which no ft lane on the hot path calls.
+# Bounded but huge once those are priced (each a fixable cause):
+#   backend reads bk_state_sload / bk_state_account / bk_state_code
+#     (store/state.tl: st_sget -> st_hslot -> st_keccak256's loop
+#     store/mpt.tl:100 over any length): 1.8e17 / 1.3e15 / 1.3e15
+#   hd_copy (node/hex.tl:31, @pre n <= 16 MiB): 310,378,692 per call
+#   hd_iszero_n (@pre n <= 1 MiB): 15,859,740; hd_zero_n: 12,451,864
+#     (hd_iszero(v + 4, 7) and other non-32 sizes skip the constant fold)
+#   px_r_slot -> ev_move_s (record path, px_rec only): 1.0e12
+#   tr_log -> ev_move_s (trace only): 3.5e11
+#   sx_slookup / sx_tfind / sx_lookup probe loops (2^20 trips): 3.4e8 /
+#     2.7e8 / 1.4e7
+#   lg_sync (exec/logs.tl:125, LG_MAX trips): 1.5e8
+#
+# Measured inputs for the assumptions (instructions:u of 1,000 calls,
+# AMD EPYC 9555, seed/tlc at 4afc7826, AVX-512 JIT on):
+#   keccak256 / keccak256_jit, 1 block (n <= 135): 2,869 / 2,829
+#   keccak256 / keccak256_jit, 2 blocks (136..271): 5,558 / 5,518
+#   keccak_permute_jit: 3,390;  keccak256_many of 8 one-block messages: 6,074
+#
+# What-if: the same program with these @cost(N) assumptions (a scratch copy,
+# not committed; values are the measured figures above or estimates marked
+# est.), then 'tlc build0 insns' again:
+#   hd_eq 48 (est., n <= 32)   keccak256 2900   keccak256_jit 2900
+#   keccak_permute_jit 3400    keccak256_many 6100   keccak8_group 5800
+#   sx_slot 400 (est.)         bk_state_sload 4000 (est.)
+#   bk_state_account 4000 (est.)   bk_state_code 2000 (est.)
+#   hd_copy 40 (est., n <= 32)     hd_iszero_n 30 (est.)  hd_zero_n 30 (est.)
+#   px_r_slot 300 (est.)  tr_log 300 (est.)  sx_slookup 150 (est.)
+#   sx_tfind 150 (est.)   sx_lookup 150 (est.)  lg_sync 200 (est.)
+# gives every lane a bound:
+#   lane            bound     cycles    top 3
+#   hd_ft_admit       246        446    hd_eq 48, hd_iszero_n 30
+#   hd_ftn_mark    99,904     73,342    hd_ftn_ent 70,436, hd_ftk_ring 19,391, hd_ftn_seen_slot 6,720
+#   hd_ftf_resolve 66,757     39,278    hd_ftf_ent 52,797, hd_map 12,670, hd_warm 339
+#   hd_ftf_pre    115,866     68,576    hd_ftf_ent 87,995, hd_map 19,005, np_init 4,230
+#   hd_ftt_call   140,721     83,809    hd_ftt_ent 103,530, hd_map 25,340, hd_ftt_sld 2,322
+#   hd_ftf_post    34,562     21,484    hd_ftf_ent 17,599, hd_map2 6,383, hd_map 6,335
+#   sum           457,956               (measured: 61,286 / 64,799 ins/tx, tests/node/ft_budget)
+# Most of the 7x gap is one entry lookup: hd_ent = 17,227 (sx_sfind_s 9,633
+# = tp_miss_slot 4,787 + tp_hit_slot 4,399, both counted because the miss
+# arm's return is composed as a fall-through; hd_acct 6,158 = tp_hit_acct
+# 4,178, a backend re-read; w_from_be_s 1,365), and the lanes make 21 of
+# them on their longest paths (mark 4, resolve 3, pre 5, call 6, post 1),
+# each priced as a cold miss.
+#
+# Proposed first annotations (from the what-if bounds, about 5% headroom):
+#   hd_ft_admit     @insns(260)     needs only: hd_eq bounded (split its loop
+#                   like hd_zero_n, or a hd_eq_s with @pre(n <= 32)) and the
+#                   7-byte hd_iszero folded (a fixed-size helper)
+#   hd_ftf_post     @insns(36500)
+#   hd_ftf_resolve  @insns(70000)
+#   hd_ftn_mark     @insns(105000)
+#   hd_ftf_pre      @insns(122000)
+#   hd_ftt_call     @insns(148000)
+#   and @cost on the call2 roots, from the measurements:
+#   keccak256_jit1 (a one-block wrapper, @pre(n < 136)) @cost(2900, "one
+#   block of the generated permutation, measured 2,829")
+#   keccak_permute_jit @cost(3400, "one generated permutation, measured 3,390")
+#   keccak8_group @cost(5800, "eight one-block lanes, measured 6,074 with
+#   keccak256_many") behind a @pre on block count
+#   The rest of the list is better fixed in code or in cost.tl than priced:
+#   sx_slot and sx_sfind_s need a returning arm counted once (outside the
+#   loop multiplier, not added to the code after the if); hd_copy,
+#   hd_iszero_n and hd_zero_n need fixed-size variants at the 20/32-byte
+#   sites; the probe loops (sx_slookup, sx_tfind, sx_lookup) need a probe
+#   cap or @cost with the load-factor argument; bk_state_* is the
+#   backend read, priced once per entry by a @cost at that seam. Of the
+#   what-if sum, the 21 lookups' double-counted tp_hit_slot is 21 x 4,399
+#   = 92,379, their assumed backend slot reads 21 x 4,000 = 84,000 and the
+#   accounts' backend re-reads (tp_hit_acct) 21 x 4,178 = 87,738; a longest
+#   path still prices every read as a miss, so it stays above the ~55k/tx
+#   measured target even with those removed (about 194k left).
+#
+hd_ft_admit	node/handler_ft.tl:54	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq
+hd_ftf_resolve	node/handler_ft.tl:736	unbounded: call2 in keccak256_jit	cyc -	top -	roots: hd_eq, keccak256_jit, keccak_permute_jit, sx_slot
+hd_ftn_mark	node/handler_ft.tl:569	unbounded: past 2^62 in sx_slot	cyc -	top -	roots: hd_eq, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, sx_slot
+hd_ftf_pre	node/handler_ft.tl:808	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq, keccak256_jit, keccak_permute_jit, sx_slot
+hd_ftt_call	node/handler_ft.tl:1183	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq, keccak256_jit, keccak_permute_jit, sx_slot
+hd_ftf_post	node/handler_ft.tl:938	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq, keccak256_jit, keccak_permute_jit, sx_slot
+keccak256_jit	crypto/keccak.tl:196	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit
+sx_slot	exec/state.tl:537	unbounded: past 2^62 in sx_slot	cyc -	top -	roots: sx_slot
+sx_sto_write	exec/state.tl:1186	ins 232	cyc 222	top jr_push 116
+jr_push	exec/state.tl:1064	ins 116	cyc 181	top -
+w_from_be_s	exec/word.tl:1096	ins 1365	cyc 503	top loop exec/word.tl:1123 1116, w_load_be32_s 61, w_store4_s 60
+hd_copy	node/hex.tl:31	ins 310378692	cyc 109450431	top hd_copy_n 310378533
+hd_zero	node/handler.tl:153	ins 12451907	cyc 4358169	top hd_zero_n 12451864
+hd_iszero	node/handler.tl:195	ins 15859791	cyc 5566655	top hd_iszero_n 15859740
+hd_copy_n	node/hex.tl:52	ins 310378533	cyc 109450376	top loop node/hex.tl:60 268435456, loop node/hex.tl:55 41943040
+hd_ftok	node/handler.tl:117	ins 18	cyc 76	top -
+hd_zero_n	node/handler.tl:164	ins 12451864	cyc 4358153	top loop node/handler.tl:173 10485760, loop node/handler.tl:166 1966080
+hd_eq	node/handler.tl:180	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq
+hd_eqs	node/handler.tl:190	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq
+hd_iszero_n	node/handler.tl:202	ins 15859740	cyc 5566638	top loop node/handler.tl:210 13631488, loop node/handler.tl:204 2228224
+hd_ftb	node/handler_ft.tl:21	ins 32	cyc 82	top -
+hd_ftcb	node/handler_ft.tl:136	ins 32	cyc 82	top -
+hd_ftc_drop	node/handler_ft.tl:144	ins 15	cyc 6	top -
+hd_ftc_sync	node/handler_ft.tl:150	ins 89	cyc 36	top loop node/handler_ft.tl:154 56
+hd_ftc_tok	node/handler_ft.tl:167	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq
+hd_ftc_cb	node/handler_ft.tl:184	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq
+hd_ftc_use	node/handler_ft.tl:198	ins 49	cyc 19	top -
+hd_ftc_get	node/handler_ft.tl:217	ins 69	cyc 26	top -
+hd_ftc_put	node/handler_ft.tl:229	ins 25	cyc 10	top -
+hd_fts_get	node/handler_ft.tl:238	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq
+hd_fts_put	node/handler_ft.tl:254	ins 620757450	cyc 218900956	top hd_copy 620757384
+hd_ftkr	node/handler_ft.tl:315	ins 32	cyc 82	top -
+hd_ftkp	node/handler_ft.tl:323	ins 32	cyc 82	top -
+hd_ftka	node/handler_ft.tl:331	ins 32	cyc 82	top -
+hd_ftkq	node/handler_ft.tl:339	ins 32	cyc 82	top -
+hd_ftk_rec	node/handler_ft.tl:348	ins 71	cyc 165	top mem_bad 17
+hd_ftk_run	node/handler_ft.tl:354	unbounded: loop crypto/keccak.tl:273	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit
+hd_ftk_block	node/handler_ft.tl:374	unbounded: loop crypto/keccak.tl:273	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit
+hd_ftk_hh	node/handler_ft.tl:450	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq
+hd_ftk_seen	node/handler_ft.tl:473	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq
+hd_ftk_ring	node/handler_ft.tl:490	unbounded: loop crypto/keccak.tl:273	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit
+hd_ftn_ent	node/handler_ft.tl:528	unbounded: past 2^62 in sx_slot	cyc -	top -	roots: keccak256_jit, keccak_permute_jit, sx_slot
+hd_ftn_set	node/handler_ft.tl:540	ins 333	cyc 326	top sx_sto_write 232
+hd_ftn_seen_slot	node/handler_ft.tl:553	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq, keccak256_jit, keccak_permute_jit
+hd_ft_count	node/handler_ft.tl:644	ins 21	cyc 8	top -
+hd_ft_take	node/handler_ft.tl:649	ins 18	cyc 7	top -
+hd_ftc_named	node/handler_ft.tl:686	ins 32	cyc 82	top -
+hd_ftfb	node/handler_ft.tl:694	ins 32	cyc 82	top -
+hd_ftf_ent	node/handler_ft.tl:704	unbounded: past 2^62 in sx_slot	cyc -	top -	roots: keccak256_jit, keccak_permute_jit, sx_slot
+hd_ftf_be	node/handler_ft.tl:715	ins 102	cyc 108	top w_store_be32_s 60
+hd_ftf_word	node/handler_ft.tl:723	ins 91	cyc 104	top w_store4_s 30
+hd_fttb	node/handler_ft.tl:1048	ins 32	cyc 82	top -
+hd_ftt_init	node/handler_ft.tl:1057	ins 12451947	cyc 4358181	top hd_zero_n 12451864
+hd_ftt_ent	node/handler_ft.tl:1070	unbounded: past 2^62 in sx_slot	cyc -	top -	roots: keccak256_jit, keccak_permute_jit, sx_slot
+hd_ftt_slc	node/handler_ft.tl:1079	ins 39	cyc 85	top -
+hd_ftt_sg	node/handler_ft.tl:1092	ins 351	cyc 187	top -
+hd_ftt_use	node/handler_ft.tl:1135	ins 30	cyc 81	top -
+hd_ftt_sld	node/handler_ft.tl:1144	ins 387	cyc 694	top jr_push 232
+hd_ftt_sst	node/handler_ft.tl:1162	ins 840	cyc 777	top hd_ftt_sg 351, sx_sto_write 232, jr_push 116
+hd_ftp_parse	node/handler_ft.tl:1447	ins 384	cyc 969	top loop node/rlp.tl:126 96
+hd_ftp_sigpay	node/handler_ft.tl:1506	ins 689964916	cyc 243358350	top enc_copy 689963105, enc_hdr 1199, hd_ftp_parse 384
+hd_ftp_check	node/handler_ft.tl:1537	unbounded: recursion through enc_field	cyc -	top -	roots: enc_field, enc_tx, hd_eq, tree_enc
+hd_ft_tokens	node/handler_ft.tl:1558	ins 327155757	cyc 106011051	top loop node/handler_ft.tl:1568 251658240, loop node/handler_ft.tl:1561 75497472
+hd_ftw_warm	node/handler_ft.tl:1610	unbounded: past 2^62 in sx_slot	cyc -	top -	roots: sx_slot
+hd_ftw_clear	node/handler_ft.tl:1635	ins 868	cyc 328	top loop node/handler_ft.tl:1638 845
+acct_addr	exec/state.tl:609	ins 28	cyc 80	top -
+acct_code_len	exec/state.tl:638	ins 13	cyc 5	top -
+acct_known	exec/state.tl:661	ins 15	cyc 6	top -
+be_len	node/rlp.tl:124	ins 65	cyc 24	top loop node/rlp.tl:126 48
+bk_state_account	store/state.tl:1557	ins 1319413953331922	cyc 4145070875786253	top st_aget 1319413953331476, st_hint_acct 121
+bk_state_code	store/state.tl:1679	ins 1319413953333014	cyc 4145070875786413	top st_pc 1319413953331296, loop store/state.tl:406 1536, st_back 15
+bk_state_config_commitment	store/state.tl:1794	ins 1319413953331641	cyc 4145070875785944	top st_aget 1319413953331476
+bk_state_exists	node/state_full.tl:252	ins 1319413953331542	cyc 4145070875785910	top st_aget 1319413953331476
+bk_state_sload	store/state.tl:1618	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+cap_hit	node/rlp.tl:22	ins 17	cyc 7	top -
+ct_keccak_f	crypto/keccak_f.tl:6	ins 8462	cyc 3520	top loop crypto/keccak_f.tl:68 8300
+ct_keccak_f_ref	crypto/keccak.tl:111	ins 138848	cyc 55231	top loop crypto/keccak.tl:113 138825, loop crypto/keccak.tl:142 56100, loop crypto/keccak.tl:144 54900
+ct_rotl	crypto/keccak.tl:106	ins 28	cyc 11	top -
+dec_tx_raw	node/tempo.tl:346	ins 38	cyc 84	top -
+enc_at	node/rlp.tl:61	ins 28	cyc 81	top -
+enc_be	node/rlp.tl:133	ins 448	cyc 1338	top loop node/rlp.tl:137 424
+enc_bool	node/rlp.tl:205	ins 195	cyc 417	top -
+enc_byte	node/rlp.tl:100	ins 52	cyc 158	top -
+enc_copy	node/rlp.tl:113	ins 689963105	cyc 243353622	top enc_mv 689963046
+enc_field	node/codec.tl:867	unbounded: recursion through enc_field	cyc -	top -	roots: enc_field, enc_tx, tree_enc
+enc_hdr	node/rlp.tl:145	ins 1199	cyc 3331	top loop node/rlp.tl:137 848, loop node/rlp.tl:126 96
+enc_init	node/rlp.tl:52	ins 27	cyc 11	top -
+enc_list_begin	node/rlp.tl:222	ins 359	cyc 753	top loop node/rlp.tl:225 342
+enc_list_end	node/rlp.tl:232	ins 689964376	cyc 243357256	top enc_wrap_end 689964360
+enc_mv	node/rlp.tl:68	ins 689963046	cyc 243353532	top loop node/rlp.tl:93 536870912, loop node/rlp.tl:86 88080384, loop node/rlp.tl:72 65011712
+enc_range	node/sighash.tl:50	unbounded: recursion through enc_field	cyc -	top -	roots: enc_field, enc_tx, tree_enc
+enc_str	node/rlp.tl:171	ins 689964422	cyc 243357203	top enc_copy 689963105, enc_hdr 1199
+enc_tempo_head	node/sighash.tl:75	unbounded: recursion through enc_field	cyc -	top -	roots: enc_field, enc_tx, tree_enc
+enc_tempo_tail	node/sighash.tl:84	unbounded: recursion through enc_field	cyc -	top -	roots: enc_field, enc_tx, tree_enc
+enc_tx	node/tempo.tl:458	unbounded: recursion through enc_field	cyc -	top -	roots: enc_field, enc_tx, tree_enc
+enc_u64	node/rlp.tl:182	ins 787	cyc 2079	top loop node/rlp.tl:137 424, loop node/rlp.tl:126 48
+enc_wrap_end	node/rlp.tl:238	ins 689964360	cyc 243357250	top enc_mv 689963046, enc_hdr 1199
+ev_add	exec/evm.tl:216	ins 25	cyc 79	top -
+ev_alloc_nz	exec/evm.tl:311	ins 48	cyc 158	top -
+ev_an_build	exec/evm.tl:874	ins 722628247591	cyc 1222100732114	top ev_move_s 347892350883, loop exec/evm.tl:925 299573968896, ev_fuse_jump 234076610560
+ev_an_jdp	exec/evm.tl:284	ins 46	cyc 87	top -
+ev_an_size	exec/evm.tl:855	ins 30	cyc 81	top -
+ev_fuse_jump	exec/evm.tl:948	ins 218	cyc 628	top loop exec/evm.tl:959 108
+ev_ld8	exec/evm.tl:242	ins 25	cyc 80	top -
+ev_move	exec/evm.tl:339	ins 347892350902	cyc 124693637993	top ev_move_s 347892350883
+ev_move_s	exec/evm.tl:343	ins 347892350883	cyc 124693637986	top loop exec/evm.tl:373 163208757096, loop exec/evm.tl:356 137438953472, loop exec/evm.tl:363 24696061952
+ev_pac_get	exec/evm.tl:971	ins 75041668608806	cyc 88529240334784	top ev_pac_get_s 75041668608742
+ev_pac_get_s	exec/evm.tl:981	ins 75041668608742	cyc 88529240334759	top loop exec/evm.tl:984 75041668608704, ev_an_build 46248207845824, loop exec/evm.tl:373 10445360454144
+ev_st8	exec/evm.tl:247	ins 28	cyc 81	top -
+ev_use	exec/evm.tl:403	ins 20	cyc 8	top -
+ev_zero	exec/evm.tl:325	ins 102005473308	cyc 35701915658	top loop exec/span.tl:73 85899345920, loop exec/span.tl:66 16106127360
+ex_copy_s	exec/span.tl:47	ins 159987531807	cyc 56575456718	top loop exec/span.tl:56 137438953472, loop exec/span.tl:49 22548578304
+ex_zero_s	exec/span.tl:64	ins 102005473308	cyc 35701915658	top loop exec/span.tl:73 85899345920, loop exec/span.tl:66 16106127360
+fault_now	node/rlp.tl:44	ins 20	cyc 8	top -
+fld	node/codec.tl:138	ins 22	cyc 78	top -
+flush	rt.tl:34	ins 112742891562	cyc 263979427585	top loop rt.tl:41 112742891520
+gp	exec/gas.tl:122	ins 13	cyc 5	top -
+hd_acct	node/handler.tl:238	unbounded: past 2^62 in sx_slot	cyc -	top -	roots: sx_slot
+hd_afm	node/handler.tl:112	ins 18	cyc 76	top -
+hd_akc	node/handler.tl:1888	ins 18	cyc 76	top -
+hd_apath	node/handler.tl:132	ins 18	cyc 76	top -
+hd_bp	node/handler.tl:333	ins 18	cyc 76	top -
+hd_bufp	node/handler.tl:1898	ins 18	cyc 76	top -
+hd_cdata_at	node/handler.tl:771	ins 29	cyc 150	top -
+hd_cto_at	node/handler.tl:764	ins 32	cyc 151	top -
+hd_ent	node/handler.tl:270	unbounded: past 2^62 in sx_slot	cyc -	top -	roots: keccak256_jit, keccak_permute_jit, sx_slot
+hd_envp	node/handler.tl:1529	ins 18	cyc 76	top -
+hd_fhop	node/handler.tl:1255	ins 18	cyc 76	top -
+hd_fp_init	node/handler.tl:1239	ins 95	cyc 105	top hd_fhop 18
+hd_fpay	node/handler.tl:127	ins 18	cyc 76	top -
+hd_get32be	node/handler.tl:224	ins 40	cyc 14	top -
+hd_init	node/handler.tl:61	ins 49808075	cyc 17432918	top hd_zero 49807628, hd_put64be 100
+hd_is_tip20	node/handler.tl:508	ins 15859782	cyc 5566652	top hd_iszero_n 15859740
+hd_lg_add	node/handler.tl:1905	ins 348977629009	cyc 125657210808	top tr_log 347892351807, hd_copy 931136076, lg_sync 154140699
+hd_map	node/handler.tl:414	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+hd_map2	node/handler.tl:481	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+hd_mc_get	node/handler.tl:366	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+hd_mcp	node/handler.tl:338	ins 18	cyc 76	top -
+hd_mkey	node/handler.tl:344	ins 97	cyc 36	top -
+hd_put64be	node/handler.tl:219	ins 20	cyc 8	top -
+hd_seen_note	node/handler.tl:436	ins 310378752	cyc 109450522	top hd_copy 310378692, mem_bad 17
+hd_tw	node/handler.tl:147	ins 25	cyc 79	top -
+hd_u64_32	node/handler.tl:1934	ins 35	cyc 13	top -
+hd_vtok	node/handler.tl:122	ins 18	cyc 76	top -
+hd_warm	node/handler.tl:294	ins 339	cyc 538	top jr_push 232
+hdr_size	node/rlp.tl:163	ins 76	cyc 29	top loop node/rlp.tl:126 48
+keccak256	crypto/keccak.tl:558	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+keccak256_many	crypto/keccak.tl:267	unbounded: loop crypto/keccak.tl:273	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit
+keccak8_group	crypto/keccak.tl:347	unbounded: call2 in keccak8_group	cyc -	top -	roots: keccak8_group
+keccak_init	crypto/keccak.tl:64	ins 1607	cyc 660	top loop crypto/keccak.tl:93 1536
+keccak_permute	crypto/keccak.tl:157	unbounded: call2 in keccak_permute_jit	cyc -	top -	roots: keccak_permute_jit
+keccak_permute_jit	crypto/keccak.tl:169	unbounded: call2 in keccak_permute_jit	cyc -	top -	roots: keccak_permute_jit
+lg_h	exec/logs.tl:70	ins 21	cyc 77	top -
+lg_init	exec/logs.tl:50	ins 91	cyc 243	top -
+lg_rp	exec/logs.tl:192	ins 38	cyc 154	top -
+lg_sync	exec/logs.tl:125	ins 154140699	cyc 635216866	top loop exec/logs.tl:128 154140672
+lg_t	exec/logs.tl:75	ins 21	cyc 77	top -
+mem_bad	lib/mem.tl:18	ins 17	cyc 76	top -
+mem_sl	lib/mem.tl:71	ins 41	cyc 85	top mem_bad 17
+mem_st8	lib/mem.tl:62	ins 43	cyc 86	top mem_bad 17
+mm_madv	store/mpt_mem.tl:1021	ins 59	cyc 162	top -
+nd_alloc	node/hex.tl:117	ins 21	cyc 9	top -
+nd_mmap	node/hex.tl:121	ins 21	cyc 9	top -
+np_agd_at	node/pc.tl:167	ins 11	cyc 4	top -
+np_akc_at	node/pc.tl:162	ins 11	cyc 4	top -
+np_c20	node/pc.tl:172	ins 12451973	cyc 4358192	top hd_zero 12451907
+np_c32	node/pc.tl:182	ins 127	cyc 48	top hd_put64be 80
+np_init	node/pc.tl:111	ins 807539044	cyc 284274589	top hd_copy 620757384, np_c20 112067757, hd_init 49808075
+np_noncred_clear	node/pc.tl:400	ins 15	cyc 6	top -
+np_noncred_init	node/pc.tl:390	ins 58	cyc 24	top -
+np_noncred_set	node/pc.tl:408	ins 1241514876	cyc 437801835	top hd_copy 1241514768
+np_o	node/pc.tl:62	ins 19	cyc 76	top -
+np_put32	node/pc.tl:152	ins 120	cyc 45	top hd_put64be 80
+np_t20_acct	node/pc_tip20.tl:998	ins 12	cyc 5	top -
+np_zf_a	node/pc_sys.tl:886	ins 24903897	cyc 8716365	top hd_zero 24903814
+pad32	node/sighash.tl:34	ins 2893914604307722	cyc 1020698634299966	top rlp_copy_s 2893914604306473, loop node/sighash.tl:42 1152, mem_bad 561
+pc_count	exec/precompile.tl:56	ins 18	cyc 7	top -
+pc_is_precompile	exec/precompile.tl:66	ins 34	cyc 15	top -
+pool_k	node/codec.tl:162	ins 19	cyc 77	top -
+pool_l	node/codec.tl:154	ins 19	cyc 77	top -
+pool_o	node/codec.tl:150	ins 19	cyc 77	top -
+pool_p	node/codec.tl:158	ins 19	cyc 77	top -
+pool_span	node/codec.tl:331	ins 24	cyc 79	top -
+pool_v	node/codec.tl:146	ins 19	cyc 77	top -
+put	rt.tl:62	ins 112742891596	cyc 263979427597	top flush 112742891562
+put_num	rt.tl:78	ins 2254857832202	cyc 5279588552058	top loop rt.tl:93 2254857831460, loop rt.tl:41 2254857830400, loop rt.tl:81 700
+px_b	exec/tempo.tl:1282	ins 347892350953	cyc 124693638151	top ev_move_s 347892350883
+px_efg	exec/tempo.tl:1249	ins 21	cyc 77	top -
+px_exists	exec/tempo.tl:1794	ins 1319761845682618	cyc 4145195569424243	top bk_state_exists 1319413953331542, px_r_ans 347892351050
+px_r_acct	exec/tempo.tl:1814	ins 1043677053011	cyc 374080914784	top ev_move_s 695784701766, px_rhead 347892351003
+px_r_ans	exec/tempo.tl:1846	ins 347892351050	cyc 124693638325	top px_rhead 347892351003
+px_r_cc	exec/tempo.tl:1853	ins 695784701979	cyc 249387276397	top px_rhead 347892351003, ev_move_s 347892350883
+px_r_slot	exec/tempo.tl:1827	ins 1043677053137	cyc 374080915316	top ev_move_s 1043677052649, px_touch 83
+px_rhead	exec/tempo.tl:1802	ins 347892351003	cyc 124693638238	top ev_move_s 347892350883
+px_room	exec/tempo.tl:1254	ins 33	cyc 82	top -
+px_touch	exec/tempo.tl:1414	ins 83	cyc 308	top -
+px_u	exec/tempo.tl:1265	ins 36	cyc 84	top -
+rlp_copy	rlp.tl:189	ins 2893914604306492	cyc 1020698634297038	top rlp_copy_s 2893914604306473
+rlp_copy_s	rlp.tl:193	ins 2893914604306473	cyc 1020698634297031	top loop rlp.tl:216 2251799813685248, loop rlp.tl:209 369435906932736, loop rlp.tl:195 272678883688448
+rlp_hdr	rlp.tl:47	ins 226	cyc 82	top loop rlp.tl:90 112
+rt_alloc	rt.tl:186	ins 21	cyc 9	top -
+rt_fatal	rt.tl:176	ins 16	cyc 76	top -
+rt_mmap	rt.tl:181	ins 21	cyc 9	top -
+rt_retry	rt.tl:20	ins 66	cyc 95	top -
+sh_init	node/sighash.tl:24	ins 47	cyc 19	top -
+span_ld64	exec/span.tl:11	ins 29	cyc 81	top -
+span_st64	exec/span.tl:19	ins 27	cyc 80	top -
+st_aent	store/state.tl:509	ins 28	cyc 11	top -
+st_aget	store/state.tl:872	ins 1319413953331476	cyc 4145070875785677	top st_pa 1319413953331296, st_back 15
+st_ahead	store/state.tl:1292	ins 107	cyc 179	top -
+st_akey	store/state.tl:713	ins 48	cyc 18	top -
+st_ar	store/state.tl:448	ins 50	cyc 227	top -
+st_arec	store/state.tl:470	ins 47	cyc 226	top -
+st_back	store/state.tl:2922	ins 15	cyc 75	top -
+st_cell	store/state.tl:423	ins 24	cyc 80	top -
+st_cent	store/state.tl:524	ins 28	cyc 11	top -
+st_cp32	store/state.tl:388	ins 53	cyc 19	top -
+st_cr	store/state.tl:462	ins 50	cyc 227	top -
+st_eq	store/state.tl:404	ins 1558	cyc 567	top loop store/state.tl:406 1536
+st_first	store/state.tl:431	ins 21	cyc 78	top -
+st_h4	store/state.tl:589	ins 39	cyc 17	top -
+st_hfold	store/state.tl:603	ins 17	cyc 8	top -
+st_hint_acct	store/state.tl:755	ins 121	cyc 254	top -
+st_hint_slot	store/state.tl:771	ins 270	cyc 517	top st_hint_acct 121
+st_hslot	store/mpt.tl:25	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+st_hslot_o	store/state.tl:839	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+st_keccak256	store/mpt.tl:84	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+st_keccak_last	store/mpt.tl:137	unbounded: call2 in keccak_permute_jit	cyc -	top -	roots: keccak_permute_jit
+st_mem_hit	store/state.tl:722	ins 34	cyc 14	top -
+st_mem_rec	store/state.tl:787	ins 27	cyc 10	top -
+st_mem_set	store/state.tl:729	ins 26	cyc 10	top -
+st_pa	store/state.tl:609	ins 1319413953331296	cyc 4145070875785404	top loop store/state.tl:617 1319413953331200
+st_pc	store/state.tl:643	ins 1319413953331296	cyc 4145070875785404	top loop store/state.tl:651 1319413953331200
+st_pop_ahead	store/state.tl:902	ins 94	cyc 173	top -
+st_probe_a	store/state.tl:635	ins 1319413953331327	cyc 4145070875785485	top st_pa 1319413953331296
+st_probe_c	store/state.tl:669	ins 1319413953331327	cyc 4145070875785485	top st_pc 1319413953331296
+st_probe_s	store/state.tl:706	ins 1424967069597834	cyc 4187468044152533	top st_ps 1424967069597803
+st_ps	store/state.tl:678	ins 1424967069597803	cyc 4187468044152452	top loop store/state.tl:688 1424967069597696
+st_q_log	store/state.tl:1084	ins 43	cyc 86	top -
+st_q_tab	store/state.tl:1074	ins 31	cyc 82	top -
+st_sfind	store/state.tl:1104	ins 7124835347989441	cyc 20937340220763449	top st_ps 7124835347989015, loop store/state.tl:1129 2849934139195756
+st_sget	store/state.tl:1039	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+st_skey	store/state.tl:1031	ins 63	cyc 23	top -
+st_sl	store/state.tl:439	ins 32	cyc 152	top -
+st_smk	store/state.tl:1346	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+st_snew	store/state.tl:1325	ins 246290604622205	cyc 83562883711599	top loop store/state.tl:373 246290604621824, st_ahead 107
+st_sr	store/state.tl:455	ins 50	cyc 227	top -
+st_srec	store/state.tl:477	ins 47	cyc 226	top -
+st_zero	store/state.tl:371	ins 246290604621846	cyc 90775679989195	top loop store/state.tl:373 246290604621824
+st_zero32	store/state.tl:380	ins 30	cyc 11	top -
+state_account	node/state_api.tl:15	ins 1319413953331941	cyc 4145070875786260	top bk_state_account 1319413953331922
+state_code	node/state_api.tl:22	ins 1319413953333029	cyc 4145070875786418	top bk_state_code 1319413953333014
+state_config_commitment	node/state_api.tl:24	ins 1319413953331658	cyc 4145070875785950	top bk_state_config_commitment 1319413953331641
+state_exists	node/state_api.tl:26	ins 1319413953331557	cyc 4145070875785915	top bk_state_exists 1319413953331542
+state_sload	node/state_api.tl:17	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+sx_addrp	exec/state.tl:599	ins 21	cyc 77	top -
+sx_aeq	exec/state.tl:470	ins 80	cyc 28	top -
+sx_ah	exec/state.tl:478	ins 19	cyc 7	top -
+sx_ah_set	exec/state.tl:481	ins 22	cyc 9	top -
+sx_ahash_of	exec/state.tl:466	ins 47	cyc 20	top -
+sx_bytes_copy	exec/state.tl:460	ins 159987531807	cyc 56575456718	top loop exec/span.tl:56 137438953472, loop exec/span.tl:49 22548578304
+sx_dl_acct	exec/state.tl:171	ins 68	cyc 95	top -
+sx_dl_ent	exec/state.tl:184	ins 68	cyc 95	top -
+sx_ef	exec/state.tl:499	ins 26	cyc 10	top -
+sx_ef_set	exec/state.tl:502	ins 29	cyc 12	top -
+sx_ent	exec/state.tl:828	ins 18	cyc 7	top -
+sx_h_hit_slot	exec/state.tl:708	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+sx_h_miss_slot	exec/state.tl:704	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+sx_halloc	exec/state.tl:445	ins 92	cyc 311	top mem_bad 17
+sx_heapb	exec/state.tl:439	ins 21	cyc 77	top -
+sx_lookup	exec/state.tl:515	ins 13893701	cyc 13754792	top loop exec/state.tl:518 13893632
+sx_lw	exec/state.tl:161	ins 21	cyc 9	top -
+sx_lw_set	exec/state.tl:164	ins 20	cyc 8	top -
+sx_mask_ent	exec/state.tl:1246	ins 174	cyc 61	top -
+sx_mix	exec/state.tl:427	ins 24	cyc 10	top -
+sx_nl_add	exec/state.tl:205	ins 68	cyc 95	top -
+sx_refund_add	exec/state.tl:1331	ins 138	cyc 189	top jr_push 116
+sx_sfind	exec/state.tl:694	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+sx_sfind_s	exec/state.tl:723	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+sx_sh	exec/state.tl:485	ins 19	cyc 7	top -
+sx_sh_set	exec/state.tl:488	ins 22	cyc 9	top -
+sx_shash_of	exec/state.tl:687	ins 66	cyc 27	top -
+sx_slookup	exec/state.tl:750	ins 342884445	cyc 265551978	top loop exec/state.tl:753 342884352
+sx_tent	exec/state.tl:832	ins 18	cyc 7	top -
+sx_tf	exec/state.tl:506	ins 26	cyc 10	top -
+sx_tf_set	exec/state.tl:509	ins 29	cyc 12	top -
+sx_tfind	exec/state.tl:793	ins 273678429	cyc 240763641	top loop exec/state.tl:796 273678336
+sx_th	exec/state.tl:492	ins 19	cyc 7	top -
+sx_th_set	exec/state.tl:495	ins 22	cyc 9	top -
+sx_warm_acct	exec/state.tl:1203	ins 143	cyc 191	top jr_push 116
+sx_warm_slot	exec/state.tl:1212	ins 168	cyc 200	top jr_push 116
+sx_wcopy	exec/state.tl:402	ins 53	cyc 19	top -
+sx_weq	exec/state.tl:418	ins 73	cyc 25	top -
+sx_wzero	exec/state.tl:410	ins 30	cyc 11	top -
+tp_add	exec/tempo.tl:133	ins 27	cyc 80	top -
+tp_addr20	exec/tempo.tl:745	ins 105	cyc 108	top w_store_be32_s 60
+tp_bh_acct	exec/tempo.tl:240	ins 33	cyc 12	top -
+tp_cc_alloc	exec/tempo.tl:204	ins 28	cyc 11	top -
+tp_cc_fresh	exec/tempo.tl:294	ins 76	cyc 98	top w_store4_s 30
+tp_cc_load	exec/tempo.tl:341	ins 1320109738033838	cyc 4145320263062694	top bk_state_config_commitment 1319413953331641, px_r_cc 695784701979, w_store4_s 30
+tp_cc_ptr	exec/tempo.tl:195	ins 99	cyc 245	top tp_cc_alloc 28, mem_bad 17
+tp_ccb	exec/tempo.tl:189	ins 52	cyc 89	top tp_cc_alloc 28
+tp_chh_alloc	exec/tempo.tl:210	ins 28	cyc 11	top -
+tp_cmiss_at	exec/tempo.tl:217	ins 50	cyc 87	top mem_bad 17
+tp_empty_hash_at	exec/tempo.tl:2344	ins 42	cyc 15	top -
+tp_env_rec	exec/tempo.tl:751	ins 303	cyc 661	top w_store_be32_s 60
+tp_envg	exec/tempo.tl:91	ins 21	cyc 77	top -
+tp_hit_acct	exec/tempo.tl:2265	ins 1319413953332100	cyc 4145070875786454	top bk_state_account 1319413953331922, w_store_be32_s 60
+tp_hit_slot	exec/tempo.tl:2288	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+tp_hit_slot_pre	exec/tempo.tl:2316	ins 323	cyc 604	top w_store_be32_s 120, px_touch 83
+tp_if_account	exec/tempo.tl:247	ins 1319413953331970	cyc 4145070875786269	top bk_state_account 1319413953331922
+tp_if_cc	exec/tempo.tl:259	ins 1319413953331660	cyc 4145070875785950	top bk_state_config_commitment 1319413953331641
+tp_if_code	exec/tempo.tl:256	ins 1319413953333031	cyc 4145070875786419	top bk_state_code 1319413953333014
+tp_if_exists	exec/tempo.tl:262	ins 1319413953331559	cyc 4145070875785916	top bk_state_exists 1319413953331542
+tp_if_sload	exec/tempo.tl:253	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+tp_ifcode	exec/tempo.tl:183	ins 25	cyc 79	top -
+tp_mbb	exec/tempo.tl:176	ins 21	cyc 77	top -
+tp_miss_acct	exec/tempo.tl:2155	ins 5354944823575943	cyc 16669621442874309	top tp_cc_load 1320109738033838, bk_state_code 1319413953333014, bk_state_account 1319413953331922
+tp_miss_slot	exec/tempo.tl:2296	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+tp_miss_slot_post	exec/tempo.tl:2385	ins 1043677053349	cyc 374080915532	top px_r_slot 1043677053137, w_load_be32_s 61, w_store4_s 30
+tp_miss_slot_pre	exec/tempo.tl:2364	ins 224	cyc 291	top w_store_be32_s 120
+tp_pc_fork	exec/tempo.tl:829	ins 22	cyc 9	top -
+tp_pcw_is	exec/tempo.tl:849	ins 67	cyc 24	top tp_pcw_is_s 46
+tp_pcw_is_s	exec/tempo.tl:853	ins 46	cyc 16	top -
+tp_slot_spend	exec/tempo.tl:2306	ins 29	cyc 81	top -
+tp_tg	exec/tempo.tl:101	ins 21	cyc 77	top -
+tp_tw	exec/tempo.tl:127	ins 28	cyc 80	top -
+tp_warm_precompiles	exec/tempo.tl:867	unbounded: past 2^62 in sx_slot	cyc -	top -	roots: sx_slot
+tr_bytes	exec/trace.tl:234	ins 347892350939	cyc 124693638006	top ev_move_s 347892350883
+tr_fm	exec/trace.tl:167	ins 21	cyc 77	top -
+tr_fsw	exec/trace.tl:219	ins 65	cyc 304	top -
+tr_fw	exec/trace.tl:213	ins 63	cyc 302	top -
+tr_lm	exec/trace.tl:172	ins 21	cyc 77	top -
+tr_log	exec/trace.tl:427	ins 347892351807	cyc 124693641801	top ev_move_s 347892350883, tr_lsw 512, mem_bad 17
+tr_lsw	exec/trace.tl:469	ins 64	cyc 303	top -
+tr_mmap	exec/trace.tl:139	ins 21	cyc 9	top -
+tree_enc	node/codec.tl:378	unbounded: recursion through tree_enc	cyc -	top -	roots: tree_enc
+tx_sigenc	node/sighash.tl:103	unbounded: recursion through enc_field	cyc -	top -	roots: enc_field, enc_tx, tree_enc
+unsigned_n	node/sighash.tl:60	ins 24	cyc 10	top -
+w_add	exec/word.tl:187	ins 188	cyc 67	top w_add_c_s 166
+w_add_c	exec/word.tl:156	ins 185	cyc 66	top w_add_c_s 166
+w_add_c_s	exec/word.tl:160	ins 166	cyc 59	top w_store4_s 30
+w_bswap	exec/word.tl:1010	ins 13	cyc 5	top -
+w_copy	exec/word.tl:89	ins 73	cyc 27	top w_store4_s 30
+w_eq	exec/word.tl:109	ins 71	cyc 24	top -
+w_fits64	exec/word.tl:101	ins 34	cyc 12	top -
+w_from_be	exec/word.tl:1091	ins 1385	cyc 510	top w_from_be_s 1365
+w_is_zero	exec/word.tl:105	ins 40	cyc 14	top -
+w_ld	exec/word.tl:40	ins 17	cyc 7	top -
+w_load_be32	exec/word.tl:1049	ins 78	cyc 30	top w_load_be32_s 61
+w_load_be32_s	exec/word.tl:1053	ins 61	cyc 23	top -
+w_low64	exec/word.tl:97	ins 13	cyc 5	top -
+w_lt	exec/word.tl:114	ins 136	cyc 53	top w_lt_s 119
+w_lt_s	exec/word.tl:118	ins 119	cyc 47	top loop exec/word.tl:120 100
+w_set64	exec/word.tl:93	ins 53	cyc 20	top w_store4_s 30
+w_store4	exec/word.tl:73	ins 49	cyc 19	top w_store4_s 30
+w_store4_s	exec/word.tl:77	ins 30	cyc 11	top -
+w_store_be32	exec/word.tl:1070	ins 77	cyc 29	top w_store_be32_s 60
+w_store_be32_s	exec/word.tl:1074	ins 60	cyc 23	top -
+w_sub	exec/word.tl:192	ins 170	cyc 62	top w_sub_s 151
+w_sub_s	exec/word.tl:196	ins 151	cyc 55	top w_store4_s 30
+w_to_be	exec/word.tl:1142	ins 84	cyc 32	top w_store_be32_s 60
+w_zero	exec/word.tl:85	ins 52	cyc 20	top w_store4_s 30

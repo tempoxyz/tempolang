@@ -1,0 +1,465 @@
+# disk engine serial stages (node/pipe.tl, store/v3_rt.tl, store/r3.tl, node/state_disk3_r3.tl, rcw_*, ak_*)
+# Static instruction bounds from tl0c's cost.tl ('tlc build0 insns', seed/tlc
+# of wip/l1-insns 4afc7826, on main b1c97810), one line per function:
+#   name <TAB> file:line <TAB> ins N | unbounded: <first cause> <TAB> cyc C
+#   <TAB> top <three largest contributors> [<TAB> roots: ...]
+# ins is the longest path in x86-64 instructions, callees included; cyc the
+# Zen 4 issue-bound estimate (target_zen4.tl). "loop F:L" is the loop at
+# file F line L (paths under src-tl/). For an unbounded function, roots lists
+# the functions on its unbounded call paths whose own code is the cause (a
+# call through a pointer, a loop with no proven trip bound, recursion, or a
+# product past 2^62); the report names only the first cause it meets, so a
+# root can hide a second one (see the notes).
+# Program: the pipelined disk3 validator (scripts/node-devnet/build-validator.sh, STATE_FILES=disk3 PIPE_PROPOSE=1; 8,322,940 bytes)
+#
+# == Notes ==
+# (in progress)
+#
+pp_xbegin	node/pipe.tl:174	unbounded: call2 in keccak256_jit	cyc -	top -	roots: b2f_jit_run, b2f_rounds, bj_cpuid7_ebx, blake2f, bnj_add, bnj_conj12, bnj_cpuid7_ebx, bnj_cyc, bnj_f12inv, bnj_f12mul, bnj_f2add, bnj_f2inv, +243 more
+pp_xbuild	node/pipe.tl:176	unbounded: loop node/state_disk3.tl:227	cyc -	top -	roots: b2f_jit_run, b2f_rounds, bj_cpuid7_ebx, blake2f, bnj_add, bnj_conj12, bnj_cpuid7_ebx, bnj_cyc, bnj_f12inv, bnj_f12mul, bnj_f2add, bnj_f2inv, +235 more
+pp_post	node/pipe.tl:492	unbounded: loop node/state_disk3.tl:227	cyc -	top -	roots: b2f_jit_run, b2f_rounds, bj_cpuid7_ebx, blake2f, bnj_add, bnj_conj12, bnj_cpuid7_ebx, bnj_cyc, bnj_f12inv, bnj_f12mul, bnj_f2add, bnj_f2inv, +233 more
+pp_attach	node/pipe.tl:552	unbounded: past 2^62 in d3s_give	cyc -	top -	roots: d3_env_read, d3r_undo_to, d3s_bk_copy, d3s_cap_slot, d3s_give, d3x_drain, d3x_room, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, +12 more
+v3t_sfind	store/v3_rt.tl:910	ins 45902463168	cyc 35715337564	top loop store/v3_rt.tl:926 45902462976, v3t_shash 97
+v3t_afind	store/v3_rt.tl:718	ins 4429185143	cyc 3975529219	top loop store/v3_rt.tl:730 4429185024, v3t_cp20 1409286144
+v3t_sfind_many	store/v3_rt.tl:2314	unbounded: loop store/v3_rt.tl:2321	cyc -	top -	roots: v3t_sfind_many
+v3t_afind_many	store/v3_rt.tl:2282	unbounded: loop store/v3_rt.tl:2289	cyc -	top -	roots: v3t_afind_many
+r3_walk_put	store/r3.tl:781	ins 1012870111523544485	cyc 4611686018427387904	top loop store/r3.tl:789 1012870111523543910, r3_new_leaf 607722066905767380, r3_setval 405148044603566390
+r3_branch_msg	store/r3.tl:1611	ins 4903	cyc 7226	top loop store/r3.tl:1616 4208, r3_shw 2358, r3_wrap 262
+r3_leaf_msg	store/r3.tl:1552	ins 1986	cyc 2587	top loop store/r3.tl:1599 616, r3_shw 393, r3_nib 368
+r3_ext_msg	store/r3.tl:1649	ins 2893914604333438	cyc 1020698634346219	top r3_hp 2893914604331154, r3_putref 1782, r3_wrap 262
+r3_collect	store/r3.tl:1812	ins 560	cyc 1030	top r3_shw 393
+r3_collect_run	store/r3.tl:1823	ins 19377684526	cyc 31091075335	top loop store/r3.tl:1825 19377684480, r3_shw 16483614720, loop store/r3.tl:1903 15233712128
+r3_collect_rb	store/r3.tl:2096	ins 9979	cyc 17940	top loop store/r3.tl:2099 9248, r3_collect 8960, r3_shw 524
+r3_acct_enc	store/r3.tl:2461	ins 14469573021535945	cyc 5103493171489073	top rlp_copy_s 11575658417225892, rlp_put_uint_be_s 2893914604307557, r3_shw 786
+rcw_cls	node/propose.tl:1929	unbounded: recursion through enc_field	cyc -	top -	roots: ec_recover, ec_wnaf, enc_field, enc_tx, hd_eq, k6_adds, k6_pdbl, k6_pjadd, k6_pmadd, k6_rtab, k6_scinv, k6_shamir, +11 more
+ak_fill	node/admok.tl:67	unbounded: loop node/rlp.tl:267	cyc -	top -	roots: mem_copy
+pp_xseal	node/pipe.tl:230	unbounded: loop node/propose.tl:426	cyc -	top -	roots: b2f_jit_run, b2f_rounds, bj_cpuid7_ebx, blake2f, bnj_add, bnj_conj12, bnj_cpuid7_ebx, bnj_cyc, bnj_f12inv, bnj_f12mul, bnj_f2add, bnj_f2inv, +233 more
+pp_xblock	node/pipe.tl:242	unbounded: loop node/propose.tl:426	cyc -	top -	roots: mem_copy, pr_hdr, pr_u64
+pp_xpropose	node/pipe.tl:243	unbounded: loop node/state_disk3.tl:227	cyc -	top -	roots: b2f_jit_run, b2f_rounds, bj_cpuid7_ebx, blake2f, bnj_add, bnj_conj12, bnj_cpuid7_ebx, bnj_cyc, bnj_f12inv, bnj_f12mul, bnj_f2add, bnj_f2inv, +246 more
+pp_xenv	node/pipe.tl:244	unbounded: loop node/import.tl:3540	cyc -	top -	roots: imp_env, imp_px_getenv
+pp_xhist	node/pipe.tl:245	unbounded: loop node/state_disk3.tl:227	cyc -	top -	roots: d3_env_read, d3h_wait, d3r_sfind, d3x_drain, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, pf_fs_find, r3_put_leaves, +6 more
+pp_xroot	node/pipe.tl:264	unbounded: past 2^62 in v2_load_chain	cyc -	top -	roots: d3_env_read, d3s_bk_copy, d3s_give, d3x_drain, d3x_room, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, pf_fs_find, +21 more
+pp_xbytes	node/pipe.tl:270	ins 26	cyc 79	top -
+pp_xbuf	node/pipe.tl:277	unbounded: loop node/rlp.tl:267	cyc -	top -	roots: mem_copy
+pp_r	node/pipe.tl:289	ins 16	cyc 7	top -
+pp_prec	node/pipe.tl:297	unbounded: loop node/rlp.tl:267	cyc -	top -	roots: mem_copy
+pp_psel	node/pipe.tl:325	ins 720942	cyc 272647	top loop node/pipe.tl:335 720896
+pp_keep	node/pipe.tl:352	unbounded: loop node/rlp.tl:267	cyc -	top -	roots: mem_copy
+pp_reparent	node/pipe.tl:377	unbounded: loop node/rlp.tl:267	cyc -	top -	roots: mem_copy
+pp_park	node/pipe.tl:402	ins 15	cyc 6	top -
+pp_unpark	node/pipe.tl:403	ins 17	cyc 6	top -
+pp_slot	node/pipe.tl:406	ins 16	cyc 7	top -
+pp_exec	node/pipe.tl:418	unbounded: loop node/rlp.tl:267	cyc -	top -	roots: b2f_jit_run, b2f_rounds, bj_cpuid7_ebx, blake2f, bnj_add, bnj_conj12, bnj_cpuid7_ebx, bnj_cyc, bnj_f12inv, bnj_f12mul, bnj_f2add, bnj_f2inv, +246 more
+pp_capn	node/pipe.tl:465	ins 24	cyc 8	top -
+pp_pend_ms	node/pipe.tl:470	ins 26	cyc 10	top -
+pp_pend_full	node/pipe.tl:479	ins 26	cyc 10	top -
+pp_rxk	node/pipe.tl:543	ins 11	cyc 4	top -
+pp_seal	node/pipe.tl:579	unbounded: loop node/rlp.tl:267	cyc -	top -	roots: d3_env_read, d3r_undo_to, d3s_cap_slot, d3x_drain, dec_field, dec_field_strict, dec_listof, dec_struct, dec_tx, enc_field, enc_len, enc_put, +27 more
+pp_done	node/pipe.tl:629	ins 191	cyc 72	top loop node/pipe.tl:637 120
+pp_fix	node/pipe.tl:648	unbounded: loop node/state_disk3.tl:227	cyc -	top -	roots: d3_env_read, d3h_wait, d3r_sfind, d3x_drain, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, pf_fs_find, r3_put_leaves, +6 more
+pp_fits	node/pipe.tl:657	unbounded: loop node/state_disk3.tl:227	cyc -	top -	roots: d3_env_read, keccak256_jit, keccak_permute_jit
+pp_drop_x	node/pipe.tl:673	unbounded: loop node/state_disk3.tl:227	cyc -	top -	roots: d3_env_read, d3r_undo_to, d3s_cap_slot, d3x_drain, dec_field, dec_field_strict, dec_listof, dec_struct, dec_tx, enc_field, enc_len, enc_put, +25 more
+pp_drop_p	node/pipe.tl:678	unbounded: loop node/state_disk3.tl:227	cyc -	top -	roots: d3_env_read, d3r_undo_to, d3s_cap_slot, d3x_drain, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2_load_chain, +5 more
+pp_rx_rename	node/pipe.tl:693	unbounded: loop node/rlp.tl:267	cyc -	top -	roots: mem_copy
+pp_hx	node/pipe.tl:708	unbounded: loop node/rlp.tl:267	cyc -	top -	roots: mem_copy
+pp_hx_arm	node/pipe.tl:738	unbounded: loop node/rlp.tl:267	cyc -	top -	roots: mem_copy
+pp_vt_forget	node/pipe.tl:767	ins 3178275806821	cyc 1110850344159	top vt_find 3178275806742
+pp_bh_chain	node/pipe.tl:785	ins 744556048464937970	cyc 4611686018427387904	top rlp_copy_s 743736053306763561, loop node/pipe.tl:794 740842138702486784, vt_path 816816882337839
+pp_next_ts	node/pipe.tl:806	ins 95	cyc 174	top -
+pp_init	node/pipe.tl:817	unbounded: loop node/import.tl:3540	cyc -	top -	roots: imp_env, imp_px_getenv
+pp_flush	node/pipe.tl:829	unbounded: loop node/state_disk3.tl:227	cyc -	top -	roots: d3_env_read, d3r_undo_to, d3s_cap_slot, d3x_drain, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2_load_chain, +5 more
+pp_propose	node/pipe.tl:839	unbounded: loop node/import.tl:3540	cyc -	top -	roots: b2f_jit_run, b2f_rounds, bj_cpuid7_ebx, blake2f, bnj_add, bnj_conj12, bnj_cpuid7_ebx, bnj_cyc, bnj_f12inv, bnj_f12mul, bnj_f2add, bnj_f2inv, +247 more
+pp_propose1	node/pipe.tl:853	unbounded: loop node/state_disk3.tl:227	cyc -	top -	roots: b2f_jit_run, b2f_rounds, bj_cpuid7_ebx, blake2f, bnj_add, bnj_conj12, bnj_cpuid7_ebx, bnj_cyc, bnj_f12inv, bnj_f12mul, bnj_f2add, bnj_f2inv, +247 more
+pp_fresh	node/pipe.tl:879	unbounded: loop node/rlp.tl:267	cyc -	top -	roots: b2f_jit_run, b2f_rounds, bj_cpuid7_ebx, blake2f, bnj_add, bnj_conj12, bnj_cpuid7_ebx, bnj_cyc, bnj_f12inv, bnj_f12mul, bnj_f2add, bnj_f2inv, +247 more
+pp_step	node/pipe.tl:901	unbounded: loop node/rlp.tl:267	cyc -	top -	roots: b2f_jit_run, b2f_rounds, bj_cpuid7_ebx, blake2f, bnj_add, bnj_conj12, bnj_cpuid7_ebx, bnj_cyc, bnj_f12inv, bnj_f12mul, bnj_f2add, bnj_f2inv, +246 more
+pp_redone	node/pipe.tl:975	unbounded: loop node/rlp.tl:267	cyc -	top -	roots: mem_copy
+v3t_halt	store/v3_rt.tl:221	ins 16	cyc 76	top -
+v3t_wof	store/v3_rt.tl:226	ins 87	cyc 310	top -
+v3t_wp	store/v3_rt.tl:237	ins 18	cyc 76	top -
+v3t_isown	store/v3_rt.tl:247	ins 46	cyc 155	top -
+v3t_own	store/v3_rt.tl:259	ins 9808631567605	cyc 22966210200657	top loop store/v3_rt.tl:263 7215545060608, loop rt.tl:41 7215545057280, put_num 2254857832202
+v3t_rdheld	store/v3_rt.tl:283	ins 46	cyc 155	top -
+v3t_rdhold_set	store/v3_rt.tl:295	ins 170	cyc 408	top pf_w64 101
+v3t_shm	store/v3_rt.tl:306	ins 82	cyc 240	top -
+v3t_madv_pop	store/v3_rt.tl:326	ins 54	cyc 91	top -
+v3t_populate	store/v3_rt.tl:341	ins 891289732	cyc 1416940866	top loop store/v3_rt.tl:364 891289600, v3t_w 623902720, v3t_r 157286400
+v3t_pow2	store/v3_rt.tl:373	ins 862	cyc 352	top loop store/v3_rt.tl:376 832
+v3t_init	store/v3_rt.tl:389	ins 7130320896	cyc 11335530887	top v3t_pop_init 7130318336, loop store/v3_rt.tl:376 1664, pf_w64 101
+v3t_pop_init	store/v3_rt.tl:452	ins 7130318336	cyc 11335527727	top v3t_ahead 3565159264, v3t_populate 3565158928, v3t_hd 34
+v3t_ahead1	store/v3_rt.tl:477	ins 891289778	cyc 1416940884	top v3t_populate 891289732
+v3t_ahead	store/v3_rt.tl:492	ins 3565159264	cyc 5667763865	top v3t_ahead1 3565159112
+v3t_a	store/v3_rt.tl:505	ins 44	cyc 156	top -
+v3t_s	store/v3_rt.tl:512	ins 44	cyc 156	top -
+v3t_av	store/v3_rt.tl:519	ins 44	cyc 156	top -
+v3t_sv	store/v3_rt.tl:526	ins 44	cyc 156	top -
+v3t_j	store/v3_rt.tl:533	ins 40	cyc 154	top -
+v3t_aixc	store/v3_rt.tl:540	ins 42	cyc 154	top -
+v3t_sixc	store/v3_rt.tl:547	ins 43	cyc 155	top -
+v3t_hd	store/v3_rt.tl:554	ins 34	cyc 151	top -
+v3t_r	store/v3_rt.tl:561	ins 30	cyc 82	top -
+v3t_w	store/v3_rt.tl:565	ins 119	cyc 182	top pf_w64 101
+v3t_cp32	store/v3_rt.tl:570	ins 95	cyc 104	top -
+v3t_z32	store/v3_rt.tl:581	ins 53	cyc 88	top -
+v3t_eq32	store/v3_rt.tl:593	ins 107	cyc 108	top -
+v3t_zero	store/v3_rt.tl:606	ins 42	cyc 15	top -
+v3t_spin	store/v3_rt.tl:616	ins 14000022	cyc 5410008	top loop store/v3_rt.tl:619 14000000
+v3t_sq_on	store/v3_rt.tl:629	ins 14000176	cyc 5410272	top loop store/v3_rt.tl:619 14000000, v3t_w 119
+v3t_sq_off	store/v3_rt.tl:638	ins 14000208	cyc 5410283	top loop store/v3_rt.tl:619 14000000, v3t_sq_put 154
+v3t_sq_put	store/v3_rt.tl:644	ins 154	cyc 194	top v3t_w 119
+v3t_fill_stamp	store/v3_rt.tl:651	ins 16	cyc 7	top -
+v3t_mix	store/v3_rt.tl:660	ins 26	cyc 11	top -
+v3t_ahash	store/v3_rt.tl:668	ins 57	cyc 24	top -
+v3t_shash	store/v3_rt.tl:675	ins 97	cyc 38	top -
+v3t_aeq	store/v3_rt.tl:686	ins 128	cyc 184	top -
+v3t_aset	store/v3_rt.tl:699	ins 117	cyc 180	top -
+v3t_cp20	store/v3_rt.tl:756	ins 42	cyc 16	top -
+v3t_amiss_holds	store/v3_rt.tl:766	ins 182	cyc 203	top -
+v3t_halt_full	store/v3_rt.tl:780	ins 15	cyc 75	top -
+v3t_anew	store/v3_rt.tl:785	ins 16630113370405	cyc 5738076308184	top loop store/pages.tl:175 14293651161088, loop store/pages.tl:171 2336462209024, v3t_w 119
+v3t_aslot	store/v3_rt.tl:810	ins 905969704	cyc 326484777	top loop store/v3_rt.tl:817 905969664
+v3t_afill	store/v3_rt.tl:830	ins 16635448526946	cyc 5742367251626	top v3t_anew 16630113370405, v3t_afind 4429185143, loop store/v3_rt.tl:817 905969664
+v3t_ahk	store/v3_rt.tl:869	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+v3t_aaddr	store/v3_rt.tl:879	ins 60	cyc 230	top -
+v3t_asrne	store/v3_rt.tl:883	ins 62	cyc 231	top -
+v3t_aset_srne	store/v3_rt.tl:889	ins 28000559	cyc 10820896	top v3t_sq_on 14000176, loop store/v3_rt.tl:619 14000000, v3t_sq_put 154
+v3t_anslots	store/v3_rt.tl:896	ins 62	cyc 231	top -
+v3t_smiss_holds	store/v3_rt.tl:962	ins 277	cyc 306	top -
+v3t_scell	store/v3_rt.tl:978	ins 7247757654	cyc 2611877455	top v3t_sslot 7247757352, v3t_smiss_holds 277
+v3t_snew	store/v3_rt.tl:985	ins 16630113370405	cyc 5738076308184	top loop store/pages.tl:175 14293651161088, loop store/pages.tl:171 2336462209024, v3t_w 119
+v3t_sslot	store/v3_rt.tl:1007	ins 7247757352	cyc 2611877140	top loop store/v3_rt.tl:1014 7247757312
+v3t_sfill	store/v3_rt.tl:1026	ins 16683263592998	cyc 5776403525782	top v3t_sfill1 16637361129415, v3t_sfind 45902463168, v3t_smiss_holds 277
+v3t_sfill_h	store/v3_rt.tl:1039	ins 16683263593263	cyc 5776403526291	top v3t_sfill1 16637361129415, v3t_sfind 45902463168, v3t_smiss_holds 277
+v3t_sfill1	store/v3_rt.tl:1055	ins 16637361129415	cyc 5740688187860	top v3t_snew 16630113370405, v3t_sslot 7247757352, v3t_w 476
+v3t_shs	store/v3_rt.tl:1078	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+v3t_scommitted	store/v3_rt.tl:1089	ins 125	cyc 253	top -
+v3t_sslot32	store/v3_rt.tl:1093	ins 60	cyc 230	top -
+v3t_sacct	store/v3_rt.tl:1097	ins 62	cyc 231	top -
+v3t_stamp	store/v3_rt.tl:1103	ins 387	cyc 832	top v3t_w 238
+v3t_stamp_new	store/v3_rt.tl:1120	ins 15	cyc 6	top -
+v3t_onp	store/v3_rt.tl:1131	ins 13	cyc 5	top -
+v3t_avis	store/v3_rt.tl:1136	ins 87434	cyc 318974	top loop store/v3_rt.tl:1139 87360
+v3t_svis	store/v3_rt.tl:1151	ins 87434	cyc 318974	top loop store/v3_rt.tl:1154 87360
+v3t_awipe	store/v3_rt.tl:1167	ins 123839	cyc 475663	top loop store/v3_rt.tl:1173 123760
+v3t_aget	store/v3_rt.tl:1188	ins 88709	cyc 321160	top v3t_avis 87434, v3t_w 595
+v3t_aexists	store/v3_rt.tl:1210	ins 87563	cyc 319435	top v3t_avis 87434
+v3t_sget	store/v3_rt.tl:1219	ins 211907	cyc 796039	top v3t_awipe 123839, v3t_svis 87434, v3t_w 119
+v3t_avnew	store/v3_rt.tl:1238	ins 16630113370243	cyc 5738076307848	top loop store/pages.tl:175 14293651161088, loop store/pages.tl:171 2336462209024
+v3t_svnew	store/v3_rt.tl:1254	ins 16630113370243	cyc 5738076307848	top loop store/pages.tl:175 14293651161088, loop store/pages.tl:171 2336462209024
+v3t_avfree1	store/v3_rt.tl:1270	ins 338	cyc 607	top v3t_w 238
+v3t_svfree1	store/v3_rt.tl:1282	ins 313	cyc 529	top v3t_w 238
+v3t_aunlink	store/v3_rt.tl:1292	ins 209312	cyc 649559	top loop store/v3_rt.tl:1300 209040, v3t_w 119
+v3t_sunlink	store/v3_rt.tl:1313	ins 209312	cyc 649559	top loop store/v3_rt.tl:1321 209040, v3t_w 119
+v3t_jpush	store/v3_rt.tl:1340	ins 56	cyc 229	top -
+v3t_aown	store/v3_rt.tl:1352	ins 16630113461741	cyc 5738076634097	top v3t_avnew 16630113370243, v3t_aown_fill 89784, v3t_w 1071
+v3t_aown_fill	store/v3_rt.tl:1386	ins 89784	cyc 322863	top v3t_aget 88709, v3t_w 714
+v3t_sown	store/v3_rt.tl:1402	ins 16630113371905	cyc 5738076311149	top v3t_svnew 16630113370243, v3t_w 1190
+v3t_aput	store/v3_rt.tl:1435	ins 16630113462418	cyc 5738076635101	top v3t_aown 16630113461741, v3t_w 357
+v3t_akill	store/v3_rt.tl:1451	ins 16630113462497	cyc 5738076635337	top v3t_aown 16630113461741, v3t_w 476
+v3t_sput	store/v3_rt.tl:1472	ins 16630113372174	cyc 5738076311592	top v3t_sown 16630113371905, v3t_w 119
+v3t_checkpoint	store/v3_rt.tl:1481	ins 11	cyc 4	top -
+v3t_undo	store/v3_rt.tl:1486	ins 2609	cyc 5644	top v3t_undo_a 891, v3t_undo_av 702, v3t_undo_sv 654
+v3t_undo_a	store/v3_rt.tl:1514	ins 891	cyc 1566	top v3t_w 476
+v3t_undo_av	store/v3_rt.tl:1536	ins 702	cyc 1706	top v3t_avfree1 338, v3t_w 119
+v3t_undo_sv	store/v3_rt.tl:1551	ins 654	cyc 1550	top v3t_svfree1 313, v3t_w 119
+v3t_revert	store/v3_rt.tl:1564	ins 22254977061	cyc 48634884274	top loop store/v3_rt.tl:1569 22254977024, v3t_undo 21885878272
+v3t_open_slot	store/v3_rt.tl:1579	ins 11	cyc 4	top -
+v3t_tip_slot	store/v3_rt.tl:1583	ins 11	cyc 4	top -
+v3t_veil	store/v3_rt.tl:1592	ins 23	cyc 9	top -
+v3t_onpath	store/v3_rt.tl:1601	ins 17	cyc 7	top -
+v3t_par	store/v3_rt.tl:1608	ins 21	cyc 78	top -
+v3t_state	store/v3_rt.tl:1615	ins 17	cyc 7	top -
+v3t_position	store/v3_rt.tl:1624	ins 32282	cyc 83534	top loop store/v3_rt.tl:1637 20800, loop store/v3_rt.tl:1630 11440
+v3t_begin	store/v3_rt.tl:1651	ins 6291	cyc 2252	top loop store/v3_rt.tl:1656 6240
+v3t_seal	store/v3_rt.tl:1676	ins 25	cyc 9	top -
+v3t_free_versions	store/v3_rt.tl:1689	ins 17592253153343	cyc 54560304188714	top loop store/v3_rt.tl:1705 14073466978304, v3t_sunlink 14046690541568, loop store/v3_rt.tl:1695 3518786174976
+v3t_free_slot	store/v3_rt.tl:1721	ins 17592253153377	cyc 54560304188795	top v3t_free_versions 17592253153343
+v3t_abort	store/v3_rt.tl:1733	ins 17592253153388	cyc 54560304188799	top v3t_free_versions 17592253153343
+v3t_under	store/v3_rt.tl:1744	ins 13543	cyc 5115	top loop store/v3_rt.tl:1747 13520
+v3t_drop	store/v3_rt.tl:1759	ins 18295943293636427	cyc 4611686018427387904	top loop store/v3_rt.tl:1776 18295943279505840, v3t_free_versions 18295943279476720, loop store/v3_rt.tl:1768 14084720
+v3t_commit1	store/v3_rt.tl:1791	unbounded: past 2^62 in v3t_collapse_a	cyc -	top -	roots: v3t_collapse_a
+v3t_collapse_a	store/v3_rt.tl:1842	unbounded: past 2^62 in v3t_collapse_a	cyc -	top -	roots: v3t_collapse_a
+v3t_collapse_s	store/v3_rt.tl:1871	ins 3764875855659046	cyc 1478937640047755	top loop store/v3_rt.tl:1874 3764875855659008, v3t_sq_on 1879071814320128, loop store/v3_rt.tl:619 1879048192000000
+v3t_awipe_in	store/v3_rt.tl:1900	ins 99915	cyc 395758	top loop store/v3_rt.tl:1903 99840
+v3t_wipe_scan	store/v3_rt.tl:1915	ins 3758163062210359	cyc 1408070029625341	top loop store/v3_rt.tl:1918 3758163062210319, v3t_sq_on 1879071800319952, loop store/v3_rt.tl:619 1879048178000000
+v3t_ov_alist	store/v3_rt.tl:1932	ins 17	cyc 7	top -
+v3t_ov_slist	store/v3_rt.tl:1939	ins 17	cyc 7	top -
+v3t_ov_wipes	store/v3_rt.tl:1946	ins 17	cyc 7	top -
+v3t_ov_count	store/v3_rt.tl:1953	ins 23	cyc 9	top -
+v3t_av_next	store/v3_rt.tl:1960	ins 62	cyc 231	top -
+v3t_av_ent	store/v3_rt.tl:1964	ins 62	cyc 231	top -
+v3t_sv_next	store/v3_rt.tl:1968	ins 62	cyc 231	top -
+v3t_sv_ent	store/v3_rt.tl:1972	ins 62	cyc 231	top -
+v3t_ix_del	store/v3_rt.tl:1980	ins 3758284288819616	cyc 1541314901653120	top loop store/v3_rt.tl:2011 3758246976290816, loop store/v3_rt.tl:619 3758096384000000, v3t_ixw 90194313552
+v3t_ixr	store/v3_rt.tl:2038	ins 114	cyc 456	top -
+v3t_ixw	store/v3_rt.tl:2045	ins 336	cyc 676	top v3t_w 238
+v3t_evict_lim	store/v3_rt.tl:2063	ins 165	cyc 337	top v3t_w 119
+v3t_evmark	store/v3_rt.tl:2071	ins 167	cyc 338	top v3t_w 119
+v3t_evict	store/v3_rt.tl:2076	unbounded: past 2^62 in v3t_evict_ss	cyc -	top -	roots: v3t_evict_aa, v3t_evict_ss
+v3t_evict_ss	store/v3_rt.tl:2090	unbounded: past 2^62 in v3t_evict_ss	cyc -	top -	roots: v3t_evict_ss
+v3t_evict_aa	store/v3_rt.tl:2106	unbounded: past 2^62 in v3t_evict_aa	cyc -	top -	roots: v3t_evict_aa
+v3t_evict_s1	store/v3_rt.tl:2124	ins 3758284288820386	cyc 1541314901654573	top v3t_ix_del 3758284288819616, v3t_w 357, v3t_sq_put 154
+v3t_evict_a1	store/v3_rt.tl:2150	ins 3758284288820197	cyc 1541314901654160	top v3t_ix_del 3758284288819616, v3t_w 238, v3t_sq_put 154
+v3t_store_ahead	store/v3_rt.tl:2177	ins 183	cyc 343	top v3t_store_set 165
+v3t_store_set	store/v3_rt.tl:2181	ins 165	cyc 337	top v3t_w 119
+v3t_bwarm	store/v3_rt.tl:2206	ins 4211	cyc 4928	top loop store/v3_rt.tl:2209 2336, loop store/v3_rt.tl:2232 1040, loop store/v3_rt.tl:2220 784
+v3t_shome	store/v3_rt.tl:2252	ins 146	cyc 56	top v3t_shash 97, v3t_shome_h 31
+v3t_shome_h	store/v3_rt.tl:2257	ins 31	cyc 12	top -
+v3t_ahome_h	store/v3_rt.tl:2264	ins 31	cyc 12	top -
+v3t_swent	store/v3_rt.tl:2271	ins 42	cyc 16	top -
+v3t_rd_epoch	store/v3_rt.tl:2362	ins 52	cyc 226	top -
+v3t_rd_miss_ok	store/v3_rt.tl:2370	ins 63	cyc 230	top -
+v3t_rd_a	store/v3_rt.tl:2385	ins 469791005474904	cyc 170515504593671	top loop store/v3_rt.tl:2390 469791005474816, loop store/v3_rt.tl:619 469762048000000, v3t_rd_end 1342177280
+v3t_rd_s	store/v3_rt.tl:2417	ins 3758229259550861	cyc 1452487059125098	top loop store/v3_rt.tl:2422 3758229259550720, loop store/v3_rt.tl:619 3758096384000000, v3t_rd_end 10737418240
+v3t_rd_end	store/v3_rt.tl:2445	ins 40	cyc 15	top -
+v3t_rd_evseq	store/v3_rt.tl:2473	ins 10400000086	cyc 31411000307	top loop store/v3_rt.tl:2476 10400000000, v3t_rd_nap 4800000000
+v3t_rd_nap	store/v3_rt.tl:2487	ins 48	cyc 87	top -
+v3t_rd_lag_ok	store/v3_rt.tl:2499	ins 205	cyc 696	top v3t_rd_lag_need 123
+v3t_rd_lag_need	store/v3_rt.tl:2517	ins 123	cyc 458	top -
+v3t_budget	store/v3_rt.tl:2533	ins 16	cyc 7	top -
+v3t_smax	store/v3_rt.tl:2541	ins 11	cyc 4	top -
+v3t_stat	store/v3_rt.tl:2547	ins 40	cyc 16	top -
+r3_halt	store/r3.tl:215	ins 168	cyc 338	top r3_shw 131
+r3_wp	store/r3.tl:243	ins 20	cyc 77	top -
+r3_isprod	store/r3.tl:252	ins 49	cyc 156	top -
+r3_prod_set	store/r3.tl:262	ins 215	cyc 564	top pf_w64 101
+r3_prod	store/r3.tl:271	ins 14318347232470	cyc 33525387305015	top put_num 6764573496606, loop store/r3.tl:275 5411658795456, loop rt.tl:41 5411658792960
+r3_sh	store/r3.tl:296	ins 20	cyc 77	top -
+r3_shr	store/r3.tl:303	ins 38	cyc 154	top -
+r3_shw	store/r3.tl:307	ins 131	cyc 255	top pf_w64 101
+r3_g	store/r3.tl:312	ins 186	cyc 344	top r3_shw 131
+r3_s	store/r3.tl:319	ins 189	cyc 346	top r3_shw 131
+r3_kind	store/r3.tl:327	ins 187	cyc 344	top r3_shw 131
+r3_isleaf	store/r3.tl:331	ins 195	cyc 347	top r3_shw 131
+r3_hf	store/r3.tl:340	ins 197	cyc 348	top r3_shw 131
+r3_hset	store/r3.tl:347	ins 388	cyc 692	top r3_shw 262
+r3_dirty	store/r3.tl:356	ins 188	cyc 344	top r3_shw 131
+r3_rdepth	store/r3.tl:360	ins 188	cyc 344	top r3_shw 131
+r3_b	store/r3.tl:364	ins 188	cyc 344	top r3_shw 131
+r3_rlen	store/r3.tl:368	ins 188	cyc 344	top r3_shw 131
+r3_erlen	store/r3.tl:372	ins 188	cyc 344	top r3_shw 131
+r3_vlen	store/r3.tl:376	ins 188	cyc 344	top r3_shw 131
+r3_nib	store/r3.tl:381	ins 368	cyc 685	top r3_shw 262
+r3_knib	store/r3.tl:389	ins 194	cyc 347	top r3_shw 131
+r3_clzn	store/r3.tl:397	ins 41	cyc 16	top -
+r3_lcpk	store/r3.tl:422	ins 932	cyc 1439	top loop store/r3.tl:424 904, r3_shw 524
+r3_lcpn	store/r3.tl:434	ins 1627	cyc 2792	top loop store/r3.tl:436 1596, r3_shw 1048
+r3_keq	store/r3.tl:446	ins 738	cyc 1369	top r3_shw 524
+r3_kload	store/r3.tl:454	ins 91	cyc 34	top -
+r3_kstore	store/r3.tl:470	ins 1107	cyc 2053	top loop store/r3.tl:472 1076, r3_shw 524
+r3_kset	store/r3.tl:479	ins 766	cyc 1379	top loop store/r3.tl:481 740, r3_shw 524
+r3_kcopy	store/r3.tl:488	ins 1461	cyc 2732	top loop store/r3.tl:490 1432, r3_shw 1048
+r3_bo	store/r3.tl:498	ins 182	cyc 343	top r3_shw 131
+r3_ident	store/r3.tl:505	ins 12	cyc 5	top -
+r3_pool	store/r3.tl:509	ins 12	cyc 5	top -
+r3_nd	store/r3.tl:516	ins 203	cyc 419	top r3_shw 131
+r3_alloc	store/r3.tl:522	ins 4936	cyc 3084	top loop store/r3.tl:565 4096, r3_shw 1048
+r3_kunits	store/r3.tl:573	ins 24	cyc 10	top -
+r3_units	store/r3.tl:586	ins 203	cyc 349	top r3_shw 131
+r3_free	store/r3.tl:590	ins 584	cyc 1038	top r3_shw 786
+r3_new	store/r3.tl:614	ins 5150	cyc 3437	top r3_alloc 4936, r3_shw 131
+r3_new_leaf	store/r3.tl:621	ins 2893914604313178	cyc 1020698634303237	top rlp_copy_s 2893914604306473, r3_new 5150, r3_shw 786
+r3_veq	store/r3.tl:638	ins 1795	cyc 2781	top loop store/r3.tl:647 1386, r3_shw 262
+r3_setval	store/r3.tl:663	ins 5787829208622377	cyc 2041397268605116	top r3_new_leaf 2893914604313178, rlp_copy_s 2893914604306473, r3_shw 917
+r3_new_branch	store/r3.tl:686	ins 6314	cyc 5511	top r3_new 5150, loop store/r3.tl:481 740, r3_shw 524
+r3_child	store/r3.tl:693	ins 349	cyc 680	top r3_shw 262
+r3_setchild	store/r3.tl:700	ins 352	cyc 681	top r3_shw 262
+r3_markc	store/r3.tl:707	ins 379	cyc 689	top r3_shw 262
+r3_mark	store/r3.tl:725	ins 17824	cyc 31124	top loop store/r3.tl:727 17784, r3_shw 9432
+r3_push	store/r3.tl:744	ins 198	cyc 348	top r3_shw 131
+r3_cloc	store/r3.tl:757	ins 183	cyc 343	top r3_shw 131
+r3_wget	store/r3.tl:764	ins 179	cyc 341	top r3_shw 131
+r3_wset	store/r3.tl:771	ins 182	cyc 343	top r3_shw 131
+r3_heat	store/r3.tl:887	ins 258	cyc 438	top r3_shw 131
+r3_written	store/r3.tl:924	ins 71666	cyc 124973	top r3_mark 71296, r3_heat 258
+r3_hot_mark_all	store/r3.tl:955	ins 374231531552	cyc 656589644115	top loop store/r3.tl:958 374231531520, r3_walk_mark 374215802880
+r3_walk_mark	store/r3.tl:975	ins 1427520	cyc 2504670	top loop store/r3.tl:982 1426950, loop store/r3.tl:727 1244880, r3_shw 743163
+r3_hot	store/r3.tl:1012	ins 30	cyc 11	top -
+r3_only	store/r3.tl:1022	ins 5602	cyc 10845	top loop store/r3.tl:1026 5568, r3_shw 4192
+r3_walk_del	store/r3.tl:1041	ins 4453553	cyc 7907819	top loop store/r3.tl:1049 4452980, loop store/r3.tl:727 3734640, r3_shw 2402933
+r3_walk_get	store/r3.tl:1111	ins 190433	cyc 339504	top loop store/r3.tl:1115 190050, r3_shw 91962, loop store/r3.tl:424 63280
+r3_rb_okb	store/r3.tl:1147	ins 1124	cyc 2059	top r3_kstore 1107
+r3_st	store/r3.tl:1153	ins 16	cyc 7	top -
+r3_from_sum	store/r3.tl:1161	ins 8681743812933710	cyc 3062095902905139	top rlp_copy_s 5787829208612946, r3_new_leaf 2893914604313178, r3_new 5150
+r3_put_leaves	store/r3.tl:1194	unbounded: past 2^62 in r3_put_leaves	cyc -	top -	roots: r3_put_leaves
+r3_prefix_kb	store/r3.tl:1217	ins 1173	cyc 2077	top r3_kstore 1107, loop store/r3.tl:1220 392
+r3_save	store/r3.tl:1244	ins 2893914604306588	cyc 1020698634297077	top rlp_copy_s 2893914604306473, loop store/r3.tl:1246 48
+r3_restore	store/r3.tl:1254	ins 2893914604306588	cyc 1020698634297077	top rlp_copy_s 2893914604306473, loop store/r3.tl:1256 48
+r3_load_slot	store/r3.tl:1265	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_reveal	store/r3.tl:1288	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_need_slot	store/r3.tl:1319	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_put	store/r3.tl:1330	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_del	store/r3.tl:1344	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_get	store/r3.tl:1358	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_free_tree	store/r3.tl:1377	ins 7050068557299759	cyc 13451953019792935	top loop store/r3.tl:1385 7050068557299712, loop store/r3.tl:1392 6192449487634432, r3_shw 4753188766875648
+r3_hp	store/r3.tl:1426	ins 2893914604331154	cyc 1020698634342151	top rlp_put_bytes_s 2893914604307148, loop store/r3.tl:1443 23392, r3_shw 16899
+r3_putref	store/r3.tl:1454	ins 1782	cyc 3265	top r3_shw 917, pf_w64 505
+r3_crb	store/r3.tl:1468	ins 353	cyc 681	top r3_shw 262
+r3_crl	store/r3.tl:1476	ins 387	cyc 764	top r3_crb 353
+r3_putcref	store/r3.tl:1482	ins 632	cyc 1196	top r3_crb 353, r3_shw 131
+r3_setcref	store/r3.tl:1498	ins 2893914604307085	cyc 1020698634298156	top rlp_copy_s 2893914604306473, r3_crb 353, r3_shw 131
+r3_setcref_h	store/r3.tl:1509	ins 459	cyc 857	top r3_crb 353
+r3_wrap	store/r3.tl:1525	ins 262	cyc 439	top r3_shw 131
+r3_q	store/r3.tl:1664	ins 228	cyc 358	top r3_shw 131
+r3_qrun	store/r3.tl:1683	unbounded: loop crypto/keccak.tl:273	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit
+r3_jleaf	store/r3.tl:1757	ins 212	cyc 353	top r3_shw 131
+r3_jbranch	store/r3.tl:1769	ins 214	cyc 354	top r3_shw 131
+r3_pf	store/r3.tl:1789	ins 39	cyc 12	top -
+r3_qpush	store/r3.tl:1798	ins 204	cyc 350	top r3_shw 131
+r3_bown	store/r3.tl:1926	unbounded: loop crypto/keccak.tl:273	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit
+r3_beref	store/r3.tl:1960	unbounded: loop crypto/keccak.tl:273	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit
+r3_run_jobs	store/r3.tl:2007	unbounded: loop crypto/keccak.tl:273	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit
+r3_summary	store/r3.tl:2125	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+r3_combine	store/r3.tl:2160	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+r3_dhash	store/r3.tl:2222	ins 52	cyc 18	top -
+r3_oeq	store/r3.tl:2228	ins 738	cyc 1369	top r3_shw 524
+r3_owner	store/r3.tl:2240	ins 1595939497	cyc 2885708436	top r3_owner_slow 1595939227, r3_shw 131
+r3_owner_slow	store/r3.tl:2255	ins 1595939227	cyc 2885707995	top loop store/r3.tl:2258 1595932672, r3_oeq 1547698176, r3_new 5150
+r3_wof	store/r3.tl:2286	ins 20	cyc 8	top -
+r3_mine	store/r3.tl:2291	ins 448	cyc 168	top loop store/r3.tl:2294 432
+r3_touch	store/r3.tl:2312	ins 741	cyc 1439	top r3_shw 524
+r3_pend	store/r3.tl:2328	ins 733	cyc 1367	top r3_shw 524
+r3_uval	store/r3.tl:2345	ins 2893914604306787	cyc 1020698634297149	top rlp_copy_s 2893914604306473, loop store/r3.tl:2348 212
+r3_apply_slot	store/r3.tl:2371	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_rec_copy	store/r3.tl:2377	ins 2893914604306530	cyc 1020698634297057	top rlp_copy_s 2893914604306473
+r3_apply_slot_at	store/r3.tl:2382	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_apply_del	store/r3.tl:2397	ins 112801098512758448	cyc 4611686018427387904	top loop store/r3.tl:2403 112801096916807120, r3_free_tree 112801096916796144, r3_owner 1595939497
+r3_cache	store/r3.tl:2431	ins 5658	cyc 4447	top r3_alloc 4936, r3_shw 524
+r3_apply_acct	store/r3.tl:2443	ins 5787830804559530	cyc 2041400154309535	top rlp_copy_s 5787829208612946, r3_owner 1595939497, r3_alloc 4936
+r3_sroot_off	store/r3.tl:2490	ins 1462	cyc 3010	top r3_shw 1048, loop store/r3.tl:2504 706
+r3_cache_load	store/r3.tl:2528	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_cache_put	store/r3.tl:2552	ins 5787829208613798	cyc 2041397268595622	top rlp_copy_s 5787829208612946, r3_shw 524
+r3_cache_root	store/r3.tl:2569	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+r3_xoff	store/r3.tl:2588	ins 25	cyc 10	top -
+r3_phase1	store/r3.tl:2593	unbounded: loop crypto/keccak.tl:273	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_sroot_clear	store/r3.tl:2642	ins 9877	cyc 23364	top loop store/r3.tl:2644 9856
+r3_soff	store/r3.tl:2655	ins 25	cyc 10	top -
+r3_sroot_out	store/r3.tl:2662	ins 2893914604307991	cyc 1020698634299928	top rlp_copy_s 2893914604306473, r3_kstore 1107, r3_shw 262
+r3_sroot_n	store/r3.tl:2677	ins 2109	cyc 7361	top loop store/r3.tl:2680 2080
+r3_sroot_get	store/r3.tl:2694	ins 92605267337810149	cyc 32662356297510627	top loop store/r3.tl:2697 92605267337810112, rlp_copy_s 92605267337807136
+r3_bk_depth	store/r3.tl:2741	ins 63835	cyc 43213	top r3p_depth 62334, r3_kstore 1107, r3_shw 262
+r3_bm_h	store/r3.tl:2755	ins 40	cyc 15	top -
+r3_bm_get	store/r3.tl:2763	ins 128573	cyc 85531	top r3p_cnt 124370, loop store/r3.tl:2766 1792, r3_prefix_kb 1173
+r3_bk_note	store/r3.tl:2791	ins 192521	cyc 128783	top r3_bm_get 128573, r3_bk_depth 63835
+r3_bk_sum	store/r3.tl:2823	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_bk_kind	store/r3.tl:2915	ins 26	cyc 10	top -
+r3_boff	store/r3.tl:2924	ins 25	cyc 10	top -
+r3_bk_export	store/r3.tl:2931	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_bk_reset	store/r3.tl:2981	ins 396361939	cyc 721179467	top loop store/r3.tl:2991 387973120, r3_shw 274727043, loop store/r3.tl:2983 8388608
+r3_bk_clear	store/r3.tl:3003	ins 9877	cyc 23364	top loop store/r3.tl:3005 9856
+r3_bk_n	store/r3.tl:3018	ins 2109	cyc 7361	top loop store/r3.tl:3021 2080
+r3_bk_get	store/r3.tl:3033	ins 46302633668905640	cyc 16331178148756624	top loop store/r3.tl:3036 46302633668905600, rlp_copy_s 46302633668903568
+r3_phase2	store/r3.tl:3052	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_wait_all	store/r3.tl:3178	ins 16976459532862259	cyc 36654023310985028	top loop store/r3.tl:3180 16976459532862224, loop store/r3.tl:3183 16976459532861440, loop store/r3.tl:3193 13229323905400832
+r3_close_p1	store/r3.tl:3222	unbounded: loop crypto/keccak.tl:273	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_close_bar	store/r3.tl:3233	ins 16976459532862335	cyc 36654023310985126	top r3_wait_all 16976459532862259
+r3_close_p2	store/r3.tl:3243	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_close_end	store/r3.tl:3253	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+r3_close_w	store/r3.tl:3289	unbounded: loop crypto/keccak.tl:273	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_owner_find	store/r3.tl:3315	ins 46316	cyc 87660	top loop store/r3.tl:3327 46016, r3_shw 33667
+r3_wk_start	store/r3.tl:3339	ins 46691	cyc 88208	top r3_owner_find 46316, r3_shw 131
+r3_wk_step	store/r3.tl:3367	ins 306	cyc 452	top r3_shw 131
+r3_wk_all	store/r3.tl:3391	ins 1760	cyc 1671	top loop store/r3.tl:3394 1728
+r3_drain	store/r3.tl:3422	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_wsetup	store/r3.tl:3522	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_wmain	store/r3.tl:3557	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_start	store/r3.tl:3594	unbounded: loop crypto/jit_map.tl:80	cyc -	top -	roots: jm_env_read, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, kj8_ctl, kj_ctl, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, +1 more
+r3_respawn	store/r3.tl:3608	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_config_ahead	store/r3.tl:3682	ins 20	cyc 8	top -
+r3_config_hot	store/r3.tl:3693	ins 18	cyc 7	top -
+r3_config	store/r3.tl:3698	ins 21	cyc 9	top -
+r3_slot_at	store/r3.tl:3708	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_publish	store/r3.tl:3735	ins 168	cyc 268	top r3_shw 131
+r3_slot	store/r3.tl:3746	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_acct	store/r3.tl:3759	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_delacct	store/r3.tl:3778	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_warm_add	store/r3.tl:3819	ins 349	cyc 609	top loop store/r3.tl:3827 156, r3_shw 131
+r3_warm_hash	store/r3.tl:3836	unbounded: loop crypto/keccak.tl:273	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit
+r3_warm_step	store/r3.tl:3845	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_warm	store/r3.tl:3906	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_warm_wait	store/r3.tl:3928	ins 99400001693	cyc 298216005094	top loop store/r3.tl:3931 99400000000, r3_warm_done 81100001622
+r3_warm_done	store/r3.tl:3942	ins 811	cyc 2499	top loop store/r3.tl:3947 784
+r3_close	store/r3.tl:3957	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+r3_ready	store/r3.tl:3985	ins 50	cyc 157	top -
+r3p_line	store/r3.tl:4006	ins 65841848711038	cyc 154163985741619	top put_num 60881161469454, loop store/r3.tl:4012 57724360515232, loop rt.tl:41 3607772528640
+r3_root	store/r3.tl:4051	ins 4780547708614904	cyc 6007864935975169	top rlp_copy_s 2893914604306473, r3_wait_p3 1820791255597116, r3p_line 65841848711038
+r3_wait_p3	store/r3.tl:4072	ins 1820791255597116	cyc 4833002315936068	top loop store/r3.tl:4074 1820791255597056, loop store/r3.tl:4088 826832744087552, loop store/r3.tl:4076 791648371998720
+r3_wstat	store/r3.tl:4103	ins 52	cyc 158	top -
+r3_kill_all	store/r3.tl:4111	ins 1468	cyc 3250	top loop store/r3.tl:4116 1216, r3_prod_set 215
+r3_stop	store/r3.tl:4127	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+v3p_hold	store/v3_r3p.tl:49	ins 510	cyc 806	top v2e_hold 462
+v3p_pre	store/v3_r3p.tl:62	ins 165	cyc 61	top loop store/v2.tl:545 128
+v3p_same	store/v3_r3p.tl:70	ins 689	cyc 258	top loop store/pages.tl:197 640
+v3p_read	store/v3_r3p.tl:79	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: pf_fa_decode_v, pf_fs_decode_v, v2l_apply, v2l_merge_older, v2lu_add
+v3p_leaf_out	store/v3_r3p.tl:117	ins 2893914604306714	cyc 1020698634297399	top rlp_copy_s 2893914604306473, pf_w64 101
+v3p_node_out	store/v3_r3p.tl:131	ins 2893914604306829	cyc 1020698634297510	top rlp_copy_s 2893914604306473, pf_w64 202
+v3p_from_leaves	store/v3_r3p.tl:147	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, v2l_apply, v2l_merge_older, v2lu_add
+r3p_sum	store/v3_r3p.tl:175	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, v2l_apply, v2l_merge_older, v2lu_add
+r3p_leaves	store/v3_r3p.tl:185	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: pf_fa_decode_v, pf_fs_decode_v, v2l_apply, v2l_merge_older, v2lu_add
+r3p_depth	store/v3_r3p.tl:200	ins 62334	cyc 40467	top v2_trie_find 61731, v3p_hold 510
+r3p_cnt	store/v3_r3p.tl:220	ins 124370	cyc 80760	top r3p_depth 62334, v2_trie_find 61731, v2_sp 169
+v3p_sum1	store/v3_r3p.tl:235	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, v2l_apply, v2l_merge_older, v2lu_add
+v3p_leaves1	store/v3_r3p.tl:287	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: pf_fa_decode_v, pf_fs_decode_v, v2l_apply, v2l_merge_older, v2lu_add
+v3p_stat	store/v3_r3p.tl:316	ins 28	cyc 12	top -
+v3p_catchup	store/v3_r3p.tl:342	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+d3s_env	node/state_disk3_r3.tl:140	ins 96862268	cyc 34265004	top loop node/state_disk3_r3.tl:154 96862208, loop node/state_disk3_r3.tl:158 56623104, loop node/state_disk3_r3.tl:170 35389440
+d3s_fail	node/state_disk3_r3.tl:195	ins 31455266751976	cyc 73650260298371	top d3_say 28862180245025, put_num 2254857832202, flush 225485783124
+d3s_pins	node/state_disk3_r3.tl:207	ins 5616172475130637	cyc 11736740325471095	top v2_abort 5616172474564746, loop node/state_disk3_r3.tl:217 565840, v2e_reserve 560528
+d3s_warm	node/state_disk3_r3.tl:239	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+d3s_warm_poll	node/state_disk3_r3.tl:269	ins 31342523861285	cyc 73386280873308	top d3_say 28862180245025, put_num 2254857832202, put 112742891596
+d3s_go	node/state_disk3_r3.tl:285	unbounded: loop crypto/jit_map.tl:80	cyc -	top -	roots: jm_env_read, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, kj8_ctl, kj_ctl, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, +1 more
+d3s_regp	node/state_disk3_r3.tl:297	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+d3s_stop	node/state_disk3_r3.tl:312	unbounded: past 2^62 in v2l_merge_older	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+d3s_start	node/state_disk3_r3.tl:327	unbounded: loop node/state_disk3.tl:227	cyc -	top -	roots: d3_env_read, jm_env_read, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, kj8_ctl, kj_ctl, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2_accts_lr, +28 more
+d3s_acct_e	node/state_disk3_r3.tl:368	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+d3s_slot_e	node/state_disk3_r3.tl:381	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2l_apply, v2l_merge_older, v2lu_add
+d3s_rebuild	node/state_disk3_r3.tl:394	unbounded: call2 in keccak256_jit	cyc -	top -	roots: d3x_drain, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2_load_chain, v2_load_index, v2l_apply, v2l_merge_older, +2 more
+d3s_wiped	node/state_disk3_r3.tl:444	ins 103934517	cyc 411596415	top loop node/state_disk3_r3.tl:450 103934480, v3t_awipe_in 103911600
+d3s_acct_sync	node/state_disk3_r3.tl:465	unbounded: call2 in keccak256_jit	cyc -	top -	roots: d3x_drain, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2_load_chain, v2_load_index, v2l_apply, v2l_merge_older, +2 more
+d3s_stream	node/state_disk3_r3.tl:479	unbounded: call2 in keccak256_jit	cyc -	top -	roots: d3x_drain, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2_load_chain, v2_load_index, v2l_apply, v2l_merge_older, +2 more
+d3s_sync	node/state_disk3_r3.tl:540	unbounded: call2 in keccak256_jit	cyc -	top -	roots: d3x_drain, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2_load_chain, v2_load_index, v2l_apply, v2l_merge_older, +2 more
+d3s_live	node/state_disk3_r3.tl:583	unbounded: call2 in keccak256_jit	cyc -	top -	roots: d3x_drain, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2_load_chain, v2_load_index, v2l_apply, v2l_merge_older, +2 more
+d3s_own	node/state_disk3_r3.tl:605	ins 86699283626740	cyc 203000179818231	top d3_die 86699283626679
+d3s_aput	node/state_disk3_r3.tl:612	unbounded: call2 in keccak256_jit	cyc -	top -	roots: d3x_drain, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2_load_chain, v2_load_index, v2l_apply, v2l_merge_older, +2 more
+d3s_sput	node/state_disk3_r3.tl:621	unbounded: call2 in keccak256_jit	cyc -	top -	roots: d3x_drain, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2_load_chain, v2_load_index, v2l_apply, v2l_merge_older, +2 more
+d3s_akill	node/state_disk3_r3.tl:630	unbounded: call2 in keccak256_jit	cyc -	top -	roots: d3x_drain, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2_load_chain, v2_load_index, v2l_apply, v2l_merge_older, +2 more
+d3s_push	node/state_disk3_r3.tl:639	ins 86699283626714	cyc 203000179818084	top d3_die 86699283626679
+d3s_push_a	node/state_disk3_r3.tl:649	ins 86699283726643	cyc 203000180213846	top d3_die 86699283626679, v3t_awipe_in 99915
+d3s_flush_cap	node/state_disk3_r3.tl:658	unbounded: call2 in keccak256_jit	cyc -	top -	roots: d3x_drain, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2_load_chain, v2_load_index, v2l_apply, v2l_merge_older, +2 more
+d3s_revert	node/state_disk3_r3.tl:688	unbounded: call2 in keccak256_jit	cyc -	top -	roots: d3x_drain, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2_load_chain, v2_load_index, v2l_apply, v2l_merge_older, +2 more
+d3s_cap_slot	node/state_disk3_r3.tl:716	unbounded: past 2^62 in d3s_cap_slot	cyc -	top -	roots: d3s_cap_slot
+d3s_abort	node/state_disk3_r3.tl:736	unbounded: call2 in keccak256_jit	cyc -	top -	roots: d3s_cap_slot, d3x_drain, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2_load_chain, v2_load_index, v2l_apply, +3 more
+d3s_drop	node/state_disk3_r3.tl:760	unbounded: call2 in keccak256_jit	cyc -	top -	roots: d3x_drain, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2_load_chain, v2_load_index, v2l_apply, v2l_merge_older, +2 more
+d3s_commit1	node/state_disk3_r3.tl:776	unbounded: past 2^62 in v3t_collapse_a	cyc -	top -	roots: d3x_drain, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, r3_put_leaves, v2_load_chain, v2_load_index, v2l_apply, v2l_merge_older, +3 more
+d3s_root	node/state_disk3_r3.tl:805	unbounded: past 2^62 in d3s_give	cyc -	top -	roots: d3s_bk_copy, d3s_give, d3x_drain, d3x_room, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, pf_fs_find, r3_put_leaves, +9 more
+d3s_post	node/state_disk3_r3.tl:817	unbounded: past 2^62 in d3s_give	cyc -	top -	roots: d3s_bk_copy, d3s_give, d3x_drain, d3x_room, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, pf_fs_find, r3_put_leaves, +9 more
+d3s_take	node/state_disk3_r3.tl:854	ins 4812002975366912	cyc 6081515196273551	top r3_root 4780547708614904, d3s_fail 31455266751976
+d3s_give	node/state_disk3_r3.tl:869	unbounded: past 2^62 in d3s_give	cyc -	top -	roots: d3s_give
+d3s_agree	node/state_disk3_r3.tl:889	ins 31455266751979	cyc 73650260298372	top d3_say 28862180245025, put_num 2254857832202, flush 225485783124
+d3s_keep	node/state_disk3_r3.tl:907	unbounded: past 2^62 in d3s_give	cyc -	top -	roots: d3s_bk_copy, d3s_give, d3x_room, keccak256_jit, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, pf_fs_find, v2_put_slot_h, v2_sort, v2l_write, v2lu_add
+d3s_fin	node/state_disk3_r3.tl:989	unbounded: past 2^62 in d3s_give	cyc -	top -	roots: d3s_bk_copy, d3s_give, d3x_drain, d3x_room, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, pf_fa_decode_v, pf_fs_decode_v, pf_fs_find, r3_put_leaves, +35 more
+d3s_bk_init	node/state_disk3_r3.tl:1081	ins 34	cyc 13	top -
+d3s_bkat	node/state_disk3_r3.tl:1090	ins 44	cyc 154	top -
+d3s_bk_copy	node/state_disk3_r3.tl:1099	unbounded: past 2^62 in d3s_bk_copy	cyc -	top -	roots: d3s_bk_copy
+d3s_bk_hand	node/state_disk3_r3.tl:1127	unbounded: past 2^62 in v2f_keep_after	cyc -	top -	roots: v2f_keep_after
+d3s_bk_keep	node/state_disk3_r3.tl:1142	unbounded: past 2^62 in d3s_bk_copy	cyc -	top -	roots: d3s_bk_copy
+d3s_bk_kept	node/state_disk3_r3.tl:1180	unbounded: past 2^62 in v2f_keep_after	cyc -	top -	roots: v2f_keep_after
+d3s_report	node/state_disk3_r3.tl:1191	ins 502833296434686	cyc 1177348247053405	top loop node/state_disk3_r3.tl:1194 358522395211950, loop node/state_disk3_r3.tl:1195 324699527727360, loop rt.tl:41 324699527577600
+d3s_stat	node/state_disk3_r3.tl:1217	ins 86	cyc 32	top -
+rcw_park	node/propose.tl:1764	ins 20	cyc 8	top -
+rcw_unpark	node/propose.tl:1765	ins 26	cyc 10	top -
+rcw_not_ours	node/propose.tl:1766	ins 12	cyc 5	top -
+rcw_own	node/propose.tl:1768	ins 399	cyc 135	top loop node/propose.tl:1770 384
+rcw_job	node/propose.tl:1794	ins 21	cyc 8	top -
+rcw_worker	node/propose.tl:1806	unbounded: loop node/import.tl:3540	cyc -	top -	roots: dec_field, dec_field_strict, dec_listof, dec_struct, dec_tx, ec_recover, ec_wnaf, ecb_ninv, ecb_root, ecv_batch, ecv_inv8p, ecv_run, +42 more
+rcw_one	node/propose.tl:1877	unbounded: loop node/propose.tl:426	cyc -	top -	roots: dec_field, dec_field_strict, dec_listof, dec_struct, dec_tx, ec_recover, ec_wnaf, enc_field, enc_len, enc_put, enc_tx, enc_tx_len, +33 more
+rcw_take_cls	node/propose.tl:1962	unbounded: loop node/propose.tl:970	cyc -	top -	roots: mem_copy, pr_lcompact, pr_lfind, pr_link_to
+rcw_start	node/propose.tl:1970	unbounded: call2 in keccak256_jit	cyc -	top -	roots: dec_field, dec_field_strict, dec_listof, dec_struct, dec_tx, ec_recover, ec_wnaf, ecb_ninv, ecb_root, ecv_batch, ecv_inv8p, ecv_run, +42 more
+rcw_fork	node/propose.tl:2007	unbounded: loop node/import.tl:3540	cyc -	top -	roots: dec_field, dec_field_strict, dec_listof, dec_struct, dec_tx, ec_recover, ec_wnaf, ecb_ninv, ecb_root, ecv_batch, ecv_inv8p, ecv_run, +42 more
+rcw_dispatch	node/propose.tl:2015	unbounded: loop node/propose.tl:2027	cyc -	top -	roots: mem_copy, rcw_dispatch
+rcw_drain	node/propose.tl:2070	unbounded: loop node/propose.tl:2078	cyc -	top -	roots: rcw_drain
+rcw_state	node/propose.tl:2094	ins 12415139939	cyc 4339259182	top loop lib/mem.tl:169 10737418240, loop lib/mem.tl:160 1677721600
+rcw_pending	node/propose.tl:2116	ins 12415139971	cyc 4339259193	top rcw_state 12415139939
+ak_w	node/admok.tl:24	ins 46	cyc 87	top mem_bad 17
+ak_take	node/admok.tl:33	unbounded: loop node/rlp.tl:267	cyc -	top -	roots: mem_copy
+ak_ok	node/admok.tl:47	ins 205	cyc 210	top mem_bad 17
+ak_admit	node/admok.tl:120	unbounded: loop node/rlp.tl:267	cyc -	top -	roots: mem_copy
