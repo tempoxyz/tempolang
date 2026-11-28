@@ -272,7 +272,7 @@ fn cx_fn_pos(i: u64) -> u64 {
 }
 
 // tl0c's passes over src, as tl0c_main runs them.
-@trusted("tl0c's lexer, scopes, parser and generator: tl0c/gen.tl keeps @legacy for its recursive generator")
+@total
 fn cx_compile() -> u64 {
     asm_reset();
     lx_init();

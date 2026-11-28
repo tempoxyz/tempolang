@@ -92,12 +92,12 @@ var mu_l_read: [u8; 40] = "mutant_check: cannot read a file\n";
     return U64_ALL;
 }
 
-@trusted("forwards to parse.tl's program(), a @legacy file")
+@total
 fn mu_program() -> u64 {
     return program();
 }
 
-@trusted("forwards to check.tl's check(), a @legacy file")
+@total
 fn mu_check() -> u64 {
     return check();
 }

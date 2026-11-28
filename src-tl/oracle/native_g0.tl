@@ -126,7 +126,7 @@ var nat_args_b: [u8; 384];
     return side_st_put(s, IS_K0, IS_K1, IS_V);
 }
 
-@trusted("calls interp.tl's journal until interp.tl is checked by the compiler swarm") fn g0n_journal(s: u64) -> u64 { return journal(s); }
+@total fn g0n_journal(s: u64) -> u64 { return journal(s); }
 
 // A fresh op's unpacked read ("node fresh"): the replay's cells are not
 // packed words, so there is nothing to forget.
@@ -159,7 +159,7 @@ var nat_args_b: [u8; 384];
     return 0;
 }
 
-@trusted("calls errs.tl's g_errors, which is not @total") fn nat_g_errors(st: u64) -> u64 { return g_errors(st); }
+@total fn nat_g_errors(st: u64) -> u64 { return g_errors(st); }
 
 // The module's array arguments (lang3) read the call's ABI data (its
 // g0m_aj / g0m_an and pa_data, pa_len, as node/pc_abi.tl's decoder leaves
@@ -285,4 +285,4 @@ var nat_cw_b: [u8; 32];
 // gen0 emits no name for).
 @trusted("g0m_const(c) for c < n_consts, the module's own constant count (gen0 emits no name for it)") @span(return, 32) fn g0n_const(c: u64) -> u64 { return g0m_const(c); }
 
-@trusted("calls interp.tl's rollback until interp.tl is checked by the compiler swarm") fn g0n_rollback() -> u64 { return rollback(); }
+@total fn g0n_rollback() -> u64 { return rollback(); }
