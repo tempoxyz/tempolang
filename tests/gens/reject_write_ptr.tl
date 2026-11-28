@@ -34,7 +34,7 @@ fn t_put(k: u64) -> u64 {
 }
 
 gen Tp ends by tp_reset grows by tp_init protects t_tabp;
-var t_tabp: u64;
+@range(140737488355328) var t_tabp: u64;
 fn tp_init() -> u64 {
     t_tabp = arena_alloc(64);
     return 0;
