@@ -39,16 +39,16 @@
 // ring: a producer pinned on A_CPU writes batches of B 64-byte records into
 // a CAP-record ring in shared memory and publishes its tail word; a forked
 // consumer on B_CPU reads every record and publishes its head word. Spin
-// waits are plain loads (PAUSE 1: one pause through xs_pause, a call into
+// waits are plain loads (PAUSE 1: one pause through xo_pause, a call into
 // a JIT page, per spin). PINGPONG 1: the producer waits for each batch to be
 // consumed before the next (the round trip).
 //
 // bar: P processes on the listed CPUs, each round every process stores its
 // generation word (its own 128-byte block), then waits until every word
 // reaches it. FUTEX 1: once a wait has spun SPIN TSC ticks (checked every
-// 16 polls, through xs_tsc) the waiter flags itself and sleeps on the word
+// 16 polls, through xo_tsc) the waiter flags itself and sleeps on the word
 // it waits for (1 ms timeout); a writer that sees a flag for its word wakes
-// it (xs_fence on both sides). The budget is time, not polls, so it means
+// it (xo_fence on both sides). The budget is time, not polls, so it means
 // the same in tl and C.
 //
 // fault: per 4 KiB page, first touch of shared memory, the touch again, a
@@ -236,11 +236,11 @@ fn xb_pages(pg: u64) -> u64 {
 
 fn xb_got(g: u64) -> u64 {
     xb_ps(xb_k_got, 8);
-    if g == XS_GOT_HUGETLB {
+    if g == XO_GOT_HUGETLB {
         xb_ps(xb_s_htlb, 8);
-    } else if g == XS_GOT_THP {
+    } else if g == XO_GOT_THP {
         xb_ps(xb_s_thp, 8);
-    } else if g == XS_GOT_4K {
+    } else if g == XO_GOT_4K {
         xb_ps(xb_s_4k, 8);
     } else {
         xb_ps(xb_s_plain, 8);
@@ -273,16 +273,16 @@ fn xb_kfx(k: u64, n: u64, v: u64) -> u64 {
     return 0;
 }
 
-// The xs_map options of PAGES.
+// The xo_map options of PAGES.
 @total fn xb_opt(pg: u64) -> u64 {
     if pg == 0 {
-        return XS_PRIV | XS_NOTHP;
+        return XO_PRIV | XO_NOTHP;
     }
     if pg == 1 {
-        return XS_PRIV | XS_THP;
+        return XO_PRIV | XO_THP;
     }
     if pg == 2 {
-        return XS_HUGETLB;
+        return XO_HUGETLB;
     }
     return 0;
 }
@@ -510,10 +510,10 @@ fn xb_probe() -> u64 {
     let mask = nc - 1;
     let opt = xb_opt(pg);
     let tb = nc * cell;
-    let t = xs_map(tb, opt);
-    let got = xs_got;
+    let t = xo_map(tb, opt);
+    let got = xo_got;
     let ab = na * 32;
-    let a = xs_map(ab, opt);
+    let a = xo_map(ab, opt);
     let i = 0;
     while i < na && i < XB_MAXQ fuel XB_MAXQ {
         xb_addr(a, ab, i * 32, seed, i);
@@ -525,7 +525,7 @@ fn xb_probe() -> u64 {
         i = i + 1;
     }
     let qb = nq * 32;
-    let q = xs_map(qb, XS_PRIV);
+    let q = xo_map(qb, XO_PRIV);
     let qs = xb_mix(seed ^ 77);
     i = 0;
     while i < nq && i < XB_MAXQ fuel XB_MAXQ {
@@ -548,9 +548,9 @@ fn xb_probe() -> u64 {
         } else if m == 3 {
             mode = 16;
         }
-        let t0 = xs_now();
+        let t0 = xo_now();
         let err = xb_prun(t, tb, mask, a, ab, cell, q, qb, nq, mode);
-        let t1 = xs_now();
+        let t1 = xo_now();
         xb_probe_line(na, pg, got, cell, mode, xb_per(wsub(t1, t0), nq), hkb, err);
         m = m + 1;
     }
@@ -709,9 +709,9 @@ fn xb_bal() -> u64 {
     }
     let opt = xb_opt(pg);
     let cb = na * w;
-    let tk = xs_map(cb, opt);
-    let got = xs_got;
-    let fe = xs_map(cb, opt);
+    let tk = xo_map(cb, opt);
+    let got = xo_got;
+    let fe = xo_map(cb, opt);
     let init = 17179869184;
     let i = 0;
     while i < na && i < 268435456 fuel 268435456 {
@@ -721,14 +721,14 @@ fn xb_bal() -> u64 {
     }
     // the hot set: hot accounts spread over the column
     let hb = hot * 8 + 8;
-    let hs = xs_map(hb, XS_PRIV);
+    let hs = xo_map(hb, XO_PRIV);
     i = 0;
     while i < hot && i < 268435456 fuel 268435456 {
         xb_w64(hs, hb, i * 8, xb_mix(seed ^ 0x5eed ^ (i << 20)) % na);
         i = i + 1;
     }
     let xb = nt * 16;
-    let x = xs_map(xb, XS_PRIV);
+    let x = xo_map(xb, XO_PRIV);
     let ts = xb_mix(seed ^ 99);
     i = 0;
     while i < nt && i < XB_MAXQ fuel XB_MAXQ {
@@ -760,14 +760,14 @@ fn xb_bal() -> u64 {
         } else if m == 3 {
             mode = 16;
         }
-        let t0 = xs_now();
+        let t0 = xo_now();
         let c = 0;
         if w == 8 {
             c = xb_brun8(tk, fe, cb, x, xb, nt, mode);
         } else {
             c = xb_brun128(tk, fe, cb, w, x, xb, nt, mode);
         }
-        let t1 = xs_now();
+        let t1 = xo_now();
         coll = wadd(coll, c);
         fails = wadd(fails, xb_bfail);
         // conservation: token sum unchanged, fee sum + collected unchanged
@@ -784,13 +784,13 @@ fn xb_bal() -> u64 {
 // ---- shared-word waits ----
 
 // Polls the word at sh[off] until it is at least v; its value. PAUSE 1:
-// one xs_pause per poll.
+// one xo_pause per poll.
 @span(sh, shb) fn xb_until(sh: u64, shb: u64, off: u64, v: u64, pause: u64) -> u64 {
     let x = xb_r64(sh, shb, off);
     let k = 0;
     while x < v && k < XB_SPIN fuel XB_SPIN {
         if pause == 1 {
-            xs_pause();
+            xo_pause();
         }
         x = xb_r64(sh, shb, off);
         k = k + 1;
@@ -907,25 +907,25 @@ fn xb_ring() -> u64 {
         return xb_halt();
     }
     let shb = 4096 + cap * 64;
-    let sh = xs_map(shb, XS_POP);
-    xs_jit_init();
-    let pid = xs_fork();
+    let sh = xo_map(shb, XO_POP);
+    xo_jit_init();
+    let pid = xo_fork();
     if pid == 0 {
-        xs_pin(bcpu);
+        xo_pin(bcpu);
         xb_w64(sh, shb, 256, 1);
         xb_cons(sh, shb, cap, total, pause);
-        xs_exit(0);
+        xo_exit(0);
         return 0;
     }
-    if xs_bad(pid) == 1 {
+    if xo_bad(pid) == 1 {
         return xb_halt();
     }
-    xs_pin(acpu);
+    xo_pin(acpu);
     xb_until(sh, shb, 256, 1, 0);
-    let t0 = xs_now();
+    let t0 = xo_now();
     xb_prod(sh, shb, cap, b, total, pp, pause);
-    let t1 = xs_now();
-    xs_reap(pid);
+    let t1 = xo_now();
+    xo_reap(pid);
     let err = xb_r64(sh, shb, 384);
     if xb_r64(sh, shb, 392) != 1 {
         err = wadd(err, 1000000);
@@ -976,17 +976,17 @@ fn xb_ring() -> u64 {
                 // every 16 polls: past the spin budget (TSC ticks) since the wait began?
                 if fx == 1 && over == 0 && (k & 15) == 0 {
                     if t0 == 0 {
-                        t0 = xs_tsc();
-                    } else if wsub(xs_tsc(), t0) > spin {
+                        t0 = xo_tsc();
+                    } else if wsub(xo_tsc(), t0) > spin {
                         over = 1;
                     }
                 }
                 if over == 1 && g < 72057594037927936 {
                     xb_w64(sh, shb, 128 * i + 8, g * 64 + j);
-                    xs_fence();
+                    xo_fence();
                     x = xb_r64(sh, shb, 128 * j);
                     if x < g {
-                        xs_wait(xb_sl(sh, shb, 128 * j, 8), x, 1000000);
+                        xo_wait(xb_sl(sh, shb, 128 * j, 8), x, 1000000);
                         if sl < XB_SPIN {
                             sl = sl + 1;
                         }
@@ -1011,11 +1011,11 @@ fn xb_ring() -> u64 {
     while g <= rounds && g < XB_MAXQ fuel XB_MAXQ {
         xb_w64(sh, shb, 128 * i, g);
         if fx == 1 {
-            xs_fence();
+            xo_fence();
             let j = 0;
             while j < p && j < XB_MAXP fuel XB_MAXP {
                 if j != i && xb_r64(sh, shb, 128 * j + 8) == g * 64 + i {
-                    xs_wake(xb_sl(sh, shb, 128 * i, 8), 64);
+                    xo_wake(xb_sl(sh, shb, 128 * i, 8), 64);
                 }
                 j = j + 1;
             }
@@ -1046,18 +1046,18 @@ fn xb_bar() -> u64 {
         i = i + 1;
     }
     let shb = 128 * XB_MAXP + 128;
-    let sh = xs_map(shb, XS_POP);
-    xs_jit_init();
+    let sh = xo_map(shb, XO_POP);
+    xo_jit_init();
     let me = 0;
     i = 1;
     let pid0 = 0;
     while i < p && i < XB_MAXP fuel XB_MAXP {
-        let pid = xs_fork();
+        let pid = xo_fork();
         if pid == 0 {
             me = i;
             break;
         }
-        if xs_bad(pid) == 1 {
+        if xo_bad(pid) == 1 {
             return xb_halt();
         }
         if pid0 == 0 {
@@ -1068,12 +1068,12 @@ fn xb_bar() -> u64 {
     if me >= XB_MAXP {
         return xb_halt();
     }
-    xs_pin(xb_cpus[me]);
+    xo_pin(xb_cpus[me]);
     xb_w64(sh, shb, 128 * me + 16, 1);
     if me != 0 {
         xb_until(sh, shb, 128 * XB_MAXP, 1, 0);
         xb_brounds(sh, shb, p, me, rounds, spin, fx);
-        xs_exit(0);
+        xo_exit(0);
         return 0;
     }
     i = 1;
@@ -1082,14 +1082,14 @@ fn xb_bar() -> u64 {
         i = i + 1;
     }
     xb_w64(sh, shb, 128 * XB_MAXP, 1);
-    let c0 = xs_cpu();
-    let t0 = xs_now();
+    let c0 = xo_cpu();
+    let t0 = xo_now();
     let sl = xb_brounds(sh, shb, p, 0, rounds, spin, fx);
-    let t1 = xs_now();
-    let c1 = xs_cpu();
+    let t1 = xo_now();
+    let c1 = xo_cpu();
     i = 1;
     while i < p && i < XB_MAXP fuel XB_MAXP {
-        xs_reap(18446744073709551615);
+        xo_reap(18446744073709551615);
         i = i + 1;
     }
     xb_ps(xb_s_head, 16);
@@ -1131,9 +1131,9 @@ fn xb_bar() -> u64 {
 // ---- fault ----
 
 // One write per 4 KiB page of p[0..n).
-@span(p, n) @pre(n < XS_MAXB) fn xb_touch(p: u64, n: u64) -> u64 {
+@span(p, n) @pre(n < XO_MAXB) fn xb_touch(p: u64, n: u64) -> u64 {
     let i = 0;
-    while i + 8 <= n && i < XS_MAXB fuel XS_MAXB {
+    while i + 8 <= n && i < XO_MAXB fuel XO_MAXB {
         xb_w64(p, n, i, i);
         i = i + 4096;
     }
@@ -1163,49 +1163,49 @@ fn xb_fault() -> u64 {
     let n = mb * 1048576;
     let pages = n / 4096;
     // shared, 4 KiB pages: first touch, then again
-    let a = xs_map(n, 0);
-    let t0 = xs_now();
+    let a = xo_map(n, 0);
+    let t0 = xo_now();
     xb_touch(a, n);
-    let t1 = xs_now();
+    let t1 = xo_now();
     xb_touch(a, n);
-    let t2 = xs_now();
+    let t2 = xo_now();
     xb_fault_line(xb_s_touch, 16, xb_per(wsub(t1, t0), pages), 0);
     xb_fault_line(xb_s_retouch, 16, xb_per(wsub(t2, t1), pages), 0);
-    xs_unmap(a, n, xs_got);
+    xo_unmap(a, n, xo_got);
     // shared, prefaulted by MADV_POPULATE_WRITE, then touched
-    let b = xs_map(n, 0);
-    t0 = xs_now();
-    let ok = xs_populate(b, n);
-    t1 = xs_now();
+    let b = xo_map(n, 0);
+    t0 = xo_now();
+    let ok = xo_populate(b, n);
+    t1 = xo_now();
     xb_touch(b, n);
-    t2 = xs_now();
+    t2 = xo_now();
     xb_fault_line(xb_s_pop, 16, xb_per(wsub(t1, t0), pages), 1 - (ok & 1));
     xb_fault_line(xb_s_poptouch, 16, xb_per(wsub(t2, t1), pages), 0);
-    xs_unmap(b, n, xs_got);
+    xo_unmap(b, n, xo_got);
     // private, 4 KiB pages: first touch
-    let c = xs_map(n, XS_PRIV | XS_NOTHP);
-    t0 = xs_now();
+    let c = xo_map(n, XO_PRIV | XO_NOTHP);
+    t0 = xo_now();
     xb_touch(c, n);
-    t1 = xs_now();
+    t1 = xo_now();
     xb_fault_line(xb_s_priv, 16, xb_per(wsub(t1, t0), pages), 0);
-    xs_unmap(c, n, xs_got);
+    xo_unmap(c, n, xo_got);
     // hugetlb, when reserved: populate one, first-touch another
-    let d = xs_map(n, XS_HUGETLB);
-    if xs_got == XS_GOT_HUGETLB {
-        t0 = xs_now();
-        xs_populate(d, n);
-        t1 = xs_now();
+    let d = xo_map(n, XO_HUGETLB);
+    if xo_got == XO_GOT_HUGETLB {
+        t0 = xo_now();
+        xo_populate(d, n);
+        t1 = xo_now();
         xb_fault_line(xb_s_hpop, 16, xb_per(wsub(t1, t0), pages), 0);
     }
-    xs_unmap(d, n, xs_got);
-    let e = xs_map(n, XS_HUGETLB);
-    if xs_got == XS_GOT_HUGETLB {
-        t0 = xs_now();
+    xo_unmap(d, n, xo_got);
+    let e = xo_map(n, XO_HUGETLB);
+    if xo_got == XO_GOT_HUGETLB {
+        t0 = xo_now();
         xb_touch(e, n);
-        t1 = xs_now();
+        t1 = xo_now();
         xb_fault_line(xb_s_htouch, 16, xb_per(wsub(t1, t0), pages), 0);
     }
-    xs_unmap(e, n, xs_got);
+    xo_unmap(e, n, xo_got);
     return 0;
 }
 

@@ -3131,22 +3131,22 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_st.tl` | `xw_slh` | xs_ctl is 0 or the shared mapping of XS_CTLB + xs_nsl * (XS_SLH + xs_slcap * XS_SE) bytes xs_open made; s is checked below xs_nsl (a halt otherwise); halts on 0 |
 | `src-tl/xe/xe_st.tl` | `xw_sle` | as xw_slh, and k masked by xs_slcap - 1 (a power of two), so the entry lies inside slice s |
 | `src-tl/xe/xe_st.tl` | `xs_wp` | xs_wp0 is 0 or the 4096-byte private page xs_wof made in xs_open (its only assignment); halts on 0 |
-| `src-tl/xe/xe_sys.tl` | `xs_populate` | raw syscall: madvise(a, n, MADV_POPULATE_WRITE) on the caller's n-byte span at a; when the kernel refuses it (before Linux 5.14) rewrites the byte at every 4 KiB step with its own value, which faults the zero-filled pages in unchanged; 1 when the madvise did it |
-| `src-tl/xe/xe_sys.tl` | `xs_map` | raw syscalls: mmap(NULL, len, PROT_READ   PROT_WRITE, MAP_SHARED or MAP_PRIVATE   MAP_ANONYMOUS, with MAP_HUGETLB   MAP_HUGE_2MB and len = n rounded up to 2 MiB first when asked, else MAP_NORESERVE and len = n), then madvise(MADV_HUGEPAGE or MADV_NOHUGEPAGE) on that mapping, then xs_populate when asked; halts when the plain mmap fails, so the result maps at least n bytes |
-| `src-tl/xe/xe_sys.tl` | `xs_unmap` | raw syscall: munmap(a, len) of a mapping xs_map made with this n, len rounded to 2 MiB as xs_map rounded it when got says hugetlb; the caller drops its span |
-| `src-tl/xe/xe_sys.tl` | `xs_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent, a negative errno (above 2^64 - 4096) when it fails |
-| `src-tl/xe/xe_sys.tl` | `xs_getpid` | raw syscall: getpid |
-| `src-tl/xe/xe_sys.tl` | `xs_pdeath` | raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a forked worker dies with the process that forked it, and exits at once if that one is already gone |
-| `src-tl/xe/xe_sys.tl` | `xs_reap` | raw syscall: wait4(pid, NULL, 0, NULL): no buffers; the pid reaped or a negative errno |
-| `src-tl/xe/xe_sys.tl` | `xs_pin` | raw syscall: sched_setaffinity(0, 128, xs_mask), the 128-byte mask in its own global array with bit cpu set alone (cpu < 1024 by the precondition) |
-| `src-tl/xe/xe_sys.tl` | `xs_wait` | raw syscall: futex(a, FUTEX_WAIT, v, timeout) on the 8-byte word at a (its declared span), the relative timeout in its own 16-byte xs_ws |
-| `src-tl/xe/xe_sys.tl` | `xs_wake` | raw syscall: futex(a, FUTEX_WAKE, n) on the 8-byte word at a (its declared span) |
-| `src-tl/xe/xe_sys.tl` | `xs_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte xs_ts; nanoseconds |
-| `src-tl/xe/xe_sys.tl` | `xs_cpu` | raw syscall: clock_gettime(CLOCK_PROCESS_CPUTIME_ID) into its own 16-byte xs_cs; this process's CPU time in nanoseconds |
-| `src-tl/xe/xe_sys.tl` | `xs_jit_init` | raw mmap(2) of one 4096-byte private page, 48 constant code bytes stored into its first 48, then mprotect(2) to read+exec; the page's address goes to xs_jit, which only this function sets |
-| `src-tl/xe/xe_sys.tl` | `xs_tsc` | call2 into xs_jit_init's read+exec page at offset 0: lfence; rdtsc; shl rdx, 32; or rax, rdx; ret, which touches no memory |
-| `src-tl/xe/xe_sys.tl` | `xs_pause` | call2 into xs_jit_init's read+exec page at offset 16: pause; ret, which touches no memory |
-| `src-tl/xe/xe_sys.tl` | `xs_fence` | call2 into xs_jit_init's read+exec page at offset 32: mfence; ret, which touches no memory |
+| `src-tl/xe/xe_sys.tl` | `xo_populate` | raw syscall: madvise(a, n, MADV_POPULATE_WRITE) on the caller's n-byte span at a; when the kernel refuses it (before Linux 5.14) rewrites the byte at every 4 KiB step with its own value, which faults the zero-filled pages in unchanged; 1 when the madvise did it |
+| `src-tl/xe/xe_sys.tl` | `xo_map` | raw syscalls: mmap(NULL, len, PROT_READ   PROT_WRITE, MAP_SHARED or MAP_PRIVATE   MAP_ANONYMOUS, with MAP_HUGETLB   MAP_HUGE_2MB and len = n rounded up to 2 MiB first when asked, else MAP_NORESERVE and len = n), then madvise(MADV_HUGEPAGE or MADV_NOHUGEPAGE) on that mapping, then xo_populate when asked; halts when the plain mmap fails, so the result maps at least n bytes |
+| `src-tl/xe/xe_sys.tl` | `xo_unmap` | raw syscall: munmap(a, len) of a mapping xo_map made with this n, len rounded to 2 MiB as xo_map rounded it when got says hugetlb; the caller drops its span |
+| `src-tl/xe/xe_sys.tl` | `xo_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent, a negative errno (above 2^64 - 4096) when it fails |
+| `src-tl/xe/xe_sys.tl` | `xo_getpid` | raw syscall: getpid |
+| `src-tl/xe/xe_sys.tl` | `xo_pdeath` | raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a forked worker dies with the process that forked it, and exits at once if that one is already gone |
+| `src-tl/xe/xe_sys.tl` | `xo_reap` | raw syscall: wait4(pid, NULL, 0, NULL): no buffers; the pid reaped or a negative errno |
+| `src-tl/xe/xe_sys.tl` | `xo_pin` | raw syscall: sched_setaffinity(0, 128, xo_mask), the 128-byte mask in its own global array with bit cpu set alone (cpu < 1024 by the precondition) |
+| `src-tl/xe/xe_sys.tl` | `xo_wait` | raw syscall: futex(a, FUTEX_WAIT, v, timeout) on the 8-byte word at a (its declared span), the relative timeout in its own 16-byte xo_ws |
+| `src-tl/xe/xe_sys.tl` | `xo_wake` | raw syscall: futex(a, FUTEX_WAKE, n) on the 8-byte word at a (its declared span) |
+| `src-tl/xe/xe_sys.tl` | `xo_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte xo_ts; nanoseconds |
+| `src-tl/xe/xe_sys.tl` | `xo_cpu` | raw syscall: clock_gettime(CLOCK_PROCESS_CPUTIME_ID) into its own 16-byte xo_cs; this process's CPU time in nanoseconds |
+| `src-tl/xe/xe_sys.tl` | `xo_jit_init` | raw mmap(2) of one 4096-byte private page, 48 constant code bytes stored into its first 48, then mprotect(2) to read+exec; the page's address goes to xo_jit, which only this function sets |
+| `src-tl/xe/xe_sys.tl` | `xo_tsc` | call2 into xo_jit_init's read+exec page at offset 0: lfence; rdtsc; shl rdx, 32; or rax, rdx; ret, which touches no memory |
+| `src-tl/xe/xe_sys.tl` | `xo_pause` | call2 into xo_jit_init's read+exec page at offset 16: pause; ret, which touches no memory |
+| `src-tl/xe/xe_sys.tl` | `xo_fence` | call2 into xo_jit_init's read+exec page at offset 32: mfence; ret, which touches no memory |
 <!-- trusted:end -->
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables

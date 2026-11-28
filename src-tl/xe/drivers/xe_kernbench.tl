@@ -192,13 +192,13 @@ fn xb_bench() -> u64 {
     if n == 0 || n > XB_TMAX || na < 2 || na >= XE_MAXA - 1 || pf > 64 || parts > 7 {
         return 2;
     }
-    let mopt = XS_POP;
+    let mopt = XO_POP;
     if huge == 1 {
-        mopt = XS_HUGETLB | XS_POP;
+        mopt = XO_HUGETLB | XO_POP;
     }
-    let m = xs_map(XE_BYTES, mopt);
+    let m = xo_map(XE_BYTES, mopt);
     xb_hg = 0;
-    if xs_got == XS_GOT_HUGETLB {
+    if xo_got == XO_GOT_HUGETLB {
         xb_hg = 1;
     }
     xb_misc(m, na, parts);
@@ -215,7 +215,7 @@ fn xb_bench() -> u64 {
         xb_ring_fill(m, p, XB_NOW0 - 1);
         p = p + 1;
     }
-    let recs = xs_map(XB_RB, XS_PRIV);
+    let recs = xo_map(XB_RB, XO_PRIV);
     let k = 0;
     while k < n && k < XB_TMAX fuel XB_TMAX {
         let s = xb_next() % na;
@@ -230,7 +230,7 @@ fn xb_bench() -> u64 {
         xb_rec(recs, k, s, t, tok, 1 + k % 1000, XB_NOW0 + k / XB_TPS);
         k = k + 1;
     }
-    let t0 = xs_now();
+    let t0 = xo_now();
     let b = 0;
     while b < n && b < XB_TMAX fuel XB_TMAX {
         store64(m + XE_MISC + XM_NOW, XB_NOW0 + b / XB_TPS);
@@ -245,7 +245,7 @@ fn xb_bench() -> u64 {
         xe_batch(m, recs + XE_REC * b, c, nla, bufaddr(xb_ws), pf);
         b = b + XE_BATCH;
     }
-    let t1 = xs_now();
+    let t1 = xo_now();
     let ns = wsub(t1, t0);
     xb_word(0); put_num(na); xb_word(1); put_num(n); xb_word(2); put_num(pf); xb_word(3); put_num(parts);
     xb_word(4); put_num(toks); xb_word(5); put_num(xb_hg); xb_word(6); xb_put2(wmul(ns, 100) / n);
@@ -300,7 +300,7 @@ var xb_kdsa: [u8; 12288];
         store64(dsa + 8 * i, bufaddr(xb_kdst) + 32 * i);
         i = i + 1;
     }
-    let t0 = xs_now();
+    let t0 = xo_now();
     let done = 0;
     let it = 0;
     while done < n && it < 16777216 fuel 16777216 {
@@ -321,7 +321,7 @@ var xb_kdsa: [u8; 12288];
         }
         done = wadd(done, c);
     }
-    let t1 = xs_now();
+    let t1 = xo_now();
     if n == 0 {
         return 0;
     }
@@ -430,7 +430,7 @@ var xb_hg: u64;                  // 1 when the state got hugetlb pages
 var xb_recs: [u8; 65536];        // XE_RECS2: the check's records, one at a time at the front
 
 fn xb_check() -> u64 {
-    let m = xs_map(XE_BYTES, 0);
+    let m = xo_map(XE_BYTES, 0);
     let fm = 15;
     xb_misc(m, fm, 7);
     let now = XB_NOW0;
