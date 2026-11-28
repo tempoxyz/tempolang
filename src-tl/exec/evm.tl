@@ -1179,7 +1179,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
                     if op == 0x57 {
                         cf_sp = wsub(sp, 2) & EV_SPM;
                         let cj1 = itop - 64;
-                        if (load64(cj1) | load64(cj1 + 8) | load64(cj1 + 16) | load64(cj1 + 24)) == 0 {
+                        if viszero(cj1, 32) {
                             let pn = ip + 1;
                             cf_pc = pn;
                             let sn = wsub(sp, 2);
@@ -1200,7 +1200,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
                     }
                     // a bad destination halts with the stack as it was, so the
                     // halt reads as InvalidJump, not a stack underflow
-                    if (load64(dj + 8) | load64(dj + 16) | load64(dj + 24)) != 0 {
+                    if !viszero(dj + 8, 24) {
                         cf_sp = sp;
                         return EV_ERR;
                     }
@@ -1348,7 +1348,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
                             if o2 == 0x57 {
                                 cf_sp = wsub(sp, 1) & EV_SPM;
                                 let cj2 = itop - 32;
-                                if (load64(cj2) | load64(cj2 + 8) | load64(cj2 + 16) | load64(cj2 + 24)) == 0 {
+                                if viszero(cj2, 32) {
                                     // not taken (code sp padded with STOP)
                                     let pq = p2 + 1;
                                     cf_pc = pq;
@@ -1499,7 +1499,7 @@ var ev_fj: [u64; EV_FJN];          // PUSH positions before a JUMP or JUMPI, che
                 // in-bounds MLOAD / MSTORE: no expansion, no dynamic gas
                 let om = top - 32;
                 let mm = wmul(cf_mwords, 32);
-                if (load64(om + 8) | load64(om + 16) | load64(om + 24)) == 0 && mm >= 32 && load64(om) <= mm - 32 {
+                if viszero(om + 8, 24) && mm >= 32 && load64(om) <= mm - 32 {
                     let pm = wadd(cf_mem, load64(om));
                     if op == 0x51 {
                         w_load_be32(om, pm);
