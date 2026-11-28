@@ -4086,7 +4086,9 @@ const IL_KLVL = 4;
     if n >= SYM_CAP || il_sn > IL_STK {
         fail_at(1, 0);
     }
-    if il_big[n] == 0 || il_on == 0 || fn_def[n] == 0 || il_lvl >= IL_KLVL || il_fi[n] > il_cur || il_fi[n] == 0 {
+    // too long to inline as it is: past IL_MAX (il_big), or past IL_SMALL
+    // outside a loop (il_can)
+    if (il_big[n] == 0 && il_cost[n] <= IL_SMALL) || il_on == 0 || fn_def[n] == 0 || il_lvl >= IL_KLVL || il_fi[n] > il_cur || il_fi[n] == 0 {
         return 0;
     }
     let np = fn_np[n];
@@ -4231,6 +4233,8 @@ const IL_KLVL = 4;
     let u1 = T0_NOB;
     // store64 / store8's displacement + 1 (t0_ad_take), 0 for none
     let sdisp = 0;
+    // wadd / wsub / wmul's immediate + 1, 0 for none (rcx)
+    let wimm = 0;
     if kind == 2 || (kind == 5 && (n == S_ADC || n == S_SBB)) {
         let e0 = t0_arg_end(tp);
         if e0 >= MAX_TOK {
@@ -4244,7 +4248,14 @@ const IL_KLVL = 4;
                     sdisp = t0_ad_take();
                 }
                 want_p(P_COMMA);
-                t0_load_simple(a1, P_RP, 1);
+                // wadd / wsub / wmul by a number or const below 2^31: the
+                // immediate form, no rcx
+                t0_simple_at(a1, P_RP);
+                if sa_k == 1 && sa_v < 0x80000000 && (n == S_WADD || n == S_WSUB || n == S_WMUL) {
+                    wimm = sa_v + 1;
+                } else {
+                    t0_load_simple(a1, P_RP, 1);
+                }
                 if sa_k == 1 {
                     u1 = sa_v;
                 } else {
@@ -4395,7 +4406,21 @@ const IL_KLVL = 4;
         if fast == 0 {
             asm_bin_operands();
         }
-        if n == S_WADD {
+        if wimm != 0 && n == S_WADD {
+            // add rax, imm32 (wrapping, as the trapless proven + is: a
+            // load or store right after takes it as its displacement)
+            asm_b2(0x48, 0x05);
+            asm_u32(wimm - 1);
+            t0_ad_end = asm_len;
+        } else if wimm != 0 && n == S_WSUB {
+            // sub rax, imm32
+            asm_b2(0x48, 0x2d);
+            asm_u32(wimm - 1);
+        } else if wimm != 0 {
+            // imul rax, rax, imm32
+            asm_b3(0x48, 0x69, 0xc0);
+            asm_u32(wimm - 1);
+        } else if n == S_WADD {
             asm_add_rax_rcx();
         } else if n == S_WSUB {
             asm_sub_rax_rcx();
@@ -4955,27 +4980,51 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     if !(tok_kind[b] == TK_P && tok_val[b] == P_LB) {
         return 0;
     }
-    if !(tok_kind[b + 1] == TK_IDENT && tok_val[b + 1] == xs && tok_kind[b + 2] == TK_P && tok_val[b + 2] == P_EQ) {
-        return 0;
-    }
-    if !(tok_kind[b + 3] == TK_IDENT && tok_val[b + 3] == xs && tok_kind[b + 4] == TK_P && tok_val[b + 4] == P_PLUS) {
-        return 0;
-    }
-    if !(tok_kind[b + 5] == TK_NUM && tok_val[b + 5] == 1 && tok_kind[b + 6] == TK_P && tok_val[b + 6] == P_SEMI) {
-        return 0;
-    }
     let e = t0_block_end(b);
     if e >= MAX_TOK {
         fail_at(1, 0);
     }
-    i = b + 7;
+    if e < b + 8 {
+        return 0;
+    }
+    // x = x + 1; first in the body, or last in a body without continue
+    // (every iteration that ends adds one to x either way)
+    let q = b + 1;
+    let top = t0_inc_at(b + 1, xs);
+    if top == 0 {
+        q = e - 7;
+        if !(tok_kind[q - 1] == TK_P && (tok_val[q - 1] == P_SEMI || tok_val[q - 1] == P_LB || tok_val[q - 1] == P_RB)) {
+            return 0;
+        }
+        if t0_inc_at(q, xs) == 0 || !(tok_kind[q + 6] == TK_P && tok_val[q + 6] == P_RB) {
+            return 0;
+        }
+    }
+    i = b + 1;
     while i < e fuel MAX_TOK {
-        if tok_kind[i] == TK_IDENT && tok_val[i] == xs && tok_kind[i + 1] == TK_P && tok_val[i + 1] == P_EQ {
+        if i != q && tok_kind[i] == TK_IDENT && tok_val[i] == xs && tok_kind[i + 1] == TK_P && (tok_val[i + 1] == P_EQ || tok_val[i + 1] == P_COLON) {
+            return 0;
+        }
+        if top == 0 && tok_kind[i] == TK_IDENT && tok_val[i] == S_CONTINUE {
             return 0;
         }
         i = i + 1;
     }
     return 1;
+}
+
+// Tokens [t, t + 6) are "x = x + 1 ;".
+@total fn t0_inc_at(t: u64, xs: u64) -> u64 {
+    if t >= MAX_TOK - 7 {
+        return 0;
+    }
+    if !(tok_kind[t] == TK_IDENT && tok_val[t] == xs && tok_kind[t + 1] == TK_P && tok_val[t + 1] == P_EQ) {
+        return 0;
+    }
+    if !(tok_kind[t + 2] == TK_IDENT && tok_val[t + 2] == xs && tok_kind[t + 3] == TK_P && tok_val[t + 3] == P_PLUS) {
+        return 0;
+    }
+    return tok_kind[t + 4] == TK_NUM && tok_val[t + 4] == 1 && tok_kind[t + 5] == TK_P && tok_val[t + 5] == P_SEMI;
 }
 
 // After "while": cond "fuel" (number | const) block.
