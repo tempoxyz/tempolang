@@ -4832,6 +4832,190 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     return sym_pool[st] == 'c' && sym_pool[st + 1] == 't' && sym_pool[st + 2] == '_';
 }
 
+// ---- constant-trip loops, unrolled ----
+// "let x = K; while x < N fuel F { BODY x = x + 1; }" (or "x = K;" as the
+// statement just before; K and N numbers or consts, N - K at most F and
+// UR_TRIPS, BODY without return, break, continue, a nested while, a let
+// or an assignment of x) runs BODY N - K times with x = K, K + 1, ...:
+// it compiles as that many copies of BODY, x bound to each value as a
+// const (its uses compile as immediates, ifs on it fold: t0_kfold), with
+// the local hidden while they compile, then x = N. Every check the safety
+// pass proved for BODY's tokens holds in each copy, which runs them in a
+// state a real walk of the loop covered.
+const UR_TRIPS = 16;
+const UR_TOKS = 480;   // copies * BODY tokens at most
+
+// The value K of "let x = K ;", "let x: T = K ;" or "x = K ;" ending just
+// before token w (the while), with ur_ok set.
+var ur_ok: u64;
+@total fn ur_init(w: u64, xs: u64) -> u64 {
+    ur_ok = 0;
+    if w < 8 || w >= MAX_TOK {
+        return 0;
+    }
+    if !(tok_kind[w - 1] == TK_P && tok_val[w - 1] == P_SEMI) {
+        return 0;
+    }
+    let kt = w - 2;
+    if !(tok_kind[kt - 1] == TK_P && tok_val[kt - 1] == P_EQ) {
+        return 0;
+    }
+    let k = t0_cval(kt);
+    if t0_cv_ok == 0 {
+        return 0;
+    }
+    let a = kt - 2;
+    if tok_kind[a] == TK_P && tok_val[a] == P_COLON {
+        // let x: T = K;
+        if !(tok_kind[a - 1] == TK_IDENT && tok_val[a - 1] == xs && tok_kind[a - 2] == TK_IDENT && tok_val[a - 2] == S_LET) {
+            return 0;
+        }
+        ur_ok = 1;
+        return k;
+    }
+    if !(tok_kind[a] == TK_IDENT && tok_val[a] == xs) {
+        return 0;
+    }
+    let b = a - 1;
+    if tok_kind[b] == TK_IDENT && tok_val[b] == S_LET {
+        ur_ok = 1;
+        return k;
+    }
+    // "x = K;" as a statement of its own
+    if tok_kind[b] == TK_P && (tok_val[b] == P_SEMI || tok_val[b] == P_LB || tok_val[b] == P_RB) {
+        ur_ok = 1;
+        return k;
+    }
+    return 0;
+}
+
+// At the condition (tp), j the fuel token, fv the fuel: unrolls the loop
+// and returns 1 (tp past its block), or returns 0 having compiled nothing.
+@rec(T0_DEPTH256) fn t0_unroll(dep: u64, j: u64, fv: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
+    let c = tp;
+    if c < 1 || c >= MAX_TOK - 4 || j >= MAX_TOK - 9 || c + 3 != j {
+        return 0;
+    }
+    if t0_ct_fn() || bm_off {
+        return 0;
+    }
+    if !(tok_kind[c] == TK_IDENT && tok_kind[c + 1] == TK_P && tok_val[c + 1] == P_LT) {
+        return 0;
+    }
+    let xs = tok_val[c];
+    if xs >= SYM_CAP || xs <= S_CONTINUE {
+        return 0;
+    }
+    let d1 = gen_local(xs);
+    if d1 == 0 {
+        return 0;
+    }
+    let n = t0_cval(c + 2);
+    if t0_cv_ok == 0 {
+        return 0;
+    }
+    let k0 = ur_init(c - 1, xs);
+    if ur_ok == 0 || k0 >= n {
+        return 0;
+    }
+    let trips = n - k0;
+    if trips > UR_TRIPS || trips > fv {
+        return 0;
+    }
+    let b = j + 2;
+    if !(tok_kind[b] == TK_P && tok_val[b] == P_LB) {
+        return 0;
+    }
+    let e = t0_block_end(b);
+    if e >= MAX_TOK || e < b + 8 {
+        return 0;
+    }
+    // ... x = x + 1 ; }
+    let q = e - 7;
+    if !(tok_kind[q] == TK_IDENT && tok_val[q] == xs && tok_kind[q + 1] == TK_P && tok_val[q + 1] == P_EQ && tok_kind[q + 2] == TK_IDENT && tok_val[q + 2] == xs && tok_kind[q + 3] == TK_P && tok_val[q + 3] == P_PLUS && tok_kind[q + 4] == TK_NUM && tok_val[q + 4] == 1 && tok_kind[q + 5] == TK_P && tok_val[q + 5] == P_SEMI) {
+        return 0;
+    }
+    if !(tok_kind[q - 1] == TK_P && (tok_val[q - 1] == P_SEMI || tok_val[q - 1] == P_LB || tok_val[q - 1] == P_RB)) {
+        return 0;
+    }
+    let nb = 0;
+    let i = b + 1;
+    while i < q fuel MAX_TOK {
+        nb = nb + 1;
+        if nb > UR_TOKS || trips * nb > UR_TOKS {
+            return 0;
+        }
+        let tk = tok_kind[i];
+        let tv = tok_val[i];
+        if tk == TK_IDENT && (tv == S_RETURN || tv == S_BREAK || tv == S_CONTINUE || tv == S_WHILE || tv == S_FUEL || tv == S_LET) {
+            return 0;
+        }
+        if tk == TK_IDENT && tv == xs && tok_kind[i + 1] == TK_P && tok_val[i + 1] == P_EQ {
+            return 0;
+        }
+        i = i + 1;
+    }
+    // the local out of sight while the copies compile
+    let li = n_loc;
+    let found = 0;
+    while li > il_lb && li <= MAX_LOC && found == 0 fuel MAX_LOC {
+        li = li - 1;
+        if loc_sym[li] == xs {
+            found = 1;
+        }
+    }
+    if found == 0 || li >= MAX_LOC {
+        return 0;
+    }
+    loc_sym[li] = T0_U64_MAX;
+    let kn = il_kn;
+    if kn >= IL_STK {
+        fail_at(1, 0);
+    }
+    let v = k0;
+    let t = 0;
+    while t < trips fuel UR_TRIPS {
+        il_ks[kn] = xs;
+        il_kv[kn] = v;
+        il_kd[kn] = cn_def[xs];
+        il_ko[kn] = cn_val[xs];
+        il_kn = kn + 1;
+        il_kdo(kn, kn + 1);
+        tp = b;
+        want_p(P_LB);
+        let nl = n_loc;
+        let ns = n_slots;
+        t0_exit = 0;
+        let steps = 0;
+        while tp < q && steps < MAX_TOK fuel MAX_TOK {
+            gen_stmt(dep - 1);
+            steps = steps + 1;
+        }
+        if tp != q || t0_dead {
+            fail_at(1, 0);
+        }
+        n_loc = nl;
+        n_slots = ns;
+        il_kundo(kn, kn + 1);
+        il_kn = kn;
+        if v < n {
+            v = v + 1;
+        }
+        t = t + 1;
+    }
+    loc_sym[li] = xs;
+    tp = e;
+    let d = d1 - 1;
+    t0_imm(n);
+    t0_loc_store(d);
+    t0_bm_set(d, n);
+    t0_exit = 0;
+    return 1;
+}
+
 @rec(T0_DEPTH256) fn gen_while(dep: u64) -> u64 {
     if dep == 0 {
         t0_fail(48);
@@ -4863,6 +5047,9 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
         fv = cn_val[fs];
     } else {
         t0_fail(12);
+    }
+    if t0_unroll(dep - 1, j, fv) {
+        return 0;
     }
     let fd = gen_slot();
     let counted = t0_counted(j, fv);
