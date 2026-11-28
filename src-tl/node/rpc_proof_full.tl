@@ -147,4 +147,3 @@ fn pf_oldest() -> u64 {
     }
     return pf_walk(load64(mem_sl(st_ar(a), ST_A_SIZE, ST_A_SNODE, 8)), key32, 32);
 }
-@legacy;
