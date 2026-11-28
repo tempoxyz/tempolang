@@ -1413,9 +1413,13 @@ var r3_std: [u64; 4194304];
 
 // ---- hashing: messages, batches, flush ----
 
+// A batch is R3_MN messages: 512 keeps a chunk's messages (R3_MN x R3_MS
+// = 320 KiB) and its branches' lines (R3_MN x 768) within a core's L2
+// between the encode, the hash and the reference stores; at 4096 every
+// step of a chunk went to L3 (cpu_us_tx -9% on the dev Hand at 512).
 const R3_MS = 640;
-const R3_MN = 4096;
-const R3_MBB = 2621440;
+const R3_MN = 512;
+const R3_MBB = 327680;
 var r3_mb: [u8; 2621440];
 var r3_msrc: [u64; 4096];
 var r3_mlen: [u64; 4096];
