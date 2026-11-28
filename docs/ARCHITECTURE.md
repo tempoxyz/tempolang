@@ -1531,7 +1531,11 @@ some call of which does not prove one, and, to a fixed point, in a callee
 with a region contract that such a function calls, in a caller of one
 that gives its results a region, and (once one does) in every function
 that uses a span global's span, the sums a region fact proved keep their
-trap (sf_pv_taint). Every `*` keeps its check. `tlc build0 sums` lists
+trap (sf_pv_taint). An index the walks prove below its array's length
+the same way compiles without its bound check (the proof is an interval
+one; `gen.tl` t0_index, tests/tl0 pv_index), and so does a `*` proven
+not to overflow (intervals or a guard's relation; its `jc`, or the
+power-of-two shift's range check, tests/tl0 pv_mul). `tlc build0 sums` lists
 each function's proven and kept sums, then the totals, the functions with
 unbacked region facts and those that check their `@pre` on entry
 (tests/safety/pv_sums.tl; pv_span_cut.tl is the same program without a
