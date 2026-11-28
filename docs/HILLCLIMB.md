@@ -1323,3 +1323,44 @@ fixed point. Measured Nov 28 on bench boxes (box-server, FRA2):
 - Not measured: the gens memoisation on the validator's landed path (the
   builder bench in the gens section measured -0.036% instructions).
 
+
+## Perf: base
+
+The scoreboard the perf lanes aim at, measured Nov 28 on one box,
+pyramid-prd-hcbase-77ea (m4-metal-small, AMD EPYC 4245P, 6 cores / 12
+CPUs; every number on 12 CPUs). No code changed in this lane: it measures
+tempo v1.18.3, zempo f79f9d4, tl main 56fd043 and hillclimb/all (e8af3de)
+side by side. The full table is docs/PERF.md, "Cross-client scorecard".
+tl numbers use STATE_FILES=full (the in-memory backend these scripts build
+on 56fd043), not disk3.
+
+- Real chain, one core, mainnet 51,248,117..51,260,274 (12,158 blocks from
+  tempo's 51,248,116 snapshot, every root checked): tl main 859.7 ms,
+  hillclimb/all 852.9 ms (1,456.8 ±0.4 vs 1,468.3 ±0.6 Mgas/s, N=3
+  interleaved, +0.79%, CI [+10.4, +12.6] Mgas/s: a win); tempo's Execution
+  stage 1,384 ms (no roots), with MerkleExecute 1,721 ms, import 7,142 ms.
+  tl is 1.61x / 2.00x / 8.3x; 2x on Execution alone means <= 692 ms.
+- Synth replay (ab.sh replay, 200 x 16,000, 12 cores, TL_PARX=11, N=3, all
+  roots matched): main 11,490 ±47, hillclimb/all 11,810 ±38 Mgas/s, +2.78%,
+  CI [115, 525]: a win on this box (the 16-core m4-metal-large run against
+  base 8226266 above was -0.66%; different base and box).
+- Lone validator (ab.sh lone at SECS=40 WARM=10, 50,000 offered, N=3):
+  main 40,765 ±1,302, hillclimb/all 36,697 ±3,003 tx/s, -9.98%, CI
+  [-14,408, +6,272]: noise, but lower in every pair (p50 block 5.9k-12k
+  txs against 12.9k-15.4k): worth a bisect over aara, facts, gens and
+  footprint with N >= 5. The same driver into one tempo validator lands
+  50,261 (all it was offered) and into one zempo 24,568.
+- Mixed devnet (ramp.sh, VALS "tempo tl zempo tempo", 8 loaders): every
+  client keeps up to 10,000 offered (9,138 landed; the loaders are the
+  ceiling); validator CPU per landed tx at 10,000: tempo 189-192 us, zempo
+  146, tl main 134.
+
+What 2x means, per row: one-core real chain <= 692 ms for those blocks
+(-19%); lone >= 100,522 tx/s landed (and a driver that finds tempo's
+ceiling above 50,000); mixnet CPU <= 95 us/tx against tempo, <= 73 against
+zempo. Next: the lone build path is furthest from 2x, and its limit is RPC
+admission (short > 0, wait_ms 1.3-3.1 s while tempo answers in 0.3 s): an
+admission tile off the leader's thread (RPC, recovery and pool on their own
+cores over shared rings, batched AVX-512 secp256k1 recovery). On one core,
+keccak (~19%) and sender recovery (~17%) lead the profile: 8-way AVX-512
+keccak for trie hashing and table-driven ecrecover are the next 19%.
