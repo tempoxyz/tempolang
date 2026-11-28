@@ -1,6 +1,6 @@
 // MADV_DONTNEED (4) zeroes the pages: a read after it differs from one
 // before, so it is a syscall like any other: 180.
-// Expected: tl0c: error 180 line 6
+// Expected: tl0c: error 190 line 6
 @deterministic;
 fn drop_pages(p: u64, n: u64) -> u64 {
     return syscall6(28, p, n, 4, 0, 0, 0);

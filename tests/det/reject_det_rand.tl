@@ -1,6 +1,6 @@
 // getrandom outside the seam: 182.
-// Expected: tl0c: error 182 line 7
-#[deterministic]
+// Expected: tl0c: error 192 line 7
+@deterministic
 fn pick(n: u64) -> u64 {
     let b = arena_alloc(8);
     if n == 0 { return 0; }

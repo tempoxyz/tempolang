@@ -1,6 +1,6 @@
 // The seam ends the reach only at the seam function: calling the raw
 // helper the seam wraps is still 180.
-// Expected: tl0c: error 180 line 6
+// Expected: tl0c: error 190 line 6
 @deterministic;
 world app { host: deliver; }
 fn raw_send(x: u64) -> u64 { return syscall6(44, 3, x, 0, 0, 0, 0); }

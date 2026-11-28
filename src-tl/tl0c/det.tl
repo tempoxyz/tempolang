@@ -4,8 +4,8 @@
 // replays a run byte for byte from its seed (TigerBeetle's VOPR, with the
 // interface swap Zig does at comptime done here by the build list).
 //
-//     @deterministic;            (or #![deterministic]) every function of
-//                                the file is a root
+//     @deterministic;            (or #![deterministic], through the sugar
+//                                pass) every function of the file is a root
 //     @deterministic fn f        (or #[deterministic]) f is a root
 //     @nondeterministic("why");  (or #![nondeterministic("why")]) the
 //                                file's escape: never a root (the meter's
@@ -20,28 +20,28 @@
 // function reached without passing a seam function (the reach) contains
 // none of
 //
-//     180  a syscall6 (any number, or one that is not one value; exit and
+//     190  a syscall6 (any number, or one that is not one value; exit and
 //          exit_group are fine: nothing runs after them; so is madvise
 //          with a literal hint that keeps memory's contents)
-//     181  a syscall6 that reads or waits on time (clock_gettime,
+//     191  a syscall6 that reads or waits on time (clock_gettime,
 //          gettimeofday, time, nanosleep, clock_nanosleep)
-//     182  a syscall6 that reads randomness (getrandom)
-//     183  argc / argv, or an open of a "/proc..." path (the environment)
-//     184  an mmap or arena address in arithmetic that can reach output:
+//     192  a syscall6 that reads randomness (getrandom)
+//     193  argc / argv, or an open of a "/proc..." path (the environment)
+//     194  an mmap or arena address in arithmetic that can reach output:
 //          * / % | ^ << >> on it, or & with a mask of 4096 or more (the
 //          base is the kernel's choice; offsets within a page are not)
-//     185  fork, vfork, clone, clone3, futex, wait4, waitid, kill, or a
+//     195  fork, vfork, clone, clone3, futex, wait4, waitid, kill, or a
 //          raw mmap (shared memory between processes)
-//     186  a loop that touches a @keyed table outside the table's own
+//     196  a loop that touches a @keyed table outside the table's own
 //          @keyed functions and outside a @commutative fold
-//     187  in a @commutative fold's loop: an early exit (break, return),
+//     197  in a @commutative fold's loop: an early exit (break, return),
 //          output (put, put_num, flush, a seam call) or an append (X[n] =
 //          with n stepped in the loop) unless the function also calls a
 //          @sorts function
-//     188  a read of a table key outside its @keyed functions; a malformed
+//     198  a read of a table key outside its @keyed functions; a malformed
 //          world (unknown capability, a seam that names a var or const) or a
 //          file both deterministic and nondeterministic
-//     189  call2 (an indirect call) outside a @trusted function and
+//     199  call2 (an indirect call) outside a @trusted function and
 //          outside a jit seam function (generated code: a function of its
 //          inputs that the call graph does not see)
 //
@@ -219,72 +219,6 @@ var dt_cur: u64;                // the walked function (fl_*)
     }
     let v = dt_ws[w];
     return v != 0 && v - 1 == s;
-}
-
-// ---- Rust-style attributes (from t0_lex) ----
-
-// src[i] is '#': "#![a ...]" becomes "@  a ...;" and "#[a ...]" becomes
-// "@ a ... " in place (same length, same lines); anything else stays and
-// is lexed as before (error 6).
-@total fn dt_lex_hash(i: u64, n: u64) -> u64 {
-    if n > MAX_SRC || i >= n || i > MAX_SRC - 4 {
-        return 0;
-    }
-    if src[i] != '#' {
-        return 0;
-    }
-    let inner = 0;
-    let j = i + 1;
-    if src[j] == '!' {
-        inner = 1;
-        j = j + 1;
-    }
-    if j >= n || src[j] != '[' {
-        return 0;
-    }
-    // the matching ']' on the same line, outside strings
-    let k = j + 1;
-    let d = 0;
-    let instr = 0;
-    let e = MAX_SRC;
-    let it = 0;
-    while it < MAX_SRC && k < n && k < MAX_SRC fuel MAX_SRC {
-        it = it + 1;
-        let c = src[k];
-        if c == '\n' {
-            break;
-        }
-        if instr {
-            if c == '\\' {
-                k = k + 1;
-            } else if c == '"' {
-                instr = 0;
-            }
-        } else if c == '"' {
-            instr = 1;
-        } else if c == '[' {
-            d = wadd(d, 1);
-        } else if c == ']' {
-            if d == 0 {
-                e = k;
-                break;
-            }
-            d = d - 1;
-        }
-        k = k + 1;
-    }
-    if e >= MAX_SRC {
-        return 0;
-    }
-    src[i] = '@';
-    src[j] = ' ';
-    if inner {
-        src[i + 1] = ' ';
-        src[e] = ';';
-    } else {
-        src[e] = ' ';
-    }
-    return 1;
 }
 
 // ---- attributes (from sf_attrs) ----
@@ -466,7 +400,7 @@ var dt_cur: u64;                // the walked function (fl_*)
             w = w + 1;
         }
         if cap == 0 || !dt_isp(j + 1, P_COLON) {
-            dt_viol(188, j);
+            dt_viol(198, j);
             return 0;
         }
         j = j + 2;
@@ -475,10 +409,10 @@ var dt_cur: u64;                // the walked function (fl_*)
         while it2 < MAX_TOK && more != 0 && j < e fuel MAX_TOK {
             it2 = it2 + 1;
             // a name the program does not define is skipped (one world
-            // file serves every build); a var or const is 188
+            // file serves every build); a var or const is 198
             let s = dt_id(j);
             if s >= SYM_CAP || gv_def[s] != 0 || cn_def[s] != 0 {
-                dt_viol(188, j);
+                dt_viol(198, j);
                 return 0;
             }
             if fn_def[s] != 0 {
@@ -494,7 +428,7 @@ var dt_cur: u64;                // the walked function (fl_*)
                 j = j + 1;
                 more = 0;
             } else {
-                dt_viol(188, j);
+                dt_viol(198, j);
                 return 0;
             }
         }
@@ -694,7 +628,7 @@ var dt_cur: u64;                // the walked function (fl_*)
     return T0_U64_MAX;
 }
 
-// An operator at t over an address: 184 unless it is "& small" or
+// An operator at t over an address: 194 unless it is "& small" or
 // "small &" (an offset within the page).
 @total fn dt_addr_op(t: u64) -> u64 {
     if t == 0 || t >= MAX_TOK - 2 || dt_tk(t) != TK_P {
@@ -720,13 +654,13 @@ var dt_cur: u64;                // the walked function (fl_*)
             return 0;
         }
     }
-    dt_viol(184, t);
+    dt_viol(194, t);
     return 0;
 }
 
 // ---- the reach ----
 
-// Whether function i (fl_*) is a root, and file conflicts (188).
+// Whether function i (fl_*) is a root, and file conflicts (198).
 @total fn dt_roots() -> u64 {
     let i = 0;
     while i < n_fl && i < SF_FN fuel SF_FN {
@@ -747,7 +681,7 @@ var dt_cur: u64;                // the walked function (fl_*)
     while f < MAX_FILES1 fuel MAX_FILES1 {
         if dt_fmode[f] == 3 {
             dt_cur = 0;
-            sf_viol(188, dt_fln[f]);
+            sf_viol(198, dt_fln[f]);
         }
         f = f + 1;
     }
@@ -871,11 +805,11 @@ var dt_cur: u64;                // the walked function (fl_*)
 // A syscall6 at t (its "syscall6" token): the code it breaks.
 @total fn dt_sys(t: u64) -> u64 {
     if t >= MAX_TOK - 6 {
-        return 180;
+        return 190;
     }
     let v = dt_val(t + 2);
     if !dt_isp(t + 3, P_COMMA) {
-        return 180;
+        return 190;
     }
     // exit and exit_group end the run: no later step can differ
     if v == 60 || v == 231 {
@@ -891,19 +825,19 @@ var dt_cur: u64;                // the walked function (fl_*)
         }
     }
     if v == 228 || v == 96 || v == 201 || v == 35 || v == 230 {
-        return 181;
+        return 191;
     }
     if v == 318 {
-        return 182;
+        return 192;
     }
     if v == 57 || v == 58 || v == 56 || v == 435 || v == 202 || v == 61 || v == 247 || v == 62 || v == 9 {
-        return 185;
+        return 195;
     }
     // open("/proc/...") through bufaddr of a global path
     if (v == 2 || v == 257) && dt_id(t + 4) == S_BUFADDR && dt_isp(t + 5, P_LP) && dt_proc_path(dt_id(t + 6)) {
-        return 183;
+        return 193;
     }
-    return 180;
+    return 190;
 }
 
 // The loop at w (its "while" token): its last token (the body's "}").
@@ -943,24 +877,24 @@ var dt_cur: u64;                // the walked function (fl_*)
     return 0;
 }
 
-// A @commutative function's loop [w, le] over a keyed table: 187 at an
+// A @commutative function's loop [w, le] over a keyed table: 197 at an
 // order-observable step.
 @total fn dt_fold_loop(w: u64, le: u64, sorted: u64) -> u64 {
     let t = w;
     while t < le && t < MAX_TOK fuel MAX_TOK {
         let s = dt_id(t);
         if s == S_BREAK || s == S_RETURN {
-            dt_viol(187, t);
+            dt_viol(197, t);
             return 0;
         }
         if s < SYM_CAP && dt_call(t) && (dt_seam[s] != 0 || dt_is(s, 10) || dt_is(s, 11) || dt_is(s, 12)) {
-            dt_viol(187, t);
+            dt_viol(197, t);
             return 0;
         }
         if sorted == 0 && s < SYM_CAP && gv_def[s] != 0 && dt_isp(t + 1, P_LS) && dt_isp(t + 3, P_RS) && dt_isp(t + 4, P_EQ) {
             let n = dt_id(t + 2);
             if n < SYM_CAP && dt_steps(n, w, le) {
-                dt_viol(187, t);
+                dt_viol(197, t);
                 return 0;
             }
         }
@@ -1014,22 +948,22 @@ var dt_cur: u64;                // the walked function (fl_*)
                     dt_viol(c, t);
                 }
             } else if s == S_ARGC || s == S_ARGV {
-                dt_viol(183, t);
+                dt_viol(193, t);
             } else if s == S_CALL2 {
                 if trusted {
                     dt_ntc2 = wadd(dt_ntc2, 1);
                 } else {
-                    dt_viol(189, t);
+                    dt_viol(199, t);
                 }
             }
         } else if s < SYM_CAP && dt_isk[s] != 0 && gv_def[s] != 0 && mykey != s + 1 {
-            // a key: a store ("K = ..." as a statement) is fine, a read is 188
+            // a key: a store ("K = ..." as a statement) is fine, a read is 198
             let st = 0;
             if t > 0 && dt_isp(t + 1, P_EQ) && (dt_isp(t - 1, P_SEMI) || dt_isp(t - 1, P_LB) || dt_isp(t - 1, P_RB)) {
                 st = 1;
             }
             if st == 0 {
-                dt_viol(188, t);
+                dt_viol(198, t);
             }
         } else if s == S_WHILE && mykey == 0 {
             let le = dt_loop_end(t);
@@ -1037,7 +971,7 @@ var dt_cur: u64;                // the walked function (fl_*)
                 if dt_fold[me] != 0 {
                     dt_fold_loop(t, le, sorted);
                 } else {
-                    dt_viol(186, t);
+                    dt_viol(196, t);
                 }
             }
         } else if dt_tk(t) == TK_P {

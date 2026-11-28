@@ -1,5 +1,5 @@
 // A write(2) from deterministic code that is not a seam call: 180.
-// Expected: tl0c: error 180 line 6
+// Expected: tl0c: error 190 line 6
 @deterministic;
 var b: [u8; 8];
 fn say() -> u64 {

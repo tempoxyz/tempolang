@@ -1,6 +1,6 @@
 // Iterating a keyed table in slot order outside its @keyed functions and
 // outside a @commutative fold: the first live cell depends on the key. 186.
-// Expected: tl0c: error 186 line 11
+// Expected: tl0c: error 196 line 11
 @deterministic;
 const N = 64;
 var k: u64;

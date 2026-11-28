@@ -1,7 +1,7 @@
 // A deterministic function reaches clock_gettime through a helper that is
 // not in the world's seam: 181 at the helper's syscall (the reach is
 // transitive over the call graph).
-// Expected: tl0c: error 181 line 8
+// Expected: tl0c: error 191 line 8
 var ts: [u8; 16];
 world os { clock: now_ns; }
 fn raw_now() -> u64 {

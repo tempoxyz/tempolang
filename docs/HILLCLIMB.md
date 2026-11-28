@@ -1367,18 +1367,18 @@ runtime, so a transitive check is cheap and sound up to the gaps below).
 
 - `@deterministic;` or `#![deterministic]` (a module attribute): every
   function of the file is a root. `@deterministic` or `#[deterministic]`
-  before a fn: that function is a root. tl0c/lex.tl rewrites the Rust
-  spellings in place (`#![a]` to `@  a;`, `#[a]` to `@ a `).
+  before a fn: that function is a root. The Rust spellings reach tl0c
+  through the sugar pass (tl0c/lex.tl ds0_run, "Implemented: sugar").
 - `@nondeterministic("reason");` or `#![nondeterministic("reason")]`: the
   ratchet's escape; the file's functions are not roots (code they reach
-  from a root is still checked). A file may not carry both (188).
+  from a root is still checked). A file may not carry both (198).
 - `world NAME { clock: f, g; rand: h; net: ..; disk: ..; spawn: ..; env: ..;
   host: ..; out: ..; jit: ..; }`: the listed functions are the seam; a call
   to one ends the reach and its body is the world's (never a root). A name
   the program does not define is skipped, so one world file serves every
   build ([src-tl/world/os.tl](../src-tl/world/os.tl) for rt.tl and sys.tl,
   kept out of tlc's own sources so an older seed still builds them); a var
-  or const is 188. Seams sit next to the code they wrap: net/sock.tl,
+  or const is 198. Seams sit next to the code they wrap: net/sock.tl,
   peers.tl, bstore.tl, dpeers.tl, args.tl; consensus/verify.tl (batch
   verification's random coefficients), epoch.tl, dkg.tl (their files);
   crypto/jit_map.tl, bls12381_jit.tl, chacha20poly1305.tl (CPU features,
@@ -1395,29 +1395,29 @@ too, like effects. tlc check0 prints `determinism roots R reach N seams S
 seam_calls C trusted_call2 K keyed_tables T keyed_fns F folds G` and one
 `det violation C line L fn F root R` per violation.
 
-### Error numbers (180-189) and what is enforced
+### Error numbers (190-199) and what is enforced
 
 From every root, over the direct call graph, every function reached
 without passing a seam may not contain:
 
 | error | source |
 |---|---|
-| 180 | a syscall6 of another number, or one that is not one value; exit and exit_group are fine (nothing runs after them), and so is madvise with a literal hint that keeps memory's contents (normal, random, sequential, willneed, hugepage, nohugepage, cold, pageout, populate) |
-| 181 | reading or waiting on time: clock_gettime, gettimeofday, time, nanosleep, clock_nanosleep |
-| 182 | randomness: getrandom |
-| 183 | the environment: argc, argv, an open of a "/proc..." path |
-| 184 | an mmap or arena address in arithmetic that can reach output: `* / % \| ^ << >>` on it, or `&` with a mask of 4096 or more (the kernel picks the base; offsets within a page are fixed); the taint follows lets, stores to globals and returns, to a fixpoint |
-| 185 | processes and shared memory: fork, vfork, clone, clone3, futex, wait4, waitid, kill, a raw mmap |
-| 186 | a loop that touches a @keyed table outside the table's own @keyed functions and outside a @commutative fold |
-| 187 | in a fold's loop: an early exit (break, return), output (put, put_num, flush, a seam call), or an append (`X[n] =` with n stepped in the loop) unless the function also calls a @sorts function |
-| 188 | a read of a table key outside its @keyed functions; a malformed world; a file both deterministic and escaped |
-| 189 | call2 (an indirect call) outside a @trusted function and outside a jit seam |
+| 190 | a syscall6 of another number, or one that is not one value; exit and exit_group are fine (nothing runs after them), and so is madvise with a literal hint that keeps memory's contents (normal, random, sequential, willneed, hugepage, nohugepage, cold, pageout, populate) |
+| 191 | reading or waiting on time: clock_gettime, gettimeofday, time, nanosleep, clock_nanosleep |
+| 192 | randomness: getrandom |
+| 193 | the environment: argc, argv, an open of a "/proc..." path |
+| 194 | an mmap or arena address in arithmetic that can reach output: `* / % \| ^ << >>` on it, or `&` with a mask of 4096 or more (the kernel picks the base; offsets within a page are fixed); the taint follows lets, stores to globals and returns, to a fixpoint |
+| 195 | processes and shared memory: fork, vfork, clone, clone3, futex, wait4, waitid, kill, a raw mmap |
+| 196 | a loop that touches a @keyed table outside the table's own @keyed functions and outside a @commutative fold |
+| 197 | in a fold's loop: an early exit (break, return), output (put, put_num, flush, a seam call), or an append (`X[n] =` with n stepped in the loop) unless the function also calls a @sorts function |
+| 198 | a read of a table key outside its @keyed functions; a malformed world; a file both deterministic and escaped |
+| 199 | call2 (an indirect call) outside a @trusted function and outside a jit seam |
 
 Memory never written reads the same in every run without a rule: a let has
 an initializer, globals are bss, arena_alloc and mmap return fresh zeroed
 pages and the arena never frees (tl0c/gen.tl gen_runtime).
 
-tests/det: 26 programs (each error, the Rust spellings, the escape, a keyed
+tests/det: 26 programs (each error, the escape, a keyed
 table with its fold and its sort, madvise hints), run by
 src-tl/tests/det.run. getrandom is now a typed syscall in safety.tl's table
 (n bytes at b; tests/safety/ok_sys_random, reject_sys_random_short), so the
@@ -1453,10 +1453,10 @@ hooks the full node reaches madvise, sched_yield, prctl, fork and /proc.
 
 The rule: a deterministic function may probe a keyed table through the
 table's @keyed functions (their results do not depend on the key), but a
-loop that walks the table is an error (186) unless it is a @commutative
-fold that exits early, outputs or appends nowhere (187), an append being
+loop that walks the table is an error (196) unless it is a @commutative
+fold that exits early, outputs or appends nowhere (197), an append being
 fine when the function then sorts by a key-independent order (@sorts).
-Reading the key elsewhere is 188.
+Reading the key elsewhere is 198.
 
 Applied: node/mempool.tl's mp_ix and mp_incx and node/rpc_pool.tl's pl_hx,
 pl_sx and pl_ax homed a key at (k ^ (k >> 29)) & mask of a transaction
@@ -1557,7 +1557,7 @@ dkg_outcome, net_devnet, simplex_devnet, proto_mc and net_sxres are
 byte-identical. At the branch head (net/ marked too) the eight non-node
 programs are still identical; node builds change only by the keyed hashing
 (node/hex.tl's new functions and the two tables' homes). seed/ is
-bootstrap --update's output and a fixed point (fda9ceda).
+bootstrap --update's output and a fixed point (b09c4c28).
 
 ### Gaps, and why
 
@@ -1570,7 +1570,7 @@ bootstrap --update's output and a fixed point (fda9ceda).
   node_os seam and running forked workers as resumable steps, which they
   are not written as. VOPR interleaves nodes (each a cooperative actor
   that the seed pauses and resumes), not one node's forked workers.
-- 184 is syntactic: an address operand must stand next to the operator
+- 194 is syntactic: an address operand must stand next to the operator
   (a + b & m with only a an address is missed), relative comparisons of
   addresses from different mmaps are allowed, and addresses passed through
   memory (stored in a table, hashed later) are not followed.

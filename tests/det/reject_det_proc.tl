@@ -1,5 +1,5 @@
 // Reading /proc/self/environ is the environment: 183.
-// Expected: tl0c: error 183 line 6
+// Expected: tl0c: error 193 line 6
 @deterministic;
 var envp: [u8; 24] = "/proc/self/environ";
 fn env_fd() -> u64 {

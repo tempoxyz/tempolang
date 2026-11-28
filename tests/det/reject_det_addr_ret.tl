@@ -1,6 +1,6 @@
 // The address comes back from a function that returns arena memory (the
 // taint follows returns and globals): 184.
-// Expected: tl0c: error 184 line 9
+// Expected: tl0c: error 194 line 9
 @deterministic;
 var buf: u64;
 fn get_buf() -> u64 { return buf; }

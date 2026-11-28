@@ -1,6 +1,6 @@
 // Appending cells in slot order leaks the layout unless the list is then
 // sorted by a key-independent order (@sorts): 187.
-// Expected: tl0c: error 187 line 14
+// Expected: tl0c: error 197 line 14
 @deterministic;
 const N = 64;
 var k: u64;

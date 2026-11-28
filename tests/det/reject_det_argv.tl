@@ -1,6 +1,6 @@
 // Arguments and the environment are the world's (env): argc outside a seam
 // is 183.
-// Expected: tl0c: error 183 line 5
+// Expected: tl0c: error 193 line 5
 @deterministic;
 fn nargs() -> u64 { return argc(); }
 fn main() -> u64 { return nargs() & 0; }

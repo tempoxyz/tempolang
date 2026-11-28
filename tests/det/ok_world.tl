@@ -1,7 +1,7 @@
 // A deterministic file that reads time and randomness only through its
 // world's seam (clock: now_ns; rand: seed64): the seam's own bodies are the
-// world (never roots), so it builds and checks clean. Rust spelling.
-#![deterministic]
+// world (never roots), so it builds and checks clean.
+@deterministic;
 world os { clock: now_ns; rand: seed64; }
 var ts: [u8; 16];
 var rb: [u8; 8];

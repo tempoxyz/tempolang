@@ -1,5 +1,5 @@
 // The key itself flowing into output: 188.
-// Expected: tl0c: error 188 line 8
+// Expected: tl0c: error 198 line 8
 @deterministic;
 const N = 64;
 var k: u64;

@@ -1,5 +1,5 @@
 // A "fold" that stops at the first match is order-observable: 187.
-// Expected: tl0c: error 187 line 12
+// Expected: tl0c: error 197 line 12
 @deterministic;
 const N = 64;
 var k: u64;
