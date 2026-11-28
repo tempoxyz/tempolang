@@ -631,3 +631,320 @@ suffices: tl-ledger loops are at an op's top level and never nest
 - No bugrev case: docs/BUGS.md's six unbounded-cost bugs are all in tl0
   node code, none in a tl-ledger op, so no past bug goes back into a spec
   that an upper bound refuses.
+
+## Implemented: facts
+
+Status: move 1 (section 8) in the tl-ledger checker, on branch
+hillclimb/facts. `tlc facts FILE` prints, per op, the facts of
+sections 3.1, 3.2 and 3.6 (widths) and a cost bound, derived from check.tl's
+own parse tree, alias cases and path facts; an op's `facts { ... }` clause
+states them and `tlc check` proves it, failing with error[facts]. Nothing
+else reads the clause: parse.tl keeps only its token span (op_fx0, op_fx1),
+so gen0, the interpreter, the backends and every driver see the program as
+before (gen0 regenerates src-tl/node/pc_lg_tip20_core.tl byte for byte from
+the annotated examples/tip20_core.tl). The recording runs only with fx_on
+(`tlc facts`, or `tlc check` of a program with a clause), so every other
+command checks exactly as before: `tlc check` prints the same bytes as the seed
+on all 26 programs (same ops, alias cases, paths and proof obligations;
+the width proofs restore the counters and limits they touch).
+
+The compiler sources use none of it, and the committed seed still
+bootstraps them (seed -> stage1 -> stage2 == stage3). The seed itself is
+not updated here, so `seed/tlc check examples/tip20.tl` (and tip20_core) reads
+the new clauses as a syntax error until the seed is regenerated; every test
+builds tlc and its drivers from src-tl and is unaffected.
+
+### Syntax
+
+    op transfer(from: address, to: address, amount: u256)
+        facts {
+            footprint depth 0: balance[from], balance[to], invalid_recipient[to];
+            algebra balance[from] delta window amount;
+            algebra balance[to] delta;
+            cost sload 3, sstore 2, keccak 2;
+            width balance u128;
+        }
+    {
+        ...
+    }
+
+The clause comes right after the parameter list, before the zone, rollback,
+cost, ensures and modifies clauses (flow.tl and gen0 look for the body's
+'{' from op_bt, after the zone clauses, so the clause must precede them).
+Items, each ending in ';', in any order and number:
+
+- `footprint [depth N | depth unbounded] [: CELL, ...]`
+- `algebra CELL read|delta|order|exact [window E | cap E], ...` (windows comma
+  separated: a window's bound runs to the next ',' or ';', so a parameter
+  named cap or window is still a bound)
+- `cost sload N, sstore N, keccak N` (any of the three)
+- `width STATE u64|u128|u256`
+
+A CELL is written as in the body (`roles[sender][role_admins[role]]`,
+constants by name); a bound E is an expression of the op's parameters,
+locals, cells and constants. `tlc facts` prints each op in exactly this syntax,
+so its output pasted back is a clause that checks (facts_fuzz's roundtrip).
+
+### What is derived, and how
+
+All of it is recorded inside check.tl's symbolic execution (fx_stmt at each
+statement of each live path, fx_width at each write), not from the text:
+
+- Terms (3.1). A term is a cell the op accesses: state and KeyRef keys
+  (parameters, constants, scalar and map cells as keys, nested to the
+  parser's 3 levels), the inner cells of a key included. The footprint is
+  the terms some feasible path reaches: a term only on paths every alias
+  case proves dead (from == to after require from != to) is listed apart as
+  not reached. Externs are terms (inputs admission must supply) but have no
+  class; node ghosts (`node ghost CELL`, a word of the generated module) are not
+  storage and are listed apart.
+- Depth (3.1). A parameter or constant key is depth 0; a stored cell used as
+  a key is its own key's depth plus one; an extern is an input, so its key's
+  depth; a for loop's element is calldata (0); a walk's cursor is read link
+  after link from state (unbounded). An op's depth is its deepest term's.
+- Classes (3.2). Each access marks every term whose keys have the same
+  representatives in the current alias case (so in transfer's case from ==
+  to a value read of balance[to] marks balance[from] too), with one of:
+  used as a key, value read (an expression, an if condition, a comparison
+  that is no monotone guard), guard read, = of an expression, = of a
+  literal, += or -= of an expression, += or -= of a literal. A term is
+  read when nothing writes it; exact when written with = of an expression,
+  or written and read by value or as a key unless every write is a literal
+  bump or reset (then order: a counter whose value is used, a
+  serialization point), or written with = of a literal; delta otherwise
+  (only += and -=, read only in guards).
+- Windows (3.2). A guard read is an atom of a require, before any write of
+  its state on that path (nor in a loop body that writes the state or a
+  rollback op's loop), of one of the shapes `small <= c` (c's window: c >= small),
+  `c <= big` (cap: c <= big), `small <= E - c` (cap E - small), `c + E <= big` (cap big - E),
+  strict forms one past, where the rest of the atom does not read c's state.
+  A window belongs to the term it names; the committer joins the windows of
+  the terms that meet at one runtime key. A read term read only in guards
+  prints its windows too (`algebra total_supply read cap cap` in set_supply_cap):
+  it commutes with deltas under them, where a value read commutes with no
+  write.
+- Cost (3.3, the part this move needs). The worst feasible path's storage
+  reads and writes, counted as `tlc cost` counts them but without ghosts and with
+  the paths that end at a require proven to revert, and its slot hashes (the
+  map terms it touches, one per key level). Not derived for ops with loops.
+- Widths (3.6). At every write of a numeric state, on every path of every
+  alias case of every op, the prover is asked whether the stored value is at
+  most max_u128 and max_u64 from the path's facts (the invariants assumed at
+  the entry, the requires, the sum rows). A state whose every write is
+  proven to fit (from the all-zero genesis) only ever holds such values:
+  tip20's cap_bound, supply_bound and conserve give balance and
+  total_supply u128 this way, at the credit in transfer (balance[to] +
+  amount <= balance[from] + balance[to] <= sum(balance) == total_supply <=
+  supply_cap <= max_u128). Widths are printed only when every op checks.
+
+### Checking a clause
+
+- footprint: every reached term is listed, and the op is no deeper than
+  stated (extra cells are allowed: an over-approximation is still sound).
+- algebra: the cell is a reached term; its class is at most the stated one
+  in read < delta < order < exact, except that a value-read cell is never a
+  delta (nor a read with windows); a stated delta's windows (or a read's,
+  when stated) are exactly the derived ones, compared as text with
+  constants and numbers as values and no spaces.
+- cost: each stated bound is at least the worst path's count.
+- width: the state is numeric and every write is proven to fit.
+
+Each failure is one error[facts] line at the clause item's line, naming the
+op, the cell and the access that breaks it:
+
+    m.tl:21: error[facts]: op `transfer`: `balance[to]` is exact (value read at line 27), stated delta
+    m.tl:14: error[facts]: op `mark`: `ring_ptr` is order (used as a key at line 18), stated delta
+    m.tl:12: error[facts]: op `grant_role`: footprint depth 1 (`roles[sender][role_admins[role]]` at line 15), stated depth 0
+    m.tl:20: error[facts]: op `transfer`: `balance[from]` has windows {window amount}, stated {window amount + 1}
+    m.tl:18: error[facts]: op `transfer`: width balance is not u64: the write at line 23 in op `transfer` is not proven to fit
+
+Error numbers: the new diagnostic kind is `error[facts]` (tlc.tl's fx_clauses,
+counted with check.tl's and flow.tl's diagnostics; no check.tl DK_ number:
+like flow.tl it runs after check()), and parse message 82 (tlc_pm,
+`error[syntax]: op 'NAME': its facts { ... } clause has no closing '}'`, the
+next free id). No tl0c error number is added.
+
+Stated in source: examples/tip20_core.tl and examples/tip20.tl state the
+facts of transfer, transfer_from, mint and burn, and `tlc check` proves them.
+
+### Tests
+
+src-tl/tests/hillclimb_facts.{files,run,heavy} (the drivers group; tlc
+built from src-tl/tlc.files), goldens in tests/hillclimb/facts/:
+
+- `tlc facts` over every spec in examples/ (26 programs; account_keychain and
+  tip403_registry, minutes each, in .heavy for TL_HEAVY=1).
+- ok cases (tlc check accepts, and their tlc facts printout):
+  facts_ok_ring (move 1's acceptance test: a new op that bumps a counter
+  used as a key prints it as order, the expiring_nonce_ring_ptr shape;
+  nonce.tl's own check_and_mark_expiring_nonce prints
+  `algebra expiring_nonce_ring_ptr order`), facts_ok_holder_cap (a per-holder
+  cap is a capped delta, constants stated by name), facts_ok_alias (a value
+  read in a branch the alias case from == to kills leaves balance[from] a
+  delta; a branch every case kills is not in the footprint), facts_ok_loops
+  (for: depth 0; walk: depth unbounded), facts_ok_flow (a clause beside
+  zone labels), facts_ok_shapes (a product window, a value read inside a
+  sum, a key two cells deep: depth 2).
+- reject cases (error[facts], stdout then stderr): facts_reject_value_read
+  (a value read of balance[to] in transfer breaks the stated deltas of
+  balance[to] and, through from == to, balance[from]), facts_reject_ring
+  (the ring pointer stated delta: order, used as a key), facts_reject_depth
+  (grant_role's role_admins key: depth 1 and a missing cell),
+  facts_reject_width (balance stated u64), facts_reject_misc (eleven ways:
+  missing cells, a wrong window, = stated delta, a value-read cell stated
+  delta, cost, a cell never touched, a width on a bool, unreadable facts),
+  facts_reject_unclosed (parse message 82), facts_reject_flow (flow.tl
+  still sees the body behind a clause).
+- Existing goldens updated for new text, not new behaviour:
+  tests/golden-tl/canaries.out (tip20_core.tl's line numbers moved by the
+  clauses), tests/golden-tl/lang2/front_usage.out (the usage line names
+  tlc cost and tlc facts), and one canary in src-tl/tests/lib/canary_table.tl
+  ("burn checks total_supply", whose find began at burn's ") {" and now at
+  its body's "{"; it passes on the old and the new tip20_core.tl).
+
+### Fuzzing
+
+tests/hillclimb/facts_fuzz.py (python3 -I, outside the build; it runs tlc):
+
+- roundtrip: each program's printed facts, spliced back as its clauses,
+  check.
+- mutants: every fact of every op weakened one way at a time (a cell
+  dropped, the depth lowered, a class lowered, a window dropped, changed or
+  added, a cost component or a width lowered) must be error[facts] on that
+  op.
+- commute: the semantic check of the classes. For random op pairs on states
+  the interpreter's own generator reaches (`tlc run`, `g`), when the facts
+  clear the pair (on every shared state both are delta or guard-only reads,
+  or neither writes it) and both orders complete, A;B and B;A must leave
+  equal states. Pairs the facts do not clear are the oracle's control.
+- garble: random edits inside facts clauses: tlc check exits 0 or 1 with a
+  kind on every diagnostic, never on a signal.
+
+Results (tlc of this branch; seeds 11 to 15, 20 trials per program where
+not noted): roundtrip passes on 30 programs (24 of the 26 examples, all
+but account_keychain and tip403_registry, whose checks take minutes, and
+the 6 ok cases); 1,328 clause mutants over 21 of them (not fees,
+stablecoin_dex, tip20_channel_reserve and validator_config_v2, whose
+checks take 10 to 70 s each), all killed, none survived; 4,290 op pairs
+the facts clear, both orders completing, commuted every time (0
+counterexamples), while 763 of the 2,212 pairs they do not clear left
+different states, so the oracle can tell; 1,600 garbled programs all
+exited 0 or 1 with kinds. The fuzzer found one bug on its first run, a
+parameter named cap read as the cap keyword in a window's bound (the
+windows are comma separated since).
+
+tests/hillclimb/facts_mutate.py mutates the facts code itself (check.tl's
+recording, tlc.tl's printing and checks: operators swapped, literals moved,
+conditions forced, statements dropped), rebuilds tlc per mutant and runs the
+goldens of the fast programs and facts_fuzz. 30 sampled sites (seed 1) of 2,143: 19 killed. The first run's
+survivors included three real gaps (a product in a window's bound, a
+value read inside a sum, a key two cells deep), which facts_ok_shapes now
+pins; of the 11 left, check.tl:6923 (a guard whose other side reads the
+same state inside a sum) is killed by facts_ok_shapes' split since (checked
+by hand), and the rest are equivalent or bounds-only: a fuel counter or
+table bound moved by one, > for >= on a running maximum, fx_any forced on
+(facts recorded for every check, same output), a literal-width test on
+bounds past 2^64.
+
+### Measured
+
+Over the 26 programs (243 ops), from the goldens:
+
+| | tlc facts | derive.py (regex prototype) |
+|---|---|---|
+| ops at depth 0 | 203 | 203 "calldata" |
+| depth 1 / 2 / unbounded | 38 / 1 / 1 | - |
+| (op, state) pairs read | 341 | 341 |
+| delta | 94 | 87 |
+| order | 27 | 27 |
+| exact | 314 | 364 |
+| numeric states u64 / u128 / u256 | 101 / 21 / 38 | - |
+
+Every difference, by cause (an op's class of a state is the join of its
+terms'):
+
+- 43 pairs are node ghosts (`node ghost CELL`: fee_manager_node's step,
+  stablecoin_dex_node's o_* and lv_*, tip20_node's kc_old, kc_new, reg_pid
+  and nq_set, validator_config_v2_node's at, step, old_addr and others,
+  receive_policy_guard's escrowed, zone_verifier's verdict): words of the
+  generated module, not storage, so not in a footprint. derive.py drops
+  only names matching *_out. (41 were exact, 2 delta.)
+- 9 exact -> delta: an upper guard is a cap, not a value read. Mint's
+  `amount <= max_u256 - total_supply` and `amount <= supply_cap - total_supply`
+  give `algebra total_supply delta cap max_u256 - amount, cap supply_cap - amount`
+  (tip20_core, tip20 mint and mint_with_memo: the capped window TL_PARX keeps
+  by hand); likewise fees' collect_fee_post_tx reserve_user, the DEX's
+  ask_total and bid_total in the four place_*, the channel reserve's mint
+  held. Section 2's caveat about mint's total_supply is closed this way.
+- 2 order -> delta: a literal bump whose only read is a monotone guard
+  commutes (tip20 permit's permit_nonces; nonce.tl's increment_nonce under
+  `nonces < U64_MAX`, cap 18446744073709551614). Exact for the spec, which
+  is only as good as its externs: permit's signature check is the extern
+  permit_signature_ok, which in the node depends on the nonce's value; a
+  spec that hides a state read in an extern hides it from the facts too.
+- 2 delta -> order: storage_credits' sstore_create and the channel
+  reserve's open read the credit balance in an if (`credits[owner] > 0`).
+  derive.py takes an if's comparison as a monotone guard, which is unsound
+  (the else branch runs exactly when the guard fails), so the literal debit
+  with that value read is an order point.
+- 2 exact -> order: literal decrements whose value is read are counters
+  (sstore_create's budget, validator_config_v2 deactivate_validator's
+  active_count); derive.py counts only += of a literal as a bump.
+- 2 order -> exact: fees' mint bumps lp_supply by a literal and also adds
+  an expression to it (not a pure counter), and validator_config_v2
+  migrate_validator's cfg is two terms, cfg[SKIPPED] order and
+  cfg[V1_COUNT] exact (derive.py classes a state, not a cell).
+- 2 depths: receive_policy_guard's store_blocked reads the extern
+  receipt_key[nonce], whose key is a state cell (depth 1: admission must
+  read nonce to know which input to supply; derive.py ignores extern keys),
+  and tip403's migrate_transfer_policy_ids keys by a for loop's element,
+  which is calldata (depth 0; derive.py could not read the loop).
+
+On these programs no class differs from derive.py because of an alias
+case or a dead path (their ops read no cell by value on a path only one
+alias case reaches); facts_ok_alias shows the analysis using both. The
+design's section 5 numbers hold for tip20_core's transfer: depth 0, both
+balances delta (the debit's window amount), cost sload 3, sstore 2,
+keccak 2, balance u128 (hillclimb/examples/tip20_facts.tl's sload 1 is
+wrong: the guard, the debit and the credit each read).
+
+Byte identity: the bootstrap reaches a fixed point (stage1 == stage2 ==
+stage3, 1,787,659 bytes; the committed seed builds src-tl). The node built
+by the seed and by this branch's fixed point is the same: validator
+(scripts/node-devnet/build-validator.sh) 7,377,661 bytes, sha256
+10d7698d40a01c77..., follower (STATE_FILES=full scripts/node-follow/build.sh)
+6,573,317 bytes, sha256 9a73ef6a3966052f..., byte-identical. gen0 built from
+this branch regenerates src-tl/node/pc_lg_tip20_core.tl byte for byte from
+the annotated examples/tip20_core.tl. tlc check of a program without a
+clause never records facts; on all 26 programs it prints what the seed
+prints (the annotated tip20.tl and tip20_core.tl print their goldens'
+counts: 26 ops, 56 alias cases, 68 paths, 1783 obligations; 6, 12, 17,
+69).
+
+Cost of the analysis: with the lock held (/home/hand/heavy.lock, two runs each, seconds):
+fees 17.8 seed check / 18.1 this check / 18.4 tlc facts; stablecoin_dex
+22.3 / 23.0 / 26.0; tip20_channel_reserve 10.9 / 11.0 / 11.7; tip20 0.37
+check / 0.40 facts. tlc check without a clause costs what it did (within
+noise: the parser's skip and fx_on tests); tlc facts adds 2 to 17%, most
+of it the width proofs (one prover call per write per path, two until a
+state first fails u64). Unlocked under load, tip403_registry was 396 s
+check and 437 s facts.
+
+### Not done, and why
+
+- The committed seed is not regenerated (the lead does it after merging),
+  so `seed/tlc check examples/tip20.tl` (and tip20_core.tl) stops at the
+  clause until then, and scripts/bootstrap.sh's seed == stage1 check fails
+  as for any src-tl change; the tests build tlc from src-tl.
+- Cost is the part of 3.3 this move needs (sload, sstore and keccak bounds
+  from the checker's own counts); the resource vector, sizes and AARA are
+  not here, and ops with loops have no cost.
+- The design's table says a read "commutes with everything"; that holds
+  only against other readers. A value read conflicts with any write of the
+  cell, so a stated delta rejects a value-read cell; a read used only in
+  guards prints its windows and commutes with deltas under them.
+- No bugrev case: no fixed bug in docs/BUGS.md is a facts violation of a
+  spec (#546's ring pointer is a throughput finding, which facts_ok_ring
+  and nonce.tl's golden flag as an order point).
+- Externs are taken as functions of their keys (depth from their keys, no
+  class); see the permit caveat above.
