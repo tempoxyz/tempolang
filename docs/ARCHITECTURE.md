@@ -1526,18 +1526,37 @@ entry instead (sf_pv_ck, `gen.tl` t0_pre_entry: its condition compiled as
 an if's, false jumping to the trap, in the function and in every inlined
 copy), so it holds in the body and in every interval, relation, parameter
 join, return summary and var range drawn from it. A region contract (a
-`@span`, a requirement on a parameter) cannot be checked so: in a function
-some call of which does not prove one, and, to a fixed point, in a callee
-with a region contract that such a function calls, in a caller of one
-that gives its results a region, and (once one does) in every function
-that uses a span global's span, the sums a region fact proved keep their
-trap (sf_pv_taint). An index the walks prove below its array's length
+`@span`, a requirement on a parameter) cannot be checked whole (that its
+bytes are mapped), but everything the checker draws from it about values
+can. A region is mapped memory, which lies below 2^47 (`SF_ADDR_TOP`):
+that its end does not pass 2^47 is the whole of what a region fact says
+about numbers. It proves the sums and differences inside a region and
+past it (an offset at most 2^47 from an address below 2^47 cannot wrap),
+and it is the one place a region feeds an interval: a `@span(p, n * K)`
+bounds n by 2^47 / K (`region.tl`, on entry), and every interval,
+relation, product and index bound drawn from n rests on it (the taint
+that kept region-proven sums' traps missed these: tests/tl0
+pv_trusted_spanlen_trap, a 2^60-byte span whose base does not wrap,
+wrapped `n * 65536` silently). Raw loads and stores compile the same
+either way. So a function some call of which does not prove a region
+contract (or one an unchecked caller, or no caller, may call) checks on
+entry that each region ends below 2^47: a requirement of m bytes on p is
+p < 2^47 - m, a `@span(p, n * K)` is n * K and p + n * K without a carry
+and below 2^47, and a parameter with only an overflow need o (room for an
+addend: a number, not an address) is p + o without a carry; anything else
+traps (sf_pv_rck, `gen.tl` t0_rg_entry). Then every region fact drawn
+from it holds as far as values go, and no sum keeps its trap for a region
+it rests on. Both entry checks run in the function and in every copy
+inlined at a call some real walk did not prove; a copy inlined at a call
+every real walk of a checked caller proved (`safety.tl` sf_pvcs, keyed by
+the token after the call's `(`) checks nothing, since the facts its body
+rests on hold for that call. An index the walks prove below its array's length
 the same way compiles without its bound check (the proof is an interval
 one; `gen.tl` t0_index, tests/tl0 pv_index), and so does a `*` proven
 not to overflow (intervals or a guard's relation; its `jc`, or the
 power-of-two shift's range check, tests/tl0 pv_mul). `tlc build0 sums` lists
-each function's proven and kept sums, then the totals, the functions with
-unbacked region facts and those that check their `@pre` on entry
+each function's proven and kept sums, then the totals, the functions that
+check their region contracts and those that check their `@pre` on entry
 (tests/safety/pv_sums.tl; pv_span_cut.tl is the same program without a
 `@span`, whose `p + i` keeps its trap; tests/tl0 pv_trusted_*_trap: an
 unchecked caller passing past a contract traps).

@@ -3441,6 +3441,8 @@ var il_kb: u64;             // the first binding of the body being compiled
     }
     let fi = fi1 - 1;
     let np = fn_np[n];
+    // the call (the token after its "("), whose proofs safety.tl recorded
+    let at = tp;
     // il_scan inlines only functions of at most 64 parameters.
     if np > 64 {
         fail_at(1, 0);
@@ -3588,7 +3590,7 @@ var il_kb: u64;             // the first binding of the body being compiled
     il_sn = st;
     il_cur = fi;
     ic_ev(IC_INL, n);
-    t0_pre_entry(dep - 1, fi);
+    t0_pre_entry(dep - 1, fi, at);
     tp = t0_find_lb(fl_tok[fi]);
     want_p(P_LB);
     g_ret = asm_label();
@@ -5329,13 +5331,22 @@ fn gen_func(i: u64) -> u64 {
 // unchecked caller compiles so; tl0c/safety.tl sf_pv_ck): its condition,
 // compiled as an if's, jumps to the trap when false, so every fact the
 // checker drew from the @pre holds in the body and past it (the sums it
-// proves compile without their trap). Leaves tp anywhere.
-@rec(T0_DEPTH256) fn t0_pre_entry(dep: u64, i: u64) -> u64 {
+// proves compile without their trap); the same for its region contracts
+// (t0_rg_entry). Leaves tp anywhere.
+@rec(T0_DEPTH256) fn t0_pre_entry(dep: u64, i: u64, cs: u64) -> u64 {
     if dep == 0 {
         t0_fail(48);
     }
     if i >= MAX_FN {
         fail_at(1, 0);
+    }
+    // a copy inlined at a call every real walk proved (cs: the token after
+    // its "("; MAX_TOK for the function itself) checks nothing
+    if cs < MAX_TOK && cs >= 1 && tok_kind[cs - 1] == TK_P && tok_val[cs - 1] == P_LP && sf_pv_cs(cs) {
+        return 0;
+    }
+    if sf_pv_rck(i) {
+        t0_rg_entry(i);
     }
     if sf_pv_ck(i) == 0 {
         return 0;
@@ -5351,6 +5362,135 @@ fn gen_func(i: u64) -> u64 {
     tp = ps;
     t0_stmt_tp = ps;
     t0_cond(dep - 1, t0_g_trap);
+    return 0;
+}
+
+// ---- region contracts checked on entry ----
+// A region contract some call does not prove (safety.tl sf_pv_rck: an
+// unchecked caller's, or an unchecked caller of a @span function) cannot
+// be checked at run time (nothing says the bytes are mapped), but what the
+// checker draws from it that machine code relies on can. A region's bytes
+// are mapped, and mapped memory lies below 2^47 (SF_ADDR_TOP): that is the
+// whole of what its facts claim about values. It proves that a sum or
+// difference inside or past the region does not wrap, and it bounds a
+// span's length (region.tl: n <= 2^47 / K, an interval every fact drawn
+// from n then rests on). So on entry: each parameter with a requirement
+// (m bytes mapped) must end below 2^47, p < 2^47 - m; each @span(p, n)
+// likewise, p + n * K < 2^47 (n * K and the sum without a carry); a
+// parameter with only an overflow need (room for an addend o: a plain
+// number, not an address) must not wrap, p + o without a carry. Anything
+// else traps. tests/tl0 pv_trusted_spanlen_trap is a caller passing a span
+// length past 2^47 with a base that does not wrap.
+
+// rax = parameter k of function i (a local, or a const its inlined call
+// bound).
+@total fn t0_rg_par(i: u64, k: u64) -> u64 {
+    let pt = il_ptok(i, k);
+    if pt >= MAX_TOK - 1 || t0_simple_at(pt, P_COLON) == 0 {
+        fail_at(1, 0);
+    }
+    t0_load_simple(pt, P_COLON, RAX);
+    return 0;
+}
+
+// add rax, v; jc trap.
+@total fn t0_rg_add(v: u64) -> u64 {
+    if v < 0x80000000 {
+        asm_byte(0x48);
+        asm_byte(0x05);             // add rax, imm32
+        asm_u32(v);
+    } else {
+        asm_mov_imm(RCX, v);
+        asm_b3(0x48, 0x01, 0xc8);   // add rax, rcx
+    }
+    asm_jcc(CC_B, t0_g_trap);
+    return 0;
+}
+
+// rax + m (no carry) lies below 2^47, else the trap: rax < 2^47 - m, one
+// unsigned compare (a wrapping rax + m is also rax >= 2^47 - m).
+@total fn t0_rg_below(m: u64) -> u64 {
+    if m >= SF_ADDR_TOP {
+        asm_jmp(t0_g_trap);
+        return 0;
+    }
+    asm_mov_imm(RCX, SF_ADDR_TOP - m);
+    asm_b3(0x48, 0x39, 0xc8);       // cmp rax, rcx
+    asm_jcc(CC_AE, t0_g_trap);
+    return 0;
+}
+
+@total fn t0_rg_entry(i: u64) -> u64 {
+    if i >= MAX_FN {
+        fail_at(1, 0);
+    }
+    let y = fl_sym[i];
+    if y >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let np = fn_np[y];
+    let k = 0;
+    while k < np && k < RG_PMAX fuel RG_PMAX {
+        let x = i * RG_PMAX + k;
+        if x >= 524288 {
+            fail_at(1, 0);
+        }
+        let m = rg_req[x];
+        if m != 0 {
+            // below 2^47 - m: also room for any overflow need (at most
+            // 2 * 2^47, region.tl rg_ovf_ok)
+            t0_rg_par(i, k);
+            t0_rg_below(m);
+        } else if rg_ovf[x] != 0 {
+            t0_rg_par(i, k);
+            t0_rg_add(rg_ovf[x]);
+        }
+        k = k + 1;
+    }
+    let t = rg_spn[y];
+    if t == 0 {
+        return 0;
+    }
+    let e = sf_match(t - 1);
+    let g = 0;
+    while g < MAX_TOK && t < MAX_TOK && t + 2 < e fuel MAX_TOK {
+        g = g + 1;
+        let pk = SF_NONE;
+        if sf_iskw(t, S_RETURN) == 0 {
+            pk = rg_pof(i, tok_val[t]);
+        }
+        let lk = rg_slen(i, t + 2);
+        let sc = rg_sc;
+        let ss = rg_ss;
+        let sw = rg_sw;
+        if pk != SF_NONE && pk < np && lk == 1 {
+            t0_rg_par(i, pk);
+            t0_rg_below(sc);
+        } else if pk != SF_NONE && pk < np && lk == 2 && sc < np && ss >= 1 {
+            // rax = n (* K, no carry), then p + rax (no carry) below 2^47
+            t0_rg_par(i, sc);
+            if ss > 1 {
+                asm_mov_imm(RCX, ss);
+                asm_b3(0x48, 0xf7, 0xe1);   // mul rcx (rdx:rax)
+                asm_jcc(CC_B, t0_g_trap);
+            }
+            asm_push_rax();
+            t0_rg_par(i, pk);
+            asm_byte(0x59);                 // pop rcx
+            asm_b3(0x48, 0x01, 0xc8);       // add rax, rcx
+            asm_jcc(CC_B, t0_g_trap);
+            t0_rg_below(0);
+        } else if pk != SF_NONE && lk == 0 {
+            // a constant (an inlined call's bound argument) times K past
+            // 2^47: no region is that long, so no call meets it
+            asm_jmp(t0_g_trap);
+        }
+        let st = 4;
+        if sw == 3 {
+            st = 6;
+        }
+        t = t + st;
+    }
     return 0;
 }
 
@@ -5500,7 +5640,7 @@ fn gen_func_body(i: u64) -> u64 {
     n_slots = 0;
     max_slots = 0;
     let bt = tp;
-    t0_pre_entry(T0_DEPTH256, i);
+    t0_pre_entry(T0_DEPTH256, i, MAX_TOK);
     tp = bt;
     gen_block(T0_DEPTH256);
     asm_mov_imm(RAX, 0);
