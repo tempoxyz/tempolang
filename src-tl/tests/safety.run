@@ -667,6 +667,18 @@ build0 < tests/safety/ok_ensures_when.tl
 !1 check0 < tests/safety/reject_ensures_when_stale.tl => tests/safety/reject_ensures_when_stale.report
 !1 build0 < tests/safety/reject_ensures_when_term.tl => tests/safety/reject_ensures_when_term.out
 !1 check0 < tests/safety/reject_ensures_when_term.tl => tests/safety/reject_ensures_when_term.report
+check0 < tests/safety/ok_modifies_span.tl => tests/safety/ok_modifies_span.report
+build0 < tests/safety/ok_modifies_span.tl
+!1 build0 < tests/safety/reject_modifies_span_use.tl => tests/safety/reject_modifies_span_use.out
+!1 check0 < tests/safety/reject_modifies_span_use.tl => tests/safety/reject_modifies_span_use.report
+!1 build0 < tests/safety/reject_modifies_span_write.tl => tests/safety/reject_modifies_span_write.out
+!1 check0 < tests/safety/reject_modifies_span_write.tl => tests/safety/reject_modifies_span_write.report
+!1 build0 < tests/safety/reject_modifies_span_pass.tl => tests/safety/reject_modifies_span_pass.out
+!1 check0 < tests/safety/reject_modifies_span_pass.tl => tests/safety/reject_modifies_span_pass.report
+!1 build0 < tests/safety/reject_words_branch.tl => tests/safety/reject_words_branch.out
+!1 check0 < tests/safety/reject_words_branch.tl => tests/safety/reject_words_branch.report
+!1 build0 < tests/safety/reject_words_alias.tl => tests/safety/reject_words_alias.out
+!1 check0 < tests/safety/reject_words_alias.tl => tests/safety/reject_words_alias.report
 # Proven sums (tl0c/safety.tl sf_pv_final): tlc build0 sums lists the +
 # sums compiled without their jb trap; pv_span_cut.tl is pv_sums.tl with
 # sum8's @span cut, whose p + i keeps its trap.
