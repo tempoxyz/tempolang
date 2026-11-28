@@ -7,15 +7,15 @@
 // block's first transaction), after "PFX <tx> ..." naming each transaction
 // when its first read comes: the keys node/state_disk3_pf.tl derives for it
 // (v3k_*) as "PFK <tx> A <addr>" / "PFK <tx> S <addr> <slot>". Never linked
-// into a node. @legacy like the backends it calls.
+// into a node.
 
 var pft_last: u64;
 var pft_n: u64;
 var pft_blk: u64;
 
-fn pft_hex(p: u64, n: u64) -> u64 {
+@span(p, n) fn pft_hex(p: u64, n: u64) -> u64 {
     let i = 0;
-    while i < n fuel 4096 {
+    while i < n && i < 4096 fuel 4096 {
         let b = load8(p + i);
         let h = b >> 4;
         let l = b & 15;
@@ -36,11 +36,15 @@ fn pft_tx() -> u64 {
         if pft_last == 0 && hd_env != 0 {
             // the block's fee keys, once its beneficiary is known
             v3k_reset();
-            v3k_block_fees(hd_env + BE_COINBASE, v3k_c20(0x20c00000, 0));
+            // the handler runs the block import.tl holds: its env is imp_env
+            if hd_env != imp_env {
+                exit(97);
+            }
+            v3k_block_fees(d3pf_coinbase(), v3k_c20(0x20c00000, 0));
             pft_keys(0);
         }
         pft_last = hd_ctx_tx;
-        pft_n = pft_n + 1;
+        pft_n = wadd(pft_n, 1);
         v3k_from_tx1(hd_ctx_tx, hd_snd());
         pft_keys(pft_n);
     }
@@ -51,7 +55,7 @@ fn pft_tx() -> u64 {
 fn pft_keys(t: u64) -> u64 {
     if 1 == 1 {
         let i = 0;
-        while i < v3k_n fuel V3K_CAP {
+        while i < v3k_n && i < V3K_CAP fuel V3K_CAP {
             put(80); put(70); put(75); put(32); put_num(t); put(32);
             let e = v3k_ep(i);
             if load64(e) == 1 {
@@ -66,13 +70,13 @@ fn pft_keys(t: u64) -> u64 {
     return 0;
 }
 
-fn pft_a(c: u64, addr20: u64) -> u64 {
+@span(addr20, 20) fn pft_a(c: u64, addr20: u64) -> u64 {
     let t = pft_tx();
     put(80); put(70); put(82); put(32); put_num(t); put(32); put(c); put(32); pft_hex(addr20, 20); put(10);
     return 0;
 }
 
-fn pft_s(addr20: u64, slot32: u64) -> u64 {
+@span(addr20, 20, slot32, 32) fn pft_s(addr20: u64, slot32: u64) -> u64 {
     let t = pft_tx();
     put(80); put(70); put(82); put(32); put_num(t); put(32); put(83); put(32); pft_hex(addr20, 20); put(32); pft_hex(slot32, 32); put(10);
     return 0;
@@ -86,20 +90,19 @@ fn pft_s(addr20: u64, slot32: u64) -> u64 {
 var pft_w: [u8; 64];
 var pft_t0: u64;
 var pft_n0: u64;
-var pft_eh: u64;                  // 33 per tx: made | hash
+var pft_eh: [u8; 2162688];       // 33 per tx (65536): made | hash
 fn pft_block_hashes() -> u64 {
-    if pft_eh == 0 {
-        pft_eh = arena_alloc(33 * 65536);
-    }
     pft_t0 = hd_hx_t0;
     pft_n0 = hd_hx_n;
     let k = 0;
-    while k < pft_n0 && k < 65536 fuel 65536 {
-        store8(pft_eh + 33 * k, 0);
+    while k < pft_n0 && k < IMP_MAX_TX && imp_senders != 0 fuel 65536 {
+        pft_eh[33 * k] = 0;
         if imp_px_need == 0 || load8(imp_px_need + k) == 0 {
             v3k_reset();
-            if v3k_from_tx(pft_t0 + k, imp_senders + 32 * k) == 1 && v3k_exph(pft_t0 + k, imp_senders + 32 * k, pft_eh + 33 * k + 1) == 1 {
-                store8(pft_eh + 33 * k, 1);
+            let t = wadd(pft_t0, k);
+            let snd = imp_sender_at(k);
+            if v3k_from_tx(t, snd) == 1 && v3k_exph(t, snd, bufaddr(pft_eh) + 33 * k + 1) == 1 {
+                pft_eh[33 * k] = 1;
             }
         }
         k = k + 1;
@@ -110,13 +113,17 @@ fn pft_block_hashes() -> u64 {
 
 // The fields admission holds (node/state_disk3_pftx.tl): the keys, and the
 // expiring nonce's seen entry from the handler's hash.
-fn v3k_from_tx1(tx: u64, snd: u64) -> u64 {
+@span(snd, 20) fn v3k_from_tx1(tx: u64, snd: u64) -> u64 {
     v3k_reset();
     if v3k_from_tx(tx, snd) == 1 {
         let c = hd_chctx_get();
         v3k_expiring(c);
-        if tx >= pft_t0 && tx - pft_t0 < pft_n0 {
-            let e = pft_eh + 33 * (tx - pft_t0);
+        let d = 65536;
+        if tx >= pft_t0 {
+            d = tx - pft_t0;
+        }
+        if d < pft_n0 && d < 65536 {
+            let e = bufaddr(pft_eh) + 33 * d;
             put(80); put(70); put(69); put(32); put_num(pft_n); put(32);
             if load8(e) == 1 && mem_eq(e + 1, c, 32) == 1 { put(49); } else { put(48); }
             put(10);
@@ -125,7 +132,7 @@ fn v3k_from_tx1(tx: u64, snd: u64) -> u64 {
     return 0;
 }
 
-fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
+@span(parent_root32, 32) fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
     put(80); put(70); put(66); put(32); put_num(number); put(10);
     pft_last = 0;
     // the handler names the next transaction when it starts it: until
@@ -156,18 +163,17 @@ fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
 fn d3pf_txs(t0: u64, n: u64, senders: u64, need: u64, coinbase: u64) -> u64 { return 0; }
 fn state_commit() -> u64 { return bk_state_commit(); }
 fn state_abort() -> u64 { return bk_state_abort(); }
-fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 { pft_a(65, addr20); return bk_state_account(addr20, bal32, codehash32); }
-fn state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 { return bk_state_set_account(addr20, nonce, bal32, codehash32); }
-fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { pft_s(addr20, slot32); return bk_state_sload(addr20, slot32, out32); }
-fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 { return bk_state_sstore(addr20, slot32, val32); }
+@span(addr20, 20, bal32, 32, codehash32, 32) fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 { pft_a(65, addr20); return bk_state_account(addr20, bal32, codehash32); }
+@span(addr20, 20, bal32, 32, codehash32, 32) fn state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 { return bk_state_set_account(addr20, nonce, bal32, codehash32); }
+@span(addr20, 20, slot32, 32, out32, 32) fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { pft_s(addr20, slot32); return bk_state_sload(addr20, slot32, out32); }
+@span(addr20, 20, slot32, 32, val32, 32) fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 { return bk_state_sstore(addr20, slot32, val32); }
 
 // The write-back's trie-key offer (exec/tempo.tl tp_hk), to the backend.
 @total @span(k32, 32, h32, 32) fn state_hslot_offer(k32: u64, h32: u64) -> u64 { return bk_state_hslot_offer(k32, h32); }
-fn state_code(codehash32: u64) -> u64 { return bk_state_code(codehash32); }
-fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 { return bk_state_set_code(addr20, code, code_len); }
-fn state_config_commitment(addr20: u64, out32: u64) -> u64 { pft_a(67, addr20); return bk_state_config_commitment(addr20, out32); }
-fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 { return bk_state_set_config_commitment(addr20, h32); }
-fn state_exists(addr20: u64) -> u64 { pft_a(69, addr20); return bk_state_exists(addr20); }
-fn state_has_storage(addr20: u64) -> u64 { pft_a(72, addr20); return bk_state_has_storage(addr20); }
-fn state_destroy(addr20: u64) -> u64 { return bk_state_destroy(addr20); }
-@legacy;
+@span(codehash32, 32) fn state_code(codehash32: u64) -> u64 { return bk_state_code(codehash32); }
+@span(addr20, 20, code, code_len) fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 { return bk_state_set_code(addr20, code, code_len); }
+@span(addr20, 20, out32, 32) fn state_config_commitment(addr20: u64, out32: u64) -> u64 { pft_a(67, addr20); return bk_state_config_commitment(addr20, out32); }
+@span(addr20, 20, h32, 32) fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 { return bk_state_set_config_commitment(addr20, h32); }
+@span(addr20, 20) fn state_exists(addr20: u64) -> u64 { pft_a(69, addr20); return bk_state_exists(addr20); }
+@span(addr20, 20) fn state_has_storage(addr20: u64) -> u64 { pft_a(72, addr20); return bk_state_has_storage(addr20); }
+@span(addr20, 20) fn state_destroy(addr20: u64) -> u64 { return bk_state_destroy(addr20); }
