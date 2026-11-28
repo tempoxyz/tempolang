@@ -1403,7 +1403,7 @@ fn vd_dig_put(b: u64) -> u64 {
 
 // The digests shared with forked readers (65536 bytes, see vd_dig),
 // mapped by vd_reader_fork before the first read.
-@span(return, 65536) fn vd_digb() -> u64 {
+@trusted("vd_dig is v2wd_shm(65536) whenever this runs: vd_reader_fork maps it before forking the readers that read it, and the node's callers check vd_dig != 0 first") @span(return, 65536) fn vd_digb() -> u64 {
     return vd_dig;
 }
 
@@ -2378,7 +2378,7 @@ fn vd_kill(seed: u64, blocks: u64, pre: u64) -> u64 {
 }
 
 // The argv intrinsic into vd_path: at most max bytes of argument i.
-fn vd_argv(i: u64, max: u64) -> u64 {
+@trusted("the argv intrinsic: at most max bytes of argument i into the 4096-byte vd_path (every caller passes max <= 4000); its length") fn vd_argv(i: u64, max: u64) -> u64 {
     return argv(i, vd_path, 0, max);
 }
 
@@ -2862,4 +2862,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;

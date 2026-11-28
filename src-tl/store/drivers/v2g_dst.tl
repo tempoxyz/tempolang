@@ -262,7 +262,7 @@ fn g_ok(c: u64, tag: u64) -> u64 {
     return argv(i, g_path, 0, 4000);
 }
 
-@trusted("simdisk.tl's sd_init (@legacy): a fresh simulated device of G_SIM bytes") fn g_sim(seed: u64) -> u64 {
+@total fn g_sim(seed: u64) -> u64 {
     sd_init(G_SIM, seed);
     return 0;
 }

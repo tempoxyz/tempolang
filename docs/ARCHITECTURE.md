@@ -1736,9 +1736,9 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 74.8% of src-tl function lines.
+Ratchet: checked >= 75.6% of src-tl function lines.
 
-Ratchet: legacy files <= 193 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 192 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 47.0% when Validator Config V2's deactivateValidator became
 generated (164,791 of 350,494 function lines, 47.02%). Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
@@ -2998,13 +2998,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/drivers/uring_test.tl` | `ut_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/store/drivers/uring_test.tl` | `ut_path_arg` | argv(i) into its own 4096-byte ut_path, at most 4095 bytes, then a NUL |
 | `src-tl/store/drivers/uring_test.tl` | `ut_argv` | argv(i) into its own 40-byte ut_arg, at most 32 bytes |
+| `src-tl/store/drivers/v2_dst.tl` | `vd_digb` | vd_dig is v2wd_shm(65536) whenever this runs: vd_reader_fork maps it before forking the readers that read it, and the node's callers check vd_dig != 0 first |
+| `src-tl/store/drivers/v2_dst.tl` | `vd_argv` | the argv intrinsic: at most max bytes of argument i into the 4096-byte vd_path (every caller passes max <= 4000); its length |
 | `src-tl/store/drivers/v2_given_bench.tl` | `gb_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte gb_arg; its length |
 | `src-tl/store/drivers/v2_given_bench.tl` | `gb_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte gb_ts; nanoseconds |
-| `src-tl/store/drivers/v2_given_bench.tl` | `gb_sim` | simdisk.tl's sd_init (@legacy): maps the n-byte simulated device, seed 1 |
 | `src-tl/store/drivers/v2_root_bench.tl` | `vb_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte vb_ts; microseconds |
 | `src-tl/store/drivers/v2_root_bench.tl` | `vb_argv` | the argv intrinsic: at most cap <= 4000 bytes of argument i into the 4096-byte vb_arg; its length |
 | `src-tl/store/drivers/v2g_dst.tl` | `g_argv` | argv(i) into its own 4096-byte g_path, at most 4000 bytes |
-| `src-tl/store/drivers/v2g_dst.tl` | `g_sim` | simdisk.tl's sd_init (@legacy): a fresh simulated device of G_SIM bytes |
 | `src-tl/store/drivers/v2g_dst.tl` | `g_ru_children` | raw syscall: getrusage(RUSAGE_CHILDREN, its own 144-byte g_ru): the user and system time of reaped children, in us |
 | `src-tl/store/drivers/v3_pf_dst.tl` | `pd_argv` | argv(i) into its own 4096-byte pd_path, at most 4000 bytes |
 | `src-tl/store/drivers/v3_pf_dst.tl` | `pd_sim` | simdisk.tl's sd_init (@legacy): a fresh simulated device of PD_SIM bytes |

@@ -69,7 +69,7 @@ fn gb_num(i: u64, def: u64) -> u64 {
     return load64(bufaddr(gb_ts)) * 1000000000 + load64(bufaddr(gb_ts) + 8);
 }
 
-@trusted("simdisk.tl's sd_init (@legacy): maps the n-byte simulated device, seed 1") fn gb_sim(n: u64) -> u64 {
+@total fn gb_sim(n: u64) -> u64 {
     sd_init(n, 1);
     return 0;
 }
