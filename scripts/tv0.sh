@@ -170,5 +170,9 @@ gmut u128-bound gen0.tl 's/if g0_at_st_u128\(g0_at_s_b\(s\)\) \{/if g0_at_st_u12
 gmut addr-eq gen0.tl 's/rel = 45;/rel = 46;/' tests/cover.tl
 gmut error-index errs.tl 's/g_req_k\[st\] = k \+ 1;/g_req_k[st] = k;/' examples/tip20.tl
 gmut walk-next gen0.tl 's/n = g0_get\(g0_at_s_wn\(s\), 0, 0\);/n = g0_get(g0_at_s_wn(s), cur, 0);/' examples/precompiles/stablecoin_dex_node.tl
+# The DST's two mutants (scripts/test.sh's mutant()): a let declared in a
+# branch not zeroed at the op's entry, and a literal's top limb dropped.
+gmut stale-let gen0.tl 's/        g0_zlets\(o\);\n//' tests/dst/stale.tl
+gmut literal-limb gen0.tl 's/        g0_f\(20\);\n        put_num\(limb\[q \* 4 \+ j\]\);/        g0_f(20);\n        if j < 3 {\n            put_num(limb[q * 4 + j]);\n        } else {\n            put_num(0);\n        }/' examples/tip20_core.tl
 echo "tv0 gen0 mutants refuted $gk/$gn"
 [ $bad = 0 ]
