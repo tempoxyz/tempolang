@@ -1115,25 +1115,50 @@ const W_CDR = 93;
     if n == 16 {
         return w_store4(d, w_bswap(load64(p + 8)), w_bswap(load64(p)), 0, 0);
     }
+    // below 8 bytes: one limb, a byte at a time
+    if n < 8 {
+        let v = 0;
+        let i = 0;
+        while i < n fuel 8 {
+            v = (v << 8) | load8(p + i);
+            i = i + 1;
+        }
+        return w_store4(d, v, 0, 0, 0);
+    }
+    // else whole big-endian words from the end (each guard always holds:
+    // it relates the load's end to n for the checks), and the n % 8 head
+    // bytes from the top of the first word
     let l0 = 0;
     let l1 = 0;
     let l2 = 0;
     let l3 = 0;
-    let i = 0;
-    while i < n fuel 32 {
-        let q = wsub(wsub(n, 1), i);
-        let x = load8(p + i) << ((q % 8) * 8);
-        let k = q / 8;
-        if k == 0 {
-            l0 = l0 | x;
-        } else if k == 1 {
-            l1 = l1 | x;
-        } else if k == 2 {
-            l2 = l2 | x;
-        } else {
-            l3 = l3 | x;
+    let o0 = n - 8;
+    if o0 + 8 <= n {
+        l0 = bswap(load64(p + o0));
+    }
+    if n >= 16 {
+        let o1 = n - 16;
+        if o1 + 8 <= n {
+            l1 = bswap(load64(p + o1));
         }
-        i = i + 1;
+    }
+    if n >= 24 {
+        let o2 = n - 24;
+        if o2 + 8 <= n {
+            l2 = bswap(load64(p + o2));
+        }
+    }
+    let r = n % 8;
+    if r != 0 {
+        let h = bswap(load64(p)) >> (64 - 8 * r);
+        let k = n / 8;
+        if k == 1 {
+            l1 = h;
+        } else if k == 2 {
+            l2 = h;
+        } else {
+            l3 = h;
+        }
     }
     return w_store4(d, l0, l1, l2, l3);
 }
