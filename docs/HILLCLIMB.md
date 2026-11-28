@@ -592,15 +592,15 @@ memory is not tracked.
 ### Tests
 
 - tests/gens (src-tl/tests/gens.run, run by scripts/test.sh's drivers
-  group): 15 reject programs, one per rule and form (150 unknown
-  generation; 151 a direct write and a write through a pointer helper;
+  group): 17 reject programs, one per rule and form (60 a malformed
+  @stage; 150 an unknown generation; 151 a direct write and a write through a pointer helper;
   152 an effect and an ender call; 153 a mutable read; 154 the stale-read
   shape and its loop form; 155 a global and memory; 156 a parameter, a
-  global and a return; 157 four arguments and a pointer key), and 5 ok
+  global, a return and a staged call's result; 157 four arguments and a pointer key), and 5 ok
   programs that scripts/test.sh also runs to exit 0 (ok_memo shows the memo
   hit by a grower that breaks its contract, ok_cache the ender emptying
   caches, ok_scratch a private scratch and helper, ok_fresh, ok_stage):
-  25 PASS.
+  27 PASS (22 builds, 5 runs).
 - bugrev/ftc_entry_kept (docs/BUGS.md, "Planted generation bugs"): the fee
   lane's kept balances[holder] entry put back in a plain global is 155 at
   hd_fts_e = e + 1.
@@ -643,3 +643,11 @@ memory is not tracked.
   differ), of caches (5 of 40), a wrong argument slot (2 of 40);
   equivalent ones it cannot: keeping a 0 result (0 is the empty marker)
   and dropping the alignment push (no tl0 code relies on stack alignment).
+- scripts/mutate.sh run gens 24 1: 21 mutants of gens.tl built, 15 killed
+  at first; of the 6 survivors, a deleted result-stage join (gn_estage)
+  was a test gap, now reject_stage_call (killed on a rerun of those
+  sites); the other 5 are equivalent (a loop bound one off at 64 or 256
+  iterations, a scan one token past a body's brace, an ignored return
+  value, and gn_attr's early check of "@stage()", which gn_fstage_of and
+  gn_stage1 also refuse with 60, now pinned by reject_attr_malformed).
+  tests/gens: 17 reject and 5 ok programs.
