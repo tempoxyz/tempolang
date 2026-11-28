@@ -638,6 +638,21 @@ build0 < tests/safety/ok_after.tl
 !1 check0 < tests/safety/reject_after_order.tl => tests/safety/reject_after_order.report
 !1 build0 < tests/safety/reject_after_name.tl => tests/safety/reject_after_name.out
 !1 check0 < tests/safety/reject_after_name.tl => tests/safety/reject_after_name.report
+# @ensures and @modifies (tl0c/ensures.tl): two-state postconditions proven
+# at every return and assumed by callers (130), frames over the call graph
+# (131), malformed clauses (134).
+check0 < tests/safety/ok_ensures.tl => tests/safety/ok_ensures.report
+build0 < tests/safety/ok_ensures.tl
+!1 build0 < tests/safety/reject_ensures_path.tl => tests/safety/reject_ensures_path.out
+!1 check0 < tests/safety/reject_ensures_path.tl => tests/safety/reject_ensures_path.report
+!1 build0 < tests/safety/reject_ensures_old.tl => tests/safety/reject_ensures_old.out
+!1 check0 < tests/safety/reject_ensures_old.tl => tests/safety/reject_ensures_old.report
+!1 build0 < tests/safety/reject_ensures_term.tl => tests/safety/reject_ensures_term.out
+!1 check0 < tests/safety/reject_ensures_term.tl => tests/safety/reject_ensures_term.report
+!1 build0 < tests/safety/reject_modifies.tl => tests/safety/reject_modifies.out
+!1 check0 < tests/safety/reject_modifies.tl => tests/safety/reject_modifies.report
+!1 build0 < tests/safety/reject_modifies_addr.tl => tests/safety/reject_modifies_addr.out
+!1 check0 < tests/safety/reject_modifies_addr.tl => tests/safety/reject_modifies_addr.report
 # Proven sums (tl0c/safety.tl sf_pv_final): tlc build0 sums lists the +
 # sums compiled without their jb trap; pv_span_cut.tl is pv_sums.tl with
 # sum8's @span cut, whose p + i keeps its trap.
