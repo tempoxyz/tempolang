@@ -26,12 +26,12 @@ var if_code: u64;
 var if_code_len: u64;
 
 const SD_OV = 1024;
-var d_root: u64;          // 32 per overlay slot: root recorded at seal
-var d_dig: u64;           // 32 per overlay slot
+var d_root: [u8; 32768];  // 32 per overlay slot: root recorded at seal
+var d_dig: [u8; 32768];   // 32 per overlay slot
 var d_live: [u8; SD_OV];
 var d_sfi: [u64; SD_OV];   // state_full's overlay slot of each
-var d_head_root: u64;     // 32
-var d_tmp: u64;
+var d_head_root: [u8; 32];
+var d_tmp: [u8; 512];
 var d_rng: u64;
 var d_bad: u64;
 var d_checks: u64;
@@ -41,15 +41,14 @@ var d_dropped: u64;
 var d_committed: u64;
 var d_switches: u64;
 var d_writes: u64;
-var d_ts: u64;
+var d_ts: [u8; 16];
 var d_open_us: u64;        // time in ovl_open (positioning) and ovl_commit
 var d_seal_us: u64;        // time in ovl_seal
-var d_addrs: u64;         // 20 per address pool entry
+var d_addrs: [u8; 5120];  // 20 per address pool entry
 const D_NADDR = 256;
 var d_words: [u8; 250] = "state_full genesis_accounts=| genesis_slots=| genesis_root=| load_us=| root_us=|state_full overlays steps=| sealed=| aborted=| dropped=| committed=| switches=| records=| applied=| checks=| mismatches=| canary=| us=| open_commit_us=| seal_us=|";
 var d_cps: [u64; 4];
 var d_full: u64;          // state_root_full every d_full checked steps (0: never)
-var d_arg: [u8; 24];
 
 @total fn d_rand() -> u64 {
     let x = d_rng;
@@ -61,11 +60,16 @@ var d_arg: [u8; 24];
 }
 
 fn d_now_us() -> u64 {
-    syscall6(228, 1, d_ts, 0, 0, 0, 0);
-    return load64(d_ts) * 1000000 + load64(d_ts + 8) / 1000;
+    syscall6(228, 1, bufaddr(d_ts), 0, 0, 0, 0);
+    return wadd(wmul(load64(bufaddr(d_ts)), 1000000), load64(bufaddr(d_ts) + 8) / 1000);
 }
 
-fn d_word(p: u64, n: u64) -> u64 {
+// Address pool entry i.
+@pre(i < D_NADDR) @span(return, 20) fn d_addr(i: u64) -> u64 {
+    return bufaddr(d_addrs) + 20 * i;
+}
+
+@span(p, n) @pre(n <= 64) fn d_word(p: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 64 {
         store8(p + i, 0);
@@ -78,16 +82,15 @@ fn d_arg_num(k: u64, dflt: u64) -> u64 {
     if argc() <= k {
         return dflt;
     }
-    let i = 0;
-    while i < 24 fuel 24 {
-        d_arg[i] = 0;
-        i = i + 1;
-    }
-    argv(k, d_arg, 0, 20);
+    let a = sys_argv(k);
     let v = 0;
-    i = 0;
-    while d_arg[i] >= '0' && d_arg[i] <= '9' fuel 20 {
-        v = v * 10 + d_arg[i] - '0';
+    let i = 0;
+    while i < 20 fuel 20 {
+        let c = load8(a + i);
+        if c < '0' || c > '9' {
+            break;
+        }
+        v = wadd(wmul(v, 10), c - '0');
         i = i + 1;
     }
     return v;
@@ -103,15 +106,15 @@ fn d_fail(tag: u64, step: u64) -> u64 {
         put('\n');
         flush();
     }
-    d_bad = d_bad + 1;
+    d_bad = wadd(d_bad, 1);
     return 0;
 }
 
 // The current root against want32 (incremental and from scratch).
-fn d_check(want32: u64, tag: u64, step: u64) -> u64 {
-    let r = d_tmp + 64;
+@span(want32, 32) fn d_check(want32: u64, tag: u64, step: u64) -> u64 {
+    let r = bufaddr(d_tmp) + 64;
     state_root(r);
-    d_checks = d_checks + 1;
+    d_checks = wadd(d_checks, 1);
     if st_eq(r, want32, 32) == 0 {
         d_fail(tag, step);
     }
@@ -129,8 +132,11 @@ fn d_pick() -> u64 {
     let n = 0;
     let i = 0;
     while i < SD_OV fuel SD_OV {
-        n = n + d_live[i];
+        n = wadd(n, d_live[i]);
         i = i + 1;
+    }
+    if n > SD_OV {
+        n = SD_OV;
     }
     let k = d_rand() % (n + 1);
     i = 0;
@@ -150,7 +156,7 @@ fn d_live_n() -> u64 {
     let n = 0;
     let i = 0;
     while i < SD_OV fuel SD_OV {
-        n = n + d_live[i];
+        n = wadd(n, d_live[i]);
         i = i + 1;
     }
     return n;
@@ -162,8 +168,8 @@ fn d_block(step: u64) -> u64 {
     let depth = 0;
     let o = 0;
     while o < ops fuel 64 {
-        let a = d_addrs + 20 * (d_rand() % D_NADDR);
-        let w = d_tmp + 128;
+        let a = d_addr(d_rand() % D_NADDR);
+        let w = bufaddr(d_tmp) + 128;
         let k = d_rand() % 10;
         if k < 4 {
             d_word(w, 32);
@@ -173,7 +179,7 @@ fn d_block(step: u64) -> u64 {
         } else if k < 7 {
             d_word(w, 32);
             store64(w + 24, d_rand());
-            state_set_account(a, d_rand() % 5, w, st_kempty);
+            state_set_account(a, d_rand() % 5, w, bufaddr(st_keb));
         } else if k == 7 {
             store64(w, d_rand());
             store64(w + 8, step);
@@ -187,39 +193,64 @@ fn d_block(step: u64) -> u64 {
                 state_revert(d_cps[depth]);
             }
         }
-        d_writes = d_writes + 1;
+        d_writes = wadd(d_writes, 1);
         o = o + 1;
     }
     return 0;
 }
 
-fn d_parent_root(p: u64) -> u64 {
+@pre(p <= SD_OV) @span(return, 32) fn d_parent_root(p: u64) -> u64 {
     if p == SD_OV {
-        return d_head_root;
+        return bufaddr(d_head_root);
     }
-    return d_root + 32 * p;
+    return bufaddr(d_root) + 32 * p;
 }
 
-fn d_parent_dig(p: u64) -> u64 {
+// The parent's digest: the committed head's (state_full's sf_dig, which
+// ovl_open takes as 0 did) or overlay slot p's.
+@pre(p <= SD_OV) @span(return, 32) fn d_parent_dig(p: u64) -> u64 {
     if p == SD_OV {
+        return sf_dig(SF_NONE);
+    }
+    return d_ov_dig(p);
+}
+
+@pre(p < SD_OV) @span(return, 32) fn d_ov_dig(p: u64) -> u64 {
+    return bufaddr(d_dig) + 32 * p;
+}
+
+@pre(p < SD_OV) @span(return, 32) fn d_ov_root(p: u64) -> u64 {
+    return bufaddr(d_root) + 32 * p;
+}
+
+// Overlay slot j was dropped by state_full (its slot no longer live).
+@pre(j < SD_OV) fn d_gone(j: u64) -> u64 {
+    let x = d_sfi[j];
+    if x < SF_OV_MAX && sf_ov_live[x] == 1 {
         return 0;
     }
-    return d_dig + 32 * p;
+    return 1;
+}
+
+// Discards the open block as ovl_drop(0) does (its writes undone, the
+// state left at its parent), without passing 0 for a digest.
+fn d_drop_open() -> u64 {
+    if st_in_block == 1 {
+        state_abort();
+    }
+    return 0;
 }
 
 fn main() -> u64 {
     read_in();
-    tmp = arena_alloc(64);
-    let pa = arena_alloc(64);
-    let pb = arena_alloc(64);
-    let pc = arena_alloc(1048576);
-    d_tmp = arena_alloc(512);
-    d_ts = arena_alloc(16);
-    d_root = arena_alloc(32 * SD_OV);
-    d_dig = arena_alloc(32 * SD_OV);
-    d_head_root = arena_alloc(32);
-    d_addrs = arena_alloc(20 * D_NADDR);
+    tmp = rt_alloc(64);
+    let pa = rt_alloc(64);
+    let pb = rt_alloc(64);
+    let pc = rt_alloc(1048576);
     let steps = d_arg_num(1, 2000);
+    if steps >= 10000000 {
+        exit(2);
+    }
     d_rng = 0x9E3779B97F4A7C15 ^ d_arg_num(2, 1);
     sf_canary = d_arg_num(3, 0);
     d_full = d_arg_num(4, 16);
@@ -227,7 +258,9 @@ fn main() -> u64 {
     let t0 = d_now_us();
     let ga = 0;
     let gs = 0;
-    while 1 fuel 100000000 {
+    let nl = 0;
+    while nl < 100000000 fuel 100000000 {
+        nl = nl + 1;
         let tag = get_tag();
         if tag == 0 {
             break;
@@ -239,25 +272,25 @@ fn main() -> u64 {
             let cl = get_hex(pc, 1048576);
             prestate_account(pa, pb, nonce, pc, cl);
             if ga < D_NADDR / 2 {
-                rlp_copy(d_addrs + 20 * ga, pa, 20);
+                rlp_copy(d_addr(ga), pa, 20);
             }
-            ga = ga + 1;
+            ga = wadd(ga, 1);
         } else if tag == 'S' {
             get_hex(pa, 64);
             get_hex(pb, 64);
             get_hex(pc, 1048576);
             prestate_slot(pa, pb, pc);
-            gs = gs + 1;
+            gs = wadd(gs, 1);
         } else {
             skip_line();
         }
     }
     prestate_reset();
     let t1 = d_now_us();
-    state_root(d_head_root);
+    state_root(bufaddr(d_head_root));
     let t2 = d_now_us();
-    state_root_full(d_tmp);
-    if st_eq(d_tmp, d_head_root, 32) == 0 {
+    state_root_full(bufaddr(d_tmp));
+    if st_eq(bufaddr(d_tmp), bufaddr(d_head_root), 32) == 0 {
         d_fail('G', 0);
     }
     let i = ga;
@@ -265,12 +298,12 @@ fn main() -> u64 {
         i = D_NADDR / 2;
     }
     while i < D_NADDR fuel D_NADDR {
-        d_word(d_addrs + 20 * i, 20);
-        store64(d_addrs + 20 * i, 0xC0FFEE + i);
+        d_word(d_addr(i), 20);
+        store64(d_addr(i), 0xC0FFEE + i);
         i = i + 1;
     }
-    d_word(d_tmp + 256, 32);
-    ovl_head(d_tmp + 256);
+    d_word(bufaddr(d_tmp) + 256, 32);
+    ovl_head(bufaddr(d_tmp) + 256);
     let t3 = d_now_us();
     let s = 1;
     while s <= steps fuel 10000000 {
@@ -283,9 +316,9 @@ fn main() -> u64 {
                 if ovl_open(d_parent_dig(p)) != IF_OK {
                     d_fail('O', s);
                 }
-                d_open_us = d_open_us + d_now_us() - ta;
+                d_open_us = wadd(d_open_us, wsub(d_now_us(), ta));
                 if sf_stats_applied() != a0 {
-                    d_switches = d_switches + 1;
+                    d_switches = wadd(d_switches, 1);
                 }
                 d_check(d_parent_root(p), 'P', s);
                 if state_begin_block(s, d_parent_root(p)) != IF_OK {
@@ -293,39 +326,46 @@ fn main() -> u64 {
                 }
                 d_block(s);
                 if d_rand() % 8 == 0 {
-                    ovl_drop(0);
-                    d_aborted = d_aborted + 1;
+                    d_drop_open();
+                    d_aborted = wadd(d_aborted, 1);
                     d_check(d_parent_root(p), 'A', s);
                 } else {
                     let slot = 0;
-                    while d_live[slot] == 1 fuel SD_OV {
+                    while slot < SD_OV fuel SD_OV {
+                        if d_live[slot] != 1 {
+                            break;
+                        }
                         slot = slot + 1;
                     }
-                    d_word(d_dig + 32 * slot, 32);
-                    store64(d_dig + 32 * slot, s);
-                    store64(d_dig + 32 * slot + 8, 0x5EA1);
-                    state_root(d_root + 32 * slot);
+                    if slot >= SD_OV {
+                        slot = SD_OV - 1;     // never: d_live_n() < SD_OV - 1
+                    }
+                    let dg = d_ov_dig(slot);
+                    d_word(dg, 32);
+                    store64(dg, s);
+                    store64(dg + 8, 0x5EA1);
+                    state_root(d_ov_root(slot));
                     let tb = d_now_us();
-                    if ovl_seal(d_dig + 32 * slot) != IF_OK {
+                    if ovl_seal(dg) != IF_OK {
                         d_fail('S', s);
                     }
-                    d_seal_us = d_seal_us + d_now_us() - tb;
+                    d_seal_us = wadd(d_seal_us, wsub(d_now_us(), tb));
                     d_live[slot] = 1;
-                    d_sfi[slot] = sf_find(d_dig + 32 * slot);
-                    d_sealed = d_sealed + 1;
-                    d_check(d_root + 32 * slot, 'Z', s);
+                    d_sfi[slot] = sf_find(dg);
+                    d_sealed = wadd(d_sealed, 1);
+                    d_check(d_ov_root(slot), 'Z', s);
                 }
             }
         } else if k < 13 {
             let p = d_pick();
             if p != SD_OV {
-                if ovl_drop(d_dig + 32 * p) != IF_OK {
+                if ovl_drop(d_ov_dig(p)) != IF_OK {
                     d_fail('D', s);
                 }
                 // mirror: p and its descendants (by asking state_full)
                 let j = 0;
                 while j < SD_OV fuel SD_OV {
-                    if d_live[j] == 1 && sf_ov_live[d_sfi[j]] != 1 {
+                    if d_live[j] == 1 && d_gone(j) == 1 {
                         d_live[j] = 0;
                     }
                     j = j + 1;
@@ -333,27 +373,27 @@ fn main() -> u64 {
                 if d_live[p] == 1 {
                     d_fail('d', s);
                 }
-                d_dropped = d_dropped + 1;
+                d_dropped = wadd(d_dropped, 1);
             }
         } else {
             let p = d_pick();
             if p != SD_OV {
                 let tc = d_now_us();
-                if ovl_commit(d_dig + 32 * p) != IF_OK {
+                if ovl_commit(d_ov_dig(p)) != IF_OK {
                     d_fail('C', s);
                 }
-                d_open_us = d_open_us + d_now_us() - tc;
-                st_cp32(d_head_root, d_root + 32 * p);
+                d_open_us = wadd(d_open_us, wsub(d_now_us(), tc));
+                st_cp32(bufaddr(d_head_root), d_ov_root(p));
                 d_live[p] = 0;
                 let j = 0;
                 while j < SD_OV fuel SD_OV {
-                    if d_live[j] == 1 && sf_ov_live[d_sfi[j]] != 1 {
+                    if d_live[j] == 1 && d_gone(j) == 1 {
                         d_live[j] = 0;
                     }
                     j = j + 1;
                 }
-                d_check(d_head_root, 'H', s);
-                d_committed = d_committed + 1;
+                d_check(bufaddr(d_head_root), 'H', s);
+                d_committed = wadd(d_committed, 1);
             }
         }
         s = s + 1;
@@ -362,39 +402,41 @@ fn main() -> u64 {
     let j = 0;
     while j < SD_OV fuel SD_OV {
         if d_live[j] == 1 {
-            ovl_open(d_dig + 32 * j);
-            d_check(d_root + 32 * j, 'R', 0);
-            ovl_drop(0);
+            ovl_open(d_ov_dig(j));
+            d_check(d_ov_root(j), 'R', 0);
+            d_drop_open();
         }
         j = j + 1;
     }
     j = 0;
     while j < SD_OV fuel SD_OV {
-        if d_live[j] == 1 && sf_find(d_dig + 32 * j) != SF_NONE {
-            ovl_drop(d_dig + 32 * j);
+        if d_live[j] == 1 && sf_find(d_ov_dig(j)) != SF_NONE {
+            ovl_drop(d_ov_dig(j));
         }
         d_live[j] = 0;
         j = j + 1;
     }
-    ovl_open(0);
-    ovl_drop(0);
-    d_check(d_head_root, 'E', 0);
+    // ovl_open(0) then ovl_drop(0): the committed head, no block open
+    ovl_home();
+    d_check(bufaddr(d_head_root), 'E', 0);
     // stacked blocks (the voter's path): three pending blocks, each on
     // the previous one's root, aborted together; the same writes replayed
     // give the same roots and are committed together
-    let st = arena_alloc(96);
-    let r2 = arena_alloc(96);
+    let st = rt_alloc(96);
+    let r2 = rt_alloc(96);
     let seed = d_rng;
     let round = 0;
     while round < 2 fuel 2 {
         d_rng = seed;
         let b = 0;
         while b < 3 fuel 3 {
-            let par = d_head_root;
+            let rc = 0;
             if b > 0 {
-                par = st + 32 * (b - 1);
+                rc = state_begin_block(steps + 1 + b, st + 32 * (b - 1));
+            } else {
+                rc = state_begin_block(steps + 1, bufaddr(d_head_root));
             }
-            if state_begin_block(steps + 1 + b, par) != IF_OK {
+            if rc != IF_OK {
                 d_fail('b', b);
             }
             d_block(steps + 1 + b);
@@ -410,11 +452,11 @@ fn main() -> u64 {
         }
         if round == 0 {
             state_abort();
-            d_check(d_head_root, 'a', 0);
+            d_check(bufaddr(d_head_root), 'a', 0);
         } else {
             state_commit();
-            st_cp32(d_head_root, st + 64);
-            d_check(d_head_root, 'c', 0);
+            st_cp32(bufaddr(d_head_root), st + 64);
+            d_check(bufaddr(d_head_root), 'c', 0);
         }
         round = round + 1;
     }
@@ -423,22 +465,22 @@ fn main() -> u64 {
     // tx/s): 1048576 writes over 8 accounts' 4096 slots, sealed as an
     // overlay; home gives the head's root again, the overlay reopened
     // gives the block's, and committed it is the head
-    let bd = arena_alloc(64);
-    let br = arena_alloc(32);
+    let bd = rt_alloc(64);
+    let br = rt_alloc(32);
     store64(bd, 0x6b636f6c62676962);
     store64(bd + 8, steps);
-    ovl_open(0);
-    if state_begin_block(steps + 4, d_head_root) != IF_OK {
+    ovl_open(sf_dig(SF_NONE));
+    if state_begin_block(steps + 4, bufaddr(d_head_root)) != IF_OK {
         d_fail('B', 0);
     }
-    let w = d_tmp + 128;
+    let w = bufaddr(d_tmp) + 128;
     let i = 0;
     while i < 1048576 fuel 2097152 {
         st_zero32(w);
         st_zero32(w + 32);
         store64(w, i + 1);
         store64(w + 32, i % 4096);
-        state_sstore(d_addrs + 20 * (i % 8), w + 32, w);
+        state_sstore(d_addr(i % 8), w + 32, w);
         i = i + 1;
     }
     state_root(br);
@@ -446,25 +488,25 @@ fn main() -> u64 {
         d_fail('S', 0);
     }
     ovl_home();
-    d_check(d_head_root, 'H', 0);
+    d_check(bufaddr(d_head_root), 'H', 0);
     ovl_open(bd);
     d_check(br, 'O', 0);
     if ovl_commit(bd) != IF_OK {
         d_fail('C', 0);
     }
-    st_cp32(d_head_root, br);
-    d_check(d_head_root, 'K', 0);
+    st_cp32(bufaddr(d_head_root), br);
+    d_check(bufaddr(d_head_root), 'K', 0);
     let t4 = d_now_us();
     put_w(0);
     put_num(ga);
     put_w(1);
     put_num(gs);
     put_w(2);
-    put_hex(d_tmp, 32);
+    put_hex(bufaddr(d_tmp), 32);
     put_w(3);
-    put_num(t1 - t0);
+    put_num(wsub(t1, t0));
     put_w(4);
-    put_num(t2 - t1);
+    put_num(wsub(t2, t1));
     put('\n');
     put_w(5);
     put_num(steps);
@@ -489,7 +531,7 @@ fn main() -> u64 {
     put_w(15);
     put_num(sf_canary);
     put_w(16);
-    put_num(t4 - t3);
+    put_num(wsub(t4, t3));
     put_w(17);
     put_num(d_open_us);
     put_w(18);
@@ -505,16 +547,15 @@ fn main() -> u64 {
 // Word k of d_words ('|' separated).
 fn put_w(k: u64) -> u64 {
     let i = 0;
-    while k > 0 fuel 4096 {
+    while k > 0 && i < 250 fuel 4096 {
         if d_words[i] == '|' {
             k = k - 1;
         }
         i = i + 1;
     }
-    while d_words[i] != '|' fuel 4096 {
+    while i < 250 && d_words[i] != '|' fuel 4096 {
         put(d_words[i]);
         i = i + 1;
     }
     return 0;
 }
-@legacy;
