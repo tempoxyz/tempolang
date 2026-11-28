@@ -8,6 +8,8 @@
 //   xe_sysbench ring  A_CPU B_CPU B RECORDS PINGPONG PAUSE CAP
 //   xe_sysbench bar   P ROUNDS SPIN FUTEX CPU0 CPU1 ...
 //   xe_sysbench fault MB
+//   xe_sysbench qring|qarena|qbar|qwake ...  the xe_ring.tl benches
+//       (src-tl/xe/drivers/xe_ringbench.tl, built with xe_ring.tl)
 //
 // PAGES: 0 private 4 KiB (MADV_NOHUGEPAGE), 1 private THP (MADV_HUGEPAGE),
 // 2 shared MAP_HUGETLB (falls back to shared + MADV_HUGEPAGE; got= says
@@ -1214,7 +1216,9 @@ fn main() -> u64 {
     if argc() > 1 && xb_argv(1) > 1 {
         c = xb_arg[0] * 256 + xb_arg[1];
     }
-    if c == 'p' * 256 + 'r' {
+    if argc() > 1 && xb_arg[0] == 'q' {
+        xv_main();
+    } else if c == 'p' * 256 + 'r' {
         xb_probe();
     } else if c == 'b' * 256 + 'a' && xb_arg[2] == 'l' {
         xb_bal();

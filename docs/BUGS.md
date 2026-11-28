@@ -245,6 +245,19 @@ bugrev/sx_null_after_fin (a deadline's nullify past our finalize: 121);
 and our notarize is one per view, none after our nullify (SvNotar):
 bugrev/sx_notar_twice (a verified proposal notarized by slot: 121).
 
+## Planted xe ring bugs (no past bug)
+
+xe's cross-core rings (src-tl/xe/xe_ring.tl; docs/TYPESTATE.md, XqBatch)
+have no fixed bug of their own; these cases put plausible ones into the
+ring's test driver: bugrev/xq_fork_token (a forked child uses the
+producer token its parent minted before the fork, skipping xq_prod's role
+check: 118), bugrev/xq_batch_unpublished (a reserved batch written and
+never published: 124) and bugrev/xq_batch_twice (a run released twice:
+123). tests/xe_ring's own runs catch the run-time ones: an endpoint minted
+outside its role halts (exit 94), and its canaries (a run released before
+it is read, an arena that never pads, a flat barrier that skips a
+participant) each fail their run.
+
 ## Planted bugs (tests/oracle/mutants.txt)
 
 The oracle's mutants are bugs on purpose: each must make the tl precompile

@@ -3109,6 +3109,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_aix.tl` | `xai_cell` | xai_t is 0 or xm_at(XM_R_AIX, XAI_CE * xai_cap) (set once in xai_init, xai_cap a power of two set once in xai_plan); i is masked by xai_cap - 1, so the 32-byte cell lies inside the region; halts on 0 |
 | `src-tl/xe/xe_mem.tl` | `xm_at` | xm_base is 0 or xm_open's shared mapping of xm_size + pad bytes rounded up to the pad (its only assignment, never unmapped), so xm_size bytes from it are mapped; id is checked below XM_RMAX and planned, n checked at most its planned length, and every planned region lies inside xm_total <= xm_size bytes (xm_plan), so the n bytes at xm_base + its offset are mapped; halts otherwise |
 | `src-tl/xe/xe_mem.tl` | `xm_all` | xm_base is 0 or xm_open's shared mapping of xm_size + pad bytes rounded up to the pad (both set once there, never unmapped), so xm_size bytes from it are mapped; n is checked at most xm_size; halts otherwise |
+| `src-tl/xe/xe_ring.tl` | `xq_reg` | xq_base[q] is 0 or the shared mapping of at least XQ_HDR bytes xq_mk made for q (its only assignment); q is checked below xq_n; halts on 0 |
+| `src-tl/xe/xe_ring.tl` | `xq_ent` | ring q maps XQ_HDR + (xq_mask[q] + 1) << xq_esh[q] bytes (xq_mk); idx is masked by xq_mask[q] and k is checked against 1 << xq_esh[q] (halts otherwise), so the k bytes lie inside entry idx |
+| `src-tl/xe/xe_ring.tl` | `xq_abyte` | arena a maps XQ_HDR + xq_mask[a] + 1 bytes (xq_mk); (off & mask) + len <= mask + 1 is checked (halts otherwise), so the len bytes lie inside it |
+| `src-tl/xe/xe_ring.tl` | `xq_regn` | xq_base[q] maps xq_bytes[q] bytes (xq_mk sets both, their only assignment); q is checked below xq_n and n against xq_bytes[q] (halts otherwise) |
+| `src-tl/xe/xe_ring.tl` | `xq_sl8` | base maps 4096 bytes (its declared span) and off <= 4088 (the precondition), so base + off maps 8 |
+| `src-tl/xe/xe_ring.tl` | `xq_rp` | xq_rp0 is 0 or the 4096-byte private page xo_wof made in xq_roleinit (its only assignment); halts on 0 |
 | `src-tl/xe/xe_st.tl` | `xs_shm` | mmap(2) MAP_SHARED   MAP_ANONYMOUS   MAP_POPULATE (  MAP_HUGETLB when n is a multiple of 2 MiB) of n bytes; when the huge-page mapping fails, the same without MAP_HUGETLB, then madvise(2) MADV_HUGEPAGE and MADV_POPULATE_WRITE (hints; their failure leaves the mapping as is); halts when both mappings fail, so the result maps n zeroed bytes shared with later forks |
 | `src-tl/xe/xe_st.tl` | `xs_pmap` | mmap(2) MAP_PRIVATE   MAP_ANONYMOUS   MAP_POPULATE of n bytes; halts when it fails, so the result maps n zeroed bytes |
 | `src-tl/xe/xe_st.tl` | `xs_wof` | mmap(2) of one private page, then madvise(2) MADV_WIPEONFORK: every later fork's child sees it zero-filled; halts when either fails |
@@ -3142,6 +3148,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_sys.tl` | `xo_tsc` | call2 into xo_jit_init's read+exec page at offset 0: lfence; rdtsc; shl rdx, 32; or rax, rdx; ret, which touches no memory |
 | `src-tl/xe/xe_sys.tl` | `xo_pause` | call2 into xo_jit_init's read+exec page at offset 16: pause; ret, which touches no memory |
 | `src-tl/xe/xe_sys.tl` | `xo_fence` | call2 into xo_jit_init's read+exec page at offset 32: mfence; ret, which touches no memory |
+| `src-tl/xe/xe_sys.tl` | `xo_wof` | raw syscalls: mmap(NULL, 4096, PROT_READ   PROT_WRITE, MAP_PRIVATE   MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero |
 <!-- trusted:end -->
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables

@@ -263,3 +263,17 @@ var xo_jit: u64;
     call2(xo_jit_init() + 32, 0, 0);
     return 0;
 }
+
+// One private page that fork(2) gives every child zero-filled
+// (MADV_WIPEONFORK, Linux 4.14): a per-process handle or role word that no
+// forked copy inherits (xe_ring.tl's role).
+@trusted("raw syscalls: mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero") @span(return, 4096) fn xo_wof() -> u64 {
+    let p = syscall6(9, 0, 4096, 3, 34, 18446744073709551615, 0);
+    if xo_bad(p) == 1 {
+        exit(XO_HALT);
+    }
+    if syscall6(28, p, 4096, 18, 0, 0, 0) != 0 {
+        exit(XO_HALT);
+    }
+    return p;
+}

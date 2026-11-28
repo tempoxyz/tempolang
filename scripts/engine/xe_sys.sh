@@ -9,6 +9,12 @@
 #   ring   SPSC ring handoff between two pinned processes
 #   bar    generation barrier over P pinned processes, spin and futex
 #   fault  first-touch page fault vs prefaulted pages, per 4 KiB
+#   qring  xe_ring.tl's SPSC ring (src-tl/xe/drivers/xe_ringbench.tl): ns per
+#          batch and entry, entries/s, ping-pong one-way latency, by entry
+#          size, batch and CPU pair
+#   qarena xe_ring.tl's byte arena with a ring of (offset, length) records
+#   qbar   xe_ring.tl's generation barrier, flat and central, spin or futex
+#   qwake  one entry's one-way latency: consumer asleep in a futex vs polling
 #
 # Results count only from the bench box (m4-metal-large, EPYC 9254), N >= 3.
 #
@@ -36,6 +42,13 @@
 #   HUGEPAGES [1536]    2 MiB pages to reserve (sudo -n sysctl vm.nr_hugepages), restored at exit;
 #                       without sudo or free memory the hugetlb configs fall back (got=thp or plain)
 #   LANGS [tl c]
+#   xe_ring benches (the C side implements the same protocols):
+#   QPAIRS ["$RING_PAIRS"]  e.g. "0:1 0:6" (same CCD, across CCDs on the bench box)
+#   ESZS [4 64 256]  QBS [1 16 64 256]  QPPS [0 1]  QPOLLS [1000000] polls before a futex sleep
+#   FENCES [1]  (0: XQ_O_NOFENCE)  QCAP [4096]  QRECORDS [4194304] (ping-pong runs use QRECORDS/64)
+#   QLENS ["100:600 1000:3840"] arena record lengths  QARECORDS [1048576]  QASIZE [4194304]  QAB [64]
+#   QPS [2 4 6 8]  QKINDS [0 1] (flat central)  QBARPOLLS ["1000000000 2000"] (spin; futex after 2000 polls)  QROUNDS [200000]
+#   QWAKES [0 1] (futex spin)  QWROUNDS [2000]
 # A full default run (2 sizes x 4 page modes, every variant) takes several
 # minutes per round; trim with the variables above. Set the cpufreq governor
 # to performance first (the header prints it).
@@ -55,7 +68,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-sh scripts/build0.sh -o "$T/xe_tl" src-tl/rt.tl src-tl/xe/xe_sys.tl src-tl/xe/drivers/xe_sysbench.tl || { echo "xe_sys tl build FAILED"; exit 1; }
+sh scripts/build0.sh -o "$T/xe_tl" src-tl/rt.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_ring.tl src-tl/xe/drivers/xe_ringbench.tl src-tl/xe/drivers/xe_sysbench.tl || { echo "xe_sys tl build FAILED"; exit 1; }
 LANGS=${LANGS:-tl c}
 case " $LANGS " in
 *" c "*)
@@ -88,12 +101,12 @@ fi
 thp=$(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null | sed 's/.*\[\(.*\)\].*/\1/')
 shthp=$(cat /sys/kernel/mm/transparent_hugepage/shmem_enabled 2>/dev/null | sed 's/.*\[\(.*\)\].*/\1/')
 head=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
-echo "xe_sys head=$head cpu=\"$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ //')\" cores=$(nproc) kernel=$(uname -r) governor=$(cat /sys/devices/system/cpu/cpu$A_CPU/cpufreq/scaling_governor 2>/dev/null || echo none) thp=${thp:-none} shmem_thp=${shthp:-none} nr_hugepages=$(cat /proc/sys/vm/nr_hugepages) hugepages_free=$(awk '/HugePages_Free/ { print $2 }' /proc/meminfo) cpus=\"$CPUL\" ring_pairs=\"$RING_PAIRS\" langs=\"$LANGS\" N=$N"
+echo "xe_sys head=$head cpu=\"$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ //')\" cores=$(nproc) kernel=$(uname -r) governor=$(cat /sys/devices/system/cpu/cpu$A_CPU/cpufreq/scaling_governor 2>/dev/null || echo none) thp=${thp:-none} shmem_thp=${shthp:-none} nr_hugepages=$(cat /proc/sys/vm/nr_hugepages) hugepages_free=$(awk '/HugePages_Free/ { print $2 }' /proc/meminfo) cpus=\"$CPUL\" ring_pairs=\"$RING_PAIRS\" qpairs=\"${QPAIRS:-$RING_PAIRS}\" langs=\"$LANGS\" N=$N"
 
 # The config list: one line per run (pin or nopin, then the bench's arguments).
 C=$T/configs
 : > "$C"
-for b in ${BENCHES:-probe bal ring bar fault}; do
+for b in ${BENCHES:-probe bal ring bar fault qring qarena qbar qwake}; do
     case $b in
     probe)
         for sz in ${SIZES:-1048576 16777216}; do for pg in ${PAGES:-0 1 2 3}; do for cell in ${CELLS:-32 16}; do
@@ -127,6 +140,32 @@ for b in ${BENCHES:-probe bal ring bar fault}; do
         done ;;
     fault)
         echo "pin fault ${FAULT_MB:-1024}" >> "$C" ;;
+    qring)
+        for pair in ${QPAIRS:-$RING_PAIRS}; do for pp in ${QPPS:-0 1}; do for es in ${ESZS:-4 64 256}; do for bb in ${QBS:-1 16 64 256}; do for po in ${QPOLLS:-1000000}; do for fe in ${FENCES:-1}; do
+            recs=${QRECORDS:-4194304}
+            [ "$pp" = 1 ] && recs=$((recs / 64))
+            echo "nopin qring ${pair%%:*} ${pair##*:} $es $bb $recs $pp $po $fe ${QCAP:-4096}" >> "$C"
+        done; done; done; done; done; done ;;
+    qarena)
+        for pair in ${QPAIRS:-$RING_PAIRS}; do for ln in ${QLENS:-100:600 1000:3840}; do
+            echo "nopin qarena ${pair%%:*} ${pair##*:} ${QARECORDS:-1048576} ${ln%%:*} ${ln##*:} ${QAB:-64} ${QPOLLS:-1000000} ${QASIZE:-4194304}" >> "$C"
+        done; done ;;
+    qbar)
+        for p in ${QPS:-2 4 6 8}; do
+            set -- $CPUL
+            if [ "$#" -lt "$p" ]; then
+                echo "xe_sys: qbar p=$p skipped: CPUS has $# CPUs"
+                continue
+            fi
+            cl=$(echo $CPUL | cut -d' ' -f1-"$p")
+            for kd in ${QKINDS:-0 1}; do for po in ${QBARPOLLS:-1000000000 2000}; do
+                echo "nopin qbar $p ${QROUNDS:-200000} $kd $po $cl" >> "$C"
+            done; done
+        done ;;
+    qwake)
+        for pair in ${QPAIRS:-$RING_PAIRS}; do for md in ${QWAKES:-0 1}; do
+            echo "nopin qwake ${pair%%:*} ${pair##*:} ${QWROUNDS:-2000} $md" >> "$C"
+        done; done ;;
     esac
 done
 
@@ -161,7 +200,7 @@ awk '
     key = ""; split("", v)
     for (i = 2; i <= NF; i++) {
       split($i, kv, "=")
-      if (kv[1] == "ns" || kv[1] == "ns_rec" || kv[1] == "mrec_s" || kv[1] == "cpu_ns" || kv[1] == "sleeps_k" || kv[1] == "huge_mb" || kv[1] == "err") v[kv[1]] = kv[2]
+      if (kv[1] == "ns" || kv[1] == "ns_rec" || kv[1] == "mrec_s" || kv[1] == "cpu_ns" || kv[1] == "sleeps_k" || kv[1] == "huge_mb" || kv[1] == "err" || kv[1] == "oneway_ns" || kv[1] == "gbs" || kv[1] == "min_ns" || kv[1] == "touts") v[kv[1]] = kv[2]
       else key = key (key == "" ? "" : " ") $i
     }
     if (!(key in n)) { order[++nk] = key; n[key] = 0 }
@@ -181,8 +220,8 @@ awk '
       key = order[o]; c = n[key]
       line = "xe_sys " key " N=" c
       x = med(key, "ns", c); if (x != "") line = line " ns_med=" x " range=" lo "-" hi
-      split("ns_rec mrec_s cpu_ns sleeps_k huge_mb", fs, " ")
-      for (q = 1; q <= 5; q++) { x = med(key, fs[q], c); if (x != "") line = line " " fs[q] "_med=" x }
+      split("ns_rec mrec_s cpu_ns sleeps_k huge_mb oneway_ns gbs min_ns touts", fs, " ")
+      for (q = 1; q <= 9; q++) { x = med(key, fs[q], c); if (x != "") line = line " " fs[q] "_med=" x }
       x = med(key, "err", c); if (x != "") line = line " err_max=" hi
       print line
     }

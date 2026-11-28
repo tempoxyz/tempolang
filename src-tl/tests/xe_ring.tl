@@ -1,0 +1,736 @@
+// The xe engine's cross-core handoffs (src-tl/xe/xe_ring.tl), checked:
+//
+//   xe_ring model SEED OPS [CANARY]   one process holding both ends: rings of
+//       every cap 2..256 and esz 4..256 against a model of the protocol
+//       (reserve and peek counts with the private cached indexes, full and
+//       empty, partial publish and release, wraparound many times over, the
+//       entries in order), and byte arenas (no reservation straddles the end,
+//       padding at the wrap, room exactly as the model says, the bytes intact
+//       until released); bad sizes refused.
+//   xe_ring pair N CAP ESZ B POLLS OPT [CANARY]   a forked producer and
+//       consumer pass N entries (batches of 1..B, the consumer peeking 1..B)
+//       through a CAP-entry ring: every entry's sequence number and checksum
+//       word, and the sum over all, are checked; POLLS 0 sleeps on every wait
+//       (the futex path), OPT 1 skips the fence before the sleep-flag read.
+//   xe_ring bar P G KIND POLLS [CANARY]   P processes pass G generations of
+//       a barrier (KIND 0 flat, 1 central): each writes its generation into
+//       its slot of a shared array before it arrives, and after passing g
+//       finds every slot at g or g + 1 (nobody passed early, nobody ran two
+//       ahead).
+//   xe_ring fork   endpoints outside their role halt (exit 94) in a forked
+//       child: no role, the other end's role, a second role, a barrier token
+//       of a non-participant; the right role's token works in the child.
+//
+// CANARY plants a bug in xe_ring.tl (xq_set_canary): 1 peek releases the run
+// before it is read (pair catches the overwritten entries), 2 the arena never
+// pads (model catches the straddle), 3 the flat barrier skips the last
+// participant's word (bar catches the early pass). Prints one summary line;
+// exit 0 iff no mismatch.
+
+const XU_FUEL = 1099511627776;
+var xu_bad: u64;
+var xu_st: [u8; 8];
+
+fn xu_fail(what: u64, a: u64, b: u64) -> u64 {
+    if xu_bad < 10 {
+        put('M'); put(' ');
+        put_num(what); put(' ');
+        put_num(a); put(' ');
+        put_num(b); put(10);
+    }
+    xu_bad = wadd(xu_bad, 1);
+    return 0;
+}
+
+@total fn xu_rnd(x: u64) -> u64 {
+    let y = x ^ (x << 13);
+    y = y ^ (y >> 7);
+    return y ^ (y << 17);
+}
+
+@total fn xu_mix(x: u64) -> u64 {
+    let z = wmul(x ^ 0x9E3779B97F4A7C15, 0xBF58476D1CE4E5B9);
+    return z ^ (z >> 31);
+}
+
+@trusted("raw syscall: wait4 into the 8-byte xu_st; the child's exit code, 255 when it was signalled") fn xu_wait(pid: u64) -> u64 {
+    syscall6(61, pid, bufaddr(xu_st), 0, 0, 0, 0);
+    let s = load64(bufaddr(xu_st)) & 4294967295;
+    if s & 127 != 0 {
+        return 255;
+    }
+    return (s >> 8) & 255;
+}
+
+fn xu_kv(c0: u64, c1: u64, v: u64) -> u64 {
+    put(' ');
+    put(c0);
+    if c1 != 0 {
+        put(c1);
+    }
+    put('=');
+    put_num(v);
+    return 0;
+}
+
+// Entry contents: the sequence number s (its low 32 bits in a 4-byte
+// entry), then its checksum word in an entry of 16 bytes or more.
+@total @span(e, 4) fn xu_w4(e: u64, s: u64) -> u64 {
+    store8(e, s & 255);
+    store8(e + 1, (s >> 8) & 255);
+    store8(e + 2, (s >> 16) & 255);
+    store8(e + 3, (s >> 24) & 255);
+    return 0;
+}
+
+@total @span(e, 8) fn xu_w8(e: u64, s: u64) -> u64 {
+    store64(e, s);
+    return 0;
+}
+
+@total @span(e, 16) fn xu_w16(e: u64, s: u64) -> u64 {
+    store64(e, s);
+    store64(e + 8, xu_mix(s));
+    return 0;
+}
+
+// 1 when the entry holds s.
+@total @span(e, 4) fn xu_r4(e: u64, s: u64) -> u64 {
+    let v = load8(e) | (load8(e + 1) << 8) | (load8(e + 2) << 16) | (load8(e + 3) << 24);
+    if v != (s & 4294967295) {
+        return 0;
+    }
+    return 1;
+}
+
+@total @span(e, 8) fn xu_r8(e: u64, s: u64) -> u64 {
+    if load64(e) != s {
+        return 0;
+    }
+    return 1;
+}
+
+@total @span(e, 16) fn xu_r16(e: u64, s: u64) -> u64 {
+    if load64(e) != s || load64(e + 8) != xu_mix(s) {
+        return 0;
+    }
+    return 1;
+}
+
+// ---- model: rings ----
+
+// One ring of cap entries of esz bytes in this process (both ends), OPS
+// random operations against the model.
+@pre(cap >= 2 && cap <= 256 && esz <= 256) fn xu_mring(cap: u64, esz: u64, ops: u64, seed: u64) -> u64 {
+    let q = xq_new(cap, esz, 1, 1, 0);
+    if q == XQ_NONE {
+        return xu_fail(1, cap, esz);
+    }
+    let p = xq_prod(q, 1);
+    let c = xq_cons(q, 2);
+    let mh = 0;
+    let mt = 0;
+    let mpct = 0;
+    let mcch = 0;
+    let rng = seed | 1;
+    let laps = 0;
+    let o = 0;
+    while o < ops && o < XU_FUEL fuel XU_FUEL {
+        rng = xu_rnd(rng);
+        let want = 1 + rng % (cap + 2);
+        let part = (rng >> 20) % 4;
+        if (rng >> 8) % 2 == 0 {
+            // produce: the model's free count with its cached tail
+            if wsub(cap, wsub(mh, mpct)) < want {
+                mpct = mt;
+            }
+            let ef = wsub(cap, wsub(mh, mpct));
+            if ef > want {
+                ef = want;
+            }
+            let f = xq_reserve(p, want);
+            if f == 0 && ef != 0 {
+                xu_fail(2, ef, 0);
+            }
+            if f != 0 {
+                let n = xq_free_n(f);
+                if n != ef {
+                    xu_fail(3, n, ef);
+                }
+                let k = n;
+                if part == 0 && n != 0 {
+                    k = (rng >> 24) % n;
+                }
+                let i = 0;
+                while i < k && i < 512 fuel 512 {
+                    let s = wadd(mh, i);
+                    if esz >= 16 {
+                        xu_w16(xq_slot(p, f, i, 16), s);
+                    } else if esz >= 8 {
+                        xu_w8(xq_slot(p, f, i, 8), s);
+                    } else {
+                        xu_w4(xq_slot(p, f, i, 4), s);
+                    }
+                    i = i + 1;
+                }
+                xq_pub(p, f, k);
+                mh = wadd(mh, k);
+            }
+        } else {
+            // consume: the model's available count with its cached head
+            if wsub(mcch, mt) == 0 {
+                mcch = mh;
+            }
+            let ea = wsub(mcch, mt);
+            if ea > want {
+                ea = want;
+            }
+            let f = xq_peek(c, want);
+            if f == 0 && ea != 0 {
+                xu_fail(4, ea, 0);
+            }
+            if f != 0 {
+                let n = xq_full_n(f);
+                if n != ea {
+                    xu_fail(5, n, ea);
+                }
+                let i = 0;
+                while i < n && i < 512 fuel 512 {
+                    let s = wadd(mt, i);
+                    let ok = 0;
+                    if esz >= 16 {
+                        ok = xu_r16(xq_at(c, f, i, 16), s);
+                    } else if esz >= 8 {
+                        ok = xu_r8(xq_at(c, f, i, 8), s);
+                    } else {
+                        ok = xu_r4(xq_at(c, f, i, 4), s);
+                    }
+                    if ok == 0 {
+                        xu_fail(6, s, esz);
+                    }
+                    i = i + 1;
+                }
+                let k = n;
+                if part == 0 && n != 0 {
+                    k = (rng >> 24) % n;
+                }
+                xq_rel(c, f, k);
+                mt = wadd(mt, k);
+            }
+        }
+        if wsub(mh, mt) > cap {
+            xu_fail(8, mh, mt);
+        }
+        o = o + 1;
+    }
+    if xq_stat(q, 6) != mh || xq_stat(q, 7) != mt {
+        xu_fail(9, xq_stat(q, 6), mh);
+    }
+    laps = mh / cap;
+    return laps;
+}
+
+// ---- model: arenas ----
+
+var xu_off: [u64; 4096];
+var xu_len: [u64; 4096];
+
+@total fn xu_byte(off: u64, j: u64) -> u64 {
+    return wadd(wmul(wadd(off, j), 7), 3) & 255;
+}
+
+// An arena of size bytes, OPS random puts (1..maxlen bytes) and releases;
+// the pads taken.
+@total fn xu_fill(p: XqP, len: u64, off: u64) -> u64 {
+    let w = xq_aw(p, off, len);
+    let j = 0;
+    while j < len && j < 65536 fuel 65536 {
+        store8(w + j, xu_byte(off, j));
+        j = j + 1;
+    }
+    return 0;
+}
+
+// 1 when the len bytes at r hold xu_fill's pattern for off.
+@total fn xu_same(a: u64, len: u64, off: u64) -> u64 {
+    let r = xq_ar(a, off, len);
+    let j = 0;
+    while j < len && j < 65536 fuel 65536 {
+        if load8(r + j) != xu_byte(off, j) {
+            return 0;
+        }
+        j = j + 1;
+    }
+    return 1;
+}
+
+@pre(size >= 4096 && size <= 65536 && maxlen >= 1 && maxlen <= 4096) fn xu_marena(size: u64, maxlen: u64, ops: u64, seed: u64) -> u64 {
+    let a = xq_anew(size, 1, 1, 0);
+    if a == XQ_NONE {
+        return xu_fail(20, size, 0);
+    }
+    let p = xq_prod(a, 3);
+    let c = xq_cons(a, 4);
+    let mh = 0;
+    let mt = 0;
+    let qh = 0;
+    let qt = 0;
+    let pads = 0;
+    let rng = seed | 1;
+    let o = 0;
+    while o < ops && o < XU_FUEL fuel XU_FUEL {
+        rng = xu_rnd(rng);
+        if (rng >> 9) % 3 != 0 && wsub(qh, qt) < 4096 {
+            let len = 1 + rng % maxlen;
+            let at = mh % size;
+            let pad = 0;
+            if wadd(at, len) > size {
+                pad = wsub(size, at);
+            }
+            let room = 0;
+            if wsub(size, wsub(mh, mt)) >= wadd(pad, len) {
+                room = 1;
+            }
+            let off = xq_aput(p, len);
+            if off == XQ_NONE {
+                if room == 1 {
+                    xu_fail(21, mh, len);
+                }
+            } else if room == 0 || off != wadd(mh, pad) {
+                xu_fail(22, off, wadd(mh, pad));
+            } else if wadd(off % size, len) > size {
+                xu_fail(23, off, len);
+            } else {
+                if pad != 0 {
+                    pads = wadd(pads, 1);
+                }
+                xu_fill(p, len, off);
+                xu_off[qh % 4096] = off;
+                xu_len[qh % 4096] = len;
+                qh = wadd(qh, 1);
+                mh = wadd(off, len);
+            }
+        } else if qt < qh {
+            let off = xu_off[qt % 4096];
+            let len = xu_len[qt % 4096];
+            if xu_same(a, len, off) == 0 {
+                xu_fail(24, off, len);
+            }
+            xq_arel(c, wadd(off, len));
+            mt = wadd(off, len);
+            qt = wadd(qt, 1);
+        }
+        o = o + 1;
+    }
+    return pads;
+}
+
+fn xu_model(seed: u64, ops: u64) -> u64 {
+    xq_set_role(1);
+    let laps = 0;
+    let ck = 0;
+    while ck < 5 fuel 5 {
+        let ek = 0;
+        while ek < 4 fuel 4 {
+            // caps 2, 8, 32, 128, 256; esz 4, 16, 64, 256
+            let cap = 256;
+            if ck == 0 {
+                cap = 2;
+            } else if ck == 1 {
+                cap = 8;
+            } else if ck == 2 {
+                cap = 32;
+            } else if ck == 3 {
+                cap = 128;
+            }
+            let esz = 256;
+            if ek == 0 {
+                esz = 4;
+            } else if ek == 1 {
+                esz = 16;
+            } else if ek == 2 {
+                esz = 64;
+            }
+            laps = wadd(laps, xu_mring(cap, esz, ops, wadd(seed, cap * 1000 + esz)));
+            ek = ek + 1;
+        }
+        ck = ck + 1;
+    }
+    let pads = xu_marena(4096, 3840, ops, seed);
+    pads = wadd(pads, xu_marena(8192, 3840, ops, wadd(seed, 1)));
+    pads = wadd(pads, xu_marena(65536, 300, ops, wadd(seed, 2)));
+    // refused sizes
+    if xq_new(3, 8, 1, 1, 0) != XQ_NONE || xq_new(1, 8, 1, 1, 0) != XQ_NONE || xq_new(8, 12, 1, 1, 0) != XQ_NONE || xq_new(8, 2, 1, 1, 0) != XQ_NONE {
+        xu_fail(30, 0, 0);
+    }
+    if xq_anew(2048, 1, 1, 0) != XQ_NONE || xq_anew(12288, 1, 1, 0) != XQ_NONE || xq_bnew(1, 1, 0) != XQ_NONE || xq_bnew(17, 1, 0) != XQ_NONE || xq_bnew(4, 0, 0) != XQ_NONE {
+        xu_fail(31, 0, 0);
+    }
+    if laps < 100 {
+        xu_fail(32, laps, 0);
+    }
+    if pads < 10 && xq_canary != 2 {
+        xu_fail(33, pads, 0);
+    }
+    put('x'); put('e'); put('_'); put('r'); put('i'); put('n'); put('g'); put(' ');
+    put('m'); put('o'); put('d'); put('e'); put('l');
+    xu_kv('o', 'p', ops);
+    xu_kv('l', 0, laps);
+    xu_kv('p', 'd', pads);
+    return 0;
+}
+
+// ---- pair: a forked producer and consumer ----
+
+fn xu_produce(q: u64, n: u64, bmax: u64, esz: u64, polls: u64, seed: u64) -> u64 {
+    let p = xq_prod(q, 5);
+    let s = 0;
+    let sum = 0;
+    let rng = seed | 1;
+    let it = 0;
+    while s < n && it < XU_FUEL fuel XU_FUEL {
+        it = it + 1;
+        rng = xu_rnd(rng);
+        let want = 1 + rng % bmax;
+        if want > wsub(n, s) {
+            want = wsub(n, s);
+        }
+        let f = xq_reserve(p, want);
+        if f == 0 {
+            xq_wait_room(p, want, polls);
+            continue;
+        }
+        let k = xq_free_n(f);
+        let i = 0;
+        while i < k && i < 4096 fuel 4096 {
+            xu_w16(xq_slot(p, f, i, 16), wadd(s, i));
+            sum = wadd(sum, xu_mix(wadd(s, i)));
+            i = i + 1;
+        }
+        xq_pub(p, f, k);
+        s = wadd(s, k);
+    }
+    return sum;
+}
+
+// The consumer's results at res: entries seen @0, bad @8, sum @16, done @24,
+// page faults past its first 65536 entries @32 (0: xq_set_role attached the
+// ring, and the hot loop touches no new page).
+@span(res, 4096) fn xu_consume(q: u64, n: u64, bmax: u64, polls: u64, seed: u64, res: u64) -> u64 {
+    let c = xq_cons(q, 6);
+    let s = 0;
+    let sum = 0;
+    let bad = 0;
+    let rng = seed | 1;
+    let f0 = 0;
+    xo_faults();
+    let it = 0;
+    while s < n && it < XU_FUEL fuel XU_FUEL {
+        it = it + 1;
+        if f0 == 0 && s >= 65536 {
+            f0 = xo_faults();
+        }
+        if xq_wait(c, polls) == 0 {
+            continue;
+        }
+        rng = xu_rnd(rng);
+        let f = xq_peek(c, 1 + rng % bmax);
+        if f == 0 {
+            continue;
+        }
+        let k = xq_full_n(f);
+        let i = 0;
+        while i < k && i < 4096 fuel 4096 {
+            if xu_r16(xq_at(c, f, i, 16), wadd(s, i)) == 0 {
+                bad = wadd(bad, 1);
+            }
+            sum = wadd(sum, xu_mix(wadd(s, i)));
+            i = i + 1;
+        }
+        xq_rel(c, f, k);
+        s = wadd(s, k);
+    }
+    let f1 = xo_faults();
+    store64(res + 32, 0);
+    if f0 != 0 {
+        store64(res + 32, wsub(f1, f0));
+    }
+    store64(res, s);
+    store64(res + 8, bad);
+    store64(res + 16, sum);
+    store64(res + 24, 1);
+    return 0;
+}
+
+fn xu_pair(n: u64, cap: u64, esz: u64, bmax: u64, polls: u64, opt: u64) -> u64 {
+    if esz < 16 || bmax < 1 || bmax > 4096 || n > 4294967296 {
+        return xu_fail(40, esz, bmax);
+    }
+    xq_set_role(1);
+    let q = xq_new(cap, esz, 1, 2, opt);
+    if q == XQ_NONE {
+        return xu_fail(41, cap, esz);
+    }
+    let res = xo_map(4096, XO_POP);
+    let pid = xo_fork();
+    if pid == 0 {
+        xq_set_role(2);
+        xu_consume(q, n, bmax, polls, 77, res);
+        xo_exit(0);
+    }
+    if xo_bad(pid) == 1 {
+        return xu_fail(42, 0, 0);
+    }
+    let t0 = xo_now();
+    let sum = xu_produce(q, n, bmax, esz, polls, 99);
+    let st = xu_wait(pid);
+    let t1 = xo_now();
+    if st != 0 || load64(res + 24) != 1 {
+        xu_fail(43, st, 0);
+    }
+    if load64(res) != n {
+        xu_fail(44, load64(res), n);
+    }
+    if load64(res + 8) != 0 {
+        xu_fail(45, load64(res + 8), 0);
+    }
+    if load64(res + 16) != sum {
+        xu_fail(46, load64(res + 16), sum);
+    }
+    if load64(res + 32) != 0 {
+        xu_fail(47, load64(res + 32), 0);
+    }
+    put('x'); put('e'); put('_'); put('r'); put('i'); put('n'); put('g'); put(' ');
+    put('p'); put('a'); put('i'); put('r');
+    xu_kv('n', 0, n);
+    xu_kv('c', 0, cap);
+    xu_kv('b', 0, bmax);
+    xu_kv('p', 0, polls);
+    xu_kv('o', 0, opt);
+    xu_kv('b', 'd', load64(res + 8));
+    // counters: consumer sleeps and their timeouts, wakes sent, producer sleeps
+    xu_kv('c', 's', xq_stat(q, 0));
+    xu_kv('c', 't', xq_stat(q, 1));
+    xu_kv('p', 'w', xq_stat(q, 2));
+    xu_kv('p', 's', xq_stat(q, 3));
+    xu_kv('p', 't', xq_stat(q, 4));
+    xu_kv('c', 'w', xq_stat(q, 5));
+    xu_kv('p', 'f', load64(res + 32));
+    xu_kv('m', 's', wsub(t1, t0) / 1000000);
+    return 0;
+}
+
+// ---- bar: P processes, G generations ----
+
+// Participant i (role 10 + i) of barrier b: G generations, checking the
+// shared slots (slot j at chk + 128 j). Its errors.
+@span(chk, 4096) fn xu_brun(b: u64, i: u64, p: u64, g: u64, polls: u64, chk: u64) -> u64 {
+    if i >= 16 || p > 16 {
+        return 1;
+    }
+    let t = xq_btok(b, 7);
+    let err = 0;
+    let k = 1;
+    while k <= g && k < XU_FUEL fuel XU_FUEL {
+        store64(chk + 128 * i, k);
+        let got = xq_bar(t, polls);
+        if got != k {
+            err = wadd(err, 1);
+        }
+        let j = 0;
+        while j < p && j < 16 fuel 16 {
+            let x = load64(chk + 128 * j);
+            if x < k || x > k + 1 {
+                err = wadd(err, 1);
+            }
+            j = j + 1;
+        }
+        k = k + 1;
+    }
+    return err;
+}
+
+fn xu_bar(p: u64, g: u64, kind: u64, polls: u64) -> u64 {
+    if p < 2 || p > 16 || g > 1000000000 {
+        return xu_fail(50, p, 0);
+    }
+    xq_set_role(10);
+    let b = xq_bnew(p, 10, kind);
+    if b == XQ_NONE {
+        return xu_fail(51, p, kind);
+    }
+    let chk = xo_map(4096, XO_POP);
+    let i = 1;
+    while i < p && i < 16 fuel 16 {
+        let pid = xo_fork();
+        if pid == 0 {
+            xq_roleinit();
+            // a fork's child starts with no role
+            if xq_role() != 0 {
+                xo_exit(3);
+            }
+            xq_set_role(10 + i);
+            let e = xu_brun(b, i, p, g, polls, chk);
+            if e != 0 {
+                xo_exit(1);
+            }
+            xo_exit(0);
+        }
+        i = i + 1;
+    }
+    let t0 = xo_now();
+    let e0 = xu_brun(b, 0, p, g, polls, chk);
+    let t1 = xo_now();
+    if e0 != 0 {
+        xu_fail(52, 0, e0);
+    }
+    let sl = 0;
+    i = 1;
+    while i < p && i < 16 fuel 16 {
+        let st = xu_wait(18446744073709551615);
+        if st != 0 {
+            xu_fail(53, st, 0);
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < p && i < 16 fuel 16 {
+        sl = wadd(sl, xq_bstat(b, i, 0));
+        if xq_bstat(b, i, 3) != g {
+            xu_fail(54, i, xq_bstat(b, i, 3));
+        }
+        i = i + 1;
+    }
+    put('x'); put('e'); put('_'); put('r'); put('i'); put('n'); put('g'); put(' ');
+    put('b'); put('a'); put('r');
+    xu_kv('p', 0, p);
+    xu_kv('g', 0, g);
+    xu_kv('k', 0, kind);
+    xu_kv('s', 'l', sl);
+    if g != 0 {
+        xu_kv('n', 's', wsub(t1, t0) / g);
+    }
+    return 0;
+}
+
+// ---- fork: endpoints outside their role ----
+
+// Fork a child that runs case k; its exit code. res @0: the child got past
+// the call that should have halted.
+@span(res, 4096) fn xu_fcase(k: u64, q: u64, b: u64, res: u64) -> u64 {
+    store64(res, 0);
+    let pid = xo_fork();
+    if pid == 0 {
+        if k == 1 {
+            let p = xq_prod(q, 11);
+            store64(res, 1);
+            let f = xq_reserve(p, 1);
+            if f != 0 {
+                xq_pub(p, f, 0);
+            }
+        } else if k == 2 {
+            xq_set_role(2);
+            let p2 = xq_prod(q, 12);
+            store64(res, 1);
+            let f2 = xq_reserve(p2, 1);
+            if f2 != 0 {
+                xq_pub(p2, f2, 0);
+            }
+        } else if k == 3 {
+            xq_set_role(2);
+            xq_set_role(3);
+            store64(res, 1);
+        } else if k == 4 {
+            xq_set_role(9);
+            let t = xq_btok(b, 14);
+            store64(res, 1);
+            xq_barrive(t);
+        } else if k == 5 {
+            xq_set_role(2);
+            let c = xq_cons(q, 15);
+            let f3 = xq_peek(c, 1);
+            if f3 != 0 {
+                store64(res, load64(xq_at(c, f3, 0, 8)));
+                xq_rel(c, f3, 1);
+            }
+        } else if k == 6 {
+            // the parent's role is not the child's
+            let c2 = xq_cons(q, 16);
+            store64(res, 1);
+            let f4 = xq_peek(c2, 1);
+            if f4 != 0 {
+                xq_rel(c2, f4, 0);
+            }
+        }
+        xo_exit(0);
+    }
+    return xu_wait(pid);
+}
+
+fn xu_fork() -> u64 {
+    xq_set_role(1);
+    let q = xq_new(8, 8, 1, 2, 0);
+    let b = xq_bnew(2, 1, XQ_FLAT);
+    let res = xo_map(4096, XO_POP);
+    // one entry published before the forks: the child with the consumer's role reads it
+    let p = xq_prod(q, 10);
+    let f = xq_reserve(p, 1);
+    if f != 0 {
+        store64(xq_slot(p, f, 0, 8), 4242);
+        xq_pub(p, f, 1);
+    }
+    let k = 1;
+    while k <= 6 fuel 6 {
+        let st = xu_fcase(k, q, b, res);
+        let want = XQ_HALT;
+        let past = 0;
+        if k == 5 {
+            want = 0;
+            past = 4242;
+        }
+        if st != want || load64(res) != past {
+            xu_fail(60 + k, st, load64(res));
+        }
+        k = k + 1;
+    }
+    put('x'); put('e'); put('_'); put('r'); put('i'); put('n'); put('g'); put(' ');
+    put('f'); put('o'); put('r'); put('k');
+    xu_kv('c', 0, 6);
+    return 0;
+}
+
+var xu_arg: [u8; 16];
+
+@trusted("the argv intrinsic: at most 12 bytes of argument 1 into the 16-byte xu_arg; its length") fn xu_argv1() -> u64 {
+    return argv(1, xu_arg, 0, 12);
+}
+
+fn main() -> u64 {
+    let m = 0;
+    if argc() > 1 && xu_argv1() > 0 {
+        m = xu_arg[0];
+    }
+    if m == 'm' {
+        xq_set_canary(mv_argnum(4, 0));
+        xu_model(mv_argnum(2, 1), mv_argnum(3, 20000));
+    } else if m == 'p' {
+        xq_set_canary(mv_argnum(8, 0));
+        xu_pair(mv_argnum(2, 10000000), mv_argnum(3, 1024), mv_argnum(4, 16), mv_argnum(5, 64), mv_argnum(6, 1000), mv_argnum(7, 0));
+    } else if m == 'b' {
+        xq_set_canary(mv_argnum(6, 0));
+        xu_bar(mv_argnum(2, 4), mv_argnum(3, 20000), mv_argnum(4, 0), mv_argnum(5, 2000));
+    } else if m == 'f' {
+        xu_fork();
+    } else {
+        return 2;
+    }
+    put(' '); put('c'); put('a'); put('n'); put('a'); put('r'); put('y'); put('='); put_num(xq_canary);
+    put(' '); put('m'); put('i'); put('s'); put('m'); put('a'); put('t'); put('c'); put('h'); put('e'); put('s'); put('=');
+    put_num(xu_bad);
+    put(10);
+    flush();
+    if xu_bad != 0 {
+        return 1;
+    }
+    return 0;
+}
