@@ -207,6 +207,18 @@ gzip -dc tests/node/devnet/t15.txt.gz | "$OUT/voter" 1 | grep '^voter ' | tee "$
 grep -q ' final=380 finfail=0 .* propose_tried=285 .* build_skip=0 build_cut=28 .* build_fallback=0 propose_ok=285 ' "$OUT/v" || { echo "builder cut: FAIL"; fail=1; }
 gzip -dc tests/node/rpc/devnet_dev/stream.txt.gz | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
 grep -q ' final=120 finfail=0 .* propose_tried=90 .* txblock_tried=49 txblock_match=0 txs_built=328 build_retry=0 .* nonce_stale=92 nonce_gap=74 build_skip=0 build_cut=0 build_fee=2 build_time=0 build_expired=14 build_fallback=0 propose_ok=90 fed_swapped=37 fed_again=26 nocontext_tried=90 nocontext_same=90 decoy_tried=7 decoy_built=7 ' "$OUT/v" || { echo "builder dev chain: FAIL"; fail=1; }
+# The same stream with every block finalized 3 blocks late (node/pr_held.tl):
+# each proposal stands on unfinalized blocks whose transactions are still
+# pooled, 28 of them expiring-nonce ones the selection meets. Each is
+# skipped as an unfinalized ancestor's from the mark its block's
+# verification or our seal left, with no replay-hash read in the parent
+# state ("held <blocks> <marked> <skipped> <read>": skipped=28 read=0),
+# and every proposal is the same (nocontext_same=90, txs_built=328).
+# Canary: TL_PURGE=0 marks nothing and reads all 28 again.
+gzip -dc tests/node/rpc/devnet_dev/stream.txt.gz | "$OUT/voter" 0 3 | grep '^voter \|^held ' > "$OUT/v"
+grep -q ' txs_built=328 .* build_expired=28 .* nocontext_same=90 ' "$OUT/v" && grep -q '^held [1-9][0-9]* [1-9][0-9]* 28 0$' "$OUT/v" && echo "held: $(grep '^held ' "$OUT/v"): ok" || { echo "held, lag 3: FAIL ($(grep '^held ' "$OUT/v"))"; fail=1; }
+gzip -dc tests/node/rpc/devnet_dev/stream.txt.gz | TL_PURGE=0 "$OUT/voter" 0 3 | grep '^voter \|^held ' > "$OUT/v"
+if grep -q ' txs_built=328 .* nocontext_same=90 ' "$OUT/v" && grep -q '^held 0 0 0 28$' "$OUT/v"; then echo "held canary (TL_PURGE=0 reads them all): caught"; else echo "held canary: FAIL ($(grep '^held ' "$OUT/v"))"; fail=1; fi
 gzip -dc tests/node/rpc/devnet_dev/stream.txt.gz | awk -v f=$D/fee_held.txt '$1 == "B" { b = $2 } $1 == "R" && b == 4 { while ((getline l < f) > 0) print l } { print }' | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
 grep -q ' final=120 finfail=0 .* propose_tried=90 .* txs_built=328 build_retry=0 .* mp_strike=0 .* nonce_stale=94 nonce_gap=74 build_skip=0 build_cut=0 build_fee=8 build_time=0 build_expired=14 build_fallback=0 propose_ok=90 .* nocontext_tried=90 nocontext_same=90 ' "$OUT/v" || { echo "builder fee pre-check: FAIL"; fail=1; }
 gzip -dc $D/mix.txt.gz > "$OUT/mix.txt"

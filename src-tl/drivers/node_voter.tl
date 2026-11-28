@@ -670,6 +670,14 @@ fn main() -> u64 {
     put(' '); put('m'); put('s'); put('=');
     put_num((vo_us() - vo_t0) / 1000);
     put('\n');
+    // node/pr_held.tl: "held <blocks marked> <entries marked> <selection
+    // skips without a state read> <replay/expiry drops that read state>"
+    put('h'); put('e'); put('l'); put('d'); put(' ');
+    put_num(vt_n_mh_blk); put(' ');
+    put_num(vt_n_mh_mark); put(' ');
+    put_num(vt_n_mh_skip); put(' ');
+    put_num(wsub(vt_n_build_expired, vt_n_mh_skip));
+    put('\n');
     flush();
     return 0;
 }
