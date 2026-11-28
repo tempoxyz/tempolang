@@ -13,7 +13,9 @@
 #   scripts/meter.sh --check   also the ratchet: exit 1 if the checked share
 #                              is below ARCHITECTURE.md's "Ratchet: checked
 #                              >= X%" line, or if the @trusted functions
-#                              differ from its trusted table
+#                              differ from its trusted table, or if more
+#                              src-tl files carry @legacy; than its
+#                              "Ratchet: legacy files <= N" line
 #   scripts/meter.sh --rows    only the trusted table's rows
 #
 # The compiler is $TL0C (default seed/tlc). The meter only lexes: the builds
@@ -104,5 +106,20 @@ if ! cmp -s "$T/rows" "$T/doc_rows"; then
     diff "$T/rows" "$T/doc_rows" >&2 || :
     ok=1
 fi
+# The legacy ratchet: every .tl file under src-tl/ (tests and bench
+# included) that still carries @legacy; counts, and the count may only go
+# down ("Ratchet: legacy files <= N"); at 0 no @legacy; file may come back.
+nleg=$(grep -rl --include='*.tl' '^@legacy;' src-tl | wc -l | tr -d ' ')
+wleg=$(sed -n 's/^Ratchet: legacy files <= \([0-9]*\) .*/\1/p' "$doc" | head -1)
+if [ -z "$wleg" ]; then
+    echo "meter: FAIL: no 'Ratchet: legacy files <= N ...' line in $doc" >&2
+    ok=1
+elif [ "$nleg" -gt "$wleg" ]; then
+    echo "meter: FAIL: $nleg src-tl files carry @legacy;, above the ratchet's $wleg ($doc): check the file instead (remove @legacy; and fix what check0 reports)" >&2
+    ok=1
+elif [ "$nleg" -lt "$wleg" ]; then
+    echo "meter: note: $nleg @legacy; files, below the ratchet's $wleg: lower it in $doc"
+fi
+[ $ok = 0 ] && echo "meter: ok: $nleg @legacy; files <= $wleg"
 [ $ok = 0 ] && echo "meter: ok: checked $((share / 10)).$((share % 10))% >= $((want / 10)).$((want % 10))%, trusted table current"
 exit $ok
