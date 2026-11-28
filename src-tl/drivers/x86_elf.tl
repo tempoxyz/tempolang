@@ -34,16 +34,15 @@ fn main() -> u64 {
     elf_data_len = data_len;
     let i = 0;
     while i < code_len fuel ELF_CODE_CAP {
-        elf_code[i] = src[24 + i];
+        elf_code[i] = at(24 + i);
         i = i + 1;
     }
     i = 0;
     while i < data_len fuel ELF_DATA_CAP {
-        elf_data[i] = src[24 + code_len + i];
+        elf_data[i] = at(24 + code_len + i);
         i = i + 1;
     }
     elf_write();
     flush();
     return 0;
 }
-@legacy;

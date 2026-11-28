@@ -41,9 +41,11 @@ var p: u64;
 var neg: u64;
 
 fn skip_ws() -> u64 {
-    while p < len && (src[p] == ' ' || src[p] == '\n' || src[p] == '\r' || src[p] == '\t') fuel MAX_SRC {
-        p = p + 1;
+    let q = p;
+    while q < len && (at(q) == ' ' || at(q) == '\n' || at(q) == '\r' || at(q) == '\t') fuel MAX_SRC {
+        q = q + 1;
     }
+    p = q;
     return 0;
 }
 
@@ -61,7 +63,7 @@ fn num() -> u64 {
     let v = 0;
     let n = 0;
     while n < 32 && p < len && src[p] >= '0' && src[p] <= '9' fuel 32 {
-        v = v * 10 + (src[p] - '0');
+        v = wadd(wmul(v, 10), wsub(at(p), '0'));
         p = p + 1;
         n = n + 1;
     }
@@ -247,7 +249,9 @@ fn stage0_form(f: u64) -> u64 {
 fn main() -> u64 {
     read_all();
     asm_reset();
-    while 1 fuel MAX_SRC {
+    let it = 0;
+    while it < MAX_SRC fuel MAX_SRC {
+        it = it + 1;
         skip_ws();
         if p >= len {
             break;
@@ -309,4 +313,3 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@legacy;

@@ -11,9 +11,11 @@
 var pos: u64;
 
 fn skip_ws() -> u64 {
-    while pos < len && (src[pos] == ' ' || src[pos] == '\n') fuel MAX_SRC {
-        pos = pos + 1;
+    let q = pos;
+    while q < len && (at(q) == ' ' || at(q) == '\n') fuel MAX_SRC {
+        q = q + 1;
     }
+    pos = q;
     return 0;
 }
 
@@ -22,7 +24,7 @@ fn get_num() -> u64 {
     let v = 0;
     let n = 0;
     while n < 21 && pos < len && src[pos] >= '0' && src[pos] <= '9' fuel 21 {
-        v = v * 10 + (src[pos] - '0');
+        v = wadd(wmul(v, 10), wsub(at(pos), '0'));
         pos = pos + 1;
         n = n + 1;
     }
@@ -30,6 +32,9 @@ fn get_num() -> u64 {
 }
 
 fn get_value(s: u64) -> u64 {
+    if s >= W_LIMBS / 8 {
+        rt_fatal(1);
+    }
     let k = get_num();
     if k > 8 {
         exit(5);
@@ -53,6 +58,9 @@ fn get_value(s: u64) -> u64 {
 fn get_row(b: u64) -> u64 {
     p_zero_row(b);
     let nz = get_num();
+    if nz > MAX_VARS {
+        exit(6);
+    }
     get_value(b);
     let j = 0;
     while j < nz fuel MAX_VARS {
@@ -80,7 +88,9 @@ fn get_rows(n: u64) -> u64 {
 
 fn main() -> u64 {
     read_all();
-    while 1 fuel MAX_SRC {
+    let it = 0;
+    while it < MAX_SRC fuel MAX_SRC {
+        it = it + 1;
         skip_ws();
         if pos >= len {
             break;
@@ -108,4 +118,3 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@legacy;
