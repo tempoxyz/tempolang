@@ -1983,6 +1983,86 @@ fn op_props(nt: u64) -> u64 {
     return 1;
 }
 
+// hillclimb facts (docs/HILLCLIMB.md, "Implemented: facts"): an op's
+// optional 'facts { ... }' clause, right after its parameter list. The
+// parser keeps only its token span (op_fx0[o] the word facts, op_fx1[o]
+// its closing brace, NIL without one); tlc check and tlc facts read and
+// verify it (tlc.tl fx_clauses), and every other reader (gen0, the
+// interpreter, the backends) never sees it, so a facts clause changes no
+// generated code. It comes before the zone clauses so that op_bt, where
+// flow.tl and gen0 start looking for the body's '{', is past it.
+var op_fx0: [u64; MAX_OPS];
+var op_fx1: [u64; MAX_OPS];
+var pc_facts: [u8; 8] = "facts";
+
+// 1 if token t is the identifier facts followed by '{' (not reserved).
+@total fn tok_is_facts(t: u64) -> u64 {
+    if t >= PA_TOKS1 {
+        return 0;
+    }
+    if tk_tag[t] != T_IDENT || tk_tag[t + 1] != T_LBRACE {
+        return 0;
+    }
+    let s = tk_s[t];
+    let e = tk_e[t];
+    if e < s || e - s != 5 || s > PA_SRC8 {
+        return 0;
+    }
+    let i = 0;
+    while i < 5 fuel 5 {
+        if src[s + i] != pc_facts[i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// The facts clause at pos, if any, for the op being parsed (nt its name):
+// its braces must balance before the end of the file.
+@total fn op_facts(nt: u64) -> u64 {
+    let o = n_ops;
+    if o >= MAX_OPS || nt >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    op_fx0[o] = NIL;
+    op_fx1[o] = NIL;
+    if !tok_is_facts(pos) {
+        return 0;
+    }
+    op_fx0[o] = pos;
+    pa_next();
+    let dep = 0;
+    let fk = 0;
+    while fk < MAX_TOKS fuel MAX_TOKS {
+        let t = pos;
+        if t >= MAX_TOKS {
+            fail(K_LIMIT, 0);
+        }
+        if tk_tag[t] == T_EOF {
+            fail_m(K_SYNTAX, tk_line[nt], 82, nt, 0);
+        }
+        if tk_tag[t] == T_LBRACE && dep < MAX_TOKS {
+            dep = dep + 1;
+        }
+        if tk_tag[t] == T_RBRACE {
+            if dep == 0 {
+                fail(K_LIMIT, 0);
+            }
+            dep = dep - 1;
+            if dep == 0 {
+                op_fx1[o] = t;
+                pa_next();
+                return 0;
+            }
+        }
+        pa_next();
+        fk = fk + 1;
+    }
+    fail(K_LIMIT, 0);
+    return 0;
+}
+
 var pc_list: [u8; 8] = "list";
 
 // hillclimb (aara.tl): 1 if token t is the identifier list, the head of a
@@ -2141,6 +2221,7 @@ fn op() -> u64 {
         }
     }
     expect(T_RPAREN);
+    op_facts(nt);
     fl_op_clauses();
     // lang3: an optional 'rollback' (op_rb).
     op_rb[n_ops] = 0;

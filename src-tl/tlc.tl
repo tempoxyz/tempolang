@@ -24,6 +24,10 @@
 //                          and @legacy (tl0c/checked.tl, scripts/meter.sh)
 //   tlc infer0             the same program's functions: checked, @trusted,
 //                          inferred checked or not (tl0c/infer.tl)
+//   tlc cost FILE          check, then each op's worst-path storage operations
+//   tlc facts FILE         check, then each op's footprint, cell algebra, cost
+//                          and the states' widths (docs/HILLCLIMB.md,
+//                          "Implemented: facts")
 //   tlc bench              not yet (exit 2)
 //
 // check and gen print what src/main.rs prints, byte for byte. A parse
@@ -1016,7 +1020,7 @@ fn tlc_listing() -> u64 {
 // ---- subcommands ----
 
 // The usage line, with dst's [mode] (dst/main.tl reads it after n_ops).
-var tlc_usage_s: [u8; 256] = "usage: tlc check <file.tl> | tlc gen <file.tl> <out.bin> | tlc run <file.tl> | tlc dst <file.tl> [seed [n_seeds [n_ops [mode]]]] | tlc build0\n";
+var tlc_usage_s: [u8; 256] = "usage: tlc check <file.tl> | tlc gen <file.tl> <out.bin> | tlc run <file.tl> | tlc dst <file.tl> [seed [n_seeds [n_ops [mode]]]] | tlc cost <file.tl> | tlc facts <file.tl> | tlc build0\n";
 
 @total fn tlc_usage() -> u64 {
     let i = 0;
@@ -1033,7 +1037,7 @@ var tlc_usage_s: [u8; 256] = "usage: tlc check <file.tl> | tlc gen <file.tl> <ou
 // failing token's text, '@' the name of the expected tag (pe_x), '&' the
 // expected word (pe_x, a parse.tl word id) and '^' the character at byte pe_t
 // (the lexer's error).
-var tlc_pm: [u8; 3376] = "parse error\0expected @, found '$'\0expected '&', found '$'\0'$' is reserved\0'$' is already declared\0expected 'state', 'invariant' or 'op', found '$'\0more than 64 state variables\0invariant '$': != is not a linear invariant\0unknown state '$'\0sum() needs a map, '$' is a scalar\0'$' is not a scalar\0expected 'address' or 'u256', found '$'\0op '$': more than 12 parameters\0more than 8 let bindings\0cannot assign to '$': only state is mutable\0expected =, += or -=, found '$'\0map key '$' must be an address parameter\0map key '$' must be an address\0addresses compare only with == or !=\0'$' is not an address parameter\0expected a comparison, found '$'\0bad u256 literal '$'\0address '$' used as a number\0map '$' in an invariant: use sum($)\0unknown name '$'\0expected an expression, found '$'\0unexpected character '^'\0more than 65536 expressions\0expression nested more than 256 deep\0more than 65536 conditions\0more than 65536 statements\0'$' values in this map need lang2\0expected 'address', 'bytes32' or 'u64', found '$'\0expected 'address', 'bytes32', 'u64' or 'u256', found '$'\0constant '$' does not fit in u64\0constant '$' does not fit in an address\0more than 16 constants\0guard '$': expected 'before' and the states it guards\0guard on extern '$': no op writes an extern\0more than 256 guards\0more than 65536 guard checks\0more than 4096 invariants\0sum() needs a numeric map, '$' is a bool map\0more than 4096 ops\0cost '$' must be less than 4294967295\0cannot assign to '$': an extern is read-only\0'$' is a bool: assign true or false with =\0'$' does not apply to an address or bytes32: use =\0expected a name of the target's type (address or bytes32), found '$'\0more than 16 map keys in one op\0map key '$' does not have the key's type\0map key '$': a state key is only allowed in an op\0map cell '$' cannot key this map\0map keys nested more than 3 deep\0more than 176 distinct map cell keys\0map '$' read in an invariant without a key variable\0'!' needs a bool state, found '$'\0addresses and bytes32 compare only with == or !=, found '$'\0'$' does not have the left side's type (or is not 0)\0* and / in an invariant need a numeric constant, found '$'\0'$' is not a numeric constant\0constant factor '$' is 0 or does not fit in u64\0sum(m[k]) is only allowed in an invariant\0sum(m[k]) needs a numeric map2, '$' is not one\0'$' is an address or bytes32 constant, not a number\0'$' is a bool, address or bytes32 state, not a number\0more than 32 zones\0zone '$': an op belongs to at most one zone\0more than 1048576 tokens\0for loops are only allowed at an op's top level, not nested\0a for loop that writes state must be the op's last statement and cannot require\0array '$': expected address, u256 or bytes32 elements and a length from 1 to 1048576\0op '$': a cost bound does not cover for loops\0'$': old() inside old()\0old() of a sum is not supported\0op '$': ensures and modifies do not cover for loops yet\0'$': more than 64 ensures clauses or modifies entries in the program\0'$': read() of an extern (an input, not storage)\0'$': read() is an ensures goal, not inside old() or a when condition\0invariant '$': two bound variables only in a step invariant (old() or when)\0invariant '$': with two bound variables every state it reads is a cell m[a][b] of them, in that order\0walk: expected 'walk V from CELL next MAP { .. }' (lang2), CELL a u128 state cell and MAP a map[u128] u128 or u128 scalar state, at '$'\0";
+var tlc_pm: [u8; 3428] = "parse error\0expected @, found '$'\0expected '&', found '$'\0'$' is reserved\0'$' is already declared\0expected 'state', 'invariant' or 'op', found '$'\0more than 64 state variables\0invariant '$': != is not a linear invariant\0unknown state '$'\0sum() needs a map, '$' is a scalar\0'$' is not a scalar\0expected 'address' or 'u256', found '$'\0op '$': more than 12 parameters\0more than 8 let bindings\0cannot assign to '$': only state is mutable\0expected =, += or -=, found '$'\0map key '$' must be an address parameter\0map key '$' must be an address\0addresses compare only with == or !=\0'$' is not an address parameter\0expected a comparison, found '$'\0bad u256 literal '$'\0address '$' used as a number\0map '$' in an invariant: use sum($)\0unknown name '$'\0expected an expression, found '$'\0unexpected character '^'\0more than 65536 expressions\0expression nested more than 256 deep\0more than 65536 conditions\0more than 65536 statements\0'$' values in this map need lang2\0expected 'address', 'bytes32' or 'u64', found '$'\0expected 'address', 'bytes32', 'u64' or 'u256', found '$'\0constant '$' does not fit in u64\0constant '$' does not fit in an address\0more than 16 constants\0guard '$': expected 'before' and the states it guards\0guard on extern '$': no op writes an extern\0more than 256 guards\0more than 65536 guard checks\0more than 4096 invariants\0sum() needs a numeric map, '$' is a bool map\0more than 4096 ops\0cost '$' must be less than 4294967295\0cannot assign to '$': an extern is read-only\0'$' is a bool: assign true or false with =\0'$' does not apply to an address or bytes32: use =\0expected a name of the target's type (address or bytes32), found '$'\0more than 16 map keys in one op\0map key '$' does not have the key's type\0map key '$': a state key is only allowed in an op\0map cell '$' cannot key this map\0map keys nested more than 3 deep\0more than 176 distinct map cell keys\0map '$' read in an invariant without a key variable\0'!' needs a bool state, found '$'\0addresses and bytes32 compare only with == or !=, found '$'\0'$' does not have the left side's type (or is not 0)\0* and / in an invariant need a numeric constant, found '$'\0'$' is not a numeric constant\0constant factor '$' is 0 or does not fit in u64\0sum(m[k]) is only allowed in an invariant\0sum(m[k]) needs a numeric map2, '$' is not one\0'$' is an address or bytes32 constant, not a number\0'$' is a bool, address or bytes32 state, not a number\0more than 32 zones\0zone '$': an op belongs to at most one zone\0more than 1048576 tokens\0for loops are only allowed at an op's top level, not nested\0a for loop that writes state must be the op's last statement and cannot require\0array '$': expected address, u256 or bytes32 elements and a length from 1 to 1048576\0op '$': a cost bound does not cover for loops\0'$': old() inside old()\0old() of a sum is not supported\0op '$': ensures and modifies do not cover for loops yet\0'$': more than 64 ensures clauses or modifies entries in the program\0'$': read() of an extern (an input, not storage)\0'$': read() is an ensures goal, not inside old() or a when condition\0invariant '$': two bound variables only in a step invariant (old() or when)\0invariant '$': with two bound variables every state it reads is a cell m[a][b] of them, in that order\0walk: expected 'walk V from CELL next MAP { .. }' (lang2), CELL a u128 state cell and MAP a map[u128] u128 or u128 scalar state, at '$'\0op '$': its facts { ... } clause has no closing '}'\0";
 // src/parse.rs's Tag::name by lex.tl tag.
 var tlc_tags: [u8; 121] = "identifier\0number\0'('\0')'\0'{'\0'}'\0'['\0']'\0':'\0';'\0','\0'='\0'+='\0'-='\0'+'\0'-'\0'=='\0'!='\0'<='\0'<'\0'>='\0'>'\0'&&'\0end of file\0";
 
@@ -1097,14 +1101,14 @@ fn tlc_num(buf: u64, n: u64) -> u64 {
 
 // Message msg (tlc_pm) with token t and operand x, over the tokens lex() made.
 @total fn tlc_pmsg(msg: u64, t: u64, x: u64) -> u64 {
-    let o = tlc_nth(tlc_pm, 3376, msg);
+    let o = tlc_nth(tlc_pm, 3428, msg);
     let i = 0;
-    if o > 3376 {
+    if o > 3428 {
         fail(K_LIMIT, 0);
     }
     while i < 4096 fuel 4096 {
         let q = o + i;
-        if q >= 3376 {
+        if q >= 3428 {
             fail(K_LIMIT, 0);
         }
         let c = tlc_pm[q];
@@ -1273,6 +1277,8 @@ fn tlc_check(is_gen: u64) -> u64 {
     let path = sys_argv(2);
     tlc_load(path);
     ck_rec = 1;
+    // A program with a facts clause records its facts as it checks.
+    fx_on = fx_any();
     check();
     tlc_diags(path);
     let lost = tlc_lost(path);
@@ -1281,10 +1287,15 @@ fn tlc_check(is_gen: u64) -> u64 {
     // aara.tl: every stated cost vector clause (nothing without one).
     let na = aara_check(path);
     let nr = ck_nrec;
-    if nr >= SF_INF || lost >= SF_INF || nf >= SF_INF || na >= SF_INF {
+    // The facts clauses (docs/HILLCLIMB.md, "Implemented: facts").
+    let nx = 0;
+    if fx_on {
+        nx = fx_clauses(path);
+    }
+    if nr >= SF_INF || lost >= SF_INF || nf >= SF_INF || na >= SF_INF || nx >= SF_INF {
         fail(K_LIMIT, 0);
     }
-    let nerr = nr + lost + nf + na;
+    let nerr = nr + lost + nf + na + nx;
     if nerr > 0 {
         tlc_z(path);
         tlc_s(TS_REJ);
@@ -1379,6 +1390,1725 @@ fn tlc_cost() -> u64 {
         rt_fatal(1);
     }
     return 0;
+}
+
+// ---- hillclimb facts (docs/HILLCLIMB.md, "Implemented: facts") ----
+//
+//   tlc facts FILE   check FILE (its diagnostics as tlc check prints them),
+//                    then print each op's facts in the facts clause syntax,
+//                    the program's widths and a summary; exit 1 when FILE is
+//                    rejected or a facts clause does not hold.
+//
+// check.tl records the accesses (fx_*); here they become each term's class
+// and windows, the op's depth and cost, and the states' widths, and an op's
+// 'facts { ... }' clause (parse.tl keeps its tokens) is read and checked
+// against them: error[facts].
+
+const FX_SL = 1263;
+var fx_strs: [u8; FX_SL] = ": facts: \0 ops, \0 with every key a function of calldata (depth 0)\n\0op \0 facts {\n\0    footprint depth \0unbounded\0: \0, \0;\n\0    algebra \0read\0delta\0order\0exact\0 window \0 cap \0    cost sload \0, sstore \0, keccak \0    width \0u64\0u128\0u256\0}\n\0    // incomplete: the op is rejected\n\0    // incomplete: more cells or windows than the facts tables hold\n\0    // cost: not derived for an op with a loop (tlc cost does not cover loops)\n\0: widths: \0 (never written)\0unknown (the program is rejected)\0: (op, state) pairs: read \0, delta \0, order \0, exact \0\n\0: error[facts]: op `\0`: \0 is \0 (\0 at line \0), stated \0used as a key\0value read\0guard read\0written with =\0written with = of a literal\0written with += or -= of an expression\0written with += or -= of a literal\0 is not in the stated footprint\0footprint depth \0, stated depth \0 is not accessed by the op\0 has windows {\0}, stated {\0}\0the worst path does \0 storage reads\0 storage writes\0 slot hashes\0, stated \0cannot read the fact at `\0`\0width \0 is not \0: the write at line \0 in op `\0` is not proven to fit\0cost is not derived for an op with a loop\0`\0 is not a numeric state\0    // ghost (a word of the module, not storage): \0 (\0)\0    footprint depth \0 (line \0    // not reached on any path the checker finds feasible: \0";
+var fx_words: [u8; 160] = "footprint\0depth\0unbounded\0algebra\0read\0delta\0order\0exact\0window\0cap\0cost\0sload\0sstore\0keccak\0width\0u64\0u128\0u256\0max_u256\0max_u128\0";
+const FXW_FOOT = 0;
+const FXW_DEPTH = 1;
+const FXW_UNB = 2;
+const FXW_ALG = 3;
+const FXW_READ = 4;
+const FXW_WIN = 8;
+const FXW_CAP = 9;
+const FXW_COST = 10;
+const FXW_SLOAD = 11;
+const FXW_WIDTH = 14;
+const FXW_U64 = 15;
+const FXW_M256 = 18;
+const FXW_M128 = 19;
+const FX_INF = 1000;
+
+var fx_nerr: u64;
+// Canonical text (no spaces, constants as values) of one window, and the
+// stated windows of the algebra fact being checked.
+const FX_CB = 512;
+var fx_cb: [u8; FX_CB];
+@capacity(FX_CB, drop) var fx_cn: u64;
+var fx_canon: u64;
+var fx_sw: [u8; 8192];
+var fx_swn: [u64; 16];
+var fx_swk: [u64; 16];
+var fx_swm: [u64; 16];
+@capacity(16, drop) var fx_nsw: u64;
+// Stated footprint terms.
+var fx_fs: [u64; 128];
+var fx_f0: [u64; 128];
+var fx_f1: [u64; 128];
+@capacity(128, drop) var fx_nfs: u64;
+// A parsed cell (fx_pcell): state, keys, and fx_pres 1 when the program
+// has such a cell (0 when it names a key no op uses, such as a node the
+// parser never interned).
+var fx_pst: u64;
+var fx_pk0: u64;
+var fx_pk1: u64;
+var fx_pres: u64;
+var fx_pkv: u64;
+
+// String i of fx_strs.
+fn fx_say(i: u64) -> u64 {
+    let o = 0;
+    let c = 0;
+    while c < i && o < FX_SL fuel FX_SL {
+        if fx_strs[o] == 0 {
+            c = c + 1;
+        }
+        o = o + 1;
+    }
+    while o < FX_SL && fx_strs[o] != 0 fuel FX_SL {
+        put(fx_strs[o]);
+        o = o + 1;
+    }
+    return 0;
+}
+
+// The offset of word w in fx_words.
+fn fx_woff(w: u64) -> u64 {
+    let o = 0;
+    let c = 0;
+    while c < w && o < 160 fuel 160 {
+        if fx_words[o] == 0 {
+            c = c + 1;
+        }
+        o = o + 1;
+    }
+    return o;
+}
+
+// 1 if token t is the identifier fx_words[w].
+fn fx_tw(t: u64, w: u64) -> u64 {
+    if t >= MAX_TOKS || tk_tag[t] != T_IDENT {
+        return 0;
+    }
+    let o = fx_woff(w);
+    let s = tk_s[t];
+    let e = tk_e[t];
+    if e < s || s > MAX_SRC || e > MAX_SRC || o >= 160 {
+        return 0;
+    }
+    let n = e - s;
+    let i = 0;
+    while i < n && i < 160 fuel 160 {
+        let p = s + i;
+        let q = o + i;
+        if p >= MAX_SRC || q >= 160 {
+            return 0;
+        }
+        if src[p] != fx_words[q] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    let q = o + i;
+    return i == n && q < 160 && fx_words[q] == 0;
+}
+
+// Output: put, or (fx_canon) the canonical buffer, without spaces.
+fn fx_emit(c: u64) -> u64 {
+    if !fx_canon {
+        return put(c);
+    }
+    if c == ' ' {
+        return 0;
+    }
+    if fx_cn < FX_CB {
+        fx_cb[fx_cn] = c;
+        fx_cn = fx_cn + 1;
+    }
+    return 0;
+}
+
+fn fx_esrc(s: u64, e: u64) -> u64 {
+    let i = s;
+    while i < e && i < MAX_SRC fuel MAX_SRC {
+        fx_emit(src[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+var fx_nd: [u8; 20];
+fn fx_enum(v: u64) -> u64 {
+    let n = 0;
+    let x = v;
+    while n < 20 fuel 20 {
+        fx_nd[19 - n] = '0' + x % 10;
+        n = n + 1;
+        x = x / 10;
+        if x == 0 {
+            break;
+        }
+    }
+    let i = 20 - n;
+    while i < 20 fuel 20 {
+        fx_emit(fx_nd[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn fx_ehex(v: u64, pad: u64) -> u64 {
+    let sh = 64;
+    let started = pad;
+    while sh >= 4 fuel 16 {
+        sh = sh - 4;
+        let n = (v >> sh) & 15;
+        if n != 0 || started {
+            started = 1;
+            if n < 10 {
+                fx_emit('0' + n);
+            } else {
+                fx_emit('a' + n - 10);
+            }
+        }
+    }
+    return 0;
+}
+
+// fx_words[w] through fx_emit.
+fn fx_eword(w: u64) -> u64 {
+    let o = fx_woff(w);
+    while o < 160 && fx_words[o] != 0 fuel 160 {
+        fx_emit(fx_words[o]);
+        o = o + 1;
+    }
+    return 0;
+}
+
+// The literal in limb slot d: max_u256, max_u128, decimal below 2^64, else hex.
+fn fx_rlit(d: u64) -> u64 {
+    if d >= U_LIMBS / 4 {
+        fail(K_LIMIT, 0);
+    }
+    let l0 = limb[d * 4];
+    let l1 = limb[d * 4 + 1];
+    let l2 = limb[d * 4 + 2];
+    let l3 = limb[d * 4 + 3];
+    if l0 == U64_MAX && l1 == U64_MAX && l2 == U64_MAX && l3 == U64_MAX {
+        return fx_eword(FXW_M256);
+    }
+    if l0 == U64_MAX && l1 == U64_MAX && l2 == 0 && l3 == 0 {
+        return fx_eword(FXW_M128);
+    }
+    if l1 == 0 && l2 == 0 && l3 == 0 {
+        return fx_enum(l0);
+    }
+    fx_emit('0');
+    fx_emit('x');
+    let started = 0;
+    let k = 4;
+    while k > 0 fuel 4 {
+        k = k - 1;
+        let v = limb[d * 4 + k];
+        if started {
+            fx_ehex(v, 1);
+        } else if v != 0 {
+            fx_ehex(v, 0);
+            started = 1;
+        }
+    }
+    return 0;
+}
+
+// Parameter k of op o by name.
+fn fx_eparam(o: u64, k: u64) -> u64 {
+    if o >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    let p0 = op_p0[o];
+    if p0 >= MAX_ALL_PARAMS || k >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    let p = p0 + k;
+    if p >= MAX_ALL_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    return fx_esrc(pa_s[p], pa_e[p]);
+}
+
+// KeyRef k of op o: parameters and states by name, constants by name
+// (pretty) or by value (canonical, as the clause's constants are read).
+fn fx_rkey(o: u64, k: u64) -> u64 {
+    return fx_rkey_d(CK_REC, o, k);
+}
+
+// fx_rkey with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn fx_rkey_d(dep: u64, o: u64, k: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    if k == NO_KEY {
+        return 0;
+    }
+    if k < KEY_CONST {
+        return fx_eparam(o, k);
+    }
+    if k < KEY_CELL {
+        let c = k - KEY_CONST;
+        if c >= MAX_CONSTS {
+            fail(K_LIMIT, 0);
+        }
+        if fx_canon {
+            return fx_rlit(CN_SLOT + c);
+        }
+        return fx_esrc(cn_s[c], cn_e[c]);
+    }
+    if k < KEY_SCALAR {
+        let st = (k - KEY_CELL) >> 3;
+        if st >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
+        fx_esrc(st_s[st], st_e[st]);
+        fx_emit('[');
+        fx_eparam(o, (k - KEY_CELL) & 7);
+        return fx_emit(']');
+    }
+    if k < KEY_NODE {
+        let st = k - KEY_SCALAR;
+        if st >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
+        return fx_esrc(st_s[st], st_e[st]);
+    }
+    let n = k - KEY_NODE;
+    if n >= MAX_KNODES {
+        fail(K_LIMIT, 0);
+    }
+    return fx_rcell_d(dep - 1, o, kn_st[n], kn_k0[n], kn_k1[n]);
+}
+
+// Cell (st, k0, k1) of op o in tl syntax.
+fn fx_rcell(o: u64, st: u64, k0: u64, k1: u64) -> u64 {
+    return fx_rcell_d(CK_REC, o, st, k0, k1);
+}
+
+// fx_rcell with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn fx_rcell_d(dep: u64, o: u64, st: u64, k0: u64, k1: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    if st >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    fx_esrc(st_s[st], st_e[st]);
+    if k0 != NO_KEY {
+        fx_emit('[');
+        fx_rkey_d(dep - 1, o, k0);
+        fx_emit(']');
+    }
+    if k1 != NO_KEY {
+        fx_emit('[');
+        fx_rkey_d(dep - 1, o, k1);
+        fx_emit(']');
+    }
+    return 0;
+}
+
+// 1 if expression e is a + or - (it is parenthesized as a right operand).
+fn fx_isadd(e: u64) -> u64 {
+    if e >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
+    return ek[e] == 5 || ek[e] == 6;
+}
+
+// Expression e of op o, in parentheses when paren.
+fn fx_rxp(o: u64, e: u64, paren: u64) -> u64 {
+    return fx_rxp_d(CK_REC, o, e, paren);
+}
+
+// fx_rxp with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn fx_rxp_d(dep: u64, o: u64, e: u64, paren: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    if paren {
+        fx_emit('(');
+        fx_rx_d(dep - 1, o, e);
+        return fx_emit(')');
+    }
+    return fx_rx_d(dep - 1, o, e);
+}
+
+fn fx_ebin(c: u64) -> u64 {
+    fx_emit(' ');
+    fx_emit(c);
+    return fx_emit(' ');
+}
+
+// Expression e of op o in tl syntax.
+fn fx_rx(o: u64, e: u64) -> u64 {
+    return fx_rx_d(CK_REC, o, e);
+}
+
+// fx_rx with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn fx_rx_d(dep: u64, o: u64, e: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    if e >= MAX_EXPRS || o >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    let k = ek[e];
+    if k == 0 {
+        return fx_rlit(e);
+    }
+    if k == 1 {
+        return fx_eparam(o, e_a[e]);
+    }
+    if k == 2 {
+        let l0 = op_l0[o];
+        let la = e_a[e];
+        if l0 >= MAX_ALL_LOCALS || la >= MAX_ALL_LOCALS {
+            fail(K_LIMIT, 0);
+        }
+        let l = l0 + la;
+        if l >= MAX_ALL_LOCALS {
+            fail(K_LIMIT, 0);
+        }
+        return fx_esrc(la_s[l], la_e[l]);
+    }
+    if k == 3 {
+        return fx_rcell(o, e_a[e], NO_KEY, NO_KEY);
+    }
+    if k == 4 {
+        return fx_rcell(o, e_a[e], e_b[e], e_c[e]);
+    }
+    if k == 5 || k == 6 {
+        fx_rx_d(dep - 1, o, e_a[e]);
+        if k == 5 {
+            fx_ebin('+');
+        } else {
+            fx_ebin('-');
+        }
+        return fx_rxp_d(dep - 1, o, e_b[e], fx_isadd(e_b[e]));
+    }
+    if k >= 9 && k <= 12 {
+        fx_rxp_d(dep - 1, o, e_a[e], fx_isadd(e_a[e]));
+        if k == 9 || k == 11 {
+            fx_ebin('*');
+        } else {
+            fx_ebin('/');
+        }
+        let r = e_b[e];
+        if r >= MAX_EXPRS {
+            fail(K_LIMIT, 0);
+        }
+        return fx_rxp_d(dep - 1, o, r, ek[r] == 5 || ek[r] == 6 || (ek[r] >= 9 && ek[r] <= 12));
+    }
+    return fx_emit('?');
+}
+
+// Window q of term j: 0 a window (the cell must stay at least its bound),
+// 1 a cap (at most its bound).
+fn fx_wkind(j: u64, q: u64) -> u64 {
+    if j >= FX_MAXT || q >= FX_NW {
+        fail(K_LIMIT, 0);
+    }
+    return (fx_t_wk[j * FX_NW + q] >> 1) != 1;
+}
+
+// Window q of term j (op o): its bound, from the guard atom and the shape
+// check.tl's fx_atom recorded (small <= big normalized).
+fn fx_rwin(o: u64, j: u64, q: u64) -> u64 {
+    if j >= FX_MAXT || q >= FX_NW {
+        fail(K_LIMIT, 0);
+    }
+    let a = fx_t_wa[j * FX_NW + q];
+    let wk = fx_t_wk[j * FX_NW + q];
+    if a >= MAX_ATOMS {
+        fail(K_LIMIT, 0);
+    }
+    let shape = wk >> 1;
+    let strict = wk & 1;
+    let small = a_y[a];
+    let big = a_z[a];
+    if a_x[a] >= 2 {
+        small = a_z[a];
+        big = a_y[a];
+    }
+    if small >= MAX_EXPRS || big >= MAX_EXPRS {
+        fail(K_LIMIT, 0);
+    }
+    // A strict bound on a literal is the literal one past it.
+    if strict && (shape == 1 || shape == 2) {
+        let lit = small;
+        if shape == 2 {
+            lit = big;
+        }
+        if ek[lit] == 0 && limb[lit * 4 + 1] == 0 && limb[lit * 4 + 2] == 0 && limb[lit * 4 + 3] == 0 {
+            let v = limb[lit * 4];
+            if shape == 1 && v < U64_MAX {
+                return fx_enum(v + 1);
+            }
+            if shape == 2 && v > 0 {
+                return fx_enum(v - 1);
+            }
+        }
+    }
+    if shape == 1 {
+        fx_rx(o, small);
+        if strict {
+            fx_ebin('+');
+            fx_emit('1');
+        }
+        return 0;
+    }
+    if shape == 2 {
+        fx_rx(o, big);
+    } else if shape == 3 {
+        fx_rx(o, e_a[big]);
+        fx_ebin('-');
+        fx_rxp(o, small, fx_isadd(small));
+    } else {
+        let ee = e_b[small];
+        if shape == 5 {
+            ee = e_a[small];
+        }
+        fx_rx(o, big);
+        fx_ebin('-');
+        fx_rxp(o, ee, fx_isadd(ee));
+    }
+    if strict {
+        fx_ebin('-');
+        fx_emit('1');
+    }
+    return 0;
+}
+
+// Term j's class: 0 read, 1 delta, 2 order, 3 exact (docs/HILLCLIMB.md 3.2).
+fn fx_class(j: u64) -> u64 {
+    if j >= FX_MAXT {
+        fail(K_LIMIT, 0);
+    }
+    let fl = fx_t_fl[j];
+    let w = fl & (FX_SET | FX_LIT | FX_ADD | FX_BUMP);
+    if w == 0 {
+        return 0;
+    }
+    if fl & FX_SET {
+        return 3;
+    }
+    if fl & (FX_KEY | FX_VAL) {
+        if (w & FX_ADD) == 0 && (w & FX_BUMP) != 0 {
+            return 2;
+        }
+        return 3;
+    }
+    if fl & FX_LIT {
+        return 3;
+    }
+    return 1;
+}
+
+// The access kind (flag bit) that makes term j class c.
+fn fx_why(j: u64, c: u64) -> u64 {
+    if j >= FX_MAXT {
+        fail(K_LIMIT, 0);
+    }
+    let fl = fx_t_fl[j];
+    if c == 3 && (fl & FX_SET) {
+        return 3;
+    }
+    if c >= 2 && (fl & FX_VAL) {
+        return 1;
+    }
+    if c >= 2 && (fl & FX_KEY) {
+        return 0;
+    }
+    if c == 3 {
+        return 4;
+    }
+    if c == 1 {
+        if fl & FX_ADD {
+            return 5;
+        }
+        return 6;
+    }
+    if fl & FX_VAL {
+        return 1;
+    }
+    if fl & FX_KEY {
+        return 0;
+    }
+    return 2;
+}
+
+// 1 if parameter p of op o is a walk's cursor (read from state, unboundedly).
+fn fx_walkp(o: u64, p: u64) -> u64 {
+    if o >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    let s = op_body[o];
+    let fk = 0;
+    while fk < MAX_STMTS && s < MAX_STMTS fuel MAX_STMTS {
+        if sk[s] == 4 && s_b[s] == NIL && s_a[s] == p {
+            return 1;
+        }
+        s = s_next[s];
+        fk = fk + 1;
+    }
+    return 0;
+}
+
+// The footprint depth of KeyRef k (3.1): 0 for parameters (calldata) and
+// constants; a stored cell's own key depth plus one (an extern is an input:
+// its key's depth); unbounded (FX_INF) for a walk's cursor.
+fn fx_kdepth(o: u64, k: u64) -> u64 {
+    return fx_kdepth_d(CK_REC, o, k);
+}
+
+// fx_kdepth with a depth budget dep, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn fx_kdepth_d(dep: u64, o: u64, k: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    if k == NO_KEY {
+        return 0;
+    }
+    if k < KEY_CONST {
+        if fx_walkp(o, k) {
+            return FX_INF;
+        }
+        return 0;
+    }
+    if k < KEY_CELL {
+        return 0;
+    }
+    if k < KEY_SCALAR {
+        let st = (k - KEY_CELL) >> 3;
+        if st >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
+        if fx_walkp(o, (k - KEY_CELL) & 7) {
+            return FX_INF;
+        }
+        return !st_ext[st];
+    }
+    if k < KEY_NODE {
+        let ss = k - KEY_SCALAR;
+        if ss >= MAX_STATES {
+            fail(K_LIMIT, 0);
+        }
+        return !st_ext[ss];
+    }
+    let n = k - KEY_NODE;
+    if n >= MAX_KNODES {
+        fail(K_LIMIT, 0);
+    }
+    let a = fx_kdepth_d(dep - 1, o, kn_k0[n]);
+    let b = fx_kdepth_d(dep - 1, o, kn_k1[n]);
+    if b > a {
+        a = b;
+    }
+    if a >= FX_INF {
+        return FX_INF;
+    }
+    let sn = kn_st[n];
+    if sn >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    return a + !st_ext[sn];
+}
+
+fn fx_tdepth(o: u64, j: u64) -> u64 {
+    if j >= FX_MAXT {
+        fail(K_LIMIT, 0);
+    }
+    let a = fx_kdepth(o, fx_t_k0[j]);
+    let b = fx_kdepth(o, fx_t_k1[j]);
+    if b > a {
+        return b;
+    }
+    return a;
+}
+
+// 1 if term j is accessed on some path the checker finds feasible (a
+// term only on paths it proves infeasible is not in the footprint).
+fn fx_live(j: u64) -> u64 {
+    if j >= FX_MAXT {
+        fail(K_LIMIT, 0);
+    }
+    return fx_t_fl[j] != 0;
+}
+
+// Op o's depth (the deepest of its live terms, fx_dj).
+var fx_dj: u64;
+fn fx_odepth(o: u64) -> u64 {
+    if o >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    let d = 0;
+    fx_dj = NIL;
+    let i = 0;
+    while i < fx_op_n[o] && i < FX_OPT fuel FX_OPT {
+        let j = fx_op_t0[o] + i;
+        let x = fx_tdepth(o, j);
+        if fx_live(j) && (fx_dj == NIL || x > d) {
+            fx_dj = j;
+            d = x;
+        }
+        i = i + 1;
+    }
+    return d;
+}
+
+fn fx_edepth(d: u64) -> u64 {
+    if d >= FX_INF {
+        return fx_say(6);
+    }
+    return put_num(d);
+}
+
+// 1 if state st is numeric storage (not an extern, bool, opaque or ghost).
+fn fx_numeric(st: u64) -> u64 {
+    if st >= MAX_STATES {
+        return 0;
+    }
+    return !st_ext[st] && !st_bool[st] && st_opaque(st) == NIL && !fx_ghost[st];
+}
+
+// 1 if every op checked, so the widths hold.
+fn fx_prog_ok() -> u64 {
+    return ck_nrec == 0 && ck_nlost == 0;
+}
+
+// 1 if op o writes state st (a term of st with a write).
+fn fx_writes(o: u64, st: u64) -> u64 {
+    let i = 0;
+    while i < fx_op_n[o] && i < FX_OPT fuel FX_OPT {
+        let j = fx_op_t0[o] + i;
+        if j >= FX_MAXT {
+            fail(K_LIMIT, 0);
+        }
+        if fx_t_st[j] == st && (fx_t_fl[j] & (FX_SET | FX_LIT | FX_ADD | FX_BUMP)) != 0 {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// 1 if statement list s (nested ones too) names state g.
+@rec(PS_DEPTH) fn fx_stmts_name(dep: u64, s: u64, g: u64) -> u64 {
+    if dep == 0 {
+        fail(K_LIMIT, 0);
+    }
+    let fk = 0;
+    while fk < MAX_STMTS && s < MAX_STMTS fuel MAX_STMTS {
+        let t = sk[s];
+        if t == 2 {
+            if s_b[s] == g || fx_reads(s_f[s], g) {
+                return 1;
+            }
+            if s_a[s] != 0 && (fx_kreads(s_c[s], g) || fx_kreads(s_d[s], g)) {
+                return 1;
+            }
+        }
+        if t == 1 && fx_reads(s_b[s], g) {
+            return 1;
+        }
+        if t == 0 || t == 3 {
+            let k = s_a[s];
+            let kend = ck_add(s_a[s], s_b[s]);
+            while k < kend && k < MAX_ATOMS fuel MAX_ATOMS {
+                if ak[k] == 0 && (fx_reads(a_y[k], g) || fx_reads(a_z[k], g)) {
+                    return 1;
+                }
+                k = k + 1;
+            }
+        }
+        if t == 3 && (fx_stmts_name(dep - 1, s_c[s], g) || fx_stmts_name(dep - 1, s_d[s], g)) {
+            return 1;
+        }
+        if t == 4 && fx_stmts_name(dep - 1, s_c[s], g) {
+            return 1;
+        }
+        s = s_next[s];
+        fk = fk + 1;
+    }
+    return 0;
+}
+
+// ---- tlc facts: the printout ----
+
+fn fx_put_term(o: u64, j: u64) -> u64 {
+    if j >= FX_MAXT {
+        fail(K_LIMIT, 0);
+    }
+    fx_canon = 0;
+    return fx_rcell(o, fx_t_st[j], fx_t_k0[j], fx_t_k1[j]);
+}
+
+fn fx_qterm(o: u64, j: u64) -> u64 {
+    put(96);
+    fx_put_term(o, j);
+    return put(96);
+}
+
+fn fx_print_op(o: u64) -> u64 {
+    if o >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    fx_say(3);
+    put_src(op_s[o], op_e[o]);
+    fx_say(4);
+    if ck_oprej[o] {
+        fx_say(25);
+    }
+    if fx_op_lim[o] {
+        fx_say(26);
+    }
+    let t0 = fx_op_t0[o];
+    let n = fx_op_n[o];
+    if t0 >= FX_MAXT {
+        fail(K_LIMIT, 0);
+    }
+    let nl = 0;
+    let i = 0;
+    while i < n && i < FX_OPT fuel FX_OPT {
+        nl = ck_add(nl, fx_live(t0 + i));
+        i = i + 1;
+    }
+    fx_say(5);
+    fx_edepth(fx_odepth(o));
+    if nl == 0 {
+        fx_say(9);
+    } else {
+        fx_say(7);
+    }
+    let first = 1;
+    i = 0;
+    while i < n && i < FX_OPT fuel FX_OPT {
+        if fx_live(t0 + i) {
+            if !first {
+                fx_say(8);
+            }
+            first = 0;
+            fx_put_term(o, t0 + i);
+        }
+        i = i + 1;
+    }
+    if nl != 0 {
+        fx_say(9);
+    }
+    if nl < n {
+        fx_say(76);
+        first = 1;
+        i = 0;
+        while i < n && i < FX_OPT fuel FX_OPT {
+            if !fx_live(t0 + i) {
+                if !first {
+                    fx_say(8);
+                }
+                first = 0;
+                fx_put_term(o, t0 + i);
+            }
+            i = i + 1;
+        }
+        put('\n');
+    }
+    i = 0;
+    while i < n && i < FX_OPT fuel FX_OPT {
+        let j = t0 + i;
+        if j >= FX_MAXT {
+            fail(K_LIMIT, 0);
+        }
+        if !st_ext[fx_t_st[j]] && fx_live(j) {
+            fx_say(10);
+            fx_put_term(o, j);
+            put(' ');
+            let c = fx_class(j);
+            fx_say(11 + c);
+            if c <= 1 && (fx_t_fl[j] & (FX_KEY | FX_VAL)) == 0 {
+                let q = 0;
+                while q < fx_t_nw[j] && q < FX_NW fuel FX_NW {
+                    if q > 0 {
+                        put(',');
+                    }
+                    fx_say(15 + fx_wkind(j, q));
+                    fx_canon = 0;
+                    fx_rwin(o, j, q);
+                    q = q + 1;
+                }
+            }
+            fx_say(9);
+        }
+        i = i + 1;
+    }
+    if has_for(op_body[o]) {
+        fx_say(27);
+    } else if fx_op_end[o] {
+        fx_say(17);
+        put_num(fx_op_rd[o]);
+        fx_say(18);
+        put_num(fx_op_wr[o]);
+        fx_say(19);
+        put_num(fx_op_kc[o]);
+        fx_say(9);
+    }
+    if fx_prog_ok() {
+        let st = 0;
+        while st < n_states && st < MAX_STATES fuel MAX_STATES {
+            if fx_numeric(st) && fx_writes(o, st) {
+                fx_say(20);
+                put_src(st_s[st], st_e[st]);
+                put(' ');
+                fx_say(21 + fx_wd[st]);
+                fx_say(9);
+            }
+            st = st + 1;
+        }
+    }
+    let g = 0;
+    while g < n_states && g < MAX_STATES fuel MAX_STATES {
+        if fx_ghost[g] && fx_stmts_name(PS_DEPTH, op_body[o], g) {
+            fx_say(71);
+            put_src(st_s[g], st_e[g]);
+            put('\n');
+        }
+        g = g + 1;
+    }
+    fx_say(24);
+    return 0;
+}
+
+fn fx_print(path: u64) -> u64 {
+    let o = 0;
+    let n0 = 0;
+    let pr = 0;
+    let pd = 0;
+    let po = 0;
+    let pe = 0;
+    while o < n_ops fuel MAX_OPS {
+        fx_print_op(o);
+        if fx_odepth(o) == 0 {
+            n0 = ck_add(n0, 1);
+        }
+        let st = 0;
+        while st < n_states && st < MAX_STATES fuel MAX_STATES {
+            let c = NIL;
+            let i = 0;
+            while i < fx_op_n[o] && i < FX_OPT fuel FX_OPT {
+                let j = fx_op_t0[o] + i;
+                if j >= FX_MAXT {
+                    fail(K_LIMIT, 0);
+                }
+                if fx_t_st[j] == st && !st_ext[st] && fx_live(j) {
+                    let x = fx_class(j);
+                    if c == NIL || x > c {
+                        c = x;
+                    }
+                }
+                i = i + 1;
+            }
+            if c == 0 {
+                pr = ck_add(pr, 1);
+            } else if c == 1 {
+                pd = ck_add(pd, 1);
+            } else if c == 2 {
+                po = ck_add(po, 1);
+            } else if c == 3 {
+                pe = ck_add(pe, 1);
+            }
+            st = st + 1;
+        }
+        o = o + 1;
+    }
+    tlc_z(path);
+    fx_say(28);
+    if !fx_prog_ok() {
+        fx_say(30);
+    } else {
+        let st = 0;
+        let first = 1;
+        while st < n_states && st < MAX_STATES fuel MAX_STATES {
+            if fx_numeric(st) {
+                if !first {
+                    fx_say(8);
+                }
+                first = 0;
+                put_src(st_s[st], st_e[st]);
+                put(' ');
+                fx_say(21 + fx_wd[st]);
+                if fx_wn[st] == 0 {
+                    fx_say(29);
+                }
+            }
+            st = st + 1;
+        }
+    }
+    fx_say(35);
+    tlc_z(path);
+    fx_say(0);
+    put_num(n_ops);
+    fx_say(1);
+    put_num(n0);
+    fx_say(2);
+    tlc_z(path);
+    fx_say(31);
+    put_num(pr);
+    fx_say(32);
+    put_num(pd);
+    fx_say(33);
+    put_num(po);
+    fx_say(34);
+    put_num(pe);
+    fx_say(35);
+    return 0;
+}
+
+// ---- facts clauses: reading and checking them ----
+
+// The program's path, kept for the error[facts] lines (fx_putpath).
+var fx_pb: [u8; 4097];
+
+// Keep the NUL-terminated path at a (at most 4096 bytes, as tlc_z prints).
+fn fx_setpath(a: u64) -> u64 {
+    if a > 140737488355328 {
+        fail(K_LIMIT, 0);
+    }
+    let i = 0;
+    while i < 4096 && load8(a + i) != 0 fuel 4096 {
+        fx_pb[i] = load8(a + i);
+        i = i + 1;
+    }
+    fx_pb[i] = 0;
+    return 0;
+}
+
+// The kept path, as tlc_z prints it.
+fn fx_putpath() -> u64 {
+    let i = 0;
+    while i < 4096 && fx_pb[i] != 0 fuel 4096 {
+        put(fx_pb[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// An error[facts] line's head: the path, the line, the op's name.
+fn fx_head(o: u64, line: u64) -> u64 {
+    if o >= MAX_OPS {
+        fail(K_LIMIT, 0);
+    }
+    if fx_nerr < 1000000 {
+        fx_nerr = fx_nerr + 1;
+    }
+    fx_putpath();
+    put(':');
+    put_num(line);
+    fx_say(36);
+    put_src(op_s[o], op_e[o]);
+    return fx_say(37);
+}
+
+fn fx_end() -> u64 {
+    put('\n');
+    return tlc_eflush();
+}
+
+// The source of tokens a until b (exclusive), in backquotes.
+fn fx_toks(a: u64, b: u64) -> u64 {
+    put(96);
+    if a < MAX_TOKS && b <= MAX_TOKS && a < b {
+        put_src(tk_s[a], tk_e[b - 1]);
+    }
+    return put(96);
+}
+
+// A clause item at token t that cannot be read: report it, skip past ';'.
+fn fx_bad(o: u64, t: u64, end: u64) -> u64 {
+    let e = t;
+    while e < end && e < MAX_TOKS && tk_tag[e] != T_SEMI fuel MAX_TOKS {
+        e = e + 1;
+    }
+    if t >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    fx_head(o, tk_line[t]);
+    fx_say(61);
+    if e > t && e <= MAX_TOKS {
+        put_src(tk_s[t], tk_e[e - 1]);
+    }
+    fx_say(62);
+    fx_end();
+    if e < end {
+        return e + 1;
+    }
+    return end;
+}
+
+// A number token's value (below 2^32), else NIL.
+fn fx_tnum(t: u64) -> u64 {
+    if t >= MAX_TOKS || tk_tag[t] != T_NUMBER || n_exprs >= MAX_EXPRS {
+        return NIL;
+    }
+    let d = n_exprs;
+    if !parse_lit(d, tk_s[t], tk_e[t]) {
+        return NIL;
+    }
+    if limb[d * 4 + 1] != 0 || limb[d * 4 + 2] != 0 || limb[d * 4 + 3] != 0 || limb[d * 4] >= NIL {
+        return NIL;
+    }
+    return limb[d * 4];
+}
+
+// The parameter of op o named by token t (an array's element, never the
+// array itself), else NIL.
+fn fx_findp(o: u64, t: u64) -> u64 {
+    if o >= MAX_OPS || t >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    let i = 0;
+    while i < op_np[o] && i < MAX_PARAMS fuel MAX_PARAMS {
+        let p = op_p0[o] + i;
+        if p >= MAX_ALL_PARAMS {
+            fail(K_LIMIT, 0);
+        }
+        if pa_role[p] != 1 && src_eq(pa_s[p], pa_e[p], tk_s[t], tk_e[t]) {
+            return i;
+        }
+        i = i + 1;
+    }
+    return NIL;
+}
+
+// A key at token t, of key type ty, for op o, encoded as the parser
+// encodes it (into fx_pkv; fx_pres 0 when the program has no such key):
+// the next token, or NIL when it cannot be read.
+fn fx_pkey(o: u64, t: u64, ty: u64, dep: u64) -> u64 {
+    return fx_pkey_d(CK_REC, o, t, ty, dep);
+}
+
+// fx_pkey with a depth budget rd, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn fx_pkey_d(rd: u64, o: u64, t: u64, ty: u64, dep: u64) -> u64 {
+    if rd == 0 {
+        rt_fatal(2);
+    }
+    if t >= PA_TOKS1 || tk_tag[t] != T_IDENT || dep > MAX_KDEPTH {
+        return NIL;
+    }
+    if tk_tag[t + 1] == T_LBRACKET {
+        let st = find_state(tk_s[t], tk_e[t]);
+        if st == NIL || st >= MAX_STATES || st_kind[st] == 0 {
+            return NIL;
+        }
+        let n = fx_pkeys_d(rd - 1, o, t + 1, st, dep + 1);
+        if n == NIL {
+            return NIL;
+        }
+        let k0 = fx_pk0;
+        let k1 = fx_pk1;
+        if st_kind[st] == 1 && st_opaque(st) == ty && k0 < 8 {
+            fx_pkv = KEY_CELL + st * 8 + k0;
+            return n;
+        }
+        fx_pkv = NIL;
+        let i = 0;
+        while i < n_kn && i < MAX_KNODES fuel MAX_KNODES {
+            if kn_st[i] == st && kn_k0[i] == k0 && kn_k1[i] == k1 {
+                fx_pkv = KEY_NODE + i;
+            }
+            i = i + 1;
+        }
+        if fx_pkv == NIL {
+            fx_pres = 0;
+            fx_pkv = KEY_NODE + MAX_KNODES;
+        }
+        return n;
+    }
+    let p = fx_findp(o, t);
+    if p != NIL {
+        fx_pkv = p;
+        return t + 1;
+    }
+    let c = find_const(tk_s[t], tk_e[t]);
+    if c != NIL {
+        fx_pkv = KEY_CONST + c;
+        return t + 1;
+    }
+    let st = find_state(tk_s[t], tk_e[t]);
+    if st != NIL && st < MAX_STATES && st_kind[st] == 0 {
+        fx_pkv = KEY_SCALAR + st;
+        return t + 1;
+    }
+    return NIL;
+}
+
+// '[' key ']' for each key of map st at token t (keys into fx_pk0,
+// fx_pk1): the next token, or NIL.
+fn fx_pkeys(o: u64, t0: u64, st: u64, dep: u64) -> u64 {
+    return fx_pkeys_d(CK_REC, o, t0, st, dep);
+}
+
+// fx_pkeys with a depth budget rd, which the call-depth trap bounds anyway.
+@rec(CK_REC) fn fx_pkeys_d(rd: u64, o: u64, t0: u64, st: u64, dep: u64) -> u64 {
+    if rd == 0 {
+        rt_fatal(2);
+    }
+    if st >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    let t = t0;
+    let k0 = NO_KEY;
+    let k1 = NO_KEY;
+    if st_kind[st] != 0 {
+        if t >= MAX_TOKS || tk_tag[t] != T_LBRACKET {
+            return NIL;
+        }
+        t = fx_pkey_d(rd - 1, o, t + 1, st_k0ty[st], dep);
+        if t == NIL || t >= MAX_TOKS || tk_tag[t] != T_RBRACKET {
+            return NIL;
+        }
+        k0 = fx_pkv;
+        t = t + 1;
+        if st_kind[st] == 2 {
+            if t >= MAX_TOKS || tk_tag[t] != T_LBRACKET {
+                return NIL;
+            }
+            t = fx_pkey_d(rd - 1, o, t + 1, st_k1ty[st], dep);
+            if t == NIL || t >= MAX_TOKS || tk_tag[t] != T_RBRACKET {
+                return NIL;
+            }
+            k1 = fx_pkv;
+            t = t + 1;
+        }
+    }
+    fx_pk0 = k0;
+    fx_pk1 = k1;
+    return t;
+}
+
+// A cell at token t (into fx_pst, fx_pk0, fx_pk1, fx_pres): the next
+// token, or NIL.
+fn fx_pcell(o: u64, t: u64) -> u64 {
+    if t >= MAX_TOKS || tk_tag[t] != T_IDENT {
+        return NIL;
+    }
+    let st = find_state(tk_s[t], tk_e[t]);
+    if st == NIL || st >= MAX_STATES {
+        return NIL;
+    }
+    fx_pres = 1;
+    let n = fx_pkeys(o, t + 1, st, 0);
+    fx_pst = st;
+    return n;
+}
+
+// Op o's term (st, k0, k1), else NIL.
+fn fx_find(o: u64, st: u64, k0: u64, k1: u64) -> u64 {
+    let i = 0;
+    while i < fx_op_n[o] && i < FX_OPT fuel FX_OPT {
+        let j = fx_op_t0[o] + i;
+        if j >= FX_MAXT {
+            fail(K_LIMIT, 0);
+        }
+        if fx_t_st[j] == st && fx_t_k0[j] == k0 && fx_t_k1[j] == k1 {
+            return j;
+        }
+        i = i + 1;
+    }
+    return NIL;
+}
+
+// 'footprint [depth N|unbounded] [: CELL, ...];' at token t0: every term
+// of the op is a stated cell, and the op is no deeper than stated.
+fn fx_cfoot(o: u64, t0: u64, end: u64) -> u64 {
+    if t0 >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    let t = t0 + 1;
+    let sd = NIL;
+    if fx_tw(t, FXW_DEPTH) {
+        t = t + 1;
+        if fx_tw(t, FXW_UNB) {
+            sd = FX_INF;
+        } else {
+            sd = fx_tnum(t);
+            if sd == NIL {
+                return fx_bad(o, t0, end);
+            }
+        }
+        t = t + 1;
+    }
+    fx_nfs = 0;
+    if t < end && t < MAX_TOKS && tk_tag[t] == T_COLON {
+        t = t + 1;
+        let fk = 0;
+        while t < end && t < MAX_TOKS && tk_tag[t] != T_SEMI && fk < 128 fuel 128 {
+            let n = fx_pcell(o, t);
+            if n == NIL || n > end {
+                return fx_bad(o, t0, end);
+            }
+            if fx_nfs < 128 {
+                fx_fs[fx_nfs] = fx_pst;
+                fx_f0[fx_nfs] = fx_pk0;
+                fx_f1[fx_nfs] = fx_pk1;
+                fx_nfs = fx_nfs + 1;
+            }
+            t = n;
+            if t < end && t < MAX_TOKS && tk_tag[t] == T_COMMA {
+                t = t + 1;
+            }
+            fk = fk + 1;
+        }
+    }
+    if t >= end || t >= MAX_TOKS || tk_tag[t] != T_SEMI {
+        return fx_bad(o, t0, end);
+    }
+    let i = 0;
+    while i < fx_op_n[o] && i < FX_OPT fuel FX_OPT {
+        let j = fx_op_t0[o] + i;
+        if j >= FX_MAXT {
+            fail(K_LIMIT, 0);
+        }
+        let q = 0;
+        let found = !fx_live(j);
+        while q < fx_nfs && q < 128 fuel 128 {
+            if fx_fs[q] == fx_t_st[j] && fx_f0[q] == fx_t_k0[j] && fx_f1[q] == fx_t_k1[j] {
+                found = 1;
+            }
+            q = q + 1;
+        }
+        if !found {
+            fx_head(o, tk_line[t0]);
+            fx_qterm(o, j);
+            fx_say(75);
+            put_num(fx_t_line[j]);
+            fx_say(73);
+            fx_say(49);
+            fx_end();
+        }
+        i = i + 1;
+    }
+    if sd != NIL {
+        let d = fx_odepth(o);
+        let dj = fx_dj;
+        if d > sd && dj != NIL {
+            if dj >= FX_MAXT {
+                fail(K_LIMIT, 0);
+            }
+            fx_head(o, tk_line[t0]);
+            fx_say(50);
+            fx_edepth(d);
+            fx_say(39);
+            fx_qterm(o, dj);
+            fx_say(40);
+            put_num(fx_t_line[dj]);
+            fx_say(73);
+            fx_say(51);
+            fx_edepth(sd);
+            fx_end();
+        }
+    }
+    return t + 1;
+}
+
+// The canonical text of stated tokens a until b into fx_cb (constants and
+// numbers as values, no spaces).
+fn fx_scanon(a: u64, b: u64) -> u64 {
+    fx_canon = 1;
+    fx_cn = 0;
+    let t = a;
+    while t < b && t < MAX_TOKS fuel MAX_TOKS {
+        let c = NIL;
+        if tk_tag[t] == T_IDENT {
+            c = find_const(tk_s[t], tk_e[t]);
+        }
+        if c != NIL && c < MAX_CONSTS {
+            fx_rlit(CN_SLOT + c);
+        } else if tk_tag[t] == T_NUMBER && n_exprs < MAX_EXPRS && parse_lit(n_exprs, tk_s[t], tk_e[t]) {
+            fx_rlit(n_exprs);
+        } else {
+            fx_esrc(tk_s[t], tk_e[t]);
+        }
+        t = t + 1;
+    }
+    fx_canon = 0;
+    return fx_cn;
+}
+
+// 1 if stated window q's text equals fx_cb[0..fx_cn].
+fn fx_sweq(q: u64) -> u64 {
+    if q >= 16 {
+        fail(K_LIMIT, 0);
+    }
+    if fx_swn[q] != fx_cn {
+        return 0;
+    }
+    let i = 0;
+    while i < fx_cn && i < 512 fuel 512 {
+        if fx_sw[q * 512 + i] != fx_cb[i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn fx_wname(k: u64) -> u64 {
+    fx_canon = 0;
+    if k {
+        fx_eword(FXW_CAP);
+    } else {
+        fx_eword(FXW_WIN);
+    }
+    return put(' ');
+}
+
+// 'algebra CELL CLASS [window E | cap E]...;' at token t0: the cell's class
+// is at most the stated one, and a delta's windows are exactly the stated.
+fn fx_calg(o: u64, t0: u64, end: u64) -> u64 {
+    if t0 >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    let t = fx_pcell(o, t0 + 1);
+    if t == NIL || t >= end {
+        return fx_bad(o, t0, end);
+    }
+    let cst = fx_pst;
+    let ck0 = fx_pk0;
+    let ck1 = fx_pk1;
+    let cres = fx_pres;
+    let ce = t;
+    let sc = NIL;
+    let w = 0;
+    while w < 4 fuel 4 {
+        if fx_tw(t, FXW_READ + w) {
+            sc = w;
+        }
+        w = w + 1;
+    }
+    if sc == NIL {
+        return fx_bad(o, t0, end);
+    }
+    t = t + 1;
+    fx_nsw = 0;
+    let fk = 0;
+    while t < end && t < MAX_TOKS && tk_tag[t] != T_SEMI && fk < 16 fuel 16 {
+        let kind = NIL;
+        if fx_tw(t, FXW_WIN) {
+            kind = 0;
+        } else if fx_tw(t, FXW_CAP) {
+            kind = 1;
+        }
+        if kind == NIL || fx_nsw >= 16 {
+            return fx_bad(o, t0, end);
+        }
+        // The bound runs to the next ',' (another window) or the ';'.
+        let a = t + 1;
+        let b = a;
+        while b < end && b < MAX_TOKS && tk_tag[b] != T_SEMI && tk_tag[b] != T_COMMA fuel MAX_TOKS {
+            b = b + 1;
+        }
+        if b == a || b >= MAX_TOKS {
+            return fx_bad(o, t0, end);
+        }
+        fx_scanon(a, b);
+        let q = fx_nsw;
+        fx_swk[q] = kind;
+        fx_swm[q] = 0;
+        let i = 0;
+        while i < fx_cn && i < 512 fuel 512 {
+            fx_sw[q * 512 + i] = fx_cb[i];
+            i = i + 1;
+        }
+        fx_swn[q] = i;
+        fx_nsw = q + 1;
+        t = b;
+        if tk_tag[b] == T_COMMA {
+            t = b + 1;
+        }
+        fk = fk + 1;
+    }
+    if t >= end || t >= MAX_TOKS || tk_tag[t] != T_SEMI {
+        return fx_bad(o, t0, end);
+    }
+    let j = NIL;
+    if cres {
+        j = fx_find(o, cst, ck0, ck1);
+    }
+    if j != NIL && !fx_live(j) {
+        j = NIL;
+    }
+    if j == NIL {
+        fx_head(o, tk_line[t0]);
+        fx_toks(t0 + 1, ce);
+        fx_say(52);
+        fx_end();
+        return t + 1;
+    }
+    if j >= FX_MAXT {
+        fail(K_LIMIT, 0);
+    }
+    let c = fx_class(j);
+    let valr = (fx_t_fl[j] & (FX_KEY | FX_VAL)) != 0;
+    // A value read commutes with no write of the cell: a stated delta (or
+    // a stated read with windows) needs a read cell read in guards alone.
+    let bad = c > sc;
+    if c == 0 && valr && (sc == 1 || (sc == 0 && fx_nsw > 0)) {
+        bad = 1;
+    }
+    if bad {
+        let b = fx_why(j, c);
+        if b >= FX_NF {
+            fail(K_LIMIT, 0);
+        }
+        fx_head(o, tk_line[t0]);
+        fx_qterm(o, j);
+        fx_say(38);
+        fx_say(11 + c);
+        fx_say(39);
+        fx_say(42 + b);
+        fx_say(40);
+        put_num(fx_t_wl[j * FX_NF + b]);
+        fx_say(41);
+        fx_say(11 + sc);
+        fx_end();
+        return t + 1;
+    }
+    if (c <= 1 && sc == 1) || (c == 0 && sc == 0 && fx_nsw > 0) {
+        // The windows must be the derived ones exactly: a missing one would
+        // let the committer skip a check the op needs.
+        let ok = 1;
+        let q = 0;
+        while q < fx_t_nw[j] && q < FX_NW fuel FX_NW {
+            fx_canon = 1;
+            fx_cn = 0;
+            fx_rwin(o, j, q);
+            fx_canon = 0;
+            let k = fx_wkind(j, q);
+            let hit = 0;
+            let r = 0;
+            while r < fx_nsw && r < 16 fuel 16 {
+                if fx_swk[r] == k && fx_sweq(r) {
+                    fx_swm[r] = 1;
+                    hit = 1;
+                }
+                r = r + 1;
+            }
+            if !hit {
+                ok = 0;
+            }
+            q = q + 1;
+        }
+        let r = 0;
+        while r < fx_nsw && r < 16 fuel 16 {
+            if !fx_swm[r] {
+                ok = 0;
+            }
+            r = r + 1;
+        }
+        if !ok {
+            fx_head(o, tk_line[t0]);
+            fx_qterm(o, j);
+            fx_say(53);
+            let q2 = 0;
+            while q2 < fx_t_nw[j] && q2 < FX_NW fuel FX_NW {
+                if q2 > 0 {
+                    fx_say(8);
+                }
+                fx_wname(fx_wkind(j, q2));
+                fx_rwin(o, j, q2);
+                q2 = q2 + 1;
+            }
+            fx_say(54);
+            if ce + 1 < t {
+                put_src(tk_s[ce + 1], tk_e[t - 1]);
+            }
+            fx_say(55);
+            fx_end();
+        }
+    }
+    return t + 1;
+}
+
+// 'cost sload N, sstore N, keccak N;' (any of them): bounds on the worst path.
+fn fx_ccost(o: u64, t0: u64, end: u64) -> u64 {
+    if t0 >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    let t = t0 + 1;
+    if has_for(op_body[o]) {
+        fx_head(o, tk_line[t0]);
+        fx_say(68);
+        fx_end();
+        while t < end && t < MAX_TOKS && tk_tag[t] != T_SEMI fuel MAX_TOKS {
+            t = t + 1;
+        }
+        return t + 1;
+    }
+    let fk = 0;
+    while t < end && t < MAX_TOKS && tk_tag[t] != T_SEMI && fk < 8 fuel 8 {
+        let which = NIL;
+        let w = 0;
+        while w < 3 fuel 3 {
+            if fx_tw(t, FXW_SLOAD + w) {
+                which = w;
+            }
+            w = w + 1;
+        }
+        let n = fx_tnum(t + 1);
+        if which == NIL || n == NIL {
+            return fx_bad(o, t0, end);
+        }
+        let got = fx_op_rd[o];
+        if which == 1 {
+            got = fx_op_wr[o];
+        } else if which == 2 {
+            got = fx_op_kc[o];
+        }
+        if got > n {
+            fx_head(o, tk_line[t0]);
+            fx_say(56);
+            put_num(got);
+            fx_say(57 + which);
+            fx_say(60);
+            put_num(n);
+            fx_end();
+        }
+        t = t + 2;
+        if t < end && t < MAX_TOKS && tk_tag[t] == T_COMMA {
+            t = t + 1;
+        }
+        fk = fk + 1;
+    }
+    if t >= end || t >= MAX_TOKS || tk_tag[t] != T_SEMI {
+        return fx_bad(o, t0, end);
+    }
+    return t + 1;
+}
+
+// 'width STATE u64|u128|u256;': every write of STATE in every op fits.
+fn fx_cwidth(o: u64, t0: u64, end: u64) -> u64 {
+    if t0 >= MAX_TOKS {
+        fail(K_LIMIT, 0);
+    }
+    let t = t0 + 1;
+    if t + 2 >= end || t + 2 >= MAX_TOKS || tk_tag[t] != T_IDENT || tk_tag[t + 2] != T_SEMI {
+        return fx_bad(o, t0, end);
+    }
+    let st = find_state(tk_s[t], tk_e[t]);
+    let sw = NIL;
+    let w = 0;
+    while w < 3 fuel 3 {
+        if fx_tw(t + 1, FXW_U64 + w) {
+            sw = w;
+        }
+        w = w + 1;
+    }
+    if st == NIL || sw == NIL {
+        return fx_bad(o, t0, end);
+    }
+    if !fx_numeric(st) {
+        fx_head(o, tk_line[t0]);
+        fx_toks(t, t + 1);
+        fx_say(70);
+        fx_end();
+        return t + 3;
+    }
+    if st >= MAX_STATES {
+        fail(K_LIMIT, 0);
+    }
+    if fx_prog_ok() && fx_wd[st] > sw && sw < 2 {
+        let q = st * 2 + sw;
+        fx_head(o, tk_line[t0]);
+        fx_say(63);
+        put_src(st_s[st], st_e[st]);
+        fx_say(64);
+        fx_say(21 + sw);
+        fx_say(65);
+        put_num(fx_wdl[q]);
+        fx_say(66);
+        let wo = fx_wdo[q];
+        if wo < MAX_OPS {
+            put_src(op_s[wo], op_e[wo]);
+        }
+        fx_say(67);
+        fx_end();
+    }
+    return t + 3;
+}
+
+// Op o's facts clause, item by item.
+fn fx_clause(o: u64) -> u64 {
+    let t = op_fx0[o] + 2;
+    let end = op_fx1[o];
+    let fk = 0;
+    while t < end && fk < MAX_TOKS fuel MAX_TOKS {
+        let n = t;
+        if fx_tw(t, FXW_FOOT) {
+            n = fx_cfoot(o, t, end);
+        } else if fx_tw(t, FXW_ALG) {
+            n = fx_calg(o, t, end);
+        } else if fx_tw(t, FXW_COST) {
+            n = fx_ccost(o, t, end);
+        } else if fx_tw(t, FXW_WIDTH) {
+            n = fx_cwidth(o, t, end);
+        } else {
+            n = fx_bad(o, t, end);
+        }
+        if n <= t {
+            n = end;
+        }
+        t = n;
+        fk = fk + 1;
+    }
+    return 0;
+}
+
+// 1 if any op has a facts clause (tlc check then records the facts).
+fn fx_any() -> u64 {
+    let o = 0;
+    while o < n_ops && o < MAX_OPS fuel MAX_OPS {
+        if op_fx0[o] != NIL {
+            return 1;
+        }
+        o = o + 1;
+    }
+    return 0;
+}
+
+// Every facts clause of an op that checked: the number of error[facts].
+fn fx_clauses(path: u64) -> u64 {
+    fx_setpath(path);
+    fx_nerr = 0;
+    let o = 0;
+    while o < n_ops && o < MAX_OPS fuel MAX_OPS {
+        if op_fx0[o] != NIL && !ck_oprej[o] {
+            fx_clause(o);
+        }
+        o = o + 1;
+    }
+    return fx_nerr;
+}
+
+// tlc facts FILE.
+fn tlc_facts() -> u64 {
+    let path = sys_argv(2);
+    tlc_load(path);
+    fx_on = 1;
+    ck_rec = 1;
+    check();
+    tlc_diags(path);
+    let lost = tlc_lost(path);
+    let nf = flow_check(path);
+    let nfx = fx_clauses(path);
+    fx_print(path);
+    flush();
+    if ck_nrec != 0 || lost != 0 || nf != 0 || nfx != 0 {
+        rt_fatal(1);
+    }
+    return 0;
+}
+
+// 1 if argument string a is "facts".
+fn tlc_facts_cmd(a: u64) -> u64 {
+    return load8(a) == 'f' && load8(a + 1) == 'a' && load8(a + 2) == 'c' && load8(a + 3) == 't' && load8(a + 4) == 's' && load8(a + 5) == 0;
 }
 
 // tlc run FILE: drivers/interp.tl's commands on stdin, the program from FILE.
@@ -1484,6 +3214,9 @@ fn main() -> u64 {
     }
     if tlc_cost_cmd(cmd) && argc() == 3 {
         return tlc_cost();
+    }
+    if tlc_facts_cmd(cmd) && argc() == 3 {
+        return tlc_facts();
     }
     if tlc_is(cmd, TS_C_DST) && argc() <= 7 {
         return tlc_dst();

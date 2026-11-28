@@ -1,28 +1,28 @@
 checker: tip20_core.tl accepted: 6 ops, 12 alias cases, 17 paths, 69 proof obligations
 canary rejected: transfer drops its balance require
-  diag underflow 48 transfer||from != to|
+  diag underflow 62 transfer||from != to|
 canary rejected: transfer credits the recipient twice
-  diag conservation 46 transfer|conserve|from != to|
+  diag conservation 52 transfer|conserve|from != to|
 canary rejected: transfer caches both balances and forgets from == to
-  diag conservation 46 transfer|conserve|from == to|
+  diag conservation 52 transfer|conserve|from == to|
 canary rejected: mint without the supply cap check
-  diag invariant 53 mint|supply_bound||
+  diag invariant 67 mint|supply_bound||
 canary rejected: mint without the supply cap or the Panic(0x11) check
-  diag overflow 55 mint|||
+  diag overflow 79 mint|||
 canary rejected: mint bounded by max_u128 instead of supply_cap
-  diag invariant 53 mint|supply_bound||
+  diag invariant 67 mint|supply_bound||
 canary rejected: mint credits without raising total_supply
-  diag conservation 53 mint|conserve||
+  diag conservation 67 mint|conserve||
 canary rejected: burn leaves total_supply unchanged
-  diag conservation 61 burn|conserve||
+  diag conservation 85 burn|conserve||
 canary rejected: transfer_from decrements the allowance with swapped keys
-  diag underflow 76 transfer_from||spender != from != to (pairwise)|if allowance[from][spender] != max_u256 -> then
+  diag underflow 118 transfer_from||spender != from != to (pairwise)|if allowance[from][spender] != max_u256 -> then
 canary rejected: transfer_from decrements an unchecked allowance
-  diag underflow 75 transfer_from||spender != from != to (pairwise)|if allowance[from][spender] != max_u256 -> then
+  diag underflow 117 transfer_from||spender != from != to (pairwise)|if allowance[from][spender] != max_u256 -> then
 canary rejected: transfer_from checks the balance after writing the allowance
-  diag require_after_effect 77 transfer_from||spender != from != to (pairwise)|if allowance[from][spender] != max_u256 -> then
+  diag require_after_effect 119 transfer_from||spender != from != to (pairwise)|if allowance[from][spender] != max_u256 -> then
 canary rejected: set_supply_cap without the max_u128 bound
-  diag invariant 82 set_supply_cap|cap_bound||
+  diag invariant 124 set_supply_cap|cap_bound||
 canaries: 12/12 rejected with the expected error
 more canaries: 16/16 rejected with the expected error
 blind spots: 3/3 accepted
