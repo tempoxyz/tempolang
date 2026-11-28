@@ -70,9 +70,18 @@
     return 0;
 }
 
-// hd_copy for any n.
+// hd_copy for any n: 32 bytes a step (vcopy) when d is before s or 32
+// bytes or more past it, then words, then bytes. A step reads only bytes
+// no step wrote or an earlier step wrote, so every form gives the bytes
+// of a front-to-back copy.
 @total @span(d, n, s, n) @pre(n <= 16777216) fn hd_copy_n(d: u64, s: u64, n: u64) -> u64 {
     let i = 0;
+    if wsub(d, s) >= 32 {
+        while i < n && n - i >= 32 fuel 524288 {
+            vcopy(d + i, s + i, 32);
+            i = i + 32;
+        }
+    }
     if d <= s || d - s >= 8 {
         while i < n && n - i >= 8 fuel 2097152 {
             store64(d + i, load64(s + i));
