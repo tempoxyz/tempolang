@@ -24,6 +24,7 @@
 //       For s in SEED..SEED+N, the program of a fresh rng seeded with s,
 //       each followed by a 0 byte (the differential against fuzzgen.rs).
 
+
 const FC_CKCAP = 1048576;
 const FC_SLOT = 65566;
 const FC_POOL = 65566;
@@ -38,19 +39,28 @@ const FC_K77 = 65579;
 const FC_Z = 65580;
 const FC_T2 = 65581;
 const FC_BUDGET = 40;
+// FC_BUDGET * 25 states tried per search.
+const FC_TRIES = 1000;
 const FC_MAXD = 4096;
+const FC_PROGS = 1000000000;
 
-var fc_ck: u64;
+// The checker's output and exit status; the child's report; the tip20
+// source. The program under test is in src[0..len].
+var fc_ckb: [u8; FC_CKCAP];
 var fc_ckn: u64;
 var fc_ckst: u64;
+var fc_res: [u8; FC_CKCAP];
+var fc_resn: u64;
+var fc_tip: [u8; MAX_SRC];
+// pipe2's fd pair and the checker's argv (path, then 0).
+var fc_fdb: [u8; 8];
+var fc_av: [u8; 16];
 // Diagnostics of the current program: kind class (0 other, 1 semantic,
-// 2 genesis) and op name span in fc_ck.
+// 2 genesis) and op name span in fc_ckb.
 var fc_dk: [u64; FC_MAXD];
 var fc_ds: [u64; FC_MAXD];
 var fc_de: [u64; FC_MAXD];
 @capacity(FC_MAXD, fatal) var fc_nd: u64;
-var fc_txt: u64;
-var fc_txn: u64;
 
 // Child results.
 var fc_acc: u64;
@@ -60,34 +70,62 @@ var fc_just: u64;
 var fc_other: u64;
 var fc_wrong: u64;
 
-fn fc_str_eq(a: u64, n: u64, b: u64, m: u64) -> u64 {
-    if n != m {
+// a + b, halting where it would wrap (the counts never get near).
+fn fc_sum(a: u64, b: u64) -> u64 {
+    if a > U64_MAX - b {
+        rt_fatal(1);
         return 0;
     }
-    let i = 0;
-    while i < n fuel FC_CKCAP {
-        if load8(a + i) != load8(b + i) {
-            return 0;
-        }
-        i = i + 1;
-    }
-    return 1;
+    return a + b;
 }
 
-fn fc_cstr_len(p: u64) -> u64 {
-    let n = 0;
-    while load8(p + n) != 0 fuel 4096 {
-        n = n + 1;
-    }
-    return n;
+@trusted("forwards to parse.tl's program(), a @legacy file")
+fn fc_program() -> u64 {
+    return program();
 }
 
-fn fc_parse_u64(p: u64) -> u64 {
+@trusted("forwards to check.tl's check(), a @legacy file")
+fn fc_check_prog() -> u64 {
+    return check();
+}
+
+@trusted("forwards to interp.tl's interp_init(), a @legacy file")
+fn fc_interp_init() -> u64 {
+    return interp_init();
+}
+
+@trusted("forwards to interp.tl's interp_reset(), a @legacy file")
+fn fc_interp_reset() -> u64 {
+    return interp_reset();
+}
+
+@trusted("forwards to interp.tl's interp_call(), a @legacy file")
+fn fc_interp_call(op: u64) -> u64 {
+    return interp_call(op);
+}
+
+@trusted("forwards to interp.tl's it_check_invariants(), a @legacy file")
+fn fc_invariants() -> u64 {
+    return it_check_invariants();
+}
+
+@trusted("forwards to interp.tl's st_put(), a @legacy file")
+fn fc_st_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+    return st_put(s, k0, k1, v);
+}
+
+@trusted("forwards to interp.tl's st_get(), a @legacy file")
+fn fc_st_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+    return st_get(d, s, k0, k1);
+}
+
+// A decimal or 0x hex argument (sys_argv's 4097 bytes, NUL-terminated).
+@span(p, 4097) fn fc_parse_u64(p: u64) -> u64 {
     let v = 0;
     let i = 0;
     if load8(p) == '0' && (load8(p + 1) == 'x' || load8(p + 1) == 'X') {
         i = 2;
-        while load8(p + i) != 0 fuel 20 {
+        while i < 22 && load8(p + i) != 0 fuel 20 {
             let c = load8(p + i);
             let d = 0;
             if c >= '0' && c <= '9' {
@@ -105,21 +143,28 @@ fn fc_parse_u64(p: u64) -> u64 {
         }
         return v;
     }
-    while load8(p + i) != 0 fuel 21 {
+    while i < 21 && load8(p + i) != 0 fuel 21 {
         let c = load8(p + i);
         if c < '0' || c > '9' {
             flush();
             exit(2);
         }
-        v = v * 10 + (c - '0');
+        if v > 1844674407370955161 {
+            rt_fatal(1);
+        }
+        let t = v * 10;
+        v = fc_sum(t, c - '0');
         i = i + 1;
     }
     return v;
 }
 
-fn fc_put_hex(v: u64) -> u64 {
+@rec(16) fn fc_put_hex_r(dep: u64, v: u64) -> u64 {
+    if dep == 0 {
+        return 0;
+    }
     if v >= 16 {
-        fc_put_hex(v >> 4);
+        fc_put_hex_r(dep - 1, v >> 4);
     }
     let d = v & 15;
     if d < 10 {
@@ -128,9 +173,14 @@ fn fc_put_hex(v: u64) -> u64 {
     return put('a' + d - 10);
 }
 
-fn fc_puts(p: u64, n: u64) -> u64 {
+// v in hex (at most 16 digits).
+fn fc_put_hex(v: u64) -> u64 {
+    return fc_put_hex_r(16, v);
+}
+
+@span(p, n) fn fc_puts(p: u64, n: u64) -> u64 {
     let i = 0;
-    while i < n fuel FC_CKCAP {
+    while i < n && i < MAX_SRC fuel MAX_SRC {
         put(load8(p + i));
         i = i + 1;
     }
@@ -145,14 +195,21 @@ var fc_msgi: u64;
 
 // Print fc_msg (or fc_cnt) up to its next '~'.
 fn fc_msg_part(which: u64) -> u64 {
-    while 1 fuel 512 {
-        let c = 0;
+    let it = 0;
+    while it < 512 fuel 512 {
+        it = it + 1;
+        let m = fc_msgi;
+        let c = '~';
         if which == 0 {
-            c = fc_msg[fc_msgi];
-        } else {
-            c = fc_cnt[fc_msgi];
+            if m < 512 {
+                c = fc_msg[m];
+            }
+        } else if m < 256 {
+            c = fc_cnt[m];
         }
-        fc_msgi = fc_msgi + 1;
+        if m < 512 {
+            fc_msgi = m + 1;
+        }
         if c == '~' {
             return 0;
         }
@@ -163,102 +220,114 @@ fn fc_msg_part(which: u64) -> u64 {
 
 // ---- running the checker ----
 
-// Run the checker at path on the n bytes at p; its stdout in fc_ck[0..fc_ckn]
-// and its exit status in fc_ckst.
-fn fc_check(path: u64, p: u64, n: u64) -> u64 {
-    let fds = arena_alloc(8);
+// Keep a collected length (sys_collect keeps at most FC_CKCAP bytes).
+fn fc_kept(n: u64) -> u64 {
+    if n > FC_CKCAP {
+        rt_fatal(3);
+        return 0;
+    }
+    return n;
+}
+
+// Run the checker at path (0: check.tl in process) on the program in
+// src[0..len]; its stdout in fc_ckb[0..fc_ckn] and its exit status in
+// fc_ckst.
+fn fc_check(path: u64) -> u64 {
+    if path == 0 {
+        // In process: check.tl is linked in (fuzz_checker.files); a forked
+        // child checks the program like drivers/check.tl.
+        let cpid = sys_fork_capture();
+        if cpid == 0 {
+            if lex() != 0 {
+                fail(K_SYNTAX, lex_line);
+            }
+            fc_program();
+            fc_check_prog();
+            flush();
+            exit(0);
+        }
+        fc_ckn = fc_kept(sys_collect(bufaddr(fc_ckb), FC_CKCAP));
+        fc_ckst = sys_wait(cpid);
+        return 0;
+    }
+    let fds = bufaddr(fc_fdb);
     if syscall6(SYS_PIPE2, fds, 0, 0, 0, 0, 0) != 0 {
         flush();
         exit(4);
     }
     let in_r = load64(fds) & 4294967295;
     let in_w = load64(fds) >> 32;
-    if path == 0 {
-        // In process: check.tl is linked in (fuzz_checker.files); a forked
-        // child checks the program like drivers/check.tl.
-        sys_close(in_r);
-        sys_close(in_w);
-        let cpid = sys_fork_capture();
-        if cpid == 0 {
-            let j = 0;
-            while j < n fuel MAX_SRC {
-                src[j] = load8(p + j);
-                j = j + 1;
-            }
-            len = n;
-            if lex() != 0 {
-                fail(K_SYNTAX, lex_line);
-            }
-            program();
-            check();
-            flush();
-            exit(0);
-        }
-        fc_ckn = sys_collect(fc_ck, FC_CKCAP);
-        fc_ckst = sys_wait(cpid);
-        return 0;
-    }
     let pid = sys_fork_capture();
     if pid == 0 {
         syscall6(SYS_DUP2, in_r, 0, 0, 0, 0, 0);
         sys_close(in_r);
         sys_close(in_w);
-        let av = arena_alloc(16);
+        let av = bufaddr(fc_av);
         store64(av, path);
-        let envp = arena_alloc(8);
-        syscall6(SYS_EXECVE, path, av, envp, 0, 0, 0);
+        sys_execve(av);
         exit(127);
     }
     sys_close(in_r);
-    let k = 0;
-    while k < n fuel 1048577 {
-        let r = syscall6(SYS_WRITE, in_w, p + k, n - k, 0, 0, 0);
-        if slt(r, 0) == 1 {
-            break;
-        }
-        k = k + r;
-    }
+    sys_write_all(in_w, bufaddr(src), len);
     sys_close(in_w);
-    fc_ckn = sys_collect(fc_ck, FC_CKCAP);
+    fc_ckn = fc_kept(sys_collect(bufaddr(fc_ckb), FC_CKCAP));
     fc_ckst = sys_wait(pid);
     return 0;
 }
 
-// Does the checker output at i start with the word at s (n bytes)?
-fn fc_at(i: u64, s: u64, n: u64) -> u64 {
-    if i + n > fc_ckn {
-        return 0;
-    }
-    return fc_str_eq(fc_ck + i, n, s, n);
-}
-
 var fc_kw: [u8; 64] = "diag overflow underflow invariant conservation genesis error ";
 
-// Parse the "diag <kind> <line> <op>|..." lines of fc_ck.
+// Does the checker output at i start with fc_kw[ko..ko + n)?
+fn fc_at(i: u64, ko: u64, n: u64) -> u64 {
+    if i > fc_ckn || n > fc_ckn - i {
+        return 0;
+    }
+    let k = 0;
+    while k < n && k < 64 fuel 64 {
+        let a = i + k;
+        let b = ko + k;
+        if a >= FC_CKCAP || b >= 64 {
+            return 0;
+        }
+        if fc_ckb[a] != fc_kw[b] {
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
+// Parse the "diag <kind> <line> <op>|..." lines of fc_ckb.
 fn fc_parse_diags() -> u64 {
-    let kw = bufaddr(fc_kw);
     fc_nd = 0;
+    let n = fc_ckn;
     let i = 0;
-    while i < fc_ckn fuel FC_CKCAP {
-        if fc_at(i, kw, 5) {
+    let it = 0;
+    while i < n && it < FC_CKCAP fuel FC_CKCAP {
+        it = it + 1;
+        if fc_at(i, 0, 5) {
             let j = i + 5;
             let cls = 0;
-            if fc_at(j, kw + 5, 9) || fc_at(j, kw + 14, 10) || fc_at(j, kw + 24, 10) || fc_at(j, kw + 34, 13) {
+            if fc_at(j, 5, 9) || fc_at(j, 14, 10) || fc_at(j, 24, 10) || fc_at(j, 34, 13) {
                 cls = 1;
-            } else if fc_at(j, kw + 47, 8) {
+            } else if fc_at(j, 47, 8) {
                 cls = 2;
             }
             // Skip the kind and the line.
-            while j < fc_ckn && load8(fc_ck + j) != ' ' fuel FC_CKCAP {
+            while j < n && j < FC_CKCAP && fc_ckb[j] != ' ' fuel FC_CKCAP {
                 j = j + 1;
             }
-            j = j + 1;
-            while j < fc_ckn && load8(fc_ck + j) != ' ' fuel FC_CKCAP {
+            if j <= n {
                 j = j + 1;
             }
-            j = j + 1;
+            while j < n && j < FC_CKCAP && fc_ckb[j] != ' ' fuel FC_CKCAP {
+                j = j + 1;
+            }
+            if j <= n {
+                j = j + 1;
+            }
             let s = j;
-            while j < fc_ckn && load8(fc_ck + j) != '|' fuel FC_CKCAP {
+            while j < n && j < FC_CKCAP && fc_ckb[j] != '|' fuel FC_CKCAP {
                 j = j + 1;
             }
             if fc_nd == FC_MAXD {
@@ -271,7 +340,7 @@ fn fc_parse_diags() -> u64 {
             fc_nd = fc_nd + 1;
             i = j;
         }
-        while i < fc_ckn && load8(fc_ck + i) != '\n' fuel FC_CKCAP {
+        while i < n && i < FC_CKCAP && fc_ckb[i] != '\n' fuel FC_CKCAP {
             i = i + 1;
         }
         i = i + 1;
@@ -293,7 +362,21 @@ fn fc_slots_init() -> u64 {
     return 0;
 }
 
+// fc_below(n) for a slot offset below n (n at most 4).
+fn fc_pick(n: u64) -> u64 {
+    let r = fc_below(n);
+    if r >= n || r >= 4 {
+        fc_halt();
+        return 0;
+    }
+    return r;
+}
+
 fn fc_value(d: u64) -> u64 {
+    if d >= U_POOL {
+        fc_halt();
+        return 0;
+    }
     let c = fc_below(13);
     if c == 0 {
         return u_zero(d);
@@ -342,6 +425,10 @@ fn fc_value(d: u64) -> u64 {
 
 // d = near(d): one more or one less (unless that wraps), or itself.
 fn fc_near(d: u64) -> u64 {
+    if d >= U_POOL {
+        fc_halt();
+        return 0;
+    }
     let c = fc_below(4);
     if c == 0 {
         if u_add(FC_T2, d, FC_ONE) == 0 {
@@ -357,6 +444,10 @@ fn fc_near(d: u64) -> u64 {
 
 // An amount for a cell: 0 with chance num/den, else small or value().
 fn fc_amount(d: u64, num: u64, den: u64, small: u64, modulo: u64) -> u64 {
+    if d >= U_POOL || modulo == 0 {
+        fc_halt();
+        return 0;
+    }
     if num != 0 && fc_chance(num, den) {
         return u_zero(d);
     }
@@ -371,7 +462,7 @@ var fc_suma_ok: u64;
 
 // One random state into interp.tl's table (random_state).
 fn fc_random_state(cm: u64, cm1: u64, ca: u64) -> u64 {
-    interp_reset();
+    fc_interp_reset();
     let small = fc_chance(1, 2);
     u_zero(FC_SUMM);
     fc_summ_ok = 1;
@@ -381,7 +472,7 @@ fn fc_random_state(cm: u64, cm1: u64, ca: u64) -> u64 {
         if fc_summ_ok && u_add(FC_SUMM, FC_SUMM, FC_V) != 0 {
             fc_summ_ok = 0;
         }
-        st_put(0, FC_POOL + k, FC_Z, FC_V);
+        fc_st_put(0, FC_POOL + k, FC_Z, FC_V);
         k = k + 1;
     }
     u_zero(FC_SUMA);
@@ -392,7 +483,7 @@ fn fc_random_state(cm: u64, cm1: u64, ca: u64) -> u64 {
         if fc_suma_ok && u_add(FC_SUMA, FC_SUMA, FC_V) != 0 {
             fc_suma_ok = 0;
         }
-        st_put(1, FC_POOL + k / 4, FC_POOL + k % 4, FC_V);
+        fc_st_put(1, FC_POOL + k / 4, FC_POOL + k % 4, FC_V);
         k = k + 1;
     }
     if fc_chance(1, 3) {
@@ -400,14 +491,14 @@ fn fc_random_state(cm: u64, cm1: u64, ca: u64) -> u64 {
         if fc_summ_ok && u_add(FC_SUMM, FC_SUMM, FC_V) != 0 {
             fc_summ_ok = 0;
         }
-        st_put(0, FC_K77, FC_Z, FC_V);
+        fc_st_put(0, FC_K77, FC_Z, FC_V);
     }
     let i = 0;
     while i < 3 fuel 3 {
         fc_amount(FC_S + i, 0, 1, small, 400);
         if i > 0 {
             if fc_chance(1, 2) {
-                let j = fc_below(i);
+                let j = fc_pick(i);
                 u_copy(FC_S + i, FC_S + j);
                 fc_near(FC_S + i);
             }
@@ -439,7 +530,7 @@ fn fc_random_state(cm: u64, cm1: u64, ca: u64) -> u64 {
                 continue;
             }
             if fc_chance(1, 2) {
-                let j = fc_below(3);
+                let j = fc_pick(3);
                 u_copy(FC_T, FC_S + j);
                 fc_near(FC_T);
                 u_copy(FC_S + s, FC_T);
@@ -450,7 +541,7 @@ fn fc_random_state(cm: u64, cm1: u64, ca: u64) -> u64 {
     // scalar_key had 3 + i, which never set s0 and put s2 in no state).
     i = 0;
     while i < 3 fuel 3 {
-        st_put(2 + i, FC_Z, FC_Z, FC_S + i);
+        fc_st_put(2 + i, FC_Z, FC_Z, FC_S + i);
         i = i + 1;
     }
     return 0;
@@ -458,20 +549,35 @@ fn fc_random_state(cm: u64, cm1: u64, ca: u64) -> u64 {
 
 // The arguments of op into IS_ARG.. (args_for).
 fn fc_args(op: u64) -> u64 {
+    if op >= MAX_OPS {
+        fc_halt();
+        return 0;
+    }
+    let np = op_np[op];
+    let p0 = op_p0[op];
+    if p0 >= MAX_ALL_PARAMS {
+        fc_halt();
+        return 0;
+    }
     let p = 0;
-    while p < op_np[op] fuel MAX_PARAMS {
-        if pa_ty[op_p0[op] + p] == 0 {
-            u_copy(IS_ARG + p, FC_POOL + fc_below(4));
+    while p < np && p < MAX_PARAMS fuel MAX_PARAMS {
+        let q = p0 + p;
+        let ty = 0;
+        if q < MAX_ALL_PARAMS {
+            ty = pa_ty[q];
+        }
+        if ty == 0 {
+            u_copy(IS_ARG + p, FC_POOL + fc_pick(4));
         } else if fc_chance(2, 5) {
-            let k0 = FC_POOL + fc_below(4);
+            let k0 = FC_POOL + fc_pick(4);
             let c = fc_below(3);
             if c == 0 {
-                st_get(FC_T, 2 + fc_below(3), FC_Z, FC_Z);
+                fc_st_get(FC_T, 2 + fc_below(3), FC_Z, FC_Z);
             } else if c == 1 {
-                st_get(FC_T, 0, k0, FC_Z);
+                fc_st_get(FC_T, 0, k0, FC_Z);
             } else {
-                let k1 = FC_POOL + fc_below(4);
-                st_get(FC_T, 1, k0, k1);
+                let k1 = FC_POOL + fc_pick(4);
+                fc_st_get(FC_T, 1, k0, k1);
             }
             if fc_chance(1, 3) {
                 u_sub(FC_T, FC_MAX, FC_T);
@@ -495,25 +601,25 @@ var fc_vinv: u64;
 fn fc_search(op: u64) -> u64 {
     let found = 0;
     let it = 0;
-    while it < FC_BUDGET * 25 fuel 1000 {
+    while it < FC_TRIES fuel FC_TRIES {
         if found >= FC_BUDGET {
             break;
         }
         it = it + 1;
         fc_random_state(fc_cm, fc_cm1, fc_ca);
-        if it_check_invariants() != NIL {
+        if fc_invariants() != NIL {
             continue;
         }
         found = found + 1;
         let c = 0;
         while c < 6 fuel 6 {
             fc_args(op);
-            let r = interp_call(op);
-            fc_calls = fc_calls + 1;
+            let r = fc_interp_call(op);
+            fc_calls = fc_sum(fc_calls, 1);
             if r == STOP_OVERFLOW || r == STOP_UNDERFLOW {
                 return 1;
             }
-            let inv = it_check_invariants();
+            let inv = fc_invariants();
             if inv != NIL {
                 fc_vinv = inv;
                 return 2;
@@ -524,28 +630,59 @@ fn fc_search(op: u64) -> u64 {
     return 0;
 }
 
+// Does diagnostic d name op (its name in fc_ckb equals op's in src)?
+fn fc_diag_is(d: u64, op: u64) -> u64 {
+    if d >= FC_MAXD || op >= MAX_OPS {
+        return 0;
+    }
+    let a = fc_ds[d];
+    let ae = fc_de[d];
+    let s = op_s[op];
+    let se = op_e[op];
+    if ae < a || se < s || a >= FC_CKCAP || s >= MAX_SRC {
+        return 0;
+    }
+    let n = ae - a;
+    if n != se - s {
+        return 0;
+    }
+    let i = 0;
+    while i < n && i < FC_CKCAP fuel FC_CKCAP {
+        let x = a + i;
+        let y = s + i;
+        if x >= FC_CKCAP || y >= MAX_SRC {
+            return 0;
+        }
+        if fc_ckb[x] != src[y] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
 // The child: parse the program in src and fuzz every operation; prints
 // "R acc calls sem just other wrong rng" and one "W" line per wrong ok.
 fn fc_child() -> u64 {
     if lex() != 0 {
         exit(9);
     }
-    program();
-    interp_init();
+    fc_program();
+    fc_interp_init();
     let op = 0;
-    while op < n_ops fuel MAX_OPS {
+    while op < n_ops && op < MAX_OPS fuel MAX_OPS {
         let d = 0;
-        while d < fc_nd fuel FC_MAXD {
-            if fc_str_eq(fc_ck + fc_ds[d], fc_de[d] - fc_ds[d], bufaddr(src) + op_s[op], op_e[op] - op_s[op]) {
+        while d < fc_nd && d < FC_MAXD fuel FC_MAXD {
+            if fc_diag_is(d, op) {
                 break;
             }
             d = d + 1;
         }
-        if d == fc_nd {
-            fc_acc = fc_acc + 1;
+        if d == fc_nd || d >= FC_MAXD {
+            fc_acc = fc_sum(fc_acc, 1);
             let v = fc_search(op);
             if v != 0 {
-                fc_wrong = fc_wrong + 1;
+                fc_wrong = fc_sum(fc_wrong, 1);
                 put('W');
                 put(' ');
                 put_src(op_s[op], op_e[op]);
@@ -555,17 +692,20 @@ fn fc_child() -> u64 {
                     put_num(stop);
                 } else {
                     fc_puts(bufaddr(fc_kw) + 24, 10);
-                    put_src(inv_s[fc_vinv], inv_e[fc_vinv]);
+                    let vi = fc_vinv;
+                    if vi < MAX_INVS {
+                        put_src(inv_s[vi], inv_e[vi]);
+                    }
                 }
                 put('\n');
             }
         } else if fc_dk[d] == 1 {
-            fc_sem = fc_sem + 1;
+            fc_sem = fc_sum(fc_sem, 1);
             if fc_search(op) != 0 {
-                fc_just = fc_just + 1;
+                fc_just = fc_sum(fc_just, 1);
             }
         } else {
-            fc_other = fc_other + 1;
+            fc_other = fc_sum(fc_other, 1);
         }
         op = op + 1;
     }
@@ -592,16 +732,49 @@ fn fc_child() -> u64 {
 
 var fc_rp: u64;
 
-fn fc_rnum(b: u64) -> u64 {
-    while fc_rp < fc_ckn && load8(b + fc_rp) == ' ' fuel FC_CKCAP {
-        fc_rp = fc_rp + 1;
+// The next decimal number of the child's report at fc_rp.
+fn fc_rnum() -> u64 {
+    let n = fc_resn;
+    let rp = fc_rp;
+    while rp < n && rp < FC_CKCAP && fc_res[rp] == ' ' fuel FC_CKCAP {
+        rp = rp + 1;
     }
     let v = 0;
-    while fc_rp < fc_ckn && load8(b + fc_rp) >= '0' && load8(b + fc_rp) <= '9' fuel 21 {
-        v = wadd(wmul(v, 10), load8(b + fc_rp) - '0');
-        fc_rp = fc_rp + 1;
+    let it = 0;
+    while rp < n && rp < FC_CKCAP && it < 21 fuel 21 {
+        let ch = fc_res[rp];
+        if ch < '0' || ch > '9' {
+            break;
+        }
+        it = it + 1;
+        v = wadd(wmul(v, 10), ch - '0');
+        rp = rp + 1;
     }
+    fc_rp = rp;
     return v;
+}
+
+// The program under test into src: the tip20 source (n bytes) or the
+// generator's program.
+fn fc_load_tip(n: u64) -> u64 {
+    let i = 0;
+    while i < n && i < MAX_SRC fuel MAX_SRC {
+        src[i] = fc_tip[i];
+        i = i + 1;
+    }
+    len = i;
+    return 0;
+}
+
+fn fc_load_gen() -> u64 {
+    let n = fc_bn;
+    let i = 0;
+    while i < n && i < FC_BCAP fuel FC_BCAP {
+        src[i] = fc_buf[i];
+        i = i + 1;
+    }
+    len = i;
+    return 0;
 }
 
 var fc_dflt_tip: [u8; 32] = "examples/tip20_core.tl";
@@ -615,22 +788,20 @@ fn fc_run() -> u64 {
     let seed = 1592640748;
     let programs = 300;
     if argc() >= 6 {
-        check = sys_argv(2);
-        if load8(check) == '-' && load8(check + 1) == 0 {
+        let ca = sys_argv(2);
+        check = ca;
+        if load8(ca) == '-' && load8(ca + 1) == 0 {
             check = 0;
         }
         tip = sys_argv(3);
         seed = fc_parse_u64(sys_argv(4));
         programs = fc_parse_u64(sys_argv(5));
     }
-    let tipbuf = arena_alloc(MAX_SRC);
-    let tipn = sys_read_file(tip, tipbuf, MAX_SRC);
-    if tipn == U64_ALL {
+    let tipn = sys_read_file(tip, bufaddr(fc_tip), MAX_SRC);
+    if tipn == U64_ALL || tipn >= MAX_SRC {
         flush();
         exit(2);
     }
-    fc_ck = arena_alloc(FC_CKCAP);
-    let res = arena_alloc(FC_CKCAP);
     fc_slots_init();
     fc_rng = seed;
     let parse_fail = 0;
@@ -644,49 +815,43 @@ fn fc_run() -> u64 {
     let crashes = 0;
     let genesis = 0;
     let n = 0;
-    while n < programs fuel 1000000000 {
+    let it = 0;
+    while n < programs && it < FC_PROGS fuel FC_PROGS {
+        it = it + 1;
         if n == 0 {
-            fc_txt = tipbuf;
-            fc_txn = tipn;
+            fc_load_tip(tipn);
         } else {
             fc_gen_program();
-            fc_txt = fc_b;
-            fc_txn = fc_bn;
+            fc_load_gen();
         }
-        fc_check(check, fc_txt, fc_txn);
+        fc_check(check);
         if fc_ckst != 0 {
-            parse_fail = parse_fail + 1;
+            parse_fail = fc_sum(parse_fail, 1);
             if parse_fail <= 3 {
                 put_num(fc_ckst);
                 put(' ');
-                fc_puts(fc_ck, fc_ckn);
-                fc_puts(fc_txt, fc_txn);
+                fc_puts(bufaddr(fc_ckb), fc_ckn);
+                put_src(0, len);
             }
             n = n + 1;
             continue;
         }
         fc_parse_diags();
         let d = 0;
-        while d < fc_nd fuel FC_MAXD {
+        while d < fc_nd && d < FC_MAXD fuel FC_MAXD {
             if fc_dk[d] == 2 {
-                genesis = genesis + 1;
+                genesis = fc_sum(genesis, 1);
                 break;
             }
             d = d + 1;
         }
         if fc_nd == 0 {
-            acc_whole = acc_whole + 1;
+            acc_whole = fc_sum(acc_whole, 1);
         }
         if n == 0 {
             n = n + 1;
             continue;
         }
-        let i = 0;
-        while i < fc_txn fuel MAX_SRC {
-            src[i] = load8(fc_txt + i);
-            i = i + 1;
-        }
-        len = fc_txn;
         fc_acc = 0;
         fc_calls = 0;
         fc_sem = 0;
@@ -697,53 +862,67 @@ fn fc_run() -> u64 {
         if pid == 0 {
             fc_child();
         }
-        let rn = sys_collect(res, FC_CKCAP);
+        let rn = fc_kept(sys_collect(bufaddr(fc_res), FC_CKCAP));
+        fc_resn = rn;
         let st = sys_wait(pid);
         // The R line is last; W lines before it.
         let r0 = rn;
         if rn > 0 {
             r0 = rn - 1;
         }
-        while r0 > 0 && load8(res + r0 - 1) != '\n' fuel FC_CKCAP {
+        let back = 0;
+        while r0 > 0 && r0 <= FC_CKCAP && back < FC_CKCAP && fc_res[r0 - 1] != '\n' fuel FC_CKCAP {
+            back = back + 1;
             r0 = r0 - 1;
         }
-        if st != 0 || rn == 0 || load8(res + r0) != 'R' {
-            crashes = crashes + 1;
+        let rc = 0;
+        if r0 < FC_CKCAP {
+            rc = fc_res[r0];
+        }
+        if st != 0 || rn == 0 || rc != 'R' {
+            crashes = fc_sum(crashes, 1);
             if crashes <= 3 {
                 put_str_crash(st);
-                fc_puts(res, rn);
-                fc_puts(fc_txt, fc_txn);
+                fc_puts(bufaddr(fc_res), rn);
+                put_src(0, len);
             }
             n = n + 1;
             continue;
         }
-        let save = fc_ckn;
-        fc_ckn = rn;
         fc_rp = r0 + 1;
-        acc_ops = acc_ops + fc_rnum(res);
-        calls = calls + fc_rnum(res);
-        sem = sem + fc_rnum(res);
-        just = just + fc_rnum(res);
-        other = other + fc_rnum(res);
-        let w = fc_rnum(res);
-        fc_rng = fc_rnum(res);
-        fc_ckn = save;
+        acc_ops = fc_sum(acc_ops, fc_rnum());
+        calls = fc_sum(calls, fc_rnum());
+        sem = fc_sum(sem, fc_rnum());
+        just = fc_sum(just, fc_rnum());
+        other = fc_sum(other, fc_rnum());
+        let w = fc_rnum();
+        fc_rng = fc_rnum();
         if w > 0 {
             if wrong < 5 {
                 put_wrong();
-                fc_puts(res, r0);
-                fc_puts(fc_txt, fc_txn);
+                if r0 <= rn {
+                    fc_puts(bufaddr(fc_res), r0);
+                }
+                put_src(0, len);
             }
-            wrong = wrong + w;
+            wrong = fc_sum(wrong, w);
         }
         n = n + 1;
+    }
+    if just > sem {
+        rt_fatal(1);
+        return 1;
     }
     let over = sem - just;
     let den = sem;
     if den == 0 {
         den = 1;
     }
-    let tenths = (over * 2000 + den) / (2 * den);
+    if over > 9223372036854775 || den > 4611686018427387903 {
+        rt_fatal(1);
+        return 1;
+    }
+    let tenths = fc_sum(over * 2000, den) / (2 * den);
     fc_msgi = 0;
     fc_msg_part(0);
     fc_put_hex(seed);
@@ -829,10 +1008,10 @@ fn fc_gen_mode() -> u64 {
     let seed = fc_parse_u64(sys_argv(2));
     let n = fc_parse_u64(sys_argv(3));
     let s = 0;
-    while s < n fuel 1000000000 {
-        fc_rng = seed + s;
+    while s < n && s < FC_PROGS fuel FC_PROGS {
+        fc_rng = wadd(seed, s);
         fc_gen_program();
-        fc_puts(fc_b, fc_bn);
+        fc_puts(bufaddr(fc_buf), fc_bn);
         put(0);
         s = s + 1;
     }
@@ -855,4 +1034,3 @@ fn main() -> u64 {
     }
     return fc_run();
 }
-@legacy;

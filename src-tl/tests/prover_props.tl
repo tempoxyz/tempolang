@@ -42,12 +42,19 @@ fn pp_next() -> u64 {
 
 // Rng::range(lo, hi) over signed words: lo + next % (hi - lo + 1).
 fn pp_range(lo: u64, hi: u64) -> u64 {
-    return wadd(lo, pp_next() % (wsub(hi, lo) + 1));
+    let d = wsub(hi, lo);
+    if d == U64_MAX {
+        rt_fatal(1);
+    }
+    return wadd(lo, pp_next() % (d + 1));
 }
 
 // ---- rows: c + sum(a_i x_i) >= 0 with small coefficients ----
 
 fn pp_set_row(r: u64, c: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
+    if r >= PP_MAXR {
+        rt_fatal(1);
+    }
     pp_c[r] = c;
     pp_a[r * 4] = a0;
     pp_a[r * 4 + 1] = a1;
@@ -59,25 +66,29 @@ fn pp_set_row(r: u64, c: u64, a0: u64, a1: u64, a2: u64, a3: u64) -> u64 {
 // box_rows: x_i + B >= 0 and -x_i + B >= 0 as rows 0..2n.
 fn pp_box_rows(n: u64) -> u64 {
     let i = 0;
-    while i < n fuel PP_MAXV {
+    while i < n && i < PP_MAXV fuel PP_MAXV {
         pp_set_row(2 * i, PP_B, 0, 0, 0, 0);
         pp_set_row(2 * i + 1, PP_B, 0, 0, 0, 0);
         pp_a[2 * i * 4 + i] = 1;
         pp_a[(2 * i + 1) * 4 + i] = neg(1);
         i = i + 1;
     }
-    return 2 * n;
+    return 2 * i;
 }
 
 // random_row into row r.
 fn pp_random_row(r: u64, n: u64, cmax: u64) -> u64 {
+    if r >= PP_MAXR || n == 0 {
+        rt_fatal(1);
+    }
     pp_set_row(r, 0, 0, 0, 0, 0);
     let any = 0;
     let i = 0;
-    while i < n fuel PP_MAXV {
+    while i < n && i < PP_MAXV fuel PP_MAXV {
         if pp_next() % 3 != 0 {
-            pp_a[r * 4 + i] = pp_range(neg(3), 3);
-            if pp_a[r * 4 + i] != 0 {
+            let a = pp_range(neg(3), 3);
+            pp_a[r * 4 + i] = a;
+            if a != 0 {
                 any = 1;
             }
         }
@@ -89,7 +100,11 @@ fn pp_random_row(r: u64, n: u64, cmax: u64) -> u64 {
         if pp_next() % 2 != 0 {
             v = neg(v);
         }
-        pp_a[r * 4 + pp_range(0, n - 1)] = v;
+        let k = pp_range(0, n - 1);
+        if k >= PP_MAXV {
+            rt_fatal(1);
+        }
+        pp_a[r * 4 + k] = v;
     }
     pp_c[r] = pp_range(neg(cmax), cmax);
     return 0;
@@ -97,9 +112,12 @@ fn pp_random_row(r: u64, n: u64, cmax: u64) -> u64 {
 
 // Row r at the point pp_x holds.
 fn pp_holds(r: u64, n: u64) -> u64 {
+    if r >= PP_MAXR {
+        rt_fatal(1);
+    }
     let v = pp_c[r];
     let i = 0;
-    while i < n fuel PP_MAXV {
+    while i < n && i < PP_MAXV fuel PP_MAXV {
         v = wadd(v, wmul(pp_a[r * 4 + i], pp_x[i]));
         i = i + 1;
     }
@@ -111,22 +129,25 @@ fn pp_holds(r: u64, n: u64) -> u64 {
 fn pp_find(m: u64, n: u64, g: u64) -> u64 {
     let total = 1;
     let i = 0;
-    while i < n fuel PP_MAXV {
+    while i < n && i < PP_MAXV fuel PP_MAXV {
+        if total > 343 {
+            rt_fatal(1);
+        }
         total = total * PP_SIDE;
         i = i + 1;
     }
     let p = 0;
-    while p < total fuel 2401 {
+    while p < total && p < 2401 fuel 2401 {
         let t = p;
         i = 0;
-        while i < n fuel PP_MAXV {
+        while i < n && i < PP_MAXV fuel PP_MAXV {
             pp_x[i] = wsub(t % PP_SIDE, PP_B);
             t = t / PP_SIDE;
             i = i + 1;
         }
         let ok = 1;
         let r = 0;
-        while r < m && ok fuel PP_MAXR {
+        while r < m && r < PP_MAXR && ok fuel PP_MAXR {
             ok = pp_holds(r, n);
             r = r + 1;
         }
@@ -149,6 +170,9 @@ fn pp_iset(d: u64, v: u64) -> u64 {
     if slt(v, 0) {
         fill = U64_MAX;
     }
+    if d >= NUM_WWORDS {
+        rt_fatal(1);
+    }
     w[d * 8] = v;
     let i = 1;
     while i < 8 fuel 7 {
@@ -165,6 +189,9 @@ fn pp_big(d: u64) -> u64 {
         return pp_iset(d, pp_range(neg(1000), 1000));
     }
     i_zero(d);
+    if d >= NUM_WWORDS {
+        rt_fatal(1);
+    }
     if t == 0 {
         w[d * 8] = U64_MAX;
         w[d * 8 + 1] = U64_MAX;
@@ -204,8 +231,11 @@ fn pp_lin(q: u64, r: u64, n: u64, shifted: u64, scaled: u64) -> u64 {
     let b = p_row(0, q);
     p_zero_row(b);
     pp_iset(b, pp_c[r]);
+    if r >= PP_MAXR {
+        rt_fatal(1);
+    }
     let i = 0;
-    while i < n fuel PP_MAXV {
+    while i < n && i < PP_MAXV fuel PP_MAXV {
         pp_iset(b + 1 + i, pp_a[r * 4 + i]);
         if shifted {
             if i_mul(I_T6, b + 1 + i, PP_SH + i) {
@@ -231,15 +261,15 @@ fn pp_lin(q: u64, r: u64, n: u64, shifted: u64, scaled: u64) -> u64 {
 
 fn pp_lins(m: u64, n: u64, shifted: u64, scaled: u64) -> u64 {
     let r = 0;
-    while r < m fuel PP_MAXR {
+    while r < m && r < PP_MAXR fuel PP_MAXR {
         pp_lin(r, r, n, shifted, scaled);
         r = r + 1;
     }
     return 0;
 }
 
-fn pp_put_prop(name: u64, passed: u64, total: u64) -> u64 {
-    put_s(name);
+@span(name, nn) fn pp_put_prop(name: u64, nn: u64, passed: u64, total: u64) -> u64 {
+    put_s(name, nn, 0);
     put(':');
     put(' ');
     put_num(passed);
@@ -253,18 +283,18 @@ fn pp_put_prop(name: u64, passed: u64, total: u64) -> u64 {
 }
 
 // "stats <name>: " (name is "prop <name>"), then the property's counts.
-fn pp_put_stats(name: u64) -> u64 {
-    put_s(bufaddr(pp_n_stats));
-    put_s(name + 5);
+@span(name, nn) fn pp_put_stats(name: u64, nn: u64) -> u64 {
+    put_s(bufaddr(pp_n_stats), 8, 0);
+    put_s(name, nn, 5);
     put(':');
     put(' ');
     return 0;
 }
 
-// The NUL-terminated string at address s.
-fn put_s(s: u64) -> u64 {
-    let i = 0;
-    while load8(s + i) != 0 fuel 256 {
+// The NUL-terminated string at s (n bytes) from offset k.
+@span(s, n) fn put_s(s: u64, n: u64, k: u64) -> u64 {
+    let i = k;
+    while i < n && i < 256 && load8(s + i) != 0 fuel 256 {
         put(load8(s + i));
         i = i + 1;
     }
@@ -288,12 +318,12 @@ fn pp_prop_infeasible(seeds: u64) -> u64 {
     let true_inf = 0;
     let proved = 0;
     let s = 0;
-    while s < seeds fuel PP_FUEL {
+    while s < seeds && s < PP_FUEL fuel PP_FUEL {
         let n = pp_range(1, 4);
         let m = pp_range(1, 6);
         let rows = pp_box_rows(n);
         let j = 0;
-        while j < m fuel 6 {
+        while j < m && j < 6 fuel 6 {
             pp_random_row(rows, n, 8);
             rows = rows + 1;
             j = j + 1;
@@ -304,20 +334,20 @@ fn pp_prop_infeasible(seeds: u64) -> u64 {
         let claim = infeasible(rows);
         let ok = 1;
         if witness {
-            feasible = feasible + 1;
+            feasible = pp_inc(feasible);
             if claim {
                 ok = 0;
             }
         } else {
-            true_inf = true_inf + 1;
+            true_inf = pp_inc(true_inf);
             if claim {
-                proved = proved + 1;
+                proved = pp_inc(proved);
             }
         }
         let it = 0;
         while it < 2 fuel 2 {
             j = 0;
-            while j < n fuel PP_MAXV {
+            while j < n && j < PP_MAXV fuel PP_MAXV {
                 pp_big(PP_SH + j);
                 j = j + 1;
             }
@@ -340,7 +370,7 @@ fn pp_prop_infeasible(seeds: u64) -> u64 {
             it = it + 1;
         }
         if ok {
-            passed = passed + 1;
+            passed = pp_inc(passed);
         } else {
             put('W');
             put(' ');
@@ -349,8 +379,8 @@ fn pp_prop_infeasible(seeds: u64) -> u64 {
         }
         s = s + 1;
     }
-    pp_put_prop(bufaddr(pp_n_infeasible), passed, seeds);
-    pp_put_stats(bufaddr(pp_n_infeasible));
+    pp_put_prop(bufaddr(pp_n_infeasible), 80, passed, seeds);
+    pp_put_stats(bufaddr(pp_n_infeasible), 80);
     put_num(feasible);
     put(' ');
     put_num(true_inf);
@@ -366,12 +396,12 @@ fn pp_prop_nonneg(seeds: u64) -> u64 {
     let valid = 0;
     let proved = 0;
     let s = 0;
-    while s < seeds fuel PP_FUEL {
+    while s < seeds && s < PP_FUEL fuel PP_FUEL {
         let n = pp_range(1, 4);
         let rows = pp_box_rows(n);
         let m = pp_range(0, 4);
         let j = 0;
-        while j < m fuel 4 {
+        while j < m && j < 4 fuel 4 {
             pp_random_row(rows, n, 6);
             rows = rows + 1;
             j = j + 1;
@@ -386,13 +416,13 @@ fn pp_prop_nonneg(seeds: u64) -> u64 {
                 ok = 0;
             }
         } else {
-            valid = valid + 1;
+            valid = pp_inc(valid);
             if claim {
-                proved = proved + 1;
+                proved = pp_inc(proved);
             }
         }
         if ok {
-            passed = passed + 1;
+            passed = pp_inc(passed);
         } else {
             put('W');
             put(' ');
@@ -401,8 +431,8 @@ fn pp_prop_nonneg(seeds: u64) -> u64 {
         }
         s = s + 1;
     }
-    pp_put_prop(bufaddr(pp_n_nonneg), passed, seeds);
-    pp_put_stats(bufaddr(pp_n_nonneg));
+    pp_put_prop(bufaddr(pp_n_nonneg), 64, passed, seeds);
+    pp_put_stats(bufaddr(pp_n_nonneg), 64);
     put_num(valid);
     put(' ');
     put_num(proved);
@@ -414,6 +444,9 @@ fn pp_prop_nonneg(seeds: u64) -> u64 {
 fn pp_fix(q: u64, mx: u64, add: u64, a0: u64, a1: u64) -> u64 {
     let b = p_row(0, q);
     p_zero_row(b);
+    if b >= NUM_WWORDS {
+        rt_fatal(1);
+    }
     if mx > 0 {
         w[b * 8] = U64_MAX;
         w[b * 8 + 1] = U64_MAX;
@@ -430,10 +463,13 @@ fn pp_fix(q: u64, mx: u64, add: u64, a0: u64, a1: u64) -> u64 {
     return 0;
 }
 
-var pp_cases: u64;
-var pp_ok: u64;
+@capacity(PP_FUEL, fatal) var pp_cases: u64;
+@capacity(PP_FUEL, fatal) var pp_ok: u64;
 
 fn pp_expect(got: u64, want: u64) -> u64 {
+    if pp_cases >= PP_FUEL || pp_ok >= PP_FUEL {
+        rt_fatal(1);
+    }
     pp_cases = pp_cases + 1;
     if got == want {
         pp_ok = pp_ok + 1;
@@ -484,7 +520,7 @@ fn pp_prop_edges() -> u64 {
     pp_fix(0, 0, 3, 2, 0);
     pp_fix(1, 0, 0, 1, 0);
     pp_expect(prove_nonneg(1), 0);
-    return pp_put_prop(bufaddr(pp_n_edges), pp_ok, pp_cases);
+    return pp_put_prop(bufaddr(pp_n_edges), 64, pp_ok, pp_cases);
 }
 
 // Coefficients that overflow I512 mid-elimination must answer "not proved".
@@ -503,7 +539,7 @@ fn pp_prop_overflow() -> u64 {
     pp_fix(2, 0, 0, 1, 0);
     pp_fix(3, 0, 0, 0, 1);
     pp_expect(infeasible(4), 0);
-    return pp_put_prop(bufaddr(pp_n_overflow), pp_ok, pp_cases);
+    return pp_put_prop(bufaddr(pp_n_overflow), 64, pp_ok, pp_cases);
 }
 
 // num.tl's i_minus_one is I512::from_i64(-1): every limb u64::MAX, equal to
@@ -522,8 +558,8 @@ fn pp_prop_minus_one() -> u64 {
     pp_expect(i_add(I_T7, I_T6, PP_K), 0);
     pp_expect(i_is_zero(I_T7), 1);
     pp_expect(i_is_neg(I_T6), 1);
-    pp_put_prop(bufaddr(pp_n_minus), pp_ok, pp_cases);
-    put_s(bufaddr(pp_n_limbs));
+    pp_put_prop(bufaddr(pp_n_minus), 64, pp_ok, pp_cases);
+    put_s(bufaddr(pp_n_limbs), 24, 0);
     let i = 0;
     while i < 8 fuel 8 {
         put(' ');
@@ -534,16 +570,32 @@ fn pp_prop_minus_one() -> u64 {
     return 0;
 }
 
+// A count kept below PP_FUEL (at most one step per case), plus one.
+fn pp_inc(v: u64) -> u64 {
+    if v >= PP_FUEL {
+        rt_fatal(1);
+    }
+    return v + 1;
+}
+
+@trusted("copies argument 1 into pp_arg[0..20) (32 bytes): its length")
+fn pp_argv1() -> u64 {
+    return argv(1, pp_arg, 0, 20);
+}
+
 fn main() -> u64 {
     let seeds = 20000;
     if argc() > 1 {
-        let k = argv(1, pp_arg, 0, 20);
+        let k = pp_argv1();
         seeds = 0;
         let i = 0;
-        while i < k fuel 20 {
+        while i < k && i < 20 fuel 20 {
             let c = pp_arg[i];
             if c < '0' || c > '9' {
                 exit(2);
+            }
+            if seeds > 1844674407370955160 {
+                rt_fatal(1);
             }
             seeds = seeds * 10 + (c - '0');
             i = i + 1;
@@ -562,4 +614,3 @@ fn main() -> u64 {
     flush();
     return pp_fail;
 }
-@legacy;

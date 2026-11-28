@@ -5,13 +5,12 @@
 // each pg_gen() writes the next program into rt.tl's src/len, as successive
 // gen_program(&mut r) calls do. Needs no other module.
 //
-// Strings live in a bump heap (pg_hb.., reset by each pg_gen) as a length
+// Strings live in a bump heap (pg_hm, reset by each pg_gen) as a length
 // word followed by the bytes; every piece of program text is a template of
 // pg_txt (split on '|' by pg_init), with '@' standing for the next argument
 // of pg_f1..pg_f6, so the format strings of progs.rs read the same here.
 
 const PG_HEAP = 67108864;
-const PG_M32 = 4294967295;
 const PG_NT = 94;
 const PG_NONE = 18446744073709551615;
 const PG_S0 = 0;
@@ -107,23 +106,28 @@ const PG_W_SET = 90;
 const PG_W_SWAP = 91;
 const PG_W_LET = 92;
 const PG_W_IF = 93;
+const PG_NLINES = 64;
+const PG_NLOC = 64;
+// The pg_block/pg_if recursion depth: pg_if(2) nests at most 6 calls.
+const PG_DEP = 8;
 
 var pg_txt: [u8; 2048] = "s0|s1|s2|p|q|r|x|y|0|1|2|1000|max_u128|max_u256|340282366920938463463374607431768211456|sum(m) == s0|s0 <= s1|s1 <= max_u128|s2 <= s1|s0 + s2 <= s1|sum(a) == s2|s1 - s0 >= 0|s0 <= 1000|s2 + s1 <= max_u256|sum(m) == s1|s0 - s1 <= 5|<=|<|>=|>|==|!=|+=|-=|=|+|-|m[@]|a[@][@]|(@ @ @)|@ @ @|@ && @|@ @ @;|let @ = @;|v@_@|require @ <= m[@] else E;|m[@] -= @;|m[@] += @;|require @ <= s1 - s0 else E;|s0 += @;|s0 -= @;|a[@][@] = @;|require @ <= a[@][@] else E;|if a[@][@] != max_u256 { a[@][@] -= @; }|require @ >= s0 else E;|require @ <= max_u128 else E;|s1 = @;|let @ = m[@];|require @ <= @ else E;|m[@] = @ - @;|m[@] = @ + @;|@ -= @;|@ += @;|a[@][@] -= @;|a[@][@] += @;|s2 = s2;|if @ { let @ = @; } else { let @ = @; }|if @ { let @ = @; }|s0 += @ + @;|m[@] += @ + @;|if @ { if @ { let @ = @; } }|if @ == 0 { @ = @; } else { a[@][@] = @; }|require @ else E@;|if @ { @ }|@ else { @ }|@ else @|@ @|[@]|let |ledger fuzz;\nstate m: map[address] u256;\nstate a: map[address][address] u256;\nstate s0: u256;\nstate s1: u256;\nstate s2: u256;\n|invariant i@: @;\n|op op@(|@: address|@: u256|, |) {\n|    @\n|}\n|u|w|a[@][@] = @;|a[@][@] = a[@][@];|let @ = a[@][@];|if a[@][@] < @ { a[@][@] = @; } else { m[@] = m[@]; }|";
 var pg_t: [u64; 128];
 // ADDRS: p, q, r, u, w.
 var pg_ad: [u64; 5];
 var pg_pct: [u64; 11];
-var pg_hb: u64;
+// The string heap: a string is the offset of its length word in pg_hm
+// (never 0: pg_init starts the heap at 8).
+var pg_hm: [u8; PG_HEAP];
 var pg_hp: u64;
-var pg_he: u64;
 var pg_mark: u64;
 var pg_ready: u64;
 var pg_s: u64;
 var pg_a: [u64; 8];
-var pg_lines: [u64; 64];
-var pg_nl: u64;
-var pg_loc: [u64; 64];
-var pg_nloc: u64;
+var pg_lines: [u64; PG_NLINES];
+@capacity(PG_NLINES, fatal) var pg_nl: u64;
+var pg_loc: [u64; PG_NLOC];
+@capacity(PG_NLOC, fatal) var pg_nloc: u64;
 var pg_addrs: u64;
 var pg_nums: u64;
 var pg_op: u64;
@@ -143,23 +147,13 @@ fn pg_next() -> u64 {
     return z ^ (z >> 31);
 }
 
-// The high 64 bits of the 128-bit product a * b, from 32-bit halves.
-fn pg_mulhi(a: u64, b: u64) -> u64 {
-    let a0 = a & PG_M32;
-    let a1 = a >> 32;
-    let b0 = b & PG_M32;
-    let b1 = b >> 32;
-    let p00 = a0 * b0;
-    let p01 = a0 * b1;
-    let p10 = a1 * b0;
-    let p11 = a1 * b1;
-    let mid = (p00 >> 32) + (p01 & PG_M32) + (p10 & PG_M32);
-    return p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
-}
-
-// Rng::below: uniform in 0..n.
+// Rng::below: uniform in 0..n, the high 64 bits of the 128-bit product
+// (n is at most 100 here).
 fn pg_below(n: u64) -> u64 {
-    return pg_mulhi(pg_next(), n);
+    if n > 100 {
+        rt_fatal(32);
+    }
+    return mulhi(pg_next(), n);
 }
 
 // Rng::chance: 1 with probability num/den.
@@ -169,26 +163,65 @@ fn pg_chance(num: u64, den: u64) -> u64 {
 
 // ---- strings ----
 
+fn pg_get(o: u64) -> u64 {
+    if o >= PG_HEAP {
+        rt_fatal(31);
+    }
+    return pg_hm[o];
+}
+
+fn pg_put(o: u64, c: u64) -> u64 {
+    if o >= PG_HEAP || c > 255 {
+        rt_fatal(31);
+    }
+    pg_hm[o] = c;
+    return 0;
+}
+
+// The length word of string h.
+fn pg_len(h: u64) -> u64 {
+    if h > PG_HEAP - 8 {
+        rt_fatal(31);
+    }
+    let n = load64(bufaddr(pg_hm) + h);
+    if n > PG_HEAP {
+        rt_fatal(31);
+    }
+    return n;
+}
+
 fn pg_alloc(n: u64) -> u64 {
-    let m = (n + 7) / 8 * 8;
-    if m > pg_he - pg_hp {
+    let hp = pg_hp;
+    if n > PG_HEAP || hp > PG_HEAP {
         exit(5);
     }
-    let p = pg_hp;
-    pg_hp = pg_hp + m;
-    return p;
+    let m = (n + 7) / 8 * 8;
+    if m > PG_HEAP - hp {
+        exit(5);
+    }
+    pg_hp = hp + m;
+    return hp;
 }
 
 fn pg_new(n: u64) -> u64 {
+    if n > PG_HEAP {
+        exit(5);
+    }
     let h = pg_alloc(n + 8);
-    store64(h, n);
+    if h > PG_HEAP - 8 {
+        rt_fatal(31);
+    }
+    store64(bufaddr(pg_hm) + h, n);
     return h;
 }
 
 fn pg_copy(dst: u64, s: u64, n: u64) -> u64 {
+    if dst > PG_HEAP || s > PG_HEAP {
+        rt_fatal(31);
+    }
     let i = 0;
-    while i < n fuel PG_HEAP {
-        store8(dst + i, load8(s + i));
+    while i < n && i < PG_HEAP fuel PG_HEAP {
+        pg_put(dst + i, pg_get(s + i));
         i = i + 1;
     }
     return 0;
@@ -198,18 +231,27 @@ fn pg_init() -> u64 {
     if pg_ready != 0 {
         return 0;
     }
-    pg_hb = arena_alloc(PG_HEAP);
-    pg_hp = pg_hb;
-    pg_he = pg_hb + PG_HEAP;
+    pg_hp = 8;
     let i = 0;
     let k = 0;
     let st = 0;
-    while pg_txt[i] != 0 fuel 2048 {
+    while i < 2048 && pg_txt[i] != 0 fuel 2048 {
         if pg_txt[i] == '|' {
-            let h = pg_new(i - st);
+            if st > i || k >= 128 {
+                exit(6);
+            }
+            let n = i - st;
+            let h = pg_new(n);
+            if h > PG_HEAP {
+                rt_fatal(31);
+            }
             let j = 0;
-            while j < i - st fuel 2048 {
-                store8(h + 8 + j, pg_txt[st + j]);
+            while j < n && j < 2048 fuel 2048 {
+                let x = st + j;
+                if x >= 2048 {
+                    rt_fatal(31);
+                }
+                pg_put(h + 8 + j, pg_txt[x]);
                 j = j + 1;
             }
             pg_t[k] = h;
@@ -244,16 +286,29 @@ fn pg_init() -> u64 {
 
 // Template t with its '@'s replaced by pg_a[0..n] in order.
 fn pg_fmtv(t: u64, n: u64) -> u64 {
+    if t >= 128 {
+        rt_fatal(31);
+    }
     let s = pg_t[t];
-    let ls = load64(s);
+    let ls = pg_len(s);
+    if s > PG_HEAP {
+        rt_fatal(31);
+    }
     let total = 0;
     let i = 0;
     let k = 0;
-    while i < ls fuel 4096 {
-        if load8(s + 8 + i) == '@' {
-            total = total + load64(pg_a[k]);
+    while i < ls && i < 4096 fuel 4096 {
+        if pg_get(s + 8 + i) == '@' {
+            if k >= 8 || total > PG_HEAP {
+                exit(7);
+            }
+            let la = pg_len(pg_a[k]);
+            total = total + la;
             k = k + 1;
         } else {
+            if total > PG_HEAP {
+                exit(7);
+            }
             total = total + 1;
         }
         i = i + 1;
@@ -262,19 +317,31 @@ fn pg_fmtv(t: u64, n: u64) -> u64 {
         exit(7);
     }
     let h = pg_new(total);
+    if h > PG_HEAP {
+        rt_fatal(31);
+    }
     let o = h + 8;
     i = 0;
     k = 0;
-    while i < ls fuel 4096 {
-        let c = load8(s + 8 + i);
+    while i < ls && i < 4096 fuel 4096 {
+        let c = pg_get(s + 8 + i);
+        if o > PG_HEAP {
+            rt_fatal(31);
+        }
         if c == '@' {
+            if k >= 8 {
+                exit(7);
+            }
             let a = pg_a[k];
-            let la = load64(a);
+            let la = pg_len(a);
+            if a > PG_HEAP {
+                rt_fatal(31);
+            }
             pg_copy(o, a + 8, la);
             o = o + la;
             k = k + 1;
         } else {
-            store8(o, c);
+            pg_put(o, c);
             o = o + 1;
         }
         i = i + 1;
@@ -327,20 +394,23 @@ fn pg_f6(t: u64, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 {
     return pg_fmtv(t, 6);
 }
 
-// v in decimal.
+// v in decimal (at most 20 digits).
 fn pg_num(v: u64) -> u64 {
     let n = 1;
     let w = v;
-    while w >= 10 fuel 20 {
+    while w >= 10 && n < 20 fuel 20 {
         w = w / 10;
         n = n + 1;
     }
     let h = pg_new(n);
+    if h > PG_HEAP {
+        rt_fatal(31);
+    }
     w = v;
     let i = n;
-    while i > 0 fuel 20 {
+    while i > 0 && i <= 20 fuel 20 {
         i = i - 1;
-        store8(h + 8 + i, '0' + w % 10);
+        pg_put(h + 8 + i, '0' + w % 10);
         w = w / 10;
     }
     return h;
@@ -348,13 +418,16 @@ fn pg_num(v: u64) -> u64 {
 
 // The first index of p in h, or PG_NONE.
 fn pg_find(h: u64, p: u64) -> u64 {
-    let lh = load64(h);
-    let lp = load64(p);
+    let lh = pg_len(h);
+    let lp = pg_len(p);
+    if h > PG_HEAP || p > PG_HEAP {
+        rt_fatal(31);
+    }
     let i = 0;
-    while i + lp <= lh fuel 1048576 {
+    while i + lp <= lh && i < 1048576 fuel 1048576 {
         let j = 0;
-        while j < lp fuel 1048576 {
-            if load8(h + 8 + i + j) != load8(p + 8 + j) {
+        while j < lp && j < 1048576 fuel 1048576 {
+            if pg_get(h + 8 + i + j) != pg_get(p + 8 + j) {
                 break;
             }
             j = j + 1;
@@ -373,13 +446,23 @@ fn pg_replacen(h: u64, from: u64, to: u64) -> u64 {
     if at == PG_NONE {
         return h;
     }
-    let lh = load64(h);
-    let lf = load64(from);
-    let lt = load64(to);
-    let r = pg_new(lh - lf + lt);
+    let lh = pg_len(h);
+    let lf = pg_len(from);
+    let lt = pg_len(to);
+    if lf > lh || h > PG_HEAP || to > PG_HEAP {
+        rt_fatal(31);
+    }
+    let rest = lh - lf;
+    if at > rest {
+        rt_fatal(31);
+    }
+    let r = pg_new(rest + lt);
+    if r > PG_HEAP {
+        rt_fatal(31);
+    }
     pg_copy(r + 8, h + 8, at);
     pg_copy(r + 8 + at, to + 8, lt);
-    pg_copy(r + 8 + at + lt, h + 8 + at + lf, lh - at - lf);
+    pg_copy(r + 8 + at + lt, h + 8 + at + lf, rest - at);
     return r;
 }
 
@@ -390,11 +473,19 @@ fn pg_has_let(h: u64) -> u64 {
 // ---- the generator (Gen of progs.rs) ----
 
 fn pg_addr() -> u64 {
-    return pg_ad[pg_below(pg_addrs)];
+    let i = pg_below(pg_addrs);
+    if i >= 5 {
+        rt_fatal(32);
+    }
+    return pg_ad[i];
 }
 
 fn pg_numv() -> u64 {
-    return pg_t[PG_X + pg_below(pg_nums)];
+    let i = pg_below(pg_nums);
+    if i >= 2 {
+        rt_fatal(32);
+    }
+    return pg_t[PG_X + i];
 }
 
 fn pg_scalar() -> u64 {
@@ -403,13 +494,20 @@ fn pg_scalar() -> u64 {
 
 fn pg_local_name() -> u64 {
     let h = pg_f2(PG_VN, pg_num(pg_op), pg_num(pg_nloc));
+    if pg_nloc >= PG_NLOC {
+        rt_fatal(32);
+    }
     pg_loc[pg_nloc] = h;
     pg_nloc = pg_nloc + 1;
     return h;
 }
 
 fn pg_some_local() -> u64 {
-    return pg_loc[pg_below(pg_nloc)];
+    let i = pg_below(pg_nloc);
+    if i >= PG_NLOC {
+        rt_fatal(32);
+    }
+    return pg_loc[i];
 }
 
 fn pg_cell() -> u64 {
@@ -440,7 +538,7 @@ fn pg_term() -> u64 {
     return pg_cell();
 }
 
-fn pg_expr(depth: u64) -> u64 {
+@rec(2) fn pg_expr(depth: u64) -> u64 {
     if depth > 0 {
         if pg_chance(1, 3) != 0 {
             let op = PG_MINUS;
@@ -463,7 +561,11 @@ fn pg_cmp() -> u64 {
             if pg_chance(1, 2) != 0 {
                 eq = PG_EQ;
             }
-            let b = pg_ad[1 + pg_below(pg_addrs - 1)];
+            let bi = 1 + pg_below(pg_addrs - 1);
+            if bi >= 5 {
+                rt_fatal(32);
+            }
+            let b = pg_ad[bi];
             return pg_f3(PG_SP3, pg_t[PG_P], pg_t[eq], b);
         }
     }
@@ -534,6 +636,9 @@ fn pg_let() -> u64 {
 }
 
 fn pg_push(h: u64) -> u64 {
+    if pg_nl >= PG_NLINES {
+        rt_fatal(32);
+    }
     pg_lines[pg_nl] = h;
     pg_nl = pg_nl + 1;
     return 0;
@@ -623,14 +728,13 @@ fn pg_template() -> u64 {
     }
     return 0;
 }
-
 // Many cells in one op: more than 16 slots puts cell pointers past a
 // one-byte displacement, and long bodies need more frame temporaries
 // (Gen::wide).
 fn pg_wide() -> u64 {
     let n = 14 + pg_below(10);
     let i = 0;
-    while i < n fuel 23 {
+    while i < n && i < 23 fuel 23 {
         let k1 = pg_addr();
         let k2 = pg_addr();
         let x = pg_numv();
@@ -662,7 +766,7 @@ fn pg_wide() -> u64 {
 fn pg_random_body() -> u64 {
     let n = pg_below(3);
     let i = 0;
-    while i < n fuel 3 {
+    while i < n && i < 3 fuel 3 {
         let c = pg_cond();
         let e = pg_num(pg_below(3));
         pg_push(pg_f2(PG_REQ_ELSE, c, e));
@@ -670,7 +774,7 @@ fn pg_random_body() -> u64 {
     }
     n = pg_below(3);
     i = 0;
-    while i < n fuel 3 {
+    while i < n && i < 3 fuel 3 {
         if pg_chance(1, 2) != 0 {
             pg_push(pg_let());
         }
@@ -678,12 +782,12 @@ fn pg_random_body() -> u64 {
     }
     n = 1 + pg_below(3);
     i = 0;
-    while i < n fuel 3 {
+    while i < n && i < 3 fuel 3 {
         pg_push(pg_assign());
         i = i + 1;
     }
     if pg_chance(1, 2) != 0 {
-        pg_push(pg_if(2));
+        pg_push(pg_if(PG_DEP, 2));
     }
     if pg_chance(1, 3) != 0 {
         pg_push(pg_assign());
@@ -692,7 +796,12 @@ fn pg_random_body() -> u64 {
 }
 
 // A branch body: assignments, maybe a let, maybe a nested if (Gen::block).
-fn pg_block(depth: u64) -> u64 {
+// dep bounds the pg_block/pg_if recursion (depth stops it long before).
+@rec(PG_DEP) fn pg_block(dep: u64, depth: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(33);
+        return 0;
+    }
     let l = 0;
     if pg_chance(1, 3) != 0 {
         l = pg_let();
@@ -701,7 +810,7 @@ fn pg_block(depth: u64) -> u64 {
     let f = 0;
     if depth > 0 {
         if pg_chance(1, 3) != 0 {
-            f = pg_if(depth - 1);
+            f = pg_if(dep - 1, depth - 1);
         }
     }
     if l == 0 && f == 0 {
@@ -717,16 +826,20 @@ fn pg_block(depth: u64) -> u64 {
 }
 
 // An if with assignments, possibly nested, else, or else-if (Gen::if_).
-fn pg_if(depth: u64) -> u64 {
+@rec(PG_DEP) fn pg_if(dep: u64, depth: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(33);
+        return 0;
+    }
     let c = pg_cond();
-    let then = pg_block(depth);
+    let then = pg_block(dep - 1, depth);
     let s = pg_f2(PG_IF, c, then);
     let r = pg_below(3);
     if r == 0 {
-        let b = pg_block(0);
+        let b = pg_block(dep - 1, 0);
         s = pg_f2(PG_ELSE_BLOCK, s, b);
     } else if r == 1 && depth > 0 {
-        let e = pg_if(depth - 1);
+        let e = pg_if(dep - 1, depth - 1);
         s = pg_f2(PG_ELSE_IF, s, e);
     }
     return s;
@@ -737,21 +850,32 @@ fn pg_mutate() -> u64 {
         return 0;
     }
     let i = pg_below(pg_nl);
+    if i >= PG_NLINES || pg_nl > PG_NLINES {
+        rt_fatal(32);
+    }
     let m = pg_below(6);
     if m == 0 && pg_nl > 1 && pg_has_let(pg_lines[i]) == 0 {
         let j = i;
-        while j + 1 < pg_nl fuel 64 {
+        let it = 0;
+        while j + 1 < pg_nl && j + 1 < PG_NLINES && it < PG_NLINES fuel PG_NLINES {
             pg_lines[j] = pg_lines[j + 1];
             j = j + 1;
+            it = it + 1;
         }
         pg_nl = pg_nl - 1;
     } else if m == 1 {
         let dup = pg_lines[i];
         if pg_has_let(dup) == 0 {
+            if pg_nl >= PG_NLINES {
+                rt_fatal(32);
+            }
             let j = pg_nl;
-            while j > i fuel 64 {
-                pg_lines[j] = pg_lines[j - 1];
-                j = j - 1;
+            let it = 0;
+            while j > i && j < PG_NLINES && it < PG_NLINES fuel PG_NLINES {
+                let j0 = j - 1;
+                pg_lines[j] = pg_lines[j0];
+                j = j0;
+                it = it + 1;
             }
             pg_lines[i] = dup;
             pg_nl = pg_nl + 1;
@@ -798,13 +922,16 @@ fn pg_mutate() -> u64 {
 
 // Append string h to src.
 fn pg_emit(h: u64) -> u64 {
-    let n = load64(h);
+    let n = pg_len(h);
+    if h > PG_HEAP {
+        rt_fatal(31);
+    }
     let i = 0;
-    while i < n fuel 1048576 {
+    while i < n && i < 1048576 fuel 1048576 {
         if len >= MAX_SRC {
             rt_fatal(30);
         }
-        src[len] = load8(h + 8 + i);
+        src[len] = pg_get(h + 8 + i);
         len = len + 1;
         i = i + 1;
     }
@@ -826,7 +953,7 @@ fn pg_gen() -> u64 {
     }
     let ops = 1 + pg_below(4);
     let k = 0;
-    while k < ops fuel 4 {
+    while k < ops && k < 4 fuel 4 {
         let wide = pg_chance(1, 8);
         if wide != 0 {
             pg_addrs = 4 + pg_below(2);
@@ -834,8 +961,12 @@ fn pg_gen() -> u64 {
             pg_addrs = 1 + pg_below(3);
         }
         pg_nums = 1 + pg_below(2);
-        if pg_nums > 6 - pg_addrs {
-            pg_nums = 6 - pg_addrs;
+        let na = pg_addrs;
+        if na > 6 {
+            rt_fatal(32);
+        }
+        if pg_nums > 6 - na {
+            pg_nums = 6 - na;
         }
         pg_nloc = 0;
         pg_nl = 0;
@@ -855,7 +986,7 @@ fn pg_gen() -> u64 {
         }
         pg_emit(pg_f1(PG_OPHEAD, pg_num(k)));
         let j = 0;
-        while j < pg_addrs fuel 5 {
+        while j < pg_addrs && j < 5 fuel 5 {
             if j > 0 {
                 pg_emit(pg_t[PG_COMMA]);
             }
@@ -863,14 +994,14 @@ fn pg_gen() -> u64 {
             j = j + 1;
         }
         j = 0;
-        while j < pg_nums fuel 2 {
+        while j < pg_nums && j < 2 fuel 2 {
             pg_emit(pg_t[PG_COMMA]);
             pg_emit(pg_f1(PG_U256P, pg_t[PG_X + j]));
             j = j + 1;
         }
         pg_emit(pg_t[PG_OPOPEN]);
         j = 0;
-        while j < pg_nl fuel 64 {
+        while j < pg_nl && j < PG_NLINES fuel PG_NLINES {
             pg_emit(pg_f1(PG_LINE, pg_lines[j]));
             j = j + 1;
         }
@@ -879,4 +1010,3 @@ fn pg_gen() -> u64 {
     }
     return 0;
 }
-@legacy;
