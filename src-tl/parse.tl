@@ -2003,6 +2003,14 @@ fn op() -> u64 {
         expect(T_COLON);
         let tt = pos;
         let ty = 0;
+        // hillclimb (aara.tl): 'list[T; <= N]', a sized list, is the array
+        // parameter T[N] with its bound in the type (tlc cost's size |name|).
+        let lst = 0;
+        if tk_tag[tt] == T_IDENT && tk_e[tt] == tk_s[tt] + 4 && tk_s[tt] <= PA_SRC4 && src[tk_s[tt]] == 'l' && src[tk_s[tt] + 1] == 'i' && src[tk_s[tt] + 2] == 's' && src[tk_s[tt] + 3] == 't' && tk_tag[peek_at(1)] == T_LBRACKET {
+            pa_skip(2);
+            tt = pos;
+            lst = 1;
+        }
         if is_kw(tt, W_ADDRESS) {
             ty = 0;
         } else if is_kw(tt, W_U256) {
@@ -2024,8 +2032,13 @@ fn op() -> u64 {
         // u256 or bytes32).
         let role = 0;
         let alen = 0;
-        if pos < MAX_TOKS && tk_tag[pos] == T_LBRACKET {
-            pa_next();
+        if lst || (pos < MAX_TOKS && tk_tag[pos] == T_LBRACKET) {
+            if lst {
+                expect(T_SEMI);
+                expect(T_LE);
+            } else {
+                pa_next();
+            }
             let nt2 = expect(T_NUMBER);
             if nt2 >= MAX_TOKS || n_exprs >= MAX_EXPRS {
                 fail(K_LIMIT, 0);
@@ -2077,6 +2090,26 @@ fn op() -> u64 {
     if tk_tag[pos] == T_IDENT && src_is_rb(tk_s[pos], tk_e[pos]) {
         pa_next();
         op_rb[n_ops] = 1;
+    }
+    // hillclimb (aara.tl): a vector bound 'cost (sload 7 + len(xs), ..)',
+    // read and checked by tlc cost; every other pass skips it.
+    if tk_tag[pos] == T_IDENT && src_is_cost(tk_s[pos], tk_e[pos]) && tk_tag[peek_at(1)] == T_LPAREN {
+        pa_next();
+        let cvd = 0;
+        while tk_tag[pos] != T_EOF && (cvd == 0 || tk_tag[pos] != T_LBRACE) fuel MAX_TOKS {
+            if tk_tag[pos] == T_LPAREN {
+                cvd = cvd + 1;
+            } else if tk_tag[pos] == T_RPAREN {
+                if cvd == 0 {
+                    break;
+                }
+                cvd = cvd - 1;
+            }
+            pa_next();
+            if cvd == 0 {
+                break;
+            }
+        }
     }
     // lang3: an optional cost bound, 'cost N' (N < 2^32 storage operations).
     op_cost[n_ops] = NIL;

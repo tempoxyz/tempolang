@@ -486,3 +486,146 @@ Each lands with a bugrev case or a box A/B, as the repository's rules ask.
   Blackshear et al. 2019 (Move); Ragan-Kelley et al., PLDI 2013 (Halide);
   Ikarashi et al., PLDI 2022 (Exo); Henriksen et al., PLDI 2017 (Futhark);
   Protzenko et al., ICFP 2017 (Low*).
+
+## Implemented: aara
+
+Status: implemented on branch hillclimb/aara (section 3.3's resource types for
+tl-ledger, over storage). `tlc cost` prints, after check.tl's worst-path line,
+each op's cost vector as a linear function of its list and walk sizes, and
+`tlc cost` and `tlc check` refuse a stated vector clause below it. The code
+is [src-tl/aara.tl](../src-tl/aara.tl) (checked by default: 54 functions,
+514 trap sites, all proven, none `@trusted`), called from tlc.tl's cost and
+check commands; it changes no code generation.
+
+### Syntax
+
+- A sized list parameter: `accounts: list[address; <= 524288]`. It is the
+  array parameter `accounts: address[524288]` with the bound in the type
+  (same elements, 1 <= N <= 1048576, same parse tables), so the interpreter,
+  gen.tl, gen0 and the oracle treat both alike. `for a in accounts { .. }`
+  is parse.tl's existing loop, reused.
+- A vector clause after the op's parameters (and `rollback`):
+
+      op create_policy_with_accounts(.., accounts: list[address; <= 524288]) rollback
+          cost (sload 6 + len(accounts), sstore 5 + len(accounts), keccak 2 + 2 * len(accounts), log 2 + len(accounts)) {
+
+  Each entry is a resource (`sload`, `sstore`, `keccak`, `log`, `ops`)
+  and terms `N`, `K * len(X)` or `len(X)` joined by `+`, X a list
+  parameter or a walk's cursor. Resources it leaves out are not claimed. The
+  scalar `cost N` is unchanged (and still refused on an op with a loop,
+  parse.tl's 72).
+
+### What is counted
+
+The resources follow check.tl's cost_stmt, so they agree with the existing
+counts: sload is a read of a non-extern cell (in an expression, a condition,
+a key, and the read of `+=`/`-=`), sstore a write, keccak one map-key hash per
+map level of every storage access (`m[a]` one, `m[a][b]` two), log one per
+`node event OP` declaration (`each XS` one per element; the declarations of
+one `when P` parameter at most one value's), ops sload + sstore on one path
+(the unit of `cost N`). These are the spec's cells: gen0's ghosts and packed
+words make the node's real SLOADs fewer, so the bound is an upper bound for
+the node too. Host code (`node hook`, `emit` and `input` hosts) is outside;
+an op with an emit host prints `log N + host` and may not state a log bound.
+
+### Inference and trust
+
+Every typing rule emits linear rows over potential annotations: one variable
+per program point that joins paths (the op's entry, the join after an if, a
+loop's continuation and its body's entry, the op's end) and one per size,
+P_x, the potential per element:
+
+| construct | rows (for each resource) |
+|---|---|
+| straight-line code | entry >= next + its cost (a tick) |
+| if C A B | cur >= A's start + cost(C), cur >= B's start + cost(C); each branch's end >= the join |
+| for x in xs { B } | cur >= I + cost, I the potential after the loop; B judged from its entry pi down to 0; P_xs >= the sum of xs's loops' pi |
+| walk v from H next N { B } | a for over a size of its own, \|v\| (no input bounds it), H's read before it and N's read in each pass |
+| node events | after the body: plain ones tick log 1; `each XS` a loop over XS; a `when P` group a branch per value |
+
+The bound is B(n) = v_entry + sum P_x * |x|. Every row has only positive
+terms and no cycle, so a least solution exists; the solver (aa_solve,
+untrusted) finds it by Kleene iteration. Two checks decide what is printed:
+every row holds at the solution in exact arithmetic (aa_primal: that alone
+makes B sound, by AARA's soundness for this rule set), and, for an op with at
+most 63 variables, prover.tl's Fourier-Motzkin proves from the rows alone
+that every annotation has v_entry and each P_x at least the solution's
+(aa_certify: the bound is the least this rule set allows). An op past 63
+variables prints "not certified least (N variables)". A stated clause is
+checked by the same prover: S(n) - B(n) >= 0 for every 0 <= |x| <= N (a
+walk's |v| >= 0), with a witness size when it fails. Linear potential
+suffices: tl-ledger loops are at an op's top level and never nest
+(parse.tl), so no bound is quadratic.
+
+### Error numbers (error[cost]: E170 .. E178)
+
+| E | meaning |
+|---|---|
+| 170 | a malformed clause |
+| 171 | an unknown resource |
+| 172 | `len(X)` of a name that is not a sized list or walk of the op |
+| 173 | a stated bound below the inferred one (the check) |
+| 174 | a resource stated twice |
+| 175 | a log bound on an op whose logs a host emits |
+| 176 | a limit of the analysis (tables, nesting) |
+| 177 | the inferred ops below check.tl's worst path (an AARA bug; tlc cost's cross-check) |
+| 178 | a solution its own certificate check refuses (a solver bug) |
+
+### Tests
+
+- tests/aara: ok_list, ok_array, ok_when, ok_walk and reject_below,
+  reject_below_const, reject_walk, reject_resource, reject_len,
+  reject_twice, reject_syntax, reject_host, reject_list_type, each through
+  `tlc cost` and `tlc check` (26 runs, goldens in tests/aara/golden), plus
+  `tlc cost` over examples/ (20 fast files in src-tl/tests/aara.run, the 6
+  whose check takes minutes, tip403_registry among them, in aara.heavy for
+  TL_HEAVY=1): src-tl/tests/aara.run has 46 runs, all passing.
+- tests/aara/agree.py over those goldens: of the 243 ops of the 26 example
+  programs, the 240 without a loop all infer exactly check.tl's worst-path
+  ops, and 236 of them its reads and writes too (the other 4 take the worst
+  sload and the worst sstore from different paths, each still a sound bound).
+  Every op is certified least but tip403's is_authorized_as (76 variables).
+- tests/aara/fuzz.sh: random programs with list parameters, loops, walks,
+  branches, map2 cells, map-keyed keys and event declarations; each call's
+  storage reads, writes and hashes counted by the interpreter (a counting
+  copy of interp.tl, edited by the script only) and its logs from its
+  arguments, against the bound at the call's sizes. 1,000 programs and
+  24,000 calls (seeds 0xaa7a1000 .. 0xaa7a4000): no bound exceeded, 6,543
+  calls met a bound exactly. scripts/test.sh runs 40 programs in core.
+- tests/aara/fuzz.sh mutants: 7 unsound edits of aara.tl (a loop's
+  per-element cost dropped, map2 keys hashed once, an else branch skipped,
+  the read of `+=` dropped, a walk's next read dropped, an each event
+  counted once, the solver halving its costs): all 7 killed, the first six
+  by the fuzz and the last by the certificate check (E178). TL_HEAVY=1.
+
+### Measured
+
+- examples/precompiles/tip403_registry.tl now states its loops' costs:
+  create_policy_with_accounts `sload 6 + 1*|accounts|, sstore 5 +
+  1*|accounts|, keccak 2 + 2*|accounts|, log 2 + 1*|accounts|` (check.tl's
+  line said 11 storage operations, without the loops), and
+  migrate_transfer_policy_ids `sload 3*|tokens|, sstore 1 + 4*|tokens|,
+  keccak 5*|tokens|`; the DEX's get_tick_level walk prints `sload 5 +
+  14*|v|`.
+- No code changes: gen0 regenerates all 18 committed src-tl/node/pc_lg_*.tl
+  modules byte for byte from the edited parse.tl and the annotated
+  tip403_registry.tl; the compiler reaches a fixed point (stage1 == stage2
+  == stage3, 1,762,318 bytes); the validator and follower ELFs built by the
+  base and the new tlc are identical (sizes and hashes in the commit
+  message). tlc cost's time is the checker's: AARA adds tens of
+  milliseconds (FM certification) per program.
+
+### Left out, and why
+
+- Resources beyond storage (ecrecover, log bytes, memory, microseconds):
+  tl-ledger ops have no such operations; the vector extends by a column.
+- Admission evaluating the bound before execution (no metering inside) is
+  the node's side and is not wired; the bound is printed and checked.
+- Paths are not pruned by feasibility: the agreement above shows check.tl's
+  worst feasible path was never below the syntactic one on examples/.
+- The interpreter holds 6 arguments (interp.tl IS_ARG .. IS_LOC) while the
+  parser allows 12 parameters and loop variables, so an op with more fails
+  in `tlc run` with "error limit 0"; the fuzz keeps under it.
+- No bugrev case: docs/BUGS.md's six unbounded-cost bugs are all in tl0
+  node code, none in a tl-ledger op, so no past bug goes back into a spec
+  that an upper bound refuses.
