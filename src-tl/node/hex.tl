@@ -26,26 +26,27 @@
 
 // Copies n bytes from s to d, front to back: a word at a time unless d
 // is less than 8 bytes past s (a forward copy that repeats the pattern).
-// A constant n of 32, 64, 20 or 16 (an inlined call's argument) with d not
-// past s, or at least n bytes past it, folds to vcopy (its chunks all read
-// before any is written: the same bytes as front to back when the copy
-// never reads a byte it wrote); 8 to one word. Any other d (8 to n - 1
-// bytes past s) takes hd_copy_n's word loop.
+// A constant n of 32, 64, 20 or 16 (an inlined call's argument) with d
+// before s, or at least n bytes past it (wsub(d, s) >= n: one compare),
+// folds to vcopy (its chunks all read before any is written: the same
+// bytes as front to back when the copy never reads a byte it wrote); 8 to
+// one word. Any other d (s itself, or 1 to n - 1 bytes past it) takes
+// hd_copy_n's loop.
 @modifies(d)
 @total @span(d, n, s, n) @pre(n <= 16777216) fn hd_copy(d: u64, s: u64, n: u64) -> u64 {
-    if n == 32 && (d <= s || d - s >= 32) {
+    if n == 32 && wsub(d, s) >= 32 {
         vcopy(d, s, 32);
         return 0;
     }
-    if n == 64 && (d <= s || d - s >= 64) {
+    if n == 64 && wsub(d, s) >= 64 {
         vcopy(d, s, 64);
         return 0;
     }
-    if n == 20 && (d <= s || d - s >= 20) {
+    if n == 20 && wsub(d, s) >= 20 {
         vcopy(d, s, 20);
         return 0;
     }
-    if n == 16 && (d <= s || d - s >= 16) {
+    if n == 16 && wsub(d, s) >= 16 {
         vcopy(d, s, 16);
         return 0;
     }
@@ -54,6 +55,20 @@
         return 0;
     }
     return hd_copy_n(d, s, n);
+}
+
+// d[0..32] = s[0..32] a word at a time, front to back; vcopy (the same
+// bytes) when d is before s or 32 bytes or more past it.
+@total @span(d, 32, s, 32) fn hd_cp32(d: u64, s: u64) -> u64 {
+    if wsub(d, s) >= 32 {
+        vcopy(d, s, 32);
+        return 0;
+    }
+    store64(d, load64(s));
+    store64(d + 8, load64(s + 8));
+    store64(d + 16, load64(s + 16));
+    store64(d + 24, load64(s + 24));
+    return 0;
 }
 
 // hd_copy for any n.

@@ -63,24 +63,15 @@ const PX_PNB = 1048576;   // px_pn's bytes, 16 * PX_PNMAX: a span global (nd_all
 
 // 32-byte words compared and tested a u64 at a time (big-endian values)
 @total @span(a, 32, b, 32) fn px_eq32(a: u64, b: u64) -> u64 {
-    if load64(a) == load64(b) && load64(a + 8) == load64(b + 8) && load64(a + 16) == load64(b + 16) && load64(a + 24) == load64(b + 24) {
-        return 1;
-    }
-    return 0;
+    return veq(a, b, 32);
 }
 
 @total @span(a, 20, b, 20) fn px_eq20(a: u64, b: u64) -> u64 {
-    if load64(a) == load64(b) && load64(a + 8) == load64(b + 8) && load64(a + 12) == load64(b + 12) {
-        return 1;
-    }
-    return 0;
+    return veq(a, b, 20);
 }
 
 @total @span(a, 32) fn px_z32(a: u64) -> u64 {
-    if (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0 {
-        return 1;
-    }
-    return 0;
+    return viszero(a, 32);
 }
 
 // 1 when the 16 big-endian bytes at a are below those at b
