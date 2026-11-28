@@ -93,7 +93,7 @@ var mu_l_read: [u8; 40] = "mutant_check: cannot read a file\n";
 }
 
 // Parse and check the lexed program, as drivers/check.tl does.
-@trusted("forwards to parse.tl's program() and check.tl's check(), @legacy files")
+@total
 fn mu_parse_check() -> u64 {
     program();
     return check();

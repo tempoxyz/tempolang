@@ -560,10 +560,10 @@ var hx: [u8; 32];
     return side_st_put(s, k0, k1, v);
 }
 
-@trusted("calls interp.tl's st_put until interp.tl is checked by the compiler swarm") fn side_st_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 { return st_put(s, k0, k1, v); }
+@total fn side_st_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 { return st_put(s, k0, k1, v); }
 
 // Slot d = cell (state s, keys in slots k0, k1).
-@trusted("calls interp.tl's st_get until interp.tl is checked by the compiler swarm") fn side_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 { return st_get(d, s, k0, k1); }
+@total fn side_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 { return st_get(d, s, k0, k1); }
 
 // Run op with its arguments in slots IS_ARG..: a STOP_* code, and for
 // STOP_REVERT the reason's name in src[stop_s..stop_e].
