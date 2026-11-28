@@ -438,6 +438,21 @@ fn ta_await() -> u64 {
     return wadd(i, 1);
 }
 
+// ta_ship's slot loop step: ta_next, and the lines of the dirty slot
+// record 16 entries on (up to ST_S_DIRTY) asked for, so the loop's first
+// load of each record (written during the block, out of the core's L2 by
+// now) does not wait on its own fetch.
+fn ta_snext(i: u64, p: u64) -> u64 {
+    let j = wadd(i, 16);
+    if j < st_dsn && j < ST_D_CAP {
+        let s = span_ld64(st_ds_s(), ST_D_CAP, j);
+        prefetch(s);
+        prefetch(wadd(s, 56));
+        prefetch(wadd(s, 111));
+    }
+    return ta_next(i, p);
+}
+
 // After a committed block (executor): its dirty records to the verifier,
 // with the header's state root root32, and its staged receipts with
 // ta_rq_root and ta_rq_bloom; clears the dirty lists and the staging.
@@ -490,7 +505,7 @@ fn ta_await() -> u64 {
         st_cp32(p + 96, s + ST_S_HSLOT);
         store64(p + 128, load64(load64(s + ST_S_ACCT) + ST_A_HKEY));
         p = p + TA_SLOT;
-        i = ta_next(i, p);
+        i = ta_snext(i, p);
     }
     ta_shipped = ta_shipped + 1;
     if ta_canary == 2 && ta_shipped == 5 {
