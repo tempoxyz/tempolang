@@ -953,10 +953,10 @@ fn px_fd_flush() -> u64 {
                 px_wnote(p5 + 8, 0);
             }
             let cl = load64(p5 + 32);
-            if cl > wsub(n - off, 40) {   // n - off >= 40 above
+            if cl > wsub(n - off, 40) || cl >= PX_RMAX {   // n - off >= 40 above
                 exit(70);
             }
-            if tp_if_set_code(p5 + 8, p5 + 40, cl) == IF_UNAVAILABLE {
+            if tp_if_set_code(p5 + 8, mem_sl(rec, n, wadd(off, 40), cl), cl) == IF_UNAVAILABLE {
                 return IF_UNAVAILABLE;
             }
         } else if k == PX_W_ACCT {

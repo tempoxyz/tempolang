@@ -794,13 +794,22 @@ fn np_dispatch(addr20: u64, caller20: u64, inp: u64, n: u64) -> u64 {
 // from examples/precompiles/nonce.tl's node declarations: getNonce runs
 // the checked get_nonce over metered SLOADs.
 
+// The gas a call used: what it was given less what its frame has left
+// (cf_gas only goes down while a precompile runs); halts otherwise.
+@total fn np_gas_used(gas: Gas, left: Gas) -> u64 {
+    if left > gas {
+        rt_fatal(99); return 0;
+    }
+    return gas - left;
+}
+
 fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_len: u64, gas: Gas, env: u64) -> u64 {
     np_init();
     np_env = env;
     np_now = load64(env + BE_TIMESTAMP);
     np_bn = load64(env + BE_NUMBER);
     np_chain = load64(env + BE_CHAIN_ID);
-    np_ncalls = np_ncalls + 1;
+    np_ncalls = wadd(np_ncalls, 1);
     np_nomint = 0;
     np_abi_bad = 0;
     let saved = cf_gas;
@@ -817,10 +826,10 @@ fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_
     if NP_DEBUG >= 1 {
         put(80); put(67); put(71); put(32); put_num(load64(env + BE_NUMBER)); put(32); hd_phex(addr20, 20); put(32);
         if in_len >= 4 { hd_phex(inp, 4); } else { put(45); }
-        put(32); put_num(gas - left); put(32); put_num(st); put(32); put_num(np_uns_why); put(10);
+        put(32); put_num(np_gas_used(gas, left)); put(32); put_num(st); put(32); put_num(np_uns_why); put(10);
     }
     if st == NP_UNS {
-        np_nuns = np_nuns + 1;
+        np_nuns = wadd(np_nuns, 1);
         return IF_UNAVAILABLE;
     }
     if st == NP_NOTPC {
@@ -834,7 +843,7 @@ fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_
         if_pc_success = 2;
         return IF_OK;
     }
-    if_pc_gas = gas - left;
+    if_pc_gas = np_gas_used(gas, left);
     if st == NP_OK {
         if_pc_success = 1;
     } else {
@@ -845,7 +854,7 @@ fn tempo_precompile_call(addr20: u64, caller20: u64, value32: u64, inp: u64, in_
 
 // TIP-1114 configurable accounts (T14+): the [0xef] account code's shim
 // (pc_ca.tl ca_shim) in account20's frame, answered like a precompile call.
-fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: Gas, env: u64) -> u64 {
+@total @span(account20, 20, inp, in_len, env, 64) fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: Gas, env: u64) -> u64 {
     np_init();
     np_env = env;
     np_now = load64(env + BE_TIMESTAMP);
@@ -859,7 +868,7 @@ fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: Gas, env: u64)
     let left = cf_gas;
     cf_gas = saved;
     if st == NP_UNS {
-        np_nuns = np_nuns + 1;
+        np_nuns = wadd(np_nuns, 1);
         return IF_UNAVAILABLE;
     }
     if_pc_out = np_out;
@@ -870,7 +879,7 @@ fn tempo_account_call(account20: u64, inp: u64, in_len: u64, gas: Gas, env: u64)
         if_pc_success = 2;
         return IF_OK;
     }
-    if_pc_gas = gas - left;
+    if_pc_gas = np_gas_used(gas, left);
     if st == NP_OK {
         if_pc_success = 1;
     } else {

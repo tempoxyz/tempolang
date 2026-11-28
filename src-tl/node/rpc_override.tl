@@ -644,6 +644,7 @@ fn ro_apply() -> u64 {
         }
         let c = 0;
         let cn = 0;
+        let kept = 0;           // 1: c is the iface's if_code (tp_ifcode)
         if (f & RO_CODE) != 0 {
             cn = ro_cn[i];
             if ro_heap == 0 {
@@ -658,8 +659,11 @@ fn ro_apply() -> u64 {
         } else if (f & RO_STATE) != 0 && mem_eq(ch, ro_eh, 32) == 0 {
             // the destroy below drops the code: keep it
             if tp_if_code(ch) == IF_OK {
-                c = if_code;
                 cn = if_code_len;
+                if cn != 0 {
+                    c = tp_ifcode(cn);
+                    kept = 1;
+                }
             }
         }
         let empty = 0;
@@ -674,8 +678,18 @@ fn ro_apply() -> u64 {
             tp_if_destroy(a);
         }
         if keep == 1 {
-            if cn != 0 && ((f & RO_CODE) != 0 || (f & RO_STATE) != 0) {
-                tp_if_set_code(a, c, cn);
+            let ln = cn;
+            if ln >= TP_PTR_MAX {
+                rt_fatal(99); return 0;   // never: no mapping is that long
+            }
+            if ln != 0 && (f & RO_CODE) != 0 && ro_heap != 0 {
+                tp_if_set_code(a, mem_sl(ro_heap, RO_HEAP, ro_co[i], ln), ln);
+            } else if ln != 0 && kept == 1 {
+                // the code tp_if_code gave above: the destroy sets no if_code
+                if tp_ifcode(ln) != c {
+                    rt_fatal(99); return 0;
+                }
+                tp_if_set_code(a, tp_ifcode(ln), ln);
             }
             tp_if_set_account(a, nonce, bal, ch);
         }

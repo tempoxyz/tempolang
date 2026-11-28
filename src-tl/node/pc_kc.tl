@@ -475,8 +475,8 @@ var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
             return 0;
         }
         kc_efh_once();
-        if kc_efh == 0 || tp_cmiss_h == 0 { exit(99); }   // kc_efh_once and tp_cmiss_alloc ran
-        return hd_eqs(kc_efh, mem_sl(tp_cmiss_h, 2097152, 32 * i, 32), 32);
+        if kc_efh == 0 { exit(99); }   // kc_efh_once ran
+        return hd_eqs(kc_efh, tp_cmiss_at(i), 32);
     }
     if hd_iszero(tp_cc_ptr(i), 32) {
         return acct_code_len(i) == 0;

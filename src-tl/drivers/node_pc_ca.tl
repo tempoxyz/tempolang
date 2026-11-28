@@ -509,10 +509,7 @@ fn cd_any() -> u64 {
             if ui >= SX_MAXA {
                 exit(6);
             }
-            if tp_cmiss_h == 0 {
-                tp_cmiss_h = nd_alloc(2097152);   // 32 * SX_MAXA
-            }
-            keccak256(acct_code(ui), acct_code_len(ui), wadd(tp_cmiss_h, 32 * ui));
+            keccak256(acct_code(ui), acct_code_len(ui), tp_cmiss_at(ui));
             tp_cmiss[ui] = 1;
             sx_code[ui] = 0;
             sx_clen[ui] = 0;

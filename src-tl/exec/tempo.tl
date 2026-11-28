@@ -62,7 +62,7 @@ var tp_blobfee_fixed: u64;   // 1: ev_blobfee is set per block by the embedder (
 var tp_cur: u64;
 var tp_apend: [u8; 65536];   // SX_MAXA
 var tp_cmiss: [u8; 65536];   // the account's code was missing (the iface set tp_load_failed in state_code)
-@range(140737488355328) var tp_cmiss_h: u64;         // 32 * SX_MAXA: its code hash
+var tp_cmiss_h: [u8; 2097152];  // 32 * SX_MAXA: its code hash
 // The code hash the node gave with slot i's account (tp_miss_acct), while
 // the slot still holds the code loaded with it (same buffer and length;
 // exec never changes a code buffer in place, it points the slot at a new
@@ -213,11 +213,9 @@ fn tp_chh_alloc() -> u64 {
     }
     return 0;
 }
-fn tp_cmiss_alloc() -> u64 {
-    if tp_cmiss_h == 0 {
-        tp_cmiss_h = rt_alloc(2097152);   // 32 * SX_MAXA
-    }
-    return 0;
+// Slot i's entry in tp_cmiss_h.
+@total @pre(i < SX_MAXA) @span(return, 32) fn tp_cmiss_at(i: u64) -> u64 {
+    return mem_sl(bufaddr(tp_cmiss_h), 2097152, 32 * i, 32);
 }
 fn tp_wbb_alloc() -> u64 {
     if tp_wbb == 0 {
@@ -255,7 +253,7 @@ var tp_bh_hit: u64;
 @span(addr20, 20, slot32, 32, out32, 32) @trusted("node state interface: the embedder's state_sload") fn tp_if_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     return state_sload(addr20, slot32, out32);
 }
-@trusted("node state interface: the embedder's state_code") fn tp_if_code(codehash32: u64) -> u64 {
+@span(codehash32, 32) @trusted("node state interface: the embedder's state_code") fn tp_if_code(codehash32: u64) -> u64 {
     return state_code(codehash32);
 }
 @span(addr20, 20, out32, 32) @trusted("node state interface: the embedder's state_config_commitment") fn tp_if_cc(addr20: u64, out32: u64) -> u64 {
@@ -270,7 +268,7 @@ var tp_bh_hit: u64;
 @span(addr20, 20) @trusted("node state interface: the embedder's state_destroy") fn tp_if_destroy(addr20: u64) -> u64 {
     return state_destroy(addr20);
 }
-@trusted("node state interface: the embedder's state_set_code") fn tp_if_set_code(addr20: u64, code: u64, n: u64) -> u64 {
+@span(addr20, 20, code, n) @trusted("node state interface: the embedder's state_set_code") fn tp_if_set_code(addr20: u64, code: u64, n: u64) -> u64 {
     return state_set_code(addr20, code, n);
 }
 @span(addr20, 20, bal32, 32, ch32, 32) @trusted("node state interface: the embedder's state_set_account") fn tp_if_set_account(addr20: u64, nonce: u64, bal32: u64, ch32: u64) -> u64 {
@@ -2223,9 +2221,8 @@ var px_hm_h1: u64;
         }
     }
     if tp_load_failed == 1 {
-        tp_cmiss_alloc();
         tp_cmiss[i] = 1;
-        w_copy(tp_cmiss_h + 32 * i, b + 64);
+        w_copy(tp_cmiss_at(i), b + 64);
     }
     if if_nonce != 0 || w_is_zero(bw) == 0 || sx_clen[i] != 0 || tp_live_empty == 1 {
         sx_live[i] = 1;
@@ -2248,7 +2245,7 @@ var px_hm_h1: u64;
     }
     tp_code_retry = 1;
     tp_cur = i;
-    tp_if_code(tp_cmiss_h + 32 * i);
+    tp_if_code(tp_cmiss_at(i));
     tp_code_retry = 0;
     return 0;
 }
@@ -2259,7 +2256,7 @@ var px_hm_h1: u64;
     if tp_cmiss[i] == 0 {
         return 0;
     }
-    w_from_be(d, tp_cmiss_h + 32 * i, 0, 32);
+    w_from_be(d, tp_cmiss_at(i), 0, 32);
     return 1;
 }
 
