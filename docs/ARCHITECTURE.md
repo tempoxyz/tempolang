@@ -980,7 +980,8 @@ A program is several files concatenated in order (no imports), each followed
 by the separator byte 0x1c; `priv` before an item (fn, var, const, struct)
 keeps its name private to its file. Intrinsic names (the syscalls, the arena,
 `mulhi`, `adc`, `sbb`, `carry`, `rotl`, `rotr`, `not`, `bswap`,
-`prefetch`, ...) are reserved: `bswap(x)` is one bswap instruction and
+`prefetch`, `mfence`, `pause`, `rdtsc`, `load32`, `store32`, ...) are
+reserved: `bswap(x)` is one bswap instruction and
 `prefetch(a)` one prefetcht0 of a's line (a hint, so any address; it
 returns 0); `calldepth()` the call depth; `vcopy(d, s, n)`, `vzero(d, n)`,
 `viszero(a, n)` and `veq(a, b, n)`, n a number or const in 16..256, copy
@@ -1013,6 +1014,20 @@ level is checked before the body, and a real call inside it raises the
 counter by the level, so every trap fires where it did. `tests/tl0/inline*.tl`
 pin argument order, traps inside inlined bodies, nested inlining and the
 depth limit.
+
+`mfence()`, `pause()` and `rdtsc()` are the shared-memory instructions inline:
+`mfence` (no later load passes an earlier store: the one reordering x86's
+TSO allows) and `pause` (a spin-wait hint) each return 0, and `rdtsc()` is
+`lfence; rdtsc` with rdx shifted into rax (the time-stamp counter, at its
+fixed rate; rdx is clobbered as by `mulhi`, never a local's register or a
+pending argument). `load32(a)` reads the 4 bytes at a, little-endian and
+zero-extended (`mov eax, [a]`), and `store32(a, v)` writes v's 4 bytes
+(`mov [a], ecx`) and returns v; v must be below 2^32, else a trap, which
+the checker proves away like `store8`'s 255 (trap kind 11). Both are raw
+sites of width 4 for the region checks, take a proven `+ C` as their
+displacement, and a `load32` result is known below 2^32. The xe engine's
+`xo_fence`, `xo_pause` and `xo_tsc` (`src-tl/xe/xe_sys.tl`) called the same
+instructions through a JIT page with `call2`'s register saves.
 
 Every load and store. tl0c emits every memory access a program makes, each
 time it runs, where the source puts it: each `load64`, `load8`, `store64`

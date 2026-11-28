@@ -15,10 +15,11 @@
 // of the function; a local named like a global counts as the global),
 // calls an
 // intrinsic that writes or does I/O (exit, read, write, arena_alloc,
-// arena_reserve, mmap, mprotect, store64, store8, vcopy, vzero, argv,
-// call2, syscall6, adc and sbb, which set the carry), or calls a function
-// with an effect. Other intrinsics (load64, load8, viszero, veq, wadd,
-// mulhi, carry, ...) are pure, and
+// arena_reserve, mmap, mprotect, store64, store8, store32, vcopy, vzero,
+// argv, call2, syscall6, mfence, pause, rdtsc (a fresh value each call),
+// adc and sbb, which set the carry), or calls a function with an effect.
+// Other intrinsics (load64, load8, load32, viszero, veq, wadd, mulhi,
+// carry, ...) are pure, and
 // dropping their result is 90 too. A function's traps are not effects.
 // Recursion is solved as a fixed point from "pure": a cycle is pure when
 // nothing on it has an effect.
@@ -28,7 +29,7 @@ var pu_lm: [u64; SYM_CAP];
 var pu_np: u64;
 
 @total fn pu_intrinsic_pure(n: u64) -> u64 {
-    return n == S_WADD || n == S_WSUB || n == S_WMUL || n == S_SAR || n == S_SLT || n == S_NEG || n == S_LOAD64 || n == S_LOAD8 || n == S_ARGC || n == S_BUFADDR || n == S_MULHI || n == S_CARRY || n == S_ROTL || n == S_ROTR || n == S_NOT || n == S_BSWAP || n == S_CALLDEPTH || n == S_VISZERO || n == S_VEQ;
+    return n == S_WADD || n == S_WSUB || n == S_WMUL || n == S_SAR || n == S_SLT || n == S_NEG || n == S_LOAD64 || n == S_LOAD8 || n == S_LOAD32 || n == S_ARGC || n == S_BUFADDR || n == S_MULHI || n == S_CARRY || n == S_ROTL || n == S_ROTR || n == S_NOT || n == S_BSWAP || n == S_CALLDEPTH || n == S_VISZERO || n == S_VEQ;
 }
 
 // Whether a call to the name n has no effect.

@@ -898,7 +898,7 @@ fn un_call(n: u64) -> u64 {
             }
         } else {
             ses_barg(atm, line);
-            if k == 1 && (n == S_STORE64 || n == S_STORE8) {
+            if k == 1 && (n == S_STORE64 || n == S_STORE8 || n == S_STORE32) {
                 gn_store(0, a, line);
             }
         }
