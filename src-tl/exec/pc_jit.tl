@@ -77,7 +77,7 @@ fn pcj_build() -> u64 {
     if xjn_have() == 1 {             // probes cpuid once
         xjn_sha256_build();          // the SHA-NI path
     }
-    pcj_secp();
+    secp256k1_use_jit();
     if pc_jit_mode == 0 {
         hash_use_jit();
     } else {
@@ -86,8 +86,6 @@ fn pcj_build() -> u64 {
     }
     return 0;
 }
-
-@trusted("crypto/secp256k1_jit.tl's secp256k1_use_jit (@legacy, not checked yet): one-time jit switch") fn pcj_secp() -> u64 { return secp256k1_use_jit(); }
 
 fn pcj_have_ni() -> u64 {
     return xjn_have();

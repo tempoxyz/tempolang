@@ -1736,11 +1736,11 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 80.1% of src-tl function lines.
+Ratchet: checked >= 81.7% of src-tl function lines.
 
-Ratchet: legacy files <= 157 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 153 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
-Raised to 47.0% when Validator Config V2's deactivateValidator became
+Raised to 81.7% when crypto/secp256k1_jit.tl and its drivers secp256k1_jit_check.tl, ecrecover_bench.tl and ecrecover_batch_bench.tl dropped @legacy (285,401 of 349,099 function lines, 81.75%). Raised to 47.0% when Validator Config V2's deactivateValidator became
 generated (164,791 of 350,494 function lines, 47.02%). Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
 and addValidator became generated (164,279 of 349,896 function lines,
 46.95%). Raised to 46.8% when Validator Config V2's setFeeRecipient became generated
@@ -2132,7 +2132,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/secp256k1.tl` | `ecb_range` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ecb_root` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ecb_mul` | IFMA engine path: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
-| `src-tl/crypto/secp256k1.tl` | `ecv_rec` | IFMA lane buffers and digit recoding: offsets and digit positions stay inside the ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ecv_fill` | 8-byte stores at k6j_kv + KV_IZ..KV_IY rows (KV_MAP bytes mmap'd by kv_build) for lane l < 8, entry i < EB_MAX from ec_recover_batch |
 | `src-tl/crypto/secp256k1.tl` | `ecv_gaddr` | IFMA engine helper: lane, slot and digit offsets stay inside the kv and ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ecv_lane_put` | 8-byte stores into kv's group slots (KV_MAP bytes mmap'd by kv_build) for g below EB_MAX / 8, lane l < 8, slot j < 8; k6v slot a from ec_recover_batch's entries |
@@ -2148,6 +2147,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/secp256k1.tl` | `ec_recover_batch` | batch indices from ecb_prev links, which hold earlier entry numbers below 256 that no @range states |
 | `src-tl/crypto/secp256k1.tl` | `ecrecover_bytes` | v - 27 under (v == 27 or v == 28), a disjunction the prover does not narrow |
 | `src-tl/crypto/secp256k1_ecdh.tl` | `ct_ecdh_load_pt` | p64 is ecdh_mul's nonzero point argument: 64 caller-owned bytes |
+| `src-tl/crypto/secp256k1_jit.tl` | `kj_word` | raw load of word i of the global u64 array tl0c lays out right after the 8-byte anchor buffer at at (k6v_at, k6n_at or ec_naf_at), i below that array's length; kj_find and kj_find_naf trust the address only when the patterns they wrote through the array read back |
+| `src-tl/crypto/secp256k1_jit.tl` | `kj_cpuid` | CPUID probe: f is x86_jit.tl's probe page (xjn_probe_build), which call2 runs to write cpuid(leaf)'s eax..edx to the 16 bytes at buf |
+| `src-tl/crypto/secp256k1_jit.tl` | `kv_env_open` | open(2), read-only, of the NUL-terminated path /proc/self/environ in the 24-byte global kv_envp |
 | `src-tl/crypto/sha256.tl` | `sha256_copy` | copies n bytes between caller buffers src and dst |
 | `src-tl/crypto/sha256.tl` | `sha256_blocks` | compresses the n 64-byte blocks of caller memory at p, on the SHA-NI code through s2_jit_st (mapped by sha256_use_shani) or the tl0 rounds |
 | `src-tl/crypto/sha256.tl` | `sha256_update` | streams len caller bytes at addr through s2blk; s2_fill < 64 between calls (sha256_init zeroes it, each call leaves it below 64) |
@@ -2163,7 +2165,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/x86_jit.tl` | `xj_begin` | mmap(2) of a fresh XJ_PAGE-byte page for the function being built; xj_pos restarts at 0 in it |
 | `src-tl/crypto/x86_jit.tl` | `xj_end` | mprotect(2) of the XJ_PAGE-byte page xj_begin mapped to read+exec |
 | `src-tl/crypto/x86_jit.tl` | `xjn_have` | CPUID probe: runs the probe page xjn_probe_build made through call2, which writes eax..edx to the 16-byte arena block xjn_cpu, and reads them back |
-| `src-tl/crypto/x86_jit.tl` | `xjn_st_fill` | allocates the 512-byte arena block xjn_st and stores K[0..64] at bytes 32..288 and the 16-byte shuffle mask at 304..320, all inside it |
 | `src-tl/crypto/x86_jit.tl` | `xjk_land` | patches the rel32 of the forward jcc xjk_fwd emitted at offset at (< xj_pos) in the JIT page xj_code |
 | `src-tl/crypto/x86_jit.tl` | `xjk_land5` | patches the rel32 of the forward jmp/call xjk_fwd5 emitted at offset at (< xj_pos) in the JIT page xj_code |
 | `src-tl/crypto/x86_jit.tl` | `xjk_have` | CPUID and XGETBV probes: runs the probe pages through call2, which write to the 16-byte arena block xjn_cpu, and reads the words back |
@@ -2398,7 +2399,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_recover_q` | sighash.tl's recover_sender of parse slot t into out20; with arm 1 a plain secp256k1 recovery is queued (crypto/hooks.tl srq_arm): 256 + its queue position |
 | `src-tl/exec/par_ahead.tl` | `pax_sigbatch` | import.tl's imp_sigbatch: TL_SIGBATCH, read once |
 | `src-tl/exec/par_ahead.tl` | `pax_par_run` | handler.tl's exec_par_run: tx t's record into cap bytes at rec |
-| `src-tl/exec/pc_jit.tl` | `pcj_secp` | crypto/secp256k1_jit.tl's secp256k1_use_jit (@legacy, not checked yet): one-time jit switch |
 | `src-tl/exec/pc_jit.tl` | `pcj_stp` | pcx_st and xjn_st are 0 or the 512-byte blocks pcj_setup and crypto/x86_jit.tl allocate (their only assignments); halts on 0 |
 | `src-tl/exec/pc_jit.tl` | `pcj_run` | call into generated code: the sha256 block function on the 512-byte state st and the n blocks at src |
 | `src-tl/exec/pc_kzg.tl` | `pck_tmpp` | pck_tmp is 0 or the 64-byte block pck_x_setup made (its only assignment); halts on 0 |

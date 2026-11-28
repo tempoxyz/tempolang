@@ -6179,7 +6179,7 @@ var ecb_nfb: u64;           // lanes it handed to ecb_mul
 var ecb_vec_off: u64;       // 1: passes 1 and 3 on the scalar code only (tests)
 
 // Record of stream s (0 b1, 1 b2, 2 a1, 3 a2) at R position p.
-@trusted("IFMA lane buffers and digit recoding: offsets and digit positions stay inside the ecv buffers sized for the 8-lane batch, bounds the interval prover does not keep")
+@pre(s < 4 && p <= 25)
 fn ecv_rec(s: u64, p: u64) -> u64 {
     if p == 25 {
         return s;

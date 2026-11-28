@@ -169,13 +169,10 @@ fn kj_jmp_fwd() -> u64 {
 }
 
 // Points the rel32 at offset at to the current position.
+// (x86_jit.tl's xjk_land5 patches the rel32 after the opcode byte at at - 1;
+// at, past the jump's opcode, is at least 1.)
 fn kj_patch(at: u64) -> u64 {
-    let rel = xj_pos - (at + 4);
-    store8(xj_code + at, rel & 255);
-    store8(xj_code + at + 1, (rel >> 8) & 255);
-    store8(xj_code + at + 2, (rel >> 16) & 255);
-    store8(xj_code + at + 3, (rel >> 24) & 255);
-    return 0;
+    return xjk_land5(wsub(at, 1));
 }
 
 // ---- field operations on k6v slots (rbx = k6v) ----
@@ -608,6 +605,9 @@ fn kj_prologue(base: u64) -> u64 {
     let skip2 = kj_jcc_fwd(KJ_CC_NZ);
     kj_patch(zero);
     kj_movi(KJ_RAX, 1);
+    if kj_nepi >= 8 {
+        exit(21);
+    }
     kj_epi[kj_nepi] = kj_jmp_fwd();
     kj_nepi = kj_nepi + 1;
     kj_patch(skip);
@@ -618,13 +618,19 @@ fn kj_prologue(base: u64) -> u64 {
 // (kj_bail's jumps land after the xor, with rax = 1).
 fn kj_epilogue_bail() -> u64 {
     kj_zero(KJ_RAX);
+    kj_land_epi();
+    return kj_epilogue_tail();
+}
+
+// Lands kj_bail's jumps here.
+fn kj_land_epi() -> u64 {
     let i = 0;
-    while i < kj_nepi fuel 8 {
+    while i < kj_nepi && i < 8 fuel 8 {
         kj_patch(kj_epi[i]);
         i = i + 1;
     }
     kj_nepi = 0;
-    return kj_epilogue_tail();
+    return 0;
 }
 
 fn kj_epilogue_tail() -> u64 {
@@ -1085,8 +1091,8 @@ fn kj_ibatch(which: u64) -> u64 {
         kj_imac(KJ_R14, KJ_R15, KJ_R12, fi, i == 0);
         kj_imac(KJ_R14, KJ_R15, KJ_R13, gi, 0);
         if i > 0 {
-            kj_istm(fi - 8, KJ_R8);
-            kj_istm(gi - 8, KJ_R14);
+            kj_istm(KJ_IF + 8 * (i - 1), KJ_R8);
+            kj_istm(KJ_IG + 8 * (i - 1), KJ_R14);
         }
         kj_ishr(KJ_R8, KJ_R8 + 1);
         kj_ishr(KJ_R14, KJ_R15);
@@ -1514,12 +1520,7 @@ fn kj_gen_shamir(base: u64, o_binv: u64) -> u64 {
     kj_patch(jac);
     kj_zero(KJ_RAX);
     let out2 = kj_jmp_fwd();
-    let i = 0;
-    while i < kj_nepi fuel 8 {
-        kj_patch(kj_epi[i]);
-        i = i + 1;
-    }
-    kj_nepi = 0;
+    kj_land_epi();
     kj_mul(K6_ACC + 2, K6_ACC + 2, zgs);
     kj_canon_n(K6_ACC, 3);
     kj_m(KJ_OMOV + 2, KJ_RAX, KJ_RBX, sk);
@@ -1564,67 +1565,70 @@ fn kj_gen_sqrn(base: u64) -> u64 {
 // The address of ec_naf (the 8 bytes after ec_naf_at), checked as kj_find
 // checks k6v's; else 0.
 fn kj_find_naf() -> u64 {
-    let a = bufaddr(ec_naf_at) + 8;
+    let at = bufaddr(ec_naf_at);
     let s0 = ec_naf[0];
     let s1 = ec_naf[1055];
     ec_naf[0] = 0x5ec9256b1a7e0011;
     ec_naf[1055] = 0x0123456789abcd11;
     let ok = 0;
-    if load64(a) == 0x5ec9256b1a7e0011 && load64(a + 8 * 1055) == 0x0123456789abcd11 {
+    if kj_word(at, 0) == 0x5ec9256b1a7e0011 && kj_word(at, 1055) == 0x0123456789abcd11 {
         ok = 1;
     }
     ec_naf[0] = s0;
     ec_naf[1055] = s1;
     if ok == 1 {
-        return a;
+        return at + 8;
     }
     return 0;
 }
+
+// Word i of the u64 array that follows the 8-byte anchor buffer at at.
+@trusted("raw load of word i of the global u64 array tl0c lays out right after the 8-byte anchor buffer at at (k6v_at, k6n_at or ec_naf_at), i below that array's length; kj_find and kj_find_naf trust the address only when the patterns they wrote through the array read back") fn kj_word(at: u64, i: u64) -> u64 { return load64(at + 8 + 8 * i); }
 
 // The address of k6v (k6n for which 1): the 8 bytes after its anchor
 // buffer, when a pattern written through the array reads back there at
 // both ends; else 0.
 fn kj_find(which: u64) -> u64 {
-    let a = bufaddr(k6v_at) + 8;
+    let at = bufaddr(k6v_at);
     let n = K6_WORDS;
     if which == 1 {
-        a = bufaddr(k6n_at) + 8;
+        at = bufaddr(k6n_at);
         n = K6N_WORDS;
     }
     let s0 = k6v[0];
-    let s1 = k6v[n - 1];
+    let s1 = k6v[K6_WORDS - 1];
     if which == 1 {
         s0 = k6n[0];
-        s1 = k6n[n - 1];
+        s1 = k6n[K6N_WORDS - 1];
     }
     let ok = 1;
     let k = 0;
     while k < 2 fuel 2 {
         let p0 = 0x5ec9256b1a7e0000 + k;
         let p1 = 0x0123456789abcdef ^ k;
-        if which == 1 {
-            k6n[0] = p0;
-            k6n[n - 1] = p1;
-        } else {
-            k6v[0] = p0;
-            k6v[n - 1] = p1;
-        }
-        if load64(a) != p0 || load64(a + 8 * (n - 1)) != p1 {
+        kj_find_set(which, p0, p1);
+        if kj_word(at, 0) != p0 || kj_word(at, n - 1) != p1 {
             ok = 0;
         }
         k = k + 1;
     }
-    if which == 1 {
-        k6n[0] = s0;
-        k6n[n - 1] = s1;
-    } else {
-        k6v[0] = s0;
-        k6v[n - 1] = s1;
-    }
+    kj_find_set(which, s0, s1);
     if ok == 0 {
         return 0;
     }
-    return a;
+    return wadd(at, 8);
+}
+
+// The first and last words of k6v (k6n for which 1) = x0, x1.
+fn kj_find_set(which: u64, x0: u64, x1: u64) -> u64 {
+    if which == 1 {
+        k6n[0] = x0;
+        k6n[K6N_WORDS - 1] = x1;
+    } else {
+        k6v[0] = x0;
+        k6v[K6_WORDS - 1] = x1;
+    }
+    return 0;
 }
 
 // 1 when cpuid leaf 7 has BMI2 (ebx bit 8) and ADX (ebx bit 19), unless
@@ -1634,18 +1638,21 @@ fn kj_have_adx() -> u64 {
         return 0;
     }
     let f = xjn_probe_build();
-    let buf = arena_alloc(16);
-    call2(f, 0, buf);
+    let buf = rt_alloc(16);
+    kj_cpuid(f, 0, buf);
     if xjn_get32(buf) < 7 {
         return 0;
     }
-    call2(f, 7, buf);
+    kj_cpuid(f, 7, buf);
     let b = xjn_get32(buf + 4);
     if ((b >> 8) & 1) == 1 && ((b >> 19) & 1) == 1 {
         return 1;
     }
     return 0;
 }
+
+// cpuid(leaf) into the 16 bytes at buf (eax, ebx, ecx, edx).
+@trusted("CPUID probe: f is x86_jit.tl's probe page (xjn_probe_build), which call2 runs to write cpuid(leaf)'s eax..edx to the 16 bytes at buf") @span(buf, 16) fn kj_cpuid(f: u64, leaf: u64, buf: u64) -> u64 { return call2(f, leaf, buf); }
 
 // ---- 8-lane AVX-512 IFMA recovery engine ----
 //
@@ -1705,9 +1712,11 @@ var kv_inv_entry: [u64; 4];  // ninv pre, post, zinv pre, post
 var kv_ok: u64;             // 0 unknown, 1 IFMA there, 2 not
 var kv_off: u64;            // 1: never build (TL_IFMA=0, or a test)
 var kv_envk: [u8; 16] = "TL_IFMA=0";
+const KV_ENVCAP = 262144;   // bytes of /proc/self/environ kv_env_off reads
 var kv_envp: [u8; 24] = "/proc/self/environ";
 var kv_jm_names: [u8; 192] = "secp_v8_mul secp_v8_sqr secp_v8_dbl secp_v8_madd secp_v8_add secp_v8_sqrn secp_v8_nmul secp_v8_split secp_v8_prep secp_v8_main secp_v8_sqrt secp_v8_ninv secp_v8_zinv";
 
+@pre(s < 1024)
 fn kv_s(s: u64) -> u64 {
     return (KJ_RDI << 32) | (s * KV_SL);
 }
@@ -2114,6 +2123,7 @@ fn kv_gen_add(g: u64, col: u64) -> u64 {
     return off;
 }
 
+@pre(j < 32 && c < 3)
 fn kv_rt(j: u64, c: u64) -> u64 {
     return kv_s(KV_RT + 3 * j + c);
 }
@@ -2231,6 +2241,7 @@ fn kv_sqrn(d: u64, a: u64, n: u64) -> u64 {
 }
 
 // The displacement of kv's constant k (a u64 at KV_CST + 8 k).
+@pre(k < 64)
 fn kv_c(k: u64) -> u64 {
     return KV_CST + 8 * k;
 }
@@ -2401,7 +2412,7 @@ fn kv_pmul3(d: u64, c: u64, k: u64) -> u64 {
     let i = 0;
     while i < 3 fuel 3 {
         let j = 0;
-        while i + j < 3 fuel 3 {
+        while j < 3 && i + j < 3 fuel 3 {
             xjz_madd52lo_bc(d + i + j, c + i, KJ_RDI, kv_c(k + j));
             if i + j < 2 {
                 xjz_madd52hi_bc(d + i + j + 1, c + i, KJ_RDI, kv_c(k + j));
@@ -2542,6 +2553,7 @@ fn kv_gen_split() -> u64 {
 // digits e_i of E = (h | 1) / 2 + 2^129 (below 2^130) giving
 // d_i = 2 e_i + 1 - 2^w: x = e_i - 2^(w-1), entry x ^ (x >> 63), negative
 // when x is; the correction record of an even h.
+@pre(s < 4)
 fn kv_recode(s: u64) -> u64 {
     let w = 5;
     let nd = 26;
@@ -2587,7 +2599,7 @@ fn kv_recode(s: u64) -> u64 {
     xjz_vpsrlq(7, 2, 1);
     xjz_bc(0xd4, 7, 7, KJ_RDI, kv_c(KC_E129));
     i = 0;
-    while i < nd fuel 26 {
+    while i < nd && i < 26 fuel 26 {
         let b = w * i;
         let l = b / 52;
         let o = b % 52;
@@ -2607,7 +2619,7 @@ fn kv_recode(s: u64) -> u64 {
         }
         xjz_madd52lo_bc(22, 21, KJ_RDI, kv_c(kx));
         let p = i;
-        if s >= 2 {
+        if s >= 2 && i < 13 {
             p = 2 * i;
         }
         let ro = KV_REC + 80 * ecv_rec(s, p);
@@ -2852,56 +2864,84 @@ fn kv_have() -> u64 {
         return kv_ok;
     }
     let f = xjn_probe_build();
-    let buf = arena_alloc(16);
-    call2(f, 7, buf);
+    let buf = rt_alloc(16);
+    kj_cpuid(f, 7, buf);
     if ((xjn_get32(buf + 4) >> 21) & 1) == 1 {
         kv_ok = 1;
     }
     return kv_ok;
 }
 
+@trusted("open(2), read-only, of the NUL-terminated path /proc/self/environ in the 24-byte global kv_envp") fn kv_env_open() -> u64 { return syscall6(2, bufaddr(kv_envp), 0, 0, 0, 0, 0); }
+
 // 1 when the environment holds TL_IFMA=0.
 fn kv_env_off() -> u64 {
-    let cap = 262144;
-    let fd = syscall6(2, bufaddr(kv_envp), 0, 0, 0, 0, 0);
+    let fd = kv_env_open();
     if slt(fd, 0) == 1 {
         return 0;
     }
-    let b = mmap(cap);
+    let b = rt_mmap(KV_ENVCAP);
     let n = 0;
-    while n < cap fuel 256 {
-        let r = syscall6(0, fd, b + n, cap - n, 0, 0, 0);
-        if slt(r, 1) == 1 {
-            break;
+    let more = 1;
+    let t = 0;
+    while more == 1 && n < KV_ENVCAP && t < 256 fuel 256 {
+        let r = syscall6(0, fd, b + n, KV_ENVCAP - n, 0, 0, 0);
+        if slt(r, 1) == 1 || r > KV_ENVCAP - n {
+            more = 0;
+        } else {
+            n = n + r;
         }
-        n = n + r;
+        t = t + 1;
     }
     syscall6(3, fd, 0, 0, 0, 0, 0);
-    let p = 0;
-    while p + 9 <= n fuel 262144 {
-        if p == 0 || load8(b + p - 1) == 0 {
-            let k = 0;
-            while k < 9 && load8(b + p + k) == kv_envk[k] fuel 9 {
-                k = k + 1;
-            }
-            if k == 9 && (p + 9 == n || load8(b + p + 9) == 0) {
-                return 1;
-            }
-        }
-        p = p + 1;
+    if n <= KV_ENVCAP {
+        return kv_env_scan(b, n);
     }
     return 0;
 }
 
+// 1 when one of the n bytes of NUL-separated environment strings at b is
+// TL_IFMA=0. pos is the length of the current string so far, capped at 10;
+// ok that its first min(pos, 9) bytes match kv_envk.
+@span(b, n) @pre(n <= KV_ENVCAP)
+fn kv_env_scan(b: u64, n: u64) -> u64 {
+    let pos = 0;
+    let ok = 1;
+    let i = 0;
+    while i < n fuel 262144 {
+        let c = load8(b + i);
+        if c == 0 {
+            if ok == 1 && pos == 9 {
+                return 1;
+            }
+            pos = 0;
+            ok = 1;
+        } else {
+            if pos < 9 {
+                if c != kv_envk[pos] {
+                    ok = 0;
+                }
+            }
+            if pos < 10 {
+                pos = pos + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return ok == 1 && pos == 9;
+}
+
 // k6v slot a (four 64-bit limbs, < p) -> five 52-bit limbs at
 // kv + off + stride i.
-fn kv_put52(off: u64, stride: u64, a: u64) -> u64 {
+@span(kv, KV_MAP)
+@pre(off <= 261880 && stride <= 64 && a < 5248)
+fn kv_put52(kv: u64, off: u64, stride: u64, a: u64) -> u64 {
     let a0 = k6v[a * 4];
     let a1 = k6v[a * 4 + 1];
     let a2 = k6v[a * 4 + 2];
     let a3 = k6v[a * 4 + 3];
     let m = 4503599627370495;
-    let p = k6j_kv + off;
+    let p = kv + off;
     store64(p, a0 & m);
     store64(p + stride, ((a0 >> 52) | (a1 << 12)) & m);
     store64(p + 2 * stride, ((a1 >> 40) | (a2 << 24)) & m);
@@ -2910,10 +2950,12 @@ fn kv_put52(off: u64, stride: u64, a: u64) -> u64 {
 }
 
 // Slot s of kv = the value with 52-bit limbs l0..l4 in every lane.
-fn kv_fill(s: u64, l0: u64, l1: u64, l2: u64, l3: u64, l4: u64) -> u64 {
+@span(kv, KV_MAP)
+@pre(s < 800)
+fn kv_fill(kv: u64, s: u64, l0: u64, l1: u64, l2: u64, l3: u64, l4: u64) -> u64 {
     let l = 0;
     while l < 8 fuel 8 {
-        let p = k6j_kv + s * KV_SL + 8 * l;
+        let p = kv + s * KV_SL + 8 * l;
         store64(p, l0);
         store64(p + 64, l1);
         store64(p + 128, l2);
@@ -2925,8 +2967,10 @@ fn kv_fill(s: u64, l0: u64, l1: u64, l2: u64, l3: u64, l4: u64) -> u64 {
 }
 
 // kv's constants k..k+4 = v0..v4.
-fn kv_cst(k: u64, v0: u64, v1: u64, v2: u64, v3: u64, v4: u64) -> u64 {
-    let p = k6j_kv + KV_CST + 8 * k;
+@span(kv, KV_MAP)
+@pre(k < 64)
+fn kv_cst(kv: u64, k: u64, v0: u64, v1: u64, v2: u64, v3: u64, v4: u64) -> u64 {
+    let p = kv + KV_CST + 8 * k;
     store64(p, v0);
     store64(p + 8, v1);
     store64(p + 16, v2);
@@ -2948,47 +2992,48 @@ fn kv_build() -> u64 {
             kv_off = 1;
             return 0;
         }
-        k6j_kv = mmap(KV_MAP);
+        let kv = rt_mmap(KV_MAP);
+        k6j_kv = kv;
         let m = 4503599627370495;
-        store64(k6j_kv + KV_CST, m);
-        store64(k6j_kv + KV_CST + 8, 281474976710655);
-        store64(k6j_kv + KV_CST + 16, 4294968273);
-        store64(k6j_kv + KV_CST + 24, 68719492368);
-        kv_fill(KV_ONE, 1, 0, 0, 0, 0);
+        store64(kv + KV_CST, m);
+        store64(kv + KV_CST + 8, 281474976710655);
+        store64(kv + KV_CST + 16, 4294968273);
+        store64(kv + KV_CST + 24, 68719492368);
+        kv_fill(kv, KV_ONE, 1, 0, 0, 0, 0);
         let l = 0;
         while l < 8 fuel 8 {
-            kv_put52(KV_BETA * KV_SL + 8 * l, 64, K6_BETA);
+            kv_put52(kv, KV_BETA * KV_SL + 8 * l, 64, K6_BETA);
             l = l + 1;
         }
-        kv_fill(KV_KP0, 0, 0, 0, 0, 0);
+        kv_fill(kv, KV_KP0, 0, 0, 0, 0, 0);
         let p0 = 4503595332402223;
         let p4 = 281474976710655;
-        kv_fill(KV_KP2, 2 * p0, 2 * m, 2 * m, 2 * m, 2 * p4);
-        kv_fill(KV_KP6, 6 * p0, 6 * m, 6 * m, 6 * m, 6 * p4);
-        kv_fill(KV_KP16, 16 * p0, 16 * m, 16 * m, 16 * m, 16 * p4);
-        kv_fill(KV_SEVEN, 7, 0, 0, 0, 0);
-        kv_fill(KV_GA + 2, 2840257520987120, 2622023306330157, 341119537, 0, 0);
-        kv_fill(KV_GA + 4, 1, 0, 0, 0, 0);
-        kv_fill(KV_R2S, 3967090139282211, 2621059144502414, 3667726976899400, 3481506921989564, 113373538797211);
-        kv_cst(KC_N, 666908835070273, 4058248194014205, 4503599606050524, 4503599627370495, 281474976710655);
-        kv_cst(KC_G1, 880271899209777, 359671511121545, 709095161965194, 1896513790348873, 53355609171924);
-        kv_cst(KC_G1 + 5, 480136722153329, 3036710731276631, 3025739031122440, 2395315966048912, 250978541895950);
-        kv_cst(KC_A1, 3537011105655573, 592075313438342, 3180242, 1 << 19, 1 << 25);
-        kv_cst(KC_A2, 299675391676376, 4356875747288444, 18139728, 0, 0);
-        kv_cst(KC_MB1, 1266263913391299, 3764800433850101, 14959486, 0, 0);
-        kv_cst(KC_NP, 3939989684007231, 1, 9223372036854775808, 16, 512);
-        kv_cst(KC_M5, 31, 1023, 960, 120, 0);
+        kv_fill(kv, KV_KP2, 2 * p0, 2 * m, 2 * m, 2 * m, 2 * p4);
+        kv_fill(kv, KV_KP6, 6 * p0, 6 * m, 6 * m, 6 * m, 6 * p4);
+        kv_fill(kv, KV_KP16, 16 * p0, 16 * m, 16 * m, 16 * m, 16 * p4);
+        kv_fill(kv, KV_SEVEN, 7, 0, 0, 0, 0);
+        kv_fill(kv, KV_GA + 2, 2840257520987120, 2622023306330157, 341119537, 0, 0);
+        kv_fill(kv, KV_GA + 4, 1, 0, 0, 0, 0);
+        kv_fill(kv, KV_R2S, 3967090139282211, 2621059144502414, 3667726976899400, 3481506921989564, 113373538797211);
+        kv_cst(kv, KC_N, 666908835070273, 4058248194014205, 4503599606050524, 4503599627370495, 281474976710655);
+        kv_cst(kv, KC_G1, 880271899209777, 359671511121545, 709095161965194, 1896513790348873, 53355609171924);
+        kv_cst(kv, KC_G1 + 5, 480136722153329, 3036710731276631, 3025739031122440, 2395315966048912, 250978541895950);
+        kv_cst(kv, KC_A1, 3537011105655573, 592075313438342, 3180242, 1 << 19, 1 << 25);
+        kv_cst(kv, KC_A2, 299675391676376, 4356875747288444, 18139728, 0, 0);
+        kv_cst(kv, KC_MB1, 1266263913391299, 3764800433850101, 14959486, 0, 0);
+        kv_cst(kv, KC_NP, 3939989684007231, 1, 9223372036854775808, 16, 512);
+        kv_cst(kv, KC_M5, 31, 1023, 960, 120, 0);
         l = 0;
         while l < 8 fuel 8 {
-            store64(k6j_kv + KV_LANES + 8 * l, 8 * l);
+            store64(kv + KV_LANES + 8 * l, 8 * l);
             l = l + 1;
         }
         let j = 0;
         while j < 512 fuel 512 {
             let e = K6_GTAB + 4 * j;
-            kv_put52(KV_GT + 120 * j, 8, e);
-            kv_put52(KV_GT + 120 * j + 40, 8, e + 1);
-            kv_put52(KV_GT + 120 * j + 80, 8, e + 2);
+            kv_put52(kv, KV_GT + 120 * j, 8, e);
+            kv_put52(kv, KV_GT + 120 * j + 40, 8, e + 1);
+            kv_put52(kv, KV_GT + 120 * j + 80, 8, e + 2);
             j = j + 1;
         }
         xj_begin();
@@ -3028,7 +3073,7 @@ fn kv_build() -> u64 {
             jm_mark(o_sqrt);
             jm_mark(o_ni0);
             jm_mark(o_zi0);
-            jm_page(kv_page, xj_len, bufaddr(kv_jm_names));
+            kj_jm_page(kv_page, bufaddr(kv_jm_names));
         }
         kv_entry = kv_page + o;
         kv_sqrt_entry = kv_page + o_sqrt;
@@ -3044,6 +3089,15 @@ fn kv_build() -> u64 {
     k6j_vzinv0 = kv_inv_entry[2];
     k6j_vzinv1 = kv_inv_entry[3];
     return 1;
+}
+
+// jit_map.tl's jm_page for the page just built (xj_len bytes of code),
+// which takes a page below 2^47.
+fn kj_jm_page(page: u64, names: u64) -> u64 {
+    if page < 0x800000000000 && xj_len <= 0xffffffff {
+        jm_page(page, xj_len, names);
+    }
+    return 0;
 }
 
 // The page's routines in the perf map (jit_map.tl), in jm_mark order.
@@ -3108,7 +3162,7 @@ fn secp256k1_use_jit() -> u64 {
             jm_mark(o_rtab);
             jm_mark(o_rtab2);
             jm_mark(o_shamir);
-            jm_page(kj_page, xj_len, bufaddr(kj_jm_names));
+            kj_jm_page(kj_page, bufaddr(kj_jm_names));
         }
         kj_e_rtab = kj_page + o_rtab;
         kj_e_rtab2 = kj_page + o_rtab2;
@@ -3154,4 +3208,3 @@ fn secp256k1_use_jit() -> u64 {
     k6j_shamir = 0;
     return 0;
 }
-@legacy;

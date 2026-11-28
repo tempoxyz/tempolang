@@ -28,13 +28,13 @@ fn sjc_next() -> u64 {
 }
 
 fn sjc_check(c: u64, id: u64) -> u64 {
-    sjc_total = sjc_total + 1;
+    sjc_total = wadd(sjc_total, 1);
     if c {
-        sjc_ok = sjc_ok + 1;
+        sjc_ok = wadd(sjc_ok, 1);
         return 1;
     }
     let i = 0;
-    while sjc_bad[i] != 0 fuel 16 {
+    while i < 16 && sjc_bad[i] != 0 fuel 16 {
         put(sjc_bad[i]);
         i = i + 1;
     }
@@ -94,10 +94,6 @@ fn sjc_nedge(d: u64, e: u64) -> u64 {
     k6n[d * 4 + 2] = x2;
     k6n[d * 4 + 3] = x3;
     return 0;
-}
-
-fn sjc_neq(a: u64, b: u64) -> u64 {
-    return k6n[a * 4] == k6n[b * 4] && k6n[a * 4 + 1] == k6n[b * 4 + 1] && k6n[a * 4 + 2] == k6n[b * 4 + 2] && k6n[a * 4 + 3] == k6n[b * 4 + 3];
 }
 
 // Field and scalar routines. Slots K6_V + 0..3 (k6v), k6n 3..7.
@@ -423,7 +419,7 @@ fn sjc_bail() -> u64 {
         let b0 = k6_nbail;
         sjc_check(sjc_rec1(28 - c), 23);
         let hit = 0;
-        if k6_nbail == b0 + 1 {
+        if k6_nbail == wadd(b0, 1) {
             hit = 1;
         }
         sjc_check(hit, 24 + c);
@@ -622,7 +618,7 @@ fn sjc_rtab(n: u64) -> u64 {
         ct_k6_copy(K6_RP, g);
         ct_k6_copy(K6_RP + 1, g + 2);
         ct_k6_copy(K6_RP + 2, K6_ONE);
-        sjc_check(call2(k6j_rtab2, 0, 0) == 0, 30);
+        sjc_check(rt_call2(k6j_rtab2, 0, 0) == 0, 30);
         let j = 0;
         while j < 160 fuel 160 {
             sjc_tab[j] = k6v[K6_RTAB * 4 + j];
@@ -698,10 +694,10 @@ fn sjc_lazy() -> u64 {
             i = i + 1;
         }
         ct_k6_copy(pt + 2, K6_ONE);
-        sjc_check(call2(k6j_madd, k6j_vbase + 32 * pt, k6j_vbase + 32 * (pt + 1)) == 1, 40);
+        sjc_check(rt_call2(k6j_madd, wadd(k6j_vbase, 32 * pt), wadd(k6j_vbase, 32 * (pt + 1))) == 1, 40);
         sjc_check(k6v[a] == x1 && k6v[a + 1] == 0 && k6v[a + 8] == 1, 41);
-        k6v[156] = k6j_vbase + 32 * (pt + 2);
-        sjc_check(call2(k6j_jadd, k6j_vbase + 32 * pt, k6j_vbase + 32 * (pt + 1)) == 1, 42);
+        k6v[156] = wadd(k6j_vbase, 32 * (pt + 2));
+        sjc_check(rt_call2(k6j_jadd, wadd(k6j_vbase, 32 * pt), wadd(k6j_vbase, 32 * (pt + 1))) == 1, 42);
         sjc_check(k6v[a] == x1 && k6v[a + 1] == 0 && k6v[a + 8] == 1, 43);
         k = k + 1;
     }
@@ -722,7 +718,7 @@ fn sjc_main() -> u64 {
     sjc_bail();
     sjc_lazy();
     let i = 0;
-    while sjc_lab[i] != 0 fuel 16 {
+    while i < 16 && sjc_lab[i] != 0 fuel 16 {
         put(sjc_lab[i]);
         i = i + 1;
     }
@@ -733,4 +729,3 @@ fn sjc_main() -> u64 {
     flush();
     return sjc_ok != sjc_total;
 }
-@legacy;

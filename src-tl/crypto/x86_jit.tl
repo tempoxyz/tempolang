@@ -730,20 +730,21 @@ fn xjn_4(i: u64, m0: u64, m1: u64, m2: u64, m3: u64) -> u64 {
 }
 
 // Allocates xjn_st and fills its K table (st + 32) and byte-swap mask (st + 304).
-@trusted("allocates the 512-byte arena block xjn_st and stores K[0..64] at bytes 32..288 and the 16-byte shuffle mask at 304..320, all inside it") fn xjn_st_fill() -> u64 {
-    xjn_st = arena_alloc(512);
+fn xjn_st_fill() -> u64 {
+    let st = rt_alloc(512);
+    xjn_st = st;
     let i = 0;
     while i < 64 fuel 64 {
         let k = xj_kv(i);
-        store8(xjn_st + 32 + 4 * i, k & 255);
-        store8(xjn_st + 32 + 4 * i + 1, (k >> 8) & 255);
-        store8(xjn_st + 32 + 4 * i + 2, (k >> 16) & 255);
-        store8(xjn_st + 32 + 4 * i + 3, k >> 24);
+        store8(st + 32 + 4 * i, k & 255);
+        store8(st + 32 + 4 * i + 1, (k >> 8) & 255);
+        store8(st + 32 + 4 * i + 2, (k >> 16) & 255);
+        store8(st + 32 + 4 * i + 3, (k >> 24) & 255);
         i = i + 1;
     }
     i = 0;
     while i < 16 fuel 16 {
-        store8(xjn_st + 304 + i, (i & 12) + 3 - (i & 3));  // 3 2 1 0 7 6 5 4 ...
+        store8(st + 304 + i, (i & 12) + 3 - (i & 3));  // 3 2 1 0 7 6 5 4 ...
         i = i + 1;
     }
     return 0;

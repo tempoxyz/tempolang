@@ -178,7 +178,7 @@ fn read_all() -> u64 {
     return 0;
 }
 
-@trusted("mmap(2) of n bytes") fn rt_mmap(n: u64) -> u64 {
+@trusted("mmap(2) of n bytes") @span(return, n) fn rt_mmap(n: u64) -> u64 {
     return mmap(n);
 }
 
