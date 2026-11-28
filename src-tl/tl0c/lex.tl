@@ -824,7 +824,8 @@ var ds0_msg: [u8; 1024] = "for: write for NAME in A..B { or for NAME in A..=B {\
 var ds0_m: [u64; MAX_TOK];        // a bracket's partner + 1, 0 none
 var ds0_out: [u8; MAX_SRC];
 @capacity(MAX_SRC, fatal) var ds0_no: u64;
-@capacity(MAX_TOK, fatal) var ds0_nt: u64;
+@capacity(MAX_TOK, drop) var ds0_nt: u64;
+var ds0_full: u64;          // the token table filled: no rewrite (t0_lex reports the limit)
 var ds0_any: u64;
 var ds0_hasq: u64;
 var ds0_stk: [u64; DS_STK];
@@ -1079,7 +1080,7 @@ var ds0_eok: u64;
 @total fn ds0_push(k: u64, s: u64, e: u64, line: u64) -> u64 {
     let t = ds0_nt;
     if t >= MAX_TOK - 1 {
-        fail_lim(0, line);
+        ds0_full = 1;
         return 0;
     }
     if k == DS_P && e == wadd(s, 1) && ds0_c(s) == '!' && t > 0 && ds0_p2(t - 1, '-', '>') {
@@ -1203,6 +1204,9 @@ var ds0_eok: u64;
             }
         }
         ds0_push(k, s, i, line);
+        if ds0_full {
+            return 0;
+        }
         if nl && line < MAX_SRC {
             line = line + 1;
         }
@@ -1977,7 +1981,8 @@ var ds0_eok: u64;
     }
     // keep the lines the header spanned
     let i = ds0_e(t);
-    while i < ds0_s(bi) && i < MAX_SRC fuel MAX_SRC {
+    let hend = ds0_e(wsub(bi, 1));
+    while i < hend && i < MAX_SRC fuel MAX_SRC {
         if ds0_c(i) == '\n' {
             ds0_put('\n');
         }
@@ -2431,8 +2436,9 @@ var ds0_eok: u64;
 @total fn ds0_run() -> u64 {
     ds0_any = 0;
     ds0_hasq = 0;
+    ds0_full = 0;
     ds0_scan();
-    if ds0_any == 0 {
+    if ds0_any == 0 || ds0_full {
         return 0;
     }
     ds0_init();

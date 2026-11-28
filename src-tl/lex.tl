@@ -246,7 +246,8 @@ var dsl_lt: [u8; 128] = "op\0require \0 else\0map\0[\0]\0 \0list[\0; <= \0;\0sta
 var dsl_m: [u64; MAX_TOKS];
 var dsl_out: [u8; MAX_SRC];
 @capacity(MAX_SRC, fatal) var dsl_no: u64;
-@capacity(MAX_TOKS, fatal) var dsl_nt: u64;
+@capacity(MAX_TOKS, drop) var dsl_nt: u64;
+var dsl_full: u64;          // the token table filled: no rewrite (lex() reports the limit)
 var dsl_stk: [u64; DL_STK];
 var dsl_end: u64;           // the program's end (a NUL ends it early)
 var dsl_pe: u64;
@@ -356,7 +357,7 @@ var dsl_tail: u64;
 @total fn dsl_push(k: u64, s: u64, e: u64, line: u64) -> u64 {
     let t = dsl_nt;
     if t >= MAX_TOKS - 1 {
-        rt_fatal(1);
+        dsl_full = 1;
         return 0;
     }
     tk_tag[t] = k;
@@ -428,6 +429,9 @@ var dsl_tail: u64;
             }
         }
         dsl_push(k, s, i, line);
+        if dsl_full {
+            return 0;
+        }
     }
     rt_fatal(1);
     return 0;
@@ -962,9 +966,10 @@ var dsl_tail: u64;
         z = z + 1;
     }
     dsl_end = z;
+    dsl_full = 0;
     dsl_scan();
     dsl_init();
-    if !dsl_any() {
+    if dsl_full || !dsl_any() {
         return 0;
     }
     dsl_match();
