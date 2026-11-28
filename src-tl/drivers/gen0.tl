@@ -29,7 +29,7 @@ fn main() -> u64 {
     program();
     ck_rec = 1;
     check();
-    if ck_nrec + ck_nlost != 0 {
+    if ck_nrec != 0 || ck_nlost != 0 {
         exit(1);
     }
     let fl = flow_check(path);
@@ -38,4 +38,3 @@ fn main() -> u64 {
     }
     return gen0(sys_argv(2), path);
 }
-@legacy;
