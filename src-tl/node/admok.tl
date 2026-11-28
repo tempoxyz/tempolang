@@ -103,6 +103,7 @@ var ak_hf1: u64;                   // the fork + 1 it must have been classified 
             mem_copy(wadd(x, 64), wadd(r, RCW_A_H), 32);
             mem_copy(wadd(x, 96), mp_hash_of(a), 32);
         }
+        prl_take(a, r);              // its fee payer's balance slot: node/pr_lane.tl
     }
     pr_fk[a] = ak_w(22);
     mem_copy(wadd(pr_ftok, o), wadd(r, 184), 20);

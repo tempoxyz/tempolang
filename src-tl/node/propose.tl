@@ -1194,8 +1194,8 @@ fn pr_hpush(l: u64, s: u64) -> u64 {
 // the heap unresolved (pr_select) reaches the top, is resolved and goes
 // back at that entry no later than it would have come out resolved, and
 // the merge takes entries in the order resolving every lane first gives.
-fn pr_lmin(p: u64) -> u64 {
-    let m = pr_seq(p);
+fn pr_lmin(p: u64, l: u64) -> u64 {
+    let m = pr_seq(p); if prl_short(l) == 1 { return m; }   // in arrival order: node/pr_lane.tl
     let q = pr_enx[p];
     while q != MP_NONE fuel MP_N {
         if pr_live(q) == 1 && pr_seq(q) < m {
@@ -1203,7 +1203,7 @@ fn pr_lmin(p: u64) -> u64 {
         }
         q = pr_enx[q];
     }
-    return m;
+    return prl_walked(l, p, m);
 }
 
 // Lane l onto the heap at entry s, keyed k.
@@ -1395,7 +1395,7 @@ fn pr_covers(tok20: u64, holder20: u64, w: u64) -> u64 {
     // (token, holder) balance is read once (pr_cc_find)
     let c = pr_cc_find(tok20, holder20);
     if load64(pr_cck + c * PR_CC_W + 40) != pr_ccgen {
-        hd_map(pr_k, holder20, 20, HD_T20_BALANCES);
+        prl_slot(pr_k, holder20);    // node/pr_lane.tl: the worker's slot
         if state_sload(tok20, pr_k, pr_v) != IF_OK {
             return 1;
         }
@@ -1448,7 +1448,7 @@ fn pr_usd(tok20: u64) -> u64 {
 // 1 when entry s's fee payer can pay its max fee (pr_fee_class), as far as
 // the parent state tells; the token it resolved into pr_tok (pr_tok_ok 1).
 fn pr_fee_ok(s: u64) -> u64 {
-    pr_tok_ok = 0;
+    pr_tok_ok = 0; prl_for(s);
     let k = pr_fk[s];
     if k == PR_F_NONE {
         return 1;
@@ -1855,7 +1855,7 @@ fn rcw_worker(w: u64, armed: PdArmed) -> u64 {
         while k < m fuel 256 {
             let jk = rcw_job(q);
             if rcw_bpos[k] != 0 {
-                store64(jk + 24, srq_rc[rcw_bpos[k] - 1]);
+                store64(jk + 24, srq_rc[rcw_bpos[k] - 1]); if prl_late(jk) == 1 { rcw_one(jk); }   // node/pr_lane.tl
             }
             store64(jk + 8, q + 1);
             k = k + 1;
@@ -1952,7 +1952,7 @@ var rcw_qpos: u64;                 // srq_n before the job's recovery (rcw_worke
         let hs = pr_nkey;            // a 2D nonce's key, or an expiring one's replay hash
         if pr_nchk[0] == PR_N_EXP { hs = pr_xh; hd_seen_pair(j + RCW_A_XS, pr_xh, pr_xbuf); }
         mem_copy(j + RCW_A_H, hs, 32);
-        store64(j + RCW_A_ON, 1);
+        store64(j + RCW_A_ON, 1); prl_job(j);   // node/pr_lane.tl
     }
     store64(j + RCW_C_HF, hf1);
     return 0;
@@ -2293,7 +2293,7 @@ fn pr_select(ts_ms: u64, view: u64) -> u64 {
             let l = pr_lact[i];
             let p = pr_lnext(pr_lhd[l]);
             if p != MP_NONE && pr_sb_mine(l) == 1 {
-                pr_hpush_k(l, p, pr_lmin(p));
+                pr_hpush_k(l, p, pr_lmin(p, l));
             }
         }
     }
