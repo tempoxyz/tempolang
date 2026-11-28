@@ -48,7 +48,7 @@ fn s5d_streamed(mem: u64, n: u64, piece: u64) -> u64 {
     return 0;
 }
 
-fn main() -> u64 {
+fn sha512_drv_main() -> u64 {
     if argc() >= 3 {
         argv(2, s5d_arg, 0, 16);
         let n = 0;

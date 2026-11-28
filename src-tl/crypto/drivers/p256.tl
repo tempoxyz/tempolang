@@ -105,7 +105,7 @@ fn dv_bad(got: u64, exp: u64) -> u64 {
     return 0;
 }
 
-fn main() -> u64 {
+fn p256_drv_main() -> u64 {
     read_all();
     let m = arena_alloc(16384);
     let h = m;

@@ -1,10 +1,10 @@
 # A test driver read its input with fuel 1,000,000 over len @range(MAX_SRC)
-# (crypto/drivers/p256_lib.tl's vector loop): an input over a million
+# (crypto/drivers/p256.tl's vector loop): an input over a million
 # bytes trapped. Programs that declare no unit skipped the units pass, so
 # 119 never looked; it now runs in every program.
 class=capacity
 fix="this commit (119 in every program)"
-file=crypto/drivers/p256_lib.tl
+file=crypto/drivers/p256.tl
 edit='s/while dv_pos < len fuel MAX_SRC \{/while dv_pos < len fuel 1000000 {/'
 build=files:crypto_p256
 expect=119

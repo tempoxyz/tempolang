@@ -1,6 +1,6 @@
 rt.tl
 crypto/sha256.tl
 crypto/hmac_sha256.tl
-crypto/drivers/hmac_lib.tl
+crypto/drivers/hmac.tl
 crypto/drivers/ci_lib.tl
 tests/crypto_hmac.tl

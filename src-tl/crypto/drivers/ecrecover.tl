@@ -1,3 +1,4 @@
+var drv_mode: u64;
 // ecrecover driver (built from rt.tl crypto/keccak.tl crypto/keccak_f.tl
 // crypto/secp256k1.tl crypto/ecrecover.tl crypto/drivers/ecrecover.tl):
 // each stdin line is "hash r s recid" with
@@ -155,13 +156,13 @@ fn drv_pre() -> u64 {
     return 0;
 }
 
-fn main() -> u64 {
+fn ecrecover_drv_main() -> u64 {
     sk_init();
     read_all();
-    let flag = argc() > 1;
+    let flag = drv_mode != 0;
     let addr = 0;
     if flag {
-        argv(1, drv_arg, 0, 16);
+        drv_arg[0] = drv_mode;
         addr = drv_arg[0] == 'a';
         if drv_arg[0] == 'p' {
             return drv_pre();

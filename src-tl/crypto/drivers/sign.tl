@@ -47,7 +47,7 @@ fn sd_hex32(addr: u64) -> u64 {
     return 1;
 }
 
-fn main() -> u64 {
+fn sign_drv_main() -> u64 {
     read_all();
     let key = arena_alloc(32);
     let hash = arena_alloc(32);

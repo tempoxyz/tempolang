@@ -1,4 +1,0 @@
-rt.tl
-crypto/drivers/ctlint_lib.tl
-crypto/drivers/ci_lib.tl
-tests/crypto_ctlint.tl

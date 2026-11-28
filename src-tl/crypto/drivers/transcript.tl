@@ -280,7 +280,7 @@ fn td_vec() -> u64 {
     return 0;
 }
 
-fn main() -> u64 {
+fn transcript_drv_main() -> u64 {
     return td_run();
 }
 @legacy;

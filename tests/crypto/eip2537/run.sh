@@ -12,10 +12,12 @@ TLC=${1:-$(pwd)/tests/crypto/tlc.sh}
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 S=src-tl/crypto
+# drivers/eip2537.tl has no main (src-tl/tests/crypto_eip2537.tl links it too)
+printf 'fn main() -> u64 { return eip2537_drv_main(); }\n@legacy;\n' > "$OUT/main.tl"
 $TLC build0 src-tl/rt.tl $S/sha256.tl $S/bls12381_consts.tl $S/bls12381_h2c_consts.tl \
   $S/bls12381_fp.tl $S/bls12381_fpmul.tl $S/jit_map.tl $S/bls12381_jit.tl $S/bls12381_tower.tl $S/bls12381_curve.tl $S/bls12381_codec.tl \
   $S/bls12381_pairing.tl $S/bls12381_h2c.tl $S/bls12381_fr.tl $S/bls12381_h2c_g2_consts.tl \
-  $S/bls12381_h2c_g2.tl $S/bls12381_eip2537.tl $S/drivers/eip2537.tl -o "$OUT/eip2537" >/dev/null
+  $S/bls12381_h2c_g2.tl $S/bls12381_eip2537.tl $S/drivers/eip2537.tl "$OUT/main.tl" -o "$OUT/eip2537" >/dev/null
 pass=0
 fail=0
 for f in tests/crypto/eip2537/*.json tests/crypto/eip2537/*.json.gz tests/crypto/eip2537/rfc9380_g2.txt; do

@@ -15,12 +15,11 @@ trap 'rm -rf "$out"' EXIT
 cd "$root/src-tl"
 # vec FILE: a vector file, gunzipped when it ends in .gz
 vec() { case $1 in *.gz) gzip -dc "$1" ;; *) cat "$1" ;; esac; }
-"$tlc" build0 rt.tl crypto/chacha20poly1305.tl crypto/drivers/chacha20poly1305.tl -o "$out/cp" >/dev/null
 # the same vectors on crypto/chacha_jit.tl's generated ChaCha20 and Poly1305
 "$tlc" build0 rt.tl crypto/chacha20poly1305.tl crypto/jit_map.tl crypto/x86_jit.tl crypto/chacha_jit.tl \
-  crypto/drivers/chacha20poly1305_lib.tl crypto/drivers/chacha20poly1305_jit.tl -o "$out/cpj" >/dev/null
+  crypto/drivers/chacha20poly1305.tl crypto/drivers/chacha20poly1305_jit.tl -o "$out/cpj" >/dev/null
 fail=0
-for b in cp cpj; do
+for b in cpj; do
 for f in "$here/rfc8439.txt" "$here/wycheproof.txt" "$here/frozen/random.txt.gz"; do
   r=$(vec "$f" | "$out/$b") || { printf '%s\n' "$r" | head -5; echo "chacha20poly1305: FAIL on $(basename "$f") ($b)"; fail=1; continue; }
   printf '%s (%s, %s)\n' "$r" "$(basename "$f")" "$b"

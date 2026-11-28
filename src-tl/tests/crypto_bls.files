@@ -12,6 +12,6 @@ crypto/bls12381_codec.tl
 crypto/bls12381_pairing.tl
 crypto/bls12381_h2c.tl
 crypto/bls12381_fr.tl
-crypto/drivers/bls_test_lib.tl
+crypto/drivers/bls_test.tl
 crypto/drivers/ci_lib.tl
 tests/crypto_bls.tl

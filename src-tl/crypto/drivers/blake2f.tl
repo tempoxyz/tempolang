@@ -242,7 +242,7 @@ fn b2fd_vec() -> u64 {
     return 0;
 }
 
-fn main() -> u64 {
+fn blake2f_drv_main() -> u64 {
     if argc() >= 3 {
         // b2f bench R: one F call with R rounds
         let r = b2fd_argnum();

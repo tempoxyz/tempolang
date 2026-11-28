@@ -12,8 +12,8 @@
 // Prints "fail <record> <op> <err> <name>" per mismatch and
 // "pass <n> fail <m>"; exits 1 on a failure. Inputs up to 16 MiB
 // (tests/crypto/eip2537/run.sh pipes the .json.gz sets through gzip -dc).
-// As a library (drivers/eip2537_lib.tl, mklibs.sh) the caller sets dv_op
-// (0 for rfc) before eip2537_drv_main.
+// The entry is eip2537_drv_main: src-tl/tests/crypto_eip2537.tl sets dv_op
+// (0 for rfc) before calling it; run.sh links a main that reads argv.
 
 const DV_CAP = 16777216;
 
@@ -320,7 +320,7 @@ fn dv_rfc() -> u64 {
     return 0;
 }
 
-fn main() -> u64 {
+fn eip2537_drv_main() -> u64 {
     if argc() > 1 {
         let n = argv(1, dv_arg, 0, 16);
         dv_op = 0;

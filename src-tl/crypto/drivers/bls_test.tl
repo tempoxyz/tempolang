@@ -135,7 +135,7 @@ fn run_op(op: u64) -> u64 {
     return run_op2(op);
 }
 
-fn main() -> u64 {
+fn bls_test_drv_main() -> u64 {
     bls_init();
     curve_init();
     pairing_init();

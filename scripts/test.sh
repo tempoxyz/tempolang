@@ -662,10 +662,11 @@ if [ -f tests/store/run.sh ] && grp store && want store; then
   took store
 fi
 
-# Every crypto suite (tests/crypto/run.sh): each primitive's frozen vectors,
+# Every crypto suite (tests/crypto/run.sh): the suites beyond the frozen
+# vectors of src-tl/tests/crypto_*.tl (ctlint and ctx86, the ChaCha20 JIT,
 # x86_crypto.tl and x86_jit.tl against GNU as and tl0 (tests/crypto/x86),
-# the WebAuthn fuzz corpus, the BLS bench build, the globals clash check and
-# the driver copies (mklibs).
+# the secp256k1 checks, the WebAuthn fuzz corpus, the EIP-2537 gzipped MSM
+# sets, the BLS bench build) and the globals clash check.
 if [ -f tests/crypto/run.sh ] && grp core && want crypto; then
   if sh tests/crypto/run.sh "$ROOT/tests/crypto/tlc.sh" > "$T/crypto.log" 2>&1; then ok "crypto"; else bad crypto "$(grep -E 'FAIL|error|rejected|stale' "$T/crypto.log" | head -n 3 | tr '\n' ' ')"; fi
   took crypto

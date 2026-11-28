@@ -28,7 +28,8 @@ build "$OUT/wv" $(cat "$s/tests/crypto_webauthn.files")
 # clientDataJSON mutations as D lines whose verdicts tempo's own
 # verify_webauthn_data_internal agreed with (tests/crypto/shim: shim webauthn
 # frozen/corpus.txt). Check the generator still reproduces it, then judge it.
-build "$OUT/p256" rt.tl crypto/sha256.tl crypto/p256.tl crypto/webauthn.tl crypto/drivers/p256.tl
+printf 'fn main() -> u64 { return p256_drv_main(); }\n@legacy;\n' > "$OUT/main.tl"
+build "$OUT/p256" rt.tl crypto/sha256.tl crypto/p256.tl crypto/webauthn.tl crypto/drivers/p256.tl "$OUT/main.tl"
 build "$OUT/wf" rt.tl crypto/sha256.tl crypto/p256.tl crypto/webauthn.tl crypto/drivers/webauthn_fuzz.tl
 n=$(grep -c '^D' "$here/frozen/corpus.txt")
 "$OUT/wf" "$n" 1 > "$OUT/corpus.txt"

@@ -1,8 +1,8 @@
 // Test driver for crypto/chacha_jit.tl (build: tlc build0 rt.tl
 // crypto/chacha20poly1305.tl crypto/jit_map.tl crypto/x86_jit.tl
-// crypto/chacha_jit.tl crypto/drivers/chacha20poly1305_lib.tl
+// crypto/chacha_jit.tl crypto/drivers/chacha20poly1305.tl
 // crypto/drivers/chacha20poly1305_jit.tl -o cpj). With no argument: the
-// vector lines of drivers/chacha20poly1305.tl on stdin, run on the
+// vector lines of drivers/chacha20poly1305.tl (chacha20poly1305_drv_main) on stdin, run on the
 // generated code. With "x": seal and open every length 0..1100 with four
 // aad lengths, on the generated code and on the tl0 rounds, and the two
 // must agree byte for byte (in place too), first with both generated

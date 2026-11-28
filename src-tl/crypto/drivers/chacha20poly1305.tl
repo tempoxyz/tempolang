@@ -278,7 +278,7 @@ fn cd_vec() -> u64 {
     return 0;
 }
 
-fn main() -> u64 {
+fn chacha20poly1305_drv_main() -> u64 {
     if argc() >= 3 {
         let n = cd_argnum();
         let buf = arena_alloc(1048576 + 64);

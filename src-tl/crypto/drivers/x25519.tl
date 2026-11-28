@@ -267,7 +267,7 @@ fn xd_vec() -> u64 {
     return 0;
 }
 
-fn main() -> u64 {
+fn x25519_drv_main() -> u64 {
     if argc() >= 3 {
         let n = xd_argnum();
         let k = arena_alloc(64);

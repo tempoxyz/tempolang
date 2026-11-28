@@ -158,7 +158,7 @@ fn small(n: u64) -> u64 {
     return 0;
 }
 
-fn main() -> u64 {
+fn keccak_drv_main() -> u64 {
     if argc() >= 3 {
         argv(1, arg, 0, 64);
         if arg[0] == 'b' {

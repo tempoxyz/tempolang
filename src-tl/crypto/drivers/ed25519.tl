@@ -84,7 +84,7 @@ fn edd_num(k: u64) -> u64 {
     return n;
 }
 
-fn main() -> u64 {
+fn ed25519_drv_main() -> u64 {
     let a = arena_alloc(64);
     let b = arena_alloc(64);
     let c = arena_alloc(64);

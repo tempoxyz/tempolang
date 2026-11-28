@@ -49,7 +49,7 @@ fn hk_nib(v: u64) -> u64 {
     return 'a' + v - 10;
 }
 
-fn main() -> u64 {
+fn hooks_drv_main() -> u64 {
     read_all();
     let m = arena_alloc(160);
     hp = 0;

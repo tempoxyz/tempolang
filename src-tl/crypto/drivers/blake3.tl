@@ -325,7 +325,7 @@ fn bd_vec() -> u64 {
     return bd_check(same && bd_eq(o, outn, f + 1), o, outn);
 }
 
-fn main() -> u64 {
+fn blake3_drv_main() -> u64 {
     if argc() >= 3 {
         let n = bd_argnum();
         let buf = arena_alloc(1048576);

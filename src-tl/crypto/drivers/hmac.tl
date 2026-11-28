@@ -278,7 +278,7 @@ fn hd_vec() -> u64 {
     return 0;
 }
 
-fn main() -> u64 {
+fn hmac_drv_main() -> u64 {
     if argc() >= 3 {
         let n = hd_argnum();
         let buf = arena_alloc(1048576);

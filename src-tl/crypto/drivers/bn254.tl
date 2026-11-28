@@ -695,7 +695,7 @@ fn bnd_g2_off(d: u64, r: u64, h: u64) -> u64 {
     return bnd_put_g2(d, BND_A);
 }
 
-fn main() -> u64 {
+fn bn254_drv_main() -> u64 {
     bnd_rep = 1;
     if argc() >= 3 {
         bnd_rep = bnd_argnum();

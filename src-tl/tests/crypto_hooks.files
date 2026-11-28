@@ -7,6 +7,6 @@ crypto/ecrecover.tl
 crypto/p256.tl
 crypto/webauthn.tl
 crypto/hooks.tl
-crypto/drivers/hooks_lib.tl
+crypto/drivers/hooks.tl
 crypto/drivers/ci_lib.tl
 tests/crypto_hooks.tl
