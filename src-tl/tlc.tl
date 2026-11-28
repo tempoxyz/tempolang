@@ -196,14 +196,14 @@ fn tlc_is(a: u64, o: u64) -> u64 {
 
 // ---- diagnostics as tempolang::diag's Display ----
 
-var tlc_r: u64;
+var tlc_ri: u64;
 
-@trusted("raw load of field off of the diagnostic record tlc_r points to") fn tlc_f(off: u64) -> u64 {
-    let r = tlc_r;
-    if r > 140737488355328 || off > CK_REC_WORDS * 8 - 8 {
+// Field off of diagnostic record tlc_ri (check.tl's ck_rec_at).
+fn tlc_f(off: u64) -> u64 {
+    if off > CK_REC_WORDS * 8 - 8 {
         fail(K_LIMIT, 0);
     }
-    return load64(r + off);
+    return load64(ck_rec_at(tlc_ri) + off);
 }
 
 // The name of state st.
@@ -663,9 +663,10 @@ fn tlc_lost(path: u64) -> u64 {
     return 0;
 }
 
-// One diagnostic record (check.tl's ck_record) as PATH:LINE: error[kind]: ...
-fn tlc_diag(path: u64, r: u64) -> u64 {
-    tlc_r = r;
+// Diagnostic record i (check.tl's ck_record) as PATH:LINE: error[kind]: ...
+fn tlc_diag(path: u64, i: u64) -> u64 {
+    tlc_ri = i;
+    let r = ck_rec_at(i);
     let kind = tlc_f(0);
     let op = tlc_f(16);
     let inv = tlc_f(24);
@@ -1259,7 +1260,7 @@ fn tlc_load(path: u64) -> u64 {
 fn tlc_diags(path: u64) -> u64 {
     let i = 0;
     while i < ck_nrec fuel 8192 {
-        tlc_diag(path, ck_rec_at(i));
+        tlc_diag(path, i);
         i = i + 1;
     }
     return 0;
