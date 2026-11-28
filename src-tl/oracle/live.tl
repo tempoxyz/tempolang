@@ -79,10 +79,22 @@ const LV_X = 65547;
 
 var lv_msgs: [u8; LV_MSG_LEN] = "live: cannot write the trace\nlive: tl-ref closed its input\nlive: tl-ref sent no reply\nlive: tl-ref error: live: bad UNIVERSE reply\nlive: too many cells\nlive: the program lacks op live: the program lacks state live: NEW failed\nlive: T seed :  ops ( ok),  matched,  divergences,  env,  permits ( times\nlive:  ok)\ntransfertransfer_with_memotransfer_fromtransfer_from_with_memoapprovemintmint_with_memoburnburn_with_memoburn_blockedburn_atset_supply_cappauseunpausechange_transfer_policy_idgrant_rolerevoke_rolerenounce_roleset_role_adminpermitset_logo_uriset_next_quote_tokencomplete_quote_token_updatedistribute_rewardset_reward_recipientclaim_rewardsbalanceallowancetotal_supplysupply_capsendertokenurimemocreatecompoundmodifyvalidwrong_keywrong_noncewrong_deadlinebad_vflip_vtip20fee_managertip403_registrynoncevalidator_configfeeslive: no generator for this program\nstablecoin_dexaccount_keychaintip20_factoryaddress_registryreceive_policy_guardconfigurable_accountcurrent_committeezone_factoryvalidator_config_v2storage_creditstip20_channel_reservesignature_verifierzone_verifier";
 
-fn lv_put(o: u64, n: u64) -> u64 {
+@total fn lv_put(o: u64, n: u64) -> u64 {
+    if o > LV_MSG_LEN {
+        lv_die(2);
+        return 0;
+    }
+    if n > LV_MSG_LEN - o {
+        lv_die(2);
+        return 0;
+    }
     let i = 0;
     while i < n fuel LV_MSG_LEN {
-        put(lv_msgs[o + i]);
+        let k = o + i;
+        if k >= LV_MSG_LEN {
+            break;
+        }
+        put(lv_msgs[k]);
         i = i + 1;
     }
     return 0;
@@ -106,20 +118,89 @@ var lv_rng: u64;
     return z ^ (z >> 31);
 }
 
-fn lv_below(n: u64) -> u64 {
+// A draw below n; n == 0 halts (it trapped on % 0).
+@total fn lv_below(n: u64) -> u64 {
+    if n == 0 {
+        lv_die(2);
+        return 0;
+    }
     return lv_next() % n;
+}
+
+// Checked u64 arithmetic for the generators: halts where the operator
+// trapped.
+@total fn lv_add(a: u64, b: u64) -> u64 {
+    if b > U64_MAX - a {
+        lv_die(2);
+        return 0;
+    }
+    return a + b;
+}
+
+@total fn lv_sub(a: u64, b: u64) -> u64 {
+    if b > a {
+        lv_die(2);
+        return 0;
+    }
+    return a - b;
+}
+
+@total fn lv_mul(a: u64, b: u64) -> u64 {
+    if a == 0 {
+        return 0;
+    }
+    let p = wmul(a, b);
+    if p / a != b {
+        lv_die(2);
+        return 0;
+    }
+    return p;
 }
 
 // ---- words and names ----
 
 // Whether src[s..e] spells lv_msgs[o..o + n].
-fn lv_src_is(s: u64, e: u64, o: u64, n: u64) -> u64 {
+@total fn lv_src_is(s: u64, e: u64, o: u64, n: u64) -> u64 {
+    if e < s {
+        lv_die(2);
+        return 0;
+    }
+    if e > MAX_SRC {
+        lv_die(2);
+        return 0;
+    }
+    if s > MAX_SRC {
+        lv_die(2);
+        return 0;
+    }
+    if o > LV_MSG_LEN {
+        lv_die(2);
+        return 0;
+    }
+    if n > LV_MSG_LEN - o {
+        lv_die(2);
+        return 0;
+    }
     if e - s != n {
+        return 0;
+    }
+    if n > 64 {
+        lv_die(2);
         return 0;
     }
     let i = 0;
     while i < n fuel 64 {
-        if src[s + i] != lv_msgs[o + i] {
+        let a = s + i;
+        let b = o + i;
+        if a >= MAX_SRC {
+            lv_die(2);
+            return 0;
+        }
+        if b >= LV_MSG_LEN {
+            lv_die(2);
+            return 0;
+        }
+        if src[a] != lv_msgs[b] {
             return 0;
         }
         i = i + 1;
@@ -127,7 +208,116 @@ fn lv_src_is(s: u64, e: u64, o: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn lv_wzero(w: u64) -> u64 {
+// The word buffers (fixed arrays, so every word of them is a proven span);
+// lv_addr, lv_role, ... keep their addresses for the generators.
+const LV_WB = 2048;
+var lv_hdr_buf: [u8; 8];
+var lv_zw_buf: [u8; 32];
+var lv_args_buf: [u8; 384];
+var lv_ctx_buf: [u8; 256];
+var lv_addr_buf: [u8; LV_WB];
+var lv_role_buf: [u8; LV_WB];
+var lv_uri_buf: [u8; LV_WB];
+var lv_pol_buf: [u8; LV_WB];
+var lv_b32_buf: [u8; LV_WB];
+
+// Word accessors: word i of each buffer; an index past the buffer halts.
+@total @span(return, 32) fn lv_arg(i: u64) -> u64 {
+    if i >= MAX_PARAMS {
+        lv_die(2);
+        return bufaddr(lv_args_buf);
+    }
+    return bufaddr(lv_args_buf) + i * 32;
+}
+
+@total @span(return, 32) fn lv_ctxw(i: u64) -> u64 {
+    if i >= 8 {
+        lv_die(2);
+        return bufaddr(lv_ctx_buf);
+    }
+    return bufaddr(lv_ctx_buf) + i * 32;
+}
+
+@total @span(return, 32) fn lv_addrw(i: u64) -> u64 {
+    if i >= LV_MAX_U {
+        lv_die(2);
+        return bufaddr(lv_addr_buf);
+    }
+    return bufaddr(lv_addr_buf) + i * 32;
+}
+
+@total @span(return, 32) fn lv_rolew(i: u64) -> u64 {
+    if i >= LV_MAX_U {
+        lv_die(2);
+        return bufaddr(lv_role_buf);
+    }
+    return bufaddr(lv_role_buf) + i * 32;
+}
+
+@total @span(return, 32) fn lv_uriw(i: u64) -> u64 {
+    if i >= LV_MAX_U {
+        lv_die(2);
+        return bufaddr(lv_uri_buf);
+    }
+    return bufaddr(lv_uri_buf) + i * 32;
+}
+
+@total @span(return, 32) fn lv_polw(i: u64) -> u64 {
+    if i >= LV_MAX_U {
+        lv_die(2);
+        return bufaddr(lv_pol_buf);
+    }
+    return bufaddr(lv_pol_buf) + i * 32;
+}
+
+@total @span(return, 32) fn lv_b32w(i: u64) -> u64 {
+    if i >= LV_MAX_U {
+        lv_die(2);
+        return bufaddr(lv_b32_buf);
+    }
+    return bufaddr(lv_b32_buf) + i * 32;
+}
+
+@total @span(return, 32) fn lv_zww() -> u64 {
+    return bufaddr(lv_zw_buf);
+}
+
+// Word k of the request and reply frames (replay.tl's rq_buf, rp_buf).
+@total @span(return, 32) fn lv_rqw(k: u64) -> u64 {
+    if k >= FW_CAP {
+        lv_die(2);
+        return bufaddr(rq_buf);
+    }
+    return bufaddr(rq_buf) + k * 32;
+}
+
+@total @span(return, 32) fn lv_rpw(k: u64) -> u64 {
+    if k >= FW_CAP {
+        lv_die(2);
+        return bufaddr(rp_buf);
+    }
+    return bufaddr(rp_buf) + k * 32;
+}
+
+// Limb j of the word at w; byte i of the word at w = v.
+@total @span(w, 32) fn lv_ld64(w: u64, j: u64) -> u64 {
+    if j >= 4 {
+        lv_die(2);
+        return 0;
+    }
+    return load64(w + j * 8);
+}
+
+@total @span(w, 32) fn lv_st8(w: u64, i: u64, v: u64) -> u64 {
+    if i >= 32 {
+        lv_die(2);
+        return 0;
+    }
+    store8(w + i, v & 255);
+    return 0;
+}
+
+@total @span(w, 32) fn lv_wzero(w: u64) -> u64 {
     store64(w, 0);
     store64(w + 8, 0);
     store64(w + 16, 0);
@@ -135,13 +325,13 @@ fn lv_wzero(w: u64) -> u64 {
     return 0;
 }
 
-fn lv_wsmall(w: u64, v: u64) -> u64 {
+@total @span(w, 32) fn lv_wsmall(w: u64, v: u64) -> u64 {
     lv_wzero(w);
     store64(w, v);
     return 0;
 }
 
-fn lv_wcopy(d: u64, a: u64) -> u64 {
+@total @span(d, 32, a, 32) fn lv_wcopy(d: u64, a: u64) -> u64 {
     let j = 0;
     while j < 4 fuel 4 {
         store64(d + j * 8, load64(a + j * 8));
@@ -151,7 +341,11 @@ fn lv_wcopy(d: u64, a: u64) -> u64 {
 }
 
 // The word at w = slot a.
-fn lv_wslot(w: u64, a: u64) -> u64 {
+@total @span(w, 32) fn lv_wslot(w: u64, a: u64) -> u64 {
+    if a >= U_LIMBS / 4 {
+        lv_die(2);
+        return 0;
+    }
     let j = 0;
     while j < 4 fuel 4 {
         store64(w + j * 8, limb[a * 4 + j]);
@@ -161,30 +355,65 @@ fn lv_wslot(w: u64, a: u64) -> u64 {
 }
 
 // The name word lv_msgs[o..o + n] at w.
-fn lv_name(w: u64, o: u64, n: u64) -> u64 {
+@total @span(w, 32) fn lv_name(w: u64, o: u64, n: u64) -> u64 {
+    if n > 32 {
+        lv_die(2);
+        return 0;
+    }
+    if o > LV_MSG_LEN {
+        lv_die(2);
+        return 0;
+    }
+    if n > LV_MSG_LEN - o {
+        lv_die(2);
+        return 0;
+    }
     lv_wzero(w);
     let i = 0;
     while i < n fuel 32 {
-        store8(w + i, lv_msgs[o + i]);
+        let k = o + i;
+        if k >= LV_MSG_LEN || i >= 32 {
+            break;
+        }
+        store8(w + i, lv_msgs[k]);
         i = i + 1;
     }
     return 0;
 }
 
 // The name word src[s..e] at w.
-fn lv_name_src(w: u64, s: u64, e: u64) -> u64 {
+@total @span(w, 32) fn lv_name_src(w: u64, s: u64, e: u64) -> u64 {
+    if e < s {
+        lv_die(2);
+        return 0;
+    }
+    if e > MAX_SRC {
+        lv_die(2);
+        return 0;
+    }
+    if s > MAX_SRC {
+        lv_die(2);
+        return 0;
+    }
     lv_wzero(w);
     let i = 0;
     while i < e - s && i < 32 fuel 32 {
-        store8(w + i, src[s + i]);
+        let k = s + i;
+        if k >= MAX_SRC || i >= 32 {
+            break;
+        }
+        store8(w + i, src[k]);
         i = i + 1;
     }
     return 0;
 }
 
-fn lv_find_op(o: u64, n: u64) -> u64 {
+@total fn lv_find_op(o: u64, n: u64) -> u64 {
     let i = 0;
     while i < n_ops fuel MAX_OPS {
+        if i >= MAX_OPS {
+            break;
+        }
         if lv_src_is(op_s[i], op_e[i], o, n) {
             return i;
         }
@@ -193,9 +422,12 @@ fn lv_find_op(o: u64, n: u64) -> u64 {
     return NIL;
 }
 
-fn lv_find_state(o: u64, n: u64) -> u64 {
+@total fn lv_find_state(o: u64, n: u64) -> u64 {
     let i = 0;
     while i < n_states fuel MAX_STATES {
+        if i >= MAX_STATES {
+            break;
+        }
         if lv_src_is(st_s[i], st_e[i], o, n) {
             return i;
         }
@@ -290,12 +522,12 @@ fn lv_ask(tag: u64, n: u64) -> u64 {
 
 // ---- the universe (UNIVERSE's reply) ----
 
-var lv_na: u64;
-var lv_naddr: u64;
-var lv_nrole: u64;
-var lv_nuri: u64;
-var lv_npol: u64;
-var lv_nb32: u64;
+@range(LV_MAX_U) var lv_na: u64;
+@range(LV_MAX_U) var lv_naddr: u64;
+@range(LV_MAX_U) var lv_nrole: u64;
+@range(LV_MAX_U) var lv_nuri: u64;
+@range(LV_MAX_U) var lv_npol: u64;
+@range(LV_MAX_U) var lv_nb32: u64;
 @capacity(LV_MAX_U, drop) var lv_nsimple: u64;
 var lv_addr: u64;
 var lv_role: u64;
@@ -305,16 +537,40 @@ var lv_b32: u64;
 var lv_simple: [u64; LV_MAX_U];
 var lv_zw: u64;
 
-fn lv_take(dst: u64, at: u64, n: u64) -> u64 {
+// Word i of universe list kind (0 addresses, 1 roles, 2 logo URIs, 3 u64
+// keys).
+@total @span(return, 32) fn lv_uw(kind: u64, i: u64) -> u64 {
+    if kind == 0 {
+        return lv_addrw(i);
+    }
+    if kind == 1 {
+        return lv_rolew(i);
+    }
+    if kind == 2 {
+        return lv_uriw(i);
+    }
+    return lv_polw(i);
+}
+
+// List kind's n words = the reply's words from at; returns at + n.
+@total fn lv_take(kind: u64, at: u64, n: u64) -> u64 {
+    if n > LV_MAX_U {
+        lv_die(2);
+        return 0;
+    }
+    if at > FW_CAP {
+        lv_die(2);
+        return 0;
+    }
     let i = 0;
     while i < n fuel LV_MAX_U {
-        lv_wcopy(dst + i * 32, rp_w + (at + i) * 32);
+        lv_wcopy(lv_uw(kind, i), lv_rpw(at + i));
         i = i + 1;
     }
     return at + n;
 }
 
-fn lv_wsame(a: u64, b: u64) -> u64 {
+@total @span(a, 32, b, 32) fn lv_wsame(a: u64, b: u64) -> u64 {
     let j = 0;
     while j < 4 fuel 4 {
         if load64(a + j * 8) != load64(b + j * 8) {
@@ -325,50 +581,67 @@ fn lv_wsame(a: u64, b: u64) -> u64 {
     return 1;
 }
 
+// A universe count from the reply's word k: halts past LV_MAX_U.
+@total fn lv_ucount(k: u64) -> u64 {
+    let v = lv_ld64(lv_rpw(k), 0);
+    if v > LV_MAX_U {
+        lv_put(106, 25);
+        lv_die(2);
+        return 0;
+    }
+    return v;
+}
+
 fn lv_universe() -> u64 {
     if lv_ask(T_UNIVERSE, 0) != 0 || rp_n < 6 {
         lv_put(106, 25);
         lv_die(2);
     }
-    lv_na = load64(rp_w);
-    lv_naddr = load64(rp_w + 32);
-    lv_nrole = load64(rp_w + 64);
-    lv_nuri = load64(rp_w + 96);
-    lv_npol = load64(rp_w + 128);
-    let nsimple = load64(rp_w + 160);
-    let total = 6 + lv_naddr + lv_nrole + lv_nuri + lv_npol + nsimple;
-    if rp_n != total || lv_naddr > LV_MAX_U || lv_nrole + lv_nuri > LV_MAX_U || lv_npol > LV_MAX_U || nsimple > LV_MAX_U || lv_na == 0 || lv_na > lv_naddr || (nsimple == 0 && lv_prog == LV_TIP20) {
+    let na = lv_ucount(0);
+    let naddr = lv_ucount(1);
+    let nrole = lv_ucount(2);
+    let nuri = lv_ucount(3);
+    let npol = lv_ucount(4);
+    let nsimple = lv_ucount(5);
+    let total = 6 + naddr + nrole + nuri + npol + nsimple;
+    if rp_n != total || nrole + nuri > LV_MAX_U || na == 0 || na > naddr || (nsimple == 0 && lv_prog == LV_TIP20) {
         lv_put(106, 25);
         lv_die(2);
+        return 0;
     }
+    lv_na = na;
+    lv_naddr = naddr;
+    lv_nrole = nrole;
+    lv_nuri = nuri;
+    lv_npol = npol;
     lv_nsimple = nsimple;
-    let at = lv_take(lv_addr, 6, lv_naddr);
-    at = lv_take(lv_role, at, lv_nrole);
-    at = lv_take(lv_uri, at, lv_nuri);
-    at = lv_take(lv_pol, at, lv_npol);
+    let at = lv_take(0, 6, naddr);
+    at = lv_take(1, at, nrole);
+    at = lv_take(2, at, nuri);
+    at = lv_take(3, at, npol);
     let i = 0;
-    while i < lv_nsimple fuel LV_MAX_U {
-        lv_simple[i] = load64(rp_w + (at + i) * 32);
+    while i < nsimple fuel LV_MAX_U {
+        lv_simple[i] = lv_ld64(lv_rpw(at + i), 0);
         i = i + 1;
     }
     // bytes32 keys: the roles, then the logo URI ids not already there.
     lv_nb32 = 0;
     i = 0;
-    while i < lv_nrole + lv_nuri fuel LV_MAX_U {
-        let w = lv_role + i * 32;
-        if i >= lv_nrole {
-            w = lv_uri + (i - lv_nrole) * 32;
+    while i < nrole + nuri fuel LV_MAX_U {
+        let w = lv_rolew(i);
+        if i >= nrole {
+            w = lv_uriw(i - nrole);
         }
         let dup = 0;
         let j = 0;
         while j < lv_nb32 fuel LV_MAX_U {
-            if lv_wsame(lv_b32 + j * 32, w) {
+            if lv_wsame(lv_b32w(j), w) {
                 dup = 1;
             }
             j = j + 1;
         }
-        if !dup {
-            lv_wcopy(lv_b32 + lv_nb32 * 32, w);
+        if !dup && lv_nb32 < LV_MAX_U {
+            lv_wcopy(lv_b32w(lv_nb32), w);
             lv_nb32 = lv_nb32 + 1;
         }
         i = i + 1;
@@ -390,17 +663,17 @@ fn lv_universe() -> u64 {
     return 1;
 }
 
-fn lv_dom(ty: u64, i: u64) -> u64 {
+@total @span(return, 32) fn lv_dom(ty: u64, i: u64) -> u64 {
     if ty == 0 {
-        return lv_addr + i * 32;
+        return lv_addrw(i);
     }
     if ty == 2 {
-        return lv_pol + i * 32;
+        return lv_polw(i);
     }
     if ty == 3 {
-        return lv_b32 + i * 32;
+        return lv_b32w(i);
     }
-    return lv_zw;
+    return lv_zww();
 }
 
 // The genesis CELLS request at rq_w: every cell of the program's own state
@@ -616,7 +889,7 @@ fn lv_prog_of_path(p: u64) -> u64 {
 }
 
 // The op named by the name word w; exits 2 when the program lacks it.
-fn lv_need_op_w(w: u64) -> u64 {
+@total @span(w, 32) fn lv_need_op_w(w: u64) -> u64 {
     let op = rp_find_op(w);
     if op == NIL {
         lv_put(152, 27);
@@ -628,7 +901,7 @@ fn lv_need_op_w(w: u64) -> u64 {
 }
 
 // The state named by the name word w; exits 2 when the program lacks it.
-fn lv_need_state_w(w: u64) -> u64 {
+@total @span(w, 32) fn lv_need_state_w(w: u64) -> u64 {
     let s = rp_find_state(w);
     if s == NIL {
         lv_put(179, 30);
@@ -643,7 +916,7 @@ var lv_args: u64;
 var lv_ts: u64;
 
 
-fn lv_need_state(o: u64, n: u64) -> u64 {
+@total fn lv_need_state(o: u64, n: u64) -> u64 {
     let s = lv_find_state(o, n);
     if s == NIL {
         lv_put(179, 30);
@@ -655,18 +928,34 @@ fn lv_need_state(o: u64, n: u64) -> u64 {
 }
 
 // Slot d = the tl side's cell (state s, key words k0, k1).
-fn lv_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@total @span(k0, 32, k1, 32) fn lv_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     slot_from(IS_K0, k0);
     slot_from(IS_K1, k1);
     return side_get(d, s, IS_K0, IS_K1);
 }
 
-fn lv_max(d: u64) -> u64 {
+@total fn lv_max(d: u64) -> u64 {
+    if d >= U_POOL {
+        lv_die(2);
+        return 0;
+    }
     return u_set(d, U64_MAX, U64_MAX, U64_MAX, U64_MAX);
 }
 
 // d = a + b, or max_u256 on overflow.
-fn lv_sat_add(d: u64, a: u64, b: u64) -> u64 {
+@total fn lv_sat_add(d: u64, a: u64, b: u64) -> u64 {
+    if d >= U_POOL {
+        lv_die(2);
+        return 0;
+    }
+    if a >= U_POOL {
+        lv_die(2);
+        return 0;
+    }
+    if b >= U_POOL {
+        lv_die(2);
+        return 0;
+    }
     if u_add(d, a, b) {
         lv_max(d);
     }
@@ -674,16 +963,25 @@ fn lv_sat_add(d: u64, a: u64, b: u64) -> u64 {
 }
 
 // d = a - b, or 0 below zero.
-fn lv_sat_sub(d: u64, a: u64, b: u64) -> u64 {
+@total fn lv_sat_sub(d: u64, a: u64, b: u64) -> u64 {
+    if d >= U_POOL {
+        lv_die(2);
+        return 0;
+    }
+    if a >= U_POOL {
+        lv_die(2);
+        return 0;
+    }
+    if b >= U_POOL {
+        lv_die(2);
+        return 0;
+    }
     if u_sub(d, a, b) {
         u_zero(d);
     }
     return 0;
 }
 
-fn lv_arg(i: u64) -> u64 {
-    return lv_args + i * 32;
-}
 
 // rq_w = op's name word, then its arguments from lv_args; returns the count.
 fn lv_op_words(op: u64) -> u64 {
@@ -938,15 +1236,15 @@ fn lv_init(wfd: u64, rfd: u64, rec: u64) -> u64 {
     tr_pos = 0;
     tr_eof = 0;
     lv_wfd = wfd;
-    lv_hdr = arena_alloc(8);
-    lv_zw = arena_alloc(32);
-    lv_args = arena_alloc(8 * 32);
-    lv_ctx = arena_alloc(8 * 32);
-    lv_addr = arena_alloc(LV_MAX_U * 32);
-    lv_role = arena_alloc(LV_MAX_U * 32);
-    lv_uri = arena_alloc(LV_MAX_U * 32);
-    lv_pol = arena_alloc(LV_MAX_U * 32);
-    lv_b32 = arena_alloc(LV_MAX_U * 32);
+    lv_hdr = bufaddr(lv_hdr_buf);
+    lv_zw = bufaddr(lv_zw_buf);
+    lv_args = bufaddr(lv_args_buf);
+    lv_ctx = bufaddr(lv_ctx_buf);
+    lv_addr = bufaddr(lv_addr_buf);
+    lv_role = bufaddr(lv_role_buf);
+    lv_uri = bufaddr(lv_uri_buf);
+    lv_pol = bufaddr(lv_pol_buf);
+    lv_b32 = bufaddr(lv_b32_buf);
     lv_gen_init();
     lv_rec = 0;
     if rec != 0 {

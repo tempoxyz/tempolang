@@ -92,6 +92,10 @@ var rq_w: u64;
 var rp_tag: u64;
 var rp_n: u64;
 var rp_w: u64;
+// Their words (fixed arrays: oracle/live.tl's lv_rqw and lv_rpw are proven
+// spans of them).
+var rq_buf: [u8; 6291456];
+var rp_buf: [u8; 6291456];
 
 // The cell list: state index and key limbs (k0 then k1) per cell.
 var cl_n: u64;
@@ -262,21 +266,39 @@ fn tr_reply() -> u64 {
 }
 
 // Byte i of the name word at w.
-fn nm_byte(w: u64, i: u64) -> u64 {
+@total @span(w, 32) fn nm_byte(w: u64, i: u64) -> u64 {
+    if i >= 32 {
+        tr_die(2);
+        return 0;
+    }
     return (load64(w + (i / 8) * 8) >> ((i % 8) * 8)) & 255;
 }
 
 // Whether the name word at w spells src[s..e] (a name longer than 32
 // bytes travels as its first 32, oracle/PROTOCOL.md).
-fn nm_eq(w: u64, s: u64, e: u64) -> u64 {
-    if e - s > 32 {
-        e = s + 32;
+@total @span(w, 32) fn nm_eq(w: u64, s: u64, e: u64) -> u64 {
+    if e < s {
+        tr_die(2);
+        return 0;
+    }
+    if s > MAX_SRC {
+        tr_die(2);
+        return 0;
+    }
+    let n = e - s;
+    if n > 32 {
+        n = 32;
     }
     let i = 0;
     while i < 32 fuel 32 {
         let b = nm_byte(w, i);
-        if i < e - s {
-            if b != src[s + i] {
+        if i < n {
+            let k = s + i;
+            if k >= MAX_SRC {
+                tr_die(2);
+                return 0;
+            }
+            if b != src[k] {
                 return 0;
             }
         } else if b != 0 {
@@ -287,7 +309,7 @@ fn nm_eq(w: u64, s: u64, e: u64) -> u64 {
     return 1;
 }
 
-fn put_nm(w: u64) -> u64 {
+@total @span(w, 32) fn put_nm(w: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
         let b = nm_byte(w, i);
@@ -336,9 +358,12 @@ fn put_hex_slot(a: u64) -> u64 {
 }
 
 // The state whose name is the word at w, or NIL.
-fn rp_find_state(w: u64) -> u64 {
+@total @span(w, 32) fn rp_find_state(w: u64) -> u64 {
     let i = 0;
     while i < n_states fuel MAX_STATES {
+        if i >= MAX_STATES {
+            break;
+        }
         if nm_eq(w, st_s[i], st_e[i]) {
             return i;
         }
@@ -357,9 +382,12 @@ fn rp_nargs(op: u64) -> u64 {
     return n;
 }
 
-fn rp_find_op(w: u64) -> u64 {
+@total @span(w, 32) fn rp_find_op(w: u64) -> u64 {
     let i = 0;
     while i < n_ops fuel MAX_OPS {
+        if i >= MAX_OPS {
+            break;
+        }
         if nm_eq(w, op_s[i], op_e[i]) {
             return i;
         }
@@ -369,7 +397,11 @@ fn rp_find_op(w: u64) -> u64 {
 }
 
 // Limb slot d = the word at w.
-fn slot_from(d: u64, w: u64) -> u64 {
+@total @span(w, 32) fn slot_from(d: u64, w: u64) -> u64 {
+    if d >= U_LIMBS / 4 {
+        tr_die(2);
+        return 0;
+    }
     let j = 0;
     while j < 4 fuel 4 {
         limb[d * 4 + j] = load64(w + j * 8);
@@ -378,7 +410,11 @@ fn slot_from(d: u64, w: u64) -> u64 {
     return 0;
 }
 
-fn slot_eq_word(a: u64, w: u64) -> u64 {
+@total @span(w, 32) fn slot_eq_word(a: u64, w: u64) -> u64 {
+    if a >= U_LIMBS / 4 {
+        tr_die(2);
+        return 0;
+    }
     let j = 0;
     while j < 4 fuel 4 {
         if limb[a * 4 + j] != load64(w + j * 8) {
@@ -418,7 +454,7 @@ fn side_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
 }
 
 // Slot d = cell (state s, keys in slots k0, k1).
-fn side_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@trusted("calls interp.tl's st_get until interp.tl is checked by the compiler swarm") fn side_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     return st_get(d, s, k0, k1);
 }
 
@@ -871,8 +907,8 @@ fn rp_pair() -> u64 {
 // The frame buffers and the cell list's keys.
 fn rp_alloc() -> u64 {
     tr_buf = arena_alloc(TR_BUF + 64);
-    rq_w = arena_alloc(FW_CAP * 32);
-    rp_w = arena_alloc(FW_CAP * 32);
+    rq_w = bufaddr(rq_buf);
+    rp_w = bufaddr(rp_buf);
     cl_k = arena_alloc(MAX_CELLS * 64);
     wt_w = arena_alloc(WT_CAP * 32);
     tc_init();
@@ -977,8 +1013,8 @@ fn scan(path: u64) -> u64 {
         tr_die(2);
     }
     tr_buf = arena_alloc(TR_BUF + 64);
-    rq_w = arena_alloc(FW_CAP * 32);
-    rp_w = arena_alloc(FW_CAP * 32);
+    rq_w = bufaddr(rq_buf);
+    rp_w = bufaddr(rp_buf);
     tc_init();
     if !tr_ensure(8) || (load64(tr_buf) != MAGIC_V1 && load64(tr_buf) != MAGIC_V2 && load64(tr_buf) != TC_MAGIC3) {
         put_msg(393, 29); // "replay: not a TLORTRC1 trace\n"
