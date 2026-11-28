@@ -424,6 +424,39 @@ var hd_snk: [u8; 2097152];
     return hd_seen_note(out32);
 }
 
+// A recovery worker's (node/propose.tl rcw_cls), off the validator's
+// thread: out64[0..32] = seen[h32]'s slot keccak256(h32 || pad32(HD_SEEN)),
+// as hd_map derives it (without its memo or the note: the worker's
+// copies), and out64[32..64] = keccak256 of those 32 bytes, the slot's
+// hashed key. b: 64 bytes of scratch.
+@span(out64, 64, h32, 32, b, 64) fn hd_seen_pair(out64: u64, h32: u64, b: u64) -> u64 {
+    hd_copy(b, h32, 32);
+    hd_u64_32(b + 32, HD_SEEN);
+    keccak256(b, 64, out64);
+    keccak256(out64, 32, out64 + 32);
+    return 0;
+}
+
+// Selection's (node/propose.tl pr_seen): out32 = seen[h32]'s slot, noted,
+// as hd_seen_map. When ok, e holds a recovery worker's (rcw_take_cls) seen
+// slot (hd_seen_pair), its hashed key, the replay hash and the mempool hash
+// they were derived for: when those are h32 and mh32 (the entry's now),
+// the slot is e's instead of hashed again, and its hashed key is left for
+// the store's next lookup of exactly the bytes at out32 (store/mpt.tl
+// st_hk_hint; STATE_FILES=disk3's d3h_answer1 takes it).
+@span(out32, 32, h32, 32, e, 128, mh32, 32) fn hd_seen_at(out32: u64, h32: u64, e: u64, mh32: u64, ok: u64) -> u64 {
+    if ok == 0 {
+        return hd_seen_map(out32, h32);
+    }
+    if hd_eqs(e + 64, h32, 32) == 0 || hd_eqs(e + 96, mh32, 32) == 0 {
+        return hd_seen_map(out32, h32);
+    }
+    hd_mkey(hd_bp(), h32, 32);    // h32 in hd_map's scratch, as hd_map leaves it (node/state_disk2_hot.tl sd2h_hdkey)
+    hd_copy(out32, e, 32);
+    st_hk_hint(out32, e + 32);
+    return hd_seen_note(out32);
+}
+
 // out32 = keccak256(pad32(key[0..klen]) || base32): nested mapping slot.
 @span(out32, 32, key, klen, base32, 32) @pre(klen <= 32) @total fn hd_map2(out32: u64, key: u64, klen: u64, base32: u64) -> u64 {
     let b = hd_bp();

@@ -59,13 +59,16 @@ if [ "$MODE" = disk3 ]; then
   # its counters a "P deferred refused attached kept settled dropped
   # waited" line; the workload's seen slot of each fresh hash noted as the
   # handler notes its own (node/handler.tl hd_seen_note, into the
-  # hd_snk node/state_disk3_pfstub.tl declares; d3h_noted reads it)
+  # hd_snk node/state_disk3_pfstub.tl declares; d3h_noted reads it), and
+  # its hashed key left as the store's hint, as selection leaves a worker's
+  # (node/handler.tl hd_seen_at; d3h_answer1 takes it)
   cat > "$TMPD/d3_shim.tl" <<'EOF'
 @span(out, 32) fn eng_root(out: u64) -> u64 { return d3_store_root(out); }
 fn eng_kept_fast() -> u64 { if d3s_stat(0) == 1 { d3s_report(); } return d3_kept_fins(); }
 fn imp_env(key: u64, klen: u64, def: u64) -> u64 { return def; }
 var sf_canary: u64;
-fn d_seen_note(k32: u64) -> u64 { let i = 0; while i < 32 fuel 32 { store8(bufaddr(hd_snk) + 32 * (load64(k32 + 24) & 65535) + i, load8(k32 + i)); i = i + 1; } return 0; }
+var d_hkb: [u8; 32];
+fn d_seen_note(k32: u64) -> u64 { let i = 0; while i < 32 fuel 32 { store8(bufaddr(hd_snk) + 32 * (load64(k32 + 24) & 65535) + i, load8(k32 + i)); i = i + 1; } st_keccak256(k32, 32, bufaddr(d_hkb)); st_hk_hint(k32, bufaddr(d_hkb)); return 0; }
 fn sf_stats_applied() -> u64 { return 0; }
 fn sf_stats_records() -> u64 { return 0; }
 fn state_root_full(out32: u64) -> u64 { return IF_UNAVAILABLE; }

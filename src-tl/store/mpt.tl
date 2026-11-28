@@ -29,6 +29,50 @@ var st_hlazy: u64;
     return st_keccak256(slot32, 32, dst);
 }
 
+// A one-pair hint for the store's next keccak of a 32-byte slot key:
+// st_hk_hint(slot32, hk32) leaves the pair (slot32, hk32 = keccak256 of
+// slot32's 32 bytes), which its caller derived from those same bytes
+// (node/handler.tl hd_seen_at: a recovery worker hashed them off the
+// validator's thread). st_hk_take(slot32, out32): 1 with hk32 in out32 when
+// the hint's slot is slot32's bytes exactly, else 0; either way the hint is
+// gone: taken once, and dropped by a take of any other slot, so a pair
+// never survives into a later lookup (node/state_disk3_hot.tl d3h_answer1,
+// which TL_D3H_CHECK=1 recomputes it in).
+var st_hkv: u64;                   // 1: st_hks, st_hkk hold a hint
+var st_hks: [u8; 32];
+var st_hkk: [u8; 32];
+@total @span(slot32, 32, hk32, 32) fn st_hk_hint(slot32: u64, hk32: u64) -> u64 {
+    let s = bufaddr(st_hks);
+    let k = bufaddr(st_hkk);
+    store64(s, load64(slot32));
+    store64(s + 8, load64(slot32 + 8));
+    store64(s + 16, load64(slot32 + 16));
+    store64(s + 24, load64(slot32 + 24));
+    store64(k, load64(hk32));
+    store64(k + 8, load64(hk32 + 8));
+    store64(k + 16, load64(hk32 + 16));
+    store64(k + 24, load64(hk32 + 24));
+    st_hkv = 1;
+    return 0;
+}
+@total @span(slot32, 32, out32, 32) fn st_hk_take(slot32: u64, out32: u64) -> u64 {
+    if st_hkv == 0 {
+        return 0;
+    }
+    st_hkv = 0;
+    let s = bufaddr(st_hks);
+    let d = (load64(s) ^ load64(slot32)) | (load64(s + 8) ^ load64(slot32 + 8));
+    if (d | (load64(s + 16) ^ load64(slot32 + 16)) | (load64(s + 24) ^ load64(slot32 + 24))) != 0 {
+        return 0;
+    }
+    let k = bufaddr(st_hkk);
+    store64(out32, load64(k));
+    store64(out32 + 8, load64(k + 8));
+    store64(out32 + 16, load64(k + 16));
+    store64(out32 + 24, load64(k + 24));
+    return 1;
+}
+
 // st_keccak256(src, n, dst): keccak256 of n bytes at arena address src, the
 // 32-byte digest stored at dst (src may equal dst). The store's hash entry:
 // crypto/keccak.tl's state (kst) and unrolled permutation (ct_keccak_f) with

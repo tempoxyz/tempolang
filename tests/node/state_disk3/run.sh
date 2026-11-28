@@ -492,6 +492,15 @@ rh=0
 TL_V3_RT_MIB=1 TL_D3H_CHECK=2 "$W/s3" "$NS" 1 0 16 "$W/i.v2" 1 1 400 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
 if [ "$rh" = 75 ] && grep -q '^state_disk3: nonce answer differs' "$W/h.out"; then ok "nonce canary (every unnamed slot taken as noted) caught: $(grep -m1 '^state_disk3: nonce answer differs' "$W/h.out")"
 else bad "nonce canary not caught: exit $rh"; fi
+# the hashed-key hint (store/mpt.tl st_hk_hint: each fresh hash's seen slot
+# with its keccak, as selection leaves a worker's; d3h_answer1 takes it,
+# TL_D3H_CHECK=1 recomputing every one): its canary (TL_D3H_HKCAN=1, each
+# taken key off by a bit) must be caught (exit 75)
+cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+rh=0
+TL_V3_RT_MIB=1 TL_D3H_FEED=0 TL_D3H_CHECK=1 TL_D3H_HKCAN=1 "$W/s3" "$NS" 1 0 16 "$W/i.v2" 1 1 400 < "$W/g.lines" > "$W/h.out" 2>&1 || rh=$?
+if [ "$rh" = 75 ] && grep -q '^state_disk3: hinted key differs' "$W/h.out"; then ok "hint canary (a taken hashed key off by a bit) caught: exit 75"
+else bad "hint canary not caught: exit $rh"; fi
 # and with destroys of the precompile among the workload's (no chain makes
 # one): a committed one drops the tables (off 12), alike before and after
 for s in 2 4; do

@@ -153,6 +153,7 @@ var d3_key: [u8; 16] = "TL_V3_RT_MIB=";
 var d3_spk: [u8; 16] = "TL_SPLITVAL=";
 var d3_pwk: [u8; 16] = "TL_V2_PREWRITE=";
 var d3_hck: [u8; 16] = "TL_D3H_CHECK=";
+var d3_hkk: [u8; 16] = "TL_D3H_HKCAN=";
 var d3_mkk: [u8; 16] = "TL_D3_MERGE_K=";
 var d3_ppk: [u8; 16] = "TL_V3_RT_POP=";
 var d3_fdk: [u8; 16] = "TL_D3H_FEED=";
@@ -1923,6 +1924,7 @@ fn sb_store_load(path: u64) -> u64 {
     d3_init();
     d3h_init();
     d3h_check = d3_env_num(bufaddr(d3_hck), 13, 0, 0);
+    d3h_hkcan = d3_env_num(bufaddr(d3_hkk), 13, 0, 0);   // the hint canary (d3h_hk_chk)
     // the nonce feeder (node/state_disk3_hot.tl d3hf_*; TL_D3H_FEED=0: off)
     d3hf_on = d3_env_num(bufaddr(d3_fdk), 12, 1, 0);
     // a fresh WAL pre-written (store/v2_wal.tl v2w_prewrite; the front sets

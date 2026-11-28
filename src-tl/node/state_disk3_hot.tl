@@ -540,6 +540,27 @@ fn d3h_open() -> u64 {
     return v3t_eq32(slot32, 32, 0, k, 32, 0);
 }
 
+// Check mode (TL_D3H_CHECK): a hinted hashed key (d3h_answer1) is
+// st_keccak256 of the slot's bytes, else halts (75). The canary
+// (TL_D3H_HKCAN=1, tests/node/state_disk3) corrupts each first, which the
+// check must catch.
+var d3h_hkcan: u64;
+var d3h_mhk: [u8; 48] = "state_disk3: hinted key differs";
+@span(slot32, 32, hk, 32) fn d3h_hk_chk(slot32: u64, hk: u64) -> u64 {
+    if d3h_hkcan == 1 {
+        store8(hk, load8(hk) ^ 1);
+    }
+    let x = bufaddr(d3h_cmp);
+    st_keccak256(slot32, 32, x);
+    if v3t_eq32(x, 32, 0, hk, 32, 0) == 0 {
+        d3h_puts(bufaddr(d3h_mhk), 48);
+        put(10);
+        flush();
+        exit(75);
+    }
+    return 0;
+}
+
 // d3h_answer's: 0 not answered, else the path (1 seen, 2 absent seen, 3 ring).
 @span(addr20, 20, slot32, 32, out32, 32) fn d3h_answer1(addr20: u64, slot32: u64, out32: u64) -> u64 {
     d3h_hkv = 0;
@@ -550,7 +571,12 @@ fn d3h_open() -> u64 {
         return 0;
     }
     let hk = bufaddr(d3h_hk);
-    st_keccak256(slot32, 32, hk);
+    // the hashed key selection's hint carries (store/mpt.tl st_hk_take)
+    if st_hk_take(slot32, hk) == 0 {
+        st_keccak256(slot32, 32, hk);
+    } else if d3h_check != 0 {
+        d3h_hk_chk(slot32, hk);
+    }
     // the fill caches it, whoever answers (d3h_hk_of)
     v3t_cp32(bufaddr(d3h_raw2), 32, 0, slot32, 32, 0);
     d3h_hkv = 1;

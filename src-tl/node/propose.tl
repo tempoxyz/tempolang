@@ -229,6 +229,10 @@ var pr_nkey: u64;                  // MP_N * 32
 var pr_va: [u64; MP_N];
 var pr_vb: [u64; MP_N];
 var pr_xh: u64;                    // MP_N * 32
+// 0, or MP_N * 128 (rcw_take_cls): a recovery worker's seen slot of an
+// expiring entry's replay hash, the slot's hashed key, that replay hash and
+// the mempool hash it came with (node/handler.tl hd_seen_at)
+var pr_xs: u64;
 var pr_fk: [u64; MP_N];
 var pr_ftok: u64;                  // MP_N * 32
 var pr_maxw: u64;                  // MP_N * 32: a word
@@ -1585,7 +1589,7 @@ fn pr_key_ok(s: u64) -> u64 {
 // 1 when expiring entry s's replay hash is marked seen at the parent
 // (NonceManager expiring_nonce_seen[hash] after the block's timestamp).
 fn pr_seen(s: u64) -> u64 {
-    hd_seen_map(pr_k, pr_xh + s * 32);
+    hd_seen_at(pr_k, pr_xh + s * 32, pr_xs + s * 128, mp_h + s * 32, pr_xs != 0);
     if state_sload(hd_a_nonce, pr_k, pr_v) != IF_OK {
         return 0;
     }
@@ -1724,10 +1728,11 @@ fn pr_try(s: u64) -> u64 {
 // 216 max fee (a word), and for a 0x76 one: 248 valid_after, 256
 // valid_before, 264 the fee payer (20), 288 the replay hash (an expiring
 // nonce) or the nonce key (a 2D one), 320 1 when classified by
-// rcw_cls; then from 384 the bytes.
+// rcw_cls, and for an expiring nonce 384 its seen slot and 416 that
+// slot's hashed key (node/handler.tl hd_seen_pair); then from 448 the bytes.
 const RCW_N = 65536;                // a ring of arrivals: over a second at 40,000 tx/s
-const RCW_SZ = 1280;
-const RCW_HDR = 384;
+const RCW_SZ = 1344;
+const RCW_HDR = 448;
 const RCW_PAY = 896;               // RCW_SZ - RCW_HDR
 const RCW_C_HF = 128;
 const RCW_A_VA = 248;
@@ -1735,6 +1740,7 @@ const RCW_A_VB = 256;
 const RCW_A_PAY = 264;
 const RCW_A_H = 288;
 const RCW_A_ON = 320;
+const RCW_A_XS = 384;
 var rcw_ctl: u64;                  // the shared fork word (after the ring): fork + 1
 var vt_n_rcw_cls: u64;             // classifications that took a worker's
 const RCW_MAXW = 16;
@@ -1942,7 +1948,7 @@ fn rcw_cls(t: u64, j: u64, len: u64) -> u64 {
         store64(j + RCW_A_VA, pr_va[0]); store64(j + RCW_A_VB, pr_vb[0]);
         mem_copy(j + RCW_A_PAY, pr_payer, 20);
         let hs = pr_nkey;            // a 2D nonce's key, or an expiring one's replay hash
-        if pr_nchk[0] == PR_N_EXP { hs = pr_xh; }
+        if pr_nchk[0] == PR_N_EXP { hs = pr_xh; hd_seen_pair(j + RCW_A_XS, pr_xh, pr_xbuf); }
         mem_copy(j + RCW_A_H, hs, 32);
         store64(j + RCW_A_ON, 1);
     }
@@ -1965,17 +1971,17 @@ fn rcw_take_cls(s: u64, hf: u64) -> u64 {
     pr_nchk[s] = load64(j + 168);
     pr_non[s] = load64(j + 160);
     pr_kc[s] = PR_K_NONE;
-    pr_va[s] = 0;
-    pr_vb[s] = 0;
-    pr_gapc[s] = 0;
-    pr_feec[s] = 0;
-    pr_timec[s] = 0;
+    pr_va[s] = 0; pr_vb[s] = 0;
+    pr_gapc[s] = 0; pr_feec[s] = 0; pr_timec[s] = 0;
     mem_copy(pr_payer + s * 32, j + 32, 20);
     if load64(j + RCW_A_ON) == 1 {
         pr_va[s] = load64(j + RCW_A_VA); pr_vb[s] = load64(j + RCW_A_VB);
         mem_copy(pr_payer + s * 32, j + RCW_A_PAY, 20);
         // the replay hash or the nonce key: each read only under its check
         mem_copy(pr_xh + s * 32, j + RCW_A_H, 32); mem_copy(pr_nkey + s * 32, j + RCW_A_H, 32);
+        // an expiring one's seen slot and hashed key, for this replay and mempool hash only (pr_seen)
+        if pr_nchk[s] == PR_N_EXP { if pr_xs == 0 { pr_xs = arena_alloc(MP_N * 128); }
+            mem_copy(pr_xs + s * 128, j + RCW_A_XS, 64); mem_copy(pr_xs + s * 128 + 64, j + RCW_A_H, 32); mem_copy(pr_xs + s * 128 + 96, mp_h + s * 32, 32); }
     }
     pr_fk[s] = load64(j + 176);
     mem_copy(pr_ftok + s * 32, j + 184, 20);
