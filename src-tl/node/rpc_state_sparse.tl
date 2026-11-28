@@ -2,7 +2,7 @@
 // state is known only for what the last block's prestate (A / S lines) and
 // writes hold; anything else would read as empty, so the RPC answers
 // "state unavailable" for it instead.
-fn rpc_acct_known(a20: u64) -> u64 {
+@span(a20, 20) fn rpc_acct_known(a20: u64) -> u64 {
     sv_init();
     return sv_find(a20) != SV_NONE;
 }
@@ -26,14 +26,14 @@ var ws_more_n: u64;           // M lines read
 fn witness_more(p: u64, n: u64) -> u64 {
     ws_init();
     wt_add(p, n);
-    ws_more_n = ws_more_n + 1;
+    ws_more_n = wadd(ws_more_n, 1);
     return 0;
 }
 
-fn rpc_slot_known(a20: u64, k32: u64) -> u64 {
+@span(a20, 20, k32, 32) fn rpc_slot_known(a20: u64, k32: u64) -> u64 {
     sv_init();
     let a = sv_find(a20);
-    if a == SV_NONE {
+    if a == SV_NONE || a >= SV_MAXA {
         return 0;
     }
     if ss_find(a, k32) != SV_NONE {
@@ -41,4 +41,3 @@ fn rpc_slot_known(a20: u64, k32: u64) -> u64 {
     }
     return sv_wiped[a];
 }
-@legacy;

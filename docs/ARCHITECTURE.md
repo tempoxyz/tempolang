@@ -1752,7 +1752,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 82.1% of src-tl function lines.
 
-Ratchet: legacy files <= 132 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 131 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 81.7% when crypto/secp256k1_jit.tl and its drivers secp256k1_jit_check.tl, ecrecover_bench.tl and ecrecover_batch_bench.tl dropped @legacy (285,401 of 349,099 function lines, 81.75%). Raised to 47.0% when Validator Config V2's deactivateValidator became
 generated (164,791 of 350,494 function lines, 47.02%). Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
