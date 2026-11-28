@@ -115,6 +115,18 @@ priv var sx_sidx_at: u64;     // sx_sn at which sx_sidx_due next checks the whol
 // since the push and the reset are the heads' only writes, so
 // sx_sidx_check walks the heads below it only.
 @range(65536) priv var sx_shmax: u64;
+// The tables' generation (tl0c/gens.tl, docs/HILLCLIMB.md "Implemented:
+// gens"): an account's slot and a storage entry's index, once made, stay
+// what lookups find until sx_reset drops them all. Only sx_reset (the
+// ender, which bumps sx_gen), sx_init (which makes the tables), sx_slot and
+// sx_slookup (which add accounts and entries, never moving one) and helpers
+// only they call write the account and entry indexes and their hash tables
+// (151); sx_sto's rows are read by Sx's pure lookups (their account and key
+// fields are written only by sx_slookup, as it makes the entry). An SxEnt
+// is an entry index of a generation: one read past a call that may reach
+// sx_reset is 154, one kept outside a @cache(Sx) 155.
+gen Sx ends by sx_reset counter sx_gen grows by sx_init, sx_slot, sx_slookup protects sx_n, sx_sn, sx_shead, sx_snext, sx_shmax, sx_aslot, sx_ahash, sx_shash, sx_addr, sx_ah_set, sx_sh_set reads sx_sto;
+unit SxEnt@Sx;
 
 fn sx_init() -> u64 {
     if sx_inited == 1 {

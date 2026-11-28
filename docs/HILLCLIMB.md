@@ -948,3 +948,168 @@ check and 437 s facts.
   and nonce.tl's golden flag as an order point).
 - Externs are taken as functions of their keys (depth from their keys, no
   class); see the permit caveat above.
+
+## Implemented: gens
+
+Status: sections 3.4 and 3.5 (first move 3) in tl0c, on branch
+hillclimb/gens: generations, @pure_in functions, generation-indexed values,
+@cache globals, binding-time stages and per-generation memos, applied to
+exec/state.tl's entry tables and node/handler_ft.tl's entry cache. The
+checks live in src-tl/tl0c/gens.tl (with hooks in units.tl, parse.tl,
+safety.tl and gen.tl); the compiler's own sources use none of the new
+syntax, so the committed seed still builds it (seed/FILES gains
+tl0c/gens.tl; the seed binary is to be regenerated).
+
+### Syntax
+
+    gen Sx ends by sx_reset counter sx_gen grows by sx_init, sx_slot, sx_slookup
+        protects sx_n, sx_sn, sx_shead, sx_snext, sx_shmax, sx_aslot, sx_ahash,
+                 sx_shash, sx_addr, sx_ah_set, sx_sh_set
+        reads sx_sto;                    (one line in exec/state.tl)
+    unit SxEnt@Sx;                       a value indexed by generation Sx
+    @pure_in(Sx) fn f(...) -> SxEnt      pure in the generation
+    @pure_in(Sx, keccak256) fn ...       and these helpers are trusted pure
+    @cache(Sx) var c: [SxEnt; 6];        a cache of the generation's values
+    @stage(chain) const K = ...;  @stage(block) var g: u64;
+    @stage(c0: block, return: block) fn f(c0: u64) -> u64
+                                          const < fork < chain < block < tx < dynamic
+
+A gen item names the ender, an optional counter (only the ender may write
+it), the growers (the other functions that may write the generation's data:
+they make the tables and add to them; they are the audit list, as @grant
+functions are for effects), the protected data (globals, and writer
+accessor functions: calling one is a write) and a read list (data pure
+functions may read whose writes are not checked).
+
+### Checks and error numbers (150-157, unused before)
+
+| error | rule |
+|---|---|
+| 150 | a malformed or unresolved gen, unit U@G, @pure_in or @cache (unknown generation, ender not a function, a protected name that is neither a global nor a function, a @cache over 64 words) |
+| 151 | a write of a generation's protected data outside its ender, its growers and helpers called only by them: an assignment to a protected global or element, a store64/store8 whose address derives from a protected pointer or array, a call to a protected writer, or passing such an address to a parameter the callee writes through (per-function summaries over the call graph); an assignment to the counter outside the ender |
+| 152 | a @pure_in(G) function with an effect: it may reach G's ender, assigns a global other than its scratch (a global only G's pure functions name), stores to memory not derived from that scratch, does I/O, or calls a function that is not @pure_in(G), not a listed helper and not quiet (no stores, no I/O but exit, transitively) |
+| 153 | a @pure_in(G) function, or a quiet function it calls, reads a mutable global that is not G's data, read list or scratch (a global no function assigns is immutable and allowed) |
+| 154 | a G-indexed value (a local or parameter of unit U@G) read after a call that may reach G's ender (call-graph reachability, by the calls earlier in the function's text, a loop whose body may reach it making it stale at entry, as 118 does for forks) without a new value since |
+| 155 | a G-indexed value stored into a global, a global array element or memory (store64/store8) that is not a @cache(G) |
+| 156 | a value of a stage flowing where an earlier stage is declared: an argument for a staged parameter, a store into a staged global, a return from a function with a declared result stage. A value's stage is the latest of what it names (literals and consts: const; staged globals and parameters; locals joined over their assignments; a call with a declared result stage: that stage); unstaged values are unknown and go anywhere, as plain u64 does for units |
+| 157 | a memoised function that loads through a parameter or declares a @span (its key would be a pointer, not the bytes), or a @pure_in function whose parameters are all staged at block or earlier but number more than three |
+
+Attribute syntax errors stay 60. check0 prints "gens: G generations, P
+pure, M memoised, C caches, S staged, N stage sites".
+
+### Memoisation (code generation)
+
+A @pure_in(G) function whose parameters are all staged at block or earlier
+(at most three: they arrive in rax, rcx, rdx) is memoised: its entry is a
+stub (gen.tl gen_func, gens.tl gn_emit_memo) that returns the kept result
+when it is non-zero and every argument register equals its slot, and
+otherwise calls the body and keeps its non-zero result and arguments. The
+slots are hidden words laid out first in the data (disp32 operands; a hit
+is one load, a test and one compare per argument). A result of 0 is never
+kept: in a generation that grows, "not found yet" is not stable, while a
+found entry is. The ender empties every memo and @cache of its generation
+as it returns (gn_emit_clear: one store per word; the ender is then never
+inlined). This is equivalent to keying the slots by the counter: only the
+ender ends a generation (151 makes sure nothing else writes its data or
+counter) and no pure function can reach the ender (152), so no counter load
+is needed on a hit. Programs with no memo and no cache compile byte for
+byte as before.
+
+### Applied to the node
+
+- exec/state.tl declares gen Sx and unit SxEnt@Sx. 151 over the validator
+  and follower builds found no other writer of the index tables: sx_ah_set
+  and sx_sh_set are called only by sx_slot, sx_slookup and sx_reset, and
+  sx_addr's rows are written only through sx_slot's sx_wcopy.
+- node/handler_ft.tl: the ring pointer (NonceManager slot 3) and the fee
+  manager's validator_tokens[coinbase] no longer have hand-kept slots.
+  hd_ftg_ring() and hd_ftg_vt(c0, c1, c2) (the coinbase's address word,
+  @stage block; the consts @stage chain) are @pure_in(Sx) find-only lookups
+  over the tables (sx_lookup's and sx_slookup's probes without the create,
+  through state.tl's own accessors, a private scratch and keccak256 as the
+  one helper), memoised by the compiler. On a miss (0) the lane calls
+  hd_ent as before.
+- The token-keyed slots (transaction stage, so not memoised) stay a hand
+  cache, but hd_ftc_e, hd_fts_e, the group flags and the fee lane's kept
+  entries (hd_ftf_eb, _ec, _ev, _ef) are @cache(Sx) SxEnt values: sx_reset
+  empties them, so the sx_gen stamps, hd_ftc_sync and the fork stamp are
+  gone, and an entry kept in any other global is 155.
+- A kept or memoised entry is taken with the hooks hd_ent's lookup of an
+  existing entry runs (hd_ftg_hit: tp_hit_acct, then sx_h_hit_slot's soft
+  load retry and px_touch), so the lookup alone is skipped. The design's
+  hd_ent cannot itself be @pure_in: it creates and loads entries on a miss
+  and runs those hooks on a hit, which is exactly what the purity check
+  rejects. The old comment's three-point argument is now: point 1 is 151,
+  point 2 is the memo's key (its arguments) plus the token check before each
+  hand-cache read, point 3 is gone (the hooks always run).
+
+What stays trusted: the growers only add (the audit list); sx_sto's
+account and key fields are written only by sx_slookup (the read list is not
+write-checked: other code writes the rows' values and flags); a helper on a
+@pure_in list (keccak256) is pure; a pure function writes the scratch bytes
+it reads; a value passed to an unannotated parameter or returned as plain
+leaves the checks, as units do; data reached through a pointer stored in
+memory is not tracked.
+
+### Tests
+
+- tests/gens (src-tl/tests/gens.run, run by scripts/test.sh's drivers
+  group): 17 reject programs, one per rule and form (60 a malformed
+  @stage; 150 an unknown generation; 151 a direct write and a write through a pointer helper;
+  152 an effect and an ender call; 153 a mutable read; 154 the stale-read
+  shape and its loop form; 155 a global and memory; 156 a parameter, a
+  global, a return and a staged call's result; 157 four arguments and a pointer key), and 5 ok
+  programs that scripts/test.sh also runs to exit 0 (ok_memo shows the memo
+  hit by a grower that breaks its contract, ok_cache the ender emptying
+  caches, ok_scratch a private scratch and helper, ok_fresh, ok_stage):
+  27 PASS (22 builds, 5 runs).
+- bugrev/ftc_entry_kept (docs/BUGS.md, "Planted generation bugs"): the fee
+  lane's kept balances[holder] entry put back in a plain global is 155 at
+  hd_fts_e = e + 1.
+- tests/gens/fuzz_memo.py: random programs over a grow-only table with
+  memoised lookups of 0 to 3 arguments (nested, in loops, across the ender)
+  and @cache stores, each built with the annotations and with them stripped
+  (the ender then clears the caches by hand): the exit checksums must
+  agree.
+- scripts/mutate.sh gains a gens area (gens.tl mutated; tests/gens builds,
+  runs and the fuzz).
+
+### Measured
+
+- Zero cost without memos: the compiler alone (1117e4e) builds the
+  validator, the follower and the offline builder byte for byte as the seed
+  does (sha256 10d7698d..., 5d945614..., 41fb177f...), and with exec/state.tl's
+  gen Sx and unit SxEnt@Sx (no memo, no cache) the validator and follower
+  are still those bytes. tlc builds itself to a fixed point (stage1 ==
+  stage2 == stage3); the analysis adds well under a second to the
+  validator's compile (phase timer: 0.4 s).
+- With the memos and caches: the validator is 7,373,605 bytes (7,377,661
+  before). Offline builder bench (scripts/node-build/bench.sh TXG=1
+  ACCOUNTS=1000 PER=48 FEED=4000 VALID=25 TASKSET=4, 48,000 transfers,
+  40,000 in blocks 2-11), under the shared lock on the Hand: whole-run
+  instructions:u 24,070.36M -> 24,061.64M (-8.7M, -0.036%, about -218 a
+  transaction; identical across 3 runs each); execution us/tx over blocks
+  2-11, interleaved: before 9.74, 10.50, 10.89 -> after 9.76, 10.28, 10.25
+  (noise: the Hand is shared). The first version, which always called both
+  hit hooks, cost +17.8M instructions (+444 a transaction); hd_ftg_hit now
+  calls a hook only when its own first test would not return at once.
+  The chains the two builders print are identical (CHECK runs).
+- tests/node/ft/run.sh (the lanes' blocks imported by an HD_FT=0
+  validator, three mixes: all_ok=1; difffuzz 6 seeds, 78 blocks, every
+  mode including TL_PARX: 0 divergences), tests/node/run.sh (node vectors:
+  4753 lines match), tests/node/check0 (validator and follower: 0
+  violations), bugrev/ftc_entry_kept and bugrev/table pass;
+  scripts/scorecard.sh --check is ok.
+- tests/gens/fuzz_memo.py: 0 differences over 90 programs (seed 1: 60, seed 2: 30).
+  Hand mutants of the memo code it kills: no ender clear of memos (9 of 40
+  differ), of caches (5 of 40), a wrong argument slot (2 of 40);
+  equivalent ones it cannot: keeping a 0 result (0 is the empty marker)
+  and dropping the alignment push (no tl0 code relies on stack alignment).
+- scripts/mutate.sh run gens 24 1: 21 mutants of gens.tl built, 15 killed
+  at first; of the 6 survivors, a deleted result-stage join (gn_estage)
+  was a test gap, now reject_stage_call (killed on a rerun of those
+  sites); the other 5 are equivalent (a loop bound one off at 64 or 256
+  iterations, a scan one token past a body's brace, an ignored return
+  value, and gn_attr's early check of "@stage()", which gn_fstage_of and
+  gn_stage1 also refuse with 60, now pinned by reject_attr_malformed).
+  tests/gens: 17 reject and 5 ok programs.
