@@ -492,7 +492,16 @@ Each lands with a bugrev case or a box A/B, as the repository's rules ask.
 Status: implemented on branch hillclimb/aara (section 3.3's resource types for
 tl-ledger, over storage). `tlc cost` prints, after check.tl's worst-path line,
 each op's cost vector as a linear function of its list and walk sizes, and
-`tlc cost` and `tlc check` refuse a stated vector clause below it. The code
+`tlc cost` and `tlc check` refuse a stated vector clause below it. The
+line prints each resource's form as a clause states it, every size term
+as `K * len(name)`:
+
+    examples/precompiles/tip403_registry.tl: op `create_policy_with_accounts`: sload 6 + 1 * len(accounts), sstore 5 + 1 * len(accounts), keccak 2 + 2 * len(accounts), log 2 + 1 * len(accounts) (worst path)
+
+(the constant always, a size's term only when its coefficient is not 0;
+an op whose logs a host emits prints `log N + host`). E173 prints the
+stated and the inferred forms the same way, with the witness size as
+`len(name) = N`. The code
 is [src-tl/aara.tl](../src-tl/aara.tl) (checked by default: 54 functions,
 523 trap sites, all proven, none `@trusted`), called from tlc.tl's cost and
 check commands; it changes no code generation.
@@ -604,12 +613,12 @@ suffices: tl-ledger loops are at an op's top level and never nest
 ### Measured
 
 - examples/precompiles/tip403_registry.tl now states its loops' costs:
-  create_policy_with_accounts `sload 6 + 1*|accounts|, sstore 5 +
-  1*|accounts|, keccak 2 + 2*|accounts|, log 2 + 1*|accounts|` (check.tl's
-  line said 11 storage operations, without the loops), and
-  migrate_transfer_policy_ids `sload 3*|tokens|, sstore 1 + 4*|tokens|,
-  keccak 5*|tokens|`; the DEX's get_tick_level walk prints `sload 5 +
-  14*|v|`.
+  create_policy_with_accounts `sload 6 + 1 * len(accounts), sstore 5 +
+  1 * len(accounts), keccak 2 + 2 * len(accounts), log 2 + 1 *
+  len(accounts)` (check.tl's line said 11 storage operations, without the
+  loops), and migrate_transfer_policy_ids `sload 0 + 3 * len(tokens),
+  sstore 1 + 4 * len(tokens), keccak 0 + 5 * len(tokens)`; the DEX's
+  get_tick_level walk prints `sload 5 + 14 * len(v)`.
 - No code changes: gen0 regenerates all 18 committed src-tl/node/pc_lg_*.tl
   modules byte for byte from the edited parse.tl and the annotated
   tip403_registry.tl; the compiler reaches a fixed point (stage1 == stage2

@@ -192,8 +192,8 @@ def parse_bounds(out):
             for w in words[1:]:
                 if w == "host":
                     continue
-                k, s = w.split("*")
-                terms[s.strip("|")] = int(k)
+                k, s = w.split(" * ")
+                terms[s[len("len("):-1]] = int(k)
             b[rname] = (int(c), terms)
         res[m.group(1)] = b
     return res

@@ -119,7 +119,7 @@ var aa_cert: u64;
 // Errors reported (tlc cost's and tlc check's exit status).
 var aa_nerr: u64;
 
-var aa_txt: [u8; AA_TXT] = "sload\0sstore\0keccak\0log\0ops\0: op \0: \0 (worst path)\0 + \0*|\0|\0, \0:\0: error[cost]: E\0 a malformed cost clause: expected 'RESOURCE N [+ K * len(X)] ..' at '\0 an unknown resource '\0' (sload, sstore, keccak, log or ops)\0 len(\0) does not name a sized list or walk of the op\0 states \0, below the inferred \0 at \0 = \0 large\0 states a resource twice: \0 states its log bound, but a host emits its logs\0 the cost analysis's limit (tables or nesting)\0 the inferred ops are below check.tl's worst path \0 (an AARA bug)\0 the solution fails its certificate check (an AARA bug)\0 + host\0; the checker's worst feasible path does \0; not certified least (\0 variables)\0each\0when\0event\0emit\0len\0list\0facts\0";
+var aa_txt: [u8; AA_TXT] = "sload\0sstore\0keccak\0log\0ops\0: op \0: \0 (worst path)\0 + \0len(\0)\0, \0:\0: error[cost]: E\0 a malformed cost clause: expected 'RESOURCE N [+ K * len(X)] ..' at '\0 an unknown resource '\0' (sload, sstore, keccak, log or ops)\0 len(\0) does not name a sized list or walk of the op\0 states \0, below the inferred \0 at \0 = \0 large\0 states a resource twice: \0 states its log bound, but a host emits its logs\0 the cost analysis's limit (tables or nesting)\0 the inferred ops are below check.tl's worst path \0 (an AARA bug)\0 the solution fails its certificate check (an AARA bug)\0 + host\0; the checker's worst feasible path does \0; not certified least (\0 variables)\0each\0when\0event\0emit\0len\0list\0facts\0";
 
 // The offset of the n-th string of aa_txt and its length, into aa_so/aa_sl.
 var aa_so: u64;
@@ -1108,27 +1108,15 @@ var aa_err: u64;
 
 // ---- printing ----
 
-// "RES C + K*|x| .." of lin.tl's form f for resource k.
+// "RES C + K * len(x) .." of lin.tl's form f for resource k (the form
+// as a clause states it).
 @total fn aa_put_form(f: u64, k: u64) -> u64 {
     if f >= LN_NF {
         fail(K_LIMIT, 0);
     }
     aa_s(k);
     put(' ');
-    put_num(ln_c[f]);
-    let i = 0;
-    while i < aa_ns && i < AA_MAXS fuel AA_MAXS {
-        let c = ln_k[f * LN_NS + i];
-        if c != 0 {
-            aa_s(8);
-            put_num(c);
-            aa_s(9);
-            put_src(aa_ss[i], aa_se[i]);
-            aa_s(10);
-        }
-        i = i + 1;
-    }
-    return 0;
+    return ln_put(f, 1);
 }
 
 // The inferred bound for resource k.
@@ -1396,9 +1384,9 @@ fn aa_fm_clause(k: u64) -> u64 {
                 aa_s(11);
             }
             first = 0;
-            put('|');
+            aa_s(9);
             put_src(aa_ss[i], aa_se[i]);
-            put('|');
+            aa_s(10);
             if aa_sn[i] < AA_INF {
                 aa_s(22);
                 put_num(aa_sn[i]);

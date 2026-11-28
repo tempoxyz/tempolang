@@ -23,7 +23,7 @@ for path in sys.argv[1:]:
         ops += 1
         name = m.group(2)
         sl, ss = int(m.group(3)), int(m.group(5))
-        if "*|" in m.group(4) + m.group(6) or "*|" in line:
+        if " * len(" in line:
             loops += 1
             continue
         rd, wr, inc = chk[name]
