@@ -9107,11 +9107,56 @@ on its own:
 4. tlc loses gen and dst; gen.tl, drivers/gen.tl and the gen-only x86.tl
    helpers are deleted with the gen goldens. Gate: every group; the follower
    and validator ELFs byte-identical (tl0c is untouched).
-5. tv.tl retires with gen.tl: its lifter reads gen.tl's x86 and does not
-   apply to tl0c's output. Principle 4 then rests on the gen0 DST and module
-   mutants against the interpreter, the oracle against the Rust reference and
-   tl0c's bootstrap fixed point; a validator at the tl0 level is the open
-   item that would restore per-program validation.
+5. tv.tl retires with gen.tl: its lifter reads gen.tl's x86 (add/adc limb
+   chains, xor/or equality chains over rdi[] cell pointers) and does not
+   apply to tl0c's output, which is general compiled tl0. Its replacement
+   validates gen0's output one level up, before tl0c, where the code is
+   still small and regular:
+
+   **tv0** (src-tl/tv0.tl, scripts/tv0.sh, test group tv): for every op of
+   a program gen0 accepts, the op's function in the module (prefix g0m) is
+   checked against interp.tl's semantics of the op's body, with no trust in
+   gen0's internals. It reads only the module text and the program:
+   - The module's op functions use a closed subset of tl0: let and
+     assignment of u64 locals (c, loop counters), the workspace w from
+     g0m_ws() and the argument block a, word ops of node/pc_lg.tl over
+     32-byte words at w + k and a + 32 i (lr_set, lr_cmp, lr_add, lr_sub,
+     lr_mul, lr_div, lr_bool and the rest of the pc_lg/word.tl table, each
+     with a stated meaning on u256), g0m_get/g0m_put cell calls, if/else,
+     while with fuel, return 0, return K (an error index) and return
+     LR_FAULT. tv0 parses that subset; anything else fails validation.
+   - Method: tv.tl's, moved up a level. Both sides run symbolically over
+     hash-consed u256 terms (arguments, a cell's initial value per (state,
+     key terms), constants, +, -, *, /, %, comparisons, overflow
+     predicates). Each module branch on a predicate forks the path; the
+     source op then runs symbolically under the same predicate values, and
+     every comparison or overflow check it makes must be one the module
+     path decided. For each alias case of the op's address parameters (set
+     partitions, as tv.tl), the two must agree on the outcome (ok, the
+     error index of errs.tl's numbering, LR_FAULT for interp's
+     overflow/underflow/division by zero) and, when ok, on the final value
+     of every cell written and on the order-independent set of writes; a
+     rollback op's revert leaves every cell unchanged. Loops: gen0's for
+     loops run with their fuel bound; paths are explored to a fixed budget
+     per op and an op over budget fails validation (listed, not skipped).
+   - Gate: every op of the 18 programs whose modules the node links
+     (src-tl/node/pc_lg_*.tl) and of the programs tv.tl covers today
+     validates; the oracle's 44 module mutants (tests/oracle/mutants.txt,
+     a flipped if in an op's function) are each refuted by tv0 with the
+     path that tells them apart; a planted gen0.tl edit per rule family
+     (scripts/test.sh mutants) is refuted.
+   - What stays trusted: tl0c's compilation of the module, as it is for
+     every tl0 program the node runs (its bootstrap fixed point, tests/tl0,
+     fuzz_tlc, and the gen0 DST and oracle that run the compiled module
+     against interp.tl and the Rust reference).
+
+   Decision: gen.tl and tv.tl are deleted together (step 4 with this step),
+   and Principle 4 says what holds until tv0 lands: compilation is checked
+   by running it (the gen0 DST against interp.tl on random programs and
+   states, the oracle against Tempo's Rust precompiles on recorded and live
+   sessions, module mutants that both must catch) rather than by per-op
+   validation; tv0 restores per-op validation at the tl0 level and is the
+   next item of this list.
 
 ## Oracle
 
