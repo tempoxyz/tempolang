@@ -1186,6 +1186,17 @@ if [ -f tests/node/tlnet/run.sh ] && case ",${GROUP:-}," in *,tlnet,*) true ;; *
       bad tlnet_pipe_spec "pipelined validator build: $(tail -n 3 "$T/tlnet_pipe_build.log" | tr '\n' ' ')"
     fi
     took tlnet_pipe_spec
+    # the same on the disk3 validator: its speculative child is
+    # node/state_disk3_kid.tl's forked reader on the parent, its root
+    # deferred to the take (node/state_disk3_fx.tl), so spec forks are above
+    # 0 there too (before it, disk3 built the speculative block on the
+    # validator's thread: forks 0)
+    if PIPE_PROPOSE=1 STATE_FILES=disk3 sh scripts/node-devnet/build-validator.sh "$TL0C" "$T/tlnet_pipe3" > "$T/tlnet_pipe3_build.log" 2>&1; then
+      if TLNET_BIN=$T/tlnet_pipe3 VAL_STATE=disk3 sh tests/node/tlnet/pipe_spec.sh "$TL0C" > "$T/tlnet_pipe3.log" 2>&1; then ok "tlnet_pipe_spec_disk3 ($(grep -c ': ok$' "$T/tlnet_pipe3.log") checks; $(grep -o 'spec built/used [0-9]*/[0-9]*, spec forks [0-9]*' "$T/tlnet_pipe3.log"))"; else bad tlnet_pipe_spec_disk3 "$(grep FAIL "$T/tlnet_pipe3.log" | head -n 3 | tr '\n' ' ')"; fi
+    else
+      bad tlnet_pipe_spec_disk3 "pipelined disk3 validator build: $(tail -n 3 "$T/tlnet_pipe3_build.log" | tr '\n' ' ')"
+    fi
+    took tlnet_pipe_spec_disk3
     # tests/node/tlnet/verify_net.sh: the five on the disk3 validator with
     # TL_PAR workers (TL_PAR=4), gossip on, each fed its own key: they
     # agree, include every transfer, verify every proposal, and disk3 forks

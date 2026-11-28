@@ -2698,6 +2698,7 @@ fn pr_select(ts_ms: u64, view: View) -> u64 {
 // (on the full state from the deepest one kept as an overlay: node/voter.tl
 // vt_at).
 @total fn pr_reapply(n: u64) -> u64 {
+    if pr_fx_kid == 1 && if_par_veto != 0 { return ovl_kid_at(n); }   // disk3's build child stands at its parent
     return vt_at(n, 0, 0);
 }
 
@@ -3678,6 +3679,7 @@ fn pr_fx_reap(st: u64) -> u64 {
         imp_wm_done1(pr_fx_pid[0]);                // its warm build's workers stop
         let c = pr_fx_unpark(0);
         if c != 0 { if st < 2 || pr_fx_zfree() == 0 { pr_fx_end(c); } else { pr_fx_zpark(c); } }
+        ovl_kid_gone();                            // disk3: it reads no more, its reader slot freed
     }
     return 0;
 }
@@ -3768,6 +3770,7 @@ fn pr_fx_reap(st: u64) -> u64 {
     nd_prefault(mem_sl(h, PR_FX_SZ, 0, PR_FX_HDR), PR_FX_HDR, 0);
     nd_prefault(mem_sl(h, PR_FX_SZ, PR_FX_HDR, eb), eb, 0);
     nd_prefault(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, ee), ee, 0);
+    if if_par_veto != 0 { return ovl_kid_child(h, parent, view, ts_ms); }   // disk3: a forked reader, its root deferred
     let st = 3;
     let pb = imp_px_blocks;
     let pp = imp_px_rep;
@@ -3833,7 +3836,8 @@ fn pr_fx_reap(st: u64) -> u64 {
 // the fork failed.
 @span(parent, 32) fn pr_fx_spawn(parent: u64, view: View, ts_ms: Millis) -> FxLive {
     pr_ppid = nd_getpid();
-    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    let pid = 0;
+    if if_par_veto != 0 { pid = ovl_kid_fork(parent); } else { pid = syscall6(57, 0, 0, 0, 0, 0, 0); }   // disk3 forks it armed on parent (node/state_disk3_fx.tl)
     if pid == 0 { ly_child(); pr_fx_child(parent, view, ts_ms, imp_pdeath_lfd(pr_ppid)); }
     if pid > 18446744073709547520 { return 0; }
     return pid;
@@ -3841,14 +3845,16 @@ fn pr_fx_reap(st: u64) -> u64 {
 
 // Starts the child building the block this validator would propose at
 // view on parent (the glue set the consensus context): 1 started; else
-// the build runs here (pr_sp_build). A backend whose state only this
-// process may read builds here too: disk3's record table has one writer
-// (node/state_disk3.tl sb_store_load sets if_par_veto), so a build child
-// halted (exit 92) at its first state read, at every view.
+// the build runs here (pr_sp_build). The backend forks it (ovl_kid_fork):
+// disk3's record table has one writer (node/state_disk3.tl sb_store_load
+// sets if_par_veto), so its child is node/state_disk3_kid.tl's forked
+// reader on P, armed before the fork, and builds with its state root
+// deferred; the take roots its write set here (node/state_disk3_fx.tl).
+// An arm it refuses (or a backend with no child) builds here.
 @span(parent, 32) fn pr_fork(parent: u64, view: View, ts_ms: Millis) -> u64 {
     pr_fx_reap(0); pr_fx_ps = 0;                    // a new child: no deferred load of the last one's block
     pr_sp_ok = 0;
-    if ovl_on() == 0 || vt_self_check != 0 || if_par_veto != 0 || if_root_here != 0 {
+    if ovl_on() == 0 || vt_self_check != 0 || if_root_here != 0 {
         return pr_sp_build(parent, view, ts_ms);
     }
     if pr_fx == 0 {
@@ -3976,6 +3982,7 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
     imp_px_blocks = wadd(imp_px_blocks, load64(h + 168));    // the child's TL_PAR counts
     imp_px_rep = wadd(imp_px_rep, load64(h + 176));
     imp_px_run = wadd(imp_px_run, load64(h + 184));
+    if if_par_veto != 0 && ovl_kid_take(h, parent) == 0 { vt_n_spec_lost = wadd(vt_n_spec_lost, 1); return 0; }   // disk3: rooted here
     let dig = h + 136;
     let s = pr_fx_keep(dig, parent);
     if s >= VT_N || mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 0 {
