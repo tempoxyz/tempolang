@@ -1,6 +1,6 @@
 # ENGINE: a tempolang node for 100k+ TPS on bloated state
 
-Status: v1 (2026-11-26), design, cost model and M0 microbenchmarks (section 8, measured on m4-metal-large at 4f98d366, N=3; raw report docs/engine/microbench.md, scripts in scripts/engine/). Numbers marked *(est.)* are estimates that the M0 microbenchmarks replace; every other number cites where it was measured. Lead thread: the clean-slate engine swarm. Results only count from bench boxes (m4-metal-large, EPYC 9254, PM9A3 NVMe), never dev-georgios.
+Status: v1 (2026-11-26), design, cost model and M0 microbenchmarks (section 8, measured on m4-metal-large at 4f98d366, N=3; raw report docs/engine/microbench.md, scripts in scripts/engine/). Numbers marked *(est.)* are estimates that the M0 microbenchmarks replace; every other number cites where it was measured. Results only count from bench boxes (m4-metal-large, EPYC 9254, PM9A3 NVMe), never dev-georgios.
 
 ## 1. The target, in µs
 

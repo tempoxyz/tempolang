@@ -1,4 +1,4 @@
-# Handoff from the disk2 swarm lead (thread 8d060f72, Nov 23-25)
+# Handoff from the disk2 swarm lead (Nov 23-25)
 
 Numbers on dev-georgios (Zen 5 5.1 GHz) do not count; bench boxes run disk2 ~0.70-0.75x of it.
 
@@ -19,4 +19,4 @@ Failed/parked:
 - 300 ms cadence, speculative builds, TL_WBTX, classification from admission, receipts root cuts: no win.
 - Hazards: perf -g halves disk2's rate (profile by /proc sampling); dev-georgios shared.
 
-Builder threads: v2-core a0031ded, M2 df08c461, M3 d73efb6b, uring 703f2c5c, intake e8508514, build-path 685a66a2. AWS networked run: scripts/netbench/aws.sh on main (~$40-60, decision pending with Georgios).
+AWS networked run: scripts/netbench/aws.sh on main (~$40-60).

@@ -526,7 +526,7 @@ Left, in order of size:
 
 ## 11. Bench-box verdict: parallel building is dropped (Nov 27)
 
-Measured on m4-metal-large eng-w5-40ba (EPYC 9254, performance governor), the in-memory builder bench (scripts/node-build/bench.sh's nb), 48,000 0x76 transfers on expiring nonces and txgen's tip20 shape (TXG=1), 4,000 a block, blocks 2-11, execution minus roots, 5 interleaved rounds. This box runs about 1.56x slower than eng-w5-1c26 (main 43ccb6ef: 6.26 here against 4.00 there, the same input), so only same-box ratios count.
+Measured on m4-metal-large a bench box (EPYC 9254, performance governor), the in-memory builder bench (scripts/node-build/bench.sh's nb), 48,000 0x76 transfers on expiring nonces and txgen's tip20 shape (TXG=1), 4,000 a block, blocks 2-11, execution minus roots, 5 interleaved rounds. This box runs about 1.56x slower than a bench box (main 43ccb6ef: 6.26 here against 4.00 there, the same input), so only same-box ratios count.
 
 | build | expiring input | TXG=1 |
 |---|---|---|

@@ -1,7 +1,7 @@
 # Engine cost model: hardware microbenchmarks on the bench box
 
 Agent 4 (engine swarm), 2026-11-26.
-**Every number below was measured by me on one bench box**, `pyramid-prd-eng-microbench-41cb`
+**Every number below was measured by me on one bench box**, a bench box
 (boxctl m4-metal-large, FRA2, created 08:31Z, destroyed 09:27Z), unless marked *cited* or *estimate*.
 tempolang code: `tempoxyz/tempolang` main **4f98d3668e0d** (worktree `~/wt/microbench`), binaries built on the
 hosted Hand with the committed seed (`seed/tlc`, static ELFs) and copied to the box.
@@ -295,7 +295,7 @@ of front CPU per tx would be 6 cores, so the intake path needs its own budget.
 
 ## 6. RPC intake decode
 
-### Bench box (m4-metal-large pyramid-prd-eng-w4intake-0a57, EPYC 9254, CPU 4, idle box, N=3 invocations)
+### Bench box (m4-metal-large a bench box, EPYC 9254, CPU 4, idle box, N=3 invocations)
 
 **This box ran at 2.5 GHz** (cpufreq showed 2,500 MHz under load with schedutil and performance alike): the same
 `ecrecover_batch_bench jit` gave 47.2 µs one at a time and 11.9-12.8 µs batched here against 28.3 and 7.1-7.2 on the M0 box,

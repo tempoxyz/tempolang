@@ -77,11 +77,11 @@ poll loop and the intake pump, on no budgeted function yet.
 **Ratchets** are the worst arm's median times 1.2, rounded up (attach.wait: 0.5, since its median is 0 and a
 median over 0 means most blocks waited on r3). The arms, all bench-box m4-metal-large EPYC 9254 runs:
 
-- build bench: docs/REAL_STATE.md "Pipelined disk3", box eng-w3-253d, main e32d73e0, the three d3pp runs (older
+- build bench: docs/REAL_STATE.md "Pipelined disk3", box a bench box, main e32d73e0, the three d3pp runs (older
   lines: PP without sel_us/exe_us, F without fin_us, so post, done, glue and finalize have no data there; select
   and execute fall back to P s= and x= ms). Its selection is the slowest: the build bench's pool holds ~40,000
   entries, and the lane merge walks them.
-- load: docs/REAL_STATE.md "Pipelined disk3 under load", box eng-w3-9171, main 04433a8f, the d3pp runs (no
+- load: docs/REAL_STATE.md "Pipelined disk3 under load", box a bench box, main 04433a8f, the d3pp runs (no
   cadence: few blocks reach 1,000 transactions).
 - load, cadence kept: the same section's d3pk test build, which main's pipeline now matches (db532afa keeps the
   node's cadence).
