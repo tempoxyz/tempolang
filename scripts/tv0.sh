@@ -29,7 +29,7 @@ OUT="${TL_TV0_OUT:-target/tv0}"
 JOBS="${JOBS:-2}"
 S=src-tl
 mkdir -p "$OUT/mod"
-GEN0="$S/rt.tl $S/sys.tl $S/u256.tl $S/num.tl $S/lex.tl $S/parse.tl $S/prover.tl $S/check.tl $S/x86.tl $S/flow.tl $S/errs.tl $S/lin.tl $S/aara.tl $S/costw.tl $S/gen0.tl $S/drivers/gen0.tl"
+GEN0="$S/rt.tl $S/sys.tl $S/u256.tl $S/num.tl $S/lex.tl $S/parse.tl $S/prover.tl $S/check.tl $S/flow.tl $S/errs.tl $S/gen0.tl $S/drivers/gen0.tl"
 TV0="$S/rt.tl $S/sys.tl $S/u256.tl $S/lex.tl $S/parse.tl $S/tv0.tl $S/drivers/tv0.tl"
 # shellcheck disable=SC2086
 gkey=$(cat $GEN0 | sha256sum | cut -c1-16)

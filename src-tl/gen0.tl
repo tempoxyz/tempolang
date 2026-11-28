@@ -3,7 +3,7 @@
 // same parse.tl, check.tl and flow.tl as tlc check) and only when every
 // obligation holds prints the module this file emits, so the code the node
 // links is the program the checker proved. Built after rt.tl sys.tl u256.tl
-// num.tl lex.tl parse.tl prover.tl check.tl x86.tl flow.tl errs.tl (errs.tl's
+// num.tl lex.tl parse.tl prover.tl check.tl flow.tl errs.tl (errs.tl's
 // g_errors numbers the errors as the native backend does), then lin.tl
 // aara.tl costw.tl before this file (the cost flag's vectors and weights,
 // g0_cost_attr; off by default).
