@@ -1213,7 +1213,7 @@ fn tp_cd_len(k: u64) -> u64 {
 // both values and every amount below 2^192 no sum wraps and the outcome
 // is the same as running the tx on the committer's value.
 const PX_R_ACCT = 1;      // a20(24) status nonce balance(32) codehash(32) load_failed live_empty hint
-const PX_R_SLOT = 2;      // entry a20(24) slot(32) status value(32) additive need(32); additive 3: packed, need = least high half, most low half; 5: capped, need = most; then hint
+const PX_R_SLOT = 2;      // entry (additive after px_end) a20(24) slot(32) status value(32) additive need(32); additive 3: packed, need = least high half, most low half; 5: capped, need = most; then hint
 const PX_R_EXISTS = 3;    // a20(24) answer
 const PX_R_HASST = 4;     // a20(24) answer
 const PX_R_CC = 5;        // a20(24) status commitment(32)
@@ -1369,6 +1369,10 @@ fn px_end() -> u64 {
                     span_st64(a, 19, 14, 1);
                 }
             }
+            // word 1 (the entry index, not read past here) takes the
+            // marking too, so a reader of the kind word finds the
+            // delta-window flag on the same line (exec_par_commit1)
+            span_st64(a, 19, 1, span_ld64(a, 19, 14));
         }
         p = tp_add(p, px_oplen_at(p));
         j = j + 1;
