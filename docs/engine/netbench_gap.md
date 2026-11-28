@@ -1,0 +1,104 @@
+# The networked gap: disk3 vs Rust tempo on AWS
+
+W2, 2026-11-28. Question (lead, top priority): on the AWS 4-validator matrix
+(docs/REAL_STATE.md, "Networked: AWS 4 validators") disk3 at 5a44c733
+included 12,881 tx/s against Rust 1.19.0's 14,284, though one disk3 node
+on a bench box is 27% ahead. What caps each, and why is disk3 behind?
+Reproduce every number below with
+`python3 scripts/netbench/breakdown.py <gh run download dir>`.
+
+## Answer
+
+1. **The shared cap is txgen's closed loop, not the offered rate or the RPC.**
+   The workflow runs txgen with `--max-pending 50000`: the sender reserves
+   a slot per send and frees it only when it sees the transaction in a block
+   (tempoxyz/txgen crates/bench-core/src/sender.rs). Its sends per second
+   equal the block transaction counts exactly. So
+   **tx/s = 50,000 / (send -> observed inclusion)**: 3.95 s for disk3 and
+   3.78 s for Rust in r2. The 50k offered and the RPC's latency (1.2 vs 0.8
+   ms p50) do not set the result; inclusion latency does.
+2. **Rust is block-capacity bound.** Its builder stops at a time budget:
+   257 ms per block for 6,878 transactions (37 us/tx); newPayload verifies at
+   22 us/tx on every validator; a block every 531 ms. Every pool holds every
+   transaction (it gossips all), so inclusion is a FIFO queue: p50/p99
+   3.0/3.6 s.
+3. **disk3 was bound by transactions only one validator held.** Past
+   TL_GOSSIP_DEEP (binary default 16,384 pending) a validator stops
+   gossiping its own clients' transactions (node/val_rpc.tl vr_backlog), a
+   rule made for four validators sharing one box. On AWS it skipped 53% of
+   all transactions (596k of 1.12M; one validator gossiped 10% of its own).
+   Each leader built mostly from its own pool: 92 of 134 blocks came in
+   under the selection cap (8.3k vs a cap of 11.8k), and a pinned
+   transaction waited for its validator to lead again: inclusion p50/p90/p99
+   2.0/6.1/9.7 s. That tail filled txgen's window. Verifiers also had to
+   recover senders for the transactions they never received: verify 27-29
+   us/tx against the build's 22.
+4. **Always gossiping (TL_GOSSIP_DEEP=0) puts disk3 ahead of Rust: 15,782
+   and 15,428 tx/s vs 12,904 and 13,071 on the same hosts, in both phase
+   orders (+22%, +18%; mean of the two +20%)**, and above every Rust phase
+   of the matrix (12,987-14,387). It is now the harness default
+   (scripts/harness/tempo; a single node has no peers, so bench-box loads
+   are unchanged).
+
+## Runs
+
+| Run | Phase | Build | tx/s | Inclusion p50/p90/p99 (s) | tx/block | Interval p50 | Under cap | Not gossiped |
+|---|---|---|---|---|---|---|---|---|
+| r2 46116713033 | baseline-1 | disk3 5a44c733 | 12,652 | 2.0/6.1/9.7 | 8,347 | 634 ms | 92/134 | 53% |
+| r2 46116713033 | feature-1 | disk3 5a44c733 | 12,535 | 1.8/6.8/11.7 | 7,929 | 618 ms | 101/141 | 51% |
+| r2 46115136508 | baseline-1 | Rust 1.19.0 | 13,234 | 3.0/3.4/3.6 | 6,886 | 532 ms | - | 0 |
+| r2 46115136508 | feature-1 | Rust 1.19.0 | 12,987 | 3.2/3.4/3.7 | 6,621 | 539 ms | - | 0 |
+| A/B 46123986949 | baseline-1 | **B: + TL_GOSSIP_DEEP=0** | **15,782** | 1.9/2.5/3.0 | 11,964 | 785 ms | 31/117 | 0% |
+| A/B 46123986949 | feature-1 | A: main e025801f | 12,904 | 1.9/6.1/10.7 | 8,255 | 603 ms | 108/138 | 54% |
+| A/B 46123955563 | baseline-1 | A: main e025801f | 13,071 | 1.9/6.2/11.1 | 8,159 | 634 ms | 107/142 | 54% |
+| A/B 46123955563 | feature-1 | **B: + TL_GOSSIP_DEEP=0** | **15,428** | 1.9/2.6/3.4 | 11,298 | 775 ms | 29/122 | 0% |
+
+A and B are main e025801f with TL_VXLOG=1 (the "node: vx" verify lines);
+B adds TL_GOSSIP_DEEP=0 (branches wip/w2-nb-a, wip/w2-nb-b). Same setup as
+the matrix: 4 x c6id.8xlarge in us-east-1, bloat 10 GiB, txgen tip20 at
+50,000 offered for 90 s, 1,000 senders, max-concurrent-requests 2,000, T13.
+Each run's two phases share the hosts; the second run swaps the order.
+
+## Per block
+
+Block interval against the previous block's size (interval[n] = a + b x
+txs[n-1], r about 0.9):
+
+| | a (ms) | b (us/tx) | Build | Next leader: arrival -> its build | Verify (vx) | Arrival -> verdict |
+|---|---|---|---|---|---|---|
+| Rust (r2) | 266 | 38.4 | 257 ms, 37 us/tx | - | 22 us/tx | - |
+| disk3 r2 | 180 | 58.1 | 223 ms (select 29, execute 155, merge 24, roots 17, seal 27) | 404 ms = 144 + 32 us/tx | - | - |
+| disk3 A | 203 | 53.7 | 219 ms | 394 ms | 225 ms, 27.2 us/tx | 394 ms |
+| disk3 B | 284 | 40.2 | 310 ms (select 50, execute 205) | 417 ms = 123 + 24 us/tx | 227 ms, 18.9 us/tx | 408 ms |
+| disk3 A (run 2) | 179 | 56.0 | 214 ms | 389 ms = 139 + 31 us/tx | 219 ms, 26.9 us/tx | 387 ms |
+| disk3 B (run 2) | 311 | 37.1 | 293 ms (select 47, execute 194) | 399 ms = 159 + 21 us/tx | 210 ms, 18.6 us/tx | 389 ms |
+
+- disk3's fixed cost per block is lower than Rust's; its cost per
+  transaction was higher, mostly on the peers. Always gossiping cut it from
+  54-58 to 37-40 us/tx, Rust's 37-38.
+- Of the next leader's ~410 ms from a block's arrival to its own build,
+  ~10 ms is votes: it builds about 9 ms after its verdict. The verdict comes
+  ~400 ms after arrival while the block's execution (vx us) is ~226 ms, so
+  ~180 ms per block is spent before or around verification on the peer's
+  main loop. That share and verify-before-vote ordering are W3's next work
+  (thread bea19691), with forwarding transactions to the next leader instead
+  of gossiping to all.
+- With every pool full, blocks reach the selection cap (about 12k, the 300 ms
+  build budget VG_BUILD_MS) in 86 of 117 and 93 of 122 blocks: disk3 is now
+  capacity-bound like Rust. The interval model's asymptote is 24.9-26.9k tx/s.
+- Selection now drops many transactions already included by another
+  leader (the "expired" counter, mostly pr_seen replays: 250-395k per
+  validator per phase); select grew from 28-29 to 47-50 ms per block. Dropping a
+  block's transactions from every pool at commit would take that off the
+  critical path.
+
+## Next
+
+- A fresh 3-round matrix against Rust with the new default and
+  `SEND_ARGS="--max-pending 0"` (aws.sh, f0638523), so neither arm is
+  capped by txgen's window; there the gain shows as capacity (full blocks,
+  cheaper verify) rather than latency. Spend on the lead's OK.
+- W3: the ~180 ms per block between a peer block's arrival and its verdict
+  beyond execution; next-leader forwarding.
+- W2/W4: drop committed transactions from the pools at commit, not in
+  selection.
