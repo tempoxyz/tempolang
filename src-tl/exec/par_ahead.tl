@@ -1918,8 +1918,11 @@ fn pax_apply(lb: u64, off: u64, n: u64) -> u64 {
 
 // The log entry at lb + off: its hint (the committer's state record of the
 // key, store/state.tl) prefetched so pax_apply1's write finds it in cache:
-// its length. Entries this far ahead of the one applied are.
-const PAX_PFB = 1024;
+// its length. Entries this far ahead of the one applied are: ceil(TZ_DRAM_LAT
+// / body) entries (tl0c/target_zen4.tl: 290 cycles; pax_apply1 about 400
+// cycles an entry, a state write) of up to 128 bytes, 256 bytes. Was 1024
+// (hand-tuned); wip A/B.
+const PAX_PFB = 256;
 fn pax_pf1(lb: u64, off: u64) -> u64 {
     let e = pax_lg_ent(lb + off, 16);
     let k = span_ld64(e, 2, 0);
