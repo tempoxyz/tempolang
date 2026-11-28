@@ -39,7 +39,7 @@ def function(source, name):
 
 def check_registration(source):
     body = function(source, "imp_px_exec")
-    call = "imp_po_push(imp_pa_g+k);"
+    call = "imp_po_push(wadd(imp_pa_g,k));"
     registration = "letst=imp_px_state(h);ifimp_px_on==2&&st==0{" + call + "}"
     need(body.count(call) == 1, "fallback must register exactly once")
     need(registration in body, "register the cached pending state after every wait-loop exit")
@@ -84,7 +84,7 @@ def main():
     need("elseifs==2{" in resolve and "imp_po_taint(o-1);" in resolve,
          "a late no-record write must taint its worker")
     # Guard self-tests are deliberately lexical, not behavioral simulations.
-    call = "imp_po_push(imp_pa_g + k);"
+    call = "imp_po_push(wadd(imp_pa_g, k));"
     need(source.count(call) == 1, "expected the reviewed call spelling")
     need(rejected(source.replace(call, "", 1)), "guard accepted missing registration")
     old = source.replace(call, "", 1).replace(

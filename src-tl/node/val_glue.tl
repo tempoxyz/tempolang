@@ -653,14 +653,17 @@ fn vg_tr_init() -> u64 {
         }
         syscall6(3, fd, 0, 0, 0, 0, 0);
     }
-    let t = vgl_imp_px_getenv(b, n, bufaddr(vg_tr_k), 9, 0);
+    if n > cap {
+        n = cap;
+    }
+    let t = imp_px_getenv(b, n, bufaddr(vg_tr_k), 9, 0);
     if t > 8 {
         t = 8;
     }
     mp_tr = t;
     vd_tr = t;
-    vd_es_on = vgl_imp_px_getenv(b, n, bufaddr(vd_es_k), 6, 1);
-    vd_rx3_on = vgl_imp_px_getenv(b, n, bufaddr(vd_rx3_k), 7, 0);
+    vd_es_on = imp_px_getenv(b, n, bufaddr(vd_es_k), 6, 1);
+    vd_rx3_on = imp_px_getenv(b, n, bufaddr(vd_rx3_k), 7, 0);
     return 0;
 }
 
@@ -1490,7 +1493,7 @@ fn node_start(gen: u64) -> u64 {
             flush();
         } else if tag == 'B' {
             if inited == 0 {
-                vgl_imp_init(chain);
+                imp_init(chain);
                 vt_init();
                 vpx_init();
                 nfin_chain = chain;
@@ -1507,7 +1510,7 @@ fn node_start(gen: u64) -> u64 {
             vg_rpc_anchor();
         } else if tag == 'E' {
             if inited == 0 {
-                vgl_imp_init(chain);
+                imp_init(chain);
                 vt_init();
                 vpx_init();
                 nfin_chain = chain;
@@ -5664,8 +5667,6 @@ fn node_sync(tip: u64, now: u64) -> u64 {
     st_cp32(out32, r);
     return 1;
 }
-@trusted("node/import.tl's imp_init (@legacy, not checked yet)") fn vgl_imp_init(chain: u64) -> u64 { return imp_init(chain); }
-@trusted("node/import.tl's imp_px_getenv (@legacy, not checked yet)") fn vgl_imp_px_getenv(e: u64, n: u64, key: u64, klen: u64, def: u64) -> u64 { return imp_px_getenv(e, n, key, klen, def); }
 // node/propose.tl's build session, through these wrappers.
 session Build {
     -> Selected by vgl_pr_begin;

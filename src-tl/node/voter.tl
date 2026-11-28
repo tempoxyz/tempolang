@@ -236,8 +236,6 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 // accessors after them.
 
 @total fn vtx_imp_seal(blk: u64) -> u64 { return imp_seal(blk); }
-@trusted("node/import.tl's imp_body (@legacy, not checked yet)") fn vtx_imp_body(blk: u64) -> u64 { return imp_body(blk); }
-@trusted("node/import.tl's imp_execute (@legacy, not checked yet)") fn vtx_imp_execute(blk: u64) -> u64 { return imp_execute(blk); }
 @trusted("node/propose.tl's rcw_state (@legacy, not checked yet)") fn vtx_rcw_state(s: u64) -> u64 { return rcw_state(s); }
 @trusted("node/val_rpc.tl's vt_committed (@legacy, not checked yet)") @effect(final) fn vtx_committed(s: u64) -> u64 { return vt_committed(s); }
 @trusted("the state front's state_abort: node/state_api.tl's, or drivers/engine_admit_state.tl's (@legacy, not checked yet) in the admit bench's count build") fn vtx_state_abort() -> u64 { return state_abort(); }
@@ -967,7 +965,7 @@ fn vt_ctx_ok() -> u64 {
     if vt_vs_n == 0 || mem_eq(bufaddr(vt_vs_d), bufaddr(imp_hash), 32) == 0 {
         vt_rw_early(bufaddr(imp_hash), hdr);
     }
-    e = vtx_imp_body(0);
+    e = imp_body(0);
     imp_st_mark(ST_BODY);
     q = vt_nv(8, q);
     if e != 0 {
@@ -975,7 +973,7 @@ fn vt_ctx_ok() -> u64 {
     }
     vt_mempool_hints(hdr);
     q = vt_nv(9, q);
-    e = vtx_imp_execute(0);
+    e = imp_execute(0);
     q = vt_nv(10, q);
     if e != 0 {
         return e;

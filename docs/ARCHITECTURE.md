@@ -1783,7 +1783,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 91.5% of src-tl function lines.
 
-Ratchet: legacy files <= 23 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 22 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 87.4% when crypto/bls12381_jit.tl and its bench driver drivers/bls_bench.tl dropped @legacy (304,370 of 348,203 function lines, 87.41%). Raised to 86.4% when crypto/bn254_jit.tl dropped @legacy (299,336 of
 346,179 function lines, 86.47%).
@@ -2239,7 +2239,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/engine_admit.tl` | `eal_vr_anchor` | node/val_rpc.tl's vr_anchor of the n block bytes at b (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `eal_spv_sink` | node/val_rpc.tl's spv_sink of the n bytes at p and the 32 bytes at h32 (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `eal_pr_init` | node/propose.tl's pr_init (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_imp_init` | node/import.tl's imp_init (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `eal_state_begin_block` | the state front's state_begin_block (node/state_api.tl or drivers/engine_admit_state.tl, @legacy or trusted) |
 | `src-tl/drivers/engine_admit.tl` | `eal_state_abort` | the state front's state_abort (node/state_api.tl or drivers/engine_admit_state.tl, @legacy or trusted) |
 | `src-tl/drivers/engine_admit.tl` | `eal_state_account` | the state front's state_account of the 20 bytes at a20 into the 32-byte bal32 and codehash32 (@legacy or trusted) |
@@ -2413,7 +2412,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_g_pp` | pax_pp is 0 or the nd_shm map pax_init makes (its only assignment) of 8 * PAX_MAXW bytes; halts on 0 |
 | `src-tl/exec/par_ahead.tl` | `pax_lg_at` | pax_lgm is 0 or the 2 * PAX_LOGCAP-byte nd_shm map pax_init makes (its only assignment); halts unless it is mapped, off <= 2 * PAX_LOGCAP and n <= 2 * PAX_LOGCAP - off |
 | `src-tl/exec/par_ahead.tl` | `pax_onote` | handler.tl's exec_par_onote of a node write's address (20 bytes) and slot (32), px_onote_a when the slot is 0 |
-| `src-tl/exec/par_ahead.tl` | `pax_getenv` | import.tl's imp_px_getenv: the decimal value of variable key (klen bytes) in the n environment bytes at e, else def |
 | `src-tl/exec/par_ahead.tl` | `pax_read` | open, read of at most 511 bytes into pax_rd and close of the sysfs path in pax_path: the bytes read, 0 when unreadable |
 | `src-tl/exec/par_ahead.tl` | `pax_affine` | sched_setaffinity(2) of this process to the 128-byte mask m |
 | `src-tl/exec/par_ahead.tl` | `pax_affine_pid` | sched_setaffinity(2) of process pid to the 128-byte mask m |
@@ -2425,11 +2423,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_sbegin0` | node state interface: state_begin_block without a number or root (a worker's log replay) |
 | `src-tl/exec/par_ahead.tl` | `pax_set_cc` | node state interface: the backend's state_set_config_commitment |
 | `src-tl/exec/par_ahead.tl` | `pax_destroy` | node state interface: the backend's state_destroy |
-| `src-tl/exec/par_ahead.tl` | `pax_blk_open` | import.tl's imp_block_env and imp_u, the state's state_begin_block, then exec_block_begin on the env |
 | `src-tl/exec/par_ahead.tl` | `pax_dec` | node codec's dec_field over the len bytes at p into the parse tables' block 0: 0 when the block decodes whole |
 | `src-tl/exec/par_ahead.tl` | `pax_keys` | import.tl's imp_px_keys: parse slot t's predicted keys into side-table entry gk |
 | `src-tl/exec/par_ahead.tl` | `pax_sslice` | import.tl's imp_px_sched: owners for window transactions [g, g + n) from their headers and side-table entries |
-| `src-tl/exec/par_ahead.tl` | `pax_tmeta` | import.tl's imp_px_meta on decoded parse slot t: imp_is_system (bit 0), with TL_PAR_XPTR whether imp_px_ltag tags it PX_TEXP (bit 1); with all 1 its payment and subblock nonce bits too |
 | `src-tl/exec/par_ahead.tl` | `pax_recover_q` | sighash.tl's recover_sender of parse slot t into out20; with arm 1 a plain secp256k1 recovery is queued (crypto/hooks.tl srq_arm): 256 + its queue position |
 | `src-tl/exec/par_ahead.tl` | `pax_par_run` | handler.tl's exec_par_run: tx t's record into cap bytes at rec |
 | `src-tl/exec/pc_jit.tl` | `pcj_stp` | pcx_st and xjn_st are 0 or the 512-byte blocks pcj_setup and crypto/x86_jit.tl allocate (their only assignments); halts on 0 |
@@ -2740,6 +2736,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/hex.tl` | `nd_shm` | mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; 0 when the mapping fails |
 | `src-tl/node/hex.tl` | `nd_getaff` | sched_getaffinity(2) of this process into the 128-byte mask m |
 | `src-tl/node/hex.tl` | `nd_reap` | kill(2) SIGKILL to the worker pid, then wait4(2) for it, its status into the 16-byte st, again while wait4 returns -EINTR |
+| `src-tl/node/import.tl` | `imp_logs_of` | if_logs and if_logs_len are set together by the handler (its log list, mapped for the block) or imp_receipt_put (imp_nologs, 1 byte); halts unless n is if_logs_len and if_logs is set |
+| `src-tl/node/import.tl` | `imp_rt_put` | rt is imp_rt_pick's: imp_px_rt (imp_px_bloom's record) or if_rtail (node/handler.tl), each a u64 length then that many bytes, the bloom string (259 bytes) first |
+| `src-tl/node/import.tl` | `imp_rq_m` | imp_rq_buf is 0 or IMP_RQ_CAP mapped bytes: imp_rq_start's and node/pipe.tl's mmap(IMP_RQ_CAP), or drivers/node_build.tl's nbk_rq slot of its NBP_D x IMP_RQ_CAP ring; halts on 0 |
+| `src-tl/node/import.tl` | `imp_rq_roots` | walks the cnt entries imp_rq_put staged at p (type, status, cumulative gas, log list length, the list padded to 8), which its callers (node/pipe.tl, drivers/node_build.tl, store/trie_async.tl) keep inside the buffer the entries were staged or copied to; root32 and bloom are their 32- and 256-byte outputs |
 | `src-tl/node/import.tl` | `imp_now_us` | clock_gettime(2) (CLOCK_MONOTONIC) into imp_clk, the 16-byte arena block imp_init allocates (the arena never frees), read back as us |
 | `src-tl/node/import.tl` | `imp_px_futex` | futex(2) FUTEX_WAIT or FUTEX_WAKE (shared) on the 8-byte word a spans, its timeout the 16-byte imp_px_fts or none: the kernel reads nothing else |
 | `src-tl/node/import.tl` | `imp_px_proc` | setpgid(2) (nr 109) or clone(2) (nr 56) with flags CLONE_PARENT and SIGCHLD (32785) and no stack: no memory arguments; halts on any other call |
@@ -2747,9 +2747,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/import.tl` | `imp_env_read` | open(2), read(2) and close(2) of /proc/self/environ (the NUL-terminated path imp_px_env) into the IMP_ENVCAP-byte span b: its length, at most IMP_ENVCAP |
 | `src-tl/node/import.tl` | `imp_px_pop` | madvise(2) MADV_POPULATE_WRITE (23) of the whole pages over [a, a + len): it only faults in pages already mapped read-write, and fails harmlessly past them |
 | `src-tl/node/import.tl` | `imp_pdeath` | prctl(2) PR_SET_PDEATHSIG, getppid(2) and exit_group(2): no memory arguments |
-| `src-tl/node/import.tl` | `cr_self` | raw store of the event count of slot s < CR_SLOTS of the trace map cr_init made |
-| `src-tl/node/import.tl` | `cr_ev` | appends 16 bytes to this process's slot of the shared trace map cr_init made, bounded by CR_SZ |
-| `src-tl/node/import.tl` | `cr_mark` | appends 16 bytes to this process's slot of the shared trace map cr_init made, bounded by CR_SZ |
+| `src-tl/node/import.tl` | `imp_sb_commit_rec` | imp_sb_rk[k] is the exec_par_run record node/propose.tl pr_sb_take stored for selection index k (a builder's record, mapped for the block): its header word 24 is the offset of its read list, whose first word is that list's length |
+| `src-tl/node/import.tl` | `imp_st_begin` | node/iface.tl's state_begin_block: number, and 0 (no parent root: deferred) or the parent's 32-byte state root, which the backends take though its span names 32 bytes |
+| `src-tl/node/import.tl` | `cr_open` | open(2) of the NUL-terminated name in its own 16-byte cr_fn (tl-crit.bin), O_WRONLY   O_CREAT   O_TRUNC, mode 0644: the fd or a negative errno |
 | `src-tl/node/import.tl` | `imp_rc_pin` | sched_getaffinity(2) and sched_setaffinity(2) of process pid with the 128-byte mask imp_rc_m |
 | `src-tl/node/mempool.tl` | `mp_sys_open` | open(2) of the caller's 0-terminated path, O_RDONLY   O_NONBLOCK (a raw syscall; the kernel reads the path and fails on a bad pointer) |
 | `src-tl/node/mempool.tl` | `mp_raw_of` | mp_raw[s] is 0 or maps mp_cap[s] bytes: every assignment sets both (mp_add: an arena block of that size; rcw_one: the job's len bytes; node_build's nbk_fill/nbp_fill: an entry's len bytes, checked inside the NBP_SEL-byte selection; the arena never frees); halts unless s < MP_N, mp_raw[s] != 0 and n <= mp_cap[s] |
@@ -2810,8 +2810,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_json.tl` | `rq_at` | b + i for an index i of the caller's span b (no wrap) |
 | `src-tl/node/rpc_json.tl` | `rq_eq_at` | raw loads of the NUL-terminated literal s, stopping at its NUL, and of b[o + i] for o + i < o + l <= n (checked here) |
 | `src-tl/node/rpc_pool.tl` | `pl_tx_json_bufl` | node/rpc_pool.tl's pl_tx_json_buf (not checked yet: pl_decode, pl_fields, pl_pending_form): the n <= PL_BUFCAP bytes at pl_buf as a pending transaction object |
-| `src-tl/node/rpc_trace.tl` | `trl_imp_block_env` | node/import.tl's imp_block_env (@legacy, not checked yet) of the replayed block's decoded header |
-| `src-tl/node/rpc_trace.tl` | `trl_imp_is_system` | node/import.tl's imp_is_system (@legacy, not checked yet) of a decoded transaction slot of the replayed block |
 | `src-tl/node/rpc_trace.tl` | `trf_code` | words w, w + 1 of an account record (14/15 pre, 16/17 post) are the code address and length exec/trace.tl's tr_state_pre/tr_state_post took from state.tl's code (if_code, if_code_len), mapped while the trace is written; halts unless n is that length |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rh_goto` | node/rpc.tl's rh_goto (@legacy, not checked yet) |
 | `src-tl/node/rpc_trace_call.tl` | `trc_emsg_inv` | node/rpc.tl's rpc_emsg: 0 or the 4096-byte block rpc_err_init allocated, rpc_emsg_n <= 4096 (rpc_fail_buf caps it); 0 bytes read at 0 |
@@ -2850,8 +2848,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vg_dwbp` | vg_dwb is 0 or the VG_DWB-byte block allocated here (its only assignment); nd_alloc halts rather than return 0 |
 | `src-tl/node/val_glue.tl` | `vgc_snb` | sn_path and sn_tmp are assigned only in node/snap.tl's sn_init, each to arena_alloc(4096) (the arena never frees); halts on 0 |
 | `src-tl/node/val_glue.tl` | `vgl_sf_bl_root` | the state backend's sf_bl_root (node/state_full.tl, node/state_disk3.tl) is 0 or its 32-byte bloated root (bufaddr of a 32-byte global): the state files' root into the 32 bytes at out32, 0 when none was loaded |
-| `src-tl/node/val_glue.tl` | `vgl_imp_init` | node/import.tl's imp_init (@legacy, not checked yet) |
-| `src-tl/node/val_glue.tl` | `vgl_imp_px_getenv` | node/import.tl's imp_px_getenv (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_pr_begin` | node/propose.tl's pr_begin (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_pr_end` | node/propose.tl's pr_end (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_pr_fork` | node/propose.tl's pr_fork (@legacy, not checked yet) |
@@ -2875,8 +2871,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_vr_pool_has` | node/val_rpc.tl's vr_pool_has (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_vr_pool_raw` | node/val_rpc.tl's vr_pool_raw (@legacy, not checked yet) |
 | `src-tl/node/val_glue_prop.tl` | `vgl_vt_node_propose` | node/propose.tl's node_propose (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_imp_body` | node/import.tl's imp_body (@legacy, not checked yet) |
-| `src-tl/node/voter.tl` | `vtx_imp_execute` | node/import.tl's imp_execute (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_rcw_state` | node/propose.tl's rcw_state (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_committed` | node/val_rpc.tl's vt_committed (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_state_abort` | the state front's state_abort: node/state_api.tl's, or drivers/engine_admit_state.tl's (@legacy, not checked yet) in the admit bench's count build |

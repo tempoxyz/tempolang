@@ -275,7 +275,7 @@ fn ta_await() -> u64 {
         // they change instead of writing the pages they share (store/
         // mpt_mem.tl mm_cow_mark); 0 writes them in place
         let eb = mmap(TA_ENVCAP);
-        ta_rcopy = pax_getenv(eb, pax_env_read(eb, TA_ENVCAP), bufaddr(ta_k_rc), 12, 1);
+        ta_rcopy = imp_px_getenv(eb, pax_env_read(eb, TA_ENVCAP), bufaddr(ta_k_rc), 12, 1);
         pv_ts = ta_tmp + 96;
         // MAP_SHARED | MAP_ANONYMOUS
         let m = syscall6(9, 0, 4096, 3, 0x21, wsub(0, 1), 0);

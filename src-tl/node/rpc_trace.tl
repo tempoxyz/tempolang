@@ -300,8 +300,6 @@ fn trq_parse(i: u64) -> u64 {
 }
 
 // The callees in node/import.tl, not checked yet, wrapped one each.
-@trusted("node/import.tl's imp_block_env (@legacy, not checked yet) of the replayed block's decoded header") fn trl_imp_block_env(hdr: u64) -> u64 { return imp_block_env(hdr); }
-@trusted("node/import.tl's imp_is_system (@legacy, not checked yet) of a decoded transaction slot of the replayed block") fn trl_imp_is_system(t: u64) -> u64 { return imp_is_system(t); }
 
 // Slot e's account index.
 fn trf_sacct(e: u64) -> u64 {
@@ -383,7 +381,7 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
         m = m + 1;
         j = j + 1;
     }
-    trl_imp_block_env(hdr);
+    imp_block_env(hdr);
     trs_mode = 2;
     let err = 0;
     if imp_env == 0 {
@@ -427,7 +425,7 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
             }
         }
         let r = IF_OK;
-        if trl_imp_is_system(t) == 1 {
+        if imp_is_system(t) == 1 {
             if_success = 1;
             if_gas_used = 0;
         } else if imp_env == 0 {

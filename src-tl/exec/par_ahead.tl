@@ -626,17 +626,20 @@ fn pax_init() -> u64 {
     let cap = 1048576;
     let b = rt_mmap(cap);
     let n = pax_env_read(b, cap);
-    let w = pax_getenv(b, n, bufaddr(pax_k1), 8, 0);
-    let win = pax_getenv(b, n, bufaddr(pax_k2), 12, 1024);
-    imp_pa_wait = pax_getenv(b, n, bufaddr(pax_k3), 13, 2);
+    if n > cap {
+        n = cap;
+    }
+    let w = imp_px_getenv(b, n, bufaddr(pax_k1), 8, 0);
+    let win = imp_px_getenv(b, n, bufaddr(pax_k2), 12, 1024);
+    imp_pa_wait = imp_px_getenv(b, n, bufaddr(pax_k3), 13, 2);
     pax_wdef = 0;
     if imp_pa_wait == 2 {
         imp_pa_wait = 0;         // unset: waiting when pax_place gives every worker its own core (pax_wauto)
         pax_wdef = 1;
     }
-    let pin = pax_getenv(b, n, bufaddr(pax_k4), 12, 1);
-    let smt = pax_getenv(b, n, bufaddr(pax_k5), 12, 0);
-    pax_d = pax_getenv(b, n, bufaddr(pax_k6), 10, 1099511627776);
+    let pin = imp_px_getenv(b, n, bufaddr(pax_k4), 12, 1);
+    let smt = imp_px_getenv(b, n, bufaddr(pax_k5), 12, 0);
+    pax_d = imp_px_getenv(b, n, bufaddr(pax_k6), 10, 1099511627776);
     if pax_d == 1099511627776 {
         pax_d = 1;               // unset: pax_place may raise it to 3 or 4 (pax_dauto)
         if imp_rc != 0 && pax_dline > pax_d {
@@ -645,18 +648,18 @@ fn pax_init() -> u64 {
     } else {
         pax_dauto = 0;
     }
-    pax_txw = pax_getenv(b, n, bufaddr(pax_k7), 12, 0);
-    pax_rec = pax_getenv(b, n, bufaddr(pax_k8), 12, 1);
-    pax_sched = pax_getenv(b, n, bufaddr(pax_k9), 12, 1);
-    pax_scap = pax_getenv(b, n, bufaddr(pax_k10), 16, 400);
-    pax_nc = pax_getenv(b, n, bufaddr(pax_k11), 9, 1);
-    exec_par_omode(pax_getenv(b, n, bufaddr(pax_k12), 12, 1));
-    pax_spec = pax_getenv(b, n, bufaddr(pax_k13), 13, 1);
-    pax_ps = pax_getenv(b, n, bufaddr(pax_k14), 14, 0);
-    pax_ex = pax_getenv(b, n, bufaddr(pax_k15), 12, 3);
-    pax_es = pax_getenv(b, n, bufaddr(pax_k16), 14, 2);
-    let cut = pax_getenv(b, n, bufaddr(pax_k17), 12, 100);
-    pax_rh = pax_getenv(b, n, bufaddr(pax_k18), 12, 1);
+    pax_txw = imp_px_getenv(b, n, bufaddr(pax_k7), 12, 0);
+    pax_rec = imp_px_getenv(b, n, bufaddr(pax_k8), 12, 1);
+    pax_sched = imp_px_getenv(b, n, bufaddr(pax_k9), 12, 1);
+    pax_scap = imp_px_getenv(b, n, bufaddr(pax_k10), 16, 400);
+    pax_nc = imp_px_getenv(b, n, bufaddr(pax_k11), 9, 1);
+    exec_par_omode(imp_px_getenv(b, n, bufaddr(pax_k12), 12, 1));
+    pax_spec = imp_px_getenv(b, n, bufaddr(pax_k13), 13, 1);
+    pax_ps = imp_px_getenv(b, n, bufaddr(pax_k14), 14, 0);
+    pax_ex = imp_px_getenv(b, n, bufaddr(pax_k15), 12, 3);
+    pax_es = imp_px_getenv(b, n, bufaddr(pax_k16), 14, 2);
+    let cut = imp_px_getenv(b, n, bufaddr(pax_k17), 12, 100);
+    pax_rh = imp_px_getenv(b, n, bufaddr(pax_k18), 12, 1);
     exec_par_smode(pax_spec, 0);
     if win == 0 {
         win = 1;
@@ -1836,7 +1839,7 @@ fn pax_rwin(t: u64) -> u64 {
         while k < n fuel IMP_MAX_TX {
             let gk = g0 + k;
             let tx = fld(txs, k);
-            if gk < PAX_CAP && pax_hld(gk, 8) != t && dec_txl(tx) == 0 && (pax_tmeta(tx, 0) & 1) == 0 {
+            if gk < PAX_CAP && pax_hld(gk, 8) != t && dec_txl(tx) == 0 && (imp_px_meta(tx, 0) & 1) == 0 {
                 pax_sst(gk, 3, 0);
                 let rq = pax_recover_q(tx, pax_tab + PAX_SIDE0 + 32 * gk, arm);
                 if rq >= 256 && pax_sqn < 256 {
@@ -2449,10 +2452,10 @@ fn pax_sq_resolve() -> u64 {
                 pax_hst(gk, 7, 0);
                 let t = fld(txs, k);
                 let qd = 0;
-                if pax_sched != 0 && (pax_tmeta(t, 0) & 1) == 0 {
+                if pax_sched != 0 && (imp_px_meta(t, 0) & 1) == 0 {
                     pax_keys(t, gk);
                 }
-                if (pax_tmeta(t, 0) & 1) == 1 {
+                if (imp_px_meta(t, 0) & 1) == 1 {
                     pax_hst(gk, 3, 0);
                     pax_hst(gk, 0, gen | 2);
                 } else if pax_rtake(gk) == 1 {
@@ -2587,7 +2590,7 @@ fn pax_sq_resolve() -> u64 {
                 pax_hst(gk, 2, len);
                 pax_hst(gk, 7, pax_since(c0) << 32);
                 // its facts the committer reads instead of decoding it (import.tl imp_px_meta): byte 52, past the sender
-                pax_hst(gk, 6, (pax_hld(gk, 6) & 4294967295) | ((tk | pax_tmeta(fld(txs, k), 1)) << 32));
+                pax_hst(gk, 6, (pax_hld(gk, 6) & 4294967295) | ((tk | imp_px_meta(fld(txs, k), 1)) << 32));
                 pax_hst(gk, 0, gen | 1);
                 let np = pos + len;
                 if np > PAX_WREG {
@@ -2783,10 +2786,6 @@ fn pax_summary() -> u64 {
 
 // ---- system calls and the node's unchecked code ----
 
-@trusted("import.tl's imp_px_getenv: the decimal value of variable key (klen bytes) in the n environment bytes at e, else def") fn pax_getenv(e: u64, n: u64, key: u64, klen: u64, def: u64) -> u64 {
-    return imp_px_getenv(e, n, key, klen, def);
-}
-
 @trusted("open, read of at most 511 bytes into pax_rd and close of the sysfs path in pax_path: the bytes read, 0 when unreadable") fn pax_read() -> u64 {
     let fd = syscall6(2, bufaddr(pax_path), 0, 0, 0, 0, 0);
     if slt(fd, 0) == 1 {
@@ -2897,9 +2896,9 @@ fn pax_us() -> u64 {
 // Opens window block hdr over the worker's state: import.tl's env of the
 // header, state_begin_block of its number, exec_block_begin; the env, or 0
 // when the state cannot open it.
-@trusted("import.tl's imp_block_env and imp_u, the state's state_begin_block, then exec_block_begin on the env") fn pax_blk_open(hdr: u64) -> u64 {
+fn pax_blk_open(hdr: u64) -> u64 {
     let env = imp_block_env(hdr);
-    if state_begin_block(imp_u(hdr, I_NUMBER), 0) != IF_OK {
+    if imp_st_begin(imp_u(hdr, I_NUMBER), 0) != IF_OK {
         return 0;
     }
     exec_block_begin(env);
@@ -2948,12 +2947,9 @@ fn pax_sched_put() -> u64 {
     return imp_px_sched_put(pax_g_tab());
 }
 
-@trusted("import.tl's imp_px_meta on decoded parse slot t: imp_is_system (bit 0), with TL_PAR_XPTR whether imp_px_ltag tags it PX_TEXP (bit 1); with all 1 its payment and subblock nonce bits too") fn pax_tmeta(t: u64, all: u64) -> u64 {
-    return imp_px_meta(t, all);
-}
 // 1 for a system transaction; with TL_PAR_XPTR, 2 for an expiring-nonce
 // one (its record the committer checks in full); 0 otherwise
-var pax_xpv: u64;            // pax_tmeta of a 0x76 kept as its bytes with an expiring nonce key, + 1 (0: none decoded yet)
+var pax_xpv: u64;            // imp_px_meta of a 0x76 kept as its bytes with an expiring nonce key, + 1 (0: none decoded yet)
 fn pax_tkind(t: u64) -> u64 {
     let ty = dec_txl_type(t);
     if ty != 0 && ty != 0x76 && ty < 256 {
@@ -2980,7 +2976,7 @@ fn pax_tkind(t: u64) -> u64 {
     if dec_txl(t) != 0 {
         return 0;                // its worker (phase 1) finds it does not decode
     }
-    let m = pax_tmeta(t, 0);
+    let m = imp_px_meta(t, 0);
     if kx == 1 {
         pax_xpv = wadd(m, 1);
     }

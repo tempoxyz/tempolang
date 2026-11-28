@@ -574,7 +574,7 @@ fn xpp_hints(b: u64) -> u64 {
     // and executes the rest (the general tier).
     x3_arm_on();
     let tx0 = imp_now_us();
-    e = vtx_imp_execute(0);
+    e = imp_execute(0);
     x3_arm_off(wsub(imp_now_us(), tx0));
     pr_stg[PR_G_ROOT] = wadd(pr_stg[PR_G_ROOT], imp_b_root_us);
     imp_build = 0;

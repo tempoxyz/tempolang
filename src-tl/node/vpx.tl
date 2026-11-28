@@ -579,7 +579,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
     let rd = imp_root_deferred;
     imp_root_deferred = 1;           // no parent root check: a worker has no tries
     imp_build = 0;
-    let e = vtx_imp_execute(0);
+    let e = imp_execute(0);
     imp_root_deferred = rd;
     exec_par_keep(0);
     if imp_trie_open == 1 {
@@ -654,7 +654,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
     }
     imp_wm_cur = g;
     let t1 = imp_now_us();
-    let e = vtx_imp_execute(0);
+    let e = imp_execute(0);
     imp_wm_cur = 0;
     if w < PX_MAXW {
         // worker w's timings at imp_wm_box + 1024 + 32 w (word 128 + 4 w)
