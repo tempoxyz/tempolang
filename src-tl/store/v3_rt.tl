@@ -673,10 +673,18 @@ fn v3t_ahead() -> u64 {
     if doff > dn || dn - doff < 32 || soff > sn || sn - soff < 32 {
         return v3t_halt(V3T_HALT);
     }
-    store64(d + doff, load64(s + soff));
-    store64(d + doff + 8, load64(s + soff + 8));
-    store64(d + doff + 16, load64(s + soff + 16));
-    store64(d + doff + 24, load64(s + soff + 24));
+    let dp = d + doff;
+    let sp = s + soff;
+    // vcopy is the same bytes as the words front to back when dp is before
+    // sp, or 32 bytes or more past it
+    if wsub(dp, sp) >= 32 {
+        vcopy(dp, sp, 32);
+        return 0;
+    }
+    store64(dp, load64(sp));
+    store64(dp + 8, load64(sp + 8));
+    store64(dp + 16, load64(sp + 16));
+    store64(dp + 24, load64(sp + 24));
     return 0;
 }
 
@@ -684,10 +692,7 @@ fn v3t_ahead() -> u64 {
     if doff > dn || dn - doff < 32 {
         return v3t_halt(V3T_HALT);
     }
-    store64(d + doff, 0);
-    store64(d + doff + 8, 0);
-    store64(d + doff + 16, 0);
-    store64(d + doff + 24, 0);
+    vzero(d + doff, 32);
     return 0;
 }
 
@@ -696,17 +701,11 @@ fn v3t_ahead() -> u64 {
     if aoff > an || an - aoff < 32 || boff > bn || bn - boff < 32 {
         return v3t_halt(V3T_HALT);
     }
-    if load64(a + aoff) != load64(b + boff) || load64(a + aoff + 8) != load64(b + boff + 8) {
-        return 0;
-    }
-    if load64(a + aoff + 16) != load64(b + boff + 16) || load64(a + aoff + 24) != load64(b + boff + 24) {
-        return 0;
-    }
-    return 1;
+    return veq(a + aoff, b + boff, 32);
 }
 
 @total @span(a, 32) fn v3t_zero(a: u64) -> u64 {
-    if (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0 {
+    if viszero(a, 32) {
         return 1;
     }
     return 0;

@@ -48,7 +48,7 @@ var lr_k: [u8; 32]; // one process-lifetime scratch word (constant operands)
 }
 
 @total @span(a, 32) fn lr_iszero(a: u64) -> u64 {
-    return (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0;
+    return viszero(a, 32);
 }
 
 // A bool cell's value from its stored word: 1 when nonzero (the
