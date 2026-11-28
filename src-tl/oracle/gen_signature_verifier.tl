@@ -44,25 +44,31 @@ var gsv_verify: u64;
 var gsv_kc: u64;
 var gsv_admin: u64;
 
-fn gsv_name(w: u64, o: u64, n: u64) -> u64 {
+@span(w, 32) @pre(n <= 32 && o <= GSV_MSG_LEN) fn gsv_name(w: u64, o: u64, n: u64) -> u64 {
     lv_wzero(w);
     let i = 0;
-    while i < n fuel 32 {
-        store8(w + i, gsv_msgs[o + i]);
+    while i < n && i < 32 fuel 32 {
+        let j = o + i;
+        if j >= GSV_MSG_LEN {
+            // past the end of gsv_msgs: the old index trapped here
+            lv_die(2);
+            return 0;
+        }
+        store8(w + i, gsv_msgs[j]);
         i = i + 1;
     }
     return 0;
 }
 
 fn gen_signature_verifier_init() -> u64 {
-    gsv_name(rq_w, 0, 7);
-    gsv_recover = lv_need_op_w(rq_w);
-    gsv_name(rq_w, 7, 6);
-    gsv_verify = lv_need_op_w(rq_w);
-    gsv_name(rq_w, 13, 15);
-    gsv_kc = lv_need_op_w(rq_w);
-    gsv_name(rq_w, 28, 21);
-    gsv_admin = lv_need_op_w(rq_w);
+    gsv_name(lv_rqw(0), 0, 7);
+    gsv_recover = lv_need_op_w(lv_rqw(0));
+    gsv_name(lv_rqw(0), 7, 6);
+    gsv_verify = lv_need_op_w(lv_rqw(0));
+    gsv_name(lv_rqw(0), 13, 15);
+    gsv_kc = lv_need_op_w(lv_rqw(0));
+    gsv_name(lv_rqw(0), 28, 21);
+    gsv_admin = lv_need_op_w(lv_rqw(0));
     return 0;
 }
 
@@ -70,11 +76,16 @@ fn gen_signature_verifier_init() -> u64 {
 // word: type t at byte 0, expiry at bytes 1..9, enforce_limits at 9,
 // is_revoked at 10, is_admin at 11.
 fn gsv_key(a: u64, k: u64, t: u64, expiry: u64, enforce: u64, revoked: u64, admin: u64) -> u64 {
-    gsv_name(rq_w, 56, 3);
-    lv_wcopy(rq_w + 32, lv_addr + a * 32);
-    lv_wcopy(rq_w + 64, lv_addr + k * 32);
-    let w = rq_w + 96;
+    gsv_name(lv_rqw(0), 56, 3);
+    lv_wcopy(lv_rqw(1), lv_addrw(a));
+    lv_wcopy(lv_rqw(2), lv_addrw(k));
+    let w = lv_rqw(3);
     lv_wzero(w);
+    if t > 255 || enforce > 255 || revoked > 255 || admin > 255 {
+        // unreachable: a type, flags; the old byte stores trapped here
+        lv_die(2);
+        return 0;
+    }
     store8(w, t);
     let i = 0;
     while i < 8 fuel 8 {
@@ -94,9 +105,9 @@ fn gen_signature_verifier_start(seed: u64) -> u64 {
     lv_time();
     let a = 0;
     while a < 4 fuel 4 {
-        gsv_key(a, a, 0, lv_ts + 300 + lv_below(1000), 0, 0, 0);
-        gsv_key(a, 5, 0, lv_ts + 300 + lv_below(1000), 0, 0, 0);
-        gsv_key(a, 7, 1, lv_ts + 300 + lv_below(1000), 0, 0, 0);
+        gsv_key(a, a, 0, wadd(lv_ts, wadd(300, lv_below(1000))), 0, 0, 0);
+        gsv_key(a, 5, 0, wadd(lv_ts, wadd(300, lv_below(1000))), 0, 0, 0);
+        gsv_key(a, 7, 1, wadd(lv_ts, wadd(300, lv_below(1000))), 0, 0, 0);
         a = a + 1;
     }
     lv_cells();
@@ -157,7 +168,7 @@ fn gen_signature_verifier_start(seed: u64) -> u64 {
 }
 
 fn gsv_any_addr() -> u64 {
-    return lv_addr + lv_below(lv_naddr) * 32;
+    return lv_addrw(lv_below(lv_naddr));
 }
 
 fn gen_signature_verifier_step(step: u64) -> u64 {
@@ -170,25 +181,25 @@ fn gen_signature_verifier_step(step: u64) -> u64 {
         lv_time();
         gsv_key(0, 5, 0, 1, 0, 0, 0);
         lv_cells();
-        lv_wcopy(lv_arg(0), lv_addr);
-        lv_wcopy(lv_arg(1), lv_addr);
-        lv_wcopy(lv_arg(2), lv_b32 + 32);
+        lv_wcopy(lv_arg(0), lv_addrw(0));
+        lv_wcopy(lv_arg(1), lv_addrw(0));
+        lv_wcopy(lv_arg(2), lv_b32w(1));
         lv_wsmall(lv_arg(3), 1);
         lv_externs2(gsv_kc, 0);
         lv_op(gsv_kc, 0);
         lv_cells();
         lv_ts = ts;
         lv_time();
-        gsv_key(0, 5, 0, lv_ts + 600, 0, 0, 0);
+        gsv_key(0, 5, 0, wadd(lv_ts, 600), 0, 0, 0);
         lv_cells();
         return 0;
     }
     if step == 1 && lv_npol > GSV_NSIG {
         // verifyKeychainAdmin of the keychain signature with a configurable
         // account inside (id 32, when the universe has it).
-        lv_wcopy(lv_arg(0), lv_addr);
-        lv_wcopy(lv_arg(1), lv_addr);
-        lv_wcopy(lv_arg(2), lv_b32 + 32);
+        lv_wcopy(lv_arg(0), lv_addrw(0));
+        lv_wcopy(lv_arg(1), lv_addrw(0));
+        lv_wcopy(lv_arg(2), lv_b32w(1));
         lv_wsmall(lv_arg(3), GSV_NSIG);
         lv_externs2(gsv_admin, 0);
         lv_op(gsv_admin, 0);
@@ -196,10 +207,10 @@ fn gen_signature_verifier_step(step: u64) -> u64 {
         return 0;
     }
     if lv_below(150) == 0 {
-        gsv_name(rq_w, 49, 7);
-        lv_wzero(rq_w + 32);
-        lv_wzero(rq_w + 64);
-        lv_wzero(rq_w + 96);
+        gsv_name(lv_rqw(0), 49, 7);
+        lv_wzero(lv_rqw(1));
+        lv_wzero(lv_rqw(2));
+        lv_wzero(lv_rqw(3));
         lv_env4();
         lv_cells();
     }
@@ -221,15 +232,15 @@ fn gen_signature_verifier_step(step: u64) -> u64 {
             t = lv_below(4);
         }
         let e = lv_below(8);
-        let expiry = lv_ts + 2 + lv_below(1000);
+        let expiry = wadd(lv_ts, wadd(2, lv_below(1000)));
         if e == 0 {
             expiry = 0;
         } else if e == 1 {
-            expiry = lv_ts - 1;
+            expiry = wsub(lv_ts, 1);
         } else if e == 2 {
             expiry = lv_ts;
         } else if e == 3 {
-            expiry = lv_ts + 1;
+            expiry = wadd(lv_ts, 1);
         } else if e == 4 {
             expiry = U64_MAX;
         }
@@ -244,25 +255,25 @@ fn gen_signature_verifier_step(step: u64) -> u64 {
         }
     }
     if lv_below(70) == 0 {
-        gsv_name(rq_w, 59, 6);
-        lv_wcopy(rq_w + 32, gsv_any_addr());
-        lv_wzero(rq_w + 64);
-        lv_wzero(rq_w + 96);
+        gsv_name(lv_rqw(0), 59, 6);
+        lv_wcopy(lv_rqw(1), gsv_any_addr());
+        lv_wzero(lv_rqw(2));
+        lv_wzero(lv_rqw(3));
         lv_env4();
         lv_cells();
     }
     if probe == GSV_NSIG && lv_below(4) == 0 {
-        lv_ts = lv_ts + lv_below(4);
+        lv_ts = wadd(lv_ts, lv_below(4));
         lv_time();
     }
-    lv_wcopy(lv_arg(0), lv_addr + lv_below(lv_na) * 32);
+    lv_wcopy(lv_arg(0), lv_addrw(lv_below(lv_na)));
     if probe != GSV_NSIG {
         let pop = gsv_kc;
         if lv_below(4) == 0 {
             pop = gsv_admin;
         }
-        lv_wcopy(lv_arg(1), lv_addr + (probe / 4) * 32);
-        lv_wcopy(lv_arg(2), lv_b32 + 32);
+        lv_wcopy(lv_arg(1), lv_addrw(probe / 4));
+        lv_wcopy(lv_arg(2), lv_b32w(1));
         lv_wsmall(lv_arg(3), probe);
         lv_externs2(pop, 0);
         lv_op(pop, 0);
@@ -272,7 +283,7 @@ fn gen_signature_verifier_step(step: u64) -> u64 {
     let c = lv_below(20);
     if c < 6 {
         // recover (c < 3) or verify: mostly a primitive signature on its hash.
-        let s = 20 + lv_below(4);
+        let s = wadd(20, lv_below(4));
         if lv_below(2) == 0 {
             s = lv_below(GSV_NSIG);
         }
@@ -281,7 +292,7 @@ fn gen_signature_verifier_step(step: u64) -> u64 {
             hw = lv_below(lv_nb32);
         }
         if c < 3 {
-            lv_wcopy(lv_arg(1), lv_b32 + hw * 32);
+            lv_wcopy(lv_arg(1), lv_b32w(hw));
             lv_wsmall(lv_arg(2), s);
             lv_externs2(gsv_recover, 0);
             lv_op(gsv_recover, 0);
@@ -292,9 +303,9 @@ fn gen_signature_verifier_step(step: u64) -> u64 {
         if who == 8 || lv_below(2) == 0 {
             lv_wcopy(lv_arg(1), gsv_any_addr());
         } else {
-            lv_wcopy(lv_arg(1), lv_addr + who * 32);
+            lv_wcopy(lv_arg(1), lv_addrw(who));
         }
-        lv_wcopy(lv_arg(2), lv_b32 + hw * 32);
+        lv_wcopy(lv_arg(2), lv_b32w(hw));
         lv_wsmall(lv_arg(3), s);
         lv_externs2(gsv_verify, 0);
         lv_op(gsv_verify, 0);
@@ -316,17 +327,16 @@ fn gen_signature_verifier_step(step: u64) -> u64 {
     if a == 8 || lv_below(4) == 0 {
         lv_wcopy(lv_arg(1), gsv_any_addr());
     } else {
-        lv_wcopy(lv_arg(1), lv_addr + a * 32);
+        lv_wcopy(lv_arg(1), lv_addrw(a));
     }
     let hw = gsv_hash_of(s);
     if lv_below(5) == 0 {
         hw = lv_below(lv_nb32);
     }
-    lv_wcopy(lv_arg(2), lv_b32 + hw * 32);
+    lv_wcopy(lv_arg(2), lv_b32w(hw));
     lv_wsmall(lv_arg(3), s);
     lv_externs2(op, 0);
     lv_op(op, 0);
     lv_cells();
     return 0;
 }
-@legacy;

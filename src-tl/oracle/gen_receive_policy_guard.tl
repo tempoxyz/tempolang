@@ -41,37 +41,56 @@ var grp_st_nonce: u64;
 var grp_st_bal: u64;
 var grp_st_auth: u64;
 var grp_cand: [u64; LV_MAX_U];
-var grp_kw: u64;
+var grp_kw_b: [u8; 32];
 
-fn grp_name(w: u64, o: u64, n: u64) -> u64 {
+// grp_cand[lv_below(n)]: one of its first n entries (n <= LV_MAX_U).
+fn grp_cand_draw(n: u64) -> u64 {
+    let x = lv_below(n);
+    if x >= LV_MAX_U {
+        lv_die(2);
+        return 0;
+    }
+    return grp_cand[x];
+}
+
+@span(return, 32) fn grp_kww() -> u64 {
+    return bufaddr(grp_kw_b);
+}
+
+@span(w, 32) @pre(n <= 32 && o <= GRP_MSG_LEN) fn grp_name(w: u64, o: u64, n: u64) -> u64 {
     lv_wzero(w);
     let i = 0;
-    while i < n fuel 32 {
-        store8(w + i, grp_msgs[o + i]);
+    while i < n && i < 32 fuel 32 {
+        let j = o + i;
+        if j >= GRP_MSG_LEN {
+            // past the end of grp_msgs: the old index trapped here
+            lv_die(2);
+            return 0;
+        }
+        store8(w + i, grp_msgs[j]);
         i = i + 1;
     }
     return 0;
 }
 
 fn gen_receive_policy_guard_init() -> u64 {
-    grp_name(rq_w, 0, 13);
-    grp_op[0] = lv_need_op_w(rq_w);
+    grp_name(lv_rqw(0), 0, 13);
+    grp_op[0] = lv_need_op_w(lv_rqw(0));
     grp_wt[0] = 5;
-    grp_name(rq_w, 13, 5);
-    grp_op[1] = lv_need_op_w(rq_w);
+    grp_name(lv_rqw(0), 13, 5);
+    grp_op[1] = lv_need_op_w(lv_rqw(0));
     grp_wt[1] = 5;
-    grp_name(rq_w, 18, 20);
-    grp_op[2] = lv_need_op_w(rq_w);
+    grp_name(lv_rqw(0), 18, 20);
+    grp_op[2] = lv_need_op_w(lv_rqw(0));
     grp_wt[2] = 2;
-    grp_name(rq_w, 93, 10);
-    grp_op[3] = lv_need_op_w(rq_w);
-    grp_name(rq_w, 38, 5);
-    grp_st_nonce = lv_need_state_w(rq_w);
-    grp_name(rq_w, 43, 8);
-    grp_st_bal = lv_need_state_w(rq_w);
-    grp_name(rq_w, 68, 21);
-    grp_st_auth = lv_need_state_w(rq_w);
-    grp_kw = arena_alloc(32);
+    grp_name(lv_rqw(0), 93, 10);
+    grp_op[3] = lv_need_op_w(lv_rqw(0));
+    grp_name(lv_rqw(0), 38, 5);
+    grp_st_nonce = lv_need_state_w(lv_rqw(0));
+    grp_name(lv_rqw(0), 43, 8);
+    grp_st_bal = lv_need_state_w(lv_rqw(0));
+    grp_name(lv_rqw(0), 68, 21);
+    grp_st_auth = lv_need_state_w(lv_rqw(0));
     return 0;
 }
 
@@ -84,12 +103,17 @@ fn gen_receive_policy_guard_start(seed: u64) -> u64 {
 
 // The tl side's nonce (the reference's, after the last CELLS).
 fn grp_nonce() -> u64 {
-    lv_get(LV_X, grp_st_nonce, lv_zw, lv_zw);
+    lv_get(LV_X, grp_st_nonce, lv_zww(), lv_zww());
     return limb[LV_X * 4];
 }
 
 // The word index of the receipt key of (nonce n, reason r, kind k), or NIL.
 fn grp_key_idx(n: u64, r: u64, k: u64) -> u64 {
+    if r < 1 || r > 2 || k > 1 {
+        // unreachable: reasons are 1..2, kinds 0..1
+        lv_die(2);
+        return NIL;
+    }
     if n >= 1 && n <= GRP_WINDOW {
         return 2 + (n - 1) * 4 + (r - 1) * 2 + k;
     }
@@ -100,7 +124,7 @@ fn grp_key_idx(n: u64, r: u64, k: u64) -> u64 {
 }
 
 fn grp_funded(i: u64) -> u64 {
-    lv_get(LV_X, grp_st_bal, lv_b32 + i * 32, lv_zw);
+    lv_get(LV_X, grp_st_bal, lv_b32w(i), lv_zww());
     return !u_is_zero(LV_X);
 }
 
@@ -108,17 +132,19 @@ fn grp_funded(i: u64) -> u64 {
 fn grp_key(w: u64) -> u64 {
     let n = 0;
     let i = 2;
-    while i < lv_nb32 fuel LV_MAX_U {
+    while i < lv_nb32 && i < LV_MAX_U fuel LV_MAX_U {
         if grp_funded(i) {
-            grp_cand[n] = i;
-            n = n + 1;
+            if n < LV_MAX_U {
+                grp_cand[n] = i;
+                n = n + 1;
+            }
         }
         i = i + 1;
     }
     if n > 0 && lv_below(6) != 0 {
-        return lv_wcopy(w, lv_b32 + grp_cand[lv_below(n)] * 32);
+        return lv_wcopy(w, lv_b32w(grp_cand_draw(n)));
     }
-    return lv_wcopy(w, lv_b32 + lv_below(lv_nb32) * 32);
+    return lv_wcopy(w, lv_b32w(lv_below(lv_nb32)));
 }
 
 fn grp_amount(w: u64) -> u64 {
@@ -138,14 +164,14 @@ fn grp_amount(w: u64) -> u64 {
     if r == 3 {
         return lv_wsmall(w, 1);
     }
-    return lv_wsmall(w, 1 + lv_below(1000000));
+    return lv_wsmall(w, wadd(1, lv_below(1000000)));
 }
 
 fn grp_env(o: u64, n: u64, a: u64, b: u64) -> u64 {
-    grp_name(rq_w, o, n);
-    lv_wsmall(rq_w + 32, a);
-    lv_wsmall(rq_w + 64, b);
-    lv_wzero(rq_w + 96);
+    grp_name(lv_rqw(0), o, n);
+    lv_wsmall(lv_rqw(1), a);
+    lv_wsmall(lv_rqw(2), b);
+    lv_wzero(lv_rqw(3));
     lv_env4();
     lv_cells();
     return 0;
@@ -163,7 +189,7 @@ fn grp_release(k: u64, kw: u64) -> u64 {
         if lv_below(5) == 0 {
             to = lv_below(lv_naddr);
         }
-        lv_wcopy(lv_arg(1), lv_addr + to * 32);
+        lv_wcopy(lv_arg(1), lv_addrw(to));
         lv_wcopy(lv_arg(2), kw);
     } else {
         lv_wcopy(lv_arg(1), kw);
@@ -173,21 +199,23 @@ fn grp_release(k: u64, kw: u64) -> u64 {
     if k == 1 && lv_below(5) != 0 {
         let n = 0;
         let i = 0;
-        while i < lv_naddr fuel LV_MAX_U {
-            lv_get(LV_X, grp_st_auth, lv_addr + i * 32, lv_zw);
+        while i < lv_naddr && i < LV_MAX_U fuel LV_MAX_U {
+            lv_get(LV_X, grp_st_auth, lv_addrw(i), lv_zww());
             if !u_is_zero(LV_X) {
-                grp_cand[n] = i;
-                n = n + 1;
+                if n < LV_MAX_U {
+                    grp_cand[n] = i;
+                    n = n + 1;
+                }
             }
             i = i + 1;
         }
         if n > 0 {
-            s = grp_cand[lv_below(n)];
+            s = grp_cand_draw(n);
         }
     } else if k == 2 && lv_below(3) != 0 {
         s = 1;
     }
-    lv_wcopy(lv_arg(0), lv_addr + s * 32);
+    lv_wcopy(lv_arg(0), lv_addrw(s));
     lv_op(grp_op[k], 0);
     lv_cells();
     return 0;
@@ -195,19 +223,21 @@ fn grp_release(k: u64, kw: u64) -> u64 {
 
 // ENV akey: the main key again, or an actor's access key with a limit.
 fn grp_akey() -> u64 {
-    grp_name(rq_w, 89, 4);
-    lv_wzero(rq_w + 32);
-    lv_wzero(rq_w + 64);
-    lv_wzero(rq_w + 96);
+    grp_name(lv_rqw(0), 89, 4);
+    lv_wzero(lv_rqw(1));
+    lv_wzero(lv_rqw(2));
+    lv_wzero(lv_rqw(3));
     if lv_below(3) != 0 {
-        lv_wcopy(rq_w + 32, lv_addr + lv_below(lv_na) * 32);
+        lv_wcopy(lv_rqw(1), lv_addrw(lv_below(lv_na)));
         let r = lv_below(4);
         if r == 1 {
-            lv_wsmall(rq_w + 64, 1);
+            lv_wsmall(lv_rqw(2), 1);
         } else if r == 2 {
-            lv_wsmall(rq_w + 64, lv_below(1000));
+            lv_wsmall(lv_rqw(2), lv_below(1000));
         } else if r == 3 {
-            store64(rq_w + 72, 1);
+            // 2^64: limb 1 of the word
+            let w = lv_rqw(2);
+            store64(w + 8, 1);
         }
     }
     lv_env4();
@@ -220,7 +250,7 @@ fn grp_step(step: u64) -> u64 {
     if (n > GRP_WINDOW && n < U64_MAX - 1) || (n == U64_MAX && lv_below(4) == 0) {
         let to = lv_below(GRP_WINDOW + 1);
         if lv_below(8) == 0 {
-            to = U64_MAX - 1 + lv_below(2);
+            to = wadd(U64_MAX - 1, lv_below(2));
         }
         grp_env(38, 5, to, 0);
     }
@@ -231,10 +261,10 @@ fn grp_step(step: u64) -> u64 {
         grp_env(58, 5, lv_below(4) == 0, 0);
     }
     if lv_below(30) == 0 {
-        grp_name(rq_w, 63, 5);
-        lv_wcopy(rq_w + 32, lv_addr + lv_below(lv_na) * 32);
-        lv_wsmall(rq_w + 64, lv_below(3) == 0);
-        lv_wzero(rq_w + 96);
+        grp_name(lv_rqw(0), 63, 5);
+        lv_wcopy(lv_rqw(1), lv_addrw(lv_below(lv_na)));
+        lv_wsmall(lv_rqw(2), lv_below(3) == 0);
+        lv_wzero(lv_rqw(3));
         lv_env4();
         lv_cells();
     }
@@ -254,7 +284,7 @@ fn grp_step(step: u64) -> u64 {
         }
     }
     if k == 0 {
-        let r = 1 + lv_below(2);
+        let r = wadd(1, lv_below(2));
         let kind = lv_below(2);
         n = grp_nonce();
         let m = n;
@@ -264,7 +294,7 @@ fn grp_step(step: u64) -> u64 {
         let ki = grp_key_idx(m, r, kind);
         if ki != NIL && grp_funded(ki) {
             // The nonce went back to an unclaimed receipt: claim it instead.
-            return grp_release(1, lv_b32 + ki * 32);
+            return grp_release(1, lv_b32w(ki));
         }
         let j = 0;
         while j < 8 fuel 8 {
@@ -280,8 +310,8 @@ fn grp_step(step: u64) -> u64 {
         lv_cells();
         return 0;
     }
-    grp_key(grp_kw);
-    return grp_release(k, grp_kw);
+    grp_key(grp_kww());
+    return grp_release(k, grp_kww());
 }
 // balance_of of the universe's bytes32 word (step / 3) mod lv_nb32, every
 // third step.
@@ -294,7 +324,7 @@ fn grp_view(step: u64) -> u64 {
         lv_wzero(lv_arg(j));
         j = j + 1;
     }
-    lv_wcopy(lv_arg(0), lv_b32 + ((step / 3) % lv_nb32) * 32);
+    lv_wcopy(lv_arg(0), lv_b32w((step / 3) % lv_nb32));
     lv_externs2(grp_op[3], 1);
     lv_op(grp_op[3], 0);
     lv_cells();
@@ -305,4 +335,3 @@ fn gen_receive_policy_guard_step(step: u64) -> u64 {
     grp_step(step);
     return grp_view(step);
 }
-@legacy;

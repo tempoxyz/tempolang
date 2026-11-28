@@ -49,77 +49,99 @@ var gk_st_tk: u64;
 var gk_st_or: u64;
 var gk_st_rem: u64;
 var gk_cand: [u64; LV_MAX_U];
-var gk_tw: u64;
-var gk_tw2: u64;
+var gk_tw_b: [u8; 32];
 
-fn gk_name(w: u64, o: u64, n: u64) -> u64 {
+// gk_cand[lv_below(n)]: one of its first n entries (n <= LV_MAX_U).
+fn gk_cand_draw(n: u64) -> u64 {
+    let x = lv_below(n);
+    if x >= LV_MAX_U {
+        lv_die(2);
+        return 0;
+    }
+    return gk_cand[x];
+}
+
+@span(return, 32) fn gk_tww() -> u64 {
+    return bufaddr(gk_tw_b);
+}
+var gk_tw2_b: [u8; 32];
+
+@span(return, 32) fn gk_tw2w() -> u64 {
+    return bufaddr(gk_tw2_b);
+}
+
+@span(w, 32) @pre(n <= 32 && o <= GK_MSG_LEN) fn gk_name(w: u64, o: u64, n: u64) -> u64 {
     lv_wzero(w);
     let i = 0;
-    while i < n fuel 32 {
-        store8(w + i, gk_msgs[o + i]);
+    while i < n && i < 32 fuel 32 {
+        let j = o + i;
+        if j >= GK_MSG_LEN {
+            // past the end of gk_msgs: the old index trapped here
+            lv_die(2);
+            return 0;
+        }
+        store8(w + i, gk_msgs[j]);
         i = i + 1;
     }
     return 0;
 }
 
 fn gen_account_keychain_init() -> u64 {
-    gk_name(rq_w, 0, 13);
-    gk_op[0] = lv_need_op_w(rq_w);
+    gk_name(lv_rqw(0), 0, 13);
+    gk_op[0] = lv_need_op_w(lv_rqw(0));
     gk_wt[0] = 6;
-    gk_name(rq_w, 13, 26);
-    gk_op[1] = lv_need_op_w(rq_w);
+    gk_name(lv_rqw(0), 13, 26);
+    gk_op[1] = lv_need_op_w(lv_rqw(0));
     gk_wt[1] = 3;
-    gk_name(rq_w, 39, 19);
-    gk_op[2] = lv_need_op_w(rq_w);
+    gk_name(lv_rqw(0), 39, 19);
+    gk_op[2] = lv_need_op_w(lv_rqw(0));
     gk_wt[2] = 2;
-    gk_name(rq_w, 58, 13);
-    gk_op[3] = lv_need_op_w(rq_w);
+    gk_name(lv_rqw(0), 58, 13);
+    gk_op[3] = lv_need_op_w(lv_rqw(0));
     gk_wt[3] = 2;
-    gk_name(rq_w, 71, 11);
-    gk_op[4] = lv_need_op_w(rq_w);
+    gk_name(lv_rqw(0), 71, 11);
+    gk_op[4] = lv_need_op_w(lv_rqw(0));
     gk_wt[4] = 5;
-    gk_name(rq_w, 82, 30);
-    gk_op[5] = lv_need_op_w(rq_w);
+    gk_name(lv_rqw(0), 82, 30);
+    gk_op[5] = lv_need_op_w(lv_rqw(0));
     gk_wt[5] = 2;
-    gk_name(rq_w, 112, 10);
-    gk_op[6] = lv_need_op_w(rq_w);
+    gk_name(lv_rqw(0), 112, 10);
+    gk_op[6] = lv_need_op_w(lv_rqw(0));
     gk_wt[6] = 2;
-    gk_name(rq_w, 122, 21);
-    gk_op[7] = lv_need_op_w(rq_w);
+    gk_name(lv_rqw(0), 122, 21);
+    gk_op[7] = lv_need_op_w(lv_rqw(0));
     gk_wt[7] = 4;
-    gk_name(rq_w, 143, 17);
-    gk_op[8] = lv_need_op_w(rq_w);
+    gk_name(lv_rqw(0), 143, 17);
+    gk_op[8] = lv_need_op_w(lv_rqw(0));
     gk_wt[8] = 3;
-    gk_name(rq_w, 160, 20);
-    gk_op[9] = lv_need_op_w(rq_w);
+    gk_name(lv_rqw(0), 160, 20);
+    gk_op[9] = lv_need_op_w(lv_rqw(0));
     gk_wt[9] = 2;
-    gk_name(rq_w, 180, 18);
-    gk_op[10] = lv_need_op_w(rq_w);
+    gk_name(lv_rqw(0), 180, 18);
+    gk_op[10] = lv_need_op_w(lv_rqw(0));
     gk_wt[10] = 7;
-    gk_name(rq_w, 198, 17);
-    gk_op[11] = lv_need_op_w(rq_w);
+    gk_name(lv_rqw(0), 198, 17);
+    gk_op[11] = lv_need_op_w(lv_rqw(0));
     gk_wt[11] = 4;
-    gk_name(rq_w, 215, 21);
-    gk_op[12] = lv_need_op_w(rq_w);
+    gk_name(lv_rqw(0), 215, 21);
+    gk_op[12] = lv_need_op_w(lv_rqw(0));
     gk_wt[12] = 3;
-    gk_name(rq_w, 322, 19);
-    gk_op[13] = lv_need_op_w(rq_w);
+    gk_name(lv_rqw(0), 322, 19);
+    gk_op[13] = lv_need_op_w(lv_rqw(0));
     gk_wt[13] = 1;
-    gk_name(rq_w, 341, 12);
-    gk_op[14] = lv_need_op_w(rq_w);
+    gk_name(lv_rqw(0), 341, 12);
+    gk_op[14] = lv_need_op_w(lv_rqw(0));
     gk_wt[14] = 2;
-    gk_name(rq_w, 236, 10);
-    gk_st_exp = lv_need_state_w(rq_w);
-    gk_name(rq_w, 246, 11);
-    gk_st_rev = lv_need_state_w(rq_w);
-    gk_name(rq_w, 257, 15);
-    gk_st_tk = lv_need_state_w(rq_w);
-    gk_name(rq_w, 272, 9);
-    gk_st_or = lv_need_state_w(rq_w);
-    gk_name(rq_w, 281, 15);
-    gk_st_rem = lv_need_state_w(rq_w);
-    gk_tw = arena_alloc(32);
-    gk_tw2 = arena_alloc(32);
+    gk_name(lv_rqw(0), 236, 10);
+    gk_st_exp = lv_need_state_w(lv_rqw(0));
+    gk_name(lv_rqw(0), 246, 11);
+    gk_st_rev = lv_need_state_w(lv_rqw(0));
+    gk_name(lv_rqw(0), 257, 15);
+    gk_st_tk = lv_need_state_w(lv_rqw(0));
+    gk_name(lv_rqw(0), 272, 9);
+    gk_st_or = lv_need_state_w(lv_rqw(0));
+    gk_name(lv_rqw(0), 281, 15);
+    gk_st_rem = lv_need_state_w(lv_rqw(0));
     return 0;
 }
 
@@ -132,13 +154,13 @@ fn gen_account_keychain_start(seed: u64) -> u64 {
 }
 
 fn gk_addr(i: u64) -> u64 {
-    return lv_addr + i * 32;
+    return lv_addrw(i);
 }
 
 // The universe index of the address word w (lv_naddr when outside).
 fn gk_index(w: u64) -> u64 {
     let i = 0;
-    while i < lv_naddr fuel LV_MAX_U {
+    while i < lv_naddr && i < LV_MAX_U fuel LV_MAX_U {
         if lv_wsame(gk_addr(i), w) {
             return i;
         }
@@ -149,7 +171,7 @@ fn gk_index(w: u64) -> u64 {
 
 // The transient cell s (transaction_key or tx_origin) as an address index.
 fn gk_tx(s: u64, w: u64) -> u64 {
-    lv_get(LV_X, s, lv_zw, lv_zw);
+    lv_get(LV_X, s, lv_zww(), lv_zww());
     lv_wslot(w, LV_X);
     return gk_index(w);
 }
@@ -168,15 +190,17 @@ fn gk_live(a: u64, k: u64) -> u64 {
 fn gk_key_of(a: u64) -> u64 {
     let n = 0;
     let k = 0;
-    while k < lv_naddr fuel LV_MAX_U {
+    while k < lv_naddr && k < LV_MAX_U fuel LV_MAX_U {
         if k != 4 && gk_live(a, k) {
-            gk_cand[n] = k;
-            n = n + 1;
+            if n < LV_MAX_U {
+                gk_cand[n] = k;
+                n = n + 1;
+            }
         }
         k = k + 1;
     }
     if n > 0 && lv_below(4) != 0 {
-        return gk_cand[lv_below(n)];
+        return gk_cand_draw(n);
     }
     return gk_fresh_key();
 }
@@ -185,7 +209,7 @@ fn gk_key_of(a: u64) -> u64 {
 fn gk_fresh_key() -> u64 {
     let r = lv_below(8);
     if r < 4 {
-        return lv_naddr - 2 + lv_below(2);
+        return wadd(wsub(lv_naddr, 2), lv_below(2));
     }
     if r == 7 {
         return 4;
@@ -216,7 +240,7 @@ fn gk_amount(w: u64, small: u64) -> u64 {
         store64(w + 24, U64_MAX);
         return 0;
     }
-    return lv_wsmall(w, 1 + lv_below(small));
+    return lv_wsmall(w, wadd(1, lv_below(small)));
 }
 
 fn gk_token(w: u64) -> u64 {
@@ -227,7 +251,7 @@ fn gk_token(w: u64) -> u64 {
 }
 
 fn gk_lk(w: u64, a: u64, k: u64) -> u64 {
-    return lv_wcopy(w, lv_b32 + (4 + a * lv_naddr + k) * 32);
+    return lv_wcopy(w, lv_b32w(wadd(wadd(4, wmul(a, lv_naddr)), k)));
 }
 
 // One op with lv_args: EXTERNS2 (with its words), [WITNESS], OP, CELLS.
@@ -260,13 +284,13 @@ fn gk_set(k: u64, a: u64) -> u64 {
 // ENV kind (name at o, n bytes) with the words a (an address index, or
 // none past lv_naddr) and b, then CELLS.
 fn gk_env(o: u64, n: u64, a: u64, b: u64) -> u64 {
-    gk_name(rq_w, o, n);
-    lv_wzero(rq_w + 32);
+    gk_name(lv_rqw(0), o, n);
+    lv_wzero(lv_rqw(1));
     if a < lv_naddr {
-        lv_wcopy(rq_w + 32, gk_addr(a));
+        lv_wcopy(lv_rqw(1), gk_addr(a));
     }
-    lv_wsmall(rq_w + 64, b);
-    lv_wzero(rq_w + 96);
+    lv_wsmall(lv_rqw(2), b);
+    lv_wzero(lv_rqw(3));
     lv_env4();
     lv_cells();
     return 0;
@@ -302,7 +326,7 @@ fn gk_auth(wi: u64, s: u64, key: u64, sig: u64, exp: u64, enforce: u64) -> u64 {
     let k = 0;
     if wi != 0 {
         k = 1;
-        lv_wcopy(lv_arg(5), lv_b32 + (wi - 1) * 32);
+        lv_wcopy(lv_arg(5), lv_b32w(wi - 1));
     }
     return gk_run(k, 0);
 }
@@ -313,7 +337,7 @@ fn gk_apply(a: u64, key: u64, tok: u64, amount: u64, p: u64) -> u64 {
     gk_lk(lv_arg(0), a, key);
     lv_wcopy(lv_arg(1), gk_addr(tok));
     lv_wsmall(lv_arg(2), amount);
-    lv_wcopy(lv_arg(3), lv_pol + p * 32);
+    lv_wcopy(lv_arg(3), lv_polw(p));
     return gk_run(4, 0);
 }
 
@@ -355,7 +379,7 @@ fn gk_at(ts: u64) -> u64 {
 // period ids 0, 1, 60 at 0, 1, 2.
 fn gk_open() -> u64 {
     let t = lv_ts;
-    let far = t + 100000;
+    let far = wadd(t, 100000);
     // ENV account: actor 3 a commitment beside other code (invalid_parent),
     // keyB migrated (retired_root), keyA contract code (no delegate).
     gk_env(315, 7, 3, 2);
@@ -383,7 +407,7 @@ fn gk_open() -> u64 {
     // Actor 1's keys: keyA expiring next second, keyB; then scope edits
     // under the access key keyB (UnauthorizedCaller).
     gk_tx2(1, 4);
-    gk_auth(0, 1, 5, 0, t + 1, 1);
+    gk_auth(0, 1, 5, 0, wadd(t, 1), 1);
     gk_auth(0, 1, 6, 0, far, 1);
     gk_tx2(1, 6);
     gk_admin(8, 1, 6, 0, 0);
@@ -421,7 +445,7 @@ fn gk_open() -> u64 {
     gk_set(2, 5);
     gk_spend(10, 1, 0, 30, 0);
     // At keyA's expiry exactly.
-    gk_at(t + 1);
+    gk_at(wadd(t, 1));
     gk_spend(10, 1, 0, 10, 0);
     gk_spend(11, 1, 0, 0, 10);
     gk_spend(12, 1, 0, 10, 0);
@@ -430,12 +454,12 @@ fn gk_open() -> u64 {
     gk_admin(8, 1, 5, 0, 0);
     gk_admin(9, 1, 5, 0, 0);
     // Rollovers at period_end exactly: spending part, all, past the cap.
-    gk_at(t + 60);
+    gk_at(wadd(t, 60));
     gk_set(2, 6);
     gk_spend(10, 1, 0, 10, 0);
     gk_spend(11, 1, 6, 0, 30);
     gk_spend(10, 1, 4, 100, 0);
-    gk_at(t + 120);
+    gk_at(wadd(t, 120));
     gk_spend(11, 1, 0, 0, 101);
     gk_spend(11, 1, 0, 0, 100);
     // A refund of an account that is not the origin.
@@ -446,42 +470,42 @@ fn gk_open() -> u64 {
 
 // The limit actor a's key k has left in the token at tokw, into w.
 fn gk_rem(w: u64, a: u64, k: u64, tokw: u64) -> u64 {
-    gk_lk(gk_tw2, a, k);
-    lv_get(LV_X, gk_st_rem, gk_tw2, tokw);
+    gk_lk(gk_tw2w(), a, k);
+    lv_get(LV_X, gk_st_rem, gk_tw2w(), tokw);
     lv_wslot(w, LV_X);
     return 0;
 }
 
 fn gen_account_keychain_step(step: u64) -> u64 {
     if lv_below(300) == 0 {
-        gk_name(rq_w, 296, 7);
-        lv_wzero(rq_w + 32);
-        lv_wzero(rq_w + 64);
-        lv_wzero(rq_w + 96);
+        gk_name(lv_rqw(0), 296, 7);
+        lv_wzero(lv_rqw(1));
+        lv_wzero(lv_rqw(2));
+        lv_wzero(lv_rqw(3));
         lv_env4();
         lv_cells();
     }
     if lv_below(40) == 0 {
-        gk_name(rq_w, 303, 12);
-        lv_wsmall(rq_w + 32, lv_below(2));
-        lv_wsmall(rq_w + 64, lv_below(3) == 0);
-        lv_wzero(rq_w + 96);
+        gk_name(lv_rqw(0), 303, 12);
+        lv_wsmall(lv_rqw(1), lv_below(2));
+        lv_wsmall(lv_rqw(2), lv_below(3) == 0);
+        lv_wzero(lv_rqw(3));
         lv_env4();
         lv_cells();
     }
     if lv_below(200) == 0 {
-        let ea = lv_below(lv_naddr - 1);
+        let ea = lv_below(wsub(lv_naddr, 1));
         if ea >= 4 {
             ea = ea + 1;
         }
-        gk_env(315, 7, ea, 1 + lv_below(3));
+        gk_env(315, 7, ea, wadd(1, lv_below(3)));
     }
     let ts = lv_ts;
     if lv_below(3) == 0 {
-        lv_ts = lv_ts + lv_below(31);
+        lv_ts = wadd(lv_ts, lv_below(31));
     }
     if lv_below(40) == 0 {
-        lv_ts = lv_ts + 3600 + lv_below(90000);
+        lv_ts = wadd(lv_ts, wadd(3600, lv_below(90000)));
     }
     if lv_ts != ts {
         lv_time();
@@ -490,7 +514,7 @@ fn gen_account_keychain_step(step: u64) -> u64 {
     let total = 0;
     let i = 0;
     while i < GK_NOPS fuel GK_NOPS {
-        total = total + gk_wt[i];
+        total = wadd(total, gk_wt[i]);
         i = i + 1;
     }
     let x = lv_below(total);
@@ -499,11 +523,16 @@ fn gen_account_keychain_step(step: u64) -> u64 {
         if x < gk_wt[k] {
             break;
         }
-        x = x - gk_wt[k];
+        x = wsub(x, gk_wt[k]);
         k = k + 1;
     }
+    if k >= GK_NOPS {
+        // unreachable: the draw is below the weights' total
+        lv_die(2);
+        return 0;
+    }
     let s = lv_below(lv_na);
-    let tw = gk_tw;
+    let tw = gk_tww();
     let origin = gk_tx(gk_st_or, tw);
     let tk = gk_tx(gk_st_tk, tw);
     let admin = k <= 1 || (k >= 4 && k <= 9);
@@ -542,26 +571,26 @@ fn gen_account_keychain_step(step: u64) -> u64 {
         } else if r == 8 {
             sig = 3;
         } else if r == 9 {
-            sig = 4 + lv_below(300);
+            sig = wadd(4, lv_below(300));
         }
         lv_wsmall(lv_arg(2), sig);
         let e = lv_below(10);
-        let exp = now + 1 + lv_below(200000);
+        let exp = wadd(now, wadd(1, lv_below(200000)));
         if e == 0 {
             exp = now;
         } else if e == 1 {
             exp = 0;
         } else if e == 2 {
-            exp = now - 1;
+            exp = wsub(now, 1);
         } else if e == 3 {
             exp = U64_MAX;
         } else if e == 4 {
-            exp = now + 1;
+            exp = wadd(now, 1);
         }
         lv_wsmall(lv_arg(3), exp);
         lv_wsmall(lv_arg(4), lv_below(3));
         if k == 1 {
-            lv_wcopy(lv_arg(5), lv_b32 + lv_below(4) * 32);
+            lv_wcopy(lv_arg(5), lv_b32w(lv_below(4)));
         }
     } else if k == 2 {
         // set_transaction_key(key): zero, the origin, or a key of the origin.
@@ -589,16 +618,16 @@ fn gen_account_keychain_step(step: u64) -> u64 {
         let a = s;
         let key = gk_key_of(s);
         if key == 4 {
-            key = lv_naddr - 1;
+            key = wsub(lv_naddr, 1);
         }
         gk_lk(lv_arg(0), a, key);
         gk_token(lv_arg(1));
         gk_amount(lv_arg(2), 3000);
-        lv_wcopy(lv_arg(3), lv_pol + lv_below(lv_npol) * 32);
+        lv_wcopy(lv_arg(3), lv_polw(lv_below(lv_npol)));
     } else if k == 5 {
         // burn_key_authorization_witness(sender, witness)
         lv_wcopy(lv_arg(0), gk_addr(s));
-        lv_wcopy(lv_arg(1), lv_b32 + lv_below(4) * 32);
+        lv_wcopy(lv_arg(1), lv_b32w(lv_below(4)));
     } else if k == 6 {
         // revoke_key(sender, key)
         lv_wcopy(lv_arg(0), gk_addr(s));
@@ -667,4 +696,3 @@ fn gen_account_keychain_step(step: u64) -> u64 {
     gk_run(k, wit);
     return 0;
 }
-@legacy;
