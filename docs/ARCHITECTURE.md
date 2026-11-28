@@ -3009,6 +3009,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/state.tl` | `st_shmap` | mmap(2) MAP_SHARED   MAP_ANONYMOUS of n bytes, shared with forked workers: n bytes mapped, or 0 when the mapping fails (callers test it before use) |
 | `src-tl/store/state.tl` | `st_unmap` | munmap(2) of the n bytes at p that st_shmap mapped (callers drop p) |
 | `src-tl/store/state.tl` | `st_pdeath` | prctl(2) PR_SET_PDEATHSIG SIGKILL and getppid(2) take no memory; exit_group(2) when the parent is gone |
+| `src-tl/store/state_r3.tl` | `sr3_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own SR3_ENVB-byte sr3_env, close; the bytes read |
+| `src-tl/store/state_r3.tl` | `sr3_madv` | madvise(2) 10/11 (MADV_DONTFORK/DOFORK) of a mapping store/state.tl made (sr3_fork_skip's tables, slabs, journal and lists, each its own whole mapping): the range stays mapped in this process, and only r3's workers, which never read it, fork without it |
 | `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |
 | `src-tl/store/trie_async.tl` | `ta_take` | read(2) of a 16-byte token into ta_tmp, bounded to the ring; a shared-page store |
 | `src-tl/store/trie_async.tl` | `ta_verify` | verifier child: raw loads of the records ta_take finds in the ring, bounded by its token before use; shared-page stores; exits |
