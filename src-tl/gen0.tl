@@ -10199,11 +10199,13 @@ fn g0_at_tk_tag(i: u64) -> u64 {
 const G0_BIG = 4294967296;
 const G0_HALF = 9223372036854775808;
 
+// a + b, halting exactly where the unchecked + trapped: on a wrap past 2^64.
 fn g0_add(a: u64, b: u64) -> u64 {
-    if a >= G0_HALF || b >= G0_HALF {
+    let s = wadd(a, b);
+    if s < a {
         fail(K_LIMIT, 0);
     }
-    return a + b;
+    return s;
 }
 
 fn g0_sub(a: u64, b: u64) -> u64 {
@@ -10213,11 +10215,13 @@ fn g0_sub(a: u64, b: u64) -> u64 {
     return a - b;
 }
 
+// a * b, halting exactly where the unchecked * trapped: on a wrap past 2^64.
 fn g0_mul(a: u64, b: u64) -> u64 {
-    if a >= G0_BIG || b >= G0_BIG {
+    let p = wmul(a, b);
+    if a != 0 && p / a != b {
         fail(K_LIMIT, 0);
     }
-    return a * b;
+    return p;
 }
 
 fn g0_div(a: u64, b: u64) -> u64 {
