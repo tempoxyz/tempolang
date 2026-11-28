@@ -417,3 +417,38 @@ By function across all stages:
    2.9% and pacing 2.7 us/tx, so neither dominates: blocks already hold ~10k transactions, so fewer,
    larger blocks would only shave the per-block fixed costs (r3's wait 5.6%, the cadence wait).
 
+## Warm-phase reads on the Hand (d3warm, 2026-11-28)
+
+Question: does the warm phase read the device because its senders are fresh (load.sh's warm phase signs from
+the next users slot and, WORKLOAD=hot, pays recipients drawn from the same slot), or for another reason? Hand,
+bloat1gf, main d8465133 bundle, TXGEN_PIPES=1, LOAD_ACCOUNTS=1000, 5,000 offered (2.5k / 2.1k included), 40 s
+phases, TL_V3_PF=3 (counters, no prefetch), N=1 per arm: ratios only. Per-process /proc/<pid>/io sampled
+every 0.5 s (rchar: bytes read by system calls, page cache or not; read_bytes: from the device); "drop" runs
+call POSIX_FADV_DONTNEED on every datadir file every second, a store far past its page cache as at 75 GiB.
+
+- **Fresh keys are few.** The validator's execution reads from the store ("store a/s", d3_stat): 1,036 accounts /
+  5,756 slots by the end of the cold phase, +1,000 / +5,847 in the warm phase (117,535 transactions): exactly
+  the 1,000 fresh senders and their balance slots, 0.06 store reads a transaction, all in the first blocks.
+  The mempool process: "rd lag=1 pins=262144 reads=260988 misses=3603". On the box (4 pipes x 1,000 fresh
+  senders, ~1.2M transactions a phase) that is ~0.02 reads a transaction, ~100 B/tx if every one hit the
+  device: an order below the 3.2 KB/tx the box reads warm.
+- **The merges read the most** (drop, device read_bytes per included transaction, cold / warm): stager with its
+  reaped merge children 6,156 / 5,203; validator 182 / 209; mempool process 146 / 86; each r3 worker 66-84 /
+  53-65. Logical reads (rchar) of single merges: 0.4-6.3 KB per transaction of the phase. A merge rewrites
+  every page its layers touched, and every expiring-nonce transaction writes seen[R] and deletes seen[old] at
+  random hashed keys of the Nonce precompile's 3M-entry seen set: ~35k transactions a merge here touch a large
+  share of its pages; at the box's ~240k a merge (32 blocks) nearly all of them, every merge (est.). So
+  per-merge reads are about flat in K and per-transaction reads fall with it.
+- **Merge CPU** (cached run): the merge children took 51 us per included transaction in the cold phase and 99
+  in the warm one (one merge alone 55), against the validator process's 58 / 61: off the serial thread, but on
+  the same cores and the same device as admission and execution.
+- **TL_D3_MERGE_K=96** (drop, warm phase, N=1): one merge read ~0.42 GB against three merges' ~0.78 GB at the
+  default 32.
+
+So the warm deficit at 75 GiB is not the fresh keys: it is the merges' page reads (and the readers' full index
+reloads at each adoption, store/v2.tl v2_rd_load) once the page cache no longer holds the seen set, which the
+run's anon growth squeezes (cold 374 B/tx against warm 3.2 KB/tx on the box). Box arms: TL_D3_MERGE_K=96 (and
+64) against 32; TL_V3_PF=4 (the block-begin batch alone, 7a6a80b0) against the default (disk3.md section
+5). W2 asks: merges that do not rewrite every seen-set page each time (random-keyed churn: e.g. merge the
+Nonce precompile's storage less often than the rest, or keep it in pages a merge rewrites only when full), and
+adoptions and readers that take only the index chunks a merge rewrote.

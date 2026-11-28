@@ -82,6 +82,13 @@ var d3pf_m15: [u8; 16] = " again/drop ";
 var d3pf_sd: u64;                  // 1 (the validator): the side table is up, misses and batches ask it first
 var d3pf_blk: u64;                 // TL_V3_PF_BLK (default 1): 0 derives no keys at block begin
 var d3pf_bkey: [u8; 16] = "TL_V3_PF_BLK=";
+// TL_V3_PF_ADM (default 1): what the split mempool process's reads ahead feed.
+// 1 the validator's side table (store/v3_pf.tl) and this process's epoch
+// cache; 2 this process's epoch cache only (no side table: the validator
+// reads its own misses, or its block-begin batch does). The block-begin
+// batch alone, with no admission reads ahead, is TL_V3_PF=4.
+var d3pf_adm: u64;
+var d3pf_admk: [u8; 16] = "TL_V3_PF_ADM=";
 var d3pf_xa: u64;                  // execution-time misses the side table answered
 var d3pf_xs: u64;
 var d3pf_hk: [u8; 32];
@@ -118,6 +125,7 @@ var d3pf_bdrop: u64;               // of them dropped: nothing filled
         d3pf_on = 4;
     }
     d3pf_blk = d3_env_num(bufaddr(d3pf_bkey), 13, 1, 0);
+    d3pf_adm = d3_env_num(bufaddr(d3pf_admk), 13, 1, 0);
     d3pf_ready = 1;
     return 0;
 }
@@ -218,8 +226,9 @@ fn d3pf_open() -> u64 {
     d3pf_bufs();
     // the split mempool process admits (TL_SPLITVAL: its reader slot is
     // reserved): its prefetches reach this process through store/v3_pf.tl's
-    // side table, mapped here before it forks, in a new epoch
-    if st_fork_rd != 0 && d3pf_on != 8 && d3pf_on != 4 {
+    // side table, mapped here before it forks, in a new epoch (unless
+    // TL_V3_PF_ADM=2 asks for none)
+    if st_fork_rd != 0 && d3pf_on != 8 && d3pf_on != 4 && d3pf_adm != 2 {
         v3p_side_init();
         v3p_open_epoch();
         v3p_sfirst = 1;
@@ -643,11 +652,16 @@ fn d3pf_tick() -> u64 {
     return 0;
 }
 
-// 1 in the split mempool process with the prefetch and the side table on.
+// 1 in the split mempool process with admission's reads ahead on: the
+// prefetch on, and the side table up unless they feed this process's epoch
+// cache alone (TL_V3_PF_ADM=2).
 fn d3pf_amay() -> u64 {
     d3_init();
     d3pf_init();
-    if d3pf_on == 0 || d3pf_on == 3 || d3pf_on == 4 || d3pf_on == 8 || v3p_side == 0 {
+    if d3pf_on == 0 || d3pf_on == 3 || d3pf_on == 4 || d3pf_on == 8 {
+        return 0;
+    }
+    if d3pf_adm != 2 && v3p_side == 0 {
         return 0;
     }
     return d3_rd();
@@ -715,6 +729,10 @@ fn d3pf_admit_list() -> u64 {
     sd2r_begin();
     v3p_reset();
     d3pf_atx = wadd(d3pf_atx, 1);
+    // eviction's sequence before the residency probes, for the miss rule
+    // the batch's answers are put into the epoch's cache under
+    // (node/state_disk3_rd.tl d3r_batch_fill)
+    d3r_probe(1);
     let ra = bufaddr(d3pf_ra);
     let z = bufaddr(d3pf_v);
     let i = 0;
@@ -749,9 +767,14 @@ fn d3pf_admit_list() -> u64 {
         // its keys carry V3P_BAD and are not put
         if v2_rd_bad() != 0 {
             d3pf_abad = wadd(d3pf_abad, 1);
-            v2_rd_clear();
         }
-        v3p_side_put(e0, v3p_view_top());
+        // this process's own reads of these keys: from the epoch's cache
+        // (W4's admission reads a slice ahead before it validates it)
+        d3r_batch_fill();
+        v2_rd_clear();
+        if d3pf_adm != 2 {
+            v3p_side_put(e0, v3p_view_top());
+        }
     }
     if d3pf_on >= 2 && (d3pf_atx <= 16 || d3pf_atx % 4096 == 0) {
         d3pf_aline();

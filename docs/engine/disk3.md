@@ -482,6 +482,28 @@ the key or wiped its owner and nothing T held was popped; DST in tests/store/v3_
   11,174). tx/s fell on the Hand (1,435 without, 1,173 and 862 with): the mempool process pays a batch per
   admission (its slow admissions 378 -> 600) while a cached store makes cold reads cheap, so only the bench
   box at 10 and 75 GiB says whether it pays.
+- **TL_V3_PF_ADM** (d3warm, 2026-11-28; default 1, today's behaviour): what admission's reads ahead feed.
+  1: the side table and the mempool process's own epoch cache; 2: the epoch cache only (no side table is
+  mapped, the validator asks none and pays no keccak at its misses). The block-begin batch alone, with no
+  admission reads ahead, is TL_V3_PF=4. In both modes `d3pf_admit_list` puts every answer of its batch into the
+  mempool process's epoch cache (node/state_disk3_rd.tl `d3r_batch_fill`: the caches `d3r_cacct` /
+  `d3r_cslot` already fill on a miss) when the miss rule holds for the batch as a whole: eviction's
+  sequence taken (`d3r_probe(1)`) before the residency probes, `d3r_miss_ok` after the last read, with the
+  slot rule (it asks the view for at least what the account rule asks). Nothing is put when a page was freed
+  under the view. So once admission reads a slice ahead BEFORE it validates it, pl_validate's misses are
+  cache hits instead of a pread chain each. The hook W4 calls (node/rpc_pool.tl is theirs): in the
+  intake loop, for each transaction of the slice once it is decoded into pool slot t with its sender at
+  pl_from20, `rpc_acct_known(bufaddr(pl_from20))` with `pl_t = t` (node/rpc_state_disk3.tl: d3pf_admit adds
+  its keys), then one `rpc_admit_flush()` (one view, one hash batch, one io_uring page read), then
+  pl_validate each; pl_admit must then not call rpc_acct_known again for those transactions (it would only
+  list keys already resident or cached, but costs the derivation). Today pl_admit calls it per transaction
+  right before pl_validate and node/spv.tl flushes after the slice, so the flush only helps the
+  validator (mode 1). Counters: the mempool process's "rd lag=" line ends in " ahead=" (keys put), the
+  test front's child prints "d3r reads= ... ahead=". TL_D3R_CCHK=1 (tests) reads every answer the epoch
+  cache gives from the store too at the same epoch under the miss rule and halts (75) on a difference; 2
+  is its canary (batch slots put with a bit flipped). tests/node/state_disk3/run.sh: modes 1 and 2 (with the
+  1 MiB budget, and with TL_V3_PF_BLK=0), with the stager, the lagging view and the check on: alike,
+  ahead > 0, no side table in 2; the canary caught in 3 of 3 seeds.
 - Admission runs in ONE process holding the reserved reader slot. If admission moves into several front
   processes (W4), each needs its own reader slot (`v2e_reserve` before the fork) or the hook must stay in
   the mempool process.

@@ -633,6 +633,45 @@ for e in "TL_V3_PF=4" "TL_V3_PF=4 TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_V3_PF=4 T
     else bad "$t: exit $rx [$(pfline "$W/x.out")] $(grep -m1 'state_disk3: [^p]' "$W/x.out")"; fi
   done
 done
+# admission's reads ahead into the mempool process's epoch cache
+# (node/state_disk3_rd.tl d3r_batch_fill; TL_V3_PF_ADM, node/state_disk3_pfb.tl):
+# with the side table (ADM=1) and without it (2: the child's batches feed
+# its own cache alone), every answer the cache gives read from the store too
+# at the same epoch (TL_D3R_CCHK=1, exit 75 on a difference), with the
+# lagging view and a 1 MiB budget: alike, and the child's batches put keys
+# into its cache (ahead > 0); without the side table the validator takes
+# nothing from one (no "side a/s" on its line). The canary
+# (TL_D3R_CCHK=2: every slot put with its low bit flipped) is caught (75).
+for e in "TL_V3_PF_ADM=1 TL_V3_PF_BLK=1" "TL_V3_PF_ADM=2 TL_V3_PF_BLK=1 TL_V3_RT_MIB=1" "TL_V3_PF_ADM=2 TL_V3_PF_BLK=0"; do
+  for s in 1 2; do
+    "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
+    cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+    rx=0
+    # shellcheck disable=SC2086
+    env TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_D3R_LAG=1 TL_D3R_CCHK=1 $e "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+    sleep 0.2
+    ah=$(grep '^d3r reads=' "$W/x.out" | tail -1 | sed -n 's/.* ahead=\([0-9]*\).*/\1/p')
+    l=$(pfline "$W/x.out")
+    fl=$(echo "$l" | sed -n 's/.* filled a\/s \([0-9]*\)\/\([0-9]*\) .*/\1 \2/p')
+    t="ahead $e seed $s"
+    case $e in
+    *ADM=2*) okc=$([ "${ah:-0}" -gt 0 ] && ! echo "$l" | grep -q ' side a/s ' && echo 1 || echo 0) ;;
+    *) okc=$([ "${ah:-0}" -gt 0 ] && echo "$l" | grep -q ' side a/s ' && echo 1 || echo 0) ;;
+    esac
+    if [ "$rx" != 0 ]; then bad "$t: exit $rx $(grep -m1 'state_disk3' "$W/x.out")"
+    elif [ "$okc" != 1 ]; then bad "$t: ahead ${ah:-none}, filled [$fl], line [$l]"
+    else cmp_runs "$t (ahead $ah, block-begin filled a/s ${fl:-none})" "$W/f.out" "$W/x.out"; fi
+  done
+done
+caught=0
+for s in 1 2 3; do
+  cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+  rx=0
+  TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_ADM=2 TL_D3R_LAG=1 TL_D3R_CCHK=2 "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+  sleep 0.2
+  [ "$rx" = 75 ] && grep -q '^state_disk3: rd cache answer differs' "$W/x.out" && caught=$((caught + 1))
+done
+[ "$caught" -ge 1 ] && ok "ahead canary (cached slots off by a bit) caught in $caught of 3 seeds" || bad "ahead canary not caught"
 caught=0
 for s in 1 2 3; do
   "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :

@@ -87,6 +87,21 @@ var d3r_m3: [u8; 8] = " misses=";
 var d3r_m4: [u8; 8] = " repins=";
 var d3r_m5: [u8; 8] = " waits=";
 var d3r_m6: [u8; 8] = " lagged=";
+var d3r_m7: [u8; 8] = " ahead=";
+// Admission's batched reads ahead (node/state_disk3_pfb.tl d3pf_admit_list,
+// d3r_batch_fill): keys whose answers went into the epoch's cache, and
+// batches whose answers did not (the miss rule failed for the batch).
+var d3r_n_bfill: u64;
+var d3r_n_bfail: u64;
+// TL_D3R_CCHK (tests): 1 every answer the epoch's cache gives is read from
+// the store too, at the same pinned epoch under the miss rule, and a
+// difference halts (75); 2 also the canary (d3r_batch_fill puts every
+// slot's value with its low bit flipped).
+var d3r_cchk: u64;
+var d3r_k_cchk: [u8; 16] = "TL_D3R_CCHK=";
+var d3r_m_cchk: [u8; 48] = "state_disk3: rd cache answer differs, kind ";
+var d3r_fo: [u8; 128];
+var d3r_fv: [u8; 32];
 var d3r_inblk: u64;
 var d3r_wp: u64;
 var d3r_ab: u64;
@@ -148,6 +163,12 @@ var d3r_n_hs1: u64;
     if i == 7 {
         return d3r_n_lag;
     }
+    if i == 8 {
+        return d3r_n_bfill;
+    }
+    if i == 9 {
+        return d3r_n_bfail;
+    }
     return d3r_n_hs1;
 }
 
@@ -198,6 +219,8 @@ fn d3r_line() -> u64 {
     put_num(d3r_n_wait);
     d3_say(bufaddr(d3r_m6), 8);
     put_num(d3r_n_lag);
+    d3_say(bufaddr(d3r_m7), 8);
+    put_num(d3r_n_bfill);
     put(10);
     return flush();
 }
@@ -314,6 +337,7 @@ fn d3r_start(slot: u64) -> u64 {
     if d3x_on == 1 {
         d3r_lag = d3s_env(bufaddr(d3r_k_lag), 11, d3_env_read(), 0);
     }
+    d3r_cchk = d3s_env(bufaddr(d3r_k_cchk), 12, d3_env_read(), 0);
     d3r_pin();
     return 0;
 }
@@ -497,6 +521,136 @@ fn d3r_again(r: u64, t: u64) -> u64 {
     return 0;
 }
 
+// The store's account record b (v2_account's 136-byte layout; found 1 when
+// it holds one) as v3t_rd_a's layout into out: exists @0, nonce @8,
+// balance @16, code hash @48, cc @80, stored storage @112 (1 empty, 2 not).
+@span(b, 136, out, 128) fn d3r_arec(found: u64, b: u64, out: u64) -> u64 {
+    pf_zero(out, 128);
+    if found == 1 {
+        v3t_w(out, 128, 0, 1);
+        v3t_w(out, 128, 8, v3t_r(b, 136, 0));
+        v3t_cp32(out, 128, 16, b, 136, 8);
+        v3t_cp32(out, 128, 48, b, 136, 40);
+        if v3t_zero(mpt_sl(out, 128, 48, 32)) == 1 {
+            v3t_cp32(out, 128, 48, bufaddr(d3_kempty), 32, 0);
+        }
+        v3t_cp32(out, 128, 80, b, 136, 104);
+        v3t_w(out, 128, 112, 2);
+        if v3t_eq32(b, 136, 72, bufaddr(d3_eroot), 32, 0) == 1 {
+            v3t_w(out, 128, 112, 1);
+        }
+    } else {
+        v3t_w(out, 128, 112, 1);
+    }
+    return 0;
+}
+
+// Admission's batch (node/state_disk3_pfb.tl d3pf_admit_list: store/v3_pf.tl's
+// v3p_run at this process's view, right after it probed each key not
+// resident at d3r_ev, eviction's sequence taken before those probes by
+// d3r_probe(1)) into the epoch's cache, when the miss rule holds for the
+// batch as a whole: d3r_miss_ok after the last read, with the slot rule,
+// which asks the view for at least what the account rule asks (store/v3_rt.tl
+// v3t_rd_lag_need). Each answer is then what d3r_cacct / d3r_cslot would read
+// from the store at that view, the committed value at d3r_ev, so admission's
+// own reads of those keys take it from the cache (their probe still comes
+// first: a key resident since is read from the table). Nothing put when a
+// page was freed under the view (v2_rd_bad: those keys read absent) or the
+// rule failed; the keys put.
+fn d3r_batch_fill() -> u64 {
+    if d3r_on == 0 {
+        return 0;
+    }
+    if v2_rd_bad() != 0 || d3r_miss_ok(d3r_ev) == 0 {
+        d3r_n_bfail = wadd(d3r_n_bfail, 1);
+        return 0;
+    }
+    let n = v3p_count();
+    let b = bufaddr(d3r_v2a);
+    let o = bufaddr(d3r_fo);
+    let v = bufaddr(d3r_fv);
+    let m = 0;
+    let i = 0;
+    while i < n && i < V3P_CAP fuel V3P_CAP {
+        if (v3p_status(i) & (V3P_BAD | V3P_NOSTORE | V3P_SIDE)) == 0 {
+            if v3p_kind(i) == V3P_ACCT {
+                let f = v3p_out_acct(i, b);
+                d3r_arec(f, b, o);
+                d3r_cput_a(v3p_addrp(i), o);
+                m = wadd(m, 1);
+            } else if v3p_kind(i) == V3P_SLOT {
+                v3t_z32(v, 32, 0);
+                v3p_out_slot(i, v);
+                if d3r_cchk == 2 {
+                    v3t_w(v, 32, 24, v3t_r(v, 32, 24) ^ 1);
+                }
+                d3r_cput_s(v3p_addrp(i), v3p_slotp(i), v);
+                m = wadd(m, 1);
+            }
+        }
+        i = i + 1;
+    }
+    d3r_n_bfill = wadd(d3r_n_bfill, m);
+    return m;
+}
+
+// The epoch's cache entries: account addr's answer out (v3t_rd_a's layout),
+// slot (addr, slot)'s value v, as the committed values at d3r_ev.
+@span(addr, 20, out, 128) fn d3r_cput_a(addr: u64, out: u64) -> u64 {
+    let ce = d3r_cae(v3t_ahash(addr));
+    v3t_aset(ce, D3R_CAE, 0, addr);
+    v3t_w(ce, D3R_CAE, 24, wadd(d3r_ev, 1));
+    rlp_copy_from(ce, D3R_CAE, 32, out, 128, 0, 128);
+    return 0;
+}
+
+@span(addr, 20, slot, 32, v, 32) fn d3r_cput_s(addr: u64, slot: u64, v: u64) -> u64 {
+    let ce = d3r_cse(v3t_shash(addr, slot));
+    v3t_aset(ce, D3R_CSE, 0, addr);
+    v3t_cp32(ce, D3R_CSE, 24, slot, 32, 0);
+    v3t_w(ce, D3R_CSE, 56, wadd(d3r_ev, 1));
+    v3t_cp32(ce, D3R_CSE, 64, v, 32, 0);
+    return 0;
+}
+
+// TL_D3R_CCHK: the cache's answer out for account addr against the store's
+// at the same pinned epoch (a read the miss rule holds for, with the
+// eviction sequence the caller's probe took, d3r_probe before v3t_rd_a;
+// else nothing to compare): a difference halts (75).
+@span(addr, 20, out, 128) fn d3r_cchk_a(addr: u64, out: u64) -> u64 {
+    let b = bufaddr(d3r_v2a);
+    let o = bufaddr(d3r_out2);
+    let f = sd2r_account(addr, b);
+    d3r_arec(f, b, o);
+    if d3r_miss_ok(d3r_ev) == 1 {
+        let same = v3t_eq32(out, 128, 0, o, 128, 0) & v3t_eq32(out, 128, 32, o, 128, 32);
+        same = same & v3t_eq32(out, 128, 64, o, 128, 64) & v3t_eq32(out, 128, 96, o, 128, 96);
+        if same == 0 {
+            d3r_cchk_bad(1);
+        }
+    }
+    return 0;
+}
+
+@span(addr, 20, slot, 32, out32, 32) fn d3r_cchk_s(addr: u64, slot: u64, out32: u64) -> u64 {
+    let v = bufaddr(d3r_sv2);
+    v3t_z32(v, 32, 0);
+    sd2r_slot(addr, slot, v);
+    if d3r_miss_ok(d3r_ev) == 1 && v3t_eq32(out32, 32, 0, v, 32, 0) == 0 {
+        d3r_cchk_bad(2);
+    }
+    return 0;
+}
+
+fn d3r_cchk_bad(kind: u64) -> u64 {
+    d3_say(bufaddr(d3r_m_cchk), 43);
+    put_num(kind);
+    put(10);
+    flush();
+    exit(75);
+    return 0;
+}
+
 // The committed account addr at the pinned view (or a newer one) into out
 // (v3t_rd_a's layout: exists @0, nonce @8, balance @16, code hash @48, cc
 // @80, stored storage @112).
@@ -516,27 +670,15 @@ fn d3r_again(r: u64, t: u64) -> u64 {
             if v3t_r(ce, D3R_CAE, 24) == wadd(d3r_ev, 1) && v3t_aeq(ce, D3R_CAE, 0, addr) == 1 {
                 d3r_n_chit = wadd(d3r_n_chit, 1);
                 rlp_copy_from(out, 128, 0, ce, D3R_CAE, 32, 128);
+                if d3r_cchk != 0 {
+                    d3r_cchk_a(addr, out);
+                }
                 return 0;
             }
             d3r_n_miss = wadd(d3r_n_miss, 1);
-            pf_zero(out, 128);
             let b = bufaddr(d3r_v2a);
-            if sd2r_account(addr, b) == 1 {
-                v3t_w(out, 128, 0, 1);
-                v3t_w(out, 128, 8, v3t_r(b, 136, 0));
-                v3t_cp32(out, 128, 16, b, 136, 8);
-                v3t_cp32(out, 128, 48, b, 136, 40);
-                if v3t_zero(mpt_sl(out, 128, 48, 32)) == 1 {
-                    v3t_cp32(out, 128, 48, bufaddr(d3_kempty), 32, 0);
-                }
-                v3t_cp32(out, 128, 80, b, 136, 104);
-                v3t_w(out, 128, 112, 2);
-                if v3t_eq32(b, 136, 72, bufaddr(d3_eroot), 32, 0) == 1 {
-                    v3t_w(out, 128, 112, 1);
-                }
-            } else {
-                v3t_w(out, 128, 112, 1);
-            }
+            let f = sd2r_account(addr, b);
+            d3r_arec(f, b, out);
             if d3r_miss_ok(d3r_ev) == 1 {
                 v3t_aset(ce, D3R_CAE, 0, addr);
                 v3t_w(ce, D3R_CAE, 24, wadd(d3r_ev, 1));
@@ -575,7 +717,11 @@ fn d3r_again(r: u64, t: u64) -> u64 {
             let ce = d3r_cse(v3t_shash(addr, slot));
             if v3t_r(ce, D3R_CSE, 56) == wadd(d3r_ev, 1) && v3t_eq32(ce, D3R_CSE, 24, slot, 32, 0) == 1 && v3t_aeq(ce, D3R_CSE, 0, addr) == 1 {
                 d3r_n_chit = wadd(d3r_n_chit, 1);
-                return v3t_cp32(out32, 32, 0, ce, D3R_CSE, 64);
+                v3t_cp32(out32, 32, 0, ce, D3R_CSE, 64);
+                if d3r_cchk != 0 {
+                    d3r_cchk_s(addr, slot, out32);
+                }
+                return 0;
             }
             d3r_n_miss = wadd(d3r_n_miss, 1);
             v3t_z32(out32, 32, 0);

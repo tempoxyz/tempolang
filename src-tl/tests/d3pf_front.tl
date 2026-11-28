@@ -24,6 +24,7 @@ var dpf_sl: [u8; 32];
 var dpf_sp: u64;                  // TL_V3_PF_SPLIT; 2 once the child runs
 var dpf_sready: u64;
 var dpf_cp: u64;                  // shared: 0 request | 8 done | 16 seed
+var dpf_cpid: u64;                // the child's pid
 var dpf_spk: [u8; 16] = "TL_V3_PF_SPLIT=";
 
 fn dpf_rand() -> u64 {
@@ -57,6 +58,9 @@ fn dpf_child() -> u64 {
             d3pf_admit_list();
             dpf_reads();
             v3k_reset();
+            if (rq & 15) == 0 {
+                dpf_counts();
+            }
             store64(dpf_cp + 8, rq);
         } else {
             if syscall6(110, 0, 0, 0, 0, 0, 0) != pp {
@@ -92,14 +96,16 @@ fn dpf_reads() -> u64 {
     return 0;
 }
 
-// The child's read counters at its end (node/state_disk3_rd.tl d3r_stat):
-// "d3r reads= misses= repins= waits= lagged=" (waits: pins that waited for
-// the stager; lagged: misses answered from a view behind the pinned epoch).
-var dpf_m: [u8; 64] = "d3r reads= misses= repins= waits= lagged=";
+// The child's read counters every 16th block and at its end
+// (node/state_disk3_rd.tl d3r_stat): "d3r reads= misses= repins= waits=
+// lagged= ahead=" (waits: pins that waited for the stager; lagged: misses
+// answered from a view behind the pinned epoch; ahead: keys its batches put
+// into the epoch's cache, d3r_batch_fill).
+var dpf_m: [u8; 64] = "d3r reads= misses= repins= waits= lagged= ahead=";
 fn dpf_counts() -> u64 {
     let k = 0;
     let at = 0;
-    while k < 5 fuel 5 {
+    while k < 6 fuel 6 {
         while at < 64 && dpf_m[at] != 0 && dpf_m[at] != 61 fuel 64 {
             put(dpf_m[at]);
             at = at + 1;
@@ -131,6 +137,7 @@ fn dpf_split() -> u64 {
             if pid == 0 {
                 dpf_child();
             }
+            dpf_cpid = pid;
             dpf_sp = 2;
         }
     }
@@ -144,6 +151,12 @@ fn dpf_split() -> u64 {
     while load64(dpf_cp + 8) != rq && it < 100000000 fuel 100000000 {
         v2wd_nap(10);
         it = it + 1;
+        // the child gone (a check mode's halt, TL_D3R_CCHK): stop with it
+        // rather than wait out the loop
+        if (it & 1023) == 0 && syscall6(61, dpf_cpid, 0, 1, 0, 0, 0) == dpf_cpid {
+            flush();
+            exit(75);
+        }
     }
     return 1;
 }
