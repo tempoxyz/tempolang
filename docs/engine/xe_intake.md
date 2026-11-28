@@ -240,6 +240,7 @@ all of it; nothing in it allocates, faults a page or walks the pool after `xe_ad
 | `xe_adm_batch(recs, n, raw, rawn, out)` | n contiguous XR records at recs (each one's raw bytes at raw + raw_ref, within rawn); writes each verdict into its record's flags (bit 2 admitted, bits 8-15 a refusal code) and the admitted refs, in arrival order, to out (u32 each) and to the ready queue; returns how many were admitted. `xe_adm_one(r, raw, rawn)` is one record |
 | `xe_adm_pop(out, max)` | up to max refs (u32 each): requeued ones first, in the order requeued, then arrival order |
 | `xe_adm_requeue(ref)` | a popped ref the kernel deferred: popped again before anything else |
+| `xe_adm_drop(ref)` | a popped ref struck from a block (invalid at execution): leaves the pool without inclusion, as `xe_adm_fin` of one |
 | `xe_adm_fin(refs, n)` | refs leaving the pool (a finalized block's, or dropped): frees each slot, its pending cell and its share of the sender's pending debit, O(n); refs not pooled are skipped |
 | `xe_adm_rec(ref)`, `xe_adm_raw(ref)` | a pooled record (its raw_ref is the raw bytes' offset in the pool's memory: 2^25 + 512 ref) and its raw bytes |
 
@@ -255,7 +256,9 @@ committed pathUSD balance is below the sender's pending debits in this pool plus
 ceil(gas limit x max fee per gas / 10^12), as node/handler.tl hd_spend, plus the amount when the transfer's
 token is pathUSD; 128-bit throughout), `XAD_R_FULL` 10 (no free slot). The per-sender pending debits are a
 second table (2^18 cells of sender index, count and a u128), keyed by the account index. Admission fills the
-pooled record's sender and recipient indexes and its token and fee columns.
+pooled record's sender and recipient indexes and its token and fee columns. A transaction whose token's transfer
+policy is not ALLOW_ALL (`xe_adm_hot` 0, asked once per token per head) is admitted as the general tier: XR_F_HOT
+cleared and no token column, not refused.
 
 Seams, link-time functions the build defines (a test driver defines its own). In the node,
 `xe_adm_plan()` (before xm_open) puts the pool in xe_mem.tl's region XM_R_RECS and `xe_adm_open()` (after)
@@ -267,6 +270,7 @@ calls `xe_adm_init` over it.
 | `xe_adm_bal(sender20, idx, out16) -> code` | tp_if_account (no code) and tp_if_sload of pathUSD balances[sender] | B1's committed balance column |
 | `xe_adm_idx(addr20) -> u32` | src-tl/xe/xe_aix.tl's xai_insert (admission is the index's one writer) | xai_insert_many over the batch |
 | `xe_adm_col(token20) -> u16` | XR_NOCOL (the general tier) | B1's balance columns |
+| `xe_adm_hot(token20) -> 0 or 1` | the token's transfer policy is ALLOW_ALL (the TIP-403 registry's binding, else the token's slot 7, as af_facts reads pathUSD's) | the kernel's committed policy state |
 
 Committed reads race the kernel and are advisory (the kernel checks again); a debit committed but not yet
 finalized counts twice, which only refuses more.
@@ -276,8 +280,8 @@ to 50,000 transactions (duplicates of pending and finalized ones, replay hashes 
 every refusal) against a reference model of the pending set, debits, balances and seen values: every verdict,
 the refs xe_adm_batch returns, the pop order with requeues, each pooled record and its raw bytes, the pool's
 count and every sender's debit after each round, and both tables empty and probe-reachable at the end; one
-run fills the pool to 2^17 and drains it. tests/xe/adm.sh (GROUP=xe) checks that five mutants (no backward
-shift, a 301 s window, no debit release, a wrong ready order, a floor fee) fail it, and runs the bench driver.
+run fills the pool to 2^17 and drains it. tests/xe/adm.sh (GROUP=xe) checks that six mutants (no backward
+shift, a 301 s window, no debit release, a wrong ready order, policy tokens kept hot, a floor fee) fail it, and runs the bench driver.
 
 Bench: scripts/engine/xe_adm_bench.sh (src-tl/drivers/xe_adm_bench.tl): txgen's tip20 shape from K senders,
 each batch through xe_adm_batch, every admitted ref popped, and the oldest finalized in blocks once POOL are

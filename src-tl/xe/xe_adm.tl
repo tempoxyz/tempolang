@@ -50,6 +50,12 @@
 //                                      XR_NOIDX when the index is full
 //                                      (xe_aix.tl's xai_insert)
 //   xe_adm_col(token20) -> u16         the token's balance column, XR_NOCOL
+//   xe_adm_hot(token20) -> 0 / 1       1 when the token may run the hot kind
+//                                      (its transfer policy is ALLOW_ALL at the
+//                                      head); else the transaction is admitted
+//                                      as the general tier: XR_F_HOT cleared,
+//                                      no token column (asked once per token
+//                                      per head, xad_hotq's cache)
 // Reads of committed state race the kernel's writers and are advisory: the
 // kernel checks everything again. A transaction whose debit was committed
 // but not yet finalized counts twice (state and pending): conservative.
@@ -108,6 +114,10 @@ var xad_base: u64;
 var xad_cap: u64;
 var xad_hok: u64;
 var xad_fcol: u64;
+var xad_hk0: [u64; 8];        // xad_hotq's cache: token words 0..8, 8..16, 12..20
+var xad_hk1: [u64; 8];
+var xad_hk2: [u64; 8];
+var xad_hv: [u64; 8];         // its verdict + 1 (0: empty); cleared by a new head
 var xad_path: [u8; 32];        // pathUSD, 0x20c0 then 18 zero bytes
 var xad_n_in: u64;             // counters
 var xad_n_ok: u64;
@@ -408,6 +418,11 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
 // The head admission checks against: its timestamp (s), base fee and the
 // per-transaction gas cap (0: none).
 @total fn xe_adm_head(now: u64, base_fee: u64, gas_cap: u64) -> u64 {
+    let i = 0;
+    while i < 8 fuel 8 {
+        xad_hv[i] = 0;
+        i = i + 1;
+    }
     xad_now = now;
     xad_base = base_fee;
     xad_cap = gas_cap;
@@ -465,6 +480,27 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
         i = i + 1;
     }
     return 0;
+}
+
+// 1 when the token at t may run the hot kind at this head (xe_adm_hot,
+// cached per head in 8 cells).
+@span(t, 20) fn xad_hotq(t: u64) -> u64 {
+    let w0 = load64(t);
+    let w1 = load64(t + 8);
+    let w2 = load64(t + 12);
+    let i = wmul(w0 ^ w1 ^ w2, 0x9E3779B97F4A7C15) >> 61;
+    if xad_hv[i] != 0 && xad_hk0[i] == w0 && xad_hk1[i] == w1 && xad_hk2[i] == w2 {
+        return wsub(xad_hv[i], 1);
+    }
+    let v = 0;
+    if xe_adm_hot(t) != 0 {
+        v = 1;
+    }
+    xad_hk0[i] = w0;
+    xad_hk1[i] = w1;
+    xad_hk2[i] = w2;
+    xad_hv[i] = v + 1;
+    return v;
 }
 
 // One record r (its raw bytes at raw + raw_ref, rawn bytes there): its
@@ -563,7 +599,11 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
         return xad_refuse(r, XAD_R_FULL);
     }
     let ri = xe_adm_idx(r + XR_TO);
-    let tc = xe_adm_col(tok);
+    let tc = XR_NOCOL;
+    let hot = xad_hotq(tok);
+    if hot == 1 {
+        tc = xe_adm_col(tok);
+    }
     let top = xad_nf;
     if top == 0 {
         return xad_refuse(r, XAD_R_FULL);     // never: the seams leave the pool alone
@@ -572,6 +612,9 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
     let ref = xad_fs[top - 1] & XAD_PMK;
     let d = xad_rec(ref);
     let nf = (fl & 4294901755) | XR_F_ADMIT;
+    if hot == 0 {
+        nf = nf & 4294967054;               // the general tier: no hot bit, no hot kind (bits 4-7)
+    }
     xr_set_colf(r, xr_token_col(r), xr_fee_col(r), nf);
     xad_copyr(d, r);
     xad_copy(xad_raw(ref), raw + off, rawn - off, len);
@@ -628,6 +671,12 @@ fn xad_free(ref: u64) -> u64 {
     }
     xad_n_fin = wadd(xad_n_fin, 1);
     return 0;
+}
+
+// A popped ref struck from a block (invalid at execution): it leaves the
+// pool without inclusion. 0, or 1 when ref was not pooled.
+fn xe_adm_drop(ref: u64) -> u64 {
+    return xad_free(ref);
 }
 
 // The n refs at refs (u32 each) leave the pool (a finalized block's, or

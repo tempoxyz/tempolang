@@ -16,6 +16,7 @@ var xsn_bal: [u8; 32];
 var xsn_ch: [u8; 32];
 var xsn_sl: [u8; 32];
 var xsn_mb: [u8; 64];
+var xsn_403: [u8; 32];        // the TIP-403 registry 0x403c..
 
 @total fn xsn_init() -> u64 {
     if xsn_ready == 1 {
@@ -37,6 +38,14 @@ var xsn_mb: [u8; 64];
     store8(q + 2, 0x4e);
     store8(q + 3, 0x43);
     store8(q + 4, 0x45);
+    let g = bufaddr(xsn_403);
+    i = 0;
+    while i < 32 fuel 32 {
+        store8(g + i, 0);
+        i = i + 1;
+    }
+    store8(g, 0x40);
+    store8(g + 1, 0x3c);
     keccak256(bufaddr(xsn_mb), 0, bufaddr(xsn_ke));
     return 0;
 }
@@ -125,4 +134,44 @@ fn xe_adm_plan() -> u64 {
 // the region.
 fn xe_adm_open() -> u64 {
     return xe_adm_init(xm_at(XM_R_RECS, XAD_MEMB));
+}
+
+// 1 when the token at t may run the hot kind: its transfer policy is
+// ALLOW_ALL (1), read as af_facts reads pathUSD's: the TIP-403 registry's
+// binding (slot keccak(pad32(t) || pad32(4)): is_set byte 23, id bytes
+// 24..31) when set, else the token's slot 7 bytes 4..11. A failed read: 0
+// (the general tier).
+@span(t, 20) fn xe_adm_hot(t: u64) -> u64 {
+    xsn_init();
+    let mb = bufaddr(xsn_mb);
+    let i = 0;
+    while i < 64 fuel 64 {
+        store8(mb + i, 0);
+        i = i + 1;
+    }
+    i = 0;
+    while i < 20 fuel 20 {
+        store8(mb + 12 + i, load8(t + i));
+        i = i + 1;
+    }
+    store8(mb + 63, 4);
+    let sl = bufaddr(xsn_sl);
+    keccak256(mb, 64, sl);
+    let v = bufaddr(xsn_v);
+    if tp_if_sload(bufaddr(xsn_403), sl, v) != IF_OK {
+        return 0;
+    }
+    if load8(v + 23) != 0 {
+        return xsn_be8(v + 24) == 1;
+    }
+    i = 0;
+    while i < 32 fuel 32 {
+        store8(sl + i, 0);
+        i = i + 1;
+    }
+    store8(sl + 31, 7);
+    if tp_if_sload(t, sl, v) != IF_OK {
+        return 0;
+    }
+    return xsn_be8(v + 4) == 1;
 }

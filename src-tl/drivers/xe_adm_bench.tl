@@ -76,6 +76,10 @@ var xab_fin: [u8; 4096];
     return load8(a + 19);
 }
 
+@span(a, 20) fn xe_adm_hot(a: u64) -> u64 {
+    return 1;
+}
+
 // Transaction t (a global counter) as record i of the batch.
 @total fn xab_put(i: u64, t: u64, k: u64, now: u64) -> u64 {
     if i >= 1024 || k == 0 {

@@ -138,6 +138,11 @@ var xat_a: [u8; 32];          // an address
     return load8(a + 19);
 }
 
+// Token 0x20c0..02 has a transfer policy: the general tier.
+@span(a, 20) fn xe_adm_hot(a: u64) -> u64 {
+    return load8(a + 19) != 2;
+}
+
 // ---- 128-bit fee arithmetic ----
 
 // 1 when hi:lo >= bh:bl.
@@ -335,6 +340,8 @@ fn xat_put(pos: u64, kind: u64) -> u64 {
     }
     if xat_rnd() % 3 == 0 {
         tok = 0;
+    } else if tok == 1 && xat_rnd() % 8 == 0 {
+        tok = 2;                    // a policy token: admitted, general tier
     }
     let extra = 0;
     if tok == 0 {
@@ -427,7 +434,14 @@ fn xat_pop(k: u64) -> u64 {
         // the pooled record: admitted, indexed, its columns and raw bytes
         let s = load64(d + XR_SENDER) >> 8 & 255;
         xat_addr(0x10, s, 0);
-        if (xr_flags(d) & XR_F_ADMIT) == 0 || xr_sender_idx(d) != xai_find(bufaddr(xat_a)) || xr_fee_col(d) != 0 || xr_token_col(d) != (load64(d + XR_TOKEN + 12) >> 56) {
+        let tk = load64(d + XR_TOKEN + 12) >> 56;
+        let wcol = tk;
+        let whot = XR_F_HOT;
+        if tk == 2 {
+            wcol = XR_NOCOL;
+            whot = 0;
+        }
+        if (xr_flags(d) & XR_F_ADMIT) == 0 || (xr_flags(d) & XR_F_HOT) != whot || xr_sender_idx(d) != xai_find(bufaddr(xat_a)) || xr_fee_col(d) != 0 || xr_token_col(d) != wcol {
             xat_fail(5);
         }
         let len = xr_raw_len(d);
@@ -513,6 +527,9 @@ fn xat_finalize(k: u64, junk: u64) -> u64 {
     }
     if xe_adm_fin(buf, m) != i {
         xat_fail(8);
+    }
+    if i != 0 && xe_adm_drop(xad_ld32(buf, 262144, 0)) != 1 {
+        xat_fail(22);               // already freed: not pooled
     }
     xat_fin = wadd(xat_fin, i);
     return i;
