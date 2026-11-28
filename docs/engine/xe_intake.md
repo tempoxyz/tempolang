@@ -206,3 +206,71 @@ packs it. The offline builder bench gets the same mode (scripts/node-build/bench
   `--max-pending 0`), N=3 interleaved against the current in-memory node and Rust tempo: landed tx/s, node
   CPU us/tx by process (scripts/engine/loadprof/psamp.py), block time p50/p99.
 
+
+## 5. Admission (built: src-tl/xe/xe_adm.tl)
+
+Admission is in-process and ring-free: it takes batches of XR records and gives back u32 slot refs, so
+whatever moves records between processes (rings, threads) wraps it. One caller (a process or a thread) calls
+all of it; nothing in it allocates, faults a page or walks the pool after `xe_adm_init`.
+
+| Function | Contract |
+|---|---|
+| `xe_adm_init(mem)` | once: the pool lives in the caller's `XAD_MEMB` (96 MiB) bytes (shared memory when the kernel or sealer reads it from another process): 2^17 records of 256 B, then 512 raw bytes per slot; faults in admission's own tables |
+| `xe_adm_head(now, base_fee, gas_cap)` | the head's facts; before the first call every record is refused `XAD_R_HEAD` |
+| `xe_adm_batch(recs, n, raw, rawn, out)` | n contiguous XR records at recs (each one's raw bytes at raw + raw_ref, within rawn); writes each verdict into its record's flags (bit 2 admitted, bits 8-15 a refusal code) and the admitted refs, in arrival order, to out (u32 each) and to the ready queue; returns how many were admitted. `xe_adm_one(r, raw, rawn)` is one record |
+| `xe_adm_pop(out, max)` | up to max refs (u32 each): requeued ones first, in the order requeued, then arrival order |
+| `xe_adm_requeue(ref)` | a popped ref the kernel deferred: popped again before anything else |
+| `xe_adm_fin(refs, n)` | refs leaving the pool (a finalized block's, or dropped): frees each slot, its pending cell and its share of the sender's pending debit, O(n); refs not pooled are skipped |
+| `xe_adm_rec(ref)`, `xe_adm_raw(ref)` | a pooled record (its raw_ref is the raw bytes' offset in the pool's memory: 2^25 + 512 ref) and its raw bytes |
+
+Per record, in this order (the first that fails is the refusal code): `XAD_R_SHAPE` 1 (flags lack the hot
+shape or the recovered sender, or the raw bytes exceed 512 or lie outside the batch's), `XAD_R_DUP` 2 (the
+replay hash is pending: the pending table, 2^18 cells of key and ref, linear probing, removal by backward
+shift, a match confirmed on all 32 bytes against the pooled record), `XAD_R_HEAD` 13, `XAD_R_EARLY` 3
+(now < valid_after), `XAD_R_EXPIRED` 4 (valid_before <= now), `XAD_R_WINDOW` 5 (valid_before - now > 300 s),
+`XAD_R_GAS` 6 (gas limit below the record's intrinsic gas, or over the head's cap), `XAD_R_FEE` 7 (max fee per
+gas below the base fee), `XAD_R_SEEN` 8 (the committed seen[replay hash] is above now), `XAD_R_IDX` 11 (the
+account index is full), `XAD_R_ACCT` 12 (the sender's account refused: code, or unreadable), `XAD_R_BAL` 9 (the
+committed pathUSD balance is below the sender's pending debits in this pool plus this transaction's
+ceil(gas limit x max fee per gas / 10^12), as node/handler.tl hd_spend, plus the amount when the transfer's
+token is pathUSD; 128-bit throughout), `XAD_R_FULL` 10 (no free slot). The per-sender pending debits are a
+second table (2^18 cells of sender index, count and a u128), keyed by the account index. Admission fills the
+pooled record's sender and recipient indexes and its token and fee columns.
+
+Seams, link-time functions the build defines (a test driver defines its own). In the node,
+`xe_adm_plan()` (before xm_open) puts the pool in xe_mem.tl's region XM_R_RECS and `xe_adm_open()` (after)
+calls `xe_adm_init` over it.
+
+| Seam | Now (src-tl/xe/xe_seam_node.tl, stubs) | Later |
+|---|---|---|
+| `xe_adm_seen(slot32) -> u64` | the node's state: tp_if_sload of the NonceManager seen slot (as adm_fast.tl af_admit) | B1's committed seen table |
+| `xe_adm_bal(sender20, idx, out16) -> code` | tp_if_account (no code) and tp_if_sload of pathUSD balances[sender] | B1's committed balance column |
+| `xe_adm_idx(addr20) -> u32` | src-tl/xe/xe_aix.tl's xai_insert (admission is the index's one writer) | xai_insert_many over the batch |
+| `xe_adm_col(token20) -> u16` | XR_NOCOL (the general tier) | B1's balance columns |
+
+Committed reads race the kernel and are advisory (the kernel checks again); a debit committed but not yet
+finalized counts twice, which only refuses more.
+
+Tests: src-tl/tests/xe_adm.run (GROUP=drivers) runs src-tl/drivers/xe_adm_test.tl, random streams of 20,000
+to 50,000 transactions (duplicates of pending and finalized ones, replay hashes sharing their first 8 bytes,
+every refusal) against a reference model of the pending set, debits, balances and seen values: every verdict,
+the refs xe_adm_batch returns, the pop order with requeues, each pooled record and its raw bytes, the pool's
+count and every sender's debit after each round, and both tables empty and probe-reachable at the end; one
+run fills the pool to 2^17 and drains it. tests/xe/adm.sh (GROUP=xe) checks that five mutants (no backward
+shift, a 301 s window, no debit release, a wrong ready order, a floor fee) fail it, and runs the bench driver.
+
+Bench: scripts/engine/xe_adm_bench.sh (src-tl/drivers/xe_adm_bench.tl): txgen's tip20 shape from K senders,
+each batch through xe_adm_batch, every admitted ref popped, and the oldest finalized in blocks once POOL are
+pooled; wall ns per transaction, median of the runs. Targets (bench box): xe_adm_batch 0.5 us, pop and fin
+0.1 us each.
+
+Hosted Hand numbers, indicative only (an AMD EPYC 8224P shared with other jobs, so runs vary by 15% or more;
+no hugetlb pages there; taskset -c 2, N=1,000,000, medians of 3-5 runs, this change, xe_aix.tl's index with
+2^18 cells): K=1,000 senders, POOL=40,000: batch 64: admit 814 ns, pop 8, fin 169; batch 256: admit 680, pop
+7, fin 176. POOL=1,000: admit 684, fin 124. K=50,000: admit 861, fin 196. Back to back, replacing the index
+seam with a constant-time stand-in took admit from about 840 to 490 ns: the two xai_insert calls (sender
+and recipient) cost about 350 ns on the Hand's 4 KiB pages (the bench box measured 19 ns a lookup with
+hugetlb pages and prefetching, xe_aix.tl's header). Removing parts one at a time (Hand, an earlier stand-in
+index) put 100-140 ns in the raw-bytes copy, about 50 in the pending-table probe and 40 in the fee
+division. Next steps toward 0.5 us: xai_insert_many over the batch (its prefetching), and a pass that
+touches each record's pending and debit cells ahead of the checks.

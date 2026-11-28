@@ -1,0 +1,727 @@
+// xe_adm_test.tl: property test of xe's admission (src-tl/xe/xe_adm.tl)
+// against a reference model written here, tests/xe/run.sh.
+//
+//   xe_adm_test SEED N FULL
+//
+// One process plays the producer (batches of XR records and their raw
+// bytes), admission (xe_adm_batch) and the leader (xe_adm_pop,
+// xe_adm_requeue, xe_adm_fin, xe_adm_head). N random transactions from
+// 16 senders (sender 15 has code) go in random batches: fresh ones,
+// duplicates of pending and of finalized ones (pairs of replay hashes share
+// their first 8 bytes), early, expired, outside the 300 s window, gas
+// below the intrinsic gas or over the cap, fee below the base fee, not the
+// hot shape, raw bytes over a slot or outside the batch's, and pathUSD transfers large enough to
+// exhaust balances. The model (pending set, per-sender debits, committed
+// balances and seen values) predicts every verdict, the order refs come
+// out of the ready queue (requeued ones first), each pooled record's
+// fields and raw bytes, the pool's count and every sender's pending debit
+// after each round; at the end everything is finalized and both tables
+// must be empty with every cell reachable. FULL 1 also fills the pool to
+// XAD_POOL (refusal 10) and drains it. 128-bit fee arithmetic is checked
+// against its defining inequality first. Prints
+//   xe_adm seed= n= admitted= refused= popped= requeued= fin= codes= bad= ok=
+// (codes: the refusals by code, 1..13)
+// and exits 1 unless ok.
+
+const XAT_S = 16;
+const XAT_RM = 1048575;       // rids (replay ids) below 2^20
+const XAT_D = 1000000000000;
+const XAT_B = 300;            // records per batch
+const XAT_RAWN = 200000;      // the batch's raw bytes
+
+var xat_x: u64;
+var xat_seen: [u64; 1048576]; // committed seen[rid]
+var xat_pend: [u64; 1048576]; // 1 + position in xat_pl while pending
+var xat_need: [u64; 1048576];
+var xat_snd: [u64; 1048576];
+var xat_vb: [u64; 1048576];
+var xat_pl: [u64; 262144];    // the pending rids (swap-remove)
+@range(262144) var xat_np: u64;
+var xat_bal: [u64; 16];       // committed pathUSD balances
+var xat_deb: [u64; 16];       // pending debits
+var xat_done: [u64; 1024];    // recently finalized rids
+var xat_nd: u64;
+var xat_q: [u64; 262144];     // admitted rids in order (FIFO)
+var xat_qh: u64;
+var xat_qt: u64;
+var xat_rq: [u64; 262144];    // requeued rids (FIFO, ahead of xat_q)
+var xat_rh: u64;
+var xat_rt: u64;
+var xat_fr: [u64; 262144];    // in flight (popped): refs
+var xat_fd: [u64; 262144];    // and rids
+@range(262144) var xat_nf: u64;
+var xat_exp: [u64; 1024];     // expected codes by batch position
+var xat_buf: [u8; 1048576];   // refs for pop / fin (u32 each)
+var xat_out: [u8; 1200];      // xe_adm_batch's refs (u32 each)
+var xat_recs: [u8; 76800];    // a batch's records (XAT_B)
+var xat_raw: [u8; 200000];    // their raw bytes
+var xat_rc: u64;              // the raw bytes' cursor
+var xat_mem: [u8; 100663296]; // the pool's memory (XAD_MEMB)
+var xat_now: u64;
+var xat_base: u64;
+var xat_cap: u64;
+var xat_hok: u64;
+var xat_rid: u64;             // the next fresh rid
+var xat_bad: u64;
+var xat_adm: u64;
+var xat_ref: u64;
+var xat_pop: u64;
+var xat_req: u64;
+var xat_fin: u64;
+var xat_full: u64;
+var xat_codes: [u64; 16];
+var xat_a: [u8; 32];          // an address
+
+@total fn xat_rnd() -> u64 {
+    let x = xat_x;
+    x = x ^ (x >> 12);
+    x = x ^ (x << 25);
+    x = x ^ (x >> 27);
+    xat_x = x;
+    return wmul(x, 0x2545F4914F6CDD1D);
+}
+
+@total fn xat_mix(i: u64) -> u64 {
+    let z = wmul(wadd(i, 0x9E3779B97F4A7C15), 0xBF58476D1CE4E5B9);
+    z = wmul(z ^ (z >> 31), 0x94D049BB133111EB);
+    return z ^ (z >> 29);
+}
+
+@total fn xat_num(i: u64, def: u64) -> u64 {
+    if argc() <= i {
+        return def;
+    }
+    let n = sys_argv_raw(i);
+    let v = 0;
+    let k = 0;
+    while k < n && k < 20 fuel 20 {
+        let c = sys_arg[k];
+        if c >= '0' && c <= '9' && v < 100000000000 {
+            v = v * 10 + (c - '0');
+        }
+        k = k + 1;
+    }
+    return v;
+}
+
+@total fn xat_fail(what: u64) -> u64 {
+    xat_bad = wadd(xat_bad, 1);
+    if xat_bad <= 10 {
+        put('B'); put('A'); put('D'); put(' ');
+        put_num(what);
+        put(10);
+    }
+    return 0;
+}
+
+// ---- the seams ----
+
+@span(slot, 32) fn xe_adm_seen(slot: u64) -> u64 {
+    return xat_seen[load64(slot + 8) & XAT_RM];
+}
+
+@span(a, 20, out, 16) fn xe_adm_bal(a: u64, idx: u64, out: u64) -> u64 {
+    let s = load8(a + 1) & 15;
+    if s == 15 {
+        return XAD_R_ACCT;
+    }
+    store64(out, xat_bal[s]);
+    store64(out + 8, 0);
+    return 0;
+}
+
+@span(a, 20) fn xe_adm_idx(a: u64) -> u64 {
+    return xai_insert(a);
+}
+
+@span(a, 20) fn xe_adm_col(a: u64) -> u64 {
+    return load8(a + 19);
+}
+
+// ---- 128-bit fee arithmetic ----
+
+// 1 when hi:lo >= bh:bl.
+@total fn xat_ge(hi: u64, lo: u64, bh: u64, bl: u64) -> u64 {
+    return hi > bh || (hi == bh && lo >= bl);
+}
+
+// ceil(g * m / 10^12) = Q: Q * 10^12 >= g * m > (Q - 1) * 10^12.
+@total fn xat_fee_ok(g: u64, m: u64) -> u64 {
+    let pl = xad_mul(g, m);
+    let ph = xad_hi;
+    let ql = xad_fee(g, m);
+    let qh = xad_hi;
+    if qh > 18446744 {
+        return 0;
+    }
+    let tl = xad_mul(ql, XAT_D);
+    let th = wadd(xad_hi, qh * XAT_D);
+    if xat_ge(th, tl, ph, pl) == 0 {
+        return 0;
+    }
+    // (Q - 1) * 10^12 = Q * 10^12 - 10^12 < g * m
+    let ul = wsub(tl, XAT_D);
+    let uh = th;
+    if tl < XAT_D {
+        uh = wsub(th, 1);
+    }
+    if ql == 0 && qh == 0 {
+        return g == 0 || m == 0;
+    }
+    return xat_ge(uh, ul, ph, pl) == 0;
+}
+
+// ---- transactions ----
+
+// The address of sender s (or recipient 0x30 r, token t) into xat_a.
+@total fn xat_addr(b0: u64, b1: u64, last: u64) -> u64 {
+    let a = bufaddr(xat_a);
+    store64(a, b0 | (b1 << 8));
+    store64(a + 8, 0);
+    store64(a + 16, 0);
+    store64(a + 24, 0);
+    store8(a + 19, last & 255);
+    return 0;
+}
+
+// The model's verdict (0: admitted) for a transaction, applied to the
+// model when admitted.
+fn xat_expect(rid: u64, s: u64, shape: u64, va: u64, vb: u64, gl: u64, ig: u64, mf: u64, extra: u64) -> u64 {
+    let r = rid & XAT_RM;
+    if shape == 0 {
+        return XAD_R_SHAPE;
+    }
+    if xat_pend[r] != 0 {
+        return XAD_R_DUP;
+    }
+    if xat_hok == 0 {
+        return XAD_R_HEAD;
+    }
+    let now = xat_now;
+    if va != 0 && now < va {
+        return XAD_R_EARLY;
+    }
+    if vb <= now {
+        return XAD_R_EXPIRED;
+    }
+    if vb - now > 300 {
+        return XAD_R_WINDOW;
+    }
+    if gl < ig || (xat_cap != 0 && gl > xat_cap) {
+        return XAD_R_GAS;
+    }
+    if mf < xat_base {
+        return XAD_R_FEE;
+    }
+    if xat_seen[r] > now {
+        return XAD_R_SEEN;
+    }
+    if gl > 1000000 || mf > 1000000000000 || extra > 1000000000000 {
+        return 99;                  // the model's arithmetic stays in 64 bits
+    }
+    let need = (gl * mf + XAT_D - 1) / XAT_D + extra;
+    let si = s & 15;
+    if si == 15 {
+        return XAD_R_ACCT;
+    }
+    if xat_bal[si] < wadd(xat_deb[si], need) {
+        return XAD_R_BAL;
+    }
+    if xat_np >= XAD_POOL || xat_np >= 262144 {
+        return XAD_R_FULL;
+    }
+    xat_deb[si] = wadd(xat_deb[si], need);
+    xat_need[r] = need;
+    xat_snd[r] = si;
+    xat_vb[r] = vb;
+    xat_pl[xat_np] = r;
+    xat_np = xat_np + 1;
+    xat_pend[r] = xat_np;
+    xat_q[xat_qt & 262143] = r;
+    xat_qt = wadd(xat_qt, 1);
+    return 0;
+}
+
+// The model: rid r leaves the pool (finalized); committed when commit is 1.
+fn xat_mfin(r0: u64, commit: u64) -> u64 {
+    let r = r0 & XAT_RM;
+    let p = xat_pend[r];
+    if p == 0 || p > xat_np || p > 262144 {
+        return xat_fail(1);
+    }
+    let s = xat_snd[r] & 15;
+    xat_deb[s] = wsub(xat_deb[s], xat_need[r]);
+    // swap-remove from the pending list
+    let last = xat_pl[(xat_np - 1) & 262143] & XAT_RM;
+    xat_pl[(p - 1) & 262143] = last;
+    xat_pend[last] = p;
+    xat_np = xat_np - 1;
+    xat_pend[r] = 0;
+    if commit == 1 {
+        xat_seen[r] = xat_vb[r];
+        xat_bal[s] = wsub(xat_bal[s], xat_need[r]);
+    }
+    xat_done[xat_nd & 1023] = r;
+    xat_nd = wadd(xat_nd, 1);
+    return 0;
+}
+
+// One transaction into the producer's ring at position pos (room was
+// reserved): its expected code kept by position. kind: xat_gen's choice.
+fn xat_put(pos: u64, kind: u64) -> u64 {
+    let now = xat_now;
+    let rid = xat_rid;
+    let fresh = 1;
+    if kind >= 50 && kind < 57 && xat_np != 0 {
+        rid = xat_pl[xat_rnd() % xat_np & 262143];            // pending
+        fresh = 0;
+    } else if kind >= 57 && kind < 62 && xat_nd != 0 {
+        let k = xat_rnd() % 1024;
+        if k < xat_nd {
+            rid = xat_done[k];                                 // finalized
+            fresh = 0;
+        }
+    }
+    if fresh == 1 {
+        xat_rid = wadd(xat_rid, 1);
+    }
+    let s = xat_rnd() % 15;
+    if kind >= 87 && kind < 90 {
+        s = 15;
+    }
+    let va = 0;
+    if xat_rnd() % 4 == 0 && now > 10 {
+        va = wsub(now, xat_rnd() % 10);
+    }
+    let vb = wadd(now, 1 + xat_rnd() % 300);
+    let gl = 21000 + xat_rnd() % 80000;
+    let ig = 21000 + xat_rnd() % 1000;
+    if ig > gl {
+        ig = gl;
+    }
+    let mf = wadd(xat_base, xat_rnd() % 100000000000);
+    let tok = 1;
+    let amt = xat_rnd() % 5000;
+    let len = 40 + xat_rnd() % 260;
+    let shape = 1;
+    let outside = 0;
+    let fl = XR_F_HOT | XR_F_SENDER;
+    if kind >= 62 && kind < 66 {
+        va = wadd(now, 1 + xat_rnd() % 20);
+    } else if kind >= 66 && kind < 70 {
+        vb = wsub(now, xat_rnd() % 5);
+    } else if kind >= 70 && kind < 74 {
+        vb = wadd(now, 301 + xat_rnd() % 100);
+    } else if kind >= 74 && kind < 78 {
+        ig = wadd(gl, 1 + xat_rnd() % 100);
+    } else if kind >= 78 && kind < 80 && xat_cap != 0 {
+        gl = wadd(xat_cap, 1);
+        ig = 21000;
+    } else if kind >= 80 && kind < 84 && xat_base != 0 {
+        mf = xat_rnd() % xat_base;
+    } else if kind >= 84 && kind < 87 {
+        shape = 0;
+        let v = xat_rnd() % 3;
+        if v == 0 {
+            fl = XR_F_HOT;
+        } else if v == 1 {
+            len = XAD_RAWC + 1 + xat_rnd() % 100;
+        } else {
+            outside = 1;
+        }
+    } else if kind >= 90 {
+        tok = 0;
+        amt = xat_rnd() % 30000000;
+    }
+    if xat_rnd() % 3 == 0 {
+        tok = 0;
+    }
+    let extra = 0;
+    if tok == 0 {
+        extra = amt;
+    }
+    let code = xat_expect(rid, s, shape, va, vb, gl, ig, mf, extra);
+    xat_exp[pos & 1023] = code;
+    let off = xat_rc;
+    if outside == 1 {
+        off = XAT_RAWN - xat_rnd() % 20;
+    } else if off > XAT_RAWN || len > XAT_RAWN - off {
+        return xat_fail(2);
+    } else {
+        let raw = bufaddr(xat_raw);
+        let i = 0;
+        while i < len && i < 1024 fuel 1024 {
+            let o2 = wadd(off, i);
+            if o2 < XAT_RAWN {
+                store8(raw + o2, wadd(wmul(rid, 7), i) & 255);
+            }
+            i = i + 1;
+        }
+        xat_rc = off + len;
+    }
+    if pos >= XAT_B {
+        return xat_fail(17);
+    }
+    let r = bufaddr(xat_recs) + XR_SZ * pos;
+    xr_set_idx(r, XR_NOIDX, XR_NOIDX);
+    xr_set_colf(r, XR_NOCOL, XR_NOCOL, fl);
+    store64(r + XR_GAS, gl);
+    store64(r + XR_VB, vb);
+    store64(r + XR_MAXFEE, mf);
+    store64(r + XR_PRIO, 0);
+    store64(r + XR_AMT, amt);
+    store64(r + XR_AMT + 8, 0);
+    store64(r + XR_POS, pos);
+    xr_set_len(r, len, ig);
+    store64(r + XR_RAW, off);
+    store64(r + XR_VA, va);
+    store64(r + XR_HASH, xat_mix(rid ^ 77));
+    store64(r + XR_REPLAY, xat_mix(rid >> 1));
+    store64(r + XR_REPLAY + 8, rid);
+    store64(r + XR_REPLAY + 16, xat_mix(rid ^ 3));
+    store64(r + XR_REPLAY + 24, xat_mix(rid ^ 5));
+    store64(r + XR_SEEN, xat_mix(rid ^ 9));
+    store64(r + XR_SEEN + 8, rid);
+    store64(r + XR_SEEN + 16, 0);
+    store64(r + XR_SEEN + 24, 0);
+    // sender 0x10 s, recipient 0x30 x, token 0x20c0..00 (pathUSD) or ..01
+    store64(r + XR_SENDER, 0x10 | (s << 8));
+    store64(r + XR_SENDER + 8, 0);
+    store64(r + XR_SENDER + 12, 0);
+    store64(r + XR_TO, 0x30 | ((xat_rnd() % 32) << 8));
+    store64(r + XR_TO + 8, 0);
+    store64(r + XR_TO + 12, 0);
+    store64(r + XR_TOKEN, 0xc020);
+    store64(r + XR_TOKEN + 8, 0);
+    store64(r + XR_TOKEN + 12, tok << 56);
+    return 0;
+}
+
+// The leader pops up to k refs and checks them against the model's queue
+// (requeued first) and each pooled record.
+fn xat_pop(k: u64) -> u64 {
+    let buf = bufaddr(xat_buf);
+    let m = k;
+    if m > 262144 {
+        m = 262144;
+    }
+    let n = xe_adm_pop(buf, m);
+    let i = 0;
+    while i < n && i < m fuel 262144 {
+        let ref = xad_ld32(buf, m, i);
+        let d = xe_adm_rec(ref);
+        let rid = load64(d + XR_REPLAY + 8) & XAT_RM;
+        let want = 0;
+        if xat_rh != xat_rt {
+            want = xat_rq[xat_rh & 262143];
+            xat_rh = wadd(xat_rh, 1);
+        } else if xat_qh != xat_qt {
+            want = xat_q[xat_qh & 262143];
+            xat_qh = wadd(xat_qh, 1);
+        } else {
+            xat_fail(3);
+        }
+        if rid != want {
+            xat_fail(4);
+        }
+        // the pooled record: admitted, indexed, its columns and raw bytes
+        let s = load64(d + XR_SENDER) >> 8 & 255;
+        xat_addr(0x10, s, 0);
+        if (xr_flags(d) & XR_F_ADMIT) == 0 || xr_sender_idx(d) != xai_find(bufaddr(xat_a)) || xr_fee_col(d) != 0 || xr_token_col(d) != (load64(d + XR_TOKEN + 12) >> 56) {
+            xat_fail(5);
+        }
+        let len = xr_raw_len(d);
+        if load64(d + XR_RAW) != XAD_SLABB + XAD_RAWC * ref || len > XAD_RAWC {
+            xat_fail(6);
+        } else {
+            let raw = xe_adm_raw(ref);
+            let j = 0;
+            while j < len && j < XAD_RAWC fuel 512 {
+                if load8(raw + j) != (wadd(wmul(rid, 7), j) & 255) {
+                    xat_fail(7);
+                    break;
+                }
+                j = j + 1;
+            }
+        }
+        if xat_nf < 262144 {
+            xat_fr[xat_nf] = ref;
+            xat_fd[xat_nf] = rid;
+            xat_nf = xat_nf + 1;
+        }
+        i = i + 1;
+    }
+    xat_pop = wadd(xat_pop, n);
+    return n;
+}
+
+// The leader requeues up to k in-flight refs (the oldest first).
+fn xat_requeue(k: u64) -> u64 {
+    let n = k;
+    if n > xat_nf {
+        n = xat_nf;
+    }
+    let i = 0;
+    while i < n && i < 262144 fuel 262144 {
+        xe_adm_requeue(xat_fr[i]);
+        xat_rq[xat_rt & 262143] = xat_fd[i];
+        xat_rt = wadd(xat_rt, 1);
+        i = i + 1;
+    }
+    // drop them from the in-flight list
+    let j = 0;
+    while j + n < xat_nf && j < 262144 fuel 262144 {
+        xat_fr[j] = xat_fr[(j + n) & 262143];
+        xat_fd[j] = xat_fd[(j + n) & 262143];
+        j = j + 1;
+    }
+    if n <= xat_nf {
+        xat_nf = xat_nf - n;
+    }
+    xat_req = wadd(xat_req, n);
+    return n;
+}
+
+// The leader finalizes up to k in-flight refs (the newest first); with
+// junk 1 the list also names a free slot and a ref past the pool, which
+// xe_adm_fin skips.
+fn xat_finalize(k: u64, junk: u64) -> u64 {
+    let n = k;
+    if n > xat_nf {
+        n = xat_nf;
+    }
+    if n > 200000 {
+        n = 200000;
+    }
+    let buf = bufaddr(xat_buf);
+    let i = 0;
+    while i < n && xat_nf != 0 && i < 200000 fuel 200000 {
+        xat_nf = xat_nf - 1;
+        xad_st32(buf, 262144, i, xat_fr[xat_nf]);
+        xat_mfin(xat_fd[xat_nf], xat_rnd() % 2);
+        i = i + 1;
+    }
+    let m = i;
+    if junk == 1 {
+        xad_st32(buf, 262144, m, XAD_POOL + 5);
+        if m != 0 {
+            xad_st32(buf, 262144, m + 1, xad_ld32(buf, 262144, 0));
+        } else {
+            xad_st32(buf, 262144, m + 1, XAD_POOL + 6);
+        }
+        m = m + 2;
+    }
+    if xe_adm_fin(buf, m) != i {
+        xat_fail(8);
+    }
+    xat_fin = wadd(xat_fin, i);
+    return i;
+}
+
+// Admission takes the batch of m records; the producer reads the verdicts,
+// and the refs it returned are the admitted records' in order.
+fn xat_run(m: u64) -> u64 {
+    if m > XAT_B {
+        return xat_fail(18);
+    }
+    let out = bufaddr(xat_out);
+    let k = xe_adm_batch(bufaddr(xat_recs), m, bufaddr(xat_raw), XAT_RAWN, out);
+    let j = 0;
+    let i = 0;
+    while i < m && i < XAT_B fuel 300 {
+        let r = bufaddr(xat_recs) + XR_SZ * i;
+        let f = xr_flags(r);
+        let code = (f >> 8) & 255;
+        let want = xat_exp[i & 1023];
+        if want == 99 {
+            xat_fail(9);
+        }
+        if want == 0 {
+            if (f & XR_F_ADMIT) == 0 || code != 0 {
+                xat_fail(10);
+            }
+            if j >= k || j >= XAT_B || load64(xe_adm_rec(xad_ld32(out, XAT_B, j)) + XR_REPLAY + 8) != load64(r + XR_REPLAY + 8) {
+                xat_fail(19);
+            }
+            j = wadd(j, 1);
+            xat_adm = wadd(xat_adm, 1);
+        } else {
+            if code != want || (f & XR_F_ADMIT) != 0 {
+                xat_fail(1000 + 100 * want + code);
+            }
+            xat_ref = wadd(xat_ref, 1);
+            xat_codes[want & 15] = wadd(xat_codes[want & 15], 1);
+        }
+        i = i + 1;
+    }
+    if j != k {
+        xat_fail(20);
+    }
+    return 0;
+}
+
+// The pool's count and every sender's pending debit against the model.
+fn xat_check() -> u64 {
+    if xe_adm_pooled() != xat_np {
+        xat_fail(11);
+    }
+    let s = 0;
+    while s < XAT_S fuel 16 {
+        xat_addr(0x10, s, 0);
+        let idx = xai_find(bufaddr(xat_a));
+        if xe_adm_debit(idx) != xat_deb[s] || xad_hi != 0 {
+            xat_fail(12);
+        }
+        s = s + 1;
+    }
+    return 0;
+}
+
+@total fn xat_head() -> u64 {
+    xe_adm_head(xat_now, xat_base, xat_cap);
+    xat_hok = 1;
+    return 0;
+}
+
+fn main() -> u64 {
+    let seed = xat_num(1, 1);
+    let n = xat_num(2, 20000);
+    let full = xat_num(3, 0);
+    xat_x = wadd(xat_mix(seed), 1);
+    // 128-bit fees
+    let k = 0;
+    while k < 4000 fuel 4000 {
+        let g = xat_rnd() >> (xat_rnd() % 64);
+        let m = xat_rnd() >> (xat_rnd() % 64);
+        if xat_fee_ok(g, m) == 0 {
+            xat_fail(13);
+        }
+        k = k + 1;
+    }
+    if xat_fee_ok(18446744073709551615, 18446744073709551615) == 0 || xat_fee_ok(300000, 100000000000) == 0 || xad_fee(300000, 100000000000) != 30000 {
+        xat_fail(14);
+    }
+    if xai_plan(1048576) != 0 || xm_open(XO_POP) != 0 || xai_init(524288, seed) != 0 {
+        xat_fail(21);
+        return 1;
+    }
+    xe_adm_init(bufaddr(xat_mem));
+    let s = 0;
+    while s < XAT_S fuel 16 {
+        xat_bal[s] = 5000000 + xat_rnd() % 50000000;
+        if full == 1 {
+            xat_bal[s] = 100000000000000;
+        }
+        s = s + 1;
+    }
+    xat_now = 1000;
+    xat_base = 0;
+    xat_cap = 0;
+    xat_rid = 2;
+    let done = 0;
+    let round = 0;
+    while done < n && round < 10000000 fuel 10000000 {
+        round = round + 1;
+        if round == 3 {
+            xat_head();             // the first rounds have no head: refused
+        }
+        let m = 1 + xat_rnd() % XAT_B;
+        if m > n - done {
+            m = n - done;
+        }
+        xat_rc = 0;
+        let i = 0;
+        while i < m && i < XAT_B fuel 300 {
+            let kind = xat_rnd() % 100;
+            if full == 1 {
+                kind = 0;
+            }
+            xat_put(i, kind);
+            i = i + 1;
+        }
+        xat_run(m);
+        done = wadd(done, m);
+        if full == 1 {
+            continue;
+        }
+        // the leader
+        xat_pop(xat_rnd() % 320);
+        let r = xat_rnd() % 8;
+        if r < 2 {
+            xat_requeue(1 + xat_rnd() % 3);
+        } else if r < 6 {
+            xat_finalize(xat_rnd() % 320, xat_rnd() % 2);
+        }
+        if xat_rnd() % 4 == 0 {
+            let cs = xat_rnd() % XAT_S;
+            xat_bal[cs] = wadd(xat_bal[cs], xat_rnd() % 40000000);   // a committed credit
+        }
+        if xat_rnd() % 8 == 0 && xat_hok == 1 {
+            xat_now = wadd(xat_now, 1 + xat_rnd() % 10);
+            if xat_rnd() % 4 == 0 {
+                xat_base = xat_rnd() % 2000000000;
+            }
+            if xat_rnd() % 4 == 0 {
+                xat_cap = 0;
+                if xat_rnd() % 2 == 0 {
+                    xat_cap = 50000 + xat_rnd() % 60000;
+                }
+            }
+            xat_head();
+        }
+        xat_check();
+    }
+    xat_full = xe_adm_pooled();
+    // drain: pop everything, finalize everything
+    let it = 0;
+    while (xat_np != 0 || xat_nf != 0) && it < 100000 fuel 100000 {
+        xat_pop(4096);
+        xat_finalize(4096, it % 2);
+        xat_check();
+        it = it + 1;
+    }
+    xat_check();
+    let np = xe_adm_audit();
+    if np != 0 || xad_aud_deb != 0 || xad_aud_bad != 0 || xe_adm_pooled() != 0 {
+        xat_fail(15);
+    }
+    if full == 1 && (xat_full != XAD_POOL || xat_codes[XAD_R_FULL] == 0) {
+        xat_fail(16);
+    }
+    if full == 0 && n >= 20000 {
+        // every refusal the stream aims at happened
+        let c = 1;
+        while c <= XAD_R_HEAD && c < 16 fuel 16 {
+            if c != XAD_R_FULL && c != XAD_R_IDX && xat_codes[c] == 0 {
+                xat_fail(2000 + c);
+            }
+            c = c + 1;
+        }
+    }
+    let ok = xat_bad == 0;
+    put('x'); put('e'); put('_'); put('a'); put('d'); put('m');
+    put(' '); put('s'); put('e'); put('e'); put('d'); put('='); put_num(seed);
+    put(' '); put('n'); put('='); put_num(n);
+    put(' '); put('a'); put('d'); put('m'); put('i'); put('t'); put('t'); put('e'); put('d'); put('='); put_num(xat_adm);
+    put(' '); put('r'); put('e'); put('f'); put('u'); put('s'); put('e'); put('d'); put('='); put_num(xat_ref);
+    put(' '); put('p'); put('o'); put('p'); put('p'); put('e'); put('d'); put('='); put_num(xat_pop);
+    put(' '); put('r'); put('e'); put('q'); put('u'); put('e'); put('u'); put('e'); put('d'); put('='); put_num(xat_req);
+    put(' '); put('f'); put('i'); put('n'); put('='); put_num(xat_fin);
+    put(' '); put('c'); put('o'); put('d'); put('e'); put('s'); put('=');
+    let c2 = 1;
+    while c2 < 14 fuel 14 {
+        put_num(xat_codes[c2]);
+        if c2 < 13 {
+            put(',');
+        }
+        c2 = c2 + 1;
+    }
+    put(' '); put('b'); put('a'); put('d'); put('='); put_num(xat_bad);
+    put(' '); put('o'); put('k'); put('='); put_num(ok);
+    put(10);
+    flush();
+    if ok {
+        return 0;
+    }
+    return 1;
+}

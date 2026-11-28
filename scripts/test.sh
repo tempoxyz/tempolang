@@ -676,6 +676,14 @@ if [ -f tests/store/run.sh ] && grp store && want store; then
   took store
 fi
 
+# xe's admission (tests/xe/adm.sh): canaries of its property test (each
+# mutant of src-tl/xe/xe_adm.tl must fail src-tl/drivers/xe_adm_test.tl,
+# whose own runs are src-tl/tests/xe_adm.run) and the bench driver.
+if [ -f tests/xe/adm.sh ] && grp xe && want xe_adm; then
+  if TL0C="$TL0C" sh tests/xe/adm.sh > "$T/xe_adm.log" 2>&1; then ok "xe_adm ($(grep -c ' caught\|^bench ok' "$T/xe_adm.log") checks)"; else bad xe_adm "$(grep FAIL "$T/xe_adm.log" | head -n 3 | tr '\n' ' ')"; fi
+  took xe_adm
+fi
+
 # Every crypto suite (tests/crypto/run.sh): the suites beyond the frozen
 # vectors of src-tl/tests/crypto_*.tl (ctlint and ctx86, the ChaCha20 JIT,
 # x86_crypto.tl and x86_jit.tl against GNU as and tl0 (tests/crypto/x86),
