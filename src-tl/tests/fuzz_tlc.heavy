@@ -1,12 +1,12 @@
 run $B 0x7e580000 5000 $B/tlc $ROOT/seed/tlc
 total $B 0x707b0000 3000 $B/tlc
 garble $B 0x9a7c0000 5000 $B/tlc
-ledger $B 0x1eda0000 3000 $B/tlc
+ledger $B 0x1eda0000 3000 $B/tlc $B/dst
 stress $B 0x57e60000 5000 $B/tlc $ROOT/seed/tlc
-lstress $B 0x15760000 1000 $B/tlc
+lstress $B 0x15760000 1000 $B/tlc $B/dst
 sgarble $B 0x5a760000 5000 $B/tlc
 deep $B 0xdee80000 2000 $B/tlc
-lgarble $B 0x16a10000 20000 $B/tlc
+lgarble $B 0x16a10000 20000 $B/tlc $B/dst
 mutate $B 0x3a7c0000 100000 $B/tlc tests/tl0/*.tl
 mutate $B 0x3a7d0000 3000 $B/tlc src-tl/tlc.files src-tl/tests/fuzz_tlc.files src-tl/tests/dst.files
 sound $B 0x50d10000 10000 $B/tlc

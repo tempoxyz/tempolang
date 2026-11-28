@@ -7,7 +7,7 @@
 #                                   seed from source until it is a fixed
 #                                   point, then commit seed/ by hand
 #
-# seed/tlc is tlc (src-tl/tlc.tl: check, gen, run, dst and build0, the tl0
+# seed/tlc is tlc (src-tl/tlc.tl: check, gen, run and build0, the tl0
 # compiler of src-tl/tl0c), built by itself; seed/FILES (= src-tl/tlc.files)
 # lists its sources under src-tl/ in build order; seed/SHA256 pins its
 # bytes. The check:

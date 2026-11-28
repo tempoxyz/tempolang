@@ -1,1 +1,1 @@
-usage: tlc check <file.tl> | tlc gen <file.tl> <out.bin> | tlc run <file.tl> | tlc dst <file.tl> [seed [n_seeds [n_ops [mode]]]] | tlc cost <file.tl> | tlc facts <file.tl> | tlc build0
+usage: tlc check <file.tl> | tlc gen <file.tl> <out.bin> | tlc run <file.tl> | tlc cost <file.tl> | tlc facts <file.tl> | tlc build0

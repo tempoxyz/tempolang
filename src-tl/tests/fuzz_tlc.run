@@ -13,22 +13,22 @@ garble $B 0x9a7b0000 300 $B/tlc
 garble $B 2591843346 1 $B/tlc
 garble $B 2591848656 1 $B/tlc
 # Ledger programs: tlc check never dies on a signal; what it accepts runs
-# the same in the interpreter and native code (tlc dst, modes 0 to 3).
-ledger $B 0x1ed90000 150 $B/tlc
+# the same in the interpreter and gen0's module (the dst program, modes 0 to 3).
+ledger $B 0x1ed90000 150 $B/tlc $B/dst
 # The six ledger programs whose native code died on SIGSEGV when gen.tl's
 # immediate mul and div clobbered a cell pointer cached in rdx, each in the
 # dst generator mode it failed in (mode = index % 4, so each line starts
 # that many seeds early).
-ledger $B 517603436 2 $B/tlc
-ledger $B 517603552 1 $B/tlc
-ledger $B 517604240 3 $B/tlc
-ledger $B 517604864 1 $B/tlc
-ledger $B 517605028 2 $B/tlc
-ledger $B 517605496 4 $B/tlc
+ledger $B 517603436 2 $B/tlc $B/dst
+ledger $B 517603552 1 $B/tlc $B/dst
+ledger $B 517604240 3 $B/tlc $B/dst
+ledger $B 517604864 1 $B/tlc $B/dst
+ledger $B 517605028 2 $B/tlc $B/dst
+ledger $B 517605496 4 $B/tlc $B/dst
 # Stress: deep nesting, deep expressions, long functions, many lets, edge
-# constants; tl0 through both compilers, ledger through check and dst.
+# constants; tl0 through both compilers, ledger through check and the dst program.
 stress $B 0x57e50000 200 $B/tlc $ROOT/seed/tlc
-lstress $B 0x15750000 60 $B/tlc
+lstress $B 0x15750000 60 $B/tlc $B/dst
 sgarble $B 0x5a750000 300 $B/tlc
 # Programs nested 1 to 100000 deep, tl0 through build0 and ledger through
 # check: never a signal. tlc trapped on its own call depth past ~3500
@@ -40,9 +40,9 @@ deep $B 0xdee90000 100 $B/tlc
 # the same in the interpreter and native code. Two that check accepts with
 # no ops, on which dst exited 2 (mode 0) and trapped in rng_below(0)
 # (mode 2).
-lgarble $B 0x16a00000 500 $B/tlc
-lgarble $B 380640828 1 $B/tlc
-lgarble $B 380638128 3 $B/tlc
+lgarble $B 0x16a00000 500 $B/tlc $B/dst
+lgarble $B 380640828 1 $B/tlc $B/dst
+lgarble $B 380638128 3 $B/tlc $B/dst
 # tl's own bounds in tlc check: a parser that dies on its stack is an
 # error[limit] (it printed "error[]"), and check.tl's term stack at the
 # parse depth bound.

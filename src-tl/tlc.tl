@@ -6,11 +6,6 @@
 //   tlc gen FILE OUT       check, then write gen.tl's x86-64 code and listing
 //   tlc run FILE           the tl0 interpreter (drivers/interp.tl's commands
 //                          on stdin, the program from FILE)
-//   tlc dst FILE [seed [n_seeds [n_ops [mode]]]]
-//                          the tl0 DST (dst/main.tl), gen.tl's code made in
-//                          a forked child instead of read from stdin; mode 4
-//                          is tests/cover.tl's check and exits 1 on other
-//                          programs (dst/modes.tl)
 //   tlc build0             tl0c (tl0c/compile.tl): a tl0 program on stdin,
 //                          its static x86-64 ELF on stdout
 //   tlc build0 syms        the same program's function addresses, one
@@ -114,7 +109,6 @@ const TS_PERR = 1450;
 const TS_C_CHECK = 1465;
 const TS_C_GEN = 1471;
 const TS_C_RUN = 1475;
-const TS_C_DST = 1479;
 const TS_C_BENCH = 1483;
 const TS_C_BUILD0 = 1489;
 var tlc_strs: [u8; 1557] = ": ok: \0 ops, \0 alias cases, \0 paths, \0 proof obligations discharged\n\0: error[\0]: \0underflow\0overflow\0invariant\0conservation\0require_after_effect\0genesis\0limit\0syntax\0name\0type\0limit\0op `\0`: cannot prove `\0` does not underflow in `\0` does not underflow (no require implies the amount is at most the current value)\0` does not overflow u256 in `\0` does not overflow u256\0` may break invariant `\0` breaks invariant `\0): sum(\0) changes by \0 but \0 changes by \0`: `\0` follows a state write; every check must come before the first write so a revert leaves no partial writes\0invariant `\0` (\0) does not hold in the all-zero genesis state\0`: \0 exceeds the tl checker's bounds\0a coefficient\0the number of symbolic values\0the number of facts on a path\0the number of map entries\0the number of branches on a path\0a condition\0\n    aliasing: \0\n    path: \0: rejected (\0 error(s))\n\0 -> \0then\0else\0 == \0 != \0 (pairwise)\0max_u256\0max_u128\0 + \0 - \0 bytes of x86-64 (SysV: rdi = cell pointers, rsi = args, rax = 0 or error index)\n\0 bytes  \0  cells: [\0, \0]\n\0  error \0: \0`: line \0` follows a state write\0`: more than 64 cells\0: cannot read: No such file or directory (os error 2)\n\0: cannot write: Permission denied (os error 13)\n\0usage: tlc check <file.tl> | tlc gen <file.tl> <out.bin> | tlc run <file.tl> | tlc dst <file.tl> [seed [n_seeds [n_ops]]] | tlc build0\n\0build0: not yet (needs the tl0 compiler in tl0, lane fixpoint)\n\0bench: not yet (port of src/bin/tlbench.rs)\n\0: parse error\n\0check\0gen\0run\0dst\0bench\0build0\0`: the native backend does not compile for loops (gen0 does)\0";
@@ -1019,8 +1013,9 @@ fn tlc_listing() -> u64 {
 
 // ---- subcommands ----
 
-// The usage line, with dst's [mode] (dst/main.tl reads it after n_ops).
-var tlc_usage_s: [u8; 256] = "usage: tlc check <file.tl> | tlc gen <file.tl> <out.bin> | tlc run <file.tl> | tlc dst <file.tl> [seed [n_seeds [n_ops [mode]]]] | tlc cost <file.tl> | tlc facts <file.tl> | tlc build0\n";
+// The usage line. (The DST is a program of its own, src-tl/tests/dst.files,
+// which runs gen0's module of the program.)
+var tlc_usage_s: [u8; 256] = "usage: tlc check <file.tl> | tlc gen <file.tl> <out.bin> | tlc run <file.tl> | tlc cost <file.tl> | tlc facts <file.tl> | tlc build0\n";
 
 @total fn tlc_usage() -> u64 {
     let i = 0;
@@ -3129,23 +3124,6 @@ fn tlc_run() -> u64 {
     return ir_go();
 }
 
-// tlc dst FILE [seed [n_seeds [n_ops [mode]]]]: dst/main.tl, which compiles
-// the program with gen.tl in the same process.
-fn tlc_dst() -> u64 {
-    if sys_load_src(sys_argv(2)) != 0 {
-        tlc_z(sys_argv(2));
-        tlc_s(TS_NOREAD);
-        tlc_eflush();
-        rt_fatal(1);
-    }
-    let n = len;
-    if n >= MAX_SRC {
-        fail(K_LIMIT, 0);
-    }
-    src[n] = 0;
-    return dst_main(n, n, n, 2);
-}
-
 // 1 if argument string a is "syms" (tlc build0 syms: tl0c/compile.tl's
 // tl0c_syms, the function addresses instead of the ELF).
 fn tlc_syms_arg(a: u64) -> u64 {
@@ -3217,9 +3195,6 @@ fn main() -> u64 {
     }
     if tlc_facts_cmd(cmd) && argc() == 3 {
         return tlc_facts();
-    }
-    if tlc_is(cmd, TS_C_DST) && argc() <= 7 {
-        return tlc_dst();
     }
     return tlc_usage();
 }
