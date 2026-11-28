@@ -636,6 +636,9 @@ fn vt_ctx_ok() -> u64 {
     }
     imp_st_mark(ST_HDR);
     q = vt_nv(7, q);
+    // the senders the mempool cannot give go to the recovery workers now,
+    // so they recover while this thread checks the body
+    vt_rw_early(bufaddr(imp_hash), hdr);
     e = vtx_imp_body(0);
     imp_st_mark(ST_BODY);
     q = vt_nv(8, q);
@@ -661,12 +664,14 @@ fn vt_ctx_ok() -> u64 {
 // transaction whose bytes match a live entry the builder classified under
 // the block's fork (node/propose.tl pr_classify recovered its sender from
 // those same bytes) takes that sender as a hint (import.tl imp_hint), so
-// execution does not recover it again; any other is recovered as before.
-// An entry not classified yet whose sender a recovery worker recovered at
-// admission (propose.tl rcw_worker, from the same bytes) gives it too, so a
-// proposal of transactions this validator admitted recovers none of them
-// again. Hints already made for this block (node/vpx.tl, handing it to
-// its workers) are kept.
+// execution does not recover it again. An entry not classified yet whose
+// sender a recovery worker recovered at admission (propose.tl rcw_worker,
+// from the same bytes) gives it too, so a proposal of transactions this
+// validator admitted recovers none of them again; the senders of the rest
+// come from the recovery workers' jobs and this thread (vt_rw_help below)
+// when there are enough of them, else execution recovers them as before.
+// Hints already made for this block (node/vpx.tl, handing it to its
+// workers) are kept.
 var vt_n_mphint: u64;              // senders taken from the mempool
 var vt_hx_got: u64;                // the last block's: senders it took (node/val_glue.tl's vx line)
 var vt_hx_us: u64;                 // and its hints' time
@@ -740,6 +745,7 @@ fn vt_mp_hints(hdr: u64) -> u64 {
         return 0;
     }
     let got = 0;
+    let m = 0;                // the unhinted, listed in vt_rw_u
     let k = 0;
     while k < n && k < MP_HXN fuel IMP_MAX_TX {
         vtx_hint_flag(k, 1);
@@ -762,6 +768,7 @@ fn vt_mp_hints(hdr: u64) -> u64 {
                 vt_hm_n(1, 1);
             } else {
                 let rs = 0;
+                let took = 0;
                 if s < MP_N {
                     rs = vtx_rcw_state(s);
                 }
@@ -771,6 +778,7 @@ fn vt_mp_hints(hdr: u64) -> u64 {
                     got = wadd(got, 1);
                     vt_n_rwhint = wadd(vt_n_rwhint, 1);
                     vt_hm_n(2, 1);
+                    took = 1;
                 } else if s >= MP_N {
                     vt_hm_n(3, 1);
                 } else if mp_st[s] == MP_OK && pr_hs[s] == 1 {
@@ -784,10 +792,19 @@ fn vt_mp_hints(hdr: u64) -> u64 {
                 } else {
                     vt_hm_n(8, 1);
                 }
+                if took == 0 {
+                    // the rest: listed for vt_rw_help
+                    if m < IMP_MAX_TX {
+                        vt_rw_u[m] = k;
+                        m = m + 1;
+                    }
+                }
             }
         }
         k = k + 1;
     }
+    // the rest: this process's recovery workers and this thread at once
+    got = wadd(got, vt_rw_help(txs, m));
     vt_hx_got = got;
     if got > 0 {
         imp_hint_n = n;
@@ -795,6 +812,299 @@ fn vt_mp_hints(hdr: u64) -> u64 {
         vt_n_mphint = wadd(vt_n_mphint, got);
     }
     return 0;
+}
+
+// Senders the mempool could not give (vt_rw_*). A peer's block holds
+// transactions this validator has not admitted yet (they reached the
+// leader just before its build: about a fifth of a full block on a
+// four-validator network), whose senders the import's sender loop
+// recovered a TL_SIGBATCH batch at a time on this thread, ~13 us each.
+// This process's recovery workers (node/propose.tl rcw_start) take them
+// instead, as jobs holding the transaction's own bytes (what a worker's
+// recover_sender returns is a function of those bytes, as for a mempool
+// entry's job):
+//  - before the body check (vt_apply, vt_rw_early), every transaction of
+//    a block of at least VT_RW_MIN that the mempool cannot hint yet is
+//    posted, and its job's position kept by its hash (vt_rwt), so the
+//    workers recover while this thread checks the body (node_verify runs
+//    as the block arrives: on the AWS bench 0.7 ms after it, so posting at
+//    arrival would gain nothing more);
+//  - with the hints (vt_mp_hints, vt_rw_help), the transactions still
+//    unhinted take their job's sender when it is done; the rest are posted
+//    now, and this thread recovers from the far end of the list in batches
+//    while the workers finish the near end, until they meet (a job this
+//    thread overtook is simply not read).
+// Each sender taken becomes a hint. A job that failed or was reused leaves
+// its transaction unhinted, so the sender loop recovers it and reports a
+// failure in order as before.
+const VT_RW_MIN = 32;
+const VT_RWT = 65536;              // the early table's slots (a power of two)
+const VT_RW_W = 168;               // RCW_SZ / 8: a job's words
+var vt_rwt: [u64; 65536];          // a transaction hash's slot: its job's position + 1
+var vt_rw_u: [u64; 65536];         // vt_mp_hints' unhinted transactions (IMP_MAX_TX entries)
+var vt_rw_k: [u64; 65536];         // vt_rw_help's list: transaction index
+var vt_rw_j: [u64; 65536];         // and its job's position + 1 (0: none)
+var vt_rw_qk: [u64; 256];          // this thread's batch: the index by queue position
+var vt_rw_got: u64;                // the last block's senders taken so
+var vt_rw_jobs: u64;               // and of those, from the workers' jobs
+var vt_n_rw: u64;                  // all blocks' (the summary)
+var vt_n_rwpost: u64;              // jobs posted before the body check
+// Recovery job p's RCW_SZ bytes in the workers' ring (node/propose.tl;
+// node/val_glue.tl's intake queue posts jobs through it too). Budget:
+// today's static bound, ratchets down (target: the bound of rcw_job's
+// multiply-add).
+@insns(47)
+@trusted("rcw_base is 0 or the RCW_N * RCW_SZ (+ 4096)-byte shared ring rcw_start maps (its only nonzero assignment; never unmapped), and rcw_job(p) is job p % RCW_N's RCW_SZ bytes in it; halts on 0") @span(return, RCW_SZ) fn vtx_rcw_job(p: u64) -> u64 {
+    if rcw_base == 0 { rt_fatal(70); return 0; }
+    return rcw_job(p);
+}
+// This process's recovery workers, 0 when there are none. Budget: today's
+// static bound, ratchets down.
+@insns(22)
+fn vt_rw_workers() -> u64 {
+    if rcw_base == 0 || rcw_ro == 1 {
+        return 0;
+    }
+    return rcw_n;
+}
+// Posts transaction slot t (hash h32) as the next job of the recovery
+// workers' ring (node/propose.tl rcw_dispatch's layout: the bytes at
+// RCW_HDR, their length at 16, the hash at 96, 58 cleared so the worker
+// recovers, the posted word last): its position + 1, 0 when its bytes are
+// not kept, do not fit a job, or its job is still a ring behind.
+@span(h32, 32) fn vt_rw_post(t: u64, h32: u64) -> u64 {
+    let r = dec_tx_raw(t);
+    if r >= POOL {
+        return 0;
+    }
+    let rn = pool_l(r);
+    if rn == 0 || rn > RCW_PAY {
+        return 0;
+    }
+    let p = rcw_post;
+    let j = vtx_rcw_job(p);
+    if p >= RCW_N && mem_ld64(j, VT_RW_W, 1) != wadd(p - RCW_N, 1) {
+        return 0;
+    }
+    mem_st64(j, VT_RW_W, 1, 0);
+    rlp_copy(mem_sl(j, RCW_SZ, RCW_HDR, rn), pool_span(r, rn), rn);
+    mem_st64(j, VT_RW_W, 2, rn);
+    rlp_copy(mem_sl(j, RCW_SZ, 96, 32), h32, 32);
+    hd_zero(mem_sl(j, RCW_SZ, 58, 1), 1);
+    mem_st64(j, VT_RW_W, 0, wadd(p, 1));
+    rcw_post = wadd(p, 1);
+    return wadd(p, 1);
+}
+// Job p1 - 1's state for the transaction of hash h32: 0 still with its
+// worker, 1 done with a sender (copied to out20), 2 done without one, or
+// not this transaction's job (reused by now).
+@span(h32, 32, out20, 20) fn vt_rw_state(p1: u64, h32: u64, out20: u64) -> u64 {
+    if p1 == 0 {
+        return 2;
+    }
+    let j = vtx_rcw_job(p1 - 1);
+    if mem_ld64(j, VT_RW_W, 0) != p1 || mem_eq(mem_sl(j, RCW_SZ, 96, 32), h32, 32) == 0 {
+        return 2;
+    }
+    if mem_ld64(j, VT_RW_W, 1) != p1 {
+        return 0;
+    }
+    if mem_ld64(j, VT_RW_W, 3) != IF_OK {
+        return 2;
+    }
+    rlp_copy(out20, mem_sl(j, RCW_SZ, 32, 20), 20);
+    return 1;
+}
+// The early table's slot of hash h32.
+@span(h32, 32) fn vt_rwt_at(h32: u64) -> u64 {
+    return mem_ld64(h32, 4, 0) & (VT_RWT - 1);
+}
+// 1 when the mempool gives transaction k's sender (vt_mp_hints' sources,
+// hf1 the block's fork + 1): a live entry classified under it, the sender
+// cache, or a recovery job for the entry (done or not).
+@pre(k < MP_HXN) fn vt_rw_pooled(k: u64, hf1: u64) -> u64 {
+    let h = mp_hxp(k);
+    let s = mp_find(h);
+    if s < MP_N && mp_st[s] == MP_OK && pr_hf[s] == hf1 && pr_hs[s] == 1 {
+        return 1;
+    }
+    if sc_get(h) != 0 {
+        return 1;
+    }
+    if s < MP_N && vtx_rcw_state(s) != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// vt_apply, the block decoded in slot 0 (header hdr, hash d32): its
+// transactions the mempool cannot hint yet go to the workers.
+@span(d32, 32) fn vt_rw_early(d32: u64, hdr: u64) -> u64 {
+    if vt_rw_workers() == 0 || mp_on == 0 || mp_live == 0 || pr_ready == 0 {
+        return 0;
+    }
+    let txs = fld(0, B_TXS);
+    let n = vtx_pl(txs);
+    if n < VT_RW_MIN || n > IMP_MAX_TX || n > MP_HXN {
+        return 0;
+    }
+    if imp_hint_n == n && mem_eq(bufaddr(vt_hint_d), d32, 32) == 1 {
+        return 0;               // hinted already (node/vpx.tl)
+    }
+    let t0 = vtx_pv(txs);
+    let hf1 = wadd(imp_hf_at(imp_u(hdr, I_TIMESTAMP)), 1);
+    mp_hx_for(d32);
+    if mp_txh(0) != n {
+        return 0;
+    }
+    let k = 0;
+    while k < n && k < MP_HXN fuel IMP_MAX_TX {
+        if vt_rw_pooled(k, hf1) == 0 {
+            let p1 = vt_rw_post(wadd(t0, k), mp_hxp(k));
+            if p1 != 0 {
+                vt_rwt[vt_rwt_at(mp_hxp(k))] = p1;
+                vt_n_rwpost = wadd(vt_n_rwpost, 1);
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// The senders it took for the block's m unhinted transactions (vt_rw_u;
+// list txs, the decoded block's slot; their hashes in mp_hx), each now a
+// hint.
+@grant(decode) fn vt_rw_help(txs: u64, m: u64) -> u64 {
+    vt_rw_got = 0;
+    vt_rw_jobs = 0;
+    if vt_rw_workers() == 0 || m < VT_RW_MIN || m > IMP_MAX_TX {
+        return 0;
+    }
+    let t0 = vtx_pv(txs);
+    // the list: jobs posted early first, then jobs posted now, then
+    // the transactions no job holds (their bytes not kept: this thread's)
+    let u = 0;
+    let pass = 0;
+    while pass < 3 fuel 3 {
+        let i = 0;
+        while i < m && i < IMP_MAX_TX && u < IMP_MAX_TX fuel IMP_MAX_TX {
+            let k = vt_rw_u[i];
+            if k < MP_HXN {
+                let h = mp_hxp(k);
+                let p1 = vt_rwt[vt_rwt_at(h)];
+                if pass == 0 && p1 != 0 && vt_rw_state(p1, h, vtx_hint_from(k)) != 2 {
+                    vt_rw_k[u] = k;
+                    vt_rw_j[u] = p1;
+                    u = u + 1;
+                    vt_rw_u[i] = MP_HXN;     // listed
+                } else if pass == 1 {
+                    let q1 = vt_rw_post(wadd(t0, k), h);
+                    if q1 != 0 {
+                        vt_rwt[vt_rwt_at(h)] = q1;
+                        vt_rw_k[u] = k;
+                        vt_rw_j[u] = q1;
+                        u = u + 1;
+                        vt_rw_u[i] = MP_HXN;
+                    }
+                } else if pass == 2 {
+                    vt_rw_k[u] = k;
+                    vt_rw_j[u] = 0;
+                    u = u + 1;
+                }
+            }
+            i = i + 1;
+        }
+        pass = pass + 1;
+    }
+    // this thread's batches through crypto/hooks.tl srq_* when nothing
+    // else is queued, else one at a time
+    let nb = imp_sigbatch();
+    if nb > 256 {
+        nb = 256;
+    }
+    let qok = 1;
+    if nb < 2 || srq_n != 0 {
+        qok = 0;
+        nb = 1;
+    }
+    let got = 0;
+    let lo = 0;
+    let hi = u;
+    let it = 0;
+    while lo < hi && it < IMP_MAX_TX fuel IMP_MAX_TX {
+        it = it + 1;
+        // the near end: the jobs the workers finished
+        let st = 0;
+        let kl = IMP_MAX_TX;
+        let jl = 0;
+        if lo < IMP_MAX_TX {
+            kl = vt_rw_k[lo];
+            jl = vt_rw_j[lo];
+        }
+        if kl >= MP_HXN || kl >= IMP_MAX_TX {
+            rt_fatal(70);                // lo < hi <= u <= m, each listed k < MP_HXN
+            return got;
+        }
+        if jl != 0 {
+            st = vt_rw_state(jl, mp_hxp(kl), vtx_hint_from(kl));
+        }
+        if st == 1 {
+            vtx_hint_flag(kl, 0);
+            got = wadd(got, 1);
+            vt_rw_jobs = wadd(vt_rw_jobs, 1);
+            lo = lo + 1;
+        } else if st == 2 {
+            lo = lo + 1;
+        } else {
+            // this thread: up to nb from the far end
+            let c = wsub(hi, lo);
+            if c > nb {
+                c = nb;
+            }
+            let b = wsub(hi, c);
+            let j = 0;
+            while j < c && j < 256 fuel 256 {
+                let ix = wadd(b, j);
+                let ki = IMP_MAX_TX;
+                if ix < IMP_MAX_TX {
+                    ki = vt_rw_k[ix];
+                }
+                if ki >= IMP_MAX_TX {
+                    rt_fatal(70);        // b + j < hi <= u <= m, each listed k < n
+                    return got;
+                }
+                let pos = srq_n;
+                if qok == 1 {
+                    pos = srq_arm(vtx_hint_from(ki));
+                }
+                let s = recover_sender(wadd(t0, ki), vtx_hint_from(ki));
+                srq_disarm();
+                if qok == 1 && srq_n > pos {
+                    vt_rw_qk[pos % 256] = ki;
+                } else if s == IF_OK {
+                    vtx_hint_flag(ki, 0);
+                    got = wadd(got, 1);
+                }
+                j = j + 1;
+            }
+            let qm = 0;
+            if qok == 1 {
+                qm = srq_flush();
+            }
+            let q = 0;
+            while q < qm && q < 256 fuel 256 {
+                if srq_rc[q] == 0 {
+                    vtx_hint_flag(vt_rw_qk[q], 0);
+                    got = wadd(got, 1);
+                }
+                q = q + 1;
+            }
+            hi = b;
+        }
+    }
+    vt_rw_got = got;
+    vt_n_rw = wadd(vt_n_rw, got);
+    return got;
 }
 
 // The 32-byte digest of slot c of vt_dig (halts unless c < VT_N).

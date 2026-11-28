@@ -1003,6 +1003,7 @@ var vg_m_vxu: [u8; 8] = " us=";
 var vg_m_vxs: [u8; 16] = " vx summary";
 var vg_m_vxh: [u8; 16] = " mp_hints=";
 var vg_m_vxr: [u8; 16] = " rcw_hints=";
+var vg_m_vxw: [u8; 16] = " rw_hints=";
 var vg_m_vpx: [u8; 64] = " vpx forks/hands/early/waits/restarts/missed ";
 // node/vpx.tl's counts (with TL_PAR)
 fn vg_vpx_put() -> u64 {
@@ -1098,7 +1099,8 @@ var vg_m_vxo: [u8; 8] = " ok=";
 // cached the ancestors positioned on from an overlay, vpx= TL_PAR's
 // verify workers forked/restarted so far, hint= the last block's senders
 // taken from the pool (the rest recovered in execution), hx_us the hints'
-// time, and with
+// time, rw= how many of those hints were recovered for it (voter.tl
+// vt_rw_help; all / by the recovery workers), and with
 // TL_STAGES=1 st= each import stage's us (node/import.tl ST_*) in it.
 var vg_vs_us: u64;
 var vg_vs_ms: u64;
@@ -1137,6 +1139,7 @@ var vg_m_vqe: [u8; 8] = " ft=";
     vg_nvp[i] = wsub(t, t0);
     return t;
 }
+var vg_m_vqf: [u8; 8] = " rw=";
 fn vg_vx_snap() -> u64 {
     vg_vs_us = imp_now_us();
     vg_vs_ms = sk_now_ms();
@@ -1200,6 +1203,12 @@ fn vg_vx_more(s: u64) -> u64 {
     put_num(vt_hx_got);
     vga_puts(bufaddr(vg_m_vq9), 7);
     put_num(vt_hx_us);
+    // of those hints, the senders recovered for them (voter.tl vt_rw_help):
+    // all / by the recovery workers
+    vga_puts(bufaddr(vg_m_vqf), 4);
+    put_num(vt_rw_got);
+    put('/');
+    put_num(vt_rw_jobs);
     let now = imp_now_us();
     vga_puts(bufaddr(vg_m_vqa), 5);
     let i = 0;
@@ -1564,6 +1573,10 @@ fn node_start(gen: u64) -> u64 {
         put_num(vt_n_mphint);
         vga_puts(bufaddr(vg_m_vxr), 16);
         put_num(vt_n_rwhint);
+        // senders the workers and the thread recovered for vt_mp_hints
+        // (voter.tl vt_rw_help)
+        vga_puts(bufaddr(vg_m_vxw), 16);
+        put_num(vt_n_rw);
         vg_vpx_put();
         imp_px_summary();
         put(10);
@@ -1985,7 +1998,7 @@ fn vg_iq_post() -> u64 {
         let jp = VG_IQ_SELF;
         if n <= RCW_PAY {
             let pos = rcw_post;
-            let j = vgb_job(pos);
+            let j = vtx_rcw_job(pos);
             if pos >= RCW_N && load64(j + 8) != wadd(pos - RCW_N, 1) {
                 vt_n_rcw_full = wadd(vt_n_rcw_full, 1);
                 return 0;               // no free job: later
@@ -2035,7 +2048,7 @@ fn vg_iq_admit(end: u64) -> u64 {
             let claim = 0;
             let cjp = 0;
             if jp != 0 && jp != VG_IQ_SELF {
-                let j = vgb_job(jp - 1);
+                let j = vtx_rcw_job(jp - 1);
                 if load64(j) == jp {
                     if load64(j + 8) == jp {
                         use = jp;
@@ -2138,11 +2151,8 @@ fn node_intake(now: u64) -> u64 {
     return a;
 }
 
-// Recovery job p's RCW_SZ bytes in the workers' ring (node/propose.tl).
-@trusted("rcw_base is 0 or the RCW_N * RCW_SZ (+ 4096)-byte shared ring rcw_start maps (its only nonzero assignment; never unmapped), and rcw_job(p) is job p % RCW_N's RCW_SZ bytes in it; halts on 0") @span(return, RCW_SZ) fn vgb_job(p: u64) -> u64 {
-    if rcw_base == 0 { rt_fatal(99); return 0; }
-    return rcw_job(p);
-}
+// Recovery job p's RCW_SZ bytes in the workers' ring: node/voter.tl's
+// vtx_rcw_job.
 
 var vg_m_rpcw: [u8; 8] = " rpcw ";
 var vg_m_gskip: [u8; 8] = " gskip ";
