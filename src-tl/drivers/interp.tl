@@ -543,9 +543,15 @@ fn ir_go() -> u64 {
         z = z + 1;
     }
     len = z;
+    // A sugared program is rewritten in place (lex.tl dsl_run): the
+    // commands after it move with it.
+    dsl_tail = total_len;
     if lex() != 0 {
         fail(K_SYNTAX, lex_line);
     }
+    total_len = dsl_tail;
+    dsl_tail = 0;
+    z = len;
     program();
     len = total_len;
     interp_init();
