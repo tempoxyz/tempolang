@@ -721,6 +721,15 @@ if [ -f tests/node/ft/run.sh ] && grp val_full && want ft; then
   took ft
 fi
 
+# The fast lanes' execution budget (tests/node/ft_budget/run.sh): the
+# offline builder's instructions:u a transaction in execution, roots apart,
+# on the expiring and TXG=1 inputs, at most budget.txt's (skips without a
+# perf counter).
+if [ -f tests/node/ft_budget/run.sh ] && grp val_full && want ft_budget; then
+  if sh tests/node/ft_budget/run.sh "$TL0C" > "$T/ft_budget.log" 2>&1; then ok "ft_budget ($(tail -n 3 "$T/ft_budget.log" | head -n 2 | tr '\n' ' '))"; else bad ft_budget "$(tail -n 3 "$T/ft_budget.log" | tr '\n' ' ')"; fi
+  took ft_budget
+fi
+
 # The pipelined propose on the in-memory node (tests/node/pipe/run.sh,
 # node/pipe.tl with node/pipe_st_full.tl): the offline builder with
 # PIPE_PROPOSE=1 TL_PIPE=1 builds the same chain byte for byte as without
