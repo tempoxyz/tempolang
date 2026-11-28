@@ -731,6 +731,16 @@ if [ -f tests/node/pipe/run.sh ] && grp val_full && want pipe; then
   took pipe
 fi
 
+# The pipelined node's per-block stage budgets (tests/node/pipe_budget/run.sh,
+# scripts/engine/budget.py, docs/engine/budgets.md): every @budget on
+# node/pipe.tl's stage functions parses and sits on its function, the
+# stages' targets sum to at most 10 us/tx, trimmed bench-box lines are within
+# every ratchet, and canaries over a ratchet fail (python3 only, ~1 s).
+if [ -f tests/node/pipe_budget/run.sh ] && grp val_full && want pipe_budget; then
+  if sh tests/node/pipe_budget/run.sh > "$T/pipe_budget.log" 2>&1; then ok "pipe_budget ($(tail -n 1 "$T/pipe_budget.log"))"; else cat "$T/pipe_budget.log"; bad pipe_budget "complete log above"; fi
+  took pipe_budget
+fi
+
 # The synthetic replay chain (tests/node/synth/run.sh): scripts/node-replay/
 # synth.sh's payments mix at 6 blocks of 1,000 transactions, replayed from
 # its snapshot of block 0 with every root checked, and built twice the same.

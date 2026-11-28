@@ -67,6 +67,10 @@
 // imp_execute returned (exec_par_sync joined its forked workers), so a
 // root posted before the execution's workers are joined does not compile.
 // The pending block waits between calls parked in pp_tok as Posted.
+// Each serial stage's budget (us per transaction: the target and the
+// ratchet a box run must stay under) is the // @budget line above its
+// function (pp_xbegin, pp_xbuild, pp_post, pp_attach, pp_seal, pp_done),
+// checked by scripts/engine/budget.py: docs/engine/budgets.md.
 
 const PP_REAL = 0;                 // pp_exec: on a real parent
 const PP_PROV = 1;                 // pp_exec: on the pending block's provisional digest
@@ -163,7 +167,11 @@ session Build {
     -> Selected by pp_xbegin;
     Selected -> by pp_xbuild;
 }
+// @budget(stage=select, us_tx=0.5, ratchet=16, field=PP.sel_us|P.s*1000, per=PP.nt)
+// @budget(stage=select.merge, us_tx=0.3, ratchet=12.5, field=P.merge_us, per=PP.nt)
+// @budget(stage=select.cls, us_tx=0.1, ratchet=4.0, field=P.cls_us, per=PP.nt)
 @trusted("node/propose.tl's pr_begin (@legacy, not checked yet)") fn pp_xbegin(parent: u64, view: u64, ts_ms: u64) -> Selected { return pr_begin(parent, view, ts_ms); }
+// @budget(stage=execute, us_tx=5.0, ratchet=26, field=PP.exe_us|P.x*1000, per=PP.nt)
 @trusted("node/propose.tl's pr_build with node/import.tl's imp_b_defer (@legacy, not checked yet): pr_begin's selection executed with no state root, then its transactions root (pr_root) and receipts root and bloom (imp_rq_roots over imp_rq_buf, mapped here when no verifier did), and pr_end's work-per-transaction estimate (pr_xns, pr_zns) updated from it; 0 with the block open, else a PP_E_* code with the state rewound") fn pp_xbuild(b: Selected, view: u64) -> u64 {
     if imp_rq_buf == 0 {
         imp_rq_buf = mmap(IMP_RQ_CAP);
@@ -478,6 +486,7 @@ fn pp_pend_full() -> u64 {
 // rooted here at once) and the block sealed provisionally on parent (its
 // real digest): Posted, else 0 with its root dropped and the state
 // rewound.
+// @budget(stage=post, us_tx=0.5, ratchet=0.35, field=PP.dfr_us+PP.psl_us, per=PP.nt)
 fn pp_post(x: Executed, parent: u64, view: u64) -> Posted {
     let q = pp_slot(x + 0);
     let num = pp_nm[q];
@@ -535,6 +544,9 @@ fn pp_post(x: Executed, parent: u64, view: u64) -> Posted {
 
 // The pending block's root from the store: Attached, else 0 with the block
 // dropped (and any open block aborted).
+// @budget(stage=attach, us_tx=0.3, ratchet=5.3, field=P.root_us, per=P.t)
+// @budget(stage=attach.wait, us_tx=0.0, ratchet=0.5, field=PD.wait_us, per=P.t)
+// @budget(stage=attach.keep, us_tx=0.2, ratchet=3.9, field=PD.keep_us, per=P.t)
 fn pp_attach(p: Posted) -> Attached {
     let q = pp_slot(p + 0);
     let t0 = imp_now_us();
@@ -561,6 +573,7 @@ fn pp_attach(p: Posted) -> Attached {
 // become the real block's) and the overlay renamed from d', and d in the
 // BLOCKHASH ring. Sealed, else 0 with the block dropped (and any open
 // block aborted).
+// @budget(stage=seal, us_tx=1.0, ratchet=0.55, field=P.seal_us, per=P.t)
 @span(out, 32) fn pp_seal(ro: Attached, view: u64, out: u64) -> Sealed {
     let q = pp_slot(ro + 0);
     let t0 = imp_now_us();
@@ -610,6 +623,7 @@ fn pp_attach(p: Posted) -> Attached {
 // Done: the sealed block's figures become the last build's (pr_nsel,
 // pr_gas, pr_ms and its parts, its stages; root_us the wait for its root,
 // seal_us its real seal), for node_propose's line and the drivers.
+// @budget(stage=done, us_tx=0.2, ratchet=0.65, field=PP.call_us-PP.sel_us-PP.exe_us-PP.dfr_us-PP.psl_us-PP.wait_us-PP.seal_us, per=P.t)
 fn pp_done(sd: Sealed) -> u64 {
     let q = pp_slot(sd + 0);
     pr_nsel = pp_ns[q];

@@ -49,6 +49,12 @@
 #   EMPTY_BLOCKS (5), TL_SPEC (0: no speculative child builds), TXGEN_TEMPO_BIN, TXGEN_WORKERS (8), TXGEN_CPUS, and
 #   the method's CPUS, MEM_CAP, COLD, SB_CG_ROOT; the reference's source at
 #   $SD/src/tempo (its txgen presets and bench-e2e.nu).
+# BUDGET (auto): after the last round, scripts/engine/budget.py checks every
+#   round's node log against the serial stages' ratchets (the @budget lines
+#   on node/pipe.tl's stage functions in this checkout's src-tl;
+#   docs/engine/budgets.md) and the run fails when a stage's median us per
+#   transaction is over its ratchet. auto: when the logs are the pipelined
+#   node's (PP lines); 1: always (no pipelined log fails); 0: never.
 set -eu
 . "$(dirname "$0")/lib.sh"; . "$(dirname "$0")/impl.sh"
 impl=$1; ds=$2
@@ -67,6 +73,8 @@ case $NONCE in expiring|protocol) ;; *) sb_die "buildbench: NONCE is expiring or
 FEED=${FEED:-file}; CHUNK=${CHUNK:-20000}; BACKLOG=${BACKLOG:-40000}; TPS=${TPS:-50000}
 case $FEED in file) ;; rpc) [ -x "${TXGEN_BENCH_BIN:-}" ] || sb_die "buildbench: FEED=rpc needs TXGEN_BENCH_BIN" ;; *) sb_die "buildbench: FEED is file or rpc" ;; esac
 [ -x "${TXGEN_TEMPO_BIN:-}" ] || sb_die "buildbench: no TXGEN_TEMPO_BIN"
+BUDGET=${BUDGET:-auto}
+case $BUDGET in 0|1|auto) ;; *) sb_die "buildbench: BUDGET is 0, 1 or auto" ;; esac
 SB_IMPL_VERSION=$(sb_impl_version tempolang "$bin")
 # No speculative builds (the front's TL_SPEC, the node input's "P 0"): with
 # the whole pool present the validator builds most blocks in a forked child
@@ -153,7 +161,7 @@ drained() { # p0
 # the node's argv: bench-e2e.nu's (txgen.nu node-args), without the RPC
 # unless FEED=rpc
 tnu() { (cd "$SD/src/tempo" && nu -I "$SD/src/tempo" "$SB_ROOT/scripts/storage/txgen.nu" "$@"); }
-r=0
+r=0; logs=
 while [ $r -lt "$ROUNDS" ]; do
   r=$((r + 1))
   log=$SD/logs/buildbench-$impl-$ds-$(date +%s).log; out=$log.d; mkdir -p "$out"
@@ -233,4 +241,12 @@ while [ $r -lt "$ROUNDS" ]; do
   sb_emit $ax "$impl" "$ds" cpu_ms "$SB_CPU_MS" ms
   sb_emit $ax "$impl" "$ds" oom "$SB_OOM" bool
   echo "RESULT buildbench round=$r impl=$impl ds=$ds nonce=$NONCE feed=$FEED $(tr '\n' ' ' < "$out/sum")log=$log"
+  logs="$logs $log"
 done
+if [ "$BUDGET" = 1 ] || { [ "$BUDGET" = auto ] && grep -q '^PP ' $logs; }; then
+  bf=$SD/logs/budget-$impl-$ds-$(date +%s).txt
+  bs=0; python3 -I "$SB_ROOT/scripts/engine/budget.py" $logs > "$bf" 2>&1 || bs=$?
+  cat "$bf"
+  sb_emit $ax "$impl" "$ds" budget_ok "$([ $bs = 0 ] && echo 1 || echo 0)" bool
+  [ $bs = 0 ] || sb_die "buildbench: the serial stages' budget check failed ($bf)"
+fi

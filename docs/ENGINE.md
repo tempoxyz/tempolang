@@ -62,6 +62,8 @@ Every stage is a forked process on its own core, connected by SPSC rings in shar
 
 So the design reaches 100k with ~40% of 8 cores and a serial chain of ~6 µs (cap ~160k), leaving headroom. Measured today the two items that break it are **intake (~60 µs/tx, must reach ~8)** and **serial execution (18.2 µs/tx in memory, must reach ~5 or run in parallel)**; storage IO, keccak and sender recovery fit with room (cold reads ~1-1.5 cores at 3 per tx, recovery 0.72 core, roots ~0.3-1 core).
 
+The pipelined node's serial stages carry this split as budgets on their functions (// @budget lines on node/pipe.tl's session functions: target and ratchet in us/tx), checked against every box build bench by scripts/engine/budget.py: docs/engine/budgets.md.
+
 ## 5. Correctness by construction
 
 - **Roots identical to Rust**: store/root DSTs against mpt_mem from scratch on every mode (as v2_dst), disk3-vs-full differential runs with identical root and commit lines (tests/node/state_disk3 after state_disk2), pinned-header and mainnet replays, alloy-trie recorded roots.
