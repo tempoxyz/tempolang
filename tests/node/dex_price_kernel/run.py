@@ -32,7 +32,8 @@ MODULE = 'src-tl/node/pc_lg_dex_price_kernel.tl'
 LEGACY = 'tests/node/dex_price_kernel/legacy_price.tl'
 PREFIX = 'tlg_dex_price_kernel'
 GEN0_PARTS = ('rt', 'sys', 'u256', 'num', 'lex', 'parse', 'prover',
-              'check', 'x86', 'flow', 'errs', 'gen0', 'drivers/gen0')
+              'check', 'x86', 'flow', 'errs', 'lin', 'aara', 'costw', 'gen0',
+              'drivers/gen0')
 RUNTIME_PARTS = ('src-tl/rt.tl', 'src-tl/sys.tl', 'src-tl/exec/word.tl',
                  'src-tl/node/pc_lg.tl')
 # Only a private bounded scratch allocator and byte-zeroing shim. The old

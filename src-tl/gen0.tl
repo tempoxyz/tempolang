@@ -4,7 +4,9 @@
 // obligation holds prints the module this file emits, so the code the node
 // links is the program the checker proved. Built after rt.tl sys.tl u256.tl
 // num.tl lex.tl parse.tl prover.tl check.tl x86.tl flow.tl errs.tl (errs.tl's
-// g_errors numbers the errors as the native backend does).
+// g_errors numbers the errors as the native backend does), then lin.tl
+// aara.tl costw.tl before this file (the cost flag's vectors and weights,
+// g0_cost_attr; off by default).
 //
 // The module, for prefix P (the tl0 names it defines start with P_):
 //   const P_E_<error> = k      the 1-based index of each require's error,
@@ -1174,6 +1176,149 @@ fn g0_const(mid: u64, s: u64, e: u64, v: u64) -> u64 {
     return 0;
 }
 
+// ---- the cost flag: @cost lines from aara.tl's vectors ----
+//
+// gen0 FILE PREFIX cost (g0_aara 1) puts a line before each P_<op>:
+//   @cost(N, "aara: F at len(x) <= B ..; VECTOR")
+// VECTOR is op o's AARA bound as tlc cost prints it (aara.tl aa_infer:
+// sload, sstore, keccak, log, ops, each linear in the op's list and walk
+// sizes), F that vector weighted by costw.tl's W_* (instructions; lin.tl's
+// ln_scale and ln_add), and N, the instructions @cost states, F at each
+// list's bound B (lin.tl's box). P_<op>(a) takes its arguments at a, so
+// it has no u64 parameter a linear @cost could name (tl0c's linear forms
+// are over a function's parameters): the form is evaluated at the bounds
+// and kept in the reason, and an op without sizes states F itself. An op
+// with a walk (no bound on its length) or without a bound (aara.tl E176,
+// E178) gets a // comment saying so instead. The flag is off by default:
+// tl0c on main does not accept @cost (it comes with tl0c's static
+// budgets, not landed), and the committed src-tl/node/pc_lg_*.tl modules
+// are gen0's output byte for byte, which the flag would change.
+var g0_aara: u64;
+const G0_LF = 10;
+const G0_LT = 11;
+var g0_cwt: [u8; 128] = "// aara: no bound for this op (E~)~// aara: no @cost (a walk's length is unbounded): ~@cost(~, ~aara: ~ at ~ <= ~; ~";
+
+// Piece k of g0_cwt ('~'-separated).
+fn g0_cw(k: u64) -> u64 {
+    let i = 0;
+    let n = 0;
+    while i < 128 && n < 128 && g0_cwt[i] != 0 fuel 128 {
+        if g0_cwt[i] == '~' {
+            n = n + 1;
+        } else if n == k {
+            put(g0_cwt[i]);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// costw.tl's weight of aara.tl's resource k.
+@total fn g0_w(k: u64) -> u64 {
+    if k == 0 {
+        return W_SLOAD;
+    }
+    if k == 1 {
+        return W_SSTORE;
+    }
+    if k == 2 {
+        return W_KECCAK;
+    }
+    if k == 3 {
+        return W_LOG;
+    }
+    return W_OPS;
+}
+
+// 1 if p is the argument "cost".
+@span(p, 4097) fn g0_cost_arg(p: u64) -> u64 {
+    return load8(p) == 'c' && load8(p + 1) == 'o' && load8(p + 2) == 's' && load8(p + 3) == 't' && load8(p + 4) == 0;
+}
+
+// The cost flag's line for op o (above).
+fn g0_cost_attr(o: u64) -> u64 {
+    if aa_infer(o) == 0 {
+        g0_cw(0);
+        put_num(aa_err);
+        g0_cw(1);
+        g0_nl();
+        return 0;
+    }
+    ln_clear(G0_LF);
+    let k = 0;
+    while k < AA_NR fuel AA_NR {
+        ln_copy(G0_LT, AA_LB + k);
+        ln_scale(G0_LT, g0_w(k));
+        ln_add(G0_LF, G0_LT);
+        k = k + 1;
+    }
+    // F at the bounds: N; any size term (1) and an unbounded one (2)
+    let n = ln_c[G0_LF];
+    let sized = 0;
+    let i = 0;
+    while i < ln_nb && i < LN_NS fuel LN_NS {
+        let c = ln_k[G0_LF * LN_NS + i];
+        if c != 0 {
+            if ln_bn[i] >= LN_INF {
+                sized = 2;
+            } else {
+                if sized == 0 {
+                    sized = 1;
+                }
+                n = ln_sat_add(n, ln_sat_mul(c, ln_bn[i]));
+            }
+        }
+        i = i + 1;
+    }
+    if sized == 2 {
+        g0_cw(2);
+        ln_put(G0_LF, 1);
+        g0_cw(8);
+    } else {
+        g0_cw(3);
+        put_num(n);
+        g0_cw(4);
+        put(34);
+        g0_cw(5);
+        if sized == 1 {
+            ln_put(G0_LF, 1);
+            let first = 1;
+            i = 0;
+            while i < ln_nb && i < LN_NS fuel LN_NS {
+                if ln_k[G0_LF * LN_NS + i] != 0 {
+                    if first {
+                        g0_cw(6);
+                    } else {
+                        aa_s(11);
+                    }
+                    first = 0;
+                    aa_s(9);
+                    put_src(ln_nms[i], ln_nme[i]);
+                    aa_s(10);
+                    g0_cw(7);
+                    put_num(ln_bn[i]);
+                }
+                i = i + 1;
+            }
+            g0_cw(8);
+        }
+    }
+    k = 0;
+    while k < AA_NR fuel AA_NR {
+        if k > 0 {
+            aa_s(11);
+        }
+        aa_put_bound(k);
+        k = k + 1;
+    }
+    if sized != 2 {
+        put(34);
+        put(')');
+    }
+    g0_nl();
+    return 0;
+}
+
 // P_<op name of o>
 fn g0_opname(o: u64) -> u64 {
     g0_pre();
@@ -1337,6 +1482,9 @@ fn g0_ckswap() -> u64 {
     o = 0;
     while o < n_ops fuel MAX_OPS {
         g0_dep = 0;
+        if g0_aara != 0 {
+            g0_cost_attr(o);
+        }
         g0_f(0);
         g0_opname(o);
         g0_f(1);

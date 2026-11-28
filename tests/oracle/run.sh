@@ -78,7 +78,7 @@ if [ -z "${LIST:-}" ]; then
 build replay $CORE $S/drivers/oracle_replay.tl > "$T/b.replay" &
 build mutate $FRONT/rt.tl $S/sys.tl $S/oracle/trc.tl $S/drivers/oracle_mutate.tl > "$T/b.mutate" &
 wait
-build gen0 $FRONT/rt.tl $S/sys.tl $FRONT/u256.tl $FRONT/num.tl $FRONT/lex.tl $FRONT/parse.tl $FRONT/prover.tl $FRONT/check.tl $FRONT/x86.tl $S/flow.tl $FRONT/errs.tl $S/gen0.tl $S/drivers/gen0.tl > "$T/b.gen0"
+build gen0 $FRONT/rt.tl $S/sys.tl $FRONT/u256.tl $FRONT/num.tl $FRONT/lex.tl $FRONT/parse.tl $FRONT/prover.tl $FRONT/check.tl $FRONT/x86.tl $S/flow.tl $FRONT/errs.tl $S/lin.tl $S/aara.tl $S/costw.tl $S/gen0.tl $S/drivers/gen0.tl > "$T/b.gen0"
 cat "$T/b.replay" "$T/b.mutate" "$T/b.gen0"
 grep -q '^PASS' "$T/b.replay" && grep -q '^PASS' "$T/b.mutate" && grep -q '^PASS' "$T/b.gen0" || exit 1
 pass=$((pass + 3))

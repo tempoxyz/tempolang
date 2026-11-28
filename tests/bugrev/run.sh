@@ -136,7 +136,7 @@ one() {
     done
     d=$T/$name; mkdir -p "$d"
     [ -f "$ROOT/$gen0" ] || { fail "$name" "no program $gen0"; return; }
-    (cd "$ROOT/src-tl" && for f in rt.tl sys.tl u256.tl num.tl lex.tl parse.tl prover.tl check.tl x86.tl flow.tl errs.tl gen0.tl drivers/gen0.tl; do cat "$f"; printf '\n\034'; done) > "$d/g.src"
+    (cd "$ROOT/src-tl" && for f in rt.tl sys.tl u256.tl num.tl lex.tl parse.tl prover.tl check.tl x86.tl flow.tl errs.tl lin.tl aara.tl costw.tl gen0.tl drivers/gen0.tl; do cat "$f"; printf '\n\034'; done) > "$d/g.src"
     "$TL0C" build0 < "$d/g.src" > "$d/gen0" 2> "$d/log" && chmod +x "$d/gen0" || { fail "$name" "gen0 does not build"; return; }
     "$d/gen0" "$ROOT/$gen0" tlbr > /dev/null 2> "$d/log" || { fail "$name" "gen0 rejects the fixed $gen0: $(head -c 200 "$d/log")"; return; }
     perl -0pe "$edit" "$ROOT/$gen0" > "$d/prog.tl"

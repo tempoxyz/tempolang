@@ -568,6 +568,40 @@ walk's |v| >= 0), with a witness size when it fails. Linear potential
 suffices: tl-ledger loops are at an op's top level and never nest
 (parse.tl), so no bound is quadratic.
 
+### gen0's cost flag and costw.tl
+
+`gen0 FILE PREFIX cost` (src-tl/gen0.tl g0_cost_attr) puts a line before each
+generated `P_<op>`: the op's AARA vector (aara.tl aa_infer, as `tlc cost`
+prints it), weighted by [src-tl/costw.tl](../src-tl/costw.tl)'s instruction
+weights into one form F (lin.tl ln_scale, ln_add), stated as `@cost`:
+
+    @cost(1192750, "aara: 2350 + 4650 * len(xs) at len(xs) <= 256; sload 2 + 2 * len(xs), sstore 1 + 3 * len(xs), keccak 2 + 6 * len(xs), log 1 + 1 * len(xs), ops 3 + 5 * len(xs)")
+    fn tlx_add_all(a: u64) -> u64 {
+
+(tests/aara/ok_list.tl). `P_<op>(a)` takes its arguments at `a`, so it has no
+u64 parameter a linear `@cost` could name (tl0c's linear forms are over a
+function's parameters): the number is F at each list's bound, and F stays
+in the reason; an op without sizes states F itself; an op with a walk (no
+bound on its length) or without a bound (E176, E178) gets a `// aara: ..`
+comment instead. The flag is off by default, and gen0's output without it
+is unchanged (all 18 src-tl/node/pc_lg_*.tl modules byte for byte): tl0c on
+main does not accept `@cost`, which comes with tl0c's static budgets (not
+landed), and the modules the node links are gen0's output. gen0 is now
+built with lin.tl, aara.tl and costw.tl (scripts/meter.sh,
+scripts/scorecard.sh, tests/gen0/run.sh, fp.sh and typed_read.sh,
+tests/oracle/run.sh, tests/bugrev/run.sh, tests/node/dex_price_kernel).
+
+The weights, in instructions:u (measured with perf_event_open over 100,000
+to 200,000 calls, the loop's own count subtracted; costw.tl cites each):
+
+| weight | value | where it comes from |
+|---|---|---|
+| W_SLOAD | 300 | hd_sload's lookup (exec/state.tl sx_sfind, filled from store/v3_rt.tl v3t_sfind): 265 a hit, 274 a miss (docs/engine/disk3.md), plus about 25 for the call and the key's conversion (estimated) |
+| W_SSTORE | 350 | the same lookup, then w_eq and sx_sto_write's journal record and two word copies, about 50 (estimated); the write-back to the record table is once a block, not per SSTORE |
+| W_KECCAK | 350 | hd_map's memo hit: 220 (measured on a copy of hd_map and hd_mc_get), plus P_slot packing the key, about 130 (estimated). A miss adds keccak256 of 64 bytes: 2,878 on the AVX-512 code (keccak_use_jit), 8,636 on ct_keccak_f (measured), so a budget over keys a block has not touched is short by about 2,900 a hash |
+| W_LOG | 400 | P_log_<op>'s topic packing, np_emit and hd_lg_add's append of a three-topic, one-word log (estimated) |
+| W_OPS | 100 | per access, P_get or P_put and np_sload or np_sstore's gas checks (estimated); W_OPS, not W_OP, since parse.tl's word table has W_OP |
+
 ### Error numbers (error[cost]: E170 .. E178)
 
 | E | meaning |

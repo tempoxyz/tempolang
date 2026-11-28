@@ -26,7 +26,7 @@ trap 'rm -rf "$T"' EXIT INT TERM
 fail=0
 
 mkgen0() { # gen0.tl out
-  for f in $S/rt.tl $S/sys.tl $S/u256.tl $S/num.tl $S/lex.tl $S/parse.tl $S/prover.tl $S/check.tl $S/x86.tl $S/flow.tl $S/errs.tl "$1" $S/drivers/gen0.tl; do cat "$f"; printf '\n\034'; done > "$T/g.src"
+  for f in $S/rt.tl $S/sys.tl $S/u256.tl $S/num.tl $S/lex.tl $S/parse.tl $S/prover.tl $S/check.tl $S/x86.tl $S/flow.tl $S/errs.tl $S/lin.tl $S/aara.tl $S/costw.tl "$1" $S/drivers/gen0.tl; do cat "$f"; printf '\n\034'; done > "$T/g.src"
   "$TL0C" build0 < "$T/g.src" > "$2" 2> "$T/g.err" || return 1
   chmod +x "$2"
 }
