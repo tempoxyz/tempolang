@@ -7,8 +7,8 @@
 //   state NAME_u128             ->  st_u128 = 1
 //   invariant read of scalar hk_M  ->  M[v] (KEY_BOUND), the invariant keyed
 //   invariant read of scalar hs_M  ->  KSum sum(M[v]), the invariant keyed
-// Build: rt u256 num lex parse interp x86 gen dst/{rng,store,native,modes,main}
-// dst/hand.tl.
+// Build: tests/lang2/hand.files (rt sys u256 num lex parse interp x86 errs
+// gen0 dst/{rng,store,native_g0,modes,steer2,main} dst/hand.tl).
 
 fn hd_is_marker(id: u64, tag: u64) -> u64 {
     if id >= MAX_EXPRS {

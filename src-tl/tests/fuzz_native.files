@@ -6,11 +6,12 @@ parse.tl
 prover.tl
 check.tl
 interp.tl
+sys.tl
 x86.tl
 errs.tl
-gen.tl
+gen0.tl
 dst/rng.tl
 dst/store.tl
-dst/native.tl
+dst/native_g0.tl
 tests/lib/progs.tl
 dst/fuzz.tl
