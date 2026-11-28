@@ -329,6 +329,7 @@ run_node() {
   # offered: 22,301 -> 27,266 cold tx/s (docs/REAL_STATE.md, "The RPC hold").
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_RPC_HOLD:-}" ]; then export TL_RPC_HOLD=110000; fi
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_POOL_PENDING:-}" ]; then export TL_POOL_PENDING=120000; fi
+  export TL_GOSSIP_DEEP=${TL_GOSSIP_DEEP:-0}
   # disk3's stager (node/state_disk3_stx.tl, TL_D3_STX=1): a forked process
   # owns datadir v2, so staging, the WAL record, the delta layer and merges
   # leave the validator thread. Bench box at 989bd41c (EPYC 9254 at 4.16 GHz,
