@@ -13,7 +13,48 @@
 # Program: the pipelined disk3 validator (scripts/node-devnet/build-validator.sh, STATE_FILES=disk3 PIPE_PROPOSE=1; 8,322,940 bytes)
 #
 # == Notes ==
-# (in progress)
+# Serial stages (node/pipe.tl): all unbounded today except pp_done (191).
+#   pp_xbegin  first cause call2 in keccak256_jit (pr_begin's selection);
+#              with the hashes priced (what-if below) the next is the RLP
+#              decoder's recursion (dec_field, node/codec.tl:417)
+#   pp_xbuild, pp_post  first cause d3_env_read's loop
+#              (node/state_disk3.tl:227: t is set to 64 in one arm and k
+#              grows by the bytes read, so no trip bound; a 't = t + 1 /
+#              break' form bounds it at 64 trips); next v2_load_index
+#              (store/v2.tl:4430, past 2^62) and the whole execution's roots
+#   pp_attach  past 2^62 in d3s_give (V2G_SRCAP trips x r3_sroot_get);
+#              next d3x_room (node/state_disk3_stx.tl:344, past 2^62)
+#   pp_seal    mem_copy's loop (node/rlp.tl:267: 'i + 8 <= n' is not the
+#              'x < T' shape sf_iters reads, and n has no bound)
+# v3_rt.tl: v3t_afind 4,429,185,143 and v3t_sfind 45,902,463,168 (probe
+#   loops over the whole index, :730 / :926); v3t_afind_many and
+#   v3t_sfind_many unbounded: k0 grows by m (a variable, up to V3T_BG) under
+#   fuel 2^64-1, so no trip bound although n <= V3T_BMAX is checked; looping
+#   over groups (g < n / V3T_BG + 1, step 1) bounds them. v3t_ahk / v3t_shs
+#   unbounded through keccak256_jit.
+# r3.tl (the root walk): r3_leaf_msg 1,986, r3_branch_msg 4,903,
+#   r3_collect 560, r3_collect_rb 9,979, r3_acct_enc 1.4e16 today (3,980
+#   with rlp_copy_s priced), r3_ext_msg 2.9e15 (27,045), r3_new_leaf 2.9e15
+#   (6,785), r3_walk_put 1.0e18 (16,306,935), r3_collect_run 19,377,684,526
+#   (its queue loop, 4,194,304 trips). r3_put / r3_get / r3_del / r3_reveal
+#   unbounded (past 2^62 in v2l_merge_older, then v2lu_rebuild).
+#   Two things dominate r3: every pool word access goes through r3_shw /
+#   r3_shr (pf_w64: 101 instructions statically, so r3_g / r3_s are ~186),
+#   and r3_walk_put's returning arms (new leaf + r3_written 71,666) are
+#   multiplied by its 70-trip walk loop, the same composition gap as the ft
+#   lanes' sx_slot. Against the ~47-58k target for ~12 node visits, the
+#   per-visit pieces that are bounded (leaf_msg 1,986, branch_msg 4,903,
+#   ext_msg 27,045 priced) fit; the walk and collect drivers do not.
+# rcw_cls: recursion through enc_field (the RLP encoder: tree_enc,
+#   enc_field, enc_tx), plus the signature check's ec_* and keccak roots.
+# ak_fill: mem_copy (20 bytes; a fixed-size copy bounds it).
+#
+# What-if (scratch copy, not committed): @cost on rlp_copy_s 80 (est.),
+#   keccak256 / keccak256_jit 2900, keccak_permute_jit 3400,
+#   keccak256_many 6100, keccak8_group 5800 (measured, see budgets_ft.txt),
+#   d3_env_read 2000, hd_eq 48, sx_slot 400 (est.). The bounded r3 figures
+#   in parentheses above come from it; the pp_* stages stay unbounded
+#   (next causes named above).
 #
 pp_xbegin	node/pipe.tl:174	unbounded: call2 in keccak256_jit	cyc -	top -	roots: b2f_jit_run, b2f_rounds, bj_cpuid7_ebx, blake2f, bnj_add, bnj_conj12, bnj_cpuid7_ebx, bnj_cyc, bnj_f12inv, bnj_f12mul, bnj_f2add, bnj_f2inv, +243 more
 pp_xbuild	node/pipe.tl:176	unbounded: loop node/state_disk3.tl:227	cyc -	top -	roots: b2f_jit_run, b2f_rounds, bj_cpuid7_ebx, blake2f, bnj_add, bnj_conj12, bnj_cpuid7_ebx, bnj_cyc, bnj_f12inv, bnj_f12mul, bnj_f2add, bnj_f2inv, +235 more

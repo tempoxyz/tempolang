@@ -73,7 +73,7 @@
 # Most of the 7x gap is one entry lookup: hd_ent = 17,227 (sx_sfind_s 9,633
 # = tp_miss_slot 4,787 + tp_hit_slot 4,399, both counted because the miss
 # arm's return is composed as a fall-through; hd_acct 6,158 = tp_hit_acct
-# 4,178, a backend re-read; w_from_be_s 1,365), and the lanes make 21 of
+# 4,178, a backend re-read; w_from_be_s 1,365), and the lanes make 19 of
 # them on their longest paths (mark 4, resolve 3, pre 5, call 6, post 1),
 # each priced as a cold miss.
 #
@@ -99,19 +99,20 @@
 #   sites; the probe loops (sx_slookup, sx_tfind, sx_lookup) need a probe
 #   cap or @cost with the load-factor argument; bk_state_* is the
 #   backend read, priced once per entry by a @cost at that seam. Of the
-#   what-if sum, the 21 lookups' double-counted tp_hit_slot is 21 x 4,399
-#   = 92,379, their assumed backend slot reads 21 x 4,000 = 84,000 and the
-#   accounts' backend re-reads (tp_hit_acct) 21 x 4,178 = 87,738; a longest
+#   what-if sum, the 19 lookups' double-counted tp_hit_slot is 19 x 4,399
+#   = 83,581, their assumed backend slot reads 19 x 4,000 = 76,000 and the
+#   accounts' backend re-reads (tp_hit_acct) 19 x 4,178 = 79,382; a longest
 #   path still prices every read as a miss, so it stays above the ~55k/tx
-#   measured target even with those removed (about 194k left).
+#   target (measured 61,286 / 64,799) even with those removed (about 219k
+#   left).
 #
-hd_ft_admit	node/handler_ft.tl:54	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq
-hd_ftf_resolve	node/handler_ft.tl:736	unbounded: call2 in keccak256_jit	cyc -	top -	roots: hd_eq, keccak256_jit, keccak_permute_jit, sx_slot
-hd_ftn_mark	node/handler_ft.tl:569	unbounded: past 2^62 in sx_slot	cyc -	top -	roots: hd_eq, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, sx_slot
-hd_ftf_pre	node/handler_ft.tl:808	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq, keccak256_jit, keccak_permute_jit, sx_slot
-hd_ftt_call	node/handler_ft.tl:1183	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq, keccak256_jit, keccak_permute_jit, sx_slot
-hd_ftf_post	node/handler_ft.tl:938	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq, keccak256_jit, keccak_permute_jit, sx_slot
-keccak256_jit	crypto/keccak.tl:196	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit
+hd_ft_admit	node/handler_ft.tl:54	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq	attr: @insns(260) // static bound 246 once hd_eq is bounded (48 for n <= 32) and the 7-byte hd_iszero is a fixed-size helper; unbounded today (hd_eq)
+hd_ftf_resolve	node/handler_ft.tl:736	unbounded: call2 in keccak256_jit	cyc -	top -	roots: hd_eq, keccak256_jit, keccak_permute_jit, sx_slot	attr: @insns(70000) // what-if static bound 66,757; unbounded today
+hd_ftn_mark	node/handler_ft.tl:569	unbounded: past 2^62 in sx_slot	cyc -	top -	roots: hd_eq, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, sx_slot	attr: @insns(105000) // what-if static bound 99,904; unbounded today
+hd_ftf_pre	node/handler_ft.tl:808	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq, keccak256_jit, keccak_permute_jit, sx_slot	attr: @insns(122000) // what-if static bound 115,866; unbounded today
+hd_ftt_call	node/handler_ft.tl:1183	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq, keccak256_jit, keccak_permute_jit, sx_slot	attr: @insns(148000) // what-if static bound 140,721; unbounded today
+hd_ftf_post	node/handler_ft.tl:938	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq, keccak256_jit, keccak_permute_jit, sx_slot	attr: @insns(36500) // what-if static bound 34,562 (assumptions in the notes); unbounded today
+keccak256_jit	crypto/keccak.tl:196	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit	attr: @cost(2900, "one block of the generated permutation, measured 2,829") on a one-block wrapper with @pre(n < 136); unbounded today (call2)
 sx_slot	exec/state.tl:537	unbounded: past 2^62 in sx_slot	cyc -	top -	roots: sx_slot
 sx_sto_write	exec/state.tl:1186	ins 232	cyc 222	top jr_push 116
 jr_push	exec/state.tl:1064	ins 116	cyc 181	top -
@@ -122,7 +123,7 @@ hd_iszero	node/handler.tl:195	ins 15859791	cyc 5566655	top hd_iszero_n 15859740
 hd_copy_n	node/hex.tl:52	ins 310378533	cyc 109450376	top loop node/hex.tl:60 268435456, loop node/hex.tl:55 41943040
 hd_ftok	node/handler.tl:117	ins 18	cyc 76	top -
 hd_zero_n	node/handler.tl:164	ins 12451864	cyc 4358153	top loop node/handler.tl:173 10485760, loop node/handler.tl:166 1966080
-hd_eq	node/handler.tl:180	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq
+hd_eq	node/handler.tl:180	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq	attr: split the loop like hd_zero_n plus @pre(n <= 32) on an hd_eq_s, or @cost(48, "n <= 32 at the ft call sites") est.; unbounded today (two assignments to i, fuel only)
 hd_eqs	node/handler.tl:190	unbounded: loop node/handler.tl:182	cyc -	top -	roots: hd_eq
 hd_iszero_n	node/handler.tl:202	ins 15859740	cyc 5566638	top loop node/handler.tl:210 13631488, loop node/handler.tl:204 2228224
 hd_ftb	node/handler_ft.tl:21	ins 32	cyc 82	top -
@@ -256,7 +257,7 @@ keccak256_many	crypto/keccak.tl:267	unbounded: loop crypto/keccak.tl:273	cyc -	t
 keccak8_group	crypto/keccak.tl:347	unbounded: call2 in keccak8_group	cyc -	top -	roots: keccak8_group
 keccak_init	crypto/keccak.tl:64	ins 1607	cyc 660	top loop crypto/keccak.tl:93 1536
 keccak_permute	crypto/keccak.tl:157	unbounded: call2 in keccak_permute_jit	cyc -	top -	roots: keccak_permute_jit
-keccak_permute_jit	crypto/keccak.tl:169	unbounded: call2 in keccak_permute_jit	cyc -	top -	roots: keccak_permute_jit
+keccak_permute_jit	crypto/keccak.tl:169	unbounded: call2 in keccak_permute_jit	cyc -	top -	roots: keccak_permute_jit	attr: @cost(3400, "one generated permutation, measured 3,390"); unbounded today (call2)
 lg_h	exec/logs.tl:70	ins 21	cyc 77	top -
 lg_init	exec/logs.tl:50	ins 91	cyc 243	top -
 lg_rp	exec/logs.tl:192	ins 38	cyc 154	top -

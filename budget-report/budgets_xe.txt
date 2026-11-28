@@ -10,45 +10,188 @@
 # call through a pointer, a loop with no proven trip bound, recursion, or a
 # product past 2^62); the report names only the first cause it meets, so a
 # root can hide a second one (see the notes).
-# Program: see the sections below
+# Program: see the sections below (two are current main a2235b6f)
 #
 # == Notes ==
-# No src-tl/xe file links into a node program on main b1c97810: neither
-# the offline builder (scripts/node-build/build.sh) nor the validator
-# (scripts/node-devnet/build-validator.sh, any STATE_FILES / PIPE_PROPOSE)
-# names one, and src-tl/node/sources.sh has no xe entry. src-tl/xe holds
-# four files (xe_st.tl, xe_cold_mem.tl, xe_ref.tl, xe_adv.tl), linked only
-# by the test programs src-tl/tests/xe_st.files, xe_cold.files and
-# xe_prop.files, whose bounds follow (constants such as table sizes differ
-# per program, so one function can bound differently in two of them). The
-# engine pieces asked about have no function on main: kernel, credit merge,
-# write-set emit, nonce emit, selection, xi_find, admission, front worker,
-# sealer, finalize and r3 publish (the disk3 seam for xe is in progress on
-# its own wip branch). Of the names asked: xk_intern, xk_find and the cold
-# tier (xe_cold_mem.tl, xc_*) exist.
-# What the tests' programs show:
-#   - xk_intern and xc_put / xc_fill / xc_block / xc_undo are unbounded only
-#     through keccak256_jit / keccak_permute_jit (call2): @cost on those two
-#     (measured 2,829 a one-block hash, 3,390 a permutation) bounds them.
-#   - xk_find = xk_cell's probe loop over the whole table (xe_st.tl:411):
-#     790,750 in xe_st's program, 395,486 in xe_cold's; a probe cap or
-#     @cost with the load factor would make it a few hundred.
-#   - xk_reclaim 3.9e9 (loop xe_st.tl:541 x xk_unindex / xk_cell),
-#     xk_unindex 1.1e6, xw_take 17,419, xw_put 196, xw_sl_put 215.
-#   - xs_own 1.0e13: its failure path prints a message (put, flush), and
-#     rt.tl's flush loop is bounded by the whole output buffer
-#     (rt.tl:41, 1.1e11 a call). The same diagnostic path inflates other
-#     functions that print before they stop (r3_prod in the disk program);
-#     a path that ends in exit or rt_fatal could be priced once, or flush
-#     given @cost with the buffer's real size.
-#   - xe_ref.tl (the reference model): xr_seq_tx 2,444, xr_par_tx 1,779,
-#     xr_seq_block 182,140, xr_par_block 1,766,791, xr_par_plan 256,792,
-#     xr_par_merge 375,145, xr_verify 1,948,961, xr_build 122,229,904.
-# The last section is the pipeline's stage functions (scripts/engine/budget.py
-# --list) in the disk3 validator; their numbers and roots are discussed in
-# budgets_disk.txt.
+# Main moved while this ran: at b1c97810 (the base of wip/l1-insns) no
+# src-tl/xe file links into a node program; at a2235b6f (current main) the
+# offline builder and validator with STATE_FILES=xe link src-tl/xe/xe.files
+# (xe_rec, xe_sys, xe_mem, xe_aix), and the kernel (xe_kern.tl) links only
+# into its bench (src-tl/tests/xe_kern.files). The first two sections are
+# current main compiled by wip/l1-insns' seed/tlc: the STATE_FILES=xe offline
+# builder's xe functions, and the kernel bench program. The next three are
+# b1c97810's xe test programs (xe_st, xe_cold_mem, xe_ref, xe_adv), the last
+# the pipeline's stage functions in the disk3 validator.
+# An "attr:" column on a line is the attribute line to paste, with the
+# measured target and today's static bound. Measured figures are the
+# kernel bench's (m4-metal-large, main e65bdd2): xe_tx 1,009 ins a record,
+# xe_batch n x xe_tx + 64, xe_close ~200 a block, seen-table find / put /
+# del ~80 each.
+# Pieces asked about with no function on main yet: credit merge, write-set
+# emit, nonce emit, selection, xi_find, admission, front worker, sealer,
+# finalize, r3 publish (xe_ws4 / xe_ws_bal emit the kernel's write set, and
+# xe_close closes the block).
+# Kernel (xe_kern.tl), today:
+#   xe_tx 3,154,118,223: the seen table's probe loops (xe_seen_find twice,
+#     780,140,585 each; xe_seen_put 889,192,491; xe_seen_del 704,643,114).
+#     With @cost(80) on the three (what-if): 1,768, against 1,009 measured,
+#     so @insns(1100) is error 136 until the longest path loses 668
+#     instructions; @insns(1800) lands today.
+#   xe_batch 807,454,310,178 today, 497,698 with the @cost(80)s
+#     (n <= XE_BATCH = 256: ~1,944 a record with the prefetch arm).
+#   xe_close 532 (measured ~200).
+# Node xe files: xai_find / xai_insert 319,6xx (xai_slot's probe loop
+#   xe_aix.tl:120), xai_*_many 8.2e7; xo_tsc / xo_pause / xo_fence
+#   unbounded (call2 into generated stubs); xo_map / xo_populate / xm_open
+#   are setup (page touching over the mapping, 5.5e11) and xm_word /
+#   xm_report print diagnostics (rt.tl:41 flush loop): neither needs a
+#   per-transaction budget.
+# b1c97810's test programs: xk_intern and xc_put / xc_fill / xc_block /
+#   xc_undo are unbounded only through keccak256_jit / keccak_permute_jit
+#   (call2); xk_find is xk_cell's probe loop (790,750 in xe_st's program,
+#   395,486 in xe_cold's); xs_own 1.0e13 is its failure message (put,
+#   flush); xe_ref: xr_seq_tx 2,444, xr_par_tx 1,779, xr_par_merge 375,145,
+#   xr_verify 1,948,961.
+# keccak256_many: the 120-a-hash figure does not match the measurement
+#   here (6,074 for 8 one-block messages = 759 a hash, EPYC 9555).
 #
-## program src-tl/tests/xe_st.files (rt.tl crypto/keccak.tl crypto/keccak_f.tl store/kv_rng.tl store/lines.tl xe/xe_st.tl tests/xe_st.tl )
+## main a2235b6f: the offline builder with STATE_FILES=xe (scripts/node-build/build.sh), its src-tl/xe functions
+xr_sender_idx	xe/xe_rec.tl:50	ins 15	cyc 6	top -
+xr_recip_idx	xe/xe_rec.tl:54	ins 15	cyc 6	top -
+xr_set_idx	xe/xe_rec.tl:58	ins 27	cyc 10	top -
+xr_token_col	xe/xe_rec.tl:63	ins 15	cyc 6	top -
+xr_fee_col	xe/xe_rec.tl:67	ins 16	cyc 6	top -
+xr_flags	xe/xe_rec.tl:71	ins 15	cyc 6	top -
+xr_set_colf	xe/xe_rec.tl:75	ins 32	cyc 12	top -
+xr_raw_len	xe/xe_rec.tl:80	ins 15	cyc 6	top -
+xr_igas	xe/xe_rec.tl:84	ins 15	cyc 6	top -
+xr_set_len	xe/xe_rec.tl:88	ins 27	cyc 10	top -
+xo_bad	xe/xe_sys.tl:38	ins 15	cyc 6	top -
+xo_r2m	xe/xe_sys.tl:43	ins 15	cyc 6	top -
+xo_r1g	xe/xe_sys.tl:48	ins 15	cyc 6	top -
+xo_populate	xe/xe_sys.tl:52	ins 549755813946	cyc 205814832916	top loop xe/xe_sys.tl:57 549755813888	attr: (setup: touches every page of the mapping; no per-tx budget) // static bound 549,755,813,946
+xo_map	xe/xe_sys.tl:70	ins 549755814163	cyc 205814833340	top loop xe/xe_sys.tl:57 549755813888	attr: (setup; no per-tx budget) // static bound 549,755,814,163
+xo_unmap	xe/xe_sys.tl:116	ins 52	cyc 91	top -
+xo_mlock	xe/xe_sys.tl:131	ins 42	cyc 86	top -
+xo_mbind	xe/xe_sys.tl:140	ins 53	cyc 90	top -
+xo_faults	xe/xe_sys.tl:149	ins 50	cyc 88	top -
+xo_fork	xe/xe_sys.tl:156	ins 40	cyc 85	top -
+xo_getpid	xe/xe_sys.tl:160	ins 40	cyc 85	top -
+xo_pdeath	xe/xe_sys.tl:164	ins 104	cyc 249	top -
+xo_reap	xe/xe_sys.tl:172	ins 41	cyc 86	top -
+xo_exit	xe/xe_sys.tl:176	ins 16	cyc 76	top -
+xo_pin	xe/xe_sys.tl:185	ins 960	cyc 456	top loop xe/xe_sys.tl:187 896
+xo_wait	xe/xe_sys.tl:200	ins 75	cyc 99	top -
+xo_wake	xe/xe_sys.tl:207	ins 43	cyc 86	top -
+xo_now	xe/xe_sys.tl:212	ins 53	cyc 90	top -
+xo_cpu	xe/xe_sys.tl:218	ins 53	cyc 90	top -
+xo_jit_init	xe/xe_sys.tl:233	ins 74	cyc 97	top -
+xo_tsc	xe/xe_sys.tl:251	unbounded: call2 in xo_tsc	cyc -	top -	roots: xo_tsc	attr: @cost(4, "generated rdtsc stub") // est.; unbounded today (call2 into generated code)
+xo_pause	xe/xe_sys.tl:256	unbounded: call2 in xo_pause	cyc -	top -	roots: xo_pause	attr: @cost(4, "generated pause stub") // est.; unbounded today (call2)
+xo_fence	xe/xe_sys.tl:262	unbounded: call2 in xo_fence	cyc -	top -	roots: xo_fence	attr: @cost(4, "generated fence stub") // est.; unbounded today (call2)
+xm_plan	xe/xe_mem.tl:83	ins 76	cyc 35	top -
+xm_node	xe/xe_mem.tl:108	ins 29	cyc 12	top -
+xm_at	xe/xe_mem.tl:117	ins 38	cyc 153	top -
+xm_len	xe/xe_mem.tl:128	ins 17	cyc 7	top -
+xm_all	xe/xe_mem.tl:136	ins 22	cyc 78	top -
+xm_open	xe/xe_mem.tl:149	ins 1099511631239	cyc 400290960528	top xo_map 549755814163, loop xe/xe_sys.tl:57 549755813888, loop xe/xe_mem.tl:167 3008	attr: (setup; no per-tx budget) // static bound 1,099,511,631,239
+xm_attach	xe/xe_mem.tl:195	ins 17592186047226	cyc 6223235820890	top loop xe/xe_mem.tl:197 17592186047200, loop xe/xe_sys.tl:57 17592186044416
+xm_attach_all	xe/xe_mem.tl:208	ins 549755813959	cyc 205814832990	top loop xe/xe_sys.tl:57 549755813888
+xm_fault_warm	xe/xe_mem.tl:219	ins 63	cyc 93	top -
+xm_fault_begin	xe/xe_mem.tl:229	ins 52	cyc 89	top -
+xm_fault_end	xe/xe_mem.tl:235	ins 77	cyc 98	top -
+xm_fault_bad	xe/xe_mem.tl:246	ins 11	cyc 4	top -
+xm_fault_sum	xe/xe_mem.tl:250	ins 11	cyc 4	top -
+xm_lines	xe/xe_mem.tl:257	ins 15	cyc 6	top -
+xm_split	xe/xe_mem.tl:264	ins 38	cyc 29	top -
+xm_word	xe/xe_mem.tl:280	ins 10823317592007	cyc 25342025048899	top loop xe/xe_mem.tl:289 10823317590912, loop rt.tl:41 10823317585920, loop xe/xe_mem.tl:283 1056	attr: (diagnostics: print path, rt.tl:41 flush loop) // static bound 10,823,317,592,007
+xm_report	xe/xe_mem.tl:297	ins 102596031344713	cyc 240221279110802	top xm_word 86586540736056, put_num 15784004825414, put 338228674788	attr: (diagnostics) // static bound 102,596,031,344,713
+xai_plan	xe/xe_aix.tl:50	ins 96	cyc 35	top -
+xai_mix	xe/xe_aix.tl:61	ins 24	cyc 10	top -
+xai_init	xe/xe_aix.tl:69	ins 116	cyc 184	top -
+xai_cell	xe/xe_aix.tl:84	ins 31	cyc 81	top -
+xai_home	xe/xe_aix.tl:93	ins 68	cyc 27	top -
+xai_eq	xe/xe_aix.tl:100	ins 46	cyc 17	top -
+xai_pf	xe/xe_aix.tl:108	ins 110	cyc 112	top xai_home 68
+xai_slot	xe/xe_aix.tl:117	ins 319590	cyc 391727	top loop xe/xe_aix.tl:120 319488, xai_home 68	attr: (covered by xai_find / xai_insert's @cost) // static bound 319,590
+xai_find	xe/xe_aix.tl:137	ins 319637	cyc 391814	top xai_slot 319590	attr: @cost(80, "address-index probe at its load factor") // est. (no measurement); static bound 319,637 (xai_slot loop xe_aix.tl:120)
+xai_insert	xe/xe_aix.tl:148	ins 319689	cyc 391831	top xai_slot 319590	attr: @cost(90, "address-index insert at its load factor") // est.; static bound 319,689
+xai_find_many	xe/xe_aix.tl:169	ins 81852688	cyc 100332058	top loop xe/xe_aix.tl:176 81851904, xai_slot 81815040, loop xe/xe_aix.tl:171 744	attr: @insns(64 + 80 * n) // linear form, est.; static bound 81,852,688 (loop xe_aix.tl:176 x xai_slot)
+xai_insert_many	xe/xe_aix.tl:188	ins 81866001	cyc 100336406	top loop xe/xe_aix.tl:196 81865216, xai_slot 81815040, loop xe/xe_aix.tl:190 744	attr: @insns(64 + 90 * n) // linear form, est.; static bound 81,866,001
+xai_count	xe/xe_aix.tl:210	ins 11	cyc 4	top -
+## main a2235b6f: the kernel bench program src-tl/tests/xe_kern.files (rt.tl crypto/keccak.tl crypto/keccak_f.tl crypto/jit_map.tl crypto/x86_jit.tl crypto/keccak_jit.tl xe/xe_sys.tl xe/xe_kern.tl xe/drivers/xe_kernbench.tl )
+xo_bad	xe/xe_sys.tl:38	ins 15	cyc 6	top -
+xo_r2m	xe/xe_sys.tl:43	ins 15	cyc 6	top -
+xo_r1g	xe/xe_sys.tl:48	ins 15	cyc 6	top -
+xo_populate	xe/xe_sys.tl:52	ins 549755813946	cyc 205814832916	top loop xe/xe_sys.tl:57 549755813888	attr: (setup: touches every page of the mapping; no per-tx budget) // static bound 549,755,813,946
+xo_map	xe/xe_sys.tl:70	ins 549755814163	cyc 205814833340	top loop xe/xe_sys.tl:57 549755813888	attr: (setup; no per-tx budget) // static bound 549,755,814,163
+xo_unmap	xe/xe_sys.tl:116	ins 52	cyc 91	top -
+xo_mlock	xe/xe_sys.tl:131	ins 42	cyc 86	top -
+xo_mbind	xe/xe_sys.tl:140	ins 53	cyc 90	top -
+xo_faults	xe/xe_sys.tl:149	ins 50	cyc 88	top -
+xo_fork	xe/xe_sys.tl:156	ins 40	cyc 85	top -
+xo_getpid	xe/xe_sys.tl:160	ins 40	cyc 85	top -
+xo_pdeath	xe/xe_sys.tl:164	ins 104	cyc 249	top -
+xo_reap	xe/xe_sys.tl:172	ins 41	cyc 86	top -
+xo_exit	xe/xe_sys.tl:176	ins 16	cyc 76	top -
+xo_pin	xe/xe_sys.tl:185	ins 960	cyc 456	top loop xe/xe_sys.tl:187 896
+xo_wait	xe/xe_sys.tl:200	ins 75	cyc 99	top -
+xo_wake	xe/xe_sys.tl:207	ins 43	cyc 86	top -
+xo_now	xe/xe_sys.tl:212	ins 53	cyc 90	top -
+xo_cpu	xe/xe_sys.tl:218	ins 53	cyc 90	top -
+xo_jit_init	xe/xe_sys.tl:233	ins 74	cyc 97	top -
+xo_tsc	xe/xe_sys.tl:251	unbounded: call2 in xo_tsc	cyc -	top -	roots: xo_tsc	attr: @cost(4, "generated rdtsc stub") // est.; unbounded today (call2 into generated code)
+xo_pause	xe/xe_sys.tl:256	unbounded: call2 in xo_pause	cyc -	top -	roots: xo_pause	attr: @cost(4, "generated pause stub") // est.; unbounded today (call2)
+xo_fence	xe/xe_sys.tl:262	unbounded: call2 in xo_fence	cyc -	top -	roots: xo_fence	attr: @cost(4, "generated fence stub") // est.; unbounded today (call2)
+xe_cfg_gas	xe/xe_kern.tl:115	ins 16	cyc 7	top -
+xe_sst_gas	xe/xe_kern.tl:127	ins 19	cyc 8	top -
+xe_spend	xe/xe_kern.tl:136	ins 40	cyc 17	top -
+xe_eq32	xe/xe_kern.tl:148	ins 57	cyc 19	top -
+xe_zero32	xe/xe_kern.tl:155	ins 39	cyc 13	top -
+xe_seen_find	xe/xe_kern.tl:164	ins 780140585	cyc 257446464	top loop xe/xe_kern.tl:169 780140544	attr: @cost(80, "seen-table probe: the table is kept at its load factor, measured ~80") // static bound 780,140,585 (probe loop xe_kern.tl:169 over the whole table); called twice by xe_tx
+xe_cell_set	xe/xe_kern.tl:191	ins 26	cyc 10	top -
+xe_seen_del	xe/xe_kern.tl:200	ins 704643114	cyc 221375450	top loop xe/xe_kern.tl:204 704643072	attr: @cost(80, "seen-table delete at its load factor, measured ~80") // static bound 704,643,114 (loop xe_kern.tl:204)
+xe_seen_put	xe/xe_kern.tl:226	ins 889192491	cyc 293685252	top loop xe/xe_kern.tl:231 889192448	attr: @cost(80, "seen-table insert at its load factor, measured ~80") // static bound 889,192,491 (loop xe_kern.tl:231)
+xe_out	xe/xe_kern.tl:256	ins 24	cyc 9	top -
+xe_count	xe/xe_kern.tl:262	ins 31	cyc 12	top -
+xe_none	xe/xe_kern.tl:269	ins 46	cyc 17	top -
+xe_ws4	xe/xe_kern.tl:275	ins 28	cyc 10	top -
+xe_ws_bal	xe/xe_kern.tl:285	ins 37	cyc 13	top -
+xe_tx	xe/xe_kern.tl:321	ins 3154118223	cyc 1029954428	top xe_seen_find 1560281170, xe_seen_put 889192491, xe_seen_del 704643114	attr: @insns(1100) // target 1,009 measured (xe_kern bench, m4-metal-large, main e65bdd2); static bound 1,768 with the three seen-table @cost(80)s (3,154,118,223 without): error 136 until the longest path drops 668; landable today: @insns(1800)
+xe_pf_tx	xe/xe_kern.tl:612	ins 94	cyc 32	top -
+xe_pf_ring	xe/xe_kern.tl:637	ins 58	cyc 20	top -
+xe_batch	xe/xe_kern.tl:659	ins 807454310178	cyc 263668366334	top loop xe/xe_kern.tl:662 807454310144, xe_tx 807454265088	attr: @insns(64 + 1100 * n) // linear form, lands with wip/l1-costlin; target n x 1,009 + 64 measured; static bound 497,698 at n <= XE_BATCH (256: ~1,944 a record incl. prefetch, with the seen @cost(80)s; 807,454,310,178 without)
+xe_close	xe/xe_kern.tl:692	ins 532	cyc 244	top loop xe/xe_kern.tl:697 460	attr: @insns(560) // target ~200 a block, O(tokens), measured; static bound 532 (loop xe_kern.tl:697 over XE_NTOK)
+xb_argv	xe/drivers/xe_kernbench.tl:36	ins 37	cyc 14	top -
+xb_num	xe/drivers/xe_kernbench.tl:40	ins 1382	cyc 513	top loop xe/drivers/xe_kernbench.tl:47 1320
+xb_next	xe/drivers/xe_kernbench.tl:58	ins 28	cyc 11	top -
+xb_word	xe/drivers/xe_kernbench.tl:68	ins 57724360490535	cyc 135157466927391	top loop xe/drivers/xe_kernbench.tl:77 57724360484864, loop rt.tl:41 57724360458240, loop xe/drivers/xe_kernbench.tl:71 5632
+xb_put2	xe/drivers/xe_kernbench.tl:85	ins 4735201447641	cyc 11087135959327	top put_num 4509715664404, put 225485783192
+xb_tokens	xe/drivers/xe_kernbench.tl:100	ins 136	cyc 50	top loop xe/drivers/xe_kernbench.tl:104 104
+xb_misc	xe/drivers/xe_kernbench.tl:115	ins 68	cyc 23	top -
+xb_setbal	xe/drivers/xe_kernbench.tl:131	ins 27	cyc 11	top -
+xb_bal	xe/drivers/xe_kernbench.tl:138	ins 23	cyc 9	top -
+xb_ring_fill	xe/drivers/xe_kernbench.tl:143	ins 889192620	cyc 293685302	top xe_seen_put 889192491
+xb_rec	xe/drivers/xe_kernbench.tl:154	ins 317	cyc 116	top loop xe/drivers/xe_kernbench.tl:104 104
+xb_stat	xe/drivers/xe_kernbench.tl:179	ins 22	cyc 8	top -
+xb_bench	xe/drivers/xe_kernbench.tl:184	ins 16558873069627446	cyc 6752026621609963	top loop xe/drivers/xe_kernbench.tl:235 13227716510269770, xe_batch 13227716509335996, loop xe/drivers/xe_kernbench.tl:214 2667577896000000
+xb_kfill	xe/drivers/xe_kernbench.tl:281	ins 307215	cyc 122763	top loop xe/drivers/xe_kernbench.tl:283 307200
+xb_kset	xe/drivers/xe_kernbench.tl:292	unbounded: loop crypto/keccak.tl:273	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit
+xb_kline	xe/drivers/xe_kernbench.tl:331	unbounded: loop crypto/keccak.tl:273	cyc -	top -	roots: keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit
+xb_keccak	xe/drivers/xe_kernbench.tl:345	unbounded: loop crypto/jit_map.tl:80	cyc -	top -	roots: jm_env_read, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, kj8_ctl, kj_ctl
+xb_ck	xe/drivers/xe_kernbench.tl:365	ins 60091961214360	cyc 140701034907055	top xb_word 57724360490535, put_num 2254857832202, put 112742891596
+xb_hrec	xe/drivers/xe_kernbench.tl:373	ins 77	cyc 27	top -
+xb_st	xe/drivers/xe_kernbench.tl:391	ins 15	cyc 6	top -
+xb_gas	xe/drivers/xe_kernbench.tl:395	ins 15	cyc 6	top -
+xb_fee	xe/drivers/xe_kernbench.tl:399	ins 14	cyc 5	top -
+xb_ptr	xe/drivers/xe_kernbench.tl:403	ins 15	cyc 6	top -
+xb_coll	xe/drivers/xe_kernbench.tl:407	ins 22	cyc 8	top -
+xb_seen	xe/drivers/xe_kernbench.tl:412	ins 780140622	cyc 257446477	top xe_seen_find 780140585
+xb_wsw	xe/drivers/xe_kernbench.tl:420	ins 23	cyc 9	top -
+xb_one	xe/drivers/xe_kernbench.tl:425	ins 807454310201	cyc 263668366343	top xe_batch 807454310178
+xb_check	xe/drivers/xe_kernbench.tl:432	ins 2293749697208454	cyc 5350014518917501	top xb_ck 2163310603716960, xb_word 115448720981070, xe_batch 9689451722136
+main	xe/drivers/xe_kernbench.tl:572	unbounded: loop crypto/jit_map.tl:80	cyc -	top -	roots: jm_env_read, keccak256_jit, keccak256_many, keccak8_group, keccak_permute_jit, kj8_ctl, kj_ctl
+## b1c97810: program src-tl/tests/xe_st.files (rt.tl crypto/keccak.tl crypto/keccak_f.tl store/kv_rng.tl store/lines.tl xe/xe_st.tl tests/xe_st.tl )
 xs_shm	xe/xe_st.tl:114	ins 158	cyc 406	top -
 xs_pmap	xe/xe_st.tl:131	ins 52	cyc 159	top -
 xs_wof	xe/xe_st.tl:139	ins 89	cyc 311	top -
@@ -82,8 +225,8 @@ xk_freed	xe/xe_st.tl:377	ins 33	cyc 82	top -
 xk_reusable	xe/xe_st.tl:382	ins 43	cyc 87	top -
 xk_same	xe/xe_st.tl:390	ins 143	cyc 47	top -
 xk_cell	xe/xe_st.tl:405	ins 790708	cyc 830609	top loop xe/xe_st.tl:411 790528, xk_hash 131
-xk_find	xe/xe_st.tl:427	ins 790750	cyc 830694	top xk_cell 790708
-xk_intern	xe/xe_st.tl:441	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+xk_find	xe/xe_st.tl:427	ins 790750	cyc 830694	top xk_cell 790708	attr: @cost(80, "probe at the table's load factor") // est.; static bound 790,750 (xe_st program; 395,486 in xe_cold's)
+xk_intern	xe/xe_st.tl:441	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit	attr: @cost(3000, "one keccak block, measured 2,829, plus the probe") // est.; unbounded today through keccak256_jit (call2)
 xk_free	xe/xe_st.tl:492	ins 113	cyc 249	top -
 xk_unindex	xe/xe_st.tl:509	ins 1114178	cyc 1807863	top loop xe/xe_st.tl:514 1114112, xk_hash 536576
 xk_reclaim	xe/xe_st.tl:538	ins 3901610043	cyc 5404728165	top loop xe/xe_st.tl:541 3901609984, xk_unindex 2281836544, xk_cell 1619369984
@@ -103,7 +246,7 @@ xw_sl_put	xe/xe_st.tl:662	ins 215	cyc 218	top -
 xw_sl_close	xe/xe_st.tl:681	ins 12	cyc 5	top -
 xw_sl_pending	xe/xe_st.tl:686	ins 52	cyc 90	top -
 xw_take	xe/xe_st.tl:696	ins 17419	cyc 32922	top loop xe/xe_st.tl:704 17344, xw_put 12544
-## program src-tl/tests/xe_cold.files (rt.tl crypto/keccak.tl crypto/keccak_f.tl rlp.tl store/mpt.tl store/mpt_mem.tl store/state_root.tl store/lines.tl store/kv_rng.tl store/state.tl xe/xe_st.tl xe/xe_cold_mem.tl tests/xe_cold.tl )
+## b1c97810: program src-tl/tests/xe_cold.files (rt.tl crypto/keccak.tl crypto/keccak_f.tl rlp.tl store/mpt.tl store/mpt_mem.tl store/state_root.tl store/lines.tl store/kv_rng.tl store/state.tl xe/xe_st.tl xe/xe_cold_mem.tl tests/xe_cold.tl )
 xs_shm	xe/xe_st.tl:114	ins 158	cyc 406	top -
 xs_pmap	xe/xe_st.tl:131	ins 52	cyc 159	top -
 xs_wof	xe/xe_st.tl:139	ins 89	cyc 311	top -
@@ -137,8 +280,8 @@ xk_freed	xe/xe_st.tl:377	ins 33	cyc 82	top -
 xk_reusable	xe/xe_st.tl:382	ins 43	cyc 87	top -
 xk_same	xe/xe_st.tl:390	ins 143	cyc 47	top -
 xk_cell	xe/xe_st.tl:405	ins 395444	cyc 415336	top loop xe/xe_st.tl:411 395264, xk_hash 131
-xk_find	xe/xe_st.tl:427	ins 395486	cyc 415421	top xk_cell 395444
-xk_intern	xe/xe_st.tl:441	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
+xk_find	xe/xe_st.tl:427	ins 395486	cyc 415421	top xk_cell 395444	attr: @cost(80, "probe at the table's load factor") // est.; static bound 790,750 (xe_st program; 395,486 in xe_cold's)
+xk_intern	xe/xe_st.tl:441	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit	attr: @cost(3000, "one keccak block, measured 2,829, plus the probe") // est.; unbounded today through keccak256_jit (call2)
 xk_free	xe/xe_st.tl:492	ins 113	cyc 249	top -
 xk_unindex	xe/xe_st.tl:509	ins 557122	cyc 903978	top loop xe/xe_st.tl:514 557056, xk_hash 268288
 xk_reclaim	xe/xe_st.tl:538	ins 975629371	cyc 1351546582	top loop xe/xe_st.tl:541 975629312, xk_unindex 570492928, xk_cell 404934656
@@ -167,7 +310,7 @@ xc_vp	xe/xe_cold_mem.tl:96	ins 56	cyc 161	top -
 xc_put	xe/xe_cold_mem.tl:106	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
 xc_block	xe/xe_cold_mem.tl:152	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
 xc_undo	xe/xe_cold_mem.tl:169	unbounded: call2 in keccak256_jit	cyc -	top -	roots: keccak256_jit, keccak_permute_jit
-## program src-tl/tests/xe_prop.files (rt.tl sys.tl xe/xe_ref.tl xe/xe_adv.tl tests/xe_prop.tl )
+## b1c97810: program src-tl/tests/xe_prop.files (rt.tl sys.tl xe/xe_ref.tl xe/xe_adv.tl tests/xe_prop.tl )
 xr_add	xe/xe_ref.tl:126	ins 29	cyc 81	top -
 xr_sub	xe/xe_ref.tl:134	ins 24	cyc 79	top -
 xr_min	xe/xe_ref.tl:142	ins 18	cyc 8	top -

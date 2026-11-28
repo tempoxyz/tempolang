@@ -14,4 +14,4 @@ STATE_FILES=disk3 PIPE_PROPOSE=1 KEEP_SRC=... scripts/node-devnet/build-validato
 seed/tlc v, then insns over the source with whole-line comments blanked.
 Line numbers map back to files through the 0x1c-separated chunks.
 
-Status: tables written; disk what-if (rlp_copy_s and hash @cost) pending.
+Status: done. Tables, notes, what-if bounds and the attribute lines to paste (attr: columns in budgets_ft.txt and budgets_xe.txt). The xe sections include current main a2235b6f (STATE_FILES=xe builder, kernel bench) compiled by this branch's seed.
