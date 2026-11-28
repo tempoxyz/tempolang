@@ -2872,7 +2872,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc.tl` | `rpl_on_block` | node/rpc_pool.tl's rpool_on_block (@legacy, not checked yet): drops the pool's mined transactions after a stored block |
 | `src-tl/node/rpc.tl` | `rpl_tx_by_hash` | node/rpc_pool.tl's rpool_tx_by_hash (@legacy, not checked yet): h32 is rs_tmp, 256 bytes |
 | `src-tl/node/rpc.tl` | `rpl_pending_nonce` | node/rpc_pool.tl's rpool_pending_nonce (@legacy, not checked yet): a20 is rpc_a20, 32 bytes |
-| `src-tl/node/rpc.tl` | `rpl_prefetch` | node/rpc_pool.tl's rpool_prefetch (@legacy, not checked yet): a..e lies in the request rpc_handle was given |
+| `src-tl/node/rpc.tl` | `rpl_prefetch` | node/rpc_pool.tl's rpool_prefetch (@legacy, not checked yet): the n bytes at a lie in the request rpc_handle was given |
 | `src-tl/node/rpc.tl` | `rpl_pool` | node/rpc_pool.tl's rpc_pool dispatcher (@legacy, not checked yet): m is the request's method, mn <= 65536 bytes |
 | `src-tl/node/rpc.tl` | `rpl_rfr_dispatch` | node/rpc_pool.tl's rfr_dispatch (@legacy, not checked yet): a validator's front worker; m is the request's method, mn <= 65536 bytes |
 | `src-tl/node/rpc_filter.tl` | `flt_getrandom` | getrandom(2) of 16 bytes into flt_rnd, a 16-byte global |

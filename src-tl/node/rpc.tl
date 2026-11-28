@@ -45,7 +45,7 @@ const RS_F_ROOTS = 2;        // receipts, bloom and state roots matched
 @trusted("node/rpc_pool.tl's rpool_on_block (@legacy, not checked yet): drops the pool's mined transactions after a stored block") fn rpl_on_block() -> u64 { return rpool_on_block(); }
 @trusted("node/rpc_pool.tl's rpool_tx_by_hash (@legacy, not checked yet): h32 is rs_tmp, 256 bytes") fn rpl_tx_by_hash(h32: u64) -> u64 { return rpool_tx_by_hash(h32); }
 @trusted("node/rpc_pool.tl's rpool_pending_nonce (@legacy, not checked yet): a20 is rpc_a20, 32 bytes") fn rpl_pending_nonce(a20: u64, n: u64) -> u64 { return rpool_pending_nonce(a20, n); }
-@trusted("node/rpc_pool.tl's rpool_prefetch (@legacy, not checked yet): a..e lies in the request rpc_handle was given") fn rpl_prefetch(a: u64, e: u64) -> u64 { return rpool_prefetch(a, e); }
+@trusted("node/rpc_pool.tl's rpool_prefetch (@legacy, not checked yet): the n bytes at a lie in the request rpc_handle was given") fn rpl_prefetch(a: u64, n: u64) -> u64 { return rpool_prefetch(a, n); }
 @trusted("node/rpc_pool.tl's rpc_pool dispatcher (@legacy, not checked yet): m is the request's method, mn <= 65536 bytes") fn rpl_pool(m: u64, mn: u64) -> u64 { return rpc_pool(m, mn); }
 @trusted("node/rpc_pool.tl's rfr_dispatch (@legacy, not checked yet): a validator's front worker; m is the request's method, mn <= 65536 bytes") fn rpl_rfr_dispatch(m: u64, mn: u64) -> u64 { return rfr_dispatch(m, mn); }
 
@@ -2401,7 +2401,7 @@ var rpc_null_id: [u8; 8] = "null";
         }
         // a batch's raw transactions go to the sender recovery workers
         // first (node/rpc_pool.tl rpool_prefetch)
-        rpl_prefetch(a + pi, a + n);
+        rpl_prefetch(a + pi, n - pi);
         // rq_elems' arrays are reused by every request: walk the batch by
         // skipping value by value instead
         rj_arr();
