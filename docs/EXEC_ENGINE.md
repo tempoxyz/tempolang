@@ -2,6 +2,71 @@
 
 Status: in progress (2026-11-28). The xe engine (src-tl/xe/, STATE_FILES=xe) targets 100,000+ landed tx/s in memory on one node (bench box m4-metal-large, EPYC 9254, node on CPUS=0-7), state roots identical to the reference. At 100k tx/s on 8 cores the budget is ~80 us of CPU per transaction in total and at most 10 us per transaction on any serial stage. Each lane writes its own section; numbers come only from bench boxes, N >= 3, with the commit they ran on.
 
+## 1. Where 100k is won: the per-transaction cost model (SCHED)
+
+Status: v0, 2026-11-28. Every measured row cites the benchmark and the commit it ran on; rows marked *(target)* are budgets, not measurements. Box: m4-metal-large (EPYC 9254, CPUs 0-5 share one L3/CCD, 6-11 the next), governor performance, 4.04 GHz all-core on CPUs 0-7 under load (scripts/engine/hwinfo.sh plus memlat's clock check), 1,536 reserved 2 MiB hugepages, shmem THP off, main e65bdd2, N=3 interleaved, medians.
+
+**Main finding.** The whole hot-shape kernel (TIP-20 transfer + fee + expiring nonce, every check and write, on struct-of-arrays state) costs **103 ns per transaction on one core** at 20,000 accounts and 127 ns at 1,000,000 (xe_kern.sh, prefetch 8, hugetlb; 1,009 instructions/tx by ALLOC's perf count). That is 1.3% of one core at 100k tx/s and ~50x under the 5 us execution budget of docs/ENGINE.md section 4. So the serial execution kernel is not where 100k is won: the time is in what surrounds it (intake and admission, today ~58 us/tx; the state root, ~5 us/tx of worker CPU; getting values into and out of the kernel's columns; receipts and seal), and the design job is to keep those off the serial chain and cut their CPU, not to parallelize execution.
+
+| Stage | Where | CPU us/tx | Serial us/tx | Basis |
+|---|---|---|---|---|
+| HTTP, JSON, hex, RLP decode, hashes (front workers) | xe_fw_* (ADMIT) | today 40 (13 of it system time); **10 (target)** | 0 | docs/engine/xe_intake.md 1a, in-memory node at 150k offered, main 8e72567f |
+| Sender recovery, 8-lane IFMA batch | front workers | 7.1 | 0 | measured, batch 256 (docs/ENGINE.md 8); one per tx, never again downstream |
+| Admission: dedup, seen, fee and conservative balance check, index lookups | xe_adm_* (ADMIT) | today 9.5 (mempool process); **1.5 (target)** | 0 | xe_intake.md 1a; account index lookup 19 ns pf16 at 1M accounts (32 B cells, ALLOC); seen op 45-64 ns; balance column RMW 14-17 ns (table 2) |
+| Leader: pop refs, intern kids | xe_sel_*, xk_intern | **0.06 + 0.3 (target)** | same | lead's budgets; key-table probe ~20-30 ns prefetched (table 2) |
+| **Execution kernel** | xe_kern.tl xe_tx | **0.103 (20k accounts) / 0.127 (1M)** | same (or sharded, section 3) | **xe_kern.sh, e65bdd2, table 3** |
+| Keccak still needed per tx | intake (replay hash), L (seen slot key) | 0.063 for the seen slot key | 0.063 | xe_kern.sh keccak set=seen way=8; the other slot keys are per account (cached) or per ring position (hashed ahead) |
+| Write-set emit (one 40 B entry per final key) | shards, L | ~0.05 | ~0.05 | ~6 keys/tx at the 40-instruction budget; SPSC record handoff 8.5 ns within a CCD (table 4) |
+| State root (r3, streamed, deferred) | r3 workers | 4.7-5.6 | 0 | docs/engine/r3.md: R=8, 40k tx per 400 ms block, worker CPU without bloat / 10 GiB / 100 GiB shapes |
+| Receipts, bloom, receipts root, tx root, seal | sealer (xe_seal_*) | today ~0.9 on the box; **0.8 (target)** | 0 | docs/engine/exec_iface.md "Receipts, bloom and roots" (~2.6-2.9 on a Hand, ~0.9 on the box) |
+| Finalize, consensus, broadcast | L, consensus | **~1.5 (target)** | ~1.5 | docs/engine/budgets.md targets (finalize 1, broadcast 0.2, consensus ~0.3-0.8) |
+| Handoffs between pinned processes | rings, barriers (TPC) | ~0.1 | ~0 | 64 B records: 8.5 ns within a CCD, 35 ns across (B >= 64); an 8-process barrier 0.57 us per block (table 4) |
+| **Total** | | **~28 (target)**; ~87 today | **~2 (target)** | |
+
+At ~28 us/tx the node needs 2.8 of its 8 cores at 100k tx/s; the serial chain of ~2 us/tx caps the leader near 500k tx/s. Measured today, the two items that break 100k are both outside execution: **intake + admission (~58 us/tx, must reach ~12)** and the per-block serial path of the current node (select, execute through the generic store, root, seal, finalize: ~28 us/tx on the validator thread, xe_intake.md 1a), which xe replaces by gather -> kernel -> write set with roots on r3's workers.
+
+What X-M1 measures next: the same kernel inside the offline builder bench (scripts/node-build/bench.sh, TXG=1), with its gather (values from the node state into the columns) and write-back timed separately, against today's serial execution of 5.55 us/tx (docs/PERF.md, fa7a8adb) and 64,799 instructions/tx (tests/node/ft_budget).
+
+## 2. The execution kernel (SCHED)
+
+Code: [src-tl/xe/xe_kern.tl](../src-tl/xe/xe_kern.tl) (checked: every function @total, no @trusted), its shape and semantics in [docs/engine/xe_kernel_shape.md](engine/xe_kernel_shape.md), bench and check in src-tl/xe/drivers/xe_kernbench.tl and scripts/engine/xe_kern.sh, CI check tests/xe_kern (13 groups, ~40 assertions, four mutants caught: a gas constant, the backward-shift delete, the pointer wrap, the fee debit before the transfer check).
+
+One admitted transaction runs every check first, reading only, and writes only once its outcome is known, so a rejected or general-path transaction leaves the state untouched. No allocation, no hashing: every slot is a cell found by an account index, a token column or the replay hash. Writes: 8 distinct slots per transaction when the transfer token is the fee token, 9 otherwise; the fee manager's balance, collected_fees and ring_ptr coalesce to one write per block (xe_close).
+
+**Table 3: the kernel on one core** (xe_kern.sh, CPU 2, 1,000,000 transactions, ring full so every tx evicts, hugetlb state, e65bdd2, N=3, ns/tx median (range)):
+
+| accounts | pf 0 | pf 4 | pf 8 | pf 16 | pf 32 |
+|---|---|---|---|---|---|
+| 20,000 | 211.8 (211.1-212.2) | 102.8 (102.6-103.1) | **102.8 (102.7-102.8)** | 104.1 | 104.4 |
+| 1,000,000 | 257.7 (256.7-262.7) | 125.0 (124.9-126.0) | **126.7 (126.6-127.9)** | 126.7 | 127.8 |
+
+Parts at pf 8 (differences of medians, switching parts off): 20,000 accounts: record stream and loop 28.3, fee 6.4, transfer 9.5, **expiring nonce 56.7**; 1,000,000: 49.5, 0.1, 10.8, 52.7. The nonce is the largest part: two random seen-table cells per transaction (the new hash, the evicted one). ALLOC measured 8-byte seen cells with the expiry moved to a ring-parallel column at 45.5 ns per nonce operation against 64.0 today (section "Allocation and layout"); that change goes into xe_kern.tl next (expected ~-18 ns/tx).
+
+Keccak of slot keys per transaction (xe_kern.sh, one core, one at a time / keccak256_many 8-way): the five 64-byte storage keys a transaction touches 990 / 316 ns; the one that cannot be cached or hashed ahead (the new seen slot) 198 / **63** ns; the six secure-trie paths of the written slots 1,189 / 378 ns (r3's workers, not the leader).
+
+Budgets (to carry as @insns / @budget once the compiler's attribute lands): xe_tx 1,100 instructions/tx (measured 1,009), ~110 ns/tx at pf 8; xe_close per block O(tokens). The lead's starting budget of 2,000 instructions/tx is loose by 2x.
+
+## 3. Parallel scheduling (SCHED)
+
+Design: the leader orders a block as [parallel segment][serial segment]. Each shard (a pinned process forked once at startup) owns a contiguous range of account indices. Phase A: every shard runs its own senders' hot transactions in block order against the committed balance less its own earlier debits, ignoring same-block credits (fee payer == sender == transfer source, so every debit of an account is its own transaction's). Phase B: credits are commutative deltas merged by the recipient's owner shard; the expiring-nonce ring slot of position j is ring_ptr + j (known ahead), seen evictions are applied before inserts by the hash's owner; fees are a sum, cumulative gas a prefix sum, the bloom an OR. The conservative check and why the result equals sequential execution byte for byte are in [docs/engine/xe_parallel.md](engine/xe_parallel.md) (IFACE), with the property test (src-tl/xe/xe_ref.tl, src-tl/tests/xe_prop: 2,000 adversarial blocks x K in {1,2,3,8}, 500k in the heavy run). It found that the debit rule alone is not enough: the zero-balance rule (TIP-1060 credits change gas when a balance reaches or leaves 0), three in-segment nonce exclusions and the evictions-before-inserts order are all needed, each shown by a mutant.
+
+Entry points (src-tl/xe/xe_par.tl, X-M2, in progress): xe_ser_block(blk, n, ws, out_digest) and xe_par_block(blk, n, ws, out_digest) -> 0, or 1 + the index of the first flagged transaction (the builder defers it; a verifier runs the block serially).
+
+**Why shard at all, given table 3.** At 103-127 ns/tx the serial kernel alone runs ~8M tx/s: for the hot shape, sharding execution buys nothing at 100k and costs handoffs (table 4). xe_par_block is kept for (1) transactions heavier than the hot shape (general TIP-20 and contract calls with exact footprints from the compiler's per-op read/write sets, where execution is microseconds, not nanoseconds), and (2) keeping each shard's columns in its own CCD's cache when the account set outgrows one L3. X-M2 reports P=8 against serial on the same blocks; if parallel loses on the hot shape, the leader runs the hot segment serially and shards only heavy segments.
+
+**Table 4: handoffs between pinned processes** (xe_sys.sh, tl0 / C floor, 64-byte records, ns; e65bdd2, N=3; TPC owns this layer and its write-up, docs/engine/xe_topo.md):
+
+| | same CCD (CPUs 0, 1) | across CCDs (0, 6) |
+|---|---|---|
+| SPSC stream, per record, batch 1 / 16 / 64 / 256 | 20.0 / 9.6 / 8.65 / 8.48 (C 17.2 / 7.1 / 6.7 / 6.8) | 106.8 / 37.2 / 34.8 / 34.6 (C 91 / 29 / 27 / 27) |
+| ping-pong round trip, batch 1 / 256 | 113 ns / 3.76 us | 455 ns / 11.05 us |
+| barrier over P processes, spin, P = 2 / 4 / 8 (0-7) | 46.5 / 138 / 569 ns (C 48.8 / 138 / 579) | |
+| the same, futex after a 20,000-tick spin | 58 / 173 / 816 ns, 0.01 sleeps per 1,000 | |
+
+Cross-CCD records cost ~4x same-CCD ones, so credit traffic between shards stays within a CCD where it can and is batched per block; two barriers per 20,000-transaction block cost ~0.06 ns/tx.
+
+**Codegen gap (for the compiler swarm).** tl0 against the C floor on the same algorithms (xe_sys.sh): memory-bound loops are within 1.1-1.7x (probe dependent 81 vs 76 ns, prefetched 19.3 vs 11.1 at 1M accounts; balance RMW uniform over 16M pf 8 63 vs 27), compute-bound ones ~3x (balance RMW over 20,000 hot accounts, pf 8: 14.3 vs 4.4 ns; the checked accessors' bounds tests on every load and store). Page faults: 2.19 us per 4 KiB first touch of shared memory, 9 ns after MADV_POPULATE_WRITE, 135 ns per 4 KiB equivalent on hugetlb.
+
 ## Allocation and layout
 
 Code: [src-tl/xe/xe_mem.tl](../src-tl/xe/xe_mem.tl) (the startup allocator and the fault meter), [src-tl/xe/xe_sys.tl](../src-tl/xe/xe_sys.tl) (the mmap, hugetlb, populate, mlock, mbind and fault-counter leaves). Test: src-tl/tests/xe_mem.tl (GROUP=xe). Benchmarks: scripts/engine/xe_mem.sh (fault test, seen-table layout, the kernel's lines per transaction under perf), scripts/engine/xe_mem_seen.c, and scripts/engine/xe_sys.sh's probe, bal and fault benches.
@@ -73,3 +138,7 @@ Moving the expiry out of the cell halves the table (128 to 64 MiB) and cuts the 
 - At 100k tx/s the kernel's state is 1.5-1.9 DRAM lines per transaction on one core. Any stage that touches a cell a second time on another core adds a line transfer per touch, so cells are touched once per block by their owner shard and handed on by kid in the write set (xe_state_iface.md).
 - Page faults: 0 per steady-state block, enforced by tests/xe_mem. A new region, or a worker that forks without attaching, fails the test.
 - Next (ALLOC): xe_st.tl's regions moved into the plan (agreed with IFACE); the node's block line printing `xm_fault_bad`; the zero_alloc mode as the compile-time proof that hot functions don't allocate, adopted once it lands on main.
+
+## Topology and handoffs (TPC)
+
+See docs/engine/xe_topo.md (TPC, in progress); the M0 handoff numbers are in table 4 above.

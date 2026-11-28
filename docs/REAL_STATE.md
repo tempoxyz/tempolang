@@ -6,6 +6,23 @@ tempolang against Rust tempo (reth v1.19.0, `Tempo Version: 1.19.0`) on bloated
 state: the same dump imported by both, then node startup and sustained txgen
 load on one lone validator each.
 
+## xe X-M0: microbenchmarks for the in-memory execution engine (2026-11-28)
+
+m4-metal-large (EPYC 9254), governor performance, 4.04 GHz all-core on CPUS=0-7 under load, 1,536 reserved 2 MiB hugepages, main e65bdd2, N=3 interleaved, medians. Scripts: scripts/engine/xe_kern.sh (CPU=2) and scripts/engine/xe_sys.sh (CPUS=0-7, RING_PAIRS='0:1 0:6'). Analysis and the cost model: docs/EXEC_ENGINE.md sections 1-3.
+
+| Measurement | Result |
+|---|---|
+| xe kernel, TIP-20 transfer + fee + expiring nonce, 1 core, 20,000 / 1,000,000 accounts, prefetch 8, hugetlb | **102.8 / 126.7 ns/tx** (no prefetch 211.8 / 257.7) |
+| kernel parts at 20,000 accounts (record stream, fee, transfer, nonce) | 28.3, 6.4, 9.5, 56.7 ns |
+| keccak per tx, the seen slot key only, 8-way | 63 ns (all five storage keys 316; six trie paths 378) |
+| account index lookup, 1M / 16M accounts, 32 B cells, pf16, hugetlb (tl / C) | 19.3 / 26.2 ns (C 11.1 / 16.5) |
+| SPSC ring, 64 B records, batch 64, same CCD / across CCDs | 8.65 / 34.8 ns per record |
+| barrier over 8 pinned processes (2 CCDs), spin / futex after spin | 569 / 816 ns |
+| first touch of a 4 KiB shared page / after MADV_POPULATE_WRITE | 2,195 / 9 ns |
+| today's builder, serial execution (reference) | 5.55 us/tx (docs/PERF.md, fa7a8adb) |
+
+Reading: the hot-shape kernel is ~50x under the 5 us/tx execution budget, so xe's 100k depends on intake and admission (~58 us/tx today), the state root on r3's workers, and moving values into and out of the kernel's columns, not on parallel execution.
+
 ## Current: bloat10gf, Rust tempo vs disk2 at main 709e99f9 (2026-11-24)
 
 The headline comparison as it stands, re-measured on one idle host with the
