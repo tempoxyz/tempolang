@@ -1,0 +1,1244 @@
+// state_disk3_xe.tl: disk3's cold tier for the in-memory execution engine
+// xe (docs/engine/xe_state_iface.md "The cold tier", docs/engine/disk3.md
+// section 13): xe's xc_ seam over the record table and datadir v2, and the
+// d3_* calls xe's leader L makes around it. Linked only into xe's builds
+// (D3_XE=1 in node/sources.sh, with src-tl/xe/xe_st.tl); without it the
+// stager's xe call is node/state_disk3_xestub.tl's.
+//
+// L is the record table's one owner (V3Own), r3's one producer (R3Prod) and
+// the stager's one publisher; xe's shards touch none of them. xe's key table
+// and write-set ring (xe_st.tl, mapped by xs_open before anything forks) are
+// read through xe_st.tl's accessors by kid and ring index, here and in the
+// forked stager.
+//
+//   keys      xc_fill / d3_fill_ahead: a key's committed value, its entry made
+//             resident (admission's batch, or the miss path) and marked
+//             xe-owned (store/v3_rt.tl v3t_xo_*: never evicted while marked,
+//             a forked reader's miss); d3_release / d3_release_acct: the final
+//             committed value back into the entry, the mark cleared, once the
+//             key's last write is finalized. d3_read: the committed value at a
+//             pinned epoch, never inserting.
+//   r3        d3_r3_range streams entries as they become final (a slice),
+//             xc_block the rest of a block's range, xc_undo a range's old
+//             values last first (a fork switch; re-apply with xc_block): slots
+//             as r3_slot by the key table's hashed keys, an account group
+//             (ABAL, ANONCE, ACH, then ACC when it changed) as one r3_acct
+//             (ACH zero: r3_delacct), DEL as r3_delacct. An account's
+//             commitment when its group carries no ACC is the one at r3's
+//             position (d3e_cc: what ACC entries streamed set, else the
+//             entry's committed value). An undone DEL rebuilds the account
+//             (its storage from the store and the path). d3_xe_close /
+//             d3_xe_root close r3's block and take its root, storage roots
+//             and bucket records (kept for the commit).
+//   blocks    d3_block_ws(d32, parent32, off, n): the block's range, digest,
+//             parent and last close; bookkeeping only. d3_ws_of, d3_xe_drop,
+//             d3_commit: the block's entry (its range with r3's root, storage
+//             roots and records) to the stager, which stages the range from
+//             xe's ring and key table itself (d3e_stx_stage); the table's
+//             epoch moves; a destroy zeroes the account's resident slot
+//             entries.
+//   watermark d3_xe_committed: the newest block the stager finalized (each
+//             was closed by r3 before its commit), for xs_set_committed. xe
+//             keeps a committed block's ring range and its kids until then.
+//
+// Exits: 77 a call outside the contract (site in the message), 74 r3.
+//
+// Checked.
+
+const D3E_FE = 128;                // d3_fill_ahead's answer per key: v3t_rd_a's layout (exists @0 | nonce @8 | balance @16 | code hash @48 | cc @80) or a slot's value @0
+const D3E_OV = 1040;               // pending blocks
+const D3E_NONE = 18446744073709551615;
+const D3E_E = 77;
+const D3E_RR = 1024;               // roots taken (a ring by close)
+const D3E_XA = 1073741824;         // their storage roots and records (a ring of bytes)
+const D3E_CCN = 67108864;          // kids the commitment map covers
+const D3E_CCE = 40;                // gen @0 | cc 32 @8
+const D3E_CCB = 2684354560;        // D3E_CCN * D3E_CCE
+const D3E_DL = 65536;              // destroys noted (ring indexes)
+const D3E_WMAX = 268435456;        // XS_CAPMAX
+const D3E_O_FILL = 22;             // v3t_own sites
+const D3E_O_REL = 23;
+const D3E_O_COMMIT = 24;
+const D3E_P_RANGE = 9;             // r3_prod sites
+
+var d3e_on: u64;
+var d3e_ready: u64;
+// pending blocks (L)
+var d3e_st: [u64; 1040];
+var d3e_par: [u64; 1040];          // D3E_NONE: the committed head
+var d3e_dig: [u8; 33280];
+var d3e_off: [u64; 1040];
+var d3e_n: [u64; 1040];
+var d3e_num: [u64; 1040];
+var d3e_bn: [u64; 1040];
+var d3e_mk: [u64; 1040];
+var d3e_pp: [u64; 1040];
+var d3e_head: [u8; 32];
+var d3e_hnum: u64;
+var d3e_lnum: u64;                 // the last close's block number and close
+var d3e_lbn: u64;
+var d3e_lok: u64;
+// roots taken, by close % D3E_RR
+var d3e_rbn: [u64; 1024];
+var d3e_rroot: [u8; 32768];
+var d3e_rso: [u64; 1024];
+var d3e_rsn: [u64; 1024];
+var d3e_rbo: [u64; 1024];
+var d3e_rbk: [u64; 1024];
+var d3e_xa: u64;                   // D3E_XA (private)
+var d3e_xh: u64;
+// commitments at r3's position (L)
+var d3e_cc: u64;                   // D3E_CCB (NORESERVE)
+var d3e_ccg: u64;
+// destroys the r3 stream met (ring indexes), for the commits
+var d3e_dl: [u64; 65536];
+var d3e_dln: u64;
+var d3e_r3hw: u64;                 // the ring streamed up to (this block)
+var d3e_rb: [u64; 4096];           // xc_undo: accounts to rebuild
+var d3e_rbn2: u64;
+// scratch
+var d3e_b: [u8; 112];
+var d3e_v: [u8; 32];
+var d3e_k: [u8; 32];
+var d3e_hs: [u8; 32];
+var d3e_c32: [u8; 32];
+var d3e_kempty: [u8; 32];
+var d3e_z: [u8; 32];
+var d3e_cput: [u64; 524288];       // the stager: codes it put (by the code cache's entry)
+var d3e_sdel: [u64; 4096];         // the stager: kids a range destroyed
+var d3e_sdn: u64;
+var d3e_s2: [u8; 136];             // the stager: v2_account's record
+var d3e_canary: u64;               // TL_D3E_CAN: 1 the stager stages a slot from the next kid's key; 2 xc_undo leaves r3's streamed mark at its range
+var d3e_k_can: [u8; 16] = "TL_D3E_CAN=";
+// counters
+var d3e_n_fill: u64;
+var d3e_n_filled: u64;
+var d3e_n_rel: u64;
+var d3e_n_read: u64;
+var d3e_n_ws: u64;
+var d3e_n_r3: u64;
+var d3e_n_commit: u64;
+var d3e_n_drop: u64;
+var d3e_n_wipe: u64;
+var d3e_n_rebuild: u64;
+var d3e_n_undo: u64;
+var d3e_m_bad: [u8; 48] = "\nstate_disk3: xe seam: a call outside it, site ";
+
+@total fn d3e_bad(site: u64) -> u64 {
+    flush();
+    d3_say(bufaddr(d3e_m_bad), 48);
+    put_num(site);
+    put(10);
+    flush();
+    exit(D3E_E);
+    return 0;
+}
+
+// --- attach ---------------------------------------------------------------------------
+
+// L, after xs_open and before the store opens (its stager and r3's
+// workers fork there and read xe's regions).
+fn d3_xe_attach() -> u64 {
+    if xs_isown() != 1 {
+        return d3e_bad(1);
+    }
+    d3e_on = 1;
+    d3e_init();
+    let i = 0;
+    while i < D3E_OV fuel D3E_OV {
+        d3e_par[i] = D3E_NONE;
+        i = i + 1;
+    }
+    return 0;
+}
+
+@once fn d3e_init() -> u64 {
+    if d3e_ready == 1 {
+        return 0;
+    }
+    d3e_xa = mpt_block(D3E_XA, 1);
+    d3e_cc = r3s_shm(D3E_CCB);
+    d3e_ccg = 1;
+    st_keccak256(bufaddr(d3e_z), 0, bufaddr(d3e_kempty));
+    d3e_canary = d3s_env(bufaddr(d3e_k_can), 11, d3_env_read(), 0);
+    d3e_ready = 1;
+    return 0;
+}
+
+@total fn d3_xe_on() -> u64 {
+    return d3e_on;
+}
+
+fn d3e_owner(site: u64) -> u64 {
+    if d3e_on != 1 {
+        return d3e_bad(site);
+    }
+    d3_owner();
+    return 0;
+}
+
+// --- keys -------------------------------------------------------------------------------
+
+// 1 when kid is an account (interned as XS_K_ABAL), 0 a slot.
+fn d3e_isacct(kid: u64) -> u64 {
+    if xk_kind(kid) == XS_K_SLOT {
+        return 0;
+    }
+    return 1;
+}
+
+// A code hash as disk3 keeps it: keccak("") for zero (of an existing account).
+@span(ch, 32, return, 32) fn d3e_ch(ch: u64) -> u64 {
+    if v3t_zero(ch) == 1 {
+        return bufaddr(d3e_kempty);
+    }
+    return ch;
+}
+
+@span(v, 32) fn d3e_nonce(v: u64) -> u64 {
+    let x = 0;
+    let j = 24;
+    while j < 32 fuel 8 {
+        x = (x << 8) | pf_r8(v, 32, j);
+        j = j + 1;
+    }
+    return x;
+}
+
+@span(v, 32) fn d3e_word(v: u64, x: u64) -> u64 {
+    pf_zero(v, 32);
+    let j = 0;
+    while j < 8 fuel 8 {
+        pf_w8(v, 32, 31 - j, (x >> (8 * j)) & 255);
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Key kid's entry, resident after this (the miss path fills it).
+fn d3e_entry(kid: u64) -> u64 {
+    if d3e_isacct(kid) == 1 {
+        return d3_acct(xk_addr(kid));
+    }
+    return d3_slot(xk_addr(kid), xk_slot(kid));
+}
+
+// Key kid's entry, resident and marked xe-owned (already marked: xe asks
+// for another field of a key it loads).
+fn d3e_hold(o: V3Own, kid: u64) -> u64 {
+    let e = d3e_entry(kid);
+    if d3e_isacct(kid) == 1 {
+        v3t_xo_mark_a(o, e);
+    } else {
+        v3t_xo_mark_s(o, e);
+    }
+    return e;
+}
+
+// The n u32 kids at kids (kn bytes) read ahead into the record table, each
+// entry marked xe-owned, each committed value into out (on bytes, D3E_FE a
+// key). The keys the table lacks go through admission's batch
+// (node/state_disk3_pfb.tl d3_prefetch: one v3p run) when it is set up,
+// else the miss path one by one.
+@span(kids, kn, out, on) fn d3_fill_ahead(kids: u64, kn: u64, out: u64, on: u64) -> u64 {
+    d3e_owner(2);
+    let n = kn / 4;
+    if on / D3E_FE < n {
+        return d3e_bad(2);
+    }
+    d3e_n_fill = wadd(d3e_n_fill, 1);
+    if d3pf_on != 0 && d3pf_on != 3 {
+        let i0 = 0;
+        while i0 < n fuel 18446744073709551615 {
+            v3k_reset();
+            let i = i0;
+            let m = 0;
+            while i < n && m < D3PF_FLUSH fuel D3PF_FLUSH {
+                let kid = pf_r32(kids, kn, wmul(i, 4));
+                if d3e_isacct(kid) == 1 {
+                    v3k_add(1, xk_addr(kid), bufaddr(d3e_z));
+                } else {
+                    v3k_add(2, xk_addr(kid), xk_slot(kid));
+                }
+                i = i + 1;
+                m = m + 1;
+            }
+            d3_prefetch();
+            i0 = i;
+        }
+    }
+    let o = v3t_own(D3E_O_FILL);
+    let k = 0;
+    while k < n fuel 18446744073709551615 {
+        let kid = pf_r32(kids, kn, wmul(k, 4));
+        let e = d3e_hold(o, kid);
+        let q = mpt_sl(out, on, wmul(k, D3E_FE), D3E_FE);
+        pf_zero(q, D3E_FE);
+        if d3e_isacct(kid) == 1 {
+            let b = bufaddr(d3e_b);
+            v3t_aget(e, b);
+            rlp_copy_from(q, D3E_FE, 0, b, 112, 0, 112);
+            v3t_w(q, D3E_FE, 112, v3t_asrne(e));
+        } else {
+            v3t_sget(e, mpt_sl(q, D3E_FE, 0, 32));
+        }
+        d3e_n_filled = wadd(d3e_n_filled, 1);
+        k = k + 1;
+    }
+    return 0;
+}
+
+// xe's cold-tier fill: key kid's committed value, a slot's word or account
+// field k (ABAL, ANONCE as a word, ACH, ACC; all zero for an absent
+// account, its code hash too), the entry resident and xe-owned.
+@span(out32, 32) fn xc_fill(o: XsOwn, kid: u64, k: u64, out32: u64) -> u64 {
+    d3e_owner(3);
+    pf_zero(out32, 32);
+    if (k == XS_K_SLOT) != (d3e_isacct(kid) == 0) || k > XS_K_ACC {
+        return IF_INVALID;
+    }
+    let e = d3e_hold(v3t_own(D3E_O_FILL), kid);
+    d3e_n_filled = wadd(d3e_n_filled, 1);
+    if k == XS_K_SLOT {
+        return v3t_sget(e, out32);
+    }
+    let b = bufaddr(d3e_b);
+    v3t_aget(e, b);
+    if v3t_r(b, 112, 0) == 0 {
+        return IF_OK;
+    }
+    if k == XS_K_ABAL {
+        rlp_copy_from(out32, 32, 0, b, 112, 16, 32);
+    } else if k == XS_K_ANONCE {
+        d3e_word(out32, v3t_r(b, 112, 8));
+    } else if k == XS_K_ACH {
+        rlp_copy_from(out32, 32, 0, b, 112, 48, 32);
+    } else {
+        rlp_copy_from(out32, 32, 0, b, 112, 80, 32);
+    }
+    return IF_OK;
+}
+
+// Account key kid handed back with its final committed state (exists 0:
+// absent): into the entry, the mark cleared. Its last write must be
+// finalized (the watermark past it).
+@span(bal, 32, ch, 32, cc, 32) fn d3_release_acct(kid: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+    d3e_owner(4);
+    if d3e_isacct(kid) != 1 {
+        return d3e_bad(4);
+    }
+    let e = v3t_afind(xk_addr(kid));
+    if e == 0 || v3t_xo_rel_a(v3t_own(D3E_O_REL), e, exists, nonce, bal, d3e_ch(ch), cc) != 0 {
+        return d3e_bad(4);
+    }
+    // the commitment at r3's position is the entry's again
+    d3e_cc_drop(kid);
+    d3e_n_rel = wadd(d3e_n_rel, 1);
+    return 0;
+}
+
+// Slot key kid handed back with its final committed value.
+@span(val, 32) fn d3_release(kid: u64, val: u64) -> u64 {
+    d3e_owner(5);
+    if d3e_isacct(kid) != 0 {
+        return d3e_bad(5);
+    }
+    let e = v3t_sfind(xk_addr(kid), xk_slot(kid));
+    if e == 0 || v3t_xo_rel_s(v3t_own(D3E_O_REL), e, val) != 0 {
+        return d3e_bad(5);
+    }
+    d3e_n_rel = wadd(d3e_n_rel, 1);
+    return 0;
+}
+
+// Key kid's committed value into out (D3E_FE bytes), never inserting. L: the
+// entry's when resident and not xe-owned, else the store (a key xe holds:
+// at the committed head, the stager drained first). A forked process
+// holding a reader slot (d3_xe_reader): node/state_disk3_rd.tl's committed
+// reads at its pinned epoch (an xe-owned entry is a miss there).
+@span(out, on) fn d3_read(kid: u64, out: u64, on: u64) -> u64 {
+    if on < D3E_FE {
+        return d3e_bad(6);
+    }
+    d3e_n_read = wadd(d3e_n_read, 1);
+    let q = mpt_sl(out, on, 0, D3E_FE);
+    pf_zero(q, D3E_FE);
+    let acct = d3e_isacct(kid);
+    if v3t_isown() == 0 {
+        if v3t_rdheld() == 0 {
+            return d3_nord();
+        }
+        if acct == 1 {
+            return d3r_cacct(xk_addr(kid), mpt_sl(q, D3E_FE, 0, 128));
+        }
+        return d3r_cslot(xk_addr(kid), xk_slot(kid), mpt_sl(q, D3E_FE, 0, 32));
+    }
+    if acct == 1 {
+        let e = v3t_afind(xk_addr(kid));
+        if e != 0 && v3t_xo_a(e) == 0 {
+            let b = bufaddr(d3e_b);
+            v3t_aget(e, b);
+            rlp_copy_from(q, D3E_FE, 0, b, 112, 0, 112);
+            return v3t_w(q, D3E_FE, 112, v3t_asrne(e));
+        }
+        if e != 0 {
+            d3x_sync();
+        }
+        let r = d3_v2rec();
+        let f = d3_v2_account(xk_addr(kid), r);
+        return d3r_arec(f, r, mpt_sl(q, D3E_FE, 0, 128));
+    }
+    let s = v3t_sfind(xk_addr(kid), xk_slot(kid));
+    if s != 0 && v3t_xo_s(s) == 0 {
+        return v3t_sget(s, mpt_sl(q, D3E_FE, 0, 32));
+    }
+    if s != 0 {
+        d3x_sync();
+    }
+    return d3_v2_slot(xk_addr(kid), xk_slot(kid), mpt_sl(q, D3E_FE, 0, 32));
+}
+
+// L, before it forks a process that reads through d3_read: a v2 reader slot
+// for it (0 when none is left).
+fn d3_xe_reserve() -> u64 {
+    d3e_owner(7);
+    return v2e_reserve();
+}
+
+// In that forked process: it reads as a forked reader over the slot.
+fn d3_xe_reader(slot: u64) -> u64 {
+    if v3t_isown() == 1 || slot == 0 {
+        return d3e_bad(7);
+    }
+    d3r_start(slot);
+    v3t_rdhold_set();
+    return 0;
+}
+
+// --- commitments at r3's position (L) ------------------------------------------------------
+
+@span(return, D3E_CCE) fn d3e_ccp(kid: u64) -> u64 {
+    if d3e_cc == 0 || kid >= D3E_CCN {
+        exit(D3E_E);
+    }
+    return mpt_sl(d3e_cc, D3E_CCB, kid * D3E_CCE, D3E_CCE);
+}
+
+// Account kid's commitment at r3's position into out32: the last one
+// streamed, else its entry's committed one (the entry is xe-owned while xe
+// writes it, so that value is the one before xe's first write).
+@span(out32, 32) fn d3e_cc_get(kid: u64, out32: u64) -> u64 {
+    let p = d3e_ccp(kid);
+    if v3t_r(p, D3E_CCE, 0) == d3e_ccg {
+        return rlp_copy_from(out32, 32, 0, p, D3E_CCE, 8, 32);
+    }
+    let e = d3_acct(xk_addr(kid));
+    let b = bufaddr(d3e_b);
+    v3t_aget(e, b);
+    return rlp_copy_from(out32, 32, 0, b, 112, 80, 32);
+}
+
+@span(v, 32) fn d3e_cc_set(kid: u64, v: u64) -> u64 {
+    let p = d3e_ccp(kid);
+    v3t_w(p, D3E_CCE, 0, d3e_ccg);
+    return rlp_copy_from(p, D3E_CCE, 8, v, 32, 0, 32);
+}
+
+fn d3e_cc_drop(kid: u64) -> u64 {
+    if kid < D3E_CCN {
+        v3t_w(d3e_ccp(kid), D3E_CCE, 0, 0);
+    }
+    return 0;
+}
+
+// --- r3 (L) -------------------------------------------------------------------------------
+
+// 1 when ring entries i .. i + 2 are one account's group (ABAL, ANONCE,
+// ACH) inside [i, end).
+fn d3e_group(i: u64, end: u64) -> u64 {
+    if wadd(i, 3) > end {
+        return 0;
+    }
+    let kid = xw_kid(i);
+    if xw_kind(i) != XS_K_ABAL || xw_kid(wadd(i, 1)) != kid || xw_kind(wadd(i, 1)) != XS_K_ANONCE || xw_kid(wadd(i, 2)) != kid || xw_kind(wadd(i, 2)) != XS_K_ACH {
+        return 0;
+    }
+    return 1;
+}
+
+// 1 when the group at i (inside [i, end)) is followed by its ACC.
+fn d3e_gacc(i: u64, end: u64) -> u64 {
+    if wadd(i, 3) < end && xw_kid(wadd(i, 3)) == xw_kid(i) && xw_kind(wadd(i, 3)) == XS_K_ACC {
+        return 1;
+    }
+    return 0;
+}
+
+// Ring entry i's value (old 0) or old value (old 1).
+@span(return, 32) fn d3e_vp(i: u64, old: u64) -> u64 {
+    if old == 1 {
+        return xw_oldp(i);
+    }
+    return xw_val(i);
+}
+
+fn d3e_dl_note(i: u64) -> u64 {
+    d3e_dl[d3e_dln % D3E_DL] = i;
+    d3e_dln = wadd(d3e_dln, 1);
+    return 0;
+}
+
+// The entry or account group at ring index i (inside [i, end)) streamed into
+// r3 at its value (old 0) or old value (old 1): the entries it took.
+fn d3e_r3_one(p: R3Prod, i: u64, end: u64, old: u64) -> u64 {
+    let kid = xw_kid(i);
+    let k = xw_kind(i);
+    if k == XS_K_SLOT {
+        r3_slot(p, xk_hown(kid), xk_hslot(kid), d3e_vp(i, old));
+        return 1;
+    }
+    if k == XS_K_DEL {
+        if old == 0 {
+            r3_delacct(p, xk_hown(kid));
+            d3e_cc_set(kid, bufaddr(d3e_z));
+            d3e_dl_note(i);
+        } else if d3e_rbn2 < 4096 {
+            // undone: rebuilt once the range's old values are in
+            d3e_rb[d3e_rbn2] = kid;
+            d3e_rbn2 = d3e_rbn2 + 1;
+        }
+        return 1;
+    }
+    if d3e_group(i, end) == 0 {
+        return d3e_bad(16);
+    }
+    let t = 3;
+    let c = bufaddr(d3e_c32);
+    if d3e_gacc(i, end) == 1 {
+        rlp_copy_from(c, 32, 0, d3e_vp(wadd(i, 3), old), 32, 0, 32);
+        d3e_cc_set(kid, c);
+        t = 4;
+    } else {
+        d3e_cc_get(kid, c);
+    }
+    let ch = d3e_vp(wadd(i, 2), old);
+    if v3t_zero(ch) == 1 {
+        // absent (an undone creation, or a removal beside its DEL)
+        r3_delacct(p, xk_hown(kid));
+        if old == 0 {
+            d3e_dl_note(i);
+        }
+        return t;
+    }
+    r3_acct(p, xk_hown(kid), d3e_nonce(d3e_vp(wadd(i, 1), old)), d3e_vp(i, old), ch, c);
+    return t;
+}
+
+// L: ring entries [off, off + n) streamed into r3 at their values, as they
+// become final (a slice, or L's own entries) while the block runs.
+fn d3_r3_range(off: u64, n: u64) -> u64 {
+    d3e_owner(18);
+    if n > xs_wcap {
+        return d3e_bad(18);
+    }
+    let p = r3_prod(D3E_P_RANGE);
+    let end = wadd(off, n);
+    let i = off;
+    let g = 0;
+    while i < end && g < D3E_WMAX fuel D3E_WMAX {
+        i = wadd(i, d3e_r3_one(p, i, end, 0));
+        g = g + 1;
+    }
+    d3e_n_r3 = wadd(d3e_n_r3, n);
+    if end > d3e_r3hw {
+        d3e_r3hw = end;
+    }
+    return 0;
+}
+
+// xe's cold tier: block range [off, off + n) handed over (a new block, or one
+// re-applied after a fork switch): what d3_r3_range did not stream of it goes
+// to r3. The block is registered by d3_block_ws once rooted.
+fn xc_block(o: XsOwn, off: u64, n: u64) -> u64 {
+    d3e_owner(19);
+    let from = off;
+    if d3e_r3hw > off && d3e_r3hw <= wadd(off, n) {
+        from = d3e_r3hw;
+    }
+    let rest = wsub(wadd(off, n), from);
+    if rest > 0 {
+        d3_r3_range(from, rest);
+    }
+    d3e_r3hw = wadd(off, n);
+    return IF_OK;
+}
+
+// The ring index of account kid's group in [off, end), or D3E_NONE.
+fn d3e_gfind(kid: u64, off: u64, end: u64) -> u64 {
+    let i = off;
+    let g = 0;
+    while i < end && g < D3E_WMAX fuel D3E_WMAX {
+        if xw_kid(i) == kid && xw_kind(i) == XS_K_ABAL {
+            return i;
+        }
+        i = wadd(i, 1);
+        g = g + 1;
+    }
+    return D3E_NONE;
+}
+
+// The pending block whose range starts at off, or D3E_NONE.
+fn d3e_of_range(off: u64) -> u64 {
+    let x = 0;
+    while x < D3E_OV fuel D3E_OV {
+        if d3e_st[x] == 1 && d3e_off[x] == off {
+            return x;
+        }
+        x = x + 1;
+    }
+    return D3E_NONE;
+}
+
+// xe's cold tier: a fork switch undoes range [off, off + n) (a pending
+// block's; the blocks above it undone first): its old values into r3, last
+// entry first (an account group whole), then every account it destroyed
+// rebuilt at its parent from the group's old fields (its storage from the
+// store and the path). A range whose DEL has no group of its account (xe
+// emits one beside every DEL, ACH zero when it stays absent) is refused with
+// nothing streamed: the fields before it are not in the write set.
+fn xc_undo(o: XsOwn, off: u64, n: u64) -> u64 {
+    d3e_owner(20);
+    if n > xs_wcap {
+        return d3e_bad(20);
+    }
+    let end = wadd(off, n);
+    let k = 0;
+    while k < n fuel D3E_WMAX {
+        let i = wadd(off, k);
+        if xw_kind(i) == XS_K_DEL && d3e_gfind(xw_kid(i), off, end) == D3E_NONE {
+            return IF_INVALID;
+        }
+        k = k + 1;
+    }
+    d3e_n_undo = wadd(d3e_n_undo, 1);
+    let p = r3_prod(D3E_P_RANGE);
+    d3e_rbn2 = 0;
+    let j = n;
+    let g = 0;
+    while j > 0 && g < D3E_WMAX fuel D3E_WMAX {
+        let i = j - 1;
+        // a group's last entry (ACH, or its ACC): the group from its ABAL
+        let at = wadd(off, i);
+        let kind = xw_kind(at);
+        if kind == XS_K_ACC && i >= 3 && d3e_group(wadd(off, i - 3), end) == 1 && xw_kid(wadd(off, i - 3)) == xw_kid(at) {
+            i = i - 3;
+        } else if kind == XS_K_ACH && i >= 2 {
+            i = i - 2;
+        }
+        d3e_r3_one(p, wadd(off, i), end, 1);
+        j = i;
+        g = g + 1;
+    }
+    // its parent: where the rebuilt accounts stand
+    let x = d3e_of_range(off);
+    let tip = d3e_tipof(x);
+    let r = 0;
+    while r < d3e_rbn2 && r < 4096 fuel 4096 {
+        let kid = d3e_rb[r];
+        let gi = d3e_gfind(kid, off, end);
+        if gi != D3E_NONE {
+            let c = bufaddr(d3e_c32);
+            if d3e_gacc(gi, end) == 1 {
+                rlp_copy_from(c, 32, 0, xw_oldp(wadd(gi, 3)), 32, 0, 32);
+            } else {
+                d3e_cc_get(kid, c);
+            }
+            let ex = 1;
+            if v3t_zero(xw_oldp(wadd(gi, 2))) == 1 {
+                ex = 0;
+            }
+            d3e_rebuild(kid, ex, d3e_nonce(xw_oldp(wadd(gi, 1))), xw_oldp(gi), xw_oldp(wadd(gi, 2)), c, tip);
+        }
+        r = r + 1;
+    }
+    // nothing of any block is streamed in part now: a block re-applied next
+    // (xc_block) streams whole, even one that ends where this range began
+    // (canary 2: the mark left at the range's start, so a sibling ending
+    // there is re-applied with nothing streamed)
+    d3e_r3hw = 0;
+    if d3e_canary == 2 {
+        d3e_r3hw = off;
+    }
+    return IF_OK;
+}
+
+// Range x's parent's digest (a pending block), or the committed head's.
+@span(return, 32) fn d3e_tipof(x: u64) -> u64 {
+    if x < D3E_OV && d3e_par[x] < D3E_OV {
+        return d3e_digp(d3e_par[x]);
+    }
+    return mpt_sl(bufaddr(d3e_head), 32, 0, 32);
+}
+
+// L, on a fork switch that undid a destroy of account kid outside xc_undo:
+// r3's account rebuilt at tip32 (a pending block, or the committed head)
+// with its fields there (exists 0: absent): gone, made again, then its
+// storage: the store's slots unless the path destroys it, and every slot of
+// it the path wrote after its last destroy, oldest first.
+@span(bal, 32, ch, 32, cc, 32, tip32, 32) fn d3_r3_rebuild(kid: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64, tip32: u64) -> u64 {
+    d3e_owner(21);
+    return d3e_rebuild(kid, exists, nonce, bal, ch, cc, tip32);
+}
+
+@span(bal, 32, ch, 32, cc, 32, tip32, 32) fn d3e_rebuild(kid: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64, tip32: u64) -> u64 {
+    if d3e_isacct(kid) != 1 {
+        return d3e_bad(21);
+    }
+    let t = d3e_find(tip32);
+    if t == D3E_NONE {
+        return d3e_bad(21);
+    }
+    d3e_n_rebuild = wadd(d3e_n_rebuild, 1);
+    let p = r3_prod(D3E_P_RANGE);
+    let hk = xk_hown(kid);
+    r3_delacct(p, hk);
+    if exists == 0 {
+        d3e_cc_set(kid, bufaddr(d3e_z));
+        return 0;
+    }
+    r3_acct(p, hk, nonce, bal, d3e_ch(ch), cc);
+    d3e_cc_set(kid, cc);
+    // the path, newest first
+    let np = 0;
+    let c = t;
+    while c < D3E_OV && np < D3E_OV fuel D3E_OV {
+        d3e_pp[np] = c;
+        np = np + 1;
+        c = d3e_par[c];
+    }
+    // its last destroy on the path (block index from the oldest, + 1; entry)
+    let lb = 0;
+    let le = 0;
+    let j = np;
+    while j > 0 fuel D3E_OV {
+        j = j - 1;
+        let x = d3e_pp[j];
+        let cnt = d3e_n[x];
+        if cnt > D3E_WMAX {
+            return d3e_bad(21);
+        }
+        let k = 0;
+        while k < cnt fuel D3E_WMAX {
+            let i = wadd(d3e_off[x], k);
+            if xw_kid(i) == kid && (xw_kind(i) == XS_K_DEL || (xw_kind(i) == XS_K_ACH && v3t_zero(xw_val(i)) == 1)) {
+                lb = wsub(np, j);
+                le = i;
+            }
+            k = k + 1;
+        }
+    }
+    if lb == 0 {
+        // the stager's store at the committed head (node/state_disk3_stx.tl)
+        d3x_sync();
+        v2_slots_iter(xk_addr(kid));
+        let kb = bufaddr(d3e_k);
+        let v = bufaddr(d3e_v);
+        let hs = bufaddr(d3e_hs);
+        let it = 0;
+        while it < 4294967296 && v2_next(kb, v) == 1 fuel 4294967296 {
+            v2_next_hs(hs);
+            r3_slot(p, hk, hs, v);
+            it = it + 1;
+        }
+    }
+    j = np;
+    while j > 0 fuel D3E_OV {
+        j = j - 1;
+        let x = d3e_pp[j];
+        let cnt = d3e_n[x];
+        if wsub(np, j) >= lb && cnt <= D3E_WMAX {
+            let k = 0;
+            while k < cnt fuel D3E_WMAX {
+                let i = wadd(d3e_off[x], k);
+                if xw_kind(i) == XS_K_SLOT && (lb == 0 || wsub(np, j) > lb || i > le) {
+                    let sk = xw_kid(i);
+                    if v3t_eq32(xk_hown(sk), 32, 0, hk, 32, 0) == 1 {
+                        r3_slot(p, hk, xk_hslot(sk), xw_val(i));
+                    }
+                }
+                k = k + 1;
+            }
+        }
+    }
+    return 0;
+}
+
+// L: the entries streamed so far end block num in r3: r3's close.
+fn d3_xe_close(num: u64) -> u64 {
+    d3e_owner(22);
+    let bn = d3s_bn;
+    r3_close(r3_prod(D3S_P_CLOSE), bn);
+    d3s_bn = wadd(bn, 1);
+    d3e_lnum = num;
+    d3e_lbn = bn;
+    d3e_lok = 1;
+    return bn;
+}
+
+@span(return, n) fn d3e_xat(pos: u64, n: u64) -> u64 {
+    if d3e_xa == 0 {
+        exit(D3E_E);
+    }
+    let p = pos % D3E_XA;
+    if n > D3E_XA - p {
+        exit(D3E_E);
+    }
+    return mpt_sl(d3e_xa, D3E_XA, p, n);
+}
+
+fn d3e_xalloc(n: u64) -> u64 {
+    if n > D3E_XA {
+        exit(D3E_E);
+    }
+    let p = d3e_xh % D3E_XA;
+    if n > D3E_XA - p {
+        d3e_xh = wadd(d3e_xh, D3E_XA - p);
+    }
+    let at = d3e_xh;
+    d3e_xh = wadd(d3e_xh, n);
+    return at;
+}
+
+// L: close bn's root into out32 (waiting while r3's workers root it), its
+// storage roots and bucket records kept for the block's commit (r3 keeps
+// them only until block bn + 2 closes).
+@span(out32, 32) fn d3_xe_root(bn: u64, out32: u64) -> u64 {
+    d3e_owner(23);
+    let e = r3_root(bn, out32);
+    if e != 0 {
+        return d3s_fail(e);
+    }
+    let r = bn % D3E_RR;
+    d3e_rbn[r] = wadd(bn, 1);
+    v3t_cp32(mpt_sl(bufaddr(d3e_rroot), 32768, r * 32, 32), 32, 0, out32, 32, 0);
+    let srn = d3s_give(bn);
+    d3e_rbo[r] = 0;
+    d3e_rbk[r] = 0;
+    if srn > 75497472 {
+        d3e_rso[r] = 0;
+        d3e_rsn[r] = D3E_NONE;
+        return 0;
+    }
+    let so = d3e_xalloc(srn);
+    if srn > 0 {
+        rlp_copy_from(d3e_xat(so, srn), srn, 0, bufaddr(d3s_srs), 75497472, 0, srn);
+    }
+    d3e_rso[r] = so;
+    d3e_rsn[r] = srn;
+    let nb = r3_bk_n(bn);
+    if nb != R3_SR_NONE && nb <= V2F_PCAP && d3x_norec == 0 {
+        let bytes = wmul(nb, D3S_BKE);
+        if bytes < D3E_XA / 4 {
+            let bo = d3e_xalloc(bytes);
+            let k = 0;
+            while k < nb && k < V2F_PCAP fuel V2F_PCAP {
+                r3_bk_get(bn, k, d3e_xat(wadd(bo, wmul(k, D3S_BKE)), D3S_BKE));
+                k = k + 1;
+            }
+            d3e_rbo[r] = bo;
+            d3e_rbk[r] = bytes;
+        }
+    }
+    return 0;
+}
+
+// --- pending blocks (L) --------------------------------------------------------------------
+
+@span(return, 32) fn d3e_digp(x: u64) -> u64 {
+    if x >= D3E_OV {
+        exit(D3E_E);
+    }
+    return mpt_sl(bufaddr(d3e_dig), 33280, x * 32, 32);
+}
+
+// The pending block of digest d32: D3E_NONE - 1 the committed head's,
+// D3E_NONE none.
+@span(d32, 32) fn d3e_find(d32: u64) -> u64 {
+    if v3t_eq32(bufaddr(d3e_head), 32, 0, d32, 32, 0) == 1 {
+        return D3E_NONE - 1;
+    }
+    let x = 0;
+    while x < D3E_OV fuel D3E_OV {
+        if d3e_st[x] == 1 && v3t_eq32(d3e_digp(x), 32, 0, d32, 32, 0) == 1 {
+            return x;
+        }
+        x = x + 1;
+    }
+    return D3E_NONE;
+}
+
+// The committed head's digest and number (L, once the store is open).
+@span(d32, 32) fn d3_xe_head(d32: u64, num: u64) -> u64 {
+    d3e_owner(8);
+    v3t_cp32(bufaddr(d3e_head), 32, 0, d32, 32, 0);
+    d3e_hnum = num;
+    return 0;
+}
+
+// Block d32 on parent32 (a pending block or the committed head), its range
+// [off, off + n) of xe's ring, rooted by the last d3_xe_close (its number
+// and close): bookkeeping only, no probe and no copy.
+@span(d32, 32, parent32, 32) fn d3_block_ws(d32: u64, parent32: u64, off: u64, n: u64) -> u64 {
+    d3e_owner(9);
+    if n > xs_wcap || d3e_lok != 1 || d3e_find(d32) != D3E_NONE {
+        return d3e_bad(9);
+    }
+    let p = d3e_find(parent32);
+    if p == D3E_NONE {
+        return d3e_bad(9);
+    }
+    if p == D3E_NONE - 1 {
+        p = D3E_NONE;
+    }
+    let bn = d3e_lbn;
+    if d3e_rbn[bn % D3E_RR] != wadd(bn, 1) {
+        return d3e_bad(10);
+    }
+    let x = 0;
+    while x < D3E_OV fuel D3E_OV {
+        if d3e_st[x] == 0 {
+            d3e_st[x] = 1;
+            d3e_par[x] = p;
+            v3t_cp32(d3e_digp(x), 32, 0, d32, 32, 0);
+            d3e_off[x] = off;
+            d3e_n[x] = n;
+            d3e_num[x] = d3e_lnum;
+            d3e_bn[x] = bn;
+            d3e_lok = 0;
+            d3e_n_ws = wadd(d3e_n_ws, 1);
+            return 0;
+        }
+        x = x + 1;
+    }
+    return d3e_bad(11);
+}
+
+// Block d32's range into out (first entry @0, count @8): 0, or 1 when no
+// pending block has that digest (xe's fork switch re-applies these).
+@span(d32, 32, out, 16) fn d3_ws_of(d32: u64, out: u64) -> u64 {
+    let x = d3e_find(d32);
+    if x >= D3E_OV {
+        return 1;
+    }
+    pf_w64(out, 16, 0, d3e_off[x]);
+    pf_w64(out, 16, 8, d3e_n[x]);
+    return 0;
+}
+
+fn d3e_under(i: u64, x: u64) -> u64 {
+    let c = i;
+    let n = 0;
+    while c < D3E_OV && n < D3E_OV fuel D3E_OV {
+        if c == x {
+            return 1;
+        }
+        c = d3e_par[c];
+        n = n + 1;
+    }
+    return 0;
+}
+
+fn d3e_free_marked() -> u64 {
+    let i = 0;
+    while i < D3E_OV fuel D3E_OV {
+        if d3e_mk[i] == 1 {
+            d3e_st[i] = 0;
+            d3e_par[i] = D3E_NONE;
+            d3e_mk[i] = 0;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// ovl_drop in xe mode: pending block d32 and its descendants forgotten (xe
+// undoes them in r3 first when r3 stands on them).
+@span(d32, 32) fn d3_xe_drop(d32: u64) -> u64 {
+    d3e_owner(12);
+    let x = d3e_find(d32);
+    if x >= D3E_OV {
+        return d3e_bad(12);
+    }
+    let i = 0;
+    while i < D3E_OV fuel D3E_OV {
+        d3e_mk[i] = 0;
+        if d3e_st[i] == 1 && d3e_under(i, x) == 1 {
+            d3e_mk[i] = 1;
+        }
+        i = i + 1;
+    }
+    d3e_free_marked();
+    d3e_n_drop = wadd(d3e_n_drop, 1);
+    return 0;
+}
+
+// The destroys the r3 stream noted inside ring range [off, off + n): each
+// account's resident slot entries zeroed with the commit that follows
+// (store/v3_rt.tl v3t_xe_wipe). How many.
+fn d3e_wipes(o: V3Own, off: u64, n: u64) -> u64 {
+    let w = 0;
+    let lo = 0;
+    if d3e_dln > D3E_DL {
+        lo = d3e_dln - D3E_DL;
+    }
+    let j = lo;
+    while j < d3e_dln fuel 18446744073709551615 {
+        let i = d3e_dl[j % D3E_DL];
+        let kd = xw_kind(i);
+        if i >= off && wsub(i, off) < n && (kd == XS_K_DEL || kd == XS_K_ABAL) {
+            let a = v3t_afind(xk_addr(xw_kid(i)));
+            if a != 0 {
+                v3t_xe_wipe(o, a);
+            }
+            w = wadd(w, 1);
+        }
+        j = j + 1;
+    }
+    d3e_n_wipe = wadd(d3e_n_wipe, w);
+    return w;
+}
+
+// ovl_commit in xe mode: pending block d32, a child of the committed head,
+// committed: its destroys zero their accounts' resident slot entries, its
+// entry (the ring range, r3's root, storage roots and bucket records) goes
+// to the stager, the table's epoch moves, every pending block not under it
+// is dropped and its children become the head's.
+@span(d32, 32) fn d3_commit(d32: u64) -> u64 {
+    d3e_owner(13);
+    let x = d3e_find(d32);
+    if x >= D3E_OV || d3e_par[x] != D3E_NONE || d3x_on != 1 {
+        return d3e_bad(13);
+    }
+    let o = v3t_own(D3E_O_COMMIT);
+    let wipes = d3e_wipes(o, d3e_off[x], d3e_n[x]);
+    let bn = d3e_bn[x];
+    let r = bn % D3E_RR;
+    if d3e_rbn[r] != wadd(bn, 1) || d3e_rsn[r] == D3E_NONE || wadd(d3e_rso[r], D3E_XA) < d3e_xh {
+        return d3e_bad(14);
+    }
+    let root = mpt_sl(bufaddr(d3e_rroot), 32768, r * 32, 32);
+    let srn = d3e_rsn[r];
+    let bkn = d3e_rbk[r];
+    let srs = d3e_xat(d3e_rso[r], srn);
+    let bk = d3e_xat(d3e_rbo[r], bkn);
+    v3t_store_ahead(v3t_own(D3_O_STORE));
+    let q = d3x_build_xe(d3e_num[x], d3e_off[x], d3e_n[x], srs, srn, bk, bkn, root);
+    d3x_publish(q, wadd(v3t_epoch, 1), root);
+    v3t_xe_commit(o);
+    let i = 0;
+    while i < D3E_OV fuel D3E_OV {
+        d3e_mk[i] = 0;
+        if d3e_st[i] == 1 && d3e_under(i, x) == 0 {
+            d3e_mk[i] = 1;
+        }
+        i = i + 1;
+    }
+    d3e_free_marked();
+    i = 0;
+    while i < D3E_OV fuel D3E_OV {
+        if d3e_st[i] == 1 && d3e_par[i] == x {
+            d3e_par[i] = D3E_NONE;
+        }
+        i = i + 1;
+    }
+    d3e_st[x] = 0;
+    d3e_par[x] = D3E_NONE;
+    v3t_cp32(bufaddr(d3e_head), 32, 0, d32, 32, 0);
+    d3e_hnum = d3e_num[x];
+    d3e_n_commit = wadd(d3e_n_commit, 1);
+    if wipes != 0 {
+        // a destroy changes slots the table never read: the view at the
+        // committed head before any read after it
+        d3x_sync();
+    }
+    return 0;
+}
+
+// The watermark xe publishes (xs_set_committed): the newest block the
+// stager finalized; r3 closed each block before its commit.
+fn d3_xe_committed() -> u64 {
+    if d3x_on != 1 {
+        return d3e_hnum;
+    }
+    return d3x_cr(D3X_DBLK);
+}
+
+// L, between blocks: the stager's view, the table's pages ahead, eviction
+// (node/state_disk3.tl d3_idle).
+fn d3_xe_idle() -> u64 {
+    d3e_owner(24);
+    return d3_idle();
+}
+
+// L: a code xe's general tier set (hash, len bytes at p) into the shared
+// code cache, where the stager finds it when a committed block names it.
+@span(hash, 32, p, len) fn d3_xe_code(hash: u64, p: u64, len: u64) -> u64 {
+    d3e_owner(25);
+    return d3_cadd(v3t_own(D3_O_SETCODE), hash, p, len, 0);
+}
+
+// --- the stager ---------------------------------------------------------------------------
+
+// 1 when the range being staged destroyed account kid (its DEL, or a group
+// with ACH zero, before).
+fn d3e_sdelp(kid: u64) -> u64 {
+    let i = 0;
+    while i < d3e_sdn && i < 4096 fuel 4096 {
+        if d3e_sdel[i] == kid {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn d3e_sdeladd(kid: u64) -> u64 {
+    if d3e_sdn >= 4096 {
+        return 1;
+    }
+    d3e_sdel[d3e_sdn] = kid;
+    d3e_sdn = d3e_sdn + 1;
+    return 0;
+}
+
+// In the stager: ring range [off, off + n) staged into v2 as d3_stage_path
+// stages a block: accounts first (DEL as a delete; a group as a put of its
+// fields, or a delete when ACH is zero; its commitment the ACC after it,
+// else zero after a destroy in the range, else the store's), then slots
+// with both hashed keys from xe's key table, which xe keeps until the
+// watermark passes the block. 0, or a store call's code (95: entries
+// outside the contract).
+fn d3e_stx_stage(off: u64, n: u64) -> u64 {
+    if n > xs_wcap {
+        return 95;
+    }
+    let end = wadd(off, n);
+    d3e_sdn = 0;
+    let i = off;
+    let g = 0;
+    while i < end && g < D3E_WMAX fuel D3E_WMAX {
+        g = g + 1;
+        let kid = xw_kid(i);
+        let k = xw_kind(i);
+        if k == XS_K_SLOT {
+            if d3e_isacct(kid) != 0 {
+                return 95;
+            }
+            i = wadd(i, 1);
+        } else if k == XS_K_DEL {
+            let rc = v2_del_account_h(xk_addr(kid), xk_hown(kid));
+            if rc != 0 {
+                return rc;
+            }
+            if d3e_sdeladd(kid) != 0 {
+                return 95;
+            }
+            i = wadd(i, 1);
+        } else if k == XS_K_ABAL && d3e_group(i, end) == 1 {
+            let rc2 = d3e_stx_acct(i, end, kid);
+            if rc2 != 0 {
+                return rc2;
+            }
+            i = wadd(i, 3);
+            if d3e_gacc(wsub(i, 3), end) == 1 {
+                i = wadd(i, 1);
+            }
+        } else {
+            return 95;
+        }
+    }
+    let k2 = 0;
+    while k2 < n fuel D3E_WMAX {
+        let j = wadd(off, k2);
+        if xw_kind(j) == XS_K_SLOT {
+            let sk = xw_kid(j);
+            if d3e_canary == 1 && (k2 % 5) == 0 && wadd(sk, 1) < xs_kcap {
+                // the canary: a key reused before the block was finalized
+                sk = wadd(sk, 1);
+            }
+            let rc3 = v2_put_slot_hh(xk_addr(sk), xk_hown(sk), xk_slot(sk), xk_hslot(sk), xw_val(j));
+            if rc3 != 0 {
+                return rc3;
+            }
+        }
+        k2 = k2 + 1;
+    }
+    return 0;
+}
+
+// The account group at ring index i (inside [i, end)) of kid staged.
+fn d3e_stx_acct(i: u64, end: u64, kid: u64) -> u64 {
+    let ch = xw_val(wadd(i, 2));
+    if v3t_zero(ch) == 1 {
+        if d3e_sdelp(kid) == 1 {
+            return 0;
+        }
+        if d3e_sdeladd(kid) != 0 {
+            return 95;
+        }
+        return v2_del_account_h(xk_addr(kid), xk_hown(kid));
+    }
+    let c = bufaddr(d3e_c32);
+    pf_zero(c, 32);
+    if d3e_gacc(i, end) == 1 {
+        rlp_copy_from(c, 32, 0, xw_val(wadd(i, 3)), 32, 0, 32);
+    } else if d3e_sdelp(kid) == 0 {
+        // unchanged: the store's (every block before this one is finalized)
+        let b = bufaddr(d3e_s2);
+        if v2_account(xk_addr(kid), b) == 1 {
+            rlp_copy_from(c, 32, 0, b, 136, 104, 32);
+        }
+    }
+    let rc = v2_put_account_h(xk_addr(kid), xk_hown(kid), d3e_nonce(xw_val(wadd(i, 1))), xw_val(i), ch, c);
+    if rc != 0 {
+        return rc;
+    }
+    return d3e_stx_code(ch);
+}
+
+// A code hash ch: its bytes put into v2 once, when the shared code cache
+// holds a code the store does not (d3_xe_code).
+@span(ch, 32) fn d3e_stx_code(ch: u64) -> u64 {
+    if v3t_eq32(ch, 32, 0, bufaddr(d3e_kempty), 32, 0) == 1 {
+        return 0;
+    }
+    let c = d3_cfind(ch);
+    if c == 0 || c >= 524288 {
+        return 0;
+    }
+    let ce = d3_ce(c);
+    if (v3t_r(ce, D3_CE, 48) & 1) != 0 || d3e_cput[c] == 1 {
+        return 0;
+    }
+    d3e_cput[c] = 1;
+    let len = v3t_r(ce, D3_CE, 40);
+    return v2_put_code(ch, d3_cbytes(v3t_r(ce, D3_CE, 32), len), len);
+}
+
+// Counters: 0 fills, 1 keys filled, 2 hand-backs, 3 reads, 4 blocks, 5
+// entries streamed, 6 commits, 7 drops, 8 destroys, 9 rebuilds, 10 xe-owned
+// entries now, 11 undos.
+@total fn d3_xe_stat(i: u64) -> u64 {
+    if i == 0 { return d3e_n_fill; }
+    if i == 1 { return d3e_n_filled; }
+    if i == 2 { return d3e_n_rel; }
+    if i == 3 { return d3e_n_read; }
+    if i == 4 { return d3e_n_ws; }
+    if i == 5 { return d3e_n_r3; }
+    if i == 6 { return d3e_n_commit; }
+    if i == 7 { return d3e_n_drop; }
+    if i == 8 { return d3e_n_wipe; }
+    if i == 9 { return d3e_n_rebuild; }
+    if i == 11 { return d3e_n_undo; }
+    return v3t_xo_n();
+}

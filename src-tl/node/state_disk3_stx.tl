@@ -56,7 +56,8 @@ const D3X_RE = 32;                 // an entry: start @0 | bytes @8 | block @16 
 const D3X_RB = 32768;              // D3X_RN * D3X_RE
 const D3X_CRB = 36864;             // D3X_CB + D3X_RB
 const D3X_AB = 2147483648;         // the byte ring (NORESERVE)
-const D3X_HB = 128;                // an entry's header: block @0 | epoch @8 | ops @16 | op bytes @24 | srs bytes @32 | records bytes @40 | flags @48 | root @64
+const D3X_HB = 128;                // an entry's header: block @0 | epoch @8 | ops @16 | op bytes @24 | srs bytes @32 | records bytes @40 | flags @48 | root @64 | xe's ws range @96, @104
+const D3X_FXE = 1;                 // flags: an xe block (node/state_disk3_xe.tl): the stager stages its ws range itself
 const D3X_OB = 192;                // an op's scratch
 const D3X_OPDEL = 1;               // kind @0 | bytes @8 | addr @16 | hk @40
 const D3X_OPPUT = 2;               //   | nonce @72 | balance @80 | code hash @112 | cc @144
@@ -529,6 +530,54 @@ fn d3x_stage_s(from: u64, s: u64) -> u64 {
     return q;
 }
 
+// An xe block's entry built (not published) at the ring's head
+// (node/state_disk3_xe.tl d3_commit): no ops, its ws range [off, off + n)
+// in the header for the stager to stage from xe's ring and key table
+// itself, then r3's storage roots (srn bytes) and bucket records (bkn) of
+// its close, its number and root.
+@span(srs, srn, bk, bkn, root, 32) fn d3x_build_xe(num: u64, off: u64, n: u64, srs: u64, srn: u64, bk: u64, bkn: u64, root: u64) -> u64 {
+    if srn > D3X_SRB || bkn > D3S_BKA {
+        exit(95);
+    }
+    let q = d3x_alloc;
+    let it = 0;
+    while wsub(q, d3x_cr(D3X_TAKEN)) >= D3X_RN - 1 && it < 1000000000 fuel 1000000000 {
+        if d3x_cr(D3X_TAKEN) >= d3x_put {
+            exit(95);
+        }
+        d3x_wait1();
+        it = it + 1;
+    }
+    let from = d3x_head;
+    let h = bufaddr(d3x_hd);
+    pf_zero(h, D3X_HB);
+    d3x_app(from, h, D3X_HB, 0, D3X_HB);
+    if srn > 0 {
+        d3x_app(from, srs, srn, 0, srn);
+    }
+    if bkn > 0 {
+        d3x_app(from, bk, bkn, 0, bkn);
+        d3s_n_bk = wadd(d3s_n_bk, bkn / D3S_BKE);
+    } else {
+        d3s_n_bkx = wadd(d3s_n_bkx, 1);
+    }
+    pf_w64(h, D3X_HB, 0, num);
+    pf_w64(h, D3X_HB, 32, srn);
+    pf_w64(h, D3X_HB, 40, bkn);
+    pf_w64(h, D3X_HB, 48, D3X_FXE);
+    rlp_copy_from(h, D3X_HB, 64, root, 32, 0, 32);
+    pf_w64(h, D3X_HB, 96, off);
+    pf_w64(h, D3X_HB, 104, n);
+    d3x_put_at(from, h, D3X_HB, 0, D3X_HB);
+    d3x_ew(q, 0, from);
+    d3x_ew(q, 1, wsub(d3x_head, from));
+    d3x_ew(q, 2, num);
+    d3x_alloc = wadd(q, 1);
+    d3x_n_built = wadd(d3x_n_built, 1);
+    d3x_n_bytes = wadd(d3x_n_bytes, wsub(d3x_head, from));
+    return q;
+}
+
 // Entry q published for the commit that makes epoch ep (the oldest built
 // one not published: kept slots commit in their chain's order), slot x the
 // head after it (root at its root).
@@ -698,6 +747,11 @@ fn d3x_apply(q: u64) -> u64 {
     }
     if wsub(p, wadd(pos, D3X_HB)) != opb {
         return d3x_fail(95);
+    }
+    if (pf_r64(h, D3X_HB, 48) & D3X_FXE) != 0 {
+        // an xe block: its writes from xe's ring and key table
+        // (node/state_disk3_xe.tl)
+        d3x_rc(d3e_stx_stage(pf_r64(h, D3X_HB, 96), pf_r64(h, D3X_HB, 104)), 8);
     }
     let srs = mpt_sl(bufaddr(d3s_srs), 75497472, 0, 75497472);
     if srn > 0 {

@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# tests/node/state_disk3/xe.sh: disk3 as the cold tier of the execution
+# engine xe (node/state_disk3_xe.tl, docs/engine/state_iface.md) against
+# STATE_FILES=full. drivers/node_state_xe.tl plays xe's leader over the same
+# dump: random blocks as write sets on random parents (destroys, account
+# groups with commitments, slots), fork switches (xc_undo of the blocks off
+# the new path, re-applied with xc_block), drops, commits through the
+# stager, keys filled xe-owned and handed back once the watermark passes
+# their last write, reads at the committed head. Full mode applies the same
+# write sets through node/state_full.tl (src-tl/tests/d3xe_full.tl).
+# Checks: every G, E, R (block root) and C (commit) line alike per seed and
+# r3 worker count, the driver's own checks (the stager's store root the
+# head's after every commit, every fill the committed value, no entry left
+# xe-owned at the end: fail=0), alike with a 1 MiB record budget (eviction
+# around xe-owned entries), and the run covering switches, rebuilds of
+# undone destroys, hand-backs, refills and reads. Canaries (TL_D3E_CAN): 1
+# the stager stages a slot under another key's hashed keys, 2 xc_undo
+# leaves r3's streamed mark at its range's start: each caught.
+# Usage: bash tests/node/state_disk3/xe.sh [seeds (default 4)] [steps (default 300)]
+set -euo pipefail
+cd "$(dirname "$0")/../../.."
+W=$(mktemp -d)
+trap 'rm -rf "$W"' EXIT
+SEEDS=${1:-4}
+STEPS=${2:-300}
+PASS=0
+FAIL=0
+ok() { echo "ok   $1"; PASS=$((PASS + 1)); }
+bad() { echo "FAIL $1"; FAIL=$((FAIL + 1)); }
+DRV=src-tl/drivers/node_state_xe.tl
+DRIVER=$DRV XSHIM=src-tl/tests/d3xe_full.tl nice sh tests/node/state_disk/build.sh full "$W/xf" > /dev/null
+D3_XE=1 DRIVER=$DRV XSHIM=src-tl/tests/d3xe_seam.tl nice sh tests/node/state_disk/build.sh disk3 "$W/x3" > /dev/null
+V2=1 nice sh scripts/harness/build-datadir.sh "$W/dt2" > /dev/null
+sh src-tl/node/genesis.sh tests/store/vectors/tempo_dev.json - > "$W/g.lines"
+P0=0x20c0000000000000000000000000000000000000
+P1=0x20c0000000000000000000000000000000000001
+FE=0xfeec000000000000000000000000000000000000
+python3 -I tests/store/temposb_gen.py "$W/d1.bin" "$P0,$P1,$FE" 1500 --blocks-per-addr 2 --seed 7 --zero-every 7 --dup-every 11
+TL_V2_PREIMAGES=1 TL_V2_BUCKET=16 "$W/dt2" import "$W/a.v2" "$W/d1.bin" < "$W/g.lines" > "$W/imp.out"
+ROOT2=$(sed -n 's/.* root=0x\([0-9a-f]*\).*/\1/p' "$W/imp.out" | head -1)
+
+# xe's stager and r3's workers: the seam runs with both (TL_D3_STX=1, TL_D3_R3=1)
+x3run() { # out seed [env...]
+  local o=$1 s=$2; shift 2
+  cp --sparse=always "$W/a.v2" "$W/p.v2"; rm -f "$W/p.v2.wal"
+  env TL_D3_STX=1 TL_D3_R3=1 "$@" "$W/x3" "$STEPS" "$s" "$W/p.v2" < "$W/g.lines" > "$o" 2> "$o.err"
+}
+cmp_runs() { # tag full.out disk.out
+  if [ "$(grep -c '^[RC] ' "$2")" -gt 0 ] && diff <(grep '^[GERC] ' "$2") <(grep '^[GERC] ' "$3") > "$W/diff"; then
+    ok "$1: $(grep -c '^R ' "$2") roots, $(grep -c '^C ' "$2") commits alike"
+  else
+    bad "$1: full and disk3 differ: $(head -3 "$W/diff" | tr '\n' ' ')"
+  fi
+}
+last() { tail -1 "$1" | tr ' ' '\n' | sed -n "s/^$2=//p"; }
+T_SW=0; T_RB=0; T_REL=0; T_REF=0; T_RD=0
+for s in $(seq 1 "$SEEDS"); do
+  "$W/xf" "$STEPS" "$s" "$W/d1.bin" < "$W/g.lines" > "$W/f.out" || bad "seed $s: full run exit $?"
+  [ "$(sed -n 's/^G //p' "$W/f.out" | awk '{print $2}')" = "$ROOT2" ] || bad "seed $s: full mode's start root is not the import's"
+  for R in 1 4; do
+    rc=0; x3run "$W/d.out" "$s" TL_D3_R3_W=$R || rc=$?
+    t="seed $s R=$R"
+    if [ "$rc" != 0 ]; then bad "$t: exit $rc: $(grep -h -m1 'state_disk3\|xe ' "$W/d.out.err" "$W/d.out" | head -1)"; continue; fi
+    cmp_runs "$t" "$W/f.out" "$W/d.out"
+    [ "$(last "$W/d.out" fail)" = 0 ] || bad "$t: driver checks: $(tail -1 "$W/d.out")"
+    if [ "$R" = 4 ]; then
+      T_SW=$((T_SW + $(last "$W/d.out" switches))); T_RB=$((T_RB + $(last "$W/d.out" rebuilds)))
+      T_REL=$((T_REL + $(last "$W/d.out" releases))); T_REF=$((T_REF + $(last "$W/d.out" refills))); T_RD=$((T_RD + $(last "$W/d.out" reads)))
+    fi
+  done
+done
+if [ "$T_SW" -gt 0 ] && [ "$T_RB" -gt 0 ] && [ "$T_REL" -gt 0 ] && [ "$T_REF" -gt 0 ] && [ "$T_RD" -gt 0 ]; then
+  ok "coverage: switches $T_SW, rebuilds $T_RB, hand-backs $T_REL, refills $T_REF, reads $T_RD"
+else
+  bad "coverage: switches $T_SW, rebuilds $T_RB, hand-backs $T_REL, refills $T_REF, reads $T_RD (each must be > 0)"
+fi
+
+# a 1 MiB record budget: eviction runs around the xe-owned entries
+"$W/xf" "$STEPS" 1 "$W/d1.bin" < "$W/g.lines" > "$W/f.out"
+rc=0; x3run "$W/d.out" 1 TL_V3_RT_MIB=1 || rc=$?
+if [ "$rc" = 0 ]; then cmp_runs "1 MiB budget seed 1" "$W/f.out" "$W/d.out"; else bad "1 MiB budget: exit $rc"; fi
+
+# canaries: each must change a root, fail a driver check or stop the run
+for c in 1 2; do
+  caught=0
+  for s in $(seq 1 "$SEEDS"); do
+    "$W/xf" "$STEPS" "$s" "$W/d1.bin" < "$W/g.lines" > "$W/f.out"
+    rc=0; x3run "$W/d.out" "$s" TL_D3E_CAN=$c || rc=$?
+    if [ "$rc" != 0 ] || [ "$(last "$W/d.out" fail)" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/d.out") > /dev/null; then caught=1; break; fi
+  done
+  if [ "$caught" = 1 ]; then ok "canary $c caught (seed $s)"; else bad "canary $c not caught"; fi
+done
+
+echo "state_disk3 xe: $PASS passed, $FAIL failed"
+[ "$FAIL" = 0 ]

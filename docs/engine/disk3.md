@@ -22,6 +22,7 @@ node/state_full.tl nor store/mpt_mem.tl:
 | src-tl/node/state_disk3_stx.tl | the stager: a forked process that owns datadir v2 with TL_D3_STX=1 (`d3x_*`, checked; section 11) |
 | src-tl/store/v3_r3p.tl | r3's provider over datadir v2 (`v3p_*`, checked; section 4) |
 | src-tl/node/state_disk3_kid.tl | the forked build child's store side: arm, claim, base preload, ovl_dump/ovl_load (`d3c_*`, checked; section 12) |
+| src-tl/node/state_disk3_xe.tl | the cold tier of the execution engine xe: fills, hand-backs, r3 streaming, block ranges to the stager (`d3_*`, `xc_*`, checked; section 13, [state_iface.md](state_iface.md)) |
 | src-tl/node/state_disk3_stub.tl | the rest of the validator's symbol set, stubbed (section 6) |
 | src-tl/node/rpc_proof_disk3.tl | eth_getProof unavailable (section 6) |
 | node/sources.sh `STATE_FILES=disk3` | v2's store files + v3_rt.tl + the backend; mpt.tl first, as disk2 |
@@ -567,7 +568,7 @@ node/state_disk3_stub.tl answers what node/state_store.tl answers:
   of epochs (the store, whose epoch moves before the table's, as `v2_finalize` does), and every value the
   reader takes, resident or from the store, must be the ring's state at the epoch it pinned. Seeds
   1..8, a 60,000-step run and a rotating seed; canaries 4 (the seqlock ignored) and 5 (a miss trusted)
-  each caught. xe-owned entries (section 12, the driver's 5th argument): keys marked xe-owned between blocks,
+  each caught. xe-owned entries (section 13, the driver's 5th argument): keys marked xe-owned between blocks,
   written at every commit in the model only, handed back and compared, alone and with both readers; canaries
   11 (eviction drops a marked entry), 12 (a reader trusts one) and 13 (a lagging reader answers one from a view
   behind its epoch) each caught. It caught the first miss rule (no eviction since the pin and the newest evicted stamp at
@@ -949,7 +950,7 @@ first state call, `d3c_park` after the fork and `d3c_reaped` in pr_fx_reaped / p
 posted), and `ovl_load` in the take; lift if_par_veto for that fork only (sb_store_load sets it for every
 fork).
 
-## 12. The xe seam: xe-owned entries (W1)
+## 13. The xe seam: disk3 as xe's cold tier
 
 The in-memory execution engine xe keeps the tip of every key it touches in its own arenas, so disk3 makes no
 versions for its blocks. store/v3_rt.tl carries what that needs from the record table:
@@ -969,3 +970,16 @@ versions for its blocks. store/v3_rt.tl carries what that needs from the record 
 
 Tests: tests/store/v3_rt.sh's xe runs and canaries 11-13 (section 8).
 
+**The seam** (node/state_disk3_xe.tl, linked with D3_XE=1; node/state_disk3_xestub.tl otherwise): xe's leader L
+calls it as the record table's owner, r3's producer and the stager's publisher; the contract (ownership,
+hand-over, write-set format, commit and watermark, fork switches) is [state_iface.md](state_iface.md). Keys:
+`d3_fill_ahead` / `xc_fill` make an entry resident and mark it, `d3_release` / `d3_release_acct` hand it back,
+`d3_read` reads a committed value without inserting. r3: `d3_r3_range` streams finished slices, `xc_block` the
+rest of a range, `xc_undo` a range's old values (rebuilding the accounts it destroyed), `d3_xe_close` and
+`d3_xe_root` close and root. Blocks: `d3_block_ws` registers a range in O(1), `d3_commit` hands it to the
+stager (which stages it from xe's ring and key table, `d3e_stx_stage`), `d3_xe_drop` forgets one,
+`d3_xe_committed` is the watermark. Tests: tests/node/state_disk3/xe.sh (drivers/node_state_xe.tl against
+STATE_FILES=full: every root and commit alike at 1 and 4 r3 workers and with a 1 MiB budget; canaries
+TL_D3E_CAN=1, a slot staged under the next kid's keys, and 2, xc_undo leaving r3's streamed mark at its
+range's start so that a sibling re-applied after a switch streams nothing: the seam's first version did
+that, and this test found it).

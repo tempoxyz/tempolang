@@ -2234,7 +2234,7 @@ fn v3t_store_set(o: V3Own, ep: u64) -> u64 {
     return v3t_w(v3t_hd(), V3T_HDB, 8, ep);
 }
 
-// --- xe-owned entries (node/state_disk3_xe.tl; docs/engine/disk3.md section 12) ------
+// --- xe-owned entries (node/state_disk3_xe.tl; docs/engine/disk3.md section 13) ------
 // In xe mode the execution engine's arenas hold the tip of every key it
 // loaded (node/state_disk3_xe.tl d3_fill_ahead), so from xe's first write
 // to the key until it hands the key back (d3_release, once the stager

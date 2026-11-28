@@ -1,0 +1,221 @@
+// d3xe_seam.tl: drivers/node_state_xe.tl's store calls over disk3's cold
+// tier for xe (node/state_disk3_xe.tl, D3_XE=1): the driver plays xe's
+// leader L. xs_plan, xm_open and xs_open map xe's key table, write-set ring
+// and control page before the store opens (its stager and r3's workers fork there); every
+// key is interned once; a block is an xw_begin .. xw_put (value and old
+// value) .. xw_end range, its account groups and slots streamed into r3 in
+// two parts (d3_r3_range, then xc_block for the rest), closed, rooted and
+// registered (d3_block_ws); a fork switch is xc_undo and xc_block of the
+// blocks' ranges; the watermark goes to xs_set_committed.
+
+var dz_kid: [u64; 520];            // the driver's key -> xe's kid
+var dz_off: [u64; 40];             // each pending block's ring range
+var dz_n: [u64; 40];
+var dz_kb: [u8; 8];
+var dz_c: [u8; 32];
+
+@total fn dz_mode() -> u64 {
+    return 1;
+}
+
+fn dz_xk(k: u64) -> u64 {
+    if k >= DX_NK {
+        return pf_halt(DX_E);
+    }
+    return dz_kid[k];
+}
+
+fn dz_init() -> u64 {
+    // 8192 kids, 512 a class (xe_st.tl's kid classes): the driver's 40
+    // accounts share 12 slots, so a slot's class holds 40 keys a slot and
+    // the classes are uneven
+    if xs_plan(8192, 1048576) != 0 || xm_open(XO_POP) != 0 || xs_open(8192, 1048576) != 0 {
+        return pf_halt(DX_E);
+    }
+    let o = xs_own(1);
+    let z = bufaddr(dx_zero);
+    let k = 0;
+    while k < DX_NK fuel 520 {
+        let a = dx_ap(dx_kacct(k));
+        if k < DX_NA {
+            dz_kid[k] = xk_intern(o, a, z, XS_K_ABAL);
+        } else {
+            dz_kid[k] = xk_intern(o, a, dx_sp(dx_kslotj(k)), XS_K_SLOT);
+        }
+        if dz_kid[k] == 0 {
+            return pf_halt(DX_E);
+        }
+        k = k + 1;
+    }
+    return d3_xe_attach();
+}
+
+@span(d32, 32) fn dz_head(d32: u64) -> u64 {
+    return d3_xe_head(d32, 0);
+}
+
+@span(out, 32) fn dz_head_root(out: u64) -> u64 {
+    return d3_head_root(out);
+}
+
+// The initial loads: d3_fill_ahead of one key.
+@span(o, 128) fn dz_load(kid: u64, o: u64) -> u64 {
+    pf_zero(bufaddr(dz_kb), 8);
+    pf_w32(bufaddr(dz_kb), 8, 0, dz_xk(kid));
+    return d3_fill_ahead(bufaddr(dz_kb), 4, o, 128);
+}
+
+@span(pd, 32, pr, 32, w, wb, d32, 32, out32, 32) fn dz_block(x: u64, num: u64, ph: u64, pd: u64, pr: u64, w: u64, wb: u64, n: u64, d32: u64, out32: u64) -> u64 {
+    if x >= DX_MB {
+        return pf_halt(DX_E);
+    }
+    let o = xs_own(2);
+    let b = xw_begin(o, num);
+    if b == 0 {
+        return pf_halt(DX_E);
+    }
+    let first = n;
+    let bad = 0;
+    let k = 0;
+    while k < n && k < DX_WMAX fuel DX_WMAX {
+        let at = wmul(k, DX_WE);
+        if at > wb || wb - at < DX_WE {
+            bad = 1;
+            break;
+        }
+        let e = mpt_sl(w, wb, at, DX_WE);
+        let kind = pf_r32(e, DX_WE, 4);
+        if kind == XS_K_SLOT && first == n {
+            first = k;
+        }
+        if xw_put(b, dz_xk(pf_r32(e, DX_WE, 0)), kind, mpt_sl(e, DX_WE, 8, 32), mpt_sl(e, DX_WE, 40, 32)) != 0 {
+            bad = 1;
+            break;
+        }
+        k = k + 1;
+    }
+    // the range closed before a halt (the token ends on every path)
+    let cnt = xw_end(b);
+    if bad == 1 {
+        return pf_halt(DX_E);
+    }
+    let off = xw_off();
+    // the account part as it becomes final (L's own entries), then the rest
+    d3_r3_range(off, first);
+    xc_block(o, off, cnt);
+    let bn = d3_xe_close(num);
+    d3_xe_root(bn, out32);
+    dz_off[x] = off;
+    dz_n[x] = cnt;
+    return d3_block_ws(d32, pd, off, cnt);
+}
+
+fn dz_undo(x: u64) -> u64 {
+    if x >= DX_MB {
+        return pf_halt(DX_E);
+    }
+    if xc_undo(xs_own(3), dz_off[x], dz_n[x]) != IF_OK {
+        dx_bad(84, x);
+    }
+    return 0;
+}
+
+fn dz_redo(x: u64) -> u64 {
+    if x >= DX_MB {
+        return pf_halt(DX_E);
+    }
+    return xc_block(xs_own(4), dz_off[x], dz_n[x]);
+}
+
+@span(d32, 32) fn dz_commit(d32: u64) -> u64 {
+    return d3_commit(d32);
+}
+
+@span(d32, 32) fn dz_drop(d32: u64) -> u64 {
+    return d3_xe_drop(d32);
+}
+
+// A load through xe's cold-tier fill, field by field (v3t_rd_a's layout).
+@span(o, 128) fn dz_fill(kid: u64, o: u64) -> u64 {
+    pf_zero(o, 128);
+    let xo = xs_own(5);
+    let xk = dz_xk(kid);
+    if kid >= DX_NA {
+        return xc_fill(xo, xk, XS_K_SLOT, mpt_sl(o, 128, 0, 32));
+    }
+    xc_fill(xo, xk, XS_K_ABAL, mpt_sl(o, 128, 16, 32));
+    let c = bufaddr(dz_c);
+    xc_fill(xo, xk, XS_K_ANONCE, c);
+    pf_w64(o, 128, 8, dx_bdec(c));
+    xc_fill(xo, xk, XS_K_ACH, mpt_sl(o, 128, 48, 32));
+    xc_fill(xo, xk, XS_K_ACC, mpt_sl(o, 128, 80, 32));
+    if v3t_zero(mpt_sl(o, 128, 48, 32)) == 0 {
+        pf_w64(o, 128, 0, 1);
+    }
+    return 0;
+}
+
+@span(bal, 32, ch, 32, cc, 32) fn dz_release(kid: u64, ex: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+    if kid < DX_NA {
+        return d3_release_acct(dz_xk(kid), ex, nonce, bal, ch, cc);
+    }
+    return d3_release(dz_xk(kid), bal);
+}
+
+@span(o, 128) fn dz_read(kid: u64, o: u64) -> u64 {
+    return d3_read(dz_xk(kid), o, 128);
+}
+
+// The stager's store root once it took every block: 0.
+@span(out, 32) fn dz_store_root(out: u64) -> u64 {
+    d3_store_root(out);
+    return 0;
+}
+
+// The watermark, published as xe's owner does.
+fn dz_wm() -> u64 {
+    let n = d3_xe_committed();
+    xs_set_committed(xs_own(6), n);
+    return xs_committed();
+}
+
+fn dz_idle() -> u64 {
+    return d3_xe_idle();
+}
+
+fn dz_xo_n() -> u64 {
+    return d3_xe_stat(10);
+}
+
+// Accounts r3 rebuilt after an undone destroy (xc_undo, d3_r3_rebuild).
+fn dz_rebuilds() -> u64 {
+    return d3_xe_stat(9);
+}
+
+// --- what the disk3 build's fronts (tests/d3pf_front.tl, d3c_front.tl) read of
+// drivers/node_state_disk.tl, which this build links in place of: the same
+// declarations, never set here (d_addrs 0: the fronts draw nothing). The
+// checker takes a pool pointer's span from its assignments, as there
+// (rt_alloc of D_ADDRB and D_GSB bytes): dz_pools is never called.
+
+var d_rng: u64;
+var d_writes: u64;
+var d_addrs: u64;
+const D_NADDR = 256;
+const D_NGS = 512;
+const D_ADDRB = 5120;
+const D_GSB = 26624;
+var d_sum: u64;
+var d_gs: u64;
+@capacity(D_NGS, drop) var d_gsn: u64;
+
+fn dz_pools() -> u64 {
+    d_addrs = rt_alloc(D_ADDRB);
+    d_gs = rt_alloc(D_GSB);
+    return 0;
+}
+
+// The genesis lines: disk3's datadir holds the genesis already (stdin unread).
+fn dz_genesis() -> u64 {
+    return 0;
+}

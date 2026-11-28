@@ -863,6 +863,14 @@ if [ -f tests/node/state_disk3/run.sh ] && grp disk && want state_disk && comman
   took disk
 fi
 
+# disk3 as xe's cold tier against STATE_FILES=full (tests/node/state_disk3/xe.sh:
+# drivers/node_state_xe.tl's write-set blocks, fork switches, commits through
+# the stager and key hand-backs, every root and commit alike; canaries).
+if [ -f tests/node/state_disk3/xe.sh ] && grp disk && want state_disk3_xe && command -v python3 > /dev/null; then
+  if bash tests/node/state_disk3/xe.sh 2 300 > "$T/state_disk3_xe.log" 2>&1; then ok "state_disk3_xe ($(tail -n 1 "$T/state_disk3_xe.log"))"; else bad state_disk3_xe "$(grep FAIL "$T/state_disk3_xe.log" | head -n 3 | tr '\n' ' ')"; fi
+  took state_disk3_xe
+fi
+
 # disk3's admission-side key derivation (src-tl/node/state_disk3_pf.tl)
 # against every read the executor makes building txgen tip20 blocks
 # (tests/node/v3_pf_keys/run.sh: the offline builder with a tracing state

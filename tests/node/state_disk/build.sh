@@ -5,7 +5,8 @@
 # (node/state_disk3.tl, the backend itself, docs/engine/disk3.md; disk2 is
 # retired).
 # Usage: sh tests/node/state_disk/build.sh full|disk3 OUT (KEEP_TMPD=1 keeps the generated helpers;
-# disk3 only: DRIVER=file links that driver in place of drivers/node_state_disk.tl)
+# DRIVER=file links that driver in place of drivers/node_state_disk.tl, XSHIM=file
+# before it (full mode: with store/pages.tl's byte helpers, which the driver reads): drivers/node_state_xe.tl with tests/d3xe_full.tl or, D3_XE=1, tests/d3xe_seam.tl)
 set -eu
 cd "$(dirname "$0")/../../.."
 MODE=$1
@@ -94,9 +95,9 @@ EOF
   # (node/state_disk3_pfstub.tl)
   # shellcheck disable=SC2086
   "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/crypto/keccak_jit.tl $T/mpt.tl $T/state_root.tl $SF \
-    $S/node/state_disk3_pfstub.tl $S/tests/d3pf_front.tl $S/tests/d3rs_front.tl $S/tests/d3c_front.tl "$TMPD/d3_shim.tl" ${DRIVER:+$S/sys.tl} "${DRIVER:-$S/drivers/node_state_disk.tl}" -o "$OUT"
+    $S/node/state_disk3_pfstub.tl $S/tests/d3pf_front.tl $S/tests/d3rs_front.tl $S/tests/d3c_front.tl "$TMPD/d3_shim.tl" ${DRIVER:+$S/sys.tl} ${XSHIM:-} "${DRIVER:-$S/drivers/node_state_disk.tl}" -o "$OUT"
   exit 0
 fi
 # shellcheck disable=SC2086
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
-  "$SFULL" $S/node/state_api.tl $EXTRA $S/drivers/node_state_disk.tl -o "$OUT"
+  "$SFULL" $S/node/state_api.tl $EXTRA ${DRIVER:+$S/sys.tl} ${XSHIM:+$T/pages.tl} ${XSHIM:-} "${DRIVER:-$S/drivers/node_state_disk.tl}" -o "$OUT"
