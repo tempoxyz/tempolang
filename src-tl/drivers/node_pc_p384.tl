@@ -1,4 +1,4 @@
-// P-384 / SHA-384 test driver (build: rt.tl node/pc_p384.tl node/pc_p384_jit.tl
+// P-384 / SHA-384 test driver (build: rt.tl lib/mem.tl sys.tl crypto/jit_map.tl crypto/x86_jit.tl node/pc_p384.tl node/pc_p384_jit.tl
 // drivers/node_pc_p384.tl; see tests/node/pc/p384.sh). Each stdin line is
 //
 //   V <hash48> <r48> <s48> <x48> <y48> <expected>   p384_verify (0 valid, 2 invalid)
@@ -21,7 +21,10 @@
 
 var p384d_pos: u64;
 var p384d_line: u64;
-var p384d_arg: [u8; 16];
+// The inputs: a V line's e r s x y (0..240), an H line's digest (240..304),
+// its SHA-384 (304..352) and message (512..).
+const P384D_MN = 1048576;
+var p384d_m: [u8; P384D_MN];
 var p384d_lbl: [u8; 40] = "p384 sha384 cases= ok= bad= got exp BAD";
 
 fn p384d_hexv(c: u64) -> u64 {
@@ -38,58 +41,98 @@ fn p384d_hexv(c: u64) -> u64 {
 }
 
 fn p384d_skip() -> u64 {
-    while p384d_pos < len && (src[p384d_pos] == ' ' || src[p384d_pos] == '\t' || src[p384d_pos] == '\r') fuel MAX_SRC {
-        p384d_pos = p384d_pos + 1;
+    let pos = p384d_pos;
+    let it = 0;
+    while it < MAX_SRC && pos < len && (src[pos] == ' ' || src[pos] == '\t' || src[pos] == '\r') fuel MAX_SRC {
+        it = it + 1;
+        pos = pos + 1;
     }
+    p384d_pos = pos;
     return 0;
 }
 
-// Hex token -> bytes at dst; returns the byte count, or 1000000 if malformed.
-fn p384d_hex(dst: u64) -> u64 {
+// Hex token -> bytes in the span (dst, cap); returns the byte count, or
+// 1000000 if malformed or longer than cap.
+@span(dst, cap) fn p384d_hex(dst: u64, cap: u64) -> u64 {
     p384d_skip();
-    if p384d_pos < len && src[p384d_pos] == '-' {
-        p384d_pos = p384d_pos + 1;
+    let pos = p384d_pos;
+    if pos < len && src[pos] == '-' {
+        p384d_pos = pos + 1;
         return 0;
     }
-    let s = p384d_pos;
-    while p384d_pos < len && p384d_hexv(src[p384d_pos]) < 16 fuel MAX_SRC {
-        p384d_pos = p384d_pos + 1;
+    let s = pos;
+    let it = 0;
+    while it < MAX_SRC && pos < len && p384d_hexv(src[pos]) < 16 fuel MAX_SRC {
+        it = it + 1;
+        pos = pos + 1;
     }
-    let n = p384d_pos - s;
+    p384d_pos = pos;
+    if pos < s {
+        return 1000000;
+    }
+    let n = pos - s;
     if n % 2 == 1 {
         return 1000000;
     }
+    let nb = n / 2;
+    if nb > cap {
+        return 1000000;
+    }
     let i = 0;
-    while i < n / 2 fuel MAX_SRC {
-        store8(dst + i, p384d_hexv(src[s + 2 * i]) * 16 + p384d_hexv(src[s + 2 * i + 1]));
+    while i < nb fuel MAX_SRC {
+        let a = wadd(s, 2 * i);
+        if a >= MAX_SRC - 1 {
+            rt_fatal(70);
+            return 0;
+        }
+        let hi = p384d_hexv(src[a]) & 15;
+        let lo = p384d_hexv(src[a + 1]) & 15;
+        if i >= cap {
+            rt_fatal(70);
+            return 0;
+        }
+        mem_st8(dst, cap, i, (hi * 16 + lo) & 255);
         i = i + 1;
     }
-    return n / 2;
+    return nb;
 }
 
 fn p384d_num() -> u64 {
     p384d_skip();
+    let pos = p384d_pos;
     let v = 0;
     let n = 0;
-    while n < 20 && p384d_pos < len && src[p384d_pos] >= '0' && src[p384d_pos] <= '9' fuel 20 {
-        v = v * 10 + src[p384d_pos] - '0';
-        p384d_pos = p384d_pos + 1;
+    while n < 20 && pos < len fuel 20 {
+        let c = src[pos];
+        if c < '0' || c > '9' {
+            break;
+        }
+        v = wadd(wmul(v, 10), c - '0');
+        pos = pos + 1;
         n = n + 1;
     }
+    p384d_pos = pos;
     return v;
 }
 
 fn p384d_eol() -> u64 {
-    while p384d_pos < len && src[p384d_pos] != '\n' fuel MAX_SRC {
-        p384d_pos = p384d_pos + 1;
+    let pos = p384d_pos;
+    let it = 0;
+    while it < MAX_SRC && pos < len && src[pos] != '\n' fuel MAX_SRC {
+        it = it + 1;
+        pos = pos + 1;
     }
-    p384d_pos = p384d_pos + 1;
+    p384d_pos = wadd(pos, 1);
     return 0;
 }
 
 fn p384d_word(s: u64, e: u64) -> u64 {
     let i = s;
     while i < e fuel 40 {
+        if i >= 40 {
+            rt_fatal(70);
+            return 0;
+        }
         put(p384d_lbl[i]);
         i = i + 1;
     }
@@ -117,7 +160,7 @@ fn p384d_summary(s: u64, e: u64, total: u64, pass: u64) -> u64 {
     put_num(pass);
     put(' ');
     p384d_word(23, 27);
-    put_num(total - pass);
+    put_num(wsub(total, pass));
     put('\n');
     return 0;
 }
@@ -171,8 +214,9 @@ var pd_n: u64;
 var pd_valid: u64;
 var pd_bad: u64;
 var pd_dig: u64;    // FNV-1a over the verdicts, in order
-var pd_w: u64;      // 240-byte work input
-var pd_keep: u64;   // PD_NC kept inputs, 240 bytes each
+var pd_wb: [u8; 240];       // the work input
+const PD_KEEPN = 72000;     // pd_keepb: PD_NC kept inputs, 240 bytes each
+var pd_keepb: [u8; PD_KEEPN];
 @capacity(PD_NC, drop) var pd_nkeep: u64;
 
 fn pd_rand() -> u64 {
@@ -185,7 +229,7 @@ fn pd_rand() -> u64 {
 }
 
 // A random scalar below 2^383 < n, nonzero.
-fn pd_rscalar(d: u64) -> u64 {
+@pre(d < P384_NSLOT) fn pd_rscalar(d: u64) -> u64 {
     let o = d * 6;
     p384v[o] = pd_rand() | 1;
     p384v[o + 1] = pd_rand();
@@ -197,7 +241,7 @@ fn pd_rscalar(d: u64) -> u64 {
 }
 
 // Slot a -> 48 big-endian bytes at addr.
-fn pd_store(addr: u64, a: u64) -> u64 {
+@span(addr, 48) @pre(a < P384_NSLOT) fn pd_store(addr: u64, a: u64) -> u64 {
     let k = 0;
     while k < 6 fuel 6 {
         let v = p384v[a * 6 + k];
@@ -211,7 +255,11 @@ fn pd_store(addr: u64, a: u64) -> u64 {
     return 0;
 }
 
-fn pd_copy(d: u64, s: u64, n: u64) -> u64 {
+@span(d, n, s, n) fn pd_copy(d: u64, s: u64, n: u64) -> u64 {
+    if n > 1000 {
+        rt_fatal(70);
+        return 0;
+    }
     let i = 0;
     while i < n fuel 1000 {
         store8(d + i, load8(s + i));
@@ -221,7 +269,7 @@ fn pd_copy(d: u64, s: u64, n: u64) -> u64 {
 }
 
 // d = a + b as integers; returns the carry.
-fn pd_addi(d: u64, a: u64, b: u64) -> u64 {
+@pre(d < P384_NSLOT && a < P384_NSLOT && b < P384_NSLOT) fn pd_addi(d: u64, a: u64, b: u64) -> u64 {
     let ao = a * 6;
     let bo = b * 6;
     let a0 = p384v[ao];
@@ -253,15 +301,59 @@ fn pd_addi(d: u64, a: u64, b: u64) -> u64 {
     return c;
 }
 
+// d = a - b as integers (a >= b): p384_subi on any slots.
+@pre(d < P384_NSLOT && a < P384_NSLOT && b < P384_NSLOT) fn pd_subi(d: u64, a: u64, b: u64) -> u64 {
+    let ao = a * 6;
+    let a0 = p384v[ao];
+    let a1 = p384v[ao + 1];
+    let a2 = p384v[ao + 2];
+    let a3 = p384v[ao + 3];
+    let a4 = p384v[ao + 4];
+    let a5 = p384v[ao + 5];
+    let bo = b * 6;
+    let b0 = p384v[bo];
+    let b1 = p384v[bo + 1];
+    let b2 = p384v[bo + 2];
+    let b3 = p384v[bo + 3];
+    let b4 = p384v[bo + 4];
+    let b5 = p384v[bo + 5];
+    let r0 = sbb(a0, b0, 0);
+    let r1 = sbb(a1, b1, carry());
+    let r2 = sbb(a2, b2, carry());
+    let r3 = sbb(a3, b3, carry());
+    let r4 = sbb(a4, b4, carry());
+    let r5 = sbb(a5, b5, carry());
+    let dd = d * 6;
+    p384v[dd] = r0;
+    p384v[dd + 1] = r1;
+    p384v[dd + 2] = r2;
+    p384v[dd + 3] = r3;
+    p384v[dd + 4] = r4;
+    p384v[dd + 5] = r5;
+    return 0;
+}
+
+// 1 when slots a and b hold the same value: p384_eq on any slots.
+@pre(a < P384_NSLOT && b < P384_NSLOT) fn pd_eq(a: u64, b: u64) -> u64 {
+    let o = a * 6;
+    let q = b * 6;
+    let x = (p384v[o] ^ p384v[q]) | (p384v[o + 1] ^ p384v[q + 1]) | (p384v[o + 2] ^ p384v[q + 2]);
+    x = x | (p384v[o + 3] ^ p384v[q + 3]) | (p384v[o + 4] ^ p384v[q + 4]) | (p384v[o + 5] ^ p384v[q + 5]);
+    if x == 0 {
+        return 1;
+    }
+    return 0;
+}
+
 // d = a b mod n, plain (a, b < n).
-fn pd_nmulp(d: u64, a: u64, b: u64) -> u64 {
+@pre(d < P384_NSLOT && a < P384_NSLOT && b < P384_NSLOT) fn pd_nmulp(d: u64, a: u64, b: u64) -> u64 {
     p384_nmul(d, a, b);
     p384_nmul(d, d, P384_R2N);
     return 0;
 }
 
 // d = 1 / a mod n, plain (0 < a < n).
-fn pd_ninv(d: u64, a: u64) -> u64 {
+@pre(d < P384_NSLOT && a < P384_NSLOT) fn pd_ninv(d: u64, a: u64) -> u64 {
     p384_nmul(d, a, P384_R2N);
     p384_pow(d, d, P384_NM2, 1);
     p384_nmul(d, d, PD_ONE);
@@ -270,7 +362,7 @@ fn pd_ninv(d: u64, a: u64) -> u64 {
 
 // (dx, dy) = u1 G + u2 (qx, qy), plain affine (u1, u2 plain < n); returns 1
 // (dx, dy untouched) at infinity.
-fn pd_mul2(dx: u64, dy: u64, u1: u64, u2: u64, qx: u64, qy: u64) -> u64 {
+@pre(dx < P384_NSLOT && dy < P384_NSLOT && u1 < P384_NSLOT && u2 < P384_NSLOT && qx < P384_NSLOT && qy < P384_NSLOT) fn pd_mul2(dx: u64, dy: u64, u1: u64, u2: u64, qx: u64, qy: u64) -> u64 {
     p384_fmul(P384_QTAB, qx, P384_R2P);
     p384_fmul(P384_QTAB + 1, qy, P384_R2P);
     p384_copy(P384_QTAB + 2, P384_ONEM);
@@ -291,24 +383,29 @@ fn pd_mul2(dx: u64, dy: u64, u1: u64, u2: u64, qx: u64, qy: u64) -> u64 {
 // One input at w (e r s x y): engine through the cache (twice) and without
 // it must agree, and match exp unless exp is 9; the verdict goes into the
 // digest.
-fn pd_check(w: u64, exp: u64) -> u64 {
-    let b = p384_verify(w, w + 48, w + 96, w + 144, w + 192);
+@span(w, 240) fn pd_check(w: u64, exp: u64) -> u64 {
+    let e = mem_sl(w, 240, 0, 48);
+    let r = mem_sl(w, 240, 48, 48);
+    let s = mem_sl(w, 240, 96, 48);
+    let x = mem_sl(w, 240, 144, 48);
+    let y = mem_sl(w, 240, 192, 48);
+    let b = p384_verify(e, r, s, x, y);
     let a = b;
-    let c = p384_verify(w, w + 48, w + 96, w + 144, w + 192);
+    let c = p384_verify(e, r, s, x, y);
     let d = b;
     if pd_n % 2 == 0 {
         // without the cache: with the key tables, then without them
         p384_notab = (pd_n >> 1) & 1;
-        d = p384_verify_nc(w, w + 48, w + 96, w + 144, w + 192);
+        d = p384_verify_nc(e, r, s, x, y);
         p384_notab = 0;
     }
-    pd_n = pd_n + 1;
+    pd_n = wadd(pd_n, 1);
     if a == 0 {
-        pd_valid = pd_valid + 1;
+        pd_valid = wadd(pd_valid, 1);
     }
-    pd_dig = wmul(pd_dig ^ (a + 1), 0x100000001b3);
+    pd_dig = wmul(pd_dig ^ wadd(a, 1), 0x100000001b3);
     if a != b || a != c || a != d || (exp != 9 && a != exp) {
-        pd_bad = pd_bad + 1;
+        pd_bad = wadd(pd_bad, 1);
         put('D');
         put(' ');
         put_num(pd_n);
@@ -326,7 +423,11 @@ fn pd_check(w: u64, exp: u64) -> u64 {
     return a;
 }
 
-fn p384d_puthex(a: u64, n: u64) -> u64 {
+@span(a, n) fn p384d_puthex(a: u64, n: u64) -> u64 {
+    if n > 1000 {
+        rt_fatal(70);
+        return 0;
+    }
     let i = 0;
     while i < n fuel 1000 {
         let b = load8(a + i);
@@ -368,19 +469,23 @@ fn pd_bit(i: u64) -> u64 {
 }
 
 // Every mutation of the input at base (see the header of this section).
-fn pd_mutate(base: u64) -> u64 {
-    let w = pd_w;
+@span(base, 240) fn pd_mutate(base: u64) -> u64 {
+    let w = bufaddr(pd_wb);
     pd_copy(w, base, 240);
     let r0 = pd_check(w, 9);
     let f = 0;
     while f < 5 fuel 5 {
-        let fo = w + 48 * f;
+        let fo = mem_sl(w, 240, 48 * f, 48);
         let i = 0;
         while i < 6 fuel 6 {
             pd_copy(w, base, 240);
             let bit = pd_bit(i);
-            let at = fo + 47 - (bit >> 3);
-            store8(at, load8(at) ^ (1 << (bit & 7)));
+            if bit >= 384 {
+                rt_fatal(70);
+                return 0;
+            }
+            let at = 47 - (bit >> 3);
+            store8(fo + at, (load8(fo + at) ^ (1 << (bit & 7))) & 255);
             pd_check(w, 9);
             i = i + 1;
         }
@@ -395,45 +500,45 @@ fn pd_mutate(base: u64) -> u64 {
     }
     // (r, n - s): the same R negated, same verdict
     pd_copy(w, base, 240);
-    p384_load(PD_S, w + 96);
+    p384_load(PD_S, mem_sl(w, 240, 96, 48));
     if p384_iszero(PD_S) == 0 && p384_lt(PD_S, P384_N) == 1 {
-        p384_subi(PD_S, P384_N, PD_S);
-        pd_store(w + 96, PD_S);
+        pd_subi(PD_S, P384_N, PD_S);
+        pd_store(mem_sl(w, 240, 96, 48), PD_S);
         pd_check(w, r0);
     }
     // e + n (same e mod n), when it fits
     pd_copy(w, base, 240);
-    p384_load(PD_E, w);
+    p384_load(PD_E, mem_sl(w, 240, 0, 48));
     if p384_lt(PD_E, P384_N) == 1 && pd_addi(PD_E, PD_E, P384_N) == 0 {
-        pd_store(w, PD_E);
+        pd_store(mem_sl(w, 240, 0, 48), PD_E);
         pd_check(w, r0);
     }
     // -Q
     pd_copy(w, base, 240);
-    p384_load(PD_QY, w + 192);
+    p384_load(PD_QY, mem_sl(w, 240, 192, 48));
     if p384_iszero(PD_QY) == 0 && p384_lt(PD_QY, P384_P) == 1 {
-        p384_subi(PD_QY, P384_P, PD_QY);
-        pd_store(w + 192, PD_QY);
+        pd_subi(PD_QY, P384_P, PD_QY);
+        pd_store(mem_sl(w, 240, 192, 48), PD_QY);
         pd_check(w, 9);
     }
     // swapped r, s and x, y
     pd_copy(w, base, 240);
-    pd_copy(w + 48, base + 96, 48);
-    pd_copy(w + 96, base + 48, 48);
+    pd_copy(mem_sl(w, 240, 48, 48), mem_sl(base, 240, 96, 48), 48);
+    pd_copy(mem_sl(w, 240, 96, 48), mem_sl(base, 240, 48, 48), 48);
     pd_check(w, 9);
     pd_copy(w, base, 240);
-    pd_copy(w + 144, base + 192, 48);
-    pd_copy(w + 192, base + 144, 48);
+    pd_copy(mem_sl(w, 240, 144, 48), mem_sl(base, 240, 192, 48), 48);
+    pd_copy(mem_sl(w, 240, 192, 48), mem_sl(base, 240, 144, 48), 48);
     pd_check(w, 9);
     return 0;
 }
 
 // Writes the signature (e, r, s) = (a s, x(R) mod n, x(R) mod n / b) for R
 // at (PD_RX, PD_RY) and the key (PD_QX, PD_QY) to w; returns 1 if r = 0.
-fn pd_sign(w: u64) -> u64 {
+@span(w, 240) fn pd_sign(w: u64) -> u64 {
     p384_copy(PD_R, PD_RX);
     if p384_lt(PD_R, P384_N) == 0 {
-        p384_subi(PD_R, PD_R, P384_N);
+        pd_subi(PD_R, PD_R, P384_N);
     }
     if p384_iszero(PD_R) == 1 {
         return 1;
@@ -441,17 +546,17 @@ fn pd_sign(w: u64) -> u64 {
     pd_ninv(PD_BI, PD_B);
     pd_nmulp(PD_S, PD_R, PD_BI);
     pd_nmulp(PD_E, PD_A, PD_S);
-    pd_store(w, PD_E);
-    pd_store(w + 48, PD_R);
-    pd_store(w + 96, PD_S);
-    pd_store(w + 144, PD_QX);
-    pd_store(w + 192, PD_QY);
+    pd_store(mem_sl(w, 240, 0, 48), PD_E);
+    pd_store(mem_sl(w, 240, 48, 48), PD_R);
+    pd_store(mem_sl(w, 240, 96, 48), PD_S);
+    pd_store(mem_sl(w, 240, 144, 48), PD_QX);
+    pd_store(mem_sl(w, 240, 192, 48), PD_QY);
     return 0;
 }
 
-fn pd_keepit(w: u64) -> u64 {
+@span(w, 240) fn pd_keepit(w: u64) -> u64 {
     if pd_nkeep < PD_NC {
-        pd_copy(pd_keep + 240 * pd_nkeep, w, 240);
+        pd_copy(mem_sl(bufaddr(pd_keepb), PD_KEEPN, 240 * pd_nkeep, 240), w, 240);
         pd_nkeep = pd_nkeep + 1;
     }
     return 0;
@@ -459,8 +564,8 @@ fn pd_keepit(w: u64) -> u64 {
 
 // Valid signatures from random scalars, kind i % 6: random key; Q = G with
 // a = b; Q = -G; e = 0 (a = 0); random key with a = n - 1; Q = G, a = n - b.
-fn pd_craft(count: u64) -> u64 {
-    let w = pd_w;
+@pre(count <= 100000) fn pd_craft(count: u64) -> u64 {
+    let w = bufaddr(pd_wb);
     let i = 0;
     while i < count fuel 100000 {
         let kind = i % 6;
@@ -486,27 +591,27 @@ fn pd_craft(count: u64) -> u64 {
             p384_copy(PD_A, PD_SV + 2);
         }
         if kind == 5 {
-            p384_subi(PD_A, P384_N, PD_B);
+            pd_subi(PD_A, P384_N, PD_B);
         }
         if pd_mul2(PD_RX, PD_RY, PD_A, PD_B, PD_QX, PD_QY) == 0 {
             if pd_sign(w) == 0 {
                 pd_check(w, 0);
                 pd_keepit(w);
                 // (r, n - s) and e + n stay valid
-                p384_subi(PD_T, P384_N, PD_S);
-                pd_store(w + 96, PD_T);
+                pd_subi(PD_T, P384_N, PD_S);
+                pd_store(mem_sl(w, 240, 96, 48), PD_T);
                 pd_check(w, 0);
-                pd_store(w + 96, PD_S);
+                pd_store(mem_sl(w, 240, 96, 48), PD_S);
                 if pd_addi(PD_T, PD_E, P384_N) == 0 {
-                    pd_store(w, PD_T);
+                    pd_store(mem_sl(w, 240, 0, 48), PD_T);
                     pd_check(w, 0);
-                    pd_store(w, PD_E);
+                    pd_store(mem_sl(w, 240, 0, 48), PD_E);
                 }
                 // one flipped byte
-                let at = w + pd_rand() % 240;
-                store8(at, load8(at) ^ 0x10);
+                let at = pd_rand() % 240;
+                store8(w + at, (load8(w + at) ^ 0x10) & 255);
                 pd_check(w, 9);
-                store8(at, load8(at) ^ 0x10);
+                store8(w + at, (load8(w + at) ^ 0x10) & 255);
             }
         }
         i = i + 1;
@@ -516,8 +621,8 @@ fn pd_craft(count: u64) -> u64 {
 
 // Several signatures per random key (the key tables: built on its second
 // verification, used after).
-fn pd_craft_rep(keys: u64, per: u64) -> u64 {
-    let w = pd_w;
+@pre(keys <= 1000 && per <= 1000) fn pd_craft_rep(keys: u64, per: u64) -> u64 {
+    let w = bufaddr(pd_wb);
     let k = 0;
     while k < keys fuel 1000 {
         pd_rscalar(PD_C);
@@ -533,8 +638,8 @@ fn pd_craft_rep(keys: u64, per: u64) -> u64 {
             if pd_mul2(PD_RX, PD_RY, PD_A, PD_B, PD_QX, PD_QY) == 0 {
                 if pd_sign(w) == 0 {
                     pd_check(w, 0);
-                    let at = w + pd_rand() % 240;
-                    store8(at, load8(at) ^ 0x04);
+                    let at = pd_rand() % 240;
+                    store8(w + at, (load8(w + at) ^ 0x04) & 255);
                     pd_check(w, 9);
                 }
             }
@@ -548,7 +653,7 @@ fn pd_craft_rep(keys: u64, per: u64) -> u64 {
 // x(R) >= n: R = (n + t, y) on the curve, Q = (R - a G) / b, so the
 // signature only verifies through the r + n comparison.
 fn pd_craft_big(count: u64) -> u64 {
-    let w = pd_w;
+    let w = bufaddr(pd_wb);
     let found = 0;
     let t = 1;
     while found < count && t < 2000 fuel 2000 {
@@ -564,18 +669,18 @@ fn pd_craft_big(count: u64) -> u64 {
         p384_fadd(PD_T2, PD_T2, P384_BM);
         p384_pow(PD_T3, PD_T2, PD_SQE, 0);
         p384_fsqr(PD_T, PD_T3);
-        if p384_eq(PD_T, PD_T2) == 1 {
+        if pd_eq(PD_T, PD_T2) == 1 {
             p384_fmul(PD_RY, PD_T3, PD_ONE);
             pd_rscalar(PD_A);
             pd_rscalar(PD_B);
             pd_ninv(PD_BI, PD_B);
-            p384_subi(PD_T, P384_N, PD_A);
+            pd_subi(PD_T, P384_N, PD_A);
             pd_nmulp(PD_U1, PD_T, PD_BI);
             if pd_mul2(PD_QX, PD_QY, PD_U1, PD_BI, PD_RX, PD_RY) == 0 {
                 if pd_sign(w) == 0 {
                     pd_check(w, 0);
                     // r = x(R) itself is out of range
-                    pd_store(w + 48, PD_RX);
+                    pd_store(mem_sl(w, 240, 48, 48), PD_RX);
                     pd_check(w, 2);
                     found = found + 1;
                 }
@@ -587,15 +692,15 @@ fn pd_craft_big(count: u64) -> u64 {
 }
 
 // R = a G + b Q at infinity (Q = c G, a = -b c): rejected.
-fn pd_craft_inf(count: u64) -> u64 {
-    let w = pd_w;
+@pre(count <= 1000) fn pd_craft_inf(count: u64) -> u64 {
+    let w = bufaddr(pd_wb);
     let i = 0;
     while i < count fuel 1000 {
         pd_rscalar(PD_B);
         pd_rscalar(PD_C);
         pd_mul2(PD_QX, PD_QY, PD_C, P384_ZERO, PD_GX, PD_GY);
         pd_nmulp(PD_T, PD_B, PD_C);
-        p384_subi(PD_A, P384_N, PD_T);
+        pd_subi(PD_A, P384_N, PD_T);
         pd_rscalar(PD_RX);
         pd_sign(w);
         pd_check(w, 2);
@@ -605,7 +710,7 @@ fn pd_craft_inf(count: u64) -> u64 {
 }
 
 // A random field element: six random limbs, minus p when that is >= p.
-fn pd_rfe(d: u64) -> u64 {
+@pre(d < P384_NSLOT) fn pd_rfe(d: u64) -> u64 {
     let o = d * 6;
     let i = 0;
     while i < 6 fuel 6 {
@@ -619,7 +724,7 @@ fn pd_rfe(d: u64) -> u64 {
         p384v[o + 5] = 0xffffffffffffffff;
     }
     if p384_lt(d, P384_P) == 0 {
-        p384_subi(d, d, P384_P);
+        pd_subi(d, d, P384_P);
     }
     return 0;
 }
@@ -629,7 +734,7 @@ var pd_kn: u64;
 // One operand pair: each kernel (through the dispatching functions) against
 // its tl0 body, also with d aliasing a; the mod-n product on a, b reduced
 // mod n. Counts mismatches in pd_bad.
-fn pd_kpair(a: u64, b: u64) -> u64 {
+@pre(a < P384_NSLOT && b < P384_NSLOT) fn pd_kpair(a: u64, b: u64) -> u64 {
     let ka = PD_KA;
     let kb = PD_KB;
     p384_copy(ka, a);
@@ -654,17 +759,17 @@ fn pd_kpair(a: u64, b: u64) -> u64 {
             p384_fmul_tl(PD_KT, ka, kb);
         } else {
             if p384_lt(ka, P384_N) == 0 {
-                p384_subi(ka, ka, P384_N);
+                pd_subi(ka, ka, P384_N);
             }
             if p384_lt(kb, P384_N) == 0 {
-                p384_subi(kb, kb, P384_N);
+                pd_subi(kb, kb, P384_N);
             }
             p384_nmul(PD_KJ, ka, kb);
             p384_nmul_tl(PD_KT, ka, kb);
         }
-        pd_kn = pd_kn + 1;
-        if p384_eq(PD_KJ, PD_KT) == 0 {
-            pd_bad = pd_bad + 1;
+        pd_kn = wadd(pd_kn, 1);
+        if pd_eq(PD_KJ, PD_KT) == 0 {
+            pd_bad = wadd(pd_bad, 1);
             put('K');
             put(' ');
             put_num(k);
@@ -677,21 +782,21 @@ fn pd_kpair(a: u64, b: u64) -> u64 {
 
 // The generated binary inversion mod p (m = 0) or n (m = 1) of slot a
 // against a^(m - 2) on the tl0 bodies (a nonzero, below the modulus).
-fn pd_binv1(a: u64, m: u64) -> u64 {
+@pre(a < P384_NSLOT) fn pd_binv1(a: u64, m: u64) -> u64 {
     if m == 0 {
-        call2(p384j_binvp, PD_KJ, a);
+        rt_call2(p384j_binvp, PD_KJ, a);
         p384_fmul_tl(PD_KT, a, P384_R2P);
         p384_pow(PD_KT, PD_KT, P384_PM2, 0);
         p384_fmul_tl(PD_KT, PD_KT, PD_ONE);
     } else {
-        call2(p384j_binvn, PD_KJ, a);
+        rt_call2(p384j_binvn, PD_KJ, a);
         p384_nmul_tl(PD_KT, a, P384_R2N);
         p384_pow(PD_KT, PD_KT, P384_NM2, 1);
         p384_nmul_tl(PD_KT, PD_KT, PD_ONE);
     }
-    pd_kn = pd_kn + 1;
-    if p384_eq(PD_KJ, PD_KT) == 0 {
-        pd_bad = pd_bad + 1;
+    pd_kn = wadd(pd_kn, 1);
+    if pd_eq(PD_KJ, PD_KT) == 0 {
+        pd_bad = wadd(pd_bad, 1);
         put('I');
         put(' ');
         put_num(m);
@@ -704,7 +809,7 @@ fn pd_binv1(a: u64, m: u64) -> u64 {
 // edge values (0, 1, n - 1, n, n + 1, p - 1, 2^383, R mod p, R^2 mod p),
 // then count random pairs. Returns the operations compared (0 when the
 // kernels are off).
-fn pd_jitdiff(count: u64) -> u64 {
+@pre(count <= 1000000) fn pd_jitdiff(count: u64) -> u64 {
     if p384j_mul == 0 {
         return 0;
     }
@@ -746,7 +851,12 @@ fn pd_jitdiff(count: u64) -> u64 {
         i = i + 1;
     }
     i = 0;
-    while i < count / 20 fuel 1000000 {
+    let c20 = count / 20;
+    if c20 > 1000000 {
+        rt_fatal(70);
+        return 0;
+    }
+    while i < c20 fuel 1000000 {
         pd_rfe(PD_C);
         if p384_iszero(PD_C) == 0 {
             pd_binv1(PD_C, 0);
@@ -762,6 +872,10 @@ fn pd_jitdiff(count: u64) -> u64 {
 fn pd_word(s: u64, e: u64) -> u64 {
     let i = s;
     while i < e fuel 64 {
+        if i >= 64 {
+            rt_fatal(70);
+            return 0;
+        }
         put(pd_lbl[i]);
         i = i + 1;
     }
@@ -787,8 +901,6 @@ fn pd_init() -> u64 {
     p384_set(PD_NGY, 0x85bce2846f15f1a0, 0xf59f4e30e2817e62, 0x1625ceec4a0f473e, 0x70be242d765eb83, 0xa26167406d6d23d6, 0xc9e821b569d9d390);
     pd_rng = 0x9e3779b97f4a7c15;
     pd_dig = 0xcbf29ce484222325;
-    pd_w = arena_alloc(256);
-    pd_keep = arena_alloc(240 * PD_NC);
     return 0;
 }
 
@@ -803,13 +915,14 @@ fn pd_finish() -> u64 {
     let big = pd_craft_big(6);
     pd_craft_inf(8);
     let i = 0;
+    let w = bufaddr(pd_wb);
     while i < pd_nkeep fuel PD_NC {
-        let k = pd_keep + 240 * i;
-        pd_copy(pd_w, k, 240);
-        pd_check(pd_w, 0);
-        let at = pd_w + pd_rand() % 240;
-        store8(at, load8(at) ^ 1);
-        pd_check(pd_w, 9);
+        let k = mem_sl(bufaddr(pd_keepb), PD_KEEPN, 240 * i, 240);
+        pd_copy(w, k, 240);
+        pd_check(w, 0);
+        let at = pd_rand() % 240;
+        store8(w + at, (load8(w + at) ^ 1) & 255);
+        pd_check(w, 9);
         i = i + 1;
     }
     pd_word(0, 16);
@@ -843,43 +956,48 @@ fn pd_finish() -> u64 {
 
 fn main() -> u64 {
     read_all();
-    let m = arena_alloc(1048576);
-    let h = m;
-    let r = m + 48;
-    let s = m + 96;
-    let x = m + 144;
-    let y = m + 192;
-    let dg = m + 240;
-    let hout = m + 304;
-    let msg = m + 512;
+    let m = bufaddr(p384d_m);
+    let hin = mem_sl(m, P384D_MN, 0, 240);
+    let h = mem_sl(m, P384D_MN, 0, 48);
+    let r = mem_sl(m, P384D_MN, 48, 48);
+    let s = mem_sl(m, P384D_MN, 96, 48);
+    let x = mem_sl(m, P384D_MN, 144, 48);
+    let y = mem_sl(m, P384D_MN, 192, 48);
+    let dg = mem_sl(m, P384D_MN, 240, 64);
+    let hout = mem_sl(m, P384D_MN, 304, 48);
+    let msg = mem_sl(m, P384D_MN, 512, P384D_MN - 512);
     let nbench = 0;
     let diff = 0;
     let nc = 0;
     if argc() == 2 {
-        argv(1, p384d_arg, 0, 16);
+        let a1 = sys_argv(1);
         // "nc": the V lines without the cache
-        if p384d_arg[0] == 'n' {
+        if mem_ld8(a1, 4097, 0) == 'n' {
             nc = 1;
         }
-        if p384d_arg[0] == 'd' {
+        if mem_ld8(a1, 4097, 0) == 'd' {
             diff = 1;
             // "diff0": the tl0 field bodies (kernels off)
-            if p384d_arg[4] == '0' {
+            if mem_ld8(a1, 4097, 4) == '0' {
                 p384_nojit = 1;
             }
             pd_init();
         }
     }
     if argc() >= 3 {
-        argv(1, p384d_arg, 0, 16);
+        let b1 = sys_argv(1);
         // "bench1": without the key tables (a key's first verification)
-        if p384d_arg[5] == '1' {
+        if mem_ld8(b1, 4097, 5) == '1' {
             p384_notab = 1;
         }
-        argv(2, p384d_arg, 0, 16);
+        let a2 = sys_argv(2);
         let j = 0;
-        while p384d_arg[j] >= '0' && p384d_arg[j] <= '9' fuel 16 {
-            nbench = nbench * 10 + p384d_arg[j] - '0';
+        while j < 16 fuel 16 {
+            let c = mem_ld8(a2, 4097, j);
+            if c < '0' || c > '9' {
+                break;
+            }
+            nbench = wadd(wmul(nbench, 10), c - '0');
             j = j + 1;
         }
     }
@@ -887,29 +1005,32 @@ fn main() -> u64 {
     let vp = 0;
     let ht = 0;
     let hp = 0;
-    while p384d_pos < len fuel MAX_SRC {
-        p384d_line = p384d_line + 1;
+    let it = 0;
+    while it < MAX_SRC && p384d_pos < len fuel MAX_SRC {
+        it = it + 1;
+        p384d_line = wadd(p384d_line, 1);
         p384d_skip();
         let c = 0;
-        if p384d_pos < len {
-            c = src[p384d_pos];
+        let pos = p384d_pos;
+        if pos < len {
+            c = src[pos];
         }
-        p384d_pos = p384d_pos + 1;
+        p384d_pos = wadd(pos, 1);
         if c == 'V' {
-            let k = p384d_hex(h) + p384d_hex(r) + p384d_hex(s) + p384d_hex(x) + p384d_hex(y);
+            let k = wadd(wadd(wadd(wadd(p384d_hex(h, 48), p384d_hex(r, 48)), p384d_hex(s, 48)), p384d_hex(x, 48)), p384d_hex(y, 48));
             let exp = p384d_num();
             if k != 240 {
                 exit(5);
             }
             if diff == 1 {
-                pd_mutate(h);
-                p384d_pos = p384d_pos - 1;
+                pd_mutate(hin);
+                p384d_pos = wsub(p384d_pos, 1);
                 p384d_eol();
                 continue;
             }
             if nbench > 0 {
                 let b = 0;
-                while b < nbench fuel 100000000 {
+                while b < nbench && b < 100000000 fuel 100000000 {
                     p384_verify_nc(h, r, s, x, y);
                     b = b + 1;
                 }
@@ -924,7 +1045,7 @@ fn main() -> u64 {
             } else {
                 got = p384_verify(h, r, s, x, y);
             }
-            vt = vt + 1;
+            vt = wadd(vt, 1);
             put('V');
             put(' ');
             put_num(p384d_line);
@@ -938,18 +1059,18 @@ fn main() -> u64 {
             put_num(exp);
             put(' ');
             if got == exp {
-                vp = vp + 1;
+                vp = wadd(vp, 1);
                 p384d_ok(1);
             } else {
                 p384d_ok(0);
             }
         } else if c == 'H' {
-            let mn = p384d_hex(msg);
-            let dn = p384d_hex(dg);
+            let mn = p384d_hex(msg, P384D_MN - 512);
+            let dn = p384d_hex(dg, 64);
             if mn > 500000 || dn != 48 {
                 exit(5);
             }
-            sha384(msg, mn, hout);
+            sha384(mem_sl(msg, P384D_MN - 512, 0, mn), mn, hout);
             let good = 1;
             let i = 0;
             while i < 48 fuel 48 {
@@ -958,15 +1079,15 @@ fn main() -> u64 {
                 }
                 i = i + 1;
             }
-            ht = ht + 1;
-            hp = hp + good;
+            ht = wadd(ht, 1);
+            hp = wadd(hp, good);
             put('H');
             put(' ');
             put_num(p384d_line);
             put(' ');
             p384d_ok(good);
         }
-        p384d_pos = p384d_pos - 1;
+        p384d_pos = wsub(p384d_pos, 1);
         p384d_eol();
     }
     if diff == 1 {
@@ -980,4 +1101,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;
