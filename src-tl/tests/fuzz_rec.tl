@@ -95,7 +95,7 @@ fn rz_init() -> u64 {
 
 fn rz_word(k: u64) -> u64 {
     let i = rz_ms[k];
-    while i < rz_me[k] fuel 256 {
+    while i < rz_me[k] && i < 256 fuel 256 {
         put(rz_msg[i]);
         i = i + 1;
     }
@@ -113,7 +113,7 @@ fn rz_c(c: u64) -> u64 {
 
 fn rz_s(t: u64) -> u64 {
     let i = rz_ts[t];
-    while i < rz_te[t] fuel 1024 {
+    while i < rz_te[t] && i < 1024 fuel 1024 {
         let c = rz_txt[i];
         if c == '~' {
             c = '|';
@@ -126,12 +126,16 @@ fn rz_s(t: u64) -> u64 {
 
 fn rz_num(v: u64) -> u64 {
     let p = 1;
-    while v / p >= 10 fuel 20 {
+    let d = 0;
+    while d < 19 && p <= v / 10 fuel 19 {
         p = p * 10;
+        d = d + 1;
     }
-    while p > 0 fuel 21 {
+    d = 0;
+    while d < 20 && p > 0 fuel 20 {
         rz_c('0' + v / p % 10);
         p = p / 10;
+        d = d + 1;
     }
     return 0;
 }
@@ -139,15 +143,15 @@ fn rz_num(v: u64) -> u64 {
 fn rz_gen(seed: u64) -> u64 {
     tg_rs = wmul(seed, 0x9e3779b97f4a7c15) ^ 0x5ec0;
     rz_n = 0;
-    rz_k = 1 + tg_below(5);
+    rz_k = 1 + tg_below(5) % 5;
     rz_inf = 0;
-    rz_d = 2 + tg_below(7);
-    rz_e = 1 + tg_below(rz_d);
+    rz_d = 2 + tg_below(7) % 7;
+    rz_e = 1 + tg_below(rz_d) % rz_d;
     let i = 0;
     while i < rz_k fuel RZ_MF {
-        rz_sn[i] = 1 + tg_below(3);
+        rz_sn[i] = 1 + tg_below(3) % 3;
         let j = 0;
-        while j < rz_sn[i] fuel 4 {
+        while j < rz_sn[i] && j < 4 fuel 4 {
             let s = 4 * i + j;
             rz_cj[s] = tg_below(rz_k);
             if j == 0 {
@@ -165,9 +169,9 @@ fn rz_gen(seed: u64) -> u64 {
     }
     rz_mut = 0;
     if tg_below(2) == 0 {
-        rz_mut = 1 + tg_below(5);
+        rz_mut = 1 + tg_below(5) % 5;
     }
-    rz_mf = tg_below(rz_k);
+    rz_mf = tg_below(rz_k) % rz_k;
     return 0;
 }
 
@@ -236,7 +240,7 @@ fn rz_emit() -> u64 {
         rz_num(i);
         rz_s(2);
         let j = 0;
-        while j < rz_sn[i] fuel 4 {
+        while j < rz_sn[i] && j < 4 fuel 4 {
             rz_stmt(i, j);
             j = j + 1;
         }
@@ -275,13 +279,15 @@ fn rz_paths() -> u64 {
     let i = 0;
     while k < 4 fuel 4 {
         let n = 0;
-        while rz_names[i] != 0 fuel 32 {
+        while i < 32 && n < 32 && rz_names[i] != 0 fuel 32 {
             tf_buf[n] = rz_names[i];
             n = n + 1;
             i = i + 1;
         }
         rz_path[k] = tf_path(n);
-        i = i + 1;
+        if i < 32 {
+            i = i + 1;
+        }
         k = k + 1;
     }
     return 0;
@@ -289,15 +295,24 @@ fn rz_paths() -> u64 {
 
 // tl0c's error number N from "tl0c: error N line L" on stderr, or RZ_NONE.
 fn rz_errno() -> u64 {
+    if tf_got == 0 {
+        return RZ_NONE;
+    }
     let n = sys_read_file(rz_path[1], tf_got, TF_CAP);
     if n < 13 || n > TF_CAP || load8(tf_got) != 't' || load8(tf_got + 6) != 'e' || load8(tf_got + 11) != ' ' {
         return RZ_NONE;
     }
     let v = 0;
     let i = 12;
-    while i < n && load8(tf_got + i) >= '0' && load8(tf_got + i) <= '9' fuel 20 {
-        v = v * 10 + load8(tf_got + i) - '0';
+    let d = 0;
+    while d < 20 && i < n && v < 1000000000000000000 fuel 20 {
+        let c = load8(tf_got + i);
+        if c < '0' || c > '9' {
+            break;
+        }
+        v = v * 10 + (c - '0');
         i = i + 1;
+        d = d + 1;
     }
     if i == 12 {
         return RZ_NONE;
@@ -322,13 +337,17 @@ fn rz_keep(seed: u64, w: u64, v: u64) -> u64 {
     tf_buf[3] = '-';
     let n = 4;
     let p = 1;
-    while seed / p >= 10 fuel 19 {
+    let d = 0;
+    while d < 19 && p <= seed / 10 fuel 19 {
         p = p * 10;
+        d = d + 1;
     }
-    while p > 0 fuel 20 {
+    d = 0;
+    while d < 20 && p > 0 fuel 20 {
         tf_buf[n] = '0' + seed / p % 10;
         n = n + 1;
         p = p / 10;
+        d = d + 1;
     }
     tf_buf[n] = '.';
     tf_buf[n + 1] = 't';
@@ -349,36 +368,36 @@ fn rz_one(seed: u64, tlc: u64) -> u64 {
     if st == 1 {
         let e = rz_errno();
         if e == RZ_NONE {
-            rz_fails = rz_fails + 1;
+            rz_fails = wadd(rz_fails, 1);
             rz_keep(seed, 11, 0);
             return 2;
         }
-        rz_rj[e & 127] = rz_rj[e & 127] + 1;
+        rz_rj[e & 127] = wadd(rz_rj[e & 127], 1);
         if rz_mut == 0 {
-            rz_over = rz_over + 1;
+            rz_over = wadd(rz_over, 1);
             rz_keep(seed, 8, e);
             return 2;
         }
         if rz_expect(rz_mut, e) == 0 {
-            rz_oth = rz_oth + 1;
+            rz_oth = wadd(rz_oth, 1);
         }
         return 0;
     }
     if st != 0 {
-        rz_fails = rz_fails + 1;
+        rz_fails = wadd(rz_fails, 1);
         rz_keep(seed, 10, st);
         return 2;
     }
     // A @bound on a cycle of finite cost is sound when its cost fits:
     // built, it must run like a whole program.
     if rz_mut != 0 && !(rz_mut == 3 && rz_inf == 0) {
-        rz_uns = rz_uns + 1;
+        rz_uns = wadd(rz_uns, 1);
         rz_keep(seed, 4, 0);
         return 2;
     }
     let r = tf_spawn(tf_av2(rz_path[3], 0), tf_null, rz_path[2], rz_path[1], 20);
     if r != 0 {
-        rz_fails = rz_fails + 1;
+        rz_fails = wadd(rz_fails, 1);
         rz_keep(seed, 9, r);
         return 2;
     }
@@ -395,12 +414,12 @@ fn rz_run() -> u64 {
     rz_init();
     rz_paths();
     let i = 0;
-    while i < n fuel 100000000 {
-        let r = rz_one(seed + i, tlc);
+    while i < n && i < 100000000 fuel 100000000 {
+        let r = rz_one(wadd(seed, i), tlc);
         if r == 1 {
-            rz_acc = rz_acc + 1;
+            rz_acc = wadd(rz_acc, 1);
         } else if r == 0 {
-            rz_rej = rz_rej + 1;
+            rz_rej = wadd(rz_rej, 1);
         }
         i = i + 1;
     }
@@ -453,4 +472,3 @@ fn rz_print() -> u64 {
     flush();
     return 0;
 }
-@legacy;
