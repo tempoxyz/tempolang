@@ -991,6 +991,12 @@ fn sc_sys_close(fd: u64) -> u64 {
 
 // 0 when the environment sets TL_SIGCACHE=0, else 1.
 fn sc_env() -> u64 {
+    return mp_env_flag(bufaddr(sc_k), 12);
+}
+
+// 0 when the environment sets the kn-byte key at k (its "NAME=") to a
+// value starting with 0, else 1 (node/pr_held.tl's TL_PURGE too).
+@span(k, kn) fn mp_env_flag(k: u64, kn: u64) -> u64 {
     let fd = sc_sys_open();
     if slt(fd, 0) == 1 {
         return 1;
@@ -1025,18 +1031,19 @@ fn sc_env() -> u64 {
         rt_fatal(99);
         return 0;
     }
-    if n <= 12 {
+    if n <= kn {
         return 1;
     }
-    let lim = n - 12;
+    let lim = n - kn;
     let i = 0;
     while i < lim fuel 65536 {
         let prev = 0;
         if i > 0 {
             prev = sc_envb[i - 1];
         }
-        if prev == 0 && mem_eq(bufaddr(sc_envb) + i, bufaddr(sc_k), 12) == 1 {
-            if sc_envb[i + 12] == '0' {
+        let j = i + kn;
+        if prev == 0 && j < 65536 && mem_eq(mem_sl(bufaddr(sc_envb), 65536, i, kn), k, kn) == 1 {
+            if sc_envb[j] == '0' {
                 return 0;
             }
             return 1;

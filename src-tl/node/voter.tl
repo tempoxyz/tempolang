@@ -691,6 +691,7 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
     // the transactions' hashes, batched and kept for the finalization's
     // mp_seen (mempool.tl mp_txh)
     mp_hx_for(bufaddr(imp_hash));
+    mh_begin(bufaddr(imp_hash), imp_u(hdr, I_NUMBER));   // its entries marked as found: node/pr_held.tl
     if mp_txh(0) != n {
         rt_fatal(70);       // the same block's transaction list
         return 0;
@@ -701,6 +702,7 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
         vtx_hint_flag(k, 1);
         let h = mp_hxp(k);
         let s = mp_find(h);
+        mh_mark(s);
         if s < MP_N && mp_st[s] == MP_OK && pr_hf[s] == hf1 && pr_hs[s] == 1 {
             vtx_hint_flag(k, 0);
             mem_copy(vtx_hint_from(k), pr_from + s * 32, 20);

@@ -29,6 +29,7 @@ var vt_n_hxkeep: u64;                   // seals whose hashes were kept
 // hashes into mp_hx unless mode (TL_FIN_HX, default 1) is 0.
 @span(d32, 32) fn pr_hx_seal(d32: u64, mode: u64) -> u64 {
     mem_copy(d32, bufaddr(imp_hash), 32);
+    mh_seal(d32);                         // its entries marked: node/pr_held.tl
     if mode == 0 || imp_b_defer == 1 || mp_on == 0 || mp_h == 0 {
         return 0;
     }
