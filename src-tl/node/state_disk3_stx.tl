@@ -268,7 +268,7 @@ fn d3x_advance() -> u64 {
     d3x_vadopt = v2e_adoptions();
     sd2r_advance();
     d3x_v = d;
-    v3t_evict_lim(wadd(d, 1));
+    v3t_evict_lim(v3t_own(D3_O_EVLIM), wadd(d, 1));
     d3x_n_adv = wadd(d3x_n_adv, 1);
     return 0;
 }
@@ -475,7 +475,7 @@ fn d3x_stage_s(from: u64, s: u64) -> u64 {
     let k = 0;
     while v != 0 && k < V3T_AVMAX fuel V3T_AVMAX {
         let e = v3t_av_ent(v);
-        if v3t_stamp(1, e, ep) == 1 {
+        if v3t_stamp(v3t_own(D3_O_STAMP), 1, e, ep) == 1 {
             nops = wadd(nops, d3x_stage_a(from, e, ep));
         }
         v = v3t_av_next(v);
@@ -485,7 +485,7 @@ fn d3x_stage_s(from: u64, s: u64) -> u64 {
     let k2 = 0;
     while u != 0 && k2 < V3T_SVMAX fuel V3T_SVMAX {
         let s = v3t_sv_ent(u);
-        if v3t_stamp(2, s, ep) == 1 {
+        if v3t_stamp(v3t_own(D3_O_STAMP), 2, s, ep) == 1 {
             nops = wadd(nops, d3x_stage_s(from, s));
         }
         u = v3t_sv_next(u);
@@ -729,7 +729,7 @@ fn d3x_open() -> u64 {
     sd2r_start(slot);
     d3x_v = ep;
     d3x_vadopt = v2e_adoptions();
-    v3t_evict_lim(wadd(ep, 1));
+    v3t_evict_lim(v3t_own(D3_O_EVLIM), wadd(ep, 1));
     d3_say(bufaddr(d3x_m_on), 40);
     put_num(pid);
     put(10);

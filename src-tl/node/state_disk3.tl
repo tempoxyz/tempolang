@@ -81,6 +81,8 @@ const D3_O_COMMIT = 14;            // a block committed (d3s_commit1)
 const D3_O_EVICT = 15;             // eviction (d3_evict_idle)
 const D3_O_SRNE = 16;              // an account's stored-storage emptiness learned (v3t_aset_srne)
 const D3_O_STORE = 17;             // the store's epoch published ahead (v3t_store_ahead)
+const D3_O_STAMP = 18;             // staging's dedup stamp (v3t_stamp)
+const D3_O_EVLIM = 19;             // eviction's stamp limit (v3t_evict_lim, node/state_disk3_stx.tl)
 const D3_E_NORD = 92;              // a forked process's state call without a reader slot (d3_rd)
 
 var d3_ready: u64;
@@ -852,7 +854,7 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
         let k = 0;
         while u != 0 && k < V3T_SVMAX fuel V3T_SVMAX {
             let s = v3t_sv_ent(u);
-            if v3t_sacct(s) == e && v3t_stamp(2, s, ep) == 1 {
+            if v3t_sacct(s) == e && v3t_stamp(v3t_own(D3_O_STAMP), 2, s, ep) == 1 {
                 v3t_sget(s, v);
                 if v3t_zero(v) == 0 {
                     return 1;
@@ -1163,7 +1165,7 @@ fn d3_stage_path(x: u64, stop: u64) -> u64 {
         let k = 0;
         while v != 0 && k < V3T_AVMAX fuel V3T_AVMAX {
             let e = v3t_av_ent(v);
-            if v3t_stamp(1, e, ep) == 1 {
+            if v3t_stamp(v3t_own(D3_O_STAMP), 1, e, ep) == 1 {
                 d3_stage_a(e, ep);
             }
             v = v3t_av_next(v);
@@ -1179,7 +1181,7 @@ fn d3_stage_path(x: u64, stop: u64) -> u64 {
         let k2 = 0;
         while u != 0 && k2 < V3T_SVMAX fuel V3T_SVMAX {
             let s = v3t_sv_ent(u);
-            if v3t_stamp(2, s, ep) == 1 {
+            if v3t_stamp(v3t_own(D3_O_STAMP), 2, s, ep) == 1 {
                 d3_stage_s(s);
             }
             u = v3t_sv_next(u);

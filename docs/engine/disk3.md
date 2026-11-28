@@ -156,13 +156,14 @@ V2 datadir tool imports for disk3 too.
   nothing run at any fork site. Every function of store/v3_rt.tl that writes a shared word takes a
   `V3Own` (`unit V3Own = v3t_own until fork`: a token made before a fork and read after it is tl0c 118):
   the inserts, the open block's writes (`v3t_aput`, `v3t_sput`, `v3t_akill`), `v3t_revert`,
-  `v3t_abort`, `v3t_drop`, `v3t_commit1`, `v3t_evict`, `v3t_aset_srne`, `v3t_store_ahead` and the
-  helpers under them. Only `v3t_own(site)` makes one, after it reads the handle (one load per call, no
+  `v3t_abort`, `v3t_drop`, `v3t_commit1`, `v3t_evict`, `v3t_evict_lim`, `v3t_stamp`,
+  `v3t_aset_srne`, `v3t_store_ahead` and the helpers under them. Only `v3t_own(site)` makes one, after it reads the handle (one load per call, no
   system call); in a child it halts (exit 92, `v3_rt: a write outside the table's owner (forked), site
   S`, the `D3_O_*` sites: 1 d3_acct's miss, 2 d3_slot's, 3 d3_code_get's, 4 bk_state_set_code, 5 and 6
   the prefetch's fills, 7 the nonce feeder's adopt, 8-10 `d3s_aput`, `d3s_sput`, `d3s_akill`, 11-14
   `d3s_revert`, `d3s_abort`, `d3s_drop`, `d3s_commit1`, 15 `d3_evict_idle`, 16 `v3t_aset_srne`'s
-  caller, 17 `v3t_store_ahead`'s). `d3s_own` (93 with r3 up) and `d3_owner` (93, by pid) stay as
+  caller, 17 `v3t_store_ahead`'s, 18 `v3t_stamp`'s (staging's dedup), 19 `v3t_evict_lim`'s (the
+  stager's view)). `d3s_own` (93 with r3 up) and `d3_owner` (93, by pid) stay as
   the run-time backstop. What takes no token writes only the process's own words (`v3t_position`,
   `v3t_begin`, `v3t_seal`, `v3t_veil`), a hit's referenced bit (`v3t_aget`, `v3t_sget`, behind
   `d3_rd`) or is called from the stager (node/state_disk3_stx.tl: staging's dedup stamp `v3t_stamp`, eviction's

@@ -427,7 +427,7 @@ fn d3s_rebuild(e: u64) -> u64 {
         let k2 = 0;
         while u != 0 && k2 < V3T_SVMAX fuel V3T_SVMAX {
             let s = v3t_sv_ent(u);
-            if v3t_sacct(s) == e && v3t_stamp(2, s, ep) == 1 {
+            if v3t_sacct(s) == e && v3t_stamp(v3t_own(D3_O_STAMP), 2, s, ep) == 1 {
                 d3s_slot_e(s);
             }
             u = v3t_sv_next(u);
@@ -494,7 +494,7 @@ fn d3s_stream(k: u64) -> u64 {
             let j = 0;
             while v != 0 && j < V3T_AVMAX fuel V3T_AVMAX {
                 let e = v3t_av_ent(v);
-                if v3t_stamp(1, e, ep) == 1 {
+                if v3t_stamp(v3t_own(D3_O_STAMP), 1, e, ep) == 1 {
                     d3s_acct_sync(e, k);
                     d3s_n_skeys = wadd(d3s_n_skeys, 1);
                 }
@@ -522,7 +522,7 @@ fn d3s_stream(k: u64) -> u64 {
             let j2 = 0;
             while u != 0 && j2 < V3T_SVMAX fuel V3T_SVMAX {
                 let s = v3t_sv_ent(u);
-                if v3t_stamp(2, s, ep2) == 1 {
+                if v3t_stamp(v3t_own(D3_O_STAMP), 2, s, ep2) == 1 {
                     d3s_slot_e(s);
                     d3s_n_skeys = wadd(d3s_n_skeys, 1);
                 }
@@ -661,7 +661,7 @@ fn d3s_flush_cap() -> u64 {
     let i = 0;
     while i < n && i < D3S_CAP fuel D3S_CAP {
         let w = d3s_cap[i];
-        if (w & D3S_SLOT) == 0 && v3t_stamp(1, w & D3S_E, ep) == 1 {
+        if (w & D3S_SLOT) == 0 && v3t_stamp(v3t_own(D3_O_STAMP), 1, w & D3S_E, ep) == 1 {
             if (w & D3S_RB) != 0 {
                 d3s_rebuild(w & D3S_E);
             } else {
@@ -674,7 +674,7 @@ fn d3s_flush_cap() -> u64 {
     i = 0;
     while i < n && i < D3S_CAP fuel D3S_CAP {
         let w2 = d3s_cap[i];
-        if (w2 & D3S_SLOT) != 0 && v3t_stamp(2, w2 & D3S_E, ep2) == 1 {
+        if (w2 & D3S_SLOT) != 0 && v3t_stamp(v3t_own(D3_O_STAMP), 2, w2 & D3S_E, ep2) == 1 {
             d3s_slot_e(w2 & D3S_E);
         }
         i = i + 1;

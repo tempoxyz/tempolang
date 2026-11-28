@@ -1337,7 +1337,7 @@ fn rr_lag_lim() -> u64 {
     if rd_below(2) == 0 && d > rr_vview {
         rr_vview = rr_vview + rd_below(d - rr_vview + 1);
     }
-    v3t_evict_lim(rr_vview + 1);
+    v3t_evict_lim(v3t_own(0), rr_vview + 1);
     return 0;
 }
 
@@ -1620,7 +1620,7 @@ fn main() -> u64 {
     rr_mode = rd_argn(4, 0);
     if rr_mode == 1 || rr_mode == 2 {
         if rr_mode == 2 {
-            v3t_evict_lim(1);
+            v3t_evict_lim(v3t_own(0), 1);
         }
         rr_start();
     }

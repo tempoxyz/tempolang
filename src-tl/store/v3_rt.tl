@@ -111,7 +111,8 @@ unit V3Ov;
 // a shared word takes a V3Own: the inserts (v3t_afill, v3t_sfill,
 // v3t_sfill_h; v3t_anew, v3t_snew, v3t_sfill1 under them), the open block's
 // writes (v3t_aput, v3t_sput, v3t_akill), its undo and drops (v3t_revert,
-// v3t_abort, v3t_drop), the commit (v3t_commit1), eviction (v3t_evict),
+// v3t_abort, v3t_drop), the commit (v3t_commit1), eviction (v3t_evict,
+// its limit v3t_evict_lim), staging's dedup stamp (v3t_stamp),
 // v3t_aset_srne, the store's published epoch (v3t_store_ahead) and every
 // helper under them that writes the slabs, the journal or the index. Only
 // v3t_own(site) makes one, after it reads the handle (one load, no system
@@ -1054,7 +1055,7 @@ fn v3t_sacct(e: u64) -> u64 {
 
 // 1 when entry e (account: kind 1, slot: 2) was not stamped with this
 // epoch yet (it is now): staging's dedup.
-fn v3t_stamp(kind: u64, e: u64, epoch: u64) -> u64 {
+fn v3t_stamp(o: V3Own, kind: u64, e: u64, epoch: u64) -> u64 {
     if kind == 1 {
         let p = v3t_a(e);
         if v3t_r(p, V3T_AE, 208) == epoch {
@@ -2014,7 +2015,7 @@ fn v3t_ixw(o: V3Own, six: u64, i: u64, c: u64) -> u64 {
 // view that holds every block before lim only.
 // Published (header word 32) for forked readers whose store view lags the
 // table (v3t_rd_lag_ok).
-fn v3t_evict_lim(lim: u64) -> u64 {
+fn v3t_evict_lim(o: V3Own, lim: u64) -> u64 {
     v3t_evlim = lim;
     return v3t_w(v3t_hd(), V3T_HDB, 32, lim);
 }
