@@ -231,6 +231,7 @@ for b in "$D"/bad_*.tl; do
       bad_pad_single.tl) want='^gen0: line 19: node pad on slot .1.: no packed cell holds its word' ;;
       bad_pad_overlap.tl) want='node pad on slot .*overlaps its word.s cell .admin.' ;;
       bad_op_get.tl) want='^gen0: line [0-9]*: op .get. is named as gen0.s runtime tlp_get' ;;
+      bad_op_fp.tl) want='^gen0: line [0-9]*: op .fp_move. is named as the footprint function of another op' ;;
       *) want= ;;
     esac
     if [ -n "$want" ] && ! grep -q "$want" "$T/err"; then
@@ -245,6 +246,9 @@ for b in "$D"/bad_*.tl; do
     echo "PASS gen0 rejects $(basename "$b")"
   fi
 done
+# Footprints (fp.sh): their flags, depths and slots as fp.golden, and the
+# fuzz of fp.tl, fp2.tl and tip20_core.tl (FP_MUT=1 there: the mutants).
+TL0C="$TL0C" GEN0="$T/gen0" sh "$D/fp.sh" || fail=1
 # Reuse the typed-read gate, including both native error-status checks.
 TL0C="$TL0C" GEN0_BASELINE="${GEN0_BASELINE:-}" sh "$D/typed_read.sh" || fail=1
 exit $fail

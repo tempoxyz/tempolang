@@ -469,4 +469,76 @@ fn tlg_nonce_ovf(d: u64) -> u64 {
     }
     return 0;
 }
+
+// ---- footprints (gen0, docs/HILLCLIMB.md 3.1): each op's depth-0 storage
+// keys, an entry of 128 bytes at out: the slot (32 bytes, zero unless sl),
+// the account (20), flags (a u64 at 56: class 1 read, 2 additive, 3 exact;
+// 4 and 32 a require's lower and upper window on it; 8 written; 16 through
+// a host; 64 and 128 an address key; each key's parameter + 1 at bits 8
+// and 16; the binding's word id from bit 32) and the key words
+// (big-endian, at 64 and 96). tlg_nonce_FPD_OP: the
+// depth (0 every key; d keys after d reads are left out; 255 no fixed depth).
+// Ops of one footprint share the first one's tlg_nonce_fp_OP; one with none has none.
+@span(out, 128, c20, 20, k0, 32, k1, 32) fn tlg_nonce_fpk(out: u64, c20: u64, sl: u64, s: u64, k0: u64, k1: u64, f: u64) -> u64 {
+    w_to_be(out, 64, k0);
+    w_to_be(out, 96, k1);
+    hd_zero(out, 32);
+    hd_copy(out + 32, c20, 20);
+    hd_zero(out + 52, 4);
+    store64(out + 56, f);
+    if sl != 0 {
+        hd_copy(out, tlg_nonce_slot(s, k0, k1), 32);
+    }
+    return 0;
+}
+
+const tlg_nonce_FPD_increment_nonce = 0;
+@span(c20, 20, a, 256, out, 128) fn tlg_nonce_fp_increment_nonce(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
+    tlg_nonce_fpk(out, c20, sl, 0, a, a + 32, 0x86157a870002016a);
+    return 1;
+}
+
+const tlg_nonce_FPD_check_and_mark_expiring_nonce = 1;
+@span(c20, 20, a, 256, out, 384) fn tlg_nonce_fp_check_and_mark_expiring_nonce(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
+    let w = tlg_nonce_ws();
+    tlg_nonce_fpk(out, c20, sl, 1, a, w, 0x3d372ce40000010b);
+    tlg_nonce_fpk(out + 128, c20, sl, 3, w, w, 0xd02dc0c50000000b);
+    tlg_nonce_fpk(out + 256, c20, sl, 2, a + 64, w, 0xf97cee260000030b);
+    return 3;
+}
+
+const tlg_nonce_FPD_get_nonce = 0;
+@span(c20, 20, a, 256, out, 128) fn tlg_nonce_fp_get_nonce(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
+    tlg_nonce_fpk(out, c20, sl, 0, a, a + 32, 0x86157a8700020141);
+    return 1;
+}
+
+const tlg_nonce_FP_MAX = 3;
+
+// The footprint of op op (ops of one footprint share a function).
+@span(c20, 20, a, 256, out, 384) fn tlg_nonce_fp(op: u64, c20: u64, a: u64, out: u64, sl: u64) -> u64 {
+    if op == 0 {
+        return tlg_nonce_fp_increment_nonce(c20, a, out, sl);
+    }
+    if op == 1 {
+        return tlg_nonce_fp_check_and_mark_expiring_nonce(c20, a, out, sl);
+    }
+    if op == 2 {
+        return tlg_nonce_fp_get_nonce(c20, a, out, sl);
+    }
+    return 0;
+}
+
+@total fn tlg_nonce_fpd(op: u64) -> u64 {
+    if op == 0 {
+        return tlg_nonce_FPD_increment_nonce;
+    }
+    if op == 1 {
+        return tlg_nonce_FPD_check_and_mark_expiring_nonce;
+    }
+    if op == 2 {
+        return tlg_nonce_FPD_get_nonce;
+    }
+    return 255;
+}
 // ---- end of node bindings ----

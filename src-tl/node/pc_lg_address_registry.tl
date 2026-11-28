@@ -646,4 +646,88 @@ fn tlg_address_registry_log_register_virtual_master(a: u64) -> u64 {
     w_to_be(t, 64, a);
     return np_emit(tlg_address_registry_acct(), 3, t, t + 128, 0);
 }
+
+// ---- footprints (gen0, docs/HILLCLIMB.md 3.1): each op's depth-0 storage
+// keys, an entry of 128 bytes at out: the slot (32 bytes, zero unless sl),
+// the account (20), flags (a u64 at 56: class 1 read, 2 additive, 3 exact;
+// 4 and 32 a require's lower and upper window on it; 8 written; 16 through
+// a host; 64 and 128 an address key; each key's parameter + 1 at bits 8
+// and 16; the binding's word id from bit 32) and the key words
+// (big-endian, at 64 and 96). tlg_address_registry_FPD_OP: the
+// depth (0 every key; d keys after d reads are left out; 255 no fixed depth).
+// Ops of one footprint share the first one's tlg_address_registry_fp_OP; one with none has none.
+@span(out, 128, c20, 20, k0, 32, k1, 32) fn tlg_address_registry_fpk(out: u64, c20: u64, sl: u64, s: u64, k0: u64, k1: u64, f: u64) -> u64 {
+    w_to_be(out, 64, k0);
+    w_to_be(out, 96, k1);
+    hd_zero(out, 32);
+    hd_copy(out + 32, c20, 20);
+    hd_zero(out + 52, 4);
+    store64(out + 56, f);
+    if sl != 0 {
+        hd_copy(out, tlg_address_registry_slot(s, k0, k1), 32);
+    }
+    return 0;
+}
+
+const tlg_address_registry_FPD_register_virtual_master = 0;
+@span(c20, 20, a, 256, out, 128) fn tlg_address_registry_fp_register_virtual_master(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
+    let w = tlg_address_registry_ws();
+    tlg_address_registry_fpk(out, c20, sl, 0, a + 64, w, 0x5fd31ce40000030b);
+    return 1;
+}
+
+const tlg_address_registry_FPD_get_master = 0;
+@span(c20, 20, a, 256, out, 128) fn tlg_address_registry_fp_get_master(c20: u64, a: u64, out: u64, sl: u64) -> u64 {
+    let w = tlg_address_registry_ws();
+    tlg_address_registry_fpk(out, c20, sl, 0, a, w, 0x5fd31ce400000101);
+    return 1;
+}
+
+const tlg_address_registry_FPD_resolve_recipient = 1;
+
+const tlg_address_registry_FPD_resolve_virtual_address = 1;
+
+const tlg_address_registry_FPD_is_virtual_address = 0;
+
+const tlg_address_registry_FPD_decode_virtual_address = 0;
+
+const tlg_address_registry_FPD_is_implicitly_approved = 0;
+
+const tlg_address_registry_FP_MAX = 1;
+
+// The footprint of op op (ops of one footprint share a function).
+@span(c20, 20, a, 256, out, 128) fn tlg_address_registry_fp(op: u64, c20: u64, a: u64, out: u64, sl: u64) -> u64 {
+    if op == 0 {
+        return tlg_address_registry_fp_register_virtual_master(c20, a, out, sl);
+    }
+    if op == 1 {
+        return tlg_address_registry_fp_get_master(c20, a, out, sl);
+    }
+    return 0;
+}
+
+@total fn tlg_address_registry_fpd(op: u64) -> u64 {
+    if op == 0 {
+        return tlg_address_registry_FPD_register_virtual_master;
+    }
+    if op == 1 {
+        return tlg_address_registry_FPD_get_master;
+    }
+    if op == 2 {
+        return tlg_address_registry_FPD_resolve_recipient;
+    }
+    if op == 3 {
+        return tlg_address_registry_FPD_resolve_virtual_address;
+    }
+    if op == 4 {
+        return tlg_address_registry_FPD_is_virtual_address;
+    }
+    if op == 5 {
+        return tlg_address_registry_FPD_decode_virtual_address;
+    }
+    if op == 6 {
+        return tlg_address_registry_FPD_is_implicitly_approved;
+    }
+    return 255;
+}
 // ---- end of node bindings ----
