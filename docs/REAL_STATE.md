@@ -2127,5 +2127,2364 @@ flock ~/rsb/heavy.lock env DURATION=90 TPS=50000 GROUP=bp2-<tag> \
   sh scripts/storage/run.sh bloat1gf load tempolang@mem    # or reth
 ```
 
-- **L includes 1.86x B's cold rate** (medians
-[stdout cut after its first 131072 bytes: the command printed 269932 bytes in all, stdout and stderr together, and /tmp/nanocode/local/tasks/b3mmprlr1.output holds them]
+- **L includes 1.86x B's cold rate** (medians) and every L run the same
+  ~2.0M transactions in ~240 blocks: it is bound by its own view, not the
+  host's load, where B moved 9.7k-15.2k with it. Rust tempo includes 1.55x
+  L's. The process tree's PSS peaked at 21.6 GB in L's run (s5 r0) for
+  2.0M transactions, against 21.0 GB for B's 1.0M (s3).
+
+Where L's view goes (s5, P lines, means over blocks with transactions;
+B's from s3 for comparison):
+
+| Per block | B | L |
+|---|---|---|
+| Transactions (fitted cap) | 4,674 (10,846) | 8,318 (11,610) |
+| Build (b=) | 169 ms | 240 ms (28.9 us/tx) |
+| execution (x=) | 106 ms | 183 ms (22.0 us/tx) |
+| state root (root_us) | 31 ms | 49 ms (5.9 us/tx) |
+| classification (cls_us) | 44 ms | 20 ms (2.4 us/tx) |
+| seal (seal_us) | 8 ms | 14 ms (1.7 us/tx) |
+| cadence wait (pace_ms) | 225 ms | 85 ms |
+| block p50 | 428-444 ms | 339-340 ms (40.8 us/tx) |
+
+- The view is ~340 ms for ~8,300 transfers: the build 240 ms, the cadence
+  wait 85 ms, and finalization, consensus and intake the rest.
+- A main-thread profile of the same build with the cadence change below
+  (`perf record -p` 30 s into the cold phase, cpu-clock at 4 kHz, symbols
+  from `tlc build0 syms`; 23,725 tx/s in that run): the thread on CPU 97%
+  of the window; node_propose 82% (execution 60, of it the expiring-nonce
+  check 11.2 and the TIP-20 transfer 7.2; the state root 14.6; pr_classify
+  13.4, of it decoding the single transaction 10.7); finalization 11.6;
+  generated code (keccak) 17.4% of all samples. Nothing of the build runs
+  off this thread on a lone validator (par blocks/rep/run 0/0/0).
+- **The cadence change** (build at once while the pool holds what a build
+  fits; docs/PERF.md, not landed): one run, s4, 23,576 tx/s, its blocks
+  alternating ~2,500 (built at once) and ~10,000 (after a wait), pace_ms 46.
+  One run each is not a claim.
+- **Speculative builds on the warm workers** (the forked child a validator
+  with a mempool file already uses, enabled for one fed only by its RPC;
+  branch wip/build-path-spec): one run, 7,723 tx/s. Every transaction was
+  replayed from a worker record (par rep 718,815, run 0) but execution
+  took 63 us a transaction against 22 on the thread, so the fitted cap fell
+  to ~4,600: the child is forked per block from a 13 GB process and copies
+  what it writes. Not landed.
+
+Next (ranked by the profile):
+
+- Execution off the serial thread: 22 us of the 28.9 us build. The warm
+  workers as built lose (above); a persistent builder process with its own
+  view (the reader epochs of DISK_NODE.md 6.1) instead of a per-block fork.
+- Keccak, 17% of the thread: mapping slots (expiring-nonce ring, TIP-20
+  balances) and each 0x76 transfer's replay hash, computed in
+  classification and again in execution.
+- Classification of 0x76 transactions on the recovery workers (rcw_cls
+  classifies only other types): 13% of the thread.
+- The cadence wait (85 ms of a 340 ms view) and finalization (12%): build
+  block N+1 while N finalizes.
+
+### The split mempool with warm entries (2026-11-24)
+
+Same method, bundle cdc646fe (the four commits, before the default
+change), session in3: W32 (`TL_RPCW=32`) and S32W (`TL_RPCW=32
+TL_SPLITVAL=1`, warm entries on), N=3, alternating order. Load averages at
+start: W32 1.90, 13.18, 10.09; S32W 3.96, 5.97, 8.85.
+
+| Arm | Cold tx/s | Warm tx/s | Cold p50 / p99 | Warm p99 | cgroup peak | CPU |
+|---|---|---|---|---|---|---|
+| **W32** | **1,967 [1,949-2,024]** | **2,331 [2,242-2,436]** | 442 / 1,301 ms | 1,137 ms | 14.2 GB | 161 s |
+| S32W | 1,821 [1,700-1,852] | 2,052 [1,923-2,115] | 676 / 1,329 ms | 1,307 ms | 18.5 GB | 242 s |
+
+- S32W - W32, paired: cold -172 / -249 / -146 (mean -189, [-321, -56]),
+  warm -191 / -320 / -407 (mean -306 [-577, -35]). The split loses with
+  warm entries too, so TL_SPLITVAL stays off over a disk store and 32 front
+  workers on the validator thread are the default.
+- The entries work: each S32W run took 656k-690k of them and answered
+  359k-363k of the validator's misses (none too new for its view). But
+  execution per transaction did not move: 220-232 us (S32W) against
+  216-222 without entries (in2), 172-176 for W32. So the build did not slow
+  down for want of records in the validator's tables.
+- Where the split's validator thread goes instead: perf of the main thread
+  (`perf record -F 499 -g -t`, 40 s from the cold phase's first block of 100
+  transactions or more, bloat1gf, 60 s phases, one run each; load averages
+  5.61 and 9.43 at start; symbols from `tlc build0 syms` of the bundle's
+  exact source, scripts/prof.sh report). State roots (`eng_compute0`) are
+  61.9% of its samples in S32W against 45.8% in W32: the block's root
+  (`st_persist_root`) 39.8% against 34.2%, and a second root at
+  finalization (`sdk_final` restaging a batch that a block built before its
+  parent finalized dropped, DISK_NODE.md §4.1) about 22% against 11.5%.
+  Execution (`imp_execute`) is 46.3% against 42.0%, `kv_commit` 19.2%. With
+  admission gone the thread builds bigger blocks back to back (1,430-1,480
+  transactions against 1,050-1,080), more of them before their parent
+  finalized, and roots them twice; that, not the reads, takes what
+  admission gave back.
+- So on v1 admission off the thread needs one root per block first (v2,
+  DISK_NODE.md §4.1). The pieces stay in the tree behind `TL_SPLITVAL=1`:
+  the forked reader, the warm entries and their check build.
+
+## Disk2 page decode by words and a verified-page cache (2026-11-24)
+
+store/pages.tl and store/v2.tl at 7b6f8c80 (measured as 7d9b0d34 plus the
+two files, before M2's forked merger b1dd9c68 and M3's root-ahead
+42fb1cea landed under it). A bloat10gf load profile of main's disk2 (main
+72373318, `TL_V2_ROOTW=4`, perf 30 s of the cold phase, symbols from
+`tlc build0 syms`) showed the read path is not what limits it: the
+validator thread was 85-98% on-CPU through the phases (2-15% off-CPU, the
+most in the cold phase's first ~25 s), cold and warm rates were alike
+(1,496 / 1,410 tx/s), and what it spent on CPU was mostly roots: v2_root
+work 67%, of it M2's delta-layer lookups in root planning 29%. In
+store/v2.tl and store/pages.tl it spent 11.2% decoding whole pages
+(byte-wise zeroing and copies, five 32-byte copies per entry through
+scratch buffers, a second checksum of a page v2_pget had checked) and
+3.3% in v2_pget (pread and checksum). The change decodes by words straight
+into the records, checks a page's checksum once, and keeps each process's
+last 8,192 verified pages, tagged with the page id and the checksum its
+parent names (a hit is the check a device read makes; an open empties it).
+
+- dev-georgios, the method above (`CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+  bloat10gf, txgen `tip20` at 50,000 tx/s offered, 90 s cold then warm,
+  1,000 senders a phase), every run under `flock ~/rsb/heavy.lock`. A is
+  main 7d9b0d34's disk2 bundle (4 root workers), B the same with this
+  change; both open the M1 bloat10gf v2 datadir (copied per run). Rounds
+  rotated: Rust, A, B / A, B, Rust / B, Rust, A. Load averages (1 min) at
+  the start: Rust 4.1, 3.1, 2.4; A 12.9, 7.6, 10.9; B 10.0, 6.6, 8.6.
+
+```
+export SD=~/rsb/sd TL_FRONT_DISK2=<A or B bundle> TL_DATADIR_V1=1 CPUS=0-7 MEM_CAP=24G COLD=1 SB_CG_ROOT=... UV_OFFLINE=1
+flock ~/rsb/heavy.lock env DURATION=90 TPS=50000 READY_TIMEOUT=1800 \
+  sh scripts/storage/run.sh bloat10gf load tempolang@disk2      # and reth; 3 rounds rotated
+```
+
+| Metric | Rust tempo | disk2 A (main 7d9b0d34) | **disk2 B (+ this change)** |
+|---|---|---|---|
+| **Load, cold: tx/s** | 33,273 [31,937-33,998] | 1,479 [1,443-1,494] | **1,797 [1,659-1,810]** (+21.5%) |
+| **Load, warm: tx/s** | 33,272 [33,019-34,510] | 1,555 [1,528-1,558] | **1,723 [1,702-1,744]** (+10.8%) |
+| Cold block p50 | 312 ms | 505 ms | 446 ms |
+| Warm block p50 | 316 ms | 494 ms | 477 ms |
+| Device read per cold transaction | 768 B | 11.0 KB | 9.0 KB |
+| Node CPU, both phases | 1,277 s | 344 s | 338 s |
+| Peak RSS under load | 0.35 GB | 17.4 GB | 18.8 GB |
+
+- The ranges do not overlap in either phase. The cold gain is larger
+  than the per-block bench suggested (root 3-4% and commit 10-14% faster
+  on a hosted Hand): with up to three roots of one state per block, the
+  root workers and the parent read the same bucket pages again, and those
+  reads now come from the cache instead of pread and a checksum.
+- That share of the gain shrinks as M2's one root per block lands; the
+  decode by words does not depend on it.
+- Peak RSS is A's 17.4 GB (M1 measured 4.48 GB at d4dfb20a: the root
+  workers' and delta layers' memory since) plus 1.3 GB for B; the 24G
+  cap held, no OOM kill.
+
+## M3 roots: more root workers (2026-11-23)
+
+The disk2 node at `TL_V2_ROOTW=4`, `6` and `8` against Rust tempo on the
+REAL_STATE.md method: dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`,
+`COLD=1`, txgen `tip20` at 50,000 tx/s offered, 90 s cold then 90 s
+warm, N=3 rounds with the four arms rotated, each run under
+`flock ~/rsb/heavy.lock`. Bundle `~/rsb/m3/tl-disk2`
+(0.1.0-tempolang+3dda87e6ec40: main 3dda87e6, M2's WAL and delta layers
+in, no root-ahead). Load averages (1 min) at the start: Rust 6.36, 7.50,
+12.83; R=4 5.81, 2.12, 12.49; R=6 5.49, 12.96, 9.60; R=8 7.22, 7.41, 3.49.
+
+```
+~/rsb/m3/loads2.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/load.sh s2-r<n>-<arm> <impl> [TL_V2_ROOTW=n]
+```
+
+Medians [min-max] of the three runs:
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx |
+|---|---|---|---|---|---|
+| Rust tempo | 34,277 [34,183-35,101] | 33,803 [33,438-33,871] | 310 / 932 | 312 / 881 | 521 / 202 |
+| disk2, R=4 | 1,463 [1,434-1,478] | 1,573 [1,385-1,574] | 523 / 3,414 | 506 / 3,535 | 10,766 / 741 |
+| disk2, R=6 | 1,675 [1,648-1,822] | 1,777 [1,735-1,831] | 470 / 3,378 | 447 / 3,185 | 8,537 / 1,604 |
+| disk2, R=8 | 1,811 [1,782-1,861] | 1,897 [1,870-1,977] | 438 / 3,296 | 474 / 3,334 | 8,157 / 1,639 |
+
+- R=8 beats R=4 in both phases with ranges apart (+24% cold, +21% warm);
+  R=6 sits between them and overlaps R=8 cold. `V2R_DEF` goes to 8. Still
+  5.3% of Rust's cold rate.
+- Block p99 is 3.0-3.6 s in every disk2 arm here, against 1.1-1.5 s at
+  59c24b41 ("M3 roots: disk2 load with root workers"). This bundle adds
+  M2's WAL, delta layers and in-process merge every 32 blocks
+  (c91ed8ac); this section does not attribute the tail.
+
+## M3 roots: root-ahead (2026-11-23)
+
+Root-ahead (DISK_NODE.md 4.3) on the same method and dataset, N=3 rounds
+with four arms rotated: Rust tempo; disk2 at R=4 with `TL_V2_AHEAD=0`;
+R=4 with root-ahead; R=8 with root-ahead. Bundle `~/rsb/m3/tl-disk2-ah`
+(0.1.0-tempolang+42fb1ceaaea4: main 42fb1cea). Load averages (1 min) at
+the start: Rust 10.40, 2.27, 7.55; R=4 off 5.76, 4.73, 9.08; R=4 ahead
+10.95, 8.13, 15.19; R=8 ahead 3.73, 11.60, 9.48.
+
+```
+~/rsb/m3/loads3.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/load.sh s3-r<n>-<arm> <impl> TL_FRONT_DISK2=~/rsb/m3/tl-disk2-ah [TL_V2_ROOTW=n TL_V2_AHEAD=0|1]
+```
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx |
+|---|---|---|---|---|---|
+| Rust tempo | 34,023 [33,801-34,142] | 33,745 [33,728-33,926] | 310 / 981 | 314 / 887 | 506 / 156 |
+| disk2, R=4, ahead off | 1,535 [1,534-1,536] | 1,628 [1,596-1,639] | 444 / 3,493 | 448 / 3,387 | 12,209 / 544 |
+| disk2, R=4, root-ahead | 2,158 [2,155-2,230] | 2,199 [2,166-2,239] | 410 / 3,546 | 415 / 3,581 | 7,157 / 2,193 |
+| disk2, R=8, root-ahead | 2,303 [2,299-2,329] | 2,325 [2,241-2,377] | 419 / 3,187 | 421 / 3,197 | 7,255 / 529 |
+
+- Root-ahead wins both phases at R=4, with ranges apart: +41% cold and
+  +35% warm over the same bundle with it off. With R=8 the disk2 node
+  does 2,303 cold and 2,325 warm tx/s, 6.8% and 6.9% of Rust's.
+- R=8 beats R=4 with root-ahead too, cold clearly (2,299-2,329 against
+  2,155-2,230) and warm by a hair (2,241 against 2,239 at the edges).
+- Block p99 stays at 3.1-3.6 s with root-ahead: it shortens the typical
+  block (p50 444 to 410-419 ms) but not the tail.
+
+## Disk2 slot misses from the pages alone: +6.8% before M2's layer union, neutral after (2026-11-24, not landed)
+
+A bloat10gf load profile of main a5347af1's disk2 (one run, 2,156 cold /
+2,094 warm tx/s, validator thread 90-99% on-CPU) put execution at 16.5%
+of the thread, 12.9% under the expiring-nonce precompile: the ring's new
+slots and new holders miss the record tables on nearly every transfer,
+and v2_slot searched every delta layer before the pages (8.1% of the
+thread). Since the tables never free a record, a key they never saw is in
+no layer the owner process finalized itself, so the change read such
+slots from the pages alone (in the owner process, and only when no layer
+was replayed from the WAL at open; a check build compared every such read
+with the layered one and caught a skip let past replayed layers).
+
+Same method as above (dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+bloat10gf, 90 s cold then warm, every run under `flock ~/rsb/heavy.lock`,
+three rounds rotated: Rust, A, B / A, B, Rust / B, Rust, A):
+
+| Base | Rust cold / warm | A cold / warm | B (+ the change) cold / warm |
+|---|---|---|---|
+| main 226e03ba (per-layer bisect) | 34,386 [33,856-34,611] / 33,614 [33,011-34,174] | 1,104 [1,087-1,117] / 1,129 [1,019-1,129] | 1,179 [1,155-1,193] / 1,157 [1,155-1,174] |
+| main 3c591329 (28a74c6a's layer union) | 32,861 [32,190-35,363] / 33,380 [33,117-35,088] | 1,942 [1,935-1,988] / 1,939 [1,906-1,959] | 1,963 [1,948-2,020] / 1,886 [1,842-2,031] |
+
+- On 226e03ba B won both phases with no overlap (cold +6.8%). Before it
+  landed, M2's 28a74c6a replaced the per-layer search with one lookup in
+  a union of the live layers, which removes most of what the change
+  skipped: on 3c591329 the ranges overlap in both phases (cold +1.1%,
+  warm -2.7% at the medians), so it was not landed.
+- 226e03ba is also where main's disk2 fell to ~1,100 tx/s (from 2,156 at
+  a5347af1; M2's 49105d0e, their own smoke run 1,044); 3c591329 is back
+  near 1,940.
+- Load averages (1 min) at the start: 226e03ba rounds Rust 6.7, 7.9, 8.8;
+  A 5.4, 8.2, 3.4; B 2.8, 10.7, 4.7. 3c591329 rounds Rust 3.5, 6.3, 8.1;
+  A 10.2, 8.8, 8.0; B 11.8, 8.9, 12.2.
+
+## M3 roots: the block p99 was the in-process merge (2026-11-24)
+
+The 3.1-3.6 s block p99 in every disk2 arm of "M3 roots: more root workers"
+and "M3 roots: root-ahead" was M2's merge on the block path (c91ed8ac).
+In the R=8 root-ahead run of round 3 at 42fb1cea, the block interval was
+2,332 ms on average at height 4 mod 32 and 238-692 ms at every other
+residue. The six slowest blocks, 2.6-3.3 s, were all at 4 mod 32 (one at
+3 mod 32). On those blocks root_us (3-25 ms), merge_us and seal_us were
+normal: the time went in the finalize that merged 32 layers in-process.
+M2's b1dd9c68 forks the merge into a child and adopts its superblock at a
+later block; current main carries it.
+
+The same method on main 3c591329 (forked merger, R=8 by default,
+root-ahead on by default; also 49105d0e one root per block, 28a74c6a
+layer lookups, dcaaef31 a WAL per datadir, 7cfdd032 a 400 ms cadence):
+dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`, txgen
+`tip20` at 50,000 tx/s offered, 90 s cold then 90 s warm, N=3 rounds of
+three rotated arms under `flock ~/rsb/heavy.lock`. Bundle
+`~/rsb/m3/tl-disk2-main` (0.1.0-tempolang+3c591329ebb3). Load averages
+(1 min) at the start: Rust 16.23, 11.10, 4.01; disk2 5.99, 2.73, 9.19;
+disk2 with `TL_V2_AHEAD=0` 3.85, 11.50, 6.11.
+
+```
+~/rsb/m3/loads4.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/load.sh s4-r<n>-<arm> <impl> TL_FRONT_DISK2=~/rsb/m3/tl-disk2-main [TL_V2_AHEAD=0]
+python3 ~/rsb/m3/gaps.py <node log>   # block-interval percentiles and the mean interval by height mod 32
+```
+
+Medians [min-max] of the three runs:
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx |
+|---|---|---|---|---|---|
+| Rust tempo | 34,567 [33,847-35,080] | 32,889 [31,035-34,876] | 311 / 1,011 | 315 / 962 | 613 / 250 |
+| disk2, defaults | 1,938 [1,874-1,981] | 1,991 [1,907-1,997] | 346 / 830 [802-848] | 351 / 878 [839-1,002] | 8,761 / 2,191 |
+| disk2, root-ahead off | 1,851 [1,825-1,886] | 1,852 [1,822-1,919] | 336 / 904 [829-916] | 349 / 868 [822-921] | 8,763 / 469 |
+
+- The p99 fell from 3.1-3.6 s to 0.80-1.0 s, at or under Rust's 0.85-1.19 s.
+  None of the six disk2 runs has a 32-block pattern: the slowest block
+  interval per run is 836-1,164 ms.
+- disk2 does 5.6% of Rust's cold rate and 6.1% of its warm. That is below
+  the 2,303 of 42fb1cea's R=8 arm, on a bundle that differs in the six
+  commits above (v2-core reported a regression from 49105d0e); this
+  section does not attribute it.
+- These numbers are main 3c591329. It has dbc08aea (root-ahead only
+  inside a block) but not M2's later e9c534ab (a root kept between blocks
+  only when nothing is kept), 709e99f9 (records a kept finalization made
+  committed are unlisted), 37f83d09 or 7eb4673d. M2 reported 4,297 cold
+  and 4,336 warm tx/s at its 95422505 against Rust tempo's 34,620 and
+  34,091, in one 30 s smoke round, not N=3; that commit is not on main as
+  of cf7702ef.
+- Root-ahead still leads at main, by 4.7% cold and 7.5% warm on the
+  medians, but the ranges overlap in both phases (at 42fb1cea it led by
+  41% with ranges apart). It stays on.
+- One off-arm run read 74 KB per cold transaction against 8.0-8.8 KB in
+  the others; the median above excludes nothing.
+
+## 100 GiB: bloat100gf import and datadir on a box (2026-11-24)
+
+The 100 GiB stage of docs/DISK_NODE.md (§9, step 7): bloat100gf imported by
+Rust tempo and the disk2 node on one box, with the method above (`CPUS=0-7`,
+`MEM_CAP=24G`, `COLD=1`). The import and the datadir are measured; the load
+is not (below). Thread:
+https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+- Box: boxctl m4-metal-large in FRA2 (pyramid-prd-s100t-f9e4), AMD EPYC
+  9254 (24 cores, 48 CPUs), 377 GiB RAM, Ubuntu 24.04.5, kernel 7.0.0-43;
+  the data on an ext4 RAID0 of two Samsung MZQL23T8HCLS (PM9A3, 3.84 TB)
+  NVMe disks. One box only, so the arms ran one after the other, not
+  interleaved: Rust first, then disk2 twice. Load averages (1 min) at the
+  start: Rust 7.36; disk2 4.45 and 0.05.
+- Dataset: `SIZE_MIB=102400 BLOAT_BALANCE=16777215 setup.sh bloat100gf`,
+  generated on the box in 56 s: a 107.76 GB dump of 1,683,721,596 entries
+  (6,401 dump blocks), 1,683,721,732 slots with the genesis.
+- Rust tempo: the release `tempo-reth` 1.19.0. disk2: bundle
+  0.1.0-tempolang+f37241d5e74f, main 709e99f9 plus the import index fix
+  (60975970 on main: the same change).
+
+```
+# on the box, as root, from a tempolang checkout (scripts/storage/stage100.sh)
+DATA_DEVS="/dev/nvme2n1 /dev/nvme3n1" BIN_FROM=<tempo-reth, tempo-xtask, txgen-tempo, bench> \
+  GROUP=s100 sh scripts/storage/stage100.sh all reth tempolang@disk2
+# what ran: prep, data, then import+disk for each impl (run.sh bloat100gf "import disk" <impl>)
+```
+
+| Metric | Rust tempo | **disk2** (N=2) |
+|---|---|---|
+| **Import wall time** | **> 3,131 s: stopped unfinished** | **1,235 s [1,233-1,237]** |
+| Import entries/s | | 1.36M |
+| Import CPU | 6,283 s by the stop | 5,738 s [5,732-5,745] |
+| Import peak RSS (process tree) | 20.8 GB | 7.91 GB |
+| Device bytes written | 692.5 GB by the stop | 239.2 GB (2.22x the dump; the other run 372.9, see below) |
+| **Datadir** | **> 449.0 GB at the stop** | **64.09 GB (38.1 B/slot)** |
+| disk2 startup to ready | | 6.14 s, 1.38 GB read |
+
+- **Both targets are met at 100 GiB**: disk2 imports in under 40% of the
+  time Rust had spent when it was stopped, and its datadir is under a
+  seventh of what Rust had written by then. 38.1 B per slot is the 10 GiB
+  figure (39.8): the layout scales.
+- **Rust's import did not finish inside the box's 2 h.** It collected the
+  dump's 6,401 blocks in 24.7 min, wrote its changesets and hashed storage by 37.6 min, then hashed
+  accounts and storage history; history was at 40% at 49.3 min, gaining
+  10% every ~6.1 min, and the state root had not started when it was
+  stopped (SIGTERM) at 52.2 min to leave the box's last hour to disk2. At
+  that pace history alone ends near 86 min (est.), and at 10 GiB the root
+  was 122 s of 529. The datadir and write figures are at the stop, so
+  they are lower bounds. import.sh recorded `ok=1` for that run because
+  the tool exited 0 on SIGTERM; it was not a finished import.
+- **The first disk2 import halted at 100 GiB** (exit 107, `V2I_HALT + 12`,
+  after 165 s, at main 709e99f9): store/v2_import.tl's page index room,
+  V2I_IXCAP, held 33.5M entries and bloat100gf needs ~52.7M (one per 32
+  records plus one per owner run). 60975970 raises it to 2^27; the buffer
+  is MAP_NORESERVE, so only the written entries take memory.
+- **disk2's import ends in one serial process.** For its last minutes one
+  process ran at 100% CPU while the eight workers waited, reading ~167
+  MB/s, with the cgroup at the 24 GiB cap. A 10 s perf sample of it
+  (symbols from a byte-identical build of the tool, sha256 608accf9...):
+  pf_r32 25%, ct_keccak_f 17% (scalar keccak), v2_hp 16%, v2i_sep 8%,
+  v2i_tries 7%, rlp_copy 7%, v2i_ecmp 5%, v2i_sort 4%: the per-owner trie
+  and summary pass. It is the next import cost to take off one core.
+- Device writes: the second disk2 run wrote 239.2 GB to md, the first 372.9
+  GB. The first ran right after Rust's import was stopped, so it likely
+  carries the write-back of Rust's datadir; its process tree wrote 477.6 GB
+  either time (the spool, most of it deleted before it reached the disks).
+- Startup RSS reads 59.9 GB summed over the node's process tree, which
+  counts each shared mapping once per process; the cgroup's peak was 2.97
+  GB.
+- **The load is not measured.** txgen's setup pipeline (tempo's
+  contrib/bench/txgen/helpers.nu: `ulimit -Sn unlimited && ...`) exited 1
+  in both phases on the box (`ulimit: open files: cannot modify limit:
+  Invalid argument`), with the box's nu 0.117.0 and again with nu
+  0.108.0. The node was up and took no transactions. The same pipeline
+  runs on dev-georgios; why it differs on the box (it ran as root under
+  sudo, hard nofile 524,288) is not established. So no 100 GiB load
+  profile exists, and ur_get_batch stays unwired (the condition was read
+  waits on the validator thread in such a profile). The profile the script
+  took was of the idle node: 93.8% of samples asleep in poll.
+- **A disk2 load after a startup fails**: the startup axis runs the node on
+  the imported datadir, and a load on a copy of it then exits with
+  `disk state ahead of the block store` (sx_validator fail 64), on
+  bloat1gf (dev-georgios, at 709e99f9) and on bloat100gf. stage100.sh runs
+  import and disk, then the load, then startup.
+- The script was smoke-tested end to end on dev-georgios with bloat1gf
+  (`DATA_DEVS=none`, 20 s phases, under `flock ~/rsb/heavy.lock`). That
+  is a Hand, so its numbers are not results.
+
+Next: the load on a box with txgen's open-files limit fixed. Start Rust's
+import at the box's creation, since at ~1.5 h (est.) it leaves little of
+the box's 2 h.
+
+## M2: forked merger, one root per block, layer union: disk2 load (2026-11-24)
+
+The disk2 node (`STATE_FILES=disk2`) at each M2 step against Rust tempo,
+on the method above: dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`,
+`COLD=1`, txgen `tip20` at 50,000 tx/s offered, 90 s cold then 90 s warm,
+N=3 rounds (Rust and disk2 rotated within each plan), each run under
+`flock ~/rsb/heavy.lock`. The host was shared: other agents' runs queued
+on the same lock, a nanocode-sim workload and a nanofactory node pinned to
+CPUs 0-15. Load averages (1 min) at the start of the disk2 runs: b
+5.1-9.7, c 3.1-11.7, f 3.4-13.6, h 1.5-11.9, s0 7.3-10.0, s1 3.8-8.4, t
+6.4-18.0. Results: `~/rsb/sd/results/m2-<arm>-load-r{1,2,3}.jsonl`.
+Thread: https://pyramid.tehq.net/threads/df08c461-3e36-47b2-849a-da972efefc90
+
+```
+flock ~/rsb/heavy.lock ~/rsb/m2/run.sh load <impl> <arm>-load-r<n> [TL_SPLITVAL=0|1]
+# run.sh: DURATION=90 TPS=50000 GROUP=m2-<tag> sh scripts/storage/run.sh bloat10gf load <impl>
+```
+
+The arms:
+
+- **b** b1dd9c68: the forked merger, adopted at later blocks; reader epochs.
+- **c** 49105d0e: plus one root per block (kept roots). N=2.
+- **f** dbc08aea: c plus root-ahead only inside a block.
+- **h** 95422505: f plus e9c534ab (a root between blocks kept only when
+  nothing is kept) and 709e99f9 (the lists pruned after a kept
+  finalization), before main's 3c591329 (eight root workers) and 7cfdd032
+  (a 400 ms cadence).
+- **s0, s1** 7eb4673d: main with those, 37f83d09 (the layer union rebuilt
+  once after pops) and forked readers for disk2; `TL_SPLITVAL=0` and `=1`.
+- **t** 8b513026: 7eb4673d plus root-ahead notes only the slots listed
+  since its last pass (also 0bb9f5dd, a gen0 change, and a docs commit).
+  `TL_SPLITVAL=0`.
+
+Medians [min-max]:
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx | Peak RSS GiB |
+|---|---|---|---|---|---|---|
+| Rust tempo (h's rounds) | 33,936 [33,403-34,620] | 33,300 [32,287-34,091] | 311 / 1,053 | 316 / 998 | 542 / 141 | 0.3 |
+| b | 2,012 [2,010-2,033] | 1,954 [1,769-1,973] | 430 / 734 | 433 / 709 | 8,136 / 2,809 | 16.2 |
+| c (N=2) | 1,130 [1,104-1,155] | 1,141 [1,140-1,142] | 455 / 786 | 451 / 818 | 13,692 / 2,678 | 17.4 |
+| f | 1,843 [1,813-1,874] | 1,843 [1,760-1,958] | 399 / 1,108 | 407 / 1,063 | 15,333 / 930 | 17.4 |
+| h | 4,253 [3,842-4,297] | 4,293 [4,270-4,336] | 371 / 566 | 368 / 570 | 4,380 / 943 | 17.4 |
+| s0 | 4,282 [4,117-4,351] | 4,462 [4,432-4,468] | 298 / 453 | 290 / 454 | 5,212 / 117 | 19.2 |
+| s1 | 5,403 [5,389-5,465] | 5,362 [5,088-5,416] | 398 / 554 | 402 / 552 | 2,688 / 2,058 | 20.3 |
+| t | 4,739 [4,623-4,774] | 4,757 [4,664-4,923] | 311 / 426 | 316 / 421 | 3,434 / 525 | 19.2 |
+
+Rust in the other plans: b 34,416 / 33,796, c 33,595 / 33,605 (N=2), f
+33,658 / 33,755 cold / warm; s and t had no Rust arm. Against the earlier
+rows: M3 R=4 1,454 / 1,522, a5347af1 2,156 / 2,094 (v2-core's
+v2c-diag-m5a).
+
+- **49105d0e halved disk2** (2,012 to 1,130 cold). perf over 30 s of c's
+  cold phase (~/rsb/m2/prof on dev-georgios: c.rep against a5347af1's
+  a.rep): once a sealed block's batch was kept the lists started empty, so
+  the proposer's rewind after sealing (vt_rewind, ovl_home, sf_unapply)
+  listed every record again, and root-ahead planned that home state every
+  256 slots: ovl_home 0.03% to 22.3% of samples, pr_seal 0.3% to 23.0%.
+  dbc08aea (f) runs root-ahead only inside a block. Uprobe counts over 30 s
+  of f then showed half the finalizations falling back from the kept
+  layer: 21 of 65 failed the layer check (a root between blocks was kept
+  over the kept layers, 49 per 65 blocks; fixed by e9c534ab), and then 25 of
+  52 failed the slot check (records the finalized layer made committed
+  stayed listed; fixed by 709e99f9). Together h is 2.3x f cold.
+- **TL_SPLITVAL=1 wins on disk2**: s1 over s0 is +26% cold and +20% warm,
+  ranges apart (5,389-5,465 against 4,117-4,351; 5,088-5,416 against
+  4,432-4,468). Admission was 14.5% of the main thread (build-path's
+  profile at 709e99f9). Its blocks are larger: p50 398 ms against 298. A
+  disk2 bundle's launcher (scripts/harness/tempo) now sets it unless the
+  environment does; the binary's default is unchanged.
+- **t wins over s0**: +11% cold, +7% warm, ranges apart (4,623-4,774
+  against 4,117-4,351; 4,664-4,923 against 4,432-4,468), block p99 426 ms
+  against 453. Not landed: main has daee73f5 (thread
+  https://pyramid.tehq.net/threads/d73efb6b-f055-45c5-891b-ff76076feff7),
+  the same pass that also notes slots written again since their note, with
+  a fix for root-ahead rounds filling the workers' sockets. Neither is
+  measured here with TL_SPLITVAL=1.
+- disk2 is now at 16% of Rust's cold rate (s1). Cold reads are 2.7-5.2
+  KB a transaction against Rust's 0.5 KB, and the RSS is 19-20 GiB against
+  0.3.
+- Smokes (one 30 s run each, not results): c91ed8ac 435 / 475, b 1,914 /
+  2,275, c 1,044 / 1,198, f 1,819 / 1,918, 9ebcf251 2,035 / 1,760, h 4,208
+  cold. In h's smoke the node exited on its own 13 s into the warm phase,
+  with no message and its status lost; none of the 12 later disk2 load runs
+  repeated it.
+
+Next: TL_SPLITVAL=1 with t measured together; shared-memory delta layers
+(DISK_NODE.md 9.5) for the deferred sealer; the WAL's fdatasync on the
+syncer.
+
+## Disk2 page reads by word loads, mpt.tl ahead of the store: +27% (2026-11-24)
+
+A bloat10gf load profile of main 70ab9389's disk2 validator thread (one
+run, 4,396 cold / 4,388 warm tx/s, `TL_PERFMAP=1` for the generated
+code) had 21% of the thread in four span accessors: `pf_r32` 9.6% self,
+`mpt_sl` 6.5%, `pf_r64` 3.2% and `pf_cmp` 1.9%. They are called from
+every hot store path (the kept layers' `sd2k_find`, the delta union,
+root-ahead's `v2r_ah_plan`, the index). `pf_r32` assembled 4 bytes and
+`pf_r64` called it twice; `mpt_sl` (a bounds check and an add) was never
+inlined because store/mpt.tl linked after the state files, and tl0c
+inlines a function only into callers after it (533 call sites).
+
+- store/pages.tl: `pf_r64` is one `load64`, `pf_w64` one `store64`,
+  `pf_r32` one masked `load64` when 8 bytes from i are inside the span,
+  `pf_cmp` skips equal leading words with word loads. Same results and the
+  same halts (checked: tl0 check0, 0 violations on pf_test's files).
+- src-tl/node/sources.sh: in `STATE_FILES=disk2` builds store/mpt.tl links
+  ahead of the state files, so `mpt_sl` and `mpt_slw` inline everywhere in
+  the store (0 calls left). Other builds keep their order: the
+  `STATE_FILES=full` validator and follower are sha256-identical.
+
+Method as above: dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+bloat10gf, txgen `tip20` at 50,000 tx/s offered, 90 s cold then warm,
+every run under `flock ~/rsb/heavy.lock`, three rounds rotated (A, B,
+Rust / B, Rust, A / Rust, A, B). A is main 70ab9389
+(0.1.0-tempolang+70ab93894727), B the same plus the change.
+
+| Arm | cold tx/s | warm tx/s | cold block p99 |
+|---|---|---|---|
+| Rust tempo | 34,000 [33,338-34,243] | 33,536 [32,958-33,671] | 994 ms |
+| disk2 A (main 70ab9389) | 4,356 [4,336-4,410] | 4,414 [3,872-4,487] | 455 ms |
+| **disk2 B (+ word loads, mpt.tl ahead)** | **5,551 [5,403-5,608]** | **5,627 [5,426-5,647]** | 428 ms |
+
+- B +27.4% cold and +27.5% warm at the medians, with no overlap in either
+  phase. Rust tempo is still 6.1x faster cold.
+- Load averages (1 min) at the start: A 7.64, 12.85, 11.03; B 8.47,
+  8.60, 4.08; Rust 3.74, 12.69, 5.70.
+- The rest of the thread at 70ab9389: root-ahead (`sd2_ahead`) 24%,
+  admission 15% plus 9% secp256k1 recovery, the slot misses' store reads
+  8.5%, `sd2_keep` 10%, `state_root` 8.8%, keccak 6.9%.
+
+```
+~/rsb/v2core/plan7.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/v2core/run-{A,B}.sh load {reth,tempolang@disk2} p7-r<n>-<arm>
+~/rsb/v2core/diag11.sh m0b TL_PERFMAP=1   # the profile: perf -g on 30 s of the cold phase
+```
+
+## 100 GiB: the disk2 load on a box, OOM at 24G (2026-11-24)
+
+The load half of "100 GiB: bloat100gf import and datadir on a box" above, on a second box (the first expired),
+with disk2 at main a34bb9ce (bundle 0.1.0-tempolang+a34bb9ce4a50-dirty:
+the dirty file is scripts/storage/stage100.sh's profile output, which the
+ELF does not include; sx_validator_full sha256 dcbf8a7e...). Thread:
+https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+- Box: boxctl m4-metal-large in FRA2 (pyramid-prd-s100l-f0d3), the same
+  hardware as that section (EPYC 9254, 377 GiB, ext4 RAID0 of two PM9A3 NVMe
+  disks, kernel 7.0.0-43). bloat100gf generated in 57 s. `CPUS=0-7`,
+  `COLD=1`, txgen `tip20` at 50,000 tx/s offered for 90 s cold then warm,
+  1,000 senders a phase. Load averages (1 min) at the start: imports 10.25
+  and 0.31, loads 2.14 (24G) and 1.05 (no cap).
+
+```
+sh scripts/storage/stage100.sh prep; sh scripts/storage/stage100.sh data
+sh scripts/storage/stage100.sh import tempolang@disk2
+sh scripts/storage/stage100.sh load tempolang@disk2              # MEM_CAP=24G, the method
+MEM_CAP= sh scripts/storage/stage100.sh load tempolang@disk2     # after a fresh import: no cap
+```
+
+| Metric | disk2, a34bb9ce |
+|---|---|
+| Import wall time (N=2) | 1,225 s [1,221-1,229] |
+| Datadir | 64.09 GB (38.1 B/slot) |
+| **Load at MEM_CAP=24G** | **OOM-killed in the cold phase, at block 29** |
+| Load without a cap: cold tx/s | 2,646 (246,764 txs in 258 blocks) |
+| Load without a cap: warm tx/s | 2,692 (251,325 txs in 251 blocks) |
+| Cold / warm block p50 / p99 | 344 / 1,220 ms; 356 / 1,264 ms |
+| Cold / warm device read per tx | 5,206 B / 690 B |
+| Load cgroup peak (no cap) | 47.3 GB |
+
+- **At the method's 24 GiB cap the disk2 node does not survive 100 GiB.**
+  The kernel's memcg OOM killer took sx_validator_full with 24.6 GB of
+  anonymous memory (cgroup anon 25.5 GB at the 25,165,824 kB limit). Without a
+  cap the node's cgroup peaked at 47.3 GB. At 10 GiB disk2 runs inside
+  24G, so its resident state grows with the dataset. That is what to fix
+  before 100 GiB can be measured on the method.
+- **No read waits on the validator thread without memory pressure, so
+  ur_get_batch stays unwired.** Uncapped, 30 s of the cold phase sampled
+  every 10 ms: running 88.3%, sleeping 11.5% (poll, the RPC socket), in D
+  0.2%. Its switch-outs: poll 1,691, fsync 784, socket reads 341, and none
+  in pread or a page fault. On CPU (cpu-clock, symbols from a
+  byte-identical build): kernel 10.9%, vgl_vt_node_propose 12.9%, pf_r32
+  10.1% (page decode), rlp_copy 4.0%, mpt_sl 3.7%, the delta-layer union
+  v2lu_slo / v2lu_add 5.3%, RPC JSON rj_b / rj_hex / rj_mem 6.5%, kept-record
+  lookups sd2k_ptr / sd2k_find 3.6%.
+- **At the 24G cap the thread's waits were reclaim, not reads.** In the
+  20 s before the kill, 99.6% of its CPU samples were in the kernel (LRU
+  lock unlocks 33%, page zeroing 9%, shrink_folio_list and evict_folios),
+  and of its 18,037 switch-outs 12,363 were page faults on file-backed
+  pages (filemap_fault, mostly in rlp_copy, ct_fp_mul2 and mpt_sl: the
+  binary's own text and data evicted and read back), 4,138 were memcg
+  charges, and 2 were pread. v2 reads pages with pread, so ur_get_batch
+  would not reach these waits.
+- An arm at MEM_CAP=64G is not reported: the startup axis ran at the same
+  time, on the same port and datadir, and its node took txgen's
+  transactions until it was OOM-killed. The uncapped arm ran alone, on a fresh import.
+- Rust tempo at 100 GiB stays as in that section: import > 3,131 s, unfinished,
+  449 GB written. It cannot be completed on boxctl. keep_alive is at most
+  2 h, which Rust's import (~1.5 h, est.) plus its load does not fit. A
+  datadir cannot move to a second box either: boxes have no shared storage, and
+  copy_files streams through Pyramid, not 450+ GB. It needs a host
+  with ~1.2 TB free (dump 108 GB, datadir > 449 GB, the load's copy as
+  much again) for ~2.5 h: dev-georgios has 89 GB free.
+
+## disk2 memory: the record cache bounded, 100 GiB at MEM_CAP=24G (2026-11-24)
+
+What the disk2 node's memory is, per allocation, and the one structure
+that grew with the dataset. Thread:
+https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+- **Accounting.** The node runs under `strace -f -e trace=mmap,munmap,mremap`
+  (every allocation the node and its forks make, in order and with its
+  size), and scripts/storage/memacct.py reads every node process's smaps
+  every 5 s, splitting merged VMAs by allocation through /proc/PID/pagemap.
+  Each allocation's memory is its Pss summed over the processes: a page a
+  fork shares counts once, a page each process wrote counts in each.
+  Allocations are named by their size and order against the source
+  (`mpt_block` and `st_fmap` sites). `ACCT=1 sh scripts/storage/stage100.sh
+  load tempolang@disk2` does all of it.
+- **Found: state.tl's slot hash table, st_stab.** tl-datadir's L line sized
+  the record tables from the store (slots = entries x 1.25 + 16.8M), so the
+  table is 8 B x pow2(2 x slots): 4 GiB at bloat10gf, 32 GiB at bloat100gf.
+  Its huge pages (MADV_HUGEPAGE) and random probes make it all resident
+  within a minute of load, and the validator and the TL_SPLITVAL mempool
+  process each hold one. That is the 100 GiB OOM above: two 32 GiB tables
+  under a 24 GiB cap. The records themselves (st_sslab, 152 B each) grow
+  only with what the run touches.
+- **Fix: 173c2d18.** For Store Format 3 the L line caps slots at
+  `TL_V2_SLOTS` (default 67,108,864): a 1 GiB table per process. It is in
+  scripts/harness/tl-datadir, which only disk bundles use; the STATE_FILES=full
+  validator and follower are unchanged. Records are still never evicted, so
+  the cap is also how many slot records a run may load before the node
+  halts (exit 95). At bloat10gf's measured rate (the mempool process held
+  4.7M records after 2 x 90 s at 50,000 tx/s offered) that is about 40 min
+  of saturated load (est.). The store-sized table allowed about 150 min at
+  10 GiB (est.), but OOMs at 100 GiB. Eviction (DISK_NODE.md 3.1) is v2-core's,
+  who were told in their thread.
+
+### bloat10gf, before and after (dev-georgios, N=1 each)
+
+The method above (`CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`, txgen `tip20` at
+50,000 tx/s for 90 s cold then warm), main e3c2cf4f with and without the
+cap, serialized under `flock ~/rsb/heavy.lock`. Load averages (1 min) at
+the start: 7.40 and 8.08.
+
+| | before | cap (173c2d18) |
+|---|---|---|
+| Load cgroup peak | 22.69 GB | 16.26 GB |
+| cgroup anon / file / shmem at its peak | 16.8 / 5.5 / 1.67 GB | 10.2 / 5.5 / 1.67 GB |
+| Node Pss, summed over its 46 processes | 14.66 GB | 10.69 GB |
+| st_stab (validator + mempool process) | 8.99 GB (4.29 + 4.29) | 2.44 GB |
+| Cold / warm tx/s | 8,525 / 8,110 | 8,474 / 8,200 |
+
+### bloat100gf at MEM_CAP=24G (a box, N=3)
+
+- Box: boxctl m4-metal-large in FRA2 (pyramid-prd-s100m-bf7f), AMD EPYC 9254,
+  377 GiB, kernel 6.8.0-151; the data on an ext4 RAID0 of two 3.5 TB disks
+  behind a PERC H755N controller (the earlier 100 GiB boxes had two PM9A3
+  NVMe disks and kernel 7.0). Bundle 0.1.0-tempolang+c172a7b04221: the
+  cap on main 6fafb7b4 (173c2d18 is the same change). bloat100gf generated in 112 s,
+  imported in 1,124 s (64.09 GB). Then one load with the accounting, and
+  three without it, each on a fresh copy of the imported datadir. Load
+  averages (1 min) at the start of the three: 0.34, 2.56, 2.91.
+
+```
+sh scripts/storage/stage100.sh prep; sh scripts/storage/stage100.sh data
+sh scripts/storage/stage100.sh import tempolang@disk2
+ACCT=1 sh scripts/storage/stage100.sh load tempolang@disk2           # the accounting run
+PROFILE=0 sh scripts/storage/stage100.sh load tempolang@disk2        # x3, the results
+```
+
+| Metric | disk2 at 24G, N=3 |
+|---|---|
+| **Cold tx/s** | **4,596 [4,566-4,644]** |
+| **Warm tx/s** | **4,580 [4,517-4,588]** |
+| Cold block p50 / p99 | 384 [383-387] / 1,178 [1,170-1,186] ms |
+| Warm block p50 / p99 | 391 [390-392] / 1,198 [1,193-1,201] ms |
+| Cold / warm device read per tx | 3,478 [3,460-3,531] / 413.6 [407-415] B |
+| Load cgroup peak | 16.17 GB [16.05-16.20] |
+| OOM kills | 0 |
+
+The accounting run did 4,311 cold and 4,159 warm tx/s (strace on the
+node). Its memory at the node's peak (t = 309 s, 47 processes, 8.65 GB Pss;
+the cgroup's own peak was 10.0 GB anon, 5.7 GB page cache, 1.45 GB shmem):
+
+| Allocation | Reserved | Pss at 100 GiB | Grows with |
+|---|---|---|---|
+| st_stab, the record cache's slot table | 1 GiB | 2,078 MB (mempool 1,074, validator 708) | TL_V2_SLOTS |
+| v2l_ar, delta layers | 16 GiB | 1,335 MB over 23 processes | workload; v2w_budget 2 GiB |
+| a 1 GiB buffer the mempool process allocates (not identified) | 1 GiB | 1,072 MB | |
+| v2x_cb, page index chunk images | 4 GiB | 1,016 MB (mempool 504, validator 206, the rest forks) | pages: the only O(state) one, ~0.4 GB a copy |
+| split-mempool shared memory | 1 GiB | 882 MB | workload |
+| v2_lv, bucket summaries (levels 0..D) | 16 GiB | 737 MB (mempool 360, validator 147) | buckets: ~0.36 GB a copy at D = 5 |
+| st_sslab, slot records | 9.5 GiB | 639 MB | records touched |
+| rs_mem, the RPC block store | 64 GiB | 588 MB (mempool) | blocks served; RS_CAP 6 GiB |
+| v2w_buf, a WAL record | 1 GiB | 476 MB (validator) | the largest record |
+
+- **The 100 GiB load fits the method now**: 16.2 GB peak against the 24 GiB
+  cap, and nothing in the table grows with the dataset but the page index
+  and the bucket summaries (about 0.4 GB a copy each at 100 GiB).
+- **Against the uncapped run above** (2,646 cold and 2,692 warm tx/s on the
+  NVMe box, cgroup peak 47.3 GB), disk2 is 1.7x faster. Most of that is the
+  cap (no reclaim of a 32 GiB table), but the boxes' disks differ, so this
+  section does not split it.
+- **No read waits on the validator thread at 24G**, so ur_get_batch stays
+  unwired. 30 s of the accounting run's cold phase, sampled every 10 ms:
+  running 90.5%, sleeping 9.3%, in D 0.2%. Its switch-outs: fdatasync
+  2,064, socket reads 1,246, page faults 193, file reads 43.
+- Rust tempo at 100 GiB is unchanged: it cannot finish on a 2 h box (above).
+- **Gate note:** GROUP=store failed on main before 177e2f74, at b10059bc
+  among others: tests/store/build_store_load.sh's node_store_load build was
+  rejected by tl0c (error 30). 177e2f74 fixed it; which commit broke it was
+  not established.
+
+## 100 GiB: no host for a Rust tempo baseline (2026-11-24)
+
+Rust tempo's bloat100gf import does not finish inside a boxctl box (it
+had run 3,131 s and written 449 GB when stopped, "100 GiB: bloat100gf
+import and datadir on a box" above), so the baseline needs a host with
+~1.2 TB free (dump 108 GB, datadir > 449 GB, the load's copy as much
+again) for ~2.5 h (est.), on the same `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`
+method. None was found:
+
+- **boxctl**: keep_alive is at most 2 h (create_box and patch_box both
+  refuse more), and the largest plan offered, m4-metal-large (EPYC 9254,
+  377 GiB, two 3.5 TB disks), is the one the stage already used. No plan
+  lives longer.
+- **gak-9**: an Apple M1 Max laptop with 32 GB of memory, running macOS
+  (inspect_hand). It is not the x86-64 Linux that tempo-reth 1.19.0 and the
+  harness (cgroup v2 MEM_CAP, taskset) need.
+- **verda-b300**: Linux, AMD EPYC Turin, 240 cores, 2 TB of memory and
+  eight B300 GPUs. It was offline on 2026-11-24, so its free disk could not
+  be read (inspect_hand reports no disk), and its last report shows an
+  sglang inference server running. A benchmark there would share the host
+  with that workload.
+- **dev-georgios**: 96 GB free; nothing of other agents was deleted to
+  make room.
+
+So Rust tempo has no 100 GiB baseline beyond the unfinished import above.
+It needs a Linux host with ~1.2 TB of free NVMe that stays up for 3 h, such as
+verda-b300 once it is online with the disk and without its inference load,
+or a longer-lived machine from outside boxctl.
+
+## M2 stage 2: shared delta layers, the split mempool reader on them (2026-11-24)
+
+Main 177e2f74 plus "feat(store): v2 delta layers in shared memory; readers
+advance their view" (landed as 109811c7; measured as cb9bc83b, bundle `tl-m2g`), against
+Rust tempo, by the method of "M2: forked merger, one root per block, layer
+union" above: dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`,
+`COLD=1`, 50,000 tx/s offered, 90 s cold then 90 s warm, N=3 rotated, each
+run under `flock ~/rsb/heavy.lock`. TL_SPLITVAL is on through the disk2
+bundle's launcher: the split mempool process ran over the shared layers
+(the smoke's `mpool` line: 601,576 ready transactions put, 0 dropped). Load
+averages (1 min) at the start of the disk2 runs: 11.6, 10.9, 6.8. Results:
+`~/rsb/sd/results/m2-u-load-r{1,2,3}.jsonl`.
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx | Peak RSS GiB |
+|---|---|---|---|---|---|---|
+| Rust tempo | 33,479 [33,456-33,856] | 33,366 [33,079-34,365] | 311 / 1,006 | 318 / 819 | 544 / 238 | 0.3 |
+| disk2 (u) | 9,157 [9,082-9,220] | 9,185 [9,118-9,231] | 394 / 587 | 395 / 562 | 1,689 / 118 | 20.3 |
+
+- disk2 is at 27% of Rust's cold rate, from 16% for s1 (7eb4673d with
+  TL_SPLITVAL=1: 5,403 / 5,362). The arms differ by more than stage 2: u also
+  has main's changes since 7eb4673d, among them daee73f5 (incremental
+  root-ahead) and 5888bbcc (a per-account storage index). No arm isolates
+  stage 2 on the same base, so its own share is not measured.
+- No node exited in the three loads or the smoke (load.sh's node_exit is
+  empty, and the exit tracer saw no nonzero status). Peak RSS equals s1's,
+  20.3 GiB.
+- One 30 s smoke before the rounds: 9,483 cold / 8,231 warm.
+## M3 roots: root-ahead's note pass and more workers (2026-11-24)
+
+A profile of the disk2 validator at main be1d68e1 (bloat10gf, perf -g on
+the main process, 30 s of the cold phase, 25,653 samples; that run did
+4,347 cold and 4,372 warm tx/s, root_us p50 34 ms and p99 45 ms per block)
+put `v2_root_pending` at 5.8% of the thread and root-ahead's own work on
+the thread at 25.3%. Of that, `sd2_ahead` rescanned every listed slot
+every 256 listings (sd2k_skip 8.3%), and `v2r_ah_go` planned the buckets
+(15%). daee73f5 notes only the slots written since the last pass. One
+profiled run at daee73f5 put `sd2_ahead`'s own share at ~1.8%, while
+`v2r_ah_go` stayed at 16.9%. The same commit fixes a deadlock: the
+parent sent ahead rounds without reading their answers until the root,
+so with frequent passes both socket buffers filled and the parent and
+every worker blocked in sendto. At most 4 rounds are now in flight per
+worker.
+
+N=3 on the REAL_STATE.md method (dev-georgios, bloat10gf, `CPUS=0-7`,
+`MEM_CAP=24G`, `COLD=1`, txgen `tip20` at 50,000 tx/s offered, 90 s
+cold then 90 s warm), four arms rotated under `flock ~/rsb/heavy.lock`.
+Bundle `~/rsb/m3/tl-disk2-d5` (0.1.0-tempolang+daee73f51df5). Load
+averages (1 min) at the start: Rust 6.84, 9.41, 15.46; defaults (R=8,
+root-ahead) 8.32, 14.55, 3.06; `TL_V2_AHEAD=0` 10.20, 6.83, 5.11;
+`TL_V2_ROOTW=12` 6.92, 7.22, 5.98. root_us is the node log's per-block
+root time (`~/rsb/m3/rootus.py`), medians of the three runs' p50 / p99.
+
+```
+~/rsb/m3/loads5.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/load.sh s5-r<n>-<arm> <impl> TL_FRONT_DISK2=~/rsb/m3/tl-disk2-d5 [env]
+```
+
+| Arm | Cold tx/s | Warm tx/s | Cold / warm block p99 ms | Cold / warm read B per tx | root_us p50 / p99 ms |
+|---|---|---|---|---|---|
+| Rust tempo | 34,421 [34,254-34,864] | 33,163 [28,668-33,985] | 938 / 835 | 607 / 100 | |
+| disk2, defaults | 4,691 [4,661-4,767] | 4,742 [4,466-4,764] | 424 / 427 | 4,415 / 317 | 17.3 / 48.6 |
+| disk2, root-ahead off | 4,569 [4,551-4,580] | 4,620 [4,596-4,659] | 428 / 423 | 5,774 / 245 | 55.8 / 173.2 |
+| disk2, R=12 | 4,607 [4,518-4,633] | 4,730 [4,710-4,753] | 427 / 423 | 4,242 / 1,099 | 19.0 / 48.3 |
+
+- disk2 does 13.6% of Rust's cold rate and 14.3% of its warm. Block
+  p50 is 305-322 ms in every disk2 run: the blocks are paced (the 300 ms
+  cadence), not root-bound.
+- Root-ahead cuts the root a block waits for to a third (p50 56 to 17 ms,
+  p99 173 to 49 ms) and wins cold with ranges apart (+2.7%). Warm is +2.6%
+  on the medians, but one default run (4,466) falls below off's range.
+- R=12 does not beat R=8 (cold 4,607 against 4,691, ranges overlapping),
+  so `V2R_DEF` stays 8.
+- Next on the thread is root-ahead's planning (`v2r_ah_go`, ~17% of the
+  thread in the daee73f5 profile).
+
+## M3 roots: root-ahead's base kept per epoch (2026-11-24)
+
+The commit after the note pass (store/v2_root.tl, "root-ahead plans a
+bucket's base once per epoch") targets root-ahead's planning: in the
+daee73f5 profile `v2r_ah_job` was 8.8% of the validator thread, of it
+`v2r_overlay` 5.3% and `v2r_refs` 2.7%, redone for a hot bucket every
+pass. The first plan of a bucket in an epoch now keeps the layers' leaves
+of its range and its page refs, and later plans reuse them. Measured
+against main 8ebe8272 without it, on the REAL_STATE.md method:
+dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`, txgen
+`tip20` at 50,000 tx/s offered, 90 s cold then 90 s warm, N=3 rounds of
+three rotated arms under `flock ~/rsb/heavy.lock`. Bundles
+`~/rsb/m3/tl-disk2-m6` (8ebe8272) and `~/rsb/m3/tl-disk2-base` (8ebe8272
+with the change). Load averages (1 min) at the start: Rust 8.44, 9.39,
+4.12; base cache 9.43, 9.88, 6.73; main 13.81, 7.10, 5.06.
+
+```
+~/rsb/m3/loads6.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/load.sh s6-r<n>-<arm> <impl> [TL_FRONT_DISK2=<bundle>]
+```
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx | root_us p50 / p99 ms |
+|---|---|---|---|---|---|---|
+| Rust tempo | 33,561 [33,399-34,509] | 33,921 [33,112-34,043] | 306 / 1,136 | 311 / 782 | 535 / 117 | |
+| disk2 8ebe8272 | 9,477 [9,427-9,533] | 9,442 [8,702-9,457] | 400 / 540 | 402 / 531 | 1,741 / 336 | 36.0 / 49.5 |
+| disk2 8ebe8272 + base cache | 9,331 [9,317-9,499] | 9,390 [9,321-9,445] | 403 / 555 | 402 / 530 | 1,537 / 77 | 36.5 / 49.8 |
+
+- Neutral: the base cache is 1.5% below main cold and 0.6% below warm on
+  the medians, with the ranges overlapping in both phases, and the root a
+  block waits for is the same (36 ms p50). It stays in, since nothing
+  measured favors either.
+- disk2 at 8ebe8272 does 28.2% of Rust's cold rate and 27.8% of its warm,
+  up from 13.6% at daee73f5 ("M3 roots: root-ahead's note pass and more
+  workers"), with the commits between (M2's shared layers among them),
+  not this change. Blocks sit at the 400 ms p50 in every disk2 run.
+- The per-block root rose from 17 ms (p50 at daee73f5) to 36 ms with
+  blocks of about 3,800 transfers against about 1,500 then (est.: tx/s
+  times the block interval); the next root cut is per-block work that
+  grows with the block, not the planning this change touched.
+
+## Disk2 record cache: a budget, emptied at quiet commits (2026-11-24)
+
+The record cache (state.tl's tables, DISK_NODE.md 3.1) never freed a record,
+so a disk2 node grew without bound under load. On bloat10gf the validator
+held 2.2M records and the split mempool process 4.7M after 2x90 s (uring
+thread). node/state_disk2_ev.tl adds a budget, TL_V2_CACHE_MIB (default
+4096). Past it, the node empties the tables at the next commit with nothing
+above the store's committed state: no block open, no overlay, no kept
+layer, nothing listed, an empty journal. The table pages are dropped with
+MADV_DONTNEED. The split mempool process does the same after moving its
+view to the node's newest. Without such a commit the slabs fill as before
+(exit 95). tests/node/state_disk2/run.sh runs two seeds with a 1 MiB budget
+(2-4 evictions each), alike with full mode. A canary that evicts with
+overlays live fails there.
+
+Method as above: dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+bloat10gf, txgen `tip20` at 50,000 tx/s offered, 90 s cold then warm,
+every run under `flock ~/rsb/heavy.lock`, three rounds rotated (A, B,
+Rust / B, Rust, A / Rust, A, B). A is main be40f53f
+(0.1.0-tempolang+be40f53f8acd). B is A plus the budget, run at
+`TL_V2_CACHE_MIB=256` so that it evicts within a 90 s phase. At the
+default 4096 MiB nothing evicts on this load, and B runs A's paths plus one
+budget check per commit.
+
+| Arm | cold tx/s | warm tx/s | cgroup peak |
+|---|---|---|---|
+| Rust tempo | 33,954 [33,090-34,853] | 33,279 [32,448-33,639] | 23.04 GB |
+| disk2 A (main be40f53f) | 9,288 [9,255-9,468] | 9,320 [9,303-9,349] | 16.65 GB [16.58-16.65] |
+| disk2 B (+ budget, 256 MiB) | 8,944 [8,856-8,978] | 9,266 [9,133-9,305] | 15.71 GB [15.56-15.75] |
+
+- Each B run evicted twice in the validator and twice in the mempool
+  process, at 1.8-3.4M slot records, taking 13-46 ms each. (Unlinking each
+  record took 41-371 ms for 0.4-1.2M records before the table pages were
+  dropped whole.)
+- B costs 3.7% cold, with no overlap; the hot set is read again after each
+  eviction. Warm is 0.6% lower, with overlapping ranges. The cgroup peak is
+  0.94 GB lower, with no overlap. Peak RSS falls from 5.09 to 4.79 GB in the
+  validator and from 6.46 to 5.93 GB in the mempool process.
+- What stays: st_stab, sized from the store (4 GiB at bloat10gf). It is
+  fully resident again within seconds of an eviction (huge pages, random
+  probes), so the table cap, not the record count, sets the floor. The
+  uring thread's TL_V2_SLOTS cap should be sized from the budget
+  (TL_V2_CACHE_MIB * 2^20 / 152 * 4/3 slots).
+- Load averages (1 min) at the start: A 9.99, 5.60, 8.31; B 6.47, 3.31,
+  5.91; Rust 8.38, 3.89, 8.51.
+
+```
+~/rsb/v2core/plan9.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/v2core/rss.sh p9-r<n>-<arm> <bundle> [TL_V2_CACHE_MIB=256]; Rust via run-A.sh
+
+## Disk2 at 177e2f74: the validator thread, and page-cache lookups by reference (2026-11-24, not landed)
+
+A bloat10gf load profile of main 177e2f74's disk2 (one run, 9,285 cold /
+9,307 warm tx/s; the bundle's default `TL_SPLITVAL=1` takes admission off
+the validator thread, `node_intake` 0.4%), validator thread only:
+
+| Share of the thread | What | Owner |
+|---|---|---|
+| 26.0% | root-ahead, `sd2_ahead` (`v2r_ah_plan` 15.5%, `v2r_ah_order` 6.3%) | M3 |
+| 25.6% | execution, `hd_exec_tx`: the expiring-nonce precompile 14.4%, its slot misses (`hd_sload`) 12.2% | v2-core |
+| 12.9% | slot misses' store reads, `v2_slot`: page get 6.0% (`pread` 2.5%, checksum 2.1%, the 4 KiB copy 1.4%), delta union 3.6%, keccak 1.4%, page find 1.1% | v2-core, M2 (union) |
+| 11.2% | `pr_seal` | M2 |
+| 9.8% | `state_root` (`st_persist_root`) | M3, M2 |
+| 10.3% | keccak (generated code, callers not unwound) | spread |
+
+The change: `v2_pref` verifies a page in the page cache and the lookups
+(`v2_slot`, `v2_acct_rec`) read it there instead of copying it out
+(`v2_pget` is `v2_pref` plus the copy), and `v2_slot` reuses the last
+address's hash. Same method as above, A main 177e2f74, B the change, three
+rounds rotated (A, B, Rust / B, Rust, A / Rust, A, B):
+
+| Arm | cold tx/s | warm tx/s |
+|---|---|---|
+| Rust tempo | 32,892 [25,962-34,281] | 33,507 [33,199-34,093] |
+| disk2 A (main 177e2f74) | 9,330 [9,317-9,475] | 9,369 [9,297-9,391] |
+| disk2 B (+ lookups by reference) | 9,522 [9,339-9,722] | 9,543 [9,397-9,711] |
+
+- B +2.1% cold and +1.9% warm at the medians, but the cold ranges overlap
+  and the warm ones nearly touch, so it was not landed (local branch
+  `wip/v2core-pref`, 937f928c).
+- A 65,536-page cache (256 MiB, from 8,192) on top of B ran one bloat10gf
+  load at 4,977 cold / 5,534 warm tx/s: every fork (merge, root workers)
+  copies the page tables of what the process maps, and the cache's pages
+  are written after each fork. Not pursued.
+- Load averages (1 min) at the start: A 5.77, 9.18, 9.78; B 7.93, 7.93,
+  4.48; Rust 12.61, 7.23, 5.68.
+
+```
+~/rsb/v2core/plan8.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/v2core/run-{A,B}.sh load {reth,tempolang@disk2} p8-r<n>-<arm>
+~/rsb/v2core/diag13.sh m2a TL_PERFMAP=1   # the profile
+```
+
+## M2 complete: the WAL's fdatasync on a syncer (2026-11-24)
+
+"perf(store): disk2 M2: the WAL's fdatasync on a syncer process" (landed as
+9066a0d5) against its parent 3eca9828 and Rust tempo, by the method of "M2
+stage 2" above: dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`,
+`COLD=1`, 50,000 tx/s offered, 90 s cold then 90 s warm, N=3 with Rust and
+disk2 rotated, each run under `flock ~/rsb/heavy.lock`, TL_SPLITVAL on (the
+disk2 launcher's default). Load averages (1 min) at the start of the disk2
+runs: x 7.5, 8.9, 10.2; w2 9.3, 10.3, 15.9. Results:
+`~/rsb/sd/results/m2-{x,w2}-load-r{1,2,3}.jsonl`.
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx | Peak RSS GiB |
+|---|---|---|---|---|---|---|
+| Rust tempo (w2's rounds) | 34,171 [32,609-34,177] | 33,741 [33,615-33,860] | 309 / 968 | 314 / 743 | 514 / 165 | 0.3 |
+| disk2, 3eca9828 (x) | 9,162 [8,795-9,200] | 9,198 [8,995-9,249] | 392 / 632 | 394 / 533 | 1,798 / 42 | 20.3 |
+| disk2, with the syncer (w2) | 9,251 [9,059-9,305] | 9,272 [9,252-9,512] | 391 / 575 | 392 / 537 | 1,825 / 120 | 20.7 |
+
+- Throughput is within noise: +1.0% cold and +0.8% warm, with the ranges
+  overlapping. The WAL's fdatasync was 3.3 ms a block at p50 and 4.9 ms at
+  p90 on the main thread (strace over 20 s of a load at stage 2), against a
+  ~390 ms block.
+- The cold block p99 falls 9%, from 632 to 575 ms, with the ranges apart
+  (627-634 against 560-579): the sync's tail (up to 356 ms in that strace)
+  no longer lands on a block. The warm p99 does not move.
+- Rust in x's rounds: 34,245 / 33,794. disk2 is at 27% of Rust's cold rate.
+- No node exited in the six disk2 loads or the two smokes (x 9,079 / 9,252,
+  w2 9,325 / 9,455).
+- Where the main thread goes at 3eca9828 (perf over 30 s of x's cold
+  phase, main thread only, 13,713 samples): node_propose 86% (pr_build 66%,
+  of it root-ahead's sd2_ahead and v2r_ah_go 26% and 22%, and v2_slot reads
+  13%; pr_seal 12%), node_finalized 11% (the finalization itself 3.7%, the
+  merge's adoption 1.0%). Keeping each block's layer (sd2_keep) is 10%,
+  most of it v2lu_add merging the layer into the union (7.9%).
+
+## M3 roots: root-ahead planned by bucket groups (2026-11-24)
+
+The commit after the base cache (4eca9e9f, store/v2_root.tl, "root-ahead
+plans by bucket groups, no per-pass sort of every note") targets
+root-ahead's planning. In the 4a3a503a profile the root itself was 10.2%
+of the validator thread, and root-ahead's planning (`v2r_ah_go`) 23.2%:
+`v2r_ah_order` (a sort of every note each pass) 5.9% and the plan's scan
+4.9%. Each note now joins its owner's bucket group when it is noted, a
+changed value marks only its group, and a pass plans the marked groups,
+sorting only each group's notes. Measured against main 123e463e without
+it, and main with root-ahead off (`TL_V2_AHEAD=0`), on the REAL_STATE.md
+method: dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+txgen `tip20` at 50,000 tx/s offered, 90 s cold then 90 s warm, N=3
+rounds of four rotated arms under `flock ~/rsb/heavy.lock`. Bundles
+`~/rsb/m3/tl-disk2-m7` (123e463e) and `~/rsb/m3/tl-disk2-grp` (123e463e
+with the change, as pushed in 4eca9e9f). Load averages (1 min) at the
+start: Rust 6.42, 9.89, 9.62; groups 7.43, 9.25, 10.11; main 12.02, 8.50,
+9.58; off 9.21, 9.41, 5.58. root_us is the root a block waits for, from
+the node log (`~/rsb/m3/rootus.py`).
+
+```
+~/rsb/m3/loads7.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/load.sh s7-r<n>-<arm> <impl> [TL_FRONT_DISK2=<bundle>] [TL_V2_AHEAD=0]
+```
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx | root_us p50 / p99 ms |
+|---|---|---|---|---|---|---|
+| Rust tempo | 33,845 [33,176-35,147] | 33,389 [30,713-34,133] | 311 / 1,024 | 313 / 944 | 522 / 151 | |
+| disk2 123e463e | 9,219 [8,056-9,246] | 8,798 [8,091-9,377] | 391 / 579 | 392 / 546 | 1,854 / 145 | 35.6 / 50.0 |
+| disk2 123e463e + groups | 9,683 [9,673-9,855] | 9,629 [9,590-9,630] | 376 / 541 | 384 / 546 | 1,727 / 281 | 36.9 / 53.2 |
+| disk2 123e463e, TL_V2_AHEAD=0 | 9,061 [9,061-9,163] | 8,962 [8,838-9,264] | 392 / 560 | 395 / 543 | 1,713 / 243 | 143.9 / 198.3 |
+
+- Groups beat main: +5.0% cold and +9.4% warm on the medians, with the
+  ranges apart in both phases (groups' slowest run above main's fastest).
+  Main's third run (s7-r3-main, the slowest: 8,056 cold, read 2,721 B per
+  tx, cold p99 820 ms) overlapped another load on the box; without it
+  the gap is still 4.6% cold (9,246 best main against 9,673 slowest
+  groups). Cold blocks go from 391 to 376 ms at p50.
+- The root a block waits for is the same (36-37 ms p50), as expected:
+  the change moves planning cost off the validator thread between roots,
+  not the root.
+- Root-ahead still pays at main: off is 1.7% below main cold and 1.9%
+  above it warm on the medians, with the ranges overlapping in both
+  phases, but its root is 4x longer (144 ms p50 against 36 ms). Off does
+  not win either phase with the ranges apart, so the default stays on.
+- Against Rust: disk2 with groups does 28.6% of Rust's cold rate and
+  28.8% of its warm. Rust's root time is not in its logs on this method,
+  so there is no root comparison. Since then, d8630e8c (root workers
+  take ahead bases as readers) and ccdfa3db (disk2 M3: root-ahead
+  planned by a planner process) landed; their own N=3 runs follow.
+
+## Disk2's validator thread at ~9k tx/s: no read waits (2026-11-24)
+
+Whether the validator thread waits on page reads now that disk2 runs about
+9k tx/s on bloat10gf (lead, 2026-11-24 12:15 HST: wire store/uring.tl's
+`ur_get_batch` into v2's read path only if pread and page-fault waits pass
+~5%). Thread:
+https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+- Method as above: dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`,
+  `COLD=1`, txgen `tip20` at 50,000 tx/s offered, 90 s cold then warm,
+  each run a fresh import under `flock ~/rsb/heavy.lock`. Main 5e5402f3
+  (0.1.0-tempolang+5e5402f367f0-dirty; the dirty file is
+  scripts/storage/stage100.sh, which the bundle does not include). N=3.
+  Load averages (1 min) at the start: 7.87, 14.95, 12.20.
+- The profile: from 75 s after the node answers (the cold phase), for
+  30 s, the validator thread's state and wait channel every 10 ms, and its
+  fault counts and schedstat (run and runqueue time) at both ends. perf was
+  off: attaching `perf -g` to the thread roughly halves disk2's rate on
+  this load (m3's and intake's perf-profiled runs on main also did ~4.6k).
+
+```
+PROFILE_PERF=0 sh scripts/storage/stage100.sh import tempolang@ur   # SD=~/rsb/sd DS=bloat10gf, TL_FRONT_UR=<bundle>
+PROFILE_PERF=0 sh scripts/storage/stage100.sh load tempolang@ur     # x3
+```
+
+| Run | Cold / warm tx/s | Running | Sleeping | In D | Of D: page reads (folio_wait) / journal (jbd2) | Major faults |
+|---|---|---|---|---|---|---|
+| q1 | 8,814 / 8,710 | 81.0% | 18.2% | 0.9% | 0.3% / 0.5% | 0 |
+| q2 | 8,889 / 9,310 | 82.2% | 17.3% | 0.5% | 0.1% / 0.3% | 0 |
+| q3 | 8,895 / 8,662 | 82.2% | 17.1% | 0.7% | 0.4% / 0.3% | 0 |
+
+- **No read waits: `ur_get_batch` stays unwired.** The thread waits on a
+  page read 0.1-0.4% of the window and takes no major fault. Its reads
+  are page-cache hits through pread, which count as running (the 177e2f74
+  profile above puts pread at 2.5% of its CPU). It sleeps 17-18% of the
+  window, 14-15% of it in poll (waiting for work). Its runqueue time
+  (schedstat) is 1.7-1.9 s of the 30 s, about 6%: CPU contention on the
+  shared host, not I/O.
+- **The record cache's slot cap is no longer a halt.** Eviction (98f29132,
+  v2-core) empties the tables at a quiet commit once they pass
+  `TL_V2_CACHE_MIB` (4096) or 3/4 of a table's records. With
+  `TL_V2_SLOTS` at 67,108,864, 3/4 is ~50M slot records (7.6 GB at 152 B),
+  past the 4 GiB budget, so the byte budget fires first. Sizing the slot
+  count from the budget as v2-core proposed (37.7M) gives the same 1 GiB
+  table, because the table rounds up to a power of two, so v1_sizes is
+  unchanged. The node still halts (exit 95) only if the slabs fill with
+  no quiet commit.
+- **d8630e8c measured half rate.** Seven loads at main d8630e8c on
+  this host (four perf-free) did 3,802-4,450 cold tx/s, with the thread
+  50-54% asleep in a socket receive. d8630e8c and ccdfa3db were reverted in
+  5e5402f3 (see "Rerun at main d8630e8c" at the top). Those runs are not
+  in the table.
+
+## M3 roots: reader-worker bases regressed, reverted (2026-11-24)
+
+d8630e8c (store/v2_root.tl, "root workers take root-ahead bases as readers
+of the node's view") moved each ahead bucket's base (the delta layers'
+leaves of its range and its pages) from the validator thread to the root
+workers, which became readers of the node's view. In the profiled runs it
+did what it aimed at on the thread and halved the rate: root-ahead went
+from 19.05% of the validator thread (p5 at 99f2a153, `v2r_ah_job` 13.61%:
+`v2l_leaves` 6.87%, `v2r_refs` 2.39%, `v2r_ov_merge` 1.69%; notes 3.50%)
+to 7.58% (p6 at d8630e8c: notes 4.18%, `v2r_ah_go` 2.43%), while cold
+tx/s went from 9,766 (p5) to 4,582 (p6), one run each with perf attached.
+The N=3 runs below confirm it. d8630e8c and ccdfa3db (the planner process,
+which runs only over d8630e8c's reader workers) were reverted on main in
+5e5402f3, whose source is 99f2a153's. Method as in the sections above:
+dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`, txgen
+`tip20` at 50,000 tx/s offered, 90 s cold then 90 s warm, N=3 rounds of
+three rotated arms under `flock ~/rsb/heavy.lock`. Bundles
+`~/rsb/m3/tl-disk2-p5` (99f2a153, the revert's source) and
+`~/rsb/m3/tl-disk2-rdr` (d8630e8c). Load averages (1 min) at the start:
+Rust 10.74, 10.00, 13.68; 99f2a153 13.81, 15.08, 16.52; d8630e8c 9.67,
+11.90, 11.44.
+
+```
+~/rsb/m3/loads8.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/load.sh s8-r<n>-<arm> <impl> [TL_FRONT_DISK2=<bundle>]
+```
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx | root_us p50 / p99 ms | Txs per block p50 | CPU s |
+|---|---|---|---|---|---|---|---|---|
+| Rust tempo | 31,355 [30,767-33,343] | 31,230 [30,577-33,352] | 311 / 922 | 317 / 821 | 566 / 156 | | | 1,286 |
+| disk2 99f2a153 (= 5e5402f3) | 8,783 [8,557-8,876] | 8,601 [8,413-8,861] | 392 / 576 | 391 / 548 | 1,796 / 278 | 38.7 / 53.4 | 3,592 | 674 |
+| disk2 d8630e8c | 4,027 [3,998-4,100] | 3,918 [3,853-4,056] | 392 / 1,493 | 401 / 1,484 | 3,736 / 376 | 22.2 / 42.8 | 1,608 | 970 |
+
+- d8630e8c does 45.8% of its parent's cold rate and 45.6% of its warm,
+  with the ranges far apart (its fastest run, 4,100, is under half the
+  parent's slowest, 8,557). Against Rust: the parent does 28.0% of Rust's
+  cold rate and 27.5% of its warm; d8630e8c 12.8% and 12.5%.
+- What was measured: the node used 44% more CPU (970 s against 674 s on
+  the medians, 8 CPUs for both), blocks carried half the transactions
+  (1,608 against 3,592 at p50) at the same 392 ms block p50, cold reads
+  doubled (3,736 against 1,796 B per tx), and the block p99 went from
+  576 to 1,493 ms (the wait for a block's root work at p99 from 0.44 to
+  1.34 s in the node log). The root itself got shorter (22 ms p50, from
+  39 ms) because each block is smaller.
+- Likely cause, not isolated by a run: with eight root workers on eight
+  CPUs, the workers' extra work starves the validator thread. They take
+  every hot bucket's base again on each pass, reading its pages and the
+  layers' leaves, where the node kept a bucket's base once per epoch
+  (78b3b9cf), and they move their views. The thread's own profile share
+  fell, but its CPU time did not stay its own.
+- Any later version must keep the per-epoch base cache (or take the base
+  once per bucket and epoch in the workers), and pass a load run against
+  its parent before it lands.
+
+## Disk2: the delta-layer union merged by galloping (2026-11-24, landed as d5a93381)
+
+store/v2_delta.tl's v2lu_add merged every appended layer into the union of
+the live layers with a two-way merge, one comparison per union entry. The
+change (branch m2-union, a4c1093a; d9703e3a with docs) gallops to each
+layer entry and copies the union's runs between them in bulk. On a main
+thread profile of 99f2a153 (perf over 30 s of a bloat10gf load, main thread
+only, 4,548 samples) the merge was 15.0% of the thread: it is most of
+sd2_keep (16.7%) and of pr_seal (18.8%), which reach it through
+v2_keep_root -> v2l_append.
+
+Same method as above (dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+N=3 with Rust rotated, `flock ~/rsb/heavy.lock`), y = main 99f2a153, z =
+y plus the change:
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p99 ms | Node CPU s (whole tree, both phases) |
+|---|---|---|---|---|
+| Rust tempo (z's rounds) | 31,490 [30,355-31,781] | 31,790 [31,677-32,051] | 993 | - |
+| disk2 y (main) | 8,350 [7,616-9,242] | 8,303 [8,042-9,489] | 629 [541-674] | 676 [663-687] |
+| disk2 z (galloping) | 9,305 [9,179-9,326] | 9,184 [9,091-9,255] | 546 [541-552] | 697 [693-714] |
+
+- Not landed: the ranges overlap. y's rounds 2 and 3 (8,350 and 7,616 cold)
+  ran slow along with Rust's in the same session (30,757 and 31,711 against
+  33,624), with other teams' loads on the host. y's round 1 (9,242 / 9,489)
+  and the M2 arms at 9066a0d5 (9,251 / 9,272) match z, so z shows no
+  throughput change.
+- Neither throughput nor the node's total CPU moves. A shorter main thread
+  cannot raise tx/s while intake caps the load near 9.5k tx/s (build-path's
+  finding at eb9906b3: selection classifies fresh arrivals, cls_us ~50 ms).
+  So the change waits for a main-thread profile of z, to show the merge's
+  share fell, or for the intake cap to move.
+- Landed as d5a93381 on CPU grounds: a main thread profile of z (same
+  method as y's) puts v2lu_add at 3.8% of the thread (from 15.0%), sd2_keep
+  at 6.6% (16.7%), pr_seal at 9.1% (18.8%) and v2m_adopt at 0.9% (3.7%), at
+  unchanged throughput. The thread's largest parts left are sd2_ahead
+  (20.4%, M3), v2_slot (14.7%) and node_finalized (11.7%).
+
+## Selection's classification shipped from the admission process: no gain (2026-11-25)
+
+build-path's sealer branch (bp2-sealer, `TL_V2_SEAL2=1 TL_WBTX=2048`)
+reported the pool running dry on disk2 at ~9.5k tx/s, with selection
+classifying fresh arrivals on the validator thread (cls_us). Branch
+wip/intake-cls (node/pr_cls.tl, checked) has the split mempool process run
+the same pr_classify on each new transaction and send the fields as a ready
+record (type 4) ahead of it; the builder takes them instead of decoding and
+re-encoding. `TL_CLS_SHIP=0` turns it off. A check build (`PR_CLS_CHK=1`:
+the builder classifies as well and exits 62 on a difference; bloat10gf, 30 s
+cold) compared 144,306 classifications with no difference.
+
+Method: dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+50,000 tx/s offered, 90 s cold then warm, rotated, every run under
+`flock ~/rsb/heavy.lock`; bundle `~/rsb/intake/v/tl-clssc` (bp2-sealer
+00a8c80b plus the branch). Two rounds (the third was stopped: both pairs
+already lost). Load averages at the start 6.6-17.8.
+
+| Arm | Cold tx/s | Warm tx/s | cls ms per block | spv_pump ms per run |
+|---|---|---|---|---|
+| Rust tempo | 31,592, 31,213 | 31,372, 31,116 | | |
+| sealer, shipping off | 9,423, 9,022 | 8,950, 8,715 | 4.4, 5.2 | 957, 970 |
+| sealer, shipping on | 8,994, 8,676 | 8,334, 7,385 | 2.6, 2.7 | 1,828, 1,675 |
+
+- Shipping loses: cold -429 and -346 tx/s, warm -616 and -1,330. Not landed;
+  the branch stays.
+- Classification was not the cap on this bundle: pr_preclassify already
+  classifies most arrivals between blocks (1.25-1.35M of ~1.7M per run), so
+  selection spent 4-5 ms per block on it, not ~50. Shipping cut that to
+  ~2.6 ms but doubled the ready ring's records, and the validator thread's
+  drain of them (spv_pump) went from ~960 to ~1,750 ms per run. The admission
+  process was busier too (mp_busy 174.5 s to 186 s per run).
+- The arms on main 8a035b20 plus the branch ran at ~3k tx/s (root 298 ms per
+  block): that base carries d8630e8c, which halved disk2's load rate and was
+  reverted in 5e5402f3 ("disk2 M3 reader-worker bases halved the load rate"),
+  so they say nothing about shipping.
+
+## Disk2 owner key filters for the expiring-nonce slot misses: neutral (2026-11-24, not landed)
+
+A bloat10gf profile of main 2442318e's disk2 put 13.5% of the validator
+thread in slot misses that go to the store, nearly all from the
+expiring-nonce precompile: every transaction looks up a fresh hash under
+the nonce owner (`tlg_nonce_get` -> `hd_sload` -> `v2_slot`). The change
+(branch `wip/v2core-owner`, e6870375) keeps a Bloom filter per hot owner
+(store/v2.tl `v2f_*`, 16 MiB each, four hashes from the hashed slot's
+words). It holds every key of that owner in the pages, the delta layers and
+the open staging, and every key staged afterwards is added. A miss the
+filter rules out is answered absent with no layer lookup, index search or
+page read. The nonce owner has more than 4,096 slot pages in the imported
+datadir, so the filter is built 16 pages per miss and starts again when
+the superblock generation changes. The filters run only in the store's
+owner process. A check build (`V2F_CHECK=1`) looks up every "absent"
+answer in full and halts if the key is there. It held through a bloat10gf
+load with evictions, and the disk2 DST passed with the filter forced on.
+
+One profiled run: 1.5M misses answered absent and `v2_slot` down from
+13.8% to 10.8% of the thread. What remains is lookups of ring and seen
+slots that the imported datadir does hold, which a filter cannot skip.
+
+Same method as above (dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+bloat10gf, 90 s cold then warm, every run under `flock ~/rsb/heavy.lock`,
+three rounds rotated A, B, Rust / B, Rust, A / Rust, A, B). A is main
+0d01aa6a, B the same plus the filters:
+
+| Arm | cold tx/s | warm tx/s |
+|---|---|---|
+| Rust tempo | 31,104 [30,922-31,118] | 31,288 [31,274-31,303] |
+| disk2 A (main 0d01aa6a) | 8,785 [8,588-9,071] | 8,686 [8,547-8,844] |
+| disk2 B (+ owner key filters) | 8,802 [8,775-8,821] | 8,924 [8,798-8,994] |
+
+- Cold +0.2% and warm +2.7% at the medians, with overlapping ranges in
+  both phases, so it was not landed.
+- The host was busy with other builders' runs throughout. Load averages
+  (1 min) at the start: A 10.04, 11.29, 8.07; B 5.71, 11.25, 4.96; Rust
+  9.49, 5.59, 12.23.
+- Next: the slot reads that remain are of the ring's next entries, which
+  the ring pointer makes predictable (`ring[ptr + k]`, then
+  `seen[ring[ptr + k]]`), so they can be read ahead of the transactions
+  that need them.
+
+```
+~/rsb/v2core/plan10.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/v2core/rss.sh p10-r<n>-<arm> <bundle>; Rust via run-A.sh
+```
+
+## Disk2's poll idle and the block cadence: no win at 300 ms (2026-11-25)
+
+The validator thread sleeps ~14% of the cold phase in poll ("validator thread
+at ~9k tx/s" above). Its loop polls the network with a 0-20 ms timeout
+when nothing is pending (drivers/sx_validator.tl), and the node log's P lines
+put blocks ~400 ms apart against a build of 210-365 ms. That pointed at the
+cadence wait, vg_pace_wait (VG_BLOCK_MS 400). Tested: the disk2 node at
+`TL_BLOCK_MS=300` and at `TL_BLOCK_MS=0` (no pace wait) against main.
+Thread: https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+Method as above: dev-georgios, bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`,
+`COLD=1`, txgen `tip20` at 50,000 tx/s, 90 s cold then warm, every load
+under `flock ~/rsb/heavy.lock`, one import, rounds rotated (A, B, C, Rust /
+B, C, Rust, A / C, Rust, A, B). Bundle 0.1.0-tempolang+79da456a751b (main
+79da456a). Load averages (1 min) at the start: A 16.52, 13.60, 10.46; B
+10.04, 11.25, 8.71; Rust 9.49, 18.13, 10.02.
+
+```
+~/rsb/ca/plan.sh   # per load: flock ~/rsb/heavy.lock env [TL_BLOCK_MS=300|0] GROUP=ca-<tag> sh scripts/storage/run.sh bloat10gf load tempolang@ca (or reth)
+```
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx |
+|---|---|---|---|---|---|
+| Rust tempo | 31,105 [30,835-31,802] | 31,684 [30,848-32,466] | 310 / 985 | 315 / 828 | 621 / 138 |
+| disk2 A, main (400 ms) | 8,813 [8,590-8,833] | 8,846 [8,633-8,852] | 387 / 596 | 394 / 543 | 1,857 / 64 |
+| disk2 B, `TL_BLOCK_MS=300` | 8,940 [8,824-8,940] | 8,776 [8,772-8,824] | 382 / 549 | 385 / 559 | 1,779 / 276 |
+| disk2 C, `TL_BLOCK_MS=0` | none: no transaction included | | | | |
+
+- **No win, so nothing landed.** B is +1.4% cold and -0.8% warm at the
+  medians, with the ranges overlapping in both phases. Its block p50 stays at
+  382-393 ms, like A's 377-390: a 300 ms cadence does not shorten the
+  blocks. So the ~400 ms interval, and the thread's poll idle, are not set
+  by the pace wait alone. What else holds the next proposal is not
+  established (consensus's view change after finalization is the next
+  suspect). This section did not confirm, from the node's own lines, that
+  `T 300` reached B's node: the shared log directory interleaves other
+  threads' loads.
+- **C is not a configuration.** With no pace wait at all the node proposed
+  13,296 blocks in 393 s, every one empty, and included none of txgen's
+  transactions. Its last two rounds were dropped.
+- disk2 is at 28% of Rust's cold rate on this host this evening (Rust ran
+  ~31k here, against 34k earlier in the day).
+
+## Disk2 build: the selection cap and where execution's time goes (2026-11-25)
+
+One profiled run of disk2's default bundle at main af85b685 (dev-georgios,
+bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`, 50,000 tx/s offered, 90 s
+cold; load average 12.4 at the start; 9,084 cold tx/s). perf -g of the
+validator's main process for 30 s of the cold phase (75,929 samples),
+symbols from `tlc build0 syms` of the bundle's source; `~/rsb/intake/q11.sh`,
+`~/rsb/intake/fold.py`, `~/rsb/intake/cat.py`.
+
+- **The time-fitted cap does not overestimate.** Of 237 blocks over 500
+  transactions, 222 stopped at the cap, and the build took 329 ms on
+  average against VG_BUILD_MS 300 (189 over it, 19 under 270). Blocks came
+  every 400 ms (the cadence). The estimate runs slightly under, and
+  the thread is full, so a larger cap would push the build further past the
+  deadline, not fill blocks.
+- **Execution (imp_execute1) is 44.4% of the thread, ~72 us per
+  transaction.** Of it:
+
+| Part | Share of execution |
+|---|---|
+| root-ahead on the node's thread (sd2_ahead, under st_dirty_s) | 31% |
+| the block's root (st_persist_root) | 18% |
+| store reads (v2_slot through sd2r_slot, 15%; the expiring-nonce ring's tlg_nonce_get, 25% inclusive, mostly reads) | ~25% |
+| the transfer itself: handler, fees, TIP-20 precompile, receipts, write batch | ~25% |
+
+- The transfer's own CPU is ~18 us per transaction. Its largest parts are
+  fee pre/post (~4%), the transaction's signing hash (1.9%), receipts
+  encoding (1.2%), the transactions/receipts trie (1.1%), warm precompiles
+  (1.0%) and TIP-403 policy reads (0.9%), each a few ms per block. None of
+  them would change a run by more than the host's noise.
+- The largest piece on the thread is root-ahead's planning, ~79 ms of a
+  329 ms build. build-path's bp2-sealer moves it off the thread
+  (`TL_V2_SEAL2=1`: build 342 to 288 ms per block in its runs); with it, the
+  next cuts are the block's root and the reads, M3's and v2-core's.
+
+## M3 roots: root workers against the validator's CPUs (2026-11-24)
+
+d8630e8c halved disk2's rate ("M3 roots: reader-worker bases regressed,
+reverted"), and the first guess was CPU starvation: eight root workers on
+the validator's eight CPUs. This run tests that on its own: d8630e8c at 4
+and 6 root workers (`TL_V2_ROOTW`), against its parent 99f2a153 at 8 (the
+default) and 4. Method as in the sections above: dev-georgios,
+bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`, txgen `tip20` at 50,000
+tx/s offered, 90 s cold then 90 s warm, N=3 rounds of four rotated arms
+under `flock ~/rsb/heavy.lock` (interleaved with other threads' runs).
+Bundles `~/rsb/m3/tl-disk2-p5` (99f2a153) and `~/rsb/m3/tl-disk2-rdr`
+(d8630e8c). Load averages (1 min) at the start: main8 6.50, 8.71, 9.97;
+main4 10.01, 10.02, 11.10; rdr4 9.88, 13.60, 13.08; rdr6 8.25, 10.46, 7.26.
+
+```
+~/rsb/m3/loads10.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/load.sh s10-r<n>-<arm> tempolang@disk2 TL_FRONT_DISK2=<bundle> [TL_V2_ROOTW=4|6]
+```
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx | root_us p50 / p99 ms | Txs per block p50 | CPU s |
+|---|---|---|---|---|---|---|---|---|
+| 99f2a153, 8 workers | 8,848 [8,495-9,239] | 8,767 [8,301-8,904] | 389 / 584 | 390 / 549 | 1,925 / 154 | 38.9 / 54.2 | 3,770 | 680 |
+| 99f2a153, 4 workers | 7,704 [7,605-8,078] | 7,752 [7,542-7,856] | 392 / 584 | 392 / 512 | 1,970 / 90 | 35.1 / 47.2 | 3,201 | 604 |
+| d8630e8c, 4 workers | 3,918 [3,887-3,969] | 3,899 [3,830-3,945] | 398 / 1,328 | 400 / 1,341 | 4,014 / 795 | 25.9 / 37.4 | 1,930 | 606 |
+| d8630e8c, 6 workers | 4,158 [4,130-4,235] | 4,139 [4,102-4,216] | 402 / 1,385 | 399 / 1,396 | 3,774 / 286 | 22.4 / 39.6 | 2,011 | 824 |
+
+- Starvation is not the cause. d8630e8c at 4 workers used the same CPU as
+  its parent at 4 (606 s against 604 s) and did half its rate (3,918
+  against 7,704 cold); at 6 workers it is no better (4,158). Its blocks
+  still carry half the transactions, its block p99 stays near 1.3 s and
+  its cold reads near 4 KB per transaction, at any worker count.
+- What d8630e8c still changes at any count: its workers hold reader
+  slots, and an idle worker moves its view only at an ahead round, so its
+  pins can hold old views and pages the node would otherwise free; the
+  extra reads per transaction fit that, but no run here isolated it.
+- 99f2a153 is faster at 8 workers than at 4: 14.8% cold and 13.1% warm,
+  ranges apart. The default stays 8.
+
+## M3 roots: bucket bases kept across layers, shared with the workers (2026-11-24)
+
+The retry after the revert (branch `wip/m3-base-epochs`, 753edbae, on top
+of bddfdbd4) keeps a bucket's base across finalized blocks: a layer
+appended no longer drops the kept bases, which are extended at their next
+plan with the new layers' leaves, and the kept layer leaves sit in shared
+memory so an ahead job names its slice and the worker merges it. In its
+profile (p8-kb, one run with perf, 8,593 cold tx/s) root-ahead is still
+18.46% of the validator thread (p5 at 99f2a153: 19.05%; p6 at d8630e8c:
+7.58%), `v2r_ah_go` 13.87% and `v2r_ah_job` 12.95% (p5: 13.61%). Fresh base
+reads halved (`v2l_leaves` 6.87% to 3.21%, `v2r_refs` 2.39% to 1.12%,
+`v2r_ov_merge` gone), but extending a kept base each block costs 5.82%
+(`v2r_ll_ext`, which copies the kept leaves and merges the new layer's
+over them). N=3 against main bddfdbd4 and Rust, method as above; bundles
+`~/rsb/m3/tl-disk2-bdd` (bddfdbd4) and `~/rsb/m3/tl-disk2-kb` (753edbae).
+Load averages (1 min) at the start: Rust 11.90, 4.54, 10.28; bddfdbd4
+10.81, 10.91, 17.02; kb8 19.56, 10.33, 11.21; kb6 11.40, 4.35, 17.99; kb4
+4.00, 4.23, 7.49.
+
+```
+~/rsb/m3/loads11.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/load.sh s11-r<n>-<arm> <impl> [TL_FRONT_DISK2=<bundle>] [TL_V2_ROOTW=6|4]
+```
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx | root_us p50 / p99 ms | Txs per block p50 | CPU s |
+|---|---|---|---|---|---|---|---|---|
+| Rust tempo | 30,984 [30,821-31,491] | 31,309 [28,958-31,377] | 310 / 1,036 | 315 / 847 | 580 / 95 | | | 1,297 |
+| disk2 bddfdbd4 | 8,808 [7,996-8,972] | 8,804 [7,886-8,854] | 390 / 606 | 392 / 563 | 1,915 / 183 | 39.2 / 55.2 | 3,698 | 687 |
+| 753edbae, 8 workers | 8,575 [8,569-8,587] | 8,548 [8,515-8,622] | 388 / 564 | 390 / 540 | 1,865 / 150 | 38.0 / 53.6 | 3,705 | 691 |
+| 753edbae, 6 workers | 8,547 [8,529-9,125] | 8,548 [8,366-8,555] | 386 / 579 | 387 / 559 | 1,792 / 241 | 37.4 / 56.4 | 3,679 | 685 |
+| 753edbae, 4 workers | 7,329 [7,317-7,474] | 7,305 [7,295-7,362] | 387 / 584 | 388 / 587 | 2,254 / 185 | 34.3 / 47.8 | 3,100 | 605 |
+
+- Not landed: no arm beats bddfdbd4 with the ranges apart. At 8 workers
+  the retry is 2.6% below it cold and 2.9% warm on the medians, ranges
+  overlapping (bddfdbd4's third run, at a 17.02 load average and 3,065
+  read B per tx, is its slowest); at 4 workers it is 16.8% below. Its
+  root is the same (38 ms p50) but its root maximum rose (115-135 ms
+  against 57-71 ms).
+- disk2 at bddfdbd4 does 28.4% of Rust's cold rate and 28.1% of its warm.
+- What it shows: after the revert, root-ahead's cost on the validator
+  thread is its planning (`v2r_ah_go`, 13.9%), not the bases; keeping
+  bases moves the cost into extending them. The branch stays as it is.
+
+## M3 roots: account buckets built in the storage round (2026-11-25)
+
+Branch `wip/m3-acct-overlap` (73107adb, on main 7512d8a7) builds every
+account trie bucket that no account with staged slots is in during the
+storage round, since those leaves are final once the staged accounts are
+prepared. Only the buckets of the slot owners (txgen's tokens and the
+ring) wait for a second, short round after the storage roots. It also
+adds `TL_V2_RSTAT=1`, a line on stderr every 64 roots with each root
+phase's mean per root. Method as in the sections above: dev-georgios,
+bloat10gf, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`, txgen `tip20` at 50,000
+tx/s offered, 90 s cold then 90 s warm, N=3 rounds of three rotated arms
+under `flock ~/rsb/heavy.lock`. Bundles `~/rsb/m3/tl-disk2-b75` (7512d8a7)
+and `~/rsb/m3/tl-disk2-ao` (73107adb, run with `TL_V2_RSTAT=1`). The box was
+busy throughout: load averages (1 min) at the start were Rust 11.33,
+20.36, 20.45; 7512d8a7 19.23, 19.50, 14.20; 73107adb 20.57, 12.55, 6.86.
+The Rust arm alone ranged 17,549 to 26,965 cold.
+
+```
+~/rsb/m3/loads12.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/load.sh s12-r<n>-<arm> <impl> [TL_FRONT_DISK2=<bundle>] [TL_V2_RSTAT=1]
+```
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx | root_us p50 / p99 ms | Txs per block p50 | CPU s |
+|---|---|---|---|---|---|---|---|---|
+| Rust tempo | 20,877 [17,549-26,965] | 26,935 [25,517-30,510] | 314 / 1,125 | 314 / 991 | 5,764 / 3,019 | | | 1,149 |
+| disk2 7512d8a7 | 7,622 [7,093-7,951] | 6,437 [4,956-6,786] | 391 / 583 | 390 / 750 | 3,279 / 1,972 | 37.4 / 58.6 | 2,996 | 638 |
+| disk2 73107adb | 8,382 [7,380-9,230] | 7,691 [6,465-8,012] | 388 / 571 | 396 / 634 | 2,402 / 2,228 | 38.3 / 59.2 | 3,422 | 669 |
+
+- Not landed: the medians favor 73107adb (+10.0% cold, +19.5% warm), but
+  the ranges overlap in both phases on a loaded box (its slowest cold
+  run, 7,380, is under main's fastest, 7,951), and the phase split below
+  shows it cannot be the cause.
+- Where a block's root goes in the node (73107adb, the 22 full 64-root
+  windows of the three runs, medians [min-max] per root): v2_root_pending
+  before the roots (the staged sort and the staged accounts' prep) 6.6
+  ms [2.9-7.1]; planning the storage jobs (and the early account
+  buckets) 6.4 ms [3.3-7.0]; the first round 1.7 ms [1.2-2.8], short
+  because root-ahead built most buckets; applying the storage results,
+  fixing the levels above them and the storage roots 9.9 ms [5.7-10.9];
+  the account trie afterwards 0.04 ms; all of v2r_roots 18.2 ms
+  [11.1-20.1]. With v2_root_pending at about 25 ms, the rest of the
+  node's 38 ms root_us is its receipts root and staging the block's
+  records (`sd2_stage`).
+- So the account trie's tail is not where the root goes: what follows the
+  storage round costs 0.04 ms with the overlap, and the account round it
+  replaced is at most the first round's 1.7 ms. The next root cuts are
+  the storage apply and fixes (9.9 ms, serial on the validator thread),
+  the staged sort and prep (6.6 ms) and planning (6.4 ms).
+
+## Disk2's ~385 ms between proposals: build plus finalization, no wait (2026-11-25)
+
+What sets the gap between a lone disk2 validator's proposals on bloat10gf.
+`TL_TRACE=1` makes the node print a microsecond line per stage of each
+view: b (node_propose called), p (proposal sent), n and k (our notarize and
+finalize votes), f (finalization seen) and c (committed). A diagnostic bundle
+also printed every poll of the validator loop that may sleep, with its
+timeout (o / i: drivers/sx_validator.tl's np_poll; not landed). Each run
+wrote its node's stdout to its own file, headed by the settings it saw.
+Thread: https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+- dev-georgios, the method above, main a5aec7fa (t1, t2) and a5aec7fa plus
+  the poll lines (t3), one load each under `flock ~/rsb/heavy.lock`. Load
+  averages (1 min) at the start: 17.15, 11.75, 15.39. Their rates (8,585 /
+  7,459, 6,642 / 6,940 and 6,845 / 5,589 tx/s, cold / warm) are low for this
+  host: with tracing on and the host loaded, they are not throughput results.
+- Per loaded view (more than 2,500 transactions in it and the next), in ms,
+  median [p10-p90], t1 (353 views) and t3 (215):
+
+| Stretch | t1 | t3 |
+|---|---|---|
+| build: b(v+1) to p(v+1) | 322 [268-369] | 331 [288-382] |
+| p(v) to our notarize n(v) | 7.4 [6.7-8.7] | 7.6 [6.9-9.3] |
+| p(v) to f(v-1) | 9.0 [8.1-13.3] | 9.1 [8.5-13.1] |
+| f(v-1) to c(v-1): the commit | 18.9 [15.3-27.1] | 18.9 [15.7-27.5] |
+| c(v-1) to b(v+1) | 16.0 [3.0-21.8] | 16.1 [6.1-19.7] |
+| gap: p(v) to b(v+1) | 43.5 [30.8-72.5] | 44.1 [36.9-80.2] |
+| polls that may sleep, b(v+1) to p(v+1) | | 0 |
+
+- **No wait sits between two loaded proposals.** The node calls
+  node_propose once per loaded view and builds at once. The loop does not
+  poll between the commit and the next build. The ~44 ms gap is work on the
+  validator thread: the finalize vote and certificate for the view before
+  (9 ms), its commit (19 ms), and 16 ms after the commit before consensus
+  calls node_propose (the rest of node_finalized after its c line, then
+  sx_step). Removing it means moving the finalization of v-1 off the
+  thread while v+1 builds (DISK_NODE.md 6, M2 and v2-core's finalize path),
+  not a timer change.
+- **The "14% in poll" above was the profile window, not the load.** In t3
+  the thread slept 14.0% of the stretch from the first to the last loaded
+  view, and 92% of that sleep was in views with few or no transactions:
+  between the cold and warm phases, node_propose returns early on the
+  cadence (vg_pace_wait) and the loop polls 20 ms between tries. The
+  section above sampled 30 s from 75 s after the node answered, which runs
+  past the 90 s cold phase into that drain. Within loaded views the thread
+  does not poll.
+- `TL_BLOCK_MS=300` reached t2's node (its header and 332 P lines with
+  pace_ms). Loaded views built 296 ms against t1's 321, and the gap stayed
+  44 ms (t2's gap median 43.9 [37.6-88.0]). This is why the 300 ms cadence
+  above did not move the rate.
+
+## M3 roots: staged sort by radix (2026-11-25)
+
+The node's root phase split ("M3 roots: account buckets built in the
+storage round") put 6.6 ms a root in v2_root_pending before the roots: the
+staged sort and the staged accounts' prep. Branch `wip/m3-rsort` (3ca82ee7)
+replaces v2_sort_staged's merge sort with a stable LSD radix sort on a
+64-bit key prefix (slots: the owner's first 4 bytes, then the slot's;
+accounts: the first 8 bytes), skipping a pass whose digits are all equal,
+then puts each run of equal prefixes in full order (insertion with
+v2_cmp_id). The order is the merge sort's, which stays for counts under 64.
+Method as in the sections above: dev-georgios, bloat10gf, `CPUS=0-7`,
+`MEM_CAP=24G`, `COLD=1`, txgen `tip20` at 50,000 tx/s offered, 90 s cold
+then 90 s warm, N=3 rounds of three rotated arms under
+`flock ~/rsb/heavy.lock`, each run started only once the 1-minute load
+average was under 12 (`~/rsb/m3/loadq.sh`: it waited 60 s once and 90 s
+once). Load averages (1 min) at the start: Rust 6.86, 11.77, 9.39; main
+6260dc88 11.17, 7.71, 8.09; radix 6.56, 7.06, 8.92. Bundles
+`~/rsb/m3/tl-disk2-626` and `~/rsb/m3/tl-disk2-rs`.
+
+```
+~/rsb/m3/loads13.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/loadq.sh s13-r<n>-<arm> <impl> [TL_FRONT_DISK2=<bundle>]
+```
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx | root_us p50 / p99 ms | Txs per block p50 | CPU s |
+|---|---|---|---|---|---|---|---|---|
+| Rust tempo | 25,375 [23,289-29,441] | 29,083 [14,102-30,130] | 316 / 1,133 | 316 / 782 | 3,574 / 1,066 | | | 1,185 |
+| disk2 6260dc88 | 8,877 [8,332-9,081] | 8,795 [8,195-9,211] | 385 / 574 | 396 / 532 | 2,789 / 165 | 39.3 / 55.6 | 3,743 | 694 |
+| disk2 radix sort | 9,038 [8,507-9,752] | 9,086 [9,063-9,132] | 380 / 602 | 391 / 537 | 2,708 / 109 | 35.1 / 51.8 | 3,871 | 692 |
+
+- The root a block waits for is 4.2 ms shorter at p50 (10.7%), with the
+  ranges apart (the radix sort's slowest, 35.7 ms, under main's fastest,
+  39.3 ms), and 3.8 ms at p99. Throughput is 1.8% higher cold and 3.3%
+  warm on the medians, ranges overlapping. Landed in 5fcbcccf
+  ("perf(store): disk2 M3: the staged sort by radix").
+- disk2 does 35.6% of Rust's cold rate and 31.2% of its warm on the
+  medians. Rust's own runs swung 23.3k-29.4k cold and 14.1k-30.1k warm.
+- The one-process root bench (`~/rsb/m3/rb4.log`, 12 blocks of 7,400 slots
+  and 3,700 accounts, R=8) showed no difference (b3: 21.9 and 23.7 ms a
+  block with ahead plans; main b1: 24.1 and 21.7). Its datadir holds 19
+  accounts with storage, so its staged accounts barely sort; the node's
+  blocks stage about 3,800 accounts.
+- Next: the root's copies and reused buckets (wip/m3-plan, s14), and
+  planning (6.4 ms).
+
+## M3 roots: the root's copies and reused buckets (2026-11-25)
+
+Two cuts on the validator thread's root, stacked on main 6260dc88 (branch
+`wip/m3-plan`, eaa3ed53, which does not hold the radix sort): the apply and
+fixes copy a branch's hash reference and a bucket's summary by words and
+once (`wip/m3-fixcopy`, d32bfb1b), and a bucket root-ahead already built
+gets a short job record and is applied straight from the ahead result,
+without zeroing a 128-byte job and copying a 320-byte result (about 7,400 a
+block). Method as "M3 roots: staged sort by radix": N=3 rounds of three
+rotated arms, each run started below a 1-minute load of 12 (it waited 30
+s once). Load averages (1 min) at the start: Rust 11.86, 6.08, 7.64; main
+6260dc88 10.75, 10.04, 11.57; the cuts 11.53, 10.72, 10.73. Bundles
+`~/rsb/m3/tl-disk2-626` and `~/rsb/m3/tl-disk2-pl2`.
+
+```
+~/rsb/m3/loads14.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/m3/loadq.sh s14-r<n>-<arm> <impl> [TL_FRONT_DISK2=<bundle>]
+```
+
+| Arm | Cold tx/s | Warm tx/s | Cold block p50 / p99 ms | Warm block p50 / p99 ms | Cold / warm read B per tx | root_us p50 / p99 ms | Txs per block p50 | CPU s |
+|---|---|---|---|---|---|---|---|---|
+| Rust tempo | 28,949 [28,850-29,549] | 29,769 [28,783-30,384] | 318 / 1,094 | 320 / 792 | 2,114 / 2,276 | | | 1,289 |
+| disk2 6260dc88 | 8,883 [8,503-9,045] | 8,858 [8,558-8,876] | 387 / 557 | 388 / 552 | 1,883 / 323 | 39.8 / 55.8 | 3,782 | 689 |
+| disk2 6260dc88 + copies, reuse | 8,945 [7,075-8,996] | 8,613 [8,103-8,776] | 389 / 550 | 396 / 542 | 2,306 / 1,289 | 39.6 / 56.7 | 3,649 | 685 |
+
+- Not landed: the root is the same (39.6 against 39.8 ms p50, ranges
+  overlapping: 39.2-39.7 against 39.6-40.0) and warm throughput is 2.8%
+  lower on the medians. The one-process root bench agrees: with ahead
+  plans 23.6 and 22.6 ms a block (copies), 23.1 and 21.0 (both cuts),
+  against 24.1 and 21.7 at main (`~/rsb/m3/rb4.log` b1, b4, b5).
+- So word copies and the skipped job zeroing are not what the root's
+  apply (9.9 ms) and planning (6.4 ms) cost; the time is in walking the
+  levels and the hash messages (v2r_fix1, v2_sref) and in the staged
+  leaves per bucket, which these cuts left as they were.
+- disk2 at 6260dc88 does 30.7% of Rust's cold rate and 29.8% of its warm
+  here; with the radix sort (5fcbcccf, "M3 roots: staged sort by radix")
+  main's root is 35.1 ms.
+
+## Disk2 on a bench box against dev-georgios: single-thread speed (2026-11-25)
+
+Why disk2 loses more than Rust on bench boxes (bench thread: ~5.4k cold on
+an m4-metal-large against ~8.8k on dev-georgios, while Rust drops 34k to
+24k). The same commit, method and stage tracing on both hosts. Thread:
+https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+- Hosts: dev-georgios (AMD EPYC 4585PX, Zen 5, ext4 on md RAID1) and a
+  boxctl m4-metal-large (`pyramid-prd-cmp-994c`, FRA2: AMD EPYC 9254, Zen 4,
+  one NUMA node, schedutil, boost on, kernel 6.8.0-151, ext4 on an md RAID0
+  of two disks behind a PERC H755N). Both: main 7a7a2a09
+  (0.1.0-tempolang+7a7a2a098c04), bloat10gf freshly imported under its own
+  label, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`, two loads each with
+  `TL_TRACE=1` and the /proc thread sampler (`stage100.sh PROFILE_PERF=0`,
+  30 s from 30 s after the node answers). The CPU clocks of CPUs 0-7 were read
+  every second. dev-georgios under `flock ~/rsb/heavy.lock`, load averages
+  (1 min) 9.72 and 13.65; the box 3.12 and 3.45.
+- Calibration: one validator compile (`build-validator.sh seed/tlc`, single
+  threaded) pinned to CPU 2, three times.
+
+| | dev-georgios | m4-metal-large | box / host |
+|---|---|---|---|
+| Calibration (one core) | 210.9 s [210.4-211.7] | 252.8 s [252.7-252.8] | 1.20x slower |
+| CPUs 0-7 under load (median) | 4,768-4,830 MHz | 4,050 MHz | 0.84x |
+| Cold / warm tx/s | 7,870 / 8,713; 8,765 / 8,766 | 6,120 / 6,211; 6,158 / 6,242 | 0.70x cold (best runs) |
+| Transactions per loaded block | 3,342; 3,443 | 2,633; 2,669 | 0.78x |
+| Build b to p (median) | 326; 321 ms | 337; 337 ms | 1.04x |
+| execution x / root_us / seal_us | 257 / 40 / 28; 249 / 40 / 27 ms | 270 / 43 / 30; 271 / 43 / 30 ms | |
+| Build time per transaction | 97; 93 us | 128; 126 us | 1.34x |
+| Gap p to b (finalization) | 47; 45 ms | 42; 43 ms | |
+| Validator thread running / asleep / in D | 93.4 / 5.0 / 1.6%; 92.8 / 5.9 / 1.3% | 93.5 / 6.4 / 0.1%; 92.7 / 7.1 / 0.2% | |
+
+- **What scales is the serial validator thread's single-core speed.** The
+  build runs to its deadline on both hosts (~325-337 ms against
+  VG_BUILD_MS 300 plus the seal), so a block holds as many transactions as
+  the thread executes in that time. On the box each transaction costs 1.34x
+  the time. The single-thread calibration is 1.20x slower and its cores run
+  at 0.84x the clock, and the rest is likely memory latency (not measured).
+  The thread is running 93% of the time on both and almost never waits on
+  the disk (D 0.1-1.6%), so it is not I/O, the filesystem (ext4 on both
+  here) or the import (fresh on both).
+- **Rust loses less because it is parallel**: its node used ~3x disk2's
+  CPU on the earlier boxes, spread over many threads. A slower core hurts
+  disk2's one critical thread directly. That is DISK_NODE.md 6.3's
+  continuous and parallel build (M6), not a host setting to fix.
+- **Bench-box numbers are the comparable ones.** Box against box, disk2 is
+  ~0.70x of its dev-georgios rate and Rust ~0.71-0.75x of its own (24k
+  against 31-34k), so the ratio between them holds within a few percent.
+  disk2 on this box (6,158 cold at 7a7a2a09) is above the bench thread's
+  5,401 at 5f46c19d.
+## A root right after kept-layer pops read a stale union (2026-11-25, fixed in 372bd4e5)
+
+From 37f83d09 (Nov 24) until 372bd4e5, a pop of kept layers left the
+delta-layer union stale until its next use through `v2lu_afind` or
+`v2lu_slo`. `v2l_leaves`' account branch read the union directly, so a
+root computed right after pops (node/state_disk2.tl `sd2_kdrop`, then a
+root from staging) saw the popped layers' accounts and came out wrong.
+tests/store/v2_dst.sh swept seeds 1-4 only; mode U fails at seed 6
+(FAIL 69, 72) on every commit from 37f83d09 to 15740b8e, found while
+testing the sealer's deferred keep (thread
+https://pyramid.tehq.net/threads/df08c461-3e36-47b2-849a-da972efefc90).
+
+No landed bench number ran through it. Pops happen only when a
+finalization cannot use the bottom kept layer (sd2_kdrop) or on an
+overlay switch to another fork. A lone validator on txgen's load makes
+neither: a 90 s cold+warm run of the disk2 bundle (dev-georgios,
+bloat10gf, wip/disk2-par 0d139e84 with its pop counters printed, session
+p-g0) finalized 639 blocks, every one from its kept layer, with 0 pops.
+The networked (4-validator) runs can fork, so a block finalized after an
+overlay switch could have been rooted wrong. Such a root makes the
+proposer's block fail its peers' verification, not slow it down.
+
+v2_dst.sh now also runs a rotating block of seeds past 1..SEEDS for every
+commit, taken from HEAD's hash and repeatable with `TL_V2DST_BASE=n`:
+8 more for the kept-root modes (U, V, u) and 2 more for the WAL modes
+(D, C, X), at buckets 2 and 0. That's 60 runs, about a minute on the
+hosted Hand. The seed-6 U run stays as a fixed regression.
+
+## Disk2 staging with the records' hashed keys: root time -27% (2026-11-25)
+
+M3 measured `sd2_stage` (node/state_disk2.tl) at 12-16 ms of each ~38 ms
+root. Part of that was hashing work the records had already done:
+`v2_put_account`, `v2_del_account` and `v2_put_slot` hashed each address
+and slot again, though state.tl's records hold both hashes (`ST_A_HKEY`,
+`ST_S_HSLOT`). store/v2.tl now has hashed-key forms (`v2_sa_get_h`,
+`v2_put_account_h`, `v2_del_account_h`, `v2_put_slot_hh`). The old calls
+keep their signatures and hash, then call the new forms. `sd2_stage` passes
+the records' hashes. The staged batch is the same byte for byte:
+tests/node/state_disk2/run.sh and tests/store/v2_dst.sh pass.
+
+Same method as above (dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+bloat10gf, 90 s cold then warm, every run under `flock ~/rsb/heavy.lock`,
+three rounds rotated A, B, Rust / B, Rust, A / Rust, A, B). A is main
+42838b51, B the same plus the change. Root time is the node's
+`root_us` over built blocks (its P lines) in each run's log:
+
+| Arm | cold tx/s | warm tx/s | root_us mean per run |
+|---|---|---|---|
+| Rust tempo | 29,413 [29,127-29,527] | 30,053 [29,686-30,306] | |
+| disk2 A (main 42838b51) | 9,277 [9,130-9,321] | 9,152 [8,836-9,162] | 10,550 / 8,158 / 7,481 |
+| disk2 B (+ hashed keys) | 9,321 [9,272-9,817] | 9,240 [9,171-9,439] | 7,206 / 5,793 / 5,950 |
+
+- Root time: every B run is below every A run. The medians are 5,950 against
+  8,158 us (-27%), with no overlap. The median root (about 340 us) does not
+  change: the gain is in the blocks that stage many records.
+- Throughput +0.5% cold and +1.0% warm at the medians, with overlapping
+  ranges: no loss.
+- Load averages (1 min) at the start: A 13.32, 10.79, 14.61; B 11.31,
+  15.61, 9.95; Rust 12.21, 6.00, 12.40.
+
+```
+~/rsb/v2core/plan11.sh    # per run: flock ~/rsb/heavy.lock ~/rsb/v2core/rss.sh p11-r<n>-<arm> <bundle>; Rust via run-A.sh
+~/rsb/v2core/rootus.py    # root_us and seal_us per run from the node logs' P lines
+```
+
+## Disk2 expiring-nonce ring read ahead: slower (2026-11-25, not landed)
+
+The expiring-nonce precompile causes three store misses per transaction on
+disk2: `ring[ptr]` and `seen[ring[ptr]]` (both stored), and `seen[new
+hash]` (absent). The owner key filters (see above, neutral alone) answer
+the absent one. Branch `wip/v2core-nonce` adds reader processes, each with
+a reader slot, forked once at open. They read the ring window
+`ring[ptr .. ptr + 32768)` and the seen slots it names into shared tables
+ahead of the node. A check build compared every value read ahead with the
+store's and held under load with evictions.
+
+- One reader lagged: about 5.3 s per 32k-entry window, against the 3.6 s
+  the node takes to use one up at ~9k tx/s. Four readers still took ~4.2 s
+  (each reloads the index on every merge adoption). The read-ahead served
+  0.7-1.2M of about 3.5M stored-key misses.
+- The readers compete with the node for its 8 CPUs (`CPUS=0-7`): smoke
+  runs fell to 7,232-8,631 cold, against main's ~9,300.
+- Two readers on M2's index-only reload (09ebed8a) ran 1,975 cold, and
+  neither the filters' nor the reader's counters printed: that build is
+  broken and was not pursued.
+- A child forked per window (an earlier version) cost the node more in
+  page-table copies and copy-on-write faults (kernel 12.6% of its thread,
+  from ~7%) than it saved.
+
+## Build bench: disk2's builder without txgen, RPC or intake (2026-11-25)
+
+`scripts/storage/buildbench.sh` measures the disk2 builder's own cost per
+block and per transaction: no txgen running beside the node, no RPC, no front
+workers or admission. Thread:
+https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+- **What it runs.** A lone validator on a copy of an imported datadir, as
+  load.sh starts it (regenesis to the one-validator devnet, bench-e2e.nu's
+  argv) but without `--http`/`--ws`, so tempo's front gives the node a
+  mempool file (the node input's `M <file>`). Once the node finalizes
+  block 2, WARM + COUNT signed TIP-20 transfers (default 40,000 + 80,000; the
+  mempool holds 131,072) go into that file at once. The node builds until
+  five blocks in a row are empty.
+- **The transfers.** txgen's tip20 preset (tempo's contrib/bench/txgen:
+  random senders and recipients among 1,000 of txgen's mnemonic accounts,
+  which generate-state-bloat funds, 4 tokens, pathUSD fees), from
+  `txgen-tempo generate` with a fixed seed. The default `NONCE=protocol`
+  (sequential nonces) is a fixed set, signed once per dataset (~1.5 s for
+  120k) and reused by every round. `NONCE=expiring` matches the load's
+  TIP-1106 transfers, but txgen caps their validity at 30 s, so they are
+  signed each round and most expire before a disk2 node builds them
+  (one round: 15,254 of 80,000 included). Use it only for short checks.
+- **What it reports.** From the node's own P lines (node/val_glue.tl
+  node_propose), for the blocks after the first WARM transfers (the warm-up:
+  records loaded, and the builder's selection cap, propose.tl pr_selcap,
+  which restarts low on an idle node and grows about 140 transactions a
+  full block) with at least MIN_TXS (1,000) transactions: median
+  transactions a block, build b, selection s and execution x ms, merge, root
+  and seal ms, execution and build us per transaction, and the selection
+  cap. As `axis build` JSON lines and a RESULT line.
+- **What it excludes.** Intake and admission (the RPC front workers, the
+  split mempool's checks), txgen's CPU on the host, the gap between blocks
+  (finalization: "Disk2's ~385 ms between proposals" above), and the load's
+  expiring-nonce precompile with protocol nonces.
+
+```
+export SD=~/rsb/sd TL_FRONT_BB=<disk2 bundle> CPUS=0-7 MEM_CAP=24G COLD=1 SB_CG_ROOT=... \
+  TXGEN_TEMPO_BIN=<txgen>/release/txgen-tempo TXGEN_CPUS=8-15
+sh scripts/storage/run.sh bloat10gf "import disk" tempolang@bb     # once
+flock ~/rsb/heavy.lock sh scripts/storage/buildbench.sh tempolang@bb bloat10gf   # one round; ROUNDS=n
+```
+
+dev-georgios, bloat10gf, main be0a47b6 (0.1.0-tempolang+be0a47b6479d-dirty:
+the dirty file is this script, outside the bundle), `CPUS=0-7`,
+`MEM_CAP=24G`, `COLD=1`, three rounds, each under `flock
+~/rsb/heavy.lock` (load averages 4.38, 3.80, 6.18), 12 measured blocks a
+round:
+
+| Per measured block, median of 3 rounds | NONCE=protocol |
+|---|---|
+| Transactions | 6,406 [6,177-6,447] (selection cap 6,447) |
+| Build b | 270 ms [268-276] |
+| Selection s | 10 ms [10-10] |
+| Execution x | 243 ms [239-249] |
+| Merge | 3.2 ms [3.1-3.4] |
+| Root | 105 ms [105-106] |
+| Seal | 6.9 ms [6.7-7.0] |
+| **Execution per transaction** | **38.7 us [36.9-39.4]** |
+| **Build per transaction** | **42.8 us [41.2-43.6]** |
+
+- **Against the load.** Under txgen's load disk2 executes ~77 us per
+  transaction (x ~250-270 ms over ~3,300 transfers, this thread's traces)
+  and M2 reports ~61 us sequential. The bench's 38.7 us is the same builder
+  without the expiring-nonce precompile and its ring slots (14.4% of the
+  thread and 12.2% of slot misses in the 177e2f74 profile above), and with
+  twice the transfers a block (6,400 against 3,300: the load's blocks are
+  short because the RPC feeds at 50,000 tx/s offered and the validator also
+  takes intake). Root is 105 ms a block, ~16 us a transaction, against ~40
+  ms over ~3,300 (~12 us) under load: root-ahead covers less of a block
+  that arrives all at once.
+- **Use it for A/B of the build path.** Its rounds agree within 3-7% (one
+  round ~65 s on dev-georgios, import excluded). Compare arms with the same
+  NONCE and dataset. It is not a throughput claim.
+- The first version fed a separate warm-up set and measured blocks while the
+  selection cap was still ramping (blocks of ~1,300-1,500 transfers, ~210
+  us each), and with protocol nonces its two sets collided at nonce 0.
+  Both are fixed above.
+
+
+### Correction: the bench built in a speculative child (2026-11-25)
+
+The numbers above are not the build path a load takes. With the whole pool
+present at once, the validator built nearly every measured block in its
+forked speculative child (the P lines' `pre=1`, propose.tl pr_fork), whose
+copy-on-write faults make it ~3x slower per transaction. txgen's loads never
+take that path: every loaded block in six bloat10gf loads at main had
+`pre=0`. buildbench.sh now runs with `TL_SPEC=0` (the node input's "P 0":
+no speculative builds) unless TL_SPEC is set.
+
+Same method, main a8d34062 (0.1.0-tempolang+a8d34062a643-dirty: the dirty
+file is the script), six rounds under `flock ~/rsb/heavy.lock` (load
+averages 13.88 and 9.75 at the start of the two sets of three), 5-6
+measured blocks a round:
+
+| Per measured block, median of 6 rounds | TL_SPEC=0 (as loads build) | the child (above) |
+|---|---|---|
+| Transactions | 14,114 [13,130-14,711] | 6,406 |
+| Build b | 202 ms [194-217] | 270 ms |
+| Selection s | 7.3 ms [6.5-8.0] | 10 ms |
+| Execution x | 157 ms [150-169] | 243 ms |
+| Merge | 2.8 ms [2.6-3.1] | 3.2 ms |
+| Root | 20.8 ms [19.3-21.2] | 105 ms |
+| Seal | 21.7 ms [20.4-23.0] | 6.9 ms |
+| **Execution per transaction** | **11.4 us [11.1-11.6]** | 38.7 us |
+| **Build per transaction** | **14.7 us [14.3-14.9]** | 42.8 us |
+
+- The measured blocks are still growing (the selection cap ramps to ~14,700
+  and the build ends at 194-217 ms, before the 300 ms deadline): they are
+  the size the pool allows, not the deadline's.
+- Against the load's ~77 us per transaction (x over ~3,300 transfers a block),
+  the bench's 11.4 us leaves out the expiring-nonce precompile and its ring
+  slots, intake on the validator thread (the RPC and the split mempool's
+  admission), and txgen's CPU on the host. That gap, not the builder's
+  execution, is now the larger part of a loaded block.
+- Receipts (a diagnostic bundle with per-block timers, not landed): the
+  receipt encode, bloom and trie writes take ~0.85 us a transaction and the
+  receipts trie root ~0.6 us, about 10% of the build at these sizes.
+## Disk2 build: where the receipts go (2026-11-25, nothing landed)
+
+The receipts root was named as a cut (~5-6 ms a block on the build path).
+Measured with the build bench and a diagnostic bundle that times each
+receipt's bloom, encode and trie write (node/import.tl imp_receipt_enc)
+and the build's receipts trie root (trie_root, store/mpt.tl mpt_root), per
+block. That bundle (branch diag-rr, not pushed) is not landed. Thread:
+https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+dev-georgios, bloat10gf, scripts/storage/buildbench.sh (`TL_SPEC=0`), main
+a8d34062 plus the timers, two rounds under `flock ~/rsb/heavy.lock` (load
+average 16.55). The timers' clock reads add ~2-3 us a transaction (the
+rounds' execution 13.1-14.1 us/tx against 11.4 without them), so the split
+is a guide, not a cost. In a full block of 13,889 transfers:
+
+| Per transaction, with the timers | us |
+|---|---|
+| Logs bloom (receipt bloom zeroed, its items' bits, ORed into the block's) | 0.60 |
+| Receipt RLP encode (list reserved and moved, 256-byte bloom copied) | 0.49 |
+| trie_put (key and value copied into mpt_data) | 0.27 |
+| Receipts trie root at the build's end (sort, leaves, keccak256_many, branches) | 0.81 |
+| Execution, for scale | 15.3 |
+
+- **Receipts are ~2 us of a ~15-17 us build transaction (about 12%), in
+  four pieces of similar size, none dominant.** The bloom keccaks are already
+  memoized (import.tl imp_bloom_add's imp_bm) and the trie already hashes
+  leaves in batches (mpt.tl mpt_leaves, keccak256_many). The remaining
+  candidates (no reserve-and-move in the receipt's list header, encoding
+  straight into mpt_data, an ordered-index root without the sort) each
+  save a fraction of a microsecond: under 2% of the build (est.), below
+  what scripts/bench-box/ab.sh resolves for the in-memory node. import.tl
+  is in the full builds, whose hand_written_lines is at its scorecard cap,
+  so a change there must also be line-neutral.
+- **Not landed.** The larger gap is elsewhere: the bench's builder executes
+  at 11.4 us a transaction where a loaded block costs ~77 (the expiring-nonce
+  precompile, intake on the validator thread, txgen on the host; "Build
+  bench" above).
+
+## Disk2 datadir reads from a read-only mapping: neutral (2026-11-25, not landed)
+
+A bloat10gf profile of main a6197a6a's disk2 (9,180 cold) put `v2_slot` at
+15.5% of the validator thread. Its page get was 7.1%: `pread` 2.9%, the
+checksum of a page read from the device 2.2%, and the 4 KiB copy out of
+the page cache 1.9%. The change (branch `wip/v2core-mmap`, fee5f00b) maps
+the datadir file shared and read-only at open (store/v2_file.tl
+`v2d_map`, 4 TiB of NORESERVE address space). A read below the size this
+process last saw becomes a copy from the mapping; any other read still
+uses `pread`. The state_disk2 DST, v2_dst and v2_kill pass with it. One
+smoke run gave 10,416 cold.
+
+Same method as above (dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+bloat10gf, 90 s cold then warm, every run under `flock ~/rsb/heavy.lock`,
+three rounds rotated A, B, Rust / B, Rust, A / Rust, A, B). A is main
+97ccae6a, B the same plus the mapping:
+
+| Arm | cold tx/s | warm tx/s |
+|---|---|---|
+| Rust tempo | 30,577 [29,768-30,666] | 29,334 [28,720-30,733] |
+| disk2 A (main 97ccae6a) | 9,597 [9,475-9,647] | 9,545 [9,526-9,574] |
+| disk2 B (+ mapped reads) | 9,655 [9,637-9,705] | 9,555 [9,471-9,858] |
+
+- Cold +0.6% and warm +0.1% at the medians, with overlapping ranges in
+  both phases (A's best cold run, 9,647, is above B's worst, 9,637), so it
+  was not landed. The smoke's 10,416 was one run.
+- `pread` of a page that is already in the kernel's page cache costs
+  about what the copy from a mapping does. The checksum and the copy into
+  the caller's buffer remain.
+- Load averages (1 min) at the start: A 11.99, 8.28, 17.91; B 6.66, 15.06,
+  7.10; Rust 11.07, 7.49, 11.44.
+
+## Build bench to load: where disk2's ~65 us per transaction goes (2026-11-25)
+
+The build bench executed protocol-nonce transfers at ~12 us a transaction
+where a loaded block costs ~77. Measured in four steps, each adding one
+thing the load has, N=3 each, to split the gap and name its owners. Thread:
+https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+The bench now feeds in chunks (`CHUNK`, 20,000), each written once the
+node has included all but `BACKLOG` (40,000) of what was fed, so
+`NONCE=expiring` signs each chunk (its own seed) just before it is fed and
+none expire: 76,500-79,800 of 80,000 included, where the one-shot feed
+included 15,254. `FEED=rpc` keeps the node's `--http` and sends the chunks
+through txgen's `bench send` (TPS 50,000, 500 in flight, as load.sh), so
+the front's RPC intake and admission run while the builder builds. Each
+round also reports, over the whole feed, the bytes the node's cgroup read
+from disk and its CPU per included transaction.
+
+dev-georgios, bloat10gf, a disk2 bundle of main 19c45c37 plus 93acc779's
+`sf_store_block` fix (disk2 did not build at 19c45c37), `CPUS=0-7`,
+`MEM_CAP=24G`, `COLD=1`, `TL_SPEC=0`, everything under
+`flock ~/rsb/heavy.lock`; A, B and C rotated three times, then D three
+times. D is `scripts/storage/load.sh` (90 s cold, then warm, 50,000 tx/s
+offered), its P lines summed the same way (blocks of at least 1,000
+transactions after the first five).
+
+| Step | exec us/tx (3 rounds) | median | added | txs/block | build us/tx | root ms | seal ms | disk read B/tx | node CPU us/tx |
+|---|---|---|---|---|---|---|---|---|---|
+| A bench, protocol nonces | 12.0, 15.0, 12.8 | 12.8 | | 12,638 | 17.3 | 21.1 | 20.8 | 428-439 | 50-63 |
+| B bench, expiring nonces | 67.5, 71.1, 67.0 | 67.5 | +54.7 | 3,796 | 84.1 | 31.6 | 27.8 | 18,500-18,673 | 304-333 |
+| C B + RPC intake | 70.1, 70.0, 72.0 | 70.1 | +2.6 | 3,009 | 89.7 | 26.3 | 21.7 | 17,640-18,152 | 369-409 |
+| D load.sh | 80.4, 77.6, 77.0 | 77.6 | +7.5 | 3,498 | 96.5 | 32.4 | 30.4 | cold 2,160-2,324, warm 81-926 | 436-478 |
+
+- **The expiring nonces are 55 of the 65 us.** With them the cap, fitted to
+  the measured cost, fills 3,800-transaction blocks instead of 12,600, as
+  under load. D ran 8,465-8,756 cold tx/s and 6,963-8,465 warm.
+- **RPC intake adds ~3 us of execution a transaction** and ~60 us of the
+  node's CPU (the front's RPC and admission), and lowers the median block
+  (3,009 against 3,796, the cap still ~3,700).
+- **The load adds ~7.5 us more** (D against C). Not profiled: the load runs
+  ~1.5M transfers over 3 minutes, with txgen signing on CPUs 8-15 and
+  bench send polling receipts. It is not execution ("The last ~7.5 us
+  between C and D" below).
+- **Disk reads are not the cost.** B reads ~2.2 GB in a 20 s round, about
+  what the load reads in its whole cold phase, so its bytes per transaction
+  are a cold-start figure. The load's warm phase reads 81-926 bytes a
+  transaction and still executes at ~77 us: the slot lookups cost CPU
+  (index search, page decode), not device time.
+
+Where the main thread's time goes, A against B: perf -g at 499 Hz on CPUs
+0-7 for 5.3 s (A) and 9.3 s (B) of one round each, from the third full
+block, the validator's main thread only, symbols from `tlc build0 syms`
+of the bundle's source (byte-identical ELF). Per included transaction:
+
+| Main thread, us per transaction | A | B | B - A | Owner |
+|---|---|---|---|---|
+| Total | 26.3 | 107.7 | +81.4 | |
+| Execution (imp_execute1) | 13.6 | 68.1 | +54.5 | |
+| of it: the nonce precompile (tlg_nonce check_and_mark), its ring and seen slot reads (hd_sload, v2_slot) | 0 | 20.7 | +20.7 | v2-core |
+| of it: the write batch's root-ahead (tp_bat_flush, st_dirty_s, sd2_ahead) | 1.5 | 18.5 | +17.0 | M3 (build-path's sealer moves it off the thread) |
+| of it: the block's root (st_persist_root) | 1.5 | 10.1 | +8.6 | M3 |
+| of it: the rest of the transfer (handler, TIP-20, receipts) | ~10.6 | ~18.8 | +8.2 | |
+| Selection (pr_select, pr_classify), with seen slot reads (v2_slot 7.3) | 3.2 | 16.5 | +13.3 | v2-core, intake |
+| Seal (pr_seal) | 2.0 | 7.7 | +5.7 | build-path |
+| Finalization (vt_node_finalized) | 2.5 | 6.5 | +4.0 | M2 |
+| Other (consensus, pacing) | 5.1 | 8.9 | +3.8 | |
+
+- Store slot reads for the ring and seen slots are ~28 us of the 81
+  (execution and selection), root work on the thread another ~26, the
+  seal and finalization ~10. The reads' leaves are the index search and
+  page decode (sd2k_find, v2lu_slo, v2x_find, pf_cmp, pf_r64, pf_csum).
+  The owner key filters and the ring read-ahead above went after these
+  reads and did not win; the root-ahead share matches "Disk2 build: the
+  selection cap and where execution's time goes".
+
+```
+~/rsb/dec/series.sh       # A/B/C x3 (run.sh TAG [NONCE=expiring] [FEED=rpc]), then load.sh x3
+~/rsb/dec/prof.sh pA 4; ~/rsb/dec/prof.sh pB 8 NONCE=expiring
+python3 -I ~/rsb/dec/phase.py sx.syms prof-pB/perf.data <main pid> <txs in window> 0
+```
+
+### The last ~7.5 us between C and D: not execution (2026-11-25)
+
+One more profiled round of C and one load.sh run (D, perf for 10 s from
+20 s after the first full block of each phase), same bundle, method and
+symbols as above, the main thread only:
+
+| Main thread, us per transaction | C | D cold | D warm |
+|---|---|---|---|
+| Total | 110.3 | 111.7 | 120.4 |
+| Execution (imp_execute1) | 71.6 | 68.5 | 69.2 |
+| Finalization (vt_fin_ovl) | 6.0 | 8.1 | 13.3 |
+| of it: the store's finalization (ovl_commit > st_back) | 3.5 | 5.1 | 6.3 |
+| of it: eth_getProof's history ring filed (sfh_file, page population) | 0.1 | 0.2 | 4.4 |
+| Preclassification between blocks (pr_preclassify) | 3.1 | 6.3 | 6.7 |
+| Seal (pr_seal) | 9.0 | 11.4 | 11.0 |
+| Kernel | 11.6 | 7.5 | 16.6 |
+
+- **The load adds no execution CPU.** The step's +7.5 us came from
+  medians over both of D's phases. Split by phase (blocks of at least 1,000
+  transactions after the first five), D's cold phases ran 74.4, 76.8 and
+  76.8 us/tx (71.0 in the profiled run), and its warm phases 105.9, 78.7
+  and 77.7 (73.6). C's rounds ran 70.1, 71.4 and 75.5. D1's warm phase
+  (2,584-transaction blocks, 6,963 tx/s against 8,434-8,465 in D2 and D3)
+  pulled the combined median up. Without it, C against D is ~3-5 us of
+  wall time, within the rounds' spread. That is time off the CPU, not
+  execution work. Other processes (chrome, kubectl, s1-agent) took 15-20%
+  of CPUs 0-7's samples in every run.
+- **What does grow is outside execution, on the same thread:**
+  finalization, as M2's store finalization grows with the run (3.5 to
+  6.3 us); the warm phase's first touches of eth_getProof's 1 GiB history
+  ring (node/state_full.tl `sfh_file`, st_ahead's MADV_POPULATE_WRITE: a
+  one-time fill of ~0.4 s, not a steady cost); and preclassification of
+  more arrivals between blocks (intake). These are M2's and intake's.
+- Commands: `~/rsb/dec/prof.sh pC 8 NONCE=expiring FEED=rpc`,
+  `~/rsb/dec/profD.sh pD 10`, `~/rsb/dec/seg.sh <log>` (per phase), and
+  `phase2.py`, `diff2.py`, `callers.py`, `callees.py` in ~/rsb/dec.
+
+## Disk2 page cache for the store's owner: slower (2026-11-25, not landed)
+
+A stats build of main (one cold load on bloat10gf) counted 4.99M verified
+page reads against 536k page-cache hits over ~3.3M transactions: about 1.5
+device reads a transaction, each a pread and a checksum (2.9% and 2.2% of
+the validator thread). The change (branch `wip/v2core-pcstat`, c1af6bd3 on
+main 47f8bd3b) gives the store's owner process a 512 MiB page cache (131,072
+pages) in a shared anonymous mapping, so a fork copies no page tables for
+it; forks keep the small per-process cache, and no two processes touch the
+big one. Its smoke raised the hit rate to 65% (2.0M reads, 3.77M hits) at
+9,812 cold tx/s against the stats build's 9,396.
+
+Same method as above (dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+bloat10gf, 90 s cold then warm, every run under `flock ~/rsb/heavy.lock`,
+three rounds rotated A, B, Rust / B, Rust, A / Rust, A, B). A is main
+47f8bd3b, B the same plus the cache:
+
+| Arm | cold tx/s | warm tx/s |
+|---|---|---|
+| Rust tempo | 29,559 [28,387-31,073] | 30,860 [28,510-31,481] |
+| disk2 A (main 47f8bd3b) | 9,700 [7,852-9,742] | 9,316 [8,291-9,586] |
+| disk2 B (+ 512 MiB owner page cache) | 8,799 [8,082-9,842] | 7,890 [7,751-8,567] |
+
+- Cold -9% and warm -15% at the medians, ranges overlapping, so it was not
+  landed. The host was shared with other builders' runs throughout.
+- Fewer device reads did not buy throughput, as "Build bench to load"
+  found: the store reads cost CPU (index search, page decode) more than
+  device time.
+
+```
+~/rsb/v2core/plan13.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/v2core/rss.sh p13-r<n>-<arm> <bundle>; Rust via run-A.sh
+```
+
+### Holding the whole nonce owner resident: not viable (2026-11-25)
+
+A first try at the expiring-nonce reads (branch `wip/v2core-hot`, 89c7beb1)
+loaded every slot of the Nonce precompile into a hash table at its first
+miss. On bloat10gf the owner holds more than 4,194,305 slots (its 2D nonces
+as well as the 3,000,000-entry ring and its seen set): the load stopped at
+its 4M-slot cap after 2,255 ms, so it never answered a read. Holding the
+owner whole would need over 1 GiB and a multi-second load; the ring and the
+seen set alone are the bounded part (branch `wip/v2core-nring`).
+
+## Disk2 resident expiring-nonce ring and seen set: bench mode B (2026-11-26, branch not landed)
+
+v2-core's `wip/v2core-nring` (40217551, on main ba7401db,
+node/state_disk2_hot.tl) holds the expiring-nonce precompile's ring and
+seen set resident: read from the owner's pages when the store opens, and
+answers record-table misses on ring[ptr] and seen[ring[ptr]] from them.
+Measured with the build bench's mode B (`NONCE=expiring`, file feed),
+the step that isolates the expiring nonces ("Build bench to load" above).
+Thread: https://pyramid.tehq.net/threads/703f2c5c-1a46-4146-8b53-4b4bcca29a4a
+
+dev-georgios, bloat10gf, disk2 bundles of ba7401db and 40217551 (validators
+built with `STATE_FILES=disk2`), `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+`TL_SPEC=0`, under `flock ~/rsb/heavy.lock`, rotated B N N B B N, then one
+profiled round each. The host was much busier than for "Build bench to
+load": load averages 25-29 at every start (another user's `res` jobs on
+CPUs 16-31), so main's B ran ~124 us/tx here against 67.5 there. Compare
+the arms with each other, not with the earlier table.
+
+| Arm | exec us/tx (3 rounds) | median | txs/block | build us/tx | disk read B/tx | node CPU us/tx |
+|---|---|---|---|---|---|---|
+| main ba7401db | 124.3, 124.1, 134.9 | 124.3 | 2,113 | 161.1 | 17,921-18,110 | 581-616 |
+| + resident ring/seen (40217551) | 109.3, 109.2, 109.5 | 109.3 | 2,344 | 143.8 | 451-458 | 533 |
+
+- **Execution -12% (-15 us/tx), build -11%, blocks +11%.** No overlap: the
+  branch's three rounds are 109.2-109.5, main's 124.1-134.9.
+- **The reads are gone from disk:** 18 KB to ~450 B read per transaction.
+- **The store opens 11 s slower:** `node: state file ... ok` 1.5 s on main,
+  12.5-13.5 s with the branch (`state_disk2: nonce ring 3000000 seen 3000000
+  ms 10,944-11,892`: the two passes over the owner's pages). Every start
+  and restart pays it.
+
+Main thread profile (perf -g at 499 Hz on CPUs 0-7, ~8 s of one round each,
+from the third full block, symbols from `tlc build0 syms` of each bundle's
+source), per included transaction:
+
+| Main thread, us per transaction | main | branch | change |
+|---|---|---|---|
+| Total | 168.6 | 136.0 | -32.6 |
+| Execution (imp_execute1) | 109.4 | 75.8 | -33.6 |
+| the nonce precompile (tlg_nonce check_and_mark) | 32.3 | 10.5 | -21.8 |
+| store slot reads (v2_slot), all phases | 32.2 | 7.8 | -24.4 |
+| the write batch's root-ahead (tp_bat_flush) | 30.9 | 28.1 | -2.8 |
+| the block's root (st_persist_root) | 19.6 | 16.9 | -2.7 |
+| Selection (pr_select) | 18.9 | 16.7 | -2.2 |
+| Classification (pr_classify), more arrivals per block | 4.9 | 10.5 | +5.5 |
+
+- What is left of the nonce precompile (10.5) is mostly the new hash's
+  seen slot, which the branch still sends to the store (absent; ~7.8 us of
+  v2_slot remain) and the resident table's own lookups (sd2h_hint 2.4,
+  v2q_get 0.6). Root-ahead on the thread (~28 us) is now the largest piece
+  of execution, then the block's root (~17): M3's.
+- Not run: load.sh per arm (the host was too busy for the load's numbers
+  to mean much; v2-core's own plan14 load rounds cover it).
+
+```
+~/rsb/nr/series.sh   # bundles ~/rsb/nr/{base,nring}.bundle, run.sh nb{B,N}<i> NONCE=expiring TL_FRONT_DEC=<bundle>, prof npB/npN
+python3 -I ~/rsb/dec/phase.py ~/rsb/nr/<arm>.syms ~/rsb/dec/prof-np<B|N>/perf.data <pid> <txs> 0
+```
+
+## disk2 sealer: root-ahead off the thread, parked (2026-11-25)
+
+M2 and M3 tried moving root-ahead (store/v2_root.tl 4.3) off the validator
+thread into a sealer process (node/sealer2.tl, `TL_V2_SEAL2=1`). The
+sealer is a reader of the node's view, forked at open and again after each
+adoption. The node posts each listed slot (trie keys from its records,
+value) to a shared ring (v2r_rg_post, about 0.3 µs a post), the sealer
+notes and plans on its own root workers while the block executes
+(v2r_sl_drain), and on a root request it roots the restaged batch with
+those plans and exports it for the node to import. Parked: in every
+configuration the node waits longer for the sealer's root than for its
+own.
+
+- What it bought: execution excluding the root fell from 61 to 33 µs per
+  transaction with root-ahead off the thread, and to 22 µs with 2 TL_PAR
+  workers (`wip/disk2-par`). Plans landed (97-99% of buckets reused, the
+  misses mostly "no plan"), the rings dropped nothing, and the guard
+  (v2r_sl_attach) saw no errors.
+- What it cost: the P-line root (what the node waits for) went from 32 ms
+  on main to 99 ms through the sealer.
+
+90 s warm smokes on bloat10gf (dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`,
+`SEALW=6`, `TL_WBTX=2048`), one run each, main in the same session, by
+plan batch (v2r_sl_batch: plan once n notes wait):
+
+| Arm | Cold tx/s | Warm tx/s | Warm p99 ms | P-line root ms | Node CPU s |
+|---|---|---|---|---|---|
+| main | 9,166 | 9,632 | 533 | 32 | 691 |
+| sealer, batch 0 | 8,498 | 8,769 | 786 | 99 | 901 |
+| sealer, batch 4096 | 8,351 | 8,438 | 767 | 112 | 833 |
+| sealer, batch 16384 | 7,251 | 7,425 | 784 | 161 | 741 |
+
+Per sealer root (averages per sealer life, ms; v2r_sl_last and v2r_stat):
+
+| Batch | v2_root_pending | wait + plan | storage round | apply + fix | account trie | ahead wait | planning between roots | ahead jobs per root |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 30-73 | 16-50 | 3-6 | 8-12 | 0.04 | 12-41 | 40-132 | 7.8k-18.5k |
+| 4096 | 52-86 | 30-50 | 13-24 | 7-10 | | 24-38 | 22-64 | 7.5k-13.7k |
+| 16384 | 78-143 | 21-49 | 48-88 | 7-11 | | 11-23 | 5-18 | 1.9k-4.8k |
+
+- Batching cut planning and CPU, but moved the work into the root's own
+  round: the same buckets get built either ahead (and the root waits for
+  the queued rounds) or at the root.
+- Earlier smokes: pinning the sealer and its workers to CPUs 3-7 or 4-7
+  lost (8,892 and 8,026 cold), since the node needs those CPUs more than
+  the merger and syncer cost. Forking the sealer lazily put a planless
+  root at every adoption (the p99 blocks every 32-33 blocks): fixed by
+  forking right after the adopting finalization (wip/seal-ahead 7d54487d).
+- The floor: the node waits for the sealer's root plus its advance and
+  restage (8-10 ms) plus its own import (about 9 ms, 1.7 MB a block). To
+  beat main's 32 ms the sealer's root would need about 12-15 ms, under
+  the prep and apply a root costs even with every bucket planned (6.6 and
+  9.9 ms on main: "M3 roots: account buckets built in the storage round").
+- The last bounded try, a root that cancels queued ahead rounds instead of
+  waiting for them (wip/m3-sl-tune d5da5857: unstarted jobs marked bad,
+  built by the root's round; exact roots in tests/store/v2_root.sh, and a
+  variant that skips without marking fails every file run), was not
+  measured before the park.
+- What it would take: the root off the critical path (the node does not
+  wait for N's root while N+1 executes), a different pipeline from this
+  one.
+
+Branches: `wip/seal-ahead` (4b65cbb9: the sealer, its hooks and M2's
+counters), `wip/m3-sl-tune` (M3's ring, guard, timers, batching and the
+cancel on top of it), `wip/disk2-par` (parallel execution).
+
+## Disk2 resident expiring-nonce ring and seen set: landed (2026-11-26)
+
+The expiring-nonce precompile's ring (3,000,000 hashes from T11) and its
+seen set are held resident in disk2 (node/state_disk2_hot.tl, store/v2.tl
+`v2q_*`). Every expiring-nonce transaction read ring[ptr] and
+seen[ring[ptr]] from the store, one index search and page decode each
+("Build bench to load" above). Holding the whole Nonce owner was not viable
+(over 4.19M slots with its 2D nonces). So the ring is held by index, and
+the seen set as a hashed-slot table holding exactly the hashes in the ring
+(seen[h] is nonzero only while h is in the ring). A record-table miss on
+the owner is answered from these: a seen slot the table names, ring[i] at
+the predicted or recorded pointer, and seen[ring[i]] as zero when the table
+lacks it. Anything else goes to the store.
+
+- **Open:** a niced builder process is forked at open over a reader slot
+  (node/state_disk2_rd.tl). It reads both in two passes over the owner's
+  pages into a shared mapping, in about 6 s on bloat10gf, while the node
+  answers from the store. The open itself (`node: state file ... ok`) took
+  1,015 and 972 ms in the check runs. Loading at open instead took
+  12.5-13.5 s against main's 1.5 s (126ee119's section above), which
+  blocked landing.
+- **Writes:** writes still go through the record tables. At an eviction
+  (a quiet commit), the ring slots written since the pointer at open or at
+  the last sync are applied first, with the seen slots of the hashes they
+  held and hold: about 1.6 s per ~900k ring slots. An eviction before the
+  builder is done waits for it. If the owner's records show the ring came
+  round, the node reads both again itself.
+- **Memory:** ~410 MB (ring 96 MB, seen table 192 MB, seen values 96 MB,
+  free list 24 MB).
+- **Checked:** a check build (`SD2H_CHECK=1`) compares every answer with
+  the store and halts on a difference. It held in bench mode B, in bench B
+  with `TL_V2_CACHE_MIB=16` (an eviction and a 120k-slot sync), and in
+  bloat10gf loads with `TL_V2_CACHE_MIB=256` (4 and 5 evictions, syncs of
+  ~900k ring slots). The disk2 DST passes; the full-state validator is
+  unchanged.
+
+Main thread in bench mode B (perf -g at 499 Hz, ~8 s from the third full
+block, the validator's main thread), per included transaction, main
+aa9ca793 against the branch at its first version:
+
+| Main thread, us per transaction | main | resident | change |
+|---|---|---|---|
+| Total | 99.6 | 75.1 | -24.5 |
+| Execution (imp_execute1) | 63.1 | 43.4 | -19.7 |
+| the nonce precompile (tlg_nonce check_and_mark) | 19.2 | 7.1 | -12.1 |
+| store slot reads in execution (v2_slot) | 11.8 | 0 | -11.8 |
+| store slot reads in selection (the new hash's seen slot) | 6.2 | 4.5 | -1.7 |
+
+What is left: root-ahead on the thread (~16 us/tx), the block's root
+(~7.4), and selection's read of the new hash's seen slot (~4.5, always
+absent). uring is taking that last read on top (`wip/nring-seen`).
+
+Load, same method as above (dev-georgios, `CPUS=0-7`, `MEM_CAP=24G`, `COLD=1`,
+bloat10gf, 90 s cold then warm, every run under `flock ~/rsb/heavy.lock`,
+three rounds rotated A, B, Rust / B, Rust, A / Rust, A, B). A is main
+ba7401db, B the landed change (042d3272: the builder forked at open):
+
+| Arm | cold tx/s | warm tx/s |
+|---|---|---|
+| disk2 A (main ba7401db) | 9,106 [8,821-9,337] | 9,226 [9,121-9,404] |
+| disk2 B (resident ring and seen set) | 11,025 [9,992-11,282] | 10,733 [9,597-11,080] |
+
+- **Cold +21%, warm +16% at the medians, ranges apart in both phases.**
+  These are dev-georgios figures, not a bench box.
+- The Rust rounds of this plan produced no rate: the shared host's disk
+  was at 98-100%. An earlier plan the same evening (plan14, B loading at
+  open, 40217551) had Rust at 29,009, 27,674 and 16,243 cold under heavy
+  contention; there B's medians were +16% cold and +17% warm, with the
+  cold ranges overlapping.
+
+```
+~/rsb/v2core/plan16.sh   # per run: flock ~/rsb/heavy.lock ~/rsb/v2core/rss.sh p16-r<n>-<arm> <bundle>; Rust via run-A.sh
+~/rsb/v2core/bb.sh <tag> <bundle> NONCE=expiring [TL_V2_CACHE_MIB=16]   # build bench mode B; check bundle with SD2H_CHECK=1
+```
+
+## Disk2 answers a new hash's seen slot from the resident set: landed (2026-11-26)
+
+Selection's read of seen[new replay hash] (always absent) is answered by
+node/state_disk2_hot.tl from the resident seen set instead of the store
+(sd2h_isseen: the slot is seen[h] for the key the handler last hashed when
+keccak256(h . 1) equals it; the set names every nonzero seen slot). Branch
+wip/nring-seen 7f27b900 rebased onto 29247689 and landed by W4.
+
+m4-metal-large pyramid-prd-eng-w4intake-0a57 (EPYC 9254; this box ran at
+2.5 GHz, ~1.7x slower per core than the M0 box, so absolute rates sit below
+the bench thread's), bloat10gf, CPUS=0-7, MEM_CAP=24G, COLD=1, txgen tip20
+50k offered, 90 s cold then warm, N=3 rounds rotated (scripts/storage/run.sh
+ROUNDS=3 load tempolang@main tempolang@seen), main 5320cb65 vs + this change:
+
+| Arm | cold tx/s (runs) | warm tx/s (runs) |
+|---|---|---|
+| main 5320cb65 | 4,927 (4,869 / 5,044 / 4,868) | 4,799 (4,765 / 4,810 / 4,823) |
+| + seen from the resident set | 5,244 (5,237 / 5,288 / 5,207) | 5,151 (5,153 / 5,155 / 5,145) |
+
++6.4% cold, +7.3% warm, no overlap between the arms' ranges.
+
+
+## txgen offered rate: several pipelines per phase (2026-11-26)
+
+scripts/storage/load.sh takes TXGEN_PIPES=N (default 1: unchanged): N txgen
+pipelines (generate | bench send) per phase side by side, pipeline i with
+TPS/N, generate's seed + i, its own LOAD_ACCOUNTS senders (slot k*N+i of the
+dump's 10,000) and the i-th contiguous share of TXGEN_CPUS. Each timed send
+holds its stream until every pipeline's generate has fetched its nonces.
+TXGEN_SEND_ARGS adds bench send arguments ("--max-pending 0" turns off its
+inclusion tracking, which otherwise keeps the offered rate near what the
+node includes). Each phase also emits load_<phase> sent, send_failed and
+offered_tps (calls the RPC answered over DURATION) from the pipelines' logs.
+txgen (ca437320, upstream 853e77ff) has no JSON-RPC batching: one call per POST.
+
+Ceiling against a sink that answers at once (sink.c, 16 threads on CPUs
+0-7,24-31), m4-metal-large pyramid-prd-eng-w4txg-7324b (EPYC 9254 at
+4.15 GHz), tip20 preset, --max-pending 0, 30 s, 3 rounds:
+
+| TXGEN_CPUS (physical cores) | pipes | offered tx/s (3 rounds) |
+|---|---|---|
+| 8-15 (8) | 2 / 3 / 4 | 90,759-90,814 / 87,495-88,151 / 90,547-91,619 |
+| 8-15,32-39 (8 + SMT) | 4 / 6 | 119,233-119,464 / 114,692-115,101 |
+| 8-19 (12) | 3 | 126,745-128,206 |
+| 8-21 (14) | 4 | 153,512-154,840 |
+| 8-23 (16) | 4 / 5 | 169,154-169,715 / 169,627-171,508 |
+
+About 81-85 us of txgen CPU per offered tx, so 150k takes 14 physical cores
+(TXGEN_CPUS=8-21 or wider); 8-15 caps at ~90k whatever the pipe count.
+
+Against the nodes (bloat10gf, CPUS=0-7, MEM_CAP=24G, COLD=1, TXGEN_CPUS=8-23,
+TXGEN_PIPES=4, TPS=150000, --max-pending 0, 60 s cold, N=1): the node's RPC
+sets the offered rate, not txgen. Rust tempo 1.19.0 answered 30,445 calls/s
+(682,783 of 1,826,719 refused "txpool is full") and included 17,744 tx/s;
+tempolang main f6c49987 answered 8,161 calls/s and included 6,757 tx/s, and
+one pipeline's bench send failed at start (its eth_blockNumber timed out:
+the mempool process serves other methods only after the front workers'
+calls, so they starve under a sendRaw flood).
+
+
+## The RPC hold and the pool cap under load (2026-11-27)
+
+Under txgen's load the node sat where txgen's offered rate tracks inclusion
+(W3, "Pipelined disk3 under load"). The RPC holds eth_send requests while the
+pool's pending subpool holds TL_RPC_HOLD entries (node/val_rpc.tl
+vr_hold_tick, binary default 32,768), and the pool takes at most
+TL_POOL_PENDING (50,000). Both count entries the validator has already
+selected into blocks not yet finalized (rpool_on_block removes them only at
+a committed block), which at ~20k tx/s is most of the pool. So the hold
+stopped arrivals 28% of the time while the builder waited for them, and the
+front workers re-parsed held requests every 2 ms.
+scripts/harness/tempo now defaults TL_RPC_HOLD=110000 and
+TL_POOL_PENDING=120000 for v2 bundles (disk2, disk3; the binaries'
+defaults, and so the tests, are unchanged).
+
+Bench box m4-metal-large pyramid-prd-eng-w4ld-1da1 (EPYC 9254, 4.15 GHz),
+main e2562fa6 disk3 bundle, bloat10gf, CPUS=0-7, MEM_CAP=24G, COLD=1,
+TXGEN_CPUS=8-23, TXGEN_PIPES=4, --max-pending 0, 150k offered, 60 s cold.
+One run each first:
+
+| Config | cold tx/s | offered | holds (n / ms) |
+|---|---|---|---|
+| defaults (hold 32,768, pool 50k) | 22,301 | 23,634 | 17 / 9,699 |
+| TL_RPC_HOLD=0 | 26,286 | 30,882 | 0 |
+| TL_RPC_HOLD=0, pool 120k | 27,127 | 30,120 | 0 |
+| hold 110,000, pool 120k | 27,266 | 29,797 | 0 |
+
+Then N=3 rotated, hold 110,000 / pool 120k vs defaults: 27,125 / 26,536 /
+26,841 vs 22,441 / 22,168 / 22,080 cold tx/s (26,834 vs 22,230, +20.7%, no
+overlap). The structural fix (a hold that counts only entries no block
+holds yet) comes next; these defaults leave the hold as a memory backstop.
