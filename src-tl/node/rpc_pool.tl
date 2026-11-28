@@ -291,14 +291,12 @@ const PL_N32 = 4194304;            // PL_N x 32
 // Cell i of key table w (0 pl_hx, 1 pl_sx, 2 pl_ax; PL_HN cells each).
 const PL_HB = 2097152;             // PL_HN x 8
 @total fn pl_cell(w: u64, i: u64) -> u64 {
-    let t = pl_tab(w);
-    if t == 0 || i >= PL_HN { exit(99); }
-    return load64(mem_sl(t, PL_HB, 8 * i, 8));
+    if i >= PL_HN { exit(99); }
+    return load64(mem_sl(pl_tab(w), PL_HB, 8 * i, 8));
 }
 @total fn pl_cell_set(w: u64, i: u64, v: u64) -> u64 {
-    let t = pl_tab(w);
-    if t == 0 || i >= PL_HN { exit(99); }
-    store64(mem_sl(t, PL_HB, 8 * i, 8), v);
+    if i >= PL_HN { exit(99); }
+    store64(mem_sl(pl_tab(w), PL_HB, 8 * i, 8), v);
     return 0;
 }
 
@@ -479,10 +477,10 @@ fn pl_decode(n: u64) -> u64 {
                 return POOL;                // never: n < 2^64 takes 1..8 bytes
             }
             store8(mem_sl(x, PL_TXBN, 15 - nl, 1), 0x80 + 55 + nl);
-            let k = 0;
-            while k < nl fuel 8 {
-                store8(mem_sl(x, PL_TXBN, 16 - nl + k, 1), (n >> (8 * (nl - 1 - k))) & 255);
-                k = k + 1;
+            let j = nl;
+            while j > 0 fuel 8 {
+                j = j - 1;
+                store8(mem_sl(x, PL_TXBN, 15 - j, 1), (n >> (8 * j)) & 255);
             }
             s = 15 - nl;
         }
@@ -1153,7 +1151,7 @@ fn pl_validate(n: u64) -> u64 {
     }
     pl_vsn = 0;
     if plf_kind != PL_KEXP {
-        let sn = pl_state_nonce(bufaddr(pl_from20), plf_kind, plf_nk);
+        let sn = pl_state_nonce(bufaddr(pl_from20), plf_kind, plf_nkp());
         pl_vsn = sn;
         if plf_nonce < sn {
             pl_m_reset();
@@ -1197,14 +1195,14 @@ var pl_aq: [u64; PL_N];            // on a sender's first entry: its queued entr
 var pl_gen: [u64; PL_N];           // the block pass that last classified it
 var pl_tsn: [u64; PL_N];           // that pass's state nonce for it
 var pl_fr: [u64; PL_N];            // free slots
-var pl_nfr: u64;
+@capacity(PL_N, drop) var pl_nfr: u64;
 var pl_nexp: u64;                  // expiring-nonce entries
 var pl_blk: u64;                   // block passes
 var pl_bf: u64;                    // the head's base fee
 var pl_bfset: u64;                 // 1 + the base fee the subpools were last set at
 var pl_vsn: u64;                   // pl_validate: the sender's state nonce
 var pl_nl: [u64; PL_N];            // entries that turned pending, to announce
-var pl_nln: u64;
+@capacity(PL_N, drop) var pl_nln: u64;
 var pl_gsp: [u64; PL_N];           // 1: handed to pl_sink_add as new once
 var pl_n_gknown: u64;              // a peer's transaction the pool held: refused before its sender's recovery
 var pl_n_gfull: u64;               // peers' transactions refused: the pool full
@@ -1266,7 +1264,10 @@ var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropp
     return pl_a64[s];
 }
 
-@total fn pl_tab(w: u64) -> u64 {
+@total @span(return, PL_HB) fn pl_tab(w: u64) -> u64 {
+    if pl_hx == 0 || pl_sx == 0 || pl_ax == 0 {
+        exit(99);
+    }
     if w == 0 {
         return pl_hx;
     }
@@ -1345,9 +1346,13 @@ fn pl_find_hash(h32: u64) -> u64 {
     let k = load64(h32);
     let i = pl_home(k);
     let it = 0;
-    while it < PL_HN && pl_cell(0, i) != 0 fuel PL_HN {
+    while it < PL_HN fuel PL_HN {
         it = it + 1;
-        let s = pl_cell(0, i) - 1;
+        let c = pl_cell(0, i);
+        if c == 0 {
+            break;
+        }
+        let s = c - 1;
         if s >= PL_N {
             exit(99);                   // never: cells hold slot + 1
         }
@@ -1361,16 +1366,20 @@ fn pl_find_hash(h32: u64) -> u64 {
 
 // The entry at sender a20, nonce kind, nonce key and nonce n (expiring
 // nonces never collide: each is its own), PL_NONE when none.
-fn pl_at(a20: u64, kind: u64, key32: u64, n: u64) -> u64 {
+@span(a20, 20, key32, 32) fn pl_at(a20: u64, kind: u64, key32: u64, n: u64) -> u64 {
     if kind == PL_KEXP || pl_ready == 0 {
         return PL_NONE;
     }
     let k = pl_lkey(a20, kind, key32, n);
     let i = pl_home(k);
     let it = 0;
-    while it < PL_HN && pl_cell(1, i) != 0 fuel PL_HN {
+    while it < PL_HN fuel PL_HN {
         it = it + 1;
-        let s = pl_cell(1, i) - 1;
+        let c = pl_cell(1, i);
+        if c == 0 {
+            break;
+        }
+        let s = c - 1;
         if s >= PL_N {
             exit(99);                   // never: cells hold slot + 1
         }
@@ -1384,7 +1393,7 @@ fn pl_at(a20: u64, kind: u64, key32: u64, n: u64) -> u64 {
 
 // The entry at the decoded transaction's sender, nonce key and nonce.
 fn pl_find_slot(a20: u64) -> u64 {
-    return pl_at(a20, plf_kind, plf_nk, plf_nonce);
+    return pl_at(a20, plf_kind, plf_nkp(), plf_nonce);
 }
 
 // Whether a pooled entry of the sender and key holds nonce n.
@@ -1397,9 +1406,13 @@ fn pl_afirst(a20: u64) -> u64 {
     let k = pl_akey(a20);
     let i = pl_home(k);
     let it = 0;
-    while it < PL_HN && pl_cell(2, i) != 0 fuel PL_HN {
+    while it < PL_HN fuel PL_HN {
         it = it + 1;
-        let s = pl_cell(2, i) - 1;
+        let c = pl_cell(2, i);
+        if c == 0 {
+            break;
+        }
+        let s = c - 1;
         if s >= PL_N {
             exit(99);                   // never: cells hold slot + 1
         }
@@ -1485,8 +1498,8 @@ fn pl_rawp(i: u64) -> u64 {
     pl_sub[i] = 0;
     pl_loc[i] = 1 - pl_gadm;
     pl_tsn[i] = 0;
-    pl_cn[pl_loc[i]] = pl_cn[pl_loc[i]] + 1;
-    pl_cb[pl_loc[i]] = pl_cb[pl_loc[i]] + n;
+    pl_cn[pl_loc[i]] = wadd(pl_cn[pl_loc[i]], 1);
+    pl_cb[pl_loc[i]] = wadd(pl_cb[pl_loc[i]], n);
     pl_nput = pl_nput + 1;
     pl_new[i] = 0;
     pl_gsp[i] = 0;
@@ -1498,13 +1511,16 @@ fn pl_rawp(i: u64) -> u64 {
     if plf_kind == PL_KEXP {
         pl_nexp = wadd(pl_nexp, 1);
     } else {
-        pl_k64[i] = pl_lkey(bufaddr(pl_from20), plf_kind, plf_nk, plf_nonce);
-        pl_l64[i] = pl_lfpk(bufaddr(pl_from20), plf_kind, plf_nk);
+        pl_k64[i] = pl_lkey(bufaddr(pl_from20), plf_kind, plf_nkp(), plf_nonce);
+        pl_l64[i] = pl_lfpk(bufaddr(pl_from20), plf_kind, plf_nkp());
         pl_ix_put(1, i);
     }
     // linked second in the sender's list (its first stays the table's)
     pl_a64[i] = pl_akey(bufaddr(pl_from20));
     let f = pl_afirst(bufaddr(pl_from20));
+    if f != PL_NONE && f >= PL_N {
+        exit(99);                       // never: pl_afirst answers a slot
+    }
     pl_apv[i] = 0;
     pl_anx[i] = 0;
     if f == PL_NONE {
@@ -1631,15 +1647,20 @@ fn pl_walk(i: u64) -> u64 {
     let a = pl_fromp(i);
     let k = pl_nkp(i);
     let kind = pl_kind[i];
-    let n = pl_nonce[i] + 1;
-    while 1 fuel PL_N {
+    let n = wadd(pl_nonce[i], 1);
+    let jt = 0;
+    while jt < PL_N fuel PL_N {
+        jt = jt + 1;
         let j = pl_at(a, kind, k, n);
+        if j != PL_NONE && j >= PL_N {
+            exit(99);                   // never: pl_at answers a slot
+        }
         if j == PL_NONE || pl_cc[j] == 1 {
             break;
         }
         pl_cc[j] = 1;
         pl_resub(j);
-        n = n + 1;
+        n = wadd(n, 1);
     }
     return 0;
 }
@@ -1689,7 +1710,12 @@ fn pl_place(i: u64, sn: u64) -> u64 {
     }
     let pn = PL_NONE;               // the account nonce, read once
     let j = f;
-    while j != PL_NONE fuel PL_N {
+    let jt = 0;
+    while j != PL_NONE && jt < PL_N fuel PL_N {
+        jt = jt + 1;
+        if j >= PL_N {
+            exit(99);                   // never: links are slots + 1
+        }
         let nx = PL_NONE;
         if pl_anx[j] != 0 {
             nx = pl_anx[j] - 1;
@@ -1717,7 +1743,12 @@ fn pl_place(i: u64, sn: u64) -> u64 {
     // each lane's entry at its state nonce completes the chain after it;
     // the rest wait queued
     j = pl_afirst(a20);
-    while j != PL_NONE fuel PL_N {
+    let jt = 0;
+    while j != PL_NONE && jt < PL_N fuel PL_N {
+        jt = jt + 1;
+        if j >= PL_N {
+            exit(99);                   // never: links are slots + 1
+        }
         if pl_kind[j] != PL_KEXP && pl_nonce[j] == pl_tsn[j] && pl_cc[j] == 0 {
             pl_cc[j] = 1;
             pl_resub(j);
@@ -1730,7 +1761,12 @@ fn pl_place(i: u64, sn: u64) -> u64 {
         }
     }
     j = pl_afirst(a20);
-    while j != PL_NONE fuel PL_N {
+    let jt = 0;
+    while j != PL_NONE && jt < PL_N fuel PL_N {
+        jt = jt + 1;
+        if j >= PL_N {
+            exit(99);                   // never: links are slots + 1
+        }
         if pl_kind[j] != PL_KEXP && pl_cc[j] == 0 {
             pl_resub(j);
         }
@@ -1906,11 +1942,11 @@ fn pl_shed_new() -> u64 {
     if plf_kind == PL_KEXP {
         return 0;
     }
-    let m = pl_lost_get(pl_lfpk(bufaddr(pl_from20), plf_kind, plf_nk));
+    let m = pl_lost_get(pl_lfpk(bufaddr(pl_from20), plf_kind, plf_nkp()));
     if m == PL_NONE || plf_nonce <= m {
         return 0;
     }
-    if m < pl_state_nonce(bufaddr(pl_from20), plf_kind, plf_nk) {
+    if m < pl_state_nonce(bufaddr(pl_from20), plf_kind, plf_nkp()) {
         return 0;
     }
     return 1;
@@ -2006,9 +2042,14 @@ fn pl_cut(i: u64) -> u64 {
     let a = pl_fromp(i);
     let k = pl_nkp(i);
     let kind = pl_kind[i];
-    let n = pl_nonce[i] + 1;
-    while 1 fuel PL_N {
+    let n = wadd(pl_nonce[i], 1);
+    let jt = 0;
+    while jt < PL_N fuel PL_N {
+        jt = jt + 1;
         let j = pl_at(a, kind, k, n);
+        if j != PL_NONE && j >= PL_N {
+            exit(99);                   // never: pl_at answers a slot
+        }
         if j == PL_NONE || pl_cc[j] == 0 {
             break;
         }
@@ -2016,7 +2057,7 @@ fn pl_cut(i: u64) -> u64 {
         pl_resub(j);
         pl_sink_del(pl_hashp(j));
         pl_n_cut = wadd(pl_n_cut, 1);
-        n = n + 1;
+        n = wadd(n, 1);
     }
     return 0;
 }
@@ -2206,7 +2247,7 @@ fn pl_room(sub: u64, n: u64, dep: u64) -> u64 {
 // The decoded newcomer from pl_from20 is refused: its lane lost its nonce.
 fn pl_lost_newcomer() -> u64 {
     if plf_kind != PL_KEXP {
-        pl_lost_note(pl_lfpk(bufaddr(pl_from20), plf_kind, plf_nk), plf_nonce);
+        pl_lost_note(pl_lfpk(bufaddr(pl_from20), plf_kind, plf_nkp()), plf_nonce);
     }
     return 0;
 }
@@ -2221,7 +2262,7 @@ fn pl_admit_room(n: u64) -> u64 {
     if plf_kind == PL_KEXP || plf_nonce <= pl_vsn {
         cc = 1;
     } else {
-        let p = pl_at(a, plf_kind, plf_nk, plf_nonce - 1);
+        let p = pl_at(a, plf_kind, plf_nkp(), plf_nonce - 1);
         if p != PL_NONE && pl_cc[p] == 1 {
             cc = 1;
         }
@@ -2273,7 +2314,7 @@ fn pl_fit(i: u64) -> u64 {
         let kind = pl_kind[i];
         let n = pl_nonce[i];
         while pl_at(a, kind, k, n + 1) != PL_NONE fuel PL_N {
-            n = n + 1;
+            n = wadd(n, 1);
         }
         while n > pl_nonce[i] && (pl_cn[2 * PL_PENDING] + pl_cn[2 * PL_PENDING + 1] > pl_cap_p || pl_cb[2 * PL_PENDING] + pl_cb[2 * PL_PENDING + 1] > pl_capb_p) fuel PL_N {
             let j = pl_at(a, kind, k, n);
@@ -2447,7 +2488,7 @@ fn rpool_prefetch(a: u64, e: u64) -> u64 {
                 break;
             }
             store8(pl_pfb + n, hi * 16 + lo);
-            n = n + 1;
+            n = wadd(n, 1);
             q = q + 2;
         }
         if ok == 1 && n > 0 {
@@ -2595,7 +2636,7 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
         return rpc_fail(1, 32003, pm_full, 16);
     }
     if plf_kind != PL_KEXP {
-        pl_lost_fill(pl_lfpk(bufaddr(pl_from20), plf_kind, plf_nk), plf_nonce);
+        pl_lost_fill(pl_lfpk(bufaddr(pl_from20), plf_kind, plf_nkp()), plf_nonce);
     }
     pl_put(i, n, h);
     rs_pool_release();
@@ -2847,7 +2888,7 @@ fn rpool_pending_nonce(a20: u64, n: u64) -> u64 {
         i = i + 1;
     }
     while pl_has_nonce(a20, PL_KPROTO, z, n) == 1 fuel PL_N {
-        n = n + 1;
+        n = wadd(n, 1);
     }
     return n;
 }
@@ -2895,7 +2936,7 @@ fn pl_nstr(v: u64, b: u64) -> u64 {
     }
     while p > 0 fuel 20 {
         store8(b + n, '0' + v / p % 10);
-        n = n + 1;
+        n = wadd(n, 1);
         p = p / 10;
     }
     return n;
