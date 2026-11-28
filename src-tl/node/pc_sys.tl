@@ -64,7 +64,7 @@ const NP_ROLE_MINT = 3;
 }
 
 // authorize_approve: only an increase of the allowance spends.
-fn np_kc_approve(acct20: u64, tok20: u64, old: u64, new: u64) -> u64 {
+@total @span(acct20, 20, tok20, 20, old, 32, new, 32) fn np_kc_approve(acct20: u64, tok20: u64, old: u64, new: u64) -> u64 {
     let k = np_pb(30);
     let key = np_pb(31);
     np_u64_32(k, 4);
@@ -1666,5 +1666,3 @@ var tf_sl: u64;
     // createToken(..., logoURI) before T5, or not in ITIP20Factory
     return np_unknown_sel(sel);
 }
-
-@legacy;
