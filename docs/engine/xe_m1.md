@@ -88,10 +88,14 @@ tenth argument's instructions:u; exec_tx_s_f the microsecond timer),
 ACCOUNTS=1000 PER=48 FEED=4000 VALID=25 SIGNERS=2, 48,000 transfers, on a
 shared 5-vCPU development machine (EPYC, direction only for time):
 
+scripts/engine/xe_m1_bench.sh N=3 (one core, interleaved; medians, ranges):
+
 | input | generic (lanes) | xe | xe: gather / kernel / write-back |
 |---|---|---|---|
 | TXG=1, instructions a tx | 64,882 | 21,455 | 6,262 / 1,371 / 3,557 |
-| TXG=1, us a tx (two runs) | 12.3, 15.8 | 6.6, 5.7 | 1.6-2.1 / 0.4-0.5 / 2.5-3.1 |
+| TXG=1, us a tx | 11.33 (10.51-12.92) | 5.18 (5.10-6.24) | 1.42 / 0.41 / 2.30 |
+| expiring, instructions a tx | 61,369 | 21,034 | 6,151 / 1,368 / 3,441 |
+| expiring, us a tx | 11.10 (11.01-13.45) | 5.03 (4.97-5.35) | 1.50 / 0.40 / 2.26 |
 
 The rest of the xe window (about 10,300 instructions) is the import's: the
 sender loop, hd_ftk_block's replay hashes and seen keys, block begin and
