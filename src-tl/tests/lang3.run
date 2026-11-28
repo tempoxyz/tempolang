@@ -34,13 +34,11 @@ cost examples/tip20.tl => tests/golden-tl/lang3/tip20.cost.out
 cost tests/lang3/cost_paths.tl => tests/golden-tl/lang3/cost_paths.cost.out
 cost tests/lang3/gas_fee.tl => tests/golden-tl/lang3/gas_fee.cost.out
 cost tests/lang3/for_loop.tl => tests/golden-tl/lang3/for_loop.cost.out
-# Run time: the interpreter and the native code (DST) on MulV/DivV.
+# Run time: the interpreter on MulV/DivV, loops, walks and rollback ops (the DST's lines on arith_rt and gas_fee are in dst.run).
 run tests/lang3/arith_rt.tl < tests/lang3/arith_rt.cmds => tests/golden-tl/lang3/arith_rt.run.out
 run tests/lang3/for_loop.tl < tests/lang3/for_loop.cmds => tests/golden-tl/lang3/for_loop.run.out
 run tests/lang3/walk.tl < tests/lang3/walk.cmds => tests/golden-tl/lang3/walk.run.out
 run tests/lang3/rollback.tl < tests/lang3/rollback.cmds => tests/golden-tl/lang3/rollback.run.out
-dst tests/lang3/arith_rt.tl 0x5eed0001 4 3000 => tests/golden-tl/lang3/arith_rt.dst.out
-dst tests/lang3/gas_fee.tl 0x5eed0001 2 2000 => tests/golden-tl/lang3/gas_fee.dst.out
 # Structurally certified foreach counters: positive plus reset/write/control negatives.
 check tests/lang3/for_count.tl => tests/golden-tl/lang3/for_count.out
 !1 check tests/lang3/for_count_clobber.tl => tests/golden-tl/lang3/for_count_clobber.out
