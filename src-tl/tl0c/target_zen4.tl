@@ -211,8 +211,8 @@ const TZ_RC_MIN = 3;
 // loop); the common static estimate is 32 trips (LLVM's
 // BranchProbabilityInfo loop back-edge weights 124:4), log2 5, pending A/B.
 // TZ_LOOP_W_CAP caps the shift so the weighted counts stay far below 2^63.
-const TZ_LOOP_W_LOG2 = 1;
 const TZ_LOOP_W_DERIVED = 5;
+const TZ_LOOP_W_LOG2 = TZ_LOOP_W_DERIVED;   // wip A/B: was 1
 const TZ_LOOP_W_CAP = 30;
 //
 // Inlining limits, in body tokens (gen.tl il_scan, il_ok, il_kok). tl0c
