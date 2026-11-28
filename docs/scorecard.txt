@@ -14,6 +14,7 @@ max trusted_lines 6768
 max trusted_fns 770
 max forwarders 47
 max legacy_files 11
+max cost_assumed 0
 max duplicates 11
 max dup_names 0
 max dup_renames 0
