@@ -22,7 +22,10 @@
 //   XA_EVICT    a hash some ring slot holds (eviction meets insertion)
 //
 // Knobs: xa_world's choices (xr_na accounts, xr_nt tokens, xa_nblk block
-// size, xr_rs ring size, xr_mexp window, xa_nh hash ids, xa_w weights).
+// size, xr_rs ring size, xr_mexp window, xa_nh hash ids, xa_w weights);
+// xa_multi (set by the driver, 0 by default: XA_EXPIRED then draws exactly
+// what it always did) gives half the XA_EXPIRED transactions a second
+// defect, so the order of hd_aa's checks shows.
 
 const XA_PLAIN = 0;
 const XA_HOTSND = 1;
@@ -52,6 +55,7 @@ var xa_cc: [u64; 16];                // transactions per case
 var xa_hs: u64;                      // the block's hot sender
 var xa_n2: [u64; 64];                // the next 2D nonce per account in this block
 var xa_calm: u64;                    // 1: a calm block (rich senders, small amounts)
+var xa_multi: u64;                   // 1: an XA_EXPIRED transaction may get two of its defects (0 by default)
 
 fn xa_next() -> u64 {
     xa_rng = wadd(xa_rng, 0x9e3779b97f4a7c15);
@@ -356,6 +360,27 @@ fn xa_rich(t: u64) -> u64 {
     return best;
 }
 
+// Transaction j of block b made invalid on its own fields: past
+// valid_before, no valid_before, past the window, a bad price, a gas limit
+// below intrinsic or above the block's.
+fn xa_expire(b: u64, j: u64) -> u64 {
+    let k = xa_below(6);
+    if k == 0 {
+        xr_fset(b, j, XF_VB, xr_sub(xr_now, xa_below(3)));
+    } else if k == 1 {
+        xr_fset(b, j, XF_VB, 0);
+    } else if k == 2 {
+        xr_fset(b, j, XF_VB, xr_add(xr_add(xr_now, xr_mexp), xa_in(1, 4)));
+    } else if k == 3 {
+        xr_fset(b, j, XF_PRIO, xr_add(xr_f(b, j, XF_MAXF), 1));
+    } else if k == 4 {
+        xr_fset(b, j, XF_GL, 20000);
+    } else {
+        xr_fset(b, j, XF_GL, xr_add(xr_bgl, 1));
+    }
+    return 0;
+}
+
 // One case's transactions appended to block b.
 fn xa_gen(b: u64, cs: u64) -> u64 {
     let j = xa_tx(b, cs);
@@ -421,19 +446,9 @@ fn xa_gen(b: u64, cs: u64) -> u64 {
     } else if cs == XA_DUPH {
         xr_fset(b, j, XF_HASH, xa_old_hash());
     } else if cs == XA_EXPIRED {
-        let k = xa_below(6);
-        if k == 0 {
-            xr_fset(b, j, XF_VB, xr_sub(xr_now, xa_below(3)));
-        } else if k == 1 {
-            xr_fset(b, j, XF_VB, 0);
-        } else if k == 2 {
-            xr_fset(b, j, XF_VB, xr_add(xr_add(xr_now, xr_mexp), xa_in(1, 4)));
-        } else if k == 3 {
-            xr_fset(b, j, XF_PRIO, xr_add(xr_f(b, j, XF_MAXF), 1));
-        } else if k == 4 {
-            xr_fset(b, j, XF_GL, 20000);
-        } else {
-            xr_fset(b, j, XF_GL, xr_add(xr_bgl, 1));
+        xa_expire(b, j);
+        if xa_multi == 1 && xa_pct(50) == 1 {
+            xa_expire(b, j);         // a second one: which check fails first
         }
     } else if cs == XA_GENERAL {
         if xa_pct(50) == 1 {

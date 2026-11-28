@@ -555,9 +555,10 @@ fn xr_res_n(r: u64) -> u64 {
 
 // ---- the checks every model shares ----------------------------------------
 // hd_aa's checks of transaction j of block b that read only its own fields
-// and the block: 0, or the hd_inv number. The 300-second window is
-// xr_mexp here (hd_ftn_mark's error 3, reported as hd_inv 17).
-fn xr_static(b: u64, j: u64) -> u64 {
+// and the block and come before the fee check (node/handler.tl: price
+// 2275, gas limit 2283, now >= valid_before 2304, intrinsic 2525, self
+// sponsorship 2544): 0, or the hd_inv number.
+fn xr_static_pre(b: u64, j: u64) -> u64 {
     let kind = xr_f(b, j, XF_KIND);
     let maxf = xr_f(b, j, XF_MAXF);
     let prio = xr_f(b, j, XF_PRIO);
@@ -578,6 +579,20 @@ fn xr_static(b: u64, j: u64) -> u64 {
     if kind == XK_SPON && xr_f(b, j, XF_PAY) == xr_f(b, j, XF_SND) {
         return 12;                   // SelfSponsoredFeePayer (T2+)
     }
+    if maxf >= XR_PMAX || prio >= XR_PMAX || gl >= XR_PMAX || xr_bf >= XR_PMAX {
+        return 1;
+    }
+    return 0;
+}
+
+// The checks on the transaction's own fields that come after the fee
+// check (handler.tl:2693): an expiring nonce without valid_before (16 at
+// 2723), then hd_ftn_mark's window, valid_before in (now, now + xr_mexp]
+// (its error 3, reported as hd_inv 17 at 2756; handler_ft.tl:590, 300 s
+// there). 0, or the hd_inv number.
+fn xr_static_post(b: u64, j: u64) -> u64 {
+    let kind = xr_f(b, j, XF_KIND);
+    let vb = xr_f(b, j, XF_VB);
     if kind != XK_TWOD {
         if vb == 0 {
             return 16;
@@ -586,10 +601,18 @@ fn xr_static(b: u64, j: u64) -> u64 {
             return 17;               // hd_ftn_mark 3: the window
         }
     }
-    if maxf >= XR_PMAX || prio >= XR_PMAX || gl >= XR_PMAX || xr_bf >= XR_PMAX {
-        return 1;
-    }
     return 0;
+}
+
+// Every check of transaction j of block b that reads only its own fields
+// and the block: 0, or the first failing one's hd_inv number in the order
+// above (the fee check, which reads state, falls between the two groups).
+fn xr_static(b: u64, j: u64) -> u64 {
+    let k = xr_static_pre(b, j);
+    if k != 0 {
+        return k;
+    }
+    return xr_static_post(b, j);
 }
 
 // The effective gas price: min(max fee, base fee + priority fee).
@@ -813,6 +836,11 @@ fn xr_tx_used(gl: u64, oog: u64) -> u64 {
 }
 
 // ---- sequential execution ----------------------------------------------------
+// Why the last xr_seq_tx's hd_inv 17 (or none) was raised: hd_ftn_mark's
+// error, 3 the window, 4 a live hash (replay), 6 the ring slot's old entry
+// not expired; 0 for every other outcome.
+var xr_last_mark: u64;
+
 // Transaction j of block b on state s, its result in row j of slot r: the
 // gas it used (0 when invalid; an invalid transaction writes nothing).
 fn xr_seq_tx(s: u64, b: u64, j: u64, r: u64) -> u64 {
@@ -833,7 +861,8 @@ fn xr_seq_tx(s: u64, b: u64, j: u64, r: u64) -> u64 {
         rt_fatal(XR_BAD);
         return 0;
     }
-    let inv = xr_static(b, j);
+    xr_last_mark = 0;
+    let inv = xr_static_pre(b, j);
     if inv != 0 {
         xr_res_set(r, j, 0, 0, 0, xr_res_gas(r, 0), inv);
         return 0;
@@ -847,6 +876,15 @@ fn xr_seq_tx(s: u64, b: u64, j: u64, r: u64) -> u64 {
         xr_res_set(r, j, 0, 0, 0, xr_res_gas(r, 0), 31);
         return 0;
     }
+    // valid_before present, then the expiring nonce's window
+    inv = xr_static_post(b, j);
+    if inv != 0 {
+        if inv == 17 {
+            xr_last_mark = 3;
+        }
+        xr_res_set(r, j, 0, 0, 0, xr_res_gas(r, 0), inv);
+        return 0;
+    }
     // the nonce
     if kind == XK_TWOD {
         let nn = xr_n2d_get(s, snd);
@@ -858,6 +896,7 @@ fn xr_seq_tx(s: u64, b: u64, j: u64, r: u64) -> u64 {
     } else {
         let m = xr_mark_check(s, h, xr_ptr_get(s));
         if m != 0 {
+            xr_last_mark = m;
             if m == 6 {
                 xr_s_live = wadd(xr_s_live, 1);
             }

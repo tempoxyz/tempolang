@@ -1,6 +1,6 @@
 # xe: why the parallel segment equals sequential execution
 
-Status: 2026-11-28, B3. Model and property test: src-tl/xe/xe_ref.tl (sequential, parallel with K shards, builder, verifier, digest), src-tl/xe/xe_adv.tl (adversarial block generator), src-tl/tests/xe_prop.tl (`GROUP=xe bash scripts/test.sh`; 500,000 blocks in xe_prop.heavy). xe's kernel (src-tl/xe/xe_par.tl) is checked against xr_seq_block by the same driver once it lands.
+Status: 2026-11-28, B3. Model and property test: src-tl/xe/xe_ref.tl (sequential, parallel with K shards, builder, verifier, digest), src-tl/xe/xe_adv.tl (adversarial block generator), src-tl/tests/xe_prop.tl (`GROUP=xe bash scripts/test.sh`; 500,000 blocks in xe_prop.heavy). xe's kernel (src-tl/xe/xe_par.tl) is checked against xr_seq_block by the same driver once it lands. The serial kernel (src-tl/xe/xe_kern.tl) is checked against xr_seq_tx and xr_seq_block on the same generator's blocks by src-tl/tests/xe_kprop.tl (its header lists the translation; 500,000 blocks in xe_kprop.heavy).
 
 The hot shape (each must hold, else the transaction is general and runs in the serial segment after the parallel one):
 - a 0x76 transaction at T12+ on the expiring nonce key with valid_before in (now, now + 300], no keychain signature, no key authorization, no authorization list;
