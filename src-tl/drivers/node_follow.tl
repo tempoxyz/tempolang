@@ -1075,6 +1075,7 @@ fn yf_ntx(a: u64, total: u64) -> u64 {
     let te = p + tl;
     let n = 0;
     while p < te fuel 16777216 {
+        prefetch(p + 1024);      // the walk 1 KB (a few txs) ahead: each length read waits on its line otherwise
         let il = yf_item(p, te - p);
         if il == 18446744073709551615 {
             return n;
@@ -1097,8 +1098,7 @@ fn yf_window(cnt: u64, done: u64, q: u64) -> u64 {
     }
     let sl = pax_slots();
     if yf_s > YF_CAP / 2 {
-        // the unread bytes to the buffer's start first, so the window is
-        // never cut short (or left empty) by the buffer's end
+        // the unread bytes to the buffer's start first, so the window is never cut short (or left empty) by the buffer's end
         mem_copy(yf_buf, yf_buf + yf_s, yf_e - yf_s);
         yf_base = yf_base + yf_s;
         yf_e = yf_e - yf_s;
