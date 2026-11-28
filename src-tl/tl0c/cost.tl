@@ -30,7 +30,7 @@
 // (ins inf and "unbounded <why>" when there is no bound), and a summary
 // "insns budgets N over M unbounded K cost_assumed A" in a program with
 // @insns or @cost; build0 prints the line of a failing budget to stderr
-// before its error. tlc build0 insns prints every function's bound.
+// after its error. tlc build0 insns prints every function's bound.
 
 const IC_CAP = 4194304;          // events in a program
 const IC_D = 4096;               // nested ifs and loops in one function's code
@@ -1168,9 +1168,34 @@ fn ic_top(f: u64) -> u64 {
     return 0;
 }
 
+// build0's rejection of a budget: "tl0c: error <code> line <line>" as
+// fail_at writes it (fuzz_mut and the tests read a rejection's first line),
+// then the function's insns line, out[k0, k1); exits 1.
+fn ic_fail(code: u64, line: u64, k0: u64, k1: u64) -> u64 {
+    let i = 0;
+    while i < 12 fuel 12 {
+        err_put(err_head[i]);
+        i = i + 1;
+    }
+    err_num(code);
+    i = 0;
+    while i < 6 fuel 6 {
+        err_put(err_line[i]);
+        i = i + 1;
+    }
+    err_num(line);
+    err_put('\n');
+    err_flush();
+    if k1 > k0 && k1 <= OUT_CAP {
+        write(2, out, k0, k1 - k0);
+    }
+    rt_fatal(1);
+    return 0;
+}
+
 // After gen_program and sf_check: every @insns function's bound against its
-// budget: 136 over it, 137 without one. In build0 (sf_rep 0) the failing
-// function's line goes to stderr first.
+// budget: 136 over it, 137 without one. In build0 (sf_rep 0) the error goes
+// to stderr first, as every rejection's, then the failing function's line.
 fn ic_check() -> u64 {
     if ic_nbud == 0 {
         return 0;
@@ -1192,22 +1217,19 @@ fn ic_check() -> u64 {
             let b = b1 - 1;
             let v = ic_ins[i];
             if v >= SF_INF || v > b {
-                if sf_rep == 0 {
-                    let k0 = n_out;
-                    ic_line(i, b);
-                    let k1 = n_out;
-                    if k1 > k0 && k1 <= OUT_CAP {
-                        write(2, out, k0, k1 - k0);
-                    }
-                    n_out = k0;
-                }
+                let code = 136;
                 if v >= SF_INF {
+                    code = 137;
                     ic_nunb = sf_sadd(ic_nunb, 1);
-                    sf_viol(137, sf_fn_line(i));
                 } else {
                     ic_nover = sf_sadd(ic_nover, 1);
-                    sf_viol(136, sf_fn_line(i));
                 }
+                if sf_rep == 0 && sf_quiet == 0 && sf_infer == 0 {
+                    let k0 = n_out;
+                    ic_line(i, b);
+                    ic_fail(code, sf_fn_line(i), k0, n_out);
+                }
+                sf_viol(code, sf_fn_line(i));
             }
         }
         i = i + 1;

@@ -6111,8 +6111,8 @@ callers' bounds); the node scorecard counts them (`cost_assumed`, a `max` ratche
   safety stop, not a cost. A loop with no bound, recursion, or a call through a pointer (call2, decoded
   as `call r/m`) on the way leaves the function without a bound.
 - **Errors**: over its budget is error 136, no bound at all 137, both at the function's line; build0
-  prints the function's insns line to stderr first. `@insns` or `@cost` before a var, as a module
-  attribute, malformed or without `@cost`'s reason is 60. check0 runs build0's order (sf_check,
+  prints the function's insns line to stderr after the error's. `@insns` or `@cost` before a var, as a
+  module attribute, malformed or without `@cost`'s reason is 60. check0 runs build0's order (sf_check,
   sf_pv_final, gen_program), so its bounds are the build's.
 - **Reports**: `tlc check0` prints one line per budget, `insns <fn> line L ins N budget B cycles C top
   <a> N, <b> N, <c> N` (the three largest contributors: callees and loops, each weighted by the trip
