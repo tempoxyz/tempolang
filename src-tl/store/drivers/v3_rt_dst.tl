@@ -50,7 +50,9 @@
 // 4: a forked reader ignores the seqlock, 5: a forked reader trusts every
 // miss, 6: a batched probe loses its group's first key; with READER 2: 7 a
 // lagging reader ignores eviction's limit, 8 eviction's sequence, 9 the last
-// committed wipe), which must make it fail at some seed. Every full check also compares the batched probes
+// committed wipe, 14 it probes while eviction's sequence is odd), which must
+// make it fail at some seed; 4, 5, 7, 8, 9 and 14 at every seed with their
+// directed READER 3 case. Every full check also compares the batched probes
 // (v3t_afind_many, v3t_sfind_many) of every key and a few absent ones with
 // the single probes (kinds 23, 24).
 //
@@ -67,8 +69,9 @@
 // the last line; its fails count in fail=. READER 2: the same reader with a
 // store view that lags the table (see "READER 2" below). The owner waits for
 // the reader's first read before the run goes on, so every run has one.
-// READER 3: a directed lagging read whose probe straddles an eviction pass
-// on every run (see "READER 3" below; STEPS unused).
+// READER 3: a directed read, its 6th argument the case: a reader and the
+// owner meet at fixed points on every run (see "READER 3" below; STEPS
+// unused).
 //
 // XE (a 5th argument of 1): xe-owned entries (store/v3_rt.tl v3t_xo_*,
 // node/state_disk3_xe.tl). Between blocks the run marks random clean keys
@@ -1804,6 +1807,7 @@ fn rr_one(i: u64, sl: u64, ev0: u64) -> u64 {
             rr_cinc(5);
             ev = v3t_rd_epoch();
         } else {
+            rr_dpark();
             // the store
             if sl == 0 {
                 rr_store_a(i);
@@ -1921,6 +1925,7 @@ fn rr_one_lag(i: u64, sl: u64, ev0: u64) -> u64 {
             rr_cinc(5);
             ev = v3t_rd_epoch();
         } else {
+            rr_dpark();
             let d = rr_lagd;
             if sl == 0 {
                 rr_store_a_at(i, d);
@@ -2048,60 +2053,136 @@ fn rr_fork() -> u64 {
     return 0;
 }
 
-// --- READER 3: a lagging reader's probe that straddles an eviction pass -----------
-// Directed: every step is fixed (the seed only picks the addresses), so the
-// case canary 8 breaks happens on every run instead of when the scheduler
-// lets a random reader's probe overlap a pass that moves cells. Accounts 0
-// (E) and 1 (K) share their home cell in a 16-cell index: E fills it and K
-// the next. Both are filled at epoch 0, block 1 bumps K's nonce (1 -> 2),
-// eviction's limit is 1 (K, stamped 1, stays) and the reader's view is epoch
-// 0, which holds every block below the limit: only eviction's sequence
-// guards the miss below. The reader pins epoch 1 and probes K, parking
-// (store/v3_rt.tl v3t_park) right after it read E's cell; the owner then
-// runs an eviction pass, which drops E and shifts K back into E's cell, and
-// releases it: the probe's next cell is now empty, a miss of a resident key.
-// The sequence moved under the probe, so v3t_rd_lag_ok refuses the view's
-// answer (K's nonce 1) and the reader reads again and finds K (nonce 2):
-// one hit after at least one repin, no miss taken. Canary 8 takes the view's
-// answer, which the reader's check against the ring at epoch 1 catches.
-fn rd_dir() -> u64 {
-    v3t_acap = 16;
-    v3t_amaxn = 12;
-    let h0 = v3t_ahash(rd_ap(0)) & 15;
+// --- READER 3: directed reads ---------------------------------------------------
+// Every step is fixed (the seed only picks the addresses), so the case a
+// reader canary breaks happens on every run instead of when the scheduler
+// lets a random reader meet it. The reader and the owner pass one turn at
+// park points (store/v3_rt.tl v3t_pt / v3t_park: the gate page mapped before
+// the fork, one writer per word): the owner hands the reader the turn, the
+// reader parks at a fixed point of its read, the owner changes the table
+// there and lets it go on. Every case asserts the reader's exact counts
+// without a canary (kind 28), so a setup that stops making the race fails,
+// and the reader site it parked at (kind 26). Account 1 is K, the key read;
+// its nonce goes 1 -> 2 in block 1 unless said otherwise. The cases (the
+// 6th argument):
+//  0 a lagging probe straddling an eviction pass (canary 8: the sequence
+//    ignored). Accounts 0 (E) and 1 (K) share their home cell in a 16-cell
+//    index: E fills it and K the next. Both are filled at epoch 0, block 1
+//    bumps K's nonce, eviction's limit is 1 (K, stamped 1, stays) and the
+//    reader's view is epoch 0, which holds every block below the limit:
+//    only eviction's sequence guards the miss below. The reader pins epoch
+//    1 and probes K, parking right after it read E's cell (point 1); the
+//    owner runs an eviction pass, which drops E and shifts K back into E's
+//    cell: the probe's next cell is now empty, a miss of a resident key. The
+//    sequence moved under the probe, so v3t_rd_lag_ok refuses the view's
+//    answer (K's nonce 1) and the reader reads again and finds K (nonce 2).
+//  1 a copy torn by a commit (canary 4: the seqlock ignored). K resident
+//    at epoch 0; the reader pins 0 and parks inside K's entry copy, between
+//    its seqlock reads (point 2), while the owner commits block 1: the copy
+//    is torn (3), the next read finds K stamped 1 (2: repin), the third
+//    hits nonce 2 at epoch 1. Canary 4 takes nonce 2 at epoch 0.
+//  2 a miss read after the store moved (canary 5: every miss trusted). K
+//    not resident; the reader pins 0, misses and parks before its store
+//    read, while the owner commits block 1 (the store, then the table): the
+//    store's answer is epoch 1's, v3t_rd_miss_ok refuses it, the reader pins
+//    1 and hits. Canary 5 takes nonce 2 at epoch 0.
+//  3 a lagging miss below eviction's limit (canary 7: the limit ignored).
+//    Block 1 committed, then K (stamped 1) evicted under limit 2; the
+//    reader's view is epoch 0, it pins 1, misses and parks before its store
+//    read while the owner's stager finalizes block 1 (done epoch 1): the
+//    view's answer is refused (the limit says the view must hold block 1),
+//    the reader moves its view to 1 and takes the miss there.
+//  4 a lagging slot miss behind a committed wipe (canary 9: the wipe
+//    ignored). K holds a non-zero slot 0 at epoch 0 that is never resident;
+//    block 1 destroys K (a committed wipe at 1, limit 1); the reader's view
+//    is 0, it pins 1, misses the slot and parks before its store read while
+//    the stager finalizes block 1: the view's value is refused (the wipe
+//    passed it), the reader reads 0 at view 1.
+//  5 a lagging probe inside an eviction pass (canary 14: the odd sequence's
+//    wait ignored; 8 too). E and K as in 0, and account 2 (E0) homed away
+//    from both and filled first, so a pass over the fresh table (hand at
+//    0, every entry referenced) evicts E0 then E. The owner parks after
+//    each eviction's last cell clear (point 8), the pass not over (the
+//    sequence odd). Without the canary the reader waits for an even
+//    sequence, parking at each wait (point 4), and after the pass hits K.
+//    With canary 14 it probes at once and parks after E's cell (point 1);
+//    the owner's second eviction shifts K past it, and the sequence, still
+//    the same odd value, does not refuse the miss: nonce 1 at epoch 1.
+
+var rr_dcase: u64;               // READER 3's case
+var rr_dpk: u64;                 // READER 3: 1, the reader parks after its next miss (before the store read)
+
+// READER 3: the reader parks (point 16) after a miss when armed.
+fn rr_dpark() -> u64 {
+    if rr_dpk == 0 {
+        return 0;
+    }
+    rr_dpk = 0;
+    return v3t_park(16);
+}
+
+// Account i's address redrawn until its home cell in a 16-cell index is
+// account j's (far 0) or at least 3 cells from it either way (far 1).
+fn rd_dhome(i: u64, j: u64, far: u64) -> u64 {
+    let hj = v3t_ahash(rd_ap(j)) & 15;
     let t = 0;
-    while (v3t_ahash(rd_ap(1)) & 15) != h0 && t < 100000 fuel 100000 {
-        let a = rd_ap(1);
+    while rd_dfit(i, hj, far) == 0 && t < 100000 fuel 100000 {
+        let a = rd_ap(i);
         store64(a, rd_rand());
         store64(a + 8, rd_rand());
         store64(a + 16, rd_rand() & 0xFFFFFFFF);
         t = t + 1;
     }
-    if (v3t_ahash(rd_ap(1)) & 15) != h0 {
+    if rd_dfit(i, hj, far) == 0 {
         return pf_halt(RD_E_IDX);
     }
-    let i = 0;
-    while i < 2 fuel 2 {
-        let b = rd_aw(0, i);
-        rd_ms(b, 1);
-        rd_ms(wadd(b, 1), 1);
-        rd_setw(wadd(b, 6), bufaddr(rd_che));
-        i = i + 1;
+    return 0;
+}
+
+fn rd_dfit(i: u64, hj: u64, far: u64) -> u64 {
+    let h = v3t_ahash(rd_ap(i)) & 15;
+    if far == 0 {
+        if h == hj {
+            return 1;
+        }
+        return 0;
     }
-    rr_map();
-    v3t_evict_lim(v3t_own(0), 1);
-    rd_aentry(0);
-    let ek = rd_aentry(1);
+    let d = wsub(h, hj) & 15;
+    if d >= 3 && d <= 13 {
+        return 1;
+    }
+    return 0;
+}
+
+// Block 1 committed (the store first, as v2_finalize): account i's nonce
+// 1 -> 2 (kill 0) or account i destroyed (kill 1).
+fn rd_dblock(i: u64, kill: u64) -> u64 {
     let x = v3t_begin();
     if x >= RD_MB {
         return pf_halt(RD_E_IDX);
     }
     rd_copy(x + 1, 0);
-    let bk = rd_aw(x + 1, 1);
-    rd_ms(wadd(bk, 1), 2);
-    rd_tobb(0, wadd(bk, 2));
-    rd_tobb(32, wadd(bk, 6));
-    rd_tobb(64, wadd(bk, 10));
-    v3t_aput(v3t_own(0), ek, 1, 2, rd_bbp(0), rd_bbp(32), rd_bbp(64));
+    let e = rd_aentry(i);
+    let bk = rd_aw(x + 1, i);
+    if kill == 0 {
+        rd_ms(wadd(bk, 1), 2);
+        rd_tobb(0, wadd(bk, 2));
+        rd_tobb(32, wadd(bk, 6));
+        rd_tobb(64, wadd(bk, 10));
+        v3t_aput(v3t_own(0), e, 1, 2, rd_bbp(0), rd_bbp(32), rd_bbp(64));
+    } else {
+        v3t_akill(v3t_own(0), e, bufaddr(rd_che));
+        rd_ms(bk, 0);
+        rd_ms(wadd(bk, 1), 0);
+        rd_zw(wadd(bk, 2));
+        rd_setw(wadd(bk, 6), bufaddr(rd_che));
+        rd_zw(wadd(bk, 10));
+        let j = 0;
+        while j < RD_NS fuel 24 {
+            rd_zw(rd_sw(x + 1, i, j));
+            j = j + 1;
+        }
+    }
     let y = v3t_seal();
     if y != x {
         rd_bad(14, 0, 0, y, x);
@@ -2115,40 +2196,173 @@ fn rd_dir() -> u64 {
     rd_copy(0, x + 1);
     rd_commits = 1;
     rd_blocks = 1;
-    if v3t_rd_epoch() != 1 || v3t_stat(0) != 2 {
+    if v3t_rd_epoch() != 1 {
         rd_bad(25, 0, 0, v3t_rd_epoch(), 1);
-    }
-    rr_cset(12, 0);
-    v3t_gate_map();
-    rr_fork();
-    let g = v3t_gatep();
-    let w = 0;
-    while v3t_r(g, 4096, 0) == 0 && w < 100000000 fuel 100000000 {
-        v3t_rd_nap();
-        w = w + 1;
-    }
-    if v3t_r(g, 4096, 0) == 0 {
-        rd_bad(26, 0, 0, 0, 1);
-    }
-    rd_evicted = v3t_evict(v3t_own(0), 1, 1000000);
-    if rd_evicted != 1 || v3t_stat(0) != 1 || v3t_stat(4) != 1 {
-        rd_bad(27, 0, 0, rd_evicted, 1);
-    }
-    v3t_w(g, 4096, 8, 1);
-    rr_finish();
-    if v3t_canary == 0 && (rr_c(3) != 1 || rr_c(4) != 0 || rr_c(5) == 0) {
-        rd_bad(28, rr_c(3), rr_c(4), rr_c(5), 1);
     }
     return 0;
 }
 
-// The reader of READER 3: one read of K at the table's epoch, armed to park
-// in its probe after the first cell.
+// The owner hands the reader the turn and gets it back when the reader
+// parks: at site (kind 26 otherwise).
+fn rd_dhand(site: u64) -> u64 {
+    v3t_park(16);
+    let g = v3t_gatep();
+    if v3t_r(g, 4096, 40) != site {
+        rd_bad(26, 0, 0, v3t_r(g, 4096, 40), site);
+    }
+    return 0;
+}
+
+// The reader's counts (rd reads, hits, misses, repins, torn) without a
+// canary (kind 28 otherwise; acct= the first count that differs).
+fn rd_dcount(rds: u64, hits: u64, miss: u64, rep: u64, torn: u64) -> u64 {
+    if v3t_canary != 0 {
+        return 0;
+    }
+    let k = 0;
+    if rr_c(2) != rds {
+        k = 2;
+    } else if rr_c(3) != hits {
+        k = 3;
+    } else if rr_c(4) != miss {
+        k = 4;
+    } else if rr_c(5) != rep {
+        k = 5;
+    } else if rr_c(6) != torn {
+        k = 6;
+    }
+    if k != 0 {
+        rd_bad(28, k, 0, rr_c(k), 0);
+    }
+    return 0;
+}
+
+fn rd_dir(dc: u64) -> u64 {
+    rr_dcase = dc;
+    v3t_acap = 16;
+    v3t_amaxn = 12;
+    rd_dhome(1, 0, 0);
+    if dc == 5 {
+        rd_dhome(2, 0, 1);
+    }
+    // accounts 0..2 exist with nonce 1; case 4: K's slot 0 non-zero
+    let i = 0;
+    while i < 3 fuel 3 {
+        let b = rd_aw(0, i);
+        rd_ms(b, 1);
+        rd_ms(wadd(b, 1), 1);
+        rd_setw(wadd(b, 6), bufaddr(rd_che));
+        i = i + 1;
+    }
+    if dc == 4 {
+        rd_ms(wadd(rd_sw(0, 1, 0), 3), 7);
+    }
+    rr_map();
+    v3t_gate_map();
+    if dc == 1 {
+        rd_aentry(1);
+    } else if dc == 3 {
+        rd_aentry(1);
+        rd_dblock(1, 0);
+        v3t_evict_lim(v3t_own(0), 2);
+        rd_evicted = v3t_evict(v3t_own(0), 0, 1000000);
+        if rd_evicted != 1 || v3t_stat(0) != 0 {
+            rd_bad(27, 0, 0, rd_evicted, 1);
+        }
+    } else if dc == 4 {
+        v3t_evict_lim(v3t_own(0), 1);
+        rd_aentry(1);
+        rd_dblock(1, 1);
+        if v3t_stat(1) != 0 || pf_r64(v3t_hd(), V3T_HDB, 24) != 1 {
+            rd_bad(27, 0, 0, v3t_stat(1), 0);
+        }
+    } else if dc == 0 || dc == 5 {
+        v3t_evict_lim(v3t_own(0), 1);
+        if dc == 5 {
+            rd_aentry(2);
+        }
+        let ee = rd_aentry(0);
+        rd_aentry(1);
+        rd_dblock(1, 0);
+        if dc == 5 && (v3t_ahand != 0 || rd_aentry(2) >= ee) {
+            rd_bad(27, 0, 0, v3t_ahand, 0);
+        }
+    }
+    rr_cset(12, 0);
+    rr_fork();
+    if dc == 0 {
+        rd_dhand(1);
+        rd_evicted = v3t_evict(v3t_own(0), 1, 1000000);
+        if rd_evicted != 1 || v3t_stat(0) != 1 || v3t_stat(4) != 1 {
+            rd_bad(27, 0, 0, rd_evicted, 1);
+        }
+    } else if dc == 1 {
+        rd_dhand(2);
+        rd_dblock(1, 0);
+    } else if dc == 2 {
+        rd_dhand(16);
+        rd_dblock(1, 0);
+    } else if dc == 3 || dc == 4 {
+        rd_dhand(16);
+        rr_cset(12, 1);
+    } else {
+        v3t_garm = 8;
+        rd_evicted = v3t_evict(v3t_own(0), 1, 1000000);
+        v3t_garm = 0;
+        if rd_evicted != 2 || v3t_stat(0) != 1 || v3t_stat(4) != 2 {
+            rd_bad(27, 0, 0, rd_evicted, 2);
+        }
+    }
+    v3t_gate_done();
+    rr_finish();
+    let g = v3t_gatep();
+    if dc == 0 {
+        rd_dcount(2, 1, 0, 1, 0);
+    } else if dc == 1 {
+        rd_dcount(3, 1, 0, 1, 1);
+    } else if dc == 2 {
+        rd_dcount(2, 1, 0, 1, 0);
+    } else if dc == 3 || dc == 4 {
+        rd_dcount(2, 0, 1, 1, 0);
+    } else {
+        rd_dcount(1, 1, 0, 0, 0);
+        // two clears parked, the reader at its even-sequence wait for each
+        if v3t_canary == 0 && (v3t_r(g, 4096, 0) != 2 || v3t_r(g, 4096, 8) != 2 || v3t_r(g, 4096, 40) != 4) {
+            rd_bad(26, v3t_r(g, 4096, 0), v3t_r(g, 4096, 8), v3t_r(g, 4096, 40), 4);
+        }
+    }
+    return 0;
+}
+
+// The reader of READER 3: one read of K (case 4: K's slot 0) at the
+// table's epoch once it has the turn, armed for its case's park point.
 fn rr_child_dir() -> u64 {
+    v3t_grole = 1;
     rr_lagd = rr_c(12);
+    v3t_gate_turn();
     let ev = v3t_rd_epoch();
-    v3t_garm = 1;
-    rr_one_lag(1, 0, ev);
+    let dc = rr_dcase;
+    if dc == 0 {
+        v3t_garm = 1;
+        rr_one_lag(1, 0, ev);
+    } else if dc == 1 {
+        v3t_garm = 2;
+        rr_one(1, 0, ev);
+    } else if dc == 2 {
+        rr_dpk = 1;
+        rr_one(1, 0, ev);
+    } else if dc == 3 {
+        rr_dpk = 1;
+        rr_one_lag(1, 0, ev);
+    } else if dc == 4 {
+        rr_dpk = 1;
+        rr_one_lag(1, 1, ev);
+    } else {
+        v3t_garm = 5;
+        rr_one_lag(1, 0, ev);
+    }
+    v3t_garm = 0;
+    v3t_gate_done();
     syscall6(231, 0, 0, 0, 0, 0, 0);
     return 0;
 }
@@ -2242,7 +2456,7 @@ fn main() -> u64 {
     }
     rr_mode = rd_argn(4, 0);
     if rr_mode == 3 {
-        rd_dir();
+        rd_dir(rd_argn(6, 0));
         return rd_report(seed, steps);
     }
     // a committed state to start from: some accounts with storage

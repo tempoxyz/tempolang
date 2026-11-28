@@ -14,20 +14,27 @@
 # Forked readers (READER=1, the driver's 4th argument): seeds 1..SEEDS and
 # a long run again with a reader process hammering v3t_rd_a / v3t_rd_s
 # while the owner commits, evicts and reuses entries; every value it takes
-# must be the committed state at the epoch it pinned. Canaries 4 (the
-# reader ignores the seqlock) and 5 (it trusts a miss the store answered
-# from a view past its epoch) must fail with a reader too. A lagging reader
+# must be the committed state at the epoch it pinned. A lagging reader
 # (READER=2: misses from a store view behind the table, as the split mempool
-# process reads with TL_D3R_LAG=1) again, seeds 1..SEEDS and two long runs;
-# canaries 7 (it ignores eviction's limit) and 9 (the last committed wipe)
-# must fail with it. Every reader run makes its first read before the owner
-# goes on (a handshake), so "rd reads=" is at least 1 on any schedule. A
-# directed lagging reader (READER=3): its probe parks after its first index
-# cell (store/v3_rt.tl v3t_park) while the owner's eviction pass shifts the
-# key it looks for back past it, so the probe misses a resident key on every
-# run: seeds 1..SEEDS must pass (the miss refused, the key read again), and
-# canary 8 (eviction's sequence ignored: the miss taken) must fail at every
-# one of seeds 1..4 with the reader's value check. Batched probes
+# process reads with TL_D3R_LAG=1) again, seeds 1..SEEDS and two long runs.
+# Every reader run makes its first read before the owner goes on (a
+# handshake), so "rd reads=" is at least 1 on any schedule. Directed reads
+# (READER=3, the driver's 6th argument the case): the reader parks at a
+# fixed point of its read (store/v3_rt.tl v3t_pt, tests only) while the
+# owner changes the table there, so the race each reader canary breaks
+# happens on every run: 0 a lagging probe parked after its first cell while
+# an eviction pass shifts its key back past it, 1 an entry copy parked
+# between its seqlock reads while a commit changes it, 2 a miss parked
+# before its store read while the store and the table commit the next
+# block, 3 a lagging miss below eviction's limit, 4 a lagging slot miss
+# behind a committed wipe, 5 a lagging probe while the owner's eviction
+# pass is parked after each cell clear (its sequence odd). Seeds 1..SEEDS
+# of each must pass with the reader's exact counts, and each canary must
+# fail at every one of seeds 1..4 with the reader's value check: 4 (the
+# reader ignores the seqlock) in case 1, 5 (it trusts a miss the store
+# answered from a view past its epoch) in 2, 7 (a lagging reader ignores
+# eviction's limit) in 3, 8 (eviction's sequence) in 0 and 5, 9 (the last
+# committed wipe) in 4, 14 (it probes while the sequence is odd) in 5. Batched probes
 # (v3t_afind_many / v3t_sfind_many) of every key and some absent ones equal
 # the single probes at every full check; canary 6 (a group's first key
 # lost) must fail. The fill's use of the last miss (store/v3_rt.tl
@@ -126,15 +133,16 @@ rone $base $STEPS
 echo "v3_rt: reader: $rl"
 # the lagging reader (READER 2): misses from a store view behind the table
 lone() {
-    out=$(run "$T/v3_rt_dst" "$1" "$2" 0 "${3:-2}" 2>&1); rc=$?
+    out=$(run "$T/v3_rt_dst" "$1" "$2" 0 "${3:-2}" 0 "${4:-0}" 2>&1); rc=$?
     last=$(echo "$out" | tail -n 1)
     rl=$(echo "$out" | grep '^rd reads=' | tail -n 1)
     runs=$((runs + 1))
     case "$last" in
         *" fail=0") [ $rc -eq 0 ] && case "$rl" in "rd reads="[1-9]*) return 0 ;; esac ;;
     esac
-    echo "v3_rt FAIL lagging reader ${3:-2} seed $1 steps $2 rc=$rc: $last / $rl"
+    echo "v3_rt FAIL reader ${3:-2} case ${4:-0} seed $1 steps $2 rc=$rc: $last / $rl"
     echo "$out" | grep '^rd fail' | head -n 3
+    echo "$out" | grep '^mismatch' | head -n 3
     fail=1
     return 1
 }
@@ -147,13 +155,15 @@ lone 104 $((STEPS * 20))
 lone 105 $((STEPS * 20))
 lone $base $STEPS
 echo "v3_rt: lagging reader: $rl"
-# READER 3: the directed probe under an eviction pass
-s=1
-while [ $s -le $SEEDS ]; do
-    lone $s 0 3
-    s=$((s + 1))
+# READER 3: the directed reads, every case
+for dc in 0 1 2 3 4 5; do
+    s=1
+    while [ $s -le $SEEDS ]; do
+        lone $s 0 3 $dc
+        s=$((s + 1))
+    done
 done
-echo "v3_rt: directed lagging reader: $rl"
+echo "v3_rt: directed reads: 6 cases x $SEEDS seeds, last: $rl"
 # xe-owned entries: one SEED STEPS READER with XE 1
 xone() {
     out=$(run "$T/v3_rt_dst" "$1" "$2" 0 "$3" 1 2>&1); rc=$?
@@ -191,24 +201,30 @@ for m in 0 1 2 3 4 5 6 7 8; do
     done
 done
 echo "v3_rt: one writer: $fk runs, last: $(echo "$out" | tail -n 1)"
-for c in 1 2 3 4 5 6 7 8 9 10 11 12 13; do
-    if [ $c -eq 8 ]; then
-        # directed (READER 3): the reader's check catches the miss it took
-        # (kind 202: a lagging miss's nonce) at every seed
-        n=0; s=1
-        while [ $s -le 4 ]; do
-            out=$(run "$T/v3_rt_dst" $s 0 8 3 2>&1)
-            case "$out" in *"rd fail kind=202 "*) n=$((n + 1)) ;; esac
-            s=$((s + 1))
-        done
-        if [ $n -eq 4 ]; then echo "v3_rt: canary 8 caught (directed, 4 of 4 seeds)"; else echo "v3_rt: canary 8 NOT caught (directed, $n of 4 seeds)"; fail=1; fi
-        continue
-    fi
+# dcanary CANARY CASE KIND: caught by READER 3's case at every one of
+# seeds 1..4, by the reader's value check (rd fail kind=KIND: an account's
+# nonce 2, from the store 102, a lagging miss 202, a lagging slot miss 207)
+dcanary() {
+    n=0; s=1
+    while [ $s -le 4 ]; do
+        out=$(run "$T/v3_rt_dst" $s 0 "$1" 3 0 "$2" 2>&1)
+        case "$out" in *"rd fail kind=$3 "*) n=$((n + 1)) ;; esac
+        s=$((s + 1))
+    done
+    if [ $n -eq 4 ]; then echo "v3_rt: canary $1 caught (directed case $2, 4 of 4 seeds)"; else echo "v3_rt: canary $1 NOT caught (directed case $2, $n of 4 seeds)"; fail=1; fi
+}
+for c in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
+    case $c in
+        4) dcanary 4 1 2; continue ;;
+        5) dcanary 5 2 102; continue ;;
+        7) dcanary 7 3 202; continue ;;
+        8) dcanary 8 0 202; dcanary 8 5 202; continue ;;
+        9) dcanary 9 4 207; continue ;;
+        14) dcanary 14 5 202; continue ;;
+    esac
     s=1; caught=0
     rd=0; st=$STEPS; xe=0
-    [ $c -ge 4 ] && [ $c -le 9 ] && rd=1
-    # 7, 9: the lagging reader
-    [ $c -ge 7 ] && [ $c -le 9 ] && rd=2
+    [ $c -eq 6 ] && rd=1
     # 11-13: xe-owned entries (12 with a reader, 13 a lagging one)
     [ $c -ge 11 ] && xe=1
     [ $c -eq 12 ] && rd=1

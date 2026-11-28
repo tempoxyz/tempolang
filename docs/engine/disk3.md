@@ -567,8 +567,10 @@ node/state_disk3_stub.tl answers what node/state_store.tl answers:
   spins inside each change (`v3t_slow`); every commit first writes its committed state into a shared ring
   of epochs (the store, whose epoch moves before the table's, as `v2_finalize` does), and every value the
   reader takes, resident or from the store, must be the ring's state at the epoch it pinned. Seeds
-  1..8, a 60,000-step run and a rotating seed; canaries 4 (the seqlock ignored) and 5 (a miss trusted)
-  each caught. xe-owned entries (section 13, the driver's 5th argument): keys marked xe-owned between blocks,
+  1..8, a 60,000-step run and a rotating seed. Canaries 4 (the seqlock ignored) and 5 (a miss trusted)
+  are caught at every seed by directed reads (READER=3, below: the reader parks inside an entry copy
+  while a commit changes it, or before the store read of a miss while the next block commits).
+  xe-owned entries (section 13, the driver's 5th argument): keys marked xe-owned between blocks,
   written at every commit in the model only, handed back and compared, alone and with both readers; canaries
   11 (eviction drops a marked entry), 12 (a reader trusts one) and 13 (a lagging reader answers one from a view
   behind its epoch) each caught. It caught the first miss rule (no eviction since the pin and the newest evicted stamp at
@@ -835,10 +837,14 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   `d3x_pin_wait` and its RPC stalled 0.9-1.8 s at each of the stager's merge adoptions (every ~10 s),
   4.7-6.6 s of intake lost per 60 s phase against 1.9-3.4 s at 10 GiB. Tests: tests/store/v3_rt.sh's
   lagging reader (READER=2: a ring store finalized behind the table, the owner's eviction limit at a view
-  behind it; canaries 7 and 9 caught) and a directed lagging read (READER=3: the probe parks after its
-  first cell while an eviction pass shifts its key back past it, so canary 8, eviction's sequence
-  ignored, is caught on every run), tests/node/state_disk3/run.sh's stager runs with the split mempool
-  process and TL_D3R_LAG=1.
+  behind it) and directed reads (READER=3: the reader and the owner pass one turn at tests-only park
+  points, store/v3_rt.tl `v3t_pt`, so each race happens on every run, with the reader's exact counts
+  asserted): a probe parked after its first cell while an eviction pass shifts its key back past it
+  (canary 8, eviction's sequence ignored), a lagging miss below the limit (canary 7) or behind a
+  committed wipe (canary 9) parked before its store read while the stager finalizes, and a probe while
+  the pass is parked after each cell clear (canary 14, the odd sequence's wait ignored), each caught at
+  every seed; tests/node/state_disk3/run.sh's stager runs with the split mempool process and
+  TL_D3R_LAG=1.
 - **r3 does not restart** while the stager runs: a restart forks workers that read this process's
   summaries, which no longer follow the store. So no epoch restarts (the workers' generation pins hold
   r3's base pages for the run, and their resident tries grow with what the run touches), and after an

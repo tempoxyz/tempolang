@@ -184,7 +184,7 @@ var v3t_n_evict_s: u64;
 var v3t_n_wscan: u64;
 var v3t_n_xo: u64;                       // entries xe-owned now (v3t_xo_*)
 var v3t_rd_xo: u64;                      // a forked reader: 1 when a probe since v3t_rd_xo_clear met an xe-owned entry
-var v3t_canary: u64;                     // tests only: 11 eviction drops an xe-owned entry, 12 a reader trusts one, 13 a lagging reader answers one from a lagging view; 1 a read ignores the wipe, 2 a revert keeps created versions, 3 eviction drops a dirty entry, 4 a reader ignores the seqlock, 5 a reader trusts every miss, 6 a batched probe loses a group's first key, 7 a lagging reader ignores eviction's limit, 8 its sequence, 9 a lagging slot read ignores the last wipe, 10 a fill trusts a stale miss (another key's, or index cells changed since)
+var v3t_canary: u64;                     // tests only: 11 eviction drops an xe-owned entry, 12 a reader trusts one, 13 a lagging reader answers one from a lagging view; 1 a read ignores the wipe, 2 a revert keeps created versions, 3 eviction drops a dirty entry, 4 a reader ignores the seqlock, 5 a reader trusts every miss, 6 a batched probe loses a group's first key, 7 a lagging reader ignores eviction's limit, 8 its sequence, 9 a lagging slot read ignores the last wipe, 10 a fill trusts a stale miss (another key's, or index cells changed since), 14 a lagging reader probes while eviction's sequence is odd
 // The last miss (v3t_sfind / v3t_afind, in the probing process's private
 // memory): the key a probe did not find, its hash, the empty cell that
 // ended the walk and the index's generation (v3t_ixg: one more at every
@@ -218,7 +218,8 @@ var v3t_nst: u64;                        // the stamp a commit gives what it cha
 var v3t_slow: u64;                       // tests only: spins inside each change, so readers meet it
 var v3t_slowx: u64;
 var v3t_gate: u64;                       // tests only (0 in the node): a 4096-byte page shared before fork, v3t_park's handshake
-var v3t_garm: u64;                       // tests only: 1, this process parks in its next v3t_spin (v3t_park)
+var v3t_garm: u64;                       // tests only: the park points this process parks at (v3t_pt): 1 its next v3t_spin, 2 a reader's entry copy, 4 a lagging reader's wait for an even eviction sequence, 8 an eviction's last cell clear
+var v3t_grole: u64;                      // tests only: v3t_park's side, 0 the owner, 1 a forked reader
 var v3t_ts: [u8; 16];                    // v3t_rd_nap's timespec
 var v3t_wof0: u64;                       // the owner's handle page (v3t_wof, in v3t_init)
 var v3t_m_own: [u8; 64] = "\nv3_rt: a write outside the table's owner (forked), site ";
@@ -625,8 +626,8 @@ fn v3t_ahead() -> u64 {
     if v3t_slow == 0 {
         return 0;
     }
-    if v3t_garm != 0 {
-        v3t_park();
+    if (v3t_garm & 1) != 0 {
+        v3t_pt(1);
     }
     let i = 0;
     let x = v3t_slowx;
@@ -638,22 +639,71 @@ fn v3t_ahead() -> u64 {
     return 0;
 }
 
-// Tests only (v3t_garm is never set in the node): the armed process parks
-// in its next v3t_spin, i.e. right after the index cell or entry word it
-// just read or wrote, so another process can change the table at exactly
-// that point (store/drivers/v3_rt_dst.tl READER 3: a lagging reader's probe
-// that straddles an eviction pass). It sets gate word 0 and sleeps until
-// gate word 8 is set (each word has one writer); disarmed first.
-@total fn v3t_park() -> u64 {
-    v3t_garm = 0;
+// Tests only (v3t_garm is never set in the node, which keeps v3t_slow 0):
+// a park point. The armed process parks there (v3t_park), so another
+// process changes the table at exactly that point
+// (store/drivers/v3_rt_dst.tl READER 3: a reader's copy torn by a commit,
+// a miss read from a store that moved, a probe that straddles an eviction
+// pass). Points 1 (the next v3t_spin: right after the index cell or entry
+// word just read or written) and 2 (a reader's entry copy, between its
+// seqlock reads) fire once; 4 (a lagging reader's wait for an even
+// eviction sequence) and 8 (an eviction's last cell clear, the pass not
+// over) at every pass until the driver disarms them.
+@total fn v3t_pt(site: u64) -> u64 {
+    if v3t_slow == 0 || (v3t_garm & site) == 0 {
+        return 0;
+    }
+    if site <= 2 {
+        v3t_garm = v3t_garm & (0xFFFFFFFFFFFFFFFF ^ site);
+    }
+    return v3t_park(site);
+}
+
+// Tests only: park at site. The gate page (v3t_gate_map) passes one turn
+// between the table's owner (v3t_grole 0) and one forked reader (1), so at
+// park points the two run one at a time: words 0 and 8 count the owner's
+// and the reader's handoffs (the owner runs while they are equal, the
+// reader while the owner's is ahead), 16 and 24 say the owner or the
+// reader is done (the other no longer waits for it), 32 and 40 the site
+// each last parked at. Each word has one writer: its side.
+@total fn v3t_park(site: u64) -> u64 {
     let g = v3t_gatep();
-    v3t_w(g, 4096, 0, 1);
+    if v3t_grole == 0 {
+        let a = wadd(v3t_r(g, 4096, 0), 1);
+        v3t_w(g, 4096, 32, site);
+        v3t_w(g, 4096, 0, a);
+        let it = 0;
+        while v3t_r(g, 4096, 8) != a && v3t_r(g, 4096, 24) == 0 && it < 100000000 fuel 100000000 {
+            v3t_rd_nap();
+            it = it + 1;
+        }
+        return 0;
+    }
+    let b = wadd(v3t_r(g, 4096, 8), 1);
+    v3t_w(g, 4096, 40, site);
+    v3t_w(g, 4096, 8, b);
+    return v3t_gate_turn();
+}
+
+// Tests only: a reader waits for its turn (the owner's handoffs ahead of
+// its own, or the owner done).
+@total fn v3t_gate_turn() -> u64 {
+    let g = v3t_gatep();
     let it = 0;
-    while v3t_r(g, 4096, 8) == 0 && it < 1000000000 fuel 1000000000 {
+    while v3t_r(g, 4096, 0) <= v3t_r(g, 4096, 8) && v3t_r(g, 4096, 16) == 0 && it < 100000000 fuel 100000000 {
         v3t_rd_nap();
         it = it + 1;
     }
     return 0;
+}
+
+// Tests only: this side is done; the other never waits for it again.
+@total fn v3t_gate_done() -> u64 {
+    let g = v3t_gatep();
+    if v3t_grole == 0 {
+        return v3t_w(g, 4096, 16, 1);
+    }
+    return v3t_w(g, 4096, 24, 1);
 }
 
 // Tests only: v3t_park's page, mapped before the driver forks.
@@ -2077,6 +2127,9 @@ fn v3t_ix_del(o: V3Own, six: u64, h: u64, e: u64) -> u64 {
         n = n + 1;
     }
     v3t_ixw(o, six, hole, 0);
+    if v3t_garm != 0 {
+        v3t_pt(8);
+    }
     return 0;
 }
 
@@ -2593,6 +2646,9 @@ fn v3t_rd_miss_ok(ev: u64) -> u64 {
                     v3t_rd_xo = 1;
                     return 0;
                 }
+                if v3t_garm != 0 {
+                    v3t_pt(2);
+                }
                 v3t_w(out, 128, 0, v3t_r(p, V3T_AE, 80));
                 v3t_w(out, 128, 8, v3t_r(p, V3T_AE, 88));
                 v3t_cp32(out, 128, 16, p, V3T_AE, 96);
@@ -2673,12 +2729,15 @@ fn v3t_rd_miss_ok(ev: u64) -> u64 {
 fn v3t_rd_evseq() -> u64 {
     let s = v3t_r(v3t_hd(), V3T_HDB, 16);
     let it = 0;
-    while (s & 1) == 1 && v3t_canary != 8 && it < 100000000 fuel 100000000 {
+    while (s & 1) == 1 && v3t_canary != 8 && v3t_canary != 14 && it < 100000000 fuel 100000000 {
+        if v3t_garm != 0 {
+            v3t_pt(4);
+        }
         v3t_rd_nap();
         s = v3t_r(v3t_hd(), V3T_HDB, 16);
         it = it + 1;
     }
-    if (s & 1) == 1 && v3t_canary != 8 {
+    if (s & 1) == 1 && v3t_canary != 8 && v3t_canary != 14 {
         return v3t_halt(V3T_HALT);
     }
     return s;
