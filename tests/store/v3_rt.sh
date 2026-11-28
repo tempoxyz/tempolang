@@ -34,6 +34,15 @@
 # with its own token, halts in v3t_own (exit 92) with the owner's index
 # unchanged; a reader's own child holds no reader slot and halts at its
 # first read.
+# xe-owned entries (XE=1, the driver's 5th argument; store/v3_rt.tl
+# v3t_xo_*, node/state_disk3_xe.tl): keys marked xe-owned between blocks,
+# written by xe at every commit in the model only (the entries stay stale),
+# handed back with the committed value and compared; seeds 1..SEEDS and a
+# long run alone, with a reader and with a lagging reader: every marked key
+# survives every eviction, readers take marked keys from the store at their
+# pinned epoch. Canaries 11 (eviction drops a marked entry), 12 (a reader
+# trusts a marked entry) and 13 (a lagging reader answers a marked key from
+# a view behind its epoch) must fail.
 # Usage: sh tests/store/v3_rt.sh [SEEDS] [STEPS]
 # ONE="SEED STEPS [CANARY]": that run alone.
 set -u
@@ -131,6 +140,30 @@ lone 104 $((STEPS * 20))
 lone 105 $((STEPS * 20))
 lone $base $STEPS
 echo "v3_rt: lagging reader: $rl"
+# xe-owned entries: one SEED STEPS READER with XE 1
+xone() {
+    out=$(run "$T/v3_rt_dst" "$1" "$2" 0 "$3" 1 2>&1); rc=$?
+    last=$(echo "$out" | tail -n 1)
+    xl=$(echo "$out" | grep '^xe marks=' | tail -n 1)
+    runs=$((runs + 1))
+    case "$last" in
+        *" fail=0") [ $rc -eq 0 ] && case "$xl" in "xe marks="[1-9]*) return 0 ;; esac ;;
+    esac
+    echo "v3_rt FAIL xe seed $1 steps $2 reader $3 rc=$rc: $last / $xl"
+    echo "$out" | grep '^mismatch\|^rd fail' | head -n 3
+    fail=1
+    return 1
+}
+for rd in 0 1 2; do
+    s=1
+    while [ $s -le $SEEDS ]; do
+        xone $s $STEPS $rd
+        s=$((s + 1))
+    done
+    xone $((106 + rd)) $((STEPS * 20)) $rd
+done
+xone $base $STEPS 1
+echo "v3_rt: xe-owned: $xl"
 [ $fail -eq 0 ] && echo "v3_rt: runs=$runs ok"
 "$TLC" build0 $(sed 's|^|src-tl/|' src-tl/tests/v3_rt_fork.files) -o "$T/v3_rt_fork" >/dev/null || { echo "v3_rt: fork build FAILED"; exit 1; }
 fk=0
@@ -144,15 +177,19 @@ for m in 0 1 2 3 4 5 6 7 8; do
     done
 done
 echo "v3_rt: one writer: $fk runs, last: $(echo "$out" | tail -n 1)"
-for c in 1 2 3 4 5 6 7 8 9 10; do
+for c in 1 2 3 4 5 6 7 8 9 10 11 12 13; do
     s=1; caught=0
-    rd=0; st=$STEPS
+    rd=0; st=$STEPS; xe=0
     [ $c -ge 4 ] && [ $c -le 9 ] && rd=1
     # 7-9: the lagging reader; 8 (a probe under eviction's shift) needs long runs
     [ $c -ge 7 ] && [ $c -le 9 ] && rd=2
     [ $c -eq 8 ] && st=$((STEPS * 20))
+    # 11-13: xe-owned entries (12 with a reader, 13 a lagging one)
+    [ $c -ge 11 ] && xe=1
+    [ $c -eq 12 ] && rd=1
+    [ $c -eq 13 ] && rd=2
     while [ $s -le 40 ] && [ $caught = 0 ]; do
-        out=$(run "$T/v3_rt_dst" $s $st $c $rd 2>&1); rc=$?
+        out=$(run "$T/v3_rt_dst" $s $st $c $rd $xe 2>&1); rc=$?
         case "$out" in *" fail=0") [ $rc -eq 0 ] || caught=$s ;; *) caught=$s ;; esac
         s=$((s + 1))
     done
