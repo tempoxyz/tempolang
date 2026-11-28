@@ -1,5 +1,6 @@
 // uring.tl: batched 4 KiB page reads through io_uring, with a pread
-// fallback (docs/DISK_NODE.md 3.3).
+// fallback (docs/DISK_NODE.md 3.3), and batched socket sends and receives
+// for the RPC's front workers (ur_sk_*, at the end).
 //
 // ur_get_batch(fd, offs, bufs, n) reads UR_PAGE bytes at offs[i] into
 // bufs[i] for every i < n (offs and bufs are n-word arrays; each bufs[i]
@@ -68,7 +69,7 @@ var ur_why: u64;
 var ur_errno: u64;
 var ur_flags: u64;
 var ur_env_done: u64;
-var ur_env_off: u64;
+var ur_env_n: u64;
 // The SQ and CQ rings (one mmap, ur_rlen bytes) and the SQE array.
 var ur_ring: u64;
 var ur_rlen: u64;
@@ -125,7 +126,7 @@ var ur_n_faults: u64;
     return syscall6(UR_SYS_SETUP, entries, bufaddr(ur_p), 0, 0, 0, 0);
 }
 
-@trusted("raw syscall: io_uring_enter(fd, to_submit, min_complete, flags) with no signal mask; the kernel reads the SQEs this file wrote and writes CQEs into the ring mapping") fn ur_sys_enter(fd: u64, sub: u64, minc: u64, fl: u64) -> u64 {
+@trusted("raw syscall: io_uring_enter(fd, to_submit, min_complete, flags) with no signal mask; the kernel reads the SQEs this file wrote, reads or writes the buffers they name (ur_push: a caller page of UR_PAGE bytes; ur_sk_push: its checked span, only inside this call) and writes CQEs into the ring mapping") fn ur_sys_enter(fd: u64, sub: u64, minc: u64, fl: u64) -> u64 {
     return syscall6(UR_SYS_ENTER, fd, sub, minc, fl, 0, 0);
 }
 
@@ -246,28 +247,29 @@ var ur_n_faults: u64;
 
 // ---- knobs ----
 
-// 1 when TL_URING=0 is in the environment (read once per process).
-fn ur_env_says_off() -> u64 {
-    if ur_env_done == 1 {
-        return ur_env_off;
+// 1 when the klen-byte key (NAME=, its = included) followed by 0 is an
+// entry of this process's environment (read once per process).
+@span(key, klen) fn ur_env_zero(key: u64, klen: u64) -> u64 {
+    if ur_env_done == 0 {
+        ur_env_done = 1;
+        ur_env_n = ur_env_read();
     }
-    ur_env_done = 1;
-    ur_env_off = 0;
-    let n = ur_env_read();
-    if n > UR_ENVB {
+    let n = ur_env_n;
+    if n > UR_ENVB || klen == 0 || klen > 64 {
         return 0;
     }
     // an entry starts at 0 or after a NUL
     let i = 0;
     let prev = 0;
     while i < n && i < UR_ENVB fuel 131073 {
-        if prev == 0 {
+        let e = i + klen;
+        if prev == 0 && e + 1 < n && e + 1 < UR_ENVB {
             let k = 0;
             let ok = 1;
-            while k < 9 && ok == 1 fuel 10 {
+            while k < klen && ok == 1 fuel 65 {
                 let q = i + k;
-                if q < n && q < UR_ENVB {
-                    if ur_envb[q] != ur_key[k] {
+                if q < UR_ENVB {
+                    if ur_envb[q] != load8(key + k) {
                         ok = 0;
                     }
                 } else {
@@ -275,16 +277,20 @@ fn ur_env_says_off() -> u64 {
                 }
                 k = k + 1;
             }
-            if ok == 1 && i + 10 < n && i + 10 < UR_ENVB {
-                if ur_envb[i + 9] == '0' && ur_envb[i + 10] == 0 {
-                    ur_env_off = 1;
-                }
+            let e1 = e + 1;
+            if ok == 1 && e1 < UR_ENVB && ur_envb[e] == '0' && ur_envb[e1] == 0 {
+                return 1;
             }
         }
         prev = ur_envb[i];
         i = i + 1;
     }
-    return ur_env_off;
+    return 0;
+}
+
+// 1 when TL_URING=0 is in the environment.
+fn ur_env_says_off() -> u64 {
+    return ur_env_zero(bufaddr(ur_key), 9);
 }
 
 // Requests in flight per batch, 1..256 (default 64).
@@ -779,3 +785,96 @@ fn ur_ready() -> u64 {
     }
     return bad;
 }
+
+// ---- socket batches (node/rpc_fw.tl's front workers) ----
+//
+// ur_sk_push(op, fd, p, n, ud) queues one send (UR_OP_SEND) or receive
+// (UR_OP_RECV) of n bytes at p, with MSG_DONTWAIT (a send also
+// MSG_NOSIGNAL): the kernel then completes it inside the io_uring_enter
+// that submits it, -EAGAIN when the socket would block (REQ_F_NOWAIT), so
+// p is touched only during that call, as by recvfrom or sendto. ur_sk_run
+// submits what is queued and waits for all of it: its results in
+// ur_sk_ud[i] and ur_sk_res[i] (sign-extended) for i below its return.
+// At most UR_N are queued (ur_sk_room); a batch and a page-read window
+// both finish before they return, so they share the process's ring, and
+// a batch's user data carry UR_SK_TAG, which no window's does.
+const UR_OP_SEND = 26;
+const UR_OP_RECV = 27;
+const UR_SK_TAG = 4611686018427387904;
+var ur_sk_ud: [u64; 256];
+var ur_sk_res: [u64; 256];
+@capacity(UR_N, fatal) var ur_sk_n: u64;
+var ur_n_sk: u64;
+
+// How many more ur_sk_push calls fit before ur_sk_run.
+fn ur_sk_room() -> u64 {
+    if ur_sk_n >= UR_N {
+        return 0;
+    }
+    return UR_N - ur_sk_n;
+}
+
+@span(p, n) fn ur_sk_push(op: u64, fd: u64, p: u64, n: u64, ud: u64) -> u64 {
+    if ur_sqes == 0 || ur_sk_n >= UR_N || n > UR_M32 || (op != UR_OP_SEND && op != UR_OP_RECV) {
+        exit(77);
+    }
+    let fl = 64;
+    if op == UR_OP_SEND {
+        fl = 16448;
+    }
+    let s = ur_sqes + 64 * (ur_tail & UR_MASK);
+    store64(s, op | wmul(fd & UR_M32, 4294967296));
+    store64(s + 8, 0);
+    store64(s + 16, p);
+    store64(s + 24, n | wmul(fl, 4294967296));
+    store64(s + 32, UR_SK_TAG | (ud & UR_M32));
+    store64(s + 40, 0);
+    store64(s + 48, 0);
+    store64(s + 56, 0);
+    ur_tail = wadd(ur_tail, 1) & UR_M32;
+    ur_tosub = wadd(ur_tosub, 1);
+    ur_sk_n = ur_sk_n + 1;
+    return 0;
+}
+
+// Submits the queued socket ops and collects every completion; returns
+// how many (all that were queued).
+fn ur_sk_run() -> u64 {
+    let want = ur_sk_n;
+    ur_sk_n = 0;
+    if want == 0 {
+        return 0;
+    }
+    if want > UR_N {
+        exit(77);
+    }
+    ur_n_sk = wadd(ur_n_sk, 1);
+    let got = 0;
+    let loops = 0;
+    while got < want && loops < UR_LOOPS fuel 1048577 {
+        loops = loops + 1;
+        ur_enter(want - got);
+        let tail = ur_ld32(ur_cq_tail_off);
+        let h = 0;
+        while ur_cqh != tail && h < UR_CQ_N fuel 513 {
+            h = h + 1;
+            let ud = ur_cqe_ud(ur_cqh);
+            let res = ur_cqe_res(ur_cqh);
+            ur_cqh = wadd(ur_cqh, 1) & UR_M32;
+            ur_n_cqe = wadd(ur_n_cqe, 1);
+            if (ud & UR_SK_TAG) == 0 || got >= want {
+                ur_n_stale = wadd(ur_n_stale, 1);
+            } else {
+                ur_sk_ud[got] = ud & UR_M32;
+                ur_sk_res[got] = res;
+                got = got + 1;
+            }
+        }
+        ur_st32(ur_cq_head_off, ur_cqh);
+    }
+    if got != want || ur_tosub != 0 {
+        exit(77);
+    }
+    return got;
+}
+

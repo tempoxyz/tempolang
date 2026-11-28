@@ -20,7 +20,10 @@
 // any other method, a transaction over RFR_RAW bytes, a WebSocket upgrade
 // or a request too large for a connection's buffer goes to the validator
 // with the connection (SCM_RIGHTS, node/rpc_workers.tl rwp_sendfd) once its
-// earlier answers are written, as before. Raw syscalls: epoll_ctl 233 and
+// earlier answers are written, as before. With io_uring (store/uring.tl
+// ur_sk_*; TL_FW_URING=0 turns it off) a loop's reads, and its sends, go
+// in one io_uring_enter each when there are two or more (fw_rbatch,
+// fw_sbatch). Raw syscalls: epoll_ctl 233 and
 // epoll_wait 232 (fw_ep); recvfrom 45, sendto 44, accept 43, setsockopt
 // 54, poll 7, write 1, close 3, clock_gettime 228 typed. Names fw_.
 
@@ -261,6 +264,8 @@ var fw_pf: [u8; 8];
 var fw_opt: [u8; 8];
 var fw_iter: u64;
 var fw_nsys: u64;            // reads and writes on connections
+var fw_ur: u64;              // 1: reads and writes in io_uring batches (fw_rbatch, fw_sbatch)
+var fw_k_ur: [u8; 16] = "TL_FW_URING=";
 
 @total fn fw_cg(c: u64, f: u64) -> u64 {
     if c >= FW_CN || f >= FW_CW {
@@ -1136,39 +1141,169 @@ fn fw_answer_conn(c: u64, d: u64) -> u64 {
 
 // ---- the loop ----------------------------------------------------------------
 
+// recvfrom's (or a batched recv's) result r on connection c: its bytes
+// kept; FL_RD cleared once the socket is drained (a short read with no
+// hang-up seen, EAGAIN, the end); a failed connection closed.
+fn fw_rgot(c: u64, r: u64) -> u64 {
+    let fd1 = fw_cg(c, FC_FD);
+    let rd = fw_cg(c, FC_RD);
+    if fd1 == 0 || rd >= FW_IB {
+        return 0;
+    }
+    let room = FW_IB - rd;
+    if r == FW_EAGAIN {
+        fw_fclr(c, FL_RD);
+        return 0;
+    }
+    if sk_bad(r) || r > room {
+        fw_close(c);
+        return 0;
+    }
+    if r == 0 {
+        fw_fclr(c, FL_RD);
+        fw_fset(c, FL_EOF);
+        return 0;
+    }
+    fw_cs(c, FC_RD, rd + r);
+    if r < room && fw_has(c, FL_HUP) == 0 {
+        fw_fclr(c, FL_RD);
+    }
+    return 0;
+}
+
+// 1 when connection c's socket may have bytes its buffer has room for.
+@total fn fw_rwant(c: u64) -> u64 {
+    if fw_cg(c, FC_FD) != 0 && fw_has(c, FL_RD) == 1 && fw_cg(c, FC_RD) < FW_IB {
+        return 1;
+    }
+    return 0;
+}
+
 // Bytes on connection c read (once, or to its end after a hang-up).
 fn fw_read(c: u64) -> u64 {
     let b = fw_ibuf(c);
     let k = 0;
-    while k < 64 fuel 64 {
+    while k < 64 && fw_rwant(c) == 1 fuel 64 {
         k = k + 1;
         let fd1 = fw_cg(c, FC_FD);
         let rd = fw_cg(c, FC_RD);
-        if fd1 == 0 || rd >= FW_IB || fw_has(c, FL_RD) == 0 {
+        if fd1 == 0 || rd >= FW_IB {
             return 0;
         }
         let room = FW_IB - rd;
         let r = syscall6(45, fd1 - 1, mem_sl(b, FW_IB, rd, room), room, 64, 0, 0);
         fw_nsys = wadd(fw_nsys, 1);
-        if r == FW_EAGAIN {
-            fw_fclr(c, FL_RD);
-            return 0;
+        fw_rgot(c, r);
+    }
+    return 0;
+}
+
+// The queued batch's completions (store/uring.tl ur_sk_run) applied: recv
+// results (snd 0) as fw_read's, send results as fw_send's.
+fn fw_urun(snd: u64) -> u64 {
+    let k = ur_sk_run();
+    if k == 0 {
+        return 0;
+    }
+    fw_nsys = wadd(fw_nsys, 1);
+    let i = 0;
+    while i < k && i < 256 fuel 256 {
+        if snd == 0 {
+            fw_rgot(ur_sk_ud[i], ur_sk_res[i]);
+        } else {
+            fw_sgot(ur_sk_ud[i], ur_sk_res[i]);
         }
-        if sk_bad(r) || r > room {
+        i = i + 1;
+    }
+    return k;
+}
+
+// The first n active connections' reads in io_uring batches (fw_ur, two or
+// more to read): one recv each, as fw_read's first recvfrom, so fw_step
+// reads on (fw_read) only after a full buffer or a hang-up.
+fn fw_rbatch(n: u64) -> u64 {
+    if fw_ur == 0 {
+        return 0;
+    }
+    let m = 0;
+    let j = 0;
+    while j < n && j < FW_CN && m < 2 fuel FW_CN {
+        m = m + fw_rwant(fw_act[j]);
+        j = j + 1;
+    }
+    if m < 2 {
+        return 0;
+    }
+    j = 0;
+    while j < n && j < FW_CN fuel FW_CN {
+        let c = fw_act[j];
+        let fd1 = fw_cg(c, FC_FD);
+        let rd = fw_cg(c, FC_RD);
+        if fd1 != 0 && rd < FW_IB && fw_has(c, FL_RD) == 1 {
+            let room = FW_IB - rd;
+            ur_sk_push(UR_OP_RECV, fd1 - 1, mem_sl(fw_ibuf(c), FW_IB, rd, room), room, c);
+            if ur_sk_room() == 0 {
+                fw_urun(0);
+            }
+        }
+        j = j + 1;
+    }
+    fw_urun(0);
+    return 0;
+}
+
+// A batched send's result r on connection c, as fw_send's (wait 0); then
+// its tail once its requests are all answered.
+fn fw_sgot(c: u64, r: u64) -> u64 {
+    let oh = fw_cg(c, FC_OH);
+    let on = fw_cg(c, FC_ON);
+    if fw_cg(c, FC_FD) == 0 || oh >= on || on > FW_OB {
+        return 0;
+    }
+    if r != FW_EAGAIN {
+        if sk_bad(r) || r == 0 || r > on - oh {
             fw_close(c);
             return 0;
         }
-        if r == 0 {
-            fw_fclr(c, FL_RD);
-            fw_fset(c, FL_EOF);
-            return 0;
+        oh = oh + r;
+        if oh >= on {
+            oh = 0;
+            on = 0;
         }
-        fw_cs(c, FC_RD, rd + r);
-        if r < room && fw_has(c, FL_HUP) == 0 {
-            fw_fclr(c, FL_RD);
-            return 0;
-        }
+        fw_cs(c, FC_OH, oh);
+        fw_cs(c, FC_ON, on);
     }
+    if fw_cg(c, FC_QN) == 0 {
+        fw_tail(c);
+    }
+    return 0;
+}
+
+// The dirty connections' answer bytes in io_uring batches (fw_ur): one
+// send each, as fw_send(c, 0)'s first sendto.
+fn fw_sbatch() -> u64 {
+    let m = 0;
+    while m < fw_dn && m < FW_CN fuel FW_CN {
+        let c = fw_dirty[m];
+        fw_fclr(c, FL_DIRTY);
+        let fd1 = fw_cg(c, FC_FD);
+        let oh = fw_cg(c, FC_OH);
+        let on = fw_cg(c, FC_ON);
+        if fd1 != 0 && on > oh {
+            if on > FW_OB {
+                fw_close(c);
+            } else {
+                let m2 = on - oh;
+                ur_sk_push(UR_OP_SEND, fd1 - 1, mem_sl(fw_obuf(c), FW_OB, oh, m2), m2, c);
+                if ur_sk_room() == 0 {
+                    fw_urun(1);
+                }
+            }
+        }
+        m = m + 1;
+    }
+    fw_urun(1);
+    fw_dn = 0;
     return 0;
 }
 
@@ -1244,6 +1379,7 @@ fn fw_step(c: u64) -> u64 {
     }
     // step every active connection; those added meanwhile stay for the next loop
     let n0 = fw_actn;
+    fw_rbatch(n0);
     let w = 0;
     let j = 0;
     while j < n0 && j < FW_CN fuel FW_CN {
@@ -1292,6 +1428,9 @@ fn fw_step(c: u64) -> u64 {
         fw_go = 1;
     }
     // one send per connection that has answer bytes
+    if fw_ur == 1 && fw_dn >= 2 {
+        fw_sbatch();
+    }
     let m = 0;
     while m < fw_dn && m < FW_CN fuel FW_CN {
         let c2 = fw_dirty[m];
@@ -1335,6 +1474,9 @@ fn fw_child(armed: PdArmed) -> u64 {
     fw_cur = load64(h);
     fw_cons = fw_cur;
     fw_done = load64(h + 64);
+    if ur_env_zero(bufaddr(fw_k_ur), 12) == 0 && ur_on() == 1 {
+        fw_ur = 1;
+    }
     while 1 fuel 18446744073709551615 {
         fw_loop(h);
     }
