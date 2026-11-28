@@ -1065,7 +1065,7 @@ allocation), so a program without them compiles as before:
   declared policy for a full buffer (74): `full`, it is `@must`, so the
   caller has to handle the full answer (64); `fatal`, it calls exit or a
   function that never returns (one whose body exits, or traps by dividing
-  by a divisor that is always 0, as spf's `rt_fatal` does); `drop`, the insert is shed on purpose;
+  by a divisor that is always 0, as a trapping `rt_fatal` does); `drop`, the insert is shed on purpose;
   `trusted`, stores are not proven (counted; two: tl0c's block marks
   restored from saved copies and the safety checker's own violation count).
   `evict`, a ring: the function also drops the oldest record (stores
@@ -1109,14 +1109,14 @@ that makes a raw-memory file check is a few tiny `@trusted` accessors whose
 `sx_ef`/`sx_tf` entry fields, word.tl's `w_ld`/`w_st` limbs and `w_sg`/`w_ss`
 scratch cells, span.tl's `span_ld64`/`span_st64`/`span_ld8`/`span_st8`, the
 same contract as lib/mem.tl, whose `mem_sl` slices for every build; both halt
-through `rt_fatal`, so the pure SPF core may use them), `@range` on the table counters (`sx_n`, `sx_sn`, `sx_tn`,
+through `rt_fatal`), `@range` on the table counters (`sx_n`, `sx_sn`, `sx_tn`,
 `sx_htop`, `jr_n`), counted probe loops (`while p < N fuel N`, then
 `rt_fatal`) instead of `while 1`, and halting checks (`if i >= N {
 rt_fatal(code); return 0; }`) on states the tables never reach. So the
 account tables, the journal (`jr_push`, `jr_revert`), the lazy state
 hooks in tempo.tl, the access list, logs, trace frames, word
 division/shifts/exp and the blocktest and fork helpers check; consensus
-output is unchanged (blocktest smoke, SPF fixtures and a word.tl
+output is unchanged (blocktest smoke and a word.tl
 differential fuzz identical). rt.tl's `put` and `put_num` check (`flush`
 and `rt_retry` are `@total` over typed syscalls), so driver and report
 code that only prints checks too. The parsers exec calls check behind
@@ -1126,7 +1126,7 @@ node-table loads (`j_node` halts on a bad id), and `keccak256`. `w_divcore` chec
 first checked form, through w_sg/w_ss, ran 30% slower on 256-bit DIV). What still traps at run time
 is the interpreter (evm.tl, raw `cf_stk` stack access), json/rlp/keccak
 callees and the `rt_mmap`'d trace tables. `sx_sfind` and `sto_get`/`sto_set`
-stay unchecked: in the SPF build they recurse through `state_sload`.
+stay unchecked.
 
 Capacity counters (`@capacity`) are declared and proven in tlc itself (45
 counters: every parser, prover, checker, assembler and tl0c table, with
@@ -1663,9 +1663,9 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 47.0% of src-tl function lines.
+Ratchet: checked >= 56.4% of src-tl function lines.
 
-Ratchet: legacy files <= 452 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 397 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 47.0% when Validator Config V2's deactivateValidator became
 generated (164,791 of 350,494 function lines, 47.02%). Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
@@ -2901,9 +2901,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/rt.tl` | `rt_mmap` | mmap(2) of n bytes |
 | `src-tl/rt.tl` | `rt_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/rt.tl` | `rt_call2` | call into generated code: f is the entry of a JIT page the caller built and made executable |
-| `src-tl/spf/rt_core.tl` | `rt_fatal` | traps with code: it never returns |
-| `src-tl/spf/rt_core.tl` | `rt_mmap` | n fresh zeroed bytes from the bump arena; arena_alloc halts when the arena is full |
-| `src-tl/spf/rt_core.tl` | `rt_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/store/datadir.tl` | `dd_gse` | dd_gs maps dd_gs_cap entries of DD_GS_E bytes (dd_gs_alloc); i < dd_gs_cap is checked (halts otherwise) |
 | `src-tl/store/datadir.tl` | `dd_now_ms` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte dd_ts |
 | `src-tl/store/datadir.tl` | `dd_sys_read` | raw syscall: read(fd) of at most n bytes into the n-byte span p |
@@ -3200,13 +3197,9 @@ checked to compare a Fork with a Fork: a gate against a number or another
 kind is error 82. A block's hardfork ordinal is not a Fork (ordinal 0 is
 Genesis, Fork 0 is plain Ethereum): it becomes one only through the cast in
 `na_tempo`, where Genesis runs T0's rules; passing an ordinal where a Fork is
-expected is error 82 (`tests/tl0/enum_fork_*.tl`). The Zone EVM's hardfork is
-the enum `Hardfork` (`spf/zevm.tl`, Genesis..T14: `TempoHardfork::VARIANTS` of
-the tempo-chainspec under the zones pin, which is what SPFW v1's `0x200 + i`
-tags list; tempo v1.18.3 adds T15, which the node's `HF_N` = 20 covers), and
-`zv_tempo_of` maps it to a Fork by a match with no `_` arm, so a variant added
-for a zones bump is error 80 until it names its Fork, instead of the old
-ordinal cast whose search stopped at 18 (`tests/tl0/enum_hardfork_new.tl`). What the enum does not catch is a gate that
+expected is error 82 (`tests/tl0/enum_fork_*.tl`). A match on an enum with no `_` arm must name every variant, so a
+variant added later is error 80 until each such match handles it
+(`tests/tl0/enum_hardfork_new.tl`). What the enum does not catch is a gate that
 is missing; a lossy one it does. Genesis runs as Fork.T0 (the node and the
 Zone EVM set `gas_genesis` with it), so `T0` is declared `folded`: a
 comparison (== != < > <= >=) with a folded variant is error 89, since it
@@ -3232,7 +3225,7 @@ cast once where it is read (216 uses, 12 casts, 20 files); the journal's
 anchor records stay plain numbers beside it. A WebSocket subscription's kind
 is `SubKind` (`node/rpc_ws.tl`, Free for an unused slot; 20 uses, 9 casts).
 `crypto/ctx86.tl` and the safety report run the enum pass as `tl0c` does, so
-a program they scan may declare enums. The node and SPF suites, the RPC
+a program they scan may declare enums. The node suites, the RPC
 parity runs and `rpc_ws` (with its reorg) pass unchanged.
 
 #### Effect capabilities
@@ -8449,154 +8442,6 @@ Bench commands (box or devnet):
     sh scripts/mixnet/sink.sh 18600 3 &
     OFFLINE=1 RATE=0 bash scripts/mixnet/blast.sh http://127.0.0.1:18600 30
 
-## Zone SPF
-
-`src-tl/spf/` is the Tempo Zones stateless proof function
-(`zone_spf::prove_zone_batch` in tempoxyz/zones at d62366c5) in tempolang. It
-must agree with the Rust one on every fixture: the same `BatchOutput` or the
-same error.
-
-- **Core**: every file listed in `src-tl/spf/build.d/*.list`, a pure
-  `spf_run(in_addr, in_len, out_addr, out_cap) -> out_len`. It reads only the
-  input and writes only the output and memory the driver reserved
-  (`arena_alloc`, bump-only). No core file uses `syscall6`, `argv`, `argc`,
-  `mmap`, `mprotect`, `exit`, `read`, `write`, clocks or randomness
-  (`tests/spf/purity.sh`), and `call2` only through a generated-code entry
-  global no core file assigns (the shared crypto's `*_jit.tl` hooks, which
-  stay 0, so the tl0 path runs); there is no JIT (`pc_nojit.tl` replaces
-  `exec/pc_jit.tl`), disk store or JSON. `rt_core.tl` stands in for `rt.tl`
-  (`rt_fatal` traps). The core reuses `src-tl/exec/`, `src-tl/crypto/` and
-  `src-tl/store/` by listing their files.
-- **Driver** (`src-tl/spf/drivers/spf_main.tl`, the only impure file): reads
-  the witness from stdin, reserves memory, enters seccomp strict mode (only
-  read, write and exit stay allowed), calls `spf_run`, prints the result line.
-- **Oracle** (`oracle/spf/`, Rust, test tooling never linked into the core):
-  writes the fixtures from the Rust SPF.
-
-| Files | Part |
-|---|---|
-| `input.tl`, `rlp.tl`, `header.tl` | SPFW parsing; TempoHeader decode, encode and `hash_slow` |
-| `mpt.tl`, `zone_db.tl`, `tempo_db.tl` | the stateless sparse trie, the zone `WitnessDatabase` and the Tempo witness database |
-| `zevm*.tl`, `ztx.tl`, `zhandler.tl`, `zsystem.tl` | zone block execution on tl-exec's EVM |
-| `zpc_*.tl` | zone precompiles, including ECIES, AES-256-GCM and Chaum-Pedersen for encrypted deposits |
-| `spf.tl`, `assemble.tl`, `out.tl` | `prove_zone_batch`, the config, `TempoBlockAssembler`, the error vocabulary |
-
-Errors go through `spf_fail(code, inner, block_index)`; the first one wins, so
-an inner database error survives an outer map to `TransactionExecution` as in
-`map_block_execution_error`. Trie errors (codes 1..10) are `MptValidation`,
-witness database errors (256 and up) are `WitnessDatabase`. Reads revm never
-makes run soft (a failing read is absent), and bytecode missing from the pool is
-`MissingCode` only where revm loads code.
-
-### SPFW v1
-
-Integers are u64 little-endian; `bytes` is a u64 length then the bytes;
-`list<T>` is a u64 count then the items; `b32`/`b20` are raw; U256 values are
-b32 big-endian.
-
-    magic            "SPFW\0\0\0\x01"
-    config           bytes   (TLV, below)
-    public_inputs    parent_chain_id, zone_id, tempo_block_number,
-                     anchor_block_number, anchor_block_hash b32,
-                     expected_withdrawal_batch_index
-    parent_header    bytes   (canonical TempoHeader RLP)
-    zone_blocks      list<block>
-      block:         number, parent_hash b32, timestamp, timestamp_millis_part,
-                     beneficiary b20, import_kind (0 Full, 1 CheckpointOnly),
-                     Full:           header_rlp, deposits, decryptions, enabled_tokens
-                                     (bytes; each abi.encode(T[]) of the zone contracts' types)
-                     CheckpointOnly: headers_rlp list<bytes>
-                     has_finalize (0/1), finalize_count b32 (0 without finalize),
-                     encrypted_senders list<bytes>, transactions list<bytes> (EIP-2718)
-    zone_state_witness   node_pool list<bytes>, bytecodes list<bytes>
-    tempo_state_witness  initial_tempo_header_rlp bytes, node_pool list<bytes>
-    tempo_ancestry_headers list<bytes>
-
-`err MalformedInput` covers what the Rust types cannot hold: a zone id above
-u32, a parent header that is not exact TempoHeader RLP, ABI lists that are not a
-valid `abi.encode(T[])`, `import_kind` or `has_finalize` outside 0/1, counts
-past the input and trailing bytes.
-
-The config is a TLV body, `(tag u64, value bytes)` to its end. The oracle
-writes every tag once, in ascending order, from the `SpfConfig` it passes to
-`prove_zone_batch`; an unknown, duplicate, missing or wrong-length tag is
-`MalformedInput`. The config is trusted, so the core uses ZONE_ID and PORTAL
-as given.
-
-| Tag | Value |
-|---|---|
-| `0x01` CHAIN_ID | u64; checked against `zone_chain_id(parent_chain_id, zone_id)` |
-| `0x02` ZONE_ID | u64 (fits u32) |
-| `0x03` PORTAL | b20: `5ad0`, 10 zero bytes, then the zone id as u64 big-endian |
-| `0x04` EPOCH_LENGTH | u64, the effective value (never 0) |
-| `0x05` DEPOSIT_CONTRACT | b20, the effective EIP-6110 deposit contract |
-| `0x100 + i` | fork condition of `EthereumHardfork::VARIANTS[i]`, i = 0..=25 (Frontier .. Bogota) |
-| `0x200 + i` | fork condition of `TempoHardfork::VARIANTS[i]`, i = 0..=18 (Genesis .. T14) |
-| `0x300`..`0x302` | blob params for Cancun, Prague, Osaka |
-| `0x303` | scheduled blob params: count, then (timestamp, blob params) ascending |
-
-A fork condition is `kind u64` then: 0 Never, nothing; 1 Block, block; 2
-Timestamp, timestamp; 3 TTD, activation block, fork-block-present (0/1), fork
-block, total difficulty b32. Only kind 2 is ever active by timestamp; kinds 1 and
-3 are active by block. The Tempo hardfork at `t` is the last variant active at
-`t`, else Genesis. Blob params are 64 bytes: target count, max count,
-update fraction u128, min blob fee u128, max blobs per tx, blob base cost; the
-params at `t` are the last scheduled entry at or before `t`, else Osaka,
-Prague or Cancun by activation. Base fee params, gas limits and the genesis hash
-are not in the config: the zone base fee is always 0, the block gas limit is the
-parent header's, and `prove_zone_batch` reads no genesis.
-
-### Output and fixtures
-
-    ok <next_zone_height> <prevBlockHash> <nextBlockHash> <prevProcessedHash> <nextProcessedHash> <prevDepositNumber> <nextDepositNumber> <prevProcessedTokenCount> <nextProcessedTokenCount> <withdrawal_queue_hash> <withdrawal_batch_index>
-    err <Variant>[ <InnerVariant>][ block_index=<n>]
-
-Numbers are decimal, hashes `0x` and 64 lowercase hex digits. `<Variant>` is
-the `zone_spf::Error` variant; `<InnerVariant>` appears for `MptValidation`,
-`WitnessDatabase` and `ZoneChainId` (one level: `WitnessDatabase Mpt`), and
-`block_index=` exactly for variants with that field.
-
-Fixtures are `<name>.spfw` and a one-line `<name>.expected`, committed as
-`tests/spf/fixtures.tar.xz`:
-
-- `unit_*`: zone-spf's unit test witnesses, plus SPF-level versions of the
-  tests of its internal validators.
-- `node_*`: the three batches of the zones node's SPF test, at fixed timestamps.
-- `scenario_*`: valid batches from the zone dev genesis over a fabricated Tempo
-  chain with real state tries: TIP-20 transfers in every transaction type, AA
-  with secp256k1, P-256 and WebAuthn, access keys and call scopes, 2D nonces, a
-  fee payer, encrypted deposits and bounce-backs, token enablement,
-  withdrawals, TIP-403 policies, contract calls, checkpoint-only imports,
-  ancestry anchoring, T12 parents and forks activating mid-batch. T1-era
-  fixtures come from a child process (the reference caches its gas table once).
-- `mut_*`: corruptions aimed at each reachable error variant, and single trie
-  node or bytecode drops (the first fixture per distinct line).
-- `malformed_*`: encodings the Rust types cannot represent.
-
-`tests/spf/run.sh [GLOB]` builds the core with the seed (`tests/spf/files.sh`
-lists it; `--rt` swaps in `rt.tl` for test drivers that print), runs the purity
-check and the assembler unit tests, then every fixture, and prints
-`spf: N/M fixtures pass`. `tests/spf/privacy/run.sh` checks the privacy crypto
-against FIPS-197, GCM and zones vectors, and `src-tl/spf/drivers/trie_test.sh`
-checks the trie and header code against zones' `StatelessSparseTrie`.
-`tests/spf/drivers.sh` builds the lane drivers in `src-tl/spf/drivers` and runs
-the self-contained ones, among them `zevm_t_overlay.tl`: a TIP-403 registry
-slot whose anchor comes from TempoState's slot 1, loaded inside the registry
-slot's own load, must still read the registry's account and slot on L1 (that
-load reuses tempo.tl's scratch key, so `zx_overlay_read` keeps a copy). CI runs
-all four as `scripts/test.sh`'s `spf` group.
-
-To regenerate every fixture (deterministic: two runs give identical bytes):
-
-    cd oracle/spf && cargo run -j3 -- ../../tests/spf/fixtures && ../../tests/spf/pack-fixtures.sh
-
-A second argument limits the run to one category. `oracle/spf/Cargo.lock` is
-zones' lock at the pinned commit, so every tempo, reth, alloy and revm version
-matches. `scenarios_zpc/spf_post` is an oracle-only copy of `zone_spf` that
-also returns per-block bundle states, for chained batches. Not ported, since the
-SPF cannot reach them: the TIP-403 registry's EVM dispatch and the EIP-8037
-state-gas reservoir.
-
 ## Verification
 
 - **Checker**: proof obligations per operation, alias case and path, plus
@@ -9138,13 +8983,6 @@ every program has a build list:
   `50-evm` (`evm.tl`, `tx.tl`), `60-tempo` (Tempo semantics,
   `node_adapter.tl`), `65-init` (`init.tl`: every one-time allocation, at
   startup), `70-json` (`json.tl`, `statetest.tl`).
-- **SPF core**: `src-tl/spf/build.d/NN-name.list` the same way, through
-  `tests/spf/files.sh` (Zone SPF below); every file listed there is core and
-  must pass `tests/spf/purity.sh`: `00-rt` (`rt_core.tl`, `out.tl`),
-  `10-crypto`, `20-input` (SPFW input, RLP, headers, the zone and Tempo
-  witness databases), `30-exec` (tl-exec, `pc_nojit.tl` in place of
-  `pc_jit.tl`), `40-zpc` (zone precompiles and privacy crypto), `50-zevm`,
-  `90-spf` (`assemble.tl`, `spf.tl`).
 - **Test drivers**: `src-tl/tests/NAME.files`, paths relative to `src-tl/`,
   printed by `scripts/list.sh`. The word `@exec` stands for tl-exec's whole
   list, so the exec tests name only their drivers and follow `build.d`;
@@ -9402,7 +9240,7 @@ the same file at the oracle's pin): total_supply + amount is checked first
 (an overflow is Panic(0x11), UnderOverflow), then a new supply above
 supply_cap is SupplyCapExceeded, so a mint landing exactly on the cap
 succeeds; a balance overflow in `increment_balance` is SupplyCapExceeded.
-examples/tip20.tl, node/pc_tip20.tl and spf/zpc_tip20.tl check in that
+examples/tip20.tl and node/pc_tip20.tl check in that
 order. tip20-T15-9 (`oracle_live examples/tip20.tl tl-ref 15 9 985 1
 TRACE`, 862 ops, 26/26) is recorded with the overflowing draw; its mutant
 mint-no-overflow (the overflow check deleted) diverges on 1 op, and

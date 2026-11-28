@@ -1,3 +1,0 @@
-# The batch flow and block assembly (owner: driver+assembly lane).
-src-tl/spf/assemble.tl
-src-tl/spf/spf.tl

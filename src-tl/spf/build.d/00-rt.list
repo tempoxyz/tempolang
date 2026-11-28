@@ -1,6 +1,0 @@
-# SPF core, part 0 (owner: driver+assembly lane): the pure runtime hooks and the error
-# vocabulary every later file may use.
-src-tl/spf/rt_core.tl
-src-tl/spf/out.tl
-src-tl/exec/span.tl
-src-tl/lib/mem.tl

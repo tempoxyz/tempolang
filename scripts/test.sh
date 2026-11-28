@@ -21,7 +21,7 @@
 #              lang2, drivers (src-tl/tests), evm, oracle, node (tests/node
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the v1 and v2 disk nodes against full),
-#              val_full (and par), sync_bench, fin_follow, spf; tlnet, bloat and rpconly run only when named
+#              val_full (and par), sync_bench, fin_follow; tlnet, bloat and rpconly run only when named
 #              (their validators run for minutes; tlnet also runs rpconly,
 #              and CI gives them their own job)
 #   SHARD=i/n  only the i-th of n slices of src-tl/tests, of the oracle's
@@ -669,18 +669,6 @@ fi
 if [ -f tests/crypto/run.sh ] && grp core && want crypto; then
   if sh tests/crypto/run.sh "$ROOT/tests/crypto/tlc.sh" > "$T/crypto.log" 2>&1; then ok "crypto"; else bad crypto "$(grep -E 'FAIL|error|rejected|stale' "$T/crypto.log" | head -n 3 | tr '\n' ' ')"; fi
   took crypto
-fi
-
-# The Zone SPF (src-tl/spf): the core's build, purity check, unit checks and
-# fixtures (tests/spf/run.sh), the privacy crypto vectors, the trie/header
-# vectors and input fixtures, and every lane driver (tests/spf/drivers.sh).
-if [ -f tests/spf/run.sh ] && grp spf && want spf; then
-  mkdir -p "$T/spf"
-  if TLC="$ROOT/tests/spf/tlc.sh" OUT="$T/spf" JOBS="$BUILD_JOBS" bash tests/spf/run.sh > "$T/spf.log" 2>&1; then ok "spf ($(grep -o '[0-9]*/[0-9]* fixtures' "$T/spf.log"))"; else bad spf "$(grep -E 'FAIL|error|spf:' "$T/spf.log" | head -n 5 | tr '\n' ' ')"; fi
-  if sh tests/spf/privacy/run.sh "$ROOT/tests/crypto/tlc.sh" > "$T/spf_privacy.log" 2>&1; then ok "spf/privacy"; else bad spf/privacy "$(tail -n 3 "$T/spf_privacy.log" | tr '\n' ' ')"; fi
-  if FX="$T/spf/fixtures" bash src-tl/spf/drivers/trie_test.sh > "$T/spf_trie.log" 2>&1; then ok "spf/trie ($(grep '^input fixtures' "$T/spf_trie.log"))"; else bad spf/trie "$(tail -n 3 "$T/spf_trie.log" | tr '\n' ' ')"; fi
-  if OUT="$T/spf_drivers" bash tests/spf/drivers.sh > "$T/spf_drivers.log" 2>&1; then ok "spf/drivers ($(grep -c '^PASS' "$T/spf_drivers.log") built)"; else bad spf/drivers "$(grep '^FAIL' "$T/spf_drivers.log" | head -n 3 | tr '\n' ' ')"; fi
-  took spf
 fi
 
 # The full-state validator offline (tests/node/val_full/run.sh): usage exit,

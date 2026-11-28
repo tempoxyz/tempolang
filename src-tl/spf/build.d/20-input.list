@@ -1,9 +1,0 @@
-# SPFW input, RLP, headers, zone/tempo witness databases (owner: input+trie+headers lane),
-# after the shared strict RLP decoder.
-src-tl/rlp.tl
-src-tl/spf/rlp.tl
-src-tl/spf/header.tl
-src-tl/spf/input.tl
-src-tl/spf/mpt.tl
-src-tl/spf/zone_db.tl
-src-tl/spf/tempo_db.tl

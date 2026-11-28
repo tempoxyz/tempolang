@@ -411,7 +411,7 @@ Call chain from `state_root` (st_pmode=1):
 - `store` runs `tests/store/run.sh` (`:646`).
 - `disk` runs `state_disk/run.sh 2 200` and `state_disk2/run.sh 2 300` (`:780-782`); needs python3.
 - `val_full` runs val_full, par (`:681-690`), build_bench (`:697`) and synth (`:711`).
-- `sync_bench fin_follow spf`; `tlnet bloat rpconly` only when named. bugrev runs always.
+- `sync_bench fin_follow`; `tlnet bloat rpconly` only when named. bugrev runs always.
 
 ---
 ## (C) Must-not-regress paths and the bar for a new mode
