@@ -12,101 +12,118 @@
 @slots(fe, 16) const D_OUT = 6144;
 @slots(fe, 96) const D_TMP = 7168;
 
-var pos: u64;
-var ntok: u64;
+const D_TOK = 65536;   // bytes of one "#hex" token
+
+@range(MAX_SRC) var pos: u64;
+@range(1024) var ntok: u64;
 var n_pass: u64;
 var n_fail: u64;
-var bt_addr: [u64; 16];
-var bt_len: [u64; 16];
-var nbt: u64;
-var d_bytes: u64;
-var d_bpos: u64;
-var d_xout: u64;
+// "#hex" byte-string tokens of the current line: token i's bt_len[i] bytes
+// at d_byt[D_TOK * i..]
+var d_byt: [u8; 1048576];
+@range(65536) var bt_len: [u64; 16];
+@range(16) var nbt: u64;
+var d_xo: [u8; 8192];
 
-// Parse the line at pos into raw slots D_RAW.. and Montgomery D_IN..;
-// returns the op (first token) or 0 at end of input.
+// Parse the next line holding an op into raw slots D_RAW.. and Montgomery
+// D_IN.. (and its "#hex" tokens into d_byt); returns the op (first token)
+// or 0 at end of input.
 fn read_line() -> u64 {
     ntok = 0;
     nbt = 0;
-    d_bpos = d_bytes;
     let op = 0;
     let first = 1;
-    while pos < len fuel MAX_SRC {
-        let c = src[pos];
-        if c == 35 && first == 1 {
-            while pos < len && src[pos] != 10 fuel MAX_SRC {
-                pos = pos + 1;
-            }
-            continue;
-        }
+    let p = pos;
+    let lm = 0;
+    if len > 0 {
+        lm = len - 1;
+    }
+    let it = 0;
+    while it < MAX_SRC && p < len fuel MAX_SRC {
+        it = it + 1;
+        let c = src[p];
         if c == 10 {
-            pos = pos + 1;
+            p = p + 1;
             if first == 0 {
+                pos = p;
                 return op;
             }
-            continue;
-        }
-        if c == 32 {
-            pos = pos + 1;
-            continue;
-        }
-        if c == 35 && first == 0 {
-            pos = pos + 1;
-            bt_addr[nbt] = d_bpos;
-            let nb = 0;
-            while pos + 1 < len && hexval(src[pos]) < 16 fuel MAX_SRC {
-                store8(d_bpos, hexval(src[pos]) * 16 + hexval(src[pos + 1]));
-                d_bpos = d_bpos + 1;
-                nb = nb + 1;
-                pos = pos + 2;
+        } else if c == 32 {
+            p = p + 1;
+        } else if c == 35 && first == 1 {
+            while p < len && src[p] != 10 fuel MAX_SRC {
+                p = p + 1;
             }
-            bt_len[nbt] = nb;
-            nbt = nbt + 1;
-            continue;
-        }
-        if first == 1 {
+        } else if c == 35 {
+            p = p + 1;
+            let k = nbt;
+            if k >= 16 {
+                exit(5);
+            }
+            let nb = 0;
+            while p < lm && nb < D_TOK && hexval(src[p]) < 16 fuel D_TOK {
+                d_byt[D_TOK * k + nb] = (hexval(src[p]) * 16 + hexval(src[p + 1])) & 255;
+                nb = nb + 1;
+                p = p + 2;
+            }
+            bt_len[k] = nb;
+            nbt = k + 1;
+        } else if first == 1 {
             op = 0;
             let k = 0;
-            while k < 32 && pos < len && hexval(src[pos]) < 16 fuel 32 {
-                op = op * 16 + hexval(src[pos]);
-                pos = pos + 1;
+            while k < 32 && p < len && hexval(src[p]) < 16 fuel 32 {
+                op = wadd(wmul(op, 16), hexval(src[p]));
+                p = p + 1;
                 k = k + 1;
             }
             first = 0;
-            continue;
+        } else {
+            let t = ntok;
+            if t >= 1024 {
+                exit(5);
+            }
+            let sl = D_RAW + t;
+            fp_zero_raw(sl);
+            let k = 0;
+            while k < 200 && p < len && hexval(src[p]) < 16 fuel 200 {
+                fp_push_hex(sl, hexval(src[p]));
+                p = p + 1;
+                k = k + 1;
+            }
+            ct_fp_to_mont(D_IN + t, sl);
+            ntok = t + 1;
         }
-        let s = D_RAW + ntok;
-        fp_zero_raw(s);
-        let k = 0;
-        while k < 200 && pos < len && hexval(src[pos]) < 16 fuel 200 {
-            fp_push_hex(s, hexval(src[pos]));
-            pos = pos + 1;
-            k = k + 1;
-        }
-        ct_fp_to_mont(D_IN + ntok, s);
-        ntok = ntok + 1;
     }
+    pos = p;
     if first == 0 {
         return op;
     }
     return 0;
 }
 
+// Byte token i's room (its bytes are the first bt_len[i]).
+@span(return, 65536) @pre(i < 16)
+fn bt_at(i: u64) -> u64 {
+    return bufaddr(d_byt) + D_TOK * i;
+}
+
 // Compare n Fp slots at D_OUT with the expected at D_IN + off.
+@pre(off <= 1024 && n <= 16)
 fn check_out(off: u64, n: u64) -> u64 {
     let ok = 1;
     let i = 0;
-    while i < n fuel 64 {
+    while i < n fuel 16 {
         ok = ok & ct_fp_eq(D_OUT + i, D_IN + off + i);
         i = i + 1;
     }
     return ok;
 }
 
+@pre(off <= 1024 && n <= 16)
 fn check_raw(off: u64, n: u64) -> u64 {
     let ok = 1;
     let i = 0;
-    while i < n fuel 64 {
+    while i < n fuel 16 {
         ok = ok & ct_fp_eq(D_OUT + i, D_RAW + off + i);
         i = i + 1;
     }
@@ -140,21 +157,19 @@ fn bls_test_drv_main() -> u64 {
     curve_init();
     pairing_init();
     h2c_init();
-    d_bytes = arena_alloc(1048576);
-    d_xout = arena_alloc(8192);
     read_all();
     pos = 0;
     let line = 0;
-    while 1 fuel 1048576 {
+    while line < 1048576 fuel 1048576 {
         let op = read_line();
         if op == 0 {
             break;
         }
         line = line + 1;
         if run_op(op) == 1 {
-            n_pass = n_pass + 1;
+            n_pass = wadd(n_pass, 1);
         } else {
-            n_fail = n_fail + 1;
+            n_fail = wadd(n_fail, 1);
             put('f'); put('a'); put('i'); put('l'); put(' ');
             put_num(line); put(' '); put_num(op); put(10);
         }
@@ -168,10 +183,12 @@ fn bls_test_drv_main() -> u64 {
     return n_fail != 0;
 }
 
+@pre(i < 1024)
 fn rawv(i: u64) -> u64 {
     return fe[(D_RAW + i) * NL];
 }
 
+@pre(i <= 1024 && n <= 16 && infi < 1024)
 fn same_out(i: u64, n: u64, inf: u64, infi: u64) -> u64 {
     let ok = check_out(i, n);
     if inf != rawv(infi) {
@@ -310,60 +327,18 @@ fn run_op3(op: u64) -> u64 {
     if op >= 80 {
         return run_op4(op);
     }
-    if op >= 64 {
-        return run_bench(op);
-    }
     return 0;
-}
-
-// Bench ops: op 0x40 n a b: n Fp muls; 0x41 n P Q: n pairings;
-// 0x42 n sig pk H: n MinSig verifies; 0x43 n P k: n G1 ct scalar mults;
-// 0x44 n #msg: n hash_to_G1; 0x45 n sig pk #msg: n message-level MinSig
-// verifies (hash included); 0x46 n a: n Fp squarings; 0x47 / 0x48 / 0x49
-// / 0x4a n a..: n Fp12 products, cyclotomic squarings, sparse line
-// products, Fp2 products (bls5 microbenches, accumulating into the temp);
-// 0x4b n sig pk H: n cold-key MinSig verifies (the key's line cache is
-// emptied before each, so every verify decompresses, subgroup-checks and
-// precomputes the key's lines).
-fn run_bench(op: u64) -> u64 {
-    let a = D_IN;
-    let t = D_TMP;
-    let r = D_RAW;
-    let n = rawv(0);
-    let i = 0;
-    while i < n fuel 100000000 {
-        if op == 64 { ct_fp_mul(t, a + 1, a + 2); }
-        if op == 65 { pairing(t, a + 1, a + 3); }
-        if op == 66 { minsig_verify(r + 1, r + 2, a + 4); }
-        if op == 67 { ct_g1_from_affine(t, a + 1); ct_g1_mul(t, t, r + 3); }
-        if op == 68 { hash_to_g1(t, bt_addr[0], bt_len[0], h2c_dstpop, 43); }
-        if op == 69 { minsig_verify_msg(r + 1, r + 2, bt_addr[0], bt_len[0]); }
-        if op == 70 { ct_fp_sqr(t, a + 1); }
-        if op == 71 { ct_fp12_mul(t, t, a + 1); }
-        if op == 72 { bp_cyc_sqr(t, t); }
-        if op == 73 { bp_fp12_mul_line(t, a + 1); }
-        if op == 74 { ct_fp2_mul(t, t, a + 1); }
-        if op == 75 {
-            let c = 0;
-            while c < BL_NCACHE fuel 8 {
-                bl_cvalid[c] = 0;
-                c = c + 1;
-            }
-            minsig_verify(r + 1, r + 2, a + 4);
-        }
-        i = i + 1;
-    }
-    return 1;
 }
 
 // ---- hash_to_G1, message-level MinSig, Fr and threshold ops ----
 // Byte-string tokens are written "#hex" ("#" alone is empty); they are
-// stored at arena addresses bt_addr[i] and do not take a slot.
+// stored in d_byt (bt_at) and do not take a slot.
 
+@span(a, n, b, n)
 fn bytes_eq(a: u64, b: u64, n: u64) -> u64 {
     let x = 0;
     let i = 0;
-    while i < n fuel 1048576 {
+    while i < n && i < 1048576 fuel 1048576 {
         x = x | (load8(a + i) ^ load8(b + i));
         i = i + 1;
     }
@@ -381,20 +356,31 @@ fn run_op4(op: u64) -> u64 {
     let o = D_OUT;
     let t = D_TMP;
     let r = D_RAW;
+    let l0 = bt_len[0];
+    let l1 = bt_len[1];
     if op == 80 {
         let n = rawv(0);
-        expand_message_xmd(bt_addr[0], bt_len[0], bt_addr[1], bt_len[1], n, d_xout);
+        if n > 8160 || l1 > 255 {
+            return 0;
+        }
+        expand_message_xmd(bt_at(0), l0, bt_at(1), l1, n, bufaddr(d_xo));
         if bt_len[2] != n {
             return 0;
         }
-        return bytes_eq(d_xout, bt_addr[2], n);
+        return bytes_eq(bufaddr(d_xo), bt_at(2), n);
     }
     if op == 81 {
-        hash_to_field_g1(o, bt_addr[0], bt_len[0], bt_addr[1], bt_len[1]);
+        if l1 > 255 {
+            return 0;
+        }
+        hash_to_field_g1(o, bt_at(0), l0, bt_at(1), l1);
         return check_out(0, 2);
     }
     if op == 82 {
-        hash_to_g1(o, bt_addr[0], bt_len[0], bt_addr[1], bt_len[1]);
+        if l1 > 255 {
+            return 0;
+        }
+        hash_to_g1(o, bt_at(0), l0, bt_at(1), l1);
         return check_out(0, 2);
     }
     if op == 83 {
@@ -402,10 +388,10 @@ fn run_op4(op: u64) -> u64 {
         return check_out(1, 2);
     }
     if op == 84 {
-        return minsig_verify_msg(r, r + 1, bt_addr[0], bt_len[0]) == rawv(3);
+        return minsig_verify_msg(r, r + 1, bt_at(0), l0) == rawv(3);
     }
     if op == 85 {
-        return minsig_verify_ns(r, r + 1, bt_addr[0], bt_len[0], bt_addr[1], bt_len[1]) == rawv(3);
+        return minsig_verify_ns(r, r + 1, bt_at(0), l0, bt_at(1), l1) == rawv(3);
     }
     if op == 86 {
         // raw a, b, a*b, a+b, a-b, 1/a (all mod r)
@@ -466,6 +452,9 @@ fn run_op4(op: u64) -> u64 {
     if op == 87 {
         // n, n participant indices, n compressed partials, expected, ok
         let n = rawv(0);
+        if n > 256 {
+            return 0;
+        }
         let i = 0;
         while i < n fuel 256 {
             th_idx[i] = rawv(1 + i);
@@ -535,7 +524,7 @@ fn jd_fill(s: u64, kmax: u64) -> u64 {
             fe[o + i] = 0;
             i = i + 1;
         }
-        fe[o] = e - 1;
+        fe[o] = e >> 1;   // e - 1
         k = 0;
     }
     while k > 0 fuel 8 {
@@ -571,8 +560,9 @@ fn jd_nin(kind: u64) -> u64 {
 @slots(fe, d)
 fn jd_op(kind: u64, d: u64, alias: u64) -> u64 {
     if alias == 1 || kind == 12 {
+        let m = jd_nin(kind);
         let i = 0;
-        while i < jd_nin(kind) fuel 12 {
+        while i < m && i < 12 fuel 12 {
             ct_fp_copy(d + i, JD_IN + i);
             i = i + 1;
         }
@@ -633,7 +623,10 @@ fn jd_run(kind: u64, d: u64, a: u64) -> u64 {
     if kind == 26 || kind == 27 {
         // the cofactor chains on the Jacobian point at JD_IN (never
         // aliased), the counter in limb 0 of the slot after the point
-        let lvl = kind - 25;
+        let lvl = 1;
+        if kind == 27 {
+            lvl = 2;
+        }
         ct_fp_copy(d + 3 * lvl, S_ZERO);
         h2c_mul_jac(lvl, d, JD_IN);
     }
@@ -677,7 +670,7 @@ fn jitdiff(seed: u64, count: u64) -> u64 {
     let kind = 0;
     while kind < JD_NK fuel 64 {
         let n = 0;
-        while n < count fuel 1000000 {
+        while n < count && n < 1000000 fuel 1000000 {
             let i = 0;
             while i < 24 fuel 24 {
                 jd_fill(JD_IN + i, jd_kmax(kind, i));
@@ -701,15 +694,15 @@ fn jitdiff(seed: u64, count: u64) -> u64 {
             jd_op(kind, JD_Y, alias);
             bj_on = 1;
             let m = jd_nout(kind) * NL;
+            let diff = 0;
             i = 0;
-            while i < m fuel 128 {
-                if fe[JD_X * NL + i] != fe[JD_Y * NL + i] {
-                    bad = bad + 1;
+            while i < m && i < 128 fuel 128 {
+                if diff == 0 && fe[JD_X * NL + i] != fe[JD_Y * NL + i] {
+                    bad = wadd(bad, 1);
                     put('j'); put('i'); put('t'); put(' '); put_num(kind); put(' '); put_num(n); put(10);
-                    i = m;
-                } else {
-                    i = i + 1;
+                    diff = 1;
                 }
+                i = i + 1;
             }
             n = n + 1;
         }
@@ -816,15 +809,15 @@ fn jd_inv(seed: u64, count: u64) -> u64 {
     // 0, 1, p - 1, (p - 1) / 2, (p + 1) / 2
     fp_zero_raw(JD_IN);
     ok = ok & jdi_one(n);
-    n = n + 1;
+    n = wadd(n, 1);
     jdi_pow2(JD_IN, 0);
     ok = ok & jdi_one(n);
-    n = n + 1;
+    n = wadd(n, 1);
     jdi_p(JD_IN + 3);
     jdi_pow2(JD_IN + 4, 0);
     jdi_sub(JD_IN, JD_IN + 3, JD_IN + 4);
     ok = ok & jdi_one(n);
-    n = n + 1;
+    n = wadd(n, 1);
     jdi_p(JD_IN + 3);
     let i = 0;
     while i < 6 fuel 6 {
@@ -836,38 +829,38 @@ fn jd_inv(seed: u64, count: u64) -> u64 {
         i = i + 1;
     }
     ok = ok & jdi_one(n);
-    n = n + 1;
+    n = wadd(n, 1);
     jdi_pow2(JD_IN + 4, 0);
     jdi_add(JD_IN, JD_IN, JD_IN + 4);
     ok = ok & jdi_one(n);
-    n = n + 1;
+    n = wadd(n, 1);
     // 2^k, p - 2^k, p - 2^k - 1, 2^k - 1
     let k = 1;
     while k < 381 fuel 380 {
         jdi_pow2(JD_IN, k);
         ok = ok & jdi_one(n);
-        n = n + 1;
+        n = wadd(n, 1);
         jdi_p(JD_IN + 3);
         jdi_pow2(JD_IN + 4, k);
         jdi_sub(JD_IN, JD_IN + 3, JD_IN + 4);
         ok = ok & jdi_one(n);
-        n = n + 1;
+        n = wadd(n, 1);
         jdi_pow2(JD_IN + 4, 0);
         jdi_sub(JD_IN, JD_IN, JD_IN + 4);
         ok = ok & jdi_one(n);
-        n = n + 1;
+        n = wadd(n, 1);
         jdi_pow2(JD_IN + 3, k);
         jdi_sub(JD_IN, JD_IN + 3, JD_IN + 4);
         ok = ok & jdi_one(n);
-        n = n + 1;
+        n = wadd(n, 1);
         k = k + 1;
     }
     // random elements below p
     let c = 0;
-    while c < count fuel 1000000 {
+    while c < count && c < 1000000 fuel 1000000 {
         jd_fill(JD_IN, 0);
         ok = ok & jdi_one(n);
-        n = n + 1;
+        n = wadd(n, 1);
         c = c + 1;
     }
     return ok;
@@ -911,7 +904,7 @@ fn clear_check(seed: u64, count: u64) -> u64 {
     while pass < 2 fuel 2 {
         bj_on = jit * (1 - pass);
         let n = 0;
-        while n < count fuel 4096 {
+        while n < count && n < 4096 fuel 4096 {
             jd_fill(u, 0);
             jd_fill(u + 1, 0);
             h2c_q(q, u);
@@ -1003,11 +996,15 @@ fn sd_same(g: u64, a: u64, b: u64) -> u64 {
 fn smdiff(seed: u64, count: u64) -> u64 {
     jd_seed = seed;
     let bad = 0;
-    // a G1 point: hash_to_G1 of the seed's bytes
-    store64(d_xout, seed);
-    hash_to_g1(SD_P + 12, d_xout, 8, h2c_dstpop, 43);
+    // a G1 point: hash_to_G1 of the seed's bytes (little endian)
+    let i = 0;
+    while i < 8 fuel 8 {
+        d_xo[i] = (seed >> (8 * i)) & 255;
+        i = i + 1;
+    }
+    hash_to_g1(SD_P + 12, bufaddr(d_xo), 8, bufaddr(bls_dst_pop), 43);
     let n = 0;
-    while n < count fuel 100000 {
+    while n < count && n < 100000 fuel 100000 {
         sd_rand_k(SD_M);
         ct_g1_from_affine(SD_P, SD_P + 12);
         sd_g1_ref(SD_P, SD_P, SD_M);
@@ -1015,7 +1012,7 @@ fn smdiff(seed: u64, count: u64) -> u64 {
         ct_g1_mul(SD_T + 20, SD_P, SD_K);
         sd_g1_ref(SD_T, SD_P, SD_K);
         if sd_same(1, SD_T, SD_T + 20) == 0 {
-            bad = bad + 1;
+            bad = wadd(bad, 1);
             put('s'); put('m'); put(' '); put('1'); put(' '); put_num(n); put(10);
         }
         ct_g2_from_affine(SD_P, S_G2GEN);
@@ -1024,11 +1021,10 @@ fn smdiff(seed: u64, count: u64) -> u64 {
         ct_g2_mul(SD_T + 20, SD_P, SD_K);
         sd_g2_ref(SD_T, SD_P, SD_K);
         if sd_same(2, SD_T, SD_T + 20) == 0 {
-            bad = bad + 1;
+            bad = wadd(bad, 1);
             put('s'); put('m'); put(' '); put('2'); put(' '); put_num(n); put(10);
         }
         n = n + 1;
     }
     return bad == 0;
 }
-@legacy;
