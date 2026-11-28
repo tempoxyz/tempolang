@@ -1,7 +1,8 @@
 // node/rpc_proof.tl's seam (pf_*) over the full state (node/state_full.tl
 // on store/state.tl): the account trie (st_atrie) and each account's storage
 // trie (its record's ST_A_SNODE) are mpt_mem.tl tries that state_root keeps
-// in step with the tables, so a proof is the encoding of every node on the
+// in step with the tables (with r3's roots, TL_FULL_R3=1, sr3_mm_cur brings
+// them up to the root: store/state_r3.tl), so a proof is the encoding of every node on the
 // key's path, read off the tries as they stand at the head. Every account
 // and slot is known: nothing answers unavailable. An older block's proofs
 // come from the same tries with the state positioned at that block
@@ -18,6 +19,8 @@ fn pf_ready() -> u64 {
     if state_root(bufaddr(pf_h)) != IF_OK {
         return 1;
     }
+    // r3's roots (store/state_r3.tl): the tries brought up to this root
+    sr3_mm_cur();
     st_cp32(bufaddr(pf_head_root), bufaddr(pf_h));
     return 0;
 }
@@ -33,6 +36,7 @@ fn pf_ready() -> u64 {
         pf_home();
         return 1;
     }
+    sr3_mm_cur();
     return 0;
 }
 

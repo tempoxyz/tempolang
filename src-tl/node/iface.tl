@@ -87,6 +87,7 @@ var if_rtail: u64;
 // reads' and first write's offsets), exec_par_fidx(index, its bytes) hands
 // it to the committer with exec_par_fast(1); exec_par_trust(rec, n, env,
 // w, index, its bytes) takes a record on its index alone when it can.
+var if_root_here: u64; // 1: state roots only in this process (STATE_FILES=full with TL_FULL_R3=1: r3's producer, store/state_r3.tl): no build child
 var if_par_veto: u64;  // 1: every node read must happen in this process (trace capture; disk3's one-writer table): no workers, no build child
 
 

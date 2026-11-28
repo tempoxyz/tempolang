@@ -1,0 +1,610 @@
+// state_r3.tl: store/state.tl's state root through the r3 engine
+// (store/r3.tl, docs/engine/r3.md), prefix sr3_. On with TL_FULL_R3=1
+// (default 0); the in-memory node (STATE_FILES=full, node/state_full.tl)
+// links it, every other build of state.tl links store/state_r3_none.tl.
+//
+// With it on, state_root no longer inserts the dirty records into the
+// mpt_mem tries and hashes them on the caller's thread (st_root_mm): it
+// streams them to r3's forked workers and waits for the root.
+//   start    the first root taken inside a block (st_in_block: not a
+//            genesis or load root, not a proof's) by the process that read
+//            the knobs roots through mpt_mem (st_root_mm: the tries then
+//            hold the tables' state exactly, every node hashed) and starts
+//            r3 at once, before any write: that state is r3's base, and its
+//            workers read it from the copy-on-write snapshot of the tries
+//            they inherit (xe/xe_r3p_mem.tl, the provider). A child forked
+//            before then roots through its own tries.
+//   root     every later root: the dirty accounts, then the dirty slots,
+//            streamed at their values now (an existing account as r3_acct,
+//            an absent one as r3_delacct, which takes its storage with it;
+//            a slot of an absent account is skipped), their marks dropped,
+//            then r3_close(N) and r3_root(N), N counting this process's
+//            roots since the start. State.tl's invariant carries over: a
+//            record not marked dirty holds the value r3 last took, since
+//            every change of a value marks it (writes, journal undo, overlay
+//            switches, deltas). So whatever moved the tables since the last
+//            root (an aborted block, a revert, node/state_full.tl's
+//            positioning on another overlay or an older block, and back),
+//            the root is of the tables as they stand, as with mpt_mem, and
+//            no rewind needs r3's help. A wipe and re-create needs no
+//            r3_delacct: the destroy zeroed and marked every slot.
+//   tries    mpt_mem stays at r3's base. Every record r3 took since the
+//            tries were last brought up to date is listed (ST_A_MPEND /
+//            ST_S_MPEND marks, the catch-up lists); sr3_mm_cur, which the
+//            readers of the tries call right after a root
+//            (node/rpc_proof_full.tl's proofs, node/snap.tl's memory
+//            images), inserts them (as st_sync inserts the dirty ones), so the tries
+//            are the root's again, and checks their root against r3's
+//            (exit 76). Past SR3_PMAX records, or with the pool three
+//            quarters full, it rebuilds the tries from the tables
+//            (st_compact) and restarts forked workers over them (the
+//            rebuild wrote every pool page, which the workers' snapshot
+//            would otherwise keep).
+//   rebase   a load (st_load_done, st_img_take) replaces the tables
+//            without marks: r3 stops, and a later root starts it again.
+//            An inline engine keeps its tries in this process and cannot
+//            start again: a load after its start halts (exit 74).
+//   others   a process forked after the start (TL_PAR and verification
+//            workers, the mempool process) holds no r3 handle: its
+//            state_root halts in r3_prod (exit 100). sr3_here is 0 there,
+//            and the parent-root checks of state.tl's st_begin_one and
+//            node/state_full.tl's stacked blocks are skipped (the producer
+//            checks every root itself). A build child would need its
+//            block's root, so node/state_full.tl sets if_root_here and
+//            node/propose.tl builds in this process.
+// Knobs (read once, by sr3_cfg from node/state_full.tl's sf_init):
+// TL_FULL_R3 (1: on), TL_FULL_R3_W (workers, default 4; 0: inline, in this
+// process at each close), TL_FULL_R3_FLUSH (writes per worker between
+// hash-ahead passes, default 4096), TL_FULL_R3_STATS (r3's "r3:" timing
+// line every that many roots, 0 none).
+// Exits: 74 an r3 call failed (a worker died or halted, or an inline
+// engine's rebase), 76 the catch-up's mpt_mem root differs from r3's.
+
+const SR3_ENVB = 65536;
+const SR3_PMAX = 2097152;          // catch-up list entries: half of ST_D_CAP, as the catch-up adds the slots' accounts to the account list
+// r3_prod's sites (its exit 100 message names one)
+const SR3_P_ACCT = 11;             // sr3_stream's accounts
+const SR3_P_SLOT = 12;             // its slots
+const SR3_P_CLOSE = 13;            // sr3_root's close
+const SR3_P_STOP = 14;             // sr3_stop
+
+var sr3_envpath: [u8; 32] = "/proc/self/environ";
+var sr3_env: [u8; 65536];
+var sr3_envn: u64;
+var sr3_k_on: [u8; 16] = "TL_FULL_R3=";
+var sr3_k_w: [u8; 16] = "TL_FULL_R3_W=";
+var sr3_k_fl: [u8; 24] = "TL_FULL_R3_FLUSH=";
+var sr3_k_st: [u8; 24] = "TL_FULL_R3_STATS=";
+var sr3_m_on: [u8; 40] = "state_full: r3 roots, workers ";
+var sr3_m_err: [u8; 40] = "\nstate_full: r3 failed, error ";
+var sr3_m_cur: [u8; 64] = "\nstate_full: the tries' root differs from r3's\n";
+
+var sr3_cfgd: u64;                 // 1: sr3_cfg ran
+var sr3_pid: u64;                  // the process that read the knobs (the only one that starts r3)
+var sr3_up: u64;                   // 1: r3 runs (its base: the tries)
+var sr3_nw: u64;
+var sr3_inl: u64;
+var sr3_flush: u64;
+var sr3_bn: u64;                   // the next close
+var sr3_pa: u64;                   // the catch-up lists: account records
+@capacity(ST_D_CAP, drop) var sr3_pan: u64;
+var sr3_ps: u64;                   // and slot records
+@capacity(ST_D_CAP, drop) var sr3_psn: u64;
+var sr3_pfull: u64;                // 1: a list filled up (the catch-up rebuilds)
+var sr3_rt: [u8; 32];
+// counters
+var sr3_n_roots: u64;
+var sr3_n_acct: u64;
+var sr3_n_del: u64;
+var sr3_n_slot: u64;
+var sr3_n_cur: u64;                // catch-ups
+var sr3_n_rebuild: u64;            // catch-ups that rebuilt the tries
+var sr3_n_start: u64;              // r3 starts
+var sr3_ns_stream: u64;            // streaming, ns
+var sr3_ns_wait: u64;              // the wait for the root after the close, ns
+
+@trusted("raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own SR3_ENVB-byte sr3_env, close; the bytes read") fn sr3_env_read() -> u64 {
+    let fd = syscall6(2, bufaddr(sr3_envpath), 0, 0, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        return 0;
+    }
+    let k = 0;
+    let t = 0;
+    while t < 64 && k < SR3_ENVB fuel 65 {
+        let r = syscall6(0, fd, bufaddr(sr3_env) + k, SR3_ENVB - k, 0, 0, 0);
+        if r == 0 || slt(r, 0) == 1 || r > SR3_ENVB - k {
+            t = 64;
+        } else {
+            k = k + r;
+        }
+        t = t + 1;
+    }
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    return k;
+}
+
+// The decimal value of environment variable name (n bytes with its '='),
+// or d when it is absent or not a number.
+@span(name, n) fn sr3_getenv(name: u64, n: u64, d: u64) -> u64 {
+    let len = sr3_envn;
+    if len > SR3_ENVB || n == 0 || n > 64 {
+        return d;
+    }
+    let i = 0;
+    while i < len fuel SR3_ENVB {
+        // a variable starts at 0 or after a NUL
+        if (i == 0 || sr3_env[i - 1] == 0) && len - i > n {
+            let j = 0;
+            let same = 1;
+            while j < n && same == 1 fuel 64 {
+                let ix = wadd(i, j);
+                if ix >= SR3_ENVB {
+                    same = 0;
+                } else if sr3_env[ix] != load8(name + j) {
+                    same = 0;
+                }
+                j = j + 1;
+            }
+            if same == 1 {
+                let v = 0;
+                let k = i + n;
+                let digits = 0;
+                while k < len && sr3_env[k] >= '0' && sr3_env[k] <= '9' && digits < 18 fuel 18 {
+                    v = wadd(wmul(v, 10), wsub(sr3_env[k], '0'));
+                    k = k + 1;
+                    digits = digits + 1;
+                }
+                if digits == 0 {
+                    return d;
+                }
+                return v;
+            }
+        }
+        i = i + 1;
+    }
+    return d;
+}
+
+// The knobs, once (node/state_full.tl sf_init, before any root): st_r3 1
+// when TL_FULL_R3=1. Returns st_r3.
+@once fn sr3_cfg() -> u64 {
+    if sr3_cfgd == 1 {
+        return st_r3;
+    }
+    sr3_cfgd = 1;
+    sr3_envn = sr3_env_read();
+    if sr3_getenv(bufaddr(sr3_k_on), 11, 0) != 1 {
+        return 0;
+    }
+    sr3_nw = sr3_getenv(bufaddr(sr3_k_w), 13, 4);
+    if sr3_nw > R3_WMAX {
+        sr3_nw = R3_WMAX;
+    }
+    sr3_flush = sr3_getenv(bufaddr(sr3_k_fl), 17, 4096);
+    r3_stat_every = sr3_getenv(bufaddr(sr3_k_st), 17, 0);
+    sr3_pa = mpt_block(ST_D_B, 1);
+    sr3_ps = mpt_block(ST_D_B, 1);
+    sr3_pid = r3s_getpid();
+    st_r3 = 1;
+    return 1;
+}
+
+@span(return, ST_D_B) fn sr3_pa_s() -> u64 {
+    if sr3_pa == 0 {
+        exit(81);
+    }
+    return sr3_pa;
+}
+
+@span(return, ST_D_B) fn sr3_ps_s() -> u64 {
+    if sr3_ps == 0 {
+        exit(81);
+    }
+    return sr3_ps;
+}
+
+@span(m, n) fn sr3_say(m: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel 64 {
+        let c = load8(m + i);
+        if c == 0 {
+            break;
+        }
+        put(c);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn sr3_fail(e: u64) -> u64 {
+    flush();
+    sr3_say(bufaddr(sr3_m_err), 40);
+    put_num(e);
+    put(10);
+    flush();
+    exit(74);
+    return 0;
+}
+
+// 1 when state_root can root in this process: r3 off, not started, or this
+// is r3's producer. 0 in a process forked after the start (its parent-root
+// checks are skipped: st_begin_one, node/state_full.tl).
+@total fn sr3_here() -> u64 {
+    if st_r3 == 0 || sr3_up == 0 {
+        return 1;
+    }
+    return r3_isprod();
+}
+
+// madvise(2) MADV_DONTFORK (on 1) or MADV_DOFORK (on 0) of [at, at + n).
+@trusted("madvise(2) 10/11 (MADV_DONTFORK/DOFORK) of a mapping store/state.tl made (sr3_fork_skip's tables, slabs, journal and lists, each its own whole mapping): the range stays mapped in this process, and only r3's workers, which never read it, fork without it") fn sr3_madv(at: u64, n: u64, on: u64) -> u64 {
+    if at == 0 || n == 0 {
+        return 0;
+    }
+    let adv = 11;
+    if on == 1 {
+        adv = 10;
+    }
+    return syscall6(28, at, n, adv, 0, 0, 0);
+}
+
+// Around r3's forks: the mappings the workers never read (they read the
+// node pool's tries and the account slab, xe/xe_r3p_mem.tl) left out of
+// them, so this process's writes to its tables, slot records, journal and
+// lists never take a copy-on-write fault for a page a worker still shares
+// (the slot table's cells are written at random: a fault per new slot for
+// as long as the workers live). The pool and the account slab go with
+// them, as the provider needs.
+fn sr3_fork_skip(on: u64) -> u64 {
+    sr3_madv(st_atab, wmul(8, st_acap), on);
+    sr3_madv(st_stab, wmul(8, st_scap), on);
+    sr3_madv(st_sslab, st_sbytes, on);
+    sr3_madv(st_ctab, wmul(8, st_ccap), on);
+    sr3_madv(st_cslab, st_cebytes, on);
+    sr3_madv(st_cbytes, st_cblim, on);
+    sr3_madv(st_j, ST_J_B, on);
+    sr3_madv(st_da, ST_D_B, on);
+    sr3_madv(st_ds, ST_D_B, on);
+    sr3_madv(st_xmem, ST_X_B, on);
+    sr3_madv(sr3_pa, ST_D_B, on);
+    sr3_madv(sr3_ps, ST_D_B, on);
+    return 0;
+}
+
+// The first start: r3_start sets up the JIT keccak and maps r3's shared
+// memory, first-use allocations kept out of the run phase (a root reaches
+// here from the node's run-phase paths); later starts are r3_respawn's,
+// which allocates nothing.
+var sr3_once: u64;
+@once fn sr3_first(r: u64, inl: u64) -> u64 {
+    if sr3_once == 1 {
+        return 0;
+    }
+    sr3_once = 1;
+    return r3_start(r, inl, sr3_flush);
+}
+
+// r3 started (or started again) over the tries as they are: the caller has
+// just rooted them (st_root_mm), with no write since.
+fn sr3_go() -> u64 {
+    let r = sr3_nw;
+    let inl = 0;
+    if r == 0 {
+        r = 1;
+        inl = 1;
+    }
+    sr3_inl = inl;
+    let e = 0;
+    if inl == 0 {
+        sr3_fork_skip(1);
+    }
+    if sr3_once == 0 {
+        e = sr3_first(r, inl);
+    } else {
+        e = r3_respawn(r, inl, sr3_flush);
+    }
+    if inl == 0 {
+        sr3_fork_skip(0);
+    }
+    if e != 0 {
+        return sr3_fail(R3_E_DEAD);
+    }
+    sr3_up = 1;
+    sr3_bn = 0;
+    sr3_n_start = wadd(sr3_n_start, 1);
+    if sr3_n_start == 1 {
+        flush();
+        sr3_say(bufaddr(sr3_m_on), 40);
+        put_num(sr3_nw);
+        put(10);
+        flush();
+    }
+    return 0;
+}
+
+fn sr3_stop() -> u64 {
+    if sr3_up == 0 {
+        return 0;
+    }
+    r3_stop(r3_prod(SR3_P_STOP));
+    sr3_up = 0;
+    return 0;
+}
+
+// The catch-up lists emptied, their marks dropped (the tries were rebuilt
+// from the tables).
+fn sr3_pclear() -> u64 {
+    let n = sr3_pan;
+    let i = 0;
+    if n > 0 {
+        let pa = sr3_pa_s();
+        while i < n && i < ST_D_CAP fuel ST_D_CAP {
+            store64(st_ar(load64(pa + 8 * i)) + ST_A_MPEND, 0);
+            i = i + 1;
+        }
+    }
+    sr3_pan = 0;
+    n = sr3_psn;
+    i = 0;
+    if n > 0 {
+        let ps = sr3_ps_s();
+        while i < n && i < SR3_PMAX fuel SR3_PMAX {
+            store64(st_sr(load64(ps + 8 * i)) + ST_S_MPEND, 0);
+            i = i + 1;
+        }
+    }
+    sr3_psn = 0;
+    sr3_pfull = 0;
+    return 0;
+}
+
+// A load replaced the tables (state.tl st_load_done, st_img_take): the
+// tries hold them, r3 does not. It stops; a later root starts it again.
+fn sr3_rebase() -> u64 {
+    sr3_pclear();
+    if sr3_up == 0 {
+        return 0;
+    }
+    if sr3_inl == 1 {
+        return sr3_fail(R3_E_SEQ);
+    }
+    return sr3_stop();
+}
+
+// Account record a listed for the catch-up.
+@span(a, ST_A_SIZE) fn sr3_pend_a(a: u64) -> u64 {
+    if load64(a + ST_A_MPEND) != 0 || sr3_pfull == 1 {
+        return 0;
+    }
+    let pl = sr3_pa_s();
+    let k = sr3_pan;
+    if k >= SR3_PMAX {
+        sr3_pfull = 1;
+        return 0;
+    }
+    store64(pl + 8 * k, a);
+    store64(a + ST_A_MPEND, 1);
+    sr3_pan = k + 1;
+    return 0;
+}
+
+@span(s, ST_S_SIZE) fn sr3_pend_s(s: u64) -> u64 {
+    if load64(s + ST_S_MPEND) != 0 || sr3_pfull == 1 {
+        return 0;
+    }
+    let pl = sr3_ps_s();
+    let k = sr3_psn;
+    if k >= SR3_PMAX {
+        sr3_pfull = 1;
+        return 0;
+    }
+    store64(pl + 8 * k, s);
+    store64(s + ST_S_MPEND, 1);
+    sr3_psn = k + 1;
+    return 0;
+}
+
+// Every dirty record to r3 at its value now, accounts first (an absent
+// one's r3_delacct drops its storage, so its slots are skipped); the marks
+// dropped, the records listed for the tries' catch-up.
+fn sr3_stream() -> u64 {
+    let an = st_dan;
+    if an > ST_D_CAP {
+        exit(83);
+    }
+    let i = 0;
+    if an > 0 {
+        let dl = st_da_s();
+        let p = r3_prod(SR3_P_ACCT);
+        while i < an fuel ST_D_CAP {
+            let a = st_ar(load64(dl + 8 * i));
+            store64(a + ST_A_DIRTY, 0);
+            if load64(a + ST_A_EXISTS) == 1 {
+                r3_acct(p, a + ST_A_HKEY, load64(a + ST_A_NONCE), a + ST_A_BAL, a + ST_A_CH, a + ST_A_CC);
+                sr3_n_acct = wadd(sr3_n_acct, 1);
+            } else {
+                r3_delacct(p, a + ST_A_HKEY);
+                sr3_n_del = wadd(sr3_n_del, 1);
+            }
+            sr3_pend_a(a);
+            i = i + 1;
+        }
+    }
+    st_dan = 0;
+    let dn = st_dsn;
+    if dn > ST_D_CAP {
+        exit(83);
+    }
+    i = 0;
+    if dn > 0 {
+        let ds = st_ds_s();
+        let q = r3_prod(SR3_P_SLOT);
+        while i < dn fuel ST_D_CAP {
+            let s = st_sr(load64(ds + 8 * i));
+            store64(s + ST_S_DIRTY, 0);
+            let o = st_ar(load64(s + ST_S_ACCT));
+            if load64(o + ST_A_EXISTS) == 1 {
+                r3_slot(q, o + ST_A_HKEY, s + ST_S_HSLOT, s + ST_S_VAL);
+                sr3_n_slot = wadd(sr3_n_slot, 1);
+            }
+            sr3_pend_s(s);
+            i = i + 1;
+        }
+    }
+    st_dsn = 0;
+    return 0;
+}
+
+// state_root with st_r3 1 and st_root_ok 0: the root into st_rootb.
+fn sr3_root() -> u64 {
+    if sr3_up == 0 {
+        st_root_mm();
+        // r3's base: the tries at this root (see "start")
+        if st_in_block == 1 && r3s_getpid() == sr3_pid {
+            sr3_pclear();
+            sr3_go();
+        }
+        return 0;
+    }
+    let t0 = r3s_now();
+    sr3_stream();
+    st_tgen = wadd(st_tgen, 1);
+    let bn = sr3_bn;
+    r3_close(r3_prod(SR3_P_CLOSE), bn);
+    sr3_bn = wadd(bn, 1);
+    let t1 = r3s_now();
+    let e = r3_root(bn, bufaddr(st_rootb));
+    if e != 0 {
+        return sr3_fail(e);
+    }
+    sr3_ns_stream = wadd(sr3_ns_stream, wsub(t1, t0));
+    sr3_ns_wait = wadd(sr3_ns_wait, wsub(r3s_now(), t1));
+    sr3_n_roots = wadd(sr3_n_roots, 1);
+    st_root_ok = 1;
+    return 0;
+}
+
+// Account record a listed for the catch-up's accounts (sr3_catchup: a
+// listed slot's account), up to the list's whole room.
+@span(a, ST_A_SIZE) fn sr3_cu_acct(a: u64) -> u64 {
+    if load64(a + ST_A_MPEND) != 0 {
+        return 0;
+    }
+    let pl = sr3_pa_s();
+    let k = sr3_pan;
+    if k >= ST_D_CAP {
+        return 0;
+    }
+    store64(pl + 8 * k, a);
+    store64(a + ST_A_MPEND, 1);
+    sr3_pan = k + 1;
+    return 0;
+}
+
+// The listed records into the tries, as state.tl's st_sync inserts the
+// dirty ones: the slots into their storage tries (each one's account
+// listed too, so its leaf takes the new storage root), every changed
+// storage trie hashed in one flush, then the accounts; the root into
+// st_rootb. Right after a root (no dirty record), so the tries end at it.
+fn sr3_catchup() -> u64 {
+    let saved = mpt_node_max;
+    mpt_node_max = 1024;
+    st_tgen = wadd(st_tgen, 1);
+    mm_prefault(wmul(ST_SYNC_POP, wadd(sr3_pan, sr3_psn)));
+    let n = sr3_psn;
+    let i = 0;
+    if n > 0 {
+        let ps = sr3_ps_s();
+        while i < n && i < SR3_PMAX fuel SR3_PMAX {
+            let s = st_sr(load64(ps + 8 * i));
+            store64(s + ST_S_MPEND, 0);
+            st_put_slot(s);
+            sr3_cu_acct(st_ar(load64(s + ST_S_ACCT)));
+            i = i + 1;
+        }
+    }
+    sr3_psn = 0;
+    n = sr3_pan;
+    if n > 0 {
+        let pa = sr3_pa_s();
+        mm_flush_begin();
+        i = 0;
+        while i < n && i < ST_D_CAP fuel ST_D_CAP {
+            let fa = st_ar(load64(pa + 8 * i));
+            if load64(fa + ST_A_EXISTS) == 1 {
+                mm_flush_add(load64(fa + ST_A_SNODE));
+            }
+            i = i + 1;
+        }
+        mm_flush_run();
+        i = 0;
+        while i < n && i < ST_D_CAP fuel ST_D_CAP {
+            let a = st_ar(load64(pa + 8 * i));
+            store64(a + ST_A_MPEND, 0);
+            st_put_acct(a);
+            i = i + 1;
+        }
+    }
+    sr3_pan = 0;
+    mm_root_node = st_atrie;
+    mm_root(bufaddr(st_rootb));
+    mpt_node_max = saved;
+    st_root_ok = 1;
+    return 0;
+}
+
+// The mpt_mem tries brought to the state's root, for their readers
+// (node/rpc_proof_full.tl, node/snap.tl): called right after state_root.
+// Their root must be r3's (exit 76). A no-op with r3 off or not started.
+fn sr3_mm_cur() -> u64 {
+    if st_r3 == 0 || sr3_up == 0 || st_ready == 0 {
+        return 0;
+    }
+    if st_root_ok == 0 || st_dan != 0 || st_dsn != 0 {
+        // not right after a root: root first (every mark gone)
+        sr3_root();
+    }
+    sr3_n_cur = wadd(sr3_n_cur, 1);
+    st_cp32(bufaddr(sr3_rt), bufaddr(st_rootb));
+    if sr3_pfull == 1 || wsub(wsub(mm_pp, mm_pool), mm_gap) > mm_pool_size() / 4 * 3 {
+        // rebuilt from the tables; forked workers start again over them
+        sr3_n_rebuild = wadd(sr3_n_rebuild, 1);
+        sr3_pclear();
+        st_compact();
+        if sr3_inl == 0 {
+            sr3_stop();
+        }
+        st_root_mm();
+        if sr3_up == 0 {
+            sr3_go();
+        }
+    } else if sr3_pan > 0 || sr3_psn > 0 {
+        sr3_catchup();
+    } else {
+        st_root_mm();
+    }
+    if st_eq(bufaddr(st_rootb), bufaddr(sr3_rt), 32) == 0 {
+        flush();
+        sr3_say(bufaddr(sr3_m_cur), 64);
+        flush();
+        exit(76);
+    }
+    return 0;
+}
+
+// Counters for the node's lines: 0 roots, 1 accounts, 2 deletes, 3 slots
+// streamed, 4 streaming us, 5 root wait us, 6 catch-ups, 7 rebuilds,
+// 8 starts, 9 1 while r3 runs.
+@total fn sr3_stat(k: u64) -> u64 {
+    if k == 0 { return sr3_n_roots; }
+    if k == 1 { return sr3_n_acct; }
+    if k == 2 { return sr3_n_del; }
+    if k == 3 { return sr3_n_slot; }
+    if k == 4 { return sr3_ns_stream / 1000; }
+    if k == 5 { return sr3_ns_wait / 1000; }
+    if k == 6 { return sr3_n_cur; }
+    if k == 7 { return sr3_n_rebuild; }
+    if k == 8 { return sr3_n_start; }
+    if k == 9 { return sr3_up; }
+    return 0;
+}

@@ -28,6 +28,8 @@ D=tests/node
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 export STATE_FILES=full
+# with the r3 engine linked (store/state_r3.tl; on at run time with TL_FULL_R3=1)
+export FULL_R3=${FULL_R3:-1}
 . "$S/node/sources.sh" > /dev/null
 T=${STORE_DIR:-$S/store}
 if [ -f "$T/keccak.tl" ]; then K="$T/keccak.tl"; else K="$S/crypto/keccak.tl $S/crypto/keccak_f.tl"; fi
@@ -36,6 +38,10 @@ if [ -f "$T/keccak.tl" ]; then K="$T/keccak.tl"; else K="$S/crypto/keccak.tl $S/
 echo 'fn sf_exec_full() -> u64 { return 0; }' > "$OUT/sf_exec.tl"
 # node/iface.tl's if_nohist, which node/state_full.tl reads (f60d20c9): this build links no iface.tl
 echo 'var if_nohist: u64;' >> "$OUT/sf_exec.tl"
+# and its if_root_here, which node/state_full.tl sets (TL_FULL_R3)
+echo 'var if_root_here: u64;' >> "$OUT/sf_exec.tl"
+# store/state_r3.tl's r3 (in $ST) needs the JIT keccak
+K="$K $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/crypto/keccak_jit.tl"
 SF=$(echo " $ST " | sed "s| $S/node/state_full.tl | |; s| [^ ]*/sf_exec.tl | $OUT/sf_exec.tl |")
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \
   $S/node/state_full.tl $S/node/state_api.tl $S/sys.tl $S/drivers/node_state_full.tl -o "$OUT/sf" > /dev/null

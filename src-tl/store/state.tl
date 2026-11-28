@@ -23,7 +23,7 @@ const ST_A_SLOTS = 192;   // slot record list head
 const ST_A_PSEQ = 200;    // persist pass that last listed it (state_kv.tl)
 const ST_A_WIPED = 208;   // destroyed this block (journaled)
 const ST_A_DSL = 216;     // persist pass: changed slot list head
-const ST_A_PRE = 224;     // address preimage persisted (state_kv.tl)
+const ST_A_MPEND = 224;   // 1: on the tries' catch-up list (r3 roots: store/state_r3.tl)
 const ST_A_JEP = 232;     // journal epoch of its last journal entry
 const ST_A_SROOT = 240;   // 32: committed storage root (persisted mode)
 const ST_A_SRNEW = 272;   // 32: storage root as of the last persist pass
@@ -38,7 +38,7 @@ const ST_S_DIRTY = 104;
 const ST_S_NEXT = 112;
 const ST_S_PSEQ = 120;    // persist pass that last listed it (state_kv.tl)
 const ST_S_DNEXT = 128;   // persist pass: next on the account's DSL list
-const ST_S_PRE = 136;     // slot preimage persisted (state_kv.tl)
+const ST_S_MPEND = 136;   // 1: on the tries' catch-up list (r3 roots: store/state_r3.tl)
 const ST_S_JEP = 144;     // journal epoch of its last journal entry
 const ST_S_SIZE = 152;
 
@@ -142,6 +142,13 @@ var st_erb: [u8; 32];    // mpt_eroot, the empty trie's root
 var st_atrie: u64;    // account trie root node
 var st_root_ok: u64;
 var st_tgen: u64;     // bumped whenever the tries change (node/state_full.tl sf_tpos)
+// 1: state_root's root comes from the r3 engine (store/state_r3.tl
+// sr3_root, TL_FULL_R3): the dirty records are streamed to its workers
+// instead of inserted and hashed here, and the mpt_mem tries stay at r3's
+// base until something reads them (sr3_mm_cur). "The tries" of st_tgen and
+// of the dirty marks are then r3's: a record not marked dirty holds the
+// value r3 last took. Builds without the engine link store/state_r3_none.tl.
+var st_r3: u64;
 var st_in_block: u64;
 var st_number: u64;
 var st_cnew: u64;     // code entries created since the last commit
@@ -1544,7 +1551,8 @@ fn st_begin_any(number: u64) -> u64 {
     if st_ready == 0 || st_in_block == 1 {
         return IF_INVALID;
     }
-    if parent_root32 != 0 {
+    // (a process forked after r3's start cannot root: store/state_r3.tl)
+    if parent_root32 != 0 && sr3_here() == 1 {
         let t = bufaddr(st_tb) + 256;
         state_root(t);
         if st_eq(t, parent_root32, 32) == 0 {
@@ -1928,19 +1936,30 @@ fn state_cow_own() -> u64 { st_x_on(); return mm_cow_mark(); }
         return IF_UNAVAILABLE;
     }
     if st_root_ok == 0 {
-        if wsub(wsub(mm_pp, mm_pool), mm_gap) > mm_pool_size() / 4 * 3 {
-            st_compact();
+        if st_r3 == 1 {
+            sr3_root();
+        } else {
+            st_root_mm();
         }
-        let saved = mpt_node_max;
-        mpt_node_max = 1024;
-        st_sync();
-        mm_root_node = st_atrie;
-        mm_root(bufaddr(st_rootb));
-        mpt_node_max = saved;
-        st_root_ok = 1;
     }
     st_cp32(out32, bufaddr(st_rootb));
     return IF_OK;
+}
+
+// The root from the mpt_mem tries: the dirty records inserted, the changed
+// nodes hashed (st_rootb, st_root_ok).
+fn st_root_mm() -> u64 {
+    if wsub(wsub(mm_pp, mm_pool), mm_gap) > mm_pool_size() / 4 * 3 {
+        st_compact();
+    }
+    let saved = mpt_node_max;
+    mpt_node_max = 1024;
+    st_sync();
+    mm_root_node = st_atrie;
+    mm_root(bufaddr(st_rootb));
+    mpt_node_max = saved;
+    st_root_ok = 1;
+    return 0;
 }
 
 fn st_commit_one() -> u64 {
@@ -3069,6 +3088,10 @@ fn st_load_done(number: u64) -> u64 {
     st_compact();
     st_unshare_slab();
     st_root_ok = 0;
+    // r3's state is not the loaded one: it starts again over these tries
+    if st_r3 == 1 {
+        sr3_rebase();
+    }
     return 0;
 }
 
@@ -3283,6 +3306,10 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
     st_nwiped = 0;
     st_in_block = 0;
     st_root_ok = 0;
+    // the image's tries hold its state, r3 does not
+    if st_r3 == 1 {
+        sr3_rebase();
+    }
     return 0;
 }
 
