@@ -148,14 +148,17 @@ var nat_args_b: [u8; 384];
 
 // The error table (gen.tl's Program::errors, the module's numbering).
 // Native-only jcc mutants have no meaning here: 2 (the replay stops).
-@trusted("calls gen.tl's g_errors until gen.tl is checked by the compiler swarm") fn nat_compile() -> u64 {
+@total fn nat_compile() -> u64 {
     if nat_mut_on {
         return 2;
     }
     g_n_errs = 0;
     let o = 0;
     while o < n_ops fuel MAX_OPS {
-        g_errors(op_body[o]);
+        if o >= MAX_OPS {
+            break;
+        }
+        nat_g_errors(op_body[o]);
         o = o + 1;
     }
     if n_ops != g0m_N_OPS {
@@ -163,6 +166,10 @@ var nat_args_b: [u8; 384];
     }
     nat_ready = 1;
     return 0;
+}
+
+@trusted("calls gen.tl's g_errors until gen.tl is checked by the compiler swarm") fn nat_g_errors(st: u64) -> u64 {
+    return g_errors(st);
 }
 
 @total fn nat_mutate(op: u64, n: u64) -> u64 {
@@ -265,10 +272,13 @@ var nat_cw_b: [u8; 32];
 
 // The constants as the replay set them (TOKEN from NEW), then op on the
 // side's cells, rolled back when a rollback op fails.
-@trusted("g0m_const(c) for c < n_consts, the module's own constant count (gen0 emits no name for it), and interp.tl's rollback until interp.tl is checked by the compiler swarm") fn g0n_run(op: u64) -> u64 {
+@total fn g0n_run(op: u64) -> u64 {
     let c = 0;
     while c < n_consts fuel MAX_CONSTS {
-        let p = g0m_const(c);
+        if c >= MAX_CONSTS {
+            break;
+        }
+        let p = g0n_const(c);
         let i = 0;
         while i < 4 fuel 4 {
             store64(p + 8 * i, limb[(CN_SLOT + c) * 4 + i]);
@@ -279,12 +289,22 @@ var nat_cw_b: [u8; 32];
     nat_swap();
     jr_n = 0;
     nat_rb = op_rollback(op);
-    let r = g0m_call(op, nat_args);
+    let r = g0m_call(op, bufaddr(nat_args_b));
     if r != 0 && nat_rb {
-        rollback();
+        g0n_rollback();
     }
     jr_n = 0;
     nat_rb = 0;
     nat_swap();
     return r;
+}
+
+// The module's constant word c (c < n_consts, its own constant count, which
+// gen0 emits no name for).
+@trusted("g0m_const(c) for c < n_consts, the module's own constant count (gen0 emits no name for it)") @span(return, 32) fn g0n_const(c: u64) -> u64 {
+    return g0m_const(c);
+}
+
+@trusted("calls interp.tl's rollback until interp.tl is checked by the compiler swarm") fn g0n_rollback() -> u64 {
+    return rollback();
 }

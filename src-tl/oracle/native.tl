@@ -336,17 +336,43 @@ var nat_mut_at: u64;
 }
 
 // Run op natively with arguments IS_ARG.. on the native cells.
-@trusted("calls the op's generated code through call2 (nat_entry, the stub nat_compile mapped) and interp.tl's st_grow, key_val and st_find (until interp.tl is checked by the compiler swarm); nat_cellp holds NAT_MAX_SLOTS words, nat_args MAX_PARAMS words") fn nat_call(op: u64) -> u64 {
+@total fn nat_call(op: u64) -> u64 {
+    if op >= MAX_OPS {
+        exit(77);
+        return 0;
+    }
     if g_op_skip[op] {
         return NAT_SKIP;
     }
-    nat_calls = nat_calls + 1;
+    nat_calls = wadd(nat_calls, 1);
     nat_swap();
+    nat_slots(op);
+    let n = op_np[op] * 4;
+    let j = 0;
+    while j < n fuel 48 {
+        store64(bufaddr(nat_args_b) + j * 8, limb[IS_ARG * 4 + j]);
+        j = j + 1;
+    }
+    let r = nat_run(op);
+    nat_swap();
+    if r == 0 {
+        return STOP_NONE;
+    }
+    if r == NAT_FAULT_RAX || r > g_n_errs {
+        nat_faults = wadd(nat_faults, 1);
+        return NAT_FAULT;
+    }
+    nat_stop_s = g_err_s[r - 1];
+    nat_stop_e = g_err_e[r - 1];
+    return STOP_REVERT;
+}
+
+// Op's cell pointers (value at entry + 80) into nat_cellp, after room for
+// every slot: st_find grows the table on an insert and st_grow keeps only
+// nonzero entries, either of which would lose a pointer already taken.
+@trusted("calls interp.tl's st_grow, key_val and st_find (until interp.tl is checked by the compiler swarm) for op's g_op_ns[op] <= NAT_MAX_SLOTS slots, into nat_cellp's NAT_MAX_SLOTS words") fn nat_slots(op: u64) -> u64 {
     let s0 = g_op_s0[op];
     let ns = g_op_ns[op];
-    // Room for every slot first: st_find grows the table on an insert and
-    // st_grow keeps only nonzero entries, either of which would lose a
-    // pointer already taken.
     while (tab_used + ns + 1) * 2 > tab_cap fuel 64 {
         st_grow();
     }
@@ -358,23 +384,12 @@ var nat_mut_at: u64;
         store64(nat_cellp + i * 8, st_find(g_sl_st(sl), IS_K0, IS_K1, 1) + 80);
         i = i + 1;
     }
-    let j = 0;
-    while j < op_np[op] * 4 fuel 24 {
-        store64(nat_args + j * 8, limb[IS_ARG * 4 + j]);
-        j = j + 1;
-    }
+    return 0;
+}
+
+// The op's generated code, through the entry stub, on nat_cellp and nat_args.
+@trusted("calls generated code: the entry stub nat_compile mapped, with op's code at nat_code + g_op_off[op] in nat_slot's second word") fn nat_run(op: u64) -> u64 {
     store64(nat_slot + 8, nat_code + g_op_off[op]);
-    let r = call2(nat_entry, nat_cellp, nat_args);
-    nat_swap();
-    if r == 0 {
-        return STOP_NONE;
-    }
-    if r == NAT_FAULT_RAX || r > g_n_errs {
-        nat_faults = nat_faults + 1;
-        return NAT_FAULT;
-    }
-    nat_stop_s = g_err_s[r - 1];
-    nat_stop_e = g_err_e[r - 1];
-    return STOP_REVERT;
+    return call2(nat_entry, nat_cellp, nat_args);
 }
 
