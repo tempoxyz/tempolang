@@ -2520,9 +2520,19 @@ var pl_pfh: [u8; 32];
 var pl_n_pf: u64;                  // transactions posted
 
 
-fn rpool_prefetch(a: u64, e: u64) -> u64 {
+@total @span(return, PL_BUFCAP) fn pl_pfbp() -> u64 {
+    if pl_pfb == 0 { exit(99); }
+    return pl_pfb;
+}
+
+// The batch body a[0..n]: its raw transactions posted to the sender
+// recovery workers (pl_rec_post) before the batch is served.
+@span(a, n) fn rpool_prefetch(a: u64, n: u64) -> u64 {
     if pl_rec_on() == 0 {
         return 0;
+    }
+    if n > RQ_CAP {
+        return 0;                    // never: a request body fits RQ_CAP
     }
     pl_init();
     if pl_nfr == 0 {
@@ -2531,13 +2541,16 @@ fn rpool_prefetch(a: u64, e: u64) -> u64 {
     if pl_pfb == 0 {
         pl_pfb = nd_mmap(PL_BUFCAP);
     }
+    let pf = pl_pfbp();
     pl_rec_batch();
     // count first: a short batch is not worth the workers' round trip
     let cnt = 0;
-    let q = a;
-    while q + 22 <= e fuel 16777216 {
-        if load8(q) == 'e' && mem_eq(q, bufaddr(pl_pf_name), 22) == 1 {
-            cnt = cnt + 1;
+    let q = 0;
+    let st = 0;                      // steps: each moves q on
+    while q + 22 <= n && st < RQ_CAP fuel RQ_CAP {
+        st = st + 1;
+        if load8(a + q) == 'e' && rq_eq_at(a, n, q, 22, bufaddr(pl_pf_name)) == 1 {
+            cnt = wadd(cnt, 1);
             q = q + 22;
         } else {
             q = q + 1;
@@ -2546,37 +2559,44 @@ fn rpool_prefetch(a: u64, e: u64) -> u64 {
     if cnt < PL_PF_MIN {
         return 0;
     }
-    q = a;
-    while q + 22 <= e fuel 16777216 {
-        if load8(q) != 'e' || mem_eq(q, bufaddr(pl_pf_name), 22) == 0 {
+    q = 0;
+    st = 0;
+    while q + 22 <= n && st < RQ_CAP fuel RQ_CAP {
+        st = st + 1;
+        if load8(a + q) != 'e' || rq_eq_at(a, n, q, 22, bufaddr(pl_pf_name)) == 0 {
             q = q + 1;
             continue;
         }
         q = q + 22;
         // the next string opening with 0x
-        while q + 3 <= e && (load8(q) != '"' || load8(q + 1) != '0' || load8(q + 2) != 'x') fuel 16777216 {
+        let sc = 0;
+        while q + 3 <= n && sc < RQ_CAP && (load8(a + q) != '"' || load8(a + q + 1) != '0' || load8(a + q + 2) != 'x') fuel RQ_CAP {
+            sc = sc + 1;
             q = q + 1;
         }
-        if q + 3 > e {
+        if q + 3 > n {
             break;
         }
         q = q + 3;
-        let n = 0;
+        let m = 0;
         let ok = 1;
-        while q + 1 < e && load8(q) != '"' fuel 33554432 {
-            let hi = hex_val(load8(q));
-            let lo = hex_val(load8(q + 1));
-            if hi > 15 || lo > 15 || n >= PL_BUFCAP {
+        while q + 1 < n && m < PL_BUFCAP && load8(a + q) != '"' fuel PL_BUFCAP {
+            let hi = hex_val(load8(a + q));
+            let lo = hex_val(load8(a + q + 1));
+            if hi > 15 || lo > 15 {
                 ok = 0;
                 break;
             }
-            store8(pl_pfb + n, hi * 16 + lo);
-            n = wadd(n, 1);
+            store8(pf + m, hi * 16 + lo);
+            m = m + 1;
             q = q + 2;
         }
-        if ok == 1 && n > 0 {
-            keccak256(pl_pfb, n, bufaddr(pl_pfh));
-            if pl_rec_post(pl_pfb, n, bufaddr(pl_pfh)) == 0 {
+        if q + 1 < n && load8(a + q) != '"' {
+            ok = 0;                  // past PL_BUFCAP bytes
+        }
+        if ok == 1 && m > 0 {
+            keccak256(pf, m, bufaddr(pl_pfh));
+            if pl_rec_post(pf, m, bufaddr(pl_pfh)) == 0 {
                 break;
             }
             pl_n_pf = wadd(pl_n_pf, 1);
