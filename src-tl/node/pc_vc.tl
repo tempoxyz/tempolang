@@ -593,4 +593,3 @@ var vc_big: u64;         // a string past VC_STRCAP (unreachable: see vc_arg_str
     let l = vc_an[1];
     return vc_err_addr(VC_E_IPPORT, 14, 15, mem_sl(vc_lzb(1), VC_LZN, 0, l), l);
 }
-@legacy;
