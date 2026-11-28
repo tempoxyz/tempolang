@@ -6,5 +6,5 @@
 # change, with the figure and where it was measured.
 #
 # input budget  figure  measured
-expiring 62510 61286 main + proven facts and constant folding (tl0c pvs/pvx/kfold), Pyramid hosted Hand, AMD EPYC 9554, Nov 28 2026 (main 64c91069: 66674)
-txg 66090 64799 main + proven facts and constant folding (tl0c pvs/pvx/kfold), Pyramid hosted Hand, AMD EPYC 9554, Nov 28 2026 (main 64c91069: 70424)
+expiring 56263 55160 main + region entry checks, constant-length words, load/store displacements, commuted operands (tl0c rg/ea/pop, node hd), hosted Hand, AMD EPYC 9554, Nov 28 2026 (main c21c2764: 61322)
+txg 59674 58504 main + region entry checks, constant-length words, load/store displacements, commuted operands (tl0c rg/ea/pop, node hd), hosted Hand, AMD EPYC 9554, Nov 28 2026 (main c21c2764: 64835)
