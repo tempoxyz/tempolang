@@ -26,7 +26,30 @@
 
 // Copies n bytes from s to d, front to back: a word at a time unless d
 // is less than 8 bytes past s (a forward copy that repeats the pattern).
+// A constant n of 32 or 20 (an inlined call's argument) folds to its
+// words and bytes in the same order.
 @total @span(d, n, s, n) @pre(n <= 16777216) fn hd_copy(d: u64, s: u64, n: u64) -> u64 {
+    if n == 32 && (d <= s || d - s >= 8) {
+        store64(d, load64(s));
+        store64(d + 8, load64(s + 8));
+        store64(d + 16, load64(s + 16));
+        store64(d + 24, load64(s + 24));
+        return 0;
+    }
+    if n == 20 && (d <= s || d - s >= 8) {
+        store64(d, load64(s));
+        store64(d + 8, load64(s + 8));
+        store8(d + 16, load8(s + 16));
+        store8(d + 17, load8(s + 17));
+        store8(d + 18, load8(s + 18));
+        store8(d + 19, load8(s + 19));
+        return 0;
+    }
+    return hd_copy_n(d, s, n);
+}
+
+// hd_copy for any n.
+@total @span(d, n, s, n) @pre(n <= 16777216) fn hd_copy_n(d: u64, s: u64, n: u64) -> u64 {
     let i = 0;
     if d <= s || d - s >= 8 {
         while i < n && n - i >= 8 fuel 2097152 {
