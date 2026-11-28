@@ -214,6 +214,9 @@ const TZ_RC_MIN = 3;
 const TZ_LOOP_W_LOG2 = 1;
 const TZ_LOOP_W_DERIVED = 5;
 const TZ_LOOP_W_CAP = 30;
+// Per loop instead (wip A/B): a loop proven to run at most n times
+// (safety.tl sf_iters) weighs min(n, 2^TZ_LOOP_W_DERIVED), one without a
+// proven bound 2^TZ_LOOP_W_DERIVED (gen.tl rc_loop_sh).
 //
 // Inlining limits, in body tokens (gen.tl il_scan, il_ok, il_kok). tl0c
 // emits about 1.09 instructions and 5.7 bytes a source token (tlc's own
