@@ -1407,4 +1407,3 @@ fn main() -> u64 {
     }
     return tf_garble_run();
 }
-@legacy;
