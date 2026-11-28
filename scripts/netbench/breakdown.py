@@ -66,11 +66,14 @@ def txgen(d):
     bt = [x['block_time_ms'] for x in d['blocks']]
     il = d['inclusion_latency']['overall']
     mp = int(d['metadata'].get('max_pending', 0) or 0)
-    print(f"  txgen: {d['tps']:,.0f} tx/s, blocks {r['total_blocks']} ({r['avg_blocks_per_second']:.2f}/s), "
+    print(f"  included: {r['avg_tps']:,.0f} tx/s (blocks' transactions / {r['duration_ms'] / 1000:.0f} s); txgen sent {d['sent']:,}, "
+          f"accepted {d['success']:,}, refused {d['failed']:,} ({d['tps']:,.0f} tx/s: txgen's tps is sends per second, "
+          f"the included rate only under --max-pending)")
+    print(f"  blocks {r['total_blocks']} ({r['avg_blocks_per_second']:.2f}/s), "
           f"txs/block mean {st.mean(tc):,.0f} [min {min(tc)} max {max(tc)}], interval p50 {r['block_time_p50_ms']} ms")
     print(f"  inclusion (send -> block) ms p50/p90/p99 {il['p50_ms']:.0f}/{il['p90_ms']:.0f}/{il['p99_ms']:.0f}, "
           f"mean {il['mean_ms']:.0f}; RPC p50/p99 {d['latency']['p50_ms']:.2f}/{d['latency']['p99_ms']:.0f} ms; "
-          f"max_pending {mp:,} -> send-to-observed latency {mp / d['tps']:.2f} s")
+          + (f"max_pending {mp:,} -> send-to-observed latency {mp / d['tps']:.2f} s" if mp else "no pending cap"))
     a, s, c = lin(tc[:-1], bt[1:])
     print(f"  interval[n] = {a} ms + {s} us x txs[n-1] (r={c}); asymptote {1e6 / s if s else 0:,.0f} tx/s")
     return r['start_block'], r['end_block']

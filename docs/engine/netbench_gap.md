@@ -92,6 +92,48 @@ txs[n-1], r about 0.9):
   block's transactions from every pool at commit would take that off the
   critical path.
 
+## Uncapped matrix (always-gossip on main)
+
+3 rounds, alternating which goes first, 2 phases each: disk3 at main
+f44592f5 (always-gossip, e28baa34) against Rust 1.19.0, the matrix setup
+with `--max-pending 0` on both arms (bench-args, verified in each phase's
+bench-args.json), so txgen's window caps neither. Uncapped, txgen's own
+tx/s is its send rate (26-34k/s, with 0.6-1.8M sends refused per phase);
+the rows below count what the blocks included (run_stats.avg_tps).
+Runs: disk3 [46132013511](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46132013511),
+[46133533527](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46133533527),
+[46134788742](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46134788742);
+Rust [46132044886](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46132044886),
+[46133502899](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46133502899),
+[46134818589](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46134818589).
+
+| Median [min-max], 6 phases | Rust 1.19.0 | disk3 f44592f5 |
+|---|---|---|
+| Included tx/s | 13,357 [12,988-13,561] | **13,804 [13,420-13,983]** (1.03x) |
+| Sends accepted (90 s) | 1.26M | 1.71M |
+| Blocks / tx per block | 166 / 7,264 | 102 / 12,124 |
+| Interval p50 | 541 ms | 909 ms |
+| Interval model | 247-332 ms + 29-41 us/tx | 196-285 ms + 50-55 us/tx |
+| Inclusion p50 / p99 | 4.7 / 10.0 s | 8.8 / 19.0 s |
+| RPC p50 / p99 | 0.67 / 99 ms | 1.73 / 102 ms |
+| Build | 256-260 ms, 35-37 us/tx | 304-310 ms (execute ~207) |
+| Peers | newPayload 155-160 ms, 22 us/tx | arrival -> next build (pa) 511-528 ms = 40-71 ms + 37-39 us/tx |
+
+- Uncapped, both networks include ~13.5k tx/s: disk3 1.03x Rust. Neither
+  is capped by txgen any more; both by their block pipeline.
+- disk3 builds 1.7x bigger blocks but makes 0.6x as many: its interval is
+  ~870 ms against Rust's ~541. The next leader's wait from a block's
+  arrival to its own build grew from ~400 ms under the 50k window to
+  ~515 ms here (37-39 us/tx), while the proposer's build stayed ~306 ms.
+  Each validator now admits ~1.7M sends per phase plus every peer's
+  gossiped copy on the same thread that verifies, so intake competes with
+  verify. That path (W3, thread bea19691: batched sender recovery, verify
+  ahead of intake) is disk3's networked cap now; the interval model's
+  asymptote is 18.8-20.2k tx/s.
+- disk3's inclusion latency is twice Rust's because it accepts 36% more
+  sends into a deeper pool (TL_POOL_PENDING 120,000), not because blocks
+  are slower to include them: the same rate drains a longer queue.
+
 ## Next
 
 - A fresh 3-round matrix against Rust with the new default and
