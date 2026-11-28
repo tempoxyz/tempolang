@@ -1750,9 +1750,9 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 85.4% of src-tl function lines.
+Ratchet: checked >= 85.9% of src-tl function lines.
 
-Ratchet: legacy files <= 106 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 105 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 85.4% when the hash drivers (keccak, keccak_many, sha256,
 sha512, ripemd160, blake2f, blake3, hmac, transcript, hash_bench) dropped
@@ -2774,10 +2774,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rlp.tl` | `enc_at` | wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP |
 | `src-tl/node/rlp.tl` | `mem_copy` | raw memmove: callers pass an n-byte destination and source (they may overlap) |
 | `src-tl/node/rpc_access.tl` | `rcl_head_state` | node/rpc.tl's rpc_head_state (@legacy, not checked yet): positions the state at request param i's block |
-| `src-tl/node/rpc_call.tl` | `rcl_begin` | the build's state_begin_block (node/state_full.tl, @legacy, not checked yet): a simulated block over the head state, no parent root |
-| `src-tl/node/rpc_call.tl` | `rcl_abort` | the build's state_abort (node/state_full.tl, @legacy, not checked yet): drops the block rcl_begin opened |
-| `src-tl/node/rpc_call.tl` | `rcl_checkpoint` | the build's state_checkpoint (node/state_full.tl, @legacy, not checked yet) inside the open block |
-| `src-tl/node/rpc_call.tl` | `rcl_revert` | the build's state_revert (node/state_full.tl, @legacy, not checked yet) to a checkpoint rcl_checkpoint took |
+| `src-tl/node/rpc_call.tl` | `rcl_begin` | the build's state_begin_block with parent root 0: no parent root, a simulated block over the head state |
 | `src-tl/node/rpc_filter.tl` | `flt_getrandom` | getrandom(2) of 16 bytes into flt_rnd, a 16-byte global |
 | `src-tl/node/rpc_fw.tl` | `fw_rlimit` | getrlimit(2) (op 97) or setrlimit(2) (op 160) of RLIMIT_NOFILE with the 16-byte rlimit buffer fw_rl: the kernel touches no other memory |
 | `src-tl/node/rpc_fw.tl` | `fw_ep` | epoll_wait(2) of at most n 12-byte events into ev (op 0), else epoll_ctl(2) of fd with the 12-byte event at ev (n >= 1): the kernel touches no other memory |
@@ -2788,7 +2785,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_json.tl` | `rq_eq_at` | raw loads of the NUL-terminated literal s, stopping at its NUL, and of b[o + i] for o + i < o + l <= n (checked here) |
 | `src-tl/node/rpc_pool.tl` | `pl_tx_json_bufl` | node/rpc_pool.tl's pl_tx_json_buf (not checked yet: pl_decode, pl_fields, pl_pending_form): the n <= PL_BUFCAP bytes at pl_buf as a pending transaction object |
 | `src-tl/node/rpc_trace.tl` | `trl_imp_block_env` | node/import.tl's imp_block_env (@legacy, not checked yet) of the replayed block's decoded header |
-| `src-tl/node/rpc_trace.tl` | `trl_trs_load` | node/rpc_trace_state.tl's trs_load (@legacy, not checked yet): the replayed block's captured state |
 | `src-tl/node/rpc_trace.tl` | `trl_imp_is_system` | node/import.tl's imp_is_system (@legacy, not checked yet) of a decoded transaction slot of the replayed block |
 | `src-tl/node/rpc_trace.tl` | `trf_code` | words w, w + 1 of an account record (14/15 pre, 16/17 post) are the code address and length exec/trace.tl's tr_state_pre/tr_state_post took from state.tl's code (if_code, if_code_len), mapped while the trace is written; halts unless n is that length |
 | `src-tl/node/rpc_trace_call.tl` | `trcl_rh_goto` | node/rpc.tl's rh_goto (@legacy, not checked yet) |

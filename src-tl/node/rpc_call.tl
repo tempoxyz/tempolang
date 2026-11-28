@@ -62,13 +62,6 @@ var rc_value: u64;
 var rc_al_n: u64;
 var rc_al_a: u64;               // 32 per address (20 used)
 
-// The build's state front (node/state_full.tl in the full builds,
-// @legacy, not checked yet), wrapped one each.
-@trusted("the build's state_begin_block (node/state_full.tl, @legacy, not checked yet): a simulated block over the head state, no parent root") fn rcl_begin(number: u64) -> u64 { return state_begin_block(number, 0); }
-@trusted("the build's state_abort (node/state_full.tl, @legacy, not checked yet): drops the block rcl_begin opened") fn rcl_abort() -> u64 { return state_abort(); }
-@trusted("the build's state_checkpoint (node/state_full.tl, @legacy, not checked yet) inside the open block") fn rcl_checkpoint() -> u64 { return state_checkpoint(); }
-@trusted("the build's state_revert (node/state_full.tl, @legacy, not checked yet) to a checkpoint rcl_checkpoint took") fn rcl_revert(cp: u64) -> u64 { return state_revert(cp); }
-
 // The nonce precompile's address (0x4e4f4e4345 00.., as handler.tl's
 // hd_a_nonce) in a 32-byte buffer of its own.
 var rc_na: [u8; 32];
@@ -80,6 +73,10 @@ var rc_na: [u8; 32];
     rc_na[4] = 0x45;
     return bufaddr(rc_na);
 }
+
+// A simulated block over the head state: state_begin_block with no parent
+// root (0), which its @span(parent_root32, 32) cannot state.
+@trusted("the build's state_begin_block with parent root 0: no parent root, a simulated block over the head state") fn rcl_begin(number: u64) -> u64 { return state_begin_block(number, 0); }
 
 // Address i of the request's access list (its 20 bytes).
 // (halts before rc_init and on i >= RC_ALMAX)
@@ -1065,7 +1062,7 @@ var rc_cp: u64;
 fn rc_open() -> u64 {
     rc_save_pn = pn;
     if rc_many == 1 {
-        rc_cp = rcl_checkpoint();
+        rc_cp = state_checkpoint();
     } else if rcl_begin(wadd(rc_imp64(BE_NUMBER), 1)) != IF_OK {
         return 1;
     }
@@ -1080,9 +1077,9 @@ fn rc_open() -> u64 {
     store64(env + BE_NUMBER, rc_base64(BE_NUMBER));
     if exec_block_begin(env) != IF_OK {
         if rc_many == 1 {
-            rcl_revert(rc_cp);
+            state_revert(rc_cp);
         } else {
-            rcl_abort();
+            state_abort();
         }
         return 1;
     }
@@ -1117,10 +1114,10 @@ fn rc_close() -> u64 {
     ro_end();
     if rc_many == 1 {
         if rc_keep == 0 {
-            rcl_revert(rc_cp);
+            state_revert(rc_cp);
         }
     } else {
-        rcl_abort();
+        state_abort();
     }
     pn = rc_save_pn;
     return 0;

@@ -301,7 +301,6 @@ fn trq_parse(i: u64) -> u64 {
 
 // The callees in node/import.tl, not checked yet, wrapped one each.
 @trusted("node/import.tl's imp_block_env (@legacy, not checked yet) of the replayed block's decoded header") fn trl_imp_block_env(hdr: u64) -> u64 { return imp_block_env(hdr); }
-@trusted("node/rpc_trace_state.tl's trs_load (@legacy, not checked yet): the replayed block's captured state") fn trl_trs_load(number: u64) -> u64 { return trs_load(number); }
 @trusted("node/import.tl's imp_is_system (@legacy, not checked yet) of a decoded transaction slot of the replayed block") fn trl_imp_is_system(t: u64) -> u64 { return imp_is_system(t); }
 
 // Slot e's account index.
@@ -356,7 +355,7 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
     let hdr = fld(rpc_root, 0);
     let ntx = pool_l(fld(rpc_root, B_TXS));
     let rn = rpc_ntx();
-    if (load64(rec + 24) & RS_F_RCPT) == 0 || trl_trs_load(num) != 0 {
+    if (load64(rec + 24) & RS_F_RCPT) == 0 || trs_load(num) != 0 {
         return rpc_fail(1, 32000, rm_hist, 32);
     }
     // the env, the BLOCKHASH ring and the head's fork rule are the import's:
