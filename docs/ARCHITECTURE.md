@@ -20,8 +20,9 @@ the compiler itself written in tempolang.
 4. **Compilation is checked, not trusted.** Generated code is checked against
    its source by translation validation: the native code must agree with the
    interpreter.
-   (Today tv.tl validates gen.tl, whose code no product runs; see "One
-   tl-ledger backend" under Verification for the move to gen0 alone.)
+   (tv0.tl validates gen0's modules, the code the node links, one level
+   above tl0c; tv.tl validates gen.tl, which no product runs, until both go
+   in "One tl-ledger backend" under Verification.)
 
 ## Results
 
@@ -9220,50 +9221,106 @@ on its own:
    validates gen0's output one level up, before tl0c, where the code is
    still small and regular:
 
-   **tv0** (src-tl/tv0.tl, scripts/tv0.sh, test group tv): for every op of
-   a program gen0 accepts, the op's function in the module (prefix g0m) is
-   checked against interp.tl's semantics of the op's body, with no trust in
-   gen0's internals. It reads only the module text and the program:
-   - The module's op functions use a closed subset of tl0: let and
-     assignment of u64 locals (c, loop counters), the workspace w from
-     g0m_ws() and the argument block a, word ops of node/pc_lg.tl over
-     32-byte words at w + k and a + 32 i (lr_set, lr_cmp, lr_add, lr_sub,
-     lr_mul, lr_div, lr_bool and the rest of the pc_lg/word.tl table, each
-     with a stated meaning on u256), g0m_get/g0m_put cell calls, if/else,
-     while with fuel, return 0, return K (an error index) and return
-     LR_FAULT. tv0 parses that subset; anything else fails validation.
+   **tv0** (src-tl/tv0.tl, src-tl/drivers/tv0.tl, scripts/tv0.sh, test
+   group tv): `tv0 PROGRAM MODULE` checks, for every op, the op's function
+   in the module (any prefix P, with or without the node bindings) against
+   interp.tl's semantics of the op's body, with no trust in gen0's
+   internals. It reads only the module text, with a tokenizer of its own,
+   and the program, through parse.tl; it prints `tv0: OP ok (P paths, A
+   alias cases)` or `tv0: OP FAIL reason` per op.
+   - The module's op functions use a closed subset of tl0, which tv0
+     parses (anything else fails validation, with the module line): `let w
+     = P_ws(); let c = 0;`, `c = N` and ifs over `c == N`; lr_set, lr_copy,
+     lr_bool, lr_div, lr_divc, P_get and P_put on 32-byte words at w + 32 k
+     and a + 32 i; ifs over lr_cmp, lr_add, lr_sub, lr_mul, lr_mulc,
+     lr_iszero and lr_hi128 compared with == or != to a number (each word
+     op with its meaning on u256, a flipped comparison included); `return
+     N` and `return LR_FAULT`; for loops (`let j = 0; while j < P_an[k] &&
+     j < N fuel F { w_from_be(a + 32 e, P_ael(P_aj[k], j), off, len); ...
+     j = j + 1; }`) and walks (`while lr_iszero(a + 32 e) == 0 && j < N
+     fuel F { ... }`); P_pfresh and P_pforget, which only tell the embedder
+     which packed words to load again and read or write no cell; and
+     lr_copy into P_rv, a revert's argument, outside interp's semantics.
+     P_ws must be `if P_w == 0 { P_w = arena_alloc(N); lr_zero(P_w);
+     lr_set(P_w + K, ...) ... }`: the words it sets are constants no op may
+     write, and every other word holds an unknown (what an earlier call left
+     there). tv0 also checks the module's tables: each P_E_<error> = k is
+     errs.tl's numbering (recomputed from the program), P_S_ and P_O_ name
+     parse.tl's state and op of that index, and P_call dispatches op N to
+     P_<op N>.
    - Method: tv.tl's, moved up a level. Both sides run symbolically over
-     hash-consed u256 terms (arguments, a cell's initial value per (state,
-     key terms), constants, +, -, *, /, %, comparisons, overflow
-     predicates). Each module branch on a predicate forks the path; the
-     source op then runs symbolically under the same predicate values, and
-     every comparison or overflow check it makes must be one the module
-     path decided. For each alias case of the op's address parameters (set
-     partitions, as tv.tl), the two must agree on the outcome (ok, the
-     error index of errs.tl's numbering, LR_FAULT for interp's
-     overflow/underflow/division by zero) and, when ok, on the final value
-     of every cell written and on the order-independent set of writes; a
-     rollback op's revert leaves every cell unchanged. Loops: gen0's for
-     loops run with their fuel bound; paths are explored to a fixed budget
-     per op and an op over budget fails validation (listed, not skipped).
-   - Gate: every op of the 18 programs whose modules the node links
-     (src-tl/node/pc_lg_*.tl) and of the programs tv.tl covers today
-     validates; the oracle's 44 module mutants (tests/oracle/mutants.txt,
-     a flipped if in an op's function) are each refuted by tv0 with the
-     path that tells them apart; a planted gen0.tl edit per rule family
-     (scripts/test.sh mutants) is refuted.
+     hash-consed u256 terms (arguments, a cell's initial value per state,
+     key terms and loop epoch, constants, +, -, *, /, unknowns). A
+     comparison of two terms is one predicate (less, equal or greater)
+     decided once per path; a - b underflows exactly when a < b, a u128 cell's
+     write faults when its value is greater than 2^128 - 1 and a divisor is
+     zero when it equals 0, so the module's checks and the source's are the
+     same predicates; an add's and a product's overflow are predicates of
+     their own. The module runs first, then the source, on one path: each
+     predicate neither side decided yet forks (two or three ways), and the
+     paths are every assignment of them, depth first, so a check the module
+     skips or adds shows as a path where the outcomes differ. Equalities
+     are union-find classes with congruence (equal operands make equal
+     sums; constants fold), and a path whose decisions contradict each
+     other (two constants in one class, a fact a merge breaks, constant
+     bounds that leave no value) is dead and skipped. Cells are a write log
+     per side over one table of initial reads both share: a read compares
+     its keys with each earlier write's and initial read's of its state, so
+     the alias cases of keys are forks too, decided lazily (no set
+     partitions). On every live path the two agree on the outcome (0, k the
+     1-based index of the require's error in errs.tl's numbering, LR_FAULT
+     for interp's overflow, underflow, division by zero and u128 bound)
+     and, when ok, on the final value of every cell either side wrote; a
+     revert is rolled back by the embedder (by interp), so its cells are not
+     compared. Loops are proven by induction, not unrolled (the fuel is 2^19
+     elements and 2^24 links): at the head of the path's k-th loop both
+     sides' cells must agree; then both continue from an unknown state of
+     epoch k (every cell, every module word the body writes and every
+     source local it assigns unknown, the element or the cursor one shared
+     unknown). The path either leaves the loop (for: the elements ran out;
+     walk: the cursor is 0) and goes on, or takes one step from that state
+     and ends there, where both must agree on the outcome, on every cell
+     written since the head and, for a walk, on the next cursor (the
+     module's cursor word against the source's NEXT read). A for's bound
+     must cover the array's declared length and its element read the
+     element's type (the low 20 bytes of an address). A failure prints the
+     path: each forked predicate with its outcome.
+   - Assumptions, stated rather than checked: a bool cell holds 0 or 1
+     (gen0 reads a bool cell as word != 0, as the Rust reference does; interp
+     reads the word); a walk ends within interp's 65,536 links (the
+     module's bound is 2^24; the reference runs out of gas first); an array
+     argument is no longer than its declared length (the ABI decoder checks
+     it). A source local carried from one loop step to the next is an
+     unknown on both sides, so a program that needs one fails validation
+     rather than passing.
+   - Gate (scripts/tv0.sh in group tv): every op of the 18 modules the node
+     links validates against its program (168 of 168, the committed text),
+     and so does every op of gen0's module of each other program in
+     examples/, examples/precompiles/ and tests/ (249 of 249 ops over 27
+     programs, 39,072 live paths); the oracle's 44 module mutants
+     (tests/oracle/mutants.txt, the N-th == or != if of an op's function
+     flipped; a mutant of a linked program flips its committed module,
+     gen0's output byte for byte) are each refuted, printed with the path
+     that tells them apart; and a planted edit per rule family of gen0.tl
+     or errs.tl is refuted (a -= compiled as +=, a + as -, <= as <, a map
+     read's first key, the u128 bound dropped, address equality negated,
+     the error numbering off by one, a walk's NEXT read with a key). tv0
+     itself takes about 2 s for the 27 programs; the script's time is
+     building gen0 (about 8 s, once more per planted edit) and gen0 on the
+     programs the node does not link (validator_config_v2.tl about 3 min),
+     whose modules it keeps in target/tv0/mod; on a warm cache it takes
+     1 min 45 s with JOBS=2 on a 5-core machine.
    - What stays trusted: tl0c's compilation of the module, as it is for
      every tl0 program the node runs (its bootstrap fixed point, tests/tl0,
      fuzz_tlc, and the gen0 DST and oracle that run the compiled module
-     against interp.tl and the Rust reference).
+     against interp.tl and the Rust reference); the node bindings (P_get and
+     P_put, the ABI decoder behind P_an, P_aj and P_ael, P_pfresh and
+     P_pforget's metering); and parse.tl's reading of the program, which
+     tv0, gen0 and interp.tl share.
 
-   Decision: gen.tl and tv.tl are deleted together (step 4 with this step),
-   and Principle 4 says what holds until tv0 lands: compilation is checked
-   by running it (the gen0 DST against interp.tl on random programs and
-   states, the oracle against Tempo's Rust precompiles on recorded and live
-   sessions, module mutants that both must catch) rather than by per-op
-   validation; tv0 restores per-op validation at the tl0 level and is the
-   next item of this list.
+   Decision: gen.tl and tv.tl are deleted together (step 4 with this step);
+   tv0 is built and gated first, so per-op validation covers gen0's modules
+   before tv.tl goes. Until step 4 lands, group tv runs both.
 
 ## Oracle
 
