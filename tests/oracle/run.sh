@@ -55,7 +55,8 @@ build() {
   local name=$1 f; shift
   case $TL0C in
     */target/*) "$TL0C" build0 "$@" -o "$T/$name" 2> "$T/$name.err" ;;
-    *) for f in "$@"; do cat "$f"; echo; done > "$T/$name.src" &&
+    # gen0 (its files each checked, not one legacy program): 0x1c between files
+    *) for f in "$@"; do cat "$f"; if [ "$name" = gen0 ]; then printf '\n\034'; else echo; fi; done > "$T/$name.src" &&
        "$TL0C" build0 < "$T/$name.src" > "$T/$name" 2> "$T/$name.err" ;;
   esac || { bad "build $name" "$(head -c 300 "$T/$name.err")"; return 1; }
   chmod +x "$T/$name"
