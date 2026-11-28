@@ -95,6 +95,11 @@ const M0_DIVC = 9;
 const M0_CSET = 10;
 const M0_RET = 11;
 const M0_IF = 12;
+// Loops: j = j + 1 (a loop's last statement), for over an array argument,
+// walk while a cursor argument is not 0.
+const M0_JINC = 13;
+const M0_FOR = 14;
+const M0_WALK = 15;
 // Conditions of an if: c, lr_cmp, lr_add, lr_sub, lr_mul, lr_mulc,
 // lr_iszero, lr_hi128 (compared with == or != to a number).
 const MC_C = 1;
@@ -116,6 +121,14 @@ const T0N_SUB = 6;
 const T0N_MUL = 7;
 const T0N_DIV = 8;
 const T0N_BOOL = 9;
+// A loop head's unknown (sub-kind a, epoch b, index c): 1 a module word
+// the body writes, 2 a source local the body assigns, 3 a for loop's
+// element, 4 a walk's cursor (3 and 4 shared by both sides).
+const T0N_HV = 10;
+// Loops per path, and the module's outcome after one loop step.
+const T0_LOOPS = 64;
+const T0_STEP = 4294967296;
+const MP_AND = 9766;
 
 // Fact kinds: a comparison (0 less, 1 equal, 2 greater, 3 not equal) and
 // an add's or a product's overflow (0 or 1).
@@ -142,6 +155,8 @@ const W0_NONDET = 15;
 const W0_DIVC0 = 16;
 const W0_SSTMT = 17;
 const W0_STATE = 18;
+const W0_NEST = 19;
+const W0_LOOPS = 20;
 
 var t0_kw: [u8; 224] = "fnletifelsereturnwhilefuelconstwacu64LR_FAULTlr_setlr_copylr_boollr_addlr_sublr_mullr_mulclr_divlr_divclr_cmplr_iszerolr_hi128bufaddroplr_zeroarena_allocw_from_be_ws_get_put_pfresh_pforget_rv_w_call_N_OPS_E__S__O__an_aj_ael";
 const KW_FN = 2;
@@ -186,8 +201,11 @@ const KWP_N_OPS = 50694;
 const KWP_E_ = 52227;
 const KWP_S_ = 52995;
 const KWP_O_ = 53763;
+const KWP_AN = 54531;
+const KWP_AJ = 55299;
+const KWP_AEL = 56068;
 
-var t0_msgs: [u8; 1024] = "ok|module: no function for the op|module: unexpected token|module: loops are not supported yet|module: bad word address|module: nesting too deep|module: writes a word P_ws sets|module: falls off its end|source: for loops and walks are not supported yet|source: unsupported expression|source: unsupported key|outcome differs|cell differs|path budget exceeded|term, fact or decision budget exceeded|nondeterministic run|lr_divc by 0|source: unsupported statement|module: bad state index|";
+var t0_msgs: [u8; 1024] = "ok|module: no function for the op|module: unexpected token|module: unsupported loop|module: bad word address|module: nesting too deep|module: writes a word P_ws sets|module: falls off its end|source: for loops and walks are not supported yet|source: unsupported expression|source: unsupported key|outcome differs|cell differs|path budget exceeded|term, fact or decision budget exceeded|nondeterministic run|lr_divc by 0|source: unsupported statement|module: bad state index|a loop inside a loop|loops differ|";
 
 // ---- the module text and its tokens ----
 
@@ -851,6 +869,41 @@ fn t0_pcond(s: u64) -> u64 {
     return 0;
 }
 
+// Tokens a and b are the same identifier.
+@total fn t0_samename(a: u64, b: u64) -> u64 {
+    if t0_tk(a) != MK_ID || t0_tk(b) != MK_ID || a >= T0_TOK || b >= T0_TOK {
+        return 0;
+    }
+    let s = tk0_s[a];
+    let e = tk0_e[a];
+    let s2 = tk0_s[b];
+    let e2 = tk0_e[b];
+    if e < s || e2 < s2 || e - s != e2 - s2 || e > T0_MB || e2 > T0_MB {
+        return 0;
+    }
+    let i = 0;
+    while i < e - s && i < T0_MB fuel T0_MB {
+        if t0_mb(s + i) != t0_mb(s2 + i) {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// A loop body's last statement is j = j + 1.
+fn t0_lastjinc(first: u64) -> u64 {
+    let s = first;
+    let last = NIL;
+    let it = 0;
+    while it < T0_ST && s < T0_ST fuel T0_ST {
+        last = s;
+        s = ms_n[s];
+        it = it + 1;
+    }
+    return last < T0_ST && ms_k[last] == M0_JINC;
+}
+
 // One statement other than an if: its index.
 fn t0_pstmt() -> u64 {
     let t = t0_p;
@@ -945,6 +998,20 @@ fn t0_pstmt() -> u64 {
         ms_b[s] = t0_caddr();
         ms_c[s] = t0_caddr();
         t0_eat(')');
+    } else if t0_is(t, KW_LET) && t0_tk(t + 1) == MK_ID && t0_pu(t + 2, '=') && t0_tk(t + 3) == MK_NUM && t0_tv(t + 3) == 0 {
+        // a loop's counter: let j = 0;
+        t0_adv();
+        t0_adv();
+        t0_adv();
+        t0_adv();
+        s = t0_new(M0_NOP);
+    } else if t0_tk(t) == MK_ID && t0_pu(t + 1, '=') && t0_samename(t, t + 2) && t0_pu(t + 3, '+') && t0_tk(t + 4) == MK_NUM && t0_tv(t + 4) == 1 {
+        t0_adv();
+        t0_adv();
+        t0_adv();
+        t0_adv();
+        t0_adv();
+        s = t0_new(M0_JINC);
     } else if t0_is(t, KW_LET) || t0_is(t, KW_WHILE) {
         t0_err(W0_LOOP);
         return 0;
@@ -970,7 +1037,100 @@ fn t0_pstmt() -> u64 {
     let it = 0;
     while it < T0_ST && t0_perr == 0 && !t0_pu(t0_p, '}') && t0_tk(t0_p) != MK_EOF fuel T0_ST {
         let s = 0;
-        if t0_is(t0_p, KW_IF) {
+        if t0_is(t0_p, KW_WHILE) {
+            t0_adv();
+            let tq = t0_p;
+            if t0_tk(tq) == MK_ID && t0_pu(tq + 1, '<') && t0_isp(tq + 2, KWP_AN) {
+                // for: while j < P_an[k] && j < N fuel F { w_from_be(a + E,
+                // P_ael(P_aj[k], j), off, len); ... j = j + 1; }
+                s = t0_new(M0_FOR);
+                t0_adv();
+                t0_adv();
+                t0_adv();
+                t0_eat('[');
+                let ap = t0_num();
+                t0_eat(']');
+                t0_eat(MP_AND);
+                if !t0_samename(t0_p, tq) {
+                    t0_err(W0_LOOP);
+                }
+                t0_adv();
+                t0_eat('<');
+                let bound = t0_num();
+                t0_eatw(KW_FUEL);
+                t0_num();
+                t0_eat('{');
+                t0_eatw(KW_W_FROM_BE);
+                t0_eat('(');
+                let el = t0_addr(0);
+                t0_eat(',');
+                t0_eatp(KWP_AEL);
+                t0_eat('(');
+                t0_eatp(KWP_AJ);
+                t0_eat('[');
+                let aj = t0_num();
+                t0_eat(']');
+                t0_eat(',');
+                if !t0_samename(t0_p, tq) {
+                    t0_err(W0_LOOP);
+                }
+                t0_adv();
+                t0_eat(')');
+                let off = t0_cnum();
+                let ln = t0_cnum();
+                t0_eat(')');
+                t0_eat(';');
+                let body = t0_pblock(dep - 1);
+                t0_eat('}');
+                if s >= T0_ST {
+                    fail(K_LIMIT, 0);
+                }
+                ms_a[s] = ap;
+                ms_b[s] = bound;
+                ms_c[s] = el;
+                ms_d[s] = off;
+                ms_e[s] = ln;
+                ms_f[s] = aj;
+                ms_t[s] = body;
+                if t0_perr == 0 && !t0_lastjinc(body) {
+                    t0_err(W0_LOOP);
+                }
+            } else if t0_is(tq, KW_LR_ISZERO) {
+                // walk: while lr_iszero(a + E) == 0 && j < N fuel F { ... }
+                s = t0_new(M0_WALK);
+                t0_adv();
+                t0_eat('(');
+                let cur = t0_addr(0);
+                t0_eat(')');
+                t0_eat(MP_EQ);
+                if t0_num() != 0 {
+                    t0_err(W0_LOOP);
+                }
+                t0_eat(MP_AND);
+                if t0_tk(t0_p) != MK_ID {
+                    t0_err(W0_LOOP);
+                }
+                t0_adv();
+                t0_eat('<');
+                let bound = t0_num();
+                t0_eatw(KW_FUEL);
+                t0_num();
+                t0_eat('{');
+                let body = t0_pblock(dep - 1);
+                t0_eat('}');
+                if s >= T0_ST {
+                    fail(K_LIMIT, 0);
+                }
+                ms_a[s] = cur;
+                ms_b[s] = bound;
+                ms_t[s] = body;
+                if t0_perr == 0 && !t0_lastjinc(body) {
+                    t0_err(W0_LOOP);
+                }
+            } else {
+                t0_err(W0_LOOP);
+            }
+        } else if t0_is(t0_p, KW_IF) {
             t0_adv();
             s = t0_new(M0_IF);
             t0_pcond(s);
@@ -1194,9 +1354,10 @@ fn t0_cnode(k: u64, a: u64, b: u64) -> u64 {
     return t0_node(k, a, b, 0, 0);
 }
 
-// a + b with its carry into t0_carry when both are constants (folded).
+// Constants a + b, its carry into t0_carry.
 var t0_carry: u64;
-fn t0_add(a: u64, b: u64) -> u64 {
+fn t0_kadd(a: u64, b: u64) -> u64 {
+    t0_carry = 0;
     if t0_isk(a) && t0_isk(b) {
         let x0 = wadd(t0_na(a), t0_na(b));
         let c0 = x0 < t0_na(a);
@@ -1211,10 +1372,11 @@ fn t0_add(a: u64, b: u64) -> u64 {
         t0_carry = (y3 < t0_nd(a)) | (x3 < y3);
         return t0_k(x0, x1, x2, x3);
     }
-    return t0_cnode(T0N_ADD, a, b);
+    return 0;
 }
 
-fn t0_sub(a: u64, b: u64) -> u64 {
+// Constants a - b (mod 2^256).
+fn t0_ksub(a: u64, b: u64) -> u64 {
     if t0_isk(a) && t0_isk(b) {
         let x0 = wsub(t0_na(a), t0_na(b));
         let c0 = t0_na(a) < t0_na(b);
@@ -1228,7 +1390,7 @@ fn t0_sub(a: u64, b: u64) -> u64 {
         let x3 = wsub(y3, c2);
         return t0_k(x0, x1, x2, x3);
     }
-    return t0_node(T0N_SUB, a, b, 0, 0);
+    return 0;
 }
 
 // Decisions: the path's forks in order, value and arity; t0_fi the next.
@@ -1297,17 +1459,156 @@ fn t0_find(x: u64) -> u64 {
     return r;
 }
 
-fn t0_union(x: u64, y: u64) -> u64 {
+// Term x as an operand: its class's constant, else the class's root.
+fn t0_canon1(x: u64) -> u64 {
+    let r = t0_find(x);
+    let k = t0_kof(r);
+    if k != 0 {
+        return k;
+    }
+    return r;
+}
+
+// a + b, a - b, a * b, a / b over the operands' classes (constants folded
+// for + and -), so equal operands make one term.
+fn t0_add(a: u64, b: u64) -> u64 {
+    let x = t0_canon1(a);
+    let y = t0_canon1(b);
+    if t0_isk(x) && t0_isk(y) {
+        return t0_kadd(x, y);
+    }
+    return t0_cnode(T0N_ADD, x, y);
+}
+
+fn t0_sub(a: u64, b: u64) -> u64 {
+    let x = t0_canon1(a);
+    let y = t0_canon1(b);
+    if t0_isk(x) && t0_isk(y) {
+        return t0_ksub(x, y);
+    }
+    return t0_node(T0N_SUB, x, y, 0, 0);
+}
+
+fn t0_mul(a: u64, b: u64) -> u64 {
+    return t0_cnode(T0N_MUL, t0_canon1(a), t0_canon1(b));
+}
+
+fn t0_div(a: u64, b: u64) -> u64 {
+    return t0_node(T0N_DIV, t0_canon1(a), t0_canon1(b), 0, 0);
+}
+
+// A path whose decisions contradict each other (two constants, or a
+// fact and an equality): neither side's behaviour on it matters.
+var t0_dead: u64;
+
+// Merge the classes of x and y (raw): two different constants are a
+// contradiction.
+fn t0_union0(x: u64, y: u64) -> u64 {
     let rx = t0_find(x);
     let ry = t0_find(y);
     if rx == ry || rx >= T0_NODES || ry >= T0_NODES {
         return 0;
     }
+    let kx = t0_kof(rx);
+    let ky = t0_kof(ry);
+    if kx != 0 && ky != 0 && t0_kcmp(kx, ky) != 1 {
+        t0_dead = 1;
+        return 0;
+    }
     uf_p[rx] = ry;
     if uf_k[ry] == 0 {
-        uf_k[ry] = uf_k[rx];
+        uf_k[ry] = kx;
     }
     return 0;
+}
+
+// Term n again over its operands' current classes.
+fn t0_rebuild(n: u64) -> u64 {
+    let k = t0_nk(n);
+    let a = t0_na(n);
+    let b = t0_nb(n);
+    if k == T0N_ADD {
+        return t0_add(a, b);
+    }
+    if k == T0N_SUB {
+        return t0_sub(a, b);
+    }
+    if k == T0N_MUL {
+        return t0_mul(a, b);
+    }
+    if k == T0N_DIV {
+        return t0_div(a, b);
+    }
+    if k == T0N_BOOL {
+        return t0_bool(a);
+    }
+    return n;
+}
+
+// Congruence after a merge: every operation on merged operands joins the
+// class of the same operation on their roots (constants folded), until
+// nothing changes; then every fact must still hold (else the path is
+// dead).
+fn t0_congr() -> u64 {
+    let round = 0;
+    let changed = 1;
+    while changed != 0 && round < 16 && t0_dead == 0 fuel 16 {
+        changed = 0;
+        let n = 1;
+        while n < t0_nn && n < T0_NODES fuel T0_NODES {
+            let k = nk0[n];
+            if k == T0N_ADD || k == T0N_SUB || k == T0N_MUL || k == T0N_DIV || k == T0N_BOOL {
+                let c = t0_rebuild(n);
+                if c != 0 && t0_find(c) != t0_find(n) {
+                    t0_union0(c, n);
+                    changed = 1;
+                }
+            }
+            n = n + 1;
+        }
+        round = round + 1;
+    }
+    let i = 0;
+    while i < t0_nf && i < T0_FACTS fuel T0_FACTS {
+        let x = t0_find(f0_x[i]);
+        let y = t0_find(f0_y[i]);
+        let v = f0_v[i];
+        let kx = t0_kof(x);
+        let ky = t0_kof(y);
+        if f0_k[i] == T0F_CMP {
+            if x == y {
+                t0_dead = 1;
+            } else if kx != 0 && ky != 0 {
+                let c = t0_kcmp(kx, ky);
+                if (v == 3 && c == 1) || (v <= 2 && c != v) {
+                    t0_dead = 1;
+                }
+            } else if kx != 0 || ky != 0 {
+                // a class's constant bounds must leave it a value
+                let r = x;
+                if kx != 0 {
+                    r = y;
+                }
+                t0_bounds(r);
+                if t0_kcmp(t0_lo, t0_hi) == 2 {
+                    t0_dead = 1;
+                }
+            }
+        } else if f0_k[i] == T0F_ADD && kx != 0 && ky != 0 {
+            t0_kadd(kx, ky);
+            if t0_carry != v {
+                t0_dead = 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Merge the classes of x and y, with congruence.
+fn t0_unite(x: u64, y: u64) -> u64 {
+    t0_union0(x, y);
+    return t0_congr();
 }
 
 @total fn t0_kof(r: u64) -> u64 {
@@ -1414,13 +1715,13 @@ fn t0_bounds(r: u64) -> u64 {
                 kc = t0_kof(o);
             }
             if kc != 0 && v == 0 && !t0_iszk(kc) {
-                let c = t0_sub(kc, t0_k(1, 0, 0, 0));
+                let c = t0_ksub(kc, t0_k(1, 0, 0, 0));
                 if t0_kcmp(c, t0_hi) == 0 {
                     t0_hi = c;
                 }
             }
             if kc != 0 && v == 2 && !t0_ismax(kc) {
-                let c = t0_add(kc, t0_k(1, 0, 0, 0));
+                let c = t0_kadd(kc, t0_k(1, 0, 0, 0));
                 if t0_kcmp(c, t0_lo) == 2 {
                     t0_lo = c;
                 }
@@ -1484,12 +1785,16 @@ fn t0_eq(x: u64, y: u64, alias: u64) -> u64 {
         return 0;
     }
     t0_allow(rx, ry, kx, ky, f);
+    if !t0_aeq && !t0_alt && !t0_agt {
+        t0_dead = 1;
+        return 0;
+    }
     if !t0_aeq {
         t0_fact(T0F_CMP, rx, ry, 3);
         return 0;
     }
     if !t0_alt && !t0_agt {
-        t0_union(rx, ry);
+        t0_unite(rx, ry);
         return 1;
     }
     let d = t0_decide(2);
@@ -1498,7 +1803,7 @@ fn t0_eq(x: u64, y: u64, alias: u64) -> u64 {
     }
     if d == 1 {
         t0_log(T0F_CMP, x, y, 1);
-        t0_union(rx, ry);
+        t0_unite(rx, ry);
         return 1;
     }
     t0_log(T0F_CMP, x, y, 3);
@@ -1532,7 +1837,7 @@ fn t0_cmp(x: u64, y: u64) -> u64 {
     let n = lt + eq + gt;
     let v = 0;
     if n == 0 {
-        // no outcome: an infeasible path, which both sides then share
+        t0_dead = 1;
         return 1;
     }
     let forked = n > 1;
@@ -1568,7 +1873,7 @@ fn t0_cmp(x: u64, y: u64) -> u64 {
         t0_log(T0F_CMP, x, y, r);
     }
     if r == 1 {
-        t0_union(rx, ry);
+        t0_unite(rx, ry);
     } else {
         t0_fact(T0F_CMP, rx, ry, r);
     }
@@ -1582,7 +1887,7 @@ fn t0_ovfl(k: u64, a: u64, b: u64) -> u64 {
     let ka = t0_kof(ra);
     let kb = t0_kof(rb);
     if k == T0F_ADD && ka != 0 && kb != 0 {
-        t0_add(ka, kb);
+        t0_kadd(ka, kb);
         return t0_carry;
     }
     if (ka != 0 && t0_iszk(ka)) || (kb != 0 && t0_iszk(kb)) {
@@ -1638,7 +1943,7 @@ fn t0_teq(x: u64, y: u64) -> u64 {
         return t0_teq_d(dep - 1, t0_na(x), t0_na(y));
     }
     if k == T0N_INIT {
-        return t0_na(x) == t0_na(y) && t0_teq_d(dep - 1, t0_nb(x), t0_nb(y)) && t0_teq_d(dep - 1, t0_nc(x), t0_nc(y));
+        return t0_na(x) == t0_na(y) && t0_nd(x) == t0_nd(y) && t0_teq_d(dep - 1, t0_nb(x), t0_nb(y)) && t0_teq_d(dep - 1, t0_nc(x), t0_nc(y));
     }
     return 0;
 }
@@ -1655,7 +1960,13 @@ var ir_s: [u64; T0_IR];
 var ir_0: [u64; T0_IR];
 var ir_1: [u64; T0_IR];
 var ir_v: [u64; T0_IR];
+var ir_e: [u64; T0_IR];
 @capacity(T0_IR, drop) var t0_nir: u64;
+// Each side's cells since its last loop head: the writes from t0_base[sd]
+// on, over the unknown state of epoch t0_ep[sd] (0 the op's entry, k + 1
+// the head of the path's loop k).
+var t0_base: [u64; 2];
+var t0_ep: [u64; 2];
 
 // Cell (s, k0, k1) on side sd: the latest write's value, else its initial
 // value (one term per alias class of keys).
@@ -1663,12 +1974,16 @@ fn t0_read(sd: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if sd > 1 {
         fail(K_LIMIT, 0);
     }
-    let n = t0_nwl[sd];
-    if n > T0_WL {
+    return t0_readat(sd, s, k0, k1, t0_base[sd], t0_nwl[sd], t0_ep[sd]);
+}
+
+// Cell (s, k0, k1) as side sd's writes lo..hi left it over epoch ep.
+fn t0_readat(sd: u64, s: u64, k0: u64, k1: u64, lo: u64, hi: u64, ep: u64) -> u64 {
+    if sd > 1 || hi > T0_WL {
         fail(K_LIMIT, 0);
     }
-    let i = n;
-    while i > 0 fuel T0_WL {
+    let i = hi;
+    while i > lo && i > 0 fuel T0_WL {
         i = i - 1;
         let j = sd * T0_WL + i;
         if wl_s[j] == s && t0_eq(k0, wl_0[j], 1) && t0_eq(k1, wl_1[j], 1) {
@@ -1677,12 +1992,12 @@ fn t0_read(sd: u64, s: u64, k0: u64, k1: u64) -> u64 {
     }
     i = 0;
     while i < t0_nir && i < T0_IR fuel T0_IR {
-        if ir_s[i] == s && t0_eq(k0, ir_0[i], 1) && t0_eq(k1, ir_1[i], 1) {
+        if ir_s[i] == s && ir_e[i] == ep && t0_eq(k0, ir_0[i], 1) && t0_eq(k1, ir_1[i], 1) {
             return ir_v[i];
         }
         i = i + 1;
     }
-    let t = t0_node(T0N_INIT, s, k0, k1, 0);
+    let t = t0_node(T0N_INIT, s, k0, k1, ep);
     let m = t0_nir;
     if m >= T0_IR {
         t0_ovf = 1;
@@ -1692,6 +2007,7 @@ fn t0_read(sd: u64, s: u64, k0: u64, k1: u64) -> u64 {
     ir_0[m] = k0;
     ir_1[m] = k1;
     ir_v[m] = t;
+    ir_e[m] = ep;
     t0_nir = m + 1;
     return t;
 }
@@ -1778,7 +2094,7 @@ fn t0_bool(t: u64) -> u64 {
             return t;
         }
     }
-    return t0_node(T0N_BOOL, t, 0, 0, 0);
+    return t0_node(T0N_BOOL, t0_canon1(t), 0, 0, 0);
 }
 
 @total fn t0_okstate(s: u64) -> u64 {
@@ -1824,7 +2140,7 @@ fn t0_mcond(s: u64) -> u64 {
             r = t0_sub(x, y);
         } else {
             v = t0_ovfl(T0F_MUL, x, y);
-            r = t0_cnode(T0N_MUL, x, y);
+            r = t0_mul(x, y);
         }
         t0_wset(ms_b[s], r);
     } else if ck == MC_ISZ {
@@ -1838,6 +2154,164 @@ fn t0_mcond(s: u64) -> u64 {
     return v != n;
 }
 
+// The path's loops in the order the module reaches them: kind, the array
+// (for) or cursor (walk) parameter, the element parameter (for), whether
+// the path takes one step from the loop head (1) or leaves the loop (0),
+// the module's writes and their base at the head, and the walk's cursor
+// there. The source meets the same loops in the same order.
+var lp_k: [u64; T0_LOOPS];
+var lp_a: [u64; T0_LOOPS];
+var lp_e: [u64; T0_LOOPS];
+var lp_d: [u64; T0_LOOPS];
+var lp_wl: [u64; T0_LOOPS];
+var lp_wb: [u64; T0_LOOPS];
+var lp_cur: [u64; T0_LOOPS];
+@capacity(T0_LOOPS, drop) var t0_nlp: u64;
+@capacity(T0_LOOPS, drop) var s0_nlp: u64;
+var t0_inloop: u64;
+// The walk's next cursor after the source's step.
+var t0_snext: u64;
+
+// Slots the module statements from s write (marked with t0_wmg).
+var t0_wm: [u64; T0_SL];
+@capacity(T0_BIG, fatal) var t0_wmg: u64;
+
+@rec(T0_DEP) fn t0_mwrites(dep: u64, s0: u64) -> u64 {
+    if dep == 0 {
+        t0_mfail = W0_DEEP;
+        return 0;
+    }
+    let s = s0;
+    let it = 0;
+    while it < T0_ST && s < T0_ST fuel T0_ST {
+        let k = ms_k[s];
+        let d = T0_SL;
+        if k == M0_SET || k == M0_COPY || k == M0_BOOL || k == M0_GET || k == M0_DIV || k == M0_DIVC {
+            d = ms_a[s];
+        } else if k == M0_IF {
+            let ck = ms_a[s];
+            if ck == MC_ADD || ck == MC_SUB || ck == MC_MUL || ck == MC_MULC {
+                d = ms_b[s];
+            }
+            t0_mwrites(dep - 1, ms_t[s]);
+            t0_mwrites(dep - 1, ms_el[s]);
+        } else if k == M0_FOR || k == M0_WALK {
+            t0_mfail = W0_NEST;
+        }
+        if d < T0_SL {
+            t0_wm[d] = t0_wmg;
+        }
+        s = ms_n[s];
+        it = it + 1;
+    }
+    return 0;
+}
+
+// A loop head of the module (statement s, a for or a walk): checks the
+// loop's shape against the program's parameters, then the path either
+// leaves the loop or takes one step, from a state where every cell and
+// every word the body writes is unknown (the loop's epoch) and the loop
+// variable is the epoch's element or cursor. A step ends the module's
+// path (t0_mout = T0_STEP). 1 when the module stops here.
+@rec(T0_DEP) fn t0_mloop(dep: u64, s: u64) -> u64 {
+    if s >= T0_ST || dep == 0 {
+        fail(K_LIMIT, 0);
+    }
+    if t0_inloop != 0 {
+        t0_mfail = W0_NEST;
+        return 1;
+    }
+    let n = t0_nlp;
+    if n >= T0_LOOPS {
+        t0_ovf = 1;
+        return 1;
+    }
+    let o = t0_cop;
+    let p0 = op_p0[o];
+    let k = ms_k[s];
+    let slot = 0;
+    if p0 >= MAX_ALL_PARAMS - MAX_PARAMS {
+        fail(K_LIMIT, 0);
+    }
+    lp_k[n] = k;
+    if k == M0_FOR {
+        let ap = ms_a[s];
+        let es = ms_c[s];
+        if ap >= t0_np || ms_f[s] != ap || es < T0_AS || es >= T0_AS + t0_np {
+            t0_mfail = W0_LOOP;
+            return 1;
+        }
+        let ep = es - T0_AS;
+        if pa_role[p0 + ap] != 1 || ms_b[s] < pa_alen[p0 + ap] {
+            t0_mfail = W0_LOOP;
+            return 1;
+        }
+        // an address element is the word's low 20 bytes, others all 32
+        if (pa_ty[p0 + ep] == 0 && (ms_d[s] != 12 || ms_e[s] != 20)) || (pa_ty[p0 + ep] != 0 && (ms_d[s] != 0 || ms_e[s] != 32)) {
+            t0_mfail = W0_LOOP;
+            return 1;
+        }
+        lp_a[n] = ap;
+        lp_e[n] = ep;
+        slot = es;
+    } else {
+        let cs = ms_a[s];
+        if cs < T0_AS || cs >= T0_AS + t0_np {
+            t0_mfail = W0_LOOP;
+            return 1;
+        }
+        lp_a[n] = cs - T0_AS;
+        lp_e[n] = 0;
+        lp_cur[n] = t0_wget(cs);
+        slot = cs;
+    }
+    lp_wl[n] = t0_nwl[0];
+    lp_wb[n] = t0_base[0];
+    let d = t0_decide(2);
+    lp_d[n] = d;
+    t0_nlp = n + 1;
+    // the loop head: an unknown state of epoch n + 1
+    let ep = n + 1;
+    t0_ep[0] = ep;
+    t0_base[0] = t0_nwl[0];
+    if t0_wmg >= T0_BIG {
+        fail(K_LIMIT, 0);
+    }
+    t0_wmg = t0_wmg + 1;
+    t0_mwrites(T0_DEP, ms_t[s]);
+    let i = 0;
+    while i < T0_SL fuel T0_SL {
+        if t0_wm[i] == t0_wmg && i != slot && !(i < T0_NW && t0_wsc[i] != 0) {
+            t0_wset(i, t0_node(T0N_HV, 1, ep, i, 0));
+        }
+        i = i + 1;
+    }
+    let v = 0;
+    if k == M0_FOR {
+        v = t0_node(T0N_HV, 3, ep, 0, 0);
+    } else {
+        v = t0_node(T0N_HV, 4, ep, 0, 0);
+    }
+    t0_wset(slot, v);
+    if d == 0 {
+        if k == M0_WALK {
+            t0_unite(v, t0_kz());
+        }
+        return 0;
+    }
+    if k == M0_WALK {
+        t0_fact(T0F_CMP, v, t0_kz(), 3);
+    }
+    t0_inloop = 1;
+    t0_mrun(dep - 1, ms_t[s]);
+    t0_inloop = 0;
+    if t0_mdone == 0 && t0_mfail == 0 {
+        t0_mout = T0_STEP;
+        t0_mdone = 1;
+    }
+    return 1;
+}
+
 // Run the module's statements from s on this path.
 @rec(T0_DEP) fn t0_mrun(dep: u64, s0: u64) -> u64 {
     if dep == 0 {
@@ -1846,7 +2320,7 @@ fn t0_mcond(s: u64) -> u64 {
     }
     let s = s0;
     let it = 0;
-    while it < T0_ST && s < T0_ST && t0_mdone == 0 && t0_mfail == 0 && t0_ovf == 0 fuel T0_ST {
+    while it < T0_ST && s < T0_ST && t0_mdone == 0 && t0_mfail == 0 && t0_ovf == 0 && t0_dead == 0 fuel T0_ST {
         let k = ms_k[s];
         if k == M0_SET {
             t0_wset(ms_a[s], t0_k(ms_b[s], ms_c[s], ms_d[s], ms_e[s]));
@@ -1878,21 +2352,25 @@ fn t0_mcond(s: u64) -> u64 {
         } else if k == M0_DIV {
             let x = t0_wget(ms_b[s]);
             let y = t0_wget(ms_c[s]);
-            t0_wset(ms_a[s], t0_node(T0N_DIV, x, y, 0, 0));
+            t0_wset(ms_a[s], t0_div(x, y));
         } else if k == M0_DIVC {
             if ms_c[s] == 0 {
                 t0_mfail = W0_DIVC0;
                 return 0;
             }
             let x = t0_wget(ms_b[s]);
-            t0_wset(ms_a[s], t0_node(T0N_DIV, x, t0_k(ms_c[s], 0, 0, 0), 0, 0));
+            t0_wset(ms_a[s], t0_div(x, t0_k(ms_c[s], 0, 0, 0)));
         } else if k == M0_CSET {
             t0_mc = ms_a[s];
         } else if k == M0_RET {
             t0_mout = ms_a[s];
             t0_mdone = 1;
             return 0;
-        } else {
+        } else if k == M0_FOR || k == M0_WALK {
+            if t0_mloop(dep - 1, s) != 0 {
+                return 0;
+            }
+        } else if k == M0_IF {
             if t0_mcond(s) {
                 t0_mrun(dep - 1, ms_t[s]);
             } else {
@@ -2025,9 +2503,9 @@ fn t0_lit(q: u64) -> u64 {
                 s0_stop = 2;
                 return 0;
             }
-            return t0_cnode(T0N_MUL, x, c);
+            return t0_mul(x, c);
         }
-        return t0_node(T0N_DIV, x, c, 0, 0);
+        return t0_div(x, c);
     }
     if k != 5 && k != 6 && k != 11 && k != 12 {
         t0_sfail(W0_SEXPR);
@@ -2060,13 +2538,13 @@ fn t0_lit(q: u64) -> u64 {
             s0_stop = 2;
             return 0;
         }
-        return t0_cnode(T0N_MUL, a, b);
+        return t0_mul(a, b);
     }
     if t0_eq(b, t0_kz(), 0) {
         s0_stop = 2;
         return 0;
     }
-    return t0_node(T0N_DIV, a, b, 0, 0);
+    return t0_div(a, b);
 }
 
 // The conjunction of atoms a0..a0+n, short-circuiting left to right.
@@ -2168,6 +2646,163 @@ fn t0_errk(st: u64) -> u64 {
     return 0;
 }
 
+// Mark the locals the source statements from st assign (t0_wmg), in s0_lm.
+var s0_lm: [u64; 16];
+
+@rec(T0_DEP) fn t0_slets(dep: u64, st0: u64) -> u64 {
+    if dep == 0 {
+        t0_sfail(W0_SSTMT);
+        return 0;
+    }
+    let st = st0;
+    let it = 0;
+    while it < MAX_STMTS && st < MAX_STMTS fuel MAX_STMTS {
+        let k = sk[st];
+        if k == 1 {
+            let l = s_a[st];
+            if l < 16 {
+                s0_lm[l] = t0_wmg;
+            }
+        } else if k == 3 {
+            t0_slets(dep - 1, s_c[st]);
+            t0_slets(dep - 1, s_d[st]);
+        } else if k == 4 {
+            t0_sfail(W0_NEST);
+        }
+        st = s_next[st];
+        it = it + 1;
+    }
+    return 0;
+}
+
+// Cells written by the module (lo..hi) and the source (lo2..hi2) over
+// epoch ep: 0 when each such cell holds the same value on both sides.
+fn t0_cmpcells(lo: u64, hi: u64, lo2: u64, hi2: u64, ep: u64) -> u64 {
+    let sd = 0;
+    while sd < 2 fuel 2 {
+        let a = lo;
+        let b = hi;
+        if sd == 1 {
+            a = lo2;
+            b = hi2;
+        }
+        if b > T0_WL {
+            fail(K_LIMIT, 0);
+        }
+        let i = a;
+        while i < b fuel T0_WL {
+            let j = sd * T0_WL + i;
+            let s = wl_s[j];
+            let vm = t0_readat(0, s, wl_0[j], wl_1[j], lo, hi, ep);
+            let vs = t0_readat(1, s, wl_0[j], wl_1[j], lo2, hi2, ep);
+            if !t0_teq(vm, vs) {
+                t0_dst = s;
+                return 1;
+            }
+            i = i + 1;
+        }
+        sd = sd + 1;
+    }
+    return 0;
+}
+
+// The source's loop statement st (a for, or a walk when s_b is NIL): the
+// module's loop of the same rank must be the same loop, with the same
+// cells at its head; then the source leaves the loop or takes the one step
+// the module took, from the same unknown state (its locals the body assigns
+// unknown too). A step ends the source's path (s0_stop 4).
+@rec(T0_DEP) fn t0_sloop(dep: u64, st: u64) -> u64 {
+    if dep == 0 || st >= MAX_STMTS {
+        t0_sfail(W0_SSTMT);
+        return 0;
+    }
+    if t0_inloop != 0 {
+        t0_sfail(W0_NEST);
+        return 0;
+    }
+    let n = s0_nlp;
+    if n >= t0_nlp || n >= T0_LOOPS {
+        t0_sfail(W0_LOOPS);
+        return 0;
+    }
+    let walk = s_b[st] == NIL;
+    let ep = s_a[st];
+    if ep >= MAX_PARAMS {
+        t0_sfail(W0_LOOPS);
+        return 0;
+    }
+    if walk {
+        if lp_k[n] != M0_WALK || lp_a[n] != ep {
+            t0_sfail(W0_LOOPS);
+            return 0;
+        }
+        let h = t0_seval(T0_DEP, s_wh[st]);
+        if s0_stop != 0 {
+            return 0;
+        }
+        s0_arg[ep] = h;
+        if !t0_teq(h, lp_cur[n]) {
+            t0_sfail(W0_LOOPS);
+            return 0;
+        }
+    } else {
+        if lp_k[n] != M0_FOR || lp_a[n] != s_b[st] || lp_e[n] != ep {
+            t0_sfail(W0_LOOPS);
+            return 0;
+        }
+    }
+    if t0_ep[0] < n + 1 || t0_ep[1] != n || t0_cmpcells(lp_wb[n], lp_wl[n], t0_base[1], t0_nwl[1], n) != 0 {
+        t0_sfail(W0_LOOPS);
+        return 0;
+    }
+    s0_nlp = n + 1;
+    let e = n + 1;
+    t0_ep[1] = e;
+    t0_base[1] = t0_nwl[1];
+    if t0_wmg >= T0_BIG {
+        fail(K_LIMIT, 0);
+    }
+    t0_wmg = t0_wmg + 1;
+    t0_slets(T0_DEP, s_c[st]);
+    let l = 0;
+    while l < 16 fuel 16 {
+        if s0_lm[l] == t0_wmg {
+            s0_loc[l] = t0_node(T0N_HV, 2, e, l, 0);
+        }
+        l = l + 1;
+    }
+    let v = 0;
+    if walk {
+        v = t0_node(T0N_HV, 4, e, 0, 0);
+    } else {
+        v = t0_node(T0N_HV, 3, e, 0, 0);
+    }
+    s0_arg[ep] = v;
+    if lp_d[n] == 0 {
+        return 0;
+    }
+    t0_inloop = 1;
+    t0_sblock(dep - 1, s_c[st]);
+    t0_inloop = 0;
+    if s0_stop != 0 {
+        return 0;
+    }
+    if walk {
+        let wn = s_wn[st];
+        if !t0_okstate(wn) {
+            t0_sfail(W0_SSTMT);
+            return 0;
+        }
+        if st_kind[wn] == 0 {
+            t0_snext = t0_read(1, wn, t0_kz(), t0_kz());
+        } else {
+            t0_snext = t0_read(1, wn, s0_arg[ep], t0_kz());
+        }
+    }
+    s0_stop = 4;
+    return 0;
+}
+
 // Run the source statements from st on this path.
 @rec(T0_DEP) fn t0_sblock(dep: u64, st0: u64) -> u64 {
     if dep == 0 {
@@ -2176,7 +2811,7 @@ fn t0_errk(st: u64) -> u64 {
     }
     let st = st0;
     let it = 0;
-    while it < MAX_STMTS && st < MAX_STMTS && s0_stop == 0 && t0_ovf == 0 fuel MAX_STMTS {
+    while it < MAX_STMTS && st < MAX_STMTS && s0_stop == 0 && t0_ovf == 0 && t0_dead == 0 fuel MAX_STMTS {
         let k = sk[st];
         if k == 0 {
             let c = t0_scond(s_a[st], s_b[st]);
@@ -2255,8 +2890,10 @@ fn t0_errk(st: u64) -> u64 {
                 return 0;
             }
         } else if k == 4 {
-            t0_sfail(W0_SLOOP);
-            return 0;
+            t0_sloop(dep - 1, st);
+            if s0_stop != 0 {
+                return 0;
+            }
         } else {
             t0_sfail(W0_SSTMT);
             return 0;
@@ -2269,7 +2906,7 @@ fn t0_errk(st: u64) -> u64 {
 
 // ---- one op: every path ----
 
-var t0_paths: u64;
+@capacity(T0_BIG, drop) var t0_paths: u64;
 @capacity(T0_BIG, drop) var t0_cases: u64;
 // The failure's details: path, module and source outcomes, state.
 var t0_dpath: u64;
@@ -2316,11 +2953,20 @@ fn t0_newpath() -> u64 {
     t0_fi = 0;
     t0_ah = 0x2545f4914f6cdd1d;
     t0_nlg = 0;
+    t0_base[0] = 0;
+    t0_base[1] = 0;
+    t0_ep[0] = 0;
+    t0_ep[1] = 0;
+    t0_nlp = 0;
+    s0_nlp = 0;
+    t0_inloop = 0;
+    t0_snext = 0;
     t0_mc = 0;
     t0_mout = 0;
     t0_mdone = 0;
     t0_mfail = 0;
     t0_ovf = 0;
+    t0_dead = 0;
     t0_nondet = 0;
     s0_stop = 0;
     s0_err = 0;
@@ -2336,7 +2982,7 @@ fn t0_cells() -> u64 {
         if n > T0_WL {
             fail(K_LIMIT, 0);
         }
-        let i = 0;
+        let i = t0_base[sd];
         while i < n fuel T0_WL {
             let j = sd * T0_WL + i;
             let s = wl_s[j];
@@ -2384,13 +3030,13 @@ fn t0_op(o: u64) -> u64 {
         t0_newpath();
         t0_dpath = np;
         t0_mrun(T0_DEP, first);
-        if t0_mfail != 0 {
+        if t0_mfail != 0 && t0_dead == 0 {
             return t0_mfail;
         }
         if t0_ovf != 0 {
             return W0_BUDGET;
         }
-        if t0_mdone == 0 {
+        if t0_mdone == 0 && t0_dead == 0 {
             return W0_NORET;
         }
         let i = 0;
@@ -2403,26 +3049,45 @@ fn t0_op(o: u64) -> u64 {
             s0_loc[i] = t0_kz();
             i = i + 1;
         }
-        t0_sblock(T0_DEP, op_body[o]);
-        if s0_stop == 3 {
+        if t0_dead == 0 {
+            t0_sblock(T0_DEP, op_body[o]);
+        }
+        if s0_stop == 3 && t0_dead == 0 {
             return s0_why;
         }
         if t0_ovf != 0 {
             return W0_BUDGET;
         }
-        let want = 0;
-        if s0_stop == 1 {
+        let want = t0_mout;
+        if t0_dead != 0 {
+            want = t0_mout;
+        } else if s0_stop == 0 {
+            want = 0;
+        } else if s0_stop == 1 {
             want = s0_err;
         } else if s0_stop == 2 {
             want = T0_FAULT;
+        } else if s0_stop == 4 {
+            want = T0_STEP;
         }
+        let ok = want == 0 || want == T0_STEP;
         if t0_mout != want {
             t0_dm = t0_mout;
             t0_ds = want;
             return W0_OUTCOME;
         }
-        if want == 0 && t0_cells() != 0 {
+        if t0_dead == 0 && ok && t0_ep[0] != t0_ep[1] {
+            return W0_LOOPS;
+        }
+        if t0_dead == 0 && ok && t0_cells() != 0 && t0_dead == 0 {
             return W0_CELL;
+        }
+        if t0_dead == 0 && want == T0_STEP && t0_nlp != 0 && t0_nlp <= T0_LOOPS && lp_k[t0_nlp - 1] == M0_WALK {
+            // the step's next cursor: the module's cursor word, the source's NEXT
+            let cs = T0_AS + lp_a[t0_nlp - 1];
+            if cs >= T0_SL || (!t0_teq(t0_wget(cs), t0_snext) && t0_dead == 0) {
+                return W0_LOOPS;
+            }
         }
         if t0_ovf != 0 {
             return W0_BUDGET;
@@ -2430,8 +3095,10 @@ fn t0_op(o: u64) -> u64 {
         if t0_nondet != 0 {
             return W0_NONDET;
         }
-        t0_paths = np + 1;
-        t0_ahadd(t0_ah);
+        if t0_dead == 0 && t0_paths < T0_BIG {
+            t0_paths = t0_paths + 1;
+            t0_ahadd(t0_ah);
+        }
         // the next path: the last fork not at its last value, advanced
         let q = 0;
         while q < T0_DV && t0_ndv > 0 fuel T0_DV {
