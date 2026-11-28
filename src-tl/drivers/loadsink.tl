@@ -8,26 +8,33 @@
 // counted by their "id": keys), anything else with one such object. It
 // checks nothing and keeps nothing. Each worker prints, when its last
 // connection closes after at least one request, "S <worker> requests=<n>
-// calls=<n>". Build: rt.tl drivers/loadsink.tl. Names ls_.
+// calls=<n>". Build: rt.tl lib/mem.tl node/hex.tl sys.tl
+// drivers/loadsink.tl. Names ls_.
+//
+// Every answer is one contiguous write from ls_bodyb: the header is copied
+// into the LS_PAD bytes just before the body it heads (the answer bodies,
+// "[" E ("," E)*, are built once), and a batch's closing "]" overwrites the
+// byte after its last call for the write and is put back after it.
 
-const LS_MAXC = 1024;
+const LS_MAXC = 1023;        // connections per worker (poll takes 1 + LS_MAXC <= 1024 fds)
 const LS_RCAP = 16777216;    // request bytes buffered per connection
+const LS_POOL = 17163091968; // LS_MAXC * LS_RCAP: every connection's buffer, one mapping
 const LS_MAXB = 4096;        // calls answered per batch at most
+const LS_PAD = 256;          // header room before the bodies
+const LS_BODYN = 524288;     // LS_PAD + "[" + LS_MAXB * (64 + 1) + "]" fits
 var ls_ts: [u8; 16];
 var ls_sa: [u8; 16];
-var ls_arg: [u8; 64];
-var ls_fd: [u64; 1024];      // per connection: fd + 1 (0: free), buffer, bytes, parse offset
-var ls_buf: [u64; 1024];
-var ls_n: [u64; 1024];
-var ls_off: [u64; 1024];
-var ls_pfd: u64;
-var ls_body: u64;            // "[" E ("," E)*: every batch answer is a prefix of it, then "]"
-var ls_hdr: u64;
-var ls_iov: u64;
+var ls_fd: [u64; 1024];      // per connection: fd + 1 (0: free), bytes, parse offset
+@range(16777216) var ls_n: [u64; 1024];
+@range(16777216) var ls_off: [u64; 1024];
+var ls_pfd: [u8; 8192];      // pollfds: the listener, then one per connection
+var ls_bodyb: [u8; 524288];
+@range(64) var ls_el: u64;   // E's length
 var ls_e: [u8; 64] = "{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":\"0x0\"}";
 var ls_h: [u8; 96] = "HTTP/1.1 200 OK|Content-Type: application/json|Content-Length: ";
+var ls_hdr: [u8; 128];       // ls_h with "|" as CRLF, ls_hl bytes
+@range(128) var ls_hl: u64;
 var ls_cl: [u8; 24] = "content-length:";
-var ls_close: [u8; 4] = "]";
 var ls_reqs: u64;
 var ls_calls: u64;
 var ls_k: [u8; 32] = "requests\0calls\0";
@@ -36,81 +43,95 @@ fn ls_bad(r: u64) -> u64 {
     return r >= 0xfffffffffffff000;
 }
 
+// Decimal argument i: its leading digits (at most 24); halts past 2^64.
 fn ls_num(i: u64) -> u64 {
-    let k = 0;
-    while k < 64 fuel 64 {
-        ls_arg[k] = 0;
-        k = k + 1;
-    }
-    argv(i, ls_arg, 0, 63);
+    let n = sys_argv_raw(i);
     let v = 0;
-    k = 0;
-    while k < 24 && ls_arg[k] >= '0' && ls_arg[k] <= '9' fuel 24 {
-        v = v * 10 + ls_arg[k] - '0';
+    let k = 0;
+    while k < 24 && k < n fuel 24 {
+        let c = sys_arg[k];
+        if c >= '0' && c <= '9' && v <= 1844674407370955160 {
+            v = v * 10 + (c - '0');
+        } else if c >= '0' && c <= '9' {
+            // the old v * 10 + c - '0' trapped
+            rt_fatal(1);
+            return 0;
+        } else {
+            break;
+        }
         k = k + 1;
     }
     return v;
 }
 
-fn ls_len(s: u64) -> u64 {
-    let i = 0;
-    while load8(s + i) != 0 fuel 256 {
-        i = i + 1;
-    }
-    return i;
-}
-
-// The answer bodies ("[" E, then ",E" up to LS_MAXB calls) and the header
-// up to its Content-Length value; returns E's length.
+// The answer bodies ("[" E, then ",E" up to LS_MAXB calls) at LS_PAD in
+// ls_bodyb, the header up to its Content-Length value in ls_hdr, and E's
+// length in ls_el.
 fn ls_init() -> u64 {
-    let e = bufaddr(ls_e);
-    let el = ls_len(e);
-    ls_body = mmap((el + 1) * LS_MAXB + 64);
-    store8(ls_body, '[');
-    let o = 1;
+    let body = bufaddr(ls_bodyb);
+    let el = 0;
+    while el < 64 && ls_e[el] != 0 fuel 64 {
+        el = el + 1;
+    }
+    if el <= 64 {
+        ls_el = el;
+    } else {
+        rt_fatal(1);
+        return 0;
+    }
+    let e = ls_el;
+    store8(body + LS_PAD, '[');
     let k = 0;
     while k < LS_MAXB fuel LS_MAXB {
+        let o = LS_PAD + 1 + k * (e + 1);
         if k > 0 {
-            store8(ls_body + o, ',');
-            o = o + 1;
+            store8(body + o - 1, ',');
         }
         let i = 0;
-        while i < el fuel 64 {
-            store8(ls_body + o + i, load8(e + i));
+        while i < e fuel 64 {
+            store8(body + o + i, ls_e[i]);
             i = i + 1;
         }
-        o = o + el;
         k = k + 1;
     }
-    ls_hdr = mmap(4096);
-    let h = bufaddr(ls_h);
     let w = 0;
     let q = 0;
-    while load8(h + q) != 0 fuel 128 {
-        if load8(h + q) == '|' {
-            store8(ls_hdr + w, 13);
-            store8(ls_hdr + w + 1, 10);
+    while q < 96 && w < 126 && ls_h[q] != 0 fuel 96 {
+        if ls_h[q] == '|' {
+            ls_hdr[w] = 13;
+            ls_hdr[w + 1] = 10;
             w = w + 2;
         } else {
-            store8(ls_hdr + w, load8(h + q));
+            ls_hdr[w] = ls_h[q];
             w = w + 1;
         }
         q = q + 1;
     }
-    store64(ls_hdr + 4088, w);
-    ls_iov = mmap(4096);
-    ls_pfd = mmap((LS_MAXC + 1) * 8);
-    return el;
+    if w <= 128 {
+        ls_hl = w;
+    } else {
+        rt_fatal(1);
+    }
+    return 0;
 }
 
-fn ls_ieq(p: u64, s: u64) -> u64 {
+// Byte p of a connection's buffer b (0 past its end).
+@span(b, LS_RCAP) fn ls_at(b: u64, p: u64) -> u64 {
+    if p < LS_RCAP {
+        return load8(b + p);
+    }
+    return 0;
+}
+
+// Whether the bytes at p of b are "content-length:", ignoring case.
+@span(b, LS_RCAP) fn ls_ieq(b: u64, p: u64) -> u64 {
     let i = 0;
-    while load8(s + i) != 0 fuel 64 {
-        let c = load8(p + i);
+    while i < 24 && ls_cl[i] != 0 fuel 24 {
+        let c = ls_at(b, wadd(p, i));
         if c >= 'A' && c <= 'Z' {
             c = c + 32;
         }
-        if c != load8(s + i) {
+        if c != ls_cl[i] {
             return 0;
         }
         i = i + 1;
@@ -118,182 +139,231 @@ fn ls_ieq(p: u64, s: u64) -> u64 {
     return 1;
 }
 
-fn ls_isid(b: u64, i: u64, n: u64) -> u64 {
-    if i + 5 <= n && load8(b + i) == '"' && load8(b + i + 1) == 'i' && load8(b + i + 2) == 'd' && load8(b + i + 3) == '"' && load8(b + i + 4) == ':' {
-        return 1;
+@span(b, LS_RCAP) @pre(to <= LS_RCAP) fn ls_isid(b: u64, i: u64, to: u64) -> u64 {
+    if to >= 5 {
+        let l = to - 5;
+        if i <= l && load8(b + i) == '"' && load8(b + i + 1) == 'i' && load8(b + i + 2) == 'd' && load8(b + i + 3) == '"' && load8(b + i + 4) == ':' {
+            return 1;
+        }
     }
     return 0;
 }
 
-// The "id": keys in b..b+n, eight bytes a step: only words holding a '"'
-// are looked at byte by byte.
-fn ls_count(b: u64, n: u64) -> u64 {
+// The "id": keys in b[from..to), eight bytes a step: only words holding a
+// '"' are looked at byte by byte.
+@span(b, LS_RCAP) @pre(from <= to && to <= LS_RCAP) fn ls_count(b: u64, from: u64, to: u64) -> u64 {
     let m = 0;
-    let i = 0;
-    while i + 8 <= n fuel 1073741824 {
-        let v = load64(b + i) ^ 0x2222222222222222;
-        let t = wsub(v, 0x0101010101010101) & (v ^ 0xffffffffffffffff) & 0x8080808080808080;
-        if t != 0 {
-            let j = 0;
-            while j < 8 fuel 8 {
-                m = m + ls_isid(b, i + j, n);
-                j = j + 1;
+    let i = from;
+    if to >= 8 {
+        let lim = to - 8;
+        while i <= lim fuel 1073741824 {
+            let v = load64(b + i) ^ 0x2222222222222222;
+            let t = wsub(v, 0x0101010101010101) & (v ^ 0xffffffffffffffff) & 0x8080808080808080;
+            if t != 0 {
+                let j = 0;
+                while j < 8 fuel 8 {
+                    m = wadd(m, ls_isid(b, i + j, to));
+                    j = j + 1;
+                }
             }
+            i = i + 8;
         }
-        i = i + 8;
     }
-    while i < n fuel 8 {
-        m = m + ls_isid(b, i, n);
+    let r = 0;
+    while i < to && r < 8 fuel 8 {
+        m = wadd(m, ls_isid(b, i, to));
         i = i + 1;
+        r = r + 1;
     }
     return m;
 }
 
-fn ls_answer(fd: u64, calls: u64, batch: u64, el: u64) -> u64 {
-    let start = ls_body + 1;
+// The answer to a request: one write of the header and body (both inside
+// ls_bodyb); 1 when the connection is to be dropped.
+fn ls_answer(fd: u64, calls: u64, batch: u64) -> u64 {
+    let body = bufaddr(ls_bodyb);
+    let el = ls_el;
+    let start = LS_PAD + 1;
     let bl = el;                 // body bytes before the closing "]" (if any)
     let tail = 0;
     if batch == 1 {
-        if calls == 0 {
-            calls = 1;
+        let cn = 1;
+        if calls >= 1 && calls <= LS_MAXB {
+            cn = calls;
+        } else if calls > LS_MAXB {
+            cn = LS_MAXB;
         }
-        if calls > LS_MAXB {
-            calls = LS_MAXB;
-        }
-        start = ls_body;
-        bl = 1 + el + (calls - 1) * (el + 1);
+        start = LS_PAD;
+        bl = 1 + el + (cn - 1) * (el + 1);
         tail = 1;
     }
-    let w = load64(ls_hdr + 4088);
     let cl = bl + tail;
+    let c10 = cl / 10;
     let d = 1;
-    while d * 10 <= cl fuel 20 {
+    let nd = 1;
+    while d <= c10 && nd < 20 fuel 20 {
         d = d * 10;
+        nd = nd + 1;
     }
-    while d > 0 fuel 20 {
-        store8(ls_hdr + w, '0' + (cl / d) % 10);
-        w = w + 1;
-        d = d / 10;
-    }
-    store64(ls_hdr + w, 0x0a0d0a0d);
-    w = w + 4;
-    store64(ls_iov, ls_hdr);
-    store64(ls_iov + 8, w);
-    store64(ls_iov + 16, start);
-    store64(ls_iov + 24, bl);
-    store64(ls_iov + 32, bufaddr(ls_close));
-    store64(ls_iov + 40, tail);
-    let total = w + cl;
-    let r = syscall6(20, fd, ls_iov, 3, 0, 0, 0);
-    if ls_bad(r) {
+    let hl = ls_hl;
+    if nd > 20 {
+        rt_fatal(1);
         return 1;
     }
-    // a short writev: the rest by write, from a flat copy
-    if r < total {
-        let flat = mmap(total + 8);
-        let i = 0;
-        while i < w fuel 4096 {
-            store8(flat + i, load8(ls_hdr + i));
-            i = i + 1;
-        }
-        i = 0;
-        while i < bl fuel 1073741824 {
-            store8(flat + w + i, load8(start + i));
-            i = i + 1;
-        }
-        if tail == 1 {
-            store8(flat + w + bl, ']');
-        }
-        let k = r;
-        while k < total fuel 1073741824 {
-            let x = syscall6(1, fd, flat + k, total - k, 0, 0, 0);
-            if ls_bad(x) || x == 0 {
-                syscall6(11, flat, total + 8, 0, 0, 0, 0);
-                return 1;
-            }
-            k = k + x;
-        }
-        syscall6(11, flat, total + 8, 0, 0, 0, 0);
+    let w = hl + nd + 4;
+    let hs = start - w;
+    let i = 0;
+    while i < hl fuel 128 {
+        store8(body + hs + i, ls_hdr[i]);
+        i = i + 1;
     }
-    return 0;
+    let o = hs + hl;
+    let j = 0;
+    while d > 0 && j < nd fuel 20 {
+        store8(body + o + j, '0' + (cl / d) % 10);
+        d = d / 10;
+        j = j + 1;
+    }
+    let o4 = hs + hl + nd;
+    store8(body + o4, 13);
+    store8(body + o4 + 1, 10);
+    store8(body + o4 + 2, 13);
+    store8(body + o4 + 3, 10);
+    let te = start + bl;
+    let saved = load8(body + te);
+    if tail == 1 {
+        store8(body + te, ']');
+    }
+    let total = w + cl;
+    let s = mem_sl(body, LS_BODYN, hs, total);
+    let k = 0;
+    let it = 0;
+    let drop = 0;
+    while k < total && it < 1073741824 fuel 1073741824 {
+        it = it + 1;
+        let x = syscall6(1, fd, s + k, total - k, 0, 0, 0);
+        if ls_bad(x) || x == 0 || x > total - k {
+            drop = 1;
+            break;
+        }
+        k = k + x;
+    }
+    store8(body + te, saved);
+    store8(body + LS_PAD, '[');
+    return drop;
 }
 
-// Answers every whole request buffered on connection c; 1 when the
-// connection is to be dropped.
-fn ls_serve(c: u64, el: u64) -> u64 {
-    let b = ls_buf[c];
-    while ls_off[c] < ls_n[c] fuel 1073741824 {
-        let s = b + ls_off[c];
-        let n = ls_n[c] - ls_off[c];
+// Answers every whole request buffered on connection c (its buffer b);
+// 1 when the connection is to be dropped.
+@span(b, LS_RCAP) @pre(c < LS_MAXC) fn ls_serve(b: u64, c: u64) -> u64 {
+    let it = 0;
+    while it < 1073741824 fuel 1073741824 {
+        it = it + 1;
+        let off = ls_off[c];
+        let nn = ls_n[c];
+        if off >= nn {
+            break;
+        }
         let he = 0;
-        let i = 3;
-        while i < n fuel LS_RCAP {
-            if load8(s + i) == 10 && load8(s + i - 1) == 13 && load8(s + i - 2) == 10 && load8(s + i - 3) == 13 {
+        let i = off + 3;
+        while i < nn fuel LS_RCAP {
+            if load8(b + i) == 10 && load8(b + i - 1) == 13 && load8(b + i - 2) == 10 && load8(b + i - 3) == 13 {
                 he = i + 1;
                 break;
             }
             i = i + 1;
         }
-        if he == 0 {
+        if he == 0 || he <= off {
             return 0;
+        }
+        let hn = he - off;
+        if hn > 65536 {
+            // the old header loop's fuel ran out
+            rt_fatal(1);
+            return 1;
         }
         let cl = 0;
         i = 0;
-        while i < he fuel 65536 {
-            if load8(s + i) == 10 && ls_ieq(s + i + 1, bufaddr(ls_cl)) == 1 {
-                let j = i + 16;
-                while load8(s + j) == ' ' fuel 16 {
+        while i < hn fuel 65536 {
+            let p = off + i;
+            if ls_at(b, p) == 10 && ls_ieq(b, p + 1) == 1 {
+                let j = p + 16;
+                let q = 0;
+                while q < 16 && ls_at(b, j) == ' ' fuel 16 {
                     j = j + 1;
+                    q = q + 1;
                 }
                 cl = 0;
-                while load8(s + j) >= '0' && load8(s + j) <= '9' fuel 20 {
-                    cl = cl * 10 + load8(s + j) - '0';
+                q = 0;
+                while q < 20 fuel 20 {
+                    let ch = ls_at(b, j);
+                    if ch < '0' || ch > '9' {
+                        break;
+                    }
+                    if cl <= 1099511627776 {
+                        cl = cl * 10 + (ch - '0');
+                    }
                     j = j + 1;
+                    q = q + 1;
                 }
             }
             i = i + 1;
         }
-        if n < he + cl {
-            if he + cl > LS_RCAP {
+        if cl > 1099511627776 {
+            cl = 1099511627776;
+        }
+        let end = he + cl;
+        if end > nn {
+            if wsub(end, off) > LS_RCAP {
                 return 1;
             }
             return 0;
         }
         let x = he;
-        while x < he + cl && (load8(s + x) == ' ' || load8(s + x) == 10 || load8(s + x) == 13) fuel 1048576 {
+        let q = 0;
+        while q < 1048576 && x < end && (ls_at(b, x) == ' ' || ls_at(b, x) == 10 || ls_at(b, x) == 13) fuel 1048576 {
             x = x + 1;
+            q = q + 1;
         }
         let batch = 0;
         let calls = 1;
-        if x < he + cl && load8(s + x) == '[' {
+        if x < end && ls_at(b, x) == '[' && end <= LS_RCAP && he <= end {
             batch = 1;
-            calls = ls_count(s + he, cl);
+            calls = ls_count(b, he, end);
         }
-        ls_reqs = ls_reqs + 1;
-        ls_calls = ls_calls + calls;
-        if ls_answer(ls_fd[c] - 1, calls, batch, el) == 1 {
+        ls_reqs = wadd(ls_reqs, 1);
+        ls_calls = wadd(ls_calls, calls);
+        if ls_answer(wsub(ls_fd[c], 1), calls, batch) == 1 {
             return 1;
         }
-        ls_off[c] = ls_off[c] + he + cl;
+        if end <= LS_RCAP {
+            ls_off[c] = end;
+        } else {
+            rt_fatal(1);
+            return 1;
+        }
     }
     ls_off[c] = 0;
     ls_n[c] = 0;
     return 0;
 }
 
-fn ls_drop(c: u64) -> u64 {
-    syscall6(3, ls_fd[c] - 1, 0, 0, 0, 0, 0);
+@pre(c < LS_MAXC) fn ls_drop(c: u64) -> u64 {
+    syscall6(3, wsub(ls_fd[c], 1), 0, 0, 0, 0, 0);
     ls_fd[c] = 0;
     ls_n[c] = 0;
     ls_off[c] = 0;
     return 0;
 }
 
-fn ls_kv(k: u64, v: u64) -> u64 {
+// " <name>=<v>", the name at offset o of ls_k.
+@pre(o < 32) fn ls_kv(o: u64, v: u64) -> u64 {
     put(' ');
     let i = 0;
-    while load8(k + i) != 0 fuel 16 {
-        put(load8(k + i));
+    let p = o;
+    while i < 16 && p < 32 && ls_k[p] != 0 fuel 16 {
+        put(ls_k[p]);
+        p = p + 1;
         i = i + 1;
     }
     put('=');
@@ -302,76 +372,89 @@ fn ls_kv(k: u64, v: u64) -> u64 {
 }
 
 fn ls_worker(lfd: u64, wid: u64) -> u64 {
-    let el = ls_init();
+    ls_init();
+    let pool = nd_mmap_shared(LS_POOL);
+    let pfd = bufaddr(ls_pfd);
     let live = 0;
-    while 1 == 1 fuel 4611686018427387904 {
-        store64(ls_pfd, lfd | (1 << 32));
+    let it = 0;
+    while it < 4611686018427387904 fuel 4611686018427387904 {
+        it = it + 1;
+        store64(pfd, lfd | (1 << 32));
         let c = 0;
         while c < LS_MAXC fuel LS_MAXC {
             if ls_fd[c] != 0 {
-                store64(ls_pfd + (c + 1) * 8, (ls_fd[c] - 1) | (1 << 32));
+                store64(pfd + (c + 1) * 8, wsub(ls_fd[c], 1) | (1 << 32));
             } else {
-                store64(ls_pfd + (c + 1) * 8, 0xffffffff);
+                store64(pfd + (c + 1) * 8, 0xffffffff);
             }
             c = c + 1;
         }
-        let r = syscall6(7, ls_pfd, LS_MAXC + 1, 1000, 0, 0, 0);
+        let r = syscall6(7, pfd, LS_MAXC + 1, 1000, 0, 0, 0);
         if ls_bad(r) {
             r = 0;
         }
-        if r > 0 && ((load64(ls_pfd) >> 48) & 65535) != 0 {
+        if r > 0 && ((load64(pfd) >> 48) & 65535) != 0 {
             // accept4 on the nonblocking listener: another worker may have it
             let fd = syscall6(288, lfd, 0, 0, 0, 0, 0);
-            if ls_bad(fd) == 0 {
+            if fd < 0xfffffffffffff000 {
                 c = 0;
                 while c < LS_MAXC && ls_fd[c] != 0 fuel LS_MAXC {
                     c = c + 1;
                 }
-                if c == LS_MAXC {
+                if c >= LS_MAXC {
                     syscall6(3, fd, 0, 0, 0, 0, 0);
                 } else {
                     store64(bufaddr(ls_ts), 1);
                     syscall6(54, fd, 6, 1, bufaddr(ls_ts), 4, 0);
                     ls_fd[c] = fd + 1;
-                    if ls_buf[c] == 0 {
-                        ls_buf[c] = mmap(LS_RCAP);
-                    }
                     ls_n[c] = 0;
                     ls_off[c] = 0;
-                    live = live + 1;
+                    live = wadd(live, 1);
                 }
             }
         }
         c = 0;
         while c < LS_MAXC && r > 0 fuel LS_MAXC {
-            if ls_fd[c] != 0 && ((load64(ls_pfd + (c + 1) * 8) >> 48) & 65535) != 0 {
-                if ls_n[c] == LS_RCAP && ls_off[c] > 0 {
+            if ls_fd[c] != 0 && ((load64(pfd + (c + 1) * 8) >> 48) & 65535) != 0 {
+                let b = mem_sl(pool, LS_POOL, c * LS_RCAP, LS_RCAP);
+                let n0 = ls_n[c];
+                let o0 = ls_off[c];
+                if n0 == LS_RCAP && o0 > 0 {
                     let i = 0;
-                    let m = ls_n[c] - ls_off[c];
+                    let m = LS_RCAP - o0;
                     while i < m fuel LS_RCAP {
-                        store8(ls_buf[c] + i, load8(ls_buf[c] + ls_off[c] + i));
+                        let p = o0 + i;
+                        if p < LS_RCAP {
+                            store8(b + i, load8(b + p));
+                        }
                         i = i + 1;
                     }
                     ls_n[c] = m;
                     ls_off[c] = 0;
                 }
-                let k = syscall6(0, ls_fd[c] - 1, ls_buf[c] + ls_n[c], LS_RCAP - ls_n[c], 0, 0, 0);
+                let nn = ls_n[c];
+                let k = syscall6(0, wsub(ls_fd[c], 1), b + nn, LS_RCAP - nn, 0, 0, 0);
                 let drop = 0;
-                if ls_bad(k) || k == 0 {
+                if k >= 0xfffffffffffff000 || k == 0 || k > LS_RCAP {
                     drop = 1;
                 } else {
-                    ls_n[c] = ls_n[c] + k;
-                    drop = ls_serve(c, el);
+                    let n2 = nn + k;
+                    if n2 <= LS_RCAP {
+                        ls_n[c] = n2;
+                        drop = ls_serve(b, c);
+                    } else {
+                        drop = 1;
+                    }
                 }
                 if drop == 1 {
                     ls_drop(c);
-                    live = live - 1;
+                    live = wsub(live, 1);
                     if live == 0 && ls_reqs > 0 {
                         put('S');
                         put(' ');
                         put_num(wid);
-                        ls_kv(bufaddr(ls_k), ls_reqs);
-                        ls_kv(bufaddr(ls_k) + 9, ls_calls);
+                        ls_kv(0, ls_reqs);
+                        ls_kv(9, ls_calls);
                         put(10);
                         flush();
                         ls_reqs = 0;
@@ -426,5 +509,3 @@ fn main() -> u64 {
     ls_worker(lfd, 0);
     return 0;
 }
-
-@legacy;
