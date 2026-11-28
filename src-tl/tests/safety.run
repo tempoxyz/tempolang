@@ -643,6 +643,10 @@ build0 < tests/safety/ok_after.tl
 # (131), malformed clauses (134).
 check0 < tests/safety/ok_ensures.tl => tests/safety/ok_ensures.report
 build0 < tests/safety/ok_ensures.tl
+check0 < tests/safety/ok_ensures_delta.tl => tests/safety/ok_ensures_delta.report
+build0 < tests/safety/ok_ensures_delta.tl
+!1 build0 < tests/safety/reject_ensures_delta.tl => tests/safety/reject_ensures_delta.out
+!1 check0 < tests/safety/reject_ensures_delta.tl => tests/safety/reject_ensures_delta.report
 !1 build0 < tests/safety/reject_ensures_path.tl => tests/safety/reject_ensures_path.out
 !1 check0 < tests/safety/reject_ensures_path.tl => tests/safety/reject_ensures_path.report
 !1 build0 < tests/safety/reject_ensures_old.tl => tests/safety/reject_ensures_old.out
