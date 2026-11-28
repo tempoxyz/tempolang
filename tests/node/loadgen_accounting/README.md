@@ -65,10 +65,8 @@ sockets, launch a compiler/driver, or exercise real syscall return values. It
 rejects missing/duplicate/negative/overflowed counters, changed counter order,
 changed ordered `B` fields, mismatched `B`/`T` totals, wrong request/call/byte
 counts, and nonzero retries/saturation in the no-write-failure fixtures. Multiple
-positive writes per request are accepted. Counter transition/overflow model
-controls belong to separately maintained
-`tests/node/loadgen_accounting/static_controls.py`, not this parser test;
-neither kind of synthetic control proves native instrumentation.
+positive writes per request are accepted. Synthetic controls do not prove
+native instrumentation; the native cases below do.
 
 ## Native commands — authorization required
 
@@ -94,7 +92,7 @@ TLC="$PWD/seed/tlc"
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/tl-loadgen-accounting.XXXXXX")
 export SHIPPY_REMOTE_BUILD=0
 TL0C=${TL0C:-$TLC} sh tests/crypto/tlc.sh build0 \
-  src-tl/rt.tl src-tl/drivers/loadgen.tl -o "$OUT/loadgen"
+  src-tl/rt.tl src-tl/lib/mem.tl src-tl/node/hex.tl src-tl/sys.tl src-tl/drivers/loadgen.tl -o "$OUT/loadgen"
 python3 tests/node/loadgen_accounting/check.py "$OUT/loadgen" --out "$OUT/results"
 ```
 
@@ -194,17 +192,7 @@ fields, accepting the final `partial=1` marker. Every successful native fixture
 also calls `event_bins_check.parse_bins`, which requires contiguous B labels,
 exactly one final partial bin, and all existing B/T and final-T checks. The
 expected-SIGPIPE and intentionally aborted cleanup cases retain their original
-non-success-output assertions. `static_event_tests.py` adds 17 source/model/parser
-checks; it reconstructs the original source only through the pinned exact-once
-`event_bins_layer.json`. `run.sh` runs these and the historical 20 accounting
-checks before compilation. It does not establish unchanged pacing. In the
-uninstrumented driver at commit `6b2933376dd1b303cafd7ad07e310ba12b517264`, the
-main loop increments its cumulative local `sent` before `lg_write` (the
-socket-write function), unlike per-second `lg_ssent`, which advances afterward.
-The loop gates a whole
-batch against elapsed milliseconds, and polls for 1 ms when rate-limited or
-1000 ms otherwise. These are source-reading observations, not timing results;
-no per-call timing/logging or scheduling change is proposed by this harness.
+non-success-output assertions.
 
 ## Deterministic peer-close regression
 
