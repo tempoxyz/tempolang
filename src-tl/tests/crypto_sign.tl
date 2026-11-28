@@ -9,9 +9,9 @@ var tg_in: [u8; 64] = "tests/crypto/secp256k1/frozen/sign_in.txt";
 var tg_exp: [u8; 64] = "tests/crypto/secp256k1/frozen/sign_exp.txt";
 var tg_rin: [u8; 64] = "tests/crypto/secp256k1/frozen/rt_in.txt";
 var tg_rexp: [u8; 64] = "tests/crypto/secp256k1/frozen/rt_exp.txt";
-var tg_l1: [u8; 32] = "sign";
-var tg_l2: [u8; 32] = "sign -> ecrecover round trip";
-var tg_l3: [u8; 32] = "secp256k1 sign";
+var tg_l1: [u8; CI_STR] = "sign";
+var tg_l2: [u8; CI_STR] = "sign -> ecrecover round trip";
+var tg_l3: [u8; CI_STR] = "secp256k1 sign";
 
 fn main() -> u64 {
     let pid = ci_spawn(ci_open(bufaddr(tg_in)));

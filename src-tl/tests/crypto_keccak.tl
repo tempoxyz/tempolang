@@ -8,9 +8,9 @@
 
 var tk_in: [u8; 64] = "tests/crypto/keccak/frozen/msgs.txt.gz";
 var tk_exp: [u8; 64] = "tests/crypto/keccak/frozen/expected.txt";
-var tk_lab: [u8; 16] = "keccak";
-var tk_labj: [u8; 16] = "keccak (jit)";
-var tk_labp: [u8; 24] = "keccak (jit, plain)";
+var tk_lab: [u8; CI_STR] = "keccak";
+var tk_labj: [u8; CI_STR] = "keccak (jit)";
+var tk_labp: [u8; CI_STR] = "keccak (jit, plain)";
 
 fn tk_one(jit: u64, lab: u64) -> u64 {
     let pid = ci_spawn(ci_open(bufaddr(tk_in)));

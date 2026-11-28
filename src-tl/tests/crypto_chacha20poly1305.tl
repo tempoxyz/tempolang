@@ -7,7 +7,7 @@
 var tcp_f0: [u8; 64] = "tests/crypto/chacha20poly1305/rfc8439.txt";
 var tcp_f1: [u8; 64] = "tests/crypto/chacha20poly1305/wycheproof.txt";
 var tcp_f2: [u8; 64] = "tests/crypto/chacha20poly1305/frozen/random.txt.gz";
-var tcp_lab: [u8; 24] = "chacha20poly1305";
+var tcp_lab: [u8; CI_STR] = "chacha20poly1305";
 
 fn tcp_one(path: u64) -> u64 {
     let pid = ci_spawn(ci_open(path));

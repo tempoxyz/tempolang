@@ -14,18 +14,18 @@ var te_vec: [u8; 64] = "tests/crypto/secp256k1/frozen/vectors.txt";
 var te_exp: [u8; 64] = "tests/crypto/secp256k1/frozen/expected.txt";
 var te_pre: [u8; 64] = "tests/crypto/secp256k1/precompile_vectors.txt";
 var te_tx: [u8; 64] = "tests/crypto/secp256k1/tempo_txs.txt";
-var te_l1: [u8; 32] = "ecrecover";
-var te_l2: [u8; 32] = "ecrecover precompile";
-var te_l3: [u8; 32] = "tempo tx sender";
-var te_l1j: [u8; 32] = "ecrecover (jit)";
-var te_l2j: [u8; 32] = "ecrecover precompile (jit)";
-var te_l3j: [u8; 32] = "tempo tx sender (jit)";
-var te_l1p: [u8; 40] = "ecrecover (jit, plain mul)";
-var te_l2p: [u8; 40] = "ecrecover precompile (jit, plain mul)";
-var te_l3p: [u8; 40] = "tempo tx sender (jit, plain mul)";
-var te_l4: [u8; 16] = "secp256k1";
-var te_l5: [u8; 40] = "jit vs tl0 routines";
-var te_l5p: [u8; 40] = "jit vs tl0 routines (plain mul)";
+var te_l1: [u8; CI_STR] = "ecrecover";
+var te_l2: [u8; CI_STR] = "ecrecover precompile";
+var te_l3: [u8; CI_STR] = "tempo tx sender";
+var te_l1j: [u8; CI_STR] = "ecrecover (jit)";
+var te_l2j: [u8; CI_STR] = "ecrecover precompile (jit)";
+var te_l3j: [u8; CI_STR] = "tempo tx sender (jit)";
+var te_l1p: [u8; CI_STR] = "ecrecover (jit, plain mul)";
+var te_l2p: [u8; CI_STR] = "ecrecover precompile (jit, plain mul)";
+var te_l3p: [u8; CI_STR] = "tempo tx sender (jit, plain mul)";
+var te_l4: [u8; CI_STR] = "secp256k1";
+var te_l5: [u8; CI_STR] = "jit vs tl0 routines";
+var te_l5p: [u8; CI_STR] = "jit vs tl0 routines (plain mul)";
 
 // drivers/secp256k1_jit_check.tl in a child (adx_off 1: plain mul forms).
 fn te_jitcheck(adx_off: u64, lab: u64) -> u64 {

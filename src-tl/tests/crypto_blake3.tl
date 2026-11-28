@@ -6,7 +6,7 @@
 
 var tb3_f0: [u8; 64] = "tests/crypto/blake3/official.txt";
 var tb3_f1: [u8; 64] = "tests/crypto/blake3/frozen/random.txt.gz";
-var tb3_lab: [u8; 24] = "blake3";
+var tb3_lab: [u8; CI_STR] = "blake3";
 
 fn tb3_one(path: u64) -> u64 {
     let pid = ci_spawn(ci_open(path));

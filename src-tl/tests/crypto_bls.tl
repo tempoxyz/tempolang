@@ -11,9 +11,9 @@ var tb_path: [u8; 64];
 var tb_dir: [u8; 32] = "tests/crypto/bls/frozen/";
 var tb_rfc: [u8; 64] = "tests/crypto/bls/rfc9380_g1.txt";
 var tb_names: [u8; 96] = "fp tower curve pairing h2c minsig fr threshold commonware_minsig subgroup jitdiff ctmul ";
-var tb_lab: [u8; 40];
-var tb_l0: [u8; 16] = "bls rfc9380";
-var tb_all: [u8; 16] = "bls";
+var tb_lab: [u8; CI_STR];
+var tb_l0: [u8; CI_STR] = "bls rfc9380";
+var tb_all: [u8; CI_STR] = "bls";
 
 fn tb_stage(path: u64, label: u64) -> u64 {
     let pid = ci_spawn(ci_open(path));
@@ -22,15 +22,17 @@ fn tb_stage(path: u64, label: u64) -> u64 {
     }
     ci_join(pid);
     let ok = ci_lastnum(2);
-    return ci_self(label, ok, ok + ci_lastnum(4));
+    return ci_self(label, ok, wadd(ok, ci_lastnum(4)));
 }
 
 fn main() -> u64 {
     tb_stage(bufaddr(tb_rfc), bufaddr(tb_l0));
     let p = 0;
-    while tb_names[p] != 0 fuel 96 {
+    let it = 0;
+    while it < 96 && p < 96 && tb_names[p] != 0 fuel 96 {
+        it = it + 1;
         let n = 0;
-        while tb_dir[n] != 0 fuel 32 {
+        while n < 32 && tb_dir[n] != 0 fuel 32 {
             tb_path[n] = tb_dir[n];
             n = n + 1;
         }
@@ -39,7 +41,7 @@ fn main() -> u64 {
         tb_lab[2] = 's';
         tb_lab[3] = ' ';
         let k = 4;
-        while tb_names[p] != ' ' fuel 24 {
+        while k < 28 && n < 59 && p < 96 && tb_names[p] != ' ' fuel 24 {
             tb_path[n] = tb_names[p];
             tb_lab[k] = tb_names[p];
             n = n + 1;

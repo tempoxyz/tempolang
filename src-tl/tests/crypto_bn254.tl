@@ -11,7 +11,7 @@
 var tbn_f0: [u8; 64] = "tests/crypto/bn254/published.txt";
 var tbn_f1: [u8; 64] = "tests/crypto/bn254/frozen/random.txt";
 var tbn_f2: [u8; 64] = "tests/crypto/bn254/diff.txt";
-var tbn_lab: [u8; 24] = "bn254";
+var tbn_lab: [u8; CI_STR] = "bn254";
 
 fn tbn_one(path: u64) -> u64 {
     let pid = ci_spawn(ci_open(path));

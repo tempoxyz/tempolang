@@ -6,9 +6,9 @@
 
 var ts_in: [u8; 64] = "tests/crypto/sha256/frozen/msgs.txt.gz";
 var ts_exp: [u8; 64] = "tests/crypto/sha256/frozen/expected.txt";
-var ts_lab: [u8; 16] = "sha256";
-var ts_labn: [u8; 24] = "sha256 (sha-ni)";
-var ts_labx: [u8; 24] = "sha256 (x86 jit)";
+var ts_lab: [u8; CI_STR] = "sha256";
+var ts_labn: [u8; CI_STR] = "sha256 (sha-ni)";
+var ts_labx: [u8; CI_STR] = "sha256 (x86 jit)";
 
 fn ts_one(ni: u64, lab: u64) -> u64 {
     let pid = ci_spawn(ci_open(bufaddr(ts_in)));

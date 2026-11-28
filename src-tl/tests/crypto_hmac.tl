@@ -5,7 +5,7 @@
 
 var thm_f0: [u8; 64] = "tests/crypto/hmac/published.txt";
 var thm_f1: [u8; 64] = "tests/crypto/hmac/frozen/random.txt.gz";
-var thm_lab: [u8; 24] = "hmac";
+var thm_lab: [u8; CI_STR] = "hmac";
 
 fn thm_one(path: u64) -> u64 {
     let pid = ci_spawn(ci_open(path));

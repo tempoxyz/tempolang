@@ -4,7 +4,7 @@
 
 var th_in: [u8; 64] = "tests/crypto/hooks/frozen/vectors.txt";
 var th_exp: [u8; 64] = "tests/crypto/hooks/frozen/expected.txt";
-var th_lab: [u8; 32] = "hooks secp256k1_recover";
+var th_lab: [u8; CI_STR] = "hooks secp256k1_recover";
 
 fn main() -> u64 {
     let pid = ci_spawn(ci_open(bufaddr(th_in)));

@@ -7,7 +7,7 @@
 var tx2_f0: [u8; 64] = "tests/crypto/x25519/rfc7748.txt";
 var tx2_f1: [u8; 64] = "tests/crypto/x25519/wycheproof.txt";
 var tx2_f2: [u8; 64] = "tests/crypto/x25519/frozen/random.txt";
-var tx2_lab: [u8; 24] = "x25519";
+var tx2_lab: [u8; CI_STR] = "x25519";
 
 fn tx2_one(path: u64) -> u64 {
     let pid = ci_spawn(ci_open(path));

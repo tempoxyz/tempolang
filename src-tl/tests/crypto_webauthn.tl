@@ -5,7 +5,7 @@
 // Run by scripts/test.sh.
 
 var tw_in: [u8; 64] = "tests/crypto/webauthn/frozen/vectors.txt";
-var tw_lab: [u8; 16] = "webauthn";
+var tw_lab: [u8; CI_STR] = "webauthn";
 
 fn main() -> u64 {
     let pid = ci_spawn(ci_open(bufaddr(tw_in)));

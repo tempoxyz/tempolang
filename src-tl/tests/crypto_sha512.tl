@@ -5,7 +5,7 @@
 
 var t5_in: [u8; 64] = "tests/crypto/sha512/frozen/msgs.txt.gz";
 var t5_exp: [u8; 64] = "tests/crypto/sha512/frozen/expected.txt";
-var t5_lab: [u8; 16] = "sha512";
+var t5_lab: [u8; CI_STR] = "sha512";
 
 fn main() -> u64 {
     let pid = ci_spawn(ci_open(bufaddr(t5_in)));

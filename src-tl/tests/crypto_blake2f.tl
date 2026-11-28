@@ -7,8 +7,8 @@
 
 var tb2f_f0: [u8; 64] = "tests/crypto/blake2f/published.txt";
 var tb2f_f1: [u8; 64] = "tests/crypto/blake2f/frozen/random.txt.gz";
-var tb2f_lab: [u8; 24] = "blake2f";
-var tb2f_labj: [u8; 24] = "blake2f (jit)";
+var tb2f_lab: [u8; CI_STR] = "blake2f";
+var tb2f_labj: [u8; CI_STR] = "blake2f (jit)";
 
 fn tb2f_one(path: u64, jit: u64) -> u64 {
     let pid = ci_spawn(ci_open(path));

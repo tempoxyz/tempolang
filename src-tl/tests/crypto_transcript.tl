@@ -8,7 +8,7 @@
 
 var ttr_f0: [u8; 64] = "tests/crypto/transcript/fixed.txt";
 var ttr_f1: [u8; 64] = "tests/crypto/transcript/frozen/random.txt.gz";
-var ttr_lab: [u8; 24] = "transcript";
+var ttr_lab: [u8; CI_STR] = "transcript";
 
 fn ttr_one(path: u64) -> u64 {
     let pid = ci_spawn(ci_open(path));

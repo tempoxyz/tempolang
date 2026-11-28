@@ -5,7 +5,7 @@
 
 var trmd_f0: [u8; 64] = "tests/crypto/ripemd160/published.txt";
 var trmd_f1: [u8; 64] = "tests/crypto/ripemd160/frozen/random.txt.gz";
-var trmd_lab: [u8; 24] = "ripemd160";
+var trmd_lab: [u8; CI_STR] = "ripemd160";
 
 fn trmd_one(path: u64) -> u64 {
     let pid = ci_spawn(ci_open(path));

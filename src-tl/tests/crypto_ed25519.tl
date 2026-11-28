@@ -8,7 +8,7 @@
 
 var te_in: [u8; 64] = "tests/crypto/ed25519/frozen/in.txt.gz";
 var te_exp: [u8; 64] = "tests/crypto/ed25519/frozen/expected.txt";
-var te_lab: [u8; 16] = "ed25519";
+var te_lab: [u8; CI_STR] = "ed25519";
 
 fn main() -> u64 {
     let pid = ci_spawn(ci_open(bufaddr(te_in)));

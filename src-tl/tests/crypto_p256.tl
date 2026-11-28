@@ -7,8 +7,8 @@
 // and with it off (every line on the plain path). Run by scripts/test.sh.
 
 var tp_in: [u8; 64] = "tests/crypto/p256/frozen/vectors.txt";
-var tp_lab: [u8; 16] = "p256";
-var tp_lab2: [u8; 32] = "p256 (key cache off)";
+var tp_lab: [u8; CI_STR] = "p256";
+var tp_lab2: [u8; CI_STR] = "p256 (key cache off)";
 
 fn main() -> u64 {
     let pid = ci_spawn(ci_open(bufaddr(tp_in)));
