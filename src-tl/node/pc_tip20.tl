@@ -387,8 +387,10 @@ var np_lg_rwbb: [u8; 32];
 // _on_transfer from a20 to b20, a burn's the zero word) falls between the
 // module's checks and its first write, as the reference orders them: the
 // first store host runs it (np_lg_rwstep). The token and the accounts are
-// copied (np_lg_tokat, np_lg_rwab, np_lg_rwbb).
+// copied (np_lg_tokat, np_lg_rwab, np_lg_rwbb). It stores only the glue
+// state below and its scratch words, never np_lg_mw, mint's window flag.
 @ensures(np_lg_kn == 0)
+@modifies(np_lg_tokb, np_lg_ta, np_lg_kn, np_lg_rw, np_lg_rwab, np_lg_rwbb, np_lg_bb)
 @total @span(tok, 20, a20, 20, b20, 20) fn np_lg_init(tok: Tip20Addr, amount: u64, rw: u64, a20: u64, b20: u64) -> u64 {
     let b = np_lg_bw();
     hd_copy(np_lg_tokat(), tok, 20);
