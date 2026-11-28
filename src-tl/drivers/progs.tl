@@ -1,21 +1,23 @@
 // Prints random tl-ledger programs (built from rt.tl tests/lib/progs.tl
-// drivers/progs.tl): progs_main SEED N writes the first N programs of
+// sys.tl drivers/progs.tl): progs_main SEED N writes the first N programs of
 // tests/common/progs.rs's stream for Rng(SEED), each followed by a 0 byte.
 // SEED and N are decimal or 0x hex, with optional _ separators.
 
-var pm_buf: [u8; 64];
-
 fn pm_arg(i: u64) -> u64 {
-    let n = argv(i, pm_buf, 0, 64);
+    let n = sys_argv_raw(i);
+    if n > 64 {
+        exit(2);
+        return 0;
+    }
     let v = 0;
     let k = 0;
     let base = 10;
-    if n > 2 && pm_buf[0] == '0' && (pm_buf[1] == 'x' || pm_buf[1] == 'X') {
+    if n > 2 && sys_arg[0] == '0' && (sys_arg[1] == 'x' || sys_arg[1] == 'X') {
         base = 16;
         k = 2;
     }
     while k < n fuel 64 {
-        let c = pm_buf[k];
+        let c = sys_arg[k];
         let d = 99;
         if c >= '0' && c <= '9' {
             d = c - '0';
@@ -23,14 +25,14 @@ fn pm_arg(i: u64) -> u64 {
             d = c - 'a' + 10;
         } else if c >= 'A' && c <= 'F' {
             d = c - 'A' + 10;
-        } else if c == '_' {
-            k = k + 1;
-            continue;
         }
-        if d >= base {
-            exit(2);
+        if c != '_' {
+            if d >= base {
+                exit(2);
+                return 0;
+            }
+            v = wadd(wmul(v, base), d);
         }
-        v = v * base + d;
         k = k + 1;
     }
     return v;
@@ -39,11 +41,12 @@ fn pm_arg(i: u64) -> u64 {
 fn main() -> u64 {
     if argc() != 3 {
         exit(2);
+        return 0;
     }
     pg_seed(pm_arg(1));
     let n = pm_arg(2);
     let k = 0;
-    while k < n fuel 1000000000 {
+    while k < n && k < 1000000000 fuel 1000000000 {
         pg_gen();
         put_src(0, len);
         put(0);
@@ -52,4 +55,3 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@legacy;
