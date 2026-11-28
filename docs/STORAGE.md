@@ -1,5 +1,7 @@
 # Disk-backed state engine
 
+(Nov 28 2026: datadir v1 (Store Format 2: store/kv.tl, trie_db.tl, eng.tl, eng_layers.tl, filedisk.tl, warm.tl), the STATE_FILES=disk node over it (node/state_disk.tl, node/store_load.tl) and their drivers and tests were deleted; datadir v2 (STATE_FILES=disk2) and disk3 replaced them. What this document says about them is history.)
+
 This is the design of tempolang's disk-backed state engine. It holds state much
 larger than RAM: the target is 1,644,399,996 storage slots (the 100 GiB
 state-bloat dump) on a 64 GB box, with fast import, an incremental state root

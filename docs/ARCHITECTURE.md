@@ -1665,7 +1665,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 63.9% of src-tl function lines.
 
-Ratchet: legacy files <= 327 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 302 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 47.0% when Validator Config V2's deactivateValidator became
 generated (164,791 of 350,494 function lines, 47.02%). Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
@@ -2956,65 +2956,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/drivers/v3_rt_bench.tl` | `vb_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte vb_arg; its length |
 | `src-tl/store/drivers/v3_rt_fork.tl` | `f_argv` | the argv intrinsic: at most 28 bytes of argument i into the 32-byte f_arg; its length |
 | `src-tl/store/drivers/v3_rt_fork.tl` | `f_reap` | raw syscall: wait4(pid, &status, 0, NULL) into its own 8-byte f_st; the child's exit status (0-255), 256 + its signal when one ended it, 512 when wait4 failed |
-| `src-tl/store/eng.tl` | `eng_alloc` | arena_alloc halts when the arena is full |
-| `src-tl/store/eng.tl` | `eng_sub` | off + k <= n, checked: the k bytes at base + off lie inside base's n; halts otherwise |
-| `src-tl/store/eng.tl` | `eng_cpo` | doff + n <= dn and soff + n <= sn, checked (the checker does not relate an offset and a length); halts otherwise |
-| `src-tl/store/eng.tl` | `eng_ae` | eng_accts is 0 or eng_init's ENG_ACAP entries of ENG_AE bytes; halts on 0 or i >= ENG_ACAP |
-| `src-tl/store/eng.tl` | `eng_se` | eng_slots is 0 or eng_init's ENG_SCAP entries of ENG_SE bytes; halts on 0 or i >= ENG_SCAP |
-| `src-tl/store/eng.tl` | `eng_ce` | eng_codes is 0 or eng_init's ENG_CCAP entries of ENG_CE bytes; halts on 0 or i >= ENG_CCAP |
-| `src-tl/store/eng.tl` | `eng_td_init` | trie_db.tl's td_init (@legacy): allocates its own blocks once |
-| `src-tl/store/eng.tl` | `eng_td_begin` | trie_db.tl's td_begin (@legacy): clears its staged node lists |
-| `src-tl/store/eng.tl` | `eng_td_stage` | trie_db.tl's td_stage (@legacy): stages its node lists into kv's batch |
-| `src-tl/store/eng.tl` | `eng_td_sort` | td_sort (@legacy) sorts the n entry pointers at ov[0..8n) in place, keeping the last of equal keys; returns their new count, at most n |
-| `src-tl/store/eng.tl` | `eng_td_root` | td_trie_root (@legacy) reads the n entry pointers at ov (eng_ae or eng_se entries: key 32, vlen at +32, value address at +40), pre's 32 bytes when pre is not 0, and writes out32's 32 |
-| `src-tl/store/eng.tl` | `eng_td_wipe` | td_wipe (@legacy) reads hk32's 32 bytes and stages deletes |
-| `src-tl/store/eng.tl` | `eng_kv_get` | kv_getk (@legacy) reads key's klen bytes and copies the value, at most KV_VMAX bytes (kv_rec's limit), to dst |
-| `src-tl/store/eng.tl` | `eng_kv_reader_on` | kv_reader_on (@legacy): caps kv's pool at pages nodes, then its first refresh (reads only; the device refuses writes from then on) |
-| `src-tl/store/eng.tl` | `eng_kv_refresh` | kv_reader_refresh (@legacy): reads the superblocks and the root page into kv's pool |
-| `src-tl/store/eng.tl` | `eng_kv_put` | kv_putk (@legacy) copies key's klen and val's vlen bytes into kv's batch (kv_rec exits past KV_KMAX or KV_VMAX); ly_put reads the same spans |
-| `src-tl/store/eng.tl` | `eng_kv_puto` | kv_putk (@legacy) of the n value bytes at v + voff, inside v[0..vn): voff + n <= vn, checked; halts otherwise |
-| `src-tl/store/eng.tl` | `eng_kv_del` | kv_delk (@legacy) copies key's klen bytes into kv's batch; ly_del reads the same span |
-| `src-tl/store/eng.tl` | `eng_kv_seek` | kv_seekk (@legacy) reads key's klen bytes |
-| `src-tl/store/eng.tl` | `eng_kv_next` | kv_next (@legacy): moves kv's cursor |
-| `src-tl/store/eng.tl` | `eng_kv_ckey` | kv_cur_key (@legacy) writes the cursor's key, kv_cur_klen() bytes, checked against KV_KMAX; halts otherwise |
-| `src-tl/store/eng.tl` | `eng_kv_cval` | kv_cur_val (@legacy) writes the cursor's value, kv_vlen(kv_cur_ent()) bytes, checked against cap; halts otherwise |
-| `src-tl/store/eng.tl` | `eng_kv_commit` | kv_commit (@legacy): writes kv's batch |
-| `src-tl/store/eng.tl` | `eng_kv_ckpt` | kv_checkpoint (@legacy) |
-| `src-tl/store/eng.tl` | `eng_kv_open1` | kv_open (@legacy): recovery over the attached disk |
-| `src-tl/store/eng.tl` | `eng_kv_config` | kv_config, kv_tune, kv_defer_on and kv_pf_on (@legacy): kv's geometry, checkpoint mode and commit prefetch, once per process |
-| `src-tl/store/eng.tl` | `eng_sd_read` | sd_read (@legacy disk) writes dst's n bytes |
-| `src-tl/store/eng.tl` | `eng_sd_write` | sd_write and sd_fsync (@legacy disk): reads src's n bytes |
-| `src-tl/store/eng.tl` | `eng_xs_init` | kv_xs_init (@legacy kv.tl): the spool starts at device offset off |
-| `src-tl/store/eng.tl` | `eng_xs_open` | kv_xs_open (@legacy): sorter id over size bytes of eng_bk_mem, eng_bulk_begin's block of eng_bk_memn bytes; halts past it |
-| `src-tl/store/eng.tl` | `eng_xs_room` | kv_xs_room (@legacy) |
-| `src-tl/store/eng.tl` | `eng_xs_add` | kv_xs_add (@legacy) copies e's kv_esize(e) bytes, checked against ENG_EN; halts otherwise |
-| `src-tl/store/eng.tl` | `eng_xs_need` | kv_xs_need (@legacy) |
-| `src-tl/store/eng.tl` | `eng_xs_spill` | kv_xs_spill (@legacy): sorts and writes one run to the spool past kv's disk |
-| `src-tl/store/eng.tl` | `eng_xs_runs` | kv_xs_g (@legacy): runs written |
-| `src-tl/store/eng.tl` | `eng_xs_done` | kv_xs_done (@legacy) |
-| `src-tl/store/eng.tl` | `eng_xs_next` | kv_xs_next (@legacy) copies the next entry, kv_esize bytes checked against ENG_EN, to dst; its size, 0 at the end; halts otherwise |
-| `src-tl/store/eng.tl` | `eng_kvw` | kv_mkw (@legacy kv.tl) writes round8(n) bytes at d, n <= 64 checked; halts otherwise |
-| `src-tl/store/eng.tl` | `eng_bk_begin` | kv_bulk_begin (@legacy): checkpoints, then starts a bulk build |
-| `src-tl/store/eng.tl` | `eng_bk_copy` | kv_bulk_copy (@legacy): the old tree's table t into the bulk build |
-| `src-tl/store/eng.tl` | `eng_bk_adde` | kv_bulk_adde (@legacy) reads e's kv_esize(e) bytes, checked against ENG_EN; halts otherwise |
-| `src-tl/store/eng.tl` | `eng_bk_put` | kv_bulk_put (@legacy) reads key's klen and val's vlen bytes |
-| `src-tl/store/eng.tl` | `eng_bk_end` | kv_bulk_end (@legacy): the root, one superblock, kv_open's rc |
-| `src-tl/store/eng.tl` | `eng_sb_begin` | td_sb_begin (@legacy trie_db.tl) copies pre's 32 bytes |
-| `src-tl/store/eng.tl` | `eng_sb_begin0` | td_sb_begin (@legacy) without a prefix |
-| `src-tl/store/eng.tl` | `eng_sb_add` | td_sb_add (@legacy) copies k's 32 and v's vl bytes |
-| `src-tl/store/eng.tl` | `eng_sb_end` | td_sb_end (@legacy) writes out's 32 bytes |
-| `src-tl/store/eng.tl` | `eng_sb_drain` | td_sb_drain (@legacy): the staged trie nodes into sorters ENG_S3 / ENG_S4; 0, or the sorter + 1 that must spill first |
-| `src-tl/store/eng.tl` | `eng_set_cc` | cc is 0 or a caller's 32-byte code hash (eng_put_account's contract) |
-| `src-tl/store/eng.tl` | `eng_bulk_cc` | cc is 0 or a caller's 32-byte code hash (eng_bulk_account's contract) |
-| `src-tl/store/eng_file.tl` | `eng_dev_path` | reads the caller's NUL-terminated path, at most 4095 bytes, into filedisk's 4096-byte sd_path |
-| `src-tl/store/eng_file.tl` | `eng_file_attach` | filedisk.tl's sd_attach (@legacy): maps the file at size bytes |
-| `src-tl/store/eng_file.tl` | `eng_file_init` | filedisk.tl's sd_init (@legacy): truncates the open file to a fresh, zeroed size bytes |
-| `src-tl/store/eng_file.tl` | `eng_dev_open` | raw syscalls: open, flock(LOCK_EX   LOCK_NB), close and fstat into its own 256-byte eng_fst; the file's size from st_size at +48 |
-| `src-tl/store/eng_file.tl` | `eng_dev_close` | raw syscall: close of filedisk's open fd |
-| `src-tl/store/eng_file.tl` | `eng_dev_trim` | filedisk.tl's sd_truncate (@legacy): cuts the file to size bytes when it is longer (the import's spool) |
-| `src-tl/store/eng_layers.tl` | `ly_at` | ly_pool..ly_pend is ly_init's arena block (eng_alloc); p + n is checked to lie inside it; halts otherwise |
-| `src-tl/store/eng_sim.tl` | `eng_sim_init` | simdisk.tl's sd_init (@legacy): a fresh in-memory disk of size bytes |
-| `src-tl/store/filedisk_batch.tl` | `fdb_read` | filedisk.tl's sd_read (@legacy): FDB_PAGE bytes at off into the caller's buffer p; sd_get_batch's contract is that every bufs[i] has FDB_PAGE bytes |
 | `src-tl/store/mpt.tl` | `mpt_block` | arena_alloc and mmap halt when they fail, and give at least n bytes |
 | `src-tl/store/mpt.tl` | `mpt_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
 | `src-tl/store/mpt.tl` | `mpt_slw` | base maps n bytes (its declared span); k <= n / 8 and off <= n - 8 k are checked (halts otherwise), so base + off maps 8 k bytes |
@@ -5220,12 +5161,11 @@ then dirty accounts (their storage root recomputed from cached child
 references) into the account trie. A revert or abort marks the restored
 records dirty, so the tries converge back without any trie undo: tries
 are canonical, so the root depends only on the current key/value set.
-Persisted mode (st_pmode = 1, set by state_kv.tl's state_open): no
-in-memory tries; state_root() is st_persist_root(), trie_db.tl's
-incremental root over the stored trie and this block's journal, and
-state_commit stages that walk's leaves and branch nodes in the block's
-one kv commit. state_root_full() recomputes the same root from scratch
-(state_root.tl) over the tables, as a cross-check, in either mode.
+(Persisted mode, st_pmode = 1 over store/state_kv.tl and trie_db.tl, was
+deleted with datadir v1 on Nov 28 2026: drivers/state_kv_stub.tl's hooks
+do nothing, and the disk2 store, node/state_disk2.tl, brings its own.)
+state_root_full() recomputes the same root from scratch (state_root.tl)
+over the tables, as a cross-check.
 
 Semantics:
   - an account exists once state_set_account, state_set_code or
@@ -5236,8 +5176,8 @@ Semantics:
     slot (journaled: a revert restores all of it). The account is marked
     wiped for the rest of the block: re-created in the same block, it
     starts with empty storage, no old slot readable or in its storage
-    root; at commit the persisted path deletes its stored storage
-    (trie_db's td_wipe) before writing the new slots.
+    root; at commit a disk store deletes its stored storage before
+    writing the new slots.
   - EIP-161: state_delete_account(addr) is state_destroy for a touched
     empty account; with st_eip161 = 1, state_set_account writing nonce 0,
     balance 0 and the empty code hash deletes the account instead (the
@@ -8710,20 +8650,9 @@ Bench commands (box or devnet):
   set returns at the guard and is fine). 6,000 FEAT 1 programs: 0 unsound,
   0 run twice, 0 over-strict (221 per 1,000 before the oracle knew them).
   CI runs 300 caps programs in each mode, the heavy list 5,000 in each.
-- **Store crash DST**: tests/store/state_kill.sh SIGKILLs a real process
-  committing blocks to state_kv over kv.tl and restarts it on the same file,
-  half the kills timed (0.01..1 s), half by the driver at a disk op drawn
-  from (seed, run); five canaries (an early ack, a block split into two kv
-  commits, zero slots kept, code lost, destroy not wiped) must each be
-  caught within three seeds. The canaries' chains use only the driver's own
-  kills, so each run is a function of its arguments: the split commit is
-  caught only by a kill between its two commits, and with timed kills seed 1
-  missed it in 18 of 90 local runs and all three seeds in 2 of 90 (the CI
-  failure "ack=0 stkv=1 not caught"); with self-kills 250 of 250 runs caught
-  every canary at seed 1, identically. A crash counts as survived when a
-  later process opens the store, so a process killed before its own open
-  (a timed kill in its start or recovery on a slow runner) waits with the
-  crash before it for the next open instead of failing the count.
+- **Store crash DST**: tests/store/state_kill.sh (state_kv over kv.tl)
+  was deleted with datadir v1 on Nov 28 2026; datadir v2's real-file kill
+  DST is tests/store/v2_kill.sh.
 - **Oracle**: every operation of tip20.tl, fees.tl and the precompile
   programs, in the interpreter and as native code, against Tempo's own Rust
   precompiles (below).
@@ -8955,10 +8884,9 @@ tables and `--check` validates (format only: nothing ratchets yet).
 | disk (disk.sh) | datadir_bytes, datadir_apparent_bytes, bytes_per_slot, bytes_per_account (mainnet), state_bytes (reth) | du of the datadir the import left (tempolang's current path: snap.bin), over the dataset's slots and accounts (the same denominators for every impl); reth's state tables alone from tempo db stats, since its datadir also holds history |
 | rss (startup.sh) | peak_rss_bytes, steady_rss_bytes, cgroup_peak_bytes | the process tree's VmRSS sampled every 0.2 s from start; steady = median of 1 s samples over STEADY_S (60) after ready |
 | cold (cold.sh) | every metric of import, startup and replay with cold=1, mem_cap | drop_caches, then the axis in a cgroup with memory.max below the state (default half the dump, or half reth's state tables for mainnet) and no swap; an in-memory impl shows oom=1 ok=0 |
-| startup (startup.sh) | ready_s, read_bytes | node start on the datadir to the first eth_blockNumber answer (reth/zempo as followers of an absent upstream, no peers); tempolang's current path: snap.bin load plus one block to the H line's RPC; tempolang's front on STATE_FILES=disk (tempolang@node, TL_FRONT a STATE_FILES=disk bundle): a lone validator of a generate-devnet genesis that regenesis wrote into the v1 datadir import.sh left (TL_DATADIR_V1=1; setup unmeasured, once per datadir); eng.tl alone (tempolang@eng): src-tl/store/drivers/eng_open_bench.tl, eng_open plus the state root on the imported datadir (open_s; tests/store/eng_dst.sh checks it) |
+| startup (startup.sh) | ready_s, read_bytes | node start on the datadir to the first eth_blockNumber answer (reth/zempo as followers of an absent upstream, no peers); tempolang's current path: snap.bin load plus one block to the H line's RPC; tempolang's front on a STATE_FILES=disk2 or disk3 bundle (tempolang@node, TL_FRONT): a lone validator of a generate-devnet genesis that regenesis wrote into the v2 datadir import.sh left (setup unmeasured, once per datadir) |
 | import (import.sh) | wall_s, cpu_s, entries_per_s, peak_rss_bytes, ok, oom | init (unmeasured), then init-from-binary-dump of the dataset's TEMPOSB dump |
 | replay (replay.sh) | blocks_per_s, mgas_per_s, wall_s, peak_rss_bytes | the K mainnet blocks after the snapshot block from local files: reth/zempo tempo import of blocks.rlp into a copy of the datadir, tempolang node_follow over snap.bin (its own summary) |
-| commit (commit.sh) | root_ms_avg/p50, commit_ms_avg/max, block_ms_avg, load_entries_per_s, bytes_per_slot, reopen_ms | tests/store/root_bench.sh (trie_db over kv over filedisk) at a state size, under dataset rb<slots>: tempolang's engine only; reth's and zempo's per-block cost is the replay axis |
 | writeamp (import.sh, replay.sh) | device_write_bytes, proc_write_bytes, write_amp (over the dump's bytes), write_amp_datadir (over the datadir left), replay_bytes_per_mgas | /proc/diskstats delta of the datadir's device after sync, and the process tree's /proc/<pid>/io write_bytes; on a shared host the device delta counts other writers |
 
 A `storage` line is `storage <axis.metric> <impl> <dataset> <value> <unit> <group> <cold> <mem_cap>`,
@@ -8967,8 +8895,8 @@ or warm, and ram_mib, the impl's own pool when it has one; an impl label
 such as tempolang@eng-ram4096 carries the pool into the line); `-` when no round measured it, and
 `supported 0` when an implementation cannot run the axis on that dataset
 (zempo's node follows only the built-in chains, so no startup on a bloat
-genesis). tempolang's front (scripts/harness/tempo) imports into a datadir v1
-(TL_DATADIR_V1=1, its pool TL_DATADIR_RAM_MIB, recorded as ram_mib).
+genesis). tempolang's front (scripts/harness/tempo) imports into a datadir v2
+(a STATE_FILES=disk2 or disk3 bundle).
 A group is one run.sh invocation on one host (`<dataset>-<utc>-<host>`); its
 JSON lines stay under $SD/results. A storage claim of a pull request gets a
 matched pair: `TL_FRONT_BEFORE=... TL_FRONT_AFTER=... scripts/storage/run.sh <dataset> <axes> tempolang@before tempolang@after`
