@@ -2756,6 +2756,24 @@ var md_nzsite: u64;
     return ((md_gmask[s] >> k) & 1) != 0;
 }
 
+// The token after the argument at t (its "," or ")"): an erased one.
+@total fn md_arg_skip(t: u64) -> u64 {
+    return md_arg_end(t, MD_TOK16);
+}
+
+// At t, after a let's "=": "ghost(e);" gives the token after its ";" (the
+// code generator skips the let), else 0.
+@total fn md_ghost_end(t: u64) -> u64 {
+    if t >= MD_TOK16 || md_isw(t, MW_GHOST) == 0 || un_tp(t + 1, P_LP) == 0 {
+        return 0;
+    }
+    let r = md_match(t + 1);
+    if un_tp(r + 1, P_SEMI) == 0 {
+        fail_at(197, md_line(t));
+    }
+    return r + 2;
+}
+
 // The real argument count of a call to s (the code generator's).
 @total fn md_np(s: u64) -> u64 {
     if s >= SYM_CAP {

@@ -136,7 +136,7 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-var sf_words: [u8; 192] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after pure_in stage cache mode atomic zero_alloc ";
+var sf_words: [u8; 192] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after pure_in stage cache mode atomic zero_alloc ghost ";
 // @roots per function symbol (1, or 2 for @roots(report)), the pending one,
 // and per function the strictest dispatcher that calls it (1 strict, 2
 // report, 0 none: not a root).
@@ -616,8 +616,8 @@ fn sf_attrs() -> u64 {
         } else if w >= 21 && w <= 23 {
             // @pure_in(G, ...), @stage(...), @cache(G): tl0c/gens.tl
             gn_attr(w - 21);
-        } else if w >= 24 && w <= 26 {
-            // @mode(...), @atomic, @zero_alloc: tl0c/modes.tl
+        } else if w >= 24 && w <= 27 {
+            // @mode(...), @atomic, @zero_alloc, @ghost(...): tl0c/modes.tl
             md_attr(w - 24);
         }
     }
@@ -3783,6 +3783,8 @@ fn sf_call(n: u64) -> u64 {
         if (a & SF_A_PRE) != 0 {
             sf_pre_site(j, base, na, line);
         }
+        // refined parameters (tl0c/modes.tl): proven at every call (198)
+        md_ty_site(j, base, na, line);
         rg_call(j, base, na, line);
         let cm = sf_nlg;
         cy_after(j);
@@ -5653,6 +5655,8 @@ fn sf_walk(i: u64) -> u64 {
         }
         sf_assume(ps, pe, 1);
     }
+    // refined parameters (tl0c/modes.tl) hold on entry
+    sf_md_refine(i, s);
     let cm = sf_nlg;
     cy_reset();
     sf_cy_keep(cm);
@@ -6126,6 +6130,27 @@ fn sf_check() -> u64 {
     // refinements (tl0c/modes.tl)
     md_check();
     sf_passes();
+    return 0;
+}
+
+// Function i's (symbol s's) refined parameters: in their type's bounds on
+// entry, as @pre's conjuncts are (every caller proved them, 198).
+fn sf_md_refine(i: u64, s: u64) -> u64 {
+    if md_fref[s] == 0 {
+        return 0;
+    }
+    let np = md_params(i);
+    let k = 0;
+    while k < np && k < 256 fuel 256 {
+        let h = md_ty_hi1(s, k);
+        if h != 0 {
+            let p = md_psym[k];
+            sf_constrain(p, P_LE, h - 1, h - 1);
+            let lo = md_ty_lo(s, k);
+            sf_constrain(p, P_GE, lo, lo);
+        }
+        k = k + 1;
+    }
     return 0;
 }
 

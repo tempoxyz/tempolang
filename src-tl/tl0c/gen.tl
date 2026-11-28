@@ -476,6 +476,10 @@ var t0_vol: u64;
         fail_at(1, 0);
     }
     if gv_def[s] == 0 {
+        // a ghost (tl0c/modes.tl) has no place in the code: 197
+        if md_ghost_named(il_cur, s) {
+            t0_fail(197);
+        }
         t0_fail(30);
     }
     if gv_addr[s] < 0x7fff0000 {
@@ -3329,7 +3333,21 @@ var t0_nret: u64;
             fail_at(1, 0);
         }
         let e = tok_val[p + 1];
-        if na < np && tok_kind[p] == TK_IDENT && tok_val[p] > S_CONTINUE && tok_kind[p + 1] == TK_P && (e == P_COMMA || e == P_RP) && ((il_asg[n] >> na) & 1) == 0 {
+        // a ghost parameter's argument is erased and binds nothing
+        // (tl0c/modes.tl)
+        if na < np && md_ghost_arg(n, na) {
+            tp = md_arg_skip(p);
+            let sn = il_sn;
+            if sn >= IL_STK {
+                fail_at(1, 0);
+            }
+            il_sd[sn] = 0;
+            il_su[sn] = T0_NOB;
+            il_sa[sn] = 2;
+            il_sn = sn + 1;
+            alias = 2;
+        }
+        if alias == 0 && na < np && tok_kind[p] == TK_IDENT && tok_val[p] > S_CONTINUE && tok_kind[p + 1] == TK_P && (e == P_COMMA || e == P_RP) && ((il_asg[n] >> na) & 1) == 0 {
             let d = gen_local(tok_val[p]);
             if d != 0 {
                 let sn = il_sn;
@@ -3412,7 +3430,9 @@ var t0_nret: u64;
         if pt >= MAX_TOK {
             fail_at(1, 0);
         }
-        gen_push_local(tok_val[pt], il_sd[j]);
+        if il_sa[j] != 2 {
+            gen_push_local(tok_val[pt], il_sd[j]);
+        }
         if il_sa[j] == 0 {
             t0_bm_set(il_sd[j], il_su[j]);
         }
@@ -3519,7 +3539,7 @@ const T0_RA_MAX = 3;
     if n >= SYM_CAP {
         fail_at(1, 0);
     }
-    let np = fn_np[n];
+    let np = md_np(n);
     if np == 0 || np > T0_RA_MAX {
         fail_at(1, 0);
     }
@@ -3528,17 +3548,22 @@ const T0_RA_MAX = 3;
     let s1 = 0;
     let s2 = 0;
     let na = 0;
-    while na < MAX_TOK && eat_p(P_RP) == 0 fuel MAX_TOK {
+    let src = 0;
+    while src < MAX_TOK && eat_p(P_RP) == 0 fuel MAX_TOK {
         let p = tp;
         if p >= MAX_TOK - 1 {
             fail_at(1, 0);
         }
         let e = tok_val[p + 1];
         let simple = 0;
-        if na < np && tok_kind[p + 1] == TK_P && (e == P_COMMA || e == P_RP) {
+        // a ghost parameter's argument is erased (tl0c/modes.tl)
+        let gh = md_ghost_arg(n, src);
+        if gh == 0 && na < np && tok_kind[p + 1] == TK_P && (e == P_COMMA || e == P_RP) {
             simple = t0_simple_at(p, e);
         }
-        if simple {
+        if gh {
+            tp = md_arg_skip(p);
+        } else if simple {
             if na == 0 {
                 s0 = p + 1;
             } else if na == 1 {
@@ -3553,7 +3578,13 @@ const T0_RA_MAX = 3;
                 asm_push_rax();
             }
         }
-        na = na + 1;
+        if gh == 0 {
+            if na >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            na = na + 1;
+        }
+        src = src + 1;
         if eat_p(P_COMMA) == 0 {
             want_p(P_RP);
             break;
@@ -3718,7 +3749,7 @@ const T0_RA_MAX = 3;
             }
         }
     }
-    if kind == 0 && t0_ra(fn_np[n]) {
+    if kind == 0 && t0_ra(md_np(n)) {
         return t0_call_ra(dep - 1, n);
     }
     let args = 0;
@@ -3727,9 +3758,16 @@ const T0_RA_MAX = 3;
         if na >= MAX_TOK {
             fail_at(1, 0);
         }
+        // A ghost parameter's argument is erased (tl0c/modes.tl).
         // A function's argument that is a lone number, const or local is
         // pushed as it is: push imm32 / push r64 / push [rbp + disp32].
-        if kind == 0 && t0_push_simple() {
+        if kind == 0 && md_ghost_arg(n, args) {
+            tp = md_arg_skip(tp);
+            if eat_p(P_COMMA) == 0 {
+                want_p(P_RP);
+                break;
+            }
+        } else if kind == 0 && t0_push_simple() {
             na = na + 1;
             if eat_p(P_COMMA) == 0 {
                 want_p(P_RP);
@@ -4004,7 +4042,7 @@ const T0_RA_MAX = 3;
         if n >= SYM_CAP {
             fail_at(1, 0);
         }
-        if na != fn_np[n] {
+        if na != md_np(n) {
             t0_fail(44);
         }
         // Inside an inlined body the counter is short by the inline level.
@@ -4346,6 +4384,12 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
             p_ty();
         }
         want_p(P_EQ);
+        // let x = ghost(e); is erased: no slot, no code (tl0c/modes.tl)
+        let ge = md_ghost_end(tp);
+        if ge != 0 {
+            tp = ge;
+            return 0;
+        }
         gen_value(gen_expr(dep - 1, 1));
         let u = t0_ub_get();
         want_p(P_SEMI);
@@ -4759,7 +4803,8 @@ fn gen_func_body(i: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
-    let np = fn_np[s];
+    // ghost parameters have no slot or register (tl0c/modes.tl)
+    let np = md_np(s);
     let k = 0;
     want_p(P_LP);
     let steps = 0;
@@ -4771,30 +4816,39 @@ fn gen_func_body(i: u64) -> u64 {
         }
         want_p(P_COLON);
         p_ty();
-        // decl_fn counted these parameters: k < np.
-        if k >= MAX_TOK || np > MAX_TOK {
-            fail_at(1, 0);
-        }
-        let k1 = k + 1;
-        if k1 > np {
-            fail_at(1, 0);
-        }
-        let pd = 16 + 8 * (np - k1);
-        let sb = rc_save_base;
-        let nu = rc_nused;
-        if rc_mode == 0 && np >= 1 && np <= T0_RA_MAX && sb < 0x10000000 && nu <= 16 {
-            // a register argument the allocator left in memory: its slot
-            // after the saved registers
-            let rk = rc_key(pd);
-            if rk >= RC_N {
+        let gh = md_ghost_arg(s, steps);
+        let rh = md_ty_hi1(s, steps);
+        if gh == 0 {
+            // decl_fn counted these parameters: k < np.
+            if k >= MAX_TOK || np > MAX_TOK {
                 fail_at(1, 0);
             }
-            if rc_reg[rk] == 0 {
-                pd = asm_neg32(8 * (sb + nu + k1));
+            let k1 = k + 1;
+            if k1 > np {
+                fail_at(1, 0);
             }
+            let pd = 16 + 8 * (np - k1);
+            let sb = rc_save_base;
+            let nu = rc_nused;
+            if rc_mode == 0 && np >= 1 && np <= T0_RA_MAX && sb < 0x10000000 && nu <= 16 {
+                // a register argument the allocator left in memory: its slot
+                // after the saved registers
+                let rk = rc_key(pd);
+                if rk >= RC_N {
+                    fail_at(1, 0);
+                }
+                if rc_reg[rk] == 0 {
+                    pd = asm_neg32(8 * (sb + nu + k1));
+                }
+            }
+            gen_push_local(p, pd);
+            // a refined parameter (type T = u64 where self < N): every caller
+            // proved it (198), so it starts with its bound
+            if rh != 0 {
+                t0_bm_set(pd, rh - 1);
+            }
+            k = k1;
         }
-        gen_push_local(p, pd);
-        k = k1;
         if eat_p(P_COMMA) == 0 {
             want_p(P_RP);
             break;
