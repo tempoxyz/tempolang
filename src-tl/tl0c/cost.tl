@@ -156,7 +156,9 @@ fn ic_attr_cost() -> u64 {
     if v >= IC_UNB {
         t0_fail(60);
     }
-    want_p(P_COMMA);
+    if eat_p(P_COMMA) == 0 {
+        t0_fail(60);
+    }
     if sf_tk(tp) != TK_STR {
         t0_fail(60);
     }
