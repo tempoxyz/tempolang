@@ -950,7 +950,7 @@ NVMe, performance governor, clock gate passed), N=3: cold **33,302
 27,873); block p50/p99 cold 282 / 529 ms; device read per tx 34 / 511 B;
 node CPU 144 us/tx (1.80x over the 80 us budget); import 640 s; datadir
 48.3 GB; startup 5.81 s (RSS 8.9 GB). **1.41x Rust cold and 1.38x warm at
-75 GiB** (23,566 / 23,517 on bench box 25). The load cgroup peak sits at
+75 GiB** (23,566 / 23,517 on bench box 18). The load cgroup peak sits at
 MEM_CAP (25.8 GB, page cache included) without an OOM kill. disk3 now holds
 its 10 GiB rate at 75 GiB (32,802 cold at 10 GiB, 33,302 at 75 GiB); Rust
 loses 2%.
