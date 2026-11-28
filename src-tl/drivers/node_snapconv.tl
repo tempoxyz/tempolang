@@ -976,6 +976,13 @@ fn tm_load() -> u64 {
     tm_tree(1, 0);
     tm_mode = 5;
     tm_tree(2, 0);
+    // every preimage is in the state now: free the key table (shared
+    // anonymous, about 65 bytes a key: 130 GiB for moderato's 917M keys)
+    // before W rebuilds the tries
+    syscall6(11, tk_tab, 64 * tk_cap, 0, 0, 0, 0);
+    syscall6(11, tk_fl, tk_cap, 0, 0, 0, 0);
+    tk_tab = 0;
+    tk_fl = 0;
     tm_on = 2;
     return 0;
 }

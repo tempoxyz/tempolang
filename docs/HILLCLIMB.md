@@ -1323,3 +1323,77 @@ fixed point. Measured Nov 28 on bench boxes (box-server, FRA2):
 - Not measured: the gens memoisation on the validator's landed path (the
   builder bench in the gens section measured -0.036% instructions).
 
+## Perf: sync
+
+Lane: the tempolang node synced to Moderato's tip and following it live,
+every block verified (correctness and liveness, not speed). One bare-metal
+box (48 threads, 377 GB RAM, two unused 3.5 TB NVMe
+disks made one 7 TB RAID0 at /big), Nov 28; the follower and converter were
+built from main 56fd043 (STATE_FILES=full), fetch-live from both trees.
+
+- fetch-live "exit 1, no output" (both main and hillclimb): reproduced
+  exactly by running it without jq in PATH: fl_run returned 127 for a
+  helper it could not resolve and fl_rpc_call died with 1 without a word,
+  right after eth_blockNumber. With jq installed it works on Moderato at
+  head and at an explicit block, FIN=1 included (the K line of boundary
+  46,375,199, every Z line verified: fin=ok). Moderato's epoch length is
+  the default 21600 (blocks 46,353,599 and 46,375,199 carry the 7,132-hex
+  DKG outcome, their neighbours none). fl_run now prints
+  "fetch: jq: not found in PATH" (tests/node/fetch_live: 17-case
+  differential passes). An agent's tool shell may answer command -v jq
+  with a builtin, so a check typed there passes on a box without
+  /usr/bin/jq; testnet.sh checks with /usr/bin/env.
+- scripts/node-replay/tempo-snap.sh CHAIN=moderato (chain id 42431, its
+  RPC), box-run.sh NET=moderato, and KEEP_DATADIR for tempo-snap's KEEP,
+  which box-run's own KEEP (snapshots kept) used to set.
+- drivers/node_snapconv.tl: Moderato's HashedAccounts carry TIP-1108
+  config commitments as reth's account-ext (the legacy compact account,
+  then u16 big-endian 33, tag 0x00 and the 32-byte hash); the converter
+  exited 15 at the first one. It now loads them into the account record
+  (st_load_cc), and frees its key table (about 130 GiB here) before the
+  trie rebuild.
+- scripts/node-follow/testnet.sh: the whole setup in one command (setup,
+  supervise, stats; MODE=witness for the stateless follower).
+
+Moderato at 46,387,638 (tempo's snapshot, manifest
+tempo-42431-46387633-1795878004): tempo download --with-state-history
+555 s (177 GB compressed, 476 GB on disk: a 120 GB MDBX state, 338 GB of
+storage changesets). The state is 128x mainnet's: 67,086,873 accounts,
+850,039,206 slots, 3,613,200 codes. The converter read the MDBX tables in
+216-246 s (single-threaded) and matched all 526,478,552 hashed keys to
+preimages from 5,942,277,507 changeset rows in 1,856 files in 85-105 s
+(48 workers); its first runs stopped at the account-ext values (exit 15)
+and at the default code slab (exit 8; M's code bytes must be set, 16 GiB
+here). The third run (code slab set) loaded every account, slot and code and
+freed the key table, then stopped in the trie rebuild with exit 80: the trie
+node pool (store/mpt_mem.tl, MM_POOL 8 GiB unless mm_set_pool raises it) is
+full, and the converter's M line has no pool field (prestate_config takes
+one; SF_BL_POOL_SLOT reserves 512 virtual bytes a slot). Loading alone took
+about 290 GB resident (130 GB of it the key table) and about 16 minutes on
+one thread; the trie nodes of 850M slots come on top, so the full-state
+follower needs either more than this box's 377 GB or a disk-backed state
+(disk3, which has no snapshot loader yet). No Moderato snapshot was written,
+so the full-state follower did not run here.
+
+Live, stateless (MODE=witness: no snapshot, eth_getProof witnesses at
+N - 1): four runs of about 25 minutes in all
+(scripts/node-follow/testnet.sh MODE=witness, BATCH 20 from run 7): every
+certificate verified (fin=ok, a few fin=desc), no reorgs or gaps. Run 7,
+900 blocks (46,401,651 to 46,402,550, 4,976 txs) in 471 s, 1.90 blocks/s
+against the chain's 1.86: hash, header, body and tx root ok on all, gas,
+receipts and bloom ok on 854, state root checked and ok on 552; the lag
+behind each block's timestamp was 7.6 s at the median, 10.8 s at p90 and
+18.7 s at p99 (about 14 blocks behind the head at the median). Every block
+not all ok also has state=na code=u_state_root or tx_invalid: the
+eth_getProof witness missed a node the block reads (a miss reads as empty
+state, so gas and receipts differ), not a disagreement over a state the node
+had. With BATCH 10 (run 1) it fell behind (1.81 blocks/s, p90 lag 34 s)
+and stopped once it was past the RPC's proof window (about 1,300 blocks
+here); the supervisor now restarts at the head past WGAP blocks and logs the
+skipped range. The stateless follower is a liveness check, not the
+verification asked for: the full-state path above is.
+
+Next: an M pool field (mm_set_pool) in drivers/node_snapconv.tl and the
+follower's U line sized from the snapshot header; a box with 768 GB+ or a
+disk3 snapshot loader; parallel slot loading in the converter (one thread
+now); the witness gaps behind u_state_root on Moderato.

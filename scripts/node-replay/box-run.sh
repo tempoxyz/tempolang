@@ -24,7 +24,8 @@
 #      NET (presto, default: mainnet; moderato: the testnet, its RPC
 #      https://rpc.moderato.tempo.xyz and CHAIN=moderato for tempo-snap.sh),
 #      SENDERS (default 4), JOBS, REQ, SNAP_EVERY (default 250000), EVERY
-#      (default 100000), KEEP (default 4), LIVE_GAP, BATCH (fetch-live.sh)
+#      (default 100000), KEEP (default 4), LIVE_GAP, BATCH (fetch-live.sh),
+#      KEEP_DATADIR=1 keeps tempo-snap.sh's datadir (its KEEP)
 # helpers (no network; tests/node/replaybox):
 #   box-run.sh block <snapshot>               the snapshot's block number
 #   box-run.sh keep <snapshot> <dir> <n>      copy it to <dir>/snap-<block>.bin
@@ -65,7 +66,7 @@ mkdir -p "$D/snaps"
 sh scripts/run-id.sh "$D/runs.txt" > "$D/A.log"
 cat "$D/A.log" >&2
 if [ "$START" = tempo ] && [ ! -s "$D/snap.bin" ]; then
-  W=$D/tempo-snap CHAIN=$CHAIN sh scripts/node-replay/tempo-snap.sh "$D/tempo-bin" "$D/bin/node_snapconv" "$D/snap.bin" > "$D/tempo-snap.txt" 2> "$D/tempo-snap.log"
+  W=$D/tempo-snap CHAIN=$CHAIN KEEP=${KEEP_DATADIR:-0} sh scripts/node-replay/tempo-snap.sh "$D/tempo-bin" "$D/bin/node_snapconv" "$D/snap.bin" > "$D/tempo-snap.txt" 2> "$D/tempo-snap.log"
 fi
 echo "box-run: rpc $RPC live $LIVE_RPC start $(block "$D/snap.bin" || :) last $LAST $(date +%s)" >&2
 ( while sleep 20; do [ ! -s "$D/snap.bin" ] || keep "$D/snap.bin" "$D/snaps" "$KEEP"; done ) &
