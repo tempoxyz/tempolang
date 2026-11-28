@@ -520,7 +520,7 @@ var np_lg_rwbb: [u8; 32];
 // against the supply cap the module read.
 var np_lg_mw: u64;       // 1: in np_lg_mint (total_supply written in its window)
 
-@ensures(np_lg_mw == 0 && np_lg_rw == 0)
+@ensures(np_lg_mw == 0 && np_lg_rw == 0 && tlg_tip20_core_m == 0 && tlg_tip20_core_sd == 0)
 @total @span(tok, 20, to20, 20, amount, 32) fn np_lg_mint(tok: Tip20Addr, to20: u64, amount: u64, ts: u64) -> u64 {
     px_fee_amt(amount);
     let am = np_lg_init(tok, amount, 1, to20, np_t20_z32());
