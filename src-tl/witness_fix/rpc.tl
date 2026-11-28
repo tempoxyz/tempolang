@@ -55,18 +55,21 @@ var wf_storage_block: u64;
 var wf_storage_value: u64;
 var wf_attempts: u64;
 var wf_retry_ms: u64;
-fn wf_get(obj: u64, name: u64) -> u64 { return j_get_buf(obj, name, wf_strlen(name)); }
 fn wf_jtext(s: u64) -> u64 {
     if j_kind(s) != J_STR { wf_die(1); }
-    return wf_dup(j_in + j_start(s), j_len(s));
+    let n = j_len(s);
+    return wf_dup(j_sptr(s, 0, n), n);
 }
 fn wf_unique(obj: u64) -> u64 {
     if j_kind(obj) != J_OBJ { wf_die(1); }
+    let m = j_len(obj);
+    if m > WF_SLOTS { return wf_die(3); }
     let i = 0;
-    while i < j_len(obj) fuel WF_SLOTS {
+    while i < m fuel WF_SLOTS {
         let k = j_key(obj, i); let t = 0;
         while t < i fuel WF_SLOTS {
-            if j_str_eq(j_key(obj, t), j_in + j_start(k), j_len(k)) { wf_die(1); }
+            let kl = j_len(k);
+            if j_str_eq(j_key(obj, t), j_sptr(k, 0, kl), kl) { wf_die(1); }
             t = t + 1;
         }
         i = i + 1;
@@ -76,15 +79,18 @@ fn wf_unique(obj: u64) -> u64 {
 fn wf_jhex(s: u64, digits: u64) -> u64 {
     let p = wf_jtext(s);
     let n = wf_strlen(p);
-    if n < 2 || load8(p) != '0' || load8(p + 1) != 'x' { wf_die(1); }
+    if n < 2 { return wf_die(1); }
+    let q = wf_mem(p, n);
+    if load8(q) != '0' || load8(q + 1) != 'x' { wf_die(1); }
     if digits != 0 && n != digits + 2 { wf_die(1); }
     if digits == 0 && (n <= 2 || n % 2 != 0) { wf_die(1); }
-    wf_hex(p + 2, n - 2); return p;
+    wf_hex(wadd(p, 2), n - 2); return p;
 }
 fn wf_nodes(a: u64) -> u64 {
     if j_kind(a) != J_ARR || j_len(a) > WF_SLOTS { wf_die(1); }
     let i = 0;
-    while i < j_len(a) fuel WF_SLOTS { wf_jhex(j_at(a, i), 0); i = i + 1; }
+    let m = j_len(a);
+    while i < m && i < WF_SLOTS fuel WF_SLOTS { wf_jhex(j_at(a, i), 0); i = i + 1; }
     return 0;
 }
 fn wf_req(block: u64, addr: u64) -> u64 {
@@ -121,49 +127,52 @@ fn wf_schema(lo: u64, hi: u64) -> u64 {
     let root = j_parse(); wf_root = root;
     if wf_method == 1 {
         wf_unique(root);
-        if !j_str_eq(wf_get(root, bufaddr(wf_s0_rpc)), bufaddr(wf_s1_rpc), 3) || j_num(wf_get(root, bufaddr(wf_s2_rpc))) != 1 { wf_die(1); }
-        let err = wf_get(root, bufaddr(wf_s3_rpc));
+        if !j_str_eq(j_get_buf(root, bufaddr(wf_s0_rpc), 7), bufaddr(wf_s1_rpc), 3) || j_num(j_get_buf(root, bufaddr(wf_s2_rpc), 2)) != 1 { wf_die(1); }
+        let err = j_get_buf(root, bufaddr(wf_s3_rpc), 5);
         if err != 0 && j_kind(err) != J_NULL { wf_die(1); }
-        wf_jhex(wf_get(root, bufaddr(wf_s4_rpc)), 64); return 0;
+        wf_jhex(j_get_buf(root, bufaddr(wf_s4_rpc), 6), 64); return 0;
     }
-    if j_kind(root) != J_ARR || j_len(root) != hi - lo { wf_die(1); }
+    if hi < lo || hi > WF_ITEMS { return wf_die(1); }
+    let count = j_len(root);
+    if j_kind(root) != J_ARR || count != hi - lo { wf_die(1); }
     let i = lo;
     while i < hi fuel WF_ITEMS { wf_response[i] = 0; i = i + 1; }
     i = 0;
-    while i < j_len(root) fuel WF_ITEMS {
+    while i < count && i < WF_ITEMS fuel WF_ITEMS {
         let r = j_at(root, i); wf_unique(r);
-        if !j_str_eq(wf_get(r, bufaddr(wf_s5_rpc)), bufaddr(wf_s6_rpc), 3) { wf_die(1); }
-        let id = j_num(wf_get(r, bufaddr(wf_s7_rpc)));
+        if !j_str_eq(j_get_buf(r, bufaddr(wf_s5_rpc), 7), bufaddr(wf_s6_rpc), 3) { wf_die(1); }
+        let id = j_num(j_get_buf(r, bufaddr(wf_s7_rpc), 2));
         if id < lo || id >= hi { wf_die(1); }
         if wf_response[id] != 0 { wf_die(1); }
-        let err = wf_get(r, bufaddr(wf_s8_rpc));
+        let err = j_get_buf(r, bufaddr(wf_s8_rpc), 5);
         if err != 0 && j_kind(err) != J_NULL { wf_die(1); }
-        let result = wf_get(r, bufaddr(wf_s9_rpc)); wf_unique(result);
-        let address = wf_addr(wf_jtext(wf_get(result, bufaddr(wf_s10_rpc))));
+        let result = j_get_buf(r, bufaddr(wf_s9_rpc), 6); wf_unique(result);
+        let address = wf_addr(wf_jtext(j_get_buf(result, bufaddr(wf_s10_rpc), 7)));
         if !wf_eq(address, wf_ra[id]) { wf_die(1); }
-        wf_nodes(wf_get(result, bufaddr(wf_s11_rpc)));
-        let storage = wf_get(result, bufaddr(wf_s12_rpc));
+        wf_nodes(j_get_buf(result, bufaddr(wf_s11_rpc), 12));
+        let storage = j_get_buf(result, bufaddr(wf_s12_rpc), 12);
         if j_kind(storage) != J_ARR { wf_die(1); }
         let want = 0; let s = 0;
-        while s < wf_sn fuel WF_SLOTS { if wf_sr[s] == id { want = want + 1; } s = s + 1; }
-        if j_len(storage) != want { wf_die(1); }
+        while s < wf_sn && s < WF_SLOTS fuel WF_SLOTS { if wf_sr[s] == id { want = wadd(want, 1); } s = s + 1; }
+        let sl = j_len(storage);
+        if sl != want { wf_die(1); }
         let k = 0;
-        while k < j_len(storage) fuel WF_SLOTS {
+        while k < sl && k < WF_SLOTS fuel WF_SLOTS {
             let item = j_at(storage, k); wf_unique(item);
-            let key = wf_word(wf_get(item, bufaddr(wf_s13_rpc)));
+            let key = wf_word(j_get_buf(item, bufaddr(wf_s13_rpc), 3));
             let matched = 0; s = 0;
-            while s < wf_sn fuel WF_SLOTS {
-                if wf_sr[s] == id && wf_eq(wf_ss[s], key) { matched = matched + 1; }
+            while s < wf_sn && s < WF_SLOTS fuel WF_SLOTS {
+                if wf_sr[s] == id && wf_eq(wf_ss[s], key) { matched = wadd(matched, 1); }
                 s = s + 1;
             }
             if matched != 1 { wf_die(1); }
             let t = 0;
             while t < k fuel WF_SLOTS {
-                if wf_eq(wf_word(wf_get(j_at(storage, t), bufaddr(wf_s14_rpc))), key) { wf_die(1); }
+                if wf_eq(wf_word(j_get_buf(j_at(storage, t), bufaddr(wf_s14_rpc), 3)), key) { wf_die(1); }
                 t = t + 1;
             }
-            wf_word(wf_get(item, bufaddr(wf_s16_rpc)));
-            wf_nodes(wf_get(item, bufaddr(wf_s17_rpc))); k = k + 1;
+            wf_word(j_get_buf(item, bufaddr(wf_s16_rpc), 5));
+            wf_nodes(j_get_buf(item, bufaddr(wf_s17_rpc), 5)); k = k + 1;
         }
         wf_response[id] = result; i = i + 1;
     }
@@ -171,7 +180,7 @@ fn wf_schema(lo: u64, hi: u64) -> u64 {
 }
 fn wf_post(request: u64, n: u64, lo: u64, hi: u64) -> u64 {
     let tries = 0;
-    while tries < wf_attempts fuel 60 {
+    while tries < wf_attempts && tries < 60 fuel 60 {
         wf_cmd(wf_curl);
         wf_av[1] = bufaddr(wf_s18_rpc); wf_av[2] = bufaddr(wf_s19_rpc);
         wf_av[3] = bufaddr(wf_s20_rpc); wf_av[4] = bufaddr(wf_s21_rpc);
@@ -179,7 +188,7 @@ fn wf_post(request: u64, n: u64, lo: u64, hi: u64) -> u64 {
         wf_av[7] = bufaddr(wf_s24_rpc); wf_av[8] = bufaddr(wf_s25_rpc);
         wf_av[9] = bufaddr(wf_s26_rpc); wf_av[10] = bufaddr(wf_s27_rpc);
         wf_av[11] = bufaddr(wf_s28_rpc); wf_av[12] = wf_rpc;
-        wf_run(request, n, wf_timeout + 1000);
+        wf_run(wf_mem(request, n), n, wadd(wf_timeout, 1000));
         if wf_status == 0 {
             // Parse/schema errors in the validator child are retryable too.
             // Parent memory remains untouched until a whole batch validates.
@@ -196,40 +205,40 @@ fn wf_proof_json(lo: u64, hi: u64) -> u64 {
     wf_n = 0; wf_c('['); let i = lo;
     while i < hi fuel WF_ITEMS {
         if i > lo { wf_c(','); }
-        wf_text(bufaddr(wf_s29_rpc)); wf_num(i, 10);
-        wf_text(bufaddr(wf_s30_rpc)); wf_text(wf_ra[i]); wf_text(bufaddr(wf_s31_rpc));
+        wf_bytes(bufaddr(wf_s29_rpc), 22); wf_num(i, 10);
+        wf_bytes(bufaddr(wf_s30_rpc), 36); wf_text(wf_ra[i]); wf_bytes(bufaddr(wf_s31_rpc), 3);
         let s = 0; let comma = 0;
         while s < wf_sn fuel WF_SLOTS {
             if wf_sr[s] == i {
                 if comma { wf_c(','); } comma = 1;
-                wf_text(bufaddr(wf_s32_rpc)); wf_text(wf_ss[s]); wf_c(34);
+                wf_bytes(bufaddr(wf_s32_rpc), 3); wf_text(wf_ss[s]); wf_c(34);
             }
             s = s + 1;
         }
-        wf_text(bufaddr(wf_s33_rpc)); wf_num(wf_rb[i] - 1, 16); wf_text(bufaddr(wf_s34_rpc)); i = i + 1;
+        wf_bytes(bufaddr(wf_s33_rpc), 5); let b = wf_rb[i]; if b == 0 { return wf_die(2); } wf_num(b - 1, 16); wf_bytes(bufaddr(wf_s34_rpc), 3); i = i + 1;
     }
     wf_c(']'); return wf_save();
 }
 fn wf_storage(slot: u64, block: u64) -> u64 {
     wf_n = 0;
-    wf_text(bufaddr(wf_s35_rpc));
-    wf_text(slot); wf_text(bufaddr(wf_s36_rpc)); wf_num(block, 16); wf_text(bufaddr(wf_s37_rpc));
+    wf_bytes(bufaddr(wf_s35_rpc), 110);
+    wf_text(slot); wf_bytes(bufaddr(wf_s36_rpc), 5); wf_num(block, 16); wf_bytes(bufaddr(wf_s37_rpc), 3);
     let request = wf_save(); let n = wf_n; wf_method = 1;
     wf_post(request, n, 0, 1);
     // Parse has already checked exactly one full-width word. Never u64-convert values.
     let root = wf_root;
     // Keep the actual container node returned by j_parse.
-    let value = wf_jhex(wf_get(root, bufaddr(wf_s38_rpc)), 64);
-    return wf_dup(value + 2, 64);
+    let value = wf_jhex(j_get_buf(root, bufaddr(wf_s38_rpc), 6), 64);
+    return wf_dupm(wadd(value, 2), 64);
 }
 
 var wf_word_scratch: [u8; 64];
 fn wf_word(s: u64) -> u64 {
     let p = wf_jtext(s); let n = wf_strlen(p);
-    let status = wfp_word(p, n, bufaddr(wf_word_scratch));
+    if n > WF_CAP { return wf_die(1); }
+    let status = wfp_word(wf_mem(p, n), n, bufaddr(wf_word_scratch));
     if status == 2 { wf_die(2); }
     if status != 0 { wf_die(1); }
     wf_n = 0; wf_bytes(bufaddr(wf_word_scratch), 64); return wf_save();
 }
 
-@legacy;

@@ -1,4 +1,3 @@
-@legacy;
 var fw_idkey: [u8; 3] = "id";
 var fw_resultkey: [u8; 7] = "result";
 var fw_account: [u8; 13] = "accountProof";
@@ -34,18 +33,21 @@ fn fw_decoded(s: u64) -> u64 {
     if end > JS_CAP { wf_die(1); }
     js_s = start; js_e = end; return js_str_decode();
 }
-fn fw_text_eq(s: u64, p: u64) -> u64 {
+// String node s decodes to exactly the n bytes at p.
+@span(p, n) fn fw_text_eq(s: u64, p: u64, n: u64) -> u64 {
     if j_kind(s) != J_STR { return 0; }
-    let n = fw_decoded(s); if n != wf_strlen(p) { return 0; }
-    return wfb_equal(js_scratch, p, n);
+    let d = fw_decoded(s); if d != n || n > WF_CAP { return 0; }
+    return wfb_equal(js_sb(), p, n);
 }
-fn fw_get(o: u64, k: u64) -> u64 {
+// Object o's value for the key of the n bytes at k (the last duplicate wins).
+@span(k, n) fn fw_get(o: u64, k: u64, n: u64) -> u64 {
     if j_kind(o) != J_OBJ { return 0; } let i = j_len(o);
+    if i > WF_SLOTS { wf_die(1); }
     while i > 0 fuel WF_SLOTS {
         i = i - 1;
         // j_len of an object is at most J_STACK_CAP; retain that call fact.
         if i >= J_STACK_CAP { return 0; }
-        if fw_text_eq(j_key(o, i), k) { return j_val(o, i); }
+        if fw_text_eq(j_key(o, i), k, n) { return j_val(o, i); }
     }
     return 0;
 }
@@ -57,25 +59,29 @@ fn fw_id(r: u64, lo: u64) -> u64 {
 }
 fn fw_json(lo: u64, hi: u64) -> u64 {
     wf_n = 0; wf_c('['); let r = lo;
-    while r < hi fuel WF_ITEMS {
-        if r > lo { wf_c(','); } wf_text(bufaddr(fw_prefix)); wf_num(fw_id(r, lo), 10);
-        wf_text(bufaddr(fw_method)); wf_text(fw_ra[r]); wf_text(bufaddr(fw_qarray));
+    while r < hi && r < WF_ITEMS fuel WF_ITEMS {
+        if r > lo { wf_c(','); } wf_bytes(bufaddr(fw_prefix), 22); wf_num(fw_id(r, lo), 10);
+        wf_bytes(bufaddr(fw_method), 36); wf_text(fw_ra[r]); wf_bytes(bufaddr(fw_qarray), 3);
         let s = 0; let comma = 0;
-        while s < fw_sn fuel WF_SLOTS {
+        while s < fw_sn && s < WF_SLOTS fuel WF_SLOTS {
             if fw_sr[s] == r {
                 if comma { wf_c(','); } comma = 1;
-                wf_text(bufaddr(fw_qhex)); wf_text(fw_ss[s]); wf_c(34);
+                wf_bytes(bufaddr(fw_qhex), 3); wf_text(fw_ss[s]); wf_c(34);
             } s = s + 1;
         }
-        wf_text(bufaddr(fw_parent)); wf_num(fw_rb[r] - 1, 16); wf_text(bufaddr(fw_close)); r = r + 1;
+        let block = fw_rb[r]; if block == 0 { wf_die(2); }
+        wf_bytes(bufaddr(fw_parent), 5); wf_num(block - 1, 16); wf_bytes(bufaddr(fw_close), 3); r = r + 1;
     }
+    if r < hi { wf_die(3); }
     wf_c(']'); return wf_save();
 }
 fn fw_batches() -> u64 {
-    let lo = 0;
-    while lo < fw_rn fuel FW_BATCHES {
+    let lo = 0; let batch = fw_batch; let it = 0;
+    if batch == 0 || batch > 1000 { wf_die(2); }
+    while lo < fw_rn && it < FW_BATCHES fuel FW_BATCHES {
+        it = it + 1;
         if fw_bn >= FW_BATCHES { wf_die(3); }
-        let hi = lo + fw_batch; if hi > fw_rn { hi = fw_rn; }
+        let hi = lo + batch; if hi > fw_rn { hi = fw_rn; }
         fw_lo[fw_bn] = lo; fw_hi[fw_bn] = hi;
         fw_request[fw_bn] = fw_json(lo, hi); fw_length[fw_bn] = wf_n;
         fw_bn = fw_bn + 1; lo = hi;
@@ -95,12 +101,13 @@ fn fw_object(o: u64) -> u64 {
     return 0;
 }
 fn fw_nodes(a: u64, block: u64, emit: u64) -> u64 {
-    if j_kind(a) != J_ARR || j_len(a) > WF_SLOTS { wf_die(1); }
+    let m = j_len(a);
+    if j_kind(a) != J_ARR || m > WF_SLOTS { wf_die(1); }
     let i = 0;
-    while i < j_len(a) fuel WF_SLOTS {
+    while i < m fuel WF_SLOTS {
         let s = j_at(a, i); if j_kind(s) != J_STR { wf_die(1); }
-        let n = fw_decoded(s); let p = js_scratch;
-        if n < 4 || n % 2 != 0 || load8(p) != '0' || load8(p + 1) != 'x' { wf_die(1); }
+        let n = fw_decoded(s); let p = js_sb();
+        if n > WF_CAP || n < 4 || n % 2 != 0 || load8(p) != '0' || load8(p + 1) != 'x' { wf_die(1); }
         let k = 2;
         while k < n fuel WF_CAP {
             if wfb_digit(load8(p + k)) >= 16 { wf_die(1); } k = k + 1;
@@ -114,8 +121,10 @@ fn fw_nodes(a: u64, block: u64, emit: u64) -> u64 {
 fn fw_response_id(node: u64) -> u64 {
     if j_kind(node) != J_NUM { wf_die(1); }
     let start = j_start(node); let end = span_ld64(j_node(node), 4, 2);
-    if start > end || end > js_len || end - start > WF_CAP { wf_die(1); }
-    if fwp_numeric_id(js_in + start, end - start, bufaddr(fw_id_value)) != 0 { wf_die(1); }
+    if start > end || end > js_len { wf_die(1); }
+    let len = end - start;
+    if len > WF_CAP { wf_die(1); }
+    if fwp_numeric_id(j_sptr(node, 0, len), len, bufaddr(fw_id_value)) != 0 { wf_die(1); }
     return load64(bufaddr(fw_id_value));
 }
 fn fw_schema(data: u64, size: u64, b: u64, emit: u64) -> u64 {
@@ -131,20 +140,21 @@ fn fw_schema(data: u64, size: u64, b: u64, emit: u64) -> u64 {
     let count = j_len(root); let i = 0;
     while i < count && i < WF_ITEMS fuel WF_ITEMS {
         let o = j_at(root, i); fw_object(o);
-        let id = fw_response_id(fw_get(o, bufaddr(fw_idkey)));
-        let result = fw_get(o, bufaddr(fw_resultkey)); fw_object(result);
+        let id = fw_response_id(fw_get(o, bufaddr(fw_idkey), 2));
+        let result = fw_get(o, bufaddr(fw_resultkey), 6); fw_object(result);
         if fwp_insert_response(fw_response_ids, fw_responses, WF_ITEMS, i, id, result) != 0 { wf_die(1); }
         i = i + 1;
     }
     i = 0;
     while i < count && i < WF_ITEMS fuel WF_ITEMS {
         let block = fw_response_ids[i] / 1000; let result = fw_responses[i];
-        fw_nodes(fw_get(result, bufaddr(fw_account)), block, emit);
-        let storage = fw_get(result, bufaddr(fw_storage));
-        if j_kind(storage) != J_ARR || j_len(storage) > WF_SLOTS { wf_die(1); }
+        fw_nodes(fw_get(result, bufaddr(fw_account), 12), block, emit);
+        let storage = fw_get(result, bufaddr(fw_storage), 12);
+        let m = j_len(storage);
+        if j_kind(storage) != J_ARR || m > WF_SLOTS { wf_die(1); }
         let s = 0;
-        while s < j_len(storage) fuel WF_SLOTS {
-            let o = j_at(storage, s); fw_object(o); fw_nodes(fw_get(o, bufaddr(fw_proof)), block, emit);
+        while s < m fuel WF_SLOTS {
+            let o = j_at(storage, s); fw_object(o); fw_nodes(fw_get(o, bufaddr(fw_proof), 5), block, emit);
             s = s + 1;
         }
         i = i + 1;

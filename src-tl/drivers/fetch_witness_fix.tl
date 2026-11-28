@@ -22,10 +22,10 @@ fn wf_environment() -> u64 {
     // complete inherited exec-time byte sequence, not a filtered key map.
     // Linux x86_64 exec environments fit below this explicit 8 MiB bound;
     // sys_read_file rejects the cap instead of silently dropping entries.
-    let p = rt_mmap(WF_CAP);
+    wf_env_data = rt_alloc(WF_ENV_MAP); let p = wf_env_data;
     let n = sys_read_file(bufaddr(wf_s0_fetch_witness_fix), p, WF_CAP);
     if n == U64_ALL { wf_die(2); }
-    wf_env_data = p; wf_env_bytes = n;
+    wf_env_bytes = n;
     // At most n entries, including any empty entries. mmap zeroes the final
     // NULL pointer even when the inherited environment itself is empty.
     wf_envp = rt_mmap((n + 1) * 8);
@@ -41,28 +41,28 @@ fn wf_environment() -> u64 {
 fn main() -> u64 {
     let n = argc();
     if n < 4 { wf_die(2); }
-    wf_heap = rt_mmap(134217728); wf_buf = rt_mmap(WF_CAP); wf_capture = rt_mmap(JS_CAP);
+    wf_text_init(); wf_capture = rt_alloc(WF_CAPTURE_MAP);
     j_init(); wf_epoch = 21600; wf_batch = 40; wf_attempts = 60; wf_retry_ms = 2000; wf_timeout = 300000;
     wf_environment();
-    wf_rpc = sys_argv(1); wf_state = sys_argv(2); wf_grind = sys_argv(3);
+    wf_rpc = wf_arg(1); wf_state = wf_arg(2); wf_grind = wf_arg(3);
     if wf_strlen(wf_rpc) == 0 || load8(wf_state) != '/' || load8(wf_grind) != '/' { wf_die(2); }
     wf_curl = bufaddr(wf_s3_fetch_witness_fix);
     let i = 4;
     while i < n && i < 64 fuel 64 {
-        let a = sys_argv(i); if wf_strlen(a) == 0 { break; }
-        if wf_eq(a, bufaddr(wf_s4_fetch_witness_fix)) { i = i + 1; break; }
-        if wf_eq(a, bufaddr(wf_s5_fetch_witness_fix)) { i = i + 1; if i >= n { wf_die(2); } wf_epoch = wf_decimal(sys_argv(i)); }
-        else if wf_eq(a, bufaddr(wf_s6_fetch_witness_fix)) { i = i + 1; if i >= n { wf_die(2); } wf_batch = wf_decimal(sys_argv(i)); }
-        else if wf_eq(a, bufaddr(wf_s7_fetch_witness_fix)) { i = i + 1; if i >= n { wf_die(2); } wf_attempts = wf_decimal(sys_argv(i)); }
-        else if wf_eq(a, bufaddr(wf_s8_fetch_witness_fix)) { i = i + 1; if i >= n { wf_die(2); } wf_retry_ms = wf_decimal(sys_argv(i)); }
-        else if wf_eq(a, bufaddr(wf_child_ms)) { i = i + 1; if i >= n { wf_die(2); } wf_timeout = wf_decimal(sys_argv(i)); }
-        else if wf_eq(a, bufaddr(wf_s9_fetch_witness_fix)) { i = i + 1; if i >= n { wf_die(2); } wf_curl = sys_argv(i); }
+        let a = wf_arg(i); if wf_strlen(a) == 0 { break; }
+        if wf_eqn(a, bufaddr(wf_s4_fetch_witness_fix), 2) { i = i + 1; break; }
+        if wf_eqn(a, bufaddr(wf_s5_fetch_witness_fix), 7) { i = i + 1; if i >= n { wf_die(2); } wf_epoch = wf_decimal(wf_arg(i)); }
+        else if wf_eqn(a, bufaddr(wf_s6_fetch_witness_fix), 7) { i = i + 1; if i >= n { wf_die(2); } wf_batch = wf_decimal(wf_arg(i)); }
+        else if wf_eqn(a, bufaddr(wf_s7_fetch_witness_fix), 10) { i = i + 1; if i >= n { wf_die(2); } wf_attempts = wf_decimal(wf_arg(i)); }
+        else if wf_eqn(a, bufaddr(wf_s8_fetch_witness_fix), 10) { i = i + 1; if i >= n { wf_die(2); } wf_retry_ms = wf_decimal(wf_arg(i)); }
+        else if wf_eqn(a, bufaddr(wf_child_ms), 10) { i = i + 1; if i >= n { wf_die(2); } wf_timeout = wf_decimal(wf_arg(i)); }
+        else if wf_eqn(a, bufaddr(wf_s9_fetch_witness_fix), 6) { i = i + 1; if i >= n { wf_die(2); } wf_curl = wf_arg(i); }
         else { break; }
         i = i + 1;
     }
     if wf_timeout == 0 || wf_timeout > 300000 || wf_epoch == 0 || wf_batch == 0 || wf_batch > WF_ITEMS || wf_attempts == 0 || wf_attempts > 60 || wf_retry_ms > 2000 || load8(wf_curl) != '/' { wf_die(2); }
     while i < n && i < 64 fuel 64 {
-        let path = sys_argv(i); if wf_strlen(path) == 0 { break; }
+        let path = wf_arg(i); if wf_strlen(path) == 0 { break; }
         wf_load(path); i = i + 1;
     }
     if wf_fn == 0 || i == 64 { wf_die(2); }

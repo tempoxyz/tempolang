@@ -1663,9 +1663,9 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 63.9% of src-tl function lines.
+Ratchet: checked >= 64.8% of src-tl function lines.
 
-Ratchet: legacy files <= 302 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 290 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 47.0% when Validator Config V2's deactivateValidator became
 generated (164,791 of 350,494 function lines, 47.02%). Raised to 46.9% when Validator Config V2's setIpAddresses, rotateValidator
@@ -3090,6 +3090,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/sys.tl` | `sys_execve` | execve(2): av is a 0-terminated array of NUL-terminated string addresses the caller built, av[0] the path; sys_envp is the saved 0-terminated envp |
 | `src-tl/tl0c/parse.tl` | `t0_depth_now` | the runtime's call-depth counter: r10, which every prologue and epilogue keeps |
 | `src-tl/tlc.tl` | `tlc_f` | raw load of field off of the diagnostic record tlc_r points to |
+| `src-tl/witness_fix/process.tl` | `wf_sys` | raw syscall gate: poll with no descriptors (a sleep), setpgid, kill, prctl, lseek, fcntl, fchmod, fsync and madvise(MADV_DONTNEED) take integers or the caller's own capture block; read takes at most WF_CAP bytes into that block; waitid, fstat, rt_sigaction, rt_sigprocmask, signalfd4 and getdents64 get fixed private buffers of their size here; memfd_create, unlink and rename read NUL-terminated strings, execve also 0-terminated argv/envp tables, the caller built; any other number exits 4 |
 <!-- trusted:end -->
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables

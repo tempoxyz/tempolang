@@ -405,9 +405,12 @@ class ParserInputHandoff(unittest.TestCase):
 
     def test_existing_capture_mapping_extent_matches_json_span_contract(self):
         source = '\n'.join((ROOT / p).read_text() for p in EXPECTED_SOURCES)
-        # Do not invent a span for an 8 MiB allocation: this has always been
-        # the full JS_CAP mapping, with a smaller capture/read acceptance cap.
-        self.assertEqual(re.findall(r'\bwf_capture\s*=(?!=)\s*([^;]+);', source), ['rt_mmap(JS_CAP)'])
+        # Do not invent a span for an 8 MiB allocation: this is the full
+        # JS_CAP block (plus wf_mem's slack), with a smaller capture/read
+        # acceptance cap.
+        self.assertEqual(re.findall(r'\bwf_capture\s*=(?!=)\s*([^;]+);', source), ['rt_alloc(WF_CAPTURE_MAP)'])
+        self.assertIn('const WF_CAPTURE_MAP = 276824072;', source)
+        self.assertGreaterEqual(276824072, 268435456 + 8388608)
         self.assertIn('const JS_CAP = 268435456;', source)
         self.assertIn('const WF_CAP = 8388608;', source)
         self.assertIn('@span(return, JS_CAP) fn js_ib()', source)

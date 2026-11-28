@@ -168,7 +168,7 @@ class ModelTests(unittest.TestCase):
         for name, cap in (('fw_rn', 'WF_ITEMS'), ('fw_sn', 'WF_SLOTS'), ('fw_bn', 'FW_BATCHES'), ('fw_node_n', 'WF_SLOTS')):
             self.assertIn('@capacity(' + cap + ', fatal) var ' + name + ': u64;', policy)
         process = (ROOT / 'src-tl/fetch_witness/process.tl').read_text()
-        discard = 'if syscall6(28, fw_result[b], JS_CAP, 4, 0, 0, 0) != 0 { fw_abort(4); }'
+        discard = 'if wf_sys(28, fw_result[b], JS_CAP, 4, 0) != 0 { fw_abort(4); }'
         self.assertEqual(process.count(discard), 1)
         self.assertLess(process.index('if fw_tries[b] >= fw_attempts'), process.index(discard))
         self.assertLess(process.index(discard), process.index('fw_complete[b] = 0;'))
@@ -197,7 +197,7 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(module.build_plan('stdin', '/compiler', '/out'), ['/compiler', 'build0'])
         plan = module.build_plan('file-list', '/compiler', '/out')
         self.assertEqual(plan[-2:], ['-o', '/out'])
-        self.assertEqual(len(module.source_stream().split(b'\n\x1c')) - 1, 11)
+        self.assertEqual(len(module.source_stream().split(b'\n\x1c')) - 1, 12)
 
     def test_json_domain_controls_model_only(self):
         # jq object policy is decode keys + last duplicate wins. These are
@@ -241,7 +241,7 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256((ROOT / 'tests/node/fetch_witness/reference.sh').read_bytes()).hexdigest(),
                          '7393062f173bef7101fdbfaf2f2bed26a5d2ca6768d0026378af823cbfc54e42')
         self.assertEqual(hashlib.sha256((ROOT / 'src-tl/fetch_witness/sources.list').read_bytes()).hexdigest(),
-                         '0eb9dc85860ff2d0a5cbce51e992be4d87c28c93816288950ab8b72f8ab02dac')
+                         '4fce18fd5bb74995fbeb4d2154b4c1b07a9319f32a6d1272e6efe25f68488d41')
         self.assertEqual(canonical.decode().splitlines()[-1], 'exec "$B" "$R" "$1" "$2" "$3"')
         self.assertNotIn('exec "$B" "$@"', canonical.decode())
         self.assertNotIn('jq', canonical.decode())

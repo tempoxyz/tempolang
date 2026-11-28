@@ -101,7 +101,7 @@ def static_controls():
     assert 'wfb_format(bufaddr(wf_digits), 64, v, base)' in number
     adapter = (ROOT / 'src-tl/witness_fix/process.tl').read_text()
     driver = (ROOT / 'src-tl/drivers/fetch_witness_fix.tl').read_text()
-    assert 'return syscall6(59, exe, av, env, 0, 0, 0);' in adapter
+    assert 'return wf_sys(59, exe, av, env, 0);' in adapter
     assert 'bufaddr(wf_av)' not in adapter
     assert 'bufaddr(sys_envp)' not in adapter
     policy = (ROOT / 'src-tl/witness_fix/policy.tl').read_text()

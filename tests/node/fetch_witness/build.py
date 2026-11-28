@@ -17,7 +17,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE_LIST = ROOT / 'src-tl/fetch_witness/sources.list'
 SOURCES = tuple(SOURCE_LIST.read_text().splitlines())
-assert len(SOURCES) == len(set(SOURCES)) == 11
+assert len(SOURCES) == len(set(SOURCES)) == 12
 assert all(p.startswith('src-tl/') and p.endswith('.tl') and '..' not in p for p in SOURCES)
 
 

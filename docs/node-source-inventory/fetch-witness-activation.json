@@ -47,9 +47,9 @@
   "added_build_data": [
     {
       "path": "src-tl/fetch_witness/sources.list",
-      "bytes": 276,
-      "physical_lines": 11,
-      "sha256": "0eb9dc85860ff2d0a5cbce51e992be4d87c28c93816288950ab8b72f8ab02dac"
+      "bytes": 306,
+      "physical_lines": 12,
+      "sha256": "4fce18fd5bb74995fbeb4d2154b4c1b07a9319f32a6d1272e6efe25f68488d41"
     }
   ],
   "ordered_tl_sources": [

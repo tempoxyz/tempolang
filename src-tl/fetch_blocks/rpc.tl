@@ -20,6 +20,7 @@ var fb_data: [u8; 7] = "--data";
 var fb_empty: [u8; 1];
 fn fb_parse(batch: u64) -> u64 {
     let count = j_count; let i = 0;
+    if fb_cache == 0 { return wf_die(1); }
     while i < count && i < J_NODE_CAP fuel J_NODE_CAP { store64(fb_cache + i * 8, 0); i = i + 1; }
     j_count = 1; j_kpos = 0; j_sp = 0;
     let data = wf_capture; let size = wf_captured;
@@ -27,9 +28,10 @@ fn fb_parse(batch: u64) -> u64 {
     js_in = data; j_in = data; js_len = size; fb_parse_root = j_parse();
     if batch != 0 {
         if j_kind(fb_parse_root) != J_ARR { return wf_die(1); }
-        i = 0;
-        while i < j_len(fb_parse_root) fuel J_STEPS {
-            let result = fb_get(j_at(fb_parse_root, i), bufaddr(fb_k_result));
+        i = 0; let m = j_len(fb_parse_root);
+        if m > J_STEPS { return wf_die(1); }
+        while i < m fuel J_STEPS {
+            let result = fb_getn(j_at(fb_parse_root, i), bufaddr(fb_k_result), 6);
             if result == 0 || j_kind(result) == J_NULL { return wf_die(1); }
             i = i + 1;
         }
@@ -62,4 +64,3 @@ fn fb_post() -> u64 {
     }
     return wf_die(1);
 }
-@legacy;

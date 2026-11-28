@@ -34,29 +34,34 @@ fn wf_add(block: u64, kind: u64, text: u64) -> u64 {
     wf_addn = wf_addn + 1; return 0;
 }
 fn wf_proof_add(block: u64, nodes: u64) -> u64 {
+    let m = j_len(nodes);
+    if m > WF_SLOTS { return wf_die(3); }
     let i = 0;
-    while i < j_len(nodes) fuel WF_SLOTS {
+    while i < m fuel WF_SLOTS {
         wf_add(block, 'W', wf_jhex(j_at(nodes, i), 0)); i = i + 1;
     }
     return 0;
 }
 fn wf_proofs() -> u64 {
-    let lo = 0; wf_method = 0;
-    while lo < wf_reqn fuel WF_ITEMS {
-        let hi = lo + wf_batch; if hi > wf_reqn { hi = wf_reqn; }
+    let lo = 0; wf_method = 0; let batch = wf_batch; let it = 0;
+    if batch == 0 || batch > WF_ITEMS { return wf_die(2); }
+    while lo < wf_reqn && lo < WF_ITEMS && it < WF_ITEMS fuel WF_ITEMS {
+        it = it + 1;
+        let hi = lo + batch; if hi > wf_reqn { hi = wf_reqn; }
         let request = wf_proof_json(lo, hi); let n = wf_n;
         wf_post(request, n, lo, hi);
         let i = lo;
         while i < hi fuel WF_ITEMS {
-            let r = wf_response[i]; wf_proof_add(wf_rb[i], wf_get(r, bufaddr(wf_s0_rewrite)));
+            let r = wf_response[i]; wf_proof_add(wf_rb[i], j_get_buf(r, bufaddr(wf_s0_rewrite), 12));
             // Follow request-slot ordering, not server response ordering.
-            let s = 0; let sp = wf_get(r, bufaddr(wf_s1_rewrite));
+            let s = 0; let sp = j_get_buf(r, bufaddr(wf_s1_rewrite), 12);
             while s < wf_sn fuel WF_SLOTS {
                 if wf_sr[s] == i {
-                    let k = 0;
-                    while k < j_len(sp) fuel WF_SLOTS {
+                    let k = 0; let m = j_len(sp);
+                    if m > WF_SLOTS { return wf_die(3); }
+                    while k < m fuel WF_SLOTS {
                         let item = j_at(sp, k);
-                        if wf_eq(wf_word(wf_get(item, bufaddr(wf_s2_rewrite))), wf_ss[s]) { wf_proof_add(wf_rb[i], wf_get(item, bufaddr(wf_s3_rewrite))); }
+                        if wf_eq(wf_word(j_get_buf(item, bufaddr(wf_s2_rewrite), 3)), wf_ss[s]) { wf_proof_add(wf_rb[i], j_get_buf(item, bufaddr(wf_s3_rewrite), 5)); }
                         k = k + 1;
                     }
                 }
@@ -88,14 +93,16 @@ fn wf_inject() -> u64 {
     let f = 0;
     while f < wf_fn fuel WF_FILES {
         wf_scan = wf_files[f]; wf_size = wf_lens[f]; wf_pos = 0;
-        let block = 0; let pre = 0; let post = 0; wf_n = 0;
-        while wf_line() fuel WF_CAP {
+        let block = 0; let pre = 0; let post = 0; wf_n = 0; let it = 0;
+        while it < WF_CAP && wf_line() fuel WF_CAP {
+            it = it + 1;
             if wf_tag('B') { block = wf_decimal(wf_field(1)); pre = 0; post = 0; }
             if (wf_tag('H') || wf_tag('R')) && pre == 0 { wf_emit_add(block, 0); pre = 1; }
             if wf_tag('R') && post == 0 { wf_emit_add(block, 1); post = 1; }
-            wf_bytes(wf_scan + wf_ls, wf_le - wf_ls);
+            wf_line_out();
         }
-        wf_copy(wf_files[f], wf_buf, wf_n); wf_lens[f] = wf_n; f = f + 1;
+        let n = wf_n;
+        wf_copy(wf_mem(wf_files[f], n), wf_mem(wf_buf, n), n); wf_lens[f] = n; f = f + 1;
     }
     wf_addn = 0; return 0;
 }
@@ -111,8 +118,9 @@ fn wf_observed(kind: u64, addr: u64, slot: u64) -> u64 {
 }
 fn wf_initial(epoch: u64) -> u64 {
     wf_scan = wf_files[0]; wf_size = wf_lens[0]; wf_pos = 0;
-    let block = 0;
-    while wf_line() fuel WF_CAP {
+    let block = 0; let it = 0;
+    while it < WF_CAP && wf_line() fuel WF_CAP {
+        it = it + 1;
         if wf_tag('B') {
             block = wf_decimal(wf_field(1)); if block == 0 || block == U64_ALL { wf_die(2); }
             wf_seen_n = 0;
@@ -123,7 +131,7 @@ fn wf_initial(epoch: u64) -> u64 {
         }
         if wf_tag('A') || wf_tag('S') {
             if wf_seen_n >= WF_SLOTS { wf_die(3); }
-            let kind = load8(wf_fp[0]); let addr = wf_addr(wf_field(1)); let slot = 0;
+            let kind = load8(wf_mem(wf_fp[0], 1)); let addr = wf_addr(wf_field(1)); let slot = 0;
             if kind == 'S' { slot = wf_hex(wf_field(2), 64); }
             wf_seen_kind[wf_seen_n] = kind; wf_seen_addr[wf_seen_n] = addr; wf_seen[wf_seen_n] = slot;
             wf_seen_n = wf_seen_n + 1;
@@ -140,34 +148,36 @@ fn wf_initial(epoch: u64) -> u64 {
     wf_proofs(); wf_inject(); wf_reqn = 0; wf_sn = 0; return 0;
 }
 fn wf_count(p: u64) -> u64 {
-    let n = wfb_count(p);
+    let n = wfb_count(wf_mem(p, 64));
     if n == U64_ALL { wf_die(3); }
     return n;
 }
 fn wf_increment(p: u64) -> u64 {
-    if wfb_increment(p) != 0 { wf_die(3); }
+    if wfb_increment(wf_mem(p, 64)) != 0 { wf_die(3); }
     return 0;
 }
 fn wf_committee() -> u64 {
     let e = 0;
     while e < wf_en fuel WF_ITEMS {
         let block = wf_epochs[e];
-        let zero = bufaddr(wf_s4_rewrite);
-        let one = bufaddr(wf_s5_rewrite);
+        let zero = wf_dup(bufaddr(wf_s4_rewrite), 64);
+        let one = wf_dup(bufaddr(wf_s5_rewrite), 64);
+        if block == 0 { return wf_die(2); }
         let n0 = wf_count(wf_storage(one, block - 1));
         let n1 = wf_count(wf_storage(one, block)); if n1 > n0 { n0 = n1; }
         if n0 > WF_SLOTS - 2 { wf_die(3); }
         let base = wf_dup(bufaddr(wf_s6_rewrite), 64);
-        let req = wf_req(block, bufaddr(wf_s7_rewrite));
+        let req = wf_req(block, wf_dup(bufaddr(wf_s7_rewrite), 42));
         let i = 0;
-        while i < n0 + 2 fuel WF_SLOTS {
+        let limit = n0 + 2;
+        while i < limit && i < WF_SLOTS fuel WF_SLOTS {
             let slot = base;
             if i == 0 { slot = zero; } else if i == 1 { slot = one; }
             let before = wf_storage(slot, block - 1); let after = wf_storage(slot, block);
-            wf_n = 0; wf_text(bufaddr(wf_s8_rewrite)); wf_text(slot); wf_c(' '); wf_text(before);
+            wf_n = 0; wf_bytes(bufaddr(wf_s8_rewrite), 43); wf_text(slot); wf_c(' '); wf_text(before);
             wf_add(block, 'S', wf_save());
-            wf_n = 0; wf_text(bufaddr(wf_s9_rewrite)); wf_text(slot); wf_c(' '); wf_text(after);
-            wf_add(block, 'Y', wf_save()); wf_slot(req, wf_dup(slot, 64));
+            wf_n = 0; wf_bytes(bufaddr(wf_s9_rewrite), 43); wf_text(slot); wf_c(' '); wf_text(after);
+            wf_add(block, 'Y', wf_save()); wf_slot(req, wf_dupm(slot, 64));
             if i >= 2 { wf_increment(base); }
             i = i + 1;
         }
@@ -176,4 +186,3 @@ fn wf_committee() -> u64 {
     return 0;
 }
 
-@legacy;

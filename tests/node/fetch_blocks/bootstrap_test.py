@@ -84,7 +84,7 @@ def run_gate(compiler, expected_build, out):
     try:
         sources = (ROOT/'src-tl/fetch_blocks/sources.list').read_text().splitlines()
         witness_sources = (ROOT/'src-tl/fetch_witness/sources.list').read_text().splitlines()
-        assert len(witness_sources) == len(set(witness_sources)) == 11
+        assert len(witness_sources) == len(set(witness_sources)) == 12
         assert all(p.startswith('src-tl/') and p.endswith('.tl') and '..' not in Path(p).parts
                    for p in witness_sources)
         # Ordered union stages the actual caller's entire production closure;

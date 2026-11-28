@@ -4,6 +4,7 @@ src-tl/exec/span.tl
 src-tl/lib/json.tl
 src-tl/witness_fix/bytes.tl
 src-tl/witness_fix/text.tl
+src-tl/witness_fix/process.tl
 src-tl/fetch_witness/kernels.tl
 src-tl/fetch_witness/policy.tl
 src-tl/fetch_witness/process.tl

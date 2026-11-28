@@ -97,8 +97,10 @@ class CheckedModels(unittest.TestCase):
         self.assertLess(ident.index('return 1;'), ident.index('store64'))
         policy = (ROOT / 'src-tl/fetch_witness/policy.tl').read_text()
         rpc = (ROOT / 'src-tl/fetch_witness/rpc.tl').read_text()
-        self.assertIn('fwp_slot_is_word(p, wf_strlen(p))', policy)
-        self.assertIn('fwp_numeric_id(js_in + start, end - start, bufaddr(fw_id_value))', rpc)
+        self.assertIn('let n = wf_strlen(p);', policy)
+        self.assertIn('fwp_slot_is_word(wf_mem(p, n), n)', policy)
+        self.assertIn('let len = end - start;', rpc)
+        self.assertIn('fwp_numeric_id(j_sptr(node, 0, len), len, bufaddr(fw_id_value))', rpc)
         self.assertIn('fwp_request_id(fw_rb[r], r - lo, bufaddr(fw_id_value))', rpc)
         self.assertIn('r >= fw_rn || r >= WF_ITEMS || lo > r', rpc)
         self.assertIn('fwp_insert_response(fw_response_ids, fw_responses, WF_ITEMS, i, id, result)', rpc)
@@ -111,7 +113,7 @@ class CheckedModels(unittest.TestCase):
         self.assertEqual(hashlib.sha256((ROOT / 'tests/node/fetch_witness/reference.sh').read_bytes()).hexdigest(),
                          '7393062f173bef7101fdbfaf2f2bed26a5d2ca6768d0026378af823cbfc54e42')
         self.assertEqual(hashlib.sha256((ROOT / 'src-tl/fetch_witness/sources.list').read_bytes()).hexdigest(),
-                         '0eb9dc85860ff2d0a5cbce51e992be4d87c28c93816288950ab8b72f8ab02dac')
+                         '4fce18fd5bb74995fbeb4d2154b4c1b07a9319f32a6d1272e6efe25f68488d41')
         self.assertEqual(canonical.decode().splitlines()[-1], 'exec "$B" "$R" "$1" "$2" "$3"')
         self.assertNotIn('exec "$B" "$@"', canonical.decode())
         self.assertNotIn('jq', canonical.decode())
