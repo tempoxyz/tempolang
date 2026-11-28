@@ -6228,8 +6228,9 @@ kernel side of a syscall. Tests: tests/tl0/insns (in budget, an assumed `@cost`)
 insns_unbounded (137), insns_bad_cost and insns_on_var (60); tests/safety ok_insns, ok_insns_cost,
 reject_insns_over and reject_insns_unbounded with their reports, and ok_insns.insns
 (src-tl/tests/safety.run). Linear forms and events: tests/tl0 insns_lin (stated forms in any term
-order, per-call arguments), insns_lin_over (136), insns_lin_arg (137), insns_lin_bad and insns_lin_bad2
-(60), insns_event, insns_event_cost (60); tests/safety ok_insns_lin (with .insns), reject_insns_lin_over,
+order, per-call arguments), insns_lin_le (x <= p: p + 1 trips), insns_lin_over (136), insns_lin_arg
+and insns_lin_assigned (137: an assigned parameter is no size), insns_lin_bad and insns_lin_bad2 (60),
+insns_event, insns_event_cost (60); tests/safety ok_insns_lin (with .insns), reject_insns_lin_over,
 reject_insns_lin_arg and ok_insns_event with their reports. The measured counterpart is tests/node/ft_budget (instructions:u of the
 builder's execution, per transaction).
 
