@@ -19,7 +19,17 @@ var rn_trCall: [u8; 16] = "trace_call";
 
 // The callees in files that are not checked yet, wrapped one each.
 @trusted("node/rpc.tl's rh_goto (@legacy, not checked yet)") fn trcl_rh_goto(s: u64, b: u64) -> u64 { return rh_goto(s, b); }
-@trusted("node/rpc.tl's rpc_emsg: 0 or the 4096-byte block rpc_err_init allocated, rpc_emsg_n <= 4096 (rpc_fail_buf caps it); 0 bytes read at 0") fn trc_emsg_inv() -> u64 { return rq_eq(rpc_emsg, rpc_emsg_n, rm_inv); }
+// 1 when the error message is rm_inv's.
+fn trc_emsg_inv() -> u64 {
+    if rpc_emsg == 0 {
+        return 0;
+    }
+    let n = rpc_emsg_n;
+    if n > 4096 {
+        n = 4096;
+    }
+    return rq_eq(rpc_emsgp(), n, rm_inv);
+}
 
 // node/rpc_call.tl's hooks around a traced run.
 fn rc_tr_begin() -> u64 {

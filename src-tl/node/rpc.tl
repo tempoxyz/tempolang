@@ -341,6 +341,12 @@ const RPC_EDATA_CAP = 16777216;
     return 0;
 }
 
+// rpc_emsg's 4096 bytes, once rpc_err_init allocated them; halts before.
+@total @span(return, 4096) fn rpc_emsgp() -> u64 {
+    if rpc_emsg == 0 { exit(95); }
+    return rpc_emsg;
+}
+
 @total @span(a, n) fn rpc_fail_buf(neg: u64, code: u64, a: u64, n: u64) -> u64 {
     rpc_eneg = neg;
     rpc_ecode = code;
