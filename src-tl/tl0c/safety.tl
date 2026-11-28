@@ -538,8 +538,8 @@ fn sf_attrs() -> u64 {
         if w >= 64 {
             fail_at(1, 0);
         }
-        // @budget may repeat (one per stage)
-        if w == 0 || (((seen >> w) & 1) == 1 && w != 21) {
+        // @budget may repeat (one per stage), @ensures too (one per clause)
+        if w == 0 || (((seen >> w) & 1) == 1 && w != 21 && w != 27) {
             t0_fail(60);
         }
         seen = seen | (1 << w);
@@ -3644,6 +3644,8 @@ fn sf_infer_ranges() -> u64 {
         }
     }
     sf_set(x, sf_loc[x], lo, hi);
+    // A when-clause open on x may now hold (tl0c/ensures.tl).
+    es_narrowed(x);
     return 0;
 }
 
@@ -5382,11 +5384,14 @@ fn sf_stmt() -> u64 {
         }
         want_p(P_EQ);
         let must = sf_must_at(tp);
+        let ls = tp;
         sf_ecost = 0;
         sf_val(sf_expr(1));
         want_p(P_SEMI);
         sf_unpend(n);
         sf_bind(n, sf_rlo, sf_rhi);
+        // A call's open when-clauses wait on n (tl0c/ensures.tl).
+        es_let(n, ls, sf_csub(tp, 1));
         rg_let(n);
         if must {
             sf_pend(n, line);
@@ -5501,6 +5506,7 @@ fn sf_stmt() -> u64 {
         sf_assign(x, sf_rlo, sf_rhi);
         // A @capacity counter is tracked as a local (tl0c/ensures.tl).
         es_assigned(x, xt, ov);
+        es_let(x, xt + 2, sf_csub(tp, 1));
         if sf_loc[x] != 4 {
             cy_store(x, xt, sf_rhi, line);
         }
