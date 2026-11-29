@@ -1,7 +1,8 @@
 // xe intake front end (src-tl/xe/xe_fe.tl): its differential check and its
 // offline bench (docs/engine/xe_intake.md section 5). Built with the
 // follower's sources plus xe's (scripts/node-follow/build.sh with
-// DRIVER="src-tl/xe/xe_rec.tl src-tl/xe/xe_fe.tl src-tl/drivers/xe_intake.tl")
+// DRIVER="src-tl/xe/xe_rec.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_mem.tl
+// src-tl/xe/xe_fe.tl src-tl/drivers/xe_intake.tl")
 // by tests/xe/fe.sh and scripts/engine/xe_intake_bench.sh, so the
 // reference runs the node's own decoder, recovery and admission helpers.
 //
@@ -489,7 +490,8 @@ fn xit_refdec(i: u64) -> u64 {
 // af_shape (which sets af_tok, af_gl, af_vb), the chain id, hd_ft_admit's
 // call (a TIP-20 target; 68 bytes of calldata with transfer's selector,
 // XR_K_TRANSFER, or 100 with transferWithMemo's, XR_K_MEMO), the recipient
-// word's 12 high bytes and the amount word's 16 zero.
+// word's 12 high bytes and the amount word's 16 zero, the recipient not
+// virtual (pc_tip20.tl np_is_virtual).
 fn xit_hot_ref(t: u64) -> u64 {
     if t >= POOL || af_shape(t) == 0 {
         return 0;
@@ -521,6 +523,9 @@ fn xit_hot_ref(t: u64) -> u64 {
     }
     if hd_iszero(mem_sl(dp, 68, 4, 12), 12) == 0 || hd_iszero(mem_sl(dp, 68, 36, 16), 16) == 0 {
         return 0;
+    }
+    if np_is_virtual(mem_sl(dp, 68, 16, 20)) == 1 {
+        return 0;                    // a TIP-1022 virtual recipient: the general tier
     }
     return kind;
 }
@@ -1137,7 +1142,11 @@ fn main() -> u64 {
         xit_build(i);
         i = i + 1;
     }
-    xe_fe_init();
+    // the staging area from xe's startup allocator, as a node's front worker
+    // gets it (region XM_R_FE); a private mapping when that fails
+    if xe_fe_plan(1) != 0 || xm_open(XO_HUGETLB | XO_POP) != 0 || xe_fe_init_xm(0) != 0 {
+        xe_fe_init();
+    }
     xe_fe_cfg(xit_chain, 21000, 4, 10, HD_EXP_GAS);
     if mode == 1 {
         xit_check();

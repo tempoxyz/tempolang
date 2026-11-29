@@ -14,7 +14,8 @@
 #   kind 8 with a priority fee over the max fee, with a call value, on
 #   another chain, paying fees in AlphaUSD, calling a non-TIP-20 (all not
 #   hot); a payments mix of transfer and transferWithMemo calls (both hot,
-#   kinds XR_K_TRANSFER and XR_K_MEMO);
+#   kinds XR_K_TRANSFER and XR_K_MEMO), and the same mix paying a TIP-1022
+#   virtual recipient (not hot);
 #   an EIP-155 legacy transfer (EIP-155's example);
 #   tests/node/rpc_front/mix.txt.gz (direct, 2D, keychain V1/V2, P256,
 #   WebAuthn and bad-signature 0x76, EIP-1559 ones).
@@ -32,7 +33,7 @@ C0="rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypt
 if [ -n "${XI_BIN:-}" ]; then
   cp "$XI_BIN" "$OUT/xi"
 else
-  DRIVER="src-tl/xe/xe_rec.tl src-tl/xe/xe_fe.tl src-tl/drivers/xe_intake.tl" sh scripts/node-follow/build.sh "$TLC" "$OUT/xi" > "$OUT/build.log" 2>&1 || { tail -5 "$OUT/build.log"; fail build; }
+  DRIVER="src-tl/xe/xe_rec.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_mem.tl src-tl/xe/xe_fe.tl src-tl/drivers/xe_intake.tl" sh scripts/node-follow/build.sh "$TLC" "$OUT/xi" > "$OUT/build.log" 2>&1 || { tail -5 "$OUT/build.log"; fail build; }
 fi
 "$OUT/keys" 0 64 > "$OUT/keys.txt"
 TOK=0x20c0000000000000000000000000000000000001
@@ -52,6 +53,7 @@ T=1795684700
   gen "1337 100000000000 300000 $T 64 5000 25 0 0 0 0 0 0 $TOK $TOK 0 0 1"
   gen "1337 100000000000 300000 $T 64 6000 25 0 0 0 0 0 0 0x00000000000000000000000000000000000000aa $PATHX 0 0 1"
   gen "1337 100000000000 300000 $T 128 7000 25 0 0 0 0 0 0 $TOK $PATHX 0 0 1" "Z 7 1 1 0 0 0 0"
+  gen "1337 100000000000 300000 $T 64 8000 25 0 0 0 0 0 0 $TOK $PATHX 0 0 1" "$(printf 'Z 3 1 1 0 0 100 0\nM 12345678fdfdfdfdfdfdfdfdfdfd000000000001')"
   echo "legacy 0xf86c098504a817c800825208943535353535353535353535353535353535353535880de0b6b3a76400008025a028ef61340bd939bc2195fe537567866003e1a15d3c71ff63e1590620aa636276a067cbe9d8997f761aecb703304b3800ccf555c9f3dc64214b297fb1966a3b6d83"
   gzip -dc tests/node/rpc_front/mix.txt.gz | grep -v '^BATCH'
 } > "$OUT/in.txt"

@@ -48,7 +48,7 @@
 // and calldata of 68 bytes starting with transfer's selector 0xa9059cbb
 // (kind XR_K_TRANSFER) or 100 bytes starting with transferWithMemo's
 // 0x95777d59 (XR_K_MEMO; the memo word any), whose recipient word has 12
-// zero high bytes and amount word 16 (amount < 2^128), an empty access list, nonce key 2^256 - 1, fee token pathUSD, no
+// zero high bytes and amount word 16 (amount < 2^128), a recipient that is not a TIP-1022 virtual address (bytes 4..14 0xfd), an empty access list, nonce key 2^256 - 1, fee token pathUSD, no
 // fee payer signature, an empty authorization list, no key authorization,
 // a 65-byte signature with v giving parity 0 or 1, max fee and priority
 // fee below 2^64, priority <= max fee, max fee and gas limit nonzero (so
@@ -81,6 +81,7 @@ const XFE_PBB = 540672;      // XFE_PBS * XFE_B
 const XFE_XRB = 65536;       // XR_SZ * XFE_B
 const XFE_SLS = 256;         // a slot's small area (XFS_*)
 const XFE_SLB = 65536;       // XFE_SLS * XFE_B
+const XFE_STB = 671744;      // one front worker's staging: XFE_XRB + XFE_PBB + XFE_SLB
 const XFE_BAD = 18446744073709551615;
 
 const XFE_OK = 0;
@@ -140,7 +141,36 @@ var xfe_a2: [u8; 16] = ",\"result\":\"0x";
 
 // ---- setup and accessors ------------------------------------------------------
 
-// Maps the staging area once and writes the answer's head.
+// Plans k front workers' staging (XFE_STB each) as region XM_R_FE of xe's
+// startup allocator (src-tl/xe/xe_mem.tl), before xm_open: 0, or 1.
+fn xe_fe_plan(k: u64) -> u64 {
+    if k == 0 || k > 64 {
+        return 1;
+    }
+    return xm_plan(XM_R_FE, wmul(k, XFE_STB), 2097152);
+}
+
+// Front worker w's staging from region XM_R_FE (after xm_open and, in a
+// forked worker, xm_attach), and the answer's head: 0, or 1 when the plan
+// has no slab w (xe_fe_init's private mapping is the fallback).
+fn xe_fe_init_xm(w: u64) -> u64 {
+    if xfe_xr != 0 {
+        return 0;
+    }
+    let n = xm_len(XM_R_FE);
+    if xm_isopen() == 0 || w >= 64 || n > 43008000 || n < wmul(w + 1, XFE_STB) {
+        return 1;
+    }
+    let b = xm_at(XM_R_FE, n);
+    let o = w * XFE_STB;
+    xfe_pb = mem_sl(b, n, o + XFE_XRB, XFE_PBB);
+    xfe_sl = mem_sl(b, n, o + XFE_XRB + XFE_PBB, XFE_SLB);
+    xfe_xr = mem_sl(b, n, o, XFE_XRB);
+    return xfe_ahead();
+}
+
+// The staging area in a private mapping (one process: the offline bench and
+// check; a node's workers take xe_fe_init_xm's), and the answer's head.
 fn xe_fe_init() -> u64 {
     if xfe_xr != 0 {
         return 0;
@@ -148,6 +178,11 @@ fn xe_fe_init() -> u64 {
     xfe_pb = nd_mmap(XFE_PBB);
     xfe_sl = nd_mmap(XFE_SLB);
     xfe_xr = nd_mmap(XFE_XRB);
+    return xfe_ahead();
+}
+
+// The answer's head (xfe_a0 with CRLFs) into xfe_ah; no record staged.
+fn xfe_ahead() -> u64 {
     let i = 0;
     let k = 0;
     while i < 63 && k < 65 fuel 72 {
@@ -212,6 +247,23 @@ fn xe_fe_init() -> u64 {
         rt_fatal(97);
     }
     return mem_sl(xfe_sl, XFE_SLB, wmul(XFE_SLS, i & 255), XFE_SLS);
+}
+
+// The staged records as one block (record i at XR_SZ * i): admission's
+// xe_adm_batch takes them in place.
+@span(return, XFE_XRB) fn xe_fe_recs() -> u64 {
+    if xfe_xr == 0 {
+        rt_fatal(97);
+    }
+    return mem_sl(xfe_xr, XFE_XRB, 0, XFE_XRB);
+}
+
+// Staged record i's producer position and raw bytes' offset (the caller's).
+fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
+    let x = xe_fe_rec(i);
+    store64(x + XR_POS, pos);
+    store64(x + XR_RAW, raw_ref);
+    return 0;
 }
 
 // Record i (staged) copied to the 256 bytes at d (a ring slot).
@@ -592,6 +644,9 @@ fn xe_fe_init() -> u64 {
         }
         if load64(ia + 4) != 0 || load64(ia + 8) != 0 || load64(ia + 36) != 0 || load64(ia + 44) != 0 {
             hot = 0;                     // recipient's high 12 bytes (4..16), amount's high 16 (36..52)
+        }
+        if load64(ia + 20) == 0xfdfdfdfdfdfdfdfd && load8(ia + 28) == 0xfd && load8(ia + 29) == 0xfd {
+            hot = 0;                     // a TIP-1022 virtual recipient (address bytes 4..14 0xfd, pc_tip20.tl np_is_virtual)
         }
     }
     // 5 access list

@@ -303,8 +303,10 @@ touches each record's pending and debit cells ahead of the checks.
 
 src-tl/xe/xe_fe.tl (checked, in xe.files; not wired into node/rpc_fw.tl yet, which comes with admission):
 
-- `xe_fe_init()`, `xe_fe_cfg(chain, gtx, gzero, gfloor, gexp)`: the staging area (256 records, signing payloads,
-  per-slot hashes and ids) and the head's facts the hot shape and the intrinsic gas take.
+- `xe_fe_plan(k)` before xm_open, then `xe_fe_init_xm(w)` in front worker w: its staging area (256 records,
+  signing payloads, per-slot hashes and ids, XFE_STB bytes) as slab w of region XM_R_FE of xe's startup allocator
+  (src-tl/xe/xe_mem.tl); `xe_fe_init()` maps a private one instead (the offline driver falls back to it).
+  `xe_fe_cfg(chain, gtx, gzero, gfloor, gexp)`: the head's facts the hot shape and the intrinsic gas take.
 - `xe_fe_stage(req, n, raw, rcap) -> status` (@must): one request at req[0..n). 0 staged (record
   `xe_fe_rec(xe_fe_count() - 1)`, the request took `xe_fe_used()` bytes, so pipelined requests follow), 1 not mine
   (the existing path takes it, malformed ones included), 2 incomplete, 3 full (batch first). The fast path takes
@@ -314,7 +316,7 @@ src-tl/xe/xe_fe.tl (checked, in xe.files; not wired into node/rpc_fw.tl yet, whi
   digits a step (SWAR validation and packing) straight into the caller's raw arena (raw stays there until the
   batch). One RLP walk fills the record and decides the hot shape (section 2.1 with transferWithMemo too: 68 bytes of
   calldata with 0xa9059cbb, kind XR_K_TRANSFER, or 100 with 0x95777d59, XR_K_MEMO; plus a recipient word with 12
-  zero high bytes; flags bits 4-7 hold the kind and bits 16-27 the calldata's offset in the raw bytes, so the memo
+  zero high bytes, and not a TIP-1022 virtual recipient (address bytes 4..14 0xfd: the general tier); flags bits 4-7 hold the kind and bits 16-27 the calldata's offset in the raw bytes, so the memo
   is at raw + offset + 68); the sender's signing payload is sliced from the raw bytes (a fee payer's 0x76 rewrites two items, a
   legacy one appends the EIP-155 chain id).
 - `xe_fe_batch()` (`_hash`, `_recover`, `_seen`): tx and signing hashes in one keccak256_many, the senders in one
@@ -323,8 +325,9 @@ src-tl/xe/xe_fe.tl (checked, in xe.files; not wired into node/rpc_fw.tl yet, whi
   and seen slot only for a hot record with its sender; a non-hot record's other fields are 0. pos and raw_ref are
   the caller's.
 - `xe_fe_answer(i, d, dn) -> len`: HTTP/1.1 200 with {"jsonrpc":"2.0","id":<id>,"result":"0x<hash>"}, byte for byte
-  rpc_one's answer under fw_head's keep-alive head. `xe_fe_copy(i, d)` copies a record to a ring slot;
-  `xe_fe_reset()` frees the batch.
+  rpc_one's answer under fw_head's keep-alive head. `xe_fe_recs()` is the staged records as one block (record i at
+  256 i), which xe_adm_batch takes in place, with `xe_fe_set_ref(i, pos, raw_ref)` for the caller's two fields;
+  `xe_fe_copy(i, d)` copies a record elsewhere; `xe_fe_reset()` frees the batch.
 
 Budgets: 1.5 us/tx for xe_fe_stage + xe_fe_answer and 0.35 for the keccaks are comment lines on the functions (no node
 log line measures them yet, docs/engine/budgets.md). Check: tests/xe/fe.sh (GROUP=xe ONLY=xe_fe) runs
