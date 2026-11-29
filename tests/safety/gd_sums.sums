@@ -6,3 +6,4 @@ sum main proven 2 trap 1
 sums proven 9 trap 3 region 3 entry 0
 loops proven 0 counter 0
 guards proven 8 kept 6
+depth-free 7 of 7, r10 free 7

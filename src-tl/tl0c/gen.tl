@@ -3807,6 +3807,9 @@ var il_kb: u64;             // the first binding of the body being compiled
 // The inlined call's depth guard at level lv: depth + lv > MAX_DEPTH traps
 // (cmp qword [addr], MAX_DEPTH - lv + 1; jae trap).
 @total fn il_guard(lv: u64) -> u64 {
+    if t0_df {
+        return 0;
+    }
     if lv > ASM_MAX_DEPTH {
         fail_at(1, 0);
     }
@@ -3824,6 +3827,9 @@ var il_kb: u64;             // the first binding of the body being compiled
 
 // add (ext 0) or sub (ext 5) qword [depth], lv.
 @total fn il_bump(ext: u64, lv: u64) -> u64 {
+    if t0_df {
+        return 0;
+    }
     asm_b3(0x49, 0x83, 0xc2 | (ext << 3));   // add / sub r10, lv
     asm_byte(lv);
     return 0;
@@ -5813,6 +5819,207 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     return 1;
 }
 
+// ---- depth-free functions ----
+// r10 counts the call depth so that a chain of calls deeper than
+// ASM_MAX_DEPTH traps (t0_depth_guard, il_guard). A function on no cycle
+// of the call graph (tl0c/safety.tl sf_graph, sf_cyc: every call is
+// direct), with no cycle above it (t0_dfa, the longest chain of calls from
+// a function nobody calls down to it) or below it (t0_dfh, the longest
+// chain under it), and t0_dfa + t0_dfh + T0_DF_SLACK under ASM_MAX_DEPTH,
+// is depth-free: every chain through it is shorter than ASM_MAX_DEPTH, so
+// no depth trap can fire on one, and r10 (which then may count fewer
+// frames than are live, never more) cannot make one fire either. It
+// compiles with no depth guard, no inlined calls' guards, no decrement in
+// its epilogue and no inline-level bumps around its calls: it neither
+// reads nor writes r10.
+const T0_DF_SLACK = 128;
+var t0_dfa: [u64; SF_FN];
+var t0_dfh: [u64; SF_FN];
+var t0_dfree: [u8; SF_FN];
+// the function being compiled is depth-free
+var t0_df: u64;
+var t0_ndf: u64;
+
+@total fn t0_dsat(x: u64) -> u64 {
+    if x >= ASM_MAX_DEPTH {
+        return ASM_MAX_DEPTH;
+    }
+    return x + 1;
+}
+
+// After the checks, before the functions compile: t0_dfree per function.
+fn t0_depth_free() -> u64 {
+    let n = n_fl;
+    if n > SF_FN {
+        return 0;
+    }
+    // a program that reads calldepth() reads r10: none is depth-free
+    let t = 0;
+    while t < t0_n_tok && t < MAX_TOK - 1 fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && tok_val[t] == S_CALLDEPTH && tok_kind[t + 1] == TK_P && tok_val[t + 1] == P_LP {
+            return 0;
+        }
+        t = t + 1;
+    }
+    let i = 0;
+    while i < n fuel SF_FN {
+        t0_dfree[i] = 0;
+        if sf_cyc[i] != 0 {
+            t0_dfa[i] = ASM_MAX_DEPTH;
+            t0_dfh[i] = ASM_MAX_DEPTH;
+        } else {
+            t0_dfa[i] = 0;
+            t0_dfh[i] = 0;
+        }
+        i = i + 1;
+    }
+    // relax both to their fixed point (monotone, capped at ASM_MAX_DEPTH)
+    let more = 1;
+    let r = 0;
+    while more && r < 512 fuel 512 {
+        more = 0;
+        r = r + 1;
+        i = 0;
+        while i < n fuel SF_FN {
+            let en = sf_en[i];
+            let ef = sf_ef[i];
+            if en > SF_MAXE || ef > SF_MAXE {
+                fail_at(1, 0);
+            }
+            let e = 0;
+            while e < en fuel SF_MAXE {
+                let x = ef + e;
+                if x >= SF_MAXE {
+                    fail_at(1, 0);
+                }
+                let c = sf_edge[x];
+                if c >= n {
+                    fail_at(1, 0);
+                }
+                let na = t0_dsat(t0_dfa[i]);
+                if na > t0_dfa[c] {
+                    t0_dfa[c] = na;
+                    more = 1;
+                }
+                let nh = t0_dsat(t0_dfh[c]);
+                if nh > t0_dfh[i] {
+                    t0_dfh[i] = nh;
+                    more = 1;
+                }
+                e = e + 1;
+            }
+            i = i + 1;
+        }
+    }
+    if more {
+        // not settled: every function keeps its guard
+        return 0;
+    }
+    i = 0;
+    while i < n fuel SF_FN {
+        let a = t0_dfa[i];
+        let h = t0_dfh[i];
+        let s = fl_sym[i];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        if sf_cyc[i] == 0 && sf_fi[s] == i + 1 && a < ASM_MAX_DEPTH && h < ASM_MAX_DEPTH {
+            if a + h + T0_DF_SLACK < ASM_MAX_DEPTH {
+                t0_dfree[i] = 1;
+                t0_ndf = wadd(t0_ndf, 1);
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// tlc build0 sums: "depth-free D of N, r10 free R": the depth-free
+// functions, and those whose every callee, to the leaves, is depth-free
+// too (no code they run reads r10; register allocation may use r10 there,
+// as a callee-saved register while a caller that counts keeps it).
+var t0_rfree: [u8; SF_FN];
+var t0_dftxt: [u8; 32] = "depth-free \0 of \0, r10 free \0";
+
+@total fn t0_dfw(w: u64) -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < w && i < 32 fuel 32 {
+        if t0_dftxt[i] == 0 {
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    while i < 32 && t0_dftxt[i] != 0 fuel 32 {
+        put(t0_dftxt[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn t0_df_report() -> u64 {
+    t0_ndf = 0;
+    t0_depth_free();
+    let n = n_fl;
+    if n > SF_FN {
+        return 0;
+    }
+    let i = 0;
+    while i < n fuel SF_FN {
+        t0_rfree[i] = t0_dfree[i];
+        i = i + 1;
+    }
+    let more = 1;
+    let r = 0;
+    while more && r < 512 fuel 512 {
+        more = 0;
+        r = r + 1;
+        i = 0;
+        while i < n fuel SF_FN {
+            if t0_rfree[i] != 0 {
+                let en = sf_en[i];
+                let ef = sf_ef[i];
+                if en > SF_MAXE || ef > SF_MAXE {
+                    fail_at(1, 0);
+                }
+                let e = 0;
+                while e < en fuel SF_MAXE {
+                    let x = ef + e;
+                    if x >= SF_MAXE {
+                        fail_at(1, 0);
+                    }
+                    let c = sf_edge[x];
+                    if c >= SF_FN {
+                        fail_at(1, 0);
+                    }
+                    if t0_rfree[c] == 0 {
+                        t0_rfree[i] = 0;
+                        more = 1;
+                    }
+                    e = e + 1;
+                }
+            }
+            i = i + 1;
+        }
+    }
+    let nr = 0;
+    i = 0;
+    while i < n fuel SF_FN {
+        if t0_rfree[i] != 0 && more == 0 {
+            nr = wadd(nr, 1);
+        }
+        i = i + 1;
+    }
+    t0_dfw(0);
+    put_num(t0_ndf);
+    t0_dfw(1);
+    put_num(n);
+    t0_dfw(2);
+    put_num(nr);
+    put(10);
+    return 0;
+}
+
 // ---- functions and the program ----
 
 // Function i of the source: prologue, depth guard, parameters, body,
@@ -5829,6 +6036,10 @@ fn gen_func(i: u64) -> u64 {
         asm_bind(fn_label[s]);
     }
     il_cur = i;
+    if i >= SF_FN {
+        fail_at(1, 0);
+    }
+    t0_df = t0_dfree[i];
     // Pass 1 counts local accesses; its code is rewound.
     let a_len = asm_len;
     let a_labels = asm_n_labels;
@@ -5862,6 +6073,7 @@ fn gen_func(i: u64) -> u64 {
     t0_leaf = 0;
     t0_ilh = 0;
     t0_ilx = 0;
+    t0_df = 0;
     rc_clear();
     return 0;
 }
@@ -5963,6 +6175,9 @@ fn gen_func(i: u64) -> u64 {
 // hands it out; syscalls and call2 keep it): the same count and the same
 // trap as a counter in memory, without its store-to-load chain per call.
 @total fn t0_depth_guard() -> u64 {
+    if t0_df {
+        return 0;
+    }
     // pass 2: the inlined calls' guards too (t0_ilx: depth + x > MAX traps,
     // r10 + x > MAX at the call, as il_guard's compare did)
     let x = 0;
@@ -5993,7 +6208,7 @@ fn gen_func(i: u64) -> u64 {
 
 // --depth; mov rsp, rbp; pop rbp; ret.
 @total fn t0_epilogue() -> u64 {
-    if t0_leaf == 0 {
+    if t0_leaf == 0 && t0_df == 0 {
         // dec r10
         asm_b3(0x49, 0xff, 0xca);
     }
@@ -6282,6 +6497,7 @@ fn gen_program() -> u64 {
         gen_runtime();
     }
     il_scan();
+    t0_depth_free();
     let i = 0;
     while i < n_fl fuel MAX_FN {
         gen_func(i);
