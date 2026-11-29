@@ -145,6 +145,7 @@ var xfe_a2: [u8; 16] = ",\"result\":\"0x";
 
 // Plans k front workers' staging (XFE_STB each) as region XM_R_FE of xe's
 // startup allocator (src-tl/xe/xe_mem.tl), before xm_open: 0, or 1.
+@insns(67)
 fn xe_fe_plan(k: u64) -> u64 {
     if k == 0 || k > 64 {
         return 1;
@@ -155,6 +156,7 @@ fn xe_fe_plan(k: u64) -> u64 {
 // Front worker w's staging from region XM_R_FE (after xm_open and, in a
 // forked worker, xm_attach), and the answer's head: 0, or 1 when the plan
 // has no slab w (xe_fe_init's private mapping is the fallback).
+@insns(1139)
 fn xe_fe_init_xm(w: u64) -> u64 {
     if xfe_xr != 0 {
         return 0;
@@ -173,6 +175,7 @@ fn xe_fe_init_xm(w: u64) -> u64 {
 
 // The staging area in a private mapping (one process: the offline bench and
 // check; a node's workers take xe_fe_init_xm's), and the answer's head.
+@insns(1076)
 fn xe_fe_init() -> u64 {
     if xfe_xr != 0 {
         return 0;
@@ -184,6 +187,7 @@ fn xe_fe_init() -> u64 {
 }
 
 // The answer's head (xfe_a0 with CRLFs) into xfe_ah; no record staged.
+@insns(1028)
 fn xfe_ahead() -> u64 {
     let i = 0;
     let k = 0;
@@ -206,6 +210,7 @@ fn xfe_ahead() -> u64 {
 // The head's facts the hot shape and the intrinsic gas take: the chain id,
 // gp(GP_TX), gp(GP_TX_DATA_ZERO), gp(GP_TX_FLOOR_PER_TOKEN) (0: no floor)
 // and the expiring nonce's gas (node/handler.tl HD_EXP_GAS).
+@insns(20)
 @total fn xe_fe_cfg(chain: u64, gtx: u64, gzero: u64, gfloor: u64, gexp: u64) -> u64 {
     xfe_chain = chain;
     xfe_gtx = gtx;
@@ -215,21 +220,25 @@ fn xfe_ahead() -> u64 {
     return 0;
 }
 
+@insns(10)
 @total fn xe_fe_count() -> u64 {
     return xfe_n;
 }
 
+@insns(10)
 @total fn xe_fe_used() -> u64 {
     return xfe_used;
 }
 
 // Forgets the staged records (after the caller took them).
+@insns(12)
 @total fn xe_fe_reset() -> u64 {
     xfe_n = 0;
     return 0;
 }
 
 // Forgets the last staged record (a caller that takes only some shapes).
+@insns(16)
 @total fn xe_fe_drop_last() -> u64 {
     if xfe_n > 0 {
         xfe_n = xfe_n - 1;
@@ -238,6 +247,7 @@ fn xfe_ahead() -> u64 {
 }
 
 // Staged record i's id: its length (at most XFE_IDMAX), and its bytes.
+@insns(14)
 @total fn xe_fe_idn(i: u64) -> u64 {
     if i >= XFE_B {
         return 0;
@@ -245,11 +255,13 @@ fn xfe_ahead() -> u64 {
     return xfe_idn[i];
 }
 
+@insns(61)
 @span(return, XFE_IDMAX) fn xe_fe_idp(i: u64) -> u64 {
     return mem_sl(xfe_slp(i), XFE_SLS, XFS_ID, XFE_IDMAX);
 }
 
 // Staged record i.
+@insns(37)
 @span(return, XR_SZ) fn xe_fe_rec(i: u64) -> u64 {
     if xfe_xr == 0 {
         rt_fatal(97);
@@ -257,6 +269,7 @@ fn xfe_ahead() -> u64 {
     return mem_sl(xfe_xr, XFE_XRB, wmul(XR_SZ, i & 255), XR_SZ);
 }
 
+@insns(37)
 @span(return, XFE_PBS) fn xfe_pbp(i: u64) -> u64 {
     if xfe_pb == 0 {
         rt_fatal(97);
@@ -264,6 +277,7 @@ fn xfe_ahead() -> u64 {
     return mem_sl(xfe_pb, XFE_PBB, wmul(XFE_PBS, i & 255), XFE_PBS);
 }
 
+@insns(37)
 @span(return, XFE_SLS) fn xfe_slp(i: u64) -> u64 {
     if xfe_sl == 0 {
         rt_fatal(97);
@@ -273,6 +287,7 @@ fn xfe_ahead() -> u64 {
 
 // The staged records as one block (record i at XR_SZ * i): admission's
 // xe_adm_batch takes them in place.
+@insns(23)
 @span(return, XFE_XRB) fn xe_fe_recs() -> u64 {
     if xfe_xr == 0 {
         rt_fatal(97);
@@ -281,6 +296,7 @@ fn xfe_ahead() -> u64 {
 }
 
 // Staged record i's producer position and raw bytes' offset (the caller's).
+@insns(50)
 fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
     let x = xe_fe_rec(i);
     store64(x + XR_POS, pos);
@@ -289,6 +305,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 }
 
 // Record i (staged) copied to the 256 bytes at d (a ring slot).
+@insns(4820)
 @span(d, XR_SZ) fn xe_fe_copy(i: u64, d: u64) -> u64 {
     hd_copy(d, xe_fe_rec(i), XR_SZ);
     return 0;
@@ -297,6 +314,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 // ---- bytes ----------------------------------------------------------------------
 
 // Hex digit c's value, 16 when c is not one.
+@insns(25)
 @total fn xfe_hexd(c: u64) -> u64 {
     if c >= '0' && c <= '9' {
         return c - '0';
@@ -316,6 +334,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 // b + (0x80 - L) is set, b <= H when bit 7 of b + (0x7f - H) is clear;
 // l = b | 0x20 folds A-F onto a-f and leaves the digits; a digit's value
 // is l & 15, plus 9 for a letter (bit 6 of l).
+@insns(82)
 @total fn xfe_hexw(x: u64) -> u64 {
     if (x & 0x8080808080808080) != 0 {
         return XFE_BAD;
@@ -372,6 +391,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 }
 
 // JSON whitespace at s[o..n): the offset after it.
+@insns(21 + 19 * n)
 @span(s, n) @pre(n <= 16777216) fn xfe_ws(s: u64, n: u64, o: u64) -> u64 {
     let i = o;
     while i < n fuel 16777216 {
@@ -407,6 +427,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 // XFE_BAD when it is not one (past n, a long form that fits the short
 // one, a length with a leading zero, a single byte below 0x80 in a string
 // header).
+@insns(113 + 20 * n)
 @span(p, n) @pre(n <= 16777216) fn xfe_hdr(p: u64, n: u64, o: u64) -> u64 {
     if o >= n {
         return XFE_BAD;
@@ -463,6 +484,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 
 // A canonical unsigned integer item of at most mx bytes at p[o..n): its end
 // (XFE_BAD when not one), its value in xfe_v (XFE_BAD when over 8 bytes).
+@insns(198 + 38 * n)
 @span(p, n) @pre(n <= 16777216) fn xfe_uint(p: u64, n: u64, o: u64, mx: u64) -> u64 {
     let e = xfe_hdr(p, n, o);
     if e == XFE_BAD || xfe_hk != 0 || xfe_hl > mx {
@@ -495,6 +517,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 
 // A list header for a payload of len bytes at p[o..n): the bytes written
 // (0: no room, or len too long).
+@insns(52)
 @span(p, n) @pre(n <= 16777216) fn xfe_lhdr(p: u64, n: u64, o: u64, len: u64) -> u64 {
     if o >= n || n - o < 3 {
         return 0;
@@ -519,6 +542,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 
 // The integer string p[o..o + l) (l <= 32, big endian) left-padded into the
 // 32 bytes at d.
+@insns(1078)
 @span(p, n, d, 32) @pre(n <= 16777216) fn xfe_pad32(p: u64, n: u64, o: u64, l: u64, d: u64) -> u64 {
     xfe_zero(d, 32);
     if l > 32 || o > n || l > n - o {
@@ -529,6 +553,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 }
 
 // sig_normalize_v (node/sig.tl): the y parity of v, 2 when invalid.
+@insns(23)
 @total fn xfe_parity(v: u64) -> u64 {
     if v == 0 || v == 27 {
         return 0;
@@ -544,6 +569,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 
 // The tokens of the n calldata bytes at a (a zero byte 1, any other 4),
 // as node/handler_ft.tl hd_ft_tokens counts them, eight bytes a load.
+@insns(723)
 @span(a, n) @pre(n <= 128) fn xfe_tokens(a: u64, n: u64) -> u64 {
     let z = 0;
     let i = 0;
@@ -579,6 +605,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 // signing payload is 0x76 || rlp list of fields 0..13 (node/sighash.tl
 // tx_sigenc): the raw items as they are, except that with a fee payer the
 // fee token becomes 0x80 and the fee payer slot 0x00.
+@insns(85736 + 544 * rn)
 @span(raw, rn, x, XR_SZ, pb, XFE_PBS, sl, XFE_SLS) @pre(rn <= XFE_MAXRAW) fn xfe_t76(raw: u64, rn: u64, x: u64, pb: u64, sl: u64) -> u64 {
     xfe_pn_set = 0;
     let e = xfe_hdr(raw, rn, 1);
@@ -885,6 +912,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 // The list at raw[s..rn) (exactly to the end): its items' starts into
 // xfe_st (its payload's at 15), their count (XFE_BAD when it is not one,
 // or over 15 items).
+@insns(2141 + 320 * rn)
 @span(raw, rn) @pre(rn <= XFE_MAXRAW) fn xfe_items(raw: u64, rn: u64, s: u64) -> u64 {
     let e = xfe_hdr(raw, rn, s);
     if e != rn || xfe_hk != 1 {
@@ -908,6 +936,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 }
 
 // A record with only raw_len (no hot shape).
+@insns(600)
 @span(x, XR_SZ) fn xfe_plain(x: u64, rn: u64) -> u64 {
     xfe_zero(x, XR_SZ);
     xr_set_idx(x, XR_NOIDX, XR_NOIDX);
@@ -1051,6 +1080,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 
 // The request head q[0..n): the body's offset, Content-Length in xfe_cl;
 // 0 when this path does not take it, XFE_BAD when the head is not complete.
+@insns(6048 + 4160 * n)
 @span(q, n) @pre(n <= 16777216) fn xfe_head(q: u64, n: u64) -> u64 {
     if n < 17 {
         if n >= 8 && load64(q) != 0x48202f2054534f50 {
@@ -1394,6 +1424,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 // ---- the batch ------------------------------------------------------------------
 
 // keccak256_many's message m: s[0..l) into d.
+@insns(30)
 @total fn xfe_kset(m: u64, s: u64, l: u64, d: u64) -> u64 {
     if m >= 512 {
         return 0;
@@ -1405,6 +1436,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 }
 
 // Record x's flags |= f.
+@insns(28)
 @span(x, XR_SZ) fn xfe_flag(x: u64, f: u64) -> u64 {
     store64(x + XR_COLF, load64(x + XR_COLF) | ((f & 4294967295) << 32));
     return 0;
@@ -1537,6 +1569,7 @@ fn xe_fe_batch_seen() -> u64 {
 // The answer to staged record i's request at d[0..dn): HTTP/1.1 200 with
 // {"jsonrpc":"2.0","id":<its id>,"result":"0x<tx hash>"} (the keep-alive
 // head node/rpc_fw.tl fw_head writes). Its length, 0 when dn is too small.
+@insns(5093)
 @span(d, dn) @pre(dn <= 16777216) fn xe_fe_answer(i: u64, d: u64, dn: u64) -> u64 {
     if i >= XFE_B || i >= xfe_n {
         return 0;
@@ -1550,6 +1583,7 @@ fn xe_fe_batch_seen() -> u64 {
 
 // The answer for tx hash h and request id id[0..idn) at d[0..dn), as
 // xe_fe_answer: its length, 0 when dn is too small.
+@insns(4993)
 @span(h, 32, id, idn, d, dn) @pre(idn <= XFE_IDMAX && dn <= 16777216) fn xe_fe_ans(h: u64, id: u64, idn: u64, d: u64, dn: u64) -> u64 {
     let bl = 101 + idn;              // 22 + id + 13 + 64 + 2
     if dn < 72 || dn - 72 < bl {     // the head: 65 + three digits + CRLF CRLF

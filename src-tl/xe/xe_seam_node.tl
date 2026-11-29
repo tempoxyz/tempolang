@@ -22,6 +22,7 @@ var xsn_bc: [u64; 262144];
 var xsn_hit: u64;             // its hits and misses
 var xsn_miss: u64;
 
+@insns(441)
 @total fn xsn_init() -> u64 {
     if xsn_ready == 1 {
         return 0;
@@ -178,6 +179,7 @@ var xsn_miss: u64;
 // Before xm_open: the pool's region (XM_R_RECS, XAD_MEMB bytes on its own
 // huge pages) and the general tier's footprints (XM_R_FP, XFP_REGB bytes:
 // xe_rec.tl's layout), prefaulted with the rest by xm_open. 0, or 1.
+@insns(551)
 fn xe_adm_plan() -> u64 {
     xsn_init();
     if xm_plan(XM_R_RECS, XAD_MEMB, 2097152) != 0 {
@@ -188,6 +190,7 @@ fn xe_adm_plan() -> u64 {
 
 // After xm_open (and xai_init), in the admission process: admission over
 // the regions.
+@insns(884977)
 fn xe_adm_open() -> u64 {
     xe_adm_init(xm_at(XM_R_RECS, XAD_MEMB));
     return xe_adm_fp_init();
@@ -196,6 +199,7 @@ fn xe_adm_open() -> u64 {
 // A general-tier op's storage footprint for admission (xe_adm.tl
 // xe_adm_fps): node/import.tl's imp_fp_call, gen0's entries of the
 // spec-defined TIP-20 op the call runs, XAD_NONE (PXS_NONE) when none.
+@insns(321264)
 @total @span(c20, 20, snd, 20, inp, n, out, 6144) fn xe_adm_fpc(c20: u64, snd: u64, inp: u64, n: u64, out: u64) -> u64 {
     return imp_fp_call(c20, snd, inp, n, out);
 }

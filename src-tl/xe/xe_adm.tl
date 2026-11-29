@@ -291,7 +291,7 @@ var xad_hi: u64;               // the high word of the last xad_mul / xad_fee
 }
 
 // The pool's memory: XAD_POOL records, then their raw bytes.
-@trusted("xad_mem0 is 0 or the XAD_MEMB-byte block passed to xe_adm_init (its @span, proven at that call; its only assignment), which its caller keeps mapped; halts on 0") @span(return, XAD_MEMB) fn xad_mem() -> u64 {
+@insns(17) @trusted("xad_mem0 is 0 or the XAD_MEMB-byte block passed to xe_adm_init (its @span, proven at that call; its only assignment), which its caller keeps mapped; halts on 0") @span(return, XAD_MEMB) fn xad_mem() -> u64 {
     if xad_mem0 == 0 {
         exit(XAD_HALT);
     }
@@ -528,6 +528,7 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
 // other processes read the pool). Once. Its own tables are faulted in by
 // the caller where it runs (xe_in.tl xin_pop_tables in the validator, after
 // the node's last fork; xe_adm_touch in a driver).
+@insns(786611)
 @span(mem, XAD_MEMB) fn xe_adm_init(mem: u64) -> u64 {
     if xad_ready == 1 {
         return 0;
@@ -562,6 +563,7 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
 // its own value), so their faults happen here, not on the hot path: a
 // driver's, after xe_adm_init (the validator's are xe_in.tl's
 // xin_pop_tables, after its last fork).
+@insns(47382)
 @total fn xe_adm_touch() -> u64 {
     let i = 0;
     while i < 1048576 fuel 2048 {
@@ -590,6 +592,7 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
 // (1..XAD_SCAP) and narrow the homes to the first hp + 1 pending and hd + 1
 // debit cells (masks), so full probe runs and tombstones happen. After
 // xe_adm_init, before any record.
+@insns(28)
 fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
     if pc >= 1 && pc <= XAD_PCAP {
         xad_pc = pc;
@@ -901,6 +904,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
 // index, no columns, no footprint yet (xe_adm_fps), and onto the ready
 // queue. Its len raw bytes at raw. The ref, or XAD_NONE when the pool is
 // full or the bytes do not fit a slot (XAD_RAWC).
+@insns(695 + 27 * len)
 @span(r, XR_SZ, raw, len) fn xe_adm_put(r: u64, raw: u64, len: u64) -> u64 {
     if len == 0 || len > XAD_RAWC {
         return XAD_NONE;
@@ -1057,6 +1061,7 @@ fn xe_adm_drop(ref: u64) -> u64 {
 }
 
 // The bytes xe_adm_init takes.
+@insns(10)
 @total fn xe_adm_bytes() -> u64 {
     return XAD_MEMB;
 }
@@ -1066,6 +1071,7 @@ fn xe_adm_drop(ref: u64) -> u64 {
 // After xm_open, once: the footprint slots, when region XM_R_FP is planned
 // (xe_seam_node.tl xe_adm_plan) and mapped: 0, or 1 (no region: every
 // general record keeps XR_FP_NONE).
+@insns(98334)
 fn xe_adm_fp_init() -> u64 {
     if xad_fpon == 1 {
         return 0;
@@ -1087,6 +1093,7 @@ fn xe_adm_fp_init() -> u64 {
 // kind (0 string, 1 list) in xad_ho, xad_hl, xad_hk; XAD_NONE when it is
 // not one inside n. Lengths of at most two bytes (a raw cell holds
 // XAD_RAWC); the front end took only canonical items (xe_fe.tl xfe_hdr).
+@insns(93)
 @total @span(p, n) @pre(n <= XAD_RAWC) fn xad_rlp(p: u64, n: u64, o: u64) -> u64 {
     if o >= n {
         return XAD_NONE;
@@ -1137,6 +1144,7 @@ fn xe_adm_fp_init() -> u64 {
 // holds exactly one call [to, value, input] with a 20-byte to and value 0,
 // its target's offset in xad_cto and its input's offset and length in
 // xad_cio, xad_cil; else 0.
+@insns(1005)
 @total @span(p, n) @pre(n <= XAD_RAWC) fn xad_call(p: u64, n: u64) -> u64 {
     if n < 2 || load8(p) != 0x76 {
         return 0;
@@ -1184,6 +1192,7 @@ fn xe_adm_fp_init() -> u64 {
 // Pool slot ref's footprint (a general record, pooled, none yet): a slot
 // of region XM_R_FP with its count and entries, its id at the record's
 // XR_FP_SLOT and in xad_fpr; the slot, or XR_FP_NONE. reg: the region.
+@insns(327501)
 @span(reg, XFP_REGB) fn xad_fp_take(ref: u64, reg: u64) -> u64 {
     let d = xad_rec(ref);
     let len = xr_raw_len(d);
@@ -1258,6 +1267,7 @@ fn xe_adm_fp_init() -> u64 {
 
 // Pool slot ref's footprint slot (its count word and entries in region
 // XM_R_FP: xe_rec.tl's layout), or XR_FP_NONE.
+@insns(24)
 @total fn xe_adm_fp(ref: u64) -> u64 {
     if ref >= XAD_POOL || xad_live[ref] == 0 {
         return XR_FP_NONE;
@@ -1271,6 +1281,7 @@ fn xe_adm_fp_init() -> u64 {
 
 // Footprints kept (0), general records without one (1), without one for
 // want of a free slot (2), free slots (3).
+@insns(17)
 @total fn xe_adm_fpcount(k: u64) -> u64 {
     if k == 0 {
         return xad_n_fp;
@@ -1288,15 +1299,18 @@ fn xe_adm_fp_init() -> u64 {
 
 // Sender idx's pending debit: the low word (the high in xad_hi); 0 when it
 // has none.
+@insns(433)
 fn xe_adm_debit(idx: u64) -> u64 {
     return xad_debit_k(wadd(idx, 1));
 }
 
 // The pending debit of the sender at a when it has no account index.
+@insns(450)
 @span(a, 20) fn xe_adm_debit_a(a: u64) -> u64 {
     return xad_debit_k(xad_dkey(a, XR_NOIDX));
 }
 
+@insns(418)
 fn xad_debit_k(k: u64) -> u64 {
     let f = xad_dfind(k);
     let i = f & XAD_DTM;
@@ -1361,14 +1375,17 @@ fn xe_adm_audit() -> u64 {
 }
 
 // The heads seen: a seam's per-head cache key (xe_seam_node.tl).
+@insns(10)
 @total fn xe_adm_hgen() -> u64 {
     return xad_hgen;
 }
 
+@insns(11)
 @total fn xe_adm_pooled() -> u64 {
     return XAD_POOL - xad_nf;
 }
 
+@insns(25)
 @total fn xe_adm_count(k: u64) -> u64 {
     if k == 0 {
         return xad_n_in;

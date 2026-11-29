@@ -121,6 +121,7 @@ const XIN_C_FLT = 1024;        // control page: worker s's page faults since its
 // 0 at run time, a value the compiler cannot fold, so the stores stay.
 var xin_z: u64;
 var xin_popd: u64;             // 1 once xin_pop_tables ran (the first drain)
+@insns(68724)
 fn xin_pop_tables() -> u64 {
     let i = 0;
     while i < 1048576 fuel 1048576 {
@@ -318,6 +319,7 @@ fn xin_start() -> u64 {
     return 0;
 }
 
+@insns(23)
 @span(return, 4096) fn xin_ctlp() -> u64 {
     if xin_ctl == 0 {
         rt_fatal(97);
@@ -340,6 +342,7 @@ fn xin_role_a() -> u64 {
 }
 
 // The leader's: 1 when admission feeds xe's pipeline (xe_src_adm.tl).
+@insns(13)
 @total fn xin_src_on() -> u64 {
     if xin_role == 1 {
         return 1;
@@ -348,15 +351,18 @@ fn xin_role_a() -> u64 {
 }
 
 // The leader's: the ready ring's id, the fin ring's.
+@insns(10)
 @total fn xin_rqid() -> u64 {
     return xin_rq;
 }
 
+@insns(10)
 @total fn xin_fqid() -> u64 {
     return xin_fq;
 }
 
 // Admission's pooled count as it last published it.
+@insns(29)
 fn xin_pooled() -> u64 {
     if xin_on != 1 {
         return 0;
@@ -387,6 +393,7 @@ fn xin_role_f(s: u64) -> u64 {
     return 0;
 }
 
+@insns(23)
 @span(return, XIN_RAWB) fn xin_rawm() -> u64 {
     if xin_raw0 == 0 {
         rt_fatal(97);
@@ -394,6 +401,7 @@ fn xin_role_f(s: u64) -> u64 {
     return mem_sl(xin_raw0, XIN_RAWB, 0, XIN_RAWB);
 }
 
+@insns(33)
 @span(return, XFE_IDMAX) fn xin_idp(pos: u64) -> u64 {
     if xin_id0 == 0 {
         rt_fatal(97);
@@ -401,6 +409,7 @@ fn xin_role_f(s: u64) -> u64 {
     return mem_sl(xin_id0, XIN_IDB, (pos & XIN_NM) * XFE_IDMAX, XFE_IDMAX);
 }
 
+@insns(23)
 @span(return, XIN_ANS) fn xin_ansm() -> u64 {
     if xin_ans0 == 0 {
         rt_fatal(97);
@@ -411,6 +420,7 @@ fn xin_role_f(s: u64) -> u64 {
 // ---- the head's facts (admission writes, the workers read) ----
 
 // Admission: the chain id and gas constants of its head env.
+@insns(104)
 fn xin_pub_facts() -> u64 {
     if imp_env == 0 {
         return 0;
@@ -440,6 +450,7 @@ fn xin_pub_facts() -> u64 {
 }
 
 // A worker: the facts into xe_fe when they changed.
+@insns(68)
 fn xin_take_facts() -> u64 {
     let c = xin_ctlp();
     let v = load64(c);
@@ -584,11 +595,13 @@ fn xin_fw_flush() -> u64 {
 }
 
 // The ring entry of position p, its record.
+@insns(67)
 @span(return, XR_SZ) fn xin_ent(p: u64) -> u64 {
     return xq_ent(xin_q[xin_s & 15], p, XR_SZ);
 }
 
 // 1 when position p's record was decided (the ring's tail passed it).
+@insns(42)
 fn xin_decided(p: u64) -> u64 {
     if wsub(wsub(load64(xq_word(xin_q[xin_s & 15], XQ_TAIL)), p), 1) < XIN_N {
         return 1;
@@ -777,6 +790,7 @@ fn xin_fw_answers(d: u64) -> u64 {
 
 // node/rpc_fw.tl fw_close: connection c's xe requests will never be
 // answered; their entries are free once decided.
+@insns(2210)
 fn xin_fw_closed(c: u64) -> u64 {
     if xin_role != 2 {
         return 0;
@@ -794,6 +808,7 @@ fn xin_fw_closed(c: u64) -> u64 {
 
 // 1 when this worker's oldest unanswered record was decided (fw_loop
 // then does not sleep).
+@insns(55)
 fn xin_fw_due() -> u64 {
     if xin_role == 2 && xin_hn > 0 && xin_decided(xin_hp[xin_hh & XIN_NM]) == 1 {
         return 1;
@@ -802,6 +817,7 @@ fn xin_fw_due() -> u64 {
 }
 
 // 1 while this worker has records not answered (fw_loop's short wait).
+@insns(19)
 @total fn xin_busy() -> u64 {
     if xin_role == 2 && (xin_next != xin_free || xe_fe_count() != 0) {
         return 1;
@@ -1089,6 +1105,7 @@ var xin_m_st: [u8; 32] = "node: xin in/adm/rdy/fin/pool ";
 var xin_m_ref: [u8; 16] = " refused";
 var xin_m_mp: [u8; 16] = " mp/big/fp ";
 var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
+@insns(79390)
 @total fn xin_stats() -> u64 {
     if xin_role != 1 {
         return 0;
@@ -1149,6 +1166,7 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
 }
 
 // Counters for the stats line.
+@insns(25)
 @total fn xin_count(k: u64) -> u64 {
     if k == 0 { return xin_n_st; }
     if k == 1 { return xin_n_pub; }

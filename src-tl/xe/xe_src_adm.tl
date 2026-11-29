@@ -42,6 +42,7 @@ var xsa_n_in: u64;             // refs taken from the ready ring, sent back
 var xsa_n_out: u64;
 
 // A held ref onto the queue's tail (XSA_READY).
+@insns(31)
 fn xsa_push(r: u64) -> u64 {
     if r >= XSA_N || wsub(xsa_qt, xsa_qh) >= XSA_N {
         return 0;
@@ -77,6 +78,7 @@ fn xsa_flush() -> u64 {
 }
 
 // A popped ref back to admission (finalized or dropped).
+@insns(37)
 fn xsa_give(r: u64) -> u64 {
     if r >= XSA_N || xsa_st[r] != XSA_OUT {
         return 0;
@@ -122,6 +124,7 @@ fn xsa_pump() -> u64 {
 
 // Before each selection (xe_src_v0_feed): what admission's last step
 // queued is there already; the refs waiting.
+@insns(15)
 @total fn xsa_feed() -> u64 {
     return wsub(xsa_qt, xsa_qh);
 }
@@ -142,6 +145,7 @@ fn xsa_pump() -> u64 {
     return n;
 }
 
+@insns(33)
 fn xsa_requeue(r: u64) -> u64 {
     if r >= XSA_N || xsa_st[r] != XSA_OUT || wsub(xsa_qt, xsa_qh) >= XSA_N {
         return 0;
@@ -158,6 +162,7 @@ fn xsa_drop(r: u64) -> u64 {
 }
 
 // A general record xin_mfeed took from the mempool at ring position q.
+@insns(21)
 @total fn xsa_note(r: u64, q: u64) -> u64 {
     if r < XSA_N {
         xsa_mp[r] = wadd(q, 1);
@@ -194,6 +199,7 @@ fn xsa_retry(r: u64) -> u64 {
     return xsa_push(r);
 }
 
+@insns(26 + 82 * n)
 @span(refs, n * 4) fn xsa_fin(refs: u64, n: u64) -> u64 {
     let i = 0;
     let k = 0;
@@ -205,6 +211,7 @@ fn xsa_retry(r: u64) -> u64 {
 }
 
 // Refs on the queue, and those still on the ready ring.
+@insns(80)
 @total fn xsa_ready() -> u64 {
     let q = xin_rqid();
     return wadd(wsub(xsa_qt, xsa_qh), wsub(xq_stat(q, 6), xq_stat(q, 7)));
@@ -212,6 +219,7 @@ fn xsa_retry(r: u64) -> u64 {
 
 // Refs not back with admission: every ref it published, less those sent
 // back on the fin ring.
+@insns(49)
 @total fn xsa_live() -> u64 {
     return wsub(xq_stat(xin_rqid(), 6), xsa_n_out);
 }
