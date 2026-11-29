@@ -2,7 +2,8 @@
 # against measured counts (scripts/bench-box/model-check.sh, class-mix.sh).
 # Input: objdump -D lines ("  addr:<tab>bytes<tab>instruction").
 # -v md=      the machine description (src-tl/tl0c/target_zen4.tl): its
-#             TZ_K_* classes and TZ_C_* issue costs (hundredths of a cycle)
+#             TZ_C_* issue costs (hundredths of a cycle); the TZ_K_* classes
+#             from -v kd= (default src-tl/x86dec.tl beside md's tl0c/)
 # -v syms=    tlc build0 syms (address name, sorted)
 # -v insns=   tlc build0 insns ("fn <name> line L ins N cyc C ..."), optional
 # -v ips=     optional "ip event count" lines (perf samples x period): with
@@ -46,6 +47,12 @@ BEGIN {
   while ((getline l < md) > 0) {
     if (l ~ /^const TZ_K_[A-Z0-9]+ = [0-9]+;/) { split(l, x, /[ ;=]+/); k = x[2]; sub(/^TZ_K_/, "", k); K[k] = x[3] + 0; KN[x[3] + 0] = k }
     if (l ~ /^const TZ_C_[A-Z0-9]+ = [0-9]+;/) { split(l, x, /[ ;=]+/); k = x[2]; sub(/^TZ_C_/, "", k); C[k] = x[3] + 0 }
+  }
+  # the TZ_K_* classes live in the decoder, src-tl/x86dec.tl, beside
+  # tl0c/ (kd= overrides; a tree from before the move has them in md)
+  if (kd == "") { kd = md; sub(/tl0c\/target_zen4\.tl$/, "x86dec.tl", kd) }
+  if (kd != md) while ((getline l < kd) > 0) {
+    if (l ~ /^const TZ_K_[A-Z0-9]+ = [0-9]+;/) { split(l, x, /[ ;=]+/); k = x[2]; sub(/^TZ_K_/, "", k); K[k] = x[3] + 0; KN[x[3] + 0] = k }
   }
   for (k in K) COST[K[k]] = C[k] / 100
   while ((getline l < syms) > 0) { split(l, x, " "); NS++; SA[NS] = hex(x[1]); SN[NS] = (x[2] == "" ? "?" x[1] : x[2]) }

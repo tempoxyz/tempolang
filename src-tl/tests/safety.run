@@ -793,3 +793,8 @@ build0 insns < tests/safety/ok_insns_rec.tl => tests/safety/ok_insns_rec.insns
 !1 check0 < tests/safety/reject_insns_rec_fan.tl => tests/safety/reject_insns_rec_fan.report
 !1 build0 < tests/safety/reject_insns_rec_norec.tl => tests/safety/reject_insns_rec_norec.out
 !1 check0 < tests/safety/reject_insns_rec_norec.tl => tests/safety/reject_insns_rec_norec.report
+# @jit(N, "reason"): calls through a pointer in the function's code count
+# N each (checked at setup by the program, crypto/jit_bound.tl), reported as
+# jit_verified
+build0 < tests/safety/ok_insns_jit.tl
+check0 < tests/safety/ok_insns_jit.tl => tests/safety/ok_insns_jit.report
