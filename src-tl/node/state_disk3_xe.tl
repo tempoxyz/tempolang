@@ -104,7 +104,7 @@ var d3e_cput: [u64; 524288];       // the stager: codes it put (by the code cach
 var d3e_sdel: [u64; 4096];         // the stager: kids a range destroyed
 var d3e_sdn: u64;
 var d3e_s2: [u8; 136];             // the stager: v2_account's record
-var d3e_canary: u64;               // TL_D3E_CAN: 1 the stager stages a slot from the next kid's key; 2 xc_undo leaves r3's streamed mark at its range
+var d3e_canary: u64;               // TL_D3E_CAN: 1 the stager stages a slot from the next kid's key; 2 xc_undo leaves r3's streamed mark at its range; 3 a forked reader trusts an xe-owned entry
 var d3e_k_can: [u8; 16] = "TL_D3E_CAN=";
 // counters
 var d3e_n_fill: u64;
@@ -466,6 +466,24 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
     if v3t_isown() == 0 {
         if v3t_rdheld() == 0 {
             return d3_nord();
+        }
+        if d3e_canary == 3 {
+            // canary 3: a forked reader trusts a resident entry's value,
+            // xe-owned or not (an xe-owned entry is stale)
+            if acct == 1 {
+                let e3 = v3t_afind(xk_addr(kid));
+                if e3 != 0 {
+                    let b3 = bufaddr(d3e_b);
+                    v3t_aget(e3, b3);
+                    rlp_copy_from(q, D3E_FE, 0, b3, 112, 0, 112);
+                    return 0;
+                }
+            } else {
+                let s3 = v3t_sfind(xk_addr(kid), xk_slot(kid));
+                if s3 != 0 {
+                    return v3t_sget(s3, mpt_sl(q, D3E_FE, 0, 32));
+                }
+            }
         }
         if acct == 1 {
             return d3r_cacct(xk_addr(kid), mpt_sl(q, D3E_FE, 0, 128));

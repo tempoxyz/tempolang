@@ -166,6 +166,46 @@ fn dz_redo(x: u64) -> u64 {
     return d3_read(dz_xk(kid), o, 128);
 }
 
+// A forked reader over a reserved v2 reader slot (d3_xe_reserve,
+// d3_xe_reader) reads every key through d3_read while this process waits:
+// the keys that differ from the committed state, or u64 max when no slot
+// or fork was to be had.
+fn dz_rdfork() -> u64 {
+    let slot = d3_xe_reserve();
+    if slot == 0 {
+        return 18446744073709551615;
+    }
+    let pid = r3s_fork();
+    if pid == 0 {
+        d3_xe_reader(slot);
+        let bad = dx_rdkeys();
+        if bad > 100 {
+            bad = 100;
+        }
+        exit(bad);
+        return 0;
+    }
+    if pid > 18446744073709547520 {
+        v2e_release(slot);
+        return 18446744073709551615;
+    }
+    let st = dz_wait(pid);
+    v2e_release(slot);
+    if (st & 127) != 0 {
+        return 200;
+    }
+    return (st >> 8) & 255;
+}
+
+var dz_wst: [u8; 16];
+
+@trusted("wait4(2) of the child pid with its status into the 16-byte dz_wst, again while it returns -EINTR") fn dz_wait(pid: u64) -> u64 {
+    pf_zero(bufaddr(dz_wst), 16);
+    while syscall6(61, pid, bufaddr(dz_wst), 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+    }
+    return load64(bufaddr(dz_wst)) & 4294967295;
+}
+
 // The stager's store root once it took every block: 0.
 @span(out, 32) fn dz_store_root(out: u64) -> u64 {
     d3_store_root(out);

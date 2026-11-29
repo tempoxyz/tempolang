@@ -133,6 +133,11 @@ fn dz_redo(x: u64) -> u64 {
     return 0;
 }
 
+// No forked reader in full mode.
+fn dz_rdfork() -> u64 {
+    return 18446744073709551615;
+}
+
 // The store's own root: none here (1).
 @span(out, 32) fn dz_store_root(out: u64) -> u64 {
     return 1;

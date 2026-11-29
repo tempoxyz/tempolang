@@ -74,6 +74,7 @@ var dx_bw: [u8; 5898240];        // DX_MB * DX_WB: each block's writes
 var dx_cur: u64;                 // the position r3 follows (DX_NONE: the head)
 var dx_head_root: [u8; 32];
 var dx_head_dig: [u8; 32];
+var dx_ncommit: u64;             // the newest committed block's number
 var dx_held: [u64; 520];         // xe mode: 1 the key is loaded (xe-owned)
 var dx_lastw: [u64; 520];        // the number of the last committed block that wrote it
 var dx_mk: [u64; 40];
@@ -681,6 +682,7 @@ fn dx_load(kid: u64) -> u64 {
     let o = bufaddr(dx_fo);
     dz_fill(kid, o);
     dx_held[kid] = 1;
+    dx_fill_at[kid] = dx_num_last();
     dx_refills = wadd(dx_refills, 1);
     if dx_same(kid, o, 0) == 0 {
         dx_bad(70, kid);
@@ -937,13 +939,67 @@ fn dx_commit(y: u64) -> u64 {
         dx_cur = DX_NONE;
     }
     dx_commits = wadd(dx_commits, 1);
+    dx_ncommit = dx_num[c];
     dx_line('C', bufaddr(dx_head_root));
     // xe mode: the stager's store at the head (it took every block)
     let r = bufaddr(dx_rr);
     if dz_store_root(r) == 0 && dx_eq32(r, bufaddr(dx_head_root)) == 0 {
         dx_bad(87, 0);
     }
+    // xe mode, every 4th commit: a forked reader reads every key at the
+    // committed head (xe-owned entries as misses) while this process waits
+    if (dx_commits & 3) == 0 {
+        dx_rdcheck();
+    }
     return 0;
+}
+
+var dx_rdn: u64;                 // forked-reader checks run
+var dx_rdheld: u64;              // keys xe held (marked entries) at those checks
+var dx_rdstale: u64;             // of those, written since xe loaded them (stale entries)
+var dx_fill_at: [u64; 520];      // the commit count when xe loaded the key
+
+// In the forked reader: every key through the reader path, each the
+// committed state's (state 0 of this process's copy): the keys that differ.
+fn dx_rdkeys() -> u64 {
+    let bad = 0;
+    let o = bufaddr(dx_fo);
+    let k = 0;
+    while k < DX_NK fuel 520 {
+        dz_read(k, o);
+        if dx_same(k, o, 0) == 0 {
+            bad = wadd(bad, 1);
+        }
+        k = k + 1;
+    }
+    return bad;
+}
+
+fn dx_rdcheck() -> u64 {
+    let k = 0;
+    while k < DX_NK fuel 520 {
+        if dx_held[k] == 1 {
+            dx_rdheld = wadd(dx_rdheld, 1);
+            if dx_lastw[k] != 0 && dx_lastw[k] >= dx_fill_at[k] {
+                dx_rdstale = wadd(dx_rdstale, 1);
+            }
+        }
+        k = k + 1;
+    }
+    let bad = dz_rdfork();
+    if bad == 18446744073709551615 {
+        return 0;
+    }
+    dx_rdn = wadd(dx_rdn, 1);
+    if bad != 0 {
+        dx_bad(73, bad);
+    }
+    return 0;
+}
+
+// The newest committed block's number (0 before any commit).
+fn dx_num_last() -> u64 {
+    return dx_ncommit;
 }
 
 // 1 when a pending block writes key kid.
@@ -1199,6 +1255,20 @@ fn main() -> u64 {
         }
     }
     dx_rebuilds = dz_rebuilds();
+    // xe mode: the forked reader's checks, the keys xe held at them and the
+    // stale entries among those (written since xe loaded them)
+    if dz_mode() == 1 {
+        put('X');
+        put('R');
+        put(' ');
+        put_num(dx_rdn);
+        put(' ');
+        put_num(dx_rdheld);
+        put(' ');
+        put_num(dx_rdstale);
+        put(10);
+        flush();
+    }
     dx_saynum(0, steps);
     dx_saynum(1, dx_blocks);
     dx_saynum(2, dx_commits);

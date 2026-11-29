@@ -15,7 +15,11 @@
 # around xe-owned entries), and the run covering switches, rebuilds of
 # undone destroys, hand-backs, refills and reads. Canaries (TL_D3E_CAN): 1
 # the stager stages a slot under another key's hashed keys, 2 xc_undo
-# leaves r3's streamed mark at its range's start: each caught.
+# leaves r3's streamed mark at its range's start, 3 a forked reader trusts
+# an xe-owned (stale) entry: each caught. Every 4th commit a forked reader
+# (d3_xe_reserve, d3_xe_reader) reads every key through d3_read while the
+# owner waits, each value the committed state's; the runs must meet stale
+# xe-owned entries there ("XR checks held stale").
 # Usage: bash tests/node/state_disk3/xe.sh [seeds (default 4)] [steps (default 300)]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -53,7 +57,7 @@ cmp_runs() { # tag full.out disk.out
   fi
 }
 last() { tail -1 "$1" | tr ' ' '\n' | sed -n "s/^$2=//p"; }
-T_SW=0; T_RB=0; T_REL=0; T_REF=0; T_RD=0
+T_SW=0; T_RB=0; T_REL=0; T_REF=0; T_RD=0; T_XR=0; T_XS=0
 for s in $(seq 1 "$SEEDS"); do
   "$W/xf" "$STEPS" "$s" "$W/d1.bin" < "$W/g.lines" > "$W/f.out" || bad "seed $s: full run exit $?"
   [ "$(sed -n 's/^G //p' "$W/f.out" | awk '{print $2}')" = "$ROOT2" ] || bad "seed $s: full mode's start root is not the import's"
@@ -68,13 +72,14 @@ for s in $(seq 1 "$SEEDS"); do
     if [ "$R" = 4 ]; then
       T_SW=$((T_SW + $(last "$W/d.out" switches))); T_RB=$((T_RB + $(last "$W/d.out" rebuilds)))
       T_REL=$((T_REL + $(last "$W/d.out" releases))); T_REF=$((T_REF + $(last "$W/d.out" refills))); T_RD=$((T_RD + $(last "$W/d.out" reads)))
+      T_XR=$((T_XR + $(awk '$1 == "XR" { print $2 }' "$W/d.out"))); T_XS=$((T_XS + $(awk '$1 == "XR" { print $4 }' "$W/d.out")))
     fi
   done
 done
-if [ "$T_SW" -gt 0 ] && [ "$T_RB" -gt 0 ] && [ "$T_REL" -gt 0 ] && [ "$T_REF" -gt 0 ] && [ "$T_RD" -gt 0 ]; then
-  ok "coverage: switches $T_SW, rebuilds $T_RB, hand-backs $T_REL, refills $T_REF, reads $T_RD"
+if [ "$T_SW" -gt 0 ] && [ "$T_RB" -gt 0 ] && [ "$T_REL" -gt 0 ] && [ "$T_REF" -gt 0 ] && [ "$T_RD" -gt 0 ] && [ "$T_XR" -gt 0 ] && [ "$T_XS" -gt 0 ]; then
+  ok "coverage: switches $T_SW, rebuilds $T_RB, hand-backs $T_REL, refills $T_REF, reads $T_RD, forked-reader checks $T_XR over $T_XS stale xe-owned entries"
 else
-  bad "coverage: switches $T_SW, rebuilds $T_RB, hand-backs $T_REL, refills $T_REF, reads $T_RD (each must be > 0)"
+  bad "coverage: switches $T_SW, rebuilds $T_RB, hand-backs $T_REL, refills $T_REF, reads $T_RD, forked-reader checks $T_XR, stale entries $T_XS (each must be > 0)"
 fi
 
 # a 1 MiB record budget: eviction runs around the xe-owned entries
@@ -83,7 +88,7 @@ rc=0; x3run "$W/d.out" 1 TL_V3_RT_MIB=1 || rc=$?
 if [ "$rc" = 0 ]; then cmp_runs "1 MiB budget seed 1" "$W/f.out" "$W/d.out"; else bad "1 MiB budget: exit $rc"; fi
 
 # canaries: each must change a root, fail a driver check or stop the run
-for c in 1 2; do
+for c in 1 2 3; do
   caught=0
   for s in $(seq 1 "$SEEDS"); do
     "$W/xf" "$STEPS" "$s" "$W/d1.bin" < "$W/g.lines" > "$W/f.out"
