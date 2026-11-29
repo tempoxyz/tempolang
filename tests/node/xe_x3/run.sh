@@ -41,15 +41,24 @@
 #   noacct txg with its senders and recipients holding only TIP-20 storage
 #          (no account record: TL_NB_NOACCT=1, as txgen's bloat-dump holders)
 #   evt, evf, evm  tests/node/xe_m1's rings that have come round
-#          (drivers/node_build.tl TL_NB_RING: the cache fills a wrapped ring
-#          of 3,000,000 slots; evictions, the pointer's wrap, hashes in two
-#          slots; evf with a live slot the kernel refuses, evm the mix)
-# On every input the selection's estimate must not learn the ring fill
-# (x3_rfill_us, xpp_xs_max on the RESULT line; checked where the fill is
-# over 1 ms a transaction of its block: evt, evf).
+#          (drivers/node_build.tl TL_NB_RING: a wrapped ring of 3,000,000
+#          slots, the cache filling the slots each block reaches;
+#          evictions, the pointer's wrap, hashes in two slots; evf with a
+#          live slot the kernel refuses, evm the mix)
+#   rpl    evt with NB_DECOY=3 and replays (bench.sh REPLAY "40 900":
+#          every 40th transaction again 900 lines, some 6 blocks, later
+#          with its v byte rewritten: the same replay hash): each replay is
+#          invalid on both paths; after a drop its hash is in the node's
+#          seen table and not the cache's, so x3_ring_need must read it
+#          and refuse it (x3_why 56 > 0)
+# On every input the ring and seen fills read at most what the blocks'
+# candidates can reach (x3_rfill_n <= 3 a transaction the kernel ran or
+# refused, or that was not hot: x3_hot plus x3_why's counts, plus 2 a ring
+# slot the general segment wrote): no fill of the whole ring.
 # Canaries, each must change the mix chain in both orders: TL_XE3_CANARY=1
 # (the general segment's refresh skipped) and TL_XE_CANARY=1 (one balance
-# the kernel writes one higher).
+# the kernel writes one higher); and rpl's in both orders: TL_XE3_CANARY=2
+# (the candidates' seen entries not read: a replay runs hot).
 # usage: tests/node/xe_x3/run.sh <tlc>   (from the repository root; tlc a
 #        stdin build0 like seed/tlc, used as TL0C when TL0C is unset)
 # env: W (a work dir to keep; default temporary), X3_ONLY (the inputs to run,
@@ -63,8 +72,8 @@ fail=0
 f() { echo "xe_x3: $*"; fail=1; }
 kv() { echo "$2" | tr ' ' '\n' | sed -n "s/^$1=//p" | head -1; }
 gzip -dc tests/node/val_full/genesis.json.gz | jq '.config.t14Time = 0 | .config.t15Time = 0' > "$W/genesis-t15.json"
-for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm}; do
-  acc=800; per=2; txg=1; mix=1; zmix=; decoy=0; gl=4000000000; ring=0; live=0; noacct=0; accts=; bms=500; feed=0
+for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm rpl}; do
+  acc=800; per=2; txg=1; mix=1; zmix=; decoy=0; gl=4000000000; ring=0; live=0; noacct=0; accts=; bms=500; feed=0; rpl=
   gen=tests/node/val_full/genesis.json.gz; check=1
   case $inp in
     txg) ;;
@@ -79,34 +88,35 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm};
     evt) acc=2000; per=4; ring=7000; bms=2000; feed=1500 ;;
     evf) acc=2000; per=4; ring=7000; live=1001; bms=2000; feed=1500 ;;
     evm) acc=2000; per=4; txg=0; mix="1 1 1 1 4 1"; ring=4000; bms=2000; feed=1500 ;;
+    rpl) acc=2000; per=4; ring=7000; bms=2000; feed=1500; decoy=3; rpl="40 900" ;;
     *) f "unknown input $inp"; continue ;;
   esac
   export NB_MAXTX=150 NB_DECOY=$decoy TL_NB_RING=$ring TL_NB_RING_LIVE=$live TL_NB_NOACCT=$noacct
   if [ -n "$accts" ]; then export TL_XE_ACCTS=$accts; else unset TL_XE_ACCTS; fi
-  out=$(W=$W ACCOUNTS=$acc PER=$per TXG=$txg MIX="$mix" ZMIX="$zmix" GAS_LIMIT=$gl BMS=$bms FEED=$feed RCW=0 SIGNERS=4 VALID=25 \
+  out=$(W=$W REPLAY="$rpl" ACCOUNTS=$acc PER=$per TXG=$txg MIX="$mix" ZMIX="$zmix" GAS_LIMIT=$gl BMS=$bms FEED=$feed RCW=0 SIGNERS=4 VALID=25 \
     GENESIS=$gen XE_PIPE=1 XE=3 CHECK=$check TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { f "$inp: bench failed: $(echo "$out" | tail -3)"; continue; }
   r=$(echo "$out" | grep '^RESULT blocks=' | head -1)
   if [ $check = 1 ]; then echo "$out" | grep -q '^RESULT check all_ok=1' || f "$inp: the validator did not import the TL_XE=3 chain: $(echo "$out" | grep '^RESULT check')"; fi
   echo "xe_x3: $inp: $(echo "$out" | grep '^RESULT check') x3_hot=$(kv x3_hot "$r") x3_gen=$(kv x3_gen "$r") x3_fill=$(kv x3_fill "$r") x3_inv=$(kv x3_inv "$r") x3_ring=$(kv x3_ring "$r") x3_drop=$(kv x3_drop "$r") x3_cut=$(kv x3_cut "$r") x3_rev=$(kv x3_rev "$r") ns/tx: fill=$(kv x3_fill_ns "$r") kernel=$(kv x3_k_ns "$r") emit=$(kv x3_emit_ns "$r") general=$(kv x3_gen_ns "$r") x3_why=$(kv x3_why "$r")"
   [ "$(kv all_built "$r")" = 1 ] && [ "$(kv left "$r")" = 0 ] || f "$inp: not every block built: $r"
   ht=$(kv x3_hot "$r"); [ -n "$ht" ] && [ "$ht" -gt 0 ] || f "$inp: the kernel ran no transaction"
-  # the selection does not learn a ring fill (xe_pipe.tl xg_propose less
-  # xe_x3.tl x3_once_us): where the fills' us over a block of NB_MAXTX
-  # exceed 1 ms a transaction (evt and evf fill a wrapped ring), every
-  # sample learned (xpp_xs_max, ns a transaction) is below that, which the
-  # fill's own block would not be if it were learned
-  rf=$(kv x3_rfill_us "$r"); xm=$(kv xpp_xs_max "$r")
-  if [ -z "$rf" ] || [ -z "$xm" ]; then f "$inp: no x3_rfill_us or xpp_xs_max: $r"; else
-    rft=$((rf * 1000 / NB_MAXTX))
-    echo "xe_x3: $inp: x3_rfill_us=$rf x3_once_us=$(kv x3_once_us "$r") xpp_xns=$(kv xpp_xns "$r") xpp_xs_max=$xm (ring fill $rft ns a transaction of its block)"
-    if [ "$rft" -gt 1000000 ]; then [ "$xm" -lt "$rft" ] || f "$inp: the selection learned the ring fill: xpp_xs_max=$xm ns, the fill $rft ns a transaction"; fi
-    case $inp in evt|evf) [ "$rft" -gt 1000000 ] || f "$inp: the wrapped ring's fill took $rf us, too little to check the estimate" ;; esac
+  # the ring and seen fills read only what the blocks reach (x3_ring_need:
+  # per candidate its ring slot, that slot's hash's seen entry and its own;
+  # x3_ring_sync: per general ring slot the slot and its hash's entry)
+  rf=$(kv x3_rfill_us "$r"); rn=$(kv x3_rfill_n "$r")
+  if [ -z "$rf" ] || [ -z "$rn" ]; then f "$inp: no x3_rfill_us or x3_rfill_n: $r"; else
+    nw=$(kv x3_why "$r" | tr ',' '\n' | awk -F: '{ n += $2 } END { print n + 0 }')
+    lim=$(( 3 * ($(kv x3_hot "$r") + nw) + 2 * $(kv x3_ring "$r") ))
+    echo "xe_x3: $inp: x3_rfill_us=$rf x3_rfill_n=$rn (at most $lim) x3_once_us=$(kv x3_once_us "$r") xpp_xns=$(kv xpp_xns "$r") xpp_xs_max=$(kv xpp_xs_max "$r")"
+    [ "$rn" -le "$lim" ] || f "$inp: the ring and seen fills read $rn values, more than the blocks reach ($lim)"
   fi
   case $inp in
     txg|memo|t15|noacct) [ "$(kv x3_gen "$r")" = 0 ] || f "$inp: x3_gen=$(kv x3_gen "$r"), every transaction should be hot" ;;
     mix|t15mix|cap) v=$(kv x3_inv "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_inv=$v (want > 0)" ;;
     decoy) v=$(kv x3_drop "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_drop=$v (want > 0)" ;;
     cut) v=$(kv x3_cut "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_cut=$v (want > 0)" ;;
+    rpl) v=$(kv x3_why "$r" | tr ',' '\n' | sed -n 's/^56://p'); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: no replay refused (x3_why=$(kv x3_why "$r"))"
+         v=$(kv x3_drop "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_drop=$v (want > 0)" ;;
   esac
   nb=$(ls -td "$W"/bin-*/ | head -1)nb-xe-xepipe
   in=$(echo "$out" | sed -n 's/^bench: input //p' | tail -1)
@@ -125,11 +135,13 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm};
     [ "$(kv x3_hot "$r")" -gt "$(kv x3_hot "$ra")" ] || f "$inp: hot first ran $(kv x3_hot "$r") hot, arrival order $(kv x3_hot "$ra")"
     v=$(kv x3_ring "$ra"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: arrival order x3_ring=$v (want > 0)"
   fi
-  if [ "$inp" = mix ]; then
-    for c in TL_XE3_CANARY TL_XE_CANARY; do
-      env TL_XE=3 TL_XE3_ARRIVAL=1 $c=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.c" || :
+  cans=
+  case $inp in mix) cans="TL_XE3_CANARY=1 TL_XE_CANARY=1" ;; rpl) cans="TL_XE3_CANARY=2" ;; esac
+  if [ -n "$cans" ]; then
+    for c in $cans; do
+      env TL_XE=3 TL_XE3_ARRIVAL=1 $c "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.c" || :
       if cmp -s "$W/$inp.a" "$W/$inp.c"; then f "$inp: the canary $c did not change the arrival-order chain"; else echo "xe_x3: $inp: arrival order: canary $c caught"; fi
-      env TL_XE=3 $c=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.c" || :
+      env TL_XE=3 $c "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.c" || :
       if cmp -s "$W/$inp.p" "$W/$inp.c"; then f "$inp: the canary $c did not change the chain"; else echo "xe_x3: $inp: canary $c caught"; fi
     done
   fi

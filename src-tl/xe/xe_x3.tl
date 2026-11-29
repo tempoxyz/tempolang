@@ -36,9 +36,10 @@
 //              segment's gas. Roots, receipts root and the seal stay the
 //              node's.
 //   x3_after   once the execution is final: the cache follows what the
-//              general segment and the block's end wrote: the ring and seen
-//              table catch up with the node's ring from the kernel's pointer
-//              to the node's (x3_ring_sync), and each cached cell whose
+//              general segment and the block's end wrote: the ring slots the
+//              general segment wrote, from the kernel's pointer to the
+//              node's, are read again with their hashes' seen values
+//              (x3_ring_sync), and each cached cell whose
 //              record the open block's journal shows written after the hot
 //              segment's writes is refreshed in place from that record (a
 //              balance slot of a token xe knows, a receive policy, a
@@ -50,15 +51,20 @@
 // column, flags, ring, seen, misc) stay valid across blocks as a cache of
 // the node state. An account's facts (its flags byte) and its balance per
 // token are filled on first touch and tagged with the fill epoch x3_ep (its
-// cache record, x3_ar). The ring and seen table are filled once from the
-// node state (the NonceManager ring from its pointer, oldest first, and
-// each hash's seen value) and then kept by the kernel and x3_ring_sync. The
-// fee manager's balances, collected fees and the tokens' configs are read
-// again every block (xe_nb.tl xe_tcfg, xe_fee, keyed by xe_run). A proposal
-// whose parent is not the block the cache reflects (a decoy, a rewind, a
-// failed or never-sealed proposal) drops the cache first (x3_drop: a new
-// epoch, the ring and seen table emptied and filled again): correctness
-// first; x3_drop counts them.
+// cache record, x3_ar). The ring and seen table are filled on demand, each
+// block before its kernel runs (x3_ring_need): the ring slots the block's
+// candidates can write (tagged with x3_ep when filled: x3_rsl), the seen
+// value of each hash those slots hold and of each candidate's replay hash
+// that the table has no cell for; then kept by the kernel and x3_ring_sync.
+// A missing seen cell says nothing about the node's entry: only the hashes
+// x3_ring_need read this block may be looked up without one (the argument:
+// docs/engine/xe_x3.md "The ring and the seen table"). The fee manager's
+// balances, collected fees and the tokens' configs are read again every
+// block (xe_nb.tl xe_tcfg, xe_fee, keyed by xe_run). A proposal whose
+// parent is not the block the cache reflects (a decoy, a rewind, a failed
+// or never-sealed proposal) drops the cache first (x3_drop: a new epoch,
+// every account and ring slot stale, the seen table emptied, nothing
+// read): correctness first; x3_drop counts them.
 //
 // xe_ser_block is not used: it runs a whole block on xe_par.tl's own state
 // and does not stop at a transaction it refuses; this loop is xe_batch's
@@ -66,12 +72,17 @@
 //
 // Cold reads: on a backend that batches (xe_nst.tl xn_pf_on, disk3's), the
 // fills' keys are queued and issued together before they are read
-// (x3_pf_block for the candidates' accounts, x3_ring_sync a step of the ring
-// at a time). The ring fill and a cold cache's fills are one-time costs the
-// selection does not learn (x3_once_us).
+// (x3_pf_block for the candidates' accounts, x3_ring_need the block's ring
+// slots and seen entries in two rounds, x3_ring_sync a step of the general
+// segment's slots at a time). A cold cache's account fills past
+// X3_FILL_SS a candidate are a one-time cost the selection does not learn
+// (x3_once_us); the ring and seen fills are the block's own work.
 //
 // TL_XE3_CANARY=1 skips the general segment's refresh (x3_after), so a
-// mixed load's chain must differ (tests/node/xe_x3/run.sh).
+// mixed load's chain must differ; TL_XE3_CANARY=2 skips reading the
+// candidates' seen entries (x3_ring_need), so a replay of a transaction the
+// cache never saw runs hot and the chain must differ
+// (tests/node/xe_x3/run.sh).
 
 const X3_AR = 128;                 // an account's cache record
 const X3_ARB = 134217728;          // XI_MAX * X3_AR
@@ -89,7 +100,8 @@ const X3_TRK = 32;                 // the ring slot's key
 const X3_TOK = 64;                 // the evicted hash's seen key
 const X3_TEXP = 96;                // exp[pos] before
 const X3_TPOS = 104;               // the ring position
-const X3_TFL = 112;                // 1: the slot held a hash
+const X3_TFL = 112;                // 1: the slot held a hash (x3_ring_need: what it reads for the slot)
+const X3_TCF = 120;                // x3_ring_need: 1 the candidate's seen entry read (into X3_TSTR)
 const X3_TPRE = 128;               // a keccak preimage (64)
 const X3_TSTR = 192;               // the trie key of its seen entry's slot (keccak256 of the seen key)
 const X3_TRTR = 224;               // the trie key of its ring slot (when the slot was empty: a new record)
@@ -111,6 +123,9 @@ const X3_SCH = 320;                // the rest unused
 const X3_U32 = 4294967295;
 const X3_RCH = 4096;               // ring slots a step of x3_ring_sync (their keys hashed XE_KB at a time, then queued and read together)
 const X3_RCHS = 733;               // its steps for a whole ring: XE_RN / X3_RCH rounded up
+const X3_RSB = 24000000;           // XE_RN * 8: each ring slot's fill epoch (x3_rsl)
+const X3_HLB = 12000000;           // XE_RN * 4: the slots held this epoch, in the order they were (u32: x3_hold)
+const X3_HLD = 750000;             // a drop deletes the cells of at most this many held slots' hashes, else empties the table
 const X3_FILL_SS = 200;            // us a candidate: cold fills up to this are a block's own work, past it a cache filled from nothing (x3_once_us)
 
 var x3_k1: [u8; 16] = "TL_XE3_CANARY=";
@@ -154,7 +169,10 @@ var x3_rtmp: [u8; 131072];         // the selection's refs while x3_order reorde
 var x3_lwhy: [u64; 128];           // this proposal's reasons
 var x3_twhy: [u64; 128];           // the run's
 var x3_ready: u64;
-var x3_can: u64;                   // TL_XE3_CANARY
+var x3_can: u64;                   // TL_XE3_CANARY (1 or 2)
+var x3_rsm_p: u64;
+var x3_hlm_p: u64;
+var x3_hln: u64;                   // slots held this epoch (x3_hold)
 var x3_accm_p: u64;
 var x3_tsm_p: u64;
 var x3_rmm_p: u64;
@@ -169,7 +187,6 @@ var x3_ep: u64;                    // the fill epoch (1 after the first fill)
 var x3_valid: u64;                 // 1: the arenas reflect the post-state of block x3_tag
 var x3_tag: [u8; 32];
 var x3_live: u64;                  // 1: this proposal keeps the cache (x3_hot to x3_sealed)
-var x3_rhi: u64;                   // ring slots at or past it are zero in the cache (filled, caught up or the kernel's)
 var x3_ser: u64;                   // block serial (dirty marks)
 var x3_fk: u64;                    // the Tempo fork the cache's facts were read under (a change drops it)
 
@@ -202,11 +219,13 @@ var x3_l_kus: u64;
 var x3_l_eus: u64;
 var x3_l_rus: u64;                 // us: emit's receipts (in x3_l_eus)
 var x3_l_xus: u64;                 // us: the general segment (x3_done)
-var x3_l_rfus: u64;                // us: the ring fills (x3_drop) of this proposal
+var x3_l_rfus: u64;                // us: the ring and seen fills (x3_ring_need) and drops (x3_drop) of this proposal
+var x3_l_rfn: u64;                 // the node reads they made (ring slots, seen entries)
 var x3_l_once: u64;                // us: its one-time costs, which the selection does not learn (x3_once_us)
 var x3_l_pfq: u64;                 // keys queued for prefetch (xn_pf, xn_pf_acct)
 var x3_pfs: u64;                   // prefetch passes (X3_APF's serial)
 var x3_u_rf: u64;                  // the run's ring-fill us
+var x3_n_rfn: u64;                 // the run's ring-fill reads
 var x3_u_once: u64;
 var x3_n_pfq: u64;
 var x3_n_hot: u64;
@@ -214,7 +233,7 @@ var x3_n_gen: u64;
 var x3_n_fill: u64;
 var x3_n_inv: u64;
 var x3_n_drop: u64;
-var x3_n_rfill: u64;               // ring fills (the first one, then the drops')
+var x3_n_ep: u64;                  // epochs (the first one, then the drops')
 var x3_n_rev: u64;
 var x3_n_cut: u64;
 var x3_n_ring: u64;                // ring slots caught up from general transactions
@@ -251,6 +270,45 @@ var x3_u_g: u64;
     }
     if x3_rmm_p == 0 { exit(99); }
     return x3_rmm_p;
+}
+
+@span(return, X3_RSB) fn x3_rsm() -> u64 {
+    if x3_rsm_p == 0 {
+        x3_rsm_p = nd_mmap(X3_RSB);
+    }
+    if x3_rsm_p == 0 { exit(99); }
+    return x3_rsm_p;
+}
+
+// Ring slot p's fill epoch: x3_ep when the cache holds the node's hash for
+// it this epoch (x3_ring_need, x3_ring_sync, the kernel's writes); every
+// seen cell names a slot so held.
+@span(return, 8) @pre(p < XE_RN) fn x3_rsl(p: u64) -> u64 {
+    return mem_sl(x3_rsm(), X3_RSB, 8 * p, 8);
+}
+
+@span(return, X3_HLB) fn x3_hlm() -> u64 {
+    if x3_hlm_p == 0 {
+        x3_hlm_p = nd_mmap(X3_HLB);
+    }
+    if x3_hlm_p == 0 { exit(99); }
+    return x3_hlm_p;
+}
+
+// Ring slot p held from here this epoch (it holds the node's hash): its
+// epoch x3_ep, and p listed for the next drop (x3_drop), once an epoch.
+@pre(p < XE_RN) fn x3_hold(p: u64) -> u64 {
+    let sl = x3_rsl(p);
+    if load64(sl) == x3_ep {
+        return 0;
+    }
+    store64(sl, x3_ep);
+    let n = x3_hln;
+    if n < XE_RN {
+        xe_st32(mem_sl(x3_hlm(), X3_HLB, 4 * n, 4), p);
+    }
+    x3_hln = wadd(n, 1);
+    return 0;
 }
 
 @span(return, X3_DLB) fn x3_dlm() -> u64 {
@@ -348,8 +406,9 @@ fn x3_init() -> u64 {
     }
     x3_ready = 1;
     x3_can = 0;
-    if xe_getenv(bufaddr(x3_k1), 14) == 1 {
-        x3_can = 1;
+    let cv = xe_getenv(bufaddr(x3_k1), 14);
+    if cv == 1 || cv == 2 {
+        x3_can = cv;
     }
     x3_arr = 0;
     if xe_getenv(bufaddr(x3_k2), 15) == 1 {
@@ -357,7 +416,6 @@ fn x3_init() -> u64 {
     }
     x3_ep = 0;
     x3_valid = 0;
-    x3_rhi = 0;
     let s = x3_sbm();
     hd_zero(s, X3_SB);
     hd_u64_32(mem_sl(s, X3_SB, X3_SKP, 32), HD_RING_PTR);
@@ -939,10 +997,11 @@ fn x3_pf_block(n: u64) -> u64 {
 }
 
 // The cache's ring slots p0 .. p0 + cnt - 1 (mod XE_RN) set from the node's
-// ring, oldest first: the hash a slot held in the cache leaves the seen
+// ring, oldest first (the general segment's: x3_after): the hash a slot
+// held in the cache, when it held the slot this epoch, leaves the seen
 // table (the node zeroed its seen entry when it evicted it), the node's
-// hash takes the slot and, when its seen value is nonzero, a seen cell
-// naming the slot. X3_RCH slots a step: their keys (keccak256_many, XE_KB
+// hash takes the slot (held from here: x3_rsl) and, when its seen value is
+// nonzero, a seen cell naming the slot. X3_RCH slots a step: their keys (keccak256_many, XE_KB
 // at a time), the slots read, then the seen keys of the hashes they hold,
 // the seen values read; on a backend that batches (xn_pf_on) each step's
 // slot keys, then its seen keys, are queued and issued together (xn_pf,
@@ -1044,23 +1103,24 @@ fn x3_ring_sync(p0: u64, cnt: u64) -> u64 {
                 return 0;
             }
             let rs = xe_ring(ps);
-            if xe_w32z(rs) == 0 {
+            let sl = x3_rsl(ps);
+            if load64(sl) == x3_ep && xe_w32z(rs) == 0 {
                 let c = xe_seen_find(mm, rs);
                 if c != 0 && c <= XE_SCAP {
                     xe_seen_del(mm, c - 1);
                 }
             }
             hd_copy(rs, x3 + X3_TOLD, 32);
+            x3_hold(ps);
+            x3_l_rfn = wadd(x3_l_rfn, 1);
             if load64(x3 + X3_TFL) == 1 {
                 if x3_nm_u64(x3 + X3_TOK) == 0 {
                     return 0;
                 }
+                x3_l_rfn = wadd(x3_l_rfn, 1);
                 let e = bswap(load64(x3_s(X3_SV) + 24));
                 if e != 0 {
                     xe_seen_put(mm, rs, ps, e);
-                }
-                if ps >= x3_rhi {
-                    x3_rhi = ps + 1;
                 }
             }
             j3 = j3 + 1;
@@ -1086,57 +1146,59 @@ fn x3_node_ptr() -> u64 {
     return p;
 }
 
-// The cache's ring and seen table emptied (every slot below x3_rhi), then
-// filled from the node's: from its pointer, the slot it evicts next, when
-// that slot holds a hash (the ring has wrapped), else from slot 0 to the
-// pointer. 1, else 0 (the cache stays invalid).
-fn x3_ring_fill() -> u64 {
+// The seen table emptied (a drop: its cells name ring slots held in the
+// old epoch): each listed slot's hash's cell deleted (x3_hold's list: every
+// cell names a listed slot holding its hash), or with more than X3_HLD of
+// them the whole table zeroed, 1 MiB at a time.
+fn x3_seen_clear() -> u64 {
     let mm = xe_mm();
-    let p = 0;
-    let lim = x3_rhi;
-    if lim > XE_RN {
-        lim = XE_RN;
-    }
-    while p < lim fuel XE_RN {
-        let rs = xe_ring(p);
-        if xe_w32z(rs) == 0 {
-            let c = xe_seen_find(mm, rs);
-            if c != 0 && c <= XE_SCAP {
-                xe_seen_del(mm, c - 1);
+    let n = x3_hln;
+    x3_hln = 0;
+    if n <= X3_HLD {
+        let hl = x3_hlm();
+        let i = 0;
+        while i < n && i < X3_HLD fuel X3_HLD {
+            let sp = xe_ld32(mem_sl(hl, X3_HLB, 4 * i, 4));
+            if sp < XE_RN {
+                let rs = xe_ring(sp);
+                if xe_w32z(rs) == 0 {
+                    let c = xe_seen_find(mm, rs);
+                    if c != 0 && c <= XE_SCAP {
+                        xe_seen_del(mm, c - 1);
+                    }
+                }
             }
-            hd_zero(rs, 32);
+            i = i + 1;
         }
-        p = p + 1;
-    }
-    x3_rhi = 0;
-    let np = x3_node_ptr();
-    if np >= XE_RN {
         return 0;
     }
-    if x3_ring_sync(np, 1) == 0 {
-        return 0;
+    let o = 0;
+    while o < 67108864 fuel 64 {
+        hd_zero(mem_sl(mm, XE_BYTES, XE_SEEN + o, 1048576), 1048576);
+        o = o + 1048576;
     }
-    let ok = 0;
-    if xe_w32z(xe_ring(np)) == 0 {
-        // wrapped: every slot, oldest (np) first
-        ok = x3_ring_sync(np, XE_RN);
-    } else {
-        ok = x3_ring_sync(0, np);
-    }
-    store64(xe_misc() + XM_PTR, np);
-    return ok;
+    return 0;
 }
 
-// The cache dropped and filled again: a new epoch (every account's cells
-// stale), the ring and seen table from the node. 1, else 0.
+// The cache dropped: a new epoch (every account's cells and every ring
+// slot stale: x3_ar, x3_rsl), the seen table emptied, the kernel's ring
+// pointer the node's. Nothing else is read: each block fills the ring
+// slots and seen entries it can reach before its kernel runs
+// (x3_ring_need). 1, else 0 (the node's pointer did not read).
 fn x3_drop() -> u64 {
     let t0 = imp_now_us();
+    x3_seen_clear();                 // (by the old epoch's list of held slots)
     x3_ep = wadd(x3_ep, 1);
-    x3_n_rfill = wadd(x3_n_rfill, 1);
-    if x3_n_rfill > 1 {
+    x3_n_ep = wadd(x3_n_ep, 1);
+    if x3_n_ep > 1 {
         x3_n_drop = wadd(x3_n_drop, 1);
     }
-    let ok = x3_ring_fill();
+    let ok = 0;
+    let np = x3_node_ptr();
+    if np < XE_RN {
+        store64(xe_misc() + XM_PTR, np);
+        ok = 1;
+    }
     let t1 = imp_now_us();
     if t1 > t0 {
         x3_l_rfus = wadd(x3_l_rfus, t1 - t0);
@@ -1145,10 +1207,245 @@ fn x3_drop() -> u64 {
     return ok;
 }
 
+// Before the kernel runs over the block's nc candidates (x3_cand, in the
+// order it runs them), the ring and seen cells it can read, filled from the
+// node state (docs/engine/xe_x3.md "The ring and the seen table"):
+//   the ring slots it can write, nc from the kernel's pointer (mod XE_RN):
+//     each one the cache does not hold this epoch (x3_rsl) read (its hash,
+//     the one a transaction there evicts) and held from here;
+//   each hash those slots hold that the seen table has no cell for: its
+//     seen value (a cell naming the slot when nonzero);
+//   each candidate's replay hash that the table has no cell for: its seen
+//     value (XR_SEEN is its key: no hash). A candidate whose value is
+//     still live (above the block time) is a replay of a transaction the
+//     cache never saw; it is refused here (x3_rsn: the kernel's
+//     XE_INV_REPLAY), and with TL_XE3_ARRIVAL=1 the candidates after it
+//     go to the general segment too (X3_W_AFTER). A value at or below the
+//     block time reads as no cell does: the kernel's own insert sets it.
+// On a backend that batches (xn_pf_on) the keys are queued and issued
+// together in two rounds: the slots not held, the seen entries of the held
+// slots' hashes and the candidates' entries; then the seen entries of the
+// hashes the slots read held. TL_XE3_CANARY=2 skips the candidates'
+// entries (a test: the chain must then differ). The candidates kept
+// (x3_cand compacted), or XE_U64 when a value did not read or fit.
+fn x3_ring_need(nc: u64) -> u64 {
+    if nc > PR_MAXTX {
+        return XE_U64;
+    }
+    let mm = xe_mm();
+    let nm = xe_fixa_nm();
+    let pf = xn_pf_on();
+    let p0 = load64(xe_misc() + XM_PTR);
+    if p0 >= XE_RN {
+        return XE_U64;
+    }
+    // round 1's keys: X3_TFL 1 the slot (not held), 2 its hash's seen
+    // entry (held, the hash has no cell), 0 nothing
+    let q = 0;
+    let kb = 0;
+    let p = p0;
+    let j = 0;
+    while j < nc && j < PR_MAXTX fuel PR_MAXTX {
+        let x = x3_tsp(j);
+        store64(x + X3_TPOS, p);
+        let fl = 0;
+        let rs = xe_ring(p);
+        if load64(x3_rsl(p)) != x3_ep {
+            fl = 1;
+            hd_u64_32(x + X3_TPRE, p);
+            hd_u64_32(x + X3_TPRE + 32, HD_RING);
+        } else if xe_w32z(rs) == 0 && xe_seen_find(mm, rs) == 0 {
+            fl = 2;
+            hd_copy(x + X3_TPRE, rs, 32);
+            hd_u64_32(x + X3_TPRE + 32, HD_SEEN);
+        }
+        store64(x + X3_TFL, fl);
+        if fl != 0 && kb < XE_KB {
+            if fl == 1 {
+                xe_kput(kb, x + X3_TPRE, 64, x + X3_TRK);
+            } else {
+                xe_kput(kb, x + X3_TPRE, 64, x + X3_TOK);
+            }
+            kb = kb + 1;
+        }
+        if kb >= XE_KB {
+            xe_kmany(XE_KB);
+            kb = 0;
+        }
+        p = wadd(p, 1);
+        if p >= XE_RN {
+            p = 0;
+        }
+        j = j + 1;
+    }
+    if kb <= XE_KB {
+        xe_kmany(kb);
+    }
+    let jq = 0;
+    while jq < nc && jq < PR_MAXTX fuel PR_MAXTX {
+        let xq = x3_tsp(jq);
+        let fq = load64(xq + X3_TFL);
+        if fq == 1 {
+            q = wadd(q, 1);
+            if pf == 1 {
+                xn_pf(nm, xq + X3_TRK);
+            }
+        } else if fq == 2 {
+            q = wadd(q, 1);
+            if pf == 1 {
+                xn_pf(nm, xq + X3_TOK);
+            }
+        }
+        store64(xq + X3_TCF, 0);
+        let pk = x3_cand[jq];
+        if pk < PR_MAXTX && x3_can != 2 {
+            let rc = x3_rec(pk);
+            if xe_seen_find(mm, rc + XR_REPLAY) == 0 {
+                store64(xq + X3_TCF, 1);
+                q = wadd(q, 1);
+                if pf == 1 {
+                    xn_pf(nm, rc + XR_SEEN);
+                }
+            }
+        }
+        jq = jq + 1;
+    }
+    if q == 0 {
+        return nc;
+    }
+    if pf == 1 {
+        xn_pf_flush();
+    }
+    // round 1's reads: the slots (X3_TFL 3: the hash read needs its seen
+    // entry, its key hashed for round 2), the held slots' entries
+    let rd = 0;
+    let n2 = 0;
+    let m2 = 0;
+    let j1 = 0;
+    while j1 < nc && j1 < PR_MAXTX fuel PR_MAXTX {
+        let x1 = x3_tsp(j1);
+        let ps = load64(x1 + X3_TPOS);
+        if ps >= XE_RN {
+            return XE_U64;
+        }
+        let f1 = load64(x1 + X3_TFL);
+        let rs1 = xe_ring(ps);
+        if f1 == 1 {
+            if xn_rd(nm, x1 + X3_TRK, 0, x1 + X3_TOLD) == 0 {
+                return XE_U64;
+            }
+            rd = wadd(rd, 1);
+            hd_copy(rs1, x1 + X3_TOLD, 32);   // (no cell names a slot not held)
+            x3_hold(ps);
+            store64(x1 + X3_TFL, 0);
+            if xe_w32z(rs1) == 0 && xe_seen_find(mm, rs1) == 0 {
+                store64(x1 + X3_TFL, 3);
+                hd_copy(x1 + X3_TPRE, rs1, 32);
+                hd_u64_32(x1 + X3_TPRE + 32, HD_SEEN);
+                if m2 < XE_KB {
+                    xe_kput(m2, x1 + X3_TPRE, 64, x1 + X3_TOK);
+                    m2 = m2 + 1;
+                }
+                n2 = wadd(n2, 1);
+                if m2 >= XE_KB {
+                    xe_kmany(XE_KB);
+                    m2 = 0;
+                }
+            }
+        } else if f1 == 2 {
+            if x3_nm_u64(x1 + X3_TOK) == 0 {
+                return XE_U64;
+            }
+            rd = wadd(rd, 1);
+            let e1 = bswap(load64(x3_s(X3_SV) + 24));
+            if e1 != 0 {
+                xe_seen_put(mm, rs1, ps, e1);
+            }
+            store64(x1 + X3_TFL, 0);
+        }
+        j1 = j1 + 1;
+    }
+    if m2 <= XE_KB {
+        xe_kmany(m2);
+    }
+    // round 2: the seen entries of the hashes the slots read held (one a
+    // cell put meanwhile already names is skipped: the same node value)
+    if n2 > 0 {
+        if pf == 1 {
+            let jr = 0;
+            while jr < nc && jr < PR_MAXTX fuel PR_MAXTX {
+                let xr = x3_tsp(jr);
+                if load64(xr + X3_TFL) == 3 {
+                    xn_pf(nm, xr + X3_TOK);
+                }
+                jr = jr + 1;
+            }
+            xn_pf_flush();
+        }
+        let j2 = 0;
+        while j2 < nc && j2 < PR_MAXTX fuel PR_MAXTX {
+            let x2 = x3_tsp(j2);
+            let p2 = load64(x2 + X3_TPOS);
+            if load64(x2 + X3_TFL) == 3 && p2 < XE_RN {
+                let rs2 = xe_ring(p2);
+                if xe_seen_find(mm, rs2) == 0 {
+                    if x3_nm_u64(x2 + X3_TOK) == 0 {
+                        return XE_U64;
+                    }
+                    rd = wadd(rd, 1);
+                    let e2 = bswap(load64(x3_s(X3_SV) + 24));
+                    if e2 != 0 {
+                        xe_seen_put(mm, rs2, p2, e2);
+                    }
+                }
+            }
+            store64(x2 + X3_TFL, 0);
+            j2 = j2 + 1;
+        }
+    }
+    // the candidates' entries: a live one refuses its candidate
+    let k = 0;
+    let stop = 0;
+    let jc = 0;
+    while jc < nc && jc < PR_MAXTX fuel PR_MAXTX {
+        let xc = x3_tsp(jc);
+        let pc = x3_cand[jc];
+        if pc >= PR_MAXTX {
+            return XE_U64;
+        }
+        let live = 0;
+        if load64(xc + X3_TCF) == 1 {
+            let v = xc + X3_TSTR;
+            if xn_rd(nm, x3_rec(pc) + XR_SEEN, 0, v) == 0 {
+                return XE_U64;
+            }
+            rd = wadd(rd, 1);
+            if hd_iszero(v, 24) == 0 || bswap(load64(v + 24)) > x3_now {
+                live = 1;
+            }
+        }
+        if stop == 1 {
+            x3_rsn[pc] = X3_W_AFTER;
+        } else if live == 1 {
+            x3_rsn[pc] = xe_kwhy(XE_INV_REPLAY, 0);
+            if x3_arr == 1 {
+                stop = 1;
+            }
+        } else if k < PR_MAXTX {
+            x3_cand[k] = pc;
+            k = k + 1;
+        }
+        jc = jc + 1;
+    }
+    x3_l_rfn = wadd(x3_l_rfn, rd);
+    return k;
+}
+
 // The us of this proposal's execution that the selection does not learn
 // (xe_pipe.tl xg_propose) and its deadline leaves out (xpp_exec_once): the
-// ring fills (x3_drop) and the cold fills past X3_FILL_SS a candidate,
-// costs of a cache filled from nothing rather than of the block's size.
+// cold account fills past X3_FILL_SS a candidate, a cost of a cache filled
+// from nothing rather than of the block's size (the ring and seen fills,
+// x3_ring_need, are the block's own work and are learned).
 @total fn x3_once_us() -> u64 {
     if xe_mode != 3 {
         return 0;
@@ -1369,6 +1666,7 @@ fn x3_keys(h: u64) -> u64 {
     x3_l_rus = 0;
     x3_l_xus = 0;
     x3_l_rfus = 0;
+    x3_l_rfn = 0;
     x3_l_once = 0;
     x3_l_pfq = 0;
     let c0 = 0;
@@ -1462,8 +1760,7 @@ fn x3_keys(h: u64) -> u64 {
             i0 = i0 + 1;
         }
         x3_l_fus = wsub(imp_now_us(), t0);
-        x3_l_once = x3_l_rfus;
-        x3_u_once = wadd(x3_u_once, x3_l_once);
+        x3_l_once = 0;
         return 0;
     }
     x3_live = 1;
@@ -1508,12 +1805,39 @@ fn x3_keys(h: u64) -> u64 {
         }
         i1 = i1 + 1;
     }
+    // the ring slots and seen entries the candidates can reach, from the
+    // node (x3_ring_need); a live replay hash refuses its candidate
+    if nc > 0 {
+        let tr0 = imp_now_us();
+        let nk = x3_ring_need(nc);
+        let tr1 = imp_now_us();
+        if tr1 > tr0 {
+            x3_l_rfus = wadd(x3_l_rfus, tr1 - tr0);
+            x3_u_rf = wadd(x3_u_rf, tr1 - tr0);
+        }
+        if nk == XE_U64 {
+            // a value did not read: no hot segment (the cache, consistent
+            // but unusual, dropped next time)
+            x3_live = 0;
+            let jz = 0;
+            while jz < nc && jz < PR_MAXTX fuel PR_MAXTX {
+                if x3_cand[jz] < PR_MAXTX {
+                    x3_rsn[x3_cand[jz]] = X3_W_READ;
+                }
+                jz = jz + 1;
+            }
+            nc = 0;
+        } else {
+            nc = nk;
+        }
+    }
+    x3_n_rfn = wadd(x3_n_rfn, x3_l_rfn);
     x3_m = nc;
     let t1 = imp_now_us();
-    // one-time costs (x3_once_us): the ring fills, and the cold fills past
-    // X3_FILL_SS a candidate (a cache filled from nothing: the first
-    // proposal, a drop)
-    x3_l_once = x3_l_rfus;
+    // one-time costs (x3_once_us): the cold account fills past X3_FILL_SS
+    // a candidate (a cache filled from nothing: the first proposal, a
+    // drop); the ring and seen fills are the block's
+    x3_l_once = 0;
     let el = 0;
     if t1 > t0 {
         el = t1 - t0;
@@ -1643,14 +1967,6 @@ fn x3_keys(h: u64) -> u64 {
     x3_h = h;
     x3_gas = gas;
     x3_ptr1 = load64(xe_misc() + XM_PTR);
-    // the slots the kernel wrote are below x3_rhi too (x3_ring_fill empties them on a drop)
-    if h > 0 {
-        if x3_ptr1 <= x3_ptr0 {
-            x3_rhi = XE_RN;
-        } else if x3_ptr1 > x3_rhi {
-            x3_rhi = x3_ptr1;
-        }
-    }
     // the block: [the hot segment][the rest in selection order]; after a
     // gas cut the hot segment alone, the rest back to the queue's head
     x3_order(n);
@@ -2199,7 +2515,10 @@ fn x3_after(ok: u64) -> u64 {
         if np >= p {
             cnt = np - p;
         }
-        if x3_ring_sync(p, cnt) == 0 {
+        let rn0 = x3_l_rfn;
+        let sy = x3_ring_sync(p, cnt);
+        x3_n_rfn = wadd(x3_n_rfn, wsub(x3_l_rfn, rn0));
+        if sy == 0 {
             x3_live = 0;
             return 0;
         }
@@ -2207,7 +2526,7 @@ fn x3_after(ok: u64) -> u64 {
         x3_l_ring = cnt;
         x3_n_ring = wadd(x3_n_ring, cnt);
     }
-    if x3_can == 0 {
+    if x3_can != 1 {
         x3_inv();
     }
     x3_n_inv = wadd(x3_n_inv, x3_l_inv);
@@ -2254,7 +2573,7 @@ fn x3_done(exe: u64) -> u64 {
 
 // ---- counters ----------------------------------------------------------------------
 
-var x3_w: [u8; 256] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_gen_ns x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max ";
+var x3_w: [u8; 256] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_gen_ns x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n ";
 
 // Word k of x3_w, then "=" v.
 fn x3_kv(k: u64, v: u64) -> u64 {
@@ -2311,6 +2630,7 @@ fn x3_summary() -> u64 {
     x3_kv(16, x3_l_once);
     x3_kv(17, x3_l_pfq);
     x3_kv(18, xpp_xns);
+    x3_kv(20, x3_l_rfn);
     x3_wprint(0);
     return 0;
 }
@@ -2378,6 +2698,7 @@ fn x3_result() -> u64 {
     x3_kv(17, x3_n_pfq);
     x3_kv(18, xpp_xns);
     x3_kv(19, xpp_xs_max);
+    x3_kv(20, x3_n_rfn);
     x3_wprint(1);
     return 0;
 }

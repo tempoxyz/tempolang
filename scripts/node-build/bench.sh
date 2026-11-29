@@ -53,6 +53,10 @@
 #      XE (1: the builder runs with TL_XE=1, the xe kernel for the
 #      transactions it admits, src-tl/xe/xe_nb.tl; the CHECK validator
 #      never sees TL_XE)
+#      REPLAY ("k d": every k-th transaction line that is a 0x76 again d
+#      lines later, its signature's v byte 27 or 28 written as 0 or 1:
+#      another transaction hash, the same sender and replay hash, so the
+#      copy is a replay of the original on both paths; tests/node/xe_x3)
 set -eu
 R=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$R"
@@ -128,6 +132,21 @@ if [ ! -s "$IN" ]; then
   } > "$IN.tmp"
   mv "$IN.tmp" "$IN"; rm -rf "$D"
   echo "bench: signed $(grep -c '^X ' "$IN") transactions of $ACCOUNTS accounts in $(( $(date +%s) - t0 )) s" >&2
+fi
+if [ -n "${REPLAY:-}" ]; then
+  set -- $REPLAY
+  RIN=$IN-r$1-$2
+  if [ ! -s "$RIN" ]; then
+    awk -v k="$1" -v d="$2" '$1 == "X" { n++; print; if (n in q) { print q[n]; delete q[n] }
+        h = $4; t = substr(h, length(h) - 1); v = ""
+        if (t == "1b") v = "00"; if (t == "1c") v = "01"
+        if (n % k == 0 && substr(h, 1, 4) == "0x76" && v != "") { $4 = substr(h, 1, length(h) - 2) v; q[n + d] = $0 }
+        next }
+      { print }
+      END { for (i in q) print q[i] }' "$IN" > "$RIN.tmp"
+    mv "$RIN.tmp" "$RIN"
+  fi
+  IN=$RIN
 fi
 echo "bench: input $IN" >&2
 TS=; [ -n "${TASKSET:-}" ] && TS="taskset -c $TASKSET"
