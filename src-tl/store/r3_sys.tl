@@ -36,6 +36,12 @@ var r3s_ws: [u8; 16];
     return syscall6(57, 0, 0, 0, 0, 0, 0);
 }
 
+@trusted("raw syscall: mprotect(a & ~4095, n rounded up to pages, PROT_READ) of a region the caller names (another store's shared map in a forked worker): no buffers; the result ignored") fn r3s_rdonly(a: u64, n: u64) -> u64 {
+    let b = a & 18446744073709547520;
+    syscall6(10, b, wadd(wsub(a, b), n), 1, 0, 0, 0);
+    return 0;
+}
+
 @trusted("raw syscall: getpid") fn r3s_getpid() -> u64 {
     return syscall6(39, 0, 0, 0, 0, 0, 0);
 }
