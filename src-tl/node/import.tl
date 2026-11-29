@@ -6392,7 +6392,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         let t = wadd(pool_v(txs), k);
         let s = 0; if skipping == 1 && imp_bp_on == 1 && k >= imp_bp_k { pb_tick(k); }   // block parts: pr_sel[0..k) executed (node/pr_bp.tl)
         let mt = xe_owns(k) * 20;  // a non-system tx's imp_px_meta facts (xe's run: a payment, src-tl/xe)
-        if skipping == 1 && imp_b_cut == n && ran > 0 && ((imp_b_maxtx > 0 && ran >= imp_b_maxtx) || (imp_b_deadline > 0 && imp_now_ms() >= imp_b_deadline)) {
+        if skipping == 1 && imp_b_cut == n && ran > 0 && ((imp_b_maxtx > 0 && ran >= imp_b_maxtx) || (imp_b_deadline > 0 && (ran & 15) == 0 && imp_now_ms() >= imp_b_deadline)) {
             imp_b_cut = k;
         }
         if skipping == 1 && (k >= imp_b_cut || load8(sk + k) == 1) {
