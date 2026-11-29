@@ -1076,7 +1076,7 @@ fn xfn_back(i: u64) -> u64 {
         vt_n_prop_tx = wadd(vt_n_prop_tx, n);
         vt_n_prop_txblk = wadd(vt_n_prop_txblk, 1);
     }
-    let once = x3_once_us();         // TL_XE=3: the ring fill and a cold cache's fills, not learned
+    let once = x3_once_us();         // TL_XE=3: a cold cache's account fills, not learned
     let ex = 0;
     if xpp_l_exe > once {
         ex = xpp_l_exe - once;

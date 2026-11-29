@@ -2602,10 +2602,11 @@ fn x3_kv(k: u64, v: u64) -> u64 {
 // it x3_prep_ns the records') and kernel (with the segment's keys) a hot
 // transaction, emit (the segment's writes and receipts; of it x3_rcpt_ns
 // the receipts) a hot transaction, general (the execution less those
-// three and the roots) a general one; the ring fills' us, the one-time us
-// the selection does not learn (x3_once_us), the keys queued for prefetch
-// and the selection's learned ns a transaction (xe_pipe.tl xpp_xns); then
-// x3_why, why each of the rest did not run hot.
+// three and the roots) a general one; the ring and seen fills' us
+// (x3_ring_need, the drops), the one-time us the selection does not learn
+// (x3_once_us), the keys queued for prefetch, the selection's learned ns a
+// transaction (xe_pipe.tl xpp_xns) and the values the ring and seen fills
+// read (x3_rfill_n); then x3_why, why each of the rest did not run hot.
 fn x3_summary() -> u64 {
     if xe_mode != 3 {
         return 0;
