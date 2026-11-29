@@ -208,7 +208,7 @@ kid_runs() {
       if kid_one "$t" "$W/kf.out" 1 $e; then
         lo=$(kidv "$W/kd.out" kid loaded); ot=$(kidv "$W/kd.out" kid other); rg=$(kidv "$W/kd.out" kid ring)
         if [ "${lo:-0}" -ge 10 ] && [ "$ot" = 0 ] && { [ "${e#*STX}" = "$e" ] || [ "${rg:-0}" -ge 1 ]; }; then
-          cmp_runs "$t: $lo blocks built by children and loaded, $rg ring slots, $(kidv "$W/kd.out" kid hs) has_storage stops" "$W/kf.out" "$W/kd.out"
+          cmp_runs "$t: $lo blocks built by children and loaded, $rg ring slots, $(kidv "$W/kd.out" kid hs) has_storage stops, $(kidv "$W/kd.out" kid folded_a)/$(kidv "$W/kd.out" kid folded_s) reads folded" "$W/kf.out" "$W/kd.out"
         else bad "$t: $(grep '^kid ' "$W/kd.out")"; fi
       fi
       t="kid watchers seed $KS $e"
@@ -222,7 +222,7 @@ kid_runs() {
     done
   done
   # canaries over seeds 1-3
-  local c1=0 c1w=0 c2=0
+  local c1=0 c1w=0 c2=0 c6=0
   for KS in 1 2 3; do
     "$W/sf" "$STEPS" "$KS" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/kf.out" || :
     if kid_one "kid canary 1 seed $KS" "$W/kf.out" 1 TL_D3C_CAN=1; then
@@ -234,7 +234,12 @@ kid_runs() {
     if kid_one "kid canary 2 seed $KS" "$W/kf.out" 1 TL_D3C_CAN=2; then
       diff <(grep '^[GERC] ' "$W/kf.out") <(grep '^[GERC] ' "$W/kd.out") > /dev/null || c2=$((c2 + 1))
     fi
+    # the fold (node/state_disk3_kid.tl d3c_fold) puts a wrong value: caught
+    if kid_one "kid canary 6 seed $KS" "$W/kf.out" 1 TL_D3C_CAN=6 TL_V3_RT_MIB=1; then
+      diff <(grep '^[GERC] ' "$W/kf.out") <(grep '^[GERC] ' "$W/kd.out") > /dev/null || c6=$((c6 + 1))
+    fi
   done
+  [ "$c6" -ge 1 ] && ok "kid: a folded read off by a bit caught in $c6 of 3 seeds" || bad "kid: the fold canary not caught"
   [ "$c1" -ge 1 ] && ok "kid: no base preloaded caught in $c1 of 3 seeds" || bad "kid: the no-base canary not caught"
   [ "$c1w" -ge 1 ] && ok "kid: no base preloaded read bad by watchers in $c1w of 3 seeds" || bad "kid: the no-base canary not caught by watchers"
   [ "$c2" -ge 1 ] && ok "kid: the base's wipes dropped caught in $c2 of 3 seeds" || bad "kid: the dropped-wipe canary not caught"

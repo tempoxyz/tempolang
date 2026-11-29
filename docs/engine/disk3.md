@@ -1187,3 +1187,90 @@ roots, the stager at 1 worker and at 2 with a 1 MiB budget. Canaries: no base (T
 base's wipes dropped (2) read bad (seed 1, mode 1: 155 and 24 of 185 workers), the ring moved (3: L
 publishes a cut to 0 in the hand's word) stops workers with ring entries (81) or refuses their begin, a
 table write (4) stops with 92 and r3's stream (5) with 100; bugrev/d3w_claim_twice (123).
+
+## 15. Forked readers at the owner's speed (W1, TL_D3_KFOLD, TL_D3_KPF, TL_D3_SHADOW)
+
+A forked child that executes a block (the build child of section 12, the streamed verify's child, a verifier
+worker of section 14) reads as a forked reader (section 3.1), so three things the validator has it did not:
+its misses never warmed the table (each child read the same cold keys again, and what it read was lost when it
+exited), its block began with no read ahead, and adopting its write set (`ovl_load`) read every written key
+from the store again before r3 rooted it. Three changes, all in the store's files:
+
+- **The fill log and the fold** (node/state_disk3_kid.tl, TL_D3_KFOLD, default 1). Every committed value the armed
+  child reads from outside the table (the store, admission's side table, its block-begin batch) is appended to a
+  shared log (16 MiB NORESERVE, mapped at the store's open; header written by the validator at the arm, records and
+  their end by the child), and the validator folds it into the table as fills (`d3c_fold`: keys it does not hold;
+  a slot whose account it does not hold is skipped): while it waits for the child, and at `ovl_load` before the
+  write set, so adoption reads none of the child's keys from the store (the write-only load: a written key the
+  child read is resident before its write applies). Why a folded value is the committed value now: the child reads
+  the committed state only for keys its base does not hold, and while armed nothing but the path's slots commits
+  (each of whose keys the base holds), so the key had that value at every epoch from the child's pin to the fold.
+  After the child is reaped the validator keeps checking commits against the path until the next arm
+  (`d3c_flive`) and folds nothing once one left it (`d3c_taint`, which also refuses the write set). Counters
+  `d3c_fstat`.
+- **The child's block-begin read ahead** (node/state_disk3_pfb.tl `d3pf_rd_txs`, TL_D3_KPF, default 1). At its
+  block's begin a forked child derives the block's keys as the validator's prefetch does (the nonce ring and seen
+  keys aside), drops the ones its overlay (base or block) answers or the table holds at its pinned epoch, reads the
+  rest in one store/v3_pf.tl batch at its own view (its own io_uring ring, pages kept out of v2's page cache, which
+  is the validator's, copied on write here) and puts the answers into its epoch's cache under admission's batch
+  rule (`d3r_batch_fill`), each logged for the fold.
+- **Admission's side table at a child's miss** (node/state_disk3_rd.tl `d3r_side_a` / `d3r_side_s`, only when the
+  side table is up: TL_V3_PF). The entry is the store's value as of every layer whose keys were noted when it was
+  read (store/v3_pf.tl's rule); that is the committed value at the child's pinned epoch ev once every commit the key
+  can have changed at was noted: no stager (the validator notes a block's keys before its commit moves the epoch),
+  the stager's done epoch (read before the entry) at least ev, or with a lagging view the probe's miss rule
+  (eviction's sequence unchanged since the probe, so the key last changed at or before `v3t_rd_lag_need`, at most
+  done). TL_D3R_CCHK=1 checks every such answer against the store.
+
+**The measurement** (node/state_disk3_sh.tl, TL_D3_SHADOW=k, off by default). Every k-th block of at least 64
+transactions that node/import.tl runs, right after the validator opened it, the validator arms the build child on the
+block's parent, forks and waits (folding the child's log as it grows); the child claims, opens its reader's block
+and returns into the same block's execution (the build's deadline cut off on that block, in the child and the
+validator), and at its first root, seal or deferral writes its time and reader counters into a shared page and exits.
+Then the validator executes the block itself. Lines (stdout): `state_disk3: sh C blk tx us claim_us faults reads
+misses cache_hits side read_ahead logged status fork_us base_us base_ops ring_bytes path_slots ring_slots run_ns
+claimed_ns open_ns waits lag` (the child), `sh A blk tx us faults fills store_reads` (the validator on the same block
+after it, with the fold) and `sh L ...` (the validator on a block with no child). The child runs alone, on the table
+the validator had at the block's begin. Faults are 0 in the shipped build (counting them takes a getrusage(2) call,
+one more trusted function); the runs below counted them with one.
+
+**Bench box** (m4-metal-large FRA2, EPYC 9254, performance governor, max 4.15 GHz; bloat10gf, MEM_CAP=24G, COLD=1,
+TXGEN_PIPES=4, CPUS=0-7, 60 s cold phase; TL_D3_SHADOW=2, so half the blocks run twice and tx/s is not comparable).
+us per transaction, whole-run sums over the blocks (C: the child, L: the validator alone, A: the validator after the
+child's fold), N=3 runs each:
+
+| run | child C | validator L | validator after the fold A | child misses/tx | child faults/tx |
+|---|---|---|---|---|---|
+| WORKLOAD=cold, TL_D3_KPF=0 TL_D3_KFOLD=0 (before) | 135.1 / 134.8 / 133.9 | 81.0 / 81.3 / 80.8 | 36.2 / 36.0 / 35.8 | 2.04 | 11.9 |
+| WORKLOAD=cold, read ahead and fold on (after) | 81.9 / 82.2 / 82.4 | 78.8 / 79.5 / 79.5 | 17.9 / 18.1 / 18.0 | 0.001 | 11.1 |
+| WORKLOAD=cold, after, shmem THP (`shmem_enabled=advise`), N=1 | 55.2 | 78.3 | 17.2 | 0.001 | 5.3 |
+| hot (tip20, the default), after, N=3 | 39.1 / 39.7 / 38.8 | 18.2 / 18.1 / 18.3 | 13.8 / 14.0 / 13.8 | 0.000 | 4.3 |
+| hot, after, shmem THP, N=1 | 25.3 | 17.2 | 13.0 | 0.011 | 1.4 |
+
+So on the cold-heavy load the child's cold reads were the gap (2.04 store reads a transaction, each alone, against
+the validator's 1.0): with its block read ahead in one batch it runs at the validator's speed (1.67x -> 1.04x; with
+shmem THP 0.70x), and the fold halves the validator's own pass over the same block (36 -> 18 us/tx: the adoption's
+reads are resident). On the hot load the table holds every key (0 misses) and what is left is the child's first touch
+of shared pages: the record table is MAP_SHARED anonymous memory, whose page tables fork(2) does not copy, so a child
+takes a fault (fault-around of 16 pages, ~3.8 us on this box) at its first read of every index and entry page.
+store/v3_rt.tl asks MADV_HUGEPAGE for the table, which the kernel honours for shared memory only when
+/sys/kernel/mm/transparent_hugepage/shmem_enabled is advise (never on the box): then a fault maps 2 MiB, and the hot
+child goes 39 -> 25 us/tx. A C microbench on the box (8 GiB shared mapping, 400k random reads in a child right after
+fork): 1,191 ns a read (124,813 faults) default, 35 ns with shmem THP (4,096 faults), 635 ns with fault_around_bytes
+at 2 MiB, 19 ns after a MADV_POPULATE_READ of the whole region, which itself took 768 ms. The default load is
+unchanged (my bundle against main's 441d577d, hot, cold phase, N=3 interleaved: 24,485 / 24,265 / 24,254 -> 23,765 /
+24,130 / 24,084 tx/s, medians 24,265 -> 24,084, -0.7%, inside the runs' spread) and shmem THP alone lifts it
+(24,941 / 25,012, N=2, +3.6% on the median).
+
+**The child's claim** is the next cost: from before the fork to its block open, 95-130 ms a block on the cold load and
+60-560 ms on the hot one (growing with the run), of which the fork is 13.5-14 ms on the validator's thread, the
+child's base 0-1.4 ms (one path slot, a ring entry) and its block's open 10 us: the rest is `d3c_claim`'s
+`d3r_start` -> `sd2r_start` -> `v2e_advance`, which loads the page index of the store's newest generation
+(`v2_rd_load`) whenever it is not the one the validator's own (lagging) view had loaded, so every child reloads the
+index. A child taking the generation the validator holds (its index inherited by the fork), or children that live
+across blocks (section 14's persistent workers: their page tables, index and epoch cache stay), remove it.
+
+What is left: the claim above; r3 fed during the child's execution (the child streams its writes into a ring the
+validator applies to its open block on P while the child runs, so the close roots only the tail, as TL_XE=3 streams
+its hot segment: ba4fcf3a); a fill log per verifier worker (section 14's workers log nothing yet: the region is the
+build child's); shmem THP on the hosts (`shmem_enabled=advise`).
