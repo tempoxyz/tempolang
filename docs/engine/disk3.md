@@ -487,7 +487,10 @@ the key or wiped its owner and nothing T held was popped; DST in tests/store/v3_
 - **TL_V3_PF_ADM** (d3warm, 2026-11-28; default 1, today's behaviour): what admission's reads ahead feed.
   1: the side table and the mempool process's own epoch cache; 2: the epoch cache only (no side table is
   mapped, the validator asks none and pays no keccak at its misses). The block-begin batch alone, with no
-  admission reads ahead, is TL_V3_PF=4. In both modes `d3pf_admit_list` puts every answer of its batch into the
+  admission reads ahead, is TL_V3_PF=4; it loses on the bench box (8100c46a, 10 GiB, 150k offered, N=3
+  interleaved: TL_V3_PF=0 30,575 / 31,127 / 31,296 cold and 33,071 / 32,399 / 33,264 warm tx/s against TL_V3_PF=4
+  28,289 / 28,393 / 28,479 and 29,239 / 30,071 / 29,881, -9%: 99.6% of the block's keys were already resident,
+  so the block-begin derivation is serial cost with nothing to fill; it stays off). In both modes `d3pf_admit_list` puts every answer of its batch into the
   mempool process's epoch cache (node/state_disk3_rd.tl `d3r_batch_fill`: the caches `d3r_cacct` /
   `d3r_cslot` already fill on a miss) when the miss rule holds for the batch as a whole: eviction's
   sequence taken (`d3r_probe(1)`) before the residency probes, `d3r_miss_ok` after the last read, with the
