@@ -51,11 +51,11 @@
 // full; 98 no view after D3R_TRIES (node/state_disk2_rd.tl's).
 
 const D3R_AE = 160;          // account: addr (24) | 24 written | 32 exists | 40 nonce | 48 balance | 80 code hash | 112 cc | 144 wipe | 152 its cell
-const D3R_SE = 112;          // slot: addr (24) | 24 slot | 56 written | 64 write position | 72 value | 104 its cell
+const D3R_SE = 144;          // slot: addr (24) | 24 slot | 56 written | 64 write position | 72 value | 104 its cell | 112 prior
 const D3R_AN = 262144;       // records at most (a base sizes the index for itself: d3r_base_begin)
 const D3R_SN = 1048576;
 const D3R_AB = 41943040;     // D3R_AN * D3R_AE (private, touched only as far as used)
-const D3R_SB = 117440512;    // D3R_SN * D3R_SE
+const D3R_SB = 150994944;    // D3R_SN * D3R_SE
 const D3R_ACAP = 524288;     // index cells at most (powers of two; each page a base touches is a fault)
 const D3R_SCAP = 2097152;
 const D3R_AIXB = 4194304;
@@ -114,6 +114,12 @@ var d3r_n_bfail: u64;
 // difference halts (75); 2 also the canary (d3r_batch_fill puts every
 // slot's value with its low bit flipped).
 var d3r_cchk: u64;
+// TL_D3C_PRE (default 1): the write set's slots carry the value each held
+// before the block (kind 5, d3r_dump) when it was the committed one or the
+// base's, so ovl_load fills a key the owner's table lacks without a store
+// read; 0: kind 2 only.
+var d3r_pre: u64;
+var d3r_k_pre: [u8; 16] = "TL_D3C_PRE=";
 var d3r_k_cchk: [u8; 16] = "TL_D3R_CCHK=";
 var d3r_m_cchk: [u8; 48] = "state_disk3: rd cache answer differs, kind ";
 var d3r_fo: [u8; 128];
@@ -360,6 +366,7 @@ fn d3r_start(slot: u64) -> u64 {
         d3r_lag = d3s_env(bufaddr(d3r_k_lag), 11, d3_env_read(), 0);
     }
     d3r_cchk = d3s_env(bufaddr(d3r_k_cchk), 12, d3_env_read(), 0);
+    d3r_pre = d3s_env(bufaddr(d3r_k_pre), 11, d3_env_read(), 1);
     d3r_pin();
     return 0;
 }
@@ -650,7 +657,11 @@ fn d3r_base_end() -> u64 {
 // (144: 8 kind | 24 address | 8 nonce | 8 exists | 32 balance | 32 code hash
 // | 32 commitment); then kind 2 for each slot it wrote that reads its value
 // (96: 8 kind | 24 address | 32 slot | 32 value; a slot written before the
-// block's own destroy of its account reads zero, which the kind 4 gives).
+// block's own destroy of its account reads zero, which the kind 4 gives),
+// or kind 5 (128: kind 2's, then 32 the value it held before the block)
+// when that value is known to be the base's or the committed one: no wipe
+// of its account was in the overlay at the block's first write of it
+// (TL_D3C_PRE, default on).
 // The bytes, or 18446744073709551615 when they do not fit (or an account
 // the block left absent without destroying it, which no write call makes).
 @span(o, cap) fn d3r_dump(o: u64, cap: u64, wp0: u64) -> u64 {
@@ -725,7 +736,18 @@ fn d3r_base_end() -> u64 {
             if a != 0 {
                 wipe = v3t_r(d3r_a(a), D3R_AE, 144);
             }
-            if wipe <= wp0 || v3t_r(q, D3R_SE, 64) > wipe {
+            if (wipe <= wp0 || v3t_r(q, D3R_SE, 64) > wipe) && d3r_pre == 1 && (v3t_r(q, D3R_SE, 56) & 4) == 4 {
+                // kind 5 (128: kind 2's and the value before the block)
+                if w > cap || cap - w < 128 {
+                    return 18446744073709551615;
+                }
+                pf_w64(o, cap, w, 5);
+                rlp_copy_from(o, cap, wadd(w, 8), q, D3R_SE, 0, 24);
+                v3t_cp32(o, cap, wadd(w, 32), q, D3R_SE, 24);
+                v3t_cp32(o, cap, wadd(w, 64), q, D3R_SE, 72);
+                v3t_cp32(o, cap, wadd(w, 96), q, D3R_SE, 112);
+                w = wadd(w, 128);
+            } else if wipe <= wp0 || v3t_r(q, D3R_SE, 64) > wipe {
                 if w > cap || cap - w < 96 {
                     return 18446744073709551615;
                 }
@@ -1247,12 +1269,23 @@ fn d3r_abort() -> u64 {
     if d3r_exists(addr20) == 1 && v3t_eq32(cur, 32, 0, val32, 32, 0) == 1 {
         return IF_OK;
     }
+    // the value before the block (cur: no wipe of the account in the
+    // overlay, so the base's or the committed one), at its first write
+    let pre = 0;
+    if d3r_wipe(addr20) == 0 {
+        pre = 4;
+    }
     d3r_touch(addr20);
     let r = d3r_sfind(addr20, slot32, 1);
     d3r_jpush(2, r);
     let p = d3r_s(r);
     d3r_wp = wadd(d3r_wp, 1);
-    v3t_w(p, D3R_SE, 56, 3);
+    let wd = v3t_r(p, D3R_SE, 56);
+    if (wd & 2) == 0 {
+        wd = pre;
+        v3t_cp32(p, D3R_SE, 112, cur, 32, 0);
+    }
+    v3t_w(p, D3R_SE, 56, 3 | (wd & 4));
     v3t_w(p, D3R_SE, 64, d3r_wp);
     v3t_cp32(p, D3R_SE, 72, val32, 32, 0);
     return IF_OK;

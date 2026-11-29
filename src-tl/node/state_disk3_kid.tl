@@ -126,6 +126,7 @@ var d3c_n_xbytes: u64;
 var d3c_n_xns: u64;
 var d3c_n_load: u64;
 var d3c_n_lrec: u64;
+var d3c_n_pfill: u64;             // ovl_load's fills from a kind 5's prior value
 var d3c_n_taint: u64;
 var d3c_pre_ns: u64;
 var d3c_pre_ops: u64;
@@ -801,6 +802,28 @@ fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 {
 // kind 3 a code into the shared cache (its hash checked). IF_OK, or
 // IF_INVALID on a bad record, no block open, another process, or a child
 // whose path a commit left (d3c_commit; the caller drops the block).
+// A kind 5 record's slot entry: resident, or filled with the value the
+// child read before its block wrote it (no store read). That value is the
+// committed one at the child's view or the base's, and only the path's slots
+// commit while the child is armed (d3c_commit; else ovl_load refuses), so for
+// a key not resident here (no pending version: every slot that wrote it
+// committed, and the base holds their newest value) it is the committed
+// value now. An account with a visible wipe here takes d3_slot's path.
+@span(addr20, 20, slot32, 32, pre, 32) fn d3c_pfill(addr20: u64, slot32: u64, pre: u64) -> u64 {
+    let s = v3t_sfind(addr20, slot32);
+    if s != 0 {
+        return s;
+    }
+    let o = v3t_own(D3_O_LOAD);
+    let a = d3_acct(addr20);
+    if v3t_awipe(a) != 0 {
+        return d3_slot(addr20, slot32);
+    }
+    d3_n_fills_s = wadd(d3_n_fills_s, 1);
+    d3c_n_pfill = wadd(d3c_n_pfill, 1);
+    return v3t_sfill(o, a, addr20, slot32, pre);
+}
+
 fn ovl_load(p: u64, n: u64) -> u64 {
     d3_init();
     if v3t_isown() == 0 || d3_store != 1 || p == 0 || d3_need_block() == 1 || d3c_taint == 1 {
@@ -847,6 +870,17 @@ fn ovl_load(p: u64, n: u64) -> u64 {
                 d3s_sput(s, val);
             }
             w = wadd(w, 96);
+        } else if kind == 5 && left >= 128 {
+            let s5 = d3c_pfill(mpt_sl(q, n, wadd(w, 8), 20), mpt_sl(q, n, wadd(w, 32), 32), mpt_sl(q, n, wadd(w, 96), 32));
+            let a5 = v3t_sacct(s5);
+            let val5 = mpt_sl(q, n, wadd(w, 64), 32);
+            v3t_sget(s5, cur);
+            if v3t_aexists(a5) == 0 || v3t_eq32(cur, 32, 0, val5, 32, 0) == 0 {
+                d3_wrote();
+                d3_touch(a5);
+                d3s_sput(s5, val5);
+            }
+            w = wadd(w, 128);
         } else if kind == 3 && left >= 48 {
             let len = pf_r64(q, n, wadd(w, 40));
             let pad = wmul(wadd(len, 7) / 8, 8);

@@ -505,6 +505,8 @@ fn dkc_bench(step: u64) -> u64 {
 // 2 in the child (claimed, its block open: the driver executes it, then
 // d_kid_end).
 fn d_kid(step: u64) -> u64 {
+    // TL_D3C_XB: the child-against-owner bench (src-tl/tests/d3c_xb.tl)
+    dxb_run(step);
     // TL_D3W_T / TL_D3W_BENCH: the verifier workers' front instead
     // (src-tl/tests/d3w_front.tl)
     if dkw_init() == 1 {
