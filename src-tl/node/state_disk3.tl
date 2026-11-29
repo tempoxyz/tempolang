@@ -85,6 +85,7 @@ const D3_O_STAMP = 18;             // staging's dedup stamp (v3t_stamp)
 const D3_O_EVLIM = 19;             // eviction's stamp limit (v3t_evict_lim, node/state_disk3_stx.tl)
 const D3_O_KID = 20;               // the build child's export dedup (node/state_disk3_kid.tl d3c_export)
 const D3_O_LOAD = 21;              // a loaded write set's code (node/state_disk3_kid.tl ovl_load)
+const D3_O_NX = 22;                // the block-begin expiring-nonce batch (node/state_disk3_nx.tl d3n_fill)
 const D3_E_NORD = 92;              // a forked process's state call without a reader slot (d3_rd)
 
 var d3_ready: u64;

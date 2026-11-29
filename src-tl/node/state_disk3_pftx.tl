@@ -26,7 +26,7 @@ fn d3pf_block() -> u64 {
     }
     // the expiring nonces' slots answered first, from the handler's hashes
     // (node/state_disk3_nx.tl)
-    d3x_collect(hd_hx_t0, hd_hx_n);
+    d3n_collect(hd_hx_t0, hd_hx_n);
     return d3pf_txs(hd_hx_t0, hd_hx_n, imp_senders, imp_px_need, d3pf_coinbase());
 }
 
