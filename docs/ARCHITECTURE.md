@@ -2297,6 +2297,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/x86_jit.tl` | `xj_b` | stores one byte at xj_pos in the JIT buffer xj_code (the 64 KiB page xj_begin maps); xj_pos is that page's fill counter, @capacity(XJ_PAGE, trusted) |
 | `src-tl/crypto/x86_jit.tl` | `xj_begin` | mmap(2) of a fresh XJ_PAGE-byte page for the function being built; xj_pos restarts at 0 in it |
 | `src-tl/crypto/x86_jit.tl` | `xj_end` | mprotect(2) of the XJ_PAGE-byte page xj_begin mapped to read+exec |
+| `src-tl/crypto/x86_jit.tl` | `xj_copy` | runs xj_copy_build's rep movsb page through call2 on the 16-byte block xj_cpc (dst, src): it writes only the n bytes at dst (the caller's span) from the n at src; halts when it is not built |
 | `src-tl/crypto/x86_jit.tl` | `xjn_have` | CPUID probe: runs the probe page xjn_probe_build made through call2, which writes eax..edx to the 16-byte arena block xjn_cpu, and reads them back |
 | `src-tl/crypto/x86_jit.tl` | `xjk_land` | patches the rel32 of the forward jcc xjk_fwd emitted at offset at (< xj_pos) in the JIT page xj_code |
 | `src-tl/crypto/x86_jit.tl` | `xjk_land5` | patches the rel32 of the forward jmp/call xjk_fwd5 emitted at offset at (< xj_pos) in the JIT page xj_code |
@@ -2935,8 +2936,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/voter.tl` | `vtx_hint_flag` | imp_hint is the IMP_MAX_TX * 21-byte arena block imp_init allocates (node/import.tl, its only assignment; the arena never frees): stores v at byte 0 of hint k; halts on 0, on k >= IMP_MAX_TX and on v > 255 |
 | `src-tl/node/voter.tl` | `vtx_hint_from` | imp_hint is the IMP_MAX_TX * 21-byte arena block imp_init allocates (node/import.tl, its only assignment; the arena never frees): bytes 1..21 of hint k, its sender; halts on 0 and on k >= IMP_MAX_TX |
 | `src-tl/node/voter.tl` | `vtx_sc_from` | e is a nonzero sc_get result (node/mempool.tl): an SC_SZ-byte entry of the sender cache sc_tab, whose bytes 32..52 hold the sender; halts on 0 |
-| `src-tl/node/voter.tl` | `vtx_rx_unmap` | munmap(2) of vt_rx_mem[e], the vt_rx_cap[e]-byte mapping vt_rx_save made (the only assignment of both, made together); its caller zeroes vt_rx_cap[e] and maps a new one; halts on e >= VT_RXN |
-| `src-tl/node/voter.tl` | `vtx_rxm` | vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_rx_save, to nd_mmap(cap) / cap, and unmapped only there after which vt_rx_cap[e] is 0, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e] |
+| `src-tl/node/voter.tl` | `vtx_rxm` | vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_rx_save, to nd_mmap(cap) / cap, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e] |
 | `src-tl/node/vpx.tl` | `vpx_ctlp` | vpx_ctl is 0 or the 4096-byte shared control page vpx_init maps with nd_shm (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_logp` | vpx_log is 0 or the VPX_LOG-byte shared ring vpx_init maps with nd_shm (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/vpx.tl` | `vpx_payp` | vpx_pay is 0 or the VPX_BUF-byte block vpx_init maps with mmap (its only assignment; never unmapped); halts on 0 |

@@ -233,7 +233,7 @@ var vt_nv_t: u64;
 // alone (every root, the receipts, gas and bloom are checked there), so
 // vt_at leaves the last block of the chain it verified executed on the
 // state, its writes open, and vt_settle keeps its receipts (vt_rx_save),
-// seals its overlay (disk3: the stager's entry, ~0.8 us per write) and
+// seals its overlay (disk3: the stager's entry, ~0.1 us per write) and
 // rewinds, at the next hook (val_glue.tl vg_dl_run and every hook that may
 // read or execute on the state call it first, so after the vote went
 // out) or at the next vt_* entry that reads the state. A seal that fails
@@ -2035,14 +2035,24 @@ var vt_rx_next: u64;
 var vt_n_rxsave: u64;
 var vt_n_rxhit: u64;
 
-@trusted("munmap(2) of vt_rx_mem[e], the vt_rx_cap[e]-byte mapping vt_rx_save made (the only assignment of both, made together); its caller zeroes vt_rx_cap[e] and maps a new one; halts on e >= VT_RXN") fn vtx_rx_unmap(e: u64) -> u64 {
-    if e >= VT_RXN { rt_fatal(70); return 0; }
-    return syscall6(11, vt_rx_mem[e], vt_rx_cap[e], 0, 0, 0, 0);
-}
-@trusted("vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_rx_save, to nd_mmap(cap) / cap, and unmapped only there after which vt_rx_cap[e] is 0, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e]") @span(return, k) fn vtx_rxm(e: u64, off: u64, k: u64) -> u64 {
+// An entry's mapping: the most a block keeps (n * 64 + u + 8 with n <=
+// IMP_MAX_TX, u <= IMP_KEPT_CAP: 2 * IMP_KEPT_REC + IMP_KEPT_CAP + 8),
+// mapped once (its pages are touched only as used).
+const VT_RXCAP = 71303176;
+@trusted("vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_rx_save, to nd_mmap(cap) / cap, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e]") @span(return, k) fn vtx_rxm(e: u64, off: u64, k: u64) -> u64 {
     if e >= VT_RXN || vt_rx_mem[e] == 0 || off > vt_rx_cap[e] || k > vt_rx_cap[e] - off { rt_fatal(70); return 0; }
     return vt_rx_mem[e] + off;
 }
+// The first n bytes of src (a span of sn bytes) into dst: by x86_jit.tl's
+// rep movsb (xj_copy) from 4 KiB on, a few times faster than rlp_copy on
+// the megabytes of a block's receipts.
+@span(dst, n, src, sn) fn vt_copy(dst: u64, src: u64, sn: u64, n: u64) -> u64 {
+    if n < 4096 || xj_cpf == 0 {
+        return rlp_copy_from(dst, n, 0, src, sn, 0, n);
+    }
+    return xj_copy(dst, mem_sl(src, sn, 0, n), n);
+}
+
 fn vt_rx_save(d32: u64, reached: u64) -> u64 {
     if VT_RX == 0 || vt_wants_receipts() == 0 || imp_kept_over == 1 || imp_exec_reached < 2 {
         return 0;
@@ -2054,29 +2064,19 @@ fn vt_rx_save(d32: u64, reached: u64) -> u64 {
         rt_fatal(70);       // past imp_kept's and imp_kept_logs' mappings (node/import.tl), or vt_rx_*'s
         return 0;
     }
-    let need = n * 64 + u + 8;
     vt_rx_ok[e] = 0;
-    if need > vt_rx_cap[e] {
-        if vt_rx_cap[e] > 0 {
-            vtx_rx_unmap(e);
-            vt_rx_cap[e] = 0;
-        }
-        let cap = 1048576;
-        let d = 0;
-        while cap < need && d < 40 fuel 40 {
-            cap = cap * 2;
-            d = d + 1;
-        }
-        let m = nd_mmap(cap);
+    if VT_RXCAP > vt_rx_cap[e] {
+        let m = nd_mmap(VT_RXCAP);
         if m == 0 {
             return 0;
         }
         vt_rx_mem[e] = m;
-        vt_rx_cap[e] = cap;
+        vt_rx_cap[e] = VT_RXCAP;
     }
-    mem_copy(vtx_rxm(e, 0, n * 32), imp_senders, n * 32);
-    mem_copy(vtx_rxm(e, n * 32, n * 32), imp_kept, n * 32);
-    mem_copy(vtx_rxm(e, n * 64, u), imp_kept_logs, u);
+    let k = n * 32;
+    vt_copy(vtx_rxm(e, 0, k), imp_senders_m(), IMP_KEPT_REC, k);
+    vt_copy(vtx_rxm(e, k, k), imp_kept_m(), IMP_KEPT_REC, k);
+    vt_copy(vtx_rxm(e, n * 64, u), imp_kept_logs_m(), IMP_KEPT_CAP, u);
     mem_copy(bufaddr(vt_rx_dig) + 32 * e, d32, 32);
     vt_rx_num[e] = imp_kept_num;
     vt_rx_n[e] = n;
@@ -2165,9 +2165,10 @@ var vt_rxh: [u8; 24];
                 rt_fatal(70);   // vt_rx_save keeps n <= IMP_MAX_TX, u <= IMP_KEPT_CAP
                 return 0;
             }
-            mem_copy(imp_senders, vtx_rxm(e, 0, n * 32), n * 32);
-            mem_copy(imp_kept, vtx_rxm(e, n * 32, n * 32), n * 32);
-            mem_copy(imp_kept_logs, vtx_rxm(e, n * 64, u), u);
+            let k = n * 32;
+            vt_copy(mem_sl(imp_senders_m(), IMP_KEPT_REC, 0, k), vtx_rxm(e, 0, k), k, k);
+            vt_copy(mem_sl(imp_kept_m(), IMP_KEPT_REC, 0, k), vtx_rxm(e, k, k), k, k);
+            vt_copy(mem_sl(imp_kept_logs_m(), IMP_KEPT_CAP, 0, u), vtx_rxm(e, n * 64, u), u, u);
             imp_kept_num = vt_rx_num[e];
             imp_kept_n = n;
             imp_kept_used = u;

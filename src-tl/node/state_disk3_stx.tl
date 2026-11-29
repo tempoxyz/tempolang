@@ -158,6 +158,7 @@ var d3x_kpcan: [u8; 16] = "TL_D3X_PCAN=";
 var d3x_lim: u64;                  // the write end published last (D3X_HMAX's value)
 var d3x_ca: u64;                   // d3x_build: the account entry checked last (0: none)
 var d3x_cx: u64;                   // and whether it exists at the current position
+var d3x_oh: [u8; 72];              // and its slot ops' first 72 bytes
 var d3x_m_on: [u8; 40] = "state_disk3: stager on, pid ";
 var d3x_m_err: [u8; 48] = "\nstate_disk3: the stager failed, code ";
 var d3x_m_big: [u8; 56] = "\nstate_disk3: a block does not fit the stager's ring\n";
@@ -216,6 +217,16 @@ fn d3x_ew(q: u64, w: u64, v: u64) -> u64 {
     return pf_w64(d3x_c, D3X_CRB, D3X_CB + (q % D3X_RN) * D3X_RE + 8 * (w % 4), v);
 }
 
+// n bytes of src (a span of sn bytes) from si into buf (a span of cap
+// bytes) at o, as rlp_copy_from: by crypto/x86_jit.tl's rep movsb
+// (xj_copy) from 4 KiB on (r3's bucket records, megabytes an entry).
+@span(buf, cap, src, sn) fn d3x_copy(buf: u64, cap: u64, o: u64, src: u64, sn: u64, si: u64, n: u64) -> u64 {
+    if n < 4096 || xj_cpf == 0 {
+        return rlp_copy_from(buf, cap, o, src, sn, si, n);
+    }
+    return xj_copy(mpt_sl(buf, cap, o, n), mpt_sl(src, sn, si, n), n);
+}
+
 // n bytes of src (a span of sn bytes) from si into the ring at absolute
 // position pos (it wraps).
 @span(src, sn) fn d3x_put_at(pos: u64, src: u64, sn: u64, si: u64, n: u64) -> u64 {
@@ -227,9 +238,12 @@ fn d3x_ew(q: u64, w: u64, v: u64) -> u64 {
     if a > D3X_AB - p {
         a = D3X_AB - p;
     }
-    rlp_copy_from(d3x_ar, D3X_AB, p, src, sn, si, a);
+    d3x_copy(d3x_ar, D3X_AB, p, src, sn, si, a);
     if a < n {
-        rlp_copy_from(d3x_ar, D3X_AB, 0, src, sn, wadd(si, a), n - a);
+        if d3x_ar == 0 {
+            exit(95);
+        }
+        d3x_copy(d3x_ar, D3X_AB, 0, src, sn, wadd(si, a), n - a);
     }
     return 0;
 }
@@ -681,31 +695,43 @@ fn d3x_stage_a(from: u64, e: u64, ep: u64) -> u64 {
 fn d3x_stage_s(from: u64, s: u64, u: u64, x: u64, xon: u64) -> u64 {
     let a = v3t_sacct(s);
     if a != d3x_ca {
-        d3x_cx = v3t_aexists(a);
         d3x_ca = a;
+        d3x_cx = v3t_aexists(a);
+        if d3x_cx != 0 {
+            // the op's first 72 bytes, the same for each of a's slots
+            let oh = bufaddr(d3x_oh);
+            let hk = v3t_ahk(a);
+            let ae = v3t_a(a);
+            pf_w64(oh, 72, 0, D3X_OPSLOT);
+            pf_w64(oh, 72, 8, 168);
+            pf_w64(oh, 72, 16, pf_r64(ae, V3T_AE, 24));
+            pf_w64(oh, 72, 24, pf_r64(ae, V3T_AE, 32));
+            pf_w64(oh, 72, 32, pf_r64(ae, V3T_AE, 40) & 0xFFFFFFFF);
+            v3t_cp32(oh, 72, 40, hk, 32, 0);
+        }
     }
     if d3x_cx == 0 {
         return 0;
     }
     let p = d3x_rsv(from, 168);
-    let hk = v3t_ahk(a);
-    let sl = v3t_sslot32(s);
-    let hs = v3t_shs(s);
-    let ae = v3t_a(a);
     let sp = v3t_s(s);
+    if (pf_r64(sp, V3T_SE, 0) & 4) == 0 {
+        v3t_shs(s);
+    }
     let q = v3t_sv(u);
+    let own = 0;
+    if xon == 1 && v3t_nwipe == 0 && pf_r64(sp, V3T_SE, 8) == u && pf_r64(q, V3T_SV, 16) == x {
+        own = 1;
+    }
     if p >= D3X_AB || d3x_ar == 0 {
         return d3x_stage_s0(from, s);
     }
-    pf_w64(d3x_ar, D3X_AB, p, D3X_OPSLOT);
-    pf_w64(d3x_ar, D3X_AB, p + 8, 168);
-    pf_w64(d3x_ar, D3X_AB, p + 16, pf_r64(ae, V3T_AE, 24));
-    pf_w64(d3x_ar, D3X_AB, p + 24, pf_r64(ae, V3T_AE, 32));
-    pf_w64(d3x_ar, D3X_AB, p + 32, pf_r64(ae, V3T_AE, 40) & 0xFFFFFFFF);
-    v3t_cp32(d3x_ar, D3X_AB, p + 40, hk, 32, 0);
-    v3t_cp32(d3x_ar, D3X_AB, p + 72, sl, 32, 0);
-    v3t_cp32(d3x_ar, D3X_AB, p + 104, hs, 32, 0);
-    if xon == 1 && v3t_nwipe == 0 && pf_r64(sp, V3T_SE, 8) == u && pf_r64(q, V3T_SV, 16) == x {
+    v3t_cp32(d3x_ar, D3X_AB, p, bufaddr(d3x_oh), 72, 0);
+    v3t_cp32(d3x_ar, D3X_AB, p + 32, bufaddr(d3x_oh), 72, 32);
+    pf_w64(d3x_ar, D3X_AB, p + 64, pf_r64(bufaddr(d3x_oh), 72, 64));
+    v3t_cp32(d3x_ar, D3X_AB, p + 72, sp, V3T_SE, 64);
+    v3t_cp32(d3x_ar, D3X_AB, p + 104, sp, V3T_SE, 96);
+    if own == 1 {
         // v3t_sget's read mark, then the value
         pf_w64(sp, V3T_SE, 0, pf_r64(sp, V3T_SE, 0) | 2);
         v3t_cp32(d3x_ar, D3X_AB, p + 136, q, V3T_SV, 40);

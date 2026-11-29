@@ -272,7 +272,7 @@ var xj_saved_pos: u64;
 // The code size of the function xj_end last closed.
 var xj_len: u64;
 // The builders' names in the perf map (jit_map.tl), by xj_end site.
-var xj_jm_names: [u8; 128] = "jit_blake2b jit_sha256 jit_shani_probe jit_sha256_ni jit_keccak jit_xgetbv jit_keccak_avx512 jit_keccak_avx512_x8";
+var xj_jm_names: [u8; 128] = "jit_blake2b jit_sha256 jit_shani_probe jit_sha256_ni jit_keccak jit_xgetbv jit_keccak_avx512 jit_keccak_avx512_x8 jit_copy";
 
 @trusted("mmap(2) of a fresh XJ_PAGE-byte page for the function being built; xj_pos restarts at 0 in it") fn xj_begin() -> u64 {
     xj_saved_code = xj_code;
@@ -289,6 +289,36 @@ var xj_jm_names: [u8; 128] = "jit_blake2b jit_sha256 jit_shani_probe jit_sha256_
     xj_code = xj_saved_code;
     xj_pos = xj_saved_pos;
     return f;
+}
+
+// ---- a byte copy: f(ctl, n), rep movsb of n bytes from ctl's src (at 8)
+// to its dst (at 0). On megabytes that miss the caches it runs several
+// times faster than tl0's word loops (an 8 MiB copy: ~160 us against ~550
+// to ~1,000 us for rlp_copy on a 4-core host). Callers: xj_copy, through
+// a checked wrapper that proves both spans (node/voter.tl vt_rx_save's
+// receipts, node/state_disk3_stx.tl d3x_put_at's stager entries).
+var xj_cpf: u64;                   // the generated copy (0: not built)
+var xj_cpc: [u8; 16];              // its control block (dst, src)
+fn xj_copy_build() -> u64 {
+    if xj_cpf != 0 {
+        return xj_cpf;
+    }
+    xj_begin();
+    xj_asm_rr64(XJ_MOV, XJ_ECX, XJ_RSI);
+    xj_asm_m64(XJ_MOV + 2, XJ_RSI, XJ_RDI, 8);
+    xj_asm_m64(XJ_MOV + 2, XJ_RDI, XJ_RDI, 0);
+    xj_b(0xf3);
+    xj_b(0xa4);
+    xj_asm_ret();
+    let f = xj_end();
+    jm_fn(f, xj_len, bufaddr(xj_jm_names), 8);
+    xj_cpf = f;
+    return f;
+}
+
+@trusted("runs xj_copy_build's rep movsb page through call2 on the 16-byte block xj_cpc (dst, src): it writes only the n bytes at dst (the caller's span) from the n at src; halts when it is not built") @span(dst, n, src, n) fn xj_copy(dst: u64, src: u64, n: u64) -> u64 {
+    if xj_cpf == 0 { exit(95); }
+    store64(bufaddr(xj_cpc), dst); store64(bufaddr(xj_cpc) + 8, src); return call2(xj_cpf, bufaddr(xj_cpc), n);
 }
 
 fn xj_hexv(c: u64) -> u64 {
