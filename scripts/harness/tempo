@@ -58,6 +58,12 @@
 #   TL_V2_PREWRITE            defaults to 1 for a v2 bundle: a fresh WAL pre-written
 #   TL_XE, TL_XE_SRC, TL_V3_PF, TL_PAR, TL_WARM_BUILD  default to 3, 1, 1, 0 and 0 for an xe-over-disk3
 #                             bundle (bin/XE_D3: pack.sh STATE_FILES=xe XE_COLD=disk3)
+#   TL_SHMEM_THP              advise (the default) or 0: any call that may (the
+#                             harness's setup steps run as root) sets the host's
+#                             shmem transparent huge pages to advise, so the shared
+#                             mappings the node madvises (the record table, its
+#                             indexes) fault 2 MiB at a time in every forked reader;
+#                             the node logs the setting at its start
 #   TL_PIPE                   defaults to 1 for a pipelined bundle (bin/PIPE:
 #                             pack.sh with PIPE_PROPOSE=1)
 #   --tl.dry-run              print the argv and node input, do not start
@@ -418,6 +424,7 @@ run_node() {
   # node/pipe.tl unless TL_PIPE says otherwise (TL_PIPE=0: the same binary
   # on the default path)
   if [ -f "$H/bin/PIPE" ] && [ -z "${TL_PIPE:-}" ]; then export TL_PIPE=1; fi
+  echo "tempo: shmem_enabled $(cat "$thp" 2> /dev/null)" >&2
   exec "${argv[@]}" < "$input"
 }
 
@@ -431,6 +438,17 @@ while [ ${#args[@]} -gt 0 ]; do
 done
 set -- ${args[@]+"${args[@]}"}
 cmd=${1:-}; [ $# -gt 0 ] && shift
+# shmem transparent huge pages (TL_SHMEM_THP): advise on the host when this call
+# may write it. fork(2) copies no page tables of shared memory, so a forked reader
+# (disk3's mempool process, its build and verify children) faults at its first
+# touch of every record-table page; with advise a fault maps 2 MiB. AWS A/B
+# (4 validators, bloat10g, tip20, both orders): main 26,475 -> 27,814 and
+# 26,857 -> 27,340 tx/s; with streamed verify on 26,665 -> 28,382 and
+# 26,345 -> 28,227 (its child's faults 2.6 -> 1.5 a transaction)
+thp=/sys/kernel/mm/transparent_hugepage/shmem_enabled
+if [ "${TL_SHMEM_THP:-advise}" = advise ] && [ -w "$thp" ] && ! grep -q '\[advise\]' "$thp" 2> /dev/null; then
+  echo advise > "$thp" 2> /dev/null && echo "tempo: $cmd: shmem_enabled set to advise" >&2
+fi
 case $cmd in
   --version|-V|version) version ;;
   -h|--help|help|"") echo "usage: tempo [--version] node|init|init-from-binary-dump|regenesis|db|consensus ..." ;;
