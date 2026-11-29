@@ -104,5 +104,5 @@ fn vsx_minflt() -> u64 {
 // The streamed child's placed transactions k0..k1 (first pool slot t0)
 // read ahead (node/state_disk3_pftx.tl d3pf_grow).
 fn vsk_grow(t0: u64, k0: u64, k1: u64) -> u64 {
-    return d3pf_grow(t0, k0, k1);
+    return d3pf_rd_grow(t0, k0, k1, imp_senders, d3pf_coinbase());
 }
