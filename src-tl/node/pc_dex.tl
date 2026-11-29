@@ -2082,7 +2082,7 @@ fn dx_place_inner(sender20: u64, tok20: u64, quote: u64, key: u64, amt: u64, is_
 // (pc_lg_stablecoin_dex_node.tl create_pair, its node entry) between the
 // checks before the book (dx_cp_pre) and the book_keys element and
 // PairCreated (dx_cp_push).
-fn dx_create_pair(base20: u64) -> u64 {
+@total @span(base20, 20) fn dx_create_pair(base20: u64) -> u64 {
     let r = dx_cp_pre(base20);
     if r != NP_OK {
         return r;
@@ -3250,6 +3250,30 @@ fn dx_cancel(sender20: u64, id: u64) -> u64 {
 // The DEX selectors the generated module (pc_lg_stablecoin_dex_node.tl,
 // examples/precompiles/stablecoin_dex_node.tl) does not run: it has charged
 // the input, checked the selector's ABI and found sel none of its own.
+// The DEX's call (pc.tl np_dispatch): the checked module runs the
+// selectors it declares; any other (its else, np_dex_else) runs here after
+// it, in this file's unchecked part (np_dex_rest), the input already
+// charged by the module.
+var dx_rest: u64;
+var dx_rest_sel: u64;
+
+fn np_dex_call(caller20: u64, inp: u64, n: u64) -> u64 {
+    let r = tlg_stablecoin_dex_node_abi(caller20, inp, n);
+    if dx_rest == 0 {
+        return r;
+    }
+    dx_rest = 0;
+    return np_dex_rest(caller20, inp, n, dx_rest_sel);
+}
+
+// The module's else (node abi_group PA_DEX else np_dex_else): selector sel
+// is np_dex_rest's, which np_dex_call runs once the module returns.
+@total @span(c20, 20, inp, n) fn np_dex_else(c20: u64, inp: u64, n: u64, sel: u64) -> u64 {
+    dx_rest = 1;
+    dx_rest_sel = sel;
+    return NP_OK;
+}
+
 fn np_dex_rest(caller20: u64, inp: u64, n: u64, sel: u64) -> u64 {
     dx_init();
     dx_hp = 0;

@@ -1122,11 +1122,12 @@ var tlg_stablecoin_dex_node_w: u64;
     return tlg_stablecoin_dex_node_w;
 }
 
-fn tlg_stablecoin_dex_node_const(c: u64) -> u64 {
-    return 32 * c + 544 + tlg_stablecoin_dex_node_ws();
+@pre(c < 10) @span(return, 32) fn tlg_stablecoin_dex_node_const(c: u64) -> u64 {
+    let w = tlg_stablecoin_dex_node_ws();
+    return w + 544 + 32 * c;
 }
 
-fn tlg_stablecoin_dex_node_call(op: u64, a: u64) -> u64 {
+@span(a, 256) fn tlg_stablecoin_dex_node_call(op: u64, a: u64) -> u64 {
     if op == 0 {
         return tlg_stablecoin_dex_node_min_tick(a);
     }
@@ -1197,6 +1198,19 @@ fn tlg_stablecoin_dex_node_call(op: u64, a: u64) -> u64 {
 var tlg_stablecoin_dex_node_nb: u64;
 var tlg_stablecoin_dex_node_m: u64;
 var tlg_stablecoin_dex_node_err: u64;
+
+// The precompile's account (node account np_a_dex), set by np_init before any
+// call.
+var tlg_stablecoin_dex_node_a0: [u8; 32];
+
+@span(return, 20) fn tlg_stablecoin_dex_node_acct() -> u64 {
+    if np_a_dex != 0 {
+        return np_a_dex;
+    }
+    // unreachable: np_init sets it before the first call
+    rt_fatal(98);
+    return bufaddr(tlg_stablecoin_dex_node_a0);
+}
 var tlg_stablecoin_dex_node_gx: [u8; 384];
 
 // An int16 return word at p (its 16 low bits, big-endian), sign-extended
@@ -1222,16 +1236,21 @@ var tlg_stablecoin_dex_node_in_level_key_at: [u8; 32];
 var tlg_stablecoin_dex_node_in_pair_key_of: [u8; 32];
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-fn tlg_stablecoin_dex_node_nw() -> u64 {
-    if tlg_stablecoin_dex_node_nb == 0 {
-        tlg_stablecoin_dex_node_nb = nd_alloc(864);
-        hd_zero(tlg_stablecoin_dex_node_nb, 864);
+@once @span(return, 864) fn tlg_stablecoin_dex_node_nw() -> u64 {
+    if tlg_stablecoin_dex_node_nb != 0 {
+        return tlg_stablecoin_dex_node_nb;
     }
-    return tlg_stablecoin_dex_node_nb;
+    tlg_stablecoin_dex_node_nb = nd_alloc(864);
+    if tlg_stablecoin_dex_node_nb != 0 {
+        hd_zero(tlg_stablecoin_dex_node_nb, 864);
+        return tlg_stablecoin_dex_node_nb;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(864);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.
-fn tlg_stablecoin_dex_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
+@span(return, 64) fn tlg_stablecoin_dex_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     let b = tlg_stablecoin_dex_node_nw();
     if s == tlg_stablecoin_dex_node_S_book_base {
         w_to_be(b, 0, k0);
@@ -1473,7 +1492,7 @@ fn tlg_stablecoin_dex_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return b + 64;
 }
 
-@grant(rawstate) fn tlg_stablecoin_dex_node_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@grant(rawstate) @span(d, 32, k0, 32, k1, 32) fn tlg_stablecoin_dex_node_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s == tlg_stablecoin_dex_node_S_lv_first {
         return lr_copy(d, bufaddr(tlg_stablecoin_dex_node_gx) + 288);
     }
@@ -1655,13 +1674,13 @@ fn tlg_stablecoin_dex_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_stablecoin_dex_node_err != NP_OK {
             return 0;
         }
-        let r = np_sload(np_a_dex, sl, sl + 32);
+        let r = np_sload(tlg_stablecoin_dex_node_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_stablecoin_dex_node_err = r;
             return 0;
         }
     } else {
-        hd_sload(np_a_dex, sl, sl + 32);
+        hd_sload(tlg_stablecoin_dex_node_acct(), sl, sl + 32);
     }
     if s == tlg_stablecoin_dex_node_S_book_base {
         return w_from_be(d, sl, 44, 20);
@@ -1696,7 +1715,7 @@ fn tlg_stablecoin_dex_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     return w_from_be(d, sl, 32, 32);
 }
 
-@grant(rawstate) fn tlg_stablecoin_dex_node_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@grant(rawstate) @span(k0, 32, k1, 32, v, 32) fn tlg_stablecoin_dex_node_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if s == tlg_stablecoin_dex_node_S_lv_first {
         return lr_copy(bufaddr(tlg_stablecoin_dex_node_gx) + 288, v);
     }
@@ -1746,222 +1765,195 @@ fn tlg_stablecoin_dex_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
         return lr_copy(bufaddr(tlg_stablecoin_dex_node_gx) + 0, v);
     }
     if s == tlg_stablecoin_dex_node_S_ol_id {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 16, tv + 16, 16);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 16, tlg_stablecoin_dex_node_pbuf() + 64 + 16, 16);
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_ol_maker {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 12, tv + 12, 20);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 12, tlg_stablecoin_dex_node_pbuf() + 64 + 12, 20);
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_ol_bid {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 31, tv + 31, 1);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 31, tlg_stablecoin_dex_node_pbuf() + 64 + 31, 1);
         if gas_tempo >= Fork.T4 {
-            hd_zero(pw + 0, 13);
+            hd_zero(tlg_stablecoin_dex_node_pbuf() + 32 + 0, 13);
         }
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_ol_tick {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 29, tv + 30, 2);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 29, tlg_stablecoin_dex_node_pbuf() + 64 + 30, 2);
         if gas_tempo >= Fork.T4 {
-            hd_zero(pw + 0, 13);
+            hd_zero(tlg_stablecoin_dex_node_pbuf() + 32 + 0, 13);
         }
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_ol_amt {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 13, tv + 16, 16);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 13, tlg_stablecoin_dex_node_pbuf() + 64 + 16, 16);
         if gas_tempo >= Fork.T4 {
-            hd_zero(pw + 0, 13);
+            hd_zero(tlg_stablecoin_dex_node_pbuf() + 32 + 0, 13);
         }
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_ol_rem {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 16, tv + 16, 16);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 16, tlg_stablecoin_dex_node_pbuf() + 64 + 16, 16);
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_ol_prev {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 0, tv + 16, 16);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 0, tlg_stablecoin_dex_node_pbuf() + 64 + 16, 16);
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_ol_next {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 16, tv + 16, 16);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 16, tlg_stablecoin_dex_node_pbuf() + 64 + 16, 16);
         if gas_tempo >= Fork.T4 {
-            hd_zero(pw + 0, 13);
+            hd_zero(tlg_stablecoin_dex_node_pbuf() + 32 + 0, 13);
         }
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_ol_flip {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 15, tv + 31, 1);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 15, tlg_stablecoin_dex_node_pbuf() + 64 + 31, 1);
         if gas_tempo >= Fork.T4 {
-            hd_zero(pw + 0, 13);
+            hd_zero(tlg_stablecoin_dex_node_pbuf() + 32 + 0, 13);
         }
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_ol_ftick {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 13, tv + 30, 2);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 13, tlg_stablecoin_dex_node_pbuf() + 64 + 30, 2);
         if gas_tempo >= Fork.T4 {
-            hd_zero(pw + 0, 13);
+            hd_zero(tlg_stablecoin_dex_node_pbuf() + 32 + 0, 13);
         }
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_ov_maker {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 12, tv + 12, 20);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 12, tlg_stablecoin_dex_node_pbuf() + 64 + 12, 20);
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_ov_meta {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 11, tv + 31, 1);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 11, tlg_stablecoin_dex_node_pbuf() + 64 + 31, 1);
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_ov_tick {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 9, tv + 30, 2);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 9, tlg_stablecoin_dex_node_pbuf() + 64 + 30, 2);
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_ov_ftick {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 7, tv + 30, 2);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 7, tlg_stablecoin_dex_node_pbuf() + 64 + 30, 2);
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_ov_bidx {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 3, tv + 28, 4);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 3, tlg_stablecoin_dex_node_pbuf() + 64 + 28, 4);
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_ov_amt {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 16, tv + 16, 16);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 16, tlg_stablecoin_dex_node_pbuf() + 64 + 16, 16);
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_ov_rem {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 0, tv + 16, 16);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 0, tlg_stablecoin_dex_node_pbuf() + 64 + 16, 16);
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_ov_prev {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 16, tv + 16, 16);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 16, tlg_stablecoin_dex_node_pbuf() + 64 + 16, 16);
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_ov_next {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 0, tv + 16, 16);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 0, tlg_stablecoin_dex_node_pbuf() + 64 + 16, 16);
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_lvb_head {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 16, tv + 16, 16);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 16, tlg_stablecoin_dex_node_pbuf() + 64 + 16, 16);
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_lvb_tail {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 0, tv + 16, 16);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 0, tlg_stablecoin_dex_node_pbuf() + 64 + 16, 16);
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_lvb_liq {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 16, tv + 16, 16);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 16, tlg_stablecoin_dex_node_pbuf() + 64 + 16, 16);
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_lva_head {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 16, tv + 16, 16);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 16, tlg_stablecoin_dex_node_pbuf() + 64 + 16, 16);
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_lva_tail {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 0, tv + 16, 16);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 0, tlg_stablecoin_dex_node_pbuf() + 64 + 16, 16);
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_lva_liq {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 16, tv + 16, 16);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 16, tlg_stablecoin_dex_node_pbuf() + 64 + 16, 16);
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_lvb_lhi {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 0, tv + 16, 16);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 0, tlg_stablecoin_dex_node_pbuf() + 64 + 16, 16);
         return tlg_stablecoin_dex_node_pdone();
     }
     if s == tlg_stablecoin_dex_node_S_lva_lhi {
-        let pw = tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
-        let tv = tlg_stablecoin_dex_node_pbuf() + 64;
-        w_to_be(tv, 0, v);
-        hd_copy(pw + 0, tv + 16, 16);
+        tlg_stablecoin_dex_node_pword(s, k0, k1, 0);
+        w_to_be(tlg_stablecoin_dex_node_pbuf() + 64, 0, v);
+        hd_copy(tlg_stablecoin_dex_node_pbuf() + 32 + 0, tlg_stablecoin_dex_node_pbuf() + 64 + 16, 16);
         return tlg_stablecoin_dex_node_pdone();
     }
     let sl = tlg_stablecoin_dex_node_slot(s, k0, k1);
     if s == tlg_stablecoin_dex_node_S_book_base && tlg_stablecoin_dex_node_m != 0 && tlg_stablecoin_dex_node_err == NP_OK {
-        let r = np_group_load(np_a_dex, sl);
+        let r = np_group_load(tlg_stablecoin_dex_node_acct(), sl);
         if r != NP_OK {
             tlg_stablecoin_dex_node_err = r;
             return 0;
         }
     }
     if s == tlg_stablecoin_dex_node_S_book_quote && tlg_stablecoin_dex_node_m != 0 && tlg_stablecoin_dex_node_err == NP_OK {
-        let r = np_group_load(np_a_dex, sl);
+        let r = np_group_load(tlg_stablecoin_dex_node_acct(), sl);
         if r != NP_OK {
             tlg_stablecoin_dex_node_err = r;
             return 0;
@@ -1972,7 +1964,7 @@ fn tlg_stablecoin_dex_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
         if tlg_stablecoin_dex_node_err != NP_OK {
             return 0;
         }
-        let r = np_sstore(np_a_dex, sl, sl + 32);
+        let r = np_sstore(tlg_stablecoin_dex_node_acct(), sl, sl + 32);
         if r != NP_OK {
             tlg_stablecoin_dex_node_err = r;
         }
@@ -1981,7 +1973,7 @@ fn tlg_stablecoin_dex_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
     if tlg_stablecoin_dex_node_err != NP_OK {
         return 0;
     }
-    return hd_sstore(np_a_dex, sl, sl + 32);
+    return hd_sstore(tlg_stablecoin_dex_node_acct(), sl, sl + 32);
 }
 
 // A packed persistent cell's word (field cells of one slot), as the
@@ -1996,15 +1988,20 @@ fn tlg_stablecoin_dex_node_slot(s: u64, k0: u64, k1: u64) -> u64 {
 // three words it read and did not write (slot and word at + 96, + 160,
 // + 224), as the reference reads a struct once into a local: a read of one
 // of them is not loaded again; any write forgets them.
-fn tlg_stablecoin_dex_node_pbuf() -> u64 {
-    if tlg_stablecoin_dex_node_pb == 0 {
-        tlg_stablecoin_dex_node_pb = nd_alloc(288);
-        hd_zero(tlg_stablecoin_dex_node_pb, 288);
+@once @span(return, 288) fn tlg_stablecoin_dex_node_pbuf() -> u64 {
+    if tlg_stablecoin_dex_node_pb != 0 {
+        return tlg_stablecoin_dex_node_pb;
     }
-    return tlg_stablecoin_dex_node_pb;
+    tlg_stablecoin_dex_node_pb = nd_alloc(288);
+    if tlg_stablecoin_dex_node_pb != 0 {
+        hd_zero(tlg_stablecoin_dex_node_pb, 288);
+        return tlg_stablecoin_dex_node_pb;
+    }
+    // unreachable: nd_alloc halts rather than return 0
+    return nd_alloc(288);
 }
 
-@grant(rawstate) fn tlg_stablecoin_dex_node_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {
+@grant(rawstate) @span(return, 32) fn tlg_stablecoin_dex_node_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {
     let sl = tlg_stablecoin_dex_node_slot(s, k0, k1);
     let b = tlg_stablecoin_dex_node_pbuf();
     if tlg_stablecoin_dex_node_pl == 0 {
@@ -2042,7 +2039,7 @@ fn tlg_stablecoin_dex_node_pbuf() -> u64 {
     if tlg_stablecoin_dex_node_m != 0 && rd != 0 {
         tlg_stablecoin_dex_node_pl = 1;
         if tlg_stablecoin_dex_node_err == NP_OK {
-            let r = np_sload(np_a_dex, b, b + 32);
+            let r = np_sload(tlg_stablecoin_dex_node_acct(), b, b + 32);
             if r != NP_OK {
                 tlg_stablecoin_dex_node_err = r;
             }
@@ -2050,7 +2047,7 @@ fn tlg_stablecoin_dex_node_pbuf() -> u64 {
         return b + 32;
     }
     tlg_stablecoin_dex_node_pl = tlg_stablecoin_dex_node_m;
-    hd_peek(np_a_dex, b, b + 32);
+    hd_peek(tlg_stablecoin_dex_node_acct(), b, b + 32);
     return b + 32;
 }
 
@@ -2060,7 +2057,7 @@ fn tlg_stablecoin_dex_node_pbuf() -> u64 {
         if tlg_stablecoin_dex_node_err != NP_OK {
             return 0;
         }
-        return hd_sstore(np_a_dex, b, b + 32);
+        return hd_sstore(tlg_stablecoin_dex_node_acct(), b, b + 32);
     }
     tlg_stablecoin_dex_node_pd = 1;
     return 0;
@@ -2069,9 +2066,9 @@ fn tlg_stablecoin_dex_node_pbuf() -> u64 {
 fn tlg_stablecoin_dex_node_pflush() -> u64 {
     if tlg_stablecoin_dex_node_pd != 0 && tlg_stablecoin_dex_node_err == NP_OK {
         let b = tlg_stablecoin_dex_node_pbuf();
-        let r = np_group_load(np_a_dex, b);
+        let r = np_group_load(tlg_stablecoin_dex_node_acct(), b);
         if r == NP_OK {
-            r = np_sstore(np_a_dex, b, b + 32);
+            r = np_sstore(tlg_stablecoin_dex_node_acct(), b, b + 32);
         }
         if r != NP_OK {
             tlg_stablecoin_dex_node_err = r;
@@ -2104,7 +2101,7 @@ fn tlg_stablecoin_dex_node_do_create_pair(x0: u64) -> u64 {
 }
 
 // The precompile's call: input inp[0..n].
-fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
+@span(c20, 20, inp, n) fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
     let r = np_use(np_input_cost(n));
     if r != NP_OK {
         return r;
@@ -2116,11 +2113,13 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
     if np_abi_ok(PA_DEX, inp, n) == 0 {
         return np_rev_empty();
     }
+    let a = tlg_stablecoin_dex_node_nw() + 128;
+    let o = np_o();
+    let t = tlg_stablecoin_dex_node_nw() + 384;
     if sel == 0xa1634b14 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_stablecoin_dex_node_nw() + 128;
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_min_tick(a);
@@ -2134,7 +2133,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_stablecoin_dex_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -2143,7 +2141,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_stablecoin_dex_node_nw() + 128;
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_max_tick(a);
@@ -2157,7 +2154,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_stablecoin_dex_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -2166,7 +2162,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_stablecoin_dex_node_nw() + 128;
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_tick_spacing(a);
@@ -2180,7 +2175,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_stablecoin_dex_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -2189,7 +2183,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_stablecoin_dex_node_nw() + 128;
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_price_scale(a);
@@ -2203,7 +2196,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_stablecoin_dex_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -2212,7 +2204,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_stablecoin_dex_node_nw() + 128;
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_min_order_amount(a);
@@ -2226,7 +2217,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_stablecoin_dex_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -2235,7 +2225,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_stablecoin_dex_node_nw() + 128;
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_min_price(a);
@@ -2249,7 +2238,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_stablecoin_dex_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -2258,7 +2246,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_stablecoin_dex_node_nw() + 128;
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_max_price(a);
@@ -2272,7 +2259,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_stablecoin_dex_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -2281,7 +2267,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 0) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_stablecoin_dex_node_nw() + 128;
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = NP_OK;
         let e = tlg_stablecoin_dex_node_get_next_order_id(a);
@@ -2295,7 +2280,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_stablecoin_dex_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -2304,7 +2288,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_stablecoin_dex_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         w_from_be(a + 32, np_arg(inp, 1), 12, 20);
         tlg_stablecoin_dex_node_m = 1;
@@ -2320,7 +2303,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_stablecoin_dex_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -2329,7 +2311,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_stablecoin_dex_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 0, 32);
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = NP_OK;
@@ -2344,7 +2325,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_stablecoin_dex_node_nw() + 672);
         w_to_be(o, 32, tlg_stablecoin_dex_node_nw() + 704);
         w_to_be(o, 64, tlg_stablecoin_dex_node_nw() + 736);
@@ -2356,7 +2336,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_stablecoin_dex_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 30, 2);
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = NP_OK;
@@ -2377,7 +2356,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_stablecoin_dex_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 28, 4);
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = NP_OK;
@@ -2392,7 +2370,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
             if tlg_stablecoin_dex_node_err != NP_OK {
                 return tlg_stablecoin_dex_node_err;
             }
-            let t = tlg_stablecoin_dex_node_nw() + 384;
             lr_copy(t, bufaddr(tlg_stablecoin_dex_node_rv));
             np_rev(0xb549f7dd);
             w_to_be(np_o(), 4, t);
@@ -2403,7 +2380,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_stablecoin_dex_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -2415,7 +2391,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_stablecoin_dex_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = NP_OK;
@@ -2430,7 +2405,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_stablecoin_dex_node_nw() + 640);
         np_out_len = 32;
         return NP_OK;
@@ -2442,7 +2416,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_stablecoin_dex_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 0, 32);
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = NP_OK;
@@ -2457,7 +2430,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_stablecoin_dex_node_nw() + 736);
         w_to_be(o, 32, tlg_stablecoin_dex_node_nw() + 640);
         np_out_len = 64;
@@ -2470,7 +2442,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_stablecoin_dex_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 28, 4);
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = NP_OK;
@@ -2485,7 +2456,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, bufaddr(tlg_stablecoin_dex_node_gx) + 0);
         np_out_len = 32;
         return NP_OK;
@@ -2494,7 +2464,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_stablecoin_dex_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         w_from_be(a + 32, np_arg(inp, 1), 12, 20);
         r = np_dex_pk_key(a);
@@ -2515,7 +2484,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, bufaddr(tlg_stablecoin_dex_node_gx) + 0);
         np_out_len = 32;
         return NP_OK;
@@ -2524,7 +2492,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_stablecoin_dex_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -2552,7 +2519,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, bufaddr(tlg_stablecoin_dex_node_gx) + 0);
         np_out_len = 32;
         return NP_OK;
@@ -2564,7 +2530,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_stablecoin_dex_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -2595,7 +2560,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_stablecoin_dex_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 16, 16);
         tlg_stablecoin_dex_node_m = 1;
         tlg_stablecoin_dex_node_err = NP_OK;
@@ -2610,7 +2574,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, tlg_stablecoin_dex_node_nw() + 640);
         w_to_be(o, 32, bufaddr(tlg_stablecoin_dex_node_gx) + 32);
         w_to_be(o, 64, bufaddr(tlg_stablecoin_dex_node_gx) + 0);
@@ -2631,7 +2594,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_stablecoin_dex_node_nw() + 128;
         r = np_mut();
         if r != NP_OK {
             return r;
@@ -2663,7 +2625,6 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if np_need(n, 3) == 0 {
             return np_rev_empty();
         }
-        let a = tlg_stablecoin_dex_node_nw() + 128;
         w_from_be(a, np_arg(inp, 0), 12, 20);
         w_from_be(a + 32, np_arg(inp, 1), 30, 2);
         w_from_be(a + 64, np_arg(inp, 2), 31, 1);
@@ -2685,14 +2646,13 @@ fn tlg_stablecoin_dex_node_abi(c20: u64, inp: u64, n: u64) -> u64 {
         if r != NP_OK {
             return r;
         }
-        let o = np_o();
         w_to_be(o, 0, bufaddr(tlg_stablecoin_dex_node_gx) + 160);
         w_to_be(o, 32, bufaddr(tlg_stablecoin_dex_node_gx) + 192);
         w_to_be(o, 64, bufaddr(tlg_stablecoin_dex_node_gx) + 352);
         np_out_len = 96;
         return NP_OK;
     }
-    return np_dex_rest(c20, inp, n, sel);
+    return np_dex_else(c20, inp, n, sel);
 }
 
 // An op's result as the call's: a declared error's revert, P_err.
@@ -3019,4 +2979,3 @@ const tlg_stablecoin_dex_node_FP_MAX = 24;
     return 255;
 }
 // ---- end of node bindings ----
-@legacy;
