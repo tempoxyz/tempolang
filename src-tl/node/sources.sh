@@ -192,7 +192,7 @@ ST=${STATE_FILES:-$S/node/witness.tl $S/node/state_store.tl}
 # only into callers after it). FULL_R3=1 does the same, so r3.tl's and its
 # in-memory provider's span accessors inline as in their own tests (their
 # @insns budgets hold). Other builds keep their order.
-if [ "$SF_DISK" = 3 ] || { [ "${FULL_R3:-0}" = 1 ] && [ -z "$XE_FILES" ]; }; then
+if [ "$SF_DISK" = 3 ] || [ "${FULL_R3:-0}" = 1 ]; then
   MPT=""
   for f in $EXEC $TRIE; do case "$f" in */store/mpt.tl) MPT=$f;; esac; done
   if [ -n "$MPT" ]; then
