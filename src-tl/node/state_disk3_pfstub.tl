@@ -11,6 +11,14 @@
     return 0;
 }
 
+@total fn d3pf_nocut() -> u64 {
+    return 0;
+}
+
+@total fn d3pf_ntx() -> u64 {
+    return 0;
+}
+
 @total @span(snd, 20) fn v3k_from_tx(tx: u64, snd: u64) -> u64 {
     return 0;
 }
