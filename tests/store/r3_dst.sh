@@ -43,6 +43,11 @@
 #    halts in r3_prod before writing anything, and the parent's later root
 #    is the one a run without the child makes (r3_wsr: the parent's slots
 #    through a write set, the run without the child through r3_slot).
+#    Re-fork (modes 8, 9; docs/engine/r3_bound.md): after a stop and
+#    r3_rings_reset, a second forked process forks the workers
+#    (r3_fork_workers) and they root both blocks again to the same root;
+#    canary 9 (their r3 map made read-only, so they die) must fail
+#    without hanging.
 #  - write-set ranges (WS 1..3, docs/engine/r3.md "Write-set ranges"): the
 #    same operations with every slot write in an attached write set posted
 #    as WSR records (short ranges, ranges mixed with SLOT records, one
@@ -174,6 +179,15 @@ for r in 0 1 4 16; do
         case "$out" in *" ok=1"*) [ $rc -eq 0 ] || { echo "r3 FAIL fork R=$r mode=$m rc=$rc: $out"; fail=1; } ;; *) echo "r3 FAIL fork R=$r mode=$m rc=$rc: $out"; fail=1 ;; esac
     done
 done
+# workers forked by another process (mode 8), and its canary (mode 9: the
+# workers' r3 map read-only, so they die; the parent must fail, not hang)
+for r in 1 4 16; do
+    out=$(timeout 120 "$T/fork" $r 8 2>&1); rc=$?
+    nfork=$((nfork + 1))
+    case "$out" in *" ok=1"*) [ $rc -eq 0 ] || { echo "r3 FAIL refork R=$r rc=$rc: $out"; fail=1; } ;; *) echo "r3 FAIL refork R=$r rc=$rc: $out"; fail=1 ;; esac
+    timeout 120 "$T/fork" $r 9 >/dev/null 2>&1; rc=$?
+    if [ $rc -eq 0 ] || [ $rc -eq 124 ]; then echo "r3 FAIL canary refork-ro R=$r (rc=$rc) was not caught"; fail=1; fi
+done
 while read -r name root; do
     [ -f tests/store/vectors/$name.json ] || continue
     "$T/gv" - < tests/store/vectors/$name.json > "$T/$name.lines" || { echo "r3 FAIL genesis $name: convert"; fail=1; continue; }
@@ -182,5 +196,5 @@ while read -r name root; do
         [ $rc -eq 0 ] || { echo "r3 FAIL genesis $name R=$r: $out (want $root)"; fail=1; }
     done
 done < tests/store/vectors/state_roots.txt
-[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges), 20 canaries caught, branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
+[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges), 21 canaries caught, branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
 exit $fail

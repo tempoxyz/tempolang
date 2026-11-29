@@ -51,6 +51,7 @@
 //
 // Checked.
 
+const D3X_NONE = 18446744073709551615; // d3x_r3_request: the stager failed
 const D3X_CB = 4096;               // the control page (shared)
 const D3X_RN = 1024;               // ring entries
 const D3X_RE = 32;                 // an entry: start @0 | bytes @8 | block @16 | epoch @24
@@ -90,6 +91,11 @@ const D3X_R3ACK = 192;             // restarts done (stager)
 
 var d3x_on: u64;                   // 1: the stager owns the store (validator, mempool process); 2 in the stager
 var d3x_key: [u8; 16] = "TL_D3_STX=";
+// TL_D3X_SLOW (tests): the stager sleeps this many ms before each entry it
+// takes, so entries wait in the ring when r3 restarts (a catch-up streams
+// them)
+var d3x_k_slow: [u8; 16] = "TL_D3X_SLOW=";
+var d3x_slow: u64;
 var d3x_c: u64;                    // D3X_CRB, shared
 var d3x_ar: u64;                   // D3X_AB, shared
 var d3x_pid: u64;                  // the stager
@@ -699,7 +705,7 @@ fn d3x_kid_bump() -> u64 {
 
 // The validator, r3's rings reset (store/r3.tl r3_rings_reset): the stager
 // asked to fork nw workers (flush_ops fl) over its own store; returns the
-// first entry their pages lack (P), or U64_ALL when the stager failed to
+// first entry their pages lack (P), or D3X_NONE when the stager failed to
 // answer.
 fn d3x_r3_request(nw: u64, fl: u64) -> u64 {
     let n = wadd(d3x_cr(D3X_R3ACK), 1);
@@ -714,7 +720,7 @@ fn d3x_r3_request(nw: u64, fl: u64) -> u64 {
         it = it + 1;
     }
     if d3x_cr(D3X_R3ACK) != n {
-        return U64_ALL;
+        return D3X_NONE;
     }
     return d3x_cr(D3X_R3P);
 }
@@ -928,6 +934,9 @@ fn d3x_child(ppid: u64) -> u64 {
     let it = 0;
     while it < 18446744073709551615 fuel 18446744073709551615 {
         r3_reap_forked();
+        if d3x_slow > 0 && q < d3x_cr(D3X_PUT) {
+            r3s_wait(d3x_cwp(D3X_ERR), d3x_cr(D3X_ERR), wmul(d3x_slow, 1000000));
+        }
         if d3x_cr(D3X_R3REQ) > d3x_cr(D3X_R3ACK) {
             d3x_r3_fork(q);
         }
@@ -956,6 +965,10 @@ fn d3x_open() -> u64 {
     d3x_on = 0;
     if d3_env_num(bufaddr(d3x_key), 10, 0, 0) != 1 || d3s_up != 1 || d3s_inl != 0 || d3_store != 1 {
         return 0;
+    }
+    d3x_slow = d3_env_num(bufaddr(d3x_k_slow), 12, 0, 0);
+    if d3x_slow > 1000 {
+        d3x_slow = 1000;
     }
     if d3x_c == 0 {
         d3x_c = r3s_shm(D3X_CRB);
@@ -1050,7 +1063,7 @@ fn d3x_miss_ok(ev: u64) -> u64 {
 
 // Counters: 0 on, 1 built, 2 published from a keep, 3 from staging, 4 cut,
 // 5 drains, 6 advances, 7 ring waits, 8 bytes, 9 stager ms finalizing, 10
-// records the stager handed, 11 entries taken.
+// records the stager handed, 11 entries taken, 12 r3 restarts it forked.
 fn d3x_stat(i: u64) -> u64 {
     if i == 0 {
         return d3x_on;
@@ -1088,13 +1101,19 @@ fn d3x_stat(i: u64) -> u64 {
     if i == 10 {
         return d3x_cr(D3X_NREC);
     }
+    if i == 12 {
+        return d3s_n_xrest;
+    }
+    if i == 13 {
+        return d3s_n_xcatch;
+    }
     return d3x_cr(D3X_TAKEN);
 }
 
 // "stx built= kpub= fpub= cut= drains= advances= waits= bytes= stms= rec=
-// taken=" (tests: tests/node/state_disk3/run.sh reads it; state_disk3_r3.tl
+// taken= xrest= xcat=" (tests: tests/node/state_disk3/run.sh reads it; state_disk3_r3.tl
 // d3s_report prints it after r3's line).
-var d3x_words: [u8; 96] = "stx built=| kpub=| fpub=| cut=| drains=| advances=| waits=| bytes=| stms=| rec=| taken=|";
+var d3x_words: [u8; 112] = "stx built=| kpub=| fpub=| cut=| drains=| advances=| waits=| bytes=| stms=| rec=| taken=| xrest=| xcat=|";
 
 fn d3x_report() -> u64 {
     if d3x_on != 1 {
@@ -1102,12 +1121,12 @@ fn d3x_report() -> u64 {
     }
     let k = 0;
     let i = 0;
-    while k < 11 fuel 11 {
-        while i < 96 && d3x_words[i] != '|' fuel 96 {
+    while k < 13 fuel 13 {
+        while i < 112 && d3x_words[i] != '|' fuel 112 {
             put(d3x_words[i]);
             i = i + 1;
         }
-        if i < 96 {
+        if i < 112 {
             i = i + 1;
         }
         put_num(d3x_stat(k + 1));

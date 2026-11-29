@@ -708,6 +708,37 @@ for e in "TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_D3_MERGE_K=32 TL_V2_RECHECK=1 TL_
     else bad "stager $e seed $s: exit $rx $(grep -m1 'state_disk3' "$W/x.out")"; fi
   done
 done
+# r3 restarted under the stager past its memory budget (docs/engine/r3_bound.md;
+# TL_D3_R3_XU: a budget of 64 live units, so restarts come every few blocks;
+# TL_D3X_SLOW=2: the stager waits 2 ms before each entry, so entries wait in
+# the ring at a restart): the validator stops the workers, the stager merges
+# its layers and forks the new ones, the published entries from its point
+# stream in. At 1 and 2 workers every G, E, R and C line alike, at least one
+# restart and one record caught up. Canaries: the catch-up streams nothing
+# (TL_D3S_XCAN=1) or starts one entry late (TL_D3S_XCAN=2): caught.
+for R in 1 2; do
+  for s in 1 2; do
+    "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
+    cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+    rx=0
+    TL_D3_R3=1 TL_D3_R3_W=$R TL_D3_STX=1 TL_D3_R3_XU=64 TL_D3X_SLOW=2 "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+    xr=$(stx "$W/x.out" xrest || :)
+    xc=$(stx "$W/x.out" xcat || :)
+    if [ "$rx" = 0 ] && [ "${xr:-0}" -ge 1 ] && [ "${xc:-0}" -ge 1 ]; then cmp_runs "stager restart R=$R seed $s ($xr restarts, $xc records caught up, $(stx "$W/x.out" taken) taken)" "$W/f.out" "$W/x.out"
+    else bad "stager restart R=$R seed $s: exit $rx restarts ${xr:-none} caught up ${xc:-none} $(grep -m1 'state_disk3' "$W/x.out" || :)"; fi
+  done
+done
+for c in 1 2; do
+  caught=0
+  for s in 1 2 3; do
+    "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
+    cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+    rx=0
+    TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_D3_R3_XU=64 TL_D3X_SLOW=2 TL_D3S_XCAN=$c "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+    if [ "$rx" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null; then caught=$((caught + 1)); fi
+  done
+  [ "$caught" -ge 1 ] && ok "stager restart canary $c caught in $caught of 3 seeds" || bad "stager restart canary $c not caught"
+done
 # the block-begin prefetch alone with the stager (TL_V3_PF=4: admission's
 # prefetch off, no side table; node/state_disk3_pfb.tl d3pf_run): the
 # validator reads v2 at its view, so each batch begins as its misses do and

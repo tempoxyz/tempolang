@@ -2988,6 +2988,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/r3_sys.tl` | `r3s_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it |
 | `src-tl/store/r3_sys.tl` | `r3s_wof` | raw syscalls: mmap(NULL, 4096, PROT_READ   PROT_WRITE, MAP_PRIVATE   MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero |
 | `src-tl/store/r3_sys.tl` | `r3s_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent, a negative errno (above 2^64 - 4096) when it fails |
+| `src-tl/store/r3_sys.tl` | `r3s_rdonly` | raw syscall: mprotect(a & ~4095, n rounded up to pages, PROT_READ) of a region the caller names (another store's shared map in a forked worker): no buffers; the result ignored |
 | `src-tl/store/r3_sys.tl` | `r3s_getpid` | raw syscall: getpid |
 | `src-tl/store/r3_sys.tl` | `r3s_pdeath` | raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a worker dies with the process that forked it, and exits at once if that one is already gone |
 | `src-tl/store/r3_sys.tl` | `r3s_clock` | raw syscall: clock_gettime(clock) into its own 16-byte r3s_ts; nanoseconds |

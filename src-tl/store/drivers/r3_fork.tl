@@ -20,6 +20,15 @@
 // child: block 2's two roots must be the same. Prints "r3_fork R= mode=
 // reached= past= roots= ok=" and exits 1 unless ok ("FAIL: a forked child
 // published" when the child got past).
+//
+// Modes 8 and 9 (R > 0; docs/engine/r3_bound.md): no publishing child;
+// after the stop the parent resets the rings (r3_rings_reset) and another
+// forked process (a stager) forks the new workers (r3_fork_workers), which
+// root both blocks again: block 2's root must be the first run's. Mode 8
+// makes a page the workers never touch read-only in them; mode 9 (a
+// canary) makes r3's own shared map read-only, so every worker faults at
+// its first write and the parent must stop on the dead workers (an error
+// or a halt) instead of waiting: it must fail.
 
 var f_arg: [u8; 32];
 var f_a: [u8; 32];
@@ -32,6 +41,7 @@ var f_r2: [u8; 32];
 var f_m_bad: [u8; 40] = "r3_fork: FAIL: a forked child published";
 var f_wsm: u64;            // 1: slots go through the write set (mode 7's first run)
 var f_wh: u64;             // the write set's head
+var f_ro: [u8; 512];       // r3_fork_workers' read-only regions (modes 8, 9)
 const F_WCAP = 4096;
 const F_KCAP = 1024;
 
@@ -158,6 +168,31 @@ fn f_child(mode: u64) -> u64 {
     return 0;
 }
 
+// The stager (modes 8, 9): a child forks r workers over r3's mapping, the
+// region at a (n bytes) read-only in them, then reaps them until all are
+// gone (they leave on the parent's stop, or die) and exits. Its pid, or
+// 0 when the fork failed.
+fn f_stager(r: u64, a: u64, n: u64) -> u64 {
+    let pid = r3s_fork();
+    if pid == 0 {
+        pf_w64(bufaddr(f_ro), 512, 0, a);
+        pf_w64(bufaddr(f_ro), 512, 8, n);
+        if r3_fork_workers(r, 0, bufaddr(f_ro), 1) != 0 {
+            r3s_exit(3);
+        }
+        let k = 0;
+        while r3_reap_forked() > 0 && k < 600000 fuel 600000 {
+            r3s_wait(bufaddr(f_ro) + 504, 0, 1000000);
+            k = k + 1;
+        }
+        r3s_exit(0);
+    }
+    if pid > 18446744073709547520 {
+        return 0;
+    }
+    return pid;
+}
+
 fn f_start(r: u64, first: u64) -> u64 {
     let inl = 0;
     let n = r;
@@ -220,7 +255,11 @@ fn main() -> u64 {
     if r3_root(1, bufaddr(f_root)) != 0 {
         ok = 0;
     }
-    if mode != 0 && f_fork_child(sh, mode) != 0 {
+    let refork = 0;
+    if mode >= 8 && r > 0 {
+        refork = 1;
+    }
+    if mode != 0 && mode < 8 && f_fork_child(sh, mode) != 0 {
         ok = 0;
     }
     let reached = pf_r64(sh, 4096, 0);
@@ -235,8 +274,22 @@ fn main() -> u64 {
     if r > 0 && r3_isprod() != 0 {
         ok = 0;
     }
-    // again without the child: the same root of block 2
-    if f_start(r, 0) != 0 {
+    // again without the child: the same root of block 2 (modes 8, 9:
+    // from workers another process forks)
+    let spid = 0;
+    if refork == 1 {
+        if r3_rings_reset(r, 0) != 0 {
+            return pf_halt(83);
+        }
+        if mode == 8 {
+            spid = f_stager(r, r3s_shm(4096), 4096);
+        } else {
+            spid = f_stager(r, r3_sh(), R3_SHB);
+        }
+        if spid == 0 {
+            return pf_halt(84);
+        }
+    } else if f_start(r, 0) != 0 {
         return pf_halt(82);
     }
     if r3_isprod() != 1 {
@@ -252,11 +305,14 @@ fn main() -> u64 {
     f_block(2);
     let e2 = r3_root(2, bufaddr(f_r2));
     r3_stop(r3_prod(4));
+    if spid != 0 && r3s_reap(spid, 0) != spid {
+        ok = 0;
+    }
     let same = 0;
     if e1 == 0 && e2 == 0 && pf_cmp(bufaddr(f_root), bufaddr(f_r2)) == 1 {
         same = 1;
     }
-    if mode != 0 && (reached != 1 || past != 0) {
+    if mode != 0 && mode < 8 && (reached != 1 || past != 0) {
         ok = 0;
     }
     if same == 0 {

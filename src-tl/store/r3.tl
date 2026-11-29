@@ -4496,9 +4496,11 @@ var r3_wss: u64;           // write-set entries skipped by kind (not a slot: the
     return 0;
 }
 
-// In the forker: its workers that exited are reaped; one that died without
-// leaving on a STOP gets R3_E_DEAD in its error word, which the producer
-// reads. The workers still running.
+// In the forker: its workers that exited are reaped; one of the current
+// workers (its pid still in its control words) that died without leaving
+// on a STOP gets R3_E_DEAD in its error word, which the producer reads. A
+// worker of an earlier fork (the producer's r3_rings_reset zeroed its
+// words after it left) is only reaped. The workers still running.
 @total fn r3_reap_forked() -> u64 {
     let n = 0;
     let w = 0;
@@ -4507,7 +4509,7 @@ var r3_wss: u64;           // write-set entries skipped by kind (not a slot: the
         if pid != 0 {
             let g = r3s_reap(pid, 1);
             if g == pid {
-                if r3_shr(1024 * w + R3_C_GONE) != 1 && r3_shr(1024 * w + 384) == 0 {
+                if r3_shr(1024 * w + R3_C_PID) == pid && r3_shr(1024 * w + R3_C_GONE) != 1 && r3_shr(1024 * w + 384) == 0 {
                     r3_shw(1024 * w + 384, R3_E_DEAD);
                 }
                 r3_pid[w] = 0;
