@@ -2,7 +2,8 @@
 # harness's) built speculative blocks once vg_spec_want and vg_co_want took
 # vg_fed() (an "M" line or the RPC pool) for their mempool source: its
 # blocks shrank to ~600 transactions with the leader waiting ~250 ms a
-# block (why the speculative path starves the build is still open), and txgen
+# block (each child took the mempool before the ready ring was drained:
+# bugrev/spec_undrained), and txgen
 # tip20 on the in-memory node fell from 34.7k to 3.6k tx/s. The RPC pool
 # now counts only for a validator among several, through vg_spec_rpc(nv),
 # @pre(n > 1) with nv the epoch's player count; dropping the count from

@@ -1,0 +1,20 @@
+# A speculative build's forked child (node/propose.tl pr_fork) selects from
+# the mempool as the fork left it, and TL_SPLITVAL's consensus process pumps
+# the ready ring only between network polls (node_intake, one SPV_PUMP_US
+# slice a turn): what came in while it waited out the previous child in
+# vt_node_propose (pr_fx_take, ~250 ms of a full block) was still in the
+# ring when the next child forked, right after that proposal, so that child
+# built only the slice pumped since. A lone RPC-fed validator proposed every
+# other block with 416-1,833 transactions against ~8,000 for the one before;
+# with the children also slow (c6412a3a's stale warm-build generation) every
+# block was the slice, ~600 transactions, 3,165 against 34,812 tx/s on
+# 87be2bab. vg_spec_run drains the ring first (vg_spec_drain) and the build
+# it starts (vg_sp_go) is @after(vg_spec_drain): dropping the drain is 132
+# at the call.
+class=out-of-order-state
+fix="fix(node): a speculative build drains the ready ring before it takes the mempool"
+file=node/val_glue.tl
+edit='s/    vg_spec_drain\(\);\n//'
+build=validator
+expect=132
+at='vg_sp_go\('
