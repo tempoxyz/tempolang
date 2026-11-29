@@ -45,7 +45,28 @@
 // answered.
 //
 // Roles (xq_set_role): the consensus process XIN_RA (admission and the
-// leader), front worker s XIN_RF + s. The head's facts the hot shape takes
+// leader), front worker s XIN_RF + s.
+//
+// TL_XE_ADM_PROC=1 (off by default until measured) moves admission into a
+// process of its own (role XIN_RAP), forked once from the consensus process
+// right after the front workers (so it holds their eventfds and ring header
+// to wake them) and, like them, without the node's state
+// (node/val_harness.tl vh_fork_idle): a worker's answer then waits for
+// admission alone, not for the leader's next step between its proposals.
+// It owns the worker rings' consumer ends, the ready ring's producer end
+// and the fin ring's consumer end, and pool slots 0 .. XAD_POOL - XIN_GEN
+// (and footprint slots below XIN_FPA); the consensus process keeps the top
+// XIN_GEN slots for the general records it pools from its mempool (xe_adm.tl
+// xe_adm_part: two admissions over one slab, never the same slot) and frees
+// those itself. Admission's state reads come from what the leader publishes
+// (src-tl/xe/xe_seam_node.tl's caches: seen values of its sealed blocks,
+// balances by account index, token policies; its head's facts on the
+// control page): a record whose sender's balance is not published yet waits
+// in its ring (later records of that worker behind it) and the leader fills
+// it at its next step, asked on a request ring; the leader refreshes each
+// finalized ref's sender before it gives the ref back. A transaction today's
+// path decided before (refused here for a reason pl_admit may not share) goes
+// there again (XIN_R_FWD), so its answer stays pl_admit's. The head's facts the hot shape takes
 // (chain id, gas constants) go from admission to the workers on a shared
 // page (xin_ctl, a version word odd while written), with admission's
 // pooled count at offset 40.
@@ -63,6 +84,22 @@ const XIN_ANS = 4096;          // an answer's room
 const XIN_QN = 131072;         // the ready and fin rings' u32 refs (XAD_POOL)
 const XIN_R_INCL = 14;         // a verdict of xe_in's: the head shows it included (pl_admit's replay error)
 const XIN_FULL = 126976;       // pooled refs from which a hot request is answered "txpool is full" (XAD_POOL - XIN_N)
+const XIN_RAP = 3;             // admission's own process's role (TL_XE_ADM_PROC=1)
+const XIN_GEN = 16384;         // with it: the pool slots the consensus process keeps for general records (the top ones)
+const XIN_FPA = 8192;          // and the footprint slots admission's process takes (the rest are the consensus process's)
+const XIN_ALO = 114688;        // XAD_POOL - XIN_GEN: refs below are admission's process's
+const XIN_RQN = 16384;         // the request ring's entries (xe_seam_node.tl XSN_RQE bytes each)
+const XIN_C_HEAD = 512;        // control page: the leader's head facts: seq @512, timestamp @520, gas limit @528, number @536
+const XIN_C_A = 2560;          // admission's process's counters (its own lines): 16 words
+const XIN_C_AR = 2688;         // and its refusals by code: 16 words
+const XIN_C_NAP = 4088;        // a word nobody writes: admission's process sleeps on it (a timed wait)
+const XIN_ASPIN = 64;          // passes that found nothing before it sleeps
+const XIN_ANAP = 50000;        // its sleep (ns): the longest a published record waits for it when busy lately
+const XIN_AIDLE = 2048;        // passes in a row with nothing after which it sleeps XIN_ANAPL instead
+const XIN_ANAPL = 1000000;     // (an idle node's admission wakes 1,000 times a second, not 20,000)
+const XIN_R_FWD = 15;          // a verdict of xe_in's: today's path decided this transaction before
+const XIN_FWN = 65536;         // admission's process: transactions it sent today's path (direct-mapped)
+const XIN_FWM = 65535;
 
 var xin_on: u64;               // 1: the rings exist (xin_init ran)
 var xin_k: u64;                // workers with rings
@@ -71,7 +108,30 @@ var xin_a: [u64; 16];
 var xin_rq: u64;               // the ready ring (A->L) and the fin ring (L->A): u32 refs
 var xin_fq: u64;
 var xin_ctl: u64;              // 4096 shared bytes: version, chain, gtx, gzero, gfloor, pooled
-var xin_role: u64;             // this process: 0 none, 1 admission and the leader, 2 a worker
+var xin_role: u64;             // this process: 0 none, 1 admission and the leader (only the leader when xin_aon), 2 a worker, 3 admission's own process
+var xin_aon: u64;              // 1: TL_XE_ADM_PROC=1, admission in a process of its own
+var xin_apid: u64;             // its pid (the consensus process's)
+var xin_rqq: u64;              // the request ring (admission -> the leader)
+var xin_k_ap: [u8; 16] = "TL_XE_ADM_PROC=";
+var xin_k_cpu: [u8; 16] = "TL_XE_ADM_CPU=";
+var xin_ahd: [u64; 4];         // admission's process: the head facts it took (seq, timestamp, gas limit, number)
+var xin_aidle: u64;            // passes in a row that found nothing
+var xin_n_wait: u64;           // records that waited for a balance, sent today's path again (XIN_R_FWD), passes, sleeps
+var xin_n_fwd: u64;
+var xin_n_pass: u64;
+var xin_n_nap: u64;
+var xin_acpu: u64;             // the CPU it pinned itself to + 1 (0: none)
+var xin_fwk: [u64; 65536];     // its forwarded transactions: replay key | 1, valid_before
+var xin_fwv: [u64; 65536];
+var xin_lfin: u64;             // the leader: its own general refs freed (with 3)
+var xin_lstep_n: u64;          // its steps
+var xin_lhd: u64;              // the head number it last published
+var xin_rfk: [u64; 4096];      // its refreshes this step: account idx + 1, step
+var xin_rfs: [u64; 4096];
+var xin_tmp4: [u8; 8];
+var xin_tmp16: [u8; 16];
+var xin_fma: [u8; 24];         // the fee manager's address (0xfeec, 18 zero bytes)
+var xin_abusy: u64;            // ns admission spent in passes that had records or fins (the stats line's abusy_us)
 var xin_said: u64;             // the stats line's next time (ms)
 // a worker's own
 var xin_s: u64;                // its slot
@@ -249,6 +309,14 @@ fn xin_init(k: u64) -> u64 {
     // workers forked later hold no owner handle), the leader interning the
     // general tier's footprints (xe_fp.tl)
     let acap = xin_acap();
+    xin_aon = 0;
+    if imp_env(bufaddr(xin_k_ap), 15, 0) == 1 {
+        xin_aon = 1;
+    }
+    let ar = XIN_RA;
+    if xin_aon == 1 {
+        ar = XIN_RAP;
+    }
     if xai_plan(2 * acap) != 0 || xe_adm_plan() != 0 || xe_fe_plan(n) != 0 || xs_plan(XFP_KCAP, XFP_WCAP) != 0 || xm_open(XO_POP) != 0 || xai_init(acap, wadd(imp_now_us(), 7)) != 0 {
         return 0;
     }
@@ -257,15 +325,33 @@ fn xin_init(k: u64) -> u64 {
     // nobody sleeps on these two (each side polls them in its loop): no
     // fence in their publish or release, so the leader's calls stay
     // allocation-free (xo_fence's first use maps its page)
-    xin_rq = xq_new(XIN_QN, 4, XIN_RA, XIN_RA, XQ_O_NOFENCE);
-    xin_fq = xq_new(XIN_QN, 4, XIN_RA, XIN_RA, XQ_O_NOFENCE);
+    xin_rq = xq_new(XIN_QN, 4, ar, XIN_RA, XQ_O_NOFENCE);
+    xin_fq = xq_new(XIN_QN, 4, XIN_RA, ar, XQ_O_NOFENCE);
     if xin_rq == XQ_NONE || xin_fq == XQ_NONE {
         return 0;
     }
+    if xin_aon == 1 {
+        // admission's own process: its asks, and the caches the leader
+        // publishes for it (xe_seam_node.tl), mapped before every fork
+        xin_rqq = xq_new(XIN_RQN, XSN_RQE, XIN_RAP, XIN_RA, XQ_O_NOFENCE);
+        if xin_rqq == XQ_NONE {
+            return 0;
+        }
+        if xsn_ap_map(acap, xin_rqq) != 0 {
+            return 0;
+        }
+        // the fee manager indexed now, while this process still writes the
+        // account index: after the fork only admission's process inserts,
+        // and the leader's x3 finds it (xe_idx.tl xi_init)
+        let fm = bufaddr(xin_fma);
+        store8(fm, 0xfe);
+        store8(fm + 1, 0xec);
+        xai_insert(fm);
+    }
     let s = 0;
     while s < n && s < 16 fuel 16 {
-        let q = xq_new(XIN_N, XR_SZ, XIN_RF + s, XIN_RA, 0);
-        let a = xq_anew(XIN_AB, XIN_RF + s, XIN_RA, 0);
+        let q = xq_new(XIN_N, XR_SZ, XIN_RF + s, ar, 0);
+        let a = xq_anew(XIN_AB, XIN_RF + s, ar, 0);
         if q == XQ_NONE || a == XQ_NONE {
             return 0;
         }
@@ -313,9 +399,110 @@ fn xin_start() -> u64 {
         // they read no state: forked without it (node/val_harness.tl)
         vh_fork_idle(1);
         vr_fr_n = rfr_start(vr_fr_k);
+        if xin_aon == 1 && xin_on == 1 {
+            // after the workers: it wakes them (their eventfds and ring
+            // header), and it reads no state either
+            xin_afork();
+        }
         vh_fork_idle(0);
     }
     xin_role_a();
+    return 0;
+}
+
+// TL_XE_ADM_PROC=1: admission's own process forked (it never returns:
+// xin_achild); its pid kept.
+fn xin_afork() -> u64 {
+    let pp = xo_getpid();
+    flush();
+    na_eflush();
+    let pid = xo_fork();
+    if pid == 0 {
+        xin_achild(pp);
+        exit(0);
+    }
+    if pid > 18446744073709547520 {
+        rt_fatal(97);
+    }
+    xin_apid = pid;
+    // the account index's one writer is admission's process now: the
+    // leader's x3 only finds (xe_idx.tl xi_get_ax)
+    xi_wpid = pid;
+    // the workers' publish eventfd (node/rpc_fw.tl fw_map) wakes whoever
+    // drains their rings, admission's process now: the consensus process
+    // stops polling it (net/peers.tl np_poll), so a publish no longer
+    // wakes the leader for nothing
+    np_xfd = 0;
+    return 0;
+}
+
+// Admission's process after its fork: it dies with the consensus process,
+// pins itself (TL_XE_ADM_CPU=c: CPU c; else role A's CPU in xe_topo.tl's
+// table, XE_TOPO or its default, folded onto the CPUs this process may
+// use), builds its own generated code (as a front worker does: it forks
+// before the node sets its up), takes its role, its pool slots, the
+// leader's caches for its seams, and runs.
+fn xin_achild(pp: u64) -> u64 {
+    xo_pdeath(pp);
+    let c = imp_env(bufaddr(xin_k_cpu), 14, 1048576);
+    if c < 1024 {
+        if xo_pin(c) == 0 {
+            xin_acpu = c + 1;
+        }
+    } else {
+        if xn_env() == 0 {
+            xn_spec_default();
+        }
+        if xn_parse() == 0 && xn_assign() == 0 {
+            let r = xn_rid(XN_K_A, 0);
+            let cpu = xn_cpu_of(r);
+            if r != 0 && cpu < 1024 && xo_pin(cpu) == 0 {
+                xin_acpu = cpu + 1;
+            }
+        }
+    }
+    pc_jit_init();
+    n_out = 0;
+    xq_set_role(XIN_RAP);
+    // page tables over the shared regions it reads and writes (a forked
+    // child has none: xe_mem.tl xm_attach)
+    xm_attach((1 << XM_R_RECS) | (1 << XM_R_FP) | (1 << XM_R_AIX));
+    xe_adm_open();
+    xe_adm_tfix();
+    if xe_adm_part(0, XIN_ALO, 0, XIN_FPA) != 0 || xsn_ap_on() != 0 {
+        rt_fatal(97);
+    }
+    xin_role = 3;
+    xin_f0 = xo_faults();
+    xin_fs = xin_f0;
+    xin_aloop();
+    return 0;
+}
+
+// Admission's process: passes until the consensus process is gone
+// (PR_SET_PDEATHSIG); after XIN_ASPIN passes that found nothing, each
+// further one waits XIN_ANAP first.
+fn xin_aloop() -> u64 {
+    let k = 0;
+    while k < XQ_FUEL fuel XQ_FUEL {
+        let n = xin_astep();
+        if n == 0 {
+            xin_aidle = wadd(xin_aidle, 1);
+            if xin_aidle > XIN_ASPIN {
+                // idle a while (XIN_AIDLE passes, ~0.1 s): longer naps
+                let ns = XIN_ANAP;
+                if xin_aidle > XIN_AIDLE {
+                    ns = XIN_ANAPL;
+                }
+                xin_n_nap = wadd(xin_n_nap, 1);
+                xo_wait(mem_sl(xin_ctlp(), 4096, XIN_C_NAP, 8), 0, ns);
+            }
+        } else {
+            xin_aidle = 0;
+        }
+        k = k + 1;
+    }
+    exit(0);
     return 0;
 }
 
@@ -336,6 +523,13 @@ fn xin_role_a() -> u64 {
     xq_set_role(XIN_RA);
     xe_adm_open();
     xin_role = 1;
+    if xin_aon == 1 {
+        // the general records only: the top XIN_GEN slots (its role stays
+        // 1, the leader's; xin_aon says admission runs elsewhere)
+        if xe_adm_part(XIN_ALO, XAD_POOL, XIN_FPA, XFP_NS) != 0 {
+            rt_fatal(97);
+        }
+    }
     xin_f0 = xo_faults();
     xin_fs = xin_f0;
     return 0;
@@ -832,6 +1026,9 @@ fn xin_fw_due() -> u64 {
 // place) and released, the admitted refs published to the leader and
 // moved onto its queue (xe_src_adm.tl xsa_pump): how many records.
 fn xin_drain() -> u64 {
+    if xin_role == 1 && xin_aon == 1 {
+        return xin_lstep();
+    }
     if xin_role != 1 {
         return 0;
     }
@@ -850,7 +1047,8 @@ fn xin_drain() -> u64 {
     }
     let f0 = xo_faults();
     xin_pub_facts();
-    xin_fins();
+    let tb0 = xo_now();
+    let nf = xin_fins();
     let gl = 0;
     if imp_env != 0 {
         gl = load64(imp_env_m() + BE_GAS_LIMIT);
@@ -870,6 +1068,8 @@ fn xin_drain() -> u64 {
         total = wadd(total, xin_drain1(s));
         s = s + 1;
     }
+    let tb1 = xo_now();
+    let nh = wadd(total, nf);
     // the mempool's new entries, 255 a batch, up to 16 batches a step
     let m = 0;
     while m < 16 fuel 16 {
@@ -880,7 +1080,11 @@ fn xin_drain() -> u64 {
         }
         m = m + 1;
     }
+    let tb2 = xo_now();
     xin_ready();
+    if nh != 0 {
+        xin_abusy = wadd(xin_abusy, wadd(wsub(tb1, tb0), wsub(xo_now(), tb2)));
+    }
     xsa_pump();
     store64(xin_ctlp() + 40, xe_adm_pooled());
     xin_fx = wadd(xin_fx, wsub(xo_faults(), f0));
@@ -948,7 +1152,9 @@ fn xin_drain1(s: u64) -> u64 {
     let raw = xq_ar(xin_a[s], 0, XIN_AB);
     // the run's state keys read ahead in one batch (xe_seam_node.tl
     // xe_adm_pf; a no-op on the in-memory state)
-    if xn_pf_on() != 0 {
+    // (not in admission's own process: it holds no state, and its seams
+    // read the leader's caches)
+    if xin_role != 3 && xn_pf_on() != 0 {
         let p = 0;
         while p < n && p < 255 fuel 255 {
             xe_adm_pf(xq_at(c, f, p, XR_SZ));
@@ -959,19 +1165,36 @@ fn xin_drain1(s: u64) -> u64 {
     let j = 0;
     let end = 0;
     let k = 0;
+    let wt = 0;
     while j < n && j < 255 fuel 255 {
         let r = xq_at(c, f, j, XR_SZ);
         let ref = XAD_NONE;
-        if mp_find(r + XR_HASH) != MP_NONE {
+        if xin_role == 3 && (xin_fwd_has(r) == 1 || xsn_kv_get(XSN_T_MP, r + XR_HASH) > xad_now) {
+            // today's path decided it before (it forwarded it, or the
+            // leader's mempool holds it): there again
+            xad_refuse(r, XIN_R_FWD);
+            xin_n_fwd = wadd(xin_n_fwd, 1);
+        } else if xin_role != 3 && mp_find(r + XR_HASH) != MP_NONE {
             // already pending as a general record (today's path took it,
             // xin_mfeed pools it: no pending cell of admission's), as
-            // pl_admit's "already known"
+            // pl_admit's "already known" (admission's own process cannot
+            // read the mempool: its forward table stands in, xin_fwd_has)
             xad_refuse(r, XAD_R_DUP);
         } else {
+            xsn_unk = 0;
             ref = xe_adm_one(r, raw, XIN_AB);
+            if ref == XAD_NONE && xsn_unk == 1 {
+                // its sender's balance not published yet: it waits (and
+                // the records behind it), the later ones' senders asked too
+                xe_adm_unref(XAD_R_ACCT);
+                xin_n_wait = wadd(xin_n_wait, 1);
+                wt = 1;
+                break;
+            }
         }
         if ref == XAD_NONE {
             xin_dup(r);
+            xin_fwd_note(r);
         }
         if ref != XAD_NONE {
             xin_n_adm = wadd(xin_n_adm, 1);
@@ -985,16 +1208,35 @@ fn xin_drain1(s: u64) -> u64 {
         }
         j = j + 1;
     }
-    xin_n_in = wadd(xin_n_in, n);
-    xq_rel(c, f, n);
+    if wt == 1 {
+        // the waiting run's other senders asked for now, so one leader
+        // step fills them all
+        let i = j + 1;
+        while i < n && i < 255 fuel 255 {
+            let r2 = xq_at(c, f, i, XR_SZ);
+            if (xr_flags(r2) & (XR_F_HOT | XR_F_SENDER)) == (XR_F_HOT | XR_F_SENDER) {
+                let si = xe_adm_idx(r2 + XR_SENDER);
+                if si < XAD_NOIX {
+                    xe_adm_bal(r2 + XR_SENDER, si, bufaddr(xin_tmp16));
+                }
+            }
+            i = i + 1;
+        }
+        xsn_unk = 0;
+    }
+    xin_n_in = wadd(xin_n_in, j);
+    xq_rel(c, f, j);
     xin_fps(k);
     if end != 0 {
         xq_arel(xq_cons(xin_a[s], 4), end);
     }
     // the worker shares this process's file table (node/rpc_workers.tl's
-    // clone): its eventfd written once a run, when it sleeps with records out
-    rfr_wake(s);
-    return n;
+    // clone; admission's own process forked after it, holding the same
+    // eventfd): its eventfd written once a run, when it sleeps with records out
+    if j > 0 {
+        rfr_wake(s);
+    }
+    return j;
 }
 
 
@@ -1059,6 +1301,11 @@ fn xin_mfeed() -> u64 {
     while c < 4096 && k < 255 && q < mp_tail fuel 4096 {
         c = c + 1;
         let s = mp_slot(q);
+        if mp_st[s] != MP_FREE && xin_aon == 1 {
+            // admission's own process cannot read the mempool: its hash in
+            // the leader's table instead (xe_seam_node.tl XSN_T_MP)
+            xsn_kv_put(XSN_T_MP, mp_hash_of(s), wadd(xin_lts(), XSN_MPT), xin_lts());
+        }
         if mp_st[s] != MP_FREE {
             let n = mp_len[s & (MP_N - 1)];
             if n == 0 || n > XAD_RAWC {
@@ -1165,6 +1412,124 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
     return 0;
 }
 
+// The stats line with admission in its own process (xin_lstep): the same
+// fields, admission's counters from its control page lines, then its own.
+@total fn xin_lstats() -> u64 {
+    if xin_role != 1 {
+        return 0;
+    }
+    let ap = 0;
+    if xin_aon == 1 {
+        ap = 1;
+    }
+    na_eputs(bufaddr(xin_m_st), 32);
+    na_enum(xin_sv(ap, 0, xin_n_in));
+    na_eput(47);
+    na_enum(xin_sv(ap, 1, xin_n_adm));
+    na_eput(47);
+    na_enum(xin_sv(ap, 2, xin_n_rdy));
+    na_eput(47);
+    na_enum(wadd(xin_sv(ap, 3, xin_n_fin), xin_lfin));
+    na_eput(47);
+    na_enum(wadd(xin_sv(ap, 4, 0), wsub(xe_adm_pooled(), wmul(ap, XIN_ALO))));
+    // refusals by code (xe_adm.tl XAD_R_*), the nonzero ones as code:count
+    // page faults: this process's (admission, the leader, the rest of the
+    // consensus process) since the last line, then the workers' since their
+    // start (xe_mem.tl's meter: both 0 in the steady state)
+    let f = xo_faults();
+    na_eputs(bufaddr(xin_m_flt), 21);
+    na_enum(wsub(f, xin_fs));
+    na_eput(47);
+    na_enum(wsub(xin_fx, xin_fxs));
+    na_eput(47);
+    xin_fs = f;
+    xin_fxs = xin_fx;
+    let wf = 0;
+    let wx = 0;
+    let w = 0;
+    while w < xin_k && w < 16 fuel 16 {
+        wf = wadd(wf, load64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * w, 8)));
+        wx = wadd(wx, load64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * w + 8, 8)));
+        w = w + 1;
+    }
+    na_enum(wf);
+    na_eput(47);
+    na_enum(wx);
+    na_eputs(bufaddr(xin_m_ref), 16);
+    let k = 1;
+    while k < 16 fuel 16 {
+        let v = xad_n_ref[k];
+        if ap == 1 {
+            v = load64(mem_sl(xin_ctlp(), 4096, XIN_C_AR + 8 * k, 8));
+        }
+        if v != 0 {
+            na_eput(32);
+            na_enum(k);
+            na_eput(58);
+            na_enum(v);
+        }
+        k = k + 1;
+    }
+    na_eputs(bufaddr(xin_m_mp), 16);
+    na_enum(xin_n_mp);
+    na_eput(47);
+    na_enum(xin_n_big);
+    na_eput(47);
+    na_enum(wadd(xin_n_fp, xin_sv(ap, 5, 0)));
+    if ap == 1 {
+        // admission's process: cpu + 1, records that waited for a balance,
+        // sent today's path again, asks (dropped), the leader's fills on
+        // asks, refreshes at finalization, token reads, seen cells put,
+        // taken back, overwritten early, its passes, sleeps, page faults
+        na_eputs(bufaddr(xin_m_ap), 61);
+        na_enum(xin_sv(1, 12, 0));
+        na_eput(47);
+        na_enum(xin_sv(1, 6, 0));
+        na_eput(47);
+        na_enum(xin_sv(1, 7, 0));
+        na_eput(47);
+        na_enum(xin_sv(1, 8, 0));
+        na_eput(47);
+        na_enum(xin_sv(1, 9, 0));
+        na_eput(47);
+        na_enum(xsn_count(2));
+        na_eput(47);
+        na_enum(xsn_count(3));
+        na_eput(47);
+        na_enum(xsn_count(4));
+        na_eput(47);
+        na_enum(xsn_count(5));
+        na_eput(47);
+        na_enum(xsn_count(6));
+        na_eput(47);
+        na_enum(xsn_count(7));
+        na_eput(47);
+        na_enum(xin_sv(1, 10, 0));
+        na_eput(47);
+        na_enum(xin_sv(1, 11, 0));
+        na_eput(47);
+        na_enum(xin_sv(1, 13, 0));
+    }
+    // admission's time in passes that had work (us)
+    na_eputs(bufaddr(xin_m_ab), 10);
+    na_enum(xin_sv(ap, 14, xin_abusy) / 1000);
+    na_eput(10);
+    na_eflush();
+    return 0;
+}
+
+var xin_m_ab: [u8; 16] = " abusy_us ";
+var xin_m_ap: [u8; 64] = " ap cpu/wait/fwd/ask/askd/fill/ref/tok/sp/sd/ev/pass/nap/flt ";
+
+// The stats line's counter i: admission's process's (its control page
+// words) when ap is 1, else v.
+@total fn xin_sv(ap: u64, i: u64, v: u64) -> u64 {
+    if ap == 1 && i < 16 {
+        return load64(mem_sl(xin_ctlp(), 4096, XIN_C_A + 8 * i, 8));
+    }
+    return v;
+}
+
 // Counters for the stats line.
 @insns(25)
 @total fn xin_count(k: u64) -> u64 {
@@ -1176,4 +1541,390 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
     if k == 5 { return xin_n_in; }
     if k == 6 { return xin_n_full; }
     return xin_n_adm;
+}
+
+
+// ---- admission's own process (TL_XE_ADM_PROC=1) ------------------------------
+
+// One pass: the leader's head facts (xe_adm_head when they changed), the
+// fin ring's refs freed, every worker's ring admitted (xin_drain1: its
+// waits and forwards), the admitted refs on the ready ring, the pooled
+// count for the workers (with the leader's XIN_GEN slots counted full, so
+// the workers' XIN_FULL keeps its meaning), the counters. What it did.
+fn xin_astep() -> u64 {
+    if xin_role != 3 {
+        return 0;
+    }
+    if xin_popd == 0 {
+        xin_popd = 1;
+        xin_pop_tables();
+        if xo_stack(XO_STKF) != 0 {
+            return 0;
+        }
+        xin_f0 = xo_faults();
+        xin_fs = xin_f0;
+    }
+    xin_n_pass = wadd(xin_n_pass, 1);
+    xin_ahead();
+    if xin_apend() == 0 {
+        if (xin_n_pass & 1023) == 0 {
+            xin_apub();
+        }
+        return 0;
+    }
+    let tb0 = xo_now();
+    let total = xin_fins();
+    let s = 0;
+    while s < xin_k && s < 16 fuel 16 {
+        total = wadd(total, xin_drain1(s));
+        s = s + 1;
+    }
+    total = wadd(total, xin_ready());
+    if total != 0 {
+        xin_abusy = wadd(xin_abusy, wsub(xo_now(), tb0));
+    }
+    store64(xin_ctlp() + 40, xe_adm_pooled());   // the leader's XIN_GEN slots count as pooled here
+    if total != 0 || (xin_n_pass & 1023) == 0 {
+        xin_apub();
+    }
+    return total;
+}
+
+// Admission's process: 1 when a worker's ring or the fin ring holds
+// entries it has not released (two shared words a ring, no clock read).
+@total fn xin_apend() -> u64 {
+    if wsub(xq_stat(xin_fq, 6), xq_stat(xin_fq, 7)) != 0 {
+        return 1;
+    }
+    let s = 0;
+    while s < xin_k && s < 16 fuel 16 {
+        let q = xin_q[s];
+        if wsub(xq_stat(q, 6), xq_stat(q, 7)) != 0 {
+            return 1;
+        }
+        s = s + 1;
+    }
+    return 0;
+}
+
+// Admission's process: the head facts the leader published (xin_lhead),
+// taken when they changed. 1 when they did.
+fn xin_ahead() -> u64 {
+    let c = xin_ctlp();
+    let v = load64(c + XIN_C_HEAD);
+    if v == xin_ahd[0] || (v & 1) == 1 {
+        return 0;
+    }
+    let ts = load64(c + XIN_C_HEAD + 8);
+    let gl = load64(c + XIN_C_HEAD + 16);
+    let num = load64(c + XIN_C_HEAD + 24);
+    if load64(c + XIN_C_HEAD) != v {
+        return 0;
+    }
+    xin_ahd[0] = v;
+    xin_ahd[1] = ts;
+    xin_ahd[2] = gl;
+    xin_ahd[3] = num;
+    xe_adm_head(ts, 0, gl);
+    xsn_hd = num;
+    return 1;
+}
+
+// Admission's process: its counters onto its lines of the control page
+// (the leader's stats line prints them), the page faults every 1,024
+// passes.
+fn xin_apub() -> u64 {
+    let c = xin_ctlp();
+    store64(c + XIN_C_A, xin_n_in);
+    store64(c + XIN_C_A + 8, xin_n_adm);
+    store64(c + XIN_C_A + 16, xin_n_rdy);
+    store64(c + XIN_C_A + 24, xin_n_fin);
+    store64(c + XIN_C_A + 32, wsub(xe_adm_pooled(), XIN_GEN));
+    store64(c + XIN_C_A + 40, xin_n_fp);
+    store64(c + XIN_C_A + 48, xin_n_wait);
+    store64(c + XIN_C_A + 56, xin_n_fwd);
+    store64(c + XIN_C_A + 64, xsn_count(0));
+    store64(c + XIN_C_A + 72, xsn_count(1));
+    store64(c + XIN_C_A + 80, xin_n_pass);
+    store64(c + XIN_C_A + 88, xin_n_nap);
+    store64(c + XIN_C_A + 96, xin_acpu);
+    store64(c + XIN_C_A + 112, xin_abusy);
+    if (xin_n_pass & 1023) == 0 {
+        store64(c + XIN_C_A + 104, wsub(xo_faults(), xin_f0));
+    }
+    let k = 0;
+    while k < 16 fuel 16 {
+        store64(mem_sl(c, 4096, XIN_C_AR + 8 * k, 8), xad_n_ref[k]);
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Admission's process: 1 when today's path decided record r's transaction
+// before (xin_fwd_note) and its valid_before has not passed.
+@span(r, XR_SZ) fn xin_fwd_has(r: u64) -> u64 {
+    if (xr_flags(r) & (XR_F_HOT | XR_F_SENDER)) != (XR_F_HOT | XR_F_SENDER) {
+        return 0;
+    }
+    let k = load64(r + XR_REPLAY) | 1;
+    let h = (k >> 48) & XIN_FWM;
+    if xin_fwk[h] == k && xin_fwv[h] > xad_now {
+        return 1;
+    }
+    return 0;
+}
+
+// Admission's process: record r refused for a reason its worker sends to
+// today's path (pl_admit may take it into the mempool, as a general record
+// the leader pools): its transaction remembered, so a repeat goes there
+// again instead of being admitted beside it here.
+@span(r, XR_SZ) fn xin_fwd_note(r: u64) -> u64 {
+    if xin_role != 3 {
+        return 0;
+    }
+    let fl = xr_flags(r);
+    let code = (fl >> 8) & 255;
+    if (fl & (XR_F_HOT | XR_F_SENDER)) != (XR_F_HOT | XR_F_SENDER) || code == 0 || code == XAD_R_DUP || code == XAD_R_FULL || code == XIN_R_INCL {
+        return 0;
+    }
+    let k = load64(r + XR_REPLAY) | 1;
+    let h = (k >> 48) & XIN_FWM;
+    xin_fwk[h] = k;
+    xin_fwv[h] = load64(r + XR_VB);
+    return 0;
+}
+
+// ---- the leader with admission in its own process ------------------------------
+
+// node_intake's step (xin_drain) in the consensus process: the facts
+// (chain and gas constants for the workers, the head for admission, the
+// token policies again at a new head), admission's asks filled, the
+// general records pooled from the mempool (its own slots) and queued for
+// the leader, admission's ready refs moved onto the leader's queue and the
+// finalized ones sent back (xe_src_adm.tl xsa_pump, each A ref's sender's
+// balance refreshed first), the stats line. What it did.
+fn xin_lstep() -> u64 {
+    if xin_popd == 0 {
+        xin_popd = 1;
+        xin_pop_tables();
+        if xo_stack(XO_STKF) != 0 {
+            return 0;
+        }
+        xin_f0 = xo_faults();
+        xin_fs = xin_f0;
+    }
+    let f0 = xo_faults();
+    xin_lstep_n = wadd(xin_lstep_n, 1);
+    xin_pub_facts();
+    xin_lhead();
+    let total = xin_lfill();
+    let m = 0;
+    while m < 16 fuel 16 {
+        let k = xin_mfeed();
+        total = wadd(total, k);
+        if k < 255 {
+            break;
+        }
+        m = m + 1;
+    }
+    total = wadd(total, xin_lready());
+    total = wadd(total, xsa_pump());
+    xin_fx = wadd(xin_fx, wsub(xo_faults(), f0));
+    let now = imp_now_ms();
+    if now >= xin_said {
+        xin_said = wadd(now, 1000);
+        xin_lstats();
+        xin_lalive();
+    }
+    return total;
+}
+
+// The leader: its head's facts on the control page (timestamp, gas limit,
+// number) when they changed, and the token policies read again at a new
+// number.
+fn xin_lhead() -> u64 {
+    if imp_env == 0 {
+        return 0;
+    }
+    let gl = load64(imp_env_m() + BE_GAS_LIMIT);
+    if gl == 0 {
+        gl = 18446744073709551615;
+    }
+    let ts = load64(imp_env_m() + BE_TIMESTAMP);
+    let num = load64(imp_env_m() + BE_NUMBER);
+    let c = xin_ctlp();
+    let v = load64(c + XIN_C_HEAD);
+    if v != 0 && load64(c + XIN_C_HEAD + 8) == ts && load64(c + XIN_C_HEAD + 16) == gl && load64(c + XIN_C_HEAD + 24) == num {
+        return 0;
+    }
+    store64(c + XIN_C_HEAD, wadd(v | 1, 0));
+    store64(c + XIN_C_HEAD + 8, ts);
+    store64(c + XIN_C_HEAD + 16, gl);
+    store64(c + XIN_C_HEAD + 24, num);
+    store64(c + XIN_C_HEAD, wadd(v | 1, 1));
+    if v == 0 {
+        // the two tokens admission's columns fix (pathUSD, AlphaUSD) in the
+        // table from the start, so their transfers are hot from the first
+        // record rather than after admission asked
+        let t = bufaddr(xin_fma);
+        store8(t, 0x20);
+        store8(t + 1, 0xc0);
+        xsn_tok_add(t);
+        store8(t + 19, 1);
+        xsn_tok_add(t);
+        store8(t, 0xfe);
+        store8(t + 1, 0xec);
+        store8(t + 19, 0);
+    }
+    if num != xin_lhd {
+        xin_lhd = num;
+        xsn_tok_refresh();
+    }
+    return 1;
+}
+
+// The leader: admission's asks (balances by account index, token
+// policies) filled from the state. How many.
+fn xin_lfill() -> u64 {
+    let c = xq_cons(xin_rqq, 42);
+    let f = xq_peek(c, XIN_RQN);
+    if f == 0 {
+        return 0;
+    }
+    let n = xq_full_n(f);
+    let j = 0;
+    while j < n && j < XIN_RQN fuel XIN_RQN {
+        let e = xq_at(c, f, j, XSN_RQE);
+        let w = load64(e);
+        let a = mem_sl(e, XSN_RQE, 8, 20);
+        if (w & 255) == XSN_RK_BAL {
+            xsn_bal_fill(w >> 8, a, xin_lhd, 0);
+        } else if (w & 255) == XSN_RK_TOK {
+            xsn_tok_add(a);
+        }
+        j = j + 1;
+    }
+    xq_rel(c, f, n);
+    return n;
+}
+
+// The leader: its own general refs (xin_mfeed's) onto its queue.
+fn xin_lready() -> u64 {
+    let t = bufaddr(xin_tmp4);
+    let k = 0;
+    while k < XIN_QN fuel XIN_QN {
+        if xe_adm_pop(mem_sl(t, 8, 0, 4), 1) != 1 {
+            break;
+        }
+        xsa_lpush(xe_ld32(t));
+        k = k + 1;
+    }
+    return k;
+}
+
+// The leader: 1 when ref r is one of its own general records (pooled and
+// freed here), not admission's process's.
+@total fn xin_lown(r: u64) -> u64 {
+    if xin_role == 1 && xin_aon == 1 && r >= XIN_ALO {
+        return 1;
+    }
+    return 0;
+}
+
+// The leader: its own general ref r freed (finalized or dropped).
+fn xin_lfree(r: u64) -> u64 {
+    if xe_adm_drop(r & XAD_PMK) == 0 {
+        xin_lfin = wadd(xin_lfin, 1);
+    }
+    return 0;
+}
+
+// The leader, before admission's ref r goes back on the fin ring: its
+// sender's balance cell read again (once a step a sender), so admission
+// never frees the pending debit of a transaction whose block the cell
+// does not show yet.
+fn xin_lref(r: u64) -> u64 {
+    if xin_role != 1 || xin_aon != 1 || r >= XIN_ALO {
+        return 0;
+    }
+    // the sender's index in admission's account index (shared, its one
+    // writer admission's process; a reader here is safe): not the
+    // record's XR_IDX, which TL_XE=3's x3_prep overwrites with its own
+    // index. A sender admission admitted is in the index's cells (one in
+    // its stash has no cell and goes today's path).
+    let x = xe_src_rec(r);
+    let si = xai_find(x + XR_SENDER);
+    if si >= XAD_NOIX {
+        return 0;
+    }
+    let h = si & 4095;
+    if xin_rfk[h] == wadd(si, 1) && xin_rfs[h] == xin_lstep_n {
+        return 0;
+    }
+    xin_rfk[h] = wadd(si, 1);
+    xin_rfs[h] = xin_lstep_n;
+    xsn_bal_fill(si, x + XR_SENDER, xin_lhd, 1);
+    return 1;
+}
+
+// The leader, at a seal (xe_pipe.tl xe_fin_keep): the seen values of the
+// block's transactions admission admitted, for its seen checks.
+@span(refs, n * 4) fn xin_lsealed(refs: u64, n: u64) -> u64 {
+    if xin_role != 1 || xin_aon != 1 {
+        return 0;
+    }
+    let now = 0;
+    if imp_env != 0 {
+        now = load64(imp_env_m() + BE_TIMESTAMP);
+    }
+    let i = 0;
+    while i < n && i < XIN_QN fuel XIN_QN {
+        let r = xe_ld32(refs + i * 4) & XAD_PMK;
+        if r < XIN_ALO {
+            let x = xe_src_rec(r);
+            if (xr_flags(x) & XR_F_SENDER) != 0 {
+                xsn_kv_put(XSN_T_SEEN, x + XR_SEEN, load64(x + XR_VB), now);
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The leader: its head's timestamp (s), 0 before it has one.
+fn xin_lts() -> u64 {
+    if imp_env == 0 {
+        return 0;
+    }
+    return load64(imp_env_m() + BE_TIMESTAMP);
+}
+
+// The leader: admission's ref r back on its queue (its block not
+// finalized): its seen value, if put, taken back.
+fn xin_lback(r: u64) -> u64 {
+    if xin_role != 1 || xin_aon != 1 || r >= XIN_ALO {
+        return 0;
+    }
+    let x = xe_src_rec(r);
+    if (xr_flags(x) & XR_F_SENDER) != 0 {
+        xsn_kv_del(XSN_T_SEEN, x + XR_SEEN);
+    }
+    return 0;
+}
+
+// The leader, once a second: admission's process still runs (it is this
+// process's child); the node stops when it died, its intake gone.
+var xin_m_dead: [u8; 48] = "node: xin admission process died, status ";
+fn xin_lalive() -> u64 {
+    if xin_apid == 0 {
+        return 0;
+    }
+    if xo_wait4(xin_apid, 1) == xin_apid {
+        na_eputs(bufaddr(xin_m_dead), 41);
+        na_enum(xo_wstat);
+        na_eput(10);
+        na_eflush();
+        rt_fatal(97);
+    }
+    return 0;
 }

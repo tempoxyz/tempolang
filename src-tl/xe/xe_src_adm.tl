@@ -22,7 +22,18 @@
 //
 // Transactions that reach the consensus process's mempool another way (the
 // node input's M file, peers' gossip, today's RPC path for shapes xe does
-// not take) are not proposed by the pipeline from here.
+// not take) are pooled as general records by admission's step (xe_in.tl
+// xin_mfeed) and proposed from here too.
+//
+// With admission in a process of its own (TL_XE_ADM_PROC=1, xe_in.tl) the
+// general records are the consensus process's own refs (xin_lown: the top
+// XIN_GEN slots): they skip the ready ring (xsa_lpush onto the queue) and are
+// freed here when xsa_flush meets them (xin_lfree), while admission's refs
+// take both rings as above, each one's sender's balance refreshed for
+// admission before it goes back (xin_lref); a sealed block's admitted
+// transactions publish their seen values (xsa_sealed), taken back when the
+// block's refs return to the queue (xsa_back). xsa_live counts admission's
+// refs only then.
 
 const XSA_N = 131072;          // refs: admission's pool slots (XAD_POOL)
 const XSA_NM = 131071;
@@ -40,6 +51,8 @@ var xsa_pt: u64;
 var xsa_mp: [u64; 131072];     // a general record's mempool ring position + 1 (xe_in.tl xin_mfeed), 0 none
 var xsa_n_in: u64;             // refs taken from the ready ring, sent back
 var xsa_n_out: u64;
+var xsa_n_lin: u64;            // the consensus process's own refs queued, freed (TL_XE_ADM_PROC=1)
+var xsa_n_lout: u64;
 
 // A held ref onto the queue's tail (XSA_READY).
 @insns(31)
@@ -66,13 +79,26 @@ fn xsa_flush() -> u64 {
         return 0;
     }
     let m = xq_free_n(f);
+    // admission in its own process (xe_in.tl, TL_XE_ADM_PROC=1): the
+    // consensus process's own general refs freed here, not sent; each of
+    // admission's refs' senders read again first, so admission frees a
+    // pending debit only once its balance cell shows the block (xin_lref)
+    let i = 0;
     let j = 0;
-    while j < m && j < n && j < XSA_N fuel XSA_N {
-        xe_st32(xq_slot(p, f, j, 4), xsa_pr[wadd(ph, j) & XSA_NM]);
-        j = j + 1;
+    while i < n && j < m && i < XSA_N fuel XSA_N {
+        let r = xsa_pr[wadd(ph, i) & XSA_NM];
+        i = i + 1;
+        if xin_lown(r) == 1 {
+            xin_lfree(r);
+            xsa_n_lout = wadd(xsa_n_lout, 1);
+        } else {
+            xin_lref(r);
+            xe_st32(xq_slot(p, f, j, 4), r);
+            j = j + 1;
+        }
     }
     xq_pub(p, f, j);
-    xsa_ph = wadd(ph, j);
+    xsa_ph = wadd(ph, i);
     xsa_n_out = wadd(xsa_n_out, j);
     return j;
 }
@@ -92,6 +118,33 @@ fn xsa_give(r: u64) -> u64 {
     xsa_pr[xsa_pt & XSA_NM] = r;
     xsa_pt = wadd(xsa_pt, 1);
     return 1;
+}
+
+// One of the consensus process's own general refs onto the queue
+// (xe_in.tl xin_lready, TL_XE_ADM_PROC=1).
+fn xsa_lpush(r: u64) -> u64 {
+    if r >= XSA_N || xsa_st[r] != 0 {
+        return 0;
+    }
+    if xsa_push(r) == 1 {
+        xsa_n_lin = wadd(xsa_n_lin, 1);
+        return 1;
+    }
+    return 0;
+}
+
+// A ref going back to the queue (xe_src.tl xe_src_requeue): with
+// admission in its own process, its seen value taken back (xe_in.tl
+// xin_lback; its block was not finalized).
+fn xsa_back(r: u64) -> u64 {
+    return xin_lback(r);
+}
+
+// A sealed block's refs (xe_src.tl xe_src_sealed, from xe_pipe.tl
+// xe_fin_keep): admission's own process reads their seen values
+// (xe_in.tl xin_lsealed).
+@span(refs, n * 4) fn xsa_sealed(refs: u64, n: u64) -> u64 {
+    return xin_lsealed(refs, n);
 }
 
 // Admission's step (xe_in.tl xin_drain, from node/val_glue.tl node_intake):
