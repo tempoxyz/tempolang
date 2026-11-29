@@ -1644,7 +1644,13 @@ fn node_start(gen: u64) -> u64 {
     // forked before the recovery workers so each process has its own
     // the RPC's front workers and the metrics process (node/val_harness.tl)
     // (vr_listen bit 33: after J, so its listener is in their set)
-    vgl_vr_listen(1 << 33);
+    if FW_XE == 1 {
+        // xe's intake (STATE_FILES=xe): its front workers start after its
+        // rings (src-tl/xe/xe_in.tl xin_listen)
+        xin_listen();
+    } else {
+        vgl_vr_listen(1 << 33);
+    }
     vh_go();
     spv_start();
     if mp_fd != 0 || vr_on == 1 {
@@ -2175,6 +2181,13 @@ fn node_intake(now: u64) -> u64 {
         vg_iq_admit(end);
     }
     vg_iq_post();
+    // xe's intake (STATE_FILES=xe): the front workers' records admitted
+    // (src-tl/xe/xe_in.tl xin_drain)
+    if FW_XE == 1 {
+        if xin_drain() > 0 {
+            vg_in_hot = 1;
+        }
+    }
     let d = wsub(imp_now_us(), t0);
     if d > vg_in_max {
         vg_in_max = d;

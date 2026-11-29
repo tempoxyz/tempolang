@@ -8,7 +8,8 @@
 # shapes (key orders, whitespace, ids, upper-case hex, other headers,
 # malformed and cut requests, pipelining). Transactions, signed by
 # drivers/node_load.tl over keys from drivers/node_keys.tl:
-#   txgen's tip20 shape (kind 8: hot) and kind 8 with valid_after set (hot);
+#   txgen's tip20 shape (kind 8: hot) and kind 8 with valid_after set (not
+#   hot: the kernel takes valid_after 0 only);
 #   the other kinds (EIP-1559, protocol, 2D, fresh-key and expiring 0x76,
 #   sponsored ones with a fee payer signature, kind 8);
 #   kind 8 with a priority fee over the max fee, with a call value, on
@@ -64,8 +65,8 @@ echo "$line"
 get() { echo "$line" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
 [ "$(get fail)" = 0 ] || fail "mismatches"
 [ "$(get n)" = "$n" ] || fail "read $(get n) of $n transactions"
-# every kind 8 of the first two runs and the mixed run's share are hot; none of the mutations
-[ "$(get hot)" -ge 576 ] || fail "hot $(get hot) < 576"
+# every kind 8 of the first run and the mixed run's share are hot; none of the mutations
+[ "$(get hot)" -ge 512 ] || fail "hot $(get hot) < 512"
 [ "$(get notmine)" = 0 ] || fail "not mine $(get notmine)"
 [ "$(get shapes)" -ge 20 ] || fail "shapes $(get shapes)"
 [ "$(get memo)" -ge 16 ] || fail "memo $(get memo) < 16"

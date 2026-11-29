@@ -137,6 +137,15 @@ if [ "${STATE_FILES:-}" = xe ]; then
   else
     STATE_FILES=full
   fi
+  # xe's intake (src-tl/xe/xe_in.tl): node/rpc_files.sh links this copy of
+  # rpc_fw.tl with FW_XE = 1, then xe_in.tl; scripts/node-devnet/build-validator.sh
+  # links xe_src_adm.tl and this copy of xe_src.tl with XSV_ADM = 1 in
+  # xe_src.tl's place
+  FWD=$(mktemp -d)
+  sed 's/^const FW_XE = 0;/const FW_XE = 1;/' "$S/node/rpc_fw.tl" > "$FWD/rpc_fw.tl"
+  sed 's/^const XSV_ADM = 0;/const XSV_ADM = 1;/' "$S/xe/xe_src.tl" > "$FWD/xe_src.tl"
+  FW_XE_SRC="$FWD/rpc_fw.tl $S/xe/xe_in.tl"
+  XSV_ADM_SRC="$S/xe/xe_src_adm.tl $FWD/xe_src.tl"
 fi
 SF_DISK=0
 if [ "${STATE_FILES:-}" = disk2 ]; then echo "sources.sh: STATE_FILES=disk2 is retired: use disk3 (docs/engine/disk3.md)" >&2; exit 2; fi

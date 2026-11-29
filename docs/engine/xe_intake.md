@@ -457,3 +457,88 @@ table, account index, per-sender debits); in the node its seen and balance reads
 state until the kernel's committed columns are readable (src-tl/xe/xe_seam_node.tl). Not yet measured on the
 node: the front workers' syscalls (~10 us/tx of kernel time for the loopback answer, docs/engine/xe_intake.md
 section 1a) and the F -> A handoff (~0.1-0.3 us/tx by TPC's ring numbers).
+
+## 7. Intake on the node (STATE_FILES=xe)
+
+src-tl/xe/xe_in.tl wires the front end (section 6) and admission (section 5) into a STATE_FILES=xe validator, so a
+hot transaction is decoded, hashed and recovered once and never reaches pl_admit, the spv ready ring, mp_add, the
+recovery workers or classification. It runs with TL_XE_SRC=1; without it (the default for now) an xe validator keeps
+today's intake and xe's pipeline its v0 feed from the mempool.
+
+```mermaid
+flowchart LR
+  W[front worker s: xe_fe_stage per request, xe_fe_batch per loop] -- XR records, xq ring s --> A
+  W -- raw bytes, xq arena s --> A
+  A[consensus process, admission: xin_drain, xe_adm_batch in place, verdict in the record's flags] -- release, eventfd --> W
+  A -- admitted refs, ready ring --> L[consensus process, leader: xe_src_adm.tl, xe_pipe]
+  L -- finalized and dropped refs, fin ring --> A
+  W -- not mine, or another refusal --> P[today's path: rfr ring, pl_admit]
+```
+
+- No mempool process: xe's intake owns the mempool role whatever TL_SPLITVAL says, and the node's state is held
+  once. Today's mempool process (node/spv.tl) mirrors the whole state (ovl_mirror) to run pl_admit beside the
+  consensus process, a second copy that grows with every block; admission's reads (balances, seen slots, the
+  account index) are the consensus process's own, so xe's intake does not fork it. The front workers fork from the
+  consensus process without the state (node/val_harness.tl vh_fork_idle), after xe's rings exist.
+- Build: node/rpc_fw.tl carries `const FW_XE = 0;` and xe/xe_src.tl `const XSV_ADM = 0;`, and the code branches
+  on them (rpc_fw.tl in fw_parse, fw_answer_conn, fw_answer_head, fw_loop, fw_child and fw_close; node/spv.tl in
+  spv_start; node/val_glue.tl where the front workers start and in node_intake; xe_src.tl in each xe_src_*). tl0c drops a
+  branch on a false constant, calls to undefined functions included, so the full and disk3 validators and the
+  offline builder are unchanged. node/sources.sh, for STATE_FILES=xe, makes copies with the constants at 1:
+  node/rpc_files.sh links rpc_fw.tl's with xe_in.tl after it, scripts/node-devnet/build-validator.sh links
+  xe_src_adm.tl and xe_src.tl's in xe_src.tl's place.
+- Start (spv_start, xin_start): xe's allocator planned and opened (the account index, admission's pool slab
+  XM_R_RECS, the workers' xe_fe staging), one ring (4096 XR entries) and one 16 MiB arena per front worker, the
+  ready ring and the fin ring (2^17 u32 refs each), then the workers forked. Roles (xq_set_role): XIN_RA (2) the
+  consensus process, XIN_RF + s (16 + s) front worker s. Every shared word has one writer.
+- Worker: a complete keep-alive eth_send... request goes to xe_fe_stage first; a staged record of the hot shape is
+  queued on its connection as an xe request (its position in the worker's ring), anything else goes today's path at
+  once. Once per loop, after today's recoveries flushed, xe_fe_batch completes the staged batch and xin_fw_flush
+  publishes the records (raw bytes into the arena, raw_ref the arena offset). With records out it sleeps with its
+  asleep word set, so admission's rfr_wake reaches it (its 2 ms wait the backstop). The facts the hot shape needs
+  (chain id, gas constants) and admission's pooled count come on a shared page admission writes.
+- Admission (node_intake's hook, between network polls, and before each selection): xin_drain frees the fin ring's
+  refs (xe_adm_fin), drains every worker's ring, up to 255 records a worker a pass, admits them in place in
+  contiguous runs with xe_adm_batch over the arena (each record's verdict written into its flags), releases them
+  with their arena bytes, wakes the worker through its eventfd (the workers share the consensus process's file
+  table), and puts admission's ready queue onto the ready ring. The head's facts (wall-clock seconds, base fee 0 as
+  pl_exec's admission uses, the head env's gas limit) are set first. A stats line once a second: `node: xin
+  in/adm/rdy/fin/pool`.
+- Answers, per connection in order with its other requests: admitted, xe_fe's answer (rpc_one's bytes); XAD_R_DUP,
+  {"code":-32000,"message":"already known"}; XAD_R_FULL, {"code":-32003,"message":"txpool is full"}; and while
+  admission's pool holds XIN_FULL (2^17 - 4096) refs or more, "txpool is full" at once, before staging, with no hold
+  loop. Any other refusal (the balance, the window, a bad signature, ...) sends that request on today's path from
+  there, so its answer is pl_admit's whatever it says.
+- Leader: xe_src_adm.tl (xsa_*) behind xe_src.tl's names. Admission's step ends by moving the ready ring's refs onto
+  the leader's own queue (xsa_pump); pop, requeue (head) and retry (tail, dropped after XSV_TRIES) stay there; fin
+  and drop queue refs for the fin ring, which the next step sends. The pipeline's calls, under the voter's handlers
+  (@run: nothing they reach allocates), never touch the rings. Records and raw bytes are read in place in the pool
+  slab (xe_src_rec, xe_src_raw).
+- RPC: with no mempool process, every call the front workers do not answer themselves (eth_blockNumber,
+  eth_getBlockByNumber, eth_getTransactionReceipt, ...) reaches the consensus process through their rings and is
+  answered between its steps from its own RPC store, which files a finalized block's header, transactions and
+  receipt data (node/rpc.tl) before it moves the head eth_blockNumber reports, in the same process. So a reported
+  block is readable at once, with its receipts; tests/xe/in.sh checks it while transactions arrive and land. The two rings are the seam an admission process of its own would take; it needs admission's
+  state reads served without the node's state (the kernel's committed columns, section 5), which is not there yet.
+
+Run: build with `STATE_FILES=xe sh scripts/node-devnet/build-validator.sh seed/tlc <out>` and start it as any
+validator with its RPC on; `bash tests/xe/in.sh` (scripts/test.sh GROUP=xe, xe_in) runs a lone xe validator and a
+full one on tests/node/pipe_devnet's one-validator genesis, sends both the same eth_sendRawTransaction calls over
+HTTP (tests/xe/in_send.sh) and checks the answers byte for byte (but each run's hashes), that every admitted
+transaction landed, that xe's pipeline proposed them, the full node's import of the xe chain (pipe_devnet), that no
+mempool process ran, that no other process of the xe validator holds a quarter of its memory (PSS), and that every
+block eth_blockNumber reports is readable at once with a receipt for each of its transactions.
+
+Indicative (a 48-core box, the test's one-validator devnet, 40 transfers; not a benchmark): the xe validator's
+admission stats `in/adm/rdy/fin/pool 60/40/40/40/0 refused 2:10 4:5 9:5` (the 10 repeats, 5 expired, 5 unfunded);
+its processes: the consensus process 1,344 MB RSS (1,159 MB PSS), two front workers ~36 MB PSS each, 18 idle
+recovery and helper processes ~8 MB PSS each. The full validator on the same run: consensus process 567 MB PSS and
+its mempool process 670 MB PSS (the mirrored state), plus its workers.
+
+The account index's @insns budgets (xe/xe_aix.tl) are the validator's: with the intake, xai_plan and xai_init run in
+the validator, so its hash keys and probe cap are no longer constants there and xai_home, the probe loops and the
+batch forms cost what check0 measures on the xe validator (the probe ~39 instructions a cell there).
+
+Not yet: transactions that reach the mempool another way (gossip, the node input, today's RPC path for shapes xe
+does not take) are not proposed while the intake is on; a transaction admission refused for a reason pl_admit does
+not share (its pending debits, the account index) can be admitted by today's path and then waits in the mempool.

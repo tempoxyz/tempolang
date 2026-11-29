@@ -36,6 +36,13 @@
 // bytes is left to the mempool (xsv_n_big): the v0 cells hold the transfer
 // shape.
 
+// 1 in a STATE_FILES=xe validator (scripts/node-devnet/build-validator.sh
+// links a copy of this file with it set, after src-tl/xe/xe_src_adm.tl):
+// while xe's intake feeds the pipeline (xin_src_on, src-tl/xe/xe_in.tl)
+// every xe_src_* below forwards to xe_src_adm.tl's xsa_* (admission's pool
+// and ready ring), so the v0 feed never runs; 0 elsewhere (the offline
+// builder), where the branches compile to nothing.
+const XSV_ADM = 0;
 const XSV_N = 131072;                // refs (a power of two): the mempool's MP_N
 const XSV_RAWC = 512;                // raw bytes a cell
 const XSV_SLAB = 33554432;           // XSV_N * XR_SZ
@@ -94,6 +101,12 @@ var xsv_n_snd: u64;                  // v0: senders the feed found
 
 // Ref r's record.
 @span(return, XR_SZ) fn xe_src_rec(r: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            // admission's pool slab (xe_adm.tl xad_rec's layout)
+            return mem_sl(xm_at(XM_R_RECS, XAD_MEMB), XAD_MEMB, XR_SZ * (r & XAD_PMK), XR_SZ);
+        }
+    }
     if xsv_slab == 0 || r >= XSV_N {
         exit(70);
     }
@@ -102,6 +115,15 @@ var xsv_n_snd: u64;                  // v0: senders the feed found
 
 // Ref r's raw cell, its first n bytes.
 @span(return, n) fn xe_src_raw(r: u64, n: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            // admission's raw cells (xe_adm.tl xad_raw's layout)
+            if n > XAD_RAWC {
+                exit(70);
+            }
+            return mem_sl(xm_at(XM_R_RECS, XAD_MEMB), XAD_MEMB, XAD_SLABB + XAD_RAWC * (r & XAD_PMK), n);
+        }
+    }
     if xsv_rawa == 0 || r >= XSV_N || n > XSV_RAWC {
         exit(70);
     }
@@ -110,11 +132,21 @@ var xsv_n_snd: u64;                  // v0: senders the feed found
 
 // Refs in the ready queue.
 @total fn xe_src_ready() -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            return xsa_ready();
+        }
+    }
     return wsub(xsv_qt, xsv_qh);
 }
 
 // Refs not free (queued, or out in blocks).
 @total fn xe_src_live() -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            return xsa_live();
+        }
+    }
     if xsv_nfree > XSV_N {
         return 0;
     }
@@ -165,6 +197,11 @@ fn xsv_push(r: u64) -> u64 {
 }
 
 @span(out, max * 4) fn xe_src_pop(max: u64, out: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            return xsa_pop(max, out);
+        }
+    }
     let n = 0;
     let c = 0;
     while c < XSV_N && n < max && xsv_qh != xsv_qt fuel XSV_N {
@@ -181,6 +218,11 @@ fn xsv_push(r: u64) -> u64 {
 }
 
 fn xe_src_requeue(r: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            return xsa_requeue(r);
+        }
+    }
     if r >= XSV_N || xsv_st[r] != XSV_OUT || wsub(xsv_qt, xsv_qh) >= XSV_N {
         return 0;
     }
@@ -191,6 +233,11 @@ fn xe_src_requeue(r: u64) -> u64 {
 }
 
 fn xe_src_drop(r: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            return xsa_drop(r);
+        }
+    }
     if r >= XSV_N || xsv_st[r] != XSV_OUT {
         return 0;
     }
@@ -201,6 +248,11 @@ fn xe_src_drop(r: u64) -> u64 {
 
 // 1 queued again (tail), 0 dropped.
 fn xe_src_retry(r: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            return xsa_retry(r);
+        }
+    }
     if r >= XSV_N || xsv_st[r] != XSV_OUT {
         return 0;
     }
@@ -214,6 +266,11 @@ fn xe_src_retry(r: u64) -> u64 {
 }
 
 @span(refs, n * 4) fn xe_src_fin(refs: u64, n: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            return xsa_fin(refs, n);
+        }
+    }
     let i = 0;
     let k = 0;
     while i < n fuel XSV_N {
@@ -402,6 +459,11 @@ fn xsv_v0_take(q: u64, s: u64) -> u64 {
 // The mempool's arrivals since the last feed into the queue, for at most
 // max_us (0: no limit): the entries taken.
 fn xe_src_v0_feed(max_us: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            return xsa_feed();
+        }
+    }
     xsv_init();
     let q = xsv_v0_q;
     if q < mp_head {

@@ -74,6 +74,15 @@ fn spv_nap(us: u64) -> u64 {
 // node_start, before the recovery workers start: 1 when the mempool
 // process runs.
 fn spv_start() -> u64 {
+    // xe's intake (STATE_FILES=xe, TL_XE_SRC=1) owns the
+    // mempool role whatever TL_SPLITVAL says: no mempool process (nothing
+    // mirrors the state), the front workers forked from this process,
+    // which admits (src-tl/xe/xe_in.tl xin_start)
+    if FW_XE == 1 {
+        if xin_want() == 1 {
+            return xin_start();
+        }
+    }
     // over a disk store: with TL_SPLITVAL=1, when the store serves forked
     // readers (st_fork_rd 1, node/state_disk2.tl)
     if vr_on == 0 || spv_role != 0 || st_fetch > st_fork_rd || imp_env(bufaddr(spv_k), 12, wmul(spv_dflt, wsub(1, st_fetch))) != 1 {

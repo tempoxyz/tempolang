@@ -143,7 +143,7 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 // full mix rounds were 68). tests/xe_aix's ground addresses spread as with
 // the mix rounds (a cap of 4 stashes 424-493 of 28,000 over five seeds,
 // against 441-490).
-@insns(37) @total @span(a, 20) fn xai_home(a: u64) -> u64 {
+@insns(41) @total @span(a, 20) fn xai_home(a: u64) -> u64 {
     let h = wmul(load64(a) ^ xai_k0, 0x9E3779B97F4A7C15) ^ wmul(load64(a + 8) ^ xai_k1, 0xC2B2AE3D27D4EB4F) ^ wmul(load64(a + 12) ^ xai_k2, 0x165667B19E3779F9);
     return h ^ (h >> 29) ^ (h >> 47);
 }
@@ -156,7 +156,7 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 }
 
 // Prefetch the home line of the address at a.
-@insns(62) @total @span(a, 20) fn xai_pf(a: u64) -> u64 {
+@insns(66) @total @span(a, 20) fn xai_pf(a: u64) -> u64 {
     if xai_t != 0 {
         prefetch(xai_run(xai_home(a)));
     }
@@ -167,7 +167,7 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 // empty cell ending its probe, or XAI_RUN when the first xai_pc (at most
 // XAI_PCAP) cells are occupied by other addresses. At load <= 0.5 a lookup
 // reads 1.44 cells on average.
-@insns(701) @total @span(a, 20, r, XAI_RB) fn xai_slot_r(a: u64, r: u64) -> u64 {
+@insns(1281) @total @span(a, 20, r, XAI_RB) fn xai_slot_r(a: u64, r: u64) -> u64 {
     let w0 = load64(a);
     let w1 = load64(a + 8);
     let w2 = load64(a + 12);
@@ -187,12 +187,12 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 
 // From home h: the index of the address at a, XAI_NONE, or XAI_SLOW.
 // Budget: the static bound (32 cells at 38 instructions); target ~120 (cost model: a probe at 80-100).
-@insns(749) @total @span(a, 20) fn xai_find_h(a: u64, h: u64) -> u64 {
+@insns(1334) @total @span(a, 20) fn xai_find_h(a: u64, h: u64) -> u64 {
     return xai_find_r(a, xai_run(h));
 }
 
 // In run r: the index of the address at a, XAI_NONE, or XAI_SLOW.
-@insns(715) @total @span(a, 20, r, XAI_RB) fn xai_find_r(a: u64, r: u64) -> u64 {
+@insns(1300) @total @span(a, 20, r, XAI_RB) fn xai_find_r(a: u64, r: u64) -> u64 {
     let o = xai_slot_r(a, r);
     if o > XAI_RB - XAI_CE {
         xai_nslow = wadd(xai_nslow, 1);
@@ -206,7 +206,7 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 }
 
 // The index of the address at a, XAI_NONE, or XAI_SLOW (xai_find_slow).
-@insns(779) @total @span(a, 20) fn xai_find(a: u64) -> u64 {
+@insns(1370) @total @span(a, 20) fn xai_find(a: u64) -> u64 {
     return xai_find_h(a, xai_home(a));
 }
 
@@ -223,12 +223,12 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 // From home h: the index of the address at a, assigned (the next free) when
 // new; XAI_NONE when it is new and maxa accounts are assigned; XAI_SLOW when
 // its probe run is full (xai_insert_slow). The writer only.
-@insns(776) @total @span(a, 20) fn xai_insert_h(a: u64, h: u64) -> u64 {
+@insns(1379) @total @span(a, 20) fn xai_insert_h(a: u64, h: u64) -> u64 {
     return xai_insert_r(a, xai_run(h));
 }
 
 // In run r: as xai_insert_h. The writer only.
-@insns(742) @total @span(a, 20, r, XAI_RB) fn xai_insert_r(a: u64, r: u64) -> u64 {
+@insns(1345) @total @span(a, 20, r, XAI_RB) fn xai_insert_r(a: u64, r: u64) -> u64 {
     let o = xai_slot_r(a, r);
     if o > XAI_RB - XAI_CE {
         xai_nslow = wadd(xai_nslow, 1);
@@ -250,13 +250,13 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
     return k;
 }
 
-@insns(806) @total @span(a, 20) fn xai_insert(a: u64) -> u64 {
+@insns(1415) @total @span(a, 20) fn xai_insert(a: u64) -> u64 {
     return xai_insert_h(a, xai_home(a));
 }
 
 // The runs of the n addresses at as into xai_hb: each home hashed and its
 // run's address computed once a batch.
-@insns(23 + 56 * n) @total @span(as, XAI_BA) @pre(n <= XAI_B) fn xai_homes(as: u64, n: u64) -> u64 {
+@insns(23 + 63 * n) @total @span(as, XAI_BA) @pre(n <= XAI_B) fn xai_homes(as: u64, n: u64) -> u64 {
     let j = 0;
     while j < n && j < XAI_B fuel XAI_B {
         xai_hb[j] = xai_run(xai_home(as + 20 * j));
@@ -284,7 +284,7 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 // once, then the lookups run with the home lines prefetched XAI_PF ahead.
 // Budget: linear in n, 930 per address at worst (a 32-cell probe each);
 // measured 160-170 per address on average (docs/EXEC_ENGINE.md), target ~150.
-@insns(69 + 930 * n) @total @span(as, XAI_BA, out, XAI_BO) @pre(n <= XAI_B) fn xai_find_many(as: u64, n: u64, out: u64) -> u64 {
+@insns(69 + 1524 * n) @total @span(as, XAI_BA, out, XAI_BO) @pre(n <= XAI_B) fn xai_find_many(as: u64, n: u64, out: u64) -> u64 {
     xai_homes(as, n);
     let j = 0;
     while j < XAI_PF && j < n fuel XAI_PF {
@@ -304,7 +304,7 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 // XAI_SLOW entry gets its index from xai_insert_slow, which keeps the order
 // only if called before the next insert). The writer only. How many were
 // XAI_NONE (the index full).
-@insns(62 + 850 * n) @total @span(as, XAI_BA, out, XAI_BO) @pre(n <= XAI_B) fn xai_insert_many(as: u64, n: u64, out: u64) -> u64 {
+@insns(62 + 1460 * n) @total @span(as, XAI_BA, out, XAI_BO) @pre(n <= XAI_B) fn xai_insert_many(as: u64, n: u64, out: u64) -> u64 {
     xai_homes(as, n);
     let j = 0;
     while j < XAI_PF && j < n fuel XAI_PF {

@@ -22,7 +22,7 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full),
 #              val_full (and par), sync_bench, fin_follow; tlnet, bloat and rpconly run only when named
 #              (their validators run for minutes; tlnet also runs rpconly,
@@ -1083,6 +1083,14 @@ fi
 if [ -f tests/xe/fp.sh ] && grp xe && want xe_fp; then
   if TL0C="$TL0C" sh tests/xe/fp.sh "$ROOT/tests/crypto/tlc.sh" > "$T/xe_fp.log" 2>&1; then ok "xe_fp ($(grep '^xe_fp ok' "$T/xe_fp.log" | cut -c1-200), $(grep -c ' caught' "$T/xe_fp.log") canaries)"; else bad xe_fp "$(tail -n 3 "$T/xe_fp.log" | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_fp
+fi
+
+# xe intake on the node (tests/xe/in.sh: a lone STATE_FILES=xe validator
+# taking eth_sendRawTransaction over HTTP through xe_fe and xe_adm, its
+# answers against today's path's; tests/node/pipe_devnet step 1 twice).
+if [ -f tests/xe/in.sh ] && grp xe && want xe_in; then
+  if bash tests/xe/in.sh > "$T/xe_in.log" 2>&1; then ok "xe_in ($(tail -n 2 "$T/xe_in.log" | head -n 1 | cut -c1-200))"; else bad xe_in "$(grep FAIL "$T/xe_in.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_in
 fi
 
 echo "times:$times"

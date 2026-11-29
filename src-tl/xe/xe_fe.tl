@@ -52,7 +52,7 @@
 // fee payer signature, an empty authorization list, no key authorization,
 // a 65-byte signature with v giving parity 0 or 1, max fee and priority
 // fee below 2^64, priority <= max fee, max fee and gas limit nonzero (so
-// hd_spend's max fee is nonzero). A hot record's flags also hold its kind
+// hd_spend's max fee is nonzero), valid_after 0 (the kernel's shape). A hot record's flags also hold its kind
 // (bits 4-7, XR_K_SHIFT) and its calldata's offset in the raw bytes (bits
 // 16-27, XR_CD_SHIFT: the memo is at raw + offset + 68). Only a hot record has gas_limit,
 // valid_before, valid_after, the fees, amount, recipient, token and
@@ -227,6 +227,26 @@ fn xfe_ahead() -> u64 {
 @total fn xe_fe_reset() -> u64 {
     xfe_n = 0;
     return 0;
+}
+
+// Forgets the last staged record (a caller that takes only some shapes).
+@total fn xe_fe_drop_last() -> u64 {
+    if xfe_n > 0 {
+        xfe_n = xfe_n - 1;
+    }
+    return 0;
+}
+
+// Staged record i's id: its length (at most XFE_IDMAX), and its bytes.
+@total fn xe_fe_idn(i: u64) -> u64 {
+    if i >= XFE_B {
+        return 0;
+    }
+    return xfe_idn[i];
+}
+
+@span(return, XFE_IDMAX) fn xe_fe_idp(i: u64) -> u64 {
+    return mem_sl(xfe_slp(i), XFE_SLS, XFS_ID, XFE_IDMAX);
 }
 
 // Staged record i.
@@ -691,6 +711,9 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
         return 1;
     }
     let va = xfe_v;
+    if va != 0 {
+        hot = 0;                     // the kernel takes valid_after 0 only
+    }
     // 10 fee token
     let fto = o;
     o = xfe_hdr(raw, rn, o);
@@ -1522,6 +1545,12 @@ fn xe_fe_batch_seen() -> u64 {
     if idn > XFE_IDMAX {
         return 0;
     }
+    return xe_fe_ans(mem_sl(xe_fe_rec(i), XR_SZ, XR_HASH, 32), mem_sl(xfe_slp(i), XFE_SLS, XFS_ID, idn), idn, d, dn);
+}
+
+// The answer for tx hash h and request id id[0..idn) at d[0..dn), as
+// xe_fe_answer: its length, 0 when dn is too small.
+@span(h, 32, id, idn, d, dn) @pre(idn <= XFE_IDMAX && dn <= 16777216) fn xe_fe_ans(h: u64, id: u64, idn: u64, d: u64, dn: u64) -> u64 {
     let bl = 101 + idn;              // 22 + id + 13 + 64 + 2
     if dn < 72 || dn - 72 < bl {     // the head: 65 + three digits + CRLF CRLF
         return 0;
@@ -1535,11 +1564,10 @@ fn xe_fe_batch_seen() -> u64 {
     store8(d + 70, 13);
     store8(d + 71, 10);
     hd_copy(mem_sl(d, dn, 72, 22), mem_sl(bufaddr(xfe_a1), 24, 0, 22), 22);
-    hd_copy(mem_sl(d, dn, 94, idn), mem_sl(xfe_slp(i), XFE_SLS, XFS_ID, idn), idn);
+    hd_copy(mem_sl(d, dn, 94, idn), id, idn);
     let o = 94 + idn;
     hd_copy(mem_sl(d, dn, o, 13), mem_sl(bufaddr(xfe_a2), 16, 0, 13), 13);
     o = o + 13;
-    let h = mem_sl(xe_fe_rec(i), XR_SZ, XR_HASH, 32);
     let q = mem_sl(d, dn, o, 66);
     let j = 0;
     while j < 32 fuel 32 {

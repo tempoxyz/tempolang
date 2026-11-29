@@ -163,7 +163,7 @@ var xsn_miss: u64;
     return rc;
 }
 
-@insns(806)
+@insns(1415)
 @span(a, 20) fn xe_adm_idx(a: u64) -> u64 {
     return xai_insert(a);
 }

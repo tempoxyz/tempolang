@@ -41,6 +41,11 @@
 // precompute of the admission (node/adm_fast.tl AFE_*, af_wpre, af_wfin),
 // against the head the validator publishes in header slot 62 (AF_PUB).
 const FW_MAX = 16;           // front workers at most
+// 1 in STATE_FILES=xe builds (node/sources.sh links a copy of this file with
+// it set): eth_sendRawTransaction requests of xe's hot shape go through xe's
+// intake (src-tl/xe/xe_in.tl, TL_XE_SRC=1); 0 everywhere else, where the
+// branches on it compile to nothing.
+const FW_XE = 0;
 const RFR_N = 4096;          // ring entries per front worker (a power of two; RFR_MAXB)
 const RFR_ES = 12288;        // entry bytes
 const RFR_RAW = 3840;        // raw transaction bytes an entry holds
@@ -443,6 +448,9 @@ fn fw_close(c: u64) -> u64 {
     let fd1 = fw_cg(c, FC_FD);
     if fd1 == 0 || c >= FW_CN {
         return 0;
+    }
+    if FW_XE == 1 {
+        xin_fw_closed(c);
     }
     let qn = fw_cg(c, FC_QN);
     let j = 0;
@@ -931,6 +939,18 @@ fn fw_parse(c: u64) -> u64 {
         // admission (under a send flood the rings stayed full for seconds
         // and such calls timed out)
         let snd = rwp_has(body, clen, bufaddr(rwp_k2), 8);
+        if FW_XE == 1 {
+            if snd == 1 {
+                let xs = xin_fw_try(c, b, pos, he, clen);
+                if xs == 3 {
+                    fw_fset(c, FL_BLK);
+                    return 0;
+                }
+                if xs == 1 {
+                    continue;
+                }
+            }
+        }
         if snd == 1 && (fw_dwait == 1 || room == 0 || room > RFR_N || fw_hn >= RFR_N) {
             fw_fset(c, FL_BLK);
             return 0;
@@ -1064,6 +1084,11 @@ var fw_hm: [u8; 16];
 // Connection c's first pending request answered: from the ring when it
 // staged admissions, else its stashed answer.
 fn fw_answer_head(c: u64) -> u64 {
+    if FW_XE == 1 {
+        if (fw_qg(c, 0, 0) & 8) != 0 {
+            return xin_fw_answer(c);
+        }
+    }
     let s = rfr_staged(c);
     if s == 0 {
         return fw_unstash(c);
@@ -1116,6 +1141,11 @@ fn fw_answer_conn(c: u64, d: u64) -> u64 {
         let qn = fw_cg(c, FC_QN);
         if fw_cg(c, FC_FD) == 0 || qn == 0 || qn > FW_PQ {
             break;
+        }
+        if FW_XE == 1 {
+            if xin_fw_ready(c) == 0 {
+                break;
+            }
         }
         let ns = fw_qg(c, 0, 0) >> 8;
         if ns != 0 && wadd(fw_qg(c, 0, 2), ns) > d {
@@ -1373,6 +1403,11 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
     if srq_n > 0 {
         tmo = 1;
     }
+    if FW_XE == 1 {
+        if xin_busy() == 1 && tmo > 2 {
+            tmo = 2;
+        }
+    }
     if fw_go == 1 {
         tmo = 0;
     }
@@ -1382,6 +1417,16 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
         store64(h + 32, 1);
         if load64(h + 64) != fw_done {
             tmo = 0;
+        }
+    }
+    if FW_XE == 1 {
+        // xe records out: asleep, so admission's rfr_wake reaches this
+        // worker once it decided them (the 2 ms wait the backstop)
+        if tmo != 0 && xin_busy() == 1 {
+            store64(h + 32, 1);
+            if xin_fw_due() == 1 {
+                tmo = 0;
+            }
         }
     }
     let n = fw_ep(fw_ep0, 0, 0, bufaddr(fw_ev), FW_EV, tmo);
@@ -1438,6 +1483,9 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
     fw_actn = w;
     // the staged entries' senders recovered in one batch, then posted
     fw_flush_due();
+    if FW_XE == 1 {
+        xin_fw_flush();
+    }
     let pto = fw_post_to();
     if pto != load64(h) {
         store64(h, pto);
@@ -1461,6 +1509,9 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
         fw_ans[fw_cons & 4095] = 0;
         fw_cons = wadd(fw_cons, 1);
         k = k + 1;
+    }
+    if FW_XE == 1 {
+        xin_fw_answers(d);
     }
     if fw_dwait == 1 && fw_cons == fw_cur {
         fw_dwait = 0;
@@ -1515,6 +1566,9 @@ fn fw_child(armed: PdArmed) -> u64 {
     fw_done = load64(h + 64);
     if ur_env_zero(bufaddr(fw_k_ur), 12) == 0 && ur_on() == 1 {
         fw_ur = 1;
+    }
+    if FW_XE == 1 {
+        xin_role_f(rwp_ms);
     }
     while 1 fuel 18446744073709551615 {
         fw_loop(h);

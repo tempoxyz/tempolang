@@ -297,19 +297,19 @@ var xad_hi: u64;               // the high word of the last xad_mul / xad_fee
 }
 
 // The pool record of slot ref.
-@insns(24)
+@insns(25)
 @span(return, XR_SZ) fn xad_rec(ref: u64) -> u64 {
     return xad_mem() + XR_SZ * (ref & XAD_PMK);
 }
 
 // Its raw bytes (XAD_RAWC).
-@insns(25)
+@insns(27)
 @span(return, XAD_RAWC) fn xad_raw(ref: u64) -> u64 {
     return xad_mem() + XAD_SLABB + XAD_RAWC * (ref & XAD_PMK);
 }
 
 // 1 when the 32 bytes at a and b are equal.
-@insns(36)
+@insns(54)
 @total @span(a, 32, b, 32) fn xad_eq32(a: u64, b: u64) -> u64 {
     return load64(a) == load64(b) && load64(a + 8) == load64(b + 8) && load64(a + 16) == load64(b + 16) && load64(a + 24) == load64(b + 24);
 }
@@ -320,7 +320,7 @@ var xad_hi: u64;               // the high word of the last xad_mul / xad_fee
 // when its xad_pc cells from home hold neither (the caller refuses it as a
 // full pool, counted). A key not found within xad_pc cells is not pending
 // (xe_adm.tl's header).
-@insns(1239)
+@insns(1577)
 @span(r, XR_SZ) fn xad_pfind(r: u64) -> u64 {
     let key = load64(r + XR_REPLAY);
     let i = xad_ph(key);
@@ -352,7 +352,7 @@ var xad_hi: u64;               // the high word of the last xad_mul / xad_fee
     return fr;
 }
 
-@insns(41)
+@insns(42)
 @total fn xad_pput(i: u64, key: u64, ref: u64) -> u64 {
     let c = i & XAD_PTM;
     if xad_pt[2 * c + 1] == 0 || xad_pt[2 * c + 1] == XAD_TOMB {
@@ -616,7 +616,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
 
 // ---- u32 arrays ----
 
-@insns(30)
+@insns(49)
 @total @span(p, n * 4) @pre(i < n) fn xad_st32(p: u64, n: u64, i: u64, v: u64) -> u64 {
     let a = p + i * 4;
     store8(a, v & 255);
@@ -626,7 +626,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
     return 0;
 }
 
-@insns(32)
+@insns(42)
 @total @span(p, n * 4) @pre(i < n) fn xad_ld32(p: u64, n: u64, i: u64) -> u64 {
     let a = p + i * 4;
     return load8(a) | (load8(a + 1) << 8) | (load8(a + 2) << 16) | (load8(a + 3) << 24);
@@ -634,7 +634,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
 
 // ---- admission ----
 
-@insns(44)
+@insns(51)
 @total @span(r, XR_SZ) fn xad_refuse(r: u64, code: u64) -> u64 {
     let f = (xr_flags(r) & 4294901755) | ((code & 255) << 8);
     store64(r + XR_COLF, (load64(r + XR_COLF) & 4294967295) | (f << 32));
@@ -643,7 +643,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
 }
 
 // Copies len bytes (len <= sn) from s to d.
-@insns(1640)
+@insns(2288)
 @span(d, XAD_RAWC, s, sn) fn xad_copy(d: u64, s: u64, sn: u64, len: u64) -> u64 {
     if len > sn || len > XAD_RAWC {
         return 0;
@@ -665,7 +665,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
 }
 
 // Copies the 256-byte record s to d.
-@insns(239)
+@insns(527)
 @total @span(d, XR_SZ, s, XR_SZ) fn xad_copyr(d: u64, s: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
@@ -727,7 +727,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
 // The debit key of the sender at a with account index si: si + 1, or for a
 // sender with no index (si >= XAD_NOIX) XAD_DKX + a 32-bit fold of its
 // address (two such senders whose folds agree share a debit: conservative).
-@insns(29)
+@insns(33)
 @total @span(a, 20) fn xad_dkey(a: u64, si: u64) -> u64 {
     if si < XAD_NOIX {
         return si + 1;
@@ -949,7 +949,7 @@ fn xe_adm_drop(ref: u64) -> u64 {
 
 // The n refs at refs (u32 each) leave the pool (a finalized block's, or
 // dropped): O(n). The number freed (a ref not pooled is skipped).
-@insns(38 + 3353 * n)
+@insns(38 + 3364 * n)
 @span(refs, n * 4) fn xe_adm_fin(refs: u64, n: u64) -> u64 {
     let k = 0;
     let i = 0;
@@ -980,7 +980,7 @@ fn xe_adm_drop(ref: u64) -> u64 {
 
 // Up to max refs into out (u32 each): the requeued ones first, in the
 // order requeued, then the ready queue's in arrival order.
-@insns(23 + 56 * max)
+@insns(23 + 75 * max)
 @span(out, max * 4) fn xe_adm_pop(out: u64, max: u64) -> u64 {
     let k = 0;
     while k < max && k < XAD_POOL fuel 131072 {
@@ -1007,12 +1007,12 @@ fn xe_adm_drop(ref: u64) -> u64 {
 }
 
 // The pooled record and raw bytes of slot ref (the kernel, the sealer).
-@insns(24)
+@insns(25)
 @span(return, XR_SZ) fn xe_adm_rec(ref: u64) -> u64 {
     return xad_rec(ref);
 }
 
-@insns(25)
+@insns(27)
 @span(return, XAD_RAWC) fn xe_adm_raw(ref: u64) -> u64 {
     return xad_raw(ref);
 }

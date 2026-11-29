@@ -62,6 +62,10 @@
 #   T15        1: every fork the genesis leaves unscheduled at time 0 (T14,
 #              T15), as scripts/storage/load.sh's chain (default 0)
 #   VAL_ENV    extra environment for VAL, e.g. "TL_PIPE=1" (default empty)
+#   LONE_HOOK  a script step 1 runs once the lone validator's RPC is up
+#              (args: its RPC port, the run's file prefix, node_keys, node_load,
+#              its pid: the leader of its session)
+#   NOFEED     1: step 1 feeds nothing from the node input (LONE_HOOK's only)
 #   REF        the STATE_FILES=full validator ELF that verifies (default: built)
 #   FOL, FOL_STATE (full), FOL_ENV   step 3's follower (default REF)
 #   DT         the V2 datadir tool (default: VAL's bundle's, else built,
@@ -237,6 +241,8 @@ NPROTO=$((ACCOUNTS * PER))
 { echo "C 1337 40000000000 $GAS 0 $NPROTO 0 3600 1 0 0 0 0 0 $P0 $P1"; cat "$W/keys"; } | "$LOAD" | awk '$1 == "X" { print "T", $4 }' > "$W/tx.proto"
 [ "$(wc -l < "$W/tx.proto")" = "$NPROTO" ] || die "node_load signed $(wc -l < "$W/tx.proto") of $NPROTO"
 NCH=$(( (NPROTO + CHUNK - 1) / CHUNK )); EPC=$(( EXP / NCH )); TOTAL=$((NPROTO + EPC * NCH))
+# NOFEED=1: nothing fed from the node input (LONE_HOOK's transactions only)
+[ "${NOFEED:-0}" = 1 ] && TOTAL=0
 echo "pipe_devnet: block 0 root $GEN_ROOT, genesis + dump root $SF_ROOT; $NPROTO protocol + $((EPC * NCH)) expiring transfers in $NCH steps"
 lap inputs "$t0"
 
@@ -468,7 +474,10 @@ run_lone() { # run_lone <name>: on a fresh datadir copy, fed until drained
   cp -a --sparse=always "$W/master-$VAL_STATE" "$W/dd-$n"
   start "$n" "$VAL" "$VAL_STATE" "$W/dd-$n" $VPORT $SK2 "$D/signing.share" "$VRPC" "$VAL_ENV"
   wait_rpc "$n" "$VRPC" || { bad "$n: the validator did not start"; return 1; }
-  feed "$n" 0 "$NCH"
+  # LONE_HOOK: a script run with the RPC up (port, the run's file prefix,
+  # node_keys, node_load), e.g. tests/xe/in_send.sh's eth_sendRawTransaction calls
+  [ -z "${LONE_HOOK:-}" ] || bash "$LONE_HOOK" "$VRPC" "$W/$n" "$KEYS" "$LOAD" "$(pid "$n")" || bad "$n: LONE_HOOK $LONE_HOOK failed"
+  [ "${NOFEED:-0}" = 1 ] || feed "$n" 0 "$NCH"
   if drained "$n" "$TOTAL"; then ok "$n: $TOTAL transfers included by height $(fin_h "$W/$n.out")"; else bad "$n: not drained"; fi
 }
 collect() { # collect <name> <port>: the chain to the node's finalized height, checked against its log

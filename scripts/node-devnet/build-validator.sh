@@ -35,6 +35,11 @@ BP_HOOK=
 # JITCK_LAST: the page check (crypto/jit_bound.tl) links last
 JITCK_LAST=1
 . "$S/node/sources.sh" > /dev/null
+# STATE_FILES=xe: xe's intake owns the mempool role (src-tl/xe/xe_in.tl), so
+# the pipeline's ready source is admission's (xe/xe_src_adm.tl, which
+# node/sources.sh's copy of xe_src.tl with XSV_ADM = 1 forwards to) while it
+# runs; the offline builder keeps xe_src.tl's v0 feed
+[ -z "${XSV_ADM_SRC:-}" ] || XE_FILES=$(echo " $XE_FILES " | sed "s| $S/xe/xe_src.tl | $XSV_ADM_SRC |; s|^ *||; s| *$||")
 # the follower's JSON-RPC ("H <port>" on the node input; node/val_rpc.tl
 # joins it to the validator: its pool feeds the mempool, committed blocks
 # move its head)

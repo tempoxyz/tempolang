@@ -497,8 +497,8 @@ fn xit_hot_ref(t: u64) -> u64 {
         return 0;
     }
     let s = pool_v(t);
-    if pool_v(fld(s, 0)) != xit_chain {
-        return 0;
+    if pool_v(fld(s, 0)) != xit_chain || pool_v(fld(s, 9)) != 0 {
+        return 0;                    // another chain, or valid_after set (the kernel takes 0 only)
     }
     let c = fld(fld(s, 4), 0);
     let tf = fld(c, 0);
