@@ -197,7 +197,6 @@ const XE_MEMO_LOG = 2131;
 
 // The seen cell holding hash h (its 32 bytes at h): the cell index + 1, or
 // 0 when absent.
-@cost(80, "one probe at 3M live, table at most 0.36 full: 45-64 ns measured")
 @total @span(m, XE_BYTES, h, 32) fn xe_seen_find(m: u64, h: u64) -> u64 {
     let h0 = load64(h);
     let tag = h0 >> 22;
@@ -234,7 +233,6 @@ const XE_MEMO_LOG = 2131;
 
 // Delete seen cell i (backward shift: a later cell of the run moves into
 // the hole when its home is not between the hole and it).
-@cost(80, "one probe at 3M live, table at most 0.36 full: 45-64 ns measured")
 @total @span(m, XE_BYTES) @pre(i < XE_SCAP) fn xe_seen_del(m: u64, i: u64) -> u64 {
     let hole = i;
     let j = (i + 1) & XE_SMASK;
@@ -261,7 +259,6 @@ const XE_MEMO_LOG = 2131;
 // updated to name pos (a hash reused while still in an older slot keeps
 // one cell, naming the newest slot), or the first empty cell of its run
 // taken; exp[pos] = ex.
-@cost(80, "one probe at 3M live, table at most 0.36 full: 45-64 ns measured")
 @total @span(m, XE_BYTES, h, 32) @pre(pos < XE_RN) fn xe_seen_put(m: u64, h: u64, pos: u64, ex: u64) -> u64 {
     let h0 = load64(h);
     let tag = h0 >> 22;
@@ -537,7 +534,7 @@ const XE_MEMO_LOG = 2131;
 // the static bound on XR records rounded up, the largest over the builds
 // that link it (1,834 in the kernel bench, 1,969 in the node's; 1,843 in the
 // kernel bench with XE_SLOW's case codes)
-@insns(2000) @total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
+@total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
     let mi = m + XE_MISC;
     let parts = load64(mi + XM_PARTS);
     let a0 = load64(r + XR_IDX);
