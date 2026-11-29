@@ -1,6 +1,8 @@
 page jit_keccak c 13 k 5797 declared 13 5797 insns 5810
 page jit_keccak_avx512 c 60 k 2689 declared 13 5797 insns 2822
 page jit_keccak_avx512_x8 c 245 k 2725 declared 245 2725 insns 2970
+page jit_chacha20_avx512 c 11 k 329 declared 11 329 insns 340
+page jit_poly1305 c 25 k 41 declared 25 41 insns 66
 synthetic ret e 0 c 1 k 0
 synthetic loop e 0 c 2 k 2
 synthetic while e 0 c 0 k 4

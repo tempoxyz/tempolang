@@ -1,12 +1,15 @@
-// tests/jit_bound: the generated keccak pages' instruction bounds
-// (crypto/jit_bound.tl, decoding with x86dec.tl, the decoder tl0c's @insns
-// budgets use).
+// tests/jit_bound: the generated keccak and record cipher pages'
+// instruction bounds (crypto/jit_bound.tl, decoding with x86dec.tl, the
+// decoder tl0c's @insns budgets use).
 //   - every keccak page x86_jit.tl generates (the plain page, and the
 //     AVX-512 and 8-way pages, whose builders need no CPU support) decodes
-//     within keccak.tl's declared consts (KJ_C/KJ_K, KJ8_C/KJ8_K), and they
+//     within keccak.tl's declared consts (KJ_C/KJ_K, KJ8_C/KJ8_K), and
+//     chacha_jit.tl's ChaCha20 and Poly1305 pages within
+//     chacha20poly1305.tl's (CP_CC_C/CP_CC_K, CP_PY_C/CP_PY_K), and they
 //     are tight: within 5% of the decoded bounds (a ratchet: a builder that
 //     gets shorter lowers them, one that gets longer fails at setup);
-//   - keccak_use_jit's own check (jb_check) passes on this CPU's pages;
+//   - keccak_use_jit's and cp_use_jit's own checks (jb_check,
+//     jit_bound_cp.tl's jb_cp_check) pass on this CPU's pages;
 //   - on this CPU, each page's instructions:u (perf_event_open(2)) over
 //     calls at several trip counts stays within its bound (stderr; skipped
 //     without a counter or, for the AVX-512 pages, without AVX-512);
@@ -14,7 +17,8 @@
 // Prints the bounds and the synthetic results (stdout, tests/crypto/
 // jit_bound/expected.txt); exit 1 on a failed check. "over": jb_check on
 // the plain page with a declared per-trip bound below its decoded one,
-// which halts (exit 22, the message on stderr).
+// which halts (exit 22, the message on stderr); "over cp" (two arguments):
+// jb_cp_check on the Poly1305 page the same way.
 
 @trusted("a test driver: raw page bytes, the instruction counter and calls into the generated pages");
 
@@ -83,6 +87,15 @@ fn tb_eflush() -> u64 {
     return 0;
 }
 
+// Page w's perf-map name onto block b's message: x86_jit.tl's names, or
+// chacha_jit.tl's for w >= 100 (100 + its index).
+fn tb_name(b: u64, w: u64) -> u64 {
+    if w >= 100 {
+        return jb_cpname(b, w - 100);
+    }
+    return jb_pname(b, w);
+}
+
 // Page f's bound against the declared c0 + k0 * T; w its perf-map name.
 fn tb_page(f: u64, w: u64, c0: u64, k0: u64) -> u64 {
     let b = tb_b;
@@ -91,7 +104,7 @@ fn tb_page(f: u64, w: u64, c0: u64, k0: u64) -> u64 {
     let jb_k = jb_g(b, JB_W_K);
     tb_w(1, 0);
     jb_s(b, JB_W_MN, 0);
-    jb_pname(b, w);
+    tb_name(b, w);
     let i = 0;
     while i < jb_g(b, JB_W_MN) && i < 256 fuel 256 {
         put(load8(b + 8 * JB_W_MSG + i));
@@ -284,7 +297,7 @@ fn tb_meas(w: u64, t: u64, f: u64, a: u64, b: u64, c: u64, k: u64) -> u64 {
     tb_w(2, 11);
     let bb = tb_b;
     jb_s(bb, JB_W_MN, 0);
-    jb_pname(bb, w);
+    tb_name(bb, w);
     let i = 0;
     while i < jb_g(bb, JB_W_MN) && i < 256 fuel 256 {
         tb_c(2, load8(bb + 8 * JB_W_MSG + i));
@@ -379,12 +392,57 @@ fn tb_meas(w: u64, t: u64, f: u64, a: u64, b: u64, c: u64, k: u64) -> u64 {
 }
 
 // The trip count t of page w where it counts it down: the plain page's
-// block count (k_jit_st + 600), the 8-way page's step count (k8_ctl + 0).
-@trusted("stores the trip count into the plain page's state (kj_state) or the 8-way control block (kj8_ctl)") fn tb_reset(w: u64, t: u64) -> u64 {
+// block count (k_jit_st + 600), the 8-way page's step count (k8_ctl + 0);
+// the Poly1305 page's message address (cp_jpc + 48), which it advances.
+@trusted("stores the trip count into the plain page's state (kj_state) or the 8-way control block (kj8_ctl), or the input address into cp_jpc") fn tb_reset(w: u64, t: u64) -> u64 {
     if w == 4 {
         store64(k_jit_st + 600, t);
     } else if w == 7 {
         store64(k8_ctl, t);
+    } else if w == 101 {
+        store64(bufaddr(cp_jpc) + 48, tb_src);
+    }
+    return 0;
+}
+
+var tb_dst: u64;                 // 4096 bytes the ChaCha20 page writes
+
+// chacha_jit.tl's pages on this CPU, T = the count in rsi: the Poly1305
+// page at nb = 1 .. 256 blocks of tb_src (always: plain x86-64), the
+// ChaCha20 page at ng = 1 .. 16 groups from tb_src to tb_dst (AVX-512
+// only), through the control blocks cp_use_jit set up (cp_jinit).
+@trusted("fills chacha20poly1305.tl's control blocks cp_jpc and cp_jctl at constant offsets and points them at tb_src / tb_dst (4096 bytes each, touched first), then calls the pages") fn tb_measure_cp(avx: u64) -> u64 {
+    if tb_fd == 0 {
+        return 0;
+    }
+    let z = 0;
+    while z < 4096 fuel 4096 {
+        store8(tb_dst + z, 0);
+        z = z + 1;
+    }
+    let p = bufaddr(cp_jpc);
+    z = 0;
+    while z < 7 fuel 7 {
+        store64(p + 8 * z, 0);
+        z = z + 1;
+    }
+    let nb = 1;
+    while nb <= 256 fuel 9 {
+        tb_meas(101, nb, cj_py, p, nb, CP_PY_C, CP_PY_K);
+        nb = nb * 2;
+    }
+    if avx == 0 {
+        tb_w(2, 16);
+        tb_c(2, 10);
+        return 0;
+    }
+    let c = bufaddr(cp_jctl);
+    store64(c + 64, tb_src);
+    store64(c + 72, tb_dst);
+    let ng = 1;
+    while ng <= 16 fuel 5 {
+        tb_meas(100, ng, cj_cc, c, ng, CP_CC_C, CP_CC_K);
+        ng = ng * 2;
     }
     return 0;
 }
@@ -395,14 +453,24 @@ fn tb_meas(w: u64, t: u64, f: u64, a: u64, b: u64, c: u64, k: u64) -> u64 {
     return jb_check(f, KJ_C, KJ_K - 1, 4);
 }
 
+@trusted("over cp: the declared per-block bound one below the Poly1305 page's decoded one, so jb_cp_check halts") fn tb_over_cp() -> u64 {
+    let f = cj_py_build();
+    return jb_cp_check(f, CP_PY_C, CP_PY_K - 1, 1);
+}
+
 
 fn main() -> u64 {
+    if argc() > 2 {
+        return tb_over_cp();
+    }
     if argc() > 1 {
         return tb_over();
     }
     keccak_init();
-    // keccak_use_jit's own checks (jb_check) on the pages this CPU uses
+    // keccak_use_jit's and cp_use_jit's own checks (jb_check, jb_cp_check)
+    // on the pages this CPU uses
     let r = keccak_use_jit();
+    let rc = cp_use_jit();
     tb_b = jb_new();
     tb_syn_pg = rt_mmap(4096);
     tb_page(xj_keccak_build(), 4, KJ_C, KJ_K);
@@ -410,13 +478,19 @@ fn main() -> u64 {
     tb_tight(KJ_C, KJ_K);
     tb_page(xjk8_build(), 7, KJ8_C, KJ8_K);
     tb_tight(KJ8_C, KJ8_K);
+    tb_page(cj_cc_build(), 100, CP_CC_C, CP_CC_K);
+    tb_tight(CP_CC_C, CP_CC_K);
+    tb_page(cj_py_build(), 101, CP_PY_C, CP_PY_K);
+    tb_tight(CP_PY_C, CP_PY_K);
     tb_synthetic();
     flush();
     xj_begin();
     xj_asm_ret();
     let ret = xj_end();
     tb_src = rt_alloc(136 * 40);
+    tb_dst = rt_alloc(4096);
     tb_measure(ret, r == 2);
+    tb_measure_cp(rc == 2);
     tb_eflush();
     return tb_fail;
 }
