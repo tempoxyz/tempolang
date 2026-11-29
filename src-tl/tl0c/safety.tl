@@ -344,6 +344,15 @@ var sf_npvd: u64;
 // fact (sf_pvrg).
 var sf_pvub: [u8; SF_FN];
 var sf_pvur: [u8; SF_FN];
+// Per function: a real walk's call did not prove one of its @span
+// arguments (sf_pv_sck: gen.tl then checks the span lengths on entry).
+var sf_pvus: [u8; SF_FN];
+// Per call (the token after its "("): 1 a real walk of a checked caller
+// reached it, 2 one did not prove a @span argument there (sf_pvat: the
+// call being walked). A copy gen.tl inlines at a call every real walk
+// proved (1) skips the callee's span check (sf_pv_cs).
+var sf_pvcs: [u8; MAX_TOK];
+var sf_pvat: u64;
 var sf_pvgs: [u8; SF_FN];
 var sf_pvtr: [u8; SF_FN];
 var sf_pvrg: [u8; MAX_TOK];
@@ -2210,6 +2219,67 @@ fn sf_reach() -> u64 {
     }
     sf_pvur[j] = 1;
     return 0;
+}
+
+// The same for one of j's @span arguments (also a region contract,
+// sf_pv_ur).
+@total fn sf_pv_us(j: u64, ok: u64) -> u64 {
+    if sf_quiet || sf_infer || ok || j >= SF_FN {
+        return 0;
+    }
+    sf_pvus[j] = 1;
+    let t = sf_pvat;
+    if t < MAX_TOK {
+        sf_pvcs[t] = 2;
+    }
+    return 0;
+}
+
+// A real walk reached the call at token t (after its "(") in sf_cur.
+@total fn sf_pv_cvisit(t: u64) -> u64 {
+    sf_pvat = MAX_TOK;
+    if sf_quiet || sf_infer || t >= MAX_TOK || sf_cur >= SF_FN {
+        return 0;
+    }
+    sf_pvat = t;
+    if sf_is_checked(sf_cur) == 0 {
+        sf_pvcs[t] = 2;
+    } else if sf_pvcs[t] == 0 {
+        sf_pvcs[t] = 1;
+    }
+    return 0;
+}
+
+// Whether every real walk that reached the call at token t (after its
+// "(") proved its callee's @span arguments there, in a checked caller: a
+// copy of the callee inlined there needs no span check, since the lengths
+// hold for this call (each proof rests on an interval or on the caller's
+// own span length, both of which hold).
+@total fn sf_pv_cs(t: u64) -> u64 {
+    if t >= MAX_TOK || t == 0 {
+        return 0;
+    }
+    if tok_kind[t - 1] != TK_P || tok_val[t - 1] != P_LP {
+        return 0;
+    }
+    return sf_pvcs[t] == 1;
+}
+
+// Whether gen.tl checks function i's @span lengths on entry (t0_span_entry):
+// it has a @span, and some real walk's call did not prove one, or a caller
+// the checker does not walk (a @legacy file's), an unchecked one or none at
+// all may call it (rg_open). A @span(p, n * K) bounds n by 2^47 / K on
+// entry (region.tl rg_spans), an interval every product, sum and index
+// bound drawn from n rests on, and sf_pv_taint keeps traps only for the
+// sums a region fact proved: the check makes the interval hold.
+@total fn sf_pv_sck(i: u64) -> u64 {
+    if i >= SF_FN {
+        fail_at(1, 0);
+    }
+    if rg_spn[sf_fs(i)] == 0 {
+        return 0;
+    }
+    return sf_pvus[i] != 0 || rg_open[i] != 0;
 }
 
 // A real walk of sf_cur used a span global's span.
@@ -4194,7 +4264,9 @@ fn sf_call(n: u64) -> u64 {
         if (a & SF_A_PRE) != 0 {
             sf_pre_site(j, base, na, line);
         }
+        sf_pv_cvisit(at);
         rg_call(j, base, na, line);
+        sf_pvat = MAX_TOK;
         let cm = sf_nlg;
         cy_after(j);
         sf_cy_keep(cm);
