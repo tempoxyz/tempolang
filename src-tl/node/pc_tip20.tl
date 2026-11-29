@@ -349,6 +349,7 @@ sealed T20Dest = np_nz20(a20);
 // _transfer(from, to, amount): the module's transfer (np_lg_init: before T8
 // its rewards step, handle_rewards_on_transfer, at the first store), then
 // Transfer(from, to).
+@ensures(tlg_tip20_core_m == 0 && np_lg_mw == old(np_lg_mw))
 @total @span(tok, 20, from20, 20, to20, 20, amount, 32) fn np_t20_move(tok: Tip20Addr, from20: u64, to20: T20Dest, amount: u64) -> u64 {
     px_fee_amt(amount);
     let r = tlg_tip20_core_do_transfer(from20, to20, np_lg_init(tok, amount, 2, from20, to20));
@@ -389,7 +390,8 @@ var np_lg_rwbb: [u8; 32];
 // first store host runs it (np_lg_rwstep). The token and the accounts are
 // copied (np_lg_tokat, np_lg_rwab, np_lg_rwbb). It stores only the glue
 // state below and its scratch words, never np_lg_mw, mint's window flag.
-@ensures(np_lg_kn == 0)
+@ensures(np_lg_kn == 0 && np_lg_rw <= 2)
+@pre(rw <= 2)
 @modifies(np_lg_tokb, np_lg_ta, np_lg_kn, np_lg_rw, np_lg_rwab, np_lg_rwbb, np_lg_bb)
 @total @span(tok, 20, a20, 20, b20, 20) fn np_lg_init(tok: Tip20Addr, amount: u64, rw: u64, a20: u64, b20: u64) -> u64 {
     let b = np_lg_bw();
@@ -544,6 +546,7 @@ var np_lg_mw: u64;       // 1: in np_lg_mint (total_supply written in its window
 // total_supply is a delta window here (exec/tempo.tl px_dval): checked
 // against the amount and written back less it, nothing else; out of gas
 // leaves it to the exact comparison.
+@ensures(np_lg_rw == 0 && tlg_tip20_core_m == 0)
 @total @span(tok, 20, sender20, 20, amount, 32) fn np_lg_burn(tok: Tip20Addr, sender20: u64, amount: u64) -> u64 {
     px_fee_amt(amount);
     let r = tlg_tip20_core_do_burn(sender20, np_lg_init(tok, amount, 2, sender20, np_t20_z32()));
