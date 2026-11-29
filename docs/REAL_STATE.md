@@ -320,6 +320,18 @@ intake (front workers -> admission, no mirrored state) removes the second copy; 
 
 ## xe leader (L): the root wait, the hot segment streamed to r3 in chunks, and r3's worker count (dev, 2026-11-29)
 
+**Bench box (2026-11-29, later).** m4-metal-large FRA2, 4,059 MHz busy (turbostat), main at 20:57 UTC (with b5f9b071), FULL_R3=1 STATE_FILES=xe bundle, scripts/engine/xe_box.sh, tip20 at 150k offered, bloat1gf, CPUS=0-7, TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000. Root wait: the XP lines' x3_r3w_us per transaction over blocks of 1,000+ transactions; tx/s from load.sh.
+
+| arm | cap | tx/s | root wait, us/tx | leader exec window, us/tx | cgroup peak |
+|---|---|---|---|---|---|
+| 2 workers, one stream at the end (TL_XE3_R3E_N=99999999) | 24G | 46,684 / 47,202 / 47,138 | 2.51 / 2.61 / 2.59 | 4.79-4.89 | 23.7 GB |
+| 2 workers, chunked every 4,096 writes (default) | 24G | 47,982 / 47,278 / 48,041 | 2.24 / 2.37 / 2.27 | 4.55-4.73 | 23.7 GB |
+| 3 workers | 24G / 32G | 49,570 / 50,123 | 1.34 / 1.31 | 3.66-3.67 | 23.8-23.9 GB |
+| **4 workers** | 24G | **51,828 / 51,236 / 51,918** | **0.71 / 0.67 / 0.69** | 3.07 | 23.9-24.0 GB, no OOM |
+| 4 workers | 32G | 51,814 | 0.67 | 3.07 | 24.0 GB |
+
+With xe's intake (TL_XE_SRC=1: no mirrored mempool process) 4 workers fit at 24G, +8.1% over 2 (medians); the remaining ~0.7 us/tx is the close's own hashing, which only the deferred root (docs/engine/xe_x3.md) removes. xe bundles should run TL_FULL_R3_W=4; the default stays 2 for the full node, whose mirror leaves no room.
+
 At the scoreboard's 24G with TL_XE_SRC=1 (section below) the roots are L's largest exec item: 3.1 us/tx, of it
 r3's wait 2.4-2.5. The leader waits in store/state_r3.tl sr3_root: the root's stream of what is still dirty,
 r3_close(N), then r3_root(N) (r3.tl r3_wait_p3: 20,000 polls, then futex sleeps). Since ba4fcf3 the hot
