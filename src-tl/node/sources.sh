@@ -16,6 +16,13 @@ CRYPTO="$CRYPTO $C/hooks.tl"
 # Generated x86-64 keccak-f[1600] and sha256 (crypto/hash_jit.tl's
 # hash_use_jit, which the node drivers call at start-up).
 if [ -f "$C/hash_jit.tl" ]; then CRYPTO="$CRYPTO $C/jit_map.tl $C/x86_jit.tl $C/keccak_jit.tl $C/sha256_shani.tl $C/hash_jit.tl"; fi
+# The keccak pages' bound check at setup (crypto/jit_bound.tl on x86dec.tl):
+# JITCK. With JITCK_LAST=1 the build links it after everything else (the
+# validator, builder and follower builds: so its code and the decoder move
+# no other function); else it goes with CRYPTO.
+JITCK=
+if [ -f "$C/jit_bound.tl" ]; then JITCK="$S/x86dec.tl $C/jit_bound.tl"; fi
+[ "${JITCK_LAST:-0}" = 1 ] || CRYPTO="$CRYPTO $JITCK"
 grep -q '^fn p256_verify' $CRYPTO || CRYPTO="$CRYPTO $S/node/crypto_stub_p256.tl"
 echo "crypto: $C"
 # RLP is the shared src-tl/rlp.tl, which the codec list links (node builds
@@ -35,6 +42,7 @@ if [ -f "$X/node_adapter.tl" ]; then
   EXEC=""
   for f in $(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' $X/build.d/*.list | grep -v 'rt.tl\|tempo_iface_stub\|exec/json.tl\|statetest.tl'); do
     case "$f" in
+      src-tl/x86dec.tl|src-tl/crypto/jit_bound.tl) ;;   # JITCK above
       src-tl/crypto/*)
         b=$(basename "$f")
         case " $CRYPTO " in *"/$b "*) ;; *) if [ -f "$XR/$f" ]; then EXEC="$EXEC $XR/$f"; else EXEC="$EXEC $C/$b"; fi;; esac;;

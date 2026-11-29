@@ -27,7 +27,7 @@ mkdir -p "$T/base"
 trap 'rm -rf "$T"' EXIT
 git archive "$BASE" src-tl scripts seed | tar -x -C "$T/base" || { echo "r3_bench_ab: cannot read $BASE"; exit 1; }
 S=src-tl/store
-F="src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl $S/r3_sys.tl $S/r3.tl $S/drivers/r3_bench.tl"
+F="src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl $S/r3_sys.tl $S/r3.tl $S/drivers/r3_bench.tl src-tl/x86dec.tl src-tl/crypto/jit_bound.tl"
 # shellcheck disable=SC2086
 (cd "$T/base" && sh scripts/build0.sh -o "$T/r3b_base" $F) || { echo "r3_bench_ab: base build FAILED"; exit 1; }
 # shellcheck disable=SC2086

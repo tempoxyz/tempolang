@@ -32,6 +32,8 @@ case "${STATE_FILES:-}" in disk) echo "build-validator: STATE_FILES=disk (datadi
 # the build's block parts (node/pr_bp.tl, linked after net/bparts.tl
 # below) in place of sources.sh's no-ops
 BP_HOOK=
+# JITCK_LAST: the page check (crypto/jit_bound.tl) links last
+JITCK_LAST=1
 . "$S/node/sources.sh" > /dev/null
 # the follower's JSON-RPC ("H <port>" on the node input; node/val_rpc.tl
 # joins it to the validator: its pool feeds the mempool, committed blocks
@@ -83,7 +85,8 @@ NC='s|^[[:space:]]*//.*$||'
 { for x in $HEAD $NODE; do sed "$NC" "$x"; printf '\n\034'; done
   for x in $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl; do sed "$NC" "$x"; printf '\n\034'; done
   for x in $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $SNAP $S/node/vpx.tl $S/node/spv.tl $S/net/bparts.tl $S/node/pr_bp.tl $RPC $DP; do sed "$NC" "$x"; printf '\n\034'; done
-  sed "$NC" "$S/node/val_glue.tl"; for x in $VGP; do sed "$NC" "$x"; done; printf '\n\034'; } > "$SD2/all.tl"
+  sed "$NC" "$S/node/val_glue.tl"; for x in $VGP; do sed "$NC" "$x"; done; printf '\n\034'
+  for x in $JITCK; do sed "$NC" "$x"; printf '\n\034'; done; } > "$SD2/all.tl"
 [ -n "${KEEP_SRC:-}" ] && cp "$SD2/all.tl" "$KEEP_SRC"
 # comment-only lines go blank (line numbers kept) to stay under MAX_SRC
 # into a file of this build's own, renamed over O: builds of the same O at
