@@ -598,7 +598,6 @@ unit XnMe = xn_me until fork;
 
 // A topology call in a process whose role does not allow it: a message
 // naming the pid, its role and the call site, then exit XN_HALT.
-@cost(40, "never returns: it prints the message and exits XN_HALT, so it adds nothing to a path that goes on")
 @total fn xn_wrong(r: u64, site: u64) -> u64 {
     flush();
     let i = 0;
@@ -625,7 +624,7 @@ unit XnMe = xn_me until fork;
     return 0;
 }
 
-@insns(81)  // target: one load of the role word + a range check (~10)
+// target: one load of the role word + a range check (~10)
 @total fn xn_me(site: u64) -> XnMe {
     let r = xq_role();
     if r == 0 || r > xn_nrole {
@@ -1118,7 +1117,7 @@ var xn_s_prof: [u8; 16] = "xe_topo role=";
 // still short, one futex sleep (at most the XN_TMO backstop). The word's
 // value: the caller loops while it is short. r is the waiter's role
 // (counters), slp its sleeping word.
-@insns(11862604)  // target: polls x (one load + pause), then one sleep; the pause is a call2 (150) until tl0c has it inline (~3)
+// target: polls x (one load + pause), then one sleep; the pause is a call2 (150) until tl0c has it inline (~3)
 @total @pre(polls <= XN_PMAX) fn xn_wait1(r: u64, off: u64, v: u64, polls: u64, slp: u64) -> u64 {
     let x = xn_r(off);
     let k = 0;
@@ -1151,7 +1150,7 @@ var xn_s_prof: [u8; 16] = "xe_topo role=";
 }
 
 // Store v at off (a pool word), then wake its sleepers.
-@insns(1193)  // target: one index store + one fence + one load of each sleeper flag (~10 + 3 per shard; the fence is a call2, 150, until inline)
+// target: one index store + one fence + one load of each sleeper flag (~10 + 3 per shard; the fence is a call2, 150, until inline)
 @total fn xn_post(r: u64, off: u64, v: u64) -> u64 {
     xn_w(off, v);
     xo_fence();
@@ -1220,7 +1219,7 @@ session XnBlock {
 }
 
 // A token's process check: its high byte is the role that minted it.
-@insns(85)  // target: one role load, a shift and a compare (~8)
+// target: one role load, a shift and a compare (~8)
 @total fn xn_tok(t: u64, site: u64) -> u64 {
     let r = xq_role();
     if (t >> 56) != r || r == 0 {
@@ -1233,7 +1232,7 @@ session XnBlock {
 // One bounded step of a shard's wait for L's next command (asleep between
 // blocks): 1 once L posted a command (a block or the stop) after the last
 // one this shard took, else 0 (the caller loops).
-@insns(11862665)  // target: one xn_wait1 (polls x (load + pause) + one sleep)
+// target: one xn_wait1 (polls x (load + pause) + one sleep)
 @total @pre(polls <= XN_PMAX) fn xn_epoch_wait(me: XnMe, polls: u64) -> u64 {
     let r = xq_role();
     let k = xn_idx[r % XN_RMAX];
@@ -1246,7 +1245,7 @@ session XnBlock {
 
 // The posted command for this shard (xn_epoch_wait said it is there; a
 // call before halts); 0 once L stopped the pool.
-@insns(202)  // target: role check, 3 loads (~30)
+// target: role check, 3 loads (~30)
 @total fn xn_epoch_begin(me: XnMe, site: u64) -> XnShOwn {
     let r = xn_need(XN_K_S, site);
     if r == 0 {
@@ -1264,19 +1263,19 @@ session XnBlock {
     return (r << 56) | g;
 }
 
-@insns(115)  // target: token check + one load (~15)
+// target: token check + one load (~15)
 @total fn xn_ep_block(t: XnShOwn) -> u64 {
     xn_tok(t | 0, 2);
     return xn_r(XN_POOL + 8);
 }
 
-@insns(115)  // target: token check + one load (~15)
+// target: token check + one load (~15)
 @total fn xn_ep_base(t: XnShOwn) -> u64 {
     xn_tok(t | 0, 3);
     return xn_r(XN_POOL + 16);
 }
 
-@insns(115)  // target: token check + one load (~15)
+// target: token check + one load (~15)
 @total fn xn_ep_n(t: XnShOwn) -> u64 {
     xn_tok(t | 0, 4);
     return xn_r(XN_POOL + 24);
@@ -1287,7 +1286,7 @@ var xn_bg: u64;           // this shard's phase-A generation (xn_phase_a)
 // Phase A done on this shard: it arrives at the pool's xe_ring.tl barrier
 // (b: this shard's token of xn_pool_bar(), minted in its own process);
 // xn_phase_wait then waits for the others. Nothing with one shard.
-@insns(2290)  // target: barrier arrive ~10 + one fence (the fence is a call2, 150, until inline)
+// target: barrier arrive ~10 + one fence (the fence is a call2, 150, until inline)
 @total fn xn_phase_a(t: XnShOwn, b: XqB) -> XnShMerge {
     xn_tok(t | 0, 5);
     if xn_kn[XN_K_S] > 1 {
@@ -1299,7 +1298,7 @@ var xn_bg: u64;           // this shard's phase-A generation (xn_phase_a)
 // One bounded step of the phase-A wait: 1 once every shard arrived, else
 // 0 (the caller loops): xe_ring.tl's xq_bstep, at most polls spins and one
 // sleep.
-@insns(10685300)  // target: polls x (load + pause) on the first shard short + one sleep (xe_ring.tl xq_bstep)
+// target: polls x (load + pause) on the first shard short + one sleep (xe_ring.tl xq_bstep)
 @total @pre(polls <= XN_PMAX) fn xn_phase_wait(m: XnShMerge, b: XqB, polls: u64) -> u64 {
     xn_tok(m | 0, 9);
     if xn_kn[XN_K_S] < 2 {
@@ -1309,7 +1308,7 @@ var xn_bg: u64;           // this shard's phase-A generation (xn_phase_a)
 }
 
 // Phase B (the merge) done: the block is this shard's no more.
-@insns(1318)  // target: one index store + one fence + the sleeper scan (~60; the fence is a call2, 150, until inline)
+// target: one index store + one fence + the sleeper scan (~60; the fence is a call2, 150, until inline)
 @total fn xn_epoch_end(t: XnShMerge) -> u64 {
     let g = xn_tok(t | 0, 6);
     let r = xq_role();
@@ -1318,7 +1317,7 @@ var xn_bg: u64;           // this shard's phase-A generation (xn_phase_a)
 }
 
 // L: block blk's command (its refs at base, n of them) to every shard.
-@insns(1405)  // target: 4 stores + one index store + one fence + the sleeper scan (~60; the fence is a call2, 150, until inline)
+// target: 4 stores + one index store + one fence + the sleeper scan (~60; the fence is a call2, 150, until inline)
 @total fn xn_blk_post(me: XnMe, blk: u64, base: u64, n: u64) -> XnPosted {
     let r = xn_need(XN_K_L, 7);
     if r == 0 || xn_kn[XN_K_S] == 0 {
@@ -1335,7 +1334,7 @@ var xn_bg: u64;           // this shard's phase-A generation (xn_phase_a)
 
 // L: one bounded step of the wait for the posted block: 1 once every shard
 // ended it, else 0 (the caller loops; at most one xn_wait1 per shard).
-@insns(189802187)  // target: per shard still running, polls x (load + pause) + one sleep
+// target: per shard still running, polls x (load + pause) + one sleep
 @total @pre(polls <= XN_PMAX) fn xn_blk_wait(me: XnMe, polls: u64) -> u64 {
     let r = xq_role();
     let ns = xn_kn[XN_K_S];
@@ -1355,7 +1354,7 @@ var xn_bg: u64;           // this shard's phase-A generation (xn_phase_a)
 
 // L: the posted block, which every shard ended (xn_blk_wait said so; a
 // call before halts).
-@insns(1464)  // target: token check + one load per shard (~15 + 5 per shard)
+// target: token check + one load per shard (~15 + 5 per shard)
 @total fn xn_blk_join(t: XnPosted) -> u64 {
     let g = xn_tok(t | 0, 8);
     let r = xq_role();
