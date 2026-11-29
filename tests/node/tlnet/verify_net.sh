@@ -37,7 +37,8 @@
 #      "TL_PAR=4 TL_GOSSIP_DEEP=0"), GOSSIP (1; 0: no G line, so every
 #      sender is recovered in verify), NONCES (2000), CHUNK (250), FEED_MS
 #      (300), WAIT (seconds, 240), PORT (RPC base port, 18980), DT (the V2
-#      datadir tool; default built), PAIRS (2000), KEEP (copy the logs there)
+#      datadir tool; default built), PAIRS (2000), KEEP (copy the logs there
+#      on failure), LOGS (copy them there always)
 #      (the consensus ports are the localnet's 8200..8600: one run per host,
 #      tests/node/tlnet/lock.sh)
 set -eu
@@ -146,6 +147,7 @@ fi
 awk '{ t = u = a = v = n = ""; for (i = 1; i <= NF; i++) { split($i, f, "="); if (f[1] == "txs") t = f[2]; if (f[1] == "at_us") u = f[2]; if (f[1] == "arr_ms") a = f[2]; if (f[1] == "vs_ms") v = f[2]; if (f[1] == "nv_us") n = f[2] }
   if (t + 0 > 0 && a != "?" && v != "?") { c++; st += t; su += u / 1000; sa += a; sv += v; sn += (n - u) / 1000 } }
   END { if (c) printf "  verify (mean of %d peer blocks, %d txs): arrival->verdict %.1f ms = to node_verify %.1f + vt_apply %.1f + rest of node_verify %.1f\n", c, st / c, sa / c, sv / c, su / c, sn / c }' "$OUT/vx"
+[ -z "${LOGS:-}" ] || { mkdir -p "$LOGS"; cp "$OUT"/o? "$OUT"/e? "$LOGS"/ 2> /dev/null || :; }
 [ $fail = 0 ] || [ -z "${KEEP:-}" ] || { mkdir -p "$KEEP"; cp "$OUT"/o? "$OUT"/e? "$KEEP"/ 2> /dev/null || :; }
 [ $fail = 0 ] && echo "tlnet verify_net: ok" || echo "tlnet verify_net: FAIL"
 exit $fail

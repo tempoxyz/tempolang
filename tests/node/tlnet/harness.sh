@@ -20,7 +20,8 @@
 # usage: tests/node/tlnet/harness.sh <tlc>   (from the repository root; needs
 #        curl, jq, python3)
 # env: TLNET_BIN (a validator already built from this tree), PORT (RPC base port,
-#      default 18780), NFUND, KEEP (copy the logs there on failure)
+#      default 18780), NFUND, KEEP (copy the logs there on failure), LOGS
+#      (copy the validators' logs there always)
 set -eu
 TLC=$1
 # Host limits that drop connections before the validator sees them: with
@@ -88,6 +89,7 @@ s=$(call 2 '{"jsonrpc":"2.0","id":1,"method":"txpool_status","params":[]}' | jq 
 a=$(call 2 '{"jsonrpc":"2.0","id":1,"method":"admin_clearTxpool","params":[]}' | jq -c .result)
 [ "$q" = 0x1 ] && [ "$(echo "$c" | jq -c .result)" = null ] && [ "$s" = '{"pending":"0x0","queued":"0x0"}' ] && [ "$a" = 0 ] && r=ok || r=bad
 check "debug_clearTxpool: queued $q, answer $c, then $s; admin_clearTxpool $a" $r
+[ -z "${LOGS:-}" ] || { mkdir -p "$LOGS"; cp "$OUT"/o? "$OUT"/e? "$LOGS"/ 2> /dev/null || :; }
 if [ $fail != 0 ]; then
   for i in $SLOTS; do echo "--- slot $i"; tail -5 "$OUT/o$i"; tail -5 "$OUT/e$i"; done
   [ -n "${KEEP:-}" ] && cp -r "$OUT" "$KEEP"

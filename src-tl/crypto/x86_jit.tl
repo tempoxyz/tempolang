@@ -1270,6 +1270,24 @@ fn xjk_vpgatherqq(d: u64, k: u64, base: u64, idx: u64, disp: u64) -> u64 {
     return xj_d32(disp);
 }
 
+// What xjk_have read (0 where it stopped before the read): CPUID.1 ECX,
+// CPUID.7 EBX and XCR0's low word, for the start-up line that names the
+// cipher path (node/val_glue.tl vg_cj_line).
+var xjk_c1: u64;
+var xjk_b7: u64;
+var xjk_xcr0: u64;
+// Keeps word v as xjk_c1 (k 1), xjk_b7 (k 7) or xjk_xcr0 (k 0); v.
+fn xjk_note(k: u64, v: u64) -> u64 {
+    if k == 1 {
+        xjk_c1 = v;
+    } else if k == 7 {
+        xjk_b7 = v;
+    } else {
+        xjk_xcr0 = v;
+    }
+    return v;
+}
+
 // f(out): XCR0 as u32 LE at out[0..8] (eax, edx of xgetbv 0).
 fn xjk_xgetbv_build() -> u64 {
     if xjk_xg != 0 {
@@ -1300,18 +1318,18 @@ fn xjk_xgetbv_build() -> u64 {
         return xjk_ok;
     }
     call2(f, 1, xjn_cpu);
-    let c1 = xjn_get32(xjn_cpu + 8);
+    let c1 = xjk_note(1, xjn_get32(xjn_cpu + 8));
     if ((c1 >> 27) & 1) == 0 {
         return xjk_ok;
     }
     call2(f, 7, xjn_cpu);
-    let b7 = xjn_get32(xjn_cpu + 4);
+    let b7 = xjk_note(7, xjn_get32(xjn_cpu + 4));
     // AVX512F, AVX512BW (xjk_tail's vmovdqu8), AVX512VL, BMI2 (bzhi)
     if ((b7 >> 16) & 1) == 0 || ((b7 >> 30) & 1) == 0 || ((b7 >> 31) & 1) == 0 || ((b7 >> 8) & 1) == 0 {
         return xjk_ok;
     }
     call2(xjk_xgetbv_build(), xjn_cpu, 0);
-    if (xjn_get32(xjn_cpu) & 0xe6) == 0xe6 {
+    if (xjk_note(0, xjn_get32(xjn_cpu)) & 0xe6) == 0xe6 {
         xjk_ok = 1;
     }
     return xjk_ok;
