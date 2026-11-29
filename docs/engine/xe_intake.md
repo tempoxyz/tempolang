@@ -287,7 +287,7 @@ all of it; nothing in it allocates, faults a page or walks the pool after `xe_ad
 
 Per record, in this order (the first that fails is the refusal code): `XAD_R_SHAPE` 1 (flags lack the hot
 shape or the recovered sender, or the raw bytes exceed 512 or lie outside the batch's), `XAD_R_DUP` 2 (the
-replay hash is pending: the pending table, 2^18 cells of key and ref, linear probing, removal by backward
+replay hash is pending: the pending table, 2^19 cells of key and ref, linear probing, removal by backward
 shift, a match confirmed on all 32 bytes against the pooled record), `XAD_R_HEAD` 13, `XAD_R_EARLY` 3
 (now < valid_after), `XAD_R_EXPIRED` 4 (valid_before <= now), `XAD_R_WINDOW` 5 (valid_before - now > 300 s),
 `XAD_R_GAS` 6 (gas limit below the record's intrinsic gas, or over the head's cap), `XAD_R_FEE` 7 (max fee per
@@ -295,8 +295,8 @@ gas below the base fee), `XAD_R_SEEN` 8 (the committed seen[replay hash] is abov
 account index is full), `XAD_R_ACCT` 12 (the sender's account refused: code, or unreadable), `XAD_R_BAL` 9 (the
 committed pathUSD balance is below the sender's pending debits in this pool plus this transaction's
 ceil(gas limit x max fee per gas / 10^12), as node/handler.tl hd_spend, plus the amount when the transfer's
-token is pathUSD; 128-bit throughout), `XAD_R_FULL` 10 (no free slot). The per-sender pending debits are a
-second table (2^18 cells of sender index, count and a u128), keyed by the account index. Admission fills the
+token is pathUSD; 128-bit throughout), `XAD_R_FULL` 10 (no free slot, or a 16-cell probe run with no free cell, counted). The per-sender pending debits are a
+second table (2^19 cells of sender index, count and a u128), keyed by the account index. Admission fills the
 pooled record's sender and recipient indexes and its token and fee columns. A transaction whose token's transfer
 policy is not ALLOW_ALL (`xe_adm_hot` 0, asked once per token per head) is admitted as the general tier: XR_F_HOT
 cleared and no token column, not refused.
@@ -341,16 +341,23 @@ pooled; wall ns per transaction, median of the runs. Targets (bench box): xe_adm
 0.1 us each.
 
 Static instruction budgets (`@insns`, tl0c/cost.tl; 2026-11-29): every per-transaction function of xe_adm.tl,
-xe_seam_node.tl and xe_rec.tl carries its static bound as its budget (a ratchet that only goes down), the
-largest over the builds that link it; the probes and the node's state reads are priced (`@cost`, 7 of them:
-the pending find 380 and delete 300, the debit find 100 and release 500, at load <= 0.5; the full state's
-sload and account read 400 each and a 64-byte keccak 2,500, est.). Bounds now: xe_adm_one 13,205 (target
-1,500 excluding keccak and ecrecover: the node seams' priced reads and keccak are about 7,400 of it, the two
-account-index inserts 1,612 (xai_insert's proven bound 806), and the raw copy's 512-byte worst case
-1,640), xe_adm_batch 3,391,006 for its 256 records (XAD_BMAX is 256), xad_free
-864 (target 200 for fin; its two priced probes are 800), xad_pop1 23 plus its u32 store 30 (target 60 for
-pop), xe_adm_seen 618, xe_adm_bal 3,800 on a miss, xe_adm_hot 3,570, xe_adm_idx 806, xe_adm_col 113
-(xe_adm_tcol: at most four compares). In the
+xe_seam_node.tl and xe_rec.tl whose bound is proven carries it as its budget (a ratchet that only goes down), the
+largest over the builds that link it; nothing is priced on trust (no `@cost`). The pending and debit tables
+(2^19 cells each, load <= 1/4) probe at most XAD_PCAP = 16 cells from a key's home, and every key lies within 16
+of its home (an insert takes only such a cell; a removal's backward shift only moves keys toward their homes). A
+probe run of 16 cells with no free cell is refused as a full pool (XAD_R_FULL, counted: `xe_adm_count(16)`); a
+backward shift walks at most XAD_SCAP = 16 cells, else leaves a tombstone (counted: `xe_adm_count(17)`) that
+probes pass over and inserts reuse. With keccak replay hashes at load <= 1/4 neither happens in practice
+(simulated: no displacement of 12 or more over 2^17 inserts into 2^19 cells); the property test's full run,
+whose replay hashes come in pairs sharing their first word (so pairs share a home), sees two such refusals,
+which its model takes back, and its lowered-caps run (`xe_adm_test_cap`, src-tl/tests/xe_adm.run) forces both
+paths. Bounds now: xad_pfind 1,239, xad_pdel 1,454, xad_dfind 431, xad_dsub 1,794, xad_free 3,312 (target 200
+for fin; the static bound is 16-cell probes and 16-cell shifts, the expected walk a cell or two), xe_adm_fin
+36 + 3,336 n, xad_pop1 23 plus its u32 store 30, xe_adm_pop 23 + 56 max (target 60 a ref), xe_adm_idx 806,
+xe_adm_col 113 (xe_adm_tcol: at most four compares), xad_fee 542, xad_copy's 512-byte worst case 1,640. In the
+node the seams' state reads (tp_if_sload, tp_if_account and keccak256, through the JIT's call2) have no static
+bound, so xe_adm_seen, xsn_bal_read, xe_adm_bal and xe_adm_hot, and admission's xad_hotq, xe_adm_one and
+xe_adm_batch that call them, carry no budget until B1's committed columns replace those reads. In the
 node, the balance is cached per head by sender index (xe_seam_node.tl xsn_bc, 2^16 cells, as adm_fast.tl's
 af_sc): a sender's later transactions in a head cost one line instead of two state reads and a keccak.
 

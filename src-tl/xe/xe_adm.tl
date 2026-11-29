@@ -70,13 +70,25 @@
 // Static instruction budgets (@insns, tl0c/cost.tl): each is the function's
 // static bound when it was set, the largest over the builds that link this
 // file (the test and bench drivers' seams, xe_seam_node.tl's), a ratchet
-// that only goes down. The probes are priced (@cost) at their expected cells
-// at load <= 0.5. Cost-model targets: admission 1,500 instructions a
-// transaction excluding keccak and ecrecover (xe_adm_one: 13,205 static
-// today, of which the node seams' priced state reads and keccak are about
-// 7,400, the two account-index inserts 1,612 and the raw copy's 512-byte
-// worst case 1,640), pop 60 (xad_pop1 and
-// its u32 store: 53), fin 200 (xad_free: 864, its two priced probes 800).
+// that only goes down; nothing is priced on trust (no @cost). The pending
+// and debit tables (2^19 cells each, load <= 1/4) probe at most XAD_PCAP
+// (16) cells from a key's home, and every key lies within XAD_PCAP of its
+// home: an insert takes only such a cell, and a removal's backward shift
+// only moves keys toward their homes. A probe run of XAD_PCAP cells with
+// no free cell is refused as a full pool (XAD_R_FULL, counted:
+// xe_adm_count(16)); a backward shift walks at most XAD_SCAP (16) cells and
+// otherwise leaves a tombstone (counted: xe_adm_count(17)), which probes
+// pass over and inserts reuse. At load <= 1/4 a run of 16 occupied cells
+// and a cluster of 16 are vanishingly rare (simulated: no displacement
+// of 12 or more over 2^17 inserts into 2^19 cells, the longest cluster
+// 15); the property test forces both with lowered caps
+// (xe_adm_test_cap). In the node the seams' state reads have no static
+// bound (xe_seam_node.tl), so xe_adm_one, xe_adm_batch and xad_hotq carry
+// no @insns; every other function on the per-transaction path does.
+// Cost-model targets: admission 1,500 instructions a transaction
+// excluding keccak and ecrecover, pop 60 (xad_pop1 and its u32 store:
+// 53), fin 200 (xad_free: the static bound of its two capped probes and
+// shifts is the worst case; the expected walk is a few cells).
 
 const XAD_HALT = 90;
 const XAD_POOL = 131072;       // pool slots (2^17)
@@ -84,10 +96,14 @@ const XAD_PMK = 131071;
 const XAD_SLABB = 33554432;    // XAD_POOL * XR_SZ
 const XAD_RAWC = 512;          // raw bytes per slot
 const XAD_MEMB = 100663296;    // XAD_SLABB + XAD_POOL * XAD_RAWC
-const XAD_PT = 262144;         // pending table cells (2^18): key, ref + 1
-const XAD_PTM = 262143;
-const XAD_DT = 262144;         // debit table cells (2^18): idx + 1, count, lo, hi
-const XAD_DTM = 262143;
+const XAD_PT = 524288;         // pending table cells (2^19): key, ref + 1
+const XAD_PTM = 524287;
+const XAD_DT = 524288;         // debit table cells (2^19): idx + 1, count, lo, hi
+const XAD_DTM = 524287;
+const XAD_PCAP = 16;           // cells a probe reads at most (from the key's home)
+const XAD_SCAP = 16;           // cells a backward shift walks at most
+const XAD_PRUN = 1048576;      // xad_pfind: no match and no free cell in the probe run (2 * XAD_PT)
+const XAD_TOMB = 9223372036854775808;   // a tombstone: the pending cell's ref + 1, the debit cell's key
 const XAD_BMAX = 256;          // records per xe_adm_batch call (a front worker's batch)
 const XAD_EXPIRY = 300;
 const XAD_FEEDIV = 1000000000000;
@@ -111,8 +127,14 @@ const XAD_R_HEAD = 13;         // no head facts yet
 
 var xad_ready: u64;
 var xad_mem0: u64;             // the pool's memory (XAD_MEMB, the caller's)
-var xad_pt: [u64; 524288];     // pending: key (replay hash bytes 0..8), ref + 1
-var xad_dt: [u64; 1048576];    // debits: sender idx + 1, count, lo, hi
+var xad_pt: [u64; 1048576];    // pending: key (replay hash bytes 0..8), ref + 1
+var xad_dt: [u64; 2097152];    // debits: sender idx + 1, count, lo, hi
+@range(16) var xad_pc: u64;    // the probe cap in use: XAD_PCAP (tests lower it)
+@range(16) var xad_sc: u64;    // the shift cap in use: XAD_SCAP (tests lower it)
+var xad_hmp: u64;              // the homes in use: XAD_PTM, XAD_DTM (tests narrow them)
+var xad_hmd: u64;
+var xad_n_run: u64;            // refusals for a probe run with no free cell
+var xad_n_tomb: u64;           // tombstones a capped shift left
 var xad_fs: [u64; 131072];     // free slots (a stack)
 @range(131072) var xad_nf: u64;
 var xad_live: [u64; 131072];   // the debit cell's key while pooled (0: free)
@@ -204,14 +226,14 @@ var xad_hi: u64;               // the high word of the last xad_mul / xad_fee
 
 // ---- tables ----
 
-@insns(14)
+@insns(16)
 @total fn xad_ph(key: u64) -> u64 {
-    return wmul(key, 0x9E3779B97F4A7C15) >> 46;     // 2^18 cells
+    return (wmul(key, 0x9E3779B97F4A7C15) >> 45) & xad_hmp & XAD_PTM;     // 2^19 cells
 }
 
-@insns(14)
+@insns(16)
 @total fn xad_dh(key: u64) -> u64 {
-    return wmul(key, 0xC2B2AE3D27D4EB4F) >> 46;
+    return (wmul(key, 0xC2B2AE3D27D4EB4F) >> 45) & xad_hmd & XAD_DTM;
 }
 
 // The pool's memory: XAD_POOL records, then their raw bytes.
@@ -241,32 +263,47 @@ var xad_hi: u64;               // the high word of the last xad_mul / xad_fee
 }
 
 // The pending cell of record r's replay hash: its index with a live cell
-// (a duplicate), or XAD_PT + the empty cell where it would go.
-@cost(380, "pending-table probe: at most 2^17 live of 2^18 cells (load <= 0.5), linear probing expects 2.5 cells a miss and 1.5 a hit (Knuth); priced at 3 cells of 107 instructions (the loop body, build0 insns) plus 45 around it")
+// (a duplicate), or XAD_PT + the free cell where it would go (the first
+// tombstone of its probe run, else the empty cell ending it), or XAD_PRUN
+// when its xad_pc cells from home hold neither (the caller refuses it as a
+// full pool, counted). A key not found within xad_pc cells is not pending
+// (xe_adm.tl's header).
+@insns(1239)
 @span(r, XR_SZ) fn xad_pfind(r: u64) -> u64 {
     let key = load64(r + XR_REPLAY);
     let i = xad_ph(key);
+    let fr = XAD_PRUN;
     let n = 0;
-    while n < XAD_PT && xad_pt[2 * i + 1] != 0 fuel 262144 {
-        if xad_pt[2 * i] == key {
-            let o = xad_rec(wsub(xad_pt[2 * i + 1], 1));
-            if xad_eq32(o + XR_REPLAY, r + XR_REPLAY) {
-                return i;
+    while n < XAD_PCAP && n < xad_pc fuel XAD_PCAP {
+        let v = xad_pt[2 * i + 1];
+        if v == 0 {
+            if fr == XAD_PRUN {
+                return XAD_PT + i;
+            }
+            return fr;
+        }
+        if v == XAD_TOMB {
+            if fr == XAD_PRUN {
+                fr = XAD_PT + i;
+            }
+        } else {
+            if xad_pt[2 * i] == key {
+                let o = xad_rec(wsub(v, 1));
+                if xad_eq32(o + XR_REPLAY, r + XR_REPLAY) {
+                    return i;
+                }
             }
         }
         i = (i + 1) & XAD_PTM;
         n = n + 1;
     }
-    if n == XAD_PT {
-        exit(XAD_HALT);              // never: at most XAD_POOL of XAD_PT cells live
-    }
-    return XAD_PT + i;
+    return fr;
 }
 
-@insns(34)
+@insns(41)
 @total fn xad_pput(i: u64, key: u64, ref: u64) -> u64 {
     let c = i & XAD_PTM;
-    if xad_pt[2 * c + 1] == 0 {
+    if xad_pt[2 * c + 1] == 0 || xad_pt[2 * c + 1] == XAD_TOMB {
         xad_pt[2 * c] = key;
         xad_pt[2 * c + 1] = ref + 1;
     }
@@ -274,66 +311,85 @@ var xad_hi: u64;               // the high word of the last xad_mul / xad_fee
 }
 
 // Removes ref's pending cell (key its replay hash's first word): backward
-// shift, so no tombstones.
-@cost(300, "pending-table delete at load <= 0.5: about 1.5 cells to find (25 instructions each) and a cluster tail of about 2.5 cells to shift (58 each), priced at 3 + 3 cells plus 50 around them")
+// shift, so no tombstones unless the shift walks xad_sc cells (counted).
+@insns(1454)
 fn xad_pdel(key: u64, ref: u64) -> u64 {
     let i = xad_ph(key);
     let n = 0;
-    while n < XAD_PT && xad_pt[2 * i + 1] != ref + 1 fuel 262144 {
+    while n < XAD_PCAP && n < xad_pc && xad_pt[2 * i + 1] != ref + 1 fuel XAD_PCAP {
         if xad_pt[2 * i + 1] == 0 {
             return 0;               // not there
         }
         i = (i + 1) & XAD_PTM;
         n = n + 1;
     }
-    if n == XAD_PT {
+    if n >= XAD_PCAP || n >= xad_pc {
         return 0;
     }
     let j = i;
+    let end = 0;
     n = 0;
-    while n < XAD_PT fuel 262144 {
+    while n < XAD_SCAP && n < xad_sc fuel XAD_SCAP {
         j = (j + 1) & XAD_PTM;
-        if xad_pt[2 * j + 1] == 0 {
+        let v = xad_pt[2 * j + 1];
+        let g = wsub(j, i) & XAD_PTM;
+        if v == 0 || g >= xad_pc {
+            end = 1;                // an empty cell, or past every key that may fill i
             break;
         }
-        let d = wsub(j, xad_ph(xad_pt[2 * j])) & XAD_PTM;
-        let g = wsub(j, i) & XAD_PTM;
+        let d = 0;
+        if v != XAD_TOMB {
+            d = wsub(j, xad_ph(xad_pt[2 * j])) & XAD_PTM;
+        }
         if d >= g {
             xad_pt[2 * i] = xad_pt[2 * j];
-            xad_pt[2 * i + 1] = xad_pt[2 * j + 1];
+            xad_pt[2 * i + 1] = v;
             i = j;
         }
         n = n + 1;
     }
     xad_pt[2 * i] = 0;
     xad_pt[2 * i + 1] = 0;
+    if end == 0 {
+        xad_pt[2 * i + 1] = XAD_TOMB;   // the walk's cap: a key past it may need i
+        xad_n_tomb = wadd(xad_n_tomb, 1);
+    }
     return 0;
 }
 
-// The debit cell of key (sender idx + 1): its index (live or the empty
-// cell where it would go).
-@cost(100, "debit-table probe: at most 2^17 live senders of 2^18 cells (load <= 0.5), priced at 3 cells of 21 instructions plus 32 around them")
+// The debit cell of key (sender idx + 1): its index, live or the free cell
+// where it would go (the first tombstone of its probe run, else the empty
+// cell ending it), or XAD_DT when its xad_pc cells from home hold neither.
+@insns(431)
 fn xad_dfind(key: u64) -> u64 {
     let i = xad_dh(key);
+    let fr = XAD_DT;
     let n = 0;
-    while n < XAD_DT && xad_dt[4 * i] != 0 fuel 262144 {
-        if xad_dt[4 * i] == key {
+    while n < XAD_PCAP && n < xad_pc fuel XAD_PCAP {
+        let v = xad_dt[4 * i];
+        if v == key {
             return i;
+        }
+        if v == 0 {
+            if fr == XAD_DT {
+                return i;
+            }
+            return fr;
+        }
+        if v == XAD_TOMB && fr == XAD_DT {
+            fr = i;
         }
         i = (i + 1) & XAD_DTM;
         n = n + 1;
     }
-    if n == XAD_DT {
-        exit(XAD_HALT);              // never: at most XAD_POOL of XAD_DT cells live
-    }
-    return i;
+    return fr;
 }
 
 // Adds lo:hi to key's debit (a new cell when it has none).
-@insns(83)
+@insns(89)
 @total fn xad_dadd(i: u64, key: u64, lo: u64, hi: u64) -> u64 {
     let c = i & XAD_DTM;
-    if xad_dt[4 * c] == 0 {
+    if xad_dt[4 * c] == 0 || xad_dt[4 * c] == XAD_TOMB {
         xad_dt[4 * c] = key;
         xad_dt[4 * c + 1] = 0;
         xad_dt[4 * c + 2] = 0;
@@ -353,11 +409,15 @@ fn xad_dfind(key: u64) -> u64 {
     return 0;
 }
 
-// Takes lo:hi off key's debit; the cell goes (backward shift) with its
-// last transaction.
-@cost(500, "debit-table probe (xad_dfind's 100) and, for a sender's last pooled tx, a backward shift at load <= 0.5 priced at 3 cells of 79 instructions, plus 160 around them")
+// Takes lo:hi off key's debit; the cell goes (backward shift, capped as
+// xad_pdel's) with its last transaction.
+@insns(1794)
 fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
-    let i = xad_dfind(key) & XAD_DTM;
+    let f = xad_dfind(key);
+    if f >= XAD_DT {
+        return 0;
+    }
+    let i = f & XAD_DTM;
     if xad_dt[4 * i] != key {
         return 0;
     }
@@ -374,16 +434,22 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
         return 0;
     }
     let j = i;
+    let end = 0;
     let n = 0;
-    while n < XAD_DT fuel 262144 {
+    while n < XAD_SCAP && n < xad_sc fuel XAD_SCAP {
         j = (j + 1) & XAD_DTM;
-        if xad_dt[4 * j] == 0 {
+        let v = xad_dt[4 * j];
+        let g = wsub(j, i) & XAD_DTM;
+        if v == 0 || g >= xad_pc {
+            end = 1;
             break;
         }
-        let d = wsub(j, xad_dh(xad_dt[4 * j])) & XAD_DTM;
-        let g = wsub(j, i) & XAD_DTM;
+        let d = 0;
+        if v != XAD_TOMB {
+            d = wsub(j, xad_dh(v)) & XAD_DTM;
+        }
         if d >= g {
-            xad_dt[4 * i] = xad_dt[4 * j];
+            xad_dt[4 * i] = v;
             xad_dt[4 * i + 1] = xad_dt[4 * j + 1];
             xad_dt[4 * i + 2] = xad_dt[4 * j + 2];
             xad_dt[4 * i + 3] = xad_dt[4 * j + 3];
@@ -395,6 +461,10 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
     xad_dt[4 * i + 1] = 0;
     xad_dt[4 * i + 2] = 0;
     xad_dt[4 * i + 3] = 0;
+    if end == 0 {
+        xad_dt[4 * i] = XAD_TOMB;
+        xad_n_tomb = wadd(xad_n_tomb, 1);
+    }
     return 0;
 }
 
@@ -408,6 +478,10 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
     }
     xad_ready = 1;
     xad_mem0 = mem;
+    xad_pc = XAD_PCAP;
+    xad_sc = XAD_SCAP;
+    xad_hmp = XAD_PTM;
+    xad_hmd = XAD_DTM;
     let p = bufaddr(xad_path);
     store64(p, 0xc020);
     store64(p + 8, 0);
@@ -433,12 +507,12 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
 // its own value), so their faults happen here, not on the hot path.
 @total fn xad_touch() -> u64 {
     let i = 0;
-    while i < 524288 fuel 1024 {
+    while i < 1048576 fuel 2048 {
         xad_pt[i] = xad_pt[i];
         i = i + 512;
     }
     i = 0;
-    while i < 1048576 fuel 2048 {
+    while i < 2097152 fuel 4096 {
         xad_dt[i] = xad_dt[i];
         i = i + 512;
     }
@@ -451,6 +525,22 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
         xad_lq[i] = xad_lq[i];
         i = i + 512;
     }
+    return 0;
+}
+
+// Tests: lower the probe cap to pc (1..XAD_PCAP), the shift cap to sc
+// (1..XAD_SCAP) and narrow the homes to the first hp + 1 pending and hd + 1
+// debit cells (masks), so full probe runs and tombstones happen. After
+// xe_adm_init, before any record.
+fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
+    if pc >= 1 && pc <= XAD_PCAP {
+        xad_pc = pc;
+    }
+    if sc >= 1 && sc <= XAD_SCAP {
+        xad_sc = sc;
+    }
+    xad_hmp = hp & XAD_PTM;
+    xad_hmd = hd & XAD_DTM;
     return 0;
 }
 
@@ -562,7 +652,6 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
 
 // 1 when the token at t may run the hot kind at this head (xe_adm_hot,
 // cached per head in 8 cells).
-@insns(3635)
 @span(t, 20) fn xad_hotq(t: u64) -> u64 {
     let w0 = load64(t);
     let w1 = load64(t + 8);
@@ -584,7 +673,6 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
 
 // One record r (its raw bytes at raw + raw_ref, rawn bytes there): its
 // verdict written into r; the pool ref, or XAD_NONE when refused.
-@insns(13205)
 @span(r, XR_SZ, raw, rawn) fn xe_adm_one(r: u64, raw: u64, rawn: u64) -> u64 {
     xad_n_in = wadd(xad_n_in, 1);
     let fl = xr_flags(r);
@@ -651,10 +739,11 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
         nhi = h;
     }
     let dk = si + 1;
-    let dc = xad_dfind(dk) & XAD_DTM;
+    let df = xad_dfind(dk);
+    let dc = df & XAD_DTM;
     let tlo = nlo;
     let thi = nhi;
-    if xad_dt[4 * dc] == dk {
+    if df < XAD_DT && xad_dt[4 * dc] == dk {
         let pl = xad_dt[4 * dc + 2];
         tlo = wadd(nlo, pl);
         thi = wadd(nhi, xad_dt[4 * dc + 3]);
@@ -677,6 +766,10 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
     // a pool slot
     if xad_nf == 0 {
         return xad_refuse(r, XAD_R_FULL);
+    }
+    if pc >= XAD_PRUN || df >= XAD_DT {
+        xad_n_run = wadd(xad_n_run, 1);
+        return xad_refuse(r, XAD_R_FULL);     // a probe run with no free cell: counted, as a full pool
     }
     let ri = xe_adm_idx(r + XR_TO);
     let tc = XR_NOCOL;
@@ -720,7 +813,6 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
 // their raw bytes in raw (rawn bytes, each at its record's raw_ref). The
 // admitted refs go to out (u32 each, in arrival order) and to the ready
 // queue; every record gets its verdict. The number admitted.
-@insns(3391006)
 @span(recs, n * XR_SZ, raw, rawn, out, n * 4) fn xe_adm_batch(recs: u64, n: u64, raw: u64, rawn: u64, out: u64) -> u64 {
     let k = 0;
     let i = 0;
@@ -737,7 +829,7 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
 
 // Frees pool slot ref (included in a finalized block, or dropped): its
 // pending cell, its debit and the slot. 0, or 1 when ref was not pooled.
-@insns(864)
+@insns(3312)
 fn xad_free(ref: u64) -> u64 {
     if ref >= XAD_POOL {
         return 1;
@@ -761,13 +853,14 @@ fn xad_free(ref: u64) -> u64 {
 
 // A popped ref struck from a block (invalid at execution): it leaves the
 // pool without inclusion. 0, or 1 when ref was not pooled.
-@insns(878)
+@insns(3326)
 fn xe_adm_drop(ref: u64) -> u64 {
     return xad_free(ref);
 }
 
 // The n refs at refs (u32 each) leave the pool (a finalized block's, or
 // dropped): O(n). The number freed (a ref not pooled is skipped).
+@insns(36 + 3336 * n)
 @span(refs, n * 4) fn xe_adm_fin(refs: u64, n: u64) -> u64 {
     let k = 0;
     let i = 0;
@@ -798,6 +891,7 @@ fn xe_adm_drop(ref: u64) -> u64 {
 
 // Up to max refs into out (u32 each): the requeued ones first, in the
 // order requeued, then the ready queue's in arrival order.
+@insns(23 + 56 * max)
 @span(out, max * 4) fn xe_adm_pop(out: u64, max: u64) -> u64 {
     let k = 0;
     while k < max && k < XAD_POOL fuel 131072 {
@@ -845,8 +939,9 @@ fn xe_adm_drop(ref: u64) -> u64 {
 // has none.
 fn xe_adm_debit(idx: u64) -> u64 {
     let k = wadd(idx, 1);
-    let i = xad_dfind(k) & XAD_DTM;
-    if xad_dt[4 * i] != k {
+    let f = xad_dfind(k);
+    let i = f & XAD_DTM;
+    if f >= XAD_DT || xad_dt[4 * i] != k {
         xad_hi = 0;
         return 0;
     }
@@ -858,19 +953,21 @@ var xad_aud_bad: u64;          // xe_adm_audit: cells a probe from home would no
 var xad_aud_deb: u64;          // live debit cells
 
 // Walks both tables (tests only, O(table)): the live pending cells;
-// xad_aud_deb the live debit cells, xad_aud_bad the cells of either table
-// that a probe from their home cell would miss (an empty cell between).
+// xad_aud_deb the live debit cells, xad_aud_bad the live cells of either
+// table that a probe from their home would miss (an empty cell between, or
+// xad_pc cells or more from home). Tombstones are not live.
 fn xe_adm_audit() -> u64 {
     let np = 0;
     let bad = 0;
     let i = 0;
-    while i < XAD_PT fuel 262144 {
-        if xad_pt[2 * i + 1] != 0 {
+    while i < XAD_PT fuel 524288 {
+        let v = xad_pt[2 * i + 1];
+        if v != 0 && v != XAD_TOMB {
             np = wadd(np, 1);
             let j = xad_ph(xad_pt[2 * i]);
             let n = 0;
-            while j != i && n < XAD_PT fuel 262144 {
-                if xad_pt[2 * j + 1] == 0 {
+            while j != i && n < XAD_PT fuel 524288 {
+                if xad_pt[2 * j + 1] == 0 || n + 1 >= xad_pc {
                     bad = wadd(bad, 1);
                     break;
                 }
@@ -882,13 +979,14 @@ fn xe_adm_audit() -> u64 {
     }
     let nd = 0;
     i = 0;
-    while i < XAD_DT fuel 262144 {
-        if xad_dt[4 * i] != 0 {
+    while i < XAD_DT fuel 524288 {
+        let k = xad_dt[4 * i];
+        if k != 0 && k != XAD_TOMB {
             nd = wadd(nd, 1);
-            let j = xad_dh(xad_dt[4 * i]);
+            let j = xad_dh(k);
             let n = 0;
-            while j != i && n < XAD_DT fuel 262144 {
-                if xad_dt[4 * j] == 0 {
+            while j != i && n < XAD_DT fuel 524288 {
+                if xad_dt[4 * j] == 0 || n + 1 >= xad_pc {
                     bad = wadd(bad, 1);
                     break;
                 }
@@ -924,6 +1022,12 @@ fn xe_adm_audit() -> u64 {
     }
     if k == 3 {
         return xad_n_rq;
+    }
+    if k == 16 {
+        return xad_n_run;
+    }
+    if k == 17 {
+        return xad_n_tomb;
     }
     return xad_n_ref[k & 15];
 }

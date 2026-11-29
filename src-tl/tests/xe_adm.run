@@ -5,3 +5,5 @@
 4 20000
 # the pool filled to XA_POOL (refusal 10), then drained
 7 300000 1
+# probe and shift caps lowered, homes narrowed: full probe runs and tombstones (xat_caps)
+8 20000 2

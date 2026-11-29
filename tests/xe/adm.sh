@@ -20,9 +20,10 @@ canary() {
   if ! sh $TLC build0 $L "$T/$1.tl" src-tl/drivers/xe_adm_test.tl -o "$T/$1" > "$T/$1.log" 2>&1; then
     echo "FAIL canary $1: build: $(tail -n 2 "$T/$1.log")"; fail=1; return
   fi
-  if "$T/$1" 1 30000 > "$T/$1.out" 2>&1; then echo "FAIL canary $1: not caught"; fail=1; else echo "canary $1 caught"; fi
+  # shellcheck disable=SC2086
+  if "$T/$1" ${3:-1 30000} > "$T/$1.out" 2>&1; then echo "FAIL canary $1: not caught"; fail=1; else echo "canary $1 caught"; fi
 }
-canary noshift '0,/        if d >= g {/s//        if d >= g \&\& 0 == 1 {/'
+canary noshift '0,/        if d >= g {/s//        if g == 0 {/'
 canary window 's/    if vb - now > XAD_EXPIRY {/    if vb - now > XAD_EXPIRY + 1 {/'
 canary nodebit 's/    xad_dsub(dk, xad_nlo\[ref\], xad_nhi\[ref\]);/    xad_dsub(dk, 0, 0);/'
 canary order 's/    xad_rdq\[xad_rt \& XAD_PMK\] = ref;/    xad_rdq[xad_rt \& XAD_PMK] = ref ^ 1;/'
@@ -30,6 +31,8 @@ canary hot 's/    if hot == 0 {/    if 1 == 0 {/'
 canary colfirst 's/    xad_ntk = n + 1;/    xad_ntk = n;/'
 canary colnone 's/            hot = 0;                        \/\/ no kernel column: the general tier/            hot = 1;/'
 canary fee 's/        return (lo + XAD_FEEDIV - 1) \/ XAD_FEEDIV;/        return lo \/ XAD_FEEDIV;/'
+# the lowered caps' run (xat_caps): a capped shift that clears its last cell instead of leaving a tombstone
+canary notomb '0,/        xad_pt\[2 \* i + 1\] = XAD_TOMB;/s//        xad_pt[2 * i + 1] = 0;/' '8 20000 2'
 # the bench driver
 if sh $TLC build0 $L src-tl/xe/xe_adm.tl src-tl/drivers/xe_adm_bench.tl -o "$T/bench" > "$T/bench.log" 2>&1 && "$T/bench" 20000 256 100 4000 1 > "$T/bench.out" 2>&1; then
   echo "bench ok: $(cat "$T/bench.out")"

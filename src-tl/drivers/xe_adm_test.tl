@@ -18,7 +18,8 @@
 // fields and raw bytes, the pool's count and every sender's pending debit
 // after each round; at the end everything is finalized and both tables
 // must be empty with every cell reachable. FULL 1 also fills the pool to
-// XAD_POOL (refusal 10) and drains it. 128-bit fee arithmetic is checked
+// XAD_POOL (refusal 10) and drains it; FULL 2 runs the tables with lowered
+// probe and shift caps (xat_caps). 128-bit fee arithmetic is checked
 // against its defining inequality first. Prints
 //   xe_adm seed= n= admitted= refused= popped= requeued= fin= codes= bad= ok=
 // (codes: the refusals by code, 1..13)
@@ -74,6 +75,7 @@ var xat_codes: [u64; 16];
 var xat_a: [u8; 32];          // an address
 var xat_tcol: [u64; 8];       // the model's token columns by token (last byte 0..6), + 1 (0: none)
 var xat_ntk: u64;             // columns taken (pathUSD and AlphaUSD from the start)
+var xat_nrun: u64;            // admission's probe-run refusals the model took back (xat_unadmit)
 var xat_nocol: u64;           // pooled transactions of a hot token past the columns (general tier)
 
 @total fn xat_rnd() -> u64 {
@@ -547,6 +549,48 @@ fn xat_finalize(k: u64, junk: u64) -> u64 {
     return i;
 }
 
+// A transaction the model admitted that admission refused as full for a
+// probe run with no free cell (counted: xe_adm_count(16), each one taken
+// back once): out of the model's pending set, debits and admitted FIFO
+// (it is among the batch's, the FIFO's last at most XAT_B).
+fn xat_unadmit(r0: u64) -> u64 {
+    let r = r0 & XAT_RM;
+    let p = xat_pend[r];
+    if p == 0 || p > xat_np || p > 262144 || xe_adm_count(16) <= xat_nrun {
+        return xat_fail(37);
+    }
+    xat_nrun = wadd(xat_nrun, 1);
+    let s = xat_snd[r] & 15;
+    xat_deb[s] = wsub(xat_deb[s], xat_need[r]);
+    let last = xat_pl[(xat_np - 1) & 262143] & XAT_RM;
+    xat_pl[(p - 1) & 262143] = last;
+    xat_pend[last] = p;
+    xat_np = xat_np - 1;
+    xat_pend[r] = 0;
+    let i = xat_qt;
+    let k = 0;
+    let found = 0;
+    while k < XAT_B && i != xat_qh fuel 300 {
+        i = wsub(i, 1);
+        if (xat_q[i & 262143] & XAT_RM) == r {
+            found = 1;
+            break;
+        }
+        k = k + 1;
+    }
+    if found == 0 {
+        return xat_fail(38);
+    }
+    k = 0;
+    while wadd(i, 1) != xat_qt && k < XAT_B fuel 300 {
+        xat_q[i & 262143] = xat_q[wadd(i, 1) & 262143];
+        i = wadd(i, 1);
+        k = k + 1;
+    }
+    xat_qt = wsub(xat_qt, 1);
+    return 0;
+}
+
 // Admission takes the batch of m records; the producer reads the verdicts,
 // and the refs it returned are the admitted records' in order.
 fn xat_run(m: u64) -> u64 {
@@ -564,6 +608,10 @@ fn xat_run(m: u64) -> u64 {
         let want = xat_exp[i & 1023];
         if want == 99 {
             xat_fail(9);
+        }
+        if want == 0 && code == XAD_R_FULL && (f & XR_F_ADMIT) == 0 && xe_adm_count(16) > xat_nrun {
+            xat_unadmit(load64(r + XR_REPLAY + 8));
+            want = XAD_R_FULL;
         }
         if want == 0 {
             if (f & XR_F_ADMIT) == 0 || code != 0 {
@@ -606,6 +654,115 @@ fn xat_check() -> u64 {
     return 0;
 }
 
+// FULL 2: the probe caps lowered and the homes narrowed (xe_adm_test_cap:
+// probes of 4 cells, shifts of 3, 256 pending homes and 4 debit homes), so
+// full probe runs (refused XAD_R_FULL, counted) and tombstones happen. No
+// model: each fresh transaction is admitted or refused full; the same batch
+// again, each admitted one is a duplicate; after each round's random
+// finalizes every live cell lies within the cap of its home with no empty
+// cell between (xe_adm_audit) and the pool holds exactly the refs kept; at
+// the end both tables are empty and both counts moved.
+fn xat_keep(out: u64, k: u64) -> u64 {
+    let j = 0;
+    while j < k && j < XAT_B fuel 300 {
+        if xat_nf >= 262144 {
+            return xat_fail(35);
+        }
+        xat_fr[xat_nf] = xad_ld32(out, XAT_B, j);
+        xat_nf = xat_nf + 1;
+        j = j + 1;
+    }
+    return 0;
+}
+
+fn xat_cfin(c: u64) -> u64 {
+    let buf = bufaddr(xat_buf);
+    let i = 0;
+    while i < c && xat_nf != 0 && i < 262144 fuel 262144 {
+        let p = xat_rnd() % xat_nf;
+        xad_st32(buf, 262144, i, xat_fr[p & 262143]);
+        xat_fr[p & 262143] = xat_fr[(xat_nf - 1) & 262143];
+        xat_nf = xat_nf - 1;
+        i = i + 1;
+    }
+    if xe_adm_fin(buf, i) != i {
+        xat_fail(36);
+    }
+    let np = xe_adm_audit();
+    if xad_aud_bad != 0 || np != xat_nf || xe_adm_pooled() != xat_nf || xad_aud_deb > XAT_S {
+        xat_fail(34);
+    }
+    return 0;
+}
+
+fn xat_caps(n: u64) -> u64 {
+    xe_adm_test_cap(4, 3, 255, 3);
+    xat_head();
+    let recs = bufaddr(xat_recs);
+    let out = bufaddr(xat_out);
+    let done = 0;
+    let round = 0;
+    while done < n && round < 1000000 fuel 1000000 {
+        round = round + 1;
+        let m = 1 + xat_rnd() % XAT_B;
+        if m > n - done {
+            m = n - done;
+        }
+        if m > XAT_B {
+            return xat_fail(18);
+        }
+        xat_rc = 0;
+        let i = 0;
+        while i < m && i < XAT_B fuel 300 {
+            xat_put(i, 0);
+            i = i + 1;
+        }
+        xat_keep(out, xe_adm_batch(recs, m, bufaddr(xat_raw), XAT_RAWN, out));
+        i = 0;
+        while i < m && i < XAT_B fuel 300 {
+            let r = recs + XR_SZ * i;
+            let f = xr_flags(r);
+            xat_exp[i] = 0;
+            if (f & XR_F_ADMIT) == 0 {
+                if ((f >> 8) & 255) != XAD_R_FULL {
+                    xat_fail(30);
+                }
+                xat_exp[i] = XAD_R_FULL;
+            }
+            xr_set_colf(r, XR_NOCOL, XR_NOCOL, XR_F_HOT | XR_F_SENDER);
+            i = i + 1;
+        }
+        // the same batch again: admitted ones are duplicates, refused ones admitted or full
+        xat_keep(out, xe_adm_batch(recs, m, bufaddr(xat_raw), XAT_RAWN, out));
+        i = 0;
+        while i < m && i < XAT_B fuel 300 {
+            let f = xr_flags(recs + XR_SZ * i);
+            let code = (f >> 8) & 255;
+            if xat_exp[i] == 0 && code != XAD_R_DUP {
+                xat_fail(31);
+            }
+            if xat_exp[i] != 0 && (f & XR_F_ADMIT) == 0 && code != XAD_R_FULL {
+                xat_fail(32);
+            }
+            i = i + 1;
+        }
+        done = wadd(done, m);
+        xat_cfin(xat_nf / 2 + xat_rnd() % 8);
+    }
+    xat_cfin(xat_nf);
+    if xe_adm_pooled() != 0 || xe_adm_count(16) == 0 || xe_adm_count(17) == 0 {
+        xat_fail(33);
+    }
+    put('x'); put('e'); put('_'); put('a'); put('d'); put('m'); put(' '); put('c'); put('a'); put('p'); put('s');
+    put(' '); put('n'); put('='); put_num(n);
+    put(' '); put('r'); put('u'); put('n'); put('='); put_num(xe_adm_count(16));
+    put(' '); put('t'); put('o'); put('m'); put('b'); put('='); put_num(xe_adm_count(17));
+    put(' '); put('o'); put('k'); put('='); put_num(xat_bad == 0);
+    put(10);
+    flush();
+    return xat_bad != 0;
+}
+
 @total fn xat_head() -> u64 {
     xe_adm_head(xat_now, xat_base, xat_cap);
     xat_hok = 1;
@@ -641,7 +798,7 @@ fn main() -> u64 {
     let s = 0;
     while s < XAT_S fuel 16 {
         xat_bal[s] = 5000000 + xat_rnd() % 50000000;
-        if full == 1 {
+        if full >= 1 {
             xat_bal[s] = 100000000000000;
         }
         s = s + 1;
@@ -650,6 +807,9 @@ fn main() -> u64 {
     xat_base = 0;
     xat_cap = 0;
     xat_rid = 2;
+    if full == 2 {
+        return xat_caps(n);
+    }
     let done = 0;
     let round = 0;
     while done < n && round < 10000000 fuel 10000000 {

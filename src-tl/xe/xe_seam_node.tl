@@ -66,36 +66,22 @@ var xsn_miss: u64;
     return (w << 56) | ((w & 0xff00) << 40) | ((w & 0xff0000) << 24) | ((w & 0xff000000) << 8) | ((w >> 8) & 0xff000000) | ((w >> 24) & 0xff0000) | ((w >> 40) & 0xff00) | (w >> 56);
 }
 
-// --- priced state reads (@cost: tl0c's cost.tl takes N on trust for the
-// callers' @insns). The full state's reads go through the node's state
-// interface (exec/tempo.tl tp_if_sload / tp_if_account over node/state_full.tl);
-// "est." marks a figure not measured yet.
-
-@cost(400, "the full state's sload through the node's state interface: a hash-table probe of the in-memory state, then the 32-byte copy (est., as disk3's record-table probe: 265-274 instructions, disk3.md section 2, plus the interface)")
-@span(a, 20, sl, 32, v, 32) fn xsn_sload(a: u64, sl: u64, v: u64) -> u64 {
-    return tp_if_sload(a, sl, v);
-}
-
-@cost(400, "the full state's account read through the node's state interface: one hash-table probe, balance and code hash copied (est., as xsn_sload)")
-@span(a, 20, bal, 32, ch, 32) fn xsn_account(a: u64, bal: u64, ch: u64) -> u64 {
-    return tp_if_account(a, bal, ch);
-}
-
-@cost(2500, "keccak256 of a 64-byte mapping key: one keccak-f[1600] permutation plus the padding and the squeeze (est.; the cost model leaves keccak out of admission's 1,500)")
-fn xsn_keccak64(src: u64, dst: u64) -> u64 {
-    keccak256(src, 64, dst);
-    return 0;
-}
+// --- the node's state reads: tp_if_sload and tp_if_account (exec/tempo.tl,
+// the embedder's state interface over node/state_full.tl) and keccak256 (its
+// JIT through call2) have no static bound, so the seams that make them
+// (xe_adm_seen, xsn_bal_read, xe_adm_bal, xe_adm_hot) and admission's
+// functions that call those (xad_hotq, xe_adm_one, xe_adm_batch) carry no
+// @insns: nothing prices them on trust. B1's committed columns replace
+// these reads.
 
 // The committed seen[replay hash] at the NonceManager slot (32 bytes):
 // its value, or 2^64 - 1 when it is wider or unreadable.
-@insns(618)
 @span(slot, 32) fn xe_adm_seen(slot: u64) -> u64 {
     if xsn_ready == 0 {
         return 18446744073709551615;
     }
     let v = bufaddr(xsn_v);
-    if xsn_sload(bufaddr(xsn_non), slot, v) != IF_OK {
+    if tp_if_sload(bufaddr(xsn_non), slot, v) != IF_OK {
         return 18446744073709551615;
     }
     if xsn_be8(v) != 0 || xsn_be8(v + 8) != 0 || xsn_be8(v + 16) != 0 {
@@ -107,7 +93,6 @@ fn xsn_keccak64(src: u64, dst: u64) -> u64 {
 // The sender's committed pathUSD balance into out (u128 LE, saturated):
 // 0, or XAD_R_ACCT when the sender has code or a read failed. The state's
 // reads: the account (no code), then balances[a].
-@insns(3725)
 @span(a, 20, out, 16) fn xsn_bal_read(a: u64, out: u64) -> u64 {
     store64(out, 0);
     store64(out + 8, 0);
@@ -115,7 +100,7 @@ fn xsn_keccak64(src: u64, dst: u64) -> u64 {
         return XAD_R_ACCT;
     }
     let ch = bufaddr(xsn_ch);
-    if xsn_account(a, bufaddr(xsn_bal), ch) != IF_OK {
+    if tp_if_account(a, bufaddr(xsn_bal), ch) != IF_OK {
         return XAD_R_ACCT;
     }
     let ke = bufaddr(xsn_ke);
@@ -136,9 +121,9 @@ fn xsn_keccak64(src: u64, dst: u64) -> u64 {
     }
     store8(mb + 63, HD_T20_BALANCES);
     let sl = bufaddr(xsn_sl);
-    xsn_keccak64(mb, sl);
+    keccak256(mb, 64, sl);
     let v = bufaddr(xsn_v);
-    if xsn_sload(bufaddr(xsn_path), sl, v) != IF_OK {
+    if tp_if_sload(bufaddr(xsn_path), sl, v) != IF_OK {
         return XAD_R_ACCT;
     }
     if xsn_be8(v) != 0 || xsn_be8(v + 8) != 0 {
@@ -156,7 +141,6 @@ fn xsn_keccak64(src: u64, dst: u64) -> u64 {
 // hi. Within one head the committed balance does not change (admission's
 // pending debits cover the pool), so a sender's later transactions in the
 // same head cost one line instead of two state reads and a keccak.
-@insns(3800)
 @span(a, 20, out, 16) fn xe_adm_bal(a: u64, idx: u64, out: u64) -> u64 {
     let g = xe_adm_hgen();
     let c = 4 * (idx & XSN_BCM);
@@ -206,7 +190,6 @@ fn xe_adm_open() -> u64 {
 // binding (slot keccak(pad32(t) || pad32(4)): is_set byte 23, id bytes
 // 24..31) when set, else the token's slot 7 bytes 4..11. A failed read: 0
 // (the general tier).
-@insns(3570)
 @span(t, 20) fn xe_adm_hot(t: u64) -> u64 {
     if xsn_ready == 0 {
         return 0;
@@ -224,9 +207,9 @@ fn xe_adm_open() -> u64 {
     }
     store8(mb + 63, 4);
     let sl = bufaddr(xsn_sl);
-    xsn_keccak64(mb, sl);
+    keccak256(mb, 64, sl);
     let v = bufaddr(xsn_v);
-    if xsn_sload(bufaddr(xsn_403), sl, v) != IF_OK {
+    if tp_if_sload(bufaddr(xsn_403), sl, v) != IF_OK {
         return 0;
     }
     if load8(v + 23) != 0 {
@@ -237,7 +220,7 @@ fn xe_adm_open() -> u64 {
     store64(sl + 16, 0);
     store64(sl + 24, 0);
     store8(sl + 31, 7);
-    if xsn_sload(t, sl, v) != IF_OK {
+    if tp_if_sload(t, sl, v) != IF_OK {
         return 0;
     }
     return xsn_be8(v + 4) == 1;
