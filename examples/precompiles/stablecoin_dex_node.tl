@@ -516,6 +516,7 @@ op withdraw(user: address, token: address, amount: u256) {
     balances[user][token] = cur - amount;
 }
 
+node checked;
 node account np_a_dex;
 node slot book_base = 0 field 12 20;
 node slot book_quote = 0 word 1 field 12 20;
@@ -536,7 +537,7 @@ node input kept host np_dex_keep metered;
 node fork_before pre_t2 = T2;
 node revert Unreachable = 0xdead0001;
 node revert InsufficientBalance = 0xf4d678b8;
-node abi_group PA_DEX else np_dex_rest;
+node abi_group PA_DEX else np_dex_else;
 node abi min_tick = 0xa1634b14 returns out word;
 node abi max_tick = 0x6882a888 returns out word;
 node abi tick_spacing = 0x46ca626b returns out word;

@@ -757,7 +757,7 @@ unit Packed;
             return tlg_fee_manager_node_abi(caller20, inp, n);
         }
         if hi == 0xdec00000 {
-            return tlg_stablecoin_dex_node_abi(caller20, inp, n);
+            return np_dex_call(caller20, inp, n);
         }
         if hi == 0x20fc0000 {
             tf_init();                          // tf_a, the module's account
