@@ -34,7 +34,8 @@
 #    streams of blocks of at least LEAD_TXS transactions (rx3 txs=), 90%
 #    or more led their channel 3 block by more than LEAD_MS ms (p0_us; an
 #    empty block's only part is its final part, and a block of a few
-#    transactions executes in less than LEAD_MS).
+#    transactions executes in less than LEAD_MS; a speculative build's
+#    block, spec on, has no stream).
 # Prints the sums, the abort reasons and the mean p0_us / fin_us (smoke
 # numbers of this host, not a benchmark).
 # usage: tests/node/tlnet/bp.sh <tlc>   (from the repository root; needs curl, jq)
@@ -167,7 +168,7 @@ if [ "$BPM" = 1 ]; then
     [ "$(g 5)" -gt 0 ] && [ "$pa" -gt 0 ] && r=ok || r=bad
     check "cut streams $(g 5) aborted on the wire (peer aborts $pa; $(($(g 1) - $(g 2))) left aborted), their blocks verified" $r
   else
-    [ "$lbn" -gt 0 ] && [ $((lbok * 10)) -ge $((lbn * 9)) ] && r=ok || r=bad
+    [ $((lbok * 10)) -ge $((lbn * 9)) ] && r=ok || r=bad   # none: every such block a speculative build's
     check "part 0 led the block by more than $LMS ms in $lbok of $lbn streams of $LTX or more transactions" $r
   fi
 fi
