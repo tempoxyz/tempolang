@@ -51,7 +51,8 @@
 # usage: tests/node/xe_m1/run.sh <tlc>   (from the repository root; tlc a
 #        stdin build0 like seed/tlc, used as TL0C when TL0C is unset)
 # Env: ACCOUNTS (default 2000), W (a work dir to keep; default temporary),
-#      ONLY (inputs to run, e.g. "memo evt"; default all).
+#      XE_M1_INPUTS (inputs to run, e.g. "memo evt"; default all; not
+#      ONLY, which scripts/test.sh uses to pick tests).
 set -eu
 TLC=$1
 TL0C=${TL0C:-$TLC}
@@ -64,7 +65,7 @@ fail=0
 f() { echo "xe_m1: $*"; fail=1; }
 kv() { echo "$2" | tr ' ' '\n' | sed -n "s/^$1=//p" | head -1; }
 gzip -dc tests/node/val_full/genesis.json.gz | jq '.config.t14Time = 0 | .config.t15Time = 0' > "$W/genesis-t15.json"
-for inp in ${ONLY:-txg exp mix memo memx t15 noacct evt evf evm}; do
+for inp in ${XE_M1_INPUTS:-txg exp mix memo memx t15 noacct evt evf evm}; do
   txg=0; zmix=; ring=0; live=0; bms=500; noacct=0; gen=tests/node/val_full/genesis.json.gz
   case $inp in
     txg) mix="0 0 0 0 1"; txg=1 ;;
