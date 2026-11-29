@@ -155,6 +155,9 @@ var d3x_n_punched: u64;            // bytes given back
 var d3x_lastn: u64;                // the last entry built's bytes (the window covers two)
 var d3x_kpunch: [u8; 16] = "TL_D3X_PUNCH=";
 var d3x_kpcan: [u8; 16] = "TL_D3X_PCAN=";
+var d3x_lim: u64;                  // the write end published last (D3X_HMAX's value)
+var d3x_ca: u64;                   // d3x_build: the account entry checked last (0: none)
+var d3x_cx: u64;                   // and whether it exists at the current position
 var d3x_m_on: [u8; 40] = "state_disk3: stager on, pid ";
 var d3x_m_err: [u8; 48] = "\nstate_disk3: the stager failed, code ";
 var d3x_m_big: [u8; 56] = "\nstate_disk3: a block does not fit the stager's ring\n";
@@ -574,10 +577,33 @@ fn d3x_room(from: u64, n: u64) -> u64 {
     d3x_room(from, n);
     // a forked build child copying a kept entry checks this after its copy
     // (node/state_disk3_kid.tl, d3x_ring_ok)
-    d3x_cw(D3X_HMAX, wadd(d3x_head, n));
+    d3x_lim = wadd(d3x_head, n);
+    d3x_cw(D3X_HMAX, d3x_lim);
     d3x_put_at(d3x_head, src, sn, si, n);
     d3x_head = wadd(d3x_head, n);
     return 0;
+}
+
+// Room for an n-byte op at the ring's head of the entry started at from,
+// to be written there in place: its offset in the ring, or D3X_AB when it
+// would wrap (the caller appends it with d3x_app). The write end is
+// published D3X_RSV bytes ahead at a time rather than before each op (a
+// later end only makes d3x_ring_ok's check stricter).
+const D3X_RSV = 65536;
+fn d3x_rsv(from: u64, n: u64) -> u64 {
+    if d3x_ar == 0 || n > D3X_RSV {
+        exit(95);
+    }
+    let p = d3x_head % D3X_AB;
+    if p > D3X_AB - n {
+        return D3X_AB;
+    }
+    if wadd(d3x_head, n) > d3x_lim {
+        d3x_room(from, D3X_RSV);
+        d3x_lim = wadd(d3x_head, D3X_RSV);
+        d3x_cw(D3X_HMAX, d3x_lim);
+    }
+    return p;
 }
 
 // The op in d3x_ob (its bytes at 8) appended.
@@ -586,7 +612,13 @@ fn d3x_app_op(from: u64) -> u64 {
     if n > D3X_OB {
         exit(95);
     }
-    return d3x_app(from, bufaddr(d3x_ob), D3X_OB, 0, n);
+    let p = d3x_rsv(from, n);
+    if p >= D3X_AB || d3x_ar == 0 {
+        return d3x_app(from, bufaddr(d3x_ob), D3X_OB, 0, n);
+    }
+    rlp_copy_from(d3x_ar, D3X_AB, p, bufaddr(d3x_ob), D3X_OB, 0, n);
+    d3x_head = wadd(d3x_head, n);
+    return 0;
 }
 
 fn d3x_op(kind: u64, n: u64) -> u64 {
@@ -641,8 +673,51 @@ fn d3x_stage_a(from: u64, e: u64, ep: u64) -> u64 {
     return n;
 }
 
-// Slot entry s's staging call (d3_stage_s) when its account exists: 1, or 0.
-fn d3x_stage_s(from: u64, s: u64) -> u64 {
+// Slot entry s's staging call (d3_stage_s) when its account exists: 1, or
+// 0. u is s's version in sealed slot x (x's slot list), at the current
+// position x: written in place at the ring's head, its value u's own when
+// u is s's newest version, x is on and nothing is wiped (what v3t_sget
+// reads then), else v3t_sget's.
+fn d3x_stage_s(from: u64, s: u64, u: u64, x: u64, xon: u64) -> u64 {
+    let a = v3t_sacct(s);
+    if a != d3x_ca {
+        d3x_cx = v3t_aexists(a);
+        d3x_ca = a;
+    }
+    if d3x_cx == 0 {
+        return 0;
+    }
+    let p = d3x_rsv(from, 168);
+    let hk = v3t_ahk(a);
+    let sl = v3t_sslot32(s);
+    let hs = v3t_shs(s);
+    let ae = v3t_a(a);
+    let sp = v3t_s(s);
+    let q = v3t_sv(u);
+    if p >= D3X_AB || d3x_ar == 0 {
+        return d3x_stage_s0(from, s);
+    }
+    pf_w64(d3x_ar, D3X_AB, p, D3X_OPSLOT);
+    pf_w64(d3x_ar, D3X_AB, p + 8, 168);
+    pf_w64(d3x_ar, D3X_AB, p + 16, pf_r64(ae, V3T_AE, 24));
+    pf_w64(d3x_ar, D3X_AB, p + 24, pf_r64(ae, V3T_AE, 32));
+    pf_w64(d3x_ar, D3X_AB, p + 32, pf_r64(ae, V3T_AE, 40) & 0xFFFFFFFF);
+    v3t_cp32(d3x_ar, D3X_AB, p + 40, hk, 32, 0);
+    v3t_cp32(d3x_ar, D3X_AB, p + 72, sl, 32, 0);
+    v3t_cp32(d3x_ar, D3X_AB, p + 104, hs, 32, 0);
+    if xon == 1 && v3t_nwipe == 0 && pf_r64(sp, V3T_SE, 8) == u && pf_r64(q, V3T_SV, 16) == x {
+        // v3t_sget's read mark, then the value
+        pf_w64(sp, V3T_SE, 0, pf_r64(sp, V3T_SE, 0) | 2);
+        v3t_cp32(d3x_ar, D3X_AB, p + 136, q, V3T_SV, 40);
+    } else {
+        v3t_sget(s, mpt_sl(d3x_ar, D3X_AB, p + 136, 32));
+    }
+    d3x_head = wadd(d3x_head, 168);
+    return 1;
+}
+
+// d3x_stage_s through d3x_ob (an op that wraps the ring).
+fn d3x_stage_s0(from: u64, s: u64) -> u64 {
     let a = v3t_sacct(s);
     if v3t_aexists(a) == 0 {
         return 0;
@@ -698,6 +773,26 @@ fn d3x_bk_app(from: u64, bn: u64) -> u64 {
     return wmul(got, R3_BKE);
 }
 
+// The cache lines of slot entry i (kind 1) or slot version i (kind 2)
+// asked for (none for 0): d3x_build's walk. Budget: today's static bound.
+@insns(59)
+fn d3x_pf(i: u64, kind: u64) -> u64 {
+    if i == 0 {
+        return 0;
+    }
+    if kind == 1 {
+        let p = v3t_s(i);
+        prefetch(p);
+        prefetch(wadd(p, 64));
+        prefetch(wadd(p, 127));
+        return 0;
+    }
+    let q = v3t_sv(i);
+    prefetch(q);
+    prefetch(wadd(q, 71));
+    return 0;
+}
+
 // Sealed slot x's entry built (not published) at the ring's head, from its
 // own writes at the current position's values (d3_stage_path(x, its
 // parent)), r3's storage roots of close bn already in d3s_srs (srn bytes)
@@ -723,25 +818,49 @@ fn d3x_bk_app(from: u64, bn: u64) -> u64 {
     pf_zero(h, D3X_HB);
     d3x_app(from, h, D3X_HB, 0, D3X_HB);
     let ep = v3t_stamp_new();
+    let ow = v3t_own(D3_O_STAMP);
+    d3x_ca = 0;
     let nops = 0;
     let v = v3t_ov_alist(x);
     let k = 0;
     while v != 0 && k < V3T_AVMAX fuel V3T_AVMAX {
         let e = v3t_av_ent(v);
-        if v3t_stamp(v3t_own(D3_O_STAMP), 1, e, ep) == 1 {
+        if v3t_stamp(ow, 1, e, ep) == 1 {
             nops = wadd(nops, d3x_stage_a(from, e, ep));
         }
         v = v3t_av_next(v);
         k = k + 1;
     }
+    // the slot list is a chain through the versions: each step asks for
+    // the version two ahead and the entry one ahead before this one's work
+    let xon = 0;
+    if x < V3T_OV {
+        xon = v3t_on[x];
+    }
     let u = v3t_ov_slist(x);
+    let s = 0;
+    let un = 0;
+    if u != 0 {
+        s = v3t_sv_ent(u);
+        un = v3t_sv_next(u);
+        d3x_pf(un, 2);
+    }
     let k2 = 0;
     while u != 0 && k2 < V3T_SVMAX fuel V3T_SVMAX {
-        let s = v3t_sv_ent(u);
-        if v3t_stamp(v3t_own(D3_O_STAMP), 2, s, ep) == 1 {
-            nops = wadd(nops, d3x_stage_s(from, s));
+        let s2 = 0;
+        let un2 = 0;
+        if un != 0 {
+            s2 = v3t_sv_ent(un);
+            un2 = v3t_sv_next(un);
+            d3x_pf(s2, 1);
+            d3x_pf(un2, 2);
         }
-        u = v3t_sv_next(u);
+        if v3t_stamp(ow, 2, s, ep) == 1 {
+            nops = wadd(nops, d3x_stage_s(from, s, u, x, xon));
+        }
+        u = un;
+        s = s2;
+        un = un2;
         k2 = k2 + 1;
     }
     let opb = wsub(d3x_head, wadd(from, D3X_HB));
