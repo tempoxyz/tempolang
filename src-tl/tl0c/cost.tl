@@ -14,7 +14,9 @@
 //                          counts them (cost_assumed, a ratchet)
 //     @insns(C + K * p)    either, linear in parameters p (a loop bounded
 //     @cost(C + K * p, ..) by p counts its body times its trips; a call
-//                          substitutes its arguments: ic_lin_*); a
+//                          substitutes its arguments, an inlined
+//                          body's parameter its call's: ic_lin_*,
+//                          ic_arg_res); a
 //     C + K * p / D        coefficient may be a fraction (a loop whose
 //                          counter steps by D counts its body B times
 //                          (p + r) / D: B * p / D and ceil(B r / D), ic_q*)
@@ -1270,13 +1272,15 @@ fn ic_jit_add(f: u64, d: u64, s: u64, inl: u64) -> u64 {
                     known = 0;
                 } else {
                     let t = ic_lin_arg(at, q);
-                    let h = SF_INF;
+                    ic_rh = SF_INF;
+                    ic_rq = SF_NONE;
                     if t < MAX_TOK {
-                        let y = ic_ahi[t];
-                        if y != 0 && y < IC_UNB {
-                            h = y - 1;
-                        }
+                        ic_arg_res(f, t, inl - 1);
                     }
+                    let h = ic_rh;
+                    let qf = ic_rq;
+                    let qm = ic_rm;
+                    let qa = ic_ra;
                     if h < SF_INF {
                         v = sf_sadd(v, ic_qup(k, kd, h));
                     } else {
@@ -1285,12 +1289,10 @@ fn ic_jit_add(f: u64, d: u64, s: u64, inl: u64) -> u64 {
                         }
                         known = 0;
                     }
-                    let qf = SF_NONE;
-                    if inl == 1 && t < MAX_TOK - 1 && sf_tk(t) == TK_IDENT && (sf_isp(t + 1, P_COMMA) || sf_isp(t + 1, P_RP)) {
-                        qf = ic_lin_fixed(f, sf_tv(t));
-                    }
                     if qf < IC_NP {
-                        ic_lin_coq(d, qf, sf_smul(n, k), sf_smul(sf_smul(n, k), TZ_CPI_CC), kd);
+                        let nk = sf_smul(sf_smul(n, k), qm);
+                        ic_lin_coq(d, qf, nk, sf_smul(nk, TZ_CPI_CC), kd);
+                        l0 = sf_sadd(l0, ic_qup(k, kd, qa));
                     } else if h < SF_INF {
                         l0 = sf_sadd(l0, ic_qup(k, kd, h));
                     } else {
@@ -2025,6 +2027,119 @@ var ic_cwa: u64;
     return ic_ins[h];
 }
 
+// Whether token t is a number or a const: a constant operand.
+@total fn ic_isc(t: u64) -> u64 {
+    let k = sf_tk(t);
+    if k == TK_NUM {
+        return 1;
+    }
+    return k == TK_IDENT && cn_def[sf_ts(t)] != 0;
+}
+
+// Whether token t ends an argument: its "," or ")".
+@total fn ic_aend(t: u64) -> u64 {
+    return sf_isp(t, P_COMMA) || sf_isp(t, P_RP);
+}
+
+// An argument (from token t to its "," or ")") in the code of inlined level
+// lv of function index f's walk: 0 f's own body, else the body of the lv-th
+// open inlined call (ic_isym, ic_iat). Its upper bound into ic_rh (SF_INF:
+// none) and, when it is at most M * p + A for a parameter p of f that keeps
+// its value (ic_lin_fixed), p's position in ic_rq (else SF_NONE), M in ic_rm
+// and A in ic_ra. A parameter of an inlined function that keeps its value
+// is the argument its call passed, read in the level around it, so a
+// constant or a proven bound at an outer site reaches the calls and loops
+// an inlined body makes with it, level by level: the argument p, p + c,
+// c + p, p * c or c * p (c a number or const; + and * trap on overflow), or
+// p - x, p / x or p % x (at most p: - traps on underflow, / and % on 0).
+var ic_rh: u64;
+var ic_rq: u64;
+var ic_rm: u64;
+var ic_ra: u64;
+@total fn ic_arg_res(f: u64, t: u64, lv: u64) -> u64 {
+    ic_rh = SF_INF;
+    ic_rq = SF_NONE;
+    ic_rm = 1;
+    ic_ra = 0;
+    let m = 1;
+    let a = 0;
+    let u = t;
+    let l = lv;
+    let i = 0;
+    while i < IC_D fuel IC_D {
+        if u >= MAX_TOK - 4 || m >= SF_INF || a >= SF_INF {
+            return 0;
+        }
+        // the whole argument's proven bound at this level
+        let x = ic_ahi[u];
+        if x != 0 && x < IC_UNB {
+            ic_rh = sf_min(ic_rh, sf_sadd(sf_smul(m, x - 1), a));
+        }
+        let pt = SF_NONE;
+        if ic_aend(u + 1) {
+            if ic_isc(u) {
+                ic_rh = sf_min(ic_rh, sf_sadd(sf_smul(m, ic_cval(u)), a));
+                return 0;
+            }
+            pt = u;
+        } else if ic_aend(u + 3) && ic_opnd(u) && ic_opnd(u + 2) {
+            let c0 = ic_isc(u);
+            let c2 = ic_isc(u + 2);
+            if sf_isp(u + 1, P_PLUS) && c0 != c2 {
+                if c2 {
+                    pt = u;
+                    a = sf_sadd(a, sf_smul(m, ic_cval(u + 2)));
+                } else {
+                    pt = u + 2;
+                    a = sf_sadd(a, sf_smul(m, ic_cval(u)));
+                }
+            } else if sf_isp(u + 1, P_STAR) && c0 != c2 {
+                if c2 {
+                    pt = u;
+                    m = sf_smul(m, ic_cval(u + 2));
+                } else {
+                    pt = u + 2;
+                    m = sf_smul(m, ic_cval(u));
+                }
+            } else if (sf_isp(u + 1, P_MINUS) || sf_isp(u + 1, P_SLASH) || sf_isp(u + 1, P_PCT)) && c0 == 0 {
+                pt = u;
+            }
+        }
+        if pt == SF_NONE || sf_tk(pt) != TK_IDENT || m >= SF_INF || a >= SF_INF {
+            return 0;
+        }
+        let s = sf_tv(pt);
+        if l == 0 {
+            let q = ic_lin_fixed(f, s);
+            if q < IC_NP {
+                ic_rq = q;
+                ic_rm = m;
+                ic_ra = a;
+            }
+            return 0;
+        }
+        if l > IC_D {
+            return 0;
+        }
+        let g = ic_isym[l - 1];
+        if g >= SYM_CAP {
+            return 0;
+        }
+        let h1 = ic_fi[g];
+        if h1 == 0 || h1 > MAX_FN || h1 > SF_FN {
+            return 0;
+        }
+        let j = ic_lin_fixed(h1 - 1, s);
+        if j >= IC_NP {
+            return 0;
+        }
+        u = ic_lin_arg(ic_iat[l - 1], j);
+        l = l - 1;
+        i = i + 1;
+    }
+    return 0;
+}
+
 // A call of function symbol s in function index f's walk (construct d;
 // inl: inside an inlined body), its first argument at token at: adds the
 // callee's bound to d and notes it, and returns it. A callee with a linear
@@ -2077,13 +2192,15 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
             let kd = ic_tfd[j];
             if k != 0 || kc != 0 {
                 let t = ic_lin_arg(at, j);
-                let h = SF_INF;
+                ic_rh = SF_INF;
+                ic_rq = SF_NONE;
                 if t < MAX_TOK {
-                    let x = ic_ahi[t];
-                    if x != 0 && x < IC_UNB {
-                        h = x - 1;
-                    }
+                    ic_arg_res(f, t, inl);
                 }
+                let h = ic_rh;
+                let q = ic_rq;
+                let qm = ic_rm;
+                let qa = ic_ra;
                 if h >= SF_INF {
                     if known {
                         wj = j;
@@ -2093,18 +2210,17 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
                     sv = sf_sadd(sv, ic_qup(k, kd, h));
                     sc = sf_sadd(sc, ic_qup(kc, kd, h));
                 }
-                let q = SF_NONE;
-                if inl == 0 && t < MAX_TOK - 1 && sf_tk(t) == TK_IDENT && (sf_isp(t + 1, P_COMMA) || sf_isp(t + 1, P_RP)) {
-                    q = ic_lin_fixed(f, sf_tv(t));
-                }
                 if q < IC_NP {
                     if q + IC_NP >= 16 {
                         fail_at(1, 0);
                     }
-                    ic_qadd(ic_ta[q], ic_ta[q + IC_NP], ic_tad[q], k, kc, kd, 0);
+                    // K (M p + A): K M on p, ceil(K A) on the constant
+                    ic_qadd(ic_ta[q], ic_ta[q + IC_NP], ic_tad[q], sf_smul(k, qm), sf_smul(kc, qm), kd, 0);
                     ic_ta[q] = ic_qn;
                     ic_ta[q + IC_NP] = ic_qc;
                     ic_tad[q] = ic_qd;
+                    l0 = sf_sadd(l0, ic_qup(k, kd, qa));
+                    lc0 = sf_sadd(lc0, ic_qup(kc, kd, qa));
                 } else if h < SF_INF {
                     l0 = sf_sadd(l0, ic_qup(k, kd, h));
                     lc0 = sf_sadd(lc0, ic_qup(kc, kd, h));
@@ -2627,16 +2743,15 @@ fn ic_eval(f: u64) -> u64 {
                     let at = ic_iat[inl - 1];
                     let t = ic_lin_arg(at, lt - 1);
                     if t < MAX_TOK - 1 {
-                        let x = ic_ahi[t];
-                        if x != 0 && x < IC_UNB {
-                            m = sf_min(m, ic_qtrip(x - 1, c, lk));
+                        // that argument read through the levels around it
+                        // (ic_arg_res): at most h, or p + A for f's p
+                        ic_arg_res(f, t, inl - 1);
+                        if ic_rh < SF_INF {
+                            m = sf_min(m, ic_qtrip(ic_rh, c, lk));
                         }
-                        if inl == 1 && sf_tk(t) == TK_IDENT && (sf_isp(t + 1, P_COMMA) || sf_isp(t + 1, P_RP)) {
-                            let q = ic_lin_fixed(f, sf_tv(t));
-                            if q < IC_NP {
-                                sp = q + 1;
-                                spc = c;
-                            }
+                        if ic_rq < IC_NP && ic_rm == 1 {
+                            sp = ic_rq + 1;
+                            spc = sf_sadd(c, ic_ra);
                         }
                     }
                     if m >= SF_INF && why == 0 {
