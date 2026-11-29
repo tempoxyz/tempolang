@@ -6,5 +6,5 @@
 # change, with the figure and where it was measured.
 #
 # input budget  figure  measured
-expiring 52259 51234 main + registers by live range (tl0c), hosted Hand, AMD EPYC, Nov 29 2026 (main 13034ada: 52469)
-txg 55353 54268 main + registers by live range (tl0c), hosted Hand, AMD EPYC, Nov 29 2026 (main 13034ada: 55584)
+expiring 52327 51301 main + registers by live range (tl0c), hosted Hand, AMD EPYC, Nov 29 2026 (main 7f5db682: 52430)
+txg 55437 54350 main + registers by live range (tl0c), hosted Hand, AMD EPYC, Nov 29 2026 (main 7f5db682: 55542)
