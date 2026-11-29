@@ -190,6 +190,29 @@ alternating, uncapped (--max-pending 0), the matrix setup. Runs: disk3
   pool compaction (6d7f64ea) now keeps the consensus ring from filling, so
   a higher hold is the next A/B.
 
+## The RPC hold, tuned (2026-11-29)
+
+After N2, disk3 included almost every send it accepted (~21k/s) and its
+RPC held at 64,000 pending. The hold counts the whole pending subpool:
+transactions already selected into blocks not yet finalized and every
+peer's gossiped copy as well as the ones waiting. AWS A/Bs on the matrix
+setup, uncapped, both phase orders each (harness networked default
+against a branch):
+
+| Hold / pool cap | Included tx/s vs the default | Inclusion p50 / p99 | Interval p50 | Blocks under cap |
+|---|---|---|---|---|
+| 96,000 / 104,000 vs 64,000 | -12% (18,849 / 18,829 vs 21,435 / 20,992) | 8.2 / 18 s | 758-769 ms | ring full 12-74k a validator, 326-397k compactions |
+| 48,000 / 56,000 vs 64,000 | +0.5% / +1.0% (21,323 / 21,347 vs 21,221 / 21,143) | 1.9 / 4.3 s (from 2.6 / 6.9-9.9) | 629-635 ms | 55-57 of 146-149 |
+| 32,000 / 40,000 vs 48,000 | -1.5% / -0.2% (20,500 / 20,986 vs 20,808 / 21,021) | 1.2 / 3.7 s | 499-514 ms | 130-142 of 182-183 |
+
+Runs: 46214844522, 46214872640 (96k); 46218143972, 46218169366 (48k);
+46221800530, 46221770152 (32k). A deeper pool slows every block (larger
+pools to select from, the ring filling); a shallower one starves them
+(blocks leave with room). 48,000 / 56,000 is the networked default since
+30d0780b. A total is the wrong measure, though: what the next leader can
+take is the ready count, pending minus what is already in unfinalized
+blocks. Holding on that is the next change (node/val_rpc.tl vr_hold_tick).
+
 ## Next
 
 - A fresh 3-round matrix against Rust with the new default and
