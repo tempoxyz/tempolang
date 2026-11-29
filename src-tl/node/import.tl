@@ -2901,6 +2901,25 @@ var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec 
         imp_st[i] = wadd(imp_st[i], wsub(t, imp_st_t));
     }
     imp_st_t = t;
+    imp_st_cpu(i);
+    return 0;
+}
+
+// diagnostics (wip): each stage's thread CPU (us) and minor faults, as
+// imp_st's time (node/val_glue.tl stc= stf=)
+var imp_stc: [u64; 12];
+var imp_stf: [u64; 12];
+var imp_stc_t: u64;
+var imp_stf_t: u64;
+fn imp_st_cpu(i: u64) -> u64 {
+    let c = vsx_tcpu_us();
+    let f = vsx_tflt();
+    if imp_stc_t != 0 && i < ST_N {
+        imp_stc[i] = wadd(imp_stc[i], wsub(c, imp_stc_t));
+        imp_stf[i] = wadd(imp_stf[i], wsub(f, imp_stf_t));
+    }
+    imp_stc_t = c;
+    imp_stf_t = f;
     return 0;
 }
 
@@ -6315,6 +6334,16 @@ var imp_sx_err: u64;               // imp_sx_grow's import code, 0 none
 var imp_sx_ts: [u8; 16];           // the nap's timespec
 var imp_sx_naps: u64;              // the child: naps waiting for parts
 var imp_sx_t1: u64;                // and when the stream ended (us, imp_now_us)
+// diagnostics (wip): the child's split (node/vt_sx.tl sxc=): 0 batches, 1
+// wait us, 2 placement us (with senders), 3 sender us (jobs, recoveries),
+// 4 read ahead us, 5 ftk us, 6 exec us, 7 receipt us, 8 placement faults,
+// 9 placement cpu, 10 wait cpu, 11..14 loop start, loop end, block end,
+// receipts root (us), 15/16 faults at loop start/end, 17/18 cpu at loop
+// start/end, 19 list root, 20 dump, 21 receipts saved (us), 22..25 ft
+// counts, 26 ftk hits, 27 jobs taken, 28 jobs missed, 29 recovered, 30
+// placed, 31 the stream's end seen (us)
+var imp_sx_dg: [u64; 32];
+@pre(i < 32) fn imp_sx_dadd(i: u64, v: u64) -> u64 { imp_sx_dg[i] = wadd(imp_sx_dg[i], v); return 0; }
 @insns(17) @span(return, IMP_SX_SZ) fn imp_sx_m() -> u64 { if imp_sx_q == 0 { exit(95); } return imp_sx_q; }
 // The ring, mapped once (before any child forks). Budget: today's static
 // bound, ratchets down (the mmap call's).
@@ -6340,6 +6369,8 @@ var imp_sx_txroot: [u8; 32];
 // index), and the child exits (79) when the stream was aborted.
 @grant(decode) fn imp_sx_grow(txs: u64, k: u64) -> u64 {
     imp_sx_err = 0;
+    let tg0 = imp_now_us();
+    let cw0 = vsx_cpu_us();
     let c = 0;
     let w = 0;
     let done = 0;
@@ -6353,6 +6384,9 @@ var imp_sx_txroot: [u8; 32];
             if st == 2 {
                 if imp_sx_w(1) <= k {
                     imp_sx_t1 = imp_now_us();
+                    imp_sx_dadd(1, wsub(imp_sx_t1, tg0));
+                    imp_sx_dadd(10, wsub(vsx_cpu_us(), cw0));
+                    imp_sx_dg[31] = imp_sx_t1;
                     return k;
                 }
             } else if st != 1 {
@@ -6371,6 +6405,12 @@ var imp_sx_txroot: [u8; 32];
     if done == 0 {
         exit(79);
     }
+    let tg1 = imp_now_us();
+    let cg1 = vsx_cpu_us();
+    let fg1 = vsx_minflt();
+    imp_sx_dadd(0, 1);
+    imp_sx_dadd(1, wsub(tg1, tg0));
+    imp_sx_dadd(10, wsub(cg1, cw0));
     if c > IMP_SX_MAXTX {
         imp_sx_err = E_TX_INVALID;
         return k;
@@ -6398,13 +6438,23 @@ var imp_sx_txroot: [u8; 32];
         let snd = imp_sender_at(j);
         let h = mem_sl(q, IMP_SX_SZ, IMP_SX_HNT + 64 * j, 64);
         let hf = mem_ld8(h, 64, 0);
+        let ts0 = 0;
+        if hf != 0 {
+            ts0 = imp_now_us();
+        }
         if hf == 0 || (hf == 2 && vt_sx_jtake(h, snd) == 1) {
             if hf == 0 {
                 mem_copy(snd, mem_sl(h, 64, 1, 20), 20);
+            } else {
+                imp_sx_dadd(27, 1);
             }
             imp_hinted = wadd(imp_hinted, 1);
             imp_sn_hint = wadd(imp_sn_hint, 1);
         } else {
+            if hf == 2 {
+                imp_sx_dadd(28, 1);
+            }
+            imp_sx_dadd(29, 1);
             let s = recover_sender(t, snd);
             imp_sn_rec = wadd(imp_sn_rec, 1);
             if s != IF_OK {
@@ -6413,13 +6463,25 @@ var imp_sx_txroot: [u8; 32];
                 return k;
             }
         }
+        if ts0 != 0 {
+            imp_sx_dadd(3, wsub(imp_now_us(), ts0));
+        }
         j = j + 1;
     }
+    imp_sx_dadd(30, wsub(c, k));
+    let tg2 = imp_now_us();
     // the placed batch's keys read ahead in one store batch (disk3's forked
     // child: node/vt_sx_d3.tl vsk_grow)
     vsk_grow(t0, k, c);
     pool_list_n(txs, c);
+    let tg3 = imp_now_us();
     hd_ftk_more(k, c, imp_senders_m());
+    let tg4 = imp_now_us();
+    imp_sx_dadd(2, wsub(tg2, tg1));
+    imp_sx_dadd(4, wsub(tg3, tg2));
+    imp_sx_dadd(5, wsub(tg4, tg3));
+    imp_sx_dadd(8, wsub(vsx_minflt(), fg1));
+    imp_sx_dadd(9, wsub(vsx_cpu_us(), cg1));
     return c;
 }
 
@@ -6689,6 +6751,11 @@ var imp_sx_txroot: [u8; 32];
     }
     k = 0;
     let it = 0;
+    if imp_sx_on == 1 {
+        imp_sx_dg[11] = imp_now_us();
+        imp_sx_dg[15] = vsx_minflt();
+        imp_sx_dg[17] = vsx_cpu_us();
+    }
     let sxr = 1;                 // imp_sx_on: run again on the stream's next transactions
     let sxi = 0;
     while sxr == 1 && sxi < IMP_MAX_TX fuel IMP_MAX_TX {
@@ -6782,10 +6849,17 @@ var imp_sx_txroot: [u8; 32];
                 if imp_sb_beg == 1 {
                     exec_par_sync();
                 }
+                let te0 = 0;
+                if imp_sx_on == 1 {
+                    te0 = imp_now_us();
+                }
                 s = xe_run_tx(k, t, env);         // src-tl/xe: XE_PASS unless the xe kernel ran it
                 if s == XE_PASS {
                     s = exec_tx(t, imp_sender_at(k), env);
                     xe_after(k, s);
+                }
+                if te0 != 0 {
+                    imp_sx_dadd(6, wsub(imp_now_us(), te0));
                 }
             }
             ran = wadd(ran, 1);
@@ -6810,6 +6884,10 @@ var imp_sx_txroot: [u8; 32];
         if lt0 != 0 {
             rt0 = imp_px_us();
         }
+        let tr0 = 0;
+        if imp_sx_on == 1 {
+            tr0 = imp_now_us();
+        }
         let e = imp_receipt_put(t, kk, imp_gas_sum);
         if rt0 != 0 {
             imp_px_trc = wsub(wadd(imp_px_trc, imp_px_us()), rt0);
@@ -6819,6 +6897,9 @@ var imp_sx_txroot: [u8; 32];
         }
         if imp_keep == 1 {
             imp_keep_tx(wadd(k, xe_hot_base()));
+        }
+        if tr0 != 0 {
+            imp_sx_dadd(7, wsub(imp_now_us(), tr0));
         }
         kk = wadd(kk, 1);
         k = k + 1;
@@ -6840,6 +6921,11 @@ var imp_sx_txroot: [u8; 32];
         imp_px_ts = wsub(wsub(wadd(imp_px_ts, imp_px_clkc()), lt0), wsub(wadd(imp_px_tw, imp_px_tm), lw0));
     }
     imp_px_xnote(txs, n);
+    if imp_sx_on == 1 {
+        imp_sx_dg[12] = imp_now_us();
+        imp_sx_dg[16] = vsx_minflt();
+        imp_sx_dg[18] = vsx_cpu_us();
+    }
     imp_st_mark(ST_EXEC);
     let le = imp_lanes_end(hf, seen_sys);
     if le != 0 {
@@ -6864,11 +6950,13 @@ var imp_sx_txroot: [u8; 32];
     }
     imp_st_mark(ST_END);
     if imp_sx_on == 1 {
+        imp_sx_dg[13] = imp_now_us();
         imp_b_gas = imp_gas_sum;
         imp_trie_open = 0;
         if trie_root(imp_b_rroot_m()) != IF_OK {
             return U_TRIE;
         }
+        imp_sx_dg[14] = imp_now_us();
         return 0;
     }
     if imp_build == 1 && imp_b_defer == 1 {

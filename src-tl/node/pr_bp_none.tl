@@ -19,3 +19,7 @@
 @span(h, 64, out20, 32) fn vt_sx_jtake(h: u64, out20: u64) -> u64 { return 0; }
 @span(d32, 32) fn vt_sx_mine(d32: u64) -> u64 { return 0; }
 fn vsk_grow(t0: u64, k0: u64, k1: u64) -> u64 { return 0; }
+fn vsx_cpu_us() -> u64 { return 0; }
+fn vsx_minflt() -> u64 { return 0; }
+fn vsx_tcpu_us() -> u64 { return 0; }
+fn vsx_tflt() -> u64 { return 0; }

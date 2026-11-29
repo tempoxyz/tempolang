@@ -113,7 +113,9 @@ var vsx_d_sf: u64;
 var vsx_d_st: u64;
 var vsx_d_pf: u64;
 var vsx_m_dg: [u8; 8] = " sxd=";
-var vsx_vx: u64;                   // 1: the vx line's block was adopted (vt_sx_vx)
+var vsx_vx: u64;                   // 1: the vx line's block was adopted, 2 checked (vt_sx_vx)
+var vsx_snap: [u64; 48];           // diagnostics (wip): the child's words at result bytes 1024 (16) and 1152 (32)
+var vsx_m_c: [u8; 8] = " sxc=";
 var vsx_m_vx: [u8; 8] = " sx=";              // its child's execution (us)
 var vsx_m: [u8; 128] = " sx fork/ref/abort/adopt/fail/mism/late/wait/hint/vsw/nohint/chk_ok/chk_bad/why/specw/speca ";
 var vsx_k_env: [u8; 8] = "TL_SX=";
@@ -516,6 +518,7 @@ fn vsx_stale() -> u64 {
     }
     let t0 = imp_now_us();
     let dl = wadd(t0, VSX_WAIT_MS * 1000);
+    vsx_us_wait = 0;
     let w = 0;
     while vsx_r(0) == 0 && w < 100000000 fuel 100000000 {
         if imp_now_us() >= dl {
@@ -553,6 +556,13 @@ fn vsx_stale() -> u64 {
 // state back at the parent, the child dropped): vt_apply executes it.
 @pre(s < VT_N) fn vt_sx_apply(s: u64, hdr: u64) -> u64 {
     let t0 = imp_now_us();
+    let si = 0;
+    while si < 48 fuel 48 {
+        vsx_snap[si] = mem_ld64(vsx_res(1024, 384), 48, si);
+        si = si + 1;
+    }
+    vsx_us_end = wsub(vsx_r(7), vsx_tf);
+    vsx_us_exec = wsub(vsx_r(6), vsx_r(5));
     let inner = imp_inner(hdr);
     let env = imp_block_env(hdr);
     let ok = 1;
@@ -627,6 +637,7 @@ fn vsx_stale() -> u64 {
         // check mode: the block executes as before, then vt_sx_check
         mem_copy(bufaddr(vsx_chk_d), vt_dg(s), 32);
         vsx_chk_s = s + 1;
+        vsx_vx = 2;
         ok = 0;
     } else if ok == 0 {
         vsx_n_mism = wadd(vsx_n_mism, 1);
@@ -740,7 +751,7 @@ fn vsx_rx_same() -> u64 {
 }
 
 @pre(i < 16) fn vsx_dg(i: u64) -> u64 {
-    return mem_ld64(vsx_res(1024, 128), 16, i);
+    return vsx_snap[i];
 }
 
 
@@ -787,14 +798,27 @@ fn vsx_rx_same() -> u64 {
             vsx_rset(5, imp_now_us());
             let c0 = vsx_cpu_us();
             let f0 = vsx_minflt();
+            let fb = 0;
+            while fb < 4 fuel 4 {
+                imp_sx_dg[22 + fb] = hd_ft_c[fb];
+                fb = fb + 1;
+            }
+            imp_sx_dg[26] = hd_ftk_hit;
             e = imp_execute(0);
             imp_sx_on = 0;
+            fb = 0;
+            while fb < 4 fuel 4 {
+                imp_sx_dg[22 + fb] = wsub(hd_ft_c[fb], imp_sx_dg[22 + fb]);
+                fb = fb + 1;
+            }
+            imp_sx_dg[26] = wsub(hd_ftk_hit, imp_sx_dg[26]);
             vsx_rset(6, imp_now_us());
             vsx_dgset(0, wsub(vsx_cpu_us(), c0));
             vsx_dgset(1, wsub(vsx_minflt(), f0));
             if e == 0 && imp_list_root(txs, 1, vsx_res(160, 32)) != IF_OK {
                 e = U_TRIE;
             }
+            imp_sx_dg[19] = imp_now_us();
         }
     }
     vsx_rset(1, e);
@@ -807,6 +831,7 @@ fn vsx_rx_same() -> u64 {
         let q = vsx_out();
         store64(q, 0);
         let w = vsk_dump(mem_sl(q, IMP_SX_OUTCAP, VSX_OW, IMP_SX_OUTCAP - VSX_OW), IMP_SX_OUTCAP - VSX_OW);
+        imp_sx_dg[20] = imp_now_us();
         if w <= IMP_SX_OUTCAP - VSX_OW - 8 {
             vsx_rset(3, w);
             let ro = VSX_OW + (w + 7) / 8 * 8;
@@ -814,6 +839,7 @@ fn vsx_rx_same() -> u64 {
             vt_rx_put(vsx_rdig(), q, IMP_SX_OUTCAP, ro, 0);
             st = 1;
         }
+        imp_sx_dg[21] = imp_now_us();
     }
     vsx_dgset(2, vsk_diag(10));
     vsx_dgset(3, vsk_diag(11));
@@ -827,6 +853,11 @@ fn vsx_rx_same() -> u64 {
     vsx_dgset(11, vsk_diag(4));
     vsx_dgset(12, vsk_diag(5));
     vsx_dgset(13, vsk_diag(6));
+    let di = 0;
+    while di < 32 fuel 32 {
+        mem_st64(vsx_res(1152, 256), 32, di, imp_sx_dg[di]);
+        di = di + 1;
+    }
     vsx_rset(7, imp_now_us());
     vsx_rset(8, imp_sx_naps);
     vsx_rset(0, st);
@@ -845,14 +876,14 @@ fn vt_sx_vx() -> u64 {
     vga_puts(bufaddr(vsx_m_vx), 4);
     put_num(vsx_vx);
     put('/');
-    if vsx_vx == 1 {
+    if vsx_vx != 0 {
         put_num(vsx_us_apply); put('/'); put_num(vsx_us_wait); put('/'); put_num(vsx_us_end); put('/'); put_num(vsx_us_exec);
     } else {
         put('0'); put('/'); put('0'); put('/'); put('0'); put('/'); put('0');
     }
     put('/');
     put_num(vsx_fork_us);
-    if vsx_vx == 1 {
+    if vsx_vx != 0 {
         // load_us/root_us/afill/sfill/store/pfill, then the child's: exec
         // cpu_us/minflt/reads/misses/repins/chit/waits/lagged/seen answers/
         // minflt/cpu_us (whole life)
@@ -864,6 +895,25 @@ fn vt_sx_vx() -> u64 {
             put('/');
             put_num(vsx_dg(i));
             i = i + 1;
+        }
+        // the child's split (node/import.tl imp_sx_dg): times relative to
+        // the execution's start (r5) where they are clock readings, and
+        // the stream's end seen relative to the final part here
+        vga_puts(bufaddr(vsx_m_c), 5);
+        let x0 = vsx_snap[16 + 11];
+        let j = 0;
+        while j < 32 fuel 32 {
+            let v = vsx_snap[16 + j];
+            if (j >= 11 && j <= 14) || (j >= 19 && j <= 21) {
+                v = wsub(v, x0);
+            } else if j == 31 {
+                v = wsub(v, vsx_tf);
+            }
+            if j > 0 {
+                put('/');
+            }
+            put_num(v);
+            j = j + 1;
         }
     }
     vsx_vx = 0;

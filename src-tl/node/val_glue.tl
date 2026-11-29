@@ -1100,6 +1100,10 @@ var vg_vs_n: u64;
 var vg_vs_xus: u64;
 var vg_vs_c: u64;
 var vg_vs_st: [u64; 12];
+var vg_vs_stc: [u64; 12];
+var vg_vs_stf: [u64; 12];
+var vg_m_stc: [u8; 8] = " stc=";
+var vg_m_stf: [u8; 8] = " stf=";
 var vg_m_vq1: [u8; 8] = " vs_ms=";
 var vg_m_vq2: [u8; 8] = " nb=";
 var vg_m_vq3: [u8; 8] = " at_us=";
@@ -1143,6 +1147,8 @@ fn vg_vx_snap() -> u64 {
     let i = 0;
     while i < 12 fuel 12 {
         vg_vs_st[i] = imp_st[i];
+        vg_vs_stc[i] = imp_stc[i];
+        vg_vs_stf[i] = imp_stf[i];
         i = i + 1;
     }
     i = 0;
@@ -1294,6 +1300,24 @@ fn vg_vx_more(s: u64) -> u64 {
                 put('/');
             }
             put_num(wsub(imp_st[i], vg_vs_st[i]));
+            i = i + 1;
+        }
+        vga_puts(bufaddr(vg_m_stc), 5);
+        i = 0;
+        while i < 12 fuel 12 {
+            if i > 0 {
+                put('/');
+            }
+            put_num(wsub(imp_stc[i], vg_vs_stc[i]));
+            i = i + 1;
+        }
+        vga_puts(bufaddr(vg_m_stf), 5);
+        i = 0;
+        while i < 12 fuel 12 {
+            if i > 0 {
+                put('/');
+            }
+            put_num(wsub(imp_stf[i], vg_vs_stf[i]));
             i = i + 1;
         }
     }
