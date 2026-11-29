@@ -54,8 +54,10 @@
 //            block's root, so node/state_full.tl sets if_root_here and
 //            node/propose.tl builds in this process.
 // Knobs (read once, by sr3_cfg from node/state_full.tl's sf_init):
-// TL_FULL_R3 (default 0; 1: on), TL_FULL_R3_W (workers, default 2; 0: inline, in this
-// process at each close), TL_FULL_R3_FLUSH (writes per worker between
+// TL_FULL_R3 (default 0; 1: on), TL_FULL_R3_W (workers; 0: inline, in this
+// process at each close; default SR3_WDEF, which node/sources.sh generates
+// at build time: 4 in an xe build, STATE_FILES=xe, 2 in a STATE_FILES=full
+// one), TL_FULL_R3_FLUSH (writes per worker between
 // hash-ahead passes, default 4096), TL_FULL_R3_STATS (r3's "r3:" timing
 // line every that many roots, 0 none), TL_FULL_R3_MAXMB (the workers'
 // resident nodes, MiB in all, that restart them: sr3_cap; default 8192, 0
@@ -189,7 +191,7 @@ var sr3_n_early: u64;              // mid-block streams (sr3_early)
     if sr3_getenv(bufaddr(sr3_k_on), 11, 0) != 1 {
         return 0;
     }
-    sr3_nw = sr3_getenv(bufaddr(sr3_k_w), 13, 2);
+    sr3_nw = sr3_getenv(bufaddr(sr3_k_w), 13, SR3_WDEF);
     if sr3_nw > R3_WMAX {
         sr3_nw = R3_WMAX;
     }

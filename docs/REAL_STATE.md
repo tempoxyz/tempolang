@@ -330,7 +330,7 @@ intake (front workers -> admission, no mirrored state) removes the second copy; 
 | **4 workers** | 24G | **51,828 / 51,236 / 51,918** | **0.71 / 0.67 / 0.69** | 3.07 | 23.9-24.0 GB, no OOM |
 | 4 workers | 32G | 51,814 | 0.67 | 3.07 | 24.0 GB |
 
-With xe's intake (TL_XE_SRC=1: no mirrored mempool process) 4 workers fit at 24G, +8.1% over 2 (medians); the remaining ~0.7 us/tx is the close's own hashing, which only the deferred root (docs/engine/xe_x3.md) removes. xe bundles should run TL_FULL_R3_W=4; the default stays 2 for the full node, whose mirror leaves no room.
+With xe's intake (TL_XE_SRC=1: no mirrored mempool process) 4 workers fit at 24G, +8.1% over 2 (medians); the remaining ~0.7 us/tx is the close's own hashing, which only the deferred root (docs/engine/xe_x3.md) removes. xe builds default to TL_FULL_R3_W=4 since (node/sources.sh writes SR3_WDEF at build time); the full node stays at 2, whose mirror leaves no room.
 
 At the scoreboard's 24G with TL_XE_SRC=1 (section below) the roots are L's largest exec item: 3.1 us/tx, of it
 r3's wait 2.4-2.5. The leader waits in store/state_r3.tl sr3_root: the root's stream of what is still dirty,

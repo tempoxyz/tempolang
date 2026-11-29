@@ -126,7 +126,10 @@ PC="$PC$DEX_MODULES"
 # node/val_glue_prop.tl.
 XE_FILES=""
 XE_GLUE=""
+SR3_WDEF=2
 if [ "${STATE_FILES:-}" = xe ]; then
+  # r3's workers in an xe build: 4 by default (store/state_r3.tl TL_FULL_R3_W)
+  SR3_WDEF=4
   XE_FILES=$(sed -e 's|#.*||' -e '/^[[:space:]]*$/d' -e '/_glue\.tl[[:space:]]*$/d' -e "s|^|$S/|" "$S/xe/xe.files" | tr '\n' ' ')
   XE_GLUE=$(sed -e 's|#.*||' -e '/^[[:space:]]*$/d' -e "s|^|$S/|" "$S/xe/xe.files" | grep '_glue\.tl[[:space:]]*$' | tr '\n' ' ' || :)
   # over disk3, xe's node-state accessors are xe_nst_d3.tl's (disk3's
@@ -181,8 +184,12 @@ if [ "${STATE_FILES:-}" = full ]; then
   # validator (scripts/node-devnet/build-validator.sh) sets FULL_R3=1 for
   # STATE_FILES=full unless FULL_R3=0; other drivers of this file
   # (the follower, the builder bench, tests) link the stub unless they set it.
+  # The generated state_r3_w.tl holds TL_FULL_R3_W's default: 4 workers in
+  # an xe build (STATE_FILES=xe), 2 otherwise (docs/engine/r3.md).
   if [ "${FULL_R3:-0}" = 1 ]; then
-    STATE_FILES="$STATE_FILES $T/pages.tl $T/r3_sys.tl $T/r3.tl $S/xe/xe_r3p_mem.tl $T/state_r3.tl"
+    SR3D=$(mktemp -d)
+    echo "const SR3_WDEF = $SR3_WDEF;" > "$SR3D/state_r3_w.tl"
+    STATE_FILES="$STATE_FILES $T/pages.tl $T/r3_sys.tl $T/r3.tl $S/xe/xe_r3p_mem.tl $SR3D/state_r3_w.tl $T/state_r3.tl"
   else
     STATE_FILES="$STATE_FILES $T/state_r3_none.tl"
   fi
