@@ -197,6 +197,7 @@ const XE_MEMO_LOG = 2131;
 
 // The seen cell holding hash h (its 32 bytes at h): the cell index + 1, or
 // 0 when absent.
+@cost(80, "one probe at 3M live, table at most 0.36 full: 45-64 ns measured")
 @total @span(m, XE_BYTES, h, 32) fn xe_seen_find(m: u64, h: u64) -> u64 {
     let h0 = load64(h);
     let tag = h0 >> 22;
@@ -233,6 +234,7 @@ const XE_MEMO_LOG = 2131;
 
 // Delete seen cell i (backward shift: a later cell of the run moves into
 // the hole when its home is not between the hole and it).
+@cost(80, "one probe at 3M live, table at most 0.36 full: 45-64 ns measured")
 @total @span(m, XE_BYTES) @pre(i < XE_SCAP) fn xe_seen_del(m: u64, i: u64) -> u64 {
     let hole = i;
     let j = (i + 1) & XE_SMASK;
@@ -259,6 +261,7 @@ const XE_MEMO_LOG = 2131;
 // updated to name pos (a hash reused while still in an older slot keeps
 // one cell, naming the newest slot), or the first empty cell of its run
 // taken; exp[pos] = ex.
+@cost(80, "one probe at 3M live, table at most 0.36 full: 45-64 ns measured")
 @total @span(m, XE_BYTES, h, 32) @pre(pos < XE_RN) fn xe_seen_put(m: u64, h: u64, pos: u64, ex: u64) -> u64 {
     let h0 = load64(h);
     let tag = h0 >> 22;
@@ -448,7 +451,10 @@ const XE_MEMO_LOG = 2131;
 // rounds, pf 8, 2 MiB state pages, medians): 150 -> 169 ns/tx at 20k
 // accounts, 166 -> 168 at 1M; xe_cg's trace 1,527 -> 1,600 instructions a
 // transaction (parts=7 less parts=0 unchanged at 997).
-@total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
+// target 1,100 (997 measured: xe_cg's parts=7 less parts=0); the budget is
+// the static bound on XR records rounded up, the largest over the builds
+// that link it (1,834 in the kernel bench, 1,969 in the node's)
+@insns(2000) @total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
     let mi = m + XE_MISC;
     let parts = load64(mi + XM_PARTS);
     let a0 = load64(r + XR_IDX);
@@ -873,7 +879,8 @@ const XE_PFR_K = 1;
 // Close the block: the fee manager's balance and collected fees in every
 // fee token, and the ring pointer, into the write set at w + wo (at most
 // 2 * XE_NTOK + 1 entries); returns the new offset.
-@total @span(m, XE_BYTES, w, XE_WSB) @pre(wo <= XE_WSL_CL) fn xe_close(m: u64, w: u64, wo: u64) -> u64 {
+// measured ~200 (static bound 532)
+@insns(560) @total @span(m, XE_BYTES, w, XE_WSB) @pre(wo <= XE_WSL_CL) fn xe_close(m: u64, w: u64, wo: u64) -> u64 {
     let mi = m + XE_MISC;
     let fm = load64(mi + XM_FM);
     let o = wo;
