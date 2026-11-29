@@ -149,7 +149,15 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-var sf_words: [u8; 192] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event ";
+const SF_WBUF = 224;     // sf_words's bytes
+var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event ~ modifies_assumed ";
+// @modifies_assumed("reason") per function symbol, and the pending one: the
+// function's call2 sites run generated code assumed to store no tl0 global
+// (tests/jit_stores checks the generated code; scripts/scorecard.sh counts
+// the assumptions), so they neither summarize it as storing every global
+// (sf_mods) nor put the tracked globals back to their range (sf_gh_call).
+var sf_c2a: [u8; SYM_CAP];
+var sf_pc2: u64;
 // @roots per function symbol (1, or 2 for @roots(report)), the pending one,
 // and per function the strictest dispatcher that calls it (1 strict, 2
 // report, 0 none: not a root).
@@ -448,12 +456,12 @@ var sf_usl: [u64; SF_US];
         fail_at(1, 0);
     }
     while k < n fuel 64 {
-        if k >= 64 || st >= POOL_CAP || ws >= 192 {
+        if k >= 64 || st >= POOL_CAP || ws >= SF_WBUF {
             fail_at(1, 0);
         }
         let p = st + k;
         let q = ws + k;
-        if p >= POOL_CAP || q >= 192 {
+        if p >= POOL_CAP || q >= SF_WBUF {
             fail_at(1, 0);
         }
         if sym_pool[p] != sf_words[q] {
@@ -465,7 +473,7 @@ var sf_usl: [u64; SF_US];
 }
 
 // The attribute word symbol s spells: 1 init .. 6 consensus .. 10 trusted,
-// 11 legacy, or 0.
+// 11 legacy .. 29 modifies_assumed, or 0.
 @total fn sf_word_of(s: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
@@ -475,7 +483,7 @@ var sf_usl: [u64; SF_US];
     let i = 0;
     let w = 1;
     let ws = 0;
-    while i < 192 fuel 192 {
+    while i < SF_WBUF fuel SF_WBUF {
         let c = sf_words[i];
         if c == 0 {
             return 0;
@@ -516,6 +524,7 @@ fn sf_attrs() -> u64 {
     ic_attr_reset();
     sf_psl = 0;
     sf_proot = 0;
+    sf_pc2 = 0;
     cy_pn = 0;
     gn_reset_p();
     let any = 0;
@@ -678,6 +687,21 @@ fn sf_attrs() -> u64 {
             es_attr(1);
         } else if w == IC_WORD_EVENT {
             ic_attr_event();
+        } else if w == 31 {
+            // @modifies_assumed("reason"): the reason is required.
+            if eat_p(P_LP) == 0 {
+                t0_fail(60);
+            }
+            if sf_tk(tp) != TK_STR {
+                t0_fail(60);
+            }
+            let tq = tp;
+            if tq >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            tp = tq + 1;
+            want_p(P_RP);
+            sf_pc2 = 1;
         }
     }
     if any && tk_is_p(P_SEMI) {
@@ -708,7 +732,7 @@ fn sf_attrs() -> u64 {
                 t0_fail(60);
             }
             want = S_VAR;
-            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || bg_n != bg_p0 || sf_proot != 0 || ic_pending() || gn_ppure != 0 || es_pe != 0 || es_pm != 0 {
+            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || bg_n != bg_p0 || sf_proot != 0 || ic_pending() || gn_ppure != 0 || es_pe != 0 || es_pm != 0 || sf_pc2 != 0 {
                 tp = j;
                 t0_fail(60);
             }
@@ -767,6 +791,8 @@ fn sf_attrs() -> u64 {
     ic_attr_fn(name);
     sf_root[name] = sf_proot;
     sf_proot = 0;
+    sf_c2a[name] = sf_pc2;
+    sf_pc2 = 0;
     sf_pa = 0;
     sf_pb = 0;
     sf_prr = 0;
@@ -1706,7 +1732,9 @@ fn sf_mods() -> u64 {
                     fail_at(1, 0);
                 }
                 if s == S_CALL2 {
-                    sf_mall[i] = 1;
+                    if sf_c2a[sf_fs(i)] == 0 {
+                        sf_mall[i] = 1;
+                    }
                 } else if sf_isp(t + 1, P_EQ) && !sf_isp(sf_csub(t, 1), P_DOT) && sf_gscalar(s) {
                     if sf_gix[s] == 0 && sf_ngi < SF_NG {
                         sf_ngi = sf_ngi + 1;
@@ -1821,10 +1849,26 @@ fn sf_mods() -> u64 {
     return 0;
 }
 
+// 1 when the walked function carries @modifies_assumed.
+fn sf_c2cur() -> u64 {
+    let c = sf_cur;
+    if c >= MAX_FN {
+        return 0;
+    }
+    let f = fl_sym[c];
+    if f >= SYM_CAP {
+        return 0;
+    }
+    return sf_c2a[f];
+}
+
 // A call of n: the tracked globals it may store go back to their range.
 fn sf_gh_call(n: u64) -> u64 {
     if n >= SYM_CAP {
         fail_at(1, 0);
+    }
+    if n == S_CALL2 && sf_mok != 0 && sf_c2cur() != 0 {
+        return 0;
     }
     if sf_mok == 0 || n == S_CALL2 || sf_fi[n] == 0 {
         return sf_gh();

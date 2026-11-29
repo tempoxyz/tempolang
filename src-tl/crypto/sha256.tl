@@ -603,7 +603,7 @@ fn ct_sha256_block() -> u64 {
 // the tl0 rounds.
 // ct-entry
 // ct-public: p n
-@trusted("compresses the n 64-byte blocks of caller memory at p, on the SHA-NI code through s2_jit_st (mapped by sha256_use_shani) or the tl0 rounds") fn sha256_blocks(p: u64, n: u64) -> u64 {
+@modifies_assumed("x86_jit.tl's sha256 pages (SHA-NI and plain) store only through their arguments and their own stack (tests/jit_stores)") @trusted("compresses the n 64-byte blocks of caller memory at p, on the SHA-NI code through s2_jit_st (mapped by sha256_use_shani) or the tl0 rounds") fn sha256_blocks(p: u64, n: u64) -> u64 {
     if n == 0 {
         return 0;
     }

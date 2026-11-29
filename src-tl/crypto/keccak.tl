@@ -166,7 +166,7 @@ fn ct_rotl(x: u64, n: u64) -> u64 {
 
 // kst through the generated code: in, permute (AVX-512) or absorb the
 // zero block and permute (plain), out.
-@trusted("runs the generated permutation on kst through k_jit_st and k_jit_ctl, which keccak_jit maps at setup") fn keccak_permute_jit() -> u64 {
+@modifies_assumed("x86_jit.tl's keccak pages (keccak_jit.tl) store only through their arguments and their own stack (tests/jit_stores)") @trusted("runs the generated permutation on kst through k_jit_st and k_jit_ctl, which keccak_jit maps at setup") fn keccak_permute_jit() -> u64 {
     let st = k_jit_st;
     let i = 0;
     while i < 25 fuel 25 {
@@ -193,7 +193,7 @@ fn ct_rotl(x: u64, n: u64) -> u64 {
 
 // keccak256(src, n, dst) on the generated code: the whole blocks straight
 // from src, then the padded last block, built at st + 608.
-@trusted("hashes n bytes at caller memory src into the 32 bytes at dst through the generated code and its state at k_jit_st/k_jit_ctl, mapped by keccak_jit at setup") fn keccak256_jit(src: u64, n: u64, dst: u64) -> u64 {
+@modifies_assumed("x86_jit.tl's keccak pages (keccak_jit.tl) store only through their arguments and their own stack (tests/jit_stores)") @trusted("hashes n bytes at caller memory src into the 32 bytes at dst through the generated code and its state at k_jit_st/k_jit_ctl, mapped by keccak_jit at setup") fn keccak256_jit(src: u64, n: u64, dst: u64) -> u64 {
     if k_jit_avx != 0 {
         let c = k_jit_ctl;
         store64(c, n);
@@ -243,7 +243,7 @@ fn ct_rotl(x: u64, n: u64) -> u64 {
 // The sponge (pad 0x01 keccak256, 0x06 sha3-256) on xjk_build()'s code
 // (mode 0), 32 digest bytes to arena dst: the state never leaves registers
 // and the generated code pads the last block itself.
-@trusted("runs the AVX-512 sponge on n bytes at caller memory src into 32 bytes at dst through the k_jit_ctl block") fn keccak_jit_sponge(src: u64, n: u64, dst: u64, pad: u64) -> u64 {
+@modifies_assumed("x86_jit.tl's keccak pages (keccak_jit.tl) store only through their arguments and their own stack (tests/jit_stores)") @trusted("runs the AVX-512 sponge on n bytes at caller memory src into 32 bytes at dst through the k_jit_ctl block") fn keccak_jit_sponge(src: u64, n: u64, dst: u64, pad: u64) -> u64 {
     let c = k_jit_ctl;
     store64(c, n);
     store64(c + 8, dst);
@@ -344,7 +344,7 @@ fn ct_rotl(x: u64, n: u64) -> u64 {
 // last block padded by the generated code (tail address and length at
 // + 480), the zero block after; unused lanes hash an empty tail and read
 // the zero block.
-@trusted("fills the 8-way control block k8_ctl (K8_SIZE bytes, mapped at setup) from the caller arrays for k8_ord[g .. g + k], k <= 8") fn keccak8_group(srcs: u64, lens: u64, dsts: u64, g: u64, k: u64) -> u64 {
+@modifies_assumed("x86_jit.tl's keccak pages (keccak_jit.tl) store only through their arguments and their own stack (tests/jit_stores)") @trusted("fills the 8-way control block k8_ctl (K8_SIZE bytes, mapped at setup) from the caller arrays for k8_ord[g .. g + k], k <= 8") fn keccak8_group(srcs: u64, lens: u64, dsts: u64, g: u64, k: u64) -> u64 {
     let c = k8_ctl;
     let tab = c + K8_CTL;
     let zero = c + 2144;

@@ -4993,7 +4993,7 @@ fn k6_addtail() -> u64 {
 // accumulator at infinity always take the tl0 path. Argument words: k6v
 // slot 39 (secp256k1_jit.tl's KJ_W).
 
-@pre(q < K6_NSLOT && p < K6_NSLOT)
+@modifies_assumed("secp256k1_jit.tl's pages store only through their arguments, their own stack and the arrays k6v, k6n, ec_naf (tests/jit_stores)") @pre(q < K6_NSLOT && p < K6_NSLOT)
 @trusted("dispatches to JIT-generated code through call2 on k6v addresses")
 @slots(k6v, q, p) fn k6_pdbl(q: u64, p: u64) -> u64 {
     if k6j_dbl != 0 {
@@ -5003,7 +5003,7 @@ fn k6_addtail() -> u64 {
     return k6_dbl(q, p);
 }
 
-@pre(x < K6_NSLOT && y < K6_NSLOT)
+@modifies_assumed("secp256k1_jit.tl's pages store only through their arguments, their own stack and the arrays k6v, k6n, ec_naf (tests/jit_stores)") @pre(x < K6_NSLOT && y < K6_NSLOT)
 @trusted("dispatches to JIT-generated code through call2 on k6v addresses")
 @slots(k6v, x, y) fn k6_pmadd(x: u64, y: u64) -> u64 {
     if k6j_madd != 0 && k6_inf == 0 {
@@ -5014,7 +5014,7 @@ fn k6_addtail() -> u64 {
     return k6_madd(x, y);
 }
 
-@pre(x < K6_NSLOT && y < K6_NSLOT && z < K6_NSLOT)
+@modifies_assumed("secp256k1_jit.tl's pages store only through their arguments, their own stack and the arrays k6v, k6n, ec_naf (tests/jit_stores)") @pre(x < K6_NSLOT && y < K6_NSLOT && z < K6_NSLOT)
 @trusted("dispatches to JIT-generated code through call2 on k6v addresses")
 @slots(k6v, x, y, z) fn k6_pjadd(x: u64, y: u64, z: u64) -> u64 {
     if k6j_jadd != 0 && k6_inf == 0 {
@@ -5026,7 +5026,7 @@ fn k6_addtail() -> u64 {
     return k6_jadd(x, y, z);
 }
 
-@pre(d < K6_NSLOT && a < K6_NSLOT && b < K6_NSLOT)
+@modifies_assumed("secp256k1_jit.tl's pages store only through their arguments, their own stack and the arrays k6v, k6n, ec_naf (tests/jit_stores)") @pre(d < K6_NSLOT && a < K6_NSLOT && b < K6_NSLOT)
 @trusted("dispatches to JIT-generated code through call2 on k6v addresses")
 @slots(k6v, d, a, b) fn k6_vmul(d: u64, a: u64, b: u64) -> u64 {
     if k6j_mul != 0 {
@@ -5037,7 +5037,7 @@ fn k6_addtail() -> u64 {
     return ct_k6_mul(d, a, b);
 }
 
-@pre(d < K6_NSLOT && a < K6_NSLOT)
+@modifies_assumed("secp256k1_jit.tl's pages store only through their arguments, their own stack and the arrays k6v, k6n, ec_naf (tests/jit_stores)") @pre(d < K6_NSLOT && a < K6_NSLOT)
 @trusted("dispatches to JIT-generated code through call2 on k6v addresses")
 @slots(k6v, d, a) fn k6_vsqn(d: u64, a: u64, n: u64) -> u64 {
     if k6j_sqrn != 0 {
@@ -5079,7 +5079,7 @@ fn k6_addtail() -> u64 {
 }
 
 // Binary inversion when the generated code is on (k6v slot 37 holds p).
-@pre(d < K6_NSLOT && a < K6_NSLOT)
+@modifies_assumed("secp256k1_jit.tl's pages store only through their arguments, their own stack and the arrays k6v, k6n, ec_naf (tests/jit_stores)") @pre(d < K6_NSLOT && a < K6_NSLOT)
 @trusted("dispatches to JIT-generated code through call2 on k6v addresses")
 @slots(k6v, d, a) fn k6_vinv(d: u64, a: u64) -> u64 {
     if k6j_binv != 0 && k6_iszero(a) == 0 {
@@ -5529,7 +5529,7 @@ fn k6_nsqr(d: u64, a: u64) -> u64 {
 
 // skf slot d = 1/a mod n for public a in [1, n-1]: a^(n-2) with fixed 4-bit
 // windows over the public exponent, in Montgomery form.
-@slots(skf, d, a)
+@modifies_assumed("secp256k1_jit.tl's pages store only through their arguments, their own stack and the arrays k6v, k6n, ec_naf (tests/jit_stores)") @slots(skf, d, a)
 @pre(d < SK_NSLOT && a < SK_NSLOT)
 @trusted("dispatches to JIT-generated code through call2 on k6n addresses")
 fn k6_scinv(d: u64, a: u64) -> u64 {
@@ -5677,7 +5677,7 @@ fn k6_gbig() -> u64 {
 // ---- u1 G + u2 R ----
 
 // The R-table entry at slots e..e+4 from K6_ACC: X, beta X, Y, -Y, Z.
-@pre(e < K6_NSLOT)
+@modifies_assumed("secp256k1_jit.tl's pages store only through their arguments, their own stack and the arrays k6v, k6n, ec_naf (tests/jit_stores)") @pre(e < K6_NSLOT)
 @trusted("dispatches to JIT-generated code through call2 on k6v addresses")
 @slots(k6v, e) fn k6_rtab(e: u64) -> u64 {
     if k6j_rtab != 0 {
@@ -5742,7 +5742,7 @@ fn k6_steps(k: u64, d: u64) -> u64 {
 // doublings adds the four wNAF streams a1 G, a2 (lambda G) (window 8 over
 // the constant table) and b1 R, b2 (lambda R) (window 5 over the per-call
 // table).
-@slots(skf, u1, u2)
+@modifies_assumed("secp256k1_jit.tl's pages store only through their arguments, their own stack and the arrays k6v, k6n, ec_naf (tests/jit_stores)") @slots(skf, u1, u2)
 @pre(u1 < SK_NSLOT && u2 < SK_NSLOT)
 @trusted("runs the JIT-generated Shamir loop through call2 and counts bails in an unbounded counter")
 fn k6_shamir(u1: u64, u2: u64) -> u64 {
@@ -5973,7 +5973,7 @@ fn ecb_n_copy(d: u64, a: u64) -> u64 {
 }
 
 // k6n slot d = 1/a mod n (public a in [1, n-1]; d != a).
-@trusted("dispatches to JIT-generated code through call2 on k6n addresses")
+@modifies_assumed("secp256k1_jit.tl's pages store only through their arguments, their own stack and the arrays k6v, k6n, ec_naf (tests/jit_stores)") @trusted("dispatches to JIT-generated code through call2 on k6n addresses")
 fn ecb_ninv(d: u64, a: u64) -> u64 {
     if k6j_binv != 0 {
         k6v[156] = k6j_vbase + 32 * 38;
@@ -6295,7 +6295,7 @@ fn ecv_got(l: u64) -> u64 {
 
 // Pass 3 for group g (cnt entries) on the engine; lanes past cnt copy lane
 // 0, lanes it hands back go to ecb_mul.
-@trusted("runs the IFMA engine through call2 on k6j_kv and a group's address, counts lanes in unbounded counters")
+@modifies_assumed("secp256k1_jit.tl's pages store only through their arguments, their own stack and the arrays k6v, k6n, ec_naf (tests/jit_stores)") @trusted("runs the IFMA engine through call2 on k6j_kv and a group's address, counts lanes in unbounded counters")
 fn ecv_run(g: u64, cnt: u64) -> u64 {
     let l = 0;
     while l < 8 fuel 8 {
@@ -6421,7 +6421,7 @@ fn ecv_out32(off: u64, p: u64) -> u64 {
 
 // Passes 2 to 4 for ecb_ok's valid entries (more than ECV_PAD - 1 of them)
 // on the engine; returns how many recovered.
-@trusted("group and lane indices below EB_MAX / 8 and 8 from ecb_gidx, words at kv's group slots (KV_MAP bytes mmap'd by kv_build); runs the engine's inversions through call2")
+@modifies_assumed("secp256k1_jit.tl's pages store only through their arguments, their own stack and the arrays k6v, k6n, ec_naf (tests/jit_stores)") @trusted("group and lane indices below EB_MAX / 8 and 8 from ecb_gidx, words at kv's group slots (KV_MAP bytes mmap'd by kv_build); runs the engine's inversions through call2")
 fn ecv_batch(n: u64) -> u64 {
     let ng = 0;
     let nv = 0;
@@ -6533,7 +6533,7 @@ fn ecv_batch(n: u64) -> u64 {
 // Pass 1's square roots for the cnt (1..8) entries in ecb_vidx (past
 // ecb_range) on the engine's 8-lane chain: ecb_ok[i] as ecb_root would
 // set it, R's y in K6_BAT + 4 i + 1. Unused lanes repeat the first entry.
-@trusted("8-byte loads and stores at k6j_kv + KV_QX..KV_QD rows (KV_MAP bytes mmap'd by kv_build) for lanes below 8, entries below EB_MAX from ec_recover_batch; runs the engine's square root through call2")
+@modifies_assumed("secp256k1_jit.tl's pages store only through their arguments, their own stack and the arrays k6v, k6n, ec_naf (tests/jit_stores)") @trusted("8-byte loads and stores at k6j_kv + KV_QX..KV_QD rows (KV_MAP bytes mmap'd by kv_build) for lanes below 8, entries below EB_MAX from ec_recover_batch; runs the engine's square root through call2")
 fn ecv_sqrt(cnt: u64) -> u64 {
     let l = 0;
     while l < 8 fuel 8 {

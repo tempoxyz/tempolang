@@ -680,7 +680,7 @@ fn xjn_get32(a: u64) -> u64 {
     return load8(a) | (load8(a + 1) << 8) | (load8(a + 2) << 16) | (load8(a + 3) << 24);
 }
 
-@trusted("CPUID probe: runs the probe page xjn_probe_build made through call2, which writes eax..edx to the 16-byte arena block xjn_cpu, and reads them back") @once fn xjn_have() -> u64 {
+@modifies_assumed("x86_jit.tl's CPUID and XGETBV probe pages store only through their arguments (tests/jit_stores)") @trusted("CPUID probe: runs the probe page xjn_probe_build made through call2, which writes eax..edx to the 16-byte arena block xjn_cpu, and reads them back") @once fn xjn_have() -> u64 {
     if xjn_ok != 0 {
         return xjn_ok;
     }
@@ -1256,7 +1256,7 @@ fn xjk_xgetbv_build() -> u64 {
     return xjk_xg;
 }
 
-@trusted("CPUID and XGETBV probes: runs the probe pages through call2, which write to the 16-byte arena block xjn_cpu, and reads the words back") fn xjk_have() -> u64 {
+@modifies_assumed("x86_jit.tl's CPUID and XGETBV probe pages store only through their arguments (tests/jit_stores)") @trusted("CPUID and XGETBV probes: runs the probe pages through call2, which write to the 16-byte arena block xjn_cpu, and reads the words back") fn xjk_have() -> u64 {
     if xjk_ok != 0 {
         return xjk_ok;
     }

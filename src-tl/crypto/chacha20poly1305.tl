@@ -188,7 +188,7 @@ fn cp_jinit() -> u64 {
 // k 1 runs the Poly1305 kernel on c (cp_jpc), n 16-byte blocks from
 // the address in its word 6.
 // ct-public: k c n
-@trusted("calls chacha_jit.tl's generated code: k 0 cp_jit_cc (cj_cc_build) reads the control block c (cp_jctl) and the 256 n bytes at its src and writes the 256 n bytes at its dst; k 1 cp_jit_py (cj_py_build) updates the accumulator in c (cp_jpc) and reads the 16 n bytes at the address in its word 6")
+@modifies_assumed("chacha_jit.tl's ChaCha20 and Poly1305 pages store only through their arguments and their own stack (tests/jit_stores)") @trusted("calls chacha_jit.tl's generated code: k 0 cp_jit_cc (cj_cc_build) reads the control block c (cp_jctl) and the 256 n bytes at its src and writes the 256 n bytes at its dst; k 1 cp_jit_py (cj_py_build) updates the accumulator in c (cp_jpc) and reads the 16 n bytes at the address in its word 6")
 fn ct_cp_jcall(k: u64, c: u64, n: u64) -> u64 {
     // k is 0 or 1: the mask picks cp_jit_cc or cp_jit_py without a branch
     let f = cp_jit_cc ^ ((cp_jit_cc ^ cp_jit_py) & wsub(0, k));
