@@ -95,6 +95,64 @@ full node lands ~3.0M transactions in the phase and ends at the cgroup cap; xe l
 SCHED's trim (94343de) and a 512-byte raw cell in xe_src (applied locally) did not change that. xe's own
 intake (front workers -> admission, no mirrored state) removes the second copy; the scoreboard row waits for it.
 
+## xe leader (L) split under TL_XE=3 + r3, and the early r3 stream (2026-11-29)
+
+m4-metal-large FRA (EPYC 9254), 4,060 MHz all-core on CPUs 0-7 (gate), scripts/engine/xe_box.sh run: load.sh
+txgen tip20 at 150k offered, bloat1gf, MEM_CAP=32G, bundle `FULL_R3=1 STATE_FILES=xe`, TL_XE=3 TL_FULL_R3=1 W=2
+TL_PAR=0 TL_WARM_BUILD=0 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 (and TL_FULL_R3_STATS=100), perf record of
+the validator's main thread (cpu-clock 499 Hz, 25 s) and psamp on every run. Base = main d0cf3f7 (on 13034ada's
+codegen); treatment = the same tree plus 167a5f4's code (runtime-identical to the commit). Arms interleaved
+b2 n3 b3 n4 b4 n5, N=3. Landed tx/s from the node's P lines (blocks of 1,000+ txs over the phase); per-tx
+figures are summed over blocks of 5,000+ txs (~18k txs a block, ~185 blocks a run) and divided by their txs.
+
+**Where L's time goes (base, us per landed tx; medians of b2-b4, b1 the same):**
+
+| stage (XP / P fields) | us/tx | what it is |
+|---|---|---|
+| feed (XP feed_us) | 0.25 | the v0 feed from the mempool |
+| select (XP sel_us) | 0.01 | xe_sel_take |
+| x3 records (x3_prep_ns) | 0.79 | walk, replay hash and seen key (keccak), index lookups; senders come from the feed |
+| x3 fill (x3_fill_ns - prep) | 0.04 | cold cells (x3_fill 0 a block once warm) |
+| x3 kernel + keys (x3_k_ns) | 0.38 | xe_tx ~0.2, the segment's keccak keys |
+| emit (x3_emit_ns) | 1.54 | balances, seen entries and ring slots into the node state (st_ps probes of the 22M-entry slot table: 8.5% of L's CPU), receipts 0.26 |
+| rest (x3_rest_us / txs) | 0.02 | ~0.4 ms a block: the seam's imp_execute (senders, block begin and end, ~20 general txs), x3_after |
+| roots (P root_us) | 2.56 | receipts root ~0.7, r3 stream at the root and its wait ~1.8 (r3s_wait 8.9-9.3% of L's wall) |
+| **exe (XP exe_us)** | **5.33** | the sum of the six above |
+| seal (P seal_us) | 1.19 | tx root, block assembly, ovl_seal, decode and keep, receipts save |
+| send (P send_us) | 0.12 | broadcast |
+| finalize (F fin_us) | 1.20 | block decoded again, mempool removal, state write set |
+| build window (P b) | 6.81-6.92 | feed through seal |
+
+L's thread is on CPU 8.6-8.7 us per landed tx and busy ~49% of the wall (psamp: R 49%, np_poll 41.5%,
+r3s_wait 9%): at ~59k tx/s L is not the bottleneck (each block takes every ready ref: ready=0 after selection;
+the mempool process runs ~0.93 core and its two children ~0.8 each). Of L's on-CPU samples (base b1): execution
+46.5% (JIT keccak 10.8, st_ps 8.6, kernel time 3.8), consensus/poll/intake 21.6% (block store bs_put + bs_sum
+7.1, rv_store 3.1, mempool), finalize 16.8% (decode 3.7, kernel 3.7), seal 15.1%. x3_gen_ns read ~20,000
+ns: it divided the block's rest (~0.4 ms) by its ~20 general transactions; the XP line now prints the rest per
+block (x3_rest_us) and its parts.
+
+**Cut: the hot segment's records go to r3 when written (167a5f4).** xe_hot_put streams the segment's dirty
+records to r3 right after writing them (store/state_r3.tl sr3_early), so r3's workers apply and hash them
+during the receipts, the general segment and the receipts root instead of after the close.
+
+| run (N=3 interleaved) | landed tx/s | build window b | exe | roots | r3 wait | emit | L CPU / busy |
+|---|---|---|---|---|---|---|---|
+| base b2 / b3 / b4 | 58,993 / 58,993 / 58,652 | 6.81 / 6.85 / 6.92 | 5.28 / 5.33 / 5.39 | 2.47 / 2.56 / 2.62 | (in roots) | 1.55 / 1.54 / 1.54 | 8.70 / 8.62 / 8.66 us, 49-50% |
+| early stream n3 / n4 / n5 | 59,237 / 58,654 / 58,857 | **5.99 / 6.09 / 6.02** | **4.45 / 4.58 / 4.49** | **1.49 / 1.62 / 1.50** | 0.78 / 0.88 / 0.78 | 1.74 / 1.74 / 1.77 | 8.68 / 8.70 / 8.71 us, 50% |
+
+(us per landed tx.) L's exec window -0.83 us/tx (-16%), the build window -0.83 (-12%), the roots -1.0 with
+emit +0.2 (the stream moved into it); r3s_wait 8.9-9.3% -> 4.2-4.9% of L's wall. CPU is unchanged (the cut
+removes waiting, not work) and landed tx/s is unchanged within noise, since intake bounds it at this load. A
+second cut, closing r3's block before the receipts root (the state root then only waits), measured no gain
+(n2 vs n1, one run each: wait 0.93 vs 0.86 us/tx) and was dropped. Correctness: the offline builder with r3
+(FULL_R3=1, TL_FULL_R3=1, TL_XE=3, NB_MAXTX=150) builds the mix (general segments, struck and re-executed
+blocks) and txg chains whose every state root the full validator (mpt_mem roots) checks: all_ok=1 (14 and 62
+blocks); tests/node/xe_x3 and xe_m1 unchanged.
+
+What is left for ~5 us/tx: emit's state-table inserts (st_ps, ~0.7), the receipts root and the rest of the
+keccak (JIT keccak 17% of L's CPU), the r3 wait (0.8), seal (1.2) and finalize (1.2, a second decode of the
+block), and the block store's checksum and copies on L (~0.6).
+
 ## xe e2e: TL_XE=1 vs TL_XE=3 under load (2026-11-29)
 
 m4-metal-large (EPYC 9254), performance governor, 4.06 GHz all-core on CPUS=0-7 before and after, scripts/engine/xe_box.sh (load.sh txgen tip20 at 150k offered, bloat1gf, TXGEN_PIPES=4, --max-pending 0, COLD=1, 60 s cold phase, TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 TL_PAR=0 TL_WARM_BUILD=0), MEM_CAP=32G (diagnostic: the scoreboard's 24G waits on intake without the mirrored mempool process), STATE_FILES=xe bundle at main c1eaf09, r3 off, arms interleaved, N=3. Landed tx/s is load.sh's tps.
