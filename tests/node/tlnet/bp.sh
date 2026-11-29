@@ -29,14 +29,22 @@
 #    open/close/abort/again/cut" sums), part 0 came earlier than the final
 #    part (mean p0_us above fin_us: parts left during the build; without
 #    CUT), and with CUT the cut streams were aborted on the wire (peer
-#    aborts above 0).
+#    aborts above 0);
+#  - BP=1 without CUT: part 0 left as the build began executing: of the
+#    streams of blocks of at least LEAD_TXS transactions (rx3 txs=), 90%
+#    or more led their channel 3 block by more than LEAD_MS ms (p0_us; an
+#    empty block's only part is its final part, and a block of a few
+#    transactions executes in less than LEAD_MS).
 # Prints the sums, the abort reasons and the mean p0_us / fin_us (smoke
 # numbers of this host, not a benchmark).
 # usage: tests/node/tlnet/bp.sh <tlc>   (from the repository root; needs curl, jq)
 # env: TLNET_BIN (the validator; default built from this tree), NONCES (3000),
 #      CHUNK (1500), FEED_MS (200), WAIT (seconds, 240), PORT (RPC base port,
 #      18980), BP (the mode, 1), CUT (TL_BP_CUT with BP=1; 0, the default, none), KEEP
-#      (copy the logs there on failure)
+#      (copy the logs there on failure), LOGS (copy them there always), SPEC
+#      (the node input's "P <n>": 0, every proposal built by node_propose and
+#      streamed, as disk3 builds; a speculative build's block has no stream),
+#      LEAD_MS (3), LEAD_TXS (256)
 #      (the consensus ports are the localnet's 8200..8600: one run per host,
 #      tests/node/tlnet/lock.sh)
 set -eu
@@ -73,7 +81,7 @@ for key in $KEYS; do
 done
 for i in $SLOTS; do
   : > "$OUT/m$i"
-  { echo "M $OUT/m$i"; echo "H $((B + i))"; echo "G *"; echo "I $BPM"; cat "$OUT/node0.txt"; } > "$OUT/in$i"
+  { echo "M $OUT/m$i"; echo "H $((B + i))"; echo "G *"; echo "I $BPM"; [ -z "${SPEC:-}" ] || echo "P $SPEC"; cat "$OUT/node0.txt"; } > "$OUT/in$i"
   env TL_RX3=1 TL_BP_CUT=$CUT "$V" "8${i}00" "$(cat "$OUT/key$i")" "$OUT/share$i" "$OUT/genesis.json" 1000 "$OUT/j$i" 2000 0 < "$OUT/in$i" >> "$OUT/o$i" 2>> "$OUT/e$i" &
   PIDS="$PIDS $!"
 done
@@ -132,6 +140,20 @@ awk '{ for (i = 1; i <= NF; i++) { split($i, g, "="); if (g[1] == "p0_us") a += 
   END { if (n) printf "%.0f %.0f\n", a / n, b / n; else print "0 0" }' "$OUT/rx3" > "$OUT/rx3m"
 p0=$(cut -d' ' -f1 "$OUT/rx3m"); pf=$(cut -d' ' -f2 "$OUT/rx3m")
 echo "  rx3: $nr streamed blocks, mean p0_us $p0 fin_us $pf (part 0 / final part to the channel 3 block)"
+# part 0's lead over the channel 3 block per stream (p0_us) by its
+# transactions (txs=; an empty block's only part is its final part, so its
+# lead is ~0 by design): of the streams with transactions, the share whose
+# part 0 led by more than LEAD_MS ms (default 3), the parts per stream
+LMS=${LEAD_MS:-3}; LTX=${LEAD_TXS:-256}
+awk -v lms="$LMS" -v ltx="$LTX" '{ p = ""; t = ""; k = 0; for (i = 1; i <= NF; i++) { split($i, g, "="); if (g[1] == "p0_us") p = g[2]; if (g[1] == "txs") t = g[2]; if (g[1] == "parts") k = g[2] } if (p == "" || t == "") next
+    if (t == 0) { e++; next }
+    n++; q += k; if (p > lms * 1000) ok++
+    if (t >= ltx) { bn++; if (p > lms * 1000) bok++ }
+    if (p < 1000) b[1]++; else if (p < 20000) b[2]++; else if (p < 100000) b[3]++; else if (p < 200000) b[4]++; else b[5]++ }
+  END { printf "%d %d %d %d/%d/%d/%d/%d %.1f %d %d\n", n, ok, e, b[1], b[2], b[3], b[4], b[5], n ? q / n : 0, bn, bok }' "$OUT/rx3" > "$OUT/lead"
+read ln lok le lb lq lbn lbok < "$OUT/lead"
+echo "  lead: $ln streams with transactions (mean $lq parts), part 0 before the block <1/1-20/20-100/100-200/>200 ms: $lb; $lok by more than $LMS ms; $le empty blocks' streams"
+[ -z "${LOGS:-}" ] || { mkdir -p "$LOGS"; cp "$OUT"/o? "$OUT"/e? "$OUT/rx3" "$LOGS"/ 2> /dev/null || :; }
 [ "$(f 1)" -gt 0 ] && [ "$(f 4)" -gt 0 ] && [ "$(f 3)" -gt "$(f 4)" ] && r=ok || r=bad
 check "parts sent $(f 1) ($(f 2) bytes), received $(f 3), streams ended $(f 4)" $r
 [ "$(f 5)" -gt 0 ] && [ "$(f 7)" -gt 0 ] && [ "$(f 8)" = 0 ] && [ "$nr" -gt 0 ] && r=ok || r=bad
@@ -144,6 +166,9 @@ if [ "$BPM" = 1 ]; then
     pa=$(echo "$abs" | cut -d/ -f6)
     [ "$(g 5)" -gt 0 ] && [ "$pa" -gt 0 ] && r=ok || r=bad
     check "cut streams $(g 5) aborted on the wire (peer aborts $pa; $(($(g 1) - $(g 2))) left aborted), their blocks verified" $r
+  else
+    [ "$lbn" -gt 0 ] && [ $((lbok * 10)) -ge $((lbn * 9)) ] && r=ok || r=bad
+    check "part 0 led the block by more than $LMS ms in $lbok of $lbn streams of $LTX or more transactions" $r
   fi
 fi
 [ $fail = 0 ] || [ -z "${KEEP:-}" ] || { mkdir -p "$KEEP"; cp "$OUT"/o? "$OUT"/e? "$KEEP"/ 2> /dev/null || :; }

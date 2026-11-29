@@ -2743,8 +2743,11 @@ fn vg_st_try() -> u64 {
 // arrives (node_block), a stream that ended with its digest is a hit, else
 // a miss (an open stream is aborted: BP_R_BLOCK). With TL_RX3=1 each block
 // whose stream ended prints "node: bp rx3 view=<v> p0_us=<us> fin_us=<us>
-// hit=<0|1>": from part 0's arrival and from the final part's to the
-// block's (its record read whole, net/peers.tl np_rx3_done).
+// hit=<0|1> txs=<n> parts=<k>": from part 0's arrival and from the final
+// part's to the block's (its record read whole, net/peers.tl np_rx3_done;
+// each as this loop read it, so parts that came while it was busy with
+// another block count from then), the stream's transactions and parts (an
+// empty block's one part is its final part: p0_us ~ fin_us).
 const VG_BP_SCAP = 2097152;      // a part going out: a batch, one more large transaction, the env
 const VG_BP_RCAP = 9437184;      // the stream's transactions kept (TL_BP=1, 2): a block's 8 MiB and their lengths
 const VG_BP_ECAP = 65668;        // BP_ENV + BP_XMAX
@@ -2796,6 +2799,8 @@ var vg_m_bpr: [u8; 24] = "node: bp rx3 view=";
 var vg_m_bpr0: [u8; 8] = " p0_us=";
 var vg_m_bprf: [u8; 8] = " fin_us=";
 var vg_m_bprh: [u8; 8] = " hit=";
+var vg_m_bprt: [u8; 8] = " txs=";
+var vg_m_bprp: [u8; 8] = " parts=";
 
 // "I <mode>": 0, 1 or 2 (anything else is off).
 @total fn vg_bp_mode(m: u64) -> u64 {
@@ -3482,6 +3487,10 @@ fn vg_bp_idle() -> u64 {
             na_enum(wsub(t3, vg_bp_tf));
             na_eputs(bufaddr(vg_m_bprh), 5);
             na_enum(hit);
+            na_eputs(bufaddr(vg_m_bprt), 5);
+            na_enum(bps_n);
+            na_eputs(bufaddr(vg_m_bprp), 7);
+            na_enum(bps_next);
             na_eput(10);
             na_eflush();
         }
