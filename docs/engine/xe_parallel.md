@@ -100,3 +100,54 @@ The debits a pass adds are its actual fee and its amount, not gl * price: the re
 
 At P=8 the shards span CCD0 and CPUs 6-7 of the next CCD, and the barrier wait grows to about 350 us a block. The three passes cost 2.3-2.5x the serial kernel's one at P=1, so sharding pays only within one CCD (P=6, 2x), and the hot transfer shape does not need it: the serial kernel alone runs it at about 95-115 ns/tx (with the 8-byte seen cells), far inside the budget. xe_par_block stays for the heavy and footprint-bound operations, where a transaction's own work dwarfs the three passes.
 
+
+
+## Footprint scheduling: general ops in the parallel segment
+
+Status: 2026-11-29, model only (no kernel uses it). Code: src-tl/xe/xe_ref.tl, its last two sections (the general ops and xr_seq_gen; the scheduler xr_fp_block and the builder xr_fp_build), src-tl/xe/xe_adv.tl (xa_fp = 1 turns the general ops' cases on; off, every older driver's stream is unchanged), src-tl/tests/xe_fprop.tl (GROUP=xe; 500,000 blocks in xe_fprop.heavy).
+
+Above, every general transaction runs in the serial segment. Gen0 now emits each spec-defined op's footprint (P_fp_OP, docs/HILLCLIMB.md "Implemented: footprint"): its storage cells from calldata, each with a class (read: never written by the op; additive: changed only by += and -= and read only by monotone requires; exact: written by = or read as a value), its require windows (a require needs the cell at least, or at most, some amount) and whether it is written. The model adds docs/HILLCLIMB.md 3.2's order class for a queue, a serialization point. A general transaction that calls one such op can then sit in the parallel segment when nothing else there can tell the order apart.
+
+The ops modelled, each paid by its sender on a 2D nonce:
+
+| op | cells and classes | footprint |
+|---|---|---|
+| TIP-20 mint(to, amount) | total_supply additive with an upper window (the cap); supply_cap read with a lower window; balance[to] additive; the issuer role read (the call's prelude) | tlg_tip20_core_fp_mint (node/pc_lg_tip20_core.tl) |
+| burn(amount) | balance[from] additive, lower window; total_supply additive; issuer role read | tlg_tip20_core_fp_burn |
+| setSupplyCap(cap) | total_supply read, upper window; supply_cap exact; issuer role read | tlg_tip20_core_fp_set_supply_cap |
+| setRole(account, has) | role_admins[role] read; roles[account][role] exact; at depth 1, roles[sender][admin] read, its key resolved on the committed role_admins, which nothing in the segment writes | tlg_tip20_node_fp_set_role (node/pc_lg_tip20_node.tl) |
+| channel open(payee, channel, deposit) | balance[payer] additive, lower window; the reserve's balance additive; ch_open, headroom, opened_this_tx and storage_credits[payer] exact; escrow is additive in the program but shares the node's packed channel word, so the model keeps the channel's state as one exact cell | gen0 on examples/precompiles/tip20_channel_reserve.tl with node slots added for the run. open is in the spec but not node-bound (tip20_channel_reserve_node.tl binds only the views), so main has no P_fp for it |
+| zone portal deposit, withdrawal | unknown: the portal is a proxy to a Solidity contract, not a spec-defined op. Odd chains of the test give it a declared footprint instead: the sender's balance additive with a lower window, the portal's balance additive (a withdrawal: lower window), the deposits-active flag or the sequencer read, and the deposit or withdrawal queue an order cell | declared, not generated |
+| vault deposit, redeem | unknown: no spec, and the share price reads assets and shares as values | none |
+
+Every transaction also has its fee cells (the payer's fee-token balance additive with a lower window, the fee manager's balance and collected fees additive) and its nonce (a hot transfer's ring slot, planned as before; a general op's 2D nonce, exact).
+
+**The rule.** Two segment positions that share a cell conflict, and the general one is flagged (the later one when both are general), when either holds it as an order cell; when one only reads it and the other writes it, unless the read is a monotone window and the write additive; or when either holds it exact. Two additive changes never conflict, and neither do two reads. An op with no known footprint is flagged. Then:
+- A window on the sender's own cells (its balances: the fee check, a burn, an open, a deposit) is checked in phase A against the committed balance less the sender's earlier debits in block order, as rule 2 does for hot transfers. Here too every debit of an account comes from its own transactions.
+- A window on a cell no account owns is checked by the leader against every change the segment makes to it, whatever the order. A mint needs the committed supply plus every mint in the segment to fit under the committed cap (supply_cap is unwritten, by the read rule). setSupplyCap succeeds when that sum is within its new cap and reverts when the committed supply less every burn exceeds it. A withdrawal needs the portal's committed balance to cover every withdrawal from it in the segment.
+- Zero rule: a balance a general op credits (mint, withdrawal) has a committed value above every debit of it in the segment, as rule 3 asks of hot recipients, whose rule now counts the general debits too. It keeps the credit's SSTORE off 0 -> x in both executions.
+- An op whose outcome only cells nobody in the segment writes decide (no issuer role, a channel already open, deposits off) reverts in both executions and stays, with status 0.
+
+Each flag means a fallback: the builder moves a flagged general op to the serial segment (a flagged hot transfer is deferred as before), and the verifier runs a flagged block serially.
+
+**Where each op runs.** On its sender's shard in phase A: the sender's balances, 2D nonce and storage credits are its cells. Credits go to the recipient's owner shard, as transfers' do. The leader proves the windows of cells no account owns (total supply, the reserve's and the portals' balances) and applies their deltas. An exact or order cell has one writer in the segment, which computes its value from the committed one.
+
+**Why it holds.** Sequential execution runs the segment in block order. At each position's turn:
+- Exact, order and plain-read cells are touched by no other position in the segment, so the sequential value is the committed one, which the parallel run reads. An additive cell differs from its committed value only by other positions' deltas. Every require on it is monotone, and its window was proven on a bound that every sequential value lies beyond: the own-debit bound for a sender's balance, since credits only raise it, and the total change in the failing direction for an unowned cell. So every require decides the same way, and the status and the effects (deltas, or exact writes computed from committed values) are equal.
+- Gas depends on each balance SSTORE's zero transitions (0 -> x costs 5,100, any other change 2,900). A debit the window covers costs the same whatever the value, and a credited balance is nonzero in both executions by the zero rule. So gas, fee and refund are equal, and the fee cells take commutative deltas as above.
+- The merge applies additive deltas in any order (the model applies the general ops last position first) and each exact or order cell's single write. The serial positions then run on the merged state, as sequential execution continues past the segment.
+- Every check reads the block and the committed state only (sums over the segment, own-debit bounds in block order), so no flag depends on K, the number of shards.
+
+**Measured** (tests/xe_fprop, K = 1, 2, 3, 8, the property holding in every run). Over 20,000 blocks the builder admitted 8,739 general ops to the segment: 2,300 mints, 1,320 burns, 663 setSupplyCap, 1,552 opens, 886 deposits and 645 withdrawals (declared chains) and 1,373 setRole. 4,934 built blocks mixed hot transfers and general ops in one segment. It kept serial 24,235 ops with no known footprint (vaults, zone ops on even chains, sponsored and 2D-nonce transfers), 16,881 on an exact cell another position touched (the 2D nonce among them), 652 on an order cell, 3,081 reading a written cell, 3,180 on an unproven window, 256 on the zero rule, and 2,527 and 6,394 invalid on their own fields or nonce or short of the fee (the generator draws those on purpose). On the raw candidates in generated order, 738 blocks were accepted with a general op in the segment. 500,000 blocks: 223,309 admitted, no mismatch.
+
+**Mutants.** Five broken schedulers each fail within 2,000 blocks (tests/xe_fprop.run):
+- order cells ignored: two deposits on one portal, whose queue's hash chain the merge then builds in the other order;
+- windows on committed values: two mints that only together pass the cap both succeed;
+- a written cell counted as read only: a mint after setRole revoked its issuer succeeds;
+- exact cells ignored: two ops of one sender carrying the same 2D nonce both pass against the committed nonce, though the second is invalid sequentially;
+- no zero rule: two mints to an account holding none (0 -> x then x -> y sequentially, 0 -> x twice in parallel: 2,200 gas apart).
+
+The read rule is conservative for setSupplyCap against mint: the supply windows already make that pair commute, because the cap's success needs the new cap to cover the supply plus every mint. That is why the third mutant needs setRole.
+
+**Not covered:** a TIP-1060 credit minted when a general op empties a balance (the token's counter would be one more additive cell, read at settlement), fee routes through the AMM, keys deeper than depth 1, contract calls, and any kernel.
+

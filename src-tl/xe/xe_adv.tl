@@ -21,6 +21,9 @@
 //   XA_FEELOW   a max fee far above the price (fee check above the charge)
 //   XA_EVICT    a hash some ring slot holds (eviction meets insertion)
 //
+// xa_fp = 1 adds the footprinted general ops (the last section; off by
+// default, when the stream is exactly what it always was).
+//
 // Knobs: xa_world's choices (xr_na accounts, xr_nt tokens, xa_nblk block
 // size, xr_rs ring size, xr_mexp window, xa_nh hash ids, xa_w weights);
 // xa_multi (set by the driver, 0 by default: XA_EXPIRED then draws exactly
@@ -213,6 +216,9 @@ fn xa_world(seed: u64, c: u64) -> u64 {
         p = p + 1;
     }
     xr_ptr_set(c, xa_below(xr_rs));
+    if xa_fp == 1 {
+        xa_fworld(c);
+    }
     return 0;
 }
 
@@ -536,6 +542,7 @@ fn xa_case_calm() -> u64 {
 // the ring, general transactions last.
 fn xa_block(b: u64) -> u64 {
     xa_calm = xa_pct(45);
+    xa_lch = 0;
     let a = 0;
     while a < XR_MA fuel XR_MA {
         xa_n2[a] = xr_n2d_get(0, a);
@@ -550,7 +557,15 @@ fn xa_block(b: u64) -> u64 {
         let want = xr_add(xr_len(b), xa_in(1, q));
         let it = 0;
         while it < XR_MN && xr_len(b) < want fuel XR_MN {
-            xa_gen(b, xa_case_calm());
+            if xa_fp == 1 {
+                if xa_pct(xa_fpp) == 1 {
+                    xa_fgen(b);
+                } else {
+                    xa_gen(b, xa_case_calm());
+                }
+            } else {
+                xa_gen(b, xa_case_calm());
+            }
             it = it + 1;
         }
         let ng = xa_below(3);
@@ -565,8 +580,454 @@ fn xa_block(b: u64) -> u64 {
     let want = xr_add(xr_len(b), xa_in(1, xa_nblk));
     let it = 0;
     while it < XR_MN && xr_len(b) < want fuel XR_MN {
-        xa_gen(b, xa_case());
+        if xa_fp == 1 {
+            if xa_pct(xa_fpp) == 1 {
+                xa_fgen(b);
+            } else {
+                xa_gen(b, xa_case());
+            }
+        } else {
+            xa_gen(b, xa_case());
+        }
         it = it + 1;
+    }
+    return 0;
+}
+
+
+// ---- footprinted general ops (tests/xe_fprop.tl) ------------------------------
+// With xa_fp = 1 (0 by default, when nothing here draws a number and every
+// older driver's stream is unchanged) the world also gets the general ops'
+// cells (xe_ref.tl xr_x: supplies, caps, issuers, portals, storage
+// credits) and a block's draws are general ops xa_fpp percent of the time,
+// in these cases (xa_fw weights; XF_CASE 16 + case):
+//
+//   XA_F_MINT    a mint by an issuer, sometimes two to an account holding none
+//   XA_F_MINTHOT a mint to the block's hot sender, who spends more than it
+//                held before (in either order)
+//   XA_F_CAP     past the supply cap: one mint, or two only together
+//   XA_F_BURN    a burn: within, near or past the balance, by an issuer or
+//                the hot sender
+//   XA_F_SETCAP  a new cap (sometimes below the supply), then sometimes a
+//                mint between the old cap and the new
+//   XA_F_OPEN    a channel open: an id the block opened already, the hot
+//                sender near its balance, a zero deposit, another token's id
+//   XA_F_ZDEP    a portal deposit, by the hot sender, two on one portal
+//   XA_F_ZWD     a withdrawal near or past the portal's balance
+//   XA_F_VAULT   a vault deposit or redemption
+//   XA_F_FEETOK  a burn, open or deposit in the sender's fee token, its
+//                amount near the balance less the fee
+//   XA_F_ROLE    the token's admin revokes an issuer (or grants an
+//                account) the issuer role, then sometimes that account mints
+const XA_F_MINT = 0;
+const XA_F_MINTHOT = 1;
+const XA_F_CAP = 2;
+const XA_F_BURN = 3;
+const XA_F_SETCAP = 4;
+const XA_F_OPEN = 5;
+const XA_F_ZDEP = 6;
+const XA_F_ZWD = 7;
+const XA_F_VAULT = 8;
+const XA_F_FEETOK = 9;
+const XA_F_ROLE = 10;
+const XA_FNC = 11;
+
+var xa_fp: u64;                      // 1: general ops (tests/xe_fprop.tl)
+var xa_fpp: u64;                     // percent of a block's draws that are general ops
+var xa_fw: [u64; 16];                // case weights
+var xa_fwsum: u64;
+var xa_fcc: [u64; 16];               // ops per case
+var xa_lch: u64;                     // 1 + the last channel id this block opened (0: none)
+
+// The general ops' cells of world c (after xa_world's own draws).
+fn xa_fworld(c: u64) -> u64 {
+    xa_fpp = xa_pick(4, 15, 25, 40, 40);
+    xa_fwsum = 0;
+    let i = 0;
+    while i < XA_FNC fuel XA_FNC {
+        let w = xa_in(1, 8);
+        if xa_pct(10) == 1 {
+            w = 0;
+        }
+        xa_fw[i] = w;
+        xa_fwsum = wadd(xa_fwsum, w);
+        i = i + 1;
+    }
+    if xa_fwsum == 0 {
+        xa_fw[XA_F_MINT] = 1;
+        xa_fwsum = 1;
+    }
+    let t = 0;
+    while t < XR_MT fuel XR_MT {
+        let sum = 0;
+        let a = 0;
+        while a < XR_MA fuel XR_MA {
+            sum = xr_add(sum, xr_bal_get(c, t, a));
+            if xa_pct(12) == 1 {
+                xr_x_set(c, xr_o_ta(XO_ROLE, t, a), 1);
+            }
+            a = a + 1;
+        }
+        xr_x_set(c, xr_o_ta(XO_ROLE, t, xa_acct()), 1);
+        xr_x_set(c, XO_ADM + t, xa_acct());
+        let z = 0;
+        while z < XR_MZ fuel XR_MZ {
+            let zb = xa_below(40000);
+            xr_x_set(c, xr_o_zt(XO_ZBAL, z, t), zb);
+            xr_x_set(c, xr_o_zt(XO_ZACT, z, t), xa_pct(85));
+            sum = xr_add(sum, zb);
+            z = z + 1;
+        }
+        let sup = xr_add(sum, xa_below(100000));
+        xr_x_set(c, XO_SUP + t, sup);
+        xr_x_set(c, XO_CAP + t, xr_add(sup, xa_pick(4, xa_below(200), xa_below(2000), xa_in(2000, 50000), xa_in(50000, 1000000))));
+        t = t + 1;
+    }
+    let a = 0;
+    while a < XR_MA fuel XR_MA {
+        xr_x_set(c, XO_SCR + a, xa_below(3));
+        a = a + 1;
+    }
+    let z = 0;
+    while z < XR_MZ fuel XR_MZ {
+        xr_x_set(c, XO_ZSQ + z, xa_acct());
+        xr_x_set(c, XO_ZQ + z, xa_next());
+        xr_x_set(c, XO_ZW + z, xa_next());
+        z = z + 1;
+    }
+    return 0;
+}
+
+fn xa_fcase() -> u64 {
+    let x = xa_below(xa_fwsum);
+    let i = 0;
+    while i < XA_FNC fuel XA_FNC {
+        let w = xa_fw[i];
+        if x < w {
+            return i;
+        }
+        x = x - w;
+        i = i + 1;
+    }
+    return XA_F_MINT;
+}
+
+// An issuer of token t (committed state 0), or any account.
+fn xa_issuer(t: u64) -> u64 {
+    let k = 0;
+    while k < 12 fuel 12 {
+        let a = xa_acct();
+        if xr_x_get(0, xr_o_ta(XO_ROLE, t, a)) == 1 {
+            return a;
+        }
+        k = k + 1;
+    }
+    let a = 0;
+    while a < xr_na && a < XR_MA fuel XR_MA {
+        if xr_x_get(0, xr_o_ta(XO_ROLE, t, a)) == 1 {
+            return a;
+        }
+        a = a + 1;
+    }
+    return xa_acct();
+}
+
+// Room under token t's cap (committed).
+fn xa_room(t: u64) -> u64 {
+    if t >= XR_MT {
+        rt_fatal(XR_BAD);
+        return 0;
+    }
+    let sup = xr_x_get(0, XO_SUP + t);
+    let cap = xr_x_get(0, XO_CAP + t);
+    if cap > sup {
+        return cap - sup;
+    }
+    return 0;
+}
+
+// Appends general op kind by sender s on token t to block b: its index, or
+// XR_MN when b is full. The caller sets the amount and the rest.
+fn xa_ftx(b: u64, kind: u64, s: u64, t: u64, cs: u64) -> u64 {
+    let n = xr_len(b);
+    if n >= XR_MN || s >= XR_MA || t >= XR_MT {
+        return XR_MN;
+    }
+    xr_setlen(b, n + 1);
+    let f = 0;
+    while f < XR_NF fuel XR_NF {
+        xr_fset(b, n, f, 0);
+        f = f + 1;
+    }
+    let ftk = t;
+    if xa_pct(60) == 1 {
+        ftk = xa_tok();
+    }
+    let base = XG_MINT;
+    if kind == XK_BURN {
+        base = XG_BURN;
+    } else if kind == XK_SETCAP {
+        base = XG_CAP;
+    } else if kind == XK_OPEN {
+        base = XG_OPEN;
+    } else if kind == XK_ZDEP {
+        base = XG_ZDEP;
+    } else if kind == XK_ZWD {
+        base = XG_ZWD;
+    } else if kind == XK_ROLE {
+        base = XG_ROLE;
+    } else if kind == XK_VDEP || kind == XK_VWD {
+        base = XG_VDEP;
+    }
+    let gl = xr_add(XR_INTR + base, xa_in(6000, 30000));
+    if xa_pct(12) == 1 {
+        gl = xr_add(XR_INTR + base, xa_in(3000, 2000));   // a 0 -> x credit runs out
+    }
+    let nn = xa_n2[s % 64];
+    if xa_pct(90) == 1 {
+        xa_n2[s % 64] = wadd(nn, 1);
+    } else {
+        nn = wsub(wadd(nn, xa_below(3)), 1);
+    }
+    xr_fset(b, n, XF_KIND, kind);
+    xr_fset(b, n, XF_SND, s);
+    xr_fset(b, n, XF_PAY, s);
+    xr_fset(b, n, XF_RCP, xa_acct());
+    xr_fset(b, n, XF_FTK, ftk);
+    xr_fset(b, n, XF_TTK, t);
+    xr_fset(b, n, XF_GL, gl);
+    xr_fset(b, n, XF_MAXF, xr_add(xr_bf, xa_below(6)));
+    xr_fset(b, n, XF_PRIO, xa_below(4));
+    xr_fset(b, n, XF_NONCE, nn);
+    xr_fset(b, n, XF_ID, xa_id);
+    xr_fset(b, n, XF_CASE, wadd(16, cs));
+    xa_id = wadd(xa_id, 1);
+    if cs < 16 {
+        xa_fcc[cs] = wadd(xa_fcc[cs], 1);
+    }
+    return n;
+}
+
+// The fee op j of block b charges (gas limit * effective price).
+fn xa_fcoll(b: u64, j: u64) -> u64 {
+    return xa_coll(b, j);
+}
+
+// A mint of amount m by an issuer of t to r.
+fn xa_mint(b: u64, t: u64, r: u64, m: u64, cs: u64) -> u64 {
+    let j = xa_ftx(b, XK_MINT, xa_issuer(t), t, cs);
+    if j < XR_MN {
+        xr_fset(b, j, XF_RCP, r);
+        xr_fset(b, j, XF_AMT, m);
+    }
+    return j;
+}
+
+// One case's general ops appended to block b.
+fn xa_fgen(b: u64) -> u64 {
+    let cs = xa_fcase();
+    let t = xa_tok();
+    let room = xa_room(t);
+    if cs == XA_F_MINT {
+        let r = xa_held(t);
+        let fr = xa_pct(20);
+        if fr == 1 {
+            r = xa_fresh(t);
+        }
+        xa_mint(b, t, r, xa_below(room / 3 + 2), cs);
+        if fr == 1 && xa_pct(50) == 1 {
+            xa_mint(b, t, r, xa_below(room / 3 + 2), cs);   // 0 -> x, then x -> y
+        }
+    } else if cs == XA_F_MINTHOT {
+        let m = xa_in(1, room / 4 + 1);
+        let first = xa_pct(70);
+        if first == 1 {
+            xa_mint(b, t, xa_hs, m, cs);
+        }
+        let k = xa_tx(b, XA_HOTSND);
+        if k < XR_MN {
+            xr_fset(b, k, XF_TTK, t);
+            xa_sender(b, k, xa_hs);
+            xr_fset(b, k, XF_AMT, xr_add(xr_bal_get(0, t, xa_hs), xa_below(wadd(m, 1))));
+        }
+        if first == 0 {
+            xa_mint(b, t, xa_hs, m, cs);
+        }
+    } else if cs == XA_F_CAP {
+        if xa_pct(50) == 1 {
+            xa_mint(b, t, xa_held(t), xr_add(room, xa_in(1, 500)), cs);
+        } else {
+            let m = wadd(wmul(room / 3, 2), 1);
+            xa_mint(b, t, xa_held(t), m, cs);
+            xa_mint(b, t, xa_held(t), m, cs);
+        }
+    } else if cs == XA_F_BURN {
+        let s = xa_issuer(t);
+        if xa_pct(30) == 1 {
+            s = xa_hs;
+        }
+        let j = xa_ftx(b, XK_BURN, s, t, cs);
+        if j < XR_MN {
+            let bs = xr_bal_get(0, t, s);
+            let amt = xa_below(bs / 2 + 1);
+            let k = xa_below(4);
+            if k == 0 {
+                amt = xr_add(bs, xa_in(1, 100));
+            } else if k == 1 && bs > 3 {
+                amt = xr_sub(bs, xa_below(3));
+            }
+            xr_fset(b, j, XF_AMT, amt);
+        }
+    } else if cs == XA_F_SETCAP {
+        let sup = xr_x_get(0, XO_SUP + t);
+        let nc = xr_add(sup, xa_below(3000));
+        if xa_pct(15) == 1 && sup > 600 {
+            nc = xr_sub(sup, xa_in(1, 500));
+        }
+        let j = xa_ftx(b, XK_SETCAP, xa_issuer(t), t, cs);
+        if j < XR_MN {
+            xr_fset(b, j, XF_AMT, nc);
+        }
+        if nc >= sup && xa_pct(50) == 1 {
+            xa_mint(b, t, xa_held(t), xr_add(nc - sup, xa_in(1, 500)), cs);
+        }
+    } else if cs == XA_F_OPEN || (cs == XA_F_FEETOK && xa_pct(33) == 1) {
+        let s = xa_acct();
+        if xa_pct(30) == 1 {
+            s = xa_hs;
+        }
+        let ch = xa_below(XR_MCH);
+        if xa_lch != 0 && xa_pct(20) == 1 {
+            ch = wsub(xa_lch, 1) % XR_MCH;
+        }
+        if xr_nt == 0 {
+            rt_fatal(XR_BAD);
+            return 0;
+        }
+        let ct = ch % xr_nt;
+        if xa_pct(10) == 1 {
+            ct = xa_tok();
+        }
+        let j = xa_ftx(b, XK_OPEN, s, ct, cs);
+        if j < XR_MN {
+            let bs = xr_bal_get(0, ct, s);
+            let amt = xa_below(bs / 2 + 1);
+            if xa_pct(25) == 1 && bs > 3 {
+                amt = xr_sub(bs, xa_below(3));
+            }
+            if xa_pct(5) == 1 {
+                amt = 0;
+            }
+            if cs == XA_F_FEETOK {
+                xr_fset(b, j, XF_FTK, ct);
+                let co = xa_fcoll(b, j);
+                if bs > co {
+                    amt = xr_sub(xr_sub(bs, co), xa_below(xr_min(xr_sub(bs, co), 3)));
+                }
+            }
+            xr_fset(b, j, XF_AMT, amt);
+            xr_fset(b, j, XF_HASH, ch);
+            xa_lch = wadd(ch, 1);
+        }
+    } else if cs == XA_F_ZDEP || (cs == XA_F_FEETOK && xa_pct(50) == 1) {
+        let z = xa_below(XR_MZ);
+        let nd = 1;
+        if xa_pct(40) == 1 {
+            nd = 2;
+        }
+        let d = 0;
+        while d < nd && d < 2 fuel 2 {
+            let s = xa_acct();
+            if d == 0 && xa_pct(40) == 1 {
+                s = xa_hs;
+            }
+            let j = xa_ftx(b, XK_ZDEP, s, t, cs);
+            if j < XR_MN {
+                let bs = xr_bal_get(0, t, s);
+                let amt = xa_below(bs / 3 + 1);
+                if cs == XA_F_FEETOK {
+                    xr_fset(b, j, XF_FTK, t);
+                    let co = xa_fcoll(b, j);
+                    if bs > co {
+                        amt = xr_sub(xr_sub(bs, co), xa_below(xr_min(xr_sub(bs, co), 3)));
+                    }
+                }
+                xr_fset(b, j, XF_AMT, amt);
+                xr_fset(b, j, XF_HASH, z);
+            }
+            d = d + 1;
+        }
+    } else if cs == XA_F_ZWD {
+        let z = xa_below(XR_MZ);
+        let s = xr_x_get(0, XO_ZSQ + z % XR_MZ);
+        if xa_pct(15) == 1 {
+            s = xa_acct();
+        }
+        let j = xa_ftx(b, XK_ZWD, s, t, cs);
+        if j < XR_MN {
+            let zb = xr_x_get(0, xr_o_zt(XO_ZBAL, z, t));
+            let amt = xa_below(xr_add(zb, 200));
+            if xa_pct(30) == 1 && zb > 3 {
+                amt = xr_sub(zb, xa_below(3));
+            }
+            let r = xa_held(t);
+            if xa_pct(20) == 1 {
+                r = xa_fresh(t);
+            }
+            xr_fset(b, j, XF_AMT, amt);
+            xr_fset(b, j, XF_HASH, z);
+            xr_fset(b, j, XF_RCP, r);
+        }
+    } else if cs == XA_F_ROLE {
+        let a = xa_issuer(t);
+        let has = 0;
+        if xa_pct(40) == 1 {
+            a = xa_acct();
+            has = 1;
+        }
+        let ad = xr_x_get(0, XO_ADM + t % XR_MT);
+        if xa_pct(10) == 1 {
+            ad = xa_acct();
+        }
+        let j = xa_ftx(b, XK_ROLE, ad, t, cs);
+        if j < XR_MN {
+            xr_fset(b, j, XF_RCP, a);
+            xr_fset(b, j, XF_AMT, has);
+        }
+        if xa_pct(60) == 1 {
+            let k = xa_ftx(b, XK_MINT, a, t, cs);
+            if k < XR_MN {
+                xr_fset(b, k, XF_RCP, xa_held(t));
+                xr_fset(b, k, XF_AMT, xa_below(room / 3 + 2));
+            }
+        }
+    } else if cs == XA_F_VAULT {
+        let s = xa_acct();
+        if xa_pct(50) == 1 {
+            let j = xa_ftx(b, XK_VDEP, s, t, cs);
+            if j < XR_MN {
+                xr_fset(b, j, XF_AMT, xa_below(xr_bal_get(0, t, s) / 3 + 1));
+            }
+        } else {
+            let j = xa_ftx(b, XK_VWD, s, t, cs);
+            if j < XR_MN {
+                xr_fset(b, j, XF_AMT, xa_below(xr_add(xr_x_get(0, xr_o_ta(XO_VSH, t, s)), 2)));
+            }
+        }
+    } else {
+        // XA_F_FEETOK's burn
+        let s = xa_issuer(t);
+        let j = xa_ftx(b, XK_BURN, s, t, cs);
+        if j < XR_MN {
+            xr_fset(b, j, XF_FTK, t);
+            let bs = xr_bal_get(0, t, s);
+            let co = xa_fcoll(b, j);
+            let amt = 0;
+            if bs > co {
+                amt = xr_sub(xr_sub(bs, co), xa_below(xr_min(xr_sub(bs, co), 3)));
+            }
+            xr_fset(b, j, XF_AMT, amt);
+        }
     }
     return 0;
 }
