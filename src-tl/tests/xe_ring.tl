@@ -18,6 +18,10 @@
 //       xq_put from a staging buffer (non-temporal stores, an sfence before
 //       the head store); RUN 1 writes and reads whole pieces through
 //       xq_wseg / xq_wbase and xq_rseg / xq_rbase (no call per entry).
+//       Each end mlocks the ring. A run whose only mismatches are page
+//       faults in the child (checks 47 and 49) while /proc/vmstat shows the
+//       kernel migrating or reclaiming pages prints "pair retry" with the
+//       counters and runs once more; only the second run's faults count.
 //   xe_ring bar P G KIND POLLS [CANARY [STEP]]   P processes pass G generations of
 //       a barrier (KIND 0 flat, 1 central): each writes its generation into
 //       its slot of a shared array before it arrives, and after passing g
@@ -702,19 +706,202 @@ fn xu_touchq(q: u64) -> u64 {
     return 0;
 }
 
-fn xu_pair(n: u64, cap: u64, esz: u64, bmax: u64, polls: u64, opt: u64) -> u64 {
+// ---- the kernel's own page moves (/proc/vmstat) ----
+//
+// Check 47 (no page fault in the consumer's hot loop) also counts a fault
+// the kernel causes: a page it migrates (compaction) or reclaims under the
+// consumer, on a busy machine. The parent reads these system-wide counters
+// before the fork and after the child exits (the consumer's own page
+// counts stay untouched): a run that faulted while any of them moved is
+// run once more, and only that run's faults count.
+
+var xu_vmp: [u8; 16] = "/proc/vmstat";
+var xu_vmk: [u8; 80] = "pgmigrate_success pgsteal_kswapd pgsteal_direct compact_migrate_scanned ";
+const XU_VMN = 4;
+const XU_VMB = 32768;
+var xu_vmb: [u8; 32768];
+var xu_vm: [u64; 8];               // counter k before the run @k, after @4 + k
+
+@trusted("raw open, read and close (2) of /proc/vmstat into its own 32 KiB xu_vmb, at most XU_VMB - 1 bytes; the bytes read, 0 when it cannot be read") fn xu_vmread() -> u64 {
+    let n = 0;
+    let fd = syscall6(2, bufaddr(xu_vmp), 0, 0, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        return 0;
+    }
+    let more = 1;
+    while more == 1 && n < XU_VMB - 1 fuel XU_VMB {
+        let r = syscall6(0, fd, bufaddr(xu_vmb) + n, XU_VMB - 1 - n, 0, 0, 0);
+        if r == 0 || slt(r, 0) == 1 || r > XU_VMB - 1 - n {
+            more = 0;
+        } else {
+            n = n + r;
+        }
+    }
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    return n;
+}
+
+// Counter k's name in xu_vmk: its first byte (the length is xu_vmkl).
+fn xu_vmks(k: u64) -> u64 {
+    let i = 0;
+    let w = 0;
+    while i < 80 && w < k fuel 80 {
+        if xu_vmk[i] == ' ' {
+            w = w + 1;
+        }
+        i = i + 1;
+    }
+    return i;
+}
+
+fn xu_vmkl(ks: u64) -> u64 {
+    let j = ks;
+    while j < 80 && xu_vmk[j] != ' ' && xu_vmk[j] != 0 fuel 80 {
+        j = j + 1;
+    }
+    return wsub(j, ks);
+}
+
+// Counter k's value in the n bytes read ("name value" lines), 0 when absent.
+fn xu_vmval(n: u64, k: u64) -> u64 {
+    let ks = xu_vmks(k);
+    if ks >= 80 {
+        return 0;
+    }
+    let kl = xu_vmkl(ks);
+    if kl >= 80 {
+        return 0;
+    }
+    let p = 0;
+    while p < n && p < XU_VMB fuel XU_VMB {
+        if kl != 0 && (p == 0 || xu_vmb[p - 1] == 10) {
+            let e = p + kl;
+            let j = 0;
+            let ok = 1;
+            while j < kl && j < 80 fuel 80 {
+                let a = p + j;
+                let b = ks + j;
+                if a < n && a < XU_VMB && b < 80 {
+                    if xu_vmb[a] != xu_vmk[b] {
+                        ok = 0;
+                    }
+                } else {
+                    ok = 0;
+                }
+                j = j + 1;
+            }
+            if ok == 1 && e < n && e < XU_VMB && xu_vmb[e] == ' ' {
+                let v = 0;
+                let c = 0;
+                let go = 1;
+                while c < 20 && go == 1 fuel 20 {
+                    let d = e + 1 + c;
+                    if d < n && d < XU_VMB {
+                        let ch = xu_vmb[d];
+                        if ch >= '0' && ch <= '9' && v < 100000000000000000 {
+                            v = v * 10 + (ch - '0');
+                        } else {
+                            go = 0;
+                        }
+                    } else {
+                        go = 0;
+                    }
+                    c = c + 1;
+                }
+                return v;
+            }
+        }
+        p = p + 1;
+    }
+    return 0;
+}
+
+// Snapshot every counter into xu_vm: before the run (after 0) or after it
+// (after 1).
+fn xu_vmsnap(after: u64) -> u64 {
+    let n = xu_vmread();
+    let at = 0;
+    if after != 0 {
+        at = XU_VMN;
+    }
+    let k = 0;
+    while k < XU_VMN fuel XU_VMN {
+        xu_vm[at + k] = xu_vmval(n, k);
+        k = k + 1;
+    }
+    return 0;
+}
+
+// 1 when any counter moved between the snapshots.
+fn xu_vmmoved() -> u64 {
+    let k = 0;
+    while k < XU_VMN fuel XU_VMN {
+        if xu_vm[4 + k] != xu_vm[k] {
+            return 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// The line a retried run prints: its faults and each counter's move.
+fn xu_vmsay(pf: u64) -> u64 {
+    put('x'); put('e'); put('_'); put('r'); put('i'); put('n'); put('g'); put(' ');
+    put('p'); put('a'); put('i'); put('r'); put(' '); put('r'); put('e'); put('t'); put('r'); put('y');
+    put(' '); put('p'); put('f'); put('='); put_num(pf);
+    let k = 0;
+    while k < XU_VMN fuel XU_VMN {
+        let ks = xu_vmks(k);
+        let kl = xu_vmkl(ks);
+        put(' ');
+        let j = 0;
+        while ks < 80 && j < kl && j < 80 fuel 80 {
+            let b = ks + j;
+            if b < 80 {
+                put(xu_vmk[b]);
+            }
+            j = j + 1;
+        }
+        put('='); put('+'); put_num(wsub(xu_vm[4 + k], xu_vm[k]));
+        k = k + 1;
+    }
+    put(10);
+    return 0;
+}
+
+// Lock ring q's pages in this process (mlock is not inherited across a
+// fork, so each end locks its own mapping): no reclaim takes them; the
+// kernel may still migrate them. Best effort (RLIMIT_MEMLOCK).
+fn xu_lock(q: u64) -> u64 {
+    if q >= XQ_MAX {
+        return 0;
+    }
+    let n = xq_bytes[q];
+    if n != 0 && n < XO_MAXB {
+        xo_mlock(xq_regn(q, n), n);
+    }
+    return 0;
+}
+
+fn xu_pair1(n: u64, cap: u64, esz: u64, bmax: u64, polls: u64, opt: u64, try: u64) -> u64 {
     if esz < 16 || esz > 4096 || bmax < 1 || bmax > 4096 || n > 4294967296 {
         return xu_fail(40, esz, bmax);
     }
-    xq_set_role(1);
+    if xq_role() == 0 {
+        xq_set_role(1);
+    }
     let q = xq_new(cap, esz, 1, 2, opt);
     if q == XQ_NONE {
         return xu_fail(41, cap, esz);
     }
+    xu_lock(q);
     let res = xo_map(4096, XO_POP);
+    let bad0 = xu_bad;
+    xu_vmsnap(0);
     let pid = xo_fork();
     if pid == 0 {
         xq_set_role(2);
+        xu_lock(q);
         xu_consume(q, n, bmax, esz, polls, 77, res);
         xo_exit(0);
     }
@@ -725,6 +912,7 @@ fn xu_pair(n: u64, cap: u64, esz: u64, bmax: u64, polls: u64, opt: u64) -> u64 {
     let sum = xu_produce(q, n, bmax, esz, polls, 99, opt);
     let st = xu_wait(pid);
     let t1 = xo_now();
+    xu_vmsnap(1);
     if st != 0 || load64(res + 24) != 1 {
         xu_fail(43, st, 0);
     }
@@ -737,13 +925,19 @@ fn xu_pair(n: u64, cap: u64, esz: u64, bmax: u64, polls: u64, opt: u64) -> u64 {
     if load64(res + 16) != sum {
         xu_fail(46, load64(res + 16), sum);
     }
-    // a child that skipped the attach faults once per page of the ring (5
-    // or more here); a loaded machine's reclaim or migration can add a stray
-    // fault or two, which is not the ring's
-    if load64(res + 32) >= 4 {
+    // no fault at all: a child that skipped the attach faults once per page
+    // of the ring, one whose stack was not written once on its first deep
+    // call; a fault while the kernel moved pages (migration, reclaim) runs
+    // the pair once more (xu_pair), and only that run's faults count
+    let pf = wadd(load64(res + 32), load64(res + 40));
+    if pf != 0 && try == 0 && xu_bad == bad0 && xu_vmmoved() == 1 {
+        xu_vmsay(pf);
+        return 1;
+    }
+    if load64(res + 32) != 0 {
         xu_fail(47, load64(res + 32), 0);
     }
-    if load64(res + 40) >= 2 {
+    if load64(res + 40) != 0 {
         xu_fail(49, load64(res + 40), 0);
     }
     put('x'); put('e'); put('_'); put('r'); put('i'); put('n'); put('g'); put(' ');
@@ -765,6 +959,16 @@ fn xu_pair(n: u64, cap: u64, esz: u64, bmax: u64, polls: u64, opt: u64) -> u64 {
     xu_kv('p', 'f', load64(res + 32));
     xu_kv('a', 'f', load64(res + 40));
     xu_kv('m', 's', wsub(t1, t0) / 1000000);
+    return 0;
+}
+
+// The pair, retried once when its only mismatches were faults (checks 47
+// and 49) while the kernel moved pages (xu_vmmoved): a fault the ring
+// itself causes comes back in every run.
+fn xu_pair(n: u64, cap: u64, esz: u64, bmax: u64, polls: u64, opt: u64) -> u64 {
+    if xu_pair1(n, cap, esz, bmax, polls, opt, 0) == 1 {
+        xu_pair1(n, cap, esz, bmax, polls, opt, 1);
+    }
     return 0;
 }
 
