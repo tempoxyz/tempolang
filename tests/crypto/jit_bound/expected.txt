@@ -1,0 +1,21 @@
+page jit_keccak c 13 k 5797 declared 13 5797 insns 5810
+page jit_keccak_avx512 c 60 k 2689 declared 13 5797 insns 2822
+page jit_keccak_avx512_x8 c 245 k 2725 declared 245 2725 insns 2970
+synthetic ret e 0 c 1 k 0
+synthetic loop e 0 c 2 k 2
+synthetic while e 0 c 0 k 4
+synthetic call e 0 c 4 k 0
+synthetic icall e 2 c 0 k 0
+synthetic unknown e 1 c 0 k 0
+synthetic twoloops e 4 c 0 k 0
+synthetic into e 5 c 0 k 0
+synthetic subjcc e 6 c 0 k 0
+synthetic offend e 7 c 0 k 0
+synthetic midinsn e 3 c 0 k 0
+synthetic offpage e 3 c 0 k 0
+synthetic pushret e 10 c 0 k 0
+synthetic popret e 10 c 0 k 0
+synthetic rspstore e 10 c 0 k 0
+synthetic rspwrite e 10 c 0 k 0
+synthetic pushpop e 0 c 3 k 0
+synthetic pushloop e 10 c 0 k 0

@@ -12,6 +12,8 @@ TLC=$1; O=$2
 S=src-tl
 STATE_FILES=${STATE_FILES:-full}
 export STATE_FILES
+# JITCK_LAST: the page check (crypto/jit_bound.tl) links last
+JITCK_LAST=1
 . "$S/node/sources.sh" > /dev/null
 HEAD="$S/rt.tl $S/sys.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
@@ -28,4 +30,4 @@ PST=${PIPE_ST-}
 # XE_PIPE=1 (with STATE_FILES=xe): proposals through xe's pipeline
 # (src-tl/xe/xe_pipe.tl)
 [ -n "$XE_FILES" ] && [ "${XE_PIPE:-0}" = 1 ] && NBP="$S/drivers/node_build_xe.tl"
-"$TLC" build0 $HEAD $CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/node/mempool.tl $S/node/voter.tl $S/node/propose.tl $S/node/admok.tl $S/node/pr_lane.tl $S/node/pr_hx.tl $S/node/pr_held.tl $S/node/vpx.tl $S/node/vt_cert_none.tl $S/node/val_rpc_none.tl $XE_FILES $S/drivers/node_build.tl $NBP -o "$O"
+"$TLC" build0 $HEAD $CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/node/mempool.tl $S/node/voter.tl $S/node/propose.tl $S/node/admok.tl $S/node/pr_lane.tl $S/node/pr_hx.tl $S/node/pr_held.tl $S/node/vpx.tl $S/node/vt_cert_none.tl $S/node/val_rpc_none.tl $XE_FILES $S/drivers/node_build.tl $NBP $JITCK -o "$O"

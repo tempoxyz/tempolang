@@ -41,7 +41,7 @@ echo 'var if_nohist: u64;' >> "$OUT/sf_exec.tl"
 # and its if_root_here, which node/state_full.tl sets (TL_FULL_R3)
 echo 'var if_root_here: u64;' >> "$OUT/sf_exec.tl"
 # store/state_r3.tl's r3 (in $ST) needs the JIT keccak
-K="$K $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/crypto/keccak_jit.tl"
+K="$K $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/crypto/keccak_jit.tl $JITCK"
 # (with FULL_R3=1, sources.sh puts store/mpt.tl in $ST; it is linked below)
 SF=$(echo " $ST " | sed "s| $S/node/state_full.tl | |; s| $T/mpt.tl | |; s| [^ ]*/sf_exec.tl | $OUT/sf_exec.tl |")
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $SF \

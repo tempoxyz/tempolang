@@ -1,7 +1,7 @@
 // Hash throughput in CPU time (CLOCK_PROCESS_CPUTIME_ID), no Python: run by
 // tests/crypto/bench.sh. Build: tlc build0 rt.tl sys.tl crypto/keccak.tl
 // crypto/keccak_f.tl crypto/sha256.tl crypto/jit_map.tl crypto/x86_jit.tl
-// crypto/keccak_jit.tl crypto/sha256_shani.tl crypto/sha512.tl
+// crypto/keccak_jit.tl x86dec.tl crypto/jit_bound.tl crypto/sha256_shani.tl crypto/sha512.tl
 // crypto/ripemd160.tl crypto/blake2f.tl crypto/blake3.tl
 // crypto/drivers/hash_bench.tl
 //

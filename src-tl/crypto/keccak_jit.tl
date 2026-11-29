@@ -1,6 +1,8 @@
 // Opt-in generated Keccak-f[1600] for crypto/keccak.tl (build: ...
 // crypto/keccak.tl crypto/keccak_f.tl crypto/x86_jit.tl crypto/keccak_jit.tl
-// YOURS.tl), as crypto/sha256_shani.tl is for sha256.
+// YOURS.tl x86dec.tl crypto/jit_bound.tl), as crypto/sha256_shani.tl is for
+// sha256. Each page it builds is checked at setup against keccak.tl's @jit
+// consts (crypto/jit_bound.tl, linked last).
 //   keccak_use_jit()      keccak_permute (so every sponge, and store/mpt.tl's
 //                         node hashing) and keccak256 run x86_jit.tl's
 //                         generated code: the AVX-512 lanes-in-registers
@@ -82,9 +84,11 @@ fn kj_init() -> u64 {
     return keccak_init();
 }
 
+// The builders through crypto/jit_bound.tl, which checks each page against
+// keccak.tl's @jit consts (exit 22 when a page is over them).
 @total
 fn kj_build() -> u64 {
-    return xj_keccak_build();
+    return jb_build_plain();
 }
 
 @total
@@ -94,12 +98,12 @@ fn kj_have() -> u64 {
 
 @total
 fn kj_build_avx() -> u64 {
-    return xjk_build();
+    return jb_build_avx();
 }
 
 @total
 fn kj_build8() -> u64 {
-    return xjk8_build();
+    return jb_build8();
 }
 
 fn keccak_use_jit() -> u64 {

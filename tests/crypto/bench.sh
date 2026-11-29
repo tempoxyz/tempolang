@@ -16,7 +16,7 @@ ms=${2:-300}
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 cd "$root/src-tl"
-"$tlc" build0 rt.tl sys.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/jit_map.tl crypto/x86_jit.tl crypto/keccak_jit.tl crypto/sha256_shani.tl crypto/sha512.tl crypto/ripemd160.tl crypto/blake2f.tl crypto/blake3.tl crypto/drivers/hash_bench.tl -o "$out/hb" >/dev/null
+"$tlc" build0 rt.tl sys.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/jit_map.tl crypto/x86_jit.tl crypto/keccak_jit.tl crypto/sha256_shani.tl crypto/sha512.tl crypto/ripemd160.tl crypto/blake2f.tl crypto/blake3.tl crypto/drivers/hash_bench.tl x86dec.tl crypto/jit_bound.tl -o "$out/hb" >/dev/null
 for a in keccak256 keccak256jit sha256 sha256jit sha256ni sha512 ripemd160 blake3 blake2f blake2fjit; do
   "$out/hb" "$a" "$ms"
 done

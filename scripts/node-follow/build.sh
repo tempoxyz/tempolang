@@ -13,6 +13,8 @@ export FIN=1
 # node/rpc_trace_state.tl (below, with the RPC) is this build's front for the
 # node/iface.tl state calls, in place of node/state_api.tl
 STATE_API=""
+# JITCK_LAST: the page check (crypto/jit_bound.tl) links last
+JITCK_LAST=1
 . "$S/node/sources.sh" > /dev/null
 # snapshots (P / U lines) need the full state
 # and so do asynchronous state roots (D line)
@@ -26,5 +28,5 @@ RPC="$RPC_FILES $S/node/rpc_sink_none.tl"
 RPC="$RPC $S/node/rpc_trace_state.tl $S/node/rpc_trace.tl $S/node/rpc_trace_struct.tl $S/node/rpc_trace_parity.tl $S/node/rpc_trace_call.tl"
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl \
   $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $FINS $S/node/import.tl $S/exec/par_ahead.tl $S/node/fpx.tl \
-  $S/node/follow.tl $SNAP $RPC ${DRIVER:-$S/drivers/node_follow.tl} -o "$OUTB" > /dev/null
+  $S/node/follow.tl $SNAP $RPC ${DRIVER:-$S/drivers/node_follow.tl} $JITCK -o "$OUTB" > /dev/null
 echo "built $OUTB"

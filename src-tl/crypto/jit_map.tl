@@ -177,7 +177,7 @@ fn jm_putdec(v: u64) -> u64 {
 
 // Byte i of the caller's NUL-terminated name list; jm_fn reads only up to
 // its NUL.
-@trusted("raw load of byte i of the caller's NUL-terminated names, i at most its NUL") fn jm_nb(names: u64, i: u64) -> u64 {
+@trusted("raw load of byte i at names: the caller's NUL-terminated names (i at most its NUL), or a page an x86_jit.tl builder returned (crypto/jit_bound.tl, i below XJ_PAGE)") fn jm_nb(names: u64, i: u64) -> u64 {
     return load8(names + i);
 }
 

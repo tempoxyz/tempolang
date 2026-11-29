@@ -1,6 +1,7 @@
 // Start-up switch for the generated hash code (build: ... crypto/keccak.tl
 // crypto/keccak_f.tl crypto/sha256.tl crypto/x86_jit.tl crypto/keccak_jit.tl
-// crypto/sha256_shani.tl crypto/hash_jit.tl YOURS.tl). Programs that hash a
+// x86dec.tl crypto/jit_bound.tl crypto/sha256_shani.tl crypto/hash_jit.tl
+// YOURS.tl). Programs that hash a
 // lot (tl-exec's exec_init through pc_jit_init, the node drivers) call
 // hash_use_jit() once at start-up.
 //   hash_use_jit()       keccak256 / keccak_permute on x86_jit.tl's
