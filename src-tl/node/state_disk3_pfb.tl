@@ -871,7 +871,7 @@ fn d3pf_aline() -> u64 {
 
 // Transactions k0..n of the block whose first pool slot is t0 (the build
 // child: all at its begin; the streamed verify's child: each batch as its
-// parts place it, node/state_disk3_pftx.tl d3pf_grow).
+// parts place it, d3pf_rd_grow).
 @span(coinbase, 20) fn d3pf_rd_txs(t0: u64, k0: u64, n: u64, senders: u64, need: u64, coinbase: u64) -> u64 {
     d3pf_rinit();
     // its pages stay out of v2's page cache (the validator's pages, copied
@@ -901,6 +901,20 @@ fn d3pf_aline() -> u64 {
     d3pf_rd_list();
     v3k_reset();
     return 0;
+}
+
+// The streamed verify's child (node/vt_sx.tl, through its disk3 glue):
+// transactions k0..k1 of its block (first pool slot t0) just placed by
+// node/import.tl imp_sx_grow, their senders set, read ahead as the build
+// child reads its block at begin (its block opens with none). 0 in any
+// other process.
+@span(coinbase, 20) fn d3pf_rd_grow(t0: u64, k0: u64, k1: u64, senders: u64, coinbase: u64) -> u64 {
+    d3_init();
+    d3pf_init();
+    if d3pf_kpf == 0 || d3r_on != 1 || d3c_kid != 1 || senders == 0 || k1 > 65536 || k0 >= k1 {
+        return 0;
+    }
+    return d3pf_rd_txs(t0, k0, k1, senders, 0, coinbase);
 }
 
 // v3k's list read ahead in a forked child (as d3pf_admit_list, inside its
