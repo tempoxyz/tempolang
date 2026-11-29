@@ -1668,3 +1668,188 @@ in other files.
   main's file byte for byte (a #[facts] clause moves to its fn's line,
   state blocks keep their indentation, and handler_ft.tl has changed on
   main since), so main keeps the plain files.
+
+## Implemented: suggestions
+
+Status: on main. Annotations stay minimal: what tl0c already infers is
+offered back as the line to write, and each function's proven facts print
+as a certificate an auditor reads instead of the body. The pass is
+src-tl/tl0c/suggest.tl (checked by default, no @trusted, no @legacy;),
+run by tlc check0 behind a flag, so tlc check0's default output, every
+golden and every ELF are unchanged (the bootstrap reaches a fixed point and
+the new seed builds the validator and the follower to main's bytes).
+
+### Suggestions (tlc check0 --suggest)
+
+After check0's report, one warning per annotation a function lacks and
+could carry, never failing the build:
+
+    suggest L fn NAME: @total
+    suggest L fn NAME: @span(p, 16, return, 112)
+    suggest L fn NAME: @pre(a <= 18446744073709551614)
+    suggest L fn NAME: @insns(245)
+    suggest L fn NAME: @pure_in(Sx)
+    suggest L fn NAME: @stage(x: block, y: const)
+    suggest: total A span B pre C insns D pure_in E stage F
+
+| kind | from | when |
+|---|---|---|
+| @total | safety.tl's inference (sf_inf) | a @legacy file's function whose trap sites are all proven, off every cycle, calling only checked functions |
+| @span | region.tl's requirements (rg_req, rg_ret) | a parameter that needs N bytes mapped (its overflow need when larger: a span proves p + c inside it), a return with R; the function has no @span |
+| @pre | region.tl's overflow needs (rg_ovf) | p + c must not carry, on a parameter with no region requirement (a span discharges it); no @pre yet |
+| @insns | cost.tl's bound (ic_need) | finite, and no @insns or @cost |
+| @pure_in(G) | gens.tl's rules (152, 153) | quiet, cannot reach G's ender, names only G's data, read list, scratch and unassigned globals (quiet callees too), and reads G's data or calls a @pure_in(G) function; never where it would memoise (every parameter staged early) |
+| @stage | gens.tl's stage join over every call, with unstaged values dynamic (gens.tl lets them go anywhere; a suggestion must hold for every value) | each argument for p is staged, earlier than dynamic; no @stage and no @pure_in, name never a value, in a program with a gen or a @stage |
+
+For tl-ledger, tlc facts --suggest FILE prints, for each op that checked
+and has no facts clause, "suggest FILE:LINE op NAME: facts" and the clause
+tlc facts derives.
+
+scripts/suggest.sh SRC maps L to FILE:LINE (SRC a build list, one source,
+or a whole build input whose functions map to the file defining their name)
+and --apply inserts the suggestions (SUGGEST_KINDS, default every kind but
+insns, which pins a bound later changes must keep): it keeps them all when
+the build then checks and compiles to the same ELF, else one function at a
+time, keeping each whose attributes check and keep the bytes.
+--ledger --apply inserts the facts clauses after each op's parameter list,
+then tlc check must pass and tlc gen's code stay the same bytes.
+
+### Certificates and audit surface (tlc check0 --facts)
+
+One record per function per fact, "cert NAME line L FACT HOW ...", HOW
+saying how it holds, then the record of the assumptions every one of them
+rests on, so a consumer (an auditor, or codegen reading proven facts)
+reads the records it knows and skips the rest:
+
+    cert second line 39 total default lines 3 traps 2 unproven 0
+    cert second line 39 span inferred(p, 16)
+    cert second line 39 insns inferred 12
+    cert second line 39 alloc inferred none
+    cert second line 39 rests_on 0 lines 0
+    cert main line 58 rests_on 1 lines 3 peek
+
+| fact | HOW and value |
+|---|---|
+| total | declared (@total written), default (checked because its file is), inferred (a @legacy file's, proven), trusted or unchecked; lines N traps T unproven U |
+| span | declared, or inferred(p, N, .., return, R) as suggested |
+| pre | declared, or inferred(p <= K && ..) |
+| insns | inferred N or inf (cost.tl's bound), with budget B and cost_assumed C when written |
+| alloc | inferred none, direct or reach (an allocating function reachable: safety.tl) |
+| pure_in | declared, or inferred(G) |
+| stage | declared, or inferred(p: S, ..) |
+| rec | inferred: on a call cycle |
+| rests_on | K @trusted functions reachable (itself included), their lines T, the first four names and +M |
+
+A fact with nothing declared or inferred has no record. @ensures and
+@modifies stay ensures.tl's (lane 4) and print nowhere here; determinism
+and session conformance join as records once det.tl lands and sessions
+keep per-function facts. The facts here are per function; the per-site
+facts proven-facts codegen folds guards with (intervals and relations at a
+site) are the safety walk's, not these records.
+
+Per file, "audit file K first NAME fns F trusted_fns TF trusted_lines TL
+unproven U surface S": the @trusted functions the file's functions reach,
+their lines, the unproven trap sites of its functions that are not
+@trusted, and S = TL + U, what an auditor reads beyond the certificates;
+then "audit: files K fns F surface S".
+
+### What stays required
+
+Inference already makes these optional: @total in every file without
+@legacy; (checked by default; the certificate says default), a @span or
+@pre a closed function's callers all prove (region.tl's requirements), a
+var's @range when every store bounds it (infer.tl), and @stage on a const
+(gens.tl stages every const as const in its flows, so the written stage is
+never read; the three in node/handler_ft.tl document intent). Written,
+they become boundary contracts that hold for any caller, as a Rust
+signature's lifetimes do: an explicit @total or @pre makes infer.tl drop
+the callers' argument intervals (in_open), and a written @span holds on
+call cycles too. The certificates count both kinds: on the validator 2,383
+functions carry a written @total and 4,690 are checked by default.
+
+Required, because inference cannot see the callers or the meaning:
+
+- signatures at module boundaries: @span, @pre and @total on a function
+  called from @trusted or @legacy code, through call2 (its name used as a
+  value), on a call cycle or from another build (region.tl's open
+  functions: a requirement no caller proves counts as unproven)
+- assumptions: @trusted("reason"), @cost, @jit, @event, @modifies_assumed
+- code-changing opt-ins: @pure_in with all-early @stage (memoised), @cache,
+  gen items
+- termination and capacity: @rec(depth), fuel, @capacity
+- authority: @effect, @grant, @roots
+- promises kept as ratchets: @insns budgets
+
+### On the node
+
+Measured on main's validator (scripts/node-devnet/build-validator.sh,
+7,973 functions) and follower (STATE_FILES=full scripts/node-follow/build.sh,
+6,222 functions), tlc check0 --suggest on each build's input (7 s):
+
+| kind | validator | follower |
+|---|---|---|
+| @total | 5 | 4 |
+| @span | 303 | 275 |
+| @pre | 48 | 36 |
+| @insns | 5,205 | 3,958 |
+| @pure_in(Sx) | 4 | 4 |
+| @stage | 1,437 (2,103 parameters) | 1,215 (1,814) |
+
+Every @stage suggestion is const: those parameters get a compile-time
+constant at every call (hd_ftc_get's slot, hd_ft_take's counter), the
+specialisation candidates; no parameter is fed only fork-, chain- or
+block-stage values beyond what node/handler_ft.tl already declares. The
+@pure_in ones are exec/state.tl's sx_aeq, acct_known, sx_shd and sx_snx,
+which read only Sx's tables.
+
+Written into a copy of the validator's input, each kind checks: @span
+303 of 303 functions, @stage 1,437 of 1,437, @pure_in 4 of 4, @insns 5,205
+of 5,205, @pre 46 of 48 (bnj_chain's and pck_x_check's callers meet the
+need by passing it on to their own callers, which a written @pre stops)
+and @total 4 of 5 (one proof uses its callers' intervals, which a written
+@total gives up). @span,
+@stage and @pure_in on those 1,714 functions together: check0 clean and the
+ELF the same 7,223,429 bytes. --apply finds the rest by checking, one
+function at a time. On tlc's own build (tlc.files) it offers 24 @span and
+22 @pre (no @total: every compiler file is checked by default).
+
+The hot paths:
+
+| where | @insns | @stage | @span | other |
+|---|---|---|---|---|
+| node/import.tl | 254 | 46 | 2 (imp_sb_run, imp_sb_commit: env 200) | |
+| node/handler_ft.tl | 57 | 8 | | |
+| exec/ | 473 | 74 | 13 (w_udivmod a, b 32; tp_wb_run al 524288, el 4194304; ..) | 4 @pure_in (state.tl), 1 @pre (pck_x_check) |
+
+The certificates: on the validator 5,934 functions reach no allocation,
+2,004 reach one and 35 allocate; 715 are @trusted (5,650 lines), 180 are
+in @legacy; files and 5 of those are inferred total. The audit surface of
+a file is what it rests on: node/import.tl 3,959 trusted lines (394
+@trusted functions reachable), exec/tx.tl 2,472, exec/evm.tl 2,411,
+exec/tempo.tl 1,561, node/handler_ft.tl 673, exec/state.tl 322 and
+exec/word.tl 89, none with an unproven site; the median file's is 242
+(follower 315).
+
+### Tests
+
+tests/suggest/run.sh (scripts/test.sh, core): ok_kinds.tl (every kind
+but @total, and a @trusted callee under rests_on) and ok_legacy.tl (@total
+in a @legacy; file) against their .suggest and .facts goldens, with
+check0's report unchanged in front; scripts/suggest.sh --apply with every
+kind on a copy of each, after which check0 is clean, the ELF is the same
+bytes and nothing is left to suggest; ledger.tl's two facts clauses
+(--ledger --apply), after which tlc check passes, tlc gen's code is the
+same bytes and no op is left.
+
+### Not done, and why
+
+- modes.tl (locality and escape summaries: @zero_alloc, @zero_alloc(strict),
+  @mode(p: unique)) and det.tl (determinism) are not on main yet: their
+  suggestions and certificate fields follow once they land. Until then the
+  certificate's alloc none|direct|reach is safety.tl's allocation
+  reachability.
+- @insns is offered for every bounded function but --apply leaves it out
+  unless asked: a written budget is a ratchet every later change must keep.
+- @pre whose callers meet the need only by passing it on is offered and
+  then dropped by --apply (two on the validator): region.tl keeps no
+  per-call record of how a need was met.

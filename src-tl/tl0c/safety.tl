@@ -8227,6 +8227,16 @@ fn sf_report() -> u64 {
 // tlc check0: tl0c_main's passes, then the report instead of the ELF;
 // exit 1 when any check fails.
 fn tl0c_check0() -> u64 {
+    sf_check0_run();
+    if sf_nv != 0 {
+        rt_fatal(1);
+    }
+    return 0;
+}
+
+// tlc check0's walks and report (tl0c/suggest.tl's flags add their lines
+// after it).
+fn sf_check0_run() -> u64 {
     sf_rep = 1;
     read_all();
     asm_reset();
@@ -8249,9 +8259,6 @@ fn tl0c_check0() -> u64 {
     un_report();
     ses_report();
     ic_report();
-    if sf_nv != 0 {
-        rt_fatal(1);
-    }
     return 0;
 }
 

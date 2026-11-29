@@ -31,6 +31,7 @@ tl0c/after.tl
 tl0c/ensures.tl
 tl0c/checked.tl
 tl0c/infer.tl
+tl0c/suggest.tl
 tl0c/pure.tl
 tl0c/own.tl
 tl0c/compile.tl

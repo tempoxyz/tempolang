@@ -1,0 +1,19 @@
+suggest ledger.tl:13 op deposit: facts
+op deposit facts {
+    footprint depth 0: total, bal[a];
+    algebra total delta cap 1000000 - amount;
+    algebra bal[a] delta;
+    cost sload 3, sstore 2, keccak 1;
+    width total u64;
+    width bal u64;
+}
+suggest ledger.tl:20 op withdraw: facts
+op withdraw facts {
+    footprint depth 0: bal[a], total;
+    algebra bal[a] delta window amount;
+    algebra total delta;
+    cost sload 3, sstore 2, keccak 1;
+    width total u64;
+    width bal u64;
+}
+suggest: ops 2
