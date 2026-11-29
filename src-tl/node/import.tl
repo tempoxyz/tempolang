@@ -6281,7 +6281,7 @@ fn imp_st_root(out32: u64) -> u64 {
         it = it + 1;
         let t = wadd(pool_v(txs), k);
         let s = 0;
-        let mt = 0;              // a non-system tx's imp_px_meta facts
+        let mt = xe_owns(k) * 20;  // a non-system tx's imp_px_meta facts (xe's run: a payment, src-tl/xe)
         if skipping == 1 && imp_b_cut == n && ran > 0 && ((imp_b_maxtx > 0 && ran >= imp_b_maxtx) || (imp_b_deadline > 0 && imp_now_ms() >= imp_b_deadline)) {
             imp_b_cut = k;
         }
@@ -6320,9 +6320,7 @@ fn imp_st_root(out32: u64) -> u64 {
                 return ve;
             }
         } else {
-            if xe_owns(k) == 1 {
-                mt = 20;                 // src-tl/xe: of xe's run, a TIP-20 payment, not a sub-block's
-            } else if imp_px_on != 2 || pool_k(t) != K_TXL {
+            if mt == 0 && (imp_px_on != 2 || pool_k(t) != K_TXL) {
                 mt = imp_px_meta(t, 1);  // else (codec.tl dec_lazy) imp_px_exec's
             }
             if (mt & 8) != 0 {
