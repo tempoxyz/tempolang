@@ -129,6 +129,13 @@ fn xn_lreads() -> u64 {
 // xn_hpf ahead of a write of handle h's record: every line of it a write
 // touches (its key, value, dirty mark and journal epoch: store/state.tl's
 // ST_S_* up to ST_S_JEP), not the first two only. Hints only.
+// 1 when a record handle the caller guessed may be offered to a read
+// (xn_rdh): the state checks it is that slot's record (store/state.tl
+// st_hint_slot) and looks the slot up when it is not.
+@total fn xn_guess_on() -> u64 {
+    return 1;
+}
+
 @total fn xn_hpfw(h: u64) -> u64 {
     if h != 0 {
         prefetch(h);

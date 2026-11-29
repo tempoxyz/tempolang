@@ -182,6 +182,23 @@ var x3_cand: [u64; 32768];         // the candidates' positions, then the hot se
 var x3_rkp: [u64; 32768];          // x3_ring_need: 1 + the ring position whose slot key x3_tsp(j) + X3_TRK holds (0: none); x3_keys skips hashing it again
 var x3_okp: [u64; 32768];          // x3_ring_need: 1 + the ring position whose hash's seen key x3_tsp(j) + X3_TOK holds (0: none); x3_keys skips hashing it again
 var x3_hdm_p: u64;
+// x3_ring_need's record guesses for slots with no handle yet (the first
+// pass over the ring after a start: no read or write has left one): the
+// node state's records stay where they were made, and a ring loaded or
+// written in order makes slot p + 1's record a fixed stride after slot p's
+// and its hash's seen record a fixed offset from the slot's. Once two
+// strides (offsets) in a row agree, the next slot's record (seen record)
+// is offered as the read's handle, which the state checks (st_hint_slot:
+// a guess that is not that slot's record only costs the line it read);
+// xn_guess_on() 0 (a backend whose handles are not records) never guesses.
+var x3_gr: u64;                    // the last slot record read (0: none)
+var x3_gj: u64;                    // its candidate index in this x3_ring_need
+var x3_gs: u64;                    // the last stride between consecutive slots' records
+var x3_gok: u64;                   // 1: the last two strides agreed (guess)
+var x3_go: u64;                    // the last offset from a slot's record to its hash's seen record
+var x3_gook: u64;                  // 1: the last two offsets agreed (guess)
+var x3_gn: u64;                    // guesses offered (run total)
+var x3_gh: u64;                    // guesses right
 var x3_rtmp: [u8; 131072];         // the selection's refs while x3_order reorders them (XPP_REFB)
 var x3_lwhy: [u64; 128];           // this proposal's reasons
 var x3_twhy: [u64; 128];           // the run's
@@ -1454,6 +1471,22 @@ const X3_PFK = 48;
     return xn_spfb(nm, k32, stage);
 }
 
+// The guessed record of candidate j's ring slot (x3_gr's), 0 for none.
+fn x3_gslot(j: u64) -> u64 {
+    if x3_gok == 0 || x3_gr == 0 || j <= x3_gj {
+        return 0;
+    }
+    return wadd(x3_gr, wmul(wsub(j, x3_gj), x3_gs));
+}
+
+// The guessed seen record of the hash ring slot record r holds, 0 for none.
+@total fn x3_gseen(r: u64) -> u64 {
+    if x3_gook == 0 || r == 0 {
+        return 0;
+    }
+    return wadd(r, x3_go);
+}
+
 // x3_ring_need's ring slots read (X3_TFL 1: their keys at X3_TRK).
 fn x3_spf_ring(j: u64, n: u64, nm: u64) -> u64 {
     let c = wadd(j, X3_PFK);
@@ -1464,13 +1497,21 @@ fn x3_spf_ring(j: u64, n: u64, nm: u64) -> u64 {
     if a < n && a < PR_MAXTX && load64(x3_tsp(a) + X3_TFL) == 1 {
         let pa = load64(x3_tsp(a) + X3_TPOS);
         if pa < XE_RN {
-            x3_spf_h(x3_hdl(pa), nm, x3_tsp(a) + X3_TRK, 0, 0);
+            let ga = 0;
+            if load64(x3_hdl(pa)) == 0 {
+                ga = x3_gslot(a);
+            }
+            if ga != 0 {
+                xn_hpf(ga);
+            } else {
+                x3_spf_h(x3_hdl(pa), nm, x3_tsp(a) + X3_TRK, 0, 0);
+            }
         }
     }
     let b = wadd(j, X3_PFD / 2);
     if b < n && b < PR_MAXTX && load64(x3_tsp(b) + X3_TFL) == 1 {
         let pb = load64(x3_tsp(b) + X3_TPOS);
-        if pb < XE_RN {
+        if pb < XE_RN && (load64(x3_hdl(pb)) != 0 || x3_gslot(b) == 0) {
             x3_spf_h(x3_hdl(pb), nm, x3_tsp(b) + X3_TRK, 1, 0);
         }
     }
@@ -1488,13 +1529,21 @@ fn x3_spf_tok(j: u64, n: u64, nm: u64, f: u64, w: u64) -> u64 {
     if a < n && a < PR_MAXTX && load64(x3_tsp(a) + X3_TFL) == f {
         let pa = load64(x3_tsp(a) + X3_TPOS);
         if pa < XE_RN {
-            x3_spf_h(x3_hdl(pa) + 8, nm, x3_tsp(a) + X3_TOK, 0, w);
+            let ga = 0;
+            if f == 3 && load64(x3_hdl(pa) + 8) == 0 {
+                ga = x3_gseen(load64(x3_hdl(pa)));
+            }
+            if ga != 0 {
+                xn_hpf(ga);
+            } else {
+                x3_spf_h(x3_hdl(pa) + 8, nm, x3_tsp(a) + X3_TOK, 0, w);
+            }
         }
     }
     let b = wadd(j, X3_PFD / 2);
     if b < n && b < PR_MAXTX && load64(x3_tsp(b) + X3_TFL) == f {
         let pb = load64(x3_tsp(b) + X3_TPOS);
-        if pb < XE_RN {
+        if pb < XE_RN && (f != 3 || load64(x3_hdl(pb) + 8) != 0 || x3_gseen(load64(x3_hdl(pb))) == 0) {
             x3_spf_h(x3_hdl(pb) + 8, nm, x3_tsp(b) + X3_TOK, 1, w);
         }
     }
@@ -1661,6 +1710,9 @@ fn x3_ring_need(nc: u64) -> u64 {
     let rd = 0;
     let n2 = 0;
     let m2 = 0;
+    let gon = xn_guess_on();
+    x3_gr = 0;
+    x3_gj = 0;
     let j1 = 0;
     while j1 < nc && j1 < PR_MAXTX fuel PR_MAXTX {
         x3_spf_ring(j1, nc, nm);
@@ -1674,10 +1726,38 @@ fn x3_ring_need(nc: u64) -> u64 {
         let rs1 = xe_ring(ps);
         if f1 == 1 {
             let hd1 = x3_hdl(ps);
-            if xn_ring_rd(ps, nm, x1 + X3_TRK, load64(hd1), x1 + X3_TOLD) == 0 {
+            let h1 = load64(hd1);
+            let g1 = 0;
+            if h1 == 0 && gon == 1 {
+                g1 = x3_gslot(j1);
+                h1 = g1;
+            }
+            if xn_ring_rd(ps, nm, x1 + X3_TRK, h1, x1 + X3_TOLD) == 0 {
                 return XE_U64;
             }
             store64(hd1, xn_lrec);
+            if g1 != 0 {
+                x3_gn = wadd(x3_gn, 1);
+                if xn_lrec == g1 {
+                    x3_gh = wadd(x3_gh, 1);
+                }
+            }
+            if gon == 1 {
+                // the stride from the last slot read, when it was the
+                // previous candidate's: guessing while two agree
+                if xn_lrec != 0 && x3_gr != 0 && j1 == wadd(x3_gj, 1) {
+                    let st1 = wsub(xn_lrec, x3_gr);
+                    x3_gok = 0;
+                    if st1 == x3_gs {
+                        x3_gok = 1;
+                    }
+                    x3_gs = st1;
+                } else {
+                    x3_gok = 0;
+                }
+                x3_gr = xn_lrec;
+                x3_gj = j1;
+            }
             rd = wadd(rd, 1);
             hd_copy(rs1, x1 + X3_TOLD, 32);   // (no cell names a slot not held)
             x3_hold(ps);
@@ -1764,7 +1844,32 @@ fn x3_ring_need(nc: u64) -> u64 {
             if load64(x2 + X3_TFL) == 3 && p2 < XE_RN {
                 let rs2 = xe_ring(p2);
                 if xe_seen_find(mm, rs2) == 0 {
-                    if x3_nm_u64h(x2 + X3_TOK, x3_hdl(p2) + 8) == 0 {
+                    let hs2 = x3_hdl(p2);
+                    let g2 = 0;
+                    if gon == 1 && load64(hs2 + 8) == 0 {
+                        g2 = x3_gseen(load64(hs2));
+                        store64(hs2 + 8, g2);   // (offered, then the record found)
+                    }
+                    let nz2 = x3_nm_u64h(x2 + X3_TOK, hs2 + 8);
+                    if gon == 1 {
+                        let r2 = load64(hs2);
+                        let s2 = load64(hs2 + 8);
+                        if g2 != 0 {
+                            x3_gn = wadd(x3_gn, 1);
+                            if s2 == g2 {
+                                x3_gh = wadd(x3_gh, 1);
+                            }
+                        }
+                        if r2 != 0 && s2 != 0 {
+                            let o2 = wsub(s2, r2);
+                            x3_gook = 0;
+                            if o2 == x3_go {
+                                x3_gook = 1;
+                            }
+                            x3_go = o2;
+                        }
+                    }
+                    if nz2 == 0 {
                         return XE_U64;
                     }
                     rd = wadd(rd, 1);
@@ -3145,7 +3250,7 @@ fn x3_done(exe: u64) -> u64 {
 
 // ---- counters ----------------------------------------------------------------------
 
-var x3_w: [u8; 384] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_rest_us x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n x3_asm_us x3_imp_us x3_aft_us x3_r3s_us x3_r3w_us x3_root_us ";
+var x3_w: [u8; 384] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_rest_us x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n x3_asm_us x3_imp_us x3_aft_us x3_r3s_us x3_r3w_us x3_root_us x3_gn x3_gh ";
 
 // Word k of x3_w, then "=" v.
 fn x3_kv(k: u64, v: u64) -> u64 {
@@ -3210,6 +3315,8 @@ fn x3_summary() -> u64 {
     x3_kv(24, x3_l_r3s);
     x3_kv(25, x3_l_r3w);
     x3_kv(26, pr_stg[PR_G_ROOT]);
+    x3_kv(27, x3_gn);
+    x3_kv(28, x3_gh);
     x3_wprint(0);
     x4_print(0);
     return 0;
@@ -3279,6 +3386,8 @@ fn x3_result() -> u64 {
     x3_kv(18, xpp_xns);
     x3_kv(19, xpp_xs_max);
     x3_kv(20, x3_n_rfn);
+    x3_kv(27, x3_gn);
+    x3_kv(28, x3_gh);
     x3_wprint(1);
     x4_print(1);
     return 0;
