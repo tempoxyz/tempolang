@@ -3,10 +3,16 @@
 # the node that runs is checked, proven and generated, hand-written or
 # trusted, and how many functions have more than one definition.
 #
-# The node that runs is the two binaries the devnets run:
-#   validator  scripts/node-devnet/build-validator.sh (tl-validator-full.sh)
+# The node that runs is the binaries the devnets and bundles run, in every
+# build mode:
+#   validator  scripts/node-devnet/build-validator.sh (tl-validator-full.sh),
+#              once per mode in VMODES below: the default (STATE_FILES=full),
+#              the pipelined propose (PIPE_PROPOSE=1), STATE_FILES=xe, and
+#              STATE_FILES=disk3 with its stub and its xe seam (D3_XE=1)
 #   follower   STATE_FILES=full scripts/node-follow/build.sh (mixnet/tl-follow.sh,
-#              node-follow/p2p.sh)
+#              node-follow/p2p.sh), and the witness follower (no
+#              STATE_FILES: node/witness.tl over node/state_store.tl, the
+#              live follower of scripts/node-devnet/follow.sh)
 # Their file lists come from running those scripts as written, with a tlc
 # that only records what it is given and a sed that records each file it
 # reads into a file: the validator's sources are the files its build
@@ -125,6 +131,19 @@ if [ "$mode" != --files ] && [ -z "${SC_NO_DISK:-}" ]; then
 fi
 run_build validator scripts/node-devnet/build-validator.sh
 run_build follower scripts/node-follow/build.sh STATE_FILES=full
+run_build follower_witness scripts/node-follow/build.sh
+# the validator's other modes, name:VAR=v,VAR=v (each counts as a build of
+# its own; their files join node.files, so a file only one mode links is
+# metered and ratcheted like the rest)
+VMODES="validator_pipe:PIPE_PROPOSE=1 validator_xe:STATE_FILES=xe validator_disk3:STATE_FILES=disk3 validator_disk3_xe:STATE_FILES=disk3,D3_XE=1 validator_disk3_pipe:STATE_FILES=disk3,D3_XE=1,PIPE_PROPOSE=1"
+# (all at once: each only reads the tree and writes its own log)
+BUILDS="validator follower follower_witness"; pids=""
+for m in $VMODES; do
+  # shellcheck disable=SC2046
+  run_build "${m%%:*}" scripts/node-devnet/build-validator.sh $(echo "${m#*:}" | tr ',' ' ') & pids="$pids $!"
+  BUILDS="$BUILDS ${m%%:*}"
+done
+for p in $pids; do wait "$p" || exit 1; done
 # staged copy -> the file it was made from, then the files each build links
 cat "$T"/log/*/sed.log | awk -F '\t' '$1 == "S" { print $3 "\t" $4 }' > "$T/stage"
 resolve() { # each path on stdin -> a repository path, or "@gen <path>" for a file a script wrote
@@ -134,17 +153,38 @@ resolve() { # each path on stdin -> a repository path, or "@gen <path>" for a fi
     for (i = 0; i < 20 && (f in m); i++) f = m[f]
     if (index(f, root) == 1) print substr(f, length(root) + 1); else print "@gen " f }' "$T/stage" -
 }
-# validator: the files its concatenation reads, in order
-awk -F '\t' '$1 == "S" && $3 ~ /\/all\.tl$/ && $4 !~ /\/all\.tl$/ { print $4 }' "$T/log/validator/sed.log" | resolve > "$T/validator.all"
-# follower: build0's arguments but -o and its output
-awk 'NR == 1 && $0 == "build0" { next } $0 == "-o" { skip = 1; next } skip { skip = 0; next } { print }' \
-  "$T/log/follower/tlc.args" | resolve > "$T/follower.all"
-for b in validator follower; do
+# validator (each mode): the files its concatenation reads, in order
+for b in $BUILDS; do
+  case $b in follower*) continue;; esac
+  awk -F '\t' '$1 == "S" && $3 ~ /\/all\.tl$/ && $4 !~ /\/all\.tl$/ { print $4 }' "$T/log/$b/sed.log" | resolve > "$T/$b.all"
+done
+# follower (each): build0's arguments but -o and its output
+for b in follower follower_witness; do
+  awk 'NR == 1 && $0 == "build0" { next } $0 == "-o" { skip = 1; next } skip { skip = 0; next } { print }' \
+    "$T/log/$b/tlc.args" | resolve > "$T/$b.all"
+done
+for b in $BUILDS; do
   [ -s "$T/$b.all" ] || { echo "scorecard: FAIL: no source files found for the $b build" >&2; exit 1; }
   grep -v '^@gen ' "$T/$b.all" | awk '!s[$0]++' > "$T/$b.files"
   grep '^@gen ' "$T/$b.all" | sed 's|.*/||' | awk '!s[$0]++' > "$T/$b.gen" || :
 done
-cat "$T/validator.files" "$T/follower.files" | awk '!s[$0]++' > "$T/node.files"
+for b in $BUILDS; do cat "$T/$b.files"; done | awk '!s[$0]++' > "$T/node.files"
+# Every source file the node's build scripts name must be in node.files:
+# a file only a mode VMODES lacks links (a new backend, a new switch) would
+# be invisible to every count below. The scripts name files as $S/, $T/,
+# $C/ or $X/ paths (src-tl, its store, crypto, exec) and xe/xe.files lists
+# them one per line. Files no node mode links (stubs of test or stub-exec
+# builds) are listed in $ratchet as "unlinked <path> <reason>".
+{ cat src-tl/node/sources.sh src-tl/node/rpc_files.sh scripts/node-devnet/build-validator.sh scripts/node-follow/build.sh |
+    grep -v '^[[:space:]]*#' | grep -oE '\$\{?(S|T|C|X)\}?/[A-Za-z0-9_/.-]+\.tl' |
+    "$real_sed" -e 's|^\$[{]\{0,1\}S[}]\{0,1\}/|src-tl/|' -e 's|^\$[{]\{0,1\}T[}]\{0,1\}/|src-tl/store/|' \
+      -e 's|^\$[{]\{0,1\}C[}]\{0,1\}/|src-tl/crypto/|' -e 's|^\$[{]\{0,1\}X[}]\{0,1\}/|src-tl/exec/|'
+  "$real_sed" -e 's|#.*||' -e '/^[[:space:]]*$/d' -e 's|^[[:space:]]*|src-tl/|' -e 's|[[:space:]]*$||' src-tl/xe/xe.files
+} | sort -u | while read -r f; do [ -f "$f" ] && echo "$f"; done > "$T/named"
+awk '$1 == "unlinked" { print $2 }' "$ratchet" | sort -u > "$T/unlinked"
+sort -u "$T/node.files" > "$T/node.sorted"
+comm -23 "$T/named" "$T/node.sorted" | comm -23 - "$T/unlinked" > "$T/uncounted"
+comm -12 "$T/unlinked" "$T/node.sorted" > "$T/unlinked.linked"
 if [ "$sc_disk" = 1 ]; then
   wait "$sc_dk3"
   for sf in disk3; do
@@ -154,7 +194,7 @@ if [ "$sc_disk" = 1 ]; then
   echo "scorecard: the STATE_FILES=disk3 state seam builds"
 fi
 if [ "$mode" = --files ]; then
-  for b in validator follower; do sed "s/^/$b /" "$T/$b.files"; sed "s/^/$b (written by the build) /" "$T/$b.gen"; done
+  for b in $BUILDS; do sed "s/^/$b /" "$T/$b.files"; sed "s/^/$b (written by the build) /" "$T/$b.gen"; done
   exit 0
 fi
 
@@ -305,14 +345,14 @@ echo "cost_assumed $(find src-tl -name '*.tl' ! -path 'src-tl/tests/*' -exec gre
 
 # ---- duplicate definitions ----
 # (a) a name defined in more than one source file of a build
-for b in validator follower; do
+for b in $BUILDS; do
   awk -F '\t' 'NR == FNR { in_b[$0] = 1; next } ($1 in in_b) { print $2 "\t" $1 }' "$T/$b.files" "$T/fns" | sort -u |
     awk -F '\t' '{ c[$1]++; w[$1] = w[$1] " " $2 } END { for (k in c) if (c[k] > 1) print k w[k] }'
 done | sort | awk '!s[$1]++' > "$T/dup_names"
 # (b) a name a build renames with sed in a file that defines it: two
 # definitions linked under two names (SED in node/sources.sh, TRS in
 # node-follow/build.sh)
-for b in validator follower; do
+for b in $BUILDS; do
   L=$T/log/$b
   awk -F '\t' '
   function expand(p, repl, k,   pre, alts, suf, parts, i, m, nm, nw) {
@@ -388,8 +428,8 @@ FILENAME ~ /node.crates$/ { tw[$2] = tw[$2] " " $1; next }
 } >> "$T/sum"
 
 # ---- report ----
-echo "scorecard: the node that runs = the validator (scripts/node-devnet/build-validator.sh) and the full-state follower (STATE_FILES=full scripts/node-follow/build.sh); docs/ARCHITECTURE.md, \"Node scorecard\""
-build_line validator; build_line follower
+echo "scorecard: the node that runs = the validator (scripts/node-devnet/build-validator.sh) in every mode and the full-state follower (STATE_FILES=full scripts/node-follow/build.sh); docs/ARCHITECTURE.md, \"Node scorecard\""
+for b in $BUILDS; do build_line "$b"; done
 echo "files $(wc -l < "$T/node.files")"
 cat "$T/sum"
 echo
@@ -400,11 +440,14 @@ awk -F '\t' '{ printf "  %s %s%s%s\n", $1, $2, ($3 == "-" ? "" : " -> " $3), ($4
 echo "dup_names (name: files of one build defining it):"; sed 's/^/  /' "$T/dup_names"
 echo "dup_renames (name, the file a build renames it in, linked as):"; awk -F '\t' '{ print "  " $1 " " $2 " -> " $3 }' "$T/dup_renames"
 echo "dup_bodies (functions with one normalized body):"; sed 's/^/  /' "$T/dup_bodies"
-for b in validator follower; do [ -s "$T/$b.gen" ] && echo "written by the $b build, not metered: $(tr '\n' ' ' < "$T/$b.gen")"; done
+for b in $BUILDS; do [ -s "$T/$b.gen" ] && echo "written by the $b build, not metered: $(tr '\n' ' ' < "$T/$b.gen")"; done
 [ "$mode" = --check ] || exit 0
 
 # ---- the ratchet ----
 ok=0
+# a file the node's build scripts name that no counted build links
+while read -r f; do echo "scorecard: FAIL: $f is named by the node's build scripts but linked by no counted build (add its mode to VMODES, or list it as unlinked in $ratchet with the reason)" >&2; ok=1; done < "$T/uncounted"
+while read -r f; do echo "scorecard: FAIL: $f is listed unlinked in $ratchet but a counted build links it: drop the line" >&2; ok=1; done < "$T/unlinked.linked"
 while read -r kind key want; do
   case "$kind" in max|min) ;; *) continue;; esac
   case "$key" in *_permille) echo "scorecard: FAIL: $ratchet gates $key, a share: gate absolute counts only" >&2; ok=1; continue;; esac

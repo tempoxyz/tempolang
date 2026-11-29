@@ -9009,11 +9009,21 @@ share would punish deleting code: collapsing duplicate checked copies onto
 one shared helper lowers the checked share while every count improves.
 `--files` prints only the file lists.
 
-The node that runs is the two binaries the devnets ship: the validator
-(`scripts/node-devnet/build-validator.sh`, what `tl-validator-full.sh`
-starts) and the full-state follower (`STATE_FILES=full
+The node that runs is every binary the devnets and bundles build, in
+every build mode: the validator (`scripts/node-devnet/build-validator.sh`,
+what `tl-validator-full.sh` starts) in each mode of `VMODES` in the
+script (the default full state, `PIPE_PROPOSE=1`, `STATE_FILES=xe`, and
+`STATE_FILES=disk3` with and without `D3_XE=1` and the pipelined
+propose), the full-state follower (`STATE_FILES=full
 scripts/node-follow/build.sh`, what `mixnet/tl-follow.sh` and
-`node-follow/p2p.sh` start). Their file lists come from running those
+`node-follow/p2p.sh` start) and the witness follower (the same script
+without `STATE_FILES`, what `scripts/node-devnet/follow.sh` starts). Each
+counted file counts once, whichever builds link it. `--check` also fails
+when a source file the node's build scripts name (`sources.sh`,
+`rpc_files.sh`, the two build scripts, `xe/xe.files`) is linked by no
+counted build, unless `docs/scorecard.txt` lists it as `unlinked <path>
+<reason>`: a new mode or backend is counted, or the check says so. The
+file lists come from running those
 scripts as written with a `tlc` that only records its input and a `sed`
 that records each file it reads into a file: the validator's sources are
 the files its build concatenates, the follower's the files it passes to

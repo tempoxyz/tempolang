@@ -10,18 +10,24 @@
 #
 # kind key value
 max hand_written_lines 9346
-max trusted_lines 6725
-max trusted_fns 745
-max forwarders 25
+max trusted_lines 7852
+max trusted_fns 892
+max forwarders 28
 max legacy_files 9
 max cost_assumed 20
-max duplicates 11
+max duplicates 39
 max dup_names 0
 max dup_renames 0
-max dup_bodies 11
+max dup_bodies 39
 max spec_only 8
 max spec_only_twins 6
 min proven_lines 24471
+
+# Files the node's build scripts name that no counted build links (the
+# scorecard fails on any other such file: scripts/scorecard.sh counts every
+# file a node build mode links). unlinked <path> <reason>
+unlinked src-tl/node/crypto_stub_p256.tl linked only when the crypto files lack p256_verify (a CRYPTO_DIR without it); the tree's crypto has it
+unlinked src-tl/node/state_disk3_pfstub.tl linked only by disk3 builds without node/handler.tl (state drivers, stub-exec builds); every node mode links the handler
 
 # ---- the storage scorecard (scripts/scorecard.sh --storage; docs/ARCHITECTURE.md,
 # "Storage scorecard") ----
