@@ -983,4 +983,3 @@ const NP_STR_CH = 134217728;            // (u32::MAX + 31) / 32 data slots
     return NP_OK;
 }
 
-@legacy;

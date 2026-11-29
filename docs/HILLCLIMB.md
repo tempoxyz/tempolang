@@ -620,7 +620,7 @@ main does not accept `@cost`, which comes with tl0c's static budgets (not
 landed), and the modules the node links are gen0's output. gen0 is now
 built with lin.tl, aara.tl and costw.tl (scripts/meter.sh,
 scripts/scorecard.sh, tests/gen0/run.sh, fp.sh and typed_read.sh,
-tests/oracle/run.sh, tests/bugrev/run.sh, tests/node/dex_price_kernel).
+tests/oracle/run.sh, tests/bugrev/run.sh).
 
 The weights, in instructions:u (measured with perf_event_open over 100,000
 to 200,000 calls, the loop's own count subtracted; costw.tl cites each):

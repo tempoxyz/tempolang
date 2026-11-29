@@ -183,14 +183,14 @@ var tlg_dex_price_kernel_w: u64;
     return tlg_dex_price_kernel_w;
 }
 
-fn tlg_dex_price_kernel_const(c: u64) -> u64 {
-    return 32 * c + 544 + tlg_dex_price_kernel_ws();
+@pre(c < 2) @span(return, 32) fn tlg_dex_price_kernel_const(c: u64) -> u64 {
+    let w = tlg_dex_price_kernel_ws();
+    return w + 544 + 32 * c;
 }
 
-fn tlg_dex_price_kernel_call(op: u64, a: u64) -> u64 {
+@span(a, 256) fn tlg_dex_price_kernel_call(op: u64, a: u64) -> u64 {
     if op == 0 {
         return tlg_dex_price_kernel_convert(a);
     }
     return LR_FAULT;
 }
-@legacy;

@@ -1,11 +1,14 @@
 // gen0 ledger model bound by node/pc_dex.tl dx_b2q and dx_q2b.
 // This specifies the price conversions, not DEX fill steps or an x86 program.
 // Core inputs: every u256 amount, every u64 price, normalized flags.
-// The thin TL0 wrapper computes checked price = 67232 + tick first,
-// preserving the original helpers' overflow trap for arbitrary u64 ticks.
+// The thin TL0 wrapper computes price = 67232 + tick first; it halts on a
+// tick past 2^32 (its callers pass an order's biased u16 tick).
 // No amount/price precondition, extern, witness, or fallback.
 // output is written even when fits is false, matching the live helpers.
 ledger dex_price_kernel;
+
+// The module is checked tl0; the node binds it by hand (pc_dex.tl).
+node checked;
 
 const HALF: u256 = 340282366920938463463374607431768211456;
 const U64_MAX: u256 = 18446744073709551615;

@@ -9,21 +9,21 @@
 # helper (which lowers the checked share) never fails the ratchet.
 #
 # kind key value
-max hand_written_lines 4655
+max hand_written_lines 3354
 max trusted_lines 7753
 max trusted_fns 850
 max forwarders 5
-max legacy_files 4
+max legacy_files 2
 max cost_assumed 13
 max cost_events 3
-max duplicates 37
+max duplicates 36
 max modifies_assumed 22
 max dup_names 0
 max dup_renames 0
-max dup_bodies 37
+max dup_bodies 36
 max spec_only 8
 max spec_only_twins 6
-min proven_lines 24726
+min proven_lines 24727
 
 # Files the node's build scripts name that no counted build links (the
 # scorecard fails on any other such file: scripts/scorecard.sh counts every

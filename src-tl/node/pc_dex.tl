@@ -1495,11 +1495,15 @@ fn dx_price_convert(out: u64, amount: u64, tick: u64, direction: u64, up: u64) -
     // Overflow traps before caller output is written, as both old helpers.
     // All real node callers pass biased u16 ticks; raw u64 tests still
     // retain the original checked-overflow behavior.
+    if tick > 0xffffffff {
+        // unreachable: every caller passes an order's biased u16 tick
+        exit(95);
+    }
     let price = 67232 + tick;
     let a = bufaddr(dx_price_args);
     // Snapshot every input byte BEFORE the first output byte is written:
     // out==amount and either direction of partial overlap are supported.
-    lr_copy(a, amount);
+    w_copy(a, amount);
     lr_set(a + 32, price, 0, 0, 0);
     lr_set(a + 64, direction != 0, 0, 0, 0);
     lr_set(a + 96, up != 0, 0, 0, 0);
@@ -1507,7 +1511,7 @@ fn dx_price_convert(out: u64, amount: u64, tick: u64, direction: u64, up: u64) -
     if tlg_dex_price_kernel_convert(a) != 0 { exit(95); }
     let b = bufaddr(dx_price_state);
     // Full 32-byte LE write, including fits=false. Not numeric P_rd / BE ABI.
-    lr_copy(out, b + 32 * tlg_dex_price_kernel_S_output);
+    w_copy(out, b + 32 * tlg_dex_price_kernel_S_output);
     return load64(b + 32 * tlg_dex_price_kernel_S_fits);
 }
 
@@ -1519,8 +1523,7 @@ fn dx_q2b(out: u64, q: u64, tb: u64, up: u64) -> u64 {
     return dx_price_convert(out, q, tb, 1, up);
 }
 
-// Only get/put request checked span validation; conversion stays legacy.
-// Their checked spans are validated by the production check0 builds.
+// The binding and the generated module are checked (tests/node/check0).
 // ---- gen0 price binding end ----
 
 @total fn dx_wmin(out: u64, a: u64, b: u64) -> u64 {
@@ -2476,7 +2479,7 @@ fn dx_fill_walk(out: u64, key32: u64, is_bid: u64, amount: u64, taker20: u64, ex
     w_copy(amt, amount);
     w_zero(out);
     let it = 0;
-    while w_is_zero(amt) == 0 fuel 100000 {
+    while it < DX_WALK && w_is_zero(amt) == 0 fuel DX_WALK {
         let mark = dx_hp;
         let ok = 0;
         if exact_in {
@@ -2518,6 +2521,10 @@ fn dx_fill_walk(out: u64, key32: u64, is_bid: u64, amount: u64, taker20: u64, ex
         w_copy(amt, acc + 32);
         dx_hp = mark;
         it = it + 1;
+    }
+    if it >= DX_WALK {
+        // unreachable: DX_WALK fills cost more gas than a block holds
+        return np_uns(186);
     }
     return NP_OK;
 }
@@ -2615,6 +2622,9 @@ var dx_rn: u64;
 // out of gas (100 per hop) before the fuel.
 const DX_PCAP = 16384;
 const DX_RCAP = 32768;
+// The most orders (or ticks) one swap or quote walks: more cost more gas
+// than a block holds.
+const DX_WALK = 100000;
 var dx_pbuf: u64;          // 4 * DX_PCAP entries of 32 bytes: path_in, path_out, trade path
 
 @total @span(tok20, 20, p, 32 * DX_PCAP) fn dx_path_root(tok20: u64, p: u64) -> u64 {
@@ -2739,7 +2749,7 @@ fn dx_swap_in(sender20: u64, tin: u64, tout: u64, amt_in: u64, min_out: u64) -> 
     let i = 0;
     while i < dx_rn fuel DX_RCAP {
         let mark = dx_hp;                       // a hop's scratch is released
-        let e = dx_route + 40 * i;
+        let e = dx_hop(i);
         r = dx_fill_walk(out, e, load64(e + 32), amt, sender20, 1);
         if r != NP_OK {
             return r;
@@ -2777,7 +2787,7 @@ fn dx_swap_out(sender20: u64, tin: u64, tout: u64, amt_out: u64, max_in: u64) ->
     while i > 0 fuel DX_RCAP {
         i = i - 1;
         let mark = dx_hp;
-        let e = dx_route + 40 * i;
+        let e = dx_hop(i);
         r = dx_fill_walk(res, e, load64(e + 32), amt, sender20, 0);
         if r != NP_OK {
             return r;
@@ -2860,7 +2870,8 @@ fn dx_quote_walk(out: u64, key32: u64, is_bid: u64, amount: u64, exact_in: u64) 
     let amt = dx_w();
     w_copy(amt, amount);
     w_zero(out);
-    while w_is_zero(amt) == 0 fuel 100000 {
+    let it = 0;
+    while it < DX_WALK && w_is_zero(amt) == 0 fuel DX_WALK {
         let mark = dx_hp;
         let ok = 0;
         if exact_in {
@@ -2900,6 +2911,11 @@ fn dx_quote_walk(out: u64, key32: u64, is_bid: u64, amount: u64, exact_in: u64) 
         }
         w_copy(amt, nx);
         dx_hp = mark;
+        it = it + 1;
+    }
+    if it >= DX_WALK {
+        // unreachable: DX_WALK fills cost more gas than a block holds
+        return np_uns(186);
     }
     return NP_OK;
 }
@@ -2912,13 +2928,18 @@ fn dx_quote(tin: u64, tout: u64, amt: u64, exact_in: u64) -> u64 {
     let cur = dx_w();
     w_copy(cur, amt);
     let res = dx_w();
+    let hops = dx_rn;
     let i = 0;
-    while i < dx_rn fuel DX_RCAP {
+    while i < hops fuel DX_RCAP {
         let k = i;
         if exact_in == 0 {
-            k = dx_rn - 1 - i;
+            // the route's hops last first (i < hops, so left >= 1)
+            let left = hops - i;
+            if left > 0 {
+                k = left - 1;
+            }
         }
-        let e = dx_route + 40 * k;
+        let e = dx_hop(k);
         let mark = dx_hp;
         r = dx_quote_walk(res, e, load64(e + 32), cur, exact_in);
         if r != NP_OK {
@@ -3257,7 +3278,7 @@ fn dx_cancel(sender20: u64, id: u64) -> u64 {
 var dx_rest: u64;
 var dx_rest_sel: u64;
 
-fn np_dex_call(caller20: u64, inp: u64, n: u64) -> u64 {
+@span(caller20, 20, inp, n) fn np_dex_call(caller20: u64, inp: u64, n: u64) -> u64 {
     let r = tlg_stablecoin_dex_node_abi(caller20, inp, n);
     if dx_rest == 0 {
         return r;
@@ -3402,19 +3423,19 @@ fn dx_cancel_stale(id: u64) -> u64 {
     if r != NP_OK {
         return r;
     }
-    let tin = bk;
-    let tout = bk + 32;
+    let ti = 0;
+    let to = 32;
     if load64(o + 8) {
-        tin = bk + 32;
-        tout = bk;
+        ti = 32;
+        to = 0;
     }
-    r = dx_auth_token(tin, o + 64, NP_ROLE_SENDER);
+    r = dx_auth_token(bk + ti, o + 64, NP_ROLE_SENDER);
     if r != NP_OK {
         return r;
     }
     let ok = tlg_tip403_registry_rd_auth_out;
     if ok && gas_tempo >= Fork.T4 {
-        r = dx_auth_token(tout, o + 64, NP_ROLE_RECIPIENT);
+        r = dx_auth_token(bk + to, o + 64, NP_ROLE_RECIPIENT);
         if r != NP_OK {
             return r;
         }
@@ -3475,7 +3496,8 @@ fn dx_quote_tick(out: u64, key32: u64, is_bid: u64, amount: u64, exact_in: u64) 
     let fill = dx_w();
     let a = dx_w();
     let b = dx_w();
-    while w_is_zero(rem) == 0 fuel 100000 {
+    let it = 0;
+    while it < DX_WALK && w_is_zero(rem) == 0 fuel DX_WALK {
         let mark = dx_hp;
         r = dx_lvl_read(lv, bk, tb, is_bid);
         if r != NP_OK {
@@ -3559,8 +3581,12 @@ fn dx_quote_tick(out: u64, key32: u64, is_bid: u64, amount: u64, exact_in: u64) 
             tb = dx_nt;
         }
         dx_hp = mark;
+        it = it + 1;
+    }
+    if it >= DX_WALK {
+        // unreachable: DX_WALK ticks cost more gas than a block holds
+        return np_uns(186);
     }
     return NP_OK;
 }
 
-@legacy;

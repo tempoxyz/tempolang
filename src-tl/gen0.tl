@@ -5297,7 +5297,9 @@ fn g0_qview(j: u64) -> u64 {
 }
 
 fn g0_node() -> u64 {
-    if n_nd == 0 {
+    // no bindings: no node declaration, or only "node checked" (g0_chk
+    // admits it alone), whose module the node binds by hand
+    if n_nd == 0 || (g0_chk != 0 && n_nd == 1) {
         return 0;
     }
     // bindings of every cell and extern

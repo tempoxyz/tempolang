@@ -142,12 +142,9 @@ handwritten/trusted categories. The exact contract remains in
 [ARCHITECTURE.md](../ARCHITECTURE.md), alongside the four narrow launcher ABI
 contracts. All other ratchets are unchanged.
 
-The DEX-only base-943 acceptance is documented in the
-[price-kernel gate](../../tests/node/dex_price_kernel/README.md), not a receipt
-for this combined source. The price model itself is **not x86
-translation-validated**; canonical generation, compiler safety checks and
-finite native parity are distinct evidence, not an arbitrary-input or
-whole-node proof. CSV generated-source markers alone establish none of those
+The price model itself is **not x86 translation-validated**; canonical
+generation and compiler safety checks are distinct evidence, not an
+arbitrary-input or whole-node proof. CSV generated-source markers alone establish none of those
 gates. DEX removes no foreign shell lines.
 
 ### Fetch-only candidate addendum
