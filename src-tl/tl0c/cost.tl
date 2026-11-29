@@ -2864,7 +2864,7 @@ fn ic_report() -> u64 {
 // bound, "fn <name> line L ins N cyc C top <a> N, <b> N, <c> N" (a linear
 // bound with no constant one: "ins C + K * p cyc C' + K' * p"; ins inf and
 // why when none).
-var ic_mtxt: [u8; 96] = "mono \0 callee \0insnsck checked \0 violations \0 skipped \0";
+var ic_mtxt: [u8; 96] = "mono \0 callee \0insnsck checked \0 violations \0 with_halt \0";
 @total fn ic_putm(w: u64) -> u64 {
     let i = 0;
     let k = 0;
