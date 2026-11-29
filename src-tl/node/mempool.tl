@@ -1161,6 +1161,21 @@ fn sc_put(h32: u64, sender20: u64, kc: u64, ot: u64, kid20: u64) -> u64 {
     return 0;
 }
 
+// Hash h32's sender into the 20 bytes at out20: 1, or 0 when the cache
+// does not hold it (as sc_get).
+@span(h32, 32, out20, 20) fn sc_take20(h32: u64, out20: u64) -> u64 {
+    if sc_enabled() == 0 {
+        return 0;
+    }
+    let e = sc_slot(h32);
+    if mem_eq(e, h32, 32) == 0 {
+        return 0;
+    }
+    vt_n_sc_hit = wadd(vt_n_sc_hit, 1);
+    mem_copy(out20, mem_sl(e, SC_SZ, 32, 20), 20);
+    return 1;
+}
+
 // The entry holding hash h32's sender, or 0.
 @span(h32, 32) fn sc_get(h32: u64) -> u64 {
     if sc_enabled() == 0 {
