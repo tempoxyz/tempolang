@@ -497,6 +497,21 @@ var sx_rs_cnt: u64;      // 1024 words
 @trusted("raw load: sx_shash holds SX_SMASK + 1 words") @pre(h <= SX_SMASK) fn sx_sh(h: u64) -> u64 {
     return load64(sx_shash + 8 * h);
 }
+@trusted("a prefetch of a cell: sx_shash holds SX_SMASK + 1 words") @pre(h <= SX_SMASK) fn sx_sh_pf(h: u64) -> u64 {
+    prefetch(sx_shash + 8 * h);
+    return 0;
+}
+
+// A cache prefetch ahead of sx_slookup(account aw's index, key kw): the
+// home cell of the slots table (a hint; nothing changes). aw and kw are
+// 32-byte words; 0 when the account is not in the cache yet.
+fn sx_sprefetch(aw: u64, kw: u64) -> u64 {
+    let a = sx_lookup(aw);
+    if a == 0 || a > SX_MAXA {
+        return 0;
+    }
+    return sx_sh_pf(sx_shash_of(a - 1, kw) & SX_SMASK);
+}
 @trusted("raw store: sx_shash holds SX_SMASK + 1 words") @pre(h <= SX_SMASK) fn sx_sh_set(h: u64, v: u64) -> u64 {
     store64(sx_shash + 8 * h, v);
     return 0;

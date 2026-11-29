@@ -528,7 +528,117 @@ var hd_ftk_nmk: u64;           // stats: records made
     hd_ftk_hit = wadd(hd_ftk_hit, 1);
     hd_ftk_pf(k + HD_FTK_PF0, 0);
     hd_ftk_pf(k + HD_FTK_PF1, 1);
+    hd_ftk_pfb0(k + HD_FTK_PF0);
+    hd_ftk_pfb1(k + HD_FTK_PF1);
     return 1;
+}
+
+// The TIP-20 lane's balance slots prefetched the same way: for a later
+// transaction of the block that is one transfer(to, amount) call, its
+// keys are derived HD_FTK_PF0 ahead (hd_mc_get: the mapping digests go in
+// hd_map's memo, so the lane's own hd_map hits them) and their index cells
+// prefetched, kept in a ring of HD_PFS by record index, and the entries
+// those cells name prefetched HD_FTK_PF1 ahead: the token's balances[to]
+// and balances[from] (slot 9), the TIP-403 registry's
+// receive_policies[to] (slot 3) and, when the fee token is another, its
+// balances[from].
+const HD_PFS = 16;
+const HD_PFE = 224;            // 4 keys of 52 bytes: address (20), slot (32)
+const HD_PFQ = 3584;           // HD_PFS * HD_PFE
+var hd_pfq: [u8; 3584];
+var hd_pft: [u64; 16];         // record index + 1 a ring slot holds
+var hd_pfm: [u64; 16];         // and its keys
+var hd_pfb: [u8; 64];          // the memo's scratch
+var hd_pfr: [u8; 24];          // the registry's address (0x403c 00..)
+var hd_pfw: [u8; 64];          // its address and slot as exec words
+
+// Key j of ring slot q: address a20, mapping slot keccak(pad32(key20) . slot).
+@span(a20, 20, key20, 20) @pre(q < HD_PFS && j < 4) fn hd_pfk(q: u64, j: u64, a20: u64, key20: u64, slot: u64) -> u64 {
+    let e = mem_sl(bufaddr(hd_pfq), HD_PFQ, q * HD_PFE + 52 * j, 52);
+    hd_copy(e, a20, 20);
+    let b = bufaddr(hd_pfb);
+    hd_mkey(b, key20, 20);
+    hd_mc_get(mem_sl(e, 52, 20, 32), b, hd_mcp(), 1, slot, 0, 0, 0);
+    // exec's own slots table (exec/state.tl sx_slookup), then the store's
+    let w = bufaddr(hd_pfw);
+    w_from_be(w, e, 0, 20);
+    w_from_be(w + 32, e, 20, 32);
+    sx_sprefetch(w, w + 32);
+    return bk_state_sprefetch(e, mem_sl(e, 52, 20, 32), 0);
+}
+
+fn hd_ftk_pfb0(k: u64) -> u64 {
+    if k >= hd_ftk_n || k >= HD_FTK_MAX {
+        return 0;
+    }
+    let rec = hd_ftk_rec(k);
+    if load64(rec + 120) != hd_ftk_ser {
+        return 0;
+    }
+    let tx = wadd(hd_ftk_t0, k);
+    if tx >= POOL {
+        return 0;
+    }
+    if pool_k(tx) != K_TX || TxType(pool_o(tx)) != TxType.Tempo {
+        return 0;
+    }
+    let st = pool_v(tx);
+    let cs = fld(st, 4);
+    if pool_l(cs) != 1 {
+        return 0;
+    }
+    let c = fld(cs, 0);
+    let tf = fld(c, 0);
+    let df = fld(c, 2);
+    if pool_l(tf) != 20 || pool_l(df) != 68 {
+        return 0;
+    }
+    let tok = pool_span(tf, 20);
+    let dat = pool_span(df, 68);
+    if hd_get32be(dat) != 0xa9059cbb {
+        return 0;
+    }
+    let q = k % HD_PFS;
+    let snd = mem_sl(rec, HD_FTK_REC, 96, 20);
+    let to = mem_sl(dat, 68, 16, 20);
+    let r = bufaddr(hd_pfr);
+    if load8(r) == 0 {
+        store8(r, 0x40);
+        store8(r + 1, 0x3c);
+    }
+    hd_pfk(q, 0, tok, to, 9);
+    hd_pfk(q, 1, tok, snd, 9);
+    hd_pfk(q, 2, mem_sl(r, 24, 0, 20), to, 3);
+    let m = 3;
+    let ff = fld(st, T_FEE_TOKEN);
+    if pool_l(ff) == 20 {
+        let fa = pool_span(ff, 20);
+        if hd_eqs(fa, tok, 20) == 0 {
+            hd_pfk(q, 3, fa, snd, 9);
+            m = 4;
+        }
+    }
+    hd_pft[q] = k + 1;
+    hd_pfm[q] = m;
+    return 0;
+}
+
+fn hd_ftk_pfb1(k: u64) -> u64 {
+    if k >= HD_FTK_MAX {
+        return 0;
+    }
+    let q = k % HD_PFS;
+    if hd_pft[q] != k + 1 {
+        return 0;
+    }
+    let m = hd_pfm[q];
+    let j = 0;
+    while j < m && j < 4 fuel 4 {
+        let e = mem_sl(bufaddr(hd_pfq), HD_PFQ, q * HD_PFE + 52 * j, 52);
+        bk_state_sprefetch(e, mem_sl(e, 52, 20, 32), 1);
+        j = j + 1;
+    }
+    return 0;
 }
 
 // The seen slot of record k (a later transaction of this block) prefetched
