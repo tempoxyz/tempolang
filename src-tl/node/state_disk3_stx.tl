@@ -53,7 +53,6 @@
 //
 // Checked.
 
-const D3X_NONE = 18446744073709551615; // d3x_r3_request: the stager failed
 const D3X_CB = 4096;               // the control page (shared)
 const D3X_RN = 1024;               // ring entries
 const D3X_RE = 32;                 // an entry: start @0 | bytes @8 | block @16 | epoch @24
@@ -93,6 +92,16 @@ const D3X_R3ACK = 192;             // restarts done (stager)
 const D3X_WDN = 208;               // r3 workers the stager reaped with a nonzero status
 const D3X_WDPID = 216;             // the last of them
 const D3X_WDST = 224;              // its wait status
+const D3X_TREAP = 232;             // the last r3 fork's phases (us): the old workers reaped
+const D3X_TREL = 240;              //   their reader slots released
+const D3X_TSET = 248;              //   the layers settled (a merge in flight adopted, one more merge)
+const D3X_TFORK = 256;             //   new slots reserved and the workers forked
+const D3X_R3HOLD = 264;            // P + 1 while a fork's catch-up is pending (the ring keeps [P, put)), else 0
+const D3X_R3LD = 280;              // v2g_stat(11) at the last fork (the tries' depths its workers see)
+const D3X_R3GO = 272;              // the request the validator switched to (its new workers start)
+const D3X_NPID = 512;              // the last fork's worker pids, 16 words
+const D3X_NSLOT = 640;             // their reader slots, 16 words
+const D3X_VSLOT = 768;             // the validator's open-time reader slots, for the stager to release, 16 words
 const D3X_R3UNR = 200;             // old workers still unreaped at a fork, summed (stager; tests want 0)
 
 var d3x_on: u64;                   // 1: the stager owns the store (validator, mempool process); 2 in the stager
@@ -428,6 +437,21 @@ fn d3x_diag() -> u64 {
     return 0;
 }
 
+// The stager's phases of the last r3 fork (us): 0 reap, 1 release,
+// 2 settle, 3 fork.
+fn d3x_tphase(i: u64) -> u64 {
+    if i == 0 {
+        return d3x_cr(D3X_TREAP);
+    }
+    if i == 1 {
+        return d3x_cr(D3X_TREL);
+    }
+    if i == 2 {
+        return d3x_cr(D3X_TSET);
+    }
+    return d3x_cr(D3X_TFORK);
+}
+
 fn d3x_dead(st: u64) -> u64 {
     let e = d3x_cr(D3X_ERR);
     if e == 0 && st != V2WD_RUN {
@@ -555,8 +579,19 @@ fn d3x_head_block() -> u64 {
 
 // The oldest byte still needed: the oldest unfinalized entry's start, or
 // from (the entry being built) when none.
-fn d3x_tail(from: u64) -> u64 {
+// The oldest entry the ring still needs: the stager's next one, or a
+// pending r3 fork's P (its catch-up reads [P, put)).
+fn d3x_low() -> u64 {
     let t = d3x_cr(D3X_TAKEN);
+    let h = d3x_cr(D3X_R3HOLD);
+    if h != 0 && wsub(h, 1) < t {
+        return wsub(h, 1);
+    }
+    return t;
+}
+
+fn d3x_tail(from: u64) -> u64 {
+    let t = d3x_low();
     if t < d3x_alloc {
         return d3x_er(t, 0);
     }
@@ -828,10 +863,10 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
         exit(95);
     }
     let q = d3x_alloc;
-    if wsub(q, d3x_cr(D3X_TAKEN)) >= D3X_RN - 1 {
+    if wsub(q, d3x_low()) >= D3X_RN - 1 {
         // a full entry table: the oldest ones taken first
         let it = 0;
-        while wsub(q, d3x_cr(D3X_TAKEN)) >= D3X_RN - 1 && it < 1000000000 fuel 1000000000 {
+        while wsub(q, d3x_low()) >= D3X_RN - 1 && it < 1000000000 fuel 1000000000 {
             if d3x_cr(D3X_TAKEN) >= d3x_put {
                 exit(95);
             }
@@ -933,7 +968,7 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
     }
     let q = d3x_alloc;
     let it = 0;
-    while wsub(q, d3x_cr(D3X_TAKEN)) >= D3X_RN - 1 && it < 1000000000 fuel 1000000000 {
+    while wsub(q, d3x_low()) >= D3X_RN - 1 && it < 1000000000 fuel 1000000000 {
         if d3x_cr(D3X_TAKEN) >= d3x_put {
             exit(95);
         }
@@ -1081,27 +1116,55 @@ fn d3x_kid_bump() -> u64 {
 
 // --- r3 restarted under the stager ----------------------------------------------------
 
-// The validator, r3's rings reset (store/r3.tl r3_rings_reset): the stager
-// asked to fork nw workers (flush_ops fl) over its own store; returns the
-// first entry their pages lack (P), or D3X_NONE when the stager failed to
-// answer.
-fn d3x_r3_request(nw: u64, fl: u64) -> u64 {
+// The validator: the stager asked to fork nw workers (flush_ops fl) over
+// its own store, not waited for: the request's number (d3x_r3_acked says
+// when it answered; D3X_R3P is then the first entry their pages lack).
+fn d3x_r3_post(nw: u64, fl: u64) -> u64 {
     let n = wadd(d3x_cr(D3X_R3ACK), 1);
     d3x_cw(D3X_R3ARG, nw);
     d3x_cw(D3X_R3FL, fl);
     d3x_cw(D3X_R3REQ, n);
     r3s_wake(d3x_cwp(D3X_PUT));
-    let it = 0;
-    while d3x_cr(D3X_R3ACK) != n && it < 600000 fuel 600000 {
-        d3x_check();
-        r3s_wait(d3x_cwp(D3X_R3ACK), d3x_cr(D3X_R3ACK), 1000000);
-        it = it + 1;
-    }
-    if d3x_cr(D3X_R3ACK) != n {
-        return D3X_NONE;
-    }
-    return d3x_cr(D3X_R3P);
+    return n;
 }
+
+// 1 once the stager answered request n (its workers forked, waiting).
+fn d3x_r3_acked(n: u64) -> u64 {
+    d3x_check();
+    if d3x_cr(D3X_R3ACK) == n {
+        return 1;
+    }
+    return 0;
+}
+
+// The validator's side of a switch: worker w's pid and reader slot from
+// the stager's answer.
+fn d3x_npid(w: u64) -> u64 {
+    return d3x_cr(D3X_NPID + 8 * (w & 15));
+}
+
+fn d3x_nslot(w: u64) -> u64 {
+    return d3x_cr(D3X_NSLOT + 8 * (w & 15));
+}
+
+fn d3x_vslot_set(w: u64, s: u64) -> u64 {
+    return d3x_cw(D3X_VSLOT + 8 * (w & 15), s);
+}
+
+// The new workers start (request n's): the stager reaps the old ones and
+// releases their slots when it sees it.
+fn d3x_r3_go(n: u64) -> u64 {
+    // bucket records again: the new workers learned every trie's depth at
+    // the fork, so only a load after it stops them (d3x_depth_moved)
+    d3x_loads0 = d3x_cr(D3X_R3LD);
+    d3x_norec = 0;
+    d3x_cw(D3X_R3HOLD, 0);
+    d3x_cw(D3X_R3GO, n);
+    r3s_wake(d3x_cwp(D3X_R3GO));
+    r3s_wake(d3x_cwp(D3X_PUT));
+    return 0;
+}
+
 
 // The read-only table for r3's workers: every shared, writable map the
 // store made before the stager forked, but r3's own region and v2's reader
@@ -1177,44 +1240,43 @@ fn d3x_r3_settle() -> u64 {
     return 0;
 }
 
-// The stager, at entry q (every entry before it finalized): r3's workers
-// forked over its store. The old workers are gone (the validator's
-// r3_stop waited for them); their reader slots are released (the ones the
-// validator reserved at open, named in r3's control page, and the stager's
-// own from its last fork), every layer is merged into the pages
-// (d3x_r3_settle), new slots are reserved, the workers forked, then P = q
-// and ACK.
+// The stager, at entry q (every entry before it finalized): r3's next
+// workers forked over its store while the validator's current ones go on
+// rooting. Every layer is merged into the pages (d3x_r3_settle), new
+// reader slots reserved, the workers forked, each waiting for the
+// validator's switch (D3X_R3GO) before it touches r3's rings; their pids
+// and slots, P = q and the ring's hold on [P, put) published, then ACK.
+// The current workers' pids and slots are kept: d3x_r3_old reaps and
+// releases them after the switch (they stop on the validator's STOP).
 fn d3x_r3_fork(q: u64) -> u64 {
     let req = d3x_cr(D3X_R3REQ);
     let nw = d3x_cr(D3X_R3ARG);
     let fl = d3x_cr(D3X_R3FL);
+    let t0 = r3s_now();
     if nw < 1 || nw > 16 {
         return d3x_fail(97);
     }
-    // the old workers reaped before r3_fork_workers writes the new pids over
-    // theirs (a pid forgotten unreaped stays a zombie, and enough of them
-    // stop fork): each left on the validator's STOP or was killed, so this
-    // waits until they exit, 10 s at most
-    let t = 0;
-    while r3_reap_forked() > 0 && t < 10000 fuel 10000 {
-        r3s_wait(d3x_cwp(D3X_R3ACK), d3x_cr(D3X_R3ACK), 1000000);
-        t = t + 1;
-    }
-    d3x_cw(D3X_R3UNR, wadd(d3x_cr(D3X_R3UNR), r3_reap_forked()));
+    // an earlier set's leftovers first (a switch this loop has not handled)
+    d3x_r3_old();
     let w = 0;
     while w < 16 fuel 16 {
-        if v3p_slot[w] != 0 {
-            v2e_release(v3p_slot[w]);
-            v3p_slot[w] = 0;
-        }
-        let os = r3_shr(1024 * w + R3_C_SLOT);
-        if os != 0 {
-            v2e_release(os);
-            r3_shw(1024 * w + R3_C_SLOT, 0);
-        }
+        d3x_opid[w] = r3_pid[w];
+        r3_pid[w] = 0;
+        d3x_oslot[w] = v3p_slot[w];
+        v3p_slot[w] = 0;
         w = w + 1;
     }
+    d3x_ogo = req;
+    let t1 = r3s_now();
+    let t2 = t1;
     d3x_r3_settle();
+    let t3 = r3s_now();
+    w = 0;
+    while w < 16 fuel 16 {
+        d3x_cw(D3X_NPID + 8 * w, 0);
+        d3x_cw(D3X_NSLOT + 8 * w, 0);
+        w = w + 1;
+    }
     w = 0;
     while w < nw && w < 16 fuel 16 {
         let ns = v2e_reserve_gen();
@@ -1222,7 +1284,7 @@ fn d3x_r3_fork(q: u64) -> u64 {
             return d3x_fail(97);
         }
         v3p_slot[w] = ns;
-        r3_shw(1024 * w + R3_C_SLOT, ns);
+        d3x_cw(D3X_NSLOT + 8 * w, ns);
         w = w + 1;
     }
     let ron = 0;
@@ -1235,12 +1297,90 @@ fn d3x_r3_fork(q: u64) -> u64 {
         d3x_ro_add(r3_sh(), R3_SHB);
         ron = d3x_ron;
     }
-    if r3_fork_workers(nw, fl, bufaddr(d3x_ro), ron) != 0 {
+    d3x_cw(D3X_R3HOLD, wadd(q, 1));
+    d3x_cw(D3X_R3LD, v2g_stat(11));
+    if r3_fork_workers(nw, fl, bufaddr(d3x_ro), ron, d3x_cwp(D3X_R3GO), req) != 0 {
         return d3x_fail(97);
     }
+    w = 0;
+    while w < nw && w < 16 fuel 16 {
+        d3x_cw(D3X_NPID + 8 * w, r3_pid[w]);
+        w = w + 1;
+    }
+    let t4 = r3s_now();
+    d3x_cw(D3X_TREAP, wsub(t1, t0) / 1000);
+    d3x_cw(D3X_TREL, wsub(t2, t1) / 1000);
+    d3x_cw(D3X_TSET, wsub(t3, t2) / 1000);
+    d3x_cw(D3X_TFORK, wsub(t4, t3) / 1000);
     d3x_cw(D3X_R3P, q);
     d3x_cw(D3X_R3ACK, req);
     r3s_wake(d3x_cwp(D3X_R3ACK));
+    return 0;
+}
+
+var d3x_opid: [u64; 16];            // the stager: the workers a fork replaces, until the switch
+var d3x_oslot: [u64; 16];           // their reader slots
+var d3x_ogo: u64;                   // the request that replaces them (0: none pending)
+
+// The stager, once the validator switched to the newest workers (or before
+// another fork): the ones they replaced reaped (each stopped on the
+// validator's STOP, or was killed; 10 s at most, the rest counted in
+// D3X_R3UNR) and their reader slots released, with the validator's own
+// open-time ones it named (D3X_VSLOT). Between a fork and its switch, the
+// old workers that exit are reaped as they go (a dead one must vanish for
+// the validator's r3_wdead).
+fn d3x_r3_old() -> u64 {
+    if d3x_ogo == 0 {
+        return 0;
+    }
+    if d3x_cr(D3X_R3GO) < d3x_ogo {
+        let w = 0;
+        while w < 16 fuel 16 {
+            let pid = d3x_opid[w];
+            if pid != 0 && r3s_reap(pid, 1) == pid {
+                d3x_opid[w] = 0;
+            }
+            w = w + 1;
+        }
+        return 0;
+    }
+    let t = 0;
+    let left = 1;
+    while left > 0 && t < 10000 fuel 10000 {
+        left = 0;
+        let x = 0;
+        while x < 16 fuel 16 {
+            let pid = d3x_opid[x];
+            if pid != 0 {
+                if r3s_reap(pid, 1) == pid {
+                    d3x_opid[x] = 0;
+                } else {
+                    left = wadd(left, 1);
+                }
+            }
+            x = x + 1;
+        }
+        if left > 0 {
+            r3s_wait(d3x_cwp(D3X_R3ACK), d3x_cr(D3X_R3ACK), 1000000);
+        }
+        t = t + 1;
+    }
+    d3x_cw(D3X_R3UNR, wadd(d3x_cr(D3X_R3UNR), left));
+    let w = 0;
+    while w < 16 fuel 16 {
+        d3x_opid[w] = 0;
+        if d3x_oslot[w] != 0 {
+            v2e_release(d3x_oslot[w]);
+            d3x_oslot[w] = 0;
+        }
+        let vs = d3x_cr(D3X_VSLOT + 8 * w);
+        if vs != 0 {
+            v2e_release(vs);
+            d3x_cw(D3X_VSLOT + 8 * w, 0);
+        }
+        w = w + 1;
+    }
+    d3x_ogo = 0;
     return 0;
 }
 
@@ -1351,10 +1491,12 @@ fn d3x_child(ppid: u64) -> u64 {
     v2l_set_owner(r3s_getpid());
     // the pids in r3_pid are the validator's workers, not this process's
     // children: once they exit their pids can be a child of the stager's
-    // own (a merge), whose status r3_reap_forked would take
+    // own (a merge), whose status r3_reap_forked would take; the reader
+    // slots in v3p_slot are the validator's too (it names them at a fork)
     let w = 0;
     while w < 16 fuel 16 {
         r3_pid[w] = 0;
+        v3p_slot[w] = 0;
         w = w + 1;
     }
     let q = d3x_cr(D3X_TAKEN);
@@ -1370,6 +1512,7 @@ fn d3x_child(ppid: u64) -> u64 {
         if d3x_cr(D3X_R3REQ) > d3x_cr(D3X_R3ACK) {
             d3x_r3_fork(q);
         }
+        d3x_r3_old();
         let p = d3x_cr(D3X_PUT);
         if q < p {
             d3x_apply(q);

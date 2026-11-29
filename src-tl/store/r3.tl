@@ -4997,7 +4997,7 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
 // writable maps the workers must not write) read-only. Publishes each worker's pid at R3_C_PID. 0, or 1 when a
 // fork failed (the started ones are published). Halts in the producer's
 // process, in a worker, or without r3's mapping.
-@span(ro, 512) fn r3_fork_workers(r: u64, flush_ops: u64, ro: u64, ro_n: u64) -> u64 {
+@span(ro, 512, gate, 8) fn r3_fork_workers(r: u64, flush_ops: u64, ro: u64, ro_n: u64, gate: u64, gval: u64) -> u64 {
     let me = r3s_getpid();
     if r3_isprod() == 1 || r3_isw == 1 || r3_sh0 == 0 || me == r3_ppid || r < 1 || r > R3_WMAX || ro_n > 32 {
         return r3_halt(R3_HALT + 52);
@@ -5023,6 +5023,14 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
                 r3s_rdonly(pf_r64(ro, 512, wmul(k, 16)), pf_r64(ro, 512, wadd(wmul(k, 16), 8)));
                 k = k + 1;
             }
+            // the gate: the producer starts these workers (its rings reset
+            // for them) by moving the word at gate to gval or past
+            r3s_pdeath(me);
+            let g = 0;
+            while load64(gate) < gval && g < 18446744073709551615 fuel 18446744073709551615 {
+                r3s_wait(gate, load64(gate), 100000000);
+                g = g + 1;
+            }
             r3_wmain(w, me);
             return r3s_exit(0);
         }
@@ -5030,6 +5038,18 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
         r3_shw(1024 * w + R3_C_PID, pid);
         w = w + 1;
     }
+    return 0;
+}
+
+// The producer, after r3_rings_reset, for workers another process forked
+// and started at the gate: worker w's pid and the reader slot its forker
+// reserved, in its control words (r3_wdead reads the pid).
+@total fn r3_remote_set(w: u64, pid: u64, slot: u64) -> u64 {
+    if w >= R3_WMAX || r3_remote != 1 || r3_isprod() != 1 {
+        return 1;
+    }
+    r3_shw(1024 * w + R3_C_PID, pid);
+    r3_shw(1024 * w + R3_C_SLOT, slot);
     return 0;
 }
 

@@ -375,6 +375,20 @@ xrest_runs() {
   done
   for s in 1 2; do
     xrest_one "stager restart R=2 TL_D3_MERGE_K=1" TL_D3_R3_W=2 TL_D3_MERGE_K=1 TL_V2_RECHECK=1
+    xrest_one "stager restart R=2 TL_D3_R3_XSYNC=1" TL_D3_R3_W=2 TL_D3_R3_XSYNC=1
+  done
+  # pipelined, the deferred roots settled before each switch
+  PA2="1 0 0 1 0 3"
+  for s in 1 2; do
+    # shellcheck disable=SC2086
+    "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" $PA2 < "$W/g.lines" > "$W/f.out" || :
+    cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+    rx=0
+    # shellcheck disable=SC2086
+    TL_PIPE=1 TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_D3_R3_XU=64 TL_D3X_SLOW=2 "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" $PA2 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+    xr=$(stx "$W/x.out" xrest || :)
+    if [ "$rx" = 0 ] && [ "${xr:-0}" -ge 1 ]; then cmp_runs "stager restart pipelined seed $s ($xr restarts)" "$W/f.out" "$W/x.out"
+    else bad "stager restart pipelined seed $s: exit $rx restarts ${xr:-none} $(grep -m1 'state_disk3' "$W/x.out" || :)"; fi
   done
   for c in 1 2; do
     caught=0
@@ -385,7 +399,7 @@ xrest_runs() {
       TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_D3_R3_XU=64 TL_D3X_SLOW=2 TL_D3S_XCAN=$c "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
       if [ "$rx" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null; then caught=$((caught + 1)); fi
     done
-    [ "$caught" -ge 1 ] && ok "stager restart canary $c caught in $caught of 3 seeds" || bad "stager restart canary $c not caught"
+    [ "$caught" -ge 2 ] && ok "stager restart canary $c caught in $caught of 3 seeds" || bad "stager restart canary $c caught in only $caught of 3 seeds"
   done
 }
 if [ -n "${XREST_ONLY:-}" ]; then
