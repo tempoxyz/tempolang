@@ -375,11 +375,33 @@ var tvx_qm: [u64; TVP_PATHS];
     return TVP_PATHS + first;
 }
 
+// An outcome as lean/Tl0/Semantics.lean names it: ok v, trap(kind), exit
+// code; #DE is the machine's divide fault, which tl0 has no counterpart of.
+var tvx_tkn: [u8; 96] = "? add sub mul div shift bounds u8 fuel depth carryIn arena write pre ";
 @total fn tvx_kind(k: u64) -> u64 {
+    return tvx_kind2(k, 0);
+}
+@total fn tvx_kind2(k: u64, tk: u64) -> u64 {
     if k == TVP_RET {
-        tvx_word('r', 'e', 't', 0);
+        tvx_word('o', 'k', 0, 0);
     } else if k == TVP_TRAP {
         tvx_word('t', 'r', 'a', 'p');
+        if tk != 0 && tk < 14 {
+            put('(');
+            let i = 0;
+            let w = 0;
+            while i < 95 && w < tk fuel 96 {
+                if tvx_tkn[i] == ' ' {
+                    w = w + 1;
+                }
+                i = i + 1;
+            }
+            while i < 95 && tvx_tkn[i] != ' ' fuel 96 {
+                put(tvx_tkn[i]);
+                i = i + 1;
+            }
+            put(')');
+        }
     } else if k == TVP_FAULT {
         tvx_word('#', 'D', 'E', 0);
     } else if k == TVP_EXIT {
@@ -420,7 +442,7 @@ var tvx_qm: [u64; TVP_PATHS];
     put(':');
     put(' ');
     tvx_word('t', 'l', '0', ' ');
-    tvx_kind(tvp_pk[i]);
+    tvx_kind2(tvp_pk[i], tvp_ptk[i]);
     if tvp_pk[i] == TVP_RET || tvp_pk[i] == TVP_EXIT {
         put(' ');
         tvt_put_hex(tvt_get(tvp_pret[i]));
