@@ -3115,6 +3115,12 @@ var pxs_t8v: u64;        // 1 + (the block is at T8 or later); 0 none yet
 }
 const PXS_HCAP = 1048576;
 const PXS_TXW = 16;      // words per slice transaction: 6 keys, 6 key slots, parent, size, pin, worker
+// imp_px_sched's passes prefetch the table entries of the transaction this
+// many ahead: a line asked for d iterations ahead arrives in time when d x
+// the body's cycles covers a miss, d = ceil(TZ_DRAM_LAT / body) with
+// tl0c/target_zen4.tl's TZ_DRAM_LAT 290 and about 150 cycles a transaction
+// (six key slots): 2. Was 8 (hand-tuned); wip A/B.
+const PXS_PF_AHEAD = 2;
 const PXS_NONE = 18446744073709551615;
 var pxs_ht: u64;
 var pxs_arr: u64;
@@ -3803,7 +3809,7 @@ const PXS_HTSZ = 33554432;       // 32 * PXS_HCAP
         }
         i = i + 1;
     }
-    // then each key's table entry, the entries 8 transactions ahead fetched
+    // then each key's table entry, the entries PXS_PF_AHEAD transactions ahead fetched
     i = 0;
     while i < n fuel 1048576 {
         let gi_2 = g0 + i;
@@ -3812,7 +3818,7 @@ const PXS_HTSZ = 33554432;       // 32 * PXS_HCAP
         }
         let h_2 = hdr0 + PX_HDR * gi_2;
         let kb_2 = a + 8 * PXS_TXW * i;
-        imp_pxs_pf(a, 8 * PXS_TXW * (i + 8), 8 * PXS_TXW * n, 0);
+        imp_pxs_pf(a, 8 * PXS_TXW * (i + PXS_PF_AHEAD), 8 * PXS_TXW * n, 0);
         if load64(h_2 + 24) != 0 {
             let jj_1 = 0;
             while jj_1 < 6 fuel 6 {
@@ -3849,7 +3855,7 @@ const PXS_HTSZ = 33554432;       // 32 * PXS_HCAP
         }
         let h_3 = hdr0 + PX_HDR * gi_3;
         let kb_3 = a + 8 * PXS_TXW * i;
-        imp_pxs_pf(a, 8 * PXS_TXW * (i + 8), 8 * PXS_TXW * n, 1);
+        imp_pxs_pf(a, 8 * PXS_TXW * (i + PXS_PF_AHEAD), 8 * PXS_TXW * n, 1);
         if load64(h_3 + 24) == 0 {
             store64(kb_3 + 96, PXS_NONE);
         } else {
@@ -3909,7 +3915,7 @@ const PXS_HTSZ = 33554432;       // 32 * PXS_HCAP
         }
         let h_4 = hdr0 + PX_HDR * gi_4;
         let kb_4 = a + 8 * PXS_TXW * i;
-        imp_pxs_pf(a, 8 * PXS_TXW * (i + 8), 8 * PXS_TXW * n, 1);
+        imp_pxs_pf(a, 8 * PXS_TXW * (i + PXS_PF_AHEAD), 8 * PXS_TXW * n, 1);
         if load64(kb_4 + 96) != PXS_NONE {
             let r_2 = imp_pxs_find(i);
             let wk = pxs_w(r_2, 15);
