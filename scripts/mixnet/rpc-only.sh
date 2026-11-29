@@ -44,11 +44,27 @@ done
 LOG=$(cat "$MIXNET/run/$TL/log")
 q() { curl -sf -m 10 -X POST -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$2\",\"params\":[${3:-}]}" "$1" | jq -r '.result // empty' 2> /dev/null; }
 fin() { local h; h=$(q "$1" eth_getBlockByNumber '"finalized",false' | jq -r '.number // "0x0"' 2> /dev/null); printf '%d' "${h:-0x0}" 2> /dev/null || echo 0; }
+# A node that exited leaves the devnet short of its quorum (5 of 7 slots):
+# a tempo validator that cannot start its threads, on a host near its
+# process limit (ulimit -u, kernel.threads-max), aborts with "Resource
+# temporarily unavailable", and the tl validator then never sees a block.
+# Prints the first such node's last error lines, its exit line and the
+# limits (four lines, what scripts/test.sh shows of a failure), and fails.
+dead() {
+  for d in "$MIXNET"/run/*; do
+    l=$(cat "$d/log"); grep -q '^=== exit' "$l" 2> /dev/null || continue
+    { grep -iE 'panicked|what\(\)|unavailable|error' "$l" | tail -n 2; tail -n 1 "$l"; } | tr -d '\033' | cut -c1-300
+    echo "rpc-only: $(basename "$d") exited (ulimit -u $(ulimit -u), kernel.threads-max $(cat /proc/sys/kernel/threads-max 2> /dev/null))"
+    return 0
+  done
+  return 1
+}
 # the tl validator caught up, serving RPC and proposing (up to 10 minutes:
 # it fetches the chain's history first)
 t=0
 until [ -n "$(q "$TLRPC" eth_blockNumber)" ] && grep -q '^P [0-9]* [0-9]* ' "$LOG" 2> /dev/null; do
   sleep 2; t=$((t + 2))
+  ! dead || exit 1
   [ $t -lt 600 ] || { echo "rpc-only: $TL not proposing or no RPC at $TLRPC after ${t}s"; tail -5 "$LOG"; exit 1; }
 done
 echo "rpc-only: $TL serves $TLRPC and proposes after ${t}s; tempo finalized $(fin "$TEMPO")"
