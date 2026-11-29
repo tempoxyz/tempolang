@@ -50,7 +50,7 @@
 #   TL_GOSSIP_DEEP            defaults to 0 with --trusted-peers (every transaction gossiped; node/val_rpc.tl)
 #   TL_D3_STX                 defaults to 1 for a v2 bundle (disk3's stager owns datadir v2)
 #   TL_D3R_LAG                defaults to 1 for a v2 bundle (disk3's mempool reads a view behind the table)
-#   TL_RPC_HOLD, TL_POOL_PENDING  default to 110000 and 120000 for a v2 bundle, 48000 and 56000 with --trusted-peers (the RPC's
+#   TL_RPC_HOLD, TL_POOL_PENDING  default to 58000 and 120000 for a v2 bundle, 48000 and 56000 with --trusted-peers (the RPC's
 #                             hold and the pool's pending cap past what the pipeline has in flight)
 #   TL_V2_PREWRITE            defaults to 1 for a v2 bundle: a fresh WAL pre-written
 #   TL_PIPE                   defaults to 1 for a pipelined bundle (bin/PIPE:
@@ -347,7 +347,17 @@ run_node() {
   # validator); 48,000 / 56,000 gained (46218143972 / 46218169366: 21,221 /
   # 21,143 -> 21,323 / 21,347 included tx/s, inclusion p50 2.6-2.7 -> 1.9 s,
   # p99 6.9-9.9 -> 4.3 s, interval p50 657-663 -> 629-635 ms).
-  hold=110000 pend=120000
+  # A lone node holds at 58,000: the pending subpool's byte cap
+  # (TL_POOL_PENDING_MB, 64 MiB at ~1,040 accounted bytes a TIP-20 entry)
+  # fills at ~64,500 entries, below the 120,000 count cap, so a hold at
+  # 110,000 never engaged and the pool refused ~70% of the calls "txpool is
+  # full" after decoding, recovering and validating them. Holding below the
+  # byte cap sheds before decode instead. Bench box, disk3 bloat10gf, 150k
+  # offered (M2c's high row), N=3 rotated, 110,000 -> 58,000: cold 32,154 ->
+  # 34,766 tx/s (+8.1%), warm 34,173 -> 35,439 (+3.7%), no overlap; node CPU
+  # -27%; 50k offered: the hold never engages, 34,824 / 35,379 -> 34,779 /
+  # 35,121 (docs/PERF.md).
+  hold=58000 pend=120000
   if [ -n "$tpeers" ]; then hold=48000 pend=56000; fi
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_RPC_HOLD:-}" ]; then export TL_RPC_HOLD=$hold; fi
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_POOL_PENDING:-}" ]; then export TL_POOL_PENDING=$pend; fi
