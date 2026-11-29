@@ -123,7 +123,7 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 
 // The run of home h: the XAI_PCAP cells from cell h & (cap - 1), as one
 // XAI_RB-byte span (the tail cells after the cap keep it inside the cells).
-@insns(29) @trusted("xai_t is 0 or xm_at(XM_R_AIX, XAI_CE * (xai_cap + XAI_PCAP) + XAI_SB) (set once in xai_init, xai_cap a power of two set once in xai_plan); h & (xai_cap - 1) < xai_cap, so its XAI_PCAP cells (XAI_RB bytes) end at most at cell xai_cap + XAI_PCAP - 1, inside the cells; halts on 0") @span(return, XAI_RB) fn xai_run(h: u64) -> u64 {
+@insns(27) @trusted("xai_t is 0 or xm_at(XM_R_AIX, XAI_CE * (xai_cap + XAI_PCAP) + XAI_SB) (set once in xai_init, xai_cap a power of two set once in xai_plan); h & (xai_cap - 1) < xai_cap, so its XAI_PCAP cells (XAI_RB bytes) end at most at cell xai_cap + XAI_PCAP - 1, inside the cells; halts on 0") @span(return, XAI_RB) fn xai_run(h: u64) -> u64 {
     if xai_t == 0 || xai_cap == 0 {
         exit(XAI_HALT);
     }
@@ -143,12 +143,12 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 // full mix rounds were 68). tests/xe_aix's ground addresses spread as with
 // the mix rounds (a cap of 4 stashes 424-493 of 28,000 over five seeds,
 // against 441-490).
-@insns(41) @total @span(a, 20) fn xai_home(a: u64) -> u64 {
+@insns(39) @total @span(a, 20) fn xai_home(a: u64) -> u64 {
     let h = wmul(load64(a) ^ xai_k0, 0x9E3779B97F4A7C15) ^ wmul(load64(a + 8) ^ xai_k1, 0xC2B2AE3D27D4EB4F) ^ wmul(load64(a + 12) ^ xai_k2, 0x165667B19E3779F9);
     return h ^ (h >> 29) ^ (h >> 47);
 }
 
-@insns(27) @total @span(a, 20, c, XAI_CE) fn xai_eq(a: u64, c: u64) -> u64 {
+@insns(25) @total @span(a, 20, c, XAI_CE) fn xai_eq(a: u64, c: u64) -> u64 {
     if load64(c) != load64(a) || load64(c + 8) != load64(a + 8) || load64(c + 12) != load64(a + 12) {
         return 0;
     }
@@ -156,7 +156,7 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 }
 
 // Prefetch the home line of the address at a.
-@insns(66) @total @span(a, 20) fn xai_pf(a: u64) -> u64 {
+@insns(64) @total @span(a, 20) fn xai_pf(a: u64) -> u64 {
     if xai_t != 0 {
         prefetch(xai_run(xai_home(a)));
     }
@@ -167,7 +167,7 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 // empty cell ending its probe, or XAI_RUN when the first xai_pc (at most
 // XAI_PCAP) cells are occupied by other addresses. At load <= 0.5 a lookup
 // reads 1.44 cells on average.
-@insns(1281) @total @span(a, 20, r, XAI_RB) fn xai_slot_r(a: u64, r: u64) -> u64 {
+@insns(1279) @total @span(a, 20, r, XAI_RB) fn xai_slot_r(a: u64, r: u64) -> u64 {
     let w0 = load64(a);
     let w1 = load64(a + 8);
     let w2 = load64(a + 12);
@@ -187,12 +187,12 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 
 // From home h: the index of the address at a, XAI_NONE, or XAI_SLOW.
 // Budget: the static bound (32 cells at 38 instructions); target ~120 (cost model: a probe at 80-100).
-@insns(1330) @total @span(a, 20) fn xai_find_h(a: u64, h: u64) -> u64 {
+@insns(1324) @total @span(a, 20) fn xai_find_h(a: u64, h: u64) -> u64 {
     return xai_find_r(a, xai_run(h));
 }
 
 // In run r: the index of the address at a, XAI_NONE, or XAI_SLOW.
-@insns(1296) @total @span(a, 20, r, XAI_RB) fn xai_find_r(a: u64, r: u64) -> u64 {
+@insns(1294) @total @span(a, 20, r, XAI_RB) fn xai_find_r(a: u64, r: u64) -> u64 {
     let o = xai_slot_r(a, r);
     if o > XAI_RB - XAI_CE {
         xai_nslow = wadd(xai_nslow, 1);
@@ -206,7 +206,7 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 }
 
 // The index of the address at a, XAI_NONE, or XAI_SLOW (xai_find_slow).
-@insns(1364) @total @span(a, 20) fn xai_find(a: u64) -> u64 {
+@insns(1356) @total @span(a, 20) fn xai_find(a: u64) -> u64 {
     return xai_find_h(a, xai_home(a));
 }
 
@@ -223,12 +223,12 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 // From home h: the index of the address at a, assigned (the next free) when
 // new; XAI_NONE when it is new and maxa accounts are assigned; XAI_SLOW when
 // its probe run is full (xai_insert_slow). The writer only.
-@insns(1373) @total @span(a, 20) fn xai_insert_h(a: u64, h: u64) -> u64 {
+@insns(1367) @total @span(a, 20) fn xai_insert_h(a: u64, h: u64) -> u64 {
     return xai_insert_r(a, xai_run(h));
 }
 
 // In run r: as xai_insert_h. The writer only.
-@insns(1339) @total @span(a, 20, r, XAI_RB) fn xai_insert_r(a: u64, r: u64) -> u64 {
+@insns(1337) @total @span(a, 20, r, XAI_RB) fn xai_insert_r(a: u64, r: u64) -> u64 {
     let o = xai_slot_r(a, r);
     if o > XAI_RB - XAI_CE {
         xai_nslow = wadd(xai_nslow, 1);
@@ -250,7 +250,7 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
     return k;
 }
 
-@insns(1407) @total @span(a, 20) fn xai_insert(a: u64) -> u64 {
+@insns(1399) @total @span(a, 20) fn xai_insert(a: u64) -> u64 {
     return xai_insert_h(a, xai_home(a));
 }
 
@@ -266,13 +266,13 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 }
 
 // Batch entry j's run (j < XAI_B checked).
-@insns(22) @trusted("xai_hb holds only 0 (never stored) or values xai_homes stored from xai_run, each the start of an XAI_RB-byte run inside the region's cells (xai_run's reason), the region never unmapped; j is checked below XAI_B and the value against 0; halts otherwise") @span(return, XAI_RB) fn xai_hrun(j: u64) -> u64 {
+@insns(20) @trusted("xai_hb holds only 0 (never stored) or values xai_homes stored from xai_run, each the start of an XAI_RB-byte run inside the region's cells (xai_run's reason), the region never unmapped; j is checked below XAI_B and the value against 0; halts otherwise") @span(return, XAI_RB) fn xai_hrun(j: u64) -> u64 {
     if j >= XAI_B || xai_hb[j] == 0 { exit(XAI_HALT); }
     return xai_hb[j];
 }
 
 // Prefetch the home line of batch entry j (when j < n).
-@insns(20) @total @pre(n <= XAI_B) fn xai_pfh(j: u64, n: u64) -> u64 {
+@insns(18) @total @pre(n <= XAI_B) fn xai_pfh(j: u64, n: u64) -> u64 {
     if j < n && j < XAI_B {
         prefetch(xai_hb[j]);
     }

@@ -153,7 +153,7 @@ var xo_nmask: [u8; 8];
 // RUSAGE_SELF ru_minflt + ru_majflt): the fault meter's counter. A tl0
 // process is one thread, so SELF is the thread.
 var xo_ru: [u8; 144];
-@insns(47) @trusted("raw syscall: getrusage(RUSAGE_SELF) into its own 144-byte xo_ru (struct rusage), reading ru_minflt @64 and ru_majflt @72") fn xo_faults() -> u64 {
+@insns(45) @trusted("raw syscall: getrusage(RUSAGE_SELF) into its own 144-byte xo_ru (struct rusage), reading ru_minflt @64 and ru_majflt @72") fn xo_faults() -> u64 {
     syscall6(98, 0, bufaddr(xo_ru), 0, 0, 0, 0);
     return wadd(load64(bufaddr(xo_ru) + 64), load64(bufaddr(xo_ru) + 72));
 }
