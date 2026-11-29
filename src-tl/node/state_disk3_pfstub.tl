@@ -11,10 +11,6 @@
     return 0;
 }
 
-@total fn d3pf_grow(t0: u64, k0: u64, k1: u64) -> u64 {
-    return 0;
-}
-
 @total fn d3pf_nocut() -> u64 {
     return 0;
 }
