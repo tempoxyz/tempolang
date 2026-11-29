@@ -10,6 +10,8 @@ src-tl/crypto/blake2f.tl
 src-tl/crypto/x86_jit.tl
 src-tl/crypto/secp256k1_jit.tl
 src-tl/crypto/keccak_jit.tl
+src-tl/x86dec.tl
+src-tl/crypto/jit_bound.tl
 src-tl/crypto/sha256_shani.tl
 src-tl/crypto/hash_jit.tl
 src-tl/crypto/bls12381_consts.tl

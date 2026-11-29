@@ -96,7 +96,7 @@ EOF
   # (src-tl/tests/d3pf_front.tl); no handler, so no transaction fields
   # (node/state_disk3_pfstub.tl)
   # shellcheck disable=SC2086
-  "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/crypto/keccak_jit.tl $T/mpt.tl $T/state_root.tl $SF \
+  "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/crypto/keccak_jit.tl $S/x86dec.tl $S/crypto/jit_bound.tl $T/mpt.tl $T/state_root.tl $SF \
     $S/node/state_disk3_pfstub.tl $S/tests/d3pf_front.tl $S/tests/d3rs_front.tl $S/tests/d3c_front.tl "$TMPD/d3_shim.tl" ${DRIVER:+$S/sys.tl} ${XSHIM:-} "${DRIVER:-$S/drivers/node_state_disk.tl}" -o "$OUT"
   exit 0
 fi

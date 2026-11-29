@@ -6165,7 +6165,7 @@ callers' bounds); the node scorecard counts them (`cost_assumed`, a `max` ratche
 - **What is counted**: the code gen.tl emitted, not the source. As it compiles each function's second
   pass (the first pass's code is rewound), gen records an event at the code position of each if's
   condition and arms, each loop's head and body, each inlined body, each call of a function, each
-  return, break and continue (just after its jmp) and the function's epilogue (cost.tl ic_ev, ic_fn). The code between two events is straight-line; cost.tl ic_dec decodes it (the one-byte, 0f,
+  return, break and continue (just after its jmp) and the function's epilogue (cost.tl ic_ev, ic_fn). The code between two events is straight-line; x86dec.tl xd_dec decodes it (the one-byte, 0f,
   0f38 and 0f3a maps, VEX and EVEX: what tl0c and its JITs emit; an unknown byte counts as one
   instruction) into instructions and their classes.
 - **Composition**: straight-line code is its instruction count; an if the larger of its arms (plus its
@@ -6249,6 +6249,36 @@ return) and insns_exit_over (136: a continue goes around); tests/safety ok_insns
 reject_insns_exit_over with their reports. Calls that never return: tests/tl0 insns_noret (an unbounded one too) and insns_noret_over (136: a
 returning arm over the budget); tests/safety ok_insns_noret (with .insns) and reject_insns_noret_over. The measured counterpart is tests/node/ft_budget (instructions:u of the
 builder's execution, per transaction).
+
+Generated code (`@jit(N, "reason")`, or a linear `@jit(C + K * p, "reason")` substituted per call as a
+linear `@cost` is): a call through a pointer (call2) counts N instructions when the
+function whose code it is in (the function, or the innermost inlined body around it) has `@jit(N)`;
+without one it leaves the bound unbounded (137, tests/tl0/jit_none). N is what one call into the
+generated page runs on its longest path, and it is computed, not assumed: the decoder is shared
+(src-tl/x86dec.tl, linked by the compiler and by the programs), a builder copies each page as it
+closes it (crypto/x86_jit.tl xj_vsnap), and at setup the program decodes the copy
+(crypto/jit_bound.tl jb_page): every byte must decode, no indirect branch, every target an
+instruction start, at most one loop (one backward branch, entered only at its top), calls only to
+straight-line subroutines. Its bound is `c + k * T` for T >= 1 trips of the loop (k the longest trip
+to the backward branch, c the longest path at T = 1 less k), and `jb_check` halts (exit 22, a line on
+stderr) unless it is within the consts the callers' `@jit` forms are written in. keccak.tl declares
+KJ_C + KJ_K * T (the plain and AVX-512 pages) and KJ8_C + KJ8_K * T (the 8-way page);
+keccak_use_jit checks each page it builds; tests/jit_bound (src-tl/tests) checks every keccak page
+against them and within 5% of them (a ratchet), measures each page's instructions:u at several trip
+counts (equal to the bound for the plain and 8-way pages on Zen 5), and rejects a page of each shape
+jb_page refuses. What stays written by hand is the trip count at each call (the block count the
+caller stores, n / 136 + 1, the step count), which the `@jit` form names in its reason. check0's
+summary counts `@jit` functions as `jit_verified`; the scorecard reports them beside `cost_assumed`,
+not in it. The decoder also serves checks of what generated code stores (x86dec.tl's header). After
+`xd_lim = n; l = xd_dec(p)`, for the instruction at p: `xd_wr` is 1 when it writes memory through
+an explicit operand (ModRM r/m stores and read-modify-writes, SSE/VEX/EVEX stores, extracts and
+scatters, a2/a3 moffs stores, movs/stos to [rdi]); the written operand is `xd_base` (0..15 for
+rax..r15, `XD_RIP` for rip-relative, the address then p + l + `xd_disp`, `XD_NONE` for an absolute
+address, `xd_disp` itself), `xd_idx` (0..15, 0..31 vector registers when `xd_vsib`, or `XD_NONE`) with
+`xd_scale` (1, 2, 4, 8) and `xd_disp` (sign-extended; `xd_dsc` 1 when it is an EVEX disp8 whose
+tuple scale is not decoded). `xd_stk` marks implicit stack writes (push, call, enter), `xd_k` ==
+`TZ_K_UNK` an undecodable byte, `xd_br/xd_tgt` branches. The access width and register values are
+not reported.
 
 #### The machine description (tl0c/target_zen4.tl)
 
