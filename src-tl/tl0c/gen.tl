@@ -526,7 +526,7 @@ var t0_ch_fo: [u64; T0_CH_N];
     }
     t0_lt_emit(0);
     let n = asm_len;
-    asm_len = ce;
+    t0_rewind(ce);
     if n < ce || n - ce != e - at {
         return 0;
     }
@@ -635,7 +635,7 @@ var t0_ch_fo: [u64; T0_CH_N];
         t0_ch_buf[o] = asm_code[q];
         o = o + 1;
     }
-    asm_len = at;
+    t0_rewind(at);
     t0_lt_end = 0;
     t0_ch_end = 0;
     t0_st_end = 0;
@@ -7955,7 +7955,7 @@ fn gen_func(i: u64) -> u64 {
     }
     if bad1 != 0 || rc_bad != 0 || rc_t != n1 {
         // the fallback (above): rewind and compile it again
-        asm_len = a_len;
+        t0_rewind(a_len);
         asm_n_labels = a_labels;
         asm_n_fixups = a_fix;
         t0_cc_end = 0;
