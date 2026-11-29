@@ -101,6 +101,24 @@ fn vsx_minflt() -> u64 {
     return pf_r64(bufaddr(vsk_ru), 144, 64);
 }
 
+// The same for this thread (RUSAGE_THREAD), read once for both (vsx_tcpu_us
+// reads, vsx_tflt takes its faults).
+var vsk_rt: [u8; 144];
+@trusted("wip diagnostics: getrusage(RUSAGE_THREAD) into vsk_rt, 144 bytes, the kernel's struct rusage size") fn vsk_rusage_t() -> u64 {
+    return syscall6(98, 1, bufaddr(vsk_rt), 0, 0, 0, 0);
+}
+
+fn vsx_tcpu_us() -> u64 {
+    vsk_rusage_t();
+    let b = bufaddr(vsk_rt);
+    let u = wadd(wmul(pf_r64(b, 144, 0), 1000000), pf_r64(b, 144, 8));
+    return wadd(u, wadd(wmul(pf_r64(b, 144, 16), 1000000), pf_r64(b, 144, 24)));
+}
+
+fn vsx_tflt() -> u64 {
+    return pf_r64(bufaddr(vsk_rt), 144, 64);
+}
+
 // The streamed child's placed transactions k0..k1 (first pool slot t0)
 // read ahead (node/state_disk3_pftx.tl d3pf_grow).
 fn vsk_grow(t0: u64, k0: u64, k1: u64) -> u64 {
