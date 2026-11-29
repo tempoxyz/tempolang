@@ -270,6 +270,19 @@ balances[holder] entry back in a plain global (no stamp, no cache): 155.
 tests/gens reject_stale and reject_stale_loop show 154 (an entry read past
 a call that may reach the ender).
 
+## Planted xe pipeline and write-set bugs (no past bug)
+
+xe's block pipeline (src-tl/xe/xe_pipe.tl, session XeBlock) and its write
+set (src-tl/xe/xe_st.tl, session XwBlock) have no fixed bug of their own;
+these cases put plausible ones back: bugrev/xe_seal_unexecuted (a proposal
+seals its selection without executing it: 112), bugrev/xe_block_unfinalized
+(a sealed block never finalized, its refs held for good: 124) and
+bugrev/xw_take_after_end (a shard's entries taken into a range already
+closed, landing under the next block: 123). tests/xe/run.sh's node
+differential catches the run-time side: a chain that differs from the full
+node's, a kernel that runs no transaction, or proposals over twice the full
+node's time.
+
 ## Planted bugs (tests/oracle/mutants.txt)
 
 The oracle's mutants are bugs on purpose: each must make the tl precompile
