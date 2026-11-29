@@ -8,3 +8,4 @@ v2f_check flush
 v2f_checkv flush
 v2m_abort v2wd_wait
 xq_badrole xq_puts
+xq_set_role xq_puts
