@@ -824,6 +824,9 @@ fn vsx_rx_same() -> u64 {
     vsx_dgset(8, vsk_diag(20));
     vsx_dgset(9, vsx_minflt());
     vsx_dgset(10, vsx_cpu_us());
+    vsx_dgset(11, vsk_diag(4));
+    vsx_dgset(12, vsk_diag(5));
+    vsx_dgset(13, vsk_diag(6));
     vsx_rset(7, imp_now_us());
     vsx_rset(8, imp_sx_naps);
     vsx_rset(0, st);
@@ -857,7 +860,7 @@ fn vt_sx_vx() -> u64 {
         put_num(vsx_us_load); put('/'); put_num(vsx_us_root); put('/'); put_num(vsx_d_af); put('/');
         put_num(vsx_d_sf); put('/'); put_num(vsx_d_st); put('/'); put_num(vsx_d_pf);
         let i = 0;
-        while i < 11 fuel 11 {
+        while i < 14 fuel 14 {
             put('/');
             put_num(vsx_dg(i));
             i = i + 1;
