@@ -39,16 +39,6 @@ const RS_NONE = 18446744073709551615;
 const RS_F_RCPT = 1;         // receipts recorded (executed)
 const RS_F_ROOTS = 2;        // receipts, bloom and state roots matched
 
-// The calls into still-@legacy files, each a one-line audited forwarder:
-// node/rpc_pool.tl (the follower's pool), node/rpc_workers.tl (the front's
-// forwarded requests) and, in the validator build, node/val_rpc.tl.
-@trusted("node/rpc_pool.tl's rpool_on_block (@legacy, not checked yet): drops the pool's mined transactions after a stored block") fn rpl_on_block() -> u64 { return rpool_on_block(); }
-@trusted("node/rpc_pool.tl's rpool_tx_by_hash (@legacy, not checked yet): h32 is rs_tmp, 256 bytes") fn rpl_tx_by_hash(h32: u64) -> u64 { return rpool_tx_by_hash(h32); }
-@trusted("node/rpc_pool.tl's rpool_pending_nonce (@legacy, not checked yet): a20 is rpc_a20, 32 bytes") fn rpl_pending_nonce(a20: u64, n: u64) -> u64 { return rpool_pending_nonce(a20, n); }
-@trusted("node/rpc_pool.tl's rpool_prefetch (@legacy, not checked yet): the n bytes at a lie in the request rpc_handle was given") fn rpl_prefetch(a: u64, n: u64) -> u64 { return rpool_prefetch(a, n); }
-@trusted("node/rpc_pool.tl's rpc_pool dispatcher (@legacy, not checked yet): m is the request's method, mn <= 65536 bytes") fn rpl_pool(m: u64, mn: u64) -> u64 { return rpc_pool(m, mn); }
-@trusted("node/rpc_pool.tl's rfr_dispatch (@legacy, not checked yet): a validator's front worker; m is the request's method, mn <= 65536 bytes") fn rpl_rfr_dispatch(m: u64, mn: u64) -> u64 { return rfr_dispatch(m, mn); }
-
 var rs_mem: u64;
 var rs_cap: u64;             // ring bytes (RS_CAP unless the H line names a size; at most RS_MAX)
 var rs_head_off: u64;        // next write offset
@@ -359,7 +349,7 @@ var rs_pn_save: u64;
     rs_head = num;
     rs_have = 1;
     rpc_n_blocks = wadd(rpc_n_blocks, 1);
-    rpl_on_block();
+    rpool_on_block();
     rws_on_block(s);
     return 0;
 }
@@ -967,7 +957,7 @@ fn m_tx_by_hash() -> u64 {
     }
     let s = rs_tx_by_hash(mem_sl(rs_tmp, 256, 0, 32));
     if s == RS_NONE {
-        if rpl_tx_by_hash(rs_tmp) == 1 {
+        if rpool_tx_by_hash(rs_tmp) == 1 {
             return 0;
         }
         return rj_null();
@@ -1696,7 +1686,7 @@ fn m_tx_count() -> u64 {
     }
     let n1 = rpc_pl[1];
     if rpc_np >= 2 && rq_is_str(rq_param(1, n1), n1, rt_pending) == 1 {
-        return rj_qty(rpl_pending_nonce(bufaddr(rpc_a20), if_nonce));
+        return rj_qty(rpool_pending_nonce(bufaddr(rpc_a20), if_nonce));
     }
     return rj_qty(if_nonce);
 }
@@ -2210,7 +2200,7 @@ var rpc_extra_ret: u64;
         return rpc_fail(1, 32601, rm_nometh, 24); // no method name is this long
     }
     // a validator's front worker (node/rpc_pool.tl rfr_dispatch)
-    if rfr_ph != 0 { return rpl_rfr_dispatch(m, mn); }
+    if rfr_ph != 0 { return rfr_dispatch(m, mn); }
     if rq_eq(m, mn, rn_chainId) == 1 { return rj_qty(imp_chain); }
     if rq_eq(m, mn, rn_blockNumber) == 1 {
         if rs_have == 0 { return rj_qty(0); }
@@ -2243,7 +2233,7 @@ var rpc_extra_ret: u64;
     if rq_eq(m, mn, rn_rawHeader) == 1 { return m_raw_block(1); }
     if rq_eq(m, mn, rn_rawTx) == 1 { return m_raw_tx(); }
     if rpc_filters(m, mn) == 1 { return rpc_extra_ret; }
-    if rpl_pool(m, mn) == 1 { return rpc_extra_ret; }
+    if rpc_pool(m, mn) == 1 { return rpc_extra_ret; }
     if rpc_ws_methods(m, mn) == 1 { return rpc_extra_ret; }
     if rpc_gas_dispatch(m, mn) == 1 { return rpc_gas_ret; }
     if rpc_extra(m, mn) == 1 { return rpc_extra_ret; }
@@ -2401,7 +2391,7 @@ var rpc_null_id: [u8; 8] = "null";
         }
         // a batch's raw transactions go to the sender recovery workers
         // first (node/rpc_pool.tl rpool_prefetch)
-        rpl_prefetch(a + pi, n - pi);
+        rpool_prefetch(a + pi, n - pi);
         // rq_elems' arrays are reused by every request: walk the batch by
         // skipping value by value instead
         rj_arr();

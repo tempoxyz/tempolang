@@ -76,9 +76,8 @@
 //
 // Checked: the buffers are span globals of constant size (one nd_mmap
 // each), read per transaction through mem_sl slices. The @trusted
-// functions are one-line forwarders: into @legacy node code (rpc_pool.tl's
-// pl_init and pl_decode), argv, and the syscalls outside the checker's
-// typed set (getsockname, epoll_create1, epoll_ctl, epoll_wait, futex).
+// functions are one-line forwarders: argv, and the syscalls outside the
+// checker's typed set (getsockname, epoll_create1, epoll_ctl, epoll_wait, futex).
 
 const DBX_MAXN = 32768;        // transactions at most
 const DBX_MAXB = 327;          // batch requests at most (DBX_MAXN / DBX_B)
@@ -195,8 +194,6 @@ var dbx_t256: [u8; 16] = "total_b256";
 
 // ---- forwarders ----------------------------------------------------------------
 
-@trusted("node/rpc_pool.tl's pl_init (@legacy, not checked yet): maps the pool's buffers once") fn dbx_pl_init() -> u64 { return pl_init(); }
-@trusted("node/rpc_pool.tl's pl_decode (@legacy, not checked yet) of the n bytes the caller copied to pl_buf (n <= PL_BUFCAP)") fn dbx_pl_decode(n: u64) -> u64 { return pl_decode(n); }
 // Bytes 16..48 of worker 0's first ring entry: the staged call's hash (node/rpc_fw.tl rfr_ent).
 @total @span(return, 32) fn dbx_stg_hash() -> u64 { return mem_sl(rfr_ent(0, 0), RFR_ES, 16, 32); }
 @trusted("argv: copies command-line argument i (at most 23 bytes) into the 24-byte dbx_arg") fn dbx_argv(i: u64) -> u64 { return argv(i, dbx_arg, 0, 23); }
@@ -905,7 +902,7 @@ fn dbx_drain() -> u64 {
     let m = dbx_hex(i);
     keccak256(dbx_plbuf(), m, dbx_hp(i));
     rs_pool_mark();
-    let t = dbx_pl_decode(m);
+    let t = pl_decode(m);
     if t >= POOL || tx_sighash(t, dbx_shp(i)) != 0 {
         rs_pool_release();
         return dbx_bad(16);
@@ -1022,7 +1019,7 @@ fn dbx_st_decode() -> u64 {
     while i < dbx_n fuel DBX_MAXN {
         let m = dbx_copy(i);
         rs_pool_mark();
-        if dbx_pl_decode(m) >= POOL {
+        if pl_decode(m) >= POOL {
             dbx_bad(5);
         }
         rs_pool_release();
@@ -1635,7 +1632,7 @@ fn main() -> u64 {
     pc_jit_init();
     sk_init();
     rpc_init();
-    dbx_pl_init();
+    pl_init();
     read_all();
     let want = dbx_arg_num(1, 20000);
     dbx_runs = dbx_arg_num(2, 7);

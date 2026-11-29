@@ -134,21 +134,14 @@ fn vr_fr_go() -> u64 {
     }
     vr_fr_k = imp_env(bufaddr(vr_k_rpcw), 8, d);
     if vr_fr_pend == 1 && spv_env() != 1 {
-        vr_fr_n = vrl_rfr_start(vr_fr_k);
+        vr_fr_n = rfr_start(vr_fr_k);
     }
     vr_fr_pend = 0;
     return 0;
 }
 
-// Calls into files not checked yet (node/rpc_pool.tl, node/rpc_workers.tl),
-// each a one-line audited forwarder.
-@trusted("node/rpc_workers.tl's rfr_start (@legacy, not checked yet)") fn vrl_rfr_start(k: u64) -> u64 { return rfr_start(k); }
-@trusted("node/rpc_pool.tl's pl_init (@legacy, not checked yet)") fn vrl_pl_init() -> u64 { return pl_init(); }
-@trusted("node/rpc_pool.tl's pl_head_env (@legacy, not checked yet)") fn vrl_pl_head_env() -> u64 { return pl_head_env(); }
-@trusted("node/rpc_pool.tl's pl_admit of the n request bytes at pl_buf (@legacy, not checked yet)") fn vrl_pl_admit(n: u64) -> u64 { return pl_admit(n); }
-@trusted("node/rpc_pool.tl's pl_remove of entry i < PL_N (@legacy, not checked yet), after pl_sink_del of its 32-byte hash at pl_hash + 32 i") @effect(lanegap) fn vrl_pl_drop(i: u64) -> u64 { pl_sink_del(pl_hash + i * 32); return pl_remove(i); }
-@trusted("node/rpc_pool.tl's rpool_gossip_in of the n bytes at p (@legacy, not checked yet)") @span(p, n) fn vrl_rpool_gossip_in(p: u64, n: u64) -> u64 { return rpool_gossip_in(p, n); }
-@trusted("node/rpc_pool.tl's rpool_raw of the 32-byte hash at h32 (@legacy, not checked yet)") @span(h32, 32) fn vrl_rpool_raw(h32: u64) -> u64 { return rpool_raw(h32); }
+// A pool entry leaves the block builder and the pool together.
+@effect(lanegap) fn vrl_pl_drop(i: u64) -> u64 { pl_sink_del(pl_hashp(i)); return pl_remove(i); }
 
 // node/rpc.tl rpc_extra's hook: the validator's own methods
 // (node/val_harness.tl vh_method), their pool part here: 1 when m is one,
@@ -158,7 +151,7 @@ fn vr_fr_go() -> u64 {
     if k == 0 {
         return 0;
     }
-    vrl_pl_init();
+    pl_init();
     let n = 0;
     if k == VH_FUND {
         if rpc_np < 1 {
@@ -166,7 +159,7 @@ fn vr_fr_go() -> u64 {
             return 1;
         }
         let bf = 0;
-        if vrl_pl_head_env() == 0 && pl_env != 0 {
+        if pl_head_env() == 0 && pl_env != 0 {
             bf = load64(pl_env + BE_BASE_FEE);
         }
         vh_ret = 0;
@@ -176,7 +169,7 @@ fn vr_fr_go() -> u64 {
             return 1;
         }
         mem_copy(pl_buf, bufaddr(vh_e), tn);
-        if vrl_pl_admit(tn) != 0 {
+        if pl_admit(tn) != 0 {
             rpc_extra_ret = 1;
             return 1;
         }
@@ -254,7 +247,7 @@ var vr_fr_s: u64;                  // vr_fr_e is rfr_ent(vr_fr_s, vr_fr_d)
 var vr_fr_d: u64;
 fn vr_fr_one(s: u64, d: u64) -> u64 {
     let e = rfr_ent(s, d);
-    vrl_pl_init();
+    pl_init();
     let n = load64(e);
     mem_copy(pl_buf, e + RFR_EBYTES, n);
     rpc_eneg = 0;
@@ -263,7 +256,7 @@ fn vr_fr_one(s: u64, d: u64) -> u64 {
     vr_fr_s = s;
     vr_fr_d = d;
     vr_fr_e = e;
-    let r = vrl_pl_admit(n);
+    let r = pl_admit(n);
     vr_fr_e = 0;
     store64(e + 72, r);
     if r != 0 {
@@ -470,7 +463,7 @@ fn vr_poll_until(end: u64) -> u64 {
         return 0;
     }
     vr_gin = 1;
-    let r = vrl_rpool_gossip_in(p, n);
+    let r = rpool_gossip_in(p, n);
     vr_gin = 0;
     return r;
 }
@@ -501,14 +494,14 @@ var vr_rawp: u64;
     if vr_on == 0 || spv_role == 1 {
         return 0;
     }
-    return vrl_rpool_raw(h32) != 0;
+    return rpool_raw(h32) != 0;
 }
 
 @span(h32, 32) fn vr_pool_raw(h32: u64) -> u64 {
     if vr_on == 0 || spv_role == 1 {
         return 0;
     }
-    let n = vrl_rpool_raw(h32);
+    let n = rpool_raw(h32);
     vr_rawp = rpool_rawp;
     return n;
 }

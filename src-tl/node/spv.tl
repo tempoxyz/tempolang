@@ -81,7 +81,7 @@ fn spv_start() -> u64 {
     let mapped = spv_map();
     spv_m2 = nd_shm(SPV_M2);
     if mapped == 0 || spv_m2 == 0 {
-        vr_fr_n = vrl_rfr_start(vr_fr_k);
+        vr_fr_n = rfr_start(vr_fr_k);
         return 0;
     }
     spv_sb = nd_mmap(SPV_SB);
@@ -96,7 +96,7 @@ fn spv_start() -> u64 {
         spv_child(imp_pdeath(spv_ppid));
     }
     if pid > 18446744073709547520 {
-        vr_fr_n = vrl_rfr_start(vr_fr_k);
+        vr_fr_n = rfr_start(vr_fr_k);
         return 0;
     }
     spv_pid = pid;
@@ -405,7 +405,7 @@ fn spv_child(armed: PdArmed) -> u64 {
     // process's own, forked without the state they never read
     // (node/val_harness.tl vh_fork_idle)
     vh_fork_idle(1);
-    vr_fr_n = vrl_rfr_start(vr_fr_k);
+    vr_fr_n = rfr_start(vr_fr_k);
     rcw_start(vg_recw);
     vh_fork_idle(0);
     vg_inrun = 1;

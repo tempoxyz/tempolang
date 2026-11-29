@@ -248,6 +248,10 @@ fn pl_init() -> u64 {
     if pl_txb == 0 { exit(99); }
     return pl_txb;
 }
+// The block builder's and recovery's hooks: node/val_rpc.tl's in the validator
+// build (@legacy, not checked yet), node/rpc_sink_none.tl's elsewhere: one
+// audited forwarder each until val_rpc.tl is checked.
+
 @total @span(return, PL_BUFCAP) fn pl_bufp() -> u64 {
     if pl_buf == 0 { exit(99); }
     return pl_buf;
@@ -278,25 +282,25 @@ fn pl_init() -> u64 {
 const PL_N32 = 4194304;            // PL_N x 32
 @total @span(return, 32) fn pl_hashp(i: u64) -> u64 {
     if pl_hash == 0 || i >= PL_N { exit(99); }
-    return mem_sl(pl_hash, PL_N32, 32 * i, 32);
+    return pl_hash + 32 * i;
 }
 @total @span(return, 32) fn pl_fromp(i: u64) -> u64 {
     if pl_from == 0 || i >= PL_N { exit(99); }
-    return mem_sl(pl_from, PL_N32, 32 * i, 32);
+    return pl_from + 32 * i;
 }
 @total @span(return, 32) fn pl_nkp(i: u64) -> u64 {
     if pl_nk == 0 || i >= PL_N { exit(99); }
-    return mem_sl(pl_nk, PL_N32, 32 * i, 32);
+    return pl_nk + 32 * i;
 }
 // Cell i of key table w (0 pl_hx, 1 pl_sx, 2 pl_ax; PL_HN cells each).
 const PL_HB = 2097152;             // PL_HN x 8
 @total fn pl_cell(w: u64, i: u64) -> u64 {
     if i >= PL_HN { exit(99); }
-    return load64(mem_sl(pl_tab(w), PL_HB, 8 * i, 8));
+    return load64(pl_tab(w) + 8 * i);
 }
 @total fn pl_cell_set(w: u64, i: u64, v: u64) -> u64 {
     if i >= PL_HN { exit(99); }
-    store64(mem_sl(pl_tab(w), PL_HB, 8 * i, 8), v);
+    store64(pl_tab(w) + 8 * i, v);
     return 0;
 }
 
@@ -618,11 +622,11 @@ fn pl_fields(t: u64) -> u64 {
     } else if ty != TxType.Tempo {
         pl_has_value = pool_l(fld(s, 6)) != 0;
     }
-    let i = 0;
-    while i < 32 fuel 32 {
-        store8(mem_sl(plf_nkp(), 32, i, 1), 0);
-        i = i + 1;
-    }
+    let nk = plf_nkp();
+    store64(nk, 0);
+    store64(nk + 8, 0);
+    store64(nk + 16, 0);
+    store64(nk + 24, 0);
     if ty == TxType.Legacy {
         plf_nonce = pool_v(fld(s, 0));
         plf_mf = pl_u64f(fld(s, 1));
@@ -651,17 +655,18 @@ fn pl_fields(t: u64) -> u64 {
         plf_nonce = pool_v(fld(s, 7));
         plf_vb = pool_v(fld(s, 8));
         plf_va = pool_v(fld(s, 9));
-        let z = 1;
-        let all = 1;
-        i = 0;
-        while i < 32 fuel 32 {
-            if load8(mem_sl(plf_nkp(), 32, i, 1)) != 0 {
-                z = 0;
-            }
-            if load8(mem_sl(plf_nkp(), 32, i, 1)) != 255 {
-                all = 0;
-            }
-            i = i + 1;
+        // the nonce key all zero bytes (z) or all 255 (all), a word at a time
+        let w0 = load64(nk);
+        let w1 = load64(nk + 8);
+        let w2 = load64(nk + 16);
+        let w3 = load64(nk + 24);
+        let z = 0;
+        if (w0 | w1 | w2 | w3) == 0 {
+            z = 1;
+        }
+        let all = 0;
+        if (w0 & w1 & w2 & w3) == 18446744073709551615 {
+            all = 1;
         }
         if all == 1 {
             plf_kind = PL_KEXP;
@@ -1294,30 +1299,30 @@ var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropp
 }
 
 @total @span(return, PL_HB) fn pl_tab(w: u64) -> u64 {
-    if pl_hx == 0 || pl_sx == 0 || pl_ax == 0 {
-        exit(99);
-    }
     if w == 0 {
+        if pl_hx == 0 { exit(99); }
         return pl_hx;
     }
     if w == 1 {
+        if pl_sx == 0 { exit(99); }
         return pl_sx;
     }
+    if pl_ax == 0 { exit(99); }
     return pl_ax;
 }
 
 fn pl_ix_put(w: u64, s: u64) -> u64 {
     let t = pl_tab(w);
-    let i = pl_home(pl_skey(w, s));
+    let i = pl_home(pl_skey(w, s)) & (PL_HN - 1);
     let it = 0;
-    while it < PL_HN && pl_cell(w, i) != 0 fuel PL_HN {
+    while it < PL_HN && load64(t + 8 * i) != 0 fuel PL_HN {
         i = (i + 1) & (PL_HN - 1);
         it = it + 1;
     }
     if it >= PL_HN || s >= PL_N {
         exit(99);                       // never: the table holds at most PL_N of its PL_HN cells
     }
-    pl_cell_set(w, i, s + 1);
+    store64(t + 8 * i, s + 1);
     return 0;
 }
 
@@ -1325,33 +1330,40 @@ fn pl_ix_put(w: u64, s: u64) -> u64 {
 // past it.
 fn pl_ix_hole(w: u64, i0: u64) -> u64 {
     let t = pl_tab(w);
+    if i0 >= PL_HN {
+        exit(99);                       // never: cells are below PL_HN
+    }
     let i = i0;
     let j = i;
     let it = 0;
     while it < PL_HN fuel PL_HN {
         it = it + 1;
         j = (j + 1) & (PL_HN - 1);
-        let v = pl_cell(w, j);
+        let v = load64(t + 8 * j);
         if v == 0 {
             break;
         }
         let k = pl_home(pl_skey(w, v - 1));
         if (i <= j && (k <= i || k > j)) || (i > j && k <= i && k > j) {
-            pl_cell_set(w, i, v);
+            store64(t + 8 * i, v);
             i = j;
         }
     }
-    pl_cell_set(w, i, 0);
+    store64(t + 8 * i, 0);
     return 0;
 }
 
 // The cell of table w holding slot s, PL_NONE when none does.
 fn pl_ix_cell(w: u64, s: u64) -> u64 {
     let t = pl_tab(w);
-    let i = pl_home(pl_skey(w, s));
+    let i = pl_home(pl_skey(w, s)) & (PL_HN - 1);
     let it = 0;
-    while it < PL_HN && pl_cell(w, i) != 0 fuel PL_HN {
-        if pl_cell(w, i) == wadd(s, 1) {
+    while it < PL_HN fuel PL_HN {
+        let c = load64(t + 8 * i);
+        if c == 0 {
+            break;
+        }
+        if c == wadd(s, 1) {
             return i;
         }
         i = (i + 1) & (PL_HN - 1);
@@ -1373,11 +1385,12 @@ fn pl_find_hash(h32: u64) -> u64 {
         return PL_NONE;
     }
     let k = load64(h32);
-    let i = pl_home(k);
+    let t = pl_tab(0);
+    let i = pl_home(k) & (PL_HN - 1);
     let it = 0;
     while it < PL_HN fuel PL_HN {
         it = it + 1;
-        let c = pl_cell(0, i);
+        let c = load64(t + 8 * i);
         if c == 0 {
             break;
         }
@@ -1400,11 +1413,12 @@ fn pl_find_hash(h32: u64) -> u64 {
         return PL_NONE;
     }
     let k = pl_lkey(a20, kind, key32, n);
-    let i = pl_home(k);
+    let t = pl_tab(1);
+    let i = pl_home(k) & (PL_HN - 1);
     let it = 0;
     while it < PL_HN fuel PL_HN {
         it = it + 1;
-        let c = pl_cell(1, i);
+        let c = load64(t + 8 * i);
         if c == 0 {
             break;
         }
@@ -1433,11 +1447,12 @@ fn pl_has_nonce(a20: u64, kind: u64, key32: u64, n: u64) -> u64 {
 // The first entry of sender a20, PL_NONE when it has none.
 fn pl_afirst(a20: u64) -> u64 {
     let k = pl_akey(a20);
-    let i = pl_home(k);
+    let t = pl_tab(2);
+    let i = pl_home(k) & (PL_HN - 1);
     let it = 0;
     while it < PL_HN fuel PL_HN {
         it = it + 1;
-        let c = pl_cell(2, i);
+        let c = load64(t + 8 * i);
         if c == 0 {
             break;
         }
@@ -1496,10 +1511,17 @@ fn pl_rawp(i: u64) -> u64 {
     }
     return wadd(pl_raw, wmul(i, PL_SMALL));
 }
+// The same n = pl_len[i] bytes as a span, for the block builder's copy.
+@trusted("entry i's raw bytes: pl_big[i] maps pl_bcap[i] >= pl_len[i] bytes (pl_put allocates it when longer than PL_SMALL), else its PL_SMALL-byte slot of pl_raw (PL_N * PL_SMALL bytes); n == pl_len[i] and i < PL_N are checked here") @span(return, n) fn pl_rawn(i: u64, n: u64) -> u64 {
+    if i >= PL_N || n != pl_len[i] || pl_raw == 0 {
+        exit(99);
+    }
+    return pl_rawp(i);
+}
 
 @ensures(pl_count == old(pl_count) + 1 && pl_seqn == old(pl_seqn) + 1 && pl_nput == old(pl_nput) + 1) fn pl_put(i: u64, n: u64, h32: u64) -> u64 {
-    if i >= PL_N || pl_count >= PL_N {
-        exit(99);                  // never: slots are below PL_N, and pl_count counts the used ones
+    if i >= PL_N || pl_count >= PL_N || n > PL_BUFCAP {
+        exit(99);                  // never: slots are below PL_N, pl_count counts the used ones, n bytes came in pl_buf
     }
     if pl_seqn == 18446744073709551615 || pl_nput == 18446744073709551615 {
         exit(99);                  // never: one put a nanosecond would take 584 years
@@ -2499,7 +2521,8 @@ fn pl_fit(i: u64) -> u64 {
             if pl_used[j2] == 1 && pl_sub[j2] == PL_PENDING {
                 pl_sink_new = 1 - pl_gsp[j2];
                 pl_sink_miss = 0;
-                pl_sink_add(pl_rawp(j2), pl_len[j2], pl_hashp(j2));
+                let rn_j2 = pl_len[j2];
+                pl_sink_add(pl_rawn(j2, rn_j2), rn_j2, pl_hashp(j2));
                 if pl_sink_miss == 0 {
                     pl_gsp[j2] = 1;
                 }
@@ -2935,7 +2958,8 @@ fn pl_announce(i: u64) -> u64 {
     pl_sink_from = pl_fromp(i);
     pl_sink_miss = 0;
     pl_sink_peer = pl_gadm == 1 && pl_direct == i + 1;   // the entries it promoted still go out
-    pl_sink_add(pl_rawp(i), pl_len[i], pl_hashp(i));
+    let rn_i = pl_len[i];
+    pl_sink_add(pl_rawn(i, rn_i), rn_i, pl_hashp(i));
     if pl_sink_miss == 1 && pl_sink_new == 1 {
         pl_gsp[i] = 0;
     }
@@ -3013,7 +3037,7 @@ fn pl_announce(i: u64) -> u64 {
     ex_copy_s(dst, src, n);
     return pl_tx_json_bufl(n, hh, fr);
 }
-@trusted("node/rpc_pool.tl's pl_tx_json_buf (not checked yet: pl_decode, pl_fields, pl_pending_form): the n <= PL_BUFCAP bytes at pl_buf as a pending transaction object") @span(h32, 32, from20, 32) @pre(n <= PL_BUFCAP) fn pl_tx_json_bufl(n: u64, h32: u64, from20: u64) -> u64 { return pl_tx_json_buf(n, h32, from20); }
+@span(h32, 32, from20, 32) @pre(n <= PL_BUFCAP) fn pl_tx_json_bufl(n: u64, h32: u64, from20: u64) -> u64 { return pl_tx_json_buf(n, h32, from20); }
 
 // eth_getTransactionCount at "pending" (node/rpc.tl): the account nonce n
 // past the sender's pooled transactions at n, n + 1, ... (reth's highest
@@ -3491,4 +3515,3 @@ fn m_txpool_from() -> u64 {
     return rfr_reply();
 }
 
-@legacy;

@@ -311,7 +311,7 @@ fn xin_start() -> u64 {
     if vr_fr_n == 0 {
         // they read no state: forked without it (node/val_harness.tl)
         vh_fork_idle(1);
-        vr_fr_n = vrl_rfr_start(vr_fr_k);
+        vr_fr_n = rfr_start(vr_fr_k);
         vh_fork_idle(0);
     }
     xin_role_a();

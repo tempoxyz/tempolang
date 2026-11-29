@@ -128,30 +128,10 @@ const EA_LOGN = 256;
 const EA_BLK = 40000;
 const EA_PC = 1048576;
 
-// ---- the legacy node code it drives: one-line forwarders -------------------
+// ---- node code it drives through wrappers ------------------------------------
 
-@trusted("node/rpc_pool.tl's pl_init (@legacy, not checked yet)") fn eal_pl_init() -> u64 { return pl_init(); }
-@trusted("node/rpc_pool.tl's pl_head_env (@legacy, not checked yet)") fn eal_pl_head_env() -> u64 { return pl_head_env(); }
-@trusted("node/rpc_pool.tl's pl_decode of the n bytes at pl_buf (@legacy, not checked yet)") fn eal_pl_decode(n: u64) -> u64 { return pl_decode(n); }
-@trusted("node/rpc_pool.tl's pl_admit of the n bytes at pl_buf (@legacy, not checked yet)") fn eal_pl_admit(n: u64) -> u64 { return pl_admit(n); }
-@trusted("node/rpc_pool.tl's pl_find_hash of the 32 bytes at h32 (@legacy, not checked yet)") fn eal_pl_find_hash(h32: u64) -> u64 { return pl_find_hash(h32); }
-@trusted("node/rpc_pool.tl's pl_find_slot of the 20 bytes at a20 (@legacy, not checked yet)") fn eal_pl_find_slot(a20: u64) -> u64 { return pl_find_slot(a20); }
-@trusted("node/rpc_pool.tl's pl_shed_new (@legacy, not checked yet)") fn eal_pl_shed_new() -> u64 { return pl_shed_new(); }
-@trusted("node/rpc_pool.tl's pl_fields of decoded slot t (@legacy, not checked yet)") fn eal_pl_fields(t: u64) -> u64 { return pl_fields(t); }
-@trusted("node/rpc_pool.tl's pl_aa_limits of struct slot s (@legacy, not checked yet)") fn eal_pl_aa_limits(s: u64) -> u64 { return pl_aa_limits(s); }
-@trusted("node/rpc_pool.tl's pl_intrinsic of decoded slot t (@legacy, not checked yet)") fn eal_pl_intrinsic(t: u64) -> u64 { return pl_intrinsic(t); }
-@trusted("node/rpc_pool.tl's pl_state_nonce of the 20 bytes at a20 and the 32-byte key32 (@legacy, not checked yet)") fn eal_pl_state_nonce(a20: u64, kind: u64, key32: u64) -> u64 { return pl_state_nonce(a20, kind, key32); }
-@trusted("node/rpc_pool.tl's pl_admit_room (@legacy, not checked yet)") fn eal_pl_admit_room(n: u64) -> u64 { return pl_admit_room(n); }
 @trusted("node/rpc_pool.tl's pl_lost_fill of pl_lfpk(the 20 bytes at a20, kind, the 32-byte key32) (@legacy, not checked yet)") fn eal_pl_lost_fill(a20: u64, kind: u64, key32: u64, nonce: u64) -> u64 { return pl_lost_fill(pl_lfpk(a20, kind, key32), nonce); }
-@trusted("node/rpc_pool.tl's pl_put of the n bytes at pl_buf and the 32 bytes at h32 (@legacy, not checked yet)") fn eal_pl_put(i: u64, n: u64, h32: u64) -> u64 { return pl_put(i, n, h32); }
-@trusted("node/rpc_pool.tl's pl_place (@legacy, not checked yet)") fn eal_pl_place(i: u64, vsn: u64) -> u64 { return pl_place(i, vsn); }
-@trusted("node/rpc_pool.tl's pl_fit (@legacy, not checked yet)") fn eal_pl_fit(i: u64) -> u64 { return pl_fit(i); }
-@trusted("node/rpc_pool.tl's pl_announce_new (@legacy, not checked yet)") fn eal_pl_announce_new() -> u64 { return pl_announce_new(); }
-@trusted("node/rpc_pool.tl's pl_remove (@legacy, not checked yet), granted lanegap: the bench drops every entry at once, which opens no lane gap") @grant(lanegap) fn eal_pl_remove(i: u64) -> u64 { return pl_remove(i); }
-@trusted("node/rpc_pool.tl's pl_rawp: entry i's raw bytes (@legacy, not checked yet)") fn eal_pl_rawp(i: u64) -> u64 { return pl_rawp(i); }
-@trusted("node/rpc_pool.tl's pl_head_bf (@legacy, not checked yet)") fn eal_pl_head_bf() -> u64 { return pl_head_bf(); }
-@trusted("node/rpc_pool.tl's pl_sender_pass of the 20 bytes at a20 (@legacy, not checked yet)") fn eal_pl_sender_pass(a20: u64) -> u64 { return pl_sender_pass(a20); }
-@trusted("node/rpc_pool.tl's rpool_on_block (@legacy, not checked yet)") fn eal_rpool_on_block() -> u64 { return rpool_on_block(); }
+@grant(lanegap) fn eal_pl_remove(i: u64) -> u64 { return pl_remove(i); }
 @trusted("node/val_rpc.tl's vr_anchor of the n block bytes at b (ea_gen_synth's block, a buffer without a span)") fn eal_vr_anchor(b: u64, n: u64) -> u64 { return vr_anchor(b, n); }
 @trusted("node/val_rpc.tl's spv_sink of a pool entry's n raw bytes at p and its 32-byte hash at h32 (node/rpc_pool.tl's entry slots, which carry no span)") fn eal_spv_sink(p: u64, n: u64, h32: u64) -> u64 { return spv_sink(p, n, h32); }
 @trusted("the state front's state_begin_block (node/state_api.tl or drivers/engine_admit_state.tl, @legacy or trusted)") fn eal_state_begin_block(number: u64, root32: u64) -> u64 { return state_begin_block(number, root32); }
@@ -615,7 +595,7 @@ fn ea_nline() -> u64 {
     let n = ea_len(i);
     mem_copy(pl_buf, ea_rawp(i), n);
     rs_pool_mark();
-    let t = eal_pl_decode(n);
+    let t = pl_decode(n);
     let h = bufaddr(ea_qh);
     let snd = bufaddr(ea_pa);
     if t >= POOL || recover_sender(t, snd) != IF_OK || tx_sighash(t, h) != 0 {
@@ -666,14 +646,14 @@ fn ea_stateless(n: u64) -> u64 {
     }
     let s = pool_v(t);
     let ty = TxType(pool_o(t));
-    eal_pl_fields(t);
+    pl_fields(t);
     if ty == TxType.Legacy && pool_l(fld(s, 7)) == 0 && pool_l(fld(s, 8)) == 0 {
         return 1;
     }
     if n > PL_MAXIN {
         return 2;
     }
-    if ty == TxType.Tempo && eal_pl_aa_limits(s) != 0 {
+    if ty == TxType.Tempo && pl_aa_limits(s) != 0 {
         return 3;
     }
     if ty == TxType.Tempo && plf_vb != 0 {
@@ -693,7 +673,7 @@ fn ea_stateless(n: u64) -> u64 {
     }
     if ty != TxType.Tempo {
         gas_set_fork(FORK_OSAKA, na_tempo(ea_env64(BE_HARDFORK)));
-        eal_pl_intrinsic(t);
+        pl_intrinsic(t);
         if plf_gas < pl_ireq || plf_gas < pl_freq {
             return 7;
         }
@@ -760,12 +740,12 @@ fn ea_seq(i: u64, rec: u64) -> u64 {
     }
     mem_copy(pl_buf, ea_rawp(i), n);
     ea_tick(0);
-    if eal_pl_head_env() != 0 {
+    if pl_head_env() != 0 {
         return 10;
     }
     ea_tick(1);
     rs_pool_mark();
-    pl_t = eal_pl_decode(n);
+    pl_t = pl_decode(n);
     if pl_t >= POOL {
         rs_pool_release();
         return 11;
@@ -795,8 +775,8 @@ fn ea_seq(i: u64, rec: u64) -> u64 {
         rs_pool_release();
         return 14;
     }
-    eal_pl_fields(pl_t);
-    if eal_pl_shed_new() == 1 && eal_pl_find_slot(bufaddr(pl_from20)) == PL_NONE {
+    pl_fields(pl_t);
+    if pl_shed_new() == 1 && pl_find_slot(bufaddr(pl_from20)) == PL_NONE {
         rs_pool_release();
         return 15;
     }
@@ -812,7 +792,7 @@ fn ea_seq(i: u64, rec: u64) -> u64 {
     }
     pl_vsn = 0;
     if plf_kind != PL_KEXP {
-        let sn = eal_pl_state_nonce(bufaddr(pl_from20), plf_kind, plf_nk);
+        let sn = pl_state_nonce(bufaddr(pl_from20), plf_kind, plf_nk);
         pl_vsn = sn;
         if plf_nonce < sn {
             rs_pool_release();
@@ -820,17 +800,17 @@ fn ea_seq(i: u64, rec: u64) -> u64 {
         }
     }
     ea_tick(11);
-    if eal_pl_find_hash(h) != PL_NONE {
+    if pl_find_hash(h) != PL_NONE {
         rs_pool_release();
         return 19;
     }
     // no replacements here (each transaction is its own expiring nonce)
-    if eal_pl_find_slot(bufaddr(pl_from20)) != PL_NONE {
+    if pl_find_slot(bufaddr(pl_from20)) != PL_NONE {
         rs_pool_release();
         return 20;
     }
     ea_tick(12);
-    if eal_pl_admit_room(n) != 0 {
+    if pl_admit_room(n) != 0 {
         rs_pool_release();
         return 21;
     }
@@ -841,17 +821,17 @@ fn ea_seq(i: u64, rec: u64) -> u64 {
         return 22;
     }
     if plf_kind != PL_KEXP {
-        eal_pl_lost_fill(bufaddr(pl_from20), plf_kind, plf_nk, plf_nonce);
+        eal_pl_lost_fill(bufaddr(pl_from20), plf_kind, plf_nkp(), plf_nonce);
     }
-    eal_pl_put(s, n, h);
+    pl_put(s, n, h);
     rs_pool_release();
     pl_direct = wadd(s, 1);
     ea_tick(14);
-    eal_pl_place(s, pl_vsn);
+    pl_place(s, pl_vsn);
     ea_tick(15);
-    eal_pl_fit(s);
+    pl_fit(s);
     ea_tick(16);
-    eal_pl_announce_new();
+    pl_announce_new();
     pl_direct = 0;
     ea_tick(17);
     return 0;
@@ -886,7 +866,7 @@ fn ea_pass(kind: u64) -> u64 {
             if pl_used[j] == 1 {
                 pl_sink_new = 1;
                 pl_sink_from = wadd(pl_from, wmul(j, 32));
-                eal_spv_sink(eal_pl_rawp(j), pl_len[j], wadd(pl_hash, wmul(j, 32)));
+                eal_spv_sink(pl_rawp(j), pl_len[j], wadd(pl_hash, wmul(j, 32)));
                 pl_sink_new = 0;
                 pl_sink_from = 0;
                 ok = wadd(ok, 1);
@@ -919,7 +899,7 @@ fn ea_pass(kind: u64) -> u64 {
         let r = 0;
         if kind == 0 {
             mem_copy(pl_buf, ea_rawp(i), ea_len(i));
-            r = eal_pl_admit(ea_len(i));
+            r = pl_admit(ea_len(i));
         } else {
             r = ea_seq(i, wsub(2, kind));
         }
@@ -1067,7 +1047,7 @@ fn ea_stage(i: u64, stale: u64) -> u64 {
     keccak256(ea_rawp(i), n, e + 16);
     mem_copy(pl_buf, ea_rawp(i), n);
     rs_pool_mark();
-    fw_sender(eal_pl_decode(n), i % RFR_N);
+    fw_sender(pl_decode(n), i % RFR_N);
     rs_pool_release();
     fw_flush();
     if stale == 1 && m != 0 {
@@ -1257,11 +1237,11 @@ fn ea_blocks() -> u64 {
     ea_reset();
     ea_check(20, ea_pass(0));
     ea_ns = pl_count;
-    eal_rpool_on_block();
+    rpool_on_block();
     let r = 0;
     while r < ea_runs && r < 64 fuel 64 {
         let t0 = ea_now();
-        eal_rpool_on_block();
+        rpool_on_block();
         ea_tim[r] = wsub(ea_now(), t0);
         r = r + 1;
     }
@@ -1270,7 +1250,7 @@ fn ea_blocks() -> u64 {
     while r < ea_runs && r < 64 fuel 64 {
         spv_n_rdrop = wadd(spv_n_rdrop, 1);
         let t0 = ea_now();
-        eal_rpool_on_block();
+        rpool_on_block();
         ea_tim[r] = wsub(ea_now(), t0);
         ea_ring_drain();
         r = r + 1;
@@ -1294,10 +1274,10 @@ fn ea_blocks() -> u64 {
         }
         let t0 = ea_now();
         pl_blk = wadd(pl_blk, 1);
-        eal_pl_head_bf();
+        pl_head_bf();
         let k = 0;
         while k < m && k < EA_MAXN fuel EA_MAXN {
-            let j = eal_pl_find_hash(wadd(bufaddr(ea_hs), wmul(32, k)));
+            let j = pl_find_hash(bufaddr(ea_hs) + 32 * k);
             if j != PL_NONE {
                 eal_pl_remove(j);
             }
@@ -1305,7 +1285,7 @@ fn ea_blocks() -> u64 {
         }
         k = 0;
         while k < m && k < EA_MAXN fuel EA_MAXN {
-            eal_pl_sender_pass(wadd(bufaddr(ea_ss), wmul(32, k)));
+            pl_sender_pass(bufaddr(ea_ss) + 32 * k);
             k = k + 1;
         }
         ea_tim[r] = wsub(ea_now(), t0);
@@ -1323,7 +1303,7 @@ fn ea_dup() -> u64 {
     ea_reset();
     ea_check(30, ea_pass(0));
     mem_copy(pl_buf, ea_rawp(0), ea_len(0));
-    let r = eal_pl_admit(ea_len(0));
+    let r = pl_admit(ea_len(0));
     ea_adm();
     ea_puts(bufaddr(ea_m_dup), 8);
     ea_puts(bufaddr(ea_m_r), 8); put_num(r);
@@ -1474,7 +1454,7 @@ fn ea_diff(ring: u64) -> u64 {
             mem_copy(pl_buf, ea_rawp(i), n);
             rpc_ecode = 0;
             rpc_emsg_n = 0;
-            r = eal_pl_admit(n);
+            r = pl_admit(n);
         } else {
             ea_stage(i, ring - 1);
             rpc_ecode = 0;
@@ -1614,7 +1594,7 @@ fn main() -> u64 {
     }
     vr_on = 1;
     fw_map();
-    eal_pl_init();
+    pl_init();
     read_in();
     ea_n = ea_input(want);
     // block 0 from the alloc: the voter's tip and the RPC's head
@@ -1633,7 +1613,7 @@ fn main() -> u64 {
     while i < ea_n && i < EA_MAXN fuel EA_MAXN {
         mem_copy(pl_buf, ea_rawp(i), ea_len(i));
         rs_pool_mark();
-        let t = eal_pl_decode(ea_len(i));
+        let t = pl_decode(ea_len(i));
         mem_copy(bufaddr(pl_from20), bufaddr(ea_z32), 20);
         if t >= POOL || recover_sender(t, bufaddr(pl_from20)) != IF_OK {
             ea_bad(3);
