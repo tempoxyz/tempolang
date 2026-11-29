@@ -49,16 +49,16 @@
 # forks in FAST, and never under the others or where a state's facts fail
 # (the other states). Then tests/node/adm_fast/run.sh (the front workers'
 # rings and stale heads) under FAST's forks other than T13 (FORK), and the
-# canaries: each perturbs node/adm_fast.tl one way (its fork range opened
-# to T14 and T15, whose retired root keys the registered senders catch, an
+# canaries: each perturbs node/adm_fast.tl one way (T14's and T15's
+# root-key retirement check skipped, which the registered senders catch, an
 # off-by-one on the fee, the gas, the expiry, the window, ...) and must be
 # caught.
 # usage: tests/node/adm_fast_diff/run.sh <tlc>   (from the repository root)
 # env: SEED (default 1), NRAND (random transactions, default 1500),
 #      CANARY (0: skip the canaries), RINGS (0: skip adm_fast's runs)
 set -eu
-FAST="T12 T13"            # the forks node/adm_fast.tl serves
-CF=T13; CW=T12            # the canaries' forks: the newest it serves, another
+FAST="T12 T13 T14 T15"    # the forks node/adm_fast.tl serves
+CF=T14; CW=T15            # the canaries' forks: the newest it serves, another
 TLC=$1
 ROOT=$(pwd)
 case $TLC in /*) TLCA=$TLC ;; *) TLCA=$ROOT/$TLC ;; esac
@@ -191,8 +191,8 @@ EOF
     CN=$((CN + 1))
     echo "adm_fast_diff: canary $name caught ($fk $st): $(head -n 1 "$OUT/cn.why" | cut -c1-160)"
   }
-  canary fork_t14 T14 base 'fk >= Fork.T14 {' 'fk > Fork.T15 {'
-  canary fork_t15 T15 base 'fk >= Fork.T14 {' 'fk > Fork.T15 {'
+  canary t14_root_key T14 base 'if af_t14 == 1 && (tp_if_cc(a20, v)' 'if af_t14 == 2 && (tp_if_cc(a20, v)'
+  canary t15_root_key T15 base 'if af_t14 == 1 && (tp_if_cc(a20, v)' 'if af_t14 == 2 && (tp_if_cc(a20, v)'
   canary fee_plus_one $CF base '    w_from_be(bw, v, 0, 32);\n' '    w_from_be(bw, v, 0, 32);\n    w_set64(bufaddr(af_rk), 1);\n    w_add(bw, bw, bufaddr(af_rk));\n'
   canary gas_minus_one $CF base 'let need = gtx + tok * gzero + HD_EXP_GAS;' 'let need = gtx + tok * gzero + HD_EXP_GAS - 1;'
   canary floor_minus_one $CF base 'floor = gtx + gfloor * tok;' 'floor = wsub(gtx + gfloor * tok, 1);'
