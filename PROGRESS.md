@@ -14,3 +14,12 @@ addressing path (t0_am_reg) read the local back from the frame, putting a
 store-forward on the address chain.
 
 Fix: t0_am_reg returns rax when the local was just stored from it.
+
+Checks (hosted Hand): bootstrap --update fixed point (seed 674293bd...);
+GROUP=core ONLY=tl0 318 passed 0 failed; GROUP=check0 2 passed.
+xe_cg: bal 256.0, probe 174.5, xe_tx 730.9 (stack 731.9).
+One parts=0 iteration: 615 instructions main, 509 stack, 505 fix; reload
+pairs 0 / 4 / 0.
+
+Remaining: bench-box A/B (no slot yet): main dd5c456f vs stack 5ab27e38 vs
+this branch, N=8 interleaved, xe_kern 1M parts=0, 1M parts=7, 20k parts=7.
