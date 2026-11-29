@@ -5,7 +5,7 @@
 # lines, then B <n> <hash> and R <block RLP> per block) must be byte for
 # byte the same with TL_XE unset and with TL_XE=1. A block hash covers the
 # state root, receipts root, transactions root, bloom and gas used, so the
-# same lines are the same roots, receipts and seal. Three inputs:
+# same lines are the same roots, receipts and seal. Inputs:
 #   txg   TXG=1: txgen's tip20 preset as the scoreboard signs it (the fee
 #         token named); every transaction xe's (xe_pass=0)
 #   exp   MIX "0 0 0 0 1": 0x76 transfers on expiring nonces, the fee token
@@ -13,17 +13,38 @@
 #   mix   MIX "1 1 1 1 4 1": every bench kind, so xe and generic
 #         transactions take turns inside blocks and every handoff runs
 #         (xe_pass > 0)
-# For each: TL_XE=2 (the shadow mode: each admitted transaction planned by
-# xe, run by exec_tx, compared field by field) must finish with xe_sh_ok >
-# 0; the TL_XE=1 run must build every block (all_built=1, left=0) with
-# xe_tx > 0; bench.sh XE=1 CHECK=1 must import the xe chain with a validator
-# built with HD_FT=0 (the generic handler alone, as tests/node/ft does),
-# executing every block and checking its state root ("RESULT check
-# all_ok=1"); and the canary (TL_XE_CANARY=1: one balance xe writes is one
-# higher) must make the chains differ, so the comparison can fail.
+#   memo  TXG=1 ZMIX "0 1 0 0": every call transferWithMemo (the kernel's
+#         XE_K_MEMO; xe_memo = xe_tx, xe_pass=0)
+#   memx  TXG=1 ZMIX "45 55 0 0": 55% transferWithMemo, 45% transfer
+#   evt   txg's input on a ring that has come round (drivers/node_build.tl
+#         TL_NB_RING=7000: ring_ptr 3,500 slots before the wrap, the 7,000
+#         slots from it holding expired hashes, some with no seen entry,
+#         some a hash in two slots): the first 7,000 transactions evict
+#         (xe_ev > 0), the pointer wraps from 2,999,999 to 0 (xe_wrap > 0),
+#         the last 1,000 find empty slots again, xe_pass=0
+#   evf   evt with offset 1,000's hash still live in the first block
+#         (TL_NB_RING_LIVE): the ring is full there, so the transactions
+#         that reach it are invalid on both paths (skip > 0, xe_pass > 0)
+#         until the block time passes its expiry
+#   evm   mix's input on a ring of 4,000 such slots (its pointer 2,000
+#         before the wrap: the mix's 3,500 or so expiring transactions,
+#         generic and xe's, wrap it)
+# The ev inputs build 2 s blocks (a block time of 2 s and more, past the
+# ring's expiry of 1). For each: TL_XE=2 (the shadow mode: each admitted
+# transaction planned by xe, run by exec_tx, compared field by field,
+# evicted seen entries and the ring pointer included) must finish with
+# xe_sh_ok > 0; the TL_XE=1 run must build every block (all_built=1,
+# left=0) with xe_tx > 0; bench.sh XE=1 CHECK=1 must import the xe chain
+# with a validator built with HD_FT=0 (the generic handler alone, as
+# tests/node/ft does), executing every block and checking its state root
+# ("RESULT check all_ok=1"); and the canaries must make the chains differ,
+# so the comparison can fail: TL_XE_CANARY=1 (one balance xe writes is one
+# higher) and, on the ev inputs, TL_XE_CANARY=2 (the write-back leaves the
+# evicted seen entries as they were).
 # usage: tests/node/xe_m1/run.sh <tlc>   (from the repository root; tlc a
 #        stdin build0 like seed/tlc, used as TL0C when TL0C is unset)
-# Env: ACCOUNTS (default 2000), W (a work dir to keep; default temporary).
+# Env: ACCOUNTS (default 2000), W (a work dir to keep; default temporary),
+#      ONLY (inputs to run, e.g. "memo evt"; default all).
 set -eu
 TLC=$1
 TL0C=${TL0C:-$TLC}
@@ -35,29 +56,56 @@ B=$W/bin-$SRC; mkdir -p "$B"
 fail=0
 f() { echo "xe_m1: $*"; fail=1; }
 kv() { echo "$2" | tr ' ' '\n' | sed -n "s/^$1=//p" | head -1; }
-for inp in txg exp mix; do
-  case $inp in txg) mix="0 0 0 0 1"; txg=1 ;; exp) mix="0 0 0 0 1"; txg=0 ;; mix) mix="1 1 1 1 4 1"; txg=0 ;; esac
-  out=$(W=$W ACCOUNTS=${ACCOUNTS:-2000} PER=4 FEED=1500 VALID=25 MIX="$mix" TXG=$txg XE=1 CHECK=1 TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { f "$inp: bench failed: $(echo "$out" | tail -3)"; continue; }
+for inp in ${ONLY:-txg exp mix memo memx evt evf evm}; do
+  txg=0; zmix=; ring=0; live=0; bms=500
+  case $inp in
+    txg) mix="0 0 0 0 1"; txg=1 ;;
+    exp) mix="0 0 0 0 1" ;;
+    mix) mix="1 1 1 1 4 1" ;;
+    memo) mix="0 0 0 0 1"; txg=1; zmix="0 1 0 0" ;;
+    memx) mix="0 0 0 0 1"; txg=1; zmix="45 55 0 0" ;;
+    evt) mix="0 0 0 0 1"; txg=1; ring=7000; bms=2000 ;;
+    evf) mix="0 0 0 0 1"; txg=1; ring=7000; live=1001; bms=2000 ;;
+    evm) mix="1 1 1 1 4 1"; ring=4000; bms=2000 ;;
+    *) f "unknown input $inp"; continue ;;
+  esac
+  export TL_NB_RING=$ring TL_NB_RING_LIVE=$live
+  out=$(W=$W ACCOUNTS=${ACCOUNTS:-2000} PER=4 FEED=1500 VALID=25 BMS=$bms MIX="$mix" TXG=$txg ZMIX="$zmix" XE=1 CHECK=1 TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { f "$inp: bench failed: $(echo "$out" | tail -3)"; continue; }
   echo "$out" | grep '^RESULT check' | sed "s/^/xe_m1: $inp: /"
   echo "$out" | grep -q '^RESULT check all_ok=1' || f "$inp: the validator did not import the xe chain"
-  nb=$B/nb-xe; in=$(ls -t "$W"/in-* | head -1)
-  r=$(TL_XE=1 "$nb" 500 1500 0 0 0 0 0 1 0 < "$in" 2> /dev/null | grep '^RESULT') || { f "$inp: TL_XE=1 builder failed"; continue; }
+  nb=$B/nb-xe; in=$(echo "$out" | sed -n 's/^bench: input //p' | tail -1)
+  [ -s "$in" ] || { f "$inp: no input"; continue; }
+  r=$(TL_XE=1 "$nb" $bms 1500 0 0 0 0 0 1 0 < "$in" 2> /dev/null | grep '^RESULT') || { f "$inp: TL_XE=1 builder failed"; continue; }
   [ "$(kv all_built "$r")" = 1 ] && [ "$(kv left "$r")" = 0 ] || f "$inp: not every block built: $r"
-  xt=$(kv xe_tx "$r"); xp=$(kv xe_pass "$r")
-  echo "xe_m1: $inp: xe_tx=$xt xe_pass=$xp xe_runs=$(kv xe_runs "$r")"
+  xt=$(kv xe_tx "$r"); xp=$(kv xe_pass "$r"); xm=$(kv xe_memo "$r"); xv=$(kv xe_ev "$r"); xw=$(kv xe_wrap "$r"); sk=$(kv skip "$r")
+  echo "xe_m1: $inp: xe_tx=$xt xe_pass=$xp xe_runs=$(kv xe_runs "$r") xe_memo=$xm xe_ev=$xv xe_wrap=$xw skip=$sk"
   [ -n "$xt" ] && [ "$xt" -gt 0 ] || f "$inp: xe ran no transaction"
   case $inp in
-    mix) [ -n "$xp" ] && [ "$xp" -gt 0 ] || f "$inp: no handoff (xe_pass=$xp)" ;;
+    mix|evm) [ -n "$xp" ] && [ "$xp" -gt 0 ] || f "$inp: no handoff (xe_pass=$xp)" ;;
+    evf) [ -n "$xp" ] && [ "$xp" -gt 0 ] && [ -n "$sk" ] && [ "$sk" -gt 0 ] || f "$inp: the full ring refused nothing (xe_pass=$xp skip=$sk)" ;;
     *) [ "$xp" = 0 ] || f "$inp: xe passed $xp transactions" ;;
   esac
-  s=$(TL_XE=2 "$nb" 500 1500 0 0 0 0 0 1 0 < "$in" 2>&1) || f "$inp: shadow: $(echo "$s" | grep 'xe shadow' | head -1)"
+  case $inp in
+    memo) [ "$xm" = "$xt" ] || f "$inp: xe ran $xm of $xt as transferWithMemo" ;;
+    memx) [ -n "$xm" ] && [ "$xm" -gt 0 ] && [ "$xm" -lt "$xt" ] || f "$inp: xe_memo=$xm of $xt" ;;
+    *) [ "$xm" = 0 ] || f "$inp: xe_memo=$xm" ;;
+  esac
+  case $inp in
+    ev*) [ -n "$xv" ] && [ "$xv" -gt 0 ] && [ -n "$xw" ] && [ "$xw" -gt 0 ] || f "$inp: no eviction or no wrap (xe_ev=$xv xe_wrap=$xw)" ;;
+    *) [ "$xv" = 0 ] || f "$inp: xe_ev=$xv on a ring that never came round" ;;
+  esac
+  s=$(TL_XE=2 "$nb" $bms 1500 0 0 0 0 0 1 0 < "$in" 2>&1) || f "$inp: shadow: $(echo "$s" | grep 'xe shadow' | head -1)"
   so=$(kv xe_sh_ok "$(echo "$s" | grep '^RESULT')")
   [ -n "$so" ] && [ "$so" -gt 0 ] || f "$inp: shadow compared nothing"
-  "$nb" 500 1500 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/a.chain" || f "$inp: chain run failed"
-  TL_XE=1 "$nb" 500 1500 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/b.chain" || f "$inp: TL_XE=1 chain run failed"
-  TL_XE=1 TL_XE_CANARY=1 "$nb" 500 1500 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/c.chain" || f "$inp: canary chain run failed"
+  "$nb" $bms 1500 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/a.chain" || f "$inp: chain run failed"
+  TL_XE=1 "$nb" $bms 1500 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/b.chain" || f "$inp: TL_XE=1 chain run failed"
   [ -s "$W/a.chain" ] || f "$inp: empty chain"
-  if cmp -s "$W/a.chain" "$W/b.chain"; then echo "xe_m1: $inp: chains identical ($(grep -c '^B ' "$W/a.chain") blocks)"; else f "$inp: the TL_XE=1 chain differs"; fi
-  cmp -s "$W/a.chain" "$W/c.chain" && f "$inp: the canary did not change the chain"
+  if cmp -s "$W/a.chain" "$W/b.chain"; then echo "xe_m1: $inp: chains identical ($(grep -c '^B ' "$W/a.chain") blocks, shadow $so)"; else f "$inp: the TL_XE=1 chain differs"; fi
+  cans=1; case $inp in ev*) cans="1 2" ;; esac
+  for c in $cans; do
+    TL_XE=1 TL_XE_CANARY=$c "$nb" $bms 1500 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/c.chain" || f "$inp: canary $c chain run failed"
+    cmp -s "$W/a.chain" "$W/c.chain" && f "$inp: canary $c did not change the chain"
+  done
 done
+unset TL_NB_RING TL_NB_RING_LIVE
 [ $fail = 0 ] && echo "xe_m1: ok" || { echo "xe_m1: FAILED"; exit 1; }

@@ -19,19 +19,22 @@
 //
 // TL_XE=1 turns it on (read once), TL_XE=2 is the shadow mode
 // (src-tl/xe/xe_shadow.tl), TL_XE_CANARY=1 adds 1 to one balance xe writes
-// in its first run, so a chain comparison must fail.
+// in every run and TL_XE_CANARY=2 leaves out the write-back's zeroing
+// of evicted seen entries, so a chain comparison must fail.
 
 const XE_RUNMAX = 4096;          // transactions a run
 const XE_RECB = 1081344;         // XE_RUNMAX * XR_SZ (the run's records), then XE_RUNMAX result cells
 const XE_RESO = 1048576;         // XE_RUNMAX * XR_SZ: the result cells
-const XE_TS = 256;               // per-transaction scratch
-const XE_TSB = 1048576;          // XE_RUNMAX * XE_TS
+const XE_TS = 320;               // per-transaction scratch
+const XE_TSB = 1310720;          // XE_RUNMAX * XE_TS
 const XE_GMAX = 16384;           // balance cells a run reads
 const XE_GB = 524288;            // XE_GMAX * 32
 const XE_KB = 256;               // messages a keccak256_many call
 const XE_KAB = 6144;             // its srcs, lens and dsts: 3 * XE_KB words
 const XE_RT = 584;               // a receipt tail: 8 + 3 + 256 + 3 + 2 * 157
+const XE_RT2 = 774;              // transferWithMemo's: 8 + 3 + 256 + 3 + 157 + 190 + 157
 const XE_SB = 512;
+const XE_BLTB = 8192;            // XE_NTOK * XE_NTOK * 2 templates of 256 bytes
 
 // A transaction's scratch (XE_TS bytes).
 const XNB_SEEN = 0;     // seen[h]'s slot key (hd_ftk's record)
@@ -44,6 +47,9 @@ const XNB_OSEEN = 192;  // seen[old]'s slot key
 const XNB_FL = 224;     // 1: old is nonzero
 const XNB_VB = 232;     // valid_before
 const XNB_POS = 240;    // ring position
+const XNB_KIND = 248;   // the call's kind: XR_K_TRANSFER or XR_K_MEMO
+const XNB_MEMO = 256;   // transferWithMemo's memo word (calldata 68..100)
+const XNB_MDIG = 288;   // its keccak256 (its bloom bits)
 
 // Scratch (XE_SB bytes).
 const XB_V = 0;        // a value
@@ -55,11 +61,13 @@ const XB_TOPIC = 192;  // the Transfer topic
 const XB_V2 = 224;
 const XB_Z = 256;      // 32 zero bytes
 const XB_CK = 288;     // collected_fees[coinbase]'s inner key
+const XB_MTOPIC = 320; // the TransferWithMemo topic
 
 var xe_k1: [u8; 8] = "TL_XE=";
 var xe_k2: [u8; 16] = "TL_XE_CANARY=";
 var xe_mode: u64;      // TL_XE: 0 off, 1 on, 2 shadow
-var xe_can: u64;       // the canary: 1 armed, 2 spent
+var xe_can: u64;       // TL_XE_CANARY=1: 1
+var xe_canz: u64;      // TL_XE_CANARY=2: 1, no evicted seen entry zeroed
 var xe_ready: u64;
 var xe_m: u64;         // the kernel's arenas (XE_BYTES)
 var xe_recs: u64;      // the run's records (XR, a private slab as admission's) and result cells
@@ -68,8 +76,12 @@ var xe_g: u64;         // the run's balance cells: tok | idx << 8, then the valu
 var xe_ka: u64;        // keccak256_many's arrays
 var xe_ws: u64;        // the kernel's write set (unused: xe writes from its arenas)
 var xe_rt: u64;        // the receipt tail xe_take builds
+var xe_rt2: u64;       // transferWithMemo's
 var xe_sb: u64;
 var xe_tbloom: u64;    // the topic's bloom indices
+var xe_mbloom: u64;    // TransferWithMemo's
+var xe_blt: u64;       // receipt bloom templates (XE_BLTB, xe_bltp)
+var xe_bltv: [u64; 32];   // 1: template j is built
 
 // The block (xe_block_begin).
 var xe_blk: u64;       // 1: this block may run xe
@@ -93,12 +105,16 @@ var xe_ptr0: u64;      // the ring pointer gathered
 var xe_hptr: u64;      // handle: ring_ptr
 var xe_gn: u64;        // cells gathered
 var xe_nm: u64;        // transactions gathered
+var xe_gcap: u64;      // transactions the next run may take (1 .. XE_RUNMAX)
 
 // Counters (xe_summary).
 var xe_ntx: u64;
 var xe_npass: u64;
 var xe_nruns: u64;
 var xe_nrerun: u64;
+var xe_nmemo: u64;     // of xe_ntx, transferWithMemo
+var xe_nev: u64;       // evicted seen entries the write-back zeroed
+var xe_nwrap: u64;     // runs whose ring pointer wrapped to 0
 var xe_ug: u64;        // us: gather, kernel, write-back
 var xe_uk: u64;
 var xe_uw: u64;
@@ -160,6 +176,22 @@ var xe_iw: u64;
     }
     if xe_rt == 0 { exit(99); }
     return xe_rt;
+}
+
+@span(return, XE_RT2) fn xe_rt2m() -> u64 {
+    if xe_rt2 == 0 {
+        xe_rt2 = nd_alloc(XE_RT2);
+    }
+    if xe_rt2 == 0 { exit(99); }
+    return xe_rt2;
+}
+
+@span(return, XE_BLTB) fn xe_bltm() -> u64 {
+    if xe_blt == 0 {
+        xe_blt = nd_alloc(XE_BLTB);
+    }
+    if xe_blt == 0 { exit(99); }
+    return xe_blt;
 }
 
 @span(return, XE_SB) fn xe_sbm() -> u64 {
@@ -231,6 +263,56 @@ var xe_iw: u64;
 
 // ---- set-up ------------------------------------------------------------------
 
+// A Transfer log's constant bytes at p (157: [0xf8 155, 0x94 address,
+// [0xf8 99, 0xa0 topic, 0xa0 from, 0xa0 to], 0xa0 amount]).
+@span(p, 157) fn xe_rt_xlog(p: u64) -> u64 {
+    store8(p, 0xf8);
+    store8(p + 1, 155);
+    store8(p + 2, 0x94);
+    store8(p + 23, 0xf8);
+    store8(p + 24, 99);
+    store8(p + 25, 0xa0);
+    hd_copy(p + 26, mem_sl(xe_sbm(), XE_SB, XB_TOPIC, 32), 32);
+    store8(p + 58, 0xa0);
+    store8(p + 91, 0xa0);
+    store8(p + 124, 0xa0);
+    return 0;
+}
+
+// transferWithMemo's receipt tail: the length, the bloom's header, the log
+// list's (504 bytes), then Transfer(from, to, amount) by the token,
+// TransferWithMemo by the token at 427 (190: [0xf8 188, 0x94 address,
+// [0xf8 132, 0xa0 topic, 0xa0 from, 0xa0 to, 0xa0 memo], 0xa0 amount]) and
+// the fee's Transfer at 617, the order exec_tx's are in (node/pc_tip20.tl
+// np_t20_xfer_tail emits TransferWithMemo after Transfer; hd_logs_build
+// appends the fee log after the call's).
+fn xe_rt2_init() -> u64 {
+    let b = xe_rt2m();
+    hd_zero(b, XE_RT2);
+    store64(b, XE_RT2 - 8);
+    store8(b + 8, 0xb9);
+    store8(b + 9, 1);
+    store8(b + 10, 0);
+    store8(b + 267, 0xf9);
+    store8(b + 268, 1);
+    store8(b + 269, 0xf8);
+    xe_rt_xlog(mem_sl(b, XE_RT2, 270, 157));
+    let m = mem_sl(b, XE_RT2, 427, 190);
+    store8(m, 0xf8);
+    store8(m + 1, 188);
+    store8(m + 2, 0x94);
+    store8(m + 23, 0xf8);
+    store8(m + 24, 132);
+    store8(m + 25, 0xa0);
+    hd_copy(m + 26, mem_sl(xe_sbm(), XE_SB, XB_MTOPIC, 32), 32);
+    store8(m + 58, 0xa0);
+    store8(m + 91, 0xa0);
+    store8(m + 124, 0xa0);
+    store8(m + 157, 0xa0);
+    xe_rt_xlog(mem_sl(b, XE_RT2, 617, 157));
+    return 0;
+}
+
 // The receipt tail's constant bytes (node/handler.tl hd_logs_build's
 // layout): its length, the bloom's string header, the log list's header,
 // two Transfer logs' headers and topic.
@@ -244,22 +326,9 @@ fn xe_rt_init() -> u64 {
     store8(b + 267, 0xf9);
     store8(b + 268, 1);
     store8(b + 269, 0x3a);
-    let tp = mem_sl(xe_sbm(), XE_SB, XB_TOPIC, 32);
-    let j = 0;
-    while j < 2 fuel 2 {
-        let p = mem_sl(b, XE_RT, 270 + 157 * j, 157);
-        store8(p, 0xf8);
-        store8(p + 1, 155);
-        store8(p + 2, 0x94);
-        store8(p + 23, 0xf8);
-        store8(p + 24, 99);
-        store8(p + 25, 0xa0);
-        hd_copy(p + 26, tp, 32);
-        store8(p + 58, 0xa0);
-        store8(p + 91, 0xa0);
-        store8(p + 124, 0xa0);
-        j = j + 1;
-    }
+    xe_rt_xlog(mem_sl(b, XE_RT, 270, 157));
+    xe_rt_xlog(mem_sl(b, XE_RT, 427, 157));
+    xe_rt2_init();
     return 0;
 }
 
@@ -277,9 +346,15 @@ fn xe_init() -> u64 {
     xe_ready = 1;
     xe_mode = xe_getenv(bufaddr(xe_k1), 6);
     xe_can = 0;
-    if xe_getenv(bufaddr(xe_k2), 13) == 1 {
+    xe_canz = 0;
+    let cv = xe_getenv(bufaddr(xe_k2), 13);
+    if cv == 1 {
         xe_can = 1;
     }
+    if cv == 2 {
+        xe_canz = 1;
+    }
+    xe_gcap = XE_RUNMAX;
     if xe_mode == 0 {
         return 0;
     }
@@ -297,6 +372,13 @@ fn xe_init() -> u64 {
     hd_put64be(tp + 16, 0x952ba7f163c4a116);
     hd_put64be(tp + 24, 0x28f55a4df523b3ef);
     xe_tbloom = xi_bloom(tp, 32);
+    // TransferWithMemo(address,address,uint256,bytes32)
+    let mt = mem_sl(s, XE_SB, XB_MTOPIC, 32);
+    hd_put64be(mt, 0x57bc7354aa85aed3);
+    hd_put64be(mt + 8, 0x39e000bccffabbc5);
+    hd_put64be(mt + 16, 0x29466af35f0772c8);
+    hd_put64be(mt + 24, 0xf8ee1145927de7f0);
+    xe_mbloom = xi_bloom(mt, 32);
     xe_rt_init();
     // the seen table's pages (and the expiries after it) faulted in now,
     // before the clock: the kernel touches two random cells a transaction
@@ -382,8 +464,10 @@ fn xe_init() -> u64 {
 // nonce key, no valid_after, no fee payer, key authorization,
 // authorization list or access list, a 65-byte secp256k1 signature (no
 // keychain), fees below 2^64, one call with no value into a TIP-20:
-// transfer(to, amount) with a clean recipient word and an amount below
-// 2^128, the fee token named as a TIP-20 or left to the call's, a gas
+// transfer(to, amount) (68 bytes of calldata) or transferWithMemo(to,
+// amount, memo) (exactly 100: the kernel's XR_K_MEMO) with a clean
+// recipient word and an amount below 2^128, the fee token named as a
+// TIP-20 or left to the call's, a gas
 // limit within the fork's cap, and hd_ftk's replay hash and seen key for
 // this sender. Everything that depends on state is the gather's.
 fn xe_admit(k: u64, t: u64) -> u64 {
@@ -419,7 +503,8 @@ fn xe_admit(k: u64, t: u64) -> u64 {
     let to = fld(c, 0);
     let vf = fld(c, 1);
     let df = fld(c, 2);
-    if pool_p(to) == 0 || pool_l(to) != 20 || pool_l(df) != 68 {
+    let dl = pool_l(df);
+    if pool_p(to) == 0 || pool_l(to) != 20 || (dl != 68 && dl != 100) {
         return 0;
     }
     if hd_is_tip20(pool_span(to, 20)) == 0 {
@@ -434,9 +519,16 @@ fn xe_admit(k: u64, t: u64) -> u64 {
             return 0;
         }
     }
-    let d = pool_span(df, 68);
-    if load8(d) != 0xa9 || load8(d + 1) != 0x05 || load8(d + 2) != 0x9c || load8(d + 3) != 0xbb {
+    if dl < 68 || dl > 100 {
         return 0;
+    }
+    let d = mem_sl(pool_span(df, dl), dl, 0, 68);
+    if dl == 68 {
+        if load8(d) != 0xa9 || load8(d + 1) != 0x05 || load8(d + 2) != 0x9c || load8(d + 3) != 0xbb {
+            return 0;
+        }
+    } else if load8(d) != 0x95 || load8(d + 1) != 0x77 || load8(d + 2) != 0x7d || load8(d + 3) != 0x59 {
+        return 0;                    // transferWithMemo
     }
     // the recipient word's top 12 bytes, the amount's top 16
     if load64(d + 4) != 0 || (load64(d + 12) & 0xffffffff) != 0 || load64(d + 36) != 0 || load64(d + 44) != 0 {
@@ -462,10 +554,14 @@ fn xe_admit(k: u64, t: u64) -> u64 {
     return 1;
 }
 
-// The admitted transactions from k on, at most XE_RUNMAX.
+// The admitted transactions from k on, at most xe_gcap (XE_RUNMAX).
 fn xe_detect(k: u64) -> u64 {
     let m = 0;
-    while m < XE_RUNMAX && k + m < xe_bn fuel XE_RUNMAX {
+    let cap = xe_gcap;
+    if cap > XE_RUNMAX || cap == 0 {
+        cap = XE_RUNMAX;
+    }
+    while m < cap && k + m < xe_bn fuel XE_RUNMAX {
         if xe_admit(k + m, wadd(xe_t0, k + m)) == 0 {
             return m;
         }
@@ -682,7 +778,13 @@ fn xe_detect(k: u64) -> u64 {
     let s = pool_v(t);
     let cs = fld(s, 4);
     let c = fld(cs, 0);
-    let d = pool_span(fld(c, 2), 68);
+    let df = fld(c, 2);
+    let dl = pool_l(df);
+    if (dl != 68 && dl != 100) || dl < 68 || dl > 100 {
+        return 0;
+    }
+    let dfull = pool_span(df, dl);
+    let d = mem_sl(dfull, dl, 0, 68);
     let tok20 = pool_span(fld(c, 0), 20);
     let snd = imp_sender_at(k);
     let si = xi_get(snd);
@@ -750,7 +852,7 @@ fn xe_detect(k: u64) -> u64 {
         maxf = xe_be(pool_span(mf, ml), ml);
     }
     let vb = pool_v(fld(s, 8));
-    let tokens = hd_ft_tokens(d, 68);
+    let tokens = hd_ft_tokens(dfull, dl);  // the memo's bytes too
     let intr = wadd(wadd(gp(GP_TX), wmul(tokens, gp(GP_TX_DATA_ZERO))), HD_EXP_GAS);
     let floor = 0;
     if gp(GP_TX_FLOOR_PER_TOKEN) != 0 {
@@ -758,8 +860,14 @@ fn xe_detect(k: u64) -> u64 {
     }
     // the decoded record (XR, src-tl/xe/xe_rec.tl) as admission leaves
     // it in its pool: the kernel's layout in the node; intrinsic gas the
-    // larger of the two, as the front worker writes it
+    // larger of the two, as the front worker writes it; the call's kind
+    // (transferWithMemo: its memo word kept for the receipt)
     let kind = XR_K_TRANSFER;
+    if dl == 100 {
+        kind = XR_K_MEMO;
+        hd_copy(x + XNB_MEMO, dfull + 68, 32);
+    }
+    store64(x + XNB_KIND, kind);
     let ig = intr;
     if floor > ig {
         ig = floor;
@@ -772,7 +880,7 @@ fn xe_detect(k: u64) -> u64 {
     store64(r + XR_PRIO, prio);
     store64(r + XR_AMT, bswap(load64(d + 60)));
     store64(r + XR_AMT + 8, bswap(load64(d + 52)));
-    xr_set_len(r, 68, ig);
+    xr_set_len(r, dl, ig);
     store64(r + XR_VA, 0);
     hd_copy(r + XR_REPLAY, mem_sl(hr, HD_FTK_REC, 0, 32), 32);
     store64(xe_resc(i), XE_SLOW);
@@ -805,9 +913,10 @@ fn xe_detect(k: u64) -> u64 {
 // (keccak256(u(pos) . u(2)), XE_KB at a time), the ring values (the hashes
 // the run evicts) into the kernel's ring, the trie keys of the slots the
 // run creates (seen[h], and ring[pos] where it was empty) with the evicted
-// hashes' seen keys, then their seen values into the kernel's seen table.
-// The run ends before a transaction whose evicted entry does not fit a
-// u64 (the generic path's rejection). Returns the transactions kept.
+// hashes' seen keys (a third message for a memo: its bloom bits), then
+// their seen values into the kernel's seen table. The run ends before a
+// transaction whose evicted entry does not fit a u64 (the generic path's
+// rejection). Returns the transactions kept.
 fn xe_gnonce(m: u64) -> u64 {
     if m > XE_RUNMAX {
         return 0;
@@ -853,11 +962,12 @@ fn xe_gnonce(m: u64) -> u64 {
         }
         i2 = i2 + 1;
     }
-    // trie keys and evicted seen keys: two messages a transaction
+    // trie keys and evicted seen keys: two messages a transaction, a third
+    // for a memo (its bloom bits)
     let i3 = 0;
     let j3 = 0;
     while i3 < m fuel XE_RUNMAX {
-        if j3 + 2 > XE_KB {
+        if j3 + 3 > XE_KB {
             xe_kmany(j3);
             j3 = 0;
         }
@@ -869,6 +979,10 @@ fn xe_gnonce(m: u64) -> u64 {
             xe_kput(j3 + 1, x3 + XNB_OLD, 64, x3 + XNB_OSEEN);
         }
         j3 = j3 + 2;
+        if load64(x3 + XNB_KIND) == XR_K_MEMO {
+            xe_kput(j3, x3 + XNB_MEMO, 32, x3 + XNB_MDIG);
+            j3 = j3 + 1;
+        }
         i3 = i3 + 1;
     }
     if j3 <= XE_KB {
@@ -978,13 +1092,13 @@ fn xe_kernel(m: u64) -> u64 {
         i = i + 1;
     }
     if xe_can == 1 && e > 0 {
-        // TL_XE_CANARY: the first recipient's balance one higher
+        // TL_XE_CANARY=1: the first recipient's balance one higher, every
+        // run (a block the builder builds again runs it again)
         let ti = xr_recip_idx(xe_rec(0));
         let tok = xr_token_col(xe_rec(0));
         if ti < XE_MAXA && tok < XE_NTOK {
             let cc = xe_cell(tok, ti);
             store64(cc, wadd(load64(cc), 1));
-            xe_can = 2;
         }
     }
     return e;
@@ -1008,10 +1122,56 @@ fn xe_go(k: u64, m: u64) -> u64 {
 
 // ---- the outputs -------------------------------------------------------------
 
+// The 32 and 20 bytes at s to d (not overlapping).
+@total @span(d, 32, s, 32) fn xe_cp32(d: u64, s: u64) -> u64 {
+    store64(d, load64(s));
+    store64(d + 8, load64(s + 8));
+    store64(d + 16, load64(s + 16));
+    store64(d + 24, load64(s + 24));
+    return 0;
+}
+
+@total @span(d, 20, s, 20) fn xe_cp20(d: u64, s: u64) -> u64 {
+    store64(d, load64(s));
+    store64(d + 8, load64(s + 8));
+    store64(d + 12, load64(s + 12));
+    return 0;
+}
+
+// The receipt bloom of a transfer (m 0) or transferWithMemo (m 1) in token
+// t with its fee in token f, but for its accounts' and memo's bits: the
+// token, the topics, the fee token and the fee manager (account fm), the
+// same in every such receipt, built once.
+@span(return, 256) @pre(t < XE_NTOK && f < XE_NTOK && m < 2 && fm < XI_MAX) fn xe_bltp(t: u64, f: u64, m: u64, fm: u64) -> u64 {
+    let j = (XE_NTOK * t + f) * 2 + m;
+    let p = mem_sl(xe_bltm(), XE_BLTB, 256 * j, 256);
+    if xe_bltv[j] == 0 {
+        hd_bl_zero(p);
+        hd_bl_bits(p, load64(xi_trec(t) + XT_BLOOM));
+        hd_bl_bits(p, xe_tbloom);
+        if m == 1 {
+            hd_bl_bits(p, xe_mbloom);
+        }
+        hd_bl_bits(p, load64(xi_trec(f) + XT_BLOOM));
+        hd_bl_bits(p, load64(xi_rec(fm) + XA_BLOOM));
+        xe_bltv[j] = 1;
+    }
+    return p;
+}
+
+// The bloom indices of a keccak256 digest at h (xi_bloom's).
+@total @span(h, 32) fn xe_bl3(h: u64) -> u64 {
+    let b0 = ((load8(h) << 8) | load8(h + 1)) & 2047;
+    let b1 = ((load8(h + 2) << 8) | load8(h + 3)) & 2047;
+    let b2 = ((load8(h + 4) << 8) | load8(h + 5)) & 2047;
+    return b0 | (b1 << 11) | (b2 << 22);
+}
+
 // Run transaction i's outputs as exec_tx leaves them (node/iface.tl): status,
 // gas used, and its receipt tail (node/handler.tl hd_logs_build's layout:
-// the bloom, then the logs Transfer(from, to, amount) by the token and
-// Transfer(payer, fee manager, fee) by the fee token).
+// the bloom, then the logs Transfer(from, to, amount) by the token,
+// for transferWithMemo TransferWithMemo(from, to, memo; amount) by the
+// token, and Transfer(payer, fee manager, fee) by the fee token).
 @pre(i < XE_RUNMAX) fn xe_take(i: u64) -> u64 {
     let r = xe_rec(i);
     let cw = load64(xe_resc(i));
@@ -1028,24 +1188,53 @@ fn xe_go(k: u64, m: u64) -> u64 {
     let fr = xi_rec(fm);
     let kr = xi_trec(tok);
     let fk = xi_trec(ftk);
+    let x = xe_ts(i);
+    if load64(x + XNB_KIND) == XR_K_MEMO {
+        let b2 = xe_rt2m();
+        let bl2 = b2 + 11;
+        rlp_copy_s(bl2, xe_bltp(tok, ftk, 1, fm), 256);
+        hd_bl_bits(bl2, load64(sr + XA_BLOOM));
+        hd_bl_bits(bl2, load64(tr + XA_BLOOM));
+        hd_bl_bits(bl2, xe_bl3(x + XNB_MDIG));
+        let p2 = b2 + 270;
+        xe_cp20(p2 + 3, kr + 12);
+        xe_cp32(p2 + 59, sr);
+        xe_cp32(p2 + 92, tr);
+        xe_put128(p2 + 125, load64(r + XR_AMT), load64(r + XR_AMT + 8));
+        let m2 = b2 + 427;
+        xe_cp20(m2 + 3, kr + 12);
+        xe_cp32(m2 + 59, sr);
+        xe_cp32(m2 + 92, tr);
+        xe_cp32(m2 + 125, x + XNB_MEMO);
+        xe_put128(m2 + 158, load64(r + XR_AMT), load64(r + XR_AMT + 8));
+        let q2 = b2 + 617;
+        xe_cp20(q2 + 3, fk + 12);
+        xe_cp32(q2 + 59, sr);
+        xe_cp32(q2 + 92, fr);
+        xe_put128(q2 + 125, xe_res_fee(xe_mm(), r, cw), 0);
+        if_success = 1;
+        if_gas_used = cw >> 8;
+        if_rtail = b2;
+        if_logs = b2 + 267;
+        if_logs_len = XE_RT2 - 267;
+        xe_ntx = wadd(xe_ntx, 1);
+        xe_nmemo = wadd(xe_nmemo, 1);
+        return 0;
+    }
     let b = xe_rtm();
     let bl = b + 11;
-    hd_bl_zero(bl);
-    hd_bl_bits(bl, load64(kr + XT_BLOOM));
-    hd_bl_bits(bl, xe_tbloom);
+    rlp_copy_s(bl, xe_bltp(tok, ftk, 0, fm), 256);
     hd_bl_bits(bl, load64(sr + XA_BLOOM));
     hd_bl_bits(bl, load64(tr + XA_BLOOM));
-    hd_bl_bits(bl, load64(fk + XT_BLOOM));
-    hd_bl_bits(bl, load64(fr + XA_BLOOM));
     let p = b + 270;
-    hd_copy(p + 3, kr + 12, 20);
-    hd_copy(p + 59, sr, 32);
-    hd_copy(p + 92, tr, 32);
+    xe_cp20(p + 3, kr + 12);
+    xe_cp32(p + 59, sr);
+    xe_cp32(p + 92, tr);
     xe_put128(p + 125, load64(r + XR_AMT), load64(r + XR_AMT + 8));
     let q = b + 427;
-    hd_copy(q + 3, fk + 12, 20);
-    hd_copy(q + 59, sr, 32);
-    hd_copy(q + 92, fr, 32);
+    xe_cp20(q + 3, fk + 12);
+    xe_cp32(q + 59, sr);
+    xe_cp32(q + 92, fr);
     xe_put128(q + 125, xe_res_fee(xe_mm(), r, cw), 0);
     if_success = 1;
     if_gas_used = cw >> 8;
@@ -1118,12 +1307,13 @@ fn xe_wb(n: u64) -> u64 {
     let nm = xe_fixa_nm();
     let z = mem_sl(s, XE_SB, XB_Z, 32);
     let i1 = 0;
-    while i1 < n fuel XE_RUNMAX {
+    while i1 < n && xe_canz == 0 fuel XE_RUNMAX {
         let x1 = xe_ts(i1);
         if load64(x1 + XNB_FL) == 1 {
             if xn_wr(nm, x1 + XNB_OSEEN, 0, z) == 0 {
                 rt_fatal(99); return 0;
             }
+            xe_nev = wadd(xe_nev, 1);
         }
         i1 = i1 + 1;
     }
@@ -1146,6 +1336,7 @@ fn xe_wb(n: u64) -> u64 {
     let p = xe_ptr0 + n;
     if p >= XE_RN {
         p = p - XE_RN;
+        xe_nwrap = wadd(xe_nwrap, 1);
     }
     hd_u64_32(v, p);
     let kp = mem_sl(s, XE_SB, XB_K, 32);
@@ -1220,7 +1411,19 @@ fn xe_leave() -> u64 {
             xe_nt = xe_nt + 1;
             return IF_OK;
         }
+        // the transaction the kernel stopped at, after the loop took every
+        // one before it: the state is the one the kernel refused it in, so
+        // a new run would gather it only to stop there again
+        let stop = 0;
+        if k == xe_k0 + xe_nt && xe_nt == xe_ne && xe_ne < xe_nm {
+            stop = 1;
+        }
         xe_flush();
+        if stop == 1 {
+            xe_npass = wadd(xe_npass, 1);
+            xe_leave();
+            return XE_PASS;
+        }
     }
     let m = xe_detect(k);
     if m == 0 {
@@ -1237,9 +1440,21 @@ fn xe_leave() -> u64 {
     }
     let e = xe_go(k, m);
     if e == 0 {
+        // the kernel refused the run's first transaction (a ring that
+        // stays full refuses every one after it): the next runs start
+        // with one transaction and double while they run whole
+        if xe_nm > 0 {
+            xe_gcap = 1;
+        }
         xe_npass = wadd(xe_npass, 1);
         xe_leave();
         return XE_PASS;
+    }
+    if e == m && xe_gcap < XE_RUNMAX {
+        xe_gcap = wmul(xe_gcap, 2);
+        if xe_gcap > XE_RUNMAX {
+            xe_gcap = XE_RUNMAX;
+        }
     }
     xe_nruns = wadd(xe_nruns, 1);
     xe_act = 1;
@@ -1248,6 +1463,20 @@ fn xe_leave() -> u64 {
     xe_take(0);
     xe_nt = 1;
     return IF_OK;
+}
+
+// Block transaction k is the next of xe's run (xe_run_tx takes it from the
+// kernel's outputs): 1, else 0. Such a transaction is a TIP-20 payment
+// (one call of transfer or transferWithMemo with exactly its static
+// arguments, no access list, authorization list or key authorization:
+// import.tl imp_is_payment) and not a sub-block's (its nonce key is the
+// expiring one), so node/import.tl takes imp_px_meta's 16 | 4 for it
+// without decoding it again (the shadow mode checks that answer).
+@total fn xe_owns(k: u64) -> u64 {
+    if xe_act == 1 && xe_mode == 1 && xe_nt < xe_ne && k == wadd(xe_k0, xe_nt) {
+        return 1;
+    }
+    return 0;
 }
 
 // After exec_tx ran block transaction k with result s (the shadow mode's
@@ -1280,6 +1509,9 @@ fn xe_summary() -> u64 {
     put(' '); put('x'); put('e'); put('_'); put('p'); put('a'); put('s'); put('s'); put('='); put_num(xe_npass);
     put(' '); put('x'); put('e'); put('_'); put('r'); put('u'); put('n'); put('s'); put('='); put_num(xe_nruns);
     put(' '); put('x'); put('e'); put('_'); put('r'); put('e'); put('r'); put('u'); put('n'); put('='); put_num(xe_nrerun);
+    put(' '); put('x'); put('e'); put('_'); put('m'); put('e'); put('m'); put('o'); put('='); put_num(xe_nmemo);
+    put(' '); put('x'); put('e'); put('_'); put('e'); put('v'); put('='); put_num(xe_nev);
+    put(' '); put('x'); put('e'); put('_'); put('w'); put('r'); put('a'); put('p'); put('='); put_num(xe_nwrap);
     put(' '); put('x'); put('e'); put('_'); put('g'); put('_'); put('n'); put('s'); put('='); put_num(xe_per(xe_ug, 1000, n));
     put(' '); put('x'); put('e'); put('_'); put('k'); put('_'); put('n'); put('s'); put('='); put_num(xe_per(xe_uk, 1000, n));
     put(' '); put('x'); put('e'); put('_'); put('w'); put('_'); put('n'); put('s'); put('='); put_num(xe_per(xe_uw, 1000, n));

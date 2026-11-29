@@ -129,6 +129,7 @@ if [ ! -s "$IN" ]; then
   mv "$IN.tmp" "$IN"; rm -rf "$D"
   echo "bench: signed $(grep -c '^X ' "$IN") transactions of $ACCOUNTS accounts in $(( $(date +%s) - t0 )) s" >&2
 fi
+echo "bench: input $IN" >&2
 TS=; [ -n "${TASKSET:-}" ] && TS="taskset -c $TASKSET"
 [ "$PAR" -gt 0 ] && TS="env TL_PAR=$PAR $TS"
 [ "${XE:-0}" != 0 ] && TS="env TL_XE=$XE $TS"

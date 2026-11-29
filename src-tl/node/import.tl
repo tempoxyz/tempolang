@@ -927,9 +927,12 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
 // string, then its log list) into the open trie, that bloom ORed into bloom.
 @total @span(q, tl, bloom, 256) @pre(tl >= 259) fn imp_receipt_tail(typ: u64, k: u64, ok: u64, cum: u64, q: u64, tl: u64, bloom: u64) -> u64 {
     let i = 0;
-    while i <= 248 fuel 32 {
+    while i <= 224 fuel 8 {
         store64(bloom + i, load64(bloom + i) | load64(q + 3 + i));
-        i = i + 8;
+        store64(bloom + i + 8, load64(bloom + i + 8) | load64(q + 11 + i));
+        store64(bloom + i + 16, load64(bloom + i + 16) | load64(q + 19 + i));
+        store64(bloom + i + 24, load64(bloom + i + 24) | load64(q + 27 + i));
+        i = i + 32;
     }
     enc_init();
     enc_u64(k);
@@ -6320,7 +6323,9 @@ fn imp_st_root(out32: u64) -> u64 {
                 return ve;
             }
         } else {
-            if imp_px_on != 2 || pool_k(t) != K_TXL {
+            if xe_owns(k) == 1 {
+                mt = 20;                 // src-tl/xe: of xe's run, a TIP-20 payment, not a sub-block's
+            } else if imp_px_on != 2 || pool_k(t) != K_TXL {
                 mt = imp_px_meta(t, 1);  // else (codec.tl dec_lazy) imp_px_exec's
             }
             if (mt & 8) != 0 {

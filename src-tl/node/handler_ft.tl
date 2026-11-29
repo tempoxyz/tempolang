@@ -481,7 +481,7 @@ var hd_ftk_nmk: u64;           // stats: records made
                     if h <= 16 {
                         let pm = mem_sl(p, HD_FTK_PB, m * HD_FTK_PS, HD_FTK_PS);
                         hd_copy(mem_sl(pm, HD_FTK_PS, 0, h), enc_at(0, h), h);
-                        hd_copy(mem_sl(pm, HD_FTK_PS, h, pl), mem_sl(pool_span(r, rn), rn, 1 + hb, pl), pl);
+                        rlp_copy_s(mem_sl(pm, HD_FTK_PS, h, pl), mem_sl(pool_span(r, rn), rn, 1 + hb, pl), pl);
                         let s20 = mem_sl(snd, HD_FTK_SB, k * 32, 20);
                         hd_copy(mem_sl(pm, HD_FTK_PS, h + pl, 20), s20, 20);
                         let rec = hd_ftk_rec(k);

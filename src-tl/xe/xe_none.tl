@@ -10,5 +10,6 @@
 @total fn xe_block_begin(t0: u64, n: u64, env: u64, ok: u64) -> u64 { return 0; }
 @total fn xe_run_tx(k: u64, t: u64, env: u64) -> u64 { return XE_PASS; }
 @total fn xe_after(k: u64, s: u64) -> u64 { return 0; }
+@total fn xe_owns(k: u64) -> u64 { return 0; }
 @total fn xe_leave() -> u64 { return 0; }
 @total fn xe_summary() -> u64 { return 0; }

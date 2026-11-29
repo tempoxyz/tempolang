@@ -3152,6 +3152,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_seal.tl` | `xsl_shp` | xsl_sh is 0 or the XSL_SH-byte shared mapping xsl_start made (xo_map); xsl_stop and xsl_hwait (a dead helper) set it back to 0, and its callers run only while it is set; halts on 0 |
 | `src-tl/xe/xe_shadow.tl` | `xe_sh_logs` | if_logs and if_logs_len are set together by exec_tx (node/handler.tl hd_logs_build: the list in its hd_out buffer, mapped for the block); halts unless n is if_logs_len and if_logs is set |
 | `src-tl/xe/xe_shadow.tl` | `xe_sh_rtail` | if_rtail is node/handler.tl hd_out, whose list if_logs is at if_rtail + 267 (hd_logs_build sets them together); halts unless that holds |
+| `src-tl/xe/xe_shadow.tl` | `xe_sh_meta` | node/import.tl imp_px_meta (@legacy): reads the fields of decoded pool slot t (a transaction of the open block, which xe_admit decoded) and the block env's hardfork, and returns its facts as bits; it writes only the encoder's scratch (enc_init) when the transaction carries a key authorization, which xe's shape never does |
 | `src-tl/xe/xe_st.tl` | `xs_pmap` | mmap(2) MAP_PRIVATE   MAP_ANONYMOUS   MAP_POPULATE of n bytes; halts when it fails, so the result maps n zeroed bytes |
 | `src-tl/xe/xe_st.tl` | `xs_wof` | mmap(2) of one private page, then madvise(2) MADV_WIPEONFORK: every later fork's child sees it zero-filled; halts when either fails |
 | `src-tl/xe/xe_st.tl` | `xs_getpid` | raw syscall: getpid |

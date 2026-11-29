@@ -2,7 +2,8 @@
 // admitted transaction, xe gathers and runs it alone (a run of one) and
 // keeps its outputs and final values in its arenas without writing
 // anything; the generic exec_tx then runs it, and xe_sh_post compares: the
-// result, status, gas used, the log list's bytes and the bloom, then (with
+// result, status, gas used, the log list's bytes (transferWithMemo's three
+// logs, transfer's two) and the bloom, then (with
 // exec's batch flushed into the node state) every slot xe would have
 // written against the node state. The first difference prints
 //   xe shadow: tx <k> check <c> ...
@@ -12,11 +13,12 @@
 
 var xe_sh_k: u64;      // the transaction planned + 1, 0 none
 var xe_sh_ok: u64;     // transactions compared equal
-var xe_sh_b: u64;      // the planned receipt tail (XE_RT bytes)
+var xe_sh_b: u64;      // the planned receipt tail (XE_RT2 bytes)
+var xe_sh_n: u64;      // its length (XE_RT, or XE_RT2 for transferWithMemo)
 
-@span(return, XE_RT) fn xe_shb() -> u64 {
+@span(return, XE_RT2) fn xe_shb() -> u64 {
     if xe_sh_b == 0 {
-        xe_sh_b = nd_alloc(XE_RT);
+        xe_sh_b = nd_alloc(XE_RT2);
     }
     if xe_sh_b == 0 { exit(99); }
     return xe_sh_b;
@@ -46,12 +48,23 @@ fn xe_sh_fail(k: u64, c: u64, got: u64, want: u64) -> u64 {
     return 0;
 }
 
+// node/import.tl imp_px_meta(t, 1) of block transaction t: its payment and
+// sub-block bits.
+@trusted("node/import.tl imp_px_meta (@legacy): reads the fields of decoded pool slot t (a transaction of the open block, which xe_admit decoded) and the block env's hardfork, and returns its facts as bits; it writes only the encoder's scratch (enc_init) when the transaction carries a key authorization, which xe's shape never does") fn xe_sh_meta(t: u64) -> u64 {
+    return imp_px_meta(t, 1);
+}
+
 // Before exec_tx: the plan for block transaction k, or none.
 fn xe_sh_pre(k: u64) -> u64 {
     xe_sh_k = 0;
     if xe_admit(k, wadd(xe_t0, k)) == 0 {
         xe_npass = wadd(xe_npass, 1);
         return XE_PASS;
+    }
+    // what node/import.tl takes for a transaction of xe's run (xe_owns)
+    let mt = xe_sh_meta(wadd(xe_t0, k));
+    if mt != 20 {
+        xe_sh_fail(k, 13, mt, 20);
     }
     if tp_bat_flush() != IF_OK {
         xe_npass = wadd(xe_npass, 1);
@@ -62,7 +75,13 @@ fn xe_sh_pre(k: u64) -> u64 {
         return XE_PASS;
     }
     xe_take(0);
-    hd_copy(xe_shb(), xe_rtm(), XE_RT);
+    if load64(xe_ts(0) + XNB_KIND) == XR_K_MEMO {
+        hd_copy(xe_shb(), xe_rt2m(), XE_RT2);
+        xe_sh_n = XE_RT2;
+    } else {
+        hd_copy(xe_shb(), xe_rtm(), XE_RT);
+        xe_sh_n = XE_RT;
+    }
     xe_sh_k = k + 1;
     return XE_PASS;
 }
@@ -91,11 +110,20 @@ fn xe_sh_post(k: u64, s: u64) -> u64 {
         xe_sh_fail(k, 2, if_gas_used, gas);
     }
     let b = xe_shb();
-    if if_logs_len != XE_RT - 267 {
-        xe_sh_fail(k, 3, if_logs_len, XE_RT - 267);
-    }
-    if mem_eq(xe_sh_logs(XE_RT - 267), b + 267, XE_RT - 267) == 0 {
-        xe_sh_fail(k, 4, 0, 0);
+    if xe_sh_n == XE_RT2 {
+        if if_logs_len != XE_RT2 - 267 {
+            xe_sh_fail(k, 3, if_logs_len, XE_RT2 - 267);
+        }
+        if mem_eq(xe_sh_logs(XE_RT2 - 267), b + 267, XE_RT2 - 267) == 0 {
+            xe_sh_fail(k, 4, 0, 0);
+        }
+    } else {
+        if if_logs_len != XE_RT - 267 {
+            xe_sh_fail(k, 3, if_logs_len, XE_RT - 267);
+        }
+        if mem_eq(xe_sh_logs(XE_RT - 267), b + 267, XE_RT - 267) == 0 {
+            xe_sh_fail(k, 4, 0, 0);
+        }
     }
     if hd_eqs(xe_sh_rtail() + 11, b + 11, 256) == 0 {
         xe_sh_fail(k, 5, 0, 0);

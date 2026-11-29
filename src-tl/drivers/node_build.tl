@@ -463,6 +463,93 @@ fn nb_issuer(a20: u64) -> u64 {
     return 0;
 }
 
+// TL_NB_RING=<n> (a test knob: tests/node/xe_m1): NonceManager's expiring
+// nonce ring as a chain whose ring has come round, as alloc slots before
+// the genesis anchor (so the generic path and xe both start from it, and
+// printed as S lines in chain mode for the check's validator): the n slots
+// from pointer NB_RN - n / 2 on (wrapping at NB_RN to 0) hold the hashes
+// keccak256(u(j) . u(0x7865)) of offset j, each with seen[hash] = 1
+// (expired from a block time of 1 s on); every seventh (j % 7 == 3) has no
+// seen entry and every eleventh (j % 11 == 5) holds the previous slot's
+// hash again (a hash in two slots). ring_ptr is the first of them.
+// TL_NB_RING_LIVE=<j + 1> gives offset j's hash seen = TL_NB_RING_LEXP
+// (default 4) instead: still live when the pointer reaches it early (the
+// ring is full: the transaction is invalid until the block time passes it).
+const NB_RN = 3000000;
+var nb_ek10: [u8; 16] = "TL_NB_RING=";
+var nb_ek11: [u8; 24] = "TL_NB_RING_LIVE=";
+var nb_ek12: [u8; 24] = "TL_NB_RING_LEXP=";
+
+// One NonceManager alloc slot (an S line in chain mode).
+@span(a20, 20, k32, 32, v32, 32) fn nb_rslot(a20: u64, k32: u64, v32: u64) -> u64 {
+    prestate_slot(a20, k32, v32);
+    if nb_chain == 1 {
+        put('S'); put(' '); nb_hex(a20, 20); put(' '); nb_hex(k32, 32); put(' '); nb_hex(v32, 32); put('\n');
+    }
+    return 0;
+}
+
+fn nb_ring_fill() -> u64 {
+    let n = imp_env(bufaddr(nb_ek10), 11, 0);
+    if n == 0 {
+        return 0;
+    }
+    if n > NB_RN {
+        n = NB_RN;
+    }
+    let live = imp_env(bufaddr(nb_ek11), 16, 0);
+    let lexp = imp_env(bufaddr(nb_ek12), 16, 4);
+    let b = arena_alloc(256);
+    let na = mem_sl(b, 256, 0, 32);          // the NonceManager, 20 bytes
+    let pre = mem_sl(b, 256, 32, 64);        // a mapping key's preimage
+    let h = mem_sl(b, 256, 96, 32);          // the slot's hash
+    let k = mem_sl(b, 256, 128, 32);         // a slot key
+    let v = mem_sl(b, 256, 160, 32);         // a value
+    hd_zero(b, 256);
+    store8(na, 0x4e);
+    store8(na + 1, 0x4f);
+    store8(na + 2, 0x4e);
+    store8(na + 3, 0x43);
+    store8(na + 4, 0x45);
+    let p0 = NB_RN - n / 2;
+    let j = 0;
+    while j < n fuel NB_RN {
+        let p = p0 + j;
+        if p >= NB_RN {
+            p = p - NB_RN;
+        }
+        let dup = 0;
+        if j % 11 == 5 {
+            dup = 1;
+        }
+        if dup == 0 {
+            hd_u64_32(pre, j);
+            hd_u64_32(pre + 32, 0x7865);
+            keccak256(pre, 64, h);
+        }
+        hd_u64_32(pre, p);
+        hd_u64_32(pre + 32, HD_RING);
+        keccak256(pre, 64, k);
+        nb_rslot(na, k, h);
+        if dup == 0 && j % 7 != 3 {
+            hd_copy(pre, h, 32);
+            hd_u64_32(pre + 32, HD_SEEN);
+            keccak256(pre, 64, k);
+            if live == j + 1 {
+                hd_u64_32(v, lexp);
+            } else {
+                hd_u64_32(v, 1);
+            }
+            nb_rslot(na, k, v);
+        }
+        j = j + 1;
+    }
+    hd_u64_32(k, HD_RING_PTR);
+    hd_u64_32(v, p0);
+    nb_rslot(na, k, v);
+    return 0;
+}
+
 // Keeps at least NB_LOW unread bytes in inb (fewer only at the end of
 // stdin): the unread tail moves to the buffer's start and stdin fills the
 // rest.
@@ -1698,6 +1785,7 @@ fn main() -> u64 {
                 if inited == 0 {
                     px_exit(60);
                 }
+                nb_ring_fill();              // TL_NB_RING (a test knob)
                 prestate_reset();
                 let n0 = nb_gen_synth();
                 if vt_anchor(raw, n0) != 0 {
