@@ -15,6 +15,6 @@ insns brk line 39 ins 662 budget 1000 cycles 242 top loop line 16 662, loop line
 insns early line 55 ins 533 budget 800 cycles 200 top loop line 16 533
 insns cont line 66 ins 8547 budget 12720 cycles 3190 top loop line 70 8528, loop line 16 8192
 insns nested line 83 ins 1350 budget 1800 cycles 457 top loop line 16 1350, loop line 87 816, loop line 89 768
-insns chain line 103 ins 1192 budget 1800 cycles 444 top loop line 16 1192, loop line 106 136
+insns chain line 103 ins 1183 budget 1800 cycles 442 top loop line 16 1183, loop line 106 128
 insns mixed line 142 ins 8629 budget 12800 cycles 3217 top loop line 146 8608, loop line 16 8192
 insns budgets 7 over 0 unbounded 0 cost_assumed 0
