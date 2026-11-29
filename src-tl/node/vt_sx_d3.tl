@@ -48,3 +48,46 @@ fn vsk_done() -> u64 {
 fn vsk_dump(out: u64, cap: u64) -> u64 {
     return ovl_dump(0, out, cap);
 }
+
+// Diagnostics (wip): 0 account fills, 1 slot fills, 2 store reads of the
+// fills, 3 kind 5 fills, 10 + i the forked reader's counter i, 20 its seen
+// answers.
+fn vsk_diag(i: u64) -> u64 {
+    if i == 0 {
+        return d3_stat(3);
+    }
+    if i == 1 {
+        return d3_stat(4);
+    }
+    if i == 2 {
+        return wadd(d3_n_store_a, d3_n_store_s);
+    }
+    if i == 3 {
+        return d3c_n_pfill;
+    }
+    if i == 20 {
+        return d3rs_n_ans;
+    }
+    if i >= 10 && i < 20 {
+        return d3r_stat(i - 10);
+    }
+    return 0;
+}
+
+// Diagnostics (wip): this process's CPU (us) and minor faults (getrusage).
+var vsk_ru: [u8; 144];
+@trusted("wip diagnostics: getrusage(RUSAGE_SELF) into vsk_ru, 144 bytes, the kernel's struct rusage size") fn vsk_rusage() -> u64 {
+    return syscall6(98, 0, bufaddr(vsk_ru), 0, 0, 0, 0);
+}
+
+fn vsx_cpu_us() -> u64 {
+    vsk_rusage();
+    let b = bufaddr(vsk_ru);
+    let u = wadd(wmul(pf_r64(b, 144, 0), 1000000), pf_r64(b, 144, 8));
+    return wadd(u, wadd(wmul(pf_r64(b, 144, 16), 1000000), pf_r64(b, 144, 24)));
+}
+
+fn vsx_minflt() -> u64 {
+    vsk_rusage();
+    return pf_r64(bufaddr(vsk_ru), 144, 64);
+}
