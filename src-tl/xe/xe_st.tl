@@ -38,8 +38,9 @@
 // Kinds: XS_K_SLOT (a storage slot) is the hot shape's only kind. The
 // general tier also emits an account (one kid, interned as XS_K_ABAL with
 // slot zero) as three consecutive entries ABAL, ANONCE (the value's low 8
-// bytes), ACH (zero: the account is absent), then ACC when its TIP-1108
-// commitment changed, and
+// bytes), ACH (zero: the account is absent), then ACC whenever its TIP-1108
+// commitment is nonzero or changed (r3 builds the account leaf from the
+// group, so a group without ACC writes cc as zero), and
 // XS_K_DEL (the account and its storage removed) ahead of every other
 // entry of that owner in the block: the owner's own entries go first in a
 // block's range.
