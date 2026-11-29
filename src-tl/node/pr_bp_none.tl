@@ -27,3 +27,4 @@
 @total fn vt_sx_check(c: u64, e: u64) -> u64 { return 0; }
 @span(h, 64, out20, 32) fn vt_sx_jtake(h: u64, out20: u64) -> u64 { return 0; }
 @span(d32, 32) fn vt_sx_mine(d32: u64) -> u64 { return 0; }
+fn vsk_grow(t0: u64, k0: u64, k1: u64) -> u64 { return 0; }
