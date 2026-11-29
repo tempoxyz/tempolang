@@ -639,6 +639,29 @@ var rq_en: [u64; 64];
     return rq_elems_i(a, n);
 }
 
+// Eight hex digits (the bytes of v, the first lowest, all below 0x80) as
+// four bytes, the first lowest: the in-range tests per byte without
+// borrows between them (0x2f < c < 0x3a, or 0x60 < (c | 0x20) < 0x67),
+// then each byte's value and the pairs packed. 2^64 - 1 when any byte is
+// not a hex digit (the caller decodes those bytes one at a time).
+@total fn rq_hex8(v: u64) -> u64 {
+    let hb = 0x8080808080808080;
+    if (v & hb) != 0 {
+        return 18446744073709551615;
+    }
+    let nv = v ^ 18446744073709551615;
+    let dig = wsub(0xb9b9b9b9b9b9b9b9, v) & nv & wadd(v, 0x5050505050505050) & hb;
+    let lo = v | 0x2020202020202020;
+    let let6 = wsub(0xe6e6e6e6e6e6e6e6, lo) & (lo ^ 18446744073709551615) & wadd(lo, 0x1f1f1f1f1f1f1f1f) & hb;
+    if (dig | let6) != hb {
+        return 18446744073709551615;
+    }
+    let x = wadd(v & 0x0f0f0f0f0f0f0f0f, (let6 >> 7) * 9);
+    let t = ((x << 4) | (x >> 8)) & 0x00ff00ff00ff00ff;
+    t = (t | (t >> 8)) & 0x0000ffff0000ffff;
+    return (t | (t >> 16)) & 0xffffffff;
+}
+
 // A JSON string "0x<hex>" at a..a+n as bytes into dst (at most max bytes,
 // an odd digit count left-padded); returns the byte count, or 0xffffffff
 // when it is not such a string or too long. rq_hex_digits: its digit count.
@@ -676,6 +699,21 @@ var rq_hex_digits: u64;
         store8(dst, v);
         i = 1;
         o = 1;
+    }
+    // sixteen digits at a time (rq_hex8), then one pair at a time
+    while i < d && d - i >= 16 && o < max && max - o >= 8 fuel 16777216 {
+        // never taken (d = n - 4): states the loads' and the store's bounds
+        if i > n || n - i < 19 || o > max || max - o < 8 {
+            break;
+        }
+        let w1 = rq_hex8(load64(a + i + 3));
+        let w2 = rq_hex8(load64(a + i + 11));
+        if w1 > 4294967295 || w2 > 4294967295 {
+            break;
+        }
+        store64(dst + o, w1 | (w2 << 32));
+        o = o + 8;
+        i = i + 16;
     }
     while i < d fuel 268435456 {
         // never taken: i and d have the same parity, and o < nb <= max
