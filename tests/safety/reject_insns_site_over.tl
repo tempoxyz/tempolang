@@ -1,5 +1,5 @@
 // An inlined wrapper at a constant site under its bound: s10's call of w8
-// through z8 costs w8 at 10 (tl0c/cost.tl ic_arg_res), over the stated 60.
+// through z8 costs w8 at 10 (tl0c/cost.tl ic_arg_res), over the stated 52.
 var buf: [u64; 64];
 
 @pre(n <= 1048576) fn z8(n: u64) -> u64 {
@@ -10,7 +10,7 @@ fn main() -> u64 {
     return s10() & 1;
 }
 
-@insns(60)
+@insns(52)
 fn s10() -> u64 {
     return z8(10);
 }
