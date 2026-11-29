@@ -118,6 +118,7 @@ m4-metal-large FRA (EPYC 9254), 4,060 MHz busy (turbostat), tree ec892527 (branc
 
 - 2 workers became the default for STATE_FILES=full validator builds (scripts/node-devnet/build-validator.sh FULL_R3=1, TL_FULL_R3 default 1, TL_FULL_R3_W default 2); TL_FULL_R3=0 turns it off at run time, FULL_R3=0 builds the stub. The xe and disk3 bundles are unchanged.
 - 4 workers: each worker holds ~0.67 GB of its own (r3's resident revealed trie in the 16 GiB BSS node pool r3_pw) and the node already sits near the 24G cap, so 3 of 4 runs were OOM-killed.
+- **Off by default again (2026-11-29, later).** On main past ec892527 the full node with r3 at 2 workers no longer fits 24G: with speculative builds off (TL_SPEC=0, the tip20 starvation of 87be2bab aside) it peaked at 27.8 GB under a 32G cap (44,292 tx/s, N=1), and full bundles with r3 on were OOM-killed in 6 of 6 runs at 24G. So TL_FULL_R3 defaults to 0 again (FULL_R3=1 builds still link r3; TL_FULL_R3=1 turns it on). It comes back on by default once the memory cuts bring the full node under 24G with r3 on, re-measured N=3 then. The xe node keeps r3 roots with FULL_R3=1 at 2 workers (45,131 / 44,680 tx/s at 24G, N=2; 3 and 4 workers were OOM-killed 2 of 2 each).
 
 ## xe over disk3, rerun with the on-demand ring fill: TL_XE=3 holds, m4-metal-large at aa63aee5 (2026-11-29)
 

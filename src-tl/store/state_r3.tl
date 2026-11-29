@@ -1,6 +1,6 @@
 // state_r3.tl: store/state.tl's state root through the r3 engine
-// (store/r3.tl, docs/engine/r3.md), prefix sr3_. On unless TL_FULL_R3=0
-// (default 1); the in-memory node's FULL_R3=1 builds (STATE_FILES=full,
+// (store/r3.tl, docs/engine/r3.md), prefix sr3_. On with TL_FULL_R3=1
+// (default 0 until the full node fits 24G with it: docs/REAL_STATE.md); the in-memory node's FULL_R3=1 builds (STATE_FILES=full,
 // node/state_full.tl: the validator's default) link it, every other build
 // of state.tl links store/state_r3_none.tl.
 //
@@ -54,7 +54,7 @@
 //            block's root, so node/state_full.tl sets if_root_here and
 //            node/propose.tl builds in this process.
 // Knobs (read once, by sr3_cfg from node/state_full.tl's sf_init):
-// TL_FULL_R3 (default 1; 0: off), TL_FULL_R3_W (workers, default 2; 0: inline, in this
+// TL_FULL_R3 (default 0; 1: on), TL_FULL_R3_W (workers, default 2; 0: inline, in this
 // process at each close), TL_FULL_R3_FLUSH (writes per worker between
 // hash-ahead passes, default 4096), TL_FULL_R3_STATS (r3's "r3:" timing
 // line every that many roots, 0 none), TL_FULL_R3_MAXMB (the workers'
@@ -186,7 +186,7 @@ var sr3_n_early: u64;              // mid-block streams (sr3_early)
     }
     sr3_cfgd = 1;
     sr3_envn = sr3_slurp(bufaddr(sr3_envpath), bufaddr(sr3_env), SR3_ENVB);
-    if sr3_getenv(bufaddr(sr3_k_on), 11, 1) != 1 {
+    if sr3_getenv(bufaddr(sr3_k_on), 11, 0) != 1 {
         return 0;
     }
     sr3_nw = sr3_getenv(bufaddr(sr3_k_w), 13, 2);
