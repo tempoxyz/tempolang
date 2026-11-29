@@ -16,7 +16,9 @@
 #    their messages are pl_admit's);
 #  - every admitted transaction landed in a block in both runs (receipts);
 #  - the xe run took them through xe: its XP lines' transactions (xe's
-#    pipeline, fed only by admission) cover them.
+#    pipeline, fed only by admission) cover them;
+#  - the general records' footprints admission kept are interned on the
+#    leader (xfp_n on the XP lines equals admission's fp count, > 0).
 # usage: bash tests/xe/in.sh   env: VAL (an xe validator ELF), REF (a
 #        STATE_FILES=full one; both built when unset), N (40), W (work dir)
 set -euo pipefail
@@ -112,6 +114,19 @@ if [ -s "$W/xe/lone.ps" ]; then
   # the largest PSS but the validator's own under a quarter of it
   awk -v v="$(head -n 1 "$W/xe/lone.ps" | cut -d' ' -f1)" '$1 == v { m = $5 } $1 != v && $5 > o { o = $5 } END { exit !(m > 0 && o * 4 < m) }' "$W/xe/lone.ps" \
     && echo "xe_in: xe: one process holds the state: ok" || { echo "xe_in: FAIL xe: another process's PSS is a quarter of the validator's or more"; fail=1; }
+fi
+# the footprints (src-tl/xe/xe_fp.tl, docs/engine/xe_state_iface.md
+# "Footprints"): the leader owns xe's key table here, so every general
+# record admission kept a footprint for (mp/big/fp's fp) is interned
+# (xfp_n, summed over the XP lines: equal), none is skipped, the table never
+# fills, and each block's kids are freed at its seal (xfp_freed > 0)
+fpk=$(echo "$xst" | sed -n 's|.*mp/big/fp [0-9]*/[0-9]*/\([0-9]*\).*|\1|p')
+fps=$(cat "$W/xe/lone.out" "$W/xe/lone.err" 2> /dev/null | grep '^XP ' | grep -o 'xfp_[a-z]*=[0-9]*' | awk -F= '{ s[$1] += $2 } END { printf "%d %d %d %d %d", s["xfp_n"], s["xfp_keys"], s["xfp_skip"], s["xfp_full"], s["xfp_freed"] }')
+set -- $fps
+if [ "${1:-0}" -gt 0 ] && [ "$1" = "${fpk:-x}" ] && [ "${3:-1}" = 0 ] && [ "${4:-1}" = 0 ] && [ "${5:-0}" -gt 0 ]; then
+  echo "xe_in: xe: footprints: $1 general records interned ($2 keys), as admission kept them, none skipped, freed at seal: ok"
+else
+  echo "xe_in: FAIL xe: footprints: kept ${fpk:-?}, interned ${1:-?} (keys ${2:-?} skip ${3:-?} full ${4:-?} freed ${5:-?})"; fail=1
 fi
 [ $fail = 0 ] && { echo "xe_in: ok"; [ -n "${KEEP:-}" ] || rm -rf "$W"; }
 exit $fail
