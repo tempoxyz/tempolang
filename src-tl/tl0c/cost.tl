@@ -6,7 +6,8 @@
 //                          that returns (a path into a call of a function
 //                          that never returns counts nothing) (136 when the bound is above N; 137 when it
 //                          has none: a loop with only its fuel, recursion
-//                          or a call through a pointer on the way)
+//                          without a proven @rec depth or a call through a
+//                          pointer on the way)
 //     @cost(N, "reason")   a call to this function counts N instructions,
 //                          taken on trust like @trusted (its body is not
 //                          walked for its callers' bounds); the scorecard
@@ -32,7 +33,8 @@
 // that less one trip and then the one that leaves (safety.tl's proven iteration bound
 // of the loop's condition, sf_iters; a loop with only its fuel has none: a
 // fuel is a safety stop, not a cost); a call the callee's bound (its
-// @cost if it has one). Inlined calls are in the caller's code, with their
+// @cost if it has one); a call cycle whose members carry a proven @rec depth
+// B (1 + K + ... + K^N) (ic_rec_*). Inlined calls are in the caller's code, with their
 // loops and ifs, so they count as compiled. A cycle estimate goes beside it:
 // each instruction's issue cost on the machine (tz_cost), @cost callees at
 // TZ_CPI_CC a cycle each.
@@ -1042,6 +1044,11 @@ var ic_sx: u64;
         }
         p = p + l;
     }
+    if ic_rmode == 2 {
+        // a cycle's fan-out walk counts calls around it only
+        n = 0;
+        c = 0;
+    }
     ic_sn = n;
     ic_sc = c;
     return 0;
@@ -1534,6 +1541,7 @@ var ic_iat: [u64; IC_D];
         i = i + 1;
     }
     ic_nr_fix();
+    ic_rec_prep();
     return 0;
 }
 
@@ -1629,6 +1637,9 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
     ic_cok = 1;
     ic_ccyc = 0;
     if ic_evf[s] != 0 {
+        return 0;
+    }
+    if ic_rec_site(s, d) {
         return 0;
     }
     let lin = ic_lin_form(s);
@@ -2381,8 +2392,445 @@ fn ic_eval(f: u64) -> u64 {
     return 0;
 }
 
+// ---- bounded recursion (ic_rec_*) ----
+// A call cycle whose depth safety.tl proved (sf_rec_scc: every member
+// @rec(N_m), its first parameter dropping by one at every call around the
+// cycle, 69, and entering at most N_m, 68; sf_recok) is bounded as one
+// node: every member's callees outside the cycle first, then each member
+// walked twice, for its own instructions B_m (calls around the cycle count
+// 0: ic_rmode 1) and for its fan-out K_m (the most calls around the cycle
+// on a path that returns, everything else counting 0: ic_rmode 2). A
+// member's activation at depth d runs at most B = max B_m of its own and
+// at most K = max K_m calls around the cycle, each at depth d - 1 or less
+// (`dep - 1` traps at 0), so with N = max N_m every member is bounded by
+// B (1 + K + ... + K^N): (N + 1) B for K = 1, with the linear form B + B *
+// dep in the depth parameter for its callers' arguments (ic_lin_site),
+// and B for K = 0. A member's own unbounded loop or callee leaves the
+// cycle with its reason; a total past 2^62 is IC_WFAN. A cycle without a
+// proven depth, or with a @cost or @event member, stays IC_WREC.
+const IC_WFAN = 8;               // why unbounded: a cycle's B (1 + K + .. + K^N) past 2^62
+var ic_rmode: u64;               // 0, or a cycle's walk: 1 own instructions, 2 fan-out
+var ic_rscc: u64;                // the cycle (sf_scc) being walked
+var ic_rdone: [u8; MAX_FN];      // a member bounded by its cycle
+var ic_rok: [u8; SF_FN];         // per cycle (sf_scc - 1): bounded as one node
+var ic_rm0: [u64; SF_FN];        // its members in ic_rml from here
+var ic_rmn: [u64; SF_FN];        // how many
+var ic_rml: [u64; SF_FN];
+var ic_rpos: [u64; SF_FN];       // the member ic_need scans next
+var ic_rsk: [u64; IC_NP];        // ic_rec_top's saved form
+var ic_rsck: [u64; IC_NP];
+
+// Lists each call cycle's members and marks the ones bounded as one node
+// (ic_prep): a proven depth on every member, none with @cost or @event.
+@total fn ic_rec_prep() -> u64 {
+    let n = n_fl;
+    if n > MAX_FN || n > SF_FN {
+        fail_at(1, 0);
+    }
+    let i = 0;
+    while i < n fuel SF_FN {
+        if sf_cyc[i] != 0 {
+            let id = sf_scc[i];
+            if id == 0 || id > SF_FN {
+                fail_at(1, 0);
+            }
+            let c = ic_rmn[id - 1];
+            if c >= SF_FN {
+                fail_at(1, 0);
+            }
+            ic_rmn[id - 1] = c + 1;
+        }
+        i = i + 1;
+    }
+    let acc = 0;
+    let id = 0;
+    while id < SF_FN fuel SF_FN {
+        let c = ic_rmn[id];
+        if c > SF_FN || acc > SF_FN - c {
+            fail_at(1, 0);
+        }
+        ic_rm0[id] = acc;
+        acc = acc + c;
+        ic_rmn[id] = 0;
+        ic_rok[id] = 1;
+        id = id + 1;
+    }
+    i = 0;
+    while i < n fuel SF_FN {
+        if sf_cyc[i] != 0 {
+            let id = sf_scc[i];
+            if id == 0 || id > SF_FN {
+                fail_at(1, 0);
+            }
+            let c = ic_rmn[id - 1];
+            let x = ic_rm0[id - 1];
+            if c >= SF_FN || x >= SF_FN {
+                fail_at(1, 0);
+            }
+            let y = x + c;
+            if y >= SF_FN {
+                fail_at(1, 0);
+            }
+            ic_rml[y] = i;
+            ic_rmn[id - 1] = c + 1;
+            let s = fl_sym[i];
+            if s >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            if sf_recok[i] == 0 || ic_cst[s] != 0 || ic_evf[s] != 0 {
+                ic_rok[id - 1] = 0;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Function index g's cycle (its sf_scc) when it is bounded as one node,
+// else 0.
+@total fn ic_rec_id(g: u64) -> u64 {
+    if g >= MAX_FN || g >= SF_FN {
+        fail_at(1, 0);
+    }
+    if sf_cyc[g] == 0 || sf_recok[g] == 0 {
+        return 0;
+    }
+    let id = sf_scc[g];
+    if id == 0 || id > SF_FN {
+        return 0;
+    }
+    if ic_rok[id - 1] == 0 {
+        return 0;
+    }
+    return id;
+}
+
+// Member j of cycle id.
+@total fn ic_rec_mem(id: u64, j: u64) -> u64 {
+    if id == 0 || id > SF_FN {
+        fail_at(1, 0);
+    }
+    let x = ic_rm0[id - 1];
+    if x >= SF_FN || j >= SF_FN {
+        fail_at(1, 0);
+    }
+    let y = x + j;
+    if y >= SF_FN {
+        fail_at(1, 0);
+    }
+    let m = ic_rml[y];
+    if m >= MAX_FN {
+        fail_at(1, 0);
+    }
+    return m;
+}
+
+// Whether a call of function symbol s goes around the cycle being walked.
+@total fn ic_rin(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let h1 = ic_fi[s];
+    if h1 == 0 || h1 > MAX_FN || h1 > SF_FN {
+        return 0;
+    }
+    let h = h1 - 1;
+    return ic_rscc != 0 && sf_cyc[h] != 0 && sf_scc[h] == ic_rscc;
+}
+
+// ic_lin_site in a cycle's walk: a call of function symbol s in construct
+// d. A call around the cycle counts 0 (1 in the fan-out walk, where every
+// other call counts 0). 1 when it was counted here.
+@total fn ic_rec_site(s: u64, d: u64) -> u64 {
+    if ic_rmode == 0 {
+        return 0;
+    }
+    let inside = ic_rin(s);
+    if ic_rmode == 1 {
+        return inside;
+    }
+    if inside {
+        ic_add(d, 1, 1);
+        ic_lin_add(d, 1, 1);
+    }
+    return 1;
+}
+
+// B (1 + K + ... + K^n), saturating at SF_INF.
+@total fn ic_rec_geo(b: u64, k: u64, n: u64) -> u64 {
+    if k >= SF_INF {
+        return SF_INF;
+    }
+    if k == 0 || b == 0 {
+        return b;
+    }
+    if k == 1 {
+        return sf_smul(b, sf_sadd(n, 1));
+    }
+    // K >= 2: the terms at least double, so 64 of them saturate
+    let tot = 0;
+    let term = b;
+    let d = 0;
+    while d < 64 fuel 64 {
+        if d > n || tot >= SF_INF {
+            break;
+        }
+        tot = sf_sadd(tot, term);
+        term = sf_smul(term, k);
+        d = d + 1;
+    }
+    if d <= n && tot < SF_INF {
+        return SF_INF;
+    }
+    return tot;
+}
+
+// Function index g ready for ic_scan: open, its events from the first.
+@total fn ic_open_fn(g: u64) -> u64 {
+    if g >= MAX_FN {
+        fail_at(1, 0);
+    }
+    ic_st[g] = 1;
+    let e0 = ic_f0[g];
+    if e0 == 0 {
+        ic_cur[g] = ic_f1[g];
+    } else {
+        ic_cur[g] = e0 - 1;
+    }
+    return 0;
+}
+
+// The next callee of function index g whose bound is still unknown (a
+// function index), or MAX_FN; g's scan resumes after it.
+@total fn ic_scan(g: u64) -> u64 {
+    if g >= MAX_FN {
+        fail_at(1, 0);
+    }
+    let e = ic_cur[g];
+    let e1 = ic_f1[g];
+    let push = MAX_FN;
+    let j = 0;
+    while j < IC_CAP && e < e1 && e < IC_CAP && push == MAX_FN fuel IC_CAP {
+        j = j + 1;
+        if ic_ek[e] == IC_CALL {
+            let cs = ic_ea[e];
+            if cs < SYM_CAP && ic_cst[cs] == 0 && ic_evf[cs] == 0 {
+                let h1 = ic_fi[cs];
+                if h1 != 0 && h1 <= MAX_FN {
+                    if ic_st[h1 - 1] == 0 {
+                        push = h1 - 1;
+                    }
+                }
+            }
+        }
+        e = e + 1;
+    }
+    ic_cur[g] = e;
+    return push;
+}
+
+// Cycle id as one node: every member open, the first scanned first.
+@total fn ic_rec_open(id: u64) -> u64 {
+    if id == 0 || id > SF_FN {
+        fail_at(1, 0);
+    }
+    let c = ic_rmn[id - 1];
+    let j = 0;
+    while j < c fuel SF_FN {
+        ic_open_fn(ic_rec_mem(id, j));
+        j = j + 1;
+    }
+    ic_rpos[id - 1] = 0;
+    return 0;
+}
+
+// The next callee outside cycle id whose bound is still unknown (the
+// members are open, so ic_scan passes them), or MAX_FN.
+@total fn ic_rec_scan(id: u64) -> u64 {
+    if id == 0 || id > SF_FN {
+        fail_at(1, 0);
+    }
+    let c = ic_rmn[id - 1];
+    let it = 0;
+    while ic_rpos[id - 1] < c && it < SF_FN fuel SF_FN {
+        it = it + 1;
+        let p = ic_scan(ic_rec_mem(id, ic_rpos[id - 1]));
+        if p < MAX_FN {
+            return p;
+        }
+        let q = ic_rpos[id - 1];
+        if q >= SF_FN {
+            fail_at(1, 0);
+        }
+        ic_rpos[id - 1] = q + 1;
+    }
+    return MAX_FN;
+}
+
+// Cycle id's bound, its callees outside it known: every member's own
+// instructions B and fan-out K (two walks each), then B (1 + K + .. + K^N)
+// for all of them.
+fn ic_rec_solve(id: u64) -> u64 {
+    if id == 0 || id > SF_FN {
+        fail_at(1, 0);
+    }
+    let c = ic_rmn[id - 1];
+    let b = 0;
+    let bc = 0;
+    let k = 0;
+    let n = 0;
+    let why = 0;
+    let wa = 0;
+    let wb = SF_NONE;
+    let wt = SF_NONE;
+    let j = 0;
+    while j < c fuel SF_FN {
+        let m = ic_rec_mem(id, j);
+        let s = fl_sym[m];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        n = sf_max(n, sf_rbnd[s]);
+        ic_rscc = id;
+        ic_rmode = 1;
+        ic_eval(m);
+        if ic_ins[m] >= SF_INF {
+            if why == 0 {
+                why = ic_why[m];
+                wa = ic_wa[m];
+                wb = ic_wb[m];
+                wt = ic_wt[m];
+            }
+        } else {
+            b = sf_max(b, ic_ins[m]);
+            bc = sf_max(bc, ic_cyc[m]);
+        }
+        // the self-check's notes (ic_mono, ic_mhalt) are the own walk's:
+        // its callees' costs are at most B, so at most the bound
+        let mo = ic_mono[m];
+        let mv = ic_monov[m];
+        let mh = ic_mhalt[m];
+        ic_rmode = 2;
+        ic_eval(m);
+        k = sf_max(k, ic_ins[m]);
+        ic_mono[m] = mo;
+        ic_monov[m] = mv;
+        ic_mhalt[m] = mh;
+        ic_rmode = 0;
+        ic_rscc = 0;
+        j = j + 1;
+    }
+    let tot = ic_rec_geo(b, k, n);
+    let totc = ic_rec_geo(bc, k, n);
+    j = 0;
+    while j < c fuel SF_FN {
+        let m = ic_rec_mem(id, j);
+        ic_st[m] = 2;
+        ic_rdone[m] = 1;
+        ic_lok[m] = 0;
+        ic_ins[m] = SF_INF;
+        ic_cyc[m] = SF_INF;
+        ic_wb[m] = SF_NONE;
+        ic_wt[m] = SF_NONE;
+        if why != 0 {
+            ic_why[m] = why & 255;
+            ic_wa[m] = wa;
+            ic_wb[m] = wb;
+            ic_wt[m] = wt;
+        } else if tot >= SF_INF {
+            ic_why[m] = IC_WFAN;
+            ic_wa[m] = fl_sym[ic_rec_mem(id, 0)];
+            ic_wb[m] = k;
+            ic_wt[m] = n;
+        } else {
+            ic_why[m] = 0;
+            ic_ins[m] = tot;
+            ic_cyc[m] = totc;
+            if k == 1 {
+                // (d + 1) B at depth d: linear in the depth parameter
+                ic_lok[m] = 1;
+                ic_l0[m] = b;
+                ic_lc0[m] = bc;
+                let q = 0;
+                while q < IC_NP fuel IC_NP {
+                    let x = m * IC_NP + q;
+                    if x >= 524288 {
+                        fail_at(1, 0);
+                    }
+                    ic_lk[x] = 0;
+                    ic_lck[x] = 0;
+                    if q == 0 {
+                        ic_lk[x] = b;
+                        ic_lck[x] = bc;
+                    }
+                    q = q + 1;
+                }
+            }
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// ic_top's walk of function index f: a member bounded by its cycle is
+// walked for its own instructions (calls around the cycle count 0), and
+// keeps its bound.
+fn ic_rec_top(f: u64) -> u64 {
+    if f >= MAX_FN || f >= SF_FN {
+        fail_at(1, 0);
+    }
+    if ic_rdone[f] == 0 {
+        return ic_eval(f);
+    }
+    let v = ic_ins[f];
+    let vc = ic_cyc[f];
+    let w = ic_why[f];
+    let wa = ic_wa[f];
+    let wb = ic_wb[f];
+    let wt = ic_wt[f];
+    let lok = ic_lok[f];
+    let l0 = ic_l0[f];
+    let lc0 = ic_lc0[f];
+    let q = 0;
+    while q < IC_NP fuel IC_NP {
+        let x = f * IC_NP + q;
+        if x >= 524288 {
+            fail_at(1, 0);
+        }
+        ic_rsk[q] = ic_lk[x];
+        ic_rsck[q] = ic_lck[x];
+        q = q + 1;
+    }
+    ic_rscc = sf_scc[f];
+    ic_rmode = 1;
+    ic_eval(f);
+    ic_rmode = 0;
+    ic_rscc = 0;
+    ic_ins[f] = v;
+    ic_cyc[f] = vc;
+    ic_why[f] = w;
+    ic_wa[f] = wa;
+    ic_wb[f] = wb;
+    ic_wt[f] = wt;
+    ic_lok[f] = lok;
+    ic_l0[f] = l0;
+    ic_lc0[f] = lc0;
+    q = 0;
+    while q < IC_NP fuel IC_NP {
+        let x = f * IC_NP + q;
+        if x >= 524288 {
+            fail_at(1, 0);
+        }
+        ic_lk[x] = ic_rsk[q];
+        ic_lck[x] = ic_rsck[q];
+        q = q + 1;
+    }
+    return 0;
+}
+
 // The bounds of function index f0 and everything it calls, callees first
-// (an explicit stack: a call back into an open function is recursion).
+// (an explicit stack: a call back into an open function is recursion; a
+// cycle with a proven depth is one node, ic_rec_*).
 fn ic_need(f0: u64) -> u64 {
     if f0 >= MAX_FN {
         fail_at(1, 0);
@@ -2399,40 +2847,29 @@ fn ic_need(f0: u64) -> u64 {
         if g >= MAX_FN {
             fail_at(1, 0);
         }
+        let r = ic_rec_id(g);
         if ic_st[g] == 0 {
-            ic_st[g] = 1;
-            let e0 = ic_f0[g];
-            if e0 == 0 {
-                ic_cur[g] = ic_f1[g];
+            if r != 0 {
+                ic_rec_open(r);
             } else {
-                ic_cur[g] = e0 - 1;
+                ic_open_fn(g);
             }
         }
-        let e = ic_cur[g];
-        let e1 = ic_f1[g];
         let push = MAX_FN;
-        let j = 0;
-        while j < IC_CAP && e < e1 && e < IC_CAP && push == MAX_FN fuel IC_CAP {
-            j = j + 1;
-            if ic_ek[e] == IC_CALL {
-                let cs = ic_ea[e];
-                if cs < SYM_CAP && ic_cst[cs] == 0 && ic_evf[cs] == 0 {
-                    let h1 = ic_fi[cs];
-                    if h1 != 0 && h1 <= MAX_FN {
-                        if ic_st[h1 - 1] == 0 {
-                            push = h1 - 1;
-                        }
-                    }
-                }
-            }
-            e = e + 1;
+        if r != 0 {
+            push = ic_rec_scan(r);
+        } else {
+            push = ic_scan(g);
         }
-        ic_cur[g] = e;
         if push < MAX_FN && sp < MAX_FN {
             ic_stk[sp] = push;
             sp = sp + 1;
         } else {
-            ic_eval(g);
+            if r != 0 {
+                ic_rec_solve(r);
+            } else {
+                ic_eval(g);
+            }
             ic_st[g] = 2;
             sp = sp - 1;
         }
@@ -2442,7 +2879,7 @@ fn ic_need(f0: u64) -> u64 {
 
 // ---- checks and reports ----
 
-var ic_txt: [u8; 384] = "insns \0 line \0 ins \0 budget \0 cycles \0 top \0, \0inf\0 unbounded \0call2 in \0loop line \0recursion through \0events table full\0no code: \0insns budgets \0 over \0 unbounded \0 cost_assumed \0 cyc \0fn \0past 2^62 in \0size \0 of \0 events \0 + \0 * \0";
+var ic_txt: [u8; 384] = "insns \0 line \0 ins \0 budget \0 cycles \0 top \0, \0inf\0 unbounded \0call2 in \0loop line \0recursion through \0events table full\0no code: \0insns budgets \0 over \0 unbounded \0 cost_assumed \0 cyc \0fn \0past 2^62 in \0size \0 of \0 events \0 + \0 * \0 fan-out \0 over depth \0";
 var ic_nover: u64;
 var ic_nunb: u64;
 
@@ -2587,6 +3024,14 @@ fn ic_put_why(f: u64) -> u64 {
     } else if w == IC_WREC {
         ic_putw(11);
         sf_put_name(a);
+    } else if w == IC_WFAN {
+        // B (1 + K + .. + K^N) past 2^62: fan-out K, depth N
+        ic_putw(11);
+        sf_put_name(a);
+        ic_putw(26);
+        put_num(ic_wb[f]);
+        ic_putw(27);
+        put_num(ic_wt[f]);
     } else if w == IC_WFULL {
         ic_putw(12);
     } else if w == IC_WBIG {
@@ -2673,7 +3118,7 @@ fn ic_top(f: u64) -> u64 {
     }
     ic_track = 1;
     ic_tn = 0;
-    ic_eval(f);
+    ic_rec_top(f);
     ic_track = 0;
     let n = ic_tn;
     if n > IC_TOP {
