@@ -26,6 +26,8 @@ NBP="$S/drivers/node_build_prop.tl"
 PST=${PIPE_ST-}
 [ -n "$PST" ] || [ "${SF_DISK:-0}" != 0 ] || PST="$S/node/pipe_st_full.tl"
 [ "${SF_DISK:-0}" = 3 ] || PST="$PST $S/node/pipe_st_sf.tl"
+# STATE_FILES=xe links its own store interface (sources.sh's XE_FILES)
+[ -z "$XE_FILES" ] || PST=
 [ "${PIPE_PROPOSE:-0}" = 1 ] && NBP="$S/node/pipe.tl $PST $S/drivers/node_build_pipe.tl"
 # XE_PIPE=1 (with STATE_FILES=xe): proposals through xe's pipeline
 # (src-tl/xe/xe_pipe.tl)

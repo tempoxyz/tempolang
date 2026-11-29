@@ -266,6 +266,11 @@ fn xn_jacct(i: u64) -> u64 {
     return 0;
 }
 
+// (xe_nst.tl's) over disk3 xe's pipeline stays sequential: no deferred root.
+@total fn xn_dfr_ok() -> u64 {
+    return 0;
+}
+
 // (xe_nst.tl's) disk3's writes reach its r3 as they are made.
 @total fn xn_root_early() -> u64 {
     return 0;

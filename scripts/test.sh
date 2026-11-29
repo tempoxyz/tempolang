@@ -914,6 +914,18 @@ if [ -f tests/node/xe_pipe/run.sh ] && { grp xe || grp val_full; } && want xe_pi
   took xe_pipe
 fi
 
+# TL_XE_DEFER=1 on xe's pipeline (tests/node/xe_dfr/run.sh,
+# src-tl/xe/xe_dfr.tl): block N proposed once its state root, computed by
+# the store (r3's workers) while the leader executes N + 1 on N's
+# provisional state, arrives; every block the sequential pipeline's byte
+# for byte (decoys, extra data, BLOCKHASH re-executions, refused posts, a
+# wrapped ring), that chain imported by the full validator. In the xe group
+# and val_full.
+if [ -f tests/node/xe_dfr/run.sh ] && { grp xe || grp val_full; } && want xe_dfr; then
+  if sh tests/node/xe_dfr/run.sh "$TL0C" > "$T/xe_dfr.log" 2>&1; then ok "xe_dfr"; else cat "$T/xe_dfr.log"; bad xe_dfr "complete scenario log above"; fi
+  took xe_dfr
+fi
+
 # TL_XE=3 on xe's pipeline (tests/node/xe_x3/run.sh, src-tl/xe/xe_x3.tl):
 # the leader runs each block's leading hot segment on the xe kernel over the
 # selection's records, its arenas a cache of the node state across blocks;

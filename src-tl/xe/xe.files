@@ -38,4 +38,7 @@ xe/xe_pipe.tl
 # TL_XE=3: the pipeline's hot segment on the kernel over the slab's refs
 # (docs/engine/xe_x3.md)
 xe/xe_x3.tl
+# TL_XE_DEFER=1: the state root off the leader, the next block executed on
+# the pending one's provisional state (docs/engine/xe_x3.md)
+xe/xe_dfr.tl
 xe/xe_glue.tl

@@ -325,36 +325,83 @@ case (106-109 the fee part, 110-115 the call's configs and flags, 116-118
 TIP-1060 credits and overflow, 119 gas); 80 after a gas cut (back to the
 queue); 90 after the segment ended (TL_XE3_ARRIVAL=1).
 
-## The state root off the leader (deferred root): the store's half built
+## The state root off the leader (deferred root): TL_XE_DEFER=1
 
-What still waits on r3 is the leader itself: xg_propose executes a block and seals it in one call, and the seal
-needs the block's state root (the header holds it, the digest covers the header, and the candidate, the overlay,
-the kept receipts and the finalization keep are all keyed by the digest). Streaming earlier and more workers
-shorten the wait (docs/REAL_STATE.md "the root wait"); taking it off the leader needs the pipelined propose's shape
-(node/pipe.tl, docs/ARCHITECTURE.md "Pipelined propose"): block N + 1 executes on N's provisional post-state while
-r3 roots N, and N is sealed and returned once its root arrives. No consensus change for a lone validator, which is
-the only one xe's pipeline proposes for; what it takes:
+Status: built, off by default (TL_XE_DEFER=1 turns it on) until measured on the box; the store's half is
+store/state_r3.tl's sr3_post / sr3_take (docs/engine/r3.md "Deferred root"). Code: src-tl/xe/xe_dfr.tl
+(prefix xdf_), its seams in src-tl/xe/xe_pipe.tl (xg_propose split into xpp_start, xpp_head: selection and
+execution, and xpp_tail: seal, finalization keep and the estimate; xe_seal_block's provisional mode, xpp_prov;
+xe_exec_run leaves a block ahead with nothing selected unexecuted; xe_sel_take's xpp_l_full), node/import.tl
+(imp_b_xdr: bit 1 a build with no state root, bit 2 a provisional parent), node/pipe_st_r3.tl (node/pipe.tl's
+store interface, pp_st_*, over store/state_r3.tl's sr3_post / sr3_take, with node/pipe_st_sf.tl's overlay rename:
+both linked into STATE_FILES=xe builds over the in-memory state by node/sources.sh), xe_nst.tl / xe_nst_d3.tl
+(xn_dfr_ok: over disk3 the pipeline stays sequential) and xe_glue.tl (cadence, extra data, the XP line). Test:
+tests/node/xe_dfr/run.sh (scripts/test.sh, groups xe and val_full).
 
-- Store (built): store/state_r3.tl's sr3_post (the root's stream and r3_close(N), no wait; a ticket) and
-  sr3_take(ticket, out32) (r3_root(N)), with every other root (state_root, sr3_mm_cur's catch-up for proofs and
-  images, sr3_cap's restart, loads) reading a posted one first, and a dropped block's posted root read and discarded
-  or left (a rewind only marks records dirty, so r3 needs no undo); its API note heads the file, docs/engine/r3.md
-  "Deferred root" has the rest. Not yet: over it the pipeline's store interface (pp_st_defer, pp_st_ready,
-  pp_st_attach, pp_st_drop) for the in-memory node with r3, whose only implementation today is the test fake
-  node/pipe_st_full.tl (it roots at once).
-- xe_pipe.tl: xg_propose split as pp_propose is: the pending block parked as posted; a call executes the next
-  block on its provisional digest (x3_hot's parent, x3_sealed and xe_fin_keep keyed by it, then renamed with the
-  candidate slot and the overlay, pp_st_rename), attaches the pending root, seals with this call's view and extra
-  data, rewrites the next block's EIP-2935 history slot to the real digest and executes it again when it read the
-  parent's hash (tp_bh_guard; the hot segment never does), then posts the next root.
-- Glue: xe_glue.tl and node/pipe_glue.tl both take val_glue_prop.tl's place, so one glue carrying the cadence
-  (ppg_cadence), the candidate journal kept before a proposal returns (pipe_cand.tl ppc_keep) and the extra-data
-  rule (pp_xok).
-- Checks: xe twins of tests/node/pipe (chains byte-identical with and without, BH=1/2 re-executions, decoys,
-  refused deferrals) and tests/node/pipe_devnet on a STATE_FILES=xe bundle.
+xg_propose executed a block and sealed it in one call, and the seal needs the block's state root (the header holds
+it, the digest covers the header, and the candidate, the overlay, the kept receipts and the finalization keep are
+keyed by the digest). With TL_XE_DEFER=1 it has node/pipe.tl's shape: a call with block N pending (executed in the
+call before, its root posted to r3, sealed provisionally: zero state root, its own digest d'_N, a verified
+candidate and overlay d'_N, its receipts kept, its refs in the finalization keep, x3's cache tagged d'_N)
 
-Returning N after N + 1's execution moves a block's latency from its own root wait to the next block's execution;
-the leader's busy time loses the wait.
+1. selects and executes N + 1 on d'_N (xpp_head with imp_b_xdr 3: no state root at its end, the parent's root not
+   checked, the BLOCKHASH ring's cell for N emptied and a read of N's hash, BLOCKHASH or the EIP-2935 history
+   contract, failing the build as under imp_b_defer; the hot segment never reads it), its timestamp the next one
+   after N's (max(now, N's + 1), or N's plus TL_XE_DEFER_TS ms for the builder's comparisons);
+2. takes N's root (pp_st_attach: sr3_take, the wait that is left), writes N's header with it and this call's
+   consensus context and extra data (xpp_block from N's kept refs and parent record), and renames d'_N to d_N in
+   the candidate slot (its bytes become the real block's), the overlay (pp_st_rename), the kept receipts and the
+   finalization keep, keeps N's parent record (vt_ad_built) and its hashes for its finalization (xe_seal_keep),
+   and puts d_N in the BLOCKHASH ring;
+3. rewrites N + 1's EIP-2935 slot of its parent from d'_N to d_N (xe_nst.tl's slot read and write), posts N + 1's
+   root (pp_st_defer: sr3_post, no wait) and seals it provisionally on d_N: the pending block for the next call;
+   when its first execution read N's hash it is executed again on d_N first (xdf_again);
+4. returns d_N, its bytes in xpp_buf, the state back at the tip.
+
+With no block pending, or one on another parent (a decoy, a nullified view: dropped first, its refs back to the
+queue before the finalization poll requeues the dead block's, so they keep their order), the call builds N at once
+(imp_b_xdr 1), posts its root, seals it provisionally, then runs 1-4. A block executed with a failure left in it
+is rooted at once and goes the sequential way, as do extra data the caller does not vouch for (xdf_xok: the glue
+vouches for our DKG dealer log, the builder for NB_EXTRA's) and vt_self_check; a next block that selected nothing
+is not executed ahead, so the next call builds with what arrived by then. The glue's cadence is
+node/pipe_glue.tl's (xdf_cadence: the pending block closed at its timestamp; at once when its selection stopped
+at a cap). x3's cache needs nothing new: it follows the block executed last, and its tag is the provisional
+digest the next block executes on.
+
+The sequential pipeline makes every block the deferred one does from the same transactions in the same order and
+timestamps: tests/node/xe_dfr/run.sh builds each input both ways on the offline builder and compares the chains
+byte for byte (the sequential one imported by the full validator, every root checked): TXG=1 with roots at once
+and over r3, the mix (struck and retried transactions), decoys (pending blocks dropped), a gas-limit cut (46
+blocks), extra data every third block, BH=1 and BH=2 (contracts reading BLOCKHASH and the history contract: every
+next block executed again on the real hash), a ring that has come round with arrivals block by block, and every
+third post refused. The deferred builder stops with the pool empty, where the sequential one adds empty blocks.
+
+Counters: the XP line's dfr=1 dfr_piped=<the block returned executed in the call before> dfr_wait_us=<its root's
+wait> dfr_rseal_us=<its real seal> dfr_n=<its transactions> dfr_nt=<the next block's, 0 none pending>, then the
+totals xdf_piped= xdf_fresh= xdf_pre= (next blocks kept) xdf_drop= xdf_seq= xdf_local= (rooted at once: a refused
+post) xdf_lost= xdf_empty= xdf_reexec= xdf_r3post= (roots r3 computed while the leader went on: sr3_stat(13));
+the builder's RESULT line the same totals. With it on the XP line's n=, sel_us and exe_us are the block executed
+in this call, and the P line's t= the block returned, its root_us the wait (pr_pre=3 for a piped one).
+
+Not done: the candidate journal before a proposal returns (node/pipe_cand.tl ppc_keep; the sequential xe path
+keeps none either), disk3 (no sr3_* there: xn_dfr_ok 0), and the box measurement that would turn it on.
+
+Measured (dev Hand, 5 shared vCPUs: direction only), the offline builder XE_PIPE=1 XE=3 FULL_R3=1 at this
+commit, TXG=1 VALID=25, 40,000 accounts x 4 (160,000 transactions), NB_MAXTX=20000 FEED=0 BMS=2000 (8 blocks),
+TL_FULL_R3=1 TL_FULL_R3_STATS=1, blocks 3-8 (120,000 transactions), two interleaved rounds; r3's wait from the
+"r3:" lines (w=, ms r3_root blocked, blocks 3-7), the leader's from the nb lines (prop_us: the whole propose call):
+
+| | r3 wait us/tx, seq / dfr | close to root ms a block, seq / dfr | prop_us/tx, seq / dfr |
+|---|---|---|---|
+| W=2, round 1 | 0.35 / **0** | 7 / 472 | 24.77 / 21.20 |
+| W=2, round 2 | 0.37 / **0** | 7 / 462 | 22.17 / 22.32 |
+| W=4, round 1 | 0.34 / **0** | 7 / 429 | 23.01 / 21.07 |
+| W=4, round 2 | 0.31 / **0** | 6 / 407 | 23.46 / 19.94 |
+
+Every take found its root made (w=0): r3 had the next block's whole execution (~0.4-0.5 s here) to finish it. The
+leader's call is 1.5-2.7 us/tx shorter in three of four pairs, more than the wait removed: the Hand's noise
+(another agent's jobs ran beside it) is larger than the effect, so the box A/B (load.sh txgen 150k, bloat1gf, the
+XP line's dfr_wait_us against x3_r3w_us, L's CPU from psamp) decides the default.
 
 ## Running it
 

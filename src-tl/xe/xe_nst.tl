@@ -212,6 +212,12 @@ fn xn_jacct(i: u64) -> u64 {
     return sr3_stat(k);
 }
 
+// 1: the deferred root (src-tl/xe/xe_dfr.tl, TL_XE_DEFER) runs over this
+// backend (the in-memory state: node/pipe_st_r3.tl over store/state_r3.tl).
+@total fn xn_dfr_ok() -> u64 {
+    return 1;
+}
+
 // The state's records written so far to its root engine now, mid-block
 // (store/state_r3.tl sr3_early: r3's workers hash them while the block
 // goes on); 1 when it streamed, 0 without r3.
