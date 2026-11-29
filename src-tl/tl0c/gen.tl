@@ -139,6 +139,9 @@ const T0_SLOT_MAX = 2305843009213693951;
     if n1 > max_slots {
         max_slots = n1;
     }
+    if n1 < RC_SLOTS {
+        rc_new[n1] = 1;
+    }
     return asm_neg32(8 * n1);
 }
 
@@ -166,6 +169,78 @@ var rc_used: [u64; 16];
 @capacity(RC_NREG, drop) var rc_nused: u64;
 // Pass 2: the frame slots pass 1 found; the saved registers go after them.
 var rc_save_base: u64;
+
+// Live ranges. Pass 1 numbers the counted accesses in source order (rc_t,
+// from 1; the parameters are live from 0) and keeps each counter's first
+// and last (rc_s, rc_e) and the key of every access (rc_seq). Code order is
+// execution order but for a loop's back edge, so a counter that is touched
+// inside a loop and also before or after it is live over the whole loop
+// (rc_lps/rc_lpe: each loop's first and last access number, innermost
+// closed first). rc_assign then gives the hottest counters registers by
+// weight, a register shared by counters whose ranges are disjoint. Pass 2
+// checks that it makes as many accesses, each to the same counter wherever
+// either side's counter has a register (a register parameter left in memory
+// moves to a slot of its own in pass 2), rc_bad otherwise or when a table
+// fills, and gen_func then compiles the function
+// again with rc_assign1: the RC_NREG hottest, each in a register of its own
+// for the whole function.
+const RC_SEQ = 262144;
+const RC_LP = 16384;
+const RC_CAND = 1024;
+var rc_lr: u64;
+var rc_bad: u64;
+var rc_t: u64;
+// Ranges: a frame slot holds one variable at a time, and each variable is
+// written first (gen_slot marks the slot rc_new until its first access), so
+// the first access after gen_slot starts a new range of that counter: key
+// rc_rk, accesses rc_rs to rc_re, weight rc_rw, register rc_rr (+ 1). A
+// parameter has one range, from 0. rc_cur is a counter's latest range + 1,
+// rc_tr the range of every access, which pass 2 reads back.
+const RC_RG = 65536;
+var rc_seq: [u64; RC_SEQ];
+var rc_tr: [u64; RC_SEQ];
+var rc_cur: [u64; RC_N];
+var rc_new: [u8; RC_N];
+var rc_rk: [u64; RC_RG];
+var rc_rs: [u64; RC_RG];
+var rc_re: [u64; RC_RG];
+var rc_rw: [u64; RC_RG];
+var rc_rr: [u8; RC_RG];
+@capacity(RC_RG, drop) var rc_nrg: u64;
+// Statements: code may keep a local's register past the local's last
+// access within one statement (t0_store computes the value after a lea
+// whose index is that register), so a range lives to the end of the
+// innermost statement (not an if or while) holding its last access: rc_ts
+// is the statement of every access (0 none), rc_se its last access.
+const RC_ST = 262144;
+var rc_ts: [u64; RC_SEQ];
+var rc_se: [u64; RC_ST];
+var rc_cs: u64;
+@capacity(RC_ST, drop) var rc_nst: u64;
+var rc_lps: [u64; RC_LP];
+var rc_lpe: [u64; RC_LP];
+@capacity(RC_LP, drop) var rc_nlp: u64;
+// rc_assign's candidates, hottest first, and the register each got (+ 1).
+var rc_cand: [u64; RC_CAND];
+@capacity(RC_CAND, drop) var rc_ncand: u64;
+
+// rsi and rdi. No caller keeps a local in them across a call, so a callee
+// uses them unsaved. Pass 1 notes every call point: a call that returns
+// (rc_cpk 1, at access number rc_cpt, weighted like an access) and the
+// span of an intrinsic that writes them, syscall arguments included
+// (rc_cpk 2, from rc_cpt to rc_cpe). A counter can take rsi or rdi when its
+// range holds no such span and no call with arguments on the stack (2 too),
+// and fewer weighted calls than half its weight: pass 2 pushes the register
+// right before each such call its range crosses, and pops it after. A call
+// of a function that never returns (rc_noret) is no call point.
+const RC_CP = 65536;
+var rc_cpt: [u64; RC_CP];
+var rc_cpe: [u64; RC_CP];
+var rc_cpk: [u64; RC_CP];
+var rc_cpw: [u64; RC_CP];
+@capacity(RC_CP, drop) var rc_ncp: u64;
+// Per symbol: 0 not looked at, 1 the function may return, 2 it never does.
+var rc_nr: [u8; SYM_CAP];
 
 // The counter index of displacement d (slots 1.., then parameters), or RC_N.
 @total fn rc_key(d: u64) -> u64 {
@@ -196,38 +271,461 @@ var rc_save_base: u64;
     if k == RC_N {
         return 0;
     }
-    if rc_mode == 1 {
-        // TZ_LOOP_W_LOG2 per enclosing loop (tl0c/target_zen4.tl)
-        let sh = n_loops * TZ_LOOP_W_LOG2;
-        if sh > TZ_LOOP_W_CAP {
-            sh = TZ_LOOP_W_CAP;
+    let t = rc_t;
+    if t >= RC_SEQ {
+        rc_bad = 1;
+        if rc_mode == 1 || rc_lr {
+            return 0;
         }
-        if rc_cnt[k] == 0 {
-            let n = rc_n;
-            if n >= RC_N {
-                fail_at(1, 0);
-            }
-            rc_list[n] = k;
-            rc_n = n + 1;
+        return rc_reg[k];
+    }
+    if rc_mode != 1 {
+        if rc_lr == 0 {
+            return rc_reg[k];
         }
-        let c = rc_cnt[k];
-        if c >= SF_INF {
+        rc_t = t + 1;
+        let g = rc_tr[t];
+        if g >= RC_RG {
             fail_at(1, 0);
         }
-        rc_cnt[k] = c + (1 << sh);
+        let r = rc_rr[g];
+        if rc_seq[t] != k {
+            // the same access to another slot: only a parameter of pass 1
+            // left in memory, moved to a slot of its own
+            if r != 0 {
+                rc_bad = 1;
+            }
+            return 0;
+        }
+        return r;
+    }
+    // TZ_LOOP_W_LOG2 per enclosing loop (tl0c/target_zen4.tl)
+    let sh = n_loops * TZ_LOOP_W_LOG2;
+    if sh > TZ_LOOP_W_CAP {
+        sh = TZ_LOOP_W_CAP;
+    }
+    let w = 1 << sh;
+    if rc_cnt[k] == 0 {
+        let n = rc_n;
+        if n >= RC_N {
+            fail_at(1, 0);
+        }
+        rc_list[n] = k;
+        rc_n = n + 1;
+    }
+    let c = rc_cnt[k];
+    if c >= SF_INF {
+        fail_at(1, 0);
+    }
+    rc_cnt[k] = c + w;
+    let g = rc_cur[k];
+    if g == 0 || rc_new[k] != 0 {
+        let n = rc_nrg;
+        if n >= RC_RG {
+            rc_bad = 1;
+            return 0;
+        }
+        rc_rk[n] = k;
+        rc_rs[n] = 2 * t;
+        if k >= RC_SLOTS {
+            rc_rs[n] = 0;
+        }
+        rc_rw[n] = 0;
+        rc_rr[n] = 0;
+        rc_nrg = n + 1;
+        rc_cur[k] = n + 1;
+        rc_new[k] = 0;
+        g = n + 1;
+    }
+    g = g - 1;
+    if g >= RC_RG {
+        fail_at(1, 0);
+    }
+    rc_re[g] = 2 * t;
+    let rw = rc_rw[g];
+    if rw >= SF_INF {
+        fail_at(1, 0);
+    }
+    rc_rw[g] = rw + w;
+    rc_seq[t] = k;
+    rc_tr[t] = g;
+    rc_ts[t] = rc_cs;
+    rc_t = t + 1;
+    return 0;
+}
+
+// Pass 1: a statement opens (returns the enclosing one, for rc_stmt_close).
+@total fn rc_stmt_open() -> u64 {
+    let c = rc_cs;
+    if rc_mode != 1 {
+        return c;
+    }
+    let n = rc_nst;
+    if n >= RC_ST {
+        rc_bad = 1;
+        return c;
+    }
+    rc_se[n] = 0;
+    rc_nst = n + 1;
+    rc_cs = n;
+    return c;
+}
+@total fn rc_stmt_close(c: u64) -> u64 {
+    if rc_mode != 1 {
         return 0;
     }
-    return rc_reg[k];
+    let n = rc_cs;
+    if n < RC_ST && rc_t > 0 && rc_t < RC_SEQ {
+        rc_se[n] = 2 * rc_t - 1;
+    }
+    rc_cs = c;
+    return 0;
+}
+
+// Pass 1: weight the local at d once more without an access of its own.
+@total fn rc_bump(d: u64) -> u64 {
+    if rc_mode != 1 {
+        return 0;
+    }
+    let k = rc_key(d);
+    if k == RC_N {
+        return 0;
+    }
+    let sh = n_loops * TZ_LOOP_W_LOG2;
+    if sh > TZ_LOOP_W_CAP {
+        sh = TZ_LOOP_W_CAP;
+    }
+    let c = rc_cnt[k];
+    if c == 0 || c >= SF_INF {
+        return 0;
+    }
+    rc_cnt[k] = c + (1 << sh);
+    let g = rc_cur[k];
+    if g == 0 || g > RC_RG {
+        return 0;
+    }
+    let rw = rc_rw[g - 1];
+    if rw >= SF_INF {
+        fail_at(1, 0);
+    }
+    rc_rw[g - 1] = rw + (1 << sh);
+    return 0;
+}
+
+// The last instruction when it only loads rax (from t0_lt_at to t0_lt_end):
+// kind 1 mov rax, [ea] and 4 movzx eax, byte [ea] (t0_lt_b, _i, _s, _d as
+// t0_ea_emit takes them; [rax] is base 0), 3 mov rax, register t0_lt_b,
+// 6 mov rax, [rbp + t0_lt_d]. A local in a register stored right after
+// takes the load itself (t0_lt_to): mov r, [ea] instead of mov rax, [ea];
+// mov r, rax.
+var t0_lt_end: u64;
+var t0_lt_at: u64;
+var t0_lt_k: u64;
+var t0_lt_b: u64;
+var t0_lt_i: u64;
+var t0_lt_s: u64;
+var t0_lt_d: u64;
+// A chain after that load: single instructions that compute in rax, each
+// reported by its emitter with t0_ch_op(at, kind, mo, rd) right after it,
+// contiguous from t0_lt_end to t0_ch_end. kind 0: REX.W op with rax in
+// ModRM.reg (ModRM at at + mo); 1: rax in ModRM.rm (mod 3); 2: the rax-only
+// op rax, imm32 (REX.W, 05 0d 25 2d or 35, imm32); 3: no rax (a jcc to the
+// trap, say). rd: the registers it reads besides rax, as a mask. A store
+// into a register local r that reads none of them redoes the load and the
+// chain in r (t0_lt_to): mov r, X; op r, Y instead of mov rax, X; op rax, Y;
+// mov r, rax.
+const T0_CH_N = 16;
+var t0_ch_s: [u64; T0_CH_N];
+var t0_ch_k: [u64; T0_CH_N];
+var t0_ch_m: [u64; T0_CH_N];
+@capacity(T0_CH_N, drop) var t0_ch_n: u64;
+var t0_ch_end: u64;
+var t0_ch_rd: u64;
+// A hash of the chain's bytes, checked again before it is redone.
+var t0_ch_h: u64;
+@total fn t0_ch_hash(h0: u64, a: u64, b: u64) -> u64 {
+    let h = h0;
+    let i = a;
+    while i < b && i < ASM_CAP fuel ASM_CAP {
+        h = wadd(wmul(h, 31), asm_code[i] + 1);
+        i = i + 1;
+    }
+    return h;
+}
+var t0_ch_buf: [u8; 256];
+var t0_ch_fx: [u64; T0_CH_N];
+var t0_ch_fo: [u64; T0_CH_N];
+@capacity(T0_CH_N, drop) var t0_ch_nf: u64;
+@total fn t0_ch_op(at: u64, kind: u64, mo: u64, rd: u64) -> u64 {
+    let n = t0_ch_n;
+    if t0_ch_end == 0 || t0_ch_end != at || n >= T0_CH_N || asm_len <= at || at >= ASM_CAP || kind > 3 || mo > 14 {
+        t0_ch_end = 0;
+        return 0;
+    }
+    if kind <= 2 && (asm_code[at] & 0xf8) != 0x48 {
+        t0_ch_end = 0;
+        return 0;
+    }
+    t0_ch_s[n] = at;
+    t0_ch_k[n] = kind;
+    t0_ch_m[n] = mo;
+    t0_ch_n = n + 1;
+    t0_ch_rd = t0_ch_rd | rd;
+    t0_ch_h = t0_ch_hash(t0_ch_h, at, asm_len);
+    t0_ch_end = asm_len;
+    return 0;
+}
+
+@total fn t0_lt_note(at: u64, k: u64, b: u64, ix: u64, sc: u64, d: u64) -> u64 {
+    t0_ch_n = 0;
+    t0_ch_rd = 0;
+    t0_ch_h = 0;
+    t0_ch_end = asm_len;
+    t0_lt_at = at;
+    t0_lt_end = asm_len;
+    t0_lt_k = k;
+    t0_lt_b = b;
+    t0_lt_i = ix;
+    t0_lt_s = sc;
+    t0_lt_d = d;
+    return 0;
+}
+
+// The noted load (t0_lt_k and its operands) into register r.
+@total fn t0_lt_emit(r: u64) -> u64 {
+    let k = t0_lt_k;
+    if k == 1 {
+        t0_ea_emit(1, 0x8b, 0, r, t0_lt_b, t0_lt_i, t0_lt_s, t0_lt_d);
+    } else if k == 4 {
+        t0_ea_emit(0, 0x0f, 0xb6, r, t0_lt_b, t0_lt_i, t0_lt_s, t0_lt_d);
+    } else if k == 3 {
+        if t0_lt_b != r {
+            t0_mov_rr(r, t0_lt_b);
+        }
+    } else {
+        asm_rex(1, r, 0);
+        asm_byte(0x8b);
+        asm_byte(0x85 | ((r & 7) << 3));
+        asm_u32(t0_lt_d);
+    }
+    return 0;
+}
+
+// Whether the bytes from t0_lt_at to t0_lt_end are still the noted load
+// (code rewound and emitted again can end at the same length): it is
+// emitted past the end, compared and dropped.
+@total fn t0_lt_same() -> u64 {
+    let at = t0_lt_at;
+    let e = t0_lt_end;
+    let ce = asm_len;
+    if at >= e || e > ce || ce >= ASM_CAP - 32 {
+        return 0;
+    }
+    if t0_lt_k == 3 && t0_lt_b == 0 {
+        return 0;
+    }
+    t0_lt_emit(0);
+    let n = asm_len;
+    asm_len = ce;
+    if n < ce || n - ce != e - at {
+        return 0;
+    }
+    let j = 0;
+    let m = e - at;
+    while j < m && j < 32 fuel 32 {
+        let q = ce + j;
+        let o = at + j;
+        if q >= ASM_CAP || o >= ASM_CAP {
+            fail_at(1, 0);
+        }
+        if asm_code[q] != asm_code[o] {
+            return 0;
+        }
+        j = j + 1;
+    }
+    return m <= 32;
+}
+
+// Load the last instruction's source into register r instead of rax, and
+// redo the chain after it in r (above), when it is a load t0_lt_note saw and
+// no label is bound after its start; 1 if done (rax then holds nothing
+// known).
+@total fn t0_lt_to(r: u64) -> u64 {
+    let e = t0_lt_end;
+    let at = t0_lt_at;
+    let ce = asm_len;
+    if e == 0 || at >= e || r >= 16 || ce >= ASM_CAP || asm_bound_at > at + 1 {
+        return 0;
+    }
+    let nc = 0;
+    if e > ce {
+        return 0;
+    }
+    if e != ce {
+        nc = t0_ch_n;
+        if nc == 0 || nc > T0_CH_N || t0_ch_end != ce || t0_ch_s[0] != e {
+            return 0;
+        }
+        if ce - e > 256 {
+            return 0;
+        }
+        if ((t0_ch_rd >> r) & 1) != 0 {
+            return 0;
+        }
+        if t0_ch_hash(0, e, ce) != t0_ch_h {
+            return 0;
+        }
+    }
+    let k = t0_lt_k;
+    if k == 1 || k == 4 {
+        if t0_lt_b > 16 || t0_lt_i > 16 || t0_lt_s > 3 {
+            return 0;
+        }
+    } else if k == 3 {
+        if t0_lt_b >= 16 {
+            return 0;
+        }
+    } else if k != 6 {
+        return 0;
+    }
+    if t0_lt_same() == 0 {
+        return 0;
+    }
+    // the fixups past the load: only in kind 3 instructions of the chain
+    t0_ch_nf = 0;
+    let j = asm_n_fixups;
+    while j > 0 && j <= ASM_MAX_FIXUPS fuel ASM_MAX_FIXUPS {
+        let fa = asm_fix_at[j - 1];
+        if fa < at {
+            break;
+        }
+        if fa < e || nc == 0 {
+            return 0;
+        }
+        let ok = 0;
+        let i = 0;
+        while i < nc && i < T0_CH_N fuel T0_CH_N {
+            let s0 = t0_ch_s[i];
+            let s1 = ce;
+            if i + 1 < nc && i + 1 < T0_CH_N {
+                s1 = t0_ch_s[i + 1];
+            }
+            if fa >= s0 && fa < s1 && t0_ch_k[i] == 3 {
+                ok = 1;
+            }
+            i = i + 1;
+        }
+        let nf = t0_ch_nf;
+        if ok == 0 || nf >= T0_CH_N || fa < e {
+            return 0;
+        }
+        t0_ch_fx[nf] = j - 1;
+        t0_ch_fo[nf] = fa - e;
+        t0_ch_nf = nf + 1;
+        j = j - 1;
+    }
+    // the chain's bytes
+    let nb = ce - e;
+    let o = 0;
+    while o < nb && o < 256 fuel 256 {
+        let q = e + o;
+        if q >= ASM_CAP {
+            fail_at(1, 0);
+        }
+        t0_ch_buf[o] = asm_code[q];
+        o = o + 1;
+    }
+    asm_len = at;
+    t0_lt_end = 0;
+    t0_ch_end = 0;
+    t0_st_end = 0;
+    t0_ub_end = 0;
+    t0_ea_end = 0;
+    t0_cc_end = 0;
+    t0_lt_emit(r);
+    let i = 0;
+    while i < nc && i < T0_CH_N fuel T0_CH_N {
+        let si = t0_ch_s[i];
+        let sj = ce;
+        if i + 1 < nc && i + 1 < T0_CH_N {
+            sj = t0_ch_s[i + 1];
+        }
+        if si < e {
+            fail_at(1, 0);
+        }
+        if sj < si {
+            fail_at(1, 0);
+        }
+        if sj > ce || sj < e {
+            fail_at(1, 0);
+        }
+        let s0 = si - e;
+        let s1 = sj - e;
+        if s1 > 256 {
+            fail_at(1, 0);
+        }
+        let kd = t0_ch_k[i];
+        let mo = t0_ch_m[i];
+        let ns = asm_len;
+        if kd == 2 {
+            // op rax, imm32 -> REX.W(B) 81 /ext r, imm32
+            if s0 >= 256 || s1 != s0 + 6 {
+                fail_at(1, 0);
+            }
+            asm_byte(0x48 | (r >> 3));
+            asm_byte(0x81);
+            asm_byte(0xc0 | (((t0_ch_buf[s0 + 1] >> 3) & 7) << 3) | (r & 7));
+            let b2 = s0 + 2;
+            while b2 < s1 && b2 < 256 fuel 256 {
+                asm_byte(t0_ch_buf[b2]);
+                b2 = b2 + 1;
+            }
+        } else {
+            let b2 = s0;
+            while b2 < s1 && b2 < 256 fuel 256 {
+                let v = t0_ch_buf[b2];
+                if kd == 0 && b2 == s0 {
+                    v = v | ((r >> 3) << 2);
+                } else if kd == 1 && b2 == s0 {
+                    v = v | (r >> 3);
+                } else if kd == 0 && b2 == s0 + mo {
+                    v = (v & 0xc7) | ((r & 7) << 3);
+                } else if kd == 1 && b2 == s0 + mo {
+                    v = (v & 0xf8) | (r & 7);
+                }
+                asm_byte(v);
+                b2 = b2 + 1;
+            }
+            // a jump's rel32 moves with it
+            let f = 0;
+            while f < t0_ch_nf && f < T0_CH_N fuel T0_CH_N {
+                let fo = t0_ch_fo[f];
+                if fo >= s0 && fo < s1 {
+                    let fx = t0_ch_fx[f];
+                    if fx >= ASM_MAX_FIXUPS {
+                        fail_at(1, 0);
+                    }
+                    asm_fix_at[fx] = ns + (fo - s0);
+                }
+                f = f + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 1;
 }
 
 // rax = the local at d.
 @total fn t0_loc_load(d: u64) -> u64 {
+    // counted even when rax already holds it, so both passes see the access
+    let r = rc_use(d);
     if t0_st_end != 0 && t0_st_end == asm_len && t0_st_d == d && asm_bound_at != asm_len + 1 {
         return 0;
     }
-    let r = rc_use(d);
+    let at = asm_len;
     if r == 0 {
         asm_frame_load(d);
+        t0_lt_note(at, 6, 0, 0, 0, d);
         return 0;
     }
     r = r - 1;
@@ -236,6 +734,7 @@ var rc_save_base: u64;
     asm_byte(0xc0 | ((r & 7) << 3));
     t0_rl_end = asm_len;
     t0_rl_r = r;
+    t0_lt_note(at, 3, r, 0, 0, 0);
     return 0;
 }
 
@@ -289,6 +788,9 @@ var t0_ad_r: u64;
         asm_frame_store(d);
     } else {
         r = r - 1;
+        if t0_lt_to(r) {
+            return 0;
+        }
         asm_rex(1, 0, r);
         asm_byte(0x89);
         asm_byte(0xc0 | (r & 7));
@@ -434,8 +936,8 @@ var t0_ad_r: u64;
     return 0;
 }
 
-// After the counting pass: the hottest counters get registers.
-@total fn rc_assign() -> u64 {
+// The fallback: the RC_NREG hottest counters get registers of their own.
+@total fn rc_assign1() -> u64 {
     rc_nused = 0;
     // A leaf with no intrinsic that clobbers registers (t0_vol) keeps its
     // two hottest in rsi and rdi: no caller keeps a local there across a
@@ -486,6 +988,430 @@ var t0_ad_r: u64;
 // The function calls an intrinsic that clobbers r8-r11 (and rsi, rdi).
 var t0_vol: u64;
 
+// Pass 1: a loop opens (its head, before the condition) and closes (after
+// its last jump back); rc_loop_open returns the access number to close with.
+@total fn rc_loop_open() -> u64 {
+    return rc_t;
+}
+@total fn rc_loop_close(t0: u64) -> u64 {
+    if rc_mode != 1 {
+        return 0;
+    }
+    let t1 = rc_t;
+    if t1 <= t0 {
+        return 0;
+    }
+    let n = rc_nlp;
+    if n >= RC_LP {
+        rc_bad = 1;
+        return 0;
+    }
+    if t1 >= RC_SEQ {
+        rc_bad = 1;
+        return 0;
+    }
+    rc_lps[n] = 2 * t0;
+    rc_lpe[n] = 2 * t1 - 1;
+    rc_nlp = n + 1;
+    return 0;
+}
+
+// Pass 1: a call point (above) from access number a to b.
+@total fn rc_cp_note(kind: u64, a: u64, b: u64) -> u64 {
+    if rc_mode != 1 {
+        return 0;
+    }
+    let n = rc_ncp;
+    if n >= RC_CP {
+        rc_bad = 1;
+        return 0;
+    }
+    let sh = n_loops * TZ_LOOP_W_LOG2;
+    if sh > TZ_LOOP_W_CAP {
+        sh = TZ_LOOP_W_CAP;
+    }
+    if a == 0 || b == 0 || b >= RC_SEQ || a > b {
+        rc_bad = 1;
+        return 0;
+    }
+    rc_cpt[n] = 2 * a - 1;
+    rc_cpe[n] = 2 * b - 1;
+    rc_cpk[n] = kind;
+    rc_cpw[n] = 1 << sh;
+    rc_ncp = n + 1;
+    return 0;
+}
+
+// Whether function s never returns: its body has an exit(...) statement at
+// its top level before any return (a statement that always runs, since
+// nothing before it returns; a trap or a loop that never ends does not
+// return either).
+@total fn rc_noret(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if rc_nr[s] != 0 {
+        return rc_nr[s] == 2;
+    }
+    rc_nr[s] = 1;
+    let f = 0;
+    let i = 0;
+    let found = 0;
+    while i < n_fl && i < MAX_FN fuel MAX_FN {
+        if fl_sym[i] == s {
+            f = fl_tok[i];
+            found = 1;
+            break;
+        }
+        i = i + 1;
+    }
+    if found == 0 || f >= MAX_TOK {
+        return 0;
+    }
+    // the body's "{"
+    let t = f;
+    while t < MAX_TOK && tok_kind[t] != TK_EOF && !(tok_kind[t] == TK_P && tok_val[t] == P_LB) fuel MAX_TOK {
+        t = t + 1;
+    }
+    if t >= MAX_TOK - 1 {
+        return 0;
+    }
+    if tok_kind[t] == TK_EOF {
+        return 0;
+    }
+    let depth = 0;
+    while t < T0_TOK1 && tok_kind[t] != TK_EOF fuel MAX_TOK {
+        let k = tok_kind[t];
+        let v = tok_val[t];
+        if depth >= MAX_TOK {
+            fail_at(1, 0);
+        }
+        if k == TK_P && v == P_LB {
+            depth = depth + 1;
+        } else if k == TK_P && v == P_RB {
+            if depth <= 1 {
+                return 0;
+            }
+            depth = depth - 1;
+        } else if k == TK_IDENT && v == S_RETURN {
+            return 0;
+        } else if k == TK_IDENT && v == S_EXIT && depth == 1 && t > 0 {
+            let pk = tok_kind[t - 1];
+            let pv = tok_val[t - 1];
+            if tok_kind[t + 1] == TK_P && tok_val[t + 1] == P_LP && pk == TK_P && (pv == P_SEMI || pv == P_LB || pv == P_RB) {
+                rc_nr[s] = 2;
+                return 1;
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// Whether the tokens from t are f(...); for a function f that never returns.
+@total fn t0_noret_call(t: u64) -> u64 {
+    if t >= T0_TOK2 {
+        return 0;
+    }
+    let f = tok_val[t];
+    if tok_kind[t] != TK_IDENT || f >= SYM_CAP || f <= S_CONTINUE {
+        return 0;
+    }
+    if fn_def[f] == 0 || tok_kind[t + 1] != TK_P || tok_val[t + 1] != P_LP {
+        return 0;
+    }
+    let depth = 0;
+    let i = t + 1;
+    while i < T0_TOK1 && tok_kind[i] != TK_EOF fuel MAX_TOK {
+        if depth >= MAX_TOK {
+            fail_at(1, 0);
+        }
+        if tok_kind[i] == TK_P && tok_val[i] == P_LP {
+            depth = depth + 1;
+        } else if tok_kind[i] == TK_P && tok_val[i] == P_RP {
+            if depth == 0 {
+                return 0;
+            }
+            depth = depth - 1;
+            if depth == 0 {
+                if tok_kind[i + 1] != TK_P || tok_val[i + 1] != P_SEMI {
+                    return 0;
+                }
+                return rc_noret(f);
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Pass 2, around a call that returns (save 1 before it, 0 after): push or
+// pop rsi and rdi where a counter's range in them crosses access number t.
+@total fn rc_wrap(save: u64, t: u64) -> u64 {
+    if rc_mode != 0 || rc_lr == 0 {
+        return 0;
+    }
+    let m = 0;
+    let c = 0;
+    while c < rc_ncand && c < RC_CAND fuel RC_CAND {
+        let g = rc_cand[c];
+        if g >= RC_RG {
+            fail_at(1, 0);
+        }
+        let r = rc_rr[g];
+        if t == 0 || t >= RC_SEQ {
+            fail_at(1, 0);
+        }
+        let tc = 2 * t - 1;
+        if rc_rs[g] < tc && tc <= rc_re[g] {
+            if r == 7 {
+                m = m | 1;
+            } else if r == 8 {
+                m = m | 2;
+            }
+        }
+        c = c + 1;
+    }
+    if save {
+        if (m & 1) != 0 {
+            asm_byte(0x56);
+        }
+        if (m & 2) != 0 {
+            asm_byte(0x57);
+        }
+    } else {
+        if (m & 2) != 0 {
+            asm_byte(0x5f);
+        }
+        if (m & 1) != 0 {
+            asm_byte(0x5e);
+        }
+    }
+    return 0;
+}
+
+// Whether rsi or rdi may hold a counter over a to b: 0 no, else 1 + the
+// weighted calls it crosses.
+@total fn rc_si_cost(a: u64, b: u64) -> u64 {
+    let w = 1;
+    let i = 0;
+    while i < rc_ncp && i < RC_CP fuel RC_CP {
+        let ct = rc_cpt[i];
+        if rc_cpk[i] == 2 {
+            if ct <= b && rc_cpe[i] >= a {
+                return 0;
+            }
+        } else if a < ct && ct <= b {
+            let cw = rc_cpw[i];
+            if w >= SF_INF || cw >= SF_INF {
+                return 0;
+            }
+            w = w + cw;
+        }
+        i = i + 1;
+    }
+    return w;
+}
+
+// Saved register j (0..) of the allocation order, or 16 past it: rbx,
+// r12-r15, r8, r9, r11 (not while r11 holds the carry).
+@total fn rc_order(j: u64) -> u64 {
+    if j == 0 {
+        return 3;
+    }
+    if j == 1 {
+        return 12;
+    }
+    if j == 2 {
+        return 13;
+    }
+    if j == 3 {
+        return 14;
+    }
+    if j == 4 {
+        return 15;
+    }
+    if j == 5 {
+        return 8;
+    }
+    if j == 6 {
+        return 9;
+    }
+    if j == 7 && cy_used == 0 {
+        return 11;
+    }
+    return 16;
+}
+
+// After the counting pass: counters by weight, each into the first register
+// of the order no counter already there overlaps (live ranges above).
+@total fn rc_assign() -> u64 {
+    rc_nused = 0;
+    rc_ncand = 0;
+    let nr = rc_nrg;
+    if nr > RC_RG {
+        fail_at(1, 0);
+    }
+    // to the end of every statement holding one of its accesses (the
+    // statement that holds a place's index may hold an inlined body whose
+    // own statements hold the index's last access)
+    let tn = rc_t;
+    if tn > RC_SEQ {
+        tn = RC_SEQ;
+    }
+    let t = 1;
+    while t < tn && t < RC_SEQ fuel RC_SEQ {
+        let st = rc_ts[t];
+        let g = rc_tr[t];
+        if g >= RC_RG {
+            fail_at(1, 0);
+        }
+        if st != 0 && st < RC_ST && rc_se[st] > rc_re[g] {
+            rc_re[g] = rc_se[st];
+        }
+        t = t + 1;
+    }
+    // widen over the loops each range straddles, innermost first
+    let l = 0;
+    while l < rc_nlp && l < RC_LP fuel RC_LP {
+        let ls = rc_lps[l];
+        let le = rc_lpe[l];
+        let g = 0;
+        while g < nr && g < RC_RG fuel RC_RG {
+            let a = rc_rs[g];
+            let b = rc_re[g];
+            if a <= le && b >= ls && (a < ls || b > le) {
+                if a > ls {
+                    rc_rs[g] = ls;
+                }
+                if b < le {
+                    rc_re[g] = le;
+                }
+            }
+            g = g + 1;
+        }
+        l = l + 1;
+    }
+    // the candidates, hottest first (rc_rr marks the ones taken, reset below)
+    let it = 0;
+    while it < RC_CAND fuel RC_CAND {
+        it = it + 1;
+        let best = RC_RG;
+        let bc = TZ_RC_MIN;
+        let g = 0;
+        while g < nr && g < RC_RG fuel RC_RG {
+            if rc_rr[g] == 0 && rc_rw[g] > bc {
+                bc = rc_rw[g];
+                best = g;
+            }
+            g = g + 1;
+        }
+        if best == RC_RG {
+            break;
+        }
+        let n = rc_ncand;
+        if n >= RC_CAND {
+            break;
+        }
+        rc_cand[n] = best;
+        rc_ncand = n + 1;
+        rc_rr[best] = 17;
+    }
+    let c = 0;
+    while c < rc_ncand && c < RC_CAND fuel RC_CAND {
+        let g = rc_cand[c];
+        if g >= RC_RG {
+            fail_at(1, 0);
+        }
+        rc_rr[g] = 0;
+        c = c + 1;
+    }
+    // each candidate: the registers taken over its range, then the first free
+    c = 0;
+    while c < rc_ncand && c < RC_CAND fuel RC_CAND {
+        let g = rc_cand[c];
+        if g >= RC_RG {
+            fail_at(1, 0);
+        }
+        let a = rc_rs[g];
+        let b = rc_re[g];
+        let busy = 0;
+        let q = 0;
+        while q < c && q < RC_CAND fuel RC_CAND {
+            let g2 = rc_cand[q];
+            if g2 >= RC_RG {
+                fail_at(1, 0);
+            }
+            let r2 = rc_rr[g2];
+            if r2 != 0 && r2 <= 16 && rc_rs[g2] <= b && a <= rc_re[g2] {
+                busy = busy | (1 << (r2 - 1));
+            }
+            q = q + 1;
+        }
+        // rsi or rdi when they cost nothing, else a saved register, else
+        // rsi or rdi when the calls they cross weigh under a quarter
+        let sc = rc_si_cost(a, b);
+        let r = 16;
+        if sc == 1 && (busy & 64) == 0 {
+            r = 6;
+        } else if sc == 1 && (busy & 128) == 0 {
+            r = 7;
+        } else {
+            let j = 0;
+            while j < 16 fuel 16 {
+                let r1 = rc_order(j);
+                if r1 >= 16 {
+                    break;
+                }
+                if (busy & (1 << r1)) == 0 {
+                    r = r1;
+                    break;
+                }
+                j = j + 1;
+            }
+            if r == 16 && sc > 1 && sc < SF_INF && 4 * sc < rc_rw[g] {
+                if (busy & 64) == 0 {
+                    r = 6;
+                } else if (busy & 128) == 0 {
+                    r = 7;
+                }
+            }
+        }
+        if r < 16 {
+            rc_rr[g] = r + 1;
+            let k = rc_rk[g];
+            if k >= RC_N {
+                fail_at(1, 0);
+            }
+            if k >= RC_SLOTS {
+                // the prologue reads a parameter's register by its counter
+                rc_reg[k] = r + 1;
+            }
+            if r != 6 && r != 7 {
+                // saved: once per register
+                let seen = 0;
+                let u = 0;
+                while u < rc_nused && u < RC_NREG fuel RC_NREG {
+                    if rc_used[u] == r {
+                        seen = 1;
+                    }
+                    u = u + 1;
+                }
+                if seen == 0 {
+                    let nu = rc_nused;
+                    if nu >= RC_NREG {
+                        fail_at(1, 0);
+                    }
+                    rc_used[nu] = r;
+                    rc_nused = nu + 1;
+                }
+            }
+        }
+        c = c + 1;
+    }
+    return 0;
+}
+
 @total fn rc_clear() -> u64 {
     let i = 0;
     while i < rc_n && i < RC_N fuel RC_N {
@@ -495,10 +1421,17 @@ var t0_vol: u64;
         }
         rc_cnt[k] = 0;
         rc_reg[k] = 0;
+        rc_cur[k] = 0;
         i = i + 1;
     }
     rc_n = 0;
+    rc_nrg = 0;
     rc_nused = 0;
+    rc_t = 1;
+    rc_nlp = 0;
+    rc_ncp = 0;
+    rc_bad = 0;
+    rc_lr = 0;
     return 0;
 }
 
@@ -529,20 +1462,26 @@ var t0_vol: u64;
     let k = ty_kind[t];
     if t0_ea_end != 0 && t0_ea_end == asm_len && (k == TYK_U64 || k == TYK_U8) {
         // Fold the element address's lea into the load.
-        t0_rewind(t0_ea_at);
+        let at = t0_ea_at;
+        t0_rewind(at);
         t0_ea_end = 0;
         if k == TYK_U64 {
             t0_ea_emit(1, 0x8b, 0, 0, t0_ea_b, t0_ea_i, t0_ea_s, t0_ea_d);
+            t0_lt_note(at, 1, t0_ea_b, t0_ea_i, t0_ea_s, t0_ea_d);
         } else {
             t0_ea_emit(0, 0x0f, 0xb6, 0, t0_ea_b, t0_ea_i, t0_ea_s, t0_ea_d);
+            t0_lt_note(at, 4, t0_ea_b, t0_ea_i, t0_ea_s, t0_ea_d);
             t0_ub_set(255);
         }
         return 0;
     }
+    let at0 = asm_len;
     if k == TYK_U64 {
         asm_load_rax_mrax();
+        t0_lt_note(at0, 1, 0, 16, 0, 0);
     } else if k == TYK_U8 {
         asm_movzx_eax_mrax();
+        t0_lt_note(at0, 4, 0, 16, 0, 0);
         t0_ub_set(255);
     } else {
         t0_fail(35);
@@ -1346,6 +2285,9 @@ const T0_AM_LIM = 0x7fff0000;
         }
         if g != 0 && (n == S_STORE64 || g == 4 || g > 8) {
             vr = g - 1;
+            // pass 1 (no registers yet) read it twice, here and in
+            // t0_load_simple: the same accesses for the live ranges
+            rc_use(sa_v);
         } else {
             t0_load_simple(a1, P_RP, 1);
             vr = 1;
@@ -2483,7 +3425,10 @@ var t0_nc: u64;
         } else {
             let r = rc_use(v);
             if r == 0 {
-                t0_loc_rcx(v);
+                // mov rcx, [rbp + disp32] (counted twice, as t0_loc_rcx did)
+                rc_bump(v);
+                asm_b3(0x48, 0x8b, 0x8d);
+                asm_u32(v);
             } else {
                 s = r - 1;
             }
@@ -5005,6 +5950,9 @@ var t0_mw_tp: u64;
         if tk_is_kw(S_RETURN) {
             t0_stmt_tp = tp;
             t0_adv();
+            // a statement of its own (rc_stmt_open): its ranges end here,
+            // not at the end of the statement the call is in
+            let rsc = rc_stmt_open();
             if eat_p(P_SEMI) {
                 if vd == 0 {
                     asm_mov_imm(RAX, 0);
@@ -5019,6 +5967,7 @@ var t0_mw_tp: u64;
                 t0_void = 0;
                 want_p(P_SEMI);
             }
+            rc_stmt_close(rsc);
             fell = 0;
             if tk_is_p(P_RB) == 0 {
                 asm_jmp(g_ret);
@@ -5193,8 +6142,16 @@ const T0_RA_MAX = 3;
         il_bump(0, il_lvl);
     }
     t0_ncall = 1;
+    let nr = rc_noret(n);
+    if nr == 0 {
+        rc_cp_note(1, rc_t, rc_t);
+        rc_wrap(1, rc_t);
+    }
     asm_call(fn_label[n]);
     ic_evt(IC_CALL, n, at);
+        if nr == 0 {
+        rc_wrap(0, rc_t);
+    }
     if il_lvl != 0 {
         il_bump(5, il_lvl);
     }
@@ -5535,6 +6492,7 @@ const IL_KLVL = 4;
     let buf = 0;
     // The intrinsics that clobber r8-r11.
     let vol = 0;
+    let vt0 = rc_t;
     if kind == 3 || kind == 6 || n == S_ARENA || n == S_MMAP || ((n == S_MPROTECT || n == S_CALL2) && kind == 5) {
         vol = 1;
         t0_vol = 1;
@@ -5707,10 +6665,17 @@ const IL_KLVL = 4;
             asm_call(l_mmap);
         } else if n == S_LOAD64 {
             let dv = t0_ad_take();
+            let at = asm_len;
             if dv != 0 {
+                let ab = 0;
+                if t0_ad_r != 0 {
+                    ab = t0_ad_r - 1;
+                }
                 t0_ad_emit(0, dv - 1);
+                t0_lt_note(at, 1, ab, 16, 0, dv - 1);
             } else {
                 asm_load_rax_mrax();
+                t0_lt_note(at, 1, 0, 16, 0, 0);
             }
         } else if n == S_NOT {
             // not rax
@@ -5741,10 +6706,17 @@ const IL_KLVL = 4;
             asm_mov_imm(RAX, 0);
         } else {
             let dv = t0_ad_take();
+            let at = asm_len;
             if dv != 0 {
+                let ab = 0;
+                if t0_ad_r != 0 {
+                    ab = t0_ad_r - 1;
+                }
                 t0_ad_emit(1, dv - 1);
+                t0_lt_note(at, 4, ab, 16, 0, dv - 1);
             } else {
                 asm_movzx_eax_mrax();
+                t0_lt_note(at, 4, 0, 16, 0, 0);
             }
         }
     } else if kind == 2 {
@@ -5973,14 +6945,25 @@ const IL_KLVL = 4;
             il_bump(0, il_lvl);
         }
         t0_ncall = 1;
+        let nr = rc_noret(n);
+        if nr == 0 && na == 0 {
+            rc_cp_note(1, rc_t, rc_t);
+            rc_wrap(1, rc_t);
+        } else if nr == 0 {
+            rc_cp_note(2, rc_t, rc_t);
+        }
         asm_call_args(fn_label[n], na);
         ic_evt(IC_CALL, n, at);
+                if nr == 0 && na == 0 {
+            rc_wrap(0, rc_t);
+        }
         if il_lvl != 0 {
             il_bump(5, il_lvl);
         }
     }
     if vol {
         rc_save_vol(0, vol == 2);
+        rc_cp_note(2, vt0, rc_t);
     }
     return 0;
 }
@@ -6475,6 +7458,7 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     if ct {
         ic_ev(IC_LOOPC, c0);
     }
+    let lt0 = rc_loop_open();
     asm_bind(head);
     if ct == 0 {
         ic_ev(IC_HEAD, c0);
@@ -6537,6 +7521,7 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
         }
     }
     ic_ev(IC_POOL, 0);
+    rc_loop_close(lt0);
     asm_bind(end);
     bm_n = s0;
     t0_exit = 0;
@@ -6549,6 +7534,19 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
 }
 
 @rec(T0_DEPTH256) fn gen_stmt(dep: u64) -> u64 {
+    if dep == 0 {
+        t0_fail(48);
+    }
+    if tk_is_kw(S_IF) || tk_is_kw(S_WHILE) {
+        return gen_stmt1(dep - 1);
+    }
+    let c = rc_stmt_open();
+    gen_stmt1(dep - 1);
+    rc_stmt_close(c);
+    return 0;
+}
+
+@rec(T0_DEPTH256) fn gen_stmt1(dep: u64) -> u64 {
     if dep == 0 {
         t0_fail(48);
     }
@@ -6584,6 +7582,7 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     if eat_kw(S_RETURN) {
         // il_void: an inlined body whose value is dropped (t0_void_at)
         let vd = il_void != 0 && il_lvl != 0;
+        let nr = t0_noret_call(tp);
         if eat_p(P_SEMI) {
             if vd == 0 {
                 asm_mov_imm(RAX, 0);
@@ -6597,6 +7596,10 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
             gen_value(gen_expr(dep - 1, 1));
             t0_void = 0;
             want_p(P_SEMI);
+        }
+        if nr {
+            // return f(...) of an f that never returns: no path to the end
+            return 0;
         }
         asm_jmp(g_ret);
         ic_ev(IC_RET, 0);
@@ -6863,7 +7866,10 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
         } else {
             let r = rc_use(sa_v);
             if r == 0 {
-                t0_loc_rcx(sa_v);
+                // mov rcx, [rbp + disp32] (counted twice, as t0_loc_rcx did)
+                rc_bump(sa_v);
+                asm_b3(0x48, 0x8b, 0x8d);
+                asm_u32(sa_v);
                 r = 2;
             }
             t0_loc_rmw(rmw, d, r - 1);
@@ -6901,6 +7907,14 @@ fn gen_func(i: u64) -> u64 {
     let a_labels = asm_n_labels;
     let a_fix = asm_n_fixups;
     rc_mode = 1;
+    rc_t = 1;
+    rc_nlp = 0;
+    rc_ncp = 0;
+    rc_nrg = 0;
+    rc_nst = 1;
+    rc_cs = 0;
+    rc_bad = 0;
+    rc_lr = 0;
     t0_ncall = 0;
     t0_vol = 0;
     t0_leaf = 0;
@@ -6918,13 +7932,55 @@ fn gen_func(i: u64) -> u64 {
     t0_im_end = 0;
     t0_sv_end = 0;
     rc_mode = 0;
-    rc_assign();
+    let n1 = rc_t;
+    let bad1 = rc_bad;
+    // A huge function (rc_assign's loops grow with ranges times loops and
+    // candidates) keeps the whole-function allocation: compile time stays
+    // linear in deeply nested programs.
+    if rc_nrg > 4096 || rc_nlp > 1024 || rc_ncp > 4096 || rc_nrg * (rc_nlp + 1) > 1048576 {
+        bad1 = 1;
+    }
+    let ic0 = ic_n;
     rc_save_base = slots;
-    ic_fn(i, 1);
-    gen_func_body(i);
-    ic_fn(i, 0);
-    if max_slots != slots {
-        t0_fail(45);
+    if bad1 == 0 {
+        rc_assign();
+        rc_lr = 1;
+        rc_t = 1;
+        ic_fn(i, 1);
+        gen_func_body(i);
+        ic_fn(i, 0);
+        if max_slots != slots {
+            t0_fail(45);
+        }
+        rc_lr = 0;
+    }
+    if bad1 != 0 || rc_bad != 0 || rc_t != n1 {
+        // the fallback (above): rewind and compile it again
+        asm_len = a_len;
+        asm_n_labels = a_labels;
+        asm_n_fixups = a_fix;
+        t0_cc_end = 0;
+        t0_st_end = 0;
+        t0_im_end = 0;
+        t0_sv_end = 0;
+        let q = 0;
+        while q < rc_n && q < RC_N fuel RC_N {
+            let k = rc_list[q];
+            if k >= RC_N {
+                fail_at(1, 0);
+            }
+            rc_reg[k] = 0;
+            q = q + 1;
+        }
+        rc_assign1();
+        // the cost events of the attempt dropped above go with it
+        ic_n = ic0;
+        ic_fn(i, 1);
+        gen_func_body(i);
+        ic_fn(i, 0);
+        if max_slots != slots {
+            t0_fail(45);
+        }
     }
     t0_leaf = 0;
     t0_ilh = 0;
