@@ -173,3 +173,40 @@ Moving the expiry out of the cell halves the table (128 to 64 MiB) and cuts the 
 ## Topology and handoffs (TPC)
 
 See docs/engine/xe_topo.md (TPC, in progress); the M0 handoff numbers are in table 4 above.
+
+## State roots, receipts root, transactions root (ROOTS)
+
+Every root is computed off the serial chain and is identical to the reference (r3's DST against store/mpt_mem.tl from scratch every block; tests/xe_seal against the node's own encoders and trie).
+
+```mermaid
+flowchart LR
+  S[shards] -- slices --> L[L: xw_take]
+  L -- "WSR {off, n} per worker per slice" --> R[r3 workers x R]
+  R -. "kid -> keccak'd keys, key table" .-> KT[(key table)]
+  R -. reveal .-> P[(provider: xe_r3p_mem over the cold tier's tries)]
+  L -- "r3_close N; sealer record {N, ws range, XR refs, results}" --> SE[sealer: xe_seal tx root, receipts root, bloom]
+  R -- root N --> SE
+  L -- block N+1 at once --> L
+```
+
+- **Feed** (src-tl/xe/xe_r3.tl, store/r3.tl R3_R_WSR): r3's workers read xe's write-set ring in place. A kid's low nibble is its r3 trie key's first nibble (xe_st.tl kid classes), so a worker keeps only its own entries by kid alone and reads the key table's hashed keys for those: nobody hashes a key twice and L posts one record per worker per taken slice instead of 5.75 128-byte records per transaction. Account groups and removals go out as r3_acct/r3_delacct ahead of the range. A range is reused only after xr3_done(end) (every worker past it) and the block's commit.
+- **Provider** (src-tl/xe/xe_r3p_mem.tl): r3 reveals untouched subtries from the cold tier's own mpt_mem tries as its forked workers inherit them at r3_start, so xe keeps no second trie.
+- **Pipeline**: L closes block N in r3 and hands the sealer one record; block N+1 executes at once; the sealer builds the transactions root, receipts root and bloom from the XR refs and kernel results (src-tl/xe/xe_seal.tl: ordered tries built bottom-up with 8-way keccak, hot receipts for transfer and transferWithMemo straight-line), then waits r3_root(N) and seals. Nothing on L.
+- **The in-memory node today** (store/state_r3.tl, FULL_R3=1 build, TL_FULL_R3=1): the current STATE_FILES=full node's state root through r3, off by default until a load run confirms it.
+
+Measured on the bench box (m4-metal-large FRA2, EPYC 9254, governor performance, clock capped at 2.9 GHz by the platform; earlier boxes boosted to 4.15 GHz, so compare within a table), N=3 interleaved medians (range):
+
+| what | base | change | commits |
+|---|---|---|---|
+| r3 worker CPU, r3_slot path, no bloat (r3_bench R=8, 40k tx per 400 ms block, flush 16,384) | 5.98 (5.98-6.03) us/tx | 6.09 (6.07-6.22) | main vs 83d3c6ab (landed as cab70c33..24ac032e) |
+| same, 10 GiB shape | 7.10 (7.07-7.11) | 7.04 (7.03-7.12) | same |
+| r3 worker CPU fed by WSR (no bloat / 10 GiB) | | 6.62 (6.61-6.63) / 7.52 (7.52-7.61); apply +0.6 / +0.5 us/tx (key-table rows) | same |
+| close-to-root (no bloat / 10 GiB), r3_slot / WSR | 16.3 / 19.3 ms | 16.1 / 19.4 and 16.5 / 19.5 ms | same |
+| r3 worker CPU with wip/roots-cpu (512-message hash chunks, span reads, word-wise values, generated branch encoder), no bloat / 10 GiB | 6.01 / 7.04 us/tx | 5.56 / 6.53 (-7.5% / -7.4%) | main vs wip/roots-cpu (under review) |
+| close-to-root with wip/roots-cpu, no bloat / 10 GiB | 16.2 / 19.3 ms | 14.1 / 16.7 ms | same |
+| in-memory node's state root on its validator thread (scripts/node-build/bench.sh TXG=1, 40,000 accounts, ~32k tx blocks, TASKSET=0-7, blocks 3-10) | 5.15 us/tx (TL_FULL_R3=0) | 2.17 (r3, 4 workers), 1.96 (8 workers) | roots/fullr3 cc4c35a9 |
+
+What the root costs at 100k tx/s: ~6-7 us/tx of worker CPU at 2.9 GHz (about 0.6-0.7 of a core at 100k tx/s, none serial). The work per transaction is already near its minimum (5.75 ring entries, 7-8 hashes, ~7.5 node visits: a leaf, its bottom branch and a share of the levels above); what is left is instructions per node in tl0c's output (~27k non-keccak instructions per transaction on a 4-vCPU dev VM by callgrind: branch encode 3.6k before the generated encoder, walks 4.1k, collect 2.4k), routed to the compiler lanes (addressing modes, constant-length copies, inlining, register-held span bases). Close-to-root is 14-17 ms at 40k-transaction blocks; at 100k tx/s with 300-400 ms blocks the close's work is the last flush interval's dirty paths plus the dense top levels of the nonce trie, so the knobs are the flush interval (8,192: ~7-9 ms for ~4% more CPU, docs/engine/r3.md) and hashing at write time (a prototype took 20% off the close on a dev VM for 6% more CPU).
+
+The sealer's roots (xe_seal) have no box number yet: on a 4-vCPU dev VM they ran 1.1-1.4 us/tx at the public mix's 55% transferWithMemo (2.6-3.7 for the node's path on the same inputs), about twice their keccak floor; the next cut is the two tries on two cores.
+
