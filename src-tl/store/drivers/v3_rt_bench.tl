@@ -16,7 +16,8 @@
 //   key   making the key alone (subtracted from the others).
 // Prints "R <r> N <n> fill .. key .. hit .. hitg .. rep .. miss .. many .. wb .. ns".
 // M (a 5th argument) runs one loop of Q probes alone after the fill, for
-// perf stat: 1 hits, 2 the keys alone, 3 misses, 4 batched hits. T (a 6th
+// perf stat: 1 hits, 2 the keys alone, 3 misses, 4 batched hits (8-10:
+// index cell distances, vb_dist and vb_high). T (a 6th
 // argument) sizes the table (v3t_init's MiB; default N / 4096 + 64): 64
 // gives 1,048,576 index cells, so N = 786,000 runs the index at 3/4 full,
 // the most v3t_snew allows.
@@ -247,6 +248,9 @@ fn vb_only(m: u64, n: u64, q: u64) -> u64 {
     if m == 8 {
         return vb_dist(1);
     }
+    if m == 10 {
+        return vb_high(q);
+    }
     if m >= 5 {
         return vb_only_a(m, n, q);
     }
@@ -281,6 +285,31 @@ fn vb_only(m: u64, n: u64, q: u64) -> u64 {
     put(10);
     flush();
     return 0;
+}
+
+// Mode 10: q more slot keys of account 0 (q at most 65,536) that differ
+// only in the top 4 bits of each of their four slot words, then mode 8's
+// distances. A hash whose words' high bits reach only its high bits (a sum
+// of words times constants) gives them at most a few dozen homes, so the
+// fills pass the probe limit and halt (exit 95); the keyed hash spreads
+// them like random keys.
+fn vb_high(q: u64) -> u64 {
+    let k = bufaddr(vb_key);
+    let kp = mpt_sl(k, 52, 0, 20);
+    let ks = mpt_sl(k, 52, 20, 32);
+    let i = 0;
+    while i < q && i < 65536 fuel 65536 {
+        v3t_cp20(kp, mpt_sl(bufaddr(vb_addrs), 320, 0, 20));
+        pf_w64(k, 52, 20, (i & 15) << 60);
+        pf_w64(k, 52, 28, ((i >> 4) & 15) << 60);
+        pf_w64(k, 52, 36, ((i >> 8) & 15) << 60);
+        pf_w64(k, 52, 44, ((i >> 12) & 15) << 60);
+        if v3t_sfind(kp, ks) == 0 {
+            v3t_sfill(v3t_own(3), vb_ae[0], kp, ks, bufaddr(vb_val));
+        }
+        i = i + 1;
+    }
+    return vb_dist(1);
 }
 
 // Mode 8 (slots) or 9 (after n account entries more): how far each used index cell is

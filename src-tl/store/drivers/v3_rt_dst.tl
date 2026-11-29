@@ -2424,6 +2424,9 @@ fn main() -> u64 {
     let seed = rd_argn(1, 1);
     let steps = rd_argn(2, 3000);
     v3t_canary = rd_argn(3, 0);
+    // the index hash's seed follows the run's (each seed its own layout;
+    // a run repeats)
+    v3t_seed_pin(v3t_mix(wadd(seed, 0x6A09E667F3BCC909)));
     v3t_init(1);
     if seed % 2 == 0 {
         // tiny indexes (before any insert): probes cluster, and eviction's

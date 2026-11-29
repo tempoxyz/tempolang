@@ -37,7 +37,7 @@ V2 datadir tool imports for disk3 too.
   slabs mapped before anything forks (MADV_HUGEPAGE asked for, but shared anonymous memory is shmem, which
   the kernel backs with huge pages only under transparent_hugepage/shmem_enabled, "never" on the bench
   box: docs/PERF.md's THP rows), found through open-addressed indexes of
-  `tag << 40 | entry` cells keyed by a word-mix hash of the RAW key (addr20; addr20 + slot32): a hot
+  `tag << 40 | entry` cells keyed by a seeded hash (below, "Keyed index hash") of the RAW key (addr20; addr20 + slot32): a hot
   read computes no keccak. Each entry caches keccak(addr) / keccak(slot) once computed (staging, W2).
 - Each entry holds the **committed** value (the finalized store's) or an **absent** mark (a negative cache:
   an absent key is read from the store once), the account's storage emptiness (from the stored storage
@@ -113,7 +113,7 @@ V2 datadir tool imports for disk3 too.
   is refused as a full table (`v3t_sslot` / `v3t_aslot`: `v3t_halt_full`, exit 95, the hard cap's
   path; never placed, never dropped), and eviction's backward shift only moves cells toward their home.
   So a probe that walked the limit without the key or an empty cell has a miss, and the walks are
-  statically bounded: `@insns` at V3T_MAXP cells, `v3t_sfind` 175,300, `v3t_afind` 135,291, the
+  statically bounded: `@insns` at V3T_MAXP cells, `v3t_sfind` 175,300, `v3t_afind` 135,287, the
   fills' walks `v3t_sslot` / `v3t_aslot` 26,672 (the hot path is the same: the limit is the loop's one
   compare, where the index size was). The limit's margin, from
   v3_rt_bench mode 8 (a fill to the hard cap, 3/4 of the cells; distance of each used cell from its
@@ -133,11 +133,29 @@ V2 datadir tool imports for disk3 too.
   most one version per live overlay slot, and `v3t_begin` refuses a block when all V3T_OV are taken
   (d3_begin answers IF_INVALID). A lower cap would refuse blocks whenever finality lags that many
   (state_full.tl keeps 1,024 overlays too), so it stays. The leaves carry `@insns` at today's static
-  bound (a ratchet that only goes down): `v3t_mix` 26, `v3t_ahash` 57, `v3t_shash` 97,
+  bound (a ratchet that only goes down): `v3t_mix` 26, `v3t_ahash` 53, `v3t_shash` 102 (57 and 97 before the keyed hash, below), `v3t_mum` 23,
   `v3t_cp20` 42, `v3t_shome_h` / `v3t_ahome_h` 31, `v3t_swent` 42, `v3t_bwarm` 4,213,
   `v3t_avis` / `v3t_svis` 87,434, `v3t_aexists` 87,563, `v3t_aget` 88,709, `v3t_awipe` 123,839,
   `v3t_sget` 211,907. Targets: 60-80 instructions a probe once tl0c's codegen gaps above close, ~30 a
   hash, ~40 a one- or two-version walk.
+- **Keyed index hash** (W1 v3seed, 2026-11-29). The probe limit makes a fill whose probe run passes
+  V3T_MAXP cells halt the node (exit 95), and record keys are chosen by users (a slot key is any 32
+  bytes, an address any contract's), so the home cell must not be computable from the key alone.
+  The old hash (a sum of each key word times a constant, then `v3t_mix`) was not: besides being
+  unkeyed, a word's high bits only reach the sum's high bits, so keys that differ in their words'
+  top m bits take at most a few times 2^m sums, a cluster per sum. `v3t_ahash` / `v3t_shash` now xor
+  each key word with its own 64-bit key and fold pairs of words by `v3t_mum` (the 128-bit product's
+  halves xored, so every input bit reaches the low bits), then fold the pair results once more:
+  two folds for an account, four for a slot, no `v3t_mix`. The seven keys come from one per-process
+  seed (`v3t_keys`) that `v3t_init` draws from /dev/urandom in the owner before anything forks
+  (the realtime and monotonic clocks and the pid when that fails), so every forked reader, the
+  mempool process, the build child and the workers inherit them and hash alike. The seed is also
+  header word 40. Tests pin it: `v3t_seed_pin` before `v3t_init`, the DST driver from its run seed
+  (so its rotating seeds change the layout and a run repeats), the node with TL_V3_RT_SEED=n; the
+  one-writer driver (store/drivers/v3_rt_fork.tl) keeps a drawn seed, and its forked reader must
+  find resident entries (hits), so a child that hashed differently would fail it. Cost (static, the v3_rt DST build):
+  `v3t_ahash` 55 -> 51, `v3t_shash` 92 -> 103 at the commit that keyed them; with later tl0c
+  codegen 52 -> 46 and 82 -> 89 (102 in the disk3 validator build).
 - **A fill probes once** (d3probe, 2026-11-28). A probe that misses records the key, its hash, the empty cell
   that ended its walk and the index's generation (`v3t_ixg`, one more at every index cell written: fills and
   eviction's deletes); `v3t_sfill`, `v3t_sfill_h`, `v3t_sfill1` and `v3t_afill` take that cell when the

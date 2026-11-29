@@ -61,6 +61,8 @@
 # pinned epoch. Canaries 11 (eviction drops a marked entry), 12 (a reader
 # trusts a marked entry) and 13 (a lagging reader answers a marked key from
 # a view behind its epoch) must fail.
+# The keyed index hash: slot keys differing only in their words' high bits
+# (the bench driver's mode 10) spread like random ones with a drawn seed.
 # Usage: sh tests/store/v3_rt.sh [SEEDS] [STEPS]
 # ONE="SEED STEPS [CANARY]": that run alone.
 set -u
@@ -257,5 +259,17 @@ while [ $s -le $SEEDS ]; do
     nl=$((nl + 1)); s=$((s + 1))
 done
 if [ $n95 -eq 0 ]; then echo "v3_rt: probe limit 2 never refused a fill in $nl runs"; fail=1; else echo "v3_rt: probe limit 2: $n95 of $nl runs refused a fill (exit 95), no mismatch"; fi
+# The keyed index hash (store/v3_rt.tl v3t_ahash / v3t_shash, v3t_keys):
+# 65,536 slot keys that differ only in the top 4 bits of each slot word
+# (store/drivers/v3_rt_bench.tl mode 10). The old unkeyed hash gave them a
+# few dozen homes and refused the fills at the probe limit (exit 95); with
+# a drawn seed (unpinned) every cell must stay within 64 of its home, three
+# times.
+"$TLC" build0 src-tl/rt.tl src-tl/sys.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl $S/v3_rt.tl $S/drivers/v3_rt_bench.tl -o "$T/v3_rt_bench" >/dev/null || { echo "v3_rt: bench build FAILED"; exit 1; }
+for r in 1 2 3; do
+    out=$("$T/v3_rt_bench" 1024 65536 1 64 10 64 2>&1); rc=$?
+    mx=$(echo "$out" | sed -n 's/.* max \([0-9]*\).*/\1/p' | head -n 1)
+    if [ $rc -ne 0 ] || [ -z "$mx" ] || [ "$mx" -ge 64 ]; then echo "v3_rt FAIL keyed hash run $r rc=$rc max=$mx"; fail=1; else echo "v3_rt: keyed hash: high-bit keys spread (run $r, farthest cell $mx)"; fi
+done
 [ $fail -eq 0 ] && echo "v3_rt: PASS"
 exit $fail

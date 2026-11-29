@@ -17,7 +17,7 @@ if [ -z "${BINS:-}" ]; then
     mkdir -p "$T"
     trap 'rm -rf "$T"' EXIT
     S=src-tl/store
-    "$TLC" build0 src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl $S/v3_rt.tl $S/drivers/v3_rt_bench.tl -o "$T/vb" > /dev/null
+    "$TLC" build0 src-tl/rt.tl src-tl/sys.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl $S/v3_rt.tl $S/drivers/v3_rt_bench.tl -o "$T/vb" > /dev/null
     BINS="$T/vb"
 fi
 r=1

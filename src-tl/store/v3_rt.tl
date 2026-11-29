@@ -1,6 +1,6 @@
 // v3_rt.tl: the resident record table of STATE_FILES=disk3 (docs/engine/disk3.md),
 // prefix v3t_. Individual account and slot records in shared memory, found
-// by their raw keys (addr20; addr20 + slot32) through a word-mix hash, so a
+// by their raw keys (addr20; addr20 + slot32) through a keyed hash, so a
 // hot read never computes keccak. Each entry holds:
 //   - its COMMITTED value: what the store (datadir v2) holds after the last
 //     finalized block, or an ABSENT mark (a negative cache: an account or
@@ -99,7 +99,7 @@ const V3T_CNTM = 268435424;      // the change count's bits
 const V3T_SQM = 18446744073709551608; // the seqlock's bits (busy, count, stamp)
 const V3T_STS = 28;              // the stamp's shift
 const V3T_STMAX = 68719476735;   // stamps (36 bits)
-const V3T_HDB = 4096;            // the shared header: 0 the table's epoch | 8 the store's | 16 eviction's sequence (odd while it moves index cells) | 24 the last epoch that committed a wipe | 32 eviction's stamp limit (v3t_evict_lim)
+const V3T_HDB = 4096;            // the shared header: 0 the table's epoch | 8 the store's | 16 eviction's sequence (odd while it moves index cells) | 24 the last epoch that committed a wipe | 32 eviction's stamp limit (v3t_evict_lim) | 40 the index hash's seed (v3t_init)
 
 // An overlay slot (a pending block): never a block number or an entry.
 unit V3Ov;
@@ -231,6 +231,20 @@ var v3t_gate: u64;                       // tests only (0 in the node): a 4096-b
 var v3t_garm: u64;                       // tests only: the park points this process parks at (v3t_pt): 1 its next v3t_spin, 2 a reader's entry copy, 4 a lagging reader's wait for an even eviction sequence, 8 an eviction's last cell clear
 var v3t_grole: u64;                      // tests only: v3t_park's side, 0 the owner, 1 a forked reader
 var v3t_ts: [u8; 16];                    // v3t_rd_nap's timespec
+var v3t_seed: u64;                       // the index hash's seed (v3t_init; header word 40)
+var v3t_seedp: u64;                      // tests: the seed v3t_seed_pin set (v3t_seedps 1)
+var v3t_seedps: u64;
+var v3t_k0: u64;                         // the index hash's keys (odd multipliers, v3t_keys)
+var v3t_k1: u64;
+var v3t_k2: u64;
+var v3t_k3: u64;
+var v3t_k4: u64;
+var v3t_k5: u64;
+var v3t_k6: u64;
+var v3t_rnd: [u8; 16];                   // v3t_seed_draw's bytes
+var v3t_urnd: [u8; 16] = "/dev/urandom";  // its source (NUL-terminated)
+var v3t_tsr: [u8; 16];                   // v3t_seed_draw's fallback timespecs
+var v3t_tsm: [u8; 16];
 var v3t_wof0: u64;                       // the owner's handle page (v3t_wof, in v3t_init)
 var v3t_m_own: [u8; 64] = "\nv3_rt: a write outside the table's owner (forked), site ";
 const V3T_E_OWN = 92;                    // v3t_own's exit
@@ -400,6 +414,69 @@ var v3t_nopop: u64;                 // tests: 1 populates nothing (the faults as
     return c;
 }
 
+// --- the index hash's seed --------------------------------------------------------
+// A key's home cell is v3t_mix of its words times seven odd 64-bit keys
+// drawn from one per-process seed (v3t_ahash, v3t_shash), so which keys
+// share a home, and so how long a probe run grows, depends on the seed:
+// keys picked to land on one home without it spread like random ones,
+// far inside the probe limit (V3T_MAXP). The owner draws the seed in
+// v3t_init, before anything forks, from the kernel (/dev/urandom); every
+// process forked after it inherits the keys and hashes alike. The seed is
+// also published in the shared header (word 40). Tests pin it
+// (v3t_seed_pin before v3t_init; the node's TL_V3_RT_SEED) so a run
+// repeats.
+
+// tests: the seed v3t_init takes instead of drawing one (call before it).
+fn v3t_seed_pin(s: u64) -> u64 {
+    v3t_seedp = s;
+    v3t_seedps = 1;
+    return 0;
+}
+
+// A seed from the kernel's generator (8 bytes of /dev/urandom: sys.tl's
+// sys_open, then read and close, typed syscalls); when that fails, the
+// realtime and monotonic clocks' nanoseconds and the process id, mixed.
+fn v3t_seed_draw() -> u64 {
+    let fd = sys_open(bufaddr(v3t_urnd), 524288, 0);
+    if slt(fd, 0) == 0 {
+        let got = syscall6(0, fd, bufaddr(v3t_rnd), 8, 0, 0, 0);
+        syscall6(3, fd, 0, 0, 0, 0, 0);
+        if got == 8 {
+            let v = 0;
+            let i = 0;
+            while i < 8 fuel 8 {
+                v = (v << 8) | v3t_rnd[i];
+                i = i + 1;
+            }
+            return v;
+        }
+    }
+    syscall6(228, 0, bufaddr(v3t_tsr), 0, 0, 0, 0);
+    syscall6(228, 1, bufaddr(v3t_tsm), 0, 0, 0, 0);
+    let pid = syscall6(39, 0, 0, 0, 0, 0, 0);
+    let x = v3t_mix(wadd(load64(bufaddr(v3t_tsr)), wmul(load64(bufaddr(v3t_tsr) + 8), 0x9E3779B97F4A7C15)));
+    x = v3t_mix(x ^ wadd(load64(bufaddr(v3t_tsm)), wmul(load64(bufaddr(v3t_tsm) + 8), 0xC2B2AE3D27D4EB4F)));
+    return v3t_mix(x ^ wmul(pid, 0x165667B19E3779F9));
+}
+
+// The seven keys of seed s: odd, so each word's multiply keeps all its bits.
+fn v3t_keys(s: u64) -> u64 {
+    v3t_seed = s;
+    v3t_k0 = v3t_mix(wadd(s, 0x9E3779B97F4A7C15)) | 1;
+    v3t_k1 = v3t_mix(wadd(s, 0x3C6EF372FE94F82A)) | 1;
+    v3t_k2 = v3t_mix(wadd(s, 0xDAA66D2C7DDF743F)) | 1;
+    v3t_k3 = v3t_mix(wadd(s, 0x78DDE6E5FD29F054)) | 1;
+    v3t_k4 = v3t_mix(wadd(s, 0x1715609D7C746C69)) | 1;
+    v3t_k5 = v3t_mix(wadd(s, 0xB54CDA56FBBEE87E)) | 1;
+    v3t_k6 = v3t_mix(wadd(s, 0x5384540F7B096493)) | 1;
+    return 0;
+}
+
+// The seed in use (v3t_init's).
+fn v3t_seed_get() -> u64 {
+    return v3t_seed;
+}
+
 // Maps the regions and sizes the indexes for a budget of mib MiB of
 // entries (soft: eviction brings the table back to it between blocks;
 // the hard cap is 3/4 of the index cells, at least 2^20 of each).
@@ -417,6 +494,12 @@ var v3t_nopop: u64;                 // tests: 1 populates nothing (the faults as
     v3t_hdr = v3t_shm(V3T_HDB);
     v3t_wof0 = v3t_wof();
     pf_w64(v3t_wp(), 4096, 0, 1);
+    if v3t_seedps == 1 {
+        v3t_keys(v3t_seedp);
+    } else {
+        v3t_keys(v3t_seed_draw());
+    }
+    v3t_w(v3t_hd(), V3T_HDB, 40, v3t_seed);
     let m = mib;
     if m == 0 {
         m = 1;
@@ -774,25 +857,30 @@ fn v3t_gate_map() -> u64 {
     return x ^ (x >> 33);
 }
 
-@insns(57)
-@total @span(addr, 20) fn v3t_ahash(addr: u64) -> u64 {
-    let w0 = load64(addr);
-    let w1 = load64(addr + 8);
-    let w2 = load64(addr + 12) >> 32;
-    return v3t_mix(wadd(wadd(wmul(w0, 0x9E3779B97F4A7C15), wmul(w1, 0xC2B2AE3D27D4EB4F)), wmul(w2, 0x165667B19E3779F9)));
+// x * y's 128-bit product, its two halves folded (xor): every bit of
+// either input reaches the low bits.
+@insns(23)
+@total fn v3t_mum(x: u64, y: u64) -> u64 {
+    return wmul(x, y) ^ mulhi(x, y);
 }
 
-// Budget: today's static bound (a ratchet; target ~30: 7 loads, 7
-// multiplies, the adds and v3t_mix's 8).
-@insns(97)
+// The index hash, keyed (the keys are the seed's, v3t_keys): pairs of key
+// words, each xored with its own key, folded by v3t_mum, then the results
+// folded once more. Budgets: v3t_ahash 53 (57 before the keys; the keyed
+// hash is 6 shorter), v3t_shash 102 (97 before; the keys add 7: 82 -> 89
+// in the v3_rt DST build, 102 in the disk3 validator).
+@insns(53)
+@total @span(addr, 20) fn v3t_ahash(addr: u64) -> u64 {
+    let a = v3t_mum(load64(addr) ^ v3t_k0, load64(addr + 8) ^ v3t_k1);
+    return v3t_mum(a ^ v3t_k2, (load64(addr + 12) >> 32) ^ v3t_k3);
+}
+
+@insns(102)
 @total @span(addr, 20, slot, 32) fn v3t_shash(addr: u64, slot: u64) -> u64 {
-    let h = wadd(wmul(load64(addr), 0x9E3779B97F4A7C15), wmul(load64(addr + 8), 0xC2B2AE3D27D4EB4F));
-    h = wadd(h, wmul(load64(addr + 12) >> 32, 0x165667B19E3779F9));
-    h = wadd(h, wmul(load64(slot), 0x27D4EB2F165667C5));
-    h = wadd(h, wmul(load64(slot + 8), 0x94D049BB133111EB));
-    h = wadd(h, wmul(load64(slot + 16), 0xBF58476D1CE4E5B9));
-    h = wadd(h, wmul(load64(slot + 24), 0x2545F4914F6CDD1D));
-    return v3t_mix(h);
+    let a = v3t_mum(load64(addr) ^ v3t_k0, load64(addr + 8) ^ v3t_k1);
+    let b = v3t_mum(load64(slot) ^ v3t_k2, load64(slot + 8) ^ v3t_k3);
+    let c = v3t_mum(load64(slot + 16) ^ v3t_k4, load64(slot + 24) ^ v3t_k5);
+    return v3t_mum(a ^ (load64(addr + 12) >> 32) ^ v3t_k6, b ^ c);
 }
 
 // 1 when entry span p (n bytes) holds the 20-byte address at off.
@@ -831,8 +919,9 @@ fn v3t_gate_map() -> u64 {
 // Budget and cost as v3t_sfind's (its comment): at most V3T_MAXP cells
 // (v3t_amaxp); instructions:u, v3_rt_bench modes 5-7, at 3/4 full
 // (v3t_amaxn): 199 a hit, 392 a miss; at 1/2 170 and 218; at 1/4 160 and
-// 186. Target: 50-70 a probe once tl0c's codegen gaps close.
-@insns(135291)
+// 186. Target: 50-70 a probe once tl0c's codegen gaps close. Budget -4
+// (135,291 before) with the keyed v3t_ahash.
+@insns(135287)
 @span(addr, 20) fn v3t_afind(addr: u64) -> u64 {
     let h = v3t_ahash(addr);
     if v3t_aix == 0 || v3t_aslab == 0 || v3t_acap == 0 {
@@ -1045,7 +1134,7 @@ fn v3t_anslots(e: u64) -> u64 {
 // reads no entry. instructions:u, v3_rt_bench modes 1-3 with the key's cost
 // subtracted, at 3/4 full (N 786000, table MiB 64): 290 a hit, 485 a miss;
 // at 1/2 259 and 301; at 1/4 249 and 267. Target: 60-80 instructions a
-// probe once tl0c's codegen gaps close (v3t_shash is 92 today).
+// probe once tl0c's codegen gaps close (v3t_shash is 89 today).
 @insns(175300)
 @span(addr, 20, slot, 32) fn v3t_sfind(addr: u64, slot: u64) -> u64 {
     let h = v3t_shash(addr, slot);

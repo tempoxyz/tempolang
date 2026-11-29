@@ -159,6 +159,7 @@ var d3_hkk: [u8; 16] = "TL_D3H_HKCAN=";
 var d3_mkk: [u8; 16] = "TL_D3_MERGE_K=";
 var d3_ppk: [u8; 16] = "TL_V3_RT_POP=";
 var d3_shk: [u8; 16] = "TL_D3_SHINT=";
+var d3_sdk: [u8; 16] = "TL_V3_RT_SEED=";
 var d3_fdk: [u8; 16] = "TL_D3H_FEED=";
 var d3_dwk: [u8; 16] = "TL_D3H_WAIT=";
 var d3_rslot: u64;                 // the v2 reader slot reserved for the split mempool process (v2e_reserve's id + 1, 0 none)
@@ -481,6 +482,12 @@ fn d3_getpid() -> u64 {
     }
     // TL_D3_SHINT=0: no write-back hints (d3_slot_hinted)
     d3_shint_on = d3_env_num(bufaddr(d3_shk), 12, 1, 0);
+    // TL_V3_RT_SEED=n (tests, 1..2^20): the record table's index hash
+    // seed pinned, so a run repeats its layout; else drawn at random
+    let sd = d3_env_num(bufaddr(d3_sdk), 14, 0, 1);
+    if sd != 0 {
+        v3t_seed_pin(sd);
+    }
     v3t_init(d3_mib);
     st_keccak256(bufaddr(d3_kempty), 0, bufaddr(d3_kempty));
     st_kempty = bufaddr(d3_kempty);
