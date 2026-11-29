@@ -348,6 +348,65 @@ w1, against ~10% with the v0 feed), which is why emit is 0.69 here and 1.19 ther
 2.4-2.5) are now L's largest exec item at this cap. The handles cost 48 MB (peak +0.1-0.2 GB with the extra landed
 blocks).
 
+### Admission's account indexes as the kernel's (TL_XE_SRC=1, MEM_CAP=24G) (2026-11-29)
+
+**What was left in records prep.** With xe's intake, x3_prep skipped an admitted record's walk, recovery and hashes,
+but still mapped its accounts and tokens into xi's own index (src-tl/xe/xe_idx.tl): two xi_get probes (a hash, a
+16 MiB table, the record's address compared) and two xi_tokid scans per transaction, then wrote xi's indexes over
+admission's. Those were the 0.13 us/tx left in "records prep" above.
+
+**Cut.** On the node with the account index open (src-tl/xe/xe_aix.tl, opened by xe_in.tl's xin_init before the
+first xi_init), xi's indexes are the account index's and its token ids admission's columns (xe_adm_tcol: pathUSD 0,
+AlphaUSD 1, then first come): xi_init sets xi_ax, an admitted record's sender_idx, recip_idx, token_col and fee_col
+are kept as they are, and xi_ax_acc / xi_ax_tok only make an account's record (its slot keys, bloom bits, static
+flags) or a token's on first sight, behind a 1 MiB filled-byte array. Every other lookup answers from the same index
+and columns: xi_get (the fee manager, records admission left without indexes) is xai_find, then xai_insert in the
+process that opened the index (the consensus process, admission's and the leader's; a forked process gets XI_NONE,
+the generic path); xi_find (the journal's accounts) is xai_find for a record already made; xi_tokid is xe_adm_tcol.
+The account index never reuses or evicts an index, so the per-account records, x3's account cache and the kernel's
+columns keep theirs for the process's life (no epoch or tag). An index past xi's cap (TL_XE_ACCTS above 1M) or in
+the account index's stash (XAI_SLOW, which admission also leaves without indexes) takes the generic path. Without
+TL_XE_SRC (the v0 feed, the offline builder) xai is never opened and xi is unchanged.
+
+Box: m4-metal-large FRA, scripts/engine/xe_box.sh run (load.sh txgen tip20 at 150k offered, bloat1gf, MEM_CAP=24G,
+bundle `FULL_R3=1 STATE_FILES=xe`, TL_XE_SRC=1 TL_XE=3 TL_FULL_R3=1 TL_FULL_R3_W=2 TL_PAR=0 TL_WARM_BUILD=0
+TL_BS_W=1, TL_XE_ACCTS unset), no perf attached. Base = main fe2081d, treatment = fe2081d plus this change
+(runtime-identical to the commit). Runs w1 (treatment, dropped) n1 b1 n2 b2 n3 b3. Landed tx/s from the P lines
+(blocks of 1,000+ txs, first to last), the split from the XP lines over blocks of 5,000+ txs, L's CPU from
+loadprof/breakdown.py (serial_us_tx).
+
+| run | landed tx/s (P) | exe | records prep | x3 fill (ring) | kernel + keys | emit (receipts) | roots (r3 wait) | L CPU / busy | cgroup peak |
+|---|---|---|---|---|---|---|---|---|---|
+| base b1 / b2 / b3 | 49,682 / 49,617 / 49,262 | 4.75 / 4.81 / 4.90 | 0.134 / 0.134 / 0.134 | 0.756 / 0.761 / 0.747 (0.58 / 0.58 / 0.57) | 0.24 | 0.71 / 0.70 / 0.70 (0.26-0.27) | 3.02-3.20 (2.37-2.54) | 7.45 / 7.42 / 7.45 us, 37% | 23.90-23.96 GB |
+| **treatment n1 / n2 / n3** | 49,657 / 49,703 / 49,800 | 4.77 / 4.74 / 4.69 | **0.061 / 0.061 / 0.062** | **0.636 / 0.627 / 0.634** (0.52-0.53) | 0.23-0.24 | 0.69-0.72 (0.27-0.28) | 3.10-3.16 (2.48-2.51) | **7.35 / 7.30 / 7.31 us**, 36% | 23.86-23.93 GB |
+
+(us per landed tx; no OOM.) Medians: records prep 0.134 -> **0.061** (-0.073), x3's fill 0.756 -> 0.634 (-0.12; its
+ring part 0.58 -> 0.52), L's CPU 7.45 -> **7.31 us/tx** (-0.14, -1.9%); the exec window 4.81 -> 4.74 moves within
+the roots' run-to-run spread (r3's wait 2.37-2.54), and landed tx/s is unchanged (intake bounds it). Instructions
+(one more run per arm, perf record -e instructions:u -c 20000 -g on the consensus process for 25 s, ~1.2M landed txs
+each): x3_prep with its callees **271 -> 109 per transaction** (xi_get's 111 and xi_tokid's 20 gone; the rest is the
+two passes over the records), x3_ring_need with its callees 1,643 -> 1,388. Why the fill drops too is not established:
+both arms run the same fill code, and the treatment no longer touches xi's table (2M slots, 16 MiB, at the default
+cap), so a smaller cache footprint is the likely cause, not a measured one. Left in records prep (0.06 us): the
+records' first lines, read for the first time on L there.
+
+Correctness: GROUP=xe, tests/node/xe_x3 (the builder: xi unchanged), tests/insns_mono, meter --check, scorecard
+--check. The admitted path under TL_XE=3 is not in GROUP=xe (tests/xe/in.sh and big.sh run the validator with TL_XE
+unset, so x3 never runs there): it was checked with big.sh's run plus TL_XE=3 TL_FULL_R3=1 (34,000 admitted transfers,
+a block of 29,000-32,000): REF imports the chain with every root checked in both arms, once the facts fix below is
+applied locally (it is not in this change); on main that run fails in both arms.
+
+**Found on the way (main fe2081d, both arms; not fixed here).**
+- Under TL_XE_SRC=1 TL_XE=3 the first block of hot transactions is invalid: REF stops with E_GAS_SUM (catch-up code
+  24). Admission publishes the head's facts (xe_in.tl xin_pub_facts) once the chain id is known, before the gas
+  table is set (gp(GP_TX) and gp(GP_TX_DATA_ZERO) still 0), so the front workers stage those transactions with only
+  the expiring nonce's intrinsic gas, and x3, which takes an admitted record's gas as staged, charges 33,446 instead
+  of ~55,000 a transfer. TL_XE=1 is not affected (REF passes). Not publishing while gtx is 0 (`if chain == 0 ||
+  gtx == 0 || ...`) makes REF pass; those first transactions then take today's path.
+- With TL_XE=3 the RPC's eth_getBlockByNumber and eth_getBlockReceipts give from (and feePayer) as the zero address
+  for every transaction of the hot segment, with either feed (big_ref.sh: 64,032 differences in a 32,016-transaction
+  block); TL_XE=1 gives the senders.
+
 ## xe leader: the block store's writes on a forked writer (TL_BS_W=1) (2026-11-29)
 
 m4-metal-large FRA (EPYC 9254), scripts/engine/xe_box.sh run as in the section below (load.sh txgen tip20 at
