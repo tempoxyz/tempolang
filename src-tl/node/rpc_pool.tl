@@ -3016,8 +3016,6 @@ fn m_txpool_from() -> u64 {
     return 0;
 }
 
-@legacy;
-
 // ---- the front workers' staging (node/rpc_workers.tl rfr_start) ----
 
 // node/rpc.tl rpc_dispatch in a front worker (its state is
@@ -3084,3 +3082,5 @@ fn m_txpool_from() -> u64 {
     }
     return rfr_reply();
 }
+
+@legacy;

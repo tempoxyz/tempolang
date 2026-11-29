@@ -2878,8 +2878,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_filter.tl` | `flt_getrandom` | getrandom(2) of 16 bytes into flt_rnd, a 16-byte global |
 | `src-tl/node/rpc_fw.tl` | `fw_rlimit` | getrlimit(2) (op 97) or setrlimit(2) (op 160) of RLIMIT_NOFILE with the 16-byte rlimit buffer fw_rl: the kernel touches no other memory |
 | `src-tl/node/rpc_fw.tl` | `fw_ep` | epoll_wait(2) of at most n 12-byte events into ev (op 0), else epoll_ctl(2) of fd with the 12-byte event at ev (n >= 1): the kernel touches no other memory |
-| `src-tl/node/rpc_http.tl` | `rhl_req` | node/rpc_workers.tl's rwp_req (@legacy, not checked yet) |
-| `src-tl/node/rpc_http.tl` | `rhl_poll_done` | node/rpc_workers.tl's rwp_poll_done (@legacy, not checked yet) |
+| `src-tl/node/rpc_http.tl` | `rhl_req` | node/rpc_workers.tl's rwp_req, @span(p, pn): p is 0 with pn 0 when only the head was read, else the request body's clen bytes inside rh_buf |
 | `src-tl/node/rpc_json.tl` | `rj_lit` | raw loads of a NUL-terminated literal in the program image |
 | `src-tl/node/rpc_json.tl` | `rq_at` | b + i for an index i of the caller's span b (no wrap) |
 | `src-tl/node/rpc_json.tl` | `rq_eq_at` | raw loads of the NUL-terminated literal s, stopping at its NUL, and of b[o + i] for o + i < o + l <= n (checked here) |
