@@ -29,6 +29,22 @@ fn d3pf_block() -> u64 {
     return d3pf_txs(hd_hx_t0, hd_hx_n, imp_senders, imp_px_need, d3pf_coinbase());
 }
 
+// TL_D3_SHADOW (node/state_disk3_sh.tl): the block being built is not cut at
+// its deadline (node/import.tl imp_b_deadline), so the shadow child and the
+// validator after it run the same transactions.
+fn d3pf_nocut() -> u64 {
+    imp_b_deadline = 0;
+    return 0;
+}
+
+// The block's transaction count as d3pf_block sees it (0 outside one).
+fn d3pf_ntx() -> u64 {
+    if hd_hx_n > IMP_MAX_TX {
+        return 0;
+    }
+    return hd_hx_n;
+}
+
 // Transaction tx (a decoded pool slot) from sender snd: its keys into
 // v3k's list (v3k_tx, v3k_call per call). 1 when it uses an expiring nonce
 // (nonce key all 0xff bytes): its seen entry is keyed by v3k_exph's hash,
