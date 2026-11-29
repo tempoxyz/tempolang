@@ -188,6 +188,8 @@ const RC_SEQ = 262144;
 const RC_LP = 16384;
 const RC_CAND = 1024;
 var rc_lr: u64;
+// The function's parameter count (rc_assign: stack parameters).
+var rc_np: u64;
 var rc_bad: u64;
 var rc_t: u64;
 // Ranges: a frame slot holds one variable at a time, and each variable is
@@ -1300,7 +1302,15 @@ var t0_vol: u64;
         let bc = TZ_RC_MIN;
         let g = 0;
         while g < nr && g < RC_RG fuel RC_RG {
-            if rc_rr[g] == 0 && rc_rw[g] > bc {
+            // a parameter passed on the stack costs a load in the prologue
+            // to keep in a register, which its accesses (a memory operand
+            // is one instruction either way) win back only when they are
+            // many or in a loop
+            let wmin = TZ_RC_MIN;
+            if rc_rk[g] >= RC_SLOTS && rc_np > T0_RA_MAX {
+                wmin = 2 * TZ_RC_MIN;
+            }
+            if rc_rr[g] == 0 && rc_rw[g] > bc && rc_rw[g] > wmin {
                 bc = rc_rw[g];
                 best = g;
             }
@@ -7932,6 +7942,11 @@ fn gen_func(i: u64) -> u64 {
     t0_im_end = 0;
     t0_sv_end = 0;
     rc_mode = 0;
+    let fs = fl_sym[i];
+    if fs >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    rc_np = fn_np[fs];
     let n1 = rc_t;
     let bad1 = rc_bad;
     // A huge function (rc_assign's loops grow with ranges times loops and
