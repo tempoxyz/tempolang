@@ -1883,7 +1883,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 96.6% of src-tl function lines.
 
-Ratchet: legacy files <= 1 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 0 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Determinism ratchet: deterministic >= 24021 function lines (tl0c/det.tl:
 functions of `@deterministic` files and functions; docs/HILLCLIMB.md,
