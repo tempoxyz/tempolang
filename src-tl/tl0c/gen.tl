@@ -4798,6 +4798,25 @@ var t0_mw_tp: u64;
 }
 
 // The call of function n after its "(", compiled in place; rax = its result.
+// An inlined body that starts with an accessor guard ("if A > B ||
+// B - A < K { .. }" or "if A > B || K > B - A { .. }", tl0c/safety.tl
+// sf_gd_fn) the checker proved false at this call on every real walk
+// (sf_gd_call: A + K <= B from the
+// arguments' intervals or a relation, sf_pvs 4 at the call's name token
+// nt): the body is compiled from after the guard's "}", without its test
+// or its block. tp is just after the body's "{".
+fn t0_gd_skip(nt: u64, n: u64, fi: u64) -> u64 {
+    if nt >= MAX_TOK || fi >= SF_FN || tok_kind[nt] != TK_IDENT || tok_val[nt] != n || sf_pvs[nt] != 4 {
+        return 0;
+    }
+    let bs = sf_bs[fi];
+    if bs >= MAX_TOK || sf_gd_fn(fi) == 0 || tp != bs + 1 || sf_gdz <= tp {
+        return 0;
+    }
+    tp = sf_gdz;
+    return 1;
+}
+
 @rec(T0_DEPTH256) fn il_call(dep: u64, n: u64) -> u64 {
     if dep == 0 {
         t0_fail(48);
@@ -4824,6 +4843,11 @@ var t0_mw_tp: u64;
     let st = il_sn;
     if st > IL_STK {
         fail_at(1, 0);
+    }
+    // the call's name, before its "(" (sf_gd_call's token)
+    let nt = SF_NONE;
+    if tp >= 2 {
+        nt = tp - 2;
     }
     let na = 0;
     let guarded = 0;
@@ -4969,6 +4993,7 @@ var t0_mw_tp: u64;
     want_p(P_LB);
     g_ret = asm_label();
     il_void = vd;
+    t0_gd_skip(nt, n, fi);
     // A return that ends the body falls through to its end.
     let fell = 1;
     let steps = 0;
