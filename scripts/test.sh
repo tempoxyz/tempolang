@@ -22,7 +22,7 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh, tests/xe/big.sh, tests/xe/lat.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=1 too), tests/xe/big.sh, tests/xe/lat.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc),
 #              val_full (and par), sync_bench, fin_follow; tlnet, bloat and rpconly run only when named
@@ -1136,6 +1136,13 @@ fi
 if [ -f tests/xe/in.sh ] && grp xe && want xe_in; then
   if bash tests/xe/in.sh > "$T/xe_in.log" 2>&1; then ok "xe_in ($(tail -n 2 "$T/xe_in.log" | head -n 1 | cut -c1-200))"; else bad xe_in "$(grep FAIL "$T/xe_in.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_in
+fi
+# The same with admission in a process of its own (TL_XE_ADM_PROC=1,
+# src-tl/xe/xe_in.tl): the same answers and properties, and its stats
+# line shows that process admitted them (its " ap " fields).
+if [ -f tests/xe/in.sh ] && grp xe && want xe_in_ap; then
+  if XE_ENV=TL_XE_ADM_PROC=1 bash tests/xe/in.sh > "$T/xe_in_ap.log" 2>&1 && grep -q "admission's last stats line: .* ap cpu/" "$T/xe_in_ap.log"; then ok "xe_in_ap ($(tail -n 2 "$T/xe_in_ap.log" | head -n 1 | cut -c1-200))"; else bad xe_in_ap "$(grep FAIL "$T/xe_in_ap.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_in_ap
 fi
 
 # Blocks of 30,000+ transactions through xe's intake (tests/xe/big.sh: a
