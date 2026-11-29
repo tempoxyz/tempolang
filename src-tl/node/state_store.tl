@@ -759,6 +759,11 @@ fn state_hint_info(i: u64) -> u64 {
     return 0;
 }
 
+// The disk3 seam's early close (node/state_disk3.tl): nothing here.
+fn state_root_pre() -> u64 {
+    return 0;
+}
+
 fn state_root(out32: u64) -> u64 {
     if ws_sim == 1 {
         // the kept trie gives way to the simulated block's

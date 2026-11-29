@@ -2012,6 +2012,11 @@ fn state_fork_skip(on: u64) -> u64 {
 // (one a new slot, ~8% of a build's time at 60k tx/s offered).
 fn state_cow_own() -> u64 { st_x_on(); return mm_cow_mark(); }
 
+// The disk3 seam's early close (node/state_disk3.tl): nothing here.
+fn state_root_pre() -> u64 {
+    return 0;
+}
+
 @span(out32, 32) fn state_root(out32: u64) -> u64 {
     if st_ready == 0 {
         return IF_UNAVAILABLE;

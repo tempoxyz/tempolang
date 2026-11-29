@@ -623,6 +623,7 @@ fn d3s_own() -> u64 {
     if d3s_up == 1 && r3_isprod() == 0 {
         return d3_die(93);
     }
+    d3_wv = wadd(d3_wv, 1);
     return 0;
 }
 
@@ -954,6 +955,13 @@ fn d3s_xrestart() -> u64 {
 // d3_close with r3 on: the state at the current position, closed and rooted.
 @span(out32, 32) fn d3s_root(out32: u64) -> u64 {
     let bn = d3s_post();
+    d3s_take(bn, out32);
+    d3s_ns = wadd(d3s_ns, wsub(r3s_now(), d3s_pt0));
+    return 0;
+}
+
+// The root of close bn made early (node/state_disk3.tl state_root_pre).
+@span(out32, 32) fn d3s_take_pre(bn: u64, out32: u64) -> u64 {
     d3s_take(bn, out32);
     d3s_ns = wadd(d3s_ns, wsub(r3s_now(), d3s_pt0));
     return 0;

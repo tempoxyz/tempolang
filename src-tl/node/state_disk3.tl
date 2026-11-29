@@ -847,6 +847,7 @@ fn d3_top() -> u64 {
 // A write: the root no longer holds, nor the staged batch.
 @total fn d3_wrote() -> u64 {
     d3_root_ok = 0;
+    d3_wv = wadd(d3_wv, 1);
     d3_stg = 0;
     // a block the pipeline deferred, written after its close
     // (node/state_disk3_pipe.tl)
@@ -1460,7 +1461,16 @@ fn d3_path_writes(x: u64) -> u64 {
     }
     // r3 on (TL_D3_R3=1): its streamed tries close (node/state_disk3_r3.tl)
     if d3s_up == 1 {
-        d3s_root(out32);
+        if d3_pre_ok(x) == 1 {
+            d3s_take_pre(wsub(d3_pre_bn, 1), out32);
+            d3_n_pre = wadd(d3_n_pre, 1);
+        } else {
+            if d3_pre_bn != 0 {
+                d3_n_prex = wadd(d3_n_prex, 1);
+            }
+            d3s_root(out32);
+        }
+        d3_pre_bn = 0;
         d3_n_roots = wadd(d3_n_roots, 1);
         return 0;
     }
@@ -1479,6 +1489,64 @@ fn d3_path_writes(x: u64) -> u64 {
         d3_stg = 1;
     }
     return 0;
+}
+
+// The root's close started early (node/import.tl calls it before it hashes
+// the receipts trie, so r3's workers root the state meanwhile): with r3 on,
+// the close d3_close would make, made now and remembered; state_root takes
+// that close's root when nothing moved or was written since (else it closes
+// again, the early close's root left unread). TL_D3_PRE=0: nothing early.
+var d3_pre_bn: u64;                // the early close's number + 1 (0: none)
+var d3_pre_top: u64;
+var d3_pre_wv: u64;                // d3_wv then
+var d3_pre_rs: u64;                // r3's restarts then
+var d3_wv: u64;                    // writes (d3_wrote) and r3 stream moves (d3s_own)
+var d3_pre_on: u64;                // 1 + TL_D3_PRE (0: not read yet)
+var d3_k_pre: [u8; 16] = "TL_D3_PRE=";
+var d3_n_pre: u64;                 // early closes taken
+var d3_n_prex: u64;                // early closes not taken
+
+fn state_root_pre() -> u64 {
+    d3_pre_bn = 0;
+    if d3_rd() == 1 {
+        return 0;
+    }
+    d3_init();
+    if d3_pre_on == 0 {
+        d3_pre_on = wadd(d3_env_num(bufaddr(d3_k_pre), 10, 1, 0), 1);
+    }
+    if d3_pre_on != 2 || d3s_up != 1 || d3_root_ok == 1 {
+        return 0;
+    }
+    // d3_close's way to its r3 close, without the close yet
+    if d3p_on_path() == 1 {
+        d3p_settle(1);
+    }
+    let x = d3_top();
+    if x == V3T_NONE || d3_path_writes(x) == 0 {
+        return 0;
+    }
+    let t = v3t_tip_slot();
+    if t < D3_OV && d3_oroot_ok[t] == 1 && (v3t_open_slot() == V3T_NONE || v3t_ov_count(v3t_open_slot()) == 0) {
+        return 0;
+    }
+    let bn = d3s_post();
+    d3_pre_bn = wadd(bn, 1);
+    d3_pre_top = x;
+    d3_pre_wv = d3_wv;
+    d3_pre_rs = d3s_stat(6);
+    return 0;
+}
+
+// The early close is this position's, unmoved and unwritten since.
+fn d3_pre_ok(x: u64) -> u64 {
+    if d3_pre_bn == 0 || d3s_up != 1 {
+        return 0;
+    }
+    if d3_pre_bn != d3s_bn || d3_pre_top != x || d3_pre_wv != d3_wv || d3_pre_rs != d3s_stat(6) {
+        return 0;
+    }
+    return 1;
 }
 
 @span(out32, 32) fn state_root(out32: u64) -> u64 {

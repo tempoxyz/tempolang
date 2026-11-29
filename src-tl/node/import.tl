@@ -6709,6 +6709,9 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         imp_b_gas = imp_gas_sum;
         imp_trie_open = 0;
         let ru = imp_root_t0();
+        // the state's close first (disk3: r3's workers root it while this
+        // thread hashes the receipts trie; a no-op elsewhere)
+        state_root_pre();
         if trie_root(imp_b_rroot_m()) != IF_OK {
             return U_TRIE;
         }
@@ -6726,6 +6729,11 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     }
     if imp_rq_on == 0 {
         imp_trie_open = 0;
+        // the state's close first when this block's root is taken (as in
+        // build mode above)
+        if imp_root_every <= 1 || imp_u(hdr, I_NUMBER) % imp_root_every == 0 {
+            state_root_pre();
+        }
         if trie_root(imp_root_m()) != IF_OK {
             return U_TRIE;
         }
