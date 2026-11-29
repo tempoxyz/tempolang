@@ -903,7 +903,8 @@ fn d3pf_aline() -> u64 {
     return 0;
 }
 
-// The streamed verify's child (node/vt_sx.tl, through its disk3 glue):
+// The streamed verify's child (node/vt_sx.tl through its disk3 glue; W7's,
+// not on main yet, so nothing calls this until it lands):
 // transactions k0..k1 of its block (first pool slot t0) just placed by
 // node/import.tl imp_sx_grow, their senders set, read ahead as the build
 // child reads its block at begin (its block opens with none). 0 in any
