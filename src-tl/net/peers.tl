@@ -133,6 +133,64 @@ var np_rfirst: [u64; NP_MAX];
 var np_rx3_first: u64;
 var np_rx3_done: u64;
 
+// TL_NETPROF=1 (np_pf_on; node/val_glue.tl node_start reads it, other
+// builds leave it 0): whole-run network timing on this thread, for the
+// validator's stat line (drivers/sx_validator.tl vd_np_stats). Off, nothing
+// here reads the clock and every path runs as before. On, each bucket sums
+// the microseconds between two sk_now_us calls and counts its calls:
+//   exclusive (disjoint; no bucket of these runs inside another):
+//     NP_PF_SEAL   ns_seal of a record (np_seal_at_p)
+//     NP_PF_OPEN   ns_open1 of a record read whole (np_read)
+//     NP_PF_WR     np_flush: the sendto(2) loop over a member's queue, after
+//                  a seal and on POLLOUT
+//     NP_PF_RD     np_rd: a recvfrom(2) (np_read)
+//     NP_PF_POLL   np_pollfds: poll(2), its wait included (up to the loop's
+//                  20 ms when idle)
+//     NP_PF_FRAME  np_build: a data message's framing and copy
+//   inclusive (node/val_glue.tl and drivers/sx_validator.tl open and close
+//   them; each holds the exclusive buckets that ran inside it, summed apart
+//   in np_pf_il, so us - il is its own time; one opened while another is
+//   open is folded into that one):
+//     NP_PF_GSEND  channel 6 transaction batches out (vg_gb_flush)
+//     NP_PF_GRECV  channel 6 transaction batches in (node_tx_in's VG_GB_TAG
+//                  path up to the intake queue or the mempool process's ring)
+//     NP_PF_BP     block parts sent and received (vg_bp_*; 0 with TL_BP off)
+//     NP_PF_CH3S   node_propose's channel 3 broadcast
+//     NP_PF_CH3R   a channel 3 message's handling up to the end of
+//                  vt_node_block (node_block), or to sx_on_block when the
+//                  block never reaches the node (np_pf_mark)
+// np_pf_bi / np_pf_bo: message bytes in and out per channel (0-6, 7 any
+// other): a data message's payload as np_build was given it and np_read
+// decoded it, out once per member it was queued for (np_send0, the copy
+// vg_gossip_send's named peers use, counts none).
+const NP_PF_SEAL = 0;
+const NP_PF_OPEN = 1;
+const NP_PF_WR = 2;
+const NP_PF_RD = 3;
+const NP_PF_POLL = 4;
+const NP_PF_FRAME = 5;
+const NP_PF_GSEND = 6;
+const NP_PF_GRECV = 7;
+const NP_PF_BP = 8;
+const NP_PF_CH3S = 9;
+const NP_PF_CH3R = 10;
+const NP_PF_NB = 11;
+var np_pf_on: u64;
+var np_pf_us: [u64; 11];
+var np_pf_n: [u64; 11];
+var np_pf_il: [u64; 11];
+var np_pf_bi: [u64; 8];
+var np_pf_bo: [u64; 8];
+var np_pf_leaf: u64;           // the exclusive buckets' us, all together
+var np_pf_in: u64;             // the open inclusive bucket + 1 (0: none)
+var np_pf_it0: u64;            // when it opened (us)
+var np_pf_il0: u64;            // np_pf_leaf then
+var np_pf_mk: u64;             // np_pf_mark's time (0: none)
+var np_pf_mkl: u64;            // np_pf_leaf then
+var np_pf_t0: u64;             // when TL_NETPROF turned on (us)
+var np_pf_cns: u64;            // one sk_now_us call, ns (np_pf_start's measure)
+var np_pf_tip: u64;            // the node's tip height (node/val_glue.tl node_idle)
+
 // keys maps NP_KEYB bytes (NP_MAX member keys; the caller may append keys
 // past n later, np_grow).
 @span(sk, 32, keys, NP_KEYB) fn npv_init(sk: u64, ns: u64, nsn: u64, keys: u64, n: u64, me: u64) -> u64 {
@@ -736,6 +794,114 @@ fn np_hexpire(now: u64) -> u64 {
     return 0;
 }
 
+// TL_NETPROF on: the clock's cost (n calls), and the start of wall_us.
+fn np_pf_start() -> u64 {
+    np_pf_on = 1;
+    let a = sk_now_us();
+    let k = 0;
+    while k < 4096 fuel 4096 {
+        sk_now_us();
+        k = k + 1;
+    }
+    let b = sk_now_us();
+    np_pf_cns = wmul(wsub(b, a), 1000) / 4096;
+    np_pf_t0 = b;
+    return np_pf_cns;
+}
+
+// Adds the time since t0 to exclusive bucket b; the time now.
+fn np_pf_add(b: u64, t0: u64) -> u64 {
+    let t1 = sk_now_us();
+    if b >= NP_PF_NB {
+        return t1;
+    }
+    let d = wsub(t1, t0);
+    np_pf_us[b] = wadd(np_pf_us[b], d);
+    np_pf_n[b] = wadd(np_pf_n[b], 1);
+    np_pf_leaf = wadd(np_pf_leaf, d);
+    return t1;
+}
+
+// Opens inclusive bucket b: 1 opened (pass it to np_pf_ie), 0 when off or
+// another one is open. One marked (np_pf_mark) closes at its mark first.
+fn np_pf_ib(b: u64) -> u64 {
+    if np_pf_on == 0 || b >= NP_PF_NB {
+        return 0;
+    }
+    if np_pf_in != 0 {
+        if np_pf_mk == 0 {
+            return 0;
+        }
+        np_pf_iend(np_pf_in - 1, np_pf_mk, np_pf_mkl);
+    }
+    np_pf_in = b + 1;
+    np_pf_mk = 0;
+    np_pf_il0 = np_pf_leaf;
+    np_pf_it0 = sk_now_us();
+    return 1;
+}
+
+// Closes the open bucket b at time t1, np_pf_leaf l1 then.
+fn np_pf_iend(b: u64, t1: u64, l1: u64) -> u64 {
+    np_pf_in = 0;
+    np_pf_mk = 0;
+    if b >= NP_PF_NB {
+        return 0;
+    }
+    np_pf_us[b] = wadd(np_pf_us[b], wsub(t1, np_pf_it0));
+    np_pf_n[b] = wadd(np_pf_n[b], 1);
+    np_pf_il[b] = wadd(np_pf_il[b], wsub(l1, np_pf_il0));
+    return 0;
+}
+
+// Closes b if np_pf_ib(b) returned k = 1.
+fn np_pf_ie(k: u64, b: u64) -> u64 {
+    if k == 0 || np_pf_in != wadd(b, 1) {
+        return 0;
+    }
+    return np_pf_iend(b, sk_now_us(), np_pf_leaf);
+}
+
+// Closes b if it is open, whoever opened it (NP_PF_CH3R: drivers/sx_validator.tl
+// opens it, node/val_glue.tl node_block closes it).
+fn np_pf_iclose(b: u64) -> u64 {
+    if np_pf_in == 0 || np_pf_in != wadd(b, 1) {
+        return 0;
+    }
+    return np_pf_iend(b, sk_now_us(), np_pf_leaf);
+}
+
+// Where the open bucket ends if nobody closes it before np_pf_iclose_mk
+// (drivers/sx_validator.tl vd_on_block, before sx_on_block), or before
+// another opens (np_pf_ib).
+fn np_pf_mark() -> u64 {
+    if np_pf_in != 0 {
+        np_pf_mk = sk_now_us();
+        np_pf_mkl = np_pf_leaf;
+    }
+    return 0;
+}
+
+fn np_pf_iclose_mk(b: u64) -> u64 {
+    if np_pf_in == 0 || np_pf_in != wadd(b, 1) {
+        return 0;
+    }
+    if np_pf_mk != 0 {
+        return np_pf_iend(b, np_pf_mk, np_pf_mkl);
+    }
+    return np_pf_iend(b, sk_now_us(), np_pf_leaf);
+}
+
+// n message bytes out on channel ch to c members.
+fn np_pf_bout(ch: u64, n: u64, c: u64) -> u64 {
+    let j = ch;
+    if j > 7 {
+        j = 7;
+    }
+    np_pf_bo[j] = wadd(np_pf_bo[j], wmul(n, c));
+    return 0;
+}
+
 // Seal plaintext m (mn bytes) to member i and start writing it; 1 queued.
 // Budget: today's static bound, ratchets down (np_seal_at and the queue's compaction).
 @insns(8032446184)
@@ -792,6 +958,17 @@ fn np_send_framed(i: u64, m: u64, mn: u64) -> u64 {
         np_ot[i] = k;
         return np_seal_at(i, m, mn, k, now);
     }
+    return np_seal_at_x(i, m, mn, t, now);
+}
+
+// np_enqueue where nothing moved: TL_NETPROF's timed copy when on. The
+// compaction's loop outweighs its few more instructions, so np_send_framed's
+// @insns bound is the same (a seal after a compaction is not timed: np_sent
+// less NP_PF_SEAL's calls counts those).
+@pre(i < NP_MAX && t <= NP_OCAP && mn <= NP_OCAP) fn np_seal_at_x(i: u64, m: u64, mn: u64, t: u64, now: u64) -> u64 {
+    if np_pf_on == 1 {
+        return np_seal_at_p(i, m, mn, t, now);
+    }
     return np_seal_at(i, m, mn, t, now);
 }
 
@@ -812,6 +989,29 @@ fn np_send_framed(i: u64, m: u64, mn: u64) -> u64 {
     np_ot[i] = t + z;
     np_sent = mem_inc(np_sent);
     np_flush(i, now);
+    return 1;
+}
+
+// np_seal_at with its seal (NP_PF_SEAL) and its writes (NP_PF_WR) timed:
+// TL_NETPROF's copy (np_enqueue).
+@pre(i < NP_MAX && t <= NP_OCAP && mn <= NP_OCAP) fn np_seal_at_p(i: u64, m: u64, mn: u64, t: u64, now: u64) -> u64 {
+    if t > NP_OSEAL {
+        // never: need (mn + 32) bytes were free after t
+        rt_fatal(70);
+        return 0;
+    }
+    let t0 = sk_now_us();
+    let z = ns_seal(np_g_c(i), m, mn, np_g_ob(i) + t);
+    let t1 = np_pf_add(NP_PF_SEAL, t0);
+    if z > NP_OCAP - t {
+        // never: need (mn + 32) bytes were free
+        rt_fatal(70);
+        return 0;
+    }
+    np_ot[i] = t + z;
+    np_sent = mem_inc(np_sent);
+    np_flush(i, now);
+    np_pf_add(NP_PF_WR, t1);
     return 1;
 }
 
@@ -919,7 +1119,14 @@ fn np_total(fl: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
+    let tr = 0;
+    if np_pf_on == 1 {
+        tr = sk_now_us();
+    }
     let r = np_rd(np_fd[i], mem_at(b, NP_RCAP, rn), total - rn);
+    if np_pf_on == 1 {
+        np_pf_add(NP_PF_RD, tr);
+    }
     if r == U64_ALL {
         np_drop(i);
         return 0;
@@ -949,7 +1156,14 @@ fn np_total(fl: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
+    let to = 0;
+    if np_pf_on == 1 {
+        to = sk_now_us();
+    }
     let n = ns_open1(np_g_c(i), mem_at(b, NP_RCAP, ns_vlen), fl, np_buf);
+    if np_pf_on == 1 {
+        np_pf_add(NP_PF_OPEN, to);
+    }
     if n == NS_FAIL {
         np_bad = mem_inc(np_bad);
         np_drop(i);
@@ -987,6 +1201,13 @@ fn np_total(fl: u64) -> u64 {
         np_len = pp_len;
     }
     np_msgs = mem_inc(np_msgs);
+    if np_pf_on == 1 {
+        let j = np_ch;
+        if j > 7 {
+            j = 7;
+        }
+        np_pf_bi[j] = wadd(np_pf_bi[j], np_len);
+    }
     return 1;
 }
 
@@ -1053,7 +1274,14 @@ fn np_poll(ms: u64) -> u64 {
         sk_sleep_ms(ms);
         return 0;
     }
+    let tp = 0;
+    if np_pf_on == 1 {
+        tp = sk_now_us();
+    }
     let r = np_pollfds(k, wait);
+    if np_pf_on == 1 {
+        np_pf_add(NP_PF_POLL, tp);
+    }
     if sk_bad(r) || r == 0 {
         return 0;
     }
@@ -1082,7 +1310,13 @@ fn np_poll(ms: u64) -> u64 {
                 }
             } else {
                 if np_fd[x] != U64_ALL && (rev & 4) != 0 {
-                    np_flush(x, now);
+                    if np_pf_on == 1 {
+                        let tw = sk_now_us();
+                        np_flush(x, now);
+                        np_pf_add(NP_PF_WR, tw);
+                    } else {
+                        np_flush(x, now);
+                    }
                 }
                 // POLLIN, POLLERR, POLLHUP: the read tells
                 if np_fd[x] != U64_ALL && (rev & 25) != 0 && np_read(x) == 1 {
@@ -1127,12 +1361,30 @@ var np_tx: u64;
     return pp_data_s(np_txbuf(), NP_RCAP, ch, p, k + n);
 }
 
-@span(msg, n) fn np_send(i: u64, ch: u64, epoch: u64, msg: u64, n: u64) -> u64 {
+// np_send without TL_NETPROF's timing and bytes: node/val_glue.tl
+// vg_gossip_send's loop over its named peers, whose @insns budget has no
+// room for them.
+@span(msg, n) fn np_send0(i: u64, ch: u64, epoch: u64, msg: u64, n: u64) -> u64 {
     let mn = np_build(ch, epoch, msg, n);
     if mn == 0 {
         return 0;
     }
     return np_send_framed(i, np_txbuf(), mn);
+}
+
+@span(msg, n) fn np_send(i: u64, ch: u64, epoch: u64, msg: u64, n: u64) -> u64 {
+    if np_pf_on == 0 {
+        return np_send0(i, ch, epoch, msg, n);
+    }
+    let tf = sk_now_us();
+    let mn = np_build(ch, epoch, msg, n);
+    np_pf_add(NP_PF_FRAME, tf);
+    if mn == 0 {
+        return 0;
+    }
+    let s = np_send_framed(i, np_txbuf(), mn);
+    np_pf_bout(ch, n, s);
+    return s;
 }
 
 @span(msg, n) fn np_bcast(ch: u64, epoch: u64, msg: u64, n: u64) -> u64 {
@@ -1141,7 +1393,14 @@ var np_tx: u64;
 
 // np_bcast to every member whose bit (1 << index) is clear in skip.
 @span(msg, n) fn np_bcast_skip(ch: u64, epoch: u64, msg: u64, n: u64, skip: u64) -> u64 {
+    let tf = 0;
+    if np_pf_on == 1 {
+        tf = sk_now_us();
+    }
     let mn = np_build(ch, epoch, msg, n);
+    if np_pf_on == 1 {
+        np_pf_add(NP_PF_FRAME, tf);
+    }
     if mn == 0 {
         return 0;
     }
@@ -1164,6 +1423,9 @@ var np_tx: u64;
             c = mem_add(c, sent);
         }
         i = i + 1;
+    }
+    if np_pf_on == 1 {
+        np_pf_bout(ch, n, c);
     }
     return c;
 }

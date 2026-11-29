@@ -193,6 +193,102 @@ var vd_m_rx3f: [u8; 8] = " first=";
 var vd_m_rx3r: [u8; 8] = " rd_us=";
 var vd_m_rx3q: [u8; 8] = " q_us=";
 var vd_m_b3: [u8; 48] = " b3 sent/ahead_kb/max_kb/out_us/max_us ";
+// TL_NETPROF=1 (net/peers.tl np_pf_*, which say what each bucket times):
+// the stat line ends with, cumulative since the node started,
+//   " netprof wall_us/tip W/T clock_ns C" (us since it turned on, the
+//     node's tip height, one clock read in ns)
+//   " excl_us seal/open/wr/rd/poll/frame ..." and " excl_n ..." the
+//     exclusive buckets' us and calls (disjoint: they add up; poll holds
+//     its wait)
+//   " incl_us gsend/grecv/bp/ch3s/ch3r ...", " incl_n ..." the inclusive
+//     buckets', and " incl_excl_us ..." the exclusive buckets' us inside
+//     each, so incl_us - incl_excl_us is a bucket's own time
+//   " bytes_in ch0-7 ..." and " bytes_out ch0-7 ..." message bytes per
+//     channel (7: any other), out once per member queued
+//   " sealed_all S at_ms M" every record sealed (those after a queue
+//     compaction are not in excl_n seal) and the wall clock (unix ms)
+var vd_m_np: [u8; 24] = " netprof wall_us/tip ";
+var vd_m_np_c: [u8; 16] = " clock_ns ";
+var vd_m_np_xu: [u8; 48] = " excl_us seal/open/wr/rd/poll/frame ";
+var vd_m_np_xn: [u8; 40] = " excl_n seal/open/wr/rd/poll/frame ";
+var vd_m_np_iu: [u8; 40] = " incl_us gsend/grecv/bp/ch3s/ch3r ";
+var vd_m_np_in: [u8; 40] = " incl_n gsend/grecv/bp/ch3s/ch3r ";
+var vd_m_np_il: [u8; 48] = " incl_excl_us gsend/grecv/bp/ch3s/ch3r ";
+var vd_m_np_bi: [u8; 16] = " bytes_in ch0-7 ";
+var vd_m_np_bo: [u8; 24] = " bytes_out ch0-7 ";
+var vd_m_np_s: [u8; 16] = " sealed_all ";
+var vd_m_np_w: [u8; 8] = " at_ms ";
+@pre(a < 11 && b <= 11) fn vd_np_us(a: u64, b: u64) -> u64 {
+    let i = a;
+    while i < b fuel 11 {
+        if i > a {
+            na_eput(47);
+        }
+        na_enum(np_pf_us[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+@pre(a < 11 && b <= 11) fn vd_np_n(a: u64, b: u64) -> u64 {
+    let i = a;
+    while i < b fuel 11 {
+        if i > a {
+            na_eput(47);
+        }
+        na_enum(np_pf_n[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+fn vd_np_stats() -> u64 {
+    let now = sk_now_us();
+    na_eputs(bufaddr(vd_m_np), 24);
+    na_enum(wsub(now, np_pf_t0));
+    na_eput(47);
+    na_enum(np_pf_tip);
+    na_eputs(bufaddr(vd_m_np_c), 16);
+    na_enum(np_pf_cns);
+    na_eputs(bufaddr(vd_m_np_xu), 48);
+    vd_np_us(0, 6);
+    na_eputs(bufaddr(vd_m_np_xn), 40);
+    vd_np_n(0, 6);
+    na_eputs(bufaddr(vd_m_np_iu), 40);
+    vd_np_us(6, 11);
+    na_eputs(bufaddr(vd_m_np_in), 40);
+    vd_np_n(6, 11);
+    na_eputs(bufaddr(vd_m_np_il), 48);
+    let i = 6;
+    while i < 11 fuel 5 {
+        if i > 6 {
+            na_eput(47);
+        }
+        na_enum(np_pf_il[i]);
+        i = i + 1;
+    }
+    na_eputs(bufaddr(vd_m_np_bi), 16);
+    let c = 0;
+    while c < 8 fuel 8 {
+        if c > 0 {
+            na_eput(47);
+        }
+        na_enum(np_pf_bi[c]);
+        c = c + 1;
+    }
+    na_eputs(bufaddr(vd_m_np_bo), 24);
+    c = 0;
+    while c < 8 fuel 8 {
+        if c > 0 {
+            na_eput(47);
+        }
+        na_enum(np_pf_bo[c]);
+        c = c + 1;
+    }
+    na_eputs(bufaddr(vd_m_np_s), 16);
+    na_enum(np_sent);
+    na_eputs(bufaddr(vd_m_np_w), 8);
+    na_enum(now / 1000);
+    return 0;
+}
 @total fn vd_div(a: u64, b: u64) -> u64 {
     if b == 0 {
         return 0;
@@ -1921,6 +2017,7 @@ fn vd_dv_tick(max: u64) -> u64 {
         put_num(np_from);
         put(10);
     }
+    np_pf_mark();
     sx_on_block(now, sb_digs(e), b, n);
     // a proposed block names its parent view: the nullifications between
     if sb_ctx[e] == 1 && sb_epoch[e] == vd_epoch && sb_pview[e] < sb_view[e] && wsub(sb_view[e], sb_pview[e]) > 1 {
@@ -3013,6 +3110,9 @@ fn vd_stats() -> u64 {
         na_enum(vd_lu[li] / 1000);
         li = li + 1;
     }
+    if np_pf_on == 1 {
+        vd_np_stats();
+    }
     na_eput(10);
     na_eflush();
     return 0;
@@ -3343,11 +3443,15 @@ fn main() -> u64 {
                     }
                 }
             } else if np_ch == 3 {
+                // TL_NETPROF: up to the end of node_block's vt_node_block
+                // (node/val_glue.tl closes it), else to sx_on_block
+                np_pf_ib(NP_PF_CH3R);
                 vd_ch3 = wadd(vd_ch3, 1);
                 vd_rx3(mn);
                 if vd_drop3 == 0 {
                     vd_on_block(now, m, mn);
                 }
+                np_pf_iclose_mk(NP_PF_CH3R);
             } else if np_ch == 4 {
                 vd_ch4 = wadd(vd_ch4, 1);
                 let rr = rv_on_msg(np_from, m, mn, now);

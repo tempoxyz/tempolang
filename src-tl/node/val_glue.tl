@@ -1449,6 +1449,56 @@ fn vg_par_default() -> u64 {
 var vg_bsw_k: [u8; 16] = "TL_BS_W=";
 
 var vg_k_sfh: [u8; 16] = "TL_SFH_MB=";
+
+// "node: cipher jit <mode> avx512f=<0|1> avx512bw= avx512vl= bmi2=
+// osxsave= xcr0_zmm= avx512ifma=": which transport cipher path runs
+// (crypto/chacha_jit.tl cp_use_jit: 2 AVX-512 ChaCha20 and generated
+// Poly1305, 1 generated Poly1305 over the tl0 ChaCha20, 0 tl0 both) and the
+// bits crypto/x86_jit.tl xjk_have read for it: CPUID.7 AVX512F, BW, VL and
+// BMI2, CPUID.1 OSXSAVE, XCR0's SSE, AVX, opmask and ZMM state (0xe6) all
+// on; avx512ifma (CPUID.7 EBX bit 21) is printed, not checked.
+var vg_m_cj: [u8; 24] = "node: cipher jit ";
+var vg_m_cjf: [u8; 16] = " avx512f=";
+var vg_m_cjb: [u8; 16] = " avx512bw=";
+var vg_m_cjv: [u8; 16] = " avx512vl=";
+var vg_m_cjm: [u8; 8] = " bmi2=";
+var vg_m_cjo: [u8; 16] = " osxsave=";
+var vg_m_cjx: [u8; 16] = " xcr0_zmm=";
+var vg_m_cji: [u8; 16] = " avx512ifma=";
+fn vg_cj_line(mode: u64) -> u64 {
+    let b7 = xjk_b7;
+    vga_puts(bufaddr(vg_m_cj), 24);
+    put_num(mode);
+    vga_puts(bufaddr(vg_m_cjf), 16);
+    put_num((b7 >> 16) & 1);
+    vga_puts(bufaddr(vg_m_cjb), 16);
+    put_num((b7 >> 30) & 1);
+    vga_puts(bufaddr(vg_m_cjv), 16);
+    put_num((b7 >> 31) & 1);
+    vga_puts(bufaddr(vg_m_cjm), 8);
+    put_num((b7 >> 8) & 1);
+    vga_puts(bufaddr(vg_m_cjo), 16);
+    put_num((xjk_c1 >> 27) & 1);
+    vga_puts(bufaddr(vg_m_cjx), 16);
+    if (xjk_xcr0 & 0xe6) == 0xe6 {
+        put_num(1);
+    } else {
+        put_num(0);
+    }
+    vga_puts(bufaddr(vg_m_cji), 16);
+    put_num((b7 >> 21) & 1);
+    put(10);
+    flush();
+    return 0;
+}
+
+// TL_NETPROF=1: the network timing counters (net/peers.tl np_pf_*) on the
+// validator's stat line (drivers/sx_validator.tl vd_np_stats); read once,
+// here, before the mempool process forks. "node: netprof on clock_ns=<n>":
+// one clock read's cost on this machine, each timed span holding about one.
+var vg_k_np: [u8; 16] = "TL_NETPROF=";
+var vg_m_np: [u8; 32] = "node: netprof on clock_ns=";
+
 fn node_start(gen: u64) -> u64 {
     // the history ring's MiB (node/state_full.tl sfh_init; 0: its default)
     nd_sfh_mb = imp_env(bufaddr(vg_k_sfh), 10, 0);
@@ -1459,7 +1509,14 @@ fn node_start(gen: u64) -> u64 {
     vg_par_default();
     tempo_schemas();
     // the transport's ChaCha20-Poly1305 on generated code (crypto/chacha_jit.tl)
-    cp_use_jit();
+    vg_cj_line(cp_use_jit());
+    if imp_env(bufaddr(vg_k_np), 11, 0) == 1 {
+        let cns = np_pf_start();
+        vga_puts(bufaddr(vg_m_np), 32);
+        put_num(cns);
+        put(10);
+        flush();
+    }
     raw = nd_alloc(RAW_CAP);
     vg_rawa = raw;
     bh = bufaddr(vga_bh);
@@ -1783,7 +1840,7 @@ fn vg_gossip_line() -> u64 {
         while j < vg_g_n fuel VG_GMAX {
             let i = np_index(vg_gkey(j));
             if i != U64_ALL && i != np_me {
-                k = wadd(k, np_send(i, 6, 0, p, n));
+                k = wadd(k, np_send0(i, 6, 0, p, n));
             }
             j = j + 1;
         }
@@ -1996,13 +2053,36 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
         return 0;
     }
     let gn = vg_gbn;
+    let pk = np_pf_ib(NP_PF_GSEND);
     vg_gossip_send(vg_gbp(gn), gn);
+    np_pf_ie(pk, NP_PF_GSEND);
     vg_gbn = 2;
     vg_n_gbout = wadd(vg_n_gbout, 1);
     return 1;
 }
 
+// TL_NETPROF: node_tx_in's time on the consensus process's thread, block
+// parts (NP_PF_BP) apart from transaction batches and single transactions
+// (NP_PF_GRECV); the streamed selection's and sub-blocks' messages are not
+// timed.
 @span(p, n) fn node_tx_in(p: u64, n: u64) -> u64 {
+    if np_pf_on == 0 || spv_role == 2 || n < 2 {
+        return vg_tx_in(p, n);
+    }
+    let b = NP_PF_GRECV;
+    let tg = load8(p);
+    if tg == BP_TAG {
+        b = NP_PF_BP;
+    } else if tg == VG_ST_TAG || tg == VG_SB_REQ || tg == VG_SB_BLK {
+        return vg_tx_in(p, n);
+    }
+    let pk = np_pf_ib(b);
+    let r = vg_tx_in(p, n);
+    np_pf_ie(pk, b);
+    return r;
+}
+
+@span(p, n) fn vg_tx_in(p: u64, n: u64) -> u64 {
     vt_settle(VT_DS_TXIN);           // voter.tl vt_ds
     if n >= 2 && load8(p) == BP_TAG && load8(p + 1) == BP_VER {
         return vg_bp_in(p, n);
@@ -3120,7 +3200,10 @@ fn vg_bp_put(t: u64, m: u64) -> u64 {
         return 0;
     }
     if vg_bp_sk >= BP_TXS || (vg_bp_sk > 0 && wadd(vg_bp_sb, m) > BP_BYTES) {
-        if vgb_bp_flush(0, bufaddr(vga_bp_z32)) == 0 {
+        let pk = np_pf_ib(NP_PF_BP);
+        let fr = vgb_bp_flush(0, bufaddr(vga_bp_z32));
+        np_pf_ie(pk, NP_PF_BP);
+        if fr == 0 {
             vg_bp_abort();
             return 0;
         }
@@ -3209,7 +3292,9 @@ fn vg_bp_emit(k0: u64, k1: u64) -> u64 {
     if vg_bp_son == 0 {
         return 0;
     }
+    let pk = np_pf_ib(NP_PF_BP);
     let r = vgb_bp_flush(1, d);
+    np_pf_ie(pk, NP_PF_BP);
     vg_bp_son = 0;
     return r;
 }
@@ -3224,7 +3309,9 @@ fn vg_bp_abort() -> u64 {
     }
     let b = bufaddr(vga_bp_tx);
     let n = bp_put_abort(b, VG_BP_SCAP, vg_bp_sep, vg_bp_sv, vg_bp_si);
+    let pk = np_pf_ib(NP_PF_BP);
     vg_gossip_send(mem_sl(b, VG_BP_SCAP, 0, n), n);
+    np_pf_ie(pk, NP_PF_BP);
     vg_n_bp_sent = wadd(vg_n_bp_sent, 1);
     vg_n_bp_sbytes = wadd(vg_n_bp_sbytes, n);
     return 1;
@@ -4458,6 +4545,7 @@ fn vg_dl_run() -> u64 {
 
 fn node_idle(now: u64) -> u64 {
     vt_settle(VT_DS_IDLE);           // voter.tl vt_ds
+    np_pf_tip = vt_tip_num;          // TL_NETPROF's stat line
     vg_dl_run();
     if vg_inrun == 1 && vg_fed() == 1 && now >= vg_idle_t && now - vg_idle_t >= VG_IDLE_MS {
         vg_idle_t = now;
@@ -4667,8 +4755,17 @@ fn vg_spec_drain() -> u64 {
 @span(digest, 32, bytes, len) fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
     vt_settle(VT_DS_BLOCK);          // voter.tl vt_ds
     vg_dl_run();
-    vg_bp_blk(digest, bytes, len);
+    // TL_NETPROF: the compare is NP_PF_BP's (TL_BP on), folded into
+    // channel 3's handling (NP_PF_CH3R) when that is open
+    if vg_bp != 0 && np_pf_in == 0 {
+        let pk = np_pf_ib(NP_PF_BP);
+        vg_bp_blk(digest, bytes, len);
+        np_pf_ie(pk, NP_PF_BP);
+    } else {
+        vg_bp_blk(digest, bytes, len);
+    }
     vt_node_block(digest, bytes, len);
+    np_pf_iclose(NP_PF_CH3R);
     let s = vt_find(digest);
     if s < VT_N {
         vg_want_missing(digest, sx_now[0]);
@@ -5168,14 +5265,18 @@ var vg_pa_ms: u64;
     // TL_BP=2: the block's parts go to the tempolang peers before it
     if vg_bp == 2 {
         let bl = vt_len[s];
+        let pk = np_pf_ib(NP_PF_BP);
         vg_bp_send_blk(out, vt_rawb(s, bl), bl);
+        np_pf_ie(pk, NP_PF_BP);
     }
     // sent before the line is printed, so the line carries the send's time
     let wu = wsub(imp_now_us(), qu);
     let su = imp_now_us();
     let sl = vt_len[s];
     vg_inf_note(out, pr_nsel);
+    let p3 = np_pf_ib(NP_PF_CH3S);
     np_bcast(3, 0, vt_rawb(s, sl), sl);
+    np_pf_ie(p3, NP_PF_CH3S);
     su = wsub(imp_now_us(), su);
     if pr_fx_ps != 0 {
         vg_dl_on = 1;                // the deferred overlay: after the proposal (vg_dl_run)
