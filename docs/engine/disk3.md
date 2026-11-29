@@ -1051,6 +1051,30 @@ before it (`d3e_r3pos`: set by `d3_block_ws`, by `xc_block` re-applying a pendin
 an undo); xe.sh rejects one new block in six before the block taken on that parent (J lines, alike with full
 mode), and the seam's first version, which rebuilt such accounts at the committed head, failed it
 (bugrev/xe_reject_undo_tip).
+**Fills fed by a forked reader** (`d3_fv_*`): L posts the kids it will fill (`d3_fv_post`: a request ring in
+shared memory mapped by `d3_fv_open` before the fork, L the one writer of it and its head; the reader sleeps on
+the head's futex). A forked process holding a reader slot L reserved (`d3_fv_reader(slot)`, then `d3_fv_loop` or
+`d3_fv_serve(max)`) reads each key from xe's key table and its committed value through the reader protocol
+(`d3r_cacct` / `d3r_cslot`: xe-owned entries and misses from the store at the pinned epoch exactly), and writes an
+answer (kid, the key as read, the value, the epoch it holds at; a slot's owner account too) into the answer ring,
+the one writer of it and its head. `d3_fv_take` (L; `d3_fill_ahead` calls it first) skips an answer whose kid
+names another key now or whose key is resident, and inserts the rest as committed entries when the epoch rule
+holds: the lag rule of section 3.1 at L (`v3t_rd_lag_need`): every key a commit changes is resident while it
+changes (xe holds what it writes, and an xe-owned entry is never evicted), so a key not resident last changed
+below eviction's limit, and an answer at ev holds when ev >= the limit - 1 (the table's epoch without a limit)
+and, for a slot, no wipe committed after ev. The fill then probes, hits and marks as before; keys without a usable
+answer take the old paths (admission's batch, the miss path). L reads no device for them: it copies the answer,
+probes and inserts. Hand smoke (5 shared vCPUs, warm page cache, the driver's 520 keys made non-resident, 9
+rounds, `node_state_xe 1 1 store 0 9`): L's time per filled key 1,750-1,790 ns by the miss path against 500-1,000
+with the reader's answers (take 360-840 of it, the probe and mark 145-295), and 850-1,540 by admission's batch
+(TL_V3_PF=1) against 590-1,240; on a device the old paths' reads cost the device's latency on L, the reader's
+none. **A slot miss under an account xe holds** reads the store (`d3_scold`): an xe-owned account entry keeps the
+committed fields from before xe's first write, so its absent or empty-storage mark says nothing about the
+slots xe since wrote; the evict-all runs below found it (bugrev/xe_slot_owner_xo). Tests: xe.sh's evict-all
+runs (TL_D3E_EVALL=1: `d3_xe_idle` evicts every entry eviction may drop, so the seam's fills and the reader's
+answers meet evicted keys; TL_D3E_FVCHK=1: every answer inserted is compared with the store at the committed
+head) alike with full mode, answers inserted and answers the rule refused (the driver posts every account key
+every 30 steps and then takes no answer for 20 steps), and canary 5 (answers inserted without the rule) caught.
 
 **Budgets** (tl0c's `@insns`, docs/ARCHITECTURE.md "Static instruction budgets"): today's static bounds on the seam's per-key and per-entry paths in the largest build that links it (the D3_XE=1 validator), each only ratcheting down: `xc_fill` 1,461, `d3e_fill1` (one key of `d3_fill_ahead`) 1,795, `d3_release` 752, `d3_release_acct` 982, `d3e_r3_one` (one entry of `d3_r3_range`, `xc_block`, `xc_undo`) 2,585, `d3_block_ws` 1,201 (the parent's lookup and one put in the pending blocks' digest index, node/state_disk3_dix.tl: an open-addressed table keyed by the digest's first word, a seeded home, at most 3 cells from it, a 4-key stash; was 189,602, a scan of the 1,040 pending slots; tests src-tl/tests/d3e_dix.tl and its canaries). The record-table calls they make are priced by `@cost` wrappers in the seam (`d3e_rt_*`); the r3 publishes are computed (r3's ring-full wait, `r3_slot_wait`, is an `@event`): the index probes at 300 (265 instructions a hit, 274 a miss, section 2), the rest marked est.; the xe mark and the hand-backs are computed (v3t_spin, the DST-only delay, is an `@event`) The range functions loop over n entries and stay unbounded until budgets can be linear in n. `d3e_owner` checks xe's owner handle and the record table's (a load each) instead of `d3_owner`'s getpid, so a fill or a hand-back makes no system call; the calls that take the table's or r3's token before they touch either check xe's handle alone (`d3e_owner_x`). A group without ACC has commitment zero (xe_state_iface.md "Kinds"), so the seam keeps no commitment map. A block's slices stream contiguously from its start (`d3_r3_range`; `xc_block` checks the start), and an undone range with more than 4,096 destroys stops (77) instead of rebuilding only part of them.
 

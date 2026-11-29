@@ -37,6 +37,12 @@
 //             xe's ring and key table itself (d3e_stx_stage); the table's
 //             epoch moves; a destroy zeroes the account's resident slot
 //             entries.
+//   fv        d3_fv_open, d3_fv_post, d3_fv_take (L) and d3_fv_serve /
+//             d3_fv_loop (a forked reader): the committed values of keys
+//             L will fill read ahead in a forked process holding a reader
+//             slot and handed to L in shared memory, so L only probes,
+//             checks the epoch rule and inserts (no device read on L);
+//             d3_fill_ahead takes them first, the old paths stay behind.
 //   watermark d3_xe_committed: the newest block the stager finalized (each
 //             was closed by r3 before its commit), for xs_set_committed. xe
 //             keeps a committed block's ring range and its kids until then.
@@ -56,6 +62,8 @@ const D3E_WMAX = 268435456;        // XS_CAPMAX
 const D3E_O_FILL = 22;             // v3t_own sites
 const D3E_O_REL = 23;
 const D3E_O_COMMIT = 24;
+const D3E_O_FV = 25;
+const D3E_O_EVALL = 26;
 const D3E_P_RANGE = 9;             // r3_prod sites
 
 var d3e_on: u64;
@@ -111,7 +119,9 @@ var d3e_cput: [u64; 524288];       // the stager: codes it put (by the code cach
 var d3e_sdel: [u64; 4096];         // the stager: kids a range destroyed
 var d3e_sdn: u64;
 var d3e_s2: [u8; 136];             // the stager: v2_account's record
-var d3e_canary: u64;               // TL_D3E_CAN: 1 the stager stages a slot from the next kid's key; 2 xc_undo leaves r3's streamed mark at its range; 3 a forked reader trusts an xe-owned entry; 4 xc_undo of a range no pending block holds (a rejected block) streams none of its old values
+var d3e_canary: u64;               // TL_D3E_CAN: 1 the stager stages a slot from the next kid's key; 2 xc_undo leaves r3's streamed mark at its range; 3 a forked reader trusts an xe-owned entry; 4 xc_undo of a range no pending block holds (a rejected block) streams none of its old values; 5 d3_fv_take inserts a reader's answer without the epoch rule
+var d3e_evall: u64;                // TL_D3E_EVALL=1 (tests): d3_xe_idle evicts every entry eviction may drop
+var d3e_k_evall: [u8; 16] = "TL_D3E_EVALL=";
 var d3e_k_can: [u8; 16] = "TL_D3E_CAN=";
 // counters
 var d3e_n_fill: u64;
@@ -170,6 +180,8 @@ fn d3_xe_attach() -> u64 {
     d3e_xa = mpt_block(D3E_XA, 1);
     st_keccak256(bufaddr(d3e_z), 0, bufaddr(d3e_kempty));
     d3e_canary = d3s_env(bufaddr(d3e_k_can), 11, d3_env_read(), 0);
+    d3e_evall = d3s_env(bufaddr(d3e_k_evall), 13, d3_env_read(), 0);
+    d3e_fvchk = d3s_env(bufaddr(d3e_k_fvchk), 13, d3_env_read(), 0);
     d3e_ready = 1;
     return 0;
 }
@@ -334,6 +346,10 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
         return d3e_bad(2);
     }
     d3e_n_fill = wadd(d3e_n_fill, 1);
+    // the forked reader's answers first (d3_fv_take: probes and inserts,
+    // no device read here), then admission's batch or the miss path for
+    // the keys still missing
+    d3_fv_take();
     if d3pf_on != 0 && d3pf_on != 3 {
         let i0 = 0;
         while i0 < n fuel 18446744073709551615 {
@@ -1256,10 +1272,393 @@ fn d3_xe_committed() -> u64 {
 }
 
 // L, between blocks: the stager's view, the table's pages ahead, eviction
-// (node/state_disk3.tl d3_idle).
+// (node/state_disk3.tl d3_idle; with TL_D3E_EVALL=1, tests, every entry
+// eviction may drop).
 fn d3_xe_idle() -> u64 {
     d3e_owner(24);
-    return d3_idle();
+    d3_idle();
+    if d3e_evall == 1 {
+        d3_xe_evict_all();
+    }
+    return 0;
+}
+
+// L (tests and the fill bench): every entry eviction may drop evicted now
+// (not xe-owned, clean, stamped below eviction's limit): the entries
+// evicted.
+fn d3_xe_evict_all() -> u64 {
+    d3e_owner(24);
+    return v3t_evict(v3t_own(D3E_O_EVALL), 0, 0);
+}
+
+// --- fills fed by a forked reader (fv) ----------------------------------------------------
+// L posts the kids it will fill (d3_fv_post: a request ring, L the one
+// writer of it and of its head); a forked process holding a reader slot
+// (d3_fv_reader: one L reserved before forking it, as d3_xe_reserve's)
+// reads each key's committed value through node/state_disk3_rd.tl's reader
+// protocol (d3r_cacct / d3r_cslot: the table under its seqlock rule, xe-owned
+// entries and misses from the store at the pinned epoch exactly) and writes
+// an answer (the kid, the key as it read it from xe's key table, the value,
+// the epoch it holds at; a slot's owner account too) into the answer ring,
+// the reader the one writer of it and of its head. L takes the answers
+// (d3_fv_take, which d3_fill_ahead calls first): a kid whose key changed
+// since, or a key resident now, is skipped; else the answer is inserted as
+// the key's committed entry when the epoch rule holds, which is
+// store/v3_rt.tl's lag rule (v3t_rd_lag_need) at L: every key a commit
+// changes is resident while it changes (xe holds what it writes, and an
+// xe-owned entry is never evicted), so a key not resident now last changed
+// below eviction's limit, and the answer at ev still holds when ev is at
+// least that limit - 1 (the table's epoch with no limit) and, for a slot, no
+// wipe committed after ev (a destroy changes slots that were never
+// resident). The fill then probes, finds the entry and marks it xe-owned
+// as before; keys without a usable answer take the old paths.
+const D3E_FVN = 16384;             // requests (and answers) in flight
+const D3E_FVQB = 131072;           // the request ring: a kid a word
+const D3E_FVE = 384;               // an answer: 0 kid | 8 ev | 16 the owner's ev | 24 flags (1 answered, 2 owner, 4 a slot) | 32 addr 20 | 56 slot 32 | 96 value (D3E_FE: an account in v3t_rd_a's layout, a slot's word) | 224 the owner account (128)
+const D3E_FVB = 6291456;           // D3E_FVN * D3E_FVE
+const D3E_FVC = 4096;              // control: 0 requests posted (L; the reader's futex word) | 64 answered (the reader) | 128 stop (L)
+var d3e_fvq: u64;                  // D3E_FVQB (shared)
+var d3e_fva: u64;                  // D3E_FVB (shared)
+var d3e_fvc: u64;                  // D3E_FVC (shared)
+var d3e_fvp: u64;                  // L: requests posted
+var d3e_fvt: u64;                  // L: answers taken
+var d3e_fvr: u64;                  // 1: this process is the forked reader
+var d3e_n_fvpost: u64;             // L: kids posted
+var d3e_n_fvfull: u64;             //    not posted (the ring full of answers not taken)
+var d3e_n_fvtake: u64;             //    answers inserted
+var d3e_n_fvres: u64;              //    skipped: resident already
+var d3e_n_fvstale: u64;            //    refused by the epoch rule
+var d3e_n_fvkey: u64;              //    skipped: the kid's key changed since
+var d3e_n_fvown: u64;              //    a slot skipped: its owner not resident and its answer refused
+var d3e_n_fvserve: u64;            // the reader: answers written
+var d3e_fvchk: u64;                // TL_D3E_FVCHK=1 (tests, L): every answer inserted is compared with the store at the committed head; a difference halts (75)
+var d3e_k_fvchk: [u8; 16] = "TL_D3E_FVCHK=";
+var d3e_fvo: [u8; 128];
+var d3e_fvs: [u8; 32];
+var d3e_m_fvchk: [u8; 48] = "\nstate_disk3: xe fv answer differs, kind ";
+
+@span(return, D3E_FVC) fn d3e_fvcp() -> u64 {
+    if d3e_fvc == 0 {
+        exit(D3E_E);
+    }
+    return mpt_sl(d3e_fvc, D3E_FVC, 0, D3E_FVC);
+}
+
+@span(return, D3E_FVE) fn d3e_fvap(i: u64) -> u64 {
+    if d3e_fva == 0 {
+        exit(D3E_E);
+    }
+    return mpt_sl(d3e_fva, D3E_FVB, (i % D3E_FVN) * D3E_FVE, D3E_FVE);
+}
+
+fn d3e_fvq_at(i: u64) -> u64 {
+    if d3e_fvq == 0 {
+        exit(D3E_E);
+    }
+    return pf_r64(d3e_fvq, D3E_FVQB, (i % D3E_FVN) * 8);
+}
+
+// L, before it forks the reader: the rings and the control page, shared.
+fn d3_fv_open() -> u64 {
+    d3e_owner(26);
+    if d3e_fvc != 0 {
+        return 0;
+    }
+    d3e_fvq = v3t_shm(D3E_FVQB);
+    d3e_fva = v3t_shm(D3E_FVB);
+    d3e_fvc = v3t_shm(D3E_FVC);
+    return 0;
+}
+
+// L: the n u32 kids at kids (kn bytes) asked of the reader: how many were
+// posted (the rest would overwrite answers not taken yet: counted, and
+// their fills take the old paths). Wakes the reader.
+@span(kids, kn) fn d3_fv_post(kids: u64, kn: u64) -> u64 {
+    d3e_owner(27);
+    if d3e_fvc == 0 {
+        return 0;
+    }
+    let n = kn / 4;
+    let m = 0;
+    let i = 0;
+    while i < n fuel 18446744073709551615 {
+        if wsub(d3e_fvp, d3e_fvt) >= D3E_FVN {
+            d3e_n_fvfull = wadd(d3e_n_fvfull, wsub(n, i));
+            break;
+        }
+        if d3e_fvq == 0 {
+            exit(D3E_E);
+        }
+        pf_w64(d3e_fvq, D3E_FVQB, (d3e_fvp % D3E_FVN) * 8, pf_r32(kids, kn, wmul(i, 4)));
+        d3e_fvp = wadd(d3e_fvp, 1);
+        m = wadd(m, 1);
+        i = i + 1;
+    }
+    if m > 0 {
+        // the requests before the head (one writer, stores in order)
+        let c = d3e_fvcp();
+        pf_w64(c, D3E_FVC, 0, d3e_fvp);
+        xo_wake(mpt_sl(c, D3E_FVC, 0, 8), 1);
+    }
+    d3e_n_fvpost = wadd(d3e_n_fvpost, m);
+    return m;
+}
+
+// The epoch rule: 1 when a committed value read at table epoch ev (a key's
+// answer, slot 1 a slot's) is the key's committed value now, the key not
+// being resident (see above).
+fn d3e_fv_ok(ev: u64, slot: u64) -> u64 {
+    if d3e_canary == 5 {
+        return 1;
+    }
+    let need = v3t_epoch;
+    if ev > need {
+        return 0;
+    }
+    if v3t_evlim != 0 && wsub(v3t_evlim, 1) < need {
+        need = wsub(v3t_evlim, 1);
+    }
+    if slot == 1 && v3t_wep > need {
+        need = v3t_wep;
+    }
+    if ev < need {
+        return 0;
+    }
+    return 1;
+}
+
+// Account addr20's entry from an answer r (v3t_rd_a's layout), as the miss
+// path fills one (node/state_disk3.tl d3_afill_rec: an unknown stored
+// storage, the store's zero root, taken as not empty).
+@span(a20, 20, r, 128) fn d3e_fv_afill(o: V3Own, a20: u64, r: u64) -> u64 {
+    if pf_r64(r, 128, 0) == 1 {
+        let m = pf_r64(r, 128, 112);
+        if m > 2 {
+            m = 2;
+        }
+        return v3t_afill(o, a20, 1, pf_r64(r, 128, 8), mpt_sl(r, 128, 16, 32), mpt_sl(r, 128, 48, 32), mpt_sl(r, 128, 80, 32), m);
+    }
+    let z = bufaddr(d3e_z);
+    return v3t_afill(o, a20, 0, 0, z, bufaddr(d3e_kempty), z, 1);
+}
+
+// L: every answer the reader wrote since the last take, inserted when it
+// holds (see above): the entries inserted.
+fn d3_fv_take() -> u64 {
+    d3e_owner(29);
+    if d3e_fvc == 0 {
+        return 0;
+    }
+    let ah = pf_r64(d3e_fvcp(), D3E_FVC, 64);
+    if ah > d3e_fvp {
+        return d3e_bad(29);
+    }
+    let o = v3t_own(D3E_O_FV);
+    let m = 0;
+    let g = 0;
+    while d3e_fvt < ah && g < D3E_FVN fuel D3E_FVN {
+        m = wadd(m, d3e_fv_take1(o, d3e_fvap(d3e_fvt)));
+        d3e_fvt = wadd(d3e_fvt, 1);
+        g = g + 1;
+    }
+    return m;
+}
+
+@span(e, D3E_FVE) fn d3e_fv_take1(o: V3Own, e: u64) -> u64 {
+    let kid = pf_r64(e, D3E_FVE, 0);
+    let fl = pf_r64(e, D3E_FVE, 24);
+    if (fl & 1) == 0 || kid == 0 || kid >= xs_kcap {
+        return 0;
+    }
+    let slot = (fl >> 2) & 1;
+    let a20 = mpt_sl(e, D3E_FVE, 32, 20);
+    let s32 = mpt_sl(e, D3E_FVE, 56, 32);
+    if slot + d3e_isacct(kid) != 1 || v3t_aeq(e, D3E_FVE, 32, xk_addr(kid)) == 0 || (slot == 1 && v3t_eq32(s32, 32, 0, xk_slot(kid), 32, 0) == 0) {
+        d3e_n_fvkey = wadd(d3e_n_fvkey, 1);
+        return 0;
+    }
+    if slot == 0 {
+        if v3t_afind(a20) != 0 {
+            d3e_n_fvres = wadd(d3e_n_fvres, 1);
+            return 0;
+        }
+        if d3e_fv_ok(pf_r64(e, D3E_FVE, 8), 0) == 0 {
+            d3e_n_fvstale = wadd(d3e_n_fvstale, 1);
+            return 0;
+        }
+        d3e_fv_afill(o, a20, mpt_sl(e, D3E_FVE, 96, 128));
+        d3e_n_fvtake = wadd(d3e_n_fvtake, 1);
+        if d3e_fvchk == 1 {
+            d3e_fv_chka(a20, mpt_sl(e, D3E_FVE, 96, 128));
+        }
+        return 1;
+    }
+    if v3t_sfind(a20, s32) != 0 {
+        d3e_n_fvres = wadd(d3e_n_fvres, 1);
+        return 0;
+    }
+    if d3e_fv_ok(pf_r64(e, D3E_FVE, 8), 1) == 0 {
+        d3e_n_fvstale = wadd(d3e_n_fvstale, 1);
+        return 0;
+    }
+    let a = v3t_afind(a20);
+    if a == 0 {
+        if (fl & 2) == 0 || d3e_fv_ok(pf_r64(e, D3E_FVE, 16), 0) == 0 {
+            d3e_n_fvown = wadd(d3e_n_fvown, 1);
+            return 0;
+        }
+        a = d3e_fv_afill(o, a20, mpt_sl(e, D3E_FVE, 224, 128));
+        if d3e_fvchk == 1 {
+            d3e_fv_chka(a20, mpt_sl(e, D3E_FVE, 224, 128));
+        }
+    }
+    v3t_sfill(o, a, a20, s32, mpt_sl(e, D3E_FVE, 96, 32));
+    d3e_n_fvtake = wadd(d3e_n_fvtake, 1);
+    if d3e_fvchk == 1 {
+        d3x_sync();
+        let v = bufaddr(d3e_fvs);
+        pf_zero(v, 32);
+        d3_v2_slot(a20, s32, v);
+        if v3t_eq32(v, 32, 0, e, D3E_FVE, 96) == 0 {
+            d3e_fv_chkbad(2);
+        }
+    }
+    return 1;
+}
+
+// TL_D3E_FVCHK: account a20's inserted answer r against the store at the
+// committed head (exists, nonce, balance, code hash and commitment).
+@span(a20, 20, r, 128) fn d3e_fv_chka(a20: u64, r: u64) -> u64 {
+    d3x_sync();
+    let b = d3_v2rec();
+    let q = bufaddr(d3e_fvo);
+    d3r_arec(d3_v2_account(a20, b), b, q);
+    if pf_r64(q, 128, 0) != pf_r64(r, 128, 0) {
+        return d3e_fv_chkbad(1);
+    }
+    if pf_r64(q, 128, 0) == 1 && (pf_r64(q, 128, 8) != pf_r64(r, 128, 8) || v3t_eq32(q, 128, 16, r, 128, 16) == 0 || v3t_eq32(q, 128, 48, r, 128, 48) == 0 || v3t_eq32(q, 128, 80, r, 128, 80) == 0) {
+        return d3e_fv_chkbad(1);
+    }
+    return 0;
+}
+
+fn d3e_fv_chkbad(kind: u64) -> u64 {
+    flush();
+    d3_say(bufaddr(d3e_m_fvchk), 41);
+    put_num(kind);
+    put(10);
+    flush();
+    exit(75);
+    return 0;
+}
+
+// L: the reader asked to stop (d3_fv_loop returns).
+fn d3_fv_stop() -> u64 {
+    d3e_owner(30);
+    if d3e_fvc == 0 {
+        return 0;
+    }
+    let c = d3e_fvcp();
+    pf_w64(c, D3E_FVC, 128, 1);
+    xo_wake(mpt_sl(c, D3E_FVC, 0, 8), 1);
+    return 0;
+}
+
+// L (tests and the bench): until the reader answered every request posted
+// (at most about tries x 20 us): 1, or 0 when it did not in time.
+fn d3_fv_sync(tries: u64) -> u64 {
+    d3e_owner(31);
+    if d3e_fvc == 0 {
+        return 0;
+    }
+    let t = 0;
+    while t < tries fuel 18446744073709551615 {
+        if pf_r64(d3e_fvcp(), D3E_FVC, 64) >= d3e_fvp {
+            return 1;
+        }
+        v3t_rd_nap();
+        t = t + 1;
+    }
+    return 0;
+}
+
+// In the forked reader, over the reader slot L reserved before forking it.
+fn d3_fv_reader(slot: u64) -> u64 {
+    if d3e_fvc == 0 {
+        return d3e_bad(28);
+    }
+    d3_xe_reader(slot);
+    d3e_fvr = 1;
+    return 0;
+}
+
+// The reader: up to max requests answered: how many.
+fn d3_fv_serve(max: u64) -> u64 {
+    if d3e_fvr != 1 || v3t_isown() == 1 {
+        return d3e_bad(28);
+    }
+    let c = d3e_fvcp();
+    let h = pf_r64(c, D3E_FVC, 0);
+    let a = pf_r64(c, D3E_FVC, 64);
+    let m = 0;
+    while a < h && m < max fuel 18446744073709551615 {
+        d3e_fv_answer(d3e_fvq_at(a), d3e_fvap(a));
+        a = wadd(a, 1);
+        m = m + 1;
+        if (m & 63) == 0 {
+            // the answers before the head (one writer, stores in order)
+            pf_w64(c, D3E_FVC, 64, a);
+        }
+    }
+    pf_w64(c, D3E_FVC, 64, a);
+    d3e_n_fvserve = wadd(d3e_n_fvserve, m);
+    return m;
+}
+
+// The reader's answer for kid into e: its key as xe's key table holds it
+// now, and the committed value of that key with the epoch it holds at
+// (d3r_ev after the read: the reader protocol may move its view on).
+@span(e, D3E_FVE) fn d3e_fv_answer(kid: u64, e: u64) -> u64 {
+    pf_zero(e, D3E_FVE);
+    pf_w64(e, D3E_FVE, 0, kid);
+    if kid == 0 || kid >= xs_kcap {
+        return 0;
+    }
+    rlp_copy_from(e, D3E_FVE, 32, xk_addr(kid), 20, 0, 20);
+    let a20 = mpt_sl(e, D3E_FVE, 32, 20);
+    if d3e_isacct(kid) == 1 {
+        d3r_cacct(a20, mpt_sl(e, D3E_FVE, 96, 128));
+        pf_w64(e, D3E_FVE, 8, d3r_ev);
+        pf_w64(e, D3E_FVE, 24, 1);
+        return 1;
+    }
+    rlp_copy_from(e, D3E_FVE, 56, xk_slot(kid), 32, 0, 32);
+    d3r_cslot(a20, mpt_sl(e, D3E_FVE, 56, 32), mpt_sl(e, D3E_FVE, 96, 32));
+    pf_w64(e, D3E_FVE, 8, d3r_ev);
+    d3r_cacct(a20, mpt_sl(e, D3E_FVE, 224, 128));
+    pf_w64(e, D3E_FVE, 16, d3r_ev);
+    pf_w64(e, D3E_FVE, 24, 7);
+    return 1;
+}
+
+// The reader's loop: answers until L asks it to stop, sleeping on the
+// request head when it has none (2 ms at a time).
+fn d3_fv_loop() -> u64 {
+    let it = 0;
+    while it < 4611686018427387904 fuel 4611686018427387904 {
+        let c = d3e_fvcp();
+        if pf_r64(c, D3E_FVC, 128) == 1 {
+            return 0;
+        }
+        let h = pf_r64(c, D3E_FVC, 0);
+        if pf_r64(c, D3E_FVC, 64) >= h {
+            xo_wait(mpt_sl(c, D3E_FVC, 0, 8), h, 2000000);
+        } else {
+            d3_fv_serve(256);
+        }
+        it = it + 1;
+    }
+    return 0;
 }
 
 // L: a code xe's general tier set (hash, len bytes at p) into the shared
@@ -1404,7 +1803,10 @@ fn d3e_stx_acct(i: u64, end: u64, kid: u64) -> u64 {
 
 // Counters: 0 fills, 1 keys filled, 2 hand-backs, 3 reads, 4 blocks, 5
 // entries streamed, 6 commits, 7 drops, 8 destroys, 9 rebuilds, 10 xe-owned
-// entries now, 11 undos.
+// entries now, 11 undos; the forked reader's fills: 12 kids posted, 13 not
+// posted (full), 14 answers inserted, 15 skipped resident, 16 refused by the
+// epoch rule, 17 skipped (key changed), 18 slots skipped (owner), 19
+// answers written (in the reader).
 @total fn d3_xe_stat(i: u64) -> u64 {
     if i == 0 { return d3e_n_fill; }
     if i == 1 { return d3e_n_filled; }
@@ -1417,5 +1819,13 @@ fn d3e_stx_acct(i: u64, end: u64, kid: u64) -> u64 {
     if i == 8 { return d3e_n_wipe; }
     if i == 9 { return d3e_n_rebuild; }
     if i == 11 { return d3e_n_undo; }
+    if i == 12 { return d3e_n_fvpost; }
+    if i == 13 { return d3e_n_fvfull; }
+    if i == 14 { return d3e_n_fvtake; }
+    if i == 15 { return d3e_n_fvres; }
+    if i == 16 { return d3e_n_fvstale; }
+    if i == 17 { return d3e_n_fvkey; }
+    if i == 18 { return d3e_n_fvown; }
+    if i == 19 { return d3e_n_fvserve; }
     return v3t_xo_n();
 }

@@ -760,9 +760,11 @@ fn d3_kept_fins() -> u64 {
 
 // 1 when a slot of account entry a not in the table must be read from the
 // store (the account is committed and its committed storage is not
-// empty), else its value is zero: the miss path and the prefetch both ask.
+// empty, or xe holds the account: an xe-owned entry's committed fields are
+// stale, node/state_disk3_xe.tl), else its value is zero: the miss path and
+// the prefetch both ask.
 fn d3_scold(a: u64) -> u64 {
-    if d3_store == 1 && v3t_r(v3t_a(a), V3T_AE, 80) == 1 && v3t_asrne(a) != 1 {
+    if d3_store == 1 && ((v3t_r(v3t_a(a), V3T_AE, 80) == 1 && v3t_asrne(a) != 1) || v3t_xo_a(a) == 1) {
         return 1;
     }
     return 0;

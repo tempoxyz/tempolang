@@ -20,11 +20,19 @@
 # (TL_D3E_CAN): 1 the stager stages a slot under another key's hashed keys,
 # 2 xc_undo leaves r3's streamed mark at its range's start, 3 a forked
 # reader trusts an xe-owned (stale) entry, 4 xc_undo of a range no pending
-# block holds (a rejected block) streams none of its old values: each
-# caught. Every 4th commit a forked reader (d3_xe_reserve, d3_xe_reader)
-# reads every key through d3_read while the owner waits, each value the
-# committed state's; the runs must meet stale xe-owned entries there ("XR
-# checks held stale").
+# block holds (a rejected block) streams none of its old values, 5
+# d3_fv_take inserts answers without the epoch rule (evict-all, checked):
+# each caught. Every 4th commit a forked reader (d3_xe_reserve,
+# d3_xe_reader) reads every key through d3_read while the owner waits, each
+# value the committed state's; the runs must meet stale xe-owned entries
+# there ("XR checks held stale"). Every run also has a forked reader
+# answering the keys the driver posts ahead (d3_fv_post / d3_fv_take, with
+# windows in which answers wait while blocks commit); the evict-all runs
+# (TL_D3E_EVALL=1: every entry eviction may drop is evicted between blocks,
+# so fills and the reader's answers meet evicted keys; TL_D3E_FVCHK=1:
+# every answer inserted is checked against the store at the committed head)
+# must match full mode too, with answers inserted and answers the epoch rule
+# refused.
 # Usage: bash tests/node/state_disk3/xe.sh [seeds (default 4)] [steps (default 300)]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -88,17 +96,39 @@ else
   bad "coverage: switches $T_SW, rebuilds $T_RB, hand-backs $T_REL, refills $T_REF, reads $T_RD, forked-reader checks $T_XR, stale entries $T_XS, rejected $T_RJ, destroying on a pending parent $T_RJD (each must be > 0)"
 fi
 
+# evict-all: eviction around xe-owned entries, slot misses under accounts
+# xe holds, and the reader's answers taken late, each one checked
+T_FT=0; T_FS=0
+for s in $(seq 1 "$SEEDS"); do
+  "$W/xf" "$STEPS" "$s" "$W/d1.bin" < "$W/g.lines" > "$W/f.out"
+  rc=0; x3run "$W/d.out" "$s" TL_D3E_EVALL=1 TL_D3E_FVCHK=1 || rc=$?
+  t="evict-all seed $s"
+  if [ "$rc" != 0 ]; then bad "$t: exit $rc: $(grep -h -m1 'state_disk3\|xe ' "$W/d.out.err" "$W/d.out" | head -1)"; continue; fi
+  cmp_runs "$t" "$W/f.out" "$W/d.out"
+  [ "$(last "$W/d.out" fail)" = 0 ] || bad "$t: driver checks: $(tail -1 "$W/d.out")"
+  fl=$(grep '^F ' "$W/d.out" | tail -1)
+  T_FT=$((T_FT + $(echo "$fl" | tr ' ' '\n' | sed -n 's/^taken=//p'))); T_FS=$((T_FS + $(echo "$fl" | tr ' ' '\n' | sed -n 's/^stale=//p')))
+done
+if [ "$T_FT" -gt 0 ] && [ "$T_FS" -gt 0 ]; then
+  ok "forked reader's fills: $T_FT answers inserted, $T_FS refused by the epoch rule"
+else
+  bad "forked reader's fills: $T_FT answers inserted, $T_FS refused by the epoch rule (each must be > 0)"
+fi
+
 # a 1 MiB record budget: eviction runs around the xe-owned entries
 "$W/xf" "$STEPS" 1 "$W/d1.bin" < "$W/g.lines" > "$W/f.out"
 rc=0; x3run "$W/d.out" 1 TL_V3_RT_MIB=1 || rc=$?
 if [ "$rc" = 0 ]; then cmp_runs "1 MiB budget seed 1" "$W/f.out" "$W/d.out"; else bad "1 MiB budget: exit $rc"; fi
 
 # canaries: each must change a root, fail a driver check or stop the run
-for c in 1 2 3 4; do
+for c in 1 2 3 4 5; do
   caught=0
+  ce=""
+  [ "$c" = 5 ] && ce="TL_D3E_EVALL=1 TL_D3E_FVCHK=1"
   for s in $(seq 1 "$SEEDS"); do
     "$W/xf" "$STEPS" "$s" "$W/d1.bin" < "$W/g.lines" > "$W/f.out"
-    rc=0; x3run "$W/d.out" "$s" TL_D3E_CAN=$c || rc=$?
+    # shellcheck disable=SC2086
+    rc=0; x3run "$W/d.out" "$s" TL_D3E_CAN=$c $ce || rc=$?
     if [ "$rc" != 0 ] || [ "$(last "$W/d.out" fail)" != 0 ] || ! diff <(grep '^[GERCJ] ' "$W/f.out") <(grep '^[GERCJ] ' "$W/d.out") > /dev/null; then caught=1; break; fi
   done
   if [ "$caught" = 1 ]; then ok "canary $c caught (seed $s)"; else bad "canary $c not caught"; fi

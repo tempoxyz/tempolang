@@ -120,6 +120,31 @@ fn dz_undo(x: u64) -> u64 {
     return 0;
 }
 
+// The forked reader's calls (xe mode only).
+fn dz_ready() -> u64 {
+    return 0;
+}
+
+fn dz_post(k: u64) -> u64 {
+    return 0;
+}
+
+fn dz_take(wait: u64) -> u64 {
+    return 0;
+}
+
+fn dz_sync() -> u64 {
+    return 0;
+}
+
+fn dz_bench(rounds: u64) -> u64 {
+    return 0;
+}
+
+fn dz_fv_end() -> u64 {
+    return 0;
+}
+
 fn dz_redo(x: u64) -> u64 {
     return 0;
 }

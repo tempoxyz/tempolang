@@ -8,7 +8,9 @@
 // registered (d3_block_ws); a rejected block is the same range streamed,
 // closed and rooted, then undone with xc_undo and never registered; a fork
 // switch is xc_undo and xc_block of the blocks' ranges; the watermark goes
-// to xs_set_committed.
+// to xs_set_committed. Once the store is open a forked reader answers the
+// kids the driver posts (d3_fv_post), and the driver takes its answers
+// (d3_fv_take) before it loads keys.
 
 var dz_kid: [u64; 520];            // the driver's key -> xe's kid
 var dz_off: [u64; 40];             // each pending block's ring range
@@ -54,6 +56,194 @@ fn dz_init() -> u64 {
 
 @span(d32, 32) fn dz_head(d32: u64) -> u64 {
     return d3_xe_head(d32, 0);
+}
+
+var dz_fvpid: u64;                 // the forked reader's pid (0: none)
+var dz_kb1: [u8; 8];
+
+// Once the store is open: the forked reader started (its rings mapped
+// before, its reader slot reserved), unless TL_D3E_FV=0.
+fn dz_ready() -> u64 {
+    if d3s_env(bufaddr(dz_k_fv), 10, d3_env_read(), 1) == 0 {
+        return 0;
+    }
+    d3_fv_open();
+    let slot = d3_xe_reserve();
+    if slot == 0 {
+        return pf_halt(DX_E);
+    }
+    flush();
+    let me = xo_getpid();
+    let pid = xo_fork();
+    if pid == 0 {
+        xo_pdeath(me);
+        d3_fv_reader(slot);
+        d3_fv_loop();
+        flush();
+        xo_exit(0);
+    }
+    if pid >= 9223372036854775808 {
+        return pf_halt(DX_E);
+    }
+    dz_fvpid = pid;
+    return 0;
+}
+var dz_k_fv: [u8; 16] = "TL_D3E_FV=";
+
+// Driver key k asked of the reader.
+fn dz_post(k: u64) -> u64 {
+    if dz_fvpid == 0 {
+        return 0;
+    }
+    pf_zero(bufaddr(dz_kb1), 8);
+    pf_w32(bufaddr(dz_kb1), 8, 0, dz_xk(k));
+    return d3_fv_post(bufaddr(dz_kb1), 4);
+}
+
+// Until the reader answered every request (its answers not taken).
+fn dz_sync() -> u64 {
+    if dz_fvpid == 0 {
+        return 0;
+    }
+    if d3_fv_sync(500000) == 0 {
+        return pf_halt(DX_E);
+    }
+    return 0;
+}
+
+// The reader's answers taken (wait 1: after it answered every request).
+fn dz_take(wait: u64) -> u64 {
+    if dz_fvpid == 0 {
+        return 0;
+    }
+    if wait == 1 && d3_fv_sync(500000) == 0 {
+        return pf_halt(DX_E);
+    }
+    return d3_fv_take();
+}
+
+// The fill bench (the driver's fifth argument, rounds): L's time to fill
+// every key once none is resident, by the old paths (d3_fill_ahead's miss
+// path, or admission's batch with TL_V3_PF=1: L reads the store) and with
+// the forked reader's answers (posted and answered first; then L's
+// d3_fill_ahead takes them, probes, inserts and marks: no store read).
+// Lines "B <round> keys=<n> old_ns=<per key> fv_ns=<per key> take_ns=<per
+// key> fill_ns=<per key> taken=<n>"; every fill still checked by the
+// driver's model (fail=).
+var dz_bk: [u8; 2080];             // the 520 kids
+var dz_bo: [u8; 66560];            // their answers (128 bytes each)
+var dz_bm: [u8; 128] = "B | keys=| old_ns=| fv_ns=| take_ns=| fill_ns=| taken=|";
+fn dz_bsay(id: u64, v: u64) -> u64 {
+    let seg = 0;
+    let i = 0;
+    while i < 128 fuel 128 {
+        let c = dz_bm[i];
+        if c == 0 {
+            break;
+        }
+        if c == '|' {
+            seg = wadd(seg, 1);
+            if seg > id {
+                break;
+            }
+        } else if seg == id {
+            put(c);
+        }
+        i = i + 1;
+    }
+    return put_num(v);
+}
+
+// Every key handed back (its committed value) and every entry eviction may
+// drop evicted: none of the driver's keys resident.
+fn dz_bcold() -> u64 {
+    let k = 0;
+    while k < DX_NK fuel 520 {
+        if dx_held[k] == 1 {
+            dx_release(k);
+        }
+        k = k + 1;
+    }
+    d3_xe_evict_all();
+    return 0;
+}
+
+// Every key filled with d3_fill_ahead, held after, each checked: ns.
+fn dz_bfill() -> u64 {
+    let t0 = xo_now();
+    d3_fill_ahead(bufaddr(dz_bk), 2080, bufaddr(dz_bo), 66560);
+    let t1 = xo_now();
+    let k = 0;
+    while k < DX_NK fuel 520 {
+        dx_held[k] = 1;
+        if dx_same(k, mpt_sl(bufaddr(dz_bo), 66560, k * 128, 128), 0) == 0 {
+            dx_bad(73, k);
+        }
+        k = k + 1;
+    }
+    return wsub(t1, t0);
+}
+
+fn dz_bench(rounds: u64) -> u64 {
+    let k = 0;
+    while k < DX_NK fuel 520 {
+        pf_w32(bufaddr(dz_bk), 2080, k * 4, dz_xk(k));
+        k = k + 1;
+    }
+    let r = 0;
+    while r < rounds && r < 1000 fuel 1000 {
+        dz_bcold();
+        let old = dz_bfill();
+        dz_bcold();
+        let t0 = d3_xe_stat(14);
+        d3_fv_post(bufaddr(dz_bk), 2080);
+        dz_sync();
+        let a = xo_now();
+        d3_fv_take();
+        let b = xo_now();
+        let fill = dz_bfill();
+        let taken = wsub(d3_xe_stat(14), t0);
+        dz_bsay(0, r);
+        dz_bsay(1, DX_NK);
+        dz_bsay(2, old / DX_NK);
+        dz_bsay(3, wadd(wsub(b, a), fill) / DX_NK);
+        dz_bsay(4, wsub(b, a) / DX_NK);
+        dz_bsay(5, fill / DX_NK);
+        dz_bsay(6, taken);
+        put(10);
+        flush();
+        r = r + 1;
+    }
+    return 0;
+}
+
+// The reader stopped and reaped; its counters as one line (xe mode only:
+// "F posted= full= taken= resident= stale= key= owner= ").
+var dz_fvm: [u8; 64] = "F posted=| full=| taken=| resident=| stale=| key=| owner=|";
+fn dz_fv_end() -> u64 {
+    if dz_fvpid == 0 {
+        return 0;
+    }
+    d3_fv_stop();
+    xo_reap(dz_fvpid);
+    dz_fvpid = 0;
+    let seg = 0;
+    let i = 0;
+    while i < 64 fuel 64 {
+        let c = dz_fvm[i];
+        if c == 0 {
+            break;
+        }
+        if c == '|' {
+            put_num(d3_xe_stat(wadd(12, seg)));
+            seg = wadd(seg, 1);
+        } else {
+            put(c);
+        }
+        i = i + 1;
+    }
+    put(10);
+    return flush();
 }
 
 @span(out, 32) fn dz_head_root(out: u64) -> u64 {

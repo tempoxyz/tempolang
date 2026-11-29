@@ -5,7 +5,7 @@
 // d3xe_seam.tl for disk3 with D3_XE=1); tests/node/state_disk3/xe.sh diffs
 // the runs.
 //
-//   node_state_xe <steps> <seed> <store>
+//   node_state_xe <steps> <seed> <store> [trace] [bench rounds]
 //
 // Keys: 40 accounts (the store dump's three with storage first) and 12
 // slots of each. The driver plays xe: it keeps every key's value in each
@@ -23,7 +23,13 @@
 // parent is made. Keys are loaded with d3_fill_ahead (xe-owned) and handed back
 // (d3_release) at random once the watermark passed their last committed
 // write and no pending block wrote them, then loaded again, each load
-// checked against the committed state, and some reads through d3_read. In
+// checked against the committed state, and some reads through d3_read. A
+// forked reader (xe mode) answers keys the driver posts ahead (each
+// block's keys before it loads them, and random keys between blocks); the
+// driver takes its answers before it loads keys, at random after waiting
+// for every answer: an answer is inserted only under the epoch rule, and
+// every load is still checked against the committed state ("F" line: the
+// reader's counters). In
 // full mode the same blocks go through node/state_full.tl (ovl_open,
 // begin, the writes, state_root, ovl_seal, ovl_commit, ovl_drop).
 //
@@ -113,6 +119,9 @@ var dx_rels: u64;
 var dx_refills: u64;
 var dx_reads: u64;
 var dx_sum: u64;
+var dx_quiet: u64;                // xe mode: steps left in which no reader answer is taken
+var dx_recent: [u64; 64];         // keys the last commits wrote (a ring): hand-backs try them first
+var dx_recentn: u64;
 var dx_rejects: u64;
 var dx_rejdel: u64;
 var dx_text: [u8; 224] = "xe steps=| blocks=| commits=| drops=| switches=| rebuilds=| destroys=| releases=| refills=| reads=| fail=|mismatch step=| kind=| key=| rejects=| rejdel=|";
@@ -663,6 +672,58 @@ fn dx_make(s: u64, ps: u64) -> u64 {
     return 0;
 }
 
+// xe mode: the keys the write set names (and their accounts) asked of the
+// forked reader, then its answers taken, after waiting for all of them one
+// time in two.
+fn dx_fv_ahead() -> u64 {
+    if dz_mode() != 1 {
+        return 0;
+    }
+    let k = 0;
+    while k < dx_wn0 && k < DX_WMAX fuel DX_WMAX {
+        let kid = pf_r32(dx_wp(k), DX_WE, 0);
+        if kid < DX_NK && dx_held[kid] == 0 {
+            dz_post(kid);
+        }
+        let ak = dx_kacct(kid);
+        if kid >= DX_NA && ak < DX_NA && dx_held[ak] == 0 {
+            dz_post(ak);
+        }
+        k = k + 1;
+    }
+    if dx_quiet == 0 {
+        dz_take(dx_rand2() % 2);
+    }
+    return 0;
+}
+
+// xe mode, every 30 steps: every account key xe does not hold asked of the
+// reader and answered now, then 20 steps in which no answer is taken, so
+// that answers wait while the blocks change, commit, hand back and evict
+// some of those keys (the epoch rule must refuse them then).
+fn dx_fv_quiet() -> u64 {
+    if dz_mode() != 1 {
+        return 0;
+    }
+    if dx_quiet > 0 {
+        dx_quiet = dx_quiet - 1;
+        return 0;
+    }
+    if dx_step % 30 != 0 {
+        return 0;
+    }
+    let k = 0;
+    while k < DX_NA fuel 40 {
+        if dx_held[k] == 0 {
+            dz_post(k);
+        }
+        k = k + 1;
+    }
+    dz_sync();
+    dx_quiet = 20;
+    return 0;
+}
+
 // xe mode: every key the write set names loaded (xe holds what it writes),
 // each load checked against the committed state (no pending block wrote a
 // key xe does not hold).
@@ -825,6 +886,7 @@ fn dx_reject(p: u64, s: u64) -> u64 {
     let d0 = dx_destroys;
     dx_make(s, dx_state(p));
     dx_tr();
+    dx_fv_ahead();
     dx_hold_writes();
     let r = bufaddr(dx_rr);
     if p != DX_NONE {
@@ -853,6 +915,7 @@ fn dx_block(p: u64) -> u64 {
     dx_copy(s, dx_state(p));
     dx_make(s, dx_state(p));
     dx_tr();
+    dx_fv_ahead();
     dx_hold_writes();
     let d = dx_digp(x);
     pf_zero(d, 32);
@@ -938,6 +1001,8 @@ fn dx_commit(y: u64) -> u64 {
         let kid = dx_bkid(c, w);
         if kid < DX_NK {
             dx_lastw[kid] = dx_num[c];
+            dx_recent[dx_recentn % 64] = kid;
+            dx_recentn = wadd(dx_recentn, 1);
             if dx_bkind(c, w) == DX_K_DEL {
                 // a destroy: its slots' last write too
                 let j = 0;
@@ -1065,6 +1130,15 @@ fn dx_xe_step() -> u64 {
     }
     let r = dx_rand2() % 4;
     let kid = dx_rand2() % DX_NK;
+    if r == 0 && dx_recentn > 0 && dx_rand2() % 2 == 0 {
+        // a key a recent commit wrote: handed back (and evicted) soon after
+        // it changed, while a reader's answer from before may still wait
+        let m = dx_recentn;
+        if m > 64 {
+            m = 64;
+        }
+        kid = dx_recent[dx_rand2() % m];
+    }
     if r == 0 && dx_held[kid] == 1 && dx_pwrites(kid) == 0 && dx_lastw[kid] <= dz_wm() {
         dx_release(kid);
     } else if r == 1 && dx_held[kid] == 0 {
@@ -1073,6 +1147,15 @@ fn dx_xe_step() -> u64 {
         dx_reads = wadd(dx_reads, 1);
         if dx_same(kid, o, 0) == 0 {
             dx_bad(71, kid);
+        }
+    } else if r == 2 {
+        // keys read ahead that may be loaded much later (or never): their
+        // answers wait for a take, while blocks commit
+        if dx_held[kid] == 0 {
+            dz_post(kid);
+        }
+        if dx_rand2() % 8 == 0 && dx_quiet == 0 {
+            dz_take(0);
         }
     }
     return 0;
@@ -1225,6 +1308,7 @@ fn main() -> u64 {
     prestate_reset();
     dz_head(bufaddr(dx_head_dig));
     dz_head_root(bufaddr(dx_head_root));
+    dz_ready();
     dx_line('G', bufaddr(dx_head_root));
     dx_sum = dx_load_all();
     put('E');
@@ -1232,12 +1316,26 @@ fn main() -> u64 {
     put_num(dx_sum);
     put(10);
     flush();
+    // xe mode, the fill bench (d3xe_seam.tl dz_bench) instead of the blocks
+    let bench = dx_argn(5, 0);
+    if bench > 0 && dz_mode() == 1 {
+        dz_bench(bench);
+        dz_fv_end();
+        dx_saynum(10, dx_fail);
+        put(10);
+        flush();
+        if dx_fail != 0 {
+            return 1;
+        }
+        return 0;
+    }
     if steps > 100000000 {
         return pf_halt(DX_E);
     }
     let s = 1;
     while s <= steps fuel 100000000 {
         dx_step = s;
+        dx_fv_quiet();
         let k = dx_below(16);
         if k < 10 {
             let r = dx_below(10);
@@ -1258,8 +1356,14 @@ fn main() -> u64 {
                 dx_commit(y);
             }
         }
-        dx_xe_step();
-        dx_xe_step();
+        // (six xe steps a step: keys handed back, refilled and read ahead
+        // often enough that a reader's answer meets a key that changed and
+        // was evicted since it was read)
+        let xs = 0;
+        while xs < 6 fuel 6 {
+            dx_xe_step();
+            xs = xs + 1;
+        }
         dz_idle();
         s = s + 1;
     }
@@ -1288,6 +1392,7 @@ fn main() -> u64 {
         if dz_xo_n() != 0 {
             dx_bad(72, dz_xo_n());
         }
+        dz_fv_end();
     }
     dx_rebuilds = dz_rebuilds();
     // xe mode: the forked reader's checks, the keys xe held at them and the

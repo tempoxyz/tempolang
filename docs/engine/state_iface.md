@@ -52,7 +52,8 @@ A key is in exactly one tier at a time, and it moves only by an explicit hand-ov
 
 1. **Cold.** Its committed value is v3_rt's entry (resident) or the store's (not resident). Admission's
    prefetch makes the keys of the txs it admits resident (one io_uring batch; the device read happens
-   there, off L).
+   there, off L). Or L posts the kids it will fill (`d3_fv_post`) and a forked reader answers them with their
+   committed values and epochs; `d3_fv_take` inserts the answers the epoch rule keeps (disk3.md section 13).
 2. **Fill** (L: `d3_fill_ahead(kids, n, out)`, `xc_fill(o, kid, kind, out32)`). The entry is made resident
    if it is not (a key admission did not prefetch: one batch for the block's misses, counted), its
    committed value goes into xe's arena, and the entry is **marked xe-owned** (v3_rt word 0 bit 4). From
@@ -163,7 +164,7 @@ All of it is off the hot path: a switch happens only when consensus picks anothe
 
 | assumption | held by |
 |---|---|
-| no device read on L in steady state | admission's prefetch; L's misses are batched and counted (`d3_xe_stat` 0, 1) |
+| no device read on L in steady state | a forked reader's answers for the keys L posts ahead (`d3_fv_post`, `d3_fv_take` under the epoch rule, disk3.md section 13); admission's prefetch; L's misses are batched and counted (`d3_xe_stat` 0, 1, 12-19) |
 | a forked reader never takes an xe-owned entry's stale value | the `v3t_rd_a` / `v3t_rd_s` miss rule; tests/store/v3_rt.sh canaries 12, 13 |
 | eviction never drops an xe-owned entry | `v3t_evict_s1` / `v3t_evict_a1`; canary 11 |
 | no answer from disk3's nonce ring and seen tables (they copy committed values that are stale for xe-owned entries) | `d3h_open` turns them off in xe mode (off 13); tests/node/state_disk3/xe.sh checks it |
