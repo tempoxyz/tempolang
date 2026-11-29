@@ -161,11 +161,12 @@ var xo_ru: [u8; 144];
 // Frames xo_stack goes down: 2048 of 32 bytes, 64 KiB of stack.
 const XO_STKF = 2048;
 
-// Write the stack d frames below the caller's, once (as xe_ring.tl's
-// xq_stack). After fork(2) every private page is copy-on-write and the
-// stack below the parent's deepest call is not mapped at all, so a child's
-// first store to each stack page is a minor fault: the first time its hot
-// loop goes deeper than before it would take one there. xm_attach calls it.
+// Write the stack d frames below the caller's, once. After fork(2) every
+// private page is copy-on-write and the stack below the parent's deepest
+// call is not mapped at all, so a child's first store to each stack page is
+// a minor fault: the first time its hot loop goes deeper than before it
+// would take one there. xm_attach (xe_mem.tl) and xq_attach (xe_ring.tl)
+// call it; it is the only copy.
 @rec(XO_STKF) fn xo_stack(d: u64) -> u64 {
     if d == 0 {
         return 0;
