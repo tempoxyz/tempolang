@@ -751,9 +751,10 @@ fn np_send_framed(i: u64, m: u64, mn: u64) -> u64 {
         return 0;
     }
     let used = t - h;
-    // used + need > NP_OCAP (halting where that sum overflowed)
+    // used + need > NP_OCAP (halting where that sum overflowed); mn >
+    // NP_OCAP is the same case (need = mn + 32), for np_enqueue's @pre
     mem_add(used, need);
-    if need > NP_OCAP - used {
+    if mn > NP_OCAP || need > NP_OCAP - used {
         np_qdrops = mem_inc(np_qdrops);
         if now > mem_add(np_oprog[i], NP_STUCK_MS) {
             np_drop(i);
@@ -771,7 +772,7 @@ fn np_send_framed(i: u64, m: u64, mn: u64) -> u64 {
 
 // np_send_framed with member i's queued bytes at h..t: moves them to the
 // buffer's start when need bytes do not fit after them, then seals.
-@pre(i < NP_MAX && h <= t && t <= NP_OCAP) fn np_enqueue(i: u64, m: u64, mn: u64, need: u64, h: u64, t: u64, now: u64) -> u64 {
+@pre(i < NP_MAX && h <= t && t <= NP_OCAP && mn <= NP_OCAP) fn np_enqueue(i: u64, m: u64, mn: u64, need: u64, h: u64, t: u64, now: u64) -> u64 {
     if need > NP_OCAP - t {
         let ob = np_g_ob(i);
         let k = t - h;
@@ -792,7 +793,7 @@ fn np_send_framed(i: u64, m: u64, mn: u64) -> u64 {
     return np_seal_at(i, m, mn, t, now);
 }
 
-@pre(i < NP_MAX && t <= NP_OCAP) fn np_seal_at(i: u64, m: u64, mn: u64, t: u64, now: u64) -> u64 {
+@pre(i < NP_MAX && t <= NP_OCAP && mn <= NP_OCAP) fn np_seal_at(i: u64, m: u64, mn: u64, t: u64, now: u64) -> u64 {
     if t > NP_OSEAL {
         // never: need (mn + 32) bytes were free after t
         rt_fatal(70);
@@ -939,6 +940,11 @@ fn np_total(fl: u64) -> u64 {
         return 0;
     }
     np_rn[i] = 0;
+    if fl > NP_CAP + 16 {
+        // never: np_rlen dropped such a header (ns_open1's @pre)
+        rt_fatal(70);
+        return 0;
+    }
     let n = ns_open1(np_g_c(i), mem_at(b, NP_RCAP, ns_vlen), fl, np_buf);
     if n == NS_FAIL {
         np_bad = mem_inc(np_bad);

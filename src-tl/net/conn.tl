@@ -176,6 +176,10 @@ const NC_OMIN = 65536;
 }
 
 @span(c, NS_BYTES) fn nc_send(c: u64, fd: u64, msg: u64, n: u64) -> u64 {
+    if n > CP_NMAX {
+        // larger than a record's plaintext (crypto/chacha20poly1305.tl)
+        return NC_E_IO;
+    }
     nc_room(mem_add(n, 64));
     let k = ns_seal(c, msg, n, nc_g_out());
     if sk_write_all(fd, nc_out, k) != 0 {
@@ -231,6 +235,10 @@ const NC_OMIN = 65536;
             return NS_FAIL;
         }
         n16 = n + 16;
+    }
+    if n16 > NS_RMAX {
+        // larger than a record (crypto/chacha20poly1305.tl's CP_NMAX)
+        return NS_FAIL;
     }
     nc_room(mem_add(n16, 64));
     if sk_read_exact(fd, nc_out, n16, NC_HS_MS) != 0 {
