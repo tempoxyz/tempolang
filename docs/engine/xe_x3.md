@@ -84,7 +84,14 @@ Per proposal, on the leader, after selection:
    same epoch, exec's batched write-back at the block's end, would not show),
    then the receipts into the open receipts trie at keys 0..h-1 with
    cumulative gas and bloom (xe_nb.tl xe_take's tails, the lanes, the RPC's
-   kept receipts). The import's own receipts start at h and its gas at the
+   kept receipts). With r3 roots (TL_FULL_R3=1), right after the writes
+   and before the receipts, the segment's dirty records go to r3 at once
+   (xe_nst.tl xn_root_early, store/state_r3.tl sr3_early: the root's stream,
+   mid-block), so r3's workers apply and hash them during the receipts, the
+   general segment and the receipts root rather than after the block's
+   close; a record written again is marked and streamed again at the root,
+   and a slot whose account is absent at that point stays dirty for the
+   root to decide. TL_XE3_NOR3E=1 streams at the root only, as before. The import's own receipts start at h and its gas at the
    segment's: roots, receipts root, bloom and the seal stay the node's.
 5. **General**: xpp_exec_once assembles and executes the rest as today
    (build-mode imp_execute on just those refs; failed ones struck and the
@@ -242,22 +249,32 @@ general transactions), x3_fill= (cells read from the node state), x3_inv=
 (ring slots caught up from general transactions), x3_drop= (cache drops,
 total), x3_rev= (reverts undone), x3_cut= (blocks cut in the hot segment),
 and L's ns a transaction, every phase from xe_exec_run's clock (the XP
-line's exe_us = fill + kernel + emit + roots + general): x3_fill_ns (records
+line's exe_us = fill + kernel + emit + roots + rest): x3_fill_ns (records
 and cold cells, a hot transaction; x3_prep_ns is the records' part: walk,
 recovery, hashes), x3_k_ns (kernel and the segment's keys), x3_emit_ns (the
-writes and receipts; x3_rcpt_ns the receipts), x3_gen_ns (a general
-transaction: the execution less the other three and the roots, so with the
-cache's catch-up and every round's re-execution of a block that struck a
-transaction); then x3_why=<reason>:<count>,... (why each transaction of the
-selection did not run hot; "-" when all did). Then x3_rfill_us= (us in the
-ring and seen fills, x3_ring_need, and the drops), x3_once_us= (the
-one-time us the selection did not learn: cold account fills past
-X3_FILL_SS a candidate), x3_pf= (keys queued for prefetch; 0 over the full
-state) and xpp_xns= (the selection's learned execution ns a transaction
-after this block). RESULT adds x3_blk= (blocks with a hot segment), the
-totals of the first three, the final xpp_xns= and xpp_xs_max= (the largest
-sample learned, ns a transaction). Both end with x3_rfill_n= (values the
-ring and seen fills read from the node: x3_ring_need's and x3_ring_sync's).
+writes, the early r3 stream and the receipts; x3_rcpt_ns the receipts),
+x3_rest_us (us, the block's: the execution less the other three and the
+roots, so the general segment, the import's per-block work, the cache's
+catch-up and every round's re-execution of a block that struck a
+transaction; RESULT gives its mean a block. It replaced x3_gen_ns, which
+divided this per-block rest by the block's few general transactions and
+read as tens of us a transaction); then x3_why=<reason>:<count>,... (why
+each transaction of the selection did not run hot; "-" when all did). Then
+x3_rfill_us= (us in the ring and seen fills, x3_ring_need, and the drops),
+x3_once_us= (the one-time us the selection did not learn: cold account
+fills past X3_FILL_SS a candidate), x3_pf= (keys queued for prefetch; 0
+over the full state) and xpp_xns= (the selection's learned execution ns a
+transaction after this block). RESULT adds x3_blk= (blocks with a hot
+segment), the totals of the first three, the final xpp_xns= and
+xpp_xs_max= (the largest sample learned, ns a transaction). Both end with
+x3_rfill_n= (values the ring and seen fills read from the node:
+x3_ring_need's and x3_ring_sync's); the XP line then gives the block's us:
+x3_asm_us (x3_hot's end to the import: the general block's assembly and
+decode), x3_imp_us (the imports less emit and roots: senders, block begin
+and end, the general transactions), x3_aft_us (x3_after), x3_r3s_us and
+x3_r3w_us (r3's streaming, early and at the root, and its root wait; 0
+without r3) and x3_root_us (the receipts and state roots, the P line's
+root_us).
 
 x3_why's reasons (xe_x3.tl's list): 1 TL_XE=3 off for the block (the fork,
 a zone, TL_PAR workers), 2 no hot segment (no cache, or no candidate); the

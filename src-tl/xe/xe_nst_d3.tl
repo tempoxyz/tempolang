@@ -230,3 +230,14 @@ fn xn_jacct(i: u64) -> u64 {
     }
     return v;
 }
+
+// r3's counter k (xe_nst.tl's): disk3's roots are its pipeline's, not
+// timed here.
+@total fn xn_r3_us(k: u64) -> u64 {
+    return 0;
+}
+
+// (xe_nst.tl's) disk3's writes reach its r3 as they are made.
+@total fn xn_root_early() -> u64 {
+    return 0;
+}

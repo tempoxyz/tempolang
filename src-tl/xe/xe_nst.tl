@@ -136,3 +136,16 @@ fn xn_jacct(i: u64) -> u64 {
     }
     return v;
 }
+
+// r3's counter k (store/state_r3.tl sr3_stat: 4 its streaming us, 5 its
+// root wait us, running totals; 0 without the engine), for x3's XP line.
+@total fn xn_r3_us(k: u64) -> u64 {
+    return sr3_stat(k);
+}
+
+// The state's records written so far to its root engine now, mid-block
+// (store/state_r3.tl sr3_early: r3's workers hash them while the block
+// goes on); 1 when it streamed, 0 without r3.
+fn xn_root_early() -> u64 {
+    return sr3_early();
+}

@@ -31,3 +31,13 @@ fn sr3_rebase() -> u64 {
 @total fn sr3_img_ready() -> u64 {
     return st_img_ready();
 }
+
+// Counters for the node's lines (state_r3.tl's): none without the engine.
+@total fn sr3_stat(k: u64) -> u64 {
+    return 0;
+}
+
+// No engine: nothing streams mid-block.
+@total fn sr3_early() -> u64 {
+    return 0;
+}

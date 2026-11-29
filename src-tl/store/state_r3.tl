@@ -117,6 +117,7 @@ var sr3_n_rebuild: u64;            // catch-ups that rebuilt the tries
 var sr3_n_start: u64;              // r3 starts
 var sr3_ns_stream: u64;            // streaming, ns
 var sr3_ns_wait: u64;              // the wait for the root after the close, ns
+var sr3_n_early: u64;              // mid-block streams (sr3_early)
 
 @trusted("raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own SR3_ENVB-byte sr3_env, close; the bytes read") fn sr3_env_read() -> u64 {
     let fd = syscall6(2, bufaddr(sr3_envpath), 0, 0, 0, 0, 0);
@@ -675,6 +676,13 @@ fn sr3_rebase() -> u64 {
 // one's r3_delacct drops its storage, so its slots are skipped); the marks
 // dropped, the records listed for the tries' catch-up.
 fn sr3_stream() -> u64 {
+    return sr3_stream1(0);
+}
+
+// sr3_stream, or with early 1 mid-block (sr3_early): a slot whose account
+// is absent now stays dirty and listed (the root decides it), so no slot
+// is skipped for an account the rest of the block creates.
+fn sr3_stream1(early: u64) -> u64 {
     let an = st_dan;
     if an > ST_D_CAP {
         exit(83);
@@ -703,23 +711,52 @@ fn sr3_stream() -> u64 {
         exit(83);
     }
     i = 0;
+    let kept = 0;
     if dn > 0 {
         let ds = st_ds_s();
         let q = r3_prod(SR3_P_SLOT);
         while i < dn fuel ST_D_CAP {
             let s = st_sr(load64(ds + 8 * i));
-            store64(s + ST_S_DIRTY, 0);
             let o = st_ar(load64(s + ST_S_ACCT));
             if load64(o + ST_A_EXISTS) == 1 {
+                store64(s + ST_S_DIRTY, 0);
                 r3_slot(q, o + ST_A_HKEY, s + ST_S_HSLOT, s + ST_S_VAL);
                 sr3_n_slot = wadd(sr3_n_slot, 1);
+                sr3_pend_s(s);
+            } else if early == 1 && kept <= i {
+                store64(ds + 8 * kept, load64(ds + 8 * i));
+                kept = kept + 1;
+            } else {
+                store64(s + ST_S_DIRTY, 0);
+                sr3_pend_s(s);
             }
-            sr3_pend_s(s);
             i = i + 1;
         }
     }
-    st_dsn = 0;
+    if kept > ST_D_CAP {
+        exit(83);
+    }
+    st_dsn = kept;
     return 0;
+}
+
+// Mid-block, the records written so far to r3 at their values now
+// (store/state_r3.tl's root stream, early: xe's TL_XE=3 leader calls it
+// once its hot segment is in the state, src-tl/xe/xe_x3.tl xe_hot_put), so
+// r3's workers apply and hash them while the block goes on instead of
+// after its close. The invariant holds as at a root: a record written
+// again is marked dirty again and streamed again (r3 applies its records
+// in order, the last value stands), and the block's root streams the
+// rest. 1 when it streamed; 0 when r3 does not run in this process.
+fn sr3_early() -> u64 {
+    if st_r3 == 0 || sr3_up == 0 || st_in_block == 0 || sr3_inl == 1 || r3_isprod() == 0 {
+        return 0;
+    }
+    let t0 = r3s_now();
+    sr3_stream1(1);
+    sr3_ns_stream = wadd(sr3_ns_stream, wsub(r3s_now(), t0));
+    sr3_n_early = wadd(sr3_n_early, 1);
+    return 1;
 }
 
 // state_root with st_r3 1 and st_root_ok 0: the root into st_rootb.

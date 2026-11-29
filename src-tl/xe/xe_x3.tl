@@ -130,6 +130,7 @@ const X3_FILL_SS = 200;            // us a candidate: cold fills up to this are 
 
 var x3_k1: [u8; 16] = "TL_XE3_CANARY=";
 var x3_k2: [u8; 16] = "TL_XE3_ARRIVAL=";
+var x3_k3: [u8; 16] = "TL_XE3_NOR3E=";
 var x3_arr: u64;                   // TL_XE3_ARRIVAL=1: the block in arrival order, the hot segment its leading run
 
 // x3_why's reasons, one per transaction of a block that the kernel did not
@@ -206,6 +207,7 @@ var x3_arm: u64;                   // 1: the next import's xe_hot_put writes the
 var x3_hb: u64;                    // xe_hot_base: the receipts xe_hot_put put
 var x3_jm: u64;                    // the journal's length after the segment's writes
 var x3_jset: u64;                  // 1: xe_hot_put ran in the last execution
+var x3_r3e: u64;                   // 1: the segment's records go to r3 at once (xe_hot_put; TL_XE3_NOR3E=1: at the root, as before)
 
 // Counters: the last proposal's, then totals.
 var x3_l_hot: u64;
@@ -218,9 +220,17 @@ var x3_l_fus: u64;                 // us: fill (the records' completion and the 
 var x3_l_kus: u64;
 var x3_l_eus: u64;
 var x3_l_rus: u64;                 // us: emit's receipts (in x3_l_eus)
-var x3_l_xus: u64;                 // us: the general segment (x3_done)
+var x3_l_xus: u64;                 // us: the execution's rest (x3_done): exe less fill, kernel, emit and roots
 var x3_l_rfus: u64;                // us: the ring and seen fills (x3_ring_need) and drops (x3_drop) of this proposal
 var x3_l_rfn: u64;                 // the node reads they made (ring slots, seen entries)
+var x3_l_t2: u64;                  // the clock when x3_hot ended (0: the first import's start taken)
+var x3_l_aus: u64;                 // us: from x3_hot's end to the first import's start (the general block's assembly and decode)
+var x3_l_ius: u64;                 // us: the imports (every round's imp_execute, with emit and roots)
+var x3_l_afus: u64;                // us: x3_after (the cache's catch-up)
+var x3_l_r3s0: u64;                // r3's streaming and wait us (xn_r3_us) at x3_hot's start
+var x3_l_r3w0: u64;
+var x3_l_r3s: u64;                 // us: of this proposal's roots, r3's streaming and its wait
+var x3_l_r3w: u64;
 var x3_l_once: u64;                // us: its one-time costs, which the selection does not learn (x3_once_us)
 var x3_l_pfq: u64;                 // keys queued for prefetch (xn_pf, xn_pf_acct)
 var x3_pfs: u64;                   // prefetch passes (X3_APF's serial)
@@ -244,7 +254,8 @@ var x3_u_k: u64;
 var x3_u_e: u64;
 var x3_u_r: u64;
 var x3_u_x: u64;                   // the executions' us (xe_exec_run's clock)
-var x3_u_g: u64;
+var x3_u_rest: u64;                // the executions' rests (x3_l_xus) in all
+var x3_u_xblk: u64;                // executions x3_done counted
 
 // ---- memory --------------------------------------------------------------------
 
@@ -413,6 +424,10 @@ fn x3_init() -> u64 {
     x3_arr = 0;
     if xe_getenv(bufaddr(x3_k2), 15) == 1 {
         x3_arr = 1;
+    }
+    x3_r3e = 1;
+    if xe_getenv(bufaddr(x3_k3), 13) == 1 {
+        x3_r3e = 0;
     }
     x3_ep = 0;
     x3_valid = 0;
@@ -1668,6 +1683,14 @@ fn x3_keys(h: u64) -> u64 {
     x3_l_rfus = 0;
     x3_l_rfn = 0;
     x3_l_once = 0;
+    x3_l_t2 = 0;
+    x3_l_aus = 0;
+    x3_l_ius = 0;
+    x3_l_afus = 0;
+    x3_l_r3s = 0;
+    x3_l_r3w = 0;
+    x3_l_r3s0 = xn_r3_us(4);
+    x3_l_r3w0 = xn_r3_us(5);
     x3_l_pfq = 0;
     let c0 = 0;
     while c0 < X3_WN fuel X3_WN {
@@ -1977,6 +2000,7 @@ fn x3_keys(h: u64) -> u64 {
     }
     x3_keys(h);
     let t2 = imp_now_us();
+    x3_l_t2 = t2;
     x3_l_hot = h;
     x3_l_fus = wsub(t1, t0);
     x3_l_kus = wsub(t2, t1);
@@ -2103,6 +2127,10 @@ fn x3_why(w: u64) -> u64 {
 // writes the segment (armed while the cache is live, a segment of 0 too:
 // the journal's mark is set there).
 fn x3_arm_on() -> u64 {
+    if x3_l_t2 != 0 {
+        x3_l_aus = wsub(imp_now_us(), x3_l_t2);
+        x3_l_t2 = 0;
+    }
     x3_arm = x3_live;
     x3_hb = 0;
     x3_jset = 0;
@@ -2110,6 +2138,7 @@ fn x3_arm_on() -> u64 {
 }
 
 fn x3_arm_off(us: u64) -> u64 {
+    x3_l_ius = wadd(x3_l_ius, us);
     x3_arm = 0;
     x3_hb = 0;
     return 0;
@@ -2348,6 +2377,12 @@ fn x3_put_nonce(h: u64) -> u64 {
         tp_miss = 0;
         sx_reset();
         tp_miss = tm;
+        // the segment's records to the root engine now (r3: its workers
+        // hash them during the receipts, the general segment and the
+        // receipts root rather than after the block's close)
+        if x3_r3e == 1 {
+            xn_root_early();
+        }
     }
     // the journal from here on: a new epoch, so a record the segment wrote
     // is journaled again when the general segment or exec's batched
@@ -2497,6 +2532,13 @@ fn x3_inv() -> u64 {
 // wrote; then it is the parent's post-state plus this block's, valid once
 // the block is sealed (x3_sealed).
 fn x3_after(ok: u64) -> u64 {
+    let t0 = imp_now_us();
+    x3_after1(ok);
+    x3_l_afus = wsub(imp_now_us(), t0);
+    return 0;
+}
+
+fn x3_after1(ok: u64) -> u64 {
     if x3_live == 0 {
         return 0;
     }
@@ -2545,9 +2587,12 @@ fn x3_done(exe: u64) -> u64 {
     if x3_l_xus > exe {
         x3_l_xus = 0;
     }
+    x3_l_r3s = wsub(xn_r3_us(4), x3_l_r3s0);
+    x3_l_r3w = wsub(xn_r3_us(5), x3_l_r3w0);
+    x3_u_rest = wadd(x3_u_rest, x3_l_xus);
+    x3_u_xblk = wadd(x3_u_xblk, 1);
     x3_u_e = wadd(x3_u_e, x3_l_eus);
     x3_u_r = wadd(x3_u_r, x3_l_rus);
-    x3_u_g = wadd(x3_u_g, x3_l_xus);
     x3_u_x = wadd(x3_u_x, exe);
     return 0;
 }
@@ -2573,14 +2618,14 @@ fn x3_done(exe: u64) -> u64 {
 
 // ---- counters ----------------------------------------------------------------------
 
-var x3_w: [u8; 256] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_gen_ns x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n ";
+var x3_w: [u8; 384] = "x3_hot x3_gen x3_fill x3_inv x3_ring x3_drop x3_rev x3_cut x3_fill_ns x3_k_ns x3_emit_ns x3_rest_us x3_prep_ns x3_rcpt_ns x3_blk x3_rfill_us x3_once_us x3_pf xpp_xns xpp_xs_max x3_rfill_n x3_asm_us x3_imp_us x3_aft_us x3_r3s_us x3_r3w_us x3_root_us ";
 
 // Word k of x3_w, then "=" v.
 fn x3_kv(k: u64, v: u64) -> u64 {
     put(' ');
     let i = 0;
     let w = 0;
-    while i < 256 && w <= k fuel 256 {
+    while i < 384 && w <= k fuel 384 {
         let c = x3_w[i];
         if c == ' ' {
             w = wadd(w, 1);
@@ -2624,7 +2669,7 @@ fn x3_summary() -> u64 {
     x3_kv(8, xe_per(x3_l_fus, 1000, h));
     x3_kv(9, xe_per(x3_l_kus, 1000, h));
     x3_kv(10, xe_per(x3_l_eus, 1000, h));
-    x3_kv(11, xe_per(x3_l_xus, 1000, g));
+    x3_kv(11, x3_l_xus);
     x3_kv(12, xe_per(x3_l_pus, 1000, h));
     x3_kv(13, xe_per(x3_l_rus, 1000, h));
     x3_kv(15, x3_l_rfus);
@@ -2632,6 +2677,12 @@ fn x3_summary() -> u64 {
     x3_kv(17, x3_l_pfq);
     x3_kv(18, xpp_xns);
     x3_kv(20, x3_l_rfn);
+    x3_kv(21, x3_l_aus);
+    x3_kv(22, wsub(wsub(x3_l_ius, x3_l_eus), pr_stg[PR_G_ROOT]));
+    x3_kv(23, x3_l_afus);
+    x3_kv(24, x3_l_r3s);
+    x3_kv(25, x3_l_r3w);
+    x3_kv(26, pr_stg[PR_G_ROOT]);
     x3_wprint(0);
     return 0;
 }
@@ -2690,7 +2741,7 @@ fn x3_result() -> u64 {
     x3_kv(8, xe_per(x3_u_fill, 1000, h));
     x3_kv(9, xe_per(x3_u_k, 1000, h));
     x3_kv(10, xe_per(x3_u_e, 1000, h));
-    x3_kv(11, xe_per(x3_u_g, 1000, g));
+    x3_kv(11, xe_per(x3_u_rest, 1, x3_u_xblk));
     x3_kv(12, xe_per(x3_u_prep, 1000, h));
     x3_kv(13, xe_per(x3_u_r, 1000, h));
     x3_kv(14, x3_n_blk);
