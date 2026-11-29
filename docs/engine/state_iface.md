@@ -168,9 +168,10 @@ All of it is off the hot path: a switch happens only when consensus picks anothe
 
 ## 7. Phases: xe over disk3 in the node
 
-Agreed by xe's lead, its state-interface lane and its scheduler lane.
+Agreed by xe's lead, its state-interface lane and its scheduler lane. Neither phase is on main yet: `XE_COLD=disk3`, the scheduler's `TL_XE=3` blocks and
+the arena invalidation below are being built.
 
-- **Phase 1 (now): disk3's overlay is the one source of truth.** `STATE_FILES=xe XE_COLD=disk3` builds
+- **Phase 1 (being built): disk3's overlay is the one source of truth.** `STATE_FILES=xe XE_COLD=disk3` builds
   xe's files over disk3's state files (node/sources.sh) instead of the in-memory state. xe reads and writes
   only through disk3's state interface: `xe_nst.tl` (`state_sload`, `state_sstore`, `state_account`;
   disk3 answers `state_hint_*` with no handle) and, for the scheduler's `TL_XE=3` blocks, `xe_cold_mem.tl`'s
@@ -190,7 +191,10 @@ Agreed by xe's lead, its state-interface lane and its scheduler lane.
 
 ## 8. Parallel execution over disk3
 
-Two kinds of parallel execution have to run over disk3, and they need different things from it. Today
+Two kinds of parallel execution have to run over disk3, and they need different things from it.
+Verifier workers belong to disk3 without xe: with `D3_XE=1` no kept overlay slots exist (the stager's
+entry is built at the commit), so the ring base below does not apply, and xe verifies with `xe_par_block`,
+whose shards touch no disk3 call (xe_par.tl calls no `bk_state_*`, `d3_*`, `xc_*` or `v3t_*`). Today
 disk3 vetoes both (`if_par_veto`, node/state_disk3.tl at the store's open and at every block's begin):
 every block runs in the validator's process, because a forked worker reading the record table would
 race its one writer, and a worker writing would halt (93).
@@ -199,7 +203,7 @@ race its one writer, and a worker writing would halt (93).
 |---|---|---|
 | what a worker reads | the state at the block's parent: committed values plus the pending path above the head | only xe's arenas, which L filled before the block |
 | what it writes | nothing shared: a record of its transactions' reads and writes | its own columns and its own xq ring of final write-set entries |
-| who merges | the verifier replays each record whose reads still match its own state (`imp_px_exec`), in block order, into disk3's open block | L copies the rings into the block's write-set range (`xw_take`), one entry per key |
+| who merges | the verifier replays each record whose reads still match its own state (`imp_px_trust_rec` / `imp_px_commit_rec`), in block order, into disk3's open block | L copies the rings into the block's write-set range (`xw_take`), one entry per key |
 | r3 and the stager see | the verifier's writes, through disk3's write calls (`d3s_*`), as today | one write-set range: L streams it into r3, the stager stages it at commit (sections 3 and 4) |
 | disk3 must provide | per-worker read views at the parent (8.1), and the veto lifted for those forks only (8.3) | the fill API and the block range (sections 2 to 4): nothing per shard |
 
@@ -231,6 +235,14 @@ child. N workers generalize it:
   validator nearly every block is kept, so it is rare, but not never.
 - **At a commit** a persistent worker drops the committed slot from its base and pins the new committed
   view (`d3r_pin`): committed values come through the reader protocol from then on, not from the ring.
+- **Limits and refusals.** The base may fill at most half of the forked reader's overlay today (`D3R_AN`
+  65,536 accounts, `D3R_SN` 262,144 slots; past it the claim exits 84), so the worker side sizes it for a
+  whole path of verify blocks. A worker that cannot answer `has_storage` exactly exits 82: the verifier then
+  runs that transaction itself (or the block in its own process).
+- **Workers do not warm L.** Their reads never insert into the record table, so L's replay check
+  (`exec_par_trust` / `exec_par_commit`) reads the same keys again and takes the miss path unless the block-begin prefetch
+  (`d3pf_block` at `bk_state_begin_block`) made them resident. The A/B counts L's execution-time store reads beside
+  the merge's us/tx.
 - **What a pin costs.** Each worker holds a v2 reader slot (8 of `V2E_SLOTS` = 64 for 8 workers, beside
   r3's workers, the build child, the mempool process and the nonce builder). The v2 pages a pinned view
   can still read are not freed after a merge, so disk and page cache grow while a pin is old. Eviction in
@@ -278,6 +290,15 @@ child. N workers generalize it:
 | N claimed workers, slots per worker, the veto lifted for them | to build: the store side by W1 (`d3c_arm` generalized to N reader slots reserved at open, typed so a token is claimed once), the import / vpx glue and the merge by W8 |
 | persistent workers following the stager ring | to build: the per-hand-off ring check and the export of the path's other slots (W1); vpx's hand-off over them instead of `ovl_mirror` (W8) |
 | xe's shard merge and one r3 producer | on main for xe (`xw_take`, xq rings); its disk3 side is the seam (sections 2 to 4) |
+
+xe's own verify path still needs:
+
+| piece | owner |
+|---|---|
+| a kid per balance cell; shards' slices as kid entries with old values; the verify driver (block to records, segment split, fill pass, root compare, the reject path) | xe |
+| node verification routed to xe under `D3_XE=1` | W8 with xe |
+| `d3_block_ws` by a digest index (today a scan of the 1,040 pending slots, 372,646 instructions); `d3_fill_ahead` fed by a forked reader so L reads no device; the reject path in tests/node/state_disk3/xe.sh | W1 |
+| the seam streaming through xe_r3.tl (`xr3_part` / `xr3_block`) instead of an `r3_slot` per entry | W1 with W2 |
 
 The verifier-worker path is what W7's verify profile asks for: TL_PAR's veto is why disk3 verifies
 sequentially today (verify execution 14.8 us/tx against the builder's 11.1 on the AWS matrix).
