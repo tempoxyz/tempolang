@@ -763,10 +763,11 @@ if [ -f tests/node/ft/run.sh ] && grp val_full && want ft; then
 fi
 
 # The xe kernel in the offline builder (tests/node/xe_m1/run.sh): with
-# TL_XE=1 the builder prints the same chain byte for byte on three inputs
-# (TXG, expiring, a mix with handoffs), the shadow mode agrees per
-# transaction, an HD_FT=0 validator imports the xe chain, and the canary
-# breaks the comparison.
+# TL_XE=1 the builder prints the same chain byte for byte on eight inputs
+# (TXG, expiring, a mix with handoffs, all and 55% transferWithMemo, and
+# three on a ring that has come round: evictions, the wrap, a full ring),
+# the shadow mode agrees per transaction, an HD_FT=0 validator imports the
+# xe chain, and the canaries break the comparison.
 if [ -f tests/node/xe_m1/run.sh ] && grp val_full && want xe_m1; then
   if sh tests/node/xe_m1/run.sh "$TL0C" > "$T/xe_m1.log" 2>&1; then ok "xe_m1 ($(tail -n 1 "$T/xe_m1.log"))"; else bad xe_m1 "$(tail -n 3 "$T/xe_m1.log" | tr '\n' ' ')"; fi
   took xe_m1
