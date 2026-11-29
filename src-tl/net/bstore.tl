@@ -35,8 +35,29 @@
 //   bs_ecl(e) / bs_ebl(e) / bs_eh(e)  an entry's certificate and block
 //                                  lengths and height
 //   bs_sync()                      fdatasync
+//   bs_wstart() -> 1 forked        the writes on a forked writer from here on
+//                                  (below); bs_wstop() / bs_wdrain()
 // bs_n entries indexed, bs_size the file's length, bs_trunc the bytes cut
 // off a torn tail at open, bs_puts records appended since.
+//
+// The forked writer (bs_wstart, the validator with TL_BS_W=1: node/
+// val_glue.tl node_start, before the state loads). bs_put on the process
+// that forked it builds the record in a shared byte ring instead of
+// bs_wbuf (one copy of the block, with the checksum word 0), indexes it at
+// its file offset and returns 1 at once; the writer process takes the
+// ring's entries in order, sums each one (the same FNV-1a over the same
+// bytes, so the file is byte-identical) and pwrites it at that offset,
+// then publishes the file's written end. bs_read of a record past that end
+// waits for it, so every reader sees what bs_put stored. The file and the
+// write order are the same as without it; what changes is when the bytes
+// reach the kernel: a few ms after bs_put rather than inside it. The writer
+// has no death signal: when its parent dies it drains the ring first, and
+// it holds an exclusive flock on the file (shared with the parent's open
+// file), which bs_open waits on (up to 10 s), so a restart never opens the
+// store while the old writer still appends. A failed write halts the
+// producer at its next bs_put or bs_read (without the writer bs_put
+// returned 0 and the record was cut at the next open). A process forked
+// from the producer later (bs_wme is not its pid) writes as before.
 
 const BS_HDR = 64;
 const BS_MAGIC = 1396855892;
@@ -130,6 +151,21 @@ fn bs_tab(k: u64, i: u64) -> u64 {
     let i = 0;
     while i < n fuel 4294967296 {
         mem_st8(dst, n, i, mem_ld8(src, n, i) & 255);
+        i = i + 1;
+    }
+    return n;
+}
+
+// bs_cpy 8 bytes at a time: dst and src do not overlap (a record buffer and
+// the caller's bytes, or two buffers of the resolver).
+@trusted("raw 8-byte loads and stores inside the declared spans dst..dst+n and src..src+n, then the last n % 8 bytes one at a time; callers pass non-overlapping spans") @span(dst, n, src, n) @pre(n <= 8389632) fn bs_mv(dst: u64, src: u64, n: u64) -> u64 {
+    let i = 0;
+    while i + 8 <= n fuel 1048576 {
+        store64(dst + i, load64(src + i));
+        i = i + 8;
+    }
+    while i < n fuel 8 {
+        store8(dst + i, load8(src + i));
         i = i + 1;
     }
     return n;
@@ -453,6 +489,8 @@ fn bs_prune() -> u64 {
 }
 
 fn bs_open(path: u64, cap: u64) -> u64 {
+    // this process's writer drained and gone before the tables change
+    bs_wstop();
     if cap > BS_CAPMAX {
         // the tables could not be allocated
         rt_fatal(70);
@@ -498,6 +536,14 @@ fn bs_open(path: u64, cap: u64) -> u64 {
         bs_cap = 0;
         return 0;
     }
+    // an earlier process's writer still draining holds the file's flock:
+    // wait for it (10 s at most), then let go of the probe
+    let lk = 0;
+    while bs_sysc(73, fd, 6) != 0 && lk < 1000 fuel 1000 {
+        bs_nap(10000);
+        lk = lk + 1;
+    }
+    bs_sysc(73, fd, 8);
     bs_fd = fd;
     let size = bs_sys_end(fd);
     if sk_bad(size) {
@@ -578,6 +624,9 @@ fn bs_open(path: u64, cap: u64) -> u64 {
     if e != U64_ALL && mem_eq(bs_ed(e), d, 32) == 1 && (cl == 0 || bs_ecl(e) != 0) {
         return 0;
     }
+    if bs_wpid != 0 && bs_wmine() == 1 {
+        return bs_wput(h, d, c, cl, b, bl);
+    }
     let r = bs_g_wbuf();
     bs_put32(r, BS_MAGIC);
     bs_put32(r + 4, cl);
@@ -586,7 +635,7 @@ fn bs_open(path: u64, cap: u64) -> u64 {
     bs_put64(r + 16, h);
     bs_cpy(r + 24, d, 32);
     bs_cpy(r + BS_HDR, c, cl);
-    bs_cpy(r + BS_HDR + cl, b, bl);
+    bs_mv(r + BS_HDR + cl, b, bl);
     bs_put64(r + 56, bs_sum(r, cl + bl));
     let len = BS_HDR + cl + bl;
     let sz = bs_size;
@@ -634,7 +683,9 @@ fn bs_open(path: u64, cap: u64) -> u64 {
         rt_fatal(70);
         return 0;
     }
-    if bs_pread(dst, len, bs_tld(1, e)) == 0 {
+    let off = bs_tld(1, e);
+    bs_wsee(wadd(off, len));
+    if bs_pread(dst, len, off) == 0 {
         return 0;
     }
     bs_cl = bs_get32(dst + 4);
@@ -653,4 +704,394 @@ fn bs_open(path: u64, cap: u64) -> u64 {
         syscall6(75, bs_fd, 0, 0, 0, 0, 0);
     }
     return 0;
+}
+
+// --- the forked writer -----------------------------------------------------------
+
+// The shared ring: BS_WRN bytes of entries, each BS_WE bytes (file offset
+// @0, record length @8; length U64_ALL: skip to the ring's start) then the
+// record, rounded up to 64 bytes. An entry starts only where a largest
+// record fits before the ring's end, so a record is never split.
+const BS_WRN = 67108864;
+const BS_WE = 16;
+// BS_WE + BS_RMAX: an entry's span
+const BS_WSPAN = 8389712;
+// control page words (each written by one side)
+const BS_W_HEAD = 0;       // ring bytes published (producer)
+const BS_W_TAIL = 64;      // ring bytes released (writer)
+const BS_W_END = 128;      // the file's written end: every record below it written (writer)
+const BS_W_ERR = 192;      // a write failed (writer)
+const BS_W_STOP = 256;     // drain and exit (producer)
+const BS_W_N = 320;        // records written (writer)
+const BS_W_NS = 328;       // ns the writer spent summing and writing (writer)
+
+var bs_wc: u64;            // the control page (shared, 4096 bytes) or 0
+var bs_wr: u64;            // the ring (shared, BS_WRN bytes) or 0
+var bs_wpid: u64;          // the writer's pid while it runs
+var bs_wme: u64;           // the producer's pid
+var bs_whead: u64;         // the producer's head
+var bs_wwaits: u64;        // producer: naps for room in the ring
+var bs_wsees: u64;         // producer: naps in bs_read for a record not yet written
+var bs_wts: [u8; 16];
+
+// Scalar syscalls tl0c proves: getpid 39, getppid 110, exit_group 231;
+// any other halts.
+fn bs_sysk(nr: u64, a: u64, b: u64) -> u64 {
+    if nr == 39 {
+        return syscall6(39, 0, 0, 0, 0, 0, 0);
+    }
+    if nr == 110 {
+        return syscall6(110, 0, 0, 0, 0, 0, 0);
+    }
+    if nr == 231 {
+        return syscall6(231, a, 0, 0, 0, 0, 0);
+    }
+    rt_fatal(70);
+    return 0;
+}
+
+@trusted("raw syscalls fork (57), flock (73) and wait4 (61, NULL status and rusage) on scalar arguments; any other nr goes to the checked bs_sysk; raw kernel result") fn bs_sysc(nr: u64, a: u64, b: u64) -> u64 {
+    if nr == 73 {
+        return syscall6(73, a, b, 0, 0, 0, 0);
+    }
+    if nr == 61 {
+        return syscall6(61, a, 0, 0, 0, 0, 0);
+    }
+    if nr == 57 {
+        return syscall6(57, 0, 0, 0, 0, 0, 0);
+    }
+    return bs_sysk(nr, a, b);
+}
+
+@trusted("raw syscalls: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE), halting when it fails, then madvise(MADV_POPULATE_WRITE) over it (pages faulted in, zero; result ignored): the result maps n bytes shared with the processes forked after it") @span(return, n) fn bs_shm(n: u64) -> u64 {
+    let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
+    if p > 18446744073709547520 {
+        rt_fatal(70);
+    }
+    syscall6(28, p, n, 23, 0, 0, 0);
+    return p;
+}
+
+// The control page and the ring as spans.
+@trusted("bs_wc is 0 or the 4096-byte bs_shm span bs_wstart made (its only assignment); halts on 0") @span(return, 4096) fn bs_wcp() -> u64 {
+    if bs_wc == 0 {
+        rt_fatal(70);
+    }
+    return bs_wc;
+}
+
+@trusted("bs_wr is 0 or the BS_WRN-byte bs_shm span bs_wstart made (its only assignment); halts on 0") @span(return, BS_WRN) fn bs_wrg() -> u64 {
+    if bs_wr == 0 {
+        rt_fatal(70);
+    }
+    return bs_wr;
+}
+
+// Control word k (a multiple of 8 below 4096).
+fn bs_wcr(k: u64) -> u64 {
+    if k >= 4096 {
+        rt_fatal(70);
+        return 0;
+    }
+    return mem_ld64(bs_wcp(), 512, k / 8);
+}
+
+fn bs_wcw(k: u64, v: u64) -> u64 {
+    if k >= 4096 {
+        rt_fatal(70);
+        return 0;
+    }
+    mem_st64(bs_wcp(), 512, k / 8, v);
+    return 0;
+}
+
+// The ring entry at pos (with a largest entry's room before the ring's
+// end), and the 16-byte head of one; mem_sl halts past the end.
+@span(return, BS_WSPAN) fn bs_wslot(pos: u64) -> u64 {
+    return mem_sl(bs_wrg(), BS_WRN, pos, BS_WSPAN);
+}
+
+@span(return, BS_WE) fn bs_wat(pos: u64) -> u64 {
+    return mem_sl(bs_wrg(), BS_WRN, pos, BS_WE);
+}
+
+// a syscall tl0c proves (its own static buffer)
+fn bs_nap(us: u64) -> u64 {
+    store64(bufaddr(bs_wts), 0);
+    store64(bufaddr(bs_wts) + 8, (us % 1000000) * 1000);
+    syscall6(35, bufaddr(bs_wts), 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// a syscall tl0c proves (its own static buffer)
+fn bs_clock() -> u64 {
+    syscall6(228, 1, bufaddr(bs_wts), 0, 0, 0, 0);
+    return wadd(wmul(load64(bufaddr(bs_wts)), 1000000000), load64(bufaddr(bs_wts) + 8));
+}
+
+// futex on control word k (shared, so not FUTEX_PRIVATE): op 0 waits while
+// its low 32 bits are v, 1 ms at most; any other op wakes every waiter.
+@trusted("raw syscall: futex on control word k < 4096 (checked; halts otherwise) of the 4096-byte page bs_wcp gives: FUTEX_WAIT with the relative 1 ms timeout in its own 16-byte bs_wts, or FUTEX_WAKE of all") fn bs_futex(k: u64, op: u64, v: u64) -> u64 {
+    let a = bs_wcp();
+    if k >= 4096 {
+        rt_fatal(70);
+        return 0;
+    }
+    if op != 0 {
+        return syscall6(202, a + k, 1, 2147483647, 0, 0, 0);
+    }
+    store64(bufaddr(bs_wts), 0);
+    store64(bufaddr(bs_wts) + 8, 1000000);
+    return syscall6(202, a + k, 0, v, bufaddr(bs_wts), 0, 0);
+}
+
+// An entry's ring bytes for a record of len bytes.
+fn bs_wneed(len: u64) -> u64 {
+    if len > BS_RMAX {
+        rt_fatal(70);
+        return 0;
+    }
+    return (BS_WE + len + 63) & 18446744073709551552;
+}
+
+// 1 when this process forked the running writer (a later fork's child
+// shares the ring but writes as before).
+fn bs_wmine() -> u64 {
+    if bs_wpid == 0 || bs_sysc(39, 0, 0) != bs_wme {
+        return 0;
+    }
+    return 1;
+}
+
+fn bs_werr() -> u64 {
+    if bs_wcr(BS_W_ERR) != 0 {
+        // the writer failed a write (it exited): the store lost a record
+        rt_fatal(70);
+    }
+    return 0;
+}
+
+// Producer: until the ring has room for n more bytes past head hd.
+fn bs_wroom(hd: u64, n: u64) -> u64 {
+    let k = 0;
+    while wsub(wadd(hd, n), bs_wcr(BS_W_TAIL)) > BS_WRN && k < 100000000 fuel 100000000 {
+        bs_werr();
+        bs_wwaits = wadd(bs_wwaits, 1);
+        bs_nap(20);
+        k = k + 1;
+    }
+    if wsub(wadd(hd, n), bs_wcr(BS_W_TAIL)) > BS_WRN {
+        rt_fatal(70);
+    }
+    return 0;
+}
+
+// bs_put on the producer of a running writer: the record into the ring
+// (checksum word 0, summed by the writer), indexed at its file offset.
+@span(d, 32, c, cl, b, bl) fn bs_wput(h: u64, d: u64, c: u64, cl: u64, b: u64, bl: u64) -> u64 {
+    if cl > BS_CMAX || bl == 0 || bl > BS_BMAX {
+        return 0;
+    }
+    bs_werr();
+    let len = BS_HDR + cl + bl;
+    let sz = bs_size;
+    if sz > BS_FMAX {
+        rt_fatal(70);
+        return 0;
+    }
+    let need = bs_wneed(len);
+    let hd = bs_whead;
+    let pos = hd % BS_WRN;
+    if pos > BS_WRN - BS_WSPAN {
+        // too near the end for a largest entry: a skip, the record at 0
+        let skip = BS_WRN - pos;
+        bs_wroom(hd, wadd(skip, need));
+        let at = bs_wat(pos);
+        bs_put64(at, 0);
+        bs_put64(at + 8, U64_ALL);
+        hd = wadd(hd, skip);
+        pos = 0;
+    } else {
+        bs_wroom(hd, need);
+    }
+    let s = bs_wslot(pos);
+    let r = mem_sl(s, BS_WSPAN, BS_WE, BS_RMAX);
+    bs_put32(r, BS_MAGIC);
+    bs_put32(r + 4, cl);
+    bs_put32(r + 8, bl);
+    bs_put32(r + 12, 0);
+    bs_put64(r + 16, h);
+    bs_cpy(r + 24, d, 32);
+    bs_put64(r + 56, 0);
+    bs_cpy(r + BS_HDR, c, cl);
+    bs_mv(r + BS_HDR + cl, b, bl);
+    bs_put64(s, sz);
+    bs_put64(s + 8, len);
+    bs_index(r, sz);
+    bs_size = sz + len;
+    let np = bs_puts;
+    if np == U64_ALL {
+        rt_fatal(70);
+        return 0;
+    }
+    bs_puts = np + 1;
+    // the entry's bytes are stored before the head (x86 keeps stores in order)
+    hd = wadd(hd, need);
+    bs_whead = hd;
+    bs_wcw(BS_W_HEAD, hd);
+    bs_futex(BS_W_HEAD, 1, 0);
+    return 1;
+}
+
+// bs_read: until the writer has written the file below end.
+fn bs_wsee(end: u64) -> u64 {
+    if bs_wpid == 0 || bs_wc == 0 {
+        return 0;
+    }
+    let k = 0;
+    while bs_wcr(BS_W_END) < end && k < 100000000 fuel 100000000 {
+        bs_werr();
+        bs_wsees = wadd(bs_wsees, 1);
+        bs_nap(20);
+        k = k + 1;
+    }
+    if bs_wcr(BS_W_END) < end {
+        rt_fatal(70);
+    }
+    return 0;
+}
+
+// The writer: entries in order until told to stop or orphaned, and the
+// ring drained either way. Returns its exit code.
+fn bs_wloop(ppid: u64) -> u64 {
+    let tail = bs_wcr(BS_W_TAIL);
+    let it = 0;
+    while it < 1099511627776 fuel 1099511627776 {
+        it = it + 1;
+        let hd = bs_wcr(BS_W_HEAD);
+        if hd == tail {
+            if bs_wcr(BS_W_STOP) == 1 || bs_sysc(110, 0, 0) != ppid {
+                return 0;
+            }
+            bs_futex(BS_W_HEAD, 0, hd & 4294967295);
+        } else {
+            let pos = tail % BS_WRN;
+            let at = bs_wat(pos);
+            let len = bs_get64(at + 8);
+            if len == U64_ALL {
+                tail = wadd(tail, BS_WRN - pos);
+            } else {
+                let off = bs_get64(at);
+                if len < BS_HDR || len > BS_RMAX || off > BS_FMAX {
+                    bs_wcw(BS_W_ERR, 2);
+                    return 75;
+                }
+                let t0 = bs_clock();
+                let s = bs_wslot(pos);
+                let r = mem_sl(s, BS_WSPAN, BS_WE, BS_RMAX);
+                bs_put64(r + 56, bs_sum(r, len - BS_HDR));
+                if bs_pwrite(mem_sl(r, BS_RMAX, 0, len), len, off) == 0 {
+                    bs_wcw(BS_W_ERR, 1);
+                    return 75;
+                }
+                bs_wcw(BS_W_END, off + len);
+                bs_wcw(BS_W_N, wadd(bs_wcr(BS_W_N), 1));
+                bs_wcw(BS_W_NS, wadd(bs_wcr(BS_W_NS), wsub(bs_clock(), t0)));
+                tail = wadd(tail, bs_wneed(len));
+            }
+            bs_wcw(BS_W_TAIL, tail);
+        }
+    }
+    return 0;
+}
+
+// Fork the writer for the open store; 1 when it runs (already or now).
+// Fork it early: the writer keeps the pages the producer had at the fork.
+fn bs_wstart() -> u64 {
+    if bs_cap == 0 || bs_fd == 0 {
+        return 0;
+    }
+    if bs_wpid != 0 {
+        return 1;
+    }
+    if bs_wc == 0 {
+        bs_wc = bs_shm(4096);
+    }
+    if bs_wr == 0 {
+        // its pages present now (bs_shm), not faulted in by bs_put
+        bs_wr = bs_shm(BS_WRN);
+    }
+    bs_wcw(BS_W_HEAD, 0);
+    bs_wcw(BS_W_TAIL, 0);
+    bs_wcw(BS_W_END, bs_size);
+    bs_wcw(BS_W_ERR, 0);
+    bs_wcw(BS_W_STOP, 0);
+    bs_wcw(BS_W_N, 0);
+    bs_wcw(BS_W_NS, 0);
+    bs_whead = 0;
+    // LOCK_EX | LOCK_NB: bs_open waited for any other holder
+    if bs_sysc(73, bs_fd, 6) != 0 {
+        return 0;
+    }
+    flush();
+    let me = bs_sysc(39, 0, 0);
+    let pid = bs_sysc(57, 0, 0);
+    if pid == 0 {
+        bs_sysc(231, bs_wloop(me), 0);
+        return 0;
+    }
+    if sk_bad(pid) {
+        bs_sysc(73, bs_fd, 8);
+        return 0;
+    }
+    bs_wme = me;
+    bs_wpid = pid;
+    return 1;
+}
+
+// Producer: until every record bs_put stored is written.
+fn bs_wdrain() -> u64 {
+    if bs_wmine() == 1 {
+        bs_wsee(bs_size);
+    }
+    return 0;
+}
+
+// Producer: the writer drained, stopped and reaped, the flock let go.
+fn bs_wstop() -> u64 {
+    if bs_wpid == 0 {
+        return 0;
+    }
+    if bs_wmine() == 1 {
+        bs_wsee(bs_size);
+        bs_wcw(BS_W_STOP, 1);
+        bs_futex(BS_W_HEAD, 1, 0);
+        bs_sysc(61, bs_wpid, 0);
+        if bs_fd != 0 {
+            bs_sysc(73, bs_fd, 8);
+        }
+    }
+    bs_wpid = 0;
+    return 0;
+}
+
+// Counters: 0 running (this process's), 1 records written, 2 writer ms,
+// 3 producer naps for ring room, 4 naps in bs_read.
+fn bs_wstat(i: u64) -> u64 {
+    if i == 0 {
+        return bs_wmine();
+    }
+    if i == 3 {
+        return bs_wwaits;
+    }
+    if i == 4 {
+        return bs_wsees;
+    }
+    if bs_wc == 0 {
+        return 0;
+    }
+    if i == 1 {
+        return bs_wcr(BS_W_N);
+    }
+    return bs_wcr(BS_W_NS) / 1000000;
 }

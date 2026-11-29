@@ -2658,11 +2658,17 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/bstore.tl` | `bs_tst` | bs_tab halts unless word i is inside word table k (a bs_open mem_alloc64 span of its length) |
 | `src-tl/net/bstore.tl` | `bs_g_hdr` | bs_hdr is 0 or the BS_HDR-byte mem_alloc8 span bs_open made (its only assignment); halts on 0 |
 | `src-tl/net/bstore.tl` | `bs_g_wbuf` | bs_wbuf is 0 or the BS_RMAX-byte mem_alloc8 span bs_open made (its only assignment); halts on 0 |
+| `src-tl/net/bstore.tl` | `bs_mv` | raw 8-byte loads and stores inside the declared spans dst..dst+n and src..src+n, then the last n % 8 bytes one at a time; callers pass non-overlapping spans |
 | `src-tl/net/bstore.tl` | `bs_ed` | entry e's 32 bytes in bs_edig, the 32*bs_cap-byte mem_alloc8 span bs_open made when it set bs_cap (its only assignment); halts unless e < bs_cap |
 | `src-tl/net/bstore.tl` | `bs_pread` | pread(2) loop into the caller's buffer dst..dst+n |
 | `src-tl/net/bstore.tl` | `bs_pwrite` | pwrite(2) loop from the caller's buffer src..src+n |
 | `src-tl/net/bstore.tl` | `bs_sys_open` | open(2) syscall |
 | `src-tl/net/bstore.tl` | `bs_sync` | fdatasync(2) syscall |
+| `src-tl/net/bstore.tl` | `bs_sysc` | raw syscalls fork (57), flock (73) and wait4 (61, NULL status and rusage) on scalar arguments; any other nr goes to the checked bs_sysk; raw kernel result |
+| `src-tl/net/bstore.tl` | `bs_shm` | raw syscalls: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE), halting when it fails, then madvise(MADV_POPULATE_WRITE) over it (pages faulted in, zero; result ignored): the result maps n bytes shared with the processes forked after it |
+| `src-tl/net/bstore.tl` | `bs_wcp` | bs_wc is 0 or the 4096-byte bs_shm span bs_wstart made (its only assignment); halts on 0 |
+| `src-tl/net/bstore.tl` | `bs_wrg` | bs_wr is 0 or the BS_WRN-byte bs_shm span bs_wstart made (its only assignment); halts on 0 |
+| `src-tl/net/bstore.tl` | `bs_futex` | raw syscall: futex on control word k < 4096 (checked; halts otherwise) of the 4096-byte page bs_wcp gives: FUTEX_WAIT with the relative 1 ms timeout in its own 16-byte bs_wts, or FUTEX_WAKE of all |
 | `src-tl/net/conn.tl` | `nc_g_out` | nc_out is 0 or the rt_alloc(nc_cap) block nc_room made (its only assignment), nc_cap >= 65536; halts on 0 |
 | `src-tl/net/devp2p.tl` | `dp_inb` | dp_in is 0 or the DP_IN-byte block dp_bufs made (its only assignment); halts on 0 |
 | `src-tl/net/devp2p.tl` | `dp_outb` | dp_out is 0 or the DP_OUT-byte block dp_bufs made (its only assignment); halts on 0 |

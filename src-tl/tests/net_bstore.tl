@@ -96,6 +96,11 @@ var tb_m_not: [u8; 32] = "notarized answered";
 var tb_m_note: [u8; 32] = "notarized error (old view)";
 var tb_m_exact: [u8; 32] = "exact";
 var tb_m_store: [u8; 32] = "stored records";
+var tb_m_fnv: [u8; 32] = "stored file fnv";
+var tb_m_worph: [u8; 32] = "writer orphan drained";
+var tb_m_w: [u8; 8] = "w";
+// 1: the run with the forked writer (net/bstore.tl bs_wstart), argv 3 "w"
+var tb_wmode: u64;
 var tb_m_fstored: [u8; 32] = "stored with finalization";
 var tb_m_anc: [u8; 32] = "stored as ancestors";
 var tb_m_unk: [u8; 32] = "unknown keys answered error";
@@ -1167,6 +1172,71 @@ var tb_hexd: [u8; 16] = "0123456789abcdef";
     return 0;
 }
 
+// FNV-1a 64 of the whole store file (its records written: the writer's
+// drained first), to show the writer stores the same bytes.
+fn tb_file_fnv() -> u64 {
+    bs_wdrain();
+    let f = rt_alloc(TB_FCAP);
+    let n = sys_read_file(tb_full, f, TB_FCAP);
+    if n >= TB_FCAP {
+        return 0;
+    }
+    let x = BS_FNV0;
+    let i = 0;
+    while i < n fuel 16777216 {
+        x = wmul(x ^ load8(f + i), BS_FNVP);
+        i = i + 1;
+    }
+    return x;
+}
+
+// A producer that dies with records still in the writer's ring: a child
+// process reopens the store, starts a writer, stores 40 blocks and exits at
+// once; the orphaned writer drains its ring, and bs_open here waits on its
+// flock, then finds every record whole. Returns the records found.
+fn tb_orphan() -> u64 {
+    flush();
+    let pid = bs_sysc(57, 0, 0);
+    if pid == 0 {
+        tb_reopen();
+        if bs_wstart() != 1 {
+            bs_sysc(231, 3, 0);
+        }
+        let k = 0;
+        while k < 40 fuel 40 {
+            let h = TB_N + 100 + k;
+            let bl = tb_len[1 + k];
+            if bs_put(h, tb_d(1 + k), tb_c(1), 0, tb_bs(1 + k, bl), bl) != 1 {
+                bs_sysc(231, 4, 0);
+            }
+            k = k + 1;
+        }
+        // no drain, no stop
+        bs_sysc(231, 0, 0);
+        return 0;
+    }
+    if sk_bad(pid) {
+        return 0;
+    }
+    bs_sysc(61, pid, 0);
+    tb_reopen();
+    let got = 0;
+    let buf = rt_alloc(BS_RMAX);
+    let k = 0;
+    while k < 40 fuel 40 {
+        let e = bs_by_height(TB_N + 100 + k);
+        if e != U64_ALL {
+            if bs_read(e, buf, BS_RMAX) == 1 {
+                if bs_bl == tb_len[1 + k] {
+                    got = wadd(got, 1);
+                }
+            }
+        }
+        k = k + 1;
+    }
+    return got;
+}
+
 fn main() -> u64 {
     if argc() < 2 {
         return 2;
@@ -1201,6 +1271,10 @@ fn main() -> u64 {
     tb_dec = rt_alloc(TB_DECN);
     rv_init(0);
     tb_check(rv_open(path, tb_slen(path, TB_PATHN)), 2);
+    if argc() > 3 && ns_eq(sys_argv(3), bufaddr(tb_m_w), 2) == 1 {
+        tb_wmode = 1;
+        tb_check(bs_wstart(), 30);
+    }
     let bytes = tb_build();
     tb_deliver();
     // every height stored once; with its finalization unless it had none
@@ -1209,6 +1283,7 @@ fn main() -> u64 {
     tb_word(bufaddr(tb_m_anc), 32, rv_astored);
     tb_check(bs_n == TB_N && bs_puts == TB_N, 3);
     tb_check(bs_size > bytes && bs_size < mem_add(bytes, TB_N * 200), 4);
+    tb_word(bufaddr(tb_m_fnv), 32, tb_file_fnv());
     // history
     tb_history(500, 500, 12345);
     tb_word(bufaddr(tb_m_fin), 32, tb_fin_ok);
@@ -1382,6 +1457,11 @@ fn main() -> u64 {
     }
     tb_word(bufaddr(tb_m_bnd), 32, bs_n);
     tb_check(bs_n <= 256 && bs_n > 128 && bok == 101 && bs_by_height(1) == U64_ALL && bs_by_height(TB_N + 7) != U64_ALL, 16);
+    if tb_wmode == 1 {
+        let og = tb_orphan();
+        tb_word(bufaddr(tb_m_worph), 32, og);
+        tb_check(og == 40, 31);
+    }
     tb_backfill(dir, dl);
     if argc() > 2 {
         tb_real(sys_argv(2));

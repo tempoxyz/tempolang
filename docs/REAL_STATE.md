@@ -153,6 +153,47 @@ full node lands ~3.0M transactions in the phase and ends at the cgroup cap; xe l
 SCHED's trim (94343de) and a 512-byte raw cell in xe_src (applied locally) did not change that. xe's own
 intake (front workers -> admission, no mirrored state) removes the second copy; the scoreboard row waits for it.
 
+## xe leader: the block store's writes on a forked writer (TL_BS_W=1) (2026-11-29)
+
+m4-metal-large FRA (EPYC 9254), scripts/engine/xe_box.sh run as in the section below (load.sh txgen tip20 at
+150k offered, bloat1gf, MEM_CAP=32G, bundle `FULL_R3=1 STATE_FILES=xe`, TL_XE=3 TL_FULL_R3=1 W=2 TL_PAR=0
+TL_WARM_BUILD=0 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 TL_FULL_R3_STATS=100), psamp on every run and perf
+record of L's thread (cpu-clock 499 Hz, 25 s from ~35 s after the validator starts). Base = main 88e77ad;
+treatment = 88e77ad plus this change (runtime-identical to the commit) with TL_BS_W=1. Arms interleaved n1 b1
+n2 b2 n3 b3 n4 b4, n1/b1 dropped as warm-up, N=3. L CPU per landed tx from breakdown.py (serial_us_tx, cold
+phase, blocks of 100+ txs; ~17-18k txs a block).
+
+**What was on L.** Every finalized block was copied and summed on L twice: rv_store kept it in the serving ring
+with a byte-at-a-time copy (3.4-3.6% of L's samples), and bs_put copied it byte by byte into bs_wbuf, ran FNV-1a
+over the record (one multiply per byte, bs_sum) and pwrote it (bs_put + bs_sum 6.2-6.3%, plus its pwrite in
+kernel time). On the Hand a 3.5 MB block cost 6.5-7.5 ms in bs_put and 6.3 ms in rv_store's copy.
+
+**Cut.** net/bstore.tl bs_wstart (node_start, TL_BS_W=1) forks a writer before the state loads. bs_put on L
+builds the record in a 64 MiB shared ring (header with checksum 0 and one 8-byte-word copy of the block),
+indexes it at its file offset and returns; the writer sums it (the same FNV-1a over the same bytes) and pwrites
+it in order, then publishes the file's written end, which bs_read waits on. rv_store's copy is 8 bytes at a
+time (bs_mv), and so is the synchronous bs_put's block copy. File bytes are identical: tests/net_bstore runs its
+whole sequence both ways and prints the same file FNV.
+
+| run (N=3 interleaved) | landed tx/s | L CPU us/tx | L busy | bs_* / rv_store of L's samples | writer us/tx |
+|---|---|---|---|---|---|
+| base b2 / b3 / b4 | 58,397 / 58,358 / 59,123 | 9.03 / 9.15 / 9.20 | 52.8 / 53.4 / 54.4% | 6.29+3.64 / 6.28+3.44 / 6.15+3.44% | - |
+| TL_BS_W=1 n2 / n3 / n4 | 58,783 / 58,750 / 59,014 | **8.16 / 8.20 / 8.19** | 48.0 / 48.2 / 48.3% | (no perf) / **0.28+0.32 / 0.23+0.21%** | 0.36-0.38 |
+
+L's CPU -0.94 us/tx (-10%, medians 9.15 -> 8.19), the block store and rv_store from ~9.8% of L's samples to
+~0.5%; the checksum and the write (0.36-0.38 us/tx) run in the writer process (wchan bs_wloop, ~0.02 core).
+The build window and exe are unchanged (bs_put runs at finalize, outside them) and so is landed tx/s (intake
+bounds it at this load). On the Hand (microbench, 40 puts of a 3.5 MB block 15 ms apart): bs_put on the
+producer 0.40-0.58 ms with the writer vs 6.5-7.5 ms without; producer instructions 62.6M -> <9.8M per block.
+
+Durability: the same file, records in the same order, torn tails cut at open as before. What changes is when
+the bytes reach the kernel: a few ms after bs_put returns. The writer has no death signal: when L dies it
+drains the ring, and it holds a flock that bs_open waits on (10 s at most), so a restart never reads a half-
+drained store (tests/net_bstore: a producer that exits with 40 records in the ring; all 40 found after
+reopen). Lost only if the writer itself is killed with records in the ring (SIGKILL of the process group,
+OOM). Default off: with STATE_FILES=disk3 the state's durable head could then pass the store's tip after such a
+kill (vg_store_replay exits 64); the in-memory node (full / xe) replays from the store and has no such order.
+
 ## xe leader (L): emit and the ring fill prefetch their slot-table cells (2026-11-29)
 
 m4-metal-large FRA (EPYC 9254), 4,060 MHz all-core on CPUs 0-7 (gate), scripts/engine/xe_box.sh run as

@@ -914,7 +914,9 @@ fn rv_take(ok: BodyOk, e: u64) -> u64 {
     let e = rv_snext % RV_NS;
     rv_snext = mem_inc(rv_snext);
     rv_cpy(rv_sdigg() + 32 * e, d, 32);
-    rv_cpy(rv_sbufg() + RV_BMAX * e, b, n);
+    // 8 bytes at a time (net/bstore.tl): the copy of each block received
+    // or proposed runs on the validator's thread
+    bs_mv(rv_sbufg() + RV_BMAX * e, b, n);
     rv_slen[e] = n;
     // a finalization that waited for this block
     let f = 0;

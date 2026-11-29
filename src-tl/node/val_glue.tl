@@ -1381,7 +1381,15 @@ fn vg_par_default() -> u64 {
     return 0;
 }
 
+// TL_BS_W=1: the block store's checksums and writes on a forked writer
+// (net/bstore.tl bs_wstart), forked here, before the state loads, so it
+// keeps few of the validator's pages.
+var vg_bsw_k: [u8; 16] = "TL_BS_W=";
+
 fn node_start(gen: u64) -> u64 {
+    if imp_env(bufaddr(vg_bsw_k), 8, 0) == 1 {
+        bs_wstart();
+    }
     vg_tr_init();
     vg_par_default();
     tempo_schemas();
