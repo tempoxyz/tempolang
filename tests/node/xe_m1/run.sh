@@ -29,7 +29,7 @@ TLC=$1
 TL0C=${TL0C:-$TLC}
 export TL0C
 if [ -n "${W:-}" ]; then mkdir -p "$W"; else W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; fi
-SRC=$(cat src-tl/drivers/node_build*.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl src-tl/xe/*.tl | sha256sum | cut -c1-12)
+SRC=$(cat src-tl/drivers/node_build*.tl src-tl/drivers/node_keys.tl src-tl/drivers/node_load.tl src-tl/node/*.tl src-tl/exec/*.tl src-tl/store/*.tl src-tl/xe/*.tl src-tl/xe/xe.files | sha256sum | cut -c1-12)
 B=$W/bin-$SRC; mkdir -p "$B"
 [ -x "$B/val" ] || HD_FT=0 sh scripts/node-devnet/build-validator.sh "$TL0C" "$B/val" > /dev/null
 fail=0
