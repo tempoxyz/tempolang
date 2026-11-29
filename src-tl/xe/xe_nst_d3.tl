@@ -129,6 +129,13 @@ fn xn_lreads() -> u64 {
     return 0;
 }
 
+// 1 when a record handle the caller guessed may be offered to a read
+// (xn_rdh): the state checks it is that slot's record (store/state.tl
+// st_hint_slot) and looks the slot up when it is not. Over disk3 handles are not records: never.
+@total fn xn_guess_on() -> u64 {
+    return 0;
+}
+
 @total fn xn_hpfw(h: u64) -> u64 {
     return 0;
 }
