@@ -180,8 +180,10 @@ ST=${STATE_FILES:-$S/node/witness.tl $S/node/state_store.tl}
 # STATE_FILES=disk3: store/mpt.tl (from EXEC or TRIE) links ahead of the
 # state files, so its span accessors mpt_sl and mpt_slw, which the store's
 # hot paths (pages.tl, v2*.tl) call, inline there (tl0c inlines a function
-# only into callers after it). Other builds keep their order.
-if [ "$SF_DISK" = 3 ]; then
+# only into callers after it). FULL_R3=1 does the same, so r3.tl's and its
+# in-memory provider's span accessors inline as in their own tests (their
+# @insns budgets hold). Other builds keep their order.
+if [ "$SF_DISK" = 3 ] || { [ "${FULL_R3:-0}" = 1 ] && [ -z "$XE_FILES" ]; }; then
   MPT=""
   for f in $EXEC $TRIE; do case "$f" in */store/mpt.tl) MPT=$f;; esac; done
   if [ -n "$MPT" ]; then

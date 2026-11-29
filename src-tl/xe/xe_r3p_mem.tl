@@ -330,13 +330,21 @@ fn xpm_ix_build() -> u64 {
     return s;
 }
 
+var xpm_kn: u64;
+var xpm_kp: u64;
+
 // The node whose subtrie holds exactly the leaves under the first d nibbles
 // of xpm_nb, walking from root n: a leaf, an extension (its branch at or
 // below d) or a branch at depth d, starting at nibble depth xpm_fd; 0 when
 // no key has the prefix.
 // Budget: the static bound today; target 400 (est.): a walk of about ten
 // nodes from the root or the cached branch.
-@insns(312856) fn xpm_find(n: u64, d: u64) -> u64 {
+// The last branch it passed is xpm_kn at depth xpm_kp (0: none), which the
+// caller keeps for the walk cache (xpm_kept) once the walk ends.
+// (Budgets in this file are the largest bound over the builds that link
+// it: the xe tests', the in-memory node's and the xe node's with FULL_R3=1,
+// whose link orders inline different helpers.)
+@insns(325213) fn xpm_find(n: u64, d: u64) -> u64 {
     let root = n;
     let pos = 0;
     if xpm_cok == 1 && xpm_croot == root && xpm_cgen == st_tgen && xpm_cp < d && xpm_lcp(xpm_cp) == 1 {
@@ -357,7 +365,8 @@ fn xpm_ix_build() -> u64 {
             if pos >= 64 {
                 return xpm_bad();
             }
-            xpm_keep(root, n, pos, s);
+            xpm_kn = n;
+            xpm_kp = pos;
             n = load64(s + 8 * (MM_CH + xpm_nb[pos]));
             pos = pos + 1;
         } else {
@@ -431,11 +440,20 @@ fn xpm_lcp(p: u64) -> u64 {
     return touch & 0;
 }
 
+// The walk cache after xpm_find(root, ..): the last branch it passed.
+fn xpm_kept(root: u64) -> u64 {
+    if xpm_kn != 0 {
+        xpm_keep(root, xpm_kn, xpm_kp, xpm_node(xpm_kn));
+        xpm_kn = 0;
+    }
+    return 0;
+}
+
 // d[0..n) = s[0..n) for a leaf value (n <= R3_VMAX): 8 bytes a step, then
 // the last 8 again (n >= 8), or byte by byte (n < 8).
 // Budget: the static bound today; target 30 (est.): a leaf value of 33 to
 // 110 bytes.
-@insns(644) @span(d, n, s, n) @pre(n <= R3_VMAX) fn xpm_vcopy(d: u64, s: u64, n: u64) -> u64 {
+@insns(744) @span(d, n, s, n) @pre(n <= R3_VMAX) fn xpm_vcopy(d: u64, s: u64, n: u64) -> u64 {
     if n < 8 {
         let j = 0;
         while j < n && j < 8 fuel 8 {
@@ -468,7 +486,7 @@ fn xpm_lcp(p: u64) -> u64 {
 // Leaf node s (its path from depth pos) as a LEAF answer.
 // Budget: the static bound today; target 200 (est.): a LEAF answer: its key
 // and value.
-@insns(4251) @span(s, MM_NB, out, R3_SB) fn xpm_leaf_out(s: u64, pos: u64, out: u64) -> u64 {
+@insns(4501) @span(s, MM_NB, out, R3_SB) fn xpm_leaf_out(s: u64, pos: u64, out: u64) -> u64 {
     let pl = load64(s + 8 * MM_PL);
     if pl > 64 || wadd(pos, pl) != 64 {
         return xpm_bad();
@@ -495,6 +513,7 @@ fn xpm_lcp(p: u64) -> u64 {
     let root = xpm_root(st, owner);
     xpm_unpack(key);
     let n = xpm_find(root, d);
+    xpm_kept(root);
     if n == 0 {
         xpm_count(3, 1);
         return R3_EMPTY;
@@ -611,6 +630,7 @@ fn xpm_lcp(p: u64) -> u64 {
     let root = xpm_root(st, owner);
     xpm_unpack(key);
     let n = xpm_find(root, d);
+    xpm_kept(root);
     xpm_lvn = 0;
     if n != 0 {
         xpm_lv_r(XPM_REC, n, xpm_fd, buf, cap);
