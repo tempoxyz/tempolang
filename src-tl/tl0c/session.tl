@@ -886,7 +886,49 @@ var ses_text2: [u8; 80] = " sessions, | states, | transitions, | uses, | tokens 
 
 // The length token of global array g's declaration ("var g: [TY; N];"),
 // or MAX_TOK.
+// ses_len_tok's test at token t: 0 when "var g: [" does not start at t,
+// else its result + 1.
+@total fn ses_len_at(t: u64, g: u64) -> u64 {
+    if t >= MAX_TOK - 16 {
+        fail_at(1, 0);
+    }
+    if un_tk(t) == TK_IDENT && un_tv(t) == S_VAR && un_tk(t + 1) == TK_IDENT && un_tv(t + 1) == g && un_tp(t + 2, P_COLON) && un_tp(t + 3, P_LS) {
+        let k = t + 4;
+        let j = 0;
+        while j < 4 && un_tp(k, P_SEMI) == 0 fuel 4 {
+            k = k + 1;
+            j = j + 1;
+        }
+        if un_tp(k, P_SEMI) && un_tp(k + 2, P_RS) {
+            return k + 2;
+        }
+        return MAX_TOK + 1;
+    }
+    return 0;
+}
+
 @total fn ses_len_tok(g: u64) -> u64 {
+    // Only the tokens before g's positions (tl0c/safety.tl SF_IX_ALL), up
+    // to the first TK_EOF (sf_tt_eof): the same first match, without a
+    // scan of every token per table.
+    if sf_tt_ok != 0 && g < SYM_CAP && sf_tt_eof < t0_n_tok && sf_tt_eof < MAX_TOK - 16 {
+        let k = sf_ix_lb(SF_IX_ALL, g, 1);
+        let ke = sf_ix_end(SF_IX_ALL, g);
+        let q = 0;
+        while k < ke && q < MAX_TOK fuel MAX_TOK {
+            q = q + 1;
+            let p = sf_ix_at(SF_IX_ALL, k);
+            if p == 0 || p > sf_tt_eof {
+                return MAX_TOK;
+            }
+            let r = ses_len_at(p - 1, g);
+            if r != 0 {
+                return r - 1;
+            }
+            k = k + 1;
+        }
+        return MAX_TOK;
+    }
     let t = 0;
     while t < MAX_TOK && un_tk(t) != TK_EOF fuel MAX_TOK {
         if t >= MAX_TOK - 16 {
