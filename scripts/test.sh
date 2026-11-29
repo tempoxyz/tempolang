@@ -807,9 +807,13 @@ fi
 # XE_COLD=disk3 validator on a datadir v2 (tests/node/pipe_devnet with
 # VAL_STATE=xe_d3, steps 1 and 2): every transfer included through xe's
 # pipeline, its chain imported by the full node with every root checked,
-# and xe's kernel ran (xe_tx > 0).
+# and xe's kernel ran; with TL_XE=1, then on load.sh's fork schedule (T15=1:
+# T14 and T15 at genesis) with TL_XE=3's hot segment.
 if [ -f tests/node/pipe_devnet/run.sh ] && grp xe && want xe_d3 && command -v python3 > /dev/null; then
-  if VAL_STATE=xe_d3 STEPS="1 2" bash tests/node/pipe_devnet/run.sh > "$T/xe_d3.log" 2>&1; then ok "xe_d3 ($(grep -c '^ok ' "$T/xe_d3.log") checks)"; else bad xe_d3 "$(grep FAIL "$T/xe_d3.log" | head -n 3 | tr '\n' ' ')"; fi
+  xd=0
+  VAL_STATE=xe_d3 STEPS="1 2" bash tests/node/pipe_devnet/run.sh > "$T/xe_d3.log" 2>&1 || xd=1
+  T15=1 VAL_STATE=xe_d3 VAL_ENV=TL_XE=3 STEPS="1 2" bash tests/node/pipe_devnet/run.sh > "$T/xe_d3_t15.log" 2>&1 || xd=1
+  if [ $xd = 0 ]; then ok "xe_d3 ($(cat "$T/xe_d3.log" "$T/xe_d3_t15.log" | grep -c '^ok ') checks)"; else bad xe_d3 "$(grep -h FAIL "$T/xe_d3.log" "$T/xe_d3_t15.log" | head -n 3 | tr '\n' ' ')"; fi
   took xe_d3
 fi
 

@@ -59,6 +59,8 @@
 #              docs/engine/state_iface.md section 7; its XP lines must show
 #              the kernel ran, xe_tx > 0): VAL's backend (a bundle with
 #              bin/DATADIR_V2 is disk3; disk2 is retired)
+#   T15        1: every fork the genesis leaves unscheduled at time 0 (T14,
+#              T15), as scripts/storage/load.sh's chain (default 0)
 #   VAL_ENV    extra environment for VAL, e.g. "TL_PIPE=1" (default empty)
 #   REF        the STATE_FILES=full validator ELF that verifies (default: built)
 #   FOL, FOL_STATE (full), FOL_ENV   step 3's follower (default REF)
@@ -190,6 +192,11 @@ tlnet_lock
 t0=$(now_ms)
 G=$W/genesis.json
 gzip -dc "$D/genesis.json.gz" > "$G"
+# T15=1: every fork the genesis leaves unscheduled (t14Time, t15Time null)
+# at time 0, as scripts/storage/load.sh's chain has them
+if [ "${T15:-0}" = 1 ]; then
+  jq '.config |= with_entries(if (.key | test("^t[0-9a-z]+Time$")) and .value == null then .value = 0 else . end)' "$G" > "$G.t15" && mv "$G.t15" "$G"
+fi
 python3 -I tests/store/temposb_gen.py "$W/dump.bin" "$P0,$P1,$FE" "$PAIRS" --blocks-per-addr 2 --seed 7 --zero-every 7 --dup-every 11
 # the canary dump: one value byte off (the first block's sixth pair)
 cp "$W/dump.bin" "$W/dump_bad.bin"
