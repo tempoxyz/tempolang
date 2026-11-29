@@ -6,6 +6,46 @@ tempolang against Rust tempo (reth v1.19.0, `Tempo Version: 1.19.0`) on bloated
 state: the same dump imported by both, then node startup and sustained txgen
 load on one lone validator each.
 
+## xe over disk3, scoreboard X1 at f049e15b: 10 and 75 GiB, 50k and 150k, N=3 (2026-11-29; xe rows UNVERIFIED)
+
+**UNVERIFIED.** The bundle runs xe's intake (TL_XE=3 TL_XE_SRC=1), whose first block of hot transactions failed a
+full validator's import at be06ba86 (E_GAS_SUM, see X-M3a below); load.sh does not import the chain, so these rows
+stand until the intake fix lands and each run's chain is imported (scripts/engine/xe_box.sh verify).
+
+Bundle: main f049e15b, `STATE_FILES=xe XE_COLD=disk3 sh scripts/harness/pack.sh` (0.1.0-tempolang+f049e15bf2a0), run as
+tempolang@disk3 with no TL_* set (the bundle's marker sets TL_XE=3 TL_XE_SRC=1 TL_V3_PF=1 TL_PAR=0 TL_WARM_BUILD=0),
+against Rust 1.19.0. Method as M2f (both phases, DURATION=90, CPUS=0-7, MEM_CAP=24G, COLD=1; 50k with
+LOAD_ACCOUNTS=2000; 150k with TXGEN_PIPES=4 TXGEN_CPUS=8-23 LOAD_ACCOUNTS=1250 `--max-pending 0`). 10 GiB: bench box 40,
+xe and Rust alternating, N=3. 75 GiB: xe on bench box 41 (N=3); Rust on bench boxes 38 (50k, N=3) and 44 (150k,
+N=2, the box's 2 h ran out during the third), so the 75 GiB ratio is across boxes of the same plan. Every box passed
+the clock gate. No OOM and no node exit in any run.
+
+| Cell | Rust cold / warm | **xe over disk3 cold / warm** | disk3 M2f 630a535a cold / warm |
+|---|---|---|---|
+| 10 GiB, 50k | 22,274 / 22,546 | **31,934 / 32,620** (1.43x / 1.45x Rust) | 39,407 / 39,713 |
+| 10 GiB, 150k | 18,597 / 19,197 | **44,266 / 37,482** (2.38x / 1.95x) | 39,774 / 43,402 |
+| 75 GiB, 50k | 21,276 / 21,692 | **31,126 / 31,514** (1.46x / 1.45x) | 37,660 / 36,948 |
+| 75 GiB, 150k | 15,864 / 15,848 (N=2) | **41,759 / 21,539** (2.63x / 1.36x) | 38,119 / 37,803 |
+
+| xe over disk3 (median) | 10 GiB 50k | 10 GiB 150k | 75 GiB 50k | 75 GiB 150k |
+|---|---|---|---|---|
+| Block p50 / p99, cold | 344 / 446 ms | 335 / 442 ms | 345 / 624 ms | 337 / 571 ms |
+| Block p50 / p99, warm | 345 / 429 ms | 352 / 543 ms | 347 / 649 ms | 375 / 685 ms |
+| Device read per tx, cold / warm | 19 / 47 B | 34 / 1,057 B | 71 / 205 B | 287 / 3,771 B |
+| Node CPU per tx (budget.py) | 86 us | 90 us | 90 us | 102 us |
+| Sends refused per phase | 0 | 97-103k | 0 | 75-117k |
+| Load memory peak (cgroup, incl. page cache) | 25.8 GB (at MEM_CAP) | 25.8 GB | 25.8 GB | 25.8 GB |
+
+Rust at the same cells: 342 / 451 us per transaction at 10 GiB 50k / 150k, 347 / 526 us at 75 GiB; at 150k it
+refuses 0.44-0.56M sends a phase at 10 GiB and 1.0-1.1M at 75 GiB.
+
+- At 150k xe's cold phase is the highest of any build: 44,266 at 10 GiB, 41,759 at 75 GiB.
+- **The 75 GiB warm drop reproduces:** 41,759 cold to 21,539 warm at 150k, with warm device reads at 3.8 KB per
+  transaction against 0.3 KB cold; at 10 GiB the same row loses 15% (44,266 to 37,482). Open in xe's intake.
+- At 50k xe trails disk3 M2f by 19-17% (31,934 against 39,407 at 10 GiB): xe's blocks run at a p50 of ~345 ms
+  against disk3's ~259 ms. Its CPU per transaction is the lowest measured (86 us against disk3's 112).
+- Import at 10 GiB: Rust 684 s, xe 72 s; at 75 GiB xe 609 s. Startup to ready: Rust 0.27 s, xe 4.77 s (75 GiB 5.60 s).
+
 ## xe milestone X-M3a (be06ba86) on the bench: xe node vs the in-memory node vs Rust, N=3 interleaved, bloat1gf (2026-11-29)
 
 **INVALID pending a rerun (the xe rows).** At be06ba86 under TL_XE_SRC=1 TL_XE=3 the first block of hot transactions
@@ -1463,7 +1503,7 @@ LOAD_ACCOUNTS=2000 for both arms (no send failures, no funding failures). Median
 | 10 GiB, 50k | 22,054 [21,814-22,232] / 22,469 | **39,407 [39,367-39,484] / 39,713** (1.79x / 1.77x Rust) | 34,931 / 35,113 |
 | 10 GiB, 150k | 18,247 [18,108-19,074] / 18,923 | **39,774 [38,628-40,315] / 43,402** (2.18x / 2.29x Rust) | 34,588 / 36,296 |
 | 75 GiB, 50k | 21,276 [20,987-21,415] / 21,692 | **37,660 [37,494-37,790] / 36,948** (1.77x / 1.70x Rust) | 34,391 / 34,703 |
-| 75 GiB, 150k | pending (Rust-only box running) | **38,119 [38,117-38,221] / 37,803** | |
+| 75 GiB, 150k | 15,864 [15,530-16,197] / 15,848 (N=2) | **38,119 [38,117-38,221] / 37,803** (2.40x / 2.39x Rust) | |
 
 | Metric (median) | Rust 10 GiB 50k | disk3 10 GiB 50k | disk3 10 GiB 150k | disk3 75 GiB 50k | disk3 75 GiB 150k |
 |---|---|---|---|---|---|
