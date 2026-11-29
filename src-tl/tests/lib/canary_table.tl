@@ -6,7 +6,10 @@
 //
 // CANARIES and MORE_CANARIES: name, find, replace, kind, op, invariant,
 // aliasing substring. CANARIES must be the only diagnostic; for
-// MORE_CANARIES the first diagnostic of op must match.
+// MORE_CANARIES the first diagnostic of op must match. A MORE_CANARIES
+// record may add an alternate kind and invariant (fields 7 and 8): a
+// narrowed require that the op's completes clause rejects at the require,
+// before the underflow it would cause.
 
 
 // The record being run: at least as long as the longest record.
@@ -80,7 +83,7 @@ fn cn_canary(i: u64) -> u64 {
     return 0;
 }
 
-var cn_m0: [u8; 352] = "transfer checks the recipient's balance instead of the sender's\0    require amount <= balance[from] else InsufficientBalance;\n    balance[from] -= amount;\n    balance[to] += amount;\n}\n\nop mint\0    require amount <= balance[to] else InsufficientBalance;\n    balance[from] -= amount;\n    balance[to] += amount;\n}\n\nop mint\0underflow\0transfer\0\0from != to\0";
+var cn_m0: [u8; 432] = "transfer checks the recipient's balance instead of the sender's\0    require amount <= balance[from] else InsufficientBalance;\n    balance[from] -= amount;\n    balance[to] += amount;\n}\n\nop mint\0    require amount <= balance[to] else InsufficientBalance;\n    balance[from] -= amount;\n    balance[to] += amount;\n}\n\nop mint\0underflow\0transfer\0\0from != to\0completes\0completes when !invalid_recipient[to] && amount <= balance[from]\0";
 var cn_m1: [u8; 368] = "transfer checks the balance only when from != to\0    require amount <= balance[from] else InsufficientBalance;\n    balance[from] -= amount;\n    balance[to] += amount;\n}\n\nop mint\0    if from != to {\n        require amount <= balance[from] else InsufficientBalance;\n    }\n    balance[from] -= amount;\n    balance[to] += amount;\n}\n\nop mint\0underflow\0transfer\0\0from == to\0";
 var cn_m2: [u8; 312] = "transfer credits before it checks\0    require amount <= balance[from] else InsufficientBalance;\n    balance[from] -= amount;\n    balance[to] += amount;\n}\n\nop mint\0    balance[to] += amount;\n    require amount <= balance[from] else InsufficientBalance;\n    balance[from] -= amount;\n}\n\nop mint\0overflow\0transfer\0\0\0";
 var cn_m3: [u8; 216] = "transfer moves amount + 1 after checking amount\0    balance[from] -= amount;\n    balance[to] += amount;\n}\n\nop mint\0    balance[from] -= amount + 1;\n    balance[to] += amount + 1;\n}\n\nop mint\0underflow\0transfer\0\0\0";
@@ -90,7 +93,7 @@ var cn_m6: [u8; 152] = "mint with an off-by-one headroom\0amount <= supply_cap -
 var cn_m7: [u8; 336] = "burn checks total_supply instead of the balance\0{\n    require amount <= balance[from] else InsufficientBalance;\n    balance[from] -= amount;\n    total_supply -= amount;\0{\n    require amount <= total_supply else InsufficientBalance;\n    balance[from] -= amount;\n    total_supply -= amount;\0underflow\0burn\0\0\0";
 var cn_m8: [u8; 160] = "burn lowers total_supply but not the balance\0    balance[from] -= amount;\n    total_supply -= amount;\n\0    total_supply -= amount;\n\0conservation\0burn\0conserve\0\0";
 var cn_m9: [u8; 128] = "approve adds to the allowance\0allowance[owner][spender] = amount;\0allowance[owner][spender] += amount;\0overflow\0approve\0\0\0";
-var cn_m10: [u8; 192] = "transfer_from checks the allowance with swapped keys\0require amount <= allowance[from][spender] else\0require amount <= allowance[spender][from] else\0underflow\0transfer_from\0\0spender != from\0";
+var cn_m10: [u8; 304] = "transfer_from checks the allowance with swapped keys\0require amount <= allowance[from][spender] else\0require amount <= allowance[spender][from] else\0underflow\0transfer_from\0\0spender != from\0completes\0completes when !invalid_recipient[to] && amount <= allowance[from][spender] && amount <= balance[from]\0";
 var cn_m11: [u8; 232] = "transfer_from debits the spender\0    balance[from] -= amount;\n    balance[to] += amount;\n}\n\nop set_supply_cap\0    balance[spender] -= amount;\n    balance[to] += amount;\n}\n\nop set_supply_cap\0underflow\0transfer_from\0\0spender != from\0";
 var cn_m12: [u8; 136] = "set_supply_cap without the supply check\0    require cap >= total_supply else InvalidSupplyCap;\n\0\0invariant\0set_supply_cap\0supply_bound\0\0";
 var cn_m13: [u8; 152] = "set_supply_cap with a strict bound one too high\0require cap <= max_u128 else\0require cap <= max_u128 + 1 else\0invariant\0set_supply_cap\0cap_bound\0\0";
@@ -99,7 +102,7 @@ var cn_m15: [u8; 128] = "supply bound dropped: mint's headroom can underflow\0in
 
 fn cn_more(i: u64) -> u64 {
     if i == 0 {
-        return cn_take(bufaddr(cn_m0), 352);
+        return cn_take(bufaddr(cn_m0), 432);
     }
     if i == 1 {
         return cn_take(bufaddr(cn_m1), 368);
@@ -129,7 +132,7 @@ fn cn_more(i: u64) -> u64 {
         return cn_take(bufaddr(cn_m9), 128);
     }
     if i == 10 {
-        return cn_take(bufaddr(cn_m10), 192);
+        return cn_take(bufaddr(cn_m10), 304);
     }
     if i == 11 {
         return cn_take(bufaddr(cn_m11), 232);
