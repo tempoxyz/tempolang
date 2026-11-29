@@ -246,24 +246,32 @@ unit XsOwn = xs_own until fork;
     return 1;
 }
 
+// An owner call outside the owner: the message, then exit XS_HALT. Never
+// returns, so its path costs nothing in xs_own's bound (tl0c ic_halt).
+fn xs_own_die(site: u64) -> u64 {
+    flush();
+    let i = 0;
+    while i < 40 fuel 40 {
+        let c = xs_m_own[i];
+        if c == 0 {
+            break;
+        }
+        put(c);
+        i = i + 1;
+    }
+    put_num(xs_getpid());
+    put(' '); put('s'); put('i'); put('t'); put('e'); put(' ');
+    put_num(site);
+    put(10);
+    flush();
+    exit(XS_HALT);
+    return 0;
+}
+
+@insns(31)
 @total fn xs_own(site: u64) -> XsOwn {
     if xs_isown() == 0 {
-        flush();
-        let i = 0;
-        while i < 40 fuel 40 {
-            let c = xs_m_own[i];
-            if c == 0 {
-                break;
-            }
-            put(c);
-            i = i + 1;
-        }
-        put_num(xs_getpid());
-        put(' '); put('s'); put('i'); put('t'); put('e'); put(' ');
-        put_num(site);
-        put(10);
-        flush();
-        exit(XS_HALT);
+        xs_own_die(site);
         return 0;
     }
     return 1;
@@ -805,7 +813,8 @@ const XS_SLE = 128;
     let n = xq_full_n(f);
     let got = 0;
     let i = 0;
-    while i < n && i < 268435456 fuel 268435456 {
+    // bounded by max (a linear budget in it once the ring calls are)
+    while i < max && i < n && i < 268435456 fuel 268435456 {
         let e = xq_at(c, f, i, XS_SLE);
         let kk = load64(e + XS_W_KK);
         if kk != 0 {
