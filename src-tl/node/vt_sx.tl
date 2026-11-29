@@ -130,11 +130,10 @@ var vsx_k_env: [u8; 8] = "TL_SX=";
 @insns(37) @span(return, n) fn vsx_res(o: u64, n: u64) -> u64 { return mem_sl(imp_sx_m(), IMP_SX_SZ, IMP_SX_RES + o, n); }
 @insns(29) @span(return, IMP_SX_OUTCAP) fn vsx_out() -> u64 { return mem_sl(imp_sx_m(), IMP_SX_SZ, IMP_SX_OUT, IMP_SX_OUTCAP); }
 
-// 1 while a child holds the store's forked child.
-// Budget: today's static bound, ratchets down (vsx_stale's drop).
-@insns(721)
-fn vt_sx_busy() -> u64 {
-    return vsx_stale();
+// 1 while a child holds the store's forked child (a read: node/pr_bp_none.tl
+// stubs it 0 for every other build, so a build's take can check it).
+@total fn vt_sx_busy() -> u64 {
+    return vsx_live;
 }
 
 // node/val_glue.tl vg_spec_run, before the speculative build on par: 1
@@ -142,6 +141,7 @@ fn vt_sx_busy() -> u64 {
 // asked again at the voter's next step), else 0. Counts the waits and the
 // builds on a parent this validator adopted from its stream (the handoff).
 @span(par, 32) fn vt_sx_spec(par: u64) -> u64 {
+    vsx_stale();
     if vt_sx_busy() == 1 {
         vsx_n_specw = wadd(vsx_n_specw, 1);
         return 1;
