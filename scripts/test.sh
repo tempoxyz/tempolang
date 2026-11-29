@@ -23,7 +23,8 @@
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
 #              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh, tests/xe/big.sh, and xe's block
-#              pipeline tests/node/xe_pipe, also in val_full),
+#              pipeline tests/node/xe_pipe, also in val_full, and the xe
+#              validators on tests/node/pipe_devnet: xe_d3, xe_rpc),
 #              val_full (and par), sync_bench, fin_follow; tlnet, bloat and rpconly run only when named
 #              (their validators run for minutes; tlnet also runs rpconly,
 #              and CI gives them their own job)
@@ -849,13 +850,27 @@ fi
 # VAL_STATE=xe_d3, steps 1 and 2): every transfer included through xe's
 # pipeline, its chain imported by the full node with every root checked,
 # and xe's kernel ran; with TL_XE=1, then on load.sh's fork schedule (T15=1:
-# T14 and T15 at genesis) with TL_XE=3's hot segment.
+# T14 and T15 at genesis) with TL_XE=3's hot segment, whose blocks and
+# transactions over its RPC must be the same JSON as REF's (RPC_CMP=1,
+# tests/node/pipe_devnet/rpc_cmp.sh: from and feePayer of the hot and the
+# general segment's transactions included).
 if [ -f tests/node/pipe_devnet/run.sh ] && grp xe && want xe_d3 && command -v python3 > /dev/null; then
   xd=0
   VAL_STATE=xe_d3 STEPS="1 2" bash tests/node/pipe_devnet/run.sh > "$T/xe_d3.log" 2>&1 || xd=1
-  T15=1 VAL_STATE=xe_d3 VAL_ENV=TL_XE=3 STEPS="1 2" bash tests/node/pipe_devnet/run.sh > "$T/xe_d3_t15.log" 2>&1 || xd=1
+  T15=1 VAL_STATE=xe_d3 VAL_ENV=TL_XE=3 RPC_CMP=1 STEPS="1 2" bash tests/node/pipe_devnet/run.sh > "$T/xe_d3_t15.log" 2>&1 || xd=1
   if [ $xd = 0 ]; then ok "xe_d3 ($(cat "$T/xe_d3.log" "$T/xe_d3_t15.log" | grep -c '^ok ') checks)"; else bad xe_d3 "$(grep -h FAIL "$T/xe_d3.log" "$T/xe_d3_t15.log" | head -n 3 | tr '\n' ' ')"; fi
   took xe_d3
+fi
+
+# TL_XE=3 on the in-memory xe validator with xe's intake (TL_XE_SRC=1), its
+# RPC against REF's (tests/node/pipe_devnet VAL_STATE=xe RPC_CMP=1, steps 1
+# and 2): every block with transactions, its receipts and each transaction
+# and receipt by hash the same JSON as REF's, which replayed its block store
+# with every root checked (the hot segment's from and feePayer included).
+if [ -f tests/node/pipe_devnet/run.sh ] && grp xe && want xe_rpc && command -v python3 > /dev/null; then
+  if VAL_STATE=xe VAL_ENV="TL_XE=3 TL_XE_SRC=1" RPC_CMP=1 STEPS="1 2" bash tests/node/pipe_devnet/run.sh > "$T/xe_rpc.log" 2>&1; then ok "xe_rpc ($(grep -c '^ok ' "$T/xe_rpc.log") checks)"
+  else bad xe_rpc "$(grep FAIL "$T/xe_rpc.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_rpc
 fi
 
 # The xe kernel in the offline builder (tests/node/xe_m1/run.sh): with

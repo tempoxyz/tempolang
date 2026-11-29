@@ -124,8 +124,14 @@ Per proposal, on the leader, after selection:
 5. **General**: xpp_exec_once assembles and executes the rest as today
    (build-mode imp_execute on just those refs; failed ones struck and the
    block executed again, writing the hot segment again each time).
-6. **After** (x3_after, once the execution is final): the cache follows the
-   general segment and the block's end: the ring slots the general segment
+6. **After** (x3_after, once the execution is final): first the block's
+   senders by position for the RPC (x3_senders): the import ran the general
+   segment alone, so its sender table (node/import.tl imp_senders, which
+   vt_rx_save keeps beside the kept receipts and node/rpc.tl's store reads
+   as each transaction's from and fee payer) holds the general senders at
+   0..g-1; they move to h..h+g-1 and the hot records' senders (XR_SENDER)
+   fill 0..h-1, only while the RPC keeps receipts (imp_keep). Then the
+   cache follows the general segment and the block's end: the ring slots the general segment
    wrote, from the kernel's pointer to the node's, are read again (each
    slot's hash, held from here; the evicted one's cell gone when the cache
    held the slot; the new one's seen value), and each cached value whose record

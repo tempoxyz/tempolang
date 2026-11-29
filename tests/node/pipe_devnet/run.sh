@@ -78,6 +78,11 @@
 #   STORE_HOOK a script verify_store runs once REF replayed the block store
 #              and its chain was read, before REF stops (args: REF's RPC port
 #              XRPC, the run's file prefix); its failure is a failed check
+#   RPC_CMP    1: every block with transactions over VAL's RPC (with its
+#              transactions, its receipts, each transaction and receipt by
+#              hash: tests/node/pipe_devnet/rpc_cmp.sh, every from nonzero),
+#              read in collect, must be the same JSON as REF's once REF
+#              replayed the block store (verify_store), every field
 #   REF        the STATE_FILES=full validator ELF that verifies (default: built)
 #   FOL, FOL_STATE (full), FOL_ENV   step 3's follower (default REF)
 #   DT         the V2 datadir tool (default: VAL's bundle's, else built,
@@ -415,6 +420,11 @@ verify_store() {
   if [ "$r" = 0 ] && [ -n "${STORE_HOOK:-}" ]; then
     bash "$STORE_HOOK" "$XRPC" "$W/$2" || bad "$2: STORE_HOOK $STORE_HOOK failed"
   fi
+  # RPC_CMP=1: the blocks and transactions collect read over VAL's RPC
+  if [ "$r" = 0 ] && [ "${RPC_CMP:-0}" = 1 ] && [ -s "$W/$2.rpcb.json" ]; then
+    local cm
+    if cm=$(bash "$D/rpc_cmp.sh" cmp "$XRPC" "$W/$2" 2>&1); then ok "$2: rpc_cmp: $cm"; else bad "$2: rpc_cmp: $cm"; fi
+  fi
   kill -9 $p 2> /dev/null || :; wait $p 2> /dev/null || :
   return $r
 }
@@ -513,6 +523,11 @@ collect() { # collect <name> <port>: the chain to the node's finalized height, c
   [ "$(root0 "$W/$1.chain")" = "$GEN_ROOT" ] && ok "$1: block 0's state root is REF's ($GEN_ROOT)" || bad "$1: block 0 root $(root0 "$W/$1.chain") != REF's $GEN_ROOT"
   local sr; sr=$(sed -n 's/^node: state files root \([0-9a-f]*\) .*/\1/p' "$W/$1.out" | head -1)
   [ "$sr" = "$SF_ROOT" ] && ok "$1: started on REF's genesis + dump root" || bad "$1: started on state root $sr, REF's genesis + dump is $SF_ROOT"
+  # RPC_CMP=1: its blocks and transactions, for verify_store to compare with REF's
+  if [ "${RPC_CMP:-0}" = 1 ]; then
+    local cm
+    if cm=$(bash "$D/rpc_cmp.sh" save "$2" "$W/$1" "$W/$1.chain" 2>&1); then ok "$1: rpc_cmp: $cm"; else bad "$1: rpc_cmp: $cm"; fi
+  fi
 }
 verify_step() { # verify_step <name>: both proofs, over its RPC's chain and over its block store
   local t; t=$(now_ms)

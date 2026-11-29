@@ -2846,9 +2846,46 @@ fn x3_inv() -> u64 {
 // the block is sealed (x3_sealed).
 fn x3_after(ok: u64) -> u64 {
     let t0 = imp_now_us();
+    if ok == 1 && x3_live == 1 && x3_jset == 1 {
+        x3_senders();
+    }
     x3_after1(ok);
     x3_l_afus = wsub(imp_now_us(), t0);
     return 0;
+}
+
+// The block's senders by position for the RPC (node/import.tl imp_senders,
+// which vt_rx_save keeps with the kept receipts and node/rpc.tl's store
+// reads as each transaction's from and fee payer): the import executed the
+// general segment alone, so its senders are at 0 .. g - 1 while its kept
+// receipts start at h (xe_hot_put); they move to h .. h + g - 1, and the
+// hot segment's, from its records (XR_SENDER: the kernel ran only records
+// with XR_F_SENDER), go to 0 .. h - 1. Only when the receipts are kept
+// (imp_keep: the RPC on).
+fn x3_senders() -> u64 {
+    let h = x3_h;
+    let n = xpp_n;
+    if imp_keep == 0 || h == 0 || h > n || n > PR_MAXTX {
+        return 0;
+    }
+    let m = imp_senders_m();
+    // last first: entry k goes to k + h, past every entry not yet moved
+    let k = n - h;
+    while k > 0 fuel PR_MAXTX {
+        k = k - 1;
+        let s = mem_sl(m, IMP_KEPT_REC, k * 32, 32);
+        let d = mem_sl(m, IMP_KEPT_REC, wmul(wadd(k, h), 32), 32);
+        store64(d, load64(s));
+        store64(d + 8, load64(s + 8));
+        store64(d + 16, load64(s + 16));
+        store64(d + 24, load64(s + 24));
+    }
+    let i = 0;
+    while i < h && i < PR_MAXTX fuel PR_MAXTX {
+        xe_cp20(mem_sl(m, IMP_KEPT_REC, wmul(i, 32), 20), mem_sl(x3_rec(i), XR_SZ, XR_SENDER, 20));
+        i = i + 1;
+    }
+    return h;
 }
 
 fn x3_after1(ok: u64) -> u64 {
