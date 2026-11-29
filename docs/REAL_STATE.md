@@ -1235,6 +1235,52 @@ applied locally (it is not in this change); on main that run fails in both arms.
   for every transaction of the hot segment, with either feed (big_ref.sh: 64,032 differences in a 32,016-transaction
   block); TL_XE=1 gives the senders.
 
+### The fill's and emit's lines fetched ahead, and guessed ring records (TL_XE_SRC=1, MEM_CAP=24G) (2026-11-29)
+
+**Where it was.** A perf profile of L (cpu-clock 2,999 Hz, 25 s, a run of this load on main 68355a9) put x3_ring_need at 7.4%
+of L's samples, x3_put_nonce at 4.6% and x3_put_bal at 1.4%. Most of what was left was waiting on lines no prefetch
+covered: the table prefetches (bk_state_sprefetch, xn_spfb) stalled on loading the key they hash, from x3_tsp's or a
+record's XR_SEEN line last touched a pass before (1.3% of L at that one load); the stage that loads a prefetched table
+cell came 8 positions after it; x3_put_bal loaded each account's xi record (its record handle) 8 ahead unprefetched
+(0.7% at that load); the kernel seen cells of the evicted hashes were looked up a pass after they were prefetched; and
+a write through a handle had only the record's first line fetched (its dirty mark and journal epoch sit 104-152 bytes
+in). And in the first pass over the ring after a start (all of a 60 s run: 3M slots at ~50k tx/s), no ring slot has a
+record handle yet, so each slot and its evicted hash's seen entry were found by probing the 22M-entry slot table.
+
+**Cut.** (1) perf(xe): x3 prefetches the lines its fill and emit wait on. Those lines are fetched ahead: the keys' lines X3_PFK = 48 positions ahead, the table prefetch
+at X3_PFD = 32 (stage 1 at 16), a handle's record whole ahead of a write (xe_nst.tl xn_hpfw), the xi records 16 ahead
+in x3_put_bal, and the evicted hashes' kernel seen cells in the passes that look them up. (2) perf(xe): x3_ring_need offers guessed records. A ring slot with
+no handle is offered a guessed record. The state's records stay where they were made, and a ring loaded or written in
+order puts slot p + 1's record a fixed stride after slot p's and its hash's seen record at a fixed offset; once two
+strides (offsets) in a row agree, the next record is offered as the read's handle (st_hint_slot checks it; a wrong
+guess costs the line it read, then the probe) and prefetched in place of the table cell. On bloat1gf every guess was
+right (x3_gn = x3_gh = 6.0M a run: two a hot transaction); on the offline builder's wrapped ring (TL_NB_RING=3000000,
+48,000 TXG transfers) 57,344 of 73,552. Hints only: chains unchanged.
+
+Box: m4-metal-large FRA (EPYC 9254), 4,060 MHz all-core on CPUs 0-7 (gate), scripts/engine/xe_box.sh run (load.sh txgen
+tip20 at 150k offered, bloat1gf, MEM_CAP=24G, bundle `FULL_R3=1 STATE_FILES=xe`, TL_XE_SRC=1 TL_XE=3 TL_FULL_R3=1
+TL_FULL_R3_W=2 TL_PAR=0 TL_WARM_BUILD=0 TL_BS_W=1 TL_PERFMAP=1), no perf attached. Base = main 386fc444 (past 1812e072's
+r3 fix); treatment = 386fc444 plus both commits' code (runtime-identical to them). Runs interleaved b1 t1 b2 t2 b3 t3,
+N=3. Landed tx/s from the P lines (blocks of 1,000+ txs, first to last); the split from the XP lines over blocks of
+5,000+ txs (~19k txs a block); L's CPU from loadprof/breakdown.py (serial_us_tx). Every run's chain imported by the
+full validator (import_ok=1).
+
+| run | landed tx/s (P) | exe | x3 fill (ring+seen) | kernel + keys | emit (receipts) | roots (r3 wait) | L CPU | cgroup peak |
+|---|---|---|---|---|---|---|---|---|
+| base b1 / b2 / b3 | 58,286 / 58,325 / 58,864 | 4.13 / 4.10 / 4.12 | 0.683 / 0.646 / 0.645 (0.584 / 0.552 / 0.551) | 0.25-0.26 | 0.693 / 0.673 / 0.665 (0.24-0.25) | 2.46-2.53 (1.84-1.91) | 7.77 / 7.66 / 7.63 us | 24.19-24.23 GB |
+| **treatment t1 / t2 / t3** | 58,900 / 59,692 / 59,963 | **3.96 / 3.71 / 3.76** | **0.431 / 0.428 / 0.427 (0.333 / 0.333 / 0.330)** | 0.25-0.26 | **0.642 / 0.640 / 0.618** (0.28-0.29) | 2.36-2.59 (1.70-1.94) | **7.43 / 7.42 / 7.36 us** | 24.34-24.40 GB |
+
+(us per landed tx; no OOM.) Medians: the ring and seen fill 0.552 -> **0.333** (-0.219, -40%), x3's fill 0.646 ->
+0.428, emit's state writes (emit less receipts) 0.425 -> **0.351** (-0.074; emit 0.673 -> 0.640, its receipts part
+reading 0.04 higher), the exec window 4.12 -> 3.76, L's CPU 7.66 -> **7.42 us/tx** (-0.24, -3.1%), landed tx/s 58,325
+-> 59,692 (+2.3%, intake-bound). Earlier rounds on main 68355a9, before 1812e072 (void for the record, same direction):
+the prefetches alone took L 7.13 -> 7.03, both cuts 7.14 -> 6.86 us/tx. Not covered by this load: a ring whose records
+are not in order (a real chain's after a restart, or loaded by trie key) never sees two strides agree, so it never
+guesses; after the first pass the handles take over either way.
+
+Correctness: tests/node/xe_x3 (arrival order byte for byte TL_XE unset's, the full validator's all_ok=1 on every input,
+canaries caught), tests/node/xe_m1, GROUP=xe, tests/insns_mono, bootstrap, meter --check, scorecard --check.
+
 ## xe leader: the block store's writes on a forked writer (TL_BS_W=1) (2026-11-29)
 
 *Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold (other settings as below). Not a node-vs-node comparison: xe has not run with peers.*
