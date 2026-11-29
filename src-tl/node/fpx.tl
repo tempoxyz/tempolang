@@ -431,7 +431,7 @@ fn fpx_w_exec(w: u64) -> u64 {
 }
 
 fn fpx_worker(w: u64, armed: PdArmed) -> u64 {
-    if_txquiet = 1;
+    if_txquiet = 1; if_nohist = 1;   // no RPC here: no older blocks' proofs to file
     ovl_mirror(0, 0, 0, 0, 0);
     state_pool_prefault();
     imp_px_role = w + 1;

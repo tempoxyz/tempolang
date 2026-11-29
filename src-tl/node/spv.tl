@@ -116,6 +116,9 @@ fn spv_start() -> u64 {
     let c = spv_ctlp();
     ovl_mirror2(spv_m2, SPV_M2, c + SPV_C_MW, c + SPV_C_MR);
     spv_role = 1;
+    // the mempool process serves the RPC, older blocks' proofs included
+    // (node/rpc_proof_full.tl): this process files no history for them
+    if_nohist = 1;
     return 1;
 }
 

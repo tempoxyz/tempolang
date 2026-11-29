@@ -1457,7 +1457,10 @@ fn vg_par_default() -> u64 {
 // keeps few of the validator's pages.
 var vg_bsw_k: [u8; 16] = "TL_BS_W=";
 
+var vg_k_sfh: [u8; 16] = "TL_SFH_MB=";
 fn node_start(gen: u64) -> u64 {
+    // the history ring's MiB (node/state_full.tl sfh_init; 0: its default)
+    nd_sfh_mb = imp_env(bufaddr(vg_k_sfh), 10, 0);
     if imp_env(bufaddr(vg_bsw_k), 8, 0) == 1 {
         bs_wstart();
     }

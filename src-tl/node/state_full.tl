@@ -736,7 +736,9 @@ fn ovl_drop(d32: u64) -> u64 {
     let h = 0;
     while h < sf_depth fuel SF_OV_MAX {
         let o = sf_path[h];
-        sfh_file(sf_ov_first[o], sf_ov_num[o], sf_ov_rs[o], sf_ov_rn[o]);
+        if if_nohist == 0 {
+            sfh_file(sf_ov_first[o], sf_ov_num[o], sf_ov_rs[o], sf_ov_rn[o]);
+        }
         h = h + 1;
     }
     // live: 1 kept, 2 on the committed path, 3 a fork (dropped)
@@ -881,13 +883,14 @@ fn ovl_home() -> u64 {
 
 // ---- history ----
 
-const SFH_POOL = 1073741824;   // record ring bytes (mmap, touched as used)
+const SFH_POOL = 1073741824;   // record ring bytes mapped (mmap, touched as used): the most TL_SFH_MB takes
+const SFH_MBDEF = 256;         // the ring's default size in MiB (node/val_glue.tl reads TL_SFH_MB into nd_sfh_mb)
 const SFH_N = 8192;            // blocks indexed by number % SFH_N (> node/rpc_proof.tl's window)
 const SFH_CAP = 4473924;       // records the ring holds: SFH_POOL / SF_REC
 
 @range(140737488355328) var sfh_pool: u64;
 var sfh_zrec: [u8; 240];       // sfh_rec's record if the ring is unmapped (nd_mmap halts first)
-var sfh_cap: u64;              // records the ring holds
+@range(4473924) var sfh_cap: u64;              // records the ring holds: nd_sfh_mb MiB of SF_REC records (sfh_init)
 var sfh_w: u64;                // records filed so far
 var sfh_num: [u64; SFH_N];      // number + 1 of the block filed in the cell, 0 none
 var sfh_from: [u64; SFH_N];     // the number below the first block its records cover
@@ -906,14 +909,44 @@ var sfh_pc: u64;               // store/state.tl st_ahead's chunk of the ring (T
     if sfh_pool == 0 {
         return bufaddr(sfh_zrec);
     }
-    return sfh_pool + SF_REC * (i % SFH_CAP);
+    let c = sfh_cap;
+    if c == 0 || c > SFH_CAP {
+        c = SFH_CAP;
+    }
+    return sfh_pool + SF_REC * (i % c);
+}
+
+// The ring's records in use (sfh_cap once mapped, else SFH_CAP).
+@total fn sfh_capx() -> u64 {
+    let c = sfh_cap;
+    if c == 0 || c > SFH_CAP {
+        return SFH_CAP;
+    }
+    return c;
 }
 
 @total @once fn sfh_init() -> u64 {
     if sfh_pool == 0 {
         sfh_pool = nd_mmap(SFH_POOL);
         nd_pool_note(sfh_pool, SFH_POOL, ND_P_SFH_POOL);
-        sfh_cap = SFH_CAP;
+        // the ring wraps at sfh_mb MiB: only that much of the mapping is
+        // ever touched. A block whose records were overwritten answers
+        // unavailable (sfh_goto), as past the ring before.
+        let mb = nd_sfh_mb;            // TL_SFH_MB (node/hex.tl), 16 .. 1024
+        if mb == 0 {
+            mb = SFH_MBDEF;
+        }
+        if mb < 16 {
+            mb = 16;
+        }
+        if mb > 1024 {
+            mb = 1024;
+        }
+        let c = mb * 1048576 / SF_REC;
+        if c > SFH_CAP {
+            c = SFH_CAP;
+        }
+        sfh_cap = c;
     }
     return 0;
 }
@@ -974,7 +1007,7 @@ fn sfh_file(first: u64, n: u64, rs: u64, k: u64) -> u64 {
     }
     let i = 0;
     while i < k fuel SF_RECS {
-        sfh_pc = st_ahead(sfh_pool, SFH_POOL, SF_REC * (sfh_w % SFH_CAP) + SF_REC - 8, sfh_pc);
+        sfh_pc = st_ahead(sfh_pool, SFH_POOL, SF_REC * (sfh_w % sfh_capx()) + SF_REC - 8, sfh_pc);
         sf_rcopy(sfh_rec(sfh_w), sf_rec(wadd(rs, i)));
         sfh_w = wadd(sfh_w, 1);
         i = i + 1;
@@ -996,7 +1029,7 @@ fn sfh_file_journal() -> u64 {
         let jr = st_jent(j);
         let e = load64(jr + 8);
         if sf_set_add(e) == 1 {
-            sfh_pc = st_ahead(sfh_pool, SFH_POOL, SF_REC * (sfh_w % SFH_CAP) + SF_REC - 8, sfh_pc);
+            sfh_pc = st_ahead(sfh_pool, SFH_POOL, SF_REC * (sfh_w % sfh_capx()) + SF_REC - 8, sfh_pc);
             let r = sfh_rec(sfh_w);
             let kind = load64(jr);
             store64(r, kind);

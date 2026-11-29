@@ -693,6 +693,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
 
 fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
     if_txquiet = 1;
+    if_nohist = 1;                   // no RPC here: no older blocks' proofs to file
     ovl_mirror(0, 0, 0, 0, 0);
     imp_px_role = w + 1;
     imp_px_pool = 0;
