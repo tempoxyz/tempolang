@@ -4,7 +4,9 @@
 # frozen random seals, tampered opens, ChaCha20 and Poly1305 checked by
 # 'cryptography' (frozen/random.txt.gz); then the same vectors on
 # crypto/chacha_jit.tl's generated ChaCha20 and Poly1305, and seals and opens
-# of every length 0..1100 there against the tl0 rounds.
+# of every length 0..1100 and 150 sampled lengths up to 70,000 there against
+# the tl0 rounds, in four variants (all generated, no 16-block ChaCha20,
+# scalar Poly1305 only, Poly1305 alone generated).
 # usage: tests/crypto/chacha20poly1305/run.sh [TLC]
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -28,6 +30,7 @@ for f in "$here/rfc8439.txt" "$here/wycheproof.txt" "$here/frozen/random.txt.gz"
   printf '%s (%s, %s)\n' "$r" "$(basename "$f")" "$b"
 done
 done
-# seals and opens of every length 0..1100 agree with the tl0 rounds
+# seals and opens of every length 0..1100 and the sampled ones to 70,000
+# agree with the tl0 rounds
 "$out/cpj" x || fail=1
 [ $fail = 0 ] || exit 1
