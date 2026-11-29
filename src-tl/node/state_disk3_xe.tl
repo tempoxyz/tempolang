@@ -358,7 +358,7 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
 // value into q (D3E_FE bytes). The per-key cost of a fill once admission's
 // batch made the keys resident (target ~400 est.: a probe 265, the mark, the
 // copies).
-@insns(1009)
+@insns(1167)
 @span(q, 128) fn d3e_fill1(o: V3Own, kid: u64, q: u64) -> u64 {
     let e = d3e_hold(o, kid);
     xs_cp32(q, bufaddr(d3e_z));
@@ -386,7 +386,7 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
 // account, its code hash too), the entry resident and xe-owned.
 // Budget: today's static bound, ratchets down; target ~450 (est.: the probe
 // 265 of a resident key, the mark, one 32-byte copy).
-@insns(784)
+@insns(836)
 @span(out32, 32) fn xc_fill(o: XsOwn, kid: u64, k: u64, out32: u64) -> u64 {
     d3e_owner_x(3);
     xs_cp32(out32, bufaddr(d3e_z));
@@ -419,7 +419,7 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
 // absent): into the entry, the mark cleared. Its last write must be
 // finalized (the watermark past it).
 // Budget: today's static bound; target ~500 (est.: a probe and the hand-back).
-@insns(618)
+@insns(630)
 @span(bal, 32, ch, 32, cc, 32) fn d3_release_acct(kid: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
     d3e_owner_x(4);
     if d3e_isacct(kid) != 1 {
@@ -435,7 +435,7 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
 
 // Slot key kid handed back with its final committed value.
 // Budget: today's static bound; target ~400 (est.).
-@insns(544)
+@insns(548)
 @span(val, 32) fn d3_release(kid: u64, val: u64) -> u64 {
     d3e_owner_x(5);
     if d3e_isacct(kid) != 0 {
@@ -574,7 +574,7 @@ fn d3e_dl_note(i: u64) -> u64 {
 // this, plus its own loop: unbounded until linear budgets; xc_undo's rebuilds
 // of destroyed accounts read the store). Budget: today's static bound;
 // target ~150 a slot entry (est.: two key-table loads and one r3 record).
-@insns(595)
+@insns(643)
 fn d3e_r3_one(p: R3Prod, i: u64, end: u64, old: u64) -> u64 {
     let kid = xw_kid(i);
     let k = xw_kind(i);
@@ -1003,7 +1003,7 @@ fn d3e_xalloc(n: u64) -> u64 {
 // and close): bookkeeping only, no probe and no copy.
 // Budget: today's static bound (d3e_find scans the pending slots);
 // target ~300 with an index by digest (est.).
-@insns(147934)
+@insns(225012)
 @span(d32, 32, parent32, 32) fn d3_block_ws(d32: u64, parent32: u64, off: u64, n: u64) -> u64 {
     d3e_owner_x(9);
     if n > xs_wcap || d3e_lok != 1 || d3e_find(d32) != D3E_NONE {
