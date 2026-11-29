@@ -213,7 +213,13 @@ var if_rec: u64;
 var if_state_hf: u64;
 const IF_HF_T14 = 18;
 
-// Storage word of addr20 at slot32 into out32 (zero when unset).
+// Storage word of addr20 at slot32 into out32 (zero when unset). A
+// backend that keeps an entry per slot may leave its handle in if_shint
+// (0: none); exec keeps it with its own entry and hands it back in
+// if_shint before it writes that slot (state_sstore), so the backend can
+// skip finding the entry again. A hint is only a hint: the backend checks
+// it names a live entry of the same address and slot, else looks it up.
+var if_shint: u64;
 
 
 // Code for a code hash: sets if_code / if_code_len (arena).

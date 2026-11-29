@@ -21,6 +21,7 @@ const IF_INVALID = 2;
 var if_nonce: u64;
 var if_rec: u64;
 var if_code: u64;
+var if_shint: u64;
 var if_code_len: u64;
 // src-tl/tests/d3pf_front.tl's draw pool (unused here: TL_V3_PF stays off)
 const D_NADDR = 1;

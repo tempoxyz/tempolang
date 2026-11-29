@@ -62,6 +62,7 @@ fn tempo_blockhash(d: u64, n: u64) -> u64 {
 // node_adapter's write-back (tempo.tl tp_write_back) and lazy loads.
 var if_nonce: u64;
 var if_code: u64;
+var if_shint: u64;
 var if_code_len: u64;
 
 const TNS_MAXA = 64;

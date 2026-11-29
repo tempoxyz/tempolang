@@ -30,6 +30,7 @@ const IF_INVALID = 2;
 var if_nonce: u64;
 var if_rec: u64;
 var if_code: u64;
+var if_shint: u64;
 var if_code_len: u64;
 
 const TA = 262144;        // model accounts (cap)
