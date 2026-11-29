@@ -114,7 +114,55 @@ it on arena words with random limbs. A divergence is shrunk greedily
 small numbers) while it diverges the same way, and written to OUT/div<k>.tl
 with both sides' results.
 
-RESULTS_PLACEHOLDER
+### Results
+
+Fuzzed against seed/tlc (the committed tl0c, sha256 238a1747...f29) on main
+2211b723. Every
+compared run agreed on how it ended and on every byte it wrote, except the
+calldepth() runs (D1).
+
+| Run | Programs | Agree | Diverge | ub, not compared | Rejected by tl0c |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| grammar, seed 20261129 | 10,000 | 10,000 | 0 | 0 | 0 |
+| grammar, seed 20261130 (signal-exact, u8 bound values) | 10,000 | 10,000 | 0 | 0 | 0 |
+| mutants of word.tl, u256.tl, lib/mem.tl | 2,499 | 2,251 | 0 | 172 | 76 |
+| grammar with calldepth(), seed 777000 | 1,000 | 997 | 3 (all D1) | 0 | 0 |
+
+The second grammar run's programs ended in exit 3,218 times and in traps
+6,782 times: sub 1,925, fuel 1,469, bounds 1,162, div 745, u8 485, carry-in
+240, shift 228, add 189, mul 161, write 160, depth 18. 668,193 bytes of output
+were compared. Its exit statuses are told apart from signals (a status of 132
+from SIGILL), which the first run's were not. The 76 rejected mutants had a
+statement deleted that declared a name used later (error 30); the 172 ub
+mutants load or store outside every object (below).
+
+Negative controls: the same 300 programs (seed 4242) against a copy of the
+semantics with one deliberate bug each: `<=` computed as `<` diverged on 15,
+a loop body allowed n + 1 times on 30, a u8 store bound of 256 instead of 255
+on 0 with the first generator and 1 once u8 stores draw values at the bound.
+
+### Divergences
+
+- **D1, a codegen bug (inliner): calldepth() in an inlined body reads the
+  caller's depth.** examples/d1_calldepth_inline.tl: `small()`, whose body
+  is `return calldepth();`, returns 1 when inlined into main, where the
+  same body too large to inline returns 2. The semantics (and every real call)
+  says 2. gen.tl keeps the depth guard of an inlined call in step with a real
+  call (depth + inline level), but `calldepth()` emits `mov rax, r10`
+  without adding the level (gen_call's S_CALLDEPTH case). The compiler's own
+  t0_deep guard reads calldepth() through the small t0_depth_now, so it sees
+  a depth up to the inline level low, inside its 256-call margin. Fix: add
+  il_lvl to rax there when il_lvl != 0. The fuzzer leaves calldepth() out
+  unless given --calldepth.
+- **Unspecified, should trap or stay a checker obligation: raw memory outside
+  every object** (the 172 ub mutants). Natively a load or store past the
+  bytes arena_alloc handed out, but within its 16 GiB mapping, reads 0 or
+  writes silently, and one into the data segment's padding or its hidden
+  words (the arena's pointers, the carry word after the globals) corrupts the
+  runtime. Here it is `ub`, which tl0c's @total checks prove unreachable
+  (@span, @pre); @trusted and @legacy code has no such guarantee.
+- No bug in this semantics turned up: it agreed with tl0c from its first
+  run, apart from D1.
 
 ## Theorems
 
