@@ -87,7 +87,7 @@ const SUMMARY_EVERY = 100;
 const PEND_MAX = 256;          // blocks held for a descendant's proof
 const PEND_BYTES = 1048576;    // their blk lines
 
-var clbl: [u8; 512] = "ok millis shared_gas general_gas extra gas_used gas_limit_max base_fee_missing difficulty nonce ommers_hash wd_root_missing blob_fields parent_hash number gas_limit_delta gas_limit_min base_fee excess_blob timestamp ommers_body tx_root wd_root tx_invalid gas_sum receipts_root bloom state_root sender ";
+var clbl: [u8; 512] = "ok millis shared_gas general_gas extra gas_used gas_limit_max base_fee_missing difficulty nonce ommers_hash wd_root_missing blob_fields parent_hash number gas_limit_delta gas_limit_min base_fee excess_blob timestamp ommers_body tx_root wd_root tx_invalid gas_sum receipts_root bloom state_root sender system_tx subblock_tx genesis genesis_state incentive_gas dkg_outcome beneficiary ";
 var ulbl: [u8; 128] = "x u_sender u_state u_exec u_trie u_state_root u_cap ";
 var fw2: [u8; 128] = "pend desc fin_desc fin_pend fin_proof by result bad_cert unlinked cap eof stop deferred n ";
 var fw: [u8; 512] = "blk txs link hdr body txroot senders exec gas rcpt bloom state code us lag_ms ok bad na reorg gap anchor orphan decode_fail summary blocks hash_ok linked executed gas_ok rcpt_ok bloom_ok state_ok all_ok reorgs gaps wall_ms blocks_per_s_x100 import_us_avg lag_ms_avg txs_total exec_with_txs first last fin fin_ok fin_bad fin_na fin_us_avg fin_us_max fin_identity epoch kind new reshare full genesis pay nonpay sys dkg_checked boundary_ok ";
@@ -113,10 +113,20 @@ var sum_us: u64;
 var sum_lag: u64;
 var b_first: u64;
 var b_last: u64;
-var pa: u64;
-var pb: u64;
-var pc: u64;
-var fin: u64;          // arena: certificate bytes
+// Input scratch (global arrays in place of vectors.tl's arena pointers):
+// the raw block, its expected hash, A/S/G line operands, the code or value
+// bytes of A/S/W lines and a T line's tx hash (read and dropped).
+const RC_PC = 1048576;
+const RC_FIN = 4096;
+const RC_KX = 65536;
+var rc_raw: [u8; RAW_CAP];
+var rc_bh: [u8; 64];
+var rc_tmp: [u8; 64];
+var rc_tx: [u8; 32];
+var pa: [u8; 64];
+var pb: [u8; 64];
+var pc: [u8; RC_PC];
+var fin: [u8; RC_FIN]; // certificate bytes
 var fin_len: u64;
 var have_fin: u64;
 var epoch_len: u64;
@@ -125,12 +135,12 @@ var n_fin_bad: u64;
 var n_fin_na: u64;
 var fin_us: u64;
 var fin_us_max: u64;
-var kx: u64;           // arena: K line extra data
+var kx: [u8; RC_KX];   // K line extra data
 var quiet: u64;        // Q line: print blk lines only for blocks not all ok
 var stop_bad: u64;     // Q line: exit 7 after the first block not all ok
 var sum_every: u64;    // blocks between summaries (Q line; SUMMARY_EVERY)
 var have_b: u64;       // a B line came since the last R line
-var g_extra: u64;      // arena: G line extra data
+var g_extra: [u8; RC_KX]; // G line extra data
 var g_bad: u64;        // block 0 failed its genesis checks
 var n_genesis_ok: u64; // block 0 matched the chainspec genesis and its alloc root
 var n_bnd_ok: u64;     // executed epoch boundary blocks (DKG check, CurrentCommittee call) with the state root matched
@@ -145,42 +155,56 @@ var pend_off: [u64; PEND_MAX];   // its blk line in pend_buf
 var pend_len: [u64; PEND_MAX];
 var pend_vp: [u64; PEND_MAX];    // offset of its "pend" fin verdict in the line
 var pend_show: [u64; PEND_MAX];  // print the line when finalized (not quiet-and-all-ok)
-var pend_buf: u64;     // arena PEND_BYTES
+var pend_buf: [u8; PEND_BYTES];
 var pend_used: u64;
-var linebuf: u64;      // arena OUT_CAP: the current block's blk line
+var linebuf: [u8; OUT_CAP]; // the current block's blk line
 var n_fin_desc: u64;
 var snap_due: u64;     // a periodic snapshot fell due while blocks were held
 var bnd_have: u64;     // a held boundary block's outcome, learned once it is finalized
 var bnd_num: u64;
 var bnd_len: u64;
-var bnd_x: u64;        // arena 65536
+var bnd_x: [u8; RC_KX];
 var rep_unlink: u64;   // this block broke the held run's chain
 var rep_drop_n: u64;   // held blocks a reorg dropped at this block
 var rep_drop_first: u64;
 var rep_drop_last: u64;
 
+// Word k of clbl (which = 0), ulbl (1), fw (2) or fw2 (3). Past the
+// table it reads ' ' (every word ends inside it).
 fn wch(which: u64, i: u64) -> u64 {
     if which == 0 {
+        if i >= 512 {
+            return ' ';
+        }
         return clbl[i];
     }
     if which == 1 {
+        if i >= 128 {
+            return ' ';
+        }
         return ulbl[i];
     }
     if which == 3 {
+        if i >= 128 {
+            return ' ';
+        }
         return fw2[i];
+    }
+    if i >= 512 {
+        return ' ';
     }
     return fw[i];
 }
 
 fn put_word(which: u64, k: u64) -> u64 {
     let i = 0;
-    while k > 0 fuel 512 {
+    while i < 512 && k > 0 fuel 512 {
         if wch(which, i) == ' ' {
             k = k - 1;
         }
         i = i + 1;
     }
-    while wch(which, i) != ' ' fuel 512 {
+    while i < 512 && wch(which, i) != ' ' fuel 512 {
         put(wch(which, i));
         i = i + 1;
     }
@@ -237,12 +261,12 @@ fn hex_digit(d: u64) -> u64 {
     return 'a' + d - 10;
 }
 
-fn put_hash(a: u64) -> u64 {
+@span(a, 32) fn put_hash(a: u64) -> u64 {
     put('0');
     put('x');
     let i = 0;
     while i < 32 fuel 32 {
-        let b = load8(a + i);
+        let b = mem_ld8(a, 32, i);
         put(hex_digit(b / 16));
         put(hex_digit(b % 16));
         i = i + 1;
@@ -268,9 +292,10 @@ fn summary() -> u64 {
     kv(34, n_gap);
     kv(39, n_txs);
     kv(44, n_fin_ok);
-    kv(35, (t_last - t_first) / 1000);
-    if n_blocks > 1 && t_last > t_first {
-        kv(36, (n_blocks - 1) * 100000000 / (t_last - t_first));
+    let wall = wsub(t_last, t_first);
+    kv(35, wall / 1000);
+    if n_blocks > 1 && wall > 0 && t_last > t_first {
+        kv(36, wmul(n_blocks - 1, 100000000) / wall);
     }
     if n_blocks > 0 {
         kv(37, sum_us / n_blocks);
@@ -278,8 +303,9 @@ fn summary() -> u64 {
     }
     kv(45, n_fin_bad);
     kv(46, n_fin_na);
-    if n_fin_ok + n_fin_bad > 0 {
-        kv(47, fin_us / (n_fin_ok + n_fin_bad));
+    let nfv = wadd(n_fin_ok, n_fin_bad);
+    if nfv > 0 {
+        kv(47, fin_us / nfv);
         kv(48, fin_us_max);
     }
     kv2(2, n_fin_desc);
@@ -306,10 +332,14 @@ fn fin_check(num: u64) -> u64 {
     if have_fin == 0 {
         return 2;
     }
+    let fl = fin_len;
+    if fl > RC_FIN {
+        return 1;               // never: get_hex wrote at most RC_FIN
+    }
     let t0 = fol_now_us();
-    let v = nfin_verify(fin, fin_len, bufaddr(imp_hash), num, epoch_len);
-    let dt = fol_now_us() - t0;
-    fin_us = fin_us + dt;
+    let v = nfin_verify(bufaddr(fin), fl, bufaddr(imp_hash), num, epoch_len);
+    let dt = wsub(fol_now_us(), t0);
+    fin_us = wadd(fin_us, dt);
     if dt > fin_us_max {
         fin_us_max = dt;
     }
@@ -317,7 +347,7 @@ fn fin_check(num: u64) -> u64 {
 }
 
 // Learns the outcome at a..a+n; prints its fin_identity line.
-fn fin_learn(at: u64, a: u64, n: u64) -> u64 {
+@span(a, n) fn fin_learn(at: u64, a: u64, n: u64) -> u64 {
     let r = nfin_learn(a, n);
     w(49);
     put(' ');
@@ -337,25 +367,33 @@ fn fin_learn(at: u64, a: u64, n: u64) -> u64 {
     return 0;
 }
 
-// The bytes n at s to d (d <= s or the ranges apart), ascending.
-fn pend_copy(d: u64, s: u64, n: u64) -> u64 {
-    let i = 0;
-    while i < n fuel PEND_BYTES {
-        store8(d + i, load8(s + i));
-        i = i + 1;
+// Moves pend_buf[s..e] to the front, ascending (e <= PEND_BYTES).
+fn pend_front(s: u64, e: u64) -> u64 {
+    let j = s;
+    while j < e && j >= s && j < PEND_BYTES fuel PEND_BYTES {
+        pend_buf[j - s] = pend_buf[j];
+        j = j + 1;
     }
     return 0;
 }
 
 // Held block k's blk line with its fin verdict as desc (desc 1) or na.
 fn pend_put(k: u64, desc: u64) -> u64 {
-    let a = pend_buf + pend_off[k];
+    if k >= PEND_MAX {
+        return 0;
+    }
+    let a = pend_off[k];
     let n = pend_len[k];
     let vp = pend_vp[k];
+    if a > PEND_BYTES || n > PEND_BYTES - a || n > OUT_CAP || vp > n {
+        rt_fatal(99);           // never: pend_add stored the line there
+    }
     let i = 0;
-    while i < vp fuel OUT_CAP {
-        put(load8(a + i));
+    let j = a;
+    while i < vp && i < OUT_CAP && j < PEND_BYTES fuel OUT_CAP {
+        put(pend_buf[j]);
         i = i + 1;
+        j = j + 1;
     }
     if desc == 1 {
         w2(1);
@@ -363,9 +401,11 @@ fn pend_put(k: u64, desc: u64) -> u64 {
         w(17);
     }
     i = vp + 4;
-    while i < n fuel OUT_CAP {
-        put(load8(a + i));
+    j = a + i;
+    while i < n && i < OUT_CAP && j < PEND_BYTES fuel OUT_CAP {
+        put(pend_buf[j]);
         i = i + 1;
+        j = j + 1;
     }
     return 0;
 }
@@ -401,9 +441,9 @@ fn pend_release(m: u64, desc: u64, by: u64, r: u64) -> u64 {
     let k = 0;
     while k < m fuel PEND_MAX {
         if desc == 1 {
-            n_fin_desc = n_fin_desc + 1;
+            n_fin_desc = wadd(n_fin_desc, 1);
         } else {
-            n_fin_na = n_fin_na + 1;
+            n_fin_na = wadd(n_fin_na, 1);
         }
         if pend_show[k] == 1 || desc == 0 {
             pend_put(k, desc);
@@ -413,8 +453,8 @@ fn pend_release(m: u64, desc: u64, by: u64, r: u64) -> u64 {
     let first = pend_num[0];
     let last = pend_num[m - 1];
     if bnd_have == 1 && bnd_num >= first && bnd_num <= last {
-        if desc == 1 {
-            fin_learn(bnd_num, bnd_x, bnd_len);
+        if desc == 1 && bnd_len <= RC_KX {
+            fin_learn(bnd_num, bufaddr(bnd_x), bnd_len);
         }
         bnd_have = 0;
     }
@@ -425,17 +465,24 @@ fn pend_release(m: u64, desc: u64, by: u64, r: u64) -> u64 {
         pend_used = 0;
         return 0;
     }
+    if m >= PEND_MAX {
+        return 0;               // never: m < pend_n <= PEND_MAX
+    }
     let base = pend_off[m];
-    pend_copy(pend_buf, pend_buf + base, pend_used - base);
+    if base > pend_used {
+        rt_fatal(99);           // never: offsets ascend below pend_used
+    }
+    pend_front(base, pend_used);
     pend_used = pend_used - base;
-    k = 0;
-    while k < rest fuel PEND_MAX {
-        pend_num[k] = pend_num[k + m];
-        pend_off[k] = pend_off[k + m] - base;
-        pend_len[k] = pend_len[k + m];
-        pend_vp[k] = pend_vp[k + m];
-        pend_show[k] = pend_show[k + m];
-        k = k + 1;
+    let j = m;
+    while j < pend_n && j >= m && j < PEND_MAX && j - m < PEND_MAX fuel PEND_MAX {
+        k = j - m;
+        pend_num[k] = pend_num[j];
+        pend_off[k] = wsub(pend_off[j], base);
+        pend_len[k] = pend_len[j];
+        pend_vp[k] = pend_vp[j];
+        pend_show[k] = pend_show[j];
+        j = j + 1;
     }
     pend_n = rest;
     return 0;
@@ -444,16 +491,35 @@ fn pend_release(m: u64, desc: u64, by: u64, r: u64) -> u64 {
 // Holds block num, its blk line in linebuf[0..n] with the "pend" verdict at
 // vp; the oldest held blocks are given up while there is no room.
 fn pend_add(num: u64, n: u64, vp: u64, show: u64) -> u64 {
-    while pend_n == PEND_MAX || pend_used + n > PEND_BYTES fuel PEND_MAX {
+    if n > PEND_BYTES {
+        rt_fatal(99);           // never: a blk line fits OUT_CAP
+    }
+    let room = PEND_BYTES - n;
+    let g = 0;                  // each release frees the oldest held block
+    while g < PEND_MAX && (pend_n == PEND_MAX || pend_used > room) fuel PEND_MAX {
+        g = g + 1;
         pend_release(1, 0, num, 9);
+    }
+    if pend_n >= PEND_MAX {
+        rt_fatal(99);           // never: releasing every held block makes room
     }
     pend_num[pend_n] = num;
     pend_off[pend_n] = pend_used;
     pend_len[pend_n] = n;
     pend_vp[pend_n] = vp;
     pend_show[pend_n] = show;
-    pend_copy(pend_buf + pend_used, linebuf, n);
-    pend_used = pend_used + n;
+    let d = pend_used;
+    if d > PEND_BYTES - n || n > OUT_CAP {
+        rt_fatal(99);           // never: room was made above
+    }
+    let i = 0;
+    let j = d;
+    while i < n && i < OUT_CAP && j < PEND_BYTES fuel OUT_CAP {
+        pend_buf[j] = linebuf[i];
+        i = i + 1;
+        j = j + 1;
+    }
+    pend_used = d + n;
     pend_n = pend_n + 1;
     return 0;
 }
@@ -468,7 +534,7 @@ fn pend_drop_from(num: u64) -> u64 {
         rep_drop_n = pend_n - k;
         rep_drop_first = pend_num[k];
         rep_drop_last = pend_num[pend_n - 1];
-        n_fin_na = n_fin_na + rep_drop_n;
+        n_fin_na = wadd(n_fin_na, rep_drop_n);
         pend_used = pend_off[k];
         pend_n = k;
     }
@@ -481,19 +547,19 @@ fn pend_drop_from(num: u64) -> u64 {
 // 1 when the outcome at a..a+n in boundary block num is the next epoch's
 // and keeps the current epoch's (trusted) identity: a reshare, safe to
 // learn before the block is finalized.
-fn bnd_trusted(num: u64, a: u64, n: u64) -> u64 {
-    if nfin_outcome(a, n) == 0 {
+@span(a, n) fn bnd_trusted(num: u64, a: u64, n: u64) -> u64 {
+    if nfin_outcome(a, n) == 0 || epoch_len == 0 {
         return 0;
     }
     let e = num / epoch_len;
-    if nfin_o_epoch != e + 1 {
+    if nfin_o_epoch != wadd(e, 1) {
         return 0;
     }
     let id = nfin_identity(e);
     if id == 0 {
         return 0;
     }
-    return nfin_eq(id, nfin_o_id, 96);
+    return nfin_eq(nfin_id96(id), nfin_oid(a, n), 96);
 }
 
 // "blk <number> <hash>"
@@ -502,7 +568,7 @@ fn line_head(num: u64) -> u64 {
     put(' ');
     put_num(num);
     put(' ');
-    put_hash(bh);
+    put_hash(bufaddr(rc_bh));
     return 0;
 }
 
@@ -510,19 +576,24 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     let t0 = fol_now_us();
     rep_unlink = 0;
     rep_drop_n = 0;
+    if rawlen > RAW_CAP {
+        px_exit(5);             // never: get_hex writes at most RAW_CAP
+    }
     pn = 1;
     codec_err = 0;
     cap_full = 0;
+    let raw = bufaddr(rc_raw);
     let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, raw, rawlen);
+    let rend = wadd(raw, rawlen);
     if have_b == 0 {
         // An R line alone: the number is the header's (the previous block's
         // + 1 when it does not decode) and the hash the sealed header's, so
         // hash_ok checks nothing; parent links still chain every block.
-        num = imp_p_number + 1;
-        if e == 0 && rd_end == raw + rawlen {
+        num = wadd(imp_p_number, 1);
+        if e == 0 && rd_end == rend {
             num = imp_u(fld(0, 0), I_NUMBER);
             imp_seal(0);
-            mem_copy(bh, bufaddr(imp_hash), 32);
+            mem_copy(bufaddr(rc_bh), bufaddr(imp_hash), 32);
         }
     }
     have_b = 0;
@@ -530,9 +601,9 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         t_first = t0;
         b_first = num;
     }
-    n_blocks = n_blocks + 1;
+    n_blocks = wadd(n_blocks, 1);
     b_last = num;
-    if e != 0 || rd_end != raw + rawlen {
+    if e != 0 || rd_end != rend {
         if pend_n > 0 {
             pend_release(pend_n, 0, num, 8);
         }
@@ -551,11 +622,11 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     }
     let hdr = fld(0, 0);
     let inner = imp_inner(hdr);
-    let ntx = pl[fld(0, B_TXS)];
-    n_txs = n_txs + ntx;
+    let ntx = pool_l(fld(0, B_TXS));
+    n_txs = wadd(n_txs, ntx);
     imp_seal(0);
-    let hash_ok = mem_eq(bufaddr(imp_hash), bh, 32);
-    n_hash_ok = n_hash_ok + hash_ok;
+    let hash_ok = mem_eq(bufaddr(imp_hash), bufaddr(rc_bh), 32);
+    n_hash_ok = wadd(n_hash_ok, hash_ok);
     if imp_u(hdr, I_NUMBER) == 0 {
         // Block 0: checked against the chainspec genesis (G line) and the
         // root of its alloc (A/S lines after B 0), as drivers/node_import.tl.
@@ -570,8 +641,8 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         e = imp_genesis(0);
         if e == 0 && hash_ok == 1 {
             w(15);
-            n_genesis_ok = n_genesis_ok + imp_genesis_root_ok;
-            n_all_ok = n_all_ok + 1;
+            n_genesis_ok = wadd(n_genesis_ok, imp_genesis_root_ok);
+            n_all_ok = wadd(n_all_ok, 1);
             imp_advance(0);
             fol_ring_save();
         } else {
@@ -592,7 +663,11 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     // block's line is in out[] in one piece.
     // Link: the last block, a recent one (reorg), or none (anchor / gap);
     // lk is its word, larg the reorg depth or the blocks missed.
-    let par = po[fld(inner, I_PARENT)];
+    let pf = fld(inner, I_PARENT);
+    let par32 = 0;              // the parent hash field holds 32 bytes
+    if pool_l(pf) == 32 {
+        par32 = 1;
+    }
     let linked = 0;
     let anchored = 0;
     let lk = 21;
@@ -601,21 +676,21 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         lk = 20;
         anchored = 1;
         rep_unlink = 1;
-    } else if num == imp_p_number + 1 && mem_eq(par, imp_p_hash, 32) == 1 {
+    } else if num == wadd(imp_p_number, 1) && par32 == 1 && mem_eq(pool_span(pf, 32), imp_p_hash_m(), 32) == 1 {
         lk = 15;
         linked = 1;
-    } else if num > 0 && num <= imp_p_number && fol_ring_has(num - 1, par) == 1 {
+    } else if num > 0 && num <= imp_p_number && par32 == 1 && fol_ring_has(num - 1, pool_span(pf, 32)) == 1 {
         lk = 18;
-        larg = imp_p_number + 1 - num;
-        n_reorg = n_reorg + 1;
+        larg = wsub(wadd(imp_p_number, 1), num);
+        n_reorg = wadd(n_reorg, 1);
         pend_drop_from(num);
-        fol_ring_drop_above(num - 1, imp_p_number);
-        fol_ring_restore(num - 1);
+        fol_ring_drop_above(wsub(num, 1), imp_p_number);
+        fol_ring_restore(wsub(num, 1));
         linked = 1;
-    } else if num > imp_p_number + 1 {
+    } else if num > wadd(imp_p_number, 1) {
         lk = 19;
-        larg = num - imp_p_number - 1;
-        n_gap = n_gap + 1;
+        larg = wsub(wsub(num, imp_p_number), 1);
+        n_gap = wadd(n_gap, 1);
         imp_have_parent = 0;
         anchored = 1;
         rep_unlink = 1;
@@ -629,8 +704,8 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     }
     let first = e;
     if e == 0 {
-        n_hdr_ok = n_hdr_ok + 1;
-        n_linked = n_linked + linked;
+        n_hdr_ok = wadd(n_hdr_ok, 1);
+        n_linked = wadd(n_linked, linked);
     }
     let hdr_v = b2v(e != 0);
     e = imp_body(0);
@@ -638,7 +713,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         first = e;
     }
     if e == 0 {
-        n_body_ok = n_body_ok + 1;
+        n_body_ok = wadd(n_body_ok, 1);
     }
     let body_v = b2v(e != 0);
     let txr_v = 2 - 2 * imp_tx_root_checked;
@@ -651,9 +726,9 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     let exec_v = 2;
     if r >= 2 {
         exec_v = 0;
-        n_exec = n_exec + 1;
+        n_exec = wadd(n_exec, 1);
         if ntx > 0 {
-            n_exec_tx = n_exec_tx + 1;
+            n_exec_tx = wadd(n_exec_tx, 1);
         }
     }
     let v = 2;
@@ -661,7 +736,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         v = 1;
         if imp_gas_sum == imp_u(hdr, I_GAS_USED) {
             v = 0;
-            n_gas_ok = n_gas_ok + 1;
+            n_gas_ok = wadd(n_gas_ok, 1);
         }
     }
     let gas_v = v;
@@ -670,7 +745,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         v = 1;
     } else if e == 0 || e == E_BLOOM || e == E_STATE_ROOT || e == U_STATE_ROOT {
         v = 0;
-        n_rcpt_ok = n_rcpt_ok + 1;
+        n_rcpt_ok = wadd(n_rcpt_ok, 1);
     }
     let rcpt_v = v;
     // Bloom: accumulated over every executed tx, compared here so it is
@@ -678,22 +753,23 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     v = 2;
     if r >= 2 {
         v = 1;
-        if mem_eq(imp_bloom, po[fld(inner, I_BLOOM)], 256) == 1 {
+        let bf = fld(inner, I_BLOOM);
+        if pool_l(bf) == 256 && mem_eq(imp_bloom_m(), pool_span(bf, 256), 256) == 1 {
             v = 0;
-            n_bloom_ok = n_bloom_ok + 1;
+            n_bloom_ok = wadd(n_bloom_ok, 1);
         }
     }
     let bloom_v = v;
     v = 2;
     if e == 0 {
         v = 0;
-        n_state_ok = n_state_ok + 1;
+        n_state_ok = wadd(n_state_ok, 1);
         let bel = epoch_len;
         if bel == 0 {
             bel = 21600;
         }
-        if (num + 1) % bel == 0 {
-            n_bnd_ok = n_bnd_ok + 1;
+        if wadd(num, 1) % bel == 0 {
+            n_bnd_ok = wadd(n_bnd_ok, 1);
         }
     } else if e == E_STATE_ROOT {
         v = 1;
@@ -710,15 +786,15 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         held = 1;
     }
     if v == 0 {
-        n_fin_ok = n_fin_ok + 1;
+        n_fin_ok = wadd(n_fin_ok, 1);
     } else if v == 1 {
-        n_fin_bad = n_fin_bad + 1;
+        n_fin_bad = wadd(n_fin_bad, 1);
     } else if held == 0 {
-        n_fin_na = n_fin_na + 1;
+        n_fin_na = wadd(n_fin_na, 1);
     }
     let fin_v = v;
     if gas_v == 0 && rcpt_v == 0 && bloom_v == 0 && first == 0 && hash_ok == 1 && linked + anchored > 0 {
-        n_all_ok = n_all_ok + 1;
+        n_all_ok = wadd(n_all_ok, 1);
     }
     if first == 0 {
         first = e;
@@ -737,13 +813,13 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     fol_ring_save();
     let t1 = fol_now_us();
     t_last = t1;
-    sum_us = sum_us + (t1 - t0);
+    sum_us = wadd(sum_us, wsub(t1, t0));
     let bms = imp_ms(hdr);
     let lag = 0;
     if t1 / 1000 > bms {
-        lag = t1 / 1000 - bms;
+        lag = wsub(t1 / 1000, bms);
     }
-    sum_lag = sum_lag + lag;
+    sum_lag = wadd(sum_lag, lag);
     if n_out + 4096 > OUT_CAP {
         // room for the whole line
         flush();
@@ -773,7 +849,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         put(' ');
         w(43);
         put('=');
-        vpos = n_out - lmark;
+        vpos = wsub(n_out, lmark);
         w2(0);
     } else {
         verdict(43, fin_v);
@@ -782,7 +858,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     w(12);
     put('=');
     put_code(first);
-    kv(13, t1 - t0);
+    kv(13, wsub(t1, t0));
     kv(14, lag);
     put('\n');
     let all_ok = gas_v == 0 && rcpt_v == 0 && bloom_v == 0 && first == 0 && hash_ok == 1 && linked + anchored > 0 && fin_v != 1;
@@ -791,8 +867,16 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     // when this block broke its chain, the blocks a reorg replaced dropped,
     // or the run finalized by this block's certificate. Then this block's
     // line, or the block held until it is proven.
-    let ln = n_out - lmark;
-    pend_copy(linebuf, bufaddr(out) + lmark, ln);
+    let no = n_out;
+    let ln = 0;
+    if no >= lmark {
+        ln = no - lmark;
+    }
+    let j = lmark;
+    while j < no && j >= lmark && j < OUT_CAP && j - lmark < OUT_CAP fuel OUT_CAP {
+        linebuf[j - lmark] = out[j];
+        j = j + 1;
+    }
     n_out = lmark;
     if rep_unlink == 1 && pend_n > 0 {
         pend_release(pend_n, 0, num, 8);
@@ -814,21 +898,21 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         pend_add(num, ln, vpos, show);
     } else if quiet == 0 || all_ok == 0 {
         let i = 0;
-        while i < ln fuel OUT_CAP {
-            put(load8(linebuf + i));
+        while i < ln && i < OUT_CAP fuel OUT_CAP {
+            put(linebuf[i]);
             i = i + 1;
         }
     }
-    if all_ok == 0 && snap_on == 1 && snap_bad == 0 && stop_bad == 1 && committed == 0 && linked == 1 && snap_last != num - 1 && pend_before == 0 {
+    if all_ok == 0 && snap_on == 1 && snap_bad == 0 && stop_bad == 1 && committed == 0 && linked == 1 && snap_last != wsub(num, 1) && pend_before == 0 {
         // The block changed no committed state: snapshot its parent (from
         // the ring, the fin round as before its certificate), where a
         // replay resumes once the block imports after a fix.
-        fol_ring_restore(num - 1);
+        fol_ring_restore(wsub(num, 1));
         nfin_seen = fs0;
         nfin_r_epoch = fe0;
         nfin_r_view = fv0;
         snap_write(epoch_len);
-        snap_last = num - 1;
+        snap_last = wsub(num, 1);
     }
     if all_ok == 0 {
         snap_bad = 1;
@@ -852,18 +936,24 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         snap_last = num;
         snap_due = 0;
     }
-    if epoch_len != 0 && (num + 1) % epoch_len == 0 && hash_ok == 1 && fin_v != 1 {
+    if epoch_len != 0 && wadd(num, 1) % epoch_len == 0 && hash_ok == 1 && fin_v != 1 {
         // the next epoch's identity: from a finalized boundary block, or a
         // held one that keeps the current identity; a held one with a new
         // identity waits for its proof (pend_release)
         let ex = fld(inner, I_EXTRA);
-        if fin_v == 0 || fin_mode == 0 || (held == 1 && bnd_trusted(num, po[ex], pl[ex]) == 1) {
-            fin_learn(num, po[ex], pl[ex]);
-        } else if held == 1 && pl[ex] <= 65536 {
+        let exl = pool_l(ex);
+        let exa = pool_span(ex, exl);
+        if fin_v == 0 || fin_mode == 0 || (held == 1 && bnd_trusted(num, exa, exl) == 1) {
+            fin_learn(num, exa, exl);
+        } else if held == 1 && exl <= RC_KX {
             bnd_have = 1;
             bnd_num = num;
-            bnd_len = pl[ex];
-            pend_copy(bnd_x, po[ex], bnd_len);
+            bnd_len = exl;
+            let j = 0;
+            while j < exl fuel RC_KX {
+                bnd_x[j] = mem_ld8(exa, exl, j);
+                j = j + 1;
+            }
             w(49);
             put(' ');
             put_num(num);
@@ -872,7 +962,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
             put('\n');
         }
     }
-    if n_blocks % sum_every == 0 {
+    if sum_every != 0 && n_blocks % sum_every == 0 {
         summary();
     }
     return 0;
@@ -893,13 +983,53 @@ var jm_bad: [u8; 24] = "invalid params";
 var j_null: [u8; 8] = "null";
 var n_rpc: u64;
 
-fn j_line() -> u64 {
-    let a = bufaddr(inb) + ip;
-    let e = a;
-    while e < bufaddr(inb) + in_len && load8(e) != '\n' fuel IN_CAP {
-        e = e + 1;
+// rq_get's value (rq_voff, rq_vn) inside a[0..n] as a span of m bytes;
+// halts when it is not inside (never: rq_get found it there).
+@span(a, n, return, m) fn rcj_val(a: u64, n: u64, m: u64) -> u64 {
+    return mem_sl(a, n, rq_voff, m);
+}
+
+// The params of the request a[0..n] for method m (1 eth_call, 2
+// eth_estimateGas): the call's answer (0) or 1 with the error set.
+@span(a, n) fn rcj_params(a: u64, n: u64, m: u64) -> u64 {
+    if rq_get(a, n, jk_params) == 0 {
+        rpc_fail(1, 32602, jm_bad, 24);
+        return 1;
     }
-    ip = e - bufaddr(inb);
+    let pn = rq_vn;
+    let pp = rcj_val(a, n, pn);
+    let ne = rq_elems(pp, pn);
+    if ne == 4294967295 || ne < 1 {
+        rpc_fail(1, 32602, jm_bad, 24);
+        return 1;
+    }
+    // serde error columns count from the byte after the params' '['
+    rpc_req_base = wadd(pp, 1);
+    let e0 = rq_eo[0];
+    let n0 = rq_en[0];
+    if e0 < pp {
+        rt_fatal(99);           // never: the element lies in the params
+    }
+    let ev = mem_sl(pp, pn, e0 - pp, n0);
+    if m == 1 {
+        return rpc_eth_call(ev, n0);
+    }
+    return rpc_eth_estimate(ev, n0);
+}
+
+fn j_line() -> u64 {
+    let len = in_len;
+    let s = ip;
+    if len > IN_CAP || s > len {
+        px_exit(4);             // never: fol_line keeps ip <= in_len <= IN_CAP
+    }
+    let p = s;
+    while p < len && inb[p] != '\n' fuel IN_CAP {
+        p = p + 1;
+    }
+    ip = p;
+    let n = wsub(p, s);
+    let a = mem_sl(bufaddr(inb), IN_CAP, s, n);
     rpc_req_base = 0;
     rj_init();
     rpc_e_clear();
@@ -907,8 +1037,9 @@ fn j_line() -> u64 {
     rj_key(jk_jsonrpc);
     rj_strz(jk_v2);
     rj_key(jk_id);
-    if rq_get(a, e - a, jk_id) == 1 {
-        rj_json(rq_vo, rq_vn);
+    if rq_get(a, n, jk_id) == 1 && rq_vn <= 167772160 {
+        let vn = rq_vn;
+        rj_json(rcj_val(a, n, vn), vn);
     } else {
         rj_json(j_null, 4);
     }
@@ -916,26 +1047,19 @@ fn j_line() -> u64 {
     rj_key(jk_result);
     let r = 1;
     let m = 0;
-    if rq_get(a, e - a, jk_method) == 1 {
-        if rq_is_str(rq_vo, rq_vn, jm_call) == 1 {
+    if rq_get(a, n, jk_method) == 1 && rq_vn <= 268435456 {
+        let vn = rq_vn;
+        let mv = rcj_val(a, n, vn);
+        if rq_is_str(mv, vn, jm_call) == 1 {
             m = 1;
-        } else if rq_is_str(rq_vo, rq_vn, jm_est) == 1 {
+        } else if rq_is_str(mv, vn, jm_est) == 1 {
             m = 2;
         }
     }
     if m == 0 {
         rpc_fail(1, 32601, jm_nf, 24);
-    } else if rq_get(a, e - a, jk_params) == 0 || rq_elems(rq_vo, rq_vn) == 4294967295 || rq_elems(rq_vo, rq_vn) < 1 {
-        rpc_fail(1, 32602, jm_bad, 24);
     } else {
-        // serde error columns count from the byte after the params' '['
-        rpc_req_base = rq_vo + 1;
-        let po0 = rq_eo[0];
-        if m == 1 {
-            r = rpc_eth_call(po0, rq_en[0]);
-        } else {
-            r = rpc_eth_estimate(po0, rq_en[0]);
-        }
+        r = rcj_params(a, n, m);
     }
     if r != 0 {
         rj_n = n0;
@@ -949,33 +1073,25 @@ fn j_line() -> u64 {
     put('p');
     put('c');
     put(' ');
+    let rn = rj_n;
+    if rn > RJ_CAP {
+        rt_fatal(99);           // never: rj_b keeps rj_n below RJ_CAP
+    }
+    let rb = rj_mem();
     let i = 0;
-    while i < rj_n fuel 268435456 {
-        put(load8(rj + i));
+    while i < rn fuel 268435456 {
+        put(mem_ld8(rb, RJ_CAP, i));
         i = i + 1;
     }
     put(10);
     flush();
-    n_rpc = n_rpc + 1;
+    n_rpc = wadd(n_rpc, 1);
     return 0;
 }
 
 fn main() -> u64 {
     hash_use_jit();                  // crypto/hash_jit.tl: generated keccak and sha256
     tempo_schemas();
-    raw = arena_alloc(RAW_CAP);
-    bh = arena_alloc(64);
-    tmp = arena_alloc(64);
-    pa = arena_alloc(64);
-    pb = arena_alloc(64);
-    pc = arena_alloc(1048576);
-    txh = arena_alloc(MAX_TX * 32);
-    fin = arena_alloc(4096);
-    kx = arena_alloc(65536);
-    pend_buf = arena_alloc(PEND_BYTES);
-    linebuf = arena_alloc(OUT_CAP);
-    bnd_x = arena_alloc(65536);
-    g_extra = arena_alloc(65536);
     sum_every = SUMMARY_EVERY;
     nfin_init();
     nfin_chain = 4217;
@@ -986,7 +1102,9 @@ fn main() -> u64 {
     let inited = 0;
     let num = 0;
     let nt = 0;
-    while 1 fuel 1000000000 {
+    let it = 0;
+    while it < 1000000000 fuel 1000000000 {
+        it = it + 1;
         if fol_line() == 0 {
             break;
         }
@@ -1005,7 +1123,7 @@ fn main() -> u64 {
                 inited = 1;
             }
             num = get_dec();
-            get_hex(bh, 64);
+            get_hex(bufaddr(rc_bh), 64);
             get_dec();
             nt = 0;
             have_fin = 0;
@@ -1018,44 +1136,47 @@ fn main() -> u64 {
             if nt >= MAX_TX {
                 px_exit(6);
             }
-            get_hex(txh + nt * 32, 32);
+            get_hex(bufaddr(rc_tx), 32);
             nt = nt + 1;
         } else if tag == 'A' {
-            get_hex(pa, 64);
-            get_hex(pb, 64);
+            get_hex(bufaddr(pa), 64);
+            get_hex(bufaddr(pb), 64);
             let pnonce = get_dec();
-            let cl = get_hex(pc, 1048576);
-            prestate_account(pa, pb, pnonce, pc, cl);
+            let cl = get_hex(bufaddr(pc), RC_PC);
+            if cl > RC_PC {
+                px_exit(5);          // get_hex writes at most its cap
+            }
+            prestate_account(bufaddr(pa), bufaddr(pb), pnonce, bufaddr(pc), cl);
             if num == 0 {
-                imp_genesis_account(pa, pb, pnonce, pc, cl);
+                imp_genesis_account(bufaddr(pa), bufaddr(pb), pnonce, bufaddr(pc), cl);
             }
         } else if tag == 'S' {
-            get_hex(pa, 64);
-            get_hex(pb, 64);
-            get_hex(pc, 1048576);
-            prestate_slot(pa, pb, pc);
+            get_hex(bufaddr(pa), 64);
+            get_hex(bufaddr(pb), 64);
+            get_hex(bufaddr(pc), RC_PC);
+            prestate_slot(bufaddr(pa), bufaddr(pb), bufaddr(pc));
             if num == 0 {
-                imp_genesis_slot(pa, pb, pc);
+                imp_genesis_slot(bufaddr(pa), bufaddr(pb), bufaddr(pc));
             }
         } else if tag == 'W' {
-            let wl = get_hex(pc, 1048576);
-            witness_node(pc, wl);
+            let wl = get_hex(bufaddr(pc), RC_PC);
+            witness_node(bufaddr(pc), wl);
         } else if tag == 'F' {
-            get_hex(tmp, 64);
+            get_hex(bufaddr(rc_tmp), 64);
         } else if tag == 'G' {
             // G <nonce> <timestamp> <gas limit> <base fee> <extra> <mix> <coinbase>
             if inited == 0 {
                 imp_init(chain);
                 inited = 1;
             }
-            get_hex(pa, 64);
+            get_hex(bufaddr(pa), 64);
             let gts = get_dec();
             let ggl = get_dec();
             let gbf = get_dec();
-            let gxl = get_hex(g_extra, 65536);
-            get_hex(pb, 64);
-            get_hex(tmp, 64);
-            imp_genesis_header(pa, gts, ggl, gbf, g_extra, gxl, pb, tmp);
+            let gxl = get_hex(bufaddr(g_extra), RC_KX);
+            get_hex(bufaddr(pb), 64);
+            get_hex(bufaddr(rc_tmp), 64);
+            imp_genesis_header(bufaddr(pa), gts, ggl, gbf, bufaddr(g_extra), gxl, bufaddr(pb), bufaddr(rc_tmp));
         } else if tag == 'Q' {
             // Q <summary every> <stop at the first bad block: 0|1>: replay
             // mode, a blk line only for a block that is not all ok, no TXG lines.
@@ -1076,7 +1197,7 @@ fn main() -> u64 {
                 imp_init(chain);
                 inited = 1;
             }
-            let n = get_hex(raw, RAW_CAP);
+            let n = get_hex(bufaddr(rc_raw), RAW_CAP);
             if have_b == 0 {
                 // no B line: what B does for the prestate and certificate
                 prestate_reset();
@@ -1110,12 +1231,16 @@ fn main() -> u64 {
             snap_last = imp_p_number;
             fol_ring_save();
         } else if tag == 'Z' {
-            fin_len = get_hex(fin, 4096);
+            fin_len = get_hex(bufaddr(fin), RC_FIN);
             have_fin = 1;
             fin_mode = 1;
         } else if tag == 'K' {
             fin_mode = 1;
-            fin_learn(0, kx, get_hex(kx, 65536));
+            let kl = get_hex(bufaddr(kx), RC_KX);
+            if kl > RC_KX {
+                px_exit(5);          // get_hex writes at most its cap
+            }
+            fin_learn(0, bufaddr(kx), kl);
         } else if tag == 'E' {
             epoch_len = get_dec();
             // a chain whose epoch length is given (scripts/mixnet's
@@ -1143,4 +1268,3 @@ fn main() -> u64 {
     summary();
     return 0;
 }
-@legacy;
