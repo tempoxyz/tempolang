@@ -517,6 +517,14 @@ if [ -x "$T/t_gens" ]; then
   done
 fi
 
+# tests/sugar (docs/HILLCLIMB.md, "Implemented: sugar"): each X_sugar.tl
+# compiles exactly as its hand-desugared X_plain.tl (tl0: build0's ELF and
+# check0's output; tl-ledger: check, cost, facts and gen), by the drivers'
+# tlc (t_sugar, src-tl/tests/sugar.files); the misuses are sugar.run's.
+if [ -x "$T/t_sugar" ]; then
+  if sh tests/sugar/run.sh "$T/t_sugar" > "$T/sugar_pairs.log" 2>&1; then ok "tests/sugar pairs ($(grep -c '^PASS' "$T/sugar_pairs.log") checks)"; else bad "tests/sugar pairs" "$(grep '^FAIL' "$T/sugar_pairs.log" | head -n 3 | tr '\n' ' ')"; fi
+fi
+
 if grp core; then
 
 # DST mutants (tests/dst.rs's): the DST must catch a code generator bug.
