@@ -3580,6 +3580,210 @@ fn v2_ins_pos(x: u64, k1: u64) -> u64 {
     return pos + 1;
 }
 
+// A merge's FS page whose staged items only give keys it holds new
+// nonzero values (with preimages, of the same raw slot): v2_merge_recs then
+// v2_encode would make the same bytes but those values (BIS pages encode
+// each key against the page's first, which stays), so each value is
+// written over the decoded page pg (d records, staged items [s, e)), the
+// bytes after it moved when its length changed (from the last item back,
+// so the earlier offsets hold) and the later directory entries with them:
+// 1, else 0 with pg untouched (an insert, a delete, a page the values no
+// longer fit). Off for tests (v2_nopatch 1: every page encoded again).
+const V2_PATCHMAX = 64;
+var v2_pt_i: [u64; 64];
+var v2_pt_tmp: [u8; 4096];
+var v2_nopatch: u64;
+var v2_patchck: u64;              // 1 (tests): each patched page against its encoding from the records
+var v2_pt_chk: [u8; 4096];
+var v2_patches: u64;              // pages patched
+var v2_patchno: u64;              // pages encoded again
+
+@span(pg, 4096) fn v2_patch(pg: u64, d: u64, s: u64, e: u64) -> u64 {
+    if v2_nopatch == 1 || e <= s || wsub(e, s) > V2_PATCHMAX {
+        v2_patchno = wadd(v2_patchno, 1);
+        return 0;
+    }
+    let pre = 0;
+    if (v2_flags & 1) != 0 {
+        pre = PF_FS_PRE;
+    }
+    if pf_r8(pg, 4096, 1) != (PF_FS_BIS | pre) {
+        v2_patchno = wadd(v2_patchno, 1);
+        return 0;
+    }
+    let np = pf_n(pg, 4096);
+    let end = pf_end(pg, 4096);
+    if np != d || end > 4096 || wmul(2, np) > wsub(4096, end) {
+        v2_patchno = wadd(v2_patchno, 1);
+        return 0;
+    }
+    // every staged item an update of a key the page holds; the growth
+    let i = 0;
+    let j = s;
+    let it = 0;
+    let grow = 0;
+    let shrink = 0;
+    while j < e && it < 16384 fuel 16384 {
+        it = it + 1;
+        if i >= d || i >= 10922 {
+            v2_patchno = wadd(v2_patchno, 1);
+            return 0;
+        }
+        let r = v2_ssp(v2_u32(0, j));
+        let dr = v2_decr(i);
+        let c = pf_cmp(dr, mpt_sl(r, V2_SSE, 32, 32));
+        if c == 0 {
+            i = i + 1;
+        } else if c == 2 {
+            v2_patchno = wadd(v2_patchno, 1);
+            return 0;
+        } else {
+            let val = mpt_sl(r, V2_SSE, 64, 32);
+            if v2_z32(val) == 1 {
+                v2_patchno = wadd(v2_patchno, 1);
+                return 0;
+            }
+            if pre != 0 && v2_eq32(mpt_sl(r, V2_SSE, 96, 32), mpt_sl(dr, 96, 64, 32)) == 0 {
+                v2_patchno = wadd(v2_patchno, 1);
+                return 0;
+            }
+            let nv = 32 - pf_lz(val);
+            let ov = 32 - pf_lz(mpt_sl(dr, 96, 32, 32));
+            if nv > ov {
+                grow = wadd(grow, nv - ov);
+            } else {
+                shrink = wadd(shrink, ov - nv);
+            }
+            let q = wsub(j, s);
+            if q < V2_PATCHMAX {
+                v2_pt_i[q] = i;
+            }
+            j = j + 1;
+            i = i + 1;
+        }
+    }
+    if j < e || grow > 4096 || shrink > 4096 {
+        v2_patchno = wadd(v2_patchno, 1);
+        return 0;
+    }
+    // the page after: end + grow - shrink, its directory below the end
+    let nend = wsub(wadd(end, grow), shrink);
+    if nend > wsub(4096, wmul(2, np)) || wadd(end, grow) > 4096 {
+        v2_patchno = wadd(v2_patchno, 1);
+        return 0;
+    }
+    // the page again in one pass into v2_pt_tmp: its bytes up to each
+    // item's value length byte, the new length and value, the rest after
+    // the old value (directory entry i is decoded record i), then each
+    // directory entry moved by the growth of the items before it
+    let n = wsub(e, s);
+    let tmp = bufaddr(v2_pt_tmp);
+    let p = 0;
+    let w = 0;
+    let t = 0;
+    while t < n && t < V2_PATCHMAX fuel V2_PATCHMAX {
+        let ii = v2_pt_i[t];
+        let r2 = v2_ssp(v2_u32(0, wadd(s, t)));
+        let val2 = mpt_sl(r2, V2_SSE, 64, 32);
+        let off = pf_r16(pg, 4096, wsub(4096, wmul(2, wadd(ii, 1))));
+        let sp = pf_r8(pg, 4096, off);
+        if sp > 31 {
+            return v2_halt(V2_HALT + 31);
+        }
+        let vo = wadd(off, 33 - sp);
+        let ov2 = pf_r8(pg, 4096, vo);
+        let nv2 = 32 - pf_lz(val2);
+        if ov2 > 32 || vo < p || wadd(vo, 1 + ov2) > end || wadd(w, wsub(vo, p)) > 4000 {
+            return v2_halt(V2_HALT + 31);
+        }
+        rlp_copy_from(tmp, 4096, w, pg, 4096, p, wsub(vo, p));
+        w = wadd(w, wsub(vo, p));
+        pf_w8(tmp, 4096, w, nv2);
+        pf_cpf(tmp, 4096, wadd(w, 1), val2, 32, 32 - nv2, nv2);
+        w = wadd(w, 1 + nv2);
+        p = wadd(vo, 1 + ov2);
+        t = t + 1;
+    }
+    if p > end || wadd(w, wsub(end, p)) != nend {
+        return v2_halt(V2_HALT + 31);
+    }
+    rlp_copy_from(tmp, 4096, w, pg, 4096, p, wsub(end, p));
+    // the directory: entry k after the items before it
+    let dlt = 0;
+    let q = 0;
+    let k = 0;
+    while k < np && k < 2048 fuel 2048 {
+        let dp = wsub(4096, wmul(2, wadd(k, 1)));
+        let o = pf_r16(pg, 4096, dp);
+        pf_w16(pg, 4096, dp, wadd(o, dlt) & 0xFFFF);
+        // the items at k or before change the offsets after k
+        while q < n && q < V2_PATCHMAX && v2_pt_i[q] <= k fuel V2_PATCHMAX {
+            let r3 = v2_ssp(v2_u32(0, wadd(s, q)));
+            let nv3 = 32 - pf_lz(mpt_sl(r3, V2_SSE, 64, 32));
+            let ov3 = 32 - pf_lz(mpt_sl(v2_decr(v2_pt_i[q]), 96, 32, 32));
+            dlt = wsub(wadd(dlt, nv3), ov3);
+            q = q + 1;
+        }
+        k = k + 1;
+    }
+    rlp_copy_from(pg, 4096, 0, tmp, 4096, 0, nend);
+    let cend = nend;
+    pf_w16(pg, 4096, 4, cend);
+    v2_patches = wadd(v2_patches, 1);
+    if v2_patchck == 1 {
+        v2_patch_check(pg, d, s, e);
+    }
+    return 1;
+}
+
+// Tests (v2_patchck): the patched page pg against the page v2_merge_recs
+// and the encoder make of the same records (when they fit one page):
+// every byte from the flags to the page's end and its directory alike, or
+// a halt (V2_HALT + 32).
+@span(pg, 4096) fn v2_patch_check(pg: u64, d: u64, s: u64, e: u64) -> u64 {
+    let n = v2_merge_recs(V2X_FS, d, s, e);
+    let c = bufaddr(v2_pt_chk);
+    let mode = PF_FS_BIS;
+    if (v2_flags & 1) != 0 {
+        mode = mode | PF_FS_PRE;
+    }
+    pf_fs_init(c, 4096, mpt_sl(pg, 4096, 16, 32), mode);
+    let i = 0;
+    while i < n && i < V2_MRCAP fuel V2_MRCAP {
+        let r = v2_mrs(i);
+        if pf_fs_addp(c, 4096, r, mpt_sl(r, 96, 32, 32), mpt_sl(r, 96, 64, 32)) == 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    let end = pf_end(pg, 4096);
+    if pf_end(c, 4096) != end || pf_n(c, 4096) != pf_n(pg, 4096) || pf_r8(c, 4096, 1) != pf_r8(pg, 4096, 1) || end > 4096 {
+        return v2_halt(V2_HALT + 32);
+    }
+    let k = 16;
+    while k < end && k < 4096 fuel 4096 {
+        if pf_r8(c, 4096, k) != pf_r8(pg, 4096, k) {
+            return v2_halt(V2_HALT + 32);
+        }
+        k = k + 1;
+    }
+    let dn = wmul(2, pf_n(pg, 4096));
+    let k2 = wsub(4096, dn);
+    while k2 < 4096 fuel 4096 {
+        if pf_r8(c, 4096, k2) != pf_r8(pg, 4096, k2) {
+            return v2_halt(V2_HALT + 32);
+        }
+        k2 = k2 + 1;
+    }
+    return 0;
+}
+
+// Tests: the patched pages checked against their encodings (1), or not.
+fn v2_patch_checks(on: u64) -> u64 {
+    v2_patchck = on & 1;
+    return 0;
+}
+
 // The page rewrite of one owner's (or, x = V2X_FA, the accounts') sorted
 // staged items [i, j) of kind: ops on index x.
 @span(owner, 32) fn v2_rewrite(x: u64, owner: u64, wiped: u64, i: u64, j: u64) -> u64 {
@@ -3644,10 +3848,19 @@ fn v2_ins_pos(x: u64, k1: u64) -> u64 {
         if v2_bad != 0 {
             return 2;
         }
-        let n2 = v2_merge_recs(x, d, s, e2);
-        v2x_op_begin(pos2, V2X_REPLACE);
-        v2_pfree_later(v2x_pid(ent));
-        v2_encode(x, owner, n2);
+        if x == V2X_FS && d > 0 && v2_patch(pg, d, s, e2) == 1 {
+            // every item a new value of a key the page holds, as long as
+            // the old one: the page's own bytes with the values written over
+            v2x_op_begin(pos2, V2X_REPLACE);
+            v2_pfree_later(v2x_pid(ent));
+            let pid = v2_pnew(pg);
+            v2x_op_ent(k1, v2_k8(v2_decr(0)), pid, pf_r32(pg, 4096, 12));
+        } else {
+            let n2 = v2_merge_recs(x, d, s, e2);
+            v2x_op_begin(pos2, V2X_REPLACE);
+            v2_pfree_later(v2x_pid(ent));
+            v2_encode(x, owner, n2);
+        }
         s = e2;
     }
     return 0;

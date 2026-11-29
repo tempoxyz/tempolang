@@ -2493,6 +2493,7 @@ fn main() -> u64 {
         v2w_prewrite = 1;
         mm_init();
         v2_config(bucket);
+        v2_patch_checks(1);
         vd_rng = wadd(wmul(seed, 2654435761), 12345);
         let i0 = 0;
         while i0 < VD_NA fuel VD_NA {
@@ -2581,6 +2582,7 @@ fn main() -> u64 {
     vd_rng = wadd(wmul(seed, 2654435761), 12345);
     mm_init();
     v2_config(bucket);
+    v2_patch_checks(1);
     vd_tch_on = 1;
     let i = 0;
     while i < VD_NA fuel VD_NA {

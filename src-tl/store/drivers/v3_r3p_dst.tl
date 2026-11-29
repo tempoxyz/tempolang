@@ -344,6 +344,7 @@ fn main() -> u64 {
     mm_init();
     keccak_use_jit();
     v2_config(bucket);
+    v2_patch_checks(1);
     v2r_config(1, 1 - file);
     v2wd_reserve(8388608);
     v2w_config(1 + seed % 7, 65536 + (seed % 3) * 262144, 0);
