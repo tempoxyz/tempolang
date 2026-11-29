@@ -1289,6 +1289,24 @@ child's base 0-1.4 ms (one path slot, a ring entry) and its block's open 10 us: 
 index. A child taking the generation the validator holds (its index inherited by the fork), or children that live
 across blocks (section 14's persistent workers: their page tables, index and epoch cache stay), remove it.
 
+**W7's additions** (on this branch): the streamed verify's child (node/vt_sx.tl, a D3cKid of kind 2) reads ahead each
+batch of transactions its parts place (`d3pf_grow` from node/import.tl `imp_sx_grow`, through `d3pf_rd_txs` over a
+range: its block opens with none, so the block-begin read ahead finds nothing); a child logs every seen-set answer it
+takes (node/state_disk3_rds.tl, a committed value at its pinned epoch like a store read) for the fold, since the seen
+slot of each expiring nonce is the one key per transaction the table never holds; and the validator folds a running
+child's log at idle (`d3_idle`, 4,096 records a call). **AWS** (4 validators, bloat10g, tip20 with 1,000 accounts,
+`--max-pending 0`; streamed verify arms on this branch, an `sxd=` diagnostic on each adopted block's vx line; runs
+46293255636 / 46293272058 for an equivalent prior-value write set, 46295394610 / 46295410494 for this one, both
+orders): the adoption (`ovl_load` and the root on the validator's thread) took 132-182 ms a block of 11-15k
+transactions, of which `ovl_load` 112-169 ms, one store read per transaction (the new seen slot) and the root only
+9-17 ms; with the fold of the seen answers 45-65 ms (`ovl_load` 31-47, no store read). The child itself: 22-27 us/tx
+of CPU against the validator's 9.5-10.9 us/tx on the blocks it executed, with 0.07-0.23 store reads a transaction
+(the hot load's keys are resident) and 2.5-3.0 minor faults a transaction (1.5-1.8 with shmem THP); its claim and
+dump 45-300 ms of CPU a block; it finishes 94-403 ms after the stream's final part. tx/s: noise for the fold (-0.4%,
++1.5%: few blocks adopt, and the validator waits on the child first), +6.4% / +7.1% for shmem THP set by the harness
+(46295426048 / 46295442945: the harness's setup steps run as root and can write
+`/sys/kernel/mm/transparent_hugepage/shmem_enabled`).
+
 What is left: the claim above; r3 fed during the child's execution (the child streams its writes into a ring the
 validator applies to its open block on P while the child runs, so the close roots only the tail, as TL_XE=3 streams
 its hot segment: ba4fcf3a); a fill log per verifier worker (section 14's workers log nothing yet: the region is the
