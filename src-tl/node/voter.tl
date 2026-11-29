@@ -271,6 +271,7 @@ const VT_DS_BLOCK = 15;     // node_block
 const VT_DS_NVERIFY = 16;   // node_verify
 const VT_DS_PROPOSE = 17;   // node_propose
 const VT_DS_FINAL = 18;     // node_finalized
+const VT_DS_SX = 19;        // node/vt_sx.tl vt_sx_begin (a stream's parent, before its child forks)
 var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 
 // ---- checked access ----
@@ -817,6 +818,9 @@ fn vt_vs_block() -> u64 {
     if vs_n == 0 || mp_on == 0 || mp_live == 0 || pr_ready == 0 || vt_find(bufaddr(imp_hash)) >= VT_N {
         return 0;
     }
+    if vt_sx_mine(bufaddr(imp_hash)) == 1 {
+        return 0;                    // its parts posted them already (node/vt_sx.tl)
+    }
     if vt_vs_own() == 0 {
         return 0;
     }
@@ -1000,6 +1004,14 @@ fn vt_ctx_ok() -> u64 {
     }
     imp_st_mark(ST_HDR);
     q = vt_nv(7, q);
+    // streamed (node/vt_sx.tl): a child executed it as its parts came
+    if vt_sx_want(s) == 1 && vt_sx_apply(s, hdr) == 0 {
+        imp_advance(0);
+        vt_ad_save();
+        imp_st_mark(ST_COMMIT);
+        vt_nv(12, q);
+        return 0;
+    }
     // the senders the mempool cannot give go to the recovery workers now,
     // so they recover while this thread checks the body
     // (not those the sender workers have from its arrival: vt_vs_block)
@@ -1765,6 +1777,7 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
         }
         let t0 = imp_now_us();
         let e = vt_apply(c, cx);
+        vt_sx_check(c, e);                // TL_SX=2 (node/vt_sx.tl)
         let t1 = imp_now_us();
         if t1 < t0 {
             px_exit(70);       // imp_now_us went back
