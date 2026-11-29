@@ -8069,6 +8069,16 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
             tp = ge;
             return 0;
         }
+        let xr = t0_x_stmt(0);
+        if xr != 0 {
+            let xu = t0_xu;
+            want_p(P_SEMI);
+            let d = gen_slot();
+            t0_x_store(xr - 1, d);
+            gen_push_local(n, d);
+            t0_bm_set(d, xu);
+            return 0;
+        }
         gen_value(gen_expr(dep - 1, 1));
         let u = t0_ub_get();
         want_p(P_SEMI);
@@ -8157,6 +8167,14 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
                 if t0_update(dep - 1, d - 1) {
                     // x = x op E in place: x's bound is gone.
                     t0_bm_set(d - 1, T0_NOB);
+                    return 0;
+                }
+                let xr = t0_x_stmt(d);
+                if xr != 0 {
+                    let xu = t0_xu;
+                    want_p(P_SEMI);
+                    t0_x_store(xr - 1, d - 1);
+                    t0_bm_set(d - 1, xu);
                     return 0;
                 }
                 gen_value(gen_expr(dep - 1, 1));
@@ -8635,6 +8653,696 @@ fn t0_df_report() -> u64 {
     t0_dfw(2);
     put_num(nr);
     put(10);
+    return 0;
+}
+
+// ---- expressions into registers (t0_x_*) ----
+// A let's or assignment's value that is a pure tree (numbers, consts,
+// locals, + - & | ^, << >> by a number below 64, * the checks proved,
+// wadd, wsub, load64 and load8 of such) is compiled straight into the
+// register it ends in (the target local's, else rax), Sethi-Ullman
+// ordered, with rax, rcx and rdx as the only scratch: no rax round trips.
+// + and - keep their jb trap unless the checks proved them (t0_pv on the
+// operator); every load is emitted. Whether a value takes this path
+// depends on its tokens only, and its locals are read in an order fixed
+// by the tree's shape, so both passes make the same accesses.
+const TX_N = 64;
+// Node kinds: 1 number (tx_v), 2 local (tx_v its displacement), 3 binary
+// (tx_v the operator: P_* or 100 wadd, 101 wsub; tx_t its token), 4 load64,
+// 5 load8 (tx_l the address).
+var tx_k: [u64; TX_N];
+var tx_v: [u64; TX_N];
+var tx_t: [u64; TX_N];
+var tx_l: [u64; TX_N];
+var tx_r: [u64; TX_N];
+var tx_nd: [u64; TX_N];
+@capacity(TX_N, drop) var tx_n: u64;
+var tx_bad: u64;
+var tx_tp: u64;
+var tx_nloc: u64;
+// The target register holds the target local's value until the root's
+// operation (x = x op e in place): never a scratch.
+var tx_keep: u64;
+
+@total fn tx_new(k: u64, v: u64, t: u64, l: u64, r: u64) -> u64 {
+    let n = tx_n;
+    if n >= TX_N {
+        tx_bad = 1;
+        return 0;
+    }
+    tx_k[n] = k;
+    tx_v[n] = v;
+    tx_t[n] = t;
+    tx_l[n] = l;
+    tx_r[n] = r;
+    tx_nd[n] = 0;
+    tx_n = n + 1;
+    return n;
+}
+
+@total fn tx_adv() -> u64 {
+    let t = tx_tp;
+    if t >= T0_TOK1 {
+        tx_bad = 1;
+        return 0;
+    }
+    tx_tp = t + 1;
+    return 0;
+}
+
+@total fn tx_tok_p(t: u64, p: u64) -> u64 {
+    if t >= MAX_TOK {
+        return 0;
+    }
+    return tok_kind[t] == TK_P && tok_val[t] == p;
+}
+
+// A primary at tx_tp: a number, const, local, (e), wadd/wsub(e, e),
+// load64/load8(e). Its node.
+@rec(T0_DEPTH256) fn tx_prim(dep: u64) -> u64 {
+    if dep == 0 || tx_bad {
+        tx_bad = 1;
+        return 0;
+    }
+    let t = tx_tp;
+    if t >= T0_TOK2 {
+        tx_bad = 1;
+        return 0;
+    }
+    if tok_kind[t] == TK_NUM {
+        tx_tp = t + 1;
+        return tx_new(1, tok_val[t], t, 0, 0);
+    }
+    if tx_tok_p(t, P_LP) {
+        tx_tp = t + 1;
+        let e = tx_expr(dep - 1, 4);
+        if tx_tok_p(tx_tp, P_RP) == 0 {
+            tx_bad = 1;
+            return 0;
+        }
+        tx_adv();
+        return e;
+    }
+    if tok_kind[t] != TK_IDENT {
+        tx_bad = 1;
+        return 0;
+    }
+    let s = tok_val[t];
+    if s >= SYM_CAP {
+        tx_bad = 1;
+        return 0;
+    }
+    if tx_tok_p(t + 1, P_LP) {
+        let k = 0;
+        if s == S_WADD || s == S_WSUB {
+            k = 3;
+        } else if s == S_LOAD64 {
+            k = 4;
+        } else if s == S_LOAD8 {
+            k = 5;
+        } else {
+            tx_bad = 1;
+            return 0;
+        }
+        tx_tp = t + 2;
+        let a = tx_expr(dep - 1, 4);
+        if k == 3 {
+            if tx_tok_p(tx_tp, P_COMMA) == 0 {
+                tx_bad = 1;
+                return 0;
+            }
+            tx_adv();
+            let b = tx_expr(dep - 1, 4);
+            if tx_tok_p(tx_tp, P_RP) == 0 {
+                tx_bad = 1;
+                return 0;
+            }
+            tx_adv();
+            let op = 100;
+            if s == S_WSUB {
+                op = 101;
+            }
+            return tx_new(3, op, t, a, b);
+        }
+        if tx_tok_p(tx_tp, P_RP) == 0 {
+            tx_bad = 1;
+            return 0;
+        }
+        tx_adv();
+        return tx_new(k, 0, t, a, 0);
+    }
+    if t0_postfix_at(t + 1) {
+        tx_bad = 1;
+        return 0;
+    }
+    let d = gen_local(s);
+    if d != 0 {
+        tx_tp = t + 1;
+        let nl = tx_nloc;
+        if nl >= TX_N {
+            tx_bad = 1;
+            return 0;
+        }
+        tx_nloc = nl + 1;
+        return tx_new(2, d - 1, t, 0, 0);
+    }
+    if cn_def[s] {
+        tx_tp = t + 1;
+        return tx_new(1, cn_val[s], t, 0, 0);
+    }
+    tx_bad = 1;
+    return 0;
+}
+
+// The binary operators of gen_binop's levels min (>= 4) and up.
+@rec(T0_DEPTH256) fn tx_expr(dep: u64, min: u64) -> u64 {
+    if dep == 0 || tx_bad {
+        tx_bad = 1;
+        return 0;
+    }
+    let l = tx_prim(dep - 1);
+    let steps = 0;
+    while steps < TX_N && tx_bad == 0 fuel TX_N {
+        steps = steps + 1;
+        let save = tp;
+        tp = tx_tp;
+        let lv = gen_binop();
+        tp = save;
+        if lv == 0 || lv < min {
+            break;
+        }
+        let ot = tx_tp;
+        if ot >= MAX_TOK - 1 {
+            tx_bad = 1;
+            return 0;
+        }
+        let op = tok_val[ot];
+        if op == P_SLASH || op == P_PCT || lv < 4 {
+            tx_bad = 1;
+            return 0;
+        }
+        tx_tp = ot + 1;
+        let r = tx_expr(dep - 1, lv + 1);
+        if tx_bad {
+            return 0;
+        }
+        if r >= TX_N {
+            fail_at(1, 0);
+        }
+        if (op == P_SHL || op == P_SHR) && (tx_k[r] != 1 || tx_v[r] >= 64) {
+            tx_bad = 1;
+            return 0;
+        }
+        if op == P_STAR && t0_pv(ot) == 0 {
+            tx_bad = 1;
+            return 0;
+        }
+        if l >= TX_N {
+            fail_at(1, 0);
+        }
+        if tx_k[l] == 1 && tx_k[r] == 1 {
+            // both numbers: folded when it cannot trap
+            let a = tx_v[l];
+            let b = tx_v[r];
+            let f = 1;
+            let v = 0;
+            if op == P_AMP {
+                v = a & b;
+            } else if op == P_PIPE {
+                v = a | b;
+            } else if op == P_CARET {
+                v = a ^ b;
+            } else if op == P_SHL {
+                v = a << (b & 63);
+            } else if op == P_SHR {
+                v = a >> (b & 63);
+            } else if op == P_PLUS && a <= T0_U64_MAX - b {
+                v = a + b;
+            } else if op == P_MINUS && a >= b {
+                v = a - b;
+            } else {
+                f = 0;
+            }
+            if f {
+                tx_v[l] = v;
+                continue;
+            }
+        }
+        l = tx_new(3, op, ot, l, r);
+    }
+    return l;
+}
+
+// Whether node n, as a right operand, needs no register of its own (a
+// local or a number that fits an imm32).
+@total fn tx_opnd(n: u64) -> u64 {
+    if n >= TX_N {
+        fail_at(1, 0);
+    }
+    let k = tx_k[n];
+    return k == 2 || (k == 1 && tx_v[n] < 0x80000000);
+}
+
+// Sethi-Ullman: the registers node n needs.
+@rec(T0_DEPTH256) fn tx_need(dep: u64, n: u64) -> u64 {
+    if dep == 0 || n >= TX_N {
+        fail_at(1, 0);
+    }
+    let k = tx_k[n];
+    let v = 1;
+    if k == 3 {
+        let a = tx_need(dep - 1, tx_l[n]);
+        let b = 0;
+        let r = tx_r[n];
+        if r >= TX_N {
+            fail_at(1, 0);
+        }
+        if tx_opnd(r) == 0 && !(tx_v[n] == P_SHL || tx_v[n] == P_SHR) {
+            b = tx_need(dep - 1, r);
+        }
+        if a > TX_N || b > TX_N {
+            fail_at(1, 0);
+        }
+        if a == b {
+            v = a + 1;
+        } else if a > b {
+            v = a;
+        } else {
+            v = b;
+        }
+    } else if k == 4 || k == 5 {
+        v = tx_need(dep - 1, tx_l[n]);
+    }
+    if v > TX_N {
+        v = TX_N;
+    }
+    tx_nd[n] = v;
+    return v;
+}
+
+// REX.W op r1, r2 (op one of 01 09 21 29 31: r/m64, r64).
+@total fn tx_rr(op: u64, r1: u64, r2: u64) -> u64 {
+    asm_rex(1, r2, r1);
+    asm_byte(op);
+    asm_byte(0xc0 | ((r2 & 7) << 3) | (r1 & 7));
+    return 0;
+}
+
+// REX.W op r, [rbp + d] (op 03 0b 23 2b 33 8b: r64, r/m64).
+@total fn tx_rm(op: u64, r: u64, d: u64) -> u64 {
+    asm_rex(1, r, 0);
+    asm_byte(op);
+    asm_byte(0x85 | ((r & 7) << 3));
+    asm_u32(d);
+    return 0;
+}
+
+// mov r, [b + disp32] (w 1) or movzx r32, byte [b + disp32] (w 0), any
+// base: SIB, no index.
+@total fn tx_load(w: u64, r: u64, b: u64, disp: u64) -> u64 {
+    asm_byte(0x40 | (w << 3) | ((r >> 3) << 2) | (b >> 3));
+    if w {
+        asm_byte(0x8b);
+    } else {
+        asm_b2(0x0f, 0xb6);
+    }
+    asm_byte(0x84 | ((r & 7) << 3));
+    asm_byte(0x20 | (b & 7));
+    asm_u32(disp);
+    return 0;
+}
+
+// Register r = leaf n (a local or number).
+@total fn tx_leaf(r: u64, n: u64) -> u64 {
+    if n >= TX_N {
+        fail_at(1, 0);
+    }
+    if tx_k[n] == 1 {
+        asm_mov_imm(r, tx_v[n]);
+        return 0;
+    }
+    let d = tx_v[n];
+    let g = rc_use(d);
+    if g == 0 {
+        tx_rm(0x8b, r, d);
+    } else if g - 1 != r {
+        t0_mov_rr(r, g - 1);
+    }
+    return 0;
+}
+
+// Mask m (rax, rcx, rdx: bits 0 to 2) without register r.
+@total fn tx_clr(m: u64, r: u64) -> u64 {
+    if r == 0 {
+        return m & 6;
+    }
+    if r == 1 {
+        return m & 5;
+    }
+    if r == 2 {
+        return m & 3;
+    }
+    return m & 7;
+}
+
+// The first register of mask m (bit per register), or 16.
+@total fn tx_pick(m: u64) -> u64 {
+    if (m & 1) != 0 {
+        return 0;
+    }
+    if (m & 2) != 0 {
+        return 1;
+    }
+    if (m & 4) != 0 {
+        return 2;
+    }
+    return 16;
+}
+
+// op r, the right operand n (a local, a number, or register s when s < 16).
+@total fn tx_apply(op: u64, ot: u64, r: u64, n: u64, s: u64) -> u64 {
+    if n >= TX_N || r >= 16 {
+        fail_at(1, 0);
+    }
+    if op == P_SHL || op == P_SHR {
+        asm_rex(1, 0, r);
+        asm_byte(0xc1);
+        if op == P_SHL {
+            asm_byte(0xe0 | (r & 7));
+        } else {
+            asm_byte(0xe8 | (r & 7));
+        }
+        asm_byte(tx_v[n] & 63);
+        return 0;
+    }
+    if op == P_STAR {
+        // imul r, s / imul r, [rbp + d] / imul r, r, imm32 (proven: the low half)
+        if s < 16 {
+            asm_rex(1, r, s);
+            asm_b2(0x0f, 0xaf);
+            asm_byte(0xc0 | ((r & 7) << 3) | (s & 7));
+        } else if tx_k[n] == 1 {
+            asm_rex(1, r, r);
+            asm_byte(0x69);
+            asm_byte(0xc0 | ((r & 7) << 3) | (r & 7));
+            asm_u32(tx_v[n]);
+        } else {
+            let d = tx_v[n];
+            let g = rc_use(d);
+            if g == 0 {
+                asm_rex(1, r, 0);
+                asm_b2(0x0f, 0xaf);
+                asm_byte(0x85 | ((r & 7) << 3));
+                asm_u32(d);
+            } else {
+                asm_rex(1, r, g - 1);
+                asm_b2(0x0f, 0xaf);
+                asm_byte(0xc0 | ((r & 7) << 3) | ((g - 1) & 7));
+            }
+        }
+        return 0;
+    }
+    // add or sub or and xor: r/m forms 01 29 21 09 31, ext 0 5 4 1 6
+    let rm = 0x01;
+    let ext = 0;
+    if op == P_MINUS || op == 101 {
+        rm = 0x29;
+        ext = 5;
+    } else if op == P_AMP {
+        rm = 0x21;
+        ext = 4;
+    } else if op == P_PIPE {
+        rm = 0x09;
+        ext = 1;
+    } else if op == P_CARET {
+        rm = 0x31;
+        ext = 6;
+    }
+    if s < 16 {
+        tx_rr(rm, r, s);
+    } else if tx_k[n] == 1 {
+        asm_rex(1, 0, r);
+        asm_byte(0x81);
+        asm_byte(0xc0 | (ext << 3) | (r & 7));
+        asm_u32(tx_v[n]);
+    } else {
+        let d = tx_v[n];
+        let g = rc_use(d);
+        if g == 0 {
+            tx_rm(rm + 2, r, d);
+        } else {
+            tx_rr(rm, r, g - 1);
+        }
+    }
+    if (op == P_PLUS || op == P_MINUS) && t0_pv(ot) == 0 {
+        asm_jcc(CC_B, t0_g_trap);
+    }
+    return 0;
+}
+
+// Register r = node n, with the scratch registers in mask m free.
+@rec(T0_DEPTH256) fn tx_gen(dep: u64, n: u64, r: u64, m: u64) -> u64 {
+    if dep == 0 || n >= TX_N || r >= 16 {
+        fail_at(1, 0);
+    }
+    let k = tx_k[n];
+    if k == 1 || k == 2 {
+        tx_leaf(r, n);
+        return 0;
+    }
+    if k == 4 || k == 5 {
+        let a = tx_l[n];
+        if a >= TX_N {
+            fail_at(1, 0);
+        }
+        // load64 (p + c) / load64 (p): [p + c]
+        let disp = 0;
+        if tx_k[a] == 3 && tx_v[a] == P_PLUS && t0_pv(tx_t[a]) {
+            let c = tx_r[a];
+            if c >= TX_N {
+                fail_at(1, 0);
+            }
+            if tx_k[c] == 1 && tx_v[c] < 0x80000000 {
+                disp = tx_v[c];
+                a = tx_l[a];
+            }
+        }
+        if a >= TX_N {
+            fail_at(1, 0);
+        }
+        let b = r;
+        if tx_k[a] == 2 {
+            // a local in a register is the base itself
+            let g = rc_use(tx_v[a]);
+            if g != 0 {
+                b = g - 1;
+            } else {
+                tx_rm(0x8b, r, tx_v[a]);
+            }
+        } else {
+            tx_gen(dep - 1, a, r, m);
+        }
+        tx_load(k == 4, r, b, disp);
+        return 0;
+    }
+    let l = tx_l[n];
+    let rt = tx_r[n];
+    let op = tx_v[n];
+    if l >= TX_N || rt >= TX_N {
+        fail_at(1, 0);
+    }
+    if tx_opnd(rt) || op == P_SHL || op == P_SHR {
+        tx_gen(dep - 1, l, r, m);
+        tx_apply(op, tx_t[n], r, rt, 16);
+        return 0;
+    }
+    let s = tx_pick(tx_clr(m, r));
+    if s >= 16 {
+        fail_at(1, 0);
+    }
+    let m2 = tx_clr(tx_clr(m, s), r);
+    if tx_nd[l] >= tx_nd[rt] {
+        tx_gen(dep - 1, l, r, m2 | (1 << s));
+        tx_gen(dep - 1, rt, s, m2);
+    } else {
+        let mr = m2;
+        if r < 3 && tx_keep == 0 {
+            mr = m2 | (1 << r);
+        }
+        tx_gen(dep - 1, rt, s, mr);
+        tx_gen(dep - 1, l, r, m2);
+    }
+    tx_apply(op, tx_t[n], r, rt, s);
+    return 0;
+}
+// The bound of node n's value when it is known small (& a number, load8,
+// >> a number), else T0_NOB.
+@total fn tx_ub(n: u64) -> u64 {
+    if n >= TX_N {
+        fail_at(1, 0);
+    }
+    let k = tx_k[n];
+    if k == 5 {
+        return 255;
+    }
+    if k == 1 {
+        return tx_v[n];
+    }
+    if k == 3 {
+        let r = tx_r[n];
+        let l = tx_l[n];
+        if r >= TX_N || l >= TX_N {
+            fail_at(1, 0);
+        }
+        if tx_v[n] == P_AMP && tx_k[r] == 1 {
+            return tx_v[r];
+        }
+        if tx_v[n] == P_AMP && tx_k[l] == 1 {
+            return tx_v[l];
+        }
+        if tx_v[n] == P_SHR && tx_k[r] == 1 {
+            let sh = tx_v[r];
+            if sh > 0 && sh < 64 {
+                return T0_U64_MAX >> sh;
+            }
+        }
+    }
+    return T0_NOB;
+}
+
+// The register the next access (the store of the value, n accesses on)
+// will find local key k in (pass 2), else rax.
+@total fn tx_target(k: u64, n: u64) -> u64 {
+    if rc_mode != 0 || k >= RC_N {
+        return RAX;
+    }
+    if rc_lr == 0 {
+        let g = rc_reg[k];
+        if g == 0 || g > 16 {
+            return RAX;
+        }
+        return g - 1;
+    }
+    let t = rc_t;
+    if t >= RC_SEQ || n >= RC_SEQ - t {
+        return RAX;
+    }
+    let ts = t + n;
+    if ts >= RC_SEQ {
+        return RAX;
+    }
+    if rc_seq[ts] != k {
+        return RAX;
+    }
+    let g = rc_tr[ts];
+    if g >= RC_RG {
+        fail_at(1, 0);
+    }
+    let rr = rc_rr[g];
+    if rr == 0 || rr > 16 {
+        return RAX;
+    }
+    return rr - 1;
+}
+
+// A let's (td 0: the next slot) or an assignment's (td: its local's
+// displacement + 1) value at tp, compiled straight into its register when
+// it is such a tree (above): that register + 1 (tp at the ";", t0_xu its
+// bound), else 0 with nothing emitted.
+var t0_xu: u64;
+@total fn t0_x_stmt(td: u64) -> u64 {
+    let t0 = tp;
+    if t0_rot_at(1) != 0 {
+        tp = t0;
+        return 0;
+    }
+    tp = t0;
+    tx_n = 0;
+    tx_bad = 0;
+    tx_nloc = 0;
+    tx_keep = 0;
+    tx_tp = t0;
+    let root = tx_expr(T0_DEPTH256, 4);
+    if tx_bad || tx_tok_p(tx_tp, P_SEMI) == 0 || root >= TX_N {
+        return 0;
+    }
+    let rk = tx_k[root];
+    if rk == 1 || rk == 2 {
+        return 0;
+    }
+    if tx_need(T0_DEPTH256, root) > 3 {
+        return 0;
+    }
+    // the target local read in its own value: only as the root's left
+    // operand, computed in place
+    if td != 0 {
+        let c = 0;
+        let i = 0;
+        let tdl = td - 1;
+        while i < tx_n && i < TX_N fuel TX_N {
+            if tx_k[i] == 2 && tx_v[i] == tdl && c < TX_N {
+                c = c + 1;
+            }
+            i = i + 1;
+        }
+        if c > 0 {
+            let l = tx_l[root];
+            if rk != 3 || c != 1 || l >= TX_N {
+                return 0;
+            }
+            if tx_k[l] != 2 || tx_v[l] != tdl {
+                return 0;
+            }
+            // the target's register holds it until the root's operation, so
+            // the right operand has one register fewer
+            if tx_nd[root] > 2 {
+                return 0;
+            }
+            tx_keep = 1;
+        }
+    }
+    let d = 0;
+    if td == 0 {
+        let ns = n_slots;
+        if ns >= T0_SLOT_MAX {
+            fail_at(1, 0);
+        }
+        d = asm_neg32(8 * (ns + 1));
+    } else {
+        d = td - 1;
+    }
+    let r = tx_target(rc_key(d), tx_nloc);
+    let m = tx_clr(7, r);
+    tx_gen(T0_DEPTH256, root, r, m);
+    t0_xu = tx_ub(root);
+    tp = tx_tp;
+    t0_cc_end = 0;
+    t0_st_end = 0;
+    t0_im_end = 0;
+    t0_ea_end = 0;
+    t0_ub_end = 0;
+    t0_lt_end = 0;
+    t0_rl_end = 0;
+    t0_ad_end = 0;
+    t0_sv_end = 0;
+    if r == RAX {
+        t0_ub_set(t0_xu);
+    }
+    return r + 1;
+}
+
+// After t0_x_stmt put the value in register r: the local at d takes it
+// (rax: stored as before; else it is already there: its access, checked).
+@total fn t0_x_store(r: u64, d: u64) -> u64 {
+    if r == RAX {
+        t0_loc_store(d);
+        return 0;
+    }
+    let g = rc_use(d);
+    if g == 0 || g - 1 != r {
+        rc_bad = 1;
+    }
+    t0_st_end = 0;
     return 0;
 }
 
