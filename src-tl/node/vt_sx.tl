@@ -104,6 +104,15 @@ var vsx_us_apply: u64;             // the last adoption's time (us)
 var vsx_us_wait: u64;              // and its wait for the child
 var vsx_us_end: u64;               // its child: from the final part to its result (us)
 var vsx_us_exec: u64;
+// diagnostics (wip): the adoption's ovl_load and root, its fills and store
+// reads, and the child's words at result bytes 1024 (vsx_dg)
+var vsx_us_load: u64;
+var vsx_us_root: u64;
+var vsx_d_af: u64;
+var vsx_d_sf: u64;
+var vsx_d_st: u64;
+var vsx_d_pf: u64;
+var vsx_m_dg: [u8; 8] = " sxd=";
 var vsx_vx: u64;                   // 1: the vx line's block was adopted (vt_sx_vx)
 var vsx_m_vx: [u8; 8] = " sx=";              // its child's execution (us)
 var vsx_m: [u8; 128] = " sx fork/ref/abort/adopt/fail/mism/late/wait/hint/vsw/nohint/chk_ok/chk_bad/why/specw/speca ";
@@ -585,10 +594,27 @@ fn vsx_stale() -> u64 {
             why = 7;
         } else {
             opened = 1;
-            if ovl_load(mem_sl(vsx_out(), IMP_SX_OUTCAP, VSX_OW, wn), wn) != IF_OK {
+            let a0 = vsk_diag(0);
+            let s0 = vsk_diag(1);
+            let st0 = vsk_diag(2);
+            let p0 = vsk_diag(3);
+            let tl0 = imp_now_us();
+            let lr = ovl_load(mem_sl(vsx_out(), IMP_SX_OUTCAP, VSX_OW, wn), wn);
+            let tl1 = imp_now_us();
+            vsx_us_load = wsub(tl1, tl0);
+            vsx_d_af = wsub(vsk_diag(0), a0);
+            vsx_d_sf = wsub(vsk_diag(1), s0);
+            vsx_d_st = wsub(vsk_diag(2), st0);
+            vsx_d_pf = wsub(vsk_diag(3), p0);
+            let rr = IF_OK;
+            if lr == IF_OK {
+                rr = imp_st_root(imp_root_m());
+                vsx_us_root = wsub(imp_now_us(), tl1);
+            }
+            if lr != IF_OK {
                 ok = 0;
                 why = 8;
-            } else if imp_st_root(imp_root_m()) != IF_OK {
+            } else if rr != IF_OK {
                 ok = 0;
                 why = 9;
             } else if mem_eq(imp_root_m(), pool_span(fld(inner, I_STATE_ROOT), 32), 32) == 0 {
@@ -708,6 +734,16 @@ fn vsx_rx_same() -> u64 {
 
 // ---- the child --------------------------------------------------------------
 
+// Diagnostics (wip): word i (< 16) of the child's at result bytes 1024.
+@pre(i < 16) fn vsx_dgset(i: u64, v: u64) -> u64 {
+    return mem_st64(vsx_res(1024, 128), 16, i, v);
+}
+
+@pre(i < 16) fn vsx_dg(i: u64) -> u64 {
+    return mem_ld64(vsx_res(1024, 128), 16, i);
+}
+
+
 // The forked child, its store claimed (node/vt_sx_d3.tl): the stream's
 // block executed as it arrives, its result in the ring; exits.
 @grant(decode) fn vsx_child() -> u64 {
@@ -749,9 +785,13 @@ fn vsx_rx_same() -> u64 {
             imp_hint_n = 0;
             imp_sx_on = 1;
             vsx_rset(5, imp_now_us());
+            let c0 = vsx_cpu_us();
+            let f0 = vsx_minflt();
             e = imp_execute(0);
             imp_sx_on = 0;
             vsx_rset(6, imp_now_us());
+            vsx_dgset(0, wsub(vsx_cpu_us(), c0));
+            vsx_dgset(1, wsub(vsx_minflt(), f0));
             if e == 0 && imp_list_root(txs, 1, vsx_res(160, 32)) != IF_OK {
                 e = U_TRIE;
             }
@@ -775,6 +815,15 @@ fn vsx_rx_same() -> u64 {
             st = 1;
         }
     }
+    vsx_dgset(2, vsk_diag(10));
+    vsx_dgset(3, vsk_diag(11));
+    vsx_dgset(4, vsk_diag(12));
+    vsx_dgset(5, vsk_diag(15));
+    vsx_dgset(6, vsk_diag(16));
+    vsx_dgset(7, vsk_diag(17));
+    vsx_dgset(8, vsk_diag(20));
+    vsx_dgset(9, vsx_minflt());
+    vsx_dgset(10, vsx_cpu_us());
     vsx_rset(7, imp_now_us());
     vsx_rset(8, imp_sx_naps);
     vsx_rset(0, st);
@@ -800,6 +849,20 @@ fn vt_sx_vx() -> u64 {
     }
     put('/');
     put_num(vsx_fork_us);
+    if vsx_vx == 1 {
+        // load_us/root_us/afill/sfill/store/pfill, then the child's: exec
+        // cpu_us/minflt/reads/misses/repins/chit/waits/lagged/seen answers/
+        // minflt/cpu_us (whole life)
+        vga_puts(bufaddr(vsx_m_dg), 5);
+        put_num(vsx_us_load); put('/'); put_num(vsx_us_root); put('/'); put_num(vsx_d_af); put('/');
+        put_num(vsx_d_sf); put('/'); put_num(vsx_d_st); put('/'); put_num(vsx_d_pf);
+        let i = 0;
+        while i < 11 fuel 11 {
+            put('/');
+            put_num(vsx_dg(i));
+            i = i + 1;
+        }
+    }
     vsx_vx = 0;
     return 0;
 }
