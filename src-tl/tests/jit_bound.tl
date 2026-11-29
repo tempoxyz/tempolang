@@ -258,11 +258,24 @@ var tb_src: u64;                 // 136 * 40 bytes of input
 }
 
 // One call of page f (a, b) at t trips against the bound c + k * t: its
-// count less an empty page's (same call, same site), whose ret counts 1.
+// count less an empty page's (same call, same site), whose ret counts 1;
+// the least of 5 tries (an interrupt during a call adds to instructions:u,
+// never takes away). The plain and 8-way pages count their trips down in
+// memory: tb_reset sets them again before each call.
 fn tb_meas(w: u64, t: u64, f: u64, a: u64, b: u64, c: u64, k: u64) -> u64 {
-    let n0 = tb_run(tb_ret, a, b);
-    let m = tb_run(f, a, b);
-    let v = wsub(m, wsub(n0, 1));
+    let v = 18446744073709551615;
+    let r = 0;
+    while r < 5 fuel 5 {
+        tb_reset(w, t);
+        let n0 = tb_run(tb_ret, a, b);
+        tb_reset(w, t);
+        let m = tb_run(f, a, b);
+        let x = wsub(m, wsub(n0, 1));
+        if x < v {
+            v = x;
+        }
+        r = r + 1;
+    }
     tb_w(2, 11);
     jb_mn = 0;
     jb_putname(w);
@@ -352,10 +365,20 @@ fn tb_meas(w: u64, t: u64, f: u64, a: u64, b: u64, c: u64, k: u64) -> u64 {
             store64(tab + 128 * b + 64, 0);
             b = b + 1;
         }
-        store64(c8, s);
         store64(c8 + 8, tab);
         tb_meas(7, s, k_jit8, c8, 0, KJ8_C, KJ8_K);
         s = s * 2;
+    }
+    return 0;
+}
+
+// The trip count t of page w where it counts it down: the plain page's
+// block count (k_jit_st + 600), the 8-way page's step count (k8_ctl + 0).
+@trusted("stores the trip count into the plain page's state (kj_state) or the 8-way control block (kj8_ctl)") fn tb_reset(w: u64, t: u64) -> u64 {
+    if w == 4 {
+        store64(k_jit_st + 600, t);
+    } else if w == 7 {
+        store64(k8_ctl, t);
     }
     return 0;
 }
