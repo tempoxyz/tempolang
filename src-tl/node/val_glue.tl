@@ -1330,6 +1330,7 @@ fn vg_vx_vline(digest: u64, r: u64) -> u64 {
     } else {
         vg_vx_more(VT_N);
     }
+    vt_sx_vx();                       // node/vt_sx.tl: sx=
     vg_vx_dl();
     vg_wall();
     put(10);
@@ -2839,6 +2840,7 @@ fn vg_bp_stats() -> u64 {
         r = r + 1;
     }
     pb_stats();
+    vt_sx_stats();
     return 0;
 }
 
@@ -3250,6 +3252,7 @@ var vg_bp_itn: u64;
 //   vgb_sx_abort(why)  the stream is gone (BP_R_*, 0 when its block came):
 //     drop its state.
 @span(env, envn) fn vgb_sx_begin(epoch: u64, view: u64, env: u64, envn: u64) -> u64 {
+    vt_sx_begin(epoch, view, env, envn);    // node/vt_sx.tl (TL_SX)
     vg_bp_rxn = 0;
     vg_bp_rxk = 0;
     vg_bp_rxbad = 0;
@@ -3263,6 +3266,7 @@ var vg_bp_itn: u64;
 }
 
 @span(recs, n) fn vgb_sx_txs(recs: u64, n: u64, k: u64) -> u64 {
+    vt_sx_txs(recs, n, k);
     if vg_bp == 0 || vg_bp_rxbad == 1 {
         return 1;
     }
@@ -3278,6 +3282,7 @@ var vg_bp_itn: u64;
 }
 
 @span(digest, 32) fn vgb_sx_end(digest: u64, total: u64) -> u64 {
+    vt_sx_end(digest, total);
     return 1;
 }
 
@@ -3466,13 +3471,16 @@ fn vg_bp_idle() -> u64 {
         if mem_eq(bufaddr(bps_dig), d, 32) == 1 {
             hit = 1;
         }
+        let same = 0;
         if vg_bp != 0 {
             if vgb_bp_same(d, b, n) == 1 {
+                same = 1;
                 vg_n_bp_match = wadd(vg_n_bp_match, 1);
             } else {
                 vg_n_bp_mism = wadd(vg_n_bp_mism, 1);
             }
         }
+        vt_sx_hit(d, hit & same);            // node/vt_sx.tl: its child's result may be adopted
         if vd_rx3_on == 1 {
             na_eputs(bufaddr(vg_m_bpr), 18);
             na_enum(v);
@@ -4325,6 +4333,10 @@ fn vg_spec_want(digest: u64, v: u64) -> u64 {
 fn vg_spec_run() -> u64 {
     vg_sp_pend = 0;
     if pr_ready == 0 {
+        return 0;
+    }
+    if vt_sx_busy() == 1 {
+        vg_sp_pend = 1;              // a streamed verify's child first (node/vt_sx.tl); asked again next step
         return 0;
     }
     if vg_other_leads(vg_sp_view) == 1 {

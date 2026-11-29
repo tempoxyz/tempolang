@@ -443,11 +443,18 @@ var hd_ftk_nmk: u64;           // stats: records made
     }
     let ser = wadd(hd_ftk_ser, 1);
     hd_ftk_ser = ser;
+    hd_ftk_span(t0, 0, n, snd, ser);
+    hd_ftk_n = n;
+    return 0;
+}
+
+// The records of transactions k0 .. k1 (hd_ftk_block's loop, serial ser).
+@span(snd, HD_FTK_SB) fn hd_ftk_span(t0: u64, k0: u64, k1: u64, snd: u64, ser: u64) -> u64 {
     let a = hd_ftka();
     let p = hd_ftkp();
     let m = 0;
-    let k = 0;
-    while k < n fuel HD_FTK_MAX {
+    let k = k0;
+    while k < k1 fuel HD_FTK_MAX {
         let tx = wadd(t0, k);
         let ok = 0;
         if tx < POOL {
@@ -502,7 +509,23 @@ var hd_ftk_nmk: u64;           // stats: records made
     if m > 0 && m <= HD_FTK_B {
         hd_ftk_run(m);
     }
-    hd_ftk_n = n;
+    return 0;
+}
+
+// A block that grows as it executes (node/import.tl imp_sx_grow, after
+// hd_ftk_block of none): the records of its transactions k0 .. k1, k0 the
+// count made so far (anything else leaves the block without records).
+@span(snd, HD_FTK_SB) fn hd_ftk_more(k0: u64, k1: u64, snd: u64) -> u64 {
+    hd_hx_n = k1;
+    if HD_FT == 0 || k1 > HD_FTK_MAX || k0 >= k1 || enc_fault != 0 || hd_ftk_n != k0 {
+        hd_ftk_n = 0;
+        return 0;
+    }
+    if k0 == 0 {
+        hd_ftk_ser = wadd(hd_ftk_ser, 1);
+    }
+    hd_ftk_span(hd_ftk_t0, k0, k1, snd, hd_ftk_ser);
+    hd_ftk_n = k1;
     return 0;
 }
 
