@@ -1358,11 +1358,8 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
 // The ring position to post up to: every staged entry, or those before the
 // first one whose sender recovery is still queued.
 @total fn fw_post_to() -> u64 {
-    if srq_n > 0 && fw_qi[0] != 0 {
-        let q = wsub(fw_qi[0], 1);
-        if q < fw_cur {
-            return q;
-        }
+    if srq_n > 0 && fw_qi[0] != 0 && wsub(fw_qi[0], 1) < fw_cur {
+        return wsub(fw_qi[0], 1);
     }
     return fw_cur;
 }
