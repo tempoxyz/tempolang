@@ -32,6 +32,18 @@ const CP_FAIL = 18446744073709551615;
 const CP_NMAX = 16842752;
 const CP_GMAX = 65792;
 const CP_BMAX = 1052672;
+// What one call into chacha_jit.tl's generated pages runs on its longest
+// path, for T >= 1 trips of the page's loop (T: the count in rsi, the
+// loop's counter): the consts ct_cc_jcall's and ct_py_jcall's @jit forms
+// are written in, each its page's decoded bound. crypto/jit_bound_cp.tl
+// decodes each page at setup (cp_use_jit) and halts unless it is within
+// them; tests/jit_bound checks them tight and measures them.
+//   CP_CC_C + CP_CC_K * T   the ChaCha20 page, T = ng groups of four blocks
+//   CP_PY_C + CP_PY_K * T   the Poly1305 page, T = nb 16-byte blocks
+const CP_CC_C = 11;
+const CP_CC_K = 329;
+const CP_PY_C = 25;
+const CP_PY_K = 41;
 
 var cp_in: [u64; 16];
 var cp_x: [u64; 16];
@@ -198,14 +210,14 @@ fn cp_jinit() -> u64 {
 // (cp_jit_py) on c (cp_jpc), nb 16-byte blocks from the address in its
 // word 6.
 // ct-public: c ng
-@trusted("calls chacha_jit.tl's generated ChaCha20 code (cp_jit_cc, cj_cc_build): reads the control block c (cp_jctl) and the 256 ng bytes at its src and writes the 256 ng bytes at its dst") @pre(ng <= CP_GMAX)
+@jit(CP_CC_C + CP_CC_K * ng, "the ChaCha20 page runs ng trips of its loop (rsi = ng >= 1, the @pre; dec rcx, jnz at the bottom), checked at setup (jit_bound_cp.tl jb_build_cc)") @trusted("calls chacha_jit.tl's generated ChaCha20 code (cp_jit_cc, cj_cc_build): reads the control block c (cp_jctl) and the 256 ng bytes at its src and writes the 256 ng bytes at its dst") @pre(ng >= 1 && ng <= CP_GMAX)
 fn ct_cc_jcall(c: u64, ng: u64) -> u64 {
     // ct-trusted: generated code (chacha_jit.tl), constant time by construction
     return call2(cp_jit_cc, c, ng);
 }
 
 // ct-public: c nb
-@trusted("calls chacha_jit.tl's generated Poly1305 code (cp_jit_py, cj_py_build): updates the accumulator in c (cp_jpc) and reads the 16 nb bytes at the address in its word 6") @pre(nb <= CP_BMAX)
+@jit(CP_PY_C + CP_PY_K * nb, "the Poly1305 page runs nb trips of its loop (rsi = nb >= 1, the @pre; dec rcx, jnz at the bottom), checked at setup (jit_bound_cp.tl jb_build_py)") @trusted("calls chacha_jit.tl's generated Poly1305 code (cp_jit_py, cj_py_build): updates the accumulator in c (cp_jpc) and reads the 16 nb bytes at the address in its word 6") @pre(nb >= 1 && nb <= CP_BMAX)
 fn ct_py_jcall(c: u64, nb: u64) -> u64 {
     // ct-trusted: generated code (chacha_jit.tl), constant time by construction
     return call2(cp_jit_py, c, nb);
@@ -214,7 +226,7 @@ fn ct_py_jcall(c: u64, nb: u64) -> u64 {
 // ng >= 1 groups of four blocks from block counter ctr (state in cp_in):
 // dst[0..256 ng] = src[0..256 ng] ^ keystream.
 // ct-public: ctr src dst ng
-@pre(ng <= CP_GMAX)
+@pre(ng >= 1 && ng <= CP_GMAX)
 fn ct_cp_jrun(ctr: u64, src: u64, dst: u64, ng: u64) -> u64 {
     let c = bufaddr(cp_jctl);
     let i = 0;

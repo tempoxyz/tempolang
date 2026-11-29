@@ -17,7 +17,7 @@ trap 'rm -rf "$T"' EXIT INT TERM
 S=src-tl
 D=tests/jit_stores
 b() { out=$1; shift; TL0C="$tlc" scripts/build0.sh -o "$T/$out" "$@" > "$T/$out.log" 2>&1 || { echo "jit_stores: FAIL: build $out: $(grep -o 'error.*' "$T/$out.log" | head -n 1)"; exit 1; }; }
-b hash $S/rt.tl $S/sys.tl $S/crypto/keccak.tl $S/crypto/keccak_f.tl $S/crypto/sha256.tl $S/crypto/chacha20poly1305.tl $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/crypto/keccak_jit.tl $S/crypto/sha256_shani.tl $S/crypto/chacha_jit.tl $D/hash.tl $S/x86dec.tl $S/crypto/jit_bound.tl
+b hash $S/rt.tl $S/sys.tl $S/crypto/keccak.tl $S/crypto/keccak_f.tl $S/crypto/sha256.tl $S/crypto/chacha20poly1305.tl $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/crypto/keccak_jit.tl $S/crypto/sha256_shani.tl $S/crypto/chacha_jit.tl $D/hash.tl $S/x86dec.tl $S/crypto/jit_bound.tl $S/crypto/jit_bound_cp.tl
 b secp $S/rt.tl $S/sys.tl $S/crypto/keccak.tl $S/crypto/keccak_f.tl $S/crypto/secp256k1.tl $S/crypto/ecrecover.tl $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/crypto/secp256k1_jit.tl $D/secp.tl
 b canary $S/rt.tl $S/sys.tl $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $D/canary.tl
 fail=0
