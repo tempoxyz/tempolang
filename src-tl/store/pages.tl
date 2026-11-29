@@ -181,51 +181,97 @@ const PF_FS_PRE = 2;
 
 // The number of leading zero bytes of p[0..32).
 @total @span(p, 32) fn pf_lz(p: u64) -> u64 {
-    let i = 0;
-    while i < 32 fuel 32 {
-        if load8(p + i) != 0 {
-            return i;
+    let w = 0;
+    while w < 4 fuel 4 {
+        let x = load64(p + 8 * w);
+        if x != 0 {
+            return 8 * w + pf_lzb(bswap(x));
         }
-        i = i + 1;
+        w = w + 1;
     }
     return 32;
+}
+
+// The leading zero bytes of v (big-endian; v != 0 gives at most 7).
+@total fn pf_lzb(v: u64) -> u64 {
+    let n = 0;
+    let x = v;
+    if (x >> 32) == 0 {
+        n = 4;
+        x = x << 32;
+    }
+    if (x >> 48) == 0 {
+        n = n + 2;
+        x = x << 16;
+    }
+    if (x >> 56) == 0 {
+        n = n + 1;
+    }
+    return n;
 }
 
 // The common prefix of a[0..32) and b[0..32), in bytes.
 @total @span(a, 32, b, 32) fn pf_lcp(a: u64, b: u64) -> u64 {
-    let i = 0;
-    while i < 32 fuel 32 {
-        if load8(a + i) != load8(b + i) {
-            return i;
+    let w = 0;
+    while w < 4 fuel 4 {
+        let x = load64(a + 8 * w) ^ load64(b + 8 * w);
+        if x != 0 {
+            return 8 * w + pf_lzb(bswap(x));
         }
-        i = i + 1;
+        w = w + 1;
     }
     return 32;
 }
 
+// n bytes from s to d (regions apart): up to 32 by words, the last word
+// overlapping when n is not a multiple of 8, below 8 bytewise (the pages'
+// short copies: key suffixes, values); longer ones by rlp_copy_s.
+@span(d, n, s, n) fn pf_cpn(d: u64, s: u64, n: u64) -> u64 {
+    if n > 32 {
+        return rlp_copy_s(d, s, n);
+    }
+    if n >= 8 {
+        // the last 8 bytes first (they overlap the words below when n is
+        // not a multiple of 8: the same source bytes)
+        pf_w64(d, n, n - 8, pf_r64(s, n, n - 8));
+        let i = 0;
+        while i < n fuel 4 {
+            if n - i < 8 {
+                break;
+            }
+            store64(d + i, load64(s + i));
+            i = i + 8;
+        }
+        return n;
+    }
+    let j = 0;
+    while j < n fuel 8 {
+        store8(d + j, load8(s + j));
+        j = j + 1;
+    }
+    return n;
+}
+
+// src[i..i + n) to buf[o..o + n) through pf_cpn, both ranges checked
+// (mpt_sl halts outside them).
+@span(buf, cap, src, sn) fn pf_cpf(buf: u64, cap: u64, o: u64, src: u64, sn: u64, i: u64, n: u64) -> u64 {
+    return pf_cpn(mpt_sl(buf, cap, o, n), mpt_sl(src, sn, i, n), n);
+}
+
 // 0 if a < b, 1 if equal, 2 if a > b (32-byte keys, big-endian order).
 @total @span(a, 32, b, 32) fn pf_cmp(a: u64, b: u64) -> u64 {
-    let i = 0;
-    // the equal leading words by word loads, then the first unequal word's
-    // bytes
+    // the first unequal word, its bytes compared as one big-endian number
     let w = 0;
     while w < 4 fuel 4 {
-        if load64(a + 8 * w) != load64(b + 8 * w) {
-            break;
-        }
-        w = w + 1;
-    }
-    i = 8 * w;
-    while i < 32 fuel 32 {
-        let x = load8(a + i);
-        let y = load8(b + i);
-        if x < y {
-            return 0;
-        }
-        if x > y {
+        let x = load64(a + 8 * w);
+        let y = load64(b + 8 * w);
+        if x != y {
+            if bswap(x) < bswap(y) {
+                return 0;
+            }
             return 2;
         }
-        i = i + 1;
+        w = w + 1;
     }
     return 1;
 }
@@ -417,19 +463,19 @@ var pf_raw0: [u8; 32];       // zero: pf_fs_add's raw slot
         return 0;
     }
     pf_w8(pg, psz, end, sp);
-    rlp_copy_from(pg, psz, end + 1, key, 32, sp, 32 - sp);
+    pf_cpf(pg, psz, end + 1, key, 32, sp, 32 - sp);
     pf_w8(pg, psz, end + 33 - sp, vl);
-    rlp_copy_from(pg, psz, end + 34 - sp, val, 32, vz, vl);
+    pf_cpf(pg, psz, end + 34 - sp, val, 32, vz, vl);
     if pre != 0 {
         pf_w8(pg, psz, end + 34 - sp + vl, rl);
-        rlp_copy_from(pg, psz, end + 35 - sp + vl, raw, 32, rz, rl);
+        pf_cpf(pg, psz, end + 35 - sp + vl, raw, 32, rz, rl);
     }
     pf_w16(pg, psz, wsub(psz, 2 * (n + 1)), end);
     pf_w16(pg, psz, 2, n + 1);
     pf_w16(pg, psz, 4, end + esz);
-    rlp_copy_from(bufaddr(pf_prev), 32, 0, key, 32, 0, 32);
+    pf_cpn(bufaddr(pf_prev), key, 32);
     if n == 0 {
-        rlp_copy_from(bufaddr(pf_first), 32, 0, key, 32, 0, 32);
+        pf_cpn(bufaddr(pf_first), key, 32);
     }
     return 1;
 }
@@ -453,10 +499,10 @@ var pf_raw0: [u8; 32];       // zero: pf_fs_add's raw slot
         return PF_BAD;
     }
     // the base's 32 bytes (words; base may be key), then the suffix over them
-    rlp_copy_from(key, 32, 0, base, 32, 0, 32);
-    rlp_copy_from(key, 32, sp, pg, psz, off + 1, kl);
+    pf_cpn(key, base, 32);
+    pf_cpf(key, 32, sp, pg, psz, off + 1, kl);
     pf_zero(val, 32);
-    rlp_copy_from(val, 32, 32 - vl, pg, psz, off + 2 + kl, vl);
+    pf_cpf(val, 32, 32 - vl, pg, psz, off + 2 + kl, vl);
     pf_zero(bufaddr(pf_dr), 32);
     if (pf_r8(pg, psz, 1) & PF_FS_PRE) == 0 {
         return 2 + kl + vl;
@@ -469,7 +515,7 @@ var pf_raw0: [u8; 32];       // zero: pf_fs_add's raw slot
     if rl > 32 || wsub(wsub(end, ro), 1) < rl {
         return PF_BAD;
     }
-    rlp_copy_from(bufaddr(pf_dr), 32, 32 - rl, pg, psz, ro + 1, rl);
+    pf_cpf(bufaddr(pf_dr), 32, 32 - rl, pg, psz, ro + 1, rl);
     return 3 + kl + vl + rl;
 }
 
@@ -539,7 +585,7 @@ var pf_raw0: [u8; 32];       // zero: pf_fs_add's raw slot
             return PF_BAD;
         }
         if rsz == 96 {
-            rlp_copy_from(r, rsz, 64, bufaddr(pf_dr), 32, 0, 32);
+            pf_cpf(r, rsz, 64, bufaddr(pf_dr), 32, 0, 32);
         }
         pos = wadd(pos, sz);
         i = i + 1;
