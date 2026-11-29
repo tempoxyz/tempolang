@@ -28,6 +28,7 @@ const IF_UNAVAILABLE = 1;
 const IF_INVALID = 2;
 var if_nonce: u64;
 var if_rec: u64;
+var if_shint: u64;               // node/iface.tl's slot-entry hint, which the backends set
 var if_code: u64;
 var if_code_len: u64;
 
