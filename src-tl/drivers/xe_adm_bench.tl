@@ -173,6 +173,7 @@ fn main() -> u64 {
         return 2;
     }
     xe_adm_init(xm_at(XM_R_RECS, XAD_MEMB));
+    xe_adm_touch();
     let now = 1000;
     xe_adm_head(now, 0, 0);
     let t = 0;

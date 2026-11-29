@@ -19,8 +19,14 @@
 #    pipeline, fed only by admission) cover them;
 #  - the general records' footprints admission kept are interned on the
 #    leader (xfp_n on the XP lines equals admission's fp count, > 0).
+# Deterministic on a slow, loaded host: each run takes its own free ports
+# (VPORT, VRPC, XPORT, XRPC, FPORT, FRPC from a free base), pipe_devnet's
+# waits are IN_TIMEOUT (600) s, in_send.sh's waits follow progress, a killed
+# in.sh stops its run (pipe_devnet's cleanup, in_send.sh's poller with it),
+# answers whose class a block's timing decides are compared by class, and
+# every failure says why (in_send.sh's .hookerr lines among them).
 # usage: bash tests/xe/in.sh   env: VAL (an xe validator ELF), REF (a
-#        STATE_FILES=full one; both built when unset), N (40), W (work dir)
+#        STATE_FILES=full one; both built when unset), N (40), NG (30), W (work dir)
 set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd -P)
 cd "$R"
@@ -33,10 +39,35 @@ build() { # build <state> <out>
 }
 [ -n "${VAL:-}" ] || { VAL=$W/val_xe; build xe "$VAL"; }
 [ -n "${REF:-}" ] || { REF=$W/val_full; build full "$REF"; }
+# a free port base: six consecutive ports nothing listens on (ss), from a
+# spot that differs run to run
+freebase() {
+  local b n=0
+  b=$(( 20000 + (($$ * 7919 + 10#$(date +%s%N | cut -c10-15)) % 3000) * 10 ))
+  while [ $n -lt 300 ]; do
+    if ! ss -Htln 2> /dev/null | awk '{ print $4 }' | sed 's/.*://' | grep -qx "$b\|$((b + 1))\|$((b + 2))\|$((b + 3))\|$((b + 4))\|$((b + 5))"; then echo "$b"; return; fi
+    b=$((b + 10)); [ $b -lt 50000 ] || b=20000; n=$((n + 1))
+  done
+  echo "$b"
+}
+# a killed in.sh stops its run: pipe_devnet and what it started, deepest
+# first (in_send.sh and its curl and poller; the validators' own groups go
+# with pipe_devnet's cleanup)
+PD=
+killtree() { local c; for c in $(pgrep -P "$1" 2> /dev/null); do killtree "$c"; done; kill -TERM "$1" 2> /dev/null; }
+trap '[ -z "$PD" ] || { killtree "$PD"; wait "$PD" 2> /dev/null; }' EXIT
+trap 'exit 1' INT TERM HUP
 run() { # run <tag> <validator> <steps> [env]: pipe_devnet's step 1 (and 2: REF imports its chain, every root checked)
+  local b; b=$(freebase)
+  VPORT=$b VRPC=$((b + 1)) XPORT=$((b + 2)) XRPC=$((b + 3)) FPORT=$((b + 4)) FRPC=$((b + 5)) TIMEOUT=${IN_TIMEOUT:-600} \
   N=$N KEEP=1 W=$W/$1 VAL=$2 REF=$REF VAL_STATE=full STEPS=$3 VAL_ENV="${4:-}" ACCOUNTS=20 PER=1 EXP=0 NOFEED=1 \
-    LONE_HOOK=tests/xe/in_send.sh bash tests/node/pipe_devnet/run.sh > "$W/$1.log" 2>&1 || :
-  grep -q '^pipe_devnet: ok' "$W/$1.log" && echo "xe_in: $1 lone run: ok" || { echo "xe_in: FAIL $1 lone run: $(grep '^FAIL' "$W/$1.log" | head -3 | tr '\n' ' ')"; fail=1; }
+    LONE_HOOK=tests/xe/in_send.sh bash tests/node/pipe_devnet/run.sh > "$W/$1.log" 2>&1 &
+  PD=$!
+  wait "$PD" || :
+  PD=
+  if grep -q '^pipe_devnet: ok' "$W/$1.log"; then echo "xe_in: $1 lone run (ports $b..$((b + 5))): ok"
+  else echo "xe_in: FAIL $1 lone run (ports $b..$((b + 5))): $(grep '^FAIL' "$W/$1.log" | head -3 | tr '\n' ' ')"; fail=1; fi
+  [ ! -s "$W/$1/lone.hookerr" ] || { echo "xe_in: FAIL $1: in_send.sh: $(head -n 3 "$W/$1/lone.hookerr" | tr '\n' ' ')"; fail=1; }
 }
 run xe "$VAL" "1 2" TL_XE_SRC=1
 run full "$REF" 1
@@ -97,10 +128,13 @@ for t in xe full; do
     [ "${rc:-0}" -gt 0 ] && [ "${rb:-1}" = 0 ] && echo "xe_in: xe: every reported block readable with its receipts: ok ($rc checks)" || { echo "xe_in: FAIL xe: RPC reads: $rc checks, $rb failed: $(head -n 3 "$W/xe/lone.rpcbad" 2> /dev/null | tr '\n' ' ')"; fail=1; }
   else echo "xe_in: full (informational): RPC reads: $rc checks, $rb failed"; fi
 done
-# the RPC keeps every block back to 1, and the first block's receipts
+# the RPC keeps every block back to 1, and the first block's receipts (the
+# full validator's, informational: its mempool process's mirror may lag)
 for t in xe full; do
   read -r kb km kr kmr < "$W/$t/lone.keep" 2> /dev/null || { kb=0; km=1; kr=0; kmr=1; }
-  [ "$km" = 0 ] && [ "$kmr" = 0 ] && [ "$kr" -gt 0 ] && echo "xe_in: $t: blocks 1..$kb all served, the first block's $kr receipts: ok" || { echo "xe_in: FAIL $t: of blocks 1..$kb $km missing, of the first block's $kr receipts $kmr missing: $(head -n 3 "$W/$t/lone.keepbad" 2> /dev/null | tr '\n' ' ')"; fail=1; }
+  if [ "$km" = 0 ] && [ "$kmr" = 0 ] && [ "$kr" -gt 0 ]; then echo "xe_in: $t: blocks 1..$kb all served, the first block's $kr receipts: ok"
+  elif [ "$t" = xe ]; then echo "xe_in: FAIL xe: of blocks 1..$kb $km missing, of the first block's $kr receipts $kmr missing: $(head -n 3 "$W/xe/lone.keepbad" 2> /dev/null | tr '\n' ' ')"; fail=1
+  else echo "xe_in: full (informational): of blocks 1..$kb $km missing, of the first block's $kr receipts $kmr missing"; fi
 done
 # no mempool process: nothing mirrors the state in the xe validator (its
 # stats line, node/spv.tl spv_child_line, never printed), and its processes'

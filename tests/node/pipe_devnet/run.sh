@@ -113,7 +113,7 @@ CACHE=${CACHE:-$HOME/.cache/tl-pipe-devnet}
 SK2=54743dc5e24d2a413b159584c1226df6eccfc4caa8cd7b63c7cb56ff66cd60b5
 SK3=081f5b7d6c24c39b0f8482503f90ca4303aecc3ef99b8df24e81f59fc8b37396
 NK=1111111111111111111111111111111111111111111111111111111111111111
-VPORT=8200; FPORT=8300; VRPC=${VRPC:-18200}; FRPC=${FRPC:-18300}; XPORT=${XPORT:-18900}; XRPC=${XRPC:-18901}
+VPORT=${VPORT:-8200}; FPORT=${FPORT:-8300}; VRPC=${VRPC:-18200}; FRPC=${FRPC:-18300}; XPORT=${XPORT:-18900}; XRPC=${XRPC:-18901}
 P0=0x20c0000000000000000000000000000000000000; P1=0x20c0000000000000000000000000000000000001
 FE=0xfeec000000000000000000000000000000000000
 mkdir -p "$CACHE"
@@ -131,6 +131,9 @@ cleanup() {
   if [ "$KEEP" = 1 ] || [ "$FAIL" != 0 ]; then echo "pipe_devnet: work dir kept: $W" >&2; else rm -rf "$W"; fi
 }
 trap cleanup EXIT
+# a TERM or INT ends the run through cleanup too (bash runs the EXIT trap on
+# exit, not on a signal it does not trap)
+trap 'exit 1' INT TERM HUP
 
 # ---------------------------------------------------------------- binaries
 TLB=$(cat src-tl/rt.tl src-tl/node/hex.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/sha256.tl \

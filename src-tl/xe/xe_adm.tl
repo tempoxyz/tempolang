@@ -525,7 +525,9 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
 // ---- setup ----
 
 // Sets admission up over the caller's XAD_MEMB bytes (shared memory when
-// other processes read the pool) and faults in its own tables. Once.
+// other processes read the pool). Once. Its own tables are faulted in by
+// the caller where it runs (xe_in.tl xin_pop_tables in the validator, after
+// the node's last fork; xe_adm_touch in a driver).
 @span(mem, XAD_MEMB) fn xe_adm_init(mem: u64) -> u64 {
     if xad_ready == 1 {
         return 0;
@@ -553,13 +555,14 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
     xad_tk2[1] = 0x0100000000000000;
     xad_ntk = 2;
     xad_fcol = xe_adm_col(p) & 65535;
-    xad_touch();
     return 0;
 }
 
 // Writes every 4 KiB page of admission's own tables once (each word with
-// its own value), so their faults happen here, not on the hot path.
-@total fn xad_touch() -> u64 {
+// its own value), so their faults happen here, not on the hot path: a
+// driver's, after xe_adm_init (the validator's are xe_in.tl's
+// xin_pop_tables, after its last fork).
+@total fn xe_adm_touch() -> u64 {
     let i = 0;
     while i < 1048576 fuel 2048 {
         xad_pt[i] = xad_pt[i];
