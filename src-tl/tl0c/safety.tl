@@ -932,10 +932,294 @@ fn sf_mul64(a: u64, b: u64) -> u64 {
     return tok_kind[t] == TK_IDENT && tok_val[t] == s;
 }
 
+// Token tables for the checker's scans, built by sf_tt_build when
+// sf_check starts (the lexer, enum and scope passes are done, and nothing
+// writes tok_kind or tok_val after them; t0_lex clears sf_tt_ok). A scan
+// over a region visits only the tokens its test can hold at, in order, so
+// a nest d deep is no longer O(d) per level and O(d^2) in all (100,000
+// nested ifs took minutes to reject):
+//   sf_mt[t]   what sf_match's scan returns for an opener t;
+//   sf_nc[t]   the first u >= t that may be a call ("f(", sf_tt_call);
+//   sf_nx[t]   the first u >= t that may be an assignment or a let
+//              (sf_tt_asg);
+//   sf_oc_pos  every identifier's positions below t0_n_tok, grouped by
+//              symbol (sf_oc_off[s] to sf_oc_off[s + 1]) in token order;
+//   sf_bd[t]   MAX_TOK + the braces opened minus closed before t.
+// sf_nc and sf_nx cover tokens below sf_tt_lim; past it a scan visits
+// every token, as before. Each scan still tests its own form at each token
+// it visits, so it does exactly what the full scan did.
+var sf_mt: [u64; MAX_TOK];
+var sf_nc: [u64; MAX_TOK];
+var sf_nx: [u64; MAX_TOK];
+var sf_oc_pos: [u64; MAX_TOK];
+var sf_bd: [u64; MAX_TOK];
+var sf_oc_off: [u64; SF_OC];
+var sf_oc_cur: [u64; SF_OC];
+var sf_tt_lim: u64;
+const SF_OC = SYM_CAP + 1;
+
+// Whether token u may be a call: an identifier before "(", or one a
+// call scan fails on (the last token).
+@total fn sf_tt_call(u: u64) -> u64 {
+    if u >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if tok_kind[u] != TK_IDENT {
+        return 0;
+    }
+    if u + 1 >= MAX_TOK || tok_val[u] >= SYM_CAP {
+        return 1;
+    }
+    return tok_kind[u + 1] == TK_P && tok_val[u + 1] == P_LP;
+}
+
+// Whether token u may be an assignment's target ("x ="), a let ("let x")
+// or the name a let declares, or one those scans fail on.
+@total fn sf_tt_asg(u: u64) -> u64 {
+    if u >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if tok_kind[u] != TK_IDENT {
+        return 0;
+    }
+    if u + 1 >= MAX_TOK || tok_val[u] >= SYM_CAP {
+        return 1;
+    }
+    if tok_kind[u + 1] == TK_P && tok_val[u + 1] == P_EQ {
+        return 1;
+    }
+    if tok_val[u] == S_LET && tok_kind[u + 1] == TK_IDENT {
+        return 1;
+    }
+    return u > 0 && tok_kind[u - 1] == TK_IDENT && tok_val[u - 1] == S_LET;
+}
+
+// The first token at or after t that sf_tt_call marks; t itself past the
+// table (or before sf_tt_build), so a scan visits every token there.
+@total fn sf_nct(t: u64) -> u64 {
+    if t >= sf_tt_lim || t >= MAX_TOK || sf_tt_ok == 0 {
+        return t;
+    }
+    return sf_nc[t];
+}
+
+// The same for sf_tt_asg.
+@total fn sf_nxt(t: u64) -> u64 {
+    if t >= sf_tt_lim || t >= MAX_TOK || sf_tt_ok == 0 {
+        return t;
+    }
+    return sf_nx[t];
+}
+
+// The opener stack of one bracket kind (top + 1, 0 when empty), linked
+// through sf_mt: push t.
+@total fn sf_tt_push(top: u64, t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    sf_mt[t] = top;
+    return t + 1;
+}
+
+// Pop the stack top (nonzero), its match j; returns the new top.
+@total fn sf_tt_pop(top: u64, j: u64) -> u64 {
+    if top == 0 || top > MAX_TOK {
+        fail_at(1, 0);
+    }
+    let o = top - 1;
+    let nt = sf_mt[o];
+    sf_mt[o] = j;
+    return nt;
+}
+
+fn sf_tt_build() -> u64 {
+    sf_tt_ok = 0;
+    let n = t0_n_tok;
+    if n >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    // Matches: each kind matches only its own closers, as sf_match's count
+    // does; an opener left open matches n (the end of its scan). Brace
+    // depths alongside.
+    let a = 0;
+    let b = 0;
+    let c = 0;
+    let bd = MAX_TOK;
+    let t = 0;
+    while t < n fuel MAX_TOK {
+        sf_bd[t] = bd;
+        if tok_kind[t] == TK_P {
+            let v = tok_val[t];
+            if v == P_LP {
+                a = sf_tt_push(a, t);
+            } else if v == P_LS {
+                b = sf_tt_push(b, t);
+            } else if v == P_LB {
+                c = sf_tt_push(c, t);
+                if bd >= 2 * MAX_TOK {
+                    fail_at(1, 0);
+                }
+                bd = bd + 1;
+            } else if v == P_RP && a != 0 {
+                a = sf_tt_pop(a, t);
+            } else if v == P_RS && b != 0 {
+                b = sf_tt_pop(b, t);
+            } else if v == P_RB {
+                if c != 0 {
+                    c = sf_tt_pop(c, t);
+                }
+                if bd == 0 {
+                    fail_at(1, 0);
+                }
+                bd = bd - 1;
+            }
+        }
+        t = t + 1;
+    }
+    sf_bd[n] = bd;
+    let q = 0;
+    while a != 0 && q < MAX_TOK fuel MAX_TOK {
+        q = q + 1;
+        a = sf_tt_pop(a, n);
+    }
+    q = 0;
+    while b != 0 && q < MAX_TOK fuel MAX_TOK {
+        q = q + 1;
+        b = sf_tt_pop(b, n);
+    }
+    q = 0;
+    while c != 0 && q < MAX_TOK fuel MAX_TOK {
+        q = q + 1;
+        c = sf_tt_pop(c, n);
+    }
+    // Next call and next assignment, backwards over the tokens a scan can
+    // reach (a region ends at most a token or two past n).
+    let lim = MAX_TOK;
+    if n < MAX_TOK - 8 {
+        lim = n + 8;
+    }
+    let u = lim;
+    let nc = lim;
+    let nx = lim;
+    while u > 0 fuel MAX_TOK {
+        u = u - 1;
+        if sf_tt_call(u) {
+            nc = u;
+        }
+        if sf_tt_asg(u) {
+            nx = u;
+        }
+        sf_nc[u] = nc;
+        sf_nx[u] = nx;
+    }
+    sf_tt_lim = lim;
+    // Identifier positions by symbol: counts, offsets, then positions.
+    let s = 0;
+    while s < SF_OC fuel SF_OC {
+        sf_oc_off[s] = 0;
+        s = s + 1;
+    }
+    t = 0;
+    while t < n fuel MAX_TOK {
+        let v = tok_val[t];
+        if tok_kind[t] == TK_IDENT && v < SYM_CAP {
+            let k = sf_oc_off[v + 1];
+            if k >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            sf_oc_off[v + 1] = k + 1;
+        }
+        t = t + 1;
+    }
+    s = 0;
+    while s < SYM_CAP fuel SF_OC {
+        let o = sf_oc_off[s] + sf_oc_off[s + 1];
+        if o > MAX_TOK {
+            fail_at(1, 0);
+        }
+        sf_oc_off[s + 1] = o;
+        sf_oc_cur[s] = sf_oc_off[s];
+        s = s + 1;
+    }
+    t = 0;
+    while t < n fuel MAX_TOK {
+        let v = tok_val[t];
+        if tok_kind[t] == TK_IDENT && v < SYM_CAP {
+            let k = sf_oc_cur[v];
+            if k >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            sf_oc_pos[k] = t;
+            sf_oc_cur[v] = k + 1;
+        }
+        t = t + 1;
+    }
+    sf_tt_ok = 1;
+    return 0;
+}
+
+// The index in sf_oc_pos of symbol s's first position at or after t
+// (sf_oc_end(s) when none).
+@total fn sf_oc_lb(s: u64, t: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let lo = sf_oc_off[s];
+    let hi = sf_oc_off[s + 1];
+    if hi > MAX_TOK {
+        fail_at(1, 0);
+    }
+    let q = 0;
+    while lo < hi && q < 64 fuel 64 {
+        q = q + 1;
+        if lo >= MAX_TOK || hi > MAX_TOK {
+            fail_at(1, 0);
+        }
+        let mid = (lo + hi) / 2;
+        if sf_oc_pos[mid] < t {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+// The end of symbol s's positions in sf_oc_pos.
+@total fn sf_oc_end(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let e = sf_oc_off[s + 1];
+    if e > MAX_TOK {
+        fail_at(1, 0);
+    }
+    return e;
+}
+
+// Position k of sf_oc_pos.
+@total fn sf_oc_at(k: u64) -> u64 {
+    if k >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    return sf_oc_pos[k];
+}
+
+
 // The brace, bracket or paren matching the opener at t.
 @total fn sf_match(t: u64) -> u64 {
     if t >= MAX_TOK {
         fail_at(1, 0);
+    }
+    if sf_tt_ok != 0 && t < t0_n_tok && tok_kind[t] == TK_P {
+        let o = tok_val[t];
+        if o == P_LP || o == P_LS || o == P_LB {
+            let r = sf_mt[t];
+            if r > t0_n_tok {
+                fail_at(1, 0);
+            }
+            return r;
+        }
     }
     let open = tok_val[t];
     let close = P_RB;
@@ -975,6 +1259,14 @@ fn sf_mul64(a: u64, b: u64) -> u64 {
 }
 
 @total fn sf_find_kw(t: u64, s: u64) -> u64 {
+    // Symbol s's first position at or after t, from sf_oc_pos.
+    if sf_tt_ok != 0 && s < SYM_CAP && t < t0_n_tok {
+        let k = sf_oc_lb(s, t);
+        if k < sf_oc_end(s) {
+            return sf_oc_at(k);
+        }
+        return t0_n_tok;
+    }
     let j = t;
     while j < t0_n_tok && !sf_iskw(j, s) fuel MAX_TOK {
         j = j + 1;
@@ -1287,8 +1579,10 @@ fn sf_gh_span(a: u64, b: u64) -> u64 {
     if b >= MAX_TOK - 1 {
         fail_at(1, 0);
     }
-    let t = a;
-    while t < b fuel MAX_TOK {
+    let t = sf_nct(a);
+    let q = 0;
+    while t < b && q < MAX_TOK fuel MAX_TOK {
+        q = q + 1;
         if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) {
             let s = tok_val[t];
             if s >= SYM_CAP {
@@ -1298,7 +1592,7 @@ fn sf_gh_span(a: u64, b: u64) -> u64 {
                 sf_gh_call(s);
             }
         }
-        t = t + 1;
+        t = sf_nct(t + 1);
     }
     return 0;
 }
@@ -1845,8 +2139,11 @@ var sf_gvar: [u8; SYM_CAP];
 // Whether block [b, m] calls an allocation or a user function that
 // allocates directly.
 fn sf_blk_allocs(i: u64, b: u64, m: u64) -> u64 {
-    let j = b;
-    while j < m fuel MAX_TOK {
+    // sf_nct steps forward, so q never reaches MAX_TOK first.
+    let j = sf_nct(b);
+    let q = 0;
+    while j < m && j < MAX_TOK && q < MAX_TOK fuel MAX_TOK {
+        q = q + 1;
         if tok_kind[j] == TK_IDENT && sf_isp(j + 1, P_LP) {
             if sf_user(tok_val[j]) {
                 let v = tok_val[j];
@@ -1864,7 +2161,7 @@ fn sf_blk_allocs(i: u64, b: u64, m: u64) -> u64 {
                 return 1;
             }
         }
-        j = j + 1;
+        j = sf_nct(j + 1);
     }
     return 0;
 }
@@ -2672,15 +2969,17 @@ fn sf_set(s: u64, l: u64, lo: u64, hi: u64) -> u64 {
 
 // Whether tokens s..e hold a call.
 @total fn sf_has_call(s: u64, e: u64) -> u64 {
-    let t = s;
+    let t = sf_nct(s);
     if e > MAX_TOK {
         fail_at(1, 0);
     }
-    while t < e && t + 1 < e fuel MAX_TOK {
+    let q = 0;
+    while t < e && t + 1 < e && q < MAX_TOK fuel MAX_TOK {
+        q = q + 1;
         if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) {
             return 1;
         }
-        t = t + 1;
+        t = sf_nct(t + 1);
     }
     return 0;
 }
@@ -3000,8 +3299,11 @@ fn sf_infer_ranges() -> u64 {
 
 // Every local assigned or declared in tokens s..e loses its facts.
 @total fn sf_havoc(s: u64, e: u64) -> u64 {
-    let t = s;
-    while t < e && t < T0_TOK1 fuel MAX_TOK {
+    // sf_nxt steps forward, so q never reaches MAX_TOK first.
+    let t = sf_nxt(s);
+    let q = 0;
+    while t < e && t < T0_TOK1 && q < MAX_TOK fuel MAX_TOK {
+        q = q + 1;
         if tok_kind[t] == TK_IDENT && t > 0 {
             let x = tok_val[t];
             if x >= SYM_CAP {
@@ -3020,7 +3322,7 @@ fn sf_infer_ranges() -> u64 {
                 sf_assign(x, 0, cy_hi(x));
             }
         }
-        t = t + 1;
+        t = sf_nxt(t + 1);
     }
     return 0;
 }
@@ -5068,12 +5370,40 @@ fn sf_loop_reads(s: u64, e: u64) -> u64 {
         let x = sf_pms[k];
         if sf_pm[x] != 0 {
             let t = s;
-            while t < e fuel MAX_TOK {
+            // Only x's positions (sf_oc_pos).
+            let fast = sf_tt_ok != 0 && x < SYM_CAP;
+            let ok2 = 0;
+            let oe = 0;
+            if fast {
+                ok2 = sf_oc_lb(x, s);
+                oe = sf_oc_end(x);
+                t = e;
+                if ok2 < oe {
+                    t = sf_oc_at(ok2);
+                }
+            }
+            let q = 0;
+            while t < e && q < MAX_TOK fuel MAX_TOK {
+                q = q + 1;
+                if t == 0 {
+                    fail_at(1, 0);
+                }
                 if tok_kind[t] == TK_IDENT && tok_val[t] == x && !sf_isp(t + 1, P_EQ) && !sf_iskw(t - 1, S_LET) {
                     sf_pm[x] = 0;
                     break;
                 }
-                t = t + 1;
+                if fast {
+                    if ok2 >= MAX_TOK {
+                        fail_at(1, 0);
+                    }
+                    ok2 = ok2 + 1;
+                    t = e;
+                    if ok2 < oe {
+                        t = sf_oc_at(ok2);
+                    }
+                } else {
+                    t = t + 1;
+                }
             }
         }
         k = k + 1;
@@ -5156,11 +5486,13 @@ fn sf_if_end(ce: u64) -> u64 {
 // when they do not fit.
 fn sf_ij_push(s: u64, e: u64) -> u64 {
     let b = sf_ijn;
-    let t = s;
+    let t = sf_nxt(s);
     if e > MAX_TOK {
         fail_at(1, 0);
     }
-    while t < e fuel MAX_TOK {
+    let q = 0;
+    while t < e && q < MAX_TOK fuel MAX_TOK {
+        q = q + 1;
         if sf_tk(t) == TK_IDENT && t > 0 {
             let x = sf_ts(t);
             if sf_loc[x] != 0 && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && !sf_iskw(t - 1, S_LET) {
@@ -5183,19 +5515,21 @@ fn sf_ij_push(s: u64, e: u64) -> u64 {
                 }
             }
         }
-        t = t + 1;
+        t = sf_nxt(t + 1);
     }
     let i = b;
     while i < sf_ijn fuel SF_IJ {
-        let t2 = s;
+        let t2 = sf_nxt(s);
         if e > MAX_TOK {
             fail_at(1, 0);
         }
-        while t2 < e fuel MAX_TOK {
+        let q2 = 0;
+        while t2 < e && q2 < MAX_TOK fuel MAX_TOK {
+            q2 = q2 + 1;
             if sf_iskw(t2, S_LET) && sf_tk(t2 + 1) == TK_IDENT && sf_tv(t2 + 1) == sf_ijx[i] {
                 sf_ijx[i] = 0;
             }
-            t2 = t2 + 1;
+            t2 = sf_nxt(t2 + 1);
         }
         i = i + 1;
     }
@@ -5427,12 +5761,38 @@ fn sf_gkept(x: u64, bs: u64, be: u64) -> u64 {
     }
     let t = 1;
     let steps = 0;
+    // Only x's positions (sf_oc_pos).
+    let fast = sf_tt_ok != 0 && x < SYM_CAP;
+    let k = 0;
+    let ke = 0;
+    if fast {
+        k = sf_oc_lb(x, 1);
+        ke = sf_oc_end(x);
+        t = MAX_TOK;
+        if k < ke {
+            t = sf_oc_at(k);
+        }
+    }
     while steps < MAX_TOK && t < MAX_TOK - 1 && t + 1 < t0_n_tok fuel MAX_TOK {
         steps = steps + 1;
+        if t == 0 {
+            fail_at(1, 0);
+        }
         if tok_kind[t] == TK_IDENT && tok_val[t] == x && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && (t < fs || t > fe) {
             return 0;
         }
-        t = t + 1;
+        if fast {
+            if k >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            k = k + 1;
+            t = MAX_TOK;
+            if k < ke {
+                t = sf_oc_at(k);
+            }
+        } else {
+            t = t + 1;
+        }
     }
     return 1;
 }
@@ -5574,7 +5934,40 @@ fn sf_inc_ok(x: u64, bs: u64, be: u64, dn: u64) -> u64 {
     let ok = 0;
     let d = 0;
     let t = bs;
-    while t <= be fuel MAX_TOK {
+    // In a block (bs its "{", be its "}"), only x's positions (sf_oc_pos),
+    // each at its depth below bs (sf_bd).
+    let fast = sf_tt_ok != 0 && bs < be && be < t0_n_tok && sf_isp(bs, P_LB) && sf_match(bs) == be;
+    let k = 0;
+    let ke = 0;
+    let bd0 = 0;
+    if fast {
+        if be >= MAX_TOK - 1 || bs >= be {
+            fail_at(1, 0);
+        }
+        k = sf_oc_lb(x, bs);
+        ke = sf_oc_end(x);
+        bd0 = sf_bd[bs];
+        t = be + 1;
+        if k < ke {
+            t = sf_oc_at(k);
+        }
+    }
+    let q = 0;
+    while t <= be && q < MAX_TOK fuel MAX_TOK {
+        q = q + 1;
+        if t == 0 {
+            fail_at(1, 0);
+        }
+        if fast {
+            if t >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            let bt = sf_bd[t];
+            if bt < bd0 {
+                fail_at(1, 0);
+            }
+            d = bt - bd0;
+        }
         if sf_isp(t, P_LB) {
             if d >= T0_U64_MAX {
                 fail_at(1, 0);
@@ -5609,7 +6002,18 @@ fn sf_inc_ok(x: u64, bs: u64, be: u64, dn: u64) -> u64 {
                 }
             }
         }
-        t = t + 1;
+        if fast {
+            if k >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            k = k + 1;
+            t = be + 1;
+            if k < ke {
+                t = sf_oc_at(k);
+            }
+        } else {
+            t = t + 1;
+        }
     }
     if cnt != 1 {
         return 0;
@@ -5887,8 +6291,13 @@ fn sf_while() -> u64 {
     }
     // The locals the body assigns, and their intervals on entry.
     let w0 = sf_nwx;
-    let t = bs;
-    while t < be fuel MAX_TOK {
+    let t = sf_nxt(bs);
+    let tq = 0;
+    while t < be && tq < MAX_TOK fuel MAX_TOK {
+        tq = tq + 1;
+        if t == 0 {
+            fail_at(1, 0);
+        }
         if sf_tk(t) == TK_IDENT && (sf_loc[sf_ts(t)] == 1 || sf_loc[sf_ts(t)] == 4) && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && !sf_iskw(t - 1, S_LET) && sf_nwx < SF_WX {
             let x = sf_ts(t);
             sf_wxs[sf_nwx] = x;
@@ -5896,7 +6305,7 @@ fn sf_while() -> u64 {
             sf_wxhi[sf_nwx] = sf_vhi[x];
             sf_nwx = sf_nwx + 1;
         }
-        t = t + 1;
+        t = sf_nxt(t + 1);
     }
     sf_havoc(st, be + 1);
     sf_gh_span(cs, be);
@@ -6005,12 +6414,21 @@ fn sf_while() -> u64 {
             sf_nrl = rm2;
         }
         let lb = bs;
-        let t2 = bs;
-        while t2 < be fuel MAX_TOK {
-            if sf_iskw(t2, S_BREAK) {
-                lb = t2;
+        if sf_tt_ok != 0 && be <= t0_n_tok {
+            // The last break before be (sf_oc_pos).
+            let k0 = sf_oc_lb(S_BREAK, bs);
+            let k1 = sf_oc_lb(S_BREAK, be);
+            if k1 > k0 {
+                lb = sf_oc_at(k1 - 1);
             }
-            t2 = t2 + 1;
+        } else {
+            let t2 = bs;
+            while t2 < be fuel MAX_TOK {
+                if sf_iskw(t2, S_BREAK) {
+                    lb = t2;
+                }
+                t2 = t2 + 1;
+            }
         }
         sf_havoc(bs, lb);
         sf_ij_put(b, kb);
@@ -6499,6 +6917,7 @@ fn sf_sccs() -> u64 {
 
 // The checks, after pass 2 (tl0c_main and tl0c_check0).
 fn sf_check() -> u64 {
+    sf_tt_build();
     sf_default_checks();
     sf_graph();
     sf_mods();

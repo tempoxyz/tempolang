@@ -118,6 +118,9 @@ var tok_val: [u64; MAX_TOK];
 var tok_len: [u64; MAX_TOK];
 var tok_line: [u64; MAX_TOK];
 @capacity(MAX_TOK, fatal) var t0_n_tok: u64;
+// Whether the checker's token tables (tl0c/safety.tl sf_tt_build) hold
+// the tokens: t0_lex clears it, sf_check builds them.
+var sf_tt_ok: u64;
 
 var sym_slot: [u64; SYM_HCAP];
 var sym_start: [u64; SYM_CAP];
@@ -612,6 +615,7 @@ fn lx_number(s: u64, e: u64, line: u64) -> u64 {
 
 // Lex src[0..len] into the token table, ending with TK_EOF.
 fn t0_lex() -> u64 {
+    sf_tt_ok = 0;
     let i = 0;
     let line = 1;
     // src holds the source.
