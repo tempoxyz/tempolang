@@ -74,6 +74,14 @@ run (page cache included), as for disk3 before.
 
 ## xe milestone: the in-memory xe node under load.sh at the scoreboard's 24G, with its own intake (2026-11-29)
 
+**INVALID, pending a rerun (found after it landed):** under TL_XE_SRC=1 TL_XE=3 the first block of hot transactions
+was invalid (a full validator rejects it with E_GAS_SUM): xe_in.tl published the chain's facts to the front workers
+before the gas table was set, so they staged transactions with only the expiring nonce's intrinsic gas, and TL_XE=3
+trusted the admitted records' gas. These runs ran exactly that mode and their chains were not imported by a full
+validator, so the xe row below does not count. It is rerun on the fixed commit with a full-validator import of the
+run's chain, and the in-memory node at the same commit (which, since r3 roots by default and the lone-node
+speculative-build fix, lands ~43.7-43.9k at 24G at c6412a3a) is the baseline.
+
 m4-metal-large FRA (EPYC 9254, 4,058 MHz all-core on CPUs 0-7 under load, performance governor, loopback NOTRACK),
 scripts/engine/xe_box.sh setup/pack/run (scripts/storage/load.sh tempolang@mem, bloat1gf, txgen tip20 at 150k offered,
 TXGEN_PIPES=4, TXGEN_CPUS=8-23,32-47, `--max-pending 0`, CPUS=0-7, MEM_CAP=24G, COLD=1, cold phase 60 s),
