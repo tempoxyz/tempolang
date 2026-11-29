@@ -4,7 +4,8 @@
 // store/rlp.tl store/mpt.tl store/trie_iface.tl (real ordered-list roots),
 // then node/import.tl drivers/node_import.tl). Reads the vectors of
 // node/fetch.sh on stdin (B <number> <hash> <ntx> / T <tx hash> / R <raw block hex>, and
-// optionally C <chain id> first; mainnet 4217 by default), runs each block
+// optionally C <chain id> first; mainnet 4217 by default; P prints the fork
+// schedule in force), runs each block
 // through the import pipeline in order, and prints per-stage counts:
 //
 //   decoded      the block decodes with the typed codec
@@ -579,6 +580,22 @@ fn main() -> u64 {
             imp_genesis_header(bufaddr(pa), gts, ggl, gbf, bufaddr(g_extra), gxl, bufaddr(pb), bufaddr(ni_tmp));
         } else if tag == 'E' {
             if_epoch_len = get_dec();
+        } else if tag == 'P' {
+            // P: print the fork schedule imp_init applied for the chain (and
+            // any V lines) as "V <ordinal> <timestamp>", scheduled forks only
+            // (src-tl/node/forks.sh's form; tests/node/fork_schedule)
+            if inited == 0 {
+                imp_init(chain);
+                inited = 1;
+            }
+            let pf = 1;
+            while pf < HF_N fuel HF_N {
+                if imp_hf_ts[pf] != HF_NEVER {
+                    put('V'); put(' '); put_num(pf); put(' '); put_num(imp_hf_ts[pf]); put('\n');
+                }
+                pf = pf + 1;
+            }
+            flush();
         } else if tag == 'K' {
             // K <fork ordinal> <timestamp>: schedule a fork (tests only)
             if inited == 0 {

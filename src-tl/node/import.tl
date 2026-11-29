@@ -244,7 +244,8 @@ fn imp_init(chain: u64) -> u64 {
     keccak256(t, 1, imp_eo_m());
     store8(t, 0x80);
     keccak256(t, 1, imp_er_m());
-    // crates/hardfork/src/constants.rs activation timestamps.
+    // crates/hardfork/src/constants.rs activation timestamps (tempo v1.19.0;
+    // tests/node/fork_schedule pins them, so drift fails there).
     if chain == 42431 {
         imp_hf_ts[1] = 1770303600;
         imp_hf_ts[2] = 1770303600;
@@ -263,8 +264,8 @@ fn imp_init(chain: u64) -> u64 {
         imp_hf_ts[15] = 1788962400;
         imp_hf_ts[16] = 1791468000;
         imp_hf_ts[17] = 1793286000;
-        imp_hf_ts[18] = HF_NEVER;     // T14, T15: not scheduled on Moderato
-        imp_hf_ts[19] = HF_NEVER;
+        imp_hf_ts[18] = 1795532400;   // T14 (Nov 24th 2026 15:00 UTC)
+        imp_hf_ts[19] = HF_NEVER;     // T15: not scheduled on Moderato
     } else if chain == 1337 {
         // generate-localnet --hardfork T13 (scripts/node-devnet): every fork
         // through T13 active at genesis, later ones unscheduled.
@@ -294,8 +295,8 @@ fn imp_init(chain: u64) -> u64 {
         imp_hf_ts[15] = 1789048800;
         imp_hf_ts[16] = 1791900000;
         imp_hf_ts[17] = 1793718000;
-        imp_hf_ts[18] = HF_NEVER;     // T14, T15: not scheduled on mainnet
-        imp_hf_ts[19] = HF_NEVER;
+        imp_hf_ts[18] = 1796742000;   // T14 (Dec 8th 2026 15:00 UTC)
+        imp_hf_ts[19] = HF_NEVER;     // T15: not scheduled on mainnet
     }
     // V lines are the chain spec's whole schedule: a fork they leave out is
     // not scheduled (reth's chainspec without its t<N>Time).
