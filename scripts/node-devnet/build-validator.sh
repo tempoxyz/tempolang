@@ -34,7 +34,7 @@ case "${STATE_FILES:-}" in disk) echo "build-validator: STATE_FILES=disk (datadi
 # joins it to the validator: its pool feeds the mempool, committed blocks
 # move its head)
 . "$S/node/rpc_files.sh"
-RPC="$RPC_FILES $S/node/rpc_trace_none.tl $S/node/val_rpc.tl $S/node/val_harness.tl"
+RPC="$RPC_FILES $S/node/rpc_trace_none.tl $S/node/vr_hold.tl $S/node/val_rpc.tl $S/node/val_harness.tl"
 # devp2p to tempo nodes ("D" lines: net/dpeers.tl, when this tree has it),
 # less what the node links already
 DP=""

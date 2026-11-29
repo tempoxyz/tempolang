@@ -89,13 +89,7 @@ var vr_n_gskip: u64;               // pending transactions not gossiped (backlog
 // for nothing, and the work of admitting them came off the chain's.
 const VR_HOLD = 32768;
 const VR_HOLD_MS = 8000;
-var vr_k_hold: [u8; 16] = "TL_RPC_HOLD=";
-var vr_k_holdms: [u8; 16] = "TL_RPC_HOLD_MS=";
-var vr_hold_n: u64;
-var vr_hold: u64;                  // 1 while the RPC holds
-var vr_n_hold: u64;                // times it started holding
-var vr_hold_t: u64;                // when it started (us)
-var vr_hold_us: u64;               // time held, before the current hold (us)
+// (the hold's variables and its count: node/vr_hold.tl)
 // port | 1 << 32: a second listener (node/val_harness.tl J), after H;
 // 1 << 33: the front workers, once the node input is read
 // (node/val_harness.tl vh_go), so the second listener is in their set.
@@ -200,18 +194,18 @@ fn vr_hold_tick() -> u64 {
     vr_hreq = rfr_hold_sum(8);
     vr_hreq_ms = rfr_hold_sum(24);
     vr_hshed = rfr_hold_sum(16);
-    if vr_hold_n == 0 {
+    if vr_hold_n == 0 && vrh_rn == 0 {
         return 0;
     }
     let p = pl_cn[2 * PL_PENDING] + pl_cn[2 * PL_PENDING + 1];
-    if vr_hold == 0 && p >= vr_hold_n {
+    if vr_hold == 0 && vrh_want(vrh_cnt(p, imp_now_ms()), vrh_n(vr_hold_n), 0) == 1 {
         vr_hold = 1;
         vr_n_hold = vr_n_hold + 1;
         vr_hold_t = imp_now_us();
         rfr_hold_set(1);
         return 1;
     }
-    if vr_hold == 1 && p < vr_hold_n - vr_hold_n / 4 {
+    if vr_hold == 1 && vrh_want(vrh_cnt(p, imp_now_ms()), vrh_n(vr_hold_n), 1) == 0 {
         vr_hold = 0;
         vr_hold_us = vr_hold_us + (imp_now_us() - vr_hold_t);
         rfr_hold_set(0);

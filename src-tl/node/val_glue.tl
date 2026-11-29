@@ -663,6 +663,8 @@ fn vg_tr_init() -> u64 {
     mp_tr = t;
     vd_tr = t;
     vd_es_on = imp_px_getenv(b, n, bufaddr(vd_es_k), 6, 1);
+    // TL_RPC_HOLD_READY (node/vr_hold.tl), read before the mempool process forks
+    vrh_rn = imp_px_getenv(b, n, bufaddr(vrh_k), 18, 0);
     vd_rx3_on = imp_px_getenv(b, n, bufaddr(vd_rx3_k), 7, 0);
     return 0;
 }
@@ -2137,6 +2139,7 @@ fn vg_iq_admit(end: u64) -> u64 {
 // about VG_IN_US (the queue half of it first, the RPC at least one
 // request). Returns the RPC's busy level (node/val_rpc.tl vr_poll_until).
 fn node_intake(now: u64) -> u64 {
+    vg_inf_pub();
     if spv_role == 1 {
         return spv_pump(now);
     }
@@ -4359,6 +4362,86 @@ fn vg_spec_run() -> u64 {
     return 0;
 }
 
+// The ready-count hold's in-flight count (node/vr_hold.tl): per candidate
+// slot, the transactions of the block it holds once this validator built or
+// verified it (vg_inf_n, for the digest whose first 8 bytes are vg_inf_d).
+// vg_inf_pub sums, over the heights above the finalized tip, the smallest
+// such count at each height (a fork counts at most its lighter branch, so
+// the sum never runs high) and publishes it, at most every VG_INF_MS, with
+// the time it was counted:
+// with TL_SPLITVAL in the shared words VRH_C_INFL and VRH_C_INFT, which only
+// the consensus process writes and the mempool process reads here (it runs
+// node_intake too), else through node/vr_hold.tl's vrh_rd.
+var vg_inf_n: [u64; 256];
+var vg_inf_d: [u64; 256];
+var vg_inf_min: [u64; 16];
+
+@span(digest, 32) fn vg_inf_note(digest: u64, n: u64) -> u64 {
+    let s = vt_find(digest);
+    if s < VT_N {
+        vg_inf_n[s] = n;
+        vg_inf_d[s] = mem_ld64(digest, 4, 0);
+    }
+    return 0;
+}
+
+fn vg_inf_count() -> u64 {
+    let h = 0;
+    while h < 16 fuel 16 {
+        vg_inf_min[h] = U64_ALL;
+        h = h + 1;
+    }
+    let tip = vt_tip_num;
+    let s = 0;
+    while s < VT_N fuel 256 {
+        let num = vt_num[s];
+        if vt_st[s] == VT_VALID && num > tip && wsub(num, tip) <= 16 && vg_inf_d[s] != 0 && vg_inf_d[s] == mem_ld64(vgc_v32(s), 4, 0) {
+            let k = wsub(wsub(num, tip), 1);
+            if k < 16 && vg_inf_n[s] < vg_inf_min[k] {
+                vg_inf_min[k] = vg_inf_n[s];
+            }
+        }
+        s = s + 1;
+    }
+    let sum = 0;
+    h = 0;
+    while h < 16 fuel 16 {
+        if vg_inf_min[h] != U64_ALL {
+            sum = wadd(sum, vg_inf_min[h]);
+        }
+        h = h + 1;
+    }
+    return sum;
+}
+
+var vg_inf_last: u64;         // when vg_inf_pub last counted (monotonic ms)
+const VG_INF_MS = 20;         // at most once per this many ms (a count scans every slot)
+fn vg_inf_pub() -> u64 {
+    if vrh_rn == 0 {
+        return 0;
+    }
+    if spv_role == 2 {
+        // the mempool process reads what the consensus process published
+        let rc = spv_ctlp();
+        vrh_rd(mem_ld64(rc, 512, VRH_C_INFL / 8), mem_ld64(rc, 512, VRH_C_INFT / 8));
+        return 0;
+    }
+    let t = imp_now_ms();
+    if t >= vg_inf_last && t - vg_inf_last < VG_INF_MS {
+        return 0;
+    }
+    vg_inf_last = t;
+    let n = vg_inf_count();
+    if spv_role == 1 {
+        let c = spv_ctlp();
+        mem_st64(c, 512, VRH_C_INFL / 8, n);
+        mem_st64(c, 512, VRH_C_INFT / 8, t);
+        return 0;
+    }
+    vrh_rd(n, t);
+    return 0;
+}
+
 @span(parent, 32, digest, 32) fn node_verify(parent: u64, digest: u64) -> u64 {
     let q = imp_now_us();
     vg_dl_run();
@@ -4409,6 +4492,9 @@ fn vg_spec_run() -> u64 {
     let r = vt_node_verify(parent, digest);
     if vg_vx != 0 && vt_vx_n > vx0 {
         vg_vx_vline(digest, r);
+    }
+    if r == 1 && vt_vx_n > vx0 {
+        vg_inf_note(digest, vt_vx_ltx);
     }
     q = imp_now_us();
     vg_nvp[5] = 0;
@@ -4754,6 +4840,7 @@ var vg_pa_ms: u64;
     let wu = wsub(imp_now_us(), qu);
     let su = imp_now_us();
     let sl = vt_len[s];
+    vg_inf_note(out, pr_nsel);
     np_bcast(3, 0, vt_rawb(s, sl), sl);
     su = wsub(imp_now_us(), su);
     if pr_fx_ps != 0 {
