@@ -129,14 +129,20 @@ var tvq_argv: [u64; 128];
     }
     return 0;
 }
-@total fn tvq_trap() -> u64 {
+@total fn tvq_trap(k: u64) -> u64 {
     if tvq_abort == 0 {
         tvq_abort = TVQ_TRAP;
+        tvp_tkind = k;
     }
     return 0;
 }
-// A trap when boolean c holds (live code only): 1 when the path traps.
-@total fn tvq_chk(c: u64) -> u64 {
+// A trap of kind k when boolean c holds (live code only): 1 when the path
+// traps. The kinds are lean/Tl0/Semantics.lean's Trap: 1 add, 2 sub, 3 mul,
+// 4 div, 5 shift, 6 bounds, 7 u8, 8 fuel, 9 depth, 10 carryIn, 11 arena,
+// 12 write; 13 a callee's @pre checked on entry. tl0c compiles every kind to
+// the one ud2, so the refinement compares a trap of any kind with the
+// machine's trap; the kind is for the report.
+@total fn tvq_chk(c: u64, k: u64) -> u64 {
     if tvq_pure != 0 && tvq_live != 0 && c != 0 {
         // an attribute's arithmetic: what it states does not overflow
         tvq_pok = tvt_band(tvq_pok, tvt_bnot(c));
@@ -146,7 +152,7 @@ var tvq_argv: [u64; 128];
         return 0;
     }
     if tvp_fork(c) {
-        tvq_trap();
+        tvq_trap(k);
         return 1;
     }
     return 0;
@@ -223,31 +229,31 @@ var tvq_argv: [u64; 128];
     }
     if op == P_PLUS {
         let s = tvt_add(l, r);
-        tvq_chk(tvt_ult(s, l));
+        tvq_chk(tvt_ult(s, l), 1);
         return s;
     }
     if op == P_MINUS {
-        tvq_chk(tvt_ult(l, r));
+        tvq_chk(tvt_ult(l, r), 2);
         return tvt_sub(l, r);
     }
     if op == P_STAR {
-        tvq_chk(tvt_ne(tvt_mulh(l, r), tvt_k(0)));
+        tvq_chk(tvt_ne(tvt_mulh(l, r), tvt_k(0)), 3);
         return tvt_mul(l, r);
     }
     if op == P_SLASH {
-        tvq_chk(tvt_eq(r, tvt_k(0)));
+        tvq_chk(tvt_eq(r, tvt_k(0)), 4);
         return tvt_udiv(l, r);
     }
     if op == P_PCT {
-        tvq_chk(tvt_eq(r, tvt_k(0)));
+        tvq_chk(tvt_eq(r, tvt_k(0)), 4);
         return tvt_urem(l, r);
     }
     if op == P_SHL {
-        tvq_chk(tvt_ult(tvt_k(63), r));
+        tvq_chk(tvt_ult(tvt_k(63), r), 5);
         return tvt_shl(l, r);
     }
     if op == P_SHR {
-        tvq_chk(tvt_ult(tvt_k(63), r));
+        tvq_chk(tvt_ult(tvt_k(63), r), 5);
         return tvt_shr(l, r);
     }
     if op == P_AMP {
@@ -316,7 +322,7 @@ var tvq_argv: [u64; 128];
     if k == TYK_U64 {
         tvp_store(a, v, 8);
     } else if k == TYK_U8 {
-        if tvq_chk(tvt_ult(tvt_k(255), v)) {
+        if tvq_chk(tvt_ult(tvt_k(255), v), 7) {
             return 0;
         }
         tvp_store(a, v, 1);
@@ -459,7 +465,7 @@ var tvq_argv: [u64; 128];
             let e = ty_a[pt];
             let n = ty_b[pt];
             if tvq_live {
-                tvq_chk(tvt_uge(i, tvt_k(n)));
+                tvq_chk(tvt_uge(i, tvt_k(n)), 6);
             }
             tvq_isp = 1;
             tvq_pa = tvt_add(pa, tvt_mul(i, tvt_k(ty_size(e))));
@@ -604,7 +610,7 @@ var tvq_argv: [u64; 128];
         if s == S_ADC || s == S_SBB {
             // the carry-in is 0 or 1; the carry or borrow out is the new state
             let c = tvq_arg(b, 2);
-            if tvq_chk(tvt_ult(tvt_k(1), c)) {
+            if tvq_chk(tvt_ult(tvt_k(1), c), 10) {
                 return tvt_k(0);
             }
             if s == S_ADC {
@@ -619,7 +625,7 @@ var tvq_argv: [u64; 128];
             return r;
         }
         if s == S_STORE8 {
-            if tvq_chk(tvt_ult(tvt_k(255), y)) {
+            if tvq_chk(tvt_ult(tvt_k(255), y), 7) {
                 return tvt_k(0);
             }
             tvp_store(x, y, 1);
@@ -653,7 +659,7 @@ var tvq_argv: [u64; 128];
             return tvt_k(0);
         }
         if s == S_SAR || s == S_ROTL || s == S_ROTR {
-            if tvq_chk(tvt_ult(tvt_k(63), y)) {
+            if tvq_chk(tvt_ult(tvt_k(63), y), 5) {
                 return tvt_k(0);
             }
             if s == S_SAR {
@@ -689,7 +695,7 @@ var tvq_argv: [u64; 128];
     // a @pre some call does not prove is checked on entry (tl0c's
     // t0_pre_entry): false traps
     if fi < SF_FN && sf_pv_ck(fi) {
-        tvq_chk(tvt_bnot(tvq_attrs(dep - 1, fi, 1)));
+        tvq_chk(tvt_bnot(tvq_attrs(dep - 1, fi, 1)), 13);
     }
     tvq_body(dep - 1, fi);
     let r = tvt_k(0);
@@ -1001,7 +1007,7 @@ const TVQ_TOP = 1000000;
             break;
         }
         if fl == 0 {
-            tvq_trap();
+            tvq_trap(8);
             return 0;
         }
         fl = fl - 1;

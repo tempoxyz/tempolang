@@ -35,6 +35,9 @@ var tvp_dec: [u8; TVP_DEC];
 var tvp_ndec: u64;
 var tvp_nfix: u64;
 
+// The trap kind a source run halted with (tvx/src.tl tvq_chk).
+var tvp_tkind: u64;
+
 // The current run: its path condition (term, decision) and stores.
 var tvp_pct: [u64; TVP_PCRUN];
 var tvp_pcv: [u8; TVP_PCRUN];
@@ -53,6 +56,7 @@ var tvp_pk: [u8; 16384];
 var tvp_pret: [u64; 16384];
 var tvp_pconv: [u64; 16384];
 var tvp_pcy: [u64; 16384];
+var tvp_ptk: [u8; 16384];
 var tvp_ppc: [u64; 16384];
 var tvp_ppn: [u64; 16384];
 var tvp_pst: [u64; 16384];
@@ -261,6 +265,7 @@ var tvp_nprune: u64;
     tvp_nst = 0;
     tvp_why = 0;
     tvp_why_at = 0;
+    tvp_tkind = 0;
     return 0;
 }
 
@@ -422,6 +427,7 @@ var tvp_cy: u64;
     tvp_pret[i] = ret;
     tvp_pconv[i] = conv;
     tvp_pcy[i] = tvp_cy;
+    tvp_ptk[i] = tvp_tkind & 255;
     tvp_ppc[i] = tvp_npool;
     tvp_ppn[i] = npc;
     tvp_pst[i] = tvp_nspool;

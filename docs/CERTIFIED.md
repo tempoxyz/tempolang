@@ -271,6 +271,130 @@ order of magnitude:
   function's result is keyed by the hash of its code bytes and of the
   source functions it reaches.
 
+## Agreement with the Lean semantics
+
+lean/Tl0/Semantics.lean (branch hillclimb/lean) is an operational
+semantics of tl0 in Lean 4, gas-indexed, differentially fuzzed against
+tl0c's executables. tvx/src.tl states the same semantics over terms. The
+two name the same objects the same way, so a tvx result reads as a
+statement about the Lean one:
+
+| Lean (Tl0) | tvx | notes |
+|---|---|---|
+| R.ok v s, Flow.ret v | outcome ok (TVP_RET) with the return value term | a function that ends without return gives 0 in both |
+| Halt.trap k, k in Trap (add, sub, mul, div, shift, bounds, u8, fuel, depth, carryIn, arena, write) | outcome trap, kind k (tvq_chk's kinds are numbered in that order; 13 is a callee's @pre checked on entry) | tl0c compiles every kind to one ud2, so the refinement relates any source trap to the machine's trap; the kind is reported |
+| Halt.exit code | outcome exit (TVP_EXIT) with the code | the machine side is syscall 60 with rdi |
+| Halt.ub | the contract's complement: inputs outside @pre, @span, the entry facts and the global bounds are assumed away | the same place both put "the caller's obligation" |
+| Halt.gas | tvx's budgets (paths, solver calls, steps): out of scope, never validated | |
+| Mem = Nat -> BitVec 8, read64 / write64 little-endian | memory: a sequence of stores over versions, LD(version, address) for loads (an abstraction of the byte map: it allows more behaviours, so proofs stay proofs); the concrete re-run of a counterexample uses a byte map (tvp_cm_*) | equal store sequences give equal Mem |
+| State.carry | the carry state (tvq_cy; r11 on the machine) | |
+| State.depth | r10, assumed below 8192 at entry; Trap.depth is excluded | the one place tvx's statement is weaker |
+| Event.write fd bytes | not yet: write is out of scope | planned: an event list in the outcome; the machine's syscall 1 becomes write(rdi, Mem.bytes(rsi, rdx)) for a bounded rdx |
+| Env.arenaBase a parameter | arena_alloc out of scope | both say programs must not observe arena addresses |
+
+One discrepancy is already known from the Lean side's fuzzing: tl0c's
+inliner leaves calldepth() reading the caller's r10, so in an inlined body
+it is one inline level short of the non-inlined meaning. tvx treats
+calldepth() as out of scope; stated against the Lean semantics, a function
+that inlines a calldepth() reader would be a counterexample until tl0c or
+the semantics changes.
+
+The end state: the refinement obligation is a Lean statement, and tvx is
+the procedure that produces its proof. For a compiled function f with
+contract C_f, for every Tl0 state s and arguments satisfying C_f, run the
+function's bytes under Janus from the machine state related to s by the
+calling convention (arguments in rax, rcx, rdx or on the stack, Mem the
+same bytes, r10 the depth, r11 the carry, the return address on the
+stack); then Tl0's callFn on s relates to Janus's final state: ok v s'
+to a ret with rax = v, the same Mem, r11 = s'.carry and the callee-saved
+registers given back; trap _ to reaching the ud2 at t0_g_trap; exit c to
+syscall 60 with rdi = c; the events equal; ub and gas oblige nothing. The
+steps there:
+
+1. Now: differential tests between tvx/src.tl run on constants and the
+   Lean run on the same generated programs (the Lean side's Gen / Diff
+   fuzzers), so the two statements of the semantics agree.
+2. tvx emits a certificate per function: the path partition (the
+   decisions of each path on both sides), the term DAG, and for each
+   query the bit-blasted formula with its RUP proof (LRAT with hints).
+3. A Lean checker replays it: each source path's terms against
+   Tl0.Semantics (symbolic evaluation by reflection), each machine path
+   against Janus through one step lemma per instruction form tvx/mach.tl
+   accepts (as Tempo's Lean proofs of compiled code prove them), and each
+   query with Lean's verified LRAT checker. The trusted base is then the
+   Lean kernel, Tl0.Semantics and Janus, and tvx's own code is untrusted.
+
+## An equality-saturation middle end (eggcc)
+
+eggcc (github.com/egraphs-good/eggcc, MIT; cloned to ~/research/eggcc)
+compiles Bril through an RVSDG-style term language, "DAG in context",
+optimised by equality saturation in egglog and lowered back to a CFG and
+LLVM. Its parts:
+
+- the IR: functions as pure terms over tuples, with explicit state edges
+  for memory and printing, If / Switch / DoWhile nodes, and contexts
+  (InIf, InSwitch, InLoop, InFunc) attached to every term, so a rewrite can
+  use what the enclosing branch or loop knows (dag_in_context/src/
+  schema.egg);
+- the optimiser: about 2,200 lines of egglog rules (peepholes, loop
+  invariant code motion, loop unrolling and strength reduction,
+  conditional push-in, switch rewrites, memory, interval and type
+  analyses) saturated together, so no pass order is chosen;
+- extraction: the cheapest program in the e-graph under an op cost model,
+  by an ILP solver (CBC) or a faster greedy DAG extractor; effects must
+  extract linearly (effsafe.rs);
+- correctness: an interpreter run on the tests, and a 240-line Coq file
+  proving four lemmas about contexts. The rules themselves are not each
+  validated.
+
+For tl0 the fit is close: tl0 has no function values, structured control
+flow, loops with a fuel bound, and explicit memory and carry state. An
+equality-saturation middle end would be the MIR's optimiser:
+
+- The MIR's pure part (arithmetic, comparisons, addresses, trap
+  conditions) as e-graph terms; each checked operation a value and a trap
+  condition on the state edge; loads, stores, calls and syscalls threaded
+  through it; while ... fuel N as a DoWhile with its counter; the
+  checker's facts as contexts, so a rule can say "x < 2^32 here".
+- Rules stated once, each checked once by tvx: a rule lhs -> rhs over
+  pattern variables, with its guard, is a quantifier-free bitvector
+  identity, which tvx/term.tl and tvx/blast.tl prove for all 64-bit values
+  (the guard as a hypothesis; eggcc's interval analysis is tvx's ub / mb
+  bounds). A rule enters the rule base with its proof, never without. Loop
+  rules (unrolling, invariant code motion) need induction, so they stay
+  ordinary passes whose output tvx validates per function.
+- Extraction priced by lane 1's model: each node's cost is the issue cost
+  (target_zen4.tl tz_cost, costw.tl's weights) of the instructions its
+  lowering emits, and a function's @insns / @cost budget bounds the
+  extracted program (extraction that cannot meet it is an error, as a
+  budget is now). Greedy DAG extraction first (tl0 functions are small);
+  ILP only where a budget is tight.
+- tvx stays end to end: whatever is extracted, the machine code is
+  validated against the source, so a wrong rule cannot ship silently, and
+  the per-rule proof says which rule it was.
+
+Should the superoptimiser's findings become rules? Yes, after
+generalisation, and mostly not as MIR rules. tvo's findings are concrete
+windows of machine code: generalise each (registers and constants to
+pattern variables, the liveness it relied on to a guard), prove the
+general rule with the same validator (Souper does the same step), and file
+it by level. Most of today's findings are lowering and register-allocation
+artefacts (an argument spilled and reloaded, values routed through rax, a
+redundant zero-extension), which a MIR with virtual registers and a real
+allocator removes by construction; they belong in the backend's
+instruction-selection rules or its peephole table, not the MIR. The few at
+the level of the language (a count masked before a shift, constant-folded
+x ^ -1) become MIR rules. A rule is kept only when it fires on the std and
+word.tl corpus and lowers the extracted cost, to keep the e-graph small.
+
+The recommendation: equality saturation for the MIR's pure fragment, with
+a small rule set each proven by tvx, built once the MIR exists; loop and
+memory transformations as conventional passes validated per function.
+egglog is Rust and the build has none, so the e-graph is written in tl0
+(tvx/term.tl's hash-consed terms are half of it: add union-find, e-class
+analyses and rule matching); eggcc is the design reference, not a
+dependency.
+
 ## Superoptimisation (tvo)
 
 "tvx PREFIX super" runs the search on each function it validated. For each
@@ -308,9 +432,12 @@ MIR passes and gen.tl's peepholes, not a rewrite of the output.
    forms added).
 4. Node leaves on the hot paths that carry @insns budgets.
 5. The checker's facts at call sites (so tvx's contract stops trusting
-   them), then compositional summaries for callers.
+   them), then compositional summaries for callers; tvx's statement
+   against the Lean semantics (below) with certificates a Lean checker
+   replays.
 6. With the MIR: validation per pass (source to MIR, MIR to machine),
-   codegen hints, and a second backend checked by the same tvx with an
+   codegen hints, an equality-saturation optimiser whose rules tvx proves
+   once each, and a second backend checked by the same tvx with an
    arm64 semantics.
 7. A proof tier for the stdlib and crypto kernels where the full functional
    specification matters, as Tempo's Lean proofs of compiled u256 and
@@ -342,6 +469,9 @@ MIR passes and gen.tl's peepholes, not a rewrite of the output.
   independent of layout, calling-convention specs), and its x86 and AArch64
   semantics as a second reference to test tvx/mach.tl against, through an
   AT&T printer for tvx's decoded instructions.
+- lean/Tl0/Semantics.lean (hillclimb/lean): the Lean statement of tl0's
+  semantics that tvx's is aligned with (above).
+- eggcc: the model for the MIR's optimiser (above).
 - Tempo's Lean proofs of compiled machine code (u256 arithmetic as ruint
   compiles it: and, or, xor, shl, shr, wrapping and checked add, sub, mul;
   and a TIP-20 transfer kernel of 58 instructions with conservation and
