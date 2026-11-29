@@ -51,3 +51,15 @@ when WORK has no synth-200-16000-100000), about 2 min an xe round for base +
 
 Outputs: WORK/lane3-arms/<id>/log (ab.sh summaries per arm, xe summary),
 replay-<arm>.log, xe.runs, xe.summary.
+
+## Results (m4-metal-large FRA, EPYC 9254, Nov 29; session 17 min + perf stat 3 min)
+
+- ilsmall192: replay +0.23% CI [-26.5, 125.2] noise; xe_kern parts=7 +5.3% slower at both
+  account counts; perf stat cycles -1.1%, instructions -1.5%, ic misses +1.0%, frontend
+  stalls 7.98% -> 8.18% of cycles. Rejected.
+- loopw2: replay -1.05% CI [-300.0, -145.3] loss; xe probe +4-5% slower. Rejected.
+- loopw3: replay -1.59% CI [-426.5, -251.3] loss; xe probe +4.5-5.3% slower. Rejected.
+- On main 36ff1b42 (ratcheted @insns budgets) loopw2/loopw3 trip xe_adm and xe_aix (136);
+  ilsmall192 still builds every test program.
+- No arm landed. PERF rows for all seven arms in docs/PERF.md.
+
