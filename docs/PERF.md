@@ -454,6 +454,7 @@ Where the time goes (Nov 15-16 profiles; builder stages and the landed interval 
   Root work: page faults 30%, keccak 28%, node encoding 21%. Scaling is flat
   past 4 cores (Moderato: 1,033 / 1,618 / 1,819 / 1,900 / 1,912 Mgas/s at
   1 / 2 / 4 / 8 / 16 cores, 1,260 at 48).
+| tl0c indexes a global array whose address fits a disp32 as [index * 2^s + disp32] (and stores a computed value through [rcx * 2^s + disp32]) whatever the array's size: the check that its end fit 2^31 sent every r3_pw[...] (16 GiB of address space) through mov eax, imm; push rax; index; pop rcx; mov rax, [rcx + rax * 8] | 2ab53241 on main 442d389c | static: r3_bench's r3_walk_put 1,209 -> 1,172, r3_walk_del 1,123 -> 1,073, r3_collect_run 1,033 -> 1,013, r3_qrun 437 -> 431 (-113 in the four), the r3_bench ELF 86,855 -> 86,232 instructions; on main 078c60f2: validator (build-validator.sh) 1,463,012 -> 1,460,964 instructions, code 0x69d1f3 -> 0x69ba23 bytes. ft_budget instructions:u a tx 51,761 / 54,801 -> 51,747 / 54,788 (expiring / txg). xe_cg.sh unchanged: bal 252.0, probe 169.5, xe_tx 707.2. r3_bench, replay and xe_kern: not run | hosted Hand, Nov 29 | pending box A/B |
 
 ## Backlog
 
