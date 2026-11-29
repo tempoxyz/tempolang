@@ -2877,7 +2877,9 @@ fn v3t_rd_evseq() -> u64 {
     return s;
 }
 
-@trusted("raw syscall: nanosleep(2) of the 20 us timespec it writes into its own 16-byte v3t_ts; the result ignored; writes nothing else") fn v3t_rd_nap() -> u64 {
+// nanosleep(2) of 20 us, its timespec in its own 16-byte v3t_ts (checked:
+// tl0c/safety.tl sf_sys_ok).
+@total fn v3t_rd_nap() -> u64 {
     store64(bufaddr(v3t_ts), 0);
     store64(bufaddr(v3t_ts) + 8, 20000);
     syscall6(35, bufaddr(v3t_ts), 0, 0, 0, 0, 0);

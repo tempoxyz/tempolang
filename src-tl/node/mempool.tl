@@ -546,9 +546,11 @@ fn mp_add(p: u64, n: u64) -> u64 {
     return 1;
 }
 
-@trusted("a raw clock_gettime(CLOCK_REALTIME) syscall into the 16-byte global mp_trts and its two words read back; the sum's checked ops still trap") fn mp_tr_us() -> u64 {
+// clock_gettime(2) CLOCK_REALTIME into the 16-byte global mp_trts, in
+// microseconds (checked: tl0c/safety.tl sf_sys_ok).
+@total fn mp_tr_us() -> u64 {
     syscall6(228, 0, bufaddr(mp_trts), 0, 0, 0, 0);
-    return load64(bufaddr(mp_trts)) * 1000000 + load64(bufaddr(mp_trts) + 8) / 1000;
+    return wadd(wmul(load64(bufaddr(mp_trts)), 1000000), load64(bufaddr(mp_trts) + 8) / 1000);
 }
 
 fn mp_tr_tx(tag: u64, h32: u64) -> u64 {

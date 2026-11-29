@@ -1,7 +1,8 @@
 // state_r3.tl: store/state.tl's state root through the r3 engine
-// (store/r3.tl, docs/engine/r3.md), prefix sr3_. On with TL_FULL_R3=1
-// (default 0); the in-memory node (STATE_FILES=full, node/state_full.tl)
-// links it, every other build of state.tl links store/state_r3_none.tl.
+// (store/r3.tl, docs/engine/r3.md), prefix sr3_. On unless TL_FULL_R3=0
+// (default 1); the in-memory node's FULL_R3=1 builds (STATE_FILES=full,
+// node/state_full.tl: the validator's default) link it, every other build
+// of state.tl links store/state_r3_none.tl.
 //
 // With it on, state_root no longer inserts the dirty records into the
 // mpt_mem tries and hashes them on the caller's thread (st_root_mm): it
@@ -53,7 +54,7 @@
 //            block's root, so node/state_full.tl sets if_root_here and
 //            node/propose.tl builds in this process.
 // Knobs (read once, by sr3_cfg from node/state_full.tl's sf_init):
-// TL_FULL_R3 (1: on), TL_FULL_R3_W (workers, default 4; 0: inline, in this
+// TL_FULL_R3 (default 1; 0: off), TL_FULL_R3_W (workers, default 2; 0: inline, in this
 // process at each close), TL_FULL_R3_FLUSH (writes per worker between
 // hash-ahead passes, default 4096), TL_FULL_R3_STATS (r3's "r3:" timing
 // line every that many roots, 0 none), TL_FULL_R3_MAXMB (the workers'
@@ -119,23 +120,19 @@ var sr3_ns_stream: u64;            // streaming, ns
 var sr3_ns_wait: u64;              // the wait for the root after the close, ns
 var sr3_n_early: u64;              // mid-block streams (sr3_early)
 
-@trusted("raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own SR3_ENVB-byte sr3_env, close; the bytes read") fn sr3_env_read() -> u64 {
-    let fd = syscall6(2, bufaddr(sr3_envpath), 0, 0, 0, 0, 0);
+// The file at the NUL-terminated path read into p[0..n): the bytes read,
+// 0 when it cannot be opened or read (node/state_full.tl's sf_sys_open and
+// sf_bl_read).
+@span(p, n) fn sr3_slurp(path: u64, p: u64, n: u64) -> u64 {
+    let fd = sf_sys_open(path);
     if slt(fd, 0) == 1 {
         return 0;
     }
-    let k = 0;
-    let t = 0;
-    while t < 64 && k < SR3_ENVB fuel 65 {
-        let r = syscall6(0, fd, bufaddr(sr3_env) + k, SR3_ENVB - k, 0, 0, 0);
-        if r == 0 || slt(r, 0) == 1 || r > SR3_ENVB - k {
-            t = 64;
-        } else {
-            k = k + r;
-        }
-        t = t + 1;
-    }
+    let k = sf_bl_read(fd, p, n);
     syscall6(3, fd, 0, 0, 0, 0, 0);
+    if k > n {
+        return 0;
+    }
     return k;
 }
 
@@ -182,17 +179,17 @@ var sr3_n_early: u64;              // mid-block streams (sr3_early)
 }
 
 // The knobs, once (node/state_full.tl sf_init, before any root): st_r3 1
-// when TL_FULL_R3=1. Returns st_r3.
+// unless TL_FULL_R3 is set to another number than 1. Returns st_r3.
 @once fn sr3_cfg() -> u64 {
     if sr3_cfgd == 1 {
         return st_r3;
     }
     sr3_cfgd = 1;
-    sr3_envn = sr3_env_read();
-    if sr3_getenv(bufaddr(sr3_k_on), 11, 0) != 1 {
+    sr3_envn = sr3_slurp(bufaddr(sr3_envpath), bufaddr(sr3_env), SR3_ENVB);
+    if sr3_getenv(bufaddr(sr3_k_on), 11, 1) != 1 {
         return 0;
     }
-    sr3_nw = sr3_getenv(bufaddr(sr3_k_w), 13, 4);
+    sr3_nw = sr3_getenv(bufaddr(sr3_k_w), 13, 2);
     if sr3_nw > R3_WMAX {
         sr3_nw = R3_WMAX;
     }
@@ -266,38 +263,6 @@ fn sr3_here() -> u64 {
     return r3_isprod();
 }
 
-// madvise(2) MADV_DONTFORK (on 1) or MADV_DOFORK (on 0) of [at, at + n).
-@trusted("madvise(2) 10/11 (MADV_DONTFORK/DOFORK) of a whole private mapping sr3_scan found in /proc/self/maps (its start and length as listed): the range stays mapped in this process, and only r3's workers, which never read it, fork without it") fn sr3_madv(at: u64, n: u64, on: u64) -> u64 {
-    if at == 0 || n == 0 {
-        return 0;
-    }
-    let adv = 11;
-    if on == 1 {
-        adv = 10;
-    }
-    return syscall6(28, at, n, adv, 0, 0, 0);
-}
-
-@trusted("raw syscalls: open(/proc/self/maps, O_RDONLY), read into its own SR3_MAPB-byte sr3_maps, close; the bytes read, at most SR3_MAPB") fn sr3_maps_read() -> u64 {
-    let fd = syscall6(2, bufaddr(sr3_mapsp), 0, 0, 0, 0, 0);
-    if slt(fd, 0) == 1 {
-        return 0;
-    }
-    let k = 0;
-    let t = 0;
-    while t < 4096 && k < SR3_MAPB fuel 4097 {
-        let r = syscall6(0, fd, bufaddr(sr3_maps) + k, SR3_MAPB - k, 0, 0, 0);
-        if r == 0 || slt(r, 0) == 1 || r > SR3_MAPB - k {
-            t = 4096;
-        } else {
-            k = k + r;
-        }
-        t = t + 1;
-    }
-    syscall6(3, fd, 0, 0, 0, 0, 0);
-    return k;
-}
-
 // A hex digit's value, 16 for any other byte.
 @total fn sr3_hexd(c: u64) -> u64 {
     if c >= '0' && c <= '9' {
@@ -350,7 +315,7 @@ fn sr3_take(a: u64, b: u64, rw: u64, sh: u64) -> u64 {
 // they are). The ranges into sr3_ra / sr3_rl.
 fn sr3_scan() -> u64 {
     sr3_nr = 0;
-    let n = sr3_maps_read();
+    let n = sr3_slurp(bufaddr(sr3_mapsp), bufaddr(sr3_maps), SR3_MAPB);
     // per line "start-end perms ...": st 0 the start, 1 the end, 2 the
     // perms (pc of them read), 3 the rest
     let st = 0;
@@ -411,7 +376,8 @@ fn sr3_fork_skip(on: u64) -> u64 {
     let n = sr3_nr;
     let q = 0;
     while q < n && q < SR3_NR fuel SR3_NR {
-        sr3_madv(sr3_ra[q], sr3_rl[q], on);
+        // madvise(2) MADV_DONTFORK (10) on 1, MADV_DOFORK (11) on 0
+        mm_madv(sr3_ra[q], sr3_rl[q], 11 - on);
         q = q + 1;
     }
     sr3_n_skip = n;

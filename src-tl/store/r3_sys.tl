@@ -1,6 +1,8 @@
 // r3_sys.tl: the raw system calls of the r3 root engine (store/r3.tl),
-// prefix r3s_. Each is an @trusted leaf with a row in docs/ARCHITECTURE.md's
-// trusted table; everything else in r3 is checked.
+// prefix r3s_. Each the checker cannot check is an @trusted leaf with a row
+// in docs/ARCHITECTURE.md's trusted table; getpid, kill and clock_gettime
+// into its own buffer are checked (@total: tl0c/safety.tl sf_sys_ok's
+// table), as is everything else in r3.
 
 const R3S_HALT = 86;
 
@@ -42,7 +44,7 @@ var r3s_ws: [u8; 16];
     return 0;
 }
 
-@trusted("raw syscall: getpid") fn r3s_getpid() -> u64 {
+@total fn r3s_getpid() -> u64 {
     return syscall6(39, 0, 0, 0, 0, 0, 0);
 }
 
@@ -54,9 +56,10 @@ var r3s_ws: [u8; 16];
     return 0;
 }
 
-@trusted("raw syscall: clock_gettime(clock) into its own 16-byte r3s_ts; nanoseconds") fn r3s_clock(clock: u64) -> u64 {
+// clock_gettime(clock) into its own 16-byte r3s_ts: nanoseconds.
+@total fn r3s_clock(clock: u64) -> u64 {
     syscall6(228, clock, bufaddr(r3s_ts), 0, 0, 0, 0);
-    return load64(bufaddr(r3s_ts)) * 1000000000 + load64(bufaddr(r3s_ts) + 8);
+    return wadd(wmul(load64(bufaddr(r3s_ts)), 1000000000), load64(bufaddr(r3s_ts) + 8));
 }
 
 // CLOCK_MONOTONIC, in nanoseconds.
@@ -102,7 +105,7 @@ fn r3s_wstatus() -> u64 {
     return pf_r64(bufaddr(r3s_wst), 8, 0) & 0xFFFFFFFF;
 }
 
-@trusted("raw syscall: kill(pid, sig): no buffers") fn r3s_kill(pid: u64, sig: u64) -> u64 {
+@total fn r3s_kill(pid: u64, sig: u64) -> u64 {
     return syscall6(62, pid, sig, 0, 0, 0, 0);
 }
 

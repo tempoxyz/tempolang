@@ -10,8 +10,8 @@
 #
 # kind key value
 max hand_written_lines 8285
-max trusted_lines 7780
-max trusted_fns 877
+max trusted_lines 7777
+max trusted_fns 871
 max forwarders 26
 max legacy_files 8
 max cost_assumed 14
@@ -29,8 +29,6 @@ min proven_lines 24726
 # scorecard fails on any other such file: scripts/scorecard.sh counts every
 # file a node build mode links). unlinked <path> <reason>
 unlinked src-tl/node/crypto_stub_p256.tl linked only when the crypto files lack p256_verify (a CRYPTO_DIR without it); the tree's crypto has it
-unlinked src-tl/store/state_r3.tl linked only with FULL_R3=1 (state.tl's roots through r3); every other build links store/state_r3_none.tl; its tests are tests/node/state_full/run.sh and GROUP=state_full
-unlinked src-tl/xe/xe_r3p_mem.tl linked only with FULL_R3=1 (the in-memory node's roots through r3, off by default until its box A/B with xe); its tests are GROUP=xe's tests/xe_r3p and tests/node/state_full/run.sh
 unlinked src-tl/node/state_disk3_pfstub.tl linked only by disk3 builds without node/handler.tl (state drivers, stub-exec builds); every node mode links the handler
 
 # ---- the storage scorecard (scripts/scorecard.sh --storage; docs/ARCHITECTURE.md,

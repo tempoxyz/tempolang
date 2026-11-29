@@ -6,6 +6,19 @@ tempolang against Rust tempo (reth v1.19.0, `Tempo Version: 1.19.0`) on bloated
 state: the same dump imported by both, then node startup and sustained txgen
 load on one lone validator each.
 
+## In-memory node: state roots through r3 (TL_FULL_R3), load (2026-11-29)
+
+m4-metal-large FRA (EPYC 9254), 4,060 MHz busy (turbostat), tree ec892527 (branch roots/fullr3), the STATE_FILES=full validator built with FULL_R3=1, scripts/storage/load.sh bloat1gf at 150k offered, MEM_CAP=24G, CPUS=0-7, N=3. Serial root: the state root's time on the validator's thread per included transaction.
+
+| arm | tx/s | serial root, us/tx | block p50 / p99, ms | OOM |
+|---|---|---|---|---|
+| TL_FULL_R3=0 (mpt_mem roots on the validator's thread) | 31,486 / 32,107 / 31,799 | 8.93 / 10.50 / 6.90 | 339-342 / 442-459 | 0 of 3 |
+| **TL_FULL_R3=1, TL_FULL_R3_W=2** | **37,314 / 37,975 / 37,490** (+17.9% median) | **1.92 / 1.48 / 2.97** | 325-329 / 428-429 | 0 of 3 |
+| TL_FULL_R3=1, TL_FULL_R3_W=4 | 40,009 (1 run) | | | 3 of 4 |
+
+- 2 workers became the default for STATE_FILES=full validator builds (scripts/node-devnet/build-validator.sh FULL_R3=1, TL_FULL_R3 default 1, TL_FULL_R3_W default 2); TL_FULL_R3=0 turns it off at run time, FULL_R3=0 builds the stub. The xe and disk3 bundles are unchanged.
+- 4 workers: each worker holds ~0.67 GB of its own (r3's resident revealed trie in the 16 GiB BSS node pool r3_pw) and the node already sits near the 24G cap, so 3 of 4 runs were OOM-killed.
+
 ## xe over disk3, rerun with the on-demand ring fill: TL_XE=3 holds, m4-metal-large at aa63aee5 (2026-11-29)
 
 The rerun of the first xe-over-disk3 box run (below) on main aa63aee5, after xe's scheduler replaced

@@ -63,7 +63,6 @@ var d3h_cpid: u64;
 var d3h_slot: u64;                  // the builder's v2 reader slot
 var d3h_polls: u64;
 var d3h_wst: [u8; 16];
-var d3h_ts: [u8; 16];
 var d3h_p0: u64;                    // the committed ring pointer at the last build or sync
 var d3h_nq: u64;
 var d3h_nj: u64;
@@ -104,7 +103,9 @@ fn d3h_zero() -> u64 {
     return 0;
 }
 
-@trusted("raw syscall: exit_group(code) of the builder; no memory argument") fn d3h_exit(code: u64) -> u64 {
+// exit_group(2) of the builder (no memory argument; checked: tl0c/safety.tl
+// sf_sys_ok).
+@total fn d3h_exit(code: u64) -> u64 {
     syscall6(231, code, 0, 0, 0, 0, 0);
     return 0;
 }
@@ -122,9 +123,9 @@ fn d3h_zero() -> u64 {
     return r;
 }
 
-@trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte d3h_ts; milliseconds") fn d3h_now() -> u64 {
-    syscall6(228, 1, bufaddr(d3h_ts), 0, 0, 0, 0);
-    return wadd(wmul(load64(bufaddr(d3h_ts)), 1000), load64(bufaddr(d3h_ts) + 8) / 1000000);
+// CLOCK_MONOTONIC in milliseconds (store/r3_sys.tl r3s_clock).
+fn d3h_now() -> u64 {
+    return r3s_clock(1) / 1000000;
 }
 
 @trusted("d3h_mem is 0 (halts) or the D3H_M-byte mapping nd_shm made (d3h_init): returned with that span") @span(return, D3H_M) fn d3h_tab() -> u64 {

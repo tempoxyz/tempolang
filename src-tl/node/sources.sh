@@ -173,12 +173,14 @@ if [ "${STATE_FILES:-}" = disk3 ]; then
 fi
 if [ "${STATE_FILES:-}" = full ]; then
   STATE_FILES="$T/mpt_mem.tl $T/state.tl"
-  # FULL_R3=1: state.tl's roots through r3 when the node runs with
-  # TL_FULL_R3=1 (store/state_r3.tl): the engine, its provider over
+  # FULL_R3=1: state.tl's roots through r3 unless the node runs with
+  # TL_FULL_R3=0 (store/state_r3.tl): the engine, its provider over
   # state.tl's tries (xe/xe_r3p_mem.tl) and the caller; r3 needs the JIT
   # keccak (crypto/keccak_jit.tl: CRYPTO above, or the build line's own).
-  # Without it (the default until a box A/B) the seam's stub, which keeps
-  # the tries' roots.
+  # Without it the seam's stub, which keeps the tries' roots. The
+  # validator (scripts/node-devnet/build-validator.sh) sets FULL_R3=1 for
+  # STATE_FILES=full unless FULL_R3=0; other drivers of this file
+  # (the follower, the builder bench, tests) link the stub unless they set it.
   if [ "${FULL_R3:-0}" = 1 ]; then
     STATE_FILES="$STATE_FILES $T/pages.tl $T/r3_sys.tl $T/r3.tl $S/xe/xe_r3p_mem.tl $T/state_r3.tl"
   else

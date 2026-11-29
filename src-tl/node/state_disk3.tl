@@ -464,8 +464,9 @@ fn d3_memline() -> u64 {
     return dflt;
 }
 
-@trusted("raw syscall: getpid") fn d3_getpid() -> u64 {
-    return syscall6(39, 0, 0, 0, 0, 0, 0);
+// getpid(2) (store/r3_sys.tl r3s_getpid).
+fn d3_getpid() -> u64 {
+    return r3s_getpid();
 }
 
 @once fn d3_init() -> u64 {

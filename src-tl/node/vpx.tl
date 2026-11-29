@@ -159,9 +159,11 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
 @trusted("arena_alloc (tl's builtin) of n zeroed bytes, at start-up only (vpx_init)") fn vpx_alloc(n: u64) -> u64 { return arena_alloc(n); }
 @total fn vpx_exit(c: u64) -> u64 { return syscall6(60, c, 0, 0, 0, 0, 0); }
 
-@trusted("nanosleep(2) of us microseconds (callers pass 50), its timespec the 16-byte vpx_ts") fn vpx_nap(us: u64) -> u64 {
+// nanosleep(2) of us microseconds (callers pass 50), its timespec the
+// 16-byte vpx_ts (checked: tl0c/safety.tl sf_sys_ok).
+@total fn vpx_nap(us: u64) -> u64 {
     store64(bufaddr(vpx_ts), 0);
-    store64(bufaddr(vpx_ts) + 8, us * 1000);
+    store64(bufaddr(vpx_ts) + 8, wmul(us, 1000));
     syscall6(35, bufaddr(vpx_ts), 0, 0, 0, 0, 0);
     return 0;
 }

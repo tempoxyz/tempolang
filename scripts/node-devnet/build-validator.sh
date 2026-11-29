@@ -34,6 +34,11 @@ case "${STATE_FILES:-}" in disk) echo "build-validator: STATE_FILES=disk (datadi
 BP_HOOK=
 # JITCK_LAST: the page check (crypto/jit_bound.tl) links last
 JITCK_LAST=1
+# STATE_FILES=full: the in-memory node's roots through r3 by default
+# (sources.sh FULL_R3=1: store/state_r3.tl, on at run time unless
+# TL_FULL_R3=0); FULL_R3=0 links the seam's stub (store/state_r3_none.tl).
+# xe and disk3 builds are unchanged.
+if [ "$STATE_FILES" = full ]; then export FULL_R3="${FULL_R3:-1}"; fi
 . "$S/node/sources.sh" > /dev/null
 # STATE_FILES=xe: xe's intake owns the mempool role (src-tl/xe/xe_in.tl), so
 # the pipeline's ready source is admission's (xe/xe_src_adm.tl, which

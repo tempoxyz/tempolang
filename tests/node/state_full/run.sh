@@ -28,7 +28,7 @@ D=tests/node
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 export STATE_FILES=full
-# with the r3 engine linked (store/state_r3.tl; on at run time with TL_FULL_R3=1)
+# with the r3 engine linked (store/state_r3.tl; on at run time unless TL_FULL_R3=0)
 export FULL_R3=${FULL_R3:-1}
 . "$S/node/sources.sh" > /dev/null
 T=${STORE_DIR:-$S/store}
