@@ -164,6 +164,32 @@ hold:
 Rust (13,357). Sends now wait at the hold instead of being refused, so the
 RPC's p99 rises to ~2 s, as a pool at its cap does in Rust (which refuses).
 
+## N2 matrix (2026-11-29)
+
+disk3 at main 8b92e4ee (with the RPC hold, the verify-path fixes, the
+lone-node gossip fix, seen-once, pool compaction 6d7f64ea, the frame copy
+a91e72f5 and the new compiler seed) against Rust 1.19.0, 3 rounds
+alternating, uncapped (--max-pending 0), the matrix setup. Runs: disk3
+46208516795, 46210676046, 46213424816; Rust 46208547562, 46210645223,
+46213453699 (tempoxyz/tempo-multi-region-benchmark).
+
+| Median [min-max], 6 phases | Rust 1.19.0 | disk3 8b92e4ee |
+|---|---|---|
+| Included tx/s | 13,320 [13,159-13,380] | **20,876 [20,692-21,439]** (1.57x) |
+| Accepted sends/s | 13,930 | 21,579 (0 refused) |
+| Inclusion p50 / p99 | 4.62 / 9.28 s | 2.64 / 6.40 s |
+| Interval p50 / blocks per 90 s | 541.5 ms / 166 | 658 ms / 140.5 |
+| tx per block | 7,200 | 13,406 |
+| RPC p99 | 104 ms | 935 ms |
+
+- disk3 rose 51% since the uncapped matrix (13,804); Rust is unchanged.
+- disk3 includes nearly every send it accepts, and its RPC p99 near 1 s
+  is the hold (64,000 pending) making sends wait: admission is the cap now.
+  The hold counts the whole pending subpool, which includes transactions
+  already selected into unfinalized blocks and every peer's gossiped copy;
+  pool compaction (6d7f64ea) now keeps the consensus ring from filling, so
+  a higher hold is the next A/B.
+
 ## Next
 
 - A fresh 3-round matrix against Rust with the new default and
