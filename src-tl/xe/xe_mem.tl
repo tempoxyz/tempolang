@@ -255,7 +255,7 @@ fn xm_attach_all() -> u64 {
 }
 
 // The block's faults; a steady-state block with any counts as bad.
-@insns(72) @total fn xm_fault_end() -> u64 {
+@insns(70) @total fn xm_fault_end() -> u64 {
     let d = wsub(xo_faults(), xm_f0);
     xm_flast = d;
     xm_fsum = wadd(xm_fsum, d);

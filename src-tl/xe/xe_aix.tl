@@ -148,7 +148,7 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
     return h ^ (h >> 29) ^ (h >> 47);
 }
 
-@insns(35) @total @span(a, 20, c, XAI_CE) fn xai_eq(a: u64, c: u64) -> u64 {
+@insns(27) @total @span(a, 20, c, XAI_CE) fn xai_eq(a: u64, c: u64) -> u64 {
     if load64(c) != load64(a) || load64(c + 8) != load64(a + 8) || load64(c + 12) != load64(a + 12) {
         return 0;
     }
@@ -187,12 +187,12 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 
 // From home h: the index of the address at a, XAI_NONE, or XAI_SLOW.
 // Budget: the static bound (32 cells at 38 instructions); target ~120 (cost model: a probe at 80-100).
-@insns(1334) @total @span(a, 20) fn xai_find_h(a: u64, h: u64) -> u64 {
+@insns(1330) @total @span(a, 20) fn xai_find_h(a: u64, h: u64) -> u64 {
     return xai_find_r(a, xai_run(h));
 }
 
 // In run r: the index of the address at a, XAI_NONE, or XAI_SLOW.
-@insns(1300) @total @span(a, 20, r, XAI_RB) fn xai_find_r(a: u64, r: u64) -> u64 {
+@insns(1296) @total @span(a, 20, r, XAI_RB) fn xai_find_r(a: u64, r: u64) -> u64 {
     let o = xai_slot_r(a, r);
     if o > XAI_RB - XAI_CE {
         xai_nslow = wadd(xai_nslow, 1);
@@ -206,7 +206,7 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 }
 
 // The index of the address at a, XAI_NONE, or XAI_SLOW (xai_find_slow).
-@insns(1370) @total @span(a, 20) fn xai_find(a: u64) -> u64 {
+@insns(1364) @total @span(a, 20) fn xai_find(a: u64) -> u64 {
     return xai_find_h(a, xai_home(a));
 }
 
@@ -223,12 +223,12 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 // From home h: the index of the address at a, assigned (the next free) when
 // new; XAI_NONE when it is new and maxa accounts are assigned; XAI_SLOW when
 // its probe run is full (xai_insert_slow). The writer only.
-@insns(1379) @total @span(a, 20) fn xai_insert_h(a: u64, h: u64) -> u64 {
+@insns(1373) @total @span(a, 20) fn xai_insert_h(a: u64, h: u64) -> u64 {
     return xai_insert_r(a, xai_run(h));
 }
 
 // In run r: as xai_insert_h. The writer only.
-@insns(1345) @total @span(a, 20, r, XAI_RB) fn xai_insert_r(a: u64, r: u64) -> u64 {
+@insns(1339) @total @span(a, 20, r, XAI_RB) fn xai_insert_r(a: u64, r: u64) -> u64 {
     let o = xai_slot_r(a, r);
     if o > XAI_RB - XAI_CE {
         xai_nslow = wadd(xai_nslow, 1);
@@ -250,7 +250,7 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
     return k;
 }
 
-@insns(1415) @total @span(a, 20) fn xai_insert(a: u64) -> u64 {
+@insns(1407) @total @span(a, 20) fn xai_insert(a: u64) -> u64 {
     return xai_insert_h(a, xai_home(a));
 }
 
