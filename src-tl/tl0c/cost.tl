@@ -639,7 +639,7 @@ fn ic_attr_event() -> u64 {
 // decoder ic_seg uses) and halts unless the page's bound is within the
 // consts the forms that call it are written in.
 
-const IC_WORD_JIT = 27;          // safety.tl sf_words: jit
+const IC_WORD_JIT = 28;          // safety.tl sf_words: jit (27 is held for another lane)
 var ic_jit: [u64; SYM_CAP];      // per function symbol: @jit N + 1
 var ic_jitl: [u64; SYM_CAP];     // and its linear form's pool entry + 1
 var ic_jit_p: u64;

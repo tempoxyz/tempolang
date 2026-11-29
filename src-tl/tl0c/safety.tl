@@ -140,7 +140,7 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-var sf_words: [u8; 160] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost ~ ~ event jit ";
+var sf_words: [u8; 160] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost ~ ~ event ~ jit ";
 // @roots per function symbol (1, or 2 for @roots(report)), the pending one,
 // and per function the strictest dispatcher that calls it (1 strict, 2
 // report, 0 none: not a root).

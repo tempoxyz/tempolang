@@ -6251,9 +6251,16 @@ counts (equal to the bound for the plain and 8-way pages on Zen 5), and rejects 
 jb_page refuses. What stays written by hand is the trip count at each call (the block count the
 caller stores, n / 136 + 1, the step count), which the `@jit` form names in its reason. check0's
 summary counts `@jit` functions as `jit_verified`; the scorecard reports them beside `cost_assumed`,
-not in it. The decoder also reports each instruction's memory operand, whether it writes memory,
-implicit stack writes and branch targets (x86dec.tl's header), for checks of what generated code
-stores.
+not in it. The decoder also serves checks of what generated code stores (x86dec.tl's header). After
+`xd_lim = n; l = xd_dec(p)`, for the instruction at p: `xd_wr` is 1 when it writes memory through
+an explicit operand (ModRM r/m stores and read-modify-writes, SSE/VEX/EVEX stores, extracts and
+scatters, a2/a3 moffs stores, movs/stos to [rdi]); the written operand is `xd_base` (0..15 for
+rax..r15, `XD_RIP` for rip-relative, the address then p + l + `xd_disp`, `XD_NONE` for an absolute
+address, `xd_disp` itself), `xd_idx` (0..15, 0..31 vector registers when `xd_vsib`, or `XD_NONE`) with
+`xd_scale` (1, 2, 4, 8) and `xd_disp` (sign-extended; `xd_dsc` 1 when it is an EVEX disp8 whose
+tuple scale is not decoded). `xd_stk` marks implicit stack writes (push, call, enter), `xd_k` ==
+`TZ_K_UNK` an undecodable byte, `xd_br/xd_tgt` branches. The access width and register values are
+not reported.
 
 #### The machine description (tl0c/target_zen4.tl)
 
