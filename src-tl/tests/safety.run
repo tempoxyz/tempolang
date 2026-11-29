@@ -645,6 +645,10 @@ check0 < tests/safety/pv_sums.tl => tests/safety/pv_sums.report
 build0 sums < tests/safety/pv_sums.tl => tests/safety/pv_sums.sums
 check0 < tests/safety/pv_span_cut.tl => tests/safety/pv_span_cut.report
 build0 sums < tests/safety/pv_span_cut.tl => tests/safety/pv_span_cut.sums
+# Accessor guards (tl0c/safety.tl sf_gd_call): "guards proven P kept K",
+# the inlined accessors' halting ifs the checker proved false at the call.
+check0 < tests/safety/gd_sums.tl => tests/safety/gd_sums.report
+build0 sums < tests/safety/gd_sums.tl => tests/safety/gd_sums.sums
 # @insns static instruction budgets (tl0c/cost.tl): within budget with an
 # assumed @cost callee, over budget (136), unbounded through a fuel-only
 # loop (137), and its fix by @cost.
