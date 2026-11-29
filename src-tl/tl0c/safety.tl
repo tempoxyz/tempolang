@@ -942,21 +942,38 @@ fn sf_mul64(a: u64, b: u64) -> u64 {
 //   sf_nc[t]   the first u >= t that may be a call ("f(", sf_tt_call);
 //   sf_nx[t]   the first u >= t that may be an assignment or a let
 //              (sf_tt_asg);
-//   sf_oc_pos  every identifier's positions below t0_n_tok, grouped by
-//              symbol (sf_oc_off[s] to sf_oc_off[s + 1]) in token order;
-//   sf_bd[t]   MAX_TOK + the braces opened minus closed before t.
-// sf_nc and sf_nx cover tokens below sf_tt_lim; past it a scan visits
-// every token, as before. Each scan still tests its own form at each token
-// it visits, so it does exactly what the full scan did.
+//   sf_nj[t]   the first u >= t that may be an assignment sf_ij_push
+//              counts (sf_tt_ij), and sf_nr[u] the next such token after
+//              u with another symbol (a run of one local's assignments
+//              adds it once);
+//   sf_ie[ce]  sf_if_end(ce) + 1 once known (0 before);
+//   sf_bd[t]   MAX_TOK + the braces opened minus closed before t;
+//   symbol indexes: positions below t0_n_tok grouped by symbol, in token
+//   order (SF_IX_ALL every identifier, SF_IX_ASG one before "=" or after
+//   "let", SF_IX_LET the name after "let"), class c's symbol s at
+//   sf_ix_off(c, s) to sf_ix_off(c, s + 1).
+// The next-token tables cover tokens below sf_tt_lim; past it a scan
+// visits every token, as before. Each scan still tests its own form at
+// each token it visits, so it does exactly what the full scan did.
 var sf_mt: [u64; MAX_TOK];
 var sf_nc: [u64; MAX_TOK];
 var sf_nx: [u64; MAX_TOK];
-var sf_oc_pos: [u64; MAX_TOK];
+var sf_nj: [u64; MAX_TOK];
+var sf_nr: [u64; MAX_TOK];
+var sf_ie: [u64; MAX_TOK];
 var sf_bd: [u64; MAX_TOK];
+var sf_oc_pos: [u64; MAX_TOK];
+var sf_oa_pos: [u64; MAX_TOK];
+var sf_ol_pos: [u64; MAX_TOK];
 var sf_oc_off: [u64; SF_OC];
+var sf_oa_off: [u64; SF_OC];
+var sf_ol_off: [u64; SF_OC];
 var sf_oc_cur: [u64; SF_OC];
 var sf_tt_lim: u64;
 const SF_OC = SYM_CAP + 1;
+const SF_IX_ALL = 0;
+const SF_IX_ASG = 1;
+const SF_IX_LET = 2;
 
 // Whether token u may be a call: an identifier before "(", or one a
 // call scan fails on (the last token).
@@ -994,6 +1011,46 @@ const SF_OC = SYM_CAP + 1;
     return u > 0 && tok_kind[u - 1] == TK_IDENT && tok_val[u - 1] == S_LET;
 }
 
+// Whether token u may be an assignment sf_ij_push counts ("x =" not
+// after "." or "let"), or one its scan fails on.
+@total fn sf_tt_ij(u: u64) -> u64 {
+    if u >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if tok_kind[u] != TK_IDENT || u == 0 {
+        return 0;
+    }
+    if u + 1 >= MAX_TOK || tok_val[u] >= SYM_CAP {
+        return 1;
+    }
+    if tok_kind[u + 1] != TK_P || tok_val[u + 1] != P_EQ {
+        return 0;
+    }
+    if tok_kind[u - 1] == TK_P && tok_val[u - 1] == P_DOT {
+        return 0;
+    }
+    return !(tok_kind[u - 1] == TK_IDENT && tok_val[u - 1] == S_LET);
+}
+
+// Which symbol indexes hold token u (below t0_n_tok): bit c for class c.
+@total fn sf_tt_cls(u: u64) -> u64 {
+    if u >= MAX_TOK - 1 {
+        fail_at(1, 0);
+    }
+    if tok_kind[u] != TK_IDENT || tok_val[u] >= SYM_CAP {
+        return 0;
+    }
+    let m = 1;
+    let after_let = u > 0 && tok_kind[u - 1] == TK_IDENT && tok_val[u - 1] == S_LET;
+    if after_let || (tok_kind[u + 1] == TK_P && tok_val[u + 1] == P_EQ) {
+        m = m | 2;
+    }
+    if after_let {
+        m = m | 4;
+    }
+    return m;
+}
+
 // The first token at or after t that sf_tt_call marks; t itself past the
 // table (or before sf_tt_build), so a scan visits every token there.
 @total fn sf_nct(t: u64) -> u64 {
@@ -1009,6 +1066,26 @@ const SF_OC = SYM_CAP + 1;
         return t;
     }
     return sf_nx[t];
+}
+
+// The same for sf_tt_ij.
+@total fn sf_njt(t: u64) -> u64 {
+    if t >= sf_tt_lim || t >= MAX_TOK || sf_tt_ok == 0 {
+        return t;
+    }
+    return sf_nj[t];
+}
+
+// After sf_ij_push's scan visited u: the next token it need visit (one
+// more of u's symbol does nothing: already pushed, or not a live local).
+@total fn sf_njr(u: u64) -> u64 {
+    if u >= MAX_TOK - 1 {
+        return u + 1;
+    }
+    if u + 1 >= sf_tt_lim || sf_tt_ok == 0 {
+        return u + 1;
+    }
+    return sf_nr[u];
 }
 
 // The opener stack of one bracket kind (top + 1, 0 when empty), linked
@@ -1101,6 +1178,7 @@ fn sf_tt_build() -> u64 {
     let u = lim;
     let nc = lim;
     let nx = lim;
+    let nj = lim;
     while u > 0 fuel MAX_TOK {
         u = u - 1;
         if sf_tt_call(u) {
@@ -1109,66 +1187,151 @@ fn sf_tt_build() -> u64 {
         if sf_tt_asg(u) {
             nx = u;
         }
+        // sf_nr[u]: the next sf_tt_ij token after u, past a run of u's
+        // symbol (a token sf_ij_push fails on ends a run).
+        let nr = nj;
+        if nj < lim && tok_val[nj] == tok_val[u] && tok_val[u] < SYM_CAP && nj + 1 < MAX_TOK {
+            nr = sf_nr[nj];
+        }
+        sf_nr[u] = nr;
+        if sf_tt_ij(u) {
+            nj = u;
+        }
         sf_nc[u] = nc;
         sf_nx[u] = nx;
+        sf_nj[u] = nj;
+        sf_ie[u] = 0;
     }
     sf_tt_lim = lim;
-    // Identifier positions by symbol: counts, offsets, then positions.
+    sf_ix_build(SF_IX_ALL);
+    sf_ix_build(SF_IX_ASG);
+    sf_ix_build(SF_IX_LET);
+    sf_tt_ok = 1;
+    return 0;
+}
+
+// Offset s of class c's index.
+@total fn sf_ix_off(c: u64, s: u64) -> u64 {
+    if s >= SF_OC {
+        fail_at(1, 0);
+    }
+    let o = sf_oc_off[s];
+    if c == SF_IX_ASG {
+        o = sf_oa_off[s];
+    } else if c == SF_IX_LET {
+        o = sf_ol_off[s];
+    }
+    if o > MAX_TOK {
+        fail_at(1, 0);
+    }
+    return o;
+}
+
+@total fn sf_ix_setoff(c: u64, s: u64, o: u64) -> u64 {
+    if s >= SF_OC {
+        fail_at(1, 0);
+    }
+    if c == SF_IX_ASG {
+        sf_oa_off[s] = o;
+    } else if c == SF_IX_LET {
+        sf_ol_off[s] = o;
+    } else {
+        sf_oc_off[s] = o;
+    }
+    return 0;
+}
+
+// Position k of class c's index.
+@total fn sf_ix_at(c: u64, k: u64) -> u64 {
+    if k >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if c == SF_IX_ASG {
+        return sf_oa_pos[k];
+    } else if c == SF_IX_LET {
+        return sf_ol_pos[k];
+    }
+    return sf_oc_pos[k];
+}
+
+@total fn sf_ix_set(c: u64, k: u64, t: u64) -> u64 {
+    if k >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if c == SF_IX_ASG {
+        sf_oa_pos[k] = t;
+    } else if c == SF_IX_LET {
+        sf_ol_pos[k] = t;
+    } else {
+        sf_oc_pos[k] = t;
+    }
+    return 0;
+}
+
+// Class c's index: counts, offsets, then positions.
+fn sf_ix_build(c: u64) -> u64 {
+    let n = t0_n_tok;
+    if n >= MAX_TOK - 1 || c > 2 {
+        fail_at(1, 0);
+    }
+    let bit = 1 << c;
     let s = 0;
     while s < SF_OC fuel SF_OC {
-        sf_oc_off[s] = 0;
+        sf_ix_setoff(c, s, 0);
         s = s + 1;
     }
-    t = 0;
+    let t = 0;
     while t < n fuel MAX_TOK {
-        let v = tok_val[t];
-        if tok_kind[t] == TK_IDENT && v < SYM_CAP {
-            let k = sf_oc_off[v + 1];
+        if sf_tt_cls(t) & bit {
+            let v = tok_val[t];
+            if v >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            let k = sf_ix_off(c, v + 1);
             if k >= MAX_TOK {
                 fail_at(1, 0);
             }
-            sf_oc_off[v + 1] = k + 1;
+            sf_ix_setoff(c, v + 1, k + 1);
         }
         t = t + 1;
     }
     s = 0;
     while s < SYM_CAP fuel SF_OC {
-        let o = sf_oc_off[s] + sf_oc_off[s + 1];
+        let o = sf_ix_off(c, s) + sf_ix_off(c, s + 1);
         if o > MAX_TOK {
             fail_at(1, 0);
         }
-        sf_oc_off[s + 1] = o;
-        sf_oc_cur[s] = sf_oc_off[s];
+        sf_ix_setoff(c, s + 1, o);
+        sf_oc_cur[s] = sf_ix_off(c, s);
         s = s + 1;
     }
     t = 0;
     while t < n fuel MAX_TOK {
-        let v = tok_val[t];
-        if tok_kind[t] == TK_IDENT && v < SYM_CAP {
+        if sf_tt_cls(t) & bit {
+            let v = tok_val[t];
+            if v >= SYM_CAP {
+                fail_at(1, 0);
+            }
             let k = sf_oc_cur[v];
+            sf_ix_set(c, k, t);
             if k >= MAX_TOK {
                 fail_at(1, 0);
             }
-            sf_oc_pos[k] = t;
             sf_oc_cur[v] = k + 1;
         }
         t = t + 1;
     }
-    sf_tt_ok = 1;
     return 0;
 }
 
-// The index in sf_oc_pos of symbol s's first position at or after t
-// (sf_oc_end(s) when none).
-@total fn sf_oc_lb(s: u64, t: u64) -> u64 {
+// The index in class c's positions of symbol s's first position at or
+// after t (sf_ix_end(c, s) when none).
+@total fn sf_ix_lb(c: u64, s: u64, t: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
-    let lo = sf_oc_off[s];
-    let hi = sf_oc_off[s + 1];
-    if hi > MAX_TOK {
-        fail_at(1, 0);
-    }
+    let lo = sf_ix_off(c, s);
+    let hi = sf_ix_off(c, s + 1);
     let q = 0;
     while lo < hi && q < 64 fuel 64 {
         q = q + 1;
@@ -1176,7 +1339,7 @@ fn sf_tt_build() -> u64 {
             fail_at(1, 0);
         }
         let mid = (lo + hi) / 2;
-        if sf_oc_pos[mid] < t {
+        if sf_ix_at(c, mid) < t {
             lo = mid + 1;
         } else {
             hi = mid;
@@ -1185,26 +1348,19 @@ fn sf_tt_build() -> u64 {
     return lo;
 }
 
-// The end of symbol s's positions in sf_oc_pos.
-@total fn sf_oc_end(s: u64) -> u64 {
+// The end of symbol s's positions in class c's index.
+@total fn sf_ix_end(c: u64, s: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
-    let e = sf_oc_off[s + 1];
-    if e > MAX_TOK {
-        fail_at(1, 0);
-    }
-    return e;
+    return sf_ix_off(c, s + 1);
 }
 
-// Position k of sf_oc_pos.
-@total fn sf_oc_at(k: u64) -> u64 {
-    if k >= MAX_TOK {
-        fail_at(1, 0);
-    }
-    return sf_oc_pos[k];
+// Whether class c holds a position of symbol s in [a, b).
+@total fn sf_ix_any(c: u64, s: u64, a: u64, b: u64) -> u64 {
+    let k = sf_ix_lb(c, s, a);
+    return k < sf_ix_end(c, s) && sf_ix_at(c, k) < b;
 }
-
 
 // The brace, bracket or paren matching the opener at t.
 @total fn sf_match(t: u64) -> u64 {
@@ -1259,11 +1415,11 @@ fn sf_tt_build() -> u64 {
 }
 
 @total fn sf_find_kw(t: u64, s: u64) -> u64 {
-    // Symbol s's first position at or after t, from sf_oc_pos.
+    // Symbol s's first position at or after t (SF_IX_ALL).
     if sf_tt_ok != 0 && s < SYM_CAP && t < t0_n_tok {
-        let k = sf_oc_lb(s, t);
-        if k < sf_oc_end(s) {
-            return sf_oc_at(k);
+        let k = sf_ix_lb(SF_IX_ALL, s, t);
+        if k < sf_ix_end(SF_IX_ALL, s) {
+            return sf_ix_at(SF_IX_ALL, k);
         }
         return t0_n_tok;
     }
@@ -5370,16 +5526,16 @@ fn sf_loop_reads(s: u64, e: u64) -> u64 {
         let x = sf_pms[k];
         if sf_pm[x] != 0 {
             let t = s;
-            // Only x's positions (sf_oc_pos).
+            // Only x's positions (SF_IX_ALL).
             let fast = sf_tt_ok != 0 && x < SYM_CAP;
             let ok2 = 0;
             let oe = 0;
             if fast {
-                ok2 = sf_oc_lb(x, s);
-                oe = sf_oc_end(x);
+                ok2 = sf_ix_lb(SF_IX_ALL, x, s);
+                oe = sf_ix_end(SF_IX_ALL, x);
                 t = e;
                 if ok2 < oe {
-                    t = sf_oc_at(ok2);
+                    t = sf_ix_at(SF_IX_ALL, ok2);
                 }
             }
             let q = 0;
@@ -5399,7 +5555,7 @@ fn sf_loop_reads(s: u64, e: u64) -> u64 {
                     ok2 = ok2 + 1;
                     t = e;
                     if ok2 < oe {
-                        t = sf_oc_at(ok2);
+                        t = sf_ix_at(SF_IX_ALL, ok2);
                     }
                 } else {
                     t = t + 1;
@@ -5467,12 +5623,51 @@ fn sf_pm_restore(b: u64, p0: u64, n: u64) -> u64 {
 // The token after the if statement whose then block opens at ce, through
 // its else if / else chain.
 fn sf_if_end(ce: u64) -> u64 {
+    let r = sf_if_end_at(ce);
+    // Each else if of the chain ends where it does (sf_ie), so a chain is
+    // followed once, not once per else if.
+    if sf_tt_ok != 0 && r < MAX_TOK {
+        let c = ce;
+        let steps = 0;
+        while steps < MAX_TOK && c < sf_tt_lim && c < MAX_TOK && sf_ie[c] == 0 fuel MAX_TOK {
+            steps = steps + 1;
+            sf_ie[c] = r + 1;
+            let e = sf_match(c) + 1;
+            if sf_iskw(e, S_ELSE) && sf_iskw(e + 1, S_IF) {
+                c = sf_find_p(e + 2, P_LB);
+            } else {
+                c = MAX_TOK;
+            }
+        }
+    }
+    return r;
+}
+
+// sf_ie[c] (0 past the table or before sf_tt_build).
+@total fn sf_ie_at(c: u64) -> u64 {
+    if sf_tt_ok == 0 || c >= sf_tt_lim || c >= MAX_TOK {
+        return 0;
+    }
+    return sf_ie[c];
+}
+
+// sf_if_end's walk; an else if whose end sf_ie knows ends the chain there.
+fn sf_if_end_at(ce: u64) -> u64 {
+    let v = sf_ie_at(ce);
+    if v != 0 {
+        return v - 1;
+    }
     let e = sf_match(ce) + 1;
     let steps = 0;
     while steps < MAX_TOK && sf_iskw(e, S_ELSE) fuel MAX_TOK {
         steps = steps + 1;
         if sf_iskw(e + 1, S_IF) {
-            e = sf_match(sf_find_p(e + 2, P_LB)) + 1;
+            let c = sf_find_p(e + 2, P_LB);
+            let v2 = sf_ie_at(c);
+            if v2 != 0 {
+                return v2 - 1;
+            }
+            e = sf_match(c) + 1;
         } else {
             return sf_match(e + 1) + 1;
         }
@@ -5486,7 +5681,7 @@ fn sf_if_end(ce: u64) -> u64 {
 // when they do not fit.
 fn sf_ij_push(s: u64, e: u64) -> u64 {
     let b = sf_ijn;
-    let t = sf_nxt(s);
+    let t = sf_njt(s);
     if e > MAX_TOK {
         fail_at(1, 0);
     }
@@ -5515,13 +5710,26 @@ fn sf_ij_push(s: u64, e: u64) -> u64 {
                 }
             }
         }
-        t = sf_nxt(t + 1);
+        t = sf_njr(t);
     }
     let i = b;
+    let n = t0_n_tok;
     while i < sf_ijn fuel SF_IJ {
         let t2 = sf_nxt(s);
         if e > MAX_TOK {
             fail_at(1, 0);
+        }
+        let x = sf_ijx[i];
+        if sf_tt_ok != 0 && x < SYM_CAP && n > 0 {
+            // A let of x whose name is below n (SF_IX_LET), then the
+            // tokens from n - 1 on as before.
+            if x != 0 && sf_ix_any(SF_IX_LET, x, s + 1, e + 1) {
+                sf_ijx[i] = 0;
+            }
+            t2 = e;
+            if s < e && e > n - 1 {
+                t2 = sf_max(s, n - 1);
+            }
         }
         let q2 = 0;
         while t2 < e && q2 < MAX_TOK fuel MAX_TOK {
@@ -5761,16 +5969,16 @@ fn sf_gkept(x: u64, bs: u64, be: u64) -> u64 {
     }
     let t = 1;
     let steps = 0;
-    // Only x's positions (sf_oc_pos).
+    // Only x's positions before "=" (SF_IX_ASG).
     let fast = sf_tt_ok != 0 && x < SYM_CAP;
     let k = 0;
     let ke = 0;
     if fast {
-        k = sf_oc_lb(x, 1);
-        ke = sf_oc_end(x);
+        k = sf_ix_lb(SF_IX_ASG, x, 1);
+        ke = sf_ix_end(SF_IX_ASG, x);
         t = MAX_TOK;
         if k < ke {
-            t = sf_oc_at(k);
+            t = sf_ix_at(SF_IX_ASG, k);
         }
     }
     while steps < MAX_TOK && t < MAX_TOK - 1 && t + 1 < t0_n_tok fuel MAX_TOK {
@@ -5788,7 +5996,7 @@ fn sf_gkept(x: u64, bs: u64, be: u64) -> u64 {
             k = k + 1;
             t = MAX_TOK;
             if k < ke {
-                t = sf_oc_at(k);
+                t = sf_ix_at(SF_IX_ASG, k);
             }
         } else {
             t = t + 1;
@@ -5934,8 +6142,8 @@ fn sf_inc_ok(x: u64, bs: u64, be: u64, dn: u64) -> u64 {
     let ok = 0;
     let d = 0;
     let t = bs;
-    // In a block (bs its "{", be its "}"), only x's positions (sf_oc_pos),
-    // each at its depth below bs (sf_bd).
+    // In a block (bs its "{", be its "}"), only x's positions before "="
+    // or after "let" (SF_IX_ASG), each at its depth below bs (sf_bd).
     let fast = sf_tt_ok != 0 && bs < be && be < t0_n_tok && sf_isp(bs, P_LB) && sf_match(bs) == be;
     let k = 0;
     let ke = 0;
@@ -5944,12 +6152,12 @@ fn sf_inc_ok(x: u64, bs: u64, be: u64, dn: u64) -> u64 {
         if be >= MAX_TOK - 1 || bs >= be {
             fail_at(1, 0);
         }
-        k = sf_oc_lb(x, bs);
-        ke = sf_oc_end(x);
+        k = sf_ix_lb(SF_IX_ASG, x, bs);
+        ke = sf_ix_end(SF_IX_ASG, x);
         bd0 = sf_bd[bs];
         t = be + 1;
         if k < ke {
-            t = sf_oc_at(k);
+            t = sf_ix_at(SF_IX_ASG, k);
         }
     }
     let q = 0;
@@ -6009,7 +6217,7 @@ fn sf_inc_ok(x: u64, bs: u64, be: u64, dn: u64) -> u64 {
             k = k + 1;
             t = be + 1;
             if k < ke {
-                t = sf_oc_at(k);
+                t = sf_ix_at(SF_IX_ASG, k);
             }
         } else {
             t = t + 1;
@@ -6415,11 +6623,11 @@ fn sf_while() -> u64 {
         }
         let lb = bs;
         if sf_tt_ok != 0 && be <= t0_n_tok {
-            // The last break before be (sf_oc_pos).
-            let k0 = sf_oc_lb(S_BREAK, bs);
-            let k1 = sf_oc_lb(S_BREAK, be);
+            // The last break before be (SF_IX_ALL).
+            let k0 = sf_ix_lb(SF_IX_ALL, S_BREAK, bs);
+            let k1 = sf_ix_lb(SF_IX_ALL, S_BREAK, be);
             if k1 > k0 {
-                lb = sf_oc_at(k1 - 1);
+                lb = sf_ix_at(SF_IX_ALL, k1 - 1);
             }
         } else {
             let t2 = bs;
