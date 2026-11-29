@@ -28,20 +28,32 @@
 // raw transaction may come untagged: 0xfb as its first byte would be a
 // legacy transaction of 16 MiB or more (a list with a 4-byte length).
 //
-// Receiving (bps_*): one stream at a time. bp_dec checks a part; bp_seq
-// then places it. Part 0 of view v opens a stream (a stream of an older
-// view still open is aborted: BP_R_NEWER); every later part must come from
-// the same peer, of the same epoch and view, with the next index (else
-// BP_R_ORDER: a gap, a duplicate, a part out of order or without part 0);
-// a part from a peer the caller says does not lead the view aborts it
-// (BP_R_LEADER); a malformed one too (BP_R_MALFORMED); a final part whose
-// count differs from the transactions streamed (BP_R_COUNT); the leader's
-// abort part (BP_R_PEER); no part for BP_TMO_MS (bp_tick: BP_R_TIMEOUT).
-// The final part ends the stream (bps_st 2) with its digest, until the
-// view's channel 3 block arrives or a newer stream replaces it. A part of a
-// view older than the stream's is dropped (BP_A_STALE). The glue adds
-// BP_R_BLOCK (the block came before the final part) and BP_R_VERIFY (the
-// verifier gave up).
+// Receiving (bps_*, bpx_*): two stream slots, for the node's current view
+// and the next one (a leader may stream view v + 1's block while v's is
+// still being notarized; bp_cur tells the slots the node's epoch, view and
+// finalized view). bp_dec checks a part; bp_rx picks its slot (bp_pick)
+// and loads it into bps_*, where bp_seq places it by the stream's rules.
+// Part 0 of view v opens a stream when v is the node's view or the next
+// (part 0 of any other view is dropped: BP_R_VIEW; a slot whose stream is
+// of neither is reused, an open one aborted: BP_R_NEWER); every later part
+// must come from the same peer, of the same epoch and view, with the next
+// index (else BP_R_ORDER: a gap, a duplicate, a part out of order); a part
+// of a view no slot holds is dropped (BP_A_STALE when a slot holds a later
+// view); a part from a peer the caller says does not lead the view aborts
+// its stream (BP_R_LEADER); a malformed one too (BP_R_MALFORMED: the
+// stream of its view, or with its header unread the sender's open stream);
+// a final part whose count differs from the transactions streamed
+// (BP_R_COUNT); the leader's abort part (BP_R_PEER). A stream of a view
+// the node has not entered never times out; once it has, an open stream
+// with no part for BP_TMO_MS since the view started or since its last
+// part, whichever is later, is aborted (bp_due, then bp_tick:
+// BP_R_TIMEOUT). The final part ends the stream (bps_st 2) with its digest,
+// until the view's channel 3 block arrives, the view is finalized or
+// BP_KEEP_MS pass after it (bp_cur), or a newer stream reuses its slot. The
+// glue adds BP_R_BLOCK (the block came before the final part), BP_R_VERIFY
+// (the verifier gave up) and BP_R_LEADER for a stream whose part 0 came
+// before its view's leader was known (provisional) once that leader is
+// known and is not the stream's peer.
 
 const BP_TAG = 0xfb;
 const BP_VER = 1;
@@ -58,7 +70,9 @@ const BP_PMAX32 = 524288;       // BP_PMAX / 32: bp_copy's 32-byte steps at most
 // the most a part may carry: the encoder and bp_dec refuse more.
 const BP_TXS = 2048;
 const BP_BYTES = 262144;
-const BP_TMO_MS = 1000;         // an open stream with no part this long is aborted
+const BP_TMO_MS = 1000;         // an open stream of an entered view with no part this long is aborted
+const BP_KEEP_MS = 10000;       // an ended stream waits this long for its block at most
+const BP_NS = 2;                // stream slots: the node's view and the next
 
 // Errors of bp_dec.
 const BP_E_SHORT = 1;           // shorter than the header
@@ -83,6 +97,7 @@ const BP_R_COUNT = 7;
 const BP_R_BLOCK = 8;
 const BP_R_VERIFY = 9;
 const BP_NR = 10;
+const BP_R_VIEW = 10;           // a drop reason only: part 0 of a view neither the node's nor the next
 
 // bp_seq's actions (bits).
 const BP_A_BEGIN = 1;           // a stream opened: its env at bpd_env
@@ -105,16 +120,35 @@ var bpd_txn: u64;               // the records' bytes
 var bpd_dig: u64;               // final: the digest's offset
 var bpd_total: u64;             // final: the stream's transaction count
 
-// The receiver's stream.
+// The receiver's stream: the slot bp_load loaded (bps_s; BP_NS: none, an
+// empty stream), where bp_seq and bp_tick work.
+var bps_s: u64;
 var bps_st: u64;                // 0 none, 1 open, 2 ended (waits for its block)
 var bps_view: u64;
 var bps_epoch: u64;
 var bps_from: u64;              // the peer that sent part 0
 var bps_next: u64;              // the next part's index
 var bps_n: u64;                 // transactions so far
-var bps_t: u64;                 // the last part's time (ms)
+var bps_t: u64;                 // the last part's time, or the view's start when later (ms)
 var bps_why: u64;               // the last abort or drop reason
 var bps_dig: [u8; 32];          // ended: the header digest
+
+// The slots (bps_* each, and what bp_rx and bp_cur keep beside).
+var bpx_st: [u64; BP_NS];
+var bpx_view: [u64; BP_NS];
+var bpx_epoch: [u64; BP_NS];
+var bpx_from: [u64; BP_NS];
+var bpx_next: [u64; BP_NS];
+var bpx_n: [u64; BP_NS];
+var bpx_t: [u64; BP_NS];
+var bpx_dig: [u8; 64];          // slot s's digest at 32 * s
+var bpx_ent: [u64; BP_NS];      // 1: the node has entered its view (it may time out)
+var bpx_nx: [u64; BP_NS];       // 1: part 0 came before the node entered its view
+var bpx_pv: [u64; BP_NS];       // 1: provisional, its view's leader unknown at part 0
+// The node's epoch and view (bp_cur).
+var bp_ce: u64;
+var bp_cv: u64;
+var bps_h: u64;                 // bp_blk: the slot of the block's view's ended stream
 
 // The k transaction records (length word, bytes) from offset q0 of part p
 // (n bytes): where they end, or 0 when one is empty or runs past the part.
@@ -311,8 +345,9 @@ var bps_dig: [u8; 32];          // ended: the header digest
     return a;
 }
 
-// An open stream with no part since BP_TMO_MS before now: aborted
-// (BP_R_TIMEOUT), 1.
+// The loaded open stream with neither a part nor its view's start since
+// BP_TMO_MS before now (bps_t): aborted (BP_R_TIMEOUT), 1. Only for a
+// stream of a view the node has entered (bp_due loads it).
 // Budget: today's static bound, ratchets down (a timeout compare).
 @insns(25)
 @total fn bp_tick(now: u64) -> u64 {
@@ -322,6 +357,269 @@ var bps_dig: [u8; 32];          // ended: the header digest
     bps_st = 0;
     bps_why = BP_R_TIMEOUT;
     return 1;
+}
+
+// ---- slots -----------------------------------------------------------------
+
+// Slot s's stream into bps_* (an empty stream for s >= BP_NS); bps_s = s
+// (or BP_NS).
+@total fn bp_load(s: u64) -> u64 {
+    bps_s = BP_NS;
+    bps_st = 0;
+    if s >= BP_NS {
+        return 0;
+    }
+    bps_s = s;
+    bps_st = bpx_st[s];
+    bps_view = bpx_view[s];
+    bps_epoch = bpx_epoch[s];
+    bps_from = bpx_from[s];
+    bps_next = bpx_next[s];
+    bps_n = bpx_n[s];
+    bps_t = bpx_t[s];
+    if bps_st == 2 {
+        bp_cp32(bufaddr(bps_dig), mem_sl(bufaddr(bpx_dig), 64, s * 32, 32));
+    }
+    return 1;
+}
+
+// bps_* back into slot s.
+@total fn bp_store(s: u64) -> u64 {
+    if s >= BP_NS {
+        return 0;
+    }
+    bpx_st[s] = bps_st;
+    bpx_view[s] = bps_view;
+    bpx_epoch[s] = bps_epoch;
+    bpx_from[s] = bps_from;
+    bpx_next[s] = bps_next;
+    bpx_n[s] = bps_n;
+    bpx_t[s] = bps_t;
+    if bps_st == 2 {
+        bp_cp32(mem_sl(bufaddr(bpx_dig), 64, s * 32, 32), bufaddr(bps_dig));
+    }
+    return 1;
+}
+
+// The slot for the part bp_dec just read (e: its result) from peer from
+// (lok: bp_seq's): the slot holding its view's stream; for a good part 0
+// of the node's view or the next, from its leader, a free slot or one
+// whose stream is of neither (the older first); with its header unread,
+// the sender's open stream (the older first). BP_NS: none (bp_seq places
+// it in an empty stream: dropped), BP_NS + 1: part 0 of another view
+// (BP_R_VIEW), BP_NS + 2: a part older than a slot's stream (BP_A_STALE).
+// Budget: today's static bound, ratchets down (compares over both slots).
+@insns(95)
+@total fn bp_pick(e: u64, from: u64, lok: u64) -> u64 {
+    let v = bpd_view;
+    let st0 = bpx_st[0];
+    let st1 = bpx_st[1];
+    let v0 = bpx_view[0];
+    let v1 = bpx_view[1];
+    if e != 0 && e < BP_E_ABORT {
+        let o = BP_NS;
+        if st0 == 1 && bpx_from[0] == from {
+            o = 0;
+        }
+        if st1 == 1 && bpx_from[1] == from && (o == BP_NS || v1 < v0) {
+            o = 1;
+        }
+        return o;
+    }
+    if st0 != 0 && v0 == v {
+        return 0;
+    }
+    if st1 != 0 && v1 == v {
+        return 1;
+    }
+    if e == 0 && lok != 0 && bpd_idx == 0 && bpd_flags != BP_F_ABORT {
+        if bpd_epoch != bp_ce || v < bp_cv || v - bp_cv > 1 {
+            return BP_NS + 1;
+        }
+        if bpd_flags == BP_F_FINAL && bpd_total != bpd_k {
+            return BP_NS;
+        }
+        if st0 == 0 {
+            return 0;
+        }
+        if st1 == 0 {
+            return 1;
+        }
+        // neither of the node's view nor the next: older epochs, older views
+        let x0 = 0;
+        let x1 = 0;
+        if bpx_epoch[0] != bp_ce || v0 < bp_cv {
+            x0 = 1;
+        }
+        if bpx_epoch[1] != bp_ce || v1 < bp_cv {
+            x1 = 1;
+        }
+        if x0 == 1 && (x1 == 0 || v0 <= v1) {
+            return 0;
+        }
+        if x1 == 1 {
+            return 1;
+        }
+        return BP_NS + 1;
+    }
+    if (st0 != 0 && v < v0) || (st1 != 0 && v < v1) {
+        return BP_NS + 2;
+    }
+    return BP_NS;
+}
+
+// Places the part p (n bytes) bp_dec just read (e: its result) that peer
+// from sent at now (ms) in its slot (bp_pick, then bp_seq on it); lok: 0
+// when it does not come from its view's leader, 2 when the leader is not
+// known yet (the stream is provisional until a part with lok 1 or the
+// glue confirms it). bp_seq's BP_A_* actions (an abort of the stream a new
+// one replaced: BP_A_ABORT, BP_R_NEWER); bps_s is the slot (BP_NS: none)
+// and bps_* its stream.
+// Budget: today's static bound, ratchets down (bp_pick, the slot's load
+// and store and bp_seq).
+@insns(477)
+@span(p, n) fn bp_rx(p: u64, n: u64, e: u64, from: u64, lok: u64, now: u64) -> u64 {
+    let s = bp_pick(e, from, lok);
+    if s == BP_NS + 1 {
+        bps_s = BP_NS;
+        bps_why = BP_R_VIEW;
+        return BP_A_DROP;
+    }
+    if s == BP_NS + 2 {
+        bps_s = BP_NS;
+        return BP_A_STALE;
+    }
+    let ev = 0;
+    if e == 0 && s < BP_NS && bpx_st[s] != 0 && bpx_view[s] != bpd_view {
+        // a new stream reuses the slot
+        if bpx_st[s] == 1 {
+            ev = BP_A_ABORT;
+            bps_why = BP_R_NEWER;
+        }
+        bpx_st[s] = 0;
+    }
+    bp_load(s);
+    let a = bp_seq(p, n, e, from, lok, now) | ev;
+    if s >= BP_NS {
+        return a;
+    }
+    if (a & BP_A_BEGIN) != 0 {
+        bpx_ent[s] = 0;
+        bpx_nx[s] = 1;
+        if bpd_epoch == bp_ce && bpd_view <= bp_cv {
+            bpx_ent[s] = 1;
+            bpx_nx[s] = 0;
+        }
+        bpx_pv[s] = 0;
+        if lok == 2 {
+            bpx_pv[s] = 1;
+        }
+    } else if lok == 1 {
+        bpx_pv[s] = 0;
+    }
+    bp_store(s);
+    return a;
+}
+
+// The node is in view (epoch), finv its last finalized view, at now (ms):
+// on a new view, a slot whose view the node now entered starts its
+// timeout clock (bps_t) now. An ended stream of a finalized view, or one
+// BP_KEEP_MS after its last part or its view's start, goes. The slots it
+// emptied (bit s).
+// Budget: today's static bound, ratchets down (compares over both slots).
+@insns(124)
+@total fn bp_cur(epoch: u64, view: u64, finv: u64, now: u64) -> u64 {
+    if epoch != bp_ce || view != bp_cv {
+        bp_ce = epoch;
+        bp_cv = view;
+        let s = 0;
+        while s < BP_NS fuel BP_NS {
+            if bpx_st[s] != 0 && bpx_ent[s] == 0 && (bpx_epoch[s] != epoch || bpx_view[s] <= view) {
+                bpx_ent[s] = 1;
+                if bpx_t[s] < now {
+                    bpx_t[s] = now;
+                }
+            }
+            s = s + 1;
+        }
+    }
+    let d = 0;
+    let i = 0;
+    while i < BP_NS fuel BP_NS {
+        if bpx_st[i] == 2 {
+            let t = bpx_t[i];
+            if (bpx_epoch[i] == epoch && bpx_view[i] <= finv) || (now > t && now - t > BP_KEEP_MS) {
+                bpx_st[i] = 0;
+                d = d | (1 << i);
+            }
+        }
+        i = i + 1;
+    }
+    return d;
+}
+
+// Slot s's open stream of a view the node has entered, loaded for bp_tick
+// (then bp_store): 1; else 0.
+@total fn bp_due(s: u64) -> u64 {
+    if s >= BP_NS || bpx_st[s] != 1 || bpx_ent[s] == 0 {
+        return 0;
+    }
+    return bp_load(s);
+}
+
+// Slot s's provisional stream once its view's leader is known: ok 1 (the
+// leader is the stream's peer) confirms it; ok 0 aborts it, ended or not
+// (BP_R_LEADER): BP_A_ABORT, bps_s = s. 0 otherwise.
+@total fn bp_conf(s: u64, ok: u64) -> u64 {
+    if s >= BP_NS || bpx_st[s] == 0 || bpx_pv[s] == 0 {
+        return 0;
+    }
+    if ok == 1 {
+        bpx_pv[s] = 0;
+        return 0;
+    }
+    bpx_st[s] = 0;
+    bps_s = s;
+    bps_why = BP_R_LEADER;
+    return BP_A_ABORT;
+}
+
+// The channel 3 block of view v (epoch) arrived: a stream still open for v
+// or an earlier view goes (bit s: aborted, BP_R_BLOCK), an ended one of an
+// earlier view too (bit BP_NS + s: its block never came); bps_h is the
+// slot whose stream of v ended (its digest to compare; the glue empties it,
+// bp_drop), BP_NS when none. A later view's stream stays.
+// Budget: today's static bound, ratchets down (compares over both slots).
+@insns(92)
+@total fn bp_blk(epoch: u64, v: u64) -> u64 {
+    bps_h = BP_NS;
+    let d = 0;
+    let s = 0;
+    while s < BP_NS fuel BP_NS {
+        let st = bpx_st[s];
+        let w = bpx_view[s];
+        if st == 1 && v >= w {
+            bpx_st[s] = 0;
+            d = d | (1 << s);
+        }
+        if st == 2 && w < v {
+            bpx_st[s] = 0;
+            d = d | (1 << (BP_NS + s));
+        }
+        if st == 2 && w == v && bpx_epoch[s] == epoch {
+            bps_h = s;
+        }
+        s = s + 1;
+    }
+    return d;
+}
+
+// Slot s emptied.
+@total fn bp_drop(s: u64) -> u64 {
+    if s < BP_NS {
+        bpx_st[s] = 0;
+    }
+    return 0;
 }
 
 // ---- copies -----------------------------------------------------------------
