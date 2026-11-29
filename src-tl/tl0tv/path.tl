@@ -1,4 +1,4 @@
-// tvx/path.tl: the paths of one side of a tvx check (the tl0 source or the
+// tl0tv/path.tl: the paths of one side of a tl0tv check (the tl0 source or the
 // machine code), enumerated depth first by running the side again with a
 // prefix of fork decisions fixed (as tv0 does): each run follows the
 // decisions recorded so far, takes 0 at every new fork, and records the
@@ -13,7 +13,7 @@
 // number of stores so far is the memory version a load reads, tvp_ver) and
 // ends with an outcome (tvp_end): it returned a value, trapped (tl0's one
 // trap), faulted (the machine divided by zero) or went out of scope (an
-// operation tvx does not model; tvp_why says which).
+// operation tl0tv does not model; tvp_why says which).
 
 const TVP_DEC = 4096;
 const TVP_PATHS = 8192;
@@ -29,13 +29,15 @@ const TVP_TRAP = 2;
 const TVP_OOS = 3;
 const TVP_FAULT = 4;
 const TVP_EXIT = 5;
+// the source broke a callee's unchecked contract: nothing to compare
+const TVP_UB = 6;
 const TVP_PBUDGET = 20000;
 
 var tvp_dec: [u8; TVP_DEC];
 var tvp_ndec: u64;
 var tvp_nfix: u64;
 
-// The trap kind a source run halted with (tvx/src.tl tvq_chk).
+// The trap kind a source run halted with (tl0tv/src.tl tvq_chk).
 var tvp_tkind: u64;
 
 // The current run: its path condition (term, decision) and stores.
@@ -153,7 +155,7 @@ var tvp_facts: u64;
 }
 
 // Concrete memory (tvp_conc 1): bytes by address in an open-addressed
-// table, 0 where never written; tvx fills it from a counterexample's
+// table, 0 where never written; tl0tv fills it from a counterexample's
 // model before running both sides on it.
 const TVP_CMCAP = 65536;
 const TVP_CMMASK = 65535;
@@ -212,7 +214,7 @@ var tvp_cmu: [u8; TVP_CMCAP];
 
 // Pruning at forks: the assumptions of the function being checked, so a
 // fork that the path condition (with them and the facts so far) already
-// decides takes no decision (tvx/blast.tl answers).
+// decides takes no decision (tl0tv/blast.tl answers).
 var tvp_asm: u64;
 var tvp_prune: u64;
 // The side being run, and the paths it may enumerate before forks prune.
@@ -269,7 +271,7 @@ var tvp_nprune: u64;
     return 0;
 }
 
-// Give up on this run: an operation out of tvx's scope (why, at).
+// Give up on this run: an operation out of tl0tv's scope (why, at).
 @total fn tvp_oos(why: u64, at: u64) -> u64 {
     if tvp_why == 0 {
         tvp_why = why;

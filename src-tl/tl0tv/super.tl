@@ -1,7 +1,7 @@
-// tvx/super.tl: a souper-style search for what tl0c's code misses, over
-// the functions tvx validated (docs/CERTIFIED.md, "Superoptimisation").
+// tl0tv/super.tl: a souper-style search for what tl0c's code misses, over
+// the functions tl0tv validated (docs/CERTIFIED.md, "Superoptimisation").
 // For each window of one to three instructions inside a basic block of
-// the function's code, it computes the window's effect with tvx/mach.tl
+// the function's code, it computes the window's effect with tl0tv/mach.tl
 // (registers, flags, frame slots, stores, from fresh symbolic inputs) and
 // what the rest of the block needs of it (the registers it reads before
 // writing them, the condition codes it tests), then tries cheaper code:
@@ -16,7 +16,7 @@
 // instruction's class, x86dec.tl), then bytes. It reports; it changes no
 // code.
 //
-// Two assumptions beyond tvx's: rbp is the frame pointer (the window runs
+// Two assumptions beyond tl0tv's: rbp is the frame pointer (the window runs
 // with rbp = SP0 - 8 and rsp below it), and a register or condition code
 // the rest of the block neither reads nor writes is live past it, except
 // after a ret (rcx, rdx, rsi, rdi and the flags are dead there) or a call
@@ -1084,11 +1084,14 @@ var tvo_kbest: [u8; TVO_SCR];
     }
     tvo_nfound = wadd(tvo_nfound, 1);
     let p0 = tvo_ip[w];
-    put('t');
-    put('v');
-    put('o');
+    tl0tv_p(0);
+    tl0tv_put_sym(sym);
     put(' ');
-    tvx_put_sym(sym);
+    put('s');
+    put('u');
+    put('p');
+    put('e');
+    put('r');
     put(' ');
     put('+');
     put_num(wsub(p0, start));

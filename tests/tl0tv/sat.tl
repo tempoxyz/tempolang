@@ -1,4 +1,4 @@
-// tests/tvx_sat.tl: tests of tvx/sat.tl, the SAT backend of tvx. Exits 1
+// tests/tl0tv_sat.tl: tests of tl0tv/sat.tl, the SAT backend of tl0tv. Exits 1
 // on any failure.
 //
 //   1. Random formulas over at most 12 inputs (3-CNF and random gate
@@ -13,7 +13,7 @@
 //      at 6, 7 and 16 bits (the last within a budget of 20,000 conflicts).
 //   4. A corrupted lemma log, which the checker must reject (answer 3).
 //
-// Build: rt.tl tvx/sat.tl tests/tvx_sat.tl (tests/tvx_sat.files).
+// Build: rt.tl tl0tv/sat.tl tests/tl0tv_sat.tl (tests/tl0tv_sat.files).
 
 var tt_s: u64;
 @capacity(1000000, drop) var tt_fail: u64;
@@ -30,7 +30,7 @@ var tt_w: [u64; 8192];      // words of 64 literals: word k at 64 * k
 @capacity(128, drop) var tt_nw: u64;
 
 // Messages, separated by '|'.
-var tt_m: [u8; 1024] = "cnf|aig|php|add_ripple_vs_csel|add_vs_add1_high|add_eq_const|lt_vs_borrow|mul|corrupt_php|corrupt_adder| result | conflicts | lemmas | vars | clauses | ms|FAIL |ok|cases | sat | unsat |tvx_sat: |all passed|failures| bits| aig_nodes |cmp_msb_vs_lsb";
+var tt_m: [u8; 1024] = "cnf|aig|php|add_ripple_vs_csel|add_vs_add1_high|add_eq_const|lt_vs_borrow|mul|corrupt_php|corrupt_adder| result | conflicts | lemmas | vars | clauses | ms|FAIL |ok|cases | sat | unsat |tl0tv_sat: |all passed|failures| bits| aig_nodes |cmp_msb_vs_lsb";
 
 fn tt_say(k: u64) -> u64 {
     let i = 0;

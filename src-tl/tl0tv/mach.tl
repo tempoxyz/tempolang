@@ -1,6 +1,6 @@
-// tvx/mach.tl: the x86-64 machine code tl0c emitted, run on terms: a
+// tl0tv/mach.tl: the x86-64 machine code tl0c emitted, run on terms: a
 // decoder and the semantics of the instructions tl0c (and a superoptimiser
-// candidate, tvx/super.tl) uses, over registers, flags, the stack frame
+// candidate, tl0tv/super.tl) uses, over registers, flags, the stack frame
 // and memory. Anything else (an instruction or form below not listed, a
 // flag read the semantics does not define, an indirect jump) ends the path
 // out of scope rather than guessing.
@@ -13,9 +13,9 @@
 // SP0 (an input), so the frame's spills, pushes and the arguments past
 // the third are exact; and memory: every other address is the heap, where
 // a load is the term LD(version, address) and a store is a store event
-// (tvx/path.tl). The frame is not memory a tl0 program can reach (tl0
+// (tl0tv/path.tl). The frame is not memory a tl0 program can reach (tl0
 // locals have no address and a pointer argument never points into the
-// callee's frame), which is one of the assumptions tvx states.
+// callee's frame), which is one of the assumptions tl0tv states.
 //
 // The function's entry state is tl0c's calling convention: with 1 to 3
 // parameters, parameter k is in register np - 1 - k (the last in rax, then
@@ -23,7 +23,7 @@
 // (np - 1 - k); the return address at SP0; r10 the call depth, below
 // 8192 (assumed: depth exhaustion, like a stack overflow, is outside the
 // refinement); r11 the carry state (0 or 1 when the program uses carry
-// intrinsics, tvx/path.tl tvp_cy0); every other register an unknown
+// intrinsics, tl0tv/path.tl tvp_cy0); every other register an unknown
 // input. At its ret, the
 // convention holds when the return address is the entry one, rsp is SP0 +
 // 8, and rbx, rbp, r8 - r10 and r12 - r15 hold their entry values; r11
@@ -78,26 +78,12 @@ var tvm_mrm: u64;
 var tvm_maddr: u64;
 // a run ended: 1 returned, 2 trapped, 3 faulted, 4 out of scope, 5 exit
 var tvm_end: u64;
-// the code a candidate runs from (tvx/super.tl): positions at or past
-// TVM_SCR0 read tvm_scr
-const TVM_SCR0 = 0x40000000;
-var tvm_scr: [u8; 256];
-var tvm_nscr: u64;
 
 @total fn tvm_byte(p: u64) -> u64 {
     if p < ASM_CAP {
         return asm_code[p];
     }
-    if p >= TVM_SCR0 {
-        let q = p - TVM_SCR0;
-        if q < tvm_nscr && q < 256 {
-            return tvm_scr[q];
-        }
-    }
-    return 0x0b;
-}
-@total fn tvm_u32(p: u64) -> u64 {
-    return tvm_byte(p) | (tvm_byte(wadd(p, 1)) << 8) | (tvm_byte(wadd(p, 2)) << 16) | (tvm_byte(wadd(p, 3)) << 24);
+    return 0;
 }
 // The 32-bit value v sign-extended to 64 bits.
 @total fn tvm_sx32(v: u64) -> u64 {
@@ -332,61 +318,74 @@ var tvm_foff: u64;
     return v;
 }
 
-// ---- ModRM ----
+// ---- decoding: x86dec.tl ----
+// The instruction at a position is decoded by the shared decoder
+// (x86dec.tl xd_dec, the one tl0c's @insns budgets and jit_bound use): its
+// length, class, opcode and map, ModRM operands (the reg field with REX.R,
+// a register operand, or a memory operand's base, index, scale and
+// displacement) and a branch's target. tl0tv reads only what the decoder's
+// block does not keep: the REX byte's W and B bits (the byte at the
+// instruction's start; x86dec's xd_prefix classes the legacy prefixes,
+// which are out of scope) and an immediate, the instruction's last bytes.
+var tvm_xd: [u8; XD_SZ];
+// the end of the instruction being run
+var tvm_epc: u64;
 
-// Decode the ModRM (and SIB, displacement) at p: the reg field
-// (tvm_mreg), and a register operand (tvm_misreg, tvm_mrm) or a memory
-// operand's address term (tvm_maddr). The position after it.
-@total fn tvm_modrm(p: u64) -> u64 {
-    let m = tvm_byte(p);
-    let q = wadd(p, 1);
-    let md = m >> 6;
-    let rx = (tvm_rex >> 2) & 1;
-    let xx = (tvm_rex >> 1) & 1;
-    let bx = tvm_rex & 1;
-    tvm_mreg = ((m >> 3) & 7) | (rx << 3);
-    let rm = m & 7;
-    if md == 3 {
-        tvm_misreg = 1;
-        tvm_mrm = rm | (bx << 3);
-        return q;
+// Decode the instruction at p0: 0 when it is out of scope (a legacy
+// prefix, VEX / EVEX, a byte x86dec does not know, a rip-relative operand).
+@total fn tvm_decode(p0: u64) -> u64 {
+    let s = bufaddr(tvm_xd);
+    xd_set(s, XD_W_LIM, ASM_CAP);
+    let n = xd_dec(s, p0);
+    tvm_rex = 0;
+    let b = tvm_byte(p0);
+    if xd_prefix(b) {
+        tvm_oos(10);
+        return 0;
     }
-    tvm_misreg = 0;
-    let base = tvt_k(0);
-    let idx = tvt_k(0);
-    let nobase = 0;
-    if rm == 4 {
-        let sib = tvm_byte(q);
-        q = wadd(q, 1);
-        let sc = sib >> 6;
-        let ix = ((sib >> 3) & 7) | (xx << 3);
-        let bs = (sib & 7) | (bx << 3);
-        if ix != 4 {
-            idx = tvt_shl(tvm_reg(ix), tvt_k(sc));
+    if xd_get(s, XD_W_K) == TZ_K_UNK || xd_get(s, XD_W_VEX) != 0 || n == 0 || n > 15 {
+        tvm_oos(18);
+        return 0;
+    }
+    if (b & 0xf0) == 0x40 {
+        tvm_rex = b;
+    }
+    tvm_epc = wadd(p0, n);
+    tvm_pc = tvm_epc;
+    tvm_mreg = xd_get(s, XD_W_REGX) & 15;
+    tvm_misreg = xd_get(s, XD_W_MEM) == 0;
+    tvm_mrm = xd_get(s, XD_W_RM3) & 15;
+    tvm_maddr = tvt_k(0);
+    if xd_get(s, XD_W_MEM) {
+        let bs = xd_get(s, XD_W_BASE);
+        let ix = xd_get(s, XD_W_IDX);
+        if bs == XD_RIP {
+            tvm_oos(7);
+            return 0;
         }
-        if (sib & 7) == 5 && md == 0 {
-            nobase = 1;
-        } else {
+        let base = tvt_k(0);
+        if bs < 16 {
             base = tvm_reg(bs);
         }
-    } else if rm == 5 && md == 0 {
-        // rip-relative
-        tvm_oos(7);
-        tvm_maddr = tvt_k(0);
-        return wadd(q, 4);
-    } else {
-        base = tvm_reg(rm | (bx << 3));
+        let idx = tvt_k(0);
+        if ix < 16 {
+            idx = tvt_mul(tvm_reg(ix), tvt_k(xd_get(s, XD_W_SCALE)));
+        }
+        tvm_maddr = tvt_add(tvt_add(base, idx), tvt_k(xd_get(s, XD_W_DISP)));
     }
-    let disp = 0;
-    if md == 1 {
-        disp = tvm_sx8(tvm_byte(q));
-        q = wadd(q, 1);
-    } else if md == 2 || nobase {
-        disp = tvm_sx32(tvm_u32(q));
-        q = wadd(q, 4);
+    return 1;
+}
+
+// The immediate: the instruction's last n bytes, little-endian.
+@total fn tvm_imm(n: u64) -> u64 {
+    let v = 0;
+    let i = 0;
+    while i < n && i < 8 fuel 8 {
+        let q = wsub(tvm_epc, n - i);
+        v = v | (tvm_byte(q) << (8 * i));
+        i = i + 1;
     }
-    tvm_maddr = tvt_add(tvt_add(base, idx), tvt_k(disp));
-    return q;
+    return v;
 }
 
 @total fn tvm_rmrd(w: u64) -> u64 {
@@ -425,7 +424,7 @@ var tvm_foff: u64;
     return tvt_shr(x, tvt_k(63));
 }
 
-// What the instructions run since tvx/super.tl last cleared them read of
+// What the instructions run since tl0tv/super.tl last cleared them read of
 // the flags (tvm_fread, tvm_ccmask: a bit per condition code) and whether
 // they wrote them (tvm_fwrite), and the heap loads they made.
 var tvm_fread: u64;
@@ -592,27 +591,19 @@ var tvm_lda: [u64; TVM_LDS];
 
 // Run the instruction at tvm_pc; tvm_end is set when the path ended.
 @total fn tvm_step() -> u64 {
-    let p = tvm_pc;
-    let b = tvm_byte(p);
-    tvm_rex = 0;
-    if b == 0x66 || b == 0x67 || b == 0xf0 || b == 0xf2 || b == 0xf3 || b == 0x2e || b == 0x3e || b == 0x26 || b == 0x36 || b == 0x64 || b == 0x65 {
-        tvm_oos(10);
+    let p0 = tvm_pc;
+    if !tvm_decode(p0) {
         return 0;
     }
-    if (b & 0xf0) == 0x40 {
-        tvm_rex = b;
-        p = wadd(p, 1);
-        b = tvm_byte(p);
-    }
-    p = wadd(p, 1);
+    let b = xd_get(bufaddr(tvm_xd), XD_W_OP);
     let wq = (tvm_rex >> 3) & 1;
     let w = 32;
     if wq {
         w = 64;
     }
     let bx = tvm_rex & 1;
-    if b == 0x0f {
-        return tvm_step0f(p, w);
+    if xd_get(bufaddr(tvm_xd), XD_W_MAP) == 1 {
+        return tvm_step0f(b, w);
     }
     // ALU r/m, r and r, r/m and the accumulator forms
     if b < 0x40 && (b & 7) < 6 {
@@ -623,20 +614,16 @@ var tvm_lda: [u64; TVM_LDS];
             let imm = 0;
             if f == 4 {
                 ww = 8;
-                imm = tvm_sx8(tvm_byte(p));
-                p = wadd(p, 1);
+                imm = tvm_sx8(tvm_imm(1));
             } else {
-                imm = tvm_sx32(tvm_u32(p));
-                p = wadd(p, 4);
+                imm = tvm_sx32(tvm_imm(4));
             }
             let r = tvm_alu(op, tvm_rd(0, ww), tvt_k(imm & tvm_mask(ww)), ww);
             if op != 7 {
                 tvm_wr(0, ww, r);
             }
-            tvm_pc = p;
-            return 0;
+                return 0;
         }
-        p = tvm_modrm(p);
         let ww = w;
         if f == 0 || f == 2 {
             ww = 8;
@@ -652,40 +639,32 @@ var tvm_lda: [u64; TVM_LDS];
                 tvm_wr(tvm_mreg, ww, r);
             }
         }
-        tvm_pc = p;
         return 0;
     }
     if b == 0x80 || b == 0x81 || b == 0x83 {
-        p = tvm_modrm(p);
         let ww = w;
         let imm = 0;
         if b == 0x80 {
             ww = 8;
-            imm = tvm_byte(p);
-            p = wadd(p, 1);
+            imm = tvm_imm(1);
         } else if b == 0x83 {
-            imm = tvm_sx8(tvm_byte(p));
-            p = wadd(p, 1);
+            imm = tvm_sx8(tvm_imm(1));
         } else {
-            imm = tvm_sx32(tvm_u32(p));
-            p = wadd(p, 4);
+            imm = tvm_sx32(tvm_imm(4));
         }
         let op = tvm_mreg & 7;
         let r = tvm_alu(op, tvm_rmrd(ww), tvt_k(imm & tvm_mask(ww)), ww);
         if op != 7 {
             tvm_rmwr(ww, r);
         }
-        tvm_pc = p;
         return 0;
     }
     if b == 0x84 || b == 0x85 {
-        p = tvm_modrm(p);
         let ww = w;
         if b == 0x84 {
             ww = 8;
         }
         tvm_alu(4, tvm_rmrd(ww), tvm_rd(tvm_mreg, ww), ww);
-        tvm_pc = p;
         return 0;
     }
     if b == 0xa8 || b == 0xa9 {
@@ -693,108 +672,83 @@ var tvm_lda: [u64; TVM_LDS];
         let imm = 0;
         if b == 0xa8 {
             ww = 8;
-            imm = tvm_byte(p);
-            p = wadd(p, 1);
+            imm = tvm_imm(1);
         } else {
-            imm = tvm_sx32(tvm_u32(p));
-            p = wadd(p, 4);
+            imm = tvm_sx32(tvm_imm(4));
         }
         tvm_alu(4, tvm_rd(0, ww), tvt_k(imm & tvm_mask(ww)), ww);
-        tvm_pc = p;
         return 0;
     }
     if b == 0x88 || b == 0x89 {
-        p = tvm_modrm(p);
         let ww = w;
         if b == 0x88 {
             ww = 8;
         }
         tvm_rmwr(ww, tvm_rd(tvm_mreg, ww));
-        tvm_pc = p;
         return 0;
     }
     if b == 0x8a || b == 0x8b {
-        p = tvm_modrm(p);
         let ww = w;
         if b == 0x8a {
             ww = 8;
         }
         tvm_wr(tvm_mreg, ww, tvm_rmrd(ww));
-        tvm_pc = p;
         return 0;
     }
     if b == 0x8d {
-        p = tvm_modrm(p);
         if tvm_misreg {
             tvm_oos(11);
             return 0;
         }
         tvm_wr(tvm_mreg, w, tvm_maddr);
-        tvm_pc = p;
         return 0;
     }
     if b == 0xc6 || b == 0xc7 {
-        p = tvm_modrm(p);
         if (tvm_mreg & 7) != 0 {
             tvm_oos(12);
             return 0;
         }
         if b == 0xc6 {
-            let imm = tvm_byte(p);
-            p = wadd(p, 1);
+            let imm = tvm_imm(1);
             tvm_rmwr(8, tvt_k(imm));
         } else {
-            let imm = tvm_sx32(tvm_u32(p));
-            p = wadd(p, 4);
+            let imm = tvm_sx32(tvm_imm(4));
             tvm_rmwr(w, tvt_k(imm & tvm_mask(w)));
         }
-        tvm_pc = p;
         return 0;
     }
     if b >= 0xb8 && b <= 0xbf {
         let r = (b & 7) | (bx << 3);
         if wq {
-            let lo = tvm_u32(p);
-            let hi = tvm_u32(wadd(p, 4));
-            tvm_wr(r, 64, tvt_k(lo | (hi << 32)));
-            p = wadd(p, 8);
+            tvm_wr(r, 64, tvt_k(tvm_imm(8)));
         } else {
-            tvm_wr(r, 32, tvt_k(tvm_u32(p)));
-            p = wadd(p, 4);
+            tvm_wr(r, 32, tvt_k(tvm_imm(4)));
         }
-        tvm_pc = p;
         return 0;
     }
     if b >= 0x50 && b <= 0x57 {
         tvm_push(tvm_reg((b & 7) | (bx << 3)));
-        tvm_pc = p;
         return 0;
     }
     if b >= 0x58 && b <= 0x5f {
         let v = tvm_pop();
         tvm_setreg((b & 7) | (bx << 3), v);
-        tvm_pc = p;
         return 0;
     }
     if b == 0x68 {
-        tvm_push(tvt_k(tvm_sx32(tvm_u32(p))));
-        tvm_pc = wadd(p, 4);
+        tvm_push(tvt_k(tvm_sx32(tvm_imm(4))));
         return 0;
     }
     if b == 0x6a {
-        tvm_push(tvt_k(tvm_sx8(tvm_byte(p))));
-        tvm_pc = wadd(p, 1);
+        tvm_push(tvt_k(tvm_sx8(tvm_imm(1))));
         return 0;
     }
     if b == 0x69 || b == 0x6b {
-        p = tvm_modrm(p);
         let imm = 0;
         if b == 0x6b {
-            imm = tvm_sx8(tvm_byte(p));
-            p = wadd(p, 1);
+            imm = tvm_sx8(tvm_imm(1));
         } else {
-            imm = tvm_sx32(tvm_u32(p));
-            p = wadd(p, 4);
+            imm = tvm_sx32(tvm_imm(4));
         }
         if w != 64 {
             tvm_oos(13);
@@ -802,14 +756,12 @@ var tvm_lda: [u64; TVM_LDS];
         }
         tvm_wr(tvm_mreg, 64, tvt_mul(tvm_rmrd(64), tvt_k(imm)));
         tvm_setf(TVF_NONE, 0, 0, 0, 64);
-        tvm_pc = p;
         return 0;
     }
     if b == 0xf7 {
-        return tvm_stepf7(p, w);
+        return tvm_stepf7(w);
     }
     if b == 0xff {
-        p = tvm_modrm(p);
         let op = tvm_mreg & 7;
         if op == 0 || op == 1 {
             // inc and dec keep CF: carried over, not read
@@ -826,23 +778,19 @@ var tvm_lda: [u64; TVM_LDS];
             tvm_rmwr(w, r);
             tvm_setf(TVF_INC, x, 0, r, w);
             tvm_fcf = cf;
-            tvm_pc = p;
-            return 0;
+                return 0;
         }
         if op == 6 {
             tvm_push(tvm_rmrd(64));
-            tvm_pc = p;
-            return 0;
+                return 0;
         }
         tvm_oos(14);
         return 0;
     }
     if b == 0xc1 || b == 0xd1 || b == 0xd3 {
-        p = tvm_modrm(p);
         let n = tvt_k(1);
         if b == 0xc1 {
-            n = tvt_k(tvm_byte(p) & 63);
-            p = wadd(p, 1);
+            n = tvt_k(tvm_imm(1) & 63);
         } else if b == 0xd3 {
             n = tvm_rd(1, 64);
         }
@@ -861,8 +809,7 @@ var tvm_lda: [u64; TVM_LDS];
                 tvm_rmwr(32, r32);
                 tvm_setf(TVF_CF, 0, 0, 0, 32);
                 tvm_fcf = cf;
-                tvm_pc = p;
-                return 0;
+                        return 0;
             }
             tvm_oos(15);
             return 0;
@@ -894,26 +841,21 @@ var tvm_lda: [u64; TVM_LDS];
             tvm_setf(TVF_CF, 0, 0, 0, 64);
             tvm_fcf = cf;
         }
-        tvm_pc = p;
         return 0;
     }
     if b == 0xe8 {
-        let t = wadd(wadd(p, 4), tvm_sx32(tvm_u32(p)));
+        let t = xd_get(bufaddr(tvm_xd), XD_W_TGT);
         if tvm_depth >= 32 {
             tvm_oos(16);
             return 0;
         }
         tvm_depth = tvm_depth + 1;
-        tvm_push(tvt_k(TVM_RTAG | wadd(p, 4)));
+        tvm_push(tvt_k(TVM_RTAG | tvm_epc));
         tvm_pc = t;
         return 0;
     }
-    if b == 0xe9 {
-        tvm_pc = wadd(wadd(p, 4), tvm_sx32(tvm_u32(p)));
-        return 0;
-    }
-    if b == 0xeb {
-        tvm_pc = wadd(wadd(p, 1), tvm_sx8(tvm_byte(p)));
+    if b == 0xe9 || b == 0xeb {
+        tvm_pc = xd_get(bufaddr(tvm_xd), XD_W_TGT);
         return 0;
     }
     if b >= 0x70 && b <= 0x7f {
@@ -921,11 +863,8 @@ var tvm_lda: [u64; TVM_LDS];
         if c == 0 {
             return 0;
         }
-        let nx = wadd(p, 1);
         if tvp_fork(c) {
-            tvm_pc = wadd(nx, tvm_sx8(tvm_byte(p)));
-        } else {
-            tvm_pc = nx;
+            tvm_pc = xd_get(bufaddr(tvm_xd), XD_W_TGT);
         }
         return 0;
     }
@@ -944,7 +883,6 @@ var tvm_lda: [u64; TVM_LDS];
         return 0;
     }
     if b == 0x90 {
-        tvm_pc = p;
         return 0;
     }
     if b == 0xf5 {
@@ -956,33 +894,26 @@ var tvm_lda: [u64; TVM_LDS];
         }
         tvm_setf(TVF_CF, 0, 0, 0, 64);
         tvm_fcf = tvt_bnot(cf);
-        tvm_pc = p;
         return 0;
     }
     if b == 0xf8 || b == 0xf9 {
         tvm_setf(TVF_CF, 0, 0, 0, 64);
         tvm_fcf = tvt_k(b & 1);
-        tvm_pc = p;
         return 0;
     }
     tvm_oos(18);
     return 0;
 }
 
-// The 0x0f opcodes (p after the 0x0f).
-@total fn tvm_step0f(p0: u64, w: u64) -> u64 {
-    let b = tvm_byte(p0);
-    let p = wadd(p0, 1);
+// The 0x0f opcodes (b the second byte).
+@total fn tvm_step0f(b: u64, w: u64) -> u64 {
     if b >= 0x80 && b <= 0x8f {
         let c = tvm_cond(b & 15);
         if c == 0 {
             return 0;
         }
-        let nx = wadd(p, 4);
         if tvp_fork(c) {
-            tvm_pc = wadd(nx, tvm_sx32(tvm_u32(p)));
-        } else {
-            tvm_pc = nx;
+            tvm_pc = xd_get(bufaddr(tvm_xd), XD_W_TGT);
         }
         return 0;
     }
@@ -991,9 +922,7 @@ var tvm_lda: [u64; TVM_LDS];
         if c == 0 {
             return 0;
         }
-        p = tvm_modrm(p);
         tvm_rmwr(8, c);
-        tvm_pc = p;
         return 0;
     }
     if b >= 0x40 && b <= 0x4f {
@@ -1001,28 +930,22 @@ var tvm_lda: [u64; TVM_LDS];
         if c == 0 {
             return 0;
         }
-        p = tvm_modrm(p);
         let x = tvm_rmrd(w);
         let y = tvm_rd(tvm_mreg, w);
         tvm_wr(tvm_mreg, w, tvt_ite(c, x, y));
-        tvm_pc = p;
         return 0;
     }
     if b == 0xb6 {
-        p = tvm_modrm(p);
         tvm_wr(tvm_mreg, w, tvm_rmrd(8));
-        tvm_pc = p;
         return 0;
     }
     if b == 0xaf {
-        p = tvm_modrm(p);
         if w != 64 {
             tvm_oos(13);
             return 0;
         }
         tvm_wr(tvm_mreg, 64, tvt_mul(tvm_rd(tvm_mreg, 64), tvm_rmrd(64)));
         tvm_setf(TVF_NONE, 0, 0, 0, 64);
-        tvm_pc = p;
         return 0;
     }
     if b >= 0xc8 && b <= 0xcf {
@@ -1032,12 +955,10 @@ var tvm_lda: [u64; TVM_LDS];
         }
         let r = (b & 7) | ((tvm_rex & 1) << 3);
         tvm_setreg(r, tvt_bswap(tvm_reg(r)));
-        tvm_pc = p;
         return 0;
     }
     if b == 0x18 || b == 0x1f {
         // prefetch, nop
-        tvm_pc = tvm_modrm(p);
         return 0;
     }
     if b == 0x0b {
@@ -1058,15 +979,12 @@ var tvm_lda: [u64; TVM_LDS];
     return 0;
 }
 
-// 0xf7: test, not, neg, mul, imul, div, idiv of r/m (p after the opcode).
-@total fn tvm_stepf7(p0: u64, w: u64) -> u64 {
-    let p = tvm_modrm(p0);
+// 0xf7: test, not, neg, mul, imul, div, idiv of r/m.
+@total fn tvm_stepf7(w: u64) -> u64 {
     let op = tvm_mreg & 7;
     if op == 0 {
-        let imm = tvm_sx32(tvm_u32(p));
-        p = wadd(p, 4);
+        let imm = tvm_sx32(tvm_imm(4));
         tvm_alu(4, tvm_rmrd(w), tvt_k(imm & tvm_mask(w)), w);
-        tvm_pc = p;
         return 0;
     }
     if w != 64 {
@@ -1104,7 +1022,6 @@ var tvm_lda: [u64; TVM_LDS];
         tvm_oos(23);
         return 0;
     }
-    tvm_pc = p;
     return 0;
 }
 

@@ -1,4 +1,4 @@
-// tvx/sat.tl: the SAT backend of tvx, the translation validator that proves
+// tl0tv/sat.tl: the SAT backend of tl0tv, the translation validator that proves
 // bitvector equivalences. The caller bit-blasts its terms into an
 // and-inverter graph (AIG) with tvs_input, tvs_and and the gates built from
 // it, and asks tvs_solve whether some assignment of the inputs makes a

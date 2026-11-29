@@ -24,7 +24,9 @@
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
 #              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh, tests/xe/big.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full),
-#              val_full (and par), sync_bench, fin_follow; tlnet, bloat and rpconly run only when named
+#              val_full (and par), sync_bench, fin_follow; tlnet, bloat, rpconly and
+#              tl0tv (tl0c's machine code against tl0's semantics,
+#              scripts/tl0tv.sh) run only when named
 #              (their validators run for minutes; tlnet also runs rpconly,
 #              and CI gives them their own job)
 #   SHARD=i/n  only the i-th of n slices of src-tl/tests, of the oracle's
@@ -627,6 +629,19 @@ if [ -f scripts/tv0.sh ] && grp tv && want tv0; then
     bad tv0 "$(grep '^FAIL' "$T/tv0" | head -n 3 | tr '\n' ' ') $(tail -n 2 "$T/tv0" | tr '\n' ' ')"
   fi
   took tv0
+fi
+
+# HOOK: translation validation of tl0c's machine code (scripts/tl0tv.sh,
+# src-tl/tl0tv/: every function of exec/word.tl, and of src-tl/std when it is
+# there, against its tl0 semantics; its solver's test; planted bugs refuted).
+# A group of its own, run only when named: GROUP=tl0tv.
+if [ -f scripts/tl0tv.sh ] && case ",${GROUP:-}," in *,tl0tv,*) true ;; *) false ;; esac && want tl0tv; then
+  if TL0C="$TL0C" JOBS="$BUILD_JOBS" sh scripts/tl0tv.sh > "$T/tl0tv" 2>&1; then
+    ok "tl0tv ($(grep '^tl0tv: [0-9]' "$T/tl0tv" | tail -n 1 | sed 's/^tl0tv: //; s/ translation-validated.*//'); $(tail -n 1 "$T/tl0tv"))"
+  else
+    bad tl0tv "$(grep '^FAIL' "$T/tl0tv" | head -n 3 | tr '\n' ' ') $(tail -n 2 "$T/tl0tv" | tr '\n' ' ')"
+  fi
+  took tl0tv
 fi
 
 # HOOK: the tl-ledger language tests (scripts/lang2-test.sh: tests/lang2
