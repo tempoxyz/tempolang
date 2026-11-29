@@ -1791,10 +1791,28 @@ n bytes at m; epoll_ctl (233) 12 bytes at ev or a zero ev; epoll_wait
 (232) of (ep, ev, k, ms) 12 bytes per event; clone (56) with a constant
 flags word of CLONE_FILES, CLONE_PARENT and the exit signal only and zero
 stack, id and TLS addresses (a fork that may share the file table or be
-its parent's sibling: tl0c/units.tl counts it as a fork). `exit`
-is proven: it halts as asked. Others, such as open, rename and execve (a
-path's bytes run to its NUL), writev, sendmsg and recvmsg (their iovecs
-point anywhere) and mmap and munmap, stay raw. The file, event and process
+its parent's sibling: tl0c/units.tl counts it as a fork); open (2) of
+(path, flags, mode) and rename (82) of (from, to) with every path in a
+region of PATH_MAX (4096) bytes, as far as the kernel reads a path
+whatever its NUL, open's flags a constant of the access mode, O_CREAT,
+O_EXCL, O_NOCTTY, O_TRUNC, O_APPEND, O_NONBLOCK, O_DSYNC, O_DIRECTORY,
+O_NOFOLLOW and O_CLOEXEC only (no O_PATH, O_TMPFILE or O_DIRECT) and its
+mode at most 07777; mmap (9) read-only of a file, (0, n, PROT_READ,
+flags, fd, off) with flags a constant of MAP_SHARED or MAP_PRIVATE plus at
+most MAP_NORESERVE and MAP_POPULATE (`sf_mmap_ro`: fresh pages, none of the
+program's touched), and mmap MAP_FIXED | MAP_PRIVATE (and MAP_POPULATE)
+of a file with PROT_READ or PROT_READ | PROT_WRITE over (a, n) with n
+bytes at a (pages the program owns, replaced). A `let h = syscall6(9, ...);`
+of a read-only file mmap whose length is a stable local n gives h the
+form of a span of n bytes that holds only where the prover knows h below
+2^47 (no hint, so a mapping lies below; -errno lies above): after
+`if h >= 2^47 { ... return }` or inside `if h < 2^47 { ... }` (region.tl
+`rg_let`, `rg_name`). `exit`
+is proven: it halts as asked. Others, such as execve (a path),
+writev, sendmsg and recvmsg (their iovecs point anywhere), other mmaps,
+munmap, mremap and mprotect (they unmap or remap pages regions rely on),
+stay raw. `tests/safety/ok_sys_path.tl`, `reject_sys_mmap_unchecked.tl`,
+`reject_sys_open_short.tl` and `reject_sys_open_path.tl` pin these. The file, event and process
 leaves this proves dropped `@trusted` (dbx_epoll_create, dbx_epoll_ctl,
 dbx_epoll_wait, vd_fsync, pax_clonep, bs_sys_end, bs_sys_trunc,
 np_nonblock, nd_getppid, nd_getaff, dd_sys_fsize, dd_sys_pread, ut_fsize,

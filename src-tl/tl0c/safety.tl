@@ -4660,8 +4660,18 @@ fn sf_unary() -> u64 {
 // ev) twelve at ev or a zero ev; epoll_wait (ep, ev, k, ms) twelve per
 // event; clone with a constant flags word of CLONE_FILES, CLONE_PARENT
 // and the exit signal only and no stack or id addresses (a fork that may
-// share the file table or be its parent's sibling). Others (open, rename, execve: a path's bytes run to a NUL;
-// writev, sendmsg, recvmsg: their iovecs point anywhere; mmap, munmap)
+// share the file table or be its parent's sibling); open (path, flags,
+// mode) and rename (from, to) with every path in a region of PATH_MAX
+// (4096) bytes, which is as far as the kernel reads a path whatever its
+// NUL, open's flags a constant of access mode, O_CREAT, O_EXCL, O_NOCTTY,
+// O_TRUNC, O_APPEND, O_NONBLOCK, O_DSYNC, O_DIRECTORY, O_NOFOLLOW and
+// O_CLOEXEC only (no O_PATH, O_TMPFILE or O_DIRECT) and its mode at most
+// 07777; mmap read-only of a file (sf_mmap_ro), which maps new pages
+// and touches none of ours, and mmap MAP_FIXED | MAP_PRIVATE (optionally
+// MAP_POPULATE) of a file over n bytes at a region with n bytes, which
+// replaces pages the program already owns. Others (execve: a path;
+// writev, sendmsg, recvmsg: their iovecs point anywhere; other mmaps,
+// munmap, mremap, mprotect: they unmap or remap pages regions rely on)
 // stay raw.
 fn sf_sys_ok(base: u64) -> u64 {
     if base >= SF_ARGS - 7 {
@@ -4736,11 +4746,41 @@ fn sf_sys_ok(base: u64) -> u64 {
         let k = sf_ash[base + 3];
         return k <= 1024 && rg_span_ok(base + 2, SF_NONE, k * 12);
     }
+    if v == 2 {
+        let f = sf_ash[base + 2];
+        return rg_span_ok(base + 1, SF_NONE, 4096) && sf_asl[base + 2] == f && (f & 18446744073708822588) == 0 && sf_ash[base + 3] <= 4095;
+    }
+    if v == 82 {
+        return rg_span_ok(base + 1, SF_NONE, 4096) && rg_span_ok(base + 2, SF_NONE, 4096);
+    }
+    if v == 9 {
+        if sf_mmap_ro(base) {
+            return 1;
+        }
+        let p = sf_ash[base + 3];
+        let f = sf_ash[base + 4];
+        return sf_asl[base + 3] == p && (p == 1 || p == 3) && sf_asl[base + 4] == f && (f == 18 || f == 32786) && rg_span_ok(base + 1, base + 2, 0);
+    }
     if v == 56 {
         let f = sf_ash[base + 1];
         return sf_asl[base + 1] == f && (f & 18446744073709517568) == 0 && sf_ash[base + 2] == 0 && sf_ash[base + 3] == 0 && sf_ash[base + 4] == 0 && sf_ash[base + 5] == 0;
     }
     return 0;
+}
+
+// mmap(0, n, PROT_READ, flags, fd, off) at stack index base: no hint,
+// read-only, flags a constant of MAP_SHARED or MAP_PRIVATE with at most
+// MAP_NORESERVE and MAP_POPULATE besides (no MAP_FIXED or
+// MAP_ANONYMOUS). The kernel maps fresh pages below 2^47 (no hint) or
+// fails with -errno, at or above it; the result is a span of n bytes
+// where a stable local holds it and is known below 2^47 (rg_let).
+@total fn sf_mmap_ro(base: u64) -> u64 {
+    if base >= SF_ARGS - 7 {
+        return 0;
+    }
+    let p = sf_ash[base + 3];
+    let f = sf_ash[base + 4];
+    return sf_asl[base] == 9 && sf_ash[base] == 9 && sf_ash[base + 1] == 0 && sf_asl[base + 3] == p && p == 1 && sf_asl[base + 4] == f && ((f & 3) == 1 || (f & 3) == 2) && (f & 18446744073709502460) == 0;
 }
 
 // A call after "(": its arguments, cost and sites; rlo/rhi its result.
@@ -5009,11 +5049,19 @@ fn sf_call(n: u64) -> u64 {
         // mmap itself is hint-less and its stub traps on an error return.
         sf_rhi = SF_ADDR_TOP;
     }
+    if n == S_SYSCALL6 {
+        rg_mmt = 0;
+    }
     if n == S_ARENA {
         if base >= SF_ARGS {
             fail_at(1, 0);
         }
         rg_arena(sf_asl[base], sf_ass[base]);
+    } else if n == S_SYSCALL6 && na == 7 && at >= 2 && sf_mmap_ro(base) {
+        if base >= SF_ARGS - 7 {
+            fail_at(1, 0);
+        }
+        rg_mmap(sf_csub(at, 2), sf_ass[base + 2]);
     } else if n == S_BUFADDR && na == 1 && bab < SYM_CAP && gv_def[bab] && ty_kind[gv_ty[bab]] == TYK_ARR {
         // bufaddr(g) of a global array: g's bytes, as g itself (rg_name).
         rg_none();
@@ -5552,6 +5600,8 @@ fn sf_stmt() -> u64 {
         sf_bind(n, sf_rlo, sf_rhi);
         // A call's open when-clauses wait on n (tl0c/ensures.tl).
         es_let(n, ls, sf_csub(tp, 1));
+        rg_lls = ls;
+        rg_lle = sf_csub(tp, 1);
         rg_let(n);
         if must {
             sf_pend(n, line);

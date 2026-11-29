@@ -449,6 +449,14 @@ check0 < tests/safety/ok_sys_file.tl => tests/safety/ok_sys_file.report
 !1 check0 < tests/safety/reject_sys_clone_vm.tl => tests/safety/reject_sys_clone_vm.report
 !1 build0 < tests/safety/reject_sys_epoll_short.tl => tests/safety/reject_sys_epoll_short.out
 !1 check0 < tests/safety/reject_sys_epoll_short.tl => tests/safety/reject_sys_epoll_short.report
+build0 < tests/safety/ok_sys_path.tl
+check0 < tests/safety/ok_sys_path.tl => tests/safety/ok_sys_path.report
+!1 build0 < tests/safety/reject_sys_mmap_unchecked.tl => tests/safety/reject_sys_mmap_unchecked.out
+!1 check0 < tests/safety/reject_sys_mmap_unchecked.tl => tests/safety/reject_sys_mmap_unchecked.report
+!1 build0 < tests/safety/reject_sys_open_short.tl => tests/safety/reject_sys_open_short.out
+!1 check0 < tests/safety/reject_sys_open_short.tl => tests/safety/reject_sys_open_short.report
+!1 build0 < tests/safety/reject_sys_open_path.tl => tests/safety/reject_sys_open_path.out
+!1 check0 < tests/safety/reject_sys_open_path.tl => tests/safety/reject_sys_open_path.report
 build0 < tests/safety/ok_infer.tl
 check0 < tests/safety/ok_infer.tl => tests/safety/ok_infer.report
 build0 < tests/safety/ok_infer_widen.tl
