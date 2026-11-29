@@ -95,6 +95,14 @@ var xn_lrec: u64;
     return st_spf_tab(st_stab, st_scap, h, stage);
 }
 
+// A seen slot x3 is about to read (the expiring-nonce precompile's seen[h]
+// of a candidate; k32 its raw slot): over disk3 noted, so its record-table
+// miss is answered from the nonce ring's tables (xe_nst_d3.tl); nothing
+// here.
+@total @span(k32, 32) fn xn_seen_note(k32: u64) -> u64 {
+    return 0;
+}
+
 @total fn xn_hpf(h: u64) -> u64 {
     if h != 0 {
         prefetch(h);

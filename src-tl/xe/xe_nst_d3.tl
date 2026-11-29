@@ -52,6 +52,26 @@ const XN_NOREC = 18446744073709551615;
     return 0;
 }
 
+// xe_nst.tl's xn_seen_note: noted as the handler notes a seen slot it
+// derives (node/handler.tl hd_seen_note), so disk3's record-table miss of
+// it is answered from the nonce ring's tables (node/state_disk3_hot.tl
+// d3h_noted: a seen slot the tables do not name is zero) instead of a
+// store read on L.
+@span(k32, 32) fn xn_seen_note(k32: u64) -> u64 {
+    return hd_seen_note(k32);
+}
+
+// 1 when a20 is the expiring-nonce precompile and its ring and seen tables
+// answer the record table's misses (node/state_disk3_hot.tl, held: d3h_st
+// 1): its ring slots and seen entries are read from memory there, so a
+// prefetch would only read their pages from the device.
+@span(a20, 20) fn xn_d3h_holds(a20: u64) -> u64 {
+    if d3h_st != 1 {
+        return 0;
+    }
+    return mem_eq(a20, bufaddr(d3h_naddr), 20);
+}
+
 @total fn xn_hpf(h: u64) -> u64 {
     return 0;
 }
@@ -113,7 +133,7 @@ fn xn_pf_on() -> u64 {
 }
 
 @span(a20, 20, k32, 32) fn xn_pf(a20: u64, k32: u64) -> u64 {
-    if xn_pf_on() == 0 {
+    if xn_pf_on() == 0 || xn_d3h_holds(a20) == 1 {
         return 0;
     }
     xn_pf_start();

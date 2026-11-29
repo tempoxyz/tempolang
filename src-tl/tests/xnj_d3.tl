@@ -21,3 +21,10 @@ fn xnj_pools() -> u64 {
     d_gs = rt_alloc(D_GSB);
     return 0;
 }
+
+// node/handler.tl's hd_seen_note, which xe_nst_d3.tl's xn_seen_note calls
+// (x3's candidates' seen slots): this build links no handler, and its
+// driver notes nothing.
+@span(k32, 32) fn hd_seen_note(k32: u64) -> u64 {
+    return 0;
+}

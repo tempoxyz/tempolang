@@ -1690,6 +1690,7 @@ fn x3_ring_need(nc: u64) -> u64 {
         let live = 0;
         if load64(xc + X3_TCF) == 1 {
             let v = xc + X3_TSTR;
+            xn_seen_note(x3_rec(pc) + XR_SEEN);
             if xn_rd(nm, x3_rec(pc) + XR_SEEN, 0, v) == 0 {
                 return XE_U64;
             }
