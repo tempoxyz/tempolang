@@ -15,7 +15,7 @@ max trusted_fns 864
 max forwarders 21
 max legacy_files 6
 max cost_assumed 14
-max cost_events 2
+max cost_events 3
 max duplicates 37
 max modifies_assumed 22
 max dup_names 0

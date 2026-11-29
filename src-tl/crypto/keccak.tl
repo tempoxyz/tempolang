@@ -124,9 +124,9 @@ const KJ_KB = (KJ_K + KECCAK_RATE - 1) / KECCAK_RATE;
 fn ct_rotl(x: u64, n: u64) -> u64 {
     return (x << n) | ((x >> 1) >> (63 - n));
 }
-
-// The readable spec permutation, FIPS 202 section 3.2, over kst.
-@total fn ct_keccak_f_ref() -> u64 {
+// The readable spec permutation, FIPS 202 section 3.2, over kst: run only when
+// k_use_ref is set (the test drivers' differential runs), so an @event.
+@event("reference keccak-f, only under k_use_ref: tests and differential runs") @total fn ct_keccak_f_ref() -> u64 {
     let rnd = 0;
     while rnd < 24 fuel 24 {
         // theta
