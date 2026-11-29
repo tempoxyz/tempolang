@@ -840,22 +840,34 @@ fn hd_calls_of(tx: u64) -> u64 {
         let cs = fld(s, 4);
         let k = 0;
         while k < pool_l(cs) && k < 1024 fuel 1024 {
-            let c = fld(cs, k);
-            let tf = fld(c, 0);
-            hd_cto[k] = 0;
-            hd_ctol[k] = 0;
-            if pool_p(tf) != 0 {
-                hd_cto[k] = pool_o(tf);
-                hd_ctol[k] = pool_l(tf);
-            }
-            let df = fld(c, 2);
-            hd_cdata[k] = pool_o(df);
-            hd_clen[k] = pool_l(df);
+            hd_call_at(cs, k);
             k = k + 1;
         }
         hd_ncalls = k;
         return 0;
     }
+    return hd_call_one(ty, s);
+}
+
+// Call k of a 0x76 tx's calls list cs into hd_cto, hd_ctol, hd_cdata and
+// hd_clen (hd_calls_of; node/enc_bnd.tl eb_calls_of).
+@pre(k < 1024) fn hd_call_at(cs: u64, k: u64) -> u64 {
+    let c = fld(cs, k);
+    let tf = fld(c, 0);
+    hd_cto[k] = 0;
+    hd_ctol[k] = 0;
+    if pool_p(tf) != 0 {
+        hd_cto[k] = pool_o(tf);
+        hd_ctol[k] = pool_l(tf);
+    }
+    let df = fld(c, 2);
+    hd_cdata[k] = pool_o(df);
+    hd_clen[k] = pool_l(df);
+    return 0;
+}
+
+// The one call of a tx of type ty other than 0x76 (body s): hd_calls_of's.
+fn hd_call_one(ty: TxType, s: u64) -> u64 {
     let fto = 3;
     let fd = 5;
     if ty == TxType.Eip2930 {

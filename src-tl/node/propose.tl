@@ -623,24 +623,16 @@ fn pr_is_max(f: u64) -> u64 {
 // max fee into pr_maxw, the fee payer into pr_payer (the sender, or the
 // account a 0x76 fee_payer_signature recovers), how the token resolves into
 // pr_fk / pr_ftok. Returns 2 when the fee payer signature is invalid or,
-// from T2, the sender's own (the tx never imports), else 1.
+// from T2, the sender's own (the tx never imports), else 1. A recovery
+// worker's (rcw_cls) is node/enc_bnd.tl eb_fee: the same parts, its calls
+// at most EB_NC.
 fn pr_fee_class(t: u64, s: u64, hf: u64) -> u64 {
     if s >= MP_N { rt_fatal(97); return 0; }
-    pr_fk[s] = PR_F_NONE;
+    pr_fee_head(t, s);
     let ty = TxType(pool_o(t));
     let c = pool_v(t);
-    let pf = 3;
-    if ty == TxType.Legacy {
-        pf = 1;
-    } else if ty == TxType.Eip2930 || ty == TxType.Tempo {
-        pf = 2;
-    }
-    na_span(bufaddr(pr_w), fld(c, pf));
-    hd_spend(pr_maxw_at(s), pr_g[s], bufaddr(pr_w));
     let snd = pr_from_at(s);
     let pay = pr_payer_at(s);
-    mem_copy(pay, snd, 20);
-    let tk = pr_ftok_at(s);
     let aa = ty == TxType.Tempo;
     if aa && pool_p(fld(c, T_FEE_PAYER)) != 0 {
         if tx_fee_payer_hash(t, snd, bufaddr(pr_k)) != 0 {
@@ -659,59 +651,112 @@ fn pr_fee_class(t: u64, s: u64, hf: u64) -> u64 {
         }
     }
     let self_pay = mem_eq(pay, snd, 20);
-    if aa {
-        let ft = fld(c, T_FEE_TOKEN);
-        if pool_p(ft) != 0 {
-            if pool_l(ft) != 20 {
-                return 1;
-            }
-            mem_copy(tk, pool_o(ft), 20);
-            pr_fk[s] = PR_F_FIXED;
-            return 1;
-        }
-    }
-    hd_calls_of(t);
-    if hd_ncalls == 0 {
+    if aa && pr_fee_named(t, s) == 1 {
         return 1;
     }
-    let to0 = hd_cto[0];
+    hd_calls_of(t);
+    let same = 0;                    // (only read for a TIP-20 call 0 its sender pays)
+    if hd_ncalls != 0 && hd_cto[0] != 0 && imp_is_tip20(hd_cto_at(0)) == 1 && (aa == 0 || self_pay == 1) {
+        same = pr_fee_same(hf, hd_cto_at(0));
+    }
+    return pr_fee_calls(s, hf, aa, self_pay, same);
+}
+
+// pr_fee_class's start: entry s's fee check unset, its max fee (gas limit
+// pr_g[s] times its max fee per gas) into pr_maxw, its fee payer the sender.
+fn pr_fee_head(t: u64, s: u64) -> u64 {
+    if s >= MP_N { rt_fatal(97); return 0; }
+    pr_fk[s] = PR_F_NONE;
+    let ty = TxType(pool_o(t));
+    let c = pool_v(t);
+    let pf = 3;
+    if ty == TxType.Legacy {
+        pf = 1;
+    } else if ty == TxType.Eip2930 || ty == TxType.Tempo {
+        pf = 2;
+    }
+    na_span(bufaddr(pr_w), fld(c, pf));
+    hd_spend(pr_maxw_at(s), pr_g[s], bufaddr(pr_w));
+    prl_cp20(mem_sl(pr_payer_at(s), 32, 0, 20), mem_sl(pr_from_at(s), 32, 0, 20));
+    return 0;
+}
+
+// A 0x76 tx t's fee token, when it names one: into pr_ftok (PR_F_FIXED;
+// one not of 20 bytes is left unchecked), 1; else 0.
+fn pr_fee_named(t: u64, s: u64) -> u64 {
+    if s >= MP_N { rt_fatal(97); return 0; }
+    let ft = fld(pool_v(t), T_FEE_TOKEN);
+    if pool_p(ft) == 0 {
+        return 0;
+    }
+    if pool_l(ft) != 20 {
+        return 1;
+    }
+    prl_cp20(mem_sl(pr_ftok_at(s), 32, 0, 20), pool_span(ft, 20));
+    pr_fk[s] = PR_F_FIXED;
+    return 1;
+}
+
+// 1 when call j (hd_calls_of's) is a TIP-20 transfer to the token at to0:
+// transfer or transferWithMemo, before T7 also 0x940a4e45; else 0.
+@span(to0, 20) @pre(j < 1024) fn pr_fee_same1(hf: u64, to0: u64, j: u64) -> u64 {
+    if hd_cto[j] == 0 || prl_eq20(hd_cto_at(j), to0) == 0 {
+        return 0;
+    }
+    let sl = hd_sel(j);
+    if sl != 0xa9059cbb && sl != 0x95777d59 {
+        if hf >= Fork.T7 || sl != 0x940a4e45 {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+// 1 when every call (hd_calls_of's) is a transfer to the token at to0.
+@span(to0, 20) fn pr_fee_same(hf: u64, to0: u64) -> u64 {
+    let j = 0;
+    while j < hd_ncalls && j < 1024 fuel 1024 {
+        if pr_fee_same1(hf, to0, j) == 0 {
+            return 0;
+        }
+        j = j + 1;
+    }
+    return 1;
+}
+
+// pr_fee_class's end, after hd_calls_of (same: pr_fee_same's answer when
+// call 0 has a to): how entry s's token resolves from its calls. 1.
+fn pr_fee_calls(s: u64, hf: u64, aa: u64, self_pay: u64, same: u64) -> u64 {
+    if s >= MP_N { rt_fatal(97); return 0; }
+    if hd_ncalls == 0 || hd_cto[0] == 0 {
+        if hd_ncalls != 0 {
+            pr_fk[s] = PR_F_FALL;    // a create first
+        }
+        return 1;
+    }
+    let tk = mem_sl(pr_ftok_at(s), 32, 0, 20);
+    let to0 = hd_cto_at(0);
     // setUserToken(token) to the fee manager (not 0x76, the sender pays):
     // the token it sets, read from the calldata (alloy's abi_decode: the
     // low 20 bytes of the word, trailing bytes allowed)
-    if aa == 0 && to0 != 0 && hd_eq(to0, hd_a_fm, 20) == 1 && hd_clen[0] >= 36 && hd_sel(0) == 0xe7897444 {
-        mem_copy(tk, mem_sl(hd_cdata_at(0, 36), 36, 16, 20), 20);
+    if aa == 0 && prl_eq20(to0, mem_sl(hd_afm(), 32, 0, 20)) == 1 && hd_clen[0] >= 36 && hd_sel(0) == 0xe7897444 {
+        prl_cp20(tk, mem_sl(hd_cdata_at(0, 36), 36, 16, 20));
         pr_fk[s] = PR_F_FIXED;
         return 1;
     }
     // TIP-20 transfers to one token name it (a 0x76 tx's only when its
     // sender pays)
-    let can = 1;
-    if to0 == 0 || hd_is_tip20(hd_cto_at(0)) == 0 || (aa && self_pay == 0) {
-        can = 0;
-    }
-    let j = 0;
-    while can == 1 && j < hd_ncalls && j < 1024 fuel 1024 {
-        let sl = hd_sel(j);
-        if hd_cto[j] == 0 || hd_eq(hd_cto[j], to0, 20) == 0 {
-            can = 0;
-        } else if sl != 0xa9059cbb && sl != 0x95777d59 {
-            if hf >= Fork.T7 || sl != 0x940a4e45 {
-                can = 0;
-            }
-        }
-        j = j + 1;
-    }
-    if can == 1 {
-        mem_copy(tk, to0, 20);
+    if same == 1 && imp_is_tip20(to0) == 1 && (aa == 0 || self_pay == 1) {
+        prl_cp20(tk, to0);
         pr_fk[s] = PR_F_INFER;
         return 1;
     }
     // swapExactAmountIn / swapExactAmountOut(tokenIn, tokenOut, uint128,
     // uint128) on the DEX (a 0x76 tx's only call): tokenIn
-    if to0 != 0 && hd_eq(to0, hd_a_dex, 20) == 1 && (aa == 0 || hd_ncalls == 1) && hd_clen[0] >= 132 {
+    if prl_eq20(to0, mem_sl(hd_adex(), 32, 0, 20)) == 1 && (aa == 0 || hd_ncalls == 1) && hd_clen[0] >= 132 {
         let sw = hd_sel(0);
         if sw == 0xf8856c0f || sw == 0xf0122b75 {
-            mem_copy(tk, mem_sl(hd_cdata_at(0, 36), 36, 16, 20), 20);
+            prl_cp20(tk, mem_sl(hd_cdata_at(0, 36), 36, 16, 20));
             pr_fk[s] = PR_F_DEX;
             return 1;
         }
@@ -779,6 +824,26 @@ fn pr_key_class(t: u64, s: u64, ot: u64) -> u64 {
 @ensures(result == 0)
 @grant(decode) fn pr_cls_nonce(t: u64, s: u64, hf: u64, snd: u64, h32: u64) -> u64 {
     if s >= MP_N { rt_fatal(97); return 0; }
+    if pr_cls_nhead(t, s, hf, h32) == 1 {
+        if tx_sigenc(t) != 0 || wp + 20 > MP_MAXTX + 64 {
+            pr_nchk[s] = PR_N_NONE;
+        } else {
+            let n = wp;
+            let x = pr_xbufm();
+            mem_copy(x, wb, n);
+            mem_copy(mem_sl(x, PR_XBUF, n, 20), snd, 20);
+            keccak256(x, n + 20, pr_xh_at(s));
+        }
+    }
+    return 0;
+}
+
+// pr_cls_nonce's work but an expiring nonce's replay hash from T1B: 1 when
+// that hash is left to do (pr_nchk[s] is PR_N_EXP), else 0. A recovery
+// worker's (rcw_cls) is node/enc_bnd.tl eb_nonce: this, and that hash from
+// the bytes the transaction came as.
+fn pr_cls_nhead(t: u64, s: u64, hf: u64, h32: u64) -> u64 {
+    if s >= MP_N { rt_fatal(97); return 0; }
     let ty = TxType(pool_o(t));
     let c = pool_v(t);
     pr_va[s] = 0;
@@ -806,23 +871,15 @@ fn pr_key_class(t: u64, s: u64, ot: u64) -> u64 {
         pr_nchk[s] = PR_N_NONE;
     } else if nl != 0 && pr_is_max(nk) == 1 && hf >= Fork.T1 {
         pr_nchk[s] = PR_N_EXP;
-        let o = pr_xh_at(s);
-        if hf < Fork.T1B {
-            mem_copy(o, h32, 32);
-        } else if tx_sigenc(t) != 0 || wp + 20 > MP_MAXTX + 64 {
-            pr_nchk[s] = PR_N_NONE;
-        } else {
-            let n = wp;
-            let x = pr_xbufm();
-            mem_copy(x, wb, n);
-            mem_copy(mem_sl(x, PR_XBUF, n, 20), snd, 20);
-            keccak256(x, n + 20, o);
+        if hf >= Fork.T1B {
+            return 1;
         }
+        w_copy(pr_xh_at(s), h32);
     } else if nl != 0 {
         pr_nchk[s] = PR_N_2D;
         let kp = pr_nkey_at(s);
-        hd_zero(kp, 32);
-        mem_copy(mem_sl(kp, 32, 32 - nl, nl), pool_o(nk), nl);
+        w_zero(kp);
+        eb_cp32(mem_sl(kp, 32, 32 - nl, nl), pool_span(nk, nl), nl);
     }
     return 0;
 }
@@ -2079,44 +2136,31 @@ fn rcw_worker(w: u64, armed: PdArmed) -> u64 {
 // srq_flush), or tx_sbn. Its own copies of slot 0's pr_* entries are the
 // scratch.
 var rcw_qpos: u64;                 // srq_n before the job's recovery (rcw_worker)
-// rcw_cls's work on a job's transaction that has no static bound (the RLP
-// encoder's recursion, keccak's JIT, copies of variable length), each
-// priced (@cost) for a job's at most RCW_PAY = 896 bytes: the largest
-// instructions:u (perf_event_open around one call, keccak on its generic
-// path) over 22 transactions of 178 to 896 bytes, plus 10%, rounded up to a
-// thousand. They are a txgen transfer, an EIP-1559 one, and 0x76 and
-// EIP-1559 ones filled to 896 bytes with empty calls (the densest encoding,
-// four 1-byte items a call), TIP-20 calls, calldata, access lists, or key
-// authorizations with token limits or call scopes, on expiring and 2D
-// nonces, with and without a fee token.
-@cost(263000, "re-encodes a job's transaction (at most RCW_PAY = 896 bytes) and compares: measured at most 239,014 instructions (895 bytes, 198 empty calls), 9,058 for a 254-byte txgen transfer") @grant(decode) @span(j, RCW_SZ) fn rcw_canon(t: u64, j: u64, len: u64) -> u64 {
-    enc_init(); enc_tx_2718(t);
-    if wp != len || len > RCW_PAY { return 0; }
-    return mem_eq(enc_at(0, len), j + RCW_HDR, len);
-}
-@cost(314000, "pr_cls_nonce of a job's transaction (at most RCW_PAY = 896 bytes): an expiring nonce's signing payload re-encoded and keccak-hashed with the sender (up to seven permutations, 58,175 instructions on the generic path): measured at most 285,389 (894 bytes, 188 empty calls), 25,602 for a 254-byte txgen transfer") @span(j, RCW_SZ) fn rcw_nonce(t: u64, j: u64, hf: u64) -> u64 { return pr_cls_nonce(t, 0, hf, j + 32, j + 96); }
-@cost(11000, "pr_fee_class of a job's transaction (at most RCW_PAY = 896 bytes) with no fee payer signature (rcw_cls refuses those, so it recovers nothing): measured at most 9,348 instructions (hd_calls_of over 198 empty calls), 877 for a 254-byte txgen transfer") fn rcw_fee(t: u64, hf: u64) -> u64 { return pr_fee_class(t, 0, hf); }
-@cost(152000, "imp_is_payment of a job's transaction (at most RCW_PAY = 896 bytes): measured at most 137,398 instructions (a key authorization of 86 call-scope selector rules re-encoded for its KEY_AUTH_MAX_RLP check), 388 for a 254-byte txgen transfer") fn rcw_paym(t: u64, hf: u64) -> u64 { return imp_is_payment(t, hf); }
-// @insns: its static bound when it got one (2026-11-29), a ratchet that
-// only goes down, almost all of it the @cost assumptions above. Measured
-// 34,283 instructions for a 254-byte txgen transfer with keccak's JIT,
-// 62,475 without, at most 548,991 over the transactions above; target
-// 16,000 (4 us on a worker at 4 GHz).
-@insns(768845)
+// rcw_cls's work on a job's transaction (at most RCW_PAY = 896 bytes) has
+// static bounds (node/enc_bnd.tl): the encoding check (eb_canon), the nonce
+// (eb_nonce, an expiring nonce's replay hash from the bytes), the fee check
+// (eb_fee) and is_payment (eb_paym). No @insns yet: eb_nonce's keccak256
+// (at most RCW_PAY + 24 bytes) runs through its JIT, a call through a
+// pointer, which the cost analysis does not bound; the rest of rcw_cls is
+// 300,572 instructions (2026-11-29). Measured (instructions:u, T15) 20,827
+// for a 252-byte txgen transfer with keccak's JIT, at most 126,925 over
+// tests/node/enc_bnd's transactions; target 16,000 (4 us on a worker at
+// 4 GHz).
 @ensures(result == 0)
 @grant(decode) @span(j, RCW_SZ) fn rcw_cls(t: u64, j: u64, len: u64) -> u64 {
     let hf1 = load64(rcw_ctl());
     let aa = TxType(pool_o(t)) == TxType.Tempo;
     if hf1 == 0 || (aa && (load8(j + 56) != 0 || srq_n > rcw_qpos || tx_sbn(t) == 1 || pool_p(fld(pool_v(t), T_FEE_PAYER)) != 0)) { return 0; }
     let hf = hf1 - 1;
-    if rcw_canon(t, j, len) == 0 || imp_is_system(t) == 1 { return 0; }
+    if len > RCW_PAY || eb_canon(t, mem_sl(j, RCW_SZ, RCW_HDR, len), len) == 0 || imp_is_system(t) == 1 { return 0; }
     pr_g[0] = imp_tx_gaslim(t);
     w_copy(pr_from, j + 32);         // 32-byte cells: slot 0's padding is the worker's scratch
-    rcw_nonce(t, j, hf);
-    if rcw_fee(t, hf) != 1 { return 0; }
+    if eb_nonce(t, hf, mem_sl(j, RCW_SZ, 32, 20), j + 96) == 0 || eb_fee(t, hf) != 1 { return 0; }
+    let pm = eb_paym(t, hf);
+    if pm > 1 { return 0; }
     store64(j + 160, pr_non[0]); store64(j + 168, pr_nchk[0]);
     store64(j + 136, pr_g[0]); store64(j + 144, pr_tx_maxfee(t));
-    store64(j + 152, rcw_paym(t, hf)); store64(j + 176, pr_fk[0]);
+    store64(j + 152, pm); store64(j + 176, pr_fk[0]);
     w_copy(j + 184, pr_ftok);        // its bytes 204..216 are read by nobody
     w_copy(j + 216, pr_maxw);
     if aa {

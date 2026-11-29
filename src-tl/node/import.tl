@@ -1402,20 +1402,27 @@ var imp_lane_np_gas_max: u64;
 var imp_lane_incentive: u64;  // blocks that used the incentive section
 var imp_dkg_checked: u64;     // T15 boundary outcomes compared and matched
 
-// 20 bytes at a start with the TIP-20 prefix 0x20c0 || 10 zero bytes.
+// 20 bytes at a start with the TIP-20 prefix 0x20c0 || 10 zero bytes
+// (a word and two bytes: a fixed cost).
 @total @span(a, 12) fn imp_is_tip20(a: u64) -> u64 {
-    if load8(a) != 0x20 || load8(a + 1) != 0xc0 {
-        return 0;
-    }
-    return imp_zero(a + 2, 10);
+    return load8(a) == 0x20 && load8(a + 1) == 0xc0 && (load64(a + 2) | load8(a + 10) | load8(a + 11)) == 0;
 }
 
 // TIP20_CHANNEL_RESERVE_ADDRESS 0x4d50500000000000000000000000000000000000.
 @total @span(a, 20) fn imp_is_chan(a: u64) -> u64 {
-    if load8(a) != 0x4d || load8(a + 1) != 0x50 || load8(a + 2) != 0x50 {
-        return 0;
+    return load8(a) == 0x4d && load8(a + 1) == 0x50 && load8(a + 2) == 0x50 && (load64(a + 3) | load64(a + 11) | load8(a + 19)) == 0;
+}
+
+// 1 when the n bytes at a (at most 32: part of an ABI word) are zero, else
+// 0: imp_zero's, with a bound the cost analysis sees.
+@total @span(a, n) @pre(n <= 32) fn imp_zero_w(a: u64, n: u64) -> u64 {
+    let i = 0;
+    let d = 0;
+    while i < n fuel 32 {
+        d = d | load8(a + i);
+        i = i + 1;
     }
-    return imp_zero(a + 3, 17);
+    return d == 0;
 }
 
 // tip20.rs is_static_call: the selector, then exactly size bytes of static
@@ -1465,7 +1472,7 @@ var imp_dkg_checked: u64;     // T15 boundary outcomes compared and matched
     if o >= m || m - o < 32 {
         return 0;                // (callers check the head words are there first)
     }
-    return imp_zero(q + o, z);
+    return imp_zero_w(q + o, z);
 }
 
 // ITIP20ChannelReserve settle / close: alloy's abi_decode_validate (not
@@ -1520,7 +1527,7 @@ var imp_dkg_checked: u64;     // T15 boundary outcomes compared and matched
     if zo >= n || n - zo < 32 {
         return 0;
     }
-    if imp_zero(p + zo, 24) == 0 {
+    if imp_zero_w(p + zo, 24) == 0 {
         return 0;
     }
     let lo = zo + 24;
@@ -1557,8 +1564,10 @@ var imp_dkg_checked: u64;     // T15 boundary outcomes compared and matched
     return 1;
 }
 
-// ITIP20ChannelReserveCalls::is_payment_with_valid_signature.
-@span(p, n) fn imp_chan_payment(p: u64, n: u64, maxtr: u64) -> u64 {
+// ITIP20ChannelReserveCalls::is_payment_with_valid_signature, but for a
+// settle (namt 1) or a close (namt 2): 2 + namt, whose answer is
+// imp_chan_dynamic(p, n, namt)'s (imp_tip1045_call).
+@span(p, n) fn imp_chan_pre(p: u64, n: u64, maxtr: u64) -> u64 {
     if n < 4 {
         return 0;
     }
@@ -1573,10 +1582,10 @@ var imp_dkg_checked: u64;     // T15 boundary outcomes compared and matched
         return imp_static_call(p, n, s, 224, maxtr);     // requestClose, withdraw
     }
     if s == 0x97fb5104 {
-        return imp_chan_dynamic(p, n, 1);                // settle
+        return 3;                                        // settle
     }
     if s == 0x73b57f74 {
-        return imp_chan_dynamic(p, n, 2);                // close
+        return 4;                                        // close
     }
     return 0;
 }
@@ -1584,6 +1593,18 @@ var imp_dkg_checked: u64;     // T15 boundary outcomes compared and matched
 // envelope.rs is_tip1045_call: to (an OPTFIX/FIX slot, absent for a create)
 // and its input (a BYTES slot).
 fn imp_tip1045_call(to: u64, inp: u64, maxtr: u64) -> u64 {
+    let k = imp_tip1045_pre(to, inp, maxtr);
+    if k < 2 {
+        return k;
+    }
+    let n = pool_l(inp);
+    return imp_chan_dynamic(pool_span(inp, n), n, k - 2);
+}
+
+// imp_tip1045_call's answer, but for a payment channel's settle or close:
+// 2 + namt (imp_chan_pre), whose answer is imp_chan_dynamic's. Its cost is
+// bounded by a constant (node/enc_bnd.tl eb_paym checks those calls last).
+fn imp_tip1045_pre(to: u64, inp: u64, maxtr: u64) -> u64 {
     if pool_p(to) == 0 {
         return 0;
     }
@@ -1596,7 +1617,7 @@ fn imp_tip1045_call(to: u64, inp: u64, maxtr: u64) -> u64 {
         return imp_tip20_payment(pool_span(inp, n), n, maxtr);
     }
     if imp_is_chan(a) == 1 {
-        return imp_chan_payment(pool_span(inp, n), n, maxtr);
+        return imp_chan_pre(pool_span(inp, n), n, maxtr);
     }
     return 0;
 }

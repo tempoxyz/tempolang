@@ -756,6 +756,15 @@ for g in abi_boundary adm_fast ca chan check0 dex_price_kernel devnet difffuzz d
   took "node/$g"
 done
 
+# The recovery worker's bounded classification (tests/node/enc_bnd/run.sh,
+# node/enc_bnd.tl) against main's general paths, byte for byte, on random
+# and adversarial transactions under every fork, and its canaries. In the
+# node group.
+if [ -f tests/node/enc_bnd/run.sh ] && grp node && want node/enc_bnd && nwant enc_bnd && command -v python3 > /dev/null; then
+  if TL0C="$TL0C" sh tests/node/enc_bnd/run.sh "$ROOT/tests/crypto/tlc.sh" > "$T/node_enc_bnd.log" 2>&1; then ok "node/enc_bnd ($(head -n 1 "$T/node_enc_bnd.log" | cut -c 10-120))"; else bad node/enc_bnd "$(tail -n 3 "$T/node_enc_bnd.log" | tr '\n' ' ')"; fi
+  took node/enc_bnd
+fi
+
 # tl-store (tests/store/run.sh, built by the seed through tests/store/tlc,
 # no cargo): the trie, RLP and genesis vectors, the recorded alloy-trie
 # roots, the trie and state DSTs, datadir v2 and disk3's checks, with
