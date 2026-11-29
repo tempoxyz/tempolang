@@ -736,6 +736,21 @@ fio --name=r --filename=F --size=64G --rw=randread --bs=4k --direct=1 --ioengine
   --iodepth=QD --numjobs=J --group_reporting --time_based --runtime=25
 ```
 
+### NVMe writes on a second bench box (2026-11-28)
+
+fio 3.36 on bench box 31's data disk (Micron 7450 MTFDKCB3T8TFR, 3.84 TB,
+XFS; not the Samsung PM9A3 above), performance governor:
+
+| Test | Result |
+|---|---|
+| 4 KiB sequential append, fdatasync after every write (`--rw=write --fdatasync=1 --ioengine=sync`, 1 job, 30 s) | 24,303 writes/s; write p50/p99/p99.9 2.7 / 5.0 / 14.1 us; **fdatasync p50/p99/p99.9 46 / 59 / 91 us** |
+| 64 KiB sequential append, the same | 28,037 writes/s (1.75 GB/s); write 6.2 / 10.4 / 19.3 us; **fdatasync 26 / 60 / 65 us** |
+| 1 MiB sequential write, io_uring QD32, direct, 30 s, N=3 | **5,135 MB/s** median [5,090-5,161] |
+
+- A block's one WAL record plus its fdatasync costs well under 100 us at
+  p99.9 on this disk, against a ~300 ms block. Sequential write bandwidth
+  is ~5.1 GB/s, against ENGINE.md's estimate of ~24 MB/s of WAL at 100k tx/s.
+
 ## Networked: AWS 4 validators (2026-11-27)
 
 tempoxyz/tempo-multi-region-benchmark's bench-e2e-multi-region workflow on
