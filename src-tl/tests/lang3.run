@@ -78,3 +78,8 @@ check tests/lang3/prop_completes.tl => tests/golden-tl/lang3/prop_completes.out
 !1 check tests/lang3/prop_completes_narrow.tl => tests/golden-tl/lang3/prop_completes_narrow.out
 !1 check tests/lang3/prop_completes_extra.tl => tests/golden-tl/lang3/prop_completes_extra.out
 !1 check tests/lang3/prop_reverts.tl => tests/golden-tl/lang3/prop_reverts.out
+# Pre-state reads (old(), when conditions) in a diagnostic's obligation
+# text: as written, and no crash on a completes clause's x + a.
+!1 check tests/lang3/prop_completes_plus.tl => tests/golden-tl/lang3/prop_completes_plus.out
+!1 check tests/lang3/prop_when_text.tl => tests/golden-tl/lang3/prop_when_text.out
+!1 check tests/lang3/prop_old_text.tl => tests/golden-tl/lang3/prop_old_text.out
