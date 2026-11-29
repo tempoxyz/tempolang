@@ -500,6 +500,46 @@ fn d3x_stage_s(from: u64, s: u64) -> u64 {
     return 1;
 }
 
+// r3's bucket records of close bn appended to the entry started at from,
+// in d3s_bk_copy's order (worker by worker), straight from r3's shared area
+// where each worker's are one run of R3_BKE-byte records: one copy, where
+// d3s_bk_copy into the records' arena and then into the ring made two, a
+// record at a time (an entry of a 13k-transaction block is ~13 MB, mostly
+// these). Their bytes, or 0 (none, gone, or more than V2F_PCAP).
+fn d3x_bk_app(from: u64, bn: u64) -> u64 {
+    let n = r3_bk_n(bn);
+    if n == R3_SR_NONE || n == 0 || n > V2F_PCAP {
+        return 0;
+    }
+    let w = 0;
+    while w < r3_r && w < R3_WMAX fuel 16 {
+        if r3_shr(r3_boff(w, bn & 1)) > R3_BKCAP {
+            return 0;
+        }
+        w = w + 1;
+    }
+    let at = d3x_head;
+    let got = 0;
+    w = 0;
+    while w < r3_r && w < R3_WMAX fuel 16 {
+        let bo = r3_boff(w, bn & 1);
+        let k = r3_shr(bo);
+        if k > 0 {
+            d3x_app(from, r3_sh(), R3_SHB, wadd(bo, 64), wmul(k, R3_BKE));
+            got = wadd(got, k);
+        }
+        w = w + 1;
+    }
+    if v3p_canary == 5 && got > 0 {
+        // d3s_bk_copy's canary: the first record's leaf count off by one
+        let c = bufaddr(d3x_sv);
+        d3x_get_at(wadd(at, 124), c, 32, 0, 1);
+        store8(c, load8(c) ^ 1);
+        d3x_put_at(wadd(at, 124), c, 32, 0, 1);
+    }
+    return wmul(got, R3_BKE);
+}
+
 // Sealed slot x's entry built (not published) at the ring's head, from its
 // own writes at the current position's values (d3_stage_path(x, its
 // parent)), r3's storage roots of close bn already in d3s_srs (srn bytes)
@@ -550,12 +590,11 @@ fn d3x_stage_s(from: u64, s: u64) -> u64 {
     if srn > 0 {
         d3x_app(from, mpt_sl(bufaddr(d3s_srs), 75497472, 0, srn), srn, 0, srn);
     }
-    // r3's bucket records of the close (the arena's start is scratch here)
+    // r3's bucket records of the close, straight from r3's area
     let bkn = 0;
     if rec == 1 && d3x_norec == 0 {
-        let got = d3s_bk_copy(bn, 0, D3S_BKA);
+        let got = d3x_bk_app(from, bn);
         if got > 0 {
-            d3x_app(from, d3s_bkat(0, got), got, 0, got);
             d3s_n_bk = wadd(d3s_n_bk, got / D3S_BKE);
         }
         bkn = got;
