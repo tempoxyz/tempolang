@@ -6297,7 +6297,14 @@ callers' bounds); the node scorecard counts them (`cost_assumed`, a `max` ratche
   own parameter passed as the argument stays symbolic, any other argument its proven upper bound at
   that site (safety.tl's real walks, ic_arg_note: the largest), so `copy(20)` costs C + K * 20, not
   the bound at @pre's N; a loop of an inlined body bounded by its parameter takes that call's argument
-  the same way. With an argument of unknown bound the call has none: 137 under a constant budget,
+  the same way. An inlined body's parameter that keeps its value (ic_lin_fixed) is the argument its
+  call passed, read in the code around that call (cost.tl ic_arg_res): a call or loop the body makes
+  with it, or with `p + c`, `c + p`, `p * c`, `c * p` (c a number or const; `+` and `*` trap on
+  overflow), `p - x`, `p / x` or `p % x` (at most p), takes the outer argument's bound, level by level
+  through nested inlined bodies, and when the chain ends at the caller's own size q the argument is
+  `M q + A` there (K (M q + A): K M on q, ceil(K A) on the constant; a loop's trips (q + A + r) / K
+  when M = 1). So a wrapper inlined at a constant site (`hd_iszero(a, 10)`, whose body calls
+  `hd_iszero_n(a, n)`) costs its callee at 10, not at the wrapper's own @pre (tests/tl0/insns_site). With an argument of unknown bound the call has none: 137 under a constant budget,
   `unbounded size <p> of <callee> line L`. A stated linear `@insns` holds when the inferred form is
   within it coefficient by coefficient (exact for linear forms over sizes >= 0), or the constant bound
   within its constant. The constant bound stays: with `@pre(p <= N)` or a `@range` it is the numeric
@@ -6326,7 +6333,7 @@ body's end, each bound its single-stepped count; tests/safety ok_insns_rewind wi
 reject_insns_over and reject_insns_unbounded with their reports, and ok_insns.insns
 (src-tl/tests/safety.run). Linear forms and events: tests/tl0 insns_lin (stated forms in any term
 order, per-call arguments), insns_lin_le (x <= p: p + 1 trips), insns_lin_over (136), insns_lin_arg
-and insns_lin_assigned (137: an assigned parameter is no size), insns_lin_bad and insns_lin_bad2 (60),
+and insns_lin_assigned (137: an assigned parameter is no size), insns_lin_bad and insns_lin_bad2 (60) insns_site (an inlined body's parameter at its call's argument) and insns_site_over (136),
 insns_event, insns_event_cost (60); tests/safety ok_insns_lin (with .insns), reject_insns_lin_over,
 reject_insns_lin_arg and ok_insns_event with their reports; ok_insns_shapes (with .insns) and
 reject_insns_shape (a counter stepped twice: 137) for the shapes only @insns reads. Steps: tests/tl0

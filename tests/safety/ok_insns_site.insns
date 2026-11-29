@@ -1,0 +1,12 @@
+fn z8 line 14 ins 1966127 cyc 686834 top w8 1966113
+fn zz line 18 ins 1875056 cyc 655020 top w8 1875037
+fn zm line 22 ins 15052 cyc 5259 top w8 15033
+fn zl line 26 ins 1966098 cyc 686824 top loop line 29 1966080
+fn zl2 line 36 ins 1966098 cyc 686824 top loop line 29 1966080
+fn main line 41 ins 5551 cyc 1942 top loop line 43 5120, slin 114, s24 94
+fn s10 line 55 ins 67 cyc 23 top w8 52
+fn s7 line 61 ins 63 cyc 22 top w8 47
+fn s24 line 67 ins 94 cyc 33 top w8 78
+fn sl20 line 73 ins 60 cyc 22 top loop line 29 45
+fn slin line 80 ins 1931 cyc 675 top w8 1912
+fn w8 line 87 ins 15728658 cyc 5494545 top loop line 90 15728640

@@ -10,7 +10,7 @@
 // Each budget here is the static bound. Single-stepped at the depth
 // main passes (user instructions of one outermost call, entry to ret):
 // sum 946 (bound 990), pong 237 (504), tree 1,224 (3,048: the leaves
-// take the short arm), deep 1,122 (1,300).
+// take the short arm), deep 1,122 (1,300), small 159 (203).
 var buf: [u8; 64];
 
 // Linear: one call at d - 1 per activation, B = 30.
@@ -73,8 +73,9 @@ var buf: [u8; 64];
     return wadd(deep(d - 1, wadd(x, 1)), 0);
 }
 
-// sum is inlined here: its body's call passes d - 1 at sum's own bound.
-@insns(1013)
+// sum is inlined here: its body's call passes d - 1, at most this site's
+// 5 (tl0c/cost.tl ic_arg_res), so it costs sum at 5, not at its @rec(32).
+@insns(203)
 fn small() -> u64 {
     return sum(5, 0);
 }

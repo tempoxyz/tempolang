@@ -839,3 +839,13 @@ build0 insns < tests/safety/ok_insns_step.tl => tests/safety/ok_insns_step.insns
 !1 check0 < tests/safety/reject_insns_step_over.tl => tests/safety/reject_insns_step_over.report
 !1 build0 < tests/safety/reject_insns_lin_order.tl => tests/safety/reject_insns_lin_order.out
 !1 check0 < tests/safety/reject_insns_lin_order.tl => tests/safety/reject_insns_lin_order.report
+# An inlined body's parameter is its call's argument (tl0c/cost.tl
+# ic_arg_res): a constant or bound at the outer site reaches the calls and
+# loops it makes, through every inlined level, and the caller's size stays
+# symbolic (ok_insns_site); a wrapper at a constant over its budget is 136
+# (reject_insns_site_over).
+build0 < tests/safety/ok_insns_site.tl
+check0 < tests/safety/ok_insns_site.tl => tests/safety/ok_insns_site.report
+build0 insns < tests/safety/ok_insns_site.tl => tests/safety/ok_insns_site.insns
+!1 build0 < tests/safety/reject_insns_site_over.tl => tests/safety/reject_insns_site_over.out
+!1 check0 < tests/safety/reject_insns_site_over.tl => tests/safety/reject_insns_site_over.report
