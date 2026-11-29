@@ -168,7 +168,7 @@ fn rpc_strip_block_fields(at: u64) -> u64 {
             // b[q..ve] down to b[o..]: a forward copy, o <= q
             let n = ve - q;
             let i = 0;
-            while i < n fuel 67108864 {
+            while i < n fuel 167772160 {
                 let d = o + i;
                 let s = q + i;
                 if d >= e || s >= e {

@@ -267,6 +267,12 @@ fn rjc_fill(s: u64, part: u64) -> u64 {
         while k < ntx && k < IMP_MAX_TX fuel IMP_MAX_TX {
             let b = rj_n;
             rpc_receipt_json(k, li);
+            if rj_full == 1 {
+                // past RJ_CAP: the writer dropped the rest (comma included),
+                // so nothing is kept and the uncached answer reports it
+                over = 1;
+                break;
+            }
             if k > 0 {
                 b = wadd(b, 1);
             }
@@ -307,6 +313,10 @@ fn rjc_fill(s: u64, part: u64) -> u64 {
                 rjc_log_meta(q, qe, cnt);
                 let b = rj_n;
                 rpc_log_json(q, qe, k, cnt);
+                if rj_full == 1 {
+                    over = 1;
+                    break;
+                }
                 if cnt > 0 {
                     b = wadd(b, 1);
                 }

@@ -5044,7 +5044,7 @@ alone first); eth_unsubscribe drops the
 connection's own ids, and over HTTP both answer -32603 as jsonrpsee does.
 Notifications are written in their own buffer, so one raised while a request
 is answered (a sendRawTransaction's announcement) leaves its response intact;
-that buffer is RJ_CAP (64 MiB), the bound every write into the response
+that buffer is RJ_CAP (160 MiB, reth's default --rpc.max-response-size), the bound every write into the response
 checks, so a notification as large as one response goes out whole
 (`drivers/rpc_ws_big_check.tl`: a 20 MiB result in one frame, the mapping
 next to the buffer untouched).

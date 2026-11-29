@@ -4,7 +4,7 @@
 // Keys and literals are NUL-terminated global arrays ("var k: [u8; 8] =
 // "hash";", passed by name).
 
-const RJ_CAP = 67108864;        // one response (a batch included)
+const RJ_CAP = 167772160;       // one response (a batch included): reth's default --rpc.max-response-size, 160 MiB
 
 var rj: u64;                    // mmap RJ_CAP
 var rj_n: u64;
@@ -58,7 +58,7 @@ var rj_buf: u64;                // the first buffer (rpc_writer swaps rj)
 // as rpc_ws.tl's tail copy), eight bytes at a time. The first guard keeps
 // o + n below RJ_CAP - 16; the ones in the loops never fire and state the
 // bound for the checker.
-@span(a, n) @pre(n <= 67108864) fn rj_raw(a: u64, n: u64) -> u64 {
+@span(a, n) @pre(n <= 167772160) fn rj_raw(a: u64, n: u64) -> u64 {
     let o = rj_n;
     if o >= RJ_CAP - 16 || n >= RJ_CAP - 16 - o {
         rj_full = 1;
@@ -66,7 +66,7 @@ var rj_buf: u64;                // the first buffer (rpc_writer swaps rj)
     }
     let m = rj_mem();
     let i = 0;
-    while i < n && n - i >= 8 fuel 67108864 {
+    while i < n && n - i >= 8 fuel 167772160 {
         let q = o + i;
         if q >= RJ_CAP - 16 {
             break;
@@ -74,7 +74,7 @@ var rj_buf: u64;                // the first buffer (rpc_writer swaps rj)
         store64(m + q, load64(a + i));
         i = i + 8;
     }
-    while i < n fuel 67108864 {
+    while i < n fuel 167772160 {
         let q = o + i;
         if q >= RJ_CAP - 16 {
             break;
@@ -314,7 +314,7 @@ var rj_lfalse: [u8; 8] = "false";
 }
 
 // A raw JSON value copied as is (an id).
-@span(a, n) @pre(n <= 67108864) fn rj_json(a: u64, n: u64) -> u64 {
+@span(a, n) @pre(n <= 167772160) fn rj_json(a: u64, n: u64) -> u64 {
     rj_pre();
     return rj_raw(a, n);
 }

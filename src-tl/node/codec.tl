@@ -39,7 +39,7 @@ var n_se: u64;
 
 // Field pool: kind, value (or first child), span offset, span length (or
 // child count), present flag.
-const POOL = 1048576;
+const POOL = 4194304;        // IMP_MAX_TX (65,536) transactions at ~40 slots each, beside a block already decoded (the RPC store decodes each committed block after it)
 var pk: [u64; POOL];
 var pv: [u64; POOL];
 var po: [u64; POOL];
