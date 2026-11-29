@@ -284,3 +284,16 @@ and 142-262k recovery jobs a validator a phase are never posted.
   beyond execution; next-leader forwarding.
 - W2/W4: drop committed transactions from the pools at commit, not in
   selection.
+
+## Speculative builds on RPC-fed validators (87be2bab), A/B (2026-11-29)
+
+87be2bab gated the next leader's speculative build on vg_fed() (a mempool file or the RPC pool) instead of mp_fd alone, so harness validators (RPC-fed) build speculatively for the first time. A/B on AWS, 4 x c6id.8xlarge, uncapped (--max-pending 0), both phase orders: A = main 51dc0793, B = the same with 87be2bab reverted (wip/w3-ab-nofed 04e7078b). Runs 46296746152 (A first) and 46296762326 (B first), read with scripts/netbench/breakdown.py.
+
+| Arm | included tx/s (run 1, run 2) | blocks | tx/block | interval p50 | interval fit | inclusion p50 / p99 | build on the thread | spec built/used per validator |
+|---|---|---|---|---|---|---|---|---|
+| A, speculative builds on | 25,905, 26,157 | 196, 196 | 11,895, 12,011 | 489, 470 ms | 329-305 ms + 10.5-12.7 us/tx | 1.50-1.54 / 3.14-3.16 s | 5.1-6.9 ms | 155-190 / 123-147 |
+| B, off (reverted) | 25,986, 25,805 | 177, 177 | 13,213, 13,121 | 532, 535 ms | 125-131 ms + 28.6-28.8 us/tx | 1.57-1.65 / 3.58-3.65 s | 253-259 ms | 0/0 |
+
+- **Included tx/s ties (+0.5%)**: txgen sent ~26.1-26.6k/s in every phase and every send was included, so the offered rate caps both arms. This A/B cannot show a throughput gain.
+- **What changed is the block pipeline**: the build left the validator thread (5-7 ms vs 253-259 ms), the interval's per-transaction slope fell from ~28.7 to ~10.5-12.7 us/tx (its fitted asymptote from ~35k to ~79-95k tx/s), blocks came 10% more often, and inclusion p99 fell ~12%. The fixed part of the interval rose (305-329 vs 125-131 ms): the cadence (400 ms after the parent) is now what spaces blocks.
+- To measure the throughput effect, the offered load must exceed ~26k sends/s (more txgen pipes or senders), so the node rather than txgen is the cap.
