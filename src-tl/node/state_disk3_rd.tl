@@ -161,6 +161,7 @@ var d3r_n_miss: u64;
 var d3r_n_repin: u64;
 var d3r_n_torn: u64;
 var d3r_n_hs1: u64;
+var d3r_n_side: u64;         // a forked child's misses the side table answered (d3r_side)
 
 @total fn d3r_is() -> u64 {
     return d3r_on;
@@ -877,6 +878,7 @@ fn d3r_batch_fill() -> u64 {
                 let f = v3p_out_acct(i, b);
                 d3r_arec(f, b, o);
                 d3r_cput_a(v3p_addrp(i), o);
+                d3c_lg_a(v3p_addrp(i), o);
                 m = wadd(m, 1);
             } else if v3p_kind(i) == V3P_SLOT {
                 v3t_z32(v, 32, 0);
@@ -885,6 +887,7 @@ fn d3r_batch_fill() -> u64 {
                     v3t_w(v, 32, 24, v3t_r(v, 32, 24) ^ 1);
                 }
                 d3r_cput_s(v3p_addrp(i), v3p_slotp(i), v);
+                d3c_lg_s(v3p_addrp(i), v3p_slotp(i), v);
                 m = wadd(m, 1);
             }
         }
@@ -975,14 +978,20 @@ fn d3r_cchk_bad(kind: u64) -> u64 {
                 }
                 return 0;
             }
-            d3r_n_miss = wadd(d3r_n_miss, 1);
             let b = bufaddr(d3r_v2a);
+            if d3r_side_a(addr, b, out) == 1 {
+                d3r_cput_a(addr, out);
+                d3c_lg_a(addr, out);
+                return 0;
+            }
+            d3r_n_miss = wadd(d3r_n_miss, 1);
             let f = sd2r_account(addr, b);
             d3r_arec(f, b, out);
             if d3r_miss_ok(d3r_ev) == 1 {
                 v3t_aset(ce, D3R_CAE, 0, addr);
                 v3t_w(ce, D3R_CAE, 24, wadd(d3r_ev, 1));
                 rlp_copy_from(ce, D3R_CAE, 32, out, 128, 0, 128);
+                d3c_lg_a(addr, out);
                 return 0;
             }
         }
@@ -1023,6 +1032,11 @@ fn d3r_cchk_bad(kind: u64) -> u64 {
                 }
                 return 0;
             }
+            if d3r_side_s(addr, slot, out32) == 1 {
+                d3r_cput_s(addr, slot, out32);
+                d3c_lg_s(addr, slot, out32);
+                return 0;
+            }
             d3r_n_miss = wadd(d3r_n_miss, 1);
             v3t_z32(out32, 32, 0);
             sd2r_slot(addr, slot, out32);
@@ -1031,6 +1045,7 @@ fn d3r_cchk_bad(kind: u64) -> u64 {
                 v3t_cp32(ce, D3R_CSE, 24, slot, 32, 0);
                 v3t_w(ce, D3R_CSE, 56, wadd(d3r_ev, 1));
                 v3t_cp32(ce, D3R_CSE, 64, out32, 32, 0);
+                d3c_lg_s(addr, slot, out32);
                 return 0;
             }
         }
@@ -1039,6 +1054,98 @@ fn d3r_cchk_bad(kind: u64) -> u64 {
     }
     exit(98);
     return 0;
+}
+
+// 1 when the overlay answers the key (an account record, a slot record or
+// its account's wipe): a read ahead of it would be wasted.
+@span(addr, 20, slot, 32) fn d3r_held(addr: u64, slot: u64, isslot: u64) -> u64 {
+    if d3r_ov() == 0 {
+        return 0;
+    }
+    if isslot == 0 {
+        if d3r_afind(addr, 0) != 0 {
+            return 1;
+        }
+        return 0;
+    }
+    if d3r_wipe(addr) != 0 || d3r_sfind(addr, slot, 0) != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// --- a forked child's misses from admission's side table ------------------------
+// In the build child or a verifier worker (not the mempool process, which
+// writes the table), a miss the epoch's cache did not answer asks
+// store/v3_pf.tl's side table (node/state_disk3_pfb.tl d3pf_side_acct /
+// d3pf_side_slot: up only with admission's prefetch, TL_V3_PF) before the
+// store. Its rule (v3p_side_get) proves the entry is the store's value as
+// of every layer whose keys were noted when it read them; that is the
+// committed value at the pinned epoch ev once every commit up to the
+// latest the key can have changed at was noted, which the reader makes
+// sure of with the stager's done epoch d, read before the entry: no stager
+// (the validator notes a block's keys before its commit moves the
+// table's epoch), d >= ev, or, with a lagging view, the probe's miss rule
+// (eviction's sequence unchanged since the probe, so the key last changed
+// at or before v3t_rd_lag_need, at most d). Otherwise the store, as before.
+
+fn d3r_side_on() -> u64 {
+    if d3pf_sd == 0 || (d3c_kid != 1 && d3w_v[7] != 1) {
+        return 0;
+    }
+    return 1;
+}
+
+fn d3r_side_held(d: u64, kslot: u64) -> u64 {
+    if d3x_on == 0 || d >= d3r_ev {
+        return 1;
+    }
+    if d3r_lag == 1 && v3t_rd_evseq() == d3r_s0 && v3t_rd_lag_need(d3r_ev, kslot) <= d {
+        return 1;
+    }
+    return 0;
+}
+
+// Account addr's answer from the side table into out (and b, v2's layout):
+// 1, else 0 (read the store).
+@span(addr, 20, b, 136, out, 128) fn d3r_side_a(addr: u64, b: u64, out: u64) -> u64 {
+    if d3r_side_on() == 0 {
+        return 0;
+    }
+    let d = 0;
+    if d3x_on == 1 {
+        d = d3x_done();
+    }
+    let r = d3pf_side_acct(addr, b);
+    if r == 0 || d3r_side_held(d, 0) == 0 {
+        return 0;
+    }
+    d3r_arec(r - 1, b, out);
+    d3r_n_side = wadd(d3r_n_side, 1);
+    if d3r_cchk != 0 {
+        d3r_cchk_a(addr, out);
+    }
+    return 1;
+}
+
+@span(addr, 20, slot, 32, out32, 32) fn d3r_side_s(addr: u64, slot: u64, out32: u64) -> u64 {
+    if d3r_side_on() == 0 {
+        return 0;
+    }
+    let d = 0;
+    if d3x_on == 1 {
+        d = d3x_done();
+    }
+    let v = bufaddr(d3r_sv2);
+    if d3pf_side_slot(addr, slot, v) == 0 || d3r_side_held(d, 1) == 0 {
+        return 0;
+    }
+    v3t_cp32(out32, 32, 0, v, 32, 0);
+    d3r_n_side = wadd(d3r_n_side, 1);
+    if d3r_cchk != 0 {
+        d3r_cchk_s(addr, slot, out32);
+    }
+    return 1;
 }
 
 // --- visible state: the overlay over the committed one ---------------------------
