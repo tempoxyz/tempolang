@@ -1174,6 +1174,9 @@ fn vg_vx_snap() -> u64 {
     imp_sn_ftk = 0;
     return 0;
 }
+// Budget: today's static bound, ratchets down (vga_puts and put_num at
+// their fuel; target ~3,000: a fixed set of short fields).
+@insns(7084425078253526)
 fn vg_vx_more(s: u64) -> u64 {
     vga_puts(bufaddr(vg_m_vq1), 7);
     let pr = 0;

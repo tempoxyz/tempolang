@@ -853,8 +853,7 @@ var vt_n_rwpost: u64;              // jobs posted before the body check
 // node/val_glue.tl's intake queue posts jobs through it too). Budget:
 // today's static bound, ratchets down (target: the bound of rcw_job's
 // multiply-add).
-@insns(47)
-@trusted("rcw_base is 0 or the RCW_N * RCW_SZ (+ 4096)-byte shared ring rcw_start maps (its only nonzero assignment; never unmapped), and rcw_job(p) is job p % RCW_N's RCW_SZ bytes in it; halts on 0") @span(return, RCW_SZ) fn vtx_rcw_job(p: u64) -> u64 {
+@insns(47) @trusted("rcw_base is 0 or the RCW_N * RCW_SZ (+ 4096)-byte shared ring rcw_start maps (its only nonzero assignment; never unmapped), and rcw_job(p) is job p % RCW_N's RCW_SZ bytes in it; halts on 0") @span(return, RCW_SZ) fn vtx_rcw_job(p: u64) -> u64 {
     if rcw_base == 0 { rt_fatal(70); return 0; }
     return rcw_job(p);
 }
@@ -872,6 +871,9 @@ fn vt_rw_workers() -> u64 {
 // RCW_HDR, their length at 16, the hash at 96, 58 cleared so the worker
 // recovers, the posted word last): its position + 1, 0 when its bytes are
 // not kept, do not fit a job, or its job is still a ring behind.
+// Budget: today's static bound, ratchets down (rlp_copy_s at its fuel; target
+// ~400: two copies of at most RCW_PAY bytes and five word stores).
+@insns(5787829221065098)
 @span(h32, 32) fn vt_rw_post(t: u64, h32: u64) -> u64 {
     let r = dec_tx_raw(t);
     if r >= POOL {
@@ -898,6 +900,9 @@ fn vt_rw_workers() -> u64 {
 // Job p1 - 1's state for the transaction of hash h32: 0 still with its
 // worker, 1 done with a sender (copied to out20), 2 done without one, or
 // not this transaction's job (reused by now).
+// Budget: today's static bound, ratchets down (target ~100: three loads,
+// a 32-byte compare, a 20-byte copy).
+@insns(2893927019446491)
 @span(h32, 32, out20, 20) fn vt_rw_state(p1: u64, h32: u64, out20: u64) -> u64 {
     if p1 == 0 {
         return 2;
@@ -916,12 +921,17 @@ fn vt_rw_workers() -> u64 {
     return 1;
 }
 // The early table's slot of hash h32.
+// Budget: today's static bound, ratchets down.
+@insns(19)
 @span(h32, 32) fn vt_rwt_at(h32: u64) -> u64 {
     return mem_ld64(h32, 4, 0) & (VT_RWT - 1);
 }
 // 1 when the mempool gives transaction k's sender (vt_mp_hints' sources,
 // hf1 the block's fork + 1): a live entry classified under it, the sender
 // cache, or a recovery job for the entry (done or not).
+// Budget: today's static bound, ratchets down (mp_find and sc_get at their
+// fuel; target ~300: a probe of each table).
+@insns(4068106139538259)
 @pre(k < MP_HXN) fn vt_rw_pooled(k: u64, hf1: u64) -> u64 {
     let h = mp_hxp(k);
     let s = mp_find(h);
