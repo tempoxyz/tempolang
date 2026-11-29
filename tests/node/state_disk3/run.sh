@@ -229,7 +229,7 @@ kid_runs() {
     done
   done
   # canaries over seeds 1-3
-  local c1=0 c1w=0 c2=0 c6=0
+  local c1=0 c1w=0 c2=0 c6=0 c7=0
   for KS in 1 2 3; do
     "$W/sf" "$STEPS" "$KS" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/kf.out" || :
     if kid_one "kid canary 1 seed $KS" "$W/kf.out" 1 TL_D3C_CAN=1; then
@@ -245,8 +245,14 @@ kid_runs() {
     if kid_one "kid canary 6 seed $KS" "$W/kf.out" 1 TL_D3C_CAN=6 TL_V3_RT_MIB=1; then
       diff <(grep '^[GERC] ' "$W/kf.out") <(grep '^[GERC] ' "$W/kd.out") > /dev/null || c6=$((c6 + 1))
     fi
+    # a child's write takes a slot handle that is stale or another key's
+    # (node/state_disk3_rd.tl d3r_hrec): caught
+    if kid_one "kid canary 7 seed $KS" "$W/kf.out" 1 TL_D3C_CAN=7; then
+      diff <(grep '^[GERC] ' "$W/kf.out") <(grep '^[GERC] ' "$W/kd.out") > /dev/null || c7=$((c7 + 1))
+    fi
   done
   [ "$c6" -ge 1 ] && ok "kid: a folded read off by a bit caught in $c6 of 3 seeds" || bad "kid: the fold canary not caught"
+  [ "$c7" -ge 1 ] && ok "kid: a write taking a stale or another key's handle caught in $c7 of 3 seeds" || bad "kid: the handle canary not caught"
   [ "$c1" -ge 1 ] && ok "kid: no base preloaded caught in $c1 of 3 seeds" || bad "kid: the no-base canary not caught"
   [ "$c1w" -ge 1 ] && ok "kid: no base preloaded read bad by watchers in $c1w of 3 seeds" || bad "kid: the no-base canary not caught by watchers"
   [ "$c2" -ge 1 ] && ok "kid: the base's wipes dropped caught in $c2 of 3 seeds" || bad "kid: the dropped-wipe canary not caught"

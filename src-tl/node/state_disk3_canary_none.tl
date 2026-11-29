@@ -88,6 +88,11 @@ fn d3t_c_nowipe() -> u64 {
     return 0;
 }
 
+// 1: a write takes any slot handle that names a record (node/state_disk3_rd.tl d3r_hrec)
+fn d3t_c_hrec() -> u64 {
+    return 0;
+}
+
 // a folded slot's value at z (d3c_fold)
 fn d3t_c_fold(z: u64) -> u64 {
     return 0;

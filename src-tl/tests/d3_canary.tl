@@ -180,6 +180,15 @@ fn d3t_c_nowipe() -> u64 {
     return 0;
 }
 
+// 7: a write takes any slot handle that names a record (node/state_disk3_rd.tl
+// d3r_hrec: no generation, no key compared)
+fn d3t_c_hrec() -> u64 {
+    if d3t_ccan == 7 {
+        return 1;
+    }
+    return 0;
+}
+
 // 6: the fold fills every slot with its value's low bit flipped
 fn d3t_c_fold(z: u64) -> u64 {
     if d3t_ccan == 6 {
