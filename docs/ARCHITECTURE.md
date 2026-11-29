@@ -6215,6 +6215,13 @@ callers' bounds); the node scorecard counts them (`cost_assumed`, a `max` ratche
   cost.tl ic_trip_note: the largest over walks). A loop whose only bound is its `fuel` has none: fuel is a
   safety stop, not a cost. A loop with no bound, recursion without a proven `@rec` depth, or a call
   through a pointer (call2, decoded as `call r/m`) on the way leaves the function without a bound.
+- **Shapes only @insns reads** (cost.tl ic_cj5, called from sf_iters on five-token conjuncts; nothing
+  the checker or the code generator decides changes, so every binary stays byte for byte): `x + c < T`
+  or `x + c <= T` (`T > x + c`) with x stepping up bounds x by T, at most hi(T) / K + 1 trips;
+  `P - x >= C` or `P - x > C` (`C <= P - x`) with x stepping up bounds x by P (the `-` traps on
+  underflow); `x > E` or `x >= E` (`E < x`) with E a three-token term and x stepping down runs at most
+  hi(x) / K + 1 trips. As for a bound sf_iters returns, the loop's fuel caps it (ic_itn, ic_trip_note).
+  keccak.tl's keccak256 and keccak256_jit are bounded as written this way (with the locals below).
 - **Recursion** (cost.tl ic_rec_*; no new attribute): a call cycle whose depth safety.tl proved
   (sf_rec_scc, sf_recok: every member `@rec(N_m)`, every call around the cycle passing `dep - 1` of
   the depth parameter, which the body never assigns or shadows, 69, and every call into the cycle a
@@ -6260,7 +6267,12 @@ callers' bounds); the node scorecard counts them (`cost_assumed`, a `max` ratche
   for `1 * p`; the first 8 parameters; another name or a product of two is 60). A loop whose trip bound
   is a parameter p (sf_iters: a conjunct `x < p` or `x <= p`, x stepping up, p never assigned and no local
   of its name: at most p or p + 1 trips; cost.tl ic_lin_iter, ic_lin_trip, every real walk agreeing)
-  adds its body times p to p's coefficient, so loops bounded by the same parameter add up; an if takes
+  adds its body times p to p's coefficient, so loops bounded by the same parameter add up. A loop with
+  no numeric bound may also be bounded by a local: one declared once as `let t = p;`, `p - y`,
+  `p / y` or `p % y` (y one name or number; p a parameter as above or such a local, 4 deep; the
+  declaration's block still open at the loop, nothing assigning t) is at most p (ic_lin_def,
+  ic_lin_loc, ic_lin_up), and a counter stepping down from such a declaration, assigned nowhere but
+  the loop's body, runs at most p + 1 trips (ic_lin_dn); an if takes
   the coefficient-wise larger arm (sizes are >= 0, so it bounds both); a loop by p inside a loop by q
   (not linear) falls back to the numeric trip bound. A call substitutes the callee's form: a caller's
   own parameter passed as the argument stays symbolic, any other argument its proven upper bound at
@@ -6293,7 +6305,8 @@ reject_insns_over and reject_insns_unbounded with their reports, and ok_insns.in
 order, per-call arguments), insns_lin_le (x <= p: p + 1 trips), insns_lin_over (136), insns_lin_arg
 and insns_lin_assigned (137: an assigned parameter is no size), insns_lin_bad and insns_lin_bad2 (60),
 insns_event, insns_event_cost (60); tests/safety ok_insns_lin (with .insns), reject_insns_lin_over,
-reject_insns_lin_arg and ok_insns_event with their reports. Leaving arms: tests/tl0 insns_exit (budgets
+reject_insns_lin_arg and ok_insns_event with their reports; ok_insns_shapes (with .insns) and
+reject_insns_shape (a counter stepped twice: 137) for the shapes only @insns reads. Leaving arms: tests/tl0 insns_exit (budgets
 under the fall-through count: return, break, continue, nested loops, an else if chain, an inlined
 return) and insns_exit_over (136: a continue goes around); tests/safety ok_insns_exit (with .insns) and
 reject_insns_exit_over with their reports. Calls that never return: tests/tl0 insns_noret (an unbounded one too) and insns_noret_over (136: a

@@ -813,3 +813,15 @@ build0 insns < tests/safety/ok_insns_rewind.tl => tests/safety/ok_insns_rewind.i
 # jit_verified
 build0 < tests/safety/ok_insns_jit.tl
 check0 < tests/safety/ok_insns_jit.tl => tests/safety/ok_insns_jit.report
+build0 < tests/safety/ok_insns_jit_lin.tl
+check0 < tests/safety/ok_insns_jit_lin.tl => tests/safety/ok_insns_jit_lin.report
+# Loop conditions only @insns reads (tl0c/cost.tl ic_cj5): x + c <= T and
+# P - x >= C with x stepping up, x > E with x stepping down; a local
+# declared once as P, P - y, P / y or P % y counts as the size P
+# (ok_insns_shapes: each linear in n); a counter stepped twice still has
+# only its fuel (reject_insns_shape: 137).
+build0 < tests/safety/ok_insns_shapes.tl
+check0 < tests/safety/ok_insns_shapes.tl => tests/safety/ok_insns_shapes.report
+build0 insns < tests/safety/ok_insns_shapes.tl => tests/safety/ok_insns_shapes.insns
+!1 build0 < tests/safety/reject_insns_shape.tl => tests/safety/reject_insns_shape.out
+!1 check0 < tests/safety/reject_insns_shape.tl => tests/safety/reject_insns_shape.report

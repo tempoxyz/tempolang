@@ -6363,8 +6363,10 @@ fn sf_gkept(x: u64, bs: u64, be: u64) -> u64 {
 // body (bs..be) increments x by a literal K >= 1 once per iteration.
 fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
     let best = SF_NONE;
-    // the first conjunct bounded by a parameter, for @insns (tl0c/cost.tl)
+    // the first conjunct bounded by a parameter, and the bound of the
+    // shapes only @insns reads (tl0c/cost.tl)
     ic_itp = 0;
+    ic_itn = SF_NONE;
     // A continue skips the rest of the body, so the step counts only when it
     // comes before the first continue (it is top-level, so it runs first).
     let cpos = sf_find_kw(bs, S_CONTINUE);
@@ -6433,6 +6435,9 @@ fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
                         }
                     }
                     best = sf_min(best, b);
+                    if b == SF_NONE {
+                        ic_lin_dn(tt, cs, bs, be);
+                    }
                 }
                 if k != 0 {
                     // x >= lo (its bound on entry, sf_wlo: the body only
@@ -6466,8 +6471,10 @@ fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
                         b = b + 1;
                     }
                     best = sf_min(best, b);
-                    ic_lin_iter(tt, op == P_LE);
+                    ic_lin_up(tt, op == P_LE, b);
                 }
+            } else if t - a == 5 {
+                ic_cj5(a, cs, bs, be, cpos);
             }
             a = t + 1;
         }
@@ -6947,7 +6954,7 @@ fn sf_while() -> u64 {
     let n = sf_min(fv, it);
     // the loop's trip bound for @insns (tl0c/cost.tl), from real walks
     if sf_quiet == 0 && sf_infer == 0 && sf_kmode == 0 {
-        ic_trip_note(cs, n, it != SF_NONE);
+        ic_trip_note(cs, sf_min(n, ic_itn), it != SF_NONE || ic_itn != SF_NONE);
         ic_lin_trip(cs);
     }
     sf_assume(cs, ce, 1);
