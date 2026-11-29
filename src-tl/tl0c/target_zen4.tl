@@ -263,7 +263,7 @@ const TZ_LOOP_W_CAP = 30;
 // inside a loop): hand-tuned 256 (about 280 instructions, 1.5 KiB); the
 // machine gives only a ceiling, a loop with its inlined bodies inside the
 // op cache: TZ_OPCACHE / 1.09, about 6,300 tokens.
-const TZ_IL_SMALL = 128;
+const TZ_IL_SMALL = 192;
 const TZ_IL_SMALL_DERIVED = 12;
 const TZ_IL_MAX = 256;
 const TZ_IL_MAX_CEIL = TZ_OPCACHE * 100 / 109;
