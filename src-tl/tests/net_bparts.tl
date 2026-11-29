@@ -251,9 +251,9 @@ fn tb_malformed() -> u64 {
     store64(b + BP_HDR + 124, BP_XMAX + 1);
     tb_bad(n, BP_E_EXTRA, 138);
     store64(b + BP_HDR + 124, 5);
-    // a count over BP_KMAX, a count of more than the part holds
+    // a count over BP_TXS, a count of more than the part holds
     let co = BP_HDR + BP_ENV + 5;
-    store64(b + co, BP_KMAX + 1);
+    store64(b + co, BP_TXS + 1);
     tb_bad(n, BP_E_COUNT, 141);
     store64(b + co, 3);
     tb_bad(n, BP_E_TX, 144);
@@ -280,6 +280,35 @@ fn tb_malformed() -> u64 {
     // an abort part with a byte more
     let a = bp_put_abort(b, TB_CAP, 7, 42, 1);
     tb_bad(a + 1, BP_E_ABORT, 164);
+    return 0;
+}
+
+// The count cap: a part of BP_TXS transactions (the sender's batch) decodes;
+// one more is refused by the encoder and, with its record there, by bp_dec.
+fn tb_count_cap() -> u64 {
+    let b = bufaddr(tb_b);
+    bps_st = 0;
+    let n = tb_mk(7, 42, 1, 0, 0, BP_TXS, 0);
+    tb_check(n > BP_HDR && n <= TB_CAP - 9, 170);
+    if n <= BP_HDR || n > TB_CAP - 9 {
+        return 0;
+    }
+    let e = tb_dec(n);
+    tb_check(e == 0 && bpd_k == BP_TXS && tb_txs_are(0) == 1, 171);
+    tb_check(tb_mk(7, 42, 1, 0, 0, BP_TXS + 1, 0) == 0, 172);
+    // the same part with one record more and its count one more
+    n = tb_mk(7, 42, 1, 0, 0, BP_TXS, 0);
+    if n <= BP_HDR || n > TB_CAP - 9 {
+        tb_check(0, 173);
+        return 0;
+    }
+    store64(mem_sl(b, TB_CAP, n, 8), 1);
+    store8(mem_sl(b, TB_CAP, n + 8, 1), 0x42);
+    store64(b + BP_HDR, BP_TXS + 1);
+    tb_bad(n + 9, BP_E_COUNT, 174);
+    // with the count BP_TXS the record is a trailing byte run
+    store64(b + BP_HDR, BP_TXS);
+    tb_bad(n + 9, BP_E_TRAIL, 177);
     return 0;
 }
 
@@ -366,6 +395,7 @@ fn tb_sequence() -> u64 {
 fn main() -> u64 {
     tb_roundtrip();
     tb_malformed();
+    tb_count_cap();
     tb_sequence();
     tb_puts(bufaddr(tb_lab));
     put(' ');
