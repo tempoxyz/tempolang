@@ -26,8 +26,8 @@
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc, xe_x4),
 #              val_full (and par), sync_bench, fin_follow, conc (the
-#              model checker's cases, tests/conc/run.sh); tlnet, bloat, rpconly and
-#              tl0tv (tl0c's machine code against tl0's semantics,
+#              model checker's cases, tests/conc/run.sh); tlnet, bloat, rpconly,
+#              lean and tl0tv (tl0c's machine code against tl0's semantics,
 #              scripts/tl0tv.sh) run only when named
 #              (their validators run for minutes; tlnet also runs rpconly,
 #              and CI gives them their own job)
@@ -1188,6 +1188,19 @@ fi
 if [ -f tests/node/synth/run.sh ] && grp val_full && want synth; then
   if sh tests/node/synth/run.sh "$TL0C" > "$T/synth.log" 2>&1; then ok "synth"; else bad synth "$(tail -n 3 "$T/synth.log" | tr '\n' ' ')"; fi
   took synth
+fi
+
+# HOOK: the Lean semantics of tl0 against tl0c's native code
+# (scripts/lean-diff.sh, lean/README.md): 200 random core programs and
+# mutants, no divergence. Only when GROUP names lean: it needs a Lean
+# toolchain (elan), which CI does not install; no network at test time.
+if [ -f scripts/lean-diff.sh ] && case ",${GROUP:-}," in *,lean,*) true ;; *) false ;; esac && want lean; then
+  if TL0C="$TL0C" sh scripts/lean-diff.sh 200 1 "$T/lean" > "$T/lean.log" 2>&1; then
+    ok "lean ($(grep '^grammar: ' "$T/lean.log" | sed 's/^grammar: //; s/,.*//'))"
+  else
+    bad lean "$(grep -E '^DIVERGE|^grammar|^mutants|lean-diff' "$T/lean.log" | head -n 4 | tr '\n' ' ')"
+  fi
+  took lean
 fi
 
 # A network of tempolang validators only (tests/node/tlnet/run.sh): 5 of 7
