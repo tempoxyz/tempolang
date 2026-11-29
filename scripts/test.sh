@@ -968,6 +968,14 @@ if [ -f tests/node/state_disk3/xe.sh ] && grp disk && want state_disk3_xe && com
   took state_disk3_xe
 fi
 
+# xe's node-state journal over disk3 against store/state.tl's
+# (tests/node/state_disk3/xe_nst.sh: src-tl/xe/xe_nst_d3.tl's xn_j* list
+# every key a block changes, as TL_XE=3's arena invalidation needs).
+if [ -f tests/node/state_disk3/xe_nst.sh ] && { grp disk || grp xe; } && want xe_nst && command -v python3 > /dev/null; then
+  if bash tests/node/state_disk3/xe_nst.sh 2 200 > "$T/xe_nst.log" 2>&1; then ok "xe_nst ($(tail -n 1 "$T/xe_nst.log"))"; else bad xe_nst "$(grep FAIL "$T/xe_nst.log" | head -n 3 | tr '\n' ' ')"; fi
+  took xe_nst
+fi
+
 # disk3's admission-side key derivation (src-tl/node/state_disk3_pf.tl)
 # against every read the executor makes building txgen tip20 blocks
 # (tests/node/v3_pf_keys/run.sh: the offline builder with a tracing state
