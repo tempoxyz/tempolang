@@ -63,7 +63,7 @@ area() {
       PROGS="tlc=@tlc"; TEST=t_gens ;;
     gen0)
       MFILES="src-tl/gen0.tl src-tl/errs.tl"
-      PROGS="gen0=rt.tl,sys.tl,u256.tl,num.tl,lex.tl,parse.tl,prover.tl,check.tl,flow.tl,errs.tl,gen0.tl,drivers/gen0.tl tv0=rt.tl,sys.tl,u256.tl,lex.tl,parse.tl,tv0.tl,drivers/tv0.tl dst=@tests:dst"; TEST=t_gen0 ;;
+      PROGS="gen0=rt.tl,sys.tl,u256.tl,num.tl,lex.tl,parse.tl,prover.tl,check.tl,flow.tl,errs.tl,lin.tl,aara.tl,costw.tl,gen0.tl,drivers/gen0.tl tv0=rt.tl,sys.tl,u256.tl,lex.tl,parse.tl,tv0.tl,drivers/tv0.tl dst=@tests:dst"; TEST=t_gen0 ;;
     consensus)
       MFILES="src-tl/proto/simplex.tl src-tl/consensus/simplex.tl src-tl/consensus/codec.tl src-tl/consensus/verify.tl"
       PROGS="simplex_codec=@tests:simplex_codec simplex_dst=@tests:simplex_dst simplex_elect=@tests:simplex_elect proto_dst=@tests:proto_dst proto_mc=@tests:proto_mc proto_mc_sym=@tests:proto_mc_sym proto_ext_dst=@tests:proto_ext_dst"
