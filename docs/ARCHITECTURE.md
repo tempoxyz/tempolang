@@ -10051,6 +10051,18 @@ Bench commands (box or devnet):
   set returns at the guard and is fine). 6,000 FEAT 1 programs: 0 unsound,
   0 run twice, 0 over-strict (221 per 1,000 before the oracle knew them).
   CI runs 300 caps programs in each mode, the heavy list 5,000 in each.
+- **Translation validation of machine code (tvx)**: src-tl/tvx/ and
+  scripts/tvx.sh check, function by function, that the x86-64 code tl0c
+  emitted refines tl0's semantics (docs/CERTIFIED.md): tvx/src.tl states
+  the semantics over hash-consed bitvector terms, tvx/mach.tl decodes and
+  runs the emitted bytes over the same terms, the paths of both sides are
+  paired, and a pair the rewrites do not settle is bit-blasted and decided
+  by an in-repo CDCL search whose "unsatisfiable" a separate reverse unit
+  propagation checker confirms (tvx/sat.tl). A counterexample prints the
+  inputs and both outcomes and is run again concretely. `tvx PREFIX
+  mutate` plants bugs in validated code (negated jumps, an add made a sub)
+  as the negative control; `tvx PREFIX super` searches validated code for
+  cheaper equivalent windows (tvx/super.tl). No `@trusted`, no `@legacy`.
 - **Store crash DST**: tests/store/state_kill.sh (state_kv over kv.tl)
   was deleted with datadir v1 on Nov 28 2026; datadir v2's real-file kill
   DST is tests/store/v2_kill.sh.
