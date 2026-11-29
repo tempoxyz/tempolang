@@ -3639,11 +3639,14 @@ var vt_n_spec_used: u64;           // ... of them proposed
 // the consensus context): kept for vt_node_propose. 1 built, else 0.
 @span(parent, 32) fn pr_sp_build(parent: u64, view: u64, ts_ms: u64) -> u64 {
     pr_sp_ok = 0;
+    pb_sp_begin(view);               // TL_BP=1: its parts go out when we lead view (node/pr_bp.tl)
     let r = pr_propose(parent, view, ts_ms, bufaddr(pr_sp_dig));
     vt_n_propose = wsub(vt_n_propose, 1);     // counted when proposed
     if r != 1 || vt_extra_n != 0 {
+        pb_sp_end(0);
         return 0;
     }
+    pb_sp_end(1);
     mem_copy(bufaddr(pr_sp_par), parent, 32);
     pr_sp_view = view;
     pr_sp_epoch = vt_ctx_epoch;
@@ -3768,6 +3771,7 @@ fn pr_fx_est() -> u64 {
 // child is reaped later, off the proposal's path (pr_fx_zpoll; no free
 // slot 1..: now, waiting); one still building is killed and reaped now.
 fn pr_fx_reap(st: u64) -> u64 {
+    pb_fx_gone();                                  // TL_BP=1: its stream sent, or aborted (node/pr_bp.tl)
     if pr_fx_pid[0] != 0 {
         pr_fx_est();
         imp_wm_done1(pr_fx_pid[0]);                // its warm build's workers stop
@@ -3894,6 +3898,7 @@ fn pr_fx_sel() -> u64 {
 
 // The child: builds and reports, then exits.
 fn pr_fx_child(parent: u64, view: u64, ts_ms: u64, armed: PdArmed) -> u64 {
+    pb_fx_kid();                                   // TL_BP=1: its stream into the mapping, never sent from here
     if imp_wm_box != 0 && imp_px_pool == 1 {
         imp_px_pub = 0;                            // TL_WARM_BUILD: the verifier's workers (node/vpx.tl), not its hands
     } else {
@@ -4002,8 +4007,10 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64, armed: PdArmed) -> u64 {
     store64(h + 288, 0);
     store64(h + PR_FX_RX, 0);
     pr_fx_t0 = imp_now_ms();
+    pb_fx_fork(view);                               // TL_BP=1: the child's parts, when we lead view (node/pr_bp.tl)
     let c = pr_fx_spawn(parent, view, ts_ms);
     if c == 0 {
+        pb_fx_gone();
         return pr_sp_build(parent, view, ts_ms);
     }
     if imp_wm_box != 0 {
@@ -4076,6 +4083,7 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
             store64(bufaddr(pr_fx_ts), 0);
             store64(bufaddr(pr_fx_ts) + 8, 200000);         // 0.2 ms
             syscall6(35, bufaddr(pr_fx_ts), 0, 0, 0, 0, 0);
+            pb_fx_pump();                          // TL_BP=1: its parts go out meanwhile
             k = k + 1;
         }
     }
@@ -4112,11 +4120,16 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
     pr_pre = 1;
     vt_propose_code = 0;
     vt_n_spec_used = wadd(vt_n_spec_used, 1);
+    pb_sp_used(view);
     pr_ntx();
     return 1;
 }
 
 @span(parent, 32, out, 32) fn vt_node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+    if pb_sp_skip(view) == 1 {
+        pr_fx_reap(0);               // TL_BP_SPDROP: the speculative block not taken (node/pr_bp.tl)
+        pr_sp_ok = 0;
+    }
     if pr_fx_take(parent, view, ts_ms, out) == 1 {
         pr_sp_ok = 0;
         vt_n_propose = wadd(vt_n_propose, 1);
@@ -4140,6 +4153,7 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
             pr_pre = 2;
             vt_propose_code = 0;
             vt_n_spec_used = wadd(vt_n_spec_used, 1);
+            pb_sp_used(view);
             vt_n_propose = wadd(vt_n_propose, 1);
             pr_ntx();
             return 1;

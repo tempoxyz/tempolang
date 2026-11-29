@@ -1020,6 +1020,16 @@ if [ -f tests/node/tlnet/run.sh ] && case ",${GROUP:-}," in *,tlnet,*) true ;; *
     took tlnet_bp
     if CUT=1 TLNET_BIN=$T/tlnet_val sh tests/node/tlnet/bp.sh "$TL0C" > "$T/tlnet_bp_cut.log" 2>&1; then ok "tlnet_bp_cut ($(grep -c ': ok$' "$T/tlnet_bp_cut.log") checks; $(grep -o 'cut streams [0-9]* aborted on the wire (peer aborts [0-9]*; [0-9]* left aborted)' "$T/tlnet_bp_cut.log"))"; else bad tlnet_bp_cut "$(grep FAIL "$T/tlnet_bp_cut.log" | head -n 3 | tr '\n' ' ')"; fi
     took tlnet_bp_cut
+    # tlnet_bp_spec: the speculative builds in the validator's process (SPEC=1,
+    # as disk3 builds them) stream their parts too, and with TL_BP_SPDROP=2
+    # every second one is not proposed: its stream aborted after its final
+    # part, the view's block built again and verified (node/pr_bp.tl
+    # pb_sp_*); tlnet_bp_drop the same with the forked child's builds (the
+    # default here: pb_fx_*)
+    if SPEC=1 SPDROP=2 TLNET_BIN=$T/tlnet_val sh tests/node/tlnet/bp.sh "$TL0C" > "$T/tlnet_bp_spec.log" 2>&1; then ok "tlnet_bp_spec ($(grep -c ': ok$' "$T/tlnet_bp_spec.log") checks; $(grep -o 'speculative streams: [^:]*' "$T/tlnet_bp_spec.log" | cut -c22-))"; else bad tlnet_bp_spec "$(grep FAIL "$T/tlnet_bp_spec.log" | head -n 3 | tr '\n' ' ')"; fi
+    took tlnet_bp_spec
+    if SPDROP=2 TLNET_BIN=$T/tlnet_val sh tests/node/tlnet/bp.sh "$TL0C" > "$T/tlnet_bp_drop.log" 2>&1; then ok "tlnet_bp_drop ($(grep -c ': ok$' "$T/tlnet_bp_drop.log") checks; $(grep -o 'speculative streams: [^:]*' "$T/tlnet_bp_drop.log" | cut -c22-))"; else bad tlnet_bp_drop "$(grep FAIL "$T/tlnet_bp_drop.log" | head -n 3 | tr '\n' ' ')"; fi
+    took tlnet_bp_drop
   else
     bad tlnet "validator build: $(tail -n 3 "$T/tlnet_build.log" | tr '\n' ' ')"
   fi

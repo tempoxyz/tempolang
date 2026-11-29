@@ -34,8 +34,14 @@
 #    streams of blocks of at least LEAD_TXS transactions (rx3 txs=), 90%
 #    or more led their channel 3 block by more than LEAD_MS ms (p0_us; an
 #    empty block's only part is its final part, and a block of a few
-#    transactions executes in less than LEAD_MS; a speculative build's
-#    block, spec on, has no stream).
+#    transactions executes in less than LEAD_MS);
+#  - BP=1 with speculative builds (SPEC unset or 2: in a forked child on
+#    this full state; 1: in the validator's process, as disk3 builds them):
+#    the speculative blocks streamed and were proposed ("bp spec
+#    open/close/used/drop/abort/unled" sums: open, close and used above 0;
+#    with SPDROP=<n> (TL_BP_SPDROP) every n-th of them is not proposed but
+#    built again: dropped above 0 and peer aborts above 0, and every block
+#    still verifies, with no mismatch).
 # Prints the sums, the abort reasons, the streams opened before their
 # view and their hits ("bp next open/hit/viewdrop": a speculative build's
 # stream of the next view) and the mean p0_us / fin_us (smoke numbers of
@@ -45,8 +51,10 @@
 #      CHUNK (1500), FEED_MS (200), WAIT (seconds, 240), PORT (RPC base port,
 #      18980), BP (the mode, 1), CUT (TL_BP_CUT with BP=1; 0, the default, none), KEEP
 #      (copy the logs there on failure), LOGS (copy them there always), SPEC
-#      (the node input's "P <n>": 0, every proposal built by node_propose and
-#      streamed, as disk3 builds; a speculative build's block has no stream),
+#      (the node input's "P <n>": unset or 2, speculative builds in a forked
+#      child; 1, in the validator's process, as disk3 builds them; 0, every
+#      proposal built by node_propose), SPDROP (TL_BP_SPDROP with BP=1; 0,
+#      the default, none),
 #      LEAD_MS (3), LEAD_TXS (256)
 #      (the consensus ports are the localnet's 8200..8600: one run per host,
 #      tests/node/tlnet/lock.sh)
@@ -66,7 +74,7 @@ chmod +x "$OUT/sign"
 . "$D/lock.sh"
 tlnet_lock
 B=${PORT:-18980}; W=${WAIT:-240}; N=${NONCES:-3000}; CH=${CHUNK:-1500}; FMS=${FEED_MS:-200}; BPM=${BP:-1}
-CUT=${CUT:-0}; [ "$BPM" = 1 ] || CUT=0
+CUT=${CUT:-0}; [ "$BPM" = 1 ] || CUT=0; SPD=${SPDROP:-0}; [ "$BPM" = 1 ] || SPD=0
 gzip -dc $D/genesis.json.gz > "$OUT/genesis.json"
 gzip -dc $D/node0.txt.gz > "$OUT/node0.txt"
 SLOTS="2 3 4 5 6"
@@ -85,7 +93,7 @@ done
 for i in $SLOTS; do
   : > "$OUT/m$i"
   { echo "M $OUT/m$i"; echo "H $((B + i))"; echo "G *"; echo "I $BPM"; [ -z "${SPEC:-}" ] || echo "P $SPEC"; cat "$OUT/node0.txt"; } > "$OUT/in$i"
-  env TL_RX3=1 TL_BP_CUT=$CUT "$V" "8${i}00" "$(cat "$OUT/key$i")" "$OUT/share$i" "$OUT/genesis.json" 1000 "$OUT/j$i" 2000 0 < "$OUT/in$i" >> "$OUT/o$i" 2>> "$OUT/e$i" &
+  env TL_RX3=1 TL_BP_CUT=$CUT TL_BP_SPDROP=$SPD "$V" "8${i}00" "$(cat "$OUT/key$i")" "$OUT/share$i" "$OUT/genesis.json" 1000 "$OUT/j$i" 2000 0 < "$OUT/in$i" >> "$OUT/o$i" 2>> "$OUT/e$i" &
   PIDS="$PIDS $!"
 done
 call() { curl -s -m 10 -X POST -H 'content-type: application/json' --data "$2" "http://127.0.0.1:$((B + $1))"; }
@@ -127,16 +135,17 @@ done
 check "every proposal verified ($nv verified)" $r "($nb invalid, $nx X lines)"
 # the last stats line's bp fields of each slot, summed
 add() { echo "$1 $2" | awk '{ n = split($1, x, "/"); split($2, y, "/"); o = ""; for (k = 1; k <= n; k++) o = o (k > 1 ? "/" : "") x[k] + y[k]; print o }'; }
-sum=0/0/0/0/0/0/0/0/0; abs=0/0/0/0/0/0/0/0/0; bld=0/0/0/0/0; nxt=0/0/0
+sum=0/0/0/0/0/0/0/0/0; abs=0/0/0/0/0/0/0/0/0; bld=0/0/0/0/0; nxt=0/0/0; spc=0/0/0/0/0/0
 for i in $SLOTS; do
   s=$(grep -ao 'bp sent/bytes/in/end/hit/miss/match/mismatch/drop [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $3 }')
   a=$(grep -ao 'bp aborts malformed/leader/order/timeout/newer/peer/count/block/verify [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $4 }')
   o=$(grep -ao 'bp build open/close/abort/again/cut [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $4 }')
   x=$(grep -ao 'bp next open/hit/viewdrop [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $4 }')
-  echo "  slot $i: bp sent/bytes/in/end/hit/miss/match/mismatch/drop ${s:-none} aborts ${a:-none} build ${o:-none}"
-  sum=$(add "$sum" "${s:-0/0/0/0/0/0/0/0/0}"); abs=$(add "$abs" "${a:-0/0/0/0/0/0/0/0/0}"); bld=$(add "$bld" "${o:-0/0/0/0/0}"); nxt=$(add "$nxt" "${x:-0/0/0}")
+  q=$(grep -ao 'bp spec open/close/used/drop/abort/unled [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $4 }')
+  echo "  slot $i: bp sent/bytes/in/end/hit/miss/match/mismatch/drop ${s:-none} aborts ${a:-none} build ${o:-none} spec ${q:-none}"
+  sum=$(add "$sum" "${s:-0/0/0/0/0/0/0/0/0}"); abs=$(add "$abs" "${a:-0/0/0/0/0/0/0/0/0}"); bld=$(add "$bld" "${o:-0/0/0/0/0}"); nxt=$(add "$nxt" "${x:-0/0/0}"); spc=$(add "$spc" "${q:-0/0/0/0/0/0}")
 done
-echo "  total: bp sent/bytes/in/end/hit/miss/match/mismatch/drop $sum aborts malformed/leader/order/timeout/newer/peer/count/block/verify $abs build open/close/abort/again/cut $bld next open/hit/viewdrop $nxt"
+echo "  total: bp sent/bytes/in/end/hit/miss/match/mismatch/drop $sum aborts malformed/leader/order/timeout/newer/peer/count/block/verify $abs build open/close/abort/again/cut $bld next open/hit/viewdrop $nxt spec open/close/used/drop/abort/unled $spc"
 f() { echo "$sum" | cut -d/ -f"$1"; }
 cat "$OUT"/e? | grep -a '^node: bp rx3 ' > "$OUT/rx3" || :
 nr=$(wc -l < "$OUT/rx3")
@@ -173,6 +182,16 @@ if [ "$BPM" = 1 ]; then
   else
     [ $((lbok * 10)) -ge $((lbn * 9)) ] && r=ok || r=bad   # none: every such block a speculative build's
     check "part 0 led the block by more than $LMS ms in $lbok of $lbn streams of $LTX or more transactions" $r
+  fi
+  if [ "${SPEC:-2}" != 0 ]; then
+    h() { echo "$spc" | cut -d/ -f"$1"; }
+    [ "$(h 1)" -gt 0 ] && [ "$(h 2)" -gt 0 ] && [ "$(h 3)" -gt 0 ] && r=ok || r=bad
+    check "speculative streams: opened $(h 1), closed $(h 2), proposed $(h 3), dropped $(h 4), aborted $(h 5), unled $(h 6)" $r
+    if [ "$SPD" -gt 0 ]; then
+      pa=$(echo "$abs" | cut -d/ -f6)
+      [ "$(h 4)" -gt 0 ] && [ "$pa" -gt 0 ] && r=ok || r=bad
+      check "dropped speculative streams $(h 4) aborted on the wire (peer aborts $pa), their views' blocks built again and verified" $r
+    fi
   fi
 fi
 [ $fail = 0 ] || [ -z "${KEEP:-}" ] || { mkdir -p "$KEEP"; cp "$OUT"/o? "$OUT"/e? "$KEEP"/ 2> /dev/null || :; }
