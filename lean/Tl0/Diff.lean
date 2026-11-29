@@ -15,7 +15,7 @@ namespace Tl0.Diff
 structure Native where
   /-- tl0c's message when it rejected the program -/
   rejected : Option String := none
-  /-- exit status, 128 + signal, 124 on timeout -/
+  /-- exit status (0-255), 1000 + signal (1004 a trap's SIGILL), 124 on timeout -/
   status : Nat := 0
   stdout : List (BitVec 8) := []
 
@@ -28,7 +28,12 @@ def runNative (tl0c dir src : String) : IO Native := do
   let c ← sh "\"$1\" build0 < \"$2/p.tl\" > \"$2/p.elf\"" #[tl0c, dir]
   if c.exitCode != 0 then
     return { rejected := some ((c.stderr ++ c.stdout).trimAscii.toString.take 300 |>.toString) }
-  let r ← sh "chmod +x \"$1/p.elf\"; timeout 20 setarch x86_64 -R \"$1/p.elf\" > \"$1/p.out\" 2>/dev/null; echo $?" #[dir]
+  -- python3 tells a signal (a negative returncode) from an exit status of 128 or more
+  let r ← sh ("chmod +x \"$1/p.elf\"; python3 -I -c 'import subprocess, sys\n" ++
+    "try:\n r = subprocess.run([\"setarch\", \"x86_64\", \"-R\", sys.argv[1]], stdout=open(sys.argv[2], \"wb\"), " ++
+    "stderr=subprocess.DEVNULL, timeout=20).returncode\n" ++
+    "except subprocess.TimeoutExpired:\n r = 124\n" ++
+    "print(r if r >= 0 else 1000 - r)' \"$1/p.elf\" \"$1/p.out\"") #[dir]
   let status := r.stdout.trimAscii.toString.toNat?.getD 999
   let out ← IO.FS.readBinFile s!"{dir}/p.out"
   return { status, stdout := out.toList.map fun b => BitVec.ofNat 8 b.toNat }
@@ -59,10 +64,10 @@ def classify (o : Outcome) (n : Native) : Verdict :=
     | .ub why => .ub why
     | .gas => .gas
     | h =>
-      let want := match h with | .exit c => c.toNat % 256 | _ => 132
+      let want := match h with | .exit c => c.toNat % 256 | _ => 1004
       let so := o.stdout
-      let nk := if n.status == 132 then "SIGILL" else if n.status == 124 then "timeout"
-        else if n.status > 128 then s!"signal {n.status - 128}" else "exit"
+      let nk := if n.status == 1004 then "SIGILL" else if n.status == 124 then "timeout"
+        else if n.status > 1000 then s!"signal {n.status - 1000}" else "exit"
       if want == n.status && so == n.stdout then .agree (Halt.kind h) so.length
       else
         let key := s!"lean {Halt.kind h} / native {nk}" ++ (if so == n.stdout then "" else " / stdout")
