@@ -73,14 +73,20 @@ fn r3s_now() -> u64 {
     return 0;
 }
 
-// wait4(pid, NULL, WNOHANG when nohang, NULL): the pid reaped, 0 when it
-// still runs (nohang), or a negative errno.
-@trusted("raw syscall: wait4(pid, NULL, nohang ? WNOHANG : 0, NULL): no buffers") fn r3s_reap(pid: u64, nohang: u64) -> u64 {
-    return syscall6(61, pid, 0, nohang & 1, 0, 0, 0);
+// The process syscalls without buffers (r3s_reap, r3s_kill).
+@trusted("raw syscall nr from its two callers below: wait4(pid, NULL, options, NULL) (61) or kill(pid, sig) (62): no buffers") fn r3s_proc(nr: u64, a: u64, b: u64, c: u64) -> u64 {
+    return syscall6(nr, a, b, c, 0, 0, 0);
 }
 
-@trusted("raw syscall: kill(pid, sig): no buffers") fn r3s_kill(pid: u64, sig: u64) -> u64 {
-    return syscall6(62, pid, sig, 0, 0, 0, 0);
+// wait4(pid, NULL, WNOHANG when nohang, NULL): the pid reaped, 0 when it
+// still runs (nohang), or a negative errno.
+fn r3s_reap(pid: u64, nohang: u64) -> u64 {
+    return r3s_proc(61, pid, 0, nohang & 1);
+}
+
+// kill(pid, sig)
+fn r3s_kill(pid: u64, sig: u64) -> u64 {
+    return r3s_proc(62, pid, sig, 0);
 }
 
 @total fn r3s_exit(code: u64) -> u64 {

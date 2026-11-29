@@ -31,6 +31,13 @@
 // loop's length and bytes; the guard bytes must not change. CANARY 17 or
 // 18 plants a bug in r3_lmj_build. Prints "r3_bmj_dst seed= cases= jit=
 // loop= bad= leaves= ljit= lbad=" and exits 1 on any mismatch.
+//
+// Then CASES / 100 rounds of r3_bown over 1..512 branch jobs (some eref
+// only, some branches with inline references the batch loop declines):
+// once through the generated batch loop (r3_bbj) over one copy of the
+// nodes and once through r3_bown's own loop over another; every node's
+// 768 bytes (its own reference, length and dirty bit) must agree. CANARY
+// 19 plants a bug in r3_bbj_build ("bbad=" counts the rounds that differ).
 
 const BJ_PG = 65536;
 const BJ_GUARD = 0xa5;
@@ -41,19 +48,19 @@ var bj_lb: [u8; 640];     // the loop's slot
 var bj_jw: [u8; 640];     // the encoder's slot
 var bj_pos: [u64; 16];
 var bj_ilen: u64;         // the next inline reference's length - 1
-var bj_words: [u8; 67] = "r3_bmj_dst seed=| cases=| jit=| loop=| bad=| leaves=| ljit=| lbad=|";
+var bj_words: [u8; 74] = "r3_bmj_dst seed=| cases=| jit=| loop=| bad=| leaves=| ljit=| lbad=| bbad=|";
 
 // Word k of bj_words (up to its '|'), then v.
 fn bj_say(k: u64, v: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 67 && w < k fuel 67 {
+    while i < 74 && w < k fuel 74 {
         if bj_words[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 67 && bj_words[i] != '|' fuel 67 {
+    while i < 74 && bj_words[i] != '|' fuel 74 {
         put(bj_words[i]);
         i = i + 1;
     }
@@ -331,6 +338,69 @@ var bj_lj: u64;
     return ok;
 }
 
+var bj_ida: [u64; 512];
+var bj_idb: [u64; 512];
+
+// Round n of r3_bown: 1 when the batch loop and r3_bown's own loop leave
+// every node alike.
+fn bj_batch(n: u64) -> u64 {
+    let k = 1 + bj_next() % 512;
+    if (n & 3) == 0 {
+        k = 512;
+    }
+    let i = 0;
+    while i < k && i < 512 fuel 512 {
+        if bj_ida[i] == 0 {
+            bj_ida[i] = r3_new(R3_K_BRANCH);
+            bj_idb[i] = r3_new(R3_K_BRANCH);
+        }
+        let a = bj_ida[i];
+        // mostly full, hashed branches (the batch loop's case)
+        let c = 48 + bj_next() % 4096;
+        if (bj_next() & 7) == 0 {
+            c = bj_next() % 48;
+        }
+        bj_make(a, c);
+        let an = r3_nd(a);
+        store64(an, R3_K_BRANCH | 256 | (R3_NONE << 16) | ((bj_next() % 60) << 24));
+        rlp_copy_from(r3_pool(), R3_PB, r3_bo(bj_idb[i], 0), r3_pool(), R3_PB, r3_bo(a, 0), 768);
+        let e = 0;
+        if (bj_next() & 7) == 0 {
+            e = 1;
+        }
+        r3_bsn[i] = a;
+        r3_bsd[i] = 1 | (e << 8) | (1 << 16);
+        i = i + 1;
+    }
+    r3_mn = 0;
+    r3_bown(0, k);
+    i = 0;
+    while i < k && i < 512 fuel 512 {
+        r3_bsn[i] = bj_idb[i];
+        i = i + 1;
+    }
+    let bb = r3_bbj;
+    r3_bbj = 0;
+    r3_mn = 0;
+    r3_bown(0, k);
+    r3_bbj = bb;
+    let ok = 1;
+    i = 0;
+    while i < k && i < 512 fuel 512 {
+        let an2 = r3_nd(bj_ida[i]);
+        let bn2 = r3_nd(bj_idb[i]);
+        let o = 0;
+        while o < 768 fuel 768 {
+            if load8(an2 + o) != load8(bn2 + o) {
+                ok = 0;
+            }
+            o = o + 1;
+        }
+        i = i + 1;
+    }
+    return ok;
+}
+
 fn main() -> u64 {
     bj_rng = bj_num(1, 1);
     let cases = bj_num(2, 20000);
@@ -338,6 +408,8 @@ fn main() -> u64 {
     r3_config(canary, 0);
     r3_bmj = r3_bmj_build();
     r3_lmj = r3_lmj_build();
+    r3_bbj = r3_bbj_build();
+    keccak_use_jit();
     let g = bj_guard();
     let id = r3_new(R3_K_BRANCH);
     let bad = 0;
@@ -365,6 +437,16 @@ fn main() -> u64 {
     bj_say(6, bj_lj);
     bj_say(7, lbad);
     bad = wadd(bad, lbad);
+    let bbad = 0;
+    n = 0;
+    while n < cases / 100 && n < 1000000 fuel 1000000 {
+        if bj_batch(n) == 0 {
+            bbad = wadd(bbad, 1);
+        }
+        n = n + 1;
+    }
+    bj_say(8, bbad);
+    bad = wadd(bad, bbad);
     put(10);
     flush();
     if bad != 0 {

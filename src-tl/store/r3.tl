@@ -1806,6 +1806,24 @@ var r3_bmjf: [u64; 18];   // the forward jumps to its fail exit
 
 fn r3_bmj_build() -> u64 {
     let f = xj_begin();
+    r3_bmj_body();
+    xj_asm_ret();
+    // fail: xor eax, eax; ret
+    let i = 0;
+    while i < 17 fuel 17 {
+        xjk_land(r3_bmjf[i]);
+        i = i + 1;
+    }
+    xj_asm_rr32(XJ_XOR, 0, 0);
+    xj_asm_ret();
+    xj_end();
+    return f;
+}
+
+// The encoder's body (rdi the node, rsi the slot): rax the result at its
+// end, its declines the forward jumps in r3_bmjf[0..17) (the caller lands
+// them).
+fn r3_bmj_body() -> u64 {
     // lea rdx, [rsi + 8]
     xj_b(0x48); xj_b(0x8d); xj_modrm_m(2, 6, 8);
     let i = 0;
@@ -1864,7 +1882,7 @@ fn r3_bmj_build() -> u64 {
     xj_asm_addi64(0, 3);
     xj_asm_sh64(XJ_SHL, 0, 16);
     xj_asm_ori64(0, 5);
-    xj_asm_ret();
+    let je = xjk_fwd5(0xe9);
     // f8 len at w + 6
     xjk_land(jb);
     xj_b(0xc6); xj_modrm_m(0, 6, 6); xj_b(0xf8);
@@ -1872,21 +1890,175 @@ fn r3_bmj_build() -> u64 {
     xj_asm_addi64(0, 2);
     xj_asm_sh64(XJ_SHL, 0, 16);
     xj_asm_ori64(0, 6);
-    xj_asm_ret();
-    // fail: xor eax, eax; ret
-    i = 0;
+    xjk_land5(je);
+    return 0;
+}
+
+// ---- a batch of branches' messages as generated code ----
+//
+// r3_bbj(): r3_bown's loop over sorted branch jobs [r3_bcb[0], r3_bcb[1])
+// as generated code, so a branch costs one pass through it rather than a
+// call into r3_bmj with its frame and span checks: for each job (its node
+// r3_bsn[j]; an eref-only one, bit 8 of r3_bsd[j], skipped) the node six
+// jobs ahead prefetched, r3_bmj's body into message slot r3_bcb[2], the
+// batch arrays of that slot set as r3_q sets them (r3_mid, r3_mpar 0,
+// r3_mof, r3_mlen, r3_msrc, r3_mdst), the node's dirty bit cleared. It
+// returns 0 at the range's end, 2 when the batch is full (r3_qrun first),
+// 1 at a job it declines (a node id at or past R3_PU - 16, or what r3_bmj
+// declines: r3_branch_loop encodes that one), with r3_bcb[0] and [2] the
+// next job and slot. Registers: r8 r3_bcb, r9 j, r10 the range's end, r11
+// the slot, rdi the node, rsi the slot's address, rax rcx rdx scratch
+// (call2 saves every register tl0c holds).
+var r3_bbj: u64;          // its entry (0: not built; r3_bown's own loop then)
+var r3_bcb: [u64; 4];     // next job | end | next message slot
+
+// movabs r, v
+fn r3_jmovi(r: u64, v: u64) -> u64 {
+    xj_b(0x48 | ((r >> 3) & 1));
+    xj_b(0xb8 + (r & 7));
+    xj_d32(v & 4294967295);
+    return xj_d32(v >> 32);
+}
+
+// [r3_bcb] = r9, [r3_bcb + 16] = r11; eax = v; ret
+fn r3_bbj_exit(v: u64) -> u64 {
+    xj_asm_m64(XJ_MOV, 9, 8, 0);
+    xj_asm_m64(XJ_MOV, 11, 8, 16);
+    xj_b(0xb8); xj_d32(v);
+    return xj_asm_ret();
+}
+
+// rcx = table t + r11 * 8 (the slot's word in a batch array)
+fn r3_bbj_slot(t: u64) -> u64 {
+    r3_jmovi(1, t);
+    xj_asm_rr64(XJ_MOV, 0, 11);
+    xj_asm_sh64(XJ_SHL, 0, 3);
+    return xj_asm_rr64(XJ_ADD, 1, 0);
+}
+
+fn r3_bbj_build() -> u64 {
+    let f = xj_begin();
+    r3_jmovi(8, r3_ident(r3_bcb));
+    xj_asm_m64(XJ_MOV + 2, 9, 8, 0);
+    xj_asm_m64(XJ_MOV + 2, 10, 8, 8);
+    xj_asm_m64(XJ_MOV + 2, 11, 8, 16);
+    let top = xj_pos;
+    // j >= end: done
+    xj_asm_rr64(0x39, 9, 10);
+    let jdone = xjk_fwd(0x83);
+    // prefetch job j + 6's node
+    xj_asm_rr64(XJ_MOV, 0, 9);
+    xj_asm_addi64(0, 6);
+    xj_asm_rr64(0x39, 0, 10);
+    let jnp = xjk_fwd(0x83);
+    xj_asm_sh64(XJ_SHL, 0, 3);
+    r3_jmovi(1, r3_ident(r3_bsn));
+    xj_asm_rr64(XJ_ADD, 0, 1);
+    xj_asm_m64(XJ_MOV + 2, 0, 0, 0);
+    xj_alui64(4, 0, 134217727);
+    xj_asm_sh64(XJ_SHL, 0, 7);
+    r3_jmovi(1, r3_pool());
+    xj_asm_rr64(XJ_ADD, 0, 1);
+    let pfo = 0;
+    while pfo < 12 fuel 12 {
+        if pfo != 8 && pfo != 10 {
+            xj_b(0x0f); xj_b(0x18); xj_modrm_m(1, 0, pfo << 6);
+        }
+        pfo = pfo + 1;
+    }
+    xjk_land(jnp);
+    // rdx = r3_bsd[j], rdi = r3_bsn[j]
+    xj_asm_rr64(XJ_MOV, 0, 9);
+    xj_asm_sh64(XJ_SHL, 0, 3);
+    r3_jmovi(1, r3_ident(r3_bsd));
+    xj_asm_rr64(XJ_ADD, 1, 0);
+    xj_asm_m64(XJ_MOV + 2, 2, 1, 0);
+    r3_jmovi(1, r3_ident(r3_bsn));
+    xj_asm_rr64(XJ_ADD, 1, 0);
+    xj_asm_m64(XJ_MOV + 2, 7, 1, 0);
+    // eref only: skip
+    xj_b(0x48); xj_b(0xf7); xj_b(0xc2); xj_d32(256);
+    let jsk = xjk_fwd(0x85);
+    xj_asm_cmpi64(7, R3_PU - 16);
+    let jst = xjk_fwd(0x83);
+    // r3_mid[slot] = id
+    r3_bbj_slot(r3_ident(r3_mid));
+    xj_asm_m64(XJ_MOV, 7, 1, 0);
+    // rdi = the node, rsi = the slot's message
+    xj_asm_sh64(XJ_SHL, 7, 7);
+    r3_jmovi(1, r3_pool());
+    xj_asm_rr64(XJ_ADD, 7, 1);
+    xj_asm_rr64(XJ_MOV, 6, 11);
+    xj_asm_rr64(XJ_MOV, 0, 11);
+    xj_asm_sh64(XJ_SHL, 6, 9);
+    xj_asm_sh64(XJ_SHL, 0, 7);
+    xj_asm_rr64(XJ_ADD, 6, 0);
+    r3_jmovi(0, bufaddr(r3_mb));
+    xj_asm_rr64(XJ_ADD, 6, 0);
+    r3_bmj_body();
+    // rdx = len, rax = offset in the slot; rsi = slot * 640 + offset
+    xj_asm_rr64(XJ_MOV, 2, 0);
+    xj_asm_sh64(XJ_SHR, 2, 16);
+    xj_alui64(4, 0, 7);
+    xj_asm_rr64(XJ_MOV, 6, 11);
+    xj_asm_sh64(XJ_SHL, 6, 9);
+    xj_asm_rr64(XJ_ADD, 6, 0);
+    xj_asm_rr64(XJ_MOV, 0, 11);
+    xj_asm_sh64(XJ_SHL, 0, 7);
+    xj_asm_rr64(XJ_ADD, 6, 0);
+    // r3_mlen, r3_mof, r3_msrc, r3_mpar, r3_mdst of the slot
+    r3_bbj_slot(r3_ident(r3_mlen));
+    xj_asm_m64(XJ_MOV, 2, 1, 0);
+    r3_bbj_slot(r3_ident(r3_mof));
+    xj_asm_m64(XJ_MOV, 6, 1, 0);
+    r3_bbj_slot(r3_ident(r3_msrc));
+    r3_jmovi(2, bufaddr(r3_mb));
+    xj_asm_rr64(XJ_ADD, 2, 6);
+    xj_asm_m64(XJ_MOV, 2, 1, 0);
+    r3_bbj_slot(r3_ident(r3_mpar));
+    xj_asm_rr32(XJ_XOR, 2, 2);
+    xj_asm_m64(XJ_MOV, 2, 1, 0);
+    r3_bbj_slot(r3_ident(r3_mdst));
+    xj_asm_rr64(XJ_MOV, 2, 11);
+    xj_asm_sh64(XJ_SHL, 2, 5);
+    r3_jmovi(0, bufaddr(r3_mdg));
+    xj_asm_rr64(XJ_ADD, 2, 0);
+    xj_asm_m64(XJ_MOV, 2, 1, 0);
+    // the node clean: and qword [rdi], ~256 (canary 19 leaves it dirty)
+    if r3_canary != 19 {
+        xj_b(0x48); xj_b(0x81); xj_modrm_m(4, 7, 0); xj_d32(4294967039);
+    }
+    // next slot and job; a full batch goes back to r3_qrun
+    xj_asm_addi64(11, 1);
+    xj_asm_addi64(9, 1);
+    xj_asm_cmpi64(11, R3_MN);
+    let jfull = xjk_fwd(0x83);
+    xj_asm_jmp32(top);
+    xjk_land(jsk);
+    xj_asm_addi64(9, 1);
+    xj_asm_jmp32(top);
+    xjk_land(jdone);
+    r3_bbj_exit(0);
+    xjk_land(jfull);
+    r3_bbj_exit(2);
+    // declined: job j to the loop
+    let i = 0;
     while i < 17 fuel 17 {
         xjk_land(r3_bmjf[i]);
         i = i + 1;
     }
-    xj_asm_rr32(XJ_XOR, 0, 0);
-    xj_asm_ret();
+    xjk_land(jst);
+    r3_bbj_exit(1);
     xj_end();
     return f;
 }
 
 @trusted("calls r3_bmj, generated once by r3_bmj_build in the process that starts r3 and never rewritten, only when it is not 0: it reads only xn[0, 768) and writes only w[5, 537), and returns 0 or len << 16 plus 5 or 6, the message being len bytes from w + 5 or w + 6") @span(xn, 768, w, 640) fn r3_bmj_call(xn: u64, w: u64) -> u64 {
     return rt_call2(r3_bmj, xn, w);
+}
+
+@trusted("calls r3_bbj, generated once by r3_bbj_build in the process that starts r3 and never rewritten, only when it is not 0, from r3_bown_j with r3_bcb[0] <= r3_bcb[1] <= R3_JCAP and r3_bcb[2] < R3_MN: it reads r3_bsn and r3_bsd at jobs below r3_bcb[1] and the 768 bytes of each node id below R3_PU - 16 they name, writes r3_bmj's bytes of message slots below R3_MN in r3_mb, those slots' words of r3_mid, r3_mpar, r3_mof, r3_mlen, r3_msrc and r3_mdst, the dirty bit of each node it encodes and r3_bcb[0] and [2], and returns 0, 1 or 2") fn r3_bbj_call() -> u64 {
+    return rt_call2(r3_bbj, 0, 0);
 }
 
 // branch id's own node: its children's references (held in it) and the
@@ -2231,6 +2403,9 @@ const R3_QPF = 16;
 
 // The own nodes of sorted branch jobs [c0, c1) (at most R3_MN), hashed.
 @total fn r3_bown(c0: u64, c1: u64) -> u64 {
+    if r3_bbj != 0 && c0 <= c1 && c1 <= R3_JCAP {
+        return r3_bown_j(c0, c1);
+    }
     let j = c0;
     let k = 0;
     while j < c1 && j < R3_JCAP && k < R3_MN fuel 4096 {
@@ -2259,6 +2434,44 @@ const R3_QPF = 16;
             }
         }
         j = j + 1;
+    }
+    r3_qrun(0);
+    return 0;
+}
+
+// r3_bown through the generated batch loop (r3_bbj): the jobs it declines
+// encoded by r3_branch_loop, a full batch hashed, then the rest.
+@total fn r3_bown_j(c0: u64, c1: u64) -> u64 {
+    r3_bcb[0] = c0;
+    r3_bcb[1] = c1;
+    r3_bcb[2] = r3_mn;
+    let it = 0;
+    while it < 8192 fuel 8192 {
+        it = it + 1;
+        let rv = r3_bbj_call();
+        let m = r3_bcb[2];
+        let j = r3_bcb[0];
+        if m > R3_MN || j > c1 || j >= R3_JCAP {
+            return r3_halt(R3_HALT + 41);
+        }
+        r3_mn = m;
+        if rv == 0 {
+            break;
+        }
+        if rv == 2 {
+            r3_qrun(0);
+        } else {
+            let id2 = r3_bsn[j];
+            let s2 = r3_branch_loop(bufaddr(r3_mb), R3_MBB, R3_MS * r3_mn, id2);
+            r3_q(id2, s2, 0);
+            let hn2 = r3_nd(id2);
+            store64(hn2, load64(hn2) & not(256));
+            if r3_mn == R3_MN {
+                r3_qrun(0);
+            }
+            r3_bcb[0] = j + 1;
+        }
+        r3_bcb[2] = r3_mn;
     }
     r3_qrun(0);
     return 0;
@@ -4106,6 +4319,9 @@ var r3_wss: u64;           // write-set entries skipped by kind (not a slot: the
     }
     if r3_lmj == 0 {
         r3_lmj = r3_lmj_build();
+    }
+    if r3_bbj == 0 {
+        r3_bbj = r3_bbj_build();
     }
     return r3_respawn(r, inline, flush_ops);
 }
