@@ -6,6 +6,49 @@ tempolang against Rust tempo (reth v1.19.0, `Tempo Version: 1.19.0`) on bloated
 state: the same dump imported by both, then node startup and sustained txgen
 load on one lone validator each.
 
+## xe over disk3 with xe's own intake (TL_XE_SRC=1) against disk3's default, and the RPC fix it needed (2026-11-29)
+
+xe over disk3 (STATE_FILES=xe XE_COLD=disk3, packed as disk3) with xe's intake taking the RPC's transactions
+(TL_XE_SRC=1: front workers stage and recover them, admission runs in the consensus process, no mempool
+process), TL_XE=3 TL_PAR=0 TL_WARM_BUILD=0 TL_V3_PF=1, against disk3's default (its split mempool process).
+One 48-core bench box (clock gate passed: 8 busy cores at 4,068 MHz), tree d31c6a21, bloat10gf imported once,
+cold phase, DURATION=60, node on CPUS=0-7, MEM_CAP=24G, TXGEN_SEND_ARGS='--max-pending 0'; 150k offered with
+TXGEN_PIPES=4 TXGEN_CPUS=8-23 LOAD_ACCOUNTS=1250, 50k with TXGEN_PIPES=1 TXGEN_CPUS=8-15. N=3 per arm,
+interleaved; a fourth disk3 run at 150k after all the others checked for drift (37,101). Included tx/s are
+load_sum's; node tx/s from the P lines; medians [runs]; CPU us/tx the load cgroup's cpu_ms over the node's
+included transactions (bench's receipt reads included); serial us/tx per included transaction.
+
+| 150k offered | included tx/s | node tx/s | block p50 / p99 | CPU us/tx | serial: build / exec us/tx |
+|---|---|---|---|---|---|
+| disk3 default | 37,020 [37,139, 37,020, 35,713] | 39,712 | 271 / 555 ms | 131.9 | 17.35 / 11.51 |
+| xe intake, d31c6a21 | none: bench's receipt collection failed in 3 of 3 | 44,876 [44,923, 44,829; the third exited 99] | 324-351 / 661-662 ms | 74.7 (no receipt reads) | 7.2 / 5.4 |
+| **xe intake with the RPC fix (1aff915a)** | **39,955 [39,971, 39,857, 39,955] (+7.9%)** | **42,513 [42,727, 42,460, 42,513] (+7.1%)** | 341 / 612 ms | **91.5 (-31%)** | **7.51 / 5.60** |
+
+- Why the first xe arm had no number: its blocks hold 22k to 32k transactions (disk3's stay under ~25k), and the
+  RPC lost them. The block store decodes each committed block into the codec pool, whose 1,048,576 slots
+  (~40 a transfer) hold no block past ~25k beside the one already decoded, so those blocks were never stored
+  (eth_getBlockByNumber and eth_getBlockReceipts null: 16 of the 59 blocks with transactions up to height 71 of one run, each of 24,869 to 31,890 transactions); and the first read
+  of a stored block whose receipts outgrew the 64 MiB response halted the node in rjc_fill (exit 99, located
+  with a perf record of the exit syscall: rjc_fill <- rjc_get <- rjc_receipts <- m_block_receipts). 1aff915a
+  sizes the pool for IMP_MAX_TX, stops rjc_fill at a full response and raises the response cap to reth's 160 MiB.
+  A build with only the pool change still exited 99 at 150k (3 runs checked).
+- xe's intake lands more with less: the build window per transaction falls from 17.35 to 7.51 us (exec 11.51 to
+  5.60) and the node's CPU per
+  transaction by 31%. Its blocks are larger and slower (p50 341 vs 271 ms). At 150k its admission pool filled:
+  63k-69k sends answered "txpool is full" (-32003) in runs 2 and 3, none against disk3.
+- The senders reached ~39k against disk3 and ~42-43k against xe's intake: both are near what the node takes,
+  so these are the nodes' limits at this offer, not the generator's.
+
+| 50k offered (one sender pipe) | included tx/s | offered tx/s | CPU us/tx |
+|---|---|---|---|
+| disk3 default | 39,940 [32,419, 40,201, 39,940] | 41,200 | 115.5 |
+| xe intake, d31c6a21 | 33,066 [33,058, 33,074; the third's receipts failed] | 34,183 | 88.9 |
+| xe intake, pool change only | 33,166 [33,166, 33,009, 33,260] | 34,161 | 87.5 |
+
+- At 50k both arms include what they are offered (node tx/s within 2% of offered): one pipe sent ~34.2k a second
+  to xe's intake and ~41.2k to disk3's, so this rate measures each intake's answer time to one sender, not the
+  node. xe's intake answers one sender's requests more slowly.
+
 ## In-memory node: state roots through r3 (TL_FULL_R3), load (2026-11-29)
 
 m4-metal-large FRA (EPYC 9254), 4,060 MHz busy (turbostat), tree ec892527 (branch roots/fullr3), the STATE_FILES=full validator built with FULL_R3=1, scripts/storage/load.sh bloat1gf at 150k offered, MEM_CAP=24G, CPUS=0-7, N=3. Serial root: the state root's time on the validator's thread per included transaction.
