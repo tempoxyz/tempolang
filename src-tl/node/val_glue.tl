@@ -2683,7 +2683,7 @@ const VG_CO_WAIT_MS = 300;
 // now, as on a verified proposal (vg_spec_want), with the stream's epoch.
 fn vg_co_want(digest: u64, v: u64, e: u64) -> u64 {
     // sub-block rounds build on the leader's request instead (vg_spec_want)
-    if v == U64_ALL || vg_co == 0 || vg_spec == 0 || vg_inrun == 0 || vg_fed() == 0 || vg_sb_cfg() == 1 {
+    if v == U64_ALL || vg_co == 0 || vg_spec == 0 || vg_inrun == 0 || vg_spec_fed() == 0 || vg_sb_cfg() == 1 {
         return 0;
     }
     if e != sx_hook_epoch || (e == vg_sp_epoch && vg_sp_any == 1 && (v < vg_sp_pview || (v == vg_sp_pview && mem_eq(bufaddr(vg_sp_par), digest, 32) == 1))) {
@@ -4442,14 +4442,37 @@ fn node_idle(now: u64) -> u64 {
 
 // 1 when transactions reach the mempool: from its source (an "M" line) or
 // from the RPC's pool (vr_on: the harness front names no "M" file).
-// Speculative builds and the idle classification wait on it: on mp_fd
-// alone every RPC-fed validator built each proposal inline, after its
-// parent's notarization (spec built/used 0/0 on every AWS validator).
+// The idle classification waits on it, and speculative builds on
+// vg_spec_fed: on mp_fd alone every RPC-fed validator built each proposal
+// inline, after its parent's notarization (spec built/used 0/0 on every
+// AWS validator).
 @total fn vg_fed() -> u64 {
     if mp_fd != 0 || vr_on == 1 {
         return 1;
     }
     return 0;
+}
+
+// 1 when speculative builds have a mempool source: an "M" line, or the RPC
+// pool of a validator among several (vd_n, the epoch's players). A lone
+// validator fed through its RPC (the load harness's: one validator, no "M"
+// line) builds every proposal when it is due: with speculative builds there
+// (vg_fed alone) a txgen tip20 load fell from 34.7k to 3.6k tx/s, blocks
+// of ~600 transactions with the leader waiting ~250 ms a block (why the
+// child's blocks starve is open). vg_spec_rpc's @pre(n > 1) makes
+// the RPC pool's gate without the count error 72 (bugrev/spec_lone_rpc).
+@total fn vg_spec_fed() -> u64 {
+    if mp_fd != 0 {
+        return 1;
+    }
+    let nv = vd_n;
+    if vr_on == 1 && nv > 1 {
+        return vg_spec_rpc(nv);
+    }
+    return 0;
+}
+@total @pre(n > 1) fn vg_spec_rpc(n: u64) -> u64 {
+    return 1;
 }
 
 // 1 when view v's leader is known (the seed of the view before it, or
@@ -4488,7 +4511,7 @@ fn vg_spec_cut() -> u64 {
 // of the same view replaces the one a rebuilt stream forked on.
 fn vg_spec_want(digest: u64, v: u64) -> u64 {
     // sub-block rounds build on the leader's request instead
-    if v == U64_ALL || vg_spec == 0 || vg_inrun == 0 || vg_fed() == 0 || vg_sb_cfg() == 1 {
+    if v == U64_ALL || vg_spec == 0 || vg_inrun == 0 || vg_spec_fed() == 0 || vg_sb_cfg() == 1 {
         return 0;
     }
     if sx_hook_epoch < vg_sp_epoch || (sx_hook_epoch == vg_sp_epoch && vg_sp_any == 1 && (v < vg_sp_pview || (v == vg_sp_pview && (vg_co == 0 || mem_eq(bufaddr(vg_sp_par), digest, 32) == 1)))) {
