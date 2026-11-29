@@ -37,7 +37,9 @@
 # slow path's, the precompute taken where the fast path is on (and never
 # with TL_ADM_PRE=0) and found stale with stale heads.
 # usage: tests/node/adm_fast/run.sh <tlc>   (from the repository root)
-# env: SEED (default 1), NRAND (random transactions, default 1200),
+# env: FORK (the head's fork: T12, T13 (default), T14 or T15;
+#      tests/node/adm_fast_diff runs the others), SEED (default 1), NRAND
+#      (random transactions, default 1200),
 #      ADMIT_BIN (the driver, built from this tree, instead of building it),
 #      KEEP (a directory: each state's transcript as <state>.txt there)
 set -eu
@@ -59,6 +61,18 @@ fi
 TS=1700000000
 gzip -dc tests/node/val_full/genesis.json.gz > "$OUT/genesis.json"
 sh src-tl/node/genesis.sh "$OUT/genesis.json" - | awk -v ts=$TS '$1 == "E" { $3 = ts } { print }' > "$OUT/genesis.v"
+# FORK: the head's fork, V lines after the genesis's (T13 from 0)
+case ${FORK:-T13} in
+  T12) printf 'V 17 n
+' >> "$OUT/genesis.v" ;;
+  T13) ;;
+  T14) printf 'V 18 0
+' >> "$OUT/genesis.v" ;;
+  T15) printf 'V 18 0
+V 19 0
+' >> "$OUT/genesis.v" ;;
+  *) fail "FORK ${FORK:-}: T12, T13, T14 or T15" ;;
+esac
 "$OUT/keys" 0 128 > "$OUT/keys.all"
 ka() { sed -n "$1,$2p" "$OUT/keys.all"; }
 addr() { sed -n "$1p" "$OUT/keys.all" | awk '{ print $3 }'; }
@@ -230,4 +244,4 @@ echo "M 0x$FM $(w64 0) 0 $(pad 20c0000000000000000000000000000000000001)" > "$OU
 run validator_token "$OUT/vtok" off
 echo "S 0x$PATH20 $(w64 4) 4555520000000000000000000000000000000000000000000000000000000006" > "$OUT/eur"
 run currency_eur "$OUT/eur" off
-echo "adm_fast: ok ($(wc -l < "$OUT/sum") states, $NX txs each, seed $SEED)"
+echo "adm_fast: ok ($(wc -l < "$OUT/sum") states, $NX txs each, seed $SEED, ${FORK:-T13})"

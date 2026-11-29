@@ -581,3 +581,79 @@ us/tx with no v2l_* function above 0.5%; what is left is admission's ~85 record-
 transaction (v3t_rd_a 10.1%, d3r_afind 4.8, v3t_rd_s 4.1 self), which a fast path for the
 chain's fork (node/adm_fast.tl at T14 and later) would remove.
 
+
+## Admission's fast path at T14 (W4, 2026-11-29, evening)
+
+The bench chain runs T14 and later, where node/adm_fast.tl refused every head (forks in [T12,
+T14) only), so the split mempool process took handler.tl hd_aa's whole path for each transaction.
+What T14 changes for txgen's tip20 shape (a direct secp256k1 0x76 on an expiring nonce, pathUSD
+fees, no fee payer, key authorization or keychain) is one check, TIP-1113's root-key retirement
+(handler.tl's T14 validate_state block, exec/tempo.tl tp_root_key_retired): a sender whose
+account carries a nonzero TIP-1108 config commitment is invalid (inv 70), and a commitment the
+state cannot answer makes the transaction unavailable (tp_cc_bad). The shape's roles charge no
+gas (hd_ca_role, hd_t14_roles: no configurable signature, keychain, key authorization or fee
+payer), ca_seed writes only transient storage, tp_aa_access_gas's T14 rule needs two calls, and
+gas_set_fork's T14 change is the 0xef opcode; the T14 beneficiary rule (a6a8a85b) picks the
+coinbase of blocks built, not the head env admission reads. T15 adds the DKG boundary check,
+block-level only. So af_admit from T12 to T15 is the old path plus the sender's commitment (zero,
+read IF_OK; cached with its balance per head) and the coinbase's commitment read per head.
+
+That change is on wip/w4-admfast, not main: its box A/B lowers the mempool process's CPU but not
+included tx/s at 150k offered. What landed on main is the test that checks it.
+
+**tests/node/adm_fast_diff** (scripts/test.sh, shard 2 with adm_fast): drivers/engine_admit.tl's
+COUNT 5 runs af_admit and then the full path (pl_exec's block, hd_aa with af_admit off) on each
+transaction alone, on the same head state, and COUNT 2 runs them in order through pl_admit with
+TL_ADM_FAST=1 and 0 (verdicts, codes, messages, every pooled entry with its sender and length).
+The transactions (gen.py, signed by drivers/adm_sign.tl) are txgen's shape from every kind of
+sender (funded, registered with no code, registered with [0xef], with code, no account, pathUSD
+balances at max_fee - 1, max_fee, max_fee + 1 and 0) and ~100 mutations alone and in a random
+stream: fees and gas around every bound (the intrinsic gas, the EIP-7623 floor, the per-tx cap,
+2^64 - 1), calldata up to and past AF_MAXCD and PL_MAXIN, every valid_before / valid_after edge,
+nonce keys and nonces (2^64 - 1, 2^64), fee tokens, fee payers, key authorizations, keychain
+and malformed signatures, malformed lists; 2,534 transactions per state at seed 1. Every fork
+T11-T15 under six states (base, pathUSD paused, a TIP-403 blacklist, the beneficiary's validator
+token AlphaUSD, currency EUR, the nonce ring full): 76,020 pairs, 0 differences, the fast path
+firing only where it must. 26 canaries each perturb node/adm_fast.tl once and must fail the test:
+opening its fork range to T14 or T15 without the commitment check (caught by the registered
+senders, inv 70), off-by-one on the fee, the intrinsic gas, the floor, the expiry, the window
+and the cap, and dropping each other check.
+
+At 51dc0793 it found pl_admit halting the mempool process (an overflow trap) on an
+expiring-nonce transaction with nonce 2^64 - 1, which hd_aa accepts: rpc_pool.tl pl_walk and
+pl_cut stepped to nonce + 1. rpc_pool.tl's bounded rewrite (179a72a0) steps with wadd since, so
+it no longer traps; the generated set keeps such a transaction in every run.
+
+**Box A/B** (m4-metal-large FRA2, bloat10gf, CPUS=0-7, COLD=1, rotated N=3 with per-process CPU
+sampled 20 s into the load over 10 s, us/tx at included tx/s), new = the T14 fast path at
+1a639fbd against its base, main 51dc0793:
+
+| offered | arm | included tx/s | MHz (cores 0-7) | mempool us/tx | front us/tx | node us/tx |
+|---|---|---|---|---|---|---|
+| 150k | new | 33,773, 33,632, 34,095 | 4,073, 4,146, 4,124 | 9.5, 8.9, 8.6 | 32.8, 29.5, 28.8 | 88.7, 84.1, 81.9 |
+| 150k | base | 35,001, 35,571, 34,691 | 4,074, 4,146, 4,024 | 19.7, 20.1, 19.9 | 27.1, 27.3, 26.5 | 89.9, 92.4, 89.2 |
+| 50k | new | 35,576, 35,025, 36,169 | 4,024, 4,038, 4,024 | 16.3, 16.0, 16.5 | 33.0, 35.1, 33.0 | 94.3, 99.3, 93.5 |
+| 50k | base | 35,325, 35,959, 35,025 | 4,147, 4,024, 4,049 | 21.2, 22.2, 21.8 | 29.4, 30.9, 30.5 | 94.7, 98.6, 96.1 |
+| 150k, TL_ADM_PRE=0 | new | 31,811, 34,377, 32,808 | 4,099, (2,644), 4,146 | 11.8, 10.3, 11.5 | 33.2, 28.1, 31.7 | 94.6, 83.0, 91.7 |
+| 150k, TL_ADM_PRE=0 | base | 35,494, 35,583, 36,237 | 4,049, 4,147, 4,024 | 20.6, 20.4, 19.7 | 27.9, 28.5, 27.0 | 92.1, 93.6, 90.1 |
+
+Orders: 150k new base base new new base, 50k base new new base base new, TL_ADM_PRE=0 new base
+base new new base (the 2,644 MHz is a low sample of the clock, the run's other numbers are in
+line). A perf -g pair at 150k (every node process, 10 s): new 35,333 tx/s, mempool 10.1 us/tx;
+base 33,673, 20.7. Admission (pl_exec and below) is 19.3% of the new mempool's samples (af_admit:
+the seen slot's read through d3rs_try 14.4, af_sender 4.9, af_facts 2.3), ~1.9 us/tx, against
+71.1% of base's, ~14.7 us/tx (hd_aa's tp_warm_precompiles, hd_ftw_warm and tp_cc_load reads).
+
+- The mempool process: -55% at 150k (medians 8.9 vs 19.9 us/tx), -25% at 50k (16.3 vs 21.8).
+  The node's total CPU per transaction drops 5-8 us/tx at 150k; the front workers take ~2-4
+  us/tx more, the share af_wpre / af_wfin compute once the head's facts hold.
+- Included tx/s: -3.5% at 150k (medians 33,773 vs 35,001; each adjacent pair lower), +0.7% at
+  50k, and with TL_ADM_PRE=0 lower still, so the front workers' precompute is not the cause.
+  Offered tx/s falls with it (txgen's 4 x 500 connections are closed-loop at ~36k): the RPC
+  answers later. In the one pair whose node logs were kept (150k, runs 1 and 2) the RPC hold
+  (node/vr_hold.tl, the pending subpool against TL_RPC_HOLD) held 63 times for 43.0 s in the new
+  arm against 35 times for 22.4 s in base: admission that keeps up fills the pending subpool to
+  the hold's threshold faster than the builder drains it, and each hold waits for three
+  quarters. The hold's threshold and hysteresis were tuned with admission at ~20 us/tx; the next
+  step is to retune them (or hold on the ready count, TL_RPC_HOLD_READY) with the fast path on,
+  then rerun this A/B.

@@ -703,7 +703,7 @@ fi
 nshard() {
   case $1 in
     node|ca|chan|check0|devnet|difffuzz|dkg|fin|ip_fmt_hex|utf8_step|keychain|mempool) echo 1 ;;
-    adm_fast|par|mixnet|mixnet_follow|paths|replaybox|rpc|rpc_call) echo 2 ;;
+    adm_fast|adm_fast_diff|par|mixnet|mixnet_follow|paths|replaybox|rpc|rpc_call) echo 2 ;;
     *) echo 3 ;;
   esac
 }
@@ -737,7 +737,9 @@ fi
 # random transaction streams built by the tl builder and imported
 # sequentially and under TL_PAR (difffuzz: 6 seeds, 48 with TL_HEAVY=1);
 # the RPC pool's admission fast path against full validation, every
-# verdict, message and pooled entry with it on and off (adm_fast); T14's
+# verdict, message and pooled entry with it on and off (adm_fast), and
+# transaction by transaction against the full path under T11..T15 with
+# generated adversarial transactions and canaries (adm_fast_diff); T14's
 # beneficiary rule: the follower checks every block of the T15 devnet and
 # refuses a wrong beneficiary or an unregistered proposer, and each
 # proposer path (the default propose, the selector and sealer, xe's kernel
@@ -765,6 +767,13 @@ for g in abi_boundary adm_fast benef ca chan check0 devnet difffuzz dkg fee fetc
   if TL0C="$TL0C" "$@" > "$l" 2>&1; then ok "node/$g ($(tail -n 1 "$l"))"; else bad "node/$g" "$(tail -n 3 "$l" | tr '\n' ' ')"; fi
   took "node/$g"
 done
+# The admission fast path against the full path per transaction under
+# T11..T15 (adm_fast_diff, the node group's shard 2 with adm_fast).
+if [ -d tests/node/adm_fast_diff ] && grp node && want node/adm_fast_diff && nwant adm_fast_diff; then
+  l="$T/node_adm_fast_diff.log"
+  if TL0C="$TL0C" sh tests/node/adm_fast_diff/run.sh "$ROOT/tests/crypto/tlc.sh" > "$l" 2>&1; then ok "node/adm_fast_diff ($(tail -n 1 "$l"))"; else bad node/adm_fast_diff "$(tail -n 3 "$l" | tr '\n' ' ')"; fi
+  took node/adm_fast_diff
+fi
 
 # The recovery worker's bounded classification (tests/node/enc_bnd/run.sh,
 # node/enc_bnd.tl) against main's general paths, byte for byte, on random

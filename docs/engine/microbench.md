@@ -425,7 +425,9 @@ per head key (pathUSD's currency, pause flag and ALLOW_ALL transfer policy, the 
 nonce ring's slot), the sender's code and pathUSD balance once per head (a 16,384-entry cache), and per tx only
 seen[replay hash] (the replay hash as hd_aa computes it: tx_sighash, keccak with the sender). Anything else falls
 back to pl_exec unchanged, so rejections and their messages are pl_exec's; tests/node/adm_fast compares every
-verdict, message and pooled entry with it on and off. Same Hand, same input, N=40,000, RUNS=7, sender supplied
+verdict, message and pooled entry with it on and off, and tests/node/adm_fast_diff af_admit with the full path
+transaction by transaction under T11-T15, with generated adversarial transactions and canaries
+(docs/engine/disk3_profile.md, "Admission's fast path at T14"). Same Hand, same input, N=40,000, RUNS=7, sender supplied
 (seq_sup), loaded Hand (load 3-4):
 
 | stage | fast path on (best / median ns) | off |

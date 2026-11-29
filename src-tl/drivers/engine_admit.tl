@@ -17,9 +17,15 @@
 //   X <sender> <kind> 0x<signed EIP-2718 bytes>   drivers/node_load.tl lines
 //   M, N, Q               alloc storage (tests/node/adm_fast: ea_mline,
 //                         ea_nline, ea_qline below)
+//   K <address, 40 hex> <commitment, 64 hex>   the account's TIP-1108 config
+//                         commitment in the alloc (node/state_full.tl
+//                         prestate_cc: tests/node/adm_fast_diff's
+//                         registered senders)
 // The first N (default 20000, at most EA_MAXN and below the pending
-// subpool's cap) X lines are admitted. Senders are recovered once at setup
-// (scalar, untimed) for the supplied-sender stages.
+// subpool's cap) X lines are admitted, each below EA_TXMAX bytes and all
+// of them within ea_raw. Senders are recovered once at setup (scalar,
+// untimed) for the supplied-sender stages; with COUNT 2 or 5 one that does
+// not decode or recover is kept (pl_admit refuses it, ea_pairs skips it).
 //
 // Each pass admits all N into an empty pool, as the mempool process admits
 // them from the rings (the raw bytes copied into pl_buf first, as
@@ -100,7 +106,8 @@
 // the precompute unused). COUNT 4: COUNT 3 with stale heads: five of every
 // six transactions staged against a published head that is not the
 // validator's (timestamp +1 or -1, chain id 1338, gp(GP_TX) - 1, gas limit
-// - 1), so their precompute must go unused.
+// - 1), so their precompute must go unused. COUNT 5: ea_pairs, each
+// transaction's fast verdict next to the full path's (tests/node/adm_fast_diff).
 //
 // Ring passes (after the stages, in the timed run): every transaction
 // staged once (untimed, as a front worker would), then vr_fr_one over them
@@ -122,7 +129,9 @@
 // arrays.
 
 const EA_MAXN = 49152;
-const EA_RAW = 1024;
+const EA_RAW = 1024;           // a transaction a front worker's ring entry takes (ea_stage)
+const EA_TXMAX = 262144;      // an input transaction's bytes (two PL_MAXIN: oversized ones too)
+const EA_ARENA = 50331648;    // ea_raw: all of them
 const EA_NS = 20;
 const EA_LOGN = 256;
 const EA_BLK = 40000;
@@ -196,11 +205,15 @@ var ea_args: [u8; 32];
 var ea_n: u64;
 var ea_runs: u64;
 var ea_fail: u64;
-var ea_raw: [u8; 50331648];   // EA_MAXN x EA_RAW
+var ea_raw: [u8; 50331648];   // EA_ARENA: the transactions back to back
 var ea_rawn: [u64; EA_MAXN];
+var ea_off: [u64; EA_MAXN];   // transaction i's offset in ea_raw
+var ea_rawt: u64;             // the bytes ea_raw holds
+var ea_norec: [u8; EA_MAXN];  // 1: transaction i did not decode or recover at setup
+var ea_fs: [u8; 32];          // ea_pairs: the fast path's seen slot
 var ea_from: [u8; 1572864];   // EA_MAXN x 32
 var ea_res: [u64; EA_MAXN];
-var ea_tmp: [u8; EA_RAW];
+var ea_tmp: [u8; 262144];     // EA_TXMAX
 var ea_t: u64;                // the last clock read (timed passes)
 var ea_mode: u64;             // 0 untimed, 1 timed stages, 2 counted
 var ea_acc: [u64; 32];
@@ -301,9 +314,12 @@ fn ea_now() -> u64 {
     return wadd(wmul(load64(bufaddr(ea_ts)), 1000000000), load64(bufaddr(ea_ts) + 8));
 }
 
-// Raw transaction i's bytes (EA_RAW each), its sender (32 each).
+// Raw transaction i's bytes (at ea_off[i]), its sender (32 each).
 fn ea_rawp(i: u64) -> u64 {
-    return wadd(bufaddr(ea_raw), wmul(EA_RAW, i));
+    if i >= EA_MAXN {
+        return bufaddr(ea_raw);
+    }
+    return wadd(bufaddr(ea_raw), ea_off[i]);
 }
 
 fn ea_fromp(i: u64) -> u64 {
@@ -1440,7 +1456,8 @@ fn ea_counts() -> u64 {
 // COUNT 2 (tests/node/adm_fast): every transaction through pl_admit once,
 // in order, into one pool: "D <i> <result> <error code> <message>" each,
 // then the pool, "P <slot> <hash's first 8 bytes> <sub> <seq> <new> <kind>
-// <nonce> <max fee> <priority fee> <gas> <valid_before>" per entry and
+// <nonce> <max fee> <priority fee> <gas> <valid_before> <length> <sender>"
+// per entry and
 // "R <pooled> <ready ring cursor>", the lines two runs (TL_ADM_FAST=1 and 0)
 // must agree on.
 // ring: 0 pl_admit at once, 1 through the rings (COUNT 3), 2 with stale
@@ -1477,12 +1494,74 @@ fn ea_diff(ring: u64) -> u64 {
             put('P'); put(' '); put_num(j); put(' '); put_num(pl_h64[j]); put(' '); put_num(pl_sub[j]); put(' ');
             put_num(pl_seq[j]); put(' '); put_num(pl_new[j]); put(' '); put_num(pl_kind[j]); put(' ');
             put_num(pl_nonce[j]); put(' '); put_num(pl_mf[j]); put(' '); put_num(pl_mp[j]); put(' ');
-            put_num(pl_gas[j]); put(' '); put_num(pl_vb[j]); put('\n');
+            put_num(pl_gas[j]); put(' '); put_num(pl_vb[j]); put(' '); put_num(pl_len[j]); put(' ');
+            mem_copy(bufaddr(ea_fs), ea_plfrom(j), 20); put_hex(bufaddr(ea_fs), 20); put('\n');
             c = wadd(c, 1);
         }
         j = j + 1;
     }
     put('R'); put(' '); put_num(c); put(' '); put_num(ea_ring_w()); put('\n');
+    return 0;
+}
+
+// Pool entry j's sender (pl_from's 32-byte cells).
+fn ea_plfrom(j: u64) -> u64 {
+    if j >= PL_N || pl_from == 0 {
+        return bufaddr(ea_z32);
+    }
+    return wadd(pl_from, wmul(j, 32));
+}
+
+// COUNT 5 (tests/node/adm_fast_diff): node/adm_fast.tl's af_admit next to
+// the full path for each transaction alone, on the head state (no pool):
+// "F <i> <fast> <full> <inv> <txerr> <seen>", fast 1 when af_admit
+// accepted, full ea_exec's status with af_admit off (pl_exec's block and
+// handler.tl hd_aa, validation only; IF_OK 0), its hd_inv_last and
+// na_txerr, seen 1 when the full path noted (hd_seen_note) the fast path's
+// seen slot at its index, 0 when it noted another there, 3 none (its
+// handler_ft lane notes it, the nonce precompile's path does not), 2 when
+// the fast path refused;
+// "F <i> skip" for one that did not decode or recover. pl_validate's
+// stateless checks do not run first: a fast accept must imply the full
+// path's for any transaction.
+fn ea_pairs() -> u64 {
+    let i = 0;
+    while i < ea_n && i < EA_MAXN fuel EA_MAXN {
+        let n = ea_len(i);
+        put('F'); put(' '); put_num(i); put(' ');
+        if pl_head_env() != 0 {
+            exit(66);
+        }
+        mem_copy(pl_buf, ea_rawp(i), n);
+        rs_pool_mark();
+        let t = pl_decode(n);
+        if t >= POOL || ea_norec[i] == 1 {
+            put('s'); put('k'); put('i'); put('p');
+        } else {
+            mem_copy(bufaddr(pl_from20), ea_fromp(i), 20);
+            pl_fields(t);
+            let on = af_on;
+            let f = eal_af_admit(t, bufaddr(pl_from20));
+            let fs = bufaddr(ea_fs);
+            hd_copy(fs, bufaddr(af_sl), 32);
+            let sn = mem_sl(bufaddr(hd_snk), 2097152, 32 * (load64(fs + 24) & 65535), 32);
+            hd_zero(sn, 32);
+            af_on = 0;
+            let r = ea_exec(t);
+            af_on = on;
+            let sv = 2;
+            if f == 1 {
+                sv = hd_eq(sn, fs, 32);
+                if sv == 0 && hd_iszero(sn, 32) == 1 {
+                    sv = 3;
+                }
+            }
+            put_num(f); put(' '); put_num(r); put(' '); put_num(pl_inv); put(' '); put_num(pl_txerr); put(' '); put_num(sv);
+        }
+        rs_pool_release();
+        put('\n');
+        i = i + 1;
+    }
     return 0;
 }
 
@@ -1544,14 +1623,21 @@ fn ea_input(want: u64) -> u64 {
         } else if tag == 'Q' {
             ea_n = n;
             ea_qline();
+        } else if tag == 'K' {
+            get_hex(bufaddr(ea_pa), 64);
+            hd_zero(bufaddr(ea_qs), 32);
+            get_hex(bufaddr(ea_qs), 32);
+            prestate_cc(bufaddr(ea_pa), bufaddr(ea_qs));
         } else if tag == 'X' && n < want && n < EA_MAXN {
             get_dec();
             get_dec();
-            let m = get_hex(bufaddr(ea_tmp), EA_RAW);
+            let m = get_hex(bufaddr(ea_tmp), EA_TXMAX);
             skip_line();
-            if m > 0 && m < EA_RAW {
+            if m > 0 && m < EA_TXMAX && ea_rawt <= EA_ARENA && m <= EA_ARENA - ea_rawt {
+                ea_off[n] = ea_rawt;
                 mem_copy(ea_rawp(n), bufaddr(ea_tmp), m);
                 ea_rawn[n] = m;
+                ea_rawt = ea_rawt + m;
                 n = n + 1;
             }
         } else {
@@ -1616,7 +1702,10 @@ fn main() -> u64 {
         let t = pl_decode(ea_len(i));
         mem_copy(bufaddr(pl_from20), bufaddr(ea_z32), 20);
         if t >= POOL || recover_sender(t, bufaddr(pl_from20)) != IF_OK {
-            ea_bad(3);
+            ea_norec[i] = 1;
+            if count != 2 && count != 5 {
+                ea_bad(3);
+            }
         }
         mem_copy(ea_fromp(i), bufaddr(pl_from20), 20);
         rs_pool_release();
@@ -1624,6 +1713,8 @@ fn main() -> u64 {
     }
     if count >= 2 && count <= 4 {
         ea_diff(count - 2);
+    } else if count == 5 {
+        ea_pairs();
     } else if count == 1 {
         ea_counts();
     } else {

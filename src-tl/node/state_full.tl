@@ -224,6 +224,28 @@ fn prestate_reset() -> u64 {
     return 0;
 }
 
+// The alloc's TIP-1108 config commitment: addr20's account (an empty one
+// when the alloc has none yet) carries h32 (drivers/engine_admit.tl's K
+// lines, tests/node/adm_fast_diff's registered senders).
+@span(addr20, 20, h32, 32) fn prestate_cc(addr20: u64, h32: u64) -> u64 {
+    sf_init();
+    if sf_gen == 0 {
+        return 0;
+    }
+    let a = st_aget(addr20);
+    if a == 0 {
+        st_keccak256(addr20, 20, bufaddr(sf_tb));
+        a = st_load_acct(addr20, bufaddr(sf_tb), 0, bufaddr(sf_tb) + 64, bufaddr(st_keb));
+        if a == 0 || a == ST_FULL {
+            exit(90);
+        }
+        st_zero32(st_ar(a) + ST_A_BAL);
+        sf_gen_n = wadd(sf_gen_n, 1);
+    }
+    st_cp32(st_ar(a) + ST_A_CC, h32);
+    return 0;
+}
+
 @total fn witness_node(p: u64, n: u64) -> u64 {
     return 0;
 }
