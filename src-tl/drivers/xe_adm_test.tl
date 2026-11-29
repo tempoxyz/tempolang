@@ -10,8 +10,9 @@
 // duplicates of pending and of finalized ones (pairs of replay hashes share
 // their first 8 bytes), early, expired, outside the 300 s window, gas
 // below the intrinsic gas or over the cap, fee below the base fee, not the
-// hot shape, raw bytes over a slot or outside the batch's, and pathUSD transfers large enough to
-// exhaust balances. The model (pending set, per-sender debits, committed
+// hot shape, raw bytes over a slot or outside the batch's, pathUSD transfers large enough to
+// exhaust balances, and transfers of AlphaUSD, of a policy token and of four more tokens (only two of
+// which get the kernel's token columns 2 and 3, first come: xe_adm_tcol is the seam's column). The model (pending set, per-sender debits, committed
 // balances and seen values) predicts every verdict, the order refs come
 // out of the ready queue (requeued ones first), each pooled record's
 // fields and raw bytes, the pool's count and every sender's pending debit
@@ -26,7 +27,7 @@
 const XAT_S = 16;
 const XAT_RM = 1048575;       // rids (replay ids) below 2^20
 const XAT_D = 1000000000000;
-const XAT_B = 300;            // records per batch
+const XAT_B = 256;            // records per batch (XAD_BMAX)
 const XAT_RAWN = 200000;      // the batch's raw bytes
 
 var xat_x: u64;
@@ -71,6 +72,9 @@ var xat_fin: u64;
 var xat_full: u64;
 var xat_codes: [u64; 16];
 var xat_a: [u8; 32];          // an address
+var xat_tcol: [u64; 8];       // the model's token columns by token (last byte 0..6), + 1 (0: none)
+var xat_ntk: u64;             // columns taken (pathUSD and AlphaUSD from the start)
+var xat_nocol: u64;           // pooled transactions of a hot token past the columns (general tier)
 
 @total fn xat_rnd() -> u64 {
     let x = xat_x;
@@ -135,7 +139,7 @@ var xat_a: [u8; 32];          // an address
 }
 
 @span(a, 20) fn xe_adm_col(a: u64) -> u64 {
-    return load8(a + 19);
+    return xe_adm_tcol(a);
 }
 
 // Token 0x20c0..02 has a transfer policy: the general tier.
@@ -342,6 +346,8 @@ fn xat_put(pos: u64, kind: u64) -> u64 {
         tok = 0;
     } else if tok == 1 && xat_rnd() % 8 == 0 {
         tok = 2;                    // a policy token: admitted, general tier
+    } else if tok == 1 && xat_rnd() % 6 == 0 {
+        tok = 3 + xat_rnd() % 4;    // four more tokens: two get columns, first come
     }
     let extra = 0;
     if tok == 0 {
@@ -349,6 +355,10 @@ fn xat_put(pos: u64, kind: u64) -> u64 {
     }
     let code = xat_expect(rid, s, shape, va, vb, gl, ig, mf, extra);
     xat_exp[pos & 1023] = code;
+    if code == 0 && tok != 2 && tok < 8 && xat_tcol[tok] == 0 && xat_ntk < 4 {
+        xat_ntk = xat_ntk + 1;
+        xat_tcol[tok] = xat_ntk;     // its column + 1, on its first admission
+    }
     let off = xat_rc;
     if outside == 1 {
         off = XAT_RAWN - xat_rnd() % 20;
@@ -435,11 +445,13 @@ fn xat_pop(k: u64) -> u64 {
         let s = load64(d + XR_SENDER) >> 8 & 255;
         xat_addr(0x10, s, 0);
         let tk = load64(d + XR_TOKEN + 12) >> 56;
-        let wcol = tk;
-        let whot = XR_F_HOT;
-        if tk == 2 {
-            wcol = XR_NOCOL;
-            whot = 0;
+        let wcol = XR_NOCOL;
+        let whot = 0;
+        if tk != 2 && tk < 8 && xat_tcol[tk] != 0 {
+            wcol = wsub(xat_tcol[tk], 1);
+            whot = XR_F_HOT;
+        } else if tk != 2 {
+            xat_nocol = wadd(xat_nocol, 1);
         }
         if (xr_flags(d) & XR_F_ADMIT) == 0 || (xr_flags(d) & XR_F_HOT) != whot || xr_sender_idx(d) != xai_find(bufaddr(xat_a)) || xr_fee_col(d) != 0 || xr_token_col(d) != wcol {
             xat_fail(5);
@@ -623,6 +635,9 @@ fn main() -> u64 {
         return 1;
     }
     xe_adm_init(bufaddr(xat_mem));
+    xat_tcol[0] = 1;
+    xat_tcol[1] = 2;
+    xat_ntk = 2;
     let s = 0;
     while s < XAT_S fuel 16 {
         xat_bal[s] = 5000000 + xat_rnd() % 50000000;
@@ -704,6 +719,25 @@ fn main() -> u64 {
     }
     if full == 1 && (xat_full != XAD_POOL || xat_codes[XAD_R_FULL] == 0) {
         xat_fail(16);
+    }
+    // the token columns: pathUSD 0, AlphaUSD 1, then two of 3..6 first come,
+    // the rest (the policy token 2 and an unseen 7 too) none, once all four are taken
+    if xat_ntk == 4 {
+        let t = 0;
+        while t < 8 fuel 8 {
+            xat_addr(0x20, 0xc0, t);
+            let want = XR_NOCOL;
+            if xat_tcol[t] != 0 {
+                want = wsub(xat_tcol[t], 1);
+            }
+            if xe_adm_tcol(bufaddr(xat_a)) != want {
+                xat_fail(17);
+            }
+            t = t + 1;
+        }
+    }
+    if full == 0 && n >= 20000 && (xat_ntk != 4 || xat_nocol == 0) {
+        xat_fail(18);
     }
     if full == 0 && n >= 20000 {
         // every refusal the stream aims at happened

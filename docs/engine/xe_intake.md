@@ -301,6 +301,17 @@ pooled record's sender and recipient indexes and its token and fee columns. A tr
 policy is not ALLOW_ALL (`xe_adm_hot` 0, asked once per token per head) is admitted as the general tier: XR_F_HOT
 cleared and no token column, not refused.
 
+Token columns are the kernel's token ids (xe_kern.tl: balance column t, XM_CFG + 8t, XM_COLL + 16t, below
+XE_NTOK = 4; a column at or past it, XR_NOCOL included, is XE_SLOW there). The kernel keeps no token address
+table of its own (the offline builder's xe_idx.tl xi_tokid numbers tokens for its own gather, first sight, and
+never reads admission's columns), so in the node admission's table is the numbering: `xe_adm_tcol` (xe_adm.tl,
+the node's `xe_adm_col`) gives pathUSD 0 and AlphaUSD (0x20c0..01) 1 from xe_adm_init, the next two distinct
+hot tokens admission admits 2 and 3 (first come, fixed for the pool's life), and every later token XR_NOCOL, at
+most four compares a transaction. A hot token with no column (or a fee column past XE_NTOK) is admitted as the
+general tier, like a policy token. fee_col is pathUSD's, 0: the hot shape's fee token is pathUSD (xe_fe.tl).
+Whoever loads the kernel's columns in the node (B1) takes the token of each column from this table, which
+lives in admission's process.
+
 Seams, link-time functions the build defines (a test driver defines its own). In the node,
 `xe_adm_plan()` (before xm_open) puts the pool in xe_mem.tl's region XM_R_RECS and `xe_adm_open()` (after)
 calls `xe_adm_init` over it.
@@ -310,7 +321,7 @@ calls `xe_adm_init` over it.
 | `xe_adm_seen(slot32) -> u64` | the node's state: tp_if_sload of the NonceManager seen slot (as adm_fast.tl af_admit) | B1's committed seen table |
 | `xe_adm_bal(sender20, idx, out16) -> code` | tp_if_account (no code) and tp_if_sload of pathUSD balances[sender] | B1's committed balance column |
 | `xe_adm_idx(addr20) -> u32` | src-tl/xe/xe_aix.tl's xai_insert (admission is the index's one writer) | xai_insert_many over the batch |
-| `xe_adm_col(token20) -> u16` | XR_NOCOL (the general tier) | B1's balance columns |
+| `xe_adm_col(token20) -> u16` | admission's token table, xe_adm_tcol (pathUSD 0, AlphaUSD 1, two more first come, else XR_NOCOL) | the same numbering, read by B1 to load its balance columns |
 | `xe_adm_hot(token20) -> 0 or 1` | the token's transfer policy is ALLOW_ALL (the TIP-403 registry's binding, else the token's slot 7, as af_facts reads pathUSD's) | the kernel's committed policy state |
 
 Committed reads race the kernel and are advisory (the kernel checks again); a debit committed but not yet
@@ -328,6 +339,20 @@ Bench: scripts/engine/xe_adm_bench.sh (src-tl/drivers/xe_adm_bench.tl): txgen's 
 each batch through xe_adm_batch, every admitted ref popped, and the oldest finalized in blocks once POOL are
 pooled; wall ns per transaction, median of the runs. Targets (bench box): xe_adm_batch 0.5 us, pop and fin
 0.1 us each.
+
+Static instruction budgets (`@insns`, tl0c/cost.tl; 2026-11-29): every per-transaction function of xe_adm.tl,
+xe_seam_node.tl and xe_rec.tl carries its static bound as its budget (a ratchet that only goes down), the
+largest over the builds that link it; the probes and the node's state reads are priced (`@cost`, 7 of them:
+the pending find 380 and delete 300, the debit find 100 and release 500, at load <= 0.5; the full state's
+sload and account read 400 each and a 64-byte keccak 2,500, est.). Bounds now: xe_adm_one 13,205 (target
+1,500 excluding keccak and ecrecover: the node seams' priced reads and keccak are about 7,400 of it, the two
+account-index inserts 1,612 (xai_insert's proven bound 806), and the raw copy's 512-byte worst case
+1,640), xe_adm_batch 3,391,006 for its 256 records (XAD_BMAX is 256), xad_free
+864 (target 200 for fin; its two priced probes are 800), xad_pop1 23 plus its u32 store 30 (target 60 for
+pop), xe_adm_seen 618, xe_adm_bal 3,800 on a miss, xe_adm_hot 3,570, xe_adm_idx 806, xe_adm_col 113
+(xe_adm_tcol: at most four compares). In the
+node, the balance is cached per head by sender index (xe_seam_node.tl xsn_bc, 2^16 cells, as adm_fast.tl's
+af_sc): a sender's later transactions in a head cost one line instead of two state reads and a keccak.
 
 Hosted Hand numbers, indicative only (an AMD EPYC 8224P shared with other jobs, so runs vary by 15% or more;
 no hugetlb pages there; taskset -c 2, N=1,000,000, medians of 3-5 runs, this change, xe_aix.tl's index with

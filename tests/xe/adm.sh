@@ -27,6 +27,8 @@ canary window 's/    if vb - now > XAD_EXPIRY {/    if vb - now > XAD_EXPIRY + 1
 canary nodebit 's/    xad_dsub(dk, xad_nlo\[ref\], xad_nhi\[ref\]);/    xad_dsub(dk, 0, 0);/'
 canary order 's/    xad_rdq\[xad_rt \& XAD_PMK\] = ref;/    xad_rdq[xad_rt \& XAD_PMK] = ref ^ 1;/'
 canary hot 's/    if hot == 0 {/    if 1 == 0 {/'
+canary colfirst 's/    xad_ntk = n + 1;/    xad_ntk = n;/'
+canary colnone 's/            hot = 0;                        \/\/ no kernel column: the general tier/            hot = 1;/'
 canary fee 's/        return (lo + XAD_FEEDIV - 1) \/ XAD_FEEDIV;/        return lo \/ XAD_FEEDIV;/'
 # the bench driver
 if sh $TLC build0 $L src-tl/xe/xe_adm.tl src-tl/drivers/xe_adm_bench.tl -o "$T/bench" > "$T/bench.log" 2>&1 && "$T/bench" 20000 256 100 4000 1 > "$T/bench.out" 2>&1; then

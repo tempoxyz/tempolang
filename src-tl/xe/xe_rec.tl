@@ -53,44 +53,54 @@ const XR_CD_SHIFT = 16;      // flags bits 16-27: the calldata's offset in the r
 const XR_NOIDX = 4294967295;
 const XR_NOCOL = 65535;
 
+@insns(13)
 @total @span(r, XR_SZ) fn xr_sender_idx(r: u64) -> u64 {
     return load64(r + XR_IDX) & 4294967295;
 }
 
+@insns(13)
 @total @span(r, XR_SZ) fn xr_recip_idx(r: u64) -> u64 {
     return load64(r + XR_IDX) >> 32;
 }
 
+@insns(21)
 @total @span(r, XR_SZ) fn xr_set_idx(r: u64, sender_idx: u64, recip_idx: u64) -> u64 {
     store64(r + XR_IDX, (sender_idx & 4294967295) | ((recip_idx & 4294967295) << 32));
     return 0;
 }
 
+@insns(15)
 @total @span(r, XR_SZ) fn xr_token_col(r: u64) -> u64 {
     return load64(r + XR_COLF) & 65535;
 }
 
+@insns(16)
 @total @span(r, XR_SZ) fn xr_fee_col(r: u64) -> u64 {
     return (load64(r + XR_COLF) >> 16) & 65535;
 }
 
+@insns(15)
 @total @span(r, XR_SZ) fn xr_flags(r: u64) -> u64 {
     return load64(r + XR_COLF) >> 32;
 }
 
+@insns(30)
 @total @span(r, XR_SZ) fn xr_set_colf(r: u64, token_col: u64, fee_col: u64, flags: u64) -> u64 {
     store64(r + XR_COLF, (token_col & 65535) | ((fee_col & 65535) << 16) | ((flags & 4294967295) << 32));
     return 0;
 }
 
+@insns(15)
 @total @span(r, XR_SZ) fn xr_raw_len(r: u64) -> u64 {
     return load64(r + XR_LEN) & 4294967295;
 }
 
+@insns(15)
 @total @span(r, XR_SZ) fn xr_igas(r: u64) -> u64 {
     return load64(r + XR_LEN) >> 32;
 }
 
+@insns(26)
 @total @span(r, XR_SZ) fn xr_set_len(r: u64, raw_len: u64, igas: u64) -> u64 {
     store64(r + XR_LEN, (raw_len & 4294967295) | ((igas & 4294967295) << 32));
     return 0;

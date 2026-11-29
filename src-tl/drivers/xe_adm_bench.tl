@@ -6,7 +6,7 @@
 // N transactions shaped as txgen's tip20 preset (a 0x76 transfer of
 // AlphaUSD, pathUSD fees, gas 300,000, max fee 100 gwei, valid_before now +
 // 25 s, a 200-byte raw body) from K senders (at most 65536) to 10,000
-// recipients, in batches of B (at most 1024): each batch goes through
+// recipients, in batches of B (at most 256): each batch goes through
 // xe_adm_batch, then the leader pops every admitted ref, and once more than
 // POOL transactions are pooled the oldest are finalized (xe_adm_fin) in
 // blocks of B, so the pool holds about POOL (its tables that full). The
@@ -73,7 +73,7 @@ var xab_fin: [u8; 4096];
 }
 
 @span(a, 20) fn xe_adm_col(a: u64) -> u64 {
-    return load8(a + 19);
+    return xe_adm_tcol(a);
 }
 
 @span(a, 20) fn xe_adm_hot(a: u64) -> u64 {
@@ -153,7 +153,7 @@ fn main() -> u64 {
     let k = xab_num(3, 1000);
     let pool = xab_num(4, 40000);
     let runs = xab_num(5, 3);
-    if b == 0 || b > 1024 {
+    if b == 0 || b > 256 {
         b = 256;
     }
     if k == 0 || k > 65536 {
