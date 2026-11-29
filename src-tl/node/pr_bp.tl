@@ -19,7 +19,10 @@
 //     skipping build while imp_bp_on: pr_sel[0..k) have executed or been
 //     left out (a later cut only ends the block), so they are emitted
 //     every PB_TXS transactions or PB_MS ms, and the part filling goes
-//     out every PB_FLUSH_MS ms.
+//     out every PB_FLUSH_MS ms; until part 0 went out, at every tick
+//     (every PB_STEP transactions), so it leaves with the first executed
+//     ones rather than PB_MS into the build (a short block's stream led
+//     its channel 3 block by about its execution less PB_MS).
 //   pb_built(e)  pr_build, after imp_execute and before it compacts pr_sel:
 //     e == 0 emits the rest; else the stream is aborted.
 //   pb_again(view, ts_ms)  pr_end's retry round, before it executes again:
@@ -207,10 +210,10 @@ fn pb_tick(k: u64) -> u64 {
         return pb_off();
     }
     let now = pb_ms();
-    if wsub(k, pb_k) < PB_TXS && wsub(now, pb_t) < PB_MS {
+    if vg_bp_si != 0 && wsub(k, pb_k) < PB_TXS && wsub(now, pb_t) < PB_MS {
         return 1;
     }
-    return pb_emit(k, now);
+    return pb_emit(k, now);   // part 0 at the first tick that has a transaction for it
 }
 
 fn pb_built(e: u64) -> u64 {
