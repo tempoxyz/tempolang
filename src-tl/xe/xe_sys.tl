@@ -276,18 +276,18 @@ var xo_jit: u64;
 
 // The time-stamp counter (lfence; rdtsc): a count at the TSC's fixed rate,
 // which is not the core clock under boost.
-@trusted("call2 into xo_jit_init's read+exec page at offset 0: lfence; rdtsc; shl rdx, 32; or rax, rdx; ret, which touches no memory") fn xo_tsc() -> u64 {
+@cost(152, "call2 into the JIT page: the wrapper with its register saves and restores (44), xo_jit_init (its bound, 102; 12 once the page exists) and lfence; rdtsc; shl; or; ret (5)") @trusted("call2 into xo_jit_init's read+exec page at offset 0: lfence; rdtsc; shl rdx, 32; or rax, rdx; ret, which touches no memory") fn xo_tsc() -> u64 {
     return call2(xo_jit_init(), 0, 0);
 }
 
 // One pause instruction: a spin-wait hint (tl0 has no pause).
-@trusted("call2 into xo_jit_init's read+exec page at offset 16: pause; ret, which touches no memory") fn xo_pause() -> u64 {
+@cost(150, "call2 into the JIT page: the wrapper with its register saves and restores (44), xo_jit_init (its bound, 102; 12 once the page exists) and pause; ret (2)") @trusted("call2 into xo_jit_init's read+exec page at offset 16: pause; ret, which touches no memory") fn xo_pause() -> u64 {
     call2(xo_jit_init() + 16, 0, 0);
     return 0;
 }
 
 // A full fence (mfence): no load after it passes a store before it.
-@trusted("call2 into xo_jit_init's read+exec page at offset 32: mfence; ret, which touches no memory") fn xo_fence() -> u64 {
+@cost(150, "call2 into the JIT page: the wrapper with its register saves and restores (44), xo_jit_init (its bound, 102; 12 once the page exists) and mfence; ret (2)") @trusted("call2 into xo_jit_init's read+exec page at offset 32: mfence; ret, which touches no memory") fn xo_fence() -> u64 {
     call2(xo_jit_init() + 32, 0, 0);
     return 0;
 }

@@ -322,6 +322,13 @@ fn xu_lead(me: XnMe) -> u64 {
         let t = xn_blk_post(me, blk, 0, n);
         if t != 0 {
             xn_busy1(me, t0);
+            let w = 0;
+            while w < XU_FUEL fuel XU_FUEL {
+                if xn_blk_wait(me, xu_pl()) == 1 {
+                    break;
+                }
+                w = w + 1;
+            }
             xn_blk_join(t);
             t0 = xn_busy0(me);
         } else {
@@ -570,6 +577,15 @@ fn xu_ws_take(me: XnMe, c: XqC, cs: u64, want: u64) -> u64 {
     return got;
 }
 
+// This role's polls before a wait sleeps, at most XN_PMAX.
+@total fn xu_pl() -> u64 {
+    let p = xn_polls(xq_role());
+    if p > XN_PMAX {
+        return XN_PMAX;
+    }
+    return p;
+}
+
 fn xu_shard(me: XnMe, k: u64) -> u64 {
     let ns = xn_count(XN_K_S);
     if ns != 2 {
@@ -588,6 +604,13 @@ fn xu_shard(me: XnMe, k: u64) -> u64 {
     let it = 0;
     while it < XU_FUEL fuel XU_FUEL {
         it = it + 1;
+        let w = 0;
+        while w < XU_FUEL fuel XU_FUEL {
+            if xn_epoch_wait(me, xu_pl()) == 1 {
+                break;
+            }
+            w = w + 1;
+        }
         let t = xn_epoch_begin(me, 403);
         if t == 0 {
             break;
@@ -632,6 +655,15 @@ fn xu_shard(me: XnMe, k: u64) -> u64 {
             xo_kill(xo_getpid(), 9);
         }
         let m = xn_phase_a(t, b);
+        if m != 0 {
+            let w2 = 0;
+            while w2 < XU_FUEL fuel XU_FUEL {
+                if xn_phase_wait(m, b, xu_pl()) == 1 {
+                    break;
+                }
+                w2 = w2 + 1;
+            }
+        }
         cre = wadd(cre, xu_xchg(me, pd, cd, nout, sp, sc));
         xn_user_set(me, 0, blk);
         xn_user_set(me, 1, deb);
