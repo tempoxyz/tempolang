@@ -4130,7 +4130,7 @@ fn sf_call(n: u64) -> u64 {
             fail_at(1, 0);
         }
         sf_ncall = c_ncall + 1;
-        es_call_pre(n);
+        es_call_pre(n, base, na);
         es_mcall(n);
         sf_gh_call(n);
     }
@@ -4229,7 +4229,7 @@ fn sf_call(n: u64) -> u64 {
             sf_rhi = sf_rthi[j];
         }
         // The callee's @ensures holds after it (tl0c/ensures.tl).
-        es_call_post(j, base, na);
+        es_call_post(j, base, na, at);
         return 0;
     }
     sf_asp = base;
@@ -5342,6 +5342,7 @@ fn sf_if() -> u64 {
     let p0 = sf_npm;
     let pb = sf_pm_save(p0);
     sf_assume(cs, ce, 1);
+    es_cond(cs, ce, 1);
     let ct = sf_block_d(dep - 1);
     let tx = sf_lastx;
     let tdv = sf_dvx;
@@ -5378,6 +5379,7 @@ fn sf_if() -> u64 {
     if eat_kw(S_ELSE) {
         has_else = 1;
         sf_assume(cs, ce, 0);
+        es_cond(cs, ce, 0);
         if eat_kw(S_IF) {
             ce2 = sf_if_d(dep - 1);
             ex = sf_ifx;
@@ -5406,6 +5408,7 @@ fn sf_if() -> u64 {
         sf_nrl = rm;
     } else {
         sf_assume(cs, ce, 0);
+        es_cond(cs, ce, 0);
         sf_ij_take(b, k);
         if jx != 0 {
             cy_jlo = jlo;
@@ -5427,8 +5430,10 @@ fn sf_if() -> u64 {
         // Only the else path (or none) goes on, and it keeps the
         // condition's locals.
         sf_assume(cs, ce, 0);
+        es_cond(cs, ce, 0);
     } else if ex && tx == 0 && sf_clobbers(cs, ce, ce, te) == 0 {
         sf_assume(cs, ce, 1);
+        es_cond(cs, ce, 1);
     }
     sf_ifx = tx && ex;
     sf_iftx = tx;

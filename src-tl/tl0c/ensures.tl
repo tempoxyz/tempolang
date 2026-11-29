@@ -40,8 +40,13 @@
 //                     f(..);" or "r = f(..);" C is assumed on a branch that
 //                     narrows r until P holds (inside "if r == 0 { .. }"),
 //                     while r and every global C names keep the versions
-//                     they had after the call (es_let, es_narrowed). "when"
-//                     is a word of the clause, not a term.
+//                     they had after the call (es_let, es_narrowed). The same
+//                     holds for the call itself in an if's condition: an
+//                     atom "f(..) op K" or "K op f(..)" (K a number or
+//                     const) narrows that call's result in the branch where
+//                     the condition (all of its && atoms) or its negation
+//                     (a lone atom) holds (es_cond); a condition with || gives
+//                     nothing. "when" is a word of the clause, not a term.
 //     u64at(p, K)     a term of C (not of P): the little-endian word at
 //                     p + K, p a parameter the function's @span names and K
 //                     a number or const, as load64(p + K) reads it when the
@@ -51,6 +56,13 @@
 //                     b or b + K0, the clause narrows the caller's word fact
 //                     at b + K0 + K (es_mword), the form a code generator
 //                     can take as "the word at b + K0 + K is in [lo, hi]".
+//                     old(u64at(p, K)) is that word on entry: "u64at(p, K)
+//                     == old(u64at(p, K))" (or <=, >=) holds at a return
+//                     while the entry's word fact at p + K (es_mtag) is
+//                     still live, so no store, call or branch may have
+//                     written it; a caller then keeps its word fact at
+//                     b + K0 + K across the call, even one that writes
+//                     other memory.
 //     @modifies(g, ...)  the function, and everything it calls, store no
 //                     global outside the list: a scalar global assigned,
 //                     an array or struct global stored through an index or
@@ -130,6 +142,15 @@ var es_gev: [u64; SYM_CAP];
 var es_lev: [u64; SYM_CAP];
 // A call's old(g) globals as they were before it (es_call_pre).
 var es_cg: [u64; ES_CG];
+// A call's old(u64at) words as the caller knew them before it (es_ow_put):
+// base, offset, interval.
+var es_owb: [u64; ES_CG];
+var es_owk: [u64; ES_CG];
+var es_owlo: [u64; ES_CG];
+var es_owhi: [u64; ES_CG];
+var es_now: u64;
+var es_obase: u64;
+var es_ona: u64;
 var es_clo: [u64; ES_CG];
 var es_chi: [u64; ES_CG];
 @range(ES_CG) var es_ncg: u64;
@@ -141,6 +162,7 @@ const ES_K_GLB = 4;
 const ES_K_OLDP = 5;
 const ES_K_OLDG = 6;
 const ES_K_WORD = 7;
+const ES_K_OWORD = 8;
 var es_tk: u64;
 var es_tx: u64;
 var es_tpk: u64;
@@ -210,6 +232,12 @@ var es_pchi: [u64; ES_PNV];
 var es_png: [u64; ES_PN];
 var es_pgs: [u64; ES_PNV];
 var es_pgv: [u64; ES_PNV];
+// Open clauses of a call in a condition (es_cond): the call's name token
+// (SF_NONE for es_let's), the result's interval then, and when it opened.
+var es_pt: [u64; ES_PN];
+var es_prlo: [u64; ES_PN];
+var es_prhi: [u64; ES_PN];
+var es_pseq: [u64; ES_PN];
 var es_pnext: u64;
 var es_npend: u64;
 // The result's interval while a return's when-condition narrows it.
@@ -324,6 +352,34 @@ var es_words: [u8; 24] = "result\0old\0when\0u64at\0";
     return n < 8 && q < 24 && es_words[q] == 0;
 }
 
+// u64at(p, K) at t (p a @span parameter of function j, K a number or
+// const): es_tx, es_tpk, es_tv, 1; else 0 with es_wbad set.
+@total fn es_wterm(t: u64, j: u64) -> u64 {
+    if t >= MAX_TOK - 8 {
+        fail_at(1, 0);
+    }
+    es_wbad = 1;
+    if tok_kind[t + 2] != TK_IDENT || !sf_isp(t + 3, P_COMMA) || !sf_isp(t + 5, P_RP) {
+        return 0;
+    }
+    let p = sf_ts(t + 2);
+    let k = sf_pidx(j, p);
+    if k == SF_NONE || es_spanp(sf_fs(j), p) == 0 {
+        return 0;
+    }
+    if tok_kind[t + 4] == TK_NUM {
+        es_tv = tok_val[t + 4];
+    } else if tok_kind[t + 4] == TK_IDENT && cn_def[sf_ts(t + 4)] {
+        es_tv = cn_val[sf_ts(t + 4)];
+    } else {
+        return 0;
+    }
+    es_wbad = 0;
+    es_tx = p;
+    es_tpk = k;
+    return 1;
+}
+
 // The term at t of function j's clause: es_tk (0 when it is no term),
 // es_tx, es_tpk, es_tv (a number's value, old(x) + K's K) and es_tneg
 // (old(x) - K); returns the token after it.
@@ -346,28 +402,19 @@ var es_words: [u8; 24] = "result\0old\0when\0u64at\0";
     }
     let s = sf_ts(t);
     if es_is(s, 3) && sf_isp(t + 1, P_LP) {
-        // u64at(p, K): p a @span parameter, K a number or const.
-        es_wbad = 1;
-        if tok_kind[t + 2] != TK_IDENT || !sf_isp(t + 3, P_COMMA) || !sf_isp(t + 5, P_RP) {
+        if es_wterm(t, j) == 0 {
             return t;
         }
-        let p = sf_ts(t + 2);
-        let k = sf_pidx(j, p);
-        if k == SF_NONE || es_spanp(sf_fs(j), p) == 0 {
-            return t;
-        }
-        if tok_kind[t + 4] == TK_NUM {
-            es_tv = tok_val[t + 4];
-        } else if tok_kind[t + 4] == TK_IDENT && cn_def[sf_ts(t + 4)] {
-            es_tv = cn_val[sf_ts(t + 4)];
-        } else {
-            return t;
-        }
-        es_wbad = 0;
         es_tk = ES_K_WORD;
-        es_tx = p;
-        es_tpk = k;
         return t + 6;
+    }
+    if es_is(s, 1) && sf_isp(t + 1, P_LP) && tok_kind[t + 2] == TK_IDENT && es_is(sf_ts(t + 2), 3) && sf_isp(t + 3, P_LP) {
+        // old(u64at(p, K)): the word on entry.
+        if es_wterm(t + 2, j) == 0 || !sf_isp(t + 8, P_RP) {
+            return t;
+        }
+        es_tk = ES_K_OWORD;
+        return t + 9;
     }
     if es_is(s, 1) && sf_isp(t + 1, P_LP) {
         if tok_kind[t + 2] != TK_IDENT || !sf_isp(t + 3, P_RP) {
@@ -739,13 +786,15 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
         if ret == 0 && (es_ak == ES_K_RES || es_bk == ES_K_RES) {
             return 0;
         }
-        if g && (es_ak == ES_K_GLB || es_bk == ES_K_GLB || es_ak == ES_K_WORD || es_bk == ES_K_WORD) {
+        let aw = es_ak == ES_K_WORD || es_ak == ES_K_OWORD;
+        let bw = es_bk == ES_K_WORD || es_bk == ES_K_OWORD;
+        if g && (es_ak == ES_K_GLB || es_bk == ES_K_GLB || aw || bw) {
             return 0;
         }
-        if g == 0 && es_ak == ES_K_WORD {
+        if g == 0 && aw {
             es_nword = sf_add64(es_nword, 1);
         }
-        if g == 0 && es_bk == ES_K_WORD {
+        if g == 0 && bw {
             es_nword = sf_add64(es_nword, 1);
         }
         a = u + 1;
@@ -932,12 +981,16 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
     return 0;
 }
 
-// The mention at t (body from bs) sits inside the innermost call around
-// it as an argument that only reads: load64's or load8's address, or a
+// The mention at t (body from bs) only reads: an operand of a comparison
+// (its value becomes 0 or 1, es_ro_cmp), or inside the innermost call
+// around it an argument that only reads: load64's or load8's address, or a
 // @span parameter a callee with @modifies leaves out of its list.
 @total fn es_ro_at(bs: u64, t: u64) -> u64 {
     if t >= MAX_TOK {
         fail_at(1, 0);
+    }
+    if es_ro_cmp(bs, t) {
+        return 1;
     }
     let u = t;
     let d = 0;
@@ -966,6 +1019,68 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
         }
     }
     return 0;
+}
+
+// The operand around t, out to the nearest "(", "[", ",", ";", "{", "}",
+// "=", && or || on either side (or the matching ")", "]"), is one side of a
+// comparison.
+@total fn es_ro_cmp(bs: u64, t: u64) -> u64 {
+    if t >= MAX_TOK - 2 {
+        fail_at(1, 0);
+    }
+    let u = t;
+    let d = 0;
+    let it = 0;
+    while u > bs && it < MAX_TOK fuel MAX_TOK {
+        it = it + 1;
+        u = u - 1;
+        if sf_isp(u, P_RP) || sf_isp(u, P_RS) {
+            if d >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            d = d + 1;
+        } else if sf_isp(u, P_LP) || sf_isp(u, P_LS) {
+            if d == 0 {
+                break;
+            }
+            d = d - 1;
+        } else if d == 0 && tok_kind[u] == TK_P && sf_cmp_op(tok_val[u]) {
+            return 1;
+        } else if d == 0 && es_ro_stop(u) {
+            break;
+        }
+    }
+    u = t + 1;
+    d = 0;
+    it = 0;
+    while u < MAX_TOK - 1 && it < MAX_TOK fuel MAX_TOK {
+        it = it + 1;
+        if sf_isp(u, P_LP) || sf_isp(u, P_LS) {
+            if d >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            d = d + 1;
+        } else if sf_isp(u, P_RP) || sf_isp(u, P_RS) {
+            if d == 0 {
+                return 0;
+            }
+            d = d - 1;
+        } else if d == 0 && tok_kind[u] == TK_P && sf_cmp_op(tok_val[u]) {
+            return 1;
+        } else if d == 0 && es_ro_stop(u) {
+            return 0;
+        }
+        u = u + 1;
+    }
+    return 0;
+}
+
+// A token that ends an operand: "," ";" "{" "}" "=" && || or a keyword.
+@total fn es_ro_stop(u: u64) -> u64 {
+    if sf_isp(u, P_COMMA) || sf_isp(u, P_SEMI) || sf_isp(u, P_LB) || sf_isp(u, P_RB) || sf_isp(u, P_EQ) || sf_isp(u, P_ANDAND) || sf_isp(u, P_OROR) {
+        return 1;
+    }
+    return sf_iskw(u, S_RETURN) || sf_iskw(u, S_IF) || sf_iskw(u, S_WHILE) || sf_iskw(u, S_LET);
 }
 
 // Callee c's call opens at lp; the mention at t is in which argument, and
@@ -1280,10 +1395,37 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
             es_mrr = sf_add64(es_mrr, 1);
         }
         sf_set(es_msym(i, 1), 1, b, k);
-        sf_set(es_msym(i, 2), 1, sf_ver[b], 0);
     }
+    // A new value: no longer the entry's (es_mtag).
+    sf_set(es_msym(i, 2), 1, sf_ver[b], 0);
     sf_set(es_msym(i, 0), 1, lo, hi);
     return 0;
+}
+
+// At entry: the word at p + k is its entry value, whatever it is (slot's
+// tag 1), until something writes or may write it.
+@total fn es_mtag(p: u64, k: u64) -> u64 {
+    if es_mon == 0 || p >= SYM_CAP {
+        return 0;
+    }
+    es_mset(p, k, 0, T0_U64_MAX);
+    let i = es_mfind(p, k);
+    if i < ES_MC {
+        sf_set(es_msym(i, 2), 1, sf_ver[p], 1);
+    }
+    return 0;
+}
+
+// The word at p + k (p its entry value) still holds its entry value.
+@total fn es_munch(p: u64, k: u64) -> u64 {
+    if es_mon == 0 || p >= SYM_CAP || sf_ver[p] != es_sver[p] {
+        return 0;
+    }
+    let i = es_mfind(p, k);
+    if i >= ES_MC {
+        return 0;
+    }
+    return sf_vhi[es_msym(i, 2)] == 1;
 }
 
 // A builtin n with its arguments at base (na): store64 and store8 clobber
@@ -1608,6 +1750,12 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
         }
         es_snap(es_ak, es_ax);
         es_snap(es_bk, es_bx);
+        if es_ak == ES_K_OWORD {
+            es_mtag(es_ax, es_av);
+        }
+        if es_bk == ES_K_OWORD {
+            es_mtag(es_bx, es_bv);
+        }
         t = u + 1;
     }
     return 1;
@@ -1632,7 +1780,7 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
     if k == ES_K_GLB || k == ES_K_OLDG {
         sf_gtrack(x);
     }
-    if k == ES_K_GLB || k == ES_K_OLDG || k == ES_K_PAR || k == ES_K_OLDP || k == ES_K_WORD {
+    if k == ES_K_GLB || k == ES_K_OLDG || k == ES_K_PAR || k == ES_K_OLDP || k == ES_K_WORD || k == ES_K_OWORD {
         if x >= SYM_CAP {
             fail_at(1, 0);
         }
@@ -1857,6 +2005,9 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
     if x >= SYM_CAP {
         fail_at(1, 0);
     }
+    if k == ES_K_OWORD {
+        return 0;
+    }
     if k == ES_K_WORD {
         // The word fact at p + K, p still its value on entry.
         if es_mon && sf_ver[x] == es_sver[x] && sf_loc[x] != 0 {
@@ -2009,6 +2160,9 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
             ord = es_delta(bx, op, bv, bn);
         } else if es_ak == ES_K_OLDG && bk == ES_K_GLB && es_ax == bx {
             ord = es_delta(bx, es_flip(op), es_av, es_aneg);
+        } else if ((es_ak == ES_K_WORD && bk == ES_K_OWORD) || (es_ak == ES_K_OWORD && bk == ES_K_WORD)) && es_ax == bx && es_av == bv {
+            // The word still holds its entry value (es_mtag's tag).
+            ord = (op == P_EQEQ || op == P_LE || op == P_GE) && es_munch(bx, bv);
         }
         if ord == 0 && (es_bad != 0 || es_holds(op, alo, ahi, la, es_lo, es_hi, es_sy) == 0) {
             es_fail130(line, t, u, w, e);
@@ -2022,8 +2176,11 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
 
 // Before a call of n (sf_call_d, before its stores put tracked globals
 // back to their range): the old(g) globals of n's clause as they are.
-@total fn es_call_pre(n: u64) -> u64 {
+@total fn es_call_pre(n: u64, base: u64, na: u64) -> u64 {
     es_ncg = 0;
+    es_now = 0;
+    es_obase = base;
+    es_ona = na;
     if n >= SYM_CAP {
         fail_at(1, 0);
     }
@@ -2067,9 +2224,43 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
         if es_bk == ES_K_OLDG {
             es_cg_put(es_bx);
         }
+        if es_ak == ES_K_OWORD {
+            es_ow_put(es_apk, es_av);
+        }
+        if es_bk == ES_K_OWORD {
+            es_ow_put(es_bpk, es_bv);
+        }
         t = u + 1;
     }
     return 1;
+}
+
+// old(u64at(p, k)) of a callee, p its parameter pk: the caller's word fact
+// at the argument's base + K0 + k before the call, saved.
+@total fn es_ow_put(pk: u64, k: u64) -> u64 {
+    if es_mon == 0 || es_now >= ES_CG || pk >= es_ona || pk >= SF_ARGS || es_obase >= SF_ARGS {
+        return 0;
+    }
+    let ix = es_obase + pk;
+    if ix >= SF_ARGS || es_mshape(rg_at[ix]) == 0 {
+        return 0;
+    }
+    let mk = es_mk;
+    if mk > T0_U64_MAX - k {
+        return 0;
+    }
+    let off = mk + k;
+    let m = es_mfind(es_mb, off);
+    if m >= ES_MC {
+        return 0;
+    }
+    let i = es_now;
+    es_owb[i] = es_mb;
+    es_owk[i] = off;
+    es_owlo[i] = sf_vlo[es_msym(m, 0)];
+    es_owhi[i] = sf_vhi[es_msym(m, 0)];
+    es_now = i + 1;
+    return 0;
 }
 
 @total fn es_cg_put(g: u64) -> u64 {
@@ -2174,6 +2365,26 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
         if pk < es_pna[q] {
             es_lo = es_palo[ix];
             es_hi = es_pahi[ix];
+        }
+        return 1;
+    }
+    if k == ES_K_OWORD {
+        if es_src == 0 && pk < ES_PA && pk < es_lna && es_lab[pk] < SYM_CAP {
+            let b = es_lab[pk];
+            let lk = es_lak[pk];
+            if lk > T0_U64_MAX - v {
+                return 1;
+            }
+            let off = lk + v;
+            let i = 0;
+            while i < es_now && i < ES_CG fuel ES_CG {
+                if es_owb[i] == b && es_owk[i] == off {
+                    es_lo = es_owlo[i];
+                    es_hi = es_owhi[i];
+                    return 1;
+                }
+                i = i + 1;
+            }
         }
         return 1;
     }
@@ -2299,7 +2510,7 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
 // After a call of function j (arguments at base, na of them), its value
 // in sf_rlo / sf_rhi: the callee's clause narrows the value and the
 // globals it names.
-@total fn es_call_post(j: u64, base: u64, na: u64) -> u64 {
+@total fn es_call_post(j: u64, base: u64, na: u64, at: u64) -> u64 {
     let s = sf_fs(j);
     es_lj = 0;
     if es_ens[s] == 0 {
@@ -2307,6 +2518,16 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
     }
     if sf_quiet == 0 && sf_infer == 0 {
         es_ncall = sf_add64(es_ncall, 1);
+    }
+    // Clauses an earlier walk of this call left open on it are stale.
+    if at >= 2 {
+        let q = 0;
+        while q < ES_PN fuel ES_PN {
+            if es_pt[q] == at - 2 {
+                es_pj[q] = 0;
+            }
+            q = q + 1;
+        }
     }
     // The arguments, as the clause's terms read them.
     es_src = 0;
@@ -2358,6 +2579,10 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
                     }
                     es_lj = j + 1;
                     es_lseq = sf_ncall;
+                    // Open on the call itself for "if f(..) op K" (es_cond).
+                    if at >= 2 && at < MAX_TOK {
+                        es_popen2(SF_NONE, at - 2, j, o, w);
+                    }
                 }
             }
             o = es_cnext(e);
@@ -2575,13 +2800,26 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
 // arguments and old(g) globals, and the globals C names (tracked from
 // here) with their versions now.
 @total fn es_popen(n: u64, j: u64, o: u64, w: u64) -> u64 {
-    if n >= SYM_CAP || j >= SF_FN {
+    return es_popen2(n, SF_NONE, j, o, w);
+}
+
+// es_popen on local n, or (n SF_NONE) on the call whose name is token ct,
+// its result now in [sf_rlo, sf_rhi] (es_cond).
+@total fn es_popen2(n: u64, ct: u64, j: u64, o: u64, w: u64) -> u64 {
+    if j >= SF_FN || (n >= SYM_CAP && n != SF_NONE) {
         fail_at(1, 0);
     }
     let q = es_pnext % ES_PN;
     es_pnext = sf_add64(es_pnext, 1);
+    es_pseq[q] = es_pnext;
     es_pr[q] = n;
-    es_prv[q] = sf_ver[n];
+    es_prv[q] = 0;
+    if n < SYM_CAP {
+        es_prv[q] = sf_ver[n];
+    }
+    es_pt[q] = ct;
+    es_prlo[q] = sf_rlo;
+    es_prhi[q] = sf_rhi;
     es_pj[q] = j + 1;
     es_po[q] = o;
     let k = 0;
@@ -2687,6 +2925,132 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
         }
         q = q + 1;
     }
+    return 0;
+}
+
+// sf_if assumed its condition cs..ce (pos) or its negation: an atom
+// "f(..) op K" or "K op f(..)" (K a number or const) of a call whose
+// when-clause es_call_post left open narrows that call's result, and a
+// clause whose condition the narrowed result proves is assumed (its
+// globals unchanged since the call). A condition with || (or, negated,
+// with &&) gives nothing.
+@total fn es_cond(cs: u64, ce: u64, pos: u64) -> u64 {
+    if es_npend == 0 || ce >= MAX_TOK || cs >= ce {
+        return 0;
+    }
+    let t = cs;
+    let a = cs;
+    let d = 0;
+    while t < ce fuel MAX_TOK {
+        if sf_isp(t, P_LP) || sf_isp(t, P_LS) {
+            if d >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            d = d + 1;
+        } else if sf_isp(t, P_RP) || sf_isp(t, P_RS) {
+            if d == 0 {
+                return 0;
+            }
+            d = d - 1;
+        } else if d == 0 && sf_isp(t, P_OROR) {
+            return 0;
+        } else if d == 0 && sf_isp(t, P_ANDAND) {
+            if pos == 0 {
+                return 0;
+            }
+            es_catom(a, t, pos);
+            a = t + 1;
+        }
+        t = t + 1;
+    }
+    return es_catom(a, ce, pos);
+}
+
+// One atom a..e of es_cond.
+@total fn es_catom(a: u64, e: u64, pos: u64) -> u64 {
+    if e >= MAX_TOK - 4 || a + 3 > e {
+        return 0;
+    }
+    let ct = SF_NONE;
+    let op = 0;
+    let kt = SF_NONE;
+    if tok_kind[a] == TK_IDENT && sf_isp(a + 1, P_LP) {
+        let m = sf_match(a + 1);
+        if m >= MAX_TOK - 4 || m + 3 != e || tok_kind[m + 1] != TK_P || !sf_cmp_op(tok_val[m + 1]) {
+            return 0;
+        }
+        ct = a;
+        op = tok_val[m + 1];
+        kt = m + 2;
+    } else if tok_kind[a + 1] == TK_P && sf_cmp_op(tok_val[a + 1]) && tok_kind[a + 2] == TK_IDENT && sf_isp(a + 3, P_LP) {
+        let m = sf_match(a + 3);
+        if m + 1 != e {
+            return 0;
+        }
+        ct = a + 2;
+        op = es_flip(tok_val[a + 1]);
+        kt = a;
+    } else {
+        return 0;
+    }
+    let kv = 0;
+    if tok_kind[kt] == TK_NUM {
+        kv = tok_val[kt];
+    } else if tok_kind[kt] == TK_IDENT && cn_def[sf_ts(kt)] {
+        kv = cn_val[sf_ts(kt)];
+    } else {
+        return 0;
+    }
+    if pos == 0 {
+        op = sf_negate(op);
+    }
+    // Every clause the latest walk of that call left open.
+    // (es_call_post drops a call's older ones before it opens new ones.)
+    let q = 0;
+    while q < ES_PN fuel ES_PN {
+        if es_pj[q] != 0 && es_pt[q] == ct {
+            es_capply(q, op, kv);
+        }
+        q = q + 1;
+    }
+    return 0;
+}
+
+// Open clause q, its call's result op kv: assumed when that proves its
+// condition.
+@total fn es_capply(q: u64, op: u64, kv: u64) -> u64 {
+    if q >= ES_PN {
+        fail_at(1, 0);
+    }
+    if es_narrow(op, es_prlo[q], es_prhi[q], kv, kv) == 0 {
+        return 0;
+    }
+    let lo = es_lo;
+    let hi = es_hi;
+    let pj = es_pj[q];
+    if pj == 0 {
+        return 0;
+    }
+    let j = pj - 1;
+    let o = es_po[q];
+    let e = sf_match(o);
+    if e >= MAX_TOK - 8 || o >= e {
+        fail_at(1, 0);
+    }
+    let w = es_when(o, e);
+    let src = es_src;
+    es_src = q + 1;
+    if w != e && es_cguard(j, w + 1, e, lo, hi, SF_NONE) == 2 {
+        let slo = sf_rlo;
+        let shi = sf_rhi;
+        sf_rlo = lo;
+        sf_rhi = hi;
+        es_cons(j, o + 1, w, q + 1);
+        sf_rlo = slo;
+        sf_rhi = shi;
+        es_was();
+    }
+    es_src = src;
     return 0;
 }
 
