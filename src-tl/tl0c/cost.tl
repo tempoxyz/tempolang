@@ -3,7 +3,8 @@
 //
 //     @insns(N)            the function's code, callees included, runs at
 //                          most N x86-64 instructions on its longest path
-//                          (136 when the bound is above N; 137 when it
+//                          that returns (a path into a call of a function
+//                          that never returns counts nothing) (136 when the bound is above N; 137 when it
 //                          has none: a loop with only its fuel, recursion
 //                          or a call through a pointer on the way)
 //     @cost(N, "reason")   a call to this function counts N instructions,
@@ -25,7 +26,9 @@
 // that fall through (an arm that ends in return, break or continue goes
 // where it jumps: gen records an event after each such jmp, and ic_xput
 // keeps those paths apart until the function's epilogue, the inlined body's
-// end or the loop they leave); a loop its body times its trip bound, or
+// end or the loop they leave; a path that reaches a call of a function that
+// never returns ends there and counts nothing, ic_halt: the bound is the
+// longest path that returns); a loop its body times its trip bound, or
 // that less one trip and then the one that leaves (safety.tl's proven iteration bound
 // of the loop's condition, sf_iters; a loop with only its fuel has none: a
 // fuel is a safety stop, not a cost); a call the callee's bound (its
@@ -1636,6 +1639,8 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
     ic_sprod[d] = sf_smul(ic_sprod[d - 1], m);
     ic_stok[d] = tok;
     ic_xclr(d);
+    // opened past an exit: never entered
+    ic_sdead[d] = ic_sdead[d - 1];
     ic_lin_clr(d);
     return 0;
 }
@@ -1683,10 +1688,14 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
 }
 
 // Construct d's exits of the kinds in mask into o, which contains it: each
-// starts at o's current point (its sum so far) plus n, c.
+// starts at o's current point (its sum so far) plus n, c. None when o's
+// point is past an exit (d is never entered).
 @total fn ic_xup(d: u64, o: u64, mask: u64, n: u64, c: u64) -> u64 {
     if d >= IC_D || o >= IC_D {
         fail_at(1, 0);
+    }
+    if ic_sdead[o] != 0 {
+        return 0;
     }
     let f = ic_sfl[d] & mask;
     let bn = sf_sadd(ic_sv[o], n);
@@ -1824,6 +1833,10 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
         ic_sfl[d] = 0;
         return 0;
     }
+    if ic_sdead[d] != 0 {
+        // past an exit: never reached
+        return 0;
+    }
     // the code so far, its jmp included, leaves d here
     let b = 1;
     if k == IC_BRK {
@@ -1832,6 +1845,30 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
         b = 4;
     }
     ic_xput(d, b, ic_sv[d], ic_sc2[d]);
+    ic_sdead[d] = 1;
+    return 0;
+}
+
+// Whether function symbol s never returns (safety.tl sf_noret: every path
+// of its body ends in exit, a trap or a call of such a function).
+@total fn ic_noret(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let i = sf_fi[s];
+    if i == 0 || i > SF_FN {
+        return 0;
+    }
+    return sf_noret[i - 1] != 0;
+}
+
+// A call (or inlined body) of a function that never returns in construct
+// d: the path ends there and counts nothing, the callee's own code
+// included (@insns bounds the paths that return; the process is gone).
+@total fn ic_halt(d: u64) -> u64 {
+    if d >= IC_D {
+        fail_at(1, 0);
+    }
     ic_sdead[d] = 1;
     return 0;
 }
@@ -1903,7 +1940,11 @@ fn ic_eval(f: u64) -> u64 {
                 skip = sf_sadd(skip, 1);
             } else if k == IC_LNI {
                 skip = skip - 1;
-                if skip == 0 {
+                if skip == 0 && ic_sdead[d] != 0 {
+                    // past an exit: never reached
+                } else if skip == 0 && ic_noret(ksym) {
+                    ic_halt(d);
+                } else if skip == 0 {
                     ic_lin_site(f, ksym, ktok, inl, d);
                     if ic_cok == 0 && why == 0 {
                         why = ic_cwhy;
@@ -1913,11 +1954,15 @@ fn ic_eval(f: u64) -> u64 {
                     }
                 }
             }
-        } else if k == IC_INL && a < SYM_CAP && (ic_cst[a] != 0 || ic_evf[a] != 0) {
+        } else if k == IC_INL && a < SYM_CAP && (ic_cst[a] != 0 || ic_evf[a] != 0 || ic_noret(a)) {
             if p > lp {
                 ic_seg(lp, p);
                 ic_add(d, ic_sn, ic_sc);
                 ic_lin_add(d, ic_sn, ic_sc);
+                if ic_sx && why == 0 {
+                    why = IC_WCALL2;
+                    wa = s;
+                }
             }
             lp = p;
             skip = 1;
@@ -2056,12 +2101,18 @@ fn ic_eval(f: u64) -> u64 {
                 d = d - 1;
             }
         } else if k == IC_CALL {
-            ic_lin_site(f, a, ic_et[e], inl, d);
-            if ic_cok == 0 && why == 0 {
-                why = ic_cwhy;
-                wa = ic_cwa;
-                wb = ic_cwb;
-                wt = ic_cwt;
+            if ic_sdead[d] != 0 {
+                // past an exit: never reached
+            } else if a < SYM_CAP && ic_noret(a) {
+                ic_halt(d);
+            } else {
+                ic_lin_site(f, a, ic_et[e], inl, d);
+                if ic_cok == 0 && why == 0 {
+                    why = ic_cwhy;
+                    wa = ic_cwa;
+                    wb = ic_cwb;
+                    wt = ic_cwt;
+                }
             }
         } else if k == IC_INL {
             if inl < IC_D {

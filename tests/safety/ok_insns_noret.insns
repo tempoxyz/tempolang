@@ -1,0 +1,8 @@
+fn heavy line 13 ins 528 cyc 198 top loop line 16 512
+fn die line 24 ins 537 cyc 270 top loop line 16 512
+fn die_slow line 32 ins inf unbounded loop line 34
+fn check line 43 ins 14 cyc 6
+fn scan line 52 ins 229 cyc 74 top loop line 56 208
+fn stop line 68 ins 18 cyc 7
+fn guard line 78 ins 14 cyc 6
+fn main line 85 ins 488 cyc 157 top scan 458

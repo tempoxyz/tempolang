@@ -753,3 +753,11 @@ check0 < tests/safety/ok_insns_exit.tl => tests/safety/ok_insns_exit.report
 build0 insns < tests/safety/ok_insns_exit.tl => tests/safety/ok_insns_exit.insns
 !1 build0 < tests/safety/reject_insns_exit_over.tl => tests/safety/reject_insns_exit_over.out
 !1 check0 < tests/safety/reject_insns_exit_over.tl => tests/safety/reject_insns_exit_over.report
+# @insns bounds the paths that return: a path into a call of a function
+# that never returns counts nothing (ok_insns_noret, with an unbounded one);
+# reject_insns_noret_over's returning arm is over its 500: 136.
+build0 < tests/safety/ok_insns_noret.tl
+check0 < tests/safety/ok_insns_noret.tl => tests/safety/ok_insns_noret.report
+build0 insns < tests/safety/ok_insns_noret.tl => tests/safety/ok_insns_noret.insns
+!1 build0 < tests/safety/reject_insns_noret_over.tl => tests/safety/reject_insns_noret_over.out
+!1 check0 < tests/safety/reject_insns_noret_over.tl => tests/safety/reject_insns_noret_over.report
