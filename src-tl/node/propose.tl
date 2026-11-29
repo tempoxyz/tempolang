@@ -2155,13 +2155,13 @@ var rcw_qpos: u64;                 // srq_n before the job's recovery (rcw_worke
 // rcw_cls's work on a job's transaction (at most RCW_PAY = 896 bytes) has
 // static bounds (node/enc_bnd.tl): the encoding check (eb_canon), the nonce
 // (eb_nonce, an expiring nonce's replay hash from the bytes), the fee check
-// (eb_fee) and is_payment (eb_paym). No @insns yet: eb_nonce's keccak256
-// (at most RCW_PAY + 24 bytes) runs through its JIT, a call through a
-// pointer, which the cost analysis does not bound; the rest of rcw_cls is
-// 300,572 instructions (2026-11-29). Measured (instructions:u, T15) 20,827
+// (eb_fee) and is_payment (eb_paym). @insns: its static bound (2026-11-29),
+// keccak256's computed @jit form included, a ratchet that only goes down.
+// Measured (instructions:u, T15) 20,827
 // for a 252-byte txgen transfer with keccak's JIT, at most 126,925 over
 // tests/node/enc_bnd's transactions; target 16,000 (4 us on a worker at
 // 4 GHz).
+@insns(663138)
 @ensures(result == 0)
 @grant(decode) @span(j, RCW_SZ) fn rcw_cls(t: u64, j: u64, len: u64) -> u64 {
     let hf1 = load64(rcw_ctl());

@@ -411,10 +411,11 @@ var hd_mc_miss: u64;
 }
 
 // out32 = keccak256 of the n <= 135 bytes at src: one keccak-f[1600]
-// permutation, priced (@cost) for @insns budgets: keccak256 runs through its
-// JIT (a call through a pointer) or the generic sponge (an absorb loop with
-// no static trip bound).
-@cost(9000, "keccak256 of at most 135 bytes, one keccak-f[1600] permutation: 8,794 instructions at 135 bytes, 8,501 at 64 and 8,421 at 32 on the generic path (crypto/keccak_f.tl), 2,858 on the JIT's (instructions:u by perf_event_open around one call, the read's own count subtracted)") @total @span(src, n, out32, 32) @pre(n <= 135) fn hd_kc(src: u64, n: u64, out32: u64) -> u64 {
+// permutation. Its static bound is computed (keccak256's @jit form at n <=
+// 135), the larger of the JIT's and the generic sponge's paths: ~55k
+// instructions, against ~8.8k measured on the generic path and ~2.9k on the
+// JIT's.
+@total @span(src, n, out32, 32) @pre(n <= 135) fn hd_kc(src: u64, n: u64, out32: u64) -> u64 {
     return keccak256(src, n, out32);
 }
 

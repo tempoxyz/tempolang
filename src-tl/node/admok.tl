@@ -95,7 +95,7 @@ var ak_t: [u8; 32];                // ak_put20's scratch cell
 // @insns: its static bound when it got one (2026-11-29), a ratchet that
 // only goes down; target 400 (0.1 us of the serial chain's 8 us a
 // transaction at 4 GHz).
-@insns(1796)
+@insns(1390)
 @ensures(result <= 1)
 @total fn ak_fill(a: AdmOk) -> u64 {
     if a >= MP_N {
@@ -153,7 +153,7 @@ var ak_t: [u8; 32];                // ak_put20's scratch cell
 // check (pr_classify classifies it itself).
 // @insns: its static bound when it got one (2026-11-29), a ratchet that
 // only goes down; target 1,000 (0.25 us at 4 GHz).
-@insns(3078)
+@insns(2505)
 @ensures(result <= 1)
 @total fn ak_admit(s: u64, hf: u64) -> u64 {
     ak_take(s, hf);

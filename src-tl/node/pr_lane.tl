@@ -84,7 +84,7 @@ fn prl_short(l: u64) -> u64 {
 // its fee payer's (RCW_A_PAY) balance in a TIP-20, as hd_map derives it
 // (keccak256(pad32(payer) || pad32(HD_T20_BALANCES))), at PRL_J. Target:
 // the keccak alone.
-@insns(9172)
+@insns(44736)
 @span(j, RCW_SZ) fn prl_job(j: u64) -> u64 {
     let b = bufaddr(prl_b);
     hd_mkey(b, mem_sl(j, RCW_SZ, RCW_A_PAY, 20), 20);
@@ -140,7 +140,7 @@ fn prl_short(l: u64) -> u64 {
 // is set and of holder20, with hd_map's scratch left as hd_map leaves it;
 // else through hd_map's memo, as hd_map does for a 20-byte key. Target 100
 // (a record's hit).
-@insns(9605)
+@insns(45001)
 @span(out32, 32, holder20, 20) fn prl_slot(out32: u64, holder20: u64) -> u64 {
     let s = prl_s;
     if s < MP_N {
