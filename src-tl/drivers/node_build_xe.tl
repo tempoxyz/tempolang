@@ -50,5 +50,6 @@ fn nb_prop_summary() -> u64 {
     nbx_kw(8, xsv_n_big);
     nbx_kw(9, xsv_n_snd);
     x3_result();                     // TL_XE=3 (src-tl/xe/xe_x3.tl): x3_hot= x3_gen= ...
+    xfp_result();                    // footprints (src-tl/xe/xe_fp.tl): xfp_n= xfp_keys= ...
     return 0;
 }

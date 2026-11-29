@@ -42,7 +42,31 @@
 //   xe_adm_requeue(ref)               a ref the kernel deferred
 //   xe_adm_fin(refs, n) -> freed      refs (u32 each) leaving the pool
 //   xe_adm_rec(ref), xe_adm_raw(ref)  a pooled record and its raw bytes
+//   xe_adm_fp_init()                  after xm_open: the footprint slots of
+//                                     region XM_R_FP (xe_adm_plan plans it)
+//   xe_adm_fps(refs, n, reg) -> kept the admitted refs' footprints in the
+//                                     region at reg (XM_R_FP's), right after
+//                                     the xe_adm_batch that admitted them
+//                                     (below)
+//   xe_adm_fp(ref)                    its footprint slot, or XR_FP_NONE
 // Single-threaded: one process (or thread) calls all of it.
+//
+// Footprints (docs/engine/xe_state_iface.md "Footprints"). A general-tier
+// record (XR_F_HOT cleared) gets XR_FP_SLOT = XR_FP_NONE when admitted;
+// xe_adm_fps then gives each one whose raw 0x76 transaction has exactly one
+// call, with value 0, that runs a spec-defined op (the seam xe_adm_fpc,
+// node/import.tl imp_fp_call: a TIP-20's transfer, transferWithMemo,
+// transferFrom, mint, burn or approve) of at most XFP_EMAX entries a slot
+// of region XM_R_FP (xe_rec.tl's layout) from a free stack of XFP_NS: the
+// count word and the entries, then the slot id at the pooled record's
+// XR_FP_SLOT. Any other (more calls, a value, another target, no op, more
+// entries, no free slot) keeps XR_FP_NONE. The leader interns a slot's
+// entries into xe's key table (src-tl/xe/xe_fp.tl xfp_intern) before the
+// transaction runs; the slot is freed with the pool slot (xad_free: drop,
+// fin). The footprint is a call of its own, after xe_adm_batch: imp_fp_call
+// hashes its slots (keccak, which has no static bound), so xe_adm_fps and
+// xad_fp_take carry no @insns, and the functions admission budgets
+// (xad_free, xe_adm_drop and the rest) reach no keccak.
 //
 // Seams (link-time, defined by the build: src-tl/xe/xe_seam_node.tl in the
 // node, or a test driver):
@@ -66,6 +90,11 @@
 //                                      as the general tier: XR_F_HOT cleared,
 //                                      no token column (asked once per token
 //                                      per head, xad_hotq's cache)
+//   xe_adm_fpc(c20, snd20, inp, n, out6144) -> entries
+//                                      the storage footprint of the call
+//                                      inp[0..n] by snd20 to c20 (gen0's
+//                                      128-byte entries at out), XAD_NONE
+//                                      when it runs no spec-defined op
 // Reads of committed state race the kernel's writers and are advisory: the
 // kernel checks everything again. A transaction whose debit was committed
 // but not yet finalized counts twice (state and pending): conservative.
@@ -175,6 +204,21 @@ var xad_n_ok: u64;
 var xad_n_fin: u64;
 var xad_n_rq: u64;
 var xad_n_ref: [u64; 16];      // refusals by code
+var xad_fpon: u64;             // 1 once xe_adm_fp_init found region XM_R_FP
+var xad_fps: [u64; 16384];     // free footprint slots (a stack of XFP_NS)
+@range(16384) var xad_nfp: u64;
+var xad_fpr: [u64; 131072];    // per pool slot: its footprint slot + 1 (0: none)
+var xad_fpb: [u8; 6144];       // xe_adm_fpc's entries (at most 48)
+var xad_inb: [u8; 512];        // the call's input (XAD_RAWC)
+var xad_ho: u64;               // xad_rlp: the item's payload offset, length, kind (1 list)
+var xad_hl: u64;
+var xad_hk: u64;
+var xad_cto: u64;              // xad_call: the call's target and input in the raw bytes
+var xad_cio: u64;
+var xad_cil: u64;
+var xad_n_fp: u64;             // footprints kept
+var xad_n_fpno: u64;           // general records without one (no single call, no op, over XFP_EMAX)
+var xad_n_fpfull: u64;         // general records without one because no slot was free
 
 // ---- 128-bit helpers ----
 var xad_hi: u64;               // the high word of the last xad_mul / xad_fee
@@ -531,6 +575,7 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
         xad_nhi[i] = xad_nhi[i];
         xad_rdq[i] = xad_rdq[i];
         xad_lq[i] = xad_lq[i];
+        xad_fpr[i] = xad_fpr[i];
         i = i + 512;
     }
     return 0;
@@ -830,6 +875,9 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
     store64(d + XR_RAW, XAD_SLABB + XAD_RAWC * ref);
     xr_set_idx(d, si, ri);
     xr_set_colf(d, tc, fc, nf);
+    if (nf & XR_F_HOT) == 0 {
+        xr_set_fp_slot(d, XR_FP_NONE);      // its footprint: xe_adm_fps
+    }
     xad_pput(pc, load64(r + XR_REPLAY), ref);
     xad_dadd(dc, dk, nlo, nhi);
     xad_live[ref] = dk;
@@ -861,7 +909,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
 
 // Frees pool slot ref (included in a finalized block, or dropped): its
 // pending cell, its debit and the slot. 0, or 1 when ref was not pooled.
-@insns(3312)
+@insns(3329)
 fn xad_free(ref: u64) -> u64 {
     if ref >= XAD_POOL {
         return 1;
@@ -874,6 +922,15 @@ fn xad_free(ref: u64) -> u64 {
     xad_pdel(load64(d + XR_REPLAY), ref);
     xad_dsub(dk, xad_nlo[ref], xad_nhi[ref]);
     xad_live[ref] = 0;
+    let fs = xad_fpr[ref];
+    if fs != 0 {
+        xad_fpr[ref] = 0;
+        let k = xad_nfp;
+        if k < XFP_NS {
+            xad_fps[k] = (fs - 1) & XFP_NSM;
+            xad_nfp = k + 1;
+        }
+    }
     let nf = xad_nf;
     if nf < XAD_POOL {
         xad_fs[nf] = ref;
@@ -885,14 +942,14 @@ fn xad_free(ref: u64) -> u64 {
 
 // A popped ref struck from a block (invalid at execution): it leaves the
 // pool without inclusion. 0, or 1 when ref was not pooled.
-@insns(3326)
+@insns(3343)
 fn xe_adm_drop(ref: u64) -> u64 {
     return xad_free(ref);
 }
 
 // The n refs at refs (u32 each) leave the pool (a finalized block's, or
 // dropped): O(n). The number freed (a ref not pooled is skipped).
-@insns(36 + 3336 * n)
+@insns(38 + 3353 * n)
 @span(refs, n * 4) fn xe_adm_fin(refs: u64, n: u64) -> u64 {
     let k = 0;
     let i = 0;
@@ -963,6 +1020,229 @@ fn xe_adm_drop(ref: u64) -> u64 {
 // The bytes xe_adm_init takes.
 @total fn xe_adm_bytes() -> u64 {
     return XAD_MEMB;
+}
+
+// ---- footprints ----
+
+// After xm_open, once: the footprint slots, when region XM_R_FP is planned
+// (xe_seam_node.tl xe_adm_plan) and mapped: 0, or 1 (no region: every
+// general record keeps XR_FP_NONE).
+fn xe_adm_fp_init() -> u64 {
+    if xad_fpon == 1 {
+        return 0;
+    }
+    if xm_isopen() == 0 || xm_len(XM_R_FP) < XFP_REGB {
+        return 1;
+    }
+    let i = 0;
+    while i < XFP_NS fuel 16384 {
+        xad_fps[i] = XFP_NSM - i;     // slot 0 on top
+        i = i + 1;
+    }
+    xad_nfp = XFP_NS;
+    xad_fpon = 1;
+    return 0;
+}
+
+// The RLP item at p[o..n): its end, with its payload's offset, length and
+// kind (0 string, 1 list) in xad_ho, xad_hl, xad_hk; XAD_NONE when it is
+// not one inside n. Lengths of at most two bytes (a raw cell holds
+// XAD_RAWC); the front end took only canonical items (xe_fe.tl xfe_hdr).
+@total @span(p, n) @pre(n <= XAD_RAWC) fn xad_rlp(p: u64, n: u64, o: u64) -> u64 {
+    if o >= n {
+        return XAD_NONE;
+    }
+    let b = load8(p + o);
+    if b < 0x80 {
+        xad_ho = o;
+        xad_hl = 1;
+        xad_hk = 0;
+        return o + 1;
+    }
+    let off = o + 1;
+    let len = 0;
+    let k = 0;
+    let ll = 0;
+    if b < 0xb8 {
+        len = b - 0x80;
+    } else if b < 0xc0 {
+        ll = b - 0xb7;
+    } else if b < 0xf8 {
+        k = 1;
+        len = b - 0xc0;
+    } else {
+        k = 1;
+        ll = b - 0xf7;
+    }
+    if ll != 0 {
+        if ll > 2 || off >= n || n - off < ll {
+            return XAD_NONE;
+        }
+        len = load8(p + off);
+        if ll == 2 && off + 1 < n {
+            len = (len << 8) | load8(p + off + 1);
+        }
+        off = off + ll;
+    }
+    if off > n || len > n - off {
+        return XAD_NONE;
+    }
+    xad_ho = off;
+    xad_hl = len;
+    xad_hk = k;
+    return off + len;
+}
+
+// The call of the 0x76 transaction p[0..n) (node/tempo.tl S_TEMPO: 0 chain
+// id, 1 priority fee, 2 max fee, 3 gas, 4 calls): 1 when its calls list
+// holds exactly one call [to, value, input] with a 20-byte to and value 0,
+// its target's offset in xad_cto and its input's offset and length in
+// xad_cio, xad_cil; else 0.
+@total @span(p, n) @pre(n <= XAD_RAWC) fn xad_call(p: u64, n: u64) -> u64 {
+    if n < 2 || load8(p) != 0x76 {
+        return 0;
+    }
+    let e = xad_rlp(p, n, 1);
+    if e != n || xad_hk != 1 {
+        return 0;
+    }
+    let o = xad_ho;
+    let i = 0;
+    while i < 4 fuel 4 {
+        o = xad_rlp(p, n, o);
+        if o == XAD_NONE || xad_hk != 0 {
+            return 0;
+        }
+        i = i + 1;
+    }
+    let ce = xad_rlp(p, n, o);
+    if ce == XAD_NONE || xad_hk != 1 {
+        return 0;
+    }
+    let c1 = xad_rlp(p, n, xad_ho);
+    if c1 != ce || xad_hk != 1 {
+        return 0;                       // none, or more than one call
+    }
+    let q = xad_rlp(p, n, xad_ho);
+    if q == XAD_NONE || xad_hk != 0 || xad_hl != 20 {
+        return 0;
+    }
+    let to = xad_ho;
+    q = xad_rlp(p, n, q);
+    if q == XAD_NONE || xad_hk != 0 || xad_hl != 0 {
+        return 0;                       // a value
+    }
+    q = xad_rlp(p, n, q);
+    if q != c1 || xad_hk != 0 {
+        return 0;
+    }
+    xad_cto = to;
+    xad_cio = xad_ho;
+    xad_cil = xad_hl;
+    return 1;
+}
+
+// Pool slot ref's footprint (a general record, pooled, none yet): a slot
+// of region XM_R_FP with its count and entries, its id at the record's
+// XR_FP_SLOT and in xad_fpr; the slot, or XR_FP_NONE. reg: the region.
+@span(reg, XFP_REGB) fn xad_fp_take(ref: u64, reg: u64) -> u64 {
+    let d = xad_rec(ref);
+    let len = xr_raw_len(d);
+    if len > XAD_RAWC {
+        xad_n_fpno = wadd(xad_n_fpno, 1);
+        return XR_FP_NONE;
+    }
+    let raw = xad_raw(ref);
+    if xad_call(raw, len) == 0 {
+        xad_n_fpno = wadd(xad_n_fpno, 1);
+        return XR_FP_NONE;
+    }
+    let to = xad_cto;
+    let io = xad_cio;
+    let il = xad_cil;
+    if to > XAD_RAWC - 20 || io > XAD_RAWC || il > XAD_RAWC - io {
+        xad_n_fpno = wadd(xad_n_fpno, 1);
+        return XR_FP_NONE;
+    }
+    // the input, copied to the start of a cell-sized buffer (its span then
+    // holds il bytes)
+    let inb = bufaddr(xad_inb);
+    xad_copy(inb, raw + io, XAD_RAWC - io, il);
+    let b = bufaddr(xad_fpb);
+    let m = xe_adm_fpc(raw + to, d + XR_SENDER, inb, il, b);
+    if m == XAD_NONE || m == 0 || m > XFP_EMAX {
+        xad_n_fpno = wadd(xad_n_fpno, 1);
+        return XR_FP_NONE;
+    }
+    let top = xad_nfp;
+    if top == 0 {
+        xad_n_fpfull = wadd(xad_n_fpfull, 1);
+        return XR_FP_NONE;
+    }
+    xad_nfp = top - 1;
+    let s = xad_fps[top - 1] & XFP_NSM;
+    let e = reg + XFP_CW + XFP_SLB * s;
+    let w = 0;
+    while w < 16 * m && w < 128 fuel 128 {
+        store64(e + 8 * w, load64(b + 8 * w));
+        w = w + 1;
+    }
+    store64(reg + 8 * s, m);
+    xad_fpr[ref] = s + 1;
+    xr_set_fp_slot(d, s);           // last: a reader that sees the slot sees its entries
+    xad_n_fp = wadd(xad_n_fp, 1);
+    return s;
+}
+
+// The footprints of the n refs at refs (u32 each): the refs xe_adm_batch
+// just admitted (it wrote them to its out). Each general one pooled without
+// a footprint yet gets one when it has one (xad_fp_take), in region
+// XM_R_FP at reg (xm_at(XM_R_FP, XFP_REGB): the caller's, as xe_adm_init's
+// mem). The number kept.
+@span(refs, n * 4, reg, XFP_REGB) fn xe_adm_fps(refs: u64, n: u64, reg: u64) -> u64 {
+    if xad_fpon == 0 {
+        return 0;
+    }
+    let k = 0;
+    let i = 0;
+    while i < n && i < XAD_POOL fuel 131072 {
+        let ref = xad_ld32(refs, n, i) & XAD_PMK;
+        if xad_live[ref] != 0 && xad_fpr[ref] == 0 && (xr_flags(xad_rec(ref)) & XR_F_HOT) == 0 {
+            if xad_fp_take(ref, reg) != XR_FP_NONE {
+                k = wadd(k, 1);
+            }
+        }
+        i = i + 1;
+    }
+    return k;
+}
+
+// Pool slot ref's footprint slot (its count word and entries in region
+// XM_R_FP: xe_rec.tl's layout), or XR_FP_NONE.
+@total fn xe_adm_fp(ref: u64) -> u64 {
+    if ref >= XAD_POOL || xad_live[ref] == 0 {
+        return XR_FP_NONE;
+    }
+    let v = xad_fpr[ref];
+    if v == 0 {
+        return XR_FP_NONE;
+    }
+    return (v - 1) & XFP_NSM;
+}
+
+// Footprints kept (0), general records without one (1), without one for
+// want of a free slot (2), free slots (3).
+@total fn xe_adm_fpcount(k: u64) -> u64 {
+    if k == 0 {
+        return xad_n_fp;
+    }
+    if k == 1 {
+        return xad_n_fpno;
+    }
+    if k == 2 {
+        return xad_n_fpfull;
+    }
+    return xad_nfp;
 }
 
 // ---- counters and audits (tests) ----

@@ -161,6 +161,12 @@ var xat_noix: u64;            // pooled transactions with no account index (the 
     return load8(a + 19) != 2;
 }
 
+// No footprints here (xe_adm_fp_init is not called: every general record
+// keeps XR_FP_NONE).
+@span(c20, 20, snd, 20, inp, n, out, 6144) fn xe_adm_fpc(c20: u64, snd: u64, inp: u64, n: u64, out: u64) -> u64 {
+    return XAD_NONE;
+}
+
 // ---- 128-bit fee arithmetic ----
 
 // 1 when hi:lo >= bh:bl.

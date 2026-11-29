@@ -20,8 +20,18 @@
 //         88  u64 valid_after | 96 tx hash (32)
 // line 2 128  replay hash (32) | 160 seen slot (32)
 // line 3 192  sender (20) | 212 recipient (20) | 232 token (20)
-//        252  u32 seen_kid: the seen key's id in xe's key table (src-tl/xe/xe_st.tl),
-//             written by the leader once it interned the key, before the kernel runs
+//        252  u32 fp_slot / seen_kid (XR_FP_SLOT): with XR_F_HOT set, the seen key's
+//             id in xe's key table (src-tl/xe/xe_st.tl), written by the leader once it
+//             interned the key, before the kernel runs; with XR_F_HOT clear (the
+//             general tier), the record's footprint slot in region XM_R_FP
+//             (admission's xe_adm_fps), XR_FP_NONE when it has none
+//
+// The footprint region (XM_R_FP of xe_mem's plan, XFP_REGB bytes, written by
+// admission, read by the leader): struct-of-arrays, XFP_NS count words of
+// 8 bytes (slot k's at 8 k), then XFP_NS slots of XFP_SLB bytes at XFP_CW
+// (slot k's at XFP_CW + XFP_SLB k, line-aligned), each up to XFP_EMAX
+// entries of 128 bytes in gen0's footprint layout (slot 32 @0 | account 20
+// @32 | flags u64 @56 | key words @64, @96: xe_st.tl xk_intern_fp's).
 
 const XR_SZ = 256;
 const XR_IDX = 0;            // u32 sender_idx, u32 recip_idx
@@ -42,6 +52,14 @@ const XR_SENDER = 192;
 const XR_TO = 212;
 const XR_TOKEN = 232;
 const XR_SEEN_KID = 252;     // u32
+const XR_FP_SLOT = 252;      // u32: the same word, when XR_F_HOT is clear
+const XR_FP_NONE = 4294967295;
+const XFP_NS = 16384;        // footprint slots (2^14)
+const XFP_NSM = 16383;
+const XFP_SLB = 1024;        // bytes a slot: XFP_EMAX entries
+const XFP_EMAX = 8;          // entries a slot holds
+const XFP_CW = 131072;       // the count words' bytes (XFP_NS * 8): the slots' offset
+const XFP_REGB = 16908288;   // XFP_CW + XFP_NS * XFP_SLB
 
 const XR_F_HOT = 1;          // the hot shape (af_shape's and hd_ft_admit's)
 const XR_F_SENDER = 2;       // the sender was recovered
@@ -98,6 +116,19 @@ const XR_NOCOL = 65535;
 @insns(15)
 @total @span(r, XR_SZ) fn xr_igas(r: u64) -> u64 {
     return load64(r + XR_LEN) >> 32;
+}
+
+// The word at XR_FP_SLOT (a footprint slot without XR_F_HOT, the seen kid
+// with it).
+@insns(16)
+@total @span(r, XR_SZ) fn xr_fp_slot(r: u64) -> u64 {
+    return (load64(r + 248) >> 32) & 4294967295;
+}
+
+@insns(29)
+@total @span(r, XR_SZ) fn xr_set_fp_slot(r: u64, s: u64) -> u64 {
+    store64(r + 248, (load64(r + 248) & 4294967295) | ((s & 4294967295) << 32));
+    return 0;
 }
 
 @insns(26)

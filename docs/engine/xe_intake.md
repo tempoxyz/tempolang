@@ -150,7 +150,7 @@ slot's line for the nonce insert; admission prefetches it into the executing cor
 | 3 | 192 | 20 | sender | F |
 | 3 | 212 | 20 | recipient (calldata word 1) | F |
 | 3 | 232 | 20 | token: the call's target | F |
-| 3 | 252 | 4 | seen_kid: the seen key's id in xe's key table (xk_intern), so the kernel and the write-set emitter never probe the index | L |
+| 3 | 252 | 4 | seen_kid: the seen key's id in xe's key table (xk_intern), so the kernel and the write-set emitter never probe the index; without XR_F_HOT (the general tier), XR_FP_SLOT: the record's footprint slot in region XM_R_FP or XR_FP_NONE (xe_adm_fps, [xe_state_iface.md](xe_state_iface.md) "Footprints") | L; admission |
 
 The kernel (B1: xe_par_block / xe_ser_block) takes a block as a u32 ref array into admission's pool slab
 (the record at base + 256 x ref) and writes a parallel result array, an 8-byte cell per tx: status (low 8 bits) | gas_used << 8
@@ -354,9 +354,9 @@ probes pass over and inserts reuse. With keccak replay hashes at load <= 1/4 nei
 (simulated: no displacement of 12 or more over 2^17 inserts into 2^19 cells); the property test's full run,
 whose replay hashes come in pairs sharing their first word (so pairs share a home), sees two such refusals,
 which its model takes back, and its lowered-caps run (`xe_adm_test_cap`, src-tl/tests/xe_adm.run) forces both
-paths. Bounds now: xad_pfind 1,239, xad_pdel 1,454, xad_dfind 431, xad_dsub 1,794, xad_free 3,312 (target 200
-for fin; the static bound is 16-cell probes and 16-cell shifts, the expected walk a cell or two), xe_adm_fin
-36 + 3,336 n, xad_pop1 23 plus its u32 store 30, xe_adm_pop 23 + 56 max (target 60 a ref), xe_adm_idx 806,
+paths. Bounds now: xad_pfind 1,239, xad_pdel 1,454, xad_dfind 431, xad_dsub 1,794, xad_free 3,329 (target 200
+for fin; the static bound is 16-cell probes and 16-cell shifts, the expected walk a cell or two; 17 of it the
+footprint slot's release), xe_adm_fin 38 + 3,353 n, xad_pop1 23 plus its u32 store 30, xe_adm_pop 23 + 56 max (target 60 a ref), xe_adm_idx 806,
 xe_adm_col 113 (xe_adm_tcol: at most four compares), xad_fee 542, xad_copy's 512-byte worst case 1,640. In the
 node the seams' state reads (tp_if_sload, tp_if_account and keccak256, through the JIT's call2) have no static
 bound, so xe_adm_seen, xsn_bal_read, xe_adm_bal and xe_adm_hot, and admission's xad_hotq, xe_adm_one and

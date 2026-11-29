@@ -176,16 +176,28 @@ var xsn_miss: u64;
 }
 
 // Before xm_open: the pool's region (XM_R_RECS, XAD_MEMB bytes on its own
-// huge pages). 0, or 1.
+// huge pages) and the general tier's footprints (XM_R_FP, XFP_REGB bytes:
+// xe_rec.tl's layout), prefaulted with the rest by xm_open. 0, or 1.
 fn xe_adm_plan() -> u64 {
     xsn_init();
-    return xm_plan(XM_R_RECS, XAD_MEMB, 2097152);
+    if xm_plan(XM_R_RECS, XAD_MEMB, 2097152) != 0 {
+        return 1;
+    }
+    return xm_plan(XM_R_FP, XFP_REGB, 2097152);
 }
 
 // After xm_open (and xai_init), in the admission process: admission over
-// the region.
+// the regions.
 fn xe_adm_open() -> u64 {
-    return xe_adm_init(xm_at(XM_R_RECS, XAD_MEMB));
+    xe_adm_init(xm_at(XM_R_RECS, XAD_MEMB));
+    return xe_adm_fp_init();
+}
+
+// A general-tier op's storage footprint for admission (xe_adm.tl
+// xe_adm_fps): node/import.tl's imp_fp_call, gen0's entries of the
+// spec-defined TIP-20 op the call runs, XAD_NONE (PXS_NONE) when none.
+@total @span(c20, 20, snd, 20, inp, n, out, 6144) fn xe_adm_fpc(c20: u64, snd: u64, inp: u64, n: u64, out: u64) -> u64 {
+    return imp_fp_call(c20, snd, inp, n, out);
 }
 
 // 1 when the token at t may run the hot kind: its transfer policy is

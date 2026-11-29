@@ -80,6 +80,12 @@ var xab_fin: [u8; 4096];
     return 1;
 }
 
+// No footprints here (xe_adm_fp_init is not called: every general record
+// keeps XR_FP_NONE).
+@span(c20, 20, snd, 20, inp, n, out, 6144) fn xe_adm_fpc(c20: u64, snd: u64, inp: u64, n: u64, out: u64) -> u64 {
+    return XAD_NONE;
+}
+
 // Transaction t (a global counter) as record i of the batch.
 @total fn xab_put(i: u64, t: u64, k: u64, now: u64) -> u64 {
     if i >= 1024 || k == 0 {

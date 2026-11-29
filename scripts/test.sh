@@ -22,7 +22,7 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full),
 #              val_full (and par), sync_bench, fin_follow; tlnet, bloat and rpconly run only when named
 #              (their validators run for minutes; tlnet also runs rpconly,
@@ -1075,6 +1075,14 @@ fi
 if [ -f tests/xe/fe.sh ] && grp xe && want xe_fe; then
   if TL0C="$TL0C" sh tests/xe/fe.sh "$ROOT/tests/crypto/tlc.sh" > "$T/xe_fe.log" 2>&1; then ok "xe_fe ($(tail -n 2 "$T/xe_fe.log" | head -n 1 | cut -c1-200))"; else bad xe_fe "$(tail -n 3 "$T/xe_fe.log" | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_fe
+fi
+
+# General-tier footprints (tests/xe/fp.sh: admission's footprint slots
+# against imp_fp_call, the leader's interning into the key table, the slot
+# accounting, and canaries).
+if [ -f tests/xe/fp.sh ] && grp xe && want xe_fp; then
+  if TL0C="$TL0C" sh tests/xe/fp.sh "$ROOT/tests/crypto/tlc.sh" > "$T/xe_fp.log" 2>&1; then ok "xe_fp ($(grep '^xe_fp ok' "$T/xe_fp.log" | cut -c1-200), $(grep -c ' caught' "$T/xe_fp.log") canaries)"; else bad xe_fp "$(tail -n 3 "$T/xe_fp.log" | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_fp
 fi
 
 echo "times:$times"

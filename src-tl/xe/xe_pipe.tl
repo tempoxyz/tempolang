@@ -657,6 +657,29 @@ fn xpp_result(kept: u64, k: u64) -> u64 {
     return (load64(bufaddr(xpp_kw)) & 255) | ((load64(bufaddr(xpp_kw) + 16) & 4294967295) << 32);
 }
 
+// The general segment's footprints (refs b .. xpp_n of the selection: the
+// block's refs past TL_XE=3's hot segment, every ref without it) interned
+// into xe's key table before it runs (src-tl/xe/xe_fp.tl); without the key
+// table here (the node today: no admission, no xs_open), each counts as
+// xfp_skip.
+fn xpp_fp(b: u64) -> u64 {
+    xfp_begin();
+    let n = xpp_n;
+    if b >= n || n > PR_MAXTX {
+        return 0;
+    }
+    if xfp_on() == 0 {
+        return xfp_skip(n - b);
+    }
+    let o = xs_own(XFP_SITE);
+    let k = b;
+    while k < n && k < PR_MAXTX fuel PR_MAXTX {
+        xfp_intern(o, xe_src_rec(xpp_ref(k)));
+        k = k + 1;
+    }
+    return 0;
+}
+
 // Execution: the block executed until no failed tx is left in it (at most
 // XPP_ROUNDS times; each time again on the state at the parent, nanc
 // unfinalized ancestors under it). 0 when it failed whole (xpp_code; its
@@ -667,6 +690,7 @@ fn xpp_result(kept: u64, k: u64) -> u64 {
     xpp_l_struck = 0;
     xpp_l_cut = 0;
     x3_hot(bufaddr(xpp_par), ts_ms);   // TL_XE=3: the hot segment on the kernel (xe_x3.tl)
+    xpp_fp(x3_base());                 // the general segment's footprints (xe_fp.tl)
     let rounds = 0;
     let e = 0;
     while rounds < XPP_ROUNDS fuel XPP_ROUNDS {
