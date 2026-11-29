@@ -6182,7 +6182,12 @@ callers' bounds); the node scorecard counts them (`cost_assumed`, a `max` ratche
   condition and arms, each loop's head and body, each inlined body, each call of a function, each
   return, break and continue (just after its jmp) and the function's epilogue (cost.tl ic_ev, ic_fn). The code between two events is straight-line; cost.tl ic_dec decodes it (the one-byte, 0f,
   0f38 and 0f3a maps, VEX and EVEX: what tl0c and its JITs emit; an unknown byte counts as one
-  instruction) into instructions and their classes.
+  instruction) into instructions and their classes. A peephole that drops code it just emitted (a
+  store's trailing mov rax, rcx in a statement, an immediate a store or multiply takes, a setcc a
+  branch takes, the jmp to an inlined body's end) rewinds through gen.tl t0_rewind, which moves the
+  events recorded past the new end back to it (cost.tl ic_rewind); the code is the same either way.
+  Before a function's bound, cost.tl ic_align checks its events against its code: in order, inside
+  it, and each on an instruction boundary decoded from its start.
 - **Composition**: straight-line code is its instruction count; an if the larger of its arms (plus its
   condition, once); a loop its body times its trip bound, plus the condition and fuel set-up once (a
   `ct_` loop, whose condition is only at the top, its condition trip + 1 times); a call the callee's
@@ -6235,7 +6240,8 @@ callers' bounds); the node scorecard counts them (`cost_assumed`, a `max` ratche
   in tlc itself parse.tl's ty_resolve (672,420), ty_align (380,053) and ty_size; the RLP walkers (tree_check, tree_enc, tree_len,
   and through them dec_field and enc_field) stay unbounded as fan-out 2^26 over depth 65: each level's
   loop may run 2^26 items, which a depth measure cannot amortize (a measure on the input span would).
-- **Errors**: over its budget is error 136, no bound at all 137, both at the function's line; build0
+- **Errors**: over its budget is error 136, no bound at all 137, an event off its code's instruction
+  boundaries (an internal error: the bound would decode bytes out of step) 138, each at the function's line; build0
   prints the function's insns line to stderr after the error's. `@insns` or `@cost` before a var, as a
   module attribute, malformed or without `@cost`'s reason is 60. check0 runs build0's order (sf_check,
   sf_pv_final, gen_program), so its bounds are the build's.
@@ -6280,7 +6286,8 @@ callers' bounds); the node scorecard counts them (`cost_assumed`, a `max` ratche
 Not counted: a runtime routine's body (arena_alloc, mmap and argv's shared code, reached by a call that
 records no event), a `rep` string op's iterations (one instruction, as instructions:u counts it) and the
 kernel side of a syscall. Tests: tests/tl0/insns (in budget, an assumed `@cost`), insns_over (136),
-insns_unbounded (137), insns_bad_cost and insns_on_var (60); tests/safety ok_insns, ok_insns_cost,
+insns_unbounded (137), insns_bad_cost and insns_on_var (60), insns_rewind (peepholes that drop code at an inlined
+body's end, each bound its single-stepped count; tests/safety ok_insns_rewind with its .insns); tests/safety ok_insns, ok_insns_cost,
 reject_insns_over and reject_insns_unbounded with their reports, and ok_insns.insns
 (src-tl/tests/safety.run). Linear forms and events: tests/tl0 insns_lin (stated forms in any term
 order, per-call arguments), insns_lin_le (x <= p: p + 1 trips), insns_lin_over (136), insns_lin_arg
