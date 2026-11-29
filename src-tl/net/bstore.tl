@@ -131,18 +131,19 @@ fn bs_tab(k: u64, i: u64) -> u64 {
     return 0;
 }
 
-@trusted("bs_hdr is 0 or the BS_HDR-byte mem_alloc8 span bs_open made (its only assignment); halts on 0") @span(return, BS_HDR) fn bs_g_hdr() -> u64 {
+// bs_hdr and bs_wbuf are span globals (tl0c/region.tl): each one's only
+// assignment is a mem_alloc8 of a constant length, so past the guard the
+// checker knows their spans.
+@span(return, BS_HDR) fn bs_g_hdr() -> u64 {
     if bs_hdr == 0 {
-        rt_fatal(70);
-        return 0;
+        exit(70);
     }
     return bs_hdr;
 }
 
-@trusted("bs_wbuf is 0 or the BS_RMAX-byte mem_alloc8 span bs_open made (its only assignment); halts on 0") @span(return, BS_RMAX) fn bs_g_wbuf() -> u64 {
+@span(return, BS_RMAX) fn bs_g_wbuf() -> u64 {
     if bs_wbuf == 0 {
-        rt_fatal(70);
-        return 0;
+        exit(70);
     }
     return bs_wbuf;
 }
@@ -158,13 +159,16 @@ fn bs_tab(k: u64, i: u64) -> u64 {
 
 // bs_cpy 8 bytes at a time: dst and src do not overlap (a record buffer and
 // the caller's bytes, or two buffers of the resolver).
-@trusted("raw 8-byte loads and stores inside the declared spans dst..dst+n and src..src+n, then the last n % 8 bytes one at a time; callers pass non-overlapping spans") @span(dst, n, src, n) @pre(n <= 8389632) fn bs_mv(dst: u64, src: u64, n: u64) -> u64 {
+@span(dst, n, src, n) @pre(n <= 8389632) fn bs_mv(dst: u64, src: u64, n: u64) -> u64 {
     let i = 0;
-    while i + 8 <= n fuel 1048576 {
+    while i < n fuel 1048704 {
+        if n - i < 8 {
+            break;
+        }
         store64(dst + i, load64(src + i));
         i = i + 8;
     }
-    while i < n fuel 8 {
+    while i < n fuel 8389632 {
         store8(dst + i, load8(src + i));
         i = i + 1;
     }
@@ -416,11 +420,13 @@ fn bs_prune() -> u64 {
 
 // --- file ------------------------------------------------------------------------
 
-@trusted("pread(2) loop into the caller's buffer dst..dst+n") @span(dst, n) fn bs_pread(dst: u64, n: u64, off: u64) -> u64 {
+@span(dst, n) fn bs_pread(dst: u64, n: u64, off: u64) -> u64 {
     let k = 0;
-    while k < n fuel 1048576 {
-        let r = syscall6(17, bs_fd, dst + k, n - k, off + k, 0, 0);
-        if sk_bad(r) || r == 0 {
+    let it = 0;
+    while k < n && it < 1048576 fuel 1048576 {
+        it = it + 1;
+        let r = syscall6(17, bs_fd, dst + k, n - k, wadd(off, k), 0, 0);
+        if sk_bad(r) || r == 0 || r > n - k {
             return 0;
         }
         k = k + r;
@@ -428,11 +434,13 @@ fn bs_prune() -> u64 {
     return 1;
 }
 
-@trusted("pwrite(2) loop from the caller's buffer src..src+n") @span(src, n) fn bs_pwrite(src: u64, n: u64, off: u64) -> u64 {
+@span(src, n) fn bs_pwrite(src: u64, n: u64, off: u64) -> u64 {
     let k = 0;
-    while k < n fuel 1048576 {
-        let r = syscall6(18, bs_fd, src + k, n - k, off + k, 0, 0);
-        if sk_bad(r) || r == 0 {
+    let it = 0;
+    while k < n && it < 1048576 fuel 1048576 {
+        it = it + 1;
+        let r = syscall6(18, bs_fd, src + k, n - k, wadd(off, k), 0, 0);
+        if sk_bad(r) || r == 0 || r > n - k {
             return 0;
         }
         k = k + r;
@@ -539,11 +547,11 @@ fn bs_open(path: u64, cap: u64) -> u64 {
     // an earlier process's writer still draining holds the file's flock:
     // wait for it (10 s at most), then let go of the probe
     let lk = 0;
-    while bs_sysc(73, fd, 6) != 0 && lk < 1000 fuel 1000 {
+    while bs_flock(fd, 6) != 0 && lk < 1000 fuel 1000 {
         bs_nap(10000);
         lk = lk + 1;
     }
-    bs_sysc(73, fd, 8);
+    bs_flock(fd, 8);
     bs_fd = fd;
     let size = bs_sys_end(fd);
     if sk_bad(size) {
@@ -733,10 +741,18 @@ var bs_whead: u64;         // the producer's head
 var bs_wwaits: u64;        // producer: naps for room in the ring
 var bs_wsees: u64;         // producer: naps in bs_read for a record not yet written
 var bs_wts: [u8; 16];
+var bs_wst: [u8; 8];       // wait4's status (unused)
 
-// Scalar syscalls tl0c proves: getpid 39, getppid 110, exit_group 231;
-// any other halts.
-fn bs_sysk(nr: u64, a: u64, b: u64) -> u64 {
+// Scalar syscalls tl0c proves (docs/ARCHITECTURE.md, "Typed syscalls"):
+// fork 57, wait4 61 (status into bs_wst, no rusage), getpid 39, getppid
+// 110, exit_group 231; any other halts.
+fn bs_sysc(nr: u64, a: u64, b: u64) -> u64 {
+    if nr == 61 {
+        return syscall6(61, a, bufaddr(bs_wst), 0, 0, 0, 0);
+    }
+    if nr == 57 {
+        return syscall6(57, 0, 0, 0, 0, 0, 0);
+    }
     if nr == 39 {
         return syscall6(39, 0, 0, 0, 0, 0, 0);
     }
@@ -750,39 +766,31 @@ fn bs_sysk(nr: u64, a: u64, b: u64) -> u64 {
     return 0;
 }
 
-@trusted("raw syscalls fork (57), flock (73) and wait4 (61, NULL status and rusage) on scalar arguments; any other nr goes to the checked bs_sysk; raw kernel result") fn bs_sysc(nr: u64, a: u64, b: u64) -> u64 {
-    if nr == 73 {
-        return syscall6(73, a, b, 0, 0, 0, 0);
-    }
-    if nr == 61 {
-        return syscall6(61, a, 0, 0, 0, 0, 0);
-    }
-    if nr == 57 {
-        return syscall6(57, 0, 0, 0, 0, 0, 0);
-    }
-    return bs_sysk(nr, a, b);
+@trusted("raw syscall: flock(fd, op) on scalar arguments, no buffers; raw kernel result") fn bs_flock(fd: u64, op: u64) -> u64 {
+    return syscall6(73, fd, op, 0, 0, 0, 0);
 }
 
-@trusted("raw syscalls: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE), halting when it fails, then madvise(MADV_POPULATE_WRITE) over it (pages faulted in, zero; result ignored): the result maps n bytes shared with the processes forked after it") @span(return, n) fn bs_shm(n: u64) -> u64 {
+@trusted("raw syscall: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE), halting when it fails: the result maps n bytes shared with the processes forked after it") @span(return, n) fn bs_shm(n: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
     if p > 18446744073709547520 {
         rt_fatal(70);
     }
-    syscall6(28, p, n, 23, 0, 0, 0);
     return p;
 }
 
-// The control page and the ring as spans.
-@trusted("bs_wc is 0 or the 4096-byte bs_shm span bs_wstart made (its only assignment); halts on 0") @span(return, 4096) fn bs_wcp() -> u64 {
+// The control page and the ring: span globals (tl0c/region.tl), each one's
+// only assignment a bs_shm of a constant length in bs_wstart, so past the
+// guard the checker knows their spans.
+@span(return, 4096) fn bs_wcp() -> u64 {
     if bs_wc == 0 {
-        rt_fatal(70);
+        exit(70);
     }
     return bs_wc;
 }
 
-@trusted("bs_wr is 0 or the BS_WRN-byte bs_shm span bs_wstart made (its only assignment); halts on 0") @span(return, BS_WRN) fn bs_wrg() -> u64 {
+@span(return, BS_WRN) fn bs_wrg() -> u64 {
     if bs_wr == 0 {
-        rt_fatal(70);
+        exit(70);
     }
     return bs_wr;
 }
@@ -829,20 +837,26 @@ fn bs_clock() -> u64 {
     return wadd(wmul(load64(bufaddr(bs_wts)), 1000000000), load64(bufaddr(bs_wts) + 8));
 }
 
+@trusted("raw syscall: futex on the 8-byte word at a (its declared span), shared (not FUTEX_PRIVATE): FUTEX_WAIT while its low 32 bits are v (op 0) with the relative timeout its caller bs_futex set in its own 16-byte bs_wts, or FUTEX_WAKE of all (any other op)") @span(a, 8) fn bs_fx(a: u64, op: u64, v: u64) -> u64 {
+    if op != 0 {
+        return syscall6(202, a, 1, 2147483647, 0, 0, 0);
+    }
+    return syscall6(202, a, 0, v, bufaddr(bs_wts), 0, 0);
+}
+
 // futex on control word k (shared, so not FUTEX_PRIVATE): op 0 waits while
 // its low 32 bits are v, 1 ms at most; any other op wakes every waiter.
-@trusted("raw syscall: futex on control word k < 4096 (checked; halts otherwise) of the 4096-byte page bs_wcp gives: FUTEX_WAIT with the relative 1 ms timeout in its own 16-byte bs_wts, or FUTEX_WAKE of all") fn bs_futex(k: u64, op: u64, v: u64) -> u64 {
-    let a = bs_wcp();
-    if k >= 4096 {
+fn bs_futex(k: u64, op: u64, v: u64) -> u64 {
+    if k > 4088 {
         rt_fatal(70);
         return 0;
     }
-    if op != 0 {
-        return syscall6(202, a + k, 1, 2147483647, 0, 0, 0);
+    let w = mem_sl(bs_wcp(), 4096, k, 8);
+    if op == 0 {
+        store64(bufaddr(bs_wts), 0);
+        store64(bufaddr(bs_wts) + 8, 1000000);
     }
-    store64(bufaddr(bs_wts), 0);
-    store64(bufaddr(bs_wts) + 8, 1000000);
-    return syscall6(202, a + k, 0, v, bufaddr(bs_wts), 0, 0);
+    return bs_fx(w, op, v);
 }
 
 // An entry's ring bytes for a record of len bytes.
@@ -1018,8 +1032,14 @@ fn bs_wstart() -> u64 {
         bs_wc = bs_shm(4096);
     }
     if bs_wr == 0 {
-        // its pages present now (bs_shm), not faulted in by bs_put
         bs_wr = bs_shm(BS_WRN);
+        // its pages present now (zero), not faulted in by bs_put
+        let p = bs_wrg();
+        let i = 0;
+        while i < BS_WRN fuel 16384 {
+            mem_st8(p, BS_WRN, i, 0);
+            i = i + 4096;
+        }
     }
     bs_wcw(BS_W_HEAD, 0);
     bs_wcw(BS_W_TAIL, 0);
@@ -1030,7 +1050,7 @@ fn bs_wstart() -> u64 {
     bs_wcw(BS_W_NS, 0);
     bs_whead = 0;
     // LOCK_EX | LOCK_NB: bs_open waited for any other holder
-    if bs_sysc(73, bs_fd, 6) != 0 {
+    if bs_flock(bs_fd, 6) != 0 {
         return 0;
     }
     flush();
@@ -1041,7 +1061,7 @@ fn bs_wstart() -> u64 {
         return 0;
     }
     if sk_bad(pid) {
-        bs_sysc(73, bs_fd, 8);
+        bs_flock(bs_fd, 8);
         return 0;
     }
     bs_wme = me;
@@ -1068,7 +1088,7 @@ fn bs_wstop() -> u64 {
         bs_futex(BS_W_HEAD, 1, 0);
         bs_sysc(61, bs_wpid, 0);
         if bs_fd != 0 {
-            bs_sysc(73, bs_fd, 8);
+            bs_flock(bs_fd, 8);
         }
     }
     bs_wpid = 0;
