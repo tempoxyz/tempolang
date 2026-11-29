@@ -703,9 +703,17 @@ check0 < tests/safety/ok_insns_event.tl => tests/safety/ok_insns_event.report
 # An arm that returns, breaks or continues leaves: its path counts once, to
 # where it goes (the budgets in ok_insns_exit are under the fall-through
 # count); a continue still goes around, so reject_insns_exit_over's 12,000
-# is under its longest path (single-stepped at 12,693): 136.
+# is under its longest path (single-stepped at 12,661): 136.
 build0 < tests/safety/ok_insns_exit.tl
 check0 < tests/safety/ok_insns_exit.tl => tests/safety/ok_insns_exit.report
 build0 insns < tests/safety/ok_insns_exit.tl => tests/safety/ok_insns_exit.insns
 !1 build0 < tests/safety/reject_insns_exit_over.tl => tests/safety/reject_insns_exit_over.out
 !1 check0 < tests/safety/reject_insns_exit_over.tl => tests/safety/reject_insns_exit_over.report
+# @insns bounds the paths that return: a path into a call of a function
+# that never returns counts nothing (ok_insns_noret, with an unbounded one);
+# reject_insns_noret_over's returning arm is over its 500: 136.
+build0 < tests/safety/ok_insns_noret.tl
+check0 < tests/safety/ok_insns_noret.tl => tests/safety/ok_insns_noret.report
+build0 insns < tests/safety/ok_insns_noret.tl => tests/safety/ok_insns_noret.insns
+!1 build0 < tests/safety/reject_insns_noret_over.tl => tests/safety/reject_insns_noret_over.out
+!1 check0 < tests/safety/reject_insns_noret_over.tl => tests/safety/reject_insns_noret_over.report

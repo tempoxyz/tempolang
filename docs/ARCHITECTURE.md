@@ -6157,7 +6157,7 @@ stays 0.05.
 #### Static instruction budgets (@insns, @cost)
 
 `@insns(N)` on a function is a compile-time bound: its code, callees included, runs at most N x86-64
-instructions on its longest path, or the build stops (tl0c/cost.tl). `@cost(N, "reason")` on a function
+instructions on its longest path that returns, or the build stops (tl0c/cost.tl). `@cost(N, "reason")` on a function
 prices every call to it at N instructions, taken on trust like `@trusted` (its body is not walked for its
 callers' bounds); the node scorecard counts them (`cost_assumed`, a `max` ratchet in docs/scorecard.txt).
 
@@ -6179,7 +6179,11 @@ callers' bounds); the node scorecard counts them (`cost_assumed`, a `max` ratche
   a continue and the condition at its head (which a continue runs again), or m - 1 such trips and then
   one that breaks; a return inside it leaves after m - 1 trips and its own path (ic_pool). So a probe
   loop's hit arm counts once, not on every trip, and never below the longest path: on tests/tl0/insns_exit
-  the bounds equal the single-stepped counts of the worst inputs. Bounds are computed callees first (cost.tl ic_need, an explicit
+  the bounds equal the single-stepped counts of the worst inputs. The bound is the longest path that
+  returns: a path that reaches a call of a function that never returns (safety.tl's sf_noret: every
+  path of its body ends in exit, a trap or a call of such a function; inferred, no attribute), or its
+  inlined body, ends there and counts nothing, the callee's own code included, since the process is
+  gone and nothing waits on it (cost.tl ic_halt); such a callee needs no `@cost`, bounded or not. Bounds are computed callees first (cost.tl ic_need, an explicit
   stack: a call back into an open function is recursion).
 - **Trip bounds** come from safety.tl's proof of the loop's condition (sf_iters: a conjunct `x < T` with
   `x = x + K` the body's only assignment to x and hi(T) known from a literal, a const, a `@pre`, a
@@ -6241,7 +6245,8 @@ insns_event, insns_event_cost (60); tests/safety ok_insns_lin (with .insns), rej
 reject_insns_lin_arg and ok_insns_event with their reports. Leaving arms: tests/tl0 insns_exit (budgets
 under the fall-through count: return, break, continue, nested loops, an else if chain, an inlined
 return) and insns_exit_over (136: a continue goes around); tests/safety ok_insns_exit (with .insns) and
-reject_insns_exit_over with their reports. The measured counterpart is tests/node/ft_budget (instructions:u of the
+reject_insns_exit_over with their reports. Calls that never return: tests/tl0 insns_noret (an unbounded one too) and insns_noret_over (136: a
+returning arm over the budget); tests/safety ok_insns_noret (with .insns) and reject_insns_noret_over. The measured counterpart is tests/node/ft_budget (instructions:u of the
 builder's execution, per transaction).
 
 #### The machine description (tl0c/target_zen4.tl)

@@ -7,9 +7,9 @@
 // ends that body. Each budget here is below what counting the leaving arm
 // as a fall-through gives and at or above the longest path. Single-stepped
 // on the worst inputs main passes (user instructions of one call, entry to
-// ret): probe 952, brk 955, early 794, cont 12,693, nested 1,764, chain
-// 1,731, mixed 12,775, the static bounds exactly; inl 1,842 under its bound
-// 12,678 (find8's arm runs on 2 of 16 trips, which the bound cannot see).
+// ret): probe 919, brk 922, early 794, cont 12,661, nested 1,609, chain
+// 1,714, mixed 12,743, the static bounds exactly; inl 1,809 under its bound
+// 12,645 (find8's arm runs on 2 of 16 trips, which the bound cannot see).
 @total fn heavy(x: u64) -> u64 {
     let i = 0;
     let s = x;

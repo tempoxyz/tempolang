@@ -1,7 +1,7 @@
 // expect: error error 136
 // A continue goes around: every trip of cont can take it (heavy, then the
 // head's condition), so the longest path is 16 such trips, single-stepped
-// at 12,693 instructions; a budget of 12,000 is under it, so 136. Counting
+// at 12,661 instructions; a budget of 12,000 is under it, so 136. Counting
 // only the paths that reach the body's end (here none: it always leaves)
 // would wrongly accept it.
 @total fn heavy(x: u64) -> u64 {
