@@ -187,7 +187,7 @@ run_node() {
   local ws=0 wport= metrics= faucet=0 fkey= famount= fadds=() chain=
   local p2port= p2key= tpeers= devp2p=${TL_DEVP2P:-}
   local gossip=${TL_GOSSIP:-*} spec=${TL_SPEC:-} build_ms=${TL_BUILD_MS:-} block_ms=${TL_BLOCK_MS:-}
-  local recw=${TL_RECW:-} stream=${TL_STREAM:-} overlap=${TL_OVERLAP:-} bp=${TL_BP:-} vxlog=${TL_VXLOG:-} ring=${TL_RPC_RING:-0}
+  local recw=${TL_RECW:-} stream=${TL_STREAM:-} overlap=${TL_OVERLAP:-} bp=${TL_BP:-} vxlog=${TL_VXLOG:-1} ring=${TL_RPC_RING:-0}
   local tmo=${TL_TIMEOUT_MS:-2000} fetch=${TL_FETCH_MS:-300} alone=${TL_ALONE_MS:-20000} verbose=${TL_VERBOSE:-0}
   local dry=${TL_DRY_RUN:-0} ignored=() a v
   # boolean flags tempo and reth take (others take a value, or "--x=v")
@@ -380,6 +380,7 @@ run_node() {
   # per-transaction gossip work (bench box, disk3, 50k: 29,843 / 30,958
   # cold / warm tx/s with 0 against 32,612 / 33,949 with 16,384).
   if [ -n "$tpeers" ] && [ -z "${TL_GOSSIP_DEEP:-}" ]; then export TL_GOSSIP_DEEP=0; fi
+  export TL_GOSSIP_DUPF=${TL_GOSSIP_DUPF:-0}
   # disk3's stager (node/state_disk3_stx.tl, TL_D3_STX=1): a forked process
   # owns datadir v2, so staging, the WAL record, the delta layer and merges
   # leave the validator thread. Bench box at 989bd41c (EPYC 9254 at 4.16 GHz,
