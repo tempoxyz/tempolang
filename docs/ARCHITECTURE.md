@@ -6278,15 +6278,29 @@ callers' bounds); the node scorecard counts them (`cost_assumed`, a `max` ratche
 - **Linear budgets** (sizes, as tl-ledger's AARA `cost (RES C + K * len(xs))`): `@insns` and `@cost` also
   take a linear form in the function's u64 parameters, terms joined by `+` in any order, each a product of
   numbers and consts with at most one parameter (`@insns(40 + 12 * n)`, `K * p + C`, `p * K`, a bare `p`
-  for `1 * p`; the first 8 parameters; another name or a product of two is 60). A loop whose trip bound
-  is a parameter p (sf_iters: a conjunct `x < p` or `x <= p`, x stepping up, p never assigned and no local
-  of its name: at most p or p + 1 trips; cost.tl ic_lin_iter, ic_lin_trip, every real walk agreeing)
-  adds its body times p to p's coefficient, so loops bounded by the same parameter add up. A loop with
-  no numeric bound may also be bounded by a local: one declared once as `let t = p;`, `p - y`,
+  for `1 * p`; the first 8 parameters; another name or a product of two is 60). A term with a size
+  may end in `/ D` (D a positive number or const up to 2^20): the coefficient is the fraction K / D,
+  `@insns(23 + 29 * n / 64)` (a fraction in a constant term, or of 0, is 60). A loop whose trip bound
+  is a parameter p (sf_iters: a conjunct `x < p` or `x <= p`, x stepping up by a number or const K,
+  `x = x + K;` its one assignment in the body, top-level and ahead of every continue, so every trip that
+  goes around steps it once, and `+` traps rather than wrap; p never assigned and no local of its name;
+  cost.tl ic_lin_iter, ic_lin_trip, every real walk agreeing) runs at most (p + r) / K trips: x < p
+  from x >= lo on entry ceil((p - lo) / K) <= (p + K - 1 - lo) / K, so r = K - 1 - lo, and x <= p
+  floor((p - lo) / K) + 1, r = K - lo (r at least 0); `p - x >= C` and `x + C <= p` take C off r
+  (ic_cj5), and of several conjuncts in the same size the one as tight at every size counts
+  (ic_lin_set). Its body B adds B / K to p's coefficient and ceil(B r / K) to the constant, so loops
+  bounded by the same parameter add up. A loop with no numeric bound (or one from its counter's or its
+  bound's type alone) may also be bounded by a local: one declared once as `let t = p;`, `p - y`,
   `p / y` or `p % y` (y one name or number; p a parameter as above or such a local, 4 deep; the
   declaration's block still open at the loop, nothing assigning t) is at most p (ic_lin_def,
-  ic_lin_loc, ic_lin_up), and a counter stepping down from such a declaration, assigned nowhere but
-  the loop's body, runs at most p + 1 trips (ic_lin_dn); an if takes
+  ic_lin_loc, ic_lin_up), and a counter stepping down by K from such a declaration, assigned nowhere
+  but the loop's body, runs at most (p + r) / K trips while x > E (r = K - 1 - e, E >= e) or x >= E (r
+  = K - e) (ic_lin_dn). Coefficients are fractions n / d (cost.tl ic_q*): instructions and cycles share
+  d, two of one size add or take the larger over their least common denominator (past 2^20 each
+  rounds up to a whole number; a stated form never rounds, 60), an instance at an argument's bound h
+  rounds each term up, ceil(n h / d), and a stated form is compared exactly (n_1 d_2 <= n_2 d_1). The
+  form is a real bound, C + sum n_j p_j / d_j: at least B * ceil(p / K) at every p, and up to B more
+  than a whole number of trips at sizes below K (at p = 0, ceil(B (K - 1) / K) for x < p); an if takes
   the coefficient-wise larger arm (sizes are >= 0, so it bounds both); a loop by p inside a loop by q
   (not linear) falls back to the numeric trip bound. A call substitutes the callee's form: a caller's
   own parameter passed as the argument stays symbolic, any other argument its proven upper bound at
@@ -6298,13 +6312,17 @@ callers' bounds); the node scorecard counts them (`cost_assumed`, a `max` ratche
   within its constant. The constant bound stays: with `@pre(p <= N)` or a `@range` it is the numeric
   walk (the form at N or below). A linear `@cost` has no constant bound: only its call sites'
   arguments bound it. The ledger compiler's `P_<op>(a)` functions carry `@cost(C + K * n, "aara: ...")`.
+  A call clears the caller's coefficients once, before the callee's positions add to them (a size the
+  caller passes at a lower callee position than its own once lost its coefficient at the callee's
+  next position: tests/tl0/insns_lin_order).
 - **Cold paths**: `@event("reason")` on a function (attribute word 29; not with `@cost`, 60) makes its
   calls count 0 in their callers' bounds and its body is not walked for them; check0's summary adds
   ` events N`, the @event call sites in the code (inlined ones too), and the node scorecard counts the
   marks (`cost_events`, a `max` ratchet).
 - **Linear reports**: where a bound is linear and there is no constant one (or the budget is linear),
-  the ins field prints it as `C + K * p` (each parameter by name, in parameter order; cycles the same,
-  each coefficient rounded up), as does the budget field of a linear budget:
+  the ins field prints it as `C + K * p` (each parameter by name, in parameter order; a fraction in
+  lowest terms as `K * p / D`, the form a budget takes; cycles the same, each numerator rounded up to
+  whole cycles), as does the budget field of a linear budget:
   `insns copy line 14 ins 19 + 12 * n budget 40 + 12 * n cycles 7 + 5 * n top loop line 17 768`
   (top stays numeric, at the constant bound); `tlc build0 insns` prints `fn <name> line L ins C + K * p
   cyc C' + K' * p` for a function with only a linear bound. Other lines are as before.
@@ -6320,7 +6338,12 @@ order, per-call arguments), insns_lin_le (x <= p: p + 1 trips), insns_lin_over (
 and insns_lin_assigned (137: an assigned parameter is no size), insns_lin_bad and insns_lin_bad2 (60),
 insns_event, insns_event_cost (60); tests/safety ok_insns_lin (with .insns), reject_insns_lin_over,
 reject_insns_lin_arg and ok_insns_event with their reports; ok_insns_shapes (with .insns) and
-reject_insns_shape (a counter stepped twice: 137) for the shapes only @insns reads. Leaving arms: tests/tl0 insns_exit (budgets
+reject_insns_shape (a counter stepped twice: 137) for the shapes only @insns reads. Steps: tests/tl0
+insns_step (K = 8, 64 and 136 up, x <= p, two down-counters, a local size, a call at the second
+position, constant arguments; each function single-stepped at every size 0..300 within its form),
+insns_step_over (136: a fraction under the bound), insns_step_path and insns_step_wadd (137: a step on
+some paths only, a wrapping step), insns_step_bad and insns_step_bad2 (60), insns_lin_order (137);
+tests/safety ok_insns_step (with .insns), reject_insns_step_over and reject_insns_lin_order. Leaving arms: tests/tl0 insns_exit (budgets
 under the fall-through count: return, break, continue, nested loops, an else if chain, an inlined
 return) and insns_exit_over (136: a continue goes around); tests/safety ok_insns_exit (with .insns) and
 reject_insns_exit_over with their reports. Calls that never return: tests/tl0 insns_noret (an unbounded one too) and insns_noret_over (136: a

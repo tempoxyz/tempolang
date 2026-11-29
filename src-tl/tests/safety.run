@@ -825,3 +825,17 @@ check0 < tests/safety/ok_insns_shapes.tl => tests/safety/ok_insns_shapes.report
 build0 insns < tests/safety/ok_insns_shapes.tl => tests/safety/ok_insns_shapes.insns
 !1 build0 < tests/safety/reject_insns_shape.tl => tests/safety/reject_insns_shape.out
 !1 check0 < tests/safety/reject_insns_shape.tl => tests/safety/reject_insns_shape.report
+# A counter stepping by K counts its loop (p + r) / K times: the
+# coefficient is a fraction, B * p / K (stated K * p / D), compared exactly
+# (ok_insns_step: K = 8, 64 and 136 up, x <= p, two down-counters, a local
+# size, a call at the second position, constant arguments); a fraction
+# under the bound is 136 (reject_insns_step_over). A caller size passed at
+# a lower callee position keeps its coefficient (reject_insns_lin_order:
+# unbounded in n, 137).
+build0 < tests/safety/ok_insns_step.tl
+check0 < tests/safety/ok_insns_step.tl => tests/safety/ok_insns_step.report
+build0 insns < tests/safety/ok_insns_step.tl => tests/safety/ok_insns_step.insns
+!1 build0 < tests/safety/reject_insns_step_over.tl => tests/safety/reject_insns_step_over.out
+!1 check0 < tests/safety/reject_insns_step_over.tl => tests/safety/reject_insns_step_over.report
+!1 build0 < tests/safety/reject_insns_lin_order.tl => tests/safety/reject_insns_lin_order.out
+!1 check0 < tests/safety/reject_insns_lin_order.tl => tests/safety/reject_insns_lin_order.report
