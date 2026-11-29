@@ -64,26 +64,33 @@ var cv_ns: u64;
 var cv_nfiles: u64;
 var cv_nrows: u64;
 var cv_said: u64;
-var cv_path: u64;      // arena 4096
-var cv_stat: u64;      // arena 256
-var cv_fb: u64;        // the file cv_read read, and its size
-var cv_fsz: u64;
-var cv_ob: u64;        // its .off file
-var cv_osz: u64;
-var cvp_tab: u64;           // preimage table: 64-byte entries, hash 32 | preimage 32
+var cv_path: [u8; 4096];
+var cv_stat: [u8; 256];
+var cv_fsz: u64;       // the size of the file cv_open opened
+// A file at most this big (a changeset or its .off file, read whole).
+const CV_FMAX = 1099511627776;
+// Preimage table: 64-byte entries, hash 32 | preimage 32, cvp_cap of them
+// (a power of two) in one of two reserved ranges (cvp_cur): cvp_grow
+// rehashes into the other one and gives the old one's pages back.
+const CVP_MAXC = 4294967296;
+const CVP_RES = 274877906944;   // 64 * CVP_MAXC
+var cvp_ra: u64;
+var cvp_rb: u64;
+var cvp_cur: u64;
+var cvp_used: [u64; 2];  // the entries a table in each range last used
 var cvp_cap: u64;
 var cvp_n: u64;
 var cvp_want: u64;
 
-fn cv_word(k: u64) -> u64 {
+@total fn cv_word(k: u64) -> u64 {
     let i = 0;
-    while k > 0 fuel 128 {
+    while k > 0 && i < 128 fuel 128 {
         if cv_w[i] == ' ' {
             k = k - 1;
         }
         i = i + 1;
     }
-    while cv_w[i] != ' ' fuel 128 {
+    while i < 128 && cv_w[i] != ' ' fuel 128 {
         put(cv_w[i]);
         i = i + 1;
     }
@@ -100,41 +107,63 @@ fn cv_kv(k: u64, v: u64) -> u64 {
 
 // A hex number of up to 64 digits (an optional 0x, any length) into 32
 // bytes at dst, right-aligned; "-" or "null" is keccak("") (no code).
-fn cv_hex32(dst: u64) -> u64 {
+@span(dst, 32) fn cv_hex32(dst: u64) -> u64 {
     skip_sp();
     if hexv_ready == 0 {
         hexv_init();
     }
-    if ip < in_len && (inb[ip] == '-' || inb[ip] == 'n') {
-        while ip < in_len && inb[ip] != ' ' && inb[ip] != '\n' fuel 8 {
-            ip = ip + 1;
-        }
-        st_cp32(dst, st_kempty);
+    let len = in_len;
+    if len > IN_CAP {
+        exit(5);
+    }
+    let p = ip;
+    if p > len {
+        st_zero32(dst);
         return 0;
     }
-    if ip + 1 < in_len && inb[ip] == '0' && inb[ip + 1] == 'x' {
-        ip = ip + 2;
+    if p < len && (inb[p] == '-' || inb[p] == 'n') {
+        let c = 0;
+        while c < 8 && p < len && inb[p] != ' ' && inb[p] != '\n' fuel 8 {
+            p = p + 1;
+            c = c + 1;
+        }
+        if c == 8 && p < len && inb[p] != ' ' && inb[p] != '\n' {
+            exit(5);
+        }
+        ip = p;
+        st_cp32(dst, bufaddr(st_keb));
+        return 0;
     }
-    let s = ip;
-    while ip < in_len && inb[ip] != ' ' && inb[ip] != '\n' && inb[ip] != '\r' fuel 128 {
-        ip = ip + 1;
+    if p + 1 < len && inb[p] == '0' && inb[p + 1] == 'x' {
+        p = p + 2;
     }
-    let n = ip - s;
+    let s = p;
+    let n = 0;
+    while n < 128 && p < len && inb[p] != ' ' && inb[p] != '\n' && inb[p] != '\r' fuel 128 {
+        p = p + 1;
+        n = n + 1;
+    }
+    ip = p;
     if n > 64 {
         exit(5);
     }
     st_zero32(dst);
     let k = 0;
+    let q = p;
     while k < n fuel 64 {
-        let v = hexv_t[inb[ip - 1 - k]];
+        if q == 0 || q > len {
+            exit(5);
+        }
+        q = q - 1;
+        let v = hexv_t[inb[q]];
         if v > 15 {
             exit(5);
         }
-        let b = dst + 31 - k / 2;
+        let o = 31 - k / 2;
         if k % 2 == 0 {
-            store8(b, v);
+            store8(dst + o, v);
         } else {
-            store8(b, load8(b) | (v << 4));
+            store8(dst + o, load8(dst + o) | (v << 4));
         }
         k = k + 1;
     }
@@ -142,55 +171,113 @@ fn cv_hex32(dst: u64) -> u64 {
 }
 
 // The account record of a 20-byte address, 0 when none was loaded.
-fn cv_acct(addr20: u64) -> u64 {
+@span(addr20, 20) fn cv_acct(addr20: u64) -> u64 {
     st_akey(addr20);
-    let h = st_probe(st_atab, st_acap, st_tmp, 32);
+    if st_atab == 0 {
+        exit(81);
+    }
+    let h = st_probe_a(st_atab, st_acap, bufaddr(st_tb));
     return st_aent(h);
 }
 
+// Preimage range k (0 or 1).
+@span(return, CVP_RES) fn cvp_reg(k: u64) -> u64 {
+    if k == 0 {
+        if cvp_ra == 0 {
+            exit(8);
+        }
+        return cvp_ra;
+    }
+    if cvp_rb == 0 {
+        exit(8);
+    }
+    return cvp_rb;
+}
+
 fn cvp_init() -> u64 {
-    if cvp_tab != 0 {
+    if cvp_ra != 0 {
         return 0;
     }
     let want = cvp_want;
     if want == 0 {
         want = 1048576;
     }
+    if want > CVP_MAXC / 2 {
+        exit(8);
+    }
     cvp_cap = st_pow2(2 * want);
-    cvp_tab = mmap(64 * cvp_cap);
+    // two ranges of CVP_RES bytes, no swap reserved (pages exist once
+    // written)
+    cvp_ra = nd_mmap_shared(CVP_RES);
+    cvp_rb = nd_mmap_shared(CVP_RES);
+    cvp_cur = 0;
+    cvp_used[0] = cvp_cap;
     return 0;
 }
 
-fn cvp_empty(e: u64) -> u64 {
+// Entry i of a table of cap entries in range r.
+@span(r, CVP_RES, return, 64) fn cvp_ent(r: u64, cap: u64, i: u64) -> u64 {
+    if cap > CVP_MAXC || i >= cap {
+        exit(8);
+    }
+    return mem_sl(r, CVP_RES, 64 * i, 64);
+}
+
+@total @span(e, 64) fn cvp_empty(e: u64) -> u64 {
     return load64(e) == 0 && load64(e + 8) == 0 && load64(e + 16) == 0 && load64(e + 24) == 0;
 }
 
-// Twice the slots, every entry moved over (the table is kept under 3/4
-// full).
+// Twice the slots, every entry moved over into the other range (the table
+// is kept under 3/4 full), after clearing what an earlier table left there.
 fn cvp_grow() -> u64 {
-    let old = cvp_tab;
     let oc = cvp_cap;
-    cvp_cap = 2 * oc;
-    cvp_tab = mmap(64 * cvp_cap);
+    if oc > CVP_MAXC / 2 {
+        exit(8);
+    }
+    let ok = cvp_cur & 1;
+    let nk = 1 - ok;
+    let old = cvp_reg(ok);
+    let nt = cvp_reg(nk);
+    let nc = 2 * oc;
+    let u = cvp_used[nk];
+    if u > CVP_MAXC {
+        exit(8);
+    }
+    let z = 0;
+    while z < u fuel CVP_MAXC {
+        let e = cvp_ent(nt, u, z);
+        store64(e, 0);
+        store64(e + 8, 0);
+        store64(e + 16, 0);
+        store64(e + 24, 0);
+        z = z + 1;
+    }
+    cvp_used[nk] = nc;
     let i = 0;
-    while i < oc fuel 1099511627776 {
-        let e = old + 64 * i;
+    while i < oc fuel CVP_MAXC {
+        let e = cvp_ent(old, oc, i);
         if cvp_empty(e) == 0 {
-            let d = cvp_find(e);
+            let d = cvp_find(nt, nc, e);
             rlp_copy(d, e, 64);
         }
         i = i + 1;
     }
-    syscall6(11, old, 64 * oc, 0, 0, 0, 0);
+    cvp_cap = nc;
+    cvp_cur = nk;
     return 0;
 }
 
-// The entry of hash h32: its slot (an empty one when absent).
-fn cvp_find(h32: u64) -> u64 {
-    let m = cvp_cap - 1;
+// The entry of hash h32 in the table of cap entries in range r: its slot
+// (an empty one when absent).
+@span(r, CVP_RES, h32, 32, return, 64) fn cvp_find(r: u64, cap: u64, h32: u64) -> u64 {
+    if cap == 0 || cap > CVP_MAXC {
+        exit(8);
+    }
+    let m = cap - 1;
     let i = load64(h32) & m;
-    while 1 fuel 1099511627776 {
-        let e = cvp_tab + 64 * i;
+    let n = 0;
+    while n < cap fuel CVP_MAXC {
+        let e = cvp_ent(r, cap, i);
         if cvp_empty(e) == 1 {
             return e;
         }
@@ -198,72 +285,119 @@ fn cvp_find(h32: u64) -> u64 {
             return e;
         }
         i = (i + 1) & m;
+        n = n + 1;
     }
+    exit(8);
+    return cvp_ent(r, cap, 0);
+}
+
+// Entry e (empty) given hash h32 and preimage pre.
+@span(e, 64, h32, 32, pre, n) @pre(n <= 32) fn cvp_fill(e: u64, h32: u64, pre: u64, n: u64) -> u64 {
+    st_cp32(e, h32);
+    rlp_copy(mem_sl(e, 64, 32, n), pre, n);
     return 0;
 }
 
-fn cvp_put(h32: u64, pre: u64, n: u64) -> u64 {
-    let e = cvp_find(h32);
-    if cvp_empty(e) == 1 {
-        if 4 * (cvp_n + 1) > 3 * cvp_cap {
-            cvp_grow();
-            e = cvp_find(h32);
-        }
-        st_cp32(e, h32);
-        rlp_copy(e + 32, pre, n);
-        cvp_n = cvp_n + 1;
+@span(h32, 32, pre, n) @pre(n <= 32) fn cvp_put(h32: u64, pre: u64, n: u64) -> u64 {
+    let e = cvp_find(cvp_reg(cvp_cur), cvp_cap, h32);
+    if cvp_empty(e) == 0 {
+        return 0;
     }
+    let k = cvp_n;
+    if k >= CVP_MAXC {
+        exit(8);
+    }
+    if 4 * (k + 1) > 3 * cvp_cap {
+        cvp_grow();
+        cvp_fill(cvp_find(cvp_reg(cvp_cur), cvp_cap, h32), h32, pre, n);
+    } else {
+        cvp_fill(e, h32, pre, n);
+    }
+    cvp_n = k + 1;
+    return 0;
+}
+
+// Prints "no_preimage 0x<h32>" and exits 14.
+@span(h32, 32) fn cv_nopre(h32: u64) -> u64 {
+    flush();
+    cv_word(13);
+    sn_root(h32);
+    put('\n');
+    flush();
+    exit(14);
     return 0;
 }
 
 // The preimage of h32 (address: its first 20 bytes); exits 14 when none.
-fn cvp_get(h32: u64) -> u64 {
-    let e = 0;
-    if cvp_tab != 0 {
-        e = cvp_find(h32);
+@span(h32, 32, return, 32) fn cvp_get(h32: u64) -> u64 {
+    if cvp_ra == 0 {
+        cv_nopre(h32);
     }
-    if e == 0 || cvp_empty(e) == 1 {
-        flush();
-        cv_word(13);
-        sn_root(h32);
-        put('\n');
-        flush();
-        exit(14);
+    let e = cvp_find(cvp_reg(cvp_cur), cvp_cap, h32);
+    if cvp_empty(e) == 1 {
+        cv_nopre(h32);
     }
-    return e + 32;
+    return mem_sl(e, 64, 32, 32);
 }
 
-// The path token of the current line into cv_path (NUL-terminated).
+// The path token of the current line into cv_path (NUL-terminated): its
+// length, at most 4000.
 fn cv_get_path() -> u64 {
     skip_sp();
+    let len = in_len;
+    if len > IN_CAP {
+        exit(5);
+    }
+    let p = ip;
     let n = 0;
-    while ip < in_len && inb[ip] != ' ' && inb[ip] != '\n' && inb[ip] != '\r' && n < 4000 fuel 4096 {
-        store8(cv_path + n, inb[ip]);
-        ip = ip + 1;
+    while p < len && inb[p] != ' ' && inb[p] != '\n' && inb[p] != '\r' && n < 4000 fuel 4096 {
+        cv_path[n] = inb[p];
+        p = p + 1;
         n = n + 1;
     }
-    store8(cv_path + n, 0);
+    ip = p;
+    cv_path[n] = 0;
     return n;
 }
 
-// The whole file at the NUL-terminated path p into fresh memory; its
-// address (size in cv_fsz); exits 13 when it cannot be read.
-fn cv_read(p: u64) -> u64 {
-    let fd = syscall6(2, p, 0, 0, 0, 0, 0);
+// ".off" after the n bytes of cv_path (a path cv_get_path read).
+fn cv_path_off(n: u64) -> u64 {
+    if n > 4000 {
+        exit(13);
+    }
+    cv_path[n] = '.';
+    cv_path[n + 1] = 'o';
+    cv_path[n + 2] = 'f';
+    cv_path[n + 3] = 'f';
+    cv_path[n + 4] = 0;
+    return 0;
+}
+
+// cv_path opened read-only: its descriptor (its size in cv_fsz); exits 13
+// when it cannot be opened.
+fn cv_open() -> u64 {
+    let fd = syscall6(2, bufaddr(cv_path), 0, 0, 0, 0, 0);
     if slt(fd, 0) == 1 {
         exit(13);
     }
-    syscall6(5, fd, cv_stat, 0, 0, 0, 0);
-    let size = load64(cv_stat + 48);
-    let b = mmap(size + 8);
+    syscall6(5, fd, bufaddr(cv_stat), 0, 0, 0, 0);
+    cv_fsz = load64(bufaddr(cv_stat) + 48);
+    return fd;
+}
+
+// The size bytes of fd into b, then fd closed; exits 13 when they cannot
+// all be read.
+@span(b, size) fn cv_fill(fd: u64, b: u64, size: u64) -> u64 {
     let got = 0;
-    while got < size fuel 1099511627776 {
+    let it = 0;
+    while got < size && it < CV_FMAX fuel CV_FMAX {
+        it = it + 1;
         let r = syscall6(0, fd, b + got, size - got, 0, 0, 0);
         if slt(r, 0) == 1 {
             if r != wsub(0, 4) {
                 break;
             }
-        } else if r == 0 {
+        } else if r == 0 || r > size - got {
             break;
         } else {
             got = got + r;
@@ -273,46 +407,58 @@ fn cv_read(p: u64) -> u64 {
     if got != size {
         exit(13);
     }
-    cv_fsz = size;
-    return b;
+    return 0;
 }
 
-// Offset i of the .off file (cv_ob: a width byte, then little-endian
-// offsets of that width).
-fn cv_off(w: u64, i: u64) -> u64 {
-    let p = cv_ob + 1 + w * i;
+// Offset i of a .off file (ob, osz bytes: a width byte w, then
+// little-endian offsets of that width).
+@span(ob, osz) fn cv_off(ob: u64, osz: u64, w: u64, i: u64) -> u64 {
+    if w > 8 || osz > CV_FMAX || i >= osz {
+        exit(13);
+    }
+    let p = mem_sl(ob, osz, 1 + w * i, w);
     let v = 0;
-    let k = w;
-    while k > 0 fuel 8 {
-        k = k - 1;
-        v = (v << 8) | load8(p + k);
+    let k = 0;
+    while k < w fuel 8 {
+        v = v | (load8(p + k) << (8 * k));
+        k = k + 1;
     }
     return v;
 }
 
 // X (slot 0) / Z (slot 1): every row's address or slot into the table.
-fn cv_changesets(slot: u64, hk: u64) -> u64 {
+@span(hk, 32) fn cv_changesets(slot: u64, hk: u64) -> u64 {
     cvp_init();
     let n = cv_get_path();
-    cv_fb = cv_read(cv_path);
+    let fd = cv_open();
     let dsz = cv_fsz;
-    store8(cv_path + n, '.');
-    store8(cv_path + n + 1, 'o');
-    store8(cv_path + n + 2, 'f');
-    store8(cv_path + n + 3, 'f');
-    store8(cv_path + n + 4, 0);
-    cv_ob = cv_read(cv_path);
-    cv_osz = cv_fsz;
-    let w = 8;
-    if cv_osz > 0 {
-        w = load8(cv_ob);
+    if dsz > CV_FMAX {
+        exit(13);
     }
-    if w == 0 || w > 8 || (cv_osz > 0 && (cv_osz - 1) % w != 0) {
+    let fl = dsz + 8;
+    let fm = nd_mmap(fl);
+    let fb = mem_sl(fm, fl, 0, dsz);
+    cv_fill(fd, fb, dsz);
+    cv_path_off(n);
+    let fo = cv_open();
+    let osz = cv_fsz;
+    if osz > CV_FMAX {
+        exit(13);
+    }
+    let ol = osz + 8;
+    let om = nd_mmap(ol);
+    let ob = mem_sl(om, ol, 0, osz);
+    cv_fill(fo, ob, osz);
+    let w = 8;
+    if osz > 0 {
+        w = load8(ob);
+    }
+    if w == 0 || w > 8 || (osz > 0 && (osz - 1) % w != 0) {
         exit(13);
     }
     let no = 0;
-    if cv_osz > 0 {
-        no = (cv_osz - 1) / w;
+    if osz > 0 {
+        no = (osz - 1) / w;
     }
     let need = 20;
     if slot == 1 {
@@ -320,31 +466,35 @@ fn cv_changesets(slot: u64, hk: u64) -> u64 {
     }
     let i = 0;
     let last = 0;
-    while i + 1 < no fuel 1099511627776 {
-        let a = cv_off(w, i);
-        let b = cv_off(w, i + 1);
-        if b < a + need || b > dsz {
+    while i + 1 < no && i < CV_FMAX fuel CV_FMAX {
+        let a = cv_off(ob, osz, w, i);
+        let b = cv_off(ob, osz, w, i + 1);
+        if a > b || b - a < need || b > dsz || a > CV_FMAX {
             exit(13);
         }
         if slot == 0 {
-            st_keccak256(cv_fb + a, 20, hk);
-            cvp_put(hk, cv_fb + a, 20);
-        } else if last == 0 || st_eq(cv_fb + last + 20, cv_fb + a + 20, 32) == 0 {
-            // a slot written in many blocks in a row is hashed once
-            st_keccak256(cv_fb + a + 20, 32, hk);
-            cvp_put(hk, cv_fb + a + 20, 32);
+            let p = mem_sl(fb, dsz, a, 20);
+            st_keccak256(p, 20, hk);
+            cvp_put(hk, p, 20);
+        } else {
+            let p = mem_sl(fb, dsz, a + 20, 32);
+            if last == 0 || st_eq(mem_sl(fb, dsz, wadd(last, 20), 32), p, 32) == 0 {
+                // a slot written in many blocks in a row is hashed once
+                st_keccak256(p, 32, hk);
+                cvp_put(hk, p, 32);
+            }
         }
         last = a;
         i = i + 1;
     }
-    cv_nrows = cv_nrows + i;
-    cv_nfiles = cv_nfiles + 1;
-    syscall6(11, cv_fb, dsz + 8, 0, 0, 0, 0);
-    syscall6(11, cv_ob, cv_osz + 8, 0, 0, 0, 0);
+    cv_nrows = wadd(cv_nrows, i);
+    cv_nfiles = wadd(cv_nfiles, 1);
+    sf_unmap(fm, fl);
+    sf_unmap(om, ol);
     return 0;
 }
 
-fn cv_slot(a: u64, slot32: u64, hslot32: u64, val32: u64) -> u64 {
+@span(slot32, 32, hslot32, 32, val32, 32) fn cv_slot(a: u64, slot32: u64, hslot32: u64, val32: u64) -> u64 {
     if a == 0 {
         exit(7);
     }
@@ -352,16 +502,28 @@ fn cv_slot(a: u64, slot32: u64, hslot32: u64, val32: u64) -> u64 {
         if st_load_slot(a, slot32, hslot32, val32) == 0 {
             exit(8);
         }
-        cv_ns = cv_ns + 1;
+        cv_ns = wadd(cv_ns, 1);
     }
     return 0;
 }
 
-fn cv_account(addr20: u64, hk: u64, nonce: u64, bal: u64, ch: u64) -> u64 {
+@span(addr20, 20, hk, 32, bal, 32, ch, 32) fn cv_account(addr20: u64, hk: u64, nonce: u64, bal: u64, ch: u64) -> u64 {
     if st_load_acct(addr20, hk, nonce, bal, ch) == 0 {
         exit(8);
     }
-    cv_na = cv_na + 1;
+    cv_na = wadd(cv_na, 1);
+    return 0;
+}
+
+// The n code bytes at src stored under their keccak (into h32); exits 8
+// when the code slab is full.
+@span(src, n, h32, 32) @pre(n <= 16777216) fn cv_code(src: u64, n: u64, h32: u64) -> u64 {
+    st_keccak256(src, n, h32);
+    let d = st_load_code(h32, n);
+    if d == 0 {
+        exit(8);
+    }
+    rlp_copy(st_cbuf(d, n), src, n);
     return 0;
 }
 
@@ -377,49 +539,61 @@ fn cv_account(addr20: u64, hk: u64, nonce: u64, bal: u64, ch: u64) -> u64 {
 // the table holds (a shared mapping: two rows of one key write the same
 // bytes). Then accounts, slots and codes load in table order, as the
 // H / s / K lines of the same tables would (state-lines.sh), so the
-// snapshot is byte for byte the same (tests/node/snapconv). Prints
+// snapshot is byte for byte the same (tests/node/snapconv). One T line per
+// run. Prints
 //   mdbx accounts=<n> slots=<n> codes=<n> keys=<n> us=<us>   (after T)
 //   preimages files=<n> rows=<n> found=<n> us=<us>           (at W)
 // Exit 15: the file is not as described (an unknown page or node, a
-// value that does not decode).
+// value that does not decode, a read past the mapped files).
+//
+// The database and the changeset files map one after another (each at a
+// page boundary) into one reserved read-only range, tm_reg: the walk
+// reads them by offset into it, every read checked against the range.
 
 var tm_w: [u8; 112] = "mdbx accounts slots codes keys us preimages files rows found HashedAccounts HashedStorages Bytecodes ";
 const TM_MAXF = 4096;
 const TM_MAXW = 64;
 const TM_B = 256;
+const TM_REG = 4398046511104;   // 4 TiB of address space for the files
+const TM_DEP = 65;              // b-tree levels walked (exit 15 past them)
 var tm_on: u64;
-var tm_b: u64;             // the file, mapped
+var tm_reg: u64;           // the reserved range
+var tm_top: u64;           // its next free offset
+var tm_lsz: u64;           // the size of the file tm_mapf mapped last
+var tm_db: u64;            // the database's offset in it
 var tm_np: u64;            // its pages
 var tm_ps: u64;            // page size
-var tm_tr: u64;            // the trees (accounts, storages, codes): 64 bytes each
+var tm_tr: [u8; 256];      // the trees (accounts, storages, codes): 64 bytes each
 var tm_nw: u64;
 var tm_mode: u64;
 var tm_cur: u64;           // the current account (mode 4)
-var tm_hk: u64;            // scratch
-var tm_code: u64;
+var tm_hk: [u8; 256];      // scratch
+var tm_code: u64;          // 16 MiB
+var tm_vn: u64;            // the size of the value tm_val found
 var tm_na: u64;
 var tm_ns: u64;
 var tk_tab: u64;           // hashed keys: 64-byte entries, hash 32 | preimage 32
 var tk_fl: u64;            // per entry: 0 empty, 1 a key, 2 its preimage written
 var tk_cap: u64;
+var tk_once: u64;
 var tk_n: u64;
 var tm_nf: u64;            // the changeset files
-var tm_fb: [u64; 4096];
-var tm_fo: [u64; 4096];    // its .off mapping
+var tm_fb: [u64; 4096];    // its offset in tm_reg
+var tm_fo: [u64; 4096];    // its .off file's
 var tm_fw: [u64; 4096];    // offset width
 var tm_fr: [u64; 4096];    // rows
 var tm_fs: [u64; 4096];    // 0 accounts, 1 storages
 var tm_pid: [u64; 64];
 
-fn tm_word(k: u64) -> u64 {
+@total fn tm_word(k: u64) -> u64 {
     let i = 0;
-    while k > 0 fuel 112 {
+    while k > 0 && i < 112 fuel 112 {
         if tm_w[i] == ' ' {
             k = k - 1;
         }
         i = i + 1;
     }
-    while tm_w[i] != ' ' fuel 112 {
+    while i < 112 && tm_w[i] != ' ' fuel 112 {
         put(tm_w[i]);
         i = i + 1;
     }
@@ -434,19 +608,44 @@ fn tm_kv(k: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn tm_u16(p: u64) -> u64 {
-    return load8(p) | (load8(p + 1) << 8);
+// The k bytes at offset o of tm_reg; exits 15 past it.
+@span(return, k) fn tm_at(o: u64, k: u64) -> u64 {
+    if tm_reg == 0 || o > TM_REG || k > TM_REG - o {
+        exit(15);
+    }
+    return mem_sl(tm_reg, TM_REG, o, k);
 }
 
-fn tm_u32(p: u64) -> u64 {
-    return tm_u16(p) | (tm_u16(p + 2) << 16);
+fn tm_u8(o: u64) -> u64 {
+    return load8(tm_at(o, 1));
 }
 
-fn tm_le64(p: u64) -> u64 {
-    return tm_u32(p) | (tm_u32(p + 4) << 32);
+fn tm_u16(o: u64) -> u64 {
+    let p = tm_at(o, 2);
+    return (load8(p) | (load8(p + 1) << 8)) & 65535;
 }
 
-fn tm_be(p: u64, n: u64) -> u64 {
+fn tm_u32(o: u64) -> u64 {
+    let p = tm_at(o, 4);
+    return (load8(p) | (load8(p + 1) << 8) | (load8(p + 2) << 16) | (load8(p + 3) << 24)) & 4294967295;
+}
+
+fn tm_le64(o: u64) -> u64 {
+    let p = tm_at(o, 8);
+    let v = 0;
+    let i = 8;
+    while i > 0 fuel 8 {
+        i = i - 1;
+        v = (v << 8) | load8(p + i);
+    }
+    return v;
+}
+
+fn tm_be(o: u64, n: u64) -> u64 {
+    if n > 8 {
+        exit(15);
+    }
+    let p = tm_at(o, n);
     let v = 0;
     let i = 0;
     while i < n fuel 8 {
@@ -456,67 +655,140 @@ fn tm_be(p: u64, n: u64) -> u64 {
     return v;
 }
 
-fn tm_page(pg: u64) -> u64 {
-    if pg >= tm_np {
+// Little-endian n bytes at o of tm_tr.
+fn tm_trv(o: u64, n: u64) -> u64 {
+    if n > 8 || o > 248 {
         exit(15);
     }
-    return tm_b + tm_ps * pg;
+    let v = 0;
+    let i = n;
+    while i > 0 fuel 8 {
+        i = i - 1;
+        v = (v << 8) | tm_tr[o + i];
+    }
+    return v;
 }
 
-// A read-only mapping of the NUL-terminated path p (its size in cv_fsz);
-// exits 13 when it cannot be read.
-fn tm_map(p: u64) -> u64 {
-    let fd = syscall6(2, p, 0, 0, 0, 0, 0);
-    if slt(fd, 0) == 1 {
+// Page pg of the database: its offset.
+fn tm_page(pg: u64) -> u64 {
+    let ps = tm_ps;
+    if pg >= tm_np || ps > 65536 || pg > TM_REG || tm_db > TM_REG {
+        exit(15);
+    }
+    return wadd(tm_db, wmul(ps, pg));
+}
+
+// cv_path mapped read-only at tm_reg's next page boundary: its offset (its
+// size in tm_lsz); exits 13 when it cannot be read or does not fit.
+fn tm_mapf() -> u64 {
+    if tm_reg == 0 {
+        // the range: shared, no swap reserved; the files map over it
+        // read-only (MAP_PRIVATE | MAP_FIXED)
+        tm_reg = nd_mmap_shared(TM_REG);
+    }
+    let fd = cv_open();
+    let size = cv_fsz;
+    let o = tm_top;
+    if o > TM_REG || size > TM_REG - o {
         exit(13);
     }
-    syscall6(5, fd, cv_stat, 0, 0, 0, 0);
-    let size = load64(cv_stat + 48);
-    cv_fsz = size;
-    let m = 0;
     if size > 0 {
-        m = syscall6(9, 0, size, 1, 2, fd, 0);
-        if slt(m, 0) == 1 {
+        let m = tm_map_at(tm_at(o, size), size, fd);
+        if m >= 140737488355328 {
             exit(13);
         }
     }
     syscall6(3, fd, 0, 0, 0, 0, 0);
-    return m;
+    tm_top = (o + size + 4095) & 18446744073709547520;
+    tm_lsz = size;
+    return o;
 }
 
-// The key table's entry of hash h32 (an empty one when absent).
-fn tk_find(h32: u64) -> u64 {
-    let m = tk_cap - 1;
-    let i = load64(h32) & m;
-    while 1 fuel 1099511627776 {
-        if load8(tk_fl + i) == 0 {
-            return i;
-        }
-        if st_eq(tk_tab + 64 * i, h32, 32) == 1 {
-            return i;
-        }
-        i = (i + 1) & m;
+// mmap(2) MAP_PRIVATE | MAP_FIXED, read-only, of the first len bytes of fd
+// over the len bytes at a: a, or a negative errno.
+@total @span(a, len) fn tm_map_at(a: u64, len: u64, fd: u64) -> u64 {
+    return syscall6(9, a, len, 1, 18, fd, 0);
+}
+
+// The key table: cap entries for n keys and more, once.
+@once fn tk_alloc(n: u64) -> u64 {
+    if tk_once == 1 {
+        return 0;
     }
+    tk_once = 1;
+    if n > ST_CAP_MAX / 4 {
+        exit(15);
+    }
+    tk_cap = st_pow2(n) & ST_CAP_MASK;
+    tk_tab = nd_mmap_shared(64 * tk_cap);
+    tk_fl = nd_mmap_shared(tk_cap);
     return 0;
 }
 
-fn tk_add(h32: u64) -> u64 {
+fn tk_flag(i: u64) -> u64 {
+    if tk_fl == 0 || i >= tk_cap {
+        exit(15);
+    }
+    return load8(tk_fl + i);
+}
+
+fn tk_setf(i: u64, v: u64) -> u64 {
+    if tk_fl == 0 || i >= tk_cap {
+        exit(15);
+    }
+    store8(tk_fl + i, v);
+    return 0;
+}
+
+// Entry i of the key table.
+@span(return, 64) fn tk_ent(i: u64) -> u64 {
+    if tk_tab == 0 || i >= tk_cap {
+        exit(15);
+    }
+    return tk_tab + 64 * i;
+}
+
+// The key table's entry of hash h32 (an empty one when absent).
+@span(h32, 32) fn tk_find(h32: u64) -> u64 {
+    let cap = tk_cap;
+    if cap == 0 || cap > ST_CAP_MAX {
+        exit(15);
+    }
+    let m = cap - 1;
+    let i = load64(h32) & m;
+    let n = 0;
+    while n < cap fuel ST_CAP_MAX {
+        if tk_flag(i) == 0 {
+            return i;
+        }
+        if st_eq(tk_ent(i), h32, 32) == 1 {
+            return i;
+        }
+        i = (i + 1) & m;
+        n = n + 1;
+    }
+    exit(15);
+    return 0;
+}
+
+@span(h32, 32) fn tk_add(h32: u64) -> u64 {
     let i = tk_find(h32);
-    if load8(tk_fl + i) == 0 {
-        if 4 * (tk_n + 1) > 3 * tk_cap {
+    if tk_flag(i) == 0 {
+        let n = tk_n;
+        if n >= ST_CAP_MAX || 4 * (n + 1) > 3 * tk_cap {
             exit(15);
         }
-        st_cp32(tk_tab + 64 * i, h32);
-        store8(tk_fl + i, 1);
-        tk_n = tk_n + 1;
+        st_cp32(tk_ent(i), h32);
+        tk_setf(i, 1);
+        tk_n = n + 1;
     }
     return 0;
 }
 
 // The preimage of h32; exits 14 when none (as cvp_get).
-fn tk_get(h32: u64) -> u64 {
+@span(h32, 32, return, 32) fn tk_get(h32: u64) -> u64 {
     let i = tk_find(h32);
-    if load8(tk_fl + i) != 2 {
+    if tk_flag(i) != 2 {
         flush();
         cv_word(13);
         sn_root(h32);
@@ -524,19 +796,31 @@ fn tk_get(h32: u64) -> u64 {
         flush();
         exit(14);
     }
-    return tk_tab + 64 * i + 32;
+    return mem_sl(tk_ent(i), 64, 32, 32);
 }
 
-// A leaf node's value: its address (its size in cv_osz); a large value
+// tm_code's 16 MiB.
+@span(return, 16777216) fn tm_codeb() -> u64 {
+    if tm_code == 0 {
+        exit(15);
+    }
+    return tm_code;
+}
+
+// A leaf node's value: its offset (its size in tm_vn); a large value
 // lives on overflow pages.
 fn tm_val(nd: u64) -> u64 {
+    if nd > TM_REG {
+        exit(15);
+    }
     let ks = tm_u16(nd + 6);
     let d = nd + 8 + ks;
-    cv_osz = tm_u32(nd);
-    if (load8(nd + 4) & 1) == 1 {
+    let vn = tm_u32(nd);
+    tm_vn = vn;
+    if (tm_u8(nd + 4) & 1) == 1 {
         let pg = tm_u32(d);
         let p = tm_page(pg);
-        if (tm_u16(p + 10) & 4) == 0 || tm_ps * (tm_np - pg) < cv_osz + 20 {
+        if p > TM_REG || pg >= tm_np || (tm_u16(p + 10) & 4) == 0 || wmul(tm_ps, tm_np - pg) < vn + 20 {
             exit(15);
         }
         return p + 20;
@@ -544,13 +828,18 @@ fn tm_val(nd: u64) -> u64 {
     return d;
 }
 
-// One value of tm_mode's table (key k, 32 bytes; value v, n bytes).
+// One value of tm_mode's table (key at offset k, 32 bytes; value at v, n
+// bytes).
 fn tm_item(k: u64, v: u64, n: u64) -> u64 {
-    let pb = tm_hk + 64;
-    let pc = tm_hk + 128;
+    let pb = bufaddr(tm_hk) + 64;
+    let pc = bufaddr(tm_hk) + 128;
+    if k > TM_REG || v > TM_REG {
+        exit(15);
+    }
+    let kp = tm_at(k, 32);
     if tm_mode == 1 {
-        tk_add(k);
-        tm_na = tm_na + 1;
+        tk_add(kp);
+        tm_na = wadd(tm_na, 1);
     } else if tm_mode == 3 {
         // reth's Account: 2 flag bytes (nonce length 4 bits, balance
         // length 6, code hash present 1), nonce, balance, code hash
@@ -566,27 +855,27 @@ fn tm_item(k: u64, v: u64, n: u64) -> u64 {
         }
         let nonce = tm_be(v + 2, nl);
         st_zero32(pb);
-        rlp_copy(pb + 32 - bl, v + 2 + nl, bl);
+        rlp_copy(pb + 32 - bl, tm_at(v + 2 + nl, bl), bl);
         if hc == 1 {
-            st_cp32(pc, v + 2 + nl + bl);
+            st_cp32(pc, tm_at(v + 2 + nl + bl, 32));
         } else {
-            st_cp32(pc, st_kempty);
+            st_cp32(pc, bufaddr(st_keb));
         }
-        cv_account(tk_get(k), k, nonce, pb, pc);
+        cv_account(tk_get(kp), kp, nonce, pb, pc);
     } else if tm_mode == 5 {
         // reth's Bytecode: u32 length, bytes, kind (2: analyzed, then
         // the original length; 4: EIP-7702)
-        if n < 5 {
+        if n < 5 || n > TM_REG {
             exit(15);
         }
         let l = tm_be(v, 4);
-        if 5 + l > n {
+        if l > n || n - l < 5 {
             exit(15);
         }
-        let id = load8(v + 4 + l);
+        let id = tm_u8(v + 4 + l);
         let cl = l;
         if id == 2 {
-            if 13 + l > n {
+            if n - l < 13 {
                 exit(15);
             }
             cl = tm_be(v + 5 + l, 8);
@@ -599,63 +888,75 @@ fn tm_item(k: u64, v: u64, n: u64) -> u64 {
         if cl > 16777216 {
             exit(8);
         }
-        rlp_copy(tm_code, v + 4, cl);
-        st_keccak256(tm_code, cl, pc);
-        let d = st_load_code(pc, cl);
-        if d == 0 {
-            exit(8);
-        }
-        rlp_copy(d, tm_code, cl);
+        let cn = cl;
+        let cb = tm_codeb();
+        rlp_copy(cb, tm_at(v + 4, cn), cn);
+        cv_code(cb, cn, pc);
     }
     return 0;
 }
 
-// One storage entry (a DUPSORT value: hashed slot 32 | compact value).
+// One storage entry (a DUPSORT value at offset v: hashed slot 32 |
+// compact value).
 fn tm_dup(v: u64, n: u64) -> u64 {
-    if n < 32 || n > 64 {
+    if n < 32 || n > 64 || v > TM_REG {
         exit(15);
     }
+    let vp = tm_at(v, 32);
     if tm_mode == 2 {
-        tk_add(v);
-        tm_ns = tm_ns + 1;
+        tk_add(vp);
+        tm_ns = wadd(tm_ns, 1);
     } else {
-        let pc = tm_hk + 128;
+        let pc = bufaddr(tm_hk) + 128;
         st_zero32(pc);
-        rlp_copy(pc + 64 - n, v + 32, n - 32);
-        cv_slot(tm_cur, tk_get(v), v, pc);
+        let vl = n - 32;
+        let dv = mem_sl(bufaddr(tm_hk), 256, 192 - n, vl);
+        let sv = tm_at(v + 32, vl);
+        rlp_copy(dv, sv, vl);
+        cv_slot(tm_cur, tk_get(vp), vp, pc);
     }
     return 0;
 }
 
-// The main tree's node of a table (name k, ks bytes; d its tree record).
+// The main tree's node of a table (name at offset k, ks bytes; d its tree
+// record).
 fn tm_name(k: u64, ks: u64, d: u64) -> u64 {
     let t = 0;
     while t < 3 fuel 3 {
         let i = 0;
         let w = t + 10;
-        while w > 0 fuel 112 {
+        while w > 0 && i < 112 fuel 112 {
             if tm_w[i] == ' ' {
                 w = w - 1;
             }
             i = i + 1;
         }
         let j = 0;
-        while j < ks && tm_w[i + j] == load8(k + j) fuel 64 {
+        while j < ks && j < 64 fuel 64 {
+            let x = i + j;
+            if x >= 112 {
+                break;
+            }
+            if tm_w[x] != tm_u8(wadd(k, j)) {
+                break;
+            }
             j = j + 1;
         }
-        if j == ks && tm_w[i + j] == ' ' {
-            rlp_copy(tm_tr + 64 * t, d, 48);
-            store64(tm_tr + 64 * t + 56, 1);
+        let x = i + j;
+        if j == ks && x < 112 && tm_w[x] == ' ' {
+            rlp_copy(bufaddr(tm_tr) + 64 * t, tm_at(d, 48), 48);
+            store64(bufaddr(tm_tr) + 64 * t + 56, 1);
         }
         t = t + 1;
     }
     return 0;
 }
 
-// Every value under page p, in key order; dup: p is a duplicates tree or
-// sub-page (its keys are the values).
-fn tm_walk(p: u64, dup: u64, depth: u64) -> u64 {
-    if depth > 64 {
+// Every value under the page at offset p, in key order; dup: p is a
+// duplicates tree or sub-page (its keys are the values). dep: the levels
+// left (exit 15 below them).
+@rec(TM_DEP) fn tm_walk(dep: u64, p: u64, dup: u64) -> u64 {
+    if dep == 0 || p > TM_REG {
         exit(15);
     }
     let fl = tm_u16(p + 10) & 0x67;
@@ -667,22 +968,22 @@ fn tm_walk(p: u64, dup: u64, depth: u64) -> u64 {
         if dup == 0 {
             exit(15);
         }
-        while i < nk fuel 1099511627776 {
+        while i < nk fuel 32768 {
             tm_dup(p + 20 + ks * i, ks);
             i = i + 1;
         }
         return 0;
     }
-    while i < nk fuel 1099511627776 {
+    while i < nk fuel 32768 {
         let nd = p + 20 + tm_u16(p + 20 + 2 * i);
         if (fl & 1) != 0 {
-            tm_walk(tm_page(tm_u32(nd)), dup, depth + 1);
+            tm_walk(dep - 1, tm_page(tm_u32(nd)), dup);
         } else if (fl & 2) == 0 {
             exit(15);
         } else if dup == 1 {
             tm_dup(nd + 8, tm_u16(nd + 6));
         } else {
-            let nf = load8(nd + 4);
+            let nf = tm_u8(nd + 4);
             let ks = tm_u16(nd + 6);
             let k = nd + 8;
             let d = nd + 8 + ks;
@@ -695,18 +996,18 @@ fn tm_walk(p: u64, dup: u64, depth: u64) -> u64 {
             } else if tm_mode == 2 || tm_mode == 4 {
                 let c0 = cv_ns;
                 if tm_mode == 4 {
-                    tm_cur = cv_acct(tk_get(k));
+                    tm_cur = cv_acct(tk_get(tm_at(k, 32)));
                 }
                 if (nf & 6) == 6 {
                     let r = tm_u32(d + 8);
                     if r != 4294967295 {
-                        tm_walk(tm_page(r), 1, depth + 1);
+                        tm_walk(dep - 1, tm_page(r), 1);
                     }
                 } else if (nf & 4) == 4 {
-                    tm_walk(d, 1, depth + 1);
+                    tm_walk(dep - 1, d, 1);
                 } else {
                     let v = tm_val(nd);
-                    tm_dup(v, cv_osz);
+                    tm_dup(v, tm_vn);
                 }
                 // its slots, for st_compact_par's tasks
                 if tm_mode == 4 && tm_nw > 1 && cv_ns > c0 {
@@ -714,7 +1015,7 @@ fn tm_walk(p: u64, dup: u64, depth: u64) -> u64 {
                 }
             } else {
                 let v = tm_val(nd);
-                tm_item(k, v, cv_osz);
+                tm_item(k, v, tm_vn);
             }
         }
         i = i + 1;
@@ -723,42 +1024,47 @@ fn tm_walk(p: u64, dup: u64, depth: u64) -> u64 {
 }
 
 fn tm_tree(t: u64, dup: u64) -> u64 {
-    let r = tm_u32(tm_tr + 64 * t + 8);
+    if t > 2 {
+        exit(15);
+    }
+    let r = tm_trv(64 * t + 8, 4);
     if r != 4294967295 {
-        tm_walk(tm_page(r), dup, 0);
+        tm_walk(TM_DEP, tm_page(r), dup);
     }
     return 0;
 }
 
-fn tm_shared(n: u64) -> u64 {
-    return syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
-}
-
 // T <path> [workers]
 fn tm_open() -> u64 {
+    if tm_on != 0 {
+        exit(15);
+    }
     let t0 = fol_now_us();
     cv_get_path();
-    tm_nw = get_dec();
-    if tm_nw > TM_MAXW {
-        tm_nw = TM_MAXW;
+    let nw = get_dec();
+    if nw > TM_MAXW {
+        nw = TM_MAXW;
     }
-    tm_b = tm_map(cv_path);
-    let size = cv_fsz;
+    tm_nw = nw;
+    let o = tm_mapf();
+    let size = tm_lsz;
+    tm_db = o;
     if size < 3 * 4096 {
         exit(15);
     }
     // the page size is the free tree's dupfix_size in the first meta
-    tm_ps = tm_u32(tm_b + 64);
-    if tm_ps < 256 || tm_ps > 65536 || (tm_ps & (tm_ps - 1)) != 0 {
+    let ps = tm_u32(o + 64);
+    if ps < 256 || ps > 65536 || (ps & (ps - 1)) != 0 {
         exit(15);
     }
-    tm_np = size / tm_ps;
+    tm_ps = ps;
+    tm_np = size / ps;
     // the newest of the three meta pages whose two txnids agree
     let best = 3;
     let bt = 0;
     let m = 0;
     while m < 3 fuel 3 {
-        let p = tm_b + tm_ps * m;
+        let p = o + ps * m;
         let a = tm_le64(p + 28);
         if (tm_u16(p + 10) & 8) == 8 && a == tm_le64(p + 196) && (best == 3 || a > bt) {
             best = m;
@@ -769,21 +1075,22 @@ fn tm_open() -> u64 {
     if best == 3 {
         exit(15);
     }
-    tm_tr = mmap(256);
-    tm_hk = mmap(256);
-    tm_code = mmap(16777216);
+    tm_code = rt_mmap(16777216);
     // the main tree (its record at 108 in the meta) names the tables
     tm_mode = 0;
-    let r = tm_u32(tm_b + tm_ps * best + 116);
+    let r = tm_u32(o + ps * best + 116);
     if r != 4294967295 {
-        tm_walk(tm_page(r), 0, 0);
+        tm_walk(TM_DEP, tm_page(r), 0);
     }
-    if load64(tm_tr + 56) == 0 || load64(tm_tr + 120) == 0 || load64(tm_tr + 184) == 0 {
+    if tm_trv(56, 8) == 0 || tm_trv(120, 8) == 0 || tm_trv(184, 8) == 0 {
         exit(15);
     }
-    tk_cap = st_pow2(2 * (tm_le64(tm_tr + 32) + tm_le64(tm_tr + 96) + 1));
-    tk_tab = tm_shared(64 * tk_cap);
-    tk_fl = tm_shared(tk_cap);
+    let na = tm_trv(32, 8);
+    let ns = tm_trv(96, 8);
+    if na > ST_CAP_MAX / 16 || ns > ST_CAP_MAX / 16 {
+        exit(15);
+    }
+    tk_alloc(2 * (na + ns + 1));
     tm_mode = 1;
     tm_tree(0, 0);
     tm_mode = 2;
@@ -792,32 +1099,44 @@ fn tm_open() -> u64 {
     tm_word(0);
     tm_kv(1, tm_na);
     tm_kv(2, tm_ns);
-    tm_kv(3, tm_le64(tm_tr + 160));
+    tm_kv(3, tm_trv(160, 8));
     tm_kv(4, tk_n);
-    tm_kv(5, fol_now_us() - t0);
+    tm_kv(5, wsub(fol_now_us(), t0));
     put('\n');
     flush();
     return 0;
 }
 
+// Offset i of the .off file at offset ob of tm_reg (width w).
+fn tm_off(ob: u64, w: u64, i: u64) -> u64 {
+    if w > 8 || ob > TM_REG || i > TM_REG {
+        exit(13);
+    }
+    let p = tm_at(ob + 1 + w * i, w);
+    let v = 0;
+    let k = 0;
+    while k < w fuel 8 {
+        v = v | (load8(p + k) << (8 * k));
+        k = k + 1;
+    }
+    return v;
+}
+
 // X / Z after T: the file and its offsets mapped and checked, for tm_load.
 fn tm_file(slot: u64) -> u64 {
-    if tm_nf >= TM_MAXF {
+    let f = tm_nf;
+    if f >= TM_MAXF || slot > 1 {
         exit(13);
     }
     let n = cv_get_path();
-    let b = tm_map(cv_path);
-    let dsz = cv_fsz;
-    store8(cv_path + n, '.');
-    store8(cv_path + n + 1, 'o');
-    store8(cv_path + n + 2, 'f');
-    store8(cv_path + n + 3, 'f');
-    store8(cv_path + n + 4, 0);
-    let ob = tm_map(cv_path);
-    let osz = cv_fsz;
+    let b = tm_mapf();
+    let dsz = tm_lsz;
+    cv_path_off(n);
+    let ob = tm_mapf();
+    let osz = tm_lsz;
     let w = 8;
     if osz > 0 {
-        w = load8(ob);
+        w = tm_u8(ob);
     }
     if w == 0 || w > 8 || (osz > 0 && (osz - 1) % w != 0) {
         exit(13);
@@ -827,79 +1146,90 @@ fn tm_file(slot: u64) -> u64 {
         no = (osz - 1) / w;
     }
     let need = 20 + 32 * slot;
-    cv_ob = ob;
     let i = 0;
-    while i + 1 < no fuel 1099511627776 {
-        let a = cv_off(w, i);
-        let e = cv_off(w, i + 1);
-        if e < a + need || e > dsz {
+    while i + 1 < no && i < TM_REG fuel TM_REG {
+        let a = tm_off(ob, w, i);
+        let e = tm_off(ob, w, i + 1);
+        if a > e || e - a < need || e > dsz {
             exit(13);
         }
         i = i + 1;
     }
-    let f = tm_nf;
     tm_fb[f] = b;
     tm_fo[f] = ob;
     tm_fw[f] = w;
     tm_fr[f] = i;
     tm_fs[f] = slot;
     tm_nf = f + 1;
-    cv_nrows = cv_nrows + i;
-    cv_nfiles = cv_nfiles + 1;
+    cv_nrows = wadd(cv_nrows, i);
+    cv_nfiles = wadd(cv_nfiles, 1);
     return 0;
 }
 
 // Rows lo .. hi of all the files (counted across them, in order): hashed
 // in batches, each held key's preimage written.
 fn tm_rows(lo: u64, hi: u64) -> u64 {
-    let src = mmap(56 * TM_B);
-    let len = src + 8 * TM_B;
-    let dst = src + 16 * TM_B;
-    let hs = src + 24 * TM_B;
+    let blk = rt_mmap(64 * TM_B);
+    let src = blk;
+    let len = blk + 8 * TM_B;
+    let dst = blk + 16 * TM_B;
+    let ofs = blk + 24 * TM_B;
+    let hs = blk + 32 * TM_B;
     let base = 0;
     let f = 0;
-    while f < tm_nf fuel 4096 {
+    let it = 0;
+    while f < tm_nf && f < TM_MAXF fuel TM_MAXF {
         let r0 = tm_fr[f];
         let i = lo;
         if i < base {
             i = base;
         }
         let e = hi;
-        if e > base + r0 {
-            e = base + r0;
+        if e > wadd(base, r0) {
+            e = wadd(base, r0);
         }
-        cv_ob = tm_fo[f];
+        let fo = tm_fo[f];
         let w = tm_fw[f];
         let s = tm_fs[f];
-        let fb = tm_fb[f] + 20 * s;
+        if s > 1 {
+            exit(13);
+        }
+        let fb = wadd(tm_fb[f], 20 * s);
         let n = 20 + 12 * s;
+        let have = 0;
         let last = 0;
-        while i < e fuel 1099511627776 {
+        let ot = 0;
+        while i < e && ot < TM_REG fuel TM_REG {
+            ot = ot + 1;
             let m = 0;
-            while m < TM_B && i < e fuel 1099511627776 {
-                let p = fb + cv_off(w, i - base);
+            while m < TM_B && i < e && it < TM_REG fuel TM_REG {
+                it = it + 1;
+                let o = wadd(fb, tm_off(fo, w, wsub(i, base)));
+                let p = tm_at(o, n);
                 // a slot written in many blocks in a row is hashed once
-                if s == 0 || last == 0 || st_eq(last, p, 32) == 0 {
+                if s == 0 || have == 0 || st_eq(tm_at(last, 32), tm_at(o, 32), 32) == 0 {
                     store64(src + 8 * m, p);
                     store64(len + 8 * m, n);
                     store64(dst + 8 * m, hs + 32 * m);
+                    store64(ofs + 8 * m, o);
                     m = m + 1;
                 }
-                last = p;
+                have = 1;
+                last = o;
                 i = i + 1;
             }
             keccak256_many(m, src, len, dst);
             let j = 0;
             while j < m fuel 256 {
                 let k = tk_find(hs + 32 * j);
-                if load8(tk_fl + k) == 1 {
-                    rlp_copy(tk_tab + 64 * k + 32, load64(src + 8 * j), n);
-                    store8(tk_fl + k, 2);
+                if tk_flag(k) == 1 {
+                    rlp_copy(mem_sl(tk_ent(k), 64, 32, n), tm_at(load64(ofs + 8 * j), n), n);
+                    tk_setf(k, 2);
                 }
                 j = j + 1;
             }
         }
-        base = base + r0;
+        base = wadd(base, r0);
         f = f + 1;
     }
     return 0;
@@ -912,6 +1242,9 @@ fn tm_load() -> u64 {
     flush();
     let rows = cv_nrows;
     let nw = tm_nw;
+    if rows > 72057594037927936 || nw > TM_MAXW {
+        exit(13);
+    }
     if nw < 2 {
         tm_rows(0, rows);
     } else {
@@ -928,11 +1261,13 @@ fn tm_load() -> u64 {
             tm_pid[w] = pid;
             w = w + 1;
         }
-        let st = tm_hk + 192;
+        let st = bufaddr(tm_hk) + 192;
         w = 0;
         while w < nw fuel TM_MAXW {
             store64(st, 0);
-            while syscall6(61, tm_pid[w], st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+            let k = 0;
+            while k < 1048576 && syscall6(61, tm_pid[w], st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+                k = k + 1;
             }
             if (load64(st) & 65535) != 0 {
                 exit(13);
@@ -942,9 +1277,13 @@ fn tm_load() -> u64 {
     }
     let found = 0;
     let i = 0;
-    while i < tk_cap fuel 1099511627776 {
-        if load8(tk_fl + i) == 2 {
-            found = found + 1;
+    let cap = tk_cap;
+    if cap > ST_CAP_MAX {
+        exit(15);
+    }
+    while i < cap fuel ST_CAP_MAX {
+        if tk_flag(i) == 2 {
+            found = wadd(found, 1);
         }
         i = i + 1;
     }
@@ -952,7 +1291,7 @@ fn tm_load() -> u64 {
     tm_kv(7, tm_nf);
     tm_kv(8, rows);
     tm_kv(9, found);
-    tm_kv(5, fol_now_us() - t0);
+    tm_kv(5, wsub(fol_now_us(), t0));
     put('\n');
     flush();
     tm_mode = 3;
@@ -968,16 +1307,15 @@ fn tm_load() -> u64 {
 fn main() -> u64 {
     hash_use_jit();
     tempo_schemas();
-    raw = arena_alloc(RAW_CAP);
-    tmp = arena_alloc(64);
-    cv_path = arena_alloc(4096);
-    cv_stat = arena_alloc(256);
-    let pa = arena_alloc(64);
-    let pb = arena_alloc(64);
-    let pc = arena_alloc(64);
-    let hk = arena_alloc(64);
-    let h2 = arena_alloc(64);
-    let code = arena_alloc(16777216);
+    let rb = rt_alloc(RAW_CAP);
+    raw = rb;
+    tmp = rt_alloc(64);
+    let pa = rt_alloc(64);
+    let pb = rt_alloc(64);
+    let pc = rt_alloc(64);
+    let hk = rt_alloc(64);
+    let h2 = rt_alloc(64);
+    let code = rt_alloc(16777216);
     nfin_init();
     let chain = 4217;
     nfin_chain = chain;
@@ -986,7 +1324,9 @@ fn main() -> u64 {
     let inited = 0;
     let have_r = 0;
     let t0 = fol_now_us();
-    while 1 fuel 1099511627776 {
+    let nl = 0;
+    while nl < 1099511627776 fuel 1099511627776 {
+        nl = nl + 1;
         if fol_line() == 0 {
             break;
         }
@@ -1012,11 +1352,14 @@ fn main() -> u64 {
                 inited = 1;
             }
             if tag == 'R' {
-                let rawlen = get_hex(raw, RAW_CAP);
+                let rawlen = get_hex(rb, RAW_CAP);
+                if rawlen > RAW_CAP {
+                    exit(10);
+                }
                 pn = 1;
                 codec_err = 0;
-                let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, raw, rawlen);
-                if e != 0 || rd_end != raw + rawlen {
+                let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, rb, rawlen);
+                if e != 0 || rd_end != rb + rawlen {
                     exit(10);
                 }
                 imp_seal(0);
@@ -1040,13 +1383,13 @@ fn main() -> u64 {
                 cv_hex32(pb);
                 let nonce = get_dec();
                 let cl = get_hex(code, 16777216);
-                st_keccak256(code, cl, pc);
+                if cl > 16777216 {
+                    exit(5);
+                }
                 if cl > 0 {
-                    let d = st_load_code(pc, cl);
-                    if d == 0 {
-                        exit(8);
-                    }
-                    rlp_copy(d, code, cl);
+                    cv_code(code, cl, pc);
+                } else {
+                    st_keccak256(code, cl, pc);
                 }
                 st_keccak256(pa, 20, hk);
                 cv_account(pa, hk, nonce, pb, pc);
@@ -1087,12 +1430,10 @@ fn main() -> u64 {
                 cv_slot(a, cvp_get(hk), hk, pc);
             } else if tag == 'K' {
                 let cl = get_hex(code, 16777216);
-                st_keccak256(code, cl, hk);
-                let d = st_load_code(hk, cl);
-                if d == 0 {
-                    exit(8);
+                if cl > 16777216 {
+                    exit(5);
                 }
-                rlp_copy(d, code, cl);
+                cv_code(code, cl, hk);
             } else if tag == 'W' {
                 if have_r == 0 {
                     exit(12);
@@ -1112,14 +1453,14 @@ fn main() -> u64 {
                 st_par_w = 0;
                 let root = hk + 32;
                 state_root(root);
-                let ok = st_eq(root, imp_p_state_root, 32);
+                let ok = st_eq(root, imp_p_sroot_m(), 32);
                 cv_word(0);
                 put(' ');
                 put_num(imp_p_number);
                 cv_kv(1, cv_na);
                 cv_kv(2, cv_ns);
                 cv_kv(3, st_cn);
-                cv_kv(4, fol_now_us() - t0);
+                cv_kv(4, wsub(fol_now_us(), t0));
                 sn_root(root);
                 put(' ');
                 cv_word(6);
@@ -1146,4 +1487,3 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@legacy;
