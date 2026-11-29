@@ -46,6 +46,9 @@
 //   ns_open_body(c, body, n16, out) -> plaintext length or NS_FAIL (n16
 //     counts the tag)
 //   ns_open(c, rec, n, out) -> plaintext length or NS_FAIL (a whole record)
+// A record's plaintext is at most CP_NMAX bytes (crypto/chacha20poly1305.tl,
+// net/peers.tl's NP_OCAP): ns_seal's n at most CP_NMAX, ns_open_body's n16
+// and ns_open's n at most NS_RMAX, CP_NMAX + 16 (@pre).
 // After any failed open the connection is dead (every later call fails),
 // as CUPS requires. Names ns_ / NS_.
 
@@ -86,6 +89,8 @@ const NS_SS = 4544;
 const NS_BYTES = 4608;
 // NS_BYTES / 8: the connection's words
 const NS_WORDS = 576;
+// A record body with its tag: crypto/chacha20poly1305.tl's CP_NMAX + 16.
+const NS_RMAX = 16842768;
 // The old copy and compare loops' fuel.
 const NS_CPMAX = 4294967296;
 
@@ -126,7 +131,7 @@ var ns_sum2: [u8; 32];
     return tr_noise(t, label, n, out, outn);
 }
 
-@trusted("call into crypto (ed25519.tl)") fn ns_ed_pub(sk: u64, out: u64) -> u64 {
+@span(sk, 32, out, 32) fn ns_ed_pub(sk: u64, out: u64) -> u64 {
     return ed25519_pubkey(sk, out);
 }
 
@@ -138,7 +143,7 @@ var ns_sum2: [u8; 32];
     return ed25519_verify_ns(pk, 0, 0, msg, n, sig);
 }
 
-@trusted("call into crypto (x25519.tl)") fn ns_x_base(out: u64, sk: u64) -> u64 {
+@span(out, 32, sk, 32) fn ns_x_base(out: u64, sk: u64) -> u64 {
     return x25519_base(out, sk);
 }
 
@@ -146,11 +151,11 @@ var ns_sum2: [u8; 32];
     return x25519(out, sk, u);
 }
 
-@trusted("call into crypto (chacha20poly1305.tl)") fn ns_cp_seal(key: u64, nonce: u64, pt: u64, n: u64, out: u64) -> u64 {
+@trusted("call into crypto (chacha20poly1305.tl)") @pre(n <= CP_NMAX) fn ns_cp_seal(key: u64, nonce: u64, pt: u64, n: u64, out: u64) -> u64 {
     return cp_seal(key, nonce, 0, 0, pt, n, out, out + n);
 }
 
-@trusted("call into crypto (chacha20poly1305.tl)") fn ns_cp_open(key: u64, nonce: u64, ct: u64, n: u64, out: u64) -> u64 {
+@trusted("call into crypto (chacha20poly1305.tl)") @pre(n <= NS_RMAX) fn ns_cp_open(key: u64, nonce: u64, ct: u64, n: u64, out: u64) -> u64 {
     if n < 16 {
         return CP_FAIL;
     }
@@ -304,8 +309,8 @@ var ns_sum2: [u8; 32];
     ns_st(c, NS_DEAD, 1);
     ns_copy(c + NS_SK, sk, 32);
     ns_copy(c + NS_ESK, esk, 32);
-    ns_ed_pub(ns_at(c, NS_SK), ns_at(c, NS_PK));
-    ns_x_base(ns_at(c, NS_EPK), ns_at(c, NS_ESK));
+    ns_ed_pub(c + NS_SK, c + NS_PK);
+    ns_x_base(c + NS_EPK, c + NS_ESK);
     return 0;
 }
 
@@ -507,13 +512,13 @@ fn ns_vfeed(b: u64) -> u64 {
 }
 
 // seal n bytes at pt into out (ciphertext || tag) with the next send nonce.
-@span(c, NS_BYTES) fn ns_seal1(c: u64, pt: u64, n: u64, out: u64) -> u64 {
+@span(c, NS_BYTES) @pre(n <= CP_NMAX) fn ns_seal1(c: u64, pt: u64, n: u64, out: u64) -> u64 {
     let ctr = ns_ld(c, NS_SCTR);
     ns_st(c, NS_SCTR, mem_inc(ctr));
     return ns_cp_seal(ns_at(c, NS_SKEY), ns_mknonce(ctr), pt, n, out);
 }
 
-@span(c, NS_BYTES) fn ns_open1(c: u64, ct: u64, n16: u64, out: u64) -> u64 {
+@span(c, NS_BYTES) @pre(n16 <= NS_RMAX) fn ns_open1(c: u64, ct: u64, n16: u64, out: u64) -> u64 {
     if ns_ld(c, NS_DEAD) != 0 || n16 < 16 {
         ns_st(c, NS_DEAD, 1);
         return NS_FAIL;
@@ -528,7 +533,7 @@ fn ns_vfeed(b: u64) -> u64 {
     return r;
 }
 
-@span(c, NS_BYTES, out, 20) fn ns_seal(c: u64, pt: u64, n: u64, out: u64) -> u64 {
+@span(c, NS_BYTES, out, 20) @pre(n <= CP_NMAX) fn ns_seal(c: u64, pt: u64, n: u64, out: u64) -> u64 {
     if n > NS_MAXMSG {
         // larger than a record (a u32 length with its tag)
         rt_fatal(70);
@@ -591,12 +596,12 @@ fn ns_vfeed(b: u64) -> u64 {
     return n;
 }
 
-@span(c, NS_BYTES) fn ns_open_body(c: u64, body: u64, n16: u64, out: u64) -> u64 {
+@span(c, NS_BYTES) @pre(n16 <= NS_RMAX) fn ns_open_body(c: u64, body: u64, n16: u64, out: u64) -> u64 {
     return ns_open1(c, body, n16, out);
 }
 
 // A whole record in rec[0..n] (exactly one record) into out.
-@span(c, NS_BYTES, rec, n) fn ns_open(c: u64, rec: u64, n: u64, out: u64) -> u64 {
+@span(c, NS_BYTES, rec, n) @pre(n <= NS_RMAX) fn ns_open(c: u64, rec: u64, n: u64, out: u64) -> u64 {
     if ns_ld(c, NS_CV) == 0 {
         let fl = ns_v0_len(rec, n);
         // ns_vlen <= n: ns_v0_len reads inside rec[0..n)

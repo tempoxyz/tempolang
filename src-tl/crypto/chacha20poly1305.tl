@@ -12,6 +12,7 @@
 //       m bytes of ciphertext and their 16-byte tag; on a bad tag nothing
 //       is decrypted and out[0..m] is zeroed. The tag compare is constant
 //       time.
+//   Lengths (n, m, aad_n) are at most CP_NMAX, a record's cap (@pre).
 //   cp_chacha20(key, nonce, counter, src, n, dst)  RFC 8439 2.4 stream
 //   cp_block(key, nonce, counter, dst)             one 64-byte block
 //   cp_poly1305(key, msg, n, dst)                  RFC 8439 2.5 MAC
@@ -23,6 +24,14 @@
 const CP_M32 = 4294967295;
 const CP_M26 = 67108863;
 const CP_FAIL = 18446744073709551615;
+// The longest plaintext, ciphertext or aad a call takes: net/peers.tl's
+// NP_OCAP (16 MiB + 64 KiB, a member's outbound buffer, which holds its
+// largest record), so every loop over a length runs a bounded number of
+// times. CP_GMAX: its 256-byte groups of four ChaCha20 blocks
+// (CP_NMAX / 256); CP_BMAX: its 16-byte Poly1305 blocks (CP_NMAX / 16).
+const CP_NMAX = 16842752;
+const CP_GMAX = 65792;
+const CP_BMAX = 1052672;
 
 var cp_in: [u64; 16];
 var cp_x: [u64; 16];
@@ -148,7 +157,7 @@ fn cp_xor(src: u64, dst: u64, k: u64) -> u64 {
 // ChaCha20 over n bytes from block counter ctr (state already set up).
 // ct-entry
 // ct-public: ctr src n dst
-@span(src, n, dst, n)
+@span(src, n, dst, n) @pre(n <= CP_NMAX)
 fn cp_stream(ctr: u64, src: u64, n: u64, dst: u64) -> u64 {
     if cp_jit_cc != 0 {
         return cp_jstream(ctr, src, n, dst);
@@ -183,22 +192,29 @@ fn cp_jinit() -> u64 {
     return 0;
 }
 
-// The generated code, the only calls into it: k 0 runs the ChaCha20
-// kernel on the control block c (cp_jctl), n groups of four blocks;
-// k 1 runs the Poly1305 kernel on c (cp_jpc), n 16-byte blocks from
-// the address in its word 6.
-// ct-public: k c n
-@modifies_assumed("chacha_jit.tl's ChaCha20 and Poly1305 pages store only through their arguments and their own stack (tests/jit_stores)") @trusted("calls chacha_jit.tl's generated code: k 0 cp_jit_cc (cj_cc_build) reads the control block c (cp_jctl) and the 256 n bytes at its src and writes the 256 n bytes at its dst; k 1 cp_jit_py (cj_py_build) updates the accumulator in c (cp_jpc) and reads the 16 n bytes at the address in its word 6")
-fn ct_cp_jcall(k: u64, c: u64, n: u64) -> u64 {
-    // k is 0 or 1: the mask picks cp_jit_cc or cp_jit_py without a branch
-    let f = cp_jit_cc ^ ((cp_jit_cc ^ cp_jit_py) & wsub(0, k));
+// The generated code, the only calls into it, one kernel each:
+// ct_cc_jcall runs the ChaCha20 kernel (cp_jit_cc) on the control block c
+// (cp_jctl), ng groups of four blocks; ct_py_jcall runs the Poly1305 kernel
+// (cp_jit_py) on c (cp_jpc), nb 16-byte blocks from the address in its
+// word 6.
+// ct-public: c ng
+@trusted("calls chacha_jit.tl's generated ChaCha20 code (cp_jit_cc, cj_cc_build): reads the control block c (cp_jctl) and the 256 ng bytes at its src and writes the 256 ng bytes at its dst") @pre(ng <= CP_GMAX)
+fn ct_cc_jcall(c: u64, ng: u64) -> u64 {
     // ct-trusted: generated code (chacha_jit.tl), constant time by construction
-    return call2(f, c, n);
+    return call2(cp_jit_cc, c, ng);
+}
+
+// ct-public: c nb
+@trusted("calls chacha_jit.tl's generated Poly1305 code (cp_jit_py, cj_py_build): updates the accumulator in c (cp_jpc) and reads the 16 nb bytes at the address in its word 6") @pre(nb <= CP_BMAX)
+fn ct_py_jcall(c: u64, nb: u64) -> u64 {
+    // ct-trusted: generated code (chacha_jit.tl), constant time by construction
+    return call2(cp_jit_py, c, nb);
 }
 
 // ng >= 1 groups of four blocks from block counter ctr (state in cp_in):
 // dst[0..256 ng] = src[0..256 ng] ^ keystream.
 // ct-public: ctr src dst ng
+@pre(ng <= CP_GMAX)
 fn ct_cp_jrun(ctr: u64, src: u64, dst: u64, ng: u64) -> u64 {
     let c = bufaddr(cp_jctl);
     let i = 0;
@@ -209,7 +225,7 @@ fn ct_cp_jrun(ctr: u64, src: u64, dst: u64, ng: u64) -> u64 {
     store64(c + 48, (ctr & CP_M32) | (cp_in[13] << 32));
     store64(c + 64, src);
     store64(c + 72, dst);
-    ct_cp_jcall(0, c, ng);
+    ct_cc_jcall(c, ng);
     return 0;
 }
 
@@ -260,7 +276,7 @@ fn cp_jtail(src: u64, dst: u64, n: u64, p: u64) -> u64 {
 // rest against one group of keystream in cp_jks.
 // ct-entry
 // ct-public: ctr src n dst
-@span(src, n, dst, n)
+@span(src, n, dst, n) @pre(n <= CP_NMAX)
 fn cp_jstream(ctr: u64, src: u64, n: u64, dst: u64) -> u64 {
     let g = n / 256;
     if g > 0 {
@@ -289,7 +305,7 @@ fn ct_cp_jhead() -> u64 {
 // cp_jks, the rest from block 4 on.
 // ct-entry
 // ct-public: src n dst
-@span(src, n, dst, n)
+@span(src, n, dst, n) @pre(n <= CP_NMAX)
 fn cp_jbody(src: u64, n: u64, dst: u64) -> u64 {
     if n > 192 {
         cp_jxor(src, bufaddr(cp_jks) + 64, dst, 192);
@@ -300,7 +316,7 @@ fn cp_jbody(src: u64, n: u64, dst: u64) -> u64 {
     return 0;
 }
 
-@span(key, 32, nonce, 12, src, n, dst, n)
+@span(key, 32, nonce, 12, src, n, dst, n) @pre(n <= CP_NMAX)
 fn cp_chacha20(key: u64, nonce: u64, ctr: u64, src: u64, n: u64, dst: u64) -> u64 {
     ct_cp_setup(key, nonce, ctr);
     return cp_stream(ctr, src, n, dst);
@@ -434,7 +450,7 @@ fn ct_cp_poly_block(hibit: u64) -> u64 {
 // as the AEAD's pad16 needs.
 // ct-entry
 // ct-public: a n pad
-@span(a, n)
+@span(a, n) @pre(n <= CP_NMAX)
 fn cp_poly_feed(a: u64, n: u64, pad: u64) -> u64 {
     let p = 0;
     while p < n fuel 8796093022208 {
@@ -534,7 +550,7 @@ fn ct_cp_tagout(dst: u64) -> u64 {
     return 0;
 }
 
-@span(key, 32, msg, n, dst, 16)
+@span(key, 32, msg, n, dst, 16) @pre(n <= CP_NMAX)
 fn cp_poly1305(key: u64, msg: u64, n: u64, dst: u64) -> u64 {
     ct_cp_poly_init(key);
     cp_poly_feed(msg, n, 1);
@@ -557,7 +573,7 @@ fn ct_cp_otk() -> u64 {
 // The AEAD tag over aad and ciphertext ct (n bytes) into cp_tag.
 // ct-entry
 // ct-public: aad aad_n ct n
-@span(aad, aad_n, ct, n)
+@span(aad, aad_n, ct, n) @pre(aad_n <= CP_NMAX && n <= CP_NMAX)
 fn cp_aead_tag(aad: u64, aad_n: u64, ct: u64, n: u64) -> u64 {
     if cp_jit_py != 0 {
         return cp_jtag(aad, aad_n, ct, n);
@@ -579,13 +595,13 @@ fn cp_aead_tag(aad: u64, aad_n: u64, ct: u64, n: u64) -> u64 {
 // block zero-padded.
 // ct-entry
 // ct-public: a n
-@span(a, n)
+@span(a, n) @pre(n <= CP_NMAX)
 fn cp_jfeed(a: u64, n: u64) -> u64 {
     let c = bufaddr(cp_jpc);
     let nb = n / 16;
     if nb > 0 {
         store64(c + 48, a);
-        ct_cp_jcall(1, bufaddr(cp_jpc), nb);
+        ct_py_jcall(bufaddr(cp_jpc), nb);
     }
     let p = 16 * nb;
     if p < n {
@@ -600,7 +616,7 @@ fn cp_jfeed(a: u64, n: u64) -> u64 {
             j = j + 1;
         }
         store64(c + 48, pb);
-        ct_cp_jcall(1, bufaddr(cp_jpc), 1);
+        ct_py_jcall(bufaddr(cp_jpc), 1);
     }
     return 0;
 }
@@ -609,7 +625,7 @@ fn cp_jfeed(a: u64, n: u64) -> u64 {
 // ct_cp_poly_finish from the same value in 26-bit limbs.
 // ct-entry
 // ct-public: aad aad_n ct n
-@span(aad, aad_n, ct, n)
+@span(aad, aad_n, ct, n) @pre(aad_n <= CP_NMAX && n <= CP_NMAX)
 fn cp_jtag(aad: u64, aad_n: u64, ct: u64, n: u64) -> u64 {
     let k = bufaddr(cp_otk);
     ct_cp_poly_init(k);
@@ -628,7 +644,7 @@ fn cp_jtag(aad: u64, aad_n: u64, ct: u64, n: u64) -> u64 {
     store64(pb, aad_n);
     store64(pb + 8, n);
     store64(c + 48, pb);
-    ct_cp_jcall(1, bufaddr(cp_jpc), 1);
+    ct_py_jcall(bufaddr(cp_jpc), 1);
     let h0 = load64(c);
     let h1 = load64(c + 8);
     let h2 = load64(c + 16);
@@ -644,7 +660,7 @@ fn cp_jtag(aad: u64, aad_n: u64, ct: u64, n: u64) -> u64 {
 
 // ct-entry
 // ct-public: key nonce aad aad_n pt n out tag
-@span(key, 32, nonce, 12, aad, aad_n, pt, n, out, n, tag, 16)
+@span(key, 32, nonce, 12, aad, aad_n, pt, n, out, n, tag, 16) @pre(aad_n <= CP_NMAX && n <= CP_NMAX)
 fn cp_seal(key: u64, nonce: u64, aad: u64, aad_n: u64, pt: u64, n: u64, out: u64, tag: u64) -> u64 {
     ct_cp_setup(key, nonce, 0);
     if cp_jit_cc != 0 {
@@ -673,7 +689,7 @@ fn ct_cp_tag_eq(a: u64) -> u64 {
 }
 
 // ct-public: dst n
-@span(dst, n)
+@span(dst, n) @pre(n <= CP_NMAX)
 fn ct_cp_zero(dst: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 140737488355328 {
@@ -685,7 +701,7 @@ fn ct_cp_zero(dst: u64, n: u64) -> u64 {
 
 // ct-entry
 // ct-public: key nonce aad aad_n ct m tag out
-@span(key, 32, nonce, 12, aad, aad_n, ct, m, tag, 16, out, m)
+@span(key, 32, nonce, 12, aad, aad_n, ct, m, tag, 16, out, m) @pre(aad_n <= CP_NMAX && m <= CP_NMAX)
 fn cp_open(key: u64, nonce: u64, aad: u64, aad_n: u64, ct: u64, m: u64, tag: u64, out: u64) -> u64 {
     ct_cp_setup(key, nonce, 0);
     if cp_jit_cc != 0 {
