@@ -329,6 +329,18 @@ each batch through xe_adm_batch, every admitted ref popped, and the oldest final
 pooled; wall ns per transaction, median of the runs. Targets (bench box): xe_adm_batch 0.5 us, pop and fin
 0.1 us each.
 
+Static instruction budgets (`@insns`, tl0c/cost.tl; 2026-11-29): every per-transaction function of xe_adm.tl,
+xe_seam_node.tl and xe_rec.tl carries its static bound as its budget (a ratchet that only goes down), the
+worst over builds (every address sum keeping its overflow trap, no parameter range inferred from callers); the probes and the node's state reads are priced (`@cost`, 8 of them:
+the pending find 380 and delete 300, the debit find 100 and release 500, at load <= 0.5; the full state's
+sload and account read 400 each, a 64-byte keccak 2,500 and the account-index insert 90, est.). Bounds now: xe_adm_one 14,435 (target
+1,500 excluding keccak and ecrecover: the node seams' priced reads and keccak are about 9,000 of it, the
+raw copy's 512-byte worst case 2,291), xe_adm_batch 3,712,543 for its 256 records (XAD_BMAX is 256), xad_free
+873 (target 200 for fin; its two priced probes are 800), xad_pop1 37 plus its u32 store 56 (target 60 for
+pop), xe_adm_seen 653, xe_adm_bal 4,225 on a miss, xe_adm_hot 3,951, xe_adm_idx 105 (the index insert priced at 90; xai_insert's static bound is 2,692), xe_adm_col 89. In the
+node, the balance is cached per head by sender index (xe_seam_node.tl xsn_bc, 2^16 cells, as adm_fast.tl's
+af_sc): a sender's later transactions in a head cost one line instead of two state reads and a keccak.
+
 Hosted Hand numbers, indicative only (an AMD EPYC 8224P shared with other jobs, so runs vary by 15% or more;
 no hugetlb pages there; taskset -c 2, N=1,000,000, medians of 3-5 runs, this change, xe_aix.tl's index with
 2^18 cells): K=1,000 senders, POOL=40,000: batch 64: admit 814 ns, pop 8, fin 169; batch 256: admit 680, pop

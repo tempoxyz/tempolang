@@ -49,7 +49,8 @@
 //   xe_adm_idx(addr20) -> u32          the account index (inserted when new),
 //                                      XR_NOIDX when the index is full
 //                                      (xe_aix.tl's xai_insert)
-//   xe_adm_col(token20) -> u16         the token's balance column, XR_NOCOL
+//   xe_adm_col(token20) -> u16         the token's balance column (the kernel's
+//                                      token id below XE_NTOK), XR_NOCOL
 //   xe_adm_hot(token20) -> 0 / 1       1 when the token may run the hot kind
 //                                      (its transfer policy is ALLOW_ALL at the
 //                                      head); else the transaction is admitted
@@ -62,6 +63,17 @@
 //
 // Budget (bench box target): xe_adm_batch at most 0.5 us per record,
 // xe_adm_fin and xe_adm_pop at most 0.1.
+//
+// Static instruction budgets (@insns, tl0c/cost.tl): each is the function's
+// static bound when it was set, a ratchet that only goes down, in its worst
+// build: every address sum keeps its overflow trap (a build where some
+// caller does not prove a span, such as the validator where nothing calls
+// admission yet) and no parameter range is inferred from the callers. The probes are priced (@cost) at their expected cells
+// at load <= 0.5. Cost-model targets: admission 1,500 instructions a
+// transaction excluding keccak and ecrecover (xe_adm_one: 14,435 static
+// today, of which the node seams' priced state reads and keccak are about
+// 9,000 and the raw copy's 512-byte worst case 2,291), pop 60 (xad_pop1 and
+// its u32 store: 93), fin 200 (xad_free: 873, its two priced probes 800).
 
 const XAD_HALT = 90;
 const XAD_POOL = 131072;       // pool slots (2^17)
@@ -73,7 +85,7 @@ const XAD_PT = 262144;         // pending table cells (2^18): key, ref + 1
 const XAD_PTM = 262143;
 const XAD_DT = 262144;         // debit table cells (2^18): idx + 1, count, lo, hi
 const XAD_DTM = 262143;
-const XAD_BMAX = 65536;        // records per xe_adm_batch call
+const XAD_BMAX = 256;          // records per xe_adm_batch call (a front worker's batch)
 const XAD_EXPIRY = 300;
 const XAD_FEEDIV = 1000000000000;
 const XAD_NONE = 18446744073709551615;
@@ -113,6 +125,7 @@ var xad_now: u64;              // the head's facts
 var xad_base: u64;
 var xad_cap: u64;
 var xad_hok: u64;
+var xad_hgen: u64;             // heads seen (xe_adm_head calls): a seam's per-head cache key
 var xad_fcol: u64;
 var xad_hk0: [u64; 8];        // xad_hotq's cache: token words 0..8, 8..16, 12..20
 var xad_hk1: [u64; 8];
@@ -129,6 +142,7 @@ var xad_n_ref: [u64; 16];      // refusals by code
 var xad_hi: u64;               // the high word of the last xad_mul / xad_fee
 
 // a * b: the low 64 bits; the high 64 in xad_hi.
+@insns(66)
 @total fn xad_mul(a: u64, b: u64) -> u64 {
     let a0 = a & 4294967295;
     let a1 = a >> 32;
@@ -145,6 +159,7 @@ var xad_hi: u64;               // the high word of the last xad_mul / xad_fee
 
 // ceil(gl * mf / 10^12): the max fee in pathUSD's units (hd_spend); the
 // high word in xad_hi.
+@insns(577)
 @total fn xad_fee(gl: u64, mf: u64) -> u64 {
     let lo = xad_mul(gl, mf);
     let hi = xad_hi;
@@ -181,10 +196,12 @@ var xad_hi: u64;               // the high word of the last xad_mul / xad_fee
 
 // ---- tables ----
 
+@insns(15)
 @total fn xad_ph(key: u64) -> u64 {
     return wmul(key, 0x9E3779B97F4A7C15) >> 46;     // 2^18 cells
 }
 
+@insns(15)
 @total fn xad_dh(key: u64) -> u64 {
     return wmul(key, 0xC2B2AE3D27D4EB4F) >> 46;
 }
@@ -198,22 +215,26 @@ var xad_hi: u64;               // the high word of the last xad_mul / xad_fee
 }
 
 // The pool record of slot ref.
+@insns(27)
 @span(return, XR_SZ) fn xad_rec(ref: u64) -> u64 {
     return xad_mem() + XR_SZ * (ref & XAD_PMK);
 }
 
 // Its raw bytes (XAD_RAWC).
+@insns(29)
 @span(return, XAD_RAWC) fn xad_raw(ref: u64) -> u64 {
     return xad_mem() + XAD_SLABB + XAD_RAWC * (ref & XAD_PMK);
 }
 
 // 1 when the 32 bytes at a and b are equal.
+@insns(73)
 @total @span(a, 32, b, 32) fn xad_eq32(a: u64, b: u64) -> u64 {
     return load64(a) == load64(b) && load64(a + 8) == load64(b + 8) && load64(a + 16) == load64(b + 16) && load64(a + 24) == load64(b + 24);
 }
 
 // The pending cell of record r's replay hash: its index with a live cell
 // (a duplicate), or XAD_PT + the empty cell where it would go.
+@cost(380, "pending-table probe: at most 2^17 live of 2^18 cells (load <= 0.5), linear probing expects 2.5 cells a miss and 1.5 a hit (Knuth); priced at 3 cells of 107 instructions (the loop body, build0 insns) plus 45 around it")
 @span(r, XR_SZ) fn xad_pfind(r: u64) -> u64 {
     let key = load64(r + XR_REPLAY);
     let i = xad_ph(key);
@@ -234,6 +255,7 @@ var xad_hi: u64;               // the high word of the last xad_mul / xad_fee
     return XAD_PT + i;
 }
 
+@insns(36)
 @total fn xad_pput(i: u64, key: u64, ref: u64) -> u64 {
     let c = i & XAD_PTM;
     if xad_pt[2 * c + 1] == 0 {
@@ -245,6 +267,7 @@ var xad_hi: u64;               // the high word of the last xad_mul / xad_fee
 
 // Removes ref's pending cell (key its replay hash's first word): backward
 // shift, so no tombstones.
+@cost(300, "pending-table delete at load <= 0.5: about 1.5 cells to find (25 instructions each) and a cluster tail of about 2.5 cells to shift (58 each), priced at 3 + 3 cells plus 50 around them")
 fn xad_pdel(key: u64, ref: u64) -> u64 {
     let i = xad_ph(key);
     let n = 0;
@@ -281,6 +304,7 @@ fn xad_pdel(key: u64, ref: u64) -> u64 {
 
 // The debit cell of key (sender idx + 1): its index (live or the empty
 // cell where it would go).
+@cost(100, "debit-table probe: at most 2^17 live senders of 2^18 cells (load <= 0.5), priced at 3 cells of 21 instructions plus 32 around them")
 fn xad_dfind(key: u64) -> u64 {
     let i = xad_dh(key);
     let n = 0;
@@ -298,6 +322,7 @@ fn xad_dfind(key: u64) -> u64 {
 }
 
 // Adds lo:hi to key's debit (a new cell when it has none).
+@insns(88)
 @total fn xad_dadd(i: u64, key: u64, lo: u64, hi: u64) -> u64 {
     let c = i & XAD_DTM;
     if xad_dt[4 * c] == 0 {
@@ -322,6 +347,7 @@ fn xad_dfind(key: u64) -> u64 {
 
 // Takes lo:hi off key's debit; the cell goes (backward shift) with its
 // last transaction.
+@cost(500, "debit-table probe (xad_dfind's 100) and, for a sender's last pooled tx, a backward shift at load <= 0.5 priced at 3 cells of 79 instructions, plus 160 around them")
 fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
     let i = xad_dfind(key) & XAD_DTM;
     if xad_dt[4 * i] != key {
@@ -417,7 +443,9 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
 
 // The head admission checks against: its timestamp (s), base fee and the
 // per-transaction gas cap (0: none).
+@insns(86)
 @total fn xe_adm_head(now: u64, base_fee: u64, gas_cap: u64) -> u64 {
+    xad_hgen = wadd(xad_hgen, 1);
     let i = 0;
     while i < 8 fuel 8 {
         xad_hv[i] = 0;
@@ -432,6 +460,7 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
 
 // ---- u32 arrays ----
 
+@insns(56)
 @total @span(p, n * 4) @pre(i < n) fn xad_st32(p: u64, n: u64, i: u64, v: u64) -> u64 {
     let a = p + i * 4;
     store8(a, v & 255);
@@ -441,6 +470,7 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
     return 0;
 }
 
+@insns(49)
 @total @span(p, n * 4) @pre(i < n) fn xad_ld32(p: u64, n: u64, i: u64) -> u64 {
     let a = p + i * 4;
     return load8(a) | (load8(a + 1) << 8) | (load8(a + 2) << 16) | (load8(a + 3) << 24);
@@ -448,6 +478,7 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
 
 // ---- admission ----
 
+@insns(54)
 @total @span(r, XR_SZ) fn xad_refuse(r: u64, code: u64) -> u64 {
     let f = (xr_flags(r) & 4294901755) | ((code & 255) << 8);
     store64(r + XR_COLF, (load64(r + XR_COLF) & 4294967295) | (f << 32));
@@ -456,6 +487,7 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
 }
 
 // Copies len bytes (len <= sn) from s to d.
+@insns(2291)
 @span(d, XAD_RAWC, s, sn) fn xad_copy(d: u64, s: u64, sn: u64, len: u64) -> u64 {
     if len > sn || len > XAD_RAWC {
         return 0;
@@ -465,14 +497,19 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
         store64(d + i, load64(s + i));
         i = i + 8;
     }
-    while i < len && i < XAD_RAWC && i < sn fuel 512 {
+    // the tail: under 8 bytes (len <= XAD_RAWC and len <= sn, checked above,
+    // so the word loop stopped at len - i < 8)
+    let t = 0;
+    while i < len && i < XAD_RAWC && i < sn && t < 8 fuel 8 {
         store8(d + i, load8(s + i));
         i = i + 1;
+        t = t + 1;
     }
     return 0;
 }
 
 // Copies the 256-byte record s to d.
+@insns(593)
 @total @span(d, XR_SZ, s, XR_SZ) fn xad_copyr(d: u64, s: u64) -> u64 {
     let i = 0;
     while i < 32 fuel 32 {
@@ -484,6 +521,7 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
 
 // 1 when the token at t may run the hot kind at this head (xe_adm_hot,
 // cached per head in 8 cells).
+@insns(4028)
 @span(t, 20) fn xad_hotq(t: u64) -> u64 {
     let w0 = load64(t);
     let w1 = load64(t + 8);
@@ -505,6 +543,7 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
 
 // One record r (its raw bytes at raw + raw_ref, rawn bytes there): its
 // verdict written into r; the pool ref, or XAD_NONE when refused.
+@insns(14435)
 @span(r, XR_SZ, raw, rawn) fn xe_adm_one(r: u64, raw: u64, rawn: u64) -> u64 {
     xad_n_in = wadd(xad_n_in, 1);
     let fl = xr_flags(r);
@@ -599,10 +638,20 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
         return xad_refuse(r, XAD_R_FULL);
     }
     let ri = xe_adm_idx(r + XR_TO);
+    // the hot kind (the kernel's, xe_kern.tl): transfer or transferWithMemo,
+    // no valid_after, a token whose transfer policy is ALLOW_ALL, and token
+    // and fee columns below XE_NTOK; anything else is the general tier
+    let k = (fl >> XR_K_SHIFT) & 15;
     let tc = XR_NOCOL;
-    let hot = xad_hotq(tok);
-    if hot == 1 {
-        tc = xe_adm_col(tok);
+    let hot = 0;
+    if va == 0 && (k == XR_K_TRANSFER || k == XR_K_MEMO) && xad_fcol < XR_NOCOL && xad_hotq(tok) == 1 {
+        tc = xe_adm_col(tok) & 65535;
+        if tc < XR_NOCOL {
+            hot = 1;
+        }
+    }
+    if hot == 0 {
+        tc = XR_NOCOL;
     }
     let top = xad_nf;
     if top == 0 {
@@ -611,9 +660,11 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
     xad_nf = top - 1;
     let ref = xad_fs[top - 1] & XAD_PMK;
     let d = xad_rec(ref);
-    let nf = (fl & 4294901755) | XR_F_ADMIT;
+    // flags kept: hot, sender, the kind (4-7), the calldata offset (16-27);
+    // bit 3, the refusal code and bits 28-31 cleared
+    let nf = (fl & 268370163) | XR_F_ADMIT;
     if hot == 0 {
-        nf = nf & 4294967054;               // the general tier: no hot bit, no hot kind (bits 4-7)
+        nf = nf & 268369926;                // the general tier: no hot bit, no hot kind
     }
     xr_set_colf(r, xr_token_col(r), xr_fee_col(r), nf);
     xad_copyr(d, r);
@@ -636,10 +687,11 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
 // their raw bytes in raw (rawn bytes, each at its record's raw_ref). The
 // admitted refs go to out (u32 each, in arrival order) and to the ready
 // queue; every record gets its verdict. The number admitted.
+@insns(3712543)
 @span(recs, n * XR_SZ, raw, rawn, out, n * 4) fn xe_adm_batch(recs: u64, n: u64, raw: u64, rawn: u64, out: u64) -> u64 {
     let k = 0;
     let i = 0;
-    while i < n && i < XAD_BMAX fuel 65536 {
+    while i < n && i < XAD_BMAX fuel 256 {
         let ref = xe_adm_one(recs + i * XR_SZ, raw, rawn);
         if ref != XAD_NONE && k < n {
             xad_st32(out, n, k, ref);
@@ -652,6 +704,7 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
 
 // Frees pool slot ref (included in a finalized block, or dropped): its
 // pending cell, its debit and the slot. 0, or 1 when ref was not pooled.
+@insns(873)
 fn xad_free(ref: u64) -> u64 {
     if ref >= XAD_POOL {
         return 1;
@@ -675,6 +728,7 @@ fn xad_free(ref: u64) -> u64 {
 
 // A popped ref struck from a block (invalid at execution): it leaves the
 // pool without inclusion. 0, or 1 when ref was not pooled.
+@insns(888)
 fn xe_adm_drop(ref: u64) -> u64 {
     return xad_free(ref);
 }
@@ -693,24 +747,39 @@ fn xe_adm_drop(ref: u64) -> u64 {
     return k;
 }
 
+// The next ref of the ready queue (the requeued ones first), or XAD_NONE.
+@insns(37)
+@total fn xad_pop1() -> u64 {
+    if xad_lh != xad_lt {
+        let r = xad_lq[xad_lh & XAD_PMK];
+        xad_lh = wadd(xad_lh, 1);
+        return r;
+    }
+    if xad_rh != xad_rt {
+        let q = xad_rdq[xad_rh & XAD_PMK];
+        xad_rh = wadd(xad_rh, 1);
+        return q;
+    }
+    return XAD_NONE;
+}
+
 // Up to max refs into out (u32 each): the requeued ones first, in the
 // order requeued, then the ready queue's in arrival order.
 @span(out, max * 4) fn xe_adm_pop(out: u64, max: u64) -> u64 {
     let k = 0;
-    while k < max && xad_lh != xad_lt && k < XAD_POOL fuel 131072 {
-        xad_st32(out, max, k, xad_lq[xad_lh & XAD_PMK]);
-        xad_lh = wadd(xad_lh, 1);
-        k = k + 1;
-    }
-    while k < max && xad_rh != xad_rt && k < XAD_POOL fuel 131072 {
-        xad_st32(out, max, k, xad_rdq[xad_rh & XAD_PMK]);
-        xad_rh = wadd(xad_rh, 1);
+    while k < max && k < XAD_POOL fuel 131072 {
+        let r = xad_pop1();
+        if r == XAD_NONE {
+            break;
+        }
+        xad_st32(out, max, k, r);
         k = k + 1;
     }
     return k;
 }
 
 // A popped ref the kernel deferred: popped again before anything else.
+@insns(40)
 @total fn xe_adm_requeue(ref: u64) -> u64 {
     if wsub(xad_lt, xad_lh) >= XAD_POOL {
         exit(XAD_HALT);              // never: at most XAD_POOL refs exist
@@ -722,10 +791,12 @@ fn xe_adm_drop(ref: u64) -> u64 {
 }
 
 // The pooled record and raw bytes of slot ref (the kernel, the sealer).
+@insns(27)
 @span(return, XR_SZ) fn xe_adm_rec(ref: u64) -> u64 {
     return xad_rec(ref);
 }
 
+@insns(29)
 @span(return, XAD_RAWC) fn xe_adm_raw(ref: u64) -> u64 {
     return xad_raw(ref);
 }
@@ -797,6 +868,11 @@ fn xe_adm_audit() -> u64 {
     xad_aud_bad = bad;
     xad_aud_deb = nd;
     return np;
+}
+
+// The heads seen: a seam's per-head cache key (xe_seam_node.tl).
+@total fn xe_adm_hgen() -> u64 {
+    return xad_hgen;
 }
 
 @total fn xe_adm_pooled() -> u64 {

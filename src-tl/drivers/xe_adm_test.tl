@@ -26,7 +26,7 @@
 const XAT_S = 16;
 const XAT_RM = 1048575;       // rids (replay ids) below 2^20
 const XAT_D = 1000000000000;
-const XAT_B = 300;            // records per batch
+const XAT_B = 256;            // records per batch (XAD_BMAX)
 const XAT_RAWN = 200000;      // the batch's raw bytes
 
 var xat_x: u64;
@@ -310,7 +310,7 @@ fn xat_put(pos: u64, kind: u64) -> u64 {
     let len = 40 + xat_rnd() % 260;
     let shape = 1;
     let outside = 0;
-    let fl = XR_F_HOT | XR_F_SENDER;
+    let fl = XR_F_HOT | XR_F_SENDER | ((1 + xat_rnd() % 2) << XR_K_SHIFT);
     if kind >= 62 && kind < 66 {
         va = wadd(now, 1 + xat_rnd() % 20);
     } else if kind >= 66 && kind < 70 {
@@ -437,7 +437,7 @@ fn xat_pop(k: u64) -> u64 {
         let tk = load64(d + XR_TOKEN + 12) >> 56;
         let wcol = tk;
         let whot = XR_F_HOT;
-        if tk == 2 {
+        if tk == 2 || load64(d + XR_VA) != 0 {
             wcol = XR_NOCOL;
             whot = 0;
         }
