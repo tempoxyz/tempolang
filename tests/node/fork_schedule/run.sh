@@ -42,5 +42,26 @@ seq 1 17 | sed 's/.*/V & 0/' > "$W/want"
 cmp -s "$W/want" "$W/got" || f "1337: not the T13 localnet: $(tr '\n' ' ' < "$W/got")"
 # the drift check bites: a schedule one second off is caught
 printf 'C 42431\nV 18 1795532401\nP\n' | "$W/import" | grep -q '^V 18 1795532401$' || f "V override not applied"
-[ "$fail" = 0 ] && echo "fork_schedule: ok"
+
+# Moderato across T14 (1795532400; first T14 block 45746782): blocks
+# 45746779..45746784 with their prestate (scripts PRE=1 fetch) plus the
+# ValidatorConfigV2 slots the beneficiary check reads at each parent (the
+# prestate tracer leaves out pre-execution reads), imported under the
+# built-in schedule (no V lines). T14's rules start at 45746782 from the
+# schedule, not genesis: the three T13 blocks match Rust's gas and receipts,
+# every T14 block passes the beneficiary check, and only T14 blocks read
+# account config commitments (unavailable in a prestate: no state root here).
+# Canary: 45746782's beneficiary flipped is refused (code beneficiary), and
+# not by the same chain with T14 left out of its V lines.
+gzip -dc $D/moderato_t14.txt.gz > "$W/m.txt"
+{ echo "C 42431"; cat "$W/m.txt"; } | "$W/import" > "$W/m.log" 2>&1 || f "moderato_t14: import exited"
+grep -q '^blocks=6 .* gas_ok=3 receipts_ok=3 ' "$W/m.log" || f "moderato_t14: $(grep '^blocks=' "$W/m.log")"
+! grep -q '^reject' "$W/m.log" || f "moderato_t14: $(grep '^reject' "$W/m.log" | head -3 | tr '\n' ' ')"
+cc=$(awk '$1 == "TXG" && $5 == "U" && $6 == 90 { print $2 }' "$W/m.log" | sort -u | tr '\n' ' ')
+[ "$cc" = "45746782 45746783 45746784 " ] || f "moderato_t14: config commitment reads in blocks: $cc"
+awk '/^B /{on=($2<=45746782)} on' "$W/m.txt" > "$W/m82.txt"
+python3 -I $D/benef_flip.py 45746782 "$W/m82.txt" "$W/flip.txt"
+{ echo "C 42431"; cat "$W/flip.txt"; } | "$W/import" 2>&1 | grep -q '^reject 45746782 executed beneficiary$' || f "moderato_t14: flipped beneficiary not refused"
+{ echo "C 42431"; awk '$1 == "C" { on = ($2 == 42431); next } on && $1 == "V" && $2 != 18' $D/rust_tempo_v1.19.0.txt; cat "$W/flip.txt"; } | "$W/import" 2>&1 | grep -q 'beneficiary' && f "moderato_t14: beneficiary checked with T14 unscheduled"
+[ "$fail" = 0 ] && echo "fork_schedule: moderato_t14 ok" && echo "fork_schedule: ok"
 exit "$fail"
