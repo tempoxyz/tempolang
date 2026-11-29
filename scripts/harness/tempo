@@ -56,6 +56,12 @@
 #   TL_RPC_HOLD, TL_POOL_PENDING  default to 58000 and 120000 for a v2 bundle, 48000 and 56000 with --trusted-peers (the RPC's
 #                             hold and the pool's pending cap past what the pipeline has in flight)
 #   TL_V2_PREWRITE            defaults to 1 for a v2 bundle: a fresh WAL pre-written
+#   TL_SHMEM_THP              advise (the default) or 0: any call that may (the
+#                             harness's setup steps run as root) sets the host's
+#                             shmem transparent huge pages to advise, so the shared
+#                             mappings the node madvises (the record table, its
+#                             indexes) fault 2 MiB at a time in every forked reader;
+#                             the node logs the setting at its start
 #   TL_PIPE                   defaults to 1 for a pipelined bundle (bin/PIPE:
 #                             pack.sh with PIPE_PROPOSE=1)
 #   --tl.dry-run              print the argv and node input, do not start
@@ -403,6 +409,7 @@ run_node() {
   # on the default path)
   if [ -f "$H/bin/PIPE" ] && [ -z "${TL_PIPE:-}" ]; then export TL_PIPE=1; fi
   if [ -z "${TL_STAGES:-}" ]; then export TL_STAGES=1; fi
+  echo "tempo: shmem_enabled $(cat "$thp" 2> /dev/null)" >&2
   exec "${argv[@]}" < "$input"
 }
 
@@ -416,6 +423,15 @@ while [ ${#args[@]} -gt 0 ]; do
 done
 set -- ${args[@]+"${args[@]}"}
 cmd=${1:-}; [ $# -gt 0 ] && shift
+# shmem transparent huge pages (TL_SHMEM_THP): advise on the host when this call
+# may write it. fork(2) copies no page tables of shared memory, so a forked reader
+# (disk3's mempool process, its build and verify children) faults at its first
+# touch of every record-table page; with advise a fault maps 2 MiB (AWS A/B,
+# streamed verify arms, both orders: 26,665 -> 28,382 and 26,345 -> 28,227 tx/s)
+thp=/sys/kernel/mm/transparent_hugepage/shmem_enabled
+if [ "${TL_SHMEM_THP:-advise}" = advise ] && [ -w "$thp" ] && ! grep -q '\[advise\]' "$thp" 2> /dev/null; then
+  echo advise > "$thp" 2> /dev/null && echo "tempo: $cmd: shmem_enabled set to advise" >&2
+fi
 case $cmd in
   --version|-V|version) version ;;
   -h|--help|help|"") echo "usage: tempo [--version] node|init|init-from-binary-dump|regenesis|db|consensus ..." ;;
