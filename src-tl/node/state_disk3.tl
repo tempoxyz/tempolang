@@ -2374,3 +2374,9 @@ fn sf_store_block() -> u64 {
     }
     return d3_n_evict;
 }
+
+// The state tables' far probes since the last take (store/state.tl's; this
+// backend has none).
+@total fn bk_state_far_take() -> u64 {
+    return 0;
+}

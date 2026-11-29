@@ -85,7 +85,9 @@
 //                   (receipts and state roots), seal_us=, lanes= (lanes
 //                   read), ft_aa= ft_n= ft_f= ft_t= (0x76 transactions
 //                   run since the last line and the handler's fast lanes'
-//                   takes: node/handler_ft.tl), wait_us= (node_propose on this thread: the
+//                   takes: node/handler_ft.tl), far= (this process's
+//                   state-table probes past 1,024 cells since the last
+//                   line), wait_us= (node_propose on this thread: the
 //                   critical path), send_us= (the broadcast, done before
 //                   the line), oc_us= (an outcome's computation). The
 //                   build seals what executed by VG_BUILD_MS.
@@ -5223,6 +5225,7 @@ var vg_k_fta: [u8; 8] = "ft_aa";
 var vg_k_ftn: [u8; 8] = "ft_n";
 var vg_k_ftf: [u8; 8] = "ft_f";
 var vg_k_ftt: [u8; 8] = "ft_t";
+var vg_k_far: [u8; 8] = "far";
 var vg_k_wait: [u8; 8] = "wait_us";
 var vg_k_send: [u8; 8] = "send_us";
 var vg_k_oc: [u8; 8] = "oc_us";
@@ -5460,6 +5463,9 @@ var vg_pa_ms: u64;
     vg_kv(bufaddr(vg_k_ftn), 8, hd_ft_take(1));
     vg_kv(bufaddr(vg_k_ftf), 8, hd_ft_take(2));
     vg_kv(bufaddr(vg_k_ftt), 8, hd_ft_take(3));
+    // the state tables' probes past their first 1,024 cells since the last
+    // line (exec/state.tl sx_p_far, store/state.tl st_p_far): about 0
+    vg_kv(bufaddr(vg_k_far), 8, wadd(sx_far_take(), bk_state_far_take()));
     if vg_pace_ms > 0 {
         vg_kv(bufaddr(vg_k_pace), 8, vg_pace_ms);
     }

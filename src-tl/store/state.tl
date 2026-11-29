@@ -612,7 +612,59 @@ var st_mfn: [u8; 16];      // a memfd's name
     return x ^ (x >> 32);
 }
 
+// The cells a table probe walks before it continues in its _far function
+// (@event: counted, outside @insns budgets): the tables are kept at most
+// half full, so a probe this long is a clustering the counter shows (as
+// disk3's record table's V3T_MAXP).
+const ST_MAXP = 1024;
+var st_n_far: u64;               // probes continued past ST_MAXP cells
+
+// The far probes since the last take (the validator's P line's far=, with
+// tl-exec's sx_far_take).
+@total fn bk_state_far_take() -> u64 {
+    let v = st_n_far;
+    st_n_far = 0;
+    return v;
+}
+
+// A probe past ST_MAXP cells (st_pa, st_pc, st_ps: key length kl, record
+// size es) continues here from cell h0, n0 cells walked: a table that
+// clustered this far, counted in st_n_far. Not budgeted (@event): at most
+// half full with st_hfold's spread, no probe reached it in any run.
+@event("probe overflow: counted, not budgeted") @span(tab, cap * 8, key, kl, slab, sb) @pre(kl >= 32 && kl <= 40 && es >= 40 && es <= 4096) fn st_p_far(tab: u64, cap: u64, key: u64, kl: u64, slab: u64, sb: u64, es: u64, h0: u64, n0: u64) -> u64 {
+    let k0 = load64(key);
+    let k1 = load64(key + 8);
+    let k2 = load64(key + 16);
+    let k3 = load64(key + 24);
+    let k4 = 0;
+    if kl == 40 {
+        k4 = load64(key + 32);
+    }
+    let m = wsub(cap, 1);
+    let h = h0 & m;
+    let n = n0;
+    st_n_far = wadd(st_n_far, 1);
+    while n < cap fuel 17592186044416 {
+        if h >= cap {
+            exit(81);
+        }
+        let c = load64(tab + 8 * h);
+        if c == 0 {
+            return h;
+        }
+        let e = st_sl(slab, sb, wsub(c, slab), es);
+        if load64(e) == k0 && load64(e + 8) == k1 && load64(e + 16) == k2 && load64(e + 24) == k3 && (kl == 32 || load64(e + 32) == k4) {
+            return h;
+        }
+        h = wadd(h, 1) & m;
+        n = n + 1;
+    }
+    exit(81);
+    return 0;
+}
+
 // st_probe over the accounts table (a 32-byte key).
+@insns(66665)
 @span(tab, cap * 8, key, 32, slab, sb) fn st_pa(tab: u64, cap: u64, key: u64, slab: u64, sb: u64) -> u64 {
     let k0 = load64(key);
     let k1 = load64(key + 8);
@@ -621,7 +673,7 @@ var st_mfn: [u8; 16];      // a memfd's name
     let m = wsub(cap, 1);
     let h = st_hfold(st_h4(k0, k1, k2, k3)) & m;
     let n = 0;
-    while n < cap fuel 17592186044416 {
+    while n < ST_MAXP fuel ST_MAXP {
         if h >= cap {
             exit(81);
         }
@@ -636,9 +688,12 @@ var st_mfn: [u8; 16];      // a memfd's name
         h = wadd(h, 1) & m;
         n = n + 1;
     }
-    exit(81);
-    return 0;
+    if n >= cap {
+        exit(81);
+    }
+    return st_p_far(tab, cap, key, 32, slab, sb, ST_A_SIZE, h, n);
 }
+
 @span(tab, cap * 8, key, 32) fn st_probe_a(tab: u64, cap: u64, key: u64) -> u64 {
     if st_aslab == 0 {
         exit(81);
@@ -647,6 +702,7 @@ var st_mfn: [u8; 16];      // a memfd's name
 }
 
 // st_probe over the codes table (a 32-byte key).
+@insns(66665)
 @span(tab, cap * 8, key, 32, slab, sb) fn st_pc(tab: u64, cap: u64, key: u64, slab: u64, sb: u64) -> u64 {
     let k0 = load64(key);
     let k1 = load64(key + 8);
@@ -655,7 +711,7 @@ var st_mfn: [u8; 16];      // a memfd's name
     let m = wsub(cap, 1);
     let h = st_hfold(st_h4(k0, k1, k2, k3)) & m;
     let n = 0;
-    while n < cap fuel 17592186044416 {
+    while n < ST_MAXP fuel ST_MAXP {
         if h >= cap {
             exit(81);
         }
@@ -670,9 +726,12 @@ var st_mfn: [u8; 16];      // a memfd's name
         h = wadd(h, 1) & m;
         n = n + 1;
     }
-    exit(81);
-    return 0;
+    if n >= cap {
+        exit(81);
+    }
+    return st_p_far(tab, cap, key, 32, slab, sb, ST_C_SIZE, h, n);
 }
+
 @span(tab, cap * 8, key, 32) fn st_probe_c(tab: u64, cap: u64, key: u64) -> u64 {
     if st_cslab == 0 {
         exit(81);
@@ -682,6 +741,7 @@ var st_mfn: [u8; 16];      // a memfd's name
 
 // st_probe over a slots table (the big one, the overlay or a small one: a
 // 40-byte key, the account record and the slot).
+@insns(72820)
 @span(tab, cap * 8, key, 40, slab, sb) fn st_ps(tab: u64, cap: u64, key: u64, slab: u64, sb: u64) -> u64 {
     let k0 = load64(key);
     let k1 = load64(key + 8);
@@ -692,7 +752,7 @@ var st_mfn: [u8; 16];      // a memfd's name
     let h = wmul(st_h4(k0, k1, k2, k3) ^ k4, 0x9E3779B97F4A7C15);
     h = st_hfold(h ^ (h >> 29)) & m;
     let n = 0;
-    while n < cap fuel 17592186044416 {
+    while n < ST_MAXP fuel ST_MAXP {
         if h >= cap {
             exit(81);
         }
@@ -707,9 +767,12 @@ var st_mfn: [u8; 16];      // a memfd's name
         h = wadd(h, 1) & m;
         n = n + 1;
     }
-    exit(81);
-    return 0;
+    if n >= cap {
+        exit(81);
+    }
+    return st_p_far(tab, cap, key, 40, slab, sb, ST_S_SIZE, h, n);
 }
+
 @span(tab, cap * 8, key, 40) fn st_probe_s(tab: u64, cap: u64, key: u64) -> u64 {
     if st_sslab == 0 {
         exit(81);

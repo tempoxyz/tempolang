@@ -503,11 +503,154 @@ var sx_rs_cnt: u64;      // 1024 words
     return 0;
 }
 
+// A probe walks at most SX_MAXP cells and then continues in sx_p_far (an
+// @event: counted in sx_n_far, outside @insns budgets). The address,
+// storage and transient tables are kept at most half full, so a probe this
+// long is a clustering, not a cost.
+const SX_MAXP = 1024;
+var sx_n_far: u64;               // probes continued past SX_MAXP cells
+
+// A probe past SX_MAXP cells continues here from h0 + p0 to the end of its
+// table (t: 0 the addresses, k the address; 1 storage, 2 transient, account
+// i and key k), returning the key's cell or the empty cell where it goes.
+@event("probe overflow: counted, not budgeted") @total fn sx_p_far(t: u64, i: u64, k: u64, h0: u64, p0: u64) -> u64 {
+    sx_n_far = wadd(sx_n_far, 1);
+    let p = p0;
+    if t == 0 {
+        while p <= SX_AMASK fuel 131072 {
+            let h = (h0 + p) & SX_AMASK;
+            let e = sx_ah(h);
+            if e == 0 {
+                return h;
+            }
+            if e > SX_MAXA {
+                rt_fatal(96); return 0;
+            }
+            if sx_aeq(e - 1, k) {
+                return h;
+            }
+            p = p + 1;
+        }
+        rt_fatal(96);
+        return 0;
+    }
+    if t == 1 {
+        while p <= SX_SMASK fuel 1048576 {
+            let h = (h0 + p) & SX_SMASK;
+            let e = sx_sh(h);
+            if e == 0 {
+                return h;
+            }
+            if e > SX_MAXS {
+                rt_fatal(95); return 0;
+            }
+            if sx_ef(e - 1, 0) == i && w_eq((sx_sto + SX_SE * (e - 1)) + 8, k) {
+                return h;
+            }
+            p = p + 1;
+        }
+        rt_fatal(95);
+        return 0;
+    }
+    while p <= SX_TMASK fuel 4194304 {
+        let h = (h0 + p) & SX_TMASK;
+        let e = sx_th(h);
+        if e == 0 {
+            return h;
+        }
+        if e > SX_MAXT {
+            rt_fatal(95); return 0;
+        }
+        if sx_tf(e - 1, 0) == i && w_eq((sx_ts + SX_TE * (e - 1)) + 8, k) {
+            return h;
+        }
+        p = p + 1;
+    }
+    rt_fatal(95);
+    return 0;
+}
+
+// The far probes since the last take (the validator's P line's far=).
+@total fn sx_far_take() -> u64 {
+    let v = sx_n_far;
+    sx_n_far = 0;
+    return v;
+}
+
+// A new slot for address w at its empty cell h (sx_slot's miss).
+@total @pre(h <= SX_AMASK) fn sx_anew(w: u64, h: u64) -> u64 {
+    let i = sx_n;
+    if i >= SX_MAXA {
+        rt_fatal(96); return 0;
+    }
+    sx_n = i + 1;
+    w_copy(sx_addr + 32 * i, w);
+    w_zero(sx_bal + 32 * i);
+    sx_nonce[i] = 0;
+    sx_code[i] = 0;
+    sx_clen[i] = 0;
+    sx_live[i] = 0;
+    sx_warm[i] = 0;
+    sx_new[i] = 0;
+    sx_dead[i] = 0;
+    sx_touch[i] = 0;
+    sx_gone[i] = 0;
+    sx_cmask[i] = 0;
+    sx_aslot[i] = h;
+    sx_ah_set(h, i + 1);
+    if sx_lists == 1 {
+        sx_nl_add(i);
+    }
+    tp_miss_acct(i);         // tempo.tl: lazy load from the node state (off in state tests)
+    return i;
+}
+
+// A new storage entry for (account i, key k) at its empty cell h (sx_slookup's miss).
+@total @pre(h <= SX_SMASK) fn sx_snew(i: u64, k: u64, h: u64) -> u64 {
+    let n = sx_sn;
+    if n >= SX_MAXS || i >= SX_MAXA {
+        rt_fatal(95); return 0;
+    }
+    sx_sn = n + 1;
+    let a = (sx_sto + SX_SE * n);
+    sx_ef_set(n, 0, i);
+    sx_snext[n] = sx_shead[i];
+    sx_shead[i] = n + 1;
+    if i >= sx_shmax {
+        sx_shmax = i + 1;
+    }
+    w_copy(a + 8, k);
+    w_zero(a + 40);
+    w_zero(a + 72);
+    sx_ef_set(n, 13, 0);
+    sx_ef_set(n, 14, h);
+    sx_ef_set(n, 15, 0);
+    sx_sh_set(h, n + 1);
+    return SX_NEW + n;
+}
+
+// A new transient entry for (account i, key k) at its empty cell h (sx_tfind's miss).
+@total @pre(h <= SX_TMASK) fn sx_tnew(i: u64, k: u64, h: u64) -> u64 {
+    let n = sx_tn;
+    if n >= SX_MAXT {
+        rt_fatal(95); return 0;
+    }
+    sx_tn = n + 1;
+    let a = (sx_ts + SX_TE * n);
+    sx_tf_set(n, 0, i);
+    w_copy(a + 8, k);
+    w_zero(a + 40);
+    sx_tf_set(n, 9, h);
+    sx_th_set(h, n + 1);
+    return n + 1;
+}
+
 // index + 1 of the slot for address w, or 0 when it never had one.
+@insns(28748)
 @total fn sx_lookup(w: u64) -> u64 {
     let h0 = sx_ahash_of(w) & SX_AMASK;
     let p = 0;
-    while p < 131072 fuel 131072 {
+    while p < SX_MAXP fuel SX_MAXP {
         let h = (h0 + p) & SX_AMASK;
         let e = sx_ah(h);
         if e == 0 {
@@ -521,42 +664,22 @@ var sx_rs_cnt: u64;      // 1024 words
         }
         p = p + 1;
     }
-    rt_fatal(96);
-    return 0;
+    let e = sx_ah(sx_p_far(0, 0, w, h0, p) & SX_AMASK);
+    if e > SX_MAXA {
+        rt_fatal(96); return 0;
+    }
+    return e;
 }
 
 // The slot for address w, allocated (not live) when new.
 @total fn sx_slot(w: u64) -> u64 {
     let h0 = sx_ahash_of(w) & SX_AMASK;
     let p = 0;
-    while p < 131072 fuel 131072 {
+    while p < SX_MAXP fuel SX_MAXP {
         let h = (h0 + p) & SX_AMASK;
         let e = sx_ah(h);
         if e == 0 {
-            let i = sx_n;
-            if i >= SX_MAXA {
-                rt_fatal(96); return 0;
-            }
-            sx_n = i + 1;
-            w_copy(sx_addr + 32 * i, w);
-            w_zero(sx_bal + 32 * i);
-            sx_nonce[i] = 0;
-            sx_code[i] = 0;
-            sx_clen[i] = 0;
-            sx_live[i] = 0;
-            sx_warm[i] = 0;
-            sx_new[i] = 0;
-            sx_dead[i] = 0;
-            sx_touch[i] = 0;
-            sx_gone[i] = 0;
-            sx_cmask[i] = 0;
-            sx_aslot[i] = h;
-            sx_ah_set(h, i + 1);
-            if sx_lists == 1 {
-                sx_nl_add(i);
-            }
-            tp_miss_acct(i);         // tempo.tl: lazy load from the node state (off in state tests)
-            return i;
+            return sx_anew(w, h);
         }
         if e > SX_MAXA {
             rt_fatal(96); return 0;
@@ -567,8 +690,16 @@ var sx_rs_cnt: u64;      // 1024 words
         }
         p = p + 1;
     }
-    rt_fatal(96);
-    return 0;
+    let h = sx_p_far(0, 0, w, h0, p) & SX_AMASK;
+    let e = sx_ah(h);
+    if e == 0 {
+        return sx_anew(w, h);
+    }
+    if e > SX_MAXA {
+        rt_fatal(96); return 0;
+    }
+    tp_hit_acct(e - 1);      // tempo.tl: retry a failed soft load
+    return e - 1;
 }
 
 @total fn acct_find(w: u64) -> u64 {
@@ -739,36 +870,18 @@ const SX_NEW = 4294967296;
 // when present, SX_NEW + index for one made just now (zeroed, not loaded),
 // 0 when absent and create is 0. A node state read (the SPF's state_sload)
 // looks entries up here, so the lazy load never re-enters itself.
+@insns(41227)
 fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     let h0 = sx_shash_of(i, k) & SX_SMASK;
     let p = 0;
-    while p < 1048576 fuel 1048576 {
+    while p < SX_MAXP fuel SX_MAXP {
         let h = (h0 + p) & SX_SMASK;
         let e = sx_sh(h);
         if e == 0 {
             if create == 0 {
                 return 0;
             }
-            let n = sx_sn;
-            if n >= SX_MAXS || i >= SX_MAXA {
-                rt_fatal(95); return 0;
-            }
-            sx_sn = n + 1;
-            let a = (sx_sto + SX_SE * n);
-            sx_ef_set(n, 0, i);
-            sx_snext[n] = sx_shead[i];
-            sx_shead[i] = n + 1;
-            if i >= sx_shmax {
-                sx_shmax = i + 1;
-            }
-            w_copy(a + 8, k);
-            w_zero(a + 40);
-            w_zero(a + 72);
-            sx_ef_set(n, 13, 0);
-            sx_ef_set(n, 14, h);
-            sx_ef_set(n, 15, 0);
-            sx_sh_set(h, n + 1);
-            return SX_NEW + n;
+            return sx_snew(i, k, h);
         }
         if e > SX_MAXS {
             rt_fatal(95); return 0;
@@ -778,32 +891,32 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
         }
         p = p + 1;
     }
-    rt_fatal(95);
-    return 0;
+    let h = sx_p_far(1, i, k, h0, p) & SX_SMASK;
+    let e = sx_sh(h);
+    if e == 0 {
+        if create == 0 {
+            return 0;
+        }
+        return sx_snew(i, k, h);
+    }
+    if e > SX_MAXS {
+        rt_fatal(95); return 0;
+    }
+    return e;
 }
 
+@insns(41162)
 @total fn sx_tfind(i: u64, k: u64, create: u64) -> u64 {
     let h0 = sx_shash_of(i, k) & SX_TMASK;
     let p = 0;
-    while p < 1048576 fuel 1048576 {
+    while p < SX_MAXP fuel SX_MAXP {
         let h = (h0 + p) & SX_TMASK;
         let e = sx_th(h);
         if e == 0 {
             if create == 0 {
                 return 0;
             }
-            let n = sx_tn;
-            if n >= SX_MAXT {
-                rt_fatal(95); return 0;
-            }
-            sx_tn = n + 1;
-            let a = (sx_ts + SX_TE * n);
-            sx_tf_set(n, 0, i);
-            w_copy(a + 8, k);
-            w_zero(a + 40);
-            sx_tf_set(n, 9, h);
-            sx_th_set(h, n + 1);
-            return n + 1;
+            return sx_tnew(i, k, h);
         }
         if e > SX_MAXT {
             rt_fatal(95); return 0;
@@ -813,8 +926,18 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
         }
         p = p + 1;
     }
-    rt_fatal(95);
-    return 0;
+    let h = sx_p_far(2, i, k, h0, p) & SX_TMASK;
+    let e = sx_th(h);
+    if e == 0 {
+        if create == 0 {
+            return 0;
+        }
+        return sx_tnew(i, k, h);
+    }
+    if e > SX_MAXT {
+        rt_fatal(95); return 0;
+    }
+    return e;
 }
 
 @total @pre(e < SX_MAXS) fn sx_ent(e: u64) -> u64 {

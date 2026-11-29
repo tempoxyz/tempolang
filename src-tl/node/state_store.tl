@@ -1512,3 +1512,9 @@ fn st_x_fresh() -> u64 {
 fn st_q_step(n: u64) -> u64 {
     return 0;
 }
+
+// The state tables' far probes since the last take (store/state.tl's; this
+// backend has none).
+@total fn bk_state_far_take() -> u64 {
+    return 0;
+}

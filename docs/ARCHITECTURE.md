@@ -5277,6 +5277,15 @@ entry or code bytes past its slab gets IF_UNAVAILABLE (FULL) and changes
 nothing. st_init must be called once before any state_* call (state_open
 calls it); until then every state_* returns IF_UNAVAILABLE.
 
+Probes: st_pa, st_pc and st_ps walk at most ST_MAXP (1,024) cells within
+their @insns budgets (66,665, 66,665 and 72,820 instructions), then
+continue in st_p_far, an @event counted in st_n_far. exec/state.tl's
+address, storage and transient tables do the same (SX_MAXP; sx_lookup,
+sx_slookup and sx_tfind at 28,748, 41,227 and 41,162; sx_p_far,
+sx_n_far). With the tables at most half full a probe that long is a
+clustering, not a cost: the validator's P line prints far= (both
+counters since the last line) so a bench shows it stays 0.
+
 State root. Memory mode (the only mode left, or before
 state_open): an account trie and one storage trie per account
 (mpt_mem.tl nodes, kept across blocks; mm_root_node is swapped to the
