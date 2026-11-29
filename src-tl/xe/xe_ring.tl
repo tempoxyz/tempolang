@@ -523,8 +523,8 @@ unit XqB = xq_btok until fork;
 // Wake the sleeper on word off of region q when its flag at fl is set
 // (read after a fence, unless the region's options skip it); counts the
 // wake at cnt.
-// Budget: 237 instructions on the longest path (tlc check0, the largest over the builds that link this file); target: one fence (call2 today) and one read of the sleeper's flag; the wake syscall only when it is set.
-@insns(237) @total @pre(off <= 4088 && fl <= 4088 && cnt <= 4088) fn xq_kick(q: u64, off: u64, fl: u64, cnt: u64) -> u64 {
+// Budget: 225 instructions on the longest path (tlc check0, the largest over the builds that link this file); target: one fence (call2 today) and one read of the sleeper's flag; the wake syscall only when it is set.
+@insns(225) @total @pre(off <= 4088 && fl <= 4088 && cnt <= 4088) fn xq_kick(q: u64, off: u64, fl: u64, cnt: u64) -> u64 {
     if q >= XQ_MAX {
         return xq_die();
     }
@@ -543,8 +543,8 @@ unit XqB = xq_btok until fork;
 // flag at fl to flv, fence, read the word again and futex-wait (at most
 // the backstop) if it still holds them; counts the sleep at wc and a
 // timeout at tc. 1 when it slept.
-// Budget: 301 instructions on the longest path (tlc check0, the largest over the builds that link this file); target: the flag store, a fence, one futex wait: the slow path.
-@insns(301) @total @pre(off <= 4088 && fl <= 4088 && wc <= 4088 && tc <= 4088) fn xq_sleep(q: u64, off: u64, seen: u64, fl: u64, flv: u64, wc: u64, tc: u64) -> u64 {
+// Budget: 288 instructions on the longest path (tlc check0, the largest over the builds that link this file); target: the flag store, a fence, one futex wait: the slow path.
+@insns(288) @total @pre(off <= 4088 && fl <= 4088 && wc <= 4088 && tc <= 4088) fn xq_sleep(q: u64, off: u64, seen: u64, fl: u64, flv: u64, wc: u64, tc: u64) -> u64 {
     let r = xq_reg(q);
     store64(r + fl, flv);
     xo_fence();
@@ -607,8 +607,8 @@ session XqBatch {
 }
 
 // Reserve up to want free entries of p's ring: their count n (0: full).
-// Budget: 104 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~40: the cached tail, the shared tail line only when the cache says short.
-@insns(104) @total fn xq_reserve(p: XqP, want: u64) -> RgFree {
+// Budget: 92 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~40: the cached tail, the shared tail line only when the cache says short.
+@insns(92) @total fn xq_reserve(p: XqP, want: u64) -> RgFree {
     let q = xq_qof(p, XQ_K_RING);
     return xq_free(q, want);
 }
@@ -618,8 +618,8 @@ session XqBatch {
 }
 
 // Entry i (< n) of the reservation f, k bytes of it (k <= the ring's esz).
-// Budget: 79 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~15: one masked entry address.
-@insns(79) @total @span(return, k) fn xq_slot(p: XqP, f: RgFree, i: u64, k: u64) -> u64 {
+// Budget: 76 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~15: one masked entry address.
+@insns(76) @total @span(return, k) fn xq_slot(p: XqP, f: RgFree, i: u64, k: u64) -> u64 {
     let q = xq_qof(p, XQ_K_RING);
     if i >= f {
         xq_die();
@@ -631,8 +631,8 @@ session XqBatch {
 // for region q: with non-temporal stores when it has XQ_O_NT (whole words;
 // the tail plainly), marking a fence due before the next publish; else
 // plain stores, a line (8 words) per step.
-// Budget: 8306 instructions on the longest path (tlc check0, the largest over the builds that link this file). Constant at k <= XQ_ESZMAX: a linear form in k counts one trip of the copy loop per byte of k (161 per byte), whatever its step.
-@insns(8306) @total @span(d, k, s, k) @pre(k <= XQ_ESZMAX) fn xq_cp(q: u64, d: u64, s: u64, k: u64) -> u64 {
+// Budget: 197 + 1363 * k / 64 instructions on the longest path (tlc check0, the largest over the builds that link this file): the 64-byte loop steps j by 64, so its body counts once per 64 bytes of k; the word and byte tails are constant.
+@insns(197 + 1363 * k / 64) @total @span(d, k, s, k) @pre(k <= XQ_ESZMAX) fn xq_cp(q: u64, d: u64, s: u64, k: u64) -> u64 {
     let j = 0;
     if q < XQ_MAX && (xq_opt[q] & XQ_O_NT) != 0 && k >= 8 {
         xo_ntcpy(d, s, k);
@@ -671,27 +671,28 @@ session XqBatch {
 // end on a step ends with one more step over its last 4096 bytes, which
 // writes again the same bytes of the step before (a sub-span of constant
 // length the checker proves, so no trusted sub-span leaf).
-// Budget: 2140077 instructions on the longest path (tlc check0, the largest over the builds that link this file). Constant at k <= XQ_RUNMAX, as xq_cp.
-@insns(2140077) @total @span(d, k, s, k) @pre(k <= XQ_RUNMAX) fn xq_copy(q: u64, d: u64, s: u64, k: u64) -> u64 {
+// Budget: 87473 + 43723 * k / 2048 instructions on the longest path (tlc check0, the largest over the builds that link this file): one xq_cp of 4096 bytes per 4096 bytes of k, plus the closing step's 4096 bytes.
+@insns(87473 + 43723 * k / 2048) @total @span(d, k, s, k) @pre(k <= XQ_RUNMAX) fn xq_copy(q: u64, d: u64, s: u64, k: u64) -> u64 {
     if k <= XQ_ESZMAX {
-        return xq_cp(q, d, s, k);
-    }
-    let j = 0;
-    while j < k && j + 4096 <= k fuel 256 {
-        xq_cp(q, d + j, s + j, 4096);
-        j = j + 4096;
-    }
-    let e = k - 4096;
-    if j < k && e + 4096 <= k {
-        xq_cp(q, d + e, s + e, 4096);
+        xq_cp(q, d, s, k);
+    } else {
+        let j = 0;
+        while j < k && j + 4096 <= k fuel 256 {
+            xq_cp(q, d + j, s + j, 4096);
+            j = j + 4096;
+        }
+        let e = k - 4096;
+        if j < k && e + 4096 <= k {
+            xq_cp(q, d + e, s + e, 4096);
+        }
     }
     return 0;
 }
 
 // Write entry i (< n) of the reservation f from the k bytes at src (k <=
 // the ring's esz): non-temporal stores when the ring has XQ_O_NT.
-// Budget: 8424 instructions on the longest path (tlc check0, the largest over the builds that link this file); target: <= 24 per 64-byte entry (8 load/store pairs) beside the slot; today ~95 per line over k <= 4096 (codegen). Constant at k <= XQ_ESZMAX, as xq_cp.
-@insns(8424) @total @span(src, k) @pre(k <= XQ_ESZMAX) fn xq_put(p: XqP, f: RgFree, i: u64, src: u64, k: u64) -> u64 {
+// Budget: 306 + 1363 * k / 64 instructions on the longest path (tlc check0, the largest over the builds that link this file); target: <= 24 per 64-byte entry (8 load/store pairs) beside the slot; today ~21 per byte (codegen), as xq_cp.
+@insns(306 + 1363 * k / 64) @total @span(src, k) @pre(k <= XQ_ESZMAX) fn xq_put(p: XqP, f: RgFree, i: u64, src: u64, k: u64) -> u64 {
     let q = xq_qof(p, XQ_K_RING);
     let e = xq_slot(p, f, i, k);
     return xq_cp(q, e, src, k);
@@ -718,16 +719,16 @@ session XqBatch {
 // i (i = 0, then i = that length while i < n), xq_wbase its address for
 // bytes = entries * esz, so a producer writes a piece with plain loads and
 // stores at base + k * esz: no call and no check per entry.
-// Budget: 55 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~20: where the piece ends (the run or the ring).
-@insns(55) @total fn xq_wseg(p: XqP, f: RgFree, i: u64) -> u64 {
+// Budget: 50 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~20: where the piece ends (the run or the ring).
+@insns(50) @total fn xq_wseg(p: XqP, f: RgFree, i: u64) -> u64 {
     let q = xq_qof(p, XQ_K_RING);
     return xq_seg(q, xq_ph[q], f + 0, i);
 }
 
 // The address of entries [i, i + bytes / esz) of the reservation f; bytes
 // at most xq_wseg(p, f, i) * esz.
-// Budget: 133 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~30: the piece's address, checked once for the whole piece.
-@insns(133) @total @span(return, bytes) fn xq_wbase(p: XqP, f: RgFree, i: u64, bytes: u64) -> u64 {
+// Budget: 119 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~30: the piece's address, checked once for the whole piece.
+@insns(119) @total @span(return, bytes) fn xq_wbase(p: XqP, f: RgFree, i: u64, bytes: u64) -> u64 {
     let q = xq_qof(p, XQ_K_RING);
     let seg = xq_seg(q, xq_ph[q], f + 0, i);
     if seg > XQ_CAPMAX || bytes > (seg << xq_esh[q]) {
@@ -738,8 +739,8 @@ session XqBatch {
 
 // Write a piece from the bytes at src (bytes as xq_wbase): one copy, with
 // non-temporal stores when the ring has XQ_O_NT.
-// Budget: 2140741 instructions on the longest path (tlc check0, the largest over the builds that link this file); target: <= 24 per 64 bytes over bytes <= XQ_RUNMAX; today ~95 per line (codegen). Constant at bytes <= XQ_RUNMAX, as xq_cp.
-@insns(2140741) @total @span(src, bytes) @pre(bytes <= XQ_RUNMAX) fn xq_putn(p: XqP, f: RgFree, i: u64, src: u64, bytes: u64) -> u64 {
+// Budget: 87615 + 43723 * bytes / 2048 instructions on the longest path (tlc check0, the largest over the builds that link this file); target: <= 24 per 64 bytes; today ~21 per byte (codegen), as xq_copy.
+@insns(87615 + 43723 * bytes / 2048) @total @span(src, bytes) @pre(bytes <= XQ_RUNMAX) fn xq_putn(p: XqP, f: RgFree, i: u64, src: u64, bytes: u64) -> u64 {
     let q = xq_qof(p, XQ_K_RING);
     let d = xq_wbase(p, f, i, bytes);
     return xq_copy(q, d, src, bytes);
@@ -748,8 +749,8 @@ session XqBatch {
 // Publish the first k (<= n) entries of the reservation f: an sfence when
 // non-temporal stores are pending, one store of the head, then a wake when
 // the consumer sleeps. The entries published.
-// Budget: 431 instructions on the longest path (tlc check0, the largest over the builds that link this file); target: ~40-60 beside one fence: one head store, then the consumer's sleep flag.
-@insns(431) @total fn xq_pub(p: XqP, f: RgFree, k: u64) -> u64 {
+// Budget: 408 instructions on the longest path (tlc check0, the largest over the builds that link this file); target: ~40-60 beside one fence: one head store, then the consumer's sleep flag.
+@insns(408) @total fn xq_pub(p: XqP, f: RgFree, k: u64) -> u64 {
     let q = xq_qof(p, XQ_K_RING);
     if k > f {
         return xq_die();
@@ -769,14 +770,14 @@ session XqBatch {
 // the tail with a pause each, then one futex sleep on the tail (at most the
 // backstop). The free entries, at most want (fewer when the sleep ended
 // first: the caller loops).
-// Budget: 551 + 173 * polls instructions on the longest path (tlc check0, the largest over the builds that link this file); target: <= XQ_PMAX polls of (pause + the cached tail), then one futex sleep.
-@insns(551 + 173 * polls) @total fn xq_wait_room(p: XqP, want: u64, polls: u64) -> u64 {
+// Budget: 514 + 168 * polls instructions on the longest path (tlc check0, the largest over the builds that link this file); target: <= XQ_PMAX polls of (pause + the cached tail), then one futex sleep.
+@insns(514 + 168 * polls) @total fn xq_wait_room(p: XqP, want: u64, polls: u64) -> u64 {
     let q = xq_qof(p, XQ_K_RING);
     return xq_room_wait(q, want, polls);
 }
 
-// Budget: 515 + 173 * polls instructions on the longest path (tlc check0, the largest over the builds that link this file).
-@insns(515 + 173 * polls) @total fn xq_room_wait(q: u64, want: u64, polls: u64) -> u64 {
+// Budget: 486 + 168 * polls instructions on the longest path (tlc check0, the largest over the builds that link this file).
+@insns(486 + 168 * polls) @total fn xq_room_wait(q: u64, want: u64, polls: u64) -> u64 {
     if q >= XQ_MAX {
         return 0;
     }
@@ -826,8 +827,8 @@ session XqBatch {
 }
 
 // Peek up to max published entries of c's ring: their count n (0: empty).
-// Budget: 122 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~40: the cached head, the shared head line only when the cache says empty.
-@insns(122) @total fn xq_peek(c: XqC, max: u64) -> RgFull {
+// Budget: 113 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~40: the cached head, the shared head line only when the cache says empty.
+@insns(113) @total fn xq_peek(c: XqC, max: u64) -> RgFull {
     let q = xq_qof(c, XQ_K_RING);
     let a = xq_have(q);
     if a > max {
@@ -845,8 +846,8 @@ session XqBatch {
 }
 
 // Entry i (< n) of the run f, k bytes of it (k <= the ring's esz).
-// Budget: 79 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~15: one masked entry address.
-@insns(79) @total @span(return, k) fn xq_at(c: XqC, f: RgFull, i: u64, k: u64) -> u64 {
+// Budget: 76 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~15: one masked entry address.
+@insns(76) @total @span(return, k) fn xq_at(c: XqC, f: RgFull, i: u64, k: u64) -> u64 {
     let q = xq_qof(c, XQ_K_RING);
     if i >= f {
         xq_die();
@@ -855,14 +856,14 @@ session XqBatch {
 }
 
 // The consumer's pieces, as xq_wseg and xq_wbase.
-// Budget: 55 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~20: where the piece ends (the run or the ring).
-@insns(55) @total fn xq_rseg(c: XqC, f: RgFull, i: u64) -> u64 {
+// Budget: 50 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~20: where the piece ends (the run or the ring).
+@insns(50) @total fn xq_rseg(c: XqC, f: RgFull, i: u64) -> u64 {
     let q = xq_qof(c, XQ_K_RING);
     return xq_seg(q, xq_ct[q], f + 0, i);
 }
 
-// Budget: 133 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~30: the piece's address, checked once for the whole piece.
-@insns(133) @total @span(return, bytes) fn xq_rbase(c: XqC, f: RgFull, i: u64, bytes: u64) -> u64 {
+// Budget: 119 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~30: the piece's address, checked once for the whole piece.
+@insns(119) @total @span(return, bytes) fn xq_rbase(c: XqC, f: RgFull, i: u64, bytes: u64) -> u64 {
     let q = xq_qof(c, XQ_K_RING);
     let seg = xq_seg(q, xq_ct[q], f + 0, i);
     if seg > XQ_CAPMAX || bytes > (seg << xq_esh[q]) {
@@ -873,8 +874,8 @@ session XqBatch {
 
 // Release the first k (<= n) entries of the run f: one store of the tail,
 // then a wake when the producer waits for room. The entries released.
-// Budget: 304 instructions on the longest path (tlc check0, the largest over the builds that link this file); target: ~40-60 beside one fence: one tail store, then the producer's sleep flag.
-@insns(304) @total fn xq_rel(c: XqC, f: RgFull, k: u64) -> u64 {
+// Budget: 287 instructions on the longest path (tlc check0, the largest over the builds that link this file); target: ~40-60 beside one fence: one tail store, then the producer's sleep flag.
+@insns(287) @total fn xq_rel(c: XqC, f: RgFull, k: u64) -> u64 {
     let q = xq_qof(c, XQ_K_RING);
     if k > f {
         return xq_die();
@@ -890,8 +891,8 @@ session XqBatch {
 // then one futex sleep on the head (at most the backstop). The entries
 // available (0 when the sleep ended with none: the caller loops, and may
 // look at other work between).
-// Budget: 473 + 154 * polls instructions on the longest path (tlc check0, the largest over the builds that link this file); target: <= XQ_PMAX polls of (pause + the cached head), then one futex sleep.
-@insns(473 + 154 * polls) @total fn xq_wait(c: XqC, polls: u64) -> u64 {
+// Budget: 446 + 148 * polls instructions on the longest path (tlc check0, the largest over the builds that link this file); target: <= XQ_PMAX polls of (pause + the cached head), then one futex sleep.
+@insns(446 + 148 * polls) @total fn xq_wait(c: XqC, polls: u64) -> u64 {
     let q = xq_qof(c, XQ_K_RING);
     let a = xq_have(q);
     let i = 0;
@@ -949,8 +950,8 @@ session XqBatch {
 
 // The offset of len (1..size) contiguous bytes of p's arena, XQ_NONE when
 // the arena has no room for them (and their padding) now.
-// Budget: 207 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~40: the padding, the cached tail, one head store.
-@insns(207) @total fn xq_aput(p: XqP, len: u64) -> u64 {
+// Budget: 186 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~40: the padding, the cached tail, one head store.
+@insns(186) @total fn xq_aput(p: XqP, len: u64) -> u64 {
     let a = xq_qof(p, XQ_K_ARENA);
     let sz = wadd(xq_mask[a], 1);
     if len == 0 || len > sz {
@@ -973,8 +974,8 @@ session XqBatch {
 
 // Wait until len bytes (with their padding) fit, as xq_wait_room: 1 when
 // they fit.
-// Budget: 614 + 173 * polls instructions on the longest path (tlc check0, the largest over the builds that link this file); target: <= XQ_PMAX polls of (pause + the cached tail), then one futex sleep.
-@insns(614 + 173 * polls) @total fn xq_await(p: XqP, len: u64, polls: u64) -> u64 {
+// Budget: 572 + 168 * polls instructions on the longest path (tlc check0, the largest over the builds that link this file); target: <= XQ_PMAX polls of (pause + the cached tail), then one futex sleep.
+@insns(572 + 168 * polls) @total fn xq_await(p: XqP, len: u64, polls: u64) -> u64 {
     let a = xq_qof(p, XQ_K_ARENA);
     let l2 = xq_alen(a, len);
     let need = wadd(xq_apad(a, xq_ph[a], l2), l2);
@@ -985,8 +986,8 @@ session XqBatch {
 }
 
 // The producer's view of bytes [off, off + len) it reserved.
-// Budget: 93 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~20: the reserved bytes' address.
-@insns(93) @total @span(return, len) fn xq_aw(p: XqP, off: u64, len: u64) -> u64 {
+// Budget: 87 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~20: the reserved bytes' address.
+@insns(87) @total @span(return, len) fn xq_aw(p: XqP, off: u64, len: u64) -> u64 {
     let a = xq_qof(p, XQ_K_ARENA);
     let back = wsub(xq_ph[a], off);
     if back > wadd(xq_mask[a], 1) || back < len {
@@ -998,16 +999,17 @@ session XqBatch {
 // Write the reserved bytes [off, off + len) from the len bytes at src:
 // non-temporal stores when the arena has XQ_O_NT (the record ring's next
 // xq_pub fences them).
-// Budget: 9068 instructions on the longest path (tlc check0, the largest over the builds that link this file); target: <= 24 per 64 bytes (whole lines; non-temporal on an XQ_O_NT arena). Constant at len <= XQ_ESZMAX, as xq_cp.
-@insns(9068) @total @span(src, len) @pre(len <= XQ_ESZMAX) fn xq_acopy(p: XqP, off: u64, src: u64, len: u64) -> u64 {
+// Budget: 958 + 1363 * len / 64 instructions on the longest path (tlc check0, the largest over the builds that link this file): the larger of xq_cp's and xq_ntlines' forms; target: <= 24 per 64 bytes (whole lines; non-temporal on an XQ_O_NT arena).
+@insns(958 + 1363 * len / 64) @total @span(src, len) @pre(len <= XQ_ESZMAX) fn xq_acopy(p: XqP, off: u64, src: u64, len: u64) -> u64 {
     let a = xq_qof(p, XQ_K_ARENA);
     let w = xq_aw(p, off, len);
     if (xq_opt[a] & XQ_O_NT) != 0 && len <= XQ_NTLMAX {
         xq_ntlines(xq_abyte(a, off, xq_alen(a, len)), src, len);
         xq_ntpend = 1;
-        return 0;
+    } else {
+        xq_cp(a, w, src, len);
     }
-    return xq_cp(a, w, src, len);
+    return 0;
 }
 
 var xq_tw: [u8; 8];
@@ -1016,10 +1018,12 @@ var xq_z64: [u8; 64];
 // Whole lines at d (its len rounded up to 64 bytes, which an XQ_O_NT
 // arena reserved) from the len bytes at s, all with non-temporal stores:
 // the words, the tail bytes as one word, then zeros to the line's end.
-// Budget: 8854 instructions on the longest path (tlc check0, the largest over the builds that link this file).
-@insns(8854) @pre(len <= XQ_NTLMAX) @trusted("d maps (len + 63) & ~63 bytes (xq_abyte over the line-rounded reservation xq_aput made) and s maps len (the caller's span): xo_ntcpy writes d[0, len & ~7) from s, then one word built in the 8-byte xq_tw from s's last len & 7 bytes at d + (len & ~7), then zeros from the 64-byte xq_z64 up to the rounded end; reads s only below len") fn xq_ntlines(d: u64, s: u64, len: u64) -> u64 {
+// xo_ntcpy is passed len (it copies len & ~7 = w bytes either way) and
+// the zeros r & 63 (r <= 56), so the budget is linear in len.
+// Budget: 757 + len instructions on the longest path (tlc check0, the largest over the builds that link this file): xo_ntcpy's 8 + len over the words, the tail bytes and at most 56 bytes of zeros.
+@insns(757 + len) @pre(len <= XQ_NTLMAX) @trusted("d maps (len + 63) & ~63 bytes (xq_abyte over the line-rounded reservation xq_aput made) and s maps len (the caller's span): xo_ntcpy writes d[0, len & ~7) from s, then one word built in the 8-byte xq_tw from s's last len & 7 bytes at d + (len & ~7), then zeros from the 64-byte xq_z64 up to the rounded end; reads s only below len") fn xq_ntlines(d: u64, s: u64, len: u64) -> u64 {
     let w = len - (len & 7);
-    xo_ntcpy(d, s, w);
+    xo_ntcpy(d, s, len);
     let e = w;
     if (len & 7) != 0 {
         store64(bufaddr(xq_tw), 0);
@@ -1032,21 +1036,21 @@ var xq_z64: [u8; 64];
         e = w + 8;
     }
     let r = ((len + 63) & 18446744073709551552) - e;
-    xo_ntcpy(d + e, bufaddr(xq_z64), r);
+    xo_ntcpy(d + e, bufaddr(xq_z64), r & 63);
     return 0;
 }
 
 // A reader's view of bytes [off, off + len) of arena a (any process, after
 // it read the record that carried off).
-// Budget: 68 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~15: the record's bytes' address.
-@insns(68) @total @span(return, len) fn xq_ar(a: u64, off: u64, len: u64) -> u64 {
+// Budget: 63 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~15: the record's bytes' address.
+@insns(63) @total @span(return, len) fn xq_ar(a: u64, off: u64, len: u64) -> u64 {
     return xq_abyte(a, off, len);
 }
 
 // Release every byte of c's arena before offset e (a record's end, in
 // order): one store of the tail, then a wake when the producer waits.
-// Budget: 308 instructions on the longest path (tlc check0, the largest over the builds that link this file); target: ~40-60 beside one fence: one tail store, then the producer's sleep flag.
-@insns(308) @total fn xq_arel(c: XqC, e: u64) -> u64 {
+// Budget: 288 instructions on the longest path (tlc check0, the largest over the builds that link this file); target: ~40-60 beside one fence: one tail store, then the producer's sleep flag.
+@insns(288) @total fn xq_arel(c: XqC, e: u64) -> u64 {
     let a = xq_qof(c, XQ_K_ARENA);
     let r = xq_reg(a);
     if e < xq_ct[a] || e > load64(r + XQ_HEAD) {
@@ -1088,8 +1092,8 @@ var xq_z64: [u8; 64];
 }
 
 // Arrive at the next generation: its number g.
-// Budget: 1912 instructions on the longest path (tlc check0, the largest over the builds that link this file); target: ~10 beside one fence: one generation store, then the waiters' flags (n <= 16).
-@insns(1912) @total fn xq_barrive(t: XqB) -> u64 {
+// Budget: 1850 instructions on the longest path (tlc check0, the largest over the builds that link this file); target: ~10 beside one fence: one generation store, then the waiters' flags (n <= 16).
+@insns(1850) @total fn xq_barrive(t: XqB) -> u64 {
     let b = xq_bof(t);
     let i = xq_bme(t);
     let r = xq_reg(b);
@@ -1117,8 +1121,8 @@ var xq_z64: [u8; 64];
 
 // Wait until word off of barrier b reaches g: polls spins, then sleeps
 // with flag value flv (each at most the backstop). Sleeps taken.
-// Budget: 371634930188357 + 115 * polls instructions on the longest path (tlc check0, the largest over the builds that link this file). The constant is the XQ_FUEL sleeps of a wait until g arrives; xq_bstep is the bounded step.
-@insns(371634930188357 + 115 * polls) @total @pre(off <= 4088 && i < XQ_BMAX) fn xq_bspin(b: u64, i: u64, off: u64, g: u64, flv: u64, polls: u64) -> u64 {
+// Budget: 354042744143934 + 112 * polls instructions on the longest path (tlc check0, the largest over the builds that link this file). The constant is the XQ_FUEL sleeps of a wait until g arrives; xq_bstep is the bounded step.
+@insns(354042744143934 + 112 * polls) @total @pre(off <= 4088 && i < XQ_BMAX) fn xq_bspin(b: u64, i: u64, off: u64, g: u64, flv: u64, polls: u64) -> u64 {
     let r = xq_reg(b);
     let x = load64(r + off);
     let k = 0;
@@ -1137,8 +1141,8 @@ var xq_z64: [u8; 64];
 }
 
 // Wait until every participant arrived at g (xq_barrive's). Sleeps taken.
-// Budget: 6317793813204278 + 1955 * polls instructions on the longest path (tlc check0, the largest over the builds that link this file). The constant is xq_bspin's XQ_FUEL sleeps per participant; xq_bstep is the bounded step.
-@insns(6317793813204278 + 1955 * polls) @total fn xq_bawait(t: XqB, g: u64, polls: u64) -> u64 {
+// Budget: 6018726650448973 + 1904 * polls instructions on the longest path (tlc check0, the largest over the builds that link this file). The constant is xq_bspin's XQ_FUEL sleeps per participant; xq_bstep is the bounded step.
+@insns(6018726650448973 + 1904 * polls) @total fn xq_bawait(t: XqB, g: u64, polls: u64) -> u64 {
     let b = xq_bof(t);
     let i = xq_bme(t);
     let r = xq_reg(b);
@@ -1185,8 +1189,8 @@ var xq_z64: [u8; 64];
 // it returns 1), else 0 after at most polls pause-spins and one futex sleep
 // (at most the backstop) on the first word still short; polls <= XQ_PMAX. For callers that
 // must bound each wait (the topology's supervisors and budgets).
-// Budget: 2556 + 114 * polls instructions on the longest path (tlc check0, the largest over the builds that link this file); target: <= XQ_PMAX polls of (pause + one word), then one futex sleep.
-@insns(2556 + 114 * polls) @total @pre(polls <= XQ_PMAX) fn xq_bstep(t: XqB, g: u64, polls: u64) -> u64 {
+// Budget: 2429 + 111 * polls instructions on the longest path (tlc check0, the largest over the builds that link this file); target: <= XQ_PMAX polls of (pause + one word), then one futex sleep.
+@insns(2429 + 111 * polls) @total @pre(polls <= XQ_PMAX) fn xq_bstep(t: XqB, g: u64, polls: u64) -> u64 {
     let b = xq_bof(t);
     let i = xq_bme(t);
     let r = xq_reg(b);
@@ -1246,8 +1250,8 @@ var xq_z64: [u8; 64];
 }
 
 // Arrive and wait: the generation passed.
-// Budget: 6317793813206212 + 1955 * polls instructions on the longest path (tlc check0, the largest over the builds that link this file). As xq_bawait.
-@insns(6317793813206212 + 1955 * polls) @total fn xq_bar(t: XqB, polls: u64) -> u64 {
+// Budget: 6018726650450841 + 1904 * polls instructions on the longest path (tlc check0, the largest over the builds that link this file). As xq_bawait.
+@insns(6018726650450841 + 1904 * polls) @total fn xq_bar(t: XqB, polls: u64) -> u64 {
     let g = xq_barrive(t);
     xq_bawait(t, g, polls);
     return g;
