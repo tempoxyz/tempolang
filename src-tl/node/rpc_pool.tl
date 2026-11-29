@@ -77,7 +77,7 @@ var pl_bcap: [u64; PL_N];          // and its capacity
 var pl_hash: u64;                  // PL_N x 32
 var pl_from: u64;                  // PL_N x 32 (20 used)
 var pl_nk: u64;                    // PL_N x 32: the nonce key (zero for the account nonce)
-var pl_count: u64;
+@capacity(PL_N, fatal) var pl_count: u64;   // used slots; pl_put exits when all PL_N are
 var pl_seqn: u64;
 var pl_buf: u64;                   // PL_BUFCAP: the request's bytes
 var pl_txb: u64;                   // PL_BUFCAP + 32: the decode form
@@ -1498,8 +1498,11 @@ fn pl_rawp(i: u64) -> u64 {
 }
 
 @ensures(pl_count == old(pl_count) + 1 && pl_seqn == old(pl_seqn) + 1 && pl_nput == old(pl_nput) + 1) fn pl_put(i: u64, n: u64, h32: u64) -> u64 {
-    if i >= PL_N {
-        exit(99);                  // never: slots are below PL_N
+    if i >= PL_N || pl_count >= PL_N {
+        exit(99);                  // never: slots are below PL_N, and pl_count counts the used ones
+    }
+    if pl_seqn == 18446744073709551615 || pl_nput == 18446744073709551615 {
+        exit(99);                  // never: one put a nanosecond would take 584 years
     }
     if n > PL_SMALL {
         if pl_big[i] == 0 || pl_bcap[i] < n {
@@ -1625,6 +1628,9 @@ fn pl_rawp(i: u64) -> u64 {
     pl_cb[cx] = wsub(pl_cb[cx], pl_len[i]);
     pl_used[i] = 0;
     pl_new[i] = 0;
+    if pl_count == 0 {
+        exit(99);                       // never: slot i was used, so pl_count counts it
+    }
     pl_count = pl_count - 1;
     if pl_nfr >= PL_N {
         exit(99);                       // never: a removed slot was taken from the free list
@@ -2942,6 +2948,9 @@ fn pl_announce(i: u64) -> u64 {
     }
     pla_ring_once();
     let n = pl_len[i];
+    if n > PL_BUFCAP {
+        exit(99);                  // never: pl_put copied the entry out of pl_buf
+    }
     if pla_pos % PL_ABYTES + n > PL_ABYTES {
         pla_pos = wmul(wadd(pla_pos / PL_ABYTES, 1), PL_ABYTES);
     }
