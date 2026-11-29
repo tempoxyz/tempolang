@@ -13,7 +13,7 @@ S=src-tl
 STATE_FILES=${STATE_FILES:-full}
 export STATE_FILES
 . "$S/node/sources.sh" > /dev/null
-HEAD="$S/rt.tl $S/node/hex.tl"
+HEAD="$S/rt.tl $S/sys.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 NBP="$S/drivers/node_build_prop.tl"
 # the store interface: the in-memory fake for STATE_FILES=full only; disk3

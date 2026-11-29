@@ -59,50 +59,54 @@
 // TL_PAR set followed by node/import.tl's par_* fields.
 
 // the proposed block's bytes when the proposal hook keeps them elsewhere
-// (drivers/node_build_xe.tl: xe's block buffer), else pr_buf
+// (drivers/node_build_xe.tl: xe's block buffer), else pr_buf: main sets it
+// to pr_buf, so it is a span global of PR_CAP bytes (xe's XPP_CAP)
 var nb_blk: u64;
 var nb_blk_n: u64;
-var nb_args: [u8; 32];
 const NB_WN = 512;
 var nb_w: [u8; NB_WN] = "admit_us post_us prop_us cls_us lres_us merge_us exec_us root_us seal_us fin_us live blocks txs gas built all_built total_us tx_per_s mgas_per_s admit_tx_s select_tx_s exec_tx_s root_tx_s seal_tx_s fin_tx_s prop_other_us p50_txs max_txs rcw_hit skip cut left wait_us fill_us dump_us e_wait_us s_wait_us apply_tx_s fill_tx_s dump_tx_s pipe s_busy_us sealer k_apply_tx_s k_root_tx_s k_rroot_tx_s k_txr_tx_s k_seal_tx_s k_fin_tx_s k_wait_us k_busy_us e_kwait_us k_slow k_retry k_bad k_reorg k_dead lwalk ";
-var nb_clk: u64;
-var nb_e_nonce: u64;        // 8
+var nb_clk: [u8; 16];       // clock_gettime's timespec
+var nb_e_nonce: [u8; 64];   // 8
 var nb_e_ts: u64;
 var nb_e_gl: u64;
 var nb_e_bf: u64;
 var nb_e_fl: u64;
 var nb_e_bu: u64;
 var nb_e_xb: u64;
-var nb_e_diff: u64;         // 32
-var nb_e_mix: u64;          // 32
-var nb_e_cb: u64;           // 32 (20 used)
-var nb_e_extra: u64;        // 65536
+var nb_e_diff: [u8; 64];    // 32
+var nb_e_mix: [u8; 64];     // 32
+var nb_e_cb: [u8; 64];      // 32 (20 used)
+const NB_EXN = 65536;
+var nb_e_extra: [u8; NB_EXN];
 var nb_e_xn: u64;
-var nb_e_zero: u64;         // 256 zero bytes
-var nb_e_root: u64;         // 32
+var nb_e_zero: [u8; 256];   // 256 zero bytes
+var nb_e_root: [u8; 64];    // 32
 var nb_e_req: [u8; 64] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+var nb_e_rq: [u8; 32];      // nb_e_req's bytes
+const NB_G0 = 131072;       // block 0's bytes: a header with at most NB_EXN bytes of extra data
+var nb_g0: [u8; NB_G0];
 const NB_TXN = 4194304;     // transactions held
 const NB_TXB = 1073741824;  // their bytes
-var nb_txb: u64;
-var nb_off: u64;            // NB_TXN x 8
-var nb_len: u64;            // NB_TXN x 8
+var nb_txb: u64;            // NB_TXB bytes (nd_alloc)
+var nb_off: [u64; NB_TXN];  // each held transaction's offset in nb_txb
+var nb_len: [u64; NB_TXN];  // and its length
 var nb_n: u64;              // X lines read
 var nb_used: u64;           // of them fed to the mempool
 var nb_w0: u64;             // the held window's first (nb_off and nb_len index from it)
 var nb_eof: u64;            // stdin ended
 var nb_hold: u64;           // transactions a window holds (hold)
 const NB_LOW = 4194304;     // nb_fill reads more below this many unread bytes (a line is shorter)
-var nb_rk: u64;             // 64: a role slot's key
-var nb_one: u64;            // 32: the word 1
+var nb_rk: [u8; 64];        // a role slot's key
+var nb_one: [u8; 32];       // the word 1
 var nb_chain: u64;
 var nb_gas: Gas;
-var nb_tok0: u64;
-var nb_tok1: u64;
-var nb_big: u64;
-var nb_zero: u64;           // 64 zero bytes
-var nb_k: u64;
+var nb_tok0: [u8; 32];      // pathUSD (20 bytes)
+var nb_tok1: [u8; 32];      // AlphaUSD (20 bytes)
+var nb_big: [u8; 32];       // 2^100
+var nb_zero: [u8; 64];      // 64 zero bytes
+var nb_k: [u8; 64];
 const NB_BN = 65536;
-var nb_bt: u64;             // per block: transactions (NB_BN x 8)
+var nb_bt: [u64; NB_BN];    // per block: transactions
 
 // SB (argument 9, 0: off): sub-blocks (node/val_glue.tl vg_sb_*) offline.
 // Each block's pool is split among SB partitions by sender; each
@@ -118,7 +122,7 @@ var nb_bt: u64;             // per block: transactions (NB_BN x 8)
 const NB_SBN = 8;
 const NB_SBR = 268435456;
 var nb_sb: u64;
-var nb_sbrec: u64;
+var nb_sbrec: u64;          // NB_SBR bytes (nd_alloc) when nb_sb > 0
 var nb_sbsel: [u64; PR_MAXTX];
 var nb_sbrk: [u64; PR_MAXTX];
 var nb_sbn: u64;
@@ -127,6 +131,64 @@ var nb_sb_psum: u64;
 var nb_sb_uni: u64;
 var nb_sb_ptx: u64;
 var nb_w2: [u8; 160] = "SB parts part_max_us part_sum_us union_us part_tx built_tx_s union_tx_s round_tx_s rep rerun norec at_ms sel_ms bld_ms ";
+
+// The buffers nd_alloc'd at start (span globals), each halting on 0.
+@span(return, NB_TXB) fn nb_txbm() -> u64 { if nb_txb == 0 { exit(95); } return nb_txb; }
+@span(return, NB_SBR) fn nb_sbrecm() -> u64 { if nb_sbrec == 0 { exit(95); } return nb_sbrec; }
+@span(return, PR_CAP) fn nb_blkm() -> u64 { if nb_blk == 0 { exit(95); } return nb_blk; }
+
+// The word at off in the n bytes at b; halts past them.
+@span(b, n) fn nb_ld(b: u64, n: u64, off: u64) -> u64 {
+    if off > n || n - off < 8 {
+        rt_fatal(70);
+        return 0;
+    }
+    return load64(b + off);
+}
+
+// The word v at off in the n bytes at b; halts past them.
+@span(b, n) fn nb_st(b: u64, n: u64, off: u64, v: u64) -> u64 {
+    if off > n || n - off < 8 {
+        rt_fatal(70);
+        return 0;
+    }
+    store64(b + off, v);
+    return 0;
+}
+
+// The byte at off in the n bytes at b; halts past them.
+@span(b, n) fn nb_ld8(b: u64, n: u64, off: u64) -> u64 {
+    if off >= n {
+        rt_fatal(70);
+        return 0;
+    }
+    return load8(b + off);
+}
+
+// The byte v at off in the n bytes at b; halts past them.
+@span(b, n) fn nb_st8(b: u64, n: u64, off: u64, v: u64) -> u64 {
+    if off >= n {
+        rt_fatal(70);
+        return 0;
+    }
+    store8(b + off, v & 255);
+    return 0;
+}
+
+// a / b, 0 when b is 0 (the summary's rates divide by a time and a count
+// of at least 1).
+fn nb_div(a: u64, b: u64) -> u64 {
+    if b == 0 {
+        return 0;
+    }
+    return a / b;
+}
+
+// n a second over us microseconds, as the summary prints its rates:
+// n * 10^6 / (us + 1).
+fn nb_rate(n: u64, us: u64) -> u64 {
+    return nb_div(wmul(n, 1000000), wadd(us, 1));
+}
 
 fn nb_sbw(k: u64, v: u64) -> u64 {
     let i = 0;
@@ -147,7 +209,7 @@ fn nb_sbw(k: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn nb_sb_propose(bh: u64, num: u64, ts: u64, out: u64) -> u64 {
+@span(bh, 32, out, 32) fn nb_sb_propose(bh: u64, num: u64, ts: u64, out: u64) -> u64 {
     let np = nb_sb;
     if np == 0 || np > NB_SBN {
         return 0;
@@ -158,35 +220,40 @@ fn nb_sb_propose(bh: u64, num: u64, ts: u64, out: u64) -> u64 {
     nb_sb_psum = 0;
     let j = 0;
     while j < np fuel NB_SBN {
-        let q = (num + j) % np;
+        let q = wadd(num, j) % np;
         pr_sb_np = np;
         pr_sb_mask = 1 << q;
         pr_sb_cap = 0;
         let t0 = nb_us();
         let v = pr_subblock(bh, num, ts);
-        let dt = nb_us() - t0;
+        let dt = wsub(nb_us(), t0);
         pr_sb_np = 0;
         if dt > nb_sb_pmax {
             nb_sb_pmax = dt;
         }
-        nb_sb_psum = nb_sb_psum + dt;
+        nb_sb_psum = wadd(nb_sb_psum, dt);
         if v == 1 {
             let k = pr_nsel;
-            let m = nb_sbn;
+            if k > PR_MAXTX {
+                k = PR_MAXTX;
+            }
+            let m0 = nb_sbn;
+            let m = m0;
             let i = 0;
             while i < k && m < PR_MAXTX fuel PR_MAXTX {
                 nb_sbsel[m] = pr_sel[i];
                 nb_sbrk[m] = 0;
                 let rl = imp_sb_rln[i];
-                if rl > 0 && rp + rl <= NB_SBR {
-                    mem_copy(nb_sbrec + rp, imp_sb_rbuf + imp_sb_rof[i] - 1, rl);
-                    nb_sbrk[m] = nb_sbrec + rp;
-                    rp = rp + ((rl + 7) & 18446744073709551608);
+                if rl > 0 && rp <= NB_SBR && rl <= NB_SBR - rp {
+                    let d = mem_sl(nb_sbrecm(), NB_SBR, rp, rl);
+                    mem_copy(d, mem_sl(imp_sb_rbuf_m(), IMP_SB_RCAP, wsub(imp_sb_rof[i], 1), rl), rl);
+                    nb_sbrk[m] = d;
+                    rp = wadd(rp, wadd(rl, 7) & 18446744073709551608);
                 }
                 m = m + 1;
                 i = i + 1;
             }
-            nb_sb_ptx = nb_sb_ptx + m - nb_sbn;
+            nb_sb_ptx = wadd(nb_sb_ptx, wsub(m, m0));
             nb_sbn = m;
         }
         j = j + 1;
@@ -203,8 +270,12 @@ fn nb_sb_propose(bh: u64, num: u64, ts: u64, out: u64) -> u64 {
         return 0;
     }
     pr_sb_ustart();
+    let n = nb_sbn;
+    if n > PR_MAXTX {
+        n = PR_MAXTX;
+    }
     let i = 0;
-    while i < nb_sbn fuel PR_MAXTX {
+    while i < n fuel PR_MAXTX {
         if pr_sb_take(nb_sbsel[i], nb_sbrk[i]) == 0 {
             break;
         }
@@ -215,13 +286,14 @@ fn nb_sb_propose(bh: u64, num: u64, ts: u64, out: u64) -> u64 {
     let r = pr_end(ok, bh, num, out);
     pr_sb_union = 0;
     imp_sb_n = 0;
-    nb_sb_uni = nb_us() - t1;
+    nb_sb_uni = wsub(nb_us(), t1);
     return r;
 }
 
 fn nb_us() -> u64 {
-    syscall6(228, 1, nb_clk, 0, 0, 0, 0);
-    return load64(nb_clk) * 1000000 + load64(nb_clk + 8) / 1000;
+    syscall6(228, 1, bufaddr(nb_clk), 0, 0, 0, 0);
+    let c = bufaddr(nb_clk);
+    return wadd(wmul(mem_ld64(c, 2, 0), 1000000), mem_ld64(c, 2, 1) / 1000);
 }
 
 // perf_event_attr (128 bytes): PERF_TYPE_HARDWARE, size 128,
@@ -229,6 +301,10 @@ fn nb_us() -> u64 {
 // thread on any CPU, close-on-exec. 1 when it is open.
 var nb_pa: [u8; 128];
 var nb_ins_tot: u64;
+
+@trusted("perf_event_open(2) of the attr nb_pa, 128 bytes whose size field (128) is all the kernel reads; no other memory argument") fn nb_perf_open() -> u64 {
+    return syscall6(298, bufaddr(nb_pa), 0, 18446744073709551615, 18446744073709551615, 8, 0);
+}
 
 fn nb_ins_open() -> u64 {
     let i = 0;
@@ -239,7 +315,7 @@ fn nb_ins_open() -> u64 {
     nb_pa[4] = 128;      // size
     nb_pa[8] = 1;        // config
     nb_pa[40] = 96;      // flags
-    let fd = syscall6(298, bufaddr(nb_pa), 0, 18446744073709551615, 18446744073709551615, 8, 0);
+    let fd = nb_perf_open();
     if fd >= 65536 {
         return 0;
     }
@@ -263,11 +339,14 @@ fn nb_arg(i: u64, d: u64) -> u64 {
     if argc() <= i {
         return d;
     }
-    let n = argv(i, nb_args, 0, 31);
+    let n = sys_argv_raw(i);     // into sys.tl's sys_arg
+    if n > 31 {
+        n = 31;
+    }
     let v = 0;
     let k = 0;
     while k < n fuel 32 {
-        v = v * 10 + nb_args[k] - '0';
+        v = wsub(wadd(wmul(v, 10), sys_arg[k]), '0');
         k = k + 1;
     }
     return v;
@@ -315,13 +394,14 @@ fn nb_sat(a: u64, b: u64) -> u64 {
 fn nb_kw(k: u64, v: u64) -> u64 {
     put(' ');
     let i = 0;
-    while k > 0 fuel NB_WN {
+    let n = 0;
+    while i < NB_WN && n < k fuel NB_WN {
         if nb_w[i] == ' ' {
-            k = k - 1;
+            n = n + 1;
         }
         i = i + 1;
     }
-    while nb_w[i] != ' ' fuel NB_WN {
+    while i < NB_WN && nb_w[i] != ' ' fuel NB_WN {
         put(nb_w[i]);
         i = i + 1;
     }
@@ -330,7 +410,11 @@ fn nb_kw(k: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn nb_hex(a: u64, n: u64) -> u64 {
+@span(a, n) fn nb_hex(a: u64, n: u64) -> u64 {
+    if n > 268435456 {
+        rt_fatal(70);
+        return 0;
+    }
     put('0');
     put('x');
     put_hex(a, n);
@@ -339,14 +423,7 @@ fn nb_hex(a: u64, n: u64) -> u64 {
 
 // The E line (genesis.sh with no RPC): block 0's header fields.
 fn nb_gen_line() -> u64 {
-    nb_e_nonce = arena_alloc(64);
-    nb_e_diff = arena_alloc(64);
-    nb_e_mix = arena_alloc(64);
-    nb_e_cb = arena_alloc(64);
-    nb_e_extra = arena_alloc(65536);
-    nb_e_zero = arena_alloc(256);
-    nb_e_root = arena_alloc(64);
-    if get_hex(nb_e_nonce, 64) != 8 {
+    if get_hex(bufaddr(nb_e_nonce), 64) != 8 {
         exit(61);
     }
     nb_e_ts = get_dec();
@@ -355,26 +432,29 @@ fn nb_gen_line() -> u64 {
     nb_e_fl = get_dec();
     nb_e_bu = get_dec();
     nb_e_xb = get_dec();
-    if get_hex(nb_e_diff, 64) != 32 || get_hex(nb_e_mix, 64) != 32 || get_hex(nb_e_cb, 64) != 20 {
+    if get_hex(bufaddr(nb_e_diff), 64) != 32 || get_hex(bufaddr(nb_e_mix), 64) != 32 || get_hex(bufaddr(nb_e_cb), 64) != 20 {
         exit(61);
     }
-    nb_e_xn = get_hex(nb_e_extra, 65536);
+    nb_e_xn = get_hex(bufaddr(nb_e_extra), NB_EXN);
     return 0;
 }
 
-// Block 0 from the E line over the loaded alloc, into raw; its length
+// Block 0 from the E line over the loaded alloc, into nb_g0; its length
 // (node/val_glue.tl vg_gen_synth).
 fn nb_gen_synth() -> u64 {
-    if state_root(nb_e_root) != IF_OK {
+    if state_root(bufaddr(nb_e_root)) != IF_OK {
         exit(62);
     }
-    let req = arena_alloc(32);
     let i = 0;
     while i < 32 fuel 32 {
-        store8(req + i, hex_val(nb_e_req[2 * i]) * 16 + hex_val(nb_e_req[2 * i + 1]));
+        nb_e_rq[i] = (hex_val(nb_e_req[2 * i]) * 16 + hex_val(nb_e_req[2 * i + 1])) & 255;
         i = i + 1;
     }
-    let z = imp_trim32(nb_e_diff);
+    let z = imp_trim32(bufaddr(nb_e_diff));
+    let xn = nb_e_xn;
+    if z > 32 || xn > NB_EXN {
+        exit(62);
+    }
     enc_init();
     let b = enc_list_begin();
     let h = enc_list_begin();
@@ -382,34 +462,35 @@ fn nb_gen_synth() -> u64 {
     enc_u64(0);
     enc_u64(nb_e_ts % 1000);
     let e = enc_list_begin();
-    enc_str(nb_e_zero, 32);
-    enc_str(imp_empty_ommers, 32);
-    enc_str(nb_e_cb, 20);
-    enc_str(nb_e_root, 32);
-    enc_str(imp_empty_root, 32);
-    enc_str(imp_empty_root, 32);
-    enc_str(nb_e_zero, 256);
-    enc_str(nb_e_diff + z, 32 - z);
+    enc_str(bufaddr(nb_e_zero), 32);
+    enc_str(imp_eo_m(), 32);
+    enc_str(bufaddr(nb_e_cb), 20);
+    enc_str(bufaddr(nb_e_root), 32);
+    enc_str(imp_er_m(), 32);
+    enc_str(imp_er_m(), 32);
+    enc_str(bufaddr(nb_e_zero), 256);
+    let zl = 32 - z;
+    enc_str(mem_sl(bufaddr(nb_e_diff), 64, z, zl), zl);
     enc_u64(0);
     enc_u64(nb_e_gl);
     enc_u64(0);
     enc_u64(nb_e_ts);
-    enc_str(nb_e_extra, nb_e_xn);
-    enc_str(nb_e_mix, 32);
-    enc_str(nb_e_nonce, 8);
+    enc_str(bufaddr(nb_e_extra), xn);
+    enc_str(bufaddr(nb_e_mix), 32);
+    enc_str(bufaddr(nb_e_nonce), 8);
     if (nb_e_fl & 1) != 0 {
         enc_u64(nb_e_bf);
     }
     if (nb_e_fl & 2) != 0 {
-        enc_str(imp_empty_root, 32);
+        enc_str(imp_er_m(), 32);
     }
     if (nb_e_fl & 4) != 0 {
         enc_u64(nb_e_bu);
         enc_u64(nb_e_xb);
-        enc_str(nb_e_zero, 32);
+        enc_str(bufaddr(nb_e_zero), 32);
     }
     if (nb_e_fl & 8) != 0 {
-        enc_str(req, 32);
+        enc_str(bufaddr(nb_e_rq), 32);
     }
     enc_list_end(e);
     enc_list_end(h);
@@ -422,11 +503,11 @@ fn nb_gen_synth() -> u64 {
         enc_list_end(w);
     }
     enc_list_end(b);
-    if cap_full != 0 || wp > RAW_CAP {
+    let n = wp;
+    if cap_full != 0 || n > NB_G0 {
         exit(62);
     }
-    let n = wp;
-    mem_copy(raw, wb, n);
+    mem_copy(bufaddr(nb_g0), wb, n);
     return n;
 }
 
@@ -436,7 +517,7 @@ var nb_noacct_rd: u64;       // 1 once read
 
 // F: balances[addr] of both tokens as alloc slots (printed as S lines for
 // the chain's check).
-fn nb_fund(a20: u64) -> u64 {
+@span(a20, 20) fn nb_fund(a20: u64) -> u64 {
     // nonce 1: an account that sent before (a first transaction pays for
     // the new account, 250k gas, which a devnet's warm senders do not).
     // TL_NB_NOACCT=1 (a test knob, tests/node/xe_m1): no account record at
@@ -446,32 +527,42 @@ fn nb_fund(a20: u64) -> u64 {
         nb_noacct = imp_env(bufaddr(nb_ek13), 13, 0);
         nb_noacct_rd = 1;
     }
+    let z = bufaddr(nb_zero);
+    let k = bufaddr(nb_k);
+    let t0 = bufaddr(nb_tok0);
+    let t1 = bufaddr(nb_tok1);
+    let big = bufaddr(nb_big);
     if nb_noacct != 1 {
-        prestate_account(a20, nb_zero, 1, nb_zero, 0);
+        prestate_account(a20, z, 1, z, 0);
     }
     xe_seed(a20);                // src-tl/xe: the account indexed before the clock
     if nb_chain == 1 && nb_noacct != 1 {
-        put('A'); put(' '); nb_hex(a20, 20); put(' '); nb_hex(nb_zero, 32); put(' '); put('1'); put(' '); put('0'); put('x'); put('\n');
+        put('A'); put(' '); nb_hex(a20, 20); put(' '); nb_hex(z, 32); put(' '); put('1'); put(' '); put('0'); put('x'); put('\n');
     }
-    np_bal_slot(nb_k, a20);
-    prestate_slot(nb_tok0, nb_k, nb_big);
-    prestate_slot(nb_tok1, nb_k, nb_big);
+    np_bal_slot(k, a20);
+    prestate_slot(t0, k, big);
+    prestate_slot(t1, k, big);
     if nb_chain == 1 {
-        put('S'); put(' '); nb_hex(nb_tok0, 20); put(' '); nb_hex(nb_k, 32); put(' '); nb_hex(nb_big, 32); put('\n');
-        put('S'); put(' '); nb_hex(nb_tok1, 20); put(' '); nb_hex(nb_k, 32); put(' '); nb_hex(nb_big, 32); put('\n');
+        put('S'); put(' '); nb_hex(t0, 20); put(' '); nb_hex(k, 32); put(' '); nb_hex(big, 32); put('\n');
+        put('S'); put(' '); nb_hex(t1, 20); put(' '); nb_hex(k, 32); put(' '); nb_hex(big, 32); put('\n');
     }
     return 0;
 }
 
 // I: roles[addr][ISSUER_ROLE] of pathUSD = 1 as an alloc slot (printed as
 // an S line for the chain's check).
-fn nb_issuer(a20: u64) -> u64 {
+@span(a20, 20) fn nb_issuer(a20: u64) -> u64 {
     np_init();
-    hd_map(nb_rk, a20, 20, T20_ROLES);
-    hd_map2(nb_rk + 32, np_r_issuer, 32, nb_rk);
-    prestate_slot(nb_tok0, nb_rk + 32, nb_one);
+    let rk = bufaddr(nb_rk);
+    let sk = mem_sl(rk, 64, 32, 32);
+    hd_map(rk, a20, 20, T20_ROLES);
+    if np_r_issuer == 0 {
+        exit(95);
+    }
+    hd_map2(sk, np_r_issuer, 32, rk);
+    prestate_slot(bufaddr(nb_tok0), sk, bufaddr(nb_one));
     if nb_chain == 1 {
-        put('S'); put(' '); nb_hex(nb_tok0, 20); put(' '); nb_hex(nb_rk + 32, 32); put(' '); nb_hex(nb_one, 32); put('\n');
+        put('S'); put(' '); nb_hex(bufaddr(nb_tok0), 20); put(' '); nb_hex(sk, 32); put(' '); nb_hex(bufaddr(nb_one), 32); put('\n');
     }
     return 0;
 }
@@ -512,7 +603,7 @@ fn nb_ring_fill() -> u64 {
     }
     let live = imp_env(bufaddr(nb_ek11), 16, 0);
     let lexp = imp_env(bufaddr(nb_ek12), 16, 4);
-    let b = arena_alloc(256);
+    let b = nd_alloc(256);
     let na = mem_sl(b, 256, 0, 32);          // the NonceManager, 20 bytes
     let pre = mem_sl(b, 256, 32, 64);        // a mapping key's preimage
     let h = mem_sl(b, 256, 96, 32);          // the slot's hash
@@ -567,20 +658,30 @@ fn nb_ring_fill() -> u64 {
 // stdin): the unread tail moves to the buffer's start and stdin fills the
 // rest.
 fn nb_fill() -> u64 {
-    if nb_eof == 1 || in_len - ip >= NB_LOW {
+    let len = in_len;
+    let p = ip;
+    if len > IN_CAP || p > len {
+        rt_fatal(70);
         return 0;
     }
-    let u = in_len - ip;
-    mem_copy(bufaddr(inb), bufaddr(inb) + ip, u);
+    if nb_eof == 1 || len - p >= NB_LOW {
+        return 0;
+    }
+    let u = len - p;
+    mem_copy(bufaddr(inb), mem_sl(bufaddr(inb), IN_CAP, p, u), u);
     in_len = u;
     ip = 0;
-    while in_len < IN_CAP fuel IN_CAP {
-        let r = read(0, inb, in_len, IN_CAP - in_len);
+    let n = u;
+    let it = 0;
+    while it < IN_CAP && n < IN_CAP fuel IN_CAP {
+        it = it + 1;
+        let r = read(0, inb, n, IN_CAP - n);
         if r == 0 || r > IN_CAP {
             nb_eof = 1;
             break;
         }
-        in_len = in_len + r;
+        n = wadd(n, r);
+        in_len = n;
     }
     return 0;
 }
@@ -588,10 +689,17 @@ fn nb_fill() -> u64 {
 // Reads the next window of X lines into nb_txb from its start (every held
 // transaction was fed: mp_add copies them); the number read.
 fn nb_pull() -> u64 {
+    let txb = nb_txbm();
+    let hold = nb_hold;
+    if hold > NB_TXN {
+        hold = NB_TXN;
+    }
     let txo = 0;
     let cnt = 0;
     nb_w0 = nb_n;
-    while cnt < nb_hold && txo + MP_MAXTX <= NB_TXB fuel NB_TXN {
+    let it = 0;
+    while it < NB_TXN && cnt < hold && txo <= NB_TXB - MP_MAXTX fuel NB_TXN {
+        it = it + 1;
         nb_fill();
         let tag = get_tag();
         if tag == 0 {
@@ -603,13 +711,17 @@ fn nb_pull() -> u64 {
         }
         get_dec();
         get_dec();
-        let n = get_hex(nb_txb + txo, NB_TXB - txo);
-        store64(nb_off + 8 * cnt, txo);
-        store64(nb_len + 8 * cnt, n);
+        let n = get_hex(txb + txo, NB_TXB - txo);
+        if n > NB_TXB - txo {
+            rt_fatal(70);
+            return 0;
+        }
+        nb_off[cnt] = txo;
+        nb_len[cnt] = n;
         txo = txo + n;
         cnt = cnt + 1;
     }
-    nb_n = nb_n + cnt;
+    nb_n = wadd(nb_n, cnt);
     return cnt;
 }
 
@@ -625,13 +737,18 @@ fn nb_more() -> u64 {
 // window runs out; the number added.
 fn nb_feed(k: u64) -> u64 {
     let a = 0;
-    while a < k fuel NB_TXN {
+    while a < k && a < NB_TXN fuel NB_TXN {
         if mp_live >= MP_N - 1 || nb_more() == 0 {
             break;
         }
-        let i = nb_used - nb_w0;
-        mp_add(nb_txb + load64(nb_off + 8 * i), load64(nb_len + 8 * i));
-        nb_used = nb_used + 1;
+        let i = wsub(nb_used, nb_w0);
+        if i >= NB_TXN {
+            rt_fatal(70);
+            return 0;
+        }
+        let n = nb_len[i];
+        mp_add(mem_sl(nb_txbm(), NB_TXB, nb_off[i], n), n);
+        nb_used = wadd(nb_used, 1);
         a = a + 1;
     }
     return a;
@@ -663,23 +780,29 @@ const NBP_D = 4;
 const NBP_AHEAD = 2;
 const NBP_SEL = 8388608;
 const NBP_RES = 33554432;
-var nbp: u64;
+const NBP_MAP = 167776256;      // 4096 + NBP_D * (NBP_SEL + NBP_RES)
+const NBP_WS = 33521600;        // a result slot's write set: NBP_RES - 64 - PR_MAXTX
+var nbp: u64;                   // NBP_MAP shared bytes (nd_mmap_shared)
+var nbp_ppid: u64;              // the executor, the selector's parent
 var nbp_grp: u64;               // 1: conflict groups for the executor's TL_PAR workers (pipe 2)
-var nbp_ls: u64;                // selector: each slot's mempool entries (NBP_D x PR_MAXTX x 8)
-var nbp_ts: u64;                // nanosleep's timespec
+var nbp_ls: [u64; 131072];      // selector: each slot's mempool entries (NBP_D x PR_MAXTX)
+var nbp_ts: [u8; 16];           // nanosleep's timespec
 
-fn nbp_sel(k: u64) -> u64 {
-    return nbp + 4096 + (k % NBP_D) * NBP_SEL;
+@span(return, NBP_MAP) fn nbp_m() -> u64 { if nbp == 0 { exit(95); } return nbp; }
+
+@span(return, NBP_SEL) fn nbp_sel(k: u64) -> u64 {
+    return mem_sl(nbp_m(), NBP_MAP, 4096 + (k % NBP_D) * NBP_SEL, NBP_SEL);
 }
 
-fn nbp_res(k: u64) -> u64 {
-    return nbp + 4096 + NBP_D * NBP_SEL + (k % NBP_D) * NBP_RES;
+@span(return, NBP_RES) fn nbp_res(k: u64) -> u64 {
+    return mem_sl(nbp_m(), NBP_MAP, 4096 + NBP_D * NBP_SEL + (k % NBP_D) * NBP_RES, NBP_RES);
 }
 
 fn nbp_nap(ns: u64) -> u64 {
-    store64(nbp_ts, 0);
-    store64(nbp_ts + 8, ns);
-    syscall6(35, nbp_ts, 0, 0, 0, 0, 0);
+    let t = bufaddr(nbp_ts);
+    mem_st64(t, 2, 0, 0);
+    mem_st64(t, 2, 1, ns);
+    syscall6(35, bufaddr(nbp_ts), 0, 0, 0, 0, 0);
     return 0;
 }
 
@@ -690,11 +813,19 @@ fn nbp_nap(ns: u64) -> u64 {
 // grant (mempool.tl mp_strike is @effect(strike)).
 @grant(strike) fn nbp_apply(k: u64) -> u64 {
     let res = nbp_res(k);
-    let sl = nbp_ls + (k % NBP_D) * PR_MAXTX * 8;
+    let b = (k % NBP_D) * PR_MAXTX;
     let n = load64(res + 8);
+    if n > PR_MAXTX {
+        rt_fatal(99);
+        return 0;
+    }
     let i = 0;
     while i < n fuel PR_MAXTX {
-        let s = load64(sl + 8 * i);
+        let s = nbp_ls[b + i];
+        if s >= MP_N {
+            rt_fatal(99);
+            return 0;
+        }
         pr_fly[s] = 0;
         let f = load8(res + 64 + i);
         if f == 1 {
@@ -704,7 +835,11 @@ fn nbp_nap(ns: u64) -> u64 {
         }
         i = i + 1;
     }
-    if ovl_open(0) != IF_OK || state_begin_block(k + 1, 0) != IF_OK || ovl_load(res + 64 + PR_MAXTX, load64(res + 16)) != IF_OK {
+    let wl = load64(res + 16);
+    if wl > NBP_WS {
+        exit(71);
+    }
+    if vtx_ovl_open(0) != IF_OK || vpl_state_begin_block(wadd(k, 1), 0) != IF_OK || ovl_load(mem_sl(res, NBP_RES, 64 + PR_MAXTX, wl), wl) != IF_OK {
         exit(71);
     }
     state_par_settle();
@@ -720,39 +855,47 @@ fn nbp_nap(ns: u64) -> u64 {
 // the index of the first transaction of i's group, which the executor's
 // TL_PAR workers keep on one worker (import.tl imp_px_gid).
 const NBP_HT = 131072;
+const NBP_HKB = 3145728;        // 24 x NBP_HT
+const NBP_UN = 65536;           // nodes: 2 x PR_MAXTX
 const NBP_GDIV = 64;
-var nbp_hk: u64;                // NBP_HT x 24: address
-var nbp_hg: u64;                // NBP_HT x 8: generation
-var nbp_hn: u64;                // NBP_HT x 8: node
+var nbp_hk: [u8; NBP_HKB];      // NBP_HT x 24: address
+var nbp_hg: [u64; NBP_HT];      // generation
+var nbp_hn: [u64; NBP_HT];      // node
 var nbp_gen: u64;
-var nbp_up: u64;                // 2 x PR_MAXTX x 8: union-find parent
-var nbp_usz: u64;               // ... group size (transactions)
-var nbp_ufst: u64;              // ... first transaction + 1
+var nbp_up: [u64; NBP_UN];      // union-find parent
+var nbp_usz: [u64; NBP_UN];     // ... group size (transactions)
+var nbp_ufst: [u64; NBP_UN];    // ... first transaction + 1
 var nbp_nn: u64;
-var nbp_snd: u64;               // PR_MAXTX x 8: the sender's node
-var nbp_rnd: u64;               // PR_MAXTX x 8: the recipient's node + 1 (0 none)
-var nbp_gid: u64;               // PR_MAXTX x 8
-var nbp_rc: u64;                // 32 scratch: a recipient
+var nbp_snd: [u64; PR_MAXTX];   // the sender's node
+var nbp_rnd: [u64; PR_MAXTX];   // the recipient's node + 1 (0 none)
+var nbp_gid: [u64; PR_MAXTX];
+var nbp_rc: [u8; 32];           // scratch: a recipient
 
 // The node of address a20 (made when new).
-fn nbp_node(a20: u64) -> u64 {
+@span(a20, 20) fn nbp_node(a20: u64) -> u64 {
     let x = wmul(load64(a20) ^ load64(a20 + 8) ^ load64(a20 + 12), 0x9E3779B97F4A7C15);
     let i = x >> 47;
-    while 1 fuel NBP_HT {
-        let e = nbp_hk + 24 * i;
-        if load64(nbp_hg + 8 * i) != nbp_gen {
-            store64(nbp_hg + 8 * i, nbp_gen);
-            mem_copy(e, a20, 20);
+    let it = 0;
+    while it < NBP_HT fuel NBP_HT {
+        it = it + 1;
+        let e = mem_sl(bufaddr(nbp_hk), NBP_HKB, 24 * i, 24);
+        if nbp_hg[i] != nbp_gen {
+            nbp_hg[i] = nbp_gen;
+            hd_copy(e, a20, 20);
             let n = nbp_nn;
+            if n >= NBP_UN {
+                rt_fatal(99);
+                return 0;
+            }
             nbp_nn = n + 1;
-            store64(nbp_hn + 8 * i, n);
-            store64(nbp_up + 8 * n, n);
-            store64(nbp_usz + 8 * n, 0);
-            store64(nbp_ufst + 8 * n, 0);
+            nbp_hn[i] = n;
+            nbp_up[n] = n;
+            nbp_usz[n] = 0;
+            nbp_ufst[n] = 0;
             return n;
         }
         if load64(e) == load64(a20) && load64(e + 8) == load64(a20 + 8) && load64(e + 12) == load64(a20 + 12) {
-            return load64(nbp_hn + 8 * i);
+            return nbp_hn[i];
         }
         i = (i + 1) & (NBP_HT - 1);
     }
@@ -760,100 +903,124 @@ fn nbp_node(a20: u64) -> u64 {
 }
 
 fn nbp_find(x: u64) -> u64 {
-    let r = x;
-    while load64(nbp_up + 8 * r) != r fuel 65536 {
-        r = load64(nbp_up + 8 * r);
+    if x >= NBP_UN {
+        rt_fatal(99);
+        return 0;
     }
-    while load64(nbp_up + 8 * x) != r fuel 65536 {
-        let n = load64(nbp_up + 8 * x);
-        store64(nbp_up + 8 * x, r);
-        x = n;
+    let r = x;
+    let it = 0;
+    while it < 65536 fuel 65536 {
+        it = it + 1;
+        let p = nbp_up[r];
+        if p == r {
+            break;
+        }
+        if p >= NBP_UN {
+            rt_fatal(99);
+            return 0;
+        }
+        r = p;
+    }
+    let y = x;
+    it = 0;
+    while it < 65536 fuel 65536 {
+        it = it + 1;
+        let n = nbp_up[y];
+        if n == r {
+            break;
+        }
+        if n >= NBP_UN {
+            rt_fatal(99);
+            return 0;
+        }
+        nbp_up[y] = r;
+        y = n;
     }
     return r;
 }
 
 // One RLP item at p (a string or a list header's whole item): its end, 0
 // when malformed.
-fn nbp_skip(p: u64, end: u64) -> u64 {
-    if p >= end {
+@span(b, n) fn nbp_skip(b: u64, n: u64, p: u64) -> u64 {
+    if p >= n {
         return 0;
     }
-    let b = load8(p);
-    if b < 0x80 {
+    let c = load8(b + p);
+    if c < 0x80 {
         return p + 1;
     }
-    if b <= 0xb7 {
-        return p + 1 + b - 0x80;
+    if c <= 0xb7 {
+        return p + 1 + c - 0x80;
     }
-    if b <= 0xbf {
-        let ll = b - 0xb7;
+    if c <= 0xbf {
+        let ll = c - 0xb7;
         let l = 0;
         let i = 0;
         while i < ll fuel 8 {
-            l = l * 256 + load8(p + 1 + i);
+            let q = p + 1 + i;
+            if q >= n {
+                return 0;
+            }
+            l = wadd(wmul(l, 256), load8(b + q));
             i = i + 1;
         }
-        return p + 1 + ll + l;
+        return wadd(p + 1 + ll, l);
     }
     return 0;
 }
 
 // The recipient of a type-2 transaction calling transfer(address,uint256)
 // into nbp_rc: 1, else 0.
-fn nbp_rcp(raw: u64, len: u64) -> u64 {
-    let end = raw + len;
+@span(raw, len) fn nbp_rcp(raw: u64, len: u64) -> u64 {
     if len < 80 || load8(raw) != 2 {
         return 0;
     }
-    let p = raw + 1;
-    let b = load8(p);
+    let p = 1;
+    let b = load8(raw + 1);
     if b >= 0xf8 {
-        p = p + 1 + b - 0xf7;
+        p = 2 + b - 0xf7;
     } else if b >= 0xc0 {
-        p = p + 1;
+        p = 2;
     } else {
         return 0;
     }
     let f = 0;
     while f < 5 fuel 5 {
-        p = nbp_skip(p, end);
+        p = nbp_skip(raw, len, p);
         if p == 0 {
             return 0;
         }
         f = f + 1;
     }
-    if p + 21 > end || load8(p) != 0x94 {
+    if p > len || len - p < 21 {
         return 0;
     }
-    p = nbp_skip(p + 21, end);         // value
-    if p == 0 || p + 70 > end || load8(p) != 0xb8 || load8(p + 1) != 68 {
+    if load8(mem_sl(raw, len, p, 21)) != 0x94 {
         return 0;
     }
-    p = p + 2;
-    if load8(p) != 0xa9 || load8(p + 1) != 0x05 || load8(p + 2) != 0x9c || load8(p + 3) != 0xbb {
+    let q = nbp_skip(raw, len, p + 21);         // value
+    if q == 0 || q > len || len - q < 70 {
         return 0;
     }
-    mem_copy(nbp_rc, p + 16, 20);
+    let s = mem_sl(raw, len, q, 70);
+    if load8(s) != 0xb8 || load8(s + 1) != 68 {
+        return 0;
+    }
+    if load8(s + 2) != 0xa9 || load8(s + 3) != 0x05 || load8(s + 4) != 0x9c || load8(s + 5) != 0xbb {
+        return 0;
+    }
+    hd_copy(bufaddr(nbp_rc), s + 18, 20);
     return 1;
 }
 
 fn nbp_groups() -> u64 {
-    if nbp_hk == 0 {
-        nbp_hk = arena_alloc(24 * NBP_HT);
-        nbp_hg = arena_alloc(8 * NBP_HT);
-        nbp_hn = arena_alloc(8 * NBP_HT);
-        nbp_up = arena_alloc(16 * PR_MAXTX);
-        nbp_usz = arena_alloc(16 * PR_MAXTX);
-        nbp_ufst = arena_alloc(16 * PR_MAXTX);
-        nbp_snd = arena_alloc(8 * PR_MAXTX);
-        nbp_rnd = arena_alloc(8 * PR_MAXTX);
-        nbp_gid = arena_alloc(8 * PR_MAXTX);
-        nbp_rc = arena_alloc(32);
-        hd_zero(nbp_hg, 8 * NBP_HT);
-    }
-    nbp_gen = nbp_gen + 1;
+    nbp_gen = wadd(nbp_gen, 1);
     nbp_nn = 0;
     let n = pr_nsel;
+    if n > PR_MAXTX {
+        rt_fatal(99);
+        return 0;
+    }
     let cap = n / NBP_GDIV;
     if cap < 64 {
         cap = 64;
@@ -861,22 +1028,37 @@ fn nbp_groups() -> u64 {
     let i = 0;
     while i < n fuel PR_MAXTX {
         let s = pr_sel[i];
-        let a = nbp_node(pr_from + s * 32);
+        if s >= MP_N {
+            rt_fatal(99);
+            return 0;
+        }
+        let a = nbp_node(pr_from_at(s));
         let ra = nbp_find(a);
-        store64(nbp_usz + 8 * ra, load64(nbp_usz + 8 * ra) + 1);
-        store64(nbp_snd + 8 * i, a);
-        store64(nbp_rnd + 8 * i, 0);
-        if nbp_rcp(mp_raw[s], mp_len[s]) == 1 {
-            let b = nbp_node(nbp_rc);
-            store64(nbp_rnd + 8 * i, b + 1);
+        if ra >= NBP_UN {
+            rt_fatal(99);
+            return 0;
+        }
+        nbp_usz[ra] = wadd(nbp_usz[ra], 1);
+        nbp_snd[i] = a;
+        nbp_rnd[i] = 0;
+        let ln = mp_len[s];
+        if nbp_rcp(mp_raw_of(s, ln), ln) == 1 {
+            let b = nbp_node(bufaddr(nbp_rc));
+            nbp_rnd[i] = wadd(b, 1);
             let rb = nbp_find(b);
-            if ra != rb && load64(nbp_usz + 8 * ra) + load64(nbp_usz + 8 * rb) <= cap {
-                if load64(nbp_usz + 8 * ra) < load64(nbp_usz + 8 * rb) {
-                    store64(nbp_up + 8 * ra, rb);
-                    store64(nbp_usz + 8 * rb, load64(nbp_usz + 8 * rb) + load64(nbp_usz + 8 * ra));
+            if rb >= NBP_UN {
+                rt_fatal(99);
+                return 0;
+            }
+            let za = nbp_usz[ra];
+            let zb = nbp_usz[rb];
+            if ra != rb && wadd(za, zb) <= cap {
+                if za < zb {
+                    nbp_up[ra] = rb;
+                    nbp_usz[rb] = wadd(zb, za);
                 } else {
-                    store64(nbp_up + 8 * rb, ra);
-                    store64(nbp_usz + 8 * ra, load64(nbp_usz + 8 * ra) + load64(nbp_usz + 8 * rb));
+                    nbp_up[rb] = ra;
+                    nbp_usz[ra] = wadd(za, zb);
                 }
             }
         }
@@ -884,11 +1066,15 @@ fn nbp_groups() -> u64 {
     }
     i = 0;
     while i < n fuel PR_MAXTX {
-        let r = nbp_find(load64(nbp_snd + 8 * i));
-        if load64(nbp_ufst + 8 * r) == 0 {
-            store64(nbp_ufst + 8 * r, i + 1);
+        let r = nbp_find(nbp_snd[i]);
+        if r >= NBP_UN {
+            rt_fatal(99);
+            return 0;
         }
-        store64(nbp_gid + 8 * i, load64(nbp_ufst + 8 * r) - 1);
+        if nbp_ufst[r] == 0 {
+            nbp_ufst[r] = i + 1;
+        }
+        nbp_gid[i] = wsub(nbp_ufst[r], 1);
         i = i + 1;
     }
     return 0;
@@ -897,34 +1083,43 @@ fn nbp_groups() -> u64 {
 // Selector: pr_sel into selection slot k.
 fn nbp_put(k: u64) -> u64 {
     let sel = nbp_sel(k);
-    let sl = nbp_ls + (k % NBP_D) * PR_MAXTX * 8;
-    let p = sel + 64;
+    let b = (k % NBP_D) * PR_MAXTX;
+    let n = pr_nsel;
+    if n > PR_MAXTX {
+        exit(72);
+    }
+    let p = 64;
     let i = 0;
-    while i < pr_nsel fuel PR_MAXTX {
+    while i < n fuel PR_MAXTX {
         let s = pr_sel[i];
-        let n = mp_len[s];
-        if p + 40 + n > sel + NBP_SEL {
+        if s >= MP_N {
+            rt_fatal(99);
+            return 0;
+        }
+        let ln = mp_len[s];
+        if p > NBP_SEL || ln > NBP_SEL || NBP_SEL - p < 40 + ln {
             exit(72);
         }
-        store64(p, n);
-        mem_copy(p + 8, pr_from + s * 32, 20);
-        store64(p + 32, 0);
+        let e = mem_sl(sel, NBP_SEL, p, 40);
+        store64(e, ln);
+        hd_copy(e + 8, pr_from_at(s), 20);
+        store64(e + 32, 0);
         if nbp_grp == 1 {
-            store64(p + 32, load64(nbp_gid + 8 * i));
+            store64(e + 32, nbp_gid[i]);
         }
-        mem_copy(p + 40, mp_raw[s], n);
-        p = p + 40 + (n + 7) / 8 * 8;
-        store64(sl + 8 * i, s);
+        mem_copy(mem_sl(sel, NBP_SEL, p + 40, ln), mp_raw_of(s, ln), ln);
+        p = p + 40 + (ln + 7) / 8 * 8;
+        nbp_ls[b + i] = s;
         i = i + 1;
     }
-    store64(sel, pr_nsel);
+    store64(sel, n);
     return 0;
 }
 
 // The selector process: never returns.
 fn nbp_selector(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
-    syscall6(157, 1, 9, 0, 0, 0, 0);    // PR_SET_PDEATHSIG, SIGKILL
-    let h = nbp;
+    imp_pdeath(nbp_ppid);               // PR_SET_PDEATHSIG, SIGKILL
+    let h = nbp_m();
     if nw > 0 {
         rcw_start(nw);
     }
@@ -949,28 +1144,32 @@ fn nbp_selector(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
     let t_busy = 0;
     let t_grp = 0;
     store64(h + 48, nb_us());
-    while 1 fuel 100000000000 {
+    let it = 0;
+    while it < 100000000000 fuel 100000000000 {
+        it = it + 1;
         if load64(h + 32) == 1 {
             break;
         }
         let w0 = nb_us();
         let did = 0;
-        while applied < load64(h + 8) fuel NBP_D {
+        let na = 0;
+        while na < NBP_D && applied < load64(h + 8) fuel NBP_D {
+            na = na + 1;
             nbp_apply(applied);
-            applied = applied + 1;
+            applied = wadd(applied, 1);
             store64(h + 16, applied);
             did = 1;
         }
         let w1 = nb_us();
         if did == 1 {
-            t_apply = t_apply + w1 - w0;
+            t_apply = wadd(t_apply, wsub(w1, w0));
         }
         if fin == 1 {
             if applied == sent {
                 break;
             }
             nbp_nap(50000);
-            t_wait = t_wait + nb_us() - w1;
+            t_wait = wadd(t_wait, wsub(nb_us(), w1));
             continue;
         }
         if maxb > 0 && sent >= maxb {
@@ -978,22 +1177,22 @@ fn nbp_selector(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
             store64(h + 24, 1);
             continue;
         }
-        if sent - applied >= NBP_AHEAD {
+        if wsub(sent, applied) >= NBP_AHEAD {
             nbp_nap(50000);
-            t_wait = t_wait + nb_us() - w1;
+            t_wait = wadd(t_wait, wsub(nb_us(), w1));
             continue;
         }
         let ta = nb_us();
         let tb = ta;
         rcw_dispatch();
         let tc = nb_us();
-        let n = pr_pipe_select(ts0 + (sent + 1) * bms, sent + 1);
+        let n = pr_pipe_select(wadd(ts0, wmul(wadd(sent, 1), bms)), wadd(sent, 1));
         let td = nb_us();
-        t_admit = t_admit + tb - ta;
-        t_rec = t_rec + tc - tb;
-        t_cls = t_cls + pr_stg[PR_G_CLS];
-        t_lres = t_lres + pr_stg[PR_G_LRES];
-        t_merge = t_merge + pr_stg[PR_G_MERGE];
+        t_admit = wadd(t_admit, wsub(tb, ta));
+        t_rec = wadd(t_rec, wsub(tc, tb));
+        t_cls = wadd(t_cls, pr_stg[PR_G_CLS]);
+        t_lres = wadd(t_lres, pr_stg[PR_G_LRES]);
+        t_merge = wadd(t_merge, pr_stg[PR_G_MERGE]);
         if n == 0 {
             if sent == applied && nb_more() == 0 {
                 fin = 1;
@@ -1012,22 +1211,22 @@ fn nbp_selector(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
                 rcw_drain();
             }
             nbp_nap(50000);
-            t_wait = t_wait + nb_us() - td;
+            t_wait = wadd(t_wait, wsub(nb_us(), td));
             continue;
         }
         let tg0 = nb_us();
         if nbp_grp == 1 {
             nbp_groups();
         }
-        t_grp = t_grp + nb_us() - tg0;
+        t_grp = wadd(t_grp, wsub(nb_us(), tg0));
         nbp_put(sent);
         let sh = nbp_sel(sent);
         store64(sh + 8, pr_stg[PR_G_CLS]);
         store64(sh + 16, pr_stg[PR_G_LRES]);
         store64(sh + 24, pr_stg[PR_G_MERGE]);
-        store64(sh + 32, td - tc);
-        store64(sh + 40, w1 - w0);
-        sent = sent + 1;
+        store64(sh + 32, wsub(td, tc));
+        store64(sh + 40, wsub(w1, w0));
+        sent = wadd(sent, 1);
         store64(h, sent);
         // the arrivals of the block after it, which the recovery workers
         // recover while this one executes (the first time, before)
@@ -1043,8 +1242,8 @@ fn nbp_selector(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
         if sent == 1 {
             rcw_drain();
         }
-        t_admit = t_admit + tg - tf;
-        t_busy = t_busy + nb_us() - ta;
+        t_admit = wadd(t_admit, wsub(tg, tf));
+        t_busy = wadd(t_busy, wsub(nb_us(), ta));
     }
     store64(h + 64, t_admit);
     store64(h + 72, t_rec);
@@ -1054,8 +1253,8 @@ fn nbp_selector(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
     store64(h + 104, t_apply);
     store64(h + 112, t_wait);
     store64(h + 120, vt_n_rcw_hit);
-    store64(h + 128, nb_n - nb_used + mp_live);
-    store64(h + 136, t_busy + t_apply);
+    store64(h + 128, wadd(wsub(nb_n, nb_used), mp_live));
+    store64(h + 136, wadd(t_busy, t_apply));
     store64(h + 144, t_grp);
     store64(h + 24, 1);
     store64(h + 40, 1);
@@ -1087,7 +1286,11 @@ fn nbp_selector(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
 // receipts' count and bytes and the block's gas; the digests at
 // node/propose.tl PR_DK_H), then the receipts ring (NBP_D x IMP_RQ_CAP).
 const NBK_HDR = 16384;
-var nbs: u64;
+var nbs: u64;                   // PR_DK_MAP shared bytes: node/propose.tl's pr_dk
+var nbk_ppid: u64;              // the executor, the sealer's parent
+
+@span(return, PR_DK_MAP) fn nbs_m() -> u64 { if nbs == 0 { exit(95); } return nbs; }
+
 var nbk_on: u64;
 var nbk_retry: u64;
 // Fuzzing the provisional chain (tests/node/build_bench): NB_SEAL_LAG=<us>
@@ -1145,7 +1348,7 @@ var nb_xd: [u8; 300];
 fn nb_xfill(num: u64) -> u64 {
     let i = 0;
     while i < NB_XN fuel NB_XN {
-        nb_xd[i] = (i * 7 + num) & 255;
+        nb_xd[i] = wadd(i * 7, num) & 255;
         i = i + 1;
     }
     return 0;
@@ -1160,12 +1363,12 @@ fn nbk_rand() -> u64 {
     return x;
 }
 
-fn nbk_rq(k: u64) -> u64 {
-    return nbs + NBK_HDR + (k % NBP_D) * IMP_RQ_CAP;
+@span(return, IMP_RQ_CAP) fn nbk_rq(k: u64) -> u64 {
+    return mem_sl(nbs_m(), PR_DK_MAP, NBK_HDR + (k % NBP_D) * IMP_RQ_CAP, IMP_RQ_CAP);
 }
 
-fn nbk_slot(k: u64) -> u64 {
-    return nbs + 1024 + 64 * (k % NBP_D);
+@span(return, 64) fn nbk_slot(k: u64) -> u64 {
+    return mem_sl(nbs_m(), PR_DK_MAP, 1024 + 64 * (k % NBP_D), 64);
 }
 
 // Sealer: the transactions block k included (selection k's entries its
@@ -1174,17 +1377,25 @@ fn nbk_fill(k: u64) -> u64 {
     let sel = nbp_sel(k);
     let res = nbp_res(k);
     let n = load64(sel);
-    let p = sel + 64;
+    if n > PR_MAXTX {
+        rt_fatal(99);
+        return 0;
+    }
+    let p = 64;
     let i = 0;
     let j = 0;
     while i < n fuel PR_MAXTX {
-        let len = load64(p);
-        if len > NBP_SEL || p + 40 + len > sel + NBP_SEL {
+        let len = nb_ld(sel, NBP_SEL, p);
+        if len > NBP_SEL || p > NBP_SEL || NBP_SEL - p < 40 + len {
             rt_fatal(99);                // nbp_selector keeps every entry inside the selection
             return 0;
         }
         if load8(res + 64 + i) == 1 {
-            mp_raw[j] = p + 40;
+            if j >= PR_MAXTX {
+                rt_fatal(99);
+                return 0;
+            }
+            mp_raw[j] = mem_sl(sel, NBP_SEL, p + 40, len);
             mp_cap[j] = len;             // mp_raw_of: the entry's bytes, inside the selection
             mp_len[j] = len;
             mp_strk[j] = 0;
@@ -1200,47 +1411,53 @@ fn nbk_fill(k: u64) -> u64 {
 
 // The sealer process: never returns.
 fn nbk_sealer(bms: u64, ts0: u64) -> u64 {
-    syscall6(157, 1, 9, 0, 0, 0, 0);    // PR_SET_PDEATHSIG, SIGKILL
-    let h = nbs;
+    imp_pdeath(nbk_ppid);               // PR_SET_PDEATHSIG, SIGKILL
+    let h = nbs_m();
     imp_b_defer = 0;
     pr_dk = 0;
     pr_body_ok = 1;
-    let par = arena_alloc(64);
-    let out = arena_alloc(64);
+    let par = nd_alloc(64);
+    let out = nd_alloc(64);
     let k = 0;
-    let t = arena_alloc(80);
+    let t = nd_alloc(80);
     let bad = 0;
     let slow = 0;
-    while 1 fuel 100000000000 {
+    let it = 0;
+    while it < 100000000000 fuel 100000000000 {
+        it = it + 1;
         let w0 = nb_us();
-        while load64(h) <= k && load64(h + 16) == 0 fuel 18446744073709551615 {
+        let iw = 0;
+        while iw < 18446744073709551615 && load64(h) <= k && load64(h + 16) == 0 fuel 18446744073709551615 {
+            iw = iw + 1;
             nbp_nap(20000);
         }
         if load64(h) <= k {
             break;
         }
-        let num = k + 1;
+        let num = wadd(k, 1);
         if nbk_kill == num {
             syscall6(231, 9, 0, 0, 0, 0, 0);
         }
-        if nbk_lag > 0 {
-            nbp_nap(1000 * (nbk_rand() % nbk_lag));
+        let lag = nbk_lag;
+        if lag > 0 {
+            nbp_nap(wmul(1000, nbk_rand() % lag));
         }
         let t0 = nb_us();
-        store64(t + 56, load64(t + 56) + t0 - w0);
-        let ts = ts0 + num * bms;
+        store64(t + 56, wadd(load64(t + 56), wsub(t0, w0)));
+        let ts = wadd(ts0, wmul(num, bms));
         if ts <= imp_p_ms {
-            ts = imp_p_ms + 1;
+            ts = wadd(imp_p_ms, 1);
         }
         let res = nbp_res(k);
         let sl = nbk_slot(k);
         let ok = 0;
         vt_init();
         pr_init();
-        mem_copy(par, bufaddr(vt_tip), 32);
+        hd_copy(par, bufaddr(vt_tip), 32);
         if pr_at_parent(par) == 0 {
             nbk_fill(k);
-            if state_begin_block(num, 0) == IF_OK && ovl_load(res + 64 + PR_MAXTX, load64(res + 16)) == IF_OK {
+            let wl = load64(res + 16);
+            if wl <= NBP_WS && vpl_state_begin_block(num, 0) == IF_OK && ovl_load(mem_sl(res, NBP_RES, 64 + PR_MAXTX, wl), wl) == IF_OK {
                 ok = 1;
             }
         }
@@ -1268,12 +1485,17 @@ fn nbk_sealer(bms: u64, ts0: u64) -> u64 {
             ok = 0;
         }
         if ok == 1 && vt_n_self == ns {
-            slow = slow + 1;
+            slow = wadd(slow, 1);
         }
         let t5 = nb_us();
         if ok == 1 && nb_chain == 1 {
+            let pl = pr_p;
+            if pl > PR_CAP {
+                px_exit(70);
+                return 0;
+            }
             put('B'); put(' '); put_num(num); put(' '); nb_hex(out, 32); put(' '); put('0'); put('\n');
-            put('R'); put(' '); nb_hex(pr_buf, pr_p); put('\n');
+            put('R'); put(' '); nb_hex(pr_bufm(), pl); put('\n');
             flush();
         }
         let t6 = nb_us();
@@ -1288,23 +1510,23 @@ fn nbk_sealer(bms: u64, ts0: u64) -> u64 {
             // published as failed, never as sealed: the executor stops on
             // it (node/propose.tl pr_dk_dead), and nothing is sealed past it
             vt_rewind();
-            bad = bad + 1;
+            bad = wadd(bad, 1);
             store64(h + 32, bad);
             break;
         }
-        store64(t, load64(t) + t1 - t0);
-        store64(t + 8, load64(t + 8) + t2 - t1);
-        store64(t + 16, load64(t + 16) + t3 - t2);
-        store64(t + 24, load64(t + 24) + t4 - t3);
-        store64(t + 32, load64(t + 32) + t5 - t4);
-        store64(t + 40, load64(t + 40) + t7 - t6);
-        store64(t + 48, load64(t + 48) + t6 - t5);
-        store64(t + 64, load64(t + 64) + t7 - t0);
-        mem_copy(h + PR_DK_H + 32 * (num % 256), out, 32);
+        store64(t, wadd(load64(t), wsub(t1, t0)));
+        store64(t + 8, wadd(load64(t + 8), wsub(t2, t1)));
+        store64(t + 16, wadd(load64(t + 16), wsub(t3, t2)));
+        store64(t + 24, wadd(load64(t + 24), wsub(t4, t3)));
+        store64(t + 32, wadd(load64(t + 32), wsub(t5, t4)));
+        store64(t + 40, wadd(load64(t + 40), wsub(t7, t6)));
+        store64(t + 48, wadd(load64(t + 48), wsub(t6, t5)));
+        store64(t + 64, wadd(load64(t + 64), wsub(t7, t0)));
+        hd_copy(mem_sl(h, PR_DK_MAP, PR_DK_H + 32 * (num % 256), 32), out, 32);
         store64(h + 32, bad);
         store64(h + 40, slow);
         store64(h + 8, num);
-        k = k + 1;
+        k = wadd(k, 1);
     }
     let i = 0;
     while i < 9 fuel 16 {
@@ -1323,19 +1545,24 @@ fn nbk_sealer(bms: u64, ts0: u64) -> u64 {
 fn nbp_fill(k: u64) -> u64 {
     let sel = nbp_sel(k);
     let n = load64(sel);
-    let p = sel + 64;
+    if n > PR_MAXTX {
+        rt_fatal(99);
+        return 0;
+    }
+    let p = 64;
     let i = 0;
     while i < n fuel PR_MAXTX {
-        let len = load64(p);
-        if len > NBP_SEL || p + 40 + len > sel + NBP_SEL {
+        let len = nb_ld(sel, NBP_SEL, p);
+        if len > NBP_SEL || p > NBP_SEL || NBP_SEL - p < 40 + len {
             rt_fatal(99);                // nbp_selector keeps every entry inside the selection
             return 0;
         }
-        mem_copy(pr_from + i * 32, p + 8, 20);
+        let e = mem_sl(sel, NBP_SEL, p, 40);
+        hd_copy(pr_from_at(i), e + 8, 20);
         if imp_px_gid != 0 {
-            store64(imp_px_gid + 8 * i, load64(p + 32));
+            mem_st64(ipx_gidm(), IMP_MAX_TX, i, load64(e + 32));
         }
-        mp_raw[i] = p + 40;
+        mp_raw[i] = mem_sl(sel, NBP_SEL, p + 40, len);
         mp_cap[i] = len;                 // mp_raw_of: the entry's bytes, inside the selection
         mp_len[i] = len;
         mp_strk[i] = 0;
@@ -1356,11 +1583,14 @@ fn nbp_fill(k: u64) -> u64 {
 // Executor: the block of selection seq (filled) on the tip, at out; built
 // again once the sealer gave the parent's real hash when it read that hash
 // before (k_retry). 1, else 0.
-fn nbp_build(seq: u64, num: u64, ts: u64, bh: u64, out: u64) -> u64 {
-    mem_copy(bh, bufaddr(vt_tip), 32);
+@span(bh, 32, out, 32) fn nbp_build(seq: u64, num: u64, ts: u64, bh: u64, out: u64) -> u64 {
+    hd_copy(bh, bufaddr(vt_tip), 32);
     let pr = pr_pipe_build(bh, num, ts, out);
     if pr != 1 && nbk_on == 1 && (if_bh_miss == 1 || tp_bh_hit == 1) {
-        while load64(nbs + 8) + 1 < num fuel 18446744073709551615 {
+        let h = nbs_m();
+        let iw = 0;
+        while iw < 18446744073709551615 && wadd(load64(h + 8), 1) < num fuel 18446744073709551615 {
+            iw = iw + 1;
             if pr_dk_dead() == 1 {
                 vt_propose_code = PR_E_SEALER;
                 return 0;
@@ -1368,8 +1598,8 @@ fn nbp_build(seq: u64, num: u64, ts: u64, bh: u64, out: u64) -> u64 {
             nbp_nap(20000);
         }
         nbp_fill(seq);
-        mem_copy(bh, bufaddr(vt_tip), 32);
-        nbk_retry = nbk_retry + 1;
+        hd_copy(bh, bufaddr(vt_tip), 32);
+        nbk_retry = wadd(nbk_retry, 1);
         pr = pr_pipe_build(bh, num, ts, out);
     }
     return pr;
@@ -1380,15 +1610,10 @@ fn nbp_build(seq: u64, num: u64, ts: u64, bh: u64, out: u64) -> u64 {
 // selection to the last block's finalization.
 fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
     // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE
-    let m = syscall6(9, 0, 4096 + NBP_D * (NBP_SEL + NBP_RES), 3, 16417, 18446744073709551615, 0);
-    if m > 18446744073709547520 {
-        px_exit(70);
-    }
-    nbp = m;
-    nbp_ts = arena_alloc(16);
-    nbp_ls = arena_alloc(NBP_D * PR_MAXTX * 8);
+    nbp = nd_mmap_shared(NBP_MAP);
     flush();
-    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    nbp_ppid = nd_getpid();
+    let pid = nd_fork();
     if pid == 0 {
         nbp_selector(bms, feed, nw, maxb, ts0);
     }
@@ -1398,10 +1623,12 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
     mp_on = 0;                  // the selector's mempool: blocks drop nothing here
     sf_ws_code = 1;             // the selector reads nonces and balances, never code
     if nbk_on == 1 {
-        nbs = pr_dk_open();         // NBK_HDR + NBP_D * IMP_RQ_CAP bytes (node/propose.tl PR_DK_MAP)
-        mem_copy(nbs + PR_DK_H, bufaddr(vt_tip), 32);   // block 0's (built before the forks)
+        pr_dk_open();               // NBK_HDR + NBP_D * IMP_RQ_CAP bytes (node/propose.tl PR_DK_MAP)
+        nbs = pr_dk;
+        hd_copy(mem_sl(nbs_m(), PR_DK_MAP, PR_DK_H, 32), bufaddr(vt_tip), 32);   // block 0's (built before the forks)
         flush();
-        let kp = syscall6(57, 0, 0, 0, 0, 0, 0);
+        nbk_ppid = nd_getpid();
+        let kp = nd_fork();
         if kp == 0 {
             nbk_sealer(bms, ts0);
         }
@@ -1412,9 +1639,9 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
         pr_dk_bh = 0;
         imp_b_defer = 1;
     }
-    let h = nbp;
-    let bh = arena_alloc(64);
-    let out = arena_alloc(64);
+    let h = nbp_m();
+    let bh = nd_alloc(64);
+    let out = nd_alloc(64);
     let num = 0;
     let seq = 0;
     let t_wait = 0;
@@ -1431,13 +1658,15 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
     let maxtx = 0;
     let tend = 0;
     let empty = 0;
-    while 1 fuel 1000000 {
+    let it = 0;
+    while it < 1000000 fuel 1000000 {
+        it = it + 1;
         if maxb > 0 && num >= maxb {
             break;
         }
         if empty >= 8 {
             // selections that build nothing (every transaction struck)
-            bad = bad + 1;
+            bad = wadd(bad, 1);
             put('n'); put('b'); put(' '); put('f'); put('a'); put('i'); put('l');
             nb_kv('b', 'l', 'k', num);
             nb_kv('e', 'm', 'p', empty);
@@ -1446,7 +1675,9 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
         }
         let ta = nb_us();
         let stop = 0;
-        while load64(h) <= seq fuel 18446744073709551615 {
+        let iw = 0;
+        while iw < 18446744073709551615 && load64(h) <= seq fuel 18446744073709551615 {
+            iw = iw + 1;
             if load64(h + 24) == 1 && load64(h) <= seq {
                 stop = 1;
                 break;
@@ -1459,23 +1690,28 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
         let tb = nb_us();
         let sel = nbp_sel(seq);
         let n = nbp_fill(seq);
-        num = num + 1;
+        if n > PR_MAXTX {
+            px_exit(99);
+            return 0;
+        }
+        num = wadd(num, 1);
         let tc = nb_us();
         if nbk_on == 1 {
             imp_rq_buf = nbk_rq(seq);
         }
-        let pr = nbp_build(seq, num, ts0 + num * bms, bh, out);
-        if pr == 1 && nbk_reorg > 0 && num % nbk_reorg == 0 && pr_nsel > 1 {
+        let pr = nbp_build(seq, num, wadd(ts0, wmul(num, bms)), bh, out);
+        let ro = nbk_reorg;
+        if pr == 1 && ro > 0 && num % ro == 0 && pr_nsel > 1 {
             let mx = vt_build_maxtx;
             vt_build_maxtx = pr_nsel / 2;
             nbp_fill(seq);
-            nbk_reorgs = nbk_reorgs + 1;
-            pr = nbp_build(seq, num, ts0 + num * bms, bh, out);
+            nbk_reorgs = wadd(nbk_reorgs, 1);
+            pr = nbp_build(seq, num, wadd(ts0, wmul(num, bms)), bh, out);
             vt_build_maxtx = mx;
         }
         let td = nb_us();
         if pr != 1 {
-            bad = bad + 1;
+            bad = wadd(bad, 1);
             put('n'); put('b'); put(' '); put('f'); put('a'); put('i'); put('l');
             nb_kv('b', 'l', 'k', num);
             nb_kv('c', 'o', 'd', vt_propose_code);
@@ -1484,6 +1720,10 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
             break;
         }
         let k = pr_nsel;
+        if k > PR_MAXTX {
+            px_exit(99);
+            return 0;
+        }
         if k == 0 {
             empty = empty + 1;
         } else {
@@ -1505,12 +1745,17 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
         }
         i = 0;
         while i < k fuel PR_MAXTX {
-            store8(res + 64 + pr_sel[i], 1);
+            let si = pr_sel[i];
+            if si >= PR_MAXTX {
+                px_exit(99);
+                return 0;
+            }
+            store8(res + 64 + si, 1);
             i = i + 1;
         }
-        let wl = ovl_dump(out, res + 64 + PR_MAXTX, NBP_RES - 64 - PR_MAXTX);
+        let wl = ovl_dump(out, mem_sl(res, NBP_RES, 64 + PR_MAXTX, NBP_WS), NBP_WS);
         if wl == 18446744073709551615 {
-            bad = bad + 1;
+            bad = wadd(bad, 1);
             put('n'); put('b'); put(' '); put('f'); put('a'); put('i'); put('l');
             nb_kv('b', 'l', 'k', num);
             nb_kv('w', 's', 0, 1);
@@ -1527,61 +1772,65 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
             store64(sl, imp_rq_cnt);
             store64(sl + 8, imp_rq_n);
             store64(sl + 16, pr_gas);
-            store64(nbs, seq + 1);
+            store64(nbs_m(), wadd(seq, 1));
         }
-        seq = seq + 1;
+        seq = wadd(seq, 1);
         store64(h + 8, seq);
         let te = nb_us();
         let len = pr_p;
+        if len > PR_CAP {
+            px_exit(70);
+            return 0;
+        }
         if nb_chain == 1 && nbk_on == 0 {
             put('B'); put(' '); put_num(num); put(' '); nb_hex(out, 32); put(' '); put('0'); put('\n');
-            put('R'); put(' '); nb_hex(pr_buf, len); put('\n');
+            put('R'); put(' '); nb_hex(pr_bufm(), len); put('\n');
         }
         let tf0 = nb_us();
         vt_node_finalized(out, 0, num, 0, 0);
         let tf = nb_us();
         tend = tf;
         if mem_eq(bufaddr(vt_tip), out, 32) == 0 {
-            bad = bad + 1;
+            bad = wadd(bad, 1);
         } else {
-            built = built + 1;
+            built = wadd(built, 1);
         }
         let root = pr_stg[PR_G_ROOT];
-        let ex = pr_ms_exec * 1000;
+        let ex = wmul(pr_ms_exec, 1000);
         if ex > root {
             ex = ex - root;
         } else {
             ex = 0;
         }
-        t_wait = t_wait + tb - ta;
-        t_fill = t_fill + tc - tb;
-        t_prop = t_prop + td - tc;
-        t_exec = t_exec + ex;
-        t_root = t_root + root;
-        t_seal = t_seal + pr_stg[PR_G_SEAL];
-        t_dump = t_dump + te - td;
-        t_fin = t_fin + tf - tf0;
-        ntx = ntx + k;
-        nb_gas = nb_gas + pr_gas;
+        t_wait = wadd(t_wait, wsub(tb, ta));
+        t_fill = wadd(t_fill, wsub(tc, tb));
+        t_prop = wadd(t_prop, wsub(td, tc));
+        t_exec = wadd(t_exec, ex);
+        t_root = wadd(t_root, root);
+        t_seal = wadd(t_seal, pr_stg[PR_G_SEAL]);
+        t_dump = wadd(t_dump, wsub(te, td));
+        t_fin = wadd(t_fin, wsub(tf, tf0));
+        ntx = wadd(ntx, k);
+        nb_gas = wadd(nb_gas, pr_gas);
         if k > maxtx {
             maxtx = k;
         }
-        if num <= NB_BN {
-            store64(nb_bt + 8 * (num - 1), k);
+        if num >= 1 && num <= NB_BN {
+            nb_bt[num - 1] = k;
         }
         if nb_chain == 0 {
             put('n'); put('b'); put(' '); put('p'); put(' ');
             nb_kv('b', 'l', 'k', num);
             nb_kv('t', 'x', 's', k);
             nb_kv('g', 'a', 's', pr_gas);
-            nb_kw(32, tb - ta);
-            nb_kw(33, tc - tb);
-            nb_kw(2, td - tc);
+            nb_kw(32, wsub(tb, ta));
+            nb_kw(33, wsub(tc, tb));
+            nb_kw(2, wsub(td, tc));
             nb_kw(6, ex);
             nb_kw(7, root);
             nb_kw(8, pr_stg[PR_G_SEAL]);
-            nb_kw(34, te - td);
-            nb_kw(9, tf - tf0);
+            nb_kw(34, wsub(te, td));
+            nb_kw(9, wsub(tf, tf0));
             nb_kv('s', 'c', 'l', load64(sel + 8));
             nb_kv('s', 'l', 'r', load64(sel + 16));
             nb_kv('s', 'm', 'g', load64(sel + 24));
@@ -1594,24 +1843,29 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
     // the sealer's last blocks (the run ends when the last one is sealed)
     let ksealed = 0;
     if nbk_on == 1 {
-        store64(nbs + 16, 1);
+        let ks = nbs_m();
+        store64(ks + 16, 1);
         let tk = nb_us();
-        while load64(nbs + 24) == 0 && nb_us() < tk + 600000000 fuel 18446744073709551615 {
+        let iw = 0;
+        while iw < 18446744073709551615 && load64(ks + 24) == 0 && nb_us() < wadd(tk, 600000000) fuel 18446744073709551615 {
+            iw = iw + 1;
             if pr_dk_dead() == 1 {
                 break;
             }
             nbp_nap(20000);
         }
         tend = nb_us();
-        ksealed = load64(nbs + 8);
-        if ksealed != num || load64(nbs + 32) != 0 {
-            bad = bad + 1;
+        ksealed = load64(ks + 8);
+        if ksealed != num || load64(ks + 32) != 0 {
+            bad = wadd(bad, 1);
         }
     }
     // the selector's figures
     store64(h + 32, 1);
     let tw = nb_us();
-    while load64(h + 40) == 0 && nb_us() < tw + 10000000 fuel 18446744073709551615 {
+    let iw = 0;
+    while iw < 18446744073709551615 && load64(h + 40) == 0 && nb_us() < wadd(tw, 10000000) fuel 18446744073709551615 {
+        iw = iw + 1;
         nbp_nap(100000);
     }
     let t0 = load64(h + 48);
@@ -1619,26 +1873,8 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
     if tend > t0 {
         total = tend - t0;
     }
-    let nbk = num;
-    if nbk > NB_BN {
-        nbk = NB_BN;
-    }
-    let a = 1;
-    while a < nbk fuel NB_BN {
-        let v = load64(nb_bt + 8 * a);
-        let j = a;
-        while j > 0 && load64(nb_bt + 8 * (j - 1)) > v fuel NB_BN {
-            store64(nb_bt + 8 * j, load64(nb_bt + 8 * (j - 1)));
-            j = j - 1;
-        }
-        store64(nb_bt + 8 * j, v);
-        a = a + 1;
-    }
-    let p50 = 0;
-    if nbk > 0 {
-        p50 = load64(nb_bt + 8 * ((nbk - 1) / 2));
-    }
-    let sel = load64(h + 80) + load64(h + 88) + load64(h + 96);
+    let p50 = nb_p50(num);
+    let tsel = wadd(wadd(load64(h + 80), load64(h + 88)), load64(h + 96));
     put('R'); put('E'); put('S'); put('U'); put('L'); put('T');
     nb_kw(40, 1 + nbp_grp);
     nb_kw(11, num);
@@ -1651,39 +1887,39 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
     }
     nb_kw(15, ok);
     nb_kw(16, total);
-    nb_kw(17, ntx * 1000000 / total);
-    nb_kw(18, nb_gas / total);
-    nb_kw(19, ntx * 1000000 / (load64(h + 64) + load64(h + 72) + 1));
-    nb_kw(20, ntx * 1000000 / (sel + 1));
-    nb_kw(21, ntx * 1000000 / (t_exec + 1));
-    nb_kw(22, ntx * 1000000 / (t_root + 1));
-    nb_kw(23, ntx * 1000000 / (t_seal + 1));
-    nb_kw(24, ntx * 1000000 / (t_fin + 1));
-    nb_kw(25, nb_sat(t_prop, t_exec + t_root + t_seal));
+    nb_kw(17, nb_div(wmul(ntx, 1000000), total));
+    nb_kw(18, nb_div(nb_gas, total));
+    nb_kw(19, nb_rate(ntx, wadd(load64(h + 64), load64(h + 72))));
+    nb_kw(20, nb_rate(ntx, tsel));
+    nb_kw(21, nb_rate(ntx, t_exec));
+    nb_kw(22, nb_rate(ntx, t_root));
+    nb_kw(23, nb_rate(ntx, t_seal));
+    nb_kw(24, nb_rate(ntx, t_fin));
+    nb_kw(25, nb_sat(t_prop, wadd(wadd(t_exec, t_root), t_seal)));
     nb_kw(26, p50);
     nb_kw(27, maxtx);
     nb_kw(35, t_wait);
     nb_kw(36, load64(h + 112));
     nb_kw(41, load64(h + 136));
-    nb_kw(37, ntx * 1000000 / (load64(h + 104) + 1));
-    nb_kw(38, ntx * 1000000 / (t_fill + 1));
-    nb_kw(39, ntx * 1000000 / (t_dump + 1));
+    nb_kw(37, nb_rate(ntx, load64(h + 104)));
+    nb_kw(38, nb_rate(ntx, t_fill));
+    nb_kw(39, nb_rate(ntx, t_dump));
     nb_kv('g', 'r', 'p', load64(h + 144));
     if nbk_on == 1 {
-        let kh = nbs + 64;
+        let kh = nbs_m();
         nb_kw(42, 1);
-        nb_kw(43, ntx * 1000000 / (load64(kh) + 1));
-        nb_kw(44, ntx * 1000000 / (load64(kh + 8) + 1));
-        nb_kw(45, ntx * 1000000 / (load64(kh + 16) + 1));
-        nb_kw(46, ntx * 1000000 / (load64(kh + 24) + 1));
-        nb_kw(47, ntx * 1000000 / (load64(kh + 32) + 1));
-        nb_kw(48, ntx * 1000000 / (load64(kh + 40) + 1));
-        nb_kw(49, load64(kh + 56));
-        nb_kw(50, load64(kh + 64));
+        nb_kw(43, nb_rate(ntx, load64(kh + 64)));
+        nb_kw(44, nb_rate(ntx, load64(kh + 72)));
+        nb_kw(45, nb_rate(ntx, load64(kh + 80)));
+        nb_kw(46, nb_rate(ntx, load64(kh + 88)));
+        nb_kw(47, nb_rate(ntx, load64(kh + 96)));
+        nb_kw(48, nb_rate(ntx, load64(kh + 104)));
+        nb_kw(49, load64(kh + 120));
+        nb_kw(50, load64(kh + 128));
         nb_kw(51, pr_dk_wus);
-        nb_kw(52, load64(nbs + 40));
+        nb_kw(52, load64(kh + 40));
         nb_kw(53, nbk_retry);
-        nb_kw(54, load64(nbs + 32) + num - ksealed);
+        nb_kw(54, wsub(wadd(load64(kh + 32), num), ksealed));
         nb_kw(55, nbk_reorgs);
         nb_kw(56, pr_dk_gone);
     }
@@ -1697,41 +1933,45 @@ fn nb_pipe(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
     return 0;
 }
 
+// Sorts nb_bt's first min(num, NB_BN) blocks (transactions a block): their
+// median.
+fn nb_p50(num: u64) -> u64 {
+    let nbk = num;
+    if nbk > NB_BN {
+        nbk = NB_BN;
+    }
+    let a = 1;
+    while a < nbk fuel NB_BN {
+        let v = nb_bt[a];
+        let j = a;
+        while j > 0 && nb_bt[j - 1] > v fuel NB_BN {
+            nb_bt[j] = nb_bt[j - 1];
+            j = j - 1;
+        }
+        nb_bt[j] = v;
+        a = a + 1;
+    }
+    if nbk > 0 {
+        return nb_bt[(nbk - 1) / 2];
+    }
+    return 0;
+}
+
 fn main() -> u64 {
     tempo_schemas();
-    raw = arena_alloc(RAW_CAP);
-    nb_clk = arena_alloc(16);
-    let bh = arena_alloc(64);
-    let out = arena_alloc(64);
-    let tmp = arena_alloc(64);
-    let pa = arena_alloc(64);
-    let pb = arena_alloc(64);
-    let pc = arena_alloc(1048576);
-    nb_k = arena_alloc(64);
-    nb_big = arena_alloc(32);
-    nb_zero = arena_alloc(64);
-    hd_zero(nb_zero, 64);
-    nb_rk = arena_alloc(64);
-    nb_one = arena_alloc(32);
-    hd_zero(nb_one, 32);
-    store8(nb_one + 31, 1);
-    nb_tok0 = arena_alloc(32);
-    nb_tok1 = arena_alloc(32);
-    let i = 0;
-    while i < 32 fuel 32 {
-        store8(nb_big + i, 0);
-        if i < 20 {
-            store8(nb_tok0 + i, 0);
-            store8(nb_tok1 + i, 0);
-        }
-        i = i + 1;
-    }
-    store8(nb_big + 19, 16);           // 2^100
-    store8(nb_tok0, 0x20);
-    store8(nb_tok0 + 1, 0xc0);
-    store8(nb_tok1, 0x20);
-    store8(nb_tok1 + 1, 0xc0);
-    store8(nb_tok1 + 19, 1);
+    raw = nd_alloc(RAW_CAP);
+    let bh = nd_alloc(64);
+    let out = nd_alloc(64);
+    let pa = nd_alloc(64);
+    let pb = nd_alloc(64);
+    let pc = nd_alloc(1048576);
+    nb_one[31] = 1;
+    nb_big[19] = 16;                   // 2^100
+    nb_tok0[0] = 0x20;
+    nb_tok0[1] = 0xc0;
+    nb_tok1[0] = 0x20;
+    nb_tok1[1] = 0xc0;
+    nb_tok1[19] = 1;
     let bms = nb_arg(1, 500);
     let feed = nb_arg(2, 0);
     let nw = nb_arg(3, 0);
@@ -1741,17 +1981,17 @@ fn main() -> u64 {
     if nb_hold == 0 || nb_hold > NB_TXN {
         nb_hold = NB_TXN;
     }
-    nb_txb = arena_alloc(NB_TXB);
-    nb_off = arena_alloc(8 * NB_TXN);
-    nb_len = arena_alloc(8 * NB_TXN);
-    nb_bt = arena_alloc(8 * NB_BN);
+    nb_txb = nd_alloc(NB_TXB);
     if_txquiet = 1;
     pr_init();
+    nb_blk = pr_buf;
     mp_enable();
     let chain = 1337;
     let inited = 0;
     let anchored = 0;
-    while 1 fuel 100000000 {
+    let it = 0;
+    while it < 100000000 fuel 100000000 {
+        it = it + 1;
         nb_fill();
         let tag = get_tag();
         if tag == 0 {
@@ -1776,6 +2016,9 @@ fn main() -> u64 {
             get_hex(pb, 64);
             let pnonce = get_dec();
             let cl = get_hex(pc, 1048576);
+            if cl > 1048576 {
+                px_exit(41);
+            }
             prestate_account(pa, pb, pnonce, pc, cl);
         } else if tag == 'S' {
             get_hex(pa, 64);
@@ -1796,18 +2039,21 @@ fn main() -> u64 {
                 nb_ring_fill();              // TL_NB_RING (a test knob)
                 prestate_reset();
                 let n0 = nb_gen_synth();
-                if vt_anchor(raw, n0) != 0 {
+                if n0 > NB_G0 {
+                    px_exit(60);
+                }
+                if vt_anchor(bufaddr(nb_g0), n0) != 0 {
                     px_exit(60);
                 }
                 xe_init();
                 anchored = 1;
                 if nb_chain == 1 {
                     put('B'); put(' '); put('0'); put(' '); nb_hex(bufaddr(vt_tip), 32); put(' '); put('0'); put('\n');
-                    put('R'); put(' '); nb_hex(raw, n0); put('\n');
+                    put('R'); put(' '); nb_hex(bufaddr(nb_g0), n0); put('\n');
                 }
             }
             // the X lines are the windows' (nb_pull)
-            ip = ip - 1;
+            ip = wsub(ip, 1);
             break;
         } else {
             skip_line();
@@ -1829,13 +2075,13 @@ fn main() -> u64 {
         nb_sb = NB_SBN;
     }
     if nb_sb > 0 {
-        nb_sbrec = arena_alloc(NB_SBR);
+        nb_sbrec = nd_alloc(NB_SBR);
     }
     nbk_lag = imp_env(bufaddr(nb_ek1), 12, 0);
     nbk_kill = imp_env(bufaddr(nb_ek2), 13, 0);
     nbk_badb = imp_env(bufaddr(nb_ek3), 12, 0);
     nbk_reorg = imp_env(bufaddr(nb_ek4), 9, 0);
-    nbk_rng = imp_env(bufaddr(nb_ek5), 13, 1) * 2654435761 + 1;
+    nbk_rng = wadd(wmul(imp_env(bufaddr(nb_ek5), 13, 1), 2654435761), 1);
     nb_bdl = imp_env(bufaddr(nb_ek6), 12, 0);
     nb_decoy = imp_env(bufaddr(nb_ek7), 9, 0);
     nb_maxtx = imp_env(bufaddr(nb_ek8), 9, 0);
@@ -1844,7 +2090,7 @@ fn main() -> u64 {
         if pm == 2 {
             nbp_grp = 1;
         }
-        return nb_pipe(bms, feed, nw, maxb, nb_e_ts * 1000);
+        return nb_pipe(bms, feed, nw, maxb, wmul(nb_e_ts, 1000));
     }
     if nw > 0 {
         rcw_start(nw);
@@ -1862,7 +2108,7 @@ fn main() -> u64 {
     rcw_dispatch();
     rcw_drain();
     let num = 0;
-    let ts = nb_e_ts * 1000;
+    let ts = wmul(nb_e_ts, 1000);
     let t_admit = 0;
     let t_rec = 0;
     let t_prop = 0;
@@ -1881,7 +2127,9 @@ fn main() -> u64 {
     let built = 0;
     let bad = 0;
     let maxtx = 0;
-    while 1 fuel 1000000 {
+    it = 0;
+    while it < 1000000 fuel 1000000 {
+        it = it + 1;
         if maxb > 0 && num >= maxb {
             break;
         }
@@ -1900,28 +2148,30 @@ fn main() -> u64 {
         if mp_live == 0 {
             break;
         }
-        num = num + 1;
-        ts = ts + bms;
-        mem_copy(bh, bufaddr(vt_tip), 32);
+        num = wadd(num, 1);
+        ts = wadd(ts, bms);
+        hd_copy(bh, bufaddr(vt_tip), 32);
         vt_build_ms = nb_bdl;
         vt_build_maxtx = nb_maxtx;
         vpx_wm_tick();
         let pr = 0;
         if nb_sb > 0 {
             pr = nb_sb_propose(bh, num, ts, out);
-            t_sbmax = t_sbmax + nb_sb_pmax;
-            t_sbsum = t_sbsum + nb_sb_psum;
-            t_sbuni = t_sbuni + nb_sb_uni;
+            t_sbmax = wadd(t_sbmax, nb_sb_pmax);
+            t_sbsum = wadd(t_sbsum, nb_sb_psum);
+            t_sbuni = wadd(t_sbuni, nb_sb_uni);
         } else {
-            if nb_decoy > 0 && num % nb_decoy == 0 {
+            let dc = nb_decoy;
+            if dc > 0 && num % dc == 0 {
                 // a decoy first (NB_DECOY): a proposal on the same parent
                 // in another view, kept verified and never finalized
-                if nb_propose(bh, num + NB_DECOY_VIEW, ts, out) == 1 {
-                    nb_ndecoy = nb_ndecoy + 1;
+                if nb_propose(bh, wadd(num, NB_DECOY_VIEW), ts, out) == 1 {
+                    nb_ndecoy = wadd(nb_ndecoy, 1);
                 }
-                mem_copy(bh, bufaddr(vt_tip), 32);
+                hd_copy(bh, bufaddr(vt_tip), 32);
             }
-            if nb_extra > 0 && num % nb_extra == 0 {
+            let xk = nb_extra;
+            if xk > 0 && num % xk == 0 {
                 nb_xfill(num);
                 vt_extra = bufaddr(nb_xd);
                 vt_extra_n = NB_XN;
@@ -1933,7 +2183,7 @@ fn main() -> u64 {
         let k = pr_nsel;
         let len = pr_p;
         if pr != 1 {
-            bad = bad + 1;
+            bad = wadd(bad, 1);
             put('n'); put('b'); put(' '); put('f'); put('a'); put('i'); put('l');
             nb_kv('b', 'l', 'k', num);
             nb_kv('c', 'o', 'd', vt_propose_code);
@@ -1942,59 +2192,73 @@ fn main() -> u64 {
             break;
         }
         if nb_chain == 1 {
+            let bn = nb_blk_n;
+            if bn == 0 {
+                bn = len;
+            }
+            if bn > PR_CAP {
+                px_exit(70);
+                return 0;
+            }
             put('B'); put(' '); put_num(num); put(' '); nb_hex(out, 32); put(' '); put('0'); put('\n');
-            put('R'); put(' '); if nb_blk_n > 0 { nb_hex(nb_blk, nb_blk_n); } else { nb_hex(pr_buf, len); } put('\n');
+            put('R'); put(' ');
+            if nb_blk_n > 0 {
+                nb_hex(nb_blkm(), bn);
+            } else {
+                nb_hex(pr_bufm(), bn);
+            }
+            put('\n');
         }
         let te = nb_us();
         vt_node_finalized(out, 0, num, 0, 0);
         let tf = nb_us();
         if mem_eq(bufaddr(vt_tip), out, 32) == 0 {
-            bad = bad + 1;
+            bad = wadd(bad, 1);
         } else {
-            built = built + 1;
+            built = wadd(built, 1);
         }
         let root = pr_stg[PR_G_ROOT];
-        let ex = pr_ms_exec * 1000;
+        let ex = wmul(pr_ms_exec, 1000);
         if ex > root {
             ex = ex - root;
         } else {
             ex = 0;
         }
-        t_admit = t_admit + tb - ta;
-        t_rec = t_rec + tc - tb;
-        t_prop = t_prop + td - tc;
-        t_cls = t_cls + pr_stg[PR_G_CLS];
-        t_lres = t_lres + pr_stg[PR_G_LRES];
-        t_merge = t_merge + pr_stg[PR_G_MERGE];
-        t_exec = t_exec + ex;
-        t_exec_f = t_exec_f + pr_us_exec;
-        t_root = t_root + root;
-        t_seal = t_seal + pr_stg[PR_G_SEAL];
-        t_fin = t_fin + tf - te;
-        nb_ins_tot = nb_ins_tot + pr_ins_exec;
-        ntx = ntx + k;
-        nb_gas = nb_gas + pr_gas;
+        t_admit = wadd(t_admit, wsub(tb, ta));
+        t_rec = wadd(t_rec, wsub(tc, tb));
+        t_prop = wadd(t_prop, wsub(td, tc));
+        t_cls = wadd(t_cls, pr_stg[PR_G_CLS]);
+        t_lres = wadd(t_lres, pr_stg[PR_G_LRES]);
+        t_merge = wadd(t_merge, pr_stg[PR_G_MERGE]);
+        t_exec = wadd(t_exec, ex);
+        t_exec_f = wadd(t_exec_f, pr_us_exec);
+        t_root = wadd(t_root, root);
+        t_seal = wadd(t_seal, pr_stg[PR_G_SEAL]);
+        t_fin = wadd(t_fin, wsub(tf, te));
+        nb_ins_tot = wadd(nb_ins_tot, pr_ins_exec);
+        ntx = wadd(ntx, k);
+        nb_gas = wadd(nb_gas, pr_gas);
         if k > maxtx {
             maxtx = k;
         }
-        if num <= NB_BN {
-            store64(nb_bt + 8 * (num - 1), k);
+        if num >= 1 && num <= NB_BN {
+            nb_bt[num - 1] = k;
         }
         if nb_chain == 0 {
             put('n'); put('b'); put(' ');
             nb_kv('b', 'l', 'k', num);
             nb_kv('t', 'x', 's', k);
             nb_kv('g', 'a', 's', pr_gas);
-            nb_kw(0, tb - ta);
-            nb_kw(1, tc - tb);
-            nb_kw(2, td - tc);
+            nb_kw(0, wsub(tb, ta));
+            nb_kw(1, wsub(tc, tb));
+            nb_kw(2, wsub(td, tc));
             nb_kw(3, pr_stg[PR_G_CLS]);
             nb_kw(4, pr_stg[PR_G_LRES]);
             nb_kw(5, pr_stg[PR_G_MERGE]);
             nb_kw(6, ex);
             nb_kw(7, root);
             nb_kw(8, pr_stg[PR_G_SEAL]);
-            nb_kw(9, tf - te);
+            nb_kw(9, wsub(tf, te));
             nb_kw(10, mp_live);
             nb_usf(0, pr_us_exec);
             nb_kv('c', 'a', 'p', pr_selcap);
@@ -2006,27 +2270,9 @@ fn main() -> u64 {
         }
     }
     // median transactions a block
-    let nbk = num;
-    if nbk > NB_BN {
-        nbk = NB_BN;
-    }
-    let a = 1;
-    while a < nbk fuel NB_BN {
-        let v = load64(nb_bt + 8 * a);
-        let j = a;
-        while j > 0 && load64(nb_bt + 8 * (j - 1)) > v fuel NB_BN {
-            store64(nb_bt + 8 * j, load64(nb_bt + 8 * (j - 1)));
-            j = j - 1;
-        }
-        store64(nb_bt + 8 * j, v);
-        a = a + 1;
-    }
-    let p50 = 0;
-    if nbk > 0 {
-        p50 = load64(nb_bt + 8 * ((nbk - 1) / 2));
-    }
-    let total = t_admit + t_rec + t_prop + t_fin;
-    let sel = t_cls + t_lres + t_merge;
+    let p50 = nb_p50(num);
+    let total = wadd(wadd(t_admit, t_rec), wadd(t_prop, t_fin));
+    let sel = wadd(wadd(t_cls, t_lres), t_merge);
     if nb_sb > 0 {
         put('S'); put('B');
         nb_sbw(1, nb_sb);
@@ -2034,17 +2280,16 @@ fn main() -> u64 {
         nb_sbw(3, t_sbsum);
         nb_sbw(4, t_sbuni);
         nb_sbw(5, nb_sb_ptx);
-        nb_sbw(6, ntx * 1000000 / (t_sbmax + 1));
-        nb_sbw(7, ntx * 1000000 / (t_sbuni + 1));
-        nb_sbw(8, ntx * 1000000 / (t_sbmax + t_sbuni + 1));
+        nb_sbw(6, nb_rate(ntx, t_sbmax));
+        nb_sbw(7, nb_rate(ntx, t_sbuni));
+        nb_sbw(8, nb_rate(ntx, wadd(t_sbmax, t_sbuni)));
         nb_sbw(9, imp_sb_rep);
         nb_sbw(10, imp_sb_rerun);
         nb_sbw(11, imp_sb_norec);
         nb_sbw(12, pr_sb_tat);
         nb_sbw(13, pr_sb_tsel);
         nb_sbw(14, pr_sb_tbld);
-        put('
-');
+        put('\n');
     }
     put('R'); put('E'); put('S'); put('U'); put('L'); put('T');
     nb_kw(11, num);
@@ -2057,28 +2302,32 @@ fn main() -> u64 {
     }
     nb_kw(15, ok);
     nb_kw(16, total);
-    nb_kw(17, ntx * 1000000 / (total + 1));
-    nb_kw(18, nb_gas / (total + 1));
-    nb_kw(19, ntx * 1000000 / (t_admit + t_rec + 1));
-    nb_kw(20, ntx * 1000000 / (sel + 1));
-    nb_kw(21, ntx * 1000000 / (t_exec + 1));
-    nb_usf(1, ntx * 1000000 / (t_exec_f + 1));
-    nb_kw(22, ntx * 1000000 / (t_root + 1));
-    nb_kw(23, ntx * 1000000 / (t_seal + 1));
-    nb_kw(24, ntx * 1000000 / (t_fin + 1));
-    nb_kw(25, nb_sat(t_prop, sel + t_exec + t_root + t_seal));
+    nb_kw(17, nb_rate(ntx, total));
+    nb_kw(18, nb_div(nb_gas, wadd(total, 1)));
+    nb_kw(19, nb_rate(ntx, wadd(t_admit, t_rec)));
+    nb_kw(20, nb_rate(ntx, sel));
+    nb_kw(21, nb_rate(ntx, t_exec));
+    nb_usf(1, nb_rate(ntx, t_exec_f));
+    nb_kw(22, nb_rate(ntx, t_root));
+    nb_kw(23, nb_rate(ntx, t_seal));
+    nb_kw(24, nb_rate(ntx, t_fin));
+    nb_kw(25, nb_sat(t_prop, wadd(wadd(sel, t_exec), wadd(t_root, t_seal))));
     nb_kw(26, p50);
     nb_kw(27, maxtx);
     nb_kw(57, vt_n_lwalk);
     nb_kw(28, vt_n_rcw_hit);
     nb_kw(29, vt_n_build_skip);
     nb_kw(30, vt_n_build_cut);
-    nb_kw(31, nb_n - nb_used + mp_live);
+    nb_kw(31, wadd(wsub(nb_n, nb_used), mp_live));
     if ins == 1 {
         nb_ins_kv(nb_ins_tot);
         if imp_ins_fd != 0 {
             put(' '); put('e'); put('x'); put('e'); put('c'); put('_'); put('i'); put('n'); put('s'); put('_'); put('t'); put('x'); put('=');
-            put_num(nb_ins_tot / (ntx + 1 - (ntx != 0)));
+            let dn = ntx;
+            if dn == 0 {
+                dn = 1;
+            }
+            put_num(nb_ins_tot / dn);
         }
     }
     imp_px_summary();
@@ -2091,4 +2340,3 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@legacy;
