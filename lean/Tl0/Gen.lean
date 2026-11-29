@@ -42,6 +42,10 @@ def num : GenM Expr := do
     else do pure (← next).toNat
   return .num (BitVec.ofNat 64 v)
 
+/-- Values at a u8 store's bound. -/
+def u8edge : GenM Expr := do
+  return .num (BitVec.ofNat 64 (← pick [254, 255, 256, 257, 511, 4294967551]))
+
 structure Ptr where
   name : String
   size : Nat
@@ -180,7 +184,9 @@ partial def stmt (d : Nat) : CG (List Stmt) := do
     let (g, n) ← lift (pick (arrays c))
     let i ← if ← lift (chance 85) then pure (.num (BitVec.ofNat 64 (← lift (below n)))) else expr 2
     let isU8 := c.globals.any fun gl => gl.name == g && gl.ty == .array .u8 n
-    let v ← if isU8 && (← lift (chance 80)) then do pure (.bin .band (← expr 2) (.num 255)) else expr 2
+    let v ← if isU8 && (← lift (chance 75)) then do pure (.bin .band (← expr 2) (.num 255))
+      else if isU8 && (← lift (chance 50)) then lift u8edge
+      else expr 2
     return [.store g i v]
   else if r < 50 then return [putCall (← expr 3)]
   else if r < 54 && !c.ptrs.isEmpty then
@@ -189,7 +195,9 @@ partial def stmt (d : Nat) : CG (List Stmt) := do
       let off ← lift (below (p.size - 7))
       return [.expr (.intr .store64 [.bin .add (.var p.name) (.num (BitVec.ofNat 64 off)), ← expr 2])]
     let off ← lift (below p.size)
-    let v ← if ← lift (chance 80) then do pure (.bin .band (← expr 2) (.num 255)) else expr 2
+    let v ← if ← lift (chance 75) then do pure (.bin .band (← expr 2) (.num 255))
+      else if ← lift (chance 50) then lift u8edge
+      else expr 2
     return [.expr (.intr .store8 [.bin .add (.var p.name) (.num (BitVec.ofNat 64 off)), v])]
   else if r < 57 then
     let x ← freshName "p"

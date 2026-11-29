@@ -12,7 +12,7 @@ def usage : String :=
   "       tl0lean ast FILE            print its Lean AST (Tl0.Program)\n" ++
   "       tl0lean gen SEED            print the generated program for SEED\n" ++
   "       tl0lean mutant CORPUS.tl SEED  print the mutant harness for SEED\n" ++
-  "       tl0lean fuzz TL0C N SEED OUT [--calldepth] [CORPUS.tl ...]\n" ++
+  "       tl0lean fuzz TL0C N SEED OUT [--calldepth] [--min=CHECKS] [CORPUS.tl ...]\n" ++
   "                                   N programs from SEED (grammar), then mutants of\n" ++
   "                                   CORPUS functions; divergences minimised into OUT\n"
 
@@ -48,7 +48,7 @@ def countOf (xs : List (String × Nat)) (k : String) : Nat := (xs.lookup k).getD
 def firstLine (s : String) : String := ((s.splitOn "\n").headD "").take 120 |>.toString
 
 def record (cfg : Diff.Cfg) (out : String) (st : Stats) (label : String) (p : Program)
-    (v : Diff.Verdict) : IO Stats := do
+    (v : Diff.Verdict) (budget : Nat := 3000) : IO Stats := do
   let st := { st with total := st.total + 1 }
   match v with
   | .agree k b => return { st with agree := st.agree + 1, kinds := bump st.kinds k, bytes := st.bytes + b }
@@ -59,7 +59,7 @@ def record (cfg : Diff.Cfg) (out : String) (st : Stats) (label : String) (p : Pr
     let n := countOf st.keys key
     let st := { st with diverge := st.diverge + 1, keys := bump st.keys key }
     if n < 3 then
-      let small ← Diff.minimise cfg p key
+      let small ← Diff.minimise cfg p key budget
       let (v2, src2) ← Diff.check cfg small
       let d2 := match v2 with | .diverge _ d => d | _ => "(no longer diverges)"
       let idx := st.diverge
@@ -81,7 +81,9 @@ def summary (st : Stats) : String :=
 
 def fuzz (tl0c : String) (count seed : Nat) (out : String) (args : List String) : IO UInt32 := do
   let cd := args.contains "--calldepth"
-  let corpus := args.filter (· != "--calldepth")
+  -- --min=N: at most N checks to minimise each divergence (default 3000)
+  let budget := ((args.find? (·.startsWith "--min=")).bind fun a => (a.drop 6).toString.toNat?).getD 3000
+  let corpus := args.filter fun a => a != "--calldepth" && !a.startsWith "--min="
   IO.FS.createDirAll out
   let dir := s!"{out}/work"
   IO.FS.createDirAll dir
@@ -93,7 +95,7 @@ def fuzz (tl0c : String) (count seed : Nat) (out : String) (args : List String) 
     let s := seed + i
     let p := Gen.program s.toUInt64 cd
     let (v, _) ← Diff.check cfg p
-    st ← record cfg out st s!"grammar seed {s}" p v
+    st ← record cfg out st s!"grammar seed {s}" p v budget
     if (i + 1) % 1000 == 0 then
       IO.println s!"[{i + 1}] {firstLine (summary st)}"
       (← IO.getStdout).flush
@@ -111,7 +113,7 @@ def fuzz (tl0c : String) (count seed : Nat) (out : String) (args : List String) 
         let s := seed + 1000000 + i
         let p := Mutate.mutant c s.toUInt64
         let (v, _) ← Diff.check cfg p
-        mst ← record cfg out mst s!"{path} mutant seed {s}" p v
+        mst ← record cfg out mst s!"{path} mutant seed {s}" p v budget
   IO.println s!"grammar: {summary gram}"
   (← IO.getStdout).flush
   IO.println s!"mutants: {summary mst}"
