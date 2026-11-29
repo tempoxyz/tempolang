@@ -66,6 +66,9 @@ mutate $B 0x3a7f0000 300 $B/tlc tests/tl0/insns_lin*.tl tests/tl0/insns_event*.t
 mutate $B 0x3a800000 300 $B/tlc tests/tl0/insns_exit*.tl
 # Calls that never return, which end the path.
 mutate $B 0x3a810000 300 $B/tlc tests/tl0/insns_noret*.tl
+# A callee's bound reaching its caller: a function that returns from inside
+# a loop and halts at its end, a large callee (136), one past 2^62 (137).
+mutate $B 0x3a820000 300 $B/tlc tests/tl0/insns_ret_halt.tl tests/tl0/insns_big_callee.tl tests/tl0/insns_inf_callee.tl
 # tl0c past each of its fixed tables: error 45 naming the table, or
 # x86.tl's message for code past ASM_CAP, with exit 1: on the shipped tlc
 # (code limit 8 MiB; the remainder chains reach it with about 871K tokens)

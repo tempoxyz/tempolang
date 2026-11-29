@@ -761,3 +761,13 @@ check0 < tests/safety/ok_insns_noret.tl => tests/safety/ok_insns_noret.report
 build0 insns < tests/safety/ok_insns_noret.tl => tests/safety/ok_insns_noret.insns
 !1 build0 < tests/safety/reject_insns_noret_over.tl => tests/safety/reject_insns_noret_over.out
 !1 check0 < tests/safety/reject_insns_noret_over.tl => tests/safety/reject_insns_noret_over.report
+# A callee's bound always reaches its caller: a function that returns from
+# inside a loop and halts at its end does return (reject_insns_ret_halt: 136,
+# once taken as never returning, which dropped every path through it); a
+# callee with a large finite bound is 136, one past 2^62 is 137.
+!1 build0 < tests/safety/reject_insns_ret_halt.tl => tests/safety/reject_insns_ret_halt.out
+!1 check0 < tests/safety/reject_insns_ret_halt.tl => tests/safety/reject_insns_ret_halt.report
+!1 build0 < tests/safety/reject_insns_big_callee.tl => tests/safety/reject_insns_big_callee.out
+!1 check0 < tests/safety/reject_insns_big_callee.tl => tests/safety/reject_insns_big_callee.report
+!1 build0 < tests/safety/reject_insns_inf_callee.tl => tests/safety/reject_insns_inf_callee.out
+!1 check0 < tests/safety/reject_insns_inf_callee.tl => tests/safety/reject_insns_inf_callee.report

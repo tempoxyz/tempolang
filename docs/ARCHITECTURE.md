@@ -6180,8 +6180,11 @@ callers' bounds); the node scorecard counts them (`cost_assumed`, a `max` ratche
   one that breaks; a return inside it leaves after m - 1 trips and its own path (ic_pool). So a probe
   loop's hit arm counts once, not on every trip, and never below the longest path: on tests/tl0/insns_exit
   the bounds equal the single-stepped counts of the worst inputs. The bound is the longest path that
-  returns: a path that reaches a call of a function that never returns (safety.tl's sf_noret: every
-  path of its body ends in exit, a trap or a call of such a function; inferred, no attribute), or its
+  returns: a path that reaches a call of a function that never returns (cost.tl ic_nr_fix: a top-level
+  statement of its body is exit(...), a call of such a function or return of one, and every return
+  before it, at any depth, returns a call of such a function; the least fixed point, so a cycle proves
+  nothing; inferred, no attribute; not safety.tl's sf_noret, which only says the last statement
+  leaves and holds for a function that returns from inside a loop and halts at its end), or its
   inlined body, ends there and counts nothing, the callee's own code included, since the process is
   gone and nothing waits on it (cost.tl ic_halt); such a callee needs no `@cost`, bounded or not. Bounds are computed callees first (cost.tl ic_need, an explicit
   stack: a call back into an open function is recursion).
@@ -6246,7 +6249,7 @@ reject_insns_lin_arg and ok_insns_event with their reports. Leaving arms: tests/
 under the fall-through count: return, break, continue, nested loops, an else if chain, an inlined
 return) and insns_exit_over (136: a continue goes around); tests/safety ok_insns_exit (with .insns) and
 reject_insns_exit_over with their reports. Calls that never return: tests/tl0 insns_noret (an unbounded one too) and insns_noret_over (136: a
-returning arm over the budget); tests/safety ok_insns_noret (with .insns) and reject_insns_noret_over. The measured counterpart is tests/node/ft_budget (instructions:u of the
+returning arm over the budget); tests/safety ok_insns_noret (with .insns) and reject_insns_noret_over. A callee's bound always reaches its caller: tests/tl0 insns_ret_halt (136: a function that returns from inside a loop and halts at its end does return), insns_big_callee (136) and insns_inf_callee (137: past 2^62), with their tests/safety reject_ copies. The self-check `tlc build0 insnsck` prints each function whose bound is below a cost a reached call added to it (mono <fn> line L ins N callee <g> ins M) and "insnsck checked C violations V with_halt H"; tests/insns_mono/run.sh (GROUP=core) runs it over the full, disk3, disk3 D3_XE=1 and xe validator builds and fails on any pair not in tests/insns_mono/<build>.allowed (calls on a path a call that never returns cuts). The measured counterpart is tests/node/ft_budget (instructions:u of the
 builder's execution, per transaction).
 
 #### The machine description (tl0c/target_zen4.tl)

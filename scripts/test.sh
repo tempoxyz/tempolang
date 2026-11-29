@@ -337,6 +337,16 @@ for b in $tl0s; do
 done
 took tl0
 
+# The @insns bound walk's self-check over the validator builds
+# (tests/insns_mono/run.sh, tlc build0 insnsck): no function's bound is
+# below a cost a reached call adds to it, but for the listed calls on paths
+# a call that never returns cuts.
+if [ -f tests/insns_mono/run.sh ] && want insns_mono; then
+  if sh tests/insns_mono/run.sh "$TL0C" > "$T/insns_mono.log" 2>&1; then ok "insns_mono"; else bad insns_mono "$(grep -v ': insnsck checked' "$T/insns_mono.log" | head -n 6 | tr '
+' ' ' | cut -c1-300)"; fi
+  took insns_mono
+fi
+
 # Bootstrap: seed builds tl0c, tl0c builds itself, both equal seed/tlc.
 if [ -f scripts/bootstrap.sh ] && want bootstrap; then
   if bash scripts/bootstrap.sh > "$T/boot" 2>&1; then ok bootstrap; else bad bootstrap "$(tail -n 3 "$T/boot")"; fi
