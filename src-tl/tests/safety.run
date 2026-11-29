@@ -669,6 +669,8 @@ build0 < tests/safety/ok_ensures_when.tl
 !1 check0 < tests/safety/reject_ensures_when_term.tl => tests/safety/reject_ensures_when_term.report
 check0 < tests/safety/ok_modifies_span.tl => tests/safety/ok_modifies_span.report
 build0 < tests/safety/ok_modifies_span.tl
+check0 < tests/safety/ok_modifies_frame_only.tl => tests/safety/ok_modifies_frame_only.report
+build0 < tests/safety/ok_modifies_frame_only.tl
 !1 build0 < tests/safety/reject_modifies_span_use.tl => tests/safety/reject_modifies_span_use.out
 !1 check0 < tests/safety/reject_modifies_span_use.tl => tests/safety/reject_modifies_span_use.report
 !1 build0 < tests/safety/reject_modifies_span_write.tl => tests/safety/reject_modifies_span_write.out

@@ -1,5 +1,5 @@
 // @modifies of span parameters (tl0c/ensures.tl): sum lists only its call
-// count, so its span src is only read, and nothing it does writes memory;
+// count (so its spans are not framed), and nothing it does writes memory;
 // run keeps the words it stored at b across "sum(b, 16)" and indexes tab
 // with one (without sum's @modifies, reject_modifies_span_use's 65). put
 // lists its span out, which it writes.
