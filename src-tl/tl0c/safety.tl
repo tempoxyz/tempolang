@@ -959,6 +959,8 @@ fn sf_mul64(a: u64, b: u64) -> u64 {
 // a nest d deep is no longer O(d) per level and O(d^2) in all (100,000
 // nested ifs took minutes to reject):
 //   sf_mt[t]   what sf_match's scan returns for an opener t;
+//   sf_mp[t]   for a ( or [ at t, the ) or ] that brings the count of
+//              both kinds back to t's level (sf_assume_d's count);
 //   sf_nc[t]   the first u >= t that may be a call ("f(", sf_tt_call);
 //   sf_nx[t]   the first u >= t that may be an assignment or a let
 //              (sf_tt_asg);
@@ -976,6 +978,7 @@ fn sf_mul64(a: u64, b: u64) -> u64 {
 // visits every token, as before. Each scan still tests its own form at
 // each token it visits, so it does exactly what the full scan did.
 var sf_mt: [u64; MAX_TOK];
+var sf_mp: [u64; MAX_TOK];
 var sf_nc: [u64; MAX_TOK];
 var sf_nx: [u64; MAX_TOK];
 var sf_nj: [u64; MAX_TOK];
@@ -990,6 +993,10 @@ var sf_oa_off: [u64; SF_OC];
 var sf_ol_off: [u64; SF_OC];
 var sf_oc_cur: [u64; SF_OC];
 var sf_tt_lim: u64;
+// Whether an identifier below sf_tt_lim names a symbol past SYM_CAP.
+var sf_tt_big: u64;
+// The first TK_EOF token (MAX_TOK when none below sf_tt_lim).
+var sf_tt_eof: u64;
 const SF_OC = SYM_CAP + 1;
 const SF_IX_ALL = 0;
 const SF_IX_ASG = 1;
@@ -1118,6 +1125,36 @@ const SF_IX_LET = 2;
     return t + 1;
 }
 
+// The same for sf_mp's stack.
+@total fn sf_mp_push(top: u64, t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    sf_mp[t] = top;
+    return t + 1;
+}
+
+@total fn sf_mp_pop(top: u64, j: u64) -> u64 {
+    if top == 0 || top > MAX_TOK {
+        fail_at(1, 0);
+    }
+    let o = top - 1;
+    let nt = sf_mp[o];
+    sf_mp[o] = j;
+    return nt;
+}
+
+// sf_mp[t] for a ( or [ at t below t0_n_tok, else MAX_TOK.
+@total fn sf_mp_at(t: u64) -> u64 {
+    if sf_tt_ok == 0 || t >= t0_n_tok || t >= MAX_TOK || tok_kind[t] != TK_P {
+        return MAX_TOK;
+    }
+    if tok_val[t] != P_LP && tok_val[t] != P_LS {
+        return MAX_TOK;
+    }
+    return sf_mp[t];
+}
+
 // Pop the stack top (nonzero), its match j; returns the new top.
 @total fn sf_tt_pop(top: u64, j: u64) -> u64 {
     if top == 0 || top > MAX_TOK {
@@ -1141,12 +1178,18 @@ fn sf_tt_build() -> u64 {
     let a = 0;
     let b = 0;
     let c = 0;
+    let p = 0;
     let bd = MAX_TOK;
     let t = 0;
     while t < n fuel MAX_TOK {
         sf_bd[t] = bd;
         if tok_kind[t] == TK_P {
             let v = tok_val[t];
+            if v == P_LP || v == P_LS {
+                p = sf_mp_push(p, t);
+            } else if (v == P_RP || v == P_RS) && p != 0 {
+                p = sf_mp_pop(p, t);
+            }
             if v == P_LP {
                 a = sf_tt_push(a, t);
             } else if v == P_LS {
@@ -1189,6 +1232,11 @@ fn sf_tt_build() -> u64 {
         q = q + 1;
         c = sf_tt_pop(c, n);
     }
+    q = 0;
+    while p != 0 && q < MAX_TOK fuel MAX_TOK {
+        q = q + 1;
+        p = sf_mp_pop(p, n);
+    }
     // Next call and next assignment, backwards over the tokens a scan can
     // reach (a region ends at most a token or two past n).
     let lim = MAX_TOK;
@@ -1199,8 +1247,16 @@ fn sf_tt_build() -> u64 {
     let nc = lim;
     let nx = lim;
     let nj = lim;
+    sf_tt_big = 0;
+    sf_tt_eof = MAX_TOK;
     while u > 0 fuel MAX_TOK {
         u = u - 1;
+        if tok_kind[u] == TK_EOF {
+            sf_tt_eof = u;
+        }
+        if tok_kind[u] == TK_IDENT && tok_val[u] >= SYM_CAP {
+            sf_tt_big = 1;
+        }
         if sf_tt_call(u) {
             nc = u;
         }
@@ -3914,22 +3970,39 @@ fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
     if e > MAX_TOK {
         fail_at(1, 0);
     }
-    while t < e fuel MAX_TOK {
-        if sf_isp(t, P_LP) || sf_isp(t, P_LS) {
-            if d >= T0_U64_MAX {
-                fail_at(1, 0);
-            }
-            d = d + 1;
-        } else if sf_isp(t, P_RP) || sf_isp(t, P_RS) {
-            if d == 0 {
-                // Not one condition (a stray closer): nothing assumed.
-                return 0;
-            }
-            d = d - 1;
-        } else if d == 0 && sf_isp(t, P_OROR) {
-            has_or = 1;
+    // A ( or [ at the top steps to its closer (sf_mp): nothing inside
+    // is at the top, and the count only comes back there.
+    let q = 0;
+    while t < e && q < MAX_TOK fuel MAX_TOK {
+        q = q + 1;
+        let j = MAX_TOK;
+        if d == 0 && e <= t0_n_tok {
+            j = sf_mp_at(t);
         }
-        t = t + 1;
+        if j != MAX_TOK {
+            if j >= e {
+                d = 1;
+                t = e;
+            } else {
+                t = j + 1;
+            }
+        } else {
+            if sf_isp(t, P_LP) || sf_isp(t, P_LS) {
+                if d >= T0_U64_MAX {
+                    fail_at(1, 0);
+                }
+                d = d + 1;
+            } else if sf_isp(t, P_RP) || sf_isp(t, P_RS) {
+                if d == 0 {
+                    // Not one condition (a stray closer): nothing assumed.
+                    return 0;
+                }
+                d = d - 1;
+            } else if d == 0 && sf_isp(t, P_OROR) {
+                has_or = 1;
+            }
+            t = t + 1;
+        }
     }
     if pos && has_or {
         return 0;
@@ -3949,24 +4022,39 @@ fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
     if e > MAX_TOK {
         fail_at(1, 0);
     }
-    while t < e fuel MAX_TOK {
-        if sf_isp(t, P_LP) || sf_isp(t, P_LS) {
-            if d >= T0_U64_MAX {
-                fail_at(1, 0);
-            }
-            d = d + 1;
-        } else if sf_isp(t, P_RP) || sf_isp(t, P_RS) {
-            if d == 0 {
-                // Not one condition (a stray closer): nothing assumed.
-                return 0;
-            }
-            d = d - 1;
-        } else if d == 0 && sf_isp(t, sep) {
-            cy_clb = a;
-            sf_atom_d(dep - 1, a, t, pos);
-            a = t + 1;
+    q = 0;
+    while t < e && q < MAX_TOK fuel MAX_TOK {
+        q = q + 1;
+        let j = MAX_TOK;
+        if d == 0 && e <= t0_n_tok {
+            j = sf_mp_at(t);
         }
-        t = t + 1;
+        if j != MAX_TOK {
+            if j >= e {
+                d = 1;
+                t = e;
+            } else {
+                t = j + 1;
+            }
+        } else {
+            if sf_isp(t, P_LP) || sf_isp(t, P_LS) {
+                if d >= T0_U64_MAX {
+                    fail_at(1, 0);
+                }
+                d = d + 1;
+            } else if sf_isp(t, P_RP) || sf_isp(t, P_RS) {
+                if d == 0 {
+                    // Not one condition (a stray closer): nothing assumed.
+                    return 0;
+                }
+                d = d - 1;
+            } else if d == 0 && sf_isp(t, sep) {
+                cy_clb = a;
+                sf_atom_d(dep - 1, a, t, pos);
+                a = t + 1;
+            }
+            t = t + 1;
+        }
     }
     cy_clb = a;
     sf_atom_d(dep - 1, a, e, pos);
