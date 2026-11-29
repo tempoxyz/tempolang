@@ -404,6 +404,7 @@ run_node() {
   # on the default path)
   if [ -f "$H/bin/PIPE" ] && [ -z "${TL_PIPE:-}" ]; then export TL_PIPE=1; fi
   if [ -z "${TL_STAGES:-}" ]; then export TL_STAGES=1; fi
+  echo "tempo: shmem_enabled $(cat "$thp" 2> /dev/null)" >&2
   exec "${argv[@]}" < "$input"
 }
 
@@ -417,6 +418,10 @@ while [ ${#args[@]} -gt 0 ]; do
 done
 set -- ${args[@]+"${args[@]}"}
 cmd=${1:-}; [ $# -gt 0 ] && shift
+# wip arm: shmem transparent huge pages set host-wide to never by any call
+# that may write it (the setup steps run as root), and logged at the node's start
+thp=/sys/kernel/mm/transparent_hugepage/shmem_enabled
+if [ -w "$thp" ]; then echo never > "$thp" 2> /dev/null && echo "tempo: $cmd: shmem_enabled set never" >&2; fi
 case $cmd in
   --version|-V|version) version ;;
   -h|--help|help|"") echo "usage: tempo [--version] node|init|init-from-binary-dump|regenesis|db|consensus ..." ;;
