@@ -17,5 +17,5 @@ insns words line 13 ins 21 + 5 * n / 4 budget 40 + 10 * n cycles 8 + 1 * n / 2 t
 insns blocks line 25 ins 22 + 11 * n / 16 budget 40 + 12 * n cycles 8 + 1 * n / 4 top loop line 28 11534336
 insns tail line 37 ins 24 + 8 * n budget 40 + 12 * n cycles 10 + 3 * n
 insns back line 50 ins 26 + 11 * n budget 40 + 12 * n cycles 10 + 4 * n
-insns all line 61 ins 497 budget 3000 cycles 162 top loop line 41 160, loop line 53 160, loop line 16 80
+insns all line 61 ins 503 budget 3000 cycles 176 top loop line 41 160, loop line 53 160, loop line 16 80
 insns budgets 5 over 0 unbounded 0 cost_assumed 0

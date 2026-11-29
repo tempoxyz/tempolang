@@ -26,5 +26,5 @@ insns dn16 line 68 ins 18 + 15 * n / 16 budget 40 + 1 * n cycles 7 + 3 * n / 8 t
 insns dn8 line 80 ins 18 + 1 * n budget 40 + 1 * n cycles 7 + 3 * n / 8 top loop line 83 8388608
 insns rest4 line 92 ins 36 + 15 * n / 4 budget 50 + 4 * n cycles 13 + 3 * n / 2 top loop line 96 15728640
 insns second line 105 ins 29 + 29 * n / 64 budget 40 + 1 * n / 2 cycles 11 + 5 * n / 32 top loop line 34 30408704
-insns all line 110 ins 2110 budget 2500 cycles 685 top loop line 34 1856, loop line 47 220
+insns all line 110 ins 2110 budget 2500 cycles 710 top loop line 34 1856, loop line 47 220
 insns budgets 9 over 0 unbounded 0 cost_assumed 0
