@@ -79,3 +79,39 @@
     }
     return 2 * n + c;
 }
+
+// The open block's journal (store/state.tl's undo journal: an entry per
+// record written, once per checkpoint): its length.
+fn xn_jn() -> u64 {
+    return st_jn;
+}
+
+// A new journal epoch (state_checkpoint), so every later write of a record
+// is journaled again, those written before included: the journal's length.
+fn xn_jmark() -> u64 {
+    return state_checkpoint();
+}
+
+// Journal entry i: 1 for an account record (its address into a20), 2 for
+// a slot record (its account's address into a20, the slot key into k32),
+// 0 past the journal.
+@span(a20, 20, k32, 32) fn xn_jent(i: u64, a20: u64, k32: u64) -> u64 {
+    if i >= st_jn {
+        return 0;
+    }
+    let r = st_jent(i);
+    let kind = load64(r);
+    if kind == 1 {
+        let a = st_ar(load64(r + 8));
+        hd_copy(a20, a + ST_A_ADDR, 20);
+        return 1;
+    }
+    if kind == 2 {
+        let s = st_sr(load64(r + 8));
+        let a2 = st_ar(load64(s + ST_S_ACCT));
+        hd_copy(a20, a2 + ST_A_ADDR, 20);
+        hd_copy(k32, s + ST_S_RAW, 32);
+        return 2;
+    }
+    return 0;
+}

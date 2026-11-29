@@ -96,6 +96,7 @@ var xg_n_old: u64;
     vg_kv(bufaddr(xgg_k16), 8, xpp_n_slow);
     vg_kv(bufaddr(xgg_k17), 8, xg_n_old);
     xe_summary();                   // the kernel's counters (src-tl/xe/xe_nb.tl; nothing with TL_XE off)
+    x3_summary();                   // TL_XE=3's (src-tl/xe/xe_x3.tl)
     put(10);
     return 1;
 }

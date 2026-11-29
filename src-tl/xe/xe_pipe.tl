@@ -82,6 +82,8 @@ var xpp_t0: u64;                     // the proposal's start (us)
 var xpp_xns: u64;                    // execution ns a tx (moving average)
 var xpp_zns: u64;                    // seal ns a tx
 var xpp_selcap: u64;
+var xpp_bo: u64;                     // the first ref xpp_block assembles (TL_XE=3: the general segment's)
+var xpp_par: [u8; 32];               // the proposal's parent (x3_hot)
 
 // the last proposal's figures (the glue's XP line)
 var xpp_l_n: u64;
@@ -392,7 +394,7 @@ fn xpp_item(r: u64) -> u64 {
     xpp_header(ts_ms, view, sr, txr, rr, bl, gas);
     let hl = wsub(xpp_p, 9);
     let t = 0;
-    let k = 0;
+    let k = xpp_bo;
     while k < n fuel PR_MAXTX {
         t = wadd(t, xpp_item_len(xe_ld32(bufaddr(xpp_refs) + k * 4)));
         k = k + 1;
@@ -412,7 +414,7 @@ fn xpp_item(r: u64) -> u64 {
     xpp_hlen = hl;
     xpp_p = bh + hl;
     xpp_hdr(0xc0, t);
-    k = 0;
+    k = xpp_bo;
     while k < n fuel PR_MAXTX {
         xpp_item(xe_ld32(bufaddr(xpp_refs) + k * 4));
         k = k + 1;
@@ -484,6 +486,11 @@ fn xe_sel_take(ts_ms: u64, view: u64) -> XeSelected {
     return 1;
 }
 
+// Ref i of the selection (xpp_refs; halts past it).
+fn xpp_ref(i: u64) -> u64 {
+    return xe_ld32(mem_sl(bufaddr(xpp_refs), XPP_REFB, wmul(i, 4), 4));
+}
+
 // Every ref of the block being built back to the queue's head, in order.
 fn xpp_back_all() -> u64 {
     let n = xpp_n;
@@ -498,18 +505,19 @@ fn xpp_back_all() -> u64 {
     return 0;
 }
 
-// The senders the records hold as import.tl sender hints.
-fn xpp_hints() -> u64 {
-    let n = xpp_n;
-    if n > PR_MAXTX {
+// The senders the records hold as import.tl sender hints, for the refs
+// from b on (the block xpp_block assembled).
+fn xpp_hints(b: u64) -> u64 {
+    let n = wsub(xpp_n, b);
+    if n > PR_MAXTX || b > PR_MAXTX {
         rt_fatal(70);
         return 0;
     }
     let hb = imp_hint_m();
     let h = 0;
     let k = 0;
-    while k < n && k < IMP_MAX_TX fuel PR_MAXTX {
-        let x = xe_src_rec(xe_ld32(bufaddr(xpp_refs) + k * 4));
+    while k < n && k < IMP_MAX_TX && b + k < PR_MAXTX fuel PR_MAXTX {
+        let x = xe_src_rec(xpp_ref(wadd(b, k)));
         if (xr_flags(x) & XR_F_SENDER) != 0 {
             store8(hb + k * 21, 0);
             mem_copy(hb + k * 21 + 1, x + XR_SENDER, 20);
@@ -527,15 +535,24 @@ fn xpp_hints() -> u64 {
 // parent: 0, else its import code. Leaves the failed and cut refs out of
 // xpp_refs (the failed retried at the queue's tail, the cut back at its
 // head) and each kept tx's result in xpp_res; xpp_l_struck counts the
-// failed ones.
+// failed ones. With TL_XE=3 the first x3_base() refs are the hot segment
+// the kernel ran (src-tl/xe/xe_x3.tl x3_hot): the block executed here is
+// the rest (the general segment), the import writing the hot segment and
+// putting its receipts first (xe_hot_put).
 @grant(decode) fn xpp_exec_once(ts_ms: u64, view: u64, first: u64) -> u64 {
+    let b = x3_base();
+    if b > xpp_n {
+        return U_CAP;
+    }
+    xpp_bo = b;
     let len = xpp_block(ts_ms, view, bufaddr(xpp_zero), bufaddr(xpp_eroot), bufaddr(xpp_eroot), bufaddr(xpp_zero), 0);
+    xpp_bo = 0;
     let e = vt_decode(xpp_buf, len);
     if e != 0 {
         return e;
     }
-    xpp_l_hint = xpp_hints();
-    let n = xpp_n;
+    xpp_l_hint = xpp_hints(b);
+    let n = wsub(xpp_n, b);
     imp_build = 1;
     imp_b_skip = 1;
     imp_b_deadline = 0;
@@ -552,10 +569,13 @@ fn xpp_hints() -> u64 {
     // (not handed to TL_WARM_BUILD's persistent workers: their records
     // follow the old path's build, and with them a Hand run executed 1.85
     // ms/tx against 0.09 without)
-    // SCHED's switch point: the kernel (xe_kern.tl xe_ser_block /
-    // xe_par_block) runs the refs whose records carry XR_F_HOT on xe's
-    // columns and leaves the rest (the general tier) to this execution.
+    // SCHED's switch point: with TL_XE=3 the kernel ran the leading hot
+    // segment already (x3_hot, before the rounds); the import writes it
+    // and executes the rest (the general tier).
+    x3_arm_on();
+    let tx0 = imp_now_us();
     e = vtx_imp_execute(0);
+    x3_arm_off(wsub(imp_now_us(), tx0));
     pr_stg[PR_G_ROOT] = wadd(pr_stg[PR_G_ROOT], imp_b_root_us);
     imp_build = 0;
     imp_b_skip = 0;
@@ -564,7 +584,7 @@ fn xpp_hints() -> u64 {
     if e != 0 {
         return e;
     }
-    if n > PR_MAXTX || n > IMP_MAX_TX {
+    if n > PR_MAXTX || n > IMP_MAX_TX || xpp_n > PR_MAXTX {
         return U_CAP;
     }
     let sk = imp_skip_m();
@@ -576,24 +596,28 @@ fn xpp_hints() -> u64 {
     let k = n;
     while k > cut fuel PR_MAXTX {
         k = k - 1;
-        xe_src_requeue(xe_ld32(bufaddr(xpp_refs) + k * 4));
+        if b + k < PR_MAXTX {
+            xe_src_requeue(xpp_ref(wadd(b, k)));
+        }
         xpp_l_cut = wadd(xpp_l_cut, 1);
     }
     let kept = 0;
     if imp_keep == 1 && imp_kept != 0 {
         kept = 1;
     }
-    let j = 0;
+    let j = b;
     k = 0;
-    while k < cut && j <= k fuel PR_MAXTX {
-        let r = xe_ld32(bufaddr(xpp_refs) + k * 4);
+    while k < cut && j <= wadd(b, k) && wadd(b, k) < PR_MAXTX fuel PR_MAXTX {
+        let r = xpp_ref(wadd(b, k));
         if load8(sk + k) == 1 {
             xe_src_retry(r);
             xpp_l_struck = wadd(xpp_l_struck, 1);
         } else {
-            xe_st32(bufaddr(xpp_refs) + j * 4, r);
-            xpp_res[j] = xpp_result(kept, k);
-            j = j + 1;
+            if j < PR_MAXTX {
+                xe_st32(mem_sl(bufaddr(xpp_refs), XPP_REFB, wmul(j, 4), 4), r);
+                xpp_res[j] = xpp_result(kept, wadd(b, k));
+            }
+            j = wadd(j, 1);
         }
         k = k + 1;
     }
@@ -621,6 +645,7 @@ fn xpp_result(kept: u64, k: u64) -> u64 {
     xpp_dirty = 0;
     xpp_l_struck = 0;
     xpp_l_cut = 0;
+    x3_hot(bufaddr(xpp_par), ts_ms);   // TL_XE=3: the hot segment on the kernel (xe_x3.tl)
     let rounds = 0;
     let e = 0;
     while rounds < XPP_ROUNDS fuel XPP_ROUNDS {
@@ -646,12 +671,15 @@ fn xpp_result(kept: u64, k: u64) -> u64 {
         }
     }
     xpp_l_rounds = rounds;
-    xpp_l_exe = wsub(imp_now_us(), t0);
     if e != 0 {
+        x3_after(0);
+        xpp_l_exe = wsub(imp_now_us(), t0);
         xpp_code = e;
         xpp_back_all();
         return 0;
     }
+    x3_after(1);                     // TL_XE=3: the cache follows the general segment's writes
+    xpp_l_exe = wsub(imp_now_us(), t0);
     return 1;
 }
 
@@ -1006,6 +1034,7 @@ fn xfn_back(i: u64) -> u64 {
     let num = wadd(imp_p_number, 1);
     let sel = xe_sel_take(ts, view);
     pr_stg[PR_G_MERGE] = xpp_l_sel;
+    mem_copy(bufaddr(xpp_par), parent, 32);
     let tx0 = imp_now_ms();
     let exe = xe_exec_run(sel, ts, view, nanc);
     let xms = wsub(imp_now_ms(), tx0);
@@ -1016,9 +1045,11 @@ fn xfn_back(i: u64) -> u64 {
     }
     let sealed = xe_seal_block(exe, parent, ts, view, out);
     if sealed == 0 {
+        x3_sealed(0, out);
         xpp_back_all();
         return xpp_fail(vt_propose_code);
     }
+    x3_sealed(1, out);               // TL_XE=3: the cache reflects this block
     xe_fin_keep(sealed, out, parent, num);
     let n = xpp_n;
     vt_propose_code = 0;

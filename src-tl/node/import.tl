@@ -6263,9 +6263,8 @@ fn imp_st_root(out32: u64) -> u64 {
     if imp_build == 1 && imp_b_defer == 0 && imp_px_on == 0 && imp_sb_n == 0 && imp_sb_rec == 0 && imp_rq_on == 0 && imp_wm_cur == 0 && imp_wm_pend == 0 && imp_wb_tx == 0 {
         xok = 1;                 // the plain build: xe may run admitted transactions
     }
-    xe_block_begin(pool_v(txs), n, env, xok);
+    let kk = xe_block_begin(pool_v(txs), n, env, xok);   // the receipt's index (k less the skipped), after xe's hot segment's (TL_XE=3)
     let seen_sys = 0;
-    let kk = 0;                  // the receipt's index (k less the skipped)
     let ran = 0;
     let lt0 = 0;
     let lw0 = wadd(imp_px_tw, imp_px_tm);
@@ -6401,7 +6400,7 @@ fn imp_st_root(out32: u64) -> u64 {
             return e;
         }
         if imp_keep == 1 {
-            imp_keep_tx(k);
+            imp_keep_tx(wadd(k, xe_hot_base()));
         }
         kk = wadd(kk, 1);
         k = k + 1;

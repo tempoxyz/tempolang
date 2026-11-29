@@ -819,6 +819,20 @@ if [ -f tests/node/xe_pipe/run.sh ] && { grp xe || grp val_full; } && want xe_pi
   took xe_pipe
 fi
 
+# TL_XE=3 on xe's pipeline (tests/node/xe_x3/run.sh, src-tl/xe/xe_x3.tl):
+# the leader runs each block's leading hot segment on the xe kernel over the
+# selection's records, its arenas a cache of the node state across blocks;
+# the offline builder prints the same chain byte for byte with TL_XE unset
+# and TL_XE=3 (txgen's shape, a mix of general and hot transactions with
+# retried blocks, transferWithMemo, decoys that drop the cache, a gas cut
+# inside the hot segment), the full validator imports each TL_XE=3 chain,
+# and the canaries (the general segment's invalidation skipped, a balance
+# one higher) change the mix's chain. In the xe group and val_full.
+if [ -f tests/node/xe_x3/run.sh ] && { grp xe || grp val_full; } && want xe_x3; then
+  if sh tests/node/xe_x3/run.sh "$TL0C" > "$T/xe_x3.log" 2>&1; then ok "xe_x3 ($(tail -n 1 "$T/xe_x3.log"))"; else cat "$T/xe_x3.log"; bad xe_x3 "complete scenario log above"; fi
+  took xe_x3
+fi
+
 # The pipelined node's per-block stage budgets (tests/node/pipe_budget/run.sh,
 # scripts/engine/budget.py, docs/engine/budgets.md): every @budget on
 # node/pipe.tl's stage functions parses and sits on its function, the

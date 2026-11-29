@@ -132,6 +132,8 @@ var xfe_idl: u64;
 var xfe_rawl: u64;
 var xfe_pn_set: u64;         // the walks: the signing payload's length (0: none), the parity
 var xfe_par_set: u64;
+var xfe_okft: u64;           // 1: xfe_t76 takes a 0x76 that names no fee token as hot (the caller resolves it: src-tl/xe/xe_x3.tl); 0, the front end's shape: pathUSD named
+var xfe_noft: u64;           // xfe_t76: 1 when the transaction named no fee token (and xfe_okft let it be hot)
 
 var xfe_meth: [u8; 24] = "\"eth_sendRawTransaction\"";
 var xfe_a0: [u8; 72] = "HTTP/1.1 200 OK|Content-Type: application/json|Content-Length: ";
@@ -696,8 +698,13 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
         return 1;
     }
     let tk = xfe_ho;
+    xfe_noft = 0;
     if xfe_hl != 20 {
-        hot = 0;
+        if xfe_okft == 1 {
+            xfe_noft = 1;
+        } else {
+            hot = 0;
+        }
     } else {
         if tk > rn || rn - tk < 20 {
             return 1;

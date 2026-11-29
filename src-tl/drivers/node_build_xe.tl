@@ -49,5 +49,6 @@ fn nb_prop_summary() -> u64 {
     nbx_kw(7, xpp_n_dead);
     nbx_kw(8, xsv_n_big);
     nbx_kw(9, xsv_n_snd);
+    x3_result();                     // TL_XE=3 (src-tl/xe/xe_x3.tl): x3_hot= x3_gen= ...
     return 0;
 }

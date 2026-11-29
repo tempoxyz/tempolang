@@ -412,7 +412,8 @@ fn xe_init() -> u64 {
 
 // imp_execute1, once its transactions' senders and hd_ftk's hashes are
 // known and the block is open (ok: 1 for the plain build branch, where
-// exec's write-back is batched). xe runs on T12 to T15 outside zones. For
+// exec's write-back is batched); the receipts xe put first (TL_XE=3's hot
+// segment), else 0. xe runs on T12 to T15 outside zones. For
 // this shape T14 and T15 change one thing (node/handler.tl hd_aa's T14
 // validate_state): a sender whose account has a configuration commitment
 // (TIP-1111) cannot sign with its root key (RootKeyRetired), which xe_acc
@@ -426,6 +427,12 @@ fn xe_init() -> u64 {
     xe_in = 0;
     xe_wrote = 0;
     xe_blk = 0;
+    if xe_mode == 3 {
+        // TL_XE=3 (src-tl/xe/xe_x3.tl): the pipeline's hot segment, which
+        // the kernel ran ahead of this block's transactions, into the state
+        // with its receipts first: the import's first receipt index
+        return xe_hot_put(ok, env);
+    }
     xe_bwhy = 1;
     if xe_mode == 0 || ok == 0 || n == 0 || n > IMP_MAX_TX {
         return 0;

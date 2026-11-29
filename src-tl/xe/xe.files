@@ -35,4 +35,7 @@ xe/xe_nb.tl
 xe/xe_shadow.tl
 xe/xe_src.tl
 xe/xe_pipe.tl
+# TL_XE=3: the pipeline's hot segment on the kernel over the slab's refs
+# (docs/engine/xe_x3.md)
+xe/xe_x3.tl
 xe/xe_glue.tl

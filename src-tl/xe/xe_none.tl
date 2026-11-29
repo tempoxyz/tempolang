@@ -13,3 +13,4 @@
 @total fn xe_owns(k: u64) -> u64 { return 0; }
 @total fn xe_leave() -> u64 { return 0; }
 @total fn xe_summary() -> u64 { return 0; }
+@total fn xe_hot_base() -> u64 { return 0; }
