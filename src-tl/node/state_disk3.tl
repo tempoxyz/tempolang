@@ -93,6 +93,7 @@ enum D3Site {
     XeCommit,
     Fv,
     Evall,
+    Fold,              // a forked child's read folded (node/state_disk3_kid.tl d3c_fold)
 }
 const D3_E_NORD = 92;              // a forked process's state call without a reader slot (d3_rd)
 
@@ -1580,6 +1581,8 @@ fn d3_pre_ok(x: u64) -> u64 {
 }
 
 @refines(rs_root, rk_check_all) @span(out32, 32) fn state_root(out32: u64) -> u64 {
+    // TL_D3_SHADOW: the timed block's end (a shadow child exits here)
+    d3sh_end();
     if d3_rd() == 1 {
         // the split mempool process roots nothing
         v3t_z32(out32, 32, 0);
@@ -1617,6 +1620,9 @@ fn d3_pre_ok(x: u64) -> u64 {
     if_shint = 0;
     let r = d3_begin(number, parent_root32_in);
     if r == IfRes.Ok {
+        // TL_D3_SHADOW: a forked child runs the block first (the child
+        // returns here, a reader with its block open)
+        d3sh_begin(number);
         // the block's transactions' keys read ahead when node/import.tl
         // runs one (node/state_disk3_pftx.tl's d3pf_block; TL_V3_PF)
         d3pf_block();
@@ -1996,6 +2002,8 @@ fn d3_slot_of(d32: u64) -> u64 {
 }
 
 @refines(rs_ovl_seal, rk_check_all) @span(d32, 32) fn ovl_seal(d32: u64) -> u64 {
+    // TL_D3_SHADOW: the timed block's end (node/state_disk3_sh.tl)
+    d3sh_end();
     d3_init();
     if d3c_kid == 1 || d3w_v[7] == 1 {
         // the forked build child or a verifier worker: its block keeps the
@@ -2360,6 +2368,8 @@ fn sb_store_load(path: u64) -> u64 {
     // the forked build child's reader slot (node/state_disk3_kid.tl),
     // reserved before the stager forks
     d3c_open();
+    // TL_D3_SHADOW (node/state_disk3_sh.tl): its shared page
+    d3sh_open();
     // TL_D3_STX=1: the stager owns the store from here on
     // (node/state_disk3_stx.tl)
     d3x_open();

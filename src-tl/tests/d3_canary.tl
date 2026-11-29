@@ -180,6 +180,14 @@ fn d3t_c_nowipe() -> u64 {
     return 0;
 }
 
+// 6: the fold fills every slot with its value's low bit flipped
+fn d3t_c_fold(z: u64) -> u64 {
+    if d3t_ccan == 6 {
+        pf_w8(z, 32, 31, pf_r8(z, 32, 31) ^ 1);
+    }
+    return 0;
+}
+
 // 3: the check waits until the validator published its cut
 fn d3t_c_ring() -> u64 {
     if d3t_ccan != 3 {

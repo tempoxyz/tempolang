@@ -44,6 +44,7 @@ node/state_disk3_hot.tl
 node/state_disk3_rds.tl
 node/state_disk3_kid.tl
 node/state_disk3_par.tl
+node/state_disk3_sh.tl
 node/state_disk3_xestub.tl
 node/state_disk3_stub.tl
 tests/refck_state_disk3_m.tl

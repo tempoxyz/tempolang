@@ -136,6 +136,48 @@ var d3c_clm_rl: u64;               // the child: 1 when that view loaded another
 var d3c_clm_t: u64;                // the child: when its claim ended (r3s_now)
 var d3c_nops: [u64; 1];            // ops the last d3c_ring_apply / d3c_xapply put into the base (an array: no stored scalar, node/state_disk3_par.tl d3w_v)
 
+// The fill log (TL_D3_KFOLD, default 1; docs/engine/disk3.md section 15):
+// every committed value the armed child reads from somewhere other than the
+// record table (the store, the side table, its block-begin batch) is
+// appended to a shared region the validator maps at the store's open, and
+// the validator folds it into the table as fills (d3c_fold): while the
+// child runs, at ovl_load before the write set (so adopting its block reads
+// none of its keys from the store) and after a shadowed child
+// (node/state_disk3_sh.tl). One writer per word: the validator writes the
+// header (its used bytes, D3C_LG0) at the arm, before the fork; the child
+// appends records and then raises the header; the validator reads records
+// only below the header it read. A record: kind 1, an account (8 kind | 8
+// address | 32 the reader's 128-byte answer: exists, nonce, balance, code
+// hash, cc, stored storage) or kind 2, a slot (8 kind | 8 address | 32 slot
+// | 64 value).
+// Why a fold is the committed value now: the child reads the committed
+// state only for keys its base (the path from the head to P) does not
+// hold, and while it is armed nothing but the path's slots commits
+// (d3c_commit kills it and taints otherwise), each of whose keys the base
+// holds; so a key it read from the committed state had that value at every
+// epoch from its pin to now. The validator keeps checking commits against
+// the path after the child is reaped, until the next arm (d3c_flive), and
+// folds nothing once a commit left it (d3c_taint). A key the table holds is
+// skipped (its entry is the truth), and a slot whose account the table
+// does not hold is skipped (fills need the account's entry).
+const D3C_LGB = 16777216;          // the log (shared, NORESERVE)
+const D3C_LG0 = 64;                // its header
+const D3C_LGA = 160;
+const D3C_LGS = 96;
+var d3c_lg: u64;                   // D3C_LGB bytes, shared
+var d3c_lgon: u64;                 // TL_D3_KFOLD
+var d3c_klg: [u8; 16] = "TL_D3_KFOLD=";
+var d3c_flive: u64;                // 1 from an arm until the next: the log may be folded
+var d3c_fpos: u64;                 // the validator: bytes of the log folded
+var d3c_lgend: u64;                // the child: its log's end
+var d3c_n_lg: u64;                 // the child: records logged
+var d3c_n_lgdrop: u64;             // the child: records past the log's room
+var d3c_n_fa: u64;                 // the validator: accounts folded
+var d3c_n_fs: u64;                 // slots folded
+var d3c_n_fheld: u64;              // records whose key the table held
+var d3c_n_fnoa: u64;               // slots whose account it did not hold
+var d3c_n_fns: u64;                // ns folding
+
 // Counters: 0 arms, 1 refusals, 2 slots handed as ring entries, 3 slots
 // exported, 4 export ops, 5 export bytes, 6 export ns, 7 write sets loaded,
 // 8 their records; the child's 9 base ns, 10 base ops, 11 ring bytes
@@ -221,6 +263,10 @@ fn d3c_open() -> u64 {
     d3t_c_env();
     if d3c_xb == 0 {
         d3c_xb = mpt_block(D3C_XB, 1);
+    }
+    d3c_lgon = d3_env_num(bufaddr(d3c_klg), 12, 1, 0);
+    if d3c_lgon != 0 && d3c_lg == 0 {
+        d3c_lg = v2wd_shm(D3C_LGB);
     }
     d3c_slot = 0;
     let s = v2e_reserve();
@@ -459,6 +505,13 @@ fn d3c_arm(d32: u64) -> D3cArmed {
     d3c_nc = 0;
     d3c_taint = 0;
     d3c_armed = 1;
+    // the fill log empty for this child (written before the fork)
+    d3c_flive = 0;
+    if d3c_lg != 0 {
+        pf_w64(d3c_lgp(), D3C_LGB, 0, D3C_LG0);
+        d3c_fpos = D3C_LG0;
+        d3c_flive = 1;
+    }
     d3c_n_arm = wadd(d3c_n_arm, 1);
     d3c_n_ring = wadd(d3c_n_ring, k);
     d3c_n_exp = wadd(d3c_n_exp, wsub(n, k));
@@ -540,7 +593,7 @@ fn d3c_reaped() -> u64 {
 // set (ovl_load answers IfRes.Invalid until the next arm), since an epoch
 // pinned after this commit would not be a prefix of its path.
 fn d3c_commit(x: u64) -> u64 {
-    if d3c_armed == 0 || d3c_taint == 1 {
+    if (d3c_armed == 0 && d3c_flive == 0) || d3c_taint == 1 {
         return 0;
     }
     if d3c_nc < d3c_pn && d3c_nc < D3C_PN && x < D3_OV {
@@ -810,6 +863,8 @@ fn ovl_load(p: u64, n: u64) -> u64 {
         return IfRes.Invalid;
     }
     d3_owner();
+    // the child's reads first: its keys then load without a store read
+    d3c_fold(18446744073709551615);
     let q = d3_raw(p, n);
     let cur = bufaddr(d3c_sv);
     let w = 0;
@@ -874,4 +929,166 @@ fn ovl_load(p: u64, n: u64) -> u64 {
     }
     d3c_n_load = wadd(d3c_n_load, 1);
     return IfRes.Ok;
+}
+
+// --- the fill log ----------------------------------------------------------------------
+
+@span(return, D3C_LGB) fn d3c_lgp() -> u64 {
+    if d3c_lg == 0 {
+        exit(95);
+    }
+    return mpt_sl(d3c_lg, D3C_LGB, 0, D3C_LGB);
+}
+
+// 1 in a claimed child whose reads are logged.
+@total fn d3c_lgk() -> u64 {
+    if d3c_kid == 1 && d3c_lg != 0 && d3c_lgon != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// The child: room for a record of n bytes at the log's end (its offset),
+// else 0 (dropped).
+fn d3c_lgroom(n: u64) -> u64 {
+    if d3c_lgend < D3C_LG0 {
+        d3c_lgend = D3C_LG0;
+    }
+    if d3c_lgend > D3C_LGB - n {
+        d3c_n_lgdrop = wadd(d3c_n_lgdrop, 1);
+        return 0;
+    }
+    return d3c_lgend;
+}
+
+// The child read account addr's committed answer out (the reader's 128-byte
+// layout) from outside the table.
+@span(addr, 20, out, 128) fn d3c_lg_a(addr: u64, out: u64) -> u64 {
+    if d3c_lgk() == 0 {
+        return 0;
+    }
+    let o = d3c_lgroom(D3C_LGA);
+    if o == 0 {
+        return 0;
+    }
+    let r = mpt_sl(d3c_lgp(), D3C_LGB, o, D3C_LGA);
+    pf_w64(r, D3C_LGA, 0, 1);
+    rlp_copy_from(r, D3C_LGA, 8, addr, 20, 0, 20);
+    rlp_copy_from(r, D3C_LGA, 32, out, 128, 0, 128);
+    d3c_lgend = wadd(o, D3C_LGA);
+    pf_w64(d3c_lgp(), D3C_LGB, 0, d3c_lgend);
+    d3c_n_lg = wadd(d3c_n_lg, 1);
+    return 0;
+}
+
+// The child read slot (addr, slot)'s committed value v from outside the
+// table.
+@span(addr, 20, slot, 32, v, 32) fn d3c_lg_s(addr: u64, slot: u64, v: u64) -> u64 {
+    if d3c_lgk() == 0 {
+        return 0;
+    }
+    let o = d3c_lgroom(D3C_LGS);
+    if o == 0 {
+        return 0;
+    }
+    let r = mpt_sl(d3c_lgp(), D3C_LGB, o, D3C_LGS);
+    pf_w64(r, D3C_LGS, 0, 2);
+    rlp_copy_from(r, D3C_LGS, 8, addr, 20, 0, 20);
+    rlp_copy_from(r, D3C_LGS, 32, slot, 32, 0, 32);
+    rlp_copy_from(r, D3C_LGS, 64, v, 32, 0, 32);
+    d3c_lgend = wadd(o, D3C_LGS);
+    pf_w64(d3c_lgp(), D3C_LGB, 0, d3c_lgend);
+    d3c_n_lg = wadd(d3c_n_lg, 1);
+    return 0;
+}
+
+// The validator: up to max records of the last armed child's log, from
+// where the last fold stopped to the end the child published, folded into
+// the table as fills (keys it does not hold). The records folded; 0 when
+// there is nothing to fold or it may not (another process, no child armed
+// since the last fold may run, a commit off its path).
+fn d3c_fold(max: u64) -> u64 {
+    if d3c_lg == 0 || d3c_flive == 0 || d3c_taint == 1 || v3t_isown() == 0 || d3_store != 1 {
+        return 0;
+    }
+    let lg = d3c_lgp();
+    let end = pf_r64(lg, D3C_LGB, 0);
+    if end > D3C_LGB {
+        return 0;
+    }
+    let t0 = r3s_now();
+    let k = 0;
+    let z = bufaddr(d3c_sv);
+    while d3c_fpos < end && k < max && k < 1048576 fuel 1048576 {
+        let kind = pf_r64(lg, D3C_LGB, d3c_fpos);
+        if kind == 1 && d3c_fpos <= D3C_LGB - D3C_LGA {
+            let r = mpt_sl(lg, D3C_LGB, d3c_fpos, D3C_LGA);
+            let a20 = mpt_sl(r, D3C_LGA, 8, 20);
+            if v3t_afind(a20) != 0 {
+                d3c_n_fheld = wadd(d3c_n_fheld, 1);
+            } else if pf_r64(r, D3C_LGA, 32) == 1 {
+                let srne = 2;
+                if pf_r64(r, D3C_LGA, 144) == 1 {
+                    srne = 1;
+                }
+                v3t_afill(v3t_own(D3Site.Fold), a20, 1, pf_r64(r, D3C_LGA, 40), mpt_sl(r, D3C_LGA, 48, 32), mpt_sl(r, D3C_LGA, 80, 32), mpt_sl(r, D3C_LGA, 112, 32), srne);
+                d3c_n_fa = wadd(d3c_n_fa, 1);
+            } else {
+                v3t_z32(z, 32, 0);
+                v3t_afill(v3t_own(D3Site.Fold), a20, 0, 0, z, bufaddr(d3_kempty), z, 1);
+                d3c_n_fa = wadd(d3c_n_fa, 1);
+            }
+            d3c_fpos = wadd(d3c_fpos, D3C_LGA);
+        } else if kind == 2 && d3c_fpos <= D3C_LGB - D3C_LGS {
+            let q = mpt_sl(lg, D3C_LGB, d3c_fpos, D3C_LGS);
+            let s20 = mpt_sl(q, D3C_LGS, 8, 20);
+            let s32 = mpt_sl(q, D3C_LGS, 32, 32);
+            if v3t_sfind(s20, s32) != 0 {
+                d3c_n_fheld = wadd(d3c_n_fheld, 1);
+            } else {
+                let a = v3t_afind(s20);
+                if a == 0 {
+                    d3c_n_fnoa = wadd(d3c_n_fnoa, 1);
+                } else {
+                    v3t_cp32(z, 32, 0, mpt_sl(q, D3C_LGS, 64, 32), 32, 0);
+                    d3t_c_fold(z);
+                    v3t_sfill(v3t_own(D3Site.Fold), a, s20, s32, z);
+                    d3c_n_fs = wadd(d3c_n_fs, 1);
+                }
+            }
+            d3c_fpos = wadd(d3c_fpos, D3C_LGS);
+        } else {
+            // not a record: the rest is not folded
+            d3c_fpos = end;
+        }
+        k = k + 1;
+    }
+    d3c_n_fns = wadd(d3c_n_fns, wsub(r3s_now(), t0));
+    return k;
+}
+
+// The fill log's counters: 0 records the child logged, 1 dropped past the
+// room (the child's), 2 accounts folded, 3 slots folded, 4 records whose
+// key the table held, 5 slots whose account it did not hold, 6 ns folding
+// (the validator's).
+@total fn d3c_fstat(i: u64) -> u64 {
+    if i == 0 {
+        return d3c_n_lg;
+    }
+    if i == 1 {
+        return d3c_n_lgdrop;
+    }
+    if i == 2 {
+        return d3c_n_fa;
+    }
+    if i == 3 {
+        return d3c_n_fs;
+    }
+    if i == 4 {
+        return d3c_n_fheld;
+    }
+    if i == 5 {
+        return d3c_n_fnoa;
+    }
+    return d3c_n_fns;
 }

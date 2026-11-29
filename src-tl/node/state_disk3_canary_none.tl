@@ -88,6 +88,11 @@ fn d3t_c_nowipe() -> u64 {
     return 0;
 }
 
+// a folded slot's value at z (d3c_fold)
+fn d3t_c_fold(z: u64) -> u64 {
+    return 0;
+}
+
 // before the ring check of the ops applied (d3c_ring_check)
 fn d3t_c_ring() -> u64 {
     return 0;

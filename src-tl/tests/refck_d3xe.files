@@ -44,6 +44,7 @@ node/state_disk3_hot.tl
 node/state_disk3_rds.tl
 node/state_disk3_kid.tl
 node/state_disk3_par.tl
+node/state_disk3_sh.tl
 xe/xe_sys.tl
 xe/xe_mem.tl
 xe/xe_ring.tl

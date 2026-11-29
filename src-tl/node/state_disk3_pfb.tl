@@ -112,6 +112,15 @@ var d3pf_am4: [u8; 8] = " bad ";
 var d3pf_inj: u64;                 // TL_V3_PF 10 / 11: tries of each batch that meet a freed page (tests)
 var d3pf_bagain: u64;              // block-begin batches run again (the stager's view, d3pf_run)
 var d3pf_bdrop: u64;               // of them dropped: nothing filled
+// TL_D3_KPF (default 1): a forked child (the build child, a verifier
+// worker) reads its block's keys ahead at begin (d3pf_rd_txs)
+var d3pf_kpf: u64;
+var d3pf_kkpf: [u8; 16] = "TL_D3_KPF=";
+var d3pf_rready: u64;
+var d3pf_kblk: u64;                // the child's: blocks read ahead
+var d3pf_kkeys: u64;               // keys derived
+var d3pf_kheld: u64;               // of them in its overlay or resident
+var d3pf_kread: u64;               // keys read (v3p batches)
 
 // Read once (the canary value 8 too).
 @once fn d3pf_init() -> u64 {
@@ -127,6 +136,7 @@ var d3pf_bdrop: u64;               // of them dropped: nothing filled
         d3pf_on = 4;
     }
     d3pf_blk = d3_env_num(bufaddr(d3pf_bkey), 13, 1, 0);
+    d3pf_kpf = d3_env_num(bufaddr(d3pf_kkpf), 10, 1, 0);
     d3pf_adm = d3_env_num(bufaddr(d3pf_admk), 13, 1, 0);
     d3pf_ready = 1;
     return 0;
@@ -483,7 +493,13 @@ fn d3pf_tick() -> u64 {
 @span(coinbase, 20) fn d3pf_txs(t0: u64, n: u64, senders: u64, need: u64, coinbase: u64) -> u64 {
     d3_init();
     d3pf_init();
-    if d3pf_on == 0 || d3pf_may() == 0 || senders == 0 || n > 65536 {
+    if senders == 0 || n > 65536 {
+        return 0;
+    }
+    if d3pf_may() == 0 && d3pf_kpf != 0 && d3r_on == 1 && d3c_kid == 1 {
+        return d3pf_rd_txs(t0, n, senders, need, coinbase);
+    }
+    if d3pf_on == 0 || d3pf_may() == 0 {
         return 0;
     }
     if d3pf_on == 3 || d3pf_blk == 0 {
@@ -827,3 +843,118 @@ fn d3pf_aline() -> u64 {
     return d3pf_aread;
 }
 
+
+// --- a forked child's block-begin read ahead (TL_D3_KPF) -------------------------
+// The build child (node/state_disk3_kid.tl; not a verifier worker, which runs
+// a share of the block) is a forked reader: it never fills the table, and
+// its block began with no read ahead (the validator's d3_prefetch fills the
+// table, which a reader may not). So at its block's begin it derives the
+// block's keys as d3pf_txs does (the nonce ring and seen keys aside: the
+// table and node/state_disk3_rds.tl answer them), drops the ones its overlay
+// (the path's base) answers or the table holds at its pinned epoch, reads
+// the rest in one store/v3_pf.tl batch at its own view (its own io_uring
+// ring: one keccak batch, each page once) and puts the answers into its
+// epoch's cache when the miss rule holds for the batch (node/state_disk3_rd.tl
+// d3r_batch_fill, admission's rule), each one logged for the validator's
+// fold (d3c_lg_a / d3c_lg_s). A read ahead changes when a read happens,
+// never what it answers.
+
+@once fn d3pf_rinit() -> u64 {
+    if d3pf_rready == 1 {
+        return 0;
+    }
+    v3p_init();
+    v3k_init();
+    d3pf_bufs();
+    v2d_batch_open();
+    d3pf_rready = 1;
+    return 0;
+}
+
+@span(coinbase, 20) fn d3pf_rd_txs(t0: u64, n: u64, senders: u64, need: u64, coinbase: u64) -> u64 {
+    d3pf_rinit();
+    // its pages stay out of v2's page cache (the validator's pages, copied
+    // on write here) and the side table is asked key by key at a miss
+    v3p_warm = 0;
+    v3p_sfirst = 0;
+    d3pf_kblk = wadd(d3pf_kblk, 1);
+    v3k_nres = 1;
+    v3k_reset();
+    v3k_block_fees(coinbase, v3k_c20(0x20c00000, 0));
+    let k = 0;
+    while k < n && k < 65536 fuel 65536 {
+        if need == 0 || pf_r8(d3pf_need(need, k), 1, 0) == 0 {
+            v3k_from_tx(wadd(t0, k), d3pf_snd(senders, k));
+        }
+        if v3k_n >= D3PF_FLUSH {
+            d3pf_rd_list();
+            v3k_reset();
+        }
+        k = k + 1;
+    }
+    if v3k_n + 512 > V3K_CAP {
+        d3pf_rd_list();
+        v3k_reset();
+    }
+    v3k_block_accounts();
+    d3pf_rd_list();
+    v3k_reset();
+    return 0;
+}
+
+// v3k's list read ahead in a forked child (as d3pf_admit_list, inside its
+// block, nothing put into the side table): the keys read.
+fn d3pf_rd_list() -> u64 {
+    if d3r_on == 0 || d3r_inblk == 0 {
+        return 0;
+    }
+    sd2r_begin();
+    v3p_reset();
+    d3r_probe(1);
+    let ra = bufaddr(d3pf_ra);
+    let z = bufaddr(d3pf_v);
+    v3t_z32(z, 32, 0);
+    let i = 0;
+    while i < v3k_n && i < V3K_CAP fuel V3K_CAP {
+        let e = v3k_ep(i);
+        let addr = mpt_sl(e, V3K_E, 8, 20);
+        let slot = mpt_sl(e, V3K_E, 32, 32);
+        d3pf_kkeys = wadd(d3pf_kkeys, 1);
+        if pf_r64(e, V3K_E, 0) == 1 {
+            if d3r_held(addr, slot, 0) == 1 || v3t_rd_a(addr, ra, d3r_ev) != 0 {
+                d3pf_kheld = wadd(d3pf_kheld, 1);
+            } else {
+                v3p_acct(addr);
+            }
+        } else if d3r_held(addr, slot, 1) == 1 || v3t_rd_s(addr, slot, mpt_sl(ra, 128, 0, 32), d3r_ev) != 0 {
+            d3pf_kheld = wadd(d3pf_kheld, 1);
+        } else {
+            v3t_z32(z, 32, 0);
+            v3k_add(1, addr, z);
+            v3p_slotk(addr, slot);
+        }
+        i = i + 1;
+    }
+    let m = v3p_count();
+    if m > 0 {
+        v3p_run();
+        d3pf_kread = wadd(d3pf_kread, m);
+        d3r_batch_fill();
+        v2_rd_clear();
+    }
+    return m;
+}
+
+// The child's read-ahead counters: 0 blocks, 1 keys, 2 held, 3 read.
+@total fn d3pf_kstat(i: u64) -> u64 {
+    if i == 0 {
+        return d3pf_kblk;
+    }
+    if i == 1 {
+        return d3pf_kkeys;
+    }
+    if i == 2 {
+        return d3pf_kheld;
+    }
+    return d3pf_kread;
+}
