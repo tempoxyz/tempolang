@@ -48,9 +48,14 @@ var r3s_ws: [u8; 16];
     return 0;
 }
 
-@trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte r3s_ts; nanoseconds") fn r3s_now() -> u64 {
-    syscall6(228, 1, bufaddr(r3s_ts), 0, 0, 0, 0);
+@trusted("raw syscall: clock_gettime(clock) into its own 16-byte r3s_ts; nanoseconds") fn r3s_clock(clock: u64) -> u64 {
+    syscall6(228, clock, bufaddr(r3s_ts), 0, 0, 0, 0);
     return load64(bufaddr(r3s_ts)) * 1000000000 + load64(bufaddr(r3s_ts) + 8);
+}
+
+// CLOCK_MONOTONIC, in nanoseconds.
+fn r3s_now() -> u64 {
+    return r3s_clock(1);
 }
 
 // futex(FUTEX_WAIT) on the shared word at a while it holds v, at most ns
@@ -93,9 +98,7 @@ var r3s_ws: [u8; 16];
     return 0;
 }
 
-@trusted("raw syscall: clock_gettime(CLOCK_PROCESS_CPUTIME_ID) into its own 16-byte r3s_cs; this process's CPU time in nanoseconds") fn r3s_cpu() -> u64 {
-    syscall6(228, 2, bufaddr(r3s_cs), 0, 0, 0, 0);
-    return load64(bufaddr(r3s_cs)) * 1000000000 + load64(bufaddr(r3s_cs) + 8);
+// CLOCK_PROCESS_CPUTIME_ID: this process's CPU time in nanoseconds.
+fn r3s_cpu() -> u64 {
+    return r3s_clock(2);
 }
-
-var r3s_cs: [u8; 16];

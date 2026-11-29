@@ -17,6 +17,13 @@
 #  - canaries 1..3 and 8 (a missed dirty bit, a stale extension reference,
 #    a dropped export, the close skipping its walk of the hot leaves) must
 #    fail;
+#  - the generated branch encoder (store/r3.tl r3_bmj) against its loop
+#    byte for byte (store/drivers/r3_bmj_dst.tl: random branches of 0, 1,
+#    2, 16 and 3..15 children, hashed and inline references of every
+#    length, empty children in every position, the node at a page's end
+#    before a PROT_NONE page, guard bytes around the message slot);
+#    canaries 15 (a wrong word move) and 16 (a wrong long-header
+#    threshold) must fail;
 #  - the pinned genesis roots (tests/store/vectors/state_roots.txt:
 #    mainnet, sepolia, holesky, tempo presto, moderato, dev) through
 #    store/drivers/r3_lines.tl, inline and with 4 workers.
@@ -55,6 +62,8 @@ C="src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/
 # shellcheck disable=SC2086
 "$TLC" build0 $(sed 's|^|src-tl/|' src-tl/tests/r3_fork.files) -o "$T/fork" >/dev/null || { echo "r3 build (fork) FAILED"; exit 1; }
 "$TLC" build0 src-tl/rt.tl src-tl/exec/span.tl src-tl/lib/json.tl $S/drivers/genesis_vec.tl -o "$T/gv" >/dev/null || { echo "r3 build (genesis_vec) FAILED"; exit 1; }
+# shellcheck disable=SC2086
+"$TLC" build0 $C $S/r3_sys.tl $S/r3.tl $S/r3_nostore.tl $S/drivers/r3_bmj_dst.tl -o "$T/bmj" >/dev/null || { echo "r3 build (bmj) FAILED"; exit 1; }
 fail=0
 runs=0
 s=1
@@ -128,6 +137,15 @@ for c in 1 2 3 8; do
         if [ $rc -eq 0 ]; then echo "r3 FAIL canary $c at R=$r was not caught"; fail=1; fi
     done
 done
+# the generated branch encoder against the loop; canaries 15 and 16
+for s in 1 2 3; do
+    out=$(timeout 120 "$T/bmj" $s 20000 0 2>&1); rc=$?
+    case "$out" in *" bad=0"*) [ $rc -eq 0 ] || { echo "r3 FAIL bmj rc=$rc seed=$s: $out"; fail=1; } ;; *) echo "r3 FAIL bmj rc=$rc seed=$s: $out"; fail=1 ;; esac
+done
+for c in 15 16; do
+    timeout 120 "$T/bmj" 1 20000 $c >/dev/null 2>&1; rc=$?
+    if [ $rc -eq 0 ]; then echo "r3 FAIL canary $c (bmj) was not caught"; fail=1; fi
+done
 nfork=0
 for r in 0 1 4 16; do
     for m in 0 1 2 3 4 5 6 7; do
@@ -144,5 +162,5 @@ while read -r name root; do
         [ $rc -eq 0 ] || { echo "r3 FAIL genesis $name R=$r: $out (want $root)"; fail=1; }
     done
 done < tests/store/vectors/state_roots.txt
-[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges), 15 canaries caught, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
+[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges), 17 canaries caught, branch encoder vs loop, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
 exit $fail
