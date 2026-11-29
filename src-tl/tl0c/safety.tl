@@ -437,6 +437,8 @@ var sf_rlva: [u64; SF_REL];
 var sf_rlvb: [u64; SF_REL];
 var sf_rls: [u64; SF_REL];
 @capacity(SF_REL, drop) var sf_nrl: u64;
+// The relation an accessor guard's call left (sf_gd_call): 1, else 0.
+var sf_rlg: [u8; SF_REL];
 var sf_pms: [u64; SF_PM];
 @capacity(SF_PM, drop) var sf_npm: u64;
 // Pending results saved by each enclosing if: at its start (for the else
@@ -3006,6 +3008,233 @@ fn sf_reach() -> u64 {
     return 0;
 }
 
+// ---- accessor guards ----
+// A function whose body starts with "if A > B || B - A < K { .. }" or
+// "if A > B || K > B - A { .. }" (A and B two of its parameters, K a
+// number, a const or a third parameter, no else) runs that block unless
+// A + K <= B. At a call where this walk's facts prove A + K <= B, the
+// guard is false: sf_pv_note at the call's name token, and gen.tl il_call
+// compiles that call's inlined body without the if (t0_gd_skip). The
+// facts: the arguments' intervals (A at most B - K), or, for A the local L
+// or L + C and B the local N, a relation L + C + K <= N: one an earlier
+// guard's call left (sf_rlg), or any other, which may rest on a region
+// fact (sf_pvrg, which sf_pv_final drops where those are not backed).
+// When the block leaves (its first statement is, or returns, a call that
+// never returns: capck.tl cy_dies_at), a call that returned proves
+// L + C + K <= N, the relation (sf_rel_d) a later call on the same L and
+// N uses until either is assigned (relations name versions) or the walk
+// leaves the block, branch or && / || operand that made it.
+const SF_GD_KMAX = 4294967296;
+var sf_gda: u64;
+var sf_gdb: u64;
+var sf_gdk: u64;
+var sf_gdz: u64;
+var sf_gdx: u64;
+var sf_gdkp: u64;
+
+// A number or a const's value at token t in sf_gdv; 1 when it is one.
+var sf_gdv: u64;
+@total fn sf_gd_num(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if tok_kind[t] == TK_NUM {
+        sf_gdv = tok_val[t];
+        return 1;
+    }
+    let s = tok_val[t];
+    if tok_kind[t] == TK_IDENT && s < SYM_CAP && cn_def[s] {
+        sf_gdv = cn_val[s];
+        return 1;
+    }
+    return 0;
+}
+
+// Whether function j's body starts with such a guard: then sf_gda / sf_gdb
+// are A's and B's parameter indexes, sf_gdk is K, sf_gdz the token after
+// the guard's "}" and sf_gdx 1 when its block leaves.
+fn sf_gd_fn(j: u64) -> u64 {
+    if j >= n_fl || j >= SF_FN {
+        return 0;
+    }
+    let b = sf_bs[j];
+    if b >= MAX_TOK - 16 || !sf_isp(b, P_LB) {
+        return 0;
+    }
+    if !sf_iskw(b + 1, S_IF) || sf_tk(b + 2) != TK_IDENT || !sf_isp(b + 3, P_GT) || sf_tk(b + 4) != TK_IDENT || !sf_isp(b + 5, P_OROR) {
+        return 0;
+    }
+    if !sf_isp(b + 11, P_LB) {
+        return 0;
+    }
+    let a = sf_ts(b + 2);
+    let n = sf_ts(b + 4);
+    // "B - A < K" (kt K's token), or "K > B - A"
+    let kt = b + 10;
+    if sf_tk(b + 6) == TK_IDENT && sf_ts(b + 6) == n && sf_isp(b + 7, P_MINUS) && sf_tk(b + 8) == TK_IDENT && sf_ts(b + 8) == a && sf_isp(b + 9, P_LT) {
+        kt = b + 10;
+    } else if sf_isp(b + 7, P_GT) && sf_tk(b + 8) == TK_IDENT && sf_ts(b + 8) == n && sf_isp(b + 9, P_MINUS) && sf_tk(b + 10) == TK_IDENT && sf_ts(b + 10) == a {
+        kt = b + 6;
+    } else {
+        return 0;
+    }
+    if a == n {
+        return 0;
+    }
+    let ia = sf_pidx(j, a);
+    let ib = sf_pidx(j, n);
+    if ia == SF_NONE || ib == SF_NONE {
+        return 0;
+    }
+    // K a number or const, or a third parameter (sf_gdkp its index + 1)
+    let k = 0;
+    sf_gdkp = 0;
+    if sf_gd_num(kt) {
+        if sf_gdv > SF_GD_KMAX {
+            return 0;
+        }
+        k = sf_gdv;
+    } else if sf_tk(kt) == TK_IDENT && sf_ts(kt) != a && sf_ts(kt) != n {
+        let ik = sf_pidx(j, sf_ts(kt));
+        if ik == SF_NONE || ik >= SF_ARGS {
+            return 0;
+        }
+        sf_gdkp = ik + 1;
+    } else {
+        return 0;
+    }
+    let e = sf_match(b + 11);
+    if e <= b + 11 || e >= MAX_TOK - 2 || e > sf_be[j] || sf_iskw(e + 1, S_ELSE) {
+        return 0;
+    }
+    sf_gda = ia;
+    sf_gdb = ib;
+    sf_gdk = k;
+    sf_gdz = e + 1;
+    let s = b + 12;
+    if sf_iskw(s, S_RETURN) {
+        s = s + 1;
+    }
+    sf_gdx = cy_dies_at(s);
+    return 1;
+}
+
+// The largest d with a + d <= b an accessor guard's call left, plus one
+// (0: none).
+@total fn sf_gd_rel(a: u64, b: u64) -> u64 {
+    let best = 0;
+    let i = 0;
+    while i < sf_nrl fuel SF_REL {
+        if sf_rla[i] == a && sf_rlb[i] == b && sf_rlg[i] != 0 {
+            if a >= SYM_CAP || b >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            let r1 = sf_rls[i];
+            if r1 >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            if sf_rlva[i] == sf_ver[a] && sf_rlvb[i] == sf_ver[b] && r1 + 1 > best {
+                best = r1 + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return best;
+}
+
+// The call of function j whose name is at token nt and whose na arguments
+// are at base (sf_asl / sf_ash / rg_at): its guard's proof and, once it
+// returns, the relation it leaves.
+fn sf_gd_call(j: u64, base: u64, na: u64, nt: u64) -> u64 {
+    if nt >= MAX_TOK || sf_gd_fn(j) == 0 || sf_gda >= na || sf_gdb >= na || sf_gdkp > na {
+        return 0;
+    }
+    let ia = sf_gda;
+    let ib = sf_gdb;
+    let k = sf_gdk;
+    if base >= SF_ARGS || ia >= SF_ARGS || ib >= SF_ARGS || k > SF_GD_KMAX {
+        fail_at(1, 0);
+    }
+    let xa = base + ia;
+    let xb = base + ib;
+    if xa >= SF_ARGS || xb >= SF_ARGS {
+        fail_at(1, 0);
+    }
+    // K a parameter: its argument's largest value proves, its smallest
+    // is the relation a returned call leaves (kr)
+    let kr = k;
+    let kp = sf_gdkp;
+    if kp != 0 {
+        if kp > SF_ARGS {
+            fail_at(1, 0);
+        }
+        let xk = base + kp - 1;
+        if xk >= SF_ARGS {
+            fail_at(1, 0);
+        }
+        let kh = sf_ash[xk];
+        if kh > SF_GD_KMAX {
+            return 0;
+        }
+        k = kh;
+        kr = sf_asl[xk];
+        if kr > kh {
+            kr = kh;
+        }
+    }
+    let blo = sf_asl[xb];
+    let ok = blo >= k && sf_ash[xa] <= blo - k;
+    let byrel = 0;
+    // A as L or L + C, B as N: plain locals (sf_loc 1)
+    let l = SF_NONE;
+    let c = 0;
+    let nb = SF_NONE;
+    let ta = rg_at[xa];
+    let tb = rg_at[xb];
+    if ta >= MAX_TOK - 4 || tb >= MAX_TOK - 2 {
+        fail_at(1, 0);
+    }
+    if sf_tk(tb) == TK_IDENT && (sf_isp(tb + 1, P_COMMA) || sf_isp(tb + 1, P_RP)) && sf_loc[sf_ts(tb)] == 1 {
+        nb = sf_ts(tb);
+    }
+    if sf_tk(ta) == TK_IDENT && sf_loc[sf_ts(ta)] == 1 {
+        if sf_isp(ta + 1, P_COMMA) || sf_isp(ta + 1, P_RP) {
+            l = sf_ts(ta);
+        } else if sf_isp(ta + 1, P_PLUS) && (sf_isp(ta + 3, P_COMMA) || sf_isp(ta + 3, P_RP)) && sf_gd_num(ta + 2) {
+            l = sf_ts(ta);
+            c = sf_gdv;
+        }
+    }
+    if c > SF_GD_KMAX {
+        return 0;
+    }
+    let rl = l != SF_NONE && nb != SF_NONE && l != nb;
+    if ok == 0 && rl && sf_gd_rel(l, nb) > c + k {
+        // an earlier guard's call on the same L and N
+        ok = 1;
+    } else if ok == 0 && rl && sf_rel_max(l, nb) > c + k {
+        ok = 1;
+        byrel = 1;
+    }
+    if sf_quiet == 0 && sf_infer == 0 {
+        sf_opt = nt;
+        sf_pv_note(ok, 0);
+        if byrel {
+            // a relation may come from a region fact (region.tl's span
+            // facts): sf_pv_final drops it where those are not backed
+            sf_pvrg[nt] = 1;
+        }
+    }
+    if sf_gdx && rl {
+        let m = sf_nrl;
+        sf_rel_d(l, nb, c + kr);
+        if sf_nrl == m + 1 {
+            sf_rlg[m] = 1;
+        }
+    }
+    return 0;
+}
+
 // The functions whose region facts may rest on a contract nothing backs
 // (sf_pvtr). Every call is direct (tl0 has no function values), so a
 // fact a walk assumed holds when every call proved it. A @pre some call
@@ -3126,19 +3355,21 @@ fn sf_pv_final() -> u64 {
 // functions whose region facts sf_pv_taint marked and those whose @pre
 // is checked on entry, then "loops proven P counter K": the while loops
 // compiled without their fuel counter (the checker proved the fuel lasts)
-// and with it.
-var sf_pvtxt: [u8; 64] = "sum \0 proven \0 trap \0sums\0 region \0 entry \0loops\0 counter \0";
+// and with it, then (when there are any) "guards proven P kept K": the
+// calls whose inlined accessor guard the checker proved false
+// (sf_gd_call) and those it did not.
+var sf_pvtxt: [u8; 80] = "sum \0 proven \0 trap \0sums\0 region \0 entry \0loops\0 counter \0guards\0 kept \0";
 
 @total fn sf_pvw(w: u64) -> u64 {
     let i = 0;
     let k = 0;
-    while k < w && i < 64 fuel 64 {
+    while k < w && i < 80 fuel 80 {
         if sf_pvtxt[i] == 0 {
             k = k + 1;
         }
         i = i + 1;
     }
-    while i < 64 && sf_pvtxt[i] != 0 fuel 64 {
+    while i < 80 && sf_pvtxt[i] != 0 fuel 80 {
         put(sf_pvtxt[i]);
         i = i + 1;
     }
@@ -3150,6 +3381,8 @@ fn sf_pv_report() -> u64 {
     let at = 0;
     let lp = 0;
     let lk = 0;
+    let gp = 0;
+    let gk = 0;
     let i = 0;
     while i < n_fl fuel SF_FN {
         let np = 0;
@@ -3163,6 +3396,13 @@ fn sf_pv_report() -> u64 {
                     lp = sf_add64(lp, 1);
                 } else {
                     lk = sf_add64(lk, 1);
+                }
+            } else if tok_kind[t] == TK_IDENT && t + 1 < MAX_TOK && tok_kind[t + 1] == TK_P && tok_val[t + 1] == P_LP {
+                // a call's name: its accessor guard (sf_gd_call)
+                if v == 4 {
+                    gp = sf_add64(gp, 1);
+                } else if v != 0 {
+                    gk = sf_add64(gk, 1);
                 }
             } else if v == 4 {
                 let c_np = np;
@@ -3214,6 +3454,14 @@ fn sf_pv_report() -> u64 {
     sf_pvw(7);
     put_num(lk);
     put(10);
+    if gp != 0 || gk != 0 {
+        sf_pvw(8);
+        sf_pvw(1);
+        put_num(gp);
+        sf_pvw(9);
+        put_num(gk);
+        put(10);
+    }
     return 0;
 }
 
@@ -3596,6 +3844,7 @@ fn sf_infer_ranges() -> u64 {
             fail_at(1, 0);
         }
         sf_rls[sf_nrl] = strict;
+        sf_rlg[sf_nrl] = 0;
         sf_rla[sf_nrl] = a;
         sf_rlb[sf_nrl] = b;
         sf_rlva[sf_nrl] = sf_ver[a];
@@ -3644,6 +3893,7 @@ fn sf_infer_ranges() -> u64 {
             fail_at(1, 0);
         }
         sf_rls[sf_nrl] = 0;
+        sf_rlg[sf_nrl] = 0;
         sf_rla[sf_nrl] = a;
         sf_rlb[sf_nrl] = b + k;
         sf_rlva[sf_nrl] = sf_ver[a];
@@ -5067,6 +5317,7 @@ fn sf_call(n: u64) -> u64 {
         sf_pv_cvisit(at);
         rg_call(j, base, na, line);
         sf_pvat = MAX_TOK;
+        sf_gd_call(j, base, na, sf_csub(at, 2));
         let cm = sf_nlg;
         cy_after(j);
         sf_cy_keep(cm);
