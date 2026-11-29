@@ -1098,7 +1098,8 @@ var vg_m_vxo: [u8; 8] = " ok=";
 // cached the ancestors positioned on from an overlay, vpx= TL_PAR's
 // verify workers forked/restarted so far, hint= the last block's senders
 // taken from the pool (the rest recovered in execution), hx_us the hints'
-// time, and with
+// time, dl_us= the last verified block's seal after its vote (voter.tl
+// vt_settle: its us, then the seals deferred and failed so far), and with
 // TL_STAGES=1 st= each import stage's us (node/import.tl ST_*) in it.
 var vg_vs_us: u64;
 var vg_vs_ms: u64;
@@ -1137,6 +1138,7 @@ var vg_m_vqe: [u8; 8] = " ft=";
     vg_nvp[i] = wsub(t, t0);
     return t;
 }
+var vg_m_vqf: [u8; 8] = " dl_us=";
 fn vg_vx_snap() -> u64 {
     vg_vs_us = imp_now_us();
     vg_vs_ms = sk_now_ms();
@@ -1246,6 +1248,12 @@ fn vg_vx_more(s: u64) -> u64 {
         put_num(wsub(hd_ft_c[i], vg_vs_ft[i]));
         i = i + 1;
     }
+    vga_puts(bufaddr(vg_m_vqf), 7);
+    put_num(vt_ds_us);
+    put('/');
+    put_num(vt_n_ds);
+    put('/');
+    put_num(vt_n_dsfail);
     if imp_st_on != 0 {
         vga_puts(bufaddr(vg_m_vq6), 4);
         let i = 0;
@@ -1735,6 +1743,7 @@ var vg_m_in: [u8; 128] = " intake q/hi/in/dup/drop/adm/self/late/new/bout/bin/sl
 
 // Appends transaction p (n bytes) to the batch going out; 1 queued.
 fn node_gossip_tx(p: u64, n: u64) -> u64 {
+    vt_settle();                     // voter.tl vt_ds
     if vg_g_all == 0 && vg_g_n == 0 {
         return 0;
     }
@@ -1798,6 +1807,7 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
 }
 
 @span(p, n) fn node_tx_in(p: u64, n: u64) -> u64 {
+    vt_settle();                     // voter.tl vt_ds
     if n >= 2 && load8(p) == VG_ST_TAG && (load8(p + 1) == 1 || load8(p + 1) == 2) {
         return vg_st_in(p, n);
     }
@@ -2088,6 +2098,7 @@ fn vg_iq_admit(end: u64) -> u64 {
 // about VG_IN_US (the queue half of it first, the RPC at least one
 // request). Returns the RPC's busy level (node/val_rpc.tl vr_poll_until).
 fn node_intake(now: u64) -> u64 {
+    vt_settle();                     // voter.tl vt_ds
     if spv_role == 1 {
         return spv_pump(now);
     }
@@ -3366,6 +3377,7 @@ var vg_gen_h: [u8; 32];
 
 // A devp2p peer's transaction: queued for admission as channel 6's are.
 @span(p, n) fn node_dw_tx(p: u64, n: u64) -> u64 {
+    vt_settle();                     // voter.tl vt_ds
     if spv_role == 1 {
         return spv_gin_put(2, p, n);
     }
@@ -3386,6 +3398,7 @@ var vg_dl_out: [u8; 32];
 var vg_dl_view: u64;
 var vg_dl_ts: u64;
 fn vg_dl_run() -> u64 {
+    vt_settle();                     // a verified block's seal (voter.tl vt_ds)
     if vg_dl_on == 0 {
         return 0;
     }
@@ -3589,7 +3602,9 @@ fn vg_spec_run() -> u64 {
     if vg_vx != 0 {
         vg_vx_snap();
     }
+    vt_ds_want = 1;                  // its seal after the vote (voter.tl vt_ds)
     let r = vt_node_verify(parent, digest);
+    vt_ds_want = 0;
     if vg_vx != 0 && vt_vx_n > vx0 {
         vg_vx_vline(digest, r);
     }
@@ -3630,6 +3645,7 @@ fn vg_spec_run() -> u64 {
 var vg_cpar: [u8; 32];
 
 @span(digest, 32) fn node_certify(digest: u64) -> u64 {
+    vt_settle();                     // voter.tl vt_ds
     // a boundary block re-proposed after we committed it
     if vt_have_tip == 1 && mem_eq(digest, bufaddr(vt_tip), 32) == 1 {
         return 1;
@@ -4707,6 +4723,7 @@ fn vg_bd_keep(e: u64, d: u64, x: u64, xn: u64) -> u64 {
 }
 
 fn node_boundary(e: u64, d: u64, x: u64, cap: u64) -> u64 {
+    vt_settle();                     // voter.tl vt_ds
     let i = e % VG_NBD;
     if vg_bd_n[i] == 0 || vg_bd_ep[i] != e || vg_bd_n[i] > cap {
         return 0;
@@ -4734,6 +4751,7 @@ var vg_sy_lat_t: u64;
 var vg_sy_lat_h: u64;
 
 fn node_sync(tip: u64, now: u64) -> u64 {
+    vt_settle();                     // voter.tl vt_ds
     vg_sy_run = 0;
     if vg_inrun == 0 || vt_have_tip == 0 || (vg_pfin_on == 0 && vg_sy_later == 0) {
         vg_sy_since = 0;
@@ -4789,6 +4807,7 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 }
 
 @span(digest, 32, cert, certlen) fn node_sync_commit(digest: u64, h: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+    vt_settle();                     // voter.tl vt_ds
     if vt_have_tip == 1 && vt_tip_num >= h {
         return 1;
     }
@@ -4804,6 +4823,7 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 // --- snapshot (node/snap.tl) -------------------------------------------------
 
 @span(path, pn) fn node_stop(path: u64, pn: u64) -> u64 {
+    vt_settle();                     // voter.tl vt_ds
     if path == 0 || vg_anchored == 0 || vt_have_tip == 0 {
         return 0;
     }
