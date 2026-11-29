@@ -107,8 +107,12 @@ done
 
 # admission's stats line: node: xin in/adm/rdy/fin/pool <in>/<admitted>/... refused mp/big/fp <general from the mempool>/...
 xa=$(grep -h 'node: xin in/adm' "$PFX.err" "$PFX.out" 2> /dev/null | sed -n 's|.*fin/pool [0-9]*/\([0-9]*\)/.* mp/big/fp \([0-9]*\)/.*|\1 \2|p' | sort -n | tail -n 1)
-[ "$(echo "$xa" | cut -d' ' -f1)" -ge "$NT" ] 2> /dev/null && [ "$(echo "$xa" | cut -d' ' -f2)" = 0 ] &&
-  ok "xe's admission took all $NT (admitted/general: $xa)" || bad "xe's admission: admitted/general ${xa:-none} of $NT (its stats line)"
+# (the first transactions, sent before the head's gas table is published to
+# the front workers, take today's path and come back as general records:
+# at most the warm-up's)
+xh=$(echo "$xa" | cut -d' ' -f1); xg=$(echo "$xa" | cut -d' ' -f2)
+[ $(( ${xh:-0} + ${xg:-0} )) -ge "$NT" ] 2> /dev/null && [ "${xg:-0}" -le "$WARM" ] &&
+  ok "xe's admission took all $NT (admitted/general: $xa)" || bad "xe's admission: admitted/general ${xa:-none} of $NT (its stats line; general at most $WARM)"
 
 # 5. every block
 hd=$(head_n || echo 0)

@@ -15,7 +15,8 @@
 #    receipts read whole and consistent (hashes, indexes, block hash and
 #    number, cumulative gas to the block's gasUsed), and the validator alive
 #    after those reads;
-#  - pipe_devnet steps 1 and 2: the chain read over its RPC against its F
+#  - in two arms (TL_XE unset, and TL_XE=3 TL_FULL_R3=1: the kernel that
+#    trusts the admitted records), pipe_devnet steps 1 and 2: the chain read over its RPC against its F
 #    lines, REF (STATE_FILES=full) replaying its block store with every
 #    root checked and the same chain over both RPCs;
 #  - tests/xe/big_ref.sh (STORE_HOOK): REF's eth_getBlockByNumber (with
@@ -38,14 +39,22 @@ build() { # build <state> <out>
 }
 [ -n "${VAL:-}" ] || { VAL=$W/val_xe; build xe "$VAL"; }
 [ -n "${REF:-}" ] || { REF=$W/val_full; build full "$REF"; }
-KEEP=1 W=$W/run VAL=$VAL REF=$REF VAL_STATE=full VAL_ENV=TL_XE_SRC=1 STEPS="1 2" NOFEED=1 VAL_T=$VAL_T VAL_K=$VAL_K GAS_LIMIT=$GAS_LIMIT \
-  LONE_HOOK=tests/xe/big_send.sh STORE_HOOK=tests/xe/big_ref.sh bash tests/node/pipe_devnet/run.sh > "$W/run.log" 2>&1 || :
-grep -E '^(ok  |FAIL|big_send: |big_ref: )' "$W/run.log" | sed 's/^/xe_big: /'
 fail=0
-grep -q '^pipe_devnet: ok' "$W/run.log" || fail=1
-# each hook ran to its end (a hook that died early prints no ok line)
-grep -q '^big_send: ok   the validator alive' "$W/run.log" || { echo "xe_big: FAIL big_send.sh did not finish"; fail=1; }
-[ "$(grep -c '^big_ref: ok' "$W/run.log" || :)" = 2 ] || { echo "xe_big: FAIL big_ref.sh: REF's answers not compared"; fail=1; }
+# two arms: today's execution of xe's blocks, and TL_XE=3's kernel (the
+# scoreboard mode, which trusts the admitted records' gas and columns) with
+# r3's roots (TL_FULL_R3=1); REF replays each chain with every root checked
+# and big_ref.sh compares REF's RPC answers with the xe validator's in both
+for arm in "run:TL_XE_SRC=1" "run3:TL_XE_SRC=1 TL_XE=3 TL_FULL_R3=1"; do
+  a=${arm%%:*}; e=${arm#*:}
+  KEEP=1 W=$W/$a VAL=$VAL REF=$REF VAL_STATE=full VAL_ENV="$e" STEPS="1 2" NOFEED=1 VAL_T=$VAL_T VAL_K=$VAL_K GAS_LIMIT=$GAS_LIMIT \
+    LONE_HOOK=tests/xe/big_send.sh STORE_HOOK=tests/xe/big_ref.sh bash tests/node/pipe_devnet/run.sh > "$W/$a.log" 2>&1 || :
+  grep -E '^(ok  |FAIL|big_send: |big_ref: )' "$W/$a.log" | sed "s/^/xe_big: $a: /"
+  grep -q '^pipe_devnet: ok' "$W/$a.log" || { echo "xe_big: FAIL $a ($e)"; fail=1; }
+  # each hook ran to its end (a hook that died early prints no ok line)
+  grep -q '^big_send: ok   the validator alive' "$W/$a.log" || { echo "xe_big: FAIL $a: big_send.sh did not finish"; fail=1; }
+  [ "$(grep -c '^big_ref: ok' "$W/$a.log" || :)" = 2 ] || { echo "xe_big: FAIL $a: big_ref.sh: REF's answers not compared"; fail=1; }
+  grep -q 'REF imported its rpc chain.*all_ok\|REF replayed its block store.*every root checked' "$W/$a.log" || { echo "xe_big: FAIL $a: REF did not check its chain's roots"; fail=1; }
+done
 n=$(sed -n 's/^big_send: ok   the biggest block, [0-9]*, holds \([0-9]*\) .*/\1/p' "$W/run.log")
 echo "xe_big: $(( $(date +%s) - t0 )) s"
 if [ $fail = 0 ]; then echo "xe_big: ok (a block of $n transactions)"; [ -n "${KEEP:-}" ] || rm -rf "$W"

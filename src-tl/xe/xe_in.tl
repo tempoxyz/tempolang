@@ -420,7 +420,13 @@ fn xin_pub_facts() -> u64 {
     let gtx = gp(GP_TX);
     let gz = gp(GP_TX_DATA_ZERO);
     let gf = gp(GP_TX_FLOOR_PER_TOKEN);
-    if chain == 0 || (load64(c + 8) == chain && load64(c + 16) == gtx && load64(c + 24) == gz && load64(c + 32) == gf) {
+    // nothing until the head's gas table is set as well as its chain id: a
+    // worker stages with these, and a record staged with a zero base gas
+    // carries only the expiring nonce's part of its intrinsic gas, which
+    // TL_XE=3's kernel trusts and charges (the block's gas sum then differs
+    // from an import's: E_GAS_SUM). Until then every request takes today's
+    // path (xe_fe without the chain id takes none).
+    if chain == 0 || gtx == 0 || gz == 0 || (load64(c + 8) == chain && load64(c + 16) == gtx && load64(c + 24) == gz && load64(c + 32) == gf) {
         return 0;
     }
     let v = load64(c);
@@ -939,7 +945,15 @@ fn xin_drain1(s: u64) -> u64 {
     let k = 0;
     while j < n && j < 255 fuel 255 {
         let r = xq_at(c, f, j, XR_SZ);
-        let ref = xe_adm_one(r, raw, XIN_AB);
+        let ref = XAD_NONE;
+        if mp_find(r + XR_HASH) != MP_NONE {
+            // already pending as a general record (today's path took it,
+            // xin_mfeed pools it: no pending cell of admission's), as
+            // pl_admit's "already known"
+            xad_refuse(r, XAD_R_DUP);
+        } else {
+            ref = xe_adm_one(r, raw, XIN_AB);
+        }
         if ref == XAD_NONE {
             xin_dup(r);
         }

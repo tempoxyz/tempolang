@@ -71,6 +71,9 @@ run() { # run <tag> <validator> <steps> [env]: pipe_devnet's step 1 (and 2: REF 
 }
 run xe "$VAL" "1 2" TL_XE_SRC=1
 run full "$REF" 1
+# the same calls through TL_XE=3's kernel (the scoreboard mode: it trusts
+# the admitted records' gas and columns) with r3's roots (TL_FULL_R3=1)
+run xe3 "$VAL" "1 2" "TL_XE_SRC=1 TL_XE=3 TL_FULL_R3=1"
 grep -q 'REF imported its rpc chain' "$W/xe.log" && echo "xe_in: xe: $(grep -o 'REF imported its rpc chain[^(]*' "$W/xe.log" | head -1): ok" || { echo "xe_in: FAIL xe: REF did not import its chain"; fail=1; }
 a1=$W/xe/lone.ans; a0=$W/full/lone.ans
 n1=$(wc -l < "$a1" 2> /dev/null || echo 0); n0=$(wc -l < "$a0" 2> /dev/null || echo 0)
@@ -162,5 +165,22 @@ if [ "${1:-0}" -gt 0 ] && [ "$1" = "${fpk:-x}" ] && [ "${3:-1}" = 0 ] && [ "${4:
 else
   echo "xe_in: FAIL xe: footprints: kept ${fpk:-?}, interned ${1:-?} (keys ${2:-?} skip ${3:-?} full ${4:-?} freed ${5:-?})"; fail=1
 fi
+# the TL_XE=3 arm: REF imported its chain with every root checked, its
+# answers the full run's (by class where a block's timing decides them),
+# every admitted transaction landed
+grep -q 'REF imported its rpc chain.*all_ok' "$W/xe3.log" && echo "xe_in: xe3: $(grep -o 'REF imported its rpc chain[^(]*' "$W/xe3.log" | head -1): ok" || { echo "xe_in: FAIL xe3 (TL_XE=3): REF did not import its chain: $(grep '^FAIL' "$W/xe3.log" | head -2 | tr '\n' ' ')"; fail=1; }
+a3=$W/xe3/lone.ans
+: > "$W/amb3"
+for id in $(cat "$W/xe3/lone.dups" 2> /dev/null); do
+  l3=$(sed -n "$id"p "$a3"); l0=$(sed -n "$id"p "$a0")
+  case $l3 in *'"already known"'*|*'"expiring nonce transaction already included"'*) ;; *) echo "xe_in: FAIL xe3: repeat $id answered: $l3"; fail=1 ;; esac
+  [ "$l3" = "$l0" ] || echo "$id" >> "$W/amb3"
+done
+amb3() { awk -v l="$(tr '\n' ' ' < "$W/amb3")" 'BEGIN { n = split(l, x, " "); for (i = 1; i <= n; i++) a[x[i]] = 1 } (FNR in a) { print "AMBIG"; next } { print }'; }
+norm "$a3" | amb3 > "$W/xe3.norm" 2> /dev/null || :; norm "$a0" | amb3 > "$W/full3.norm" 2> /dev/null || :
+if [ -s "$W/xe3.norm" ] && cmp -s "$W/xe3.norm" "$W/full3.norm"; then echo "xe_in: xe3: answers: ok ($(wc -l < "$a3"), the full run's but the hashes)"
+else echo "xe_in: FAIL xe3: answers differ: $(diff "$W/xe3.norm" "$W/full3.norm" | head -4 | tr '\n' ' ')"; fail=1; fi
+l=$(cat "$W/xe3/lone.landed" 2> /dev/null || echo 0)
+[ "$l" = "$A" ] && echo "xe_in: xe3: all $A admitted landed: ok" || { echo "xe_in: FAIL xe3: $l of $A admitted landed"; fail=1; }
 [ $fail = 0 ] && { echo "xe_in: ok"; [ -n "${KEEP:-}" ] || rm -rf "$W"; }
 exit $fail
