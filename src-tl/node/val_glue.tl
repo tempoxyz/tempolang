@@ -3163,11 +3163,23 @@ fn vg_bp_open(view: u64, ts_ms: u64) -> u64 {
     if vg_bp != 1 || vg_inrun == 0 || nd_getpid() != vg_bp_pid {
         return 0;
     }
+    let x = vgb_bp_env(bufaddr(vga_bp_env), bufaddr(vga_bp_sx), ts_ms);
+    if x == 0 || x > BP_XMAX + 1 {
+        return 0;
+    }
+    vg_bp_xn = x - 1;
+    return vgb_bp_start(vt_ctx_epoch, view);
+}
+
+// The build's env record at env (BP_ENV bytes of 136) and its extra data at
+// sx (BP_XMAX bytes), as vg_bp_open sends them (node/pr_bp.tl pb_xstart:
+// into the speculative child's mapping): the extra data's length + 1, 0
+// when the build's context lacks them.
+@span(env, 136, sx, BP_XMAX) fn vgb_bp_env(env: u64, sx: u64, ts_ms: u64) -> u64 {
     let xn = vt_extra_n;
     if xn > BP_XMAX || vt_fee_recipient == 0 || imp_p_hash == 0 || (xn > 0 && vt_extra == 0) {
         return 0;
     }
-    let env = bufaddr(vga_bp_env);
     store64(env, vt_ctx_pview);
     store64(env + 8, wadd(imp_p_number, 1));
     store64(env + 16, ts_ms);
@@ -3178,10 +3190,9 @@ fn vg_bp_open(view: u64, ts_ms: u64) -> u64 {
     mem_copy(env + 104, vt_fee_recipient, 20);
     store64(env + 124, xn);
     if xn > 0 {
-        mem_copy(mem_sl(bufaddr(vga_bp_sx), BP_XMAX, 0, xn), vt_extra, xn);
+        mem_copy(mem_sl(sx, BP_XMAX, 0, xn), vt_extra, xn);
     }
-    vg_bp_xn = xn;
-    return vgb_bp_start(vt_ctx_epoch, view);
+    return xn + 1;
 }
 
 fn vg_bp_emit(k0: u64, k1: u64) -> u64 {
@@ -3212,6 +3223,26 @@ fn vg_bp_emit(k0: u64, k1: u64) -> u64 {
     let r = vgb_bp_flush(1, d);
     vg_bp_son = 0;
     return r;
+}
+
+// An abort part for the ended stream of view (epoch) whose final part
+// went out at index idx - 1 (node/pr_bp.tl pb_sp_drop: its speculative
+// block is not proposed): its peers drop it. Its own buffer, so a stream
+// filling vga_bp_tx is untouched. 1 sent.
+var vga_bp_ab: [u8; 32];
+fn vg_bp_unsend(epoch: u64, view: u64, idx: u64) -> u64 {
+    if vg_bp != 1 || nd_getpid() != vg_bp_pid {
+        return 0;
+    }
+    let b = bufaddr(vga_bp_ab);
+    let n = bp_put_abort(b, 32, epoch, view, idx);
+    if n == 0 || n > 32 {
+        return 0;
+    }
+    vg_gossip_send(mem_sl(b, 32, 0, n), n);
+    vg_n_bp_sent = wadd(vg_n_bp_sent, 1);
+    vg_n_bp_sbytes = wadd(vg_n_bp_sbytes, n);
+    return 1;
 }
 
 fn vg_bp_abort() -> u64 {
@@ -4478,6 +4509,7 @@ fn node_idle(now: u64) -> u64 {
     }
     vg_st_try();
     vg_bp_idle();
+    pb_idle();                       // TL_BP=1: a speculative child's parts (node/pr_bp.tl)
     vg_sb_try();
     // the gossip batch going out, once it is VG_GB_MS old
     if vg_gbn > 2 && now >= vg_gbt && now - vg_gbt >= VG_GB_MS {
