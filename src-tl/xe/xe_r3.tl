@@ -11,8 +11,9 @@
 //     (the account is absent, as xe_cold_mem.tl's xc_put reads it);
 //   - then one WSR record for the whole range (r3_wsr): every worker applies
 //     the range's slot entries of its own nibbles in place, from the ring
-//     and the key table (a kid's low nibble is its hashed slot's first
-//     nibble: xe_st.tl's kid classes). No key is hashed and no slot write is
+//     and the key table (the nibble an entry carries at XS_W_NIB_SHIFT,
+//     else the kid's low nibble: xe_st.tl's kid classes). No key is hashed
+//     and no slot write is
 //     copied on L.
 // The account records go ahead of the WSR in every ring, so a DEL of an
 // owner wipes its storage before any of the range's slot writes of that
@@ -70,7 +71,8 @@ var xr3_n: [u64; 4];       // accounts (r3_acct), removals (r3_delacct), ranges 
 // Budget: the static bound today; target 30 (est.): an entry's kind, and an
 // account group's three or four kids and kinds.
 @insns(303) @total fn xr3_span(i: u64, b: u64) -> u64 {
-    let k = xw_kind(i);
+    // a slot entry may carry its nibble above the kind (XS_W_NIB_SHIFT)
+    let k = xw_kind(i) & 255;
     if k == XS_K_SLOT || k == XS_K_DEL {
         return 1;
     }
@@ -154,7 +156,7 @@ var xr3_n: [u64; 4];       // accounts (r3_acct), removals (r3_delacct), ranges 
         if t == 0 {
             return 1;
         }
-        if xw_kind(i) != XS_K_SLOT {
+        if (xw_kind(i) & 255) != XS_K_SLOT {
             xr3_acct(p, i, t);
         }
         i = wadd(i, t);

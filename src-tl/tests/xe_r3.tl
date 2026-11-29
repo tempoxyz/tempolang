@@ -28,7 +28,12 @@
 // model's. Prints one line, the same for every R, FLUSH, LAG and MODE of a
 // seed (src-tl/tests/xe_r3.run compares them with one file): the blocks,
 // the writes, the roots that matched and a hash of every root. CANARY 15
-// (r3_config: a worker drops its last entry of each WSR) must fail.
+// (r3_config: a worker drops its last entry of each WSR) must fail. In
+// MODE 0 about half the slot entries carry their trie nibble in word 0
+// (XS_W_NIB_SHIFT, nibble + 1; the rest none, routed by kid & 15), set here
+// before each post (xr_carry) from a hash of the entry's index, so the
+// draws stay MODE 1's. CANARY 40 (this test's, not r3's): block 3's first
+// carried nibble is wrong, which r3 must stop with R3_E_WS.
 
 const XR_NA = 40;
 const XR_NS = 256;
@@ -73,6 +78,7 @@ var xr_mode: u64;
 var xr_end: [u64; 64];    // block n's range end, by n % 64
 var xr_nonslot: u64;      // account entries put in the write set (every worker skips them)
 var xr_exp: [u8; 2048];   // the model's root of block n, by n % 64
+var xr_badnib: u64;       // CANARY 40: 1 until the wrong nibble went in
 
 fn xr_fail(what: u64, a: u64, b: u64) -> u64 {
     if xr_bad < 10 {
@@ -474,6 +480,28 @@ fn xr_shard(s: u64, q: u64) -> u64 {
     return 0;
 }
 
+// Slot entries [a, b) of block n: about half carry their hashed slot's
+// first nibble (+ 1, at XS_W_NIB_SHIFT), picked by a hash of the index.
+fn xr_carry(n: u64, a: u64, b: u64) -> u64 {
+    let i = a;
+    let j = 0;
+    while i != b && j < XR_WCAP fuel 65536 {
+        j = j + 1;
+        let e = xw_ent(i);
+        let kk = load64(e);
+        if ((kk >> 32) & 255) == XS_K_SLOT && (wmul(i, 11400714819323198485) >> 63) == 1 {
+            let nb = (load8(xk_hslot(kk & 4294967295)) >> 4) + 1;
+            if xr_badnib == 1 && n == 3 {
+                nb = nb % 16 + 1;
+                xr_badnib = 0;
+            }
+            store64(e, kk | (nb << XS_W_NIB_SHIFT));
+        }
+        i = wadd(i, 1);
+    }
+    return 0;
+}
+
 // MODE 0: block n's write set, posted as it fills (L's entries and a first
 // part of the slots, then the shards' slices at the close).
 fn xr_post_ws(p: R3Prod, n: u64) -> u64 {
@@ -533,7 +561,9 @@ fn xr_post_ws(p: R3Prod, n: u64) -> u64 {
         }
         i = i + 1;
     }
-    if xr3_part(p, off, xw_head()) != 0 {
+    let pa = xw_head();
+    xr_carry(n, off, pa);
+    if xr3_part(p, off, pa) != 0 {
         xr_fail(8, n, off);
     }
     // the rest from three forked shards (one with nothing to publish
@@ -575,6 +605,7 @@ fn xr_post_ws(p: R3Prod, n: u64) -> u64 {
             xr_fail(10, n, cnt);
         }
     }
+    xr_carry(n, pa, wadd(off, cnt));
     // r3's token again: the one from before the shards' forks is stale
     xr_nonslot = wadd(xr_nonslot, wsub(cnt, xr_nw));
     if xr3_block(r3_prod(4), off, cnt) != 0 {
@@ -672,6 +703,10 @@ fn main() -> u64 {
     let lag = mv_argnum(5, 0) & 1;
     xr_mode = mv_argnum(6, 0) & 1;
     let canary = mv_argnum(7, 0);
+    if canary == 40 {
+        xr_badnib = 1;
+        canary = 0;
+    }
     let ops = mv_argnum(8, 400);
     if r > 16 {
         r = 16;

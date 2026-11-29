@@ -16,3 +16,7 @@
 # canary 15: each worker drops its last entry of every WSR
 !1 1 30 4 3 0 0 15
 !1 1 30 0 3 0 0 15
+# canary 40 (the test's): block 3's first carried nibble is wrong, so r3
+# stops block 3 with R3_E_WS (M 20 3 14: r3_root(3) returned 14)
+!1 1 30 4 3 0 0 40 => tests/xe/r3_c40.txt
+!1 1 30 0 3 0 0 40 => tests/xe/r3_c40.txt

@@ -202,7 +202,7 @@ const R3_E_STUB = 10;
 const R3_E_SEQ = 11;
 const R3_E_LEAVES = 12;
 const R3_E_PROD = 13;      // a publish outside r3's producer (r3_prod): exit 100
-const R3_E_WS = 14;        // a WSR with no write set attached, over the ring, or an entry in another worker's nibble
+const R3_E_WS = 14;        // a WSR with no write set attached, over the ring, or an entry whose routing nibble (carried, else kid & 15) is not its slot's first nibble
 
 var r3_sh0: u64;          // the shared mapping
 var r3_r: u64;            // workers
@@ -4509,15 +4509,19 @@ var r3_wkk: [u64; 64];
 // ---- write-set ranges (WSR): the executor's own write set, read in place ----
 //
 // xe's leader keeps every write of a block in a write-set ring (40-byte
-// entries: kid | kind << 32 @0, the value 32 BE @8) and every key in a key
-// table (128 bytes a kid: hashed owner 32 @0, hashed slot 32 @32), shared
+// entries: kid | kind << 32 | (nibble + 1) << 40 @0, the value 32 BE @8)
+// and every key in a key table (128 bytes a kid: hashed owner 32 @0, hashed slot 32 @32), shared
 // mappings made before r3_start (docs/engine/xe_state_iface.md). It gives
 // them to r3 once (r3_ws_attach, before r3_start: the workers inherit the
 // addresses at the fork) and then posts one WSR record per range to every
-// worker (r3_wsr) instead of a SLOT record per write. A kid's low nibble is
-// the first nibble of its hashed slot (xe interns it so), so each worker
-// applies only its own nibbles' SLOT entries (kind 0) and skips the rest
-// without reading their keys; every other kind is the producer's (it posts
+// worker (r3_wsr) instead of a SLOT record per write. A SLOT entry (kind 0)
+// carries its hashed slot's first nibble + 1 in bits 40..44 of word 0
+// (R3_WS_NIB; kind is bits 32..39); 0 there means not carried, and then the
+// kid's low nibble is that nibble (xe's kid classes, while emitters move to
+// carrying it). So each worker applies only its own nibbles' SLOT entries
+// and skips the rest without reading their keys; the worker that applies an
+// entry checks the nibble it routed by against the key-table row's hashed
+// slot (R3_E_WS when they differ, or when bits 40..44 hold over 16); every other kind is the producer's (it posts
 // those as ACCT and DEL records ahead of the WSR). The WSR sits in each ring
 // at the producer's position, so records before and after it are ordered
 // against its writes as any SLOT record's. Each entry goes through
@@ -4549,6 +4553,18 @@ var r3_wsq_h: u64;
 var r3_wsq_t: u64;
 var r3_nws: u64;           // write-set entries applied (stats)
 var r3_wss: u64;           // write-set entries skipped by kind (not a slot: the producer's), published at word 712
+const R3_WS_NIB = 40;      // word 0's bits 40..44: the hashed slot's first nibble + 1 (0: not carried, the kid's low nibble)
+const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a SLOT entry
+
+// The nibble write-set word kk routes by: its carried nibble, else its
+// kid's low nibble; over 15 when the carried field is malformed (17..31).
+@total fn r3_ws_nib(kk: u64) -> u64 {
+    let c = (kk >> R3_WS_NIB) & 31;
+    if c == 0 {
+        return kk & 15;
+    }
+    return c - 1;
+}
 
 // Write-set entry i (a monotonic index, masked) and kid's key-table row.
 @trusted("r3_wsb is 0 or the R3_WSE * r3_wscap-byte shared mapping r3_ws_attach was given (its contract; r3_wscap a power of two, both set only there, before the workers fork); i is masked by r3_wscap - 1; halts on 0") @span(return, R3_WSE) fn r3_wse(i: u64) -> u64 {
@@ -4596,9 +4612,13 @@ var r3_wss: u64;           // write-set entries skipped by kind (not a slot: the
         let sc = 0;
         while wsub(r3_wsq_h, r3_wsq_t) < R3_WSQ && r3_wsr_scan != r3_wsr_end && sc < 64 fuel 64 {
             let kk = load64(r3_wse(r3_wsr_scan));
-            if (kk >> 32) != 0 {
+            let nb = r3_ws_nib(kk);
+            if ((kk >> 32) & R3_WS_KMASK) != 0 {
                 r3_wss = wadd(r3_wss, 1);
-            } else if ((mine >> (kk & 15)) & 1) == 1 {
+            } else if nb > 15 {
+                r3_shw(ro + 384, R3_E_WS);
+                return 2;
+            } else if ((mine >> nb) & 1) == 1 {
                 r3_wsq[r3_wsq_h & (R3_WSQ - 1)] = r3_wsr_scan;
                 prefetch(r3_kte(kk & 4294967295));
                 r3_wsq_h = wadd(r3_wsq_h, 1);
@@ -4624,11 +4644,12 @@ var r3_wss: u64;           // write-set entries skipped by kind (not a slot: the
             }
             let e = r3_wse(r3_wsq[r3_wsq_t & (R3_WSQ - 1)]);
             r3_wsq_t = wadd(r3_wsq_t, 1);
-            let kid = load64(e) & 4294967295;
-            let ke = r3_kte(kid);
-            // the kid's class must be its slot's first nibble, or the
-            // write would land in another worker's subtrie
-            if (load8(ke + 32) >> 4) != (kid & 15) {
+            let kk = load64(e);
+            let ke = r3_kte(kk & 4294967295);
+            // the nibble the entry was routed by (carried, or the kid's
+            // class) must be its slot's first nibble, or the write would
+            // land in another worker's subtrie
+            if (load8(ke + 32) >> 4) != r3_ws_nib(kk) {
                 r3_shw(ro + 384, R3_E_WS);
                 return 2;
             }

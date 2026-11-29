@@ -38,8 +38,13 @@
 // own generator), so every root, storage-root and bucket record equals the
 // model's in each mode; after each root N the ranges of block N must be
 // done (r3_ws_done); entries of other kinds mixed in at random must be
-// skipped, each worker's count (r3_wstat 16) equal to the driver's. CANARY
-// 15 drops each range's last entry per worker.
+// skipped, each worker's count (r3_wstat 16) equal to the driver's. About
+// half the slot entries carry their nibble in word 0 (bits 40..44: nibble
+// + 1) over a kid whose low nibble is random, so r3 must route those by the
+// carried nibble; the rest carry none (r3 routes by kid & 15). CANARY 15
+// drops each range's last entry per worker. WS 4: as WS 1 with one carried
+// nibble wrong (the third range's first carried entry): r3 must stop with
+// R3_E_WS (r3_root's error: exit 3, the error printed as w0_hashes=14).
 
 const DA = 1024;          // accounts
 const DS = 262144;        // slot entries
@@ -317,9 +322,11 @@ fn d_r() -> u64 {
 
 // ---- WS 1, 2: slot writes through a write set (store/r3.tl WSR) ----
 //
-// The ring has DWCAP 40-byte entries (kid | kind 0 << 32, the value); entry
-// s's kid is (s + 1) * 16 + the first nibble of its hashed slot, so the low
-// nibble is the slot's first nibble as r3 requires, and its key-table row
+// The ring has DWCAP 40-byte entries (kid | kind 0 << 32 | carried nibble +
+// 1 << 40, the value); entry s's kid is (s + 1) * 16 + the first nibble of
+// its hashed slot when the entry carries no nibble (the low nibble is the
+// slot's first nibble, as r3 then requires), or + any nibble when it
+// carries one, and its key-table row
 // (hashed owner @0, hashed slot @32) is written with each write (the same
 // bytes every time). Both are written through r3's own accessors once
 // attached (r3_wse, r3_kte).
@@ -333,6 +340,8 @@ var d_wsn: u64;            // WSR records posted
 var d_wsbad: u64;          // ranges not done after their block's root, or skip counts that differ
 var d_wsnoise: u64;        // entries of other kinds put in (every worker must skip them)
 var d_wmark: [u64; 64];    // the ring's head at block n's close, by n % 64
+var d_wcar: u64;           // slot entries put with a carried nibble
+var d_wbad: u64;           // WS 4: 1 once the wrong nibble went in
 
 fn d_wr() -> u64 {
     let x = d_wrng;
@@ -364,19 +373,32 @@ fn d_wr() -> u64 {
         d_wsbad = wadd(d_wsbad, 1);
         return 1;
     }
-    let kid = ((s % DS + 1) << 4) | (pf_r8(d_skp(s), 32, 0) >> 4);
+    let nib = pf_r8(d_skp(s), 32, 0) >> 4;
+    let kid = ((s % DS + 1) << 4) | nib;
+    let kk = kid;
+    if d_wr() % 2 == 0 {
+        // carried: r3 routes by it, whatever the kid's low nibble
+        kid = ((s % DS + 1) << 4) | (d_wr() % 16);
+        kk = kid | ((nib + 1) << 40);
+        if d_ws == 4 && d_wbad == 0 && d_wsn >= 2 {
+            kk = kid | (((nib + 1) % 16 + 1) << 40);
+            d_wbad = 1;
+        }
+        d_wcar = wadd(d_wcar, 1);
+    }
     let ke = r3_kte(kid);
     d_cp(mpt_sl(ke, 128, 0, 32), d_k(a));
     d_cp(mpt_sl(ke, 128, 32, 32), d_skp(s));
     let e = r3_wse(d_wh);
-    store64(e, kid);
+    store64(e, kk);
     d_cp(mpt_sl(e, 40, 8, 32), p);
     d_wh = wadd(d_wh, 1);
     // now and then an entry of another kind (an account's, which a
     // producer posts as ACCT or DEL itself): every worker skips it unread
     if d_wr() % 8 == 0 {
         let e2 = r3_wse(d_wh);
-        store64(e2, kid | ((1 + d_wr() % 5) << 32));
+        // (some with nibble bits, which never make it a slot)
+        store64(e2, kid | ((1 + d_wr() % 5) << 32) | ((d_wr() % 17) << 40));
         d_cp(mpt_sl(e2, 40, 8, 32), p);
         d_wh = wadd(d_wh, 1);
         d_wsnoise = wadd(d_wsnoise, 1);
@@ -393,7 +415,7 @@ fn d_wr() -> u64 {
     // the account's leaf (its storage root) changes only with a value
     let same = pf_cmp(d_svp(s), p);
     d_cp(d_svp(s), p);
-    if d_ws == 1 || d_ws == 3 || (d_ws == 2 && d_wr() % 2 == 0) {
+    if d_ws == 1 || d_ws == 3 || d_ws == 4 || (d_ws == 2 && d_wr() % 2 == 0) {
         d_ws_put(s, a, p);
     } else {
         d_ws_flush();
@@ -1342,8 +1364,8 @@ fn main() -> u64 {
         r3_config_ahead(d_num(10, 5));
     }
     d_ws = d_num(13, 0);
-    if d_ws > 3 {
-        d_ws = 3;
+    if d_ws > 4 {
+        d_ws = 4;
     }
     d_wrng = rotl(seed, 7) ^ 4101842887655102017;
     if d_ws != 0 {
@@ -1536,6 +1558,7 @@ fn d_print(seed: u64, r: u64, blocks: u64, total: u64, ok: u64, bad: u64, first:
         put(' '); put('w'); put('s'); put('r'); put('='); put_num(d_wsn);
         put(' '); put('w'); put('s'); put('b'); put('a'); put('d'); put('='); put_num(d_wsbad);
         put(' '); put('w'); put('s'); put('s'); put('k'); put('i'); put('p'); put('='); put_num(d_wsnoise);
+        put(' '); put('w'); put('s'); put('c'); put('a'); put('r'); put('='); put_num(d_wcar);
     }
     put(10);
     flush();

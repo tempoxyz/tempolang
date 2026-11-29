@@ -57,8 +57,11 @@
 #    equals the model's, so the r3_slot runs' too, and each block's ranges
 #    are done (r3_ws_done) once its root is; entries of other kinds mixed
 #    into the ranges are skipped, each worker's count (r3_wstat 16) equal
-#    to the driver's; canary 15 (a worker drops its last entry of each
-#    range) must fail.
+#    to the driver's; about half the slot entries carry their trie nibble
+#    in word 0 (bits 40..44) over a kid of random low nibble, the rest
+#    none (routed by kid & 15); canary 15 (a worker drops its last entry of
+#    each range) must fail, and WS 4 (one carried nibble wrong) must stop
+#    with R3_E_WS.
 # Usage: sh tests/store/r3_dst.sh [SEEDS] [BLOCKS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -134,6 +137,12 @@ for r in 0 4; do
     timeout 120 "$T/dst" 1 12 $r 3 15 800 1 0 0 2 0 0 3 >/dev/null 2>&1; rc=$?
     if [ $rc -eq 0 ]; then echo "r3 FAIL canary 15 at R=$r was not caught"; fail=1; fi
 done
+# WS 4: a wrong carried nibble stops with R3_E_WS (r3_root returns 14: the
+# driver exits 3 and prints the error in place of w0_hashes)
+for r in 0 4 16; do
+    out=$(timeout 120 "$T/dst" 2 12 $r 3 0 800 1 0 0 2 0 0 4 2>&1); rc=$?
+    case "$out" in *" w0_hashes=14 "*) [ $rc -eq 3 ] || { echo "r3 FAIL WS 4 rc=$rc R=$r: $out"; fail=1; } ;; *) echo "r3 FAIL WS 4 (wrong carried nibble) not R3_E_WS rc=$rc R=$r: $out"; fail=1 ;; esac
+done
 # 12-14: v2 bucket records (BKD 2): none made, counts that never change,
 # each area's first record dropped
 for c in 12 13 14; do
@@ -207,5 +216,5 @@ while read -r name root; do
         [ $rc -eq 0 ] || { echo "r3 FAIL genesis $name R=$r: $out (want $root)"; fail=1; }
     done
 done < tests/store/vectors/state_roots.txt
-[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges), 25 canaries caught, branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
+[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges), 28 canaries caught, branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
 exit $fail
