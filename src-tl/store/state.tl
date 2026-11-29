@@ -818,6 +818,58 @@ var st_hint_n: u64;   // offers taken
     return 0;
 }
 
+// A prefetch ahead of a read or write of slot slot32 of addr20's account
+// (TL_XE=3's loops over many cold slots, src-tl/xe/xe_nst.tl xn_spf):
+// stage 0 the cells where st_sfind's probes of the key start (the big
+// table's, and the overlay's while new entries go there: st_xon), stage 1
+// the records the first two cells of each name (the cells read, fetched by
+// stage 0 some keys before). Hints only: it finds the account as st_aget
+// does (its one-entry cache is all it can change) and writes nothing
+// else; 0 and nothing done with a fetching store or when the account does
+// not exist. (TL_PAR's small tables, st_qmem, are not prefetched.)
+@span(addr20, 20, slot32, 32) fn bk_state_sprefetch(addr20: u64, slot32: u64, stage: u64) -> u64 {
+    if st_ready == 0 || st_stab == 0 || st_fetch != 0 || st_scap == 0 {
+        return 0;
+    }
+    let a = st_aget(addr20);
+    if a == 0 {
+        return 0;
+    }
+    let h = wmul(st_h4(a, load64(slot32), load64(slot32 + 8), load64(slot32 + 16)) ^ load64(slot32 + 24), 0x9E3779B97F4A7C15);
+    h = st_hfold(h ^ (h >> 29));
+    st_spf_tab(st_stab, st_scap, h, stage);
+    if st_xon == 1 && st_xmem != 0 {
+        st_spf_tab(st_xmem, ST_XCAP, h, stage);
+    }
+    return 1;
+}
+
+// bk_state_sprefetch in one slots table of cap cells, hv the key's hash
+// before st_ps's mask.
+@span(tab, cap * 8) fn st_spf_tab(tab: u64, cap: u64, hv: u64, stage: u64) -> u64 {
+    if cap == 0 {
+        return 0;
+    }
+    let m = wsub(cap, 1);
+    let h = hv & m;
+    let c = st_cell(tab, cap, h);
+    if stage == 0 {
+        prefetch(c);
+        return 0;
+    }
+    let e = load64(c);
+    if e != 0 {
+        // a probe compares the key with each record of the cell's cluster:
+        // the first two's
+        prefetch(e);
+        let e2 = load64(st_cell(tab, cap, wadd(h, 1) & m));
+        if e2 != 0 {
+            prefetch(e2);
+        }
+    }
+    return 0;
+}
+
 // A new slot record's trie key, offered by the write-back (exec/tempo.tl
 // tp_hk, which hashes a block's new slots eight at once): the key
 // (st_hs_b 0..32) and its keccak (32..64), which st_hslot_o takes for that
@@ -1671,6 +1723,35 @@ fn st_begin_any(number: u64) -> u64 {
         if if_rec == ST_FULL {
             return IF_UNAVAILABLE;
         }
+    }
+    let a = st_ar(a0);
+    let s = st_sr(if_rec);
+    if load64(a + ST_A_EXISTS) == 1 && st_eq(s + ST_S_VAL, val32, 32) == 1 {
+        return IF_OK;
+    }
+    st_touch(a);
+    st_jslot(s);
+    st_cp32(s + ST_S_VAL, val32);
+    st_dirty_s(s);
+    return IF_OK;
+}
+
+// bk_state_sstore of a slot whose trie key hslot32 the caller already
+// hashed (TL_XE=3's new seen entries and ring slots, src-tl/xe/xe_nst.tl
+// xn_wr_h): the record st_smk_h makes takes it, where bk_state_sstore
+// would take it from bk_state_hslot_offer's memo; no record hint.
+@span(addr20, 20, slot32, 32, val32, 32, hslot32, 32) fn bk_state_sstore_h(addr20: u64, slot32: u64, val32: u64, hslot32: u64) -> u64 {
+    if st_ready == 0 {
+        return IF_UNAVAILABLE;
+    }
+    st_want = 0;
+    let a0 = st_amk(addr20);
+    if a0 == ST_FULL {
+        return IF_UNAVAILABLE;
+    }
+    if_rec = st_smk_h(st_ar(a0), slot32, hslot32);
+    if if_rec == ST_FULL {
+        return IF_UNAVAILABLE;
     }
     let a = st_ar(a0);
     let s = st_sr(if_rec);

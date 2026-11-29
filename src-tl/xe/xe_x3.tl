@@ -166,6 +166,7 @@ const X3_W_CUT = 80;
 const X3_W_AFTER = 90;
 var x3_rsn: [u64; 32768];           // per selection position (PR_MAXTX)
 var x3_cand: [u64; 32768];         // the candidates' positions, then the hot segment's
+var x3_rkp: [u64; 32768];          // x3_ring_need: 1 + the ring position whose slot key x3_tsp(j) + X3_TRK holds (0: none); x3_keys skips hashing it again
 var x3_rtmp: [u8; 131072];         // the selection's refs while x3_order reorders them (XPP_REFB)
 var x3_lwhy: [u64; 128];           // this proposal's reasons
 var x3_twhy: [u64; 128];           // the run's
@@ -1289,6 +1290,66 @@ fn x3_drop() -> u64 {
 // hashes the slots read held. TL_XE3_CANARY=2 skips the candidates'
 // entries (a test: the chain must then differ). The candidates kept
 // (x3_cand compacted), or XE_U64 when a value did not read or fit.
+// Cache prefetches for the loops over a block's cold nonce slots (xe_nst.tl
+// xn_spf: the slots table's cell X3_PFD keys ahead, the record it names
+// X3_PFD / 2 ahead), so their reads and writes do not wait on memory one
+// key at a time. Hints only.
+const X3_PFD = 16;
+
+// x3_ring_need's ring slots read (X3_TFL 1: their keys at X3_TRK).
+fn x3_spf_ring(j: u64, n: u64, nm: u64) -> u64 {
+    let a = wadd(j, X3_PFD);
+    if a < n && a < PR_MAXTX && load64(x3_tsp(a) + X3_TFL) == 1 {
+        xn_spf(nm, x3_tsp(a) + X3_TRK, 0);
+    }
+    let b = wadd(j, X3_PFD / 2);
+    if b < n && b < PR_MAXTX && load64(x3_tsp(b) + X3_TFL) == 1 {
+        xn_spf(nm, x3_tsp(b) + X3_TRK, 1);
+    }
+    return 0;
+}
+
+// x3_ring_need's candidates' seen entries read (X3_TCF 1).
+fn x3_spf_seen(j: u64, n: u64, nm: u64) -> u64 {
+    let a = wadd(j, X3_PFD);
+    if a < n && a < PR_MAXTX && load64(x3_tsp(a) + X3_TCF) == 1 && x3_cand[a] < PR_MAXTX {
+        xn_spf(nm, x3_rec(x3_cand[a]) + XR_SEEN, 0);
+    }
+    let b = wadd(j, X3_PFD / 2);
+    if b < n && b < PR_MAXTX && load64(x3_tsp(b) + X3_TCF) == 1 && x3_cand[b] < PR_MAXTX {
+        xn_spf(nm, x3_rec(x3_cand[b]) + XR_SEEN, 1);
+    }
+    return 0;
+}
+
+// x3_put_nonce's evicted hashes' seen entries (X3_TFL 1: zeroed).
+fn x3_spf_old(i: u64, h: u64, nm: u64) -> u64 {
+    let a = wadd(i, X3_PFD);
+    if a < h && a < PR_MAXTX && load64(x3_tsp(a) + X3_TFL) == 1 {
+        xn_spf(nm, x3_tsp(a) + X3_TOK, 0);
+    }
+    let b = wadd(i, X3_PFD / 2);
+    if b < h && b < PR_MAXTX && load64(x3_tsp(b) + X3_TFL) == 1 {
+        xn_spf(nm, x3_tsp(b) + X3_TOK, 1);
+    }
+    return 0;
+}
+
+// x3_put_nonce's new seen entries and ring slots.
+fn x3_spf_new(i: u64, h: u64, nm: u64) -> u64 {
+    let a = wadd(i, X3_PFD);
+    if a < h && a < PR_MAXTX {
+        xn_spf(nm, x3_rec(a) + XR_SEEN, 0);
+        xn_spf(nm, x3_tsp(a) + X3_TRK, 0);
+    }
+    let b = wadd(i, X3_PFD / 2);
+    if b < h && b < PR_MAXTX {
+        xn_spf(nm, x3_rec(b) + XR_SEEN, 1);
+        xn_spf(nm, x3_tsp(b) + X3_TRK, 1);
+    }
+    return 0;
+}
+
 fn x3_ring_need(nc: u64) -> u64 {
     if nc > PR_MAXTX {
         return XE_U64;
@@ -1321,9 +1382,11 @@ fn x3_ring_need(nc: u64) -> u64 {
             hd_u64_32(x + X3_TPRE + 32, HD_SEEN);
         }
         store64(x + X3_TFL, fl);
+        x3_rkp[j] = 0;
         if fl != 0 && kb < XE_KB {
             if fl == 1 {
                 xe_kput(kb, x + X3_TPRE, 64, x + X3_TRK);
+                x3_rkp[j] = wadd(p, 1);
             } else {
                 xe_kput(kb, x + X3_TPRE, 64, x + X3_TOK);
             }
@@ -1358,6 +1421,10 @@ fn x3_ring_need(nc: u64) -> u64 {
             }
         }
         store64(xq + X3_TCF, 0);
+        let jf = wadd(jq, X3_PFD);
+        if jf < nc && jf < PR_MAXTX && x3_cand[jf] < PR_MAXTX {
+            xe_pf_seen(mm, load64(x3_rec(x3_cand[jf]) + XR_REPLAY));
+        }
         let pk = x3_cand[jq];
         if pk < PR_MAXTX && x3_can != 2 {
             let rc = x3_rec(pk);
@@ -1384,6 +1451,7 @@ fn x3_ring_need(nc: u64) -> u64 {
     let m2 = 0;
     let j1 = 0;
     while j1 < nc && j1 < PR_MAXTX fuel PR_MAXTX {
+        x3_spf_ring(j1, nc, nm);
         let x1 = x3_tsp(j1);
         let ps = load64(x1 + X3_TPOS);
         if ps >= XE_RN {
@@ -1469,6 +1537,7 @@ fn x3_ring_need(nc: u64) -> u64 {
     let stop = 0;
     let jc = 0;
     while jc < nc && jc < PR_MAXTX fuel PR_MAXTX {
+        x3_spf_seen(jc, nc, nm);
         let xc = x3_tsp(jc);
         let pc = x3_cand[jc];
         if pc >= PR_MAXTX {
@@ -1646,10 +1715,12 @@ fn x3_keys(h: u64) -> u64 {
             j = 0;
         }
         let x = x3_tsp(i);
-        hd_u64_32(x + X3_TPRE, load64(x + X3_TPOS));
-        hd_u64_32(x + X3_TPRE + 32, HD_RING);
-        xe_kput(j, x + X3_TPRE, 64, x + X3_TRK);
-        j = j + 1;
+        if x3_rkp[i] != wadd(load64(x + X3_TPOS), 1) {
+            hd_u64_32(x + X3_TPRE, load64(x + X3_TPOS));
+            hd_u64_32(x + X3_TPRE + 32, HD_RING);
+            xe_kput(j, x + X3_TPRE, 64, x + X3_TRK);
+            j = j + 1;
+        }
         i = i + 1;
     }
     if j <= XE_KB {
@@ -2204,6 +2275,15 @@ fn x3_put_bal() -> u64 {
     }
     let q = 0;
     while q < n fuel X3_DLN {
+        let qa = wadd(q, 8);
+        if qa < n {
+            let ea = load64(mem_sl(x3_dlm(), X3_DLB, 8 * qa, 8));
+            let ta = ea & 255;
+            let ia = ea >> 8;
+            if ta < XE_NTOK && ia < XI_MAX {
+                xn_hpf(load64(xi_rec(ia) + XA_HB + 8 * ta));
+            }
+        }
         let e = load64(mem_sl(x3_dlm(), X3_DLB, 8 * q, 8));
         let t = e & 255;
         let i = e >> 8;
@@ -2262,6 +2342,7 @@ fn x3_put_nonce(h: u64) -> u64 {
     hd_zero(z, 32);
     let i = 0;
     while i < h fuel PR_MAXTX {
+        x3_spf_old(i, h, nm);
         let x = x3_tsp(i);
         if load64(x + X3_TFL) == 1 {
             if xn_wr(nm, x + X3_TOK, 0, z) == 0 {
@@ -2273,18 +2354,21 @@ fn x3_put_nonce(h: u64) -> u64 {
     }
     let i2 = 0;
     while i2 < h fuel PR_MAXTX {
+        x3_spf_new(i2, h, nm);
         let x2 = x3_tsp(i2);
         let r = x3_rec(i2);
         hd_u64_32(v, load64(r + XR_VB));
-        xn_offer(r + XR_SEEN, x2 + X3_TSTR);
-        if xn_wr(nm, r + XR_SEEN, 0, v) == 0 {
+        if xn_wr_h(nm, r + XR_SEEN, x2 + X3_TSTR, v) == 0 {
             rt_fatal(99);
             return 0;
         }
+        let wr = 0;
         if load64(x2 + X3_TFL) == 0 {
-            xn_offer(x2 + X3_TRK, x2 + X3_TRTR);
+            wr = xn_wr_h(nm, x2 + X3_TRK, x2 + X3_TRTR, r + XR_REPLAY);
+        } else {
+            wr = xn_wr(nm, x2 + X3_TRK, 0, r + XR_REPLAY);
         }
-        if xn_wr(nm, x2 + X3_TRK, 0, r + XR_REPLAY) == 0 {
+        if wr == 0 {
             rt_fatal(99);
             return 0;
         }

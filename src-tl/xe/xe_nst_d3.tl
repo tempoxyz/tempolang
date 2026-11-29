@@ -35,6 +35,23 @@
 // A successful write on a backend that keeps no record handles.
 const XN_NOREC = 18446744073709551615;
 
+// xn_wr of a slot whose trie key t32 is given (xe_nst.tl's): offered,
+// then written.
+@span(a20, 20, k32, 32, t32, 32, v32, 32) fn xn_wr_h(a20: u64, k32: u64, t32: u64, v32: u64) -> u64 {
+    xn_offer(k32, t32);
+    return xn_wr(a20, k32, 0, v32);
+}
+
+// Cache prefetches (xe_nst.tl's): none over disk3, whose reads go
+// through its own prefetch seam (xn_pf).
+@total @span(a20, 20, k32, 32) fn xn_spf(a20: u64, k32: u64, stage: u64) -> u64 {
+    return 0;
+}
+
+@total fn xn_hpf(h: u64) -> u64 {
+    return 0;
+}
+
 // The value of slot k32 of a20 (32 big-endian bytes) into out32; h a
 // handle, 0 or XN_NOREC. 1 when the state answered.
 @span(a20, 20, k32, 32, out32, 32) fn xn_rd(a20: u64, k32: u64, h: u64, out32: u64) -> u64 {

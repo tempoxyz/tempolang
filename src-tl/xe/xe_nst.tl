@@ -33,6 +33,30 @@
     return if_rec;
 }
 
+// xn_wr of a slot whose trie key t32 = keccak256(k32) is given (the record
+// a new slot makes takes it instead of hashing k32), with no handle.
+@span(a20, 20, k32, 32, t32, 32, v32, 32) fn xn_wr_h(a20: u64, k32: u64, t32: u64, v32: u64) -> u64 {
+    if bk_state_sstore_h(a20, k32, v32, t32) != IF_OK {
+        return 0;
+    }
+    return if_rec;
+}
+
+// A cache prefetch ahead of a read or write of slot k32 of a20 (stage 0
+// the slots table's cell, 1 the record it names: store/state.tl
+// bk_state_sprefetch), and of a record handle h's record (xn_hpf), for
+// x3's loops over a block's cold slots. Hints only.
+@span(a20, 20, k32, 32) fn xn_spf(a20: u64, k32: u64, stage: u64) -> u64 {
+    return bk_state_sprefetch(a20, k32, stage);
+}
+
+@total fn xn_hpf(h: u64) -> u64 {
+    if h != 0 {
+        prefetch(h);
+    }
+    return 0;
+}
+
 // Prefetch, the batched cold fills' seam (TL_XE=3, src-tl/xe/xe_x3.tl
 // x3_pf_block and x3_ring_sync): xn_pf(a20, k32) queues slot k32 of a20,
 // xn_pf_acct(a20) the account at a20 (its record: nonce, code hash,
