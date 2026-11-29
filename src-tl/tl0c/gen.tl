@@ -6149,7 +6149,7 @@ const T0_RA_MAX = 3;
     }
     asm_call(fn_label[n]);
     ic_evt(IC_CALL, n, at);
-        if nr == 0 {
+    if nr == 0 {
         rc_wrap(0, rc_t);
     }
     if il_lvl != 0 {
@@ -6954,7 +6954,7 @@ const IL_KLVL = 4;
         }
         asm_call_args(fn_label[n], na);
         ic_evt(IC_CALL, n, at);
-                if nr == 0 && na == 0 {
+        if nr == 0 && na == 0 {
             rc_wrap(0, rc_t);
         }
         if il_lvl != 0 {
@@ -7940,7 +7940,6 @@ fn gen_func(i: u64) -> u64 {
     if rc_nrg > 4096 || rc_nlp > 1024 || rc_ncp > 4096 || rc_nrg * (rc_nlp + 1) > 1048576 {
         bad1 = 1;
     }
-    let ic0 = ic_n;
     rc_save_base = slots;
     if bad1 == 0 {
         rc_assign();
@@ -7973,8 +7972,8 @@ fn gen_func(i: u64) -> u64 {
             q = q + 1;
         }
         rc_assign1();
-        // the cost events of the attempt dropped above go with it
-        ic_n = ic0;
+        // ic_fn starts the function's cost events again here: the dropped
+        // attempt's events fall outside its range
         ic_fn(i, 1);
         gen_func_body(i);
         ic_fn(i, 0);
