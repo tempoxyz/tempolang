@@ -209,6 +209,67 @@ full node lands ~3.0M transactions in the phase and ends at the cgroup cap; xe l
 SCHED's trim (94343de) and a 512-byte raw cell in xe_src (applied locally) did not change that. xe's own
 intake (front workers -> admission, no mirrored state) removes the second copy; the scoreboard row waits for it.
 
+## xe leader (L): the ring slots' record handles, the hashes' prefetch, admitted records skip the walk (2026-11-29)
+
+m4-metal-large FRA (EPYC 9254), 4,060 MHz all-core on CPUs 0-7 (gate), scripts/engine/xe_box.sh run: load.sh txgen
+tip20 at 150k offered, bloat1gf, MEM_CAP=32G, bundle `FULL_R3=1 STATE_FILES=xe`, TL_XE=3 TL_FULL_R3=1 W=2 TL_PAR=0
+TL_WARM_BUILD=0 TL_BS_W=1 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 TL_FULL_R3_STATS=100, perf record of the validator's
+main thread (cpu-clock 499 Hz, 25 s from ~35 s after it starts) and psamp on every run. Base = main 87be2ba; treatment
+= 87be2ba plus this commit's code (runtime-identical: the commit only zeroes an absent slot's value with st_zero32 in
+place of hd_zero). Runs b1 (warm-up, dropped) n1 b3 n2 b4 n3 v1 b5 v2 b6 v3, where n is an earlier cut of the same
+change without the big-table-only prefetch (xn_spfb). Per-tx figures from the XP and P lines over blocks of 5,000+ txs
+(~19k txs a block, ~185 blocks a run), divided by their txs; L's CPU from psamp (loadprof breakdown.py serial_us_tx,
+perf attached in every run of both arms).
+
+**Where it was.** The ring was full of the bloat's hashes, so each hot transaction read three values through
+store/state.tl (x3_rfill_n 2.7 a hot transaction): its ring slot, the evicted hash's seen entry and its own seen
+entry, and emit wrote three: the evicted entry zeroed, the new entry, the slot. x3_ring_need was 12% of L's samples
+and x3_put_nonce 12.5%. Of the ring fill's, the probe st_ps was a third: the evicted hashes' seen entries were read
+in a loop with no prefetch, and each slot's hash was looked up in the kernel's seen table right after its read (a
+miss each). Emit probed again for the slot and the evicted entry that the fill had just read, and x3_keys hashed the
+evicted hash's seen key a second time.
+
+**Cut.** Each ring slot keeps two record handles (x3_hdl, 48 MB for 3M slots, kept across epochs): its own record
+and the seen record of the hash it holds, taken from x3_ring_need's reads (xe_nst.tl xn_rdh: xn_rd that leaves the
+record it found) and emit's writes, and offered to the next read or write of the same slot, so emit's ring slot and
+evicted-entry writes take their records without a probe (st_hint_slot checks a handle; a stale one is only slower).
+The evicted hashes' seen reads prefetch their cells 16 and their records 8 ahead (or the handle's record); the slots
+are read first and their hashes' kernel seen cells prefetched as they are read, then looked up in a second pass; the
+slots and old seen entries are prefetched in the big slots table only (xn_spfb: a probe that finds the key there never
+reads the TL_NOCOW overlay's cell); x3_keys skips each evicted hash's seen key x3_ring_need hashed (x3_okp). A record
+xe's intake admitted (TL_XE_SRC=1) is no longer walked, recovered or hashed again by x3_prep (x3_adm): its front worker
+did all three with the same keccaks; only xi's indexes and columns are mapped. That path is not in this load (TL_XE_SRC
+unset: the v0 feed), so prep is unchanged here.
+
+| run | landed tx/s | build window b | exe | ring+seen fill | kernel + keys | emit (receipts) | roots | L CPU / busy |
+|---|---|---|---|---|---|---|---|---|
+| base b3 / b4 / b5 / b6 | 59,555 / 59,753 / 59,471 / 59,573 | 5.61 / 5.62 / 5.64 / 5.69 | 4.68 / 4.69 / 4.73 / 4.76 | 0.79 / 0.80 / 0.79 / 0.80 | 0.31 | 1.39 / 1.39 / 1.38 / 1.40 (0.33) | 1.50-1.57 | 7.00 / 7.03 / 6.91 / 6.99 us, 41-42% |
+| n1 / n2 / n3 (no xn_spfb) | 59,433 / 59,617 / 59,278 | 5.34 / 5.25 / 5.30 | 4.40 / 4.30 / 4.35 | 0.69 / 0.69 / 0.66 | 0.26 | 1.21 / 1.20 / 1.22 (0.30-0.33) | 1.46-1.56 | 6.68 / 6.66 / 6.67 us, 40% |
+| **treatment v1 / v2 / v3** | 60,096 / 59,772 / 59,430 | **5.22 / 5.13 / 5.23** | **4.29 / 4.20 / 4.30** | **0.67 / 0.64 / 0.65** | **0.26-0.28** | **1.17 / 1.19 / 1.19** (0.30-0.31) | 1.43-1.53 | **6.66 / 6.58 / 6.58 us**, 39-40% |
+
+(us per landed tx; records prep 0.60 in every run.) Medians against the interleaved base (b4-b6): the ring and seen
+fill 0.80 -> 0.65 (-0.15), kernel and keys 0.31 -> 0.26, emit 1.39 -> 1.19 (-0.20; 1.06 -> 0.88 without receipts),
+the exec window 4.73 -> 4.29 (-0.44, -9%), the build window 5.64 -> 5.22, L's CPU 6.99 -> **6.58 us/tx** (-0.41, -6%).
+Landed tx/s is unchanged (intake bounds it). x3_ring_need 12.1% -> 10.2% of L's samples, x3_put_nonce 12.5% -> 10.4%,
+x3_keys 2.0% -> 1.2%. On the Hand (the XE_PIPE=1 XE=3 builder, 48,000 TXG transfers on TL_NB_RING=3000000) emit 1.8-2.1
+-> 1.5 us/tx, chains byte-identical.
+
+What is left in these two items: in the fill, the prefetches themselves (st_spf_tab, bk_state_sprefetch and xn_spfb
+~4.9% of L's samples, nearly all of st_spf_tab's on the instruction after its first prefetch: the misses in flight are at their limit, so the
+cost is now the lines a transaction touches: the slot, the evicted entry and the new entry's cells and records); in
+emit, page faults (4.7% of L's samples under x3_put_nonce: copy-on-write copies and zeroed pages, wp_page_copy and
+kernel_init_pages). The overlay that keeps new slot entries off the big table's shared pages holds ST_XMAX = 2M
+entries, which a run passes after ~35 s at one new seen entry a transaction; after that each new entry lands on a big
+table page the mempool process still shares (W=2), a 4 KiB copy the first time. Without the mempool process
+(TL_XE_SRC=1) those copies go; with it, a larger or drained overlay would. The records prep (0.60) goes with
+TL_XE_SRC=1 (above) or a v0 feed that carries the replay hash and seen key.
+
+Correctness: tests/node/xe_x3 (arrival order byte for byte TL_XE unset's, the full validator's all_ok=1 on every
+input, canaries caught), tests/node/xe_m1, GROUP=xe (xe_in exercises the admitted records' path; xe_nst and xe_d3 the
+disk3 accessors, which keep no handles: xn_rdh leaves none there), tests/insns_mono, meter --check, scorecard --check,
+and the r3 builder (FULL_R3=1 TL_FULL_R3=1 TL_XE=3 NB_MAXTX=150, CHECK=1 against the full validator's mpt_mem roots):
+all_ok=1 on the mix (14 blocks) and txg (11).
+
 ## xe leader: the block store's writes on a forked writer (TL_BS_W=1) (2026-11-29)
 
 m4-metal-large FRA (EPYC 9254), scripts/engine/xe_box.sh run as in the section below (load.sh txgen tip20 at

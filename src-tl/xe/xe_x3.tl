@@ -126,6 +126,7 @@ const X3_RCHS = 733;               // its steps for a whole ring: XE_RN / X3_RCH
 const X3_RSB = 24000000;           // XE_RN * 8: each ring slot's fill epoch (x3_rsl)
 const X3_HLB = 12000000;           // XE_RN * 4: the slots held this epoch, in the order they were (u32: x3_hold)
 const X3_HLD = 750000;             // a drop deletes the cells of at most this many held slots' hashes, else empties the table
+const X3_HDB = 48000000;           // XE_RN * 16: per ring slot, its record in the node state and the seen record of the hash it holds (x3_hdl)
 const X3_FILL_SS = 200;            // us a candidate: cold fills up to this are a block's own work, past it a cache filled from nothing (x3_once_us)
 
 var x3_k1: [u8; 16] = "TL_XE3_CANARY=";
@@ -167,6 +168,8 @@ const X3_W_AFTER = 90;
 var x3_rsn: [u64; 32768];           // per selection position (PR_MAXTX)
 var x3_cand: [u64; 32768];         // the candidates' positions, then the hot segment's
 var x3_rkp: [u64; 32768];          // x3_ring_need: 1 + the ring position whose slot key x3_tsp(j) + X3_TRK holds (0: none); x3_keys skips hashing it again
+var x3_okp: [u64; 32768];          // x3_ring_need: 1 + the ring position whose hash's seen key x3_tsp(j) + X3_TOK holds (0: none); x3_keys skips hashing it again
+var x3_hdm_p: u64;
 var x3_rtmp: [u8; 131072];         // the selection's refs while x3_order reorders them (XPP_REFB)
 var x3_lwhy: [u64; 128];           // this proposal's reasons
 var x3_twhy: [u64; 128];           // the run's
@@ -299,6 +302,24 @@ var x3_u_xblk: u64;                // executions x3_done counted
     return mem_sl(x3_rsm(), X3_RSB, 8 * p, 8);
 }
 
+@span(return, X3_HDB) fn x3_hdm() -> u64 {
+    if x3_hdm_p == 0 {
+        x3_hdm_p = nd_mmap(X3_HDB);
+    }
+    if x3_hdm_p == 0 { exit(99); }
+    return x3_hdm_p;
+}
+
+// Ring slot p's record handles (xe_nst.tl's: what a read found or a write
+// left, offered to the next read or write of the same slot, which checks
+// it and looks the slot up when it is stale, so a stale one is only
+// slower): + 0 the slot's record, + 8 the seen record of the hash the
+// slot held when it was last read or written. Kept across epochs (a drop
+// changes nothing the node holds), 0 for none.
+@span(return, 16) @pre(p < XE_RN) fn x3_hdl(p: u64) -> u64 {
+    return mem_sl(x3_hdm(), X3_HDB, 16 * p, 16);
+}
+
 @span(return, X3_HLB) fn x3_hlm() -> u64 {
     if x3_hlm_p == 0 {
         x3_hlm_p = nd_mmap(X3_HLB);
@@ -365,6 +386,28 @@ var x3_sref: [u64; 256];
 var x3_spn: [u64; 256];            // the signing payload's length, 0: nothing to hash
 var x3_spar: [u64; 256];
 var x3_sq: [u64; 256];             // the recovery's queue position
+var x3_sadm: [u64; 256];           // 1: admission completed the record (x3_adm): only its indexes and columns are due
+
+// Record x completed by xe's admission (TL_XE_SRC=1, src-tl/xe/xe_in.tl:
+// a ref of admission's pool, xe_src_adm.tl) as the kernel's shape: its
+// hot fields from xe_fe.tl's walk (xfe_t76 with the fee token pathUSD
+// named), its sender recovered and its replay hash and seen key hashed by
+// the front workers (xe_fe_batch_seen, the same keccaks as x3_prep's), a
+// transfer or transferWithMemo. 1 when so: x3_prep then skips its walk,
+// recovery and hashes and maps only its accounts and tokens (admission's
+// own indexes and columns are its account index's, xe_aix.tl, not xi's).
+@span(x, XR_SZ) fn x3_adm(x: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            let f = xr_flags(x);
+            let kind = (f >> XR_K_SHIFT) & 15;
+            if (f & 7) == 7 && (kind == XR_K_TRANSFER || kind == XR_K_MEMO) {
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
 
 @pre(c < XE_KB) @span(return, XFE_PBS) fn x3_stpb(c: u64) -> u64 {
     if x3_stpb_p == 0 {
@@ -529,10 +572,13 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
         x3_sref[c] = ref;
         x3_spn[c] = 0;
         x3_sq[c] = XE_U64;
+        x3_sadm[c] = 0;
         let x = xe_src_rec(ref);
         let mk = x3_mark(x);
         let why = 0;
-        if (mk >> 16) == wadd(hf, 1) {
+        if x3_adm(x) == 1 {
+            x3_sadm[c] = 1;
+        } else if (mk >> 16) == wadd(hf, 1) {
             if (mk & 15) != 2 {
                 why = (mk >> 8) & 255;
                 if why == 0 {
@@ -632,7 +678,7 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
     while j7 < c && j7 < XE_KB fuel XE_KB {
         let x7 = xe_src_rec(x3_sref[j7]);
         let p7 = wadd(k0, j7);
-        if x3_spn[j7] != 0 && p7 < PR_MAXTX {
+        if (x3_spn[j7] != 0 || x3_sadm[j7] == 1) && p7 < PR_MAXTX {
             let f7 = xr_flags(x7);
             if (f7 & XR_F_SENDER) == 0 {
                 x3_rsn[p7] = x3_nohot(x7, hf, X3_W_SENDER);
@@ -1058,6 +1104,20 @@ fn x3_pf_block(n: u64) -> u64 {
     return 1;
 }
 
+// x3_nm_u64 with the record handle at hp offered, and the record found
+// left there (x3_hdl's cells).
+@span(k32, 32, hp, 8) fn x3_nm_u64h(k32: u64, hp: u64) -> u64 {
+    let v = x3_s(X3_SV);
+    if xn_rdh(xe_fixa_nm(), k32, load64(hp), v) == 0 {
+        return 0;
+    }
+    store64(hp, xn_lrec);
+    if hd_iszero(v, 24) == 0 {
+        return 0;
+    }
+    return 1;
+}
+
 // The cache's ring slots p0 .. p0 + cnt - 1 (mod XE_RN) set from the node's
 // ring, oldest first (the general segment's: x3_after): the hash a slot
 // held in the cache, when it held the slot this epoch, leaves the seen
@@ -1296,15 +1356,55 @@ fn x3_drop() -> u64 {
 // key at a time. Hints only.
 const X3_PFD = 16;
 
+// A prefetch ahead of the read or write of position x's slot whose
+// handle cell is hp (x3_hdl) and key k32: the handle's record when there
+// is one (stage 0 only), else the key's table cell and record (xn_spf).
+@span(hp, 8, k32, 32) fn x3_spf_h(hp: u64, nm: u64, k32: u64, stage: u64) -> u64 {
+    let h = load64(hp);
+    if h != 0 {
+        if stage == 0 {
+            xn_hpf(h);
+        }
+        return 0;
+    }
+    return xn_spfb(nm, k32, stage);
+}
+
 // x3_ring_need's ring slots read (X3_TFL 1: their keys at X3_TRK).
 fn x3_spf_ring(j: u64, n: u64, nm: u64) -> u64 {
     let a = wadd(j, X3_PFD);
     if a < n && a < PR_MAXTX && load64(x3_tsp(a) + X3_TFL) == 1 {
-        xn_spf(nm, x3_tsp(a) + X3_TRK, 0);
+        let pa = load64(x3_tsp(a) + X3_TPOS);
+        if pa < XE_RN {
+            x3_spf_h(x3_hdl(pa), nm, x3_tsp(a) + X3_TRK, 0);
+        }
     }
     let b = wadd(j, X3_PFD / 2);
     if b < n && b < PR_MAXTX && load64(x3_tsp(b) + X3_TFL) == 1 {
-        xn_spf(nm, x3_tsp(b) + X3_TRK, 1);
+        let pb = load64(x3_tsp(b) + X3_TPOS);
+        if pb < XE_RN {
+            x3_spf_h(x3_hdl(pb), nm, x3_tsp(b) + X3_TRK, 1);
+        }
+    }
+    return 0;
+}
+
+// x3_ring_need's seen entries of the slots' hashes read (X3_TFL f, their
+// keys at X3_TOK).
+fn x3_spf_tok(j: u64, n: u64, nm: u64, f: u64) -> u64 {
+    let a = wadd(j, X3_PFD);
+    if a < n && a < PR_MAXTX && load64(x3_tsp(a) + X3_TFL) == f {
+        let pa = load64(x3_tsp(a) + X3_TPOS);
+        if pa < XE_RN {
+            x3_spf_h(x3_hdl(pa) + 8, nm, x3_tsp(a) + X3_TOK, 0);
+        }
+    }
+    let b = wadd(j, X3_PFD / 2);
+    if b < n && b < PR_MAXTX && load64(x3_tsp(b) + X3_TFL) == f {
+        let pb = load64(x3_tsp(b) + X3_TPOS);
+        if pb < XE_RN {
+            x3_spf_h(x3_hdl(pb) + 8, nm, x3_tsp(b) + X3_TOK, 1);
+        }
     }
     return 0;
 }
@@ -1324,15 +1424,7 @@ fn x3_spf_seen(j: u64, n: u64, nm: u64) -> u64 {
 
 // x3_put_nonce's evicted hashes' seen entries (X3_TFL 1: zeroed).
 fn x3_spf_old(i: u64, h: u64, nm: u64) -> u64 {
-    let a = wadd(i, X3_PFD);
-    if a < h && a < PR_MAXTX && load64(x3_tsp(a) + X3_TFL) == 1 {
-        xn_spf(nm, x3_tsp(a) + X3_TOK, 0);
-    }
-    let b = wadd(i, X3_PFD / 2);
-    if b < h && b < PR_MAXTX && load64(x3_tsp(b) + X3_TFL) == 1 {
-        xn_spf(nm, x3_tsp(b) + X3_TOK, 1);
-    }
-    return 0;
+    return x3_spf_tok(i, h, nm, 1);
 }
 
 // x3_put_nonce's new seen entries and ring slots.
@@ -1340,12 +1432,18 @@ fn x3_spf_new(i: u64, h: u64, nm: u64) -> u64 {
     let a = wadd(i, X3_PFD);
     if a < h && a < PR_MAXTX {
         xn_spf(nm, x3_rec(a) + XR_SEEN, 0);
-        xn_spf(nm, x3_tsp(a) + X3_TRK, 0);
+        let pa = load64(x3_tsp(a) + X3_TPOS);
+        if pa < XE_RN {
+            x3_spf_h(x3_hdl(pa), nm, x3_tsp(a) + X3_TRK, 0);
+        }
     }
     let b = wadd(i, X3_PFD / 2);
     if b < h && b < PR_MAXTX {
         xn_spf(nm, x3_rec(b) + XR_SEEN, 1);
-        xn_spf(nm, x3_tsp(b) + X3_TRK, 1);
+        let pb = load64(x3_tsp(b) + X3_TPOS);
+        if pb < XE_RN {
+            x3_spf_h(x3_hdl(pb), nm, x3_tsp(b) + X3_TRK, 1);
+        }
     }
     return 0;
 }
@@ -1383,12 +1481,14 @@ fn x3_ring_need(nc: u64) -> u64 {
         }
         store64(x + X3_TFL, fl);
         x3_rkp[j] = 0;
+        x3_okp[j] = 0;
         if fl != 0 && kb < XE_KB {
             if fl == 1 {
                 xe_kput(kb, x + X3_TPRE, 64, x + X3_TRK);
                 x3_rkp[j] = wadd(p, 1);
             } else {
                 xe_kput(kb, x + X3_TPRE, 64, x + X3_TOK);
+                x3_okp[j] = wadd(p, 1);
             }
             kb = kb + 1;
         }
@@ -1444,14 +1544,18 @@ fn x3_ring_need(nc: u64) -> u64 {
     if pf == 1 {
         xn_pf_flush();
     }
-    // round 1's reads: the slots (X3_TFL 3: the hash read needs its seen
-    // entry, its key hashed for round 2), the held slots' entries
+    // round 1's reads: the slots (X3_TFL 4: read, its hash's cell not yet
+    // looked for; the kernel table's cell prefetched), the held slots'
+    // entries; then each hash read with no cell (X3_TFL 3: its seen entry
+    // due, its key hashed for round 2). Each read offers the slot's record
+    // handle (x3_hdl) and keeps the record it found.
     let rd = 0;
     let n2 = 0;
     let m2 = 0;
     let j1 = 0;
     while j1 < nc && j1 < PR_MAXTX fuel PR_MAXTX {
         x3_spf_ring(j1, nc, nm);
+        x3_spf_tok(j1, nc, nm, 2);
         let x1 = x3_tsp(j1);
         let ps = load64(x1 + X3_TPOS);
         if ps >= XE_RN {
@@ -1460,29 +1564,20 @@ fn x3_ring_need(nc: u64) -> u64 {
         let f1 = load64(x1 + X3_TFL);
         let rs1 = xe_ring(ps);
         if f1 == 1 {
-            if xn_rd(nm, x1 + X3_TRK, 0, x1 + X3_TOLD) == 0 {
+            let hd1 = x3_hdl(ps);
+            if xn_rdh(nm, x1 + X3_TRK, load64(hd1), x1 + X3_TOLD) == 0 {
                 return XE_U64;
             }
+            store64(hd1, xn_lrec);
             rd = wadd(rd, 1);
             hd_copy(rs1, x1 + X3_TOLD, 32);   // (no cell names a slot not held)
             x3_hold(ps);
-            store64(x1 + X3_TFL, 0);
-            if xe_w32z(rs1) == 0 && xe_seen_find(mm, rs1) == 0 {
-                store64(x1 + X3_TFL, 3);
-                hd_copy(x1 + X3_TPRE, rs1, 32);
-                hd_u64_32(x1 + X3_TPRE + 32, HD_SEEN);
-                if m2 < XE_KB {
-                    xe_kput(m2, x1 + X3_TPRE, 64, x1 + X3_TOK);
-                    m2 = m2 + 1;
-                }
-                n2 = wadd(n2, 1);
-                if m2 >= XE_KB {
-                    xe_kmany(XE_KB);
-                    m2 = 0;
-                }
+            store64(x1 + X3_TFL, 4);
+            if xe_w32z(rs1) == 0 {
+                xe_pf_seen(mm, load64(rs1));
             }
         } else if f1 == 2 {
-            if x3_nm_u64(x1 + X3_TOK) == 0 {
+            if x3_nm_u64h(x1 + X3_TOK, x3_hdl(ps) + 8) == 0 {
                 return XE_U64;
             }
             rd = wadd(rd, 1);
@@ -1493,6 +1588,31 @@ fn x3_ring_need(nc: u64) -> u64 {
             store64(x1 + X3_TFL, 0);
         }
         j1 = j1 + 1;
+    }
+    let j4 = 0;
+    while j4 < nc && j4 < PR_MAXTX fuel PR_MAXTX {
+        let x4 = x3_tsp(j4);
+        let p4 = load64(x4 + X3_TPOS);
+        if load64(x4 + X3_TFL) == 4 && p4 < XE_RN {
+            let rs4 = xe_ring(p4);
+            store64(x4 + X3_TFL, 0);
+            if xe_w32z(rs4) == 0 && xe_seen_find(mm, rs4) == 0 {
+                store64(x4 + X3_TFL, 3);
+                hd_copy(x4 + X3_TPRE, rs4, 32);
+                hd_u64_32(x4 + X3_TPRE + 32, HD_SEEN);
+                if m2 < XE_KB {
+                    xe_kput(m2, x4 + X3_TPRE, 64, x4 + X3_TOK);
+                    x3_okp[j4] = wadd(p4, 1);
+                    m2 = m2 + 1;
+                }
+                n2 = wadd(n2, 1);
+                if m2 >= XE_KB {
+                    xe_kmany(XE_KB);
+                    m2 = 0;
+                }
+            }
+        }
+        j4 = j4 + 1;
     }
     if m2 <= XE_KB {
         xe_kmany(m2);
@@ -1513,12 +1633,13 @@ fn x3_ring_need(nc: u64) -> u64 {
         }
         let j2 = 0;
         while j2 < nc && j2 < PR_MAXTX fuel PR_MAXTX {
+            x3_spf_tok(j2, nc, nm, 3);
             let x2 = x3_tsp(j2);
             let p2 = load64(x2 + X3_TPOS);
             if load64(x2 + X3_TFL) == 3 && p2 < XE_RN {
                 let rs2 = xe_ring(p2);
                 if xe_seen_find(mm, rs2) == 0 {
-                    if x3_nm_u64(x2 + X3_TOK) == 0 {
+                    if x3_nm_u64h(x2 + X3_TOK, x3_hdl(p2) + 8) == 0 {
                         return XE_U64;
                     }
                     rd = wadd(rd, 1);
@@ -1732,15 +1853,17 @@ fn x3_keys(h: u64) -> u64 {
         let x2 = x3_tsp(i2);
         store64(x2 + X3_TFL, 0);
         if xe_w32z(x2 + X3_TOLD) == 0 {
-            if j2 >= XE_KB {
-                xe_kmany(XE_KB);
-                j2 = 0;
-            }
             store64(x2 + X3_TFL, 1);
-            hd_copy(x2 + X3_TPRE, x2 + X3_TOLD, 32);
-            hd_u64_32(x2 + X3_TPRE + 32, HD_SEEN);
-            xe_kput(j2, x2 + X3_TPRE, 64, x2 + X3_TOK);
-            j2 = j2 + 1;
+            if x3_okp[i2] != wadd(load64(x2 + X3_TPOS), 1) {
+                if j2 >= XE_KB {
+                    xe_kmany(XE_KB);
+                    j2 = 0;
+                }
+                hd_copy(x2 + X3_TPRE, x2 + X3_TOLD, 32);
+                hd_u64_32(x2 + X3_TPRE + 32, HD_SEEN);
+                xe_kput(j2, x2 + X3_TPRE, 64, x2 + X3_TOK);
+                j2 = j2 + 1;
+            }
         }
         i2 = i2 + 1;
     }
@@ -2344,8 +2467,13 @@ fn x3_put_nonce(h: u64) -> u64 {
     while i < h fuel PR_MAXTX {
         x3_spf_old(i, h, nm);
         let x = x3_tsp(i);
+        let p = load64(x + X3_TPOS);
+        if p >= XE_RN {
+            rt_fatal(99);
+            return 0;
+        }
         if load64(x + X3_TFL) == 1 {
-            if xn_wr(nm, x + X3_TOK, 0, z) == 0 {
+            if xn_wr(nm, x + X3_TOK, load64(x3_hdl(p) + 8), z) == 0 {
                 rt_fatal(99);
                 return 0;
             }
@@ -2357,21 +2485,30 @@ fn x3_put_nonce(h: u64) -> u64 {
         x3_spf_new(i2, h, nm);
         let x2 = x3_tsp(i2);
         let r = x3_rec(i2);
-        hd_u64_32(v, load64(r + XR_VB));
-        if xn_wr_h(nm, r + XR_SEEN, x2 + X3_TSTR, v) == 0 {
+        let p2 = load64(x2 + X3_TPOS);
+        if p2 >= XE_RN {
             rt_fatal(99);
             return 0;
         }
+        let hd = x3_hdl(p2);
+        hd_u64_32(v, load64(r + XR_VB));
+        let ws = xn_wr_h(nm, r + XR_SEEN, x2 + X3_TSTR, v);
+        if ws == 0 {
+            rt_fatal(99);
+            return 0;
+        }
+        store64(hd + 8, ws);
         let wr = 0;
         if load64(x2 + X3_TFL) == 0 {
             wr = xn_wr_h(nm, x2 + X3_TRK, x2 + X3_TRTR, r + XR_REPLAY);
         } else {
-            wr = xn_wr(nm, x2 + X3_TRK, 0, r + XR_REPLAY);
+            wr = xn_wr(nm, x2 + X3_TRK, load64(hd), r + XR_REPLAY);
         }
         if wr == 0 {
             rt_fatal(99);
             return 0;
         }
+        store64(hd, wr);
         i2 = i2 + 1;
     }
     if h > 0 {

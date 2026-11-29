@@ -21,6 +21,33 @@
     return 1;
 }
 
+// The record the last xn_rdh found (a handle for the slot's next read or
+// write), 0 when the slot has none.
+var xn_lrec: u64;
+
+// xn_rd that leaves the slot's record in xn_lrec: h a handle or 0, taken
+// when it is still this slot's record (st_hint_slot, as a read's hint),
+// else the slot looked up (state_hint_find). 1 when the state answered.
+@span(a20, 20, k32, 32, out32, 32) fn xn_rdh(a20: u64, k32: u64, h: u64, out32: u64) -> u64 {
+    xn_lrec = 0;
+    if st_ready == 0 {
+        return 0;
+    }
+    let s = 0;
+    if h != 0 && st_hint_slot(h, a20, k32) == 1 {
+        s = h;
+    } else {
+        s = state_hint_find(a20, k32);
+    }
+    if s == 0 {
+        st_zero32(out32);
+        return 1;
+    }
+    hd_copy(out32, st_sr(s) + ST_S_VAL, 32);
+    xn_lrec = s;
+    return 1;
+}
+
 // Slot k32 of a20 takes v32; h a handle or 0. The record written (a handle
 // for the next time), or 0 when the state refused.
 @span(a20, 20, k32, 32, v32, 32) fn xn_wr(a20: u64, k32: u64, h: u64, v32: u64) -> u64 {
@@ -48,6 +75,24 @@
 // x3's loops over a block's cold slots. Hints only.
 @span(a20, 20, k32, 32) fn xn_spf(a20: u64, k32: u64, stage: u64) -> u64 {
     return bk_state_sprefetch(a20, k32, stage);
+}
+
+// xn_spf for a slot expected in the big slots table (a ring slot, the
+// seen entry of a hash written before the block): its cell and records
+// only, not the TL_NOCOW overlay's (whose cell a probe that finds the key
+// in the big table never reads), so the prefetches in flight are those
+// the reads use. Hints only.
+@span(a20, 20, k32, 32) fn xn_spfb(a20: u64, k32: u64, stage: u64) -> u64 {
+    if st_ready == 0 || st_stab == 0 || st_fetch != 0 || st_scap == 0 {
+        return 0;
+    }
+    let a = st_aget(a20);
+    if a == 0 {
+        return 0;
+    }
+    let h = wmul(st_h4(a, load64(k32), load64(k32 + 8), load64(k32 + 16)) ^ load64(k32 + 24), 0x9E3779B97F4A7C15);
+    h = st_hfold(h ^ (h >> 29));
+    return st_spf_tab(st_stab, st_scap, h, stage);
 }
 
 @total fn xn_hpf(h: u64) -> u64 {

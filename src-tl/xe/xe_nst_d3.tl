@@ -48,6 +48,10 @@ const XN_NOREC = 18446744073709551615;
     return 0;
 }
 
+@total @span(a20, 20, k32, 32) fn xn_spfb(a20: u64, k32: u64, stage: u64) -> u64 {
+    return 0;
+}
+
 @total fn xn_hpf(h: u64) -> u64 {
     return 0;
 }
@@ -62,6 +66,14 @@ const XN_NOREC = 18446744073709551615;
         return 0;
     }
     return 1;
+}
+
+// xn_rdh (xe_nst.tl's): no record handles over disk3, xn_lrec stays 0.
+var xn_lrec: u64;
+
+@span(a20, 20, k32, 32, out32, 32) fn xn_rdh(a20: u64, k32: u64, h: u64, out32: u64) -> u64 {
+    xn_lrec = 0;
+    return xn_rd(a20, k32, h, out32);
 }
 
 // Slot k32 of a20 takes v32; h a handle or 0. The record written (a handle

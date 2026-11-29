@@ -37,7 +37,13 @@ Per proposal, on the leader, after selection:
    hashes and seen keys (keccak256_many), account indexes and token columns
    (xe_idx.tl). The mark (beside the slab, one cell a ref
    tagged with the arrival's XR_POS and hash: x3 writes nothing into the
-   record's last word, XR_SEEN_KID) says done, hot or not, and why not. Every position of the selection is
+   record's last word, XR_SEEN_KID) says done, hot or not, and why not.
+   A record xe's own intake admitted (TL_XE_SRC=1: a ref of admission's
+   pool, flags hot, sender and admitted, a transfer or transferWithMemo;
+   x3_adm) is not walked or hashed again: its front worker walked it,
+   recovered its sender and hashed its replay hash and seen key with the
+   same keccaks; only its account indexes and token columns are x3's
+   (admission's are its own index's, xe_aix.tl). Every position of the selection is
    prepared; the candidates are those whose records are hot and whose
    tokens' configs and fee side read this block (xe_nb.tl xe_tcfg, xe_fee:
    every block).
@@ -100,7 +106,17 @@ Per proposal, on the leader, after selection:
    ahead), the balance writes their records (xn_hpf), and the new seen
    entries and ring slots take their trie keys in the write
    (bk_state_sstore_h); x3_ring_need's reads prefetch the same way, and
-   x3_keys skips each ring slot key x3_ring_need already hashed (x3_rkp).)
+   x3_keys skips each ring slot key x3_ring_need already hashed (x3_rkp)
+   and each evicted hash's seen key (x3_okp). Each ring slot keeps two
+   record handles (x3_hdl, 16 bytes a slot, kept across epochs): its own
+   record and the seen record of the hash it holds, from x3_ring_need's
+   reads (xe_nst.tl xn_rdh) and emit's writes; emit's writes of the ring
+   slot and the evicted seen entry, and later reads of them, offer them,
+   so those writes find their records without a probe (a stale handle is
+   checked and only slower, st_hint_slot). The slots and seen entries
+   expected in the big table are prefetched there only (xn_spfb, not the
+   TL_NOCOW overlay's cell); x3_ring_need reads the slots first, then looks
+   for their hashes' cells, prefetched as each slot is read.)
 5. **General**: xpp_exec_once assembles and executes the rest as today
    (build-mode imp_execute on just those refs; failed ones struck and the
    block executed again, writing the hot segment again each time).
