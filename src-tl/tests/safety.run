@@ -771,3 +771,19 @@ build0 insns < tests/safety/ok_insns_noret.tl => tests/safety/ok_insns_noret.ins
 !1 check0 < tests/safety/reject_insns_big_callee.tl => tests/safety/reject_insns_big_callee.report
 !1 build0 < tests/safety/reject_insns_inf_callee.tl => tests/safety/reject_insns_inf_callee.out
 !1 check0 < tests/safety/reject_insns_inf_callee.tl => tests/safety/reject_insns_inf_callee.report
+# Recursion with a proven @rec depth is bounded: B (1 + K + ... + K^N), B one
+# activation's own instructions and K its calls around the cycle on one
+# path (ok_insns_rec: linear with a linear budget in the depth, mutual, a
+# binary tree, a callee in one arm); reject_insns_rec_over's 945 is under
+# sum's 990 and under its single-stepped 946: 136; a fan-out past 2^62
+# (reject_insns_rec_fan) and recursion without @rec (reject_insns_rec_norec)
+# have none: 137.
+build0 < tests/safety/ok_insns_rec.tl
+check0 < tests/safety/ok_insns_rec.tl => tests/safety/ok_insns_rec.report
+build0 insns < tests/safety/ok_insns_rec.tl => tests/safety/ok_insns_rec.insns
+!1 build0 < tests/safety/reject_insns_rec_over.tl => tests/safety/reject_insns_rec_over.out
+!1 check0 < tests/safety/reject_insns_rec_over.tl => tests/safety/reject_insns_rec_over.report
+!1 build0 < tests/safety/reject_insns_rec_fan.tl => tests/safety/reject_insns_rec_fan.out
+!1 check0 < tests/safety/reject_insns_rec_fan.tl => tests/safety/reject_insns_rec_fan.report
+!1 build0 < tests/safety/reject_insns_rec_norec.tl => tests/safety/reject_insns_rec_norec.out
+!1 check0 < tests/safety/reject_insns_rec_norec.tl => tests/safety/reject_insns_rec_norec.report

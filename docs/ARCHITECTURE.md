@@ -6187,13 +6187,38 @@ callers' bounds); the node scorecard counts them (`cost_assumed`, a `max` ratche
   leaves and holds for a function that returns from inside a loop and halts at its end), or its
   inlined body, ends there and counts nothing, the callee's own code included, since the process is
   gone and nothing waits on it (cost.tl ic_halt); such a callee needs no `@cost`, bounded or not. Bounds are computed callees first (cost.tl ic_need, an explicit
-  stack: a call back into an open function is recursion).
+  stack: a call back into an open function is recursion, bounded only as below).
 - **Trip bounds** come from safety.tl's proof of the loop's condition (sf_iters: a conjunct `x < T` with
   `x = x + K` the body's only assignment to x and hi(T) known from a literal, a const, a `@pre`, a
   `@range` or an inferred precondition), recorded per loop from the real walks (sf_while,
   cost.tl ic_trip_note: the largest over walks). A loop whose only bound is its `fuel` has none: fuel is a
-  safety stop, not a cost. A loop with no bound, recursion, or a call through a pointer (call2, decoded
-  as `call r/m`) on the way leaves the function without a bound.
+  safety stop, not a cost. A loop with no bound, recursion without a proven `@rec` depth, or a call
+  through a pointer (call2, decoded as `call r/m`) on the way leaves the function without a bound.
+- **Recursion** (cost.tl ic_rec_*; no new attribute): a call cycle whose depth safety.tl proved
+  (sf_rec_scc, sf_recok: every member `@rec(N_m)`, every call around the cycle passing `dep - 1` of
+  the depth parameter, which the body never assigns or shadows, 69, and every call into the cycle a
+  depth at most N_m, 68) is bounded as one node. ic_need takes the whole cycle at once: every
+  member's callees outside it first, then each member walked twice over its own code, once for B_m,
+  its instructions with each call around the cycle counted 0, and once for K_m, the most calls around
+  the cycle on a path that returns, with everything else counted 0 (the same walk: arms, leaving
+  paths, loops times their trips). An activation at depth d runs at most B = max B_m of its own and at
+  most K = max K_m calls around the cycle, each at depth d - 1 or less (`dep - 1` traps at 0, so a
+  call at depth 0 never returns), so with N = max N_m every member is bounded by B (1 + K + ... + K^N):
+  (N + 1) B for a linear recursion (K = 1), which is also the linear form B + B * dep in the depth
+  parameter, so a call with a smaller proven depth (or a caller's own parameter) costs less, and B for
+  K = 0. Gen inlines a member only into a later function, and an inlined member's body counts in the
+  activation that runs it, its calls around the cycle in K. B is one number for every depth: a
+  member's loop with only its fuel, or a callee bounded only in a size the member passes along, leaves
+  the cycle unbounded with that reason; a total past 2^62 is `unbounded recursion through <fn>
+  fan-out K over depth N` (IC_WFAN); a cycle without a proven depth, or with an `@cost` or `@event`
+  member, stays `unbounded recursion through <fn>`. Single-stepped at full depth, tests/tl0/insns_rec's
+  sum runs 946 instructions under its bound 990 ((32 + 1) x 30), pong 237 under 504, a binary tree
+  1,224 under 3,048 (B (2^7 - 1)), deep 1,122 under 1,300. In the validator builds (full, disk3, xe)
+  xo_stack (36,882 at depth 2,048, single-stepped 36,861) and pa_info (about 6.5 x 10^17: fan-out
+  from its tuple loop) become finite, and with them xe's xm_open, xm_attach, xq_attach and xn_start;
+  in tlc itself parse.tl's ty_resolve (672,420), ty_align (380,053) and ty_size; the RLP walkers (tree_check, tree_enc, tree_len,
+  and through them dec_field and enc_field) stay unbounded as fan-out 2^26 over depth 65: each level's
+  loop may run 2^26 items, which a depth measure cannot amortize (a measure on the input span would).
 - **Errors**: over its budget is error 136, no bound at all 137, both at the function's line; build0
   prints the function's insns line to stderr after the error's. `@insns` or `@cost` before a var, as a
   module attribute, malformed or without `@cost`'s reason is 60. check0 runs build0's order (sf_check,
@@ -6249,7 +6274,11 @@ reject_insns_lin_arg and ok_insns_event with their reports. Leaving arms: tests/
 under the fall-through count: return, break, continue, nested loops, an else if chain, an inlined
 return) and insns_exit_over (136: a continue goes around); tests/safety ok_insns_exit (with .insns) and
 reject_insns_exit_over with their reports. Calls that never return: tests/tl0 insns_noret (an unbounded one too) and insns_noret_over (136: a
-returning arm over the budget); tests/safety ok_insns_noret (with .insns) and reject_insns_noret_over. A callee's bound always reaches its caller: tests/tl0 insns_ret_halt (136: a function that returns from inside a loop and halts at its end does return), insns_big_callee (136) and insns_inf_callee (137: past 2^62), with their tests/safety reject_ copies. The self-check `tlc build0 insnsck` prints each function whose bound is below a cost a reached call added to it (mono <fn> line L ins N callee <g> ins M) and "insnsck checked C violations V with_halt H"; tests/insns_mono/run.sh (GROUP=core) runs it over the full, disk3, disk3 D3_XE=1 and xe validator builds and fails on any pair not in tests/insns_mono/<build>.allowed (calls on a path a call that never returns cuts). The measured counterpart is tests/node/ft_budget (instructions:u of the
+returning arm over the budget); tests/safety ok_insns_noret (with .insns) and reject_insns_noret_over. A callee's bound always reaches its caller: tests/tl0 insns_ret_halt (136: a function that returns from inside a loop and halts at its end does return), insns_big_callee (136) and insns_inf_callee (137: past 2^62), with their tests/safety reject_ copies. The self-check `tlc build0 insnsck` prints each function whose bound is below a cost a reached call added to it (mono <fn> line L ins N callee <g> ins M) and "insnsck checked C violations V with_halt H"; tests/insns_mono/run.sh (GROUP=core) runs it over the full, disk3, disk3 D3_XE=1 and xe validator builds and fails on any pair not in tests/insns_mono/<build>.allowed (calls on a path a call that never returns cuts). Recursion: tests/tl0 insns_rec
+(linear with a linear budget in the depth, mutual, a binary tree, a callee in one arm, an inlined
+member), insns_rec_over (136, under the single-stepped count too), insns_rec_fan (137: fan-out past
+2^62), insns_rec_norec (137: no `@rec`), insns_rec_size (137: a size passed along); tests/safety
+ok_insns_rec (with .insns), reject_insns_rec_over, reject_insns_rec_fan and reject_insns_rec_norec. The measured counterpart is tests/node/ft_budget (instructions:u of the
 builder's execution, per transaction).
 
 #### The machine description (tl0c/target_zen4.tl)
