@@ -580,8 +580,9 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
 
 // ---- fills -------------------------------------------------------------------
 
-// Account i's facts (xe_nb.tl xe_acc's: its static flags, XF_SLOW unless it
-// exists with a nonce and no code, XF_POLICY for a receive policy) into its
+// Account i's facts (xe_nb.tl xe_acc's: its static flags, XF_SLOW for code or
+// an existing account with nonce 0, from T14 for a configuration
+// commitment, XF_POLICY for a receive policy) into its
 // kernel flags byte, once an epoch; its balances are then filled again (a
 // balance fill ORs XF_WIDE into the byte). 1 when the state answered.
 @pre(i < XI_MAX) fn x3_acc(i: u64) -> u64 {
@@ -596,7 +597,12 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
         if cd == XE_U64 {
             return 0;
         }
-        if (cd & 1) != 0 || (cd >> 1) == 0 {
+        // code, or an existing empty account (nonce 0): the generic path's;
+        // an account with no record (a storage-only holder) is the kernel's
+        // (xe_nb.tl xe_acc's rule)
+        if (cd & 1) != 0 {
+            fl = XF_SLOW;
+        } else if (cd >> 1) == 0 && xn_exists(r + 12) == 1 {
             fl = XF_SLOW;
         }
         let v = x3_s(X3_SV);
