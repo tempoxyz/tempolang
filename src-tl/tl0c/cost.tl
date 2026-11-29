@@ -154,6 +154,21 @@ var ic_nev: u64;
     return 0;
 }
 
+// gen.tl's t0_rewind dropped the code past l: the events recorded past it
+// (with no code after them that remains) move back to l. Events are in code
+// order (each rewind keeps them so), so only the last ones can be past l.
+@total fn ic_rewind(l: u64) -> u64 {
+    let e = ic_n;
+    if e > IC_CAP {
+        e = IC_CAP;
+    }
+    while e > 0 && ic_ep[e - 1] > l fuel IC_CAP {
+        ic_ep[e - 1] = l;
+        e = e - 1;
+    }
+    return 0;
+}
+
 // Function i's second pass starts (beg 1, at its label) or ends (beg 0).
 @total fn ic_fn(i: u64, beg: u64) -> u64 {
     if i >= MAX_FN {
@@ -1051,6 +1066,59 @@ var ic_sx: u64;
     }
     ic_sn = n;
     ic_sc = c;
+    return 0;
+}
+
+// The events of function f against its code: each at or after the one
+// before it, inside the function's code [fp0, fp1], and at an instruction
+// boundary of that code decoded from fp0 (ic_dec), as is fp1. gen.tl keeps
+// them so (t0_rewind moves an event its peephole drops code under back to
+// where the code now ends); were one off, the bound would decode bytes out
+// of step with the instructions that run, so it is internal error 138 at
+// the function's line, never a bound. 1 when one is off, else 0.
+@total fn ic_align(f: u64) -> u64 {
+    if f >= MAX_FN {
+        fail_at(1, 0);
+    }
+    let e0 = ic_f0[f];
+    let e1 = ic_f1[f];
+    if ic_full || e0 == 0 || e1 > IC_CAP {
+        return 0;
+    }
+    let p0 = ic_fp0[f];
+    let p1 = ic_fp1[f];
+    if p1 > ASM_CAP || p0 > p1 {
+        return 1;
+    }
+    ic_lim = p1;
+    let q = p0;
+    let lp = p0;
+    let e = e0 - 1;
+    let it = 0;
+    while e <= e1 && it < IC_CAP fuel IC_CAP {
+        it = it + 1;
+        let p = p1;
+        if e < e1 {
+            p = ic_ep[e];
+        }
+        if p < lp || p > p1 {
+            return 1;
+        }
+        let j = 0;
+        while q < p && j < ASM_CAP fuel ASM_CAP {
+            j = j + 1;
+            let l = ic_dec(q);
+            if l == 0 || l > 64 {
+                l = 1;
+            }
+            q = q + l;
+        }
+        if q != p {
+            return 1;
+        }
+        lp = p;
+        e = e + 1;
+    }
     return 0;
 }
 
@@ -2052,6 +2120,9 @@ fn ic_eval(f: u64) -> u64 {
         ic_why[f] = IC_WNONE;
         ic_wa[f] = s;
         return 0;
+    }
+    if ic_align(f) {
+        fail_at(138, sf_fn_line(f));
     }
     ic_sk[0] = 0;
     ic_sv[0] = 0;
