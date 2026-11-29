@@ -6,7 +6,7 @@
 #
 #   sh scripts/engine/xe_mem.sh [N]       N rounds (default 3, or env N)
 #
-# Parts (BENCHES, default "faults seen lines"):
+# Parts (BENCHES, default "faults seen lines aix"):
 #   faults  tests/xe_mem on hugetlb and on plain pages: page faults per
 #           steady-state block in the process that mapped the plan, in an
 #           attached child and in a child that skipped the attach
@@ -18,6 +18,10 @@
 #           perf stat): DRAM fills, L1 and L2 dTLB misses and instructions
 #           of parts=7 less parts=0 at the same TXS, so the record stream
 #           and the generator cancel; hugetlb and 4 KiB, ACCTS accounts
+#   aix     the account index (src-tl/xe/drivers/xe_aixbench.tl): ns per
+#           lookup, one at a time (xai_find) and in batches of 256
+#           (xai_find_many), uniform over AIX_ACCTS accounts and over a hot
+#           set of 20,000 of them, hugetlb and plain shared pages
 # Prints every run's line, then per config the median over rounds:
 #   xe_mem summary bench=seen cell=8 threads=8 pf=16 pages=hugetlb N=3 ns_op_med=..
 #   xe_mem summary bench=lines accts=20000 huge=1 N=3 dram_lines_tx=.. l1tlb_tx=.. l2tlb_tx=.. ins_tx=..
@@ -34,7 +38,9 @@ THREADS=${THREADS:-8}
 OPS=${OPS:-4000000}
 TXS=${TXS:-3000000}
 ACCTS=${ACCTS:-20000 1000000}
-BENCHES=${BENCHES:-faults seen lines}
+BENCHES=${BENCHES:-faults seen lines aix}
+AIX_ACCTS=${AIX_ACCTS:-20000 1000000 8000000}
+AIX_LOOKUPS=${AIX_LOOKUPS:-4194304}
 T=${TMPDIR:-/tmp}/xemem.$$
 mkdir -p "$T"
 HP_OLD=$(cat /proc/sys/vm/nr_hugepages 2>/dev/null || echo 0)
@@ -92,4 +98,20 @@ case " $BENCHES " in *" lines "*)
             END { for (k in d) printf "%.3f %.3f %.4f %.1f\n", d[k] / n, l1[k] / n, l2[k] / n, ins[k] / n }' "$T/lines" | sort -n | awk -v a="$a" -v h="$h" -v N="$N" '
             { r[NR] = $0 } END { split(r[int((NR + 1) / 2)], m, " "); printf "xe_mem summary bench=lines accts=%s huge=%s N=%s dram_lines_tx=%s l1tlb_tx=%s l2tlb_tx=%s ins_tx=%s\n", a, h, N, m[1], m[2], m[3], m[4] }'
     done; done ;;
+esac
+
+case " $BENCHES " in *" aix "*)
+    sh scripts/build0.sh -o "$T/xab" src-tl/rt.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_mem.tl src-tl/xe/xe_aix.tl src-tl/xe/drivers/xe_aixbench.tl || { echo "xe_mem: aix bench build FAILED"; exit 1; }
+    r=1
+    while [ "$r" -le "$N" ]; do
+        for a in $AIX_ACCTS; do for pg in 1 0; do for m in 1 0; do for hot in 0 20000; do
+            [ "$hot" -lt "$a" ] || [ "$hot" = 0 ] || continue
+            taskset -c "$CPU" "$T/xab" "$a" "$pg" "$AIX_LOOKUPS" "$hot" "$m" "$r" | sed "s/^/round=$r /" | tee -a "$T/aix"
+        done; done; done; done
+        r=$((r + 1))
+    done
+    awk '{ for (i = 1; i <= NF; i++) { split($i, kv, "="); v[kv[1]] = kv[2] } print v["accts"], v["got"], v["mode"], v["hot"] }' "$T/aix" | sort -u | while read -r a got m hot; do
+        md=$(awk -v a="$a" -v g="$got" -v m="$m" -v h="$hot" '{ for (i = 1; i <= NF; i++) { split($i, kv, "="); v[kv[1]] = kv[2] } if (v["accts"] == a && v["got"] == g && v["mode"] == m && v["hot"] == h) print v["ns_lookup"] }' "$T/aix" | med)
+        echo "xe_mem summary bench=aix accts=$a got=$got mode=$m hot=$hot N=$N ns_lookup_med=$md"
+    done ;;
 esac

@@ -164,7 +164,19 @@ Moving the expiry out of the cell halves the table (128 to 64 MiB) and cuts the 
 
 **Balance columns** (xe_sys.sh bal, tl, u128 cells of 16 B, three cells read-modify-write per transfer): with hot senders (20,000 accounts of 16M), pf 8: 16.8 ns hugetlb vs 23.0 ns 4 KiB. Uniform over 16M accounts, pf 8: 62.6 vs 65.9.
 
-**Static instruction budgets** (@insns, tl0c/cost.tl; each the largest static bound over the builds that link the function, the xe test builds and the STATE_FILES=xe node; no `@cost`): a hot probe reads at most 32 cells, so `xai_find` is 2,632 and `xai_insert` 2,692 instructions at worst, `xai_find_many` 673,898 per 256 addresses, each home hashed once per batch (`xai_homes` 16,923). A probe run longer than 32 cells goes to an overflow stash off the hot path: the hot lookup answers XAI_SLOW and the caller asks the stash (`xai_find_slow`, unbudgeted). Each such event is counted (`xai_slow_count`, `xai_over_count`); at load <= 0.5 with the keyed home none happens in tests/xe_aix, and a cap of 4 forces 474 of 28,000 addresses into the stash with every lookup still exact. On average a lookup reads 1.44 cells, about 180 instructions. The fault meter is `xm_fault_begin` 55 + `xm_fault_end` 98 + `xo_faults` 50 per block. Targets: a probe at 80-100 (cost model), so `xai_find` ~120 and a batch ~150 per address.
+**Static instruction budgets** (@insns, tl0c/cost.tl; each the largest static bound over the builds that link the function, the xe test builds and the STATE_FILES=xe node; no `@cost`): a hot probe reads at most 32 cells, so `xai_find` is 1,382 and `xai_insert` 1,440 instructions at worst, `xai_find_many` 357,994 per 256 addresses, each home hashed once per batch (`xai_homes` 16,923). The table has 32 tail cells after its cap, so a probe never wraps: the 32 cells from a home are one contiguous 1 KiB span. The loop then reads cells with checked loads against the address's words held in registers, at 38 instructions per cell, against 78 with a trusted accessor and a compare call per cell. A probe run longer than 32 cells goes to an overflow stash off the hot path: the hot lookup answers XAI_SLOW and the caller asks the stash (`xai_find_slow`, unbudgeted). Each such event is counted (`xai_slow_count`, `xai_over_count`). At load 0.43 none happens in tests/xe_aix, a cap of 4 forces 474 of 28,000 addresses into the stash with every lookup still exact, and at 1M accounts (load 0.48) a few addresses do land there. The fault meter is `xm_fault_begin` 55 + `xm_fault_end` 98 + `xo_faults` 50 per block. Targets: a probe at 80-100 (cost model), so `xai_find` ~120 and a batch ~150 per address.
+
+**Account index lookups on the bench box** (xe_mem.sh aix, src-tl/xe/drivers/xe_aixbench.tl, at ac94599e with this change, CPU 2, N=3 medians, ns per lookup; batched = xai_find_many, 256 a batch, homes hashed once, lines prefetched 8 ahead):
+
+| accounts | lookups over | batched, hugetlb | batched, 4 KiB | one at a time, hugetlb | one at a time, 4 KiB |
+|---|---|---|---|---|---|
+| 20,000 | all | 11.7 | 11.7 | 15.0 | 15.7 |
+| 1,000,000 | 20,000 hot | **9.7** | 11.1 | 12.8 | 16.1 |
+| 1,000,000 | all | **22.1** | 22.7 | 51.5 | 55.4 |
+| 8,000,000 | 20,000 hot | **9.7** | 12.9 | 13.4 | 19.0 |
+| 8,000,000 | all | **29.3** | 31.0 | 71.6 | 79.8 |
+
+At 100k tx/s, with two lookups per transaction (sender and recipient), the index takes 0.2% of one core on the hot shape (2 x 9.7 ns x 100k) and 0.6% uniform over 8M accounts. Batched and prefetched, it is nowhere near a budget's limit.
 
 ### What this means for the budget
 
