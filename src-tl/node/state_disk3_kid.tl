@@ -107,7 +107,9 @@ var d3c_taint: u64;                // 1: something off the path committed while 
 // TL_D3C_CAN (tests): 1 no base preloaded, 2 the base's wipes dropped, 3
 // the ring moved under the copy (the validator counts a cut after the
 // fork), 4 the child writes the table (92), 5 it reaches r3's stream (100),
-// 6 the fold fills every slot with its value's low bit flipped
+// 6 the fold fills every slot with its value's low bit flipped, 7 a write
+// takes any slot handle that names a record (node/state_disk3_rd.tl
+// d3r_hrec: no generation, no key compared)
 var d3c_can: u64;
 var d3c_kcan: [u8; 16] = "TL_D3C_CAN=";
 var d3c_ob: [u8; 192];

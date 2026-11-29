@@ -1292,3 +1292,60 @@ What is left: the claim above; r3 fed during the child's execution (the child st
 validator applies to its open block on P while the child runs, so the close roots only the tail, as TL_XE=3 streams
 its hot segment: ba4fcf3a); a fill log per verifier worker (section 14's workers log nothing yet: the region is the
 build child's); shmem THP on the hosts (`shmem_enabled=advise`).
+
+
+## 16. Found-slot handles and read records (W1, store/v3_rt.tl v3t_h*, TL_D3R_RREC)
+
+A block's write-back (exec/tempo.tl tp_bat_flush: every account, then every slot the block changed, once, at the
+block's end) found every key again that its reads had just found. In the validator exec already hands back the
+table entry its read found (node/iface.tl if_shint, kept per exec entry for one block); a forked child (the build
+child, the streamed verify's child) had no such thing, so its d3r_sstore probed the overlay twice, read the account
+twice (exists, then st_touch) and read the committed value again through the table, the epoch's cache or the store,
+all cold at the block's end (W7's AWS split: +3.4 us/tx for the child's write-back).
+
+**The handle** (store/v3_rt.tl; the API W5's serial write-back shares): a u64 of 40 bits, what exec keeps per
+slot entry (TP_SH_IDX): bits 0-27 the location, 28-37 a stamp, 38-39 the kind; 0 is no handle.
+
+| Call | Semantics |
+|---|---|
+| `v3t_hs(e) -> u64`, `v3t_ha(e) -> u64` | A handle of slot entry e (account entry e) the caller found (a probe or a fill), stamped with the table's stamp now: eviction's sequence (header word 16) halved, its low 10 bits. 0 while a pass runs (the sequence odd). @insns 66. |
+| `v3t_hs_at(h) -> u64`, `v3t_ha_at(h) -> u64` | The entry h names when it is of that kind and no eviction pass ran since it was made, else 0 (find the key again). Only an eviction pass frees an entry (which a later fill gives another key) or moves an index cell (its backward shift), and each pass moves the sequence by 2, so the entry still holds the key it held then. No key compare, no probe: one load of the header. @insns 79. |
+| `v3t_hs_key(h, addr, slot) -> u64` | v3t_hs_at and the entry a live one of (addr, slot) (v3t_shint_ok): for a caller that did not keep the key beside the handle, or keeps a handle across more than 1,024 passes (the stamp's bits). The validator's d3_slot_hinted uses it. |
+| `v3t_hmake(kind, loc, stamp)`, `v3t_hok(h, kind, stamp)`, `v3t_hent(h)`, `v3t_hstamp()` | The packing for a caller's own records (V3T_HK_R, stamped with the caller's generation): make, check, the location; the table's stamp (V3T_NONE during a pass). @insns 28 / 27 / 12 / 47. |
+
+Rules: a handle is only where to look, never a value; the owner never evicts inside a block (v3t_evict), so a
+handle made and used in one block of the owner always holds; a forked reader never writes the table, so its
+handles name only its own records (below). No node code computes a table location: it keeps what v3t_hs made.
+For W5 (d3s_sput in the validator, r3's stream batched per transaction): take the entry from v3t_hs_at(h) and write
+there (v3t_sput), else d3_slot; the stream record needs the entry's cached hashed key, which v3t_shs(e) reads.
+
+**Read records** (node/state_disk3_rd.tl, a claimed child inside its block; TL_D3R_RREC=0 off). A read of a key the
+child's overlay does not hold makes its record there, unwritten, holding the committed value it read (written word
+bit 2; an account's stored-storage mark in bits 8-15), and a slot read leaves that record's handle (V3T_HK_R,
+stamped with the overlay's generation d3r_hg, one more whenever block records are dropped) in if_shint. exec keeps
+it and hands it back at the write-back, so d3r_sstore writes that record with no probe and no committed read: the
+handle is taken when its record is a live record of the same key (its index at most d3r_sn, the key compared),
+else the key is found as before. d3r_sstore reads the account once (exists and st_touch) and d3r_set_account
+writes the record d3r_aget found or made. A cached committed value holds for the child's block: the child reads
+committed values only of keys its base does not hold, and while it is armed nothing but its path's slots commits
+(each of whose keys the base holds), so such a key has one committed value at every epoch the child can pin
+(section 12, Soundness). Reads make records only while the block's room for writes is left past them (D3R_ARES
+accounts, D3R_SRES slots), so a block that fit before still fits. ovl_dump writes only records with bit 1, the
+journal saves and restores the written word with the value (a revert of a write to a read record leaves the read
+record), and has_storage reads only records with bit 0.
+
+**Tests.** tests/store/v3_rt.sh: every slot check keeps a handle of the entry it read; after every step each one
+v3t_hs_at still takes must name the entry a probe finds (kind 33), and after every eviction pass v3t_hs_at must
+refuse each one made before it (32); the long run of tiny indexes must meet handles whose entry the pass evicted,
+whose index cell its backward-shift delete moved and that it left alone (seed 102 at 60,000 steps: 128,101 made,
+7,510 / 63 / 2,506); canary 16 (v3t_hok ignores the stamp) is caught by 33 at every seed tried. The reader's side
+runs in tests/node/state_disk3/run.sh's kid runs (every child build alike with full mode).
+
+**Smoke** (this Hand, shared, load 8-20: ratios only; src-tl/tests/d3c_xb.tl with TL_D3C_XBW=1, the bench's
+batched write-back: 4,000 transactions a block, each reading a sender's account and four balances, the block's end
+writing each account and each slot once with the handle its read left, in a scattered order; 1,000 senders, fresh
+recipients; two sets of 3 interleaved runs x 4 rounds, medians of 12): the child's write-back 12.45 / 10.97 ms ->
+3.42 / 3.10 ms a block (3.1 / 2.7 -> 0.85 / 0.77 us/tx), its committed reads 20,002 -> 4,002 a block (the fresh
+recipients' first reads), handles taken 6,001 and refused 0 a block; the child's block 26.4 / 26.7 -> 21.7 / 21.4
+us/tx against the owner's 21.8 / 21.2 -> 20.2 / 20.3 (child over owner 1.21 / 1.26 -> 1.07 / 1.05).
+
