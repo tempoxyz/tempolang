@@ -1,5 +1,5 @@
 fn step line 6 ins 17 cyc 7
-fn sum8 line 14 ins 192 cyc 67 top loop line 17 176
+fn sum8 line 14 ins 175 cyc 58 top loop line 17 160
 fn probe line 29 ins 26 cyc 10 top loop line 31 10
-fn both line 38 ins 239 cyc 90 top loop line 17 176, probe 40
-fn main line 42 ins 242 cyc 91 top loop line 17 176, probe 40
+fn both line 38 ins 222 cyc 81 top loop line 17 160, probe 40
+fn main line 42 ins 225 cyc 82 top loop line 17 160, probe 40
