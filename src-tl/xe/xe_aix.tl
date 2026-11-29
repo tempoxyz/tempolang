@@ -148,7 +148,7 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
     return h ^ (h >> 29) ^ (h >> 47);
 }
 
-@insns(27) @total @span(a, 20, c, XAI_CE) fn xai_eq(a: u64, c: u64) -> u64 {
+@insns(35) @total @span(a, 20, c, XAI_CE) fn xai_eq(a: u64, c: u64) -> u64 {
     if load64(c) != load64(a) || load64(c + 8) != load64(a + 8) || load64(c + 12) != load64(a + 12) {
         return 0;
     }
