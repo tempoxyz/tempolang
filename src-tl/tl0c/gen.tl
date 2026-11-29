@@ -1256,8 +1256,9 @@ const T0_AM_LIM = 0x7fff0000;
     return 0;
 }
 
-// The register holding the address's local d + 1 (0 none: 16): its own, or
-// scratch r (rax, rcx or rdx) loaded from the frame.
+// The register holding the address's local d + 1 (0 none: 16): its own,
+// rax when it was just stored from rax, or scratch r (rax, rcx or rdx)
+// loaded from the frame.
 @total fn t0_am_reg(d: u64, r: u64) -> u64 {
     if d == 0 {
         return 16;
@@ -1265,6 +1266,11 @@ const T0_AM_LIM = 0x7fff0000;
     let g = rc_use(d - 1);
     if g != 0 {
         return g - 1;
+    }
+    // Stored from rax right here (t0_loc_load's case): rax still holds it,
+    // and reading it back would start the address a store-forward later.
+    if t0_st_end != 0 && t0_st_end == asm_len && t0_st_d == d - 1 && asm_bound_at != asm_len + 1 {
+        return 0;
     }
     // mov r, [rbp + d]
     asm_b3(0x48, 0x8b, 0x85 | (r << 3));
