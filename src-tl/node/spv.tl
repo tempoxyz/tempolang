@@ -37,20 +37,10 @@ const SPV_PUMP_US = 1500;     // a pump's time slice
 // not checked yet, each a one-line audited forwarder.
 @total fn spv_nanosleep() -> u64 { return syscall6(35, bufaddr(spv_ts), 0, 0, 0, 0, 0); }
 @total fn spv_exit_group() -> u64 { return syscall6(231, 0, 0, 0, 0, 0, 0); }
-@trusted("node/val_rpc.tl's spv_rput (@legacy, not checked yet)") fn spvl_spv_rput(base: u64, cap: u64, cw: u64, cr: u64, typ: u64, a: u64, an: u64, b: u64, bn: u64) -> u64 { return spv_rput(base, cap, cw, cr, typ, a, an, b, bn); }
-@trusted("node/val_rpc.tl's spv_rget (@legacy, not checked yet)") fn spvl_spv_rget(base: u64, cap: u64, cw: u64, cr: u64, dst: u64, dcap: u64) -> u64 { return spv_rget(base, cap, cw, cr, dst, dcap); }
-@trusted("node/val_rpc.tl's spv_take_block (@legacy, not checked yet)") fn spvl_spv_take_block(q: u64) -> u64 { return spv_take_block(q); }
-@trusted("node/rpc_workers.tl's rfr_start (@legacy, not checked yet)") fn spvl_rfr_start(k: u64) -> u64 { return rfr_start(k); }
 
-// The shared words, the record payload buffer and the state record header
-// as spans.
-@trusted("spv_ctl (node/val_rpc.tl) is 0 or the 4096-byte shared mapping spv_start made with nd_shm (its only assignment; never unmapped); halts on 0") @span(return, 4096) fn spv_ctlp() -> u64 {
-    if spv_ctl == 0 {
-        exit(72);
-    }
-    return spv_ctl;
-}
-@trusted("spv_m2 is 0 or the SPV_M2-byte shared mapping spv_start made with nd_shm (its only assignment; never unmapped); halts on 0") @span(return, SPV_M2) fn spv_m2p() -> u64 { if spv_m2 == 0 { exit(72); } return spv_m2; }
+// The state ring, the record payload buffer and the state record header
+// as spans (the shared words: node/val_rpc.tl spv_ctlp).
+@total @span(return, SPV_M2) fn spv_m2p() -> u64 { if spv_m2 == 0 { exit(72); } return spv_m2; }
 @total @span(return, SPV_SB) fn spv_sbp() -> u64 {
     if spv_sb == 0 {
         exit(72);
@@ -88,13 +78,10 @@ fn spv_start() -> u64 {
     if vr_on == 0 || spv_role != 0 || st_fetch > st_fork_rd || imp_env(bufaddr(spv_k), 12, wmul(spv_dflt, wsub(1, st_fetch))) != 1 {
         return 0;
     }
-    spv_ctl = nd_shm(4096);
-    spv_rdy = nd_shm(SPV_RDY);
-    spv_gin = nd_shm(SPV_GIN);
+    let mapped = spv_map();
     spv_m2 = nd_shm(SPV_M2);
-    spv_ob = nd_shm(SPV_OB);
-    if spv_ctl == 0 || spv_rdy == 0 || spv_gin == 0 || spv_m2 == 0 || spv_ob == 0 {
-        vr_fr_n = spvl_rfr_start(vr_fr_k);
+    if mapped == 0 || spv_m2 == 0 {
+        vr_fr_n = vrl_rfr_start(vr_fr_k);
         return 0;
     }
     spv_sb = nd_mmap(SPV_SB);
@@ -109,7 +96,7 @@ fn spv_start() -> u64 {
         spv_child(imp_pdeath(spv_ppid));
     }
     if pid > 18446744073709547520 {
-        vr_fr_n = spvl_rfr_start(vr_fr_k);
+        vr_fr_n = vrl_rfr_start(vr_fr_k);
         return 0;
     }
     spv_pid = pid;
@@ -127,9 +114,9 @@ fn spv_start() -> u64 {
 // A peer's transactions (a channel 6 batch, typ 1, or one devp2p
 // transaction, typ 2) to the mempool process.
 var spv_gn: [u8; 8];
-fn spv_gin_put(typ: u64, p: u64, n: u64) -> u64 {
+@span(p, n) fn spv_gin_put(typ: u64, p: u64, n: u64) -> u64 {
     store64(bufaddr(spv_gn), n);
-    if spvl_spv_rput(spv_gin, SPV_GIN, SPV_C_GW, SPV_C_GR, typ, bufaddr(spv_gn), 8, p, n) == 0 {
+    if spv_gin == 0 || spv_rput(spv_gin, SPV_GIN, SPV_C_GW, SPV_C_GR, typ, bufaddr(spv_gn), 8, p, n) == 0 {
         spv_n_gdrop = wadd(spv_n_gdrop, 1);
         return 0;
     }
@@ -197,7 +184,10 @@ fn spv_pump(now: u64) -> u64 {
     let k = 0;
     let more = 0;
     while 1 fuel 18446744073709551615 {
-        let typ = spvl_spv_rget(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, spv_sb, SPV_SB);
+        let typ = 0;
+        if spv_rdy != 0 {
+            typ = spv_rget(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, spv_sbp(), SPV_SB);
+        }
         if typ == 0 {
             break;
         }
@@ -275,7 +265,7 @@ var spv_m_st: [u8; 96] = " spv blk/drop take/add gin/drop st/bad/stale pump_ms m
 // over this process's state.
 fn spv_apply(op: u64, pn: u64) -> u64 {
     if op == 6 {
-        spvl_spv_take_block(spv_sb);
+        spv_take_block(spv_sbp());
         return 0;
     }
     if spv_stale == 1 {
@@ -343,7 +333,10 @@ fn spv_replay() -> u64 {
 fn spv_gin_drain() -> u64 {
     let k = 0;
     while k < 256 fuel 256 {
-        let typ = spvl_spv_rget(spv_gin, SPV_GIN, SPV_C_GW, SPV_C_GR, spv_sb, SPV_SB);
+        let typ = 0;
+        if spv_gin != 0 {
+            typ = spv_rget(spv_gin, SPV_GIN, SPV_C_GW, SPV_C_GR, spv_sbp(), SPV_SB);
+        }
         if typ == 0 {
             break;
         }
@@ -412,7 +405,7 @@ fn spv_child(armed: PdArmed) -> u64 {
     // process's own, forked without the state they never read
     // (node/val_harness.tl vh_fork_idle)
     vh_fork_idle(1);
-    vr_fr_n = spvl_rfr_start(vr_fr_k);
+    vr_fr_n = vrl_rfr_start(vr_fr_k);
     rcw_start(vg_recw);
     vh_fork_idle(0);
     vg_inrun = 1;

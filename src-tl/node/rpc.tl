@@ -48,7 +48,6 @@ const RS_F_ROOTS = 2;        // receipts, bloom and state roots matched
 @trusted("node/rpc_pool.tl's rpool_prefetch (@legacy, not checked yet): a..e lies in the request rpc_handle was given") fn rpl_prefetch(a: u64, e: u64) -> u64 { return rpool_prefetch(a, e); }
 @trusted("node/rpc_pool.tl's rpc_pool dispatcher (@legacy, not checked yet): m is the request's method, mn <= 65536 bytes") fn rpl_pool(m: u64, mn: u64) -> u64 { return rpc_pool(m, mn); }
 @trusted("node/rpc_workers.tl's rfr_dispatch (@legacy, not checked yet): a validator's front worker; m is the request's method, mn <= 65536 bytes") fn rpl_rfr_dispatch(m: u64, mn: u64) -> u64 { return rfr_dispatch(m, mn); }
-@trusted("node/val_rpc.tl's pl_sink_more in the validator build (@legacy, not checked yet; node/rpc_sink_none.tl's elsewhere): m is the request's method, mn <= 65536 bytes") fn rpl_sink_more(m: u64, mn: u64) -> u64 { return pl_sink_more(m, mn); }
 
 var rs_mem: u64;
 var rs_cap: u64;             // ring bytes (RS_CAP unless the H line names a size; at most RS_MAX)
@@ -2199,7 +2198,7 @@ var rpc_extra_ret: u64;
     }
     // a validator's own methods (node/val_rpc.tl; node/rpc_sink_none.tl's
     // answers none)
-    if mn <= 65536 && rpl_sink_more(m, mn) == 1 {
+    if mn <= 65536 && pl_sink_more(m, mn) == 1 {
         return 1;
     }
     return rpc_more(m, mn);

@@ -297,7 +297,7 @@ fn xin_listen() -> u64 {
         vr_fr_pend = 0;
         return 0;
     }
-    return vgl_vr_listen(1 << 33);
+    return vr_listen(1 << 33);
 }
 
 // node/spv.tl spv_start for xe's intake, whatever TL_SPLITVAL says: no
@@ -311,7 +311,7 @@ fn xin_start() -> u64 {
     if vr_fr_n == 0 {
         // they read no state: forked without it (node/val_harness.tl)
         vh_fork_idle(1);
-        vr_fr_n = spvl_rfr_start(vr_fr_k);
+        vr_fr_n = vrl_rfr_start(vr_fr_k);
         vh_fork_idle(0);
     }
     xin_role_a();

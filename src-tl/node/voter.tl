@@ -280,7 +280,14 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 // accessors after them.
 
 @total fn vtx_imp_seal(blk: u64) -> u64 { return imp_seal(blk); }
-@trusted("node/val_rpc.tl's vt_committed (@legacy, not checked yet)") @effect(final) fn vtx_committed(s: u64) -> u64 { return vt_committed(s); }
+// Slot i's block (vt_raw / vt_len) as a span of its n bytes.
+@trusted("vt_raw[i] / vt_cap[i] are assigned together only in vt_keep_slot, to nd_alloc(n + 64) / n + 64 (an arena block; the arena never frees), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i]") @span(return, n) fn vt_rawb(i: u64, n: u64) -> u64 {
+    if i >= VT_N || vt_raw[i] == 0 || n != vt_len[i] || n > vt_cap[i] {
+        rt_fatal(70);
+        return 0;
+    }
+    return vt_raw[i];
+}
 @trusted("the state backend's ovl_has for node/vpx.tl and node/pipe.tl: d32 is 32 bytes (vpx_vdig, vpx_vpar and pp_dg slot digests, which carry no span)") fn vtx_ovl_has(d32: u64) -> u64 { return ovl_has(d32); }
 fn vtx_ovl_open(d32: u64) -> u64 { return ovl_open(d32); }
 @trusted("the state backend's ovl_seal for node/vpx.tl: d32 is 32 bytes (a vpx_at entry digest)") fn vtx_ovl_seal(d32: u64) -> u64 { return ovl_seal(d32); }
@@ -2257,7 +2264,7 @@ var vt_rxh: [u8; 24];
         vt_set_tip(c);
         vt_mark_ok(c);
         vt_n_final = wadd(vt_n_final, 1);
-        vtx_committed(c);
+        vt_committed(c);
         i = i + 1;
     }
     if e != 0 {
@@ -2325,7 +2332,7 @@ var vt_rxh: [u8; 24];
         vt_n_final = wadd(vt_n_final, 1);
         // committed: the JSON-RPC's head moves (node/val_rpc.tl; no-op in
         // node/val_rpc_none.tl)
-        vtx_committed(c);
+        vt_committed(c);
         i = i + 1;
     }
     vt_free_below();

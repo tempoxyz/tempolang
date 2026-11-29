@@ -990,15 +990,6 @@ var vg_rawa: u64;
     return raw;
 }
 
-// Slot i's block (node/voter.tl vt_raw / vt_len) as a span of its n bytes.
-@trusted("vt_raw[i] / vt_cap[i] are assigned together only in vt_keep_slot, to nd_alloc(n + 64) / n + 64 (an arena block; the arena never frees), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i]") @span(return, n) fn vt_rawb(i: u64, n: u64) -> u64 {
-    if i >= VT_N || vt_raw[i] == 0 || n != vt_len[i] || n > vt_cap[i] {
-        rt_fatal(70);
-        return 0;
-    }
-    return vt_raw[i];
-}
-
 // Block 0 (n bytes in raw) as the anchor: the voter's genesis digest into
 // gen, epoch 0's identity from its extra data, kept for the devp2p peers.
 fn vg_anchor0(gen: u64, n: u64) -> u64 {
@@ -1551,7 +1542,7 @@ fn node_start(gen: u64) -> u64 {
                 // node/val_rpc.tl vr_listen: bit 32, the second listener
                 let r = 1;
                 if jp < 65536 {
-                    r = vgl_vr_listen(jp | (1 << 32));
+                    r = vr_listen(jp | (1 << 32));
                 }
                 vh_ok(r);
             }
@@ -1573,7 +1564,7 @@ fn node_start(gen: u64) -> u64 {
             // the mempool process (node/spv.tl) by default: TL_SPLITVAL=0
             // keeps the validator one process
             spv_dflt = 1;
-            if vgl_vr_listen(port) == 0 {
+            if vr_listen(port) == 0 {
                 vga_puts(bufaddr(vg_m_ok), 8);
             } else {
                 vga_puts(bufaddr(vg_m_fail), 8);
@@ -1723,7 +1714,7 @@ fn node_start(gen: u64) -> u64 {
         // rings (src-tl/xe/xe_in.tl xin_listen)
         xin_listen();
     } else {
-        vgl_vr_listen(1 << 33);
+        vr_listen(1 << 33);
     }
     vh_go();
     spv_start();
@@ -2120,7 +2111,7 @@ fn vg_iq_put(p: u64, n: u64, from20: u64) -> u64 {
     }
     // one the pool holds (its RPC took it first) or a block included is
     // not queued: no recovery job, no admission
-    if vgl_vr_pool_has(bufaddr(vg_iq_hash)) == 1 || mp_was_included(bufaddr(vg_iq_hash)) == 1 {
+    if vr_pool_has(bufaddr(vg_iq_hash)) == 1 || mp_was_included(bufaddr(vg_iq_hash)) == 1 {
         mem_st64(bufaddr(vga_seen), VG_SEEN, sl, hk);
         vg_n_iq_known = wadd(vg_n_iq_known, 1);
         return 0;
@@ -2297,7 +2288,7 @@ fn vg_iq_admit(end: u64) -> u64 {
                 vg_n_iq_self = wadd(vg_n_iq_self, 1);
             }
             let ta = imp_now_us();
-            let took = vgl_vr_gossip_in_job(mem_sl(iq, VG_IQ_CAP, wadd(off, VG_IQ_HDR), n), n, use);
+            let took = vr_gossip_in_job(mem_sl(iq, VG_IQ_CAP, wadd(off, VG_IQ_HDR), n), n, use);
             let tb = imp_now_us();
             if took == 1 {
                 vg_n_gnew = wadd(vg_n_gnew, 1);
@@ -2350,7 +2341,7 @@ fn node_intake(now: u64) -> u64 {
         vg_iq_admit(wadd(t0, VG_IN_US / 2));
     }
     let t1 = imp_now_us();
-    vg_in_hot = vgl_vr_poll_until(end);
+    vg_in_hot = vr_poll_until(end);
     if wsub(imp_now_us(), t1) > vg_in_rpc_max {
         vg_in_rpc_max = wsub(imp_now_us(), t1);
     }
@@ -4340,7 +4331,7 @@ fn vg_devp2p_line() -> u64 {
     if mp_find(h32) != MP_NONE || mp_was_included(h32) == 1 || vg_iq_seen(h32) == 1 {
         return 1;
     }
-    return vgl_vr_pool_has(h32);
+    return vr_pool_has(h32);
 }
 
 @span(h32, 32) fn node_dw_get(h32: u64) -> u64 {
@@ -4349,7 +4340,7 @@ fn vg_devp2p_line() -> u64 {
         dw_gp = mp_raw[s];
         return mp_len[s];
     }
-    let n = vgl_vr_pool_raw(h32);
+    let n = vr_pool_raw(h32);
     dw_gp = vr_rawp;
     return n;
 }
@@ -6053,9 +6044,4 @@ session Build {
 @after(pr_fee_own) @span(parent, 32, out, 32) fn vgl_pr_end(b: Selected, parent: u64, view: u64, out: u64) -> u64 { return pr_end(b, parent, view, out); }
 @trusted("node/snap.tl's snap_write (@legacy, not checked yet)") fn vgl_snap_write(epoch_len: u64) -> u64 { return snap_write(epoch_len); }
 @trusted("store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { vt_settle(VT_DS_SLOAD); return state_sload(addr20, slot32, out32); }
-@trusted("node/val_rpc.tl's vr_anchor (@legacy, not checked yet)") fn vgl_vr_anchor(raw: u64, n: u64) -> u64 { return vr_anchor(raw, n); }
-@trusted("node/val_rpc.tl's vr_gossip_in_job (@legacy, not checked yet)") fn vgl_vr_gossip_in_job(p: u64, n: u64, jp: u64) -> u64 { return vr_gossip_in_job(p, n, jp); }
-@trusted("node/val_rpc.tl's vr_listen (@legacy, not checked yet)") fn vgl_vr_listen(port: u64) -> u64 { return vr_listen(port); }
-@trusted("node/val_rpc.tl's vr_poll_until (@legacy, not checked yet)") fn vgl_vr_poll_until(end: u64) -> u64 { return vr_poll_until(end); }
-@trusted("node/val_rpc.tl's vr_pool_has (@legacy, not checked yet)") fn vgl_vr_pool_has(h32: u64) -> u64 { return vr_pool_has(h32); }
-@trusted("node/val_rpc.tl's vr_pool_raw (@legacy, not checked yet)") fn vgl_vr_pool_raw(h32: u64) -> u64 { return vr_pool_raw(h32); }
+@trusted("node/val_rpc.tl's vr_anchor of the vt_tip_len block bytes at vt_tip_raw (the voter's tip block, a pointer without a span)") fn vgl_vr_anchor(raw: u64, n: u64) -> u64 { return vr_anchor(raw, n); }

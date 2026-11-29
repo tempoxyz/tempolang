@@ -143,7 +143,6 @@ const EA_PC = 1048576;
 @trusted("node/rpc_pool.tl's pl_state_nonce of the 20 bytes at a20 and the 32-byte key32 (@legacy, not checked yet)") fn eal_pl_state_nonce(a20: u64, kind: u64, key32: u64) -> u64 { return pl_state_nonce(a20, kind, key32); }
 @trusted("node/rpc_pool.tl's pl_admit_room (@legacy, not checked yet)") fn eal_pl_admit_room(n: u64) -> u64 { return pl_admit_room(n); }
 @trusted("node/rpc_pool.tl's pl_lost_fill of pl_lfpk(the 20 bytes at a20, kind, the 32-byte key32) (@legacy, not checked yet)") fn eal_pl_lost_fill(a20: u64, kind: u64, key32: u64, nonce: u64) -> u64 { return pl_lost_fill(pl_lfpk(a20, kind, key32), nonce); }
-@trusted("node/val_rpc.tl's pl_sc_note of decoded slot t, the 32 bytes at h32 and the 20 bytes at a20 (@legacy, not checked yet)") fn eal_pl_sc_note(t: u64, h32: u64, a20: u64) -> u64 { return pl_sc_note(t, h32, a20); }
 @trusted("node/rpc_pool.tl's pl_put of the n bytes at pl_buf and the 32 bytes at h32 (@legacy, not checked yet)") fn eal_pl_put(i: u64, n: u64, h32: u64) -> u64 { return pl_put(i, n, h32); }
 @trusted("node/rpc_pool.tl's pl_place (@legacy, not checked yet)") fn eal_pl_place(i: u64, vsn: u64) -> u64 { return pl_place(i, vsn); }
 @trusted("node/rpc_pool.tl's pl_fit (@legacy, not checked yet)") fn eal_pl_fit(i: u64) -> u64 { return pl_fit(i); }
@@ -153,10 +152,8 @@ const EA_PC = 1048576;
 @trusted("node/rpc_pool.tl's pl_head_bf (@legacy, not checked yet)") fn eal_pl_head_bf() -> u64 { return pl_head_bf(); }
 @trusted("node/rpc_pool.tl's pl_sender_pass of the 20 bytes at a20 (@legacy, not checked yet)") fn eal_pl_sender_pass(a20: u64) -> u64 { return pl_sender_pass(a20); }
 @trusted("node/rpc_pool.tl's rpool_on_block (@legacy, not checked yet)") fn eal_rpool_on_block() -> u64 { return rpool_on_block(); }
-@trusted("node/val_rpc.tl's vr_listen (@legacy, not checked yet)") fn eal_vr_listen(port: u64) -> u64 { return vr_listen(port); }
-@trusted("node/val_rpc.tl's vr_fr_one of the RFR_ES-byte front-worker ring entry e (@legacy, not checked yet)") @span(e, RFR_ES) fn eal_vr_fr_one(e: u64) -> u64 { return vr_fr_one(e); }
-@trusted("node/val_rpc.tl's vr_anchor of the n block bytes at b (@legacy, not checked yet)") fn eal_vr_anchor(b: u64, n: u64) -> u64 { return vr_anchor(b, n); }
-@trusted("node/val_rpc.tl's spv_sink of the n bytes at p and the 32 bytes at h32 (@legacy, not checked yet)") fn eal_spv_sink(p: u64, n: u64, h32: u64) -> u64 { return spv_sink(p, n, h32); }
+@trusted("node/val_rpc.tl's vr_anchor of the n block bytes at b (ea_gen_synth's block, a buffer without a span)") fn eal_vr_anchor(b: u64, n: u64) -> u64 { return vr_anchor(b, n); }
+@trusted("node/val_rpc.tl's spv_sink of a pool entry's n raw bytes at p and its 32-byte hash at h32 (node/rpc_pool.tl's entry slots, which carry no span)") fn eal_spv_sink(p: u64, n: u64, h32: u64) -> u64 { return spv_sink(p, n, h32); }
 @trusted("the state front's state_begin_block (node/state_api.tl or drivers/engine_admit_state.tl, @legacy or trusted)") fn eal_state_begin_block(number: u64, root32: u64) -> u64 { return state_begin_block(number, root32); }
 @trusted("the state front's state_abort (node/state_api.tl or drivers/engine_admit_state.tl, @legacy or trusted)") fn eal_state_abort() -> u64 { return state_abort(); }
 @trusted("the state front's state_account of the 20 bytes at a20 into the 32-byte bal32 and codehash32 (@legacy or trusted)") fn eal_state_account(a20: u64, bal32: u64, ch32: u64) -> u64 { return state_account(a20, bal32, ch32); }
@@ -792,7 +789,7 @@ fn ea_seq(i: u64, rec: u64) -> u64 {
         return 13;
     }
     ea_tick(4);
-    eal_pl_sc_note(pl_t, h, bufaddr(pl_from20));
+    pl_sc_note(pl_t, h, bufaddr(pl_from20));
     ea_tick(5);
     if rpc_acct_known(bufaddr(pl_from20)) == 0 {
         rs_pool_release();
@@ -1092,7 +1089,7 @@ fn ea_rpass(lo: u64, hi: u64) -> u64 {
         let e = rfr_ent(i / RFR_N, i % RFR_N);
         rpc_ecode = 0;
         rpc_emsg_n = 0;
-        eal_vr_fr_one(e);
+        vr_fr_one(i / RFR_N, i % RFR_N);
         let r = load64(e + 72);
         ea_res[i] = r;
         if r == 0 {
@@ -1483,7 +1480,7 @@ fn ea_diff(ring: u64) -> u64 {
             rpc_ecode = 0;
             rpc_emsg_n = 0;
             let e = rfr_ent(i / RFR_N, i % RFR_N);
-            eal_vr_fr_one(e);
+            vr_fr_one(i / RFR_N, i % RFR_N);
             r = load64(e + 72);
         }
         put('D'); put(' '); put_num(i); put(' '); put_num(r); put(' '); put_num(rpc_ecode); put(' ');
@@ -1612,7 +1609,7 @@ fn main() -> u64 {
     }
     if_txquiet = 1;
     pr_init();
-    if eal_vr_listen(0) != 0 {
+    if vr_listen(0) != 0 {
         exit(42);
     }
     vr_on = 1;
