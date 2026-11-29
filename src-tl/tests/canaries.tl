@@ -6,12 +6,14 @@
 // lines, then "stats ...", or "error <kind> <line>") the parent parses.
 // The pass rules are tests/canaries.rs's and tests/canaries_more.rs's:
 //
-// - the base is accepted with stats 6 12 17 69;
+// - the base is accepted with stats 6 12 17 220 (its ensures and modifies
+//   clauses add 151 obligations to the 69 of the frozen run);
 // - each find matches the base exactly once;
 // - CANARIES: exactly one diagnostic, with kind, op and invariant equal and
 //   the alias case containing the expected substring;
 // - MORE_CANARIES: the first diagnostic of the op matches the same way;
-// - BLIND_SPOTS: accepted (no diagnostic);
+// - BLIND_SPOTS: the frozen run's blind spots (bugs no invariant sees),
+//   now rejected by the ops' ensures and modifies clauses (a diagnostic);
 // - ill-formed programs: a parse error of the given kind, or for genesis
 //   exactly one diagnostic of that kind.
 //
@@ -36,7 +38,7 @@ var cn_code: u64;
 var cn_failed: u64;
 
 var cn_lit: [u8; 128] = "diag error stats FAIL ";
-var cn_l_stats: [u8; 32] = "6 12 17 69";
+var cn_l_stats: [u8; 32] = "6 12 17 220";
 
 // Byte i of buffer w, or 256 past its end.
 fn cn_at(w: u64, i: u64) -> u64 {
@@ -213,7 +215,7 @@ var cn_msg_parse: [u8; 64] = "does not check (exit or parse error):";
 var cn_msg_want: [u8; 64] = "expected ";
 var cn_msg_got: [u8; 64] = ", got:";
 var cn_msg_none: [u8; 64] = "no diagnostic in op ";
-var cn_msg_accept: [u8; 64] = "expected no diagnostic";
+var cn_msg_accept: [u8; 64] = "expected a diagnostic from the op specs";
 
 // Load base with find replaced by replace (the record's fields 1 and 2)
 // into src; 1 (and a FAIL line) unless find occurs exactly once.
@@ -439,6 +441,7 @@ var cn_l_canaries: [u8; 32] = "canaries: ";
 var cn_l_more: [u8; 32] = "more canaries: ";
 var cn_l_expected: [u8; 64] = " rejected with the expected error";
 var cn_l_blind: [u8; 32] = "blind spots: ";
+var cn_l_spec: [u8; 32] = " caught by the op specs";
 var cn_l_accepted: [u8; 32] = " accepted";
 var cn_l_bad: [u8; 32] = "ill-formed programs: ";
 var cn_l_bad_tail: [u8; 64] = " rejected with the expected kind";
@@ -589,7 +592,7 @@ fn cn_blind_spots() -> u64 {
         if cn_prepare() == 0 {
             continue;
         }
-        if cn_ndiag != 0 {
+        if cn_ndiag == 0 {
             cn_fail_head();
             cn_puts(bufaddr(cn_msg_accept), 64);
             cn_puts(bufaddr(cn_msg_got), 64);
@@ -599,7 +602,7 @@ fn cn_blind_spots() -> u64 {
         }
         ok = wadd(ok, 1);
     }
-    cn_count(bufaddr(cn_l_blind), 32, ok, i, bufaddr(cn_l_accepted), 32);
+    cn_count(bufaddr(cn_l_blind), 32, ok, i, bufaddr(cn_l_spec), 32);
     return 0;
 }
 
