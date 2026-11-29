@@ -533,6 +533,8 @@ fn ns_vfeed(b: u64) -> u64 {
     return r;
 }
 
+// Budget: today's static bound, ratchets down (two cp_seal at CP_NMAX: V1's 4-byte header seal counts at the cap too).
+@insns(7560838379)
 @span(c, NS_BYTES, out, 20) @pre(n <= CP_NMAX) fn ns_seal(c: u64, pt: u64, n: u64, out: u64) -> u64 {
     if n > NS_MAXMSG {
         // larger than a record (a u32 length with its tag)
@@ -601,6 +603,8 @@ fn ns_vfeed(b: u64) -> u64 {
 }
 
 // A whole record in rec[0..n] (exactly one record) into out.
+// Budget: today's static bound, ratchets down (as ns_seal).
+@insns(7604113836)
 @span(c, NS_BYTES, rec, n) @pre(n <= NS_RMAX) fn ns_open(c: u64, rec: u64, n: u64, out: u64) -> u64 {
     if ns_ld(c, NS_CV) == 0 {
         let fl = ns_v0_len(rec, n);

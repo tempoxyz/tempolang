@@ -737,6 +737,8 @@ fn np_hexpire(now: u64) -> u64 {
 }
 
 // Seal plaintext m (mn bytes) to member i and start writing it; 1 queued.
+// Budget: today's static bound, ratchets down (np_seal_at and the queue's compaction).
+@insns(8032446184)
 fn np_send_framed(i: u64, m: u64, mn: u64) -> u64 {
     if i >= np_n || np_fd[i] == U64_ALL {
         return 0;
@@ -793,6 +795,8 @@ fn np_send_framed(i: u64, m: u64, mn: u64) -> u64 {
     return np_seal_at(i, m, mn, t, now);
 }
 
+// Budget: today's static bound, ratchets down (ns_seal and one flush).
+@insns(7560848927)
 @pre(i < NP_MAX && t <= NP_OCAP && mn <= NP_OCAP) fn np_seal_at(i: u64, m: u64, mn: u64, t: u64, now: u64) -> u64 {
     if t > NP_OSEAL {
         // never: need (mn + 32) bytes were free after t

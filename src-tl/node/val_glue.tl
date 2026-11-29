@@ -1772,6 +1772,8 @@ fn vg_gossip_line() -> u64 {
     return vg_g_keys + 32 * j;
 }
 
+// Budget: today's static bound, ratchets down (np_send_framed to every member).
+@insns(143618270501)
 @total @span(p, n) fn vg_gossip_send(p: u64, n: u64) -> u64 {
     let k = 0;
     if vg_g_all == 1 {
@@ -3082,6 +3084,8 @@ fn vgb_bp_start(epoch: u64, view: u64) -> u64 {
 
 // Sends the part being filled (final: with digest d and the stream's
 // count) to the gossip peers; 1 sent.
+// Budget: today's static bound, ratchets down (one block part to the gossip peers).
+@insns(143619645923)
 @span(d, 32) fn vgb_bp_flush(fin: u64, d: u64) -> u64 {
     let fl = 0;
     if fin == 1 {
