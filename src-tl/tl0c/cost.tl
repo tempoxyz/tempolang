@@ -1050,6 +1050,18 @@ var ic_sx: u64;
 // ---- bounds ----
 
 var ic_fi: [u64; SYM_CAP];       // function symbol -> its index + 1
+var ic_nrv: [u8; MAX_FN];        // the function never returns (ic_nr_fix)
+// The walk's self-check (tlc build0 insnsck): the largest cost a reached
+// call added (ic_cmx, its callee symbol + 1 in ic_cms) and whether a call
+// that never returns cut a path (ic_chalt); per function, a callee whose
+// cost is above the function's own bound (ic_mono: symbol + 1, its cost in
+// ic_monov) and whether a path was cut (ic_mhalt).
+var ic_cmx: u64;
+var ic_cms: u64;
+var ic_chalt: u64;
+var ic_mono: [u64; MAX_FN];
+var ic_monov: [u64; MAX_FN];
+var ic_mhalt: [u8; MAX_FN];
 var ic_st: [u8; MAX_FN];         // 0 not reached, 1 open, 2 bound known
 var ic_ins: [u64; MAX_FN];       // bound (SF_INF: none)
 var ic_cyc: [u64; MAX_FN];       // cycle estimate, hundredths
@@ -1397,6 +1409,112 @@ var ic_iat: [u64; IC_D];
     return SF_NONE;
 }
 
+// Whether the tokens at t are a call g(...) followed by ";" of the exit
+// intrinsic or a function known (ic_nrv) never to return.
+@total fn ic_nr_call(t: u64) -> u64 {
+    if t >= MAX_TOK - 2 {
+        return 0;
+    }
+    if tok_kind[t] != TK_IDENT || tok_kind[t + 1] != TK_P || tok_val[t + 1] != P_LP {
+        return 0;
+    }
+    let m = sf_match(t + 1);
+    if m >= MAX_TOK - 1 || tok_kind[m + 1] != TK_P || tok_val[m + 1] != P_SEMI {
+        return 0;
+    }
+    let g = tok_val[t];
+    if g == S_EXIT {
+        return 1;
+    }
+    if g >= SYM_CAP {
+        return 0;
+    }
+    let h = ic_fi[g];
+    if h == 0 || h > MAX_FN {
+        return 0;
+    }
+    return ic_nrv[h - 1] != 0;
+}
+
+// Whether function index i never returns, given ic_nrv for its callees: a
+// top-level statement of its body is exit(...);, g(...); or return g(...);
+// with g never returning, and every return before that statement, at any
+// depth, is return g(...); with g never returning. Every path then reaches
+// a call that does not come back (the statements after it are not run). An
+// if whose arms all leave is not followed: conservative.
+@total fn ic_nr_scan(i: u64) -> u64 {
+    if i >= MAX_FN {
+        fail_at(1, 0);
+    }
+    let b = t0_find_lb(fl_tok[i]);
+    if b >= MAX_TOK - 1 || tok_kind[b] != TK_P || tok_val[b] != P_LB {
+        return 0;
+    }
+    let e = t0_block_end(b);
+    if e > MAX_TOK || e < b + 2 {
+        return 0;
+    }
+    let t = b + 1;
+    let d = 0;
+    let st = 1;
+    while t + 1 < e && t < MAX_TOK fuel MAX_TOK {
+        let k = tok_kind[t];
+        let v = tok_val[t];
+        if k == TK_IDENT && v == S_RETURN {
+            if ic_nr_call(t + 1) == 0 {
+                return 0;
+            }
+            if d == 0 {
+                return 1;
+            }
+        } else if st != 0 && d == 0 && ic_nr_call(t) != 0 {
+            return 1;
+        }
+        st = 0;
+        if k == TK_P {
+            if v == P_LB {
+                if d >= MAX_TOK {
+                    fail_at(1, 0);
+                }
+                d = d + 1;
+            } else if v == P_RB {
+                if d > 0 {
+                    d = d - 1;
+                }
+                st = d == 0;
+            } else if v == P_SEMI {
+                st = d == 0;
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// ic_nrv: the functions that never return, the least fixed point of
+// ic_nr_scan from none (a cycle of calls proves nothing).
+@total fn ic_nr_fix() -> u64 {
+    let n = n_fl;
+    if n > MAX_FN {
+        fail_at(1, 0);
+    }
+    let it = 0;
+    let ch = 1;
+    while ch != 0 && it < 64 fuel 64 {
+        it = it + 1;
+        ch = 0;
+        let i = 0;
+        while i < n fuel MAX_FN {
+            if ic_nrv[i] == 0 && ic_nr_scan(i) != 0 {
+                ic_nrv[i] = 1;
+                ch = 1;
+            }
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+
 @total fn ic_prep() -> u64 {
     if ic_prepd {
         return 0;
@@ -1415,6 +1533,7 @@ var ic_iat: [u64; IC_D];
         ic_fi[s] = i + 1;
         i = i + 1;
     }
+    ic_nr_fix();
     return 0;
 }
 
@@ -1849,17 +1968,18 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
     return 0;
 }
 
-// Whether function symbol s never returns (safety.tl sf_noret: every path
-// of its body ends in exit, a trap or a call of such a function).
+// Whether function symbol s never returns (ic_nr_fix). Not safety.tl's
+// sf_noret: that one only says the body's last statement leaves, and a
+// function with a return inside a loop and a halt at its end has it.
 @total fn ic_noret(s: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
-    let i = sf_fi[s];
-    if i == 0 || i > SF_FN {
+    let i = ic_fi[s];
+    if i == 0 || i > MAX_FN {
         return 0;
     }
-    return sf_noret[i - 1] != 0;
+    return ic_nrv[i - 1] != 0;
 }
 
 // A call (or inlined body) of a function that never returns in construct
@@ -1870,6 +1990,20 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
         fail_at(1, 0);
     }
     ic_sdead[d] = 1;
+    ic_chalt = 1;
+    return 0;
+}
+
+// A reached call of symbol a in construct d added v (ic_cok: it has one):
+// the largest for the self-check. A call inside a loop of no trips adds 0.
+@total fn ic_cnote(d: u64, a: u64, v: u64) -> u64 {
+    if d >= IC_D {
+        fail_at(1, 0);
+    }
+    if ic_cok != 0 && ic_sprod[d] != 0 && v < SF_INF && v > ic_cmx {
+        ic_cmx = v;
+        ic_cms = sf_sadd(a, 1);
+    }
     return 0;
 }
 
@@ -1887,6 +2021,12 @@ fn ic_eval(f: u64) -> u64 {
     ic_lok[f] = 0;
     ic_wb[f] = SF_NONE;
     ic_wt[f] = SF_NONE;
+    ic_mono[f] = 0;
+    ic_monov[f] = 0;
+    ic_mhalt[f] = 0;
+    ic_cmx = 0;
+    ic_cms = 0;
+    ic_chalt = 0;
     if ic_full {
         ic_why[f] = IC_WFULL;
         ic_wa[f] = s;
@@ -1945,7 +2085,8 @@ fn ic_eval(f: u64) -> u64 {
                 } else if skip == 0 && ic_noret(ksym) {
                     ic_halt(d);
                 } else if skip == 0 {
-                    ic_lin_site(f, ksym, ktok, inl, d);
+                    let kv = ic_lin_site(f, ksym, ktok, inl, d);
+                    ic_cnote(d, ksym, kv);
                     if ic_cok == 0 && why == 0 {
                         why = ic_cwhy;
                         wa = ic_cwa;
@@ -2106,7 +2247,8 @@ fn ic_eval(f: u64) -> u64 {
             } else if a < SYM_CAP && ic_noret(a) {
                 ic_halt(d);
             } else {
-                ic_lin_site(f, a, ic_et[e], inl, d);
+                let cv = ic_lin_site(f, a, ic_et[e], inl, d);
+                ic_cnote(d, a, cv);
                 if ic_cok == 0 && why == 0 {
                     why = ic_cwhy;
                     wa = ic_cwa;
@@ -2229,6 +2371,13 @@ fn ic_eval(f: u64) -> u64 {
     ic_why[f] = 0;
     ic_ins[f] = ic_sv[0];
     ic_cyc[f] = ic_sc2[0];
+    // the bound covers every call it reached (a path cut by a call that
+    // never returns may leave one out: ic_mhalt)
+    ic_mhalt[f] = ic_chalt & 1;
+    if ic_sv[0] < ic_cmx {
+        ic_mono[f] = ic_cms;
+        ic_monov[f] = ic_cmx;
+    }
     return 0;
 }
 
@@ -2715,6 +2864,88 @@ fn ic_report() -> u64 {
 // bound, "fn <name> line L ins N cyc C top <a> N, <b> N, <c> N" (a linear
 // bound with no constant one: "ins C + K * p cyc C' + K' * p"; ins inf and
 // why when none).
+var ic_mtxt: [u8; 96] = "mono \0 callee \0insnsck checked \0 violations \0 skipped \0";
+@total fn ic_putm(w: u64) -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < w && i < 96 fuel 96 {
+        if ic_mtxt[i] == 0 {
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    while i < 96 && ic_mtxt[i] != 0 fuel 96 {
+        put(ic_mtxt[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// tlc build0 insnsck: the walk's self-check over every function. A bounded
+// function's bound is at least each cost a reached call added to it, except
+// where the call is on a path a call that never returns cuts (counted under
+// with_halt: tests/insns_mono lists the expected ones, and a function wrongly
+// taken as never returning shows up as a new one). One line per function
+// whose bound is below a reached call's cost,
+//     mono <fn> line L ins N callee <g> ins M
+// then "insnsck checked C violations V with_halt H"; exit 1 when V > 0.
+fn tl0c_insnsck() -> u64 {
+    read_all();
+    asm_reset();
+    lx_init();
+    t0_lex();
+    t0_enum();
+    t0_scope();
+    decls();
+    en_post();
+    sf_check();
+    sf_pv_final();
+    gen_program();
+    ic_prep();
+    let n = n_fl;
+    if n > MAX_FN {
+        fail_at(1, 0);
+    }
+    let i = 0;
+    let nc = 0;
+    let nv = 0;
+    let ns = 0;
+    while i < n fuel MAX_FN {
+        ic_need(i);
+        if ic_ins[i] < SF_INF {
+            nc = sf_sadd(nc, 1);
+            if ic_mhalt[i] != 0 {
+                ns = sf_sadd(ns, 1);
+            }
+            let g = ic_mono[i];
+            if g != 0 && g <= SYM_CAP {
+                nv = sf_sadd(nv, 1);
+                ic_putm(0);
+                sf_put_name(fl_sym[i]);
+                ic_putw(1);
+                put_num(sf_fn_line(i));
+                ic_putw(2);
+                put_num(ic_ins[i]);
+                ic_putm(1);
+                sf_put_name(g - 1);
+                ic_putw(2);
+                put_num(ic_monov[i]);
+                put('\n');
+            }
+        }
+        i = i + 1;
+    }
+    ic_putm(2);
+    put_num(nc);
+    ic_putm(3);
+    put_num(nv);
+    ic_putm(4);
+    put_num(ns);
+    put('\n');
+    flush();
+    return nv != 0;
+}
+
 fn tl0c_insns() -> u64 {
     read_all();
     asm_reset();

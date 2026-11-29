@@ -3048,6 +3048,12 @@ fn tlc_insns_arg(a: u64) -> u64 {
     return load8(a) == 'i' && load8(a + 1) == 'n' && load8(a + 2) == 's' && load8(a + 3) == 'n' && load8(a + 4) == 's' && load8(a + 5) == 0;
 }
 
+// 1 if argument string a is "insnsck" (tlc build0 insnsck: the bound
+// walk's self-check, tl0c/cost.tl's tl0c_insnsck).
+fn tlc_insnsck_arg(a: u64) -> u64 {
+    return load8(a) == 'i' && load8(a + 1) == 'n' && load8(a + 2) == 's' && load8(a + 3) == 'n' && load8(a + 4) == 's' && load8(a + 5) == 'c' && load8(a + 6) == 'k' && load8(a + 7) == 0;
+}
+
 // 1 if argument string a is "cost".
 fn tlc_cost_cmd(a: u64) -> u64 {
     return load8(a) == 'c' && load8(a + 1) == 'o' && load8(a + 2) == 's' && load8(a + 3) == 't' && load8(a + 4) == 0;
@@ -3070,6 +3076,9 @@ fn main() -> u64 {
     }
     if tlc_is(cmd, TS_C_BUILD0) && argc() == 3 && tlc_insns_arg(sys_argv(2)) {
         return tl0c_insns();
+    }
+    if tlc_is(cmd, TS_C_BUILD0) && argc() == 3 && tlc_insnsck_arg(sys_argv(2)) {
+        return tl0c_insnsck();
     }
     if sf_is_check0(cmd) && argc() == 2 {
         return tl0c_check0();
