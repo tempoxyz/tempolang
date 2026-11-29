@@ -37,9 +37,9 @@
 // shape.
 
 const XSV_N = 131072;                // refs (a power of two): the mempool's MP_N
-const XSV_RAWC = 4096;               // raw bytes a cell
+const XSV_RAWC = 512;                // raw bytes a cell
 const XSV_SLAB = 33554432;           // XSV_N * XR_SZ
-const XSV_RAWB = 536870912;          // XSV_N * XSV_RAWC
+const XSV_RAWB = 67108864;           // XSV_N * XSV_RAWC
 const XSV_TRIES = 3;                 // retries before a failing tx is dropped
 const XSV_FREE = 0;
 const XSV_READY = 1;
