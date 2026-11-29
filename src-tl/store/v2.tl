@@ -2237,6 +2237,115 @@ fn v2_ssm_set(i: u64, v: u64) -> u64 {
     return pf_w32(v2_ssm, 33554432, 4 * i, v & 0xFFFFFFFF);
 }
 
+// The staged maps use the first v2_samn / v2_ssmn of their buckets (powers
+// of two, doubled as the staging grows past half of them, never shrunk), so
+// a block's probes and its abort stay in a few hundred KiB instead of the
+// whole 2 MiB and 32 MiB maps.
+const V2_SAM0 = 16384;
+const V2_SSM0 = 65536;
+var v2_samn: u64;
+var v2_ssmn: u64;
+var v2_sm_grows: u64;             // map doublings (both maps)
+
+@total fn v2_samask() -> u64 {
+    let n = v2_samn;
+    if n < V2_SAM0 || n > V2_SAMAP {
+        n = V2_SAM0;
+        v2_samn = n;
+    }
+    return n - 1;
+}
+
+@total fn v2_ssmask() -> u64 {
+    let n = v2_ssmn;
+    if n < V2_SSM0 || n > V2_SSMAP {
+        n = V2_SSM0;
+        v2_ssmn = n;
+    }
+    return n - 1;
+}
+
+// Staged account i into the account map (its key absent there).
+fn v2_sam_ins(i: u64) -> u64 {
+    let m = v2_samask();
+    let h = v2_mix(v2_k8(mpt_sl(v2_sap(i), V2_SAE, 32, 32)), 1) & m;
+    let it = 0;
+    while v2_sam_slot(h) != 0 && it < V2_SAMAP fuel V2_SAMAP {
+        h = (h + 1) & m;
+        it = it + 1;
+    }
+    return v2_sam_set(h, i + 1);
+}
+
+// Staged slot j into the slot map (its key absent there): its bucket.
+fn v2_ssm_ins(j: u64) -> u64 {
+    let m = v2_ssmask();
+    let r = v2_ssp(j);
+    let h = v2_mix(v2_k8(r), v2_k8(mpt_sl(r, V2_SSE, 32, 32))) & m;
+    let it = 0;
+    while v2_ssm_slot(h) != 0 && it < V2_SSMAP fuel V2_SSMAP {
+        h = (h + 1) & m;
+        it = it + 1;
+    }
+    v2_ssm_set(h, j + 1);
+    return h;
+}
+
+// Room for n staged accounts at most half full: the map doubled (its new
+// buckets zeroed and every staged account placed again) while it is not.
+fn v2_sam_fit(n: u64) -> u64 {
+    let m = v2_samask();
+    if wmul(n, 2) <= v2_samn || v2_samn >= V2_SAMAP {
+        return 0;
+    }
+    let k = v2_samn;
+    let t = 0;
+    while wmul(n, 2) > k && k < V2_SAMAP && t < 64 fuel 64 {
+        k = wmul(k, 2);
+        t = t + 1;
+    }
+    v2_samn = k;
+    let zi = 0;
+    while zi < k && zi < V2_SAMAP fuel V2_SAMAP {
+        v2_sam_set(zi, 0);
+        zi = zi + 1;
+    }
+    let i = 0;
+    while i < v2_nsa && i < V2_SACAP fuel V2_SACAP {
+        v2_sam_ins(i);
+        i = i + 1;
+    }
+    v2_sm_grows = wadd(v2_sm_grows, 1);
+    return m;
+}
+
+// v2_sam_fit for staged slots.
+fn v2_ssm_fit(n: u64) -> u64 {
+    let m = v2_ssmask();
+    if wmul(n, 2) <= v2_ssmn || v2_ssmn >= V2_SSMAP {
+        return 0;
+    }
+    let k = v2_ssmn;
+    let t = 0;
+    while wmul(n, 2) > k && k < V2_SSMAP && t < 64 fuel 64 {
+        k = wmul(k, 2);
+        t = t + 1;
+    }
+    v2_ssmn = k;
+    let zi = 0;
+    while zi < k && zi < V2_SSMAP fuel V2_SSMAP {
+        v2_ssm_set(zi, 0);
+        zi = zi + 1;
+    }
+    let j = 0;
+    while j < v2_nss && j < V2_SSCAP fuel V2_SSCAP {
+        v2_ssm_ins(j);
+        j = j + 1;
+    }
+    v2_sm_grows = wadd(v2_sm_grows, 1);
+    return m;
+}
+
 fn v2_dead(i: u64) -> u64 {
     if v2_ssd == 0 || i >= V2_SSCAP {
         exit(V2_HALT);
@@ -2254,7 +2363,8 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
 
 // The staged account of haddr hk, or V2_NONE.
 @span(hk, 32) fn v2_sa_find(hk: u64) -> u64 {
-    let h = v2_mix(v2_k8(hk), 1) % V2_SAMAP;
+    let m = v2_samask();
+    let h = v2_mix(v2_k8(hk), 1) & m;
     let it = 0;
     while it < V2_SAMAP fuel V2_SAMAP {
         let v = v2_sam_slot(h);
@@ -2264,7 +2374,7 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
         if v2_eq32(mpt_sl(v2_sap(v - 1), V2_SAE, 32, 32), hk) == 1 {
             return v - 1;
         }
-        h = (h + 1) % V2_SAMAP;
+        h = (h + 1) & m;
         it = it + 1;
     }
     return V2_NONE;
@@ -2288,19 +2398,14 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
     if v2_nsa >= V2_SACAP {
         return V2_NONE;
     }
+    v2_sam_fit(v2_nsa + 1);
     i = v2_nsa;
     let a = v2_sap(i);
     pf_zero(a, V2_SAE);
     rlp_copy_from(a, V2_SAE, 0, addr, 20, 0, 20);
     v2_cp32(mpt_sl(a, V2_SAE, 32, 32), hk);
     v2_nsa = v2_nsa + 1;
-    let h = v2_mix(v2_k8(hk), 1) % V2_SAMAP;
-    let it = 0;
-    while v2_sam_slot(h) != 0 && it < V2_SAMAP fuel V2_SAMAP {
-        h = (h + 1) % V2_SAMAP;
-        it = it + 1;
-    }
-    v2_sam_set(h, i + 1);
+    v2_sam_ins(i);
     return i;
 }
 
@@ -2393,7 +2498,8 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
 // ai set to val (the WAL's replay and the merger stage hashed keys).
 @span(hs, 32, slot, 32, val, 32) fn v2_put_slot_h(ai: u64, hs: u64, slot: u64, val: u64) -> u64 {
     let hk = mpt_sl(v2_sap(ai), V2_SAE, 32, 32);
-    let h = v2_mix(v2_k8(hk), v2_k8(hs)) % V2_SSMAP;
+    let m = v2_ssmask();
+    let h = v2_mix(v2_k8(hk), v2_k8(hs)) & m;
     let it = 0;
     while it < V2_SSMAP fuel V2_SSMAP {
         let v = v2_ssm_slot(h);
@@ -2408,7 +2514,7 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
             v2_stage_ver = wadd(v2_stage_ver, 1);
             return 0;
         }
-        h = (h + 1) % V2_SSMAP;
+        h = (h + 1) & m;
         it = it + 1;
     }
     if v2_nss >= V2_SSCAP {
@@ -2421,8 +2527,15 @@ fn v2_dead_set(i: u64, v: u64) -> u64 {
     rlp_copy_from(r2, V2_SSE, 64, val, 32, 0, 32);
     rlp_copy_from(r2, V2_SSE, 96, slot, 32, 0, 32);
     v2_dead_set(n, 0);
-    v2_nss = n + 1;
-    v2_ssm_set(h, n + 1);
+    if v2_ssm_fit(n + 1) != 0 {
+        // the map doubled (every staged slot placed again): this one's
+        // bucket anew
+        v2_nss = n + 1;
+        v2_ssm_ins(n);
+    } else {
+        v2_nss = n + 1;
+        v2_ssm_set(h, n + 1);
+    }
     v2_stage_ver = wadd(v2_stage_ver, 1);
     return 0;
 }
@@ -2467,29 +2580,49 @@ fn v2_abort() -> u64 {
     v2_undo();
     v2_undo_on = 0;
     v2_pending = 0;
-    let i = 0;
-    while i < v2_nsa && i < V2_SACAP fuel V2_SACAP {
-        let a = v2_sap(i);
-        let h = v2_mix(v2_k8(mpt_sl(a, V2_SAE, 32, 32)), 1) % V2_SAMAP;
-        let it = 0;
-        while v2_sam_slot(h) != 0 && it < V2_SAMAP fuel V2_SAMAP {
-            v2_sam_set(h, 0);
-            h = (h + 1) % V2_SAMAP;
-            it = it + 1;
+    // a map at most 8 times its entries is zeroed whole (sequential stores),
+    // a sparser one entry by entry (each entry's cluster from its bucket)
+    let ma = v2_samask();
+    if wmul(v2_nsa, 8) >= v2_samn {
+        let zi = 0;
+        while zi < v2_samn && zi < V2_SAMAP fuel V2_SAMAP {
+            v2_sam_set(zi, 0);
+            zi = zi + 1;
         }
-        i = i + 1;
+    } else {
+        let i = 0;
+        while i < v2_nsa && i < V2_SACAP fuel V2_SACAP {
+            let a = v2_sap(i);
+            let h = v2_mix(v2_k8(mpt_sl(a, V2_SAE, 32, 32)), 1) & ma;
+            let it = 0;
+            while v2_sam_slot(h) != 0 && it < V2_SAMAP fuel V2_SAMAP {
+                v2_sam_set(h, 0);
+                h = (h + 1) & ma;
+                it = it + 1;
+            }
+            i = i + 1;
+        }
     }
-    let j = 0;
-    while j < v2_nss && j < V2_SSCAP fuel V2_SSCAP {
-        let r = v2_ssp(j);
-        let h2 = v2_mix(v2_k8(r), v2_k8(mpt_sl(r, V2_SSE, 32, 32))) % V2_SSMAP;
-        let it2 = 0;
-        while v2_ssm_slot(h2) != 0 && it2 < V2_SSMAP fuel V2_SSMAP {
-            v2_ssm_set(h2, 0);
-            h2 = (h2 + 1) % V2_SSMAP;
-            it2 = it2 + 1;
+    let ms = v2_ssmask();
+    if wmul(v2_nss, 8) >= v2_ssmn {
+        let zi = 0;
+        while zi < v2_ssmn && zi < V2_SSMAP fuel V2_SSMAP {
+            v2_ssm_set(zi, 0);
+            zi = zi + 1;
         }
-        j = j + 1;
+    } else {
+        let j = 0;
+        while j < v2_nss && j < V2_SSCAP fuel V2_SSCAP {
+            let r = v2_ssp(j);
+            let h2 = v2_mix(v2_k8(r), v2_k8(mpt_sl(r, V2_SSE, 32, 32))) & ms;
+            let it2 = 0;
+            while v2_ssm_slot(h2) != 0 && it2 < V2_SSMAP fuel V2_SSMAP {
+                v2_ssm_set(h2, 0);
+                h2 = (h2 + 1) & ms;
+                it2 = it2 + 1;
+            }
+            j = j + 1;
+        }
     }
     v2_nsa = 0;
     v2_nss = 0;
