@@ -413,7 +413,8 @@ var xd_ev: u64;
         o = o + 1;
         let c = xd_at(o);
         o = o + 1;
-        mr = 1;
+        // vzeroupper and vzeroall (77) have no ModRM
+        mr = c != 0x77;
         k = TZ_K_VEC;
         if xd_imm8_0f(c) {
             imm = 1;
@@ -438,7 +439,7 @@ var xd_ev: u64;
         }
         let c = xd_at(o);
         o = o + 1;
-        mr = 1;
+        mr = op == 0x62 || m != 1 || c != 0x77;
         k = TZ_K_VEC;
         if m == 3 || (m == 1 && xd_imm8_0f(c)) {
             imm = 1;

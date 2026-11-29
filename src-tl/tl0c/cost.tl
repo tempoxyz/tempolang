@@ -15,6 +15,16 @@
 //                          its arguments: ic_lin_*)
 //     @event("reason")     a cold path: its calls count 0 and its body is
 //                          not walked for its callers' bounds
+//     @jit(N, "reason")    each call through a pointer (call2) in this
+//     @jit(C + K * p, ..)  function's code runs at most N (or the linear
+//                          form, its arguments substituted as a call's)
+//                          instructions of generated code: not taken on
+//                          trust, the program decodes each page it
+//                          generates with the same decoder at setup and
+//                          halts when a page's longest path is over the
+//                          consts its callers' forms are written in
+//                          (crypto/jit_bound.tl); check0 counts them
+//                          (jit_verified), not as cost_assumed
 //
 // The bound follows the code gen.tl emitted. gen records events as it
 // compiles each function's second pass (ic_ev: an if's arms, a loop's
@@ -574,7 +584,7 @@ fn ic_attr_event() -> u64 {
 
 // Whether any is pending (they go before a fn only).
 @total fn ic_pending() -> u64 {
-    return ic_ins_p != 0 || ic_cst_p != 0 || ic_ev_p != 0;
+    return ic_ins_p != 0 || ic_cst_p != 0 || ic_ev_p != 0 || ic_jit_p != 0;
 }
 
 @total fn ic_attr_reset() -> u64 {
@@ -583,6 +593,8 @@ fn ic_attr_event() -> u64 {
     ic_ins_lp = 0;
     ic_cst_lp = 0;
     ic_ev_p = 0;
+    ic_jit_p = 0;
+    ic_jit_lp = 0;
     return 0;
 }
 
@@ -609,7 +621,185 @@ fn ic_attr_event() -> u64 {
     ic_budl[name] = ic_ins_lp;
     ic_cstl[name] = ic_cst_lp;
     ic_evf[name] = ic_ev_p & 1;
+    ic_jit_fn(name);
     ic_attr_reset();
+    return 0;
+}
+
+// ---- @jit(N, "reason"): calls into generated code ----
+//
+// A call through a pointer (call2, decoded as call r/m) leaves a function
+// without a bound unless the function whose code it is in (the function,
+// or the innermost inlined body around it) has @jit: then each such call
+// counts its form, N or C + K * p (a parameter p of that function: f's own
+// stays symbolic; an inlined body's takes its call's argument as a call
+// does, ic_lin_site), cycles TZ_CPI_CC each as @cost. The form is what one
+// call into the generated page runs on its longest path; the program checks
+// it at setup: crypto/jit_bound.tl decodes each page with x86dec.tl (the
+// decoder ic_seg uses) and halts unless the page's bound is within the
+// consts the forms that call it are written in.
+
+const IC_WORD_JIT = 27;          // safety.tl sf_words: jit
+var ic_jit: [u64; SYM_CAP];      // per function symbol: @jit N + 1
+var ic_jitl: [u64; SYM_CAP];     // and its linear form's pool entry + 1
+var ic_jit_p: u64;
+var ic_jit_lp: u64;
+var ic_njit: u64;
+
+// @jit(N, "reason") or @jit(C + K * p, "reason"): after "jit"; the reason
+// is required.
+fn ic_attr_jit() -> u64 {
+    if eat_p(P_LP) == 0 {
+        t0_fail(60);
+    }
+    let v = ic_lin_parse();
+    if v >= IC_UNB {
+        t0_fail(60);
+    }
+    if eat_p(P_COMMA) == 0 {
+        t0_fail(60);
+    }
+    if sf_tk(tp) != TK_STR {
+        t0_fail(60);
+    }
+    let tq = tp;
+    if tq >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    tp = tq + 1;
+    want_p(P_RP);
+    ic_jit_p = v + 1;
+    ic_jit_lp = ic_lin_lp;
+    return 0;
+}
+
+// decl_fn: function name's @jit. Not with @cost or @event (their bodies,
+// calls among them, are never walked).
+@total fn ic_jit_fn(name: u64) -> u64 {
+    if name >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if ic_jit_p != 0 && (ic_cst_p != 0 || ic_ev_p != 0) {
+        t0_fail(60);
+    }
+    if ic_jit_p != 0 && ic_jit[name] == 0 {
+        ic_njit = sf_sadd(ic_njit, 1);
+    }
+    ic_jit[name] = ic_jit_p;
+    ic_jitl[name] = ic_jit_lp;
+    return 0;
+}
+
+// The calls through a pointer in the code ic_seg just decoded (ic_sxn of
+// them) in function index f's walk, construct d, inl inlined bodies open:
+// each adds the @jit form of the function whose code it is in, into the
+// numeric and the linear sums. Sets ic_cok (and ic_cwhy, ic_cwa, ic_cwb,
+// ic_cwt) as a call does: IC_WCALL2 naming that function when it has no
+// @jit, IC_WARG when a size in its form has no proven bound.
+fn ic_jit_add(f: u64, d: u64, s: u64, inl: u64) -> u64 {
+    ic_cok = 1;
+    if ic_sxn == 0 {
+        return 0;
+    }
+    if d >= IC_D || f >= MAX_FN {
+        fail_at(1, 0);
+    }
+    let o = s;
+    let at = SF_NONE;
+    if inl > 0 && inl <= IC_D {
+        o = ic_isym[inl - 1];
+        at = ic_iat[inl - 1];
+    }
+    if o >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let j = ic_jit[o];
+    if j == 0 {
+        ic_cok = 0;
+        ic_cwhy = IC_WCALL2;
+        ic_cwa = o;
+        ic_cwb = SF_NONE;
+        ic_cwt = SF_NONE;
+        return 0;
+    }
+    let n = ic_sxn;
+    let v = j - 1;               // numeric: the form at its sizes' bounds
+    let l0 = j - 1;              // linear: its constant and substituted sizes
+    let known = 1;
+    let lok = 1;
+    let wj = 0;
+    let lp = ic_jitl[o];
+    if lp != 0 && lp <= IC_LPN {
+        let b = (lp - 1) * IC_NP;
+        let q = 0;
+        while q < IC_NP fuel IC_NP {
+            let x = b + q;
+            if x >= 32768 {
+                fail_at(1, 0);
+            }
+            let k = ic_lpk[x];
+            if k != 0 {
+                if inl == 0 {
+                    // f's own parameter: symbolic
+                    ic_lin_co(d, q, sf_smul(n, k), sf_smul(sf_smul(n, k), TZ_CPI_CC));
+                    if known {
+                        wj = q;
+                    }
+                    known = 0;
+                } else {
+                    let t = ic_lin_arg(at, q);
+                    let h = SF_INF;
+                    if t < MAX_TOK {
+                        let y = ic_ahi[t];
+                        if y != 0 && y < IC_UNB {
+                            h = y - 1;
+                        }
+                    }
+                    if h < SF_INF {
+                        v = sf_sadd(v, sf_smul(k, h));
+                    } else {
+                        if known {
+                            wj = q;
+                        }
+                        known = 0;
+                    }
+                    let qf = SF_NONE;
+                    if inl == 1 && t < MAX_TOK - 1 && sf_tk(t) == TK_IDENT && (sf_isp(t + 1, P_COMMA) || sf_isp(t + 1, P_RP)) {
+                        qf = ic_lin_fixed(f, sf_tv(t));
+                    }
+                    if qf < IC_NP {
+                        ic_lin_co(d, qf, sf_smul(n, k), sf_smul(sf_smul(n, k), TZ_CPI_CC));
+                    } else if h < SF_INF {
+                        l0 = sf_sadd(l0, sf_smul(k, h));
+                    } else {
+                        lok = 0;
+                    }
+                }
+            }
+            q = q + 1;
+        }
+    }
+    if lok {
+        ic_lin_add(d, sf_smul(n, l0), sf_smul(sf_smul(n, l0), TZ_CPI_CC));
+    } else {
+        ic_lbad = 1;
+    }
+    if known {
+        let w = sf_smul(n, v);
+        ic_note(o * 2, sf_smul(w, ic_sprod[d]));
+        ic_add(d, w, sf_smul(w, TZ_CPI_CC));
+        return 0;
+    }
+    ic_add(d, SF_INF, SF_INF);
+    ic_cok = 0;
+    ic_cwhy = IC_WARG;
+    ic_cwa = o;
+    ic_cwt = at;
+    ic_cwb = SF_NONE;
+    let h1 = ic_fi[o];
+    if h1 != 0 && h1 <= MAX_FN {
+        ic_cwb = ic_lin_pname(ic_lin_ft(h1 - 1), wj);
+    }
     return 0;
 }
 
@@ -628,9 +818,11 @@ fn ic_attr_event() -> u64 {
 var ic_sn: u64;
 var ic_sc: u64;
 var ic_sx: u64;
+var ic_sxn: u64;                 // the calls through a pointer among them
 @total fn ic_seg(a: u64, b: u64) -> u64 {
     ic_sn = 0;
     ic_sc = 0;
+    ic_sxn = 0;
     if b > ASM_CAP || a >= b {
         return 0;
     }
@@ -650,6 +842,7 @@ var ic_sx: u64;
         c = sf_sadd(c, tz_cost(k));
         if k == TZ_K_ICALL {
             ic_sx = 1;
+            ic_sxn = sf_sadd(ic_sxn, 1);
         }
         p = p + l;
     }
@@ -1532,6 +1725,13 @@ fn ic_eval(f: u64) -> u64 {
                 ic_seg(lp, p);
                 ic_add(d, ic_sn, ic_sc);
                 ic_lin_add(d, ic_sn, ic_sc);
+                ic_jit_add(f, d, s, inl);
+                if ic_cok == 0 && why == 0 {
+                    why = ic_cwhy;
+                    wa = ic_cwa;
+                    wb = ic_cwb;
+                    wt = ic_cwt;
+                }
             }
             lp = p;
             skip = 1;
@@ -1542,9 +1742,12 @@ fn ic_eval(f: u64) -> u64 {
             ic_seg(lp, p);
             ic_add(d, ic_sn, ic_sc);
             ic_lin_add(d, ic_sn, ic_sc);
-            if ic_sx && why == 0 {
-                why = IC_WCALL2;
-                wa = s;
+            ic_jit_add(f, d, s, inl);
+            if ic_cok == 0 && why == 0 {
+                why = ic_cwhy;
+                wa = ic_cwa;
+                wb = ic_cwb;
+                wt = ic_cwt;
             }
         }
         lp = p;
@@ -1719,9 +1922,12 @@ fn ic_eval(f: u64) -> u64 {
         lc = ic_sc;
         ic_add(d, ic_sn, ic_sc);
         ic_lin_add(d, ic_sn, ic_sc);
-        if ic_sx && why == 0 {
-            why = IC_WCALL2;
-            wa = s;
+        ic_jit_add(f, d, s, inl);
+        if ic_cok == 0 && why == 0 {
+            why = ic_cwhy;
+            wa = ic_cwa;
+            wb = ic_cwb;
+            wt = ic_cwt;
         }
     }
     if d == 0 && ic_sfl[0] != 0 {
@@ -1856,7 +2062,7 @@ fn ic_need(f0: u64) -> u64 {
 
 // ---- checks and reports ----
 
-var ic_txt: [u8; 384] = "insns \0 line \0 ins \0 budget \0 cycles \0 top \0, \0inf\0 unbounded \0call2 in \0loop line \0recursion through \0events table full\0no code: \0insns budgets \0 over \0 unbounded \0 cost_assumed \0 cyc \0fn \0past 2^62 in \0size \0 of \0 events \0 + \0 * \0";
+var ic_txt: [u8; 384] = "insns \0 line \0 ins \0 budget \0 cycles \0 top \0, \0inf\0 unbounded \0call2 in \0loop line \0recursion through \0events table full\0no code: \0insns budgets \0 over \0 unbounded \0 cost_assumed \0 cyc \0fn \0past 2^62 in \0size \0 of \0 events \0 + \0 * \0 jit_verified \0";
 var ic_nover: u64;
 var ic_nunb: u64;
 
@@ -2239,7 +2445,7 @@ fn ic_check() -> u64 {
 // tlc check0's insns lines and summary (after ic_check); " events N" (the
 // @event call sites) in a program with @event.
 fn ic_report() -> u64 {
-    if ic_nbud == 0 && ic_ncst == 0 && ic_nev == 0 {
+    if ic_nbud == 0 && ic_ncst == 0 && ic_nev == 0 && ic_njit == 0 {
         return 0;
     }
     let n = n_fl;
@@ -2265,6 +2471,10 @@ fn ic_report() -> u64 {
     put_num(ic_nunb);
     ic_putw(17);
     put_num(ic_ncst);
+    if ic_njit != 0 {
+        ic_putw(26);
+        put_num(ic_njit);
+    }
     if ic_nev != 0 {
         ic_putw(23);
         put_num(ic_nevents());

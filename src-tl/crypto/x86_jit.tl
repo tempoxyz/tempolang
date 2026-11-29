@@ -282,13 +282,35 @@ var xj_jm_names: [u8; 128] = "jit_blake2b jit_sha256 jit_shani_probe jit_sha256_
     return xj_code;
 }
 
-@trusted("mprotect(2) of the XJ_PAGE-byte page xj_begin mapped to read+exec") fn xj_end() -> u64 {
+@trusted("mprotect(2) of the XJ_PAGE-byte page xj_begin mapped to read+exec") @span(return, XJ_PAGE) fn xj_end() -> u64 {
     let f = xj_code;
     xj_len = xj_pos;
     mprotect(f, XJ_PAGE, 5);
     xj_code = xj_saved_code;
     xj_pos = xj_saved_pos;
     return f;
+}
+
+// A copy of a page a builder just closed, for crypto/jit_bound.tl, which
+// decodes it with x86dec.tl and bounds what one call into it runs: its
+// bytes, length and address (the keccak builders copy theirs).
+var xj_vbuf: [u8; XJ_PAGE];
+var xj_vlen: u64;
+var xj_vfn: u64;
+
+@span(f, XJ_PAGE) fn xj_vsnap(f: u64, n: u64) -> u64 {
+    let m = n;
+    if m > XJ_PAGE {
+        m = XJ_PAGE;
+    }
+    let i = 0;
+    while i < m fuel XJ_PAGE {
+        xj_vbuf[i] = load8(f + i);
+        i = i + 1;
+    }
+    xj_vlen = m;
+    xj_vfn = f;
+    return 0;
 }
 
 fn xj_hexv(c: u64) -> u64 {
@@ -807,6 +829,7 @@ fn xjn_sha256_build() -> u64 {
 // temp in r13, all-ones in r14 (chi's not). No branches but the block
 // loop: constant time.
 var xj_kc_fn: u64;
+var xj_kc_len: u64;        // its code size
 // rho offsets of A[x + 5y], two decimal digits each
 var xj_krho: [u8; 51] = "00016228273644065520031043253941451521081802615614";
 var xj_kcsaved: [u8; 5] = "35cde";
@@ -900,7 +923,10 @@ fn xj_keccak_build() -> u64 {
         xj_asm_pop(xj_hexv(xj_kcsaved[i]));
     }
     xj_asm_ret();
-    xj_kc_fn = xj_end();
+    let f = xj_end();
+    xj_vsnap(f, xj_len);
+    xj_kc_len = xj_len;
+    xj_kc_fn = f;
     jm_fn(xj_kc_fn, xj_len, bufaddr(xj_jm_names), 4);
     return xj_kc_fn;
 }
@@ -1582,7 +1608,9 @@ fn xjk_build() -> u64 {
         rt_fatal(20);
     }
     xjk_len = xj_pos;
-    xjk_fn = xj_end();
+    let f = xj_end();
+    xj_vsnap(f, xj_len);
+    xjk_fn = f;
     jm_fn(xjk_fn, xj_len, bufaddr(xj_jm_names), 6);
     return xjk_fn;
 }
@@ -1657,7 +1685,9 @@ fn xjk8_build() -> u64 {
         rt_fatal(20);
     }
     xjk8_len = xj_pos;
-    xjk8_fn = xj_end();
+    let f = xj_end();
+    xj_vsnap(f, xj_len);
+    xjk8_fn = f;
     jm_fn(xjk8_fn, xj_len, bufaddr(xj_jm_names), 7);
     return xjk8_fn;
 }

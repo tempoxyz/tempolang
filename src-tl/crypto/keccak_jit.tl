@@ -1,6 +1,7 @@
 // Opt-in generated Keccak-f[1600] for crypto/keccak.tl (build: ...
 // crypto/keccak.tl crypto/keccak_f.tl crypto/x86_jit.tl crypto/keccak_jit.tl
-// YOURS.tl), as crypto/sha256_shani.tl is for sha256.
+// x86dec.tl crypto/jit_bound.tl YOURS.tl), as crypto/sha256_shani.tl is for
+// sha256.
 //   keccak_use_jit()      keccak_permute (so every sponge, and store/mpt.tl's
 //                         node hashing) and keccak256 run x86_jit.tl's
 //                         generated code: the AVX-512 lanes-in-registers
@@ -12,6 +13,9 @@
 //                         builds xjk8_build()'s 8-way code, which
 //                         keccak256_many then uses
 //   keccak_use_generic()  back to ct_keccak_f; returns 0
+// Each page it builds must decode within what keccak.tl's @jit forms
+// declare (KJ_C, KJ_K, KJ8_C, KJ8_K): crypto/jit_bound.tl jb_check halts
+// (exit 22) otherwise, so link x86dec.tl and crypto/jit_bound.tl too.
 // Set xjk_ok = 2 before keccak_use_jit() to force the plain code. All paths
 // are constant time and give the same digests (tests/crypto/keccak/run.sh
 // and src-tl/tests/crypto_keccak.tl run every vector on each).
@@ -104,6 +108,7 @@ fn keccak_use_jit() -> u64 {
     }
     kj_state();
     k_jit_fn = kj_build();
+    jb_check(k_jit_fn, KJ_C, KJ_K, 4);
     k_jit_avx = 0;
     k_jit8 = 0;
     if kj_have() != 1 {
@@ -111,8 +116,10 @@ fn keccak_use_jit() -> u64 {
     }
     kj_ctl();
     k_jit_avx = kj_build_avx();
+    jb_check(k_jit_avx, KJ_C, KJ_K, 6);
     kj8_ctl();
     k_jit8 = kj_build8();
+    jb_check(k_jit8, KJ8_C, KJ8_K, 7);
     return 2;
 }
 

@@ -306,6 +306,10 @@ echo "cost_assumed $(find src-tl -name '*.tl' ! -path 'src-tl/tests/*' -exec gre
 # Counted the same way: every line that starts with @event( outside
 # src-tl/tests.
 echo "cost_events $(find src-tl -name '*.tl' ! -path 'src-tl/tests/*' -exec grep -hE '^[[:space:]]*@event[(]' {} + | wc -l)" >> "$T/sum"
+# @jit(N, "reason") forms (tl0c/cost.tl): calls into generated code whose
+# pages the program decodes and checks at setup (crypto/jit_bound.tl), so
+# reported beside cost_assumed, not counted in it. Counted the same way.
+echo "jit_verified $(find src-tl -name '*.tl' ! -path 'src-tl/tests/*' -exec grep -hE '^[[:space:]]*@jit[(]' {} + | wc -l)" >> "$T/sum"
 
 # ---- duplicate definitions ----
 # (a) a name defined in more than one source file of a build

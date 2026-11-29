@@ -16,6 +16,8 @@ CRYPTO="$CRYPTO $C/hooks.tl"
 # Generated x86-64 keccak-f[1600] and sha256 (crypto/hash_jit.tl's
 # hash_use_jit, which the node drivers call at start-up).
 if [ -f "$C/hash_jit.tl" ]; then CRYPTO="$CRYPTO $C/jit_map.tl $C/x86_jit.tl $C/keccak_jit.tl $C/sha256_shani.tl $C/hash_jit.tl"; fi
+# the keccak pages' bound check at setup (crypto/jit_bound.tl on x86dec.tl)
+if [ -f "$C/jit_bound.tl" ]; then CRYPTO="$CRYPTO $S/x86dec.tl $C/jit_bound.tl"; fi
 grep -q '^fn p256_verify' $CRYPTO || CRYPTO="$CRYPTO $S/node/crypto_stub_p256.tl"
 echo "crypto: $C"
 # RLP is the shared src-tl/rlp.tl, which the codec list links (node builds
@@ -40,6 +42,8 @@ if [ -f "$X/node_adapter.tl" ]; then
         case " $CRYPTO " in *"/$b "*) ;; *) if [ -f "$XR/$f" ]; then EXEC="$EXEC $XR/$f"; else EXEC="$EXEC $C/$b"; fi;; esac;;
       src-tl/rlp.tl|src-tl/store/rlp.tl) ;;   # shared src-tl/rlp.tl comes with the codec
       src-tl/lib/mem.tl) ;;   # so does src-tl/lib/mem.tl (the codec list links it)
+      src-tl/x86dec.tl)   # the shared decoder: CRYPTO links it with crypto/jit_bound.tl
+        case " $CRYPTO " in *"/x86dec.tl "*) ;; *) EXEC="$EXEC $XR/$f";; esac;;
       src-tl/store/*|src-tl/lib/*)  # the tree's own store/lib (main) over exec's copies
         if [ -f "$S/${f#src-tl/}" ]; then EXEC="$EXEC $S/${f#src-tl/}"; else EXEC="$EXEC $XR/$f"; fi;;
       *) EXEC="$EXEC $XR/$f";;
