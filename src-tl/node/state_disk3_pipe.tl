@@ -220,6 +220,8 @@ fn d3p_settle(keep: u64) -> u64 {
 }
 
 fn pp_st_defer(block: u64) -> u64 {
+    // TL_D3_SHADOW: the timed block's end (node/state_disk3_sh.tl)
+    d3sh_end();
     d3_init();
     let x = v3t_open_slot();
     if d3_rd() == 1 || d3p_on == 0 || d3s_up == 0 || d3p_blk != 0 || d3_inblk == 0 || x >= D3_OV || d3_number != block || d3_root_ok == 1 {

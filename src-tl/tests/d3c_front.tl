@@ -583,9 +583,11 @@ fn d_kid(step: u64) -> u64 {
 }
 
 // "kid forks= loaded= moved= hs= other= last= slots= ring= pre_us= pre_ops=
-// ring_bytes= ws_bytes= export_ops= export_us= refused=" once (the shim's
-// eng_kept_fast, right after the random phase).
-var dkc_words: [u8; 160] = "kid forks=| loaded=| moved=| hs=| other=| last=| slots=| ring=| pre_us=| pre_ops=| ring_bytes=| ws_bytes=| export_ops=| export_us=| refused=|";
+// ring_bytes= ws_bytes= export_ops= export_us= refused= folded_a= folded_s=
+// fold_held=" once (the shim's eng_kept_fast, right after the random phase;
+// the last three: the children's reads node/state_disk3_kid.tl d3c_fold put
+// into the table, and those whose key it held).
+var dkc_words: [u8; 200] = "kid forks=| loaded=| moved=| hs=| other=| last=| slots=| ring=| pre_us=| pre_ops=| ring_bytes=| ws_bytes=| export_ops=| export_us=| refused=| folded_a=| folded_s=| fold_held=|";
 fn dkc_line() -> u64 {
     dkw_line();
     if dkc_on == 0 || dkc_said == 1 {
@@ -598,12 +600,12 @@ fn dkc_line() -> u64 {
     }
     let k = 0;
     let i = 0;
-    while k < 15 fuel 15 {
-        while i < 160 && dkc_words[i] != '|' fuel 160 {
+    while k < 18 fuel 18 {
+        while i < 200 && dkc_words[i] != '|' fuel 200 {
             put(dkc_words[i]);
             i = i + 1;
         }
-        if i < 160 {
+        if i < 200 {
             i = i + 1;
         }
         put_num(dkc_val(k));
@@ -648,6 +650,9 @@ fn put_str_w() -> u64 {
 fn dkc_val(k: u64) -> u64 {
     if k == 0 {
         return dkc_forks;
+    }
+    if k >= 15 {
+        return d3c_fstat(k - 13);
     }
     if k == 1 {
         return dkc_loaded;
