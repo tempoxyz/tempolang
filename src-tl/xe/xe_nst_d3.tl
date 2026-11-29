@@ -12,10 +12,22 @@
 //            truncated by a revert), not store/state.tl's: an account write
 //            or destroy is kind 1, a slot write kind 2 (its owner's address
 //            and the raw slot key from the entries). Repeats are listed (one
-//            record per write); a destroy is its account's kind 1 only, its
-//            slots not one by one, which TL_XE=3's x3_inv takes as every
-//            cell of the account. Owner only: a forked process has no
-//            journal.
+//            record per write: a key's first write pushes two, its
+//            version made and changed); a destroy is its account's kind 1,
+//            like a balance or nonce write, its slots not one by one, which
+//            TL_XE=3's x3_inv takes as every cell of the account (its
+//            contract with xe's scheduler; it caches no storage of a holder
+//            account, and no chain destroys a TIP-20, the registry or the
+//            fee manager).
+//   marks    a revert truncates the journal: a mark taken before a
+//            checkpoint the open block later reverts to can lie past
+//            xn_jn(), and writes after that revert then sit below the mark.
+//            So a consumer takes its mark after every checkpoint it can be
+//            reverted past (x3 marks after the hot segment, inside the
+//            block; the general segment's reverts go no lower) and reads
+//            mark >= xn_jn() as nothing new, never indexing from the mark.
+//   owner    L only: the journal is the record table's owner's; a forked
+//            process holds a stale copy, so the three halt there (93).
 //
 // Checked.
 
@@ -99,12 +111,22 @@ const XN_NOREC = 18446744073709551615;
 // The open block's journal (store/v3_rt.tl: one record per write, in
 // write order, truncated by a revert): its length.
 fn xn_jn() -> u64 {
+    xn_d3_own();
     return v3t_jn;
+}
+
+// The journal is the owner's (L's): a forked process halts (93).
+fn xn_d3_own() -> u64 {
+    if v3t_isown() != 1 {
+        exit(93);
+    }
+    return 0;
 }
 
 // A mark: every write after it is listed from the returned length on
 // (disk3 journals every write, so no new epoch is needed).
 fn xn_jmark() -> u64 {
+    xn_d3_own();
     return v3t_checkpoint();
 }
 
@@ -112,6 +134,7 @@ fn xn_jmark() -> u64 {
 // a20), 2 for a slot written (its owner's address into a20, the raw slot key
 // into k32), 0 past the journal.
 @span(a20, 20, k32, 32) fn xn_jent(i: u64, a20: u64, k32: u64) -> u64 {
+    xn_d3_own();
     if i >= v3t_jn {
         return 0;
     }
