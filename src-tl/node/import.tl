@@ -6321,8 +6321,10 @@ var imp_sx_err: u64;               // imp_sx_grow's import code, 0 none
 var imp_sx_ts: [u8; 16];           // the nap's timespec
 var imp_sx_naps: u64;              // the child: naps waiting for parts
 var imp_sx_t1: u64;                // and when the stream ended (us, imp_now_us)
-@span(return, IMP_SX_SZ) fn imp_sx_m() -> u64 { if imp_sx_q == 0 { exit(95); } return imp_sx_q; }
-// The ring, mapped once (before any child forks).
+@insns(17) @span(return, IMP_SX_SZ) fn imp_sx_m() -> u64 { if imp_sx_q == 0 { exit(95); } return imp_sx_q; }
+// The ring, mapped once (before any child forks). Budget: today's static
+// bound, ratchets down (the mmap call's).
+@insns(49)
 fn imp_sx_ring() -> u64 {
     if imp_sx_q == 0 {
         imp_sx_q = nd_mmap_shared(IMP_SX_SZ);
@@ -6332,8 +6334,9 @@ fn imp_sx_ring() -> u64 {
 var imp_sx_txon: u64;              // 1: imp_body takes imp_sx_txroot as the transactions' root (node/vt_sx.tl's adoption: its child's, over the streamed items the block's equal)
 var imp_sx_txroot: [u8; 32];
 
-// The ring's word i (i < IMP_SX_SZ / 8).
-@pre(i < 23396864) fn imp_sx_w(i: u64) -> u64 { return mem_ld64(imp_sx_m(), 23396864, i); }
+// The ring's word i (i < IMP_SX_SZ / 8). Budget: today's static bound,
+// ratchets down (mem_ld64's).
+@insns(28) @pre(i < 23396864) fn imp_sx_w(i: u64) -> u64 { return mem_ld64(imp_sx_m(), 23396864, i); }
 
 // Waits until the ring holds a transaction past index k or the stream
 // ended, then places transactions k.. of the published ones in the list

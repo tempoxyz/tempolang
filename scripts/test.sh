@@ -997,6 +997,22 @@ if [ -f tests/node/tlnet/run.sh ] && case ",${GROUP:-}," in *,tlnet,*) true ;; *
     # block still verified
     if TLNET_BIN=$T/tlnet_val sh tests/node/tlnet/bp.sh "$TL0C" > "$T/tlnet_bp.log" 2>&1; then ok "tlnet_bp ($(grep -c ': ok$' "$T/tlnet_bp.log") checks; $(grep -o 'hits [0-9]* (misses [0-9]*), matches [0-9]*, mismatches [0-9]*' "$T/tlnet_bp.log"); $(grep -o 'mean p0_us [0-9]* > fin_us [0-9]*' "$T/tlnet_bp.log"))"; else bad tlnet_bp "$(grep FAIL "$T/tlnet_bp.log" | head -n 3 | tr '\n' ' ')"; fi
     took tlnet_bp
+    # tests/node/tlnet/sx.sh: streamed verify (node/vt_sx.tl, TL_SX) on the
+    # disk3 validator with block parts: in check mode every adopted block is
+    # executed again and equal (tlnet_sx); with adoption and a faulty leader
+    # whose blocks claim one gas too many, those are refused and rejected
+    # (tlnet_sx_bad); next leaders build speculatively on adopted parents
+    if STATE_FILES=disk3 sh scripts/node-devnet/build-validator.sh "$TL0C" "$T/tlnet_d3" > "$T/tlnet_d3_build.log" 2>&1; then
+      if TLNET_BIN=$T/tlnet_d3 sh tests/node/tlnet/sx.sh "$TL0C" > "$T/tlnet_sx.log" 2>&1; then ok "tlnet_sx ($(grep -c ': ok$' "$T/tlnet_sx.log") checks; $(grep -o '[0-9]* children, [0-9]* checked equal, [0-9]* not' "$T/tlnet_sx.log"))"; else bad tlnet_sx "$(grep FAIL "$T/tlnet_sx.log" | head -n 3 | tr '
+' ' ')"; fi
+      took tlnet_sx
+      if SX=1 BAD=1 TLNET_BIN=$T/tlnet_d3 sh tests/node/tlnet/sx.sh "$TL0C" > "$T/tlnet_sx_bad.log" 2>&1; then ok "tlnet_sx_bad ($(grep -c ': ok$' "$T/tlnet_sx_bad.log") checks; $(grep -o '[0-9]* X lines, [0-9]* invalid, [0-9]* refused' "$T/tlnet_sx_bad.log"))"; else bad tlnet_sx_bad "$(grep FAIL "$T/tlnet_sx_bad.log" | head -n 3 | tr '
+' ' ')"; fi
+      took tlnet_sx_bad
+    else
+      bad tlnet_sx "disk3 validator build: $(tail -n 3 "$T/tlnet_d3_build.log" | tr '
+' ' ')"
+    fi
     if CUT=1 TLNET_BIN=$T/tlnet_val sh tests/node/tlnet/bp.sh "$TL0C" > "$T/tlnet_bp_cut.log" 2>&1; then ok "tlnet_bp_cut ($(grep -c ': ok$' "$T/tlnet_bp_cut.log") checks; $(grep -o 'cut streams [0-9]* aborted on the wire (peer aborts [0-9]*; [0-9]* left aborted)' "$T/tlnet_bp_cut.log"))"; else bad tlnet_bp_cut "$(grep FAIL "$T/tlnet_bp_cut.log" | head -n 3 | tr '\n' ' ')"; fi
     took tlnet_bp_cut
     # tlnet_bp_spec: the speculative builds in the validator's process (SPEC=1,

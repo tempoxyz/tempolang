@@ -200,7 +200,9 @@ fn dec_txl_at(t: u64, o: u64, n: u64) -> u64 {
 
 // Slot t as dec_txl_at makes it, its n bytes at p (node/import.tl
 // imp_sx_grow: a streamed block's transaction, an item in the stream's
-// shared ring, mapped for the process's life).
+// shared ring, mapped for the process's life). Budget: today's static
+// bound, ratchets down (dec_txl_tbyte's).
+@insns(114)
 fn dec_txl_put(t: u64, p: u64, n: u64) -> u64 {
     if t >= POOL { exit(99); }
     pk[t] = K_TXL;
@@ -213,7 +215,7 @@ fn dec_txl_put(t: u64, p: u64, n: u64) -> u64 {
 
 // List slot i holds its first n children (node/import.tl imp_sx_grow: the
 // streamed block's list, its slots reserved after its first child).
-@total fn pool_list_n(i: u64, n: u64) -> u64 {
+@insns(21) @total fn pool_list_n(i: u64, n: u64) -> u64 {
     if i >= POOL { exit(99); }
     pl[i] = n;
     return 0;
@@ -221,7 +223,7 @@ fn dec_txl_put(t: u64, p: u64, n: u64) -> u64 {
 
 // List slot i's children start at slot first (node/vt_sx.tl: the slots it
 // reserved for the streamed block's list), n of them.
-@total fn pool_list_at(i: u64, first: u64, n: u64) -> u64 {
+@insns(25) @total fn pool_list_at(i: u64, first: u64, n: u64) -> u64 {
     if i >= POOL { exit(99); }
     pv[i] = first;
     pl[i] = n;

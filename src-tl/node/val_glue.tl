@@ -4625,10 +4625,6 @@ fn vg_spec_run() -> u64 {
     if pr_ready == 0 {
         return 0;
     }
-    if vt_sx_busy() == 1 {
-        vg_sp_pend = 1;              // a streamed verify's child first (node/vt_sx.tl); asked again next step
-        return 0;
-    }
     if vg_other_leads(vg_sp_view) == 1 {
         vg_n_sp_skip = wadd(vg_n_sp_skip, 1);
         return 0;
@@ -4643,6 +4639,10 @@ fn vg_spec_run() -> u64 {
         if ph >= U64_ALL - 2 || ph + 2 >= ep_last(vg_sp_epoch) || vg_can_log(vg_sp_epoch, ph + 1) == 1 {
             return 0;
         }
+    }
+    if vt_sx_spec(par) == 1 {
+        vg_sp_pend = 1;              // a streamed verify's child first (node/vt_sx.tl); asked again next step
+        return 0;
     }
     vt_extra_n = 0;
     vt_ctx_epoch = vg_sp_epoch;
