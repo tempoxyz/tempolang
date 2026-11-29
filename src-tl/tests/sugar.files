@@ -16,6 +16,7 @@ tl0c/lex.tl
 tl0c/scope.tl
 tl0c/enum.tl
 tl0c/parse.tl
+x86dec.tl
 tl0c/target_zen4.tl
 tl0c/gen.tl
 tl0c/safety.tl
