@@ -29,6 +29,19 @@ fn d3pf_block() -> u64 {
     return d3pf_txs(hd_hx_t0, hd_hx_n, imp_senders, imp_px_need, d3pf_coinbase());
 }
 
+// The streamed verify's child (node/vt_sx.tl): transactions k0..k1 of its
+// block (first pool slot t0) just placed by node/import.tl imp_sx_grow,
+// their senders set, read ahead as the build child reads its block at begin
+// (node/state_disk3_pfb.tl d3pf_rd_txs; TL_D3_KPF). 0 in any other process.
+fn d3pf_grow(t0: u64, k0: u64, k1: u64) -> u64 {
+    d3_init();
+    d3pf_init();
+    if d3pf_kpf == 0 || d3r_on != 1 || d3c_kid != 1 || imp_senders == 0 || imp_env == 0 || k1 > IMP_MAX_TX || k0 >= k1 {
+        return 0;
+    }
+    return d3pf_rd_txs(t0, k0, k1, imp_senders, 0, d3pf_coinbase());
+}
+
 // TL_D3_SHADOW (node/state_disk3_sh.tl): the block being built is not cut at
 // its deadline (node/import.tl imp_b_deadline), so the shadow child and the
 // validator after it run the same transactions.
