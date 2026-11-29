@@ -53,8 +53,11 @@
 # env:
 #   VAL        validator under test: an sx_validator ELF or a scripts/harness/pack.sh
 #              bundle (default: built from this tree with STATE_FILES=VAL_STATE)
-#   VAL_STATE  disk3 (default), full or xe (built STATE_FILES=xe, run as
-#              full): VAL's backend (a bundle with
+#   VAL_STATE  disk3 (default), full, xe (built STATE_FILES=xe, run as
+#              full) or xe_d3 (xe over disk3: built STATE_FILES=xe
+#              XE_COLD=disk3, run as disk3 with TL_XE=1 and TL_SPLITVAL=0,
+#              docs/engine/state_iface.md section 7; its XP lines must show
+#              the kernel ran, xe_tx > 0): VAL's backend (a bundle with
 #              bin/DATADIR_V2 is disk3; disk2 is retired)
 #   VAL_ENV    extra environment for VAL, e.g. "TL_PIPE=1" (default empty)
 #   REF        the STATE_FILES=full validator ELF that verifies (default: built)
@@ -127,11 +130,12 @@ one "$LOAD" rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.
 # and not, so a commit that changes nothing they read reuses the builds
 TREE=$( { git rev-parse HEAD:src-tl HEAD:seed HEAD:scripts/node-devnet HEAD:scripts/harness; git status --porcelain -- src-tl seed scripts/node-devnet scripts/harness
   git diff HEAD -- src-tl seed scripts/node-devnet scripts/harness; } | sha256sum | cut -c1-12)
-build_val() { # build_val <full|disk3> -> path (cached per input tree)
-  local o=$CACHE/val-$1-$TREE
+build_val() { # build_val <full|disk3|xe|xe_d3> -> path (cached per input tree)
+  local o=$CACHE/val-$1-$TREE st=$1 xc=
+  [ "$1" = xe_d3 ] && st=xe && xc=disk3
   if [ ! -x "$o" ]; then
-    echo "pipe_devnet: building the STATE_FILES=$1 validator (scripts/node-devnet/build-validator.sh)" >&2
-    STATE_FILES=$1 sh scripts/node-devnet/build-validator.sh seed/tlc "$o" >&2
+    echo "pipe_devnet: building the STATE_FILES=$st${xc:+ XE_COLD=$xc} validator (scripts/node-devnet/build-validator.sh)" >&2
+    STATE_FILES=$st XE_COLD=$xc sh scripts/node-devnet/build-validator.sh seed/tlc "$o" >&2
   fi
   echo "$o"
 }
@@ -156,6 +160,14 @@ fi
 # an xe validator (STATE_FILES=xe: the in-memory node proposing through
 # xe's pipeline, src-tl/xe/xe_glue.tl) runs the full state's datadirs
 [ "$VAL_STATE" = xe ] && VAL_STATE=full
+# xe over disk3 runs on disk3's datadir v2, its kernel on (TL_XE=1) and its
+# mempool in the consensus process (TL_SPLITVAL=0: xe's v0 feed takes the
+# arrivals there, src-tl/xe/xe_src.tl xe_src_v0_feed)
+XE_D3=0
+if [ "$VAL_STATE" = xe_d3 ]; then
+  VAL_STATE=disk3; XE_D3=1; export TL_SPLITVAL=0
+  echo " $VAL_ENV " | grep -q ' TL_XE=' || VAL_ENV="TL_XE=1 $VAL_ENV"
+fi
 case $VAL_STATE in disk3|full) ;; *) die "VAL_STATE is disk3, full or xe (disk2 is retired)" ;; esac
 # disk3 opens a datadir v2 (the V2 datadir tool's import)
 v2st() { [ "$1" = disk3 ]; }
@@ -431,6 +443,13 @@ xe_check() {
   if echo "$last" | grep -q ' slow=0 old=0'; then ok "$1: $n proposals through xe's pipeline, $t transactions, none left to the old path or verified as a peer's"
   else bad "$1: xe's last XP line: $last"; fi
   [ "$t" -ge "$TOTAL" ] && ok "$1: xe's blocks hold all $TOTAL transfers" || bad "$1: xe's blocks hold $t of $TOTAL transfers"
+  # xe over disk3: the kernel must have run (xe_tx, the transactions it
+  # took), or xe could fall back to the generic path over disk3 unseen
+  if [ "$XE_D3" = 1 ]; then
+    local k
+    k=$(awk '$1 == "XP" { for (i = 4; i <= NF; i++) { if ($i ~ /^xe_tx=/ && substr($i, 7) + 0 > m) m = substr($i, 7) + 0; if ($i ~ /^x3_hot=/ && substr($i, 8) + 0 > m) m = substr($i, 8) + 0 } } END { print m + 0 }' "$W/$1.out")
+    [ "$k" -gt 0 ] && ok "$1: xe's kernel ran $k transactions over disk3" || bad "$1: xe's kernel ran no transaction over disk3 (xe_tx 0)"
+  fi
 }
 # ---------------------------------------------------------------- steps
 for s in $STEPS; do case $s in 1|2|3|4) ;; *) die "STEPS: 1 2 3 4" ;; esac; done

@@ -25,6 +25,7 @@ xe/xe_seam_node.tl
 # with TL_XE=1 in a STATE_FILES=xe build of scripts/node-build/build.sh
 xe/xe_kern.tl
 xe/xe_idx.tl
+xe/xe_nst_c.tl
 xe/xe_nst.tl
 xe/xe_nb.tl
 xe/xe_shadow.tl

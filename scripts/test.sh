@@ -803,6 +803,16 @@ if [ -f tests/node/ft/run.sh ] && grp val_full && want ft; then
   took ft
 fi
 
+# xe over disk3 (docs/engine/state_iface.md section 7): a lone STATE_FILES=xe
+# XE_COLD=disk3 validator on a datadir v2 (tests/node/pipe_devnet with
+# VAL_STATE=xe_d3, steps 1 and 2): every transfer included through xe's
+# pipeline, its chain imported by the full node with every root checked,
+# and xe's kernel ran (xe_tx > 0).
+if [ -f tests/node/pipe_devnet/run.sh ] && grp xe && want xe_d3 && command -v python3 > /dev/null; then
+  if VAL_STATE=xe_d3 STEPS="1 2" bash tests/node/pipe_devnet/run.sh > "$T/xe_d3.log" 2>&1; then ok "xe_d3 ($(grep -c '^ok ' "$T/xe_d3.log") checks)"; else bad xe_d3 "$(grep FAIL "$T/xe_d3.log" | head -n 3 | tr '\n' ' ')"; fi
+  took xe_d3
+fi
+
 # The xe kernel in the offline builder (tests/node/xe_m1/run.sh): with
 # TL_XE=1 the builder prints the same chain byte for byte on eight inputs
 # (TXG, expiring, a mix with handoffs, all and 55% transferWithMemo, and

@@ -107,6 +107,29 @@ PC="$PC$DEX_MODULES"
 # (STATE_FILES=disk, datadir v1 over store/eng.tl, was deleted, and
 # STATE_FILES=disk2, node/state_disk2.tl over datadir v2, is retired: disk3
 # below is the datadir v2 node, docs/engine/disk3.md.)
+# STATE_FILES=xe: the in-memory (full) state files, or with XE_COLD=disk3
+# disk3's (below: xe's kernel and pipeline reading and writing through
+# disk3's state interface, docs/engine/state_iface.md section 7), plus xe's own files
+# (XE_FILES, src-tl/xe/xe.files in link order: docs/engine/xe_intake.md),
+# which the validator (scripts/node-devnet/build-validator.sh) and the
+# offline builder bench (scripts/node-build/build.sh) link after the node;
+# the files there named *_glue.tl are the validator's glue (XE_GLUE), which
+# build-validator.sh links after node/val_glue.tl in place of
+# node/val_glue_prop.tl.
+XE_FILES=""
+XE_GLUE=""
+if [ "${STATE_FILES:-}" = xe ]; then
+  XE_FILES=$(sed -e 's|#.*||' -e '/^[[:space:]]*$/d' -e '/_glue\.tl[[:space:]]*$/d' -e "s|^|$S/|" "$S/xe/xe.files" | tr '\n' ' ')
+  XE_GLUE=$(sed -e 's|#.*||' -e '/^[[:space:]]*$/d' -e "s|^|$S/|" "$S/xe/xe.files" | grep '_glue\.tl[[:space:]]*$' | tr '\n' ' ' || :)
+  # over disk3, xe's node-state accessors are xe_nst_d3.tl's (disk3's
+  # journal of the open block, no record handles) in place of xe_nst.tl's
+  if [ "${XE_COLD:-}" = disk3 ]; then
+    XE_FILES=$(echo " $XE_FILES " | sed "s| $S/xe/xe_nst.tl | $S/xe/xe_nst_d3.tl |")
+    STATE_FILES=disk3
+  else
+    STATE_FILES=full
+  fi
+fi
 SF_DISK=0
 if [ "${STATE_FILES:-}" = disk2 ]; then echo "sources.sh: STATE_FILES=disk2 is retired: use disk3 (docs/engine/disk3.md)" >&2; exit 2; fi
 # STATE_FILES=disk3: the backend at layer 2 (node/state_disk3.tl over the
@@ -130,20 +153,6 @@ if [ "${STATE_FILES:-}" = disk3 ]; then
     echo 'fn sf_exec_full() -> u64 { return 0; }' > "$SD3/sf_exec.tl"
   fi
   STATE_FILES="$T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_file.tl $T/v2_wal_file.tl $T/uring.tl $T/v2_file_batch.tl $T/v3_pf.tl $T/v3_rt.tl $T/r3_sys.tl $T/r3.tl $T/v3_r3p.tl $S/node/state_disk3.tl $S/node/state_disk3_pf.tl $S/node/state_disk3_pfb.tl $S/node/state_disk3_r3.tl $S/node/state_disk3_pipe.tl $S/node/state_disk3_stx.tl $S/node/state_disk2_rd.tl $S/node/state_disk3_rd.tl $S/node/state_disk3_hot.tl $S/node/state_disk3_rds.tl $S/node/state_disk3_kid.tl $D3XE $S/node/state_disk3_stub.tl $SD3/sf_exec.tl"
-fi
-# STATE_FILES=xe: the in-memory (full) state files, plus xe's own files
-# (XE_FILES, src-tl/xe/xe.files in link order: docs/engine/xe_intake.md),
-# which the validator (scripts/node-devnet/build-validator.sh) and the
-# offline builder bench (scripts/node-build/build.sh) link after the node;
-# the files there named *_glue.tl are the validator's glue (XE_GLUE), which
-# build-validator.sh links after node/val_glue.tl in place of
-# node/val_glue_prop.tl.
-XE_FILES=""
-XE_GLUE=""
-if [ "${STATE_FILES:-}" = xe ]; then
-  XE_FILES=$(sed -e 's|#.*||' -e '/^[[:space:]]*$/d' -e '/_glue\.tl[[:space:]]*$/d' -e "s|^|$S/|" "$S/xe/xe.files" | tr '\n' ' ')
-  XE_GLUE=$(sed -e 's|#.*||' -e '/^[[:space:]]*$/d' -e "s|^|$S/|" "$S/xe/xe.files" | grep '_glue\.tl[[:space:]]*$' | tr '\n' ' ' || :)
-  STATE_FILES=full
 fi
 if [ "${STATE_FILES:-}" = full ]; then
   STATE_FILES="$T/mpt_mem.tl $T/state.tl"

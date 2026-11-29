@@ -19,8 +19,8 @@ FAIL=0
 ok() { echo "ok   $1"; PASS=$((PASS + 1)); }
 bad() { echo "FAIL $1"; FAIL=$((FAIL + 1)); }
 DRV=src-tl/drivers/xe_nst_j.tl
-DRIVER=$DRV XSHIM=src-tl/xe/xe_nst.tl nice sh tests/node/state_disk/build.sh full "$W/jf" > /dev/null
-DRIVER=$DRV XSHIM="src-tl/xe/xe_nst_d3.tl src-tl/tests/xnj_d3.tl" nice sh tests/node/state_disk/build.sh disk3 "$W/j3" > /dev/null
+DRIVER=$DRV XSHIM="src-tl/xe/xe_nst_c.tl src-tl/xe/xe_nst.tl" nice sh tests/node/state_disk/build.sh full "$W/jf" > /dev/null
+DRIVER=$DRV XSHIM="src-tl/xe/xe_nst_c.tl src-tl/xe/xe_nst_d3.tl src-tl/tests/xnj_d3.tl" nice sh tests/node/state_disk/build.sh disk3 "$W/j3" > /dev/null
 V2=1 nice sh scripts/harness/build-datadir.sh "$W/dt2" > /dev/null
 sh src-tl/node/genesis.sh tests/store/vectors/tempo_dev.json - > "$W/g.lines"
 P0=0x20c0000000000000000000000000000000000000

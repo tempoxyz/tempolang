@@ -135,7 +135,7 @@ run_build follower_witness scripts/node-follow/build.sh
 # the validator's other modes, name:VAR=v,VAR=v (each counts as a build of
 # its own; their files join node.files, so a file only one mode links is
 # metered and ratcheted like the rest)
-VMODES="validator_pipe:PIPE_PROPOSE=1 validator_xe:STATE_FILES=xe validator_disk3:STATE_FILES=disk3 validator_disk3_xe:STATE_FILES=disk3,D3_XE=1 validator_disk3_pipe:STATE_FILES=disk3,D3_XE=1,PIPE_PROPOSE=1"
+VMODES="validator_pipe:PIPE_PROPOSE=1 validator_xe:STATE_FILES=xe validator_disk3:STATE_FILES=disk3 validator_disk3_xe:STATE_FILES=disk3,D3_XE=1 validator_disk3_pipe:STATE_FILES=disk3,D3_XE=1,PIPE_PROPOSE=1 validator_xe_d3:STATE_FILES=xe,XE_COLD=disk3"
 # (all at once: each only reads the tree and writes its own log)
 BUILDS="validator follower follower_witness"; pids=""
 for m in $VMODES; do

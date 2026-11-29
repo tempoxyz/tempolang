@@ -62,58 +62,24 @@ const XN_NOREC = 18446744073709551615;
     return if_rec;
 }
 
-// The record of slot k32 of a20, 0 when there is none yet.
-@span(a20, 20, k32, 32) fn xn_find(a20: u64, k32: u64) -> u64 {
-    return state_hint_find(a20, k32);
-}
 
-// 1 when the account at a20 exists (a record that is not deleted).
-@span(a20, 20) fn xn_exists(a20: u64) -> u64 {
-    if state_exists(a20) != 0 {
-        return 1;
-    }
-    return 0;
-}
 
-// The configuration commitment of the account at a20 (TIP-1111, T14+; zero
-// for none) into out32. 1 when the state answered.
-@span(a20, 20, out32, 32) fn xn_cc(a20: u64, out32: u64) -> u64 {
-    if state_config_commitment(a20, out32) != IF_OK {
-        return 0;
-    }
-    return 1;
-}
 
-// The trie key t32 = keccak256(k32) of slot key k32, for the next write
-// that makes k32's record (it would hash it again otherwise).
-@total @span(k32, 32, t32, 32) fn xn_offer(k32: u64, t32: u64) -> u64 {
-    return state_hslot_offer(k32, t32);
-}
 
-// The account at a20: its nonce (if_nonce) and whether it has code, as
-// 2 * nonce + (code != empty); the balance and code hash into the 64 bytes
-// at b. U64 max when the state did not answer.
-@span(a20, 20, b, 64) fn xn_acct(a20: u64, b: u64) -> u64 {
-    if state_account(a20, b, b + 32) != IF_OK {
-        return 18446744073709551615;
-    }
-    let n = if_nonce;
-    if n > 4611686018427387903 {
-        n = 4611686018427387903;
-    }
-    let c = 0;
-    // keccak256 of empty code: c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470
-    if load64(b + 32) != 0x3c23f7860146d2c5 || load64(b + 40) != 0xc003c7dcb27d7e92 || load64(b + 48) != 0x3b2782ca53b600e5 || load64(b + 56) != 0x70a4855d04d8fa7b {
-        c = 1;
-    }
-    return 2 * n + c;
-}
 
 // The open block's journal (store/v3_rt.tl: one record per write, in
 // write order, truncated by a revert): its length.
 fn xn_jn() -> u64 {
     xn_d3_own();
-    return v3t_jn;
+    // state.tl's journal holds at most ST_J_CAP (4,194,304) records and its
+    // consumers' walks are sized to it; disk3's open block may journal up
+    // to V3T_JMAX (8,388,608): halt rather than hand them a longer one
+    let n = v3t_jn;
+    if n > 4194304 {
+        exit(95);
+        return 0;
+    }
+    return n;
 }
 
 // The journal is the owner's (L's): a forked process halts (93).
