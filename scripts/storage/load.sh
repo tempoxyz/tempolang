@@ -347,6 +347,13 @@ EOF
     sb_emit "${ax}_$phase" "$impl" "$ds" "$m" "$v" "$u"
   done < "$out/sum-$phase"
 done
+# LOAD_CHAIN=<file>: the node's chain over its RPC before it stops
+# (scripts/engine/xe_chain.sh: <file> and <file>.br), for a full
+# validator's import of it (scripts/engine/xe_box.sh verify)
+if [ -n "${LOAD_CHAIN:-}" ] && ! node_gone "the chain's read"; then
+  bash "$SB_ROOT/scripts/engine/xe_chain.sh" "$url" "$LOAD_CHAIN" > "$LOAD_CHAIN.log" 2>&1 ||
+    echo "storage: load $impl $ds: the chain's read failed ($LOAD_CHAIN.log)" >&2
+fi
 sb_stop; stopped=1; reap
 [ $ok = 1 ] || { echo "storage: load $impl $ds not ready (log $log):" >&2; tail -5 "$log" >&2; }
 sb_emit $ax "$impl" "$ds" oom "$SB_OOM" bool
