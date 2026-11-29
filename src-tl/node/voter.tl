@@ -702,13 +702,9 @@ var vt_hm: [u64; 10];
     if e == 0 { rt_fatal(70); return 0; }
     return e + 32;
 }
-@trusted("rcw_res is assigned only in rcw_state (node/propose.tl), to rcw_job(p), an RCW_SZ-byte job in the ring rcw_start maps (never unmapped), when rcw_state returns 1: its word at 24, the job's IF_* result; halts on 0") fn vtx_rcw_code() -> u64 {
+@trusted("rcw_res is assigned only in rcw_state (node/propose.tl), to rcw_job(p), an RCW_SZ-byte job in the ring rcw_start maps (never unmapped), when rcw_state returns 1: the job's bytes (word 3 its IF_* result, bytes 32..52 the recovered sender); halts on 0") @span(return, RCW_SZ) fn vtx_rcw_res() -> u64 {
     if rcw_res == 0 { rt_fatal(70); return 0; }
-    return load64(rcw_res + 24);
-}
-@trusted("rcw_res is assigned only in rcw_state (node/propose.tl), to rcw_job(p), an RCW_SZ-byte job in the ring rcw_start maps (never unmapped), when rcw_state returns 1: its bytes 32..52, the recovered sender; halts on 0") @span(return, 20) fn vtx_rcw_from() -> u64 {
-    if rcw_res == 0 { rt_fatal(70); return 0; }
-    return rcw_res + 32;
+    return rcw_res;
 }
 fn vt_mempool_hints(hdr: u64) -> u64 {
     let t0 = imp_now_us();
@@ -772,9 +768,9 @@ fn vt_mp_hints(hdr: u64) -> u64 {
                 if s < MP_N {
                     rs = vtx_rcw_state(s);
                 }
-                if rs == 1 && vtx_rcw_code() == IF_OK {
+                if rs == 1 && mem_ld64(vtx_rcw_res(), VT_RW_W, 3) == IF_OK {
                     vtx_hint_flag(k, 0);
-                    mem_copy(vtx_hint_from(k), vtx_rcw_from(), 20);
+                    rlp_copy(vtx_hint_from(k), mem_sl(vtx_rcw_res(), RCW_SZ, 32, 20), 20);
                     got = wadd(got, 1);
                     vt_n_rwhint = wadd(vt_n_rwhint, 1);
                     vt_hm_n(2, 1);
