@@ -132,6 +132,7 @@ var d3c_pre_ops: u64;
 var d3c_pre_rbytes: u64;
 var d3c_clm_ns: u64;               // the child: its claim's view (d3r_start), ns
 var d3c_clm_rl: u64;               // the child: 1 when that view loaded another generation's index
+var d3c_clm_t: u64;                // the child: when its claim ended (r3s_now)
 var d3c_nops: [u64; 1];            // ops the last d3c_ring_apply / d3c_xapply put into the base (an array: no stored scalar, node/state_disk3_par.tl d3w_v)
 
 // Counters: 0 arms, 1 refusals, 2 slots handed as ring entries, 3 slots
@@ -139,7 +140,8 @@ var d3c_nops: [u64; 1];            // ops the last d3c_ring_apply / d3c_xapply p
 // 8 their records; the child's 9 base ns, 10 base ops, 11 ring bytes
 // copied, 12 path slots, 13 of them ring entries; 14 children killed by a
 // commit off their path, 15 path slots committed since the last arm; the
-// child's 16 claim view ns, 17 1 when it loaded another index.
+// child's 16 claim view ns, 17 1 when it loaded another index, 18 ns
+// since its claim ended, 19 its reads that missed the table (store reads).
 @total fn d3c_stat(i: u64) -> u64 {
     if i == 0 {
         return d3c_n_arm;
@@ -191,6 +193,12 @@ var d3c_nops: [u64; 1];            // ops the last d3c_ring_apply / d3c_xapply p
     }
     if i == 17 {
         return d3c_clm_rl;
+    }
+    if i == 18 {
+        return wsub(r3s_now(), d3c_clm_t);
+    }
+    if i == 19 {
+        return d3r_n_miss;
     }
     return d3c_nc;
 }
@@ -602,6 +610,7 @@ fn d3c_claim(a: D3cArmed) -> u64 {
     }
     d3c_wp0 = d3r_base_end();
     d3c_pre_ns = wsub(r3s_now(), t0);
+    d3c_clm_t = r3s_now();
     return 0;
 }
 

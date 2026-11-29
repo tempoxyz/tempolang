@@ -115,12 +115,16 @@ var d3r_n_bfail: u64;
 // slot's value with its low bit flipped).
 var d3r_cchk: u64;
 var d3r_k_cchk: [u8; 16] = "TL_D3R_CCHK=";
-// The split mempool process's reader (node/state_disk3.tl d3_rd sets
-// d3r_mp): with TL_D3R_SCAN=1 (default; 0 off) its store view keeps no
-// union of the layers (store/v2_delta.tl v2l_rd_scan): its misses, a few
-// dozen a block, search the layers one by one, and moving the view at a
-// pin no longer merges each new layer's every entry into a union (13% of
-// that process's CPU at 150k offered).
+// Every forked reader (the split mempool process, node/state_disk3.tl d3_rd
+// sets d3r_mp; the build child, state_disk3_kid.tl; verifier workers,
+// state_disk3_par.tl; xe's readers): with TL_D3R_SCAN=1 (default; 0 off)
+// its store view keeps no union of the layers (store/v2_delta.tl
+// v2l_rd_scan): its misses search the layers one by one, and moving the
+// view no longer merges each new layer's every entry into a union (13% of
+// the mempool process's CPU at 150k offered). A child's claim took the
+// view with the union rebuilt from every layer since the last merge
+// (v2lu_rebuild: its finalized layers are fewer than the validator's
+// view it inherited), quadratic in the layers: 0.2-463 ms a claim.
 var d3r_mp: u64;
 var d3r_scan: u64;
 var d3r_k_scan: [u8; 16] = "TL_D3R_SCAN=";
@@ -360,7 +364,7 @@ fn d3r_start(slot: u64) -> u64 {
         return 0;
     }
     v2e_finonly = 1;
-    if d3r_mp == 1 && d3s_env(bufaddr(d3r_k_scan), 12, d3_env_read(), 1) != 0 {
+    if d3s_env(bufaddr(d3r_k_scan), 12, d3_env_read(), 1) != 0 {
         d3r_scan = v2l_rd_scan();
     }
     sd2r_start(slot);

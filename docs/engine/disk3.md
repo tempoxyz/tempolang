@@ -300,6 +300,15 @@ It replays nothing: the state stream (`ovl_mirror2*`, here) carries only the com
 the pool reclassifies on the block's state. has_storage over private writes that zeroed stored slots
 answers 1 without listing the store (`d3r_n_hs1`; only admission's simulated CREATEs ask).
 
+**No union in forked readers.** Every forked reader (the split mempool process, the build child,
+verifier workers, xe's readers) takes its store view without the layers' union (store/v2_delta.tl
+`v2l_rd_scan`, set in node/state_disk3_rd.tl `d3r_start`; TL_D3R_SCAN=0 keeps the union): a view
+takes only the layers' ids and a miss searches the layers one by one. With the union, a child's claim
+rebuilt it from every layer since the last merge (its finalized layers are fewer than the view it
+inherited from the validator), quadratic in the layers: 0.2-463 ms a claim, median 102-143 ms, on
+AWS. The driver's "kid" line (claim_us, run_us, misses) shows no cost on its small blocks: over 630
+children, claims 223 us against 197 us, the rest 403 against 323 us (union first, noise).
+
 ## 4. Roots through r3 (TL_D3_R3=1, node/state_disk3_r3.tl)
 
 `d3_close(out32)` is the one call that roots: "the root of the state at the current position". With

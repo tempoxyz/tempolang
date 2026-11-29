@@ -64,6 +64,8 @@ var dkc_slots: u64;
 var dkc_rslots: u64;
 var dkc_clm_ns: u64;              // the children's claim views (d3r_start), ns
 var dkc_clm_rl: u64;              // the claims that loaded another generation's index
+var dkc_run_ns: u64;              // the children's time from their claim's end to their write set
+var dkc_miss: u64;                // their reads that missed the table
 var dkc_wbytes: u64;
 // the watchers (TL_D3C_T=2)
 const DKC_NK = 17408;             // keys at most: 256 accounts, 256 x 64 slots, 512 genesis slots
@@ -161,6 +163,8 @@ fn d_kid_end(step: u64) -> u64 {
     }
     pf_w64(c, DKC_CB, 72, d3c_stat(16));
     pf_w64(c, DKC_CB, 80, d3c_stat(17));
+    pf_w64(c, DKC_CB, 88, d3c_stat(18));
+    pf_w64(c, DKC_CB, 96, d3c_stat(19));
     if wn > DKC_WB {
         exit(84);
     }
@@ -583,15 +587,17 @@ fn d_kid(step: u64) -> u64 {
     dkc_rslots = wadd(dkc_rslots, pf_r64(c, DKC_CB, 64));
     dkc_clm_ns = wadd(dkc_clm_ns, pf_r64(c, DKC_CB, 72));
     dkc_clm_rl = wadd(dkc_clm_rl, pf_r64(c, DKC_CB, 80));
+    dkc_run_ns = wadd(dkc_run_ns, pf_r64(c, DKC_CB, 88));
+    dkc_miss = wadd(dkc_miss, pf_r64(c, DKC_CB, 96));
     dkc_wbytes = wadd(dkc_wbytes, wn);
     dkc_loaded = wadd(dkc_loaded, 1);
     return 1;
 }
 
 // "kid forks= loaded= moved= hs= other= last= slots= ring= pre_us= pre_ops=
-// ring_bytes= ws_bytes= export_ops= export_us= refused= claim_us= reloads=" once (the shim's
+// ring_bytes= ws_bytes= export_ops= export_us= refused= claim_us= reloads= run_us= misses=" once (the shim's
 // eng_kept_fast, right after the random phase).
-var dkc_words: [u8; 192] = "kid forks=| loaded=| moved=| hs=| other=| last=| slots=| ring=| pre_us=| pre_ops=| ring_bytes=| ws_bytes=| export_ops=| export_us=| refused=| claim_us=| reloads=|";
+var dkc_words: [u8; 208] = "kid forks=| loaded=| moved=| hs=| other=| last=| slots=| ring=| pre_us=| pre_ops=| ring_bytes=| ws_bytes=| export_ops=| export_us=| refused=| claim_us=| reloads=| run_us=| misses=|";
 fn dkc_line() -> u64 {
     dkw_line();
     if dkc_on == 0 || dkc_said == 1 {
@@ -604,12 +610,12 @@ fn dkc_line() -> u64 {
     }
     let k = 0;
     let i = 0;
-    while k < 17 fuel 17 {
-        while i < 192 && dkc_words[i] != '|' fuel 192 {
+    while k < 19 fuel 19 {
+        while i < 208 && dkc_words[i] != '|' fuel 208 {
             put(dkc_words[i]);
             i = i + 1;
         }
-        if i < 192 {
+        if i < 208 {
             i = i + 1;
         }
         put_num(dkc_val(k));
@@ -699,6 +705,12 @@ fn dkc_val(k: u64) -> u64 {
     }
     if k == 16 {
         return dkc_clm_rl;
+    }
+    if k == 17 {
+        return dkc_run_ns / 1000;
+    }
+    if k == 18 {
+        return dkc_miss;
     }
     return d3c_stat(1);
 }
