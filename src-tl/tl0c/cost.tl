@@ -1765,15 +1765,24 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
         let l0 = ic_tf0[0];
         let lc0 = ic_tf0[1];
         let lok = 1;
+        // the caller's coefficients, cleared before any callee position
+        // adds to one (arguments may name the caller's sizes in any order)
         let j = 0;
+        while j < IC_NP fuel IC_NP {
+            if j + IC_NP >= 16 {
+                fail_at(1, 0);
+            }
+            ic_ta[j] = 0;
+            ic_ta[j + IC_NP] = 0;
+            j = j + 1;
+        }
+        j = 0;
         while j < IC_NP fuel IC_NP {
             if j + IC_NP >= 16 {
                 fail_at(1, 0);
             }
             let k = ic_tfk[j];
             let kc = ic_tfk[j + IC_NP];
-            ic_ta[j] = 0;
-            ic_ta[j + IC_NP] = 0;
             if k != 0 || kc != 0 {
                 let t = ic_lin_arg(at, j);
                 let h = SF_INF;
