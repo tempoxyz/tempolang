@@ -419,7 +419,8 @@ state entries (19 precompiles alone ~2.3 us) to validate a transfer whose answer
 
 **Fast path** (`src-tl/node/adm_fast.tl`, on by default, TL_ADM_FAST=0 off): pl_exec first asks af_admit, which
 accepts txgen's tip20 shape when it verifies every condition hd_aa accepts it under (one call, value 0, plain
-secp256k1 signature, pathUSD fee token, expiring nonce, fork T12-T13; chain id, fees, gas limit and cap, intrinsic
+secp256k1 signature, pathUSD fee token, expiring nonce, fork T12-T15, from T14 a sender whose config
+commitment is zero (its root key not retired); chain id, fees, gas limit and cap, intrinsic
 gas, valid_before/after and the 300 s nonce window from the tx and the head env), with the per-head facts read once
 per head key (pathUSD's currency, pause flag and ALLOW_ALL transfer policy, the beneficiary's validator token, the
 nonce ring's slot), the sender's code and pathUSD balance once per head (a 16,384-entry cache), and per tx only
