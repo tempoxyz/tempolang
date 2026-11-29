@@ -36,7 +36,7 @@ for sf in select:pp_xbegin execute:pp_xbuild post:pp_post attach:pp_attach seal:
   s=${sf%%:*}; f=${sf#*:}
   awk -v s="$s" -v f="$f" '$1 == s && $2 == f { k = 1 } END { exit !k }' "$T/out" || die "list: no stage $s on $f"
 done
-awk '$1 == "total" { t = $NF + 0 } END { exit !(t > 0 && t <= 10) }' "$T/out" || die "list: the stages' targets sum over 10 us/tx"
+awk '$1 == "total" { t = $NF + 0 } $1 ~ /^total/ && $NF + 0 > 10 { o = 1 } END { exit !(t > 0 && t <= 10 && !o) }' "$T/out" || die "list: a pipeline's stage targets sum over 10 us/tx"
 pass "list (every stage on its function, targets <= 10 us/tx)"
 
 $B --strict "$D/load_d3pk.log" "$D/bench_d3pp.log" > "$T/out" 2>&1 || die "fixture over a ratchet"

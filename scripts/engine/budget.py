@@ -186,6 +186,14 @@ def kv(toks):
     return d
 
 
+def pipeline(b):
+    # Two pipelines carry budgets: the pipelined propose (node/pipe*.tl,
+    # val_glue.tl; its logs have PP lines) and xe's (src-tl/xe, stages named
+    # xe_*; its logs have XP lines). Each one's targets sum to at most the
+    # 10 us/tx serial step on its own, and a log measures only its pipeline.
+    return 'xe' if b['stage'].startswith('xe_') else 'pp'
+
+
 def parse_log(path):
     P, PP, PD, F, XP = {}, {}, {}, [], {}
     prev = None
@@ -229,7 +237,7 @@ def parse_log(path):
                 recs_f.append({'n': n, 'F': d})
         if last is None or n > last:
             last = n
-    return {'piped': bool(PP) or bool(XP), 'p': recs_p, 'f': recs_f}
+    return {'piped': bool(PP) or bool(XP), 'pipes': ({'pp'} if PP else set()) | ({'xe'} if XP else set()), 'p': recs_p, 'f': recs_f}
 
 
 def value(alts, rec):
@@ -248,6 +256,8 @@ def value(alts, rec):
 def measure(b, logs, skip, min_txs):
     vals = []
     for lg in logs:
+        if pipeline(b) not in lg['pipes']:
+            continue
         if b['family'] == 'F':
             recs = lg['f']
         else:
@@ -320,8 +330,11 @@ def main(argv):
         print('%-16s %-22s %7s %8s  %-28s %s' % ('stage', 'function', 'target', 'ratchet', 'where', 'field / per'))
         for b in budgets:
             print('%-16s %-22s %7.2f %8.2f  %-28s %s / %s' % (b['stage'], b['fn'], b['us_tx'], b['ratchet'], b['where'], b['field'], b['per']))
-        tot = sum(b['us_tx'] for b in budgets if '.' not in b['stage'])
-        print('%-16s %-22s %7.2f' % ('total', '(stages, not parts)', tot))
+        for pl, name in (('pp', 'total'), ('xe', 'total.xe')):
+            sel = [b for b in budgets if pipeline(b) == pl]
+            if sel or pl == 'pp':
+                tot = sum(b['us_tx'] for b in sel if '.' not in b['stage'])
+                print('%-16s %-22s %7.2f' % (name, '(stages, not parts)', tot))
         return 0
     if not files:
         print('budget: no logs (usage: budget.py [--gap] LOG...)', file=sys.stderr)
@@ -340,6 +353,10 @@ def main(argv):
     if not logs:
         print('budget: FAIL: no pipelined log among %d' % len(files), file=sys.stderr)
         return 2
+    present = set()
+    for lg in logs:
+        present |= lg['pipes']
+    budgets = [b for b in budgets if pipeline(b) in present]
     print('budget: %d pipelined run(s), blocks over %d, full blocks (per >= %d), median us per transaction'
           % (len(logs), a['skip'], a['min_txs']))
     if a['gap']:
