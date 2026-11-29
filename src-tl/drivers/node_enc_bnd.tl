@@ -57,22 +57,13 @@ var neb_nm: [u8; 152] = "tx      decoded canon   big     runs    classed n_none 
     mp_raw[0] = p;
     mp_cap[0] = len;
     mp_len[0] = len;
-    let keep = pr_sel[0];
-    let keepn = pr_nsel;
-    pr_sel[0] = 0;
-    pr_nsel = 1;
-    pr_fee_own(0, 0);              // a block only to decode: no beneficiary to resolve (as pipe.tl's no-block path)
-    let bl = pr_block(0, 0, bufaddr(pr_zero), bufaddr(pr_eroot), bufaddr(pr_eroot), bufaddr(pr_zero), 0);
-    pr_nsel = keepn;
-    pr_sel[0] = keep;
-    if vt_decode(pr_buf, bl) != 0 {
+    pr_p = 0;
+    pr_item(0);                     // alone, as a block's list item
+    let t = vt_decode_tx(pr_buf, pr_p);
+    if t == 0 {
         return POOL;
     }
-    let txs = fld(0, B_TXS);
-    if pool_l(txs) != 1 {
-        return POOL;
-    }
-    return pool_v(txs);
+    return t;
 }
 
 @span(j, RCW_SZ) fn neb_clear(j: u64) -> u64 {
@@ -92,9 +83,6 @@ var neb_nm: [u8; 152] = "tx      decoded canon   big     runs    classed n_none 
     hd_init();
     mp_enable();
     rcw_base = nd_mmap_shared(RCW_RING);
-    if imp_p_hash == 0 {
-        imp_p_hash = nd_alloc(32);      // the parent record pr_block reads
-    }
     if argc() > 1 {
         neb_argv(1);
         eb_fault = wsub(neb_arg[0], 48);

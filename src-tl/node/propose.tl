@@ -2110,35 +2110,30 @@ fn rcw_worker(w: u64, armed: PdArmed) -> u64 {
     mp_raw[0] = j + RCW_HDR;
     mp_cap[0] = len;                 // the job holds len bytes there (mp_raw_of)
     mp_len[0] = len;
-    let keep = pr_sel[0];
-    let keepn = pr_nsel;
-    pr_sel[0] = 0;
-    pr_nsel = 1;
-    let bl = pr_block_decode(0, 0, bufaddr(pr_zero), bufaddr(pr_eroot), bufaddr(pr_eroot), bufaddr(pr_zero), 0);
-    pr_nsel = keepn;
-    pr_sel[0] = keep;
+    // decoded alone, as a block's list item (pr_item), not inside a
+    // one-transaction block: nothing here reads a header, and vt_decode's
+    // seal re-encoded and hashed one (~600 bytes) for every job
+    pr_p = 0;
+    pr_item(0);
     let rc = 2;
     store8(j + 56, 0);
     store8(j + 57, 0);
     store64(j + RCW_C_HF, 0);
     store64(j + RCW_A_ON, 0);
-    if vt_decode(pr_buf, bl) == 0 {
-        let txs = fld(0, B_TXS);
-        if pool_l(txs) == 1 {
-            let t = pool_v(txs);
-            if load8(j + 58) == 1 {
-                rc = IF_OK;          // the sender came with the job (a 0x76 one's not through a keychain)
-            } else {
-                rc = recover_sender(t, j + 32);
-                if TxType(pool_o(t)) == TxType.Tempo && rc == IF_OK && sg_user != 0 {
-                    store8(j + 56, 1);
-                    store8(j + 57, sg_prim & 255);   // (an SG_* type)
-                    mem_copy(j + 64, sh_buf + 64, 20);
-                }
+    let t = vt_decode_tx(pr_buf, pr_p);
+    if t != 0 {
+        if load8(j + 58) == 1 {
+            rc = IF_OK;              // the sender came with the job (a 0x76 one's not through a keychain)
+        } else {
+            rc = recover_sender(t, j + 32);
+            if TxType(pool_o(t)) == TxType.Tempo && rc == IF_OK && sg_user != 0 {
+                store8(j + 56, 1);
+                store8(j + 57, sg_prim & 255);   // (an SG_* type)
+                mem_copy(j + 64, sh_buf + 64, 20);
             }
-            if rc == IF_OK {
-                rcw_cls(t, j, len);
-            }
+        }
+        if rc == IF_OK {
+            rcw_cls(t, j, len);
         }
     }
     store8(j + 58, 0);
