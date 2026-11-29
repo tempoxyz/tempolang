@@ -18,6 +18,11 @@
 # docs/engine/xe_intake.md; v0 datadirs as full) when set. With an ELF and no
 # STATE_FILES, the ELF says: disk3 when it holds node/state_disk3.tl's
 # messages, else full.
+# STATE_FILES=xe with XE_COLD=disk3: xe over disk3 (docs/engine/state_iface.md
+# section 7), built STATE_FILES=xe XE_COLD=disk3 (or the given ELF) and packed
+# as a v2 bundle (disk3's datadir tool, bin/DATADIR_V2) marked bin/XE_D3, so
+# the front runs it with xe's defaults (scripts/harness/tempo: TL_XE=3
+# TL_XE_SRC=1 TL_V3_PF=1 TL_PAR=0 TL_WARM_BUILD=0).
 # PIPE_PROPOSE=1 builds the pipelined validator
 # (node/pipe.tl; build-validator.sh) and marks the bundle (bin/PIPE), so the
 # front runs it with TL_PIPE=1 unless TL_PIPE is set; with an ELF given,
@@ -32,6 +37,12 @@ if [ -z "${STATE_FILES:-}" ]; then
   if [ -n "$ELF" ] && ! grep -aq 'state_disk3: no store (the F line) opened' "$ELF"; then STATE_FILES=full; fi
 fi
 case $STATE_FILES in disk3|full|xe) ;; *) echo "pack.sh: STATE_FILES=$STATE_FILES: disk3, full or xe (disk2 is retired, disk was deleted)" >&2; exit 2;; esac
+XE_D3=0
+case ${XE_COLD:-} in
+  "") ;;
+  disk3) [ "$STATE_FILES" = xe ] || { echo "pack.sh: XE_COLD=disk3 needs STATE_FILES=xe" >&2; exit 2; }; XE_D3=1 ;;
+  *) echo "pack.sh: XE_COLD=$XE_COLD: disk3 or unset" >&2; exit 2 ;;
+esac
 export STATE_FILES
 if [ -z "$ELF" ]; then
   ELF=$W/sx_validator_full
@@ -42,10 +53,11 @@ fi
 [ ! -f "$ELF.syms" ] || cp "$ELF.syms" "$OUT.syms"
 cp "$ELF" "$B/bin/sx_validator_full"
 [ "${PIPE_PROPOSE:-0}" != 1 ] || echo 1 > "$B/bin/PIPE"
+[ "$XE_D3" != 1 ] || echo 1 > "$B/bin/XE_D3"
 # STATE_FILES=disk3: the node opens datadir v2, so the tool is v2's and
 # tl-datadir makes v2 datadirs (bin/DATADIR_V2); a full bundle makes v0
 # datadirs, which need no tool
-if [ "$STATE_FILES" = disk3 ]; then
+if [ "$STATE_FILES" = disk3 ] || [ "$XE_D3" = 1 ]; then
   (cd "$R" && sh scripts/harness/build-datadir.sh "$B/bin/datadir_tool")
   echo 3 > "$B/bin/DATADIR_V2"
   chmod 0755 "$B/bin/datadir_tool"
