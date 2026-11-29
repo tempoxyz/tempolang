@@ -6335,6 +6335,7 @@ var imp_sx_ts: [u8; 16];           // the nap's timespec
 var imp_sx_naps: u64;              // the child: naps waiting for parts
 var imp_sx_t1: u64;                // and when the stream ended (us, imp_now_us)
 var imp_sx_dec: u64;               // wip knob (TL_SXD, default 1; node/vt_sx.tl vsx_cfg): imp_sx_grow decodes what it places
+var imp_sx_rq: u64;                // the streamed child stages its receipts (imp_rq_put) and roots them at the block's end (imp_rq_roots), as a verify with the roots verifier stages them: node/vt_sx.tl vsx_child (TL_SXRQ)
 // diagnostics (wip): the child's split (node/vt_sx.tl sxc=): 0 batches, 1
 // wait us, 2 placement us (with senders), 3 sender us (jobs, recoveries),
 // 4 read ahead us, 5 ftk us, 6 exec us, 7 receipt us, 8 placement faults,
@@ -6727,7 +6728,7 @@ var imp_sx_txroot: [u8; 32];
         store8(bl + i, 0);
         i = i + 1;
     }
-    if (imp_rq == 1 && imp_build == 0 && imp_sx_on == 0) || (imp_build == 1 && imp_b_defer == 1) {
+    if (imp_rq == 1 && imp_build == 0 && imp_sx_on == 0) || (imp_build == 1 && imp_b_defer == 1) || (imp_sx_on == 1 && imp_sx_rq == 1) {
         imp_rq_on = 1;
         imp_rq_n = 0;
         imp_rq_cnt = 0;
@@ -6981,9 +6982,17 @@ var imp_sx_txroot: [u8; 32];
     if imp_sx_on == 1 {
         imp_sx_dg[13] = imp_now_us();
         imp_b_gas = imp_gas_sum;
-        imp_trie_open = 0;
-        if trie_root(imp_b_rroot_m()) != IF_OK {
-            return U_TRIE;
+        if imp_rq_on == 1 {
+            // the staged receipts' root and bloom in one pass
+            imp_rq_on = 0;
+            if imp_rq_roots(imp_rq_m(), imp_rq_cnt, imp_b_rroot_m(), imp_bloom_m()) != 0 {
+                return U_TRIE;
+            }
+        } else {
+            imp_trie_open = 0;
+            if trie_root(imp_b_rroot_m()) != IF_OK {
+                return U_TRIE;
+            }
         }
         imp_sx_dg[14] = imp_now_us();
         return 0;

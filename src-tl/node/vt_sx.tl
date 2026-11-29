@@ -122,6 +122,15 @@ var vsx_k_env: [u8; 8] = "TL_SX=";
 var vsx_fresh: u64;                // wip knob (TL_SXF, default 1): the child drops its parent's exec tables (exec/state.tl sx_fresh)
 var vsx_k_fr: [u8; 8] = "TL_SXF=";
 var vsx_k_dec: [u8; 8] = "TL_SXD=";
+var vsx_rq: u64;                   // wip knob (TL_SXRQ, default 0: slower on tests/node/tlnet/sx.sh, 1.0 + 2.8 against 1.2 + 1.0 us/tx in the loop and the root): the child stages its receipts (node/import.tl imp_sx_rq)
+var vsx_k_rq: [u8; 8] = "TL_SXRQ=";
+var vsx_ptx: u64;                  // wip knob (TL_SXTR, default 1): the validator roots the transactions list, the child does not (ring word 4)
+var vsx_k_tr: [u8; 8] = "TL_SXTR=";
+var vsx_txp: u64;                  // this stream's list root: 0 the child's, 1 the validator's to make, 2 made (vsx_txr)
+var vsx_txr: [u8; 32];
+var vsx_us_ltr: u64;               // its time (us)
+var vsx_sp: [u64; 16];             // diagnostics (wip): the child's words at result bytes 1408 (the vx line's sxp=)
+var vsx_m_p: [u8; 8] = " sxp=";
 
 @total fn vsx_cfg() -> u64 {
     if vsx_cfg_done == 0 {
@@ -129,6 +138,8 @@ var vsx_k_dec: [u8; 8] = "TL_SXD=";
         vsx_on = imp_env(bufaddr(vsx_k_env), 6, 0);
         vsx_fresh = imp_env(bufaddr(vsx_k_fr), 7, 1);
         imp_sx_dec = imp_env(bufaddr(vsx_k_dec), 7, 1);
+        vsx_rq = imp_env(bufaddr(vsx_k_rq), 8, 0);
+        vsx_ptx = imp_env(bufaddr(vsx_k_tr), 8, 1);
         if vsx_on > 2 {
             vsx_on = 0;
         }
@@ -166,6 +177,54 @@ var vsx_k_dec: [u8; 8] = "TL_SXD=";
         vsx_n_speca = wadd(vsx_n_speca, 1);
     }
     return 0;
+}
+
+// The transactions root of the stream's vsx_k items in the ring (each a
+// block list item: a typed transaction's RLP string, a legacy one's list;
+// the trie's value is its EIP-2718 bytes, the item less a string's
+// header), into out32: IF_OK, else an error (an index the ring does not
+// hold). The validator's, while it waits for the child (vt_sx_want).
+@grant(decode) @span(out32, 32) fn vsx_list_root(out32: u64) -> u64 {
+    let s = trie_begin();
+    if s != IF_OK {
+        return s;
+    }
+    let q = imp_sx_m();
+    let n = vsx_k;
+    let k = 0;
+    while k < n && k < IMP_SX_MAXTX fuel IMP_SX_MAXTX {
+        let at = mem_ld64(q, 23396864, IMP_SX_IDX / 8 + 2 * k);
+        let mi = mem_ld64(q, 23396864, IMP_SX_IDX / 8 + 2 * k + 1);
+        if at < IMP_SX_TXB || mi == 0 || mi > IMP_SX_TXCAP {
+            return U_CAP;
+        }
+        if at - IMP_SX_TXB > IMP_SX_TXCAP - mi {
+            return U_CAP;
+        }
+        let it = mem_sl(q, IMP_SX_SZ, at, mi);
+        let b0 = mem_ld8(it, mi, 0);
+        let hn = 0;
+        if b0 < 0xc0 {
+            hn = 1;
+            if b0 >= 0xb8 {
+                hn = 1 + (b0 - 0xb7);
+            }
+        }
+        if hn >= mi {
+            return U_CAP;
+        }
+        let vn = mi - hn;
+        let v = mem_sl(it, mi, hn, vn);
+        enc_init();
+        enc_u64(k);
+        let kl = wp;
+        s = trie_put(enc_at(0, kl), kl, v, vn);
+        if s != IF_OK {
+            return s;
+        }
+        k = k + 1;
+    }
+    return trie_root(out32);
 }
 
 // The live child gone: killed when still running, reaped, its slot given back.
@@ -277,6 +336,8 @@ fn vsx_reap() -> u64 {
     vsx_set(1, 0);
     vsx_set(2, 0);
     vsx_set(3, vsx_gen);
+    vsx_set(4, 0);
+    vsx_txp = 0;
     vsx_rset(0, 0);
     vsx_set(0, 1);
     vsx_k = 0;
@@ -455,6 +516,8 @@ fn vsx_reap() -> u64 {
 }
 
 // The final part: digest d, count total.
+// Budget: today's static bound, ratchets down (the ring's words and vsx_drop).
+@insns(2195)
 @span(d, 32) fn vt_sx_end(d: u64, total: u64) -> u64 {
     if vsx_live == 0 {
         return 0;
@@ -466,6 +529,13 @@ fn vsx_reap() -> u64 {
     }
     mem_copy(bufaddr(vsx_dig), d, 32);
     mem_copy(vsx_rdig(), d, 32);
+    // the list's root is the validator's (vt_sx_want, while it waits for
+    // the child): published before the end, which the child reads first
+    vsx_txp = 0;
+    if vsx_ptx == 1 {
+        vsx_set(4, 1);
+        vsx_txp = 1;
+    }
     vsx_set(2, total);
     vsx_set(0, 2);
     vsx_ended = 1;
@@ -521,6 +591,17 @@ fn vsx_stale() -> u64 {
     if vsx_stale() == 0 || vsx_hit == 0 || mem_eq(vt_dg(s), bufaddr(vsx_dig), 32) == 0 || mem_eq(bufaddr(vt_par) + s * 32, bufaddr(vsx_par), 32) == 0 {
         return 0;
     }
+    vsx_us_ltr = 0;
+    if vsx_txp == 1 {
+        let tl0 = imp_now_us();
+        if vsx_list_root(bufaddr(vsx_txr)) != IF_OK {
+            vsx_n_fail = wadd(vsx_n_fail, 1);
+            vsx_drop();
+            return 0;
+        }
+        vsx_txp = 2;
+        vsx_us_ltr = wsub(imp_now_us(), tl0);
+    }
     let t0 = imp_now_us();
     let dl = wadd(t0, VSX_WAIT_MS * 1000);
     vsx_us_wait = 0;
@@ -566,6 +647,11 @@ fn vsx_stale() -> u64 {
         vsx_snap[si] = mem_ld64(vsx_res(1024, 384), 48, si);
         si = si + 1;
     }
+    si = 0;
+    while si < 16 fuel 16 {
+        vsx_sp[si] = mem_ld64(vsx_res(1408, 128), 16, si);
+        si = si + 1;
+    }
     vsx_us_end = wsub(vsx_r(7), vsx_tf);
     vsx_us_exec = wsub(vsx_r(6), vsx_r(5));
     let inner = imp_inner(hdr);
@@ -581,8 +667,15 @@ fn vsx_stale() -> u64 {
     } else if mem_eq(pool_span(fld(inner, I_BLOOM), 256), vsx_res(192, 256), 256) == 0 {
         why = 4;
     }
+    if why == 0 && vsx_txp == 1 {
+        why = 5;
+    }
     if why == 0 {
-        mem_copy(bufaddr(imp_sx_txroot), vsx_res(160, 32), 32);
+        if vsx_txp == 2 {
+            mem_copy(bufaddr(imp_sx_txroot), bufaddr(vsx_txr), 32);
+        } else {
+            mem_copy(bufaddr(imp_sx_txroot), vsx_res(160, 32), 32);
+        }
         imp_sx_txon = 1;
         let be = imp_body(0);
         imp_sx_txon = 0;
@@ -759,6 +852,14 @@ fn vsx_rx_same() -> u64 {
     return vsx_snap[i];
 }
 
+// Diagnostics (wip): word i (< 16) of the child's at result bytes 1408: 0
+// its start, 1 its claim's end (us), 2 its CPU then, 3..7 its base
+// (vsk_pdiag), 8 transactions published at its execution's start, 9 its
+// receipts staged, 10 the list root left to the validator.
+@insns(47) @pre(i < 16) fn vsx_pset(i: u64, v: u64) -> u64 {
+    return mem_st64(vsx_res(1408, 128), 16, i, v);
+}
+
 
 // The child's kept receipts (node/import.tl imp_kept, imp_kept_logs: its
 // block's are written from their start) dropped from it (MADV_DONTNEED) and
@@ -816,6 +917,13 @@ fn vsx_kept_fresh() -> u64 {
             pool_list_at(txs, t0, 0);
             imp_build = 0;
             imp_hint_n = 0;
+            imp_sx_rq = 0;
+            if vsx_rq == 1 {
+                imp_sx_rq = imp_rq_start();
+            }
+            vsx_pset(8, vsx_w(1));
+            vsx_pset(9, imp_sx_rq);
+            vsx_pset(10, 0);
             imp_sx_on = 1;
             vsx_rset(5, imp_now_us());
             let c0 = vsx_cpu_us();
@@ -841,7 +949,9 @@ fn vsx_kept_fresh() -> u64 {
             vsx_rset(6, imp_now_us());
             vsx_dgset(0, wsub(vsx_cpu_us(), c0));
             vsx_dgset(1, wsub(vsx_minflt(), f0));
-            if e == 0 && imp_list_root(txs, 1, vsx_res(160, 32)) != IF_OK {
+            if vsx_w(4) == 1 {
+                vsx_pset(10, 1);
+            } else if e == 0 && imp_list_root(txs, 1, vsx_res(160, 32)) != IF_OK {
                 e = U_TRIE;
             }
             imp_sx_dg[19] = imp_now_us();
@@ -879,6 +989,11 @@ fn vsx_kept_fresh() -> u64 {
     vsx_dgset(11, vsk_diag(4));
     vsx_dgset(12, vsk_diag(5));
     vsx_dgset(13, vsk_diag(6));
+    let pi = 0;
+    while pi < 8 fuel 8 {
+        vsx_pset(pi, vsk_pdiag(pi));
+        pi = pi + 1;
+    }
     let di = 0;
     while di < 32 fuel 32 {
         mem_st64(vsx_res(1152, 256), 32, di, imp_sx_dg[di]);
@@ -895,6 +1010,8 @@ fn vsx_kept_fresh() -> u64 {
 // adopted 1 when this block's child result was taken (vt_sx_apply's time,
 // its wait for the child, the child's result after the final part and
 // its execution, the last fork on this thread).
+// Budget: today's static bound, ratchets down (put_num's digits).
+@insns(161394133677358)
 fn vt_sx_vx() -> u64 {
     if vsx_on == 0 {
         return 0;
@@ -941,6 +1058,20 @@ fn vt_sx_vx() -> u64 {
             put_num(v);
             j = j + 1;
         }
+    }
+    if vsx_vx != 0 {
+        // the child's timeline from part 0's arrival (us): its start, its
+        // claim's end, its execution's start, the final part; then its CPU
+        // after the claim, its base (us, ops, ring KiB, path slots, ring
+        // entries), transactions published at its start of the stream's,
+        // receipts staged, the list root the validator's and its us
+        vga_puts(bufaddr(vsx_m_p), 5);
+        put_num(wsub(vsx_sp[0], vsx_t0)); put('/'); put_num(wsub(vsx_sp[1], vsx_t0)); put('/');
+        put_num(wsub(vsx_r(5), vsx_t0)); put('/'); put_num(wsub(vsx_tf, vsx_t0)); put('/');
+        put_num(vsx_sp[2]); put('/'); put_num(vsx_sp[3]); put('/'); put_num(vsx_sp[4]); put('/');
+        put_num(vsx_sp[5] / 1024); put('/'); put_num(vsx_sp[6]); put('/'); put_num(vsx_sp[7]); put('/');
+        put_num(vsx_sp[8]); put('/'); put_num(vsx_k); put('/'); put_num(vsx_sp[9]); put('/');
+        put_num(vsx_sp[10]); put('/'); put_num(vsx_us_ltr);
     }
     vsx_vx = 0;
     return 0;

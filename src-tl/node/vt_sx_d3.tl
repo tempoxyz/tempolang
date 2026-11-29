@@ -6,6 +6,33 @@
 // scripts/node-devnet/build-validator.sh links it with disk3, else
 // node/vt_sx_nokid.tl.
 
+var vsk_tc0: u64;                  // the child: its start (us, imp_now_us), before the claim
+var vsk_tc1: u64;                  // its claim's end (the base preloaded)
+var vsk_cc1: u64;                  // its CPU then (us)
+
+// Diagnostics (wip): the child's start, its claim's end (us), its CPU
+// after the claim (us), then its base (node/state_disk3_kid.tl d3c_stat 9
+// to 13): us, ops, ring bytes, path slots, ring entries among them.
+@insns(70)
+fn vsk_pdiag(i: u64) -> u64 {
+    if i == 0 {
+        return vsk_tc0;
+    }
+    if i == 1 {
+        return vsk_tc1;
+    }
+    if i == 2 {
+        return vsk_cc1;
+    }
+    if i == 3 {
+        return d3c_stat(9) / 1000;
+    }
+    if i >= 4 && i < 8 {
+        return d3c_stat(i + 6);
+    }
+    return 0;
+}
+
 // Forks the child on P (p32; the validator stands at P with no block open):
 // its pid, 0 when the store refused or the fork failed.
 @span(p32, 32) fn vsk_fork(p32: u64) -> u64 {
@@ -16,7 +43,10 @@
     flush();
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
+        vsk_tc0 = imp_now_us();
         d3c_claim(a);
+        vsk_tc1 = imp_now_us();
+        vsk_cc1 = vsx_cpu_us();
         return vsx_child();         // it exits
     }
     if pid >= 9223372036854775808 {
