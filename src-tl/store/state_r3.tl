@@ -202,6 +202,11 @@ var sr3_ns_wait: u64;              // the wait for the root after the close, ns
     sr3_ps = mpt_block(ST_D_B, 1);
     sr3_pid = r3s_getpid();
     st_r3 = 1;
+    // the node pool shared from now on (st_init just mapped it, before any
+    // load and any fork), so neither r3's workers nor any other process
+    // forked later holds a copy-on-write image of it (sr3_share)
+    sr3_shok = 1;
+    sr3_share(1);
     return 1;
 }
 
@@ -245,8 +250,16 @@ fn sr3_fail(e: u64) -> u64 {
 // 1 when state_root can root in this process: r3 off, not started, or this
 // is r3's producer. 0 in a process forked after the start (its parent-root
 // checks are skipped: st_begin_one, node/state_full.tl).
-@total fn sr3_here() -> u64 {
-    if st_r3 == 0 || sr3_up == 0 {
+fn sr3_here() -> u64 {
+    if st_r3 == 0 {
+        return 1;
+    }
+    if sr3_up == 0 {
+        // a process forked over the shared pool (sr3_share) must not root
+        // through it: its inserts would land in the node's tries
+        if sr3_shend > mm_pool && r3s_getpid() != sr3_pid {
+            return 0;
+        }
         return 1;
     }
     return r3_isprod();
@@ -295,10 +308,15 @@ fn sr3_fail(e: u64) -> u64 {
     return 16;
 }
 
-// Mapping [a, b) with perms rw (1: rw-p) kept for sr3_fork_skip when it
-// is one the workers never read (sr3_scan).
-fn sr3_take(a: u64, b: u64, rw: u64) -> u64 {
-    if rw == 1 && b > a && wsub(b, a) >= SR3_SKIPMIN && a >= SR3_LOW && sr3_over(a, b, mm_pool, mm_map()) == 0 && sr3_over(a, b, st_aslab, st_abytes) == 0 && sr3_over(a, b, k_jit_st, 1) == 0 && sr3_over(a, b, k_jit_ctl, 1) == 0 && sr3_over(a, b, k8_ctl, 1) == 0 {
+// Mapping [a, b) with perms rw (1: rw-p; sh 1: shared) kept for
+// sr3_fork_skip when it is one the workers never read, and sr3_shok
+// cleared when it lies over the shared pool's range but is not shared
+// (sr3_scan).
+fn sr3_take(a: u64, b: u64, rw: u64, sh: u64) -> u64 {
+    if sh == 0 && sr3_shend > mm_pool && sr3_over(a, b, mm_pool, wsub(sr3_shend, mm_pool)) == 1 {
+        sr3_shok = 0;
+    }
+    if rw == 1 && b > a && wsub(b, a) >= SR3_SKIPMIN && a >= SR3_LOW && sr3_over(a, b, mm_pool, mm_map()) == 0 {
         let q = sr3_nr;
         if q < SR3_NR {
             sr3_ra[q] = a;
@@ -319,11 +337,12 @@ fn sr3_take(a: u64, b: u64, rw: u64) -> u64 {
 
 // The mappings r3's workers fork without (sr3_fork_skip): every private
 // writable mapping of SR3_SKIPMIN bytes or more outside the program's own
-// image (below SR3_LOW: its text, data and bss, which hold r3's pool and
-// the provider's index) but the node pool and the account slab, the two
-// the provider reads (xe/xe_r3p_mem.tl), and the arena mapping that holds
-// the JIT keccak's state and control blocks (crypto/keccak_jit.tl, set up
-// before the scan: sr3_first). That is the store's tables, slot
+// image (below SR3_LOW: its text, data and bss, which hold r3's pool, the
+// provider's index and the JIT keccak's blocks) but the node pool, which
+// the workers share (sr3_share; the provider reads nothing else of the
+// store: xe/xe_r3p_mem.tl copies what it needs of the account records into
+// its index, built here before the fork). The arena, the account slab and
+// the store's tables are among them. That is the store's tables, slot
 // and code slabs, journal and lists, node/state_full.tl's overlay record
 // pool, history ring and capture sets, and whatever else the node mapped
 // (shared mappings, r3's rings among them, are not private: they fork as
@@ -338,16 +357,19 @@ fn sr3_scan() -> u64 {
     let b = 0;
     let pc = 0;
     let rw = 1;
+    let sh = 0;
+    sr3_shok = 1;
     let i = 0;
     while i < n && i < SR3_MAPB fuel SR3_MAPB {
         let c = sr3_maps[i];
         if c == 10 {
-            sr3_take(a, b, rw);
+            sr3_take(a, b, rw, sh);
             st = 0;
             a = 0;
             b = 0;
             pc = 0;
             rw = 1;
+            sh = 0;
         } else if st == 0 {
             if c == '-' {
                 st = 1;
@@ -367,6 +389,9 @@ fn sr3_scan() -> u64 {
                 if (pc == 0 && c != 'r') || (pc == 1 && c != 'w') || (pc == 3 && c != 'p') {
                     rw = 0;
                 }
+                if pc == 3 && c == 's' {
+                    sh = 1;
+                }
                 pc = wadd(pc, 1);
             }
         }
@@ -382,9 +407,6 @@ fn sr3_scan() -> u64 {
 // node's written memory twice over). on 1 before the fork (the scan), 0
 // after (the same ranges forked again).
 fn sr3_fork_skip(on: u64) -> u64 {
-    if on == 1 {
-        sr3_scan();
-    }
     let n = sr3_nr;
     let q = 0;
     while q < n && q < SR3_NR fuel SR3_NR {
@@ -393,6 +415,120 @@ fn sr3_fork_skip(on: u64) -> u64 {
     }
     sr3_n_skip = n;
     return 0;
+}
+
+// ---- the node pool, shared with the workers ----
+// The workers read the node pool's tries (r3's base) and nothing else of
+// the store. A copy-on-write snapshot of it would cost nothing while this
+// process leaves the pool alone, but every other private page a worker
+// inherits stays twice in memory once this process writes it. So the pool
+// is mapped MAP_SHARED from a memfd from sr3_cfg on (st_init's pool, empty
+// then; a load that maps over it, a snapshot's parallel rebuild or an
+// image, has its used range copied back at the next start: sr3_share, in
+// SR3_SHCH chunks, each mapped over itself, so the copy never holds more
+// than a chunk twice), and the workers fork with that and their own
+// globals only (sr3_fork_skip). Nothing writes the pool while they run: this
+// process inserts into the tries only after it stopped them (sr3_mm_root),
+// and a process forked over the shared pool roots nothing (sr3_here,
+// sr3_root).
+const SR3_SHCH = 67108864;
+var sr3_mfn: [u8; 16] = "tl-r3-pool";
+var sr3_shfd: u64;                 // the pool's memfd (0: none yet)
+var sr3_shend: u64;                // [mm_pool, sr3_shend) maps it (0: nothing)
+var sr3_shok: u64;                 // sr3_scan: 1 when every mapping over that range is shared
+var sr3_n_share: u64;              // bytes copied into it (stats)
+
+@trusted("memfd_create(2) of the NUL-terminated 16-byte sr3_mfn, then ftruncate(2) to n bytes (sparse); the fd, or 0 when either fails (the fd closed)") fn sr3_memfd(n: u64) -> u64 {
+    let fd = syscall6(319, bufaddr(sr3_mfn), 0, 0, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        return 0;
+    }
+    if syscall6(77, fd, n, 0, 0, 0, 0) != 0 {
+        syscall6(3, fd, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    return fd;
+}
+
+@trusted("pwrite(2) of the n bytes at p, a range of the node pool this process maps (sr3_share), to fd at offset off, until all are written: 0, or 1 when a write fails") fn sr3_pwrite(fd: u64, p: u64, n: u64, off: u64) -> u64 {
+    let k = 0;
+    let t = 0;
+    while k < n && t < 1048576 fuel 1048576 {
+        let r = syscall6(18, fd, p + k, n - k, off + k, 0, 0);
+        if r == 0 || slt(r, 0) == 1 || r > n - k {
+            return 1;
+        }
+        k = k + r;
+        t = t + 1;
+    }
+    if k < n {
+        return 1;
+    }
+    return 0;
+}
+
+@trusted("mmap(2) of [at, at + n), a page-aligned range of the node pool this process maps, MAP_SHARED | MAP_FIXED from fd at offset off, where sr3_pwrite just put the same bytes: the range stays mapped with its contents; 0, or 1 when mmap fails") fn sr3_mapsh(at: u64, n: u64, fd: u64, off: u64) -> u64 {
+    let p = syscall6(9, at, n, 3, 17, fd, off);
+    if p != at {
+        return 1;
+    }
+    return 0;
+}
+
+// The pool's used range mapped shared from sr3_shfd (what is not yet: all
+// of it when sr3_scan found the range no longer shared, a load or an image
+// having mapped over it), and with all 1 the rest of the pool too (mapped
+// without a copy: its pages were never written). 0, or 1 when it could not
+// (the workers then fork with a copy-on-write pool).
+fn sr3_share(all: u64) -> u64 {
+    if sr3_shok == 0 || sr3_shend < mm_pool {
+        sr3_shend = mm_pool;
+    }
+    if sr3_shfd == 0 {
+        sr3_shfd = sr3_memfd(mm_map());
+        if sr3_shfd == 0 {
+            return 1;
+        }
+    }
+    let top = wadd(mm_pool, mm_map());
+    let end = wadd(mm_pp, 2097151) & 18446744073707454464;
+    if end > top {
+        end = top;
+    }
+    let at = sr3_shend;
+    let it = 0;
+    while at < end && it < 1048576 fuel 1048576 {
+        let n = wsub(end, at);
+        if n > SR3_SHCH {
+            n = SR3_SHCH;
+        }
+        let off = wsub(at, mm_pool);
+        if sr3_pwrite(sr3_shfd, at, n, off) != 0 || sr3_mapsh(at, n, sr3_shfd, off) != 0 {
+            return 1;
+        }
+        sr3_n_share = wadd(sr3_n_share, n);
+        at = wadd(at, n);
+        sr3_shend = at;
+        it = it + 1;
+    }
+    if all == 1 && at < top {
+        if sr3_mapsh(at, wsub(top, at), sr3_shfd, wsub(at, mm_pool)) != 0 {
+            return 1;
+        }
+        sr3_shend = top;
+    }
+    return 0;
+}
+
+// Before a fork of the workers: the provider's index of this base built here
+// (xe/xe_r3p_mem.tl xpm_ix_build; the workers inherit it), the mappings
+// listed (sr3_scan), the pool shared (sr3_share) and the rest left out of
+// the fork (sr3_fork_skip).
+fn sr3_prefork() -> u64 {
+    xpm_ix_build();
+    sr3_scan();
+    sr3_share(0);
+    return sr3_fork_skip(1);
 }
 
 // The first start: r3_start sets up the JIT keccak and maps r3's shared
@@ -405,10 +541,8 @@ var sr3_once: u64;
         return 0;
     }
     sr3_once = 1;
-    // the JIT keccak's blocks first, so the scan keeps their mapping
-    keccak_use_jit();
     if inl == 0 {
-        sr3_fork_skip(1);
+        sr3_prefork();
     }
     let e = r3_start(r, inl, sr3_flush);
     if inl == 0 {
@@ -432,7 +566,7 @@ fn sr3_go() -> u64 {
         e = sr3_first(r, inl);
     } else {
         if inl == 0 {
-            sr3_fork_skip(1);
+            sr3_prefork();
         }
         e = r3_respawn(r, inl, sr3_flush);
         if inl == 0 {
@@ -591,6 +725,10 @@ fn sr3_stream() -> u64 {
 // state_root with st_r3 1 and st_root_ok 0: the root into st_rootb.
 fn sr3_root() -> u64 {
     if sr3_up == 0 {
+        if sr3_shend > mm_pool && r3s_getpid() != sr3_pid {
+            // forked over the shared pool: its inserts would be the node's
+            return sr3_fail(R3_E_PROD);
+        }
         st_root_mm();
         // r3's base: the tries at this root (see "start")
         if st_in_block == 1 && r3s_getpid() == sr3_pid {
@@ -736,18 +874,23 @@ fn sr3_mm_cur() -> u64 {
 fn sr3_mm_root() -> u64 {
     sr3_n_cur = wadd(sr3_n_cur, 1);
     st_cp32(bufaddr(sr3_rt), bufaddr(st_rootb));
+    let full = 0;
     if sr3_pfull == 1 || wsub(wsub(mm_pp, mm_pool), mm_gap) > mm_pool_size() / 4 * 3 {
-        // rebuilt from the tables; forked workers start again over them
+        full = 1;
+    }
+    let again = 0;
+    if (full == 1 || sr3_pan > 0 || sr3_psn > 0) && sr3_inl == 0 && sr3_up == 1 {
+        // the tries are about to change under workers that read them
+        // shared: they stop first and start again over the new tries
+        sr3_stop();
+        again = 1;
+    }
+    if full == 1 {
+        // rebuilt from the tables
         sr3_n_rebuild = wadd(sr3_n_rebuild, 1);
         sr3_pclear();
         st_compact();
-        if sr3_inl == 0 {
-            sr3_stop();
-        }
         st_root_mm();
-        if sr3_up == 0 {
-            sr3_go();
-        }
     } else if sr3_pan > 0 || sr3_psn > 0 {
         sr3_catchup();
     } else {
@@ -759,13 +902,17 @@ fn sr3_mm_root() -> u64 {
         flush();
         exit(76);
     }
+    if again == 1 {
+        sr3_go();
+    }
     return 0;
 }
 
 // Counters for the node's lines: 0 roots, 1 accounts, 2 deletes, 3 slots
 // streamed, 4 streaming us, 5 root wait us, 6 catch-ups, 7 rebuilds,
 // 8 starts, 9 1 while r3 runs, 10 mappings the last start left out of the
-// workers (sr3_fork_skip), 11 restarts for the memory cap (sr3_cap).
+// workers (sr3_fork_skip), 11 restarts for the memory cap (sr3_cap), 12
+// bytes copied into the shared pool (sr3_share).
 @total fn sr3_stat(k: u64) -> u64 {
     if k == 0 { return sr3_n_roots; }
     if k == 1 { return sr3_n_acct; }
@@ -779,5 +926,6 @@ fn sr3_mm_root() -> u64 {
     if k == 9 { return sr3_up; }
     if k == 10 { return sr3_n_skip; }
     if k == 11 { return sr3_n_cap; }
+    if k == 12 { return sr3_n_share; }
     return 0;
 }

@@ -46,17 +46,24 @@
 // worker, or the inline caller) builds a private index of the accounts with
 // a storage trie at its first storage question: open addressing over
 // XPM_IXCAP cells of BSS (untouched cells cost nothing), a cell holding the
-// record index + 1 and 24 more bits of the hashed key so a probe reads a
-// record only on a likely match. The index is of the base: an owner it
-// lacks had no storage at the base, so every prefix r3 asks about there is
-// EMPTY. Cost: two passes over the account slab (xpm_stat 6, 7).
+// entry number + 1 and 24 more bits of the hashed key; an entry (xpm_dk,
+// xpm_dn: the hashed key and the storage trie's root node) is copied from
+// the account record when the index is built, so a question reads no
+// account record (store/state_r3.tl builds the index in the node right
+// before it forks the workers, xpm_ix_build, and forks them without the
+// account slab). The index is of the base: an owner it lacks had no storage
+// at the base, so every prefix r3 asks about there is EMPTY. Cost: two
+// passes over the account slab (xpm_stat 6, 7).
 
 const XPM_IXCAP = 268435456;      // index cells (2 GiB of BSS, touched as used)
-const XPM_IXLOW = 1099511627775;  // a cell's low 40 bits: record index + 1
+const XPM_IXLOW = 1099511627775;  // a cell's low 40 bits: entry number + 1
+const XPM_DCAP = 16777216;        // index entries at most (accounts with a storage trie)
 const XPM_LVB = 917504;           // R3_LVCAP * R3_LE
 const XPM_REC = 140;              // r3p_leaves' recursion: a level per nibble and per extension
 
 var xpm_ix: [u64; 268435456];
+var xpm_dk: [u64; 67108864];      // entry e's hashed key: words 4e..4e+3 (BSS, touched as used)
+var xpm_dn: [u64; 16777216];      // entry e's storage trie root node at the base
 var xpm_ixm: u64;                 // the built index's cells - 1
 var xpm_ixon: u64;                // 1: built (in this process; see xpm_ix_ok)
 var xpm_ixw: u64;                 // 1: built in a forked worker
@@ -151,7 +158,7 @@ fn xpm_ix_build() -> u64 {
         cap = wmul(cap, 2);
         g = g + 1;
     }
-    if c2 > cap {
+    if c2 > cap || c > XPM_DCAP {
         return xpm_bad();
     }
     let m = wsub(cap, 1);
@@ -160,12 +167,19 @@ fn xpm_ix_build() -> u64 {
         xpm_ix[i] = 0;
         i = i + 1;
     }
+    let e = 0;
     i = 0;
     while i < n && i < ST_LIST_MAX fuel ST_LIST_MAX {
-        if xpm_has(i) == 1 {
-            let k0 = load64(st_arec(i) + ST_A_HKEY);
+        if xpm_has(i) == 1 && e < XPM_DCAP {
+            let a = st_arec(i);
+            let k0 = load64(a + ST_A_HKEY);
+            xpm_dk[4 * e] = k0;
+            xpm_dk[4 * e + 1] = load64(a + ST_A_HKEY + 8);
+            xpm_dk[4 * e + 2] = load64(a + ST_A_HKEY + 16);
+            xpm_dk[4 * e + 3] = load64(a + ST_A_HKEY + 24);
+            xpm_dn[e] = load64(a + ST_A_SNODE);
             let h = k0 & m;
-            let cell = wadd(i, 1) | ((k0 >> 40) << 40);
+            let cell = wadd(e, 1) | ((k0 >> 40) << 40);
             let it = 0;
             while it < cap && it < XPM_IXCAP && h < XPM_IXCAP fuel XPM_IXCAP {
                 if xpm_ix[h] == 0 {
@@ -175,6 +189,7 @@ fn xpm_ix_build() -> u64 {
                 h = (h + 1) & m;
                 it = it + 1;
             }
+            e = e + 1;
         }
         i = i + 1;
     }
@@ -213,10 +228,9 @@ fn xpm_ix_build() -> u64 {
             return 0;
         }
         if (cell >> 40) == tag {
-            let a = st_arec(wsub(cell & XPM_IXLOW, 1));
-            let k = a + ST_A_HKEY;
-            if load64(k) == k0 && load64(k + 8) == load64(owner + 8) && load64(k + 16) == load64(owner + 16) && load64(k + 24) == load64(owner + 24) {
-                return a;
+            let e = wsub(cell & XPM_IXLOW, 1);
+            if e < XPM_DCAP && xpm_dk[4 * e] == k0 && xpm_dk[4 * e + 1] == load64(owner + 8) && xpm_dk[4 * e + 2] == load64(owner + 16) && xpm_dk[4 * e + 3] == load64(owner + 24) {
+                return wadd(e, 1);
             }
         }
         h = (h + 1) & m;
@@ -235,10 +249,10 @@ fn xpm_ix_build() -> u64 {
     if xpm_rok == 1 && xpm_rst == st && xpm_rgen == st_tgen && xpm_rown[0] == load64(owner) && xpm_rown[1] == load64(owner + 8) && xpm_rown[2] == load64(owner + 16) && xpm_rown[3] == load64(owner + 24) {
         return xpm_rroot;
     }
-    let a = xpm_owner(owner);
+    let e = xpm_owner(owner);
     let n = 0;
-    if a != 0 {
-        n = load64(st_ar(a) + ST_A_SNODE);
+    if e != 0 && e <= XPM_DCAP {
+        n = xpm_dn[e - 1];
     }
     xpm_rok = 1;
     xpm_rst = st;
