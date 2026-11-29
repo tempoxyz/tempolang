@@ -535,8 +535,8 @@ flowchart LR
   eth_getBlockByNumber, eth_getTransactionReceipt, ...) reaches the consensus process through their rings and is
   answered between its steps from its own RPC store, which files a finalized block's header, transactions and
   receipt data (node/rpc.tl) before it moves the head eth_blockNumber reports, in the same process. So a reported
-  block is readable at once, with its receipts; tests/xe/in.sh checks it while transactions arrive and land. The two rings are the seam an admission process of its own would take; it needs admission's
-  state reads served without the node's state (the kernel's committed columns, section 5), which is not there yet.
+  block is readable at once, with its receipts; tests/xe/in.sh checks it while transactions arrive and land. The two rings are the seam admission's own process takes (TL_XE_ADM_PROC=1, section 8), its state
+  reads served from caches the leader publishes.
 
 Run: build with `STATE_FILES=xe sh scripts/node-devnet/build-validator.sh seed/tlc <out>` and start it as any
 validator with its RPC on; `bash tests/xe/in.sh` (scripts/test.sh GROUP=xe, xe_in) runs a lone xe validator and a
@@ -565,3 +565,108 @@ batch forms cost what check0 measures on the xe validator (the probe ~39 instruc
 Not yet: transactions over 512 bytes reach the mempool but no block while the intake is on; a hot-shape
 transaction that reaches the mempool by gossip as well as admission by the RPC is pooled twice (the second copy
 fails at execution and is dropped after XSV_TRIES blocks).
+
+## 8. Admission in a process of its own (TL_XE_ADM_PROC=1)
+
+With the intake of section 7, a front worker answers a request only once admission decided it, and admission ran
+in the consensus process between the leader's steps: an answer waited for the leader's next intake step, up to a
+whole build (100-300 ms), so one sender pipe was answered at the leader's pace (bench box, one txgen pipe at 50k
+offered: xe's intake was offered ~34.2k against ~41.2k for disk3's default). TL_XE_ADM_PROC=1 (default off until
+measured on the box; src-tl/xe/xe_in.tl) moves admission into a process of its own, so an answer waits for
+admission alone. The node's state stays in the consensus process only: admission's process holds none and reads
+what the leader publishes.
+
+```mermaid
+flowchart LR
+  W[front worker s] -- XR records + raw bytes, xq ring s --> A[admission's process: xe_adm over the pool slab, its seams read the caches]
+  A -- verdict in the record, release, eventfd --> W
+  A -- admitted refs, ready ring --> L[consensus process: leader, mempool feed, state]
+  L -- finalized and dropped refs, fin ring --> A
+  A -- asks: a balance by account index, a token's policy --> L
+  L -- caches in shared memory: seen values, balances, token policies, head facts --> A
+```
+
+- **The process.** Forked once by the consensus process right after the front workers (spv_start's xin_start),
+  without the state (node/val_harness.tl vh_fork_idle, as the workers), so it holds their eventfds and ring
+  header and wakes them as before. PR_SET_PDEATHSIG; it pins itself (TL_XE_ADM_CPU=c, else role A's CPU in
+  src-tl/xe/xe_topo.tl's table, XE_TOPO or its default `A:4`, folded onto the allowed CPUs), builds its own
+  generated code and attaches the pool slab, the footprint region and the account index (xm_attach). The
+  leader checks once a second that it runs (wait4) and stops the node if it died. Role XIN_RAP (3): it owns the
+  worker rings' and arenas' consumer ends, the ready ring's producer end, the fin ring's consumer end and the
+  request ring's producer end; the consensus process (XIN_RA) the others. Its loop (xin_aloop): a pass when a
+  ring holds unreleased entries (two shared words a ring, no clock read otherwise), 64 empty passes spinning,
+  then 50 us timed naps (1 ms once idle for ~2,048 passes, so an idle node's admission wakes 1,000 times a
+  second).
+- **Two admissions, one slab.** Admission's process admits the hot records into pool slots 0 .. XAD_POOL -
+  XIN_GEN (114,688) and footprint slots below XIN_FPA (8,192); the consensus process keeps the top XIN_GEN
+  (16,384) slots and the other footprint slots for the general records it pools from its mempool (xin_mfeed,
+  xe_adm_put), queues them on the leader's queue itself and frees them itself (xe_adm.tl xe_adm_part: each
+  process's xe_adm hands out only its slots). The workers' "txpool is full" bound reads admission's pooled count
+  with the leader's slots counted full, so XIN_FULL keeps its meaning.
+- **The account index and the token columns.** TL_XE=3's x3 takes admission's account indexes and token columns
+  as the kernel's (xe_idx.tl xi_ax). The index has one writer, admission's process: the consensus process
+  indexes the fee manager in xin_init before the fork and names admission's process as the writer
+  (xe_idx.tl xi_wpid), so the leader's x3 only finds (xai_find) and an address with no index takes the
+  generic path. Admission's process takes no token column past the fixed two (pathUSD 0, AlphaUSD 1;
+  xe_adm.tl xe_adm_tfix), so the columns the leader's x3 numbers in its own process never clash with a
+  record's; a hot transfer of another token is admitted as the general tier.
+- **Reads without the state** (src-tl/xe/xe_seam_node.tl, xsn_ap): three caches in shared memory, each written by
+  the leader only under a sequence word that readers check before and after (a torn read is retried, then taken as
+  unknown):
+  - seen: at each seal (xe_pipe.tl xe_fin_keep -> xe_src.tl xe_src_sealed -> xsa_sealed) the leader puts the seen
+    key and valid_before of every admitted transaction in the block (2^19 buckets of three cells, 32 MiB; a full
+    bucket overwrites its soonest-expiring cell, counted), and takes a cell back when the block's refs return to
+    the queue (xsa_requeue). So a repeat after inclusion is answered "already included" from the cache, whether
+    its original is still pending (XAD_R_DUP, xin_dup) or freed. The kernel's x3 seen table is not used: it is a
+    cache filled per block, where a missing cell says nothing.
+  - balances: one 64-byte cell per account index of admission's index (TL_XE_ACCTS, 8 MiB at 131,072): the code
+    check and pathUSD balance xsn_bal_read gives, and the head number it was read at. A cell is filled when
+    admission asks (the request ring, 16,384 entries of 32 bytes, an ask repeated at most every 20 ms) and read
+    again for every sender whose transaction the leader finalized, before that ref goes back on the fin ring
+    (xsa_flush -> xin_lref): admission frees a pending debit only after the cell shows the block that spent it
+    (a cell that shows it earlier counts the debit twice, which only refuses more, as before). A cell older than
+    256 heads, never filled or torn is not known: the record waits in its ring (the records behind it with it;
+    their senders are asked in the same pass, so one leader step fills them all) and is decided once the cell is
+    filled, a step of the leader rather than every answer waiting for one. A sender with no account index (the
+    index full or in its stash) has no cell: today's path answers it.
+  - token policies: up to 8 tokens (512 bytes), each added on admission's ask and read again at every new head
+    number; a token not there yet is not hot (the general tier: admitted all the same, the answer unchanged).
+  - the head's facts (timestamp, gas limit, number) on the control page under a sequence word; until the leader
+    published them every record is refused XAD_R_HEAD and goes today's path, as before the first drain.
+- **Answers.** Byte for byte the full node's (tests/xe/in.sh with XE_ENV=TL_XE_ADM_PROC=1): admitted, "already
+  known", "txpool is full" and "already included" as in section 7, every other refusal on today's path. A
+  transaction admission sent to today's path is remembered (65,536 direct-mapped cells of replay key and
+  valid_before) and sent there again when repeated (XIN_R_FWD, 15), so a transaction pl_admit took into the
+  mempool is answered "already known" by pl_admit rather than admitted a second time beside it.
+- **Leader's step** (xin_lstep, node_intake's hook): the facts, admission's asks filled from the state, the
+  mempool's general records pooled and queued, admission's ready refs onto the queue and the finalized ones back
+  (each sender refreshed first), the stats line. The stats line keeps its fields (in/adm/rdy/fin from admission's
+  process, pool both, fp both) and adds ` ap cpu/wait/fwd/ask/askd/fill/ref/tok/sp/sd/ev/pass/nap/flt`
+  (admission's CPU + 1, record-passes spent waiting for a balance, repeats sent today's path again, asks and asks
+  dropped, the leader's fills on asks, refreshes at finalization and token reads, seen cells put, taken back and
+  overwritten early, admission's passes, naps and page faults) and, in both settings, ` abusy_us`: admission's
+  time in passes that had records or fins.
+- **One copy of the state.** in.sh's check holds: admission's process maps no state; on the test's devnet its PSS
+  is ~110 MB (its tables, its share of the slab and caches) against the consensus process's ~530 MB.
+
+Measured (the dev Hand, indicative only: an AMD EPYC 8224P with 5 CPUs shared with other jobs, runs vary by
+15% or more; not a bench-box result). scripts/engine/xe_adm_lat.sh on tests/node/pipe_devnet's lone validator
+(TL_XE_SRC=1, default cadence): 1,000 warm-up transfers (one a sender), then 40,000 txgen tip20 transfers from the
+1,000 funded senders over one keep-alive connection, open-loop at 20,000 a second (scripts/engine/xe_adm_lat.py:
+each request's latency from its send to its answer); CPU from /proc over the 40,000; abusy_us the stats line's.
+
+| Setting | Sent (tx/s) | Answer p50 / p90 / p99 / max | Admission time (abusy) | Admission's process CPU | Consensus process CPU |
+|---|---|---|---|---|---|
+| in the consensus process (default) | 5,335 (the pipe backs up) | 516 / 699 / 826 / 878 ms | 8.8 us/tx | | 2,500 ms (62 us/tx) |
+| TL_XE_ADM_PROC=1 | 19,997 | 0.61 / 1.95 / 7.7 / 13.7 ms | 2.6 us/tx | 230 ms (5.8 us/tx, its idle polls and naps included) | 1,460 ms (37 us/tx) |
+
+At 10,000 a second (the binary before the token table's prefill and the idle naps): default p50 440 ms, p99 909 ms
+(5,065 sent a second), TL_XE_ADM_PROC=1 p50 0.48 ms, p99 5.2 ms (all 10,000). Every transfer was admitted and
+landed in both. The leader's side of the caches in the TL_XE_ADM_PROC=1 run: 1,336 fills on asks (the warm-up's
+senders and two tokens), 8,000 refreshes at finalization, 41,000 seen cells put, none overwritten early.
+
+Not yet: the leader's refreshes read the state once per finalized sender (two reads and a keccak, ~1-2 us), on
+the leader's thread; a balance lowered by someone other than its sender (a sponsor's fee, transferFrom, a burn)
+reaches admission's cell only at that sender's next finalized transaction or after 256 heads (the kernel still
+refuses what it cannot pay); a hot-shape transaction that reached a block only by gossip is not in the seen
+cache, so a repeat of it by RPC is admitted (and fails at execution).

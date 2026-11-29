@@ -228,6 +228,7 @@ fn xsv_push(r: u64) -> u64 {
 fn xe_src_requeue(r: u64) -> u64 {
     if XSV_ADM == 1 {
         if xin_src_on() == 1 {
+            xsa_back(r);
             return xsa_requeue(r);
         }
     }
@@ -271,6 +272,18 @@ fn xe_src_retry(r: u64) -> u64 {
         return 0;
     }
     return xsv_push(r);
+}
+
+// A sealed block's refs (xe_pipe.tl xe_fin_keep): with xe's intake,
+// admission learns its transactions' seen values (xe_src_adm.tl
+// xsa_sealed); nothing in the v0 feed.
+@span(refs, n * 4) fn xe_src_sealed(refs: u64, n: u64) -> u64 {
+    if XSV_ADM == 1 {
+        if xin_src_on() == 1 {
+            return xsa_sealed(refs, n);
+        }
+    }
+    return 0;
 }
 
 @span(refs, n * 4) fn xe_src_fin(refs: u64, n: u64) -> u64 {
