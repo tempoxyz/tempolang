@@ -6,6 +6,36 @@ tempolang against Rust tempo (reth v1.19.0, `Tempo Version: 1.19.0`) on bloated
 state: the same dump imported by both, then node startup and sustained txgen
 load on one lone validator each.
 
+## xe over disk3 bundle (pack.sh STATE_FILES=xe XE_COLD=disk3) at 75 GiB and under the cold-heavy load (2026-11-29)
+
+The scoreboard-ready bundle of 424b6ca0 (`STATE_FILES=xe XE_COLD=disk3 sh scripts/harness/pack.sh OUT`; the front
+runs it with TL_XE=3 TL_XE_SRC=1 TL_V3_PF=1 TL_PAR=0 TL_WARM_BUILD=0, read back from the node's /proc environ)
+built from tree 8ca14e00, against the disk3 bundle of the same tree, one m4-metal-large (EPYC 9254; clock gate
+passed: 8 busy cores at 4,060 MHz). stage100 load, both phases, DURATION=90, CPUS=0-7, MEM_CAP=24G, COLD=1;
+hot: 150k offered, TXGEN_PIPES=4 TXGEN_CPUS=8-23 LOAD_ACCOUNTS=1250 --max-pending 0; cold-heavy:
+WORKLOAD=cold at 50k (one pipe, default senders). One run per cell (two for xe hot at 75 GiB). Non-file memory is
+the load cgroup's anon + shmem (memory.stat, sampled each second); the cgroup peak is the 24 GiB cap in every
+run (page cache included), as for disk3 before.
+
+| run | cold tx/s | warm tx/s | block p50 / p99 cold, warm | OOM / node exit | non-file memory peak |
+|---|---|---|---|---|---|
+| **xe bundle, bloat75gf hot** | **38,753 / 39,075** | **23,810 / 24,101** | 334-350 / 543-604, 365-371 / 667-670 ms | 0 / none | 22.1 GB (anon 15.7, shmem 6.4) |
+| disk3 bundle, bloat75gf hot | 37,394 | 35,263 | 277 / 595, 289 / 1,003 ms | 0 / none | 22.1 GB (anon 16.9, shmem 5.2) |
+| xe bundle with TL_XE_SRC=0, bloat75gf hot | 27,645 | 26,407 | 322 / 445, 322 / 518 ms | 0 / none | |
+| xe bundle, bloat10gf hot | 40,791 | 36,846 | 326 / 437, 353 / 594 ms | 0 / none | |
+| **xe bundle, bloat75gf WORKLOAD=cold** | **2,873** | **2,085** | 356 / 5,449, 381 / 13,640 ms | 0 / none | 14.0 GB (sampled from mid cold phase) |
+| disk3 bundle, bloat75gf WORKLOAD=cold | 2,454 | 2,129 | 339 / 5,585, 320 / 5,910 ms | 0 / none | 14.9 GB |
+
+- Memory: the xe bundle fits the scoreboard's 24G at 75 GiB, hot and cold-heavy: no OOM, no node exit, and its
+  non-file peak is disk3's (22.1 GB hot).
+- xe's warm phase at 75 GiB: 24.0k against disk3's 35.3k. The senders offered only ~24.8k (no failed sends), so
+  the intake answered them slower; blocks were small (median 6.6k transactions against 16.9k cold) with the same
+  exec per transaction (6.9 against 5.9 us). Without xe's intake (TL_XE_SRC=0) warm holds (26.4k against 27.6k
+  cold), and at 10 GiB xe's intake loses 10% cold to warm (40.8k -> 36.8k). Device reads per transaction rise in
+  every warm phase at 75 GiB (2.8-3.8 KB against 1.0 KB for disk3), so that alone is not the cause. Open.
+- Cold-heavy at 75 GiB both are device-bound (~36 KB read per transfer) at ~2-3k tx/s; xe's warm phase answered
+  1.14M sends "txpool is full" (-32003), its admission pool full behind the slow blocks.
+
 ## xe milestone: the in-memory xe node under load.sh at the scoreboard's 24G, with its own intake (2026-11-29)
 
 m4-metal-large FRA (EPYC 9254, 4,058 MHz all-core on CPUs 0-7 under load, performance governor, loopback NOTRACK),
