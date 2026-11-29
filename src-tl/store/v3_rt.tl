@@ -1248,6 +1248,127 @@ fn v3t_anslots(e: u64) -> u64 {
     return pf_w64(v3t_wp(), 4096, 8 * w, 1);
 }
 
+// --- found-slot handles (v3t_h*) ------------------------------------------------------
+// A handle names where a read found a record, so the write that follows it
+// (the block's write-back: exec/tempo.tl tp_bat_flush through node/iface.tl
+// if_shint; a serial write-back in the validator) goes there with no probe.
+// 40 bits, what exec keeps per slot entry (exec/tempo.tl TP_SH_IDX): bits
+// 0-27 the location, 28-37 a stamp, 38-39 the kind; 0 is no handle.
+//   V3T_HK_S (1) a slot entry of this table, V3T_HK_A (2) an account entry:
+//     the stamp is eviction's sequence (header word 16) halved, its low 10
+//     bits. Only an eviction pass frees an entry (which a later fill gives
+//     another key) or moves an index cell (its backward shift), and every
+//     pass moves the sequence by 2 (v3t_evmark), so while the stamp holds the
+//     entry holds the key it held when the handle was made. A handle lives
+//     at most one block in exec (stamped with its cache generation), and the
+//     owner never evicts inside a block (v3t_evict), so the 10 bits wrap only
+//     for a handle kept across 1,024 passes: v3t_hs_key also compares the
+//     key, for a caller that cannot bound that.
+//   V3T_HK_R (3) a record of the caller's own (a forked reader's private
+//     overlay, node/state_disk3_rd.tl): the stamp is the caller's generation.
+// No node code computes a table location: it keeps what v3t_hs / v3t_ha
+// made and asks v3t_hs_at / v3t_hs_key / v3t_ha_at for the entry.
+const V3T_HK_S = 1;
+const V3T_HK_A = 2;
+const V3T_HK_R = 3;
+const V3T_HLOC = 268435455;      // a handle's location (bits 0-27)
+const V3T_HSTM = 1023;           // its stamp (bits 28-37)
+var v3t_n_hok: u64;              // table handles taken (v3t_hs_at, v3t_ha_at)
+var v3t_n_hstale: u64;           // and refused
+
+// The table's stamp now: eviction's sequence halved (low 10 bits), or
+// V3T_NONE while a pass runs (odd: it may be freeing entries).
+@insns(47)
+fn v3t_hstamp() -> u64 {
+    let s = v3t_r(v3t_hd(), V3T_HDB, 16);
+    if (s & 1) == 1 {
+        return V3T_NONE;
+    }
+    return (s >> 1) & V3T_HSTM;
+}
+
+// A handle of kind (V3T_HK_*) at loc made at stamp: 0 (none) when the kind
+// is not one, loc is 0 or past the location's bits, or the stamp past its
+// bits (V3T_NONE: a pass running).
+@total @insns(28)
+fn v3t_hmake(kind: u64, loc: u64, stamp: u64) -> u64 {
+    if kind == 0 || kind > V3T_HK_R || loc == 0 || loc > V3T_HLOC || stamp > V3T_HSTM {
+        return 0;
+    }
+    return (kind << 38) | (stamp << 28) | loc;
+}
+
+// 1 when h is a handle of kind made at stamp (canary 16: any stamp).
+@total @insns(27)
+fn v3t_hok(h: u64, kind: u64, stamp: u64) -> u64 {
+    if h == 0 || (h >> 38) != kind {
+        return 0;
+    }
+    if v3t_canary != 16 && ((h >> 28) & V3T_HSTM) != stamp {
+        return 0;
+    }
+    return 1;
+}
+
+// The location h names (an entry, or the caller's record).
+@total @insns(12)
+fn v3t_hent(h: u64) -> u64 {
+    return h & V3T_HLOC;
+}
+
+// A handle of slot entry e (account entry e), for the write that follows.
+@insns(66)
+fn v3t_hs(e: u64) -> u64 {
+    return v3t_hmake(V3T_HK_S, e, v3t_hstamp());
+}
+
+@insns(66)
+fn v3t_ha(e: u64) -> u64 {
+    return v3t_hmake(V3T_HK_A, e, v3t_hstamp());
+}
+
+// The slot entry h names when no eviction pass ran since v3t_hs made it
+// (it still holds the key it held then), else 0: find it again.
+@insns(79)
+fn v3t_hs_at(h: u64) -> u64 {
+    if v3t_hok(h, V3T_HK_S, v3t_hstamp()) == 0 {
+        v3t_n_hstale = wadd(v3t_n_hstale, 1);
+        return 0;
+    }
+    let e = v3t_hent(h);
+    if e > v3t_shw || e > V3T_SMAX {
+        v3t_n_hstale = wadd(v3t_n_hstale, 1);
+        return 0;
+    }
+    v3t_n_hok = wadd(v3t_n_hok, 1);
+    return e;
+}
+
+@insns(79)
+fn v3t_ha_at(h: u64) -> u64 {
+    if v3t_hok(h, V3T_HK_A, v3t_hstamp()) == 0 {
+        v3t_n_hstale = wadd(v3t_n_hstale, 1);
+        return 0;
+    }
+    let e = v3t_hent(h);
+    if e > v3t_ahw || e > V3T_AMAX {
+        v3t_n_hstale = wadd(v3t_n_hstale, 1);
+        return 0;
+    }
+    v3t_n_hok = wadd(v3t_n_hok, 1);
+    return e;
+}
+
+// v3t_hs_at, and the entry still a live one of (addr, slot) (v3t_shint_ok):
+// for a handle whose key the caller did not keep beside it, or kept longer.
+@span(addr, 20, slot, 32) fn v3t_hs_key(h: u64, addr: u64, slot: u64) -> u64 {
+    let e = v3t_hs_at(h);
+    if e == 0 || v3t_shint_ok(e, addr, slot) == 0 {
+        return 0;
+    }
+    return e;
+}
+
 // 1 when the last slot miss was (addr, slot) (hash h) and no index cell
 // changed since (v3t_amiss_holds' rule).
 @span(addr, 20, slot, 32) fn v3t_smiss_holds(addr: u64, slot: u64, h: u64) -> u64 {

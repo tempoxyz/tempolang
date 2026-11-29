@@ -780,10 +780,11 @@ fn d3_scold(a: u64) -> u64 {
 }
 
 // The entry of (addr20, slot32), filled from the store on a miss.
-// d3_slot, from exec's hint (node/iface.tl if_shint: the entry its read
-// found) when it still names a live entry of this key (store/v3_rt.tl
-// v3t_shint_ok); TL_D3_SHINT=0 never gives or takes one, TL_D3H_CHECK=1
-// compares a taken hint with the lookup.
+// d3_slot, from exec's hint (node/iface.tl if_shint: the handle of the
+// entry its read found, store/v3_rt.tl v3t_hs) when no eviction pass ran
+// since and the entry is a live one of this key (v3t_hs_key); TL_D3_SHINT=0
+// never gives or takes one, TL_D3H_CHECK=1 compares a taken hint with the
+// lookup.
 var d3_shint_on: u64;
 var d3_n_shint: u64;               // hints taken
 var d3_n_shint_miss: u64;          // hints given that no longer held
@@ -791,12 +792,13 @@ var d3_n_shint_miss: u64;          // hints given that no longer held
     let h = if_shint;
     if_shint = 0;
     if h != 0 && d3_shint_on == 1 {
-        if v3t_shint_ok(h, addr20, slot32) == 1 {
-            if d3h_check == 1 && v3t_sfind(addr20, slot32) != h {
+        let e = v3t_hs_key(h, addr20, slot32);
+        if e != 0 {
+            if d3h_check == 1 && v3t_sfind(addr20, slot32) != e {
                 exit(75);
             }
             d3_n_shint = wadd(d3_n_shint, 1);
-            return h;
+            return e;
         }
         d3_n_shint_miss = wadd(d3_n_shint_miss, 1);
     }
@@ -1007,7 +1009,7 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     let s = d3_slot(addr20, slot32);
     v3t_sget(s, out32);
     if d3_shint_on == 1 {
-        if_shint = s;
+        if_shint = v3t_hs(s);
     }
     return IF_OK;
 }

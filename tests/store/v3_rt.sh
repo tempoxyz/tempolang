@@ -44,6 +44,13 @@
 # each used cell within it of its home (kind 31); canary 15 (a fill walks
 # past it, with the limit at 2) must make a probe answer wrong (a mismatch),
 # and a limit of 2 without it refuses fills (exit 95) with no mismatch.
+# Found-slot handles (store/v3_rt.tl v3t_h*): every slot check keeps a
+# handle (v3t_hs) of the entry it read; after every step each one v3t_hs_at
+# still takes names the entry a probe finds, and after every eviction pass
+# v3t_hs_at refuses each one made before it: the long run of tiny indexes
+# must see handles whose entry the pass evicted, whose index cell its
+# backward-shift delete moved, and that it left alone ("hd" line), and
+# canary 16 (v3t_hok ignores the stamp) must fail by a stale handle taken.
 # One writer (store/drivers/v3_rt_fork.tl, docs/engine/disk3.md "Fork
 # safety"): seeds 1..SEEDS of each mode: a forked reader holding the reader
 # slot reads only committed values (resident and missed) while the owner
@@ -108,6 +115,13 @@ echo "v3_rt: $last"
 one 101 $((STEPS * 20))
 one 102 $((STEPS * 20))
 echo "v3_rt: $last"
+# the found-slot handles of the long run of tiny indexes: refused after a
+# pass for each reason
+hl=$(echo "$out" | grep '^hd made=' | tail -n 1)
+case "$hl" in
+    *" evicted=0 "*|*" shifted=0 "*|*" untouched=0"|"") echo "v3_rt FAIL handles: a pass reason never met: $hl"; fail=1 ;;
+    *) echo "v3_rt: handles: $hl" ;;
+esac
 base=${TL_V3RT_BASE:-$(( ( $(printf '%d' 0x$(git rev-parse --short=7 HEAD 2>/dev/null || date +%j)) % 900000 ) + 1000 ))}
 i=0
 while [ $i -lt 32 ]; do
@@ -219,7 +233,7 @@ dcanary() {
     done
     if [ $n -eq 4 ]; then echo "v3_rt: canary $1 caught (directed case $2, 4 of 4 seeds)"; else echo "v3_rt: canary $1 NOT caught (directed case $2, $n of 4 seeds)"; fail=1; fi
 }
-for c in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+for c in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
     case $c in
         4) dcanary 4 1 2; continue ;;
         5) dcanary 5 2 102; continue ;;
