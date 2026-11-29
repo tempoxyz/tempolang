@@ -47,6 +47,27 @@
 // of the block's, so no probe chain of a base record runs through a cell a
 // block's record took, and dropping those cells keeps the base findable.
 //
+// Read records and found-slot handles (a claimed child, d3c_kid, inside
+// its block; TL_D3R_RREC=0 off): a read of a key the overlay does not hold
+// makes its record there, unwritten, holding the committed value it read
+// (written word bit 2, an account's stored-storage mark in bits 8-15), and
+// a slot read leaves that record's handle in if_shint (store/v3_rt.tl
+// V3T_HK_R, stamped with d3r_hg, the overlay's generation). exec keeps it
+// with its own entry and hands it back at the write-back (exec/tempo.tl
+// tp_bat_flush), so d3r_sstore writes the record with no probe of the
+// overlay and no committed read (the table, the epoch's cache or the store
+// again: the block's end is cold), and d3r_set_account reads an account the
+// block read from its record. A handle is taken only when its record is
+// still the overlay's record of the same key (a live index, the key
+// compared), else the key is found as before. Why a cached committed value
+// holds for the block: the child reads committed values only of keys its
+// base does not hold, and while it is armed nothing but its path's slots
+// commits (each of whose keys the base holds), so such a key has the same
+// committed value at every epoch the child can pin (node/state_disk3_kid.tl
+// "Soundness"). Reads make records only while the block keeps its room for
+// writes (D3R_ARES accounts, D3R_SRES slots past them), so a block that fit
+// before still fits.
+//
 // Exits: 93 a commit, a root or an overlay move here; 95 the overlay
 // full; 98 no view after D3R_TRIES (node/state_disk2_rd.tl's).
 
@@ -170,9 +191,31 @@ var d3r_n_repin: u64;
 var d3r_n_torn: u64;
 var d3r_n_hs1: u64;
 var d3r_n_side: u64;         // a forked child's misses the side table answered (d3r_side)
+var d3r_rrk: u64;            // TL_D3R_RREC: read records and handles (default 1)
+var d3r_k_rrec: [u8; 16] = "TL_D3R_RREC=";
+var d3r_hg: u64;             // the overlay's generation: one more whenever its block records are dropped
+var d3r_n_hd: u64;           // handles a write took
+var d3r_n_hm: u64;           // handles a write was given and refused
+var d3r_n_rrs: u64;          // committed values a slot record took at a read
+var d3r_n_rra: u64;          // and an account record
 
 @total fn d3r_is() -> u64 {
     return d3r_on;
+}
+
+// Handle counters: 0 taken by a write, 1 refused, 2 slot reads cached in
+// their record, 3 account reads.
+@total fn d3r_hstat(i: u64) -> u64 {
+    if i == 0 {
+        return d3r_n_hd;
+    }
+    if i == 1 {
+        return d3r_n_hm;
+    }
+    if i == 2 {
+        return d3r_n_rrs;
+    }
+    return d3r_n_rra;
 }
 
 // Counters: 0 reads, 1 store reads, 2 views pinned again, 3 torn copies,
@@ -381,6 +424,7 @@ fn d3r_start(slot: u64) -> u64 {
         d3r_lag = d3s_env(bufaddr(d3r_k_lag), 11, d3_env_read(), 0);
     }
     d3r_cchk = d3s_env(bufaddr(d3r_k_cchk), 12, d3_env_read(), 0);
+    d3r_rrk = d3s_env(bufaddr(d3r_k_rrec), 12, d3_env_read(), 1);
     d3r_pin();
     return 0;
 }
@@ -485,6 +529,7 @@ fn d3r_start(slot: u64) -> u64 {
 
 // The overlay emptied (a block's end); with a base layer, back to the base.
 fn d3r_clear() -> u64 {
+    d3r_hg = wadd(d3r_hg, 1);
     if d3r_bon == 1 {
         return d3r_to_base();
     }
@@ -524,6 +569,7 @@ fn d3r_undo_to(cp: u64) -> u64 {
 // The overlay back to its base layer: the block's writes undone, the records
 // it made dropped (their cells: no base record's probe runs through them).
 fn d3r_to_base() -> u64 {
+    d3r_hg = wadd(d3r_hg, 1);
     d3r_undo_to(0);
     let k = 0;
     while k < D3R_AN fuel D3R_AN {
@@ -1163,25 +1209,107 @@ fn d3r_side_held(d: u64, kslot: u64) -> u64 {
 
 // --- visible state: the overlay over the committed one ---------------------------
 
+// --- read records (see the top) ---------------------------------------------------
+
+// 1 when reads make records and leave handles: a claimed child in its block.
+fn d3r_rr_on() -> u64 {
+    if d3r_rrk == 1 && d3c_kid == 1 && d3r_inblk == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+// 1 when a read may make a record of kind (0 an account, 1 a slot): read
+// records on, and the block's room for writes left after it.
+fn d3r_rr_mk(kind: u64) -> u64 {
+    if d3r_rr_on() == 0 {
+        return 0;
+    }
+    let l = d3r_ixcap[kind & 1] / 2;
+    if kind == 0 {
+        if l > D3R_AN {
+            l = D3R_AN;
+        }
+        if wadd(d3r_an, D3R_ARES) >= l {
+            return 0;
+        }
+        return 1;
+    }
+    if l > D3R_SN {
+        l = D3R_SN;
+    }
+    if wadd(d3r_sn, D3R_SRES) >= l {
+        return 0;
+    }
+    return 1;
+}
+
+// The handle of slot record r (store/v3_rt.tl V3T_HK_R at this generation).
+fn d3r_hmake(r: u64) -> u64 {
+    return v3t_hmake(V3T_HK_R, r, d3r_hg & V3T_HSTM);
+}
+
+// The slot record handle h names, when it is this generation's record of
+// (addr, slot), else 0 (find it). h 0: none given.
+@span(addr, 20, slot, 32) fn d3r_hrec(h: u64, addr: u64, slot: u64) -> u64 {
+    if h == 0 {
+        return 0;
+    }
+    let r = v3t_hent(h);
+    if d3c_can == 7 && d3r_rr_on() == 1 && r != 0 && r <= d3r_sn && r <= D3R_SN {
+        // the canary: any handle naming a record taken, stale or another key's
+        d3r_n_hd = wadd(d3r_n_hd, 1);
+        return r;
+    }
+    if d3r_rr_on() == 1 && v3t_hok(h, V3T_HK_R, d3r_hg & V3T_HSTM) == 1 && r != 0 && r <= d3r_sn && r <= D3R_SN {
+        let q = d3r_s(r);
+        if v3t_eq32(q, D3R_SE, 24, slot, 32, 0) == 1 && v3t_aeq(q, D3R_SE, 0, addr) == 1 {
+            d3r_n_hd = wadd(d3r_n_hd, 1);
+            return r;
+        }
+    }
+    d3r_n_hm = wadd(d3r_n_hm, 1);
+    return 0;
+}
+
 // Account addr as this process's position sees it into out (as d3r_cacct;
-// the stored storage mark 0 when the overlay wrote it).
+// the stored storage mark 0 when the overlay wrote it). Its record, or 0
+// when the overlay has none; with read records on, one made (room left)
+// and holding the committed account read.
 @span(addr, 20, out, 128) fn d3r_aget(addr: u64, out: u64) -> u64 {
     let r = 0;
     if d3r_ov() == 1 {
-        r = d3r_afind(addr, 0);
+        r = d3r_afind(addr, d3r_rr_mk(0));
     }
-    if r != 0 && (v3t_r(d3r_a(r), D3R_AE, 24) & 1) == 1 {
+    if r != 0 {
         let p = d3r_a(r);
-        v3t_w(out, 128, 0, v3t_r(p, D3R_AE, 32));
-        v3t_w(out, 128, 8, v3t_r(p, D3R_AE, 40));
-        v3t_cp32(out, 128, 16, p, D3R_AE, 48);
-        v3t_cp32(out, 128, 48, p, D3R_AE, 80);
-        v3t_cp32(out, 128, 80, p, D3R_AE, 112);
-        v3t_w(out, 128, 112, 0);
-        return r;
+        let wd = v3t_r(p, D3R_AE, 24);
+        if (wd & 1) == 1 || (wd & 4) == 4 {
+            v3t_w(out, 128, 0, v3t_r(p, D3R_AE, 32));
+            v3t_w(out, 128, 8, v3t_r(p, D3R_AE, 40));
+            v3t_cp32(out, 128, 16, p, D3R_AE, 48);
+            v3t_cp32(out, 128, 48, p, D3R_AE, 80);
+            v3t_cp32(out, 128, 80, p, D3R_AE, 112);
+            v3t_w(out, 128, 112, 0);
+            if (wd & 1) == 0 {
+                // the committed account a read cached, its stored storage mark
+                v3t_w(out, 128, 112, (wd >> 8) & 255);
+            }
+            return r;
+        }
     }
     d3r_cacct(addr, out);
-    return 0;
+    if r != 0 && d3r_rr_on() == 1 {
+        let q = d3r_a(r);
+        v3t_w(q, D3R_AE, 32, v3t_r(out, 128, 0));
+        v3t_w(q, D3R_AE, 40, v3t_r(out, 128, 8));
+        v3t_cp32(q, D3R_AE, 48, out, 128, 16);
+        v3t_cp32(q, D3R_AE, 80, out, 128, 48);
+        v3t_cp32(q, D3R_AE, 112, out, 128, 80);
+        v3t_w(q, D3R_AE, 24, 4 | ((v3t_r(out, 128, 112) & 255) << 8));
+        d3r_n_rra = wadd(d3r_n_rra, 1);
+    }
+    return r;
 }
 
 // The wipe mark of addr in the overlay (0 none).
@@ -1202,22 +1330,46 @@ fn d3r_side_held(d: u64, kslot: u64) -> u64 {
     if d3r_ov() == 1 {
         r = d3r_sfind(addr, slot, 0);
     }
+    return d3r_sval(r, addr, slot, w, out32);
+}
+
+// Slot (addr, slot) as this process's position sees it into out32, from its
+// record r (0 none) and its account's wipe mark w: the record's write when
+// made after the wipe, zero under a wipe, else the committed value (the one
+// a read cached in r, or read now, and cached in r with read records on).
+@span(addr, 20, slot, 32, out32, 32) fn d3r_sval(r: u64, addr: u64, slot: u64, w: u64, out32: u64) -> u64 {
+    let wd = 0;
     if r != 0 {
         let p = d3r_s(r);
-        if (v3t_r(p, D3R_SE, 56) & 1) == 1 && (w == 0 || v3t_r(p, D3R_SE, 64) > w) {
+        wd = v3t_r(p, D3R_SE, 56);
+        if (wd & 1) == 1 && (w == 0 || v3t_r(p, D3R_SE, 64) > w) {
             return v3t_cp32(out32, 32, 0, p, D3R_SE, 72);
         }
     }
     if w != 0 {
         return v3t_z32(out32, 32, 0);
     }
-    return d3r_cslot(addr, slot, out32);
+    if r != 0 && (wd & 5) == 4 {
+        return v3t_cp32(out32, 32, 0, d3r_s(r), D3R_SE, 72);
+    }
+    d3r_cslot(addr, slot, out32);
+    if r != 0 && (wd & 1) == 0 && d3r_rr_on() == 1 {
+        let q = d3r_s(r);
+        v3t_cp32(q, D3R_SE, 72, out32, 32, 0);
+        v3t_w(q, D3R_SE, 56, 4);
+        d3r_n_rrs = wadd(d3r_n_rrs, 1);
+    }
+    return 0;
 }
 
 // Account addr written: exists, nonce, balance, code hash, cc (its wipe
 // mark stays).
 @span(addr, 20, bal, 32, ch, 32, cc, 32) fn d3r_aput(addr: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
-    let r = d3r_afind(addr, 1);
+    return d3r_aput_r(d3r_afind(addr, 1), exists, nonce, bal, ch, cc);
+}
+
+// d3r_aput into record r (addr's, found or made).
+@span(bal, 32, ch, 32, cc, 32) fn d3r_aput_r(r: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
     d3r_jpush(1, r);
     let p = d3r_a(r);
     v3t_w(p, D3R_AE, 24, 3);
@@ -1299,7 +1451,17 @@ fn d3r_abort() -> u64 {
 }
 
 @span(addr20, 20, slot32, 32, out32, 32) fn d3r_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
-    d3r_sget(addr20, slot32, out32);
+    if d3r_rr_on() == 0 {
+        d3r_sget(addr20, slot32, out32);
+        return IF_OK;
+    }
+    // its record (made, room left) and its handle for the write-back
+    let w = d3r_wipe(addr20);
+    let r = d3r_sfind(addr20, slot32, d3r_rr_mk(1));
+    d3r_sval(r, addr20, slot32, w, out32);
+    if r != 0 {
+        if_shint = d3r_hmake(r);
+    }
     return IF_OK;
 }
 
@@ -1365,22 +1527,50 @@ fn d3r_abort() -> u64 {
         return IF_UNAVAILABLE;
     }
     let o = bufaddr(d3r_out);
-    d3r_aget(addr20, o);
-    d3r_aput(addr20, 1, nonce, bal32, codehash32, mpt_sl(o, 128, 80, 32));
+    let r = d3r_aget(addr20, o);
+    if r == 0 {
+        r = d3r_afind(addr20, 1);
+    }
+    d3r_aput_r(r, 1, nonce, bal32, codehash32, mpt_sl(o, 128, 80, 32));
     return IF_OK;
 }
 
+// The slot's record from exec's handle (if_shint: the one its read left,
+// d3r_sload) when it still holds, else found; the account read once.
 @span(addr20, 20, slot32, 32, val32, 32) fn d3r_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
+    let h = if_shint;
+    if_shint = 0;
     if d3r_need_block() == 1 {
         return IF_UNAVAILABLE;
     }
+    let o = bufaddr(d3r_out);
+    let ar = d3r_aget(addr20, o);
+    let w = 0;
+    if ar != 0 {
+        w = v3t_r(d3r_a(ar), D3R_AE, 144);
+    }
+    let r = d3r_hrec(h, addr20, slot32);
+    if r == 0 && d3r_ov() == 1 {
+        r = d3r_sfind(addr20, slot32, 0);
+    }
     let cur = bufaddr(d3r_sv);
-    d3r_sget(addr20, slot32, cur);
-    if d3r_exists(addr20) == 1 && v3t_eq32(cur, 32, 0, val32, 32, 0) == 1 {
+    d3r_sval(r, addr20, slot32, w, cur);
+    let ex = v3t_r(o, 128, 0);
+    if ex == 1 && v3t_eq32(cur, 32, 0, val32, 32, 0) == 1 {
         return IF_OK;
     }
-    d3r_touch(addr20);
-    let r = d3r_sfind(addr20, slot32, 1);
+    if ex != 1 {
+        // st_touch: the absent account made
+        let z = bufaddr(d3r_sv2);
+        v3t_z32(z, 32, 0);
+        if ar == 0 {
+            ar = d3r_afind(addr20, 1);
+        }
+        d3r_aput_r(ar, 1, 0, z, bufaddr(d3_kempty), z);
+    }
+    if r == 0 {
+        r = d3r_sfind(addr20, slot32, 1);
+    }
     d3r_jpush(2, r);
     let p = d3r_s(r);
     d3r_wp = wadd(d3r_wp, 1);
