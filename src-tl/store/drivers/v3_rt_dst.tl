@@ -55,8 +55,10 @@
 // directed READER 3 case; 15 a fill walks past the probe limit, set to 2,
 // which a probe's wrong answer must catch; 16 a probe (the owner's or a
 // reader's) skips the overflow, which a probe's wrong answer must catch at
-// a LIMIT of 2. LIMIT (a 7th argument) lowers the probe limit
-// (store/v3_rt.tl v3t_smaxp / v3t_amaxp), so fills pass it and take
+// a LIMIT of 2; 17 found-slot handles ignore their stamp (store/v3_rt.tl
+// v3t_hok), which the handle check (kind 33) must catch. LIMIT (a 7th
+// argument) lowers the probe limit (store/v3_rt.tl v3t_smaxp /
+// v3t_amaxp), so fills pass it and take
 // overflow cells (counted: "ovf="); every full check of the tiny indexes
 // finds each used cell within it of its home (kind 31), and every full
 // check each overflow cell within 64 of its overflow home (kind 32).
@@ -676,6 +678,135 @@ fn rd_chk_slot(i: u64, j: u64) -> u64 {
     if rd_below(6) == 0 && rd_eq32(v3t_shs(e), mpt_sl(bufaddr(rd_hks), 768, wmul(32, j), 32)) == 0 {
         rd_bad(10, i, j, 0, 1);
     }
+    rd_hkeep(e, i, j);
+    return 0;
+}
+
+// --- found-slot handles (store/v3_rt.tl v3t_h*) -----------------------------------------
+// Every slot check keeps a handle of the entry it read (v3t_hs) in a ring
+// of RD_HK, with its key and its index cell. After every step each kept
+// handle v3t_hs_at still takes must name the entry a probe of its key finds
+// (33: a stale handle taken). After an eviction pass (its sequence moved)
+// v3t_hs_at must refuse every handle made before it (34), counted by what
+// the pass did: the entry evicted (the key's entry another, or none), its
+// index cell moved back by a backward-shift delete, or neither. Canary 17
+// (v3t_hok ignores the stamp): the refusals go unchecked and the handles
+// stay, so 33 must catch one.
+const RD_HK = 16;
+var rd_hk_h: [u64; 16];
+var rd_hk_i: [u64; 16];
+var rd_hk_j: [u64; 16];
+var rd_hk_c: [u64; 16];
+var rd_hk_n: u64;
+var rd_n_hmade: u64;
+var rd_n_hev: u64;
+var rd_n_hsh: u64;
+var rd_n_hun: u64;
+var rd_htext: [u8; 64] = "hd made=| evicted=| shifted=| untouched=|";
+
+fn rd_hsay(id: u64, v: u64) -> u64 {
+    let seg = 0;
+    let i = 0;
+    while i < 64 fuel 64 {
+        let c = rd_htext[i];
+        if c == 0 {
+            break;
+        }
+        if c == '|' {
+            seg = seg + 1;
+            if seg > id {
+                break;
+            }
+        } else if seg == id {
+            put(c);
+        }
+        i = i + 1;
+    }
+    return put_num(v);
+}
+
+// The slot index cell holding entry e of key (i, j), or RD_NONE.
+fn rd_hcell(e: u64, i: u64, j: u64) -> u64 {
+    if v3t_scap == 0 {
+        return RD_NONE;
+    }
+    let m = v3t_scap - 1;
+    let c = v3t_shash(rd_ap(i), rd_sp(j)) & m;
+    let n = 0;
+    while n < V3T_MAXP fuel V3T_MAXP {
+        let x = v3t_ixr(1, c);
+        if x == 0 {
+            return RD_NONE;
+        }
+        if (x & V3T_IDX) == e {
+            return c;
+        }
+        c = (c + 1) & m;
+        n = n + 1;
+    }
+    return RD_NONE;
+}
+
+fn rd_hkeep(e: u64, i: u64, j: u64) -> u64 {
+    let k = rd_hk_n % RD_HK;
+    rd_hk_n = wadd(rd_hk_n, 1);
+    let h = v3t_hs(e);
+    rd_hk_h[k] = h;
+    rd_hk_i[k] = i % RD_NA;
+    rd_hk_j[k] = j % RD_NS;
+    rd_hk_c[k] = rd_hcell(e, i % RD_NA, j % RD_NS);
+    if h != 0 {
+        rd_n_hmade = wadd(rd_n_hmade, 1);
+    }
+    return 0;
+}
+
+fn rd_hchk() -> u64 {
+    let k = 0;
+    while k < RD_HK fuel 16 {
+        let h = rd_hk_h[k];
+        if h != 0 {
+            let e = v3t_hs_at(h);
+            let i = rd_hk_i[k] % RD_NA;
+            let j = rd_hk_j[k] % RD_NS;
+            if e != 0 {
+                let f = v3t_sfind(rd_ap(i), rd_sp(j));
+                if f != e || v3t_hs_key(h, rd_ap(i), rd_sp(j)) != e {
+                    rd_bad(33, i, j, e, f);
+                    rd_hk_h[k] = 0;
+                }
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// An eviction pass ran: every handle made before it refused.
+fn rd_hpass() -> u64 {
+    let k = 0;
+    while k < RD_HK fuel 16 {
+        let h = rd_hk_h[k];
+        if h != 0 {
+            let e = v3t_hent(h);
+            let i = rd_hk_i[k] % RD_NA;
+            let j = rd_hk_j[k] % RD_NS;
+            if v3t_sfind(rd_ap(i), rd_sp(j)) != e {
+                rd_n_hev = wadd(rd_n_hev, 1);
+            } else if rd_hcell(e, i, j) != rd_hk_c[k] {
+                rd_n_hsh = wadd(rd_n_hsh, 1);
+            } else {
+                rd_n_hun = wadd(rd_n_hun, 1);
+            }
+            if v3t_canary != 17 {
+                if v3t_hs_at(h) != 0 {
+                    rd_bad(34, i, j, e, 0);
+                }
+                rd_hk_h[k] = 0;
+            }
+        }
+        k = k + 1;
+    }
     return 0;
 }
 
@@ -1118,7 +1249,11 @@ fn rd_commit() -> u64 {
 
 fn rd_evict(abud: u64, sbud: u64) -> u64 {
     rr_lag_lim();
+    let s0 = v3t_r(v3t_hd(), V3T_HDB, 16);
     rd_evicted = wadd(rd_evicted, v3t_evict(v3t_own(0), abud, sbud));
+    if v3t_r(v3t_hd(), V3T_HDB, 16) != s0 {
+        rd_hpass();
+    }
     rd_xe_chk();
     return 0;
 }
@@ -2539,6 +2674,7 @@ fn main() -> u64 {
     let t = 0;
     while t < steps fuel 100000000 {
         rd_step1();
+        rd_hchk();
         t = t + 1;
         rd_step = t;
         if t % 400 == 0 {
@@ -2602,7 +2738,13 @@ fn main() -> u64 {
         rd_bad(22, 0, 0, v3t_stat(0), v3t_stat(1));
     }
     rd_full();
+    rd_hchk();
     rr_finish();
+    rd_hsay(0, rd_n_hmade);
+    rd_hsay(1, rd_n_hev);
+    rd_hsay(2, rd_n_hsh);
+    rd_hsay(3, rd_n_hun);
+    put(10);
     return rd_report(seed, steps);
 }
 
