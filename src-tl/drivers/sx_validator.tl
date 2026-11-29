@@ -739,7 +739,7 @@ var jr_fd: u64;
 }
 
 // fsync(2) of a directory's fd.
-@trusted("fsync(2) syscall: no memory argument") fn vd_fsync(fd: u64) -> u64 {
+@total fn vd_fsync(fd: u64) -> u64 {
     return syscall6(74, fd, 0, 0, 0, 0, 0);
 }
 

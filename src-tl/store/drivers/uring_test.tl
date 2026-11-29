@@ -48,14 +48,14 @@ var ut_lbls: [u8; 512] = "uring items= batches= mismatches= short= ring= why= er
     return syscall6(2, bufaddr(ut_path), 0, 0, 0, 0, 0);
 }
 
-@trusted("raw syscall: fstat into its own 256-byte ut_st (a struct stat is 144 bytes); st_size at +48") fn ut_fsize(fd: u64) -> u64 {
+@total fn ut_fsize(fd: u64) -> u64 {
     if syscall6(5, fd, bufaddr(ut_st), 0, 0, 0, 0) != 0 {
         exit(66);
     }
     return load64(bufaddr(ut_st) + 48);
 }
 
-@trusted("raw syscall: pread(fd) of at most n bytes at off into the n-byte span p") @span(p, n) fn ut_pread(fd: u64, p: u64, n: u64, off: u64) -> u64 {
+@total @span(p, n) fn ut_pread(fd: u64, p: u64, n: u64, off: u64) -> u64 {
     return syscall6(17, fd, p, n, off, 0, 0);
 }
 

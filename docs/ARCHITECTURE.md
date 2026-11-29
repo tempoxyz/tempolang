@@ -1782,9 +1782,23 @@ setsockopt (54) of (fd, level, opt, v, n) n bytes at v; sendto (44) and
 recvfrom (45) as write and read, with a zero address and length;
 sched_yield (24) and getpid (39) none; clock_gettime (228) of (clk, ts)
 16 bytes at ts; nanosleep (35) of (req, rem) 16 bytes at req and a zero
-rem or 16 bytes at it. `exit`
-is proven: it halts as asked. Others, such as open and execve (a path's
-bytes run to its NUL) and writev (its iovecs point anywhere), stay raw. sys.tl's buffer wrappers carry
+rem or 16 bytes at it; lseek (8), fsync (74), ftruncate (77),
+epoll_create1 (291), eventfd2 (290) and getppid (110) none, and fcntl (72)
+none for its flag commands (1 to 4: F_GETFD to F_SETFL); pread (17) and
+pwrite (18) of (fd, b, n, off) as read and write; fstat (5) 144 bytes at
+st; socketpair (53) 8 bytes at sv; sched_getaffinity (204) of (pid, n, m)
+n bytes at m; epoll_ctl (233) 12 bytes at ev or a zero ev; epoll_wait
+(232) of (ep, ev, k, ms) 12 bytes per event; clone (56) with a constant
+flags word of CLONE_FILES, CLONE_PARENT and the exit signal only and zero
+stack, id and TLS addresses (a fork that may share the file table or be
+its parent's sibling: tl0c/units.tl counts it as a fork). `exit`
+is proven: it halts as asked. Others, such as open, rename and execve (a
+path's bytes run to its NUL), writev, sendmsg and recvmsg (their iovecs
+point anywhere) and mmap and munmap, stay raw. The file, event and process
+leaves this proves dropped `@trusted` (dbx_epoll_create, dbx_epoll_ctl,
+dbx_epoll_wait, vd_fsync, pax_clonep, bs_sys_end, bs_sys_trunc,
+np_nonblock, nd_getppid, nd_getaff, dd_sys_fsize, dd_sys_pread, ut_fsize,
+ut_pread). sys.tl's buffer wrappers carry
 `@span(dst, cap)` or `@span(addr, n)`, so each caller proves its buffer
 instead of the wrapper trusting it, and the syscall leaves that only write
 a bounded buffer or exit (sys_close, sys_write_part, rt.tl's flush,
@@ -1798,7 +1812,9 @@ setsockopt, bind, listen, accept, connect, sendto and recvfrom), `reject_sys_soc
 `ok_sys_time.tl` (clock_gettime into a fixed and a span global timespec,
 nanosleep, sched_yield, getpid), `reject_sys_clock.tl` (a timespec in 8
 bytes), `reject_sys_nanosleep.tl` (an 8-byte remainder) and
-`reject_sys_var.tl` (a number that is not one value) pin it. dst/store.tl's
+`reject_sys_var.tl` (a number that is not one value), `ok_sys_file.tl` (the
+file, event and process syscalls above), `reject_sys_clone_vm.tl` (clone
+with CLONE_VM) and `reject_sys_epoll_short.tl` (two events in 16 bytes) pin it. dst/store.tl's
 `cell_addr` returns `@span(return, 32)` of `dst_cellmem`, so its callers'
 cell loads and stores check too.
 
@@ -2291,14 +2307,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/engine_decode.tl` | `dbx_pl_decode` | node/rpc_pool.tl's pl_decode (@legacy, not checked yet) of the n bytes the caller copied to pl_buf (n <= PL_BUFCAP) |
 | `src-tl/drivers/engine_decode.tl` | `dbx_argv` | argv: copies command-line argument i (at most 23 bytes) into the 24-byte dbx_arg |
 | `src-tl/drivers/engine_decode.tl` | `dbx_getsockname` | raw syscall: getsockname(fd) into its own 16-byte dbx_sa, the length in its own 8-byte dbx_sal |
-| `src-tl/drivers/engine_decode.tl` | `dbx_epoll_create` | raw syscall: epoll_create1(0), no memory argument |
-| `src-tl/drivers/engine_decode.tl` | `dbx_epoll_ctl` | raw syscall: epoll_ctl(ep, op, fd) with its own 16-byte event dbx_ev |
-| `src-tl/drivers/engine_decode.tl` | `dbx_epoll_wait` | raw syscall: epoll_wait(ep) of one event into its own 16-byte dbx_ev, timeout 0 |
 | `src-tl/drivers/engine_decode.tl` | `dbx_futex_wake` | raw syscall: futex FUTEX_WAKE of one waiter on its own 8-byte word dbx_fw |
 | `src-tl/drivers/interp.tl` | `cmd_op` | lang3 array arguments are stored raw into the di_ab arena block (DI_AWORDS * 32 bytes), each count checked against DI_AWORDS before the stores |
 | `src-tl/drivers/node_build.tl` | `nb_perf_open` | perf_event_open(2) of the attr nb_pa, 128 bytes whose size field (128) is all the kernel reads; no other memory argument |
 | `src-tl/drivers/node_state_disk.tl` | `d_code` | if_code holds if_code_len bytes once state_code returned IF_OK (the backend sets them together); read only right after that call |
-| `src-tl/drivers/sx_validator.tl` | `vd_fsync` | fsync(2) syscall: no memory argument |
 | `src-tl/drivers/ws_client.tl` | `wc_argv1` | argv: copies command-line argument 1 into the 16-byte wc_arg, at most 16 bytes |
 | `src-tl/drivers/xe_intake.tl` | `xit_argv` | argv: copies command-line argument i (at most 23 bytes) into the 24-byte xit_arg |
 | `src-tl/dst/rng.tl` | `dst_argv` | calls the argv builtin, which writes at most 64 bytes into dst_abuf ([u8; 64]) |
@@ -2443,7 +2455,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/par_ahead.tl` | `pax_affine_pid` | sched_setaffinity(2) of process pid to the 128-byte mask m |
 | `src-tl/exec/par_ahead.tl` | `pax_fresh` | madvise(2) MADV_POPULATE_WRITE of exec's caches and the slots overlay: handler.tl exec_nocow_fresh, store/state.tl st_x_fresh |
 | `src-tl/exec/par_ahead.tl` | `pax_spop` | madvise(2) MADV_POPULATE_WRITE of staging buffer p below n bytes, n at most PAX_STAGE |
-| `src-tl/exec/par_ahead.tl` | `pax_clonep` | clone(2) CLONE_PARENT   SIGCHLD on the caller's stack, as fork(2) but a child of the caller's parent (the committer): its pid, 0 in it |
 | `src-tl/exec/par_ahead.tl` | `pax_settle` | node state interface: the backend's state_par_settle |
 | `src-tl/exec/par_ahead.tl` | `pax_abort` | node state interface: the backend's state_abort |
 | `src-tl/exec/par_ahead.tl` | `pax_sbegin0` | node state interface: state_begin_block without a number or root (a worker's log replay) |
@@ -2631,8 +2642,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/bstore.tl` | `bs_pread` | pread(2) loop into the caller's buffer dst..dst+n |
 | `src-tl/net/bstore.tl` | `bs_pwrite` | pwrite(2) loop from the caller's buffer src..src+n |
 | `src-tl/net/bstore.tl` | `bs_sys_open` | open(2) syscall |
-| `src-tl/net/bstore.tl` | `bs_sys_end` | lseek(2) syscall |
-| `src-tl/net/bstore.tl` | `bs_sys_trunc` | ftruncate(2) syscall |
 | `src-tl/net/bstore.tl` | `bs_sync` | fdatasync(2) syscall |
 | `src-tl/net/conn.tl` | `nc_g_out` | nc_out is 0 or the rt_alloc(nc_cap) block nc_room made (its only assignment), nc_cap >= 65536; halts on 0 |
 | `src-tl/net/devp2p.tl` | `dp_inb` | dp_in is 0 or the DP_IN-byte block dp_bufs made (its only assignment); halts on 0 |
@@ -2687,7 +2696,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/peers.tl` | `np_recv` | recvfrom(2) MSG_DONTWAIT into the caller's buffer buf..buf+n |
 | `src-tl/net/peers.tl` | `np_sendto` | sendto(2) MSG_DONTWAIT   MSG_NOSIGNAL from the caller's buffer buf..buf+n |
 | `src-tl/net/peers.tl` | `np_peername` | getpeername(2) into np_sa (16 bytes, length in np_salen) |
-| `src-tl/net/peers.tl` | `np_nonblock` | fcntl(2) F_SETFL O_NONBLOCK |
 | `src-tl/net/peers.tl` | `np_pollfds` | poll(2) on np_pfd's first k entries |
 | `src-tl/net/peers.tl` | `np_txbuf` | np_tx is 0 or the NP_CAP + 64-byte mem_alloc8 block npv_init made (its only assignment); halts on 0 |
 | `src-tl/net/resolver.tl` | `rv_init` | arena allocation of the resolver's buffers at init |
@@ -2758,9 +2766,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/hex.tl` | `nd_alloc` | arena_alloc halts when the arena is full |
 | `src-tl/node/hex.tl` | `nd_mmap` | mmap halts when the mapping fails, and maps at least n bytes |
 | `src-tl/node/hex.tl` | `nd_mmap_shared` | mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; halts when the mapping fails, else maps at least n bytes |
-| `src-tl/node/hex.tl` | `nd_getppid` | getppid(2): no memory argument |
 | `src-tl/node/hex.tl` | `nd_shm` | mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; 0 when the mapping fails |
-| `src-tl/node/hex.tl` | `nd_getaff` | sched_getaffinity(2) of this process into the 128-byte mask m |
 | `src-tl/node/hex.tl` | `nd_reap` | kill(2) SIGKILL to the worker pid, then wait4(2) for it, its status into the 16-byte st, again while wait4 returns -EINTR |
 | `src-tl/node/import.tl` | `imp_logs_of` | if_logs and if_logs_len are set together by the handler (its log list, mapped for the block) or imp_receipt_put (imp_nologs, 1 byte); halts unless n is if_logs_len and if_logs is set |
 | `src-tl/node/import.tl` | `imp_rt_put` | rt is imp_rt_pick's: imp_px_rt (imp_px_bloom's record) or if_rtail (node/handler.tl), each a u64 length then that many bytes, the bloom string (259 bytes) first |
@@ -2932,8 +2938,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/datadir.tl` | `dd_reserve` | arena_reserve halts when it fails |
 | `src-tl/store/datadir_import.tl` | `dd_sys_open_ro` | raw syscall: open(path, O_RDONLY) of a path datadir_tool's dt_arg NUL-terminates within 4200 bytes |
 | `src-tl/store/datadir_import.tl` | `dd_sys_close` | raw syscall: close(fd) |
-| `src-tl/store/datadir_import.tl` | `dd_sys_fsize` | raw syscall: fstat into its own 256-byte dd_st (a struct stat is 144 bytes); st_size at +48 |
-| `src-tl/store/datadir_import.tl` | `dd_sys_pread` | raw syscall: pread(fd) of at most n bytes at off into the n-byte span p |
 | `src-tl/store/drivers/datadir_tool.tl` | `dt_argv` | argv builtin: argument i into the 4200-byte dt_av, at most 4095 bytes; its length |
 | `src-tl/store/drivers/genesis_vec.tl` | `gv_argv1` | argv: copies argument 1 into gv_arg[0..80) |
 | `src-tl/store/drivers/r3_bench.tl` | `b_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte b_arg; its length |
@@ -2947,8 +2951,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_argv` | argv(i) into its own 40-byte sbd_arg, at most 32 bytes |
 | `src-tl/store/drivers/trie_vec.tl` | `tv_argv1` | argv: copies argument 1 into tv_arg[0..64) |
 | `src-tl/store/drivers/uring_test.tl` | `ut_open` | raw syscall: open(ut_path, O_RDONLY); ut_path is NUL-terminated within its 4096 bytes (ut_path_arg) |
-| `src-tl/store/drivers/uring_test.tl` | `ut_fsize` | raw syscall: fstat into its own 256-byte ut_st (a struct stat is 144 bytes); st_size at +48 |
-| `src-tl/store/drivers/uring_test.tl` | `ut_pread` | raw syscall: pread(fd) of at most n bytes at off into the n-byte span p |
 | `src-tl/store/drivers/uring_test.tl` | `ut_dontneed` | raw syscall: fadvise64(fd, 0, 0, POSIX_FADV_DONTNEED): no memory argument |
 | `src-tl/store/drivers/uring_test.tl` | `ut_fadv_random` | raw syscall: fadvise64(fd, 0, 0, POSIX_FADV_RANDOM): no memory argument |
 | `src-tl/store/drivers/uring_test.tl` | `ut_alloc` | arena_alloc halts when the arena is full |

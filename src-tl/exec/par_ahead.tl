@@ -2832,7 +2832,7 @@ fn pax_x_on() -> u64 {
     return 0;
 }
 
-@trusted("clone(2) CLONE_PARENT | SIGCHLD on the caller's stack, as fork(2) but a child of the caller's parent (the committer): its pid, 0 in it") fn pax_clonep() -> u64 {
+@total fn pax_clonep() -> u64 {
     return syscall6(56, 32785, 0, 0, 0, 0, 0);
 }
 

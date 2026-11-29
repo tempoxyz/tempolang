@@ -443,6 +443,12 @@ check0 < tests/safety/ok_sys_time.tl => tests/safety/ok_sys_time.report
 !1 check0 < tests/safety/reject_sys_clock.tl => tests/safety/reject_sys_clock.report
 !1 build0 < tests/safety/reject_sys_nanosleep.tl => tests/safety/reject_sys_nanosleep.out
 !1 check0 < tests/safety/reject_sys_nanosleep.tl => tests/safety/reject_sys_nanosleep.report
+build0 < tests/safety/ok_sys_file.tl
+check0 < tests/safety/ok_sys_file.tl => tests/safety/ok_sys_file.report
+!1 build0 < tests/safety/reject_sys_clone_vm.tl => tests/safety/reject_sys_clone_vm.out
+!1 check0 < tests/safety/reject_sys_clone_vm.tl => tests/safety/reject_sys_clone_vm.report
+!1 build0 < tests/safety/reject_sys_epoll_short.tl => tests/safety/reject_sys_epoll_short.out
+!1 check0 < tests/safety/reject_sys_epoll_short.tl => tests/safety/reject_sys_epoll_short.report
 build0 < tests/safety/ok_infer.tl
 check0 < tests/safety/ok_infer.tl => tests/safety/ok_infer.report
 build0 < tests/safety/ok_infer_widen.tl

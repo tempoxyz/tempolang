@@ -483,7 +483,7 @@ fn np_ip_ok(fd: u64, now: u64) -> u64 {
 
 // Accept one connection into a pending slot (evicting the oldest pending
 // one when all are taken); 1 when one was accepted.
-@trusted("fcntl(2) F_SETFL O_NONBLOCK") fn np_nonblock(fd: u64) -> u64 {
+@total fn np_nonblock(fd: u64) -> u64 {
     return syscall6(72, fd, 4, 2048, 0, 0, 0);
 }
 

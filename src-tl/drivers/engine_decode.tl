@@ -201,9 +201,9 @@ var dbx_t256: [u8; 16] = "total_b256";
 @total @span(return, 32) fn dbx_stg_hash() -> u64 { return mem_sl(rfr_ent(0, 0), RFR_ES, 16, 32); }
 @trusted("argv: copies command-line argument i (at most 23 bytes) into the 24-byte dbx_arg") fn dbx_argv(i: u64) -> u64 { return argv(i, dbx_arg, 0, 23); }
 @trusted("raw syscall: getsockname(fd) into its own 16-byte dbx_sa, the length in its own 8-byte dbx_sal") fn dbx_getsockname(fd: u64) -> u64 { return syscall6(51, fd, bufaddr(dbx_sa), bufaddr(dbx_sal), 0, 0, 0); }
-@trusted("raw syscall: epoll_create1(0), no memory argument") fn dbx_epoll_create() -> u64 { return syscall6(291, 0, 0, 0, 0, 0, 0); }
-@trusted("raw syscall: epoll_ctl(ep, op, fd) with its own 16-byte event dbx_ev") fn dbx_epoll_ctl(ep: u64, op: u64, fd: u64) -> u64 { return syscall6(233, ep, op, fd, bufaddr(dbx_ev), 0, 0); }
-@trusted("raw syscall: epoll_wait(ep) of one event into its own 16-byte dbx_ev, timeout 0") fn dbx_epoll_wait(ep: u64) -> u64 { return syscall6(232, ep, bufaddr(dbx_ev), 1, 0, 0, 0); }
+@total fn dbx_epoll_create() -> u64 { return syscall6(291, 0, 0, 0, 0, 0, 0); }
+@total fn dbx_epoll_ctl(ep: u64, op: u64, fd: u64) -> u64 { return syscall6(233, ep, op, fd, bufaddr(dbx_ev), 0, 0); }
+@total fn dbx_epoll_wait(ep: u64) -> u64 { return syscall6(232, ep, bufaddr(dbx_ev), 1, 0, 0, 0); }
 @trusted("raw syscall: futex FUTEX_WAKE of one waiter on its own 8-byte word dbx_fw") fn dbx_futex_wake() -> u64 { return syscall6(202, bufaddr(dbx_fw), 1, 1, 0, 0, 0); }
 
 // ---- buffers ---------------------------------------------------------------------

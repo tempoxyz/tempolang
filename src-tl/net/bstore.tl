@@ -410,11 +410,11 @@ fn bs_prune() -> u64 {
 }
 
 // lseek(fd, 0, SEEK_END)
-@trusted("lseek(2) syscall") fn bs_sys_end(fd: u64) -> u64 {
+@total fn bs_sys_end(fd: u64) -> u64 {
     return syscall6(8, fd, 0, 2, 0, 0, 0);
 }
 
-@trusted("ftruncate(2) syscall") fn bs_sys_trunc(fd: u64, off: u64) -> u64 {
+@total fn bs_sys_trunc(fd: u64, off: u64) -> u64 {
     return syscall6(77, fd, off, 0, 0, 0, 0);
 }
 

@@ -4652,8 +4652,17 @@ fn sf_unary() -> u64 {
 // v, n) n bytes at a or v; sendto and recvfrom (fd, b, n, flags) as write
 // and read, with a zero address and length; sched_yield and getpid none;
 // clock_gettime (clk, ts) sixteen at ts; nanosleep (req, rem) sixteen at
-// req and a zero rem or sixteen at it. Others (open, execve: a path's
-// bytes run to a NUL; writev: its iovecs point anywhere) stay raw.
+// req and a zero rem or sixteen at it; lseek, fsync, ftruncate,
+// epoll_create1, eventfd2 and getppid none, fcntl none for its flag
+// commands (F_GETFD to F_SETFL); pread and pwrite (fd, b, n, off) as read
+// and write; fstat (fd, st) 144 at st; socketpair (d, t, p, sv) eight at
+// sv; sched_getaffinity (pid, n, m) n bytes at m; epoll_ctl (ep, op, fd,
+// ev) twelve at ev or a zero ev; epoll_wait (ep, ev, k, ms) twelve per
+// event; clone with a constant flags word of CLONE_FILES, CLONE_PARENT
+// and the exit signal only and no stack or id addresses (a fork that may
+// share the file table or be its parent's sibling). Others (open, rename, execve: a path's bytes run to a NUL;
+// writev, sendmsg, recvmsg: their iovecs point anywhere; mmap, munmap)
+// stay raw.
 fn sf_sys_ok(base: u64) -> u64 {
     if base >= SF_ARGS - 7 {
         return 0;
@@ -4701,6 +4710,35 @@ fn sf_sys_ok(base: u64) -> u64 {
     }
     if v == 35 {
         return rg_span_ok(base + 1, SF_NONE, 16) && (sf_ash[base + 2] == 0 || rg_span_ok(base + 2, SF_NONE, 16));
+    }
+    if v == 8 || v == 74 || v == 77 || v == 291 || v == 290 || v == 110 {
+        return 1;
+    }
+    if v == 72 {
+        return sf_asl[base + 2] >= 1 && sf_ash[base + 2] <= 4;
+    }
+    if v == 17 || v == 18 {
+        return rg_span_ok(base + 2, base + 3, 0) || rg_subspan_ok(base + 2, base + 3);
+    }
+    if v == 5 {
+        return rg_span_ok(base + 2, SF_NONE, 144);
+    }
+    if v == 53 {
+        return rg_span_ok(base + 4, SF_NONE, 8);
+    }
+    if v == 204 {
+        return rg_span_ok(base + 3, base + 2, 0);
+    }
+    if v == 233 {
+        return sf_ash[base + 4] == 0 || rg_span_ok(base + 4, SF_NONE, 12);
+    }
+    if v == 232 {
+        let k = sf_ash[base + 3];
+        return k <= 1024 && rg_span_ok(base + 2, SF_NONE, k * 12);
+    }
+    if v == 56 {
+        let f = sf_ash[base + 1];
+        return sf_asl[base + 1] == f && (f & 18446744073709517568) == 0 && sf_ash[base + 2] == 0 && sf_ash[base + 3] == 0 && sf_ash[base + 4] == 0 && sf_ash[base + 5] == 0;
     }
     return 0;
 }
