@@ -175,3 +175,67 @@ All of it is off the hot path: a switch happens only when consensus picks anothe
 - src-tl/xe/xe_cold_mem.tl applies an ACC after a group with ACH zero (`xc_put` calls
   `bk_state_set_config_commitment`, which re-creates the account): it should skip it, as
   src-tl/tests/d3xe_full.tl does.
+
+## 8. Verifying (and building) a block with xe_par_block over disk3
+
+Status: 2026-11-28, W1. TL_PAR / TL_PARX (node/import.tl `imp_px_start`, node/vpx.tl) stay vetoed under
+disk3 (node/state_disk3.tl `sb_store_load` and `bk_state_begin_block` set `if_par_veto`): their forked
+workers execute through `bk_state_*` and need the write-set mirror (`ovl_ws_apply`, `ovl_mirror*`: stubs,
+disk3.md section 6). xe's kernel replaces them for verification; W7's profile puts verify's execute+end at
+14.8 us/tx against the builder's 11.1 (no selection-time reads warm the table), against ~0.1-0.3 us/tx for
+the kernel over its arenas (xe_parallel.md "Measured").
+
+1. **Shards touch no store.** src-tl/xe/xe_par.tl's shards (`xy_worker`, phases `xy_ph_route`, `xy_ph_a`,
+   `xy_ph_m`, `xy_ph_b1`, `xy_ph_b2`) read only the kernel state (`xy_st`: balance columns by account
+   index and token, flags, ring, seen, exp, misc), their arenas (`xy_arena`), slices (`xy_slice`) and the
+   block's records (`xy_rec`); the file calls no `bk_state_*`, `d3_*`, `xc_*` or `v3t_*`. So shards need
+   no v2 reader slot. The rule of section 1 stands: a process that reads disk3 gets `d3_xe_reserve` from L
+   before its fork and `d3_xe_reader(slot)` in the child, else it halts (92); a shard never reads disk3,
+   and a value the kernel state lacks makes the transaction not hot (general tier on L), never a shard read.
+2. **Keys resident before the shards run (L).** A block's keys follow from its transactions: per hot
+   transaction the sender's balance cells (fee token, transfer token), the recipient's, ring slot `ptr + j`
+   and `seen[h]`; per footprinted general op its `xk_intern_fp` keys. Ring, seen and exp are resident whole
+   in xe mode (xe_state_iface.md "Expiring nonce"), so only balance cells and general keys can be cold. After
+   sender recovery, L: (a) builds `XE_REC` records (account index `xai_find`, token column, flags); a
+   transaction with no index, no column, `XF_SLOW` or `XF_WIDE` is not hot; (b) collects the touched cells
+   whose kid is 0 and interns each (`XS_K_SLOT`: the token's balances slot; two keccaks a new key); a
+   transaction this node admitted had its cells filled at admission, so it costs one check a cell;
+   (c) `d3_fill_ahead(kids, ...)`: `d3_prefetch` asks the side table the mempool process fills
+   (store/v3_pf.tl via `d3pf_admit`), reads the rest in one v3p batch (one `keccak256_many`, one io_uring
+   batch), then `d3e_fill1` marks each entry xe-owned (static bound 1,806 insns a key, target ~400) and L
+   writes the value into the cell. A miss cannot reach a shard (every hot cell is filled by (c)); what (a)
+   refused runs in the serial segment on L (`xc_fill` per key, counted: `d3_xe_stat` 0, 1).
+3. **Execution.** `xe_par_block(blk, n, ws, dg)` runs the leading hot segment (xe_parallel.md: "a verifier
+   treats the leading hot transactions as the segment"); 1 + j (flagged) leaves the state untouched and L
+   reruns the segment with `xe_ser_block` (counted); the rest of the block runs serially on L. A short
+   segment goes straight to `xe_ser_block` (sharding pays only inside one CCD: xe_parallel.md).
+4. **Write set, root, comparison.** Each shard emits each key it owns once with its final value into its
+   slice (`XW_BAL`, `XY_W_RING`, `XY_W_SEEN`), L appends `xy_lead_close`'s (fee manager, fees, ring
+   pointer). L: `xw_begin`, the entries as kid entries with old values (`xw_put`, or `xw_take` from
+   `xn_pool_ws`'s rings), `xw_end` -> (off, n); `d3_r3_range` for nonce entries as taken, `xc_block(o, off,
+   n)` for the rest, `d3_xe_close(num)`, `d3_xe_root(bn, root)`, then root == header's state root. Equal:
+   `d3_block_ws(d32, parent32, off, n)` and the candidate is kept; at finalization `d3_commit(d32)` hands
+   the range to the stager (`d3e_stx_stage` reads ring + key table; WAL, delta layer), then
+   `xs_set_committed(d3_xe_committed())`, `xk_reclaim`, `xw_release`, `d3_release` for keys going cold.
+   Different, or an invalid transaction: xe undoes the range in its arenas from the old values,
+   `xc_undo(o, off, n)` takes it back out of r3, the range is dropped; disk3 never registered it.
+5. **Candidates and forks.** xe holds the tip only; disk3 holds per pending block its range, digest and parent
+   (`D3E_OV` slots). Verifying a block whose parent is not xe's tip is a switch first (section 5: `xc_undo`
+   newest first to the ancestor, `d3_ws_of` + `xc_block` up to the parent), then steps 2-4. Building on a
+   verified P extends xe's tip in L (builder mode defers flagged transactions): no build child, no base
+   export (section 12 serves the exec path only).
+6. **Missing**, with owners:
+   1. xe: a kid column per balance cell (`XE_NTOK` x `XE_MAXA` u32, 32 MiB; 0 = not hot), for 2(b) and 4.
+   2. xe: slice -> write set: slices name (idx, token), ring positions and hashes without old values; emit
+      40-byte kid entries with old values (committed cell read in B1, evicted hash, previous expiry).
+   3. xe: the verify driver: block -> records (today records come only from admission, and the node's
+      seams answer `XR_NOCOL`: src-tl/xe/xe_seam_node.tl), segment split, steps 2-4, the reject path; a
+      peer-only account needs an index, but `xai_insert` has one writer (A): ask A or run it serially.
+   4. W1: `d3_block_ws` by a digest index (O(1); today scans the pending slots, `@insns` 372,646).
+   5. W1: `d3_fill_ahead`'s device reads run on L for keys the side table lacks (peer-only); a fill from
+      values a forked reader read (L only probes and marks), and `TL_V3_PF=1` runs in tests/node/state_disk3/xe.sh.
+   6. W1: the reject path in xe.sh: a block closed and rooted, `xc_undo` without `d3_block_ws`, a sibling
+      closed on the parent, roots alike with full mode.
+   7. W8/xe: the node's verify routes to xe under D3_XE=1 instead of `imp_execute`; `if_par_veto` stays
+      for TL_PAR, and xe_par_block does not read it.
+   8. xe: `seen[h]` kids interned on L (~0.2 us keccak a new hash): shards can hash in phase A so L only probes.
