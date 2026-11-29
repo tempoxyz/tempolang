@@ -1556,7 +1556,35 @@ some call of which does not prove one, and, to a fixed point, in a callee
 with a region contract that such a function calls, in a caller of one
 that gives its results a region, and (once one does) in every function
 that uses a span global's span, the sums a region fact proved keep their
-trap (sf_pv_taint). An index the walks prove below its array's length
+trap (sf_pv_taint). That covers what a region fact proves about
+addresses, not the one place a region feeds an interval: a
+`@span(p, n * K)` bounds n by 2^47 / K on entry (mapped memory lies below
+2^47, `SF_ADDR_TOP`; `region.tl` rg_spans), and every interval,
+relation, product, index bound and sum drawn from n rests on that bound
+(tests/tl0 pv_trusted_spanlen_trap: a `@trusted` caller passing a
+2^60-byte span from base 1 would wrap `n * 65536` to 65536). So a
+function with a `@span` some real walk's call does not prove, or one an
+unchecked or unwalked caller (a `@legacy` file's), or none, may call
+(`rg_open`), checks on entry that each span length n is at most 2^47 / K,
+else traps (sf_pv_sck, `gen.tl` t0_span_entry, in the function and in
+every inlined copy, where a parameter the call binds to a constant is
+compared as one; pv_trusted_spanlen_const_trap). The check is the interval
+itself, so n's bound holds at run time wherever a walk assumed it, and so
+does every interval fact drawn from n. A span every call proves holds the
+same way: a call proves a length from the argument's interval (which
+holds) or as at most the caller's own span length (which holds by the
+same argument, back to a checked entry or a declared `@span(return, ...)`).
+So a copy inlined at a call every real walk of a checked caller proved
+the spans at skips the check (`safety.tl` sf_pvcs, keyed by the token
+after the call's `(`, sf_pv_cs).
+A constant length gives no interval and adds no check. Inferred needs (a
+requirement on a parameter, an overflow need) are not checked on entry: a
+function some call of which does not meet one keeps the traps of the sums
+it proved through the taint, as before, and compiles nothing at entry, so
+a call whose sum never wraps at run time runs (an entry check against the
+need's worst case would trap it: tests/tl0 pv_legacy_ovf_run,
+pv_legacy_ovf_global_run), and a requirement no region meets (2^47 bytes
+or more) compiles to nothing either (pv_legacy_spanreq_run). An index the walks prove below its array's length
 the same way compiles without its bound check (the proof is an interval
 one; `gen.tl` t0_index, tests/tl0 pv_index), and so does a `*` proven
 not to overflow (intervals or a guard's relation; its `jc`, or the
