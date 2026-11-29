@@ -82,12 +82,27 @@ const R3_VMAX = 176;      // a leaf's value bytes (RLP of the slot value, or the
 //      vlen 48..63
 //   leaf (1 unit, value up to 88 bytes; 2 units up to 176): key 4 words BE
 //      @1 | value @byte 40
-//   branch / stub (6 units): sample key @1 | bref 40 bytes @w5 (its own
-//      node's reference) | dirty-children mask @w10 | 16 children @w11 |
-//      the children's references @byte 216: child i at 216 + 34 i, a length
-//      byte then up to 33 bytes (0: not made yet), so a branch encodes from
-//      its own lines and never loads a clean child
-//   root block (7 units: an owner, or the account trie): owner key @1 | w5
+//   stub (1 unit: a branch never revealed): sample key @1 | bref 40 bytes
+//      @w5 (the branch's reference); a reveal puts a branch in its place
+//   lazy child (no node: the child word R3_LZ, id 15 below the bump start,
+//      whose header says R3_K_LAZY): a branch a reveal found right below
+//      its parent (no extension), its reference only in the parent's slot;
+//      the first walk that reaches it asks the provider again for its
+//      stub (r3_lazy_mat), as does a collapse that would move it
+//   branch (3, 4, 5 or 6 units: room for 4, 8, 12 or 16 children; header
+//      bits 12..14 the units, 0 for 6; bits 48..63 the children present):
+//      sample key @1 | bref 40 bytes @w5 (its own node's reference) |
+//      dirty-children mask @w10 | 16 children @w11 | the children's
+//      references from byte 216, packed in nibble order: the child at
+//      nibble i in slot s (the children present below i) at 216 + 34 s, a
+//      length byte then up to 33 bytes (0: not made yet), so a branch
+//      encodes from its own lines and never loads a clean child; header
+//      bits 48..63 say whose references the slots hold, repacked at the
+//      next reader after a walk added or removed a child (r3_repack); it
+//      grows a size when a child would not fit, and shrinks when the
+//      smaller size keeps two free slots
+//   root block (7 units: an owner, or the account trie; header bits 48..63
+//      all set, so slot n's reference is at 216 + 34 n): owner key @1 | w5
 //      touched epoch | w6 account epoch | w7 account flags | w8 cache | w9
 //      put | the slots as a branch's children (mask @w10, ids @w11,
 //      references @byte 216) | w96 slots touched this block | w97 loaded
@@ -99,6 +114,10 @@ const R3_K_BRANCH = 2;
 const R3_K_STUB = 3;
 const R3_K_LONG = 4;      // a leaf of 2 units (value over 48 bytes)
 const R3_K_ROOT = 5;
+const R3_K_LAZY = 6;      // the header of node R3_LZ
+const R3_LZ = 15;         // a child word: a branch never revealed, kept only as its parent's reference (r3_lazy_mat)
+const R3_GROW = 14;       // r3_walk_put's answer: the branch at pool word r3_sloc is full (r3_grow)
+const R3_H_RP = 512;      // header bit 9 of a branch: its children changed since its references were packed (r3_repack)
 const R3_SHORT = 88;
 const R3_B_VAL = 40;      // a leaf's value
 const R3_W_MASK = 10;     // a branch's (or root block's) dirty children
@@ -111,11 +130,9 @@ const R3_NONE = 255;
 
 var r3_pw: [u64; 2147483648];
 @range(134217728) var r3_top: u64;
-var r3_fr1: u64;          // free 1-unit nodes (linked through w1)
-var r3_fr2: u64;          // free 2-unit nodes
-var r3_fr6: u64;          // free branches
-var r3_fr7: u64;          // free root blocks
+var r3_frl: [u64; 8];     // free nodes of u units (1..7: leaves and stubs, long leaves, branches of 3..6, root blocks), linked through w1
 var r3_live: u64;         // units in use
+var r3_nk: [u64; 8];      // live nodes by kind (r3_wstat 17 + kind - 1)
 
 // ---- shared memory (mapped before the workers fork) ----
 // ctl: worker w at w * 1024: head @0 (parent) | close @64 (parent) |
@@ -195,7 +212,7 @@ var r3_isw: u64;          // 1 in a worker (or the inline parent while it works)
 var r3_pid: [u64; 16];
 var r3_started: u64;
 var r3_err: u64;
-var r3_canary: u64;       // tests: 1 skips a dirty-mask bit, 2 keeps a stale eref, 3 drops an export, 12 no bucket records, 13 bucket counts never change, 14 each area's first record dropped, 8 skips the close's walk of the hot leaves
+var r3_canary: u64;       // tests: 1 skips a dirty-mask bit, 2 keeps a stale eref, 3 drops an export, 12 no bucket records, 13 bucket counts never change, 14 each area's first record dropped, 8 skips the close's walk of the hot leaves, 20 a lazy child's stub keeps the walk's nibble (not its own) at depth d - 1, 21 a repack drops the references it should move
 var r3_flush_ops: u64;    // writes between flushes of the dirty slots (0: only at close)
 var r3_spin: u64;         // idle polls before a futex sleep
 
@@ -546,18 +563,9 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
         return r3_halt(R3_HALT);
     }
     let id = 0;
-    if units == 1 && r3_fr1 != 0 {
-        id = r3_fr1;
-        r3_fr1 = r3_g(id, 1);
-    } else if units == 2 && r3_fr2 != 0 {
-        id = r3_fr2;
-        r3_fr2 = r3_g(id, 1);
-    } else if units == 6 && r3_fr6 != 0 {
-        id = r3_fr6;
-        r3_fr6 = r3_g(id, 1);
-    } else if units == 7 && r3_fr7 != 0 {
-        id = r3_fr7;
-        r3_fr7 = r3_g(id, 1);
+    if units <= 7 && r3_frl[units & 7] != 0 {
+        id = r3_frl[units & 7];
+        r3_frl[units & 7] = r3_g(id, 1);
     } else {
         let t = r3_top;
         if t < 16 {
@@ -600,7 +608,7 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 }
 
 @total fn r3_kunits(k: u64) -> u64 {
-    if k == R3_K_LEAF {
+    if k == R3_K_LEAF || k == R3_K_STUB {
         return 1;
     }
     if k == R3_K_LONG {
@@ -613,29 +621,40 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 }
 
 @total fn r3_units(id: u64) -> u64 {
-    return r3_kunits(r3_kind(id));
+    let h = r3_g(id, 0);
+    if (h & 255) == R3_K_BRANCH && ((h >> 12) & 7) != 0 {
+        return (h >> 12) & 7;
+    }
+    return r3_kunits(h & 255);
 }
 
+// (Its header read once, the units worked out in place: a free is on
+// the walks' paths.)
 @insns(90)
 @total fn r3_free(id: u64) -> u64 {
     if id == 0 {
         return 0;
     }
-    let u = r3_units(id);
-    r3_s(id, 0, 0);
-    if u == 1 {
-        r3_s(id, 1, r3_fr1);
-        r3_fr1 = id;
-    } else if u == 2 {
-        r3_s(id, 1, r3_fr2);
-        r3_fr2 = id;
-    } else if u == 6 {
-        r3_s(id, 1, r3_fr6);
-        r3_fr6 = id;
-    } else {
-        r3_s(id, 1, r3_fr7);
-        r3_fr7 = id;
+    if id >= R3_PU - 16 {
+        return r3_halt(R3_HALT);
     }
+    let w = id << 4;
+    let h = r3_pw[w];
+    let k = h & 7;
+    let u = 6;
+    if k == R3_K_LEAF || k == R3_K_STUB {
+        u = 1;
+    } else if k == R3_K_LONG {
+        u = 2;
+    } else if k == R3_K_ROOT {
+        u = 7;
+    } else if ((h >> 12) & 7) != 0 {
+        u = (h >> 12) & 7;
+    }
+    r3_nk[k] = wsub(r3_nk[k], 1);
+    r3_pw[w] = 0;
+    r3_pw[w + 1] = r3_frl[u];
+    r3_frl[u] = id;
     r3_live = wsub(r3_live, u);
     return 0;
 }
@@ -644,7 +663,12 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 @insns(3800)
 @total fn r3_new(kind: u64) -> u64 {
     let id = r3_alloc(r3_kunits(kind));
-    r3_s(id, 0, kind | 256 | (R3_NONE << 16));
+    let occ = 0;
+    if kind == R3_K_ROOT {
+        occ = 65535;
+    }
+    r3_s(id, 0, kind | 256 | (R3_NONE << 16) | (occ << 48));
+    r3_nk[kind & 7] = wadd(r3_nk[kind & 7], 1);
     return id;
 }
 
@@ -731,12 +755,234 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
     return n;
 }
 
-// A branch at depth b whose sample is r3_kw.
-@total fn r3_new_branch(b: u64) -> u64 {
-    let id = r3_new(R3_K_BRANCH);
+// A branch at depth b whose sample is r3_kw, with children x (node cx) and
+// y (node cy), x != y: the smallest size (3 units), their references not
+// made yet.
+@total fn r3_new_branch2(b: u64, x: u64, cx: u64, y: u64, cy: u64) -> u64 {
+    let id = r3_alloc(3);
+    r3_s(id, 0, R3_K_BRANCH | 256 | R3_H_RP | (R3_NONE << 16) | (3 << 12));
+    r3_nk[R3_K_BRANCH] = wadd(r3_nk[R3_K_BRANCH], 1);
     r3_kset(id);
     r3_hset(id, 24, 255, b);
+    r3_setchild(id, x, cx);
+    r3_setchild(id, y, cy);
+    r3_markc(id, x);
+    r3_markc(id, y);
     return id;
+}
+
+// ---- branch sizes: the children's references packed by occupancy ----
+
+// The set bits of a 16-bit mask.
+@total fn r3_pc16(m: u64) -> u64 {
+    let x = m & 65535;
+    x = wsub(x, (x >> 1) & 0x5555);
+    x = (x & 0x3333) + ((x >> 2) & 0x3333);
+    x = (x + (x >> 4)) & 0x0F0F;
+    return (x + (x >> 8)) & 31;
+}
+
+// The reference slot of the child at nibble i of a node whose header is
+// hd: the children present below i (0..15).
+@total fn r3_rslot(hd: u64, i: u64) -> u64 {
+    return r3_pc16((hd >> 48) & wsub(1 << (i & 15), 1)) & 15;
+}
+
+// The units of a branch whose header is hd.
+@total fn r3_hunits(hd: u64) -> u64 {
+    let u = (hd >> 12) & 7;
+    if u == 0 {
+        return 6;
+    }
+    return u;
+}
+
+// A branch of u units holds this many children.
+@total fn r3_ucap(u: u64) -> u64 {
+    if u == 3 {
+        return 4;
+    }
+    if u == 4 {
+        return 8;
+    }
+    if u == 5 {
+        return 12;
+    }
+    return 16;
+}
+
+// The units of the smallest branch holding n children.
+@total fn r3_ufor(n: u64) -> u64 {
+    if n <= 4 {
+        return 3;
+    }
+    if n <= 8 {
+        return 4;
+    }
+    if n <= 12 {
+        return 5;
+    }
+    return 6;
+}
+
+// The children branch p (its node at pool byte pb) holds now: its
+// non-zero child words.
+@total fn r3_kids(pb: u64) -> u64 {
+    let pn = mpt_sl(r3_pool(), R3_PB, pb, 216);
+    let m = 0;
+    let i = 0;
+    while i < 16 fuel 16 {
+        if load64(pn + 88 + (i << 3)) != 0 {
+            m = m | (1 << i);
+        }
+        i = i + 1;
+    }
+    return m;
+}
+
+var r3_rpb: [u8; 576];    // r3_repack's copy of the packed references
+
+// Branch p's references packed for the children it holds now. Header bits
+// 48..63 say whose references the slots hold (packed in nibble order); a
+// walk that adds or removes a child changes only its child word and sets
+// R3_H_RP (so it reads none of the reference lines), and the collect, before
+// it queues the branch's children or the branch (or a resize, or a reveal)
+// repacks: the references of children still held move to their new slots,
+// a new child's slot is empty, a removed child's goes. r3_crb then finds a
+// child's slot from the bits alone. A root block keeps every slot (its bits
+// all set, never R3_H_RP).
+@total fn r3_repack(p: u64) -> u64 {
+    let pn = r3_nd(p);
+    let hd = load64(pn);
+    if (hd & R3_H_RP) == 0 || (hd & 255) != R3_K_BRANCH {
+        return 0;
+    }
+    let po = (hd >> 48) & 65535;
+    let occ = 0;
+    let i = 0;
+    while i < 16 fuel 16 {
+        if load64(pn + 88 + (i << 3)) != 0 {
+            occ = occ | (1 << i);
+        }
+        i = i + 1;
+    }
+    if occ == po {
+        store64(pn, hd & not(R3_H_RP));
+        return 0;
+    }
+    // the old slots aside, then each child still held takes its old
+    // slot's bytes in its new slot (a new one an empty slot); the slots
+    // counted as the nibbles go
+    let tb = mpt_sl(bufaddr(r3_rpb), 576, 0, 576);
+    let so = 0;
+    i = 0;
+    while i < 16 fuel 16 {
+        if ((po >> i) & 1) == 1 {
+            let a = pn + 216 + 34 * (so & 15);
+            let t = tb + 34 * (so & 15);
+            store64(t, load64(a));
+            store64(t + 8, load64(a + 8));
+            store64(t + 16, load64(a + 16));
+            store64(t + 24, load64(a + 24));
+            store8(t + 32, load8(a + 32));
+            store8(t + 33, load8(a + 33));
+            so = wadd(so, 1);
+        }
+        i = i + 1;
+    }
+    so = 0;
+    let sl = 0;
+    i = 0;
+    while i < 16 fuel 16 {
+        let inold = (po >> i) & 1;
+        if ((occ >> i) & 1) == 1 {
+            let d = pn + 216 + 34 * (sl & 15);
+            if inold == 1 && r3_canary != 21 {
+                let t2 = tb + 34 * (so & 15);
+                store64(d, load64(t2));
+                store64(d + 8, load64(t2 + 8));
+                store64(d + 16, load64(t2 + 16));
+                store64(d + 24, load64(t2 + 24));
+                store8(d + 32, load8(t2 + 32));
+                store8(d + 33, load8(t2 + 33));
+            } else {
+                store8(d, 0);
+            }
+            sl = wadd(sl, 1);
+        }
+        so = wadd(so, inold);
+        i = i + 1;
+    }
+    store64(pn, (hd & 281474976710655 & not(R3_H_RP)) | (occ << 48));
+    return 0;
+}
+
+// Branch p (held at pool word loc) moved into a new node of u units (its
+// children fit): repacked, its words copied, the new node in loc, p freed.
+// The new node's id.
+@total fn r3_bresize(p: u64, loc: u64, u: u64) -> u64 {
+    let ou = r3_units(p);
+    r3_repack(p);
+    if u < 3 || u > 6 || ou < 3 || ou > 6 || r3_wget(loc) != p || r3_pc16(r3_g(p, 0) >> 48) > r3_ucap(u) {
+        return r3_halt(R3_HALT + 52);
+    }
+    let n = r3_alloc(u);
+    let w = u;
+    if ou < u {
+        w = ou;
+    }
+    let src = r3_nd(p);
+    let dst = r3_nd(n);
+    let k = 0;
+    while k < (w << 4) && k < 96 fuel 96 {
+        store64(dst + (k << 3), load64(src + (k << 3)));
+        k = k + 1;
+    }
+    let us = u;
+    if u == 6 {
+        us = 0;
+    }
+    store64(dst, (load64(dst) & not(7 << 12)) | (us << 12));
+    r3_nk[R3_K_BRANCH] = wadd(r3_nk[R3_K_BRANCH], 1);
+    r3_wset(loc, n);
+    r3_free(p);
+    return n;
+}
+
+// The full branch r3_walk_put found (at pool word r3_sloc) a size up.
+@total fn r3_grow() -> u64 {
+    let loc = r3_sloc;
+    let p = r3_wget(loc);
+    let u = r3_units(p);
+    if u >= 6 {
+        return r3_halt(R3_HALT + 52);
+    }
+    r3_bresize(p, loc, u + 1);
+    return 0;
+}
+
+// Child x (not 0) at nibble i of branch p, which has none there and room
+// for one more (its reference slot comes with the next repack).
+@total fn r3_kid_ins(p: u64, i: u64, x: u64) -> u64 {
+    let pn = r3_nd(p);
+    if load64(pn + 88 + ((i & 15) << 3)) != 0 {
+        return r3_halt(R3_HALT + 53);
+    }
+    store64(pn + 88 + ((i & 15) << 3), x);
+    store64(pn, load64(pn) | R3_H_RP);
+    return 0;
+}
+
+// Branch p's child at nibble i is gone (its slot goes with the next
+// repack).
+@total fn r3_kid_del(p: u64, i: u64) -> u64 {
+    let pn = r3_nd(p);
+    if load64(pn + 88 + ((i & 15) << 3)) == 0 {
+        return r3_halt(R3_HALT + 54);
+    }
+    store64(pn + 88 + ((i & 15) << 3), 0);
+    store64(pn, load64(pn) | R3_H_RP);
+    return 0;
 }
 
 @total fn r3_child(id: u64, i: u64) -> u64 {
@@ -827,7 +1073,8 @@ var r3_ops: u64;          // writes since the last flush
 }
 
 // Put key r3_kw -> r3_vb[0..vl) into the trie of root block rb: 0 when
-// done, or the stub that must be revealed first (stubs 0: halt instead).
+// done, or the stub (or R3_LZ, a lazy child) that must be revealed first
+// (stubs 0: halt instead).
 @insns(33800)
 @total fn r3_walk_put(rb: u64, vl: u64, stubs: u64) -> u64 {
     r3_np = 0;
@@ -843,10 +1090,53 @@ var r3_ops: u64;          // writes since the last flush
             return r3_halt(R3_HALT);
         }
         let c = r3_pw[loc];
+        if c == R3_LZ {
+            // a lazy child: revealed as a stub is (r3_reveal makes it one)
+            if stubs == 0 {
+                r3_err = R3_E_STUB;
+                return r3_halt(R3_HALT + R3_E_STUB);
+            }
+            r3_sloc = loc;
+            r3_sld = d;
+            return R3_LZ;
+        }
         if c == 0 {
+            let q = r3_np;
+            if q <= 1 || q >= R3_PATH {
+                // a root block's slot
+                let nl0 = r3_new_leaf(vl);
+                r3_wd = 1;
+                r3_wset(loc, nl0);
+                return r3_written(rb, nl0);
+            }
+            // a branch's child; a full branch is first moved a size up by
+            // the caller (R3_GROW: r3_grow), then walked again
+            // (written out: no calls on the walk's path)
+            let p = r3_pb[q - 1];
+            if p >= R3_PU - 16 {
+                return r3_halt(R3_HALT);
+            }
+            let pu = (r3_pw[p << 4] >> 12) & 7;
+            let cap = 16;
+            if pu != 0 {
+                cap = wsub(pu, 2) << 2;
+            }
+            let kn = 0;
+            let j = 0;
+            while j < 16 fuel 16 {
+                if r3_pw[(p << 4) + R3_W_KID + j] != 0 {
+                    kn = wadd(kn, 1);
+                }
+                j = j + 1;
+            }
+            if kn >= cap {
+                r3_sloc = r3_pl[q - 1];
+                return R3_GROW;
+            }
             let nl = r3_new_leaf(vl);
-            r3_wset(loc, nl);
             r3_wd = 1;
+            r3_pw[(p << 4) + R3_W_KID + (r3_pi[q - 1] & 15)] = nl;
+            r3_pw[p << 4] = r3_pw[p << 4] | R3_H_RP;
             return r3_written(rb, nl);
         }
         let cn = r3_nd(c);
@@ -865,13 +1155,9 @@ var r3_ops: u64;          // writes since the last flush
             if e < d || e >= 64 {
                 return r3_halt(R3_HALT + 20);
             }
-            let nb = r3_new_branch(e);
             let l = r3_new_leaf(vl);
+            let nb = r3_new_branch2(e, r3_nib(c, e), c, r3_knib(e), l);
             r3_wd = 1;
-            r3_setchild(nb, r3_nib(c, e), c);
-            r3_setchild(nb, r3_knib(e), l);
-            r3_markc(nb, r3_nib(c, e));
-            r3_markc(nb, r3_knib(e));
             r3_wset(loc, nb);
             r3_mark(r3_np);
             return 0;
@@ -890,13 +1176,9 @@ var r3_ops: u64;          // writes since the last flush
             if e2 < d {
                 return r3_halt(R3_HALT + 22);
             }
-            let nb2 = r3_new_branch(e2);
             let l2 = r3_new_leaf(vl);
+            let nb2 = r3_new_branch2(e2, r3_nib(c, e2), c, r3_knib(e2), l2);
             r3_wd = 1;
-            r3_setchild(nb2, r3_nib(c, e2), c);
-            r3_setchild(nb2, r3_knib(e2), l2);
-            r3_markc(nb2, r3_nib(c, e2));
-            r3_markc(nb2, r3_knib(e2));
             r3_wset(loc, nb2);
             r3_mark(r3_np);
             return 0;
@@ -906,6 +1188,7 @@ var r3_ops: u64;          // writes since the last flush
                 r3_err = R3_E_STUB;
                 return r3_halt(R3_HALT + R3_E_STUB);
             }
+            r3_sloc = loc;
             return c;
         }
         if b >= 64 || c >= R3_PU - 16 {
@@ -1034,7 +1317,7 @@ var r3_hlfull: u64;
     while it < 70 fuel 70 {
         it = it + 1;
         let c = r3_wget(loc);
-        if c == 0 {
+        if c == 0 || c == R3_LZ {
             return 0;
         }
         let cn = r3_nd(c);
@@ -1070,24 +1353,6 @@ var r3_hlfull: u64;
 
 var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
 
-// The only child of branch id (or 16 when it has 0 or more than 1).
-@total fn r3_only(id: u64) -> u64 {
-    let n = 0;
-    let at = 16;
-    let i = 0;
-    while i < 16 fuel 16 {
-        if r3_child(id, i) != 0 {
-            n = wadd(n, 1);
-            at = i;
-        }
-        i = i + 1;
-    }
-    if n == 1 {
-        return at;
-    }
-    return 16;
-}
-
 // Delete key r3_kw from the trie of root block rb: 0 when done (or absent),
 // or the stub to reveal first.
 @total fn r3_walk_del(rb: u64) -> u64 {
@@ -1101,6 +1366,11 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
     while it < 70 fuel 70 {
         it = it + 1;
         let c = r3_wget(loc);
+        if c == R3_LZ {
+            r3_sloc = loc;
+            r3_sld = d;
+            return R3_LZ;
+        }
         if c == 0 {
             return 0;
         }
@@ -1110,25 +1380,67 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
             if r3_keq(c) == 0 {
                 return 0;
             }
-            r3_wset(loc, 0);
             r3_free(c);
             r3_wd = 18446744073709551615;
-            if r3_np <= 1 {
+            if r3_np <= 1 || r3_np >= R3_PATH {
+                r3_wset(loc, 0);
                 r3_mark(r3_np);
                 return 0;
             }
-            let p = r3_pb[r3_np - 1];
-            let j = r3_only(p);
+            let q = r3_np;
+            let p = r3_pb[q - 1];
+            // (written out: no calls on the walk's path)
+            if p >= R3_PU - 16 {
+                return r3_halt(R3_HALT);
+            }
+            r3_pw[(p << 4) + R3_W_KID + (r3_pi[q - 1] & 15)] = 0;
+            let ph = r3_pw[p << 4] | R3_H_RP;
+            r3_pw[p << 4] = ph;
+            let kn = 0;
+            let last = 16;
+            let jj = 0;
+            while jj < 16 fuel 16 {
+                if r3_pw[(p << 4) + R3_W_KID + jj] != 0 {
+                    kn = wadd(kn, 1);
+                    last = jj;
+                }
+                jj = jj + 1;
+            }
+            let j = 16;
+            if kn == 1 {
+                j = last;
+            }
             if j < 16 {
-                // collapse: p's only child takes p's place
+                // collapse: p's only child takes p's place (a lazy one made
+                // a stub first: its reference changes with its depth)
                 let rest = r3_child(p, j);
-                let ploc = r3_pl[r3_np - 1];
+                if rest == R3_LZ {
+                    rest = r3_lazy_mat(r3_cloc(p, j), p, wadd(r3_b(p), 1), j);
+                }
+                let ploc = r3_pl[q - 1];
                 r3_wset(ploc, rest);
                 r3_free(p);
-                r3_mark(r3_np - 1);
+                r3_mark(q - 1);
                 return 0;
             }
-            r3_mark(r3_np);
+            // a size down when the smaller one keeps two free slots (so
+            // a child added and removed again resizes nothing)
+            let pu = (ph >> 12) & 7;
+            if pu == 0 {
+                pu = 6;
+            }
+            let nu = 6;
+            if kn <= 2 {
+                nu = 3;
+            } else if kn <= 6 {
+                nu = 4;
+            } else if kn <= 10 {
+                nu = 5;
+            }
+            if nu < pu {
+                r3_pb[q - 1] = r3_bresize(p, r3_pl[q - 1], nu);
+            }
+            r3_mark(q);
             return 0;
         }
         if k != R3_K_BRANCH && k != R3_K_STUB {
@@ -1139,6 +1451,7 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
             return 0;
         }
         if k == R3_K_STUB {
+            r3_sloc = loc;
             return c;
         }
         if b >= 64 || c >= R3_PU - 16 {
@@ -1168,6 +1481,11 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
     while it < 70 fuel 70 {
         it = it + 1;
         let c = r3_wget(loc);
+        if c == R3_LZ {
+            r3_sloc = loc;
+            r3_sld = d;
+            return wadd(R3_LZ, R3_PU);
+        }
         if c == 0 {
             return 0;
         }
@@ -1183,6 +1501,7 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
             return 0;
         }
         if k == R3_K_STUB {
+            r3_sloc = loc;
             return wadd(c, R3_PU);
         }
         if b >= 64 {
@@ -1259,7 +1578,13 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
             return r3_halt(R3_HALT + R3_E_PROV);
         }
         rlp_copy_from(bufaddr(r3_vb), 256, 0, bufaddr(r3_lvb), 917504, e + 40, vl);
-        r3_walk_put(rb, vl, 0);
+        let g = r3_walk_put(rb, vl, 0);
+        let gi = 0;
+        while g == R3_GROW && gi < 4 fuel 4 {
+            r3_grow();
+            g = r3_walk_put(rb, vl, 0);
+            gi = gi + 1;
+        }
         i = i + 1;
     }
     return 0;
@@ -1337,29 +1662,79 @@ var r3_vbs: [u8; 256];
 }
 
 // Reveal stub s of the trie of root block rb (its children from the
-// provider): s becomes a branch.
-@total fn r3_reveal(rb: u64, s: u64) -> u64 {
-    let b = r3_b(s);
-    if b >= 64 {
+// provider; R3_LZ: the lazy child the walk met, made a stub first), found
+// by the walk at pool word r3_sloc: a branch takes its
+// place (a stub is one unit, a branch six), with the stub's header, sample
+// and reference, and the stub is freed.
+var r3_sloc: u64;         // the pool word holding the stub a walk returned
+var r3_sld: u64;          // its depth, when it is a lazy child (R3_LZ)
+
+@total fn r3_reveal(rb: u64, s1: u64) -> u64 {
+    // a lazy child (the walk's key's first r3_sld nibbles) a stub first
+    let s0 = s1;
+    if s1 == R3_LZ {
+        s0 = r3_lazy_mat(r3_sloc, 0, r3_sld, 16);
+    }
+    let b = r3_b(s0);
+    let loc = r3_sloc;
+    if b >= 64 || r3_kind(s0) != R3_K_STUB || r3_wget(loc) != s0 {
         return r3_halt(R3_HALT + 30);
     }
     r3_save();
     r3_rb_okb(rb);
-    // s becomes a branch now so r3_put_leaves can walk into it
+    // the branch now, so r3_put_leaves can walk into it: words 0..9 (the
+    // header, the sample, the reference) as the stub's, kind branch, dirty
+    let s = r3_alloc(6);
+    let j = 0;
+    while j < 10 fuel 10 {
+        r3_s(s, j, r3_g(s0, j));
+        j = j + 1;
+    }
     r3_hset(s, 0, 255, R3_K_BRANCH);
     r3_hset(s, 8, 1, 1);
+    r3_nk[R3_K_BRANCH] = wadd(r3_nk[R3_K_BRANCH], 1);
+    r3_wset(loc, s);
+    r3_free(s0);
+    let lzm = 0;
     let i = 0;
     while i < 16 fuel 16 {
         r3_prefix_kb(s, b + 1, i);
         let kind = r3p_sum(r3_st(rb), bufaddr(r3_okb), bufaddr(r3_kb), b + 1, bufaddr(r3_sb));
         if kind == R3_LEAVES {
+            // the walk puts the first one in s's child i (r3_kid_ins: s has
+            // room for 16), the rest under it
             let cnt = r3p_leaves(r3_st(rb), bufaddr(r3_okb), bufaddr(r3_kb), b + 1, bufaddr(r3_lvb), R3_LVCAP);
             r3_put_leaves(rb, cnt);
+        } else if kind == R3_NODE && pf_r64(bufaddr(r3_sb), R3_SB, 32) == b + 1 && pf_r64(bufaddr(r3_sb), R3_SB, 40) == 33 {
+            // a branch right below s: its reference (s's own for it, with
+            // no extension between) in s's slot and no node (r3_lazy_mat)
+            r3_kid_ins(s, i, R3_LZ);
+            rlp_copy_from(bufaddr(r3_lzr), 528, 33 * i, bufaddr(r3_sb), R3_SB, 48, 33);
+            lzm = lzm | (1 << i);
+            r3_s(R3_LZ, 0, R3_K_LAZY);
+            r3_nlazy = wadd(r3_nlazy, 1);
         } else {
-            r3_setchild(s, i, r3_from_sum(kind));
+            let x = r3_from_sum(kind);
+            if x != 0 {
+                r3_kid_ins(s, i, x);
+            }
+            r3_markc(s, i);
         }
-        r3_markc(s, i);
         i = i + 1;
+    }
+    // the lazy children's references into their slots (packed now)
+    r3_repack(s);
+    let li = 0;
+    while li < 16 fuel 16 {
+        if ((lzm >> li) & 1) == 1 {
+            r3_setcref(s, li, bufaddr(r3_lzr), 528, 33 * li, 33);
+        }
+        li = li + 1;
+    }
+    // the smallest size that holds its children
+    let nu = r3_ufor(r3_pc16(r3_kids(r3_bo(s, 0))));
+    if nu < 6 {
+        r3_bresize(s, loc, nu);
     }
     r3_reveals = wadd(r3_reveals, 1);
     r3_restore();
@@ -1367,6 +1742,48 @@ var r3_vbs: [u8; 256];
 }
 
 var r3_reveals: u64;
+var r3_lzr: [u8; 528];    // a reveal's lazy children's references (33 bytes at 33 i)
+var r3_nlazy: u64;        // lazy children made (r3_wstat 22: made, not yet asked for again)
+
+// The lazy child at pool word loc (a branch's child word), at depth d (its
+// first d nibbles node pid's key's, or r3_kw's when pid is 0, nibble d - 1
+// set to x when x < 16), made a stub: its branch is at depth d (a lazy
+// child has no extension), its reference the one its parent holds, and its
+// sample that prefix (a stub reads only its sample's first b nibbles: the
+// extension, the reveal's prefixes, a bucket record's key). The stub's id,
+// its parent's reference made at depth d; nothing else changes.
+@total fn r3_lazy_mat(loc: u64, pid: u64, d: u64, x: u64) -> u64 {
+    if r3_wget(loc) != R3_LZ || d < 1 || d > 63 || loc < 16 * 16 + R3_W_KID {
+        return r3_halt(R3_HALT + 55);
+    }
+    let p = (loc - R3_W_KID) >> 4;
+    let i = (loc - R3_W_KID) & 15;
+    let rl = r3_crl(p, i);
+    if rl != 33 || r3_kind(p) != R3_K_BRANCH {
+        return r3_halt(R3_HALT + 55);
+    }
+    let s = r3_new(R3_K_STUB);
+    let j = 0;
+    while j < 4 fuel 4 {
+        let w = r3_kw[j];
+        if pid != 0 {
+            w = r3_g(pid, 1 + j);
+        }
+        if x < 16 && ((d - 1) >> 4) == j && r3_canary != 20 {
+            let sh = 60 - (((d - 1) & 15) << 2);
+            w = (w & not(15 << sh)) | (x << sh);
+        }
+        r3_s(s, 1 + j, w);
+        j = j + 1;
+    }
+    r3_hset(s, 16, 255, d);
+    r3_hset(s, 24, 255, d);
+    r3_hset(s, 32, 255, 33);
+    rlp_copy_from(r3_pool(), R3_PB, r3_bo(s, 40), r3_pool(), R3_PB, r3_crb(p, i) + 1, 33);
+    r3_wset(loc, s);
+    r3_nlazy = wsub(r3_nlazy, 1);
+    return s;
+}
 
 // Slot n of rb is loaded (from the provider the first time).
 @total fn r3_need_slot(rb: u64, n: u64) -> u64 {
@@ -1388,7 +1805,11 @@ var r3_reveals: u64;
         if s == 0 {
             return 0;
         }
-        r3_reveal(rb, s);
+        if s == R3_GROW {
+            r3_grow();
+        } else {
+            r3_reveal(rb, s);
+        }
         it = it + 1;
     }
     return r3_halt(R3_HALT + 31);
@@ -1444,7 +1865,10 @@ var r3_std: [u64; 4194304];
             let i = 0;
             while i < 16 fuel 16 {
                 let ch = r3_child(n, i);
-                if ch != 0 && sp < R3_SCAP - 1 {
+                if ch == R3_LZ {
+                    // no node
+                    r3_nlazy = wsub(r3_nlazy, 1);
+                } else if ch != 0 && sp < R3_SCAP - 1 {
                     r3_stn[sp] = ch;
                     sp = sp + 1;
                 }
@@ -1523,11 +1947,23 @@ var r3_nhash: u64;
 }
 
 // The pool byte of child i's reference in branch (or root block) p.
+// (The slot's popcount is written out here and in r3_collect_run: a call
+// a reference costs more than the reference.)
 @total fn r3_crb(p: u64, i: u64) -> u64 {
-    if i >= 16 {
+    if i >= 16 || p >= R3_PU - 16 {
         return r3_halt(R3_HALT);
     }
-    return r3_bo(p, R3_B_REFS + ((i << 5) + (i << 1)));
+    let hd = r3_pw[p << 4];
+    if ((hd >> (48 + i)) & 1) == 0 {
+        // a slot not packed (no repack since the child came)
+        return r3_halt(R3_HALT + 57);
+    }
+    let x = (hd >> 48) & wsub(1 << i, 1);
+    x = wsub(x, (x >> 1) & 0x5555);
+    x = (x & 0x3333) + ((x >> 2) & 0x3333);
+    x = (x + (x >> 4)) & 0x0F0F;
+    let s = (x + (x >> 8)) & 15;
+    return (p << 7) + R3_B_REFS + ((s << 5) + (s << 1));
 }
 
 // The length of child i's reference held in p (0: none yet).
@@ -1560,19 +1996,6 @@ var r3_nhash: u64;
     let at = r3_crb(p, i);
     pf_w8(r3_pool(), R3_PB, at, l);
     rlp_copy_from(r3_pool(), R3_PB, at + 1, src, sn, so, l);
-    return 0;
-}
-
-// Child i's reference in p: 0xa0 then the 32-byte digest at src[so ..].
-@span(src, sn) fn r3_setcref_h(p: u64, i: u64, src: u64, sn: u64, so: u64) -> u64 {
-    let dst = mpt_sl(r3_pool(), R3_PB, r3_crb(p, i), 40);
-    let s = mpt_sl(src, sn, so, 32);
-    store8(dst, 33);
-    store8(dst + 1, 0xa0);
-    store64(dst + 2, load64(s));
-    store64(dst + 10, load64(s + 8));
-    store64(dst + 18, load64(s + 16));
-    store64(dst + 26, load64(s + 24));
     return 0;
 }
 
@@ -1817,7 +2240,8 @@ fn r3_lmj_build() -> u64 {
 // long forms must never take), returns 0 and r3_branch_loop encodes it.
 // It reads only xn[0, 768) and writes only w[5, 537) (payload at most 16 x
 // 33 + 1 bytes from w + 8). Registers: rdi xn, rsi w, rdx the next payload
-// byte, rax and rcx scratch (all caller-saved). Built once in the process
+// byte, rcx the next reference (they are packed: one slot per child
+// present, from xn + 216), rax scratch (all caller-saved). Built once in the process
 // that starts r3, before the workers fork, and never rewritten; called
 // only through r3_bmj_call. tests/store/r3_dst.sh checks it against the
 // loop byte for byte (store/drivers/r3_bmj_dst.tl; canaries 15 and 16
@@ -1845,16 +2269,18 @@ fn r3_bmj_build() -> u64 {
 // end, its declines the forward jumps in r3_bmjf[0..17) (the caller lands
 // them).
 fn r3_bmj_body() -> u64 {
-    // lea rdx, [rsi + 8]
+    // lea rdx, [rsi + 8]; lea rcx, [rdi + 216] (the next reference: they
+    // are packed, a slot per child present)
     xj_b(0x48); xj_b(0x8d); xj_modrm_m(2, 6, 8);
+    xj_b(0x48); xj_b(0x8d); xj_modrm_m(1, 7, 216);
     let i = 0;
     while i < 16 fuel 16 {
         // mov rax, [rdi + child word]; test rax, rax; jz empty
         xj_asm_m64(XJ_MOV + 2, 0, 7, 88 + (i << 3));
         xj_asm_test64(0, 0);
         let jz = xjk_fwd(0x84);
-        // cmp byte [rdi + reference length], 33; jnz fail
-        xj_b(0x80); xj_modrm_m(7, 7, 216 + 34 * i); xj_b(33);
+        // cmp byte [rcx], 33; jnz fail
+        xj_b(0x80); xj_modrm_m(7, 1, 0); xj_b(33);
         r3_bmjf[i] = xjk_fwd(0x85);
         let k = 0;
         while k < 5 fuel 5 {
@@ -1865,12 +2291,12 @@ fn r3_bmj_body() -> u64 {
                     o = 24;
                 }
             }
-            let r = k & 1;
-            xj_asm_m64(XJ_MOV + 2, r, 7, 217 + 34 * i + o);
-            xj_asm_m64(XJ_MOV, r, 2, o);
+            xj_asm_m64(XJ_MOV + 2, 0, 1, 1 + o);
+            xj_asm_m64(XJ_MOV, 0, 2, o);
             k = k + 1;
         }
         xj_asm_addi64(2, 33);
+        xj_asm_addi64(1, 34);
         let jn = xjk_fwd5(0xe9);
         xjk_land(jz);
         // mov byte [rdx], 0x80; add rdx, 1
@@ -1980,11 +2406,12 @@ fn r3_bbj_build() -> u64 {
     xj_asm_sh64(XJ_SHL, 0, 7);
     r3_jmovi(1, r3_pool());
     xj_asm_rr64(XJ_ADD, 0, 1);
+    // its first six lines: a branch of 3 units whole, a larger one's
+    // header, children and first references (the references packed, so a
+    // small branch's last lines are another node's)
     let pfo = 0;
-    while pfo < 12 fuel 12 {
-        if pfo != 8 && pfo != 10 {
-            xj_b(0x0f); xj_b(0x18); xj_modrm_m(1, 0, pfo << 6);
-        }
+    while pfo < 6 fuel 6 {
+        xj_b(0x0f); xj_b(0x18); xj_modrm_m(1, 0, pfo << 6);
         pfo = pfo + 1;
     }
     xjk_land(jnp);
@@ -2101,13 +2528,16 @@ fn r3_bbj_build() -> u64 {
     let xn = r3_nd(id);
     let o = 8;
     let i = 0;
+    let sl = 0;
     while i < 16 && o < 560 fuel 16 {
         let c = load64(xn + 88 + (i << 3));
         if c == 0 {
             store8(w + o, 0x80);
             o = o + 1;
         } else {
-            let src = xn + 216 + ((i << 5) + (i << 1));
+            // the references are packed: the next slot
+            let src = xn + 216 + 34 * (sl & 15);
+            sl = wadd(sl, 1);
             let l = load8(src);
             if l == 0 || l > 33 {
                 return r3_halt(R3_HALT + 35);
@@ -2146,7 +2576,7 @@ fn r3_bbj_build() -> u64 {
 }
 
 // Queue message (first byte s, length r3_ml1) of node id for the batch,
-// its reference for par (parent << 4 | child index; or the node's own bref
+// its reference for par (its parent link, r3_par; or the node's own bref
 // when the batch runs with sel 0); a message under 32 bytes is its own
 // reference (no hash).
 @total fn r3_q(id: u64, s: u64, par: u64) -> u64 {
@@ -2224,10 +2654,19 @@ var r3_mpar: [u64; 4096];
             }
         } else {
             let par = r3_mpar[j];
+            let at = r3_crs(par);
             if l >= 32 {
-                r3_setcref_h(par >> 4, par & 15, bufaddr(r3_mdg), 131072, (j << 5));
+                let dst = mpt_sl(r3_pool(), R3_PB, at, 40);
+                let dg = mpt_sl(bufaddr(r3_mdg), 131072, (j << 5), 32);
+                store8(dst, 33);
+                store8(dst + 1, 0xa0);
+                store64(dst + 2, load64(dg));
+                store64(dst + 10, load64(dg + 8));
+                store64(dst + 18, load64(dg + 16));
+                store64(dst + 26, load64(dg + 24));
             } else {
-                r3_setcref(par >> 4, par & 15, bufaddr(r3_mb), R3_MBB, r3_mof[j], l);
+                pf_w8(r3_pool(), R3_PB, at, l);
+                rlp_copy_from(r3_pool(), R3_PB, at + 1, bufaddr(r3_mb), R3_MBB, r3_mof[j], l);
             }
         }
         j = j + 1;
@@ -2237,7 +2676,7 @@ var r3_mpar: [u64; 4096];
 }
 
 // The flush's jobs: dirty leaves and branches (node, depth (| eref-only
-// << 8 for branches), parent << 4 | index), the branches bucketed by b,
+// << 8 for branches), parent link r3_par), the branches bucketed by b,
 // deepest first.
 const R3_JCAP = 4194304;
 var r3_ljn: [u64; 4194304];
@@ -2278,6 +2717,40 @@ var r3_stp: [u64; 4194304];
     return 0;
 }
 
+// A collected node's parent link par: parent << 9 | 256 (the parent's
+// references are packed for it: the collect queues a branch's children
+// right after its repack, and nothing changes the children before the
+// pass ends) | its reference slot << 4 | its nibble. The slot comes from
+// the parent's header while the collect has it in cache, so storing a
+// reference reads only the slot's line, as with unpacked references.
+@total fn r3_par(p: u64, s: u64, i: u64) -> u64 {
+    return (p << 9) | 256 | ((s & 15) << 4) | (i & 15);
+}
+
+// The pool byte of the reference slot of par.
+@total fn r3_crs(par: u64) -> u64 {
+    let p = par >> 9;
+    if p >= R3_PU - 16 || ((par >> 8) & 1) == 0 {
+        return r3_halt(R3_HALT + 57);
+    }
+    let s = (par >> 4) & 15;
+    return (p << 7) + R3_B_REFS + ((s << 5) + (s << 1));
+}
+
+// The length byte of the reference par's parent holds for it (0: none
+// yet). (No calls: the collect runs it for most nodes it visits.)
+@total fn r3_pref(par: u64) -> u64 {
+    let p = par >> 9;
+    if p >= R3_PU - 16 {
+        return r3_halt(R3_HALT);
+    }
+    if ((par >> 8) & 1) == 0 {
+        return 0;
+    }
+    let o = 216 + 34 * ((par >> 4) & 15);
+    return (r3_pw[(p << 4) + (o >> 3)] >> ((o & 7) << 3)) & 255;
+}
+
 // The collect queue (breadth first, so the lines of the nodes queued are
 // prefetched long before they are read).
 const R3_QPF = 16;
@@ -2314,7 +2787,7 @@ const R3_QPF = 16;
     if c == 0 || rb >= R3_PU || n >= 16 {
         return 0;
     }
-    return r3_qpush(c, 1 | 256, (rb << 4) | n);
+    return r3_qpush(c, 1 | 256, r3_par(rb, n, n));
 }
 
 // Collect the dirty nodes under the queued slots: a node is redone when it
@@ -2351,7 +2824,7 @@ const R3_QPF = 16;
         // but a deferred branch) need not be descended into again: its bit
         // leaves its deferred parent's (or root block's) mask
         if r3_inahead == 1 && pdef == 1 && (k != R3_K_BRANCH || bx >= r3_ahk) {
-            let pn = r3_nd(par >> 4);
+            let pn = r3_nd(par >> 9);
             store64(pn + 80, load64(pn + 80) & not(1 << (par & 15)));
         }
         // a clean node at the depth its reference was made at is redone only
@@ -2363,7 +2836,7 @@ const R3_QPF = 16;
                 // there, and this pass leaves it (its bit goes with the
                 // parent's mask), when its parent already holds a
                 // reference for it (a branch encodes from its children's)
-                if load8(r3_nd(par >> 4) + 216 + 34 * (par & 15)) != 0 {
+                if r3_pref(par) != 0 {
                     skip = 1;
                 }
             }
@@ -2371,16 +2844,26 @@ const R3_QPF = 16;
                 r3_nhot = wadd(r3_nhot, 1);
             } else if dirty == 1 || rdep != d {
                 r3_jleaf(x, d, par);
-            } else if load8(r3_nd(par >> 4) + 216 + 34 * (par & 15)) == 0 {
+            } else if r3_pref(par) == 0 {
                 r3_jleaf(x, d, par);
             }
         } else if k == R3_K_STUB {
             if rdep != d {
                 r3_jbranch(x, d | (bx << 16), 1, par);
-            } else if load8(r3_nd(par >> 4) + 216 + 34 * (par & 15)) == 0 {
+            } else if r3_pref(par) == 0 {
                 r3_jbranch(x, d | (bx << 16), 1, par);
             }
+        } else if k == R3_K_LAZY {
+            // its reference is in its parent from the reveal on
+            if r3_pref(par) == 0 {
+                return r3_halt(R3_HALT + 56);
+            }
         } else if k == R3_K_BRANCH {
+            // its references packed for the children it holds now, before
+            // they or it are hashed (their references go into its slots)
+            if (hd & R3_H_RP) != 0 {
+                r3_repack(x);
+            }
             let m = load64(xn + 80);
             // a hash-ahead pass leaves the branches above depth r3_ahk
             // dirty (their masks kept) for the close: every pass would
@@ -2395,18 +2878,22 @@ const R3_QPF = 16;
                 r3_jbranch(x, d | (bx << 16), 0, par);
             } else if rdep != d {
                 r3_jbranch(x, d | (bx << 16), 1, par);
-            } else if load8(r3_nd(par >> 4) + 216 + 34 * (par & 15)) == 0 {
+            } else if r3_pref(par) == 0 {
                 r3_jbranch(x, d | (bx << 16), 1, par);
             }
             let i = 0;
             let mm = m & 65535;
+            // the slots: the children packed below i (repacked above)
+            let po = load64(xn) >> 48;
+            let sc = 0;
             while i < 16 && mm != 0 fuel 16 {
                 if (mm & 1) == 1 {
                     let ch = load64(xn + 88 + (i << 3));
                     if ch != 0 && bx < 64 && x < R3_PU {
-                        r3_qpush(ch, (bx + 1) | (defer << 8), (x << 4) | i);
+                        r3_qpush(ch, (bx + 1) | (defer << 8), r3_par(x, sc, i));
                     }
                 }
+                sc = wadd(sc, (po >> i) & 1);
                 mm = mm >> 1;
                 i = i + 1;
             }
@@ -2439,10 +2926,6 @@ const R3_QPF = 16;
             prefetch(wadd(pa, 192));
             prefetch(wadd(pa, 256));
             prefetch(wadd(pa, 320));
-            prefetch(wadd(pa, 384));
-            prefetch(wadd(pa, 448));
-            prefetch(wadd(pa, 576));
-            prefetch(wadd(pa, 704));
         }
         let id2 = r3_bsn[j];
         if ((r3_bsd[j] >> 8) & 1) == 0 {
@@ -2523,7 +3006,7 @@ const R3_QPF = 16;
             if l > 33 || l == 0 {
                 return r3_halt(R3_HALT + 40);
             }
-            let dst = mpt_sl(r3_pool(), R3_PB, r3_crb(p3 >> 4, p3 & 15), 40);
+            let dst = mpt_sl(r3_pool(), R3_PB, r3_crs(p3), 40);
             store8(dst, l);
             store64(dst + 1, load64(sn + 40));
             store64(dst + 9, load64(sn + 48));
@@ -3420,10 +3903,14 @@ var r3_bkrec: [u8; 296];
     r3_kw[3] = 0;
     let s = mpt_sl(rec, 296, 56, 80);
     let loc = r3_cloc(rb, r3_knib(0));
+    let ld = 1;
     let it = 0;
     while it < 140 fuel 140 {
         it = it + 1;
         let c = r3_wget(loc);
+        if c == R3_LZ {
+            c = r3_lazy_mat(loc, 0, ld, 16);
+        }
         if c == 0 {
             return r3_bk_kind(0, cnt);
         }
@@ -3481,6 +3968,7 @@ var r3_bkrec: [u8; 296];
         }
         if k == R3_K_STUB {
             // never along a written path; revealed, then walked again
+            r3_sloc = loc;
             r3_reveal(rb, c);
             r3_kw[0] = b << (64 - (d << 2));
             r3_kw[1] = 0;
@@ -3488,6 +3976,7 @@ var r3_bkrec: [u8; 296];
             r3_kw[3] = 0;
         } else {
             loc = r3_cloc(c, r3_knib(bx));
+            ld = wadd(bx, 1);
         }
     }
     return 0;
@@ -3864,8 +4353,20 @@ fn r3_close_end(c: R3Combined, q: u64, bn: u64) -> u64 {
         r3_shw(1024 * (r3_w & 15) + 448 + (s << 3), r3_stat[s]);
         s = s + 1;
     }
+    r3_pub_nk();
     r3_cur = wadd(r3_cur, 1);
     return 0;
+}
+
+// This worker's live nodes by kind (leaf, branch, stub, long leaf, root
+// block) at control word 584 on, its lazy children at 624 (r3_wstat 17..22).
+@total fn r3_pub_nk() -> u64 {
+    let s = 1;
+    while s < 6 fuel 5 {
+        r3_shw(1024 * (r3_w & 15) + 576 + (s << 3), r3_nk[s]);
+        s = s + 1;
+    }
+    return r3_shw(1024 * (r3_w & 15) + 624, r3_nlazy);
 }
 
 @total fn r3_close_w(bn: u64) -> u64 {
@@ -4277,7 +4778,7 @@ var r3_wss: u64;           // write-set entries skipped by kind (not a slot: the
         r3_s(1, k, 0);
         k = k + 1;
     }
-    r3_s(1, 0, R3_K_ROOT);
+    r3_s(1, 0, R3_K_ROOT | (65535 << 48));
     r3s_huge(r3_pool(), R3_PB);
     r3_cur = 1;
     let mine = r3_mine();
@@ -5105,10 +5606,15 @@ var r3_stat_every: u64;
 // Worker w's stat k (ns in apply / phase1 / barrier / phase2 / root, hashes,
 // reveals, live units, closes, mid-block flush ns, process CPU ns at the
 // last close, branches deferred by hash-ahead passes); k 16: write-set
-// entries it skipped by kind (not a slot) in the WSRs it finished.
+// entries it skipped by kind (not a slot) in the WSRs it finished; k 17..21:
+// its live nodes by kind at the last close (leaves, branches, stubs, long
+// leaves, root blocks), k 22 its lazy children.
 @total fn r3_wstat(w: u64, k: u64) -> u64 {
-    if w >= R3_WMAX || k > 16 {
+    if w >= R3_WMAX || k > 22 {
         return 0;
+    }
+    if k > 16 {
+        return r3_shr(1024 * w + 576 + ((k - 16) << 3));
     }
     if k == 16 {
         return r3_shr(1024 * w + 712);

@@ -491,18 +491,18 @@ var b_nts: [u8; 16];
     return s;
 }
 
-var b_words: [u8; 560] = "r3_bench block=| writes=| root_ms=| exec_ns_tx=|r3_bench R=| txs=| blocks=| ring=| window=| bloat=| holders=| flush=| root_ms_med=| p90=| max=| exec_ns_tx=| worker_us_tx apply=| ahead=| phase1=| phase2=| total=| hashes_tx=| reveals=| live_mib=| fill_s=| cpu_us_tx=| pace_ms=| deferred_tx=| visits_tx=| jobs_tx=| passes=| records_tx=|";
+var b_words: [u8; 720] = "r3_bench block=| writes=| root_ms=| exec_ns_tx=|r3_bench R=| txs=| blocks=| ring=| window=| bloat=| holders=| flush=| root_ms_med=| p90=| max=| exec_ns_tx=| worker_us_tx apply=| ahead=| phase1=| phase2=| total=| hashes_tx=| reveals=| live_mib=| fill_s=| cpu_us_tx=| pace_ms=| deferred_tx=| visits_tx=| jobs_tx=| passes=| records_tx=| live_w_max_mib=| nodes leaf=| branch=| stub=| long=| rootb=| lazy=|";
 
 @total fn b_word(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 560 && w < k fuel 560 {
+    while i < 720 && w < k fuel 720 {
         if b_words[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 560 && b_words[i] != '|' fuel 560 {
+    while i < 720 && b_words[i] != '|' fuel 720 {
         put(b_words[i]);
         i = i + 1;
     }
@@ -798,6 +798,24 @@ fn main() -> u64 {
     put(' '); put('w'); put('s'); put('_'); put('w'); put('a'); put('i'); put('t'); put('s'); put('='); put_num(b_wbad);
     // the last root's first 8 bytes: WS 0 and 1 must agree
     put(' '); put('r'); put('o'); put('o'); put('t'); put('8'); put('='); put_num(pf_r64(bufaddr(b_root), 32, 0));
+    // memory: the largest worker's live units (MiB), and live nodes by
+    // kind over every worker (store/r3.tl r3_wstat 17..21; 22 lazy children)
+    let lmax = 0;
+    let wm = 0;
+    while wm < rr && wm < 16 fuel 16 {
+        if r3_wstat(wm, 7) > lmax {
+            lmax = r3_wstat(wm, 7);
+        }
+        wm = wm + 1;
+    }
+    b_word(32);
+    put_num(lmax / 8192);
+    let kq = 0;
+    while kq < 6 fuel 6 {
+        b_word(33 + kq);
+        put_num(b_ws(rr, 17 + kq));
+        kq = kq + 1;
+    }
     put(10);
     flush();
     return 0;

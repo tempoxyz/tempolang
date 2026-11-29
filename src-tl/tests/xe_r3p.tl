@@ -22,7 +22,9 @@
 //   touch: reveals) against later blocks', and the parent's state.tl time
 //   and minor faults per block (copy-on-write of the pages the workers
 //   share); canary 9 calls mm_cow_mark after r3_start (the parent copies
-//   trie paths instead of writing shared pool pages).
+//   trie paths instead of writing shared pool pages). At the end, r3's
+//   memory (store/r3.tl r3_wstat 7, 17..22): the largest worker's live
+//   KiB, every worker's, nodes by kind and lazy children.
 
 const IF_OK = 0;
 const IF_UNAVAILABLE = 1;
@@ -630,6 +632,14 @@ var t_n13: [u8; 16] = "even_cpu_us";
 var t_n14: [u8; 16] = "writes";
 var t_n15: [u8; 16] = "slots";
 var t_n16: [u8; 16] = "st_flt_wrt";
+var t_n17: [u8; 16] = "w_max_kib";
+var t_n18: [u8; 16] = "leaf";
+var t_n19: [u8; 16] = "branch";
+var t_n20: [u8; 16] = "stub";
+var t_n21: [u8; 16] = "long";
+var t_n22: [u8; 16] = "lazy";
+var t_n23: [u8; 16] = "all_kib";
+var t_n24: [u8; 16] = "rootb";
 const TK = 1048576;
 var t_ks: [u64; 1048576];     // mode 1: the slots of the last odd block
 
@@ -758,7 +768,31 @@ fn t_cost(r: u64, blocks: u64, ops: u64, na: u64, canary: u64, flush: u64) -> u6
         }
         b = b + 1;
     }
+    // memory: the largest worker's live units and all of theirs, and nodes by kind summed
+    // (store/r3.tl r3_wstat 7, 17..21, lazy children 22)
+    let wmax = 0;
+    let nk1 = 0;
+    let nk2 = 0;
+    let nk3 = 0;
+    let nk4 = 0;
+    let nlz = 0;
+    let wall = 0;
+    let nk5 = 0;
     if on == 1 {
+        let w = 0;
+        while w < rr && w < 16 fuel 16 {
+            if r3_wstat(w, 7) > wmax {
+                wmax = r3_wstat(w, 7);
+            }
+            nk1 = wadd(nk1, r3_wstat(w, 17));
+            nk2 = wadd(nk2, r3_wstat(w, 18));
+            nk3 = wadd(nk3, r3_wstat(w, 19));
+            nk4 = wadd(nk4, r3_wstat(w, 20));
+            nlz = wadd(nlz, r3_wstat(w, 22));
+            wall = wadd(wall, r3_wstat(w, 7));
+            nk5 = wadd(nk5, r3_wstat(w, 21));
+            w = w + 1;
+        }
         r3_stop(r3_prod(0));
     }
     let nb = 1;
@@ -787,6 +821,14 @@ fn t_cost(r: u64, blocks: u64, ops: u64, na: u64, canary: u64, flush: u64) -> u6
     t_kv(bufaddr(t_n16), 10, stfw / nb);
     t_kv(bufaddr(t_n9), 9, basef);
     t_kv(bufaddr(t_n10), 3, canary);
+    t_kv(bufaddr(t_n17), 9, wmax / 8);
+    t_kv(bufaddr(t_n23), 7, wall / 8);
+    t_kv(bufaddr(t_n18), 4, nk1);
+    t_kv(bufaddr(t_n19), 6, nk2);
+    t_kv(bufaddr(t_n20), 4, nk3);
+    t_kv(bufaddr(t_n21), 4, nk4);
+    t_kv(bufaddr(t_n22), 4, nlz);
+    t_kv(bufaddr(t_n24), 5, nk5);
     t_str(bufaddr(t_s2), 5); mv_num(t_bad); mv_put(10);
     if t_bad != 0 {
         return 1;

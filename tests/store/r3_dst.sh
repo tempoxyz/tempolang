@@ -16,7 +16,8 @@
 #    change, records dropped) must fail;
 #  - canaries 1..3 and 8 (a missed dirty bit, a stale extension reference,
 #    a dropped export, the close skipping its walk of the hot leaves) must
-#    fail;
+#    fail, and 20 and 21 (a lazy child's stub on the wrong path, a repack
+#    that drops a branch's packed references);
 #  - churn: blocks of only writes, new slots and deletes (MASK 19) at 1 and
 #    4 workers, so freed leaf units are made again at once with values of
 #    other lengths (a leaf's bytes past its value are never hashed);
@@ -151,6 +152,16 @@ for c in 1 2 3 8; do
         if [ $rc -eq 0 ]; then echo "r3 FAIL canary $c at R=$r was not caught"; fail=1; fi
     done
 done
+# 20: a lazy child made a stub with the walk's nibble at its last depth (a
+# collapse next to it then extends the wrong path; summaries only, LEAVES
+# 0, so reveals make lazy children); 21: a repack of a branch's packed
+# references drops the ones it should move to their new slots
+for c in 20 21; do
+    for r in 0 4; do
+        timeout 120 "$T/dst" 1 12 $r 0 $c 400 0 0 >/dev/null 2>&1; rc=$?
+        if [ $rc -eq 0 ]; then echo "r3 FAIL canary $c at R=$r was not caught"; fail=1; fi
+    done
+done
 # churn: writes, new slots and deletes only (MASK 19), freed leaf units
 # made again at once
 for s in 1 2 3; do
@@ -196,5 +207,5 @@ while read -r name root; do
         [ $rc -eq 0 ] || { echo "r3 FAIL genesis $name R=$r: $out (want $root)"; fail=1; }
     done
 done < tests/store/vectors/state_roots.txt
-[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges), 21 canaries caught, branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
+[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges), 25 canaries caught, branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
 exit $fail

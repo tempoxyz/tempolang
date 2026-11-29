@@ -104,27 +104,49 @@ fn bj_num(i: u64, def: u64) -> u64 {
 }
 
 // Branch xn (r3's node span): child i present (1) or not, its reference a
-// hash (hl 33) or an inline one of length hl.
+// hash (hl 33) or an inline one of length hl (bj_hl; bj_refs writes them).
+var bj_hl: [u64; 16];
+
 @span(xn, 768) fn bj_child(xn: u64, i: u64, present: u64, hl: u64) -> u64 {
     if i >= 16 || hl > 33 {
         return 0;
     }
-    let r = xn + 216 + 34 * i;
-    let k = 0;
-    while k < 34 fuel 34 {
-        store8(r + k, bj_next() & 255);
-        k = k + 1;
-    }
     if present == 0 {
         store64(xn + 88 + (i << 3), 0);
+        bj_hl[i] = 0;
         return 0;
     }
     store64(xn + 88 + (i << 3), 1 + (bj_next() & 1023));
-    store8(r, hl);
-    if hl == 33 {
-        store8(r + 1, 0xa0);
-    }
+    bj_hl[i] = hl;
     return 1;
+}
+
+// The references of branch xn's children, packed in nibble order from byte
+// 216 (store/r3.tl: a slot per child present), every byte past them
+// garbage, and the children present in header bits 48..63.
+@span(xn, 768) fn bj_refs(xn: u64) -> u64 {
+    let k = 216;
+    while k < 768 fuel 552 {
+        store8(xn + k, bj_next() & 255);
+        k = k + 1;
+    }
+    let occ = 0;
+    let s = 0;
+    let i = 0;
+    while i < 16 fuel 16 {
+        if load64(xn + 88 + (i << 3)) != 0 && s < 16 {
+            let r = xn + 216 + 34 * s;
+            store8(r, bj_hl[i]);
+            if bj_hl[i] == 33 {
+                store8(r + 1, 0xa0);
+            }
+            occ = occ | (1 << i);
+            s = s + 1;
+        }
+        i = i + 1;
+    }
+    store64(xn, (load64(xn) & 281474976710655) | (occ << 48));
+    return 0;
 }
 
 // The next inline length, 1..32 in turn.
@@ -137,6 +159,12 @@ fn bj_num(i: u64, def: u64) -> u64 {
 // Case n into node id: returns 1 when every present reference is a hash and
 // there are two children or more (the encoder must take it).
 fn bj_make(id: u64, n: u64) -> u64 {
+    let want = bj_make0(id, n);
+    bj_refs(r3_nd(id));
+    return want;
+}
+
+fn bj_make0(id: u64, n: u64) -> u64 {
     let xn = r3_nd(id);
     let i = 0;
     while i < 16 fuel 16 {
