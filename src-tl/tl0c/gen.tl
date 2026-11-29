@@ -39,6 +39,22 @@ var t0_st_end: u64;
 var t0_st_d: u64;
 var r_ty: u64;
 
+// Every rewind of the code (a peephole dropping code it just emitted, pass
+// 1's code dropped before pass 2) goes through here: asm_len goes back to l
+// and cost.tl's events recorded past l (an inlined body's end, a return's
+// jmp and its event, ...) move back to l with it (ic_rewind), so each event
+// stays at an instruction boundary of the code that remains, in order. The
+// code is the same as without events; cost.tl checks the events against it
+// (ic_align, error 138).
+@total fn t0_rewind(l: u64) -> u64 {
+    if l > asm_len {
+        fail_at(1, 0);
+    }
+    ic_rewind(l);
+    asm_len = l;
+    return 0;
+}
+
 var t0_g_trap: u64;
 var g_ret: u64;
 // A leaf (a function whose body, inlined bodies included, makes no call
@@ -256,7 +272,7 @@ var t0_ad_r: u64;
     if t0_im_end != 0 && t0_im_end == asm_len && asm_bound_at != asm_len + 1 && asm_len >= 5 && asm_code[asm_len - 5] == 0xb8 {
         // rax = imm32 just before (5 bytes): mov the local, imm32 instead,
         // and rax holds nothing known.
-        asm_len = asm_len - 5;
+        t0_rewind(asm_len - 5);
         t0_im_end = 0;
         t0_ub_end = 0;
         t0_st_end = 0;
@@ -513,7 +529,7 @@ var t0_vol: u64;
     let k = ty_kind[t];
     if t0_ea_end != 0 && t0_ea_end == asm_len && (k == TYK_U64 || k == TYK_U8) {
         // Fold the element address's lea into the load.
-        asm_len = t0_ea_at;
+        t0_rewind(t0_ea_at);
         t0_ea_end = 0;
         if k == TYK_U64 {
             t0_ea_emit(1, 0x8b, 0, 0, t0_ea_b, t0_ea_i, t0_ea_s, t0_ea_d);
@@ -1472,7 +1488,7 @@ fn t0_ub_bound(d: u64, m: u64, c: u64) -> u64 {
             u = t0_bm_get(sa_v);
         }
         if fold {
-            asm_len = t0_ea_at;
+            t0_rewind(t0_ea_at);
             t0_ea_end = 0;
         }
         t0_load_simple(tp, P_SEMI, 2);
@@ -1482,7 +1498,7 @@ fn t0_ub_bound(d: u64, m: u64, c: u64) -> u64 {
         }
         tp = t2 + 2;
     } else if fold && b == 16 && ix != 0 && ix != 1 {
-        asm_len = t0_ea_at;
+        t0_rewind(t0_ea_at);
         t0_ea_end = 0;
         gen_value(gen_expr(dep - 1, 1));
         u = t0_ub_get();
@@ -2345,7 +2361,7 @@ var t0_nc: u64;
     let r0 = t0_rl_r;
     if t0_rl_end != 0 && t0_rl_end == al && al >= 3 && r0 < 16 && asm_code[al - 3] == (0x48 | ((r0 >> 3) << 2)) && asm_code[al - 2] == 0x89 && asm_code[al - 1] == (0xc0 | ((r0 & 7) << 3)) {
         // rax = r (a local's register) just before: [r] itself
-        asm_len = al - 3;
+        t0_rewind(al - 3);
         t0_rl_end = 0;
         t0_ad_r = r0 + 1;
         return 1;
@@ -2360,12 +2376,12 @@ var t0_nc: u64;
     if v >= 0x80000000 {
         return 0;
     }
-    asm_len = al - 6;
+    t0_rewind(al - 6);
     t0_ad_end = 0;
     let r = t0_rl_r;
     if t0_rl_end != 0 && t0_rl_end == al - 6 && al >= 9 && r < 16 && asm_bound_at != al - 5 && asm_code[al - 9] == (0x48 | ((r >> 3) << 2)) && asm_code[al - 8] == 0x89 && asm_code[al - 7] == (0xc0 | ((r & 7) << 3)) {
         // rax = r; rax += C: [r + C] itself
-        asm_len = al - 9;
+        t0_rewind(al - 9);
         t0_rl_end = 0;
         t0_ad_r = r + 1;
     }
@@ -2441,7 +2457,7 @@ var t0_nc: u64;
         if al < 6 {
             fail_at(1, 0);
         }
-        asm_len = al - 6;
+        t0_rewind(al - 6);
         t0_cc_end = 0;
         asm_jcc(t0_cc ^ 1, l);
         return 0;
@@ -2489,7 +2505,7 @@ var t0_nc: u64;
         if al < 6 {
             fail_at(1, 0);
         }
-        asm_len = al - 6;
+        t0_rewind(al - 6);
         t0_cc_end = 0;
         asm_jcc(t0_cc, l);
         return 0;
@@ -3868,7 +3884,7 @@ var r3_u: u64;
                 if al < 6 {
                     fail_at(1, 0);
                 }
-                asm_len = al - 6;
+                t0_rewind(al - 6);
                 t0_cc_end = 0;
                 if op == P_ANDAND {
                     asm_jcc(t0_cc ^ 1, short);
@@ -3917,7 +3933,7 @@ var r3_u: u64;
                 if op == P_STAR && t0_im_end != 0 && t0_im_end == al && asm_bound_at != al + 1 && al >= 5 && asm_code[al - 5] == 0xb8 {
                     pk = t0_log2(t0_im_v);
                     if pk < 64 {
-                        asm_len = al - 5;
+                        t0_rewind(al - 5);
                         t0_im_end = 0;
                         t0_ub_end = 0;
                     }
@@ -4159,7 +4175,7 @@ var r3_u: u64;
             let off = fd_off[i];
             if t0_ea_end != 0 && t0_ea_end == asm_len && off < 0x10000 && t0_ea_d < 0x7fff0000 {
                 // Fold the field offset into the pending lea.
-                asm_len = t0_ea_at;
+                t0_rewind(t0_ea_at);
                 t0_lea(t0_ea_b, t0_ea_i, t0_ea_s, t0_ea_d + off);
             } else if off < 0x10000 {
                 t0_lea(0, 16, 0, off);
@@ -5030,7 +5046,7 @@ var t0_mw_tp: u64;
         let al = asm_len;
         let nf = asm_n_fixups;
         if fell == 0 && al >= 5 && nf > 0 && asm_bound_at != al + 1 && asm_code[al - 5] == 0xe9 && asm_fix_at[nf - 1] == al - 4 && asm_fix_label[nf - 1] == g_ret {
-            asm_len = al - 5;
+            t0_rewind(al - 5);
             asm_n_fixups = nf - 1;
         }
         // Other paths join here: what rax was known to be no longer holds.
@@ -6690,7 +6706,7 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     // rcx (or the register it stored from) goes.
     let al = asm_len;
     if t0_sv_end != 0 && t0_sv_end == al && asm_bound_at != al + 1 && al >= 3 && (asm_code[al - 3] | 4) == 0x4c && asm_code[al - 2] == 0x89 && (asm_code[al - 1] & 0xc7) == 0xc0 {
-        asm_len = al - 3;
+        t0_rewind(al - 3);
         t0_sv_end = 0;
         t0_st_end = 0;
         t0_ub_end = 0;
@@ -6892,7 +6908,7 @@ fn gen_func(i: u64) -> u64 {
     let slots = max_slots;
     t0_leaf = t0_ncall == 0;
     t0_ilh = 1;
-    asm_len = a_len;
+    t0_rewind(a_len);
     asm_n_labels = a_labels;
     asm_n_fixups = a_fix;
     t0_cc_end = 0;
