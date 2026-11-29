@@ -265,7 +265,7 @@ const TZ_LOOP_W_CAP = 30;
 // op cache: TZ_OPCACHE / 1.09, about 6,300 tokens.
 const TZ_IL_SMALL = 128;
 const TZ_IL_SMALL_DERIVED = 12;
-const TZ_IL_MAX = 256;
+const TZ_IL_MAX = 512;
 const TZ_IL_MAX_CEIL = TZ_OPCACHE * 100 / 109;
 
 // ---- prefetch ----
