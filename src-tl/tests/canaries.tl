@@ -6,12 +6,14 @@
 // lines, then "stats ...", or "error <kind> <line>") the parent parses.
 // The pass rules are tests/canaries.rs's and tests/canaries_more.rs's:
 //
-// - the base is accepted with stats 6 12 17 220 (its ensures and modifies
-//   clauses add 151 obligations to the 69 of the frozen run);
+// - the base is accepted with stats 6 12 17 283 (its ensures, modifies and
+//   completes clauses add 214 obligations to the 69 of the frozen run);
 // - each find matches the base exactly once;
 // - CANARIES: exactly one diagnostic, with kind, op and invariant equal and
 //   the alias case containing the expected substring;
-// - MORE_CANARIES: the first diagnostic of the op matches the same way;
+// - MORE_CANARIES: the first diagnostic of the op matches the same way, or
+//   matches the record's alternate kind and invariant (a narrowed require
+//   that the op's completes clause rejects before the underflow it causes);
 // - BLIND_SPOTS: the frozen run's blind spots (bugs no invariant sees),
 //   now rejected by the ops' ensures and modifies clauses (a diagnostic);
 // - ill-formed programs: a parse error of the given kind, or for genesis
@@ -38,7 +40,7 @@ var cn_code: u64;
 var cn_failed: u64;
 
 var cn_lit: [u8; 128] = "diag error stats FAIL ";
-var cn_l_stats: [u8; 32] = "6 12 17 220";
+var cn_l_stats: [u8; 32] = "6 12 17 283";
 
 // Byte i of buffer w, or 256 past its end.
 fn cn_at(w: u64, i: u64) -> u64 {
@@ -365,23 +367,38 @@ fn cn_dfield(d: u64, f: u64) -> u64 {
 }
 
 // 1 when diagnostic d has the record's kind (field 3), op (4), invariant
-// (5) and an alias case containing field 6.
+// (5) and an alias case containing field 6; or, for a record with an
+// alternate (fields 7 and 8, MORE_CANARIES only), kind field 7 and
+// invariant field 8 with the same op and alias case.
 fn cn_matches(d: u64) -> u64 {
-    let k = 0;
-    while k < 3 fuel 4 {
-        let want = cn_field(3 + k);
-        let fi = 0;
-        if k > 0 {
-            fi = k + 1;
-        }
-        let n = cn_dfield(d, fi);
-        if cn_eq(CB_OUT, cn_fs, n, CB_REC, want, cn_rlen(want)) == 0 {
-            return 0;
-        }
-        k = k + 1;
+    if cn_matches_kind(d, cn_field(3), cn_field(5)) {
+        return 1;
+    }
+    let ak = cn_field(7);
+    if cn_rlen(ak) == 0 {
+        return 0;
+    }
+    return cn_matches_kind(d, ak, cn_field(8));
+}
+
+// 1 when diagnostic d has kind (record offset kf), the record's op (field
+// 4), invariant (record offset vf) and an alias case containing field 6.
+fn cn_matches_kind(d: u64, kf: u64, vf: u64) -> u64 {
+    let n = cn_dfield(d, 0);
+    if cn_eq(CB_OUT, cn_fs, n, CB_REC, kf, cn_rlen(kf)) == 0 {
+        return 0;
+    }
+    let op = cn_field(4);
+    n = cn_dfield(d, 2);
+    if cn_eq(CB_OUT, cn_fs, n, CB_REC, op, cn_rlen(op)) == 0 {
+        return 0;
+    }
+    n = cn_dfield(d, 3);
+    if cn_eq(CB_OUT, cn_fs, n, CB_REC, vf, cn_rlen(vf)) == 0 {
+        return 0;
     }
     let al = cn_field(6);
-    let n = cn_dfield(d, 4);
+    n = cn_dfield(d, 4);
     return cn_find(CB_OUT, cn_fs, n, 0, CB_REC, al, cn_rlen(al)) != U64_ALL;
 }
 
