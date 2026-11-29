@@ -1003,6 +1003,17 @@ counter by the level, so every trap fires where it did. `tests/tl0/inline*.tl`
 pin argument order, traps inside inlined bodies, nested inlining and the
 depth limit.
 
+Globals live in one RW segment at 0x10000000, zeroed but for the initialized
+ones' bytes (`src-tl/tl0c/parse.tl`, layout_vars): the initialized globals
+first, then the small ones (at most 1 MiB) in declaration order, then the
+larger ones by size class ((1, 2] MiB, (2, 4] MiB, ... up to 1 TiB), each
+class in declaration order. A global below 2 GiB is reached with one
+[disp32] operand, one past it through movabs and [rax]. So the code that
+reaches a global, and its `@insns` budget, depends only on the globals of
+its size class or smaller, not on the large arrays other files of the
+program declare, and the small ones must end below 2 GiB less 64 KiB (error
+45 otherwise). `tests/tl0/layout_*.tl` pin it.
+
 #### tl0 safety: past bug classes as compile errors
 
 Attributes on a function turn on checks that run before code generation

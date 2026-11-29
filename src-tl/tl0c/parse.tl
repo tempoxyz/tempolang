@@ -704,71 +704,58 @@ fn decl_struct() -> u64 {
     return 0;
 }
 
-// Lay out the var items: initialized first (their bytes go to elf_data),
-// then the zeroed ones, then the hidden runtime words.
+// A global of at most GV_SMALL bytes is small. The small ones come first
+// and end below GV_SMALL_END (2 GiB less 64 KiB), where gen.tl reaches a
+// global with a [disp32] operand (gen_place_global, t0_gscalar, t0_index
+// and the field fold need its address, or an array's end, below 2^31)
+// instead of movabs and [rax]. The larger ones follow by size class,
+// (GV_SMALL, 2 GiB], (2, 4], ... up to T0_MAX_DATA, so a global lands
+// after only those of its own class or smaller: the code that reaches it,
+// and its @insns budget, does not depend on the larger arrays the rest of
+// the program declares. Small globals past GV_SMALL_END are error 45
+// (lim_txt's item 24); a larger global past 2 GiB is reached through
+// movabs.
+const GV_SMALL = 1048576;
+const GV_SMALL_END = 0x7fff0000;
+// GV_SMALL_END as a data offset.
+const GV_SMALL_OFF = GV_SMALL_END - T0_DATA_BASE;
+// layout_vars' passes: the initialized globals, the small ones, then one
+// per size class, the last's top GV_SMALL << 20 = T0_MAX_DATA.
+const GV_PASSES = 22;
+
+// Lay out the var items, each pass in declaration order: the initialized
+// ones (their bytes go to elf_data), the small zeroed ones, the larger
+// zeroed ones class by class; then the hidden runtime words.
 @total fn layout_vars() -> u64 {
     let pass = 0;
-    while pass < 2 fuel 2 {
+    while pass < GV_PASSES fuel GV_PASSES {
+        // The pass's size class: (lo, hi] bytes.
+        let lo = 0;
+        let hi = GV_SMALL;
+        if pass >= 2 {
+            hi = GV_SMALL << (pass - 1);
+            lo = hi / 2;
+        }
         let i = 0;
         while i < n_vr fuel MAX_VR {
             let init = vr_init[i];
             if (init != 0) == (pass == 0) {
-                let n = vr_sym[i];
                 t0_at_line = vr_line[i];
-                let t = ty_resolve(vr_ty[i]);
+                // Resolved once (ty_resolve makes a new type for an array of
+                // a named length): the later passes take the small pass's.
+                let t = vr_ty[i];
+                if pass < 2 {
+                    t = ty_resolve(t);
+                    vr_ty[i] = t;
+                }
                 let sz = ty_size(t);
                 if sz > T0_MAX_DATA {
                     t0_fail(25);
                 }
-                let addr = round_up(data_size, 8);
-                // A rounded data offset (data_size is at most T0_MAX_DATA).
-                if addr > T0_MAX_DATA + 8 {
-                    fail_at(1, 0);
+                if pass == 0 || (sz > lo && sz <= hi) || (pass == 1 && sz == 0) {
+                    layout_var(i, t, sz);
                 }
-                let end = addr + sz;
-                if end > T0_MAX_DATA {
-                    t0_fail(25);
-                }
-                data_size = end;
                 t0_at_line = 0;
-                if init != 0 {
-                    // init is a string token's index + 1.
-                    if init > MAX_TOK {
-                        fail_at(1, 0);
-                    }
-                    let s = tok_val[init - 1];
-                    let bl = tok_len[init - 1];
-                    if bl > sz {
-                        t0_fail(26);
-                    }
-                    // A string's bytes are in str_pool.
-                    if bl > STR_CAP || s > STR_CAP {
-                        fail_at(1, 0);
-                    }
-                    if addr + bl > ELF_DATA_CAP {
-                        t0_lim(8);
-                    }
-                    let k = 0;
-                    while k < bl fuel STR_CAP {
-                        let e = addr + k;
-                        let q = s + k;
-                        if e >= ELF_DATA_CAP || q >= STR_CAP {
-                            fail_at(1, 0);
-                        }
-                        elf_data[e] = str_pool[q];
-                        k = k + 1;
-                    }
-                    elf_data_len = addr + bl;
-                }
-                if n >= SYM_CAP {
-                    fail_at(1, 0);
-                }
-                if gv_def[n] {
-                    fail_at(22, vr_line[i]);
-                }
-                gv_def[n] = 1;
-                gv_addr[n] = T0_DATA_BASE + addr;
-                gv_ty[n] = t;
             }
             i = i + 1;
         }
@@ -808,6 +795,69 @@ fn decl_struct() -> u64 {
         }
         data_size = end;
     }
+    return 0;
+}
+
+// layout_vars: var item i, of resolved type t and sz bytes, at the next
+// 8-byte aligned data offset (t0_at_line is its line).
+@total fn layout_var(i: u64, t: u64, sz: u64) -> u64 {
+    if i >= n_vr || t >= MAX_TY || sz > T0_MAX_DATA {
+        fail_at(1, 0);
+    }
+    let n = vr_sym[i];
+    let init = vr_init[i];
+    let addr = round_up(data_size, 8);
+    // A rounded data offset (data_size is at most T0_MAX_DATA).
+    if addr > T0_MAX_DATA + 8 {
+        fail_at(1, 0);
+    }
+    let end = addr + sz;
+    if end > T0_MAX_DATA {
+        t0_fail(25);
+    }
+    if sz <= GV_SMALL && end > GV_SMALL_OFF {
+        t0_lim(24);
+    }
+    data_size = end;
+    t0_at_line = 0;
+    if init != 0 {
+        // init is a string token's index + 1.
+        if init > MAX_TOK {
+            fail_at(1, 0);
+        }
+        let s = tok_val[init - 1];
+        let bl = tok_len[init - 1];
+        if bl > sz {
+            t0_fail(26);
+        }
+        // A string's bytes are in str_pool.
+        if bl > STR_CAP || s > STR_CAP {
+            fail_at(1, 0);
+        }
+        if addr + bl > ELF_DATA_CAP {
+            t0_lim(8);
+        }
+        let k = 0;
+        while k < bl fuel STR_CAP {
+            let e = addr + k;
+            let q = s + k;
+            if e >= ELF_DATA_CAP || q >= STR_CAP {
+                fail_at(1, 0);
+            }
+            elf_data[e] = str_pool[q];
+            k = k + 1;
+        }
+        elf_data_len = addr + bl;
+    }
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if gv_def[n] {
+        fail_at(22, vr_line[i]);
+    }
+    gv_def[n] = 1;
+    gv_addr[n] = T0_DATA_BASE + addr;
+    gv_ty[n] = t;
     return 0;
 }
 
