@@ -80,7 +80,7 @@ const D3X_SPID = 56;               // the stager's pid (validator)
 const D3X_DROOT = 64;              // the store's root, 32 bytes (stager)
 const D3X_NS = 128;                // ns the stager spent finalizing (stager)
 const D3X_NREC = 136;              // records handed (stager)
-const D3X_HMAX = 144;              // the ring's write end, published before each write (validator)
+const D3X_HMAX = 144;              // the ring's write end, published before the writes below it (validator; d3x_app, d3x_rsv)
 const D3X_CUTLO = 152;             // the lowest position a cut moved the head back to since d3x_kid_arm (validator)
 // r3 restarted under the stager (docs/engine/r3_bound.md): the validator
 // asks with REQ (and ARG, FL), the stager forks the workers and answers
@@ -1071,7 +1071,9 @@ fn d3x_cutlo() -> u64 {
 // can have been written since. A byte is rewritten only after a cut moves
 // the head back to or below it (the cut's position published before the
 // head moves, the lowest since the arm) or once the head passes it by the
-// ring's size (the write end published before each write, d3x_app), so a
+// ring's size (the write end published before each write: d3x_app's, or
+// d3x_rsv's up to D3X_RSV ahead once that much room was checked, so it
+// never passes the oldest entry not taken by more than a ring), so a
 // copy made before both words were read is the entries' when no cut went
 // below emax and the write end is within a ring of smin. Entries above the
 // child's (another fork's kept slots, popped) do not stop it.
@@ -1442,6 +1444,10 @@ fn d3x_open() -> u64 {
     d3x_loads0 = v2g_stat(11);
     d3x_cw(D3X_LOADS, d3x_loads0);
     d3x_head = 0;
+    // the write end with it (the control page is zeroed): d3x_rsv checks
+    // the room and publishes again from the first op on
+    d3x_lim = 0;
+    d3x_ca = 0;
     d3x_alloc = 0;
     d3x_put = 0;
     d3x_norec = 0;
