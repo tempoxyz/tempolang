@@ -1,8 +1,11 @@
 // Generated ChaCha20 and Poly1305 for crypto/chacha20poly1305.tl's AEAD
-// (build: ... crypto/chacha20poly1305.tl crypto/jit_map.tl crypto/x86_jit.tl
-// crypto/chacha_jit.tl YOURS.tl). cp_use_jit() once at start-up builds both
-// and points cp_seal / cp_open at them; cp_use_generic() goes back to the
-// tl0 code. Outputs are the same either way (tests/crypto/chacha20poly1305
+// (build: ... crypto/keccak.tl crypto/chacha20poly1305.tl crypto/jit_map.tl
+// crypto/x86_jit.tl crypto/chacha_jit.tl YOURS.tl x86dec.tl
+// crypto/jit_bound.tl crypto/jit_bound_cp.tl). cp_use_jit() once at
+// start-up builds both, each checked against chacha20poly1305.tl's @jit
+// consts (crypto/jit_bound_cp.tl, linked last: exit 22 when a page is over
+// them), and points cp_seal / cp_open at them; cp_use_generic() goes back
+// to the tl0 code. Outputs are the same either way (tests/crypto/chacha20poly1305
 // runs every vector on both paths).
 //   cj_cc_build() -> f, f(ctl, ng): ChaCha20 over ng >= 1 groups of four
 //     blocks (256 bytes). ctl: the 16-word state (u32 LE, block counter of

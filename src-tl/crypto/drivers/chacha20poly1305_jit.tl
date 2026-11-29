@@ -1,7 +1,9 @@
 // Test driver for crypto/chacha_jit.tl, built by tests/crypto/chacha20poly1305/
-// run.sh (rt.tl crypto/chacha20poly1305.tl crypto/jit_map.tl
-// crypto/x86_jit.tl crypto/chacha_jit.tl crypto/drivers/vecfile.tl
-// crypto/drivers/chacha20poly1305.tl crypto/drivers/chacha20poly1305_jit.tl).
+// run.sh (rt.tl crypto/keccak.tl crypto/keccak_f.tl crypto/chacha20poly1305.tl
+// crypto/jit_map.tl crypto/x86_jit.tl crypto/chacha_jit.tl
+// crypto/drivers/vecfile.tl crypto/drivers/chacha20poly1305.tl
+// crypto/drivers/chacha20poly1305_jit.tl x86dec.tl crypto/jit_bound.tl
+// crypto/jit_bound_cp.tl).
 // With no argument: the vector lines of drivers/chacha20poly1305.tl
 // (chacha20poly1305_drv_main) on stdin, run on the generated code. With
 // "x": seal and open every length 0..1100 with four aad lengths, on the
