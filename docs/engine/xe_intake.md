@@ -351,3 +351,30 @@ other agents, N=20000, RUNS=5, no pinning; not a bench-box result), ns/tx best:
 
 On the box (about 2x the Hand per decode_bench's earlier runs) that puts parse near the 1.5 us target and the
 keccaks near 0.4-0.5 against 0.35: the bench box run is the measurement that counts.
+
+## 7. Intake + admission on the bench box (offline, 2026-11-29)
+
+m4-metal-large FRA (EPYC 9254, 4,057 MHz all-core on CPUs 0-7, performance governor), tempolang 68390ef8,
+pinned to CPU 0, tip20 input (node_load kind 8), 3 rounds each, best ns/tx (rounds within 0.3%):
+`N=20000 RUNS=7 CPU=0 sh scripts/engine/xe_intake_bench.sh` and `CPU=0 RUNS=5 sh scripts/engine/xe_adm_bench.sh`.
+
+| Stage | xe | today's code (same run) | target |
+|---|---|---|---|
+| HTTP head | 133 | 639 | |
+| JSON + hex | 420 | 2,085 (827 + 1,258) | |
+| one RLP walk into XR / decode + signing-payload encode | 247 | 1,233 (346 + 887) | |
+| answer | 260 | 414 | |
+| **parse: head + JSON + hex + walk + answer** | **1,164** | ~4,400 | 1,500 |
+| **four keccaks (tx hash, signing hash, replay, seen), 8-way** | **443** | ~1,690 (385 + sighash's + 415) | 350 |
+| recovery, batch 256 (8-lane IFMA) | 7,305 | 7,292 | |
+| **front end total per tx** | **8,915** | 13,522 (pipeline_b256) | |
+| admission: xe_adm_batch, batch 256 / 64 | **199 / 204** | 1,791 (vr_fr_one, precompute used) | 500 |
+| ready-queue pop / finalize | 4 / 40 | rpool_on_block's scans | 100 |
+
+Intake plus admission is **~9.2 us/tx of userspace CPU** (8.9 front end, 0.24 admission and finalize), inside
+the 10 us budget, against ~15.3 today in the same two stages (and today then classifies, decodes and hashes
+again on the consensus side). Recovery is 80% of it. The admission figure uses the bench's own seams (pending
+table, account index, per-sender debits); in the node its seen and balance reads still go through the full
+state until the kernel's committed columns are readable (src-tl/xe/xe_seam_node.tl). Not yet measured on the
+node: the front workers' syscalls (~10 us/tx of kernel time for the loopback answer, docs/engine/xe_intake.md
+section 1a) and the F -> A handoff (~0.1-0.3 us/tx by TPC's ring numbers).
