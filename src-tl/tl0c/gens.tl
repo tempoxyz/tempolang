@@ -1159,6 +1159,22 @@ fn gn_fn_begin(i: u64) -> u64 {
     return 0;
 }
 
+// The intrinsics that write memory at their first argument (store64,
+// store8 and the wide forms vcopy and vzero) and those that read memory at
+// it (load64, load8, viszero, veq); vcopy and veq also read at their
+// second. Each is a store or a load of every summary and check here.
+@total fn gn_st(s: u64) -> u64 {
+    return s == S_STORE64 || s == S_STORE8 || s == S_VCOPY || s == S_VZERO;
+}
+
+@total fn gn_ld(s: u64) -> u64 {
+    return s == S_LOAD64 || s == S_LOAD8 || s == S_VISZERO || s == S_VEQ;
+}
+
+@total fn gn_ld2(s: u64) -> u64 {
+    return s == S_VCOPY || s == S_VEQ;
+}
+
 fn gn_io(s: u64) -> u64 {
     return s == S_READ || s == S_WRITE || s == S_ARENA || s == S_MMAP || s == S_ARGV || s == S_MPROTECT || s == S_CALL2 || s == S_SYSCALL6 || s == S_ARENA_RESERVE || s == S_ADC || s == S_SBB;
 }
@@ -1178,11 +1194,17 @@ fn gn_summ(i: u64) -> u64 {
             let s = un_tv(t);
             if un_tp(t + 1, P_LP) {
                 let r = sf_match(t + 1);
-                if s == S_STORE64 || s == S_STORE8 {
+                if gn_st(s) {
                     pw = pw | (gn_argmask(t + 1, r, 0) & GN_PMASK);
                     fx = fx | 2;
-                } else if s == S_LOAD64 || s == S_LOAD8 {
+                    if gn_ld2(s) {
+                        pl = pl | (gn_argmask(t + 1, r, 1) & GN_PMASK);
+                    }
+                } else if gn_ld(s) {
                     pl = pl | (gn_argmask(t + 1, r, 0) & GN_PMASK);
+                    if gn_ld2(s) {
+                        pl = pl | (gn_argmask(t + 1, r, 1) & GN_PMASK);
+                    }
                 } else if gn_io(s) {
                     fx = fx | 4;
                 } else if sf_user(s) {
@@ -1573,7 +1595,7 @@ fn gn_writes(i: u64) -> u64 {
             let line = tok_line[t];
             if un_tp(t + 1, P_LP) {
                 let r = sf_match(t + 1);
-                if s == S_STORE64 || s == S_STORE8 {
+                if gn_st(s) {
                     let am = gn_argmask(t + 1, r, 0);
                     if ((am >> 48) & not) != 0 {
                         sf_viol(151, line);
@@ -1731,7 +1753,7 @@ fn gn_pure(i: u64) -> u64 {
             let line = tok_line[t];
             if un_tp(t + 1, P_LP) {
                 let r = sf_match(t + 1);
-                if c == S_STORE64 || c == S_STORE8 {
+                if gn_st(c) {
                     if ((gn_argmask(t + 1, r, 0) >> 52) & bit) == 0 {
                         sf_viol(152, line);
                     }
