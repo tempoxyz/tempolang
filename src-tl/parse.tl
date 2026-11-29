@@ -734,6 +734,7 @@ var pe_x: u64;
     }
     if n_exprs < MAX_EXPRS {
         e_prop[n_exprs] = prp_inop != 0;
+        e_old[n_exprs] = prp_old == 2;
     }
     if prp_old {
         // Inside old() or a when condition: a scalar or cell read is of
@@ -1701,6 +1702,9 @@ var prp_old: u64;
 // (e_prop), so code generators can skip them (gen0 ignores properties).
 var prp_inop: u64;
 var e_prop: [u8; MAX_EXPRS];
+// 1 for an expression parsed inside old(): tlc renders its pre-state reads
+// (kinds 13 and 14) as old(x), and a when condition's as x, as written.
+var e_old: [u8; MAX_EXPRS];
 var prp_osv: u64;
 // 1 once old() was parsed (an invariant that uses it is a step invariant).
 var prp_uold: u64;
