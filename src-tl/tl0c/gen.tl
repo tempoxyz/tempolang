@@ -2682,6 +2682,23 @@ var t0_open_at: u64;
     return 0;
 }
 
+// gidx: whether a global array at address a whose elements are 2^sc bytes
+// (sc 99: any other size) indexes as [index * 2^sc + disp32]: its address
+// fits a disp32 with room for a field's offset (the hardware sums in 64
+// bits, so the array itself may reach past 2^31).
+@total fn t0_gidx_ok(a: u64, sc: u64) -> u64 {
+    return sc != 99 && a < T0_AM_LIM;
+}
+
+// gidx: rax = [ix * 2^sc + a], the element of the global array at a
+// (t0_gidx_ok) whose index is in register ix (0 rax, else a local's
+// register or rcx), as a pending lea that folds into the load or store
+// after it.
+@total fn t0_gidx(ix: u64, sc: u64, a: u64) -> u64 {
+    t0_lea(16, ix, sc, a);
+    return 0;
+}
+
 // After "[": the index through "]", its check and the element address, for
 // an array of n elements of sz bytes whose address is in rax, or (gb != 0)
 // is the global address gb - 1 not emitted yet.
@@ -2701,9 +2718,9 @@ var t0_open_at: u64;
         sc = 3;
     }
     if gb != 0 {
-        // sz > 8 implies sc == 99, and gb > 2^31 makes the sum too large:
-        // both only let the checker see the sum fit.
-        if sc == 99 || sz > 8 || gb > 0x80000000 || n >= 0x80000000 || gb - 1 + n * sz >= 0x80000000 {
+        // gb > T0_AM_LIM is t0_gidx_ok's own bound, spelled out so the
+        // checker sees disp + c * sz below fit.
+        if gb > T0_AM_LIM || t0_gidx_ok(gb - 1, sc) == 0 {
             asm_mov_imm(RAX, gb - 1);
             gb = 0;
         }
@@ -2731,6 +2748,12 @@ var t0_open_at: u64;
         }
         if d == 0 && t0_cv_ok && c < n && c < 0x80000000 && sz < 0x80000000 && c * sz < 0x80000000 {
             tp = p + 2;
+            if b == 16 && disp + c * sz >= T0_AM_LIM {
+                // The element's address is past a disp32.
+                asm_mov_imm(RAX, disp);
+                b = 0;
+                disp = 0;
+            }
             t0_lea(b, 16, 0, disp + c * sz);
             return 0;
         }
@@ -2750,7 +2773,9 @@ var t0_open_at: u64;
                 t0_bounds_reg(ir, n);
                 t0_bm_learn(d, 1, 0, n);
             }
-            if sc != 99 {
+            if sc != 99 && b == 16 {
+                t0_gidx(ir, sc, disp);
+            } else if sc != 99 {
                 t0_lea(b, ir, sc, disp);
             } else {
                 // imul rcx, ir, sz; add rax, rcx
@@ -2795,7 +2820,7 @@ var t0_open_at: u64;
         asm_pop_rcx();
         asm_add_rax_rcx();
     } else if gb != 0 {
-        t0_lea(16, 0, sc, disp);
+        t0_gidx(0, sc, disp);
     } else {
         asm_pop_rcx();
         t0_lea(1, 0, sc, 0);
@@ -7733,6 +7758,38 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
         }
         let tk = ty_kind[t];
         if (tk == TYK_U64 || tk == TYK_U8) && t0_store(dep - 1, tk) {
+            return 0;
+        }
+        if (tk == TYK_U64 || tk == TYK_U8) && t0_ea_end != 0 && t0_ea_end == asm_len && ((t0_ea_b == 16 && t0_ea_i == 0) || (t0_ea_b == 0 && t0_ea_i == 16)) {
+            // The pending lea reads only rax ([rax * 2^s + disp32], a
+            // global's element, or [rax + disp]): push rax instead of the
+            // address and store through [rcx * 2^s + disp] (or [rcx +
+            // disp]), the same order and traps.
+            let eb = 16;
+            let ei = 16;
+            if t0_ea_b == 0 {
+                eb = 1;
+            } else {
+                ei = 1;
+            }
+            let es = t0_ea_s;
+            let ed = t0_ea_d;
+            t0_rewind(t0_ea_at);
+            t0_ea_end = 0;
+            asm_push_rax();
+            gen_value(gen_expr(dep - 1, 1));
+            let u = t0_ub_get();
+            want_p(P_SEMI);
+            asm_pop_rcx();
+            if tk == TYK_U64 {
+                t0_ea_emit(1, 0x89, 0, 0, eb, ei, es, ed);
+            } else {
+                if u > 255 {
+                    asm_cmp_rax_255();
+                    asm_jcc(ASM_CC_A, t0_g_trap);
+                }
+                t0_ea_emit(0, 0x88, 0, 0, eb, ei, es, ed);
+            }
             return 0;
         }
         asm_push_rax();
