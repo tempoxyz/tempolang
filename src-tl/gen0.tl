@@ -6288,11 +6288,7 @@ fn g0_read_addr(s: u64) -> u64 {
 // clause of the glue state it leaves: "@ensures(P_m == 0)", and with a seed
 // "&& P_sd == 0" (tl0c/ensures.tl proves it at each return of P_do_OP; its
 // callers assume it). The program's own clauses name storage cells, which
-// are no tl0 terms. An op without them keeps its entry byte for byte, and
-// so does an entry with argument reverts (g0_mvemit): their P_get after
-// P_m = 0 reaches the node's loads, whose store summary in a large program
-// is every global (safety.tl sf_mods, past SF_NG), so the clause would not
-// prove there.
+// are no tl0 terms. An op without them keeps its entry byte for byte.
 var g0_esx: [u8; 40] = "\n@ensures($_m == 0~ && $_sd == 0~)~";
 
 fn g0_props(o: u64) -> u64 {
@@ -6464,7 +6460,7 @@ fn g0_entry(j: u64) -> u64 {
     } else if g0_chk && sd {
         g0_ck(20);
     }
-    if me == 2 && g0_props(o) && g0_mvemit(o, 4, 1) == 0 {
+    if me == 2 && g0_props(o) {
         g0_ens(sd);
     }
     g0_n(32);
