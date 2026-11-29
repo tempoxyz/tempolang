@@ -130,13 +130,16 @@ var d3c_n_taint: u64;
 var d3c_pre_ns: u64;
 var d3c_pre_ops: u64;
 var d3c_pre_rbytes: u64;
+var d3c_clm_ns: u64;               // the child: its claim's view (d3r_start), ns
+var d3c_clm_rl: u64;               // the child: 1 when that view loaded another generation's index
 var d3c_nops: [u64; 1];            // ops the last d3c_ring_apply / d3c_xapply put into the base (an array: no stored scalar, node/state_disk3_par.tl d3w_v)
 
 // Counters: 0 arms, 1 refusals, 2 slots handed as ring entries, 3 slots
 // exported, 4 export ops, 5 export bytes, 6 export ns, 7 write sets loaded,
 // 8 their records; the child's 9 base ns, 10 base ops, 11 ring bytes
 // copied, 12 path slots, 13 of them ring entries; 14 children killed by a
-// commit off their path, 15 path slots committed since the last arm.
+// commit off their path, 15 path slots committed since the last arm; the
+// child's 16 claim view ns, 17 1 when it loaded another index.
 @total fn d3c_stat(i: u64) -> u64 {
     if i == 0 {
         return d3c_n_arm;
@@ -182,6 +185,12 @@ var d3c_nops: [u64; 1];            // ops the last d3c_ring_apply / d3c_xapply p
     }
     if i == 14 {
         return d3c_n_taint;
+    }
+    if i == 16 {
+        return d3c_clm_ns;
+    }
+    if i == 17 {
+        return d3c_clm_rl;
     }
     return d3c_nc;
 }
@@ -418,6 +427,10 @@ fn d3c_arm(d32: u64) -> D3cArmed {
         return 0;
     }
     d3c_n_xns = wadd(d3c_n_xns, wsub(r3s_now(), t0));
+    // this process's view moved on after an adoption since its last move
+    // (node/state_disk3_stx.tl d3x_pre), so the child inherits the parsed
+    // index of the generation it pins below and its claim loads none
+    d3x_pre();
     // the slot pinned at the store's newest view: the generation and the
     // delta layers the child inherits stay until it takes its own view
     v2e_release(d3c_slot);
@@ -558,7 +571,13 @@ fn d3c_claim(a: D3cArmed) -> u64 {
     d3c_kid = 1;
     // it dies with the validator (exits 79 at once if that one is gone)
     v2wd_pdeath(d3_pid);
+    let c0 = r3s_now();
+    let g0 = v2e_rgen;
     d3r_start(d3c_slot);
+    d3c_clm_ns = wsub(r3s_now(), c0);
+    if v2e_rgen != g0 {
+        d3c_clm_rl = 1;
+    }
     v3t_rdhold_set();
     if d3c_can == 4 {
         // a write to the table: the owner's token halts here (92)

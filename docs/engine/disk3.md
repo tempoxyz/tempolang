@@ -953,6 +953,15 @@ layer below its journal, the writes of the path from the committed head to P.
 | validator, once the child reads no more | `d3c_reaped()` | Reaped, or it published its write set (it reads nothing after): the slot unpinned and free for the next arm. |
 | validator, the take | `ovl_open(P)`, `state_begin_block(N + 1, root(P))`, `ovl_load(p, n) -> IF_OK/IF_INVALID`, then root (r3 close) and `ovl_seal` | Applies the write set to the open block through the table's write calls (journaled, streamed into r3, kept by the seal). IF_INVALID: a bad record, no block open, another process, or a child a commit off its path tainted (`d3c_ws_ok() == 0`): drop the block and build in this process. |
 
+**The claim's view.** The child's claim (`d3r_start`) takes a view of the store; it loads the v2
+index again (`v2_rd_load`, a whole generation's chunks) when the store's generation is not the one
+whose parsed index it inherited. `d3c_arm` first moves the validator's own view on after any
+adoption since (`d3x_pre`, as at a block's begin), so the child inherits the current index; an
+adoption that lands after the fork (while the claim waits for the stager to finalize the pinned epoch)
+still makes the child load it. The driver's "kid" line counts it: claim_us (the claims' view, us) and
+reloads (claims that loaded another index): 1-8 of ~70 claims before, 0 after, in the driver merging
+every block.
+
 `d3c_child()` is the parked pid, `d3c_stat(i)` the counters. The token is session D3cKid (made only by
 `d3c_arm`, which refuses while one is armed; ended once per process: the child's claim, the validator's park or
 unarm; a parked one comes out only to be released, by `d3c_reaped`), so a second claim from one arm is 123 and a
