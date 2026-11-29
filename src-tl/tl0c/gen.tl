@@ -3005,6 +3005,10 @@ var t0_nc: u64;
         asm_b2(0x89, 0xc0);
         return 0;
     }
+    if v == 0 && (op == P_PLUS || op == P_MINUS || op == P_PIPE || op == P_CARET) {
+        // x + 0, x - 0, x | 0, x ^ 0: x (no carry, so no trap)
+        return 0;
+    }
     if rm != 0 && v < 0x80000000 {
         // op rax, imm32: the rax-only opcode is rm + 2 (05 2d 25 0d 35 3d).
         asm_b2(0x48, rm + 2);
@@ -3198,6 +3202,10 @@ var r2_ot: u64;
     } else if op == P_AMP && v == 0xffffffff {
         // mov ecx, ecx
         asm_b2(0x89, 0xc9);
+    } else if v == 0 && (op == P_PLUS || op == P_MINUS || op == P_PIPE || op == P_CARET) {
+        // rcx op 0 is rcx (no carry, so no trap)
+        tp = r2_end;
+        return 0;
     } else if v < 0x80000000 {
         // op rcx, imm32 (81 /ext: add 0, or 1, and 4, sub 5, xor 6)
         let ext = 0;
@@ -3647,9 +3655,11 @@ var r3_u: u64;
             asm_byte(0x8b);
             asm_byte(0xc8 | ((r - 1) & 7));
         }
-        asm_b3(0x48, 0x81, 0xc1);
-        asm_u32(c);
-        asm_jcc(CC_B, t0_g_trap);
+        if c != 0 {
+            asm_b3(0x48, 0x81, 0xc1);
+            asm_u32(c);
+            asm_jcc(CC_B, t0_g_trap);
+        }
         c = 0;
     } else if r == 0 {
         // rcx = x
@@ -5728,6 +5738,8 @@ const IL_KLVL = 4;
         }
         if fast == 6 {
             // done above
+        } else if wimm == 1 && (n == S_WADD || n == S_WSUB) {
+            // wadd / wsub by 0: rax as it is
         } else if wimm != 0 && n == S_WADD {
             // add rax, imm32 (wrapping, as the trapless proven + is: a
             // load or store right after takes it as its displacement)
@@ -6809,6 +6821,10 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     let rmw = rm - 2;
     if simple {
         tp = p + 4;
+        if sa_k == 1 && sa_v == 0 && (op == P_PLUS || op == P_MINUS || op == P_PIPE || op == P_CARET) {
+            // x op= 0 leaves x as it is (and + 0 or - 0 can't carry)
+            return 1;
+        }
         if sa_k == 1 && sa_v < 0x80000000 {
             // op x, imm32 (81 /ext: add 0, or 1, and 4, sub 5, xor 6)
             let ext = 0;
