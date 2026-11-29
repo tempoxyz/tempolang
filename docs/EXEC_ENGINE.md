@@ -183,9 +183,9 @@ One at a time (xai_find), hot: 12.9 -> 9.0 ns. At 100k tx/s, with two lookups pe
 |---|---|---|---|
 | xe_src raw cells, XSV_RAWB (ADMIT) | 312.5 of 512 | 39 of 64 | 4 KiB cell per queued tx -> 512 B (ebb00b6c); 64 MiB at a full 131,072-ref pool, was 512 |
 | kernel state xe_m, XE_BYTES (SCHED) | 91 of 312 | | seen 64 and exp 24 fully resident (random probes; for TL_XE=3 the real 3M-entry seen set), ring 2.4, balances 0.5 |
-| x3 reverse map, X3_RMB (SCHED) | 32 of 32 | | fully resident: to be sized from xi_cap() |
+| x3 reverse map, X3_RMB (SCHED) | 32 of 32 | 4 at TL_XE_ACCTS=131072 | u32 cells masked to 8 x xi_cap() (e036d3fb): 32 KiB at cap 1,024, 32 MiB at XI_MAX |
 | xe_src record slab, XSV_SLAB (ADMIT) | 19.5 of 32 | | 256 B per queued tx |
-| xe_idx table, XI_TB (ALLOC) | 15.9 of 16 | 0.5 at TL_XE_ACCTS=32768 | homes are random, so the used part is fully resident: 2 x cap x 8 B |
+| xe_idx table, XI_TB (ALLOC) | 15.9 of 16 | 0.5 at TL_XE_ACCTS=32768 | homes are random, so the used part is fully resident: 2 x cap x 8 B; TL_XE=3 honours the cap since e036d3fb |
 | xe_idx records, XI_RB | 4.9 of 256 | | 256 B per account seen |
 | x3 account cache, X3_ARB | 2.4 of 128 | | |
 
