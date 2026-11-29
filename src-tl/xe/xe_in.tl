@@ -61,6 +61,7 @@ const XIN_RAWB = 524288;       // XFE_B * XIN_RAWS
 const XIN_IDB = 262144;        // XIN_N * XFE_IDMAX
 const XIN_ANS = 4096;          // an answer's room
 const XIN_QN = 131072;         // the ready and fin rings' u32 refs (XAD_POOL)
+const XIN_R_INCL = 14;         // a verdict of xe_in's: the head shows it included (pl_admit's replay error)
 const XIN_FULL = 126976;       // pooled refs from which a hot request is answered "txpool is full" (XAD_POOL - XIN_N)
 
 var xin_on: u64;               // 1: the rings exist (xin_init ran)
@@ -107,6 +108,7 @@ var xin_now0: u64;
 var xin_k_src: [u8; 16] = "TL_XE_SRC=";
 var xin_m_known: [u8; 16] = "already known";
 var xin_m_full: [u8; 16] = "txpool is full";
+var xin_m_incl: [u8; 48] = "expiring nonce transaction already included";
 
 // ---- setup ---------------------------------------------------------------
 
@@ -469,7 +471,7 @@ fn xin_fw_ready(c: u64) -> u64 {
     let x = xin_ent(p);
     let fl = xr_flags(x);
     let code = (fl >> 8) & 255;
-    if (fl & XR_F_ADMIT) != 0 || code == XAD_R_DUP || code == XAD_R_FULL {
+    if (fl & XR_F_ADMIT) != 0 || code == XAD_R_DUP || code == XAD_R_FULL || code == XIN_R_INCL {
         return 1;
     }
     // today's path from here
@@ -581,6 +583,9 @@ fn xin_fw_answer(c: u64) -> u64 {
     if code == XAD_R_FULL {
         rj_num(32003);
         rj_key(rk_message); rj_str(bufaddr(xin_m_full), 14);
+    } else if code == XIN_R_INCL {
+        rj_num(32000);
+        rj_key(rk_message); rj_str(bufaddr(xin_m_incl), 43);
     } else {
         rj_num(32000);
         rj_key(rk_message); rj_str(bufaddr(xin_m_known), 13);
@@ -692,7 +697,16 @@ fn xin_drain() -> u64 {
         total = wadd(total, xin_drain1(s));
         s = s + 1;
     }
-    total = wadd(total, xin_mfeed());
+    // the mempool's new entries, 255 a batch, up to 16 batches a step
+    let m = 0;
+    while m < 16 fuel 16 {
+        let k = xin_mfeed();
+        total = wadd(total, k);
+        if k < 255 {
+            break;
+        }
+        m = m + 1;
+    }
     xin_ready();
     xsa_pump();
     store64(xin_ctlp() + 40, xe_adm_pooled());
@@ -798,14 +812,24 @@ fn xin_drain1(s: u64) -> u64 {
 // one whose valid_before passed or lies past the window, or that the head
 // already shows included (seen), goes on today's path instead (its error
 // is pl_admit's: "expiring nonce transaction already included", ...).
+// A transaction the head shows included (seen), in its window, is answered
+// at once with pl_admit's replay error (XIN_R_INCL: "expiring nonce
+// transaction already included"), as pl_fail_expiring words it.
 @span(r, XR_SZ) fn xin_dup(r: u64) -> u64 {
-    if ((xr_flags(r) >> 8) & 255) != XAD_R_DUP {
-        return 0;
-    }
+    let code = (xr_flags(r) >> 8) & 255;
     let now = xad_now;
     let vb = load64(r + XR_VB);
-    if vb <= now || vb - now > XAD_EXPIRY || xe_adm_seen(r + XR_SEEN) > now {
-        xad_refuse(r, XAD_R_SEEN);
+    if code == XAD_R_SEEN {
+        xad_refuse(r, XIN_R_INCL);   // in its window: xe_adm_one checked that first
+        return 0;
+    }
+    if code != XAD_R_DUP {
+        return 0;
+    }
+    if vb <= now || vb - now > XAD_EXPIRY {
+        xad_refuse(r, XAD_R_SEEN);   // today's path: pl_admit's expiry errors
+    } else if xe_adm_seen(r + XR_SEEN) > now {
+        xad_refuse(r, XIN_R_INCL);
     }
     return 0;
 }

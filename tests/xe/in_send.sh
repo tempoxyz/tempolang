@@ -5,9 +5,9 @@
 #   1. N txgen tip20 transactions (drivers/node_load.tl kind 8: 0x76 on the
 #      expiring nonce, one TIP-20 transfer, pathUSD fees) from the funded
 #      senders: hot, admitted;
-#   2. the first 10 each again right after it: "already known" (a repeat
-#      whose original a block took meanwhile, checked by its receipt before
-#      and after, is noted in $2.amb: its answer depends on that timing);
+#   2. the first 10 each again right after it: "already known", or
+#      "expiring nonce transaction already included" when a block took the
+#      original meanwhile (their ids in $2.dups);
 #   2b. NG general transactions from other funded senders (node_load kinds
 #      0, 1, 2, 3, 5 and 7: an EIP-1559 TIP-20 transfer, 0x76 transfers on
 #      the protocol nonce, on 2D nonce keys and on a fresh 2D key, one
@@ -28,7 +28,7 @@ PORT=$1; PFX=$2; KEYS=$3; LOAD=$4; VPID=${5:-}; N=${N:-40}; NG=${NG:-30}
 P0=0x20c0000000000000000000000000000000000000; P1=0x20c0000000000000000000000000000000000001
 NOW=$(date +%s)
 sign() { # sign <now> <count> <first key> <keys file>
-  { echo "C 1337 40000000000 300000 $1 $2 0 25 0 0 0 0 0 0 $P1 $P0 0 0 1"; cat "$4"; } | "$LOAD" | awk '$1 == "X" { print $4 }'
+  { echo "C 1337 40000000000 300000 $1 $2 0 120 0 0 0 0 0 0 $P1 $P0 0 0 1"; cat "$4"; } | "$LOAD" | awk '$1 == "X" { print $4 }'
 }
 "$KEYS" 0 200 | awk '{ $4 = 1; print }' > "$PFX.k1"
 "$KEYS" 5000 10 > "$PFX.k2"
@@ -37,9 +37,9 @@ sign() { # sign <now> <count> <first key> <keys file>
 { echo "C 1337 40000000000 300000 $NOW $NG 1000 3600 1 1 1 1 0 1 $P1 $P0 0 1"; cat "$PFX.k3"; } | "$LOAD" | awk '$1 == "X" { print $4 }' > "$PFX.tx2"
 sign "$NOW" "$N" 0 "$PFX.k1" > "$PFX.tx1"
 sign "$NOW" 5 0 "$PFX.k2" > "$PFX.tx3"
-sign $((NOW - 100)) 5 0 "$PFX.k1" > "$PFX.tx4"
+sign $((NOW - 300)) 5 0 "$PFX.k1" > "$PFX.tx4"
 { echo "C 1337 40000000000 300000 $NOW 5 2000 25 0 0 0 0 0 0 $P1 $P0 0 0 1 $((NOW + 3600)) 0 0"; cat "$PFX.k1"; } | "$LOAD" | awk '$1 == "X" { print $4 }' > "$PFX.tx5"
-: > "$PFX.amb"
+: > "$PFX.dups"
 : > "$PFX.ans"
 # meanwhile, the RPC's consistency while they arrive and land: each block
 # eth_blockNumber reports readable at once (eth_getBlockByNumber not null),
@@ -86,11 +86,8 @@ while read -r t; do
   send "$t"
   k=$((k + 1))
   if [ "$k" -le 10 ]; then
-    h=$(tail -n 1 "$PFX.ans" | jq -r '.result // empty' 2> /dev/null || :)
-    pre=0; [ -z "$h" ] || pre=$(landed "$h")
     send "$t"
-    post=0; [ -z "$h" ] || post=$(landed "$h")
-    [ "$pre$post" = 00 ] || echo "$i" >> "$PFX.amb"
+    echo "$i" >> "$PFX.dups"
   fi
 done < "$PFX.tx1"
 while read -r t; do send "$t"; done < "$PFX.tx2"

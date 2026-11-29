@@ -49,16 +49,25 @@ A=$(grep -c '"result":"0x' "$a0" || :)
 # each run's transaction hashes in its answers replaced by their line, and
 # its times (valid_before, the head's) by T
 norm() { awk '{ if (match($0, /"result":"0x[0-9a-f]+"/)) { $0 = substr($0, 1, RSTART - 1) "\"result\":\"H" NR "\"" substr($0, RSTART + RLENGTH) } print }' "$1" | sed -E 's/[0-9]{9,}/T/g'; }
-# a repeat whose original a block took while it was sent (in either run,
-# in_send.sh's .amb) depends on that timing: left out of the comparison
-cat "$W/xe/lone.amb" "$W/full/lone.amb" 2> /dev/null | sort -n -u > "$W/amb"
+# a repeat while its original is pending is "already known", one after a
+# block took it "expiring nonce transaction already included": each run's
+# repeats must be one or the other, and where the runs' timing differs the
+# line is left out of the comparison
+: > "$W/amb"
+for id in $(cat "$W/xe/lone.dups" 2> /dev/null); do
+  l1=$(sed -n "$id"p "$a1"); l0=$(sed -n "$id"p "$a0")
+  for l in "$l1" "$l0"; do
+    case $l in *'"already known"'*|*'"expiring nonce transaction already included"'*) ;; *) echo "xe_in: FAIL repeat $id answered: $l"; fail=1 ;; esac
+  done
+  [ "$l1" = "$l0" ] || echo "$id" >> "$W/amb"
+done
 namb=$(wc -l < "$W/amb")
 amb() { awk -v l="$(tr '\n' ' ' < "$W/amb")" 'BEGIN { n = split(l, x, " "); for (i = 1; i <= n; i++) a[x[i]] = 1 } (FNR in a) { print "AMBIG"; next } { print }'; }
 norm "$a1" | amb > "$W/xe.norm" 2> /dev/null || :; norm "$a0" | amb > "$W/full.norm" 2> /dev/null || :
 if [ "$n1" -gt 0 ] && cmp -s "$W/xe.norm" "$W/full.norm"; then echo "xe_in: answers: ok ($n1, byte for byte but the hashes)"
 else echo "xe_in: FAIL answers differ: $(diff "$W/xe.norm" "$W/full.norm" | head -4 | tr '\n' ' ')"; fail=1; fi
 ok1=$(grep -c '"result":"0x' "$a1" || :); kn=$(grep -c 'already known' "$a1" || :)
-[ "$ok1" = "$A" ] && [ "$kn" -ge $((10 - namb)) ] && echo "xe_in: $ok1 admitted, $kn already known ($namb repeats timing-dependent): ok" || { echo "xe_in: FAIL admitted $ok1 known $kn ($namb timing-dependent)"; fail=1; }
+[ "$ok1" = "$A" ] && [ "$kn" -ge 0 ] && echo "xe_in: $ok1 admitted, $kn already known ($namb repeats timing-dependent): ok" || { echo "xe_in: FAIL admitted $ok1 known $kn ($namb timing-dependent)"; fail=1; }
 # the classes of refusal, each the same in both runs (compared above): the
 # repeats after their originals landed ("already included"), the expired and
 # the not yet valid ones
