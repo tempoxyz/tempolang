@@ -9,6 +9,9 @@ interp.tl
 sys.tl
 x86.tl
 errs.tl
+lin.tl
+aara.tl
+costw.tl
 gen0.tl
 dst/rng.tl
 dst/store.tl
