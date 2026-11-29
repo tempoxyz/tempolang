@@ -5,10 +5,12 @@
 // store per batch, a fence before reading the sleep flag, futex sleeps with
 // a backstop) and takes medians. Lines read xe_sys bench=q... lang=tl.
 //
-//   xe_sysbench qring  A_CPU B_CPU ESZ B RECORDS PINGPONG POLLS FENCE CAP NT
-//   xe_sysbench qarena A_CPU B_CPU RECORDS LMIN LMAX B POLLS SIZE NT
+//   xe_sysbench qring  A_CPU B_CPU ESZ B RECORDS PINGPONG POLLS FENCE CAP NT RUN
+//   xe_sysbench qarena A_CPU B_CPU RECORDS LMIN LMAX B POLLS SIZE NT RUN
 //   xe_sysbench qbar   P ROUNDS KIND POLLS CPU0 CPU1 ...
 //   xe_sysbench qwake  A_CPU B_CPU ROUNDS MODE
+//   xe_sysbench qloop  CPU ESZ B RECORDS RUN NT CAP
+//   xe_sysbench qaloop CPU RECORDS LMIN LMAX B RUN NT SIZE
 //
 // qring: a producer on A_CPU writes every byte of RECORDS entries of ESZ
 // bytes into a CAP-entry ring in batches of B (it waits for room for a whole
@@ -21,7 +23,11 @@
 // that round trip. ns is per batch, ns_rec per entry. NT 1: the ring has
 // XQ_O_NT and the producer builds each entry in a private staging buffer and
 // writes it with xq_put (non-temporal stores, an sfence before the head
-// store); NT 0 writes in place with plain stores.
+// store); NT 0 writes in place with plain stores. RUN 1 (both benches):
+// each batch is written and read as at most two contiguous pieces
+// (xq_wseg / xq_wbase, xq_rseg / xq_rbase; xq_putn for NT) with word loops
+// over the piece, no call per entry; RUN 0 goes through xq_slot / xq_at
+// (xq_put) per entry.
 // qarena: raw-transaction-shaped bytes: per record LMIN..LMAX bytes into a
 // SIZE-byte arena (xq_await, xq_aput, write) and a 16-byte (offset, length)
 // entry in a ring, published every B records; the consumer reads the bytes
@@ -31,6 +37,11 @@
 // qbar: P processes on the CPUs pass ROUNDS generations of an xq barrier,
 // KIND 0 flat, 1 central; POLLS pause-polls before each futex sleep (0:
 // sleep at once; a huge value: spin). ns per generation.
+// qloop: both ends in one process on CPU: reserve B, write, publish, peek,
+// read, release, RECORDS entries: the API and copy cost per entry without
+// a line crossing cores, timed by this process's CPU time (cpu_ns per
+// entry, so a loaded machine's preemption counts less). RUN and NT as qring.
+// qaloop: qarena's producer and consumer steps in one process, as qloop.
 // qwake: one-way latency of a single entry carrying the producer's TSC,
 // MODE 0 futex (the consumer is asleep in xq_wait when the entry is
 // published: the producer waits for its sleep count to move, then 20 us),
@@ -57,7 +68,10 @@ var xv_k_min: [u8; 16] = " min_ns=";
 var xv_k_wk: [u8; 16] = " wakes_k=";
 var xv_k_tout: [u8; 16] = " touts=";
 var xv_k_nt: [u8; 8] = " nt=";
+var xv_k_run: [u8; 8] = " run=";
 var xv_stg: [u8; 4096];
+var xv_big: [u8; 1048576];        // a staging piece for NT runs
+var xv_bad: u64;
 
 // ---- entry contents ----
 
@@ -112,6 +126,227 @@ var xv_first: u64;
 
 // ---- qring ----
 
+// A piece of bytes at base: entry k (from seq s) gets words s + k + j at
+// byte j, as xv_wr writes one entry (4-byte entries: s + k's low 32 bits,
+// two per word). Whole 64-byte lines per iteration (8 stores with constant
+// offsets) when the line holds one entry's words or whole entries of 8, 16
+// or 32 bytes; otherwise word by word.
+@total @span(base, bytes) @pre(esz <= 4096 && bytes <= 1099511627776) fn xv_wrun(base: u64, bytes: u64, esz: u64, s: u64) -> u64 {
+    let o = 0;
+    let k = s;
+    let it = 0;
+    if esz < 8 {
+        while o + 8 <= bytes && it < XV_FUEL fuel XV_FUEL {
+            it = it + 1;
+            store64(base + o, (k & 4294967295) | (wadd(k, 1) << 32));
+            o = o + 8;
+            k = wadd(k, 2);
+        }
+        if o + 4 <= bytes {
+            store8(base + o, k & 255);
+            store8(base + o + 1, (k >> 8) & 255);
+            store8(base + o + 2, (k >> 16) & 255);
+            store8(base + o + 3, (k >> 24) & 255);
+        }
+        return 0;
+    }
+    let j = 0;
+    if esz >= 64 && esz % 64 == 0 {
+        while o + 64 <= bytes && it < XV_FUEL fuel XV_FUEL {
+            it = it + 1;
+            let v = wadd(k, j);
+            store64(base + o, v);
+            store64(base + o + 8, wadd(v, 8));
+            store64(base + o + 16, wadd(v, 16));
+            store64(base + o + 24, wadd(v, 24));
+            store64(base + o + 32, wadd(v, 32));
+            store64(base + o + 40, wadd(v, 40));
+            store64(base + o + 48, wadd(v, 48));
+            store64(base + o + 56, wadd(v, 56));
+            o = o + 64;
+            j = j + 64;
+            if j >= esz {
+                j = 0;
+                k = wadd(k, 1);
+            }
+        }
+        return 0;
+    }
+    if esz == 8 || esz == 16 || esz == 32 {
+        let a1 = 1;
+        let a2 = 2;
+        let a3 = 3;
+        let a4 = 4;
+        let a5 = 5;
+        let a6 = 6;
+        let a7 = 7;
+        let step = 8;
+        if esz == 16 {
+            a1 = 8; a2 = 1; a3 = 9; a4 = 2; a5 = 10; a6 = 3; a7 = 11; step = 4;
+        } else if esz == 32 {
+            a1 = 8; a2 = 16; a3 = 24; a4 = 1; a5 = 9; a6 = 17; a7 = 25; step = 2;
+        }
+        while o + 64 <= bytes && it < XV_FUEL fuel XV_FUEL {
+            it = it + 1;
+            store64(base + o, k);
+            store64(base + o + 8, wadd(k, a1));
+            store64(base + o + 16, wadd(k, a2));
+            store64(base + o + 24, wadd(k, a3));
+            store64(base + o + 32, wadd(k, a4));
+            store64(base + o + 40, wadd(k, a5));
+            store64(base + o + 48, wadd(k, a6));
+            store64(base + o + 56, wadd(k, a7));
+            o = o + 64;
+            k = wadd(k, step);
+        }
+    }
+    while o + 8 <= bytes && it < XV_FUEL fuel XV_FUEL {
+        it = it + 1;
+        store64(base + o, wadd(k, j));
+        o = o + 8;
+        j = j + 8;
+        if j >= esz {
+            j = 0;
+            k = wadd(k, 1);
+        }
+    }
+    return 0;
+}
+
+// The sum of a piece's words (4-byte entries: their values); every entry
+// whose first word is not its sequence number counts in xv_bad. Whole lines
+// per iteration as xv_wrun.
+@total @span(base, bytes) @pre(esz <= 4096 && bytes <= 1099511627776) fn xv_rrun(base: u64, bytes: u64, esz: u64, s: u64) -> u64 {
+    let o = 0;
+    let k = s;
+    let sum = 0;
+    let it = 0;
+    if esz < 8 {
+        while o + 8 <= bytes && it < XV_FUEL fuel XV_FUEL {
+            it = it + 1;
+            let w = load64(base + o);
+            sum = wadd(sum, wadd(w & 4294967295, w >> 32));
+            if w != ((k & 4294967295) | (wadd(k, 1) << 32)) {
+                xv_bad = wadd(xv_bad, 1);
+            }
+            o = o + 8;
+            k = wadd(k, 2);
+        }
+        if o + 4 <= bytes {
+            let v = load8(base + o) | (load8(base + o + 1) << 8) | (load8(base + o + 2) << 16) | (load8(base + o + 3) << 24);
+            sum = wadd(sum, v);
+            if v != (k & 4294967295) {
+                xv_bad = wadd(xv_bad, 1);
+            }
+        }
+        return sum;
+    }
+    let j = 0;
+    if esz >= 64 && esz % 64 == 0 {
+        while o + 64 <= bytes && it < XV_FUEL fuel XV_FUEL {
+            it = it + 1;
+            let w0 = load64(base + o);
+            let t = wadd(wadd(w0, load64(base + o + 8)), wadd(load64(base + o + 16), load64(base + o + 24)));
+            t = wadd(t, wadd(wadd(load64(base + o + 32), load64(base + o + 40)), wadd(load64(base + o + 48), load64(base + o + 56))));
+            sum = wadd(sum, t);
+            if j == 0 && w0 != k {
+                xv_bad = wadd(xv_bad, 1);
+            }
+            o = o + 64;
+            j = j + 64;
+            if j >= esz {
+                j = 0;
+                k = wadd(k, 1);
+            }
+        }
+        return sum;
+    }
+    if esz == 8 || esz == 16 || esz == 32 {
+        let step = 8;
+        let w1 = 8;
+        let w2 = 16;
+        let w3 = 24;
+        if esz == 16 {
+            step = 4;
+            w1 = 16; w2 = 32; w3 = 48;
+        } else if esz == 32 {
+            step = 2;
+            w1 = 32; w2 = 32; w3 = 32;
+        }
+        while o + 64 <= bytes && it < XV_FUEL fuel XV_FUEL {
+            it = it + 1;
+            let w0 = load64(base + o);
+            let t = wadd(wadd(w0, load64(base + o + 8)), wadd(load64(base + o + 16), load64(base + o + 24)));
+            t = wadd(t, wadd(wadd(load64(base + o + 32), load64(base + o + 40)), wadd(load64(base + o + 48), load64(base + o + 56))));
+            sum = wadd(sum, t);
+            // the first word of the line's first two entries
+            if w0 != k || load64(base + o + w1) != wadd(k, 1) {
+                xv_bad = wadd(xv_bad, 1);
+            }
+            o = o + 64;
+            k = wadd(k, step);
+        }
+    }
+    while o + 8 <= bytes && it < XV_FUEL fuel XV_FUEL {
+        it = it + 1;
+        let w = load64(base + o);
+        sum = wadd(sum, w);
+        if j == 0 && w != k {
+            xv_bad = wadd(xv_bad, 1);
+        }
+        o = o + 8;
+        j = j + 8;
+        if j >= esz {
+            j = 0;
+            k = wadd(k, 1);
+        }
+    }
+    return sum;
+}
+
+// The first k entries of f as pieces (s: the first entry's sequence number).
+@pre(esz <= 4096) fn xv_wpieces(p: XqP, f: RgFree, k: u64, esz: u64, s: u64, nt: u64) -> u64 {
+    let i = 0;
+    let it = 0;
+    while i < k && it < 4 fuel 4 {
+        it = it + 1;
+        let sg = xq_wseg(p, f, i);
+        if sg > k - i {
+            sg = k - i;
+        }
+        if sg == 0 || sg > 1048576 {
+            return 1;
+        }
+        let nb = sg * esz;
+        if nt == 1 && nb <= 1048576 {
+            xv_wrun(bufaddr(xv_big), nb, esz, wadd(s, i));
+            xq_putn(p, f, i, bufaddr(xv_big), nb);
+        } else {
+            xv_wrun(xq_wbase(p, f, i, nb), nb, esz, wadd(s, i));
+        }
+        i = wadd(i, sg);
+    }
+    return 0;
+}
+
+// The first n entries of f read as pieces: their words' sum.
+@pre(esz <= 4096) fn xv_rpieces(c: XqC, f: RgFull, n: u64, esz: u64, s: u64) -> u64 {
+    let i = 0;
+    let it = 0;
+    let sum = 0;
+    while i < n && it < 4 fuel 4 {
+        it = it + 1;
+        let sg = xq_rseg(c, f, i);
+        if sg == 0 || sg > 1048576 {
+            return sum;
+        }
+        let nb = sg * esz;
+        sum = wadd(sum, xv_rrun(xq_rbase(c, f, i, nb), nb, esz, wadd(s, i)));
+        i = wadd(i, sg);
+    }
+    return sum;
+}
+
 // Entry i of f built in the staging buffer and written by xq_put.
 @pre(esz <= 4096) fn xv_wput(p: XqP, f: RgFree, i: u64, esz: u64, s: u64) -> u64 {
     xv_wr(bufaddr(xv_stg), esz, s);
@@ -120,10 +355,14 @@ var xv_first: u64;
 
 session XqBatch {
     RgFree: xv_wput;
+    RgFree: xv_wpieces;
+    RgFull: xv_rpieces;
+    RgFree: xv_arecs;
+    RgFull: xv_aread;
 }
 
 // The producer's side: n entries (a multiple of b) in batches of b.
-@pre(esz <= 4096) fn xv_prod(q: u64, qb: u64, n: u64, b: u64, esz: u64, pp: u64, polls: u64, nt: u64) -> u64 {
+@pre(esz <= 4096) fn xv_prod(q: u64, qb: u64, n: u64, b: u64, esz: u64, pp: u64, polls: u64, nt: u64, run: u64) -> u64 {
     let p = xq_prod(q, 1);
     let s = 0;
     let it = 0;
@@ -137,8 +376,13 @@ session XqBatch {
             continue;
         }
         let k = xq_free_n(f);
+        let kk = k;
+        if run == 1 {
+            xv_wpieces(p, f, k, esz, s, nt);
+            kk = 0;
+        }
         let i = 0;
-        while i < k && i < 4096 fuel 4096 {
+        while i < kk && i < 4096 fuel 4096 {
             if nt == 1 {
                 xv_wput(p, f, i, esz, wadd(s, i));
             } else {
@@ -189,7 +433,7 @@ fn xv_echo(qb: u64, polls: u64) -> u64 {
 }
 
 // The consumer's side: results at res (bad @0, sum @8, done @16).
-@span(res, 4096) fn xv_cons(q: u64, qb: u64, n: u64, b: u64, esz: u64, pp: u64, polls: u64, res: u64) -> u64 {
+@span(res, 4096) @pre(esz <= 4096) fn xv_cons(q: u64, qb: u64, n: u64, b: u64, esz: u64, pp: u64, polls: u64, run: u64, res: u64) -> u64 {
     let c = xq_cons(q, 2);
     let s = 0;
     let bad = 0;
@@ -205,8 +449,13 @@ fn xv_echo(qb: u64, polls: u64) -> u64 {
             continue;
         }
         let k = xq_full_n(f);
+        let kk = k;
+        if run == 1 {
+            sum = wadd(sum, xv_rpieces(c, f, k, esz, s));
+            kk = 0;
+        }
         let i = 0;
-        while i < k && i < 4096 fuel 4096 {
+        while i < kk && i < 4096 fuel 4096 {
             sum = wadd(sum, xv_rd(xq_at(c, f, i, esz), esz));
             let want = wadd(s, i);
             if esz < 8 {
@@ -223,7 +472,7 @@ fn xv_echo(qb: u64, polls: u64) -> u64 {
             xv_echo(qb, polls);
         }
     }
-    store64(res, bad);
+    store64(res, wadd(bad, xv_bad));
     store64(res + 8, sum);
     store64(res + 16, 1);
     return 0;
@@ -240,6 +489,7 @@ fn xv_qring() -> u64 {
     let fence = xb_num(9, 1);
     let cap = xb_num(10, 4096);
     let nt = xb_num(11, 0);
+    let run = xb_num(12, 0);
     if acpu >= 1024 || bcpu >= 1024 || b < 1 || b > 4096 || b > cap || n > XB_MAXQ || esz > 4096 {
         return xb_halt();
     }
@@ -263,7 +513,7 @@ fn xv_qring() -> u64 {
         xq_set_role(2);
         xo_pin(bcpu);
         store64(res + 24, 1);
-        xv_cons(q, qb, n, b, esz, pp, polls, res);
+        xv_cons(q, qb, n, b, esz, pp, polls, run, res);
         xo_exit(0);
     }
     if xo_bad(pid) == 1 {
@@ -272,7 +522,7 @@ fn xv_qring() -> u64 {
     xo_pin(acpu);
     xv_spin_until(res, 4096, 24, 1);
     let t0 = xo_now();
-    xv_prod(q, qb, n, b, esz, pp, polls, nt);
+    xv_prod(q, qb, n, b, esz, pp, polls, nt, run);
     xv_spin_until(res, 4096, 16, 1);
     let t1 = xo_now();
     xo_reap(pid);
@@ -289,6 +539,7 @@ fn xv_qring() -> u64 {
     xb_kv(xv_k_fence, 8, fence);
     xb_kv(xv_k_cap, 8, cap);
     xb_kv(xv_k_nt, 8, nt);
+    xb_kv(xv_k_run, 8, run);
     xb_ps(xb_s_lang, 16);
     if nb > 0 && n > 0 {
         xb_kfx(xb_k_ns, 8, xb_per(ns, nb));
@@ -312,6 +563,18 @@ fn xv_qring() -> u64 {
 // Write len bytes at w: whole words, then the tail bytes.
 @total @span(w, len) fn xv_fill(w: u64, len: u64, v: u64) -> u64 {
     let j = 0;
+    while j + 64 <= len && j < 65536 fuel 65536 {
+        let x = wadd(v, j);
+        store64(w + j, x);
+        store64(w + j + 8, wadd(x, 8));
+        store64(w + j + 16, wadd(x, 16));
+        store64(w + j + 24, wadd(x, 24));
+        store64(w + j + 32, wadd(x, 32));
+        store64(w + j + 40, wadd(x, 40));
+        store64(w + j + 48, wadd(x, 48));
+        store64(w + j + 56, wadd(x, 56));
+        j = j + 64;
+    }
     while j + 8 <= len && j < 65536 fuel 65536 {
         store64(w + j, wadd(v, j));
         j = j + 8;
@@ -326,6 +589,12 @@ fn xv_qring() -> u64 {
 @total @span(w, len) fn xv_sum(w: u64, len: u64) -> u64 {
     let s = 0;
     let j = 0;
+    while j + 64 <= len && j < 65536 fuel 65536 {
+        let t = wadd(wadd(load64(w + j), load64(w + j + 8)), wadd(load64(w + j + 16), load64(w + j + 24)));
+        t = wadd(t, wadd(wadd(load64(w + j + 32), load64(w + j + 40)), wadd(load64(w + j + 48), load64(w + j + 56))));
+        s = wadd(s, t);
+        j = j + 64;
+    }
     while j + 8 <= len && j < 65536 fuel 65536 {
         s = wadd(s, load64(w + j));
         j = j + 8;
@@ -363,7 +632,7 @@ fn xv_qring() -> u64 {
 }
 
 // The producer: n records (a multiple of b); the bytes written.
-@pre(lmax <= 3840) fn xv_aprod(q: u64, a: u64, n: u64, lmin: u64, lmax: u64, b: u64, polls: u64, nt: u64) -> u64 {
+@pre(lmax <= 3840) fn xv_aprod(q: u64, a: u64, n: u64, lmin: u64, lmax: u64, b: u64, polls: u64, nt: u64, run: u64) -> u64 {
     let p = xq_prod(q, 5);
     let pa = xq_prod(a, 6);
     let rng = 88172645463325252;
@@ -394,9 +663,17 @@ fn xv_qring() -> u64 {
                 len = 3840;
             }
             let off = xv_aone(pa, len, polls, nt);
-            xv_rec(xq_slot(p, f, i, 16), off, len);
+            if run == 1 {
+                xv_aoff[i] = off;
+                xv_alen[i] = len;
+            } else {
+                xv_rec(xq_slot(p, f, i, 16), off, len);
+            }
             bytes = wadd(bytes, len);
             i = i + 1;
+        }
+        if run == 1 {
+            xv_arecs(p, f, k);
         }
         xq_pub(p, f, k);
         s = wadd(s, k);
@@ -404,10 +681,82 @@ fn xv_qring() -> u64 {
     return bytes;
 }
 
+// The records of the first k entries of f, as pieces: offsets and lengths
+// from the arrays xv_aoff / xv_alen.
+var xv_aoff: [u64; 4096];
+var xv_alen: [u64; 4096];
+
+@total @span(base, bytes) @pre(bytes <= 65536) fn xv_recrun(base: u64, bytes: u64, i0: u64) -> u64 {
+    let o = 0;
+    let i = i0;
+    while o + 16 <= bytes && i < 4096 fuel 4096 {
+        store64(base + o, xv_aoff[i]);
+        store64(base + o + 8, xv_alen[i]);
+        o = o + 16;
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn xv_arecs(p: XqP, f: RgFree, k: u64) -> u64 {
+    let i = 0;
+    let it = 0;
+    while i < k && it < 4 fuel 4 {
+        it = it + 1;
+        let sg = xq_wseg(p, f, i);
+        if sg > k - i {
+            sg = k - i;
+        }
+        if sg == 0 || sg > 4096 {
+            return 1;
+        }
+        let nb = sg * 16;
+        xv_recrun(xq_wbase(p, f, i, nb), nb, i);
+        i = wadd(i, sg);
+    }
+    return 0;
+}
+
+// Read every record of a piece: its bytes' sum; the last record's end in xv_aend.
+var xv_aend: u64;
+@span(base, bytes) @pre(bytes <= 65536) fn xv_arun(a: u64, base: u64, bytes: u64) -> u64 {
+    let o = 0;
+    let sum = 0;
+    let it = 0;
+    while o + 16 <= bytes && it < 4096 fuel 4096 {
+        it = it + 1;
+        let off = load64(base + o);
+        let len = load64(base + o + 8);
+        if len >= 1 && len <= 65536 {
+            sum = wadd(sum, xv_sum(xq_ar(a, off, len), len));
+        }
+        xv_aend = wadd(off, len);
+        o = o + 16;
+    }
+    return sum;
+}
+
+fn xv_aread(c: XqC, f: RgFull, n: u64, a: u64) -> u64 {
+    let i = 0;
+    let it = 0;
+    let sum = 0;
+    while i < n && it < 4 fuel 4 {
+        it = it + 1;
+        let sg = xq_rseg(c, f, i);
+        if sg == 0 || sg > 4096 {
+            return sum;
+        }
+        let nb = sg * 16;
+        sum = wadd(sum, xv_arun(a, xq_rbase(c, f, i, nb), nb));
+        i = wadd(i, sg);
+    }
+    return sum;
+}
+
 @span(e, 16) fn xv_off(e: u64) -> u64 { return load64(e); }
 @span(e, 16) fn xv_len(e: u64) -> u64 { return load64(e + 8); }
 
-@span(res, 4096) fn xv_acons(q: u64, a: u64, n: u64, polls: u64, res: u64) -> u64 {
+@span(res, 4096) fn xv_acons(q: u64, a: u64, n: u64, polls: u64, run: u64, res: u64) -> u64 {
     let c = xq_cons(q, 7);
     let ca = xq_cons(a, 8);
     let s = 0;
@@ -424,8 +773,14 @@ fn xv_qring() -> u64 {
         }
         let k = xq_full_n(f);
         let end = 0;
+        let kk = k;
+        if run == 1 {
+            sum = wadd(sum, xv_aread(c, f, k, a));
+            end = xv_aend;
+            kk = 0;
+        }
         let i = 0;
-        while i < k && i < 4096 fuel 4096 {
+        while i < kk && i < 4096 fuel 4096 {
             let off = xv_off(xq_at(c, f, i, 16));
             let len = xv_len(xq_at(c, f, i, 16));
             if len >= 1 && len <= 65536 {
@@ -453,6 +808,7 @@ fn xv_qarena() -> u64 {
     let polls = xb_num(8, 1000000);
     let size = xb_num(9, 4194304);
     let nt = xb_num(10, 0);
+    let run = xb_num(11, 0);
     if acpu >= 1024 || bcpu >= 1024 || b < 1 || b > 1024 || n > XB_MAXQ || lmin < 1 || lmax < lmin || lmax > 3840 || size < 65536 {
         return xb_halt();
     }
@@ -473,7 +829,7 @@ fn xv_qarena() -> u64 {
         xq_set_role(2);
         xo_pin(bcpu);
         store64(res + 24, 1);
-        xv_acons(q, a, n, polls, res);
+        xv_acons(q, a, n, polls, run, res);
         xo_exit(0);
     }
     if xo_bad(pid) == 1 {
@@ -482,7 +838,7 @@ fn xv_qarena() -> u64 {
     xo_pin(acpu);
     xv_spin_until(res, 4096, 24, 1);
     let t0 = xo_now();
-    let bytes = xv_aprod(q, a, n, lmin, lmax, b, polls, nt);
+    let bytes = xv_aprod(q, a, n, lmin, lmax, b, polls, nt, run);
     xv_spin_until(res, 4096, 16, 1);
     let t1 = xo_now();
     xo_reap(pid);
@@ -497,6 +853,7 @@ fn xv_qarena() -> u64 {
     xb_kv(xv_k_polls, 8, polls);
     xb_kv(xv_k_size, 8, size);
     xb_kv(xv_k_nt, 8, nt);
+    xb_kv(xv_k_run, 8, run);
     xb_ps(xb_s_lang, 16);
     if n > 0 && ns > 0 {
         xb_kfx(xb_k_ns, 8, xb_per(ns, n / b));
@@ -779,13 +1136,240 @@ fn xv_qwake() -> u64 {
     return 0;
 }
 
+var xv_s_qloop: [u8; 8] = "qloop";
+
+fn xv_qloop() -> u64 {
+    let cpu = xb_num(2, 0);
+    let esz = xb_num(3, 64);
+    let b = xb_num(4, 64);
+    let n = xb_num(5, 4194304);
+    let run = xb_num(6, 1);
+    let nt = xb_num(7, 0);
+    let cap = xb_num(8, 4096);
+    if cpu >= 1024 || b < 1 || b > 4096 || b > cap || n > XB_MAXQ || esz > 4096 || esz < 4 {
+        return xb_halt();
+    }
+    n = n / b * b;
+    let opt = 0;
+    if nt == 1 {
+        opt = XQ_O_NT;
+    }
+    xq_set_role(1);
+    let q = xq_new(cap, esz, 1, 1, opt);
+    if q == XQ_NONE {
+        return xb_halt();
+    }
+    xo_pin(cpu);
+    let p = xq_prod(q, 30);
+    let c = xq_cons(q, 31);
+    let c0 = xo_cpu();
+    let t0 = xo_now();
+    let s = 0;
+    let sum = 0;
+    let it = 0;
+    while s < n && it < XV_FUEL fuel XV_FUEL {
+        it = it + 1;
+        let f = xq_reserve(p, b);
+        if f == 0 {
+            return xb_halt();
+        }
+        let k = xq_free_n(f);
+        let kk = k;
+        if run == 1 {
+            xv_wpieces(p, f, k, esz, s, nt);
+            kk = 0;
+        }
+        let i = 0;
+        while i < kk && i < 4096 fuel 4096 {
+            if nt == 1 {
+                xv_wput(p, f, i, esz, wadd(s, i));
+            } else {
+                xv_wr(xq_slot(p, f, i, esz), esz, wadd(s, i));
+            }
+            i = i + 1;
+        }
+        xq_pub(p, f, k);
+        let g = xq_peek(c, 4096);
+        if g == 0 {
+            return xb_halt();
+        }
+        let m = xq_full_n(g);
+        let mm = m;
+        if run == 1 {
+            sum = wadd(sum, xv_rpieces(c, g, m, esz, s));
+            mm = 0;
+        }
+        let j = 0;
+        while j < mm && j < 4096 fuel 4096 {
+            sum = wadd(sum, xv_rd(xq_at(c, g, j, esz), esz));
+            let want = wadd(s, j);
+            if esz < 8 {
+                want = want & 4294967295;
+            }
+            if xv_first != want {
+                xv_bad = wadd(xv_bad, 1);
+            }
+            j = j + 1;
+        }
+        xq_rel(c, g, m);
+        s = wadd(s, k);
+    }
+    let c1 = xo_cpu();
+    let t1 = xo_now();
+    xb_ps(xb_s_head, 16);
+    xb_ps(xv_s_qloop, 8);
+    xb_kv(xb_k_a, 8, cpu);
+    xb_kv(xv_k_esz, 8, esz);
+    xb_kv(xb_k_b, 8, b);
+    xb_kv(xv_k_cap, 8, cap);
+    xb_kv(xv_k_nt, 8, nt);
+    xb_kv(xv_k_run, 8, run);
+    xb_ps(xb_s_lang, 16);
+    if n > 0 {
+        xb_kfx(xb_k_ns, 8, xb_per(wsub(t1, t0), n));
+        xb_kfx(xb_k_cpu, 8, xb_per(wsub(c1, c0), n));
+    }
+    xb_kv(xb_k_err, 8, xv_bad + (sum & 0));
+    put(10);
+    flush();
+    return 0;
+}
+
+var xv_s_qaloop: [u8; 8] = "qaloop";
+
+fn xv_arec1(a: u64, off: u64, len: u64) -> u64 {
+    if len >= 1 && len <= 65536 {
+        return xv_sum(xq_ar(a, off, len), len);
+    }
+    return 0;
+}
+
+fn xv_qaloop() -> u64 {
+    let cpu = xb_num(2, 0);
+    let n = xb_num(3, 1048576);
+    let lmin = xb_num(4, 100);
+    let lmax = xb_num(5, 600);
+    let b = xb_num(6, 64);
+    let run = xb_num(7, 1);
+    let nt = xb_num(8, 0);
+    let size = xb_num(9, 4194304);
+    if cpu >= 1024 || b < 1 || b > 1024 || n > XB_MAXQ || lmin < 1 || lmax < lmin || lmax > 3840 || size < 65536 {
+        return xb_halt();
+    }
+    n = n / b * b;
+    xq_set_role(1);
+    let aopt = 0;
+    if nt == 1 {
+        aopt = XQ_O_NT;
+    }
+    let q = xq_new(4096, 16, 1, 1, 0);
+    let a = xq_anew(size, 1, 1, aopt);
+    if q == XQ_NONE || a == XQ_NONE {
+        return xb_halt();
+    }
+    xo_pin(cpu);
+    let p = xq_prod(q, 32);
+    let pa = xq_prod(a, 33);
+    let c = xq_cons(q, 34);
+    let ca = xq_cons(a, 35);
+    let rng = 88172645463325252;
+    let bytes = 0;
+    let sum = 0;
+    let c0 = xo_cpu();
+    let t0 = xo_now();
+    let s = 0;
+    let it = 0;
+    while s < n && it < XV_FUEL fuel XV_FUEL {
+        it = it + 1;
+        let f = xq_reserve(p, b);
+        if f == 0 {
+            return xb_halt();
+        }
+        let k = xq_free_n(f);
+        let i = 0;
+        while i < k && i < 4096 fuel 4096 {
+            rng = rng ^ (rng << 13);
+            rng = rng ^ (rng >> 7);
+            rng = rng ^ (rng << 17);
+            let len = lmin;
+            let span = wsub(lmax, lmin);
+            if span != 0 {
+                len = wadd(lmin, rng % span);
+            }
+            if len > 3840 {
+                len = 3840;
+            }
+            let off = xv_aone(pa, len, 0, nt);
+            if run == 1 {
+                xv_aoff[i] = off;
+                xv_alen[i] = len;
+            } else {
+                xv_rec(xq_slot(p, f, i, 16), off, len);
+            }
+            bytes = wadd(bytes, len);
+            i = i + 1;
+        }
+        if run == 1 {
+            xv_arecs(p, f, k);
+        }
+        xq_pub(p, f, k);
+        let g = xq_peek(c, 4096);
+        if g == 0 {
+            return xb_halt();
+        }
+        let m = xq_full_n(g);
+        let end = 0;
+        let mm = m;
+        if run == 1 {
+            sum = wadd(sum, xv_aread(c, g, m, a));
+            end = xv_aend;
+            mm = 0;
+        }
+        let j = 0;
+        while j < mm && j < 4096 fuel 4096 {
+            let off = xv_off(xq_at(c, g, j, 16));
+            let len = xv_len(xq_at(c, g, j, 16));
+            sum = wadd(sum, xv_arec1(a, off, len));
+            end = wadd(off, len);
+            j = j + 1;
+        }
+        xq_arel(ca, end);
+        xq_rel(c, g, m);
+        s = wadd(s, k);
+    }
+    let c1 = xo_cpu();
+    let t1 = xo_now();
+    xb_ps(xb_s_head, 16);
+    xb_ps(xv_s_qaloop, 8);
+    xb_kv(xb_k_a, 8, cpu);
+    xb_kv(xv_k_lmin, 8, lmin);
+    xb_kv(xv_k_lmax, 8, lmax);
+    xb_kv(xb_k_b, 8, b);
+    xb_kv(xv_k_size, 8, size);
+    xb_kv(xv_k_nt, 8, nt);
+    xb_kv(xv_k_run, 8, run);
+    xb_ps(xb_s_lang, 16);
+    if n > 0 {
+        xb_kfx(xb_k_ns, 8, xb_per(wsub(t1, t0), n));
+        xb_kfx(xb_k_cpu, 8, xb_per(wsub(c1, c0), n));
+        let dc = wsub(c1, c0);
+        if dc > 0 && bytes < 184467440737095 {
+            xb_kfx(xv_k_gbs, 8, bytes * 100 / dc);
+        }
+    }
+    xb_kv(xb_k_err, 8, sum & 0);
+    put(10);
+    flush();
+    return 0;
+}
+
 // The q benches by xb_arg[1] (the second letter of the mode).
 fn xv_main() -> u64 {
     let c = xb_arg[1];
     if c == 'r' {
         return xv_qring();
     }
-    if c == 'a' {
+    if c == 'a' && xb_arg[2] == 'r' {
         return xv_qarena();
     }
     if c == 'b' {
@@ -793,6 +1377,12 @@ fn xv_main() -> u64 {
     }
     if c == 'w' {
         return xv_qwake();
+    }
+    if c == 'l' {
+        return xv_qloop();
+    }
+    if c == 'a' && xb_arg[2] == 'l' {
+        return xv_qaloop();
     }
     return xb_halt();
 }

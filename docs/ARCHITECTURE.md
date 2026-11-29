@@ -3141,6 +3141,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_pool.tl` | `xh_word` | xh_ctl is 0 or the XH_CTLB-byte shared mapping xh_open made; off is checked to leave 8 bytes inside it (a halt otherwise); halts on 0 |
 | `src-tl/xe/xe_ring.tl` | `xq_reg` | xq_base[q] is 0 or the shared mapping of at least XQ_HDR bytes xq_mk made for q (its only assignment); q is checked below xq_n; halts on 0 |
 | `src-tl/xe/xe_ring.tl` | `xq_ent` | ring q maps XQ_HDR + (xq_mask[q] + 1) << xq_esh[q] bytes (xq_mk); idx is masked by xq_mask[q] and k is checked against 1 << xq_esh[q] (halts otherwise), so the k bytes lie inside entry idx |
+| `src-tl/xe/xe_ring.tl` | `xq_runp` | ring q maps XQ_HDR + (xq_mask[q] + 1) << xq_esh[q] bytes (xq_mk); (idx & mask) << esh + bytes <= (mask + 1) << esh is checked (halts otherwise), so the bytes lie inside the entries |
 | `src-tl/xe/xe_ring.tl` | `xq_abyte` | arena a maps XQ_HDR + xq_mask[a] + 1 bytes (xq_mk); (off & mask) + len <= mask + 1 is checked (halts otherwise), so the len bytes lie inside it |
 | `src-tl/xe/xe_ring.tl` | `xq_regn` | xq_base[q] maps xq_bytes[q] bytes (xq_mk sets both, their only assignment); q is checked below xq_n and n against xq_bytes[q] (halts otherwise) |
 | `src-tl/xe/xe_ring.tl` | `xq_sl8` | base maps 4096 bytes (its declared span) and off <= 4088 (the precondition), so base + off maps 8 |

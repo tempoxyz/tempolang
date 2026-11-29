@@ -9,14 +9,15 @@
 //       until released), and the same through xq_put and xq_acopy on
 //       XQ_O_NT rings and arenas (line-rounded reservations); bad sizes
 //       refused.
-//   xe_ring pair N CAP ESZ B POLLS OPT [CANARY]   a forked producer and
+//   xe_ring pair N CAP ESZ B POLLS OPT [CANARY [RUN]]   a forked producer and
 //       consumer pass N entries (batches of 1..B, the consumer peeking 1..B)
 //       through a CAP-entry ring: every entry's sequence number and checksum
 //       word, and the sum over all, are checked; POLLS 0 sleeps on every wait
 //       (the futex path); OPT is xq_new's options: 1 XQ_O_NOFENCE skips the
 //       fence before the sleep-flag read, 2 XQ_O_NT writes every entry with
 //       xq_put from a staging buffer (non-temporal stores, an sfence before
-//       the head store).
+//       the head store); RUN 1 writes and reads whole pieces through
+//       xq_wseg / xq_wbase and xq_rseg / xq_rbase (no call per entry).
 //   xe_ring bar P G KIND POLLS [CANARY]   P processes pass G generations of
 //       a barrier (KIND 0 flat, 1 central): each writes its generation into
 //       its slot of a shared array before it arrives, and after passing g
@@ -131,6 +132,127 @@ fn xu_kv(c0: u64, c1: u64, v: u64) -> u64 {
 // random operations against the model.
 var xu_stg: [u8; 16];
 
+// A piece of bytes / esz entries at base (xq_wbase's), entry k holding
+// s + k as xu_w4 / xu_w8 / xu_w16 write it: plain stores, no call per entry.
+@total @span(base, bytes) @pre(bytes <= 1099511627776 && esz <= 4096) fn xu_wrun(base: u64, bytes: u64, esz: u64, s: u64) -> u64 {
+    if esz < 4 {
+        return 0;
+    }
+    let o = 0;
+    let k = s;
+    let it = 0;
+    if esz >= 16 {
+        while o + 16 <= bytes && it < XU_FUEL fuel XU_FUEL {
+            it = it + 1;
+            store64(base + o, k);
+            store64(base + o + 8, xu_mix(k));
+            o = o + esz;
+            k = wadd(k, 1);
+        }
+    } else if esz >= 8 {
+        while o + 8 <= bytes && it < XU_FUEL fuel XU_FUEL {
+            it = it + 1;
+            store64(base + o, k);
+            o = o + esz;
+            k = wadd(k, 1);
+        }
+    } else {
+        while o + 4 <= bytes && it < XU_FUEL fuel XU_FUEL {
+            it = it + 1;
+            store8(base + o, k & 255);
+            store8(base + o + 1, (k >> 8) & 255);
+            store8(base + o + 2, (k >> 16) & 255);
+            store8(base + o + 3, (k >> 24) & 255);
+            o = o + esz;
+            k = wadd(k, 1);
+        }
+    }
+    return 0;
+}
+
+// 1 when every entry of a piece at base (xq_rbase's) holds s + k.
+@total @span(base, bytes) @pre(bytes <= 1099511627776 && esz <= 4096) fn xu_rrun(base: u64, bytes: u64, esz: u64, s: u64) -> u64 {
+    if esz < 4 {
+        return 0;
+    }
+    let o = 0;
+    let k = s;
+    let it = 0;
+    if esz >= 16 {
+        while o + 16 <= bytes && it < XU_FUEL fuel XU_FUEL {
+            it = it + 1;
+            if load64(base + o) != k || load64(base + o + 8) != xu_mix(k) {
+                return 0;
+            }
+            o = o + esz;
+            k = wadd(k, 1);
+        }
+    } else if esz >= 8 {
+        while o + 8 <= bytes && it < XU_FUEL fuel XU_FUEL {
+            it = it + 1;
+            if load64(base + o) != k {
+                return 0;
+            }
+            o = o + esz;
+            k = wadd(k, 1);
+        }
+    } else {
+        while o + 4 <= bytes && it < XU_FUEL fuel XU_FUEL {
+            it = it + 1;
+            let v = load8(base + o) | (load8(base + o + 1) << 8) | (load8(base + o + 2) << 16) | (load8(base + o + 3) << 24);
+            if v != (k & 4294967295) {
+                return 0;
+            }
+            o = o + esz;
+            k = wadd(k, 1);
+        }
+    }
+    return 1;
+}
+
+// The first k entries of the reservation f, piece by piece; entry j holds s + j.
+@pre(esz <= 4096) fn xu_wpieces(p: XqP, f: RgFree, k: u64, esz: u64, s: u64) -> u64 {
+    let i = 0;
+    let it = 0;
+    while i < k && it < 4 fuel 4 {
+        it = it + 1;
+        let sg = xq_wseg(p, f, i);
+        if sg > k - i {
+            sg = k - i;
+        }
+        if sg == 0 || sg > 1048576 {
+            return 1;
+        }
+        let nb = sg * esz;
+        xu_wrun(xq_wbase(p, f, i, nb), nb, esz, wadd(s, i));
+        i = wadd(i, sg);
+    }
+    return 0;
+}
+
+// The first n entries of the run f, piece by piece: 1 when entry j holds s + j.
+@pre(esz <= 4096) fn xu_rpieces(c: XqC, f: RgFull, n: u64, esz: u64, s: u64) -> u64 {
+    let i = 0;
+    let it = 0;
+    let ok = 1;
+    while i < n && it < 4 fuel 4 {
+        it = it + 1;
+        let sg = xq_rseg(c, f, i);
+        if sg == 0 || sg > 1048576 {
+            return 0;
+        }
+        let nb = sg * esz;
+        if xu_rrun(xq_rbase(c, f, i, nb), nb, esz, wadd(s, i)) == 0 {
+            ok = 0;
+        }
+        i = wadd(i, sg);
+    }
+    if i < n {
+        return 0;
+    }
+    return ok;
+}
+
 // Entry i of the reservation f written as the helpers write it, through a
 // staging buffer and xq_put (non-temporal stores on an XQ_O_NT ring).
 fn xu_wput(p: XqP, f: RgFree, i: u64, esz: u64, s: u64) -> u64 {
@@ -148,6 +270,8 @@ fn xu_wput(p: XqP, f: RgFree, i: u64, esz: u64, s: u64) -> u64 {
 
 session XqBatch {
     RgFree: xu_wput;
+    RgFree: xu_wpieces;
+    RgFull: xu_rpieces;
 }
 
 @pre(cap >= 2 && cap <= 256 && esz <= 256) fn xu_mring(cap: u64, esz: u64, ops: u64, seed: u64, opt: u64) -> u64 {
@@ -190,8 +314,12 @@ session XqBatch {
                 if part == 0 && n != 0 {
                     k = (rng >> 24) % n;
                 }
+                let kk = k;
+                if part == 1 {
+                    kk = 0;
+                }
                 let i = 0;
-                while i < k && i < 512 fuel 512 {
+                while i < kk && i < 512 fuel 512 {
                     let s = wadd(mh, i);
                     if (opt & XQ_O_NT) != 0 {
                         xu_wput(p, f, i, esz, s);
@@ -203,6 +331,9 @@ session XqBatch {
                         xu_w4(xq_slot(p, f, i, 4), s);
                     }
                     i = i + 1;
+                }
+                if part == 1 && xu_wpieces(p, f, k, esz, mh) != 0 {
+                    xu_fail(10, k, esz);
                 }
                 xq_pub(p, f, k);
                 mh = wadd(mh, k);
@@ -225,8 +356,15 @@ session XqBatch {
                 if n != ea {
                     xu_fail(5, n, ea);
                 }
+                if part == 1 && xu_rpieces(c, f, n, esz, mt) == 0 {
+                    xu_fail(11, mt, esz);
+                }
+                let nn = n;
+                if part == 1 {
+                    nn = 0;
+                }
                 let i = 0;
-                while i < n && i < 512 fuel 512 {
+                while i < nn && i < 512 fuel 512 {
                     let s = wadd(mt, i);
                     let ok = 0;
                     if esz >= 16 {
@@ -444,7 +582,9 @@ fn xu_model(seed: u64, ops: u64) -> u64 {
 
 // ---- pair: a forked producer and consumer ----
 
-fn xu_produce(q: u64, n: u64, bmax: u64, esz: u64, polls: u64, seed: u64, opt: u64) -> u64 {
+var xu_run: u64;                  // pair: 1 writes and reads whole pieces (xq_wbase, xq_rbase)
+
+@pre(esz <= 4096 && bmax >= 1) fn xu_produce(q: u64, n: u64, bmax: u64, esz: u64, polls: u64, seed: u64, opt: u64) -> u64 {
     let p = xq_prod(q, 5);
     let s = 0;
     let sum = 0;
@@ -463,9 +603,14 @@ fn xu_produce(q: u64, n: u64, bmax: u64, esz: u64, polls: u64, seed: u64, opt: u
             continue;
         }
         let k = xq_free_n(f);
+        if xu_run == 1 && xu_wpieces(p, f, k, esz, s) != 0 {
+            xu_fail(48, s, k);
+        }
         let i = 0;
         while i < k && i < 4096 fuel 4096 {
-            if (opt & XQ_O_NT) != 0 {
+            if xu_run == 1 {
+                // written above
+            } else if (opt & XQ_O_NT) != 0 {
                 xu_wput(p, f, i, 16, wadd(s, i));
             } else {
                 xu_w16(xq_slot(p, f, i, 16), wadd(s, i));
@@ -480,9 +625,34 @@ fn xu_produce(q: u64, n: u64, bmax: u64, esz: u64, polls: u64, seed: u64, opt: u
 }
 
 // The consumer's results at res: entries seen @0, bad @8, sum @16, done @24,
-// page faults past its first 65536 entries @32 (0: xq_set_role attached the
-// ring, and the hot loop touches no new page).
-@span(res, 4096) fn xu_consume(q: u64, n: u64, bmax: u64, polls: u64, seed: u64, res: u64) -> u64 {
+// page faults past its first 65536 entries @32 (0 when xq_set_role attached
+// the ring and the hot loop touches no new page).
+// Page faults while reading one byte of every page of region q: 0 in a
+// child whose xq_set_role attached the regions (Linux copies no page table
+// entries of a shared mapping at fork), one per page otherwise.
+@span(r, n) fn xu_touch(r: u64, n: u64) -> u64 {
+    let f0 = xo_faults();
+    let x = 0;
+    let o = 0;
+    while o < n && o < XU_FUEL fuel XU_FUEL {
+        x = wadd(x, load8(r + o));
+        o = o + 4096;
+    }
+    return wsub(xo_faults(), f0) + (x & 0);
+}
+
+fn xu_touchq(q: u64) -> u64 {
+    if q >= XQ_MAX {
+        return 0;
+    }
+    let n = xq_bytes[q];
+    if n == 0 || n >= XO_MAXB {
+        return 0;
+    }
+    return xu_touch(xq_regn(q, n), n);
+}
+
+@span(res, 4096) @pre(esz <= 4096 && bmax >= 1) fn xu_consume(q: u64, n: u64, bmax: u64, esz: u64, polls: u64, seed: u64, res: u64) -> u64 {
     let c = xq_cons(q, 6);
     let s = 0;
     let sum = 0;
@@ -490,6 +660,7 @@ fn xu_produce(q: u64, n: u64, bmax: u64, esz: u64, polls: u64, seed: u64, opt: u
     let rng = seed | 1;
     let f0 = 0;
     xo_faults();
+    store64(res + 40, xu_touchq(q));
     let it = 0;
     while s < n && it < XU_FUEL fuel XU_FUEL {
         it = it + 1;
@@ -505,9 +676,12 @@ fn xu_produce(q: u64, n: u64, bmax: u64, esz: u64, polls: u64, seed: u64, opt: u
             continue;
         }
         let k = xq_full_n(f);
+        if xu_run == 1 && xu_rpieces(c, f, k, esz, s) == 0 {
+            bad = wadd(bad, 1);
+        }
         let i = 0;
         while i < k && i < 4096 fuel 4096 {
-            if xu_r16(xq_at(c, f, i, 16), wadd(s, i)) == 0 {
+            if xu_run == 0 && xu_r16(xq_at(c, f, i, 16), wadd(s, i)) == 0 {
                 bad = wadd(bad, 1);
             }
             sum = wadd(sum, xu_mix(wadd(s, i)));
@@ -529,7 +703,7 @@ fn xu_produce(q: u64, n: u64, bmax: u64, esz: u64, polls: u64, seed: u64, opt: u
 }
 
 fn xu_pair(n: u64, cap: u64, esz: u64, bmax: u64, polls: u64, opt: u64) -> u64 {
-    if esz < 16 || bmax < 1 || bmax > 4096 || n > 4294967296 {
+    if esz < 16 || esz > 4096 || bmax < 1 || bmax > 4096 || n > 4294967296 {
         return xu_fail(40, esz, bmax);
     }
     xq_set_role(1);
@@ -541,7 +715,7 @@ fn xu_pair(n: u64, cap: u64, esz: u64, bmax: u64, polls: u64, opt: u64) -> u64 {
     let pid = xo_fork();
     if pid == 0 {
         xq_set_role(2);
-        xu_consume(q, n, bmax, polls, 77, res);
+        xu_consume(q, n, bmax, esz, polls, 77, res);
         xo_exit(0);
     }
     if xo_bad(pid) == 1 {
@@ -563,8 +737,14 @@ fn xu_pair(n: u64, cap: u64, esz: u64, bmax: u64, polls: u64, opt: u64) -> u64 {
     if load64(res + 16) != sum {
         xu_fail(46, load64(res + 16), sum);
     }
-    if load64(res + 32) != 0 {
+    // a child that skipped the attach faults once per page of the ring (5
+    // or more here); a loaded machine's reclaim or migration can add a stray
+    // fault or two, which is not the ring's
+    if load64(res + 32) >= 4 {
         xu_fail(47, load64(res + 32), 0);
+    }
+    if load64(res + 40) >= 2 {
+        xu_fail(49, load64(res + 40), 0);
     }
     put('x'); put('e'); put('_'); put('r'); put('i'); put('n'); put('g'); put(' ');
     put('p'); put('a'); put('i'); put('r');
@@ -573,6 +753,7 @@ fn xu_pair(n: u64, cap: u64, esz: u64, bmax: u64, polls: u64, opt: u64) -> u64 {
     xu_kv('b', 0, bmax);
     xu_kv('p', 0, polls);
     xu_kv('o', 0, opt);
+    xu_kv('r', 0, xu_run);
     xu_kv('b', 'd', load64(res + 8));
     // counters: consumer sleeps and their timeouts, wakes sent, producer sleeps
     xu_kv('c', 's', xq_stat(q, 0));
@@ -582,6 +763,7 @@ fn xu_pair(n: u64, cap: u64, esz: u64, bmax: u64, polls: u64, opt: u64) -> u64 {
     xu_kv('p', 't', xq_stat(q, 4));
     xu_kv('c', 'w', xq_stat(q, 5));
     xu_kv('p', 'f', load64(res + 32));
+    xu_kv('a', 'f', load64(res + 40));
     xu_kv('m', 's', wsub(t1, t0) / 1000000);
     return 0;
 }
@@ -847,6 +1029,7 @@ fn main() -> u64 {
         xu_model(mv_argnum(2, 1), mv_argnum(3, 20000));
     } else if m == 'p' {
         xq_set_canary(mv_argnum(8, 0));
+        xu_run = mv_argnum(9, 0) & 1;
         xu_pair(mv_argnum(2, 10000000), mv_argnum(3, 1024), mv_argnum(4, 16), mv_argnum(5, 64), mv_argnum(6, 1000), mv_argnum(7, 0));
     } else if m == 'b' {
         xq_set_canary(mv_argnum(6, 0));

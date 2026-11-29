@@ -15,6 +15,8 @@
 #   qarena xe_ring.tl's byte arena with a ring of (offset, length) records
 #   qbar   xe_ring.tl's generation barrier, flat and central, spin or futex
 #   qwake  one entry's one-way latency: consumer asleep in a futex vs polling
+#   qloop  qring's two ends in one process: the API and copy cost per entry (cpu_ns)
+#   qaloop qarena's two sides in one process (cpu_ns per record)
 #
 # Results count only from the bench box (m4-metal-large, EPYC 9254), N >= 3.
 #
@@ -46,6 +48,7 @@
 #   QPAIRS ["$RING_PAIRS"]  e.g. "0:1 0:6" (same CCD, across CCDs on the bench box)
 #   ESZS [4 64 256]  QBS [1 16 64 256]  QPPS [0 1]  QPOLLS [1000000] polls before a futex sleep
 #   QNTS [0 1]  (1: XQ_O_NT, non-temporal payload stores, for qring and qarena)
+#   QRUNS [0 1]  (1: whole pieces through xq_wbase / xq_rbase; 0: xq_slot / xq_at per entry)
 #   FENCES [1]  (0: XQ_O_NOFENCE)  QCAP [4096]  QRECORDS [4194304] (ping-pong runs use QRECORDS/64)
 #   QLENS ["100:600 1000:3840"] arena record lengths  QARECORDS [1048576]  QASIZE [4194304]  QAB [64]
 #   QPS [2 4 6 8]  QKINDS [0 1] (flat central)  QBARPOLLS ["1000000000 2000"] (spin; futex after 2000 polls)  QROUNDS [200000]
@@ -107,7 +110,7 @@ echo "xe_sys head=$head cpu=\"$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f
 # The config list: one line per run (pin or nopin, then the bench's arguments).
 C=$T/configs
 : > "$C"
-for b in ${BENCHES:-probe bal ring bar fault qring qarena qbar qwake}; do
+for b in ${BENCHES:-probe bal ring bar fault qring qarena qbar qwake qloop qaloop}; do
     case $b in
     probe)
         for sz in ${SIZES:-1048576 16777216}; do for pg in ${PAGES:-0 1 2 3}; do for cell in ${CELLS:-32 16}; do
@@ -142,14 +145,22 @@ for b in ${BENCHES:-probe bal ring bar fault qring qarena qbar qwake}; do
     fault)
         echo "pin fault ${FAULT_MB:-1024}" >> "$C" ;;
     qring)
-        for pair in ${QPAIRS:-$RING_PAIRS}; do for pp in ${QPPS:-0 1}; do for es in ${ESZS:-4 64 256}; do for bb in ${QBS:-1 16 64 256}; do for po in ${QPOLLS:-1000000}; do for fe in ${FENCES:-1}; do for nt in ${QNTS:-0 1}; do
+        for pair in ${QPAIRS:-$RING_PAIRS}; do for pp in ${QPPS:-0 1}; do for es in ${ESZS:-4 64 256}; do for bb in ${QBS:-1 16 64 256}; do for po in ${QPOLLS:-1000000}; do for fe in ${FENCES:-1}; do for nt in ${QNTS:-0 1}; do for ru in ${QRUNS:-0 1}; do
             recs=${QRECORDS:-4194304}
             [ "$pp" = 1 ] && recs=$((recs / 64))
-            echo "nopin qring ${pair%%:*} ${pair##*:} $es $bb $recs $pp $po $fe ${QCAP:-4096} $nt" >> "$C"
-        done; done; done; done; done; done; done ;;
+            echo "nopin qring ${pair%%:*} ${pair##*:} $es $bb $recs $pp $po $fe ${QCAP:-4096} $nt $ru" >> "$C"
+        done; done; done; done; done; done; done; done ;;
     qarena)
-        for pair in ${QPAIRS:-$RING_PAIRS}; do for ln in ${QLENS:-100:600 1000:3840}; do for nt in ${QNTS:-0 1}; do
-            echo "nopin qarena ${pair%%:*} ${pair##*:} ${QARECORDS:-1048576} ${ln%%:*} ${ln##*:} ${QAB:-64} ${QPOLLS:-1000000} ${QASIZE:-4194304} $nt" >> "$C"
+        for pair in ${QPAIRS:-$RING_PAIRS}; do for ln in ${QLENS:-100:600 1000:3840}; do for nt in ${QNTS:-0 1}; do for ru in ${QRUNS:-0 1}; do
+            echo "nopin qarena ${pair%%:*} ${pair##*:} ${QARECORDS:-1048576} ${ln%%:*} ${ln##*:} ${QAB:-64} ${QPOLLS:-1000000} ${QASIZE:-4194304} $nt $ru" >> "$C"
+        done; done; done; done ;;
+    qloop)
+        for es in ${ESZS:-4 64 256}; do for bb in ${QBS:-1 16 64 256}; do for nt in ${QNTS:-0 1}; do for ru in ${QRUNS:-0 1}; do
+            echo "nopin qloop $A_CPU $es $bb ${QRECORDS:-4194304} $ru $nt ${QCAP:-4096}" >> "$C"
+        done; done; done; done ;;
+    qaloop)
+        for ln in ${QLENS:-100:600 1000:3840}; do for nt in ${QNTS:-0 1}; do for ru in ${QRUNS:-0 1}; do
+            echo "nopin qaloop $A_CPU ${QARECORDS:-1048576} ${ln%%:*} ${ln##*:} ${QAB:-64} $ru $nt ${QASIZE:-4194304}" >> "$C"
         done; done; done ;;
     qbar)
         for p in ${QPS:-2 4 6 8}; do

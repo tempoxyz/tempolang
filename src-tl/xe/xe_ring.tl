@@ -183,6 +183,22 @@ var xq_m_set: [u8; 40] = "\nxe_ring: role set twice: ";
     return b + XQ_HDR + ((idx & xq_mask[q]) << xq_esh[q]);
 }
 
+// The bytes [idx, idx + bytes / esz) of ring q from entry idx (monotonic,
+// masked), which must not run past the ring's end (a run never wraps).
+@trusted("ring q maps XQ_HDR + (xq_mask[q] + 1) << xq_esh[q] bytes (xq_mk); (idx & mask) << esh + bytes <= (mask + 1) << esh is checked (halts otherwise), so the bytes lie inside the entries") @span(return, bytes) fn xq_runp(q: u64, idx: u64, bytes: u64) -> u64 {
+    let b = xq_reg(q);
+    if xq_kind[q] != XQ_K_RING {
+        exit(XQ_HALT);
+    }
+    let sh = xq_esh[q];
+    let all = (xq_mask[q] + 1) << sh;
+    let at = (idx & xq_mask[q]) << sh;
+    if bytes > all || at > all - bytes {
+        exit(XQ_HALT);
+    }
+    return b + XQ_HDR + at;
+}
+
 // Bytes [off, off + len) of arena a, which must not straddle its end.
 @trusted("arena a maps XQ_HDR + xq_mask[a] + 1 bytes (xq_mk); (off & mask) + len <= mask + 1 is checked (halts otherwise), so the len bytes lie inside it") @span(return, len) fn xq_abyte(a: u64, off: u64, len: u64) -> u64 {
     let b = xq_reg(a);
@@ -563,10 +579,15 @@ session XqBatch {
     RgFree: xq_slot;
     RgFree: xq_free_n;
     RgFree: xq_put;
+    RgFree: xq_wseg;
+    RgFree: xq_wbase;
+    RgFree: xq_putn;
     RgFree -> by xq_pub;
     -> RgFull by xq_peek;
     RgFull: xq_at;
     RgFull: xq_full_n;
+    RgFull: xq_rseg;
+    RgFull: xq_rbase;
     RgFull -> by xq_rel;
 }
 
@@ -643,6 +664,51 @@ session XqBatch {
     let q = xq_qof(p, XQ_K_RING);
     let e = xq_slot(p, f, i, k);
     return xq_copy(q, e, src, k);
+}
+
+// The entries contiguous in memory from entry i of a run of n starting at
+// monotonic index h of ring q: up to the run's end or the ring's end,
+// whichever comes first (0 when i >= n).
+@total fn xq_seg(q: u64, h: u64, n: u64, i: u64) -> u64 {
+    if q >= XQ_MAX || i >= n {
+        return 0;
+    }
+    let m = xq_mask[q];
+    let left = wsub(wadd(m, 1), wadd(h, i) & m);
+    let r = n - i;
+    if r < left {
+        return r;
+    }
+    return left;
+}
+
+// Runs: a reservation (or a peeked run) is at most two contiguous pieces,
+// split where the ring wraps. xq_wseg gives the piece's length from entry
+// i (i = 0, then i = that length while i < n), xq_wbase its address for
+// bytes = entries * esz, so a producer writes a piece with plain loads and
+// stores at base + k * esz: no call and no check per entry.
+@total fn xq_wseg(p: XqP, f: RgFree, i: u64) -> u64 {
+    let q = xq_qof(p, XQ_K_RING);
+    return xq_seg(q, xq_ph[q], f + 0, i);
+}
+
+// The address of entries [i, i + bytes / esz) of the reservation f; bytes
+// at most xq_wseg(p, f, i) * esz.
+@total @span(return, bytes) fn xq_wbase(p: XqP, f: RgFree, i: u64, bytes: u64) -> u64 {
+    let q = xq_qof(p, XQ_K_RING);
+    let seg = xq_seg(q, xq_ph[q], f + 0, i);
+    if seg > XQ_CAPMAX || bytes > (seg << xq_esh[q]) {
+        xq_die();
+    }
+    return xq_runp(q, wadd(xq_ph[q], i), bytes);
+}
+
+// Write a piece from the bytes at src (bytes as xq_wbase): one copy, with
+// non-temporal stores when the ring has XQ_O_NT.
+@total @span(src, bytes) fn xq_putn(p: XqP, f: RgFree, i: u64, src: u64, bytes: u64) -> u64 {
+    let q = xq_qof(p, XQ_K_RING);
+    let d = xq_wbase(p, f, i, bytes);
+    return xq_copy(q, d, src, bytes);
 }
 
 // Publish the first k (<= n) entries of the reservation f: an sfence when
@@ -747,6 +813,21 @@ session XqBatch {
         xq_die();
     }
     return xq_ent(q, wadd(xq_ct[q], i), k);
+}
+
+// The consumer's pieces, as xq_wseg and xq_wbase.
+@total fn xq_rseg(c: XqC, f: RgFull, i: u64) -> u64 {
+    let q = xq_qof(c, XQ_K_RING);
+    return xq_seg(q, xq_ct[q], f + 0, i);
+}
+
+@total @span(return, bytes) fn xq_rbase(c: XqC, f: RgFull, i: u64, bytes: u64) -> u64 {
+    let q = xq_qof(c, XQ_K_RING);
+    let seg = xq_seg(q, xq_ct[q], f + 0, i);
+    if seg > XQ_CAPMAX || bytes > (seg << xq_esh[q]) {
+        xq_die();
+    }
+    return xq_runp(q, wadd(xq_ct[q], i), bytes);
 }
 
 // Release the first k (<= n) entries of the run f: one store of the tail,

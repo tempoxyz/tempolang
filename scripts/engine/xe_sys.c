@@ -8,7 +8,7 @@
 //   xe_sys_c ring  A_CPU B_CPU B RECORDS PINGPONG PAUSE CAP
 //   xe_sys_c bar   P ROUNDS SPIN FUTEX CPU0 CPU1 ...
 //   xe_sys_c fault MB
-//   xe_sys_c qring|qarena|qbar|qwake ...  xe_ring.tl's protocols (see
+//   xe_sys_c qring|qarena|qbar|qwake|qloop|qaloop ...  xe_ring.tl's protocols (see
 //       src-tl/xe/drivers/xe_ringbench.tl for the arguments)
 //
 // Differences from tl0, on purpose: no bounds checks, spin waits use
@@ -972,6 +972,95 @@ static int qwake(int argc, char **argv) {
     return 0;
 }
 
+// qloop: both ends in one process (see xe_ringbench.tl), cpu_ns per entry.
+static int qloop(int argc, char **argv) {
+    u64 cpu = arg(argc, argv, 2, 0), esz = arg(argc, argv, 3, 64), b = arg(argc, argv, 4, 64), n = arg(argc, argv, 5, 4194304);
+    u64 run = arg(argc, argv, 6, 1), nt = arg(argc, argv, 7, 0), cap = arg(argc, argv, 8, 4096);
+    if (b < 1 || b > 4096 || b > cap) return 88;
+    n = n / b * b;
+    qring_t q;
+    q_make(&q, cap, esz, 1);
+    pin((int)cpu);
+    u64 c0 = cpu_ns(), t0 = now_ns(), sum = 0, bad = 0;
+    for (u64 s = 0; s < n;) {
+        u64 k = q_reserve(&q, b);
+        if (nt) for (u64 i = 0; i < k; i++) q_wr_nt(q_slot(&q, i), esz, s + i);
+        else for (u64 i = 0; i < k; i++) q_wr(q_slot(&q, i), esz, s + i);
+        q_pub(&q, k);
+        u64 m = q_peek(&q, 4096);
+        for (u64 i = 0; i < m; i++) {
+            sum += q_rd(q_at(&q, i), esz);
+            u64 want = s + i;
+            if (esz < 8) want &= 0xffffffffull;
+            if (q_first != want) bad++;
+        }
+        q_rel(&q, m);
+        s += k;
+    }
+    u64 c1 = cpu_ns(), t1 = now_ns();
+    printf("xe_sys bench=qloop a_cpu=%llu esz=%llu b=%llu cap=%llu nt=%llu run=%llu lang=c ns=%.2f cpu_ns=%.2f err=%llu\n",
+           (unsigned long long)cpu, (unsigned long long)esz, (unsigned long long)b, (unsigned long long)cap, (unsigned long long)nt,
+           (unsigned long long)run, fx(t1 - t0, n), fx(c1 - c0, n), (unsigned long long)(bad + (sum & 0)));
+    return 0;
+}
+
+// qaloop: qarena's two sides in one process, cpu_ns per record.
+static int qaloop(int argc, char **argv) {
+    u64 cpu = arg(argc, argv, 2, 0), n = arg(argc, argv, 3, 1048576), lmin = arg(argc, argv, 4, 100), lmax = arg(argc, argv, 5, 600);
+    u64 b = arg(argc, argv, 6, 64), run = arg(argc, argv, 7, 1), nt = arg(argc, argv, 8, 0), size = arg(argc, argv, 9, 4194304);
+    if (b < 1 || b > 1024 || lmin < 1 || lmax < lmin || lmax > 3840) return 88;
+    n = n / b * b;
+    qring_t q, a;
+    q_make(&q, 4096, 16, 1);
+    q_make(&a, size, 1, 1);
+    a_nt = (int)nt;
+    pin((int)cpu);
+    u64 c0 = cpu_ns(), t0 = now_ns(), rng = 88172645463325252ull, bytes = 0, sum = 0;
+    for (u64 s = 0; s < n;) {
+        u64 k = q_reserve(&q, b);
+        for (u64 i = 0; i < k; i++) {
+            rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17;
+            u64 len = lmax > lmin ? lmin + rng % (lmax - lmin) : lmin;
+            u64 l2 = nt ? (len + 63) & ~63ull : len;
+            u64 off = a_put(&a, len);
+            if (off == ~0ull) return 89;
+            char *w = a.b + QX_HDR + (off & a.mask);
+            u64 j = 0;
+            if (nt) {
+                for (; j < len; j += 8) _mm_stream_si64((long long *)(w + j), (long long)(off + j));
+                for (; j < l2; j += 8) _mm_stream_si64((long long *)(w + j), 0);
+                q_ntpend = 1;
+            } else {
+                for (; j + 8 <= len; j += 8) *(volatile u64 *)(w + j) = off + j;
+                for (; j < len; j++) *(volatile unsigned char *)(w + j) = (unsigned char)off;
+            }
+            volatile u64 *e = (volatile u64 *)q_slot(&q, i);
+            e[0] = off; e[1] = len;
+            bytes += len;
+        }
+        q_pub(&q, k);
+        u64 m = q_peek(&q, 4096), end = 0;
+        for (u64 i = 0; i < m; i++) {
+            volatile u64 *e = (volatile u64 *)q_at(&q, i);
+            u64 off = e[0], len = e[1];
+            const char *w = a.b + QX_HDR + (off & a.mask);
+            u64 j = 0;
+            for (; j + 8 <= len; j += 8) sum += *(volatile u64 *)(w + j);
+            for (; j < len; j++) sum += *(volatile unsigned char *)(w + j);
+            end = off + len;
+        }
+        a_rel(&a, end);
+        q_rel(&q, m);
+        s += k;
+    }
+    u64 c1 = cpu_ns(), t1 = now_ns();
+    printf("xe_sys bench=qaloop a_cpu=%llu lmin=%llu lmax=%llu b=%llu size=%llu nt=%llu run=%llu lang=c ns=%.2f cpu_ns=%.2f gbs=%.2f err=%llu\n",
+           (unsigned long long)cpu, (unsigned long long)lmin, (unsigned long long)lmax, (unsigned long long)b, (unsigned long long)size,
+           (unsigned long long)nt, (unsigned long long)run, fx(t1 - t0, n), fx(c1 - c0, n), (double)(bytes * 100 / (c1 - c0 + 1)) / 100.0,
+           (unsigned long long)(sum & 0));
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) return 88;
     if (!strcmp(argv[1], "probe")) return probe(argc, argv);
@@ -983,5 +1072,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "qarena")) return qarena(argc, argv);
     if (!strcmp(argv[1], "qbar")) return qbar(argc, argv);
     if (!strcmp(argv[1], "qwake")) return qwake(argc, argv);
+    if (!strcmp(argv[1], "qloop")) return qloop(argc, argv);
+    if (!strcmp(argv[1], "qaloop")) return qaloop(argc, argv);
     return 88;
 }
