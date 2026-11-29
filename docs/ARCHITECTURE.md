@@ -6304,7 +6304,16 @@ callers' bounds); the node scorecard counts them (`cost_assumed`, a `max` ratche
   through nested inlined bodies, and when the chain ends at the caller's own size q the argument is
   `M q + A` there (K (M q + A): K M on q, ceil(K A) on the constant; a loop's trips (q + A + r) / K
   when M = 1). So a wrapper inlined at a constant site (`hd_iszero(a, 10)`, whose body calls
-  `hd_iszero_n(a, n)`) costs its callee at 10, not at the wrapper's own @pre (tests/tl0/insns_site). With an argument of unknown bound the call has none: 137 under a constant budget,
+  `hd_iszero_n(a, n)`) costs its callee at 10, not at the wrapper's own @pre (tests/tl0/insns_site). Beside each rounded form the walk keeps an exact one (cost.tl ic_ss*), X + R_0 p_0 + ... plus,
+  per loop of body B whose trips are (p_j + r) / K with K > 1 (up to 4 of them), B floor((p_j + r) /
+  K), with whole coefficients R (K = 1 is B p + B r, whole; a fraction from elsewhere rounds up to a
+  whole coefficient, and so does a term past the fourth or one on `M q + A` with M > 1: B floor((p + r)
+  / K) <= ceil(B / K) p + ceil(B r / K)). Sums add (two terms of one size and step add their bodies at
+  the larger rest), an if's arms take each part's larger, a loop of numeric bound m multiplies, and a
+  call substitutes its arguments (a term on the caller's p + A keeps its step with rest r + A). A call
+  whose arguments are all numbers counts the smaller of the two instances: the loop's whole trips,
+  B floor((h + r) / K), instead of ceil(B h / K) + ceil(B r / K), so `keccak256(src, 135, out)` counts
+  its final block and no part of an absorbed one (tests/tl0/insns_whole). With an argument of unknown bound the call has none: 137 under a constant budget,
   `unbounded size <p> of <callee> line L`. A stated linear `@insns` holds when the inferred form is
   within it coefficient by coefficient (exact for linear forms over sizes >= 0), or the constant bound
   within its constant. The constant bound stays: with `@pre(p <= N)` or a `@range` it is the numeric
@@ -6333,7 +6342,7 @@ body's end, each bound its single-stepped count; tests/safety ok_insns_rewind wi
 reject_insns_over and reject_insns_unbounded with their reports, and ok_insns.insns
 (src-tl/tests/safety.run). Linear forms and events: tests/tl0 insns_lin (stated forms in any term
 order, per-call arguments), insns_lin_le (x <= p: p + 1 trips), insns_lin_over (136), insns_lin_arg
-and insns_lin_assigned (137: an assigned parameter is no size), insns_lin_bad and insns_lin_bad2 (60) insns_site (an inlined body's parameter at its call's argument) and insns_site_over (136),
+and insns_lin_assigned (137: an assigned parameter is no size), insns_lin_bad and insns_lin_bad2 (60) insns_site (an inlined body's parameter at its call's argument) and insns_site_over (136), insns_whole (whole trips at a call site) and insns_whole_over (136),
 insns_event, insns_event_cost (60); tests/safety ok_insns_lin (with .insns), reject_insns_lin_over,
 reject_insns_lin_arg and ok_insns_event with their reports; ok_insns_shapes (with .insns) and
 reject_insns_shape (a counter stepped twice: 137) for the shapes only @insns reads. Steps: tests/tl0

@@ -51,19 +51,19 @@ fn main() -> u64 {
 }
 
 // w8 at 10 (one level)
-@insns(67)
+@insns(64)
 fn s10() -> u64 {
     return z8(10);
 }
 
 // w8 at 5 + 2 (two levels, p + c)
-@insns(63)
+@insns(50)
 fn s7() -> u64 {
     return zz(5);
 }
 
 // w8 at 3 * 8 (p * c)
-@insns(94)
+@insns(80)
 fn s24() -> u64 {
     return zm(3);
 }
