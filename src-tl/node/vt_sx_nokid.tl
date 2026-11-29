@@ -10,6 +10,10 @@ fn vsk_diag(i: u64) -> u64 {
     return 0;
 }
 
+@insns(11) fn vsk_pdiag(i: u64) -> u64 {
+    return 0;
+}
+
 fn vsx_cpu_us() -> u64 {
     return 0;
 }
