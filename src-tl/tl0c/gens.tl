@@ -1160,11 +1160,12 @@ fn gn_fn_begin(i: u64) -> u64 {
 }
 
 // The intrinsics that write memory at their first argument (store64,
-// store8, store32 and the wide forms vcopy and vzero) and those that read
-// memory at it (load64, load8, load32, viszero, veq); vcopy and veq also
-// read at their second. Each is a store or a load of every summary and check here.
+// store8, store32, store64_nt and the wide forms vcopy and vzero) and
+// those that read memory at it (load64, load8, load32, viszero, veq);
+// vcopy and veq also read at their second. Each is a store or a load of
+// every summary and check here.
 @total fn gn_st(s: u64) -> u64 {
-    return s == S_STORE64 || s == S_STORE8 || s == S_STORE32 || s == S_VCOPY || s == S_VZERO;
+    return s == S_STORE64 || s == S_STORE8 || s == S_STORE32 || s == S_STORE64_NT || s == S_VCOPY || s == S_VZERO;
 }
 
 @total fn gn_ld(s: u64) -> u64 {
@@ -1176,7 +1177,7 @@ fn gn_fn_begin(i: u64) -> u64 {
 }
 
 fn gn_io(s: u64) -> u64 {
-    return s == S_READ || s == S_WRITE || s == S_ARENA || s == S_MMAP || s == S_ARGV || s == S_MPROTECT || s == S_CALL2 || s == S_SYSCALL6 || s == S_ARENA_RESERVE || s == S_ADC || s == S_SBB || s == S_MFENCE || s == S_PAUSE || s == S_RDTSC;
+    return s == S_READ || s == S_WRITE || s == S_ARENA || s == S_MMAP || s == S_ARGV || s == S_MPROTECT || s == S_CALL2 || s == S_SYSCALL6 || s == S_ARENA_RESERVE || s == S_ADC || s == S_SBB || s == S_MFENCE || s == S_SFENCE || s == S_PAUSE || s == S_RDTSC;
 }
 
 // One round of function i's summaries: 1 when one changed.
