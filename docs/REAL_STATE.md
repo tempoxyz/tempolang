@@ -844,6 +844,34 @@ core 4,150 / cores 0-7 4,064 MHz, loopback conntrack off.
 - Rust survives the same load, at about a fifth of its hot-load rate, with
   20-23 s block stalls and ~20 KB read from the device per cold transaction.
 
+### Cold-heavy load at 32bd412c, r3 bounded (2026-11-29)
+
+The same setup at main 32bd412c, which adds r3's restart under the stager
+past a memory budget (TL_D3_R3_MIB, default 1,536 MiB per worker). Bench box
+35: EPYC 9254, performance governor, clock gate one core 4,150 / cores 0-7
+4,064 MHz, loopback conntrack off. N=3 alternating.
+
+| Metric | Rust tempo | **disk3 32bd412c** |
+|---|---|---|
+| Load, cold: tx/s | 5,417 [5,019-5,812] | **4,530 [4,370-4,535]** (0.84x Rust) |
+| Load, warm: tx/s | 8,904 [8,249-9,015] | **5,701 [5,490-5,748]** (0.64x Rust) |
+| Block p50 / p99, cold | 272 / 19,688 ms | 350 / 6,083 ms [670-9,077] |
+| Block p50 / p99, warm | 286 / 9,977 ms | 335 / 13,882 ms |
+| Device read per tx, cold / warm | 18.5 / 5.1 KB | 6.1 / 1.9 KB |
+| Node CPU per tx, both phases | ~530 us | ~530 us |
+| Load memory peak (cgroup) / OOM kills | 25.8 GB / 0 | 25.8 GB / **0** (3 of 3 OOM at ac94599e) |
+
+- **disk3 now survives the cold-heavy load**, with no OOM kill in 3 runs,
+  where every run at ac94599e was killed after ~295 blocks. It stays below
+  Rust on this load: 0.84x cold and 0.64x warm.
+- **Restart stall (the baseline for an asynchronous restart):** each run
+  has 6-7 blocks whose root takes 5.8-20.8 s, against a median of 73-85 ms.
+  These are r3's restarts. They total 92-95 s of root time over a ~300 s
+  node run (load phases plus setup and drain), 31% of it, in all three runs.
+  The warm phase's 13.9 s block p99 is those blocks.
+- CPU per transaction is the two nodes' node CPU over both phases divided
+  by the transactions included (budget.py has no cold-load axis yet).
+
 ### public-mix on the bench box, Rust vs disk3 (2026-11-28)
 
 **Matched offer, the scoreboard's public-mix row from 2026-11-28.** The
