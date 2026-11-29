@@ -2708,7 +2708,8 @@ var cf_cc: u64;
     return 0;
 }
 
-// rax = rax - CF (sub 1) or rax + CF: sbb rax, 0 / adc rax, 0.
+// rax = rax - CF (sub 1) or rax + CF: sbb rax, 0 / adc rax, 0. Hook
+// point for the chain retarget (t0_ch_op), as t0_rax_mem.
 @total fn t0_cf_take(sub: u64) -> u64 {
     if sub {
         asm_b2(0x48, 0x83);
@@ -2911,6 +2912,16 @@ var r3_u: u64;
     return 0;
 }
 
+// rax op= [base + disp]: the one place this section emits a single
+// instruction that updates rax from a memory operand (op an r64, r/m64
+// opcode, or 0xf7 with ext 4 for mul). Hook point for the destination-side
+// chain retarget (t0_ch_op, register allocation): it is called here once
+// it exists, before the instruction.
+@total fn t0_rax_mem(op: u64, ext: u64, base: u64, disp: u64) -> u64 {
+    t0_mrm(op, 0, ext, base, disp);
+    return 0;
+}
+
 // rcx = the right operand t0_rhs3 found (r3_u its bound), or, for a load64
 // under an operator with a memory form, rax op= it here; 1 then. tp moves
 // past it.
@@ -3031,7 +3042,7 @@ var r3_u: u64;
     let rm = t0_op_rm(op);
     if op == P_STAR {
         // mul qword [base + c]; jc trap
-        t0_mrm(0xf7, 0, 4, base, c);
+        t0_rax_mem(0xf7, 4, base, c);
         if t0_nc == 0 {
             asm_jcc(CC_B, t0_g_trap);
         }
@@ -3039,7 +3050,7 @@ var r3_u: u64;
     }
     if rm != 0 {
         // op rax, [base + c]
-        t0_mrm(rm, 0, RAX, base, c);
+        t0_rax_mem(rm, RAX, base, c);
         t0_op_tail(op);
         return 1;
     }
