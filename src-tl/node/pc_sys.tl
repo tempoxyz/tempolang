@@ -1021,6 +1021,7 @@ var tf_lp: u64;
         return tf_lp;
     }
     tf_lp = nd_mmap(TF_LBC);
+    nd_pool_note(tf_lp, TF_LBC, ND_P_TF_LP);
     if tf_lp != 0 {
         return tf_lp;
     }

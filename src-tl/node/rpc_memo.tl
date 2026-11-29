@@ -79,6 +79,7 @@ fn rjm_init() -> u64 {
         return 0;
     }
     rjm_mem = nd_mmap_shared(RJM_MEM);
+    nd_pool_note(rjm_mem, RJM_MEM, ND_P_RJM_MEM);
     rjm_scr = nd_mmap(RJM_MAXV);
     rjm_kb = nd_mmap(RJM_KCAP);
     return 0;

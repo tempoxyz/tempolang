@@ -137,6 +137,7 @@ var xe_iw: u64;
 @span(return, XE_BYTES) fn xe_mm() -> u64 {
     if xe_m == 0 {
         xe_m = nd_mmap(XE_BYTES);
+        nd_pool_note(xe_m, XE_BYTES, ND_P_XE_M);
     }
     if xe_m == 0 { exit(99); }
     return xe_m;

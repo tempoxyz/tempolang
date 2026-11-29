@@ -17,6 +17,7 @@ var rj_buf: u64;                // the first buffer (rpc_writer swaps rj)
 @total @once fn rj_buf_once() -> u64 {
     if rj_buf == 0 {
         rj_buf = nd_mmap(RJ_CAP);
+        nd_pool_note(rj_buf, RJ_CAP, ND_P_RJ_BUF);
     }
     return 0;
 }

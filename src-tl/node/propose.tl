@@ -2209,7 +2209,8 @@ fn rcw_start(n: u64) -> u64 {
         n = RCW_MAXW;
     }
     pr_init();
-    rcw_base = nd_mmap_shared(RCW_RING);    // halts when the mapping fails
+    rcw_base = nd_mmap_shared(RCW_RING);
+    nd_pool_note(rcw_base, RCW_RING, ND_P_RCW_BASE);    // halts when the mapping fails
     rcw_n = n;
     let i = 0;
     pr_ppid = nd_getpid();
@@ -3374,7 +3375,7 @@ const PR_E_SEALER = 99;            // vt_propose_code: the sealer is gone or cou
 // NBP_D * IMP_RQ_CAP bytes: its header, then each pending block's write
 // set); pr_dkm halts on 0.
 const PR_DK_MAP = 1073758208;
-fn pr_dk_open() -> u64 { pr_dk = nd_mmap_shared(PR_DK_MAP); return pr_dk; }
+fn pr_dk_open() -> u64 { pr_dk = nd_mmap_shared(PR_DK_MAP); nd_pool_note(pr_dk, PR_DK_MAP, ND_P_PR_DK); return pr_dk; }
 @span(return, PR_DK_SZ) fn pr_dkm() -> u64 { if pr_dk == 0 { exit(95); } return mem_sl(pr_dk, PR_DK_MAP, 0, PR_DK_SZ); }
 
 fn pr_dk_dead() -> u64 {
@@ -3986,6 +3987,7 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64, armed: PdArmed) -> u64 {
     }
     if pr_fx == 0 {
         pr_fx = nd_mmap_shared(PR_FX_SZ);
+        nd_pool_note(pr_fx, PR_FX_SZ, ND_P_PR_FX);
     }
     let h = pr_fxm();
     pr_fx_gen = wadd(pr_fx_gen, 1);

@@ -96,6 +96,7 @@ var rpc_n_blocks: u64;
         rs_cap = RS_MAX;
     }
     rs_mem = nd_mmap(RS_MAX);
+    nd_pool_note(rs_mem, RS_MAX, ND_P_RS_MEM);
     rs_ht_key = nd_mmap(RS_HTB);
     rs_ht_num = nd_mmap(RS_HTB);
     rs_txht = rs_txht_cells(rs_cap);
@@ -106,6 +107,7 @@ var rpc_n_blocks: u64;
     rs_bloom = nd_alloc(256);
     imp_kept = nd_mmap(IMP_KEPT_REC);
     imp_kept_logs = nd_mmap(IMP_KEPT_CAP);
+    nd_pool_note(imp_kept_logs, IMP_KEPT_CAP, ND_P_IMP_KEPT_LOGS);
     imp_keep = 1;
     rj_init();
     rpc_err_init();

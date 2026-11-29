@@ -1056,6 +1056,7 @@ fn imp_rq_put(typ: u64, cum: u64) -> u64 {
     }
     if imp_rq_buf == 0 {
         imp_rq_buf = nd_mmap(IMP_RQ_CAP);
+        nd_pool_note(imp_rq_buf, IMP_RQ_CAP, ND_P_IMP_RQ_BUF);
     }
     imp_rq = 1;
     imp_rq_n = 0;
@@ -1119,6 +1120,7 @@ const IMP_KEPT_REC = 2097152;   // IMP_MAX_TX * 32
 @span(return, IMP_KEPT_CAP) fn imp_kept_logs_m() -> u64 {
     if imp_kept_logs == 0 {
         imp_kept_logs = nd_mmap(IMP_KEPT_CAP);
+        nd_pool_note(imp_kept_logs, IMP_KEPT_CAP, ND_P_IMP_KEPT_LOGS);
     }
     if imp_kept_logs == 0 { exit(95); }
     return imp_kept_logs;
@@ -3866,6 +3868,7 @@ const PXS_HTSZ = 33554432;       // 32 * PXS_HCAP
     if pxs_ht == 0 {
         pxs_ht = nd_mmap(PXS_HTSZ);
         pxs_arr = nd_mmap(PXS_ARRSZ);
+        nd_pool_note(pxs_arr, PXS_ARRSZ, ND_P_PXS_ARR);
     }
     let tb = pxs_htm();
     let a = pxs_arrm();
@@ -4451,12 +4454,14 @@ fn imp_px_init() -> u64 {
     }
     // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, read and write
     imp_px_mem = nd_mmap_shared(PX_MEMSZ);
+    nd_pool_note(imp_px_mem, PX_MEMSZ, ND_P_IMP_PX_MEM);
     imp_px_w = w;
     // private: zero in the committer, so each worker forks a clear table
     imp_px_ht = nd_mmap(PX_HTSZ);
     imp_px_hc = nd_mmap(PX_HCSZ);
     if imp_px_shd != 0 {
         imp_px_kmem = nd_mmap_shared(PX_KMSZ);
+        nd_pool_note(imp_px_kmem, PX_KMSZ, ND_P_IMP_PX_KMEM);
     }
     return 0;
 }
@@ -5349,6 +5354,7 @@ var imp_px_lastn: u64;      // txs of the last parallel block
     // the parent's mapping stays mapped here, untouched (its pages are the
     // parent's); this process's workers write a fresh one
     imp_px_mem = nd_mmap_shared(PX_MEMSZ);
+    nd_pool_note(imp_px_mem, PX_MEMSZ, ND_P_IMP_PX_MEM);
     let w = 0;
     while w < PX_MAXK fuel PX_MAXK {
         px_forget(w);
@@ -7207,6 +7213,7 @@ fn cr_init(on: u64) -> u64 {
     }
     // MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE, before any fork (halts when it fails)
     cr_map = nd_mmap_shared(CR_MAPSZ);
+    nd_pool_note(cr_map, CR_MAPSZ, ND_P_CR_MAP);
     cr_me = 1;
     cr_cur = 0;
     cr_on = 1;

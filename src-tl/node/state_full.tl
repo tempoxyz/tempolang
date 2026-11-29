@@ -134,12 +134,25 @@ var sf_n_tclean: u64;         // positionings that kept the root (stats)
         return 0;
     }
     st_init();
+    // state.tl's tables and slabs and the trie pool, for the node's pool
+    // log (node/hex.tl nd_pool_note; node/val_glue.tl prints them)
+    nd_pool_note(mm_pool, mm_cap, ND_P_MM_POOL);
+    nd_pool_note(st_atab, 8 * st_acap, ND_P_ST_ATAB);
+    nd_pool_note(st_aslab, st_abytes, ND_P_ST_ASLAB);
+    nd_pool_note(st_stab, 8 * st_scap, ND_P_ST_STAB);
+    nd_pool_note(st_sslab, st_sbytes, ND_P_ST_SSLAB);
+    nd_pool_note(st_ctab, 8 * st_ccap, ND_P_ST_CTAB);
+    nd_pool_note(st_cslab, st_cebytes, ND_P_ST_CSLAB);
+    nd_pool_note(st_cbytes, st_cblim, ND_P_ST_CBYTES);
     // TL_FULL_R3=1: roots through r3 (store/state_r3.tl), which only this
     // process can take, so no build child (node/propose.tl pr_fork)
     if_root_here = sr3_cfg();
     sf_pool = nd_mmap(SF_POOL);
+    nd_pool_note(sf_pool, SF_POOL, ND_P_SF_POOL);
     sf_set_key = nd_mmap(SF_SET_B);
+    nd_pool_note(sf_set_key, SF_SET_B, ND_P_SF_SET_KEY);
     sf_set_ep = nd_mmap(SF_SET_B);
+    nd_pool_note(sf_set_ep, SF_SET_B, ND_P_SF_SET_EP);
     // only the committer's bk_state_commit and ovl_seal touch the capture
     // set: the TL_PAR workers' forks leave it out, so its pages stay
     // writable (no copy-on-write fault per random cell)
@@ -899,6 +912,7 @@ var sfh_pc: u64;               // store/state.tl st_ahead's chunk of the ring (T
 @total @once fn sfh_init() -> u64 {
     if sfh_pool == 0 {
         sfh_pool = nd_mmap(SFH_POOL);
+        nd_pool_note(sfh_pool, SFH_POOL, ND_P_SFH_POOL);
         sfh_cap = SFH_CAP;
     }
     return 0;
@@ -1373,6 +1387,7 @@ fn ovl_mirror_init() -> u64 {
     sf_init();
     if sf_mlbuf == 0 {
         sf_mlbuf = nd_mmap(SF_MLBUF);
+        nd_pool_note(sf_mlbuf, SF_MLBUF, ND_P_SF_MLBUF);
     }
     return 0;
 }

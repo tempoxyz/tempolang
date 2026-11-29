@@ -98,6 +98,7 @@ fn spv_start() -> u64 {
         return 0;
     }
     spv_sb = nd_mmap(SPV_SB);
+    nd_pool_note(spv_sb, SPV_SB, ND_P_SPV_SB);
     spv_eh = nd_alloc(SPV_EH);
     ovl_mirror_init();
     flush();

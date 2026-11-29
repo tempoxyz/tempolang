@@ -82,7 +82,7 @@ var sn_cnc: u64;
     sn_kdst = nd_mmap(8 * SN_KB);
     sn_kout = nd_mmap(32 * SN_KB);
     sn_kcell = nd_mmap(8 * SN_KB);
-    sn_buf = nd_mmap(SN_BUF);
+    sn_buf = nd_mmap(SN_BUF); nd_pool_note(sn_buf, SN_BUF, ND_P_SN_BUF);
     sn_path = nd_alloc(4096);
     sn_tmp = nd_alloc(4096);
     sn_lpath = nd_alloc(4096);

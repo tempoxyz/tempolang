@@ -135,6 +135,7 @@ var fw_one: [u8; 8];
 fn fw_map() -> u64 {
     if fw_ring == 0 {
         fw_ring = nd_mmap_shared(FW_RING);
+        nd_pool_note(fw_ring, FW_RING, ND_P_FW_RING);
     }
     fw_nofile();
     return 0;
@@ -1604,8 +1605,11 @@ fn fw_child(armed: PdArmed) -> u64 {
         exit(0);
     }
     fw_ib = nd_mmap_shared(FW_IBT);
+    nd_pool_note(fw_ib, FW_IBT, ND_P_FW_IB);
     fw_ob = nd_mmap_shared(FW_OBT);
+    nd_pool_note(fw_ob, FW_OBT, ND_P_FW_OB);
     fw_sb = nd_mmap_shared(FW_SB);
+    nd_pool_note(fw_sb, FW_SB, ND_P_FW_SB);
     let i = 0;
     while i < FW_CN fuel FW_CN {
         fw_free[i] = FW_CN - 1 - i;

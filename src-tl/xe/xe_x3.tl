@@ -266,6 +266,7 @@ var x3_u_xblk: u64;                // executions x3_done counted
 @span(return, X3_ARB) fn x3_accm() -> u64 {
     if x3_accm_p == 0 {
         x3_accm_p = nd_mmap(X3_ARB);
+        nd_pool_note(x3_accm_p, X3_ARB, ND_P_X3_ACCM_P);
     }
     if x3_accm_p == 0 { exit(99); }
     return x3_accm_p;

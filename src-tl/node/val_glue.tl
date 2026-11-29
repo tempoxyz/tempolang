@@ -247,6 +247,53 @@ var vg_m_bt: [u8; 88] = " built txs/blocks/retry/empty/skip/early/cut/fee/expire
     return 0;
 }
 
+// The node's large mappings, each once (node/hex.tl's pool registry):
+// "node: pool <name> 0x<address> <bytes>". The ones the runtime maps
+// (the EVM's heap, the JSON scratch, the vote payload buffers) are noted
+// here; the rest are noted where they are mapped (nd_pool_note).
+var vg_m_npool: [u8; 16] = "node: pool ";
+@total fn vg_pools() -> u64 {
+    nd_pool_note(ev_fh, EV_FH, ND_P_EV_FH);
+    nd_pool_note(js_in, JS_CAP, ND_P_JS_IN);
+    nd_pool_note(js_scratch, JS_CAP, ND_P_JS_SCRATCH);
+    nd_pool_note(j_nodes, J_NODE_CAP * 32, ND_P_J_NODES);
+    nd_pool_note(j_hexc, J_NODE_CAP * 16, ND_P_J_HEXC);
+    nd_pool_note(j_stk, J_STACK_CAP * 8, ND_P_J_STK);
+    nd_pool_note(j_kids, J_STK_BYTES, ND_P_J_KIDS);
+    nd_pool_note(vpx_pay, VPX_BUF, ND_P_VPX_PAY);
+    nd_pool_note(vpx_buf, VPX_BUF, ND_P_VPX_BUF);
+    let i = 0;
+    while i < ND_PMAX fuel 64 {
+        if nd_pa[i] != 0 && nd_pp[i] == 0 {
+            nd_pp[i] = 1;
+            na_eputs(bufaddr(vg_m_npool), 11);
+            let k = 0;
+            while k < 32 fuel 32 {
+                let c = nd_pool_namec(nd_pt[i], k);
+                if c == 0 {
+                    break;
+                }
+                na_eput(c);
+                k = k + 1;
+            }
+            na_eput(32);
+            na_eput('0');
+            na_eput('x');
+            let a = nd_pa[i];
+            let d = 0;
+            while d < 12 fuel 12 {
+                na_eput(hex_nib((a >> (44 - 4 * d)) & 15));
+                d = d + 1;
+            }
+            na_eput(32);
+            na_enum(nd_pn[i]);
+            na_eput(10);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 @total fn vg_stats(force: u64) -> u64 {
     let now = sk_now_ms();
     if force == 0 {
@@ -258,6 +305,7 @@ var vg_m_bt: [u8; 88] = " built txs/blocks/retry/empty/skip/early/cut/fee/expire
         }
     }
     vg_last_stat = now;
+    vg_pools();
     na_eputs(vg_m_node, 16);
     na_eputs(vg_m_tip, 8);
     na_enum(vt_tip_num);

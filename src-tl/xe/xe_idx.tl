@@ -97,6 +97,7 @@ var xi_ready: u64;
 @span(return, XI_RB) fn xi_accm() -> u64 {
     if xi_acc == 0 {
         xi_acc = nd_mmap(XI_RB);
+        nd_pool_note(xi_acc, XI_RB, ND_P_XI_ACC);
     }
     if xi_acc == 0 { exit(99); }
     return xi_acc;

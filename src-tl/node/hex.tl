@@ -152,6 +152,130 @@
     return m;
 }
 
+// ---- named pools (the node's startup log of its large mappings) ----
+//
+// A large buffer mapped through nd_mmapt / nd_mmap_sharedt (or noted by the
+// validator with nd_pool_note for the ones the runtime maps) is recorded
+// with its tag: node/val_glue.tl's stats line prints each new one once,
+// "node: pool <name> <address> <bytes>", in every STATE_FILES mode, so a
+// mapping in /proc/<pid>/smaps (VMAs merge) can be named by its range.
+const ND_P_RS_MEM = 1;
+const ND_P_IMP_PX_MEM = 2;
+const ND_P_SF_POOL = 3;
+const ND_P_RJM_MEM = 4;
+const ND_P_FW_IB = 5;
+const ND_P_SFH_POOL = 6;
+const ND_P_RJC_MEM = 7;
+const ND_P_PR_DK = 8;
+const ND_P_FW_RING = 9;
+const ND_P_IMP_PX_KMEM = 10;
+const ND_P_CR_MAP = 11;
+const ND_P_XE_M = 12;
+const ND_P_XI_ACC = 13;
+const ND_P_SPV_SB = 14;
+const ND_P_SF_MLBUF = 15;
+const ND_P_IMP_RQ_BUF = 16;
+const ND_P_HD_OUT = 17;
+const ND_P_RJ_BUF = 18;
+const ND_P_PL_TMP = 19;
+const ND_P_X3_ACCM_P = 20;
+const ND_P_TF_LP = 21;
+const ND_P_PR_FX = 22;
+const ND_P_PL_RAW = 23;
+const ND_P_PXS_ARR = 24;
+const ND_P_FW_OB = 25;
+const ND_P_RCW_BASE = 26;
+const ND_P_XSV_RAWA = 27;
+const ND_P_SN_BUF = 28;
+const ND_P_SF_SET_KEY = 29;
+const ND_P_SF_SET_EP = 30;
+const ND_P_RW_BUF = 31;
+const ND_P_RW_ASM = 32;
+const ND_P_IMP_KEPT_LOGS = 33;
+const ND_P_RJC_META = 34;
+const ND_P_FW_SB = 35;
+const ND_P_EV_FH = 36;
+const ND_P_JS_IN = 37;
+const ND_P_JS_SCRATCH = 38;
+const ND_P_J_NODES = 39;
+const ND_P_J_HEXC = 40;
+const ND_P_J_STK = 41;
+const ND_P_J_KIDS = 42;
+const ND_P_VPX_PAY = 43;
+const ND_P_VPX_BUF = 44;
+const ND_P_ST_ATAB = 45;
+const ND_P_ST_ASLAB = 46;
+const ND_P_ST_STAB = 47;
+const ND_P_ST_SSLAB = 48;
+const ND_P_ST_CTAB = 49;
+const ND_P_ST_CSLAB = 50;
+const ND_P_ST_CBYTES = 51;
+const ND_P_MM_POOL = 52;
+const ND_PMAX = 64;
+const ND_PNAMES = 427;
+var nd_pnames: [u8; 427] = "|rs_mem|imp_px_mem|sf_pool|rjm_mem|fw_ib|sfh_pool|rjc_mem|pr_dk|fw_ring|imp_px_kmem|cr_map|xe_m|xi_acc|spv_sb|sf_mlbuf|imp_rq_buf|hd_out|rj_buf|pl_tmp|x3_accm_p|tf_lp|pr_fx|pl_raw|pxs_arr|fw_ob|rcw_base|xsv_rawa|sn_buf|sf_set_key|sf_set_ep|rw_buf|rw_asm|imp_kept_logs|rjc_meta|fw_sb|ev_fh|js_in|js_scratch|j_nodes|j_hexc|j_stk|j_kids|vpx_pay|vpx_buf|st_atab|st_aslab|st_stab|st_sslab|st_ctab|st_cslab|st_cbytes|mm_pool|";
+var nd_pa: [u64; 64];         // registered pools: address (0: a free entry), bytes, tag
+var nd_pn: [u64; 64];
+var nd_pt: [u64; 64];
+var nd_pp: [u8; 64];          // 1 once val_glue.tl printed the entry
+
+// Pool (a, n) under tag t, once, in the first free entry (none left: not
+// recorded).
+@total fn nd_pool_note(a: u64, n: u64, t: u64) -> u64 {
+    if a == 0 {
+        return 0;
+    }
+    let i = 0;
+    while i < ND_PMAX fuel 64 {
+        if nd_pa[i] == a && nd_pt[i] == t {
+            return 0;
+        }
+        if nd_pa[i] == 0 {
+            nd_pa[i] = a;
+            nd_pn[i] = n;
+            nd_pt[i] = t;
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// nd_mmap and nd_mmap_shared with the pool recorded under tag t.
+@total @span(return, n) fn nd_mmapt(n: u64, t: u64) -> u64 {
+    let p = nd_mmap(n);
+    nd_pool_note(p, n, t);
+    return p;
+}
+
+@total @span(return, n) fn nd_mmap_sharedt(n: u64, t: u64) -> u64 {
+    let p = nd_mmap_shared(n);
+    nd_pool_note(p, n, t);
+    return p;
+}
+
+// Byte k of tag t's name (0 past its end): the names are "|" separated in
+// tag order.
+@total fn nd_pool_namec(t: u64, k: u64) -> u64 {
+    let i = 0;
+    let w = 0;
+    while i < ND_PNAMES && w < t fuel 427 {
+        if nd_pnames[i] == '|' {
+            w = w + 1;
+        }
+        i = i + 1;
+    }
+    let j = wadd(i, k);
+    if w != t || k >= 32 || j >= ND_PNAMES {
+        return 0;
+    }
+    let c = nd_pnames[j];
+    if c == '|' {
+        return 0;
+    }
+    return c;
+}
+
 // The process ids forked workers compare to find their parent gone.
 @total fn nd_getpid() -> u64 { return syscall6(39, 0, 0, 0, 0, 0, 0); }
 @total fn nd_getppid() -> u64 { return syscall6(110, 0, 0, 0, 0, 0, 0); }

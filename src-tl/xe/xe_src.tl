@@ -77,6 +77,7 @@ var xsv_n_snd: u64;                  // v0: senders the feed found
     xsv_ready_once = 1;
     xsv_slab = nd_mmap(XSV_SLAB);
     xsv_rawa = nd_mmap(XSV_RAWB);
+    nd_pool_note(xsv_rawa, XSV_RAWB, ND_P_XSV_RAWA);
     let i = 0;
     while i < XSV_N fuel XSV_N {
         xsv_free[i] = XSV_N - 1 - i;

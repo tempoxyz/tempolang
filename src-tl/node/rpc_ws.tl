@@ -146,7 +146,9 @@ var rw_m_var2: [u8; 128] = "`, expected one of `newHeads`, `logs`, `newPendingTr
         return 0;
     }
     rw_buf = nd_mmap(RW_BUFN);
+    nd_pool_note(rw_buf, RW_BUFN, ND_P_RW_BUF);
     rw_asm = nd_mmap(RW_BUFN);
+    nd_pool_note(rw_asm, RW_BUFN, ND_P_RW_ASM);
     rw_id = nd_mmap(RW_IDN);
     rw_json = nd_mmap(RW_JSN);
     rw_nb = nd_mmap(RW_NB);

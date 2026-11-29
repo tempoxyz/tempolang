@@ -59,12 +59,14 @@ var rjc_fills: u64;
         return 0;
     }
     rjc_mem = nd_mmap(RJC_CAP);
+    nd_pool_note(rjc_mem, RJC_CAP, ND_P_RJC_MEM);
     rjc_at = nd_mmap(RJC_IDXB);
     rjc_len = nd_mmap(RJC_IDXB);
     rjc_off = nd_mmap(RJC_IDXB);
     rjc_fb = nd_mmap(RJC_FBB);
     rjc_tab = nd_mmap(RJC_TABB);
     rjc_meta = nd_mmap(RJC_METAN);
+    nd_pool_note(rjc_meta, RJC_METAN, ND_P_RJC_META);
     return 0;
 }
 

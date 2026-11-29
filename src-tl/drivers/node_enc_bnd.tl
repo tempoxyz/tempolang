@@ -83,6 +83,7 @@ var neb_nm: [u8; 152] = "tx      decoded canon   big     runs    classed n_none 
     hd_init();
     mp_enable();
     rcw_base = nd_mmap_shared(RCW_RING);
+    nd_pool_note(rcw_base, RCW_RING, ND_P_RCW_BASE);
     if argc() > 1 {
         neb_argv(1);
         eb_fault = wsub(neb_arg[0], 48);

@@ -211,7 +211,7 @@ fn pl_init() -> u64 {
     if pl_gpct > 100 {
         pl_gpct = 100;
     }
-    pl_raw = nd_mmap(PL_N * PL_SMALL);
+    pl_raw = nd_mmap(PL_N * PL_SMALL); nd_pool_note(pl_raw, PL_N * PL_SMALL, ND_P_PL_RAW);
     pl_hx = nd_mmap(PL_HN * 8);
     pl_sx = nd_mmap(PL_HN * 8);
     pl_ax = nd_mmap(PL_HN * 8);
@@ -2467,7 +2467,7 @@ var pl_zero: [u8; 32];
 // types without one of their own (keep_gp 0).
 @once fn pl_pending_form(at: u64, keep_gp: u64) -> u64 {
     if pl_tmp == 0 {
-        pl_tmp = nd_mmap(RJ_CAP);
+        pl_tmp = nd_mmap(RJ_CAP); nd_pool_note(pl_tmp, RJ_CAP, ND_P_PL_TMP);
     }
     let p = rj + at;
     let e = rj + rj_n;

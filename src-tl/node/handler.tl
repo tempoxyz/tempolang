@@ -67,6 +67,7 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
     hd_b = nd_alloc(512);
     hd_mc = nd_mmap(HD_MC_BYTES);
     hd_out = nd_mmap(HD_OUTCAP);
+    nd_pool_note(hd_out, HD_OUTCAP, ND_P_HD_OUT);
     hd_a_fm = nd_alloc(32);
     hd_a_path = nd_alloc(32);
     hd_a_ousd = nd_alloc(32);
