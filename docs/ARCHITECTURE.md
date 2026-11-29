@@ -2987,6 +2987,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/r3.tl` | `r3_wp` | r3_wp0 is 0 or the 4096-byte private page r3s_wof made in r3_respawn (its only assignment); halts on 0 |
 | `src-tl/store/r3.tl` | `r3_sh` | r3_sh0 is 0 or the R3_SHB-byte shared mapping r3s_shm made in r3_start (its only assignment); halts on 0 |
 | `src-tl/store/r3.tl` | `r3_pool` | r3_pw is a global array of R3_PW words, R3_PB bytes: its address (an argument naming a global array passes its address) maps R3_PB bytes |
+| `src-tl/store/r3.tl` | `r3_lmj_call` | calls r3_lmj, generated once by r3_lmj_build in the process that starts r3 and never rewritten, only when it is not 0, with d below 256 in the top byte of the user address ln: it reads only ln[0, 96) and writes only w[49, 169), and returns 0 or len << 16 plus 76 or 77, the message being len bytes from there |
 | `src-tl/store/r3.tl` | `r3_bmj_call` | calls r3_bmj, generated once by r3_bmj_build in the process that starts r3 and never rewritten, only when it is not 0: it reads only xn[0, 768) and writes only w[5, 537), and returns 0 or len << 16 plus 5 or 6, the message being len bytes from w + 5 or w + 6 |
 | `src-tl/store/r3.tl` | `r3_wse` | r3_wsb is 0 or the R3_WSE * r3_wscap-byte shared mapping r3_ws_attach was given (its contract; r3_wscap a power of two, both set only there, before the workers fork); i is masked by r3_wscap - 1; halts on 0 |
 | `src-tl/store/r3.tl` | `r3_kte` | r3_ktb is 0 or the R3_WSKE * r3_ktcap-byte shared mapping r3_ws_attach was given (its contract; r3_ktcap a power of two, both set only there, before the workers fork); kid is masked by r3_ktcap - 1; halts on 0 |
@@ -3000,8 +3001,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/r3_sys.tl` | `r3s_wake` | raw syscall: futex(a, FUTEX_WAKE, all) on the 8-byte word at a (its declared span) |
 | `src-tl/store/r3_sys.tl` | `r3s_reap` | raw syscall: wait4(pid, NULL, nohang ? WNOHANG : 0, NULL): no buffers |
 | `src-tl/store/r3_sys.tl` | `r3s_kill` | raw syscall: kill(pid, sig): no buffers |
-| `src-tl/store/r3_sys.tl` | `r3s_huge` | raw syscall: madvise(a, n, MADV_HUGEPAGE) on the caller's n-byte span at a: a hint that changes no contents |
-| `src-tl/store/r3_sys.tl` | `r3s_populate` | raw syscall: madvise(a, n, MADV_POPULATE_WRITE) on the caller's n-byte span at a: faults the pages in (zero, as they were); its result is ignored |
+| `src-tl/store/r3_sys.tl` | `r3s_madv` | raw syscall: madvise(a, n, advice) on the caller's n-byte span at a, advice MADV_HUGEPAGE (14, a hint) or MADV_POPULATE_WRITE (23, the pages faulted in, zero as they were) from its two callers below: no contents change; its result is ignored |
 | `src-tl/store/simdisk.tl` | `sd_alloc` | arena_alloc halts when the arena is full, and gives n zeroed bytes |
 | `src-tl/store/simdisk.tl` | `sd_at` | sd_mem maps sd_memsz bytes once sd_init set both (sd_alloc's n-byte span, never freed); sd_mem != 0, off <= sd_memsz and k <= sd_memsz - off are checked (halts otherwise), so sd_mem + off maps k bytes |
 | `src-tl/store/simdisk.tl` | `sd_bread` | p is a raw page address from the caller's bufs word array; sd_get_batch's contract is that every bufs[i] has SD_BPAGE bytes |

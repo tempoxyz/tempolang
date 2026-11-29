@@ -26,7 +26,11 @@
 #    length, empty children in every position, the node at a page's end
 #    before a PROT_NONE page, guard bytes around the message slot);
 #    canaries 15 (a wrong word move) and 16 (a wrong long-header
-#    threshold) must fail;
+#    threshold) must fail; and the generated leaf encoder (r3_lmj) against
+#    r3_leaf_loop (random keys, depths 1..64, values of 1..176 bytes over
+#    garbage tails, the leaf's 96 bytes before a PROT_NONE page, guard
+#    bytes outside [49, 169)): canaries 17 (a wrong hex-prefix nibble) and
+#    18 (the value a byte off) must fail;
 #  - the pinned genesis roots (tests/store/vectors/state_roots.txt:
 #    mainnet, sepolia, holesky, tempo presto, moderato, dev) through
 #    store/drivers/r3_lines.tl, inline and with 4 workers.
@@ -154,9 +158,9 @@ done
 # the generated branch encoder against the loop; canaries 15 and 16
 for s in 1 2 3; do
     out=$(timeout 120 "$T/bmj" $s 20000 0 2>&1); rc=$?
-    case "$out" in *" bad=0"*) [ $rc -eq 0 ] || { echo "r3 FAIL bmj rc=$rc seed=$s: $out"; fail=1; } ;; *) echo "r3 FAIL bmj rc=$rc seed=$s: $out"; fail=1 ;; esac
+    case "$out" in *" bad=0 "*" lbad=0"*) [ $rc -eq 0 ] || { echo "r3 FAIL bmj rc=$rc seed=$s: $out"; fail=1; } ;; *) echo "r3 FAIL bmj rc=$rc seed=$s: $out"; fail=1 ;; esac
 done
-for c in 15 16; do
+for c in 15 16 17 18; do
     timeout 120 "$T/bmj" 1 20000 $c >/dev/null 2>&1; rc=$?
     if [ $rc -eq 0 ]; then echo "r3 FAIL canary $c (bmj) was not caught"; fail=1; fi
 done
@@ -176,5 +180,5 @@ while read -r name root; do
         [ $rc -eq 0 ] || { echo "r3 FAIL genesis $name R=$r: $out (want $root)"; fail=1; }
     done
 done < tests/store/vectors/state_roots.txt
-[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges), 17 canaries caught, branch encoder vs loop, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
+[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges), 19 canaries caught, branch and leaf encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
 exit $fail

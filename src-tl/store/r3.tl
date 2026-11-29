@@ -1591,6 +1591,21 @@ var r3_ml1: u64;
     if d > 64 {
         return r3_halt(R3_HALT + 37);
     }
+    if r3_lmj != 0 {
+        let rv = r3_lmj_call(mpt_sl(r3_pool(), R3_PB, r3_bo(id, 0), 96), mpt_sl(buf, cap, base, 640), d);
+        if rv != 0 {
+            r3_ml1 = rv >> 16;
+            return base + (rv & 255);
+        }
+    }
+    return r3_leaf_loop(buf, cap, base, id, d);
+}
+
+// The same message in tl (any leaf).
+@span(buf, cap) fn r3_leaf_loop(buf: u64, cap: u64, base: u64, id: u64, d: u64) -> u64 {
+    if d > 64 {
+        return r3_halt(R3_HALT + 37);
+    }
     let w = mpt_sl(buf, cap, base, 640);
     let ln = r3_nd(id);
     let h = load64(ln);
@@ -1642,6 +1657,129 @@ var r3_ml1: u64;
     let s = r3_wrap(buf, cap, base + ps, pl);
     r3_ml1 = wadd(pl, wsub(base + ps, s));
     return s;
+}
+
+// ---- a leaf's message as generated code ----
+//
+// r3_lmj(ln | d << 56, w): the leaf at ln (its first 96 bytes: header, key,
+// 56 bytes of value) at depth d, into the 640-byte message slot w, as
+// r3_leaf_loop lays it out, for the usual leaf: d <= 62 (a path of two
+// nibbles or more) and a value of 2..55 bytes. It stores the key's 4 words
+// (byte swapped) so key byte a = (d + 1) / 2 lands at w + 80, the
+// hex-prefix byte at w + 79 (20, or 3 and the key's nibble d when d is
+// odd: the low nibble of the key byte the store left there), the path
+// string's header a1 - a at w + 78, the value's header 80 + vl at w + 112 -
+// a and the value as 7 whole words after it (bytes past vl are scratch),
+// then the list header (c0 + len, or f8 len) before w + 78, and returns
+// (length << 16) | the first byte's offset (77 or 76); any other leaf
+// returns 0 and r3_leaf_loop encodes it. It reads only ln[0, 96) and
+// writes only w[49, 169) (a <= 31). Registers: rdi ln (d in its top byte
+// until the entry splits it off), rsi w, rdx w - a, rcx and rax scratch.
+// Built with r3_bmj, called only through r3_lmj_call; store/drivers/
+// r3_bmj_dst.tl checks it against r3_leaf_loop (canaries 17 and 18 plant
+// a wrong hex-prefix nibble and a value one byte off).
+var r3_lmj: u64;          // its entry (0: not built; r3_leaf_loop then)
+
+fn r3_lmj_build() -> u64 {
+    let f = xj_begin();
+    // rcx = d = rdi >> 56; rdi = ln; d > 62: fail
+    xj_asm_rr64(XJ_MOV, 1, 7);
+    xj_asm_sh64(XJ_SHR, 1, 56);
+    xj_asm_sh64(XJ_SHL, 7, 8);
+    xj_asm_sh64(XJ_SHR, 7, 8);
+    xj_asm_cmpi64(1, 62);
+    let f1 = xjk_fwd(0x87);
+    // rax = vl; vl < 2 or vl > 55: fail
+    xj_asm_m64(XJ_MOV + 2, 0, 7, 0);
+    xj_asm_sh64(XJ_SHR, 0, 48);
+    xj_asm_cmpi64(0, 2);
+    let f2 = xjk_fwd(0x82);
+    xj_asm_cmpi64(0, 55);
+    let f3 = xjk_fwd(0x87);
+    // rdx = w - a, a = (d + 1) >> 1; rcx = d & 1
+    xj_asm_rr64(XJ_MOV, 2, 1);
+    xj_asm_addi64(2, 1);
+    xj_asm_sh64(XJ_SHR, 2, 1);
+    xj_asm_rr64(XJ_MOV, 0, 6);
+    xj_asm_rr64(XJ_SUB, 0, 2);
+    xj_asm_rr64(XJ_MOV, 2, 0);
+    xj_alui64(4, 1, 1);
+    // the key's words, byte swapped, at w - a + 80
+    let k = 0;
+    while k < 4 fuel 4 {
+        xj_asm_m64(XJ_MOV + 2, 0, 7, 8 + (k << 3));
+        xj_asm_bswap64(0);
+        xj_asm_m64(XJ_MOV, 0, 2, 80 + (k << 3));
+        k = k + 1;
+    }
+    // the hex-prefix byte: 3 and the key's nibble d (odd d), else 20
+    xj_asm_test64(1, 1);
+    let je = xjk_fwd(0x84);
+    xj_b(0x0f); xj_b(0xb6); xj_modrm_m(0, 6, 79);
+    if r3_canary != 17 {
+        xj_alui64(4, 0, 15);
+    }
+    xj_asm_ori64(0, 0x30);
+    xj_b(0x88); xj_modrm_m(0, 6, 79);
+    let jd = xjk_fwd5(0xe9);
+    xjk_land(je);
+    xj_b(0xc6); xj_modrm_m(0, 6, 79); xj_b(0x20);
+    xjk_land5(jd);
+    // a1 - a = (w - a) - w + a1 at w + 78
+    xj_asm_rr64(XJ_MOV, 0, 2);
+    xj_asm_rr64(XJ_SUB, 0, 6);
+    xj_asm_addi64(0, 0xa1);
+    xj_b(0x88); xj_modrm_m(0, 6, 78);
+    // rcx = vl; 80 + vl at w - a + 112, the value's 7 words after it
+    xj_asm_m64(XJ_MOV + 2, 1, 7, 0);
+    xj_asm_sh64(XJ_SHR, 1, 48);
+    xj_asm_rr64(XJ_MOV, 0, 1);
+    xj_asm_addi64(0, 0x80);
+    xj_b(0x88); xj_modrm_m(0, 2, 112);
+    let vo = 113;
+    if r3_canary == 18 {
+        vo = 114;
+    }
+    k = 0;
+    while k < 7 fuel 7 {
+        xj_asm_m64(XJ_MOV + 2, 0, 7, 40 + (k << 3));
+        xj_asm_m64(XJ_MOV, 0, 2, vo + (k << 3));
+        k = k + 1;
+    }
+    // rax = payload length = (w - a) - w + vl + 35
+    xj_asm_rr64(XJ_MOV, 0, 2);
+    xj_asm_rr64(XJ_SUB, 0, 6);
+    xj_asm_rr64(XJ_ADD, 0, 1);
+    xj_asm_addi64(0, 35);
+    xj_asm_cmpi64(0, 55);
+    let ja = xjk_fwd(0x87);
+    // c0 + len at w + 77
+    xj_asm_rr64(XJ_MOV, 1, 0);
+    xj_asm_addi64(1, 0xc0);
+    xj_b(0x88); xj_modrm_m(1, 6, 77);
+    xj_asm_addi64(0, 1);
+    xj_asm_sh64(XJ_SHL, 0, 16);
+    xj_asm_ori64(0, 77);
+    xj_asm_ret();
+    // f8 len at w + 76
+    xjk_land(ja);
+    xj_b(0xc6); xj_modrm_m(0, 6, 76); xj_b(0xf8);
+    xj_b(0x88); xj_modrm_m(0, 6, 77);
+    xj_asm_addi64(0, 2);
+    xj_asm_sh64(XJ_SHL, 0, 16);
+    xj_asm_ori64(0, 76);
+    xj_asm_ret();
+    xjk_land(f1);
+    xjk_land(f2);
+    xjk_land(f3);
+    xj_asm_rr32(XJ_XOR, 0, 0);
+    xj_asm_ret();
+    xj_end();
+    return f;
+}
+
+@trusted("calls r3_lmj, generated once by r3_lmj_build in the process that starts r3 and never rewritten, only when it is not 0, with d below 256 in the top byte of the user address ln: it reads only ln[0, 96) and writes only w[49, 169), and returns 0 or len << 16 plus 76 or 77, the message being len bytes from there") @span(ln, 96, w, 640) fn r3_lmj_call(ln: u64, w: u64, d: u64) -> u64 {
+    return rt_call2(r3_lmj, ln | ((d & 255) << 56), w);
 }
 
 // ---- a branch's message as generated code (x86-64, crypto/x86_jit.tl) ----
@@ -3965,6 +4103,9 @@ var r3_wss: u64;           // write-set entries skipped by kind (not a slot: the
     keccak_use_jit();
     if r3_bmj == 0 {
         r3_bmj = r3_bmj_build();
+    }
+    if r3_lmj == 0 {
+        r3_lmj = r3_lmj_build();
     }
     return r3_respawn(r, inline, flush_ops);
 }
