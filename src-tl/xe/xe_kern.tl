@@ -345,11 +345,11 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 // xe_seen_find within XE_SK cells: the cell holding hash h + 1, 0 when
 // absent, or XE_SRUN when the XE_SK cells from its home hold other hashes.
 // Budget: the static bound rounded up, the largest over the builds that
-// link it (at 644dd582's compiler: 1,407 in the kernel bench and tests,
-// 2,271 in the node's and the offline builder's: XE_SK cells, ~44-71 each,
+// link it (at 49cb677b's compiler: 1,407 in the kernel bench and tests,
+// 2,239 in the node's and the offline builder's: XE_SK cells, ~44-70 each,
 // a tag match on every one, its one callee xe_eq32 42; 2,978 / 3,298
 // before 13034ada's codegen). Cost-model target ~60 (1.3-1.7 cells).
-@insns(2300) @total @span(m, XE_BYTES, h, 32) fn xe_seen_kfind(m: u64, h: u64) -> u64 {
+@insns(2250) @total @span(m, XE_BYTES, h, 32) fn xe_seen_kfind(m: u64, h: u64) -> u64 {
     let h0 = load64(h);
     let tag = h0 >> 22;
     let i = tag & XE_SMASK;
@@ -375,10 +375,10 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 
 // xe_seen_put within XE_SK cells: 0 when done, or XE_SRUN with nothing
 // written when the XE_SK cells from its home hold other hashes.
-// Budget: the static bound rounded up (at 644dd582: 1,670 in the kernel
-// bench, 2,380 in the node's: XE_SK cells, ~52-74 each; 3,654 / 4,038
+// Budget: the static bound rounded up (at 49cb677b: 1,670 in the kernel
+// bench, 2,379 in the node's: XE_SK cells, ~52-74 each; 3,654 / 4,038
 // before 13034ada). Target ~60.
-@insns(2400) @total @span(m, XE_BYTES, h, 32) @pre(pos < XE_RN) fn xe_seen_kput(m: u64, h: u64, pos: u64, ex: u64) -> u64 {
+@insns(2390) @total @span(m, XE_BYTES, h, 32) @pre(pos < XE_RN) fn xe_seen_kput(m: u64, h: u64, pos: u64, ex: u64) -> u64 {
     let h0 = load64(h);
     let tag = h0 >> 22;
     let i = tag & XE_SMASK;
@@ -410,10 +410,10 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 // empty cell, else where it stopped, (hole + 1) | j << 32, for
 // xe_seen_drun to finish (until then the run is mid-shift: nothing may
 // probe it).
-// Budget: the static bound rounded up (at 644dd582: 1,282 in the kernel
-// bench, 1,570 in the node's: XE_SK cells, 40-49 each; 2,084 / 2,276
+// Budget: the static bound rounded up (at 49cb677b: 1,250 in the kernel
+// bench, 1,506 in the node's: XE_SK cells, 40-47 each; 2,084 / 2,276
 // before 13034ada). Target ~40 (the run past a cell is ~0.7 cells).
-@insns(1600) @total @span(m, XE_BYTES) @pre(i < XE_SCAP) fn xe_seen_kdel(m: u64, i: u64) -> u64 {
+@insns(1510) @total @span(m, XE_BYTES) @pre(i < XE_SCAP) fn xe_seen_kdel(m: u64, i: u64) -> u64 {
     let hole = i;
     let j = (i + 1) & XE_SMASK;
     let n = 0;
@@ -711,13 +711,13 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 // transaction (parts=7 less parts=0 unchanged at 997).
 // target 1,100 (1,005 measured: xe_cg's parts=7 less parts=0); the budget
 // is the static bound rounded up, the largest over the builds that link it
-// (at 644dd582's compiler: 6,617 in the kernel bench and tests, 9,567 in
+// (at 49cb677b's compiler: 6,543 in the kernel bench and tests, 9,425 in
 // the node's and the offline builder's, every callee bounded, the largest
 // the probes below; 13,307 / 14,675 before 13034ada's codegen): the
 // straight-line transaction (~1,850, the bound before the seen probes'
 // cap) plus two xe_seen_kfind, one xe_seen_kdel and one xe_seen_kput at
 // XE_SK cells each. A probe past XE_SK cells is xe_tx1's (off this budget).
-@insns(9600) @total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
+@insns(9450) @total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
     let mi = m + XE_MISC;
     let parts = load64(mi + XM_PARTS);
     let a0 = load64(r + XR_IDX);
@@ -1237,9 +1237,9 @@ const XE_PFR_K = 1;
 // Close the block: the fee manager's balance and collected fees in every
 // fee token, and the ring pointer, into the write set at w + wo (at most
 // 2 * XE_NTOK + 1 entries); returns the new offset.
-// measured ~200 (static bound 377 in the node's build at 644dd582, 329 in
+// measured ~200 (static bound 369 in the node's build at 49cb677b, 321 in
 // the kernel bench; 532 before 13034ada)
-@insns(400) @total @span(m, XE_BYTES, w, XE_WSB) @pre(wo <= XE_WSL_CL) fn xe_close(m: u64, w: u64, wo: u64) -> u64 {
+@insns(375) @total @span(m, XE_BYTES, w, XE_WSB) @pre(wo <= XE_WSL_CL) fn xe_close(m: u64, w: u64, wo: u64) -> u64 {
     let mi = m + XE_MISC;
     let fm = load64(mi + XM_FM);
     let o = wo;
