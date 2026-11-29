@@ -26,3 +26,8 @@ fn sr3_rebase() -> u64 {
 @total fn sr3_mm_cur() -> u64 {
     return 0;
 }
+
+// st_img_ready (node/snap.tl's image check).
+@total fn sr3_img_ready() -> u64 {
+    return st_img_ready();
+}

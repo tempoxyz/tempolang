@@ -870,6 +870,13 @@ fn sr3_mm_cur() -> u64 {
     return sr3_mm_root();
 }
 
+// node/snap.tl's image check: the image holds the tries, which r3's roots
+// leave behind, so they are brought to the root first.
+fn sr3_img_ready() -> u64 {
+    sr3_mm_cur();
+    return st_img_ready();
+}
+
 // sr3_mm_cur right after a root (no dirty record): the catch-up.
 fn sr3_mm_root() -> u64 {
     sr3_n_cur = wadd(sr3_n_cur, 1);
