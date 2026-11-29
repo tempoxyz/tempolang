@@ -234,7 +234,7 @@ const TZ_RC_NREG = TZ_GPRS - TZ_GPR_RESERVED;   // 8
 // A local is kept in a register only when its weighted uses exceed this.
 // Derived: caching one costs a save and a restore (TZ_C_STORE + TZ_C_LOAD,
 // 83) and saves about a load a use (TZ_C_LOAD, 33): break-even above
-// TZ_RC_MIN_DERIVED = 2 uses. Hand-tuned 3; 2 pending A/B.
+// TZ_RC_MIN_DERIVED = 2 uses. Hand-tuned 3; derived 2 trips @insns budgets (bench box, Nov 29): kept 3.
 const TZ_RC_MIN_DERIVED = (TZ_C_STORE + TZ_C_LOAD) / TZ_C_LOAD;
 const TZ_RC_MIN = 3;
 
@@ -245,7 +245,7 @@ const TZ_RC_MIN = 3;
 // rc_use weighs a use by 1 << (TZ_LOOP_W_LOG2 x enclosing loops): the
 // expected trip count of a loop whose bound is not used. Hand-tuned 1 (2x a
 // loop); the common static estimate is 32 trips (LLVM's
-// BranchProbabilityInfo loop back-edge weights 124:4), log2 5, pending A/B.
+// BranchProbabilityInfo loop back-edge weights 124:4), log2 5; k=2/3: replay -1.05%/-1.59% (Nov 29), kept 1.
 // TZ_LOOP_W_CAP caps the shift so the weighted counts stay far below 2^63.
 const TZ_LOOP_W_LOG2 = 1;
 const TZ_LOOP_W_DERIVED = 5;
@@ -258,11 +258,11 @@ const TZ_LOOP_W_CAP = 30;
 // argument's store, mov rsp, pop, ret; call and the depth update), more
 // with saved registers. TZ_IL_SMALL (inlined anywhere): hand-tuned 128;
 // the body that costs no more than its call is TZ_IL_SMALL_DERIVED = 12
-// tokens, pending A/B (inlining also folds constants and keeps locals in
+// tokens (12 and 64 trip @insns budgets; 192: replay noise, xe_kern +5%, i-cache +1% (Nov 29); kept 128; inlining also folds constants and keeps locals in
 // the caller's registers, which this does not price). TZ_IL_MAX (inlined
 // inside a loop): hand-tuned 256 (about 280 instructions, 1.5 KiB); the
 // machine gives only a ceiling, a loop with its inlined bodies inside the
-// op cache: TZ_OPCACHE / 1.09, about 6,300 tokens.
+// op cache: TZ_OPCACHE / 1.09, about 6,300 tokens. 512: ft_budget +2.1%, no saving measured (Nov 29); kept 256.
 const TZ_IL_SMALL = 128;
 const TZ_IL_SMALL_DERIVED = 12;
 const TZ_IL_MAX = 256;

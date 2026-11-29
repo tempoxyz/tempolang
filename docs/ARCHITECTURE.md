@@ -6286,8 +6286,21 @@ word-wise and vector compares and moves, the cost and latency of each ymm form t
 vmovdqu load and store, vptest, vpxor, vpor, vpcmpeqb, vpmovmskb, in ymm and xmm; tz_f_cost, tz_f_lat, from uops.info's
 ZEN4 measurements), TZ_L1I and TZ_FETCH (32 bytes a cycle; tl0c aligns no
 function or loop), and tz_lat(k), each class's latency beside tz_cost(k). The *_DERIVED values are not
-used: each replaces its hand-tuned value only after a same-box A/B. Moving the constants here left
+used: each replaces its hand-tuned value only after a same-box A/B. Measured on the bench box
+(docs/PERF.md, Nov 29): TZ_RC_MIN 2 and TZ_IL_SMALL 12 or 64 trip @insns budgets; TZ_LOOP_W_LOG2 2 and 3
+lose 1.05% and 1.59% on replay; TZ_IL_SMALL 192 is replay noise with the xe kernel 5% slower; TZ_IL_MAX
+512 adds instructions; every hand-tuned value stays. Moving the constants here left
 every ELF byte-identical (docs/PERF.md).
+
+Checking the model against the box: scripts/bench-box/model-check.sh <ref> replays ab.sh's synth chain
+into that ref's follower under perf stat and perf record (cycles:u, instructions:u, branch-misses:u,
+L1-dcache-load-misses:u), classes every sampled instruction with this file's TZ_K_* map and prices it
+with its TZ_C_* costs (scripts/bench-box/zen4-model.awk, over objdump of the ELF and tlc build0 syms),
+and prints per function and per class the model's cycles next to the measured ones, with branch and
+L1D misses per thousand instructions; scripts/bench-box/class-mix.sh gives the same pricing statically
+(every function's class mix and model CPI, no counters), which agrees with build0 insns' cyc/ins.
+The model is an issue bound: it prices no cache miss, mispredict or dependency chain, so its error by
+class says which of those to add.
 
 #### Pipelined building
 
