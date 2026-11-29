@@ -40,10 +40,9 @@ var rh_n_conn: u64;
 var rh_pre: u64;              // request bytes already in rh_buf (rh_serve)
 var rh_pf1: [u8; 8];         // rh_ready's pollfd
 
-// The calls into node/rpc_workers.tl, which is not checked yet, each a
-// one-line audited forwarder.
-@trusted("node/rpc_workers.tl's rwp_req (@legacy, not checked yet)") fn rhl_req(fd: u64, n: u64, hlen: u64, p: u64, pn: u64) -> u64 { return rwp_req(fd, n, hlen, p, pn); }
-@trusted("node/rpc_workers.tl's rwp_poll_done (@legacy, not checked yet)") fn rhl_poll_done(p: u64) -> u64 { return rwp_poll_done(p); }
+// rwp_req's head-only call passes p 0 with pn 0, which its span cannot
+// state: one audited forwarder.
+@trusted("node/rpc_workers.tl's rwp_req, @span(p, pn): p is 0 with pn 0 when only the head was read, else the request body's clen bytes inside rh_buf") fn rhl_req(fd: u64, n: u64, hlen: u64, p: u64, pn: u64) -> u64 { return rwp_req(fd, n, hlen, p, pn); }
 
 // A listening TCP socket on rh_addr:port (SO_REUSEADDR, backlog 65535,
 // which the kernel caps at net.core.somaxconn): its fd + 1, 0 when it
@@ -227,7 +226,7 @@ fn rh_step(sin: u64, ms: u64) -> u64 {
     if sk_bad(r) || r == 0 {
         return 0;
     }
-    rhl_poll_done(bufaddr(rh_pfd) + 16);
+    rwp_poll_done(bufaddr(rh_pfd) + 16);
     let pi = nk;
     while pi < nh && pi < RH_PN fuel RH_PN {
         if ((mem_ld64(bufaddr(rh_pfd), RH_PN, pi) >> 48) & 65535) != 0 {
