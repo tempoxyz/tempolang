@@ -4510,9 +4510,8 @@ fn node_idle(now: u64) -> u64 {
 // validator fed through its RPC (the load harness's: one validator, no "M"
 // line) builds every proposal when it is due: with speculative builds there
 // (vg_fed alone) a txgen tip20 load fell from 34.7k to 3.6k tx/s, blocks
-// of ~600 transactions with the leader waiting ~250 ms a block: each child
-// took the mempool before the ready ring was drained (vg_spec_drain now
-// drains it first) and built slowly (c6412a3a). vg_spec_rpc's @pre(n > 1) makes
+// of ~600 transactions with the leader waiting ~250 ms a block (why the
+// child's blocks starve is open). vg_spec_rpc's @pre(n > 1) makes
 // the RPC pool's gate without the count error 72 (bugrev/spec_lone_rpc).
 @total fn vg_spec_fed() -> u64 {
     if mp_fd != 0 {
@@ -4607,52 +4606,8 @@ fn vg_spec_run() -> u64 {
     sx_participant_pk(vd_me, vgc_v32(VT_N + 1));
     vt_build_ms = vg_build_ms;
     vt_sel_ms = vg_sel_ms;
-    mp_poll(sk_now_ms());
-    vg_spec_drain();
-    return vg_sp_go(bufaddr(vg_sp_par), sk_now_ms());
-}
-
-// The ready ring drained into the builder's mempool before a speculative
-// build takes it (TL_SPLITVAL's consensus process). A forked child selects
-// from the mempool as the fork left it, and the validator pumps the ring
-// only between network polls (node_intake: one SPV_PUMP_US slice a turn),
-// so what arrived while it waited out the previous child in vt_node_propose
-// (node/propose.tl pr_fx_take naps until the child is done, ~250 ms of a
-// full block) was still in the ring when the next child forked, right after
-// that proposal (its cadence time had passed): the child built the one
-// slice pumped since, and the next block waited for the cadence. A lone
-// RPC-fed validator with forked builds proposed every other block with
-// 416-1,833 transactions against ~8,000 for the one before (tests/node/
-// pipe_devnet's genesis at ~22k tx/s offered); with the child's builds also
-// slow (the warm build's stale generation, c6412a3a) every block was the
-// slice: ~600 transactions, 3,165 tx/s at 150k offered on 87be2bab against
-// 34,812 without speculative builds. At most VG_SP_DRAIN_US; vg_sp_dn the
-// records the last drain took (the P line's sd=).
-const VG_SP_DRAIN_US = 25000;
-var vg_sp_dn: u64;
-fn vg_spec_drain() -> u64 {
-    vg_sp_dn = 0;
-    if spv_role != 1 {
-        return 0;
-    }
-    let k0 = spv_n_take;
-    let t0 = imp_now_us();
-    let i = 0;
-    while i < 64 fuel 64 {
-        i = i + 1;
-        // 2: the slice ended with records left
-        if spv_pump(sk_now_ms()) != 2 || imp_now_us() >= wadd(t0, VG_SP_DRAIN_US) {
-            break;
-        }
-    }
-    vg_sp_dn = wsub(spv_n_take, k0);
-    return vg_sp_dn;
-}
-
-// The speculative build on par, once the ready ring was drained
-// (@after(vg_spec_drain): a path that forks the child or builds without the
-// drain is 132, bugrev/spec_undrained): forked (pr_fork) or here.
-@after(vg_spec_drain) @span(par, 32) fn vg_sp_go(par: u64, now: u64) -> u64 {
+    let now = sk_now_ms();
+    mp_poll(now);
     if vg_spec == 2 {
         vpx_wm_tick();               // TL_WARM_BUILD: the workers the child builds on
         flush();
@@ -5008,7 +4963,6 @@ var vg_k_send: [u8; 8] = "send_us";
 var vg_k_oc: [u8; 8] = "oc_us";
 var vg_k_pace: [u8; 8] = "pace_ms";
 var vg_k_hs: [u8; 8] = "hs_ms";
-var vg_k_sd: [u8; 8] = "sd";
 var vg_k_pa: [u8; 8] = "pa_ms";
 var vg_k_fin: [u8; 8] = "fin_us";
 var vg_pa_ms: u64;
@@ -5242,9 +5196,6 @@ var vg_pa_ms: u64;
     }
     if pr_pre == 1 {
         vg_kv(bufaddr(vg_k_hs), 8, pr_fx_hs);
-    }
-    if pr_pre == 1 || pr_pre == 2 {
-        vg_kv(bufaddr(vg_k_sd), 8, vg_sp_dn);     // the ready records drained before its build (vg_spec_drain)
     }
     if vg_pa_ms != U64_ALL {
         vg_kv(bufaddr(vg_k_pa), 8, vg_pa_ms);
