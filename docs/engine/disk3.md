@@ -36,8 +36,8 @@ V2 datadir tool imports for disk3 too.
 - **Entries**, one per account (224 B) or slot (160 B), in MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE
   slabs mapped before anything forks (MADV_HUGEPAGE asked for, but shared anonymous memory is shmem, which
   the kernel backs with huge pages only under transparent_hugepage/shmem_enabled, "never" on the bench
-  box: docs/PERF.md's THP rows), found through open-addressed indexes of
-  `tag << 40 | entry` cells keyed by a seeded hash (below, "Seed and overflow") of the RAW key (addr20; addr20 + slot32): a hot
+  box: docs/PERF.md's THP rows), found through bucketized cuckoo indexes (below: "The index") of
+  `tag << 32 | entry` cells keyed by a seeded hash (below, "Seed and overflow") of the RAW key (addr20; addr20 + slot32): a hot
   read computes no keccak. Each entry caches keccak(addr) / keccak(slot) once computed (staging, W2).
 - Each entry holds the **committed** value (the finalized store's) or an **absent** mark (a negative cache:
   an absent key is read from the store once), the account's storage emptiness (from the stored storage
@@ -78,14 +78,16 @@ V2 datadir tool imports for disk3 too.
   interleaved): the validator's minor faults during the marks 3,973 per block -> 2, execution 22.1-31.0
   -> 16.1-16.2 µs per mark (the marks read seen[new] from the store here: no side table).
 - **A probe's cost** (store/drivers/v3_rt_bench.tl; this Hand, a VM whose TLB misses cost more than the
-  box's, 2-4M slot entries of 16 owners, ratios only): a hit is two dependent misses, the home index cell and
-  then the entry, 326-475 ns; a miss is one, 128-245 ns (the cell's 24-bit tag rejects every other key's cell
-  without touching its entry but once in 2^24); a batched hit (`v3t_sfind_many`, groups of 16) 118-188 ns; a
+  box's, 2-4M slot entries of 16 owners, ratios only; measured on the linear-probing index before "The
+  index" below): a hit is two dependent misses, the home index cell and
+  then the entry, 326-475 ns; a miss is one, 128-245 ns (the cell's tag rejects every other key's cell
+  without touching its entry); a batched hit (`v3t_sfind_many`, groups of 16) 118-188 ns; a
   cached table (4,096 entries) 22-67 ns a hit, so the table's cost is its misses, not its code. A key cannot
   be checked and read in one line: an entry's key and value are 84 bytes, and a fingerprint in the cell would
   only be a hint, so a hit keeps its two misses unless its probe is batched (`v3t_sfind_many`,
   `v3t_shome` / `v3t_swent`) or the cells are on huge pages (below).
-- **The probe's machine code** (d3probe, 2026-11-28). `v3t_sfind`, `v3t_afind`, the fill walks
+- **The probe's machine code** (d3probe, 2026-11-28; on the linear-probing index, before "The index"
+  below). `v3t_sfind`, `v3t_afind`, the fill walks
   (`v3t_sslot`, `v3t_aslot`) and the batched probes' warming loads read the index and slab straight from
   their span globals (`v3t_six`, `v3t_aix`, `v3t_sslab`, `v3t_aslab`: one `v3t_shm` of a constant size each,
   docs/ARCHITECTURE.md "Span globals"): the cell index is masked to the index's largest size
@@ -107,47 +109,97 @@ V2 datadir tool imports for disk3 too.
   prologue saving eight registers and the call-depth count (about 20 instructions, paid for
   `v3t_shash`'s call); the loop's fuel counter in memory. A hit stays two dependent loads (the cell
   names the entry); the entry's seven key words are independent loads off one base.
-- **Instruction budgets and the probe limit** (W1 insns, 2026-11-28; docs/ARCHITECTURE.md "Static
-  instruction budgets"). Every used index cell is less than the probe limit (`v3t_smaxp` /
-  `v3t_amaxp`, V3T_MAXP = 1,024 cells) from its entry's home: a fill whose first empty cell is farther
-  takes an overflow cell instead (below, "Seed and overflow"), and eviction's backward shift only moves
-  cells toward their home.
-  So a probe that walked the limit without the key or an empty cell has a miss, and the walks are
-  statically bounded: `@insns` at V3T_MAXP cells, `v3t_sfind` 175,300, `v3t_afind` 135,287, the
-  fills' walks `v3t_sslot` / `v3t_aslot` 26,672 (the hot path is the same: the limit is the loop's one
-  compare, where the index size was). The limit's margin, from
-  v3_rt_bench mode 8 (a fill to the hard cap, 3/4 of the cells; distance of each used cell from its
-  home): farthest 159 at 2^20 cells, 219 at 2^22, 182 at 2^23, 216 at 2^24 (12,582,912 entries: 76 at
-  128 or more, 3,854 at 64-127); the tail falls ~50x per 64 cells, so ~260 for the largest index
-  (2^28 cells), and 1,024 is ~4x that. tests/store/v3_rt.sh checks the limit at every full check of
-  the tiny indexes (kind 31), runs fills at a limit of 2 through the overflow, and catches canary 15
-  (a fill walks past the limit) by a probe's wrong answer. What a probe costs is the load's: at most
-  3/4 of the cells used (`v3t_smaxn`; eviction brings a node back to `v3t_sbud`, under 1/2, between
-  blocks), 2.5 cells a hit and 8.5 a miss there (Knuth), ~30 instructions a cell. instructions:u per
-  probe, the key's making subtracted (v3_rt_bench modes 1-3 slots, 5-7 accounts; 1M and 3M probes; table
-  MiB 64 and N 786,000 for 3/4, the 6th argument): slots 249 hit / 267 miss at 1/4 full, 259 / 301 at
-  1/2, 290 / 485 at 3/4; accounts 160 / 186, 170 / 218, 199 / 392. `v3t_afind_many` /
-  `v3t_sfind_many` loop over groups of 16 with a constant step (g < V3T_BGN), so they are bounded
-  (batched instructions per key unchanged, 846). The version walks (`v3t_avis`, `v3t_svis`,
+- **The index: bucketized cuckoo hashing** (W1 v3idx, 2026-11-29; store/v3_rt.tl, the comment above
+  `v3t_tag`). It replaced linear probing, whose probes were bounded only by a probe limit of 1,024 cells
+  (`@insns` `v3t_sfind` 175,300, `v3t_afind` 135,287 on main before it), so a probe's static bound was ~600x
+  its cost. Each index's cells (cap, a power of two; the same memory as before) are cap / 8 buckets of one
+  64-byte line: cell 0 the header (bytes 0-6 the fingerprints of lanes 1-7, 7 bits of the tag with bit 7
+  set, 0 an empty lane; byte 7 the spill count: keys of this home living in their other bucket, sticky at
+  255), lanes 1-7 `tag << 32 | V3T_CALT | entry` (the tag the hash's high 32 bits with bit 31 set, never
+  0; V3T_CALT, bit 31, a cell in its key's other bucket). A key lives in its home (the hash's low bits) or
+  its other bucket (`v3t_alt`: the home xor an odd offset from the tag alone, partial-key cuckoo hashing,
+  so a cell moves without reading its entry). No bucket holds two cells of one tag: a fill takes the other
+  bucket then, and takes an overflow cell (below, "Seed and overflow") when both hold one or no move path
+  frees a lane. So a probe reads at most two buckets and compares at most one entry's key in each, by
+  construction, then the overflow only while it holds entries: the home's header, the lanes
+  whose fingerprint matches by word ops (`v3t_lcand`: their cells' tags, all in the one line), one entry;
+  the other bucket only when the home's spill count is not 0 (a miss of a key whose home spilled nothing
+  reads one line). `@insns` in the disk3 validator's builds (disk3, PIPE_PROPOSE, D3_XE=1 and D3_XE with
+  PIPE_PROPOSE all alike; v3idx2, 2026-11-30): `v3t_sfind` 5,661 and `v3t_afind` 3,961 (175,300 and 135,287 on
+  main before, bounds 95,152 and 68,770 there), of which the overflow walk (`v3t_sfind_st` /
+  `v3t_afind_st`: V3T_STP = 64 cells, about 75 / 52 instructions a cell) is 4,847 / 3,311 and the two buckets
+  the rest (~810 / ~650, the shash's 96 included); the fill's search without moves `v3t_ix_free` 1,343 (the linear
+  walks `v3t_sslot` / `v3t_aslot` were 26,672). The overflow's share is its 64-cell probe: a probe of it costs
+  nothing while it is empty (one compare of its count). A fill takes
+  the home's first free lane, else the other bucket's (the home's spill count one more first), else frees
+  one by moving cells along a breadth-first path (`v3t_ix_move`: the first 16 nodes expanded, so at most
+  two moves from the key's two buckets, three from one), the path's last cell first, so every key stays in
+  some cell all along, inside the index's **move sequence** (header word 16, odd while cells move; it was
+  eviction's, whose backward shift moved cells): a lagging forked reader (`v3t_rd_lag_ok`) probes only
+  while it is even and unchanged, since a reader that read a header before a move may miss its key, as a
+  backward shift could hide one. A delete (eviction) clears its lane's fingerprint, then the cell, and
+  moves nothing, so eviction no longer touches the sequence. The hard cap stays 3/4 of the cells (6/7 of
+  the lanes). v3_rt_bench mode 8 at 2^24 cells filled to the cap (12,582,912 entries): no fill refused,
+  11.8% of the keys in their other bucket, 33.6% of the buckets with a spill count, 3.8% of the fills moved
+  cells (478,558 fills, 478,949 cells: nearly every path one move); buckets by lanes used 0-7: 1,808,
+  12,406, 43,830, 103,460, 183,146, 260,265, 307,102, 1,185,135. The linear-probing index there: farthest
+  cell 216 from its home. Simulated (2^24 cells, the same hash mix): linear probing's farthest cell 13 /
+  53 / 211 / 1,444 at loads 1/4 / 1/2 / 3/4 / 9/10, Robin Hood's 6 / 10 / 25 / 62; either bounded by a
+  limit of twice that walks ~150 static instructions a cell (at a 1/2 cap: ~16,000 and ~3,000), and Robin
+  Hood moves cells on most fills, so the cuckoo index won. instructions:u per probe (v3_rt_bench modes 1, 3
+  and 4 slots, 5 and 6 accounts, the keys' making (modes 2, 7) subtracted, the difference of 1M and 3M
+  probes, table MiB 64: 1,048,576 cells; N 262,144 / 524,288 / 786,000 for 1/4 / 1/2 / 3/4 of the cells;
+  this Hand, perf_event instructions:u; v3idx2, both over main's seeded hash and overflow), linear probing
+  -> cuckoo: slot hit 214 -> 248, 222 -> 248, 246 -> 252; slot miss 228 -> 236, 254 -> 237, 402 -> 250;
+  account hit 132 -> 165, 139 -> 166, 165 -> 170; account miss 158 -> 171, 184 -> 173, 328 -> 186;
+  batched hit (`v3t_sfind_many`, per key with its making) 649 -> 726, 656 -> 728, 680 -> 737; a fill
+  (a miss, then `v3t_sfill`, the key's making included) 1,732 -> 1,861 filling to 1/2, 1,804 -> 2,120
+  from 1/2 to 3/4 (keys in their other bucket and moves). The cost no longer
+  depends on the load; a hit at low load pays ~26-34 more for the header and fingerprint step (tl0c's
+  codegen: the gaps above). `v3t_shome_h` / `v3t_ahome_h` (the batched probes', the nonce feeder's and
+  `v3t_sprefetch`'s warming load: every caller that warms ahead of a probe goes through them) read the
+  home's header, prefetch the other bucket's line only when the home's spill count is not 0, and return
+  the home's first fingerprint-matching cell, so `v3t_swent` warms the key's entry rather than the home
+  cell's: `@insns` 90 (was 31, one cell load; now the header, the fingerprint match, the cell and the
+  conditional prefetch), and `v3t_bwarm` 4,476 (was 4,213: its 16 keys each through `v3t_shome_h`), both
+  up against the ratchet because the warming load now does the probe's first step.
+  tests/store/v3_rt.sh checks each tiny index's structure at every full check (kind 31, `v3t_ix_bad`:
+  every cell in its key's home or other bucket, the fingerprints and the spill counts), runs seeds with
+  fills limited to 6 lanes a bucket (cells move) alone and under both readers, sends fills at 2 lanes to the
+  overflow (every run passes, alone and under both readers), catches canary 15 (a move keeps its cell's flag and spill count) by a probe's wrong
+  answer, runs its directed reads 0 and 5 on a fill's move (section 8), and checks at every resident
+  probe that a fill of the key answers its entry (kind 35, bugrev/v3t_ovf_hit_miss: a probe that found its
+  key in the overflow had left its miss recorded, so the next fill of that key made a second entry). The
+  version walks
+  (`v3t_avis`, `v3t_svis`,
   `v3t_awipe`, so `v3t_aget`, `v3t_aexists`, `v3t_sget`) are bounded by V3T_OV: a key has at
   most one version per live overlay slot, and `v3t_begin` refuses a block when all V3T_OV are taken
   (d3_begin answers IF_INVALID). A lower cap would refuse blocks whenever finality lags that many
   (state_full.tl keeps 1,024 overlays too), so it stays. The leaves carry `@insns` at today's static
   bound (a ratchet that only goes down): `st_seed_mix` 26, `v3t_ahash` 53, `v3t_shash` 102 (57 and 97 before the keyed hash), `v3t_mum` 23,
-  `v3t_cp20` 42, `v3t_shome_h` / `v3t_ahome_h` 31, `v3t_swent` 42, `v3t_bwarm` 4,213,
+  `v3t_cp20` 42, `v3t_shome_h` / `v3t_ahome_h` 90, `v3t_swent` 34, `v3t_bwarm` 4,476,
   `v3t_avis` / `v3t_svis` 87,434, `v3t_aexists` 87,563, `v3t_aget` 88,709, `v3t_awipe` 123,839,
   `v3t_sget` 211,907. Targets: 60-80 instructions a probe once tl0c's codegen gaps above close, ~30 a
   hash, ~40 a one- or two-version walk.
-- **Seed and overflow** (W1, 2026-11-29). The index hash is keyed by a per-process seed (store/seed.tl
-  `st_seed64`, drawn from the kernel before the owner forks; header word 40), and a fill whose first empty
-  index cell is past the probe limit takes a cell in a small per-index overflow table (`v3t_st_*`, 4,096 cells,
-  probes of at most 64) that every probe, forked readers' included, checks after an index miss while it
-  holds entries; `v3t_stat` 8-11 count them.
-- **A fill probes once** (d3probe, 2026-11-28). A probe that misses records the key, its hash, the empty cell
-  that ended its walk and the index's generation (`v3t_ixg`, one more at every index cell written: fills and
-  eviction's deletes); `v3t_sfill`, `v3t_sfill_h`, `v3t_sfill1` and `v3t_afill` take that cell when the
-  key and generation are still the same (no cell changed since, so the key is still absent and the cell still
-  the first empty one from its home), and otherwise probe and walk as before. d3_slot's and d3_acct's miss
+- **Seed and overflow** (W1, 2026-11-29; over the cuckoo index v3idx2, 2026-11-30). The index hash is keyed
+  by a per-process seed (store/seed.tl `st_seed64`, drawn from the kernel before the owner forks; header word
+  40), and a fill both of whose buckets are refused (both hold a cell of its tag, or no move path frees a
+  lane: `v3t_ix_slot`) takes a cell in a small per-index overflow table (`v3t_st_*`, 4,096 cells, linear
+  probes of at most 64 from an independent home, cells `tag << 32 | entry` as a lane's) that every probe,
+  forked readers' included, checks after both buckets miss while it holds entries (header words 48 / 56 for
+  the readers); a fill's cell number carries bit 63 (V3T_STBIT) when it is an overflow cell. Eviction's
+  delete falls through to `v3t_st_del`'s backward shift, inside the move sequence (header word 16), since
+  a shift can hide a key from a lagging reader's walk. `v3t_stat` 8-11 count overflow entries and the fills
+  that took one, 12-14 the fills that moved cells, the cells moved and the keys in their other bucket. At
+  2^24 cells filled to the cap no fill reaches it; tests reach it through fills limited to 2 lanes a
+  bucket (tests/store/v3_rt.sh).
+- **A fill probes once** (d3probe, 2026-11-28). A probe that misses records the key, its hash, its home's
+  header (on the linear-probing index: the empty cell that ended its walk) and the index's generation
+  (`v3t_ixg`, one more at every index cell written: fills, moves and eviction's deletes); `v3t_sfill`,
+  `v3t_sfill_h`, `v3t_sfill1` and `v3t_afill` take the home's first free lane from that header
+  (`v3t_mcell`, when the home holds no cell of the key's tag) when the key and generation are still the
+  same (no cell changed since, so the key is still absent and the lane still free), and otherwise
+  `v3t_ix_slot` chooses. d3_slot's and d3_acct's miss
   paths and the nonce feeder's inserts went from three walks of the key's cells to one. Bench fill (2M
   entries, N=3 interleaved): 327-430 -> 334-377 ns. tests/store/v3_rt.sh fills after another key's probe a
   quarter of the time, and canary 10 (a fill trusts a stale miss) is caught. A direct-mapped memo of
@@ -264,7 +316,7 @@ only, never a version, and never writes.
   old, pin a newer one; 3: torn, read again). A key not found is read from the store through a v2 reader
   view taken **after** pinning E, of the finalized layers only (`v2e_finonly`), and holds at E exactly
   when the store's epoch is still E after the read (`v3t_rd_miss_ok`). A miss never trusts the index:
-  eviction's backward shift can hide a resident key from a probe, and a committed destroy changes slots
+  a fill's move can hide a resident key from a probe, and a committed destroy changes slots
   that were never resident (the reader DST found that first version of the rule wrong: section 8).
 
 **The mempool process** (node/state_disk3_rd.tl, `d3r_*`): with TL_SPLITVAL=1, `sb_store_load`
@@ -880,8 +932,9 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   `v3t_rd_lag_ok` (store/v3_rt.tl "forked readers whose store view lags the table"): every key a
   committed block changes is resident at the commit and eviction drops only entries stamped below its
   limit (the validator's view + 1, published at header word 32), so a miss read from a view holding every
-  block up to d is E's value when limit - 1 <= d, u <= E, eviction's sequence (header 16, odd while a pass
-  moves index cells) was even and unchanged around the probe and the read, and for a slot no wipe
+  block up to d is E's value when limit - 1 <= d, u <= E, the index's move sequence (header 16, odd while
+  a fill moves index cells; eviction's, before the cuckoo index) was even and unchanged around the probe
+  and the read, and for a slot no wipe
   committed past d (header 24). Otherwise it pins newer and moves the view on, waiting for the stager
   only when the limit or a wipe passed every finalized block (`d3r_lag_view(need)`). has_storage's
   stored storage root still reads at E exactly (`d3r_exact`). Why: on the bench box at 75 GiB
@@ -891,10 +944,10 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   lagging reader (READER=2: a ring store finalized behind the table, the owner's eviction limit at a view
   behind it) and directed reads (READER=3: the reader and the owner pass one turn at tests-only park
   points, store/v3_rt.tl `v3t_pt`, so each race happens on every run, with the reader's exact counts
-  asserted): a probe parked after its first cell while an eviction pass shifts its key back past it
-  (canary 8, eviction's sequence ignored), a lagging miss below the limit (canary 7) or behind a
+  asserted): a probe parked after its key's home header while a fill moves the key to its other bucket
+  (canary 8, the move sequence ignored), a lagging miss below the limit (canary 7) or behind a
   committed wipe (canary 9) parked before its store read while the stager finalizes, and a probe while
-  the pass is parked after each cell clear (canary 14, the odd sequence's wait ignored), each caught at
+  the fill is parked inside its move (canary 14, the odd sequence's wait ignored), each caught at
   every seed; tests/node/state_disk3/run.sh's stager runs with the split mempool process and
   TL_D3R_LAG=1.
 - **r3 makes no epoch restarts** while the stager runs: they would fork workers that read this
@@ -1330,8 +1383,8 @@ slot entry (TP_SH_IDX): bits 0-27 the location, 28-37 a stamp, 38-39 the kind; 0
 
 | Call | Semantics |
 |---|---|
-| `v3t_hs(e) -> u64`, `v3t_ha(e) -> u64` | A handle of slot entry e (account entry e) the caller found (a probe or a fill), stamped with the table's stamp now: eviction's sequence (header word 16) halved, its low 10 bits. 0 while a pass runs (the sequence odd). @insns 66. |
-| `v3t_hs_at(h) -> u64`, `v3t_ha_at(h) -> u64` | The entry h names when it is of that kind and no eviction pass ran since it was made, else 0 (find the key again). Only an eviction pass frees an entry (which a later fill gives another key) or moves an index cell (its backward shift), and each pass moves the sequence by 2, so the entry still holds the key it held then. No key compare, no probe: one load of the header. @insns 79. |
+| `v3t_hs(e) -> u64`, `v3t_ha(e) -> u64` | A handle of slot entry e (account entry e) the caller found (a probe or a fill), stamped with the table's stamp now: eviction's pass count (header word 64, v3t_hpass) halved, its low 10 bits. 0 while a pass runs (the count odd). @insns 66. |
+| `v3t_hs_at(h) -> u64`, `v3t_ha_at(h) -> u64` | The entry h names when it is of that kind and no eviction pass ran since it was made, else 0 (find the key again). Only an eviction pass frees an entry (which a later fill gives another key), and each pass moves the count by 2, so the entry still holds the key it held then. A fill's cuckoo move and the overflow's backward shift move index cells (the move sequence, word 16), never an entry: a handle holds across them. No key compare, no probe: one load of the header. @insns 79. |
 | `v3t_hs_key(h, addr, slot) -> u64` | v3t_hs_at and the entry a live one of (addr, slot) (v3t_shint_ok): for a caller that did not keep the key beside the handle, or keeps a handle across more than 1,024 passes (the stamp's bits). The validator's d3_slot_hinted uses it. |
 | `v3t_hmake(kind, loc, stamp)`, `v3t_hok(h, kind, stamp)`, `v3t_hent(h)`, `v3t_hstamp()` | The packing for a caller's own records (V3T_HK_R, stamped with the caller's generation): make, check, the location; the table's stamp (V3T_NONE during a pass). @insns 28 / 27 / 12 / 47. |
 
@@ -1358,9 +1411,10 @@ record), and has_storage reads only records with bit 0.
 
 **Tests.** tests/store/v3_rt.sh: every slot check keeps a handle of the entry it read; after every step each one
 v3t_hs_at still takes must name the entry a probe finds (kind 33), and after every eviction pass v3t_hs_at must
-refuse each one made before it (32); the long run of tiny indexes must meet handles whose entry the pass evicted,
-whose index cell its backward-shift delete moved and that it left alone (seed 102 at 60,000 steps: 128,101 made,
-7,510 / 63 / 2,506); canary 16 (v3t_hok ignores the stamp) is caught by 33 at every seed tried. The reader's side
+refuse each one made before it (34); the long run of tiny indexes must meet handles whose entry the pass evicted
+and that it left alone (seed 102 at 60,000 steps: 128,101 made, 7,510 / 2,569), and the runs limited to 6 lanes a
+bucket a handle taken after a fill's cuckoo move moved its index cell (moved_taken: moves free no entry, so a
+handle holds across them); canary 17 (v3t_hok ignores the stamp) is caught by 33 at every seed tried. The reader's side
 runs in tests/node/state_disk3/run.sh's kid runs (every child build alike with full mode).
 
 **Smoke** (this Hand, shared, load 8-20: ratios only; src-tl/tests/d3c_xb.tl with TL_D3C_XBW=1, the bench's
