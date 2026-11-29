@@ -889,8 +889,9 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   (docs/engine/r3_bound.md).
 - **The ring's pages given back** (`d3x_reclaim`, between blocks): every entry the stager took is dead,
   so once TL_D3X_PUNCH bytes (default 64 MiB; 0 off) below the oldest entry not taken have passed,
-  their shared pages are removed (MADV_REMOVE), and 64 MiB ahead of the head are kept present (at most
-  16 MiB more a pass; the first window at the open, before anything forks), so the block path's entry
+  their shared pages are removed (MADV_REMOVE), and 64 MiB ahead of the head are kept present (or twice
+  the last entry's size when that is more, at most a quarter of the ring; each pass fills at most 16
+  MiB or that much; the first window at the open, before anything forks), so the block path's entry
   writes fault no page (it replaces d3x_ahead, 59c86558, which populated only the first lap). Not while
   a build child is armed (it may copy entries that committed and were taken since its arm). Before,
   the 2 GiB ring was resident whole after its first lap (shared memory counts against the memory

@@ -152,6 +152,7 @@ var d3x_pa: u64;                   // present up to here (absolute)
 var d3x_punch: u64;                // TL_D3X_PUNCH: bytes given back at once at least
 var d3x_pcan: u64;                 // TL_D3X_PCAN (tests): 1 gives back up to the head (the canary)
 var d3x_n_punched: u64;            // bytes given back
+var d3x_lastn: u64;                // the last entry built's bytes (the window covers two)
 var d3x_kpunch: [u8; 16] = "TL_D3X_PUNCH=";
 var d3x_kpcan: [u8; 16] = "TL_D3X_PCAN=";
 var d3x_m_on: [u8; 40] = "state_disk3: stager on, pid ";
@@ -290,15 +291,30 @@ fn d3x_reclaim() -> u64 {
     if d3x_on != 1 || d3x_ar == 0 {
         return 0;
     }
-    let want = wadd(d3x_head, D3X_POPW);
-    if d3x_pa < wadd(d3x_head, D3X_POPW / 2) {
+    // the window: D3X_POPW, or two of the last entry's size when that is
+    // more (an entry of a ~16k-transaction block is past 16 MiB), at most a
+    // quarter of the ring; each pass fills at most D3X_POPC or that much
+    let win = D3X_POPW;
+    let big = wmul(d3x_lastn, 2);
+    if big > D3X_AB / 4 {
+        big = D3X_AB / 4;
+    }
+    if big > win {
+        win = big;
+    }
+    let chunk = D3X_POPC;
+    if big > chunk {
+        chunk = big;
+    }
+    let want = wadd(d3x_head, win);
+    if d3x_pa < wadd(d3x_head, win / 2) {
         let from = d3x_pa;
         if from < d3x_head {
             from = d3x_head;
         }
         let to = want;
-        if to > wadd(from, D3X_POPC) {
-            to = wadd(from, D3X_POPC);
+        if to > wadd(from, chunk) {
+            to = wadd(from, chunk);
         }
         d3x_span(from, to, 0);
         d3x_pa = to;
@@ -757,6 +773,7 @@ fn d3x_bk_app(from: u64, bn: u64) -> u64 {
     d3x_alloc = wadd(q, 1);
     d3x_n_built = wadd(d3x_n_built, 1);
     d3x_n_bytes = wadd(d3x_n_bytes, wsub(d3x_head, from));
+    d3x_lastn = wsub(d3x_head, from);
     return q;
 }
 
@@ -805,6 +822,7 @@ fn d3x_bk_app(from: u64, bn: u64) -> u64 {
     d3x_alloc = wadd(q, 1);
     d3x_n_built = wadd(d3x_n_built, 1);
     d3x_n_bytes = wadd(d3x_n_bytes, wsub(d3x_head, from));
+    d3x_lastn = wsub(d3x_head, from);
     return q;
 }
 
