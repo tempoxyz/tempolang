@@ -1,5 +1,5 @@
-fn copy line 14 ins 787 cyc 279 top loop line 17 768
-fn fill line 25 ins 12 cyc 5
-fn total line 31 ins 2488 cyc 855 top loop line 17 2304, fill 132
-fn two line 40 ins 254 cyc 81 top loop line 17 230
-fn main line 44 ins 397 cyc 131 top loop line 17 230, total 120
+fn copy line 14 ins 786 cyc 278 top loop line 17 768
+fn fill line 25 ins 11 cyc 5
+fn total line 31 ins 2487 cyc 855 top loop line 17 2304, fill 132
+fn two line 40 ins 253 cyc 81 top loop line 17 230
+fn main line 44 ins 392 cyc 129 top loop line 17 230, total 120
