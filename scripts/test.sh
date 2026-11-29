@@ -865,9 +865,10 @@ fi
 # tests/node/tlnet/rpc.sh on the same validator: transactions sent over
 # JSON-RPC, gossiped between the five and included by another's proposal,
 # tests/node/tlnet/p2p.sh: a follower synced from their devp2p alone, and
-# tests/node/tlnet/es_fault.sh: early seed partials under faults, and
+# tests/node/tlnet/es_fault.sh: early seed partials under faults,
 # tests/node/tlnet/pipe_spec.sh: the pipelined build among the five keeps
-# its speculative builds.
+# its speculative builds, and tests/node/tlnet/bp.sh: block parts on
+# channel 6 (TL_BP=2) hit and match every block they precede.
 if [ -f tests/node/tlnet/run.sh ] && case ",${GROUP:-}," in *,tlnet,*) true ;; *) false ;; esac && want tlnet; then
   if sh scripts/node-devnet/build-validator.sh "$TL0C" "$T/tlnet_val" > "$T/tlnet_build.log" 2>&1; then
     if TLNET_BIN=$T/tlnet_val sh tests/node/tlnet/run.sh "$TL0C" > "$T/tlnet.log" 2>&1; then ok "tlnet ($(grep -c ': ok$\|of 5$' "$T/tlnet.log") checks)"; else bad tlnet "$(grep FAIL "$T/tlnet.log" | head -n 3 | tr '\n' ' ')"; fi
@@ -900,6 +901,12 @@ if [ -f tests/node/tlnet/run.sh ] && case ",${GROUP:-}," in *,tlnet,*) true ;; *
     # peer block's arrival to verdict
     if VAL_STATE=disk3 sh tests/node/tlnet/verify_net.sh "$TL0C" > "$T/tlnet_vfy.log" 2>&1; then ok "tlnet_verify_net ($(grep -c ': ok$' "$T/tlnet_vfy.log") checks;$(grep -o ' verify (mean.*' "$T/tlnet_vfy.log"))"; else bad tlnet_verify_net "$(grep FAIL "$T/tlnet_vfy.log" | head -n 3 | tr '\n' ' ')"; fi
     took tlnet_verify_net
+    # tests/node/tlnet/bp.sh: block parts (TL_BP=2, "I 2") among the five:
+    # every proposal's parts go on channel 6 before its block, and every
+    # block they preceded is a hit whose transactions, env and digest match
+    # (node/val_glue.tl vg_bp_*, net/bparts.tl)
+    if TLNET_BIN=$T/tlnet_val sh tests/node/tlnet/bp.sh "$TL0C" > "$T/tlnet_bp.log" 2>&1; then ok "tlnet_bp ($(grep -c ': ok$' "$T/tlnet_bp.log") checks; $(grep -o 'hits [0-9]* (misses [0-9]*), matches [0-9]*, mismatches [0-9]*' "$T/tlnet_bp.log"))"; else bad tlnet_bp "$(grep FAIL "$T/tlnet_bp.log" | head -n 3 | tr '\n' ' ')"; fi
+    took tlnet_bp
   else
     bad tlnet "validator build: $(tail -n 3 "$T/tlnet_build.log" | tr '\n' ' ')"
   fi

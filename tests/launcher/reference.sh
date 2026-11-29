@@ -202,6 +202,12 @@ if [ -n "${GOSSIP:-}" ]; then
   { echo "$GOSSIP" | tr , '\n' | sed '/^$/d; s/^/G /'; cat "$J.node"; } > "$J.node.g" && mv "$J.node.g" "$J.node"
   echo "tl-validator-full: gossip to $(echo "$GOSSIP" | tr , '\n' | grep -c .) peer(s)" >&2
 fi
+# BP (block parts, node/val_glue.tl vg_bp_*: "I <mode>", 2 sends each
+# finished proposal's parts to the GOSSIP peers before its channel 3
+# broadcast, 1 is the build's in-build hook)
+if [ -n "${BP:-}" ]; then
+  { echo "I $BP"; cat "$J.node"; } > "$J.node.i" && mv "$J.node.i" "$J.node"
+fi
 # STREAM (a build budget in ms, 0 the default one: "Z <ms>", so each
 # proposal's selection goes to the GOSSIP peers before it executes and they
 # rebuild the block meanwhile, node/val_glue.tl)

@@ -1,0 +1,125 @@
+#!/bin/sh
+# Block parts (node/val_glue.tl vg_bp_*, net/bparts.tl) between tempolang
+# validators in test mode (TL_BP=2, "I 2" on each node input): every
+# proposer sends its finished block's parts on channel 6 to its gossip peers
+# ("G *") right before the channel 3 broadcast, and each peer checks the
+# streamed transactions, env and digest against the block when it arrives.
+# tests/node/tlnet's network (5 of a 7-validator localnet, slots 2..6, from
+# genesis on loopback, exactly a quorum; the localnet has no 4-validator
+# genesis), full state, each slot's mempool file fed its own test key's
+# pre-signed EIP-1559 pathUSD transfers (slot 2 + k: key k; NONCES each,
+# CHUNK more every FEED_MS, so the larger blocks take more than BP_TXS and
+# go in several parts); TL_RX3=1 prints a "node: bp rx3" line per streamed
+# block. Checks:
+#  - the five finalize and agree on every digest, every transfer is
+#    included and every proposal verifies (invalid 0, no X line): parts
+#    change nothing in consensus;
+#  - parts were sent and received, streams ended (some of more than one
+#    part: more parts received than streams ended), and the channel 3 blocks
+#    they preceded were hits whose transactions, env and digest matched
+#    ("bp sent/bytes/in/end/hit/miss/match/mismatch/drop" sums: hit and
+#    match above 0, mismatch 0), and rx3 bp lines were printed.
+# Prints the sums, the abort reasons and the mean p0_us / fin_us (smoke
+# numbers of this host, not a benchmark).
+# usage: tests/node/tlnet/bp.sh <tlc>   (from the repository root; needs curl, jq)
+# env: TLNET_BIN (the validator; default built from this tree), NONCES (3000),
+#      CHUNK (1500), FEED_MS (200), WAIT (seconds, 240), PORT (RPC base port,
+#      18980), BP (the mode, 2), KEEP (copy the logs there on failure)
+#      (the consensus ports are the localnet's 8200..8600: one run per host,
+#      tests/node/tlnet/lock.sh)
+set -eu
+TLC=$1
+D=$(pwd)/tests/node/tlnet
+S=$(pwd)/src-tl
+OUT=$(mktemp -d)
+PIDS=""
+stop() { for p in $PIDS; do kill $p 2> /dev/null || :; done; for p in $PIDS; do wait $p 2> /dev/null || :; done; PIDS=""; }
+trap 'stop; rm -rf "$OUT"' EXIT
+V=${TLNET_BIN:-}
+if [ -z "$V" ]; then V=$OUT/val; sh scripts/node-devnet/build-validator.sh "$TLC" "$V" > "$OUT/build.log" 2>&1 || { tail -n 3 "$OUT/build.log"; echo "tlnet bp: FAIL validator build"; exit 1; }; fi
+for x in rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl \
+  crypto/secp256k1_sign.tl drivers/tx_sign.tl; do cat "$S/$x"; printf '\n\034'; done | "$TLC" build0 > "$OUT/sign"
+chmod +x "$OUT/sign"
+. "$D/lock.sh"
+tlnet_lock
+B=${PORT:-18980}; W=${WAIT:-240}; N=${NONCES:-3000}; CH=${CHUNK:-1500}; FMS=${FEED_MS:-200}; BPM=${BP:-2}
+gzip -dc $D/genesis.json.gz > "$OUT/genesis.json"
+gzip -dc $D/node0.txt.gz > "$OUT/node0.txt"
+SLOTS="2 3 4 5 6"
+while read -r i k s; do echo "$k" > "$OUT/key$i"; echo "$s" > "$OUT/share$i"; done < $D/slots.txt
+# the localnet's test keys 0..4 (tests/node/tlnet/rpc.sh) and their addresses
+KEYS="ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80 59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d 5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a 7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6 47e179ec197488593b187f80a00eb0da91f1b9d0b13f8733639f19c30a34926a"
+ADDRS="f39fd6e51aad88f6f4ce6ab8827279cfffb92266 70997970c51812dc3a010c7d01b50e0d17dc79c8 3c44cdddb6a900fa2b585dd299e03d12fa4293bc 90f79bf6eb2c4f870365e785982e1f101e93b906 15d34aaf54267db7d7c367839aaf71a00a2c6a65"
+P=20c0000000000000000000000000000000000000
+A1=70997970c51812dc3a010c7d01b50e0d17dc79c8
+k=0
+for key in $KEYS; do
+  j=0; while [ $j -lt "$N" ]; do printf 'E %s 1337 %d 1000000000 40000000000 300000 %s 0 a9059cbb000000000000000000000000%s%064x\n' "$key" $j $P $A1 $((j + 1)); j=$((j + 1)); done | "$OUT/sign" > "$OUT/raw$k"
+  [ "$(grep -c '^0x' "$OUT/raw$k")" = "$N" ] || { echo "tlnet bp: FAIL signing key $k"; exit 1; }
+  k=$((k + 1))
+done
+for i in $SLOTS; do
+  : > "$OUT/m$i"
+  { echo "M $OUT/m$i"; echo "H $((B + i))"; echo "G *"; echo "I $BPM"; cat "$OUT/node0.txt"; } > "$OUT/in$i"
+  env TL_RX3=1 "$V" "8${i}00" "$(cat "$OUT/key$i")" "$OUT/share$i" "$OUT/genesis.json" 1000 "$OUT/j$i" 2000 0 < "$OUT/in$i" >> "$OUT/o$i" 2>> "$OUT/e$i" &
+  PIDS="$PIDS $!"
+done
+call() { curl -s -m 10 -X POST -H 'content-type: application/json' --data "$2" "http://127.0.0.1:$((B + $1))"; }
+hexn() { x=$(jq -r '.result // "0x0"' 2> /dev/null || :); printf '%d' "${x:-0}" 2> /dev/null || echo 0; }
+head_of() { call "$1" '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' | hexn; }
+nonce_of() { call 3 "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getTransactionCount\",\"params\":[\"0x$1\",\"latest\"]}" | hexn; }
+landed() { m=0; for a in $ADDRS; do [ "$(nonce_of $a)" = "$N" ] && m=$((m + 1)); done; echo $m; }
+fail=0
+check() { if [ "$2" = ok ]; then echo "$1: ok"; else echo "$1: FAIL ${3:-}"; fail=1; fi; }
+t0=$(date +%s)
+t=0; while [ "$(head_of 3)" -lt 3 ] && [ $t -lt "$W" ]; do sleep 1; t=$((t + 1)); done
+j=1
+while [ $j -le "$N" ]; do
+  e=$((j + CH - 1)); [ $e -le "$N" ] || e=$N
+  k=0
+  for i in $SLOTS; do sed -n "${j},${e}p" "$OUT/raw$k" | sed 's/^/T /' >> "$OUT/m$i"; k=$((k + 1)); done
+  j=$((e + 1))
+  sleep "$(awk -v m="$FMS" 'BEGIN { printf "%.3f", m / 1000 }')"
+done
+while [ "$(landed)" != 5 ] && [ $(($(date +%s) - t0)) -lt "$W" ]; do sleep 1; done
+h=$(head_of 3); ld=$(landed)
+# a stats line comes every 10 s, on finalizations (node/val_glue.tl vg_stats)
+sleep 12
+stop
+echo "  head $h in $(($(date +%s) - t0))s" >&2
+bad=$(cat "$OUT"/o? | awk '$1 == "F" { n = ""; for (i = 4; i <= NF; i++) if ($i ~ /^n=/) n = substr($i, 3); if (n == "") next; if (n in d && d[n] != $3) bad++; d[n] = $3 } END { print bad + 0 }')
+nf=$(cat "$OUT"/o? | awk '$1 == "F"' | wc -l)
+[ "$bad" = 0 ] && [ "$nf" -gt 0 ] && r=ok || r=bad
+check "digests agree ($nf F lines, head $h)" $r "($bad heights)"
+[ "$ld" = 5 ] && r=ok || r=bad
+check "every transfer included ($N of each of 5 keys)" $r "($ld of 5 keys at nonce $N)"
+nb=0; nx=0; nv=0
+for i in $SLOTS; do
+  vl=$(grep -ao 'verify ok/invalid/pending [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $3 }')
+  x=$(grep -c '^X ' "$OUT/o$i" || :)
+  nv=$((nv + $(echo "${vl:-0/0/0}" | cut -d/ -f1))); nb=$((nb + $(echo "${vl:-0/1/0}" | cut -d/ -f2))); nx=$((nx + x))
+done
+[ "$nb" = 0 ] && [ "$nx" = 0 ] && [ "$nv" -gt 0 ] && r=ok || r=bad
+check "every proposal verified ($nv verified)" $r "($nb invalid, $nx X lines)"
+# the last stats line's bp fields of each slot, summed
+add() { echo "$1 $2" | awk '{ n = split($1, x, "/"); split($2, y, "/"); o = ""; for (k = 1; k <= n; k++) o = o (k > 1 ? "/" : "") x[k] + y[k]; print o }'; }
+sum=0/0/0/0/0/0/0/0/0; abs=0/0/0/0/0/0/0/0/0
+for i in $SLOTS; do
+  s=$(grep -ao 'bp sent/bytes/in/end/hit/miss/match/mismatch/drop [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $3 }')
+  a=$(grep -ao 'bp aborts malformed/leader/order/timeout/newer/peer/count/block/verify [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $4 }')
+  echo "  slot $i: bp sent/bytes/in/end/hit/miss/match/mismatch/drop ${s:-none} aborts ${a:-none}"
+  sum=$(add "$sum" "${s:-0/0/0/0/0/0/0/0/0}"); abs=$(add "$abs" "${a:-0/0/0/0/0/0/0/0/0}")
+done
+echo "  total: bp sent/bytes/in/end/hit/miss/match/mismatch/drop $sum aborts malformed/leader/order/timeout/newer/peer/count/block/verify $abs"
+f() { echo "$sum" | cut -d/ -f"$1"; }
+cat "$OUT"/e? | grep -a '^node: bp rx3 ' > "$OUT/rx3" || :
+nr=$(wc -l < "$OUT/rx3")
+awk '{ for (i = 1; i <= NF; i++) { split($i, g, "="); if (g[1] == "p0_us") a += g[2]; if (g[1] == "fin_us") b += g[2] } n++ }
+  END { if (n) printf "  rx3: %d streamed blocks, mean p0_us %.0f fin_us %.0f (part 0 / final part to the channel 3 block)\n", n, a / n, b / n }' "$OUT/rx3"
+[ "$(f 1)" -gt 0 ] && [ "$(f 4)" -gt 0 ] && [ "$(f 3)" -gt "$(f 4)" ] && r=ok || r=bad
+check "parts sent $(f 1) ($(f 2) bytes), received $(f 3), streams ended $(f 4)" $r
+[ "$(f 5)" -gt 0 ] && [ "$(f 7)" -gt 0 ] && [ "$(f 8)" = 0 ] && [ "$nr" -gt 0 ] && r=ok || r=bad
+check "hits $(f 5) (misses $(f 6)), matches $(f 7), mismatches $(f 8), rx3 lines $nr" $r
+[ $fail = 0 ] || [ -z "${KEEP:-}" ] || { mkdir -p "$KEEP"; cp "$OUT"/o? "$OUT"/e? "$KEEP"/ 2> /dev/null || :; }
+[ $fail = 0 ] && echo "tlnet bp: ok" || echo "tlnet bp: FAIL"
+exit $fail

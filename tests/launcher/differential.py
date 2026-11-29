@@ -60,7 +60,7 @@ CASES = [
     {"name": "all-prefixes", "env": {"RPC": "-", "DEVP2P": "1", "HTTP": "8545", "RPC_RING": "1000",
      "GOSSIP": "aa,,*,bb,", "DEVP2P_PEERS": "enode://aa@host:1,,enode://bb@host:2",
      "RECW": "0", "SPEC": "2", "BUILD_MS": "300", "BLOCK_MS": "550", "VXLOG": "1",
-     "STREAM": "0", "OVERLAP": "1", "MEMPOOL": "1"}},
+     "STREAM": "0", "OVERLAP": "1", "BP": "2", "MEMPOOL": "1"}},
     {"name": "empty-defaults", "env": {"RPC": "", "CACHE": "", "MEMPOOL": "", "SECONDS_RUN": "",
      "HTTP": "", "RPC_RING": "", "ON_REMOVED": ""}},
     {"name": "absent-optional-env", "env": {"RPC": "-", "MEMPOOL": "0"}},
