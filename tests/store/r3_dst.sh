@@ -17,6 +17,9 @@
 #  - canaries 1..3 and 8 (a missed dirty bit, a stale extension reference,
 #    a dropped export, the close skipping its walk of the hot leaves) must
 #    fail;
+#  - churn: blocks of only writes, new slots and deletes (MASK 19) at 1 and
+#    4 workers, so freed leaf units are made again at once with values of
+#    other lengths (a leaf's bytes past its value are never hashed);
 #  - the generated branch encoder (store/r3.tl r3_bmj) against its loop
 #    byte for byte (store/drivers/r3_bmj_dst.tl: random branches of 0, 1,
 #    2, 16 and 3..15 children, hashed and inline references of every
@@ -135,6 +138,17 @@ for c in 1 2 3 8; do
         [ $c -eq 8 ] && f=3
         timeout 120 "$T/dst" 1 12 $r $f $c 400 1 0 >/dev/null 2>&1; rc=$?
         if [ $rc -eq 0 ]; then echo "r3 FAIL canary $c at R=$r was not caught"; fail=1; fi
+    done
+done
+# churn: writes, new slots and deletes only (MASK 19), freed leaf units
+# made again at once
+for s in 1 2 3; do
+    for r in 1 4; do
+        for f in 0 3; do
+            out=$(timeout 300 "$T/dst" $s 30 $r $f 0 3000 1 0 19 2>&1); rc=$?
+            runs=$((runs + 1))
+            case "$out" in *" bad=0 "*) [ $rc -eq 0 ] || { echo "r3 FAIL churn rc=$rc seed=$s R=$r flush=$f: $out"; fail=1; } ;; *) echo "r3 FAIL churn rc=$rc seed=$s R=$r flush=$f: $out"; fail=1 ;; esac
+        done
     done
 done
 # the generated branch encoder against the loop; canaries 15 and 16
