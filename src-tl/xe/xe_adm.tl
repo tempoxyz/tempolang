@@ -49,7 +49,12 @@
 //                                     the xe_adm_batch that admitted them
 //                                     (below)
 //   xe_adm_fp(ref)                    its footprint slot, or XR_FP_NONE
-// Single-threaded: one process (or thread) calls all of it.
+//   xe_adm_part(lo, hi, flo, fhi)     before any record: this process takes
+//                                     only pool slots lo..hi and footprint
+//                                     slots flo..fhi (two processes over one
+//                                     slab, src-tl/xe/xe_in.tl)
+// Single-threaded: one process (or thread) calls all of it; with
+// xe_adm_part, one per process over disjoint slots of one slab.
 //
 // Footprints (docs/engine/xe_state_iface.md "Footprints"). A general-tier
 // record (XR_F_HOT cleared) gets XR_FP_SLOT = XR_FP_NONE when admitted;
@@ -224,6 +229,7 @@ var xad_n_fpfull: u64;         // general records without one because no slot wa
 
 // ---- 128-bit helpers ----
 var xad_hi: u64;               // the high word of the last xad_mul / xad_fee
+@range(131072) var xad_ncap: u64;  // the pool slots this process's admission takes (XAD_POOL, or xe_adm_part's)
 
 // a * b: the low 64 bits; the high 64 in xad_hi.
 @insns(65)
@@ -550,6 +556,7 @@ fn xad_dsub(key: u64, lo: u64, hi: u64) -> u64 {
         i = i + 1;
     }
     xad_nf = XAD_POOL;
+    xad_ncap = XAD_POOL;
     // token columns 0 and 1: pathUSD and AlphaUSD (0x20c0..01)
     xad_tk0[0] = 0xc020;
     xad_tk0[1] = 0xc020;
@@ -1383,6 +1390,56 @@ fn xe_adm_audit() -> u64 {
 @insns(11)
 @total fn xe_adm_pooled() -> u64 {
     return XAD_POOL - xad_nf;
+}
+
+// Admission in two processes over one slab (src-tl/xe/xe_in.tl,
+// TL_XE_ADM_PROC=1: the admission process admits the hot records, the
+// consensus process pools the general ones): this process takes only pool
+// slots lo..hi (lo first) and footprint slots flo..fhi, the other one the
+// rest, so the two never hand out the same slot. Once, after xe_adm_init
+// and xe_adm_fp_init, before any record. 0, or 1.
+fn xe_adm_part(lo: u64, hi: u64, flo: u64, fhi: u64) -> u64 {
+    if xad_ready != 1 || xad_nf != xad_ncap || lo >= hi || hi > XAD_POOL || flo > fhi || fhi > XFP_NS {
+        return 1;
+    }
+    let n = 0;
+    let s = hi;
+    while s > lo && n < XAD_POOL fuel 131072 {
+        s = s - 1;
+        xad_fs[n] = s;
+        n = n + 1;
+    }
+    xad_nf = n;
+    xad_ncap = n;
+    if xad_fpon == 1 {
+        let m = 0;
+        let f = fhi;
+        while f > flo && m < XFP_NS fuel 16384 {
+            f = f - 1;
+            xad_fps[m] = f;
+            m = m + 1;
+        }
+        xad_nfp = m;
+    }
+    return 0;
+}
+
+// Admission in its own process (src-tl/xe/xe_in.tl): no token column past
+// the two xe_adm_init fixes (pathUSD 0, AlphaUSD 1) is taken here, since the
+// leader's x3 numbers the later ones in its own process (xe_idx.tl
+// xi_tokid): a hot record of another token is admitted as the general tier.
+@total fn xe_adm_tfix() -> u64 {
+    xad_ntk = XAD_NTOK;
+    return 0;
+}
+
+// Takes back the counters of a refusal its caller will decide again (src-
+// tl/xe/xe_in.tl: a record whose sender's balance the leader has not
+// published yet waits, and goes through xe_adm_one again once it has).
+@total fn xe_adm_unref(code: u64) -> u64 {
+    xad_n_in = wsub(xad_n_in, 1);
+    xad_n_ref[code & 15] = wsub(xad_n_ref[code & 15], 1);
+    return 0;
 }
 
 @insns(25)
