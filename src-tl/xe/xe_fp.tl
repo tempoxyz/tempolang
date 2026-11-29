@@ -164,7 +164,7 @@ var xfp_touched: u64;                // 1 once xfp_touch wrote the arrays' pages
 // hot record, and 0 counted as none for a record without a slot (or no
 // region).
 // budget: XFP_EMAX (8) interns at today's static bound (7f5db682)
-@insns(58575949)
+@insns(672985)
 @span(rec, XR_SZ) fn xfp_intern(o: XsOwn, rec: u64) -> u64 {
     if (xr_flags(rec) & XR_F_HOT) != 0 {
         return 0;                    // the hot shape: the word is its seen kid

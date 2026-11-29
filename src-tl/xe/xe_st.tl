@@ -456,7 +456,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 // budget: the static bound (XS_PMAX cells) over the programs that link
 // it; cost-model target ~100 (one probe, ~1.5 cells at the index's load of
 // 1/2)
-@insns(5557)
+@insns(5515)
 @total @span(addr20, 20, slot32, 32) fn xk_cell(addr20: u64, slot32: u64, kind: u64) -> u64 {
     let h = xk_hash(addr20, slot32, kind);
     let tag = h >> 32;
@@ -480,7 +480,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 // (addr, slot, kind)'s kid, 0 when xe holds no such key. Owner only (the
 // index changes under the owner's interns and reclaims).
 // budget: xk_cell plus the cell read; target ~100
-@insns(5595)
+@insns(5553)
 @total @span(addr20, 20, slot32, 32) fn xk_find(o: XsOwn, addr20: u64, slot32: u64, kind: u64) -> u64 {
     let c = xk_cell(addr20, slot32, kind);
     if c >= xs_icap {
@@ -515,7 +515,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 // computed keccak bounds; most of it keccak256's non-JIT fallback, whose
 // bound is loose: the JIT path is 18,528 + 129 n a hash); target ~400
 // (one probe, one 8-way keccak share)
-@insns(7321558)
+@insns(83688)
 @total @span(addr20, 20, slot32, 32) fn xk_intern(o: XsOwn, addr20: u64, slot32: u64, kind: u64) -> u64 {
     if kind > XS_K_ABAL {
         return 0;
@@ -575,7 +575,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 // kid is already freed, n is 0 or n is below an earlier free's block.
 @ensures(result <= 1)
 @modifies(xs_fh, xs_flast)
-@insns(102)
+@insns(101)
 @total fn xk_free(o: XsOwn, kid: u64, n: u64) -> u64 {
     if n == 0 || xk_freed(kid) != 0 || n < xs_flast {
         return 1;
@@ -686,7 +686,7 @@ const XS_FP_FLAGS = 56;
 const XS_FP_MAX = 48;     // entries of one op's footprint (6144 bytes, imp_fp_call's out)
 
 // budget: XS_FP_MAX (48) interns at today's static bound
-@insns(351436734)
+@insns(4018969)
 @total @span(fp, 6144, kids, 384) @pre(n <= XS_FP_MAX) fn xk_intern_fp(o: XsOwn, fp: u64, n: u64, kids: u64) -> u64 {
     let i = 0;
     while i < n && i < XS_FP_MAX fuel 48 {
@@ -740,7 +740,7 @@ session XwBlock {
 // an entry lands in the shared ring only: no owner state but the ring's head
 @ensures(result <= 1)
 @modifies()
-@insns(174)
+@insns(167)
 @total @span(val32, 32, old32, 32) fn xw_put(b: XwOpen, kid: u64, kind: u64, val32: u64, old32: u64) -> u64 {
     let h = xw_head();
     if wsub(h, xw_tail()) >= xs_wcap || kid == 0 || kid >= xs_kcap || kid > 4294967295 || kind > XS_K_MAX {
@@ -796,7 +796,7 @@ const XS_SLE = 128;
 // a shard writes its ring slot and nothing of the owner's
 @ensures(result <= 1)
 @modifies()
-@insns(92)
+@insns(85)
 @total @span(e, XS_SLE, val32, 32, old32, 32) fn xw_se_set(e: u64, kid: u64, kind: u64, val32: u64, old32: u64) -> u64 {
     if kid == 0 || kid >= xs_kcap || kid > 4294967295 || kind > XS_K_MAX {
         store64(e + XS_W_KK, 0);
