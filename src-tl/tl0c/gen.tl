@@ -1905,7 +1905,7 @@ var t0_nc: u64;
 // load64 / load8 / store64 / store8 / load32 / store32 at [base + v]
 // (t0_ad_take's base: rax or t0_ad_r - 1): kind 0 mov rax, [m]; 1 movzx
 // eax, byte [m]; 2 mov [m], rcx; 3 mov [m], cl; 4 mov eax, [m]; 5 mov [m],
-// ecx.
+// ecx; 6 movnti [m], rcx.
 @total fn t0_ad_emit(kind: u64, v: u64) -> u64 {
     let b = 0;
     if t0_ad_r != 0 {
@@ -1933,6 +1933,10 @@ var t0_nc: u64;
     } else if kind == 5 {
         asm_rex(0, 1, b);
         asm_byte(0x89);
+        t0_ad_mem(1, b, v);
+    } else if kind == 6 {
+        asm_rex(1, 1, b);
+        asm_b2(0x0f, 0xc3);
         t0_ad_mem(1, b, v);
     } else {
         asm_rex(0, 1, b);
@@ -2425,6 +2429,10 @@ var t0_nc: u64;
         asm_b2(0x89, 0xc0);
         return 0;
     }
+    if sk == 1 && v == 0 && (op == P_PLUS || op == P_MINUS || op == P_PIPE || op == P_CARET) {
+        // x op 0 is x: no instruction (no carry, no borrow)
+        return 0;
+    }
     if rm != 0 && v < 0x80000000 {
         // op rax, imm32: the rax-only opcode is rm + 2 (05 2d 25 0d 35 3d).
         asm_b2(0x48, rm + 2);
@@ -2589,8 +2597,37 @@ var r2_ot: u64;
     return 0;
 }
 
-// rcx = the right operand t0_rhs2 found; tp moves past it.
+// rcx = the right operand t0_rhs2 found; tp moves past it. Two numbers or
+// consts fold to one (t0_cfold_at's ops but the comparisons, which t0_rhs2
+// never takes, and with << left to run).
 @total fn t0_gen_rhs2() -> u64 {
+    if r2_k1 == 1 && r2_k2 == 1 {
+        let a = r2_v1;
+        let b = r2_v2;
+        let op0 = r2_op;
+        let ok = 1;
+        let v = 0;
+        if op0 == P_PLUS && b <= T0_U64_MAX - a {
+            v = a + b;
+        } else if op0 == P_MINUS && b <= a {
+            v = a - b;
+        } else if op0 == P_AMP {
+            v = a & b;
+        } else if op0 == P_PIPE {
+            v = a | b;
+        } else if op0 == P_CARET {
+            v = a ^ b;
+        } else if op0 == P_SHR && b <= 63 {
+            v = a >> b;
+        } else {
+            ok = 0;
+        }
+        if ok {
+            t0_rcx_simple(1, v);
+            tp = r2_end;
+            return 0;
+        }
+    }
     t0_rcx_simple(r2_k1, r2_v1);
     let op = r2_op;
     let v = r2_v2;
@@ -2785,6 +2822,69 @@ var el_ka: u64;     // a constant index's address
     asm_u32(el_g);
     tp = el_end;
     return ru;
+}
+
+// ---- constant operands folded ----
+// K1 op K2, both numbers or consts below 2^31 for the left (the imm32 just
+// loaded) and any number or const for the right, op one of + - & | ^ >>
+// and the comparisons, compiles to the one imm32 of its value when that
+// is what the runtime op would give without trapping (no carry, no
+// borrow, a shift count below 64); otherwise the op runs as before and
+// traps where it did.
+@total fn t0_cfold_at(lv: u64, op: u64, al: u64) -> u64 {
+    if t0_im_end == 0 || t0_im_end != al || asm_bound_at == al + 1 || al < 5 || asm_code[al - 5] != 0xb8 {
+        return 0;
+    }
+    let a = t0_im_v;
+    let save = r_sym;
+    if t0_simple_rhs(lv) != 1 {
+        r_sym = save;
+        return 0;
+    }
+    let b = r_sym;
+    r_sym = save;
+    let v = 0;
+    if op == P_PLUS {
+        if b > T0_U64_MAX - a {
+            return 0;
+        }
+        v = a + b;
+    } else if op == P_MINUS {
+        if b > a {
+            return 0;
+        }
+        v = a - b;
+    } else if op == P_AMP {
+        v = a & b;
+    } else if op == P_PIPE {
+        v = a | b;
+    } else if op == P_CARET {
+        v = a ^ b;
+    } else if op == P_SHR {
+        if b > 63 {
+            return 0;
+        }
+        v = a >> b;
+    } else if op == P_EQEQ {
+        v = a == b;
+    } else if op == P_NE {
+        v = a != b;
+    } else if op == P_LT {
+        v = a < b;
+    } else if op == P_LE {
+        v = a <= b;
+    } else if op == P_GT {
+        v = a > b;
+    } else if op == P_GE {
+        v = a >= b;
+    } else {
+        return 0;
+    }
+    asm_len = al - 5;
+    t0_im_end = 0;
+    t0_ub_end = 0;
+    t0_imm(v);
+    return 1;
 }
 
 // The condition code cc with its operands swapped (a cc b == b cc' a).
@@ -3004,7 +3104,11 @@ var el_ka: u64;     // a constant index's address
                 gen_value(k);
                 lu = t0_ub_get();
                 let al = asm_len;
-                if op == P_STAR && t0_im_end != 0 && t0_im_end == al && asm_bound_at != al + 1 && al >= 5 && asm_code[al - 5] == 0xb8 {
+                if t0_cfold_at(lv, op, al) {
+                    // folded to one imm: only the operand's token is left
+                    sk = 3;
+                    pk = 64;
+                } else if op == P_STAR && t0_im_end != 0 && t0_im_end == al && asm_bound_at != al + 1 && al >= 5 && asm_code[al - 5] == 0xb8 {
                     pk = t0_log2(t0_im_v);
                     if pk < 64 {
                         asm_len = al - 5;
@@ -3012,7 +3116,7 @@ var el_ka: u64;     // a constant index's address
                         t0_ub_end = 0;
                     }
                 }
-                if pk == 64 {
+                if pk == 64 && sk != 3 {
                     sk = t0_simple_rhs(lv);
                 }
             } else {
@@ -4409,11 +4513,11 @@ const IL_KLVL = 4;
         kind = 2;
     } else if n == S_ADC || n == S_SBB {
         kind = 5;
-    } else if n == S_CARRY || n == S_CALLDEPTH || n == S_MFENCE || n == S_PAUSE || n == S_RDTSC {
+    } else if n == S_CARRY || n == S_CALLDEPTH || n == S_MFENCE || n == S_PAUSE || n == S_RDTSC || n == S_SFENCE {
         kind = 4;
     } else if n == S_EXIT || n == S_NEG || n == S_ARENA || n == S_MMAP || n == S_LOAD64 || n == S_LOAD8 || n == S_LOAD32 {
         kind = 1;
-    } else if n == S_WADD || n == S_WSUB || n == S_WMUL || n == S_SAR || n == S_SLT || n == S_STORE64 || n == S_STORE8 || n == S_STORE32 {
+    } else if n == S_WADD || n == S_WSUB || n == S_WMUL || n == S_SAR || n == S_SLT || n == S_STORE64 || n == S_STORE8 || n == S_STORE32 || n == S_STORE64_NT {
         kind = 2;
     } else if n == S_READ || n == S_WRITE || n == S_ARGV {
         kind = 3;
@@ -4459,7 +4563,7 @@ const IL_KLVL = 4;
             let a1 = e0 + 1;
             if kind == 2 && t0_simple_at(a1, P_RP) {
                 gen_value(gen_expr(dep - 1, 1));
-                if n == S_STORE64 || n == S_STORE8 || n == S_STORE32 {
+                if n == S_STORE64 || n == S_STORE8 || n == S_STORE32 || n == S_STORE64_NT {
                     sdisp = t0_ad_take();
                 }
                 want_p(P_COMMA);
@@ -4672,6 +4776,16 @@ const IL_KLVL = 4;
             } else {
                 asm_b3(0x48, 0xd3, 0xc8);
             }
+        } else if n == S_STORE64_NT {
+            // movnti [rax], rcx; mov rax, rcx
+            if sdisp != 0 {
+                t0_ad_emit(6, sdisp - 1);
+            } else {
+                asm_b2(0x48, 0x0f);
+                asm_b2(0xc3, 0x08);
+            }
+            asm_b3(0x48, 0x89, 0xc8);
+            t0_sv_end = asm_len;
         } else if n == S_STORE32 {
             // mov rdx, rcx; shr rdx, 32; jne trap (unless the value is
             // known to be below 2^32); mov [rax], ecx; mov rax, rcx
@@ -4843,6 +4957,10 @@ const IL_KLVL = 4;
             t0_ncall = 1;
             // mov rax, r10
             asm_b3(0x4c, 0x89, 0xd0);
+        } else if n == S_SFENCE {
+            // sfence; xor eax, eax
+            asm_b3(0x0f, 0xae, 0xf8);
+            asm_b2(0x31, 0xc0);
         } else if n == S_MFENCE {
             // mfence; xor eax, eax
             asm_b3(0x0f, 0xae, 0xf0);

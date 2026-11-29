@@ -4216,12 +4216,12 @@ fn sf_call(n: u64) -> u64 {
         if rg_raw(base, 4) == 0 {
             sf_raw(line);
         }
-    } else if (n == S_LOAD64 || n == S_STORE64) && rg_raw(base, 8) {
+    } else if (n == S_LOAD64 || n == S_STORE64 || n == S_STORE64_NT) && rg_raw(base, 8) {
         // Inside a region (tl0c/region.tl).
     } else if n == S_EXIT || (n == S_SYSCALL6 && na == 7 && sf_sys_ok(base)) {
         // exit halts as asked; a syscall the table knows touches no memory
         // past its spans (sf_sys_ok).
-    } else if n == S_LOAD64 || n == S_STORE64 || n == S_CALL2 || n == S_SYSCALL6 {
+    } else if n == S_LOAD64 || n == S_STORE64 || n == S_STORE64_NT || n == S_CALL2 || n == S_SYSCALL6 {
         if n == S_CALL2 {
             let cm = sf_nlg;
             cy_reset();

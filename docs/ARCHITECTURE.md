@@ -980,8 +980,8 @@ A program is several files concatenated in order (no imports), each followed
 by the separator byte 0x1c; `priv` before an item (fn, var, const, struct)
 keeps its name private to its file. Intrinsic names (the syscalls, the arena,
 `mulhi`, `adc`, `sbb`, `carry`, `rotl`, `rotr`, `not`, `bswap`,
-`prefetch`, `mfence`, `pause`, `rdtsc`, `load32`, `store32`, ...) are
-reserved: `bswap(x)` is one bswap instruction and
+`prefetch`, `mfence`, `pause`, `rdtsc`, `load32`, `store32`, `sfence`,
+`store64_nt`, ...) are reserved: `bswap(x)` is one bswap instruction and
 `prefetch(a)` one prefetcht0 of a's line (a hint, so any address; it
 returns 0); `calldepth()` the call depth. An argument naming a global array
 or struct passes its address. The call depth lives in r10 (each prologue
@@ -1016,6 +1016,14 @@ sites of width 4 for the region checks, take a proven `+ C` as their
 displacement, and a `load32` result is known below 2^32. The xe engine's
 `xo_fence`, `xo_pause` and `xo_tsc` (`src-tl/xe/xe_sys.tl`) called the same
 instructions through a JIT page with `call2`'s register saves.
+`sfence()` orders earlier stores, non-temporal ones included, before later
+ones (`sfence; xor eax, eax`, 0), and `store64_nt(a, v)` is one `movnti [a], rcx`
+(the 8 bytes at a written past the caches, for a stream the writer will
+not read back) returning v: a raw site of width 8 like `store64`, taking
+a proven `+ C` as its displacement. Non-temporal stores are weakly ordered
+against other stores, so a ring writer that streams its payload with
+`store64_nt` puts an `sfence()` before the plain store that publishes its
+index; both are emitted where they are written, like every access.
 
 Every load and store. tl0c emits every memory access a program makes, each
 time it runs, where the source puts it: each `load64`, `load8`, `store64`

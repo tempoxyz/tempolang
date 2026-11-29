@@ -341,6 +341,9 @@ var ic_reg: u64;                 // its ModRM reg field
             }
             if b == 0xaf {
                 k = TZ_K_MUL;
+            } else if b == 0xc3 {
+                // movnti
+                mv = 2;
             } else if b == 0xae && ic_at(o) >= 0xe8 {
                 // lfence, mfence, sfence (register-form 0f ae /5 /6 /7)
                 k = TZ_K_SER;

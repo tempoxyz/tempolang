@@ -54,7 +54,7 @@ const P_AT = 31;
 const P_NONE = 99;
 
 // Symbols of kw_text's words: the keywords (S_CONST..S_CONTINUE), the type
-// names, main and the intrinsics (S_EXIT..S_STORE32).
+// names, main and the intrinsics (S_EXIT..S_STORE64_NT).
 const S_CONST = 0;
 const S_STRUCT = 1;
 const S_VAR = 2;
@@ -111,7 +111,9 @@ const S_PAUSE = 48;       // pause(): one spin-wait hint; 0
 const S_RDTSC = 49;       // rdtsc(): lfence; rdtsc: the time-stamp counter
 const S_LOAD32 = 50;      // load32(a): the 4 bytes at a, little-endian
 const S_STORE32 = 51;     // store32(a, v): v (below 2^32, else a trap) into the 4 bytes at a; v
-const S_NW_LAST = S_STORE32;
+const S_SFENCE = 52;      // sfence(): earlier stores (non-temporal ones too) before later ones; 0
+const S_STORE64_NT = 53;  // store64_nt(a, v): v into the 8 bytes at a past the caches (movnti); v
+const S_NW_LAST = S_STORE64_NT;
 
 const MAX_TOK = 2097152;
 const SYM_CAP = 131072;
@@ -136,7 +138,7 @@ var sym_pool: [u8; POOL_CAP];
 var str_pool: [u8; STR_CAP];
 @capacity(STR_CAP, fatal) var n_str: u64;
 
-var kw_text: [u8; 512] = "const struct var fn let if else while fuel return break continue u64 u8 main exit read write wadd wsub wmul sar slt neg arena_alloc mmap load64 load8 store64 store8 argc argv mprotect call2 syscall6 bufaddr arena_reserve mulhi adc sbb carry rotl rotr not bswap prefetch calldepth mfence pause rdtsc load32 store32 ";
+var kw_text: [u8; 512] = "const struct var fn let if else while fuel return break continue u64 u8 main exit read write wadd wsub wmul sar slt neg arena_alloc mmap load64 load8 store64 store8 argc argv mprotect call2 syscall6 bufaddr arena_reserve mulhi adc sbb carry rotl rotr not bswap prefetch calldepth mfence pause rdtsc load32 store32 sfence store64_nt ";
 
 // ---- errors ----
 // A compile error writes "tl0c: error <code> line <line>" to stderr and
