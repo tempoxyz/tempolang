@@ -824,6 +824,8 @@ done
 # off by one (TL_D3_R3_PCAN=5, exit 119 from the stager's merge), the
 # attach's keep staged with the open block shown (TL_D3P_CANARY=1) and the
 # ring's pages given back past the entries taken (TL_D3X_PCAN=1) caught.
+# Merging every block, some views move on at a block's begin (padv), ahead
+# of its reads.
 # The ring's taken pages given back (TL_D3X_PUNCH=1: at every pass between
 # blocks) with 4 workers, merges every block, the split mempool process and
 # a 1 MiB budget: alike, some pages given back.
@@ -852,7 +854,10 @@ for e in "TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_D3_MERGE_K=32 TL_V2_RECHECK=1 TL_
     # shellcheck disable=SC2086
     env TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 $e "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
     case "$e" in *PUNCH*) [ "$(stx "$W/x.out" punched)" -gt 0 ] 2> /dev/null || rx="$rx (no ring page given back)";; esac
-    if [ "$rx" = 0 ] && [ -n "$(stx "$W/x.out" taken)" ]; then cmp_runs "stager $e seed $s ($(stx "$W/x.out" taken) taken, $(stx "$W/x.out" advances) views)" "$W/f.out" "$W/x.out"
+    # merges every block: the view follows adoptions at a block's begin
+    # (state_disk3_stx.tl d3x_pre), not only at a read
+    case "$e" in TL_D3_MERGE_K=1*) [ "$(stx "$W/x.out" padv)" -gt 0 ] 2> /dev/null || rx="$rx (no view moved ahead of a block)";; esac
+    if [ "$rx" = 0 ] && [ -n "$(stx "$W/x.out" taken)" ]; then cmp_runs "stager $e seed $s ($(stx "$W/x.out" taken) taken, $(stx "$W/x.out" advances) views, $(stx "$W/x.out" padv) ahead of a block, $(stx "$W/x.out" radv) at a read)" "$W/f.out" "$W/x.out"
     else bad "stager $e seed $s: exit $rx $(grep -m1 'state_disk3' "$W/x.out")"; fi
   done
 done

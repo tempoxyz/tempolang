@@ -1605,6 +1605,10 @@ fn d3_begin(number: u64, parent_root32_in: u64) -> u64 {
     if d3_store == 0 {
         return d3_die(89);
     }
+    // the view moved on after an adoption the stager made since the last
+    // block's idle (it lands after the idle: the stager finalizes what the
+    // commit published), before the block's reads (node/state_disk3_stx.tl)
+    d3x_pre();
     // the veto again (sb_store_load): the follower's front
     // (node/rpc_trace_state.tl state_begin_block) clears it before each block
     if_par_veto = 1;

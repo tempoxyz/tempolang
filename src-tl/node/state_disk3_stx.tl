@@ -134,6 +134,7 @@ var d3x_n_fpub: u64;               // entries published from staging
 var d3x_n_cut: u64;                // kept entries cut (pops)
 var d3x_n_drain: u64;
 var d3x_n_adv: u64;
+var d3x_n_padv: u64;               // of them, taken ahead of the reads (d3x_pre)
 var d3x_n_waits: u64;              // ring waits
 var d3x_n_bytes: u64;
 // The ring's pages given back (d3x_reclaim): the bytes of every entry the
@@ -521,6 +522,23 @@ fn d3x_tick() -> u64 {
         return d3x_advance();
     }
     return 0;
+}
+
+// At a block's begin (state_disk3.tl d3_begin), before its execution and
+// read-ahead: the view moved on after an adoption since its last move, at
+// a fixed point, so the block's first miss (sd2r_begin) does not pay for
+// it, and with the table's eviction limit (a read's advance leaves it).
+// The stager adopts after d3_idle (d3x_tick) almost always: it finalizes
+// what the commit published first. Without the stager it does nothing
+// (the validator reads v2 itself).
+fn d3x_pre() -> u64 {
+    if d3x_on != 1 || sd2r_behind() == 0 {
+        return 0;
+    }
+    d3x_check();
+    d3x_advance();
+    d3x_n_padv = wadd(d3x_n_padv, 1);
+    return 1;
 }
 
 // A trie's depth moved since r3 started (state_disk3_r3.tl d3s_post): 1
@@ -1560,13 +1578,21 @@ fn d3x_stat(i: u64) -> u64 {
     if i == 16 {
         return wsub(d3x_head, d3x_tail(d3x_head));
     }
+    if i == 17 {
+        return d3x_n_padv;
+    }
+    if i >= 18 && i <= 21 {
+        // every view advance, their us, those a read made, their us
+        return sd2r_stat(i - 18);
+    }
     return d3x_cr(D3X_TAKEN);
 }
 
 // "stx built= kpub= fpub= cut= drains= advances= waits= bytes= stms= rec=
-// taken= xrest= xcat= unreaped= punched=" (tests: tests/node/state_disk3/run.sh reads it; state_disk3_r3.tl
+// taken= xrest= xcat= unreaped= punched= padv= views= viewus= radv= radvus="
+// (tests: tests/node/state_disk3/run.sh reads it; state_disk3_r3.tl
 // d3s_report prints it after r3's line).
-var d3x_words: [u8; 144] = "stx built=| kpub=| fpub=| cut=| drains=| advances=| waits=| bytes=| stms=| rec=| taken=| xrest=| xcat=| unreaped=| punched=|";
+var d3x_words: [u8; 192] = "stx built=| kpub=| fpub=| cut=| drains=| advances=| waits=| bytes=| stms=| rec=| taken=| xrest=| xcat=| unreaped=| punched=| padv=| views=| viewus=| radv=| radvus=|";
 
 fn d3x_report() -> u64 {
     if d3x_on != 1 {
@@ -1574,15 +1600,19 @@ fn d3x_report() -> u64 {
     }
     let k = 0;
     let i = 0;
-    while k < 15 fuel 15 {
-        while i < 144 && d3x_words[i] != '|' fuel 144 {
+    while k < 20 fuel 20 {
+        while i < 192 && d3x_words[i] != '|' fuel 192 {
             put(d3x_words[i]);
             i = i + 1;
         }
-        if i < 144 {
+        if i < 192 {
             i = i + 1;
         }
-        put_num(d3x_stat(k + 1));
+        let si = k + 1;
+        if k >= 15 {
+            si = k + 2;
+        }
+        put_num(d3x_stat(si));
         k = k + 1;
     }
     put(10);

@@ -868,7 +868,11 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   codes) reads through it, and store/v3_rt.tl's eviction never drops an entry stamped after V
   (`v3t_evict_lim`), so a key the table does not hold last changed at or before V. The view moves on
   after each of the stager's adoptions and every 64 commits (`d3x_tick` in `d3_idle`, or again when
-  the table stays over its budget), and to the committed head (`d3x_sync`: every entry taken first)
+  the table stays over its budget; an adoption after the idle at the next block's begin, `d3x_pre` in
+  `d3_begin`, before its execution and read-ahead, so no miss pays for it: the stager adopts after
+  the idle almost always, since it finalizes what the commit published first; in the driver merging
+  every block 0 of ~40 adoptions were seen at the idle, ~48 per 92 commits at the begin and 1-3 by a
+  read, against ~40 by a read before), and to the committed head (`d3x_sync`: every entry taken first)
   before reads that must see the head itself: a committed destroy (its account's slots the table never
   read change in the store), `bk_state_has_storage`'s stored-storage checks and r3's rebuild of an
   undone wipe. The head's root and block are the last handed (`d3_head_root`, `sf_store_block`).
@@ -920,7 +924,9 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   (r3_wstat 7, 128 bytes a unit) summed and the largest worker's, the record table's entries and its
   budget, the stager ring's bytes not taken yet, and given back so far.
 - Counters: the line "stx built= kpub= fpub= cut= drains= advances= waits= bytes= stms= rec= taken=
-  xrest= xcat= unreaped= punched=" after r3's (`d3s_report`).
+  xrest= xcat= unreaped= punched= padv= views= viewus= radv= radvus=" after r3's (`d3s_report`):
+  padv the views moved at a block's begin (`d3x_pre`), views and viewus every view advance and the us
+  in them (`sd2r_advance`), radv and radvus those a read made (`sd2r_begin`).
 - Tests (tests/node/state_disk3/run.sh, the stager section): every G, E, R and C line alike at 1 and 4
   workers with the store's root after every commit the head's (the driver's check, after the stager
   took every block), most blocks from their keep, 48 of 48 pipelined; inline r3 runs none; merges every
