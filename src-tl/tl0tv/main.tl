@@ -1,51 +1,107 @@
-// tvx: translation validation of tl0c's machine code against tl0's
-// semantics (docs/CERTIFIED.md, "Translation validation"). It runs tl0c's
-// passes in process (as tl0c_main does, crypto/ctx86.tl's way) on the
-// program on stdin, then for each function whose name starts with the
-// prefix given (all functions without one):
+// tl0tv: translation validation of tl0c's machine code against tl0's
+// semantics (docs/CERTIFIED.md, "Translation validation"), a tool of its
+// own (tlc does not link it; scripts/tl0tv.sh builds and runs it). It runs
+// tl0c's passes in process (as tl0c_main does, crypto/ctx86.tl's way) on
+// the program on stdin, then for each function whose name starts with
+// PREFIX (exactly NAME with NAME=):
 //
-//   1. enumerates the paths of the function's tl0 source (tvx/src.tl) and
-//      of the x86-64 code tl0c emitted for it (tvx/mach.tl), each path a
-//      path condition and an outcome over terms (tvx/term.tl);
-//   2. for every pair of a source path and a machine path whose conditions
-//      can hold together under the function's @pre and @span, asks that
-//      the outcomes agree: both trap, or both return the same value after
-//      the same stores (address, value and size, in order) with the
-//      calling convention kept. A pair the rewrites do not settle is a
-//      satisfiability query on the bit-blasted terms (tvx/blast.tl,
-//      tvx/sat.tl), whose "no" is checked by reverse unit propagation;
-//   3. prints one line per function: validated, a counterexample (the
-//      parameters and both outcomes), unknown (a solver budget), or out of
-//      scope (what tvx does not model, and where).
+//   1. enumerates the paths of the function's tl0 source (tl0tv/src.tl)
+//      and of the x86-64 code tl0c emitted for it (tl0tv/mach.tl, decoded
+//      by x86dec.tl), each path a path condition and an outcome over terms
+//      (tl0tv/term.tl);
+//   2. for each source path asks whether, under the function's contract
+//      (@pre, @span, the entry facts tl0c's inference took from its
+//      callers, the checker's bounds on global scalars) and the path's
+//      condition, some machine path can hold and end differently: one
+//      traps and the other does not, the exit codes differ, or the return
+//      value, the stores (address, value and size, in order), the carry or
+//      the calling convention differ. A query the rewrites do not settle is
+//      bit-blasted (tl0tv/blast.tl) and decided by tl0tv/sat.tl, whose
+//      "unsatisfiable" a reverse unit propagation checker confirms.
 //
-//   tvx [PREFIX] < program     (the program as tlc build0 reads it)
+//   tl0tv PREFIX[=] [super|mutate] < program   (as tlc build0 reads it)
 //
-// Exits 1 when any function has a counterexample.
+// Prints, as tv0's driver does, one line per function: "tl0tv: NAME ok (S
+// tl0 paths, M x86 paths, Q queries, C conflicts)", "tl0tv: NAME FAIL
+// counterexample v0=... : tl0 OUTCOME, x86 OUTCOME [confirmed]" (the
+// parameters, both outcomes, whether a concrete re-run on the model's
+// memory agrees), "tl0tv: NAME unknown (...)" (a solver budget) or
+// "tl0tv: NAME out of scope (...)" (what tl0tv does not model, and where);
+// then "tl0tv: V/N functions validated (...)". super adds the search of
+// tl0tv/super.tl on each validated function ("tl0tv: NAME super +OFF ...");
+// mutate plants bugs in each validated function ("tl0tv: NAME mutant +OFF
+// refuted" or "SURVIVES"). Exits 1 when a function has a counterexample or a
+// planted bug survives, 2 on a usage error.
 
-const TVX_QBUDGET = 200000;
+const TL0TV_QBUDGET = 200000;
 // pairs whose conditions do not clash outright, per function
-const TVX_PAIRMAX = 20000;
-var tvx_npair: u64;
+const TL0TV_PAIRMAX = 20000;
+var tl0tv_npair: u64;
 
-var tvx_pre: [u8; 64];
-// tvx PREFIX super: the search of tvx/super.tl on each validated function
-var tvx_super: u64;
-var tvx_exact: u64;
-// tvx PREFIX mutate: planted bugs in each validated function's code
-var tvx_mutate: u64;
+var tl0tv_pre: [u8; 64];
+// tl0tv PREFIX super: the search of tl0tv/super.tl on each validated function
+var tl0tv_super: u64;
+var tl0tv_exact: u64;
+// tl0tv PREFIX mutate: planted bugs in each validated function's code
+var tl0tv_mutate: u64;
 // the last check's result: 0 validated, 1 counterexample, 2 unknown, 3 out of scope
-var tvx_last: u64;
-var tvx_nkill: u64;
-var tvx_nsurv: u64;
-var tvx_npre: u64;
-var tvx_mark: [u8; TVT_CAP];
-var tvx_nval: u64;
-var tvx_ncex: u64;
-var tvx_noos: u64;
-var tvx_nunk: u64;
-var tvx_nq: u64;
+var tl0tv_last: u64;
+var tl0tv_nkill: u64;
+var tl0tv_nsurv: u64;
+var tl0tv_nmut: u64;
+var tl0tv_npre: u64;
+var tl0tv_mark: [u8; TVT_CAP];
+var tl0tv_nval: u64;
+var tl0tv_ncex: u64;
+var tl0tv_noos: u64;
+var tl0tv_nunk: u64;
+var tl0tv_nq: u64;
+// totals over the functions checked: paths of both sides, solver queries
+var tl0tv_tpaths: u64;
+var tl0tv_tq: u64;
+var tl0tv_nfn: u64;
 
-@total fn tvx_compile() -> u64 {
+// Output, dropped while tl0tv_quiet is set (a planted bug's check prints
+// only its verdict).
+var tl0tv_quiet: u64;
+@total fn tl0tv_put(c: u64) -> u64 {
+    if tl0tv_quiet == 0 {
+        put(c);
+    }
+    return 0;
+}
+@total fn tl0tv_putn(v: u64) -> u64 {
+    if tl0tv_quiet == 0 {
+        put_num(v);
+    }
+    return 0;
+}
+@total fn tl0tv_puth(v: u64) -> u64 {
+    if tl0tv_quiet == 0 {
+        tvt_put_hex(v);
+    }
+    return 0;
+}
+
+// The output's words, as tv0's driver keeps them: string k of the table.
+var tl0tv_tx: [u8; 512] = "tl0tv: | ok (| FAIL counterexample| unknown (| out of scope (| tl0 paths, | x86 paths, | queries, | conflicts| , entry facts| functions validated (| paths, | queries; | FAIL, | unknown, | out of scope)| mutant | refuted| SURVIVES|tl0tv: mutants refuted | [confirmed]| [not confirmed]| [unchecked]|tl0 |x86 | line | at +| conv| st)|usage: tl0tv PREFIX[=] [super or mutate] < program|tl0tv super: | findings, | instructions, | bytes, | cost; | shorter encodings, | bytes|";
+@total fn tl0tv_p(k: u64) -> u64 {
+    let i = 0;
+    let n = 0;
+    while i < 512 && n < k fuel 512 {
+        if tl0tv_tx[i] == '|' {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    while i < 512 && tl0tv_tx[i] != '|' && tl0tv_tx[i] != 0 fuel 512 {
+        tl0tv_put(tl0tv_tx[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+@total fn tl0tv_compile() -> u64 {
     asm_reset();
     lx_init();
     t0_lex();
@@ -61,7 +117,7 @@ var tvx_nq: u64;
 }
 
 // The code position of label l.
-@total fn tvx_pos(l: u64) -> u64 {
+@total fn tl0tv_pos(l: u64) -> u64 {
     if l >= ASM_MAX_LABELS {
         return 0;
     }
@@ -72,7 +128,7 @@ var tvx_nq: u64;
     return v - 1;
 }
 
-@total fn tvx_put_sym(s: u64) -> u64 {
+@total fn tl0tv_put_sym(s: u64) -> u64 {
     if s >= SYM_CAP {
         return 0;
     }
@@ -87,30 +143,30 @@ var tvx_nq: u64;
         if j >= POOL_CAP {
             return 0;
         }
-        put(sym_pool[j]);
+        tl0tv_put(sym_pool[j]);
         i = i + 1;
     }
     return 0;
 }
 
 // Does symbol s start with the prefix?
-@total fn tvx_match(s: u64) -> u64 {
+@total fn tl0tv_match(s: u64) -> u64 {
     if s >= SYM_CAP {
         return 0;
     }
     let a = sym_start[s];
     let n = sym_len[s];
-    let m = tvx_npre;
+    let m = tl0tv_npre;
     if m > n || a >= POOL_CAP || n > POOL_CAP - a {
         return 0;
     }
-    if tvx_exact != 0 && m != n {
+    if tl0tv_exact != 0 && m != n {
         return 0;
     }
     let i = 0;
     while i < m && i < 64 fuel 64 {
         let j = a + i;
-        if j >= POOL_CAP || sym_pool[j] != tvx_pre[i] {
+        if j >= POOL_CAP || sym_pool[j] != tl0tv_pre[i] {
             return 0;
         }
         i = i + 1;
@@ -119,53 +175,22 @@ var tvx_nq: u64;
 }
 
 
-var tvx_m_ok: [u8; 16] = "validated (";
-var tvx_m_cex: [u8; 32] = "COUNTEREXAMPLE";
-var tvx_m_oos: [u8; 32] = "out of scope (";
-var tvx_m_unk: [u8; 32] = "unknown (";
-
-@total fn tvx_puts16(i: u64) -> u64 {
-    let k = 0;
-    while k < 15 && tvx_m_ok[k] != 0 fuel 16 {
-        put(tvx_m_ok[k]);
-        k = k + 1;
-    }
-    return 0;
-}
-@total fn tvx_puts32(which: u64) -> u64 {
-    let k = 0;
-    while k < 31 fuel 32 {
-        let c = tvx_m_cex[k];
-        if which == 1 {
-            c = tvx_m_oos[k];
-        } else if which == 2 {
-            c = tvx_m_unk[k];
-        }
-        if c == 0 {
-            return 0;
-        }
-        put(c);
-        k = k + 1;
-    }
-    return 0;
-}
-
-@total fn tvx_word(a: u64, b: u64, c: u64, d: u64) -> u64 {
-    put(a);
+@total fn tl0tv_word(a: u64, b: u64, c: u64, d: u64) -> u64 {
+    tl0tv_put(a);
     if b != 0 {
-        put(b);
+        tl0tv_put(b);
     }
     if c != 0 {
-        put(c);
+        tl0tv_put(c);
     }
     if d != 0 {
-        put(d);
+        tl0tv_put(d);
     }
     return 0;
 }
 
 // Path i of side s's outcome kind, its pc range.
-@total fn tvx_pi(s: u64, p: u64) -> u64 {
+@total fn tl0tv_pi(s: u64, p: u64) -> u64 {
     if s > 1 || p >= TVP_PATHS {
         return 16384;
     }
@@ -173,7 +198,7 @@ var tvx_m_unk: [u8; 32] = "unknown (";
 }
 
 // The pc entries of path i as one boolean term (with A).
-@total fn tvx_pcterm(i: u64, acc: u64) -> u64 {
+@total fn tl0tv_pcterm(i: u64, acc: u64) -> u64 {
     if i >= 16384 {
         return tvt_k(0);
     }
@@ -197,7 +222,7 @@ var tvx_m_unk: [u8; 32] = "unknown (";
 }
 
 // Mark path i's pc terms (v 1: mark, 0: clear).
-@total fn tvx_markpc(i: u64, v: u64) -> u64 {
+@total fn tl0tv_markpc(i: u64, v: u64) -> u64 {
     if i >= 16384 {
         return 0;
     }
@@ -212,9 +237,9 @@ var tvx_m_unk: [u8; 32] = "unknown (";
         let t = tvp_poolt[j];
         if t < TVT_CAP {
             if v {
-                tvx_mark[t] = 1 + tvp_poolv[j];
+                tl0tv_mark[t] = 1 + tvp_poolv[j];
             } else {
-                tvx_mark[t] = 0;
+                tl0tv_mark[t] = 0;
             }
         }
         k = k + 1;
@@ -223,7 +248,7 @@ var tvx_m_unk: [u8; 32] = "unknown (";
 }
 
 // Whether path i decides some term the marked path decided the other way.
-@total fn tvx_clash(i: u64) -> u64 {
+@total fn tl0tv_clash(i: u64) -> u64 {
     if i >= 16384 {
         return 0;
     }
@@ -236,7 +261,7 @@ var tvx_m_unk: [u8; 32] = "unknown (";
             return 0;
         }
         let t = tvp_poolt[j];
-        if t < TVT_CAP && tvx_mark[t] != 0 && tvx_mark[t] != 1 + tvp_poolv[j] {
+        if t < TVT_CAP && tl0tv_mark[t] != 0 && tl0tv_mark[t] != 1 + tvp_poolv[j] {
             return 1;
         }
         k = k + 1;
@@ -246,7 +271,7 @@ var tvx_m_unk: [u8; 32] = "unknown (";
 
 // The outcomes of source path i and machine path j differ, as a boolean
 // term (both returning).
-@total fn tvx_mismatch(i: u64, j: u64) -> u64 {
+@total fn tl0tv_mismatch(i: u64, j: u64) -> u64 {
     if i >= 16384 || j >= 16384 {
         return tvt_k(1);
     }
@@ -272,67 +297,71 @@ var tvx_m_unk: [u8; 32] = "unknown (";
     return m;
 }
 
-var tvx_cex_i: u64;
-var tvx_cex_j: u64;
+var tl0tv_cex_i: u64;
+var tl0tv_cex_j: u64;
 
 // For each source path, one query: under the contract and its condition,
 // is there a machine path (one whose condition does not clash outright)
 // whose condition holds and whose outcome differs? The disjunction over
 // the machine paths goes to the solver at once. 0 validated, 1
-// counterexample (tvx_cex_i/j), 2 unknown.
-var tvx_qm: [u64; TVP_PATHS];
-@total fn tvx_pairs(asm: u64) -> u64 {
+// counterexample (tl0tv_cex_i/j), 2 unknown.
+var tl0tv_qm: [u64; TVP_PATHS];
+@total fn tl0tv_pairs(asm: u64) -> u64 {
     let ns = tvp_np[0];
     let nm = tvp_np[1];
     let unk = 0;
     let s = 0;
     while s < ns && s < TVP_PATHS fuel TVP_PATHS {
-        let i = tvx_pi(0, s);
+        let i = tl0tv_pi(0, s);
         if i >= 16384 {
             return 2;
         }
-        tvx_markpc(i, 1);
+        tl0tv_markpc(i, 1);
         let ki = tvp_pk[i];
         let d = tvt_k(0);
         let m = 0;
         while m < nm && m < TVP_PATHS fuel TVP_PATHS {
-            let j = tvx_pi(1, m);
-            tvx_qm[m] = 0;
+            let j = tl0tv_pi(1, m);
+            tl0tv_qm[m] = 0;
             if j >= 16384 {
-                tvx_markpc(i, 0);
+                tl0tv_markpc(i, 0);
                 return 2;
             }
             let kj = tvp_pk[j];
-            if !(ki == TVP_TRAP && kj == TVP_TRAP) && !tvx_clash(j) {
-                tvx_npair = wadd(tvx_npair, 1);
-                if tvx_npair > TVX_PAIRMAX || tvt_full {
-                    tvx_markpc(i, 0);
+            if !(ki == TVP_TRAP && kj == TVP_TRAP) && !tl0tv_clash(j) {
+                tl0tv_npair = wadd(tl0tv_npair, 1);
+                if tl0tv_npair > TL0TV_PAIRMAX || tvt_full {
+                    tl0tv_markpc(i, 0);
                     return 2;
                 }
-                let q = tvx_pcterm(j, tvt_k(1));
+                let q = tl0tv_pcterm(j, tvt_k(1));
                 if ki == TVP_RET && kj == TVP_RET {
-                    q = tvt_band(q, tvx_mismatch(i, j));
+                    q = tvt_band(q, tl0tv_mismatch(i, j));
                 } else if ki == TVP_EXIT && kj == TVP_EXIT {
                     q = tvt_band(q, tvt_ne(tvp_pret[i], tvp_pret[j]));
                 }
                 if !(tvt_isk(q) && tvt_v(q) == 0) {
-                    tvx_qm[m] = q;
+                    tl0tv_qm[m] = q;
                     d = tvt_bor(d, q);
                 }
             }
             m = m + 1;
         }
-        tvx_markpc(i, 0);
-        let q = tvt_band(tvx_pcterm(i, asm), d);
+        tl0tv_markpc(i, 0);
+        let q = tvt_band(tl0tv_pcterm(i, asm), d);
+        // a source path that breaks a callee's unchecked contract obliges nothing
+        if ki == TVP_UB {
+            q = tvt_k(0);
+        }
         if q == 0 {
             return 2;
         }
         if !(tvt_isk(q) && tvt_v(q) == 0) {
-            tvx_nq = wadd(tvx_nq, 1);
-            let r = tvb_sat(q, TVX_QBUDGET);
+            tl0tv_nq = wadd(tl0tv_nq, 1);
+            let r = tvb_sat(q, TL0TV_QBUDGET);
             if r == 1 {
-                tvx_cex_i = i;
-                tvx_cex_j = tvx_which(nm);
+                tl0tv_cex_i = i;
+                tl0tv_cex_j = tl0tv_which(nm);
                 return 1;
             }
             if r == 2 {
@@ -348,7 +377,7 @@ var tvx_qm: [u64; TVP_PATHS];
 }
 
 // The machine path whose disjunct the model makes true.
-@total fn tvx_which(nm: u64) -> u64 {
+@total fn tl0tv_which(nm: u64) -> u64 {
     let t = 1;
     while t < tvt_n && t < TVT_CAP fuel TVT_CAP {
         let op = tvt_op(t);
@@ -361,7 +390,7 @@ var tvx_qm: [u64; TVP_PATHS];
     let first = TVP_PATHS;
     let m = 0;
     while m < nm && m < TVP_PATHS fuel TVP_PATHS {
-        let q = tvx_qm[m];
+        let q = tl0tv_qm[m];
         if q != 0 {
             if first == TVP_PATHS {
                 first = m;
@@ -377,44 +406,46 @@ var tvx_qm: [u64; TVP_PATHS];
 
 // An outcome as lean/Tl0/Semantics.lean names it: ok v, trap(kind), exit
 // code; #DE is the machine's divide fault, which tl0 has no counterpart of.
-var tvx_tkn: [u8; 96] = "? add sub mul div shift bounds u8 fuel depth carryIn arena write pre ";
-@total fn tvx_kind(k: u64) -> u64 {
-    return tvx_kind2(k, 0);
+var tl0tv_tkn: [u8; 96] = "? add sub mul div shift bounds u8 fuel depth carryIn arena write pre span ";
+@total fn tl0tv_kind(k: u64) -> u64 {
+    return tl0tv_kind2(k, 0);
 }
-@total fn tvx_kind2(k: u64, tk: u64) -> u64 {
+@total fn tl0tv_kind2(k: u64, tk: u64) -> u64 {
     if k == TVP_RET {
-        tvx_word('o', 'k', 0, 0);
+        tl0tv_word('o', 'k', 0, 0);
     } else if k == TVP_TRAP {
-        tvx_word('t', 'r', 'a', 'p');
-        if tk != 0 && tk < 14 {
-            put('(');
+        tl0tv_word('t', 'r', 'a', 'p');
+        if tk != 0 && tk < 15 {
+            tl0tv_put('(');
             let i = 0;
             let w = 0;
             while i < 95 && w < tk fuel 96 {
-                if tvx_tkn[i] == ' ' {
+                if tl0tv_tkn[i] == ' ' {
                     w = w + 1;
                 }
                 i = i + 1;
             }
-            while i < 95 && tvx_tkn[i] != ' ' fuel 96 {
-                put(tvx_tkn[i]);
+            while i < 95 && tl0tv_tkn[i] != ' ' fuel 96 {
+                tl0tv_put(tl0tv_tkn[i]);
                 i = i + 1;
             }
-            put(')');
+            tl0tv_put(')');
         }
     } else if k == TVP_FAULT {
-        tvx_word('#', 'D', 'E', 0);
+        tl0tv_word('#', 'D', 'E', 0);
     } else if k == TVP_EXIT {
-        tvx_word('e', 'x', 'i', 't');
+        tl0tv_word('e', 'x', 'i', 't');
+    } else if k == TVP_UB {
+        tl0tv_word('u', 'b', 0, 0);
     } else {
-        tvx_word('?', 0, 0, 0);
+        tl0tv_word('?', 0, 0, 0);
     }
     return 0;
 }
 
 // Print the counterexample: the parameters' values in the model, and the
 // two outcomes evaluated there.
-@total fn tvx_print_cex(np: u64) -> u64 {
+@total fn tl0tv_print_cex(np: u64) -> u64 {
     // inputs: their model values (0 for those no query blasted)
     let t = 1;
     while t < tvt_n && t < TVT_CAP fuel TVT_CAP {
@@ -427,48 +458,47 @@ var tvx_tkn: [u8; 96] = "? add sub mul div shift bounds u8 fuel depth carryIn ar
     tvt_eval_all();
     let k = 0;
     while k < np && k < 64 fuel 64 {
-        put(' ');
-        put('v');
-        put_num(k);
-        put('=');
-        tvt_put_hex(tvt_get(tvt_var(k)));
+        tl0tv_put(' ');
+        tl0tv_put('v');
+        tl0tv_putn(k);
+        tl0tv_put('=');
+        tl0tv_puth(tvt_get(tvt_var(k)));
         k = k + 1;
     }
-    let i = tvx_cex_i;
-    let j = tvx_cex_j;
+    let i = tl0tv_cex_i;
+    let j = tl0tv_cex_j;
     if i >= 16384 || j >= 16384 {
         return 0;
     }
-    put(':');
-    put(' ');
-    tvx_word('t', 'l', '0', ' ');
-    tvx_kind2(tvp_pk[i], tvp_ptk[i]);
+    tl0tv_put(':');
+    tl0tv_put(' ');
+    tl0tv_p(23);
+    tl0tv_kind2(tvp_pk[i], tvp_ptk[i]);
     if tvp_pk[i] == TVP_RET || tvp_pk[i] == TVP_EXIT {
-        put(' ');
-        tvt_put_hex(tvt_get(tvp_pret[i]));
+        tl0tv_put(' ');
+        tl0tv_puth(tvt_get(tvp_pret[i]));
     }
-    put(',');
-    put(' ');
-    tvx_word('x', '8', '6', ' ');
-    tvx_kind(tvp_pk[j]);
+    tl0tv_put(',');
+    tl0tv_put(' ');
+    tl0tv_p(24);
+    tl0tv_kind(tvp_pk[j]);
     if tvp_pk[j] == TVP_EXIT {
-        put(' ');
-        tvt_put_hex(tvt_get(tvp_pret[j]));
+        tl0tv_put(' ');
+        tl0tv_puth(tvt_get(tvp_pret[j]));
     }
     if tvp_pk[j] == TVP_RET {
-        put(' ');
-        tvt_put_hex(tvt_get(tvp_pret[j]));
+        tl0tv_put(' ');
+        tl0tv_puth(tvt_get(tvp_pret[j]));
         if tvt_get(tvp_pconv[j]) == 0 {
-            tvx_word(' ', 'c', 'o', 'n');
-            tvx_word('v', 0, 0, 0);
+            tl0tv_p(27);
         }
     }
-    put(' ');
-    put('(');
-    put_num(tvp_psn[i]);
-    put('/');
-    put_num(tvp_psn[j]);
-    tvx_word(' ', 's', 't', ')');
+    tl0tv_put(' ');
+    tl0tv_put('(');
+    tl0tv_putn(tvp_psn[i]);
+    tl0tv_put('/');
+    tl0tv_putn(tvp_psn[j]);
+    tl0tv_p(28);
     return 0;
 }
 
@@ -477,7 +507,7 @@ var tvx_tkn: [u8; 96] = "? add sub mul div shift bounds u8 fuel depth carryIn ar
 // memory: 1 when the outcomes differ there too (the counterexample is
 // real, not an artefact of memory as an uninterpreted function), 0 when
 // they agree, 2 when a run did not finish.
-@total fn tvx_cm_init() -> u64 {
+@total fn tl0tv_cm_init() -> u64 {
     tvp_cm_clear();
     let t = 1;
     let n = tvt_n;
@@ -495,7 +525,7 @@ var tvx_tkn: [u8; 96] = "? add sub mul div shift bounds u8 fuel depth carryIn ar
     return 0;
 }
 
-@total fn tvx_confirm(fi: u64, start: u64, np: u64) -> u64 {
+@total fn tl0tv_confirm(fi: u64, start: u64, np: u64) -> u64 {
     let id = 0;
     let n0 = tvt_n;
     while id < 96 fuel 96 {
@@ -507,7 +537,7 @@ var tvx_tkn: [u8; 96] = "? add sub mul div shift bounds u8 fuel depth carryIn ar
         }
         id = id + 1;
     }
-    tvx_cm_init();
+    tl0tv_cm_init();
     tvt_cmode = 1;
     tvp_conc = 1;
     tvp_prune = 0;
@@ -516,7 +546,7 @@ var tvx_tkn: [u8; 96] = "? add sub mul div shift bounds u8 fuel depth carryIn ar
     tvq_run(fi);
     // the machine starts from the same memory
     tvt_cmode = 0;
-    tvx_cm_init();
+    tl0tv_cm_init();
     tvt_cmode = 1;
     tvp_side_begin();
     tvm_run(start, np);
@@ -568,8 +598,8 @@ var tvx_tkn: [u8; 96] = "? add sub mul div shift bounds u8 fuel depth carryIn ar
 
 // Run side s (0 source of fn fi, 1 machine code at start) to all paths;
 // 0 when complete, else the first out-of-scope path's why.
-var tvx_why_at: u64;
-@total fn tvx_side(s: u64, fi: u64, start: u64, np: u64) -> u64 {
+var tl0tv_why_at: u64;
+@total fn tl0tv_side(s: u64, fi: u64, start: u64, np: u64) -> u64 {
     tvp_side_begin();
     if s <= 1 {
         tvp_side = s;
@@ -590,7 +620,7 @@ var tvx_why_at: u64;
         }
         let i = s * TVP_PATHS + c - 1;
         if i < 16384 && tvp_pk[i] == TVP_OOS {
-            tvx_why_at = tvp_why_at;
+            tl0tv_why_at = tvp_why_at;
             if tvp_why == 0 {
                 return 2;
             }
@@ -616,11 +646,11 @@ var tvx_why_at: u64;
 // The entry facts the checker took for function i's parameters from its
 // callers (tl0c/infer.tl in_param: a function with no attribute, off every
 // cycle and called, starts with each parameter in the join of what its
-// calls pass), as a boolean term; tvx_inf 1 when any is not all of u64.
-var tvx_inf: u64;
-@total fn tvx_entry(i: u64, np: u64) -> u64 {
+// calls pass), as a boolean term; tl0tv_inf 1 when any is not all of u64.
+var tl0tv_inf: u64;
+@total fn tl0tv_entry(i: u64, np: u64) -> u64 {
     let a = tvt_k(1);
-    tvx_inf = 0;
+    tl0tv_inf = 0;
     if i >= SF_FN || sf_cyc[i] != 0 || in_nc[i] == 0 || !in_open(i) {
         return a;
     }
@@ -631,7 +661,7 @@ var tvx_inf: u64;
             let lo = in_lo[q];
             let hi = in_hi[q];
             if lo != 0 || hi != TVT_ALL {
-                tvx_inf = 1;
+                tl0tv_inf = 1;
                 let v = tvt_var(k);
                 a = tvt_band(a, tvt_band(tvt_ule(tvt_k(lo), v), tvt_ule(v, tvt_k(hi))));
             }
@@ -641,17 +671,17 @@ var tvx_inf: u64;
     return a;
 }
 
-// Set when the function just checked was validated (tvx_super runs then).
-var tvx_after: u64;
+// Set when the function just checked was validated (tl0tv_super runs then).
+var tl0tv_after: u64;
 
 // The end of function i's code: the next function's start, or asm_len.
-@total fn tvx_end(start: u64) -> u64 {
+@total fn tl0tv_end(start: u64) -> u64 {
     let e = asm_len;
     let j = 0;
     while j < n_fl && j < MAX_FN fuel MAX_FN {
         let s = fl_sym[j];
         if s < SYM_CAP {
-            let p = tvx_pos(fn_label[s]);
+            let p = tl0tv_pos(fn_label[s]);
             if p > start && p < e {
                 e = p;
             }
@@ -668,7 +698,7 @@ var tvx_after: u64;
 // validator could not tell that code from the program; one that comes out
 // validated is printed SURVIVED (an equivalent mutant passes too: a jump
 // to the next instruction, an add of 0).
-@total fn tvx_mutants(i: u64, trap: u64, st: u64, end: u64) -> u64 {
+@total fn tl0tv_mutants(i: u64, trap: u64, st: u64, end: u64) -> u64 {
     let n = tvo_decode(st, end);
     let k = 0;
     let nj = 0;
@@ -705,35 +735,50 @@ var tvx_after: u64;
         if at < ASM_CAP {
             let old = asm_code[at];
             asm_code[at] = old ^ x;
-            put('m');
-            put('u');
-            put('t');
-            put(' ');
-            put('+');
-            put_num(wsub(p, st));
-            put(' ');
-            tvx_check(i, trap);
+            let c0 = tl0tv_nval;
+            let c1 = tl0tv_ncex;
+            let c2 = tl0tv_nunk;
+            let c3 = tl0tv_noos;
+            let c4 = tl0tv_tpaths;
+            let c5 = tl0tv_tq;
+            tl0tv_quiet = 1;
+            tl0tv_check(i, trap);
+            tl0tv_quiet = 0;
+            tl0tv_nval = c0;
+            tl0tv_ncex = c1;
+            tl0tv_nunk = c2;
+            tl0tv_noos = c3;
+            tl0tv_tpaths = c4;
+            tl0tv_tq = c5;
             asm_code[at] = old;
-            if tvx_last == 1 {
-                tvx_nkill = wadd(tvx_nkill, 1);
-            } else if tvx_last == 0 {
-                tvx_nsurv = wadd(tvx_nsurv, 1);
-                tvx_word('S', 'U', 'R', 'V');
-                tvx_word('I', 'V', 'E', 'D');
-                put('
-');
+            tl0tv_p(0);
+            if i < MAX_FN {
+                tl0tv_put_sym(fl_sym[i]);
             }
+            tl0tv_p(16);
+            tl0tv_put('+');
+            tl0tv_putn(wsub(p, st));
+            tl0tv_nmut = wadd(tl0tv_nmut, 1);
+            if tl0tv_last == 1 {
+                tl0tv_nkill = wadd(tl0tv_nkill, 1);
+                tl0tv_p(17);
+            } else {
+                tl0tv_nsurv = wadd(tl0tv_nsurv, 1);
+                tl0tv_p(18);
+            }
+            tl0tv_put('\n');
+            flush();
         }
         k = k + 1;
     }
     return 0;
 }
 
-// What an out-of-scope code means, as a word before it: 1 to 5 tvx's
-// budgets, 100 + n the source side (tvx/src.tl tvq_out), 200 + n the
-// machine side (tvx/mach.tl tvm_oos).
-var tvx_whys: [u8; 96] = "? table decisions stores terms paths budget intrinsic call ";
-@total fn tvx_why_word(c: u64) -> u64 {
+// What an out-of-scope code means, as a word before it: 1 to 5 tl0tv's
+// budgets, 100 + n the source side (tl0tv/src.tl tvq_out), 200 + n the
+// machine side (tl0tv/mach.tl tvm_oos).
+var tl0tv_whys: [u8; 96] = "? table decisions stores terms paths budget intrinsic call ";
+@total fn tl0tv_why_word(c: u64) -> u64 {
     let w = 0;
     if c == 1 || c == 3 {
         w = 1;
@@ -754,21 +799,21 @@ var tvx_whys: [u8; 96] = "? table decisions stores terms paths budget intrinsic 
     let i = 0;
     let k = 0;
     while i < 95 && k < w fuel 96 {
-        if tvx_whys[i] == ' ' {
+        if tl0tv_whys[i] == ' ' {
             k = k + 1;
         }
         i = i + 1;
     }
-    while i < 95 && tvx_whys[i] != ' ' fuel 96 {
-        put(tvx_whys[i]);
+    while i < 95 && tl0tv_whys[i] != ' ' fuel 96 {
+        tl0tv_put(tl0tv_whys[i]);
         i = i + 1;
     }
-    put(' ');
+    tl0tv_put(' ');
     return 0;
 }
 
 // Check function i (fl index).
-@total fn tvx_check(i: u64, trap: u64) -> u64 {
+@total fn tl0tv_check(i: u64, trap: u64) -> u64 {
     if i >= MAX_FN {
         return 0;
     }
@@ -776,15 +821,15 @@ var tvx_whys: [u8; 96] = "? table decisions stores terms paths budget intrinsic 
     if sym >= SYM_CAP {
         return 0;
     }
-    let start = tvx_pos(fn_label[sym]);
+    let start = tl0tv_pos(fn_label[sym]);
     let np = fn_np[sym];
     tvb_reset();
     tvt_reset();
     tvs_reset();
     tvp_reset();
     tvm_trap = trap;
-    tvx_nq = 0;
-    tvx_npair = 0;
+    tl0tv_nq = 0;
+    tl0tv_npair = 0;
     tvb_nq = 0;
     tvb_over = 0;
     tvb_conflicts = 0;
@@ -793,246 +838,190 @@ var tvx_whys: [u8; 96] = "? table decisions stores terms paths budget intrinsic 
     tvb_nr[2] = 0;
     tvb_nr[3] = 0;
     tvb_nbf = 0;
-    put('t');
-    put('v');
-    put('x');
-    put(' ');
-    tvx_put_sym(sym);
-    put(':');
-    put(' ');
-    let asm = tvt_band(tvq_assume(i), tvx_entry(i, np));
+    tl0tv_p(0);
+    tl0tv_put_sym(sym);
+    let asm = tvt_band(tvq_assume(i), tl0tv_entry(i, np));
     tvp_asm = asm;
     tvp_prune = 1;
     tvp_nprune = 0;
-    let w0 = tvx_side(0, i, 0, np);
+    let w0 = tl0tv_side(0, i, 0, np);
     let w1 = 0;
     if w0 == 0 {
-        w1 = tvx_side(1, i, start, np);
+        w1 = tl0tv_side(1, i, start, np);
     }
     if w0 != 0 || w1 != 0 {
-        tvx_noos = wadd(tvx_noos, 1);
-        tvx_puts32(1);
+        tl0tv_noos = wadd(tl0tv_noos, 1);
+        tl0tv_p(4);
         if w0 != 0 {
-            tvx_word('t', 'l', '0', ' ');
-            tvx_why_word(w0);
-            put_num(w0);
-            tvx_word(' ', 'l', 'i', 'n');
-            tvx_word('e', ' ', 0, 0);
-            let wa = tvx_why_at;
+            tl0tv_p(23);
+            tl0tv_why_word(w0);
+            tl0tv_putn(w0);
+            tl0tv_p(25);
+            let wa = tl0tv_why_at;
             if wa < MAX_TOK {
-                put_num(tok_line[wa]);
+                tl0tv_putn(tok_line[wa]);
             }
         } else {
-            tvx_word('x', '8', '6', ' ');
-            tvx_why_word(w1);
-            put_num(w1);
-            tvx_word(' ', 'a', 't', ' ');
-            put('+');
-            put_num(wsub(tvx_why_at, start));
+            tl0tv_p(24);
+            tl0tv_why_word(w1);
+            tl0tv_putn(w1);
+            tl0tv_p(26);
+            tl0tv_putn(wsub(tl0tv_why_at, start));
         }
-        put(')');
-        put('\n');
-        tvx_last = 3;
+        tl0tv_put(')');
+        tl0tv_put('\n');
+        tl0tv_last = 3;
         return 0;
     }
     let fx = tvp_facts;
     if fx != 0 {
         asm = tvt_band(asm, fx);
     }
-    let r = tvx_pairs(asm);
-    tvx_last = r;
+    let r = tl0tv_pairs(asm);
+    tl0tv_last = r;
     if tvb_over && r == 0 {
         r = 2;
     }
-    if r == 0 && tvx_super != 0 {
-        tvx_after = 1;
+    if r == 0 && tl0tv_super != 0 {
+        tl0tv_after = 1;
     }
     if r == 0 {
-        tvx_nval = wadd(tvx_nval, 1);
-        tvx_puts16(0);
-        if tvx_inf {
-            tvx_word('e', 'n', 't', 'r');
-            tvx_word('y', ' ', 'f', 'a');
-            tvx_word('c', 't', 's', ',');
-            put(' ');
-        }
+        tl0tv_nval = wadd(tl0tv_nval, 1);
+        tl0tv_p(1);
     } else if r == 1 {
-        tvx_ncex = wadd(tvx_ncex, 1);
-        tvx_puts32(0);
-        tvx_print_cex(np);
+        tl0tv_ncex = wadd(tl0tv_ncex, 1);
+        tl0tv_p(2);
+        tl0tv_print_cex(np);
         let np0 = tvp_np[0];
         let np1 = tvp_np[1];
-        let cf = tvx_confirm(i, start, np);
+        let cf = tl0tv_confirm(i, start, np);
         if cf == 1 {
-            tvx_word(' ', '[', 'c', 'o');
-            tvx_word('n', 'f', 'i', 'r');
-            tvx_word('m', 'e', 'd', ']');
+            tl0tv_p(20);
         } else if cf == 0 {
-            tvx_word(' ', '[', 'n', 'o');
-            tvx_word('t', ' ', 'c', 'o');
-            tvx_word('n', 'f', 'i', 'r');
-            tvx_word('m', 'e', 'd', ']');
+            tl0tv_p(21);
         } else {
-            tvx_word(' ', '[', 'u', 'n');
-            tvx_word('c', 'h', 'e', 'c');
-            tvx_word('k', 'e', 'd', ']');
+            tl0tv_p(22);
         }
         tvp_np[0] = np0;
         tvp_np[1] = np1;
-        put(' ');
-        put('(');
+        tl0tv_put(' ');
+        tl0tv_put('(');
     } else {
-        tvx_nunk = wadd(tvx_nunk, 1);
-        tvx_puts32(2);
+        tl0tv_nunk = wadd(tl0tv_nunk, 1);
+        tl0tv_p(3);
     }
-    put_num(tvp_np[0]);
-    tvx_word(' ', 't', 'l', '0');
-    put(' ');
-    put_num(tvp_np[1]);
-    tvx_word(' ', 'x', '8', '6');
-    tvx_word(' ', 'p', 'a', 't');
-    tvx_word('h', 's', ',', ' ');
-    put_num(tvx_nq);
-    tvx_word(' ', 'q', 'u', 'e');
-    tvx_word('r', 'i', 'e', 's');
-    tvx_word(',', ' ', 0, 0);
-    put_num(tvb_conflicts);
-    tvx_word(' ', 'c', 'o', 'n');
-    tvx_word('f', 'l', 'i', 'c');
-    tvx_word('t', 's', ' ', 'r');
-    put_num(tvb_nr[0]);
-    put('/');
-    put_num(tvb_nr[1]);
-    put('/');
-    put_num(tvb_nr[2]);
-    put('/');
-    put_num(tvb_nr[3]);
-    put('/');
-    put_num(tvb_nbf);
-    put(' ');
-    put('p');
-    put_num(tvp_nprune);
-    tvx_word(')', '\n', 0, 0);
+    tl0tv_putn(tvp_np[0]);
+    tl0tv_p(5);
+    tl0tv_putn(tvp_np[1]);
+    tl0tv_p(6);
+    tl0tv_putn(tl0tv_nq);
+    tl0tv_p(7);
+    tl0tv_putn(tvb_conflicts);
+    tl0tv_p(8);
+    if r == 0 && tl0tv_inf {
+        tl0tv_p(9);
+    }
+    tl0tv_tpaths = wadd(tl0tv_tpaths, wadd(tvp_np[0], tvp_np[1]));
+    tl0tv_tq = wadd(tl0tv_tq, tl0tv_nq);
+    tl0tv_put(')');
+    tl0tv_put('\n');
     flush();
     return 0;
 }
 
 fn main() -> u64 {
     if argc() < 2 {
-        tvx_word('u', 's', 'a', 'g');
-        tvx_word('e', ':', ' ', 't');
-        tvx_word('v', 'x', ' ', 'P');
-        tvx_word('R', 'E', 'F', 'I');
-        tvx_word('X', '[', '=', ']');
-        tvx_word(' ', '[', 's', 'u');
-        tvx_word('p', 'e', 'r', '|');
-        tvx_word('m', 'u', 't', 'a');
-        tvx_word('t', 'e', ']', '\n');
+        tl0tv_p(29);
+        tl0tv_put('\n');
         flush();
         return 2;
     }
     let a = sys_argv(1);
     let n = 0;
     while n < 63 && load8(a + n) != 0 fuel 64 {
-        tvx_pre[n] = load8(a + n);
+        tl0tv_pre[n] = load8(a + n);
         n = n + 1;
     }
     // NAME= checks that function alone
-    if n > 0 && tvx_pre[n - 1] == '=' {
-        tvx_exact = 1;
+    if n > 0 && tl0tv_pre[n - 1] == '=' {
+        tl0tv_exact = 1;
         n = n - 1;
     }
-    tvx_npre = n;
+    tl0tv_npre = n;
     if argc() > 2 {
         let m = sys_argv(2);
         if load8(m) == 's' {
-            tvx_super = 1;
+            tl0tv_super = 1;
         }
         if load8(m) == 'm' {
-            tvx_mutate = 1;
+            tl0tv_mutate = 1;
         }
     }
     read_all();
-    tvx_compile();
+    tl0tv_compile();
     tvq_index_fns();
     tvp_globals();
-    let trap = tvx_pos(t0_g_trap);
+    let trap = tl0tv_pos(t0_g_trap);
     let i = 0;
     while i < n_fl && i < MAX_FN fuel MAX_FN {
-        if tvx_match(fl_sym[i]) {
-            tvx_after = 0;
-            tvx_check(i, trap);
+        if tl0tv_match(fl_sym[i]) {
+            tl0tv_after = 0;
+            tl0tv_nfn = wadd(tl0tv_nfn, 1);
+            tl0tv_check(i, trap);
             let s = fl_sym[i];
-            if tvx_after != 0 && s < SYM_CAP {
-                let st = tvx_pos(fn_label[s]);
-                tvo_fn(s, st, tvx_end(st));
+            if tl0tv_after != 0 && s < SYM_CAP {
+                let st = tl0tv_pos(fn_label[s]);
+                tvo_fn(s, st, tl0tv_end(st));
             }
-            if tvx_mutate != 0 && tvx_last == 0 && s < SYM_CAP {
-                let st = tvx_pos(fn_label[s]);
-                tvx_mutants(i, trap, st, tvx_end(st));
+            if tl0tv_mutate != 0 && tl0tv_last == 0 && s < SYM_CAP {
+                let st = tl0tv_pos(fn_label[s]);
+                tl0tv_mutants(i, trap, st, tl0tv_end(st));
             }
         }
         i = i + 1;
     }
-    tvx_word('t', 'v', 'x', ' ');
-    put_num(tvx_nval);
-    tvx_word(' ', 'v', 'a', 'l');
-    tvx_word('i', 'd', 'a', 't');
-    tvx_word('e', 'd', ',', ' ');
-    put_num(tvx_ncex);
-    tvx_word(' ', 'c', 'o', 'u');
-    tvx_word('n', 't', 'e', 'r');
-    tvx_word('e', 'x', 'a', 'm');
-    tvx_word('p', 'l', 'e', 's');
-    tvx_word(',', ' ', 0, 0);
-    put_num(tvx_nunk);
-    tvx_word(' ', 'u', 'n', 'k');
-    tvx_word('n', 'o', 'w', 'n');
-    tvx_word(',', ' ', 0, 0);
-    put_num(tvx_noos);
-    tvx_word(' ', 'o', 'u', 't');
-    tvx_word(' ', 'o', 'f', ' ');
-    tvx_word('s', 'c', 'o', 'p');
-    tvx_word('e', '\n', 0, 0);
-    if tvx_mutate != 0 {
-        tvx_word('t', 'v', 'x', ' ');
-        tvx_word('m', 'u', 't', 'a');
-        tvx_word('n', 't', 's', ' ');
-        put_num(tvx_nkill);
-        tvx_word(' ', 'k', 'i', 'l');
-        tvx_word('l', 'e', 'd', ',');
-        put(' ');
-        put_num(tvx_nsurv);
-        tvx_word(' ', 'n', 'o', 't');
-        put('\n');
+    // tl0tv: V/N functions validated (P paths, Q queries; F FAIL, U unknown, O out of scope)
+    tl0tv_p(0);
+    tl0tv_putn(tl0tv_nval);
+    tl0tv_put('/');
+    tl0tv_putn(tl0tv_nfn);
+    tl0tv_p(10);
+    tl0tv_putn(tl0tv_tpaths);
+    tl0tv_p(11);
+    tl0tv_putn(tl0tv_tq);
+    tl0tv_p(12);
+    tl0tv_putn(tl0tv_ncex);
+    tl0tv_p(13);
+    tl0tv_putn(tl0tv_nunk);
+    tl0tv_p(14);
+    tl0tv_putn(tl0tv_noos);
+    tl0tv_p(15);
+    tl0tv_put('\n');
+    if tl0tv_mutate != 0 {
+        tl0tv_p(19);
+        tl0tv_putn(tl0tv_nkill);
+        tl0tv_put('/');
+        tl0tv_putn(tl0tv_nmut);
+        tl0tv_put('\n');
     }
-    if tvx_super != 0 {
-        tvx_word('t', 'v', 'o', ' ');
-        put_num(tvo_nfound);
-        tvx_word(' ', 'f', 'i', 'n');
-        tvx_word('d', 'i', 'n', 'g');
-        tvx_word('s', ',', ' ', 0);
-        put_num(tvo_saved_ins);
-        tvx_word(' ', 'i', 'n', 's');
-        tvx_word('n', 's', ',', ' ');
-        put_num(tvo_saved_bytes);
-        tvx_word(' ', 'b', 'y', 't');
-        tvx_word('e', 's', ',', ' ');
-        put_num(tvo_saved_cost);
-        tvx_word(' ', 'c', 'o', 's');
-        tvx_word('t', ';', ' ', 0);
-        put_num(tvo_nenc);
-        tvx_word(' ', 's', 'h', 'o');
-        tvx_word('r', 't', 'e', 'r');
-        tvx_word(' ', 'e', 'n', 'c');
-        tvx_word('o', 'd', 'i', 'n');
-        tvx_word('g', 's', ',', ' ');
-        put_num(tvo_encb);
-        tvx_word(' ', 'b', 'y', 't');
-        tvx_word('e', 's', '\n', 0);
+    if tl0tv_super != 0 {
+        tl0tv_p(30);
+        tl0tv_putn(tvo_nfound);
+        tl0tv_p(31);
+        tl0tv_putn(tvo_saved_ins);
+        tl0tv_p(32);
+        tl0tv_putn(tvo_saved_bytes);
+        tl0tv_p(33);
+        tl0tv_putn(tvo_saved_cost);
+        tl0tv_p(34);
+        tl0tv_putn(tvo_nenc);
+        tl0tv_p(35);
+        tl0tv_putn(tvo_encb);
+        tl0tv_p(36);
+        tl0tv_put('\n');
     }
     flush();
-    if tvx_ncex != 0 {
+    if tl0tv_ncex != 0 || tl0tv_nsurv != 0 {
         return 1;
     }
     return 0;

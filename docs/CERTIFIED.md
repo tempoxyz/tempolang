@@ -4,8 +4,8 @@ tl0c compiles tl0 straight to x86-64 in one pass over tokens. This document
 says how it becomes a phased compiler whose output is checked function by
 function against tl0's semantics, with pluggable backends (x86-64 at the
 baseline ISA, arm64), and how the checking grows from the standard library
-outward. The first increment, a translation validator (tvx) and a
-superoptimiser's search built on it, is in src-tl/tvx/ and scripts/tvx.sh;
+outward. The first increment, a translation validator (tl0tv) and a
+superoptimiser's search built on it, is in src-tl/tl0tv/ and scripts/tl0tv.sh;
 its results are at the end.
 
 ## Where tl0c stands
@@ -41,11 +41,11 @@ checks and optimisations run, then codegen per backend.
    struct). The checks that walk tokens today (safety.tl's interval prover,
    region.tl, units.tl, capck.tl, effects.tl, infer.tl, own.tl) move to it
    one at a time; each keeps its error numbers and tests/safety programs.
-   tvx/src.tl's evaluator is the HIR's reference semantics already: it reads
+   tl0tv/src.tl's evaluator is the HIR's reference semantics already: it reads
    exactly what a HIR would hold (names resolved through tl0c's tables,
    types from ty_kind / ty_a / ty_b).
 3. MIR: per function a control-flow graph of basic blocks over virtual
-   registers, with the primitive operations tvx/term.tl names (add, sub,
+   registers, with the primitive operations tl0tv/term.tl names (add, sub,
    mul, mulh, udiv, urem, and, or, xor, shl, shr, sar, rotl, bswap, eq, ult,
    slt), loads and stores of 1 or 8 bytes, calls, and an explicit trap edge
    for every checked operation (the edge's condition is the trap's term:
@@ -65,7 +65,7 @@ checks and optimisations run, then codegen per backend.
 How the semantics is stated. tl0's meaning of a function is a relation from
 its inputs (parameters, memory, the carry state, the call depth) to one
 outcome: it returns a value after a sequence of stores, traps, or exits with
-a code. tvx/src.tl states it executably over terms: run on constants it is
+a code. tl0tv/src.tl states it executably over terms: run on constants it is
 an interpreter, run on symbolic inputs it enumerates paths. Its header lists
 the meaning of every construct (+ - * trap when the result does not fit;
 / % on a zero divisor; << >> sar rotl rotr on a count above 63; a[i] when i
@@ -77,6 +77,14 @@ does not wrap) and, for a function with no attribute, the entry facts tl0c's
 inference took from all its callers (tl0c/infer.tl in_param), plus the
 bounds the checker keeps for global scalars (@range, u8, inferred: safety.tl
 sf_ghi). Code may assume the contract; refinement is checked under it.
+
+A call that breaks a callee's contract where tl0c checks nothing (its
+@pre or span lengths when every call proves them, so no entry check is
+compiled; what a @trusted caller vouches for) has no meaning: the path
+ends as ub, as in the Lean semantics, and obliges nothing. Where some call
+does not prove them, tl0c checks the @pre and the span lengths (at most
+2^47 bytes) on entry (gen.tl t0_pre_entry, t0_span_entry), and the
+semantics traps there too.
 
 The refinement checked for each compiled function: for every input that
 satisfies the contract, the machine code traps exactly when the source
@@ -161,19 +169,19 @@ The risks, in order:
 6. A second seed fixed point, cross-built from the x86 seed.
 
 The phased compiler is what makes this tractable: the MIR is shared, a64.tl
-and gen_a64.tl implement instruction selection and encoding for it, and tvx
-gets a second machine semantics (tvx/mach.tl's shape over A64: Kraken's and
+and gen_a64.tl implement instruction selection and encoding for it, and tl0tv
+gets a second machine semantics (tl0tv/mach.tl's shape over A64: Kraken's and
 Janus's AArch64 models cover the integer subset, below). Before that, two
 refactors pay off on x86 too: named SYS_* consts per architecture with
 wrappers for the nine missing calls, and the ordering intrinsics.
 
-## Translation validation (tvx)
+## Translation validation (tl0tv)
 
 ### What it checks
 
-For each function, tvx enumerates the paths of its tl0 source
-(tvx/src.tl) and of the machine code tl0c emitted for it (tvx/mach.tl).
-Both run over the same hash-consed 64-bit terms (tvx/term.tl), so a value
+For each function, tl0tv enumerates the paths of its tl0 source
+(tl0tv/src.tl) and of the machine code tl0c emitted for it (tl0tv/mach.tl).
+Both run over the same hash-consed 64-bit terms (tl0tv/term.tl), so a value
 both sides compute the same way is one term and needs no solver. A path is
 a path condition (the decisions taken at forks over boolean terms) and an
 outcome. Paths are enumerated depth first by re-running a side with a
@@ -183,18 +191,27 @@ each source path is one query: under the contract and its condition, can
 some machine path (one whose condition does not contradict it outright)
 hold too and end differently? The disjunction over the machine paths goes
 to the solver at once. A query the rewrites reduce to false needs nothing
-more; otherwise it is bit-blasted (tvx/blast.tl) and decided by a SAT
-solver (tvx/sat.tl) whose "unsatisfiable" is checked before tvx believes
-it. A satisfiable query is a counterexample: tvx prints the parameters, both
+more; otherwise it is bit-blasted (tl0tv/blast.tl) and decided by a SAT
+solver (tl0tv/sat.tl) whose "unsatisfiable" is checked before tl0tv believes
+it. A satisfiable query is a counterexample: tl0tv prints the parameters, both
 outcomes, and runs both sides once more on those inputs with concrete
 memory to say whether it is confirmed (a model of the abstract memory can
 be unrealisable, for two loads that overlap).
 
-The machine side is the bytes tl0c emitted, decoded by tvx's own decoder,
-not gen.tl's intentions: a wrong encoding in x86.tl is caught. tvx links
-tl0c and runs its passes in process (crypto/ctx86.tl's way), so it reads the
-code, the function addresses, the trap's address and the layout of globals
-from the compiler that built the program, with no ELF parsing.
+The machine side is the bytes tl0c emitted, decoded by the shared x86
+decoder (x86dec.tl xd_dec, the one tl0c's @insns budgets and jit_bound
+use: length, opcode and map, ModRM operands, branch targets), not gen.tl's
+intentions, so a wrong encoding in x86.tl is caught. tl0tv reads only what
+the decoder's block does not keep, from the bytes it already measured: the
+REX byte's W and B bits and an immediate (the instruction's last bytes).
+x86dec.tl is unchanged; recording W and the immediate in its block (two
+words past XD_W_USER) would remove those two reads, at the price of a seed
+rebuild, and is left to lane 1. tl0tv links tl0c and runs its passes in
+process (crypto/ctx86.tl's way), so it reads the code, the function
+addresses, the trap's address and the layout of globals from the compiler
+that built the program, with no ELF parsing. It is a tool of its own: tlc
+does not link it, scripts/tl0tv.sh builds and runs it, and scripts/test.sh
+runs that as GROUP=tl0tv.
 
 Memory is a function of a version (how many stores happened) and an
 address: a load is the term LD(version, address), and two loads of the same
@@ -218,32 +235,33 @@ and an independent checker (counter-based unit propagation over occurrence
 lists, separate code) re-derives each by reverse unit propagation from the
 Tseitin clauses and the earlier lemmas, then the empty clause; only then is
 the answer "unsatisfiable". A planted corrupt lemma makes the check fail
-(src-tl/tests/tvx_sat.tl). An external solver (CaDiCaL, kissat with LRAT)
+(tests/tl0tv/sat.tl). An external solver (CaDiCaL, kissat with LRAT)
 can replace the search later without growing the trusted base, if the
 checker reads LRAT; prover.tl's Fourier-Motzkin is not used (it is linear
 and has no bitvectors).
 
 What a "validated" rests on:
 
-- tvx/src.tl, the statement of tl0's semantics (1,200 lines), and the
+- tl0tv/src.tl, the statement of tl0's semantics (1,200 lines), and the
   tokens, consts, types and global layout of tl0c's own lex.tl / parse.tl,
-  which tvx shares with the compiler (a lexer bug would hit both);
-- tvx/mach.tl, the decoder and the semantics of the x86-64 subset it
-  accepts (anything else is out of scope, never guessed);
-- tvx/term.tl's rewrites (each an identity of 64-bit arithmetic, listed at
+  which tl0tv shares with the compiler (a lexer bug would hit both);
+- tl0tv/mach.tl, the semantics of the x86-64 subset it accepts (anything
+  else is out of scope, never guessed), and x86dec.tl, the shared decoder
+  it reads instructions with;
+- tl0tv/term.tl's rewrites (each an identity of 64-bit arithmetic, listed at
   tvt_mk2) and its bounds analysis;
-- tvx/blast.tl's bit-blaster and the Tseitin encoding;
-- the RUP checker in tvx/sat.tl (the CDCL search is untrusted);
+- tl0tv/blast.tl's bit-blaster and the Tseitin encoding;
+- the RUP checker in tl0tv/sat.tl (the CDCL search is untrusted);
 - the contract facts tl0c's checker supplies (inferred entry intervals,
-  global bounds), which the checker proves elsewhere; tvx does not yet
+  global bounds), which the checker proves elsewhere; tl0tv does not yet
   re-prove them at call sites;
 - assumptions: the call depth below 8192 at entry; a pointer argument never
   points into the callee's frame (tl0 locals have no address); r11 holds 0
   or 1 in a program that uses carry intrinsics; the machine makes no load
-  the source does not make (tvx does not compare loads; tvo does);
-- tl0c, which compiles tvx, and the processor.
+  the source does not make (tl0tv does not compare loads; tl0tv super does);
+- tl0c, which compiles tl0tv, and the processor.
 
-The negative control: "tvx PREFIX mutate" (scripts/tvx.sh -m) negates each
+The negative control: "tl0tv NAME= mutate" (step 3 of scripts/tl0tv.sh) negates each
 conditional jump but the depth guard and turns each add into a sub, up to
 four of each in each validated function, and checks again; every mutant
 must come out a counterexample.
@@ -255,14 +273,14 @@ with trap checks is linear (each trap path ends at once); a loop with a
 constant count unrolls; a symbolic loop bound or a dense if-chain
 multiplies paths, which the fork pruning bounds when the path condition
 decides the branch. Past 2,048 paths a side, 20,000 pairs or 4,000 solver
-calls a function is out of scope rather than slow. scripts/tvx.sh checks
+calls a function is out of scope rather than slow. scripts/tl0tv.sh checks
 each function in its own process under a time limit, so a program's run is
 parallel and one hard function costs only its limit. What makes the next
 order of magnitude:
 
 - per-block validation with hints from codegen (CompCert's register
   allocation validator): with the MIR, tl0c says which slot or register
-  holds each virtual register at each block boundary, and tvx proves each
+  holds each virtual register at each block boundary, and tl0tv proves each
   block's code against the MIR block under that relation, so loops need no
   unrolling and pairs disappear;
 - compositional calls: a validated callee is summarised by its source
@@ -275,31 +293,31 @@ order of magnitude:
 
 lean/Tl0/Semantics.lean (branch hillclimb/lean) is an operational
 semantics of tl0 in Lean 4, gas-indexed, differentially fuzzed against
-tl0c's executables. tvx/src.tl states the same semantics over terms. The
-two name the same objects the same way, so a tvx result reads as a
+tl0c's executables. tl0tv/src.tl states the same semantics over terms. The
+two name the same objects the same way, so a tl0tv result reads as a
 statement about the Lean one:
 
-| Lean (Tl0) | tvx | notes |
+| Lean (Tl0) | tl0tv | notes |
 |---|---|---|
 | R.ok v s, Flow.ret v | outcome ok (TVP_RET) with the return value term | a function that ends without return gives 0 in both |
 | Halt.trap k, k in Trap (add, sub, mul, div, shift, bounds, u8, fuel, depth, carryIn, arena, write) | outcome trap, kind k (tvq_chk's kinds are numbered in that order; 13 is a callee's @pre checked on entry) | tl0c compiles every kind to one ud2, so the refinement relates any source trap to the machine's trap; the kind is reported |
 | Halt.exit code | outcome exit (TVP_EXIT) with the code | the machine side is syscall 60 with rdi |
 | Halt.ub | the contract's complement: inputs outside @pre, @span, the entry facts and the global bounds are assumed away | the same place both put "the caller's obligation" |
-| Halt.gas | tvx's budgets (paths, solver calls, steps): out of scope, never validated | |
+| Halt.gas | tl0tv's budgets (paths, solver calls, steps): out of scope, never validated | |
 | Mem = Nat -> BitVec 8, read64 / write64 little-endian | memory: a sequence of stores over versions, LD(version, address) for loads (an abstraction of the byte map: it allows more behaviours, so proofs stay proofs); the concrete re-run of a counterexample uses a byte map (tvp_cm_*) | equal store sequences give equal Mem |
 | State.carry | the carry state (tvq_cy; r11 on the machine) | |
-| State.depth | r10, assumed below 8192 at entry; Trap.depth is excluded | the one place tvx's statement is weaker |
+| State.depth | r10, assumed below 8192 at entry; Trap.depth is excluded | the one place tl0tv's statement is weaker |
 | Event.write fd bytes | not yet: write is out of scope | planned: an event list in the outcome; the machine's syscall 1 becomes write(rdi, Mem.bytes(rsi, rdx)) for a bounded rdx |
 | Env.arenaBase a parameter | arena_alloc out of scope | both say programs must not observe arena addresses |
 
 One discrepancy is already known from the Lean side's fuzzing: tl0c's
 inliner leaves calldepth() reading the caller's r10, so in an inlined body
-it is one inline level short of the non-inlined meaning. tvx treats
+it is one inline level short of the non-inlined meaning. tl0tv treats
 calldepth() as out of scope; stated against the Lean semantics, a function
 that inlines a calldepth() reader would be a counterexample until tl0c or
 the semantics changes.
 
-The end state: the refinement obligation is a Lean statement, and tvx is
+The end state: the refinement obligation is a Lean statement, and tl0tv is
 the procedure that produces its proof. For a compiled function f with
 contract C_f, for every Tl0 state s and arguments satisfying C_f, run the
 function's bytes under Janus from the machine state related to s by the
@@ -311,18 +329,18 @@ registers given back; trap _ to reaching the ud2 at t0_g_trap; exit c to
 syscall 60 with rdi = c; the events equal; ub and gas oblige nothing. The
 steps there:
 
-1. Now: differential tests between tvx/src.tl run on constants and the
+1. Now: differential tests between tl0tv/src.tl run on constants and the
    Lean run on the same generated programs (the Lean side's Gen / Diff
    fuzzers), so the two statements of the semantics agree.
-2. tvx emits a certificate per function: the path partition (the
+2. tl0tv emits a certificate per function: the path partition (the
    decisions of each path on both sides), the term DAG, and for each
    query the bit-blasted formula with its RUP proof (LRAT with hints).
 3. A Lean checker replays it: each source path's terms against
    Tl0.Semantics (symbolic evaluation by reflection), each machine path
-   against Janus through one step lemma per instruction form tvx/mach.tl
+   against Janus through one step lemma per instruction form tl0tv/mach.tl
    accepts (as Tempo's Lean proofs of compiled code prove them), and each
    query with Lean's verified LRAT checker. The trusted base is then the
-   Lean kernel, Tl0.Semantics and Janus, and tvx's own code is untrusted.
+   Lean kernel, Tl0.Semantics and Janus, and tl0tv's own code is untrusted.
 
 ## An equality-saturation middle end (eggcc)
 
@@ -356,25 +374,25 @@ equality-saturation middle end would be the MIR's optimiser:
   condition on the state edge; loads, stores, calls and syscalls threaded
   through it; while ... fuel N as a DoWhile with its counter; the
   checker's facts as contexts, so a rule can say "x < 2^32 here".
-- Rules stated once, each checked once by tvx: a rule lhs -> rhs over
+- Rules stated once, each checked once by tl0tv: a rule lhs -> rhs over
   pattern variables, with its guard, is a quantifier-free bitvector
-  identity, which tvx/term.tl and tvx/blast.tl prove for all 64-bit values
-  (the guard as a hypothesis; eggcc's interval analysis is tvx's ub / mb
+  identity, which tl0tv/term.tl and tl0tv/blast.tl prove for all 64-bit values
+  (the guard as a hypothesis; eggcc's interval analysis is tl0tv's ub / mb
   bounds). A rule enters the rule base with its proof, never without. Loop
   rules (unrolling, invariant code motion) need induction, so they stay
-  ordinary passes whose output tvx validates per function.
+  ordinary passes whose output tl0tv validates per function.
 - Extraction priced by lane 1's model: each node's cost is the issue cost
   (target_zen4.tl tz_cost, costw.tl's weights) of the instructions its
   lowering emits, and a function's @insns / @cost budget bounds the
   extracted program (extraction that cannot meet it is an error, as a
   budget is now). Greedy DAG extraction first (tl0 functions are small);
   ILP only where a budget is tight.
-- tvx stays end to end: whatever is extracted, the machine code is
+- tl0tv stays end to end: whatever is extracted, the machine code is
   validated against the source, so a wrong rule cannot ship silently, and
   the per-rule proof says which rule it was.
 
 Should the superoptimiser's findings become rules? Yes, after
-generalisation, and mostly not as MIR rules. tvo's findings are concrete
+generalisation, and mostly not as MIR rules. tl0tv super's findings are concrete
 windows of machine code: generalise each (registers and constants to
 pattern variables, the liveness it relied on to a guard), prove the
 general rule with the same validator (Souper does the same step), and file
@@ -388,18 +406,18 @@ x ^ -1) become MIR rules. A rule is kept only when it fires on the std and
 word.tl corpus and lowers the extracted cost, to keep the e-graph small.
 
 The recommendation: equality saturation for the MIR's pure fragment, with
-a small rule set each proven by tvx, built once the MIR exists; loop and
+a small rule set each proven by tl0tv, built once the MIR exists; loop and
 memory transformations as conventional passes validated per function.
 egglog is Rust and the build has none, so the e-graph is written in tl0
-(tvx/term.tl's hash-consed terms are half of it: add union-find, e-class
+(tl0tv/term.tl's hash-consed terms are half of it: add union-find, e-class
 analyses and rule matching); eggcc is the design reference, not a
 dependency.
 
-## Superoptimisation (tvo)
+## Superoptimisation (tl0tv super)
 
-"tvx PREFIX super" runs the search on each function it validated. For each
+"tl0tv NAME= super" (scripts/tl0tv.sh -s) runs the search on each function it validated. For each
 window of one to three instructions inside a basic block, it takes the
-window's effect from tvx/mach.tl (registers, flags, frame slots, stores,
+window's effect from tl0tv/mach.tl (registers, flags, frame slots, stores,
 from fresh symbolic inputs with rbp as the frame pointer) and what the rest
 of the block needs (registers read before written, the condition codes it
 tests; after a ret only rax and the callee-saved registers, after a call no
@@ -420,7 +438,7 @@ MIR passes and gen.tl's peepholes, not a rewrite of the output.
 
 1. src-tl/std/ (std::u256, bytes, bitset, span, ring, fixed_vec, table,
    sort, hex, fmt): small leaves with written contracts; validate every
-   function on every change (scripts/tvx.sh std_ src-tl/rt.tl src-tl/sys.tl
+   function on every change (scripts/tl0tv.sh std_ src-tl/rt.tl src-tl/sys.tl
    src-tl/lib/mem.tl src-tl/std/*.tl ...) and gate CI on "0
    counterexamples" (an unknown or out-of-scope count can only fall).
 2. exec/word.tl's u256 leaves (the EVM words), then the rest of word.tl as
@@ -428,16 +446,16 @@ MIR passes and gen.tl's peepholes, not a rewrite of the output.
 3. The crypto field and limb kernels written in tl0 (x25519's limb
    kernels, secp256k1 and bls12381 tl0 bodies, the JIT fallbacks), whose
    reference vectors already exist; then the JIT generators themselves,
-   whose output tvx/mach.tl can read as it reads tl0c's (with the vector
+   whose output tl0tv/mach.tl can read as it reads tl0c's (with the vector
    forms added).
 4. Node leaves on the hot paths that carry @insns budgets.
-5. The checker's facts at call sites (so tvx's contract stops trusting
-   them), then compositional summaries for callers; tvx's statement
+5. The checker's facts at call sites (so tl0tv's contract stops trusting
+   them), then compositional summaries for callers; tl0tv's statement
    against the Lean semantics (below) with certificates a Lean checker
    replays.
 6. With the MIR: validation per pass (source to MIR, MIR to machine),
-   codegen hints, an equality-saturation optimiser whose rules tvx proves
-   once each, and a second backend checked by the same tvx with an
+   codegen hints, an equality-saturation optimiser whose rules tl0tv proves
+   once each, and a second backend checked by the same tl0tv with an
    arm64 semantics.
 7. A proof tier for the stdlib and crypto kernels where the full functional
    specification matters, as Tempo's Lean proofs of compiled u256 and
@@ -446,13 +464,14 @@ MIR passes and gen.tl's peepholes, not a rewrite of the output.
 ## Prior art and what we reuse
 
 - tv0 (src-tl/tv0.tl, scripts/tv0.sh): translation validation of gen0's
-  tl-ledger modules (source to tl0 text). tvx takes its method (paths by
+  tl-ledger modules (source to tl0 text). tl0tv takes its method (paths by
   re-execution with a decision prefix, hash-consed terms, union of both
   sides on one path) one level down, to machine code.
 - crypto/ctx86.tl: runs tl0c's passes in process and inspects the emitted
-  code per function; tvx is built the same way. x86dec.tl (cost.tl's
-  decoder) gives tvo instruction lengths and classes; tvx/mach.tl decodes
-  for itself, so the semantics does not trust the cost decoder.
+  code per function; tl0tv is built the same way. x86dec.tl (cost.tl's
+  decoder) decodes for tl0tv/mach.tl and gives the search its instruction
+  classes; tv0's harness conventions (a line per unit, ok / FAIL, the
+  planted-bug refutations, exit 1 on any FAIL) are scripts/tl0tv.sh's.
 - Kraken (github.com/AeneasVerif/kraken, MIT, Lean 4; Lean FRO, Google,
   INRIA): a framework for verifying assembly programs, hand-written or
   disassembled, for x86-64 and AArch64 (RISC-V planned). It is not a
@@ -467,10 +486,10 @@ MIR passes and gen.tl's peepholes, not a rewrite of the output.
   What we reuse: not its code (Lean, text level, cannot see an encoding
   bug); its design points (undefined flags as nondeterminism, positions
   independent of layout, calling-convention specs), and its x86 and AArch64
-  semantics as a second reference to test tvx/mach.tl against, through an
-  AT&T printer for tvx's decoded instructions.
+  semantics as a second reference to test tl0tv/mach.tl against, through an
+  AT&T printer for tl0tv's decoded instructions.
 - lean/Tl0/Semantics.lean (hillclimb/lean): the Lean statement of tl0's
-  semantics that tvx's is aligned with (above).
+  semantics that tl0tv's is aligned with (above).
 - eggcc: the model for the MIR's optimiser (above).
 - Tempo's Lean proofs of compiled machine code (u256 arithmetic as ruint
   compiles it: and, or, xor, shl, shr, wrapping and checked add, sub, mul;
@@ -482,34 +501,34 @@ MIR passes and gen.tl's peepholes, not a rewrite of the output.
   steps on x86) and against Sail and ACL2. The proofs are hand symbolic
   simulation with per-instruction step lemmas and omega: about a day of
   work and minutes of CI per function, no SAT. What we reuse: Janus as the
-  reference that tvx/mach.tl's semantics is differentially tested against
+  reference that tl0tv/mach.tl's semantics is differentially tested against
   (it covers every instruction tl0c emits); the contract template
   (whole-state precondition, exact frame, the return address, a
-  nonvacuity witness), which tvx's refinement statement follows; the
-  fail-closed binding of bytes to proofs and the negative controls (tvx's
+  nonvacuity witness), which tl0tv's refinement statement follows; the
+  fail-closed binding of bytes to proofs and the negative controls (tl0tv's
   mutate mode is the same idea); and the u256 limb lemmas for a proof tier
   of std::u256. Per-function translation validation cannot be done their
-  way: it needs a decision procedure, which is what tvx adds.
+  way: it needs a decision procedure, which is what tl0tv adds.
 - Alive2 (refinement of LLVM IR with undef and poison, SMT, bounded
   unrolling), and its AArch64 backend validation (arm-tv, which lifts
   machine code to IR and found about 45 miscompilations): tl0 has no undef
-  or poison, so tvx's queries are quantifier-free bitvector formulas and
+  or poison, so tl0tv's queries are quantifier-free bitvector formulas and
   plain SAT after bit-blasting suffices.
 - Souper (synthesis of cheaper LLVM IR by enumeration and CEGIS, checked by
-  a solver): tvo is its shape at the machine level, with tl0c's machine
+  a solver): tl0tv super is its shape at the machine level, with tl0c's machine
   description as the cost.
 - CompCert (simulation proofs per pass; register allocation checked a
   posteriori by a verified validator) and CakeML (a verified backend down
   to x86-64 and arm64 against L3 ISA models): the model for "untrusted pass,
   checked result" (codegen hints above) and for a verified encoder later.
 - Lean's bv_decide (verified bit-blasting, an untrusted CaDiCaL, a verified
-  LRAT checker) has the same split as tvx (blast, untrusted search, checked
+  LRAT checker) has the same split as tl0tv (blast, untrusted search, checked
   certificate); LNSym shows Lean plus symbolic simulation plus SAT scaling
   to AArch64 crypto kernels.
 
 ## Results of the first increment
 
-Run on the shared Hand with scripts/tvx.sh, each function alone, 120 s
+Run on the shared Hand with scripts/tl0tv.sh, each function alone, 120 s
 each, two at a time; the programs as their build lists give them (word.tl
 with rt.tl and a main; the std modules from the std work in progress, with
 rt.tl, sys.tl and lib/mem.tl, their "use" lines dropped).
@@ -544,7 +563,7 @@ encode / decode, ...), which block-level validation removes; 4 make
 syscalls or allocate (w_init, w_new, fmt_hex, fmt_dec); 1 fills the term
 table (sort_u64).
 
-No counterexample stands against tl0c. Those tvx found on the way were in
+No counterexample stands against tl0c. Those tl0tv found on the way were in
 the statement of the semantics, and each changed it:
 
 - tl0c compiles a function under facts its callers give it: f(a, b) =
@@ -552,14 +571,14 @@ the statement of the semantics, and each changed it:
   w_sg's address sum relies on w_scr's @range. The contract therefore
   includes the entry facts inference took from the callers and the
   checker's bounds on global scalars; a function is correct in its
-  program, not for every input (and tvx says so: "entry facts").
+  program, not for every input (and tl0tv says so: "entry facts").
 - @span(b, n * 8) states a region of n * 8 bytes, so the size does not
   wrap; the attribute's arithmetic is assumed not to overflow.
 - A callee's @pre that some call does not prove is checked on entry
   (t0_pre_entry): the semantics traps there too.
-- An if / else if chain whose taken branch was not the last left tvx's
+- An if / else if chain whose taken branch was not the last left tl0tv's
   evaluator parsing without effects for the rest of the body (w_signext,
-  w_push_be): a bug in tvx, found by its own counterexample.
+  w_push_be): a bug in tl0tv, found by its own counterexample.
 
 The negative control: 120 bugs planted in 39 validated word.tl functions
 (conditional jumps negated, adds made subs), 120 counterexamples, 111 of
@@ -568,15 +587,15 @@ loads values no memory can hold; the planted bug is caught all the same).
 In std, 70 bugs planted in 25 validated functions, 70 counterexamples (69
 confirmed concretely).
 
-The solver on its own tests (src-tl/tests/tvx_sat.tl): 8,000 random
+The solver on its own tests (tests/tl0tv/sat.tl): 8,000 random
 formulas over at most 12 inputs agree with enumeration; PHP(7,6) is
 certified unsatisfiable in 396 conflicts; a 64-bit ripple-carry adder
 against a carry-select one in 1,736 conflicts (40-80 ms with the check);
 multiplier commutativity is certified to 7 bits (45,343 conflicts) and
-out of reach at 16, so tvx relies on a product both sides compute the
+out of reach at 16, so tl0tv relies on a product both sides compute the
 same way being one term; a corrupted lemma makes the check fail.
 
-What the search found (tvo), all in code tvx validated:
+What the search found (tl0tv super), all in code tl0tv validated:
 
 | pattern | example | where | saves |
 |---|---|---|---|

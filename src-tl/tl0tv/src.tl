@@ -1,10 +1,10 @@
-// tvx/src.tl: the semantics of tl0, run on terms. This is the
-// specification tvx checks tl0c's machine code against: a direct reading
+// tl0tv/src.tl: the semantics of tl0, run on terms. This is the
+// specification tl0tv checks tl0c's machine code against: a direct reading
 // of the tl0 source, with no code of tl0c's code generator, over the
 // tokens tl0c's lexer made (tl0c/lex.tl) and the declarations its parser
 // laid out (tl0c/parse.tl: consts, globals and their addresses, structs).
 // Run on constant inputs it is an interpreter of tl0; run on terms it
-// enumerates the function's paths (tvx/path.tl).
+// enumerates the function's paths (tl0tv/path.tl).
 //
 // What it gives each construct (docs/ARCHITECTURE.md, "tl0"):
 //   + - * trap when the result does not fit in 64 bits (a carry, a borrow,
@@ -16,7 +16,7 @@
 //   or 1; if and while test a value != 0; "while c fuel N" traps when its
 //   body would start an (N + 1)-th time; a function returns 0 when it ends
 //   without return; arguments run once each, left to right, then the
-//   callee's body runs with them (calls are expanded: tvx checks a function
+//   callee's body runs with them (calls are expanded: tl0tv checks a function
 //   with everything it calls); load64 / load8 read memory, store64 /
 //   store8 write it and give the value; a global array or struct named as a
 //   value is its address. All traps are one outcome (tl0c compiles every
@@ -31,11 +31,12 @@
 //
 // The function's own @pre and @span are assumed (tvq_assume): what a
 // caller must establish, as the checker proves at every checked call. A
-// callee's @pre is not assumed: when some call does not prove it, tl0c
-// checks it on entry and a false one traps (tl0c/gen.tl t0_pre_entry,
-// tl0c/safety.tl sf_pv_ck), and so does this semantics; else the body runs
-// as written, so machine code that relies on a callee's @pre the call does
-// not meet is a counterexample.
+// callee's contract is not assumed: when some call does not prove its
+// @pre or its span lengths, tl0c checks them on entry and a false one
+// traps (tl0c/gen.tl t0_pre_entry and t0_span_entry, tl0c/safety.tl
+// sf_pv_ck and sf_pv_sck), and so does this semantics; a call that breaks
+// what is left unchecked ends the path as ub (no obligation on the
+// machine code), as lean/Tl0/Semantics.lean's Halt.ub.
 
 const TVQ_LOC = 4096;
 const TVQ_ARGS = 16;
@@ -49,6 +50,10 @@ const TVQ_CONT = 3;
 const TVQ_TRAP = 1;
 const TVQ_OUT = 2;
 const TVQ_EXIT = 3;
+// a call broke its callee's contract where tl0c checks nothing (Lean's ub)
+const TVQ_UB = 4;
+// mapped memory lies below 2^47 (region.tl rg_spans)
+const TVQ_MAPPED = 140737488355328;
 
 var tvq_lsym: [u64; TVQ_LOC];
 var tvq_lval: [u64; TVQ_LOC];
@@ -112,7 +117,7 @@ var tvq_argv: [u64; 128];
     return 0;
 }
 // Consume punctuation p, else out of scope (tl0c accepted the program, so
-// this only happens on a form tvx does not parse).
+// this only happens on a form tl0tv does not parse).
 @total fn tvq_want(p: u64) -> u64 {
     if tvq_isp_at(tvq_t, p) {
         tvq_adv();
@@ -139,9 +144,9 @@ var tvq_argv: [u64; 128];
 // A trap of kind k when boolean c holds (live code only): 1 when the path
 // traps. The kinds are lean/Tl0/Semantics.lean's Trap: 1 add, 2 sub, 3 mul,
 // 4 div, 5 shift, 6 bounds, 7 u8, 8 fuel, 9 depth, 10 carryIn, 11 arena,
-// 12 write; 13 a callee's @pre checked on entry. tl0c compiles every kind to
-// the one ud2, so the refinement compares a trap of any kind with the
-// machine's trap; the kind is for the report.
+// 12 write; then 13 a callee's @pre and 14 its span lengths, checked on
+// entry. tl0c compiles every kind to the one ud2, so the refinement compares
+// a trap of any kind with the machine's trap; the kind is for the report.
 @total fn tvq_chk(c: u64, k: u64) -> u64 {
     if tvq_pure != 0 && tvq_live != 0 && c != 0 {
         // an attribute's arithmetic: what it states does not overflow
@@ -694,8 +699,20 @@ var tvq_argv: [u64; 128];
     tvq_bind_params(fi, b, na);
     // a @pre some call does not prove is checked on entry (tl0c's
     // t0_pre_entry): false traps
+    if fi < SF_FN && sf_pv_sck(fi) {
+        tvq_chk(tvt_bnot(tvq_attrs(dep - 1, fi, 2)), 14);
+    }
     if fi < SF_FN && sf_pv_ck(fi) {
         tvq_chk(tvt_bnot(tvq_attrs(dep - 1, fi, 1)), 13);
+    }
+    // what is left of the contract unchecked is the caller's obligation: a
+    // call that breaks it has no meaning (the Lean semantics' ub; the
+    // checker proves it at every checked call, a @trusted caller vouches)
+    if tvq_abort == 0 && tvq_live != 0 {
+        let c = tvq_attrs(dep - 1, fi, 0);
+        if !(tvt_isk(c) && tvt_v(c) != 0) && tvp_fork(tvt_bnot(c)) {
+            tvq_abort = TVQ_UB;
+        }
     }
     tvq_body(dep - 1, fi);
     let r = tvt_k(0);
@@ -1030,7 +1047,7 @@ const TVQ_TOP = 1000000;
 
 // ---- the function being checked ----
 
-// One run of function fi on side 0, as a path (tvx/path.tl).
+// One run of function fi on side 0, as a path (tl0tv/path.tl).
 @total fn tvq_run(fi: u64) -> u64 {
     tvp_run_begin();
     tvq_nl = 0;
@@ -1052,6 +1069,8 @@ const TVQ_TOP = 1000000;
     } else if tvq_abort == TVQ_EXIT {
         kind = TVP_EXIT;
         r = tvq_ret;
+    } else if tvq_abort == TVQ_UB {
+        kind = TVP_UB;
     } else if tvq_abort == TVQ_OUT {
         kind = TVP_OOS;
     } else if tvq_st == TVQ_RETURN {
@@ -1080,9 +1099,11 @@ const TVQ_TOP = 1000000;
     return tvq_attrs(1024, fi, 0);
 }
 
-// The conjunction of function fi's @pre and @span (only_pre: its @pre
+// The conjunction of function fi's @pre and @span (which 0), its @pre
+// alone (1), or its span lengths' bounds alone (2, what tl0c's
+// t0_span_entry checks on entry)
 // alone) over the parameters bound in the current frame.
-@rec(1024) fn tvq_attrs(dep: u64, fi: u64, only_pre: u64) -> u64 {
+@rec(1024) fn tvq_attrs(dep: u64, fi: u64, which: u64) -> u64 {
     if fi >= MAX_FN || dep == 0 {
         return tvt_k(1);
     }
@@ -1131,8 +1152,9 @@ const TVQ_TOP = 1000000;
             break;
         }
         let nm = t;
-        if a0 != 0 && (only_pre == 0 || tvq_named(tvq_val(nm), 0)) {
-            a = tvt_band(a, tvq_attr(dep - 1, nm, a0, e));
+        let isp = tvq_named(tvq_val(nm), 0);
+        if a0 != 0 && (which == 0 || (which == 1 && isp) || (which == 2 && !isp)) {
+            a = tvt_band(a, tvq_attr(dep - 1, nm, a0, e, which));
         }
         if t < 2 {
             break;
@@ -1179,7 +1201,7 @@ var tvq_s_span: [u8; 8] = "span";
 }
 
 // Attribute at name token nm with arguments in parentheses lp .. rp.
-@rec(1024) fn tvq_attr(dep: u64, nm: u64, lp: u64, rp: u64) -> u64 {
+@rec(1024) fn tvq_attr(dep: u64, nm: u64, lp: u64, rp: u64, which: u64) -> u64 {
     let s = tvq_val(nm);
     if dep == 0 || lp >= MAX_TOK - 2 {
         return tvt_k(1);
@@ -1195,14 +1217,22 @@ var tvq_s_span: [u8; 8] = "span";
         return tvt_band(tvq_pok, tvt_truthy(c));
     }
     if tvq_named(s, 1) {
-        // @span(p, n, q, m, ...): p + n does not carry, for each parameter p
+        // @span(p, n, q, m, ...): each length n is a number of mapped bytes,
+        // so it does not wrap and is at most 2^47 (region.tl rg_spans; tl0c
+        // checks a length that is not a constant on entry when some call
+        // does not prove it, gen.tl t0_span_entry), and p + n does not
+        // carry
         let a = tvt_k(1);
         let t = lp + 1;
         let k = 0;
         while k < 16 && t < rp && t < MAX_TOK - 2 fuel 16 {
             let p = tvq_val(t);
             tvq_t = t + 2;
+            let pok0 = tvq_pok;
+            tvq_pok = tvt_k(1);
             let n = tvq_expr(dep - 1, 1);
+            let okn = tvq_pok;
+            tvq_pok = pok0;
             t = tvq_t;
             if tvq_isp_at(t, P_COMMA) && t < MAX_TOK {
                 t = t + 1;
@@ -1210,7 +1240,12 @@ var tvq_s_span: [u8; 8] = "span";
             let l = tvq_local(p);
             if tvq_abort == 0 && l != 0 && l <= TVQ_LOC && n != 0 {
                 let pv = tvq_lval[l - 1];
-                a = tvt_band(a, tvt_bnot(tvt_ult(tvt_add(pv, n), pv)));
+                if !tvt_isk(n) {
+                    a = tvt_band(a, tvt_band(okn, tvt_ule(n, tvt_k(TVQ_MAPPED))));
+                }
+                if which != 2 {
+                    a = tvt_band(a, tvt_bnot(tvt_ult(tvt_add(pv, n), pv)));
+                }
             }
             tvq_abort = 0;
             k = k + 1;

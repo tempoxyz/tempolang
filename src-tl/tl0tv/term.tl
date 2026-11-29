@@ -1,4 +1,4 @@
-// tvx/term.tl: the terms of tvx, tl0c's translation validator
+// tl0tv/term.tl: the terms of tl0tv, tl0c's translation validator
 // (docs/CERTIFIED.md). A term is a 64-bit bitvector expression over the
 // inputs of one function (its parameters, the machine's entry registers,
 // the bytes of memory before it runs), hash-consed: two terms built from
@@ -6,7 +6,7 @@
 // and the machine code compute the same way is one term on both sides and
 // needs no solver. Every constructor folds constants and applies a small
 // set of rewrites, each an identity of 64-bit arithmetic (listed at
-// tvt_mk2); what they leave goes to the bit-blaster (tvx/blast.tl).
+// tvt_mk2); what they leave goes to the bit-blaster (tl0tv/blast.tl).
 //
 // Booleans are terms whose value is 0 or 1 (tvt_ub <= 1): EQ, ULT, SLT
 // and the and, or, xor and ite of booleans. Every term records an upper
@@ -373,7 +373,7 @@ var tvt_nmb: u64;
 @total fn tvt_k(v: u64) -> u64 {
     return tvt_mk(TO_K, 0, 0, 0, v);
 }
-// In concrete mode (tvt_cmode 1, tvx's confirmation of a counterexample)
+// In concrete mode (tvt_cmode 1, tl0tv's confirmation of a counterexample)
 // inputs below 96 (parameters, the machine's entry registers) are the
 // constants tvt_cval holds.
 var tvt_cmode: u64;

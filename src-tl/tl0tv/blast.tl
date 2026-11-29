@@ -1,5 +1,5 @@
-// tvx/blast.tl: terms (tvx/term.tl) to an and-inverter graph
-// (tvx/sat.tl), bit by bit: each term becomes 64 literals, its bits from
+// tl0tv/blast.tl: terms (tl0tv/term.tl) to an and-inverter graph
+// (tl0tv/sat.tl), bit by bit: each term becomes 64 literals, its bits from
 // the least significant. Every operator is exact: ripple-carry sums and
 // differences, comparators by the borrow chain, array multipliers for the
 // low and the high half, restoring division, barrel shifters. A load of
