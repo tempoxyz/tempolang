@@ -922,6 +922,35 @@ both phase orders.
   of transactions).
 - Analysis: [docs/engine/netbench_gap.md](https://github.com/tempoxyz/tempolang/blob/main/docs/engine/netbench_gap.md).
 
+**N2 matrix, disk3 at 8b92e4ee vs Rust 1.19.0** (2026-11-28, run by W2). This
+is the matrix setup uncapped (`--max-pending 0`, checked in all 12 phases),
+with three rounds alternating. Runs: r1-disk3
+[46208516795](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46208516795),
+r1-rust [46208547562](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46208547562),
+r2-rust [46210645223](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46210645223),
+r2-disk3 [46210676046](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46210676046),
+r3-disk3 [46213424816](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46213424816),
+r3-rust [46213453699](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46213453699).
+Round 3's first attempt (46211927887, 46211957044) failed before load, when
+AWS had no capacity for the load generator.
+
+| Metric (median [min-max] over 6 phases) | Rust tempo | **disk3 8b92e4ee** |
+|---|---|---|
+| Included tx/s | 13,320 [13,159-13,380] | **20,876 [20,692-21,439]** (1.57x Rust) |
+| Accepted sends/s | 13,930 | 21,579 |
+| Refused per phase | ~1.65M | 0 |
+| Inclusion latency p50 / p99 | 4.62 / 9.28 s | 2.64 / 6.40 s |
+| Block interval p50 | 541.5 ms | 658 ms |
+| Blocks per 90 s / tx per block | 166 / 7,200 | 140.5 / 13,406 |
+| RPC latency p99 | 104 ms | 935 ms |
+
+- **disk3 is +51% over the uncapped matrix** (13,804 at f44592f5); Rust
+  holds at 13,320 (13,357 then).
+- disk3 includes almost everything it accepts, so its RPC hold at 64,000
+  pending is now its cap. Sends wait there instead of being refused, which
+  is the 935 ms RPC p99. W2's next A/B is that hold, 64,000 against 96,000
+  pending.
+
 ## 75 GiB: bloat75gf, Rust tempo vs disk2 (2026-11-24)
 
 Stage 3 (docs/DISK_NODE.md §9 step 7) at 75 GiB, with the method of
