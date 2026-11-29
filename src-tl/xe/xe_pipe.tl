@@ -26,17 +26,22 @@
 //                  the block is executed again without the failed ones
 //                  (as pr_end: a build that struck one is not sealed from
 //                  that execution), at most XPP_ROUNDS times
-//   xe_seal_block  seal: the transactions root over the kept raw bytes, the
-//                  receipts root, bloom and gas from the execution, the
-//                  header and block bytes written once from what the
-//                  builder knows (no decode of the block it built), the
-//                  digest the keccak of the header's bytes, then pr_seal's
-//                  steps: the block kept as a verified candidate
-//                  (vt_node_keep), its overlay sealed (ovl_seal), its
-//                  receipts kept (vt_rx_save), its hashes kept for its
-//                  finalization (mempool.tl mp_hx: xe_seal_keep). A block
-//                  executed with a failure left in it is verified as a
-//                  peer's instead (pr_seal's slow path)
+//   xe_seal_block  seal: the transactions root over the kept raw bytes
+//                  (xe/xe_seal.tl's ordered trie), the receipts root, bloom
+//                  and gas from the execution, the header and block bytes
+//                  written once from what the builder knows (no decode of
+//                  the block it built), the digest the keccak of the
+//                  header's bytes, then pr_seal's steps: the block kept as
+//                  a verified candidate (vt_node_keep), its overlay sealed
+//                  (ovl_seal), its receipts kept (vt_rx_save), its hashes
+//                  kept for its finalization (mempool.tl mp_hx:
+//                  xe_seal_keep), its parent record kept from the header
+//                  (voter.tl vt_ad_built), so neither the next proposal on
+//                  it nor its finalization (vt_parent_at) decodes it, and
+//                  the state back at the tip by the tip's kept record
+//                  (vt_rewind_rec, no decode of the tip). A block executed
+//                  with a failure left in it is verified as a peer's
+//                  instead (pr_seal's slow path)
 //   xe_fin_keep    the sealed block's refs kept, keyed by its digest, until
 //                  xe_fin_poll (at the next proposal) finds it finalized
 //                  (the finalized tip's chain of our blocks: refs freed,
@@ -93,6 +98,8 @@ var xpp_xs_max: u64;                 // the largest execution sample learned (ns
 var xpp_selcap: u64;
 var xpp_bo: u64;                     // the first ref xpp_block assembles (TL_XE=3: the general segment's)
 var xpp_par: [u8; 32];               // the proposal's parent (x3_hot)
+var xpp_hgl: u64;                    // the header's gas limit and base fee (xpp_header)
+var xpp_hbf: u64;
 
 // the last proposal's figures (the glue's XP line)
 var xpp_l_n: u64;
@@ -298,7 +305,10 @@ fn xpp_close() -> u64 {
     xpp_extra();                     // extra data
     xpp_str(bufaddr(xpp_zero), 32);   // mix hash
     xpp_str(bufaddr(xpp_zero), 8);    // nonce
-    xpp_u64(imp_next_base_fee(ts));
+    let bf = imp_next_base_fee(ts);
+    xpp_hgl = gl;
+    xpp_hbf = bf;
+    xpp_u64(bf);
     xpp_str(bufaddr(xpp_eroot), 32);  // withdrawals root
     xpp_u64(0);                      // blob gas used
     xpp_u64(0);                      // excess blob gas
@@ -697,7 +707,8 @@ fn xpp_result(kept: u64, k: u64) -> u64 {
 }
 
 // The transactions root of xpp_refs over their kept raw bytes into xpp_txr
-// (node/propose.tl pr_root's trie): 0, else U_TRIE.
+// (node/propose.tl pr_root's trie, built as xe/xe_seal.tl's ordered trie:
+// xsl_root, bottom-up with keccak256_many): 0, else U_TRIE.
 fn xpp_txroot() -> u64 {
     let n = xpp_n;
     if n == 0 {
@@ -708,18 +719,17 @@ fn xpp_txroot() -> u64 {
         rt_fatal(70);
         return 0;
     }
-    let st = trie_begin();
+    if xsl_ready == 0 {
+        xsl_init(bufaddr(xpp_zero));     // the fee token only feeds xsl_block's receipts
+    }
     let k = 0;
-    while st == IF_OK && k < n fuel PR_MAXTX {
+    while k < n fuel PR_MAXTX {
         let r = xe_ld32(bufaddr(xpp_refs) + k * 4);
         let len = xr_raw_len(xe_src_rec(r));
-        enc_init();
-        enc_u64(k);
-        let kl = wp;
-        st = trie_put(enc_at(0, kl), kl, xe_src_raw(r, len), len);
+        xsl_val(k, xe_src_raw(r, len), len);
         k = k + 1;
     }
-    if st != IF_OK || trie_root(bufaddr(xpp_txr)) != IF_OK {
+    if xsl_root(n, bufaddr(xpp_txr)) != 0 {
         return U_TRIE;
     }
     return 0;
@@ -790,7 +800,11 @@ fn xpp_txroot() -> u64 {
             vt_code[s] = 0;
             vt_n_self = wadd(vt_n_self, 1);
             mem_copy(bufaddr(imp_hash), out, 32);
-            vt_rewind();
+            // its parent record from the header written above, so the
+            // next proposal on it and its finalization (vt_parent_at)
+            // decode nothing; the tip's from its last advance (no decode)
+            vt_ad_built(out, bufaddr(xpp_sr), num, ts_ms, xpp_hgl, xpp_gas, xpp_hbf);
+            vt_rewind_rec();
             pr_stg[PR_G_SEAL] = wsub(imp_now_us(), t0);
             xpp_l_seal = pr_stg[PR_G_SEAL];
             return 1;

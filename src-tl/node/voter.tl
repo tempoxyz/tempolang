@@ -1595,6 +1595,28 @@ fn vt_ad_save() -> u64 {
     return 0;
 }
 
+// The parent record a block this node built and sealed itself leaves (as
+// vt_ad_save keeps after imp_advance(0) decoded it): hash d32, state root
+// sr, number, header ms, gas limit, gas used and base fee from the header
+// its builder wrote (no blob gas: both blob fields 0). xe's seal
+// (xe/xe_pipe.tl xe_seal_block), so neither the next proposal on it nor
+// its finalization decodes the block for its header.
+@span(d32, 32, sr, 32) fn vt_ad_built(d32: u64, sr: u64, num: u64, ms: u64, gl: u64, gu: u64, bf: u64) -> u64 {
+    let i = vt_ad_next % VT_ADN;
+    vt_ad_next = wadd(vt_ad_next, 1);
+    mem_copy(bufaddr(vt_ad_d) + 32 * i, d32, 32);
+    mem_copy(bufaddr(vt_ad_sr) + 32 * i, sr, 32);
+    vt_ad_num[i] = num;
+    vt_ad_ms[i] = ms;
+    vt_ad_gl[i] = gl;
+    vt_ad_gu[i] = gu;
+    vt_ad_bf[i] = bf;
+    vt_ad_ex[i] = 0;
+    vt_ad_bu[i] = 0;
+    vt_ad_ok[i] = 1;
+    return 0;
+}
+
 // The parent record of the block with hash d32 made current as
 // imp_advance(0) would after decoding it: 1, else 0 (not kept).
 @span(d32, 32) fn vt_ad_take(d32: u64) -> u64 {
