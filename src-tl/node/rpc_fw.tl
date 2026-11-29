@@ -14,9 +14,13 @@
 // validator's thread (node/val_rpc.tl vr_fr_drain, pl_admit) has answered
 // all its entries, and each loop answers, in order per connection
 // (HTTP/1.1 pipelining as rh_serve_all), every request whose entries are
-// done, one send per connection. The validator writes the worker's eventfd
-// after answering it only while the worker sleeps with entries out (its
-// asleep word); a 2 ms timeout covers a missed store order. A request with
+// done, one send per connection (fw_out). The validator writes the worker's
+// eventfd after answering it only while the worker sleeps with entries out
+// (its asleep word); a 2 ms timeout covers a missed store order (xe's
+// worker fences between its asleep word and its read of the ring's tail,
+// so it does not miss one). In xe builds a loop that finds records decided
+// answers them (fw_out) before it reads, stages and recovers new requests,
+// then again at its end. A request with
 // any other method, a transaction over RFR_RAW bytes, a WebSocket upgrade
 // or a request too large for a connection's buffer goes to the validator
 // with the connection (its fd number, fw_hand; node/rpc_workers.tl rwp_recv) once its
@@ -1481,6 +1485,11 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
         // worker once it decided them (the 2 ms wait the backstop)
         if tmo != 0 && xin_busy() == 1 {
             store64(h + 32, 1);
+            // the asleep word before the ring's tail is read again (x86
+            // keeps a store behind a later load): admission's tail store,
+            // then its read of this word (xq_rel fences between them),
+            // can no longer both miss, which cost the 2 ms backstop
+            xo_fence();
             if xin_fw_due() == 1 {
                 tmo = 0;
             }
@@ -1518,6 +1527,14 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
         }
         i = i + 1;
     }
+    // xe: what admission decided while this worker slept (its eventfd
+    // woke it) answered and sent before the new requests are read, staged
+    // and recovered, the loop's longest part
+    if FW_XE == 1 {
+        if xin_fw_due() == 1 {
+            fw_out(h);
+        }
+    }
     // step every active connection; those added meanwhile stay for the next loop
     let n0 = fw_actn;
     fw_rbatch(n0);
@@ -1548,7 +1565,16 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
     if pto != load64(h) {
         store64(h, pto);
     }
-    // answers: each request whose entries the validator has done
+    fw_out(h);
+    store64(h + 48, fw_iter);
+    store64(h + 56, fw_nsys);
+    return 0;
+}
+
+// A loop's answers: each request whose entries the validator has done (and
+// xe's decided records), in order per connection, then one send per
+// connection that has answer bytes.
+@span(h, 128) fn fw_out(h: u64) -> u64 {
     let d = load64(h + 64);
     fw_done = d;
     let k = 0;
@@ -1592,8 +1618,6 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
         m = m + 1;
     }
     fw_dn = 0;
-    store64(h + 48, fw_iter);
-    store64(h + 56, fw_nsys);
     return 0;
 }
 
