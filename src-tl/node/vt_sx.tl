@@ -129,6 +129,8 @@ var vsx_k_tr: [u8; 8] = "TL_SXTR=";
 var vsx_txp: u64;                  // this stream's list root: 0 the child's, 1 the validator's to make, 2 made (vsx_txr)
 var vsx_txr: [u8; 32];
 var vsx_us_ltr: u64;               // its time (us)
+var vsx_scan: u64;                 // wip knob (TL_SXSCAN, default 1): the child's store view keeps no union of the v2 layers (store/v2_delta.tl v2l_rd_scan, as the split mempool process's): its claim took the union's rebuild, 0.2 to 400 ms growing with the layers since the last merge
+var vsx_k_sc: [u8; 12] = "TL_SXSCAN=";
 var vsx_sp: [u64; 16];             // diagnostics (wip): the child's words at result bytes 1408 (the vx line's sxp=)
 var vsx_m_p: [u8; 8] = " sxp=";
 
@@ -140,6 +142,7 @@ var vsx_m_p: [u8; 8] = " sxp=";
         imp_sx_dec = imp_env(bufaddr(vsx_k_dec), 7, 1);
         vsx_rq = imp_env(bufaddr(vsx_k_rq), 8, 0);
         vsx_ptx = imp_env(bufaddr(vsx_k_tr), 8, 1);
+        vsx_scan = imp_env(bufaddr(vsx_k_sc), 10, 1);
         if vsx_on > 2 {
             vsx_on = 0;
         }

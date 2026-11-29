@@ -44,6 +44,9 @@ fn vsk_pdiag(i: u64) -> u64 {
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
         vsk_tc0 = imp_now_us();
+        if vsx_scan == 1 {
+            v2l_rd_scan();          // before the claim's first view (sd2r_start)
+        }
         d3c_claim(a);
         vsk_tc1 = imp_now_us();
         vsk_cc1 = vsx_cpu_us();
