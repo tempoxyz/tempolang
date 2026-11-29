@@ -5,3 +5,15 @@
 fn vsk_done() -> u64 { return 0; }
 @total fn vsk_ws_ok() -> u64 { return 0; }
 fn vsk_dump(out: u64, cap: u64) -> u64 { return 18446744073709551615; }
+
+fn vsk_diag(i: u64) -> u64 {
+    return 0;
+}
+
+fn vsx_cpu_us() -> u64 {
+    return 0;
+}
+
+fn vsx_minflt() -> u64 {
+    return 0;
+}
