@@ -169,7 +169,7 @@ if [ "${STATE_FILES:-}" = disk3 ]; then
   else
     echo 'fn sf_exec_full() -> u64 { return 0; }' > "$SD3/sf_exec.tl"
   fi
-  STATE_FILES="$T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_file.tl $T/v2_wal_file.tl $T/uring.tl $T/v2_file_batch.tl $T/v3_pf.tl $T/v3_rt.tl $T/r3_sys.tl $T/r3.tl $T/v3_r3p.tl $S/node/state_disk3.tl $S/node/state_disk3_pf.tl $S/node/state_disk3_pfb.tl $S/node/state_disk3_r3.tl $S/node/state_disk3_pipe.tl $S/node/state_disk3_stx.tl $S/node/state_disk2_rd.tl $S/node/state_disk3_rd.tl $S/node/state_disk3_hot.tl $S/node/state_disk3_rds.tl $S/node/state_disk3_kid.tl $S/node/state_disk3_par.tl $D3XE $S/node/state_disk3_stub.tl $SD3/sf_exec.tl"
+  STATE_FILES="$T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_file.tl $T/v2_wal_file.tl $T/uring.tl $T/v2_file_batch.tl $T/v3_pf.tl $T/v3_rt.tl $T/r3_sys.tl $T/r3.tl $T/v3_r3p.tl $S/node/state_disk3.tl $S/node/state_disk3_pf.tl $S/node/state_disk3_pfb.tl $S/node/state_disk3_r3.tl $S/node/state_disk3_pipe.tl $S/node/state_disk3_stx.tl $S/node/state_disk2_rd.tl $S/node/state_disk3_rd.tl $S/node/state_disk3_hot.tl $S/node/state_disk3_rds.tl $S/node/state_disk3_kid.tl $S/node/state_disk3_par.tl $S/node/state_disk3_sh.tl $D3XE $S/node/state_disk3_stub.tl $SD3/sf_exec.tl"
 fi
 if [ "${STATE_FILES:-}" = full ]; then
   STATE_FILES="$T/mpt_mem.tl $T/state.tl"

@@ -85,6 +85,7 @@ const D3_O_STAMP = 18;             // staging's dedup stamp (v3t_stamp)
 const D3_O_EVLIM = 19;             // eviction's stamp limit (v3t_evict_lim, node/state_disk3_stx.tl)
 const D3_O_KID = 20;               // the build child's export dedup (node/state_disk3_kid.tl d3c_export)
 const D3_O_LOAD = 21;              // a loaded write set's code (node/state_disk3_kid.tl ovl_load)
+const D3_O_FOLD = 22;              // a forked child's read folded (node/state_disk3_kid.tl d3c_fold)
 const D3_E_NORD = 92;              // a forked process's state call without a reader slot (d3_rd)
 
 var d3_ready: u64;
@@ -1461,6 +1462,8 @@ fn d3_path_writes(x: u64) -> u64 {
 }
 
 @span(out32, 32) fn state_root(out32: u64) -> u64 {
+    // TL_D3_SHADOW: the timed block's end (a shadow child exits here)
+    d3sh_end();
     if d3_rd() == 1 {
         // the split mempool process roots nothing
         v3t_z32(out32, 32, 0);
@@ -1498,6 +1501,9 @@ fn bk_state_begin_block(number: u64, parent_root32_in: u64) -> u64 {
     if_shint = 0;
     let r = d3_begin(number, parent_root32_in);
     if r == IF_OK {
+        // TL_D3_SHADOW: a forked child runs the block first (the child
+        // returns here, a reader with its block open)
+        d3sh_begin(number);
         // the block's transactions' keys read ahead when node/import.tl
         // runs one (node/state_disk3_pftx.tl's d3pf_block; TL_V3_PF)
         d3pf_block();
@@ -1856,6 +1862,8 @@ fn ovl_open(d32: u64) -> u64 {
 }
 
 @span(d32, 32) fn ovl_seal(d32: u64) -> u64 {
+    // TL_D3_SHADOW: the timed block's end (node/state_disk3_sh.tl)
+    d3sh_end();
     d3_init();
     if d3c_kid == 1 || d3w_v[7] == 1 {
         // the forked build child or a verifier worker: its block keeps the
@@ -2203,6 +2211,8 @@ fn sb_store_load(path: u64) -> u64 {
     // the forked build child's reader slot (node/state_disk3_kid.tl),
     // reserved before the stager forks
     d3c_open();
+    // TL_D3_SHADOW (node/state_disk3_sh.tl): its shared page
+    d3sh_open();
     // TL_D3_STX=1: the stager owns the store from here on
     // (node/state_disk3_stx.tl)
     d3x_open();
