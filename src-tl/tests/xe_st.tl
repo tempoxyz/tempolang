@@ -453,6 +453,63 @@ fn xt_child_owner() -> u64 {
     return 0;
 }
 
+// Mode 1: the regions opened for a role (xs_open_as), adopted by the
+// forked process with that role and by no other; the opener owns nothing.
+fn xt_adopt() -> u64 {
+    if xs_plan(XT_KCAP, 1024) != 0 || xm_open(XO_POP) != 0 {
+        return xt_fail(60, 0, 0);
+    }
+    if xs_open_as(XT_KCAP, 1024, 5) != 0 {
+        return xt_fail(61, 0, 0);
+    }
+    if xs_adopt(1) == 0 || xs_isown() != 0 {
+        xt_fail(62, 0, 0);
+    }
+    xq_roleinit();
+    let pid = xt_fork();
+    if pid == 0 {
+        xq_set_role(5);
+        if xs_adopt(2) != 0 {
+            exit(3);
+        }
+        if xs_adopt(3) == 0 {
+            exit(4);
+        }
+        let o = xs_own(4);
+        if xk_intern(o, xt_ap(0), xt_sp(0), XS_K_SLOT) == 0 {
+            exit(5);
+        }
+        exit(0);
+    }
+    let st = xt_wait(pid);
+    if st != 0 {
+        xt_fail(63, st, 0);
+    }
+    let p2 = xt_fork();
+    if p2 == 0 {
+        xq_set_role(6);
+        if xs_adopt(5) == 0 {
+            exit(6);
+        }
+        let o = xs_own(6);
+        xs_set_committed(o, 1);
+        exit(0);
+    }
+    let s2 = xt_wait(p2);
+    if s2 != XS_HALT {
+        xt_fail(64, s2, 0);
+    }
+    if xk_stat(0) != 1 {
+        xt_fail(65, xk_stat(0), 0);
+    }
+    mv_put('a'); mv_put('d'); mv_put('o'); mv_put('p'); mv_put('t'); mv_put(' '); mv_num(xt_bad); mv_put(10);
+    mv_flush();
+    if xt_bad != 0 {
+        return 1;
+    }
+    return 0;
+}
+
 fn main() -> u64 {
     let seed = mv_argnum(1, 1);
     let ops = mv_argnum(2, 200000);
@@ -466,6 +523,9 @@ fn main() -> u64 {
     while i < 2048 fuel 2048 {
         xt_slot[i] = kvr_next(bufaddr(xt_rng)) & 255;
         i = i + 1;
+    }
+    if mv_argnum(3, 0) == 1 {
+        return xt_adopt();
     }
     if xs_open(XT_KCAP, 1024) == 0 {
         xt_fail(42, 0, 0);

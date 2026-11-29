@@ -100,7 +100,8 @@ var xs_wo: u64;           // old values, 32 * xs_wcap (shared)
 var xs_ctl: u64;          // control page and slices (shared)
 var xs_ctlb: u64;
 var xs_wp0: u64;          // the owner's handle page (MADV_WIPEONFORK)
-var xs_boff: u64;         // the open block's first ring index
+var xs_boff: u64;
+var xs_orole: u64;         // the role xs_adopt accepts (0: the opener owns the regions)         // the open block's first ring index
 var xs_m_own: [u8; 40] = "\nxe_st: owner call outside the owner: ";
 
 // ---- memory ----
@@ -302,6 +303,14 @@ fn xs_plan(kcap: u64, wcap: u64) -> u64 {
 // already, a size out of range, the plan not open or planned with other
 // sizes; nothing taken).
 fn xs_open(kcap: u64, wcap: u64) -> u64 {
+    return xs_open_as(kcap, wcap, 0);
+}
+
+// As xs_open, for an owner forked later: with role != 0 nobody owns the
+// regions until the process with that role (xe_ring.tl's xq_role, set by the
+// topology right after its fork) calls xs_adopt once; the process that maps
+// them (the supervisor) never owns them. Role 0: the caller, as xs_open.
+fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
     if xs_wp0 != 0 || xm_isopen() == 0 {
         return 1;
     }
@@ -335,7 +344,26 @@ fn xs_open(kcap: u64, wcap: u64) -> u64 {
     xs_ctlb = ctlb;
     xs_ctl = xm_at(XM_R_CTL, ctlb);
     xs_wp0 = xs_wof();
-    store64(xs_wp(), 1);
+    xs_orole = role;
+    if role == 0 {
+        store64(xs_wp(), 1);
+    }
+    return 0;
+}
+
+// The owner role's process takes ownership (after its fork, once): 0, or 1
+// when the regions were opened for another role (or none), this process
+// has another role, or it owns them already. Its handle is its own copy of
+// the MADV_WIPEONFORK page, so its later forks hold none either.
+@total fn xs_adopt(site: u64) -> u64 {
+    if xs_wp0 == 0 || xs_orole == 0 || xq_role() != xs_orole {
+        return 1;
+    }
+    let w = xs_wp();
+    if load64(w) != 0 {
+        return 1;
+    }
+    store64(w, 1);
     return 0;
 }
 

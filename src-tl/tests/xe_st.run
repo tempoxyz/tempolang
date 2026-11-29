@@ -3,3 +3,5 @@
 # (src-tl/tests/xe_st.tl); an owner call in a forked child halts.
 1 200000
 2 200000
+# The regions opened for a role: only that role's forked process adopts them.
+1 1000 1
