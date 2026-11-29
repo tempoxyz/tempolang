@@ -395,8 +395,10 @@ var x3_sadm: [u64; 256];           // 1: admission completed the record (x3_adm)
 // named), its sender recovered and its replay hash and seen key hashed by
 // the front workers (xe_fe_batch_seen, the same keccaks as x3_prep's), a
 // transfer or transferWithMemo. 1 when so: x3_prep then skips its walk,
-// recovery and hashes and maps only its accounts and tokens (admission's
-// own indexes and columns are its account index's, xe_aix.tl, not xi's).
+// recovery and hashes; admission's indexes and columns (its account
+// index's, xe_aix.tl, and xe_adm_tcol's) are the kernel's (xe_idx.tl
+// xi_ax), so they are kept, unless xi_init ran before the index opened
+// (then xi's are mapped as for the v0 feed).
 @span(x, XR_SZ) fn x3_adm(x: u64) -> u64 {
     if XSV_ADM == 1 {
         if xin_src_on() == 1 {
@@ -575,19 +577,21 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
         x3_sq[c] = XE_U64;
         x3_sadm[c] = 0;
         let x = xe_src_rec(ref);
-        let mk = x3_mark(x);
         let why = 0;
         if x3_adm(x) == 1 {
             x3_sadm[c] = 1;
-        } else if (mk >> 16) == wadd(hf, 1) {
-            if (mk & 15) != 2 {
-                why = (mk >> 8) & 255;
-                if why == 0 {
-                    why = X3_W_SHAPE;
-                }
-            }
         } else {
-            why = x3_walk(c, ref, hf);
+            let mk = x3_mark(x);
+            if (mk >> 16) == wadd(hf, 1) {
+                if (mk & 15) != 2 {
+                    why = (mk >> 8) & 255;
+                    if why == 0 {
+                        why = X3_W_SHAPE;
+                    }
+                }
+            } else {
+                why = x3_walk(c, ref, hf);
+            }
         }
         let p1 = wadd(k0, c);
         if p1 < PR_MAXTX {
@@ -683,6 +687,16 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
             let f7 = xr_flags(x7);
             if (f7 & XR_F_SENDER) == 0 {
                 x3_rsn[p7] = x3_nohot(x7, hf, X3_W_SENDER);
+            } else if x3_sadm[j7] == 1 && xi_ax == 1 {
+                // admission's indexes and columns are the kernel's
+                // (xe_idx.tl xi_ax): kept as they are, the accounts' and
+                // tokens' records made on first sight; its fee column is
+                // pathUSD's (an admitted record names that fee token)
+                if xi_ax_acc(xr_sender_idx(x7), x7 + XR_SENDER) == 1 && xi_ax_acc(xr_recip_idx(x7), x7 + XR_TO) == 1 && xi_ax_tok(xr_token_col(x7), x7 + XR_TOKEN) == 1 && xi_ax_tok(xr_fee_col(x7), xi_fixa(XFA_PATH) + 12) == 1 {
+                    x3_rsn[p7] = 0;
+                } else {
+                    x3_rsn[p7] = x3_nohot(x7, hf, X3_W_IDX);
+                }
             } else {
                 let si = xi_get(x7 + XR_SENDER);
                 let ti = xi_get(x7 + XR_TO);

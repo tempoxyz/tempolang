@@ -11,6 +11,21 @@
 // An account index is also the kernel's (src-tl/xe/xe_kern.tl): its
 // balance cells and flags byte are found by it. Tokens get ids 0 ..
 // XE_NTOK - 1 on first sight.
+//
+// On the node with xe's intake (TL_XE_SRC=1: xe_aix.tl's account index
+// open before the first xi_init, xi_ax) the indexes are the account
+// index's, the ones admission writes into each record, and the token ids
+// admission's columns (xe_adm.tl xe_adm_tcol): an admitted record's
+// indexes and columns are the kernel's as they are (x3_prep reads them;
+// xi_ax_acc / xi_ax_tok fill an account's or a token's record on first
+// sight), and xi_get / xi_find / xi_tokid answer from the same index and
+// columns for every other address (the fee manager, a record admission
+// left without indexes, the journal's accounts). xi's own table is unused
+// then. The account index never reuses or evicts an index, so the records
+// and x3's per-account cache keep theirs for the process's life. Only the
+// process that opened the index (admission's, which is the leader's today)
+// inserts into it from here: a forked process that meets a new address
+// gets XI_NONE (the generic path).
 
 const XI_MAX = 1048576;          // accounts the index holds (below the kernel's XE_MAXA)
 const XI_NONE = 1048576;         // no index: the table is full
@@ -85,6 +100,9 @@ var xi_nfull: u64;                         // new accounts refused at the cap
 var xi_k_acc: [u8; 16] = "TL_XE_ACCTS=";
 var xi_fm: u64;        // the fee manager's index
 var xi_ready: u64;
+var xi_ax: u64;        // 1: the indexes are xe_aix.tl's and the token ids xe_adm_tcol's (set by xi_init)
+var xi_okm: u64;       // with xi_ax: XI_MAX bytes, 1 once account i's record is filled
+var xi_wpid: u64;      // with xi_ax: the process that may insert into the account index
 
 @span(return, XI_TB) fn xi_tabm() -> u64 {
     if xi_tab == 0 {
@@ -117,6 +135,15 @@ var xi_ready: u64;
     }
     if xi_fix == 0 { exit(99); }
     return xi_fix;
+}
+
+// With xi_ax: account i's filled byte.
+@span(return, 1) @pre(i < XI_MAX) fn xi_okp(i: u64) -> u64 {
+    if xi_okm == 0 {
+        xi_okm = nd_mmap(XI_MAX);
+    }
+    if xi_okm == 0 { exit(99); }
+    return mem_sl(xi_okm, XI_MAX, i, 1);
 }
 
 // Account i's record.
@@ -257,9 +284,44 @@ var xi_ready: u64;
     return 0;
 }
 
+// With xi_ax: account i (the account index's, of the address at a20)
+// ready for the kernel, its record filled on first sight. 1, or 0 when i
+// is past the cap (XI_NONE's path).
+@span(a20, 20) fn xi_ax_acc(i: u64, a20: u64) -> u64 {
+    if i >= XI_MAX || i >= xi_cap() {
+        return 0;
+    }
+    let p = xi_okp(i);
+    if load8(p) == 0 {
+        xi_fill(i, a20);
+        store8(p, 1);
+    }
+    return 1;
+}
+
+// With xi_ax: the index of the address at a20 from the account index,
+// inserted when new (by the process that opened it only); XI_NONE when it
+// has none, it is past the cap, or its probe run is full (XAI_SLOW: the
+// account index's stash, which admission's records also leave without
+// indexes, is not asked here).
+@span(a20, 20) fn xi_get_ax(a20: u64) -> u64 {
+    let k = xai_find(a20);
+    if k == XAI_NONE && xo_getpid() == xi_wpid {
+        k = xai_insert(a20);
+    }
+    if xi_ax_acc(k, a20) == 0 {
+        xi_nfull = wadd(xi_nfull, 1);
+        return XI_NONE;
+    }
+    return k;
+}
+
 // The index of the address at a20, made on first sight; XI_NONE when the
 // index is full.
 @span(a20, 20) fn xi_get(a20: u64) -> u64 {
+    if xi_ax == 1 {
+        return xi_get_ax(a20);
+    }
     let tb = xi_tabm();
     let j = xi_home(a20);
     let m = xi_mask();
@@ -292,8 +354,16 @@ var xi_ready: u64;
 }
 
 // The index of the address at a20 when it has one (no insert), else
-// XI_NONE (= XI_MAX). Probes the used part of the table as xi_get does.
+// XI_NONE (= XI_MAX). Probes the used part of the table as xi_get does
+// (with xi_ax: the account index's, once its record is filled here).
 @span(a20, 20) fn xi_find(a20: u64) -> u64 {
+    if xi_ax == 1 {
+        let k = xai_find(a20);
+        if k >= XI_MAX || k >= xi_cap() || load8(xi_okp(k)) == 0 {
+            return XI_NONE;
+        }
+        return k;
+    }
     let tb = xi_tabm();
     let j = xi_home(a20);
     let m = xi_mask();
@@ -316,18 +386,50 @@ var xi_ready: u64;
     return XI_NONE;
 }
 
+// Token record r made for the TIP-20 at a20.
+@span(r, XT_REC, a20, 20) fn xi_tfill(r: u64, a20: u64) -> u64 {
+    hd_zero(r, XT_REC);
+    xi_pad(r, a20);
+    xi_map(r + XT_BIND, r, 4);
+    store64(r + XT_BLOOM, xi_bloom(r + 12, 20));
+    store64(r + XT_USED, 1);
+    return 0;
+}
+
+// With xi_ax: token id t (admission's column) for the TIP-20 at a20, its
+// record made on first sight. 1, or 0 when t is no kernel column or its
+// record names another token (a forked process's columns can lag
+// admission's).
+@span(a20, 20) fn xi_ax_tok(t: u64, a20: u64) -> u64 {
+    if t >= XE_NTOK {
+        return 0;
+    }
+    let r = xi_trec(t);
+    if load64(r + XT_USED) == 0 {
+        xi_tfill(r, a20);
+        return 1;
+    }
+    if load64(r + 12) == load64(a20) && load64(r + 20) == load64(a20 + 8) && load64(r + 24) == load64(a20 + 12) {
+        return 1;
+    }
+    return 0;
+}
+
 // The id of the TIP-20 at a20 (taken on first sight), or XE_NTOK when the
-// ids are spent.
+// ids are spent. With xi_ax: admission's column (xe_adm_tcol).
 @span(a20, 20) fn xi_tokid(a20: u64) -> u64 {
+    if xi_ax == 1 {
+        let c = xe_adm_tcol(a20);
+        if xi_ax_tok(c, a20) == 1 {
+            return c;
+        }
+        return XE_NTOK;
+    }
     let t = 0;
     while t < XE_NTOK fuel XE_NTOK {
         let r = xi_trec(t);
         if load64(r + XT_USED) == 0 {
-            hd_zero(r, XT_REC);
-            xi_pad(r, a20);
-            xi_map(r + XT_BIND, r, 4);
-            store64(r + XT_BLOOM, xi_bloom(r + 12, 20));
-            store64(r + XT_USED, 1);
+            xi_tfill(r, a20);
             return t;
         }
         if load64(r + 12) == load64(a20) && load64(r + 20) == load64(a20 + 8) && load64(r + 24) == load64(a20 + 12) {
@@ -361,6 +463,12 @@ fn xi_init() -> u64 {
         }
         xi_amax = a;
         xi_tmask = 2 * a - 1;
+        // xe's intake opened the account index (xe_in.tl xin_init): its
+        // indexes are the kernel's (the header)
+        if xai_t != 0 && xai_cap != 0 {
+            xi_ax = 1;
+            xi_wpid = xo_getpid();
+        }
     }
     let f = xi_fixm();
     hd_zero(f, XF_B);
