@@ -2153,9 +2153,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/keccak.tl` | `keccak_sponge_mem` | absorbs len bytes of caller memory at addr; the tail below KECCAK_RATE bytes goes to kblk |
 | `src-tl/crypto/keccak.tl` | `keccak_sponge_buf` | absorbs kmsg[off .. off + len], callers keep off + len within KMSG_CAP (each kmsg index is bounds-checked); @pre cannot state the sum |
 | `src-tl/crypto/keccak.tl` | `keccak256` | hashes n bytes at src into the 32 bytes at dst; raw sponge state in its own buffers |
-| `src-tl/crypto/keccak_jit.tl` | `kj_state` | arena allocation of the plain code's 880-byte state, once; raw stores of krc at +400..+592 inside it |
-| `src-tl/crypto/keccak_jit.tl` | `kj_ctl` | arena allocation of the AVX-512 control block (XJK_CTL bytes), once; raw stores at constant offsets inside it |
-| `src-tl/crypto/keccak_jit.tl` | `kj8_ctl` | arena allocation of the 8-way control block (K8_SIZE bytes), once; raw stores at constant offsets inside it |
+| `src-tl/crypto/keccak_jit.tl` | `kj_state` | the plain code's 880-byte state, once: 64-byte aligned inside the 960-byte k_jit_stb; raw stores of krc at +400..+592 inside it |
+| `src-tl/crypto/keccak_jit.tl` | `kj_ctl` | the AVX-512 control block (XJK_CTL bytes), once: 64-byte aligned inside the 960-byte k_jit_ctlb; raw stores at constant offsets inside it |
+| `src-tl/crypto/keccak_jit.tl` | `kj8_ctl` | the 8-way control block (K8_SIZE bytes), once: 64-byte aligned inside the 6912-byte k8_ctlb; raw stores at constant offsets inside it |
 | `src-tl/crypto/keccak_stream.tl` | `kx_new` | a new KX_SIZE-byte context in the arena; arena_alloc halts when the arena is full |
 | `src-tl/crypto/secp256k1.tl` | `ct_sk_mulraw` | sk_u column accumulators below 2^40 across the product loops, a bound the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ct_sk_foldn` | sk_u column accumulators below 2^40 across the fold loops, a bound the interval prover does not keep |
@@ -3012,6 +3012,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/state_r3.tl` | `sr3_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own SR3_ENVB-byte sr3_env, close; the bytes read |
 | `src-tl/store/state_r3.tl` | `sr3_madv` | madvise(2) 10/11 (MADV_DONTFORK/DOFORK) of a whole private mapping sr3_scan found in /proc/self/maps (its start and length as listed): the range stays mapped in this process, and only r3's workers, which never read it, fork without it |
 | `src-tl/store/state_r3.tl` | `sr3_maps_read` | raw syscalls: open(/proc/self/maps, O_RDONLY), read into its own SR3_MAPB-byte sr3_maps, close; the bytes read, at most SR3_MAPB |
+| `src-tl/store/state_r3.tl` | `sr3_memfd` | memfd_create(2) of the NUL-terminated 16-byte sr3_mfn, then ftruncate(2) to n bytes (sparse); the fd, or 0 when either fails (the fd closed) |
+| `src-tl/store/state_r3.tl` | `sr3_pwrite` | pwrite(2) of the n bytes at p, a range of the node pool this process maps (sr3_share), to fd at offset off, until all are written: 0, or 1 when a write fails |
+| `src-tl/store/state_r3.tl` | `sr3_mapsh` | mmap(2) of [at, at + n), a page-aligned range of the node pool this process maps, MAP_SHARED   MAP_FIXED from fd at offset off, where sr3_pwrite just put the same bytes: the range stays mapped with its contents; 0, or 1 when mmap fails |
 | `src-tl/store/trie_async.tl` | `ta_write_all` | raw write(2) loop of n bytes from a caller buffer at p |
 | `src-tl/store/trie_async.tl` | `ta_take` | read(2) of a 16-byte token into ta_tmp, bounded to the ring; a shared-page store |
 | `src-tl/store/trie_async.tl` | `ta_verify` | verifier child: raw loads of the records ta_take finds in the ring, bounded by its token before use; shared-page stores; exits |
