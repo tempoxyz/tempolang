@@ -9,7 +9,7 @@ case " ${ST:-} " in *"/state_disk3.tl "*) RST="$S/node/rpc_state_disk3.tl $S/nod
 # (tests/node/rpc_front/run.sh: store/uring.tl in a full build)
 UR=${RPC_UR:-$S/node/rpc_fw_ur_none.tl}
 case " ${ST:-} " in *"/uring.tl "*) UR="";; esac
-RPC_FILES="$S/node/rpc_json.tl $S/node/rpc.tl $S/node/rpc_leaf.tl $S/node/rpc_store.tl $S/node/rpc_cache.tl $S/node/rpc_memo.tl $RST $S/node/rpc_tx.tl $S/node/rpc_block.tl $S/node/rpc_call.tl $S/node/rpc_override.tl $S/node/rpc_fee.tl $S/node/rpc_proof.tl $S/node/rpc_filter.tl $S/node/adm_fast.tl $S/node/rpc_pool.tl $S/node/rpc_access.tl $S/crypto/sha1.tl $S/node/ws.tl $S/node/rpc_ws.tl $S/node/rpc_gas.tl $S/node/rpc_http.tl $S/node/rpc_workers.tl $UR $S/node/rpc_fw.tl"
+RPC_FILES="$S/node/rpc_json.tl $S/node/rpc.tl $S/node/rpc_leaf.tl $S/node/rpc_store.tl $S/node/rpc_logz.tl $S/node/rpc_cache.tl $S/node/rpc_memo.tl $RST $S/node/rpc_tx.tl $S/node/rpc_block.tl $S/node/rpc_call.tl $S/node/rpc_override.tl $S/node/rpc_fee.tl $S/node/rpc_proof.tl $S/node/rpc_filter.tl $S/node/adm_fast.tl $S/node/rpc_pool.tl $S/node/rpc_access.tl $S/crypto/sha1.tl $S/node/ws.tl $S/node/rpc_ws.tl $S/node/rpc_gas.tl $S/node/rpc_http.tl $S/node/rpc_workers.tl $UR $S/node/rpc_fw.tl"
 # STATE_FILES=xe (node/sources.sh FW_XE_SRC): rpc_fw.tl with FW_XE = 1, and
 # src-tl/xe/xe_in.tl after it
 if [ -n "${FW_XE_SRC:-}" ]; then RPC_FILES=$(echo "$RPC_FILES" | sed "s|$S/node/rpc_fw.tl|$FW_XE_SRC|"); fi

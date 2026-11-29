@@ -573,8 +573,8 @@ const RF_U64_MAX = 18446744073709551615;
         store8(rs_bloom + i, 0);
         i = i + 1;
     }
-    let ln = load64(e + 120);
-    let lp = rs_at(rpc_rs, load64(e + 112), ln);
+    let ln = rs_logs_len(rpc_rs, e);
+    let lp = rs_logs_at(rpc_rs, e, ln);
     if ln > 0 {
         imp_logs_bloom(rs_bloom, lp, ln);
     }

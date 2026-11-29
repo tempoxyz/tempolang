@@ -83,6 +83,8 @@
 # rewrites it), so a lost match fails and a new one is recorded.
 # usage: tests/node/rpc/run.sh <tlc>        (from the repository root)
 set -eu
+# every stored receipt's log list checks its encoding's round trip (node/rpc_logz.tl)
+export TL_RPC_LZ_CHECK=1
 TLC=$1
 D=tests/node/rpc
 OUT=$(mktemp -d)

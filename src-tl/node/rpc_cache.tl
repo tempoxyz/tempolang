@@ -281,7 +281,7 @@ fn rjc_fill(s: u64, part: u64) -> u64 {
             let ke = rjc_tabsl(k * 16, 16);
             store64(ke, tp_sub(b, n0));
             store64(ke + 8, tp_sub(rj_n, b));
-            li = wadd(li, rpc_logs_of(k));
+            li = wadd(li, rpc_nlogs(k));
             k = k + 1;
         }
         if ntx > RJC_TABN {
@@ -330,9 +330,9 @@ fn rjc_fill(s: u64, part: u64) -> u64 {
                 cnt = cnt + 1;
             }
             let e = rpc_txe(k);
-            let ln = load64(e + 120);
+            let ln = rs_logs_len(s, e);
+            let lp = rs_logs_at(s, e, ln);
             if ln > 0 {
-                let lp = rs_at(s, load64(e + 112), ln);
                 if rs_bloom != 0 {
                     imp_logs_bloom(rs_bloom, lp, ln);
                 }

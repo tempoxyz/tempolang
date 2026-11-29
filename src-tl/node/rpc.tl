@@ -7,7 +7,9 @@
 // Store (rs_*): each imported block is one record in an mmap'd ring of
 // RS_CAP bytes: a header, one RS_TX entry per tx (sender, hash, fee payer,
 // receipt fields), the raw block (debug_getRawBlock bytes) and the
-// receipts' log lists ("H <port> <bytes>" sets another size, before the
+// receipts' log lists, most in node/rpc_logz.tl's compact form (a TIP-20
+// transfer's two logs take about 45 of their 320 RLP bytes; "H <port>
+// <bytes>" sets another size, before the
 // RPC starts). RS_CAP is 6 GiB, about 720 devnet blocks of 16k transfers
 // (8.5 MiB each: 11 minutes at 1 block/s), so a load run's blocks can be
 // read back after it; the mapping is lazy, so a quiet chain touches only
@@ -98,6 +100,16 @@ var rpc_n_blocks: u64;
     imp_kept_logs = nd_mmap(IMP_KEPT_CAP);
     nd_pool_note(imp_kept_logs, IMP_KEPT_CAP, ND_P_IMP_KEPT_LOGS);
     imp_keep = 1;
+    // node/rpc_logz.tl's dictionary, index and buffers
+    lz_dict = nd_mmap(LZ_DB);
+    lz_ix = nd_mmap(LZ_HTB);
+    lz_scr = nd_mmap(LZ_SCRB);
+    lz_chk = nd_mmap(LZ_SCRB);
+    lz_eb = nd_mmap(LZ_SCRB);
+    lz_ib = nd_mmap(LZ_SCRB);
+    lz_stage = nd_mmap(IMP_KEPT_CAP);
+    lz_txw = nd_mmap(LZ_TXWB);
+    lz_vall = imp_env(bufaddr(lz_k_chk), 16, 0);
     rj_init();
     rpc_err_init();
     return 0;
@@ -241,6 +253,14 @@ var rs_pn_save: u64;
         rs_pool_release();
         return 0;
     }
+    // the receipts' log lists as stored (node/rpc_logz.tl: most encoded)
+    if rc != 0 {
+        if lz_stage_block(ntx, logs_n) != 0 || lz_used > logs_n {
+            rs_pool_release();
+            return 0; // never: imp_kept holds ntx in-order lists, none grows
+        }
+        logs_n = lz_used;
+    }
     let lgo = RS_HDR + ntx * RS_TX + n;
     let total = lgo + logs_n + certlen;
     let o = rs_alloc(total);
@@ -279,8 +299,8 @@ var rs_pn_save: u64;
     mem_copy(rec + 32, bufaddr(imp_hash), 32);
     let raw2 = mem_sl(rec, total, RS_HDR + ntx * RS_TX, n);
     mem_copy(raw2, p, n);
-    if rc != 0 {
-        mem_copy(mem_sl(rec, total, lgo, logs_n), imp_kept_logs, logs_n);
+    if rc != 0 && lz_stage != 0 {
+        mem_copy(mem_sl(rec, total, lgo, logs_n), mem_sl(lz_stage, IMP_KEPT_CAP, 0, logs_n), logs_n);
     }
     store64(rec + 64, lgo + logs_n);
     store64(rec + 72, certlen);
@@ -316,12 +336,8 @@ var rs_pn_save: u64;
             store64(e + 88, load64(kr));
             store64(e + 96, load64(kr + 8));
             store64(e + 104, load64(kr + 16));
-            store64(e + 112, wadd(lgo, load64(kr + 24)));
-            let le = logs_n;
-            if k + 1 < ntx {
-                le = load64(mem_sl(imp_kept, IMP_MAX_TX * 32, (k + 1) * 32, 32) + 24);
-            }
-            store64(e + 120, wsub(le, load64(kr + 24)));
+            store64(e + 112, wadd(lgo, lz_toff(k)));
+            store64(e + 120, lz_tlen(k));
         } else {
             recover_sender(t, e);
         }
@@ -657,6 +673,13 @@ var rpc_root: u64;          // pool slot of the decoded block being written
 // The n bytes at address a inside the open block's record (rpc_open's
 // rpc_rs), where every log rpc_logs_of walks lies; halts outside it.
 @total @span(return, n) fn rpc_lg_at(a: u64, n: u64) -> u64 {
+    // or in rs_logs' decoded copy (node/rpc_logz.tl)
+    if lz_scr != 0 && a >= lz_scr {
+        let zo = a - lz_scr;
+        if zo <= LZ_SCRB && n <= LZ_SCRB - zo {
+            return mem_sl(lz_scr, LZ_SCRB, zo, n);
+        }
+    }
     let s = rpc_rs;
     if s < RS_SLOTS {
         let l = rs_len[s];
@@ -718,16 +741,14 @@ var rpc_lg: u64;
 var rpc_lg_end: u64;
 @total fn rpc_logs_of(k: u64) -> u64 {
     let e = rpc_txe(k);
-    let off = load64(e + 112);
-    let n = load64(e + 120);
-    let p = wadd(rpc_hdr(), off);
-    rpc_lg = p;
-    rpc_lg_end = p;
+    // the record's list, or its decoded copy (halts past the record's end)
+    let n = rs_logs_len(rpc_rs, e);
+    let b = rs_logs_at(rpc_rs, e, n);
+    rpc_lg = b;
+    rpc_lg_end = b;
     if n == 0 {
         return 0;
     }
-    // the record's n bytes at off (halts past the record's end)
-    let b = rs_at(rpc_rs, off, n);
     if rlp_list(b, wadd(b, n)) != 0 {
         return 0;
     }
@@ -745,13 +766,18 @@ var rpc_lg_end: u64;
     return c;
 }
 
+// Tx k's log count (no decode).
+@total fn rpc_nlogs(k: u64) -> u64 {
+    return rs_lcount(rpc_rs, rpc_txe(k));
+}
+
 // The block-wide index of tx k's first log.
 @total fn rpc_first_log(k: u64) -> u64 {
     let c = 0;
     let i = 0;
     // k is a tx index, so i < IMP_MAX_TX never stops it
     while i < k && i < IMP_MAX_TX fuel IMP_MAX_TX {
-        c = wadd(c, rpc_logs_of(i));
+        c = wadd(c, rpc_nlogs(i));
         i = i + 1;
     }
     return c;
@@ -802,8 +828,8 @@ var rpc_to20b: [u8; 32];
         store8(rs_bloom + i, 0);
         i = i + 1;
     }
-    let ln = load64(e + 120);
-    let lp = rs_at(rpc_rs, load64(e + 112), ln);
+    let ln = rs_logs_len(rpc_rs, e);
+    let lp = rs_logs_at(rpc_rs, e, ln);
     if ln > 0 {
         imp_logs_bloom(rs_bloom, lp, ln);
     }
@@ -1054,7 +1080,7 @@ fn m_tx_by_hash() -> u64 {
     let k = 0;
     while k < ntx && k < IMP_MAX_TX fuel IMP_MAX_TX {
         rpc_receipt_json(k, li);
-        li = wadd(li, rpc_logs_of(k));
+        li = wadd(li, rpc_nlogs(k));
         k = k + 1;
     }
     rj_end_arr();
