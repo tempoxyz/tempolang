@@ -682,3 +682,9 @@ build0 insns < tests/safety/ok_insns.tl => tests/safety/ok_insns.insns
 !1 check0 < tests/safety/reject_span_let_noform.tl => tests/safety/reject_span_let_noform.report
 build0 < tests/safety/ok_span_let_sibling.tl
 check0 < tests/safety/ok_span_let_sibling.tl => tests/safety/ok_span_let_sibling.report
+!1 build0 < tests/safety/reject_sealed_nested.tl => tests/safety/reject_sealed_nested.out
+!1 check0 < tests/safety/reject_sealed_nested.tl => tests/safety/reject_sealed_nested.report
+!1 build0 < tests/safety/reject_sealed_loop.tl => tests/safety/reject_sealed_loop.out
+!1 check0 < tests/safety/reject_sealed_loop.tl => tests/safety/reject_sealed_loop.report
+build0 < tests/safety/ok_sealed_nested.tl
+check0 < tests/safety/ok_sealed_nested.tl => tests/safety/ok_sealed_nested.report
