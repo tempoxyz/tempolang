@@ -291,13 +291,16 @@ replay hash is pending: the pending table, 2^19 cells of key and ref, linear pro
 shift, a match confirmed on all 32 bytes against the pooled record), `XAD_R_HEAD` 13, `XAD_R_EARLY` 3
 (now < valid_after), `XAD_R_EXPIRED` 4 (valid_before <= now), `XAD_R_WINDOW` 5 (valid_before - now > 300 s),
 `XAD_R_GAS` 6 (gas limit below the record's intrinsic gas, or over the head's cap), `XAD_R_FEE` 7 (max fee per
-gas below the base fee), `XAD_R_SEEN` 8 (the committed seen[replay hash] is above now), `XAD_R_IDX` 11 (the
-account index is full), `XAD_R_ACCT` 12 (the sender's account refused: code, or unreadable), `XAD_R_BAL` 9 (the
+gas below the base fee), `XAD_R_SEEN` 8 (the committed seen[replay hash] is above now), `XAD_R_ACCT` 12 (the sender's account refused: code, or unreadable), `XAD_R_BAL` 9 (the
 committed pathUSD balance is below the sender's pending debits in this pool plus this transaction's
 ceil(gas limit x max fee per gas / 10^12), as node/handler.tl hd_spend, plus the amount when the transfer's
 token is pathUSD; 128-bit throughout), `XAD_R_FULL` 10 (no free slot, or a 16-cell probe run with no free cell, counted). The per-sender pending debits are a
 second table (2^19 cells of sender index, count and a u128), keyed by the account index. Admission fills the
-pooled record's sender and recipient indexes and its token and fee columns. A transaction whose token's transfer
+pooled record's sender and recipient indexes and its token and fee columns. A transaction whose sender or
+recipient has no account index (`xe_adm_idx` answers XAI_SLOW or XR_NOIDX) is admitted as the general tier, not
+refused: XR_F_HOT and the hot kind cleared, both columns XR_NOCOL, the missing index XR_NOIDX; a sender with no
+index has its pending debits keyed by a 32-bit fold of its address (xad_dkey: senders whose folds agree share one,
+conservative), and the node's balance read skips the per-head cache for it. (`XAD_R_IDX` 11 is no longer used.) A transaction whose token's transfer
 policy is not ALLOW_ALL (`xe_adm_hot` 0, asked once per token per head) is admitted as the general tier: XR_F_HOT
 cleared and no token column, not refused.
 
@@ -320,7 +323,7 @@ calls `xe_adm_init` over it.
 |---|---|---|
 | `xe_adm_seen(slot32) -> u64` | the node's state: tp_if_sload of the NonceManager seen slot (as adm_fast.tl af_admit) | B1's committed seen table |
 | `xe_adm_bal(sender20, idx, out16) -> code` | tp_if_account (no code) and tp_if_sload of pathUSD balances[sender] | B1's committed balance column |
-| `xe_adm_idx(addr20) -> u32` | src-tl/xe/xe_aix.tl's xai_insert (admission is the index's one writer) | xai_insert_many over the batch |
+| `xe_adm_idx(addr20) -> u32` | src-tl/xe/xe_aix.tl's xai_insert (admission is the index's one writer); an answer at or above XAD_NOIX (XAI_SLOW: the address is in the index's stash; XR_NOIDX: the index is full) has no index | xai_insert_many over the batch |
 | `xe_adm_col(token20) -> u16` | admission's token table, xe_adm_tcol (pathUSD 0, AlphaUSD 1, two more first come, else XR_NOCOL) | the same numbering, read by B1 to load its balance columns |
 | `xe_adm_hot(token20) -> 0 or 1` | the token's transfer policy is ALLOW_ALL (the TIP-403 registry's binding, else the token's slot 7, as af_facts reads pathUSD's) | the kernel's committed policy state |
 

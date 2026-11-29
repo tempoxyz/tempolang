@@ -12,7 +12,11 @@
 //       pool's pending debits of the sender plus this transaction's max fee
 //       (ceil(gas limit * max fee per gas / 10^12), as hd_spend) and, for a
 //       pathUSD transfer, its amount;
-//   (e) account indexes and balance columns (xe_adm_idx, xe_adm_col).
+//   (e) account indexes and balance columns (xe_adm_idx, xe_adm_col); a
+//       sender or recipient with no index (the index full, or xe_aix's
+//       XAI_SLOW: an address in its stash) is admitted as the general tier
+//       (no hot bit or kind, no columns, XR_NOIDX), its debits keyed by its
+//       address (xad_dkey).
 // An admitted record is copied once into the pool (XAD_POOL slots of 256
 // bytes, then XAD_RAWC raw bytes per slot; the pooled record's raw_ref is the
 // raw bytes' offset in the pool's memory) and its slot ref (u32) written,
@@ -47,7 +51,9 @@
 //                                      (u128 LE, saturated) in out16, or a
 //                                      refusal code (XAD_R_ACCT)
 //   xe_adm_idx(addr20) -> u32          the account index (inserted when new),
-//                                      XR_NOIDX when the index is full
+//                                      or none: any answer >= XAD_NOIX
+//                                      (XR_NOIDX when the index is full,
+//                                      xe_aix's XAI_SLOW for its stash)
 //                                      (xe_aix.tl's xai_insert)
 //   xe_adm_col(token20) -> u16         the token's balance column (the
 //                                      kernel's token id, below XAD_NTOK), or
@@ -121,7 +127,9 @@ const XAD_R_FEE = 7;           // max fee per gas below the base fee
 const XAD_R_SEEN = 8;          // committed seen[replay] > now
 const XAD_R_BAL = 9;           // balance below pending debits + this one
 const XAD_R_FULL = 10;         // the pool is full
-const XAD_R_IDX = 11;          // the account index is full
+const XAD_R_IDX = 11;          // unused: a transaction with no account index is admitted as the general tier
+const XAD_NOIX = 4294967294;   // xe_adm_idx answers at or above it carry no index (XAI_SLOW, XR_NOIDX)
+const XAD_DKX = 4294967296;    // debit keys of senders with no index: XAD_DKX + a fold of the address
 const XAD_R_ACCT = 12;         // the sender's account refused (code, unreadable)
 const XAD_R_HEAD = 13;         // no head facts yet
 
@@ -671,6 +679,18 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
     return v;
 }
 
+// The debit key of the sender at a with account index si: si + 1, or for a
+// sender with no index (si >= XAD_NOIX) XAD_DKX + a 32-bit fold of its
+// address (two such senders whose folds agree share a debit: conservative).
+@insns(29)
+@total @span(a, 20) fn xad_dkey(a: u64, si: u64) -> u64 {
+    if si < XAD_NOIX {
+        return si + 1;
+    }
+    let x = load64(a) ^ load64(a + 8) ^ load64(a + 12);
+    return XAD_DKX | ((x ^ (x >> 32)) & 4294967295);
+}
+
 // One record r (its raw bytes at raw + raw_ref, rawn bytes there): its
 // verdict written into r; the pool ref, or XAD_NONE when refused.
 @span(r, XR_SZ, raw, rawn) fn xe_adm_one(r: u64, raw: u64, rawn: u64) -> u64 {
@@ -714,10 +734,12 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
     if xe_adm_seen(r + XR_SEEN) > now {
         return xad_refuse(r, XAD_R_SEEN);
     }
-    // (e) the sender's index
+    // (e) the sender's index (none: the general tier, debits by address)
     let si = xe_adm_idx(r + XR_SENDER);
-    if si >= XR_NOIDX {
-        return xad_refuse(r, XAD_R_IDX);
+    let noix = 0;
+    if si >= XAD_NOIX {
+        si = XR_NOIDX;
+        noix = 1;
     }
     // (d) balance: committed - pending >= fee (+ amount for pathUSD)
     let nlo = xad_fee(gl, mf);
@@ -738,7 +760,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
         nlo = l;
         nhi = h;
     }
-    let dk = si + 1;
+    let dk = xad_dkey(r + XR_SENDER, si);
     let df = xad_dfind(dk);
     let dc = df & XAD_DTM;
     let tlo = nlo;
@@ -772,8 +794,18 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
         return xad_refuse(r, XAD_R_FULL);     // a probe run with no free cell: counted, as a full pool
     }
     let ri = xe_adm_idx(r + XR_TO);
+    if ri >= XAD_NOIX {
+        ri = XR_NOIDX;
+        noix = 1;
+    }
     let tc = XR_NOCOL;
-    let hot = xad_hotq(tok);
+    let fc = xad_fcol;
+    let hot = 0;
+    if noix == 0 {
+        hot = xad_hotq(tok);
+    } else {
+        fc = XR_NOCOL;                      // no account index: the general tier, no columns
+    }
     if hot == 1 {
         tc = xe_adm_col(tok) & 65535;
         if tc >= XAD_NTOK || xad_fcol >= XAD_NTOK {
@@ -797,7 +829,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
     xad_copy(xad_raw(ref), raw + off, rawn - off, len);
     store64(d + XR_RAW, XAD_SLABB + XAD_RAWC * ref);
     xr_set_idx(d, si, ri);
-    xr_set_colf(d, tc, xad_fcol, nf);
+    xr_set_colf(d, tc, fc, nf);
     xad_pput(pc, load64(r + XR_REPLAY), ref);
     xad_dadd(dc, dk, nlo, nhi);
     xad_live[ref] = dk;
@@ -938,7 +970,15 @@ fn xe_adm_drop(ref: u64) -> u64 {
 // Sender idx's pending debit: the low word (the high in xad_hi); 0 when it
 // has none.
 fn xe_adm_debit(idx: u64) -> u64 {
-    let k = wadd(idx, 1);
+    return xad_debit_k(wadd(idx, 1));
+}
+
+// The pending debit of the sender at a when it has no account index.
+@span(a, 20) fn xe_adm_debit_a(a: u64) -> u64 {
+    return xad_debit_k(xad_dkey(a, XR_NOIDX));
+}
+
+fn xad_debit_k(k: u64) -> u64 {
     let f = xad_dfind(k);
     let i = f & XAD_DTM;
     if f >= XAD_DT || xad_dt[4 * i] != k {

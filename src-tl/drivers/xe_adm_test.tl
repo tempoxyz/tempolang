@@ -26,6 +26,8 @@
 // and exits 1 unless ok.
 
 const XAT_S = 16;
+const XAT_SSLOW = 13;         // sender 13 has no account index (XAI_SLOW: as if in xe_aix's stash)
+const XAT_RNONE = 31;         // recipient 0x30 31 has none (XR_NOIDX: as if the index were full)
 const XAT_RM = 1048575;       // rids (replay ids) below 2^20
 const XAT_D = 1000000000000;
 const XAT_B = 256;            // records per batch (XAD_BMAX)
@@ -76,7 +78,8 @@ var xat_a: [u8; 32];          // an address
 var xat_tcol: [u64; 8];       // the model's token columns by token (last byte 0..6), + 1 (0: none)
 var xat_ntk: u64;             // columns taken (pathUSD and AlphaUSD from the start)
 var xat_nrun: u64;            // admission's probe-run refusals the model took back (xat_unadmit)
-var xat_nocol: u64;           // pooled transactions of a hot token past the columns (general tier)
+var xat_nocol: u64;
+var xat_noix: u64;            // pooled transactions with no account index (the general tier)           // pooled transactions of a hot token past the columns (general tier)
 
 @total fn xat_rnd() -> u64 {
     let x = xat_x;
@@ -136,7 +139,16 @@ var xat_nocol: u64;           // pooled transactions of a hot token past the col
     return 0;
 }
 
+// Sender XAT_SSLOW answers XAI_SLOW and recipient XAT_RNONE XR_NOIDX:
+// their transactions are admitted as the general tier (no hot bit or kind,
+// no columns, XR_NOIDX), with the sender's debits keyed by address.
 @span(a, 20) fn xe_adm_idx(a: u64) -> u64 {
+    if load8(a) == 0x10 && load8(a + 1) == XAT_SSLOW && load8(a + 19) == 0 {
+        return XAI_SLOW;
+    }
+    if load8(a) == 0x30 && load8(a + 1) == XAT_RNONE && load8(a + 19) == 0 {
+        return XR_NOIDX;
+    }
     return xai_insert(a);
 }
 
@@ -355,9 +367,11 @@ fn xat_put(pos: u64, kind: u64) -> u64 {
     if tok == 0 {
         extra = amt;
     }
+    let rx = xat_rnd() % 32;
     let code = xat_expect(rid, s, shape, va, vb, gl, ig, mf, extra);
     xat_exp[pos & 1023] = code;
-    if code == 0 && tok != 2 && tok < 8 && xat_tcol[tok] == 0 && xat_ntk < 4 {
+    let noix = s == XAT_SSLOW || rx == XAT_RNONE;
+    if code == 0 && noix == 0 && tok != 2 && tok < 8 && xat_tcol[tok] == 0 && xat_ntk < 4 {
         xat_ntk = xat_ntk + 1;
         xat_tcol[tok] = xat_ntk;     // its column + 1, on its first admission
     }
@@ -407,7 +421,7 @@ fn xat_put(pos: u64, kind: u64) -> u64 {
     store64(r + XR_SENDER, 0x10 | (s << 8));
     store64(r + XR_SENDER + 8, 0);
     store64(r + XR_SENDER + 12, 0);
-    store64(r + XR_TO, 0x30 | ((xat_rnd() % 32) << 8));
+    store64(r + XR_TO, 0x30 | (rx << 8));
     store64(r + XR_TO + 8, 0);
     store64(r + XR_TO + 12, 0);
     store64(r + XR_TOKEN, 0xc020);
@@ -446,16 +460,33 @@ fn xat_pop(k: u64) -> u64 {
         // the pooled record: admitted, indexed, its columns and raw bytes
         let s = load64(d + XR_SENDER) >> 8 & 255;
         xat_addr(0x10, s, 0);
+        let rx = (load64(d + XR_TO) >> 8) & 255;
         let tk = load64(d + XR_TOKEN + 12) >> 56;
         let wcol = XR_NOCOL;
         let whot = 0;
-        if tk != 2 && tk < 8 && xat_tcol[tk] != 0 {
+        let wfee = 0;
+        let wsi = xai_find(bufaddr(xat_a));
+        let wri = xr_recip_idx(d);
+        if s == XAT_SSLOW || rx == XAT_RNONE {
+            // no account index: the general tier, no columns, XR_NOIDX
+            wfee = XR_NOCOL;
+            if s == XAT_SSLOW {
+                wsi = XR_NOIDX;
+            }
+            if rx == XAT_RNONE {
+                wri = XR_NOIDX;
+            }
+            if (xr_flags(d) & 240) != 0 {
+                xat_fail(23);               // a hot kind left on
+            }
+            xat_noix = wadd(xat_noix, 1);
+        } else if tk != 2 && tk < 8 && xat_tcol[tk] != 0 {
             wcol = wsub(xat_tcol[tk], 1);
             whot = XR_F_HOT;
         } else if tk != 2 {
             xat_nocol = wadd(xat_nocol, 1);
         }
-        if (xr_flags(d) & XR_F_ADMIT) == 0 || (xr_flags(d) & XR_F_HOT) != whot || xr_sender_idx(d) != xai_find(bufaddr(xat_a)) || xr_fee_col(d) != 0 || xr_token_col(d) != wcol {
+        if (xr_flags(d) & XR_F_ADMIT) == 0 || (xr_flags(d) & XR_F_HOT) != whot || xr_sender_idx(d) != wsi || xr_recip_idx(d) != wri || xr_fee_col(d) != wfee || xr_token_col(d) != wcol {
             xat_fail(5);
         }
         let len = xr_raw_len(d);
@@ -645,8 +676,13 @@ fn xat_check() -> u64 {
     let s = 0;
     while s < XAT_S fuel 16 {
         xat_addr(0x10, s, 0);
-        let idx = xai_find(bufaddr(xat_a));
-        if xe_adm_debit(idx) != xat_deb[s] || xad_hi != 0 {
+        let got = 0;
+        if s == XAT_SSLOW {
+            got = xe_adm_debit_a(bufaddr(xat_a));
+        } else {
+            got = xe_adm_debit(xai_find(bufaddr(xat_a)));
+        }
+        if got != xat_deb[s] || xad_hi != 0 {
             xat_fail(12);
         }
         s = s + 1;
@@ -896,7 +932,7 @@ fn main() -> u64 {
             t = t + 1;
         }
     }
-    if full == 0 && n >= 20000 && (xat_ntk != 4 || xat_nocol == 0) {
+    if full == 0 && n >= 20000 && (xat_ntk != 4 || xat_nocol == 0 || xat_noix == 0) {
         xat_fail(18);
     }
     if full == 0 && n >= 20000 {

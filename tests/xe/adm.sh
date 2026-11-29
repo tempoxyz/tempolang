@@ -31,6 +31,8 @@ canary hot 's/    if hot == 0 {/    if 1 == 0 {/'
 canary colfirst 's/    xad_ntk = n + 1;/    xad_ntk = n;/'
 canary colnone 's/            hot = 0;                        \/\/ no kernel column: the general tier/            hot = 1;/'
 canary fee 's/        return (lo + XAD_FEEDIV - 1) \/ XAD_FEEDIV;/        return lo \/ XAD_FEEDIV;/'
+# a transaction with no account index (XAI_SLOW, XR_NOIDX) kept hot
+canary noix 's/    if noix == 0 {/    if 1 == 1 {/'
 # the lowered caps' run (xat_caps): a capped shift that clears its last cell instead of leaving a tombstone
 canary notomb '0,/        xad_pt\[2 \* i + 1\] = XAD_TOMB;/s//        xad_pt[2 * i + 1] = 0;/' '8 20000 2'
 # the bench driver

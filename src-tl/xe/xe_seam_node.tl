@@ -142,6 +142,9 @@ var xsn_miss: u64;
 // pending debits cover the pool), so a sender's later transactions in the
 // same head cost one line instead of two state reads and a keccak.
 @span(a, 20, out, 16) fn xe_adm_bal(a: u64, idx: u64, out: u64) -> u64 {
+    if idx >= XR_NOIDX {
+        return xsn_bal_read(a, out) & 255;  // no account index: not cached
+    }
     let g = xe_adm_hgen();
     let c = 4 * (idx & XSN_BCM);
     let k = wadd(idx, 1) & 4294967295;
