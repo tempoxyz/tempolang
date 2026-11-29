@@ -17,16 +17,27 @@
 //                          its arguments: ic_lin_*)
 //     @event("reason")     a cold path: its calls count 0 and its body is
 //                          not walked for its callers' bounds
+//     @jit(N, "reason")    each call through a pointer (call2) in this
+//     @jit(C + K * p, ..)  function's code runs at most N (or the linear
+//                          form, its arguments substituted as a call's)
+//                          instructions of generated code: not taken on
+//                          trust, the program decodes each page it
+//                          generates with the same decoder at setup and
+//                          halts when a page's longest path is over the
+//                          consts its callers' forms are written in
+//                          (crypto/jit_bound.tl); check0 counts them
+//                          (jit_verified), not as cost_assumed
 //
 // The bound follows the code gen.tl emitted. gen records events as it
 // compiles each function's second pass (ic_ev: an if's arms, a loop's
 // body, a call of a function), each at its code position; the code between
-// two events is straight-line, and ic_dec decodes it into instructions and
-// their classes (tl0c/target_zen4.tl). gen's peepholes that drop code they
-// just emitted move the events past the new end back with it (t0_rewind,
-// ic_rewind), and ic_align checks a function's events against its code
-// before its bound (error 138 when one is off an instruction boundary).
-// A function's bound is then:
+// two events is straight-line, and x86dec.tl's xd_dec (the decoder the
+// programs' JIT checks share) decodes it into instructions and their classes
+// (tl0c/target_zen4.tl). gen's peepholes that drop code they just emitted
+// move the events past the new end back with it (t0_rewind, ic_rewind), and
+// ic_align checks a function's events against its code before its bound
+// (error 138 when one is off an instruction boundary). A function's bound is
+// then:
 // straight-line code its instruction count; an if the larger of its arms
 // that fall through (an arm that ends in return, break or continue goes
 // where it jumps: gen records an event after each such jmp, and ic_xput
@@ -597,7 +608,7 @@ fn ic_attr_event() -> u64 {
 
 // Whether any is pending (they go before a fn only).
 @total fn ic_pending() -> u64 {
-    return ic_ins_p != 0 || ic_cst_p != 0 || ic_ev_p != 0;
+    return ic_ins_p != 0 || ic_cst_p != 0 || ic_ev_p != 0 || ic_jit_p != 0;
 }
 
 @total fn ic_attr_reset() -> u64 {
@@ -606,6 +617,8 @@ fn ic_attr_event() -> u64 {
     ic_ins_lp = 0;
     ic_cst_lp = 0;
     ic_ev_p = 0;
+    ic_jit_p = 0;
+    ic_jit_lp = 0;
     return 0;
 }
 
@@ -632,405 +645,199 @@ fn ic_attr_event() -> u64 {
     ic_budl[name] = ic_ins_lp;
     ic_cstl[name] = ic_cst_lp;
     ic_evf[name] = ic_ev_p & 1;
+    ic_jit_fn(name);
     ic_attr_reset();
+    return 0;
+}
+
+// ---- @jit(N, "reason"): calls into generated code ----
+//
+// A call through a pointer (call2, decoded as call r/m) leaves a function
+// without a bound unless the function whose code it is in (the function,
+// or the innermost inlined body around it) has @jit: then each such call
+// counts its form, N or C + K * p (a parameter p of that function: f's own
+// stays symbolic; an inlined body's takes its call's argument as a call
+// does, ic_lin_site), cycles TZ_CPI_CC each as @cost. The form is what one
+// call into the generated page runs on its longest path; the program checks
+// it at setup: crypto/jit_bound.tl decodes each page with x86dec.tl (the
+// decoder ic_seg uses) and halts unless the page's bound is within the
+// consts the forms that call it are written in.
+
+const IC_WORD_JIT = 30;          // safety.tl sf_words: jit (after event 29)
+var ic_jit: [u64; SYM_CAP];      // per function symbol: @jit N + 1
+var ic_jitl: [u64; SYM_CAP];     // and its linear form's pool entry + 1
+var ic_jit_p: u64;
+var ic_jit_lp: u64;
+var ic_njit: u64;
+
+// @jit(N, "reason") or @jit(C + K * p, "reason"): after "jit"; the reason
+// is required.
+fn ic_attr_jit() -> u64 {
+    if eat_p(P_LP) == 0 {
+        t0_fail(60);
+    }
+    let v = ic_lin_parse();
+    if v >= IC_UNB {
+        t0_fail(60);
+    }
+    if eat_p(P_COMMA) == 0 {
+        t0_fail(60);
+    }
+    if sf_tk(tp) != TK_STR {
+        t0_fail(60);
+    }
+    let tq = tp;
+    if tq >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    tp = tq + 1;
+    want_p(P_RP);
+    ic_jit_p = v + 1;
+    ic_jit_lp = ic_lin_lp;
+    return 0;
+}
+
+// decl_fn: function name's @jit. Not with @cost or @event (their bodies,
+// calls among them, are never walked).
+@total fn ic_jit_fn(name: u64) -> u64 {
+    if name >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if ic_jit_p != 0 && (ic_cst_p != 0 || ic_ev_p != 0) {
+        t0_fail(60);
+    }
+    if ic_jit_p != 0 && ic_jit[name] == 0 {
+        ic_njit = sf_sadd(ic_njit, 1);
+    }
+    ic_jit[name] = ic_jit_p;
+    ic_jitl[name] = ic_jit_lp;
+    return 0;
+}
+
+// The calls through a pointer in the code ic_seg just decoded (ic_sxn of
+// them) in function index f's walk, construct d, inl inlined bodies open:
+// each adds the @jit form of the function whose code it is in, into the
+// numeric and the linear sums. Sets ic_cok (and ic_cwhy, ic_cwa, ic_cwb,
+// ic_cwt) as a call does: IC_WCALL2 naming that function when it has no
+// @jit, IC_WARG when a size in its form has no proven bound. Returns the
+// instructions added (0 when none or no bound).
+fn ic_jit_add(f: u64, d: u64, s: u64, inl: u64) -> u64 {
+    ic_cok = 1;
+    if ic_sxn == 0 {
+        return 0;
+    }
+    if d >= IC_D || f >= MAX_FN {
+        fail_at(1, 0);
+    }
+    let o = s;
+    let at = SF_NONE;
+    if inl > 0 && inl <= IC_D {
+        o = ic_isym[inl - 1];
+        at = ic_iat[inl - 1];
+    }
+    if o >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let j = ic_jit[o];
+    if j == 0 {
+        ic_cok = 0;
+        ic_cwhy = IC_WCALL2;
+        ic_cwa = o;
+        ic_cwb = SF_NONE;
+        ic_cwt = SF_NONE;
+        return 0;
+    }
+    let n = ic_sxn;
+    let v = j - 1;               // numeric: the form at its sizes' bounds
+    let l0 = j - 1;              // linear: its constant and substituted sizes
+    let known = 1;
+    let lok = 1;
+    let wj = 0;
+    let lp = ic_jitl[o];
+    if lp != 0 && lp <= IC_LPN {
+        let b = (lp - 1) * IC_NP;
+        let q = 0;
+        while q < IC_NP fuel IC_NP {
+            let x = b + q;
+            if x >= 32768 {
+                fail_at(1, 0);
+            }
+            let k = ic_lpk[x];
+            if k != 0 {
+                if inl == 0 {
+                    // f's own parameter: symbolic
+                    ic_lin_co(d, q, sf_smul(n, k), sf_smul(sf_smul(n, k), TZ_CPI_CC));
+                    if known {
+                        wj = q;
+                    }
+                    known = 0;
+                } else {
+                    let t = ic_lin_arg(at, q);
+                    let h = SF_INF;
+                    if t < MAX_TOK {
+                        let y = ic_ahi[t];
+                        if y != 0 && y < IC_UNB {
+                            h = y - 1;
+                        }
+                    }
+                    if h < SF_INF {
+                        v = sf_sadd(v, sf_smul(k, h));
+                    } else {
+                        if known {
+                            wj = q;
+                        }
+                        known = 0;
+                    }
+                    let qf = SF_NONE;
+                    if inl == 1 && t < MAX_TOK - 1 && sf_tk(t) == TK_IDENT && (sf_isp(t + 1, P_COMMA) || sf_isp(t + 1, P_RP)) {
+                        qf = ic_lin_fixed(f, sf_tv(t));
+                    }
+                    if qf < IC_NP {
+                        ic_lin_co(d, qf, sf_smul(n, k), sf_smul(sf_smul(n, k), TZ_CPI_CC));
+                    } else if h < SF_INF {
+                        l0 = sf_sadd(l0, sf_smul(k, h));
+                    } else {
+                        lok = 0;
+                    }
+                }
+            }
+            q = q + 1;
+        }
+    }
+    if lok {
+        ic_lin_add(d, sf_smul(n, l0), sf_smul(sf_smul(n, l0), TZ_CPI_CC));
+    } else {
+        ic_lbad = 1;
+    }
+    if known {
+        let w = sf_smul(n, v);
+        ic_note(o * 2, sf_smul(w, ic_sprod[d]));
+        ic_add(d, w, sf_smul(w, TZ_CPI_CC));
+        return w;
+    }
+    ic_add(d, SF_INF, SF_INF);
+    ic_cok = 0;
+    ic_cwhy = IC_WARG;
+    ic_cwa = o;
+    ic_cwt = at;
+    ic_cwb = SF_NONE;
+    let h1 = ic_fi[o];
+    if h1 != 0 && h1 <= MAX_FN {
+        ic_cwb = ic_lin_pname(ic_lin_ft(h1 - 1), wj);
+    }
     return 0;
 }
 
 // ---- decoding the emitted code ----
 
-var ic_p0: u64;                  // the instruction being decoded
-var ic_lim: u64;                 // the end of the code being decoded
-var ic_k: u64;                   // its class (TZ_K_*)
-var ic_mem: u64;                 // its ModRM names memory
-var ic_reg: u64;                 // its ModRM reg field
-
-// The byte at offset o of the instruction being decoded (0 past the code).
-@total fn ic_at(o: u64) -> u64 {
-    let p0 = ic_p0;
-    if p0 >= ASM_CAP || o > 64 {
-        return 0;
-    }
-    let q = p0 + o;
-    if q >= ic_lim || q >= ASM_CAP {
+// The shared decoder's block (x86dec.tl) and its bytes: the code gen.tl
+// emitted.
+var ic_xd: [u8; XD_SZ];
+@total @span(s, XD_SZ) fn xd_byte(s: u64, q: u64) -> u64 {
+    if q >= ASM_CAP {
         return 0;
     }
     return asm_code[q];
-}
-
-// The ModRM byte at offset o and what follows it (SIB, displacement): its
-// length; sets ic_mem and ic_reg.
-@total fn ic_modrm(o: u64) -> u64 {
-    if o > 32 {
-        return 1;
-    }
-    let m = ic_at(o);
-    let md = m >> 6;
-    let rm = m & 7;
-    ic_reg = (m >> 3) & 7;
-    ic_mem = md != 3;
-    if md == 3 {
-        return 1;
-    }
-    let n = 1;
-    if rm == 4 {
-        n = 2;
-        let sib = ic_at(o + 1);
-        if md == 0 && (sib & 7) == 5 {
-            n = 6;
-        }
-    } else if md == 0 && rm == 5 {
-        n = 5;
-    }
-    if md == 1 {
-        n = n + 1;
-    } else if md == 2 {
-        n = n + 4;
-    }
-    return n;
-}
-
-// Whether a map 1 (0f) opcode b takes an imm8 (also under VEX and EVEX).
-@total fn ic_imm8_0f(b: u64) -> u64 {
-    return (b >= 0x70 && b <= 0x73) || b == 0xa4 || b == 0xac || b == 0xba || b == 0xc2 || b == 0xc4 || b == 0xc5 || b == 0xc6;
-}
-
-// A legacy prefix byte.
-@total fn ic_prefix(b: u64) -> u64 {
-    return b == 0x66 || b == 0x67 || b == 0xf0 || b == 0xf2 || b == 0xf3 || b == 0x2e || b == 0x36 || b == 0x3e || b == 0x26 || b == 0x64 || b == 0x65;
-}
-
-// The instruction at code position p (below ic_lim): its length (1 to 64),
-// and its class in ic_k. Covers the general-purpose one-byte and 0f maps,
-// 0f38 and 0f3a, VEX and EVEX: what tl0c and its JITs emit; anything else
-// is one byte of class TZ_K_UNK (one instruction a byte: never fewer).
-@total fn ic_dec(p: u64) -> u64 {
-    ic_p0 = p;
-    ic_k = TZ_K_UNK;
-    ic_mem = 0;
-    ic_reg = 0;
-    let i = 0;
-    let osz = 0;
-    let rep = 0;
-    while i < 14 && ic_prefix(ic_at(i)) fuel 14 {
-        let b = ic_at(i);
-        if b == 0x66 {
-            osz = 1;
-        } else if b == 0xf2 || b == 0xf3 {
-            rep = 1;
-        }
-        i = i + 1;
-    }
-    if i > 14 {
-        return 1;
-    }
-    let o = i;
-    let rexw = 0;
-    let b0 = ic_at(o);
-    if b0 >= 0x40 && b0 <= 0x4f {
-        rexw = (b0 >> 3) & 1;
-        o = o + 1;
-    }
-    let op = ic_at(o);
-    o = o + 1;
-    let k = TZ_K_ALU;
-    let mr = 0;
-    let imm = 0;
-    // 1 a mov that loads with memory (else a register move), 2 one that stores
-    let mv = 0;
-    if op == 0x0f {
-        let b = ic_at(o);
-        o = o + 1;
-        if b == 0x38 {
-            let c = ic_at(o);
-            o = o + 1;
-            mr = 1;
-            k = TZ_K_VEC;
-            if c >= 0xf0 {
-                // movbe, crc32, adcx/adox
-                k = TZ_K_ALU;
-            }
-        } else if b == 0x3a {
-            o = o + 1;
-            mr = 1;
-            imm = 1;
-            k = TZ_K_VEC;
-        } else if b >= 0x80 && b <= 0x8f {
-            imm = 4;
-            k = TZ_K_JCC;
-        } else if b == 0x05 {
-            k = TZ_K_SYS;
-        } else if b == 0x0b {
-            k = TZ_K_NOP;
-        } else if b == 0x31 || b == 0xa2 || b == 0x06 || b == 0x07 || b == 0x08 || b == 0x09 || b == 0x0e || b == 0x30 || b == 0x32 || b == 0x33 || b == 0x34 || b == 0x35 || b == 0x37 || b == 0x77 || b == 0xa0 || b == 0xa1 || b == 0xa8 || b == 0xa9 || b == 0xaa {
-            k = TZ_K_ALU;
-        } else if b >= 0xc8 && b <= 0xcf {
-            k = TZ_K_SHIFT;
-        } else {
-            mr = 1;
-            if ic_imm8_0f(b) {
-                imm = 1;
-            }
-            if b == 0xaf {
-                k = TZ_K_MUL;
-            } else if b == 0x18 || b == 0x1f || b == 0x0d || b == 0xae {
-                k = TZ_K_NOP;
-            } else if b == 0xb6 || b == 0xb7 || b == 0xbe || b == 0xbf {
-                mv = 1;
-            } else if b == 0xa4 || b == 0xa5 || b == 0xac || b == 0xad {
-                k = TZ_K_SHIFT;
-            } else if (b >= 0x40 && b <= 0x4f) || (b >= 0x90 && b <= 0x9f) || b == 0xa3 || b == 0xab || b == 0xb3 || b == 0xbb || b == 0xbc || b == 0xbd || b == 0xb0 || b == 0xb1 || b == 0xc0 || b == 0xc1 || b == 0xb8 || b == 0xba || b == 0xc7 {
-                k = TZ_K_ALU;
-            } else {
-                k = TZ_K_VEC;
-            }
-        }
-    } else if op == 0xc5 {
-        // VEX2: map 0f
-        o = o + 1;
-        let c = ic_at(o);
-        o = o + 1;
-        mr = 1;
-        k = TZ_K_VEC;
-        if ic_imm8_0f(c) {
-            imm = 1;
-        }
-    } else if op == 0xc4 || op == 0x62 {
-        // VEX3 (two payload bytes) or EVEX (three): the map in the first
-        let m = ic_at(o);
-        if op == 0xc4 {
-            m = m & 31;
-            o = o + 2;
-        } else {
-            m = m & 7;
-            o = o + 3;
-        }
-        let c = ic_at(o);
-        o = o + 1;
-        mr = 1;
-        k = TZ_K_VEC;
-        if m == 3 || (m == 1 && ic_imm8_0f(c)) {
-            imm = 1;
-        }
-        if op == 0xc4 && m == 2 && c == 0xf6 {
-            k = TZ_K_MUL;
-        } else if op == 0xc4 && m == 2 && (c == 0xf5 || c == 0xf7) {
-            k = TZ_K_SHIFT;
-        } else if op == 0xc4 && m == 2 && (c == 0xf2 || c == 0xf3) {
-            k = TZ_K_ALU;
-        } else if op == 0xc4 && m == 3 && c == 0xf0 {
-            k = TZ_K_SHIFT;
-        }
-    } else if op < 0x40 {
-        let lo = op & 7;
-        if lo <= 3 {
-            mr = 1;
-        } else if lo == 4 {
-            imm = 1;
-        } else if lo == 5 {
-            imm = 4;
-            if osz {
-                imm = 2;
-            }
-        } else {
-            k = TZ_K_UNK;
-        }
-    } else if op >= 0x50 && op <= 0x57 {
-        k = TZ_K_PUSH;
-    } else if op >= 0x58 && op <= 0x5f {
-        k = TZ_K_POP;
-    } else if op == 0x63 {
-        mr = 1;
-        mv = 1;
-    } else if op == 0x68 || op == 0x6a {
-        k = TZ_K_PUSH;
-        imm = 4;
-        if op == 0x6a {
-            imm = 1;
-        }
-    } else if op == 0x69 || op == 0x6b {
-        mr = 1;
-        k = TZ_K_MUL;
-        imm = 1;
-        if op == 0x69 {
-            imm = 4;
-            if osz {
-                imm = 2;
-            }
-        }
-    } else if op >= 0x70 && op <= 0x7f {
-        imm = 1;
-        k = TZ_K_JCC;
-    } else if op == 0x80 || op == 0x83 {
-        mr = 1;
-        imm = 1;
-    } else if op == 0x81 {
-        mr = 1;
-        imm = 4;
-        if osz {
-            imm = 2;
-        }
-    } else if op >= 0x84 && op <= 0x87 {
-        mr = 1;
-    } else if op == 0x88 || op == 0x89 {
-        mr = 1;
-        mv = 2;
-    } else if op == 0x8a || op == 0x8b {
-        mr = 1;
-        mv = 1;
-    } else if op == 0x8c || op == 0x8e {
-        mr = 1;
-    } else if op == 0x8d {
-        mr = 1;
-        k = TZ_K_LEA;
-    } else if op == 0x8f {
-        mr = 1;
-        k = TZ_K_POP;
-    } else if op == 0x90 {
-        k = TZ_K_NOP;
-    } else if op == 0x9c {
-        k = TZ_K_PUSH;
-    } else if op == 0x9d {
-        k = TZ_K_POP;
-    } else if op >= 0x91 && op <= 0x9f {
-        k = TZ_K_ALU;
-    } else if op >= 0xa0 && op <= 0xa3 {
-        imm = 8;
-        k = TZ_K_LOAD;
-        if op >= 0xa2 {
-            k = TZ_K_STORE;
-        }
-    } else if (op >= 0xa4 && op <= 0xa7) || (op >= 0xaa && op <= 0xaf) {
-        k = TZ_K_STR;
-        if rep == 0 {
-            k = TZ_K_LDOP;
-        }
-    } else if op == 0xa8 {
-        imm = 1;
-    } else if op == 0xa9 {
-        imm = 4;
-        if osz {
-            imm = 2;
-        }
-    } else if op >= 0xb0 && op <= 0xb7 {
-        imm = 1;
-    } else if op >= 0xb8 && op <= 0xbf {
-        imm = 4;
-        if rexw {
-            imm = 8;
-        } else if osz {
-            imm = 2;
-        }
-    } else if op == 0xc0 || op == 0xc1 {
-        mr = 1;
-        imm = 1;
-        k = TZ_K_SHIFT;
-    } else if op == 0xc2 || op == 0xca {
-        imm = 2;
-        k = TZ_K_RET;
-    } else if op == 0xc3 || op == 0xcb {
-        k = TZ_K_RET;
-    } else if op == 0xc6 {
-        mr = 1;
-        imm = 1;
-        mv = 2;
-    } else if op == 0xc7 {
-        mr = 1;
-        imm = 4;
-        if osz {
-            imm = 2;
-        }
-        mv = 2;
-    } else if op == 0xc8 {
-        imm = 3;
-    } else if op == 0xc9 {
-        k = TZ_K_POP;
-    } else if op == 0xcc {
-        k = TZ_K_NOP;
-    } else if op == 0xcd {
-        imm = 1;
-        k = TZ_K_SYS;
-    } else if op >= 0xd0 && op <= 0xd3 {
-        mr = 1;
-        k = TZ_K_SHIFT;
-    } else if op >= 0xd8 && op <= 0xdf {
-        mr = 1;
-        k = TZ_K_VEC;
-    } else if op >= 0xe0 && op <= 0xe3 {
-        imm = 1;
-        k = TZ_K_JCC;
-    } else if op >= 0xe4 && op <= 0xe7 {
-        imm = 1;
-    } else if op == 0xe8 {
-        imm = 4;
-        k = TZ_K_CALL;
-    } else if op == 0xe9 {
-        imm = 4;
-        k = TZ_K_JMP;
-    } else if op == 0xeb {
-        imm = 1;
-        k = TZ_K_JMP;
-    } else if op == 0xf4 {
-        k = TZ_K_NOP;
-    } else if op == 0xf6 || op == 0xf7 || op == 0xfe || op == 0xff {
-        mr = 1;
-    } else if op == 0xf5 || (op >= 0xf8 && op <= 0xfd) {
-        k = TZ_K_ALU;
-    } else {
-        k = TZ_K_UNK;
-    }
-    if k == TZ_K_UNK {
-        ic_k = TZ_K_UNK;
-        return 1;
-    }
-    let ml = 0;
-    if mr {
-        ml = ic_modrm(o);
-    }
-    if ml > 6 {
-        ml = 6;
-    }
-    let r = ic_reg;
-    if op == 0xf6 || op == 0xf7 {
-        if r <= 1 {
-            imm = 1;
-            if op == 0xf7 {
-                imm = 4;
-                if osz {
-                    imm = 2;
-                }
-            }
-        } else if r == 4 || r == 5 {
-            k = TZ_K_MUL;
-        } else if r >= 6 {
-            k = TZ_K_DIV;
-        }
-    } else if op == 0xff {
-        if r == 2 || r == 3 {
-            k = TZ_K_ICALL;
-        } else if r == 4 || r == 5 {
-            k = TZ_K_JMP;
-        } else if r == 6 {
-            k = TZ_K_PUSH;
-        }
-    }
-    if mr && ic_mem {
-        if mv == 1 {
-            k = TZ_K_LOAD;
-        } else if mv == 2 {
-            k = TZ_K_STORE;
-        } else if k == TZ_K_ALU || k == TZ_K_SHIFT {
-            k = TZ_K_LDOP;
-        }
-    }
-    ic_k = k;
-    let n = o + ml + imm;
-    if n == 0 {
-        return 1;
-    }
-    if n > 64 {
-        return 64;
-    }
-    return n;
 }
 
 // Instructions in code [a, b): their count in ic_sn, their issue cost in
@@ -1038,28 +845,32 @@ var ic_reg: u64;                 // its ModRM reg field
 var ic_sn: u64;
 var ic_sc: u64;
 var ic_sx: u64;
+var ic_sxn: u64;                 // the calls through a pointer among them
 @total fn ic_seg(a: u64, b: u64) -> u64 {
     ic_sn = 0;
     ic_sc = 0;
+    ic_sxn = 0;
     if b > ASM_CAP || a >= b {
         return 0;
     }
-    ic_lim = b;
+    let xs = bufaddr(ic_xd);
+    xd_set(xs, XD_W_LIM, b);
     let p = a;
     let n = 0;
     let c = 0;
     let it = 0;
     while it < ASM_CAP && p < b fuel ASM_CAP {
         it = it + 1;
-        let l = ic_dec(p);
+        let l = xd_dec(xs, p);
         if l == 0 || l > 64 {
             l = 1;
         }
-        let k = ic_k;
+        let k = xd_get(xs, XD_W_K);
         n = sf_sadd(n, 1);
         c = sf_sadd(c, tz_cost(k));
         if k == TZ_K_ICALL {
             ic_sx = 1;
+            ic_sxn = sf_sadd(ic_sxn, 1);
         }
         p = p + l;
     }
@@ -1075,7 +886,7 @@ var ic_sx: u64;
 
 // The events of function f against its code: each at or after the one
 // before it, inside the function's code [fp0, fp1], and at an instruction
-// boundary of that code decoded from fp0 (ic_dec), as is fp1. gen.tl keeps
+// boundary of that code decoded from fp0 (xd_dec), as is fp1. gen.tl keeps
 // them so (t0_rewind moves an event its peephole drops code under back to
 // where the code now ends); were one off, the bound would decode bytes out
 // of step with the instructions that run, so it is internal error 138 at
@@ -1094,7 +905,8 @@ var ic_sx: u64;
     if p1 > ASM_CAP || p0 > p1 {
         return 1;
     }
-    ic_lim = p1;
+    let xs = bufaddr(ic_xd);
+    xd_set(xs, XD_W_LIM, p1);
     let q = p0;
     let lp = p0;
     let e = e0 - 1;
@@ -1111,7 +923,7 @@ var ic_sx: u64;
         let j = 0;
         while q < p && j < ASM_CAP fuel ASM_CAP {
             j = j + 1;
-            let l = ic_dec(q);
+            let l = xd_dec(xs, q);
             if l == 0 || l > 64 {
                 l = 1;
             }
@@ -2186,9 +1998,12 @@ fn ic_eval(f: u64) -> u64 {
                 ic_seg(lp, p);
                 ic_add(d, ic_sn, ic_sc);
                 ic_lin_add(d, ic_sn, ic_sc);
-                if ic_sx && why == 0 {
-                    why = IC_WCALL2;
-                    wa = s;
+                ic_jit_add(f, d, s, inl);
+                if ic_cok == 0 && why == 0 {
+                    why = ic_cwhy;
+                    wa = ic_cwa;
+                    wb = ic_cwb;
+                    wt = ic_cwt;
                 }
             }
             lp = p;
@@ -2200,9 +2015,12 @@ fn ic_eval(f: u64) -> u64 {
             ic_seg(lp, p);
             ic_add(d, ic_sn, ic_sc);
             ic_lin_add(d, ic_sn, ic_sc);
-            if ic_sx && why == 0 {
-                why = IC_WCALL2;
-                wa = s;
+            ic_jit_add(f, d, s, inl);
+            if ic_cok == 0 && why == 0 {
+                why = ic_cwhy;
+                wa = ic_cwa;
+                wb = ic_cwb;
+                wt = ic_cwt;
             }
         }
         lp = p;
@@ -2384,9 +2202,14 @@ fn ic_eval(f: u64) -> u64 {
         lc = ic_sc;
         ic_add(d, ic_sn, ic_sc);
         ic_lin_add(d, ic_sn, ic_sc);
-        if ic_sx && why == 0 {
-            why = IC_WCALL2;
-            wa = s;
+        let jw = ic_jit_add(f, d, s, inl);
+        ln = sf_sadd(ln, jw);
+        lc = sf_sadd(lc, sf_smul(jw, TZ_CPI_CC));
+        if ic_cok == 0 && why == 0 {
+            why = ic_cwhy;
+            wa = ic_cwa;
+            wb = ic_cwb;
+            wt = ic_cwt;
         }
     }
     if d == 0 && ic_sfl[0] != 0 {
@@ -2954,7 +2777,7 @@ fn ic_need(f0: u64) -> u64 {
 
 // ---- checks and reports ----
 
-var ic_txt: [u8; 384] = "insns \0 line \0 ins \0 budget \0 cycles \0 top \0, \0inf\0 unbounded \0call2 in \0loop line \0recursion through \0events table full\0no code: \0insns budgets \0 over \0 unbounded \0 cost_assumed \0 cyc \0fn \0past 2^62 in \0size \0 of \0 events \0 + \0 * \0 fan-out \0 over depth \0";
+var ic_txt: [u8; 384] = "insns \0 line \0 ins \0 budget \0 cycles \0 top \0, \0inf\0 unbounded \0call2 in \0loop line \0recursion through \0events table full\0no code: \0insns budgets \0 over \0 unbounded \0 cost_assumed \0 cyc \0fn \0past 2^62 in \0size \0 of \0 events \0 + \0 * \0 fan-out \0 over depth \0 jit_verified \0";
 var ic_nover: u64;
 var ic_nunb: u64;
 
@@ -3345,7 +3168,7 @@ fn ic_check() -> u64 {
 // tlc check0's insns lines and summary (after ic_check); " events N" (the
 // @event call sites) in a program with @event.
 fn ic_report() -> u64 {
-    if ic_nbud == 0 && ic_ncst == 0 && ic_nev == 0 {
+    if ic_nbud == 0 && ic_ncst == 0 && ic_nev == 0 && ic_njit == 0 {
         return 0;
     }
     let n = n_fl;
@@ -3371,6 +3194,10 @@ fn ic_report() -> u64 {
     put_num(ic_nunb);
     ic_putw(17);
     put_num(ic_ncst);
+    if ic_njit != 0 {
+        ic_putw(28);
+        put_num(ic_njit);
+    }
     if ic_nev != 0 {
         ic_putw(23);
         put_num(ic_nevents());

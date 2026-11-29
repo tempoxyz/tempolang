@@ -6180,7 +6180,7 @@ callers' bounds); the node scorecard counts them (`cost_assumed`, a `max` ratche
 - **What is counted**: the code gen.tl emitted, not the source. As it compiles each function's second
   pass (the first pass's code is rewound), gen records an event at the code position of each if's
   condition and arms, each loop's head and body, each inlined body, each call of a function, each
-  return, break and continue (just after its jmp) and the function's epilogue (cost.tl ic_ev, ic_fn). The code between two events is straight-line; cost.tl ic_dec decodes it (the one-byte, 0f,
+  return, break and continue (just after its jmp) and the function's epilogue (cost.tl ic_ev, ic_fn). The code between two events is straight-line; x86dec.tl xd_dec decodes it (the one-byte, 0f,
   0f38 and 0f3a maps, VEX and EVEX: what tl0c and its JITs emit; an unknown byte counts as one
   instruction) into instructions and their classes. A peephole that drops code it just emitted (a
   store's trailing mov rax, rcx in a statement, an immediate a store or multiply takes, a setcc a
@@ -6303,6 +6303,43 @@ member), insns_rec_over (136, under the single-stepped count too), insns_rec_fan
 2^62), insns_rec_norec (137: no `@rec`), insns_rec_size (137: a size passed along); tests/safety
 ok_insns_rec (with .insns), reject_insns_rec_over, reject_insns_rec_fan and reject_insns_rec_norec. The measured counterpart is tests/node/ft_budget (instructions:u of the
 builder's execution, per transaction).
+
+Generated code (`@jit(N, "reason")`, or a linear `@jit(C + K * p, "reason")` substituted per call as a
+linear `@cost` is): a call through a pointer (call2) counts N instructions when the
+function whose code it is in (the function, or the innermost inlined body around it) has `@jit(N)`;
+without one it leaves the bound unbounded (137, tests/tl0/jit_none). N is what one call into the
+generated page runs on its longest path, and it is computed, not assumed: the decoder is shared
+(src-tl/x86dec.tl, linked by the compiler and by the programs), and at setup the program decodes each
+page it builds (crypto/jit_bound.tl jb_bound, through keccak_jit.tl's kj_build* wrappers): every byte
+must decode, no indirect branch, every target an instruction start, at most one loop (one backward
+branch, entered only at its top), calls only to straight-line subroutines, pushes and pops balanced
+with every ret at depth 0 and nothing else naming rsp. Its bound is `c + k * T` for T >= 1 trips of the
+loop (k the longest trip to the backward branch, c the longest path at T = 1 less k), and `jb_check`
+halts (exit 22, a line on stderr) unless it is within the consts the callers' `@jit` forms are written
+in. keccak.tl declares KJ_C + KJ_K * T (the plain and AVX-512 pages) and KJ8_C + KJ8_K * T (the 8-way
+page); tests/jit_bound (src-tl/tests) checks every keccak page against them and within 5% of them (a
+ratchet), measures each page's instructions:u at several trip counts (equal to the bound for the plain
+and 8-way pages on Zen 5), and rejects a page of each shape jb_bound refuses. What stays written by
+hand is the trip count at each call (the block count the caller stores, n / 136 + 1, the step count),
+which the `@jit` form names in its reason. check0's summary counts `@jit` functions as `jit_verified`;
+the scorecard reports them beside `cost_assumed`, not in it.
+
+The check adds nothing to the node's hot layout: the decoder and jit_bound.tl keep no globals (their
+state is a block from rt_mmap per check), the validator, builder and follower builds link them last
+(node/sources.sh JITCK_LAST, JITCK), and the builders and keccak_use_jit are unchanged (the kj_build*
+wrappers call jb_build_* instead of the builders, the same call), so every other function keeps its
+address and bytes and the data segment its size.
+
+The decoder also serves checks of what generated code stores (x86dec.tl's header). Its state is a
+block s of XD_SZ bytes (words XD_W_*, read with `xd_get(s, w)`). After `xd_set(s, XD_W_LIM, n)` and
+`l = xd_dec(s, p)`, for the instruction at p: WR is 1 when it writes memory through an explicit operand
+(ModRM r/m stores and read-modify-writes, SSE/VEX/EVEX stores, extracts and scatters, a2/a3 moffs
+stores, movs/stos to [rdi]); the written operand is BASE (0..15 for rax..r15, `XD_RIP` for rip-relative,
+the address then p + l + DISP, `XD_NONE` for an absolute address, DISP itself plus the index times the
+scale), IDX (0..15, 0..31 vector registers when VSIB, or `XD_NONE`) with SCALE (1, 2, 4, 8) and DISP
+(sign-extended; DSC 1 when it is an EVEX disp8 whose tuple scale is not decoded). STK marks implicit
+stack writes (push, call, enter), K == `TZ_K_UNK` an undecodable byte, BR/TGT branches. The access
+width and register values are not reported.
 
 #### The machine description (tl0c/target_zen4.tl)
 
