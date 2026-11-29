@@ -22,6 +22,7 @@ node/state_full.tl nor store/mpt_mem.tl:
 | src-tl/node/state_disk3_stx.tl | the stager: a forked process that owns datadir v2 with TL_D3_STX=1 (`d3x_*`, checked; section 11) |
 | src-tl/store/v3_r3p.tl | r3's provider over datadir v2 (`v3p_*`, checked; section 4) |
 | src-tl/node/state_disk3_kid.tl | the forked build child's store side: arm, claim, base preload, ovl_dump/ovl_load (`d3c_*`, checked; section 12) |
+| src-tl/node/state_disk3_par.tl | verifier workers' store side: N reader slots, hands (the path's base), claims, per-block begin/end for persistent workers, the kill rule (`d3w_*`, checked; section 14) |
 | src-tl/node/state_disk3_xe.tl | the cold tier of the execution engine xe: fills, hand-backs, r3 streaming, block ranges to the stager (`d3_*`, `xc_*`, checked; section 13, [state_iface.md](state_iface.md)) |
 | src-tl/node/state_disk3_stub.tl | the rest of the validator's symbol set, stubbed (section 6) |
 | src-tl/node/rpc_proof_disk3.tl | eth_getProof unavailable (section 6) |
@@ -905,8 +906,9 @@ oversized op in a ring entry checks the ring first (81 when it moved).
 **The reader's overlay with a base** (node/state_disk3_rd.tl): base records carry written word 1, the
 block's writes 3 (bit 1: ovl_dump's records); the overlay is read with a base held even outside a block
 (`d3r_ov`); a block's end undoes its journal and drops only the records it made (`d3r_to_base`: no base
-record's probe chain runs through a cell made after the base). The overlay keeps its sizes (65,536 accounts,
-262,144 slots); the base takes at most half of each (84 past it).
+record's probe chain runs through a cell made after the base). The index is sized for the base
+(`d3r_base_begin(nops)`, section 14): a base leaves the block 32,768 accounts and 131,072 slots, and fits
+up to 229,376 accounts and 917,504 slots (84 past it; before, it had half of 65,536 / 262,144).
 
 **The write set** (`d3r_dump`): node/state_full.tl's records (kind 1 account 144 B, kind 2 slot 96 B, kind 3 code
 48 B + the code padded) plus kind 4 (8 kind | 24 address) for an account the block destroyed, first; kind 3
@@ -991,3 +993,95 @@ range's start so that a sibling re-applied after a switch streams nothing: the s
 that, and this test found it).
 
 **Budgets** (tl0c's `@insns`, docs/ARCHITECTURE.md "Static instruction budgets"): today's static bounds on the seam's per-key and per-entry paths, each only ratcheting down: `xc_fill` 1,675, `d3e_fill1` (one key of `d3_fill_ahead`) 1,806, `d3_release` 592, `d3_release_acct` 849, `d3e_r3_one` (one entry of `d3_r3_range`, `xc_block`, `xc_undo`) 2,191, `d3_block_ws` 372,646 (a scan of the pending slots). The record-table and r3 calls they make are priced by `@cost` wrappers in the seam (`d3e_rt_*`, `d3e_r3_*`): the index probes at 300 (265 instructions a hit, 274 a miss, section 2), the rest marked est. The range functions loop over n entries and stay unbounded until budgets can be linear in n. `d3e_owner` checks xe's owner handle (one load) instead of `d3_owner`'s getpid, so a fill or a hand-back makes no system call.
+
+## 14. Verifier workers (W1 d3w, node/state_disk3_par.tl)
+
+N processes forked from the validator L read the state at a block's parent P (a sealed block, possibly
+several pending slots above the committed head) while L verifies the block: TL_PAR's per-block workers
+(node/import.tl imp_px_start) and the persistent verify workers (node/vpx.tl). Each is section 12's
+build child with a slot index: a forked reader (section 3.1) whose private overlay holds, as a base below
+its journal, the writes of the path from the head to P. They return records to L (exec_par_run's), which
+replays them into its own open block ([state_iface.md](state_iface.md) 8.2); they never write the table
+(`V3Own`: 92) nor publish to r3 (`R3Prod`: 100). W8 owns the glue (import.tl, vpx.tl, behind
+TL_D3_PAR=1); this is the store's side.
+
+**The API** (disk3 builds; STATE_FILES=full links none of it, so the glue needs stubs there that answer 0):
+
+| Where | Call | Semantics |
+|---|---|---|
+| L, at the store's open, before any worker forks | `d3w_reserve(n) -> u64` | Up to n (at most 32) v2 reader slots for workers, leaving 8 of `V2E_SLOTS` = 64 free (the build child, the mempool process, r3's workers and the stager hold or reserve theirs), pinning nothing; maps the shared hand table (132 KiB) and export ring (128 MiB, NORESERVE) and the reader's private overlay (untouched). Returns the count (0: none, import alone). Once. |
+| L | `d3w_ok() -> u64` | 1 in the disk3 validator that reserved workers. The glue's veto checks become `if_par_veto == 1 && d3w_ok() == 0` (d3_begin sets if_par_veto every block; every other fork still halts at its first state read, 92). |
+| L, standing at P, before the fork | `d3w_hand(P_d32) -> D3wHand` | P's digest (0 or the head's: the committed head). A block open on P, empty or not, or none: its writes go into the export too. A descriptor in the shared hand table: the stager's ring entries of the kept slots at the path's bottom (no copy) and the rest of the path exported into the shared export ring at its values at L's position. Pins nothing. 0: refused (no workers reserved, P not where L stands, a path over 64 slots, an export over 64 MiB): import alone. `sealed D3wHand`: only this file makes one. |
+| L, per worker | `d3w_arm(h, k) -> D3wArmed` / `d3w_arm0(k)` | Worker k (0..reserved) armed for hand h (`d3w_arm0`: a persistent worker, no hand): its slot pinned at the store's newest view (the index the child inherits) until the child takes its own. 0: refused (k armed or parked, h not live, no slot). |
+| worker, right after its fork | `d3w_claim(a, h) -> u64` / `d3w_claim0(a)` | The reader slot claimed (`d3r_start`, `v3t_rdhold_set`: its own children read nothing, 92); with h, the base applied and a block opened on it: the worker's `bk_state_*` run through the reader path into its private journal at once (state_begin_block is a no-op then; abort goes back to the base). Exits 81 (the base moved under its reads, or a commit left the hand's path), 83 (not armed, a malformed op), 84 (the base does not fit). `d3w_claim0`: no base, no v2 view pinned until its first `d3w_begin`. |
+| L, after the fork | `d3w_park(a, pid)` / `d3w_unarm(a)` | Parked with its pid (the kill rule's), or the slot given back when the fork failed. |
+| L, once the worker is gone | `d3w_reaped(k)` | Reaped: its slot unpinned and free for the next arm. `d3w_pid(k)` the parked pid. |
+| persistent worker, per block | `d3w_hand_of(id) -> D3wHand`, `d3w_begin(h) -> D3wBlk`, `d3w_end(b) -> u64` | The id the glue posted (its mailbox) taken as a hand (0: not published, or no longer held). `d3w_begin` pins the newest view and applies h's base with the same checks, opening a block: 0 when the base moved, the hand left its path or the base does not fit (the worker drops its share; 83 still exits). `d3w_end` once the block's records are written: the overlay (journal and base) dropped and the v2 view unpinned; 1 when the hand held to the end, else 0: its records are void. Commits and cuts reach persistent workers only through the next hand's base and pin (no `ovl_mirror`). |
+| L | `d3w_hand_ok(h) -> u64` | 0 once a commit left h's path (its parked workers were killed first): drop its workers' records. |
+
+`d3w_stat(i)`: 0 hands, 1 refused, 2 slots handed as ring entries, 3 slots exported, 4 export ops, 5
+bytes, 6 ns, 7 hands marked, 8 workers killed, 9 arms, 10 arms refused; in a worker 11 its last base's
+ns, 12 ops, 13 ring bytes, 14 bases applied, 15 bases refused.
+
+**Typestate.** `session D3wKid`: a worker's token (its index + 1) is made only by `d3w_arm` / `d3w_arm0`
+and ends once in each process: the worker's claim, L's park or unarm; a parked one comes out
+(`d3w_unpark`) only to be released (`d3w_release`, under `d3w_reaped`). Only those steps write
+`d3w_tok` (122), a second claim of one token is 123 (bugrev/d3w_claim_twice), a claim of an unchecked
+arm 127. `session D3wBlk`: a persistent worker's block is begun once and ended once (124 for a begin
+never ended).
+
+**The hand.** A descriptor (2 KiB, 64 of them in a ring) holds the hand's id, a mark word, its own cut
+word, the ring segments (absolute position, bytes, ops of each kept slot's entry: section 11) and the
+export (position, bytes, ops). L publishes the hands started before it writes a descriptor and the hands
+published after, the export ring's write bound (the export's start + 64 MiB) before an export, and sets
+the cut word to "none" before it reads the entries. A worker copies the descriptor, applies the ring
+segments oldest first and then the export (node/state_disk3_kid.tl `d3c_ring_apply`, reading each op
+through a 192-byte scratch: the rings' pages are shared), and only after its last read checks: the hands
+started below its id + 64 and its descriptor's id and mark unchanged, no cut below the end of its
+segments and the stager's write end within a ring of their start (`d3x_ring_ok`'s rule, with the hand's
+own cut word: `D3X_CUTLO` is reset at each build child's arm, so N live hands each keep their own, lowered
+by `d3w_cut` from `d3x_cut` before the head moves back), and the export's write bound within the export
+ring of its start. Any failure is 81 (per-block worker) or a refused begin (persistent): what a moved
+ring put in the overlay is the worker's own memory.
+
+**The kill rule** generalizes `d3c_commit`: `d3_commit1(x)` calls `d3w_commit(x)` before it writes. Each
+of the last 64 hands whose path's next slot is x (slot and digest as the hand recorded them) moves on;
+any other is marked in its descriptor (published before the commit writes anything) and every worker
+parked on it is killed (SIGKILL). An epoch a worker pins while the mark is clear is a prefix of its path,
+whose writes the base shadows; a worker that reads the mark clear after its last read read nothing of the
+commit that set it. Persistent workers are parked with no hand and are not killed: `d3w_end` reads the
+mark. A path fully committed marks the hand at the next commit (conservative: its workers should be done
+by then). xe's commits without overlay slots (section 13) do not pass `d3_commit1`: verifier workers and
+xe's seam are not meant to run together.
+
+**The base's size** (the reader's overlay, node/state_disk3_rd.tl). The overlay's records go up to 262,144
+accounts and 1,048,576 slots (private, NORESERVE: touched only as far as used), and its index is sized
+per base (`d3r_base_begin(nops)`: the smallest power of two at least twice the base's ops plus the
+block's room, 32,768 accounts and 131,072 slots, between the old index's 131,072 / 524,288 cells and
+524,288 / 2,097,152): the mempool process and a small base keep the old index (and its first-touch
+faults), a base of whole blocks gets up to 4 and 16 MiB of cells. Past 229,376 base accounts or 917,504
+base slots the base does not fit (84). This applies to the build child's base too (section 12: it had at
+most half of the old overlay).
+
+**has_storage** (EIP-7610): a worker that cannot answer exactly (slots its base or its journal zeroed
+with stored storage left, or an unknown stored root) exits 82, as the build child does (`d3c_inexact`).
+The glue runs that transaction on L (or the block in-process), and respawns a persistent worker that
+exited so.
+
+**What L's replay needs.** Worker reads never insert, so they do not warm the table: L's replay check
+(node/handler_par_tail.tl `exec_par_trust`, each record's reads against L's own state) probes every key a
+worker read, and misses there are store reads on L's thread. The block-begin prefetch
+(node/state_disk3_pftx.tl `d3pf_block`, TL_V3_PF) must keep reading the block's keys ahead on L.
+
+**Tests** (tests/node/state_disk3/run.sh `par_runs`, PAR_ONLY=1; src-tl/tests/d3w_front.tl through
+d3c_front.tl's `d_kid`): on random-phase blocks 1-3 pending slots above the head, N = 2-4 workers read
+every key the workload can touch (their share and every 7th) and compare each with L's value at that
+position. TL_D3W_T=1: L waits, and worker 0 executes the block and its write set is loaded (64 of 64
+hands in seed 1 at 300 steps, every G, E, R and C line alike with full mode); 2: watchers read in three
+rounds (each re-pins) while L goes on (path commits, evictions, drops; kills by a commit off the path),
+half the hands carrying writes of the open block (written under a checkpoint, exported, reverted after the
+forks); 3: three persistent workers forked once, a hand per job, L waiting half the time. Each with v2's
+roots, the stager at 1 worker and at 2 with a 1 MiB budget. Canaries: no base (TL_D3W_CAN=1) and the
+base's wipes dropped (2) read bad (seed 1, mode 1: 155 and 24 of 185 workers), the ring moved (3: L
+publishes a cut to 0 in the hand's word) stops workers with ring entries (81) or refuses their begin, a
+table write (4) stops with 92 and r3's stream (5) with 100; bugrev/d3w_claim_twice (123).

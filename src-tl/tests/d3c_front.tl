@@ -143,6 +143,9 @@ fn dkc_depth() -> u64 {
 // The child, claimed, after the driver executed the block (d_kid gave it
 // 2): its write set left for the parent; it exits.
 fn d_kid_end(step: u64) -> u64 {
+    if dkw_kid == 1 {
+        return dkw_kid_end(step);
+    }
     let c = dkc_c();
     let wn = ovl_dump(0, dkc_w(), DKC_WB);
     pf_w64(c, DKC_CB, 0, wn);
@@ -502,6 +505,11 @@ fn dkc_bench(step: u64) -> u64 {
 // 2 in the child (claimed, its block open: the driver executes it, then
 // d_kid_end).
 fn d_kid(step: u64) -> u64 {
+    // TL_D3W_T / TL_D3W_BENCH: the verifier workers' front instead
+    // (src-tl/tests/d3w_front.tl)
+    if dkw_init() == 1 {
+        return dkw_step(step);
+    }
     dkc_init();
     if dkc_bn != 0 {
         dkc_bench(step);
@@ -579,6 +587,7 @@ fn d_kid(step: u64) -> u64 {
 // eng_kept_fast, right after the random phase).
 var dkc_words: [u8; 160] = "kid forks=| loaded=| moved=| hs=| other=| last=| slots=| ring=| pre_us=| pre_ops=| ring_bytes=| ws_bytes=| export_ops=| export_us=| refused=|";
 fn dkc_line() -> u64 {
+    dkw_line();
     if dkc_on == 0 || dkc_said == 1 {
         return 0;
     }

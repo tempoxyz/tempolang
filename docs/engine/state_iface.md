@@ -287,8 +287,8 @@ child. N workers generalize it:
 |---|---|
 | forked reader protocol, epochs, xe-owned misses | on main (disk3.md 3.1, section 13) |
 | one claimed child with a path base, stager ring as mirror | on main for the build child (`d3c_*`, disk3.md section 12) |
-| N claimed workers, slots per worker, the veto lifted for them | to build: the store side by W1 (`d3c_arm` generalized to N reader slots reserved at open, typed so a token is claimed once), the import / vpx glue and the merge by W8 |
-| persistent workers following the stager ring | to build: the per-hand-off ring check and the export of the path's other slots (W1); vpx's hand-off over them instead of `ovl_mirror` (W8) |
+| N claimed workers, slots per worker, the veto lifted for them | store side on main (W1: `d3w_reserve`, `d3w_hand`, `d3w_arm` / `d3w_claim`, session D3wKid, the kill rule; disk3.md section 14); the import / vpx glue and the merge by W8 (`if_par_veto == 1 && d3w_ok() == 0`) |
+| persistent workers following the stager ring | store side on main (W1: `d3w_arm0` / `d3w_claim0`, then `d3w_hand_of`, `d3w_begin` / `d3w_end` per block, the ring and the export checked after every read; disk3.md section 14); vpx's hand-off over them instead of `ovl_mirror` (W8) |
 | xe's shard merge and one r3 producer | on main for xe (`xw_take`, xq rings); its disk3 side is the seam (sections 2 to 4) |
 
 xe's own verify path still needs:
