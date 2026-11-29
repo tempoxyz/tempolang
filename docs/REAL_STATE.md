@@ -8,6 +8,13 @@ load on one lone validator each.
 
 ## xe milestone X-M3a (be06ba86) on the bench: xe node vs the in-memory node vs Rust, N=3 interleaved, bloat1gf (2026-11-29)
 
+**INVALID pending a rerun (the xe rows).** At be06ba86 under TL_XE_SRC=1 TL_XE=3 the first block of hot transactions
+fails a full validator's import (E_GAS_SUM: the intake published its facts before its gas table was set), and load.sh
+never imports the chain, so the xe throughput below is not a valid chain's. The in-memory baseline (36c6148c) also
+predates the warm-build fix (c6412a3a), after which the in-memory node measured ~43.7k at 24G on another box. The rerun
+uses the intake fix or later, imports each xe run's chain with a full validator (pass/fail per row), and compares
+against the in-memory node at the same commit. The Rust rows and the CPU-per-transaction column stand.
+
 Bench box 39 (m4-metal-large FRA, EPYC 9254; clock gate 4,150 MHz one core, 4,053 MHz median of CPUs 0-7 busy;
 performance governor, loopback NOTRACK). xe_box.sh's method through scripts/storage/run.sh: bloat1gf, txgen tip20,
 cold phase 60 s, TXGEN_PIPES=4, TXGEN_CPUS=8-23,32-47, `--max-pending 0`, CPUS=0-7, MEM_CAP=24G, COLD=1; three
@@ -23,19 +30,19 @@ CPU per transaction is the node's CPU over the run divided by (tx/s x 60 s).
 
 | 150k offered | Included tx/s (3 runs) | Median | Block p50 / p99 | Sends refused / run | cgroup peak | CPU / tx |
 |---|---|---|---|---|---|---|
-| **xe be06ba86** | 46,994 / 47,066 / 47,356 | **47,066** (1.35x in-memory, 2.26x Rust) | 337-341 / 431-444 ms | 0 | 23.8 GB | 62 us |
+| xe be06ba86 (INVALID) | 46,994 / 47,066 / 47,356 | 47,066 | 337-341 / 431-444 ms | 0 | 23.8 GB | 62 us |
 | in-memory 36c6148c | 34,849 / 34,921 / 35,256 | **34,921** | 323-326 / 428 ms | 1.70-1.74M | 25.8 GB (the cap) | 135 us |
 | Rust tempo | 20,583 / 20,863 / 21,162 | **20,863** | 289-290 / 474-475 ms | 22-96k | 15.2 GB | 417-427 us |
 
 | 50k offered | Included tx/s (3 runs) | Median | Block p50 / p99 | Sends refused / run | cgroup peak | CPU / tx |
 |---|---|---|---|---|---|---|
-| **xe be06ba86** | 37,915 / 37,979 / 38,521 | **37,979** | 341-342 / 428-429 ms | 0 | 22.8 GB | 68 us |
+| xe be06ba86 (INVALID) | 37,915 / 37,979 / 38,521 | 37,979 | 341-342 / 428-429 ms | 0 | 22.8 GB | 68 us |
 | in-memory 36c6148c | 35,310 / 35,372 / 35,624 | **35,372** | 317-319 / 428-429 ms | 616-647k | 25.8 GB (the cap) | 122 us |
 | Rust tempo | 20,055 / 20,866 / 21,790 | **20,866** | 289-294 / 474-476 ms | 0-129k | 14.8-15.2 GB | 405-435 us |
 
 - No OOM and no node exit in any of the 18 runs.
-- At 150k the bench reproduces the milestone's +30.3% as +34.8% (47,066 against 34,921; the milestone box measured
-  45,322 against 34,771). xe refuses no sends; the in-memory node refuses ~1.7M a run at its RPC hold.
+- xe refuses no sends; the in-memory node refuses ~1.7M a run at its RPC hold. (The +34.8% this section first
+  claimed, 47,066 against 34,921, is withdrawn with the xe rows.)
 - At 50k offered txgen's senders deliver only ~39.2-39.7k/s to the xe node (no failed sends) and xe includes 97% of
   that, so the 50k row is bound by what the senders offer, not by xe.
 - Scope: xe is a lone-validator mode (multi-validator networks fall back to the current propose path), and with
