@@ -202,10 +202,27 @@ var xq_m_set: [u8; 40] = "\nxe_ring: role set twice: ";
     return b;
 }
 
-// Fault every region's pages into this process's page tables. Linux does
-// not copy a shared mapping's page tables at fork, so a child would take a
-// minor fault on its first touch of every page (prefaulted in the parent or
-// not); xq_set_role does this, right after the fork.
+// Frames xq_stack goes down: 2048 of 32 bytes, 64 KiB of stack.
+const XQ_STKF = 2048;
+
+// Write the stack d frames below the caller's, once. fork(2) leaves every
+// private page copy-on-write (and the stack below the parent's deepest
+// call not mapped at all), so a child's first store to each stack page is
+// a minor fault: the first time its hot loop goes deeper than before (its
+// first futex sleep: xq_wait, xq_sleep, xo_wait is the deepest path) it
+// would take one there.
+@rec(XQ_STKF) fn xq_stack(d: u64) -> u64 {
+    if d == 0 {
+        return 0;
+    }
+    return wadd(xq_stack(d - 1), 0);
+}
+
+// Fault every region's pages, and the stack below the caller (xq_stack),
+// into this process's page tables. Linux does not copy a shared mapping's
+// page tables at fork, so a child would take a minor fault on its first
+// touch of every page (prefaulted in the parent or not); xq_set_role does
+// this, right after the fork.
 fn xq_attach() -> u64 {
     let q = 0;
     while q < xq_n && q < XQ_MAX fuel XQ_MAX {
@@ -215,7 +232,7 @@ fn xq_attach() -> u64 {
         }
         q = q + 1;
     }
-    return 0;
+    return xq_stack(XQ_STKF);
 }
 
 @trusted("base maps 4096 bytes (its declared span) and off <= 4088 (the precondition), so base + off maps 8") @span(base, 4096, return, 8) @pre(off <= 4088) fn xq_sl8(base: u64, off: u64) -> u64 {

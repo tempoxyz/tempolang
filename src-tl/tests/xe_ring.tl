@@ -25,6 +25,9 @@
 //   xe_ring fork   endpoints outside their role halt (exit 94) in a forked
 //       child: no role, the other end's role, a second role, a barrier token
 //       of a non-participant; the right role's token works in the child.
+//   xe_ring stack D   a forked consumer's first sleep, D frames below
+//       anything it ran before, takes no page fault (xq_attach wrote its
+//       stack).
 //
 // CANARY plants a bug in xe_ring.tl (xq_set_canary): 1 peek releases the run
 // before it is read (pair catches the overwritten entries), 2 the arena never
@@ -583,6 +586,72 @@ fn xu_pair(n: u64, cap: u64, esz: u64, bmax: u64, polls: u64, opt: u64) -> u64 {
     return 0;
 }
 
+// ---- stack: the first deep sleep after a fork ----
+
+const XU_DEEP = 512;
+
+// d frames down, then one sleep on q's empty ring (polls 0: the futex path,
+// ending at the backstop): a hot loop's first call deeper than any before.
+@rec(XU_DEEP) fn xu_deep(d: u64, q: u64) -> u64 {
+    if d == 0 {
+        return xq_wait(xq_cons(q, 6), 0);
+    }
+    return wadd(xu_deep(d - 1, q), 0);
+}
+
+// A forked consumer, attached (xq_set_role) and warm (its cached head
+// written, the fault counter read once), sleeps once from d frames (about
+// 48 bytes each) below anything it ran before: no page fault from the
+// first read of the counter to the last (xq_attach wrote the stack below
+// it). A child without that faults on its first touch of every stack page
+// past its deepest call so far, the way the pair's consumer did when its
+// first sleep came late (a loaded machine) and its frames crossed into a
+// new page.
+fn xu_stack(d: u64) -> u64 {
+    if d > XU_DEEP {
+        return xu_fail(50, d, XU_DEEP);
+    }
+    xq_set_role(1);
+    let q = xq_new(1024, 16, 1, 2, 0);
+    if q == XQ_NONE {
+        return xu_fail(51, 0, 0);
+    }
+    let res = xo_map(4096, XO_POP);
+    let pid = xo_fork();
+    if pid == 0 {
+        xq_set_role(2);
+        xq_avail(xq_cons(q, 6));
+        xo_faults();
+        let f0 = xo_faults();
+        xu_deep(d, q);
+        let f1 = xo_faults();
+        // res is written last: a shared mapping's page is a fault on the
+        // child's first touch (xq_attach maps the rings' only)
+        store64(res, wsub(f1, f0));
+        store64(res + 8, 1);
+        xo_exit(0);
+    }
+    if xo_bad(pid) == 1 {
+        return xu_fail(52, 0, 0);
+    }
+    let st = xu_wait(pid);
+    if st != 0 || load64(res + 8) != 1 {
+        xu_fail(53, st, 0);
+    }
+    if xq_stat(q, 0) != 1 {
+        xu_fail(54, xq_stat(q, 0), 1);
+    }
+    if load64(res) != 0 {
+        xu_fail(55, load64(res), 0);
+    }
+    put('x'); put('e'); put('_'); put('r'); put('i'); put('n'); put('g'); put(' ');
+    put('s'); put('t'); put('a'); put('c'); put('k');
+    put(' '); put('d'); put('='); put_num(d);
+    put(' '); put('c'); put('s'); put('='); put_num(xq_stat(q, 0));
+    put(' '); put('p'); put('f'); put('='); put_num(load64(res));
+    return 0;
+}
+
 // ---- bar: P processes, G generations ----
 
 // Participant i (role 10 + i) of barrier b: G generations, checking the
@@ -784,6 +853,8 @@ fn main() -> u64 {
         xu_bar(mv_argnum(2, 4), mv_argnum(3, 20000), mv_argnum(4, 0), mv_argnum(5, 2000));
     } else if m == 'f' {
         xu_fork();
+    } else if m == 's' {
+        xu_stack(mv_argnum(2, 256));
     } else {
         return 2;
     }
