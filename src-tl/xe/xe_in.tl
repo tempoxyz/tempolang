@@ -924,6 +924,16 @@ fn xin_drain1(s: u64) -> u64 {
     }
     let n = xq_full_n(f);
     let raw = xq_ar(xin_a[s], 0, XIN_AB);
+    // the run's state keys read ahead in one batch (xe_seam_node.tl
+    // xe_adm_pf; a no-op on the in-memory state)
+    if xn_pf_on() != 0 {
+        let p = 0;
+        while p < n && p < 255 fuel 255 {
+            xe_adm_pf(xq_at(c, f, p, XR_SZ));
+            p = p + 1;
+        }
+        xn_pf_flush();
+    }
     let j = 0;
     let end = 0;
     let k = 0;

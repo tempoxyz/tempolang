@@ -240,3 +240,90 @@ fn xe_adm_open() -> u64 {
     }
     return xsn_be8(v + 4) == 1;
 }
+
+// ---- admission's reads ahead (xe_in.tl xin_drain1) ---------------------------
+// Before a worker's run is admitted, xe_adm_pf queues for each record the
+// state keys xe_adm_one will read on xe_nst.tl's prefetch seam (xn_pf,
+// xn_pf_acct), and xin_drain1 issues them in one xn_pf_flush: over disk3
+// (xe_nst_d3.tl) one io_uring batch for the keys the record table lacks,
+// so the reads that follow find them resident; on the in-memory state
+// every call is a no-op (xn_pf_on 0: xin_drain1 skips the pass). The keys:
+// the seen slot (xe_adm_seen); the sender's account and pathUSD balance
+// slot (xsn_bal_read) unless xe_adm_bal's cache holds the sender for this
+// head; the token's policy slots (xe_adm_hot: its TIP-403 binding and its
+// slot 7) unless admission's verdict cache (xad_hotq) holds the token.
+// Hints only: every read returns what it would without them.
+var xsn_pm: [u8; 64];          // a mapping slot's preimage
+var xsn_ps: [u8; 32];          // the slot queued
+
+// keccak(pad32(a) || pad32(tag)) into xsn_ps: the slot of mapping slot tag
+// at key a.
+@span(a, 20) fn xsn_pf_mslot(a: u64, tag: u64) -> u64 {
+    let mb = bufaddr(xsn_pm);
+    let i = 0;
+    while i < 8 fuel 8 {
+        store64(mb + 8 * i, 0);
+        i = i + 1;
+    }
+    i = 0;
+    while i < 20 fuel 20 {
+        store8(mb + 12 + i, load8(a + i));
+        i = i + 1;
+    }
+    store8(mb + 63, tag & 255);
+    keccak256(mb, 64, bufaddr(xsn_ps));
+    return 0;
+}
+
+// 1 when xe_adm_bal would answer the sender with index si from its cache.
+@total fn xsn_pf_bc(si: u64) -> u64 {
+    if si >= XAD_NOIX || si >= XR_NOIDX {
+        return 0;
+    }
+    let g = xe_adm_hgen();
+    let c = 4 * (si & XSN_BCM);
+    if g != 0 && xsn_bc[c] == g && (xsn_bc[c + 1] & 4294967295) == (wadd(si, 1) & 4294967295) {
+        return 1;
+    }
+    return 0;
+}
+
+// 1 when xad_hotq would answer the token at t from its cache.
+@total @span(t, 20) fn xsn_pf_hc(t: u64) -> u64 {
+    let w0 = load64(t);
+    let w1 = load64(t + 8);
+    let w2 = load64(t + 12);
+    let i = wmul(w0 ^ w1 ^ w2, 0x9E3779B97F4A7C15) >> 61;
+    if xad_hv[i] != 0 && xad_hk0[i] == w0 && xad_hk1[i] == w1 && xad_hk2[i] == w2 {
+        return 1;
+    }
+    return 0;
+}
+
+// Record r's keys queued (above); a record xe_adm_one refuses by its shape
+// queues none.
+@span(r, XR_SZ) fn xe_adm_pf(r: u64) -> u64 {
+    if xsn_ready == 0 || (xr_flags(r) & (XR_F_HOT | XR_F_SENDER)) != (XR_F_HOT | XR_F_SENDER) {
+        return 0;
+    }
+    let ps = bufaddr(xsn_ps);
+    xn_pf(bufaddr(xsn_non), r + XR_SEEN);
+    let a = r + XR_SENDER;
+    if xsn_pf_bc(xai_find(a)) == 0 {
+        xn_pf_acct(a);
+        xsn_pf_mslot(a, HD_T20_BALANCES);
+        xn_pf(bufaddr(xsn_path), ps);
+    }
+    let t = r + XR_TOKEN;
+    if xsn_pf_hc(t) == 0 {
+        xsn_pf_mslot(t, 4);
+        xn_pf(bufaddr(xsn_403), ps);
+        store64(ps, 0);
+        store64(ps + 8, 0);
+        store64(ps + 16, 0);
+        store64(ps + 24, 0);
+        store8(ps + 31, 7);
+        xn_pf(t, ps);
+    }
+    return 0;
+}
