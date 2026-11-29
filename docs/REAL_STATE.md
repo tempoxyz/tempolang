@@ -782,8 +782,13 @@ At 50k offered (TXGEN_CPUS=8-15, one pipeline), N=3:
 - **disk3 is 1.46x Rust cold and 1.49x warm**, +6.5% cold and +3.8% warm
   over M2d, with every run above Rust's best.
 - CPU per transaction falls 7%, from 141 to 131 us.
-- The RPC hold at 58,000 refuses 3-4% of sends at 50k offered: the node
-  answers ~37.5k calls/s and includes ~35k.
+- **The 3-4% send failures in the 50k rows are the load, not the node:**
+  txgen's 1,000 senders on bloat10gf can fund about 3.2M transactions, and
+  at ~35k included/s a 90 s phase plus its drain sends 3.35-3.43M. Every
+  failure is "insufficient funds for gas * price + value" at the end of a
+  phase, so disk3's 50k numbers here are slightly understated. From the
+  next scoreboard on, the 50k rows run LOAD_ACCOUNTS=2000 for both arms;
+  the 150k row (4 x 1,250 senders) already has 0 failures.
 
 High-offered row at 10 GiB (TPS=150000 TXGEN_PIPES=4 TXGEN_CPUS=8-23
 LOAD_ACCOUNTS=1250 TXGEN_SEND_ARGS='--max-pending 0', node on CPUS=0-7,
