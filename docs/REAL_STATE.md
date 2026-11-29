@@ -95,6 +95,56 @@ full node lands ~3.0M transactions in the phase and ends at the cgroup cap; xe l
 SCHED's trim (94343de) and a 512-byte raw cell in xe_src (applied locally) did not change that. xe's own
 intake (front workers -> admission, no mirrored state) removes the second copy; the scoreboard row waits for it.
 
+## xe leader (L): emit and the ring fill prefetch their slot-table cells (2026-11-29)
+
+m4-metal-large FRA (EPYC 9254), 4,060 MHz all-core on CPUs 0-7 (gate), scripts/engine/xe_box.sh run as
+in the section below: load.sh txgen tip20 at 150k offered, bloat1gf, MEM_CAP=32G, bundle `FULL_R3=1
+STATE_FILES=xe`, TL_XE=3 TL_FULL_R3=1 W=2 TL_PAR=0 TL_WARM_BUILD=0 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000
+TL_FULL_R3_STATS=100 (and DRAIN_TIMEOUT=20), perf record of the validator thread (cpu-clock 499 Hz, 25 s)
+and psamp on every run. Base = 4f41a7f, treatment = 4f41a7f plus this commit's code (runtime-identical
+to it); both arms with 59ad7a2's @insns lines on r3.tl taken out, since `FULL_R3=1 STATE_FILES=xe` did
+not build from 59ad7a2 to 4a99625 (budgets only, no code). Base runs b2 b3 b5 b6 b7; treatment p1 p2 p3
+(b7 p1 p2 p3 in a row; three earlier runs without the kernel seen-cell prefetch, n4 n5 n6 interleaved
+with b5 b6, read the same but the fill, 0.83-0.85). Per-tx figures from the XP lines over blocks of
+5,000+ txs (~18k txs a block, ~190 a run), divided by their txs; L's CPU from psamp (loadprof
+breakdown.py serial_us_tx).
+
+**Where it was.** On the base, st_ps (the slot table's probe) was 15.4-15.9% of L's on-CPU samples,
+~1.4 us/tx, 85% of them on one instruction: the load of the table cell a probe starts at. Its callers
+here: x3_ring_need's reads of the ring slots the block's candidates write (one a transaction; the fill,
+0.99 us/tx) and the hot segment's writes of each transaction's new seen entry and ring slot
+(x3_put_nonce, in emit), each a key in neither the 22M-entry big table nor the TL_NOCOW overlay, so each
+probe misses twice.
+
+**Cut.** store/state.tl bk_state_sprefetch (xe_nst.tl xn_spf, hints only) fetches both cells 16 keys
+ahead and the records they name 8 ahead, in x3_ring_need's reads and x3_put_nonce's writes; the balance
+writes prefetch their record handles (xn_hpf) and x3_ring_need the kernel's seen cells; x3_keys reuses
+the ring slot keys x3_ring_need hashed (one keccak a transaction less) and the new records take their
+trie keys in one call (bk_state_sstore_h).
+
+| run | landed tx/s | build window b | exe | fill (prep / ring+seen) | kernel + keys | emit (receipts) | roots | L CPU / busy |
+|---|---|---|---|---|---|---|---|---|
+| base b2 / b3 / b5 / b6 / b7 | 58,501 / 58,346 / 58,395 / 58,813 / 58,605 | 6.85 / 6.95 / 6.94 / 6.87 / 6.86 | 5.35 / 5.46 / 5.43 / 5.38 / 5.37 | 1.78-1.80 (0.74-0.76 / 0.99-1.00) | 0.36-0.38 | 1.67-1.69 (0.30-0.31) | 1.49-1.58 | 9.02 / 9.06 / 9.02 / 9.01 / 8.99 us, 53% |
+| **treatment p1 / p2 / p3** | 58,669 / 59,220 / 59,643 | **6.41 / 6.37 / 6.34** | **4.86 / 4.82 / 4.80** | 1.60-1.65 (0.75-0.78 / **0.81-0.82**) | **0.31-0.35** | **1.39-1.41** (0.30-0.33) | 1.40-1.50 | **8.58 / 8.57 / 8.69 us**, 50-52% |
+
+(us per landed tx.) Emit -0.28 us/tx (-17%), the ring and seen fill -0.18, the keys -0.05: L's exec
+window 5.38 -> 4.82 (-10%), the build window 6.87 -> 6.37, L's CPU 9.02 -> 8.58 us/tx (-5%). Landed
+tx/s is within noise (intake bounds it). st_ps fell to 2.1% of L's samples (bk_state_sprefetch and its
+loads ~3.3%). The record prep (0.75: walk, replay hash and seen key, index lookups) is unchanged: the
+v0 feed gives only the sender, so the two keccaks are L's until admission fills XR's replay hash and
+seen key. On the Hand (the XE_PIPE=1 XE=3 builder, 48,000 TXG transfers, a small table that stays in
+cache) the commit adds ~1,400 instructions a transaction (instructions:u 6.983G -> 7.051G): the
+prefetch calls, which pay off only on the node's table.
+
+Correctness: tests/node/xe_x3 (arrival order byte for byte TL_XE unset's, the full validator's
+all_ok=1, canaries caught), tests/node/xe_m1, GROUP=xe, and the r3 builder (FULL_R3=1 TL_FULL_R3=1
+TL_XE=3 NB_MAXTX=150, CHECK=1 against the full validator's mpt_mem roots): all_ok=1 on the mix (14
+blocks) and txg (11).
+
+What is left on L's exec window (4.8 us/tx): the ring and seen fill (0.8: still one read a transaction
+past the prefetch), emit's writes (~1.1 without receipts), the record prep (0.75, admission's to take),
+the receipts root and the r3 wait (~1.5).
+
 ## xe leader (L) split under TL_XE=3 + r3, and the early r3 stream (2026-11-29)
 
 m4-metal-large FRA (EPYC 9254), 4,060 MHz all-core on CPUs 0-7 (gate), scripts/engine/xe_box.sh run: load.sh

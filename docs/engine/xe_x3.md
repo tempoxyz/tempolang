@@ -79,7 +79,7 @@ Per proposal, on the leader, after selection:
    into the node state through xe_nst.tl, each key once (every balance cell
    the kernel wrote, the fee manager's balance and collected_fees per fee
    token paid in, the evicted seen entries zeroed, each seen entry and ring
-   slot with its trie key offered, the ring pointer), then a new journal
+   slot with its trie key, the ring pointer), then a new journal
    epoch (state_checkpoint: store/state.tl journals a record once an epoch,
    so a slot the segment wrote and the general segment writes again in the
    same epoch, exec's batched write-back at the block's end, would not show),
@@ -94,6 +94,13 @@ Per proposal, on the leader, after selection:
    and a slot whose account is absent at that point stays dirty for the
    root to decide. TL_XE3_NOR3E=1 streams at the root only, as before. The import's own receipts start at h and its gas at the
    segment's: roots, receipts root, bloom and the seal stay the node's.
+   (The nonce writes prefetch the slot-table cells their probes start at
+   (xe_nst.tl xn_spf, store/state.tl bk_state_sprefetch: the big table's
+   and the TL_NOCOW overlay's, 16 keys ahead; the records they name 8
+   ahead), the balance writes their records (xn_hpf), and the new seen
+   entries and ring slots take their trie keys in the write
+   (bk_state_sstore_h); x3_ring_need's reads prefetch the same way, and
+   x3_keys skips each ring slot key x3_ring_need already hashed (x3_rkp).)
 5. **General**: xpp_exec_once assembles and executes the rest as today
    (build-mode imp_execute on just those refs; failed ones struck and the
    block executed again, writing the hot segment again each time).
