@@ -21,6 +21,14 @@
 // of the transactions (default 100: absent keys, which a bloated store
 // answers through its whole lookup), else one of the senders' balances.
 // Each run draws its own fresh keys, so neither run warms the other's.
+// With TL_D3C_XBW=1 the runs write back at the block's end, as exec's
+// batched write-back (exec/tempo.tl tp_bat_flush) does: each transaction
+// reads its keys (a key the block already read is taken from the bench's
+// own list, as exec's cache answers it), keeping the handle each slot read
+// left in if_shint, and the block's end writes each account once, then each
+// slot once with its handle in if_shint, in a scattered order (exec's lists
+// are sorted by its own entry index); wb_us= is that write-back, and the
+// child's hd= / hm= its handles taken and refused (node/state_disk3_rd.tl).
 // "xb own|kid r= ..." per run; the bench exits 0 after the last round.
 // Never linked into a node.
 
@@ -34,6 +42,8 @@ var dxb_r: u64;                    // TL_D3C_XBR: rounds
 var dxb_f: u64;                    // TL_D3C_XBF: fresh recipients (percent)
 var dxb_p: u64;                    // TL_D3C_XBP: a pending parent
 var dxb_n: u64;                    // TL_D3C_XBN: the expiring-nonce mark per transaction
+var dxb_wbk: u64;                  // TL_D3C_XBW: write back at the block's end
+var dxb_fns: u64;                  // the last block's write-back (ns)
 var dxb_rng: u64;
 var dxb_cp: u64;
 var dxb_wb: u64;
@@ -42,6 +52,7 @@ var dxb_k2: [u8; 16] = "TL_D3C_XBR=";
 var dxb_k3: [u8; 16] = "TL_D3C_XBF=";
 var dxb_k4: [u8; 16] = "TL_D3C_XBP=";
 var dxb_k5: [u8; 16] = "TL_D3C_XBN=";
+var dxb_k6: [u8; 16] = "TL_D3C_XBW=";
 var dxb_a: [u8; 32];               // a sender
 var dxb_tk0: [u8; 32];             // token 0
 var dxb_tk1: [u8; 32];             // token 1
@@ -73,6 +84,9 @@ var dxb_m_rp: [u8; 16] = " repins=";
 var dxb_m_wt: [u8; 16] = " waits=";
 var dxb_m_ch: [u8; 16] = " chit=";
 var dxb_m_ex2: [u8; 16] = " exit=";
+var dxb_m_wb: [u8; 16] = " wb_us=";
+var dxb_m_hd: [u8; 16] = " hd=";
+var dxb_m_hm: [u8; 16] = " hm=";
 
 @span(p, n) fn dxb_say(p: u64, n: u64) -> u64 {
     let i = 0;
@@ -116,12 +130,16 @@ fn dxb_init() -> u64 {
     dxb_f = d3_env_num(bufaddr(dxb_k3), 11, 100, 0);
     dxb_p = d3_env_num(bufaddr(dxb_k4), 11, 1, 0);
     dxb_n = d3_env_num(bufaddr(dxb_k5), 11, 0, 0);
+    dxb_wbk = d3_env_num(bufaddr(dxb_k6), 11, 0, 0);
     if dxb_t > 200000 {
         dxb_t = 200000;
     }
     if dxb_t != 0 {
         dxb_cp = v2l_shm(DXB_CB);
         dxb_wb = v2l_shm(DXB_WB);
+    }
+    if dxb_t != 0 && dxb_wbk == 1 {
+        dxb_lp = mpt_block(DXB_LB, 1);
     }
     dxb_rng = 0x2545F4914F6CDD1D;
     let t0 = bufaddr(dxb_tk0);
@@ -213,11 +231,176 @@ fn dxb_tx(t: u64, fresh: u64) -> u64 {
 }
 
 fn dxb_block(fresh: u64) -> u64 {
+    dxb_fns = 0;
+    if fresh == 1 && dxb_wbk == 1 {
+        return dxb_block_wb();
+    }
     let t = 0;
     while t < dxb_t && t < 200000 fuel 200000 {
         dxb_tx(t, fresh);
         t = t + 1;
     }
+    return 0;
+}
+
+// --- the write-back at the block's end (TL_D3C_XBW=1) ---------------------------------
+// The list: one entry per key the block wrote, kind 0 a slot of token 0, 1 of
+// token 1, 2 an account; the handle its read left (if_shint); the key (a slot,
+// or the address); the value to write; an account's nonce. A key is found
+// again by its sender (dxb_dg: sender i's token-0 balance at i, token-1 at
+// DXB_NS + i, its account at 2 * DXB_NS + i, the collector at 3 * DXB_NS),
+// stamped with the block's serial.
+const DXB_LN = 1048576;            // entries at most
+const DXB_LE = 88;                 // kind 8 | handle 8 | key 32 | value 32 | nonce 8
+const DXB_LB = 92274688;           // DXB_LN * DXB_LE
+const DXB_DN = 3001;
+var dxb_lp: u64;
+var dxb_ln: u64;
+var dxb_ser: u64;
+var dxb_ds: [u64; 3001];           // the serial an entry was listed in
+var dxb_di: [u64; 3001];           // that entry
+
+@span(return, DXB_LE) fn dxb_le(i: u64) -> u64 {
+    if dxb_lp == 0 || i >= DXB_LN {
+        exit(95);
+    }
+    return mpt_sl(dxb_lp, DXB_LB, wmul(i, DXB_LE), DXB_LE);
+}
+
+// Key d's entry + 1 in this block (0 none; d >= DXB_DN: never listed).
+fn dxb_dget(d: u64) -> u64 {
+    if d >= DXB_DN || dxb_ds[d] != dxb_ser {
+        return 0;
+    }
+    return wadd(dxb_di[d], 1);
+}
+
+fn dxb_dset(d: u64, i: u64) -> u64 {
+    if d < DXB_DN {
+        dxb_ds[d] = dxb_ser;
+        dxb_di[d] = i;
+    }
+    return 0;
+}
+
+// An entry listed: kind, handle, key, value; its index.
+@span(k, 32, v, 32) fn dxb_ladd(kind: u64, h: u64, k: u64, v: u64) -> u64 {
+    let i = dxb_ln;
+    let e = dxb_le(i);
+    dxb_ln = wadd(i, 1);
+    pf_w64(e, DXB_LE, 0, kind);
+    pf_w64(e, DXB_LE, 8, h);
+    rlp_copy_from(e, DXB_LE, 16, k, 32, 0, 32);
+    rlp_copy_from(e, DXB_LE, 48, v, 32, 0, 32);
+    pf_w64(e, DXB_LE, 80, 0);
+    return i;
+}
+
+// Token kind's address (0 or 1).
+@span(return, 32) fn dxb_tok(kind: u64) -> u64 {
+    if kind == 1 {
+        return mpt_sl(bufaddr(dxb_tk1), 32, 0, 32);
+    }
+    return mpt_sl(bufaddr(dxb_tk0), 32, 0, 32);
+}
+
+// Slot k of token kind (0 or 1) read once in the block (key d: dxb_dg's index,
+// DXB_DN none) and its listed value plus one.
+@span(k, 32) fn dxb_rwb(kind: u64, k: u64, d: u64) -> u64 {
+    let i = dxb_dget(d);
+    if i == 0 {
+        let v = bufaddr(dxb_v);
+        if_shint = 0;
+        state_sload(mpt_sl(dxb_tok(kind), 32, 0, 20), k, v);
+        let h = if_shint;
+        if_shint = 0;
+        i = wadd(dxb_ladd(kind, h, k, v), 1);
+        dxb_dset(d, wsub(i, 1));
+    }
+    let e = dxb_le(wsub(i, 1));
+    return pf_w64(e, DXB_LE, 72, wadd(pf_r64(e, DXB_LE, 72), 1));
+}
+
+// Transaction t, its writes listed.
+fn dxb_tx_wb(t: u64) -> u64 {
+    let sid = t % DXB_NS;
+    dxb_sender(sid);
+    let a = mpt_sl(bufaddr(dxb_a), 32, 0, 20);
+    let d = wadd(wmul(2, DXB_NS), sid);
+    let i = dxb_dget(d);
+    if i == 0 {
+        state_account(a, bufaddr(dxb_bal), bufaddr(dxb_ch));
+        i = wadd(dxb_ladd(2, 0, bufaddr(dxb_a), bufaddr(dxb_bal)), 1);
+        pf_w64(dxb_le(wsub(i, 1)), DXB_LE, 80, if_nonce);
+        dxb_dset(d, wsub(i, 1));
+    }
+    let e = dxb_le(wsub(i, 1));
+    pf_w64(e, DXB_LE, 80, wadd(pf_r64(e, DXB_LE, 80), 1));
+    dxb_rwb(0, bufaddr(dxb_sk), sid);
+    let rk = bufaddr(dxb_rk);
+    let rd = DXB_DN;
+    if dxb_rand() % 100 < dxb_f {
+        pf_w64(rk, 32, 0, dxb_rand());
+        pf_w64(rk, 32, 8, dxb_rand());
+        pf_w64(rk, 32, 16, dxb_rand());
+        pf_w64(rk, 32, 24, dxb_rand());
+    } else {
+        rd = wmul(t, 7) % DXB_NS;
+        pf_zero(rk, 32);
+        pf_w64(rk, 32, 0, wadd(rd, 0x1000));
+        pf_w64(rk, 32, 24, 0xBA1A11CE);
+    }
+    dxb_rwb(0, rk, rd);
+    dxb_rwb(1, bufaddr(dxb_sk), wadd(DXB_NS, sid));
+    dxb_rwb(1, bufaddr(dxb_ck), wmul(3, DXB_NS));
+    if dxb_n == 1 {
+        dxb_nonce(t);
+    }
+    return 0;
+}
+
+// The block's end: every account written, then every slot with its handle,
+// each list in a scattered order (a stride prime to its length).
+fn dxb_flush() -> u64 {
+    let n = dxb_ln;
+    if n == 0 || n > DXB_LN {
+        return 0;
+    }
+    let st = 7919;
+    if n % st == 0 {
+        st = 1;
+    }
+    let pass = 0;
+    while pass < 2 fuel 2 {
+        let q = 0;
+        while q < n && q < DXB_LN fuel DXB_LN {
+            let e = dxb_le(wmul(q, st) % n);
+            let kind = pf_r64(e, DXB_LE, 0);
+            if pass == 0 && kind == 2 {
+                state_set_account(mpt_sl(e, DXB_LE, 16, 20), pf_r64(e, DXB_LE, 80), mpt_sl(e, DXB_LE, 48, 32), bufaddr(d3_kempty));
+            } else if pass == 1 && kind < 2 {
+                if_shint = pf_r64(e, DXB_LE, 8);
+                state_sstore(mpt_sl(dxb_tok(kind), 32, 0, 20), mpt_sl(e, DXB_LE, 16, 32), mpt_sl(e, DXB_LE, 48, 32));
+                if_shint = 0;
+            }
+            q = q + 1;
+        }
+        pass = pass + 1;
+    }
+    return 0;
+}
+
+fn dxb_block_wb() -> u64 {
+    dxb_ser = wadd(dxb_ser, 1);
+    dxb_ln = 0;
+    let t = 0;
+    while t < dxb_t && t < 200000 fuel 200000 {
+        dxb_tx_wb(t);
+        t = t + 1;
+    }
+    let f0 = r3s_now();
+    dxb_flush();
+    dxb_fns = wsub(r3s_now(), f0);
     return 0;
 }
 
@@ -279,6 +462,7 @@ fn dxb_own(r: u64) -> u64 {
     dxb_kv(bufaddr(dxb_m_rt), wsub(t2, t1) / 1000);
     dxb_kv(bufaddr(dxb_m_af), wsub(d3_stat(3), a0));
     dxb_kv(bufaddr(dxb_m_sf), wsub(d3_stat(4), s0));
+    dxb_kv(bufaddr(dxb_m_wb), dxb_fns / 1000);
     put(10);
     return flush();
 }
@@ -311,6 +495,9 @@ fn dxb_kid(r: u64) -> u64 {
         pf_w64(c2, DXB_CB, 16, wsub(k4, k3));
         pf_w64(c2, DXB_CB, 24, wsub(k1, k0));
         pf_w64(c2, DXB_CB, 32, wsub(k0, tf));
+        pf_w64(c2, DXB_CB, 40, dxb_fns);
+        pf_w64(c2, DXB_CB, 48, d3r_hstat(0));
+        pf_w64(c2, DXB_CB, 56, d3r_hstat(1));
         let i = 0;
         while i < 10 fuel 10 {
             pf_w64(c2, DXB_CB, 64 + 8 * i, d3r_stat(i));
@@ -367,6 +554,9 @@ fn dxb_kid(r: u64) -> u64 {
     dxb_kv(bufaddr(dxb_m_rp), pf_r64(c3, DXB_CB, 80));
     dxb_kv(bufaddr(dxb_m_ch), pf_r64(c3, DXB_CB, 104));
     dxb_kv(bufaddr(dxb_m_wt), pf_r64(c3, DXB_CB, 112));
+    dxb_kv(bufaddr(dxb_m_wb), pf_r64(c3, DXB_CB, 40) / 1000);
+    dxb_kv(bufaddr(dxb_m_hd), pf_r64(c3, DXB_CB, 48));
+    dxb_kv(bufaddr(dxb_m_hm), pf_r64(c3, DXB_CB, 56));
     put(10);
     return flush();
 }

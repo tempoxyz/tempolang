@@ -20,7 +20,7 @@ max duplicates 37
 max modifies_assumed 22
 max dup_names 0
 max dup_renames 0
-max dup_bodies 37
+max dup_bodies 36
 max spec_only 8
 max spec_only_twins 6
 min proven_lines 24726
