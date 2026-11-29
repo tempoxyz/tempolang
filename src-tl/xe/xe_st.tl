@@ -456,7 +456,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 // budget: the static bound (XS_PMAX cells) over the programs that link
 // it; cost-model target ~100 (one probe, ~1.5 cells at the index's load of
 // 1/2)
-@insns(5847)
+@insns(5557)
 @total @span(addr20, 20, slot32, 32) fn xk_cell(addr20: u64, slot32: u64, kind: u64) -> u64 {
     let h = xk_hash(addr20, slot32, kind);
     let tag = h >> 32;
@@ -480,7 +480,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 // (addr, slot, kind)'s kid, 0 when xe holds no such key. Owner only (the
 // index changes under the owner's interns and reclaims).
 // budget: xk_cell plus the cell read; target ~100
-@insns(5888)
+@insns(5595)
 @total @span(addr20, 20, slot32, 32) fn xk_find(o: XsOwn, addr20: u64, slot32: u64, kind: u64) -> u64 {
     let c = xk_cell(addr20, slot32, kind);
     if c >= xs_icap {
@@ -570,7 +570,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 // kid is already freed, n is 0 or n is below an earlier free's block.
 @ensures(result <= 1)
 @modifies(xs_fh, xs_flast)
-@insns(107)
+@insns(102)
 @total fn xk_free(o: XsOwn, kid: u64, n: u64) -> u64 {
     if n == 0 || xk_freed(kid) != 0 || n < xs_flast {
         return 1;
@@ -717,7 +717,7 @@ session XwBlock {
 // Open block n's range (the token is n + 1; 0 when the ring is full).
 // the owner opens a range: only its own range start moves
 @modifies(xs_boff)
-@insns(59)
+@insns(56)
 @total fn xw_begin(o: XsOwn, n: u64) -> XwOpen {
     if wsub(xw_head(), xw_tail()) >= xs_wcap || n >= 18446744073709551615 {
         return 0;
@@ -733,7 +733,7 @@ session XwBlock {
 // an entry lands in the shared ring only: no owner state but the ring's head
 @ensures(result <= 1)
 @modifies()
-@insns(177)
+@insns(174)
 @total @span(val32, 32, old32, 32) fn xw_put(b: XwOpen, kid: u64, kind: u64, val32: u64, old32: u64) -> u64 {
     let h = xw_head();
     if wsub(h, xw_tail()) >= xs_wcap || kid == 0 || kid >= xs_kcap || kid > 4294967295 || kind > XS_K_MAX {
@@ -748,7 +748,7 @@ session XwBlock {
 }
 
 @modifies()
-@insns(27)
+@insns(26)
 @total fn xw_end(b: XwOpen) -> u64 {
     return wsub(xw_head(), xs_boff);
 }
@@ -789,7 +789,7 @@ const XS_SLE = 128;
 // a shard writes its ring slot and nothing of the owner's
 @ensures(result <= 1)
 @modifies()
-@insns(97)
+@insns(92)
 @total @span(e, XS_SLE, val32, 32, old32, 32) fn xw_se_set(e: u64, kid: u64, kind: u64, val32: u64, old32: u64) -> u64 {
     if kid == 0 || kid >= xs_kcap || kid > 4294967295 || kind > XS_K_MAX {
         store64(e + XS_W_KK, 0);
