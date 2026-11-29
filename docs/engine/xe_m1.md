@@ -149,19 +149,18 @@ the same) against this change:
 
 | ring | phase | 6bab3e5 | now |
 |---|---|---|---|
-| empty (the bench) | exec window | 21,467 | 20,430 |
+| empty (the bench) | exec window | 21,467 | 20,454 |
 | | gather | 6,262 | 6,308 |
 | | kernel | 1,377 | 1,377 |
 | | write-back | 3,557 | 3,560 |
-| | the import's own | 10,271 | 9,185 |
-| come round (100,000 slots, 2 s blocks) | exec window | 22,928 | 21,895 |
+| | the import's own | 10,271 | 9,209 |
+| come round (100,000 slots, 2 s blocks) | exec window | 22,928 | 21,919 |
 | | gather | 6,986 | 7,032 |
 | | kernel | 1,611 | 1,611 |
 | | write-back | 4,059 | 4,066 |
-| | the import's own | 10,272 | 9,186 |
+| | the import's own | 10,272 | 9,210 |
 
-The generic path (TL_XE unset): 64,889 -> 64,774 on the empty ring, 70,201
--> 70,086 come round. The gather's +46 is the memo checks and the memo
+The generic path (TL_XE unset): 64,889 -> 64,803 on the empty ring. The gather's +46 is the memo checks and the memo
 message in its keccak pass.
 
 Where the window goes now (perf record -e instructions:u -c 4000000 -g,
@@ -176,8 +175,9 @@ into the trie), hd_ftk_block 3,140 with its keccak, xe_take 1,560
 (1,900 before), xe_admit 780, xe_kernel 1,310. The cuts: imp_px_meta for
 a run's transactions (about 900: xe_owns), xe_take's bloom from a template
 and its fields by word (about 340), and on both paths hd_ftk_block's
-payload copy by rlp_copy_s with imp_receipt_tail's bloom OR four words a
-step (135 exactly: a build without them counts 20,565 and 64,909). Record handles made at the gather for
+payload copy by rlp_copy_s (about 100: 64,909 -> 64,803 generic). An
+unrolled bloom OR in imp_receipt_tail was dropped (its extra lines are
+past the scorecard's hand-written ratchet for about 30). Record handles made at the gather for
 the seen and ring records (a new state_hint_mk) moved their creation out
 of the write-back (-800 there) but cost more at the gather (+1,050 on the
 empty ring, +1,700 come round): not kept.
