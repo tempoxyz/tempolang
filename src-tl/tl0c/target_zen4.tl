@@ -50,28 +50,8 @@ const TZ_L3_LAT = 50;              // cycles inside the CCD [C&C]
 const TZ_DRAM_NS = 100;            // ns past L3 [C&C]
 const TZ_DRAM_LAT = 290;           // cycles at the base clock (100 ns x 2.9 GHz)
 
-// ---- instruction classes: tl0c/cost.tl ic_dec puts every instruction it
-// decodes in one ----
-const TZ_K_ALU = 0;      // add sub and or xor cmp test inc dec neg not, mov between registers, setcc, cmov
-const TZ_K_LEA = 1;
-const TZ_K_SHIFT = 2;    // shl shr sar rol ror bswap
-const TZ_K_LOAD = 3;     // mov, movzx, movsx from memory
-const TZ_K_STORE = 4;    // mov to memory
-const TZ_K_LDOP = 5;     // an ALU op with a memory operand (a load and an op, or read-modify-write)
-const TZ_K_JCC = 6;
-const TZ_K_JMP = 7;
-const TZ_K_CALL = 8;
-const TZ_K_RET = 9;
-const TZ_K_MUL = 10;     // imul, mul, mulx
-const TZ_K_DIV = 11;     // div, idiv
-const TZ_K_VEC = 12;     // SSE, VEX and EVEX forms
-const TZ_K_SYS = 13;     // syscall
-const TZ_K_PUSH = 14;
-const TZ_K_POP = 15;
-const TZ_K_ICALL = 16;   // call through a register or memory (call2)
-const TZ_K_NOP = 17;     // nop, ud2, prefetch
-const TZ_K_STR = 18;     // a rep string op (one instruction, rcx steps)
-const TZ_K_UNK = 19;     // a byte the decoder does not know (one instruction each)
+// ---- instruction classes: the TZ_K_* consts are in x86dec.tl, the
+// decoder that puts every instruction in one ----
 const TZ_NK = 20;
 
 // Issue cost per class in hundredths of a cycle: the reciprocal throughput
