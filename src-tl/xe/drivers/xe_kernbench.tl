@@ -468,6 +468,59 @@ var xb_ref0: [u8; 64];           // its ref: 0, the record at the front of xb_re
     return load64(m + XE_SEEN + 8 * (c - 1)) & XE_PMASK;
 }
 
+// The live seen cells in [lo, hi), each found at its own cell from its
+// home through its ring slot's hash (xe_seen_find); XE_U64 when one is not.
+@total @span(m, XE_BYTES) fn xb_cells_ok(m: u64, lo: u64, hi: u64) -> u64 {
+    if hi > XE_SCAP || lo > hi {
+        return XE_U64;
+    }
+    let n = 0;
+    let c = lo;
+    while c < hi fuel XE_SCAP {
+        let cw = load64(m + XE_SEEN + 8 * c);
+        if cw != 0 {
+            let pos = wsub(cw & XE_PMASK, 1);
+            if pos >= XE_RN {
+                return XE_U64;
+            }
+            if xe_seen_find(m, m + XE_RING + 32 * pos) != c + 1 {
+                return XE_U64;
+            }
+            n = wadd(n, 1);
+        }
+        c = c + 1;
+    }
+    return n;
+}
+
+// Case 21's planted hash k (homed at cell hh) at h: odd ones share the
+// tag of the transactions' hash (hh << 22 | 77 << 45), so only the ring's
+// whole hash tells them apart.
+@total @span(h, 32) @pre(k < 64) fn xb_phash(h: u64, hh: u64, k: u64) -> u64 {
+    let tg = k + 100;
+    if (k & 1) == 1 {
+        tg = 77;
+    }
+    store64(h, ((hh & XE_SMASK) << 22) | (tg << 45));
+    store64(h + 8, k + 1000);
+    store64(h + 16, 0);
+    store64(h + 24, 0);
+    return 0;
+}
+
+// Planted hash k's cell + 1 (its ring slot 2,000,000 + k).
+@total @span(m, XE_BYTES) @pre(k < 64) fn xb_pcell(m: u64, k: u64) -> u64 {
+    return xe_seen_find(m, m + XE_RING + 32 * (2000000 + k));
+}
+
+@total @span(m, XE_BYTES) fn xb_srun(m: u64) -> u64 {
+    return load64(m + XE_MISC + XM_SRUN);
+}
+
+@total @span(m, XE_BYTES) fn xb_spend(m: u64) -> u64 {
+    return load64(m + XE_MISC + XM_SPEND);
+}
+
 @total @span(w, XE_WSB) @pre(o <= XE_WSL_E) fn xb_wsw(w: u64, o: u64, k: u64) -> u64 {
     return load64(w + o + 8 * (k & 3));
 }
@@ -757,6 +810,74 @@ fn xb_check() -> u64 {
     xb_ck(xb_st(r) == XE_OK && xb_gas(r) == 46903 && xb_fee(m, r) == 939 && xb_ptr(m) == 3006, 2020);
     // the fee manager and collected fees took every fee of 16-20
     xb_ck(xb_bal(m, 0, fm) == wadd(fm0, 939 + 1155 + 759 + 908 + 919 + 939) && xb_coll(m, 0) == wadd(cl0, 939 + 1155 + 759 + 908 + 919 + 939), 2002);
+    // 21: seen runs longer than XE_SK (xe_kern.tl's hot probes): XE_SK + 8
+    // hashes planted at one home cell hh (cells hh .. hh + 39, ring slots
+    // 2,000,000 + kp, expired but 35); each transaction's probe reads past
+    // XE_SK cells, xe_tx1 finishes it off the hot path (XM_SRUN), and the
+    // results are the uncapped kernel's, counted once
+    let hh = 6000000;
+    let sr0 = xb_srun(m);
+    let ok0 = xb_stat(m, XE_OK);
+    let rp0 = xb_stat(m, XE_INV_REPLAY);
+    xb_ck(xb_cells_ok(m, hh - 8, hh + 80) == 0, 2100);
+    let kp = 0;
+    while kp < 40 fuel 40 {          // XE_SK + 8
+        let pq = m + XE_RING + 32 * (2000000 + kp);
+        xb_phash(pq, hh, kp);
+        let pex = now - 1;
+        if kp == 35 {
+            pex = now + 100;
+        }
+        xe_seen_put(m, pq, 2000000 + kp, pex);
+        kp = kp + 1;
+    }
+    xb_ck(xb_cells_ok(m, hh - 8, hh + 80) == XE_SK + 8 && xb_pcell(m, 0) == hh + 1 && xb_pcell(m, 39) == hh + 40, 2101);
+    kp = 20;
+    while kp < 28 fuel 8 {
+        xb_setbal(m, 0, kp, 1000000000);
+        kp = kp + 1;
+    }
+    // a: a new hash homed at hh (no eviction): its lookup reads XE_SK
+    // occupied cells (run again with the exact cells: absent), and its
+    // insert takes the run's empty cell hh + 40 (deferred)
+    store64(m + XE_MISC + XM_PTR, 2500000);
+    xb_hrec(r, 20, 21, 0, 1, now + 10, 40);
+    xb_phash(r + XR_REPLAY, hh, 1);
+    store64(r + XR_REPLAY + 8, 5000);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_OK && xb_gas(r) == 44230 && xb_fee(m, r) == 885 && n == 128 && xb_ptr(m) == 2500001, 2102);
+    xb_ck(xb_seen(m, r + XR_REPLAY) == now + 10 && xe_seen_find(m, r + XR_REPLAY) == hh + 41 && xb_seen_pos(m, r + XR_REPLAY) == 2500001, 2103);
+    xb_ck(xb_srun(m) == wadd(sr0, 1) && xb_spend(m) == 0 && xb_stat(m, XE_OK) == wadd(ok0, 1) && xb_cells_ok(m, hh - 8, hh + 80) == XE_SK + 9, 2104);
+    xb_ck(xb_bal(m, 0, 20) == 1000000000 - 886 && xb_bal(m, 0, 21) == 1000000001, 2105);
+    // b: a replay of planted hash 35 (live, cell hh + 35): invalid, nothing
+    // written
+    xb_hrec(r, 22, 23, 0, 1, now + 10, 41);
+    xb_phash(r + XR_REPLAY, hh, 35);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_INV_REPLAY && n == 0 && xb_ptr(m) == 2500001 && xb_bal(m, 0, 22) == 1000000000, 2106);
+    xb_ck(xb_srun(m) == wadd(sr0, 2) && xb_stat(m, XE_INV_REPLAY) == wadd(rp0, 1) && xb_cells_ok(m, hh - 8, hh + 80) == XE_SK + 9, 2107);
+    // c: evicting planted hash 1 (cell hh + 1, expired): the shift runs
+    // over the 39 cells after it (deferred, with the new hash's insert);
+    // every later cell of the run moves back one
+    store64(m + XE_MISC + XM_PTR, 2000001);
+    xb_hrec(r, 24, 25, 0, 1, now + 10, 42);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_OK && xb_gas(r) == 44230 && n == 160 && xb_ptr(m) == 2000002 && xb_seen(m, r + XR_REPLAY) == now + 10, 2108);
+    let oh2 = bufaddr(xb_tmp);
+    xb_phash(oh2, hh, 1);
+    xb_ck(xb_seen(m, oh2) == 0 && xb_srun(m) == wadd(sr0, 3) && xb_spend(m) == 0 && xb_cells_ok(m, hh - 8, hh + 80) == XE_SK + 8, 2109);
+    xb_ck(xb_pcell(m, 0) == hh + 1 && xb_pcell(m, 2) == hh + 2 && xb_pcell(m, 39) == hh + 39, 2110);
+    // d: evicting planted hash 36 (now at cell hh + 35, expired): the
+    // ring slot's lookup reads XE_SK cells (run again with the exact
+    // cells), the shift after it is short
+    store64(m + XE_MISC + XM_PTR, 2000036);
+    xb_hrec(r, 26, 27, 0, 1, now + 10, 43);
+    n = xb_one(m, r);
+    xb_ck(xb_st(r) == XE_OK && xb_gas(r) == 44230 && n == 160 && xb_ptr(m) == 2000037 && xb_seen(m, r + XR_REPLAY) == now + 10, 2111);
+    xb_phash(oh2, hh, 36);
+    xb_ck(xb_seen(m, oh2) == 0 && xb_srun(m) == wadd(sr0, 4) && xb_cells_ok(m, hh - 8, hh + 80) == XE_SK + 7, 2112);
+    xb_ck(xb_pcell(m, 35) == hh + 35 && xb_pcell(m, 37) == hh + 36 && xb_pcell(m, 39) == hh + 38 && xb_seen(m, oh2) == 0, 2113);
+    xb_ck(xb_stat(m, XE_OK) == wadd(ok0, 3) && xb_stat(m, XE_INV_REPLAY) == wadd(rp0, 1), 2114);
     xb_word(15); put_num(xb_fail); xb_word(16); put_num(xb_fail == 0); put(10);
     flush();
     if xb_fail != 0 {

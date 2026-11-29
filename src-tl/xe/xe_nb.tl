@@ -1337,7 +1337,7 @@ fn xe_kernel(m: u64) -> u64 {
         }
         let r = xe_rec(i);
         let rc = xe_resc(i);
-        wo = xe_tx(mm, r, rc, w, wo);
+        wo = xe_tx1(mm, r, rc, w, wo);
         if (load64(rc) & 255) != XE_OK {
             xe_kst = load64(rc) & 255;
             xe_ksub = xe_slow_case(mm, i, load64(rc) >> 8);

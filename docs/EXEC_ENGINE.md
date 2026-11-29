@@ -69,7 +69,7 @@ Parts at pf 8 (differences of medians, switching parts off): 20,000 accounts: re
 
 Keccak of slot keys per transaction (xe_kern.sh, one core, one at a time / keccak256_many 8-way): the five 64-byte storage keys a transaction touches 990 / 316 ns; the one that cannot be cached or hashed ahead (the new seen slot) 198 / **63** ns; the six secure-trie paths of the written slots 1,189 / 378 ns (r3's workers, not the leader).
 
-Budgets (to carry as @insns / @budget once the compiler's attribute lands): xe_tx 1,100 instructions/tx (measured 1,009), ~110 ns/tx at pf 8; xe_close per block O(tokens). The lead's starting budget of 2,000 instructions/tx is loose by 2x.
+Budgets: xe_tx 1,100 instructions/tx (measured 1,009), ~110 ns/tx at pf 8; xe_close per block O(tokens). The lead's starting budget of 2,000 instructions/tx is loose by 2x. Proven (@insns, no @cost, src-tl/xe/xe_kern.tl): the seen probes xe_tx runs read at most XE_SK = 32 cells (@insns xe_seen_kfind 3,400, xe_seen_kput 4,100, xe_seen_kdel 2,300: the node build's bounds 3,298, 4,038 and 2,276 rounded up), and a probe that reaches 32 cells (about one transaction in 3.6 million at the table's load of 0.36) is finished exactly off the budgeted path by xe_tx1 (counted in the misc word XM_SRUN), so xe_tx's static bound covers every transaction it runs: @insns(14800) on xe_tx (static bound 13,307 in the kernel bench, 14,675 in the node build; measured 1,005 instructions/tx, xe_cg parts=7 less parts=0).
 
 ## 3. Parallel scheduling (SCHED)
 

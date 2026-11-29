@@ -1248,7 +1248,7 @@ fn x3_keys(h: u64) -> u64 {
         store64(x + X3_TEXP, load64(mem_sl(mm, XE_BYTES, XE_EXP + 8 * p, 8)));
         store64(x + X3_TPOS, p);
         let c = x3_cell(k);
-        xe_tx(mm, r2, c, w, 0);
+        xe_tx1(mm, r2, c, w, 0);
         let st = load64(c) & 255;
         if st != XE_OK {
             if st == XE_REVERT {

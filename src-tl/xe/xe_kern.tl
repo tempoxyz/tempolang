@@ -74,6 +74,15 @@ const XM_PARTS = 40;              // XP_* bits (all three in production)
 const XM_CFG = 64;                // + 8 * t: token t's XC_* bits
 const XM_COLL = 128;              // + 16 * t: collected_fees[coinbase][t], u128
 const XM_STAT = 256;              // + 8 * s: transactions per status
+// the seen probes' off-path words (xe_tx1, below the hot probes)
+const XM_SRUN = 384;              // transactions whose probe read XE_SK cells: xe_tx1 finished them
+const XM_SPEND = 392;             // what xe_tx left for xe_tx1: 0, XE_SP_RETRY or XE_SP_DEFER
+const XM_SDEL = 400;              // XE_SP_DEFER: the shift to finish, (hole + 1) | j << 32, or 0
+const XM_SPUTP = 408;             // XE_SP_DEFER: the insert to do: its ring slot
+const XM_SPUTX = 416;             //   and its expiry
+const XM_SHINT = 424;             // 1 while xe_tx1 runs a transaction again with the exact cells:
+const XM_SHH = 432;               //   its hash's (cell + 1, 0 absent)
+const XM_SHR = 440;               //   the ring slot's hash's
 
 const XC_PLAIN = 1;   // transfer: initialized, not paused, unbound in the registry, legacy policy 1 (allow all)
 const XC_FEE = 2;     // fee token: a USD TIP-20, not paused, and the coinbase's validator token (no AMM)
@@ -234,8 +243,15 @@ const XE_MEMO_LOG = 2131;
 // Delete seen cell i (backward shift: a later cell of the run moves into
 // the hole when its home is not between the hole and it).
 @total @span(m, XE_BYTES) @pre(i < XE_SCAP) fn xe_seen_del(m: u64, i: u64) -> u64 {
-    let hole = i;
-    let j = (i + 1) & XE_SMASK;
+    return xe_seen_drun(m, i, (i + 1) & XE_SMASK);
+}
+
+// The backward shift from the hole at cell hole with cell j next, to the
+// run's empty cell (xe_seen_del's, or the rest of one xe_seen_kdel
+// stopped).
+@total @span(m, XE_BYTES) @pre(h0 < XE_SCAP && j0 < XE_SCAP) fn xe_seen_drun(m: u64, h0: u64, j0: u64) -> u64 {
+    let hole = h0;
+    let j = j0;
     let n = 0;
     while n < XE_SCAP fuel XE_SCAP {
         let cw = load64(m + XE_SEEN + 8 * j);
@@ -285,6 +301,167 @@ const XE_MEMO_LOG = 2131;
         n = n + 1;
     }
     rt_fatal(91);
+    return 0;
+}
+
+// ---- the hot probes: xe_tx's, at most XE_SK cells each ----
+//
+// xe_seen_find, xe_seen_put and xe_seen_del above follow a run to its end
+// (the node's loader and its generic path's marks, the parallel kernel,
+// the tests). xe_tx probes through the capped twins below instead, which
+// read at most XE_SK (32) cells, so they and xe_tx have proven static
+// bounds (@insns, no @cost). The table holds at most XE_RN (3,000,000)
+// live cells of XE_SCAP (2^23): load a = 0.358. With linear probing a
+// lookup reads 1.28 cells on average when the hash is there and 1.71 when
+// it is not (1/2 (1 + 1/(1 - a)) and 1/2 (1 + 1/(1 - a)^2)), and the
+// chance that the k cells from a random home are all occupied (a probe
+// that reads k cells without resolving) is, in the Poisson model of
+// linear probing at that load (keys carried past a cell: Q' = max(0, Q +
+// Poisson(a) - 1); a cell is occupied when Q + its arrivals >= 1),
+// 5.0e-3 for k = 8, 1.1e-4 for 16, 9.2e-8 for 32, 1.1e-10 for 48 and
+// 1.6e-13 for 64. At 32, with about three probes a transaction, that is
+// about one transaction in 3.6 million. Hashes ground to one home can
+// still build a longer run, and the tests build them on purpose, so a
+// probe that reaches XE_SK cells never answers anything: xe_tx stops
+// there and its caller, xe_tx1, finishes the transaction exactly, off the
+// budgeted path, counting it in XM_SRUN:
+//   a lookup  (xe_seen_kfind's XE_SRUN, nothing written yet): xe_tx
+//             returns with XE_SP_RETRY; xe_tx1 finds both hashes' cells
+//             with xe_seen_find and runs it again with them (XM_SHINT)
+//   a delete  (xe_seen_kdel stopped mid-shift) or an insert
+//             (xe_seen_kput's XE_SRUN, nothing written): xe_tx does every
+//             other write and returns with XE_SP_DEFER; xe_tx1 finishes
+//             the shift (xe_seen_drun), then inserts (xe_seen_put)
+// So results, state and write sets are exactly the uncapped kernel's,
+// and the parallel kernel (src-tl/xe/xe_par.tl, whose serial twin is
+// xe_batch) still matches it. tests/xe_kern (xe_kernbench 1, case 21)
+// plants runs longer than XE_SK at a transaction's hashes.
+
+const XE_SK = 32;                 // cells a hot probe reads at most
+const XE_SRUN = 18446744073709551615;   // xe_seen_kfind / kput: XE_SK occupied cells, unresolved
+const XE_SP_RETRY = 1;            // XM_SPEND: run it again with the exact cells
+const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
+
+// xe_seen_find within XE_SK cells: the cell holding hash h + 1, 0 when
+// absent, or XE_SRUN when the XE_SK cells from its home hold other hashes.
+// Budget: the static bound rounded up, the largest over the builds that
+// link it (2,978 in the kernel bench and tests, 3,298 in the node's: XE_SK
+// cells, ~92-102 each, a tag match on every one). Cost-model target ~60
+// (1.3-1.7 cells).
+@insns(3400) @total @span(m, XE_BYTES, h, 32) fn xe_seen_kfind(m: u64, h: u64) -> u64 {
+    let h0 = load64(h);
+    let tag = h0 >> 22;
+    let i = tag & XE_SMASK;
+    let n = 0;
+    while n < XE_SK fuel XE_SK {
+        let cw = load64(m + XE_SEEN + 8 * i);
+        if cw == 0 {
+            return 0;
+        }
+        if (cw >> 22) == tag {
+            let pos = wsub(cw & XE_PMASK, 1);
+            if pos < XE_RN {
+                if xe_eq32(m + XE_RING + 32 * pos, h) == 1 {
+                    return i + 1;
+                }
+            }
+        }
+        i = (i + 1) & XE_SMASK;
+        n = n + 1;
+    }
+    return XE_SRUN;
+}
+
+// xe_seen_put within XE_SK cells: 0 when done, or XE_SRUN with nothing
+// written when the XE_SK cells from its home hold other hashes.
+// Budget: the static bound rounded up (3,654 in the kernel bench, 4,038 in
+// the node's: XE_SK cells, ~113-125 each). Target ~60.
+@insns(4100) @total @span(m, XE_BYTES, h, 32) @pre(pos < XE_RN) fn xe_seen_kput(m: u64, h: u64, pos: u64, ex: u64) -> u64 {
+    let h0 = load64(h);
+    let tag = h0 >> 22;
+    let i = tag & XE_SMASK;
+    let n = 0;
+    while n < XE_SK fuel XE_SK {
+        let c = m + XE_SEEN + 8 * i;
+        let cw = load64(c);
+        let found = 0;
+        if cw == 0 {
+            found = 1;
+        } else if (cw >> 22) == tag {
+            let p = wsub(cw & XE_PMASK, 1);
+            if p < XE_RN {
+                found = xe_eq32(m + XE_RING + 32 * p, h);
+            }
+        }
+        if found == 1 {
+            store64(c, (h0 & 18446744073705357312) | (pos + 1));
+            store64(m + XE_EXP + 8 * pos, ex);
+            return 0;
+        }
+        i = (i + 1) & XE_SMASK;
+        n = n + 1;
+    }
+    return XE_SRUN;
+}
+
+// xe_seen_del's first XE_SK steps: 0 when the shift reached the run's
+// empty cell, else where it stopped, (hole + 1) | j << 32, for
+// xe_seen_drun to finish (until then the run is mid-shift: nothing may
+// probe it).
+// Budget: the static bound rounded up (2,084 in the kernel bench, 2,276 in
+// the node's: XE_SK cells, 64-70 each). Target ~40 (the run past a cell is
+// ~0.7 cells).
+@insns(2300) @total @span(m, XE_BYTES) @pre(i < XE_SCAP) fn xe_seen_kdel(m: u64, i: u64) -> u64 {
+    let hole = i;
+    let j = (i + 1) & XE_SMASK;
+    let n = 0;
+    while n < XE_SK fuel XE_SK {
+        let cw = load64(m + XE_SEEN + 8 * j);
+        if cw == 0 {
+            store64(m + XE_SEEN + 8 * (hole & XE_SMASK), 0);
+            return 0;
+        }
+        let home = (cw >> 22) & XE_SMASK;
+        if (wsub(j, home) & XE_SMASK) >= (wsub(j, hole) & XE_SMASK) {
+            store64(m + XE_SEEN + 8 * (hole & XE_SMASK), cw);
+            hole = j;
+        }
+        j = (j + 1) & XE_SMASK;
+        n = n + 1;
+    }
+    return ((hole & XE_SMASK) + 1) | (j << 32);
+}
+
+// A lookup that read XE_SK cells: the exact answer xe_tx1 left at misc
+// word o (XM_SHH, XM_SHR) while it runs the transaction again, else
+// XE_SRUN.
+@insns(40) @total @span(m, XE_BYTES) @pre(o <= 504) fn xe_seen_hint(m: u64, o: u64) -> u64 {
+    if load64(m + XE_MISC + XM_SHINT) == 0 {
+        return XE_SRUN;
+    }
+    let c = load64(m + XE_MISC + o);
+    if c > XE_SCAP {
+        rt_fatal(89);                // xe_tx1 leaves a cell + 1 or 0
+        return XE_SRUN;
+    }
+    return c;
+}
+
+// xe_tx stops at a lookup's XE_SRUN with nothing written: xe_tx1 runs it
+// again. Returns wo.
+@total @span(m, XE_BYTES) fn xe_seen_retry(m: u64, wo: u64) -> u64 {
+    store64(m + XE_MISC + XM_SPEND, XE_SP_RETRY);
+    return wo;
+}
+
+// xe_tx leaves the shift dr (xe_seen_kdel's state, 0 for none) and the
+// insert of the hash in ring slot ptr with expiry ex to xe_tx1.
+@total @span(m, XE_BYTES) @pre(ptr < XE_RN) fn xe_seen_defer(m: u64, dr: u64, ptr: u64, ex: u64) -> u64 {
+    let mi = m + XE_MISC;
+    store64(mi + XM_SDEL, dr);
+    store64(mi + XM_SPUTP, ptr);
+    store64(mi + XM_SPUTX, ex);
+    store64(mi + XM_SPEND, XE_SP_DEFER);
     return 0;
 }
 
@@ -530,11 +707,13 @@ const XE_MEMO_LOG = 2131;
 // rounds, pf 8, 2 MiB state pages, medians): 150 -> 169 ns/tx at 20k
 // accounts, 166 -> 168 at 1M; xe_cg's trace 1,527 -> 1,600 instructions a
 // transaction (parts=7 less parts=0 unchanged at 997).
-// target 1,100 (997 measured: xe_cg's parts=7 less parts=0); the budget is
-// the static bound on XR records rounded up, the largest over the builds
-// that link it (1,834 in the kernel bench, 1,969 in the node's; 1,843 in the
-// kernel bench with XE_SLOW's case codes)
-@total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
+// target 1,100 (1,005 measured: xe_cg's parts=7 less parts=0); the budget
+// is the static bound rounded up, the largest over the builds that link it
+// (13,307 in the kernel bench and tests, 14,675 in the node's): the
+// straight-line transaction (~1,850, the bound before the seen probes'
+// cap) plus two xe_seen_kfind, one xe_seen_kdel and one xe_seen_kput at
+// XE_SK cells each. A probe past XE_SK cells is xe_tx1's (off this budget).
+@insns(14800) @total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
     let mi = m + XE_MISC;
     let parts = load64(mi + XM_PARTS);
     let a0 = load64(r + XR_IDX);
@@ -629,16 +808,28 @@ const XE_MEMO_LOG = 2131;
         if vb <= now || vb - now > XE_WINDOW {
             st = XE_INV_TIME;
         } else {
-            let hc = xe_seen_find(m, h);
-            if hc != 0 && hc <= XE_SCAP {
+            let hc = xe_seen_kfind(m, h);
+            if hc > XE_SCAP {
+                hc = xe_seen_hint(m, XM_SHH);
+                if hc > XE_SCAP {
+                    return xe_seen_retry(m, wo);   // nothing written yet: xe_tx1 runs it again
+                }
+            }
+            if hc != 0 {
                 if xe_seen_exp(m, hc - 1) > now {
                     st = XE_INV_REPLAY;
                 }
             }
             if st == XE_OK && xe_zero32(ring) == 0 {
                 evict = 1;
-                oldc = xe_seen_find(m, ring);
-                if oldc != 0 && oldc <= XE_SCAP {
+                oldc = xe_seen_kfind(m, ring);
+                if oldc > XE_SCAP {
+                    oldc = xe_seen_hint(m, XM_SHR);
+                    if oldc > XE_SCAP {
+                        return xe_seen_retry(m, wo);
+                    }
+                }
+                if oldc != 0 {
                     if xe_seen_exp(m, oldc - 1) > now {
                         st = XE_INV_RING;
                     }
@@ -771,6 +962,7 @@ const XE_MEMO_LOG = 2131;
     }
     // ---- writes: nothing above wrote
     if (parts & XP_NONCE) != 0 {
+        let dr = 0;                  // xe_seen_kdel's state: 0 done (or no eviction)
         let ne = w + wo;
         store64(ne, XW_NONCE | (evict << 8) | (ptr << 32));
         store64(ne + 8, vb);
@@ -788,14 +980,20 @@ const XE_MEMO_LOG = 2131;
             store64(ne + 88, load64(ring + 24));
             wo = wo + 32;
             if oldc != 0 && oldc <= XE_SCAP {
-                xe_seen_del(m, oldc - 1);
+                dr = xe_seen_kdel(m, oldc - 1);
             }
         }
         store64(ring, load64(h));
         store64(ring + 8, load64(h + 8));
         store64(ring + 16, load64(h + 16));
         store64(ring + 24, load64(h + 24));
-        xe_seen_put(m, h, ptr, vb);
+        // the insert, unless the shift stopped mid-run; what the capped
+        // probes left, xe_tx1 finishes before anything probes again
+        if dr != 0 {
+            xe_seen_defer(m, dr, ptr, vb);
+        } else if xe_seen_kput(m, h, ptr, vb) != 0 {
+            xe_seen_defer(m, 0, ptr, vb);
+        }
         let np = ptr + 1;
         if np >= XE_RN {
             np = 0;
@@ -846,6 +1044,70 @@ const XE_MEMO_LOG = 2131;
     xe_count(m, st);
     xe_out(res, st, used);
     return wo;
+}
+
+// One transaction: xe_tx, then whatever its capped seen probes left
+// (XM_SPEND, the hot probes' comment): a lookup that read XE_SK cells
+// (XE_SP_RETRY: nothing was written; run it again with both hashes' exact
+// cells), or a shift or insert past XE_SK cells (XE_SP_DEFER: finish the
+// shift, then insert). Callers run transactions through this (or, as
+// xe_batch, check XM_SPEND after xe_tx the same way), never through xe_tx
+// alone: until it is done the seen table may be mid-shift.
+@total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx1(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
+    let o = xe_tx(m, r, res, w, wo);
+    if load64(m + XE_MISC + XM_SPEND) != 0 {
+        return xe_seen_fix(m, r, res, w, wo, o);
+    }
+    return o;
+}
+
+// xe_tx1's off path (o: xe_tx's return), counted in XM_SRUN.
+@total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_seen_fix(m: u64, r: u64, res: u64, w: u64, wo: u64, o: u64) -> u64 {
+    let mi = m + XE_MISC;
+    store64(mi + XM_SRUN, wadd(load64(mi + XM_SRUN), 1));
+    let wn = o;
+    if load64(mi + XM_SPEND) == XE_SP_RETRY {
+        store64(mi + XM_SPEND, 0);
+        let ptr = load64(mi + XM_PTR);
+        if ptr >= XE_RN {
+            rt_fatal(92);
+            return o;
+        }
+        let ring = m + XE_RING + 32 * ptr;
+        let hr = 0;
+        if xe_zero32(ring) == 0 {
+            hr = xe_seen_find(m, ring);
+        }
+        store64(mi + XM_SHH, xe_seen_find(m, r + XR_REPLAY));
+        store64(mi + XM_SHR, hr);
+        store64(mi + XM_SHINT, 1);
+        wn = xe_tx(m, r, res, w, wo);
+        store64(mi + XM_SHINT, 0);
+    }
+    let pend = load64(mi + XM_SPEND);
+    if pend == XE_SP_DEFER {
+        let d = load64(mi + XM_SDEL);
+        if d != 0 {
+            let ho = wsub(d & 4294967295, 1);
+            let j = d >> 32;
+            if ho >= XE_SCAP || j >= XE_SCAP {
+                rt_fatal(89);
+                return wn;
+            }
+            xe_seen_drun(m, ho, j);
+        }
+        let p = load64(mi + XM_SPUTP);
+        if p >= XE_RN {
+            rt_fatal(89);
+            return wn;
+        }
+        xe_seen_put(m, m + XE_RING + 32 * p, p, load64(mi + XM_SPUTX));
+    } else if pend != 0 {
+        rt_fatal(89);                // the run again with the exact cells answers every lookup
+        return wn;
+    }
+    store64(mi + XM_SPEND, 0);
+    return wn;
 }
 
 // Prefetch the three lines of the record at r xe_tx reads (lines 0-2).
@@ -958,7 +1220,11 @@ const XE_PFR_K = 1;
             rt_fatal(98);                // a ref outside the slab
             return wo;
         }
-        wo = xe_tx(m, slab + XR_SZ * q, res + XE_RES * i, w, wo);
+        let w0 = wo;
+        wo = xe_tx(m, slab + XR_SZ * q, res + XE_RES * i, w, w0);
+        if load64(m + XE_MISC + XM_SPEND) != 0 {
+            wo = xe_seen_fix(m, slab + XR_SZ * q, res + XE_RES * i, w, w0, wo);
+        }
         k = k + 1;
     }
     return wo;
