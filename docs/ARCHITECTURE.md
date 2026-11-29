@@ -997,7 +997,9 @@ locals in registers (rbx, r12-r15, r8, r9, r11), each access weighted 2x
 per enclosing loop (a loop's condition and fuel counter count as inside
 it), and the adc/sbb carry in r11. It inlines small functions
 (`src-tl/tl0c/gen.tl`, inlining): a body of at most 128 tokens, or 256 at a
-call inside a loop (calls it inlines included), is compiled again at the
+call inside a loop or, for a @total function with a loop that at most 8
+places in the program call, at a function's own call of it when it makes
+at most two (calls it inlines included), is compiled again at the
 call site when it comes earlier in the source than the caller, so it was
 already compiled on its own and inlining cannot recurse. Arguments run once
 each, in order, into fresh slots (a lone local for a parameter the body never
