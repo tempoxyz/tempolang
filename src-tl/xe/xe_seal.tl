@@ -59,6 +59,17 @@
 // log address and as a topic word are kept in xsl_bc, so a block hashes
 // only the addresses it has not seen, 8 at a time (xsl_bpre).
 //
+// Two cores (xsl_start): a helper process forked once computes the
+// transactions trie while xsl_block's caller computes the receipts trie,
+// so a block costs the larger of the two rather than their sum. The
+// helper reads the raw transactions through the same addresses, so they
+// must lie in shared mappings made before xsl_start (admission's raw
+// arena in xe), unchanged until xsl_block returns. The two processes meet
+// on a shared control page: the caller copies the block's (address,
+// length) pairs there and posts the block's sequence number; the helper
+// answers with the root and the sequence number (futex wakes both ways).
+// Without xsl_start, xsl_block computes both tries itself.
+//
 // Budgets: each hot function carries @insns(N), N its static bound today
 // (tl0c/cost.tl: its longest path in x86-64 instructions, callees
 // included), and a comment with its target (est.), its share of the cost
@@ -161,6 +172,24 @@ var xsl_je: [u64; XSL_JN];        // job j's xsl_bc entry
 var xsl_pad: [u8; 32];
 var xsl_dg: [u8; 64];
 var xsl_ready: u64;
+
+// ---- the helper (xsl_start) ----
+// The shared region: the control words, each on its own line, then the
+// block's raw transaction addresses (XSL_S_TP) and lengths (XSL_S_TL).
+const XSL_SH = 4194304;
+const XSL_S_REQ = 0;              // the caller's request: the block's sequence number (XSL_STOP: exit)
+const XSL_S_DONE = 64;            // the helper's answer: the sequence number it finished
+const XSL_S_N = 128;              // the block's transactions
+const XSL_S_ERR = 192;            // xsl_root's result
+const XSL_S_ROOT = 256;           // the transactions root (32 bytes)
+const XSL_S_TP = 4096;
+const XSL_S_TL = 1052672;         // XSL_S_TP + 8 * XSL_MAXN
+const XSL_STOP = 4294967295;
+const XSL_E_HELPER = 4;           // the helper died: the caller computed the root itself
+var xsl_sh: u64;                  // the shared region (0: no helper)
+var xsl_hpid: u64;
+var xsl_seq: u64;
+var xsl_hroot: [u8; 32];
 
 // ---- small helpers ----
 
@@ -1326,6 +1355,150 @@ fn xsl_bflush() -> u64 {
     return 0;
 }
 
+// ---- the helper ----
+
+@trusted("xsl_sh is 0 or the XSL_SH-byte shared mapping xsl_start made (xo_map); xsl_stop and xsl_hwait (a dead helper) set it back to 0, and its callers run only while it is set; halts on 0") @span(return, XSL_SH) fn xsl_shp() -> u64 {
+    if xsl_sh == 0 {
+        return xsl_halt();
+    }
+    return xsl_sh;
+}
+
+// The helper's loop: wait for a sequence number, take the block's pairs
+// into its own arrays, compute their root (xsl_root) and answer. It dies
+// with the caller (xo_pdeath) and exits on XSL_STOP.
+fn xsl_serve(ppid: u64) -> u64 {
+    xo_pdeath(ppid);
+    let sh = xsl_shp();
+    let last = 0;
+    let it = 0;
+    while it < 18446744073709551615 fuel 18446744073709551615 {
+        it = it + 1;
+        let r = load64(sh + XSL_S_REQ);
+        if r == last {
+            xo_wait(sh + XSL_S_REQ, r, 100000000);
+        } else if r == XSL_STOP {
+            xo_exit(0);
+        } else {
+            let n = load64(sh + XSL_S_N);
+            let e = XSL_E_N;
+            if n <= XSL_MAXN {
+                let tp = mpt_sl(sh, XSL_SH, XSL_S_TP, 8 * XSL_MAXN);
+                let tl = mpt_sl(sh, XSL_SH, XSL_S_TL, 8 * XSL_MAXN);
+                let k = 0;
+                while k < n && k < XSL_MAXN fuel XSL_MAXN {
+                    xsl_tp[k] = load64(tp + 8 * k);
+                    xsl_tl[k] = load64(tl + 8 * k);
+                    k = k + 1;
+                }
+                e = xsl_root(n, bufaddr(xsl_hroot));
+            }
+            xsl_cp32(sh + XSL_S_ROOT, bufaddr(xsl_hroot));
+            store64(sh + XSL_S_ERR, e);
+            store64(sh + XSL_S_DONE, r);
+            xo_wake(sh + XSL_S_DONE, 1);
+            last = r;
+        }
+    }
+    return 0;
+}
+
+// Fork the helper (after xsl_init, and after every mapping the raw
+// transactions will lie in): 0, or 1 when a helper runs already or the
+// fork fails (xsl_block then computes both tries itself).
+fn xsl_start() -> u64 {
+    if xsl_sh != 0 || xsl_ready == 0 {
+        return 1;
+    }
+    xsl_sh = xo_map(XSL_SH, 0);
+    let sh = xsl_shp();
+    store64(sh + XSL_S_REQ, 0);
+    store64(sh + XSL_S_DONE, 0);
+    xsl_seq = 0;
+    let me = xo_getpid();
+    let pid = xo_fork();
+    if pid == 0 {
+        xsl_serve(me);
+        xo_exit(0);
+    }
+    if xo_bad(pid) == 1 {
+        xsl_sh = 0;
+        return 1;
+    }
+    xsl_hpid = pid;
+    return 0;
+}
+
+// Stop the helper and reap it (xsl_block computes both tries again).
+fn xsl_stop() -> u64 {
+    if xsl_sh == 0 {
+        return 0;
+    }
+    let sh = xsl_shp();
+    store64(sh + XSL_S_REQ, XSL_STOP);
+    xo_wake(sh + XSL_S_REQ, 1);
+    xo_reap(xsl_hpid);
+    xsl_sh = 0;
+    xsl_hpid = 0;
+    return 0;
+}
+
+// Post block n's pairs to the helper: its sequence number. The pairs are
+// overwritten only once the helper answered the last post (a block
+// refused after its post leaves that answer unread).
+fn xsl_hpost(n: u64) -> u64 {
+    let sh = xsl_shp();
+    if n > XSL_MAXN {
+        return xsl_halt();
+    }
+    if xsl_seq != 0 && load64(sh + XSL_S_DONE) != xsl_seq {
+        if xsl_hwait(xsl_seq, bufaddr(xsl_hroot)) == XSL_E_HELPER {
+            return 0;
+        }
+    }
+    let tp = mpt_sl(sh, XSL_SH, XSL_S_TP, 8 * XSL_MAXN);
+    let tl = mpt_sl(sh, XSL_SH, XSL_S_TL, 8 * XSL_MAXN);
+    let k = 0;
+    while k < n && k < XSL_MAXN fuel XSL_MAXN {
+        store64(tp + 8 * k, xsl_tp[k]);
+        store64(tl + 8 * k, xsl_tl[k]);
+        k = k + 1;
+    }
+    store64(sh + XSL_S_N, n);
+    xsl_seq = wadd(xsl_seq, 1);
+    if xsl_seq >= XSL_STOP {
+        xsl_seq = 1;
+    }
+    // the pairs and n before the sequence number (x86 keeps stores in order)
+    store64(sh + XSL_S_REQ, xsl_seq);
+    xo_wake(sh + XSL_S_REQ, 1);
+    return xsl_seq;
+}
+
+// The helper's answer to sequence number q into out: xsl_root's result;
+// XSL_E_HELPER when the helper died (the caller computes the root then).
+@span(out, 32) fn xsl_hwait(q: u64, out: u64) -> u64 {
+    let sh = xsl_shp();
+    let it = 0;
+    while it < 18446744073709551615 fuel 18446744073709551615 {
+        let d = load64(sh + XSL_S_DONE);
+        if d == q {
+            xsl_cp32(out, sh + XSL_S_ROOT);
+            return load64(sh + XSL_S_ERR);
+        }
+        if it > 64 {
+            xo_wait(sh + XSL_S_DONE, d, 10000000);
+            if it % 64 == 0 && xo_wait4(xsl_hpid, 1) == xsl_hpid {
+                xsl_sh = 0;
+                xsl_hpid = 0;
+                return XSL_E_HELPER;
+            }
+        }
+        it = it + 1;
+    }
+    return XSL_E_HELPER;
+}
+
 // ---- a block ----
 
 // a's bits (w 3: as a log address, 4: as a topic word) when its entry
@@ -1590,6 +1763,10 @@ fn xsl_val(k: u64, p: u64, l: u64) -> u64 {
     } else if n > XSL_MAXN {
         e = XSL_E_N;
     }
+    let q = 0;
+    if e == 0 && n > 0 && xsl_sh != 0 {
+        q = xsl_hpost(n);
+    }
     if e == 0 {
         e = xsl_prep(n);
     }
@@ -1599,8 +1776,17 @@ fn xsl_val(k: u64, p: u64, l: u64) -> u64 {
     } else if e == 0 {
         e = xsl_shape(n);
         if e == 0 {
-            xsl_hash(0, out);
             xsl_hash(1, mpt_sl(out, 320, 32, 32));
+            if q != 0 {
+                e = xsl_hwait(q, out);
+                if e == XSL_E_HELPER {
+                    e = 0;
+                    q = 0;
+                }
+            }
+            if q == 0 {
+                xsl_hash(0, out);
+            }
         }
     }
     rlp_copy(mpt_sl(out, 320, 64, 256), bufaddr(xsl_bl), 256);

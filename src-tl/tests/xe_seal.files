@@ -10,5 +10,6 @@ node/hex.tl
 lib/mem.tl
 node/rlp.tl
 xe/xe_rec.tl
+xe/xe_sys.tl
 xe/xe_seal.tl
 tests/xe_seal.tl

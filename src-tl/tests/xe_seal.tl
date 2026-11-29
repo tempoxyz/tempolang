@@ -12,7 +12,8 @@
 //                        255, 256, 1000, 40000 and 24 random n, value sizes
 //                        random (1 to 400 bytes, a quarter under 32), and
 //                        of every n to 300 with values of 1 or 2 bytes (inline leaves and branches)
-//   xe_seal 2 SEED N M   hot blocks: random hot transactions (M percent
+//   xe_seal 2 SEED N M H hot blocks (H 1: with the helper, xsl_start):
+//                        random hot transactions (M percent
 //                        transferWithMemo, default 55; reverts, zero
 //                        fees, 4 tokens, 3,000 accounts) with every
 //                        tenth one a generic receipt (xsl_put_gen), blocks
@@ -24,6 +25,8 @@
 //   xe_seal 4 N SEED R M the microbenchmark: N hot transactions (M percent
 //                        transferWithMemo, default 55; a 190-byte transfer,
 //                        a 222-byte memo transfer, 2,000 accounts), xsl_block cold, then
+//                        wall time without and with the helper (wall, wall2; cpu2 this
+//                        process's CPU with it), then
 //                        warm R times, the transactions root alone, and the
 //                        reference path (mpt.tl ordered tries, imp_receipt_enc's
 //                        encoding and imp_logs_bloom); prints ns per transaction
@@ -88,6 +91,12 @@ fn xt_num(i: u64, def: u64) -> u64 {
         j = j + 1;
     }
     return v;
+}
+
+var xt_tw: [u8; 16];
+@trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte xt_tw; nanoseconds") fn xt_wall() -> u64 {
+    syscall6(228, 1, bufaddr(xt_tw), 0, 0, 0, 0);
+    return load64(bufaddr(xt_tw)) * 1000000000 + load64(bufaddr(xt_tw) + 8);
 }
 
 @trusted("raw syscall: clock_gettime(CLOCK_PROCESS_CPUTIME_ID) into its own 16-byte xt_ts; this process's CPU time in nanoseconds (the bench is single-threaded, and CPU time leaves out time other processes take)") fn xt_now() -> u64 {
@@ -756,7 +765,42 @@ fn xt_mode2(big: u64) -> u64 {
 }
 
 var xt_cum: [u64; XT_MAXN];
-var xt_mpct: u64;                 // the share of transferWithMemo, percent
+var xt_mpct: u64;
+var xt_save: [u8; 320];
+var xt_cpu2: u64;                 // with the helper: this process's CPU a block, the best run
+
+// The best of reps blocks' wall time (the block xt_mkblock put, again),
+// with the helper (h 1: xsl_start first, xsl_stop after) or without.
+@trusted("test driver: clock differences and the records xt_mkblock wrote") fn xt_bwall(n: u64, reps: u64, h: u64) -> u64 {
+    if h == 1 && xsl_start() != 0 {
+        xt_fail(42, n, 0);
+    }
+    let best = 0;
+    let r = 0;
+    while r < reps fuel 1000 {
+        let k = 0;
+        while k < n && k < XT_MAXN fuel XT_MAXN {
+            xsl_put(k, xt_p(xt_off[k], xt_len[k]), xt_len[k], xt_p(XT_RECB + XR_SZ * k, XR_SZ), xt_st[k], xt_gas[k], xt_fee[k]);
+            k = k + 1;
+        }
+        let a = xt_wall();
+        let c = xt_now();
+        xsl_block(n, bufaddr(xt_out));
+        let b = xt_wall();
+        let d = xt_now();
+        if best == 0 || b - a < best {
+            best = b - a;
+            if h == 1 {
+                xt_cpu2 = d - c;
+            }
+        }
+        r = r + 1;
+    }
+    if h == 1 {
+        xsl_stop();
+    }
+    return best;
+}                 // the share of transferWithMemo, percent
 var xt_ks: [u64; 4096];
 var xt_kl: [u64; 4096];
 var xt_kd: [u64; 4096];
@@ -832,6 +876,14 @@ fn xt_cum_of(k: u64) -> u64 {
         }
         r = r + 1;
     }
+    // wall time a block, without the helper, then with it (xsl_start): the
+    // same roots and bloom
+    let w1 = xt_bwall(n, reps, 0);
+    rlp_copy(bufaddr(xt_save), o, 320);
+    let w2 = xt_bwall(n, reps, 1);
+    if xt_eq(bufaddr(xt_save), o, 320) != 1 {
+        xt_fail(41, n, 0);
+    }
     let bt = 0;
     r = 0;
     while r < reps fuel 1000 {
@@ -902,6 +954,9 @@ fn xt_cum_of(k: u64) -> u64 {
     put_s4(' ', 'c', 'o', 'l'); put_s4('d', '_', 'n', 's'); put_s4('_', 't', 'x', '='); put_num((t1 - t0) / n);
     put_s4(' ', 'b', 'l', 'o'); put_s4('c', 'k', '_', 'n'); put_s4('s', '_', 't', 'x'); put('='); put_num(best / n);
     put_s4(' ', 't', 'x', 'r'); put_s4('o', 'o', 't', '_'); put_s4('n', 's', '_', 't'); put_s4('x', '=', 0, 0); put_num(bt / n);
+    put_s4(' ', 'w', 'a', 'l'); put_s4('l', '_', 'n', 's'); put_s4('_', 't', 'x', '='); put_num(w1 / n);
+    put_s4(' ', 'w', 'a', 'l'); put_s4('l', '2', '_', 'n'); put_s4('s', '_', 't', 'x'); put('='); put_num(w2 / n);
+    put_s4(' ', 'c', 'p', 'u'); put_s4('2', '_', 'n', 's'); put_s4('_', 't', 'x', '='); put_num(xt_cpu2 / n);
     put_s4(' ', 'p', 'r', 'e'); put_s4('p', '_', 'n', 's'); put_s4('_', 't', 'x', '='); put_num(bp / n);
     put_s4(' ', 'r', 'c', 'r'); put_s4('o', 'o', 't', '_'); put_s4('n', 's', '_', 't'); put_s4('x', '=', 0, 0); put_num(bh / n);
     put_s4(' ', 'r', 'e', 'n'); put_s4('c', '_', 'n', 's'); put('='); put_num(be / n);
@@ -926,7 +981,8 @@ fn main() -> u64 {
     let mode = xt_num(1, 1);
     keccak_use_jit();
     mpt_init();
-    xt_pool = nd_mmap(XT_POOL);
+    // shared: a helper (xsl_start) reads the raw transactions here too
+    xt_pool = nd_mmap_shared(XT_POOL);
     let seed = xt_num(2, 1);
     if mode == 4 {
         seed = xt_num(3, 1);
@@ -960,7 +1016,11 @@ fn main() -> u64 {
         xt_mode1();
     } else if mode == 2 {
         xt_mpct = xt_num(4, 55);
+        if xt_num(5, 0) == 1 && xsl_start() != 0 {
+            xt_fail(50, 0, 0);
+        }
         xt_mode2(xt_num(3, 40000));
+        xsl_stop();
     } else if mode == 3 {
         xt_mode3();
         return 0;
