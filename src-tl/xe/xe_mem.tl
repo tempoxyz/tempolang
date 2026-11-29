@@ -124,7 +124,7 @@ fn xm_node(id: u64, node: u64) -> u64 {
 }
 
 // Region id's n bytes (n at most its planned size).
-@insns(37) @trusted("xm_base is 0 or xm_open's shared mapping of xm_size + pad bytes rounded up to the pad (its only assignment, never unmapped), so xm_size bytes from it are mapped; id is checked below XM_RMAX and planned, n checked at most its planned length, and every planned region lies inside xm_total <= xm_size bytes (xm_plan), so the n bytes at xm_base + its offset are mapped; halts otherwise") @span(return, n) fn xm_at(id: u64, n: u64) -> u64 {
+@insns(36) @trusted("xm_base is 0 or xm_open's shared mapping of xm_size + pad bytes rounded up to the pad (its only assignment, never unmapped), so xm_size bytes from it are mapped; id is checked below XM_RMAX and planned, n checked at most its planned length, and every planned region lies inside xm_total <= xm_size bytes (xm_plan), so the n bytes at xm_base + its offset are mapped; halts otherwise") @span(return, n) fn xm_at(id: u64, n: u64) -> u64 {
     if xm_base == 0 || id >= XM_RMAX {
         exit(XM_HALT);
     }
@@ -249,13 +249,13 @@ fn xm_attach_all() -> u64 {
 // Budgets: the meter's own code per block (getrusage's kernel side is not
 // counted), once per block, not per transaction. The largest bound over
 // the builds that link it (xe_r3's addresses its globals with longer code).
-@insns(50) @total fn xm_fault_begin() -> u64 {
+@insns(49) @total fn xm_fault_begin() -> u64 {
     xm_f0 = xo_faults();
     return 0;
 }
 
 // The block's faults; a steady-state block with any counts as bad.
-@insns(73) @total fn xm_fault_end() -> u64 {
+@insns(72) @total fn xm_fault_end() -> u64 {
     let d = wsub(xo_faults(), xm_f0);
     xm_flast = d;
     xm_fsum = wadd(xm_fsum, d);
