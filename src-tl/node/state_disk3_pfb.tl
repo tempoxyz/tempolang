@@ -495,7 +495,7 @@ fn d3pf_tick() -> u64 {
         return 0;
     }
     if d3pf_may() == 0 && d3pf_kpf != 0 && d3r_on == 1 && d3c_kid == 1 {
-        return d3pf_rd_txs(t0, n, senders, need, coinbase);
+        return d3pf_rd_txs(t0, 0, n, senders, need, coinbase);
     }
     if d3pf_on == 0 || d3pf_may() == 0 {
         return 0;
@@ -843,8 +843,8 @@ fn d3pf_aline() -> u64 {
 
 
 // --- a forked child's block-begin read ahead (TL_D3_KPF) -------------------------
-// The build child (node/state_disk3_kid.tl; not a verifier worker, which runs
-// a share of the block) is a forked reader: it never fills the table, and
+// The build child and the streamed verify's child (node/state_disk3_kid.tl;
+// not a verifier worker, which runs a share of the block) is a forked reader: it never fills the table, and
 // its block began with no read ahead (the validator's d3_prefetch fills the
 // table, which a reader may not). So at its block's begin it derives the
 // block's keys as d3pf_txs does (the nonce ring and seen keys aside: the
@@ -869,7 +869,10 @@ fn d3pf_aline() -> u64 {
     return 0;
 }
 
-@span(coinbase, 20) fn d3pf_rd_txs(t0: u64, n: u64, senders: u64, need: u64, coinbase: u64) -> u64 {
+// Transactions k0..n of the block whose first pool slot is t0 (the build
+// child: all at its begin; the streamed verify's child: each batch as its
+// parts place it, node/state_disk3_pftx.tl d3pf_grow).
+@span(coinbase, 20) fn d3pf_rd_txs(t0: u64, k0: u64, n: u64, senders: u64, need: u64, coinbase: u64) -> u64 {
     d3pf_rinit();
     // its pages stay out of v2's page cache (the validator's pages, copied
     // on write here) and the side table is asked key by key at a miss
@@ -879,7 +882,7 @@ fn d3pf_aline() -> u64 {
     v3k_nres = 1;
     v3k_reset();
     v3k_block_fees(coinbase, v3k_c20(0x20c00000, 0));
-    let k = 0;
+    let k = k0;
     while k < n && k < 65536 fuel 65536 {
         if need == 0 || pf_r8(d3pf_need(need, k), 1, 0) == 0 {
             v3k_from_tx(wadd(t0, k), d3pf_snd(senders, k));
