@@ -121,11 +121,15 @@ var v2l_rscan: u64;               // 1: a reader that keeps no union (v2l_rd_sca
 
 // --- the shared regions ----------------------------------------------------------
 
-@trusted("raw syscall: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it") @span(return, n) fn v2l_shm(n: u64) -> u64 {
+// The index's regions ask for huge pages, as v3t_shm's do: fork(2) copies no
+// page tables of shared memory, so every forked reader (the mempool process,
+// the build and verify children) faults at its first touch of each page;
+// where the host's shmem honours MADV_HUGEPAGE (shmem_enabled advise, the
+// harness's TL_SHMEM_THP) a fault maps 2 MiB. Maps under 2 MiB stay as they are.
+@trusted("raw syscalls: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it; then, for n of 2 MiB or more, madvise(p, n, MADV_HUGEPAGE) of that mapping, its result ignored") @span(return, n) fn v2l_shm(n: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
-    if slt(p, 0) == 1 || p == 0 {
-        exit(78);
-    }
+    if slt(p, 0) == 1 || p == 0 { exit(78); }
+    if n >= 2097152 { syscall6(28, p, n, 14, 0, 0, 0); }
     return p;
 }
 
