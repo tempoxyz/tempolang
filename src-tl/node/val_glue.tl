@@ -5787,7 +5787,7 @@ session Build {
     Selected -> by vgl_pr_end;
 }
 @span(parent, 32) fn vgl_pr_begin(parent: u64, view: u64, ts_ms: u64) -> Selected { return pr_begin(parent, view, ts_ms); }
-@span(parent, 32, out, 32) fn vgl_pr_end(b: Selected, parent: u64, view: u64, out: u64) -> u64 { return pr_end(b, parent, view, out); }
+@after(pr_fee_own) @span(parent, 32, out, 32) fn vgl_pr_end(b: Selected, parent: u64, view: u64, out: u64) -> u64 { return pr_end(b, parent, view, out); }
 @trusted("node/snap.tl's snap_write (@legacy, not checked yet)") fn vgl_snap_write(epoch_len: u64) -> u64 { return snap_write(epoch_len); }
 @trusted("store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { vt_settle(VT_DS_SLOAD); return state_sload(addr20, slot32, out32); }
 @trusted("node/val_rpc.tl's vr_anchor (@legacy, not checked yet)") fn vgl_vr_anchor(raw: u64, n: u64) -> u64 { return vr_anchor(raw, n); }

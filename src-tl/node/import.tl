@@ -21,8 +21,9 @@
 //   imp_execute        senders, execution, gas used sum, receipts root, logs
 //                      bloom and state root through the iface.tl hooks.
 //
-// The consensus context (epoch, view, parent_view, proposer) is not checked:
-// TempoConsensus's header validation does not look at it.
+// The consensus context (epoch, view, parent_view, proposer) is not checked
+// by the header checks: TempoConsensus's header validation does not look at
+// it. From T14 the executor reads its proposer (imp_benef_check).
 // Build after rt, hex, keccak, rlp, codec, tempo and node/iface.tl.
 
 // Result codes (0 = ok). Labels in the driver follow this order.
@@ -60,7 +61,8 @@ const E_GENESIS = 31;     // block 0 differs from the chainspec genesis
 const E_GENESIS_STATE = 32; // block 0's state root differs from the alloc's
 const E_INCENTIVE_GAS = 33; // T4+: a tx spilled past the non-shared or general (non-payment) gas budget
 const E_DKG_OUTCOME = 34;   // T15+: a boundary block's DKG outcome differs from the parent state
-const E_COUNT = 35;
+const E_BENEFICIARY = 35;   // T14+: the beneficiary is not the proposer's ValidatorConfigV2 fee recipient
+const E_COUNT = 36;
 // imp_execute: a hook the stage needs is still a stub.
 const U_SENDER = 101;
 const U_STATE = 102;
@@ -103,6 +105,7 @@ const HF_T1 = 2;
 const HF_T4 = 8;
 const HF_T7 = 11;
 const HF_T13 = 17;
+const HF_T14 = 18;
 const HF_N = 20;
 const HF_TOP = HF_N - 1;              // imp_hf_at's highest fork index
 const HF_NEVER = 0xffffffffffffffff;   // not scheduled
@@ -1401,6 +1404,8 @@ var imp_lane_sys: u64;
 var imp_lane_np_gas_max: u64;
 var imp_lane_incentive: u64;  // blocks that used the incentive section
 var imp_dkg_checked: u64;     // T15 boundary outcomes compared and matched
+var imp_fr_checked: u64;      // T14+ blocks whose beneficiary matched their proposer's fee recipient
+var imp_fr: [u8; 32];         // imp_benef_check: the proposer's fee recipient (20)
 
 // 20 bytes at a start with the TIP-20 prefix 0x20c0 || 10 zero bytes
 // (a word and two bytes: a fixed cost).
@@ -6092,6 +6097,35 @@ const IMP_HX_BYTES = 2752512;    // IMP_MAX_TX * HD_HX
 }
 
 
+// crates/evm/src/block.rs apply_pre_execution_changes (T14): a block whose
+// header carries a consensus context (every proposed block: consensus
+// refuses one without) names as its beneficiary the fee recipient
+// ValidatorConfigV2 holds for the context's proposer key in the parent
+// state (node/dkg.tl dkg_fee_recipient). 0 when it does or the header has
+// no context (from T14 a tl proposer without a proposer key writes none:
+// node/propose.tl pr_block_w); E_BENEFICIARY
+// when it does not or the proposer has no record (or V2 storage the Rust
+// read refuses); U_STATE when a read is unavailable.
+fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
+    if pool_l(hdr) <= H_CTX {
+        return 0;
+    }
+    let pk = fld(fld(hdr, H_CTX), 3);
+    let bf = fld(imp_inner(hdr), I_BENEFICIARY);
+    if pool_l(pk) != 32 || pool_l(bf) != 20 {
+        return E_BENEFICIARY;
+    }
+    let r = dkg_fee_recipient(num, pool_span(pk, 32), mem_sl(bufaddr(imp_fr), 32, 0, 20));
+    if r == DKG_UNAVAILABLE {
+        return U_STATE;
+    }
+    if r != 0 || mem_eq(pool_span(bf, 20), bufaddr(imp_fr), 20) == 0 {
+        return E_BENEFICIARY;
+    }
+    imp_fr_checked = wadd(imp_fr_checked, 1);
+    return 0;
+}
+
 @roots(report) fn imp_execute1(blk: u64) -> u64 {
     // A block that failed after trie_begin left its receipts trie open:
     // close it so trie nesting stays balanced.
@@ -6264,9 +6298,16 @@ const IMP_HX_BYTES = 2752512;    // IMP_MAX_TX * HD_HX
     if imp_st_begin(num, proot) != IF_OK {
         return U_STATE;
     }
-    // apply_pre_execution_changes: from T15 a boundary block's DKG outcome
-    // must match ValidatorConfigV2 in the parent state (node/dkg.tl), read
-    // before any of the block's writes.
+    // apply_pre_execution_changes: from T14 the beneficiary of a block with
+    // a consensus context must be its proposer's fee recipient, then from
+    // T15 a boundary block's DKG outcome must match ValidatorConfigV2; both
+    // read the parent state (node/dkg.tl) before any of the block's writes.
+    if hf >= HF_T14 {
+        let bc = imp_benef_check(hdr, num);
+        if bc != 0 {
+            return bc;
+        }
+    }
     if hf >= HF_T15 {
         let el = if_epoch_len;
         if el == 0 {

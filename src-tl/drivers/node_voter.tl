@@ -261,9 +261,10 @@ fn kv(k: u64, v: u64) -> u64 {
     // extra data (and its transactions in the mempool) must be the same
     // block. (not for a held block: our own proposal would be the same
     // block, verified)
-    // A block without a consensus context (a --dev chain's) cannot come
-    // out the same: there the proposal must carry the block's transactions,
-    // in its order (nocontext_same of nocontext_tried).
+    // A block without a consensus context (a --dev chain's) came out the
+    // same only from T14 (no proposer key: no context, node/propose.tl
+    // pr_block_w); the proposal must carry the block's transactions, in its
+    // order, either way (nocontext_same of nocontext_tried).
     if num % 4 != 1 && vt_decode(raw, len) == 0 && pool_l(fld(0, 0)) >= 4 {
         let hdr = fld(0, 0);
         let hasc = pool_l(hdr) >= 5;

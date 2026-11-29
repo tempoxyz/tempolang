@@ -269,7 +269,7 @@ fn xpp_close() -> u64 {
 }
 
 // The TempoHeader item at xpp_p (node/propose.tl pr_block's).
-@span(sr, 32, txr, 32, rr, 32, bl, 256) fn xpp_header(ts_ms: u64, view: u64, sr: u64, txr: u64, rr: u64, bl: u64, gas: u64) -> u64 {
+@after(pr_fee_own) @span(sr, 32, txr, 32, rr, 32, bl, 256) fn xpp_header(ts_ms: u64, view: u64, sr: u64, txr: u64, rr: u64, bl: u64, gas: u64) -> u64 {
     let ts = ts_ms / 1000;
     let gl = imp_p_gas_limit;
     let f = imp_hf_at(ts);
@@ -305,12 +305,15 @@ fn xpp_close() -> u64 {
     xpp_str(bufaddr(xpp_zero), 32);   // parent beacon block root
     xpp_str(bufaddr(xpp_rh), 32);     // requests hash
     xpp_close();
-    xpp_open();                      // consensus context
-    xpp_u64(vt_ctx_epoch);
-    xpp_u64(view);
-    xpp_u64(vt_ctx_pview);
-    xpp_str(bufaddr(vt_ctx_leader), 32);
-    xpp_close();
+    // consensus context; from T14 none without a proposer key (node/propose.tl pr_block_w)
+    if f < HF_T14 || hd_iszero(bufaddr(vt_ctx_leader), 32) == 0 {
+        xpp_open();
+        xpp_u64(vt_ctx_epoch);
+        xpp_u64(view);
+        xpp_u64(vt_ctx_pview);
+        xpp_str(bufaddr(vt_ctx_leader), 32);
+        xpp_close();
+    }
     xpp_close();
     return 0;
 }
@@ -390,7 +393,7 @@ fn xpp_item(r: u64) -> u64 {
 // state at the parent: node/propose.tl pr_at_parent), with these roots,
 // bloom and gas used, into xpp_buf: its length (xpp_len), the header item at
 // xpp_hoff (xpp_hlen bytes).
-@span(sr, 32, txr, 32, rr, 32, bl, 256) fn xpp_block(ts_ms: u64, view: u64, sr: u64, txr: u64, rr: u64, bl: u64, gas: u64) -> u64 {
+@after(pr_fee_own) @span(sr, 32, txr, 32, rr, 32, bl, 256) fn xpp_block(ts_ms: u64, view: u64, sr: u64, txr: u64, rr: u64, bl: u64, gas: u64) -> u64 {
     let n = xpp_n;
     if n > PR_MAXTX {
         rt_fatal(70);
@@ -546,7 +549,7 @@ fn xpp_hints(b: u64) -> u64 {
 // the kernel ran (src-tl/xe/xe_x3.tl x3_hot): the block executed here is
 // the rest (the general segment), the import writing the hot segment and
 // putting its receipts first (xe_hot_put).
-@grant(decode) fn xpp_exec_once(ts_ms: u64, view: u64, first: u64) -> u64 {
+@after(pr_fee_own) @grant(decode) fn xpp_exec_once(ts_ms: u64, view: u64, first: u64) -> u64 {
     let b = x3_base();
     if b > xpp_n {
         return U_CAP;
@@ -648,7 +651,7 @@ fn xpp_result(kept: u64, k: u64) -> u64 {
 // XPP_ROUNDS times; each time again on the state at the parent, nanc
 // unfinalized ancestors under it). 0 when it failed whole (xpp_code; its
 // refs back to the queue's head).
-@grant(decode) fn xe_exec_run(b: XeSelected, ts_ms: u64, view: u64, nanc: u64) -> XeExecuted {
+@after(pr_fee_own) @grant(decode) fn xe_exec_run(b: XeSelected, ts_ms: u64, view: u64, nanc: u64) -> XeExecuted {
     let t0 = imp_now_us();
     xpp_dirty = 0;
     xpp_l_struck = 0;
@@ -750,7 +753,7 @@ fn xpp_txroot() -> u64 {
 // Seal: 1 with the digest at out, the block kept as a verified candidate
 // on parent; else 0 (vt_propose_code).
 @budget(stage=xe_seal, us_tx=1.5, ratchet=20, field=P.seal_us, per=P.t)
-@grant(decode) @span(parent, 32, out, 32) fn xe_seal_block(b: XeExecuted, parent: u64, ts_ms: u64, view: u64, out: u64) -> XeSealed {
+@after(pr_fee_own) @grant(decode) @span(parent, 32, out, 32) fn xe_seal_block(b: XeExecuted, parent: u64, ts_ms: u64, view: u64, out: u64) -> XeSealed {
     let t0 = imp_now_us();
     mem_copy(bufaddr(xpp_sr), imp_root_m(), 32);
     mem_copy(bufaddr(xpp_rr), imp_b_rroot_m(), 32);
@@ -1033,7 +1036,7 @@ fn xfn_back(i: u64) -> u64 {
     xpp_l_fed = xe_src_v0_feed(0);
     xpp_l_feed = wsub(imp_now_us(), tf);
     pr_stg[PR_G_CLS] = xpp_l_feed;
-    let nanc = pr_at_parent(parent);
+    let nanc = pr_at_parent(parent, ts_ms);    // and the beneficiary from T14 (pr_fee_own)
     if nanc == VT_NONE {
         return xpp_fail(vt_propose_code);
     }

@@ -52,8 +52,11 @@ SL='$1=="S"&&substr($3,3)=='
 "$OUT/dkg" < $D/parse.txt >> "$OUT/actual" || echo "parse exited $?" >> "$OUT/actual"
 
 # The check inside the importer: mainnet block 48859199 (import/, fetch.sh
-# PRE=1 FROM=1 plus the VCv2 slots above, with K lines scheduling T14 and
-# T15 at 0) through drivers/node_import.tl. The real outcome passes
+# PRE=1 FROM=1 plus the VCv2 slots above and its proposer's pubkey_to_index
+# entry and record at 48859198, which T14's beneficiary check reads first
+# (node/import.tl imp_benef_check: the block's beneficiary is that record's
+# fee recipient), with K lines scheduling T14 and T15 at 0) through
+# drivers/node_import.tl. The real outcome passes
 # (dkg_checked=1; the block's gas then differs, since T14/T15 execution rules
 # do not apply to a T13 block), and the header and state mutations reject
 # with dkg_outcome before any tx runs.

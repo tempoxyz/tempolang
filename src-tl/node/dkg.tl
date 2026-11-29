@@ -932,3 +932,142 @@ fn dkg_rawload(d: u64, a: u64) -> u64 {
     }
     return DKG_OK;
 }
+
+// ---- the proposer's fee recipient (T14) -------------------------------------
+//
+// tempoxyz/tempo crates/evm/src/common.rs proposer_fee_recipient. From T14
+// crates/evm/src/block.rs apply_pre_execution_changes refuses a block with
+// a consensus context whose beneficiary is not this for its proposer, or
+// whose proposer has none ("proposer .. has no ValidatorConfigV2 entry"),
+// before the boundary outcome check; crates/payload/builder
+// maybe_override_fee_recipient makes it the builder's beneficiary.
+// ValidatorConfigV2 in the parent state of block number: slot 0 says
+// initialized (byte 11) at a height (bytes 3..10) at or below number - 1,
+// else none; pubkey_to_index[pk32] (slot 3, a Mapping<B256, u64>: a full
+// slot at keccak(pk32 || pad(3)), 1-indexed, 0 none) names the record at
+// keccak(pad(1)) + 6 (index - 1), read unchecked as read_validator_at reads
+// it in a release build. The Rust record read decodes the whole record, so
+// its strings (+2 ingress, +3 egress) are decoded as dkg_load_str decodes
+// them; the fee recipient is +4's bytes 12..31.
+// dkg_fee_recipient(number, pk32, out20): 0 with the fee recipient at
+// out20, DKG_NONE when V2 is not initialized at the parent or pk32 has no
+// record, DKG_REJECT (dkg_reason DKG_R_STATE) for storage the Rust read
+// refuses, DKG_UNAVAILABLE when a read answered IF_UNAVAILABLE or a string
+// is past DKG_STRCAP. Reads only state_sload (no BLS or ed25519 setup).
+
+const DKG_NONE = 3;
+var dkg_v2_inited: u64;
+var dkg_mk: [u8; 64];            // pk32 || pad(3): pubkey_to_index's key preimage
+
+@once fn dkg_v2_init() -> u64 {
+    if dkg_v2_inited == 1 {
+        return 0;
+    }
+    dkg_v2_inited = 1;
+    dkg_a[0] = 204;
+    dkg_a[1] = 204;
+    dkg_a[2] = 204;
+    dkg_a[3] = 204;
+    dkg_a[19] = 1;
+    dkg_u64_32(dkg_w(0), 1);
+    keccak256(dkg_w(0), 32, bufaddr(dkg_vbase));
+    return 0;
+}
+
+// The pubkey_to_index slot of pk32 into out32.
+@span(pk32, 32, out32, 32) fn dkg_pk_slot(pk32: u64, out32: u64) -> u64 {
+    let m = bufaddr(dkg_mk);
+    hd_copy(m, pk32, 32);
+    dkg_u64_32(mem_sl(m, 64, 32, 32), 3);
+    keccak256(m, 64, out32);
+    return 0;
+}
+
+@span(pk32, 32, out20, 20) fn dkg_fee_recipient(number: u64, pk32: u64, out20: u64) -> u64 {
+    dkg_v2_init();
+    dkg_reason = 0;
+    dkg_cap = 0;
+    let s = dkg_w(0);
+    let v = dkg_w(1);
+    dkg_u64_32(s, 0);
+    let r = dkg_sload(s, v);
+    if r != 0 {
+        return r;
+    }
+    if load8(v + 11) == 0 {
+        return DKG_NONE;
+    }
+    let parent = 0;
+    if number > 0 {
+        parent = number - 1;
+    }
+    if np_be(v + 3, 8) > parent {
+        return DKG_NONE;
+    }
+    dkg_pk_slot(pk32, s);
+    r = dkg_sload(s, v);
+    if r != 0 {
+        return r;
+    }
+    if dkg_zero(v, 24) == 0 {
+        dkg_reason = DKG_R_STATE;
+        return DKG_REJECT;
+    }
+    let idx1 = np_be(v + 24, 8);
+    if idx1 == 0 {
+        return DKG_NONE;
+    }
+    // keccak(pad(1)) + 6 (index - 1) over 256 bits, as the Rust slot math
+    let b = dkg_w(2);
+    hd_copy(b, bufaddr(dkg_vbase), 32);
+    let k = 0;
+    while k < 6 fuel 6 {
+        dkg_add(b, b, idx1 - 1);
+        k = k + 1;
+    }
+    dkg_add(s, b, 2);
+    r = dkg_load_str(s, bufaddr(dkg_in));
+    if r != 0 {
+        return r;
+    }
+    dkg_add(s, b, 3);
+    r = dkg_load_str(s, bufaddr(dkg_eg));
+    if r != 0 {
+        return r;
+    }
+    dkg_add(s, b, 4);
+    r = dkg_sload(s, v);
+    if r != 0 {
+        return r;
+    }
+    hd_copy(out20, mem_sl(v, 32, 12, 20), 20);
+    return 0;
+}
+
+// The public key of ValidatorConfigV2's first record (validators[0] +0)
+// into out32: 0, 1 when V2 is not initialized or has no record, else
+// DKG_UNAVAILABLE. The offline builder (drivers/node_build.tl) proposes as
+// it on a T14 chain, where a block must name a registered proposer.
+@span(out32, 32) fn dkg_first_key(out32: u64) -> u64 {
+    dkg_v2_init();
+    let s = dkg_w(0);
+    let v = dkg_w(1);
+    dkg_u64_32(s, 0);
+    if dkg_sload(s, v) != 0 {
+        return DKG_UNAVAILABLE;
+    }
+    if load8(v + 11) == 0 {
+        return 1;
+    }
+    dkg_u64_32(s, 1);
+    if dkg_sload(s, v) != 0 {
+        return DKG_UNAVAILABLE;
+    }
+    if dkg_zero(v, 32) == 1 {
+        return 1;
+    }
+    if dkg_sload(bufaddr(dkg_vbase), out32) != 0 {
+        return DKG_UNAVAILABLE;
+    }
+    return 0;
+}

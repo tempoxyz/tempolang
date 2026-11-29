@@ -60,7 +60,7 @@ var c_ok: [u64; N_CANARY];
 var c_expect: [u64; N_CANARY];
 
 // Result code k's name (import.tl E_* order; 0 = ok).
-var clbl: [u8; 512] = "ok millis shared_gas general_gas extra gas_used gas_limit_max base_fee_missing difficulty nonce ommers_hash wd_root_missing blob_fields parent_hash number gas_limit_delta gas_limit_min base_fee excess_blob timestamp ommers_body tx_root wd_root tx_invalid gas_sum receipts_root bloom state_root sender system_tx subblock_tx genesis genesis_state incentive_gas dkg_outcome ";
+var clbl: [u8; 512] = "ok millis shared_gas general_gas extra gas_used gas_limit_max base_fee_missing difficulty nonce ommers_hash wd_root_missing blob_fields parent_hash number gas_limit_delta gas_limit_min base_fee excess_blob timestamp ommers_body tx_root wd_root tx_invalid gas_sum receipts_root bloom state_root sender system_tx subblock_tx genesis genesis_state incentive_gas dkg_outcome beneficiary ";
 var wl: [u8; 384] = "blocks decoded hash_ok header_valid linked body_valid tx_root senders executed matched txs reject decode_fail hash_mismatch unavailable sender state exec trie state_root canary tried rejected with_parent gas_ok receipts_ok exec_with_txs genesis genesis_root unlinked cap_full truncated ";
 
 var ll: [u8; 192] = "lanes payment non_payment system np_gas_max incentive_blocks lane_canary hf np_gas at_budget below_budget classify txs payment_v1 payment_v2 payment_v3 dkg_checked ";

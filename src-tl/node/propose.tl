@@ -9,7 +9,8 @@
 // is ts_ms (at least the parent's + 1 ms), split into seconds and the
 // millisecond part; gas limit the parent's; general / shared gas limits by
 // the fork rules (imp_header_alone); base fee imp_next_base_fee;
-// beneficiary vt_fee_recipient; extra data vt_extra (vt_extra_n bytes: the
+// beneficiary vt_fee_recipient (from T14 the proposer's ValidatorConfigV2
+// fee recipient: pr_fee_own); extra data vt_extra (vt_extra_n bytes: the
 // DKG dealer log or outcome the validator glue sets, empty when 0); zero
 // mix hash, nonce and parent beacon root; empty withdrawals; requests hash
 // of no requests (sha256 of the empty string); consensus context
@@ -81,7 +82,10 @@
 // again without it, up to PR_TRIES times, then empty; vt_n_build_fallback).
 // pr_ms is the last build's time in ms.
 
-var vt_fee_recipient: u64;  // 20 bytes (zero by default)
+var vt_fee_recipient: u64;  // 20 bytes (zero by default; from T14 pr_fee_own's)
+var pr_fr: [u8; 32];        // pr_fee_own: the proposer's fee recipient (20)
+var vt_n_fee_own: u64;      // T14+ builds whose beneficiary pr_fee_own set
+var vt_n_fee_none: u64;     // ... whose proposer had no fee recipient (the block is invalid)
 var vt_extra: u64;          // extra data of the next proposal (set by the glue)
 var vt_extra_n: u64;
 var vt_build_ms: u64;       // build deadline in ms (0: none; set by the glue)
@@ -503,7 +507,19 @@ fn pr_close() -> u64 {
 // The block on the current parent record, its transactions the mempool
 // slots in pr_sel, with the given state root, transactions root, receipts
 // root, logs bloom and gas used.
-fn pr_block(ts_ms: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: u64) -> u64 {
+// The block's header and body as pr_block writes them, for a transaction
+// decoded inside a one-transaction block (pr_classify, rcw_one): never
+// executed or sealed, so its beneficiary is whatever vt_fee_recipient holds.
+fn pr_block_decode(ts_ms: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: u64) -> u64 {
+    return pr_block_w(ts_ms, view, sr32, txr32, rr32, bloom, gas);
+}
+
+// A block executed or sealed: its beneficiary pr_fee_own's (132 otherwise).
+@after(pr_fee_own) fn pr_block(ts_ms: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: u64) -> u64 {
+    return pr_block_w(ts_ms, view, sr32, txr32, rr32, bloom, gas);
+}
+
+fn pr_block_w(ts_ms: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: u64) -> u64 {
     let ts = ts_ms / 1000;
     let gl = imp_p_gas_limit;
     let f = imp_hf_at(ts);
@@ -546,12 +562,17 @@ fn pr_block(ts_ms: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64,
     pr_str(bufaddr(pr_zero), 32);            // parent beacon block root
     pr_str(bufaddr(pr_rh), 32);              // requests hash
     pr_close();
-    pr_open();                      // consensus context
-    pr_u64(vt_ctx_epoch);
-    pr_u64(view);
-    pr_u64(vt_ctx_pview);
-    pr_str(bufaddr(vt_ctx_leader), 32);
-    pr_close();
+    // consensus context; from T14 none without a proposer key (a driver
+    // without consensus, as a Rust --dev block: node/import.tl
+    // imp_benef_check reads a context's proposer)
+    if f < HF_T14 || hd_iszero(bufaddr(vt_ctx_leader), 32) == 0 {
+        pr_open();
+        pr_u64(vt_ctx_epoch);
+        pr_u64(view);
+        pr_u64(vt_ctx_pview);
+        pr_str(bufaddr(vt_ctx_leader), 32);
+        pr_close();
+    }
     pr_close();
     pr_open();                      // transactions: a legacy tx as its RLP
     let i = 0;                      // list, a typed one as a string
@@ -900,7 +921,7 @@ fn pr_cls_nhead(t: u64, s: u64, hf: u64, h32: u64) -> u64 {
     // (voter.tl vt_decode_tx), proposals' gas used left Rust's (tests/node/val_rpc)
     let keep = pr_sel[0]; let keepn = pr_nsel;
     pr_sel[0] = s; pr_nsel = 1;
-    let len = pr_block(ts, view, bufaddr(pr_zero), bufaddr(pr_eroot), bufaddr(pr_eroot), bufaddr(pr_zero), 0);
+    let len = pr_block_decode(ts, view, bufaddr(pr_zero), bufaddr(pr_eroot), bufaddr(pr_eroot), bufaddr(pr_zero), 0);
     pr_nsel = keepn; pr_sel[0] = keep;
     if vt_decode_s(pr_bufm(), len, 0) != 0 || pool_l(fld(0, B_TXS)) != 1 { mp_reject(s); return 0; }
     let t = pool_v(fld(0, B_TXS));
@@ -2093,7 +2114,7 @@ fn rcw_worker(w: u64, armed: PdArmed) -> u64 {
     let keepn = pr_nsel;
     pr_sel[0] = 0;
     pr_nsel = 1;
-    let bl = pr_block(0, 0, bufaddr(pr_zero), bufaddr(pr_eroot), bufaddr(pr_eroot), bufaddr(pr_zero), 0);
+    let bl = pr_block_decode(0, 0, bufaddr(pr_zero), bufaddr(pr_eroot), bufaddr(pr_eroot), bufaddr(pr_zero), 0);
     pr_nsel = keepn;
     pr_sel[0] = keep;
     let rc = 2;
@@ -2672,7 +2693,7 @@ var pr_rt_n: u64;
 // transaction that does not import and, after the deadline, the rest:
 // 0 with pr_sel the transactions that executed and the roots in pr_*,
 // else the import code.
-@grant(decode) @roots(report) fn pr_build(ts: u64, view: u64) -> u64 {
+@after(pr_fee_own) @grant(decode) @roots(report) fn pr_build(ts: u64, view: u64) -> u64 {
     pr_skipped = 0;
     let len = pr_block(ts, view, bufaddr(pr_zero), bufaddr(pr_eroot), bufaddr(pr_eroot), bufaddr(pr_zero), 0);
     let e = vt_decode(pr_buf, len);
@@ -2789,7 +2810,7 @@ var pr_rt_n: u64;
 // The fallback: executes the block of pr_sel in build mode until it
 // imports, leaving out each transaction that does not, each time executing
 // again. 0 with the roots in pr_*, else the import code (the state rewound).
-@grant(decode) fn pr_build_retry(ts: u64, view: u64, n: u64) -> u64 {
+@after(pr_fee_own) @grant(decode) fn pr_build_retry(ts: u64, view: u64, n: u64) -> u64 {
     let tries = 0;
     while tries < PR_FUEL fuel PR_FUEL {
         let e = pr_root(ts, view);
@@ -2851,7 +2872,7 @@ var pr_rt_n: u64;
 // the full state, the open block becomes its overlay), and vt_node_verify
 // of it checks the consensus context only. Else it is verified as a
 // peer's.
-@grant(decode) @span(parent, 32, out, 32) fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
+@after(pr_fee_own) @grant(decode) @span(parent, 32, out, 32) fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
     let len = pr_block(ts, view, bufaddr(pr_sr), bufaddr(pr_txroot), bufaddr(pr_rr), bufaddr(pr_bl), pr_gas);
     if pr_skipped == 0 && vt_self_check == 0 && vt_decode(pr_buf, len) == 0 {
         let hdr = fld(0, 0);
@@ -2902,7 +2923,7 @@ var pr_rt_n: u64;
 }
 
 // pr_seal, its time added to PR_G_SEAL.
-@span(parent, 32, out, 32) fn pr_seal_t(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
+@after(pr_fee_own) @span(parent, 32, out, 32) fn pr_seal_t(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
     let t = imp_now_us();
     let v = pr_seal(parent, ts, view, out);
     pr_stg[PR_G_SEAL] = wadd(pr_stg[PR_G_SEAL], wsub(imp_now_us(), t));
@@ -2920,7 +2941,7 @@ var pr_rt_n: u64;
 // State and parent record at parent: the tip, or a verified candidate
 // with its unfinalized ancestors applied. The number of those ancestors,
 // else VT_NONE with vt_propose_code set (the state rewound).
-@span(parent, 32) fn pr_at_parent(parent: u64) -> u64 {
+@span(parent, 32) fn pr_at_parent(parent: u64, ts_ms: u64) -> u64 {
     let n = 0;
     let c = 0;
     if vt_have_tip == 0 || mem_eq(parent, bufaddr(vt_tip), 32) == 0 {
@@ -2952,12 +2973,74 @@ var pr_rt_n: u64;
     if c == 0 {
         c = pr_reapply(n);
     }
+    // the block at ts_ms on this parent: its beneficiary (from T14)
+    pr_fee_own(ts_ms, c == 0);
     if c != 0 {
         vt_rewind();
         vt_propose_code = c;
         return VT_NONE;
     }
     return n;
+}
+
+// The beneficiary of a block at ts_ms on the parent pr_at_parent just set
+// up, from T14: the fee recipient ValidatorConfigV2 holds in the parent
+// state for the proposer key the header names (vt_ctx_leader: ours, or a
+// streamed selection's leader), as crates/payload/builder
+// maybe_override_fee_recipient sets the builder's beneficiary, into
+// vt_fee_recipient (the executor then refuses any other: node/import.tl
+// imp_benef_check). A proposer with none keeps vt_fee_recipient; its block
+// is refused like the Rust builder's. Before T14, or with a zero proposer
+// key (no consensus: drivers/node_voter.tl's --dev chain), the beneficiary
+// stays the caller's. pr_at_parent calls it on every path (ok 0:
+// the parent was not set up, nothing to do), so a build that set up its
+// parent has resolved its beneficiary, and the header writers (pr_block,
+// xe_pipe.tl xpp_header) are @after(pr_fee_own): 132 at a call no
+// resolution precedes. 0 set, before T14 or not ok, else dkg_fee_recipient's code.
+fn pr_fee_own(ts_ms: u64, ok: u64) -> u64 {
+    if ok == 0 {
+        return 0;
+    }
+    let ts = ts_ms;
+    if ts <= imp_p_ms {
+        ts = wadd(imp_p_ms, 1);
+    }
+    if imp_hf_at(ts / 1000) < HF_T14 {
+        return 0;
+    }
+    // no proposer key (a driver without consensus, such as a --dev chain's
+    // replay): no context to resolve, as the Rust builder without one
+    if hd_iszero(bufaddr(vt_ctx_leader), 32) == 1 {
+        return 0;
+    }
+    if vt_fee_recipient == 0 {
+        vt_fee_recipient = nd_alloc(32);
+    }
+    let r = dkg_fee_recipient(wadd(imp_p_number, 1), bufaddr(vt_ctx_leader), mem_sl(bufaddr(pr_fr), 32, 0, 20));
+    if r != 0 {
+        vt_n_fee_none = wadd(vt_n_fee_none, 1);
+        return r;
+    }
+    mem_copy(vt_fee_recipient, bufaddr(pr_fr), 20);
+    vt_n_fee_own = wadd(vt_n_fee_own, 1);
+    return 0;
+}
+
+// The offline builder's proposer key (drivers/node_build.tl, no consensus):
+// from T14 at its first block's timestamp ts_ms a block must name a
+// registered proposer (node/import.tl imp_benef_check), so the builder
+// proposes as ValidatorConfigV2's first record (vt_ctx_leader, read at the
+// state the caller set up: its genesis), and pr_fee_own then gives each
+// block that record's fee recipient. Before T14 the key stays zero.
+fn pr_lead_first(ts_ms: u64) -> u64 {
+    if imp_hf_at(ts_ms / 1000) < HF_T14 {
+        return 0;
+    }
+    if dkg_first_key(bufaddr(vt_ctx_leader)) != 0 {
+        hd_zero(bufaddr(vt_ctx_leader), 32);
+        return 1;
+    }
+    return 0;
 }
 
 // A block build as a session (tl0c/session.tl, docs/TYPESTATE.md): the
@@ -2980,7 +3063,7 @@ session Build {
     vt_n_propose = wadd(vt_n_propose, 1);
     pr_pre = 0;
     pr_stg0();
-    let n = pr_at_parent(parent);
+    let n = pr_at_parent(parent, ts_ms);
     if n == VT_NONE {
         return pr_fail(vt_propose_code);
     }
@@ -3059,7 +3142,7 @@ var pr_spf_sk: u64;                // transactions the failed seals' builds stru
     vt_init();
     pr_init();
     let keep = pr_nsel;
-    let n = pr_at_parent(parent);
+    let n = pr_at_parent(parent, ts);
     if n == VT_NONE || ts <= imp_p_ms {
         vt_rewind();
         vt_n_spec_fail = wadd(vt_n_spec_fail, 1);
@@ -3191,7 +3274,7 @@ const PR_SB_RCAP = 33554432;
     pr_init();
     pr_t0 = imp_now_ms();
     pr_nsel = 0;
-    let n = pr_at_parent(parent);
+    let n = pr_at_parent(parent, ts);
     if n == VT_NONE || ts <= imp_p_ms {
         vt_rewind();
         return 0;
@@ -3375,7 +3458,7 @@ fn pr_dk_fix() -> u64 {
     pr_stg0();
     vt_n_propose = wadd(vt_n_propose, 1);
     let keep = pr_nsel;
-    let n = pr_at_parent(parent);
+    let n = pr_at_parent(parent, ts_ms);
     if n == VT_NONE {
         return pr_fail(vt_propose_code);
     }
@@ -3446,7 +3529,7 @@ fn pr_dk_fix() -> u64 {
 }
 
 // The second half: execute the selection, seal it (digest at out). 1, else 0.
-@span(parent, 32, out, 32) fn pr_end(b: Selected, parent: u64, view: u64, out: u64) -> u64 {
+@after(pr_fee_own) @span(parent, 32, out, 32) fn pr_end(b: Selected, parent: u64, view: u64, out: u64) -> u64 {
     let ts = pr_b_ts;
     pb_open(view, ts); let e = pr_build(ts, view);   // TL_BP=1: its parts go out as it executes (node/pr_bp.tl)
     imp_sb_n = 0;

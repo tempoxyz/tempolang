@@ -1454,7 +1454,7 @@ fn nbk_sealer(bms: u64, ts0: u64) -> u64 {
         vt_init();
         pr_init();
         hd_copy(par, bufaddr(vt_tip), 32);
-        if pr_at_parent(par) == 0 {
+        if pr_at_parent(par, ts) == 0 {
             nbk_fill(k);
             let wl = load64(res + 16);
             if wl <= NBP_WS && vpl_state_begin_block(num, 0) == IF_OK && ovl_load(mem_sl(res, NBP_RES, 64 + PR_MAXTX, wl), wl) == IF_OK {
@@ -2086,6 +2086,8 @@ fn main() -> u64 {
     nb_decoy = imp_env(bufaddr(nb_ek7), 9, 0);
     nb_maxtx = imp_env(bufaddr(nb_ek8), 9, 0);
     nb_extra = imp_env(bufaddr(nb_ek9), 9, 0);
+    // the proposer key from T14: ValidatorConfigV2's first record (node/propose.tl)
+    pr_lead_first(wadd(wmul(nb_e_ts, 1000), bms));
     if pm == 1 || pm == 2 {
         if pm == 2 {
             nbp_grp = 1;

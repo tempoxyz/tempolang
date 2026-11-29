@@ -205,8 +205,12 @@ done
 grep -q ' final=380 finfail=0 .* propose_tried=285 propose_match=285 .* txblock_tried=216 txblock_match=216 txs_built=280 build_retry=0 .* mp_bad=218 .* rcw_taken=[1-9]' "$OUT/v" || { echo "recovery workers: FAIL"; fail=1; }
 gzip -dc tests/node/devnet/t15.txt.gz | "$OUT/voter" 1 | grep '^voter ' | tee "$OUT/v"
 grep -q ' final=380 finfail=0 .* propose_tried=285 .* build_skip=0 build_cut=28 .* build_fallback=0 propose_ok=285 ' "$OUT/v" || { echo "builder cut: FAIL"; fail=1; }
+# The --dev chain (T14 at genesis, no consensus context): from T14 a
+# proposal without a proposer key writes no context either (node/propose.tl
+# pr_block_w), so each one is the dev block byte for byte (propose_match,
+# txblock_match), and a decoy in another view is the same block (decoy_built 0).
 gzip -dc tests/node/rpc/devnet_dev/stream.txt.gz | "$OUT/voter" | grep '^voter ' | tee "$OUT/v"
-grep -q ' final=120 finfail=0 .* propose_tried=90 .* txblock_tried=49 txblock_match=0 txs_built=328 build_retry=0 .* nonce_stale=92 nonce_gap=74 build_skip=0 build_cut=0 build_fee=2 build_time=0 build_expired=14 build_fallback=0 propose_ok=90 fed_swapped=37 fed_again=26 nocontext_tried=90 nocontext_same=90 decoy_tried=7 decoy_built=7 ' "$OUT/v" || { echo "builder dev chain: FAIL"; fail=1; }
+grep -q ' final=120 finfail=0 .* propose_tried=90 propose_match=90 .* txblock_tried=49 txblock_match=49 txs_built=328 build_retry=0 .* nonce_stale=92 nonce_gap=74 build_skip=0 build_cut=0 build_fee=2 build_time=0 build_expired=14 build_fallback=0 propose_ok=90 fed_swapped=37 fed_again=26 nocontext_tried=90 nocontext_same=90 decoy_tried=7 decoy_built=0 ' "$OUT/v" || { echo "builder dev chain: FAIL"; fail=1; }
 # The same stream with every block finalized 3 blocks late (node/pr_held.tl):
 # each proposal stands on unfinalized blocks whose transactions are still
 # pooled, 28 of them expiring-nonce ones the selection meets. Each is

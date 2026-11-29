@@ -113,6 +113,7 @@ var pp_rt: [u8; 64];               // its state root (attached)
 var pp_lc: [u64; 2];               // 1: rooted at once (the store did not defer)
 var pp_ph: [u8; 64];               // its parent record (node/import.tl imp_p_*)
 var pp_ps: [u8; 64];
+var pp_fr: [u8; 64];               // its beneficiary (vt_fee_recipient, 20 of 32: pr_fee_own's from T14)
 var pp_pn: [u64; 2];
 var pp_pm: [u64; 2];
 var pp_pgl: [u64; 2];
@@ -173,7 +174,7 @@ session Build {
 @budget(stage=select.pick, us_tx=0.1, ratchet=0.9, field=PP.sel_us-P.cls_us-P.merge_us|P.s*1000-P.cls_us-P.merge_us, per=PP.nt)
 @span(parent, 32) fn pp_xbegin(parent: u64, view: u64, ts_ms: u64) -> Selected { return pr_begin(parent, view, ts_ms); }
 @budget(stage=execute, us_tx=5.0, ratchet=26, field=PP.exe_us|P.x*1000, per=PP.nt)
-@trusted("node/propose.tl's pr_build with node/import.tl's imp_b_defer (@legacy, not checked yet): pr_begin's selection executed with no state root, then its transactions root (pr_root) and receipts root and bloom (imp_rq_roots over imp_rq_buf, mapped here when no verifier did), and pr_end's work-per-transaction estimate (pr_xns, pr_zns) updated from it; 0 with the block open, else a PP_E_* code with the state rewound") fn pp_xbuild(b: Selected, view: u64) -> u64 {
+@after(pr_fee_own) @trusted("node/propose.tl's pr_build with node/import.tl's imp_b_defer (@legacy, not checked yet): pr_begin's selection executed with no state root, then its transactions root (pr_root) and receipts root and bloom (imp_rq_roots over imp_rq_buf, mapped here when no verifier did), and pr_end's work-per-transaction estimate (pr_xns, pr_zns) updated from it; 0 with the block open, else a PP_E_* code with the state rewound") fn pp_xbuild(b: Selected, view: u64) -> u64 {
     if imp_rq_buf == 0 {
         imp_rq_buf = mmap(IMP_RQ_CAP);
     }
@@ -227,7 +228,7 @@ session Build {
     }
     return 0;
 }
-@trusted("node/propose.tl's pr_seal of the open block under node/import.tl's imp_b_defer (@legacy, not checked yet): kept verified with its overlay and the state left at it (pr_fx_kid); 1 when sealed with its overlay, else 0") fn pp_xseal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
+@after(pr_fee_own) @trusted("node/propose.tl's pr_seal of the open block under node/import.tl's imp_b_defer (@legacy, not checked yet): kept verified with its overlay and the state left at it (pr_fx_kid); 1 when sealed with its overlay, else 0") fn pp_xseal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
     imp_b_defer = 1;
     pr_fx_kid = 1;
     pr_skipped = 0;
@@ -240,7 +241,7 @@ session Build {
     return 1;
 }
 // node/propose.tl's pr_block: the block of pr_sel on the parent record into pr_buf; its length.
-fn pp_xblock(ts: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: u64) -> u64 { return pr_block(ts, view, sr32, txr32, rr32, bloom, gas); }
+@after(pr_fee_own) fn pp_xblock(ts: u64, view: u64, sr32: u64, txr32: u64, rr32: u64, bloom: u64, gas: u64) -> u64 { return pr_block(ts, view, sr32, txr32, rr32, bloom, gas); }
 @span(parent, 32, out, 32) fn pp_xpropose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 { return vt_node_propose(parent, view, ts_ms, out); }
 @trusted("store/state.tl's state_sload / state_sstore (@legacy, not checked yet) on pp_hbuf (96 bytes): the open block's EIP-2935 history slot (num - 1) % 8191 rewritten from old32 to new32 when it holds old32; 1 when rewritten") fn pp_xhist(num: u64, old32: u64, new32: u64) -> u64 {
     let a = bufaddr(pp_hbuf);
@@ -303,6 +304,9 @@ fn pp_prec(r: u64, load: u64) -> u64 {
         pp_pbf[q] = imp_p_base_fee;
         pp_pex[q] = imp_p_excess;
         pp_pbu[q] = imp_p_blob_used;
+        if vt_fee_recipient != 0 {
+            mem_copy(bufaddr(pp_fr) + 32 * q, vt_fee_recipient, 20);
+        }
         return 0;
     }
     imp_have_parent = 1;
@@ -315,6 +319,11 @@ fn pp_prec(r: u64, load: u64) -> u64 {
     imp_p_base_fee = pp_pbf[q];
     imp_p_excess = pp_pex[q];
     imp_p_blob_used = pp_pbu[q];
+    // the next block's selection (pr_fee_own on this one's post-state) may
+    // have set another beneficiary since this one executed
+    if vt_fee_recipient != 0 {
+        mem_copy(vt_fee_recipient, bufaddr(pp_fr) + 32 * q, 20);
+    }
     return 0;
 }
 
@@ -417,6 +426,7 @@ session BlockPipe {
     pp_bhre = 0;
     imp_b_preal = 0;
     if mode == PP_PROV && mp_live == 0 {
+        pr_fee_own(ts, 0);         // no block: no beneficiary to resolve (pp_xbegin resolves it on every other path)
         return 0;
     }
     if mode == PP_REAL {
@@ -486,7 +496,7 @@ fn pp_pend_full() -> u64 {
 // real digest): Posted, else 0 with its root dropped and the state
 // rewound.
 @budget(stage=post, us_tx=0.5, ratchet=0.35, field=PP.dfr_us+PP.psl_us, per=PP.nt)
-fn pp_post(x: Executed, parent: u64, view: u64) -> Posted {
+@after(pr_fee_own) fn pp_post(x: Executed, parent: u64, view: u64) -> Posted {
     let q = pp_slot(x + 0);
     let num = pp_nm[q];
     let t0 = imp_now_us();
@@ -573,7 +583,7 @@ fn pp_attach(p: Posted) -> Attached {
 // BLOCKHASH ring. Sealed, else 0 with the block dropped (and any open
 // block aborted).
 @budget(stage=seal, us_tx=1.0, ratchet=0.55, field=P.seal_us, per=P.t)
-@grant(decode) @span(out, 32) fn pp_seal(ro: Attached, view: u64, out: u64) -> Sealed {
+@after(pr_fee_own) @grant(decode) @span(out, 32) fn pp_seal(ro: Attached, view: u64, out: u64) -> Sealed {
     let q = pp_slot(ro + 0);
     let t0 = imp_now_us();
     let dq = bufaddr(pp_dg) + 32 * q;
