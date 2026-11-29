@@ -348,6 +348,21 @@ if want lint/files; then
   took lint
 fi
 
+# The harness's RPC hold defaults (scripts/harness/tempo) stay below what the
+# pending subpool's byte cap admits (node/rpc_pool.tl PL_CAPB_MB MiB at ~1,040
+# accounted bytes a TIP-20 entry, about 64,500): a hold above it never
+# engages, and the pool refuses "txpool is full" after decoding and
+# recovering every call instead of holding it before decode.
+if want lint/hold; then
+  mb=$(sed -n 's/^const PL_CAPB_MB = \([0-9]*\);.*/\1/p' src-tl/node/rpc_pool.tl)
+  cap=$(( ${mb:-0} * 1048576 / 1040 ))
+  hb=; nh=0
+  for h in $(sed -n -e 's/^ *hold=\([0-9]*\) pend=.*/\1/p' -e 's/^ *if \[ -n "$tpeers" \]; then hold=\([0-9]*\) .*/\1/p' scripts/harness/tempo); do
+    nh=$((nh + 1)); [ "$h" -lt "$cap" ] || hb="$hb $h"
+  done
+  if [ "$nh" -ge 2 ] && [ -z "$hb" ]; then ok "lint/hold ($nh holds below $cap entries)"; else bad lint/hold "harness hold(s)${hb:- none found} not below the byte cap's $cap entries"; fi
+fi
+
 # The checked-lines ratchet (scripts/meter.sh): the checked share of src-tl
 # function lines stays at or above ARCHITECTURE.md's ratchet, and its
 # trusted table lists every @trusted function.
