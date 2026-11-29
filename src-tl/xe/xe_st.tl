@@ -7,11 +7,21 @@
 //
 // The key table. Every key xe holds (a storage slot, or an account) has a
 // key id (kid, 1..cap-1; 0 is none) and one 128-byte entry, in shared
-// memory mapped before any fork, written once when the key is interned:
+// memory mapped before any fork, written when the key is interned:
 //   hashed owner keccak(addr) 32 @0 | hashed slot keccak(slot) 32 @32 |
 //   raw slot 32 @64 | raw addr 20 @96 | kind u8 @116 | freed block u64 @120
 // so neither r3, the stager nor exec hashes a key again: a write set names
-// keys by kid and every reader resolves kid -> keys here. Only the owner
+// keys by kid and every reader resolves kid -> keys here. The hashed owner
+// is written later, in batches (xk_hseal): xk_intern stores the raw keys
+// (and a slot's hashed slot, which picks its kid's class) and marks the
+// entry pending (XS_K_PEND in the kind byte; xk_kind and every compare
+// mask it off), with the hashed owner's two words holding the owner's
+// private list of pending kids. A kid's hashed keys are valid only once
+// xk_hsealed(kid) is 1: the owner calls xk_hseal after interning and
+// before anything reads hashed keys or a range naming the kid is published
+// (the r3 feed, the stager), and xk_hseal hashes every pending entry's
+// address 8 at a time (keccak256_many). A revived kid keeps its state
+// (pending or sealed); a pending kid reclaimed leaves the list. Only the owner
 // (xs_own: the process that called xs_open, xe's leader L) interns, frees
 // and reclaims; any forked process reads entries by kid. A kid freed in
 // block f (the key left xe's hot tier) stays valid, with the same keys, until
@@ -19,8 +29,8 @@
 // watermark (xk_reusable), which the owner publishes as
 // min(stager done, r3 closed). An intern of a freed key not yet reclaimed
 // revives the same kid. A kid's low nibble is the first nibble of its r3
-// trie key (kid classes, xk_intern), so r3's workers split a write set by
-// kid alone.
+// trie key for a slot (kid classes, xk_intern), so r3's workers split a
+// write set by kid alone.
 //
 // The write set. One 40-byte entry per written key per block:
 //   kid | kind << 32 (one word) @0 | value 32 (big-endian word) @8
@@ -52,7 +62,8 @@ const XS_K_HOWN = 0;
 const XS_K_HSLOT = 32;
 const XS_K_SLOTB = 64;
 const XS_K_ADDR = 96;
-const XS_K_KIND = 116;     // u8
+const XS_K_KIND = 116;     // u8: the kind, | XS_K_PEND while the hashed owner is pending
+const XS_K_PEND = 128;
 const XS_K_FREED = 120;
 
 const XS_WE = 40;
@@ -72,7 +83,7 @@ const XS_K_MAX = 5;
 
 // The control page, shared: committed watermark @0 (owner) | ring head @64
 // (owner) | ring tail @128 (owner) | interned @192 | reclaimed @256 |
-// revived @320.
+// revived @320 | sealed (hashed at xk_hseal) @384.
 const XS_CTLB = 4096;
 const XS_C_DONE = 0;
 const XS_C_HEAD = 64;
@@ -80,13 +91,16 @@ const XS_C_TAIL = 128;
 const XS_C_NK = 192;
 const XS_C_NR = 256;
 const XS_C_NV = 320;
+const XS_C_NS = 384;
 const XS_CAPMAX = 268435456;
-const XS_PMAX = 32;       // index probe length (xk_cell)  // key table / ring / slice entries, at most 2^28
+const XS_PMAX = 8;        // index probe length (xk_cell)
+const XS_HB = 256;        // entries hashed per keccak256_many call (xk_hseal)
 
 var xs_kt: u64;           // key table, XS_KE * xs_kcap bytes (shared)
 @range(268435456) var xs_kcap: u64;
 var xs_ix: u64;           // index: 8-byte cells, tag 32 | kid 32 (shared, owner-written)
-@range(536870912) var xs_icap: u64;         // cells: 2 * xs_kcap
+@range(2147483648) var xs_icap: u64;        // cells: 8 * xs_kcap (load at most 1/8)
+var xs_ctag: u64;         // the last xk_cell's tag (the index hash's high 32 bits)
 var xs_fq: u64;           // freed queue: 16-byte (kid, block) entries, FIFO (private to the owner)
 var xs_fh: u64;           // queue head (next push), monotonic
 var xs_ft: u64;           // queue tail (next pop), monotonic
@@ -94,8 +108,13 @@ var xs_fs: u64;           // free kids: 16 stacks (one a class) of xs_kcap / 16 
 var xs_fsc: [u64; 16];    // each class's free kids
 var xs_flast: u64;        // the last free's block (frees come in block order)
 var xs_nx: [u64; 16];     // each class's next never-used kid
-var xs_hh: [u8; 32];      // the key being interned: hashed owner
-var xs_hs: [u8; 32];      //   and hashed slot
+var xs_hs: [u8; 32];      // the slot being interned: its hashed slot
+var xs_ph: u64;           // the pending kids (xk_hseal): the list's first, 0 when none (private)
+var xs_pn: u64;           //   and their count
+var xs_hsrc: [u8; 2048];  // xk_hseal's batch (XS_HB words each): addresses, lengths, digests
+var xs_hlen: [u8; 2048];
+var xs_hdst: [u8; 2048];
+var xs_hkid: [u64; 256];  //   and their kids
 var xs_ws: u64;           // write-set ring, XS_WE * xs_wcap (shared)
 var xs_wo: u64;           // old values, 32 * xs_wcap (shared)
 @range(268435456) var xs_wcap: u64;
@@ -145,13 +164,11 @@ var xs_m_own: [u8; 40] = "\nxe_st: owner call outside the owner: ";
     return 0;
 }
 
+// as three words, the last at 12 (bytes 12..19, overlapping the second)
 @total @span(d, 20, s, 20) fn xs_cp20(d: u64, s: u64) -> u64 {
     store64(d, load64(s));
     store64(d + 8, load64(s + 8));
-    store8(d + 16, load8(s + 16));
-    store8(d + 17, load8(s + 17));
-    store8(d + 18, load8(s + 18));
-    store8(d + 19, load8(s + 19));
+    store64(d + 12, load64(s + 12));
     return 0;
 }
 
@@ -279,7 +296,8 @@ fn xs_own_die(site: u64) -> u64 {
 
 // Plan the shared regions in xe_mem's plan (src-tl/xe/xe_mem.tl), before
 // xm_open, for kcap keys (a power of two), wcap write-set entries (a power
-// of two): the key table XM_R_KT, its index XM_R_KIX, the write-set ring
+// of two): the key table XM_R_KT, its index XM_R_KIX (8 cells, 64 bytes, a
+// key: the index's load at most 1/8), the write-set ring
 // XM_R_WR and its old values XM_R_WO, the control page XM_R_CTL (the
 // shards' rings are xe_ring.tl's, xq_new), each on its own 2 MiB pages. 0, or 1 (a size out of range, or
 // xm_plan refused one).
@@ -293,7 +311,7 @@ fn xs_plan(kcap: u64, wcap: u64) -> u64 {
     if xm_plan(XM_R_KT, XS_KE * kcap, 2097152) != 0 {
         return 1;
     }
-    if xm_plan(XM_R_KIX, 16 * kcap, 2097152) != 0 {
+    if xm_plan(XM_R_KIX, 64 * kcap, 2097152) != 0 {
         return 1;
     }
     if xm_plan(XM_R_WR, XS_WE * wcap, 2097152) != 0 {
@@ -331,13 +349,15 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
         return 1;
     }
     let ctlb = XS_CTLB;
-    if xm_len(XM_R_KT) != XS_KE * kcap || xm_len(XM_R_KIX) != 16 * kcap || xm_len(XM_R_WR) != XS_WE * wcap || xm_len(XM_R_WO) != 32 * wcap || xm_len(XM_R_CTL) != ctlb {
+    if xm_len(XM_R_KT) != XS_KE * kcap || xm_len(XM_R_KIX) != 64 * kcap || xm_len(XM_R_WR) != XS_WE * wcap || xm_len(XM_R_WO) != 32 * wcap || xm_len(XM_R_CTL) != ctlb {
         return 1;
     }
     xs_kcap = kcap;
     xs_kt = xm_at(XM_R_KT, XS_KE * kcap);
-    xs_icap = 2 * kcap;
-    xs_ix = xm_at(XM_R_KIX, 16 * kcap);
+    xs_icap = 8 * kcap;
+    xs_ix = xm_at(XM_R_KIX, 64 * kcap);
+    xs_ph = 0;
+    xs_pn = 0;
     xs_fq = xs_pmap(16 * kcap);
     xs_fs = xs_pmap(8 * kcap);
     let c = 0;
@@ -404,7 +424,8 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 @total @span(addr20, 20, slot32, 32) fn xk_hash(addr20: u64, slot32: u64, kind: u64) -> u64 {
     let h = xs_mix(kind, load64(addr20));
     h = xs_mix(h, load64(addr20 + 8));
-    h = xs_mix(h, load8(addr20 + 16) | (load8(addr20 + 17) << 8) | (load8(addr20 + 18) << 16) | (load8(addr20 + 19) << 24));
+    // bytes 16..19 as one little-endian word: the high half of the word at 12
+    h = xs_mix(h, load64(addr20 + 12) >> 32);
     h = xs_mix(h, load64(slot32));
     h = xs_mix(h, load64(slot32 + 8));
     h = xs_mix(h, load64(slot32 + 16));
@@ -419,8 +440,16 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 @total @span(return, 32) fn xk_hslot(kid: u64) -> u64 { return xk_ent(kid) + XS_K_HSLOT; }
 @total @span(return, 32) fn xk_slot(kid: u64) -> u64 { return xk_ent(kid) + XS_K_SLOTB; }
 @total @span(return, 20) fn xk_addr(kid: u64) -> u64 { return xk_ent(kid) + XS_K_ADDR; }
-@total fn xk_kind(kid: u64) -> u64 { return load8(xk_ent(kid) + XS_K_KIND); }
+@total fn xk_kind(kid: u64) -> u64 { return load8(xk_ent(kid) + XS_K_KIND) & 127; }
 @total fn xk_freed(kid: u64) -> u64 { return load64(xk_ent(kid) + XS_K_FREED); }
+
+// 1 when kid's hashed keys are written (sealed), 0 while pending.
+@total fn xk_hsealed(kid: u64) -> u64 {
+    if (load8(xk_ent(kid) + XS_K_KIND) & XS_K_PEND) != 0 {
+        return 0;
+    }
+    return 1;
+}
 
 // 1 when kid may be given to a new key at a time block n is committed: it
 // was freed (in block f != 0) and f <= n. The stager and r3 assert
@@ -434,10 +463,11 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 }
 
 @total @span(e, XS_KE, addr20, 20, slot32, 32) fn xk_same(e: u64, addr20: u64, slot32: u64, kind: u64) -> u64 {
-    if load8(e + XS_K_KIND) != kind {
+    if (load8(e + XS_K_KIND) & 127) != kind {
         return 0;
     }
-    if load64(e + XS_K_ADDR) != load64(addr20) || load64(e + XS_K_ADDR + 8) != load64(addr20 + 8) || load8(e + XS_K_ADDR + 16) != load8(addr20 + 16) || load8(e + XS_K_ADDR + 17) != load8(addr20 + 17) || load8(e + XS_K_ADDR + 18) != load8(addr20 + 18) || load8(e + XS_K_ADDR + 19) != load8(addr20 + 19) {
+    // the address as three words, the last at 12 (bytes 12..19)
+    if load64(e + XS_K_ADDR) != load64(addr20) || load64(e + XS_K_ADDR + 8) != load64(addr20 + 8) || load64(e + XS_K_ADDR + 12) != load64(addr20 + 12) {
         return 0;
     }
     if load64(e + XS_K_SLOTB) != load64(slot32) || load64(e + XS_K_SLOTB + 8) != load64(slot32 + 8) || load64(e + XS_K_SLOTB + 16) != load64(slot32 + 16) || load64(e + XS_K_SLOTB + 24) != load64(slot32 + 24) {
@@ -449,27 +479,34 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 // The index cell holding (addr, slot, kind)'s kid, else the empty cell its
 // insert would take; xs_icap when neither lies within XS_PMAX cells of the
 // key's home. Every indexed key lies within XS_PMAX of its home: an insert
-// takes only such a cell (else the intern is refused, as a full table:
-// at the index's load of at most 1/2 a run of 32 occupied cells is
-// vanishingly rare), and a removal's backward shift only moves keys toward
-// their homes; so a key not found within XS_PMAX is not indexed.
-// budget: the static bound (XS_PMAX cells) over the programs that link
-// it; cost-model target ~100 (one probe, ~1.5 cells at the index's load of
-// 1/2)
-@insns(5515)
+// takes only such a cell (else the intern is refused, as a full table: at
+// the index's load of at most 1/8 a run of 8 occupied cells is rare: 2^17
+// simulated inserts at that load, five seeds, moved none more than 6 cells
+// past its home), and a removal's backward shift only moves keys toward
+// their homes; so a key not found within XS_PMAX is not indexed. Sets
+// xs_ctag to the key's tag.
+// budget: the static bound over the programs that link it (the
+// validators'; 774 in the xe tests'): XS_PMAX = 8 trips, each counting the
+// cell's load, the tag compare and xk_same (a cell of the same tag may hold
+// another key); cost-model target ~100 (one probe, ~1.1 cells at the
+// index's load of 1/8)
+@insns(1171)
 @total @span(addr20, 20, slot32, 32) fn xk_cell(addr20: u64, slot32: u64, kind: u64) -> u64 {
     let h = xk_hash(addr20, slot32, kind);
     let tag = h >> 32;
+    xs_ctag = tag;
     let m = wsub(xs_icap, 1);
     let c = h & m;
     let i = 0;
-    while i < XS_PMAX && i < xs_icap fuel 32 {
+    while i < XS_PMAX fuel 8 {
         let v = load64(xs_icell(c));
         if v == 0 {
             return c;
         }
-        if v >> 32 == tag && xk_same(xk_ent(v & 4294967295), addr20, slot32, kind) == 1 {
-            return c;
+        if v >> 32 == tag {
+            if xk_same(xk_ent(v & 4294967295), addr20, slot32, kind) == 1 {
+                return c;
+            }
         }
         c = wadd(c, 1) & m;
         i = i + 1;
@@ -480,7 +517,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 // (addr, slot, kind)'s kid, 0 when xe holds no such key. Owner only (the
 // index changes under the owner's interns and reclaims).
 // budget: xk_cell plus the cell read; target ~100
-@insns(5553)
+@insns(1209)
 @total @span(addr20, 20, slot32, 32) fn xk_find(o: XsOwn, addr20: u64, slot32: u64, kind: u64) -> u64 {
     let c = xk_cell(addr20, slot32, kind);
     if c >= xs_icap {
@@ -492,30 +529,36 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 // The kid of (addr, slot, kind), interned now when xe held no such key
 // (kind XS_K_SLOT, or XS_K_ABAL for an account: every entry of that
 // account's group, ABAL, ANONCE, ACH, ACC and DEL, names its one kid):
-// its hashed owner and hashed slot computed once here (an account's slot is
-// zero and its hashed slot stays zero). A freed kid not reclaimed yet is
-// revived (its freed block cleared). 0 when the table (or the key's class)
-// is full.
+// its raw keys stored, a slot's hashed slot computed here (an account's
+// hashed slot is zero), and the entry left pending: its hashed owner is
+// written by the owner's next xk_hseal. A freed kid not reclaimed yet is
+// revived (its freed block cleared), pending or sealed as it was. 0 when
+// the table (or the key's class) is full.
 //
-// Kid classes: a new key's kid has kid & 15 equal to the first nibble of
-// its r3 trie key (the hashed slot for XS_K_SLOT, the hashed owner for an
-// account), so r3's workers, partitioned by that nibble, pick their own
-// entries out of a write set by kid alone (store/r3.tl, write-set ranges).
-// Class c holds the kids c + 16 j (xs_kcap / 16 of them; class 0 starts
-// at 16, kid 0 being none): a never-used one (xs_nx[c]) or one off the
-// class's free stack (xs_fsc[c]).
+// Kid classes: a new slot's kid has kid & 15 equal to the first nibble of
+// its r3 trie key (its hashed slot), so r3's workers, partitioned by that
+// nibble, pick their own entries out of a write set by kid alone
+// (store/r3.tl, write-set ranges). That is why a slot is hashed here and
+// not at the seal: its class is fixed when its kid is taken. r3 never
+// routes an account's entries by kid, so an account's kid takes its index
+// tag's low nibble as its class, with no hash. Class c holds the kids
+// c + 16 j (xs_kcap / 16 of them; class 0 starts at 16, kid 0 being none):
+// a never-used one (xs_nx[c]) or one off the class's free stack
+// (xs_fsc[c]).
 @total fn xk_class(kind: u64) -> u64 {
     if kind == XS_K_SLOT {
         return xs_hs[0] >> 4;
     }
-    return xs_hh[0] >> 4;
+    return xs_ctag & 15;
 }
 
-// budget: today's static bound over the programs that link it (7f5db682's
-// computed keccak bounds; most of it keccak256's non-JIT fallback, whose
-// bound is loose: the JIT path is 18,528 + 129 n a hash); target ~400
-// (one probe, one 8-way keccak share)
-@insns(83688)
+// budget: the static bound over the programs that link it (the
+// validators'): the probe and, for a new slot, one keccak256 of 32 bytes
+// (its class; 39,764 of it, keccak256's bound with its non-JIT fallback);
+// the hashed owner is xk_hseal's. Target ~400 once a slot's class no
+// longer needs its hash at intern (one probe, one 8-way keccak share at
+// the seal)
+@insns(41255)
 @total @span(addr20, 20, slot32, 32) fn xk_intern(o: XsOwn, addr20: u64, slot32: u64, kind: u64) -> u64 {
     if kind > XS_K_ABAL {
         return 0;
@@ -524,6 +567,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
     if c >= xs_icap {
         return 0;
     }
+    let tag = xs_ctag;
     let v = load64(xs_icell(c));
     let ctl = xs_ctlp();
     if v != 0 {
@@ -534,7 +578,6 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
         }
         return k;
     }
-    keccak256(addr20, 20, bufaddr(xs_hh));
     if kind == XS_K_SLOT {
         keccak256(slot32, 32, bufaddr(xs_hs));
     } else {
@@ -560,14 +603,89 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
     let e = xk_ent(kid);
     xs_cp20(e + XS_K_ADDR, addr20);
     xs_cp32(e + XS_K_SLOTB, slot32);
-    store8(e + XS_K_KIND, kind);
+    store8(e + XS_K_KIND, kind | XS_K_PEND);
     store64(e + XS_K_FREED, 0);
-    xs_cp32(e + XS_K_HOWN, bufaddr(xs_hh));
     xs_cp32(e + XS_K_HSLOT, bufaddr(xs_hs));
-    let tag = xk_hash(addr20, slot32, kind) >> 32;
+    // pending: first on the owner's list (next @0, previous @8 of the
+    // hashed owner, which xk_hseal overwrites)
+    let ph = xs_ph;
+    xs_zero32(e + XS_K_HOWN);
+    store64(e + XS_K_HOWN, ph);
+    if ph != 0 {
+        store64(xk_ent(ph) + XS_K_HOWN + 8, kid);
+    }
+    xs_ph = kid;
+    xs_pn = wadd(xs_pn, 1);
     store64(xs_icell(c), (tag << 32) | kid);
     store64(ctl + XS_C_NK, wadd(load64(ctl + XS_C_NK), 1));
     return kid;
+}
+
+// Hash every pending entry's address into its hashed owner, XS_HB entries
+// a keccak256_many call (8 at a time after keccak_use_jit on an AVX-512
+// CPU), clear its pending bit and empty the list: every kid interned so
+// far is then sealed (xk_hsealed). Owner only: after interning, before
+// anything reads a kid's hashed keys or a range naming it is published
+// (the r3 feed, the stager). The entries hashed. No @insns: keccak256_many
+// has no static bound (its lengths come from memory).
+fn xk_hseal(o: XsOwn) -> u64 {
+    let got = 0;
+    let k = xs_ph;
+    let g = 0;
+    while k != 0 && g < xs_kcap fuel 268435456 {
+        let m = 0;
+        while k != 0 && m < XS_HB fuel 256 {
+            let e = xk_ent(k);
+            store64(bufaddr(xs_hsrc) + 8 * m, e + XS_K_ADDR);
+            store64(bufaddr(xs_hlen) + 8 * m, 20);
+            store64(bufaddr(xs_hdst) + 8 * m, e + XS_K_HOWN);
+            xs_hkid[m] = k;
+            k = load64(e + XS_K_HOWN);
+            m = m + 1;
+        }
+        keccak256_many(m, bufaddr(xs_hsrc), bufaddr(xs_hlen), bufaddr(xs_hdst));
+        let j = 0;
+        while j < m && j < XS_HB fuel 256 {
+            let e2 = xk_ent(xs_hkid[j]);
+            store8(e2 + XS_K_KIND, load8(e2 + XS_K_KIND) & 127);
+            j = j + 1;
+        }
+        got = wadd(got, m);
+        g = g + 1;
+    }
+    xs_ph = 0;
+    xs_pn = 0;
+    let ctl = xs_ctlp();
+    store64(ctl + XS_C_NS, wadd(load64(ctl + XS_C_NS), got));
+    return got;
+}
+
+// The kids interned and not sealed yet.
+@total fn xk_pending() -> u64 {
+    return xs_pn;
+}
+
+// A pending kid off the owner's list (its reclaim): 1, or 0 when it was
+// sealed already.
+@total fn xk_unpend(kid: u64) -> u64 {
+    let e = xk_ent(kid);
+    let kb = load8(e + XS_K_KIND);
+    if (kb & XS_K_PEND) == 0 {
+        return 0;
+    }
+    let nx = load64(e + XS_K_HOWN);
+    let pv = load64(e + XS_K_HOWN + 8);
+    if pv == 0 {
+        xs_ph = nx;
+    } else {
+        store64(xk_ent(pv) + XS_K_HOWN, nx);
+    }
+    if nx != 0 {
+        store64(xk_ent(nx) + XS_K_HOWN + 8, pv);
+    }
+    store8(e + XS_K_KIND, kb & 127);
+    xs_pn = wsub(xs_pn, 1);
+    return 1;
 }
 
 // kid leaves xe's hot tier in block n (n >= 1): it keeps its keys and its
@@ -598,7 +716,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
     let hole = c & m;
     let j = wadd(hole, 1) & m;
     let i = 0;
-    while i < xs_icap fuel 536870912 {
+    while i < xs_icap fuel 2147483648 {
         let v = load64(xs_icell(j));
         if v == 0 {
             break;
@@ -634,6 +752,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
         }
         xs_ft = wadd(xs_ft, 1);
         if xk_freed(kid) == f {
+            xk_unpend(kid);
             let c = xk_cell(xk_addr(kid), xk_slot(kid), xk_kind(kid));
             if c < xs_icap {
                 xk_unindex(c);
@@ -655,7 +774,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
     return got;
 }
 
-// Keys interned (0), reclaimed (1), revived (2) so far.
+// Keys interned (0), reclaimed (1), revived (2), sealed (3) so far.
 @total fn xk_stat(i: u64) -> u64 {
     let ctl = xs_ctlp();
     if i == 0 {
@@ -663,6 +782,9 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
     }
     if i == 1 {
         return load64(ctl + XS_C_NR);
+    }
+    if i == 3 {
+        return load64(ctl + XS_C_NS);
     }
     return load64(ctl + XS_C_NV);
 }
@@ -686,7 +808,7 @@ const XS_FP_FLAGS = 56;
 const XS_FP_MAX = 48;     // entries of one op's footprint (6144 bytes, imp_fp_call's out)
 
 // budget: XS_FP_MAX (48) interns at today's static bound
-@insns(4018969)
+@insns(1982185)
 @total @span(fp, 6144, kids, 384) @pre(n <= XS_FP_MAX) fn xk_intern_fp(o: XsOwn, fp: u64, n: u64, kids: u64) -> u64 {
     let i = 0;
     while i < n && i < XS_FP_MAX fuel 48 {

@@ -51,6 +51,7 @@ fn dz_init() -> u64 {
         }
         k = k + 1;
     }
+    xk_hseal(o);
     return d3_xe_attach();
 }
 

@@ -5,3 +5,6 @@
 2 200000
 # The regions opened for a role: only that role's forked process adopts them.
 1 1000 1
+# The index's probe cap: a 9-key cluster of one home cell.
+1 1 2
+7 1 2

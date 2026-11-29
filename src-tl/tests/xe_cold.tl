@@ -178,6 +178,7 @@ fn xd_emit(b: u64) -> u64 {
     }
     xq_pub(p, f, i);
     xw_take(w, xq_cons(xd_q, 2), i);
+    xk_hseal(o);
     xw_end(w);
     return 0;
 }
@@ -214,6 +215,7 @@ fn xd_acc() -> u64 {
         xw_end(w);
         return xd_fail(21, 1);
     }
+    xk_hseal(o);
     xs_zero32(bufaddr(xc_v));
     xc_fill(o, kb, XS_K_ABAL, bufaddr(xc_o));
     xw_put(w, kb, XS_K_ABAL, bufaddr(xc_v), bufaddr(xc_o));

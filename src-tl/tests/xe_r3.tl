@@ -523,6 +523,7 @@ fn xr_post_ws(p: R3Prod, n: u64) -> u64 {
             xr_fail(6, n, g0);
         }
     }
+    xk_hseal(o);
     // phase A: the first third of the slots from L, posted at once
     let q = xr_nw / 3;
     i = 0;

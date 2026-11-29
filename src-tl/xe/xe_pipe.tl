@@ -659,7 +659,8 @@ fn xpp_result(kept: u64, k: u64) -> u64 {
 
 // The general segment's footprints (refs b .. xpp_n of the selection: the
 // block's refs past TL_XE=3's hot segment, every ref without it) interned
-// into xe's key table before it runs (src-tl/xe/xe_fp.tl); without the key
+// into xe's key table before it runs (src-tl/xe/xe_fp.tl), then the new
+// keys' hashed keys written in one batch (xk_hseal); without the key
 // table here (no xe intake, TL_XE_SRC=0, or the offline builder: nobody
 // ran xs_open), each counts as xfp_skip. xe_fin_keep frees the kids at the
 // seal and xe_fin_poll reclaims them at finalization.
@@ -678,6 +679,8 @@ fn xpp_fp(b: u64) -> u64 {
         xfp_intern(o, xe_src_rec(xpp_ref(k)));
         k = k + 1;
     }
+    // the new kids' hashed keys, 8 at a time (xe_st.tl xk_hseal)
+    xk_hseal(o);
     return 0;
 }
 

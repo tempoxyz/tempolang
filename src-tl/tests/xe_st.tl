@@ -2,13 +2,18 @@
 // model: the key table under random interns, frees, revivals and reclaims
 // (a kid is stable until its free block is committed, reused only after,
 // never shared by two live keys; the index finds every live key after any
-// churn; every live kid's low nibble is its r3 trie key's first nibble:
-// keccak(slot)'s for a slot, keccak(addr)'s for an account), and the write
+// churn; every live slot kid's low nibble is its r3 trie key's first
+// nibble, keccak(slot)'s; a new key's entry is pending, with its kind
+// read right, until the owner's xk_hseal, which hashes exactly the pending
+// kids (a revived kid keeps its state, a reclaimed pending kid leaves the
+// list) and after which its hashed keys are keccak's), and the write
 // set: a block's range from the owner's entries and
 // shard slices filled by forked processes, in order, with old values; an
-// owner call in a forked child halts (exit 93).
+// owner call in a forked child halts (exit 93). Mode 2: the index's probe
+// cap, on a cluster of 9 keys of one home cell in a small table: the first
+// 8 interned, the 9th refused until one of them is reclaimed.
 //
-//   xe_st [seed] [ops]
+//   xe_st [seed] [ops] [mode]
 // Prints one summary line; exit 0 iff no mismatch.
 
 const XT_NA = 16;
@@ -26,6 +31,9 @@ var xt_slot: [u8; 2048];  // XT_NS x 32
 var xt_zero: [u8; 32];
 var xt_kid: [u64; 1040];  // the model: the key's kid, 0 when xe holds none
 var xt_fb: [u64; 1040];   // its freed block, 0 when live or none
+var xt_pd: [u64; 1040];   // 1 while its kid is pending (interned, not sealed)
+var xt_npd: u64;          // the model's pending kids
+var xt_seals: u64;
 var xt_owner: [u64; 4096]; // kid -> u + 1 (0: free)
 var xt_h: [u8; 32];
 var xt_v: [u8; 32];
@@ -35,6 +43,7 @@ var xt_ops: u64;
 var xt_reused: u64;
 var xt_revived: u64;
 var xt_recl: u64;
+var xt_preclaimed: u64;   // pending kids reclaimed before a seal
 
 fn xt_fail(what: u64, a: u64, b: u64) -> u64 {
     if xt_bad < 10 {
@@ -97,18 +106,75 @@ var xt_st: [u8; 8];
     return (s >> 8) & 255;
 }
 
-// 1 when kid's low nibble is the first nibble of key u's r3 trie key
-// (keccak(slot) for a slot, keccak(addr) for an account), hashed here.
+// 1 when a slot kid's low nibble is the first nibble of key u's r3 trie
+// key (keccak(slot), hashed here); an account's kid may take any class.
 @pre(u < XT_NU) fn xt_class_ok(u: u64, kid: u64) -> u64 {
-    if xt_kind(u) == XS_K_SLOT {
-        keccak256(xt_slotp(u), 32, bufaddr(xt_h));
-    } else {
-        keccak256(xt_ap(xt_a(u)), 20, bufaddr(xt_h));
+    if xt_kind(u) != XS_K_SLOT {
+        return 1;
     }
+    keccak256(xt_slotp(u), 32, bufaddr(xt_h));
     if (xt_h[0] >> 4) != (kid & 15) {
         return 0;
     }
     return 1;
+}
+
+// 1 when kid's hashed keys are key u's: keccak(addr), and keccak(slot) for
+// a slot (zero for an account).
+@pre(u < XT_NU) fn xt_hashed_ok(u: u64, kid: u64) -> u64 {
+    keccak256(xt_ap(xt_a(u)), 20, bufaddr(xt_h));
+    if xt_eq32(bufaddr(xt_h), xk_hown(kid)) == 0 {
+        return 0;
+    }
+    if xt_kind(u) == XS_K_SLOT {
+        keccak256(xt_slotp(u), 32, bufaddr(xt_h));
+    } else {
+        xs_zero32(bufaddr(xt_h));
+    }
+    if xt_eq32(bufaddr(xt_h), xk_hslot(kid)) == 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// The owner seals: exactly the model's pending kids are hashed, each then
+// sealed with keccak's hashed keys, and nothing is left pending.
+fn xt_seal() -> u64 {
+    let o = xs_own(8);
+    let s0 = xk_stat(3);
+    let got = xk_hseal(o);
+    xt_seals = wadd(xt_seals, 1);
+    if got != xt_npd || xk_pending() != 0 || xk_stat(3) != wadd(s0, got) {
+        xt_fail(70, got, xt_npd);
+    }
+    let u = 0;
+    while u < XT_NU fuel 1040 {
+        let kid = xt_kid[u];
+        if xt_pd[u] == 1 {
+            if kid == 0 || xk_hsealed(kid) != 1 || xk_kind(kid) != xt_kind(u) || xt_hashed_ok(u, kid) == 0 {
+                xt_fail(71, u, kid);
+            }
+            xt_pd[u] = 0;
+        } else if kid != 0 && xk_hsealed(kid) != 1 {
+            xt_fail(72, u, kid);
+        }
+        u = u + 1;
+    }
+    xt_npd = 0;
+    return 0;
+}
+
+// Every live key's hashed keys (after a seal).
+fn xt_hashed_all() -> u64 {
+    let u = 0;
+    while u < XT_NU fuel 1040 {
+        let kid = xt_kid[u];
+        if kid != 0 && (xk_hsealed(kid) != 1 || xt_hashed_ok(u, kid) == 0) {
+            xt_fail(73, u, kid);
+        }
+        u = u + 1;
+    }
+    return 0;
 }
 
 // After the churn: every key xe holds has a kid of its class.
@@ -140,6 +206,10 @@ fn xt_classes() -> u64 {
             xt_revived = wadd(xt_revived, 1);
         }
         xt_fb[u] = 0;
+        // a revival (or a second intern) keeps the kid's state
+        if xk_hsealed(kid) != 1 - xt_pd[u] || xk_kind(kid) != xt_kind(u) || xk_pending() != xt_npd {
+            return xt_fail(5, u, kid);
+        }
         return 0;
     }
     if xt_owner[kid] != 0 {
@@ -148,16 +218,13 @@ fn xt_classes() -> u64 {
     if xk_freed(kid) != 0 || xk_kind(kid) != xt_kind(u) {
         return xt_fail(4, u, kid);
     }
-    keccak256(xt_ap(a), 20, bufaddr(xt_h));
-    if xt_eq32(bufaddr(xt_h), xk_hown(kid)) == 0 {
-        return xt_fail(5, u, kid);
+    // a new key: pending until the seal, its kind read through the bit
+    xt_pd[u] = 1;
+    xt_npd = wadd(xt_npd, 1);
+    if xk_hsealed(kid) != 0 || xk_pending() != xt_npd {
+        return xt_fail(6, u, kid);
     }
-    if xt_kind(u) == XS_K_SLOT {
-        keccak256(xt_slotp(u), 32, bufaddr(xt_h));
-    } else {
-        xs_zero32(bufaddr(xt_h));
-    }
-    if xt_eq32(bufaddr(xt_h), xk_hslot(kid)) == 0 || xt_eq32(xt_slotp(u), xk_slot(kid)) == 0 {
+    if xt_eq32(xt_slotp(u), xk_slot(kid)) == 0 {
         return xt_fail(6, u, kid);
     }
     if load64(xk_addr(kid)) != load64(xt_ap(a)) {
@@ -203,6 +270,11 @@ fn xt_reclaim(c: u64) -> u64 {
             if kid < XT_KCAP {
                 xt_owner[kid] = 0;
             }
+            if xt_pd[u] == 1 {
+                xt_pd[u] = 0;
+                xt_npd = wsub(xt_npd, 1);
+                xt_preclaimed = wadd(xt_preclaimed, 1);
+            }
             xt_kid[u] = 0;
             xt_fb[u] = 0;
             want = wadd(want, 1);
@@ -220,6 +292,9 @@ fn xt_reclaim(c: u64) -> u64 {
     }
     if want != got {
         xt_fail(13, want, got);
+    }
+    if xk_pending() != xt_npd {
+        xt_fail(17, xk_pending(), xt_npd);
     }
     return 0;
 }
@@ -240,8 +315,10 @@ fn xt_keys(ops: u64) -> u64 {
             if k0 == 0 && xk_stat(1) > 0 {
                 xt_reused = wadd(xt_reused, 1);
             }
-        } else if r < 90 {
+        } else if r < 87 {
             xt_free(n, u);
+        } else if r < 90 {
+            xt_seal();
         } else {
             n = wadd(n, 1);
             if n > lag {
@@ -252,9 +329,14 @@ fn xt_keys(ops: u64) -> u64 {
         i = i + 1;
     }
     xt_classes();
+    xt_seal();
+    xt_hashed_all();
     xt_reclaim(n);
     if xk_stat(1) != xt_recl {
         xt_fail(14, xk_stat(1), xt_recl);
+    }
+    if xt_preclaimed == 0 || xt_revived == 0 {
+        xt_fail(18, xt_preclaimed, xt_revived);
     }
     return 0;
 }
@@ -435,6 +517,10 @@ fn xt_footprint() -> u64 {
         }
         i = i + 1;
     }
+    xk_hseal(o);
+    if xk_pending() != 0 {
+        xt_fail(53, xk_pending(), 0);
+    }
     return 0;
 }
 
@@ -510,6 +596,131 @@ fn xt_adopt() -> u64 {
     return 0;
 }
 
+// Mode 2: the probe cap. In a table of 1024 kids (8192 index cells), 9
+// slot keys of one address whose index homes are the same cell: the first
+// 8 take that cell and the 7 after it, the 9th finds no free cell within
+// XS_PMAX and is refused (and not found); once one of the 8 is freed and
+// reclaimed (pending still: it leaves the pending list) the 9th takes a
+// cell. Every key is found, and after a seal each kid's hashed keys are
+// keccak's. Then a revival keeps a kid's state: an account interned
+// (pending), freed and interned again is still pending; sealed, freed and
+// interned again, still sealed.
+var xt_cs: [u8; 320];     // the cluster's slots, 10 x 32
+var xt_ck: [u64; 10];
+@span(return, 32) @pre(j < 10) fn xt_csp(j: u64) -> u64 {
+    return bufaddr(xt_cs) + 32 * j;
+}
+
+fn xt_cap() -> u64 {
+    if xs_plan(1024, 1024) != 0 || xm_open(XO_POP) != 0 || xs_open(1024, 1024) != 0 {
+        return xt_fail(80, 0, 0);
+    }
+    xq_set_role(1);
+    let a = xt_ap(0);
+    let m = 8 * 1024 - 1;
+    let home = 0;
+    let got = 0;
+    let t = 0;
+    while got < 9 && t < 10000000 fuel 10000000 {
+        let p = xt_csp(got);
+        let w = 0;
+        while w < 4 fuel 4 {
+            store64(p + 8 * w, kvr_next(bufaddr(xt_rng)));
+            w = w + 1;
+        }
+        let hm = xk_hash(a, p, XS_K_SLOT) & m;
+        if got == 0 {
+            home = hm;
+            got = 1;
+        } else if hm == home {
+            got = got + 1;
+        }
+        t = t + 1;
+    }
+    if got < 9 {
+        return xt_fail(81, got, t);
+    }
+    let o = xs_own(9);
+    let j = 0;
+    while j < 8 fuel 8 {
+        xt_ck[j] = xk_intern(o, a, xt_csp(j), XS_K_SLOT);
+        if xt_ck[j] == 0 {
+            xt_fail(82, j, 0);
+        }
+        j = j + 1;
+    }
+    let o2 = xs_own(10);
+    if xk_intern(o2, a, xt_csp(8), XS_K_SLOT) != 0 || xk_find(o2, a, xt_csp(8), XS_K_SLOT) != 0 {
+        xt_fail(83, 0, 0);
+    }
+    if xk_pending() != 8 {
+        xt_fail(84, xk_pending(), 0);
+    }
+    // key 3 leaves (block 1), still pending: reclaimed, it leaves the list
+    if xk_free(o2, xt_ck[3], 1) != 0 {
+        xt_fail(85, 0, 0);
+    }
+    xs_set_committed(o2, 1);
+    if xk_reclaim(o2, 1) != 1 || xk_pending() != 7 || xk_find(o2, a, xt_csp(3), XS_K_SLOT) != 0 {
+        xt_fail(86, xk_pending(), 0);
+    }
+    xt_ck[8] = xk_intern(o2, a, xt_csp(8), XS_K_SLOT);
+    if xt_ck[8] == 0 {
+        xt_fail(87, 0, 0);
+    }
+    j = 0;
+    while j < 9 fuel 9 {
+        let k = xk_find(o2, a, xt_csp(j), XS_K_SLOT);
+        if j == 3 {
+            if k != 0 {
+                xt_fail(88, j, k);
+            }
+        } else if k != xt_ck[j] {
+            xt_fail(88, j, k);
+        }
+        j = j + 1;
+    }
+    if xk_hseal(o2) != 8 || xk_pending() != 0 {
+        xt_fail(89, 0, 0);
+    }
+    j = 0;
+    while j < 9 fuel 9 {
+        if j != 3 {
+            let k = xt_ck[j];
+            keccak256(a, 20, bufaddr(xt_h));
+            if xk_hsealed(k) != 1 || xt_eq32(bufaddr(xt_h), xk_hown(k)) == 0 {
+                xt_fail(90, j, k);
+            }
+            keccak256(xt_csp(j), 32, bufaddr(xt_h));
+            if xt_eq32(bufaddr(xt_h), xk_hslot(k)) == 0 || (xt_h[0] >> 4) != (k & 15) {
+                xt_fail(91, j, k);
+            }
+        }
+        j = j + 1;
+    }
+    // a revival keeps the kid's state: pending, then (after a seal) sealed
+    let kz = xk_intern(o2, xt_ap(1), bufaddr(xt_zero), XS_K_ABAL);
+    if kz == 0 || xk_hsealed(kz) != 0 || xk_pending() != 1 || xk_kind(kz) != XS_K_ABAL {
+        xt_fail(92, kz, xk_pending());
+    }
+    if xk_free(o2, kz, 2) != 0 || xk_intern(o2, xt_ap(1), bufaddr(xt_zero), XS_K_ABAL) != kz || xk_hsealed(kz) != 0 || xk_pending() != 1 {
+        xt_fail(93, kz, xk_pending());
+    }
+    keccak256(xt_ap(1), 20, bufaddr(xt_h));
+    if xk_hseal(o2) != 1 || xk_hsealed(kz) != 1 || xt_eq32(bufaddr(xt_h), xk_hown(kz)) == 0 || xt_eq32(bufaddr(xt_zero), xk_hslot(kz)) == 0 {
+        xt_fail(94, kz, 0);
+    }
+    if xk_free(o2, kz, 3) != 0 || xk_intern(o2, xt_ap(1), bufaddr(xt_zero), XS_K_ABAL) != kz || xk_hsealed(kz) != 1 || xk_pending() != 0 {
+        xt_fail(95, kz, xk_pending());
+    }
+    mv_put('c'); mv_put('a'); mv_put('p'); mv_put(' '); mv_num(t); mv_put(' '); mv_num(xt_bad); mv_put(10);
+    mv_flush();
+    if xt_bad != 0 {
+        return 1;
+    }
+    return 0;
+}
+
 fn main() -> u64 {
     let seed = mv_argnum(1, 1);
     let ops = mv_argnum(2, 200000);
@@ -526,6 +737,9 @@ fn main() -> u64 {
     }
     if mv_argnum(3, 0) == 1 {
         return xt_adopt();
+    }
+    if mv_argnum(3, 0) == 2 {
+        return xt_cap();
     }
     if xs_open(XT_KCAP, 1024) == 0 {
         xt_fail(42, 0, 0);
@@ -559,6 +773,8 @@ fn main() -> u64 {
     mv_put(' '); mv_put('i'); mv_put('n'); mv_put('t'); mv_put('e'); mv_put('r'); mv_put('n'); mv_put('e'); mv_put('d'); mv_put('='); mv_num(xk_stat(0));
     mv_put(' '); mv_put('r'); mv_put('e'); mv_put('c'); mv_put('l'); mv_put('a'); mv_put('i'); mv_put('m'); mv_put('e'); mv_put('d'); mv_put('='); mv_num(xk_stat(1));
     mv_put(' '); mv_put('r'); mv_put('e'); mv_put('v'); mv_put('i'); mv_put('v'); mv_put('e'); mv_put('d'); mv_put('='); mv_num(xk_stat(2));
+    mv_put(' '); mv_put('s'); mv_put('e'); mv_put('a'); mv_put('l'); mv_put('e'); mv_put('d'); mv_put('='); mv_num(xk_stat(3));
+    mv_put(' '); mv_put('p'); mv_put('r'); mv_put('e'); mv_put('c'); mv_put('l'); mv_put('='); mv_num(xt_preclaimed);
     mv_put(' '); mv_put('m'); mv_put('i'); mv_put('s'); mv_put('m'); mv_put('a'); mv_put('t'); mv_put('c'); mv_put('h'); mv_put('e'); mv_put('s'); mv_put('='); mv_num(xt_bad);
     mv_put(10);
     mv_flush();

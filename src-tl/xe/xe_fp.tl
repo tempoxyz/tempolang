@@ -10,7 +10,9 @@
 // stay in this block's array (xfp_kid: kid | the entry's flag byte << 32,
 // as xk_intern_fp gives them) for the scheduler: record j's (in the order
 // interned) are xfp_rec_first(j) .. + xfp_rec_count(j). Execution is
-// unchanged: nothing reads them yet.
+// unchanged: nothing reads them yet. The kids' hashed owners are written
+// by the pipeline's one xk_hseal after the block's records (xe_pipe.tl
+// xpp_fp), not here.
 //
 // The kids' lifecycle (xe_st.tl's epoch rule): once the block is sealed,
 // every kid it interned is freed with its number (xfp_keep), and once
@@ -60,8 +62,9 @@ const XFP_SITE = 1401;               // xs_own's site
 // at ~9% of 20k transactions x ~5 keys is ~9k keys over the 16 classes,
 // and a few blocks wait for finalization before their kids come back, so
 // even a class 4x its share holds several blocks. Shared: the table 128 B
-// a key (16 MiB) and its index 16 B a key (2 MiB); private to the owner:
-// the freed queue 16 B and the free stacks 8 B a key (3 MiB).
+// a key (16 MiB) and its index 64 B a key (8 MiB: 8 cells a key, load at
+// most 1/8); private to the owner: the freed queue 16 B and the free
+// stacks 8 B a key (3 MiB).
 // XFP_WCAP: the write-set ring's entries, which footprints don't use yet:
 // the smallest useful ring (640 KiB + 512 KiB of old values, each region
 // on its own 2 MiB pages, as is the 4 KiB control page). xm_open prefaults
@@ -163,8 +166,9 @@ var xfp_touched: u64;                // 1 once xfp_touch wrote the arrays' pages
 // transaction runs: its kids, kept as the block's next record's; 0 for a
 // hot record, and 0 counted as none for a record without a slot (or no
 // region).
-// budget: XFP_EMAX (8) interns at today's static bound (7f5db682)
-@insns(672985)
+// budget: XFP_EMAX (8) interns at today's static bound (xk_intern
+// without keccak(addr), which the pipeline's xk_hseal batches)
+@insns(333521)
 @span(rec, XR_SZ) fn xfp_intern(o: XsOwn, rec: u64) -> u64 {
     if (xr_flags(rec) & XR_F_HOT) != 0 {
         return 0;                    // the hot shape: the word is its seen kid
