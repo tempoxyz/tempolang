@@ -17,3 +17,7 @@ fn vsx_cpu_us() -> u64 {
 fn vsx_minflt() -> u64 {
     return 0;
 }
+
+fn vsk_grow(t0: u64, k0: u64, k1: u64) -> u64 {
+    return 0;
+}

@@ -63,7 +63,16 @@ fn vsk_diag(i: u64) -> u64 {
         return wadd(d3_n_store_a, d3_n_store_s);
     }
     if i == 3 {
-        return d3c_n_pfill;
+        return d3c_fstat(3);
+    }
+    if i == 4 {
+        return d3pf_kstat(3);
+    }
+    if i == 5 {
+        return d3pf_kstat(1);
+    }
+    if i == 6 {
+        return d3c_fstat(0);
     }
     if i == 20 {
         return d3rs_n_ans;
@@ -90,4 +99,10 @@ fn vsx_cpu_us() -> u64 {
 fn vsx_minflt() -> u64 {
     vsk_rusage();
     return pf_r64(bufaddr(vsk_ru), 144, 64);
+}
+
+// The streamed child's placed transactions k0..k1 (first pool slot t0)
+// read ahead (node/state_disk3_pftx.tl d3pf_grow).
+fn vsk_grow(t0: u64, k0: u64, k1: u64) -> u64 {
+    return d3pf_grow(t0, k0, k1);
 }

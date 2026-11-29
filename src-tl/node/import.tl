@@ -6274,6 +6274,9 @@ var imp_sx_txroot: [u8; 32];
         }
         j = j + 1;
     }
+    // the placed batch's keys read ahead in one store batch (disk3's forked
+    // child: node/vt_sx_d3.tl vsk_grow)
+    vsk_grow(t0, k, c);
     pool_list_n(txs, c);
     hd_ftk_more(k, c, imp_senders_m());
     return c;
