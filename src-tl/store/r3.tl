@@ -308,10 +308,12 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
     return r3_sh0;
 }
 
+@insns(32)
 @total fn r3_shr(off: u64) -> u64 {
     return pf_r64(r3_sh(), R3_SHB, off);
 }
 
+@insns(60)
 @total fn r3_shw(off: u64, v: u64) -> u64 {
     return pf_w64(r3_sh(), R3_SHB, off, v);
 }
@@ -462,6 +464,7 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 }
 
 // BE words of the 32 bytes at p into r3_kw (sel 0) or r3_ow (sel 1).
+@insns(40)
 @span(p, 32) fn r3_kload(p: u64, sel: u64) -> u64 {
     if sel == 1 {
         r3_ow[0] = bswap(load64(p));
@@ -605,6 +608,7 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
     return r3_kunits(r3_kind(id));
 }
 
+@insns(90)
 @total fn r3_free(id: u64) -> u64 {
     if id == 0 {
         return 0;
@@ -629,6 +633,7 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 }
 
 // A new node: header kind, dirty, rdepth none.
+@insns(3800)
 @total fn r3_new(kind: u64) -> u64 {
     let id = r3_alloc(r3_kunits(kind));
     r3_s(id, 0, kind | 256 | (R3_NONE << 16));
@@ -636,6 +641,7 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 }
 
 // A leaf of key r3_kw and value r3_vb[0..vl).
+@insns(4600)
 @total fn r3_new_leaf(vl: u64) -> u64 {
     if vl > R3_VMAX {
         r3_err = R3_E_VALUE;
@@ -656,6 +662,7 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 // Value r3_vb[0..vl) into the leaf at span ln (byte R3_B_VAL), whole words:
 // up to 7 bytes past vl are scratch, inside the leaf (vl <= 88 in one
 // unit, <= 176 in two).
+@insns(640)
 @span(ln, 768) fn r3_vcopy(ln: u64, vl: u64) -> u64 {
     let vb = mpt_sl(bufaddr(r3_vb), 256, 0, 176);
     let k = 0;
@@ -692,6 +699,7 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 
 // Leaf id takes value r3_vb[0..vl): the same node, or a new one of the
 // right size (the old one freed).
+@insns(4800)
 @total fn r3_setval(id: u64, vl: u64) -> u64 {
     if vl > R3_VMAX {
         r3_err = R3_E_VALUE;
@@ -755,6 +763,7 @@ var r3_pl: [u64; 72];     // the pool word holding each (0 for the root block)
 var r3_ops: u64;          // writes since the last flush
 
 // Mark the path's branches dirty (and each one's child on the path).
+@insns(5800)
 @total fn r3_mark(upto: u64) -> u64 {
     let k = 0;
     while k < upto && k < R3_PATH fuel 72 {
@@ -954,6 +963,7 @@ var r3_hlfull: u64;
 
 // After the walk wrote leaf l (key r3_kw) of root block rb: its path's
 // marks, or none when it is hot (listed the first time).
+@insns(5900)
 @total fn r3_written(rb: u64, l: u64) -> u64 {
     let h = r3_heat(l);
     if r3_nohot == 1 || h == 0 {
@@ -1489,6 +1499,7 @@ var r3_nhash: u64;
 // Copy branch id's own reference (bref, at byte 40) to buf[off ..]: its
 // length. (Five word stores: up to 7 bytes past the reference are scratch
 // the message's next item overwrites; callers leave 8 bytes of room.)
+@insns(310)
 @span(buf, cap) fn r3_putref(buf: u64, cap: u64, off: u64, id: u64) -> u64 {
     let l = (r3_g(id, 0) >> 32) & 255;
     if l == 0 || l > 33 || off > cap || cap - off < 40 {
@@ -1602,6 +1613,7 @@ var r3_ml1: u64;
 }
 
 // The same message in tl (any leaf).
+@insns(1040)
 @span(buf, cap) fn r3_leaf_loop(buf: u64, cap: u64, base: u64, id: u64, d: u64) -> u64 {
     if d > 64 {
         return r3_halt(R3_HALT + 37);
@@ -4469,6 +4481,7 @@ var r3_ahset: u64;
     return R3_ROFF + R3_RB * w + ((r3_head[w] & (R3_RCAP - 1)) << 7);
 }
 
+@insns(90)
 @total fn r3_publish(w: u64, k: u64) -> u64 {
     if w >= R3_WMAX {
         return 0;
