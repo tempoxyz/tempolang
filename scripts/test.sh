@@ -22,7 +22,7 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh, tests/xe/big.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh, tests/xe/big.sh, tests/xe/lat.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc),
 #              val_full (and par), sync_bench, fin_follow; tlnet, bloat and rpconly run only when named
@@ -1123,6 +1123,15 @@ fi
 if [ -f tests/xe/big.sh ] && grp xe && want xe_big; then
   if bash tests/xe/big.sh > "$T/xe_big.log" 2>&1; then ok "xe_big ($(tail -n 1 "$T/xe_big.log" | cut -c1-200))"; else bad xe_big "$(grep FAIL "$T/xe_big.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_big
+fi
+
+# One keep-alive sender's answer latency through xe's intake (tests/xe/lat.sh:
+# a lone xe validator answering requests sent one at a time, every one
+# admitted, their mean answer time bounded).
+if [ -f tests/xe/lat.sh ] && grp xe && want xe_lat; then
+  if bash tests/xe/lat.sh > "$T/xe_lat.log" 2>&1; then ok "xe_lat ($(grep 'requests, one at a time' "$T/xe_lat.log" | head -n 1 | cut -c1-200))"; else bad xe_lat "$(grep FAIL "$T/xe_lat.log" | head -n 3 | tr '
+' ' ' | cut -c1-300)"; fi
+  took xe_lat
 fi
 
 echo "times:$times"
