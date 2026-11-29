@@ -296,8 +296,12 @@ build_line() { # one build: its files, function lines and shares
 }
 echo "legacy_files $(grep -l '^@legacy;' $(awk 'NR == FNR { g[$1] = 1; next } !($0 in g)' "$T/gen0.ok" "$T/node.files") | wc -l)" >> "$T/sum"
 # @cost(N, "reason") assumptions (tl0c/cost.tl): instruction counts of
-# callees that @insns budgets take on trust, like @trusted
-echo "cost_assumed $(cat $(cat "$T/node.files") | grep -o '@cost(' | wc -l)" >> "$T/sum"
+# callees that @insns budgets take on trust, like @trusted. Counted over
+# every source file outside src-tl/tests, as meter.sh counts @trusted, not
+# only the validator and follower builds: a file linked only by another
+# mode (STATE_FILES=xe, the disk3 seam) counts too. An attribute is a line
+# that starts with @cost( (comments that mention it don't count).
+echo "cost_assumed $(find src-tl -name '*.tl' ! -path 'src-tl/tests/*' -exec grep -hE '^[[:space:]]*@cost[(]' {} + | wc -l)" >> "$T/sum"
 
 # ---- duplicate definitions ----
 # (a) a name defined in more than one source file of a build
