@@ -2786,10 +2786,27 @@ var vg_m_bpr: [u8; 24] = "node: bp rx3 view=";
 var vg_m_bpr0: [u8; 8] = " p0_us=";
 var vg_m_bprf: [u8; 8] = " fin_us=";
 var vg_m_bprh: [u8; 8] = " hit=";
+// TL_BP_FEED (default 1; 0 off): the transactions of every part placed in a
+// stream (one that passed the leader and order checks) go to the pool's
+// intake as a peer's gossiped ones do (vgb_bp_feed), so the senders of
+// those the pool lacks are recovered off this thread before the channel 3
+// block comes.
+const VG_BP_GIN = 4;             // node/spv.tl's intake ring: a part's records (1 a gossip batch, 2 one transaction)
+var vg_bp_fk: [u8; 16] = "TL_BP_FEED=";
+var vg_bp_feed: u64;             // 1 on
+var vg_n_bp_fout: u64;           // transactions handed on (split validator: to the mempool process)
+var vg_n_bp_fed: u64;            // queued for admission (by this process)
+var vg_n_bp_fdup: u64;           // not: the pool held it, a block included it, or it was queued lately
+var vg_n_bp_fdrop: u64;          // not: the queue or the ring was full, or the RPC was holding
+var vg_n_bp_fus: u64;            // this thread's time handing them on (us)
+var vg_bp_fmax: u64;             // the longest part's (us, since the last stats line)
+var vg_m_bpf: [u8; 40] = " bp feed out/fed/dup/drop/us/max_us ";
+var vg_m_bpm: [u8; 24] = " bp feed fed/dup/drop ";
 
 // "I <mode>": 0, 1 or 2 (anything else is off).
 @total fn vg_bp_mode(m: u64) -> u64 {
     vg_bp_pid = nd_getpid();
+    vg_bp_feed = imp_env(bufaddr(vg_bp_fk), 11, 1);
     if m > 2 {
         return 0;
     }
@@ -2828,6 +2845,19 @@ fn vg_bp_stats() -> u64 {
         na_enum(vg_n_bp_ab[r]);
         r = r + 1;
     }
+    na_eputs(bufaddr(vg_m_bpf), 36);
+    na_enum(vg_n_bp_fout);
+    na_eput(47);
+    na_enum(vg_n_bp_fed);
+    na_eput(47);
+    na_enum(vg_n_bp_fdup);
+    na_eput(47);
+    na_enum(vg_n_bp_fdrop);
+    na_eput(47);
+    na_enum(vg_n_bp_fus);
+    na_eput(47);
+    na_enum(vg_bp_fmax);
+    vg_bp_fmax = 0;
     return 0;
 }
 
@@ -3307,6 +3337,87 @@ fn vgb_bp_ab(r: u64) -> u64 {
     return mem_eq(bufaddr(vga_bp_k32), key, 32);
 }
 
+// TL_BP_FEED: a placed part's k transactions (records: u64 LE length, raw
+// bytes; n bytes at recs, bp_dec checked them) go to the pool's intake as
+// a gossip batch's do (node_tx_in): vg_bp_feed_in. The split validator's
+// consensus process (node/spv.tl) hands the records to the mempool
+// process in one intake ring record (spv_gin_put, type VG_BP_GIN; the
+// process's spv_gin_drain calls vg_bp_feed_in), as it hands it gossip
+// batches, so this thread only copies the part once; a validator in one
+// process hashes and queues them here, as it does gossip's. Off without
+// the RPC pool, where gossip admits on this thread (mp_add recovers the
+// sender here).
+@span(recs, n) fn vgb_bp_feed(recs: u64, n: u64, k: u64) -> u64 {
+    if vg_bp_feed == 0 || vr_on == 0 || k == 0 {
+        return 0;
+    }
+    let t0 = sk_now_us();
+    let r = 0;
+    if spv_role == 1 {
+        if spv_gin_put(VG_BP_GIN, recs, n) == 1 {
+            vg_n_bp_fout = wadd(vg_n_bp_fout, k);
+            r = k;
+        } else {
+            vg_n_bp_fdrop = wadd(vg_n_bp_fdrop, k);
+        }
+    } else {
+        vg_n_bp_fout = wadd(vg_n_bp_fout, k);
+        r = vg_bp_feed_in(recs, n);
+    }
+    let us = wsub(sk_now_us(), t0);
+    vg_n_bp_fus = wadd(vg_n_bp_fus, us);
+    if us > vg_bp_fmax {
+        vg_bp_fmax = us;
+    }
+    return r;
+}
+
+// A part's transaction records (n bytes at recs) into the intake queue
+// one by one, as node_tx_in does a gossip batch's: vg_iq_put skips one the
+// pool holds, a block included or that was queued lately, queues the
+// rest for the sender recovery workers, and node_intake admits them under
+// the pool's rules. Counted: queued (fed), skipped (dup), dropped (the
+// queue full or the RPC holding). The number queued.
+@span(recs, n) fn vg_bp_feed_in(recs: u64, n: u64) -> u64 {
+    let d0 = wadd(vg_n_iq_dup, vg_n_iq_known);
+    let fed = 0;
+    let o = 0;
+    let i = 0;
+    while o <= n && n - o >= 8 && i < BP_KMAX fuel BP_KMAX {
+        let rest = n - o;
+        if rest < 8 {
+            return 0;    // the loop's condition
+        }
+        let m = load64(mem_sl(recs, n, o, 8));
+        if m == 0 || m > rest - 8 || m > BP_PMAX {
+            break;
+        }
+        fed = wadd(fed, vg_iq_put(mem_sl(recs, n, o + 8, m), m, 0));
+        o = o + 8 + m;
+        i = i + 1;
+    }
+    let dup = wsub(wadd(vg_n_iq_dup, vg_n_iq_known), d0);
+    vg_n_bp_fed = wadd(vg_n_bp_fed, fed);
+    vg_n_bp_fdup = wadd(vg_n_bp_fdup, dup);
+    vg_n_bp_fdrop = wadd(vg_n_bp_fdrop, wsub(i, wadd(fed, dup)));
+    return fed;
+}
+
+// The mempool process's line (node/spv.tl spv_child_line): what it queued
+// of the parts' transactions the consensus process handed it.
+fn vg_bp_fstats() -> u64 {
+    if (vg_n_bp_fed | vg_n_bp_fdup | vg_n_bp_fdrop) == 0 {
+        return 0;
+    }
+    na_eputs(bufaddr(vg_m_bpm), 24);
+    na_enum(vg_n_bp_fed);
+    na_eput(47);
+    na_enum(vg_n_bp_fdup);
+    na_eput(47);
+    na_enum(vg_n_bp_fdrop);
+    return 0;
+}
+
 // A part (channel 6, tag BP_TAG) from peer np_from.
 @span(p, n) fn vg_bp_in(p: u64, n: u64) -> u64 {
     vg_n_bp_in = wadd(vg_n_bp_in, 1);
@@ -3338,6 +3449,7 @@ fn vgb_bp_ab(r: u64) -> u64 {
     let tn = bpd_txn;
     let to = bpd_tx;
     if (a & BP_A_TXS) != 0 && tn > 0 {
+        vgb_bp_feed(mem_sl(p, n, to, tn), tn, bpd_k);
         if vgb_sx_txs(mem_sl(p, n, to, tn), tn, bpd_k) == 0 {
             bps_st = 0;
             vgb_bp_ab(BP_R_VERIFY);

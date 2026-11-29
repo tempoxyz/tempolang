@@ -19,12 +19,17 @@
 #    they preceded were hits whose transactions, env and digest matched
 #    ("bp sent/bytes/in/end/hit/miss/match/mismatch/drop" sums: hit and
 #    match above 0, mismatch 0), and rx3 bp lines were printed.
-# Prints the sums, the abort reasons and the mean p0_us / fin_us (smoke
-# numbers of this host, not a benchmark).
+# Prints the sums, the abort reasons, the pool feed's (TL_BP_FEED: each
+# part's transactions handed to the pool's intake on arrival, "bp feed
+# out/fed/dup/drop/us/max_us", and what the mempool processes queued of
+# them, "bp feed fed/dup/drop" on their lines) and the mean p0_us / fin_us
+# (smoke numbers of this host, not a benchmark).
 # usage: tests/node/tlnet/bp.sh <tlc>   (from the repository root; needs curl, jq)
 # env: TLNET_BIN (the validator; default built from this tree), NONCES (3000),
 #      CHUNK (1500), FEED_MS (200), WAIT (seconds, 240), PORT (RPC base port,
-#      18980), BP (the mode, 2), KEEP (copy the logs there on failure)
+#      18980), BP (the mode, 2), KEEP (copy the logs there on failure;
+#      KEEP_OK=1: always), VAL_ENV (more of the validators' environment,
+#      e.g. "TL_GOSSIP_DEEP=1 TL_BP_FEED=0"), VX (1: "U 1", the vx lines)
 #      (the consensus ports are the localnet's 8200..8600: one run per host,
 #      tests/node/tlnet/lock.sh)
 set -eu
@@ -60,8 +65,8 @@ for key in $KEYS; do
 done
 for i in $SLOTS; do
   : > "$OUT/m$i"
-  { echo "M $OUT/m$i"; echo "H $((B + i))"; echo "G *"; echo "I $BPM"; cat "$OUT/node0.txt"; } > "$OUT/in$i"
-  env TL_RX3=1 "$V" "8${i}00" "$(cat "$OUT/key$i")" "$OUT/share$i" "$OUT/genesis.json" 1000 "$OUT/j$i" 2000 0 < "$OUT/in$i" >> "$OUT/o$i" 2>> "$OUT/e$i" &
+  { echo "M $OUT/m$i"; echo "H $((B + i))"; echo "G *"; echo "I $BPM"; [ -z "${VX:-}" ] || echo "U $VX"; cat "$OUT/node0.txt"; } > "$OUT/in$i"
+  env TL_RX3=1 ${VAL_ENV:-} "$V" "8${i}00" "$(cat "$OUT/key$i")" "$OUT/share$i" "$OUT/genesis.json" 1000 "$OUT/j$i" 2000 0 < "$OUT/in$i" >> "$OUT/o$i" 2>> "$OUT/e$i" &
   PIDS="$PIDS $!"
 done
 call() { curl -s -m 10 -X POST -H 'content-type: application/json' --data "$2" "http://127.0.0.1:$((B + $1))"; }
@@ -103,14 +108,19 @@ done
 check "every proposal verified ($nv verified)" $r "($nb invalid, $nx X lines)"
 # the last stats line's bp fields of each slot, summed
 add() { echo "$1 $2" | awk '{ n = split($1, x, "/"); split($2, y, "/"); o = ""; for (k = 1; k <= n; k++) o = o (k > 1 ? "/" : "") x[k] + y[k]; print o }'; }
-sum=0/0/0/0/0/0/0/0/0; abs=0/0/0/0/0/0/0/0/0
+sum=0/0/0/0/0/0/0/0/0; abs=0/0/0/0/0/0/0/0/0; fsum=0/0/0/0/0/0; msum=0/0/0
 for i in $SLOTS; do
+  fd=$(grep -ao 'bp feed out/fed/dup/drop/us/max_us [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $4 }')
+  fsum=$(add "$fsum" "${fd:-0/0/0/0/0/0}")
+  md=$(grep -ao 'bp feed fed/dup/drop [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $4 }')
+  msum=$(add "$msum" "${md:-0/0/0}")
   s=$(grep -ao 'bp sent/bytes/in/end/hit/miss/match/mismatch/drop [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $3 }')
   a=$(grep -ao 'bp aborts malformed/leader/order/timeout/newer/peer/count/block/verify [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $4 }')
   echo "  slot $i: bp sent/bytes/in/end/hit/miss/match/mismatch/drop ${s:-none} aborts ${a:-none}"
   sum=$(add "$sum" "${s:-0/0/0/0/0/0/0/0/0}"); abs=$(add "$abs" "${a:-0/0/0/0/0/0/0/0/0}")
 done
 echo "  total: bp sent/bytes/in/end/hit/miss/match/mismatch/drop $sum aborts malformed/leader/order/timeout/newer/peer/count/block/verify $abs"
+echo "  feed: bp feed out/fed/dup/drop/us/max_us $fsum (max_us summed over the slots), mempool processes fed/dup/drop $msum"
 f() { echo "$sum" | cut -d/ -f"$1"; }
 cat "$OUT"/e? | grep -a '^node: bp rx3 ' > "$OUT/rx3" || :
 nr=$(wc -l < "$OUT/rx3")
@@ -120,6 +130,6 @@ awk '{ for (i = 1; i <= NF; i++) { split($i, g, "="); if (g[1] == "p0_us") a += 
 check "parts sent $(f 1) ($(f 2) bytes), received $(f 3), streams ended $(f 4)" $r
 [ "$(f 5)" -gt 0 ] && [ "$(f 7)" -gt 0 ] && [ "$(f 8)" = 0 ] && [ "$nr" -gt 0 ] && r=ok || r=bad
 check "hits $(f 5) (misses $(f 6)), matches $(f 7), mismatches $(f 8), rx3 lines $nr" $r
-[ $fail = 0 ] || [ -z "${KEEP:-}" ] || { mkdir -p "$KEEP"; cp "$OUT"/o? "$OUT"/e? "$KEEP"/ 2> /dev/null || :; }
+{ [ $fail = 0 ] && [ -z "${KEEP_OK:-}" ]; } || [ -z "${KEEP:-}" ] || { mkdir -p "$KEEP"; cp "$OUT"/o? "$OUT"/e? "$KEEP"/ 2> /dev/null || :; }
 [ $fail = 0 ] && echo "tlnet bp: ok" || echo "tlnet bp: FAIL"
 exit $fail

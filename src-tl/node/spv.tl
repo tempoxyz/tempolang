@@ -112,7 +112,8 @@ fn spv_start() -> u64 {
 // --- the consensus process ---------------------------------------------------------
 
 // A peer's transactions (a channel 6 batch, typ 1, or one devp2p
-// transaction, typ 2) to the mempool process.
+// transaction, typ 2) or a block part's (typ VG_BP_GIN: its transaction
+// records, node/val_glue.tl vgb_bp_feed) to the mempool process.
 var spv_gn: [u8; 8];
 fn spv_gin_put(typ: u64, p: u64, n: u64) -> u64 {
     store64(bufaddr(spv_gn), n);
@@ -344,6 +345,8 @@ fn spv_gin_drain() -> u64 {
             if n <= lim {
                 if typ == 1 {
                     node_tx_in(sb + 8, n);
+                } else if typ == VG_BP_GIN {
+                    vg_bp_feed_in(sb + 8, n);   // a block part's (node/val_glue.tl vgb_bp_feed)
                 } else {
                     vg_iq_put(sb + 8, n, 0);
                 }
@@ -380,6 +383,7 @@ fn spv_child_line(busy: u64, rep: u64) -> u64 {
         na_enum(vg_n_gnew);
     }
     vg_in_stats();
+    vg_bp_fstats();
     vg_pool_stats();
     na_eput(10);
     na_eflush();
