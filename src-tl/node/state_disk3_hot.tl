@@ -58,6 +58,22 @@ const D3H_QMAX = 3565158;           // 85% of the cells: past this the set is no
 
 var d3h_mem: u64;                   // the mapping (shared with the builder), 0 before d3h_init
 var d3h_pid: u64;                   // the process that answers from it
+// 1 in d3h_pid's process, without a getpid per answer: once getpid has
+// matched, a flag in the record table's private page (store/v3_rt.tl
+// v3t_here: zero in every child forked after it was set) says so. A process
+// without the flag asks getpid. d3h_pid's assignments clear nothing: they
+// run in the process that already answers.
+const D3H_HERE = 2;
+fn d3h_me() -> u64 {
+    if v3t_here(D3H_HERE) == 1 {
+        return 1;
+    }
+    if d3_getpid() != d3h_pid {
+        return 0;
+    }
+    v3t_here_set(D3H_HERE);
+    return 1;
+}
 var d3h_st: u64;                    // 0 not built, 1 held, 2 not held, 3 a builder is reading it
 var d3h_cpid: u64;
 var d3h_slot: u64;                  // the builder's v2 reader slot
@@ -575,10 +591,10 @@ var d3h_mhk: [u8; 48] = "state_disk3: hinted key differs";
 // d3h_answer's: 0 not answered, else the path (1 seen, 2 absent seen, 3 ring).
 @span(addr20, 20, slot32, 32, out32, 32) fn d3h_answer1(addr20: u64, slot32: u64, out32: u64) -> u64 {
     d3h_hkv = 0;
-    if d3h_st == 3 && d3_getpid() == d3h_pid {
+    if d3h_st == 3 && d3h_me() == 1 {
         d3h_poll(0);
     }
-    if d3h_st != 1 || d3h_is_owner(addr20) == 0 || st_fork_rd == 3 || d3_getpid() != d3h_pid {
+    if d3h_st != 1 || d3h_is_owner(addr20) == 0 || st_fork_rd == 3 || d3h_me() == 0 {
         return 0;
     }
     let hk = bufaddr(d3h_hk);

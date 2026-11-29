@@ -526,7 +526,26 @@ var hd_ftk_nmk: u64;           // stats: records made
     hd_copy(out32, mem_sl(rec, HD_FTK_REC, 0, 32), 32);
     hd_ftk_cur = k + 1;
     hd_ftk_hit = wadd(hd_ftk_hit, 1);
+    hd_ftk_pf(k + HD_FTK_PF0, 0);
+    hd_ftk_pf(k + HD_FTK_PF1, 1);
     return 1;
+}
+
+// The seen slot of record k (a later transaction of this block) prefetched
+// in the state's tables ahead of its nonce mark (bk_state_sprefetch: stage
+// 0 the index cell, 1 the entry), HD_FTK_PF0 and HD_FTK_PF1 transactions
+// ahead: the mark's lookups were DRAM misses.
+const HD_FTK_PF0 = 8;
+const HD_FTK_PF1 = 4;
+fn hd_ftk_pf(k: u64, stage: u64) -> u64 {
+    if k >= hd_ftk_n || k >= HD_FTK_MAX || hd_a_nonce == 0 {
+        return 0;
+    }
+    let rec = hd_ftk_rec(k);
+    if load64(rec + 120) != hd_ftk_ser {
+        return 0;
+    }
+    return bk_state_sprefetch(mem_sl(hd_a_nonce, 32, 0, 20), mem_sl(rec, HD_FTK_REC, 64, 32), stage);
 }
 
 // The seen slot of hash hh into out32 when the record hd_ftk_hh last took

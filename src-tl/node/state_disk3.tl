@@ -981,6 +981,16 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     return IF_OK;
 }
 
+// A cache prefetch ahead of a read of slot slot32 of addr20 (node/iface.tl;
+// stage 0 the record table's index cell, 1 the entry it names): a hint, in
+// the table's owner only.
+@span(addr20, 20, slot32, 32) fn bk_state_sprefetch(addr20: u64, slot32: u64, stage: u64) -> u64 {
+    if d3_ready == 0 || d3_rd() == 1 {
+        return 0;
+    }
+    return v3t_sprefetch(addr20, slot32, stage);
+}
+
 @span(addr20, 20, slot32, 32, out32, 32) fn bk_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     d3_init();
     if d3_rd() == 1 {

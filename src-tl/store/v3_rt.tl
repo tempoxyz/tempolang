@@ -1115,6 +1115,50 @@ fn v3t_anslots(e: u64) -> u64 {
     return 0;
 }
 
+// A cache prefetch ahead of v3t_sfind(addr, slot): stage 0 the home index
+// cell, stage 1 the entry that cell names (its three lines) when its tag
+// is the key's. Read-only and a hint: any process may call it, and a cell
+// or entry that changed meanwhile only wastes the prefetch.
+@span(addr, 20, slot, 32) fn v3t_sprefetch(addr: u64, slot: u64, stage: u64) -> u64 {
+    if v3t_six == 0 || v3t_sslab == 0 || v3t_scap == 0 {
+        return 0;
+    }
+    let h = v3t_shash(addr, slot);
+    let cell = v3t_six + (h & (v3t_scap - 1) & 268435455) * 8;
+    if stage == 0 {
+        prefetch(cell);
+        return 0;
+    }
+    let c = load64(cell);
+    if c != 0 && (c >> 40) == (h >> 40) {
+        let e = c & V3T_IDX;
+        if e != 0 && e <= V3T_SMAX {
+            let b = v3t_sslab + (e - 1) * 160;
+            prefetch(b);
+            prefetch(b + 64);
+            prefetch(b + 128);
+        }
+    }
+    return 0;
+}
+
+// Words 16.. of this process's private page (zero-filled in every child at
+// its fork, as the owner word): a flag set here is 1 only in the process
+// that set it. A caller's own use, w in [2, 512).
+@total fn v3t_here(w: u64) -> u64 {
+    if v3t_wof0 == 0 || w < 2 || w >= 512 {
+        return 0;
+    }
+    return pf_r64(v3t_wp(), 4096, 8 * w);
+}
+
+@total fn v3t_here_set(w: u64) -> u64 {
+    if v3t_wof0 == 0 || w < 2 || w >= 512 {
+        return 0;
+    }
+    return pf_w64(v3t_wp(), 4096, 8 * w, 1);
+}
+
 // 1 when the last slot miss was (addr, slot) (hash h) and no index cell
 // changed since (v3t_amiss_holds' rule).
 @span(addr, 20, slot, 32) fn v3t_smiss_holds(addr: u64, slot: u64, h: u64) -> u64 {

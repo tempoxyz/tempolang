@@ -583,6 +583,11 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
     return IF_OK;
 }
 
+// No prefetch in this backend (a hint: node/iface.tl).
+@total @span(addr20, 20, slot32, 32) fn bk_state_sprefetch(addr20: u64, slot32: u64, stage: u64) -> u64 {
+    return 0;
+}
+
 @span(addr20, 20, slot32, 32, out32, 32) fn bk_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     sv_init();
     let a = sv_find(addr20);
