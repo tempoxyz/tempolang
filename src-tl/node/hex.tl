@@ -283,7 +283,7 @@ var nd_pp: [u8; 64];          // 1 once val_glue.tl printed the entry
 
 // Process control for the forked workers (node/vpx.tl, node/spv.tl,
 // node/fpx.tl, exec/par_ahead.tl, node/val_glue.tl): one copy each.
-@trusted("mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; 0 when the mapping fails") fn nd_shm(n: u64) -> u64 {
+@trusted("mmap(2) of n read-write MAP_SHARED, MAP_ANONYMOUS and MAP_NORESERVE bytes; 0 when the mapping fails") @span(return, n) fn nd_shm(n: u64) -> u64 {
     let m = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
     if m > 18446744073709547520 {
         return 0;

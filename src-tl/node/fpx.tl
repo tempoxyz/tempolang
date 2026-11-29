@@ -79,14 +79,17 @@ var fpx_restarts: u64;
 var fpx_r_bad: u64;              // of those, the mirror missed an operation
 var fpx_lbl: [u8; 64] = " fpx_forks= fpx_hands= fpx_waits= fpx_restarts= fpx_r_bad=";
 
-fn fpx_nap(us: u64) -> u64 {
+@total fn fpx_nap(us: u64) -> u64 {
     store64(bufaddr(fpx_ts), 0);
-    store64(bufaddr(fpx_ts) + 8, us * 1000);
+    store64(bufaddr(fpx_ts) + 8, wmul(us, 1000));
     syscall6(35, bufaddr(fpx_ts), 0, 0, 0, 0, 0);
     return 0;
 }
 
-fn fpx_done_w(w: u64) -> u64 {
+@total @span(return, 8) fn fpx_done_w(w: u64) -> u64 {
+    if w >= PX_MAXW {
+        exit(95);
+    }
     return imp_px_slots() + PX_DONE_OFF + 8 * w;
 }
 
@@ -97,49 +100,73 @@ fn fpx_init() -> u64 {
     }
     fpx_ctl = nd_shm(4096);
     fpx_log = nd_shm(FPX_LOG);
-    fpx_pay = mmap(FPX_BUF);
-    fpx_buf = mmap(FPX_BUF);
-    fpx_eh = arena_alloc(FPX_HDR);
+    fpx_pay = rt_mmap(FPX_BUF);
+    fpx_buf = rt_mmap(FPX_BUF);
+    fpx_eh = rt_alloc(FPX_HDR);
     ovl_mirror_init();
     if fpx_ctl == 0 || fpx_log == 0 || fpx_pay == 0 || fpx_buf == 0 {
-        imp_px_vpx = 0;
+        imp_px_vpx = 0;          // a mapping failed: the follower runs without workers
         fpx_ctl = 0;
     }
     return 0;
 }
+// The mappings fpx_init made (each 0 before it).
+@total @span(return, 4096) fn fpx_ctlm() -> u64 {
+    if fpx_ctl == 0 { exit(95); }
+    return fpx_ctl;
+}
+@total @span(return, FPX_LOG) fn fpx_logm() -> u64 {
+    if fpx_log == 0 { exit(95); }
+    return fpx_log;
+}
+@total @span(return, FPX_BUF) fn fpx_paym() -> u64 {
+    if fpx_pay == 0 { exit(95); }
+    return fpx_pay;
+}
+@total @span(return, FPX_BUF) fn fpx_bufm() -> u64 {
+    if fpx_buf == 0 { exit(95); }
+    return fpx_buf;
+}
+@total @span(return, FPX_HDR) fn fpx_ehm() -> u64 {
+    if fpx_eh == 0 { exit(95); }
+    return fpx_eh;
+}
 
 // Wakes the workers sleeping on the ring's length (fpx_worker).
-fn fpx_wake() -> u64 {
-    syscall6(202, fpx_ctl, 1, 2147483647, 0, 0, 0);   // FUTEX_WAKE (shared)
+@total fn fpx_wake() -> u64 {
+    imp_px_futex(fpx_ctlm(), 1, 2147483647, 0);   // FUTEX_WAKE (shared)
     return 0;
 }
 
 // Wakes the workers when the commits they have not replayed take an
 // eighth of the ring, so it never fills between hands.
-fn fpx_lag() -> u64 {
-    let lo = load64(fpx_ctl);
+@total fn fpx_lag() -> u64 {
+    let c = fpx_ctlm();
+    let lo = load64(c);
     let w = 0;
-    while w < fpx_n fuel 64 {
-        let x = load64(fpx_ctl + 64 + 8 * w);
+    while w < fpx_n && w < 64 fuel 64 {
+        let x = load64(c + 64 + 8 * w);
         if x < lo {
             lo = x;
         }
         w = w + 1;
     }
-    if load64(fpx_ctl) - lo > FPX_LOG / 8 {
+    if wsub(load64(c), lo) > FPX_LOG / 8 {
         fpx_wake();
     }
     return 0;
 }
 
 // Ends the workers.
-fn fpx_stop() -> u64 {
+@total fn fpx_stop() -> u64 {
     let w = 0;
-    while w < fpx_n fuel 64 {
+    while w < fpx_n && w < 64 fuel 64 {
         let pid = imp_px_pid[w];
         if pid != 0 {
             syscall6(62, pid, 9, 0, 0, 0, 0);
-            while syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+            let i = 0;
+            while syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0) == wsub(0, 4) && i < 1048576 fuel 1048576 {
+                i = i + 1;
             }
             px_gone(w);
         }
@@ -158,22 +185,23 @@ fn fpx_start() -> u64 {
     if fpx_ctl == 0 {
         return 0;
     }
-    fpx_n = imp_px_w;
+    let c = fpx_ctlm();
+    fpx_n = imp_px_wcap();
     let i = 0;
     while i < 512 fuel 512 {
-        store64(fpx_ctl + 8 * i, 0);
+        store64(c + 8 * i, 0);
         i = i + 1;
     }
     let w = 0;
-    while w < fpx_n fuel 64 {
-        store64(fpx_done_w(w), 2 * fpx_gen);
+    while w < fpx_n && w < PX_MAXW fuel 64 {
+        store64(fpx_done_w(w), wmul(2, fpx_gen));
         w = w + 1;
     }
     imp_px_pgen = fpx_gen;
     flush();
     fpx_ppid = nd_getpid();
     w = 0;
-    while w < fpx_n fuel 64 {
+    while w < fpx_n && w < PX_MAXW fuel 64 {
         let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
         if pid == 0 {
             fpx_worker(w, imp_pdeath(fpx_ppid));
@@ -184,7 +212,7 @@ fn fpx_start() -> u64 {
         px_set(w, pid);
         w = w + 1;
     }
-    fpx_forks = fpx_forks + 1;
+    fpx_forks = wadd(fpx_forks, 1);
     st_pop_arm();
     if w < fpx_n {
         fpx_n = w;
@@ -192,7 +220,7 @@ fn fpx_start() -> u64 {
         imp_px_vpx = 0;
         return 0;
     }
-    ovl_mirror(fpx_log, FPX_LOG, fpx_ctl, fpx_ctl + 64, fpx_n);
+    ovl_mirror(fpx_logm(), FPX_LOG, c, c + 64, fpx_n);
     ovl_mirror_commits(1);
     imp_px_pool = 1;
     fpx_on = 1;
@@ -201,7 +229,7 @@ fn fpx_start() -> u64 {
 
 // 1 when every worker finished the block handed last, waiting at most
 // FPX_WAIT_MS; 0 when one is still on it, stopped short or died.
-fn fpx_idle() -> u64 {
+@total fn fpx_idle() -> u64 {
     imp_px_pgen = fpx_gen;
     let t0 = imp_now_ms();
     let waited = 0;
@@ -215,20 +243,20 @@ fn fpx_idle() -> u64 {
                 return 0;
             }
             w = w + 1;
-            continue;
-        }
-        if waited == 0 {
-            waited = 1;
-            fpx_waits = fpx_waits + 1;
-        }
-        i = i + 1;
-        if (i & 63) == 0 {
-            if imp_now_ms() > t0 + FPX_WAIT_MS {
-                return 0;
-            }
-            fpx_nap(50);
         } else {
-            syscall6(24, 0, 0, 0, 0, 0, 0);
+            if waited == 0 {
+                waited = 1;
+                fpx_waits = wadd(fpx_waits, 1);
+            }
+            i = wadd(i, 1);
+            if (i & 63) == 0 {
+                if wsub(imp_now_ms(), t0) > FPX_WAIT_MS {
+                    return 0;
+                }
+                fpx_nap(50);
+            } else {
+                syscall6(24, 0, 0, 0, 0, 0, 0);
+            }
         }
     }
     imp_px_bad = 0;
@@ -254,7 +282,7 @@ fn fpx_hand(raw: u64, rl: u64) -> u64 {
     if fpx_on == 1 {
         fpx_lag();
     }
-    let n = pl[fld(0, B_TXS)];
+    let n = pool_l(fld(0, B_TXS));
     if n < imp_px_min || n > IMP_MAX_TX || n == 0 {
         return 0;
     }
@@ -278,12 +306,12 @@ fn fpx_hand(raw: u64, rl: u64) -> u64 {
     }
     if fpx_on == 1 && ovl_mirror_bad() == 1 {
         fpx_stop();
-        fpx_restarts = fpx_restarts + 1;
-        fpx_r_bad = fpx_r_bad + 1;
+        fpx_restarts = wadd(fpx_restarts, 1);
+        fpx_r_bad = wadd(fpx_r_bad, 1);
     }
     if fpx_on == 1 && fpx_idle() == 0 {
         fpx_stop();
-        fpx_restarts = fpx_restarts + 1;
+        fpx_restarts = wadd(fpx_restarts, 1);
     }
     if fpx_on == 0 && fpx_start() == 0 {
         return 0;
@@ -294,30 +322,29 @@ fn fpx_hand(raw: u64, rl: u64) -> u64 {
     }
     let k = 0;
     while k < n fuel IMP_MAX_TX {
-        let h = imp_px_mem + PX_HDR * k;
-        store64(h, 0);
-        store64(h + 24, 0);
-        store64(h + 48, 0);
-        store64(h + 56, 0);
-        store64(h + 64, 0);
+        ipx_hclear(k);
         k = k + 1;
+    }
+    if rl > FPX_BUF {
+        return 0;
     }
     let pad = (rl + 7) / 8 * 8;
     let pn = 24 + pad + 21 * nh;
     if pn > FPX_BUF {
         return 0;
     }
-    let g = fpx_gen + 1;
-    store64(fpx_pay, g);
-    store64(fpx_pay + 8, rl);
-    store64(fpx_pay + 16, nh);
-    mem_copy(fpx_pay + 24, raw, rl);
+    let g = wadd(fpx_gen, 1);
+    let pay = fpx_paym();
+    store64(pay, g);
+    store64(pay + 8, rl);
+    store64(pay + 16, nh);
+    mem_copy(pay + 24, raw, rl);
     if nh > 0 {
-        mem_copy(fpx_pay + 24 + pad, imp_hint, 21 * nh);
+        mem_copy(pay + 24 + pad, imp_hint, 21 * nh);
     }
-    if ovl_mirror_op(4, bufaddr(imp_hash), bufaddr(imp_hash), 0, fpx_pay, pn) == 0 {
+    if ovl_mirror_op(4, bufaddr(imp_hash), bufaddr(imp_hash), 0, pay, pn) == 0 {
         fpx_stop();
-        fpx_restarts = fpx_restarts + 1;
+        fpx_restarts = wadd(fpx_restarts, 1);
         return 0;
     }
     fpx_gen = g;
@@ -325,7 +352,7 @@ fn fpx_hand(raw: u64, rl: u64) -> u64 {
     imp_px_pgen = g;
     mem_copy(bufaddr(imp_px_pdig), bufaddr(imp_hash), 32);
     imp_px_pub = 1;
-    fpx_hands = fpx_hands + 1;
+    fpx_hands = wadd(fpx_hands, 1);
     return 1;
 }
 
@@ -351,25 +378,29 @@ fn fpx_hand(raw: u64, rl: u64) -> u64 {
 // ---- worker ----
 
 // n bytes of the ring at position p into dst.
-fn fpx_get(p: u64, dst: u64, n: u64) -> u64 {
+@total fn fpx_get(p: u64, dst: u64, n: u64) -> u64 {
+    let lg = fpx_logm();
     let o = p % FPX_LOG;
     let a = n;
-    if o + a > FPX_LOG {
+    if a > FPX_LOG - o {
         a = FPX_LOG - o;
     }
-    mem_copy(dst, fpx_log + o, a);
+    mem_copy(dst, lg + o, a);
     if a < n {
-        mem_copy(dst + a, fpx_log, n - a);
+        mem_copy(wadd(dst, a), lg, n - a);
     }
     return 0;
 }
 
 // A committed block's write set (op 5, wn bytes): 0 applied.
 fn fpx_w_commit(wn: u64) -> u64 {
-    if state_begin_block(load64(fpx_eh + 80), 0) != IF_OK {
+    if wn > FPX_BUF {
         return 1;
     }
-    let r = ovl_ws_apply(fpx_buf, wn);
+    if state_begin_block(load64(fpx_ehm() + 80), 0) != IF_OK {
+        return 1;
+    }
+    let r = ovl_ws_apply(fpx_bufm(), wn);
     state_par_settle();
     if r != IF_OK {
         return 1;
@@ -379,9 +410,12 @@ fn fpx_w_commit(wn: u64) -> u64 {
 
 // Its part of a handed block: 0 done, 1 stopped short.
 fn fpx_w_exec(w: u64) -> u64 {
-    let p = fpx_buf;
+    let p = fpx_bufm();
     let rl = load64(p + 8);
     let nh = load64(p + 16);
+    if rl > FPX_BUF - 24 {
+        return 1;
+    }
     let pad = (rl + 7) / 8 * 8;
     pn = 1;
     codec_err = 0;
@@ -392,7 +426,7 @@ fn fpx_w_exec(w: u64) -> u64 {
     }
     imp_seal(0);
     imp_hint_n = 0;
-    if nh > 0 && nh == pl[fld(0, B_TXS)] {
+    if nh > 0 && nh <= IMP_MAX_TX && nh == pool_l(fld(0, B_TXS)) {
         mem_copy(imp_hint, p + 24 + pad, 21 * nh);
         imp_hint_n = nh;
     }
@@ -403,7 +437,7 @@ fn fpx_w_exec(w: u64) -> u64 {
     }
     let j = 0;
     while j < PX_HTN && imp_px_ht != 0 fuel PX_HTN {
-        store64(imp_px_ht + 8 * j, 0);
+        ipx_ht_st(j, 0);
         j = j + 1;
     }
     j = 0;
@@ -419,7 +453,7 @@ fn fpx_w_exec(w: u64) -> u64 {
     imp_root_deferred = rd;
     exec_par_keep(0);
     if imp_trie_open == 1 {
-        trie_root(imp_tmp);
+        trie_root(imp_tmp_m());
         imp_trie_open = 0;
     }
     state_abort();
@@ -431,6 +465,10 @@ fn fpx_w_exec(w: u64) -> u64 {
 }
 
 fn fpx_worker(w: u64, armed: PdArmed) -> u64 {
+    if w >= PX_MAXW {
+        px_exit(95);
+        return 0;
+    }
     if_txquiet = 1; if_nohist = 1;   // no RPC here: no older blocks' proofs to file
     ovl_mirror(0, 0, 0, 0, 0);
     state_pool_prefault();
@@ -438,35 +476,35 @@ fn fpx_worker(w: u64, armed: PdArmed) -> u64 {
     imp_px_pool = 0;
     fpx_rd = 0;
     fpx_stale = 0;
+    let c = fpx_ctlm();
     let idle = 0;
     while 1 fuel 18446744073709551615 {
-        let wl = load64(fpx_ctl);
+        let wl = load64(c);
         if wl == fpx_rd {
-            idle = idle + 1;
+            idle = wadd(idle, 1);
             if idle < 64 {
                 syscall6(24, 0, 0, 0, 0, 0, 0);
             } else {
-                if syscall6(110, 0, 0, 0, 0, 0, 0) != fpx_ppid {
+                if nd_getppid() != fpx_ppid {
                     syscall6(60, 0, 0, 0, 0, 0, 0);
                 }
                 // FUTEX_WAIT (shared) while the ring's length is still wl:
                 // fpx_wake at the next hand, or a second at most
-                store64(bufaddr(fpx_ts), 1);
-                store64(bufaddr(fpx_ts) + 8, 0);
-                syscall6(202, fpx_ctl, 0, wl & 4294967295, bufaddr(fpx_ts), 0, 0);
+                imp_px_futex(c, 0, wl, 1000000000);
             }
             continue;
         }
         idle = 0;
-        fpx_get(fpx_rd, fpx_eh, FPX_HDR);
-        let len = load64(fpx_eh);
-        let op = load64(fpx_eh + 8);
+        let eh = fpx_ehm();
+        fpx_get(fpx_rd, eh, FPX_HDR);
+        let len = load64(eh);
+        let op = load64(eh + 8);
         if len < FPX_HDR || len - FPX_HDR > FPX_BUF {
             syscall6(60, 9, 0, 0, 0, 0, 0);
         }
-        let n = len - FPX_HDR;
+        let n = wsub(len, FPX_HDR);
         if n > 0 {
-            fpx_get(fpx_rd + FPX_HDR, fpx_buf, n);
+            fpx_get(wadd(fpx_rd, FPX_HDR), fpx_bufm(), n);
         }
         if op == 5 {
             // TL_VPX_CANARY=1 (tests): the commits are skipped, the worker
@@ -475,19 +513,17 @@ fn fpx_worker(w: u64, armed: PdArmed) -> u64 {
                 fpx_stale = 1;
             }
         } else if op == 4 {
-            let g = load64(fpx_buf);
+            let g = load64(fpx_bufm());
             let f = 1;
             if fpx_stale == 0 {
                 f = fpx_w_exec(w);
             }
-            store64(fpx_done_w(w), 2 * g + f);
+            store64(fpx_done_w(w), wadd(wmul(2, g), f));
         } else {
             fpx_stale = 1;           // an overlay operation: no longer followed
         }
-        fpx_rd = fpx_rd + len;
-        store64(fpx_ctl + 64 + 8 * w, fpx_rd);
+        fpx_rd = wadd(fpx_rd, len);
+        store64(c + 64 + 8 * w, fpx_rd);
     }
     return 0;
 }
-
-@legacy;
