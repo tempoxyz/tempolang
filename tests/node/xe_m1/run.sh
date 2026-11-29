@@ -14,7 +14,7 @@
 #         transactions take turns inside blocks and every handoff runs
 #         (xe_pass > 0)
 #   memo  TXG=1 ZMIX "0 1 0 0": every call transferWithMemo (the kernel's
-#         XE_K_MEMO; xe_memo = xe_tx, xe_pass=0)
+#         XR_K_MEMO; xe_memo = xe_tx, xe_pass=0)
 #   memx  TXG=1 ZMIX "45 55 0 0": 55% transferWithMemo, 45% transfer
 #   evt   txg's input on a ring that has come round (drivers/node_build.tl
 #         TL_NB_RING=7000: ring_ptr 3,500 slots before the wrap, the 7,000

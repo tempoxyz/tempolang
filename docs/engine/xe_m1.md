@@ -23,7 +23,7 @@ workers, the batched write-back) asks `xe_run_tx(k)` before `exec_tx`:
    below 2^64, one call with no value into a TIP-20, transfer(to, amount)
    (selector 0xa9059cbb, exactly 68 bytes of calldata) or
    transferWithMemo(to, amount, memo) (0x95777d59, exactly 100 bytes: the
-   kernel's XE_K_MEMO, record word 8 bits 20-23, the memo's bytes counted in
+   kernel's XR_K_MEMO in the XR record's flags, the memo's bytes counted in
    the intrinsic gas and floor), with a clean recipient word and an amount
    below 2^128, the fee token named as a TIP-20 or left to the call's, a
    gas limit within the fork's cap, and hd_ftk's replay hash for this
