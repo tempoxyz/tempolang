@@ -432,6 +432,14 @@ fn d3h_open() -> u64 {
         d3h_st = 2;
         return 0;
     }
+    if d3_xe_on() == 1 {
+        // xe's cold tier (node/state_disk3_xe.tl): xe holds the ring and
+        // seen slots it writes in its arenas and keeps their entries
+        // xe-owned, so a sync would take their stale committed values and a
+        // forked reader's seen answer (state_disk3_rds.tl) would skip the
+        // xe-owned miss rule: off, before the builder forks
+        return d3h_off(13);
+    }
     let oh = bufaddr(d3h_ohk);
     st_keccak256(bufaddr(d3h_naddr), 20, oh);
     let k1 = v2_k8(oh);

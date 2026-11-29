@@ -6,3 +6,8 @@
 fn d3e_stx_stage(off: u64, n: u64) -> u64 {
     return 95;
 }
+
+// Not xe's cold tier (node/state_disk3_hot.tl d3h_open asks).
+@total fn d3_xe_on() -> u64 {
+    return 0;
+}

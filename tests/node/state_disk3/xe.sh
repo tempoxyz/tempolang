@@ -62,6 +62,8 @@ for s in $(seq 1 "$SEEDS"); do
     t="seed $s R=$R"
     if [ "$rc" != 0 ]; then bad "$t: exit $rc: $(grep -h -m1 'state_disk3\|xe ' "$W/d.out.err" "$W/d.out" | head -1)"; continue; fi
     cmp_runs "$t" "$W/f.out" "$W/d.out"
+    # the nonce ring's tables stay off in xe mode (node/state_disk3_hot.tl d3h_open)
+    grep -q 'nonce ring .* off 13$' "$W/d.out" || bad "$t: the nonce ring's tables are not off (13): $(grep -m1 'nonce ring' "$W/d.out")"
     [ "$(last "$W/d.out" fail)" = 0 ] || bad "$t: driver checks: $(tail -1 "$W/d.out")"
     if [ "$R" = 4 ]; then
       T_SW=$((T_SW + $(last "$W/d.out" switches))); T_RB=$((T_RB + $(last "$W/d.out" rebuilds)))

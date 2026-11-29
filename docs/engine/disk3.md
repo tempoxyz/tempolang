@@ -973,6 +973,10 @@ versions for its blocks. store/v3_rt.tl carries what that needs from the record 
   lag rule's premise (a key not resident last changed below eviction's limit) does not hold for xe's keys.
 - **Commits** without overlay slots: `v3t_xe_commit` moves and publishes the table's epoch; `v3t_xe_wipe`, before
   it, zeroes a destroyed account's resident slot entries and publishes the wipe with that commit.
+- **The nonce ring's tables are off** (section 9; `d3h_open` takes off 13 when `d3_xe_on`): xe holds the ring
+  and seen slots it writes, their entries xe-owned, so `d3h_sync` would copy stale committed values into the
+  tables, and a forked reader's seen answer (node/state_disk3_rds.tl) follows a probe that missed an xe-owned
+  entry, so it would skip the miss rule above. xe answers those slots from its arenas.
 
 Tests: tests/store/v3_rt.sh's xe runs and canaries 11-13 (section 8).
 

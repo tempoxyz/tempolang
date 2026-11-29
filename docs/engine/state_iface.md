@@ -162,6 +162,7 @@ All of it is off the hot path: a switch happens only when consensus picks anothe
 | no device read on L in steady state | admission's prefetch; L's misses are batched and counted (`d3_xe_stat` 0, 1) |
 | a forked reader never takes an xe-owned entry's stale value | the `v3t_rd_a` / `v3t_rd_s` miss rule; tests/store/v3_rt.sh canaries 12, 13 |
 | eviction never drops an xe-owned entry | `v3t_evict_s1` / `v3t_evict_a1`; canary 11 |
+| no answer from disk3's nonce ring and seen tables (they copy committed values that are stale for xe-owned entries) | `d3h_open` turns them off in xe mode (off 13); tests/node/state_disk3/xe.sh checks it |
 | disk3 in xe mode equals full mode after every block and commit | tests/node/state_disk3/xe.sh: the same G, E, R and C lines as STATE_FILES=full, and the stager's store root equal to the head's after every commit |
 | kids stay stable while a consumer holds their block | `xk_reusable`; tests/xe_st |
 | undo then re-apply gives the same roots | tests/xe_cold (in memory); xe.sh's switches and rebuilds (disk3) |
