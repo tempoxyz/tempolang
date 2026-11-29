@@ -1,5 +1,6 @@
 // d3c_xb.tl: the forked build child against its owner on one block
-// (TL_D3C_XB=T, a smoke bench; tests/node/state_disk3/kid_bench.sh). At
+// (TL_D3C_XB=T, a smoke bench: the disk3 state driver over a bloated datadir
+// v2, arguments as tests/node/state_disk3/run.sh gives them). At
 // the driver's first block (drivers/node_state_disk.tl over a datadir v2
 // store, ideally a bloated one) a setup block makes DXB_NS senders (an
 // account and a balance in two TIP-20-like tokens each, and a fee
@@ -205,8 +206,8 @@ fn dxb_tx(t: u64, fresh: u64) -> u64 {
     dxb_rw(bufaddr(dxb_tk1), bufaddr(dxb_sk));
     dxb_rw(bufaddr(dxb_tk1), bufaddr(dxb_ck));
     if dxb_n == 1 {
-        // the expiring-nonce precompile's check_and_mark (the driver's)
-        d_nonce_op(t);
+        // the expiring-nonce precompile's check_and_mark
+        dxb_nonce(t);
     }
     return 0;
 }
@@ -253,10 +254,9 @@ fn dxb_par() -> u64 {
 }
 
 // Run k's draws: its own fresh keys and hashes (the child's draws do not
-// move this process's generators).
+// move this process's generator).
 fn dxb_seed(k: u64) -> u64 {
     dxb_rng = wadd(0x2545F4914F6CDD1D, wmul(k, 0x9E3779B97F4A7C15)) | 1;
-    d_rng = wadd(0x5851F42D4C957F2D, wmul(k, 0x9E3779B97F4A7C15)) | 1;
     return 0;
 }
 
@@ -427,5 +427,82 @@ fn dxb_run(step: u64) -> u64 {
     }
     flush();
     exit(0);
+    return 0;
+}
+
+// --- the expiring-nonce mark (node/pc_lg_nonce.tl's check_and_mark as state
+// reads and writes, as drivers/node_state_disk.tl's d_nonce_op): ring[i] at
+// keccak(i . 2), seen[h] at keccak(h . 1), the pointer at slot 3 ---------------
+var dxb_nb: [u8; 384];
+var dxb_na: [u8; 32] = "NONCE";
+
+@span(p, 32) fn dxb_be(p: u64, v: u64) -> u64 {
+    pf_zero(p, 32);
+    let i = 0;
+    while i < 8 fuel 8 {
+        store8(p + 24 + i, (v >> (8 * (7 - i))) & 255);
+        i = i + 1;
+    }
+    return 0;
+}
+
+@span(p, 32) fn dxb_unbe(p: u64) -> u64 {
+    let v = 0;
+    let i = 24;
+    while i < 32 fuel 8 {
+        v = (v << 8) | load8(p + i);
+        i = i + 1;
+    }
+    return v;
+}
+
+// keccak(a . b) into out (b a number, big-endian).
+@span(a, 32, out, 32) fn dxb_nslot(a: u64, b: u64, out: u64) -> u64 {
+    let k = mpt_sl(bufaddr(dxb_nb), 384, 320, 64);
+    rlp_copy_from(k, 64, 0, a, 32, 0, 32);
+    dxb_be(mpt_sl(k, 64, 32, 32), b);
+    st_keccak256(k, 64, out);
+    return 0;
+}
+
+fn dxb_nonce(t: u64) -> u64 {
+    let b = bufaddr(dxb_nb);
+    let n = mpt_sl(bufaddr(dxb_na), 32, 0, 20);
+    let s3 = mpt_sl(b, 384, 0, 32);
+    let v = mpt_sl(b, 384, 32, 32);
+    let h = mpt_sl(b, 384, 64, 32);
+    let ix = mpt_sl(b, 384, 96, 32);
+    let rs = mpt_sl(b, 384, 128, 32);
+    let sk = mpt_sl(b, 384, 160, 32);
+    let old = mpt_sl(b, 384, 224, 32);
+    let osk = mpt_sl(b, 384, 256, 32);
+    let w = mpt_sl(b, 384, 288, 32);
+    dxb_be(s3, 3);
+    state_sload(n, s3, v);
+    let p = dxb_unbe(v);
+    pf_w64(h, 32, 0, dxb_rand());
+    pf_w64(h, 32, 8, dxb_rand());
+    pf_w64(h, 32, 16, dxb_rand());
+    pf_w64(h, 32, 24, dxb_rand());
+    dxb_nslot(h, 1, sk);
+    // noted as a seen slot, as the handler's mark notes it
+    d_seen_note(sk);
+    state_sload(n, sk, w);
+    // ring[p] and the seen slot of the hash it held
+    dxb_be(ix, p);
+    dxb_nslot(ix, 2, rs);
+    state_sload(n, rs, old);
+    if (pf_r64(old, 32, 0) | pf_r64(old, 32, 8) | pf_r64(old, 32, 16) | pf_r64(old, 32, 24)) != 0 {
+        dxb_nslot(old, 1, osk);
+        d_seen_note(osk);
+        state_sload(n, osk, w);
+        pf_zero(w, 32);
+        state_sstore(n, osk, w);
+    }
+    state_sstore(n, rs, h);
+    dxb_be(w, wadd(t, 1000));
+    state_sstore(n, sk, w);
+    dxb_be(w, wadd(p, 1));
+    state_sstore(n, s3, w);
     return 0;
 }
