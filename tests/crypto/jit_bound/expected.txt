@@ -13,3 +13,9 @@ synthetic subjcc e 6 c 0 k 0
 synthetic offend e 7 c 0 k 0
 synthetic midinsn e 3 c 0 k 0
 synthetic offpage e 3 c 0 k 0
+synthetic forged e 10 c 0 k 0
+synthetic popret e 10 c 0 k 0
+synthetic rspstore e 10 c 0 k 0
+synthetic rspwrite e 10 c 0 k 0
+synthetic pushpop e 0 c 3 k 0
+synthetic pushloop e 10 c 0 k 0

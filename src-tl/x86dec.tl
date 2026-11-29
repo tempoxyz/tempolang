@@ -17,6 +17,18 @@
 //                      description prices; TZ_K_UNK for a byte the decoder
 //                      does not know (one instruction a byte: never fewer)
 //   xd_mem, xd_reg     the ModRM byte names memory; its reg field (3 bits)
+//   xd_regop           1 when the reg field extends the opcode (80-83 /n,
+//                      ff /n, 0f ba /n ...), not a register
+//   xd_regx, xd_rm3    the reg field with the prefix's R bit (0..15), and
+//                      for a register operand (mod 11) the r/m field with
+//                      its B bit (0..15; XD_NONE when it names memory or
+//                      there is no ModRM); vector registers for vector forms
+//   xd_op, xd_map, xd_pp  the opcode byte, its map (0 one-byte, 1 0f, 2 0f38,
+//                      3 0f3a; a VEX/EVEX map), the VEX/EVEX prefix field
+//                      (0 none, 1 66, 2 f3, 3 f2) and xd_vex (1 VEX, 2 EVEX)
+//   xd_vv              a VEX/EVEX form's extra register operand (vvvv, 0..15;
+//                      a general register for mulx, bzhi, sarx and the like),
+//                      XD_NONE without one
 //   xd_wr              1 when the instruction writes memory through an
 //                      explicit operand: its ModRM r/m (mov and ALU stores,
 //                      read-modify-write ALU and shift ops, setcc, xchg,
@@ -84,6 +96,14 @@ var xd_lim: u64;                 // the end of the code being decoded
 var xd_k: u64;                   // its class (TZ_K_*)
 var xd_mem: u64;                 // its ModRM names memory
 var xd_reg: u64;                 // its ModRM reg field
+var xd_regx: u64;
+var xd_regop: u64;
+var xd_rm3: u64;
+var xd_op: u64;
+var xd_map: u64;
+var xd_pp: u64;
+var xd_vex: u64;
+var xd_vv: u64;
 var xd_wr: u64;
 var xd_base: u64;
 var xd_idx: u64;
@@ -99,6 +119,7 @@ var xd_tgt: u64;
 // decode reads: B (base / r/m), X (index), V' (a VSIB index's bit 4), and
 // whether it is EVEX (its disp8 is scaled).
 var xd_xb: u64;
+var xd_xr: u64;
 var xd_xx: u64;
 var xd_xv: u64;
 var xd_ev: u64;
@@ -160,8 +181,10 @@ var xd_ev: u64;
     let md = m >> 6;
     let rm = m & 7;
     xd_reg = (m >> 3) & 7;
+    xd_regx = xd_reg | (xd_xr << 3);
     xd_mem = md != 3;
     if md == 3 {
+        xd_rm3 = rm | (xd_xb << 3);
         return 1;
     }
     let n = 1;
@@ -302,9 +325,18 @@ var xd_ev: u64;
     xd_br = 0;
     xd_tgt = 0;
     xd_xb = 0;
+    xd_xr = 0;
     xd_xx = 0;
     xd_xv = 0;
     xd_ev = 0;
+    xd_regx = XD_NONE;
+    xd_regop = 0;
+    xd_rm3 = XD_NONE;
+    xd_op = 0;
+    xd_map = 0;
+    xd_pp = 0;
+    xd_vex = 0;
+    xd_vv = XD_NONE;
     let i = 0;
     let osz = 0;
     let rep = 0;
@@ -328,6 +360,7 @@ var xd_ev: u64;
     let b0 = xd_at(o);
     if b0 >= 0x40 && b0 <= 0x4f {
         rexw = (b0 >> 3) & 1;
+        xd_xr = (b0 >> 2) & 1;
         xd_xx = (b0 >> 1) & 1;
         xd_xb = b0 & 1;
         o = o + 1;
@@ -410,6 +443,8 @@ var xd_ev: u64;
     } else if op == 0xc5 {
         // VEX2: map 0f
         vp = xd_at(o) & 3;
+        xd_xr = ((xd_at(o) >> 7) & 1) ^ 1;
+        xd_vv = ((xd_at(o) >> 3) & 15) ^ 15;
         o = o + 1;
         let c = xd_at(o);
         o = o + 1;
@@ -425,9 +460,11 @@ var xd_ev: u64;
     } else if op == 0xc4 || op == 0x62 {
         // VEX3 (two payload bytes) or EVEX (three): the map in the first
         let m = xd_at(o);
+        xd_xr = ((m >> 7) & 1) ^ 1;
         xd_xx = ((m >> 6) & 1) ^ 1;
         xd_xb = ((m >> 5) & 1) ^ 1;
         vp = xd_at(o + 1) & 3;
+        xd_vv = ((xd_at(o + 1) >> 3) & 15) ^ 15;
         if op == 0xc4 {
             m = m & 31;
             o = o + 2;
@@ -646,6 +683,32 @@ var xd_ev: u64;
         k = TZ_K_ALU;
     } else {
         k = TZ_K_UNK;
+    }
+    xd_op = op;
+    if op == 0x0f || wk == 3 {
+        let g = vc;
+        if op == 0x0f {
+            g = b2;
+        }
+        xd_regop = (vm <= 1) && (g == 0x00 || g == 0x01 || (g >= 0x18 && g <= 0x1f) || (g >= 0x71 && g <= 0x73) || g == 0xae || g == 0xb9 || g == 0xba || g == 0xc7);
+        if wk == 3 && vm == 2 && (vc == 0xf3 || (vc >= 0xc6 && vc <= 0xc7)) {
+            xd_regop = 1;
+        }
+    } else {
+        xd_regop = (op >= 0x80 && op <= 0x83) || op == 0x8f || op == 0xc0 || op == 0xc1 || op == 0xc6 || op == 0xc7 || (op >= 0xd0 && op <= 0xd3) || (op >= 0xd8 && op <= 0xdf) || op == 0xf6 || op == 0xf7 || op == 0xfe || op == 0xff;
+    }
+    if op == 0x0f {
+        xd_op = b2;
+        xd_map = 1;
+        if b2 == 0x38 || b2 == 0x3a {
+            xd_map = 2 + (b2 == 0x3a);
+            xd_op = xd_at(o - 1);
+        }
+    } else if wk == 3 {
+        xd_op = vc;
+        xd_map = vm;
+        xd_pp = vp;
+        xd_vex = 1 + (op == 0x62);
     }
     if k == TZ_K_UNK {
         xd_k = TZ_K_UNK;

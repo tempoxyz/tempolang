@@ -24,18 +24,18 @@ var tb_kmax: u64;
 var tb_pa: [u8; 128];
 var tb_fd: u64;                  // the counter's fd + 1 (0: none)
 var tb_v: [u8; 8];
-var tb_txt: [u8; 512] = "page \0 c \0 k \0 declared \0 insns \0 bytes \0 FAIL over its declared bound\0 FAIL no bound (error \0 FAIL not tight (5%): declared \0synthetic \0 e \0measured \0 trips \0 bound \0 FAIL measured over the bound\0 ins none\0 skipped (no AVX-512)\0keccak_use_jit pages checked: \0ret\0loop\0while\0call\0icall\0unknown\0twoloops\0into\0subjcc\0offend\0midinsn\0offpage\0";
+var tb_txt: [u8; 640] = "page \0 c \0 k \0 declared \0 insns \0 bytes \0 FAIL over its declared bound\0 FAIL no bound (error \0 FAIL not tight (5%): declared \0synthetic \0 e \0measured \0 trips \0 bound \0 FAIL measured over the bound\0 ins none\0 skipped (no AVX-512)\0keccak_use_jit pages checked: \0ret\0loop\0while\0call\0icall\0unknown\0twoloops\0into\0subjcc\0offend\0midinsn\0offpage\0forged\0popret\0rspstore\0rspwrite\0pushpop\0pushloop\0";
 
 fn tb_w(fd: u64, w: u64) -> u64 {
     let i = 0;
     let k = 0;
-    while k < w && i < 512 fuel 512 {
+    while k < w && i < 640 fuel 640 {
         if tb_txt[i] == 0 {
             k = k + 1;
         }
         i = i + 1;
     }
-    while i < 512 && tb_txt[i] != 0 fuel 512 {
+    while i < 640 && tb_txt[i] != 0 fuel 640 {
         tb_c(fd, tb_txt[i]);
         i = i + 1;
     }
@@ -179,6 +179,12 @@ var tb_s_sub: [u8; 32] = "e801000000c37400c3";
 var tb_s_end: [u8; 8] = "90";
 var tb_s_mid: [u8; 32] = "eb01b8c3000000c3";
 var tb_s_off: [u8; 8] = "eb10c3";
+var tb_s_forged: [u8; 16] = "6800000000c3";
+var tb_s_popret: [u8; 8] = "58c3";
+var tb_s_rspst: [u8; 16] = "48890424c3";
+var tb_s_rspwr: [u8; 16] = "4889c4c3";
+var tb_s_pushpop: [u8; 8] = "535bc3";
+var tb_s_pushloop: [u8; 16] = "5075fdc3";
 
 fn tb_synthetic() -> u64 {
     let e = 0;
@@ -194,6 +200,12 @@ fn tb_synthetic() -> u64 {
     e = e | (tb_syn(27, bufaddr(tb_s_end)) != JB_EEND);
     e = e | (tb_syn(28, bufaddr(tb_s_mid)) != JB_ETGT);
     e = e | (tb_syn(29, bufaddr(tb_s_off)) != JB_ETGT);
+    e = e | (tb_syn(30, bufaddr(tb_s_forged)) != JB_ESTK);
+    e = e | (tb_syn(31, bufaddr(tb_s_popret)) != JB_ESTK);
+    e = e | (tb_syn(32, bufaddr(tb_s_rspst)) != JB_ESTK);
+    e = e | (tb_syn(33, bufaddr(tb_s_rspwr)) != JB_ESTK);
+    e = e | (tb_syn(34, bufaddr(tb_s_pushpop)) != 0);
+    e = e | (tb_syn(35, bufaddr(tb_s_pushloop)) != JB_ESTK);
     if e != 0 {
         tb_fail = 1;
     }
