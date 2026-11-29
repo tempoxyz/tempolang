@@ -41,30 +41,35 @@
 // storage mark (v3t_asrne) 1 only when the committed storage is empty;
 // v3t_ahk / v3t_shs keccak of the raw keys (entries are reused after
 // evictions). Even seeds shrink the
-// indexes after v3t_init (16 account cells, 512 slot cells for the 12
-// and 288 keys), so probe runs are long and eviction's backward-shift
-// deletion moves cells; odd seeds keep v3t_init's sizes.
+// indexes after v3t_init (16 account cells: two buckets of 7 lanes, 512
+// slot cells: 64 buckets, for the 12 and 288 keys), so buckets fill, keys
+// take their other bucket and fills move cells; odd seeds keep v3t_init's
+// sizes.
 //
 // CANARY sets v3t_canary (1: a slot read ignores the wipe, 2: a revert
 // keeps the versions it made, 3: eviction drops entries with versions,
 // 4: a forked reader ignores the seqlock, 5: a forked reader trusts every
 // miss, 6: a batched probe loses its group's first key; with READER 2: 7 a
-// lagging reader ignores eviction's limit, 8 eviction's sequence, 9 the last
-// committed wipe, 14 it probes while eviction's sequence is odd), which must
+// lagging reader ignores eviction's limit, 8 the index's move sequence, 9 the
+// last committed wipe, 14 it probes while the move sequence is odd), which must
 // make it fail at some seed; 4, 5, 7, 8, 9 and 14 at every seed with their
-// directed READER 3 case; 15 a fill walks past the probe limit, set to 2,
-// which a probe's wrong answer must catch; 16 a probe (the owner's or a
-// reader's) skips the overflow, which a probe's wrong answer must catch at
-// a LIMIT of 2; 17 found-slot handles ignore their stamp (store/v3_rt.tl
-// v3t_hok), which the handle check (kind 33) must catch. LIMIT (a 7th
-// argument) lowers the probe limit (store/v3_rt.tl v3t_smaxp /
-// v3t_amaxp), so fills pass it and take
-// overflow cells (counted: "ovf="); every full check of the tiny indexes
-// finds each used cell within it of its home (kind 31), and every full
-// check each overflow cell within 64 of its overflow home (kind 32).
+// directed READER 3 case; 15 a fill's move keeps the cell's bucket flag and
+// its home's spill count (store/v3_rt.tl v3t_ix_mv), with 6 lanes a
+// bucket, which a probe's wrong answer must catch; 16 a probe (the
+// owner's or a reader's) skips the overflow, which a probe's wrong answer
+// must catch at a LIMIT of 2; 17 found-slot handles ignore their stamp
+// (store/v3_rt.tl v3t_hok), which the handle check (kind 33) must catch.
+// LIMIT (a 7th argument) lowers the lanes a
+// fill may use in each bucket (store/v3_rt.tl v3t_alim / v3t_slim), so
+// fills move cells, and a fill both of whose buckets are refused takes an
+// overflow cell (counted: "ovf="); every full check of the tiny indexes
+// checks their structure (kind 31: store/v3_rt.tl v3t_ix_bad), and each
+// overflow cell within 64 of its overflow home (kind 32).
 // Every full check also compares the batched probes
 // (v3t_afind_many, v3t_sfind_many) of every key and a few absent ones with
-// the single probes (kinds 23, 24).
+// the single probes (kinds 23, 24). A fill of a key a probe just found
+// answers that key's entry, whether the probe found it in its buckets or
+// the overflow (kind 35).
 //
 // READER (a 4th argument of 1): a reader process forked after the start
 // state (store/v3_rt.tl's forked-reader protocol) hammers v3t_rd_a /
@@ -166,7 +171,7 @@ var rd_n_xw: u64;
 var rd_n_xwipe: u64;
 var rd_n_xc: u64;
 var rd_xtext: [u8; 64] = "xe marks=| releases=| writes=| wipes=| commits=|";
-var rd_text: [u8; 256] = "v3_rt_dst seed=| steps=| blocks=| commits=| drops=| aborts=| reverts=| evicted=| reads=| fail=|mismatch step=| kind=| acct=| slot=| got=| want=| tip=| open=| wscans=| ovf=|";
+var rd_text: [u8; 256] = "v3_rt_dst seed=| steps=| blocks=| commits=| drops=| aborts=| reverts=| evicted=| reads=| fail=|mismatch step=| kind=| acct=| slot=| got=| want=| tip=| open=| wscans=| ovf=| moved=| other=|";
 
 fn rd_say(id: u64) -> u64 {
     let seg = 0;
@@ -443,6 +448,12 @@ fn rd_bad(kind: u64, a: u64, s: u64, got: u64, want: u64) -> u64 {
 fn rd_aentry(i: u64) -> u64 {
     let e = v3t_afind(rd_ap(i));
     if e != 0 {
+        // a fill of a resident key answers its entry (kind 35): a probe
+        // that found it (in the overflow too) leaves no miss for the fill
+        let f = v3t_afill(v3t_own(0), rd_ap(i), 0, 0, rd_bbp(0), rd_bbp(32), rd_bbp(64), 0);
+        if f != e {
+            rd_bad(35, i, 0, f, e);
+        }
         return e;
     }
     let b = rd_aw(0, i);
@@ -465,6 +476,10 @@ fn rd_sentry(i: u64, j: u64) -> u64 {
     let a = rd_aentry(i);
     let e = v3t_sfind(rd_ap(i), rd_sp(j));
     if e != 0 {
+        let f = v3t_sfill(v3t_own(0), a, rd_ap(i), rd_sp(j), rd_bbp(96));
+        if f != e {
+            rd_bad(35, i, j, f, e);
+        }
         return e;
     }
     if rd_rand2() % 4 == 0 {
@@ -686,28 +701,31 @@ fn rd_chk_slot(i: u64, j: u64) -> u64 {
 // Every slot check keeps a handle of the entry it read (v3t_hs) in a ring
 // of RD_HK, with its key and its index cell. After every step each kept
 // handle v3t_hs_at still takes must name the entry a probe of its key finds
-// (33: a stale handle taken). After an eviction pass (its sequence moved)
+// (33: a stale handle taken). After an eviction pass (its count moved)
 // v3t_hs_at must refuse every handle made before it (34), counted by what
 // the pass did: the entry evicted (the key's entry another, or none), its
-// index cell moved back by a backward-shift delete, or neither. Canary 17
+// index cell moved (a fill's cuckoo move, or the overflow's backward-shift
+// delete), or neither. A handle whose cell moved is still taken before the
+// pass (moves free no entry), counted as moved_taken. Canary 17
 // (v3t_hok ignores the stamp): the refusals go unchecked and the handles
 // stay, so 33 must catch one.
-const RD_HK = 16;
-var rd_hk_h: [u64; 16];
-var rd_hk_i: [u64; 16];
-var rd_hk_j: [u64; 16];
-var rd_hk_c: [u64; 16];
+const RD_HK = 64;
+var rd_hk_h: [u64; 64];
+var rd_hk_i: [u64; 64];
+var rd_hk_j: [u64; 64];
+var rd_hk_c: [u64; 64];
 var rd_hk_n: u64;
 var rd_n_hmade: u64;
 var rd_n_hev: u64;
 var rd_n_hsh: u64;
 var rd_n_hun: u64;
-var rd_htext: [u8; 64] = "hd made=| evicted=| shifted=| untouched=|";
+var rd_n_hmv: u64;
+var rd_htext: [u8; 80] = "hd made=| evicted=| shifted=| untouched=| moved_taken=|";
 
 fn rd_hsay(id: u64, v: u64) -> u64 {
     let seg = 0;
     let i = 0;
-    while i < 64 fuel 64 {
+    while i < 80 fuel 80 {
         let c = rd_htext[i];
         if c == 0 {
             break;
@@ -725,23 +743,35 @@ fn rd_hsay(id: u64, v: u64) -> u64 {
     return put_num(v);
 }
 
-// The slot index cell holding entry e of key (i, j), or RD_NONE.
+// The slot index cell holding entry e of key (i, j): a lane of its home
+// or other bucket, or its overflow cell (with V3T_STBIT); RD_NONE when no
+// cell holds it.
 fn rd_hcell(e: u64, i: u64, j: u64) -> u64 {
     if v3t_scap == 0 {
         return RD_NONE;
     }
-    let m = v3t_scap - 1;
-    let c = v3t_shash(rd_ap(i), rd_sp(j)) & m;
+    let h = v3t_shash(rd_ap(i), rd_sp(j));
+    let bm = v3t_ixbm(1);
+    let b1 = h & bm;
+    let c = v3t_bfind_e(1, b1, e);
+    if c != V3T_NONE {
+        return c;
+    }
+    c = v3t_bfind_e(1, v3t_alt(b1, v3t_tag(h), bm), e);
+    if c != V3T_NONE {
+        return c;
+    }
+    let x = v3t_sth(h) & 4095;
     let n = 0;
-    while n < V3T_MAXP fuel V3T_MAXP {
-        let x = v3t_ixr(1, c);
-        if x == 0 {
+    while n < V3T_STC fuel V3T_STC {
+        let y = v3t_r(v3t_stc(1, x), 8, 0);
+        if y == 0 {
             return RD_NONE;
         }
-        if (x & V3T_IDX) == e {
-            return c;
+        if (y & V3T_IDX) == e {
+            return x | V3T_STBIT;
         }
-        c = (c + 1) & m;
+        x = (x + 1) & 4095;
         n = n + 1;
     }
     return RD_NONE;
@@ -763,7 +793,7 @@ fn rd_hkeep(e: u64, i: u64, j: u64) -> u64 {
 
 fn rd_hchk() -> u64 {
     let k = 0;
-    while k < RD_HK fuel 16 {
+    while k < RD_HK fuel 64 {
         let h = rd_hk_h[k];
         if h != 0 {
             let e = v3t_hs_at(h);
@@ -774,6 +804,9 @@ fn rd_hchk() -> u64 {
                 if f != e || v3t_hs_key(h, rd_ap(i), rd_sp(j)) != e {
                     rd_bad(33, i, j, e, f);
                     rd_hk_h[k] = 0;
+                } else if rd_hcell(e, i, j) != rd_hk_c[k] {
+                    // taken after a fill's move or a shift moved its cell
+                    rd_n_hmv = wadd(rd_n_hmv, 1);
                 }
             }
         }
@@ -785,7 +818,7 @@ fn rd_hchk() -> u64 {
 // An eviction pass ran: every handle made before it refused.
 fn rd_hpass() -> u64 {
     let k = 0;
-    while k < RD_HK fuel 16 {
+    while k < RD_HK fuel 64 {
         let h = rd_hk_h[k];
         if h != 0 {
             let e = v3t_hent(h);
@@ -899,16 +932,16 @@ fn rd_chk_batch() -> u64 {
 fn rd_full() -> u64 {
     rd_chk_batch();
     rd_chk_all_lists();
-    // the probe limit holds for every used index cell (tiny indexes only:
-    // a walk of all cells; canary 15 leaves it to the probes)
+    // the indexes' structure (tiny indexes only: a walk of all cells;
+    // canary 15 leaves it to the probes)
     if v3t_canary != 15 && v3t_acap <= 4096 && v3t_scap <= 4096 {
-        let da = v3t_ix_dmax(0);
-        if da >= v3t_amaxp {
-            rd_bad(31, 0, 0, da, v3t_amaxp);
+        let da = v3t_ix_bad(0);
+        if da != 0 {
+            rd_bad(31, 0, 0, da, 0);
         }
-        let ds = v3t_ix_dmax(1);
-        if ds >= v3t_smaxp {
-            rd_bad(31, 1, 0, ds, v3t_smaxp);
+        let ds = v3t_ix_bad(1);
+        if ds != 0 {
+            rd_bad(31, 1, 0, ds, 0);
         }
     }
     // every overflow cell within the overflow's probe limit of its home
@@ -1249,9 +1282,9 @@ fn rd_commit() -> u64 {
 
 fn rd_evict(abud: u64, sbud: u64) -> u64 {
     rr_lag_lim();
-    let s0 = v3t_r(v3t_hd(), V3T_HDB, 16);
+    let s0 = v3t_r(v3t_hd(), V3T_HDB, 64);
     rd_evicted = wadd(rd_evicted, v3t_evict(v3t_own(0), abud, sbud));
-    if v3t_r(v3t_hd(), V3T_HDB, 16) != s0 {
+    if v3t_r(v3t_hd(), V3T_HDB, 64) != s0 {
         rd_hpass();
     }
     rd_xe_chk();
@@ -2229,17 +2262,19 @@ fn rr_fork() -> u64 {
 // and the reader site it parked at (kind 26). Account 1 is K, the key read;
 // its nonce goes 1 -> 2 in block 1 unless said otherwise. The cases (the
 // 6th argument):
-//  0 a lagging probe straddling an eviction pass (canary 8: the sequence
-//    ignored). Accounts 0 (E) and 1 (K) share their home cell in a 16-cell
-//    index: E fills it and K the next. Both are filled at epoch 0, block 1
-//    bumps K's nonce, eviction's limit is 1 (K, stamped 1, stays) and the
-//    reader's view is epoch 0, which holds every block below the limit:
-//    only eviction's sequence guards the miss below. The reader pins epoch
-//    1 and probes K, parking right after it read E's cell (point 1); the
-//    owner runs an eviction pass, which drops E and shifts K back into E's
-//    cell: the probe's next cell is now empty, a miss of a resident key. The
-//    sequence moved under the probe, so v3t_rd_lag_ok refuses the view's
-//    answer (K's nonce 1) and the reader reads again and finds K (nonce 2).
+//  0 a lagging probe straddling a fill's move (canary 8: the sequence
+//    ignored). A 4-bucket account index whose fills use one lane a bucket
+//    (rd_dkick): K (account 1) in its home, F (2) in the other bucket of N
+//    (0), whose home is K's, and K's other bucket empty. K and F are filled
+//    at epoch 0, block 1 bumps K's nonce, eviction's limit is 1 and the
+//    reader's view is epoch 0, which holds every block below the limit: only
+//    the move sequence guards the miss below. The reader pins epoch 1 and
+//    probes K, parking right after it read K's home's header (point 1); the
+//    owner fills N, which moves K to its other bucket and takes its lane:
+//    the probe reads N's cell there, and the header it read says nothing
+//    spilled, a miss of a resident key. The sequence moved under the probe,
+//    so v3t_rd_lag_ok refuses the view's answer (K's nonce 1) and the
+//    reader reads again and finds K (nonce 2).
 //  1 a copy torn by a commit (canary 4: the seqlock ignored). K resident
 //    at epoch 0; the reader pins 0 and parks inside K's entry copy, between
 //    its seqlock reads (point 2), while the owner commits block 1: the copy
@@ -2262,16 +2297,16 @@ fn rr_fork() -> u64 {
 //    is 0, it pins 1, misses the slot and parks before its store read while
 //    the stager finalizes block 1: the view's value is refused (the wipe
 //    passed it), the reader reads 0 at view 1.
-//  5 a lagging probe inside an eviction pass (canary 14: the odd sequence's
-//    wait ignored; 8 too). E and K as in 0, and account 2 (E0) homed away
-//    from both and filled first, so a pass over the fresh table (hand at
-//    0, every entry referenced) evicts E0 then E. The owner parks after
-//    each eviction's last cell clear (point 8), the pass not over (the
-//    sequence odd). Without the canary the reader waits for an even
-//    sequence, parking at each wait (point 4), and after the pass hits K.
-//    With canary 14 it probes at once and parks after E's cell (point 1);
-//    the owner's second eviction shifts K past it, and the sequence, still
-//    the same odd value, does not refuse the miss: nonce 1 at epoch 1.
+//  5 a lagging probe inside a fill's move (canary 14: the odd sequence's
+//    wait ignored; 8 too). The index of case 0; the owner fills N after the
+//    fork, parking where its move sequence turned odd and again after N's
+//    write, before it turns even (point 8). Without the canary the reader
+//    waits for an even sequence, parking at each wait (point 4), then
+//    probes, parks once after the home's header (point 1) and hits K in its
+//    other bucket. With canary 14 it probes at once and parks after K's
+//    home's header (point 1); the owner moves K and writes N there, and the
+//    sequence, still the same odd value, does not refuse the miss: nonce 1
+//    at epoch 1.
 
 var rr_dcase: u64;               // READER 3's case
 var rr_dpk: u64;                 // READER 3: 1, the reader parks after its next miss (before the store read)
@@ -2285,36 +2320,45 @@ fn rr_dpark() -> u64 {
     return v3t_park(16);
 }
 
-// Account i's address redrawn until its home cell in a 16-cell index is
-// account j's (far 0) or at least 3 cells from it either way (far 1).
-fn rd_dhome(i: u64, j: u64, far: u64) -> u64 {
-    let hj = v3t_ahash(rd_ap(j)) & 15;
+// Accounts 0 (N) and 2 (F) redrawn for a 4-bucket account index (READER 3
+// cases 0 and 5): N's home is K's (account 1), its tag's other bucket
+// differs from K's, and F's home is N's other bucket.
+fn rd_dkick() -> u64 {
+    let hk = v3t_ahash(rd_ap(1));
+    let bk = hk & 3;
     let t = 0;
-    while rd_dfit(i, hj, far) == 0 && t < 100000 fuel 100000 {
-        let a = rd_ap(i);
-        store64(a, rd_rand());
-        store64(a + 8, rd_rand());
-        store64(a + 16, rd_rand() & 0xFFFFFFFF);
+    while rd_dkfit(bk, hk) == 0 && t < 100000 fuel 100000 {
+        rd_dredraw(0);
         t = t + 1;
     }
-    if rd_dfit(i, hj, far) == 0 {
+    if rd_dkfit(bk, hk) == 0 {
+        return pf_halt(RD_E_IDX);
+    }
+    let bf = v3t_alt(bk, v3t_tag(v3t_ahash(rd_ap(0))), 3);
+    t = 0;
+    while (v3t_ahash(rd_ap(2)) & 3) != bf && t < 100000 fuel 100000 {
+        rd_dredraw(2);
+        t = t + 1;
+    }
+    if (v3t_ahash(rd_ap(2)) & 3) != bf {
         return pf_halt(RD_E_IDX);
     }
     return 0;
 }
 
-fn rd_dfit(i: u64, hj: u64, far: u64) -> u64 {
-    let h = v3t_ahash(rd_ap(i)) & 15;
-    if far == 0 {
-        if h == hj {
-            return 1;
-        }
+fn rd_dkfit(bk: u64, hk: u64) -> u64 {
+    let hn = v3t_ahash(rd_ap(0));
+    if (hn & 3) != bk || v3t_alt(bk, v3t_tag(hn), 3) == v3t_alt(bk, v3t_tag(hk), 3) {
         return 0;
     }
-    let d = wsub(h, hj) & 15;
-    if d >= 3 && d <= 13 {
-        return 1;
-    }
+    return 1;
+}
+
+fn rd_dredraw(i: u64) -> u64 {
+    let a = rd_ap(i);
+    store64(a, rd_rand());
+    store64(a + 8, rd_rand());
+    store64(a + 16, rd_rand() & 0xFFFFFFFF);
     return 0;
 }
 
@@ -2405,9 +2449,12 @@ fn rd_dir(dc: u64) -> u64 {
     rr_dcase = dc;
     v3t_acap = 16;
     v3t_amaxn = 12;
-    rd_dhome(1, 0, 0);
-    if dc == 5 {
-        rd_dhome(2, 0, 1);
+    if dc == 0 || dc == 5 {
+        // four buckets of one lane a fill may use: N's fill moves K
+        v3t_acap = 32;
+        v3t_amaxn = 24;
+        v3t_alim = 1;
+        rd_dkick();
     }
     // accounts 0..2 exist with nonce 1; case 4: K's slot 0 non-zero
     let i = 0;
@@ -2442,23 +2489,17 @@ fn rd_dir(dc: u64) -> u64 {
         }
     } else if dc == 0 || dc == 5 {
         v3t_evict_lim(v3t_own(0), 1);
-        if dc == 5 {
-            rd_aentry(2);
-        }
-        let ee = rd_aentry(0);
+        rd_aentry(2);
         rd_aentry(1);
         rd_dblock(1, 0);
-        if dc == 5 && (v3t_ahand != 0 || rd_aentry(2) >= ee) {
-            rd_bad(27, 0, 0, v3t_ahand, 0);
-        }
     }
     rr_cset(12, 0);
     rr_fork();
     if dc == 0 {
         rd_dhand(1);
-        rd_evicted = v3t_evict(v3t_own(0), 1, 1000000);
-        if rd_evicted != 1 || v3t_stat(0) != 1 || v3t_stat(4) != 1 {
-            rd_bad(27, 0, 0, rd_evicted, 1);
+        rd_aentry(0);
+        if v3t_stat(12) != 1 || v3t_stat(13) != 1 {
+            rd_bad(27, 0, 0, v3t_stat(12), 1);
         }
     } else if dc == 1 {
         rd_dhand(2);
@@ -2471,10 +2512,10 @@ fn rd_dir(dc: u64) -> u64 {
         rr_cset(12, 1);
     } else {
         v3t_garm = 8;
-        rd_evicted = v3t_evict(v3t_own(0), 1, 1000000);
+        rd_aentry(0);
         v3t_garm = 0;
-        if rd_evicted != 2 || v3t_stat(0) != 1 || v3t_stat(4) != 2 {
-            rd_bad(27, 0, 0, rd_evicted, 2);
+        if v3t_stat(12) != 1 || v3t_stat(13) != 1 {
+            rd_bad(27, 0, 0, v3t_stat(12), 1);
         }
     }
     v3t_gate_done();
@@ -2490,9 +2531,10 @@ fn rd_dir(dc: u64) -> u64 {
         rd_dcount(2, 0, 1, 1, 0);
     } else {
         rd_dcount(1, 1, 0, 0, 0);
-        // two clears parked, the reader at its even-sequence wait for each
-        if v3t_canary == 0 && (v3t_r(g, 4096, 0) != 2 || v3t_r(g, 4096, 8) != 2 || v3t_r(g, 4096, 40) != 4) {
-            rd_bad(26, v3t_r(g, 4096, 0), v3t_r(g, 4096, 8), v3t_r(g, 4096, 40), 4);
+        // two owner parks, the reader at its even-sequence wait for each,
+        // then once after the home's header
+        if v3t_canary == 0 && (v3t_r(g, 4096, 0) != 2 || v3t_r(g, 4096, 8) != 3 || v3t_r(g, 4096, 40) != 1) {
+            rd_bad(26, v3t_r(g, 4096, 0), v3t_r(g, 4096, 8), v3t_r(g, 4096, 40), 1);
         }
     }
     return 0;
@@ -2577,23 +2619,27 @@ fn main() -> u64 {
     st_seed_pin(st_seed_mix(wadd(seed, 0x6A09E667F3BCC909)));
     v3t_init(1);
     if seed % 2 == 0 {
-        // tiny indexes (before any insert): probes cluster, and eviction's
-        // backward-shift deletion moves cells; 12 accounts fill 3/4 of 16
+        // tiny indexes (before any insert): buckets fill and fills move
+        // cells; 12 accounts in 14 lanes
         v3t_acap = 16;
         v3t_amaxn = 12;
         v3t_scap = 512;
         v3t_smaxn = 384;
     }
-    // the probe limit (store/v3_rt.tl v3t_smaxp): LIMIT (a 7th argument)
-    // lowers it, so fills pass it and take overflow cells; canaries 15 (a
-    // fill walks past it) and 16 (probes skip the overflow) with 2
+    // the lanes a fill may use (store/v3_rt.tl v3t_slim): LIMIT (a 7th
+    // argument) lowers them, so fills move cells and meet full buckets
+    // (then overflow cells); canary 15 (a move keeps its cell's flag and
+    // spill count) with 6, canary 16 (probes skip the overflow) with 2
     let lim = rd_argn(7, 0);
-    if (v3t_canary == 15 || v3t_canary == 16) && lim == 0 {
+    if v3t_canary == 15 && lim == 0 {
+        lim = 6;
+    }
+    if v3t_canary == 16 && lim == 0 {
         lim = 2;
     }
-    if lim != 0 {
-        v3t_amaxp = lim;
-        v3t_smaxp = lim;
+    if lim != 0 && lim <= V3T_BL {
+        v3t_alim = lim;
+        v3t_slim = lim;
     }
     rd_rng = wadd(wmul(seed, 2654435761), 12345);
     rd_tip = RD_NONE;
@@ -2744,6 +2790,7 @@ fn main() -> u64 {
     rd_hsay(1, rd_n_hev);
     rd_hsay(2, rd_n_hsh);
     rd_hsay(3, rd_n_hun);
+    rd_hsay(4, rd_n_hmv);
     put(10);
     return rd_report(seed, steps);
 }
@@ -2760,6 +2807,9 @@ fn rd_report(seed: u64, steps: u64) -> u64 {
     rd_saynum(7, rd_evicted);
     rd_saynum(18, v3t_stat(6));
     rd_saynum(19, wadd(v3t_stat(10), v3t_stat(11)));
+    // index cells fills moved, keys placed in their other bucket
+    rd_saynum(20, v3t_stat(13));
+    rd_saynum(21, v3t_stat(14));
     rd_saynum(8, rd_reads);
     rd_saynum(9, rd_fail);
     put(10);

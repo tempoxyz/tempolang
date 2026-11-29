@@ -22,41 +22,45 @@
 # (READER=3, the driver's 6th argument the case): the reader parks at a
 # fixed point of its read (store/v3_rt.tl v3t_pt, tests only) while the
 # owner changes the table there, so the race each reader canary breaks
-# happens on every run: 0 a lagging probe parked after its first cell while
-# an eviction pass shifts its key back past it, 1 an entry copy parked
+# happens on every run: 0 a lagging probe parked after its key's home
+# header while a fill moves its key to its other bucket, 1 an entry copy parked
 # between its seqlock reads while a commit changes it, 2 a miss parked
 # before its store read while the store and the table commit the next
 # block, 3 a lagging miss below eviction's limit, 4 a lagging slot miss
-# behind a committed wipe, 5 a lagging probe while the owner's eviction
-# pass is parked after each cell clear (its sequence odd). Seeds 1..SEEDS
+# behind a committed wipe, 5 a lagging probe while the owner's fill is
+# parked inside its move chain (the move sequence odd). Seeds 1..SEEDS
 # of each must pass with the reader's exact counts, and each canary must
 # fail at every one of seeds 1..4 with the reader's value check: 4 (the
 # reader ignores the seqlock) in case 1, 5 (it trusts a miss the store
 # answered from a view past its epoch) in 2, 7 (a lagging reader ignores
-# eviction's limit) in 3, 8 (eviction's sequence) in 0 and 5, 9 (the last
+# eviction's limit) in 3, 8 (the index's move sequence) in 0 and 5, 9 (the last
 # committed wipe) in 4, 14 (it probes while the sequence is odd) in 5. Batched probes
 # (v3t_afind_many / v3t_sfind_many) of every key and some absent ones equal
 # the single probes at every full check; canary 6 (a group's first key
 # lost) must fail. The fill's use of the last miss (store/v3_rt.tl
 # v3t_sm_*): a fill sometimes follows another key's probe after its own
-# miss; canary 10 (a fill trusts a stale miss) must fail. The probe limit
-# (store/v3_rt.tl v3t_smaxp): every full check of the tiny indexes finds
-# each used cell within it of its home (kind 31); canary 15 (a fill walks
-# past it, with the limit at 2) must make a probe answer wrong (a mismatch).
-# The overflow (store/v3_rt.tl v3t_st_*): at a limit of 2 fills past it take
-# overflow cells (counted, "ovf="), alone, with a reader and with a lagging
-# reader, every answer right and every overflow cell within 64 of its home
-# (kind 32); canary 16 (probes skip the overflow) must fail. A crowded
-# window (store/drivers/v3_rt_bench.tl mode 11): 2,048 slot keys picked
-# with the process's hash so their homes share 512 index cells; the run
-# passes the probe limit, its last fills take overflow cells, and every key
-# reads back its value; with canary 16 some are lost.
+# miss; canary 10 (a fill trusts a stale miss) must fail. The cuckoo index
+# (store/v3_rt.tl v3t_ix_*): every full check of the tiny indexes checks
+# its structure (kind 31: each cell in its key's home or other bucket, the
+# headers' fingerprints and spill counts); seeds 1..SEEDS with fills
+# limited to 6 lanes a bucket (the driver's 7th argument), alone and with
+# each reader, must pass, and their even seeds move cells; canary 15 (a
+# move keeps its cell's bucket flag and spill count, at 6 lanes) must make
+# a probe answer wrong (a mismatch). The overflow (store/v3_rt.tl
+# v3t_st_*): at a limit of 2 lanes, fills both of whose buckets are refused
+# take overflow cells (counted, "ovf="), alone, with a reader and with a
+# lagging reader, every answer right and every overflow cell within 64 of
+# its home (kind 32); canary 16 (probes skip the overflow) must fail. A
+# crowded window (store/drivers/v3_rt_bench.tl mode 11): 2,048 slot keys
+# picked with the process's hash so their homes share 64 buckets; every
+# key reads back its value.
 # Found-slot handles (store/v3_rt.tl v3t_h*): every slot check keeps a
 # handle (v3t_hs) of the entry it read; after every step each one v3t_hs_at
 # still takes names the entry a probe finds, and after every eviction pass
 # v3t_hs_at refuses each one made before it: the long run of tiny indexes
-# must see handles whose entry the pass evicted, whose index cell its
-# backward-shift delete moved, and that it left alone ("hd" line), and
+# must see handles whose entry the pass evicted and that it left alone
+# ("hd" line), the lanes 6 runs a handle taken after a move moved its
+# index cell (moved_taken), and
 # canary 17 (v3t_hok ignores the stamp) must fail by a stale handle taken.
 # One writer (store/drivers/v3_rt_fork.tl, docs/engine/disk3.md "Fork
 # safety"): seeds 1..SEEDS of each mode: a forked reader holding the reader
@@ -76,7 +80,7 @@
 # trusts a marked entry) and 13 (a lagging reader answers a marked key from
 # a view behind its epoch) must fail.
 # The keyed index hash: slot keys differing only in their words' high bits
-# (the bench driver's mode 10) spread like random ones with a drawn seed.
+# (the bench driver's mode 10) placed like random ones with a drawn seed.
 # Usage: sh tests/store/v3_rt.sh [SEEDS] [STEPS]
 # ONE="SEED STEPS [CANARY]": that run alone.
 set -u
@@ -123,10 +127,11 @@ one 101 $((STEPS * 20))
 one 102 $((STEPS * 20))
 echo "v3_rt: $last"
 # the found-slot handles of the long run of tiny indexes: refused after a
-# pass for each reason
+# pass whose entry it evicted and that left it alone (cells moved under a
+# handle: the lanes 6 runs below)
 hl=$(echo "$out" | grep '^hd made=' | tail -n 1)
 case "$hl" in
-    *" evicted=0 "*|*" shifted=0 "*|*" untouched=0"|"") echo "v3_rt FAIL handles: a pass reason never met: $hl"; fail=1 ;;
+    *" evicted=0 "*|*" untouched=0 "*|"") echo "v3_rt FAIL handles: a pass reason never met: $hl"; fail=1 ;;
     *) echo "v3_rt: handles: $hl" ;;
 esac
 base=${TL_V3RT_BASE:-$(( ( $(printf '%d' 0x$(git rev-parse --short=7 HEAD 2>/dev/null || date +%j)) % 900000 ) + 1000 ))}
@@ -191,6 +196,28 @@ for dc in 0 1 2 3 4 5; do
     done
 done
 echo "v3_rt: directed reads: 6 cases x $SEEDS seeds, last: $rl"
+# fills limited to 6 lanes a bucket: cells move (the even seeds' tiny
+# indexes), alone and under each reader; some run takes a found-slot handle
+# whose index cell a move moved (moved_taken: moves free no entry)
+mv=0; hmv=0
+for rd in 0 1 2; do
+    s=1
+    while [ $s -le $SEEDS ]; do
+        out=$(run "$T/v3_rt_dst" $s $STEPS 0 $rd 0 0 6 2>&1); rc=$?
+        last=$(echo "$out" | tail -n 1)
+        runs=$((runs + 1))
+        case "$last" in
+            *" fail=0") [ $rc -eq 0 ] || { echo "v3_rt FAIL lanes 6 reader $rd seed $s rc=$rc: $last"; fail=1; } ;;
+            *) echo "v3_rt FAIL lanes 6 reader $rd seed $s rc=$rc: $last"; echo "$out" | grep '^mismatch\|^rd fail' | head -n 3; fail=1 ;;
+        esac
+        case "$last" in *" moved=0 "*) ;; *" moved="*) mv=$((mv + 1)) ;; esac
+        ht=$(echo "$out" | sed -n 's/^hd .* moved_taken=\([0-9]*\).*/\1/p' | tail -n 1)
+        [ -n "$ht" ] && [ "$ht" -gt 0 ] && hmv=$((hmv + 1))
+        s=$((s + 1))
+    done
+done
+if [ $mv -eq 0 ]; then echo "v3_rt: lanes 6: no run moved a cell"; fail=1; else echo "v3_rt: lanes 6: $mv of $((SEEDS * 3)) runs moved cells, last: $last"; fi
+if [ $hmv -eq 0 ]; then echo "v3_rt FAIL lanes 6: no run took a handle whose cell moved"; fail=1; else echo "v3_rt: lanes 6: $hmv runs took handles whose cell moved"; fi
 # xe-owned entries: one SEED STEPS READER with XE 1
 xone() {
     out=$(run "$T/v3_rt_dst" "$1" "$2" 0 "$3" 1 2>&1); rc=$?
@@ -268,41 +295,37 @@ for c in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17; do
     done
     if [ $caught = 0 ]; then echo "v3_rt: canary $c NOT caught in 40 seeds"; fail=1; else echo "v3_rt: canary $c caught (seed $caught)"; fi
 done
-# The probe limit (v3t_smaxp / v3t_amaxp) lowered to 2 (the driver's 7th
-# argument): fills whose first empty cell is farther take overflow cells;
-# every run passes (alone, READER 1 and READER 2), and the tiny indexes of
-# even seeds overflow.
+# Fills limited to 2 lanes a bucket (v3t_slim / v3t_alim, the driver's 7th
+# argument): a fill whose buckets are both refused (no free lane, no path
+# to one, or both hold its tag) takes an overflow cell; every run passes
+# (alone, READER 1 and READER 2), and the tiny indexes of even seeds
+# overflow.
 nl=0; nov=0; s=1
 while [ $s -le $SEEDS ]; do
     for rd in 0 1 2; do
         out=$(run "$T/v3_rt_dst" $s $STEPS 0 $rd 0 0 2 2>&1); rc=$?
-        case "$out" in *" fail=0") [ $rc -eq 0 ] || { echo "v3_rt FAIL probe limit seed $s reader $rd rc=$rc"; fail=1; } ;; *) echo "v3_rt FAIL probe limit seed $s reader $rd rc=$rc: $(echo "$out" | head -n 2 | tr '\n' ' ')"; fail=1 ;; esac
+        case "$out" in *" fail=0") [ $rc -eq 0 ] || { echo "v3_rt FAIL lane limit seed $s reader $rd rc=$rc"; fail=1; } ;; *) echo "v3_rt FAIL lane limit seed $s reader $rd rc=$rc: $(echo "$out" | head -n 2 | tr '\n' ' ')"; fail=1 ;; esac
         ov=$(echo "$out" | sed -n 's/.* ovf=\([0-9]*\).*/\1/p' | tail -n 1)
         [ -n "$ov" ] && [ "$ov" -gt 0 ] && nov=$((nov + 1))
         nl=$((nl + 1))
     done
     s=$((s + 1))
 done
-if [ $nov -eq 0 ]; then echo "v3_rt: probe limit 2: no fill took an overflow cell in $nl runs"; fail=1; else echo "v3_rt: probe limit 2: $nl runs pass, $nov of them with overflow cells"; fi
+if [ $nov -eq 0 ]; then echo "v3_rt: lane limit 2: no fill took an overflow cell in $nl runs"; fail=1; else echo "v3_rt: lane limit 2: $nl runs pass, $nov of them with overflow cells"; fi
 # The keyed index hash (store/v3_rt.tl v3t_ahash / v3t_shash, v3t_keys):
 # 65,536 slot keys that differ only in the top 4 bits of each slot word
 # (store/drivers/v3_rt_bench.tl mode 10) spread like random keys with a
-# drawn seed (unpinned): every cell within 64 of its home, three times.
+# drawn seed (unpinned): every fill placed (rc 0), three times.
 "$TLC" build0 src-tl/rt.tl src-tl/sys.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl $S/seed.tl $S/v3_rt.tl $S/drivers/v3_rt_bench.tl -o "$T/v3_rt_bench" >/dev/null || { echo "v3_rt: bench build FAILED"; exit 1; }
 for r in 1 2 3; do
     out=$("$T/v3_rt_bench" 1024 65536 1 64 10 64 2>&1); rc=$?
-    mx=$(echo "$out" | sed -n 's/.* max \([0-9]*\).*/\1/p' | head -n 1)
-    if [ $rc -ne 0 ] || [ -z "$mx" ] || [ "$mx" -ge 64 ]; then echo "v3_rt FAIL keyed hash run $r rc=$rc max=$mx"; fail=1; else echo "v3_rt: keyed hash: high-bit keys spread (run $r, farthest cell $mx)"; fi
+    if [ $rc -ne 0 ]; then echo "v3_rt FAIL keyed hash run $r rc=$rc: $(echo "$out" | head -n 2 | tr '\n' ' ')"; fail=1; else echo "v3_rt: keyed hash: high-bit keys placed (run $r: $(echo "$out" | head -n 1))"; fi
 done
-# the crowded window (mode 11): every key found with its value and some
-# overflow cells taken, three times; canary 16 loses keys
+# the crowded window (mode 11): every key found with its value, three times
 for r in 1 2 3; do
     out=$("$T/v3_rt_bench" 1024 2048 1 64 11 64 2>&1); rc=$?
-    ov=$(echo "$out" | sed -n 's/.* ovf \([0-9]*\).*/\1/p' | head -n 1)
-    case "$out" in *" lost 0") ;; *) rc=1 ;; esac
-    if [ $rc -ne 0 ] || [ -z "$ov" ] || [ "$ov" -eq 0 ]; then echo "v3_rt FAIL crowded window run $r rc=$rc: $out"; fail=1; else echo "v3_rt: crowded window: $out"; fi
+    case "$out" in *" lost 0"*) ;; *) rc=1 ;; esac
+    if [ $rc -ne 0 ]; then echo "v3_rt FAIL crowded window run $r rc=$rc: $out"; fail=1; else echo "v3_rt: crowded window: $out"; fi
 done
-out=$("$T/v3_rt_bench" 1024 2048 1 64 11 64 16 2>&1); rc=$?
-if [ $rc -ne 0 ]; then echo "v3_rt: canary 16 caught by the crowded window ($out)"; else echo "v3_rt: canary 16 NOT caught by the crowded window"; fail=1; fi
 [ $fail -eq 0 ] && echo "v3_rt: PASS"
 exit $fail
