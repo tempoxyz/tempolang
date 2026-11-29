@@ -115,9 +115,13 @@ fn xin_init(k: u64) -> u64 {
     if n > 16 {
         n = 16;
     }
-    if xai_plan(262144) != 0 || xe_adm_plan() != 0 || xe_fe_plan(n) != 0 || xm_open(XO_POP) != 0 || xai_init(131072, wadd(imp_now_us(), 7)) != 0 {
+    // xe's key table too (xe_st.tl): this process owns it (xs_open; the
+    // workers forked later hold no owner handle), the leader interning the
+    // general tier's footprints (xe_fp.tl)
+    if xai_plan(262144) != 0 || xe_adm_plan() != 0 || xe_fe_plan(n) != 0 || xs_plan(XFP_KCAP, XFP_WCAP) != 0 || xm_open(XO_POP) != 0 || xai_init(131072, wadd(imp_now_us(), 7)) != 0 {
         return 0;
     }
+    xs_open(XFP_KCAP, XFP_WCAP);
     xin_ctl = nd_mmap_shared(4096);
     // nobody sleeps on these two (each side polls them in its loop): no
     // fence in their publish or release, so the leader's calls stay

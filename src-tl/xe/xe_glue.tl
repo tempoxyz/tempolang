@@ -21,7 +21,7 @@
 //     then the kernel's counters (xe_nb.tl xe_summary: xe= xe_tx= xe_pass= ...,
 //     with TL_XE=1), TL_XE=3's (xe_x3.tl x3_summary) and the general
 //     segment's footprints (xe_fp.tl xfp_summary: xfp_n= xfp_keys=
-//     xfp_none= xfp_skip= xfp_full=)
+//     xfp_none= xfp_skip= xfp_full= xfp_freed= xfp_recl=)
 // so scripts/engine/loadprof/breakdown.py-style tools read xe's own
 // stages; the P line's t=, b=, s=, x=, cls_us (the feed), merge_us (the
 // selection), lres_us (the finalization poll), root_us and seal_us are

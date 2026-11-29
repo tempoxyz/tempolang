@@ -660,8 +660,9 @@ fn xpp_result(kept: u64, k: u64) -> u64 {
 // The general segment's footprints (refs b .. xpp_n of the selection: the
 // block's refs past TL_XE=3's hot segment, every ref without it) interned
 // into xe's key table before it runs (src-tl/xe/xe_fp.tl); without the key
-// table here (the node today: no admission, no xs_open), each counts as
-// xfp_skip.
+// table here (no xe intake, TL_XE_SRC=0, or the offline builder: nobody
+// ran xs_open), each counts as xfp_skip. xe_fin_keep frees the kids at the
+// seal and xe_fin_poll reclaims them at finalization.
 fn xpp_fp(b: u64) -> u64 {
     xfp_begin();
     let n = xpp_n;
@@ -939,15 +940,25 @@ fn xfn_back(i: u64) -> u64 {
     let t0 = imp_now_us();
     xpp_l_freed = 0;
     xpp_l_back = 0;
+    let hi = 0;
     if vt_have_tip == 1 {
         let i = xfn_find(bufaddr(vt_tip));
         let g = 0;
         while i < XFN_N && g < XFN_N fuel XFN_N {
             let p = bufaddr(xfn_par) + i * 32;
+            if xfn_num[i] > hi {
+                hi = xfn_num[i];
+            }
             xfn_fin(i);
             i = xfn_find(p);
             g = g + 1;
         }
+    }
+    if xfp_on() == 1 {
+        // the footprints' kids freed in blocks up to the highest finalized
+        // one back to the key table (xe_fp.tl)
+        let o = xs_own(XFP_SITE);
+        xfp_fin(o, hi);
     }
     let j = 0;
     while j < XFN_N fuel XFN_N {
@@ -991,6 +1002,11 @@ fn xfn_back(i: u64) -> u64 {
     if n > PR_MAXTX {
         rt_fatal(70);
         return 0;
+    }
+    if xfp_on() == 1 {
+        // the kids its footprints interned freed with its number (xe_fp.tl)
+        let o = xs_own(XFP_SITE);
+        xfp_keep(o, num);
     }
     let i = xfn_find(out);
     if i < XFN_N {

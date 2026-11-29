@@ -5,7 +5,9 @@
 # makes), must equal what imp_fp_call gives now (src-tl/tests/xe_fp_ref.tl,
 # built with the follower's sources, which link it, on the calls the test
 # prints with nothing on stdin); then canaries: each mutant of xe_adm.tl or
-# xe_fp.tl must make the test fail.
+# xe_fp.tl must make the test fail (admission's slots, the kids' flag byte,
+# and the kids' lifecycle: a seal that frees nothing, an unsealed block's
+# kids never freed, a reclaim below the watermark).
 # usage: tests/xe/fp.sh <tlc>   (from the repository root)
 # UPDATE=1 rewrites tests/xe/fp_ref.txt (after a reviewed change to the
 # footprint functions or to the test's calls)
@@ -45,4 +47,7 @@ canary norelease xe_adm.tl 's/^            xad_nfp = k + 1;/            xad_nfp 
 canary value xe_adm.tl 's/    if q == XAD_NONE || xad_hk != 0 || xad_hl != 0 {/    if q == XAD_NONE || xad_hk != 0 {/'
 canary short xe_adm.tl 's/    while w < 16 \* m \&\& w < 128 fuel 128 {/    while w < 16 * m - 1 \&\& w < 128 fuel 128 {/'
 canary flags xe_fp.tl 's/            xfp_kid\[k + i\] = load64(kb + 8 \* i);/            xfp_kid[k + i] = load64(kb + 8 * i) \& 4294967295;/'
+canary nofree xe_fp.tl 's/        if kid != 0 \&\& xk_free(o, kid, f) == 0 {/        if kid != 0 {/'
+canary unsealed xe_fp.tl 's/^        xfp_keep(o, xfp_flast);/        xfp_flast = xfp_flast;/'
+canary back xe_fp.tl 's/    let got = xk_reclaim(o, w);/    let got = xk_reclaim(o, num);/'
 echo "xe_fp: ok"

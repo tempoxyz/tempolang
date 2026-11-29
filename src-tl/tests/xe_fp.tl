@@ -24,6 +24,16 @@
 //   3. Slot accounting: XFP_NS footprints fill every slot, the next general
 //      record gets XR_FP_NONE (counted full), a finalized and a dropped ref
 //      give theirs back, and the next records take them.
+//   4. The kids' lifecycle (xfp_keep, xfp_fin; xe_st.tl's epoch rule) on
+//      part 2's block: sealed as block 5, each kid freed once with 5;
+//      finalized up to 4, nothing comes back; the next block interns one
+//      record's keys again (revived: the same kids, no new key); finalized
+//      up to 5, only the kids not revived come back (and leave the index);
+//      a block never sealed has its kids freed by the next xfp_begin.
+//   5. The table full: synthetic footprints until an intern stops short
+//      (keys and the full count as before); sealed and finalized, every kid
+//      comes back, and a steady-state block of 4,096 new keys interned,
+//      sealed and finalized takes no page fault (xe_mem's fault meter).
 // Prints "xe_fp ok ..." and exits 0, or "xe_fp FAIL <n>" and exits n.
 
 const XT_NOW = 1000;
@@ -56,6 +66,9 @@ var xt_qm: [u64; 32];
 var xt_qe: [u8; 32768];
 @range(32) var xt_qn: u64;
 var xt_p: u64;                       // the stdin parser's position
+var xt_k1: [u8; 384];                // part 4: a block's distinct kids
+var xt_k2: [u8; 384];
+var xt_frec: [u8; 256];              // part 5: a synthetic general record
 
 @total fn xt_fail(c: u64) -> u64 {
     put('x'); put('e'); put('_'); put('f'); put('p'); put(' ');
@@ -653,6 +666,215 @@ fn xt_load() -> u64 {
     return 0;
 }
 
+// ---- the kids' lifecycle (xe_fp.tl xfp_keep, xfp_fin) ----
+
+// The block's distinct kids into d (at most 48): their count.
+@span(d, 384) fn xt_distinct(d: u64) -> u64 {
+    let n = xfp_rec_first(xfp_rec_n());
+    let m = 0;
+    let i = 0;
+    while i < n && i < 48 fuel 48 {
+        let kid = xfp_kid_at(i) & 4294967295;
+        let j = 0;
+        let seen = 0;
+        while j < m && j < 48 fuel 48 {
+            if load64(d + 8 * j) == kid {
+                seen = 1;
+            }
+            j = j + 1;
+        }
+        if seen == 0 && m < 48 {
+            store64(d + 8 * m, kid);
+            m = m + 1;
+        }
+        i = i + 1;
+    }
+    return m;
+}
+
+// 1 when kid is one of d's m.
+@span(d, 384) fn xt_has(d: u64, m: u64, kid: u64) -> u64 {
+    let j = 0;
+    while j < m && j < 48 fuel 48 {
+        if load64(d + 8 * j) == kid {
+            return 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// Part 4, on part 2's block (number 5, k0 the keys interned before it, a
+// fresh table): sealed, its kids freed once each; finalized up to 4,
+// nothing comes back; the next block interns case 1's keys again (revived:
+// the same kids, no new key); finalized up to 5, only the kids not revived
+// come back (out of the index); the next block sealed (6) and finalized,
+// its kids come back; a block never sealed has its kids freed by the next
+// xfp_begin with the last number (6) and reclaimed at 6.
+fn xt_life(o: XsOwn, k0: u64) -> u64 {
+    let d1 = xt_distinct(bufaddr(xt_k1));
+    let r0 = xk_stat(1);
+    if d1 == 0 || d1 != wsub(xk_stat(0), k0) || xfp_keep(o, 5) != d1 {
+        return xt_fail(40);
+    }
+    let i = 0;
+    while i < d1 && i < 48 fuel 48 {
+        if xk_freed(load64(bufaddr(xt_k1) + 8 * i)) != 5 {
+            return xt_fail(41);
+        }
+        i = i + 1;
+    }
+    if xfp_fin(o, 4) != 0 || xs_committed() != 4 || xk_stat(1) != r0 {
+        return xt_fail(42);
+    }
+    xfp_begin();
+    let v0 = xk_stat(2);
+    let k1 = xk_stat(0);
+    xfp_intern(o, xe_adm_rec(xt_ref[1]));
+    let dv = xt_distinct(bufaddr(xt_k2));
+    if dv == 0 || dv >= d1 {
+        return xt_fail(43);
+    }
+    i = 0;
+    while i < dv && i < 48 fuel 48 {
+        if xt_has(bufaddr(xt_k1), d1, load64(bufaddr(xt_k2) + 8 * i)) == 0 || xk_freed(load64(bufaddr(xt_k2) + 8 * i)) != 0 {
+            return xt_fail(44);
+        }
+        i = i + 1;
+    }
+    if wsub(xk_stat(2), v0) != dv || xk_stat(0) != k1 {
+        return xt_fail(45);
+    }
+    if xfp_fin(o, 5) != wsub(d1, dv) || wsub(xk_stat(1), r0) != wsub(d1, dv) || xs_committed() != 5 {
+        return xt_fail(46);
+    }
+    i = 0;
+    while i < d1 && i < 48 fuel 48 {
+        let kid = load64(bufaddr(xt_k1) + 8 * i);
+        let f = xk_find(o, xk_addr(kid), xk_slot(kid), XS_K_SLOT);
+        if xt_has(bufaddr(xt_k2), dv, kid) == 1 {
+            if f != kid || xk_freed(kid) != 0 {
+                return xt_fail(47);
+            }
+        } else if f != 0 {
+            return xt_fail(47);
+        }
+        i = i + 1;
+    }
+    if xfp_keep(o, 6) != dv || xfp_fin(o, 6) != dv || xs_committed() != 6 {
+        return xt_fail(48);
+    }
+    // never sealed
+    xfp_begin();
+    xfp_intern(o, xe_adm_rec(xt_ref[2]));
+    let d3 = xt_distinct(bufaddr(xt_k2));
+    xfp_begin();
+    if d3 == 0 || xfp_rec_n() != 0 {
+        return xt_fail(49);
+    }
+    i = 0;
+    while i < d3 && i < 48 fuel 48 {
+        if xk_freed(load64(bufaddr(xt_k2) + 8 * i)) != 6 {
+            return xt_fail(49);
+        }
+        i = i + 1;
+    }
+    // the watermark never goes back; at 6 again the block's kids come back
+    if xfp_fin(o, 3) != d3 || xs_committed() != 6 {
+        return xt_fail(50);
+    }
+    return 0;
+}
+
+// Synthetic footprints in slot s (region XM_R_FP): record xt_frec with
+// XR_FP_SLOT s and 8 entries, slots (c, 0..7) of account 0x33.., written
+// and exact; interned. The kids interned.
+fn xt_synth(o: XsOwn, s: u64, c: u64) -> u64 {
+    let reg = xm_at(XM_R_FP, XFP_REGB);
+    let s1 = s & XFP_NSM;
+    store64(reg + 8 * s1, 8);
+    let e = reg + XFP_CW + XFP_SLB * s1;
+    let i = 0;
+    while i < 8 fuel 8 {
+        let en = e + 128 * i;
+        let w = 0;
+        while w < 16 fuel 16 {
+            store64(en + 8 * w, 0);
+            w = w + 1;
+        }
+        store64(en, c);
+        store64(en + 8, i);
+        let b = 0;
+        while b < 20 fuel 20 {
+            store8(en + 32 + b, 0x33);
+            b = b + 1;
+        }
+        store64(en + 56, 11);
+        i = i + 1;
+    }
+    let r = bufaddr(xt_frec);
+    xr_set_colf(r, 0, 0, 0);
+    xr_set_fp_slot(r, s1);
+    return xfp_intern(o, r);
+}
+
+// Part 5: the table full. One block of synthetic footprints (8 new keys
+// each) until an intern stops short: the block's keys and its full count
+// are xfp_intern's, as before the lifecycle; sealed (7) and finalized,
+// every kid comes back, and blocks of 4,096 new keys intern whole again,
+// a steady-state one (sealed and finalized too) with no page fault.
+fn xt_full(o: XsOwn) -> u64 {
+    xfp_begin();
+    let k0 = xk_stat(0);
+    let tot = 0;
+    let got = 8;
+    let c = 1;
+    while got == 8 && c < 9000 fuel 9000 {
+        got = xt_synth(o, 0, c);
+        tot = wadd(tot, got);
+        c = c + 1;
+    }
+    if got >= 8 || xfp_rec_n() != wsub(c, 1) || wsub(xk_stat(0), k0) != tot || xfp_kid_at(wsub(tot, 1)) == 0 {
+        return xt_fail(60);
+    }
+    if xfp_rec_first(xfp_rec_n()) != tot {
+        return xt_fail(61);
+    }
+    let r0 = xk_stat(1);
+    if xfp_keep(o, 7) != tot || xfp_fin(o, 7) != tot || wsub(xk_stat(1), r0) != tot {
+        return xt_fail(62);
+    }
+    // room again: a warm block, then one metered
+    let blk = 0;
+    let d = 1;
+    while blk < 2 fuel 2 {
+        if blk == 1 {
+            xm_fault_begin();
+        }
+        xfp_begin();
+        let j = 0;
+        let n = 0;
+        while j < 512 fuel 512 {
+            n = wadd(n, xt_synth(o, 0, wadd(c, j)));
+            j = j + 1;
+        }
+        c = wadd(c, 512);
+        if n != 4096 || xfp_keep(o, wadd(8, blk)) != 4096 || xfp_fin(o, wadd(8, blk)) != 4096 {
+            return xt_fail(63);
+        }
+        if blk == 1 {
+            d = xm_fault_end();
+        }
+        blk = blk + 1;
+    }
+    if d != 0 {
+        put_num(d);
+        put(10);
+        return xt_fail(64);
+    }
+    return 0;
+}
+
 fn main() -> u64 {
     read_all();
     if len == 0 && argc() > 1 {
@@ -744,6 +966,8 @@ fn main() -> u64 {
     if xfp_rec_n() != 6 {
         return xt_fail(6);
     }
+    // 4. the kids' lifecycle
+    xt_life(o, k0);
     // 3. slot accounting: fill every slot, then one more
     let left = xe_adm_fpcount(3);
     if left > XFP_NS {
@@ -801,12 +1025,15 @@ fn main() -> u64 {
     if a == XR_FP_NONE || b == XR_FP_NONE || a == b || (a != fs && b != fs) || xe_adm_fpcount(3) != 0 {
         return xt_fail(9);
     }
+    // 5. the table full
+    xt_full(o);
     put('x'); put('e'); put('_'); put('f'); put('p'); put(' '); put('o'); put('k');
     put(' '); put('f'); put('p'); put('='); put_num(xe_adm_fpcount(0));
     put(' '); put('n'); put('o'); put('n'); put('e'); put('='); put_num(xe_adm_fpcount(1));
     put(' '); put('f'); put('u'); put('l'); put('l'); put('='); put_num(xe_adm_fpcount(2));
     put(' '); put('k'); put('e'); put('y'); put('s'); put('='); put_num(wsub(xk_stat(0), k0));
     put(' '); put('r'); put('e'); put('c'); put('s'); put('='); put_num(xfp_rec_n());
+    xfp_result();
     put(10);
     flush();
     return 0;
