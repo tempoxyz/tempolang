@@ -6528,8 +6528,21 @@ fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
                         }
                     }
                     best = sf_min(best, b);
-                    if b == SF_NONE {
-                        ic_lin_dn(tt, cs, bs, be);
+                    if b == SF_NONE || xhi >= T0_U64_MAX {
+                        // symbolically (no bound on x but its type's: by
+                        // its declaration) (tl0c/cost.tl ic_lin_dn): at most
+                        // (V + r) / kd from x <= V, r = kd - 1 - lo(T)
+                        // (kd - lo(T)), at least 0
+                        let r = kd;
+                        if op == P_LT {
+                            r = kd - 1;
+                        }
+                        if tlo >= r {
+                            r = 0;
+                        } else {
+                            r = r - tlo;
+                        }
+                        ic_lin_dn(tt, kd, r, cs, bs, be);
                     }
                 }
                 if k != 0 {
@@ -6564,7 +6577,24 @@ fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
                         b = b + 1;
                     }
                     best = sf_min(best, b);
-                    ic_lin_up(tt, op == P_LE, b);
+                    // symbolically (tl0c/cost.tl ic_lin_up): at most
+                    // (T + r) / k, r = k - 1 - lo (k - lo), at least 0
+                    let r = k;
+                    if op == P_LT {
+                        r = k - 1;
+                    }
+                    if lo >= r {
+                        r = 0;
+                    } else {
+                        r = r - lo;
+                    }
+                    // no bound on T but its type's: a local at most a
+                    // size counts as that size
+                    let bl = b;
+                    if sf_rhi >= T0_U64_MAX {
+                        bl = SF_NONE;
+                    }
+                    ic_lin_up(tt, k, r, bl);
                 }
             } else if t - a == 5 {
                 ic_cj5(a, cs, bs, be, cpos);

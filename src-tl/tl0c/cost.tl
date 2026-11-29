@@ -13,8 +13,11 @@
 //                          walked for its callers' bounds); the scorecard
 //                          counts them (cost_assumed, a ratchet)
 //     @insns(C + K * p)    either, linear in parameters p (a loop bounded
-//     @cost(C + K * p, ..) by p counts its body times p; a call substitutes
-//                          its arguments: ic_lin_*)
+//     @cost(C + K * p, ..) by p counts its body times its trips; a call
+//                          substitutes its arguments: ic_lin_*); a
+//     C + K * p / D        coefficient may be a fraction (a loop whose
+//                          counter steps by D counts its body B times
+//                          (p + r) / D: B * p / D and ceil(B r / D), ic_q*)
 //     @event("reason")     a cold path: its calls count 0 and its body is
 //                          not walked for its callers' bounds
 //     @jit(N, "reason")    each call through a pointer (call2) in this
@@ -129,12 +132,16 @@ var ic_et: [u64; IC_CAP];        // a call's or inlined body's first argument to
 // proved + 1 (0: never walked, IC_UNB: one walk proved none).
 var ic_ahi: [u64; MAX_TOK];
 // Per loop (its condition's first token): the parameter position + 1 that
-// bounds its trips symbolically (255: one walk proved none), and the
-// constant beside it (trips <= c + p).
+// bounds its trips symbolically (255: one walk proved none), and its step
+// K >= 1 and rest r beside it: trips <= (p + r) / K (x < p stepping by K:
+// ceil(p / K) <= (p + K - 1) / K, r = K - 1; x <= p: floor(p / K) + 1,
+// r = K; ic_ltk 0: never noted).
 var ic_ltp: [u8; MAX_TOK];
-var ic_ltc: [u8; MAX_TOK];
+var ic_ltk: [u64; MAX_TOK];
+var ic_ltr: [u64; MAX_TOK];
 var ic_itp: u64;                 // sf_iters' symbolic bound: position + 1
-var ic_itc: u64;
+var ic_itk: u64;                 // its step K
+var ic_itr: u64;                 // its rest r
 // For @insns only: an iteration bound sf_iters proves from a condition
 // shape it does not use itself (ic_cj5), so nothing else the checker or
 // the code generator decides changes; SF_NONE: none.
@@ -142,6 +149,7 @@ var ic_itn: u64;
 // Stated forms: coefficients per entry; per function symbol the entry + 1
 // of its @insns and of its @cost (their constants in ic_bud / ic_cst).
 var ic_lpk: [u64; 32768];
+var ic_lpd: [u64; 32768];        // their denominators (ic_q*: 0 reads as 1)
 var ic_lpn: u64;
 var ic_budl: [u64; SYM_CAP];
 var ic_cstl: [u64; SYM_CAP];
@@ -152,6 +160,171 @@ var ic_lin_lp: u64;              // the entry + 1 ic_lin_parse filled
 var ic_evf: [u8; SYM_CAP];
 var ic_ev_p: u64;
 var ic_nev: u64;
+
+// ---- coefficients: fractions n / d ----
+// A linear form's coefficient is a fraction, numerator n over denominator d
+// (0 reads as 1), and the cycles' numerator (hundredths) shares its d: a
+// loop stepping by K over size p counts body / K per unit of p. A form is a
+// real bound, C + n_0 * p_0 / d_0 + ...: an instance at sizes' bounds
+// rounds each term up (ic_qup, so it stays at or above the real sum), and
+// a stated form holds when each coefficient of the bound is at most its own,
+// compared exactly (ic_qle). Two coefficients of one size add or take the
+// larger over their least common denominator; past IC_DMAX each rounds up
+// to a whole number (only ever upward). A numerator past 2^62 (SF_INF) is
+// no bound: nothing divides it down.
+const IC_DMAX = 1048576;
+var ic_qn: u64;
+var ic_qc: u64;
+var ic_qd: u64;
+
+@total fn ic_dn(d: u64) -> u64 {
+    if d == 0 {
+        return 1;
+    }
+    return d;
+}
+
+// gcd(a, b); 1 if Euclid's 128 steps (93 suffice below 2^64) did not end.
+@total fn ic_gcd(a: u64, b: u64) -> u64 {
+    let x = a;
+    let y = b;
+    let i = 0;
+    while i < 128 && y != 0 fuel 128 {
+        let t = x % y;
+        x = y;
+        y = t;
+        i = i + 1;
+    }
+    if y != 0 || x == 0 {
+        return 1;
+    }
+    return x;
+}
+
+// ceil(n / d), SF_INF for no bound.
+@total fn ic_cdiv(n: u64, d: u64) -> u64 {
+    let e = ic_dn(d);
+    if n >= SF_INF {
+        return SF_INF;
+    }
+    let q = n / e;
+    if n % e != 0 {
+        q = q + 1;
+    }
+    return q;
+}
+
+// Coefficient n / d at a size of at most h, rounded up: ceil(n * h / d).
+@total fn ic_qup(n: u64, d: u64, h: u64) -> u64 {
+    let e = ic_dn(d);
+    if n == 0 || h == 0 {
+        return 0;
+    }
+    if n >= SF_INF || h >= SF_INF {
+        return SF_INF;
+    }
+    let w = sf_smul(n, h / e);
+    let f = sf_smul(n, h % e);
+    if w >= SF_INF || f >= SF_INF {
+        return SF_INF;
+    }
+    return sf_sadd(w, ic_cdiv(f, e));
+}
+
+// The common denominator of d1 and d2 (their least common multiple), or 0
+// past IC_DMAX: round up to whole numbers.
+@total fn ic_qlcm(d1: u64, d2: u64) -> u64 {
+    let a = ic_dn(d1);
+    let b = ic_dn(d2);
+    if a == b {
+        return a;
+    }
+    let l = sf_smul(a / ic_gcd(a, b), b);
+    if l > IC_DMAX {
+        return 0;
+    }
+    return l;
+}
+
+// n / d over the common denominator l (a multiple of d; 0: a whole number,
+// rounded up).
+@total fn ic_qat(n: u64, d: u64, l: u64) -> u64 {
+    if l == 0 {
+        return ic_cdiv(n, d);
+    }
+    return sf_smul(n, l / ic_dn(d));
+}
+
+// ic_qn, ic_qc over ic_qd divided by their common factor.
+@total fn ic_qred() -> u64 {
+    let d = ic_dn(ic_qd);
+    ic_qd = d;
+    if d == 1 || ic_qn >= SF_INF || ic_qc >= SF_INF {
+        return 0;
+    }
+    let g = ic_gcd(ic_gcd(d, ic_qn), ic_qc);
+    if g > 1 {
+        ic_qn = ic_qn / g;
+        ic_qc = ic_qc / g;
+        ic_qd = d / g;
+    }
+    return 0;
+}
+
+// (n1, c1) / d1 + (n2, c2) / d2 (mx 0), or the larger of each (mx 1),
+// into ic_qn, ic_qc over ic_qd.
+@total fn ic_qadd(n1: u64, c1: u64, d1: u64, n2: u64, c2: u64, d2: u64, mx: u64) -> u64 {
+    if n2 == 0 && c2 == 0 {
+        ic_qn = n1;
+        ic_qc = c1;
+        ic_qd = d1;
+        return ic_qred();
+    }
+    if n1 == 0 && c1 == 0 {
+        ic_qn = n2;
+        ic_qc = c2;
+        ic_qd = d2;
+        return ic_qred();
+    }
+    let l = ic_qlcm(d1, d2);
+    let a = ic_qat(n1, d1, l);
+    let b = ic_qat(n2, d2, l);
+    let ac = ic_qat(c1, d1, l);
+    let bc = ic_qat(c2, d2, l);
+    if mx {
+        ic_qn = sf_max(a, b);
+        ic_qc = sf_max(ac, bc);
+    } else {
+        ic_qn = sf_sadd(a, b);
+        ic_qc = sf_sadd(ac, bc);
+    }
+    ic_qd = l;
+    return ic_qred();
+}
+
+// Whether n1 / d1 <= n2 / d2, exactly (n1 past 2^62: no).
+@total fn ic_qle(n1: u64, d1: u64, n2: u64, d2: u64) -> u64 {
+    if n1 == 0 {
+        return 1;
+    }
+    let a = sf_smul(n1, ic_dn(d2));
+    if n1 >= SF_INF || a >= SF_INF {
+        return 0;
+    }
+    // b past 2^62 is above a
+    let b = sf_smul(n2, ic_dn(d1));
+    return a <= b;
+}
+
+// The trips of a loop with symbolic bound (p + r) / k at p <= h: at most
+// floor((h + r) / k).
+@total fn ic_qtrip(h: u64, r: u64, k: u64) -> u64 {
+    let s = sf_sadd(h, r);
+    if s >= SF_INF {
+        return SF_INF;
+    }
+    return s / ic_dn(k);
+}
 
 // ---- recording (gen.tl) ----
 
@@ -379,17 +552,36 @@ var ic_nev: u64;
     return j;
 }
 
-// sf_iters: a conjunct x < T (le: x <= T) with x stepping up: when T is a
-// parameter of the function being walked (sf_cur) that keeps its value,
-// the loop runs at most T (T + 1) times. The first such conjunct counts.
-@total fn ic_lin_iter(tt: u64, le: u64) -> u64 {
-    if ic_itp != 0 || sf_tk(tt) != TK_IDENT {
+// sf_iters' symbolic bound: position j, trips at most (p + r) / k. Every
+// conjunct bounds the trips, so a later one of the same size replaces the
+// first when it is as tight at every size (a step as large, a rest per step
+// as small); one of another size never does.
+@total fn ic_lin_set(j: u64, k: u64, r: u64) -> u64 {
+    let s = ic_dn(k);
+    if ic_itp != 0 {
+        if ic_itp != j + 1 || s < ic_itk || sf_smul(r, ic_itk) > sf_smul(ic_itr, s) {
+            return 0;
+        }
+    }
+    ic_itp = j + 1;
+    ic_itk = s;
+    ic_itr = r;
+    return 0;
+}
+
+// sf_iters: a conjunct x < T (x <= T) with x stepping up by k, x >= 0 on
+// entry: when T is a parameter of the function being walked (sf_cur) that
+// keeps its value, the loop runs at most ceil(T / k) <= (T + k - 1) / k
+// (floor(T / k) + 1 <= (T + k) / k) times, the rest r beside T its caller's
+// (k - 1, k; less what x starts at or the conjunct adds to it). The
+// tightest such conjunct counts (ic_lin_set).
+@total fn ic_lin_iter(tt: u64, k: u64, r: u64) -> u64 {
+    if sf_tk(tt) != TK_IDENT {
         return 0;
     }
     let j = ic_lin_fixed(sf_cur, sf_tv(tt));
     if j < IC_NP {
-        ic_itp = j + 1;
-        ic_itc = le != 0;
+        ic_lin_set(j, k, r);
     }
     return 0;
 }
@@ -475,32 +667,35 @@ var ic_nev: u64;
     return SF_NONE;
 }
 
-// sf_iters: a conjunct bounding x stepping up by T (x < T, x <= T or
-// weaker, le 1 for T + 1 iterations) whose numeric bound b is none: a
-// local T at most a size counts as that size (ic_lin_loc), as a
-// parameter does (ic_lin_iter).
-@total fn ic_lin_up(tt: u64, le: u64, b: u64) -> u64 {
-    if ic_itp != 0 || sf_tk(tt) != TK_IDENT {
+// sf_iters: a conjunct bounding x, stepping up by k, by T (x < T, x <= T
+// or weaker: at most (T + r) / k iterations) whose numeric bound b is none
+// (SF_NONE also when T has no bound but its type's): a local T at most a
+// size counts as that size (ic_lin_loc), as a parameter does
+// (ic_lin_iter).
+@total fn ic_lin_up(tt: u64, k: u64, r: u64, b: u64) -> u64 {
+    if sf_tk(tt) != TK_IDENT {
         return 0;
     }
     if b != SF_NONE {
-        return ic_lin_iter(tt, le);
+        return ic_lin_iter(tt, k, r);
     }
     let j = ic_lin_loc(sf_cur, sf_tv(tt), tt);
     if j < IC_NP {
-        ic_itp = j + 1;
-        ic_itc = le != 0;
+        ic_lin_set(j, k, r);
     }
     return 0;
 }
 
-// sf_iters: local x (token xt) steps down once per iteration of the loop
-// whose condition starts at token a and body is bs..be, with no numeric
-// bound: when x's one declaration "let x = V;" comes before the loop
-// and only the body assigns x, it runs at most V + 1 times, and V is at
-// most a size (ic_lin_def, ic_lin_loc).
-@total fn ic_lin_dn(xt: u64, a: u64, bs: u64, be: u64) -> u64 {
-    if ic_itp != 0 || sf_tk(xt) != TK_IDENT {
+// sf_iters: local x (token xt) steps down by k once per iteration of the
+// loop whose condition starts at token a and body is bs..be, with no
+// numeric bound: when x's one declaration "let x = V;" comes before the
+// loop and only the body assigns x, x starts at most V, so while x > E
+// (E >= e >= 0) it runs at most ceil((V - e) / k) <= (V + k - 1 - e) / k
+// times (r = k - 1 - e), while x >= E at most floor((V - e) / k) + 1 (r =
+// k - e; the caller's r, at least 0), and V is at most a size (ic_lin_def,
+// ic_lin_loc).
+@total fn ic_lin_dn(xt: u64, k: u64, r: u64, a: u64, bs: u64, be: u64) -> u64 {
+    if sf_tk(xt) != TK_IDENT {
         return 0;
     }
     let f = sf_cur;
@@ -510,8 +705,7 @@ var ic_nev: u64;
     }
     let j = ic_lin_loc(f, sf_tv(v), v);
     if j < IC_NP {
-        ic_itp = j + 1;
-        ic_itc = 1;
+        ic_lin_set(j, k, r);
     }
     return 0;
 }
@@ -577,49 +771,101 @@ fn ic_cj5(a: u64, cs: u64, bs: u64, be: u64, cpos: u64) -> u64 {
     }
     let xt = SF_NONE;
     let tt = SF_NONE;
+    // the operand beside x (c of x + c, C of P - x) and whether the
+    // comparison is strict
+    let ct = a;
+    let st = 0;
     if sf_isp(a + 1, P_PLUS) && (sf_isp(a + 3, P_LT) || sf_isp(a + 3, P_LE)) && ic_opnd(a + 2) && ic_opnd(a + 4) {
         xt = a;
         tt = a + 4;
+        ct = a + 2;
+        st = sf_isp(a + 3, P_LT);
     } else if (sf_isp(a + 1, P_GT) || sf_isp(a + 1, P_GE)) && sf_isp(a + 3, P_PLUS) && ic_opnd(a) && ic_opnd(a + 4) {
         xt = a + 2;
         tt = a;
+        ct = a + 4;
+        st = sf_isp(a + 1, P_GT);
     } else if sf_isp(a + 1, P_MINUS) && (sf_isp(a + 3, P_GE) || sf_isp(a + 3, P_GT)) && ic_opnd(a) && ic_opnd(a + 4) {
         xt = a + 2;
         tt = a;
+        ct = a + 4;
+        st = sf_isp(a + 3, P_GT);
     } else if (sf_isp(a + 1, P_LE) || sf_isp(a + 1, P_LT)) && sf_isp(a + 3, P_MINUS) && ic_opnd(a) && ic_opnd(a + 2) {
         xt = a + 4;
         tt = a + 2;
+        ct = a;
+        st = sf_isp(a + 1, P_LT);
     }
     if xt != SF_NONE {
         let k = ic_step(xt, bs, be, cpos, 0);
         if k != 0 {
             let b = sf_add64(ic_thi(tt) / k, 1);
             ic_itn = sf_min(ic_itn, b);
-            ic_lin_up(tt, 1, b);
+            // x <= T - c (x < T - c) from x >= 0: at most (T + r) / k
+            // iterations, r = k - c (k - 1 - c), at least 0
+            let r = k;
+            if st {
+                r = k - 1;
+            }
+            let c = ic_cval(ct);
+            if c >= r {
+                r = 0;
+            } else {
+                r = r - c;
+            }
+            // no bound on T but its type's: a local at most a size counts
+            let bl = b;
+            if ic_thi(tt) >= T0_U64_MAX {
+                bl = SF_NONE;
+            }
+            ic_lin_up(tt, k, r, bl);
             return 0;
         }
     }
     xt = SF_NONE;
+    st = 0;
     if (sf_isp(a + 1, P_GT) || sf_isp(a + 1, P_GE)) && ic_arith(a + 3) && ic_opnd(a + 2) && ic_opnd(a + 4) {
         xt = a;
+        st = sf_isp(a + 1, P_GT);
     } else if (sf_isp(a + 3, P_LT) || sf_isp(a + 3, P_LE)) && ic_arith(a + 1) && ic_opnd(a) && ic_opnd(a + 2) {
         xt = a + 4;
+        st = sf_isp(a + 3, P_LT);
     }
     if xt != SF_NONE {
         let k = ic_step(xt, bs, be, cpos, 1);
         if k != 0 {
             let b = sf_add64(ic_thi(xt) / k, 1);
             ic_itn = sf_min(ic_itn, b);
-            if b == SF_NONE {
-                ic_lin_dn(xt, cs, bs, be);
+            if b == SF_NONE || ic_thi(xt) >= T0_U64_MAX {
+                let r = k;
+                if st {
+                    r = k - 1;
+                }
+                ic_lin_dn(xt, k, r, cs, bs, be);
             }
         }
     }
     return 0;
 }
 
+// A number or const operand's value (token t), else 0 (a u64's least).
+@total fn ic_cval(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if tok_kind[t] == TK_NUM {
+        return tok_val[t];
+    }
+    if tok_kind[t] == TK_IDENT && cn_def[sf_ts(t)] {
+        return cn_val[sf_ts(t)];
+    }
+    return 0;
+}
+
 // safety.tl's real walk of the loop at cs: sf_iters' symbolic bound (or
-// none). Every walk must prove the same parameter.
+// none). Every walk must prove the same parameter; their bounds (p + r_w)
+// / k_w combine at the least step k with the rest r = max ceil(r_w k / k_w)
+// (each walk's bound at most (p + r) / k).
 @total fn ic_lin_trip(cs: u64) -> u64 {
     if cs >= MAX_TOK {
         fail_at(1, 0);
@@ -631,9 +877,16 @@ fn ic_cj5(a: u64, cs: u64, bs: u64, be: u64, cpos: u64) -> u64 {
         return 0;
     }
     ic_ltp[cs] = p & 255;
-    if ic_itc != 0 {
-        ic_ltc[cs] = 1;
+    let k = ic_dn(ic_itk);
+    let r = ic_itr;
+    let k0 = ic_ltk[cs];
+    if k0 != 0 {
+        let m = sf_min(k0, k);
+        r = sf_max(ic_cdiv(sf_smul(ic_ltr[cs], m), k0), ic_cdiv(sf_smul(r, m), k));
+        k = m;
     }
+    ic_ltk[cs] = k;
+    ic_ltr[cs] = r;
     return 0;
 }
 
@@ -723,6 +976,7 @@ fn ic_lin_parse() -> u64 {
             fail_at(1, 0);
         }
         ic_lpk[b + j] = 0;
+        ic_lpd[b + j] = 0;
         j = j + 1;
     }
     let c = 0;
@@ -747,6 +1001,15 @@ fn ic_lin_parse() -> u64 {
                 break;
             }
         }
+        // K * p / D: a fraction of a size (ic_q*)
+        let dv = 1;
+        if eat_p(P_SLASH) != 0 {
+            let k = ce_unary(T0_DEPTH256);
+            if k == CE_NAME || name == SF_NONE || ce_v == 0 || ce_v > IC_DMAX {
+                t0_fail(60);
+            }
+            dv = ce_v;
+        }
         if name == SF_NONE {
             c = ce_fold(P_PLUS, c, m);
         } else {
@@ -758,11 +1021,16 @@ fn ic_lin_parse() -> u64 {
             if x >= 32768 {
                 fail_at(1, 0);
             }
-            let v = sf_sadd(ic_lpk[x], m);
-            if v >= IC_UNB {
+            // a stated form never rounds: no common denominator, no form
+            if ic_lpk[x] != 0 && ic_qlcm(ic_lpd[x], dv) == 0 {
                 t0_fail(60);
             }
-            ic_lpk[x] = v;
+            ic_qadd(ic_lpk[x], 0, ic_lpd[x], m, 0, dv, 0);
+            if ic_qn >= IC_UNB {
+                t0_fail(60);
+            }
+            ic_lpk[x] = ic_qn;
+            ic_lpd[x] = ic_qd;
         }
         if eat_p(P_PLUS) == 0 {
             break;
@@ -991,10 +1259,11 @@ fn ic_jit_add(f: u64, d: u64, s: u64, inl: u64) -> u64 {
                 fail_at(1, 0);
             }
             let k = ic_lpk[x];
+            let kd = ic_lpd[x];
             if k != 0 {
                 if inl == 0 {
                     // f's own parameter: symbolic
-                    ic_lin_co(d, q, sf_smul(n, k), sf_smul(sf_smul(n, k), TZ_CPI_CC));
+                    ic_lin_coq(d, q, sf_smul(n, k), sf_smul(sf_smul(n, k), TZ_CPI_CC), kd);
                     if known {
                         wj = q;
                     }
@@ -1009,7 +1278,7 @@ fn ic_jit_add(f: u64, d: u64, s: u64, inl: u64) -> u64 {
                         }
                     }
                     if h < SF_INF {
-                        v = sf_sadd(v, sf_smul(k, h));
+                        v = sf_sadd(v, ic_qup(k, kd, h));
                     } else {
                         if known {
                             wj = q;
@@ -1021,9 +1290,9 @@ fn ic_jit_add(f: u64, d: u64, s: u64, inl: u64) -> u64 {
                         qf = ic_lin_fixed(f, sf_tv(t));
                     }
                     if qf < IC_NP {
-                        ic_lin_co(d, qf, sf_smul(n, k), sf_smul(sf_smul(n, k), TZ_CPI_CC));
+                        ic_lin_coq(d, qf, sf_smul(n, k), sf_smul(sf_smul(n, k), TZ_CPI_CC), kd);
                     } else if h < SF_INF {
-                        l0 = sf_sadd(l0, sf_smul(k, h));
+                        l0 = sf_sadd(l0, ic_qup(k, kd, h));
                     } else {
                         lok = 0;
                     }
@@ -1234,6 +1503,7 @@ var ic_l0: [u64; MAX_FN];
 var ic_lc0: [u64; MAX_FN];
 var ic_lk: [u64; 524288];        // MAX_FN * IC_NP
 var ic_lck: [u64; 524288];
+var ic_ld: [u64; 524288];        // their denominators (ic_q*)
 var ic_wb: [u64; MAX_FN];
 var ic_wt: [u64; MAX_FN];
 // One function's walk: per open construct the linear sums (constant and
@@ -1247,13 +1517,18 @@ var ic_slk: [u64; 32768];        // IC_D * IC_NP
 var ic_slck: [u64; 32768];
 var ic_slmk: [u64; 32768];
 var ic_slmck: [u64; 32768];
+var ic_sld: [u64; 32768];        // the denominators of ic_slk / ic_slck
+var ic_slmd: [u64; 32768];       // and of ic_slmk / ic_slmck
 var ic_slp: [u64; IC_D];
-var ic_slpc: [u64; IC_D];
+var ic_slpc: [u64; IC_D];        // the bound (p + r) / K: r
+var ic_slpk: [u64; IC_D];        // and K
 var ic_lbad: u64;                // the walk's linear form has none
 // A callee's form (ic_lin_form): constant and coefficients.
 var ic_tf0: [u64; 2];
 var ic_tfk: [u64; 16];           // IC_NP instructions, then IC_NP cycles
+var ic_tfd: [u64; 8];            // IC_NP denominators
 var ic_ta: [u64; 16];
+var ic_tad: [u64; 8];
 var ic_cwb: u64;
 var ic_cwt: u64;
 // The open inlined bodies of one walk: each one's callee and first
@@ -1272,6 +1547,7 @@ var ic_iat: [u64; IC_D];
     ic_slmc0[d] = 0;
     ic_slp[d] = 0;
     ic_slpc[d] = 0;
+    ic_slpk[d] = 0;
     let b = d * IC_NP;
     let j = 0;
     while j < IC_NP fuel IC_NP {
@@ -1283,6 +1559,8 @@ var ic_iat: [u64; IC_D];
         ic_slck[x] = 0;
         ic_slmk[x] = 0;
         ic_slmck[x] = 0;
+        ic_sld[x] = 0;
+        ic_slmd[x] = 0;
         j = j + 1;
     }
     return 0;
@@ -1300,6 +1578,11 @@ var ic_iat: [u64; IC_D];
 
 // Adds n and c to construct d's coefficient of position q.
 @total fn ic_lin_co(d: u64, q: u64, n: u64, c: u64) -> u64 {
+    return ic_lin_coq(d, q, n, c, 1);
+}
+
+// Adds (n, c) / e to construct d's coefficient of position q.
+@total fn ic_lin_coq(d: u64, q: u64, n: u64, c: u64, e: u64) -> u64 {
     if d >= IC_D || q >= IC_NP {
         fail_at(1, 0);
     }
@@ -1307,8 +1590,10 @@ var ic_iat: [u64; IC_D];
     if x >= 32768 {
         fail_at(1, 0);
     }
-    ic_slk[x] = sf_sadd(ic_slk[x], n);
-    ic_slck[x] = sf_sadd(ic_slck[x], c);
+    ic_qadd(ic_slk[x], ic_slck[x], ic_sld[x], n, c, e, 0);
+    ic_slk[x] = ic_qn;
+    ic_slck[x] = ic_qc;
+    ic_sld[x] = ic_qd;
     return 0;
 }
 
@@ -1348,8 +1633,10 @@ var ic_iat: [u64; IC_D];
         if x >= 32768 || y >= 32768 {
             fail_at(1, 0);
         }
-        ic_slmk[y] = sf_max(ic_slmk[y], ic_slk[x]);
-        ic_slmck[y] = sf_max(ic_slmck[y], ic_slck[x]);
+        ic_qadd(ic_slmk[y], ic_slmck[y], ic_slmd[y], ic_slk[x], ic_slck[x], ic_sld[x], 1);
+        ic_slmk[y] = ic_qn;
+        ic_slmck[y] = ic_qc;
+        ic_slmd[y] = ic_qd;
         j = j + 1;
     }
     return 0;
@@ -1368,7 +1655,7 @@ var ic_iat: [u64; IC_D];
         if y >= 32768 {
             fail_at(1, 0);
         }
-        ic_lin_co(o, j, ic_slmk[y], ic_slmck[y]);
+        ic_lin_coq(o, j, ic_slmk[y], ic_slmck[y], ic_slmd[y]);
         j = j + 1;
     }
     return 0;
@@ -1388,16 +1675,16 @@ var ic_iat: [u64; IC_D];
         if x >= 32768 {
             fail_at(1, 0);
         }
-        ic_lin_co(o, j, ic_slk[x], ic_slck[x]);
+        ic_lin_coq(o, j, ic_slk[x], ic_slck[x], ic_sld[x]);
         j = j + 1;
     }
     return 0;
 }
 
 // Loop d into d - 1: its body times its trip bound. A symbolic bound
-// c + p over a body without a size adds body x c and body to p's
-// coefficient; else the numeric bound m multiplies it all; else none
-// (ic_lbad).
+// (p + r) / K over a body B without a size adds ceil(B r / K) and B / K to
+// p's coefficient (B (p + r) / K); else the numeric bound m multiplies it
+// all; else none (ic_lbad).
 @total fn ic_lin_pool(d: u64) -> u64 {
     if d >= IC_D || d == 0 {
         fail_at(1, 0);
@@ -1407,8 +1694,9 @@ var ic_iat: [u64; IC_D];
     let m = ic_smul[d];
     if sp != 0 && sp <= IC_NP && ic_lin_any(d) == 0 {
         let c = ic_slpc[d];
-        ic_lin_add(o, sf_smul(ic_sl0[d], c), sf_smul(ic_slc0[d], c));
-        ic_lin_co(o, sp - 1, ic_sl0[d], ic_slc0[d]);
+        let k = ic_dn(ic_slpk[d]);
+        ic_lin_add(o, ic_qup(ic_sl0[d], k, c), ic_qup(ic_slc0[d], k, c));
+        ic_lin_coq(o, sp - 1, ic_sl0[d], ic_slc0[d], k);
         return 0;
     }
     if m >= SF_INF {
@@ -1422,7 +1710,7 @@ var ic_iat: [u64; IC_D];
         if x >= 32768 {
             fail_at(1, 0);
         }
-        ic_lin_co(o, j, sf_smul(ic_slk[x], m), sf_smul(ic_slck[x], m));
+        ic_lin_coq(o, j, sf_smul(ic_slk[x], m), sf_smul(ic_slck[x], m), ic_sld[x]);
         j = j + 1;
     }
     return 0;
@@ -1455,6 +1743,7 @@ var ic_iat: [u64; IC_D];
             }
             ic_tfk[j] = ic_lpk[x];
             ic_tfk[j + IC_NP] = sf_smul(ic_lpk[x], TZ_CPI_CC);
+            ic_tfd[j] = ic_lpd[x];
             j = j + 1;
         }
         return 1;
@@ -1480,6 +1769,7 @@ var ic_iat: [u64; IC_D];
         }
         ic_tfk[j] = ic_lk[x];
         ic_tfk[j + IC_NP] = ic_lck[x];
+        ic_tfd[j] = ic_ld[x];
         j = j + 1;
     }
     return 1;
@@ -1774,6 +2064,7 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
             }
             ic_ta[j] = 0;
             ic_ta[j + IC_NP] = 0;
+            ic_tad[j] = 0;
             j = j + 1;
         }
         j = 0;
@@ -1783,6 +2074,7 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
             }
             let k = ic_tfk[j];
             let kc = ic_tfk[j + IC_NP];
+            let kd = ic_tfd[j];
             if k != 0 || kc != 0 {
                 let t = ic_lin_arg(at, j);
                 let h = SF_INF;
@@ -1798,8 +2090,8 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
                     }
                     known = 0;
                 } else {
-                    sv = sf_sadd(sv, sf_smul(k, h));
-                    sc = sf_sadd(sc, sf_smul(kc, h));
+                    sv = sf_sadd(sv, ic_qup(k, kd, h));
+                    sc = sf_sadd(sc, ic_qup(kc, kd, h));
                 }
                 let q = SF_NONE;
                 if inl == 0 && t < MAX_TOK - 1 && sf_tk(t) == TK_IDENT && (sf_isp(t + 1, P_COMMA) || sf_isp(t + 1, P_RP)) {
@@ -1809,11 +2101,13 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
                     if q + IC_NP >= 16 {
                         fail_at(1, 0);
                     }
-                    ic_ta[q] = sf_sadd(ic_ta[q], k);
-                    ic_ta[q + IC_NP] = sf_sadd(ic_ta[q + IC_NP], kc);
+                    ic_qadd(ic_ta[q], ic_ta[q + IC_NP], ic_tad[q], k, kc, kd, 0);
+                    ic_ta[q] = ic_qn;
+                    ic_ta[q + IC_NP] = ic_qc;
+                    ic_tad[q] = ic_qd;
                 } else if h < SF_INF {
-                    l0 = sf_sadd(l0, sf_smul(k, h));
-                    lc0 = sf_sadd(lc0, sf_smul(kc, h));
+                    l0 = sf_sadd(l0, ic_qup(k, kd, h));
+                    lc0 = sf_sadd(lc0, ic_qup(kc, kd, h));
                 } else {
                     lok = 0;
                 }
@@ -1843,7 +2137,7 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
                 if q + IC_NP >= 16 {
                     fail_at(1, 0);
                 }
-                ic_lin_co(d, q, ic_ta[q], ic_ta[q + IC_NP]);
+                ic_lin_coq(d, q, ic_ta[q], ic_ta[q + IC_NP], ic_tad[q]);
                 q = q + 1;
             }
         } else if v < SF_INF {
@@ -2306,6 +2600,7 @@ fn ic_eval(f: u64) -> u64 {
             let m = SF_INF;
             let sp = 0;
             let spc = 0;
+            let spk = 1;
             if a < MAX_TOK {
                 let t = ic_trip[a];
                 if t != 0 && t < IC_UNB {
@@ -2315,10 +2610,13 @@ fn ic_eval(f: u64) -> u64 {
                     }
                 }
                 let lt = ic_ltp[a];
-                let c = ic_ltc[a];
+                let lk = ic_dn(ic_ltk[a]);
+                let c = ic_ltr[a];
                 if k == IC_LOOPC {
-                    c = c + 1;
+                    // its condition runs once more: (p + r + K) / K
+                    c = sf_sadd(c, lk);
                 }
+                spk = lk;
                 if inl == 0 && lt != 0 && lt <= IC_NP {
                     sp = lt;
                     spc = c;
@@ -2331,7 +2629,7 @@ fn ic_eval(f: u64) -> u64 {
                     if t < MAX_TOK - 1 {
                         let x = ic_ahi[t];
                         if x != 0 && x < IC_UNB {
-                            m = sf_min(m, sf_sadd(c, x - 1));
+                            m = sf_min(m, ic_qtrip(x - 1, c, lk));
                         }
                         if inl == 1 && sf_tk(t) == TK_IDENT && (sf_isp(t + 1, P_COMMA) || sf_isp(t + 1, P_RP)) {
                             let q = ic_lin_fixed(f, sf_tv(t));
@@ -2369,6 +2667,7 @@ fn ic_eval(f: u64) -> u64 {
                 ic_open(d + 1, k, m, a);
                 ic_slp[d + 1] = sp;
                 ic_slpc[d + 1] = spc;
+                ic_slpk[d + 1] = spk;
                 ic_stc[d + 1] = tc;
                 ic_stcc[d + 1] = tcc;
                 d = d + 1;
@@ -2492,6 +2791,7 @@ fn ic_eval(f: u64) -> u64 {
             }
             ic_lk[x] = kv;
             ic_lck[x] = kc;
+            ic_ld[x] = ic_dn(ic_sld[j]);
             j = j + 1;
         }
     }
@@ -2554,6 +2854,7 @@ var ic_rml: [u64; SF_FN];
 var ic_rpos: [u64; SF_FN];       // the member ic_need scans next
 var ic_rsk: [u64; IC_NP];        // ic_rec_top's saved form
 var ic_rsck: [u64; IC_NP];
+var ic_rsd: [u64; IC_NP];
 
 // Lists each call cycle's members and marks the ones bounded as one node
 // (ic_prep): a proven depth on every member, none with @cost or @event.
@@ -2894,6 +3195,7 @@ fn ic_rec_solve(id: u64) -> u64 {
                     }
                     ic_lk[x] = 0;
                     ic_lck[x] = 0;
+                    ic_ld[x] = 1;
                     if q == 0 {
                         ic_lk[x] = b;
                         ic_lck[x] = bc;
@@ -2934,6 +3236,7 @@ fn ic_rec_top(f: u64) -> u64 {
         }
         ic_rsk[q] = ic_lk[x];
         ic_rsck[q] = ic_lck[x];
+        ic_rsd[q] = ic_ld[x];
         q = q + 1;
     }
     ic_rscc = sf_scc[f];
@@ -2958,6 +3261,7 @@ fn ic_rec_top(f: u64) -> u64 {
         }
         ic_lk[x] = ic_rsk[q];
         ic_lck[x] = ic_rsck[q];
+        ic_ld[x] = ic_rsd[q];
         q = q + 1;
     }
     return 0;
@@ -3014,7 +3318,7 @@ fn ic_need(f0: u64) -> u64 {
 
 // ---- checks and reports ----
 
-var ic_txt: [u8; 384] = "insns \0 line \0 ins \0 budget \0 cycles \0 top \0, \0inf\0 unbounded \0call2 in \0loop line \0recursion through \0events table full\0no code: \0insns budgets \0 over \0 unbounded \0 cost_assumed \0 cyc \0fn \0past 2^62 in \0size \0 of \0 events \0 + \0 * \0 fan-out \0 over depth \0 jit_verified \0";
+var ic_txt: [u8; 384] = "insns \0 line \0 ins \0 budget \0 cycles \0 top \0, \0inf\0 unbounded \0call2 in \0loop line \0recursion through \0events table full\0no code: \0insns budgets \0 over \0 unbounded \0 cost_assumed \0 cyc \0fn \0past 2^62 in \0size \0 of \0 events \0 + \0 * \0 fan-out \0 over depth \0 jit_verified \0 / \0";
 var ic_nover: u64;
 var ic_nunb: u64;
 
@@ -3051,20 +3355,30 @@ var ic_nunb: u64;
     return 0;
 }
 
-// " + K * p" for coefficient k of the parameter at position j after name
-// token ft (nothing for 0).
-fn ic_put_term(k: u64, ft: u64, j: u64) -> u64 {
+// " + K * p" for coefficient k / d of the parameter at position j after
+// name token ft (nothing for 0), " + K * p / D" for a fraction in lowest
+// terms (the form @insns and @cost take).
+fn ic_put_term(k: u64, d: u64, ft: u64, j: u64) -> u64 {
     if k == 0 {
         return 0;
     }
+    let e = ic_dn(d);
+    let g = 1;
+    if k < SF_INF {
+        g = ic_gcd(k, e);
+    }
     ic_putw(24);
-    put_num(k);
+    put_num(k / g);
     ic_putw(25);
     let n = ic_lin_pname(ft, j);
     if n == SF_NONE {
         put('?');
     } else {
         sf_put_name(n);
+    }
+    if e / g > 1 {
+        ic_putw(29);
+        put_num(e / g);
     }
     return 0;
 }
@@ -3087,9 +3401,9 @@ fn ic_put_lf(f: u64, cyc: u64) -> u64 {
             fail_at(1, 0);
         }
         if cyc {
-            ic_put_term(ic_cycles(ic_lck[x]), ft, j);
+            ic_put_term(ic_cycles(ic_lck[x]), ic_ld[x], ft, j);
         } else {
-            ic_put_term(ic_lk[x], ft, j);
+            ic_put_term(ic_lk[x], ic_ld[x], ft, j);
         }
         j = j + 1;
     }
@@ -3109,14 +3423,15 @@ fn ic_put_sf(c: u64, lp: u64, ft: u64) -> u64 {
         if x >= 32768 {
             fail_at(1, 0);
         }
-        ic_put_term(ic_lpk[x], ft, j);
+        ic_put_term(ic_lpk[x], ic_lpd[x], ft, j);
         j = j + 1;
     }
     return 0;
 }
 
 // Whether function index f's linear bound is within the stated form c,
-// entry lp - 1, coefficient by coefficient (exact over sizes >= 0).
+// entry lp - 1, coefficient by coefficient (exact over sizes >= 0, each
+// fraction compared exactly: ic_qle).
 @total fn ic_lin_le(f: u64, c: u64, lp: u64) -> u64 {
     if f >= MAX_FN {
         fail_at(1, 0);
@@ -3132,7 +3447,7 @@ fn ic_put_sf(c: u64, lp: u64, ft: u64) -> u64 {
         if x >= 524288 || y >= 32768 {
             fail_at(1, 0);
         }
-        if ic_lk[x] > ic_lpk[y] {
+        if ic_qle(ic_lk[x], ic_ld[x], ic_lpk[y], ic_lpd[y]) == 0 {
             return 0;
         }
         j = j + 1;
