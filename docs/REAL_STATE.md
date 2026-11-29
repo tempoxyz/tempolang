@@ -596,6 +596,34 @@ N=2 alternating):
   Its warm phase holds its cold rate (32,264 against 24,245 at M2c). No
   pipeline died.
 
+### Cold-heavy load (WORKLOAD=cold) at ac94599e (2026-11-28)
+
+`scripts/storage/load.sh WORKLOAD=cold`: the tip20 preset with its
+recipients drawn uniformly from the dump's unsignable holders, so almost
+every recipient is a cold key (docs/ENGINE.md section 2). Main ac94599e,
+bloat10gf, CPUS=0-7, TXGEN_CPUS=8-15, MEM_CAP=24G, COLD=1, 50k offered, N=3
+alternating. Bench box 32: EPYC 9254, performance governor, clock gate one
+core 4,150 / cores 0-7 4,064 MHz, loopback conntrack off.
+
+| Metric | Rust tempo | disk3 ac94599e |
+|---|---|---|
+| Load, cold: tx/s | 5,281 [4,809-5,702] | **killed in all 3 runs** |
+| Load, warm: tx/s | 9,356 [8,795-9,539] | not reached |
+| Block p50 / p99, cold | 270 / 19,692 ms | 292-297 blocks committed, then killed |
+| Block p99, warm | 8,741 ms | |
+| Device read per tx, cold / warm | 19.8 / 5.1 KB | |
+| Load memory peak (cgroup) | 25.8 GB (at MEM_CAP) | 25.8 GB (at MEM_CAP), then killed |
+
+- **disk3 is killed by the memory cgroup in the cold phase of every run**,
+  after 292-297 committed blocks. Each kill is one sx_validator_full
+  process: anon RSS 1.2 GB with 4.5 GB of shared memory, or 4.5 GB of anon
+  RSS in a forked child. The rest of the cgroup's 25.8 GB is page cache.
+  Under the hot load (M2d) the same cgroup also sits at MEM_CAP without a
+  kill. So the cold recipients' new records grow disk3's shared tables and
+  dirty pages past what reclaim can free in time.
+- Rust survives the same load, at about a fifth of its hot-load rate, with
+  20-23 s block stalls and ~20 KB read from the device per cold transaction.
+
 ### public-mix on the bench box, Rust vs disk3 (2026-11-28)
 
 **Matched offer, the scoreboard's public-mix row from 2026-11-28.** The
