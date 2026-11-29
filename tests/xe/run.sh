@@ -121,9 +121,9 @@ nodemode() { # nodemode <TL_XE> <label>
 # 0; the default genesis leaves T14 and T15 unset): node mode with the
 # kernel on and shadowed against the full node, chains byte for byte and
 # xe_tx > 0, so xe cannot fall back silently on the forks the bench runs.
-# The full validator's import is not checked on this schedule: it refuses
-# a T15-from-genesis chain at block 1 (E_STATE_ROOT) even when the full
-# builder made it, a builder/validator disagreement outside xe.
+# The full validator imports the xe chain on this schedule too, every root
+# checked (its input loop applies the genesis's fork schedule since
+# ba7b200d).
 t15mode() { # t15mode <TL_XE> <label>
   w=${W:-$HOME/.cache/tl-build-bench}
   g=$T/genesis_t15.json
@@ -132,7 +132,9 @@ t15mode() { # t15mode <TL_XE> <label>
   rm -f "$w/chain.raw"
   # shellcheck disable=SC2086
   env $NP GENESIS="$g" W="$w" CHECK=1 XE_PIPE=1 XE=$1 sh scripts/node-build/bench.sh > "$T/$2.log" 2>&1
-  [ -s "$w/chain.raw" ] || { echo "xe_node FAIL $2 (T15 schedule, TL_XE=$1): no chain"; tail -n 8 "$T/$2.log"; fail=1; return; }
+  if [ ! -s "$w/chain.raw" ] || ! grep -q '^RESULT check all_ok=1' "$T/$2.log"; then
+    echo "xe_node FAIL $2 (T15 schedule, TL_XE=$1): no chain, or the full validator refused it"; tail -n 8 "$T/$2.log"; fail=1; return
+  fi
   grep '^[BR] ' "$w/chain.raw" > "$T/$2.chain"
   xt=$(xe_ran "$1" "$T/$2.log")
   if [ "${xt:-0}" = 0 ]; then echo "xe_node FAIL $2: the kernel ran no transaction on the T15 schedule (xe_tx=${xt:-missing})"; fail=1; return; fi
@@ -145,7 +147,7 @@ t15mode() { # t15mode <TL_XE> <label>
   fi
   nb=$(grep -c '^B ' "$T/t15_full.chain" || :)
   if [ "$nb" -gt 2 ] && cmp -s "$T/t15_full.chain" "$T/$2.chain"; then
-    out="$out $2:chain_same,blocks=$nb,xe_tx=$xt"
+    out="$out $2:chain_same,blocks=$nb,all_ok=1,xe_tx=$xt"
   else
     echo "xe_node FAIL $2: the T15 chain differs from the full node's ($nb blocks; $(cmp "$T/t15_full.chain" "$T/$2.chain" 2>&1 | head -n 1))"; fail=1
   fi
