@@ -244,15 +244,17 @@ fn rwp_req(fd: u64, n: u64, hlen: u64, p: u64, pn: u64) -> u64 {
 // the count in rwp_len.
 fn rwp_recvnum(sock: u64) -> u64 {
     let k = 0;
-    while k < 16 fuel 16 {
-        let q = syscall6(0, sock, bufaddr(rwp_msg) + k, 16 - k, 0, 0, 0);
-        if sk_bad(q) || q == 0 {
+    let it = 0;
+    while k < 16 && it < 16 fuel 16 {
+        it = it + 1;
+        let q = syscall6(0, sock, mem_sl(bufaddr(rwp_msg), 64, k, 16 - k), 16 - k, 0, 0, 0);
+        if sk_bad(q) || q == 0 || q > 16 - k {
             return 0;
         }
         k = k + q;
     }
-    store64(bufaddr(rwp_len), load64(bufaddr(rwp_msg) + 8));
-    return (load64(bufaddr(rwp_msg)) & 4294967295) + 1;
+    mem_st64(bufaddr(rwp_len), 1, 0, mem_ld64(bufaddr(rwp_msg), 8, 1));
+    return (mem_ld64(bufaddr(rwp_msg), 8, 0) & 4294967295) + 1;
 }
 
 // The follower: a handed-off request on a worker's socket, served here.
@@ -313,7 +315,7 @@ fn rwp_recv(s: u64) -> u64 {
 
 fn rwp_poll_done(p: u64) -> u64 {
     let i = 0;
-    while i < rwp_npoll fuel RWP_MAX {
+    while i < rwp_npoll && i < RWP_MAX fuel RWP_MAX {
         if ((load64(p + 8 * i) >> 48) & 65535) != 0 {
             rwp_recv(rwp_pidx[i]);
         }
@@ -374,8 +376,13 @@ fn rwp_ctl(op: u64, fd: u64, ev: u64) -> u64 {
 }
 
 // In a worker: whether a fresh generation took over.
+const RWP_LIVE = 8192;      // rwp_live's mapping (rwp_fresh)
+@total @span(return, RWP_LIVE) fn rwp_livep() -> u64 {
+    if rwp_live == 0 { exit(95); }
+    return rwp_live;
+}
 fn rwp_old() -> u64 {
-    if load64(rwp_live) > rwp_mg {
+    if mem_ld64(rwp_livep(), RWP_LIVE / 8, 0) > rwp_mg {
         return 1;
     }
     return 0;
@@ -386,7 +393,7 @@ fn rwp_old() -> u64 {
 fn rwp_idle() -> u64 {
     let i = 1;
     while i < RWP_MAX fuel RWP_MAX {
-        if load64(rwp_live + 64 + 64 * ((rwp_ms + i) % RWP_MAX)) != 0 {
+        if mem_ld64(rwp_livep(), RWP_LIVE / 8, 8 + 8 * (wadd(rwp_ms, i) % RWP_MAX)) != 0 {
             return 1;
         }
         i = i + 1;
@@ -497,11 +504,7 @@ fn rwp_fresh() -> u64 {
         if rwp_front == 0 {
             rjm_init();
         }
-        let lv = syscall6(9, 0, 8192, 3, 33, wsub(0, 1), 0);
-        if sk_bad(lv) {
-            return 1;
-        }
-        rwp_live = lv;
+        rwp_live = nd_mmap_shared(RWP_LIVE);   // halts when the mapping fails
         // the cores this process may run on
         let nb = syscall6(204, 0, 128, bufaddr(rwp_cpu), 0, 0, 0);
         let nc = 0;
@@ -613,7 +616,7 @@ fn rwp_fresh() -> u64 {
 // rfr_base + rfr_ns (node/rpc_fw.tl rfr_ent); any other method sends the
 // request to the validator. Answering (2): the staged call's answer from
 // the validator (with rfr_all, every call was staged: no second hex decode).
-fn rfr_dispatch(m: u64, mn: u64) -> u64 {
+@span(m, mn) fn rfr_dispatch(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_sendRaw) == 0 {
         rfr_main = 1;
         return rpc_fail(1, 32601, rm_nometh, 24);

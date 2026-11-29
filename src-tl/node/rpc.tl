@@ -1385,17 +1385,18 @@ fn rpc_native_word() -> u64 {
         i = i + 1;
     }
     let k = 0;
-    while k < 80 && rpc_native_dec[k] >= '0' fuel 80 {
-        let carry = rpc_native_dec[k] - '0';
-        let j = 31;
-        while 1 fuel 33 {
-            let v = rpc_nat_w[j] * 10 + carry;
+    while k < 80 fuel 80 {
+        let d = rpc_native_dec[k];
+        if d < '0' || d > '9' {
+            break;
+        }
+        let carry = d - '0';
+        let j = 32;
+        while j > 0 fuel 32 {
+            j = j - 1;
+            let v = wadd(wmul(rpc_nat_w[j], 10), carry);
             rpc_nat_w[j] = v & 255;
             carry = v >> 8;
-            if j == 0 {
-                break;
-            }
-            j = j - 1;
         }
         k = k + 1;
     }
@@ -1622,16 +1623,18 @@ fn m_net_version() -> u64 {
         rpc_dec[0] = '0';
         k = 1;
     }
-    while v > 0 fuel 24 {
+    while v > 0 && k < 24 fuel 24 {      // a u64 has at most 20 digits
         rpc_dec[k] = '0' + v % 10;
         v = v / 10;
         k = k + 1;
     }
     let i = 0;
-    while i < k / 2 fuel 12 {
+    let o = k;
+    while i < 12 && i + 1 < o fuel 12 {
+        o = o - 1;
         let c = rpc_dec[i];
-        rpc_dec[i] = rpc_dec[k - 1 - i];
-        rpc_dec[k - 1 - i] = c;
+        rpc_dec[i] = rpc_dec[o];
+        rpc_dec[o] = c;
         i = i + 1;
     }
     return rj_str(bufaddr(rpc_dec), k);
@@ -1765,20 +1768,23 @@ var rf_crc: u64;
 
 // The word w of rf_names (from 0) as a string value.
 fn rf_name(w: u64) -> u64 {
-    let i = 0;
+    let st = 0;
     let k = 0;
-    while k < w fuel 80 {
-        while rf_names[i] != ' ' fuel 8 {
-            i = i + 1;
+    let j = 0;
+    while j < 80 fuel 80 {
+        if rf_names[j] == ' ' {
+            if k == w {
+                break;
+            }
+            k = k + 1;
+            st = j + 1;
         }
-        i = i + 1;
-        k = k + 1;
-    }
-    let j = i;
-    while rf_names[j] != ' ' fuel 8 {
         j = j + 1;
     }
-    return rj_str(bufaddr(rf_names) + i, j - i);
+    if st > j {
+        st = j;
+    }
+    return rj_str(mem_sl(bufaddr(rf_names), 80, st, j - st), j - st);
 }
 
 fn m_fork_schedule() -> u64 {
@@ -1996,7 +2002,7 @@ fn m_get_latest() -> u64 {
 // Tempo's own methods (rpc_extra: 1 when it handled m, rpc_extra_ret its
 // status).
 var rpc_extra_ret: u64;
-@roots(report) fn rpc_extra(m: u64, mn: u64) -> u64 {
+@roots(report) @span(m, mn) fn rpc_extra(m: u64, mn: u64) -> u64 {
     if rq_eq(m, mn, rn_forkSchedule) == 1 {
         rpc_extra_ret = m_fork_schedule();
         return 1;
@@ -2018,7 +2024,7 @@ var rpc_extra_ret: u64;
 }
 
 // ---- dispatch -----------------------------------------------------------------
-@roots(report) fn rpc_dispatch(m: u64, mn: u64) -> u64 {
+@roots(report) @span(m, mn) fn rpc_dispatch(m: u64, mn: u64) -> u64 {
     // a validator's front worker (node/rpc_workers.tl rfr_dispatch)
     if rfr_ph != 0 { return rfr_dispatch(m, mn); }
     if rq_eq(m, mn, rn_chainId) == 1 { return rj_qty(imp_chain); }
@@ -2204,9 +2210,13 @@ fn rpc_line() -> u64 {
     rpc_init();
     skip_sp();
     let s = ip;
-    while ip < in_len && inb[ip] != '\n' fuel IN_CAP {
-        ip = ip + 1;
+    let q = ip;
+    let it = 0;
+    while q < in_len && q < IN_CAP && it < IN_CAP && inb[q] != '\n' fuel IN_CAP {
+        q = q + 1;
+        it = it + 1;
     }
+    ip = q;
     rpc_handle(bufaddr(inb) + s, ip - s);
     put('r'); put('p'); put('c'); put(' ');
     let i = 0;
