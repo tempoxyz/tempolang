@@ -243,11 +243,16 @@ var sf_ctot: u64;
 var sf_crec: u64;
 var sf_ecost: u64;
 var sf_lastx: u64;
-// Per function (fl_*): it never returns (no return, and its body ends in a
-// statement that leaves: an exit or a call to such a function), and the
-// interval of the values it returns. sf_crlo / sf_crhi: the current
+// Per function (fl_*): it never returns (no return is reachable, and its
+// body ends in a statement that leaves: an exit or a call to such a
+// function), and the interval of the values it returns. sf_crlo / sf_crhi: the current
 // function's so far; sf_ifx: the last if left on every branch.
 var sf_noret: [u8; SF_FN];
+// The current function's walk: a return that returns was reached (sf_cretr),
+// and the walk is past a statement that leaves in an enclosing block
+// (sf_dead: what follows is unreachable).
+var sf_cretr: u64;
+var sf_dead: u64;
 // Parameter ranges from the calls (sf_param_ranges): per priv function
 // (all its callers are in its file, so the ranges are the same in every
 // build) and parameter (the first SF_PK), the join of the arguments every
@@ -5655,6 +5660,9 @@ fn sf_stmt() -> u64 {
                 fail_at(1, 0);
             }
             rg_return(tok_line[s0], sf_dvx);
+            if sf_dvx == 0 && sf_dead == 0 {
+                sf_cretr = 1;
+            }
             if sf_cret8 && sf_rhi > 255 {
                 sf_rlo = 0;
                 sf_rhi = 255;
@@ -5672,6 +5680,9 @@ fn sf_stmt() -> u64 {
             }
         } else {
             rg_rbad = 1;
+            if sf_dead == 0 {
+                sf_cretr = 1;
+            }
             let c_tl = sf_csub(tp, 1);
             if c_tl >= MAX_TOK {
                 fail_at(1, 0);
@@ -5824,6 +5835,7 @@ fn sf_block() -> u64 {
     let ended = 0;
     let dv = 0;
     let steps = 0;
+    let dead = sf_dead;
     while steps < MAX_TOK && eat_p(P_RB) == 0 fuel MAX_TOK {
         steps = steps + 1;
         c = sf_sadd(c, sf_stmt_d(dep - 1));
@@ -5831,8 +5843,10 @@ fn sf_block() -> u64 {
         if sf_lastx && ended == 0 {
             ended = 1;
             dv = sf_dvx;
+            sf_dead = 1;
         }
     }
+    sf_dead = dead;
     sf_lastx = lx;
     sf_dvx = dv;
     return c;
@@ -7110,8 +7124,14 @@ fn sf_walk(i: u64) -> u64 {
     if (sf_attr[s] & SF_A_REC) != 0 && sf_p0 == SF_NONE {
         sf_viol(69, line);
     }
+    sf_cretr = 0;
+    sf_dead = 0;
     let c = sf_sadd(sf_unit, sf_block());
     let bdv = sf_dvx;
+    if sf_cretr != 0 {
+        // A return is reachable: the body's end leaving is not enough.
+        bdv = 0;
+    }
     let be = tp;
     if (sf_attr[s] & SF_A_REC) != 0 {
         sf_rec_p0_fixed(bs, be);
@@ -7139,6 +7159,9 @@ fn sf_walk(i: u64) -> u64 {
     }
     rg_end(i);
     let bdv = sf_dvx;
+    if sf_cretr != 0 {
+        bdv = 0;
+    }
     let be = tp;
     if sf_lastx == 0 {
         // Falling off the end.
