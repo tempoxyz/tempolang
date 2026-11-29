@@ -219,6 +219,9 @@ const FC_OH = 5;
 const FC_ON = 6;
 const FC_FL = 7;
 const FC_HOLD = 8;
+const FC_PV = 9;             // the parsed request's position + 1 (fw_preq's cache; 0 none)
+const FC_PHE = 10;           // its head's end
+const FC_PCL = 11;           // its body length | 1 << 63 when it has an eth_send... call
 const FL_ACT = 1;            // in fw_act
 const FL_RD = 2;             // the socket may have more bytes
 const FL_EOF = 4;            // the client sent its last bytes
@@ -832,8 +835,9 @@ var fw_hv: u64;
     if w == 0 && t0 == 0 {
         return 0;
     }
-    let now = wadd(fw_now_us(), 1);
-    if w != 0 && rwp_has(p, n, bufaddr(rwp_k2), 8) == 1 {
+    // the caller holds only requests with an eth_send... call (fw_preq)
+    let now = wadd(fw_tnow, 1);
+    if w != 0 {
         if t0 == 0 {
             t0 = now;
             fw_cs(c, FC_HOLD, t0);
@@ -891,6 +895,81 @@ fn fw_immediate(c: u64, keep: u64) -> u64 {
 
 // Connection c's complete requests staged in order, while it, the ring and
 // the hold allow.
+// The complete request at pos on connection c (its rd bytes read): 1 with
+// its head's end, body length and whether it sends a transaction in
+// fw_p_he, fw_p_cl and fw_p_snd, else 0 (not all here yet, or handed to
+// the validator: FL_HAND). Parsed once per request: a request that waits
+// on the ring or the hold is looked at again every loop, so its head and
+// the scan for its method are kept on the connection (FC_PV..FC_PCL,
+// cleared when the connection's buffer moves or the request is done).
+var fw_p_he: u64;
+var fw_p_cl: u64;
+var fw_p_snd: u64;
+var fw_n_preq: u64;          // requests parsed
+var fw_n_pcache: u64;        // and looked at again from the cache
+@span(b, FW_IB) fn fw_preq(c: u64, b: u64, pos: u64, rd: u64, qn: u64) -> u64 {
+    if rd > FW_IB || pos >= rd {
+        return 0;
+    }
+    if fw_cg(c, FC_PV) == wadd(pos, 1) {
+        let he0 = fw_cg(c, FC_PHE);
+        let w = fw_cg(c, FC_PCL);
+        let cl0 = w & 4294967295;
+        if he0 > pos && he0 <= rd && cl0 <= rd - he0 {
+            fw_p_he = he0;
+            fw_p_cl = cl0;
+            fw_p_snd = w >> 63;
+            fw_n_pcache = wadd(fw_n_pcache, 1);
+            return 1;
+        }
+        fw_cs(c, FC_PV, 0);
+    }
+    let he = fw_hend(b, pos, rd);
+    if he == 0 || he <= pos {
+        // a head past 64 KiB, or a request this buffer cannot hold: the
+        // validator's rh_serve answers it (400, or reads the rest)
+        if rd - pos >= 65536 || rd == FW_IB {
+            fw_fset(c, FL_HAND);
+        }
+        return 0;
+    }
+    if he > rd {
+        return 0;
+    }
+    let clen = fw_clen(b, pos, he);
+    if fw_hline(b, pos, he, bufaddr(rwp_up), 16) == 1 || clen > FW_IB - (he - pos) {
+        fw_fset(c, FL_HAND);
+        return 0;
+    }
+    if clen > rd - he {
+        if qn == 0 && clen > FW_IB - he {
+            // room at the buffer's start: moved there for the rest
+            mem_copy(b, mem_sl(b, FW_IB, pos, rd - pos), rd - pos);
+            fw_cs(c, FC_RD, rd - pos);
+            fw_cs(c, FC_POS, 0);
+            fw_cs(c, FC_PV, 0);
+            fw_go = 1;
+        }
+        return 0;
+    }
+    // only a request with an eth_send... call waits on the ring or the
+    // hold; any other (eth_blockNumber, eth_getTransactionCount, ...)
+    // stages nothing and goes to the validator at once, never behind
+    // admission (under a send flood the rings stayed full for seconds
+    // and such calls timed out)
+    let snd = rwp_has(mem_sl(b, FW_IB, he, clen), clen, bufaddr(rwp_k2), 8);
+    fw_p_he = he;
+    fw_p_cl = clen;
+    fw_p_snd = snd;
+    fw_n_preq = wadd(fw_n_preq, 1);
+    if clen <= 4294967295 {
+        fw_cs(c, FC_PV, wadd(pos, 1));
+        fw_cs(c, FC_PHE, he);
+        fw_cs(c, FC_PCL, clen | (snd << 63));
+    }
+    return 1;
+}
+
 fn fw_parse(c: u64) -> u64 {
     fw_fclr(c, FL_BLK);
     let b = fw_ibuf(c);
@@ -904,41 +983,14 @@ fn fw_parse(c: u64) -> u64 {
         if fw_cg(c, FC_FD) == 0 || (fl & (FL_HAND | FL_CLOSE)) != 0 || qn >= FW_PQ || rd > FW_IB || pos >= rd {
             return 0;
         }
-        let he = fw_hend(b, pos, rd);
-        if he == 0 || he <= pos {
-            // a head past 64 KiB, or a request this buffer cannot hold: the
-            // validator's rh_serve answers it (400, or reads the rest)
-            if rd - pos >= 65536 || rd == FW_IB {
-                fw_fset(c, FL_HAND);
-            }
+        if fw_preq(c, b, pos, rd, qn) == 0 {
             return 0;
         }
-        if he > rd {
-            return 0;
-        }
-        let clen = fw_clen(b, pos, he);
-        if fw_hline(b, pos, he, bufaddr(rwp_up), 16) == 1 || clen > FW_IB - (he - pos) {
-            fw_fset(c, FL_HAND);
-            return 0;
-        }
-        if clen > rd - he {
-            if qn == 0 && clen > FW_IB - he {
-                // room at the buffer's start: moved there for the rest
-                mem_copy(b, mem_sl(b, FW_IB, pos, rd - pos), rd - pos);
-                fw_cs(c, FC_RD, rd - pos);
-                fw_cs(c, FC_POS, 0);
-                fw_go = 1;
-            }
-            return 0;
-        }
+        let he = fw_p_he;
+        let clen = fw_p_cl;
+        let snd = fw_p_snd;
         let room = wsub(wadd(fw_cons, RFR_N), fw_cur);
         let body = mem_sl(b, FW_IB, he, clen);
-        // only a request with an eth_send... call waits on the ring or the
-        // hold; any other (eth_blockNumber, eth_getTransactionCount, ...)
-        // stages nothing and goes to the validator at once, never behind
-        // admission (under a send flood the rings stayed full for seconds
-        // and such calls timed out)
-        let snd = rwp_has(body, clen, bufaddr(rwp_k2), 8);
         if FW_XE == 1 {
             if snd == 1 {
                 let xs = xin_fw_try(c, b, pos, he, clen);
@@ -947,6 +999,7 @@ fn fw_parse(c: u64) -> u64 {
                     return 0;
                 }
                 if xs == 1 {
+                    fw_cs(c, FC_PV, 0);
                     continue;
                 }
             }
@@ -1003,6 +1056,7 @@ fn fw_parse(c: u64) -> u64 {
             return 0;
         }
         fw_cs(c, FC_POS, he + clen);
+        fw_cs(c, FC_PV, 0);
         if keep == 0 {
             fw_fset(c, FL_CLOSE);
         }
@@ -1122,6 +1176,7 @@ fn fw_tail(c: u64) -> u64 {
         mem_copy(b, mem_sl(b, FW_IB, pos, rd - pos), rd - pos);
         fw_cs(c, FC_RD, rd - pos);
         fw_cs(c, FC_POS, 0);
+        fw_cs(c, FC_PV, 0);
     }
     if fw_has(c, FL_CLOSE) == 1 || (fw_has(c, FL_EOF) == 1 && fw_has(c, FL_BLK) == 0) {
         if fw_send(c, 0) == 1 {
@@ -1367,13 +1422,14 @@ fn fw_step(c: u64) -> u64 {
 // meanwhile (fw_post_to) and its epoll wait 1 ms at most.
 const FW_RQ_MIN = 8;
 var rfr_rq_us: u64;
+var fw_tnow: u64;            // the clock after this loop's epoll_wait (us)
 var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us + 1), 0: none
 @total fn fw_flush_due() -> u64 {
     if srq_n == 0 {
         fw_rq_t0 = 0;
         return 0;
     }
-    let now = fw_now_us();
+    let now = fw_tnow;
     if fw_rq_t0 == 0 {
         fw_rq_t0 = wadd(now, 1);
     }
@@ -1430,6 +1486,7 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
         }
     }
     let n = fw_ep(fw_ep0, 0, 0, bufaddr(fw_ev), FW_EV, tmo);
+    fw_tnow = fw_now_us();   // this loop's clock (fw_hold, fw_flush_due)
     store64(h + 32, 0);
     if sk_bad(n) || n > FW_EV {
         n = 0;
