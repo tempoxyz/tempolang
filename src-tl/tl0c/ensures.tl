@@ -73,14 +73,18 @@
 //                     naming the global and the function it is in.
 //     @modifies(.., p)  p a parameter the function's @span names: its bytes
 //                     (the caller's region, tl0c/region.tl) may be written.
-//                     Every @span parameter of a @modifies function that
-//                     the list leaves out is only read: each mention of it
-//                     in the body must sit inside the address of a load64
-//                     or load8, or inside an argument a callee with
-//                     @modifies takes as a @span parameter its own list
-//                     leaves out (checked there the same way), else 131 at
-//                     the mention: a store through it, a copy into a local,
-//                     a return, or a pass to anything else.
+//                     A list that names at least one @span parameter frames
+//                     the spans too: every @span parameter it leaves out is
+//                     only read, so each mention of it in the body must be
+//                     one side of a comparison, inside the address of a
+//                     load64 or load8, or inside an argument of a callee
+//                     that only reads it (one whose @modifies names a span
+//                     but not this one, checked there the same way, or one
+//                     that with all it calls writes no memory, es_mw), else
+//                     131 at the mention: a store through it, a copy into a
+//                     local, a return, or a pass to anything else. A list
+//                     that names no @span parameter (@modifies() included)
+//                     frames globals only and says nothing of the spans.
 //
 // Word facts. In a program that uses @modifies or u64at, the walk keeps a
 // few facts about memory words (es_m*): "the word at b + K", b a local or
@@ -707,19 +711,47 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
         }
         i = i + 1;
     }
+    // Which functions may write memory (es_ro_arg reads it), and word
+    // facts.
+    if es_nmod != 0 || es_nword != 0 {
+        es_mw_all();
+        es_mon = n_sym < SYM_CAP - 3 * ES_MC - 2;
+    }
     i = 0;
     while i < n_fl fuel SF_FN {
         let s = sf_fs(i);
         if es_mod[s] != 0 {
             es_mod_fn(i, s);
-            es_mod_spans(i, s);
+            if es_spanmod(s) {
+                es_mod_spans(i, s);
+            }
         }
         i = i + 1;
     }
-    // Word facts, and which functions may write memory.
-    if es_nmod != 0 || es_nword != 0 {
-        es_mw_all();
-        es_mon = n_sym < SYM_CAP - 3 * ES_MC - 2;
+    return 0;
+}
+
+// Whether function s's @modifies names one of its @span parameters: only
+// then are the @span parameters it leaves out read-only (a list of
+// globals alone frames globals only).
+@total fn es_spanmod(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if es_mod[s] == 0 {
+        return 0;
+    }
+    let o = es_open(es_mod[s]);
+    let e = sf_match(o);
+    if e >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let t = o + 1;
+    while t < e fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && es_spanp(s, tok_val[t]) {
+            return 1;
+        }
+        t = t + 1;
     }
     return 0;
 }
@@ -1114,14 +1146,22 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
     if c == S_LOAD64 || c == S_LOAD8 {
         return k == 0;
     }
-    if c >= SYM_CAP || !sf_user(c) || es_mod[c] == 0 {
+    if c >= SYM_CAP || !sf_user(c) {
         return 0;
+    }
+    if es_mod[c] == 0 {
+        // A callee that, with all it calls, writes no memory only reads.
+        return es_mw[sf_fn_of(c)] == 0;
     }
     let q = rg_pnth(sf_fn_of(c), k);
     if q == SF_NONE {
         return 0;
     }
-    return es_spanp(c, q) && es_lists(c, q) == 0;
+    if !es_spanp(c, q) || es_lists(c, q) != 0 {
+        return 0;
+    }
+    // c checks its unlisted spans read-only, or writes no memory at all.
+    return es_spanmod(c) || es_mw[sf_fn_of(c)] == 0;
 }
 
 // ---- which functions may write memory ----
