@@ -8676,6 +8676,8 @@ var tx_t: [u64; TX_N];
 var tx_l: [u64; TX_N];
 var tx_r: [u64; TX_N];
 var tx_nd: [u64; TX_N];
+// a + or - node the checks proved cannot carry (no jb trap)
+var tx_pf: [u8; TX_N];
 @capacity(TX_N, drop) var tx_n: u64;
 var tx_bad: u64;
 var tx_tp: u64;
@@ -8696,6 +8698,10 @@ var tx_keep: u64;
     tx_l[n] = l;
     tx_r[n] = r;
     tx_nd[n] = 0;
+    tx_pf[n] = 0;
+    if k == 3 {
+        tx_pf[n] = t0_pv(t);
+    }
     tx_n = n + 1;
     return n;
 }
@@ -8715,6 +8721,16 @@ var tx_keep: u64;
         return 0;
     }
     return tok_kind[t] == TK_P && tok_val[t] == p;
+}
+
+// Whether node n, as a right operand, needs no register of its own (a
+// local or a number that fits an imm32).
+@total fn tx_opnd(n: u64) -> u64 {
+    if n >= TX_N {
+        fail_at(1, 0);
+    }
+    let k = tx_k[n];
+    return k == 2 || (k == 1 && tx_v[n] < 0x80000000);
 }
 
 // A primary at tx_tp: a number, const, local, (e), wadd/wsub(e, e),
@@ -8782,6 +8798,9 @@ var tx_keep: u64;
             if s == S_WSUB {
                 op = 101;
             }
+            if op == 100 && a < TX_N && b < TX_N && tx_opnd(a) && tx_opnd(b) == 0 {
+                return tx_new(3, op, t, b, a);
+            }
             return tx_new(3, op, t, a, b);
         }
         if tx_tok_p(tx_tp, P_RP) == 0 {
@@ -8789,6 +8808,25 @@ var tx_keep: u64;
             return 0;
         }
         tx_adv();
+        // other addresses keep lane 3's addressing modes (t0_am_*)
+        if a >= TX_N {
+            tx_bad = 1;
+            return 0;
+        }
+        if tx_k[a] != 2 {
+            let ok = 0;
+            if tx_k[a] == 3 && tx_v[a] == P_PLUS && tx_pf[a] != 0 {
+                let al = tx_l[a];
+                let ar = tx_r[a];
+                if al < TX_N && ar < TX_N && tx_k[al] == 2 && tx_k[ar] == 1 && tx_v[ar] < 0x80000000 {
+                    ok = 1;
+                }
+            }
+            if ok == 0 {
+                tx_bad = 1;
+                return 0;
+            }
+        }
         return tx_new(k, 0, t, a, 0);
     }
     if t0_postfix_at(t + 1) {
@@ -8880,6 +8918,10 @@ var tx_keep: u64;
                 v = a + b;
             } else if op == P_MINUS && a >= b {
                 v = a - b;
+            } else if op == P_STAR && b == 0 {
+                v = 0;
+            } else if op == P_STAR && b != 0 && a <= T0_U64_MAX / b {
+                v = wmul(a, b);
             } else {
                 f = 0;
             }
@@ -8888,19 +8930,37 @@ var tx_keep: u64;
                 continue;
             }
         }
+        // a number or local goes on the right of a commutative operator
+        // (op r, imm32 / op r, local), the bigger subtree on the left
+        let comm = op == P_PLUS || op == P_AMP || op == P_PIPE || op == P_CARET || op == P_STAR;
+        if l >= TX_N {
+            fail_at(1, 0);
+        }
+        if comm && ((tx_opnd(l) && tx_opnd(r) == 0) || (tx_k[l] == 1 && tx_k[r] == 2)) {
+            let tmp = l;
+            l = r;
+            r = tmp;
+        }
+        if op == P_PLUS && tx_k[r] == 1 && tx_k[l] == 3 && tx_v[l] == P_PLUS {
+            let lr = tx_r[l];
+            if lr >= TX_N {
+                fail_at(1, 0);
+            }
+            let c1 = tx_v[lr];
+            let c2 = tx_v[r];
+            if tx_k[lr] == 1 && c1 <= T0_U64_MAX - c2 {
+                // (x + c1) + c2 = x + (c1 + c2): it carries exactly when
+                // one of the two did (the constants do not)
+                tx_v[lr] = c1 + c2;
+                if t0_pv(ot) == 0 {
+                    tx_pf[l] = 0;
+                }
+                continue;
+            }
+        }
         l = tx_new(3, op, ot, l, r);
     }
     return l;
-}
-
-// Whether node n, as a right operand, needs no register of its own (a
-// local or a number that fits an imm32).
-@total fn tx_opnd(n: u64) -> u64 {
-    if n >= TX_N {
-        fail_at(1, 0);
-    }
-    let k = tx_k[n];
-    return k == 2 || (k == 1 && tx_v[n] < 0x80000000);
 }
 
 // Sethi-Ullman: the registers node n needs.
@@ -9019,7 +9079,8 @@ var tx_keep: u64;
     return 16;
 }
 
-// op r, the right operand n (a local, a number, or register s when s < 16).
+// op r, the right operand n (a local, a number, or register s when s < 16);
+// ot 1: a + or - the checks proved (no trap).
 @total fn tx_apply(op: u64, ot: u64, r: u64, n: u64, s: u64) -> u64 {
     if n >= TX_N || r >= 16 {
         fail_at(1, 0);
@@ -9033,6 +9094,14 @@ var tx_keep: u64;
             asm_byte(0xe8 | (r & 7));
         }
         asm_byte(tx_v[n] & 63);
+        return 0;
+    }
+    if op == P_STAR && s >= 16 && tx_k[n] == 1 && t0_log2(tx_v[n]) < 64 {
+        // a power of two: shl r, k
+        asm_rex(1, 0, r);
+        asm_byte(0xc1);
+        asm_byte(0xe0 | (r & 7));
+        asm_byte(t0_log2(tx_v[n]) & 63);
         return 0;
     }
     if op == P_STAR {
@@ -9094,7 +9163,7 @@ var tx_keep: u64;
             tx_rr(rm, r, g - 1);
         }
     }
-    if (op == P_PLUS || op == P_MINUS) && t0_pv(ot) == 0 {
+    if (op == P_PLUS || op == P_MINUS) && ot == 0 {
         asm_jcc(CC_B, t0_g_trap);
     }
     return 0;
@@ -9117,7 +9186,7 @@ var tx_keep: u64;
         }
         // load64 (p + c) / load64 (p): [p + c]
         let disp = 0;
-        if tx_k[a] == 3 && tx_v[a] == P_PLUS && t0_pv(tx_t[a]) {
+        if tx_k[a] == 3 && tx_v[a] == P_PLUS && tx_pf[a] != 0 {
             let c = tx_r[a];
             if c >= TX_N {
                 fail_at(1, 0);
@@ -9153,7 +9222,7 @@ var tx_keep: u64;
     }
     if tx_opnd(rt) || op == P_SHL || op == P_SHR {
         tx_gen(dep - 1, l, r, m);
-        tx_apply(op, tx_t[n], r, rt, 16);
+        tx_apply(op, tx_pf[n], r, rt, 16);
         return 0;
     }
     let s = tx_pick(tx_clr(m, r));
@@ -9172,7 +9241,7 @@ var tx_keep: u64;
         tx_gen(dep - 1, rt, s, mr);
         tx_gen(dep - 1, l, r, m2);
     }
-    tx_apply(op, tx_t[n], r, rt, s);
+    tx_apply(op, tx_pf[n], r, rt, s);
     return 0;
 }
 // The bound of node n's value when it is known small (& a number, load8,
