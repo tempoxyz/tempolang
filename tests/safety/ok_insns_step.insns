@@ -6,5 +6,5 @@ fn dn16 line 68 ins 15728657 cyc 5494545 top loop line 71 15728640
 fn dn8 line 80 ins 8388625 cyc 2967477 top loop line 83 8388608
 fn rest4 line 92 ins 15728663 cyc 5494548 top loop line 96 15728640
 fn second line 105 ins 30408732 cyc 10118769 top loop line 34 30408704
-fn all line 110 ins 2110 cyc 685 top loop line 34 1856, loop line 47 220
-fn main line 114 ins 8204 cyc 2794 top loop line 116 5120, all 2110, loop line 22 255
+fn all line 110 ins 2110 cyc 710 top loop line 34 1856, loop line 47 220
+fn main line 114 ins 8198 cyc 2837 top loop line 116 5120, all 2110, loop line 22 255

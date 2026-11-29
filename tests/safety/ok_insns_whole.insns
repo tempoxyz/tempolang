@@ -1,19 +1,19 @@
 fn z136 line 17 ins 169657 cyc 61616 top w136 169642
-fn main line 22 ins 8797 cyc 3050 top loop line 24 5120, all 2140, t272 595
+fn main line 22 ins 8789 cyc 3049 top loop line 24 5120, all 2140, t272 593
 fn b0 line 41 ins 35 cyc 13 top w136 22
 fn b135 line 46 ins 35 cyc 13 top w136 22
 fn b136 line 51 ins 57 cyc 21 top w136 44
 fn b271 line 56 ins 57 cyc 21 top w136 44
 fn b272 line 61 ins 79 cyc 29 top w136 66
-fn t135 line 67 ins 296 cyc 104 top two 283
-fn t272 line 72 ins 595 cyc 208 top two 582
+fn t135 line 67 ins 294 cyc 103 top two 281
+fn t272 line 72 ins 593 cyc 208 top two 580
 fn r135 line 77 ins 109 cyc 36 top rep 96
-fn a135 line 82 ins 149 cyc 52 top arms 128
+fn a135 line 82 ins 145 cyc 52 top arms 124
 fn all line 87 ins 2140 cyc 720 top w64 1879, w136 242
 fn yb135 line 92 ins 75 cyc 27 top yb 62
 fn yb line 99 ins 16209 cyc 5887 top w136 16192
 fn w64 line 105 ins 30408726 cyc 10118767 top loop line 108 30408704
 fn w136 line 118 ins 23068693 cyc 8378130 top loop line 121 23068672
-fn two line 130 ins 38797339 cyc 13526640 top loop line 133 23068672, loop line 138 15728640
+fn two line 130 ins 38797337 cyc 13872670 top loop line 133 23068672, loop line 138 15728640
 fn rep line 147 ins 92274783 cyc 32128400 top loop line 150 92274760, loop line 121 92274688
-fn arms line 159 ins 23068699 cyc 8032103 top loop line 163 23068672, loop line 168 18874368
+fn arms line 159 ins 23068697 cyc 8378132 top loop line 163 23068672, loop line 168 18874368
