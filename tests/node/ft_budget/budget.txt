@@ -6,5 +6,5 @@
 # change, with the figure and where it was measured.
 #
 # input budget  figure  measured
-expiring 54903 53826 lane2 stack + global element right operands in rcx, constant left operands after the right, hosted Hand, AMD EPYC 8224P, Nov 28 2026 (same Hand before them: 53952)
-txg 58172 57031 lane2 stack + global element right operands in rcx, constant left operands after the right, hosted Hand, AMD EPYC 8224P, Nov 28 2026 (same Hand before them: 57159)
+expiring 54780 53706 lane2 stack + global element right operands in rcx, constant left operands, constant folding, hosted Hand, AMD EPYC 8224P, Nov 29 2026 (same Hand before them: 53952)
+txg 58039 56901 lane2 stack + global element right operands in rcx, constant left operands, constant folding, hosted Hand, AMD EPYC 8224P, Nov 29 2026 (same Hand before them: 57159)
