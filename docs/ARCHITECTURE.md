@@ -6352,13 +6352,20 @@ which the `@jit` form names in its reason. check0's summary counts `@jit` functi
 the scorecard reports them beside `cost_assumed`, not in it. xe_sys.tl's leaves (xo_tsc, xo_pause, xo_fence, xo_sfence and
 xo_ntcpy, C + K * T over T = n / 8 + 1) are constant bytes of their source that no builder varies, so
 tests/xe_jit decodes them with the same jb_bound (each exactly its declared form, and its instructions:u
-within it) instead of a check at setup.
+within it) instead of a check at setup. chacha_jit.tl's record cipher pages are checked at setup the
+same way (crypto/jit_bound_cp.tl, linked right after jit_bound.tl: jb_build_cc and jb_build_py, which
+cp_use_jit calls in place of the builders): ct_cc_jcall carries `@jit(CP_CC_C + CP_CC_K * ng)` (the
+ChaCha20 page, 11 + 329 per 256-byte group) and ct_py_jcall `@jit(CP_PY_C + CP_PY_K * nb)` (the
+Poly1305 page, 25 + 41 per 16-byte block), T the count in rsi, the loop's counter, hence `@pre(ng >= 1)`
+and `@pre(nb >= 1)`; tests/jit_bound checks both against those consts (each equal to its page's
+decoded bound) and measures them (equal to the bound at every count).
 
 The check adds nothing to the node's hot layout: the decoder and jit_bound.tl keep no globals (their
 state is a block from rt_mmap per check), the validator, builder and follower builds link them last
 (node/sources.sh JITCK_LAST, JITCK), and the builders and keccak_use_jit are unchanged (the kj_build*
-wrappers call jb_build_* instead of the builders, the same call), so every other function keeps its
-address and bytes and the data segment its size.
+wrappers call jb_build_* instead of the builders, the same call; cp_use_jit, inlined into the
+validator's node_start, calls jit_bound_cp.tl's), so every other function keeps its address and bytes
+and the data segment its size.
 
 The decoder also serves checks of what generated code stores (x86dec.tl's header). Its state is a
 block s of XD_SZ bytes (words XD_W_*, read with `xd_get(s, w)`). After `xd_set(s, XD_W_LIM, n)` and

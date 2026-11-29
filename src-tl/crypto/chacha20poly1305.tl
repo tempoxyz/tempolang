@@ -210,14 +210,14 @@ fn cp_jinit() -> u64 {
 // (cp_jit_py) on c (cp_jpc), nb 16-byte blocks from the address in its
 // word 6.
 // ct-public: c ng
-@jit(CP_CC_C + CP_CC_K * ng, "the ChaCha20 page runs ng trips of its loop (rsi = ng >= 1, the @pre; dec rcx, jnz at the bottom), checked at setup (jit_bound_cp.tl jb_build_cc)") @trusted("calls chacha_jit.tl's generated ChaCha20 code (cp_jit_cc, cj_cc_build): reads the control block c (cp_jctl) and the 256 ng bytes at its src and writes the 256 ng bytes at its dst") @pre(ng >= 1 && ng <= CP_GMAX)
+@jit(CP_CC_C + CP_CC_K * ng, "the ChaCha20 page runs ng trips of its loop (rcx = rsi = ng >= 1, the @pre; sub rcx, 1; jnz at its bottom), checked at setup (jit_bound_cp.tl jb_build_cc)") @trusted("calls chacha_jit.tl's generated ChaCha20 code (cp_jit_cc, cj_cc_build): reads the control block c (cp_jctl) and the 256 ng bytes at its src and writes the 256 ng bytes at its dst") @pre(ng >= 1 && ng <= CP_GMAX)
 fn ct_cc_jcall(c: u64, ng: u64) -> u64 {
     // ct-trusted: generated code (chacha_jit.tl), constant time by construction
     return call2(cp_jit_cc, c, ng);
 }
 
 // ct-public: c nb
-@jit(CP_PY_C + CP_PY_K * nb, "the Poly1305 page runs nb trips of its loop (rsi = nb >= 1, the @pre; dec rcx, jnz at the bottom), checked at setup (jit_bound_cp.tl jb_build_py)") @trusted("calls chacha_jit.tl's generated Poly1305 code (cp_jit_py, cj_py_build): updates the accumulator in c (cp_jpc) and reads the 16 nb bytes at the address in its word 6") @pre(nb >= 1 && nb <= CP_BMAX)
+@jit(CP_PY_C + CP_PY_K * nb, "the Poly1305 page runs nb trips of its loop (rcx = rsi = nb >= 1, the @pre; sub rcx, 1; jnz at its bottom), checked at setup (jit_bound_cp.tl jb_build_py)") @trusted("calls chacha_jit.tl's generated Poly1305 code (cp_jit_py, cj_py_build): updates the accumulator in c (cp_jpc) and reads the 16 nb bytes at the address in its word 6") @pre(nb >= 1 && nb <= CP_BMAX)
 fn ct_py_jcall(c: u64, nb: u64) -> u64 {
     // ct-trusted: generated code (chacha_jit.tl), constant time by construction
     return call2(cp_jit_py, c, nb);

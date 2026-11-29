@@ -411,7 +411,7 @@ var tb_dst: u64;                 // 4096 bytes the ChaCha20 page writes
 // page at nb = 1 .. 256 blocks of tb_src (always: plain x86-64), the
 // ChaCha20 page at ng = 1 .. 16 groups from tb_src to tb_dst (AVX-512
 // only), through the control blocks cp_use_jit set up (cp_jinit).
-@trusted("fills chacha20poly1305.tl's control blocks cp_jpc and cp_jctl at constant offsets and points them at tb_src / tb_dst (4096 bytes each, touched first), then calls the pages") fn tb_measure_cp(avx: u64) -> u64 {
+fn tb_measure_cp(avx: u64) -> u64 {
     if tb_fd == 0 {
         return 0;
     }
@@ -453,7 +453,7 @@ var tb_dst: u64;                 // 4096 bytes the ChaCha20 page writes
     return jb_check(f, KJ_C, KJ_K - 1, 4);
 }
 
-@trusted("over cp: the declared per-block bound one below the Poly1305 page's decoded one, so jb_cp_check halts") fn tb_over_cp() -> u64 {
+fn tb_over_cp() -> u64 {
     let f = cj_py_build();
     return jb_cp_check(f, CP_PY_C, CP_PY_K - 1, 1);
 }
