@@ -442,7 +442,12 @@ const XE_MEMO_LOG = 2131;
 // ring full): 144-160 ns/tx at 20k accounts and 165-172 at 1M with 8-16
 // records prefetched, 290 and 385 without; of that the record stream and
 // loop ~55, fee ~21-25, transfer ~22-25, the expiring nonce ~90 (two random
-// seen cells a transaction: the new hash's and the evicted one's).
+// seen cells a transaction: the new hash's and the evicted one's). On XR
+// records (256 B, lines 0-2 read, through u32 refs, results to cells),
+// interleaved against the 128-byte record kernel on the same Hand (11
+// rounds, pf 8, 2 MiB state pages, medians): 150 -> 169 ns/tx at 20k
+// accounts, 166 -> 168 at 1M; xe_cg's trace 1,527 -> 1,600 instructions a
+// transaction (parts=7 less parts=0 unchanged at 997).
 @total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
     let mi = m + XE_MISC;
     let parts = load64(mi + XM_PARTS);
@@ -808,8 +813,9 @@ const XE_PFR_K = 1;
 // ref i, and a ref at or past ns halts), position i's result to cell i of
 // the nr at res; prefetching pf positions ahead (0: none) within the
 // block, so the next batch starts prefetched: their state cells pf ahead,
-// their record's three lines 2 * pf ahead (the state prefetch reads lines
-// 0 and 2). The write set goes to w (XE_WSB bytes). Returns its length.
+// their record's three lines 3 * pf ahead (the state prefetch reads lines
+// 0 and 2; 3 * pf measured ahead of 2 * pf on the Hand, interleaved runs).
+// The write set goes to w (XE_WSB bytes). Returns its length.
 @total @span(m, XE_BYTES, slab, ns * XR_SZ, refs, nr * 4, res, nr * XE_RES, w, XE_WSB) @pre(n <= XE_BATCH && pf <= 64) fn xe_batch(m: u64, slab: u64, ns: u64, refs: u64, nr: u64, i0: u64, n: u64, res: u64, w: u64, pf: u64) -> u64 {
     let wo = 0;
     if i0 >= nr || n > nr - i0 {
@@ -824,7 +830,7 @@ const XE_PFR_K = 1;
             return wo;
         }
         if pf != 0 {
-            let j2 = i + 2 * pf;
+            let j2 = i + 3 * pf;
             if j2 < nr {
                 let q2 = xe_ref(refs, nr, j2);
                 if q2 < ns {

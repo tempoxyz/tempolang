@@ -246,7 +246,7 @@ fn xb_bench() -> u64 {
     }
     let recs = xo_map(XB_RB, XO_PRIV);
     let refs = xo_map(XB_REFB, XO_PRIV);
-    let res = xo_map(XB_RESB, XO_PRIV);
+    let res = xo_map(XB_RESB, XO_PRIV | XO_POP);
     let k = 0;
     while k < n && k < XB_TMAX fuel XB_TMAX {
         let s = xb_next() % na;
