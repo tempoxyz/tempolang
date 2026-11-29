@@ -127,6 +127,7 @@ var d3c_n_xbytes: u64;
 var d3c_n_xns: u64;
 var d3c_n_load: u64;
 var d3c_n_lrec: u64;
+var d3c_wk: [u8; 832];            // ovl_load's warmed keys: V3T_BG of addr20 | slot32
 var d3c_n_taint: u64;
 var d3c_pre_ns: u64;
 var d3c_pre_ops: u64;
@@ -855,6 +856,45 @@ fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 {
 // kind 3 a code into the shared cache (its hash checked). IF_OK, or
 // IF_INVALID on a bad record, no block open, another process, or a child
 // whose path a commit left (d3c_commit; the caller drops the block).
+// ovl_load's next group of slot records from byte w of the write set q (n
+// bytes): the home cells of up to V3T_BG of their keys loaded, then the
+// entries those cells name (store/v3_rt.tl v3t_bwarm), so their probes'
+// misses are in flight together; nothing is decided by it. The offset past
+// the last record looked at (n at the end or at a record it does not know:
+// ovl_load checks every record itself).
+@span(q, n) fn d3c_warm(q: u64, n: u64, w0: u64) -> u64 {
+    let k = bufaddr(d3c_wk);
+    let m = 0;
+    let w = w0;
+    let it = 0;
+    while w < n && m < V3T_BG && it < 64 fuel 64 {
+        let left = n - w;
+        if left < 8 {
+            return n;
+        }
+        let kind = pf_r64(q, n, w);
+        let sz = 0;
+        if kind == 4 && left >= 32 {
+            sz = 32;
+        } else if kind == 1 && left >= 144 {
+            sz = 144;
+        } else if kind == 2 && left >= 96 {
+            sz = 96;
+            rlp_copy_from(k, 832, wmul(m, 52), q, n, wadd(w, 8), 20);
+            rlp_copy_from(k, 832, wadd(wmul(m, 52), 20), q, n, wadd(w, 32), 32);
+            m = m + 1;
+        } else {
+            return n;
+        }
+        w = wadd(w, sz);
+        it = it + 1;
+    }
+    if m > 0 {
+        v3t_bwarm(2, k, 832, 52, 0, m);
+    }
+    return w;
+}
+
 fn ovl_load(p: u64, n: u64) -> u64 {
     d3_init();
     if v3t_isown() == 0 || d3_store != 1 || p == 0 || d3_need_block() == 1 || d3c_taint == 1 {
@@ -867,7 +907,11 @@ fn ovl_load(p: u64, n: u64) -> u64 {
     let cur = bufaddr(d3c_sv);
     let w = 0;
     let k = 0;
+    let wn = 0;
     while w < n && k < 4294967296 fuel 4294967296 {
+        if w >= wn {
+            wn = d3c_warm(q, n, w);
+        }
         let left = n - w;
         if left < 8 {
             return IF_INVALID;
