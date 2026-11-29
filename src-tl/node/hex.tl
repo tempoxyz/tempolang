@@ -29,7 +29,7 @@
 // A constant n of 32, 20, 64, 16 or 8 (an inlined call's argument) folds
 // to its words and bytes in the same order.
 @modifies(d)
-@total @span(d, n, s, n) @pre(n <= 16777216) fn hd_copy(d: u64, s: u64, n: u64) -> u64 {
+@insns(260 + 36 * n) @total @span(d, n, s, n) @pre(n <= 16777216) fn hd_copy(d: u64, s: u64, n: u64) -> u64 {
     if n == 32 && (d <= s || d - s >= 8) {
         store64(d, load64(s));
         store64(d + 8, load64(s + 8));
@@ -71,7 +71,7 @@
 
 // hd_copy for any n.
 @modifies(d)
-@total @span(d, n, s, n) @pre(n <= 16777216) fn hd_copy_n(d: u64, s: u64, n: u64) -> u64 {
+@insns(37 + 36 * n) @total @span(d, n, s, n) @pre(n <= 16777216) fn hd_copy_n(d: u64, s: u64, n: u64) -> u64 {
     let i = 0;
     if d <= s || d - s >= 8 {
         while i < n && n - i >= 8 fuel 2097152 {

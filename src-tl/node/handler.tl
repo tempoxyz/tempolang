@@ -151,7 +151,7 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
 
 // A constant n of 32, 12, 20, 24 or 64 (an inlined call's argument) folds
 // to its word stores (12 and 20: the last overlapping by four bytes).
-@total @span(a, n) @pre(n <= 1048576) fn hd_zero(a: u64, n: u64) -> u64 {
+@insns(156 + 25 * n) @total @span(a, n) @pre(n <= 1048576) fn hd_zero(a: u64, n: u64) -> u64 {
     if n == 32 {
         store64(a, 0);
         store64(a + 8, 0);
@@ -190,7 +190,7 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
     return hd_zero_n(a, n);
 }
 
-@total @span(a, n) @pre(n <= 1048576) fn hd_zero_n(a: u64, n: u64) -> u64 {
+@insns(24 + 25 * n) @total @span(a, n) @pre(n <= 1048576) fn hd_zero_n(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 1048576 {
         if n - i < 8 {
@@ -250,7 +250,7 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
 
 // A constant n of 32, 28, 24, 20 or 16 (an inlined call's argument) folds
 // to word loads (28 and 20: the last overlapping by four bytes).
-@total @span(a, n) @pre(n <= 1048576) fn hd_iszero(a: u64, n: u64) -> u64 {
+@insns(132 + 30 * n) @total @span(a, n) @pre(n <= 1048576) fn hd_iszero(a: u64, n: u64) -> u64 {
     if n == 32 {
         return (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0;
     }
@@ -269,7 +269,7 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
     return hd_iszero_n(a, n);
 }
 
-@total @span(a, n) @pre(n <= 1048576) fn hd_iszero_n(a: u64, n: u64) -> u64 {
+@insns(28 + 30 * n) @total @span(a, n) @pre(n <= 1048576) fn hd_iszero_n(a: u64, n: u64) -> u64 {
     let i = 0;
     while i < n && n - i >= 8 fuel 131072 {   // a word at a time
         if load64(a + i) != 0 {
