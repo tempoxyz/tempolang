@@ -206,12 +206,32 @@ var hd_uk: u64;         // 96 scratch bytes of hd_usd
     return 0;
 }
 
-@trusted("raw byte loop: callers pass two n-byte buffers") fn hd_eq(a: u64, b: u64, n: u64) -> u64 {
+// A word at a time, then the tail (under 8 bytes) a byte at a time: two
+// loops with one step each, so the instruction bound sees their trips (n
+// up to 1 MiB; a constant n of 20 or 32 folds to three or four compares).
+@trusted("raw byte compare: callers pass two n-byte buffers; halts past 1 MiB") fn hd_eq(a: u64, b: u64, n: u64) -> u64 {
+    if n > 1048576 {
+        exit(99);
+    }
+    if n == 32 {
+        return ((load64(a) ^ load64(b)) | (load64(a + 8) ^ load64(b + 8)) | (load64(a + 16) ^ load64(b + 16)) | (load64(a + 24) ^ load64(b + 24))) == 0;
+    }
+    if n == 20 {
+        return ((load64(a) ^ load64(b)) | (load64(a + 8) ^ load64(b + 8)) | (load64(a + 12) ^ load64(b + 12))) == 0;
+    }
     let i = 0;
-    while i < n fuel 1048576 {
-        if n - i >= 8 && load64(a + i) == load64(b + i) { i = i + 8; continue; }   // a word at a time while they agree
-        if load8(a + i) != load8(b + i) { return 0; }
-        i = i + 1;
+    while i < n && n - i >= 8 fuel 131072 {
+        if load64(a + i) != load64(b + i) {
+            return 0;
+        }
+        i = i + 8;
+    }
+    let k = 0;
+    while k < 8 && i + k < n fuel 8 {
+        if load8(a + i + k) != load8(b + i + k) {
+            return 0;
+        }
+        k = k + 1;
     }
     return 1;
 }
