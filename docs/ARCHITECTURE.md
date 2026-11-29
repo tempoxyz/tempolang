@@ -2889,7 +2889,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/state_full.tl` | `sf_ext` | p is a ring, or one of its cursor words, as ovl_mirror or ovl_mirror2 was given them (node/fpx.tl's fpx_log of FPX_LOG bytes and its fpx_ctl words, node/vpx.tl's vpx_log of VPX_LOG bytes and its vpx_ctl words, node/spv.tl's spv_m2 of SPV_M2 bytes and its two control words: shared mappings made once, never unmapped), n at most the ring's size or 8 |
 | `src-tl/node/state_full.tl` | `sf_sys_open` | open(2) O_RDONLY of the caller's NUL-terminated path (a raw syscall: the kernel reads the path and fails on a bad pointer) |
 | `src-tl/node/state_full.tl` | `sf_sys_stat` | stat(2) of the caller's NUL-terminated path into the 256-byte sf_stb (struct stat is 144 bytes; the kernel reads the path and fails on a bad pointer) |
-| `src-tl/node/state_full.tl` | `sf_unmap` | munmap(2) of the n bytes at p that prestate_bloat_file mapped with mmap(n) (it drops p after) |
+| `src-tl/node/state_full.tl` | `sf_unmap` | munmap(2) of the n bytes at p that the caller mapped and drops after (prestate_bloat_file's mmap(n), node/snap.tl's sn_map_ro(fd, n)) |
 | `src-tl/node/val_glue.tl` | `vg_rawb` | vg_rawa is the RAW_CAP-byte arena block node_start allocated into raw (its only assignment, made with raw's; the arena never frees); halts unless raw is that block |
 | `src-tl/node/val_glue.tl` | `vt_rawb` | vt_raw[i] / vt_cap[i] are assigned together only in vt_keep_slot, to nd_alloc(n + 64) / n + 64 (an arena block; the arena never frees), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i] |
 | `src-tl/node/val_glue.tl` | `vg_gkey` | vg_g_keys is 0 or the 32 * VG_GMAX-byte arena block vg_gossip_line allocated (its only assignment; the arena never frees); halts on 0 and on j >= VG_GMAX |
@@ -2957,7 +2957,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/datadir.tl` | `dd_sys_read` | raw syscall: read(fd) of at most n bytes into the n-byte span p |
 | `src-tl/store/datadir.tl` | `dd_reserve` | arena_reserve halts when it fails |
 | `src-tl/store/datadir_import.tl` | `dd_sys_open_ro` | raw syscall: open(path, O_RDONLY) of a path datadir_tool's dt_arg NUL-terminates within 4200 bytes |
-| `src-tl/store/datadir_import.tl` | `dd_sys_close` | raw syscall: close(fd) |
 | `src-tl/store/drivers/datadir_tool.tl` | `dt_argv` | argv builtin: argument i into the 4200-byte dt_av, at most 4095 bytes; its length |
 | `src-tl/store/drivers/genesis_vec.tl` | `gv_argv1` | argv: copies argument 1 into gv_arg[0..80) |
 | `src-tl/store/drivers/r3_bench.tl` | `b_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte b_arg; its length |
@@ -2970,7 +2969,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/drivers/r3_lines.tl` | `l_argv` | the argv intrinsic: at most 76 bytes of argument i into the 80-byte l_arg; its length |
 | `src-tl/store/drivers/sd_batch_dst.tl` | `sbd_argv` | argv(i) into its own 40-byte sbd_arg, at most 32 bytes |
 | `src-tl/store/drivers/trie_vec.tl` | `tv_argv1` | argv: copies argument 1 into tv_arg[0..64) |
-| `src-tl/store/drivers/uring_test.tl` | `ut_open` | raw syscall: open(ut_path, O_RDONLY); ut_path is NUL-terminated within its 4096 bytes (ut_path_arg) |
 | `src-tl/store/drivers/uring_test.tl` | `ut_dontneed` | raw syscall: fadvise64(fd, 0, 0, POSIX_FADV_DONTNEED): no memory argument |
 | `src-tl/store/drivers/uring_test.tl` | `ut_fadv_random` | raw syscall: fadvise64(fd, 0, 0, POSIX_FADV_RANDOM): no memory argument |
 | `src-tl/store/drivers/uring_test.tl` | `ut_alloc` | arena_alloc halts when the arena is full |
@@ -3081,7 +3079,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_file.tl` | `v2d_pread1` | raw syscall: pread64 of at most n bytes at off into the n-byte span dst |
 | `src-tl/store/v2_file.tl` | `v2d_pwrite1` | raw syscall: pwrite64 of at most n bytes of the n-byte span src at off |
 | `src-tl/store/v2_file.tl` | `v2d_sync` | raw syscall: fdatasync of the open datadir file |
-| `src-tl/store/v2_file.tl` | `v2d_close` | raw syscall: close of the open datadir file (its flock goes with it) |
 | `src-tl/store/v2_import.tl` | `v2i_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it |
 | `src-tl/store/v2_import.tl` | `v2i_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent, halts when it fails |
 | `src-tl/store/v2_import.tl` | `v2i_pdeath` | raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a worker dies with the process that forked it, and exits at once if that one is already gone |
@@ -3090,7 +3087,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_import.tl` | `v2i_pipe` | raw syscall: pipe2(fds, O_CLOEXEC) into its own 16-byte v2i_ms; halts when it fails |
 | `src-tl/store/v2_import.tl` | `v2i_wmsg` | raw syscall: write(fd) of the 16 bytes of v2i_msg (a pipe message, under PIPE_BUF: atomic) |
 | `src-tl/store/v2_import.tl` | `v2i_rmsg` | raw syscall: read(fd) of at most 16 bytes into v2i_msg (64 bytes) |
-| `src-tl/store/v2_import.tl` | `v2i_close` | raw syscall: close(fd) |
 | `src-tl/store/v2_import.tl` | `v2i_spool_open` | raw syscalls: open(path, O_RDWR   O_CREAT   O_TRUNC   O_CLOEXEC, 0600) of the NUL-terminated path in its 4096-byte span, then unlink(path): an anonymous spool file; the fd, or halts |
 | `src-tl/store/v2_import.tl` | `v2i_pread1` | raw syscall: pread64(fd) of at most n bytes at off into the n-byte span dst |
 | `src-tl/store/v2_import.tl` | `v2i_pwrite1` | raw syscall: pwrite64(fd) of at most n bytes of the n-byte span src at off |

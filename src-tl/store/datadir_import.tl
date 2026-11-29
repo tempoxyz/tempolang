@@ -8,7 +8,7 @@ var dd_st: [u8; 256];        // fstat's struct stat (dd_sys_fsize)
     return syscall6(2, path, 0, 0, 0, 0, 0);
 }
 
-@trusted("raw syscall: close(fd)") fn dd_sys_close(fd: u64) -> u64 {
+@total fn dd_sys_close(fd: u64) -> u64 {
     return syscall6(3, fd, 0, 0, 0, 0, 0);
 }
 

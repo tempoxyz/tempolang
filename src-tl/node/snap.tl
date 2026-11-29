@@ -61,7 +61,7 @@ var sn_path: u64;      // arena 4096: NUL-terminated path
 var sn_tmp: u64;       // arena 4096: path.tmp
 var sn_lpath: u64;     // arena 4096: the snapshot to load
 var sn_scr: u64;       // arena 256
-var sn_stat: u64;      // arena 256: struct stat
+var sn_st: [u8; 144];  // struct stat (sn_fsize)
 var sn_epoch_len: u64; // from the last snap_load
 var sn_par: u64;       // the U line's workers: tries built in that many processes
 var sn_split: u64;     // and its split size (0: the default)
@@ -87,9 +87,120 @@ var sn_cnc: u64;
     sn_tmp = nd_alloc(4096);
     sn_lpath = nd_alloc(4096);
     sn_scr = nd_alloc(256);
-    sn_stat = nd_alloc(256);
     sn_ready = 1;
     return 0;
+}
+
+// ---- syscalls: each a typed site (tl0c/safety.tl sf_sys_ok), paths in
+// their 4096 bytes ----
+
+// open(2) of the NUL-terminated path in its 4096 bytes: to write (w 1:
+// O_WRONLY | O_CREAT | O_TRUNC, mode 0644) or to read (w 0). The fd or a
+// negative errno.
+@total @span(path, 4096) fn sn_open(path: u64, w: u64) -> u64 {
+    if w == 1 {
+        return syscall6(2, path, 577, 420, 0, 0, 0);
+    }
+    return syscall6(2, path, 0, 0, 0, 0, 0);
+}
+
+@total fn sn_close(fd: u64) -> u64 {
+    return syscall6(3, fd, 0, 0, 0, 0, 0);
+}
+
+// fsync(2) of fd (keep 0: ftruncate(2) to off instead) and close(2);
+// then, when bad is 0 and that succeeded, rename(2) of the NUL-terminated
+// from to to, each in its 4096 bytes. 0 when all of it succeeded, else 1.
+@total @span(from, 4096, to, 4096) fn sn_commit(fd: u64, keep: u64, off: u64, bad: u64, from: u64, to: u64) -> u64 {
+    let r = 0;
+    if keep == 0 {
+        r = syscall6(77, fd, off, 0, 0, 0, 0);
+    } else {
+        r = syscall6(74, fd, 0, 0, 0, 0, 0);
+    }
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    if bad != 0 || r != 0 {
+        return 1;
+    }
+    return syscall6(82, from, to, 0, 0, 0, 0) != 0;
+}
+
+// The open file's size from fstat(2) (0 when it fails).
+@total fn sn_fsize(fd: u64) -> u64 {
+    if syscall6(5, fd, bufaddr(sn_st), 0, 0, 0, 0) != 0 {
+        return 0;
+    }
+    return load64(bufaddr(sn_st) + 48);
+}
+
+@total @span(p, n) fn sn_pread(fd: u64, p: u64, n: u64, off: u64) -> u64 {
+    return syscall6(17, fd, p, n, off, 0, 0);
+}
+
+// The n bytes at p written to fd whole (write(2), or pwrite(2) at file
+// offset off when at is 1), retried on EINTR and short writes: 0 ok, 1
+// failed.
+@total @span(p, n) fn sn_write(fd: u64, p: u64, n: u64, at: u64, off: u64) -> u64 {
+    let k = 0;
+    let it = 0;
+    while k < n && it < 1073741824 fuel 1073741824 {
+        it = it + 1;
+        let r = 0;
+        if at == 1 {
+            r = syscall6(18, fd, p + k, n - k, wadd(off, k), 0, 0);
+        } else {
+            r = syscall6(1, fd, p + k, n - k, 0, 0, 0);
+        }
+        if slt(r, 0) == 1 || r == 0 {
+            if r != wsub(0, 4) {
+                return 1;
+            }
+        } else if r > n - k {
+            return 1;
+        } else {
+            k = k + r;
+        }
+    }
+    return k < n;
+}
+
+// The n bytes of fd (n its size from sn_fsize, at least 1) mapped
+// read-only, private and populated: its page cache pages, no copy and no
+// zeroed memory (sn_lmapped 1). Where mapping fails, fresh memory with as
+// much of the file as read(2) gives (sn_lmapped 0, sn_lgot the bytes
+// read). Either way n bytes, which sf_unmap(h, n) unmaps.
+@total @span(return, n) fn sn_map_ro(fd: u64, n: u64) -> u64 {
+    let h = syscall6(9, 0, n, 1, 32770, fd, 0);
+    if h < 140737488355328 {
+        sn_lmapped = 1;
+        sn_lgot = n;
+        return h;
+    }
+    sn_lmapped = 0;
+    let b = nd_mmap(n);
+    let got = 0;
+    let it = 0;
+    while got < n && it < 1073741824 fuel 1073741824 {
+        it = it + 1;
+        let r = syscall6(0, fd, b + got, n - got, 0, 0, 0);
+        if slt(r, 0) == 1 {
+            if r != wsub(0, 4) {
+                break;
+            }
+        } else if r == 0 || r > n - got {
+            break;
+        } else {
+            got = got + r;
+        }
+    }
+    sn_lgot = got;
+    return b;
+}
+
+// mmap(2) MAP_PRIVATE | MAP_FIXED of len bytes of fd at file offset fo
+// over the region's len bytes at a: a, or a negative errno.
+@total @span(a, len) fn sn_map_at(a: u64, len: u64, fd: u64, fo: u64) -> u64 {
+    return syscall6(9, a, len, 3, 18, fd, fo);
 }
 
 @total fn sn_word(k: u64) -> u64 {
@@ -174,18 +285,10 @@ fn snap_get_path(load: u64) -> u64 {
 }
 
 fn sn_flush() -> u64 {
-    let k = 0;
-    while k < sn_n fuel 1073741824 {
-        let r = syscall6(1, sn_fd, sn_buf + k, sn_n - k, 0, 0, 0);
-        if slt(r, 0) == 1 || r == 0 {
-            if r != wsub(0, 4) {
-                sn_err = 1;
-                sn_n = 0;
-                return 0;
-            }
-        } else {
-            k = k + r;
-        }
+    if sn_write(sn_fd, sn_buf, sn_n, 0, 0) != 0 {
+        sn_err = 1;
+        sn_n = 0;
+        return 0;
     }
     sn_total = sn_total + sn_n;
     sn_n = 0;
@@ -404,7 +507,7 @@ fn snap_write(epoch_len: u64) -> u64 {
     if sn_keep != 0 {
         sn_kept_path();
     }
-    sn_fd = syscall6(2, sn_tmp, 577, 420, 0, 0, 0);
+    sn_fd = sn_open(sn_tmp, 1);
     if slt(sn_fd, 0) == 1 {
         sn_word(10);
         put('\n');
@@ -427,13 +530,7 @@ fn snap_write(epoch_len: u64) -> u64 {
     store64(sn_buf + sn_n + 8, sn_total + sn_n);
     sn_n = sn_n + 16;
     sn_flush();
-    if sn_err == 0 && slt(syscall6(74, sn_fd, 0, 0, 0, 0, 0), 0) == 1 {
-        sn_err = 1;
-    }
-    syscall6(3, sn_fd, 0, 0, 0, 0, 0);
-    if sn_err == 0 && slt(syscall6(82, sn_tmp, sn_path, 0, 0, 0, 0), 0) == 1 {
-        sn_err = 1;
-    }
+    sn_err = sn_commit(sn_fd, 1, 0, sn_err, sn_tmp, sn_path);
     if sn_err == 1 {
         sn_word(10);
         put('\n');
@@ -503,51 +600,30 @@ fn sn_apply_header(h: u64, ok: u64) -> u64 {
     return 0;
 }
 
-// Reads sn_lpath whole into fresh memory: its address (sn_lsize bytes),
-// 0 when it cannot be opened (prints read_fail) or read.
+// Maps sn_lpath whole, or reads it into fresh memory (sn_map_ro): its
+// address (sn_lsize bytes, sn_lgot of them read), 0 when it cannot be
+// opened (prints read_fail). A file shorter than a snapshot's header and
+// trailer gives sn_scr with sn_lgot 0 (sn_bad follows).
 var sn_lsize: u64;
 var sn_lgot: u64;
 var sn_lmapped: u64;   // sn_read mapped the file (munmap size) instead of reading it
 fn sn_read() -> u64 {
-    let fd = syscall6(2, sn_lpath, 0, 0, 0, 0, 0);
+    let fd = sn_open(sn_lpath, 0);
     if slt(fd, 0) == 1 {
         sn_word(11);
         put('\n');
         flush();
         return 0;
     }
-    // fstat(2): st_size at offset 48
-    syscall6(5, fd, sn_stat, 0, 0, 0, 0);
-    let size = load64(sn_stat + 48);
-    // the file mapped private and populated (MAP_PRIVATE | MAP_POPULATE):
-    // its page cache pages, no copy and no zeroed memory; a read into
-    // fresh memory where mapping fails
-    let h = syscall6(9, 0, size, 1, 0x8002, fd, 0);
-    if slt(h, 0) == 0 && size > 0 {
-        syscall6(3, fd, 0, 0, 0, 0, 0);
-        sn_lsize = size;
-        sn_lgot = size;
-        sn_lmapped = 1;
-        return h;
-    }
-    sn_lmapped = 0;
-    h = mmap(size + 8);
-    let got = 0;
-    while got < size fuel 1073741824 {
-        let r = syscall6(0, fd, h + got, size - got, 0, 0, 0);
-        if slt(r, 0) == 1 {
-            if r != wsub(0, 4) {
-                break;
-            }
-        } else if r == 0 {
-            break;
-        } else {
-            got = got + r;
-        }
-    }
-    syscall6(3, fd, 0, 0, 0, 0, 0);
+    let size = sn_fsize(fd);
     sn_lsize = size;
-    sn_lgot = got;
+    if size < SN_HDR + 16 {
+        sn_close(fd);
+        sn_lgot = 0;
+        return sn_scr;
+    }
+    let h = sn_map_ro(fd, size);
+    sn_close(fd);
     return h;
 }
 
@@ -556,13 +632,13 @@ fn snap_load() -> u64 {
     sf_init();
     let t0 = fol_now_us();
     // an image (TLIMG001) is mapped, not read
-    let ifd = syscall6(2, sn_lpath, 0, 0, 0, 0, 0);
+    let ifd = sn_open(sn_lpath, 0);
     if slt(ifd, 0) == 0 {
         store64(sn_scr, 0);
-        if syscall6(17, ifd, sn_scr, 8, 0, 0, 0) == 8 && st_eq(sn_scr, bufaddr(sn_imagic), 8) == 1 {
+        if sn_pread(ifd, sn_scr, 8, 0) == 8 && st_eq(sn_scr, bufaddr(sn_imagic), 8) == 1 {
             return sn_load_image(ifd, t0);
         }
-        syscall6(3, ifd, 0, 0, 0, 0, 0);
+        sn_close(ifd);
     }
     let h = sn_read();
     if h == 0 {
@@ -731,7 +807,7 @@ fn snap_load() -> u64 {
     }
     put('\n');
     flush();
-    syscall6(11, h, size + 8 * (1 - sn_lmapped), 0, 0, 0, 0);
+    sf_unmap(h, size);
     return 1 - ok;
 }
 
@@ -924,7 +1000,7 @@ fn snap_load_delta() -> u64 {
     }
     put('\n');
     flush();
-    syscall6(11, h, size + 8 * (1 - sn_lmapped), 0, 0, 0, 0);
+    sf_unmap(h, size);
     return 1 - ok;
 }
 
@@ -976,22 +1052,6 @@ fn sn_zero(p: u64, n: u64) -> u64 {
     return 1;
 }
 
-// pwrite(2) of n bytes at p to file offset off, whole; 0 ok.
-fn sn_pwrite(fd: u64, p: u64, n: u64, off: u64) -> u64 {
-    let k = 0;
-    while k < n fuel 1073741824 {
-        let r = syscall6(18, fd, p + k, n - k, off + k, 0, 0);
-        if slt(r, 0) == 1 || r == 0 {
-            if r != wsub(0, 4) {
-                return 1;
-            }
-        } else {
-            k = k + r;
-        }
-    }
-    return 0;
-}
-
 fn snap_image_write(epoch_len: u64) -> u64 {
     imp_st_mark(ST_COMMIT);
     sn_init();
@@ -1037,11 +1097,11 @@ fn snap_image_write(epoch_len: u64) -> u64 {
         off = off + (load64(rt + 16 * i + 8) + 4095) / 4096 * 4096;
         i = i + 1;
     }
-    let fd = syscall6(2, sn_itmp, 577, 420, 0, 0, 0);
+    let fd = sn_open(sn_itmp, 1);
     if slt(fd, 0) == 1 {
         return sn_img_fail();
     }
-    let bad = sn_pwrite(fd, h, SN_IMG_HDR, 0);
+    let bad = sn_write(fd, h, SN_IMG_HDR, 1, 0);
     i = 0;
     while i < ST_IMG_R && bad == 0 fuel ST_IMG_R {
         let a = load64(rt + 16 * i);
@@ -1054,20 +1114,14 @@ fn snap_image_write(epoch_len: u64) -> u64 {
                 m = SN_IMG_RUN;
             }
             if sn_zero(a + k, m) == 0 {
-                bad = sn_pwrite(fd, a + k, m, fo + k);
+                bad = sn_write(fd, a + k, m, 1, fo + k);
             }
             k = k + m;
         }
         i = i + 1;
     }
     // the file's length past trailing holes (ftruncate)
-    if bad == 0 && syscall6(77, fd, off, 0, 0, 0, 0) != 0 {
-        bad = 1;
-    }
-    syscall6(3, fd, 0, 0, 0, 0, 0);
-    if bad == 0 && slt(syscall6(82, sn_itmp, sn_lpath, 0, 0, 0, 0), 0) == 1 {
-        bad = 1;
-    }
+    bad = sn_commit(fd, 0, off, bad, sn_itmp, sn_lpath);
     if bad == 1 {
         return sn_img_fail();
     }
@@ -1083,31 +1137,50 @@ fn snap_image_write(epoch_len: u64) -> u64 {
 
 // The data of file bytes [off, off + n) read into p (holes skipped: p is
 // zero there already, SEEK_DATA / SEEK_HOLE); 0 ok.
+// An off past 2^62 or n past 2^62 is refused (1): file offsets are below
+// 2^63, and the walk's own offsets then never wrap.
 fn sn_pread_data(fd: u64, p: u64, n: u64, off: u64) -> u64 {
+    if off >= 4611686018427387904 || n >= 4611686018427387904 {
+        return 1;
+    }
+    let end = off + n;
     let k = 0;
-    while k < n fuel 1073741824 {
+    let it = 0;
+    while k < n && it < 1073741824 fuel 1073741824 {
+        it = it + 1;
         let d = syscall6(8, fd, off + k, 3, 0, 0, 0);
-        if slt(d, 0) == 1 || d >= off + n {
+        if slt(d, 0) == 1 || d >= end {
             return 0;
         }
-        let e = syscall6(8, fd, d, 4, 0, 0, 0);
-        if slt(e, 0) == 1 || e > off + n {
-            e = off + n;
+        if d < off + k {
+            return 1;
         }
-        let q = d;
-        while q < e fuel 1073741824 {
-            let r = syscall6(17, fd, p + (q - off), e - q, q, 0, 0);
+        let e = syscall6(8, fd, d, 4, 0, 0, 0);
+        if slt(e, 0) == 1 || e > end || e <= d {
+            e = end;
+        }
+        let q = d - off;
+        let qe = e - off;
+        let jt = 0;
+        while q < qe && jt < 1073741824 fuel 1073741824 {
+            jt = jt + 1;
+            let r = sn_pread(fd, p + q, qe - q, off + q);
             if slt(r, 0) == 1 || r == 0 {
                 if r != wsub(0, 4) {
                     return 1;
                 }
+            } else if r > qe - q {
+                return 1;
             } else {
                 q = q + r;
             }
         }
-        k = e - off;
+        if q < qe {
+            return 1;
+        }
+        k = qe;
     }
-    return 0;
+    return k < n;
 }
 
 // U of an image (fd open on it, its magic checked): the regions read or
@@ -1115,17 +1188,16 @@ fn sn_pread_data(fd: u64, p: u64, n: u64, off: u64) -> u64 {
 // header. Prints the snapshot_load line (image=1). 0 ok, 1 bad.
 fn sn_load_image(fd: u64, t0: u64) -> u64 {
     let h = sn_buf;
-    syscall6(5, fd, sn_stat, 0, 0, 0, 0);
-    let size = load64(sn_stat + 48);
-    if size < SN_IMG_HDR || syscall6(17, fd, h, SN_IMG_HDR, 0, 0, 0) != SN_IMG_HDR {
-        syscall6(3, fd, 0, 0, 0, 0, 0);
+    let size = sn_fsize(fd);
+    if size < SN_IMG_HDR || sn_pread(fd, h, SN_IMG_HDR, 0) != SN_IMG_HDR {
+        sn_close(fd);
         return sn_bad(0);
     }
     let sh = h + 2048;
     let num = load64(sh + 16);
     let w = h + 8;
     if st_img_same(w) != 0 || load64(sh + 8) != imp_chain {
-        syscall6(3, fd, 0, 0, 0, 0, 0);
+        sn_close(fd);
         return sn_bad(num);
     }
     let rt = w + 8 * (ST_IMG_FP + ST_IMG_G);
@@ -1136,23 +1208,23 @@ fn sn_load_image(fd: u64, t0: u64) -> u64 {
         let fo = load64(h + 1024 + 8 * i);
         if len > 0 {
             if fo + len > size {
-                syscall6(3, fd, 0, 0, 0, 0, 0);
+                sn_close(fd);
                 return sn_bad(num);
             }
             if sn_split != 1 && st_img_mapped(i) == 1 {
                 // MAP_PRIVATE | MAP_FIXED over the region's first len bytes
-                if syscall6(9, a, len, 3, 0x12, fd, fo) != a {
-                    syscall6(3, fd, 0, 0, 0, 0, 0);
+                if sn_map_at(a, len, fd, fo) != a {
+                    sn_close(fd);
                     return sn_bad(num);
                 }
             } else if sn_pread_data(fd, a, len, fo) != 0 {
-                syscall6(3, fd, 0, 0, 0, 0, 0);
+                sn_close(fd);
                 return sn_bad(num);
             }
         }
         i = i + 1;
     }
-    syscall6(3, fd, 0, 0, 0, 0, 0);
+    sn_close(fd);
     st_img_take(w);
     sf_gen = 0;
     let root = sn_scr + 64;

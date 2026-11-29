@@ -171,7 +171,8 @@ fn v2d_grow(size: u64) -> u64 {
     return 0;
 }
 
-@trusted("raw syscall: close of the open datadir file (its flock goes with it)") fn v2d_close() -> u64 {
+// close(2) of the open datadir file (its flock goes with it).
+@total fn v2d_close() -> u64 {
     if v2d_isopen == 1 {
         syscall6(3, v2d_fd, 0, 0, 0, 0, 0);
         v2d_isopen = 0;

@@ -208,7 +208,7 @@ var v2i_pgk: u64;                 // V2I_PGKB: k1 | k2 per page
     return syscall6(0, fd, bufaddr(v2i_msg), 16, 0, 0, 0);
 }
 
-@trusted("raw syscall: close(fd)") fn v2i_close(fd: u64) -> u64 {
+@total fn v2i_close(fd: u64) -> u64 {
     return syscall6(3, fd, 0, 0, 0, 0, 0);
 }
 

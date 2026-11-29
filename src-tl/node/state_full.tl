@@ -1952,7 +1952,7 @@ fn prestate_bloat_begin() -> u64 {
 @trusted("open(2) O_RDONLY of the caller's NUL-terminated path (a raw syscall: the kernel reads the path and fails on a bad pointer)") fn sf_sys_open(path: u64) -> u64 { return syscall6(2, path, 0, 0, 0, 0, 0); }
 var sf_stb: [u8; 256];
 @trusted("stat(2) of the caller's NUL-terminated path into the 256-byte sf_stb (struct stat is 144 bytes; the kernel reads the path and fails on a bad pointer)") fn sf_sys_stat(path: u64) -> u64 { return syscall6(4, path, bufaddr(sf_stb), 0, 0, 0, 0); }
-@trusted("munmap(2) of the n bytes at p that prestate_bloat_file mapped with mmap(n) (it drops p after)") fn sf_unmap(p: u64, n: u64) -> u64 { return syscall6(11, p, n, 0, 0, 0, 0); }
+@trusted("munmap(2) of the n bytes at p that the caller mapped and drops after (prestate_bloat_file's mmap(n), node/snap.tl's sn_map_ro(fd, n))") fn sf_unmap(p: u64, n: u64) -> u64 { return syscall6(11, p, n, 0, 0, 0, 0); }
 
 @span(p, 8) fn sf_be64(p: u64) -> u64 {
     let v = 0;

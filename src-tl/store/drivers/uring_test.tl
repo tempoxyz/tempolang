@@ -44,7 +44,8 @@ var ut_a: u64;      // UT_BYTES: the ring's pages
 var ut_b: u64;      // UT_BYTES: pread's pages
 var ut_lbls: [u8; 512] = "uring items= batches= mismatches= short= ring= why= errno= enters= cqes= eagain= eintr= shortcq= preads= eof= faults= stale= expect_short= reads_per_s= ns= qd= mode= child= flags= dontneed= ";
 
-@trusted("raw syscall: open(ut_path, O_RDONLY); ut_path is NUL-terminated within its 4096 bytes (ut_path_arg)") fn ut_open() -> u64 {
+// open(2) O_RDONLY of ut_path, NUL-terminated within its 4096 bytes (ut_path_arg).
+@total fn ut_open() -> u64 {
     return syscall6(2, bufaddr(ut_path), 0, 0, 0, 0, 0);
 }
 
