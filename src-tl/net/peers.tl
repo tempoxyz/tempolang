@@ -1270,6 +1270,13 @@ fn np_poll(ms: u64) -> u64 {
         }
         p = p + 1;
     }
+    // xe's intake (node/rpc_fw.tl fw_map): the front workers' eventfd,
+    // written when they publish records, so admission's drain runs at once
+    if np_xfd != 0 && k < 25 {
+        np_put_pfd(k, wsub(np_xfd, 1), 1);
+        np_pidx[k] = U64_ALL - 1;
+        k = k + 1;
+    }
     if k == 0 {
         sk_sleep_ms(ms);
         return 0;
@@ -1296,7 +1303,9 @@ fn np_poll(ms: u64) -> u64 {
         let rev = np_pfd[8 * q + 6];
         if rev != 0 {
             let x = np_pidx[q];
-            if x == U64_ALL {
+            if x == U64_ALL - 1 {
+                syscall6(0, wsub(np_xfd, 1), bufaddr(np_xbuf), 8, 0, 0, 0);
+            } else if x == U64_ALL {
                 np_accept();
             } else if x >= NP_MAX {
                 let hp = x - NP_MAX;
@@ -1330,6 +1339,8 @@ fn np_poll(ms: u64) -> u64 {
 }
 
 var np_tx: u64;
+var np_xfd: u64;              // an eventfd + 1 np_poll also waits on (0: none)
+var np_xbuf: [u8; 8];
 
 // Allocated by npv_init, so the send paths a @run handler reaches never
 // allocate.

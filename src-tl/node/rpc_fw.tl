@@ -83,6 +83,7 @@ var fw_efd: [u64; 16];       // and its eventfd + 1
 // The validator: worker s woken after its answers (only while it sleeps
 // with entries out: its asleep word).
 var fw_one: [u8; 8];
+var fw_xone: [u8; 8];
 @total fn rfr_wake(s: u64) -> u64 {
     if s >= FW_MAX || fw_efd[s] == 0 {
         return 0;
@@ -137,6 +138,14 @@ var fw_one: [u8; 8];
 // The ring, mapped once before the workers fork (node/rpc_workers.tl
 // rfr_start).
 fn fw_map() -> u64 {
+    if FW_XE == 1 && np_xfd == 0 {
+        // xe: the eventfd the workers write after publishing records, which
+        // the consensus process polls with its network (net/peers.tl np_poll)
+        let ef = syscall6(290, 0, 2048, 0, 0, 0, 0);
+        if sk_bad(ef) == 0 {
+            np_xfd = wadd(ef, 1);
+        }
+    }
     if fw_ring == 0 {
         fw_ring = nd_mmap_shared(FW_RING);
         nd_pool_note(fw_ring, FW_RING, ND_P_FW_RING);
@@ -1559,7 +1568,10 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
     // the staged entries' senders recovered in one batch, then posted
     fw_flush_due();
     if FW_XE == 1 {
-        xin_fw_flush();
+        if xin_fw_flush() > 0 && np_xfd != 0 {
+            store64(bufaddr(fw_xone), 1);
+            syscall6(1, wsub(np_xfd, 1), bufaddr(fw_xone), 8, 0, 0, 0);
+        }
     }
     let pto = fw_post_to();
     if pto != load64(h) {
