@@ -1329,11 +1329,52 @@ fn fw_step(c: u64) -> u64 {
     return fw_has(c, FL_BLK);
 }
 
+// Sender recoveries in batches of eight (one pass of the 8-lane engine:
+// crypto/secp256k1.tl ec_recover_batch costs ~27 us a signature alone or
+// two at a time, ~7 us from eight): a loop that queued fewer waits, up to
+// rfr_rq_us (TL_FW_RQ_US, set by node/val_rpc.tl before the fork; 0 flushes
+// every loop) from the first one queued, for more, its entries unposted
+// meanwhile (fw_post_to) and its epoll wait 1 ms at most.
+const FW_RQ_MIN = 8;
+var rfr_rq_us: u64;
+var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us + 1), 0: none
+@total fn fw_flush_due() -> u64 {
+    if srq_n == 0 {
+        fw_rq_t0 = 0;
+        return 0;
+    }
+    let now = fw_now_us();
+    if fw_rq_t0 == 0 {
+        fw_rq_t0 = wadd(now, 1);
+    }
+    if srq_n >= FW_RQ_MIN || rfr_rq_us == 0 || wsub(now, wsub(fw_rq_t0, 1)) >= rfr_rq_us {
+        fw_flush();
+        fw_rq_t0 = 0;
+        return 1;
+    }
+    return 0;
+}
+
+// The ring position to post up to: every staged entry, or those before the
+// first one whose sender recovery is still queued.
+@total fn fw_post_to() -> u64 {
+    if srq_n > 0 && fw_qi[0] != 0 {
+        let q = wsub(fw_qi[0], 1);
+        if q < fw_cur {
+            return q;
+        }
+    }
+    return fw_cur;
+}
+
 // One loop: wait, take what is ready, stage, post, answer, send.
 @span(h, 128) fn fw_loop(h: u64) -> u64 {
     let tmo = 50;
     if fw_cur != fw_cons || fw_held == 1 || fw_hn > 0 || fw_actn > 0 {
         tmo = 2;
+    }
+    if srq_n > 0 {
+        tmo = 1;
     }
     if fw_go == 1 {
         tmo = 0;
@@ -1399,9 +1440,10 @@ fn fw_step(c: u64) -> u64 {
     }
     fw_actn = w;
     // the staged entries' senders recovered in one batch, then posted
-    fw_flush();
-    if fw_cur != load64(h) {
-        store64(h, fw_cur);
+    fw_flush_due();
+    let pto = fw_post_to();
+    if pto != load64(h) {
+        store64(h, pto);
     }
     // answers: each request whose entries the validator has done
     let d = load64(h + 64);

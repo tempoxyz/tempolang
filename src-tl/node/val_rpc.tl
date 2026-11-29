@@ -107,6 +107,7 @@ fn vr_listen(port: u64) -> u64 {
     vr_on = 1;
     vr_hold_n = imp_env(bufaddr(vr_k_hold), 12, VR_HOLD);
     rfr_hold_ms = imp_env(bufaddr(vr_k_holdms), 15, VR_HOLD_MS);
+    rfr_rq_us = imp_env(bufaddr(vr_k_rqus), 12, 500);
     vr_gdeep = imp_env(bufaddr(vr_k_gdeep), 15, VR_GDEEP);
     // TL_SPLITVAL: the front workers share the fd table of the process
     // that starts them, so the mempool process starts them (node/spv.tl)

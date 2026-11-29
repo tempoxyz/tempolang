@@ -19,6 +19,7 @@ const VRH_C_INFT = 128;    // and the monotonic ms (imp_now_ms) it was counted a
 // The hold's state (node/val_rpc.tl vr_hold_tick, vr_hold_ms).
 var vr_k_hold: [u8; 16] = "TL_RPC_HOLD=";
 var vr_k_holdms: [u8; 16] = "TL_RPC_HOLD_MS=";
+var vr_k_rqus: [u8; 16] = "TL_FW_RQ_US=";
 var vr_hold_n: u64;
 var vr_hold: u64;                  // 1 while the RPC holds
 var vr_n_hold: u64;                // times it started holding
