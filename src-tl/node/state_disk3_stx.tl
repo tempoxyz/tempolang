@@ -130,7 +130,7 @@ const D3X_POPW = 67108864;
 const D3X_POPC = 16777216;
 // Budget: today's static bound, ratchets down (v3t_populate's touch loop
 // at its fuel; target ~300: one madvise).
-@insns(891289832)
+@insns(461373638)
 fn d3x_ahead() -> u64 {
     if d3x_on != 1 || d3x_ar == 0 || d3x_pop >= D3X_AB {
         return 0;

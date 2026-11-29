@@ -248,6 +248,8 @@ var vt_ds_t: u64;           // when it was left open (us)
 var vt_ds_us: u64;          // the last vt_settle's time
 var vt_ds_gap: u64;         // its start less the time its block was left open (us)
 var vt_ds_site: u64;        // the site that ran it (VT_DS_*)
+var vt_ds_rx: u64;          // of its us: its receipts kept (vt_rx_save)
+var vt_ds_sl: u64;          // and its seal (ovl_seal; disk3: the stager's entry)
 var vt_n_ds: u64;           // seals deferred
 var vt_n_dsfail: u64;       // of those, failed or dropped in vt_settle
 // vt_settle's sites: node/val_glue.tl's hooks, then voter.tl's entries
@@ -1671,13 +1673,18 @@ fn vt_settle(site: u64) -> u64 {
     let t0 = imp_now_us();
     vt_ds_gap = wsub(t0, vt_ds_t);
     vt_ds_site = site;
+    vt_ds_rx = 0;
+    vt_ds_sl = 0;
     if vt_find(bufaddr(vt_ds_d)) == VT_NONE {
         vt_n_dsfail = wadd(vt_n_dsfail, 1);
     } else {
         vt_rx_save(bufaddr(vt_ds_d), vt_ds_reached);
+        let t1 = imp_now_us();
+        vt_ds_rx = wsub(t1, t0);
         if ovl_seal(bufaddr(vt_ds_d)) != IF_OK {
             vt_n_dsfail = wadd(vt_n_dsfail, 1);
         }
+        vt_ds_sl = wsub(imp_now_us(), t1);
     }
     vt_rewind_rec();
     vt_ds_us = wsub(imp_now_us(), t0);

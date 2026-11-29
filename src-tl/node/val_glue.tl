@@ -1085,7 +1085,8 @@ var vg_m_vxo: [u8; 8] = " ok=";
 // vt_rw_help; all / by the recovery workers), dl_us= the last seal of a
 // verified block after its vote, so the block before this one's (voter.tl
 // vt_settle: its us, the seals deferred and failed so far, the site that
-// ran it, VT_DS_*, and the us from its verdict to it), and with
+// ran it, VT_DS_*, and the us from its verdict to it; dls= its split,
+// vg_vx_dls), and with
 // TL_STAGES=1 st= each import stage's us (node/import.tl ST_*) in it.
 var vg_vs_us: u64;
 var vg_vs_ms: u64;
@@ -1165,7 +1166,7 @@ fn vg_vx_snap() -> u64 {
 // seals deferred and failed so far, its site and the us from its verdict.
 // Budget: today's static bound, ratchets down (vga_puts and put_num at
 // their fuel; target ~400: five short fields).
-@insns(473520144639154)
+@insns(11583526805339)
 fn vg_vx_dl() -> u64 {
     vga_puts(bufaddr(vg_m_vqh), 7);
     put_num(vt_ds_us);
@@ -1177,6 +1178,21 @@ fn vg_vx_dl() -> u64 {
     put_num(vt_ds_site);
     put('/');
     put_num(vt_ds_gap);
+    return 0;
+}
+
+// The vx line's dls=: the last settle's split (voter.tl vt_settle): the us
+// of its receipts kept (vt_rx_save) and of its seal (ovl_seal; disk3: the
+// stager's entry, node/state_disk3_stx.tl d3x_build).
+var vg_m_vqi: [u8; 8] = " dls=";
+// Budget: today's static bound, ratchets down (vga_puts and put_num at
+// their fuel; target ~300: two short fields).
+@insns(4807142149377)
+fn vg_vx_dls() -> u64 {
+    vga_puts(bufaddr(vg_m_vqi), 5);
+    put_num(vt_ds_rx);
+    put('/');
+    put_num(vt_ds_sl);
     return 0;
 }
 
@@ -1331,6 +1347,7 @@ fn vg_vx_vline(digest: u64, r: u64) -> u64 {
         vg_vx_more(VT_N);
     }
     vg_vx_dl();
+    vg_vx_dls();
     vg_wall();
     put(10);
     return 0;
