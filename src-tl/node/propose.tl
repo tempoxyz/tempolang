@@ -2112,8 +2112,7 @@ var rcw_qpos: u64;                 // srq_n before the job's recovery (rcw_worke
 
 // pr_classify of entry s taken from its worker's classification (node/
 // admok.tl ak_admit filled it from its own copy of the job): linked, 1.
-@ensures(result == 1)
-fn rcw_take_cls(s: u64, hf: u64) -> u64 {
+@ensures(result == 1) fn rcw_take_cls(s: u64, hf: u64) -> u64 {
     if pr_lhf == hf + 1 {
         pr_link(s);
     }
