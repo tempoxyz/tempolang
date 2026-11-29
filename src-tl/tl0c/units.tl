@@ -35,7 +35,7 @@
 //     116  a sealed value passed as an argument before it is checked: it
 //          must be a name X under "if X != 0 {", "if X == 1 {" or
 //          "if X {", or after "if X == 0 { ... return/break/continue; }"
-//          with no assignment to X since (the validator returns 0 for
+//          with no assignment to X since, in any block (the validator returns 0 for
 //          invalid; inside the validator itself anything goes). A
 //          parameter of a sealed type is checked on entry, since every
 //          call had to pass a checked name.
@@ -141,6 +141,9 @@ var un_chk: [u8; SYM_CAP];
 var un_ref: [u64; SYM_CAP];
 var un_lr: [u64; UN_LOG];
 var un_lg: [u64; UN_LOG];
+// Per log entry: un_bind made it (a new binding), else a fact or an
+// assignment changed an existing name.
+var un_lb: [u8; UN_LOG];
 // The last expression's symbol + 1 when it was one name alone, else 0.
 var un_rname: u64;
 // Whether the last statement of the last block left it (return, break,
@@ -907,15 +910,17 @@ fn un_call(n: u64) -> u64 {
     un_lc[un_nlog] = un_chk[n];
     un_lr[un_nlog] = un_ref[n];
     un_lg[un_nlog] = un_fg[n];
+    un_lb[un_nlog] = 0;
     un_nlog = un_nlog + 1;
     return 0;
 }
 
 @total fn un_bind(n: u64, u: u64) -> u64 {
     un_log(n);
-    if n >= SYM_CAP {
+    if n >= SYM_CAP || un_nlog == 0 {
         fail_at(1, 0);
     }
+    un_lb[un_nlog - 1] = 1;
     un_lu[n] = u;
     un_isl[n] = 1;
     un_chk[n] = 0;
@@ -1000,6 +1005,36 @@ fn un_call(n: u64) -> u64 {
     while k < e && k < MAX_TOK fuel MAX_TOK {
         if un_fork_at(k) {
             return 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// A loop at t (its condition): a name its body assigns is not checked at
+// its condition or body's start (the next turn starts after the
+// assignment), nor after the loop.
+fn un_loop_kill(t: u64) -> u64 {
+    let b = t;
+    while b < MAX_TOK && un_tk(b) != TK_EOF && un_tp(b, P_LB) == 0 fuel MAX_TOK {
+        b = b + 1;
+    }
+    if b >= MAX_TOK || un_tp(b, P_LB) == 0 {
+        return 0;
+    }
+    let e = ses_body_end(b);
+    let k = b + 1;
+    while k < e && k < MAX_TOK fuel MAX_TOK {
+        if un_tk(k) == TK_IDENT && un_tp(k + 1, P_EQ) && un_tp(k - 1, P_DOT) == 0 && (un_tk(k - 1) == TK_IDENT && un_tv(k - 1) == S_LET) == 0 {
+            let n = un_tv(k);
+            if n < SYM_CAP && un_isl[n] != 0 {
+                if un_chk[n] != 0 {
+                    un_set_chk(n, 0);
+                }
+                if un_ref[n] != 0 {
+                    un_set_ref(n, 0);
+                }
+            }
         }
         k = k + 1;
     }
@@ -1194,8 +1229,17 @@ fn un_set_ref(n: u64, r: u64) -> u64 {
         }
         un_lu[n] = un_lo[un_nlog];
         un_isl[n] = un_li[un_nlog];
-        un_chk[n] = un_lc[un_nlog];
-        un_ref[n] = un_lr[un_nlog];
+        // A binding's end restores what it hid. Any other entry restores
+        // a checked fact only while the name is still checked: an
+        // assignment inside the block (which clears it) holds past the
+        // block's end, on every path that went through it.
+        let bd = un_lb[un_nlog];
+        if bd || un_chk[n] != 0 {
+            un_chk[n] = un_lc[un_nlog];
+        }
+        if bd || un_ref[n] != 0 {
+            un_ref[n] = un_lr[un_nlog];
+        }
         un_fg[n] = un_lg[un_nlog];
         ses_undo(un_nlog, n);
     }
@@ -1251,6 +1295,7 @@ fn un_stmt() -> u64 {
         return 0;
     }
     if eat_kw(S_WHILE) {
+        un_loop_kill(tp);
         un_fuel_cover(tp, line);
         if un_loop_forks(tp) {
             un_forked();

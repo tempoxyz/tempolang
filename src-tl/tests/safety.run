@@ -645,3 +645,9 @@ check0 < tests/safety/pv_sums.tl => tests/safety/pv_sums.report
 build0 sums < tests/safety/pv_sums.tl => tests/safety/pv_sums.sums
 check0 < tests/safety/pv_span_cut.tl => tests/safety/pv_span_cut.report
 build0 sums < tests/safety/pv_span_cut.tl => tests/safety/pv_span_cut.sums
+!1 build0 < tests/safety/reject_sealed_nested.tl => tests/safety/reject_sealed_nested.out
+!1 check0 < tests/safety/reject_sealed_nested.tl => tests/safety/reject_sealed_nested.report
+!1 build0 < tests/safety/reject_sealed_loop.tl => tests/safety/reject_sealed_loop.out
+!1 check0 < tests/safety/reject_sealed_loop.tl => tests/safety/reject_sealed_loop.report
+build0 < tests/safety/ok_sealed_nested.tl
+check0 < tests/safety/ok_sealed_nested.tl => tests/safety/ok_sealed_nested.report
