@@ -987,7 +987,12 @@ returns 0); `calldepth()` the call depth. An argument naming a global array
 or struct passes its address. The call depth lives in r10 (each prologue
 increments and checks it, each epilogue decrements it; a leaf, a function
 whose body makes no call and reads no calldepth(), only compares it: the
-same trap at the same depth), and tl0c keeps each function's eight hottest
+same trap at the same depth; a depth-free function, on no cycle of the call
+graph with no cycle above or below it and every chain of calls through it
+at least 128 short of the limit, neither reads nor writes r10, since no
+depth trap can fire on such a chain: `t0_depth_free`, none in a program
+that reads calldepth(), `tlc build0 sums` "depth-free D of N, r10 free R"),
+and tl0c keeps each function's eight hottest
 locals in registers (rbx, r12-r15, r8, r9, r11), each access weighted 2x
 per enclosing loop (a loop's condition and fuel counter count as inside
 it), and the adc/sbb carry in r11. It inlines small functions
