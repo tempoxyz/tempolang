@@ -9,15 +9,8 @@ check.tl
 interp.tl
 x86.tl
 errs.tl
-gen.tl
 flow.tl
 drivers/interp.tl
-dst/rng.tl
-dst/store.tl
-dst/native.tl
-dst/modes.tl
-dst/steer2.tl
-dst/main.tl
 elf.tl
 tl0c/lex.tl
 tl0c/scope.tl
