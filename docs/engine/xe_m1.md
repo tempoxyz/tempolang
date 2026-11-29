@@ -143,6 +143,38 @@ rewinds and decoys need nothing from it.
   with TL_XE unset and TL_XE=1, print the same chain (sha256 of the B and R
   lines equal): no eviction bug was in the landed code.
 
+## Pass reasons and node mode
+
+RESULT's xe_why=<code>:<count>,... counts every transaction xe passed to
+exec_tx by reason (the codes are listed above xe_no in src-tl/xe/xe_nb.tl):
+1-5 the block (not the plain build branch, no replay hashes, the fork, a
+zone, the header's words), 11-30 xe_admit's checks in order, 41-48 the
+gather (accounts, tokens, balances, user_tokens, seen[h], the ring), 50 +
+the kernel's status for the transaction it stopped at. On tests/node/xe_m1:
+the mix passes 875 non-0x76 transactions (12) and 2,855 on 2D or protocol
+nonces (16); the full ring passes 2,000 at 57 (XE_INV_RING) and 1,000 at 1
+(the builder's rebuild of that block outside the plain branch).
+
+The scoreboard devnet runs every fork from time 0 (T15), where
+xe_block_begin refused every block until 82e302b (code 3 now names it).
+xe now runs T12 to T15: tests/node/xe_m1's t15 input (val_full's genesis
+with t14Time and t15Time 0) gives identical chains and an agreeing shadow
+with every transaction xe's. Its HD_FT=0 validator check refuses block 1
+with E_STATE_ROOT, with TL_XE unset as well: the builder and the validator
+disagree on a chain with T14 and T15 from genesis, outside xe (not yet
+investigated).
+
+In the XE_PIPE=1 builder (drivers/node_build_xe.tl, 150-transaction
+blocks, RCW=0), perf record -g of xe_exec_run puts about 55,000
+instructions a transaction in recover_sender inside imp_execute (the
+pipeline's blocks carry no sender hints there) and about 47,000 in the
+state root, with TL_XE unset and set alike; xe_run_tx is about 13,000 and
+the import less those drops from about 185,000 to 136,000 instructions a
+transaction with TL_XE=1 (exec_tx_s 15,631 unset, 18,657 set). A
+transaction xe refuses costs one admission, or a run of one after a
+first-transaction refusal (the run cap), never a gather of the rest of the
+block.
+
 ## Measurements
 
 The exec window as the bench counts it (imp_execute less the roots, the
