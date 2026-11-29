@@ -244,9 +244,33 @@ var vt_ds_want: u64;
 var vt_ds: u64;             // 1: block vt_ds_d executed on the state, not sealed yet
 var vt_ds_d: [u8; 32];
 var vt_ds_reached: u64;     // its imp_exec_reached (vt_rx_save)
+var vt_ds_t: u64;           // when it was left open (us)
 var vt_ds_us: u64;          // the last vt_settle's time
+var vt_ds_gap: u64;         // its start less the time its block was left open (us)
+var vt_ds_site: u64;        // the site that ran it (VT_DS_*)
+var vt_ds_flt: u64;         // the minor page faults it took
+var vt_ru: [u8; 144];       // getrusage's struct rusage (vt_minflt)
 var vt_n_ds: u64;           // seals deferred
-var vt_n_dsfail: u64;       // of those, failed in vt_settle
+var vt_n_dsfail: u64;       // of those, failed or dropped in vt_settle
+// vt_settle's sites: node/val_glue.tl's hooks, then voter.tl's entries
+const VT_DS_DL = 1;         // val_glue.tl vg_dl_run (a hook not named below)
+const VT_DS_INTAKE = 2;     // node_intake
+const VT_DS_TXIN = 3;       // node_tx_in
+const VT_DS_GOSSIP = 4;     // node_gossip_tx
+const VT_DS_DWTX = 5;       // node_dw_tx
+const VT_DS_IDLE = 6;       // node_idle
+const VT_DS_BOUND = 7;      // node_boundary
+const VT_DS_SYNC = 8;       // node_sync
+const VT_DS_SYNCC = 9;      // node_sync_commit
+const VT_DS_STOP = 10;      // node_stop
+const VT_DS_AT = 11;        // vt_at (a build, a re-execution)
+const VT_DS_VERIFY = 12;    // vt_node_verify
+const VT_DS_FIN = 13;       // vt_node_finalized
+const VT_DS_SLOAD = 14;     // val_glue.tl vgl_state_sload (the validator config's reads)
+const VT_DS_BLOCK = 15;     // node_block
+const VT_DS_NVERIFY = 16;   // node_verify
+const VT_DS_PROPOSE = 17;   // node_propose
+const VT_DS_FINAL = 18;     // node_finalized
 var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 
 // ---- checked access ----
@@ -987,6 +1011,39 @@ fn vt_ad_save() -> u64 {
     return 0;
 }
 
+// The open block's seal (vt_ds), at site (VT_DS_* below: the hook or
+// entry that ran it): its receipts kept, its overlay sealed, the state
+// rewound to the tip (vt_ds_us its time, vt_ds_flt its minor faults). A block whose slot left meanwhile is dropped, not
+// sealed (an overlay no slot names would never be pruned); that and a seal
+// that fails count in vt_n_dsfail. 1 when a block was open.
+@trusted("raw syscall: getrusage(RUSAGE_SELF) into the 144-byte vt_ru, whose ru_minflt is the u64 at byte 64") fn vt_minflt() -> u64 {
+    syscall6(98, 0, bufaddr(vt_ru), 0, 0, 0, 0);
+    return load64(bufaddr(vt_ru) + 64);
+}
+
+fn vt_settle(site: u64) -> u64 {
+    if vt_ds == 0 {
+        return 0;
+    }
+    vt_ds = 0;
+    let f0 = vt_minflt();
+    let t0 = imp_now_us();
+    vt_ds_gap = wsub(t0, vt_ds_t);
+    vt_ds_site = site;
+    if vt_find(bufaddr(vt_ds_d)) == VT_NONE {
+        vt_n_dsfail = wadd(vt_n_dsfail, 1);
+    } else {
+        vt_rx_save(bufaddr(vt_ds_d), vt_ds_reached);
+        if ovl_seal(bufaddr(vt_ds_d)) != IF_OK {
+            vt_n_dsfail = wadd(vt_n_dsfail, 1);
+        }
+    }
+    vt_rewind_rec();
+    vt_ds_us = wsub(imp_now_us(), t0);
+    vt_ds_flt = wsub(vt_minflt(), f0);
+    return 1;
+}
+
 // Positions the state and the parent record at the post-state of
 // vt_chain[0..n) (n == 0: the tip), with a block open on it for the next
 // execution. On the full state the blocks below the deepest one with an
@@ -995,27 +1052,12 @@ fn vt_ad_save() -> u64 {
 // (vt_node_verify); ctx 1: the last one's consensus context is checked.
 // 0, else the import code of the block that failed (index vt_at_i) with
 // the state rewound to the tip.
-fn vt_settle() -> u64 {
-    if vt_ds == 0 {
-        return 0;
-    }
-    vt_ds = 0;
-    let t0 = imp_now_us();
-    vt_rx_save(bufaddr(vt_ds_d), vt_ds_reached);
-    if ovl_seal(bufaddr(vt_ds_d)) != IF_OK {
-        vt_n_dsfail = wadd(vt_n_dsfail, 1);
-    }
-    vt_rewind_rec();
-    vt_ds_us = wsub(imp_now_us(), t0);
-    return 1;
-}
-
 fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
     if n > VT_DEPTH {
         px_exit(70);
         return 0;
     }
-    vt_settle();
+    vt_settle(VT_DS_AT);
     let k = 0;
     let ov = 0;
     let q = imp_now_us();
@@ -1081,6 +1123,7 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
             vt_ds = 1;
             mem_copy(bufaddr(vt_ds_d), vt_dg(c), 32);
             vt_ds_reached = imp_exec_reached;
+            vt_ds_t = imp_now_us();
             vt_n_ds = wadd(vt_n_ds, 1);
         } else {
             vt_rx_save(bufaddr(vt_dig) + c * 32, imp_exec_reached);
@@ -1147,7 +1190,7 @@ fn vt_prune() -> u64 {
 @grant(decode) @span(parent, 32, digest, 32) fn vt_node_verify(parent: u64, digest: u64) -> u64 {
     let q = imp_now_us();
     vt_init();
-    vt_settle();
+    vt_settle(VT_DS_VERIFY);
     vt_n_verify = wadd(vt_n_verify, 1);
     let s = vt_find(digest);
     if s >= VT_N {
@@ -1213,7 +1256,8 @@ fn vt_prune() -> u64 {
 
 @span(digest, 32) fn vt_node_certify(digest: u64) -> u64 {
     vt_init();
-    vt_settle();
+    // no vt_settle: a Valid block's certification reads its slot alone, and
+    // a held one is verified through vt_node_verify, which settles
     let s = vt_find(digest);
     if s >= VT_N {
         return 2;
@@ -1542,7 +1586,7 @@ var vt_rxh: [u8; 24];
 
 @grant(final) @span(digest, 32) fn vt_node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
     vt_init();
-    vt_settle();
+    vt_settle(VT_DS_FIN);
     if cert != 0 && vt_cert_ok(digest, epoch, view, cert, certlen) == 0 {
         vt_n_certbad = wadd(vt_n_certbad, 1);
         return 0;
