@@ -199,6 +199,25 @@ One at a time (xai_find), hot: 12.9 -> 9.0 ns. At 100k tx/s, with two lookups pe
 
 The xe run of this input sits ~468 MiB above the full node's in tree RSS. The raw-cell cut takes 273 MiB of it at this load and 448 MiB at a full pool, about twice the 0.2 GiB the bench box run missed the cap by.
 
+**The intake's memory** (TL_XE_SRC=1, src-tl/xe/xe_in.tl: no mempool process, so no mirrored state). Everything is mapped and prefaulted in the consensus process, before the workers fork or at its first drain; k front workers (VR_FR_K, default 2-4, at most 16):
+
+| region | where | bytes | prefaulted |
+|---|---|---|---|
+| account index XM_R_AIX | xe_mem plan, shared | 32 B x (2 x cap + 32) + 128 KiB stash: 8.1 MiB at the default cap 131,072 (TL_XE_ACCTS sets the cap) | at xm_open |
+| admission pool XM_R_RECS | xe_mem plan, shared | 2^17 slots x (256 B record + 512 B raw) = 96 MiB | at xm_open |
+| footprints XM_R_FP | xe_mem plan, shared | 128 KiB counts + 2^14 x 1 KiB = 16.1 MiB | at xm_open |
+| front-worker staging XM_R_FE | xe_mem plan, shared | k x 656 KiB | at xm_open; each worker attaches it (xm_attach) |
+| worker rings and arenas | xq (xe_ring.tl), shared | k x (1 MiB ring + 16 MiB arena) | at xq_new; workers attach (xq_attach) |
+| ready and fin rings | xq, shared | 2 x 512 KiB | at xq_new |
+| admission's and the leader's tables | private globals (xe_adm.tl, xe_src_adm.tl) | pending 8 MiB + debits 16 MiB + seven 1 MiB arrays + leader 2.3 MiB = 33.4 MiB | at the first drain |
+| worker buffers | private, per worker | 516 KiB + 256 KiB + 4 KiB | at the worker's start |
+
+That is ~225 MiB at k = 4: under 1% of the 24 GB cap. Measured in tests/xe/in.sh, the xe validator's consensus process is 563 MB RSS and its four workers 50-59 MB each. The full node holds the state twice (validator 363 MB and mempool process 356 MB), and that duplication is what pushed it over the cap.
+
+The admission tables are prefaulted at the first drain, not at xin_role_a. The validator forks its sender-recovery and block-sender workers after spv_start, and every fork leaves this process's private pages copy-on-write. So pages written before those forks faulted again at their first write: about 2 per admitted transaction in the pending and debit tables, measured.
+
+**Page faults under TL_XE_SRC=1** (admission's stats line, "flt proc/xe/fw/fwxe": this process's faults in the last second / of those, inside xe's calls / the workers' since their start / of those, inside their xe flushes). After the first second, xe's own calls take 0 faults in admission, the leader and the workers' flushes (58 at the workers' first batches, then none). The faults left inside admission are its reads of the node's state for seen[replay hash] and balances (xe_seam_node.tl: about 0.5 a transaction, the in-memory store's own pages, outside xe's regions). The rest of the consensus process (consensus, the node's state) takes 20-70 a second idle.
+
 ### What this means for the budget
 
 - At 100k tx/s the kernel's state is 0.4-0.8 DRAM lines per transaction on one core (8 B seen cells). Any stage that touches a cell a second time on another core adds a line transfer per touch, so cells are touched once per block by their owner shard and handed on by kid in the write set (xe_state_iface.md).

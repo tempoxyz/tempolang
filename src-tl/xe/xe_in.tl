@@ -106,6 +106,127 @@ var xin_fb: [u8; 1024];        // a pass's pooled refs (u32 each), for xe_adm_fp
 var xin_mrec: [u8; 256];       // the record xin_mfeed builds (XR_SZ)
 var xin_now0: u64;
 var xin_k_src: [u8; 16] = "TL_XE_SRC=";
+var xin_k_acc: [u8; 16] = "TL_XE_ACCTS=";
+var xin_f0: u64;               // this process's page faults when its role started (xo_faults)
+var xin_fs: u64;               // admission's faults at the last stats line
+var xin_fx: u64;               // faults inside xe's own calls (a worker's flushes; admission's drains)
+var xin_fxs: u64;              // admission's xin_fx at the last stats line
+const XIN_C_FLT = 1024;        // control page: worker s's page faults since its role started @1024 + 64 s, inside its flushes @+8
+
+// Admission's and the leader's tables (xe_adm.tl, xe_src_adm.tl: ~37 MiB
+// of private globals; the pending and debit tables are touched at random,
+// so all of them end up resident anyway): every page written once now (each
+// element rewritten with its own value (xor a run-time 0), one per 4 KiB, then the last), so
+// their first touches happen here and not in admission's loop. xin_z is
+// 0 at run time, a value the compiler cannot fold, so the stores stay.
+var xin_z: u64;
+var xin_popd: u64;             // 1 once xin_pop_tables ran (the first drain)
+fn xin_pop_tables() -> u64 {
+    let i = 0;
+    while i < 1048576 fuel 1048576 {
+        xad_pt[i] = xad_pt[i] ^ xin_z;
+        i = i + 512;
+    }
+    xad_pt[1048575] = xad_pt[1048575] ^ xin_z;
+    i = 0;
+    while i < 2097152 fuel 2097152 {
+        xad_dt[i] = xad_dt[i] ^ xin_z;
+        i = i + 512;
+    }
+    xad_dt[2097151] = xad_dt[2097151] ^ xin_z;
+    i = 0;
+    while i < 131072 fuel 131072 {
+        xad_fs[i] = xad_fs[i] ^ xin_z;
+        i = i + 512;
+    }
+    xad_fs[131071] = xad_fs[131071] ^ xin_z;
+    i = 0;
+    while i < 131072 fuel 131072 {
+        xad_live[i] = xad_live[i] ^ xin_z;
+        i = i + 512;
+    }
+    xad_live[131071] = xad_live[131071] ^ xin_z;
+    i = 0;
+    while i < 131072 fuel 131072 {
+        xad_nlo[i] = xad_nlo[i] ^ xin_z;
+        i = i + 512;
+    }
+    xad_nlo[131071] = xad_nlo[131071] ^ xin_z;
+    i = 0;
+    while i < 131072 fuel 131072 {
+        xad_nhi[i] = xad_nhi[i] ^ xin_z;
+        i = i + 512;
+    }
+    xad_nhi[131071] = xad_nhi[131071] ^ xin_z;
+    i = 0;
+    while i < 131072 fuel 131072 {
+        xad_rdq[i] = xad_rdq[i] ^ xin_z;
+        i = i + 512;
+    }
+    xad_rdq[131071] = xad_rdq[131071] ^ xin_z;
+    i = 0;
+    while i < 131072 fuel 131072 {
+        xad_lq[i] = xad_lq[i] ^ xin_z;
+        i = i + 512;
+    }
+    xad_lq[131071] = xad_lq[131071] ^ xin_z;
+    i = 0;
+    while i < 16384 fuel 16384 {
+        xad_fps[i] = xad_fps[i] ^ xin_z;
+        i = i + 512;
+    }
+    xad_fps[16383] = xad_fps[16383] ^ xin_z;
+    i = 0;
+    while i < 131072 fuel 131072 {
+        xad_fpr[i] = xad_fpr[i] ^ xin_z;
+        i = i + 512;
+    }
+    xad_fpr[131071] = xad_fpr[131071] ^ xin_z;
+    i = 0;
+    while i < 131072 fuel 131072 {
+        xsa_q[i] = xsa_q[i] ^ xin_z;
+        i = i + 512;
+    }
+    xsa_q[131071] = xsa_q[131071] ^ xin_z;
+    i = 0;
+    while i < 131072 fuel 131072 {
+        xsa_pr[i] = xsa_pr[i] ^ xin_z;
+        i = i + 512;
+    }
+    xsa_pr[131071] = xsa_pr[131071] ^ xin_z;
+    i = 0;
+    while i < 131072 fuel 131072 {
+        xsa_st[i] = xsa_st[i] ^ (xin_z & 255);
+        i = i + 4096;
+    }
+    xsa_st[131071] = xsa_st[131071] ^ (xin_z & 255);
+    i = 0;
+    while i < 131072 fuel 131072 {
+        xsa_try[i] = xsa_try[i] ^ (xin_z & 255);
+        i = i + 4096;
+    }
+    xsa_try[131071] = xsa_try[131071] ^ (xin_z & 255);
+    return 0;
+}
+
+// Admission's account cap: TL_XE_ACCTS rounded up to a power of two, at
+// least 1,024 and at most half of XAI_CAPMAX; unset: 131,072. The account
+// index (xe_aix.tl) gets twice as many cells.
+fn xin_acap() -> u64 {
+    let want = imp_env(bufaddr(xin_k_acc), 12, 0);
+    if want == 0 {
+        return 131072;
+    }
+    let a = 1024;
+    let k = 0;
+    while k < 16 fuel 16 {
+        if a < want && a < XAI_CAPMAX / 2 {
+            a = a * 2;
+        }
+        k = k + 1;
+    }
+    return a;
+}
 var xin_m_known: [u8; 16] = "already known";
 var xin_m_full: [u8; 16] = "txpool is full";
 var xin_m_incl: [u8; 48] = "expiring nonce transaction already included";
@@ -126,7 +247,8 @@ fn xin_init(k: u64) -> u64 {
     // xe's key table too (xe_st.tl): this process owns it (xs_open; the
     // workers forked later hold no owner handle), the leader interning the
     // general tier's footprints (xe_fp.tl)
-    if xai_plan(262144) != 0 || xe_adm_plan() != 0 || xe_fe_plan(n) != 0 || xs_plan(XFP_KCAP, XFP_WCAP) != 0 || xm_open(XO_POP) != 0 || xai_init(131072, wadd(imp_now_us(), 7)) != 0 {
+    let acap = xin_acap();
+    if xai_plan(2 * acap) != 0 || xe_adm_plan() != 0 || xe_fe_plan(n) != 0 || xs_plan(XFP_KCAP, XFP_WCAP) != 0 || xm_open(XO_POP) != 0 || xai_init(acap, wadd(imp_now_us(), 7)) != 0 {
         return 0;
     }
     xs_open(XFP_KCAP, XFP_WCAP);
@@ -212,6 +334,8 @@ fn xin_role_a() -> u64 {
     xq_set_role(XIN_RA);
     xe_adm_open();
     xin_role = 1;
+    xin_f0 = xo_faults();
+    xin_fs = xin_f0;
     return 0;
 }
 
@@ -250,11 +374,16 @@ fn xin_role_f(s: u64) -> u64 {
     if xe_fe_init_xm(s) != 0 {
         xe_fe_init();
     }
-    xin_raw0 = nd_mmap(XIN_RAWB);
-    xin_id0 = nd_mmap(XIN_IDB);
-    xin_ans0 = nd_mmap(XIN_ANS);
+    // a forked worker has none of the plan's page tables (xe_mem.tl
+    // xm_attach): its staging's, then its own buffers, prefaulted, so its
+    // loop takes no page fault (counted below, xin_fw_flush)
+    xm_attach(1 << XM_R_FE);
+    xin_raw0 = xo_map(XIN_RAWB, XO_PRIV | XO_POP);
+    xin_id0 = xo_map(XIN_IDB, XO_PRIV | XO_POP);
+    xin_ans0 = xo_map(XIN_ANS, XO_PRIV | XO_POP);
     xin_s = s;
     xin_role = 2;
+    xin_f0 = xo_faults();
     return 0;
 }
 
@@ -407,11 +536,13 @@ fn xin_fw_flush() -> u64 {
     if xin_role != 2 || n == 0 || xin_s >= 16 {
         return 0;
     }
+    let f0 = xo_faults();
     xe_fe_batch();
     let p = xq_prod(xin_q[xin_s], 1);
     let pa = xq_prod(xin_a[xin_s], 2);
     let f = xq_reserve(p, n);
     if f == 0 {
+        xin_fx = wadd(xin_fx, wsub(xo_faults(), f0));
         return 0;                    // no room: published next loop (xin_fw_try keeps the ring's room)
     }
     let m = xq_free_n(f);
@@ -437,6 +568,12 @@ fn xin_fw_flush() -> u64 {
     xq_pub(p, f, m);
     xin_n_pub = wadd(xin_n_pub, m);
     xe_fe_reset();
+    // this worker's page faults since its role started, for admission's
+    // stats line (one writer per line of the control page)
+    let f1 = xo_faults();
+    xin_fx = wadd(xin_fx, wsub(f1, f0));
+    store64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * (xin_s & 15), 8), wsub(f1, xin_f0));
+    store64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * (xin_s & 15) + 8, 8), xin_fx);
     return m;
 }
 
@@ -676,6 +813,20 @@ fn xin_drain() -> u64 {
     if xin_role != 1 {
         return 0;
     }
+    if xin_popd == 0 {
+        // once, at the first drain: the validator forks its recovery and
+        // block-sender workers after spv_start (node/val_glue.tl), and each
+        // fork leaves this process's private pages copy-on-write, so pages
+        // written before them fault again at their next write here
+        xin_popd = 1;
+        xin_pop_tables();
+        if xo_stack(XO_STKF) != 0 {
+            return 0;
+        }
+        xin_f0 = xo_faults();
+        xin_fs = xin_f0;
+    }
+    let f0 = xo_faults();
     xin_pub_facts();
     xin_fins();
     let gl = 0;
@@ -710,6 +861,7 @@ fn xin_drain() -> u64 {
     xin_ready();
     xsa_pump();
     store64(xin_ctlp() + 40, xe_adm_pooled());
+    xin_fx = wadd(xin_fx, wsub(xo_faults(), f0));
     let now = imp_now_ms();
     if now >= xin_said {
         xin_said = wadd(now, 1000);
@@ -912,6 +1064,7 @@ fn xin_mfeed() -> u64 {
 var xin_m_st: [u8; 32] = "node: xin in/adm/rdy/fin/pool ";
 var xin_m_ref: [u8; 16] = " refused";
 var xin_m_mp: [u8; 16] = " mp/big/fp ";
+var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
 @total fn xin_stats() -> u64 {
     if xin_role != 1 {
         return 0;
@@ -927,6 +1080,28 @@ var xin_m_mp: [u8; 16] = " mp/big/fp ";
     na_eput(47);
     na_enum(xe_adm_pooled());
     // refusals by code (xe_adm.tl XAD_R_*), the nonzero ones as code:count
+    // page faults: this process's (admission, the leader, the rest of the
+    // consensus process) since the last line, then the workers' since their
+    // start (xe_mem.tl's meter: both 0 in the steady state)
+    let f = xo_faults();
+    na_eputs(bufaddr(xin_m_flt), 21);
+    na_enum(wsub(f, xin_fs));
+    na_eput(47);
+    na_enum(wsub(xin_fx, xin_fxs));
+    na_eput(47);
+    xin_fs = f;
+    xin_fxs = xin_fx;
+    let wf = 0;
+    let wx = 0;
+    let w = 0;
+    while w < xin_k && w < 16 fuel 16 {
+        wf = wadd(wf, load64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * w, 8)));
+        wx = wadd(wx, load64(mem_sl(xin_ctlp(), 4096, XIN_C_FLT + 64 * w + 8, 8)));
+        w = w + 1;
+    }
+    na_enum(wf);
+    na_eput(47);
+    na_enum(wx);
     na_eputs(bufaddr(xin_m_ref), 16);
     let k = 1;
     while k < 16 fuel 16 {
