@@ -1921,6 +1921,7 @@ var vg_n_iq_late: u64;         // of those, their job late
 var vg_in_rpc_max: u64;        // the longest RPC part of a node_intake call (us)
 var vg_n_in_slow: u64;         // node_intake calls over twice their budget
 var vg_in_max: u64;            // the longest node_intake call (us, since the last stats line)
+var vg_xe_hot: u64;            // xe: node_intake stays hot until then (ms), after a drain that admitted records
 var vg_in_hot: u64;            // the RPC's busy level at the last node_intake
 var vg_m_in: [u8; 128] = " intake q/hi/in/dup/drop/adm/self/late/new/bout/bin/slow/max_us/rpc_max_us/known/reoffer/claim/full/low/other ";
 // Peers' copies of committed transactions (TL_GOSSIP_DUPF, default 1; 0:
@@ -2435,7 +2436,14 @@ fn node_intake(now: u64) -> u64 {
     // xe's intake (STATE_FILES=xe): the front workers' records admitted
     // (src-tl/xe/xe_in.tl xin_drain)
     if FW_XE == 1 {
+        // hot (the validator's 1 ms poll) for VR_HOT_MS after a drain that
+        // found records, as vr_poll_until keeps the RPC's: a drain that
+        // finds none between a client's answers and its next requests
+        // would otherwise leave them for the idle 20 ms poll
         if xin_drain() > 0 {
+            vg_xe_hot = wadd(imp_now_ms(), VR_HOT_MS);
+        }
+        if vg_in_hot == 0 && imp_now_ms() < vg_xe_hot {
             vg_in_hot = 1;
         }
     }
