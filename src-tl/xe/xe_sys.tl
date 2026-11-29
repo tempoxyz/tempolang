@@ -254,6 +254,34 @@ var xo_cs: [u8; 16];
 //   +64 rdi = a block {dst, src, n}: while n >= 8 { rax = [src];
 //       movnti [dst], rax; src += 8; dst += 8; n -= 8 }; ret   (xo_ntcpy)
 // Each line below is 8 code bytes, little-endian; 0x90 (nop) pads.
+//
+// What one call into each leaf runs, in instructions on its longest path
+// (the ret included): the consts their @jit forms are written in. The bytes
+// are constants of this file and only xo_jit_init writes the page, so every
+// process runs the same code: tests/xe_jit decodes each leaf with x86dec.tl
+// (crypto/jit_bound.tl jb_bound, the decoder tl0c's @insns budgets use) and
+// fails unless its bound equals these, and counts each one's
+// instructions:u. No setup check: there is no builder whose output could
+// differ from what the test decodes.
+//   XO_JT   xo_tsc: lfence, rdtsc, shl, or, ret
+//   XO_JP   xo_pause, XO_JF xo_fence, XO_JS xo_sfence: the instruction, ret
+//   XO_JN_C + XO_JN_K * T   xo_ntcpy, T = n / 8 + 1 trips of its loop (the
+//           last one the exit: cmp, jb, ret); so at most
+//           XO_JN_C + XO_JN_K + XO_JN_KB * n with XO_JN_KB = XO_JN_K / 8
+const XO_JT = 5;
+const XO_JP = 2;
+const XO_JF = 2;
+const XO_JS = 2;
+const XO_JN_C = 0;
+const XO_JN_K = 8;
+const XO_JN_KB = (XO_JN_K + 7) / 8;
+// The leaves' offsets and lengths in the page (tests/xe_jit).
+const XO_J_TSC = 0;
+const XO_J_PAUSE = 16;
+const XO_J_FENCE = 32;
+const XO_J_SFENCE = 48;
+const XO_J_NTCPY = 64;
+const XO_J_NTLEN = 40;
 var xo_jit: u64;
 
 @trusted("raw mmap(2) of one 4096-byte private page, 104 constant code bytes stored into its first 104, then mprotect(2) to read+exec; the page's address goes to xo_jit, which only this function sets") fn xo_jit_init() -> u64 {
@@ -284,25 +312,25 @@ var xo_jit: u64;
 
 // The time-stamp counter (lfence; rdtsc): a count at the TSC's fixed rate,
 // which is not the core clock under boost.
-@trusted("call2 into xo_jit_init's read+exec page at offset 0: lfence; rdtsc; shl rdx, 32; or rax, rdx; ret, which touches no memory") fn xo_tsc() -> u64 {
+@jit(XO_JT, "the page at + 0 is straight-line: lfence; rdtsc; shl; or; ret (tests/xe_jit decodes it)") @trusted("call2 into xo_jit_init's read+exec page at offset 0: lfence; rdtsc; shl rdx, 32; or rax, rdx; ret, which touches no memory") fn xo_tsc() -> u64 {
     return call2(xo_jit_init(), 0, 0);
 }
 
 // One pause instruction: a spin-wait hint (tl0 has no pause).
-@trusted("call2 into xo_jit_init's read+exec page at offset 16: pause; ret, which touches no memory") fn xo_pause() -> u64 {
+@jit(XO_JP, "the page at + 16 is pause; ret (tests/xe_jit decodes it)") @trusted("call2 into xo_jit_init's read+exec page at offset 16: pause; ret, which touches no memory") fn xo_pause() -> u64 {
     call2(xo_jit_init() + 16, 0, 0);
     return 0;
 }
 
 // A full fence (mfence): no load after it passes a store before it.
-@trusted("call2 into xo_jit_init's read+exec page at offset 32: mfence; ret, which touches no memory") fn xo_fence() -> u64 {
+@jit(XO_JF, "the page at + 32 is mfence; ret (tests/xe_jit decodes it)") @trusted("call2 into xo_jit_init's read+exec page at offset 32: mfence; ret, which touches no memory") fn xo_fence() -> u64 {
     call2(xo_jit_init() + 32, 0, 0);
     return 0;
 }
 
 // A store fence (sfence): every non-temporal store before it is globally
 // visible before any store after it (an index store that publishes them).
-@trusted("call2 into xo_jit_init's read+exec page at offset 48: sfence; ret, which touches no memory") fn xo_sfence() -> u64 {
+@jit(XO_JS, "the page at + 48 is sfence; ret (tests/xe_jit decodes it)") @trusted("call2 into xo_jit_init's read+exec page at offset 48: sfence; ret, which touches no memory") fn xo_sfence() -> u64 {
     call2(xo_jit_init() + 48, 0, 0);
     return 0;
 }
@@ -314,7 +342,7 @@ var xo_jit: u64;
 // publishes them.
 const XO_NTMAX = 4096;       // xo_ntcpy's n at most (a bounded call)
 var xo_ntb: [u8; 32];
-@pre(n <= XO_NTMAX) @trusted("call2 into xo_jit_init's read+exec page at offset 64 with rdi = its own 32-byte xo_ntb holding d, s and n: reads n & ~7 bytes at s and writes them at d (both the caller's n-byte spans), 8 at a time with movnti; touches nothing else") @span(d, n, s, n) fn xo_ntcpy(d: u64, s: u64, n: u64) -> u64 {
+@jit(XO_JN_C + XO_JN_K + XO_JN_KB * n, "the page at + 64 runs n / 8 + 1 trips of its loop (n at + 16 of xo_ntb): XO_JN_C + XO_JN_K * (n / 8 + 1) (tests/xe_jit decodes it)") @pre(n <= XO_NTMAX) @trusted("call2 into xo_jit_init's read+exec page at offset 64 with rdi = its own 32-byte xo_ntb holding d, s and n: reads n & ~7 bytes at s and writes them at d (both the caller's n-byte spans), 8 at a time with movnti; touches nothing else") @span(d, n, s, n) fn xo_ntcpy(d: u64, s: u64, n: u64) -> u64 {
     store64(bufaddr(xo_ntb), d);
     store64(bufaddr(xo_ntb) + 8, s);
     store64(bufaddr(xo_ntb) + 16, n);

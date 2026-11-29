@@ -6349,7 +6349,10 @@ ratchet), measures each page's instructions:u at several trip counts (equal to t
 and 8-way pages on Zen 5), and rejects a page of each shape jb_bound refuses. What stays written by
 hand is the trip count at each call (the block count the caller stores, n / 136 + 1, the step count),
 which the `@jit` form names in its reason. check0's summary counts `@jit` functions as `jit_verified`;
-the scorecard reports them beside `cost_assumed`, not in it.
+the scorecard reports them beside `cost_assumed`, not in it. xe_sys.tl's leaves (xo_tsc, xo_pause, xo_fence, xo_sfence and
+xo_ntcpy, C + K * T over T = n / 8 + 1) are constant bytes of their source that no builder varies, so
+tests/xe_jit decodes them with the same jb_bound (each exactly its declared form, and its instructions:u
+within it) instead of a check at setup.
 
 The check adds nothing to the node's hot layout: the decoder and jit_bound.tl keep no globals (their
 state is a block from rt_mmap per check), the validator, builder and follower builds link them last

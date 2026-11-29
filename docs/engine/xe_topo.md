@@ -90,7 +90,7 @@ Rules:
 - Barrier and wake are at the C floor (section 1).
 - What's left against C is the NT copy itself (64 B NT 5.2 vs 3.7, 256 B 18.2 vs 12.0): xo_ntcpy is a call2 into a JIT page per piece. It goes away with the compiler's store64_nt builtin.
 
-Budgets these numbers support (per batch, payload excluded): publish or release <= 1 index line + 1 fence (~50 ns); per 64 B entry <= 8 ns with NT across CCDs. The xq_ and xn_ hot functions carry @insns at tl0c's static bounds; those that reach the JIT stubs wait for their @jit bounds.
+Budgets these numbers support (per batch, payload excluded): publish or release <= 1 index line + 1 fence (~50 ns); per 64 B entry <= 8 ns with NT across CCDs. The xq_ and xn_ hot functions carry @insns at tl0c's static bounds, the waits linear in their polls (C + K * polls); the JIT stubs they reach count their @jit bounds (xe_sys.tl XO_J*, which tests/xe_jit decodes).
 
 ## 5. io_uring on the network path
 

@@ -894,6 +894,7 @@ fn xn_supervise(deadline_ns: u64) -> u64 {
 
 // L: every role may leave now (xn_leave returns them), and the shard pool
 // stops.
+@insns(1083)
 @total fn xn_stop(me: XnMe) -> u64 {
     let r = xn_need(XN_K_L, 1);
     if r == 0 {
@@ -1117,8 +1118,7 @@ var xn_s_prof: [u8; 16] = "xe_topo role=";
 // still short, one futex sleep (at most the XN_TMO backstop). The word's
 // value: the caller loops while it is short. r is the waiter's role
 // (counters), slp its sleeping word.
-// No @insns yet: it reaches the xo_pause and xo_fence JIT stubs, call2 into xe_sys.tl's JIT page, unbounded until their @jit bounds land.
-// target: polls x (one load + pause), then one sleep; the pause is a call2 (150) until tl0c has it inline (~3)
+@insns(479 + 129 * polls)  // target: polls x (one load + pause), then one sleep; the pause is a call2 (150) until tl0c has it inline (~3)
 @total @pre(polls <= XN_PMAX) fn xn_wait1(r: u64, off: u64, v: u64, polls: u64, slp: u64) -> u64 {
     let x = xn_r(off);
     let k = 0;
@@ -1151,8 +1151,7 @@ var xn_s_prof: [u8; 16] = "xe_topo role=";
 }
 
 // Store v at off (a pool word), then wake its sleepers.
-// No @insns yet: it reaches the xo_fence JIT stub, call2 into xe_sys.tl's JIT page, unbounded until its @jit bound lands.
-// target: one index store + one fence + one load of each sleeper flag (~10 + 3 per shard; the fence is a call2, 150, until inline)
+@insns(819)  // target: one index store + one fence + one load of each sleeper flag (~10 + 3 per shard; the fence is a call2, 150, until inline)
 @total fn xn_post(r: u64, off: u64, v: u64) -> u64 {
     xn_w(off, v);
     xo_fence();
@@ -1234,8 +1233,7 @@ session XnBlock {
 // One bounded step of a shard's wait for L's next command (asleep between
 // blocks): 1 once L posted a command (a block or the stop) after the last
 // one this shard took, else 0 (the caller loops).
-// No @insns yet: it reaches the xo_pause and xo_fence JIT stubs (through xn_wait1), call2 into xe_sys.tl's JIT page, unbounded until their @jit bounds land.
-// target: one xn_wait1 (polls x (load + pause) + one sleep)
+@insns(536 + 129 * polls)  // target: one xn_wait1 (polls x (load + pause) + one sleep)
 @total @pre(polls <= XN_PMAX) fn xn_epoch_wait(me: XnMe, polls: u64) -> u64 {
     let r = xq_role();
     let k = xn_idx[r % XN_RMAX];
@@ -1289,8 +1287,7 @@ var xn_bg: u64;           // this shard's phase-A generation (xn_phase_a)
 // Phase A done on this shard: it arrives at the pool's xe_ring.tl barrier
 // (b: this shard's token of xn_pool_bar(), minted in its own process);
 // xn_phase_wait then waits for the others. Nothing with one shard.
-// No @insns yet: it reaches the xo_fence JIT stub (through xe_ring.tl xq_barrive), call2 into xe_sys.tl's JIT page, unbounded until its @jit bound lands.
-// target: barrier arrive ~10 + one fence (the fence is a call2, 150, until inline)
+@insns(1958)  // target: barrier arrive ~10 + one fence (the fence is a call2, 150, until inline)
 @total fn xn_phase_a(t: XnShOwn, b: XqB) -> XnShMerge {
     xn_tok(t | 0, 5);
     if xn_kn[XN_K_S] > 1 {
@@ -1302,8 +1299,7 @@ var xn_bg: u64;           // this shard's phase-A generation (xn_phase_a)
 // One bounded step of the phase-A wait: 1 once every shard arrived, else
 // 0 (the caller loops): xe_ring.tl's xq_bstep, at most polls spins and one
 // sleep.
-// No @insns yet: it reaches the xo_pause and xo_fence JIT stubs (through xe_ring.tl xq_bstep), call2 into xe_sys.tl's JIT page, unbounded until their @jit bounds land.
-// target: polls x (load + pause) on the first shard short + one sleep (xe_ring.tl xq_bstep)
+@insns(2616 + 114 * polls)  // target: polls x (load + pause) on the first shard short + one sleep (xe_ring.tl xq_bstep)
 @total @pre(polls <= XN_PMAX) fn xn_phase_wait(m: XnShMerge, b: XqB, polls: u64) -> u64 {
     xn_tok(m | 0, 9);
     if xn_kn[XN_K_S] < 2 {
@@ -1313,8 +1309,7 @@ var xn_bg: u64;           // this shard's phase-A generation (xn_phase_a)
 }
 
 // Phase B (the merge) done: the block is this shard's no more.
-// No @insns yet: it reaches the xo_fence JIT stub (through xn_post), call2 into xe_sys.tl's JIT page, unbounded until its @jit bound lands.
-// target: one index store + one fence + the sleeper scan (~60; the fence is a call2, 150, until inline)
+@insns(889)  // target: one index store + one fence + the sleeper scan (~60; the fence is a call2, 150, until inline)
 @total fn xn_epoch_end(t: XnShMerge) -> u64 {
     let g = xn_tok(t | 0, 6);
     let r = xq_role();
@@ -1323,8 +1318,7 @@ var xn_bg: u64;           // this shard's phase-A generation (xn_phase_a)
 }
 
 // L: block blk's command (its refs at base, n of them) to every shard.
-// No @insns yet: it reaches the xo_fence JIT stub (through xn_post), call2 into xe_sys.tl's JIT page, unbounded until its @jit bound lands.
-// target: 4 stores + one index store + one fence + the sleeper scan (~60; the fence is a call2, 150, until inline)
+@insns(934)  // target: 4 stores + one index store + one fence + the sleeper scan (~60; the fence is a call2, 150, until inline)
 @total fn xn_blk_post(me: XnMe, blk: u64, base: u64, n: u64) -> XnPosted {
     let r = xn_need(XN_K_L, 7);
     if r == 0 || xn_kn[XN_K_S] == 0 {
@@ -1341,8 +1335,7 @@ var xn_bg: u64;           // this shard's phase-A generation (xn_phase_a)
 
 // L: one bounded step of the wait for the posted block: 1 once every shard
 // ended it, else 0 (the caller loops; at most one xn_wait1 per shard).
-// No @insns yet: it reaches the xo_pause and xo_fence JIT stubs (through xn_wait1), call2 into xe_sys.tl's JIT page, unbounded until their @jit bounds land.
-// target: per shard still running, polls x (load + pause) + one sleep
+@insns(8106 + 2064 * polls)  // target: per shard still running, polls x (load + pause) + one sleep
 @total @pre(polls <= XN_PMAX) fn xn_blk_wait(me: XnMe, polls: u64) -> u64 {
     let r = xq_role();
     let ns = xn_kn[XN_K_S];
@@ -1380,6 +1373,7 @@ var xn_bg: u64;           // this shard's phase-A generation (xn_phase_a)
     return 0;
 }
 
+@insns(853)
 @total fn xn_pool_stop(r: u64) -> u64 {
     xn_w(XN_POOL + 32, 1);
     xn_pgen = wadd(xn_pgen, 1);
