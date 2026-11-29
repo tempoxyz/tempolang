@@ -11,9 +11,9 @@
 // (state_abort), so an accept here leaves the state and the pool as
 // pl_exec's would.
 //
-// hd_aa's acceptance for the shape, the fork in [T12, T14) (no TIP-1113
-// roles or config commitments, expiring nonces with any nonce, the T1B
-// replay hash), checked per transaction:
+// hd_aa's acceptance for the shape, the fork from T12 to T15, the last one
+// gas.tl's Fork knows (expiring nonces with any nonce, the T1B replay hash),
+// checked per transaction:
 //   chain id == the head's (hd_chain_ok); priority <= max fee (hd_aa's
 //   inv 1 with base fee 0); gas <= the head's gas limit and the fork's
 //   per-tx cap (inv 2, 21); valid_after <= now < valid_before (inv 3, 4,
@@ -31,6 +31,19 @@
 //   clauses in examples/precompiles/nonce.tl, T11+): valid_before - now <=
 //   300, seen[replay hash] fits a u64 and is <= now, and the ring slot at
 //   the pointer is empty or holds an expired hash.
+// From T14 (TIP-1113/1114, handler.tl's validate_state block) the shape
+// adds one check: the sender's root key is not retired (tp_root_key_retired:
+// its config commitment, exec/tempo.tl tp_cc_load, is zero, read IF_OK, or
+// exec_tx would make the tx unavailable, tp_cc_bad). Its roles add no gas:
+// no configurable signature (sg_prim SG_SECP), no keychain, key
+// authorization or fee payer, so hd_ca_role and hd_t14_roles charge 0 and
+// the intrinsic gas is T12's; ca_seed only writes transient storage; one
+// call, so tp_aa_access_gas's T14 rule is not reached; gas_set_fork's T14
+// change is the 0xef opcode (and zone gas, not Tempo L1's). The T14
+// beneficiary rule (node/propose.tl pr_fee_own) decides the coinbase of the
+// blocks built, not the head env both paths read, so the validator token
+// read below is unchanged. T15 adds the DKG boundary check (node/dkg.tl),
+// block-level only.
 // Per head (af_facts, from the state as pl_exec's block reads it):
 // pathUSD's currency is "USD" in the short form (hd_usd), it is not paused
 // (hd_paused_peek), its transfer policy is ALLOW_ALL (token_policy_id, T9+:
@@ -42,9 +55,14 @@
 // pl_head_env's head key (rpc_n_blocks + 1, rs_head + 1) and af_gen, which
 // node/spv.tl spv_apply bumps whenever the mempool process applies a
 // replayed write set: a new head or any replayed state change relearns.
-// Per transaction three state reads: the sender's account, pathUSD
-// balances[sender] and seen[replay hash]. TL_ADM_FAST=0 (rpc_pool.tl
-// pl_init) turns it off; tests/node/adm_fast compares the two.
+// From T14 also: the head's coinbase commitment read answers IF_OK (the
+// state answers commitments at all). Per transaction three state reads:
+// the sender's account, pathUSD balances[sender] and seen[replay hash], and
+// from T14 the sender's config commitment (once per sender and key, with
+// the first two: af_sender). TL_ADM_FAST=0 (rpc_pool.tl pl_init) turns it
+// off; tests/node/adm_fast compares the two, tests/node/adm_fast_diff
+// compares af_admit with the full path transaction by transaction under
+// T11..T15, with canaries.
 //
 // The front workers' share (TL_ADM_PRE, default on: rpc_pool.tl pl_init).
 // Everything above that needs no state or pool is a function of the
@@ -76,6 +94,7 @@ var af_gtx: u64;              // gp(GP_TX), gp(GP_TX_DATA_ZERO), gp(GP_TX_FLOOR_
 var af_gzero: u64;
 var af_gfloor: u64;
 var af_gcap: u64;
+var af_t14: u64;              // 1: the head's fork is T14 or later (af_facts)
 var af_tok: u64;              // af_shape: the calldata's tokens, gas limit, valid_before
 var af_gl: u64;
 var af_vb: u64;
@@ -301,8 +320,12 @@ fn af_shape(t: u64) -> u64 {
 @span(env, BE_SIZE) fn af_facts(env: u64) -> u64 {
     let hf = load64(env + BE_HARDFORK);
     let fk = na_tempo(hf);
-    if hf == 0 || fk < Fork.T12 || fk >= Fork.T14 {
+    if hf == 0 || fk < Fork.T12 || fk > Fork.T15 {
         return 0;
+    }
+    af_t14 = 0;
+    if fk >= Fork.T14 {
+        af_t14 = 1;
     }
     gas_set_fork(FORK_OSAKA, fk);
     af_gtx = gp(GP_TX);
@@ -351,6 +374,11 @@ fn af_shape(t: u64) -> u64 {
     if hd_iszero(v, 32) == 0 && af_is_path(v + 12) == 0 {
         return 0;
     }
+    // T14+: the state answers the coinbase's config commitment (hd_aa loads
+    // the coinbase: a status other than IF_OK makes every tx unavailable)
+    if af_t14 == 1 && tp_if_cc(env + BE_COINBASE, v) != IF_OK {
+        return 0;
+    }
     // the expiring-nonce ring slot at the pointer: empty, or its hash expired
     let an = bufaddr(af_non);
     hd_u64_32(sl, 3);
@@ -376,9 +404,10 @@ fn af_shape(t: u64) -> u64 {
     return 1;
 }
 
-// Sender a20 at the key: 0 when it has code (or a read failed), else 1
-// with its pathUSD balance in v (32 bytes BE), from the sender cache or the
-// state (sl: scratch).
+// Sender a20 at the key: 0 when it has code, from T14 a nonzero config
+// commitment (its root key retired: hd_aa's inv 70), or a read failed;
+// else 1 with its pathUSD balance in v (32 bytes BE), from the sender cache
+// or the state (sl: scratch).
 @ensures(result <= 1)
 @span(a20, 20, sl, 32, v, 32) fn af_sender(a20: u64, sl: u64, v: u64) -> u64 {
     let i = wmul(load64(a20 + 12), 0x9e3779b97f4a7c15) >> 50;   // AF_SC = 2^14 buckets
@@ -388,6 +417,9 @@ fn af_shape(t: u64) -> u64 {
         return 1;
     }
     if tp_if_account(a20, bufaddr(af_bal), bufaddr(af_ch)) != IF_OK || hd_eq(bufaddr(af_ch), bufaddr(af_ke), 32) == 0 {
+        return 0;
+    }
+    if af_t14 == 1 && (tp_if_cc(a20, v) != IF_OK || hd_iszero(v, 32) == 0) {
         return 0;
     }
     af_map(sl, a20, 20, HD_T20_BALANCES);
