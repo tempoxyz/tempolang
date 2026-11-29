@@ -260,7 +260,8 @@ Measured on the bench box (m4-metal-large FRA2, EPYC 9254, governor performance,
 | same, 10 GiB shape | 7.10 (7.07-7.11) | 7.04 (7.03-7.12) | same |
 | r3 worker CPU fed by WSR (no bloat / 10 GiB) | | 6.62 (6.61-6.63) / 7.52 (7.52-7.61); apply +0.6 / +0.5 us/tx (key-table rows) | same |
 | close-to-root (no bloat / 10 GiB), r3_slot / WSR | 16.3 / 19.3 ms | 16.1 / 19.4 and 16.5 / 19.5 ms | same |
-| r3 worker CPU with wip/roots-cpu (512-message hash chunks, span reads, word-wise values, generated branch encoder), no bloat / 10 GiB | 6.01 / 7.04 us/tx | 5.56 / 6.53 (-7.5% / -7.4%) | main vs wip/roots-cpu (under review) |
+| r3 worker CPU with wip/roots-cpu (512-message hash chunks, span reads, word-wise values, generated branch encoder), no bloat / 10 GiB | 6.01 / 7.04 us/tx | 5.56 / 6.53 (-7.5% / -7.4%) | main vs wip/roots-cpu (landed as 12adf299..fb767eb3) |
+| r3 worker CPU on a 4,060 MHz box after the leaf, batch and memory changes and the compiler's codegen work, no bloat / 10 GiB; then compiler guard folding (cdb82b8e vs 2bb4cb10, r3 sources identical) | 3.43 / 3.98 us/tx | 3.39 / 3.95 (-1.2% / -0.8%); close-to-root 10.1-10.9 / 11.8-12.3 ms | cdb82b8e vs 2bb4cb10, N=3 interleaved, roots identical |
 | close-to-root with wip/roots-cpu, no bloat / 10 GiB | 16.2 / 19.3 ms | 14.1 / 16.7 ms | same |
 | in-memory node's state root on its validator thread (scripts/node-build/bench.sh TXG=1, 40,000 accounts, ~32k tx blocks, TASKSET=0-7, blocks 3-10) | 5.15 us/tx (TL_FULL_R3=0) | 2.17 (r3, 4 workers), 1.96 (8 workers) | roots/fullr3 cc4c35a9 |
 
