@@ -83,7 +83,6 @@ var xi_fix: u64;       // XF_B bytes
 var xi_tmask: u64;                         // 2 * xi_amax - 1 (0 before xi_init: XI_TMASK)
 var xi_nfull: u64;                         // new accounts refused at the cap
 var xi_k_acc: [u8; 16] = "TL_XE_ACCTS=";
-var xi_k_xe: [u8; 8] = "TL_XE=";
 var xi_fm: u64;        // the fee manager's index
 var xi_ready: u64;
 
@@ -346,11 +345,6 @@ fn xi_init() -> u64 {
     if xi_n == 0 {
         let want = imp_env(bufaddr(xi_k_acc), 12, 0);
         let a = XI_MAX;
-        // TL_XE=3's x3_find probes the table with the full mask: the cap
-        // stays XI_MAX there until it probes through xi_find
-        if imp_env(bufaddr(xi_k_xe), 6, 0) == 3 {
-            want = 0;
-        }
         if want != 0 && want < XI_MAX {
             a = XI_AMIN;
             let k = 0;

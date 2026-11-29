@@ -36,6 +36,8 @@
 #   t15    TXG=1 ZMIX "45 55 0 0" on val_full's genesis with T14 and T15 at
 #          time 0 (the scoreboard devnet's forks)
 #   t15mix mix on that genesis
+#   cap    mix with xe's account cap lowered (TL_XE_ACCTS=1024: xe_idx.tl's
+#          table and the reverse map sized from it)
 #   noacct txg with its senders and recipients holding only TIP-20 storage
 #          (no account record: TL_NB_NOACCT=1, as txgen's bloat-dump holders)
 #   evt, evf, evm  tests/node/xe_m1's rings that have come round
@@ -58,8 +60,8 @@ fail=0
 f() { echo "xe_x3: $*"; fail=1; }
 kv() { echo "$2" | tr ' ' '\n' | sed -n "s/^$1=//p" | head -1; }
 gzip -dc tests/node/val_full/genesis.json.gz | jq '.config.t14Time = 0 | .config.t15Time = 0' > "$W/genesis-t15.json"
-for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix noacct evt evf evm}; do
-  acc=800; per=2; txg=1; mix=1; zmix=; decoy=0; gl=4000000000; ring=0; live=0; noacct=0; bms=500; feed=0
+for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm}; do
+  acc=800; per=2; txg=1; mix=1; zmix=; decoy=0; gl=4000000000; ring=0; live=0; noacct=0; accts=; bms=500; feed=0
   gen=tests/node/val_full/genesis.json.gz; check=1
   case $inp in
     txg) ;;
@@ -70,12 +72,14 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix noacct evt evf evm}; do
     t15) zmix="45 55 0 0"; gen=$W/genesis-t15.json; check=0 ;;
     t15mix) acc=600; per=3; txg=0; mix="1 1 1 1 30 1"; gen=$W/genesis-t15.json; check=0 ;;
     noacct) noacct=1 ;;
+    cap) acc=600; per=3; txg=0; mix="1 1 1 1 30 1"; accts=1024 ;;
     evt) acc=2000; per=4; ring=7000; bms=2000; feed=1500 ;;
     evf) acc=2000; per=4; ring=7000; live=1001; bms=2000; feed=1500 ;;
     evm) acc=2000; per=4; txg=0; mix="1 1 1 1 4 1"; ring=4000; bms=2000; feed=1500 ;;
     *) f "unknown input $inp"; continue ;;
   esac
   export NB_MAXTX=150 NB_DECOY=$decoy TL_NB_RING=$ring TL_NB_RING_LIVE=$live TL_NB_NOACCT=$noacct
+  if [ -n "$accts" ]; then export TL_XE_ACCTS=$accts; else unset TL_XE_ACCTS; fi
   out=$(W=$W ACCOUNTS=$acc PER=$per TXG=$txg MIX="$mix" ZMIX="$zmix" GAS_LIMIT=$gl BMS=$bms FEED=$feed RCW=0 SIGNERS=4 VALID=25 \
     GENESIS=$gen XE_PIPE=1 XE=3 CHECK=$check TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { f "$inp: bench failed: $(echo "$out" | tail -3)"; continue; }
   r=$(echo "$out" | grep '^RESULT blocks=' | head -1)
@@ -85,7 +89,7 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix noacct evt evf evm}; do
   ht=$(kv x3_hot "$r"); [ -n "$ht" ] && [ "$ht" -gt 0 ] || f "$inp: the kernel ran no transaction"
   case $inp in
     txg|memo|t15|noacct) [ "$(kv x3_gen "$r")" = 0 ] || f "$inp: x3_gen=$(kv x3_gen "$r"), every transaction should be hot" ;;
-    mix|t15mix) v=$(kv x3_inv "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_inv=$v (want > 0)" ;;
+    mix|t15mix|cap) v=$(kv x3_inv "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_inv=$v (want > 0)" ;;
     decoy) v=$(kv x3_drop "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_drop=$v (want > 0)" ;;
     cut) v=$(kv x3_cut "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_cut=$v (want > 0)" ;;
   esac
@@ -115,5 +119,5 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix noacct evt evf evm}; do
     done
   fi
 done
-unset NB_MAXTX NB_DECOY TL_NB_RING TL_NB_RING_LIVE TL_NB_NOACCT
+unset NB_MAXTX NB_DECOY TL_NB_RING TL_NB_RING_LIVE TL_NB_NOACCT TL_XE_ACCTS
 [ $fail = 0 ] && echo "xe_x3: ok" || { echo "xe_x3: FAILED"; exit 1; }

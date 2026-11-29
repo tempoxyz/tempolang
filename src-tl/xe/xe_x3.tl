@@ -87,9 +87,8 @@ const X3_TPRE = 128;               // a keccak preimage (64)
 const X3_TSTR = 192;               // the trie key of its seen entry's slot (keccak256 of the seen key)
 const X3_TRTR = 224;               // the trie key of its ring slot (when the slot was empty: a new record)
 const X3_RESB = 262144;            // PR_MAXTX * XE_RES: the result cells
-const X3_RMN = 4194304;            // reverse map cells: a slot key -> account index + 1
-const X3_RMASK = 4194303;
-const X3_RMB = 33554432;           // X3_RMN * 8
+const X3_RMN = 8388608;            // reverse map cells at most: a slot key -> account index + 1 (u32), 8 per account of the cap (xi_cap: three keys an account, load <= 3/8)
+const X3_RMB = 33554432;           // X3_RMN * 4: mapped whole, touched only in the first 8 x xi_cap() cells (x3_rmask)
 const X3_DLN = 98304;              // dirty cells a block (3 a transaction)
 const X3_DLB = 786432;             // X3_DLN * 8
 const X3_SB = 512;
@@ -149,6 +148,7 @@ var x3_can: u64;                   // TL_XE3_CANARY
 var x3_accm_p: u64;
 var x3_tsm_p: u64;
 var x3_rmm_p: u64;
+var x3_rmask: u64;                 // the reverse map's used cells - 1: 8 x xi_cap() - 1
 var x3_dlm_p: u64;
 var x3_sbm_p: u64;
 var x3_resm_p: u64;
@@ -582,24 +582,38 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
 
 // ---- the reverse map: a balance, receive-policy or user-token slot key -> its account ----
 
+// The reverse map's mask: 8 x the account cap - 1 (xe_idx.tl xi_cap, read
+// once xi_init ran), so its resident part follows TL_XE_ACCTS.
+fn x3_rm_mask() -> u64 {
+    if x3_rmask == 0 {
+        let m = wsub(wmul(xi_cap(), 8), 1);
+        if m >= X3_RMN {
+            m = X3_RMN - 1;
+        }
+        x3_rmask = m;
+    }
+    return x3_rmask;
+}
+
+// Account i under slot key k32 (one of its keys). A cell already naming i
+// on the key's probe path serves it too (x3_rm_find compares every key of
+// the account a cell names). 1, else 0 when the map is full.
 @span(k32, 32) fn x3_rm_put(k32: u64, i: u64) -> u64 {
     let tb = x3_rmm();
-    let j = load64(k32) & X3_RMASK;
+    let mk = x3_rm_mask();
+    let j = load64(k32) & mk;
     let n = 0;
     while n < X3_RMN fuel X3_RMN {
-        let c = mem_sl(tb, X3_RMB, 8 * j, 8);
-        let v = load64(c);
+        let c = mem_sl(tb, X3_RMB, 4 * (j & (X3_RMN - 1)), 4);
+        let v = xe_ld32(c);
         if v == 0 {
-            store64(c, wadd(i, 1));
+            xe_st32(c, wadd(i, 1) & 4294967295);
             return 1;
         }
         if v == wadd(i, 1) {
-            let r = xi_rec(i);
-            if xe_eq32(r + XA_BKEY, k32) == 1 || xe_eq32(r + XA_PKEY, k32) == 1 || xe_eq32(r + XA_UKEY, k32) == 1 {
-                return 1;
-            }
+            return 1;
         }
-        j = (j + 1) & X3_RMASK;
+        j = (j + 1) & mk;
         n = n + 1;
     }
     return 0;
@@ -608,10 +622,11 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
 // The account whose balance or receive-policy key is k32, else XI_MAX.
 @span(k32, 32) fn x3_rm_find(k32: u64) -> u64 {
     let tb = x3_rmm();
-    let j = load64(k32) & X3_RMASK;
+    let mk = x3_rm_mask();
+    let j = load64(k32) & mk;
     let n = 0;
     while n < X3_RMN fuel X3_RMN {
-        let v = load64(mem_sl(tb, X3_RMB, 8 * j, 8));
+        let v = xe_ld32(mem_sl(tb, X3_RMB, 4 * (j & (X3_RMN - 1)), 4));
         if v == 0 {
             return XI_MAX;
         }
@@ -622,7 +637,7 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
                 return i;
             }
         }
-        j = (j + 1) & X3_RMASK;
+        j = (j + 1) & mk;
         n = n + 1;
     }
     return XI_MAX;
@@ -630,25 +645,7 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
 
 // The index of the address at a20 when it has one (no insert), else XI_MAX.
 @span(a20, 20) fn x3_find(a20: u64) -> u64 {
-    let tb = xi_tabm();
-    let j = xi_home(a20);
-    let n = 0;
-    while n < XI_TCAP fuel XI_TCAP {
-        let v = load64(mem_sl(tb, XI_TB, 8 * j, 8));
-        if v == 0 {
-            return XI_MAX;
-        }
-        let i = v - 1;
-        if i < XI_MAX {
-            let r = xi_rec(i);
-            if load64(r + 12) == load64(a20) && load64(r + 20) == load64(a20 + 8) && load64(r + 24) == load64(a20 + 12) {
-                return i;
-            }
-        }
-        j = (j + 1) & XI_TMASK;
-        n = n + 1;
-    }
-    return XI_MAX;
+    return xi_find(a20);
 }
 
 // ---- fills -------------------------------------------------------------------

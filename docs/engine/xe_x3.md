@@ -92,6 +92,13 @@ Per proposal, on the leader, after selection:
    and the tokens' configs, are read every block anyway. The cache then
    reflects the block once it is sealed (x3_sealed: x3_tag).
 
+   The reverse map (slot key to account: x3_rm_put, x3_rm_find) has 4-byte
+   cells, 8 per account of xe's account cap (xe_idx.tl xi_cap,
+   TL_XE_ACCTS; three keys an account, load at most 3/8): mapped at its
+   largest (32 MiB at XI_MAX), touched only in its first 8 x cap cells, so
+   its resident part follows the cap (32 KiB at 1,024, 4 MiB at 131,072).
+   Account lookups go through xi_find, which probes the capped table.
+
 A proposal whose parent is not the block the cache reflects (a decoy, a
 nullified view, a rewind, a proposal that failed or never sealed, a cache
 whose ring pointer is not the node's) drops it first (x3_drop: a new epoch,
@@ -165,6 +172,7 @@ transaction runs hot it equals TL_XE unset's too):
 | t15 | TXG=1, 55% transferWithMemo, T14 and T15 from genesis | 1,600 / 0 | the same | chains only (*) |
 | t15mix | mix on that genesis | 1,556 / 220 | 280 / 1,496 | chains only (*) |
 | noacct | TXG=1, holders with no account record | 1,600 / 0 | the same | |
+| cap | mix with TL_XE_ACCTS=1024 | 1,556 / 220 | chains identical | |
 | evt, evf | TXG=1 on a ring that has come round (TL_NB_RING=7000; evf with a live slot) | 1,800 / 0 | the same | a wrapped ring filled |
 | evm | the mix on such a ring | 772 / 3,692 | | |
 
