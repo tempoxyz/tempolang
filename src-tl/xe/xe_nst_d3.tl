@@ -15,10 +15,11 @@
 //            record per write: a key's first write pushes two, its
 //            version made and changed); a destroy is its account's kind 1,
 //            like a balance or nonce write, its slots not one by one, which
-//            TL_XE=3's x3_inv takes as every cell of the account (its
-//            contract with xe's scheduler; it caches no storage of a holder
-//            account, and no chain destroys a TIP-20, the registry or the
-//            fee manager).
+//            TL_XE=3's x3_inv takes as the account's facts read again
+//            (xn_jacct; it caches no storage of a holder account, and no
+//            chain destroys a TIP-20, the registry or the fee manager).
+//            xn_jval and xn_jacct read the entry's key as it is now (no
+//            record in place, unlike store/state.tl's).
 //   marks    a revert truncates the journal: a mark taken before a
 //            checkpoint the open block later reverts to can lie past
 //            xn_jn(), and writes after that revert then sit below the mark.
@@ -153,4 +154,49 @@ fn xn_jmark() -> u64 {
         return 2;
     }
     return 0;
+}
+
+// Journal entry i's slot: its value now into out32 (1), else 0. disk3
+// keeps no record to read in place: a read of the owner's slot.
+var xn_d3_a: [u8; 32];
+var xn_d3_k: [u8; 32];
+var xn_d3_b: [u8; 64];
+@span(out32, 32) fn xn_jval(i: u64, out32: u64) -> u64 {
+    if xn_jent(i, bufaddr(xn_d3_a), bufaddr(xn_d3_k)) != 2 {
+        return 0;
+    }
+    return xn_rd(bufaddr(xn_d3_a), bufaddr(xn_d3_k), 0, out32);
+}
+
+// Journal entry i's account as it is now (xe_nst.tl's xn_jacct): bit 0 it
+// exists, 1 it has code, 2 its nonce is 0, 3 a configuration commitment; a
+// destroyed or missing account reads as nonce 0 and no code. XE_U64 for
+// another entry or when the state did not answer.
+fn xn_jacct(i: u64) -> u64 {
+    let a = bufaddr(xn_d3_a);
+    if xn_jent(i, a, bufaddr(xn_d3_k)) != 1 {
+        return 18446744073709551615;
+    }
+    if xn_exists(a) == 0 {
+        return 4;
+    }
+    let cd = xn_acct(a, bufaddr(xn_d3_b));
+    if cd == 18446744073709551615 {
+        return cd;
+    }
+    let v = 1;
+    if (cd & 1) != 0 {
+        v = v | 2;
+    }
+    if (cd >> 1) == 0 {
+        v = v | 4;
+    }
+    if xn_cc(a, bufaddr(xn_d3_k)) == 0 {
+        return 18446744073709551615;
+    }
+    let k = bufaddr(xn_d3_k);
+    if (load64(k) | load64(k + 8) | load64(k + 16) | load64(k + 24)) != 0 {
+        v = v | 8;
+    }
+    return v;
 }

@@ -3192,7 +3192,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_sys.tl` | `xo_readf` | raw syscalls: open(2) of the path in its own 128-byte xo_path read-only (xo_path_put keeps byte 127 NUL), read(2) of at most 63 bytes into its own 64-byte xo_fbuf, close(2) |
 | `src-tl/xe/xe_topo.tl` | `xn_sh` | xn_sh0 is 0 or the XN_SHB-byte shared mapping xn_init made with xo_map (its only assignment); halts on 0 |
 | `src-tl/xe/xe_topo.tl` | `xn_wp` | xn_sh() maps XN_SHB bytes; i <= XN_SHB - 8 is checked (halts otherwise), so the word at sh + i lies inside it |
-| `src-tl/xe/xe_x3.tl` | `x3_keep` | node/import.tl's imp_keep_tx (@legacy): the RPC's kept receipt k from if_success, imp_gas_sum, if_gas_used, if_logs and if_logs_len, which x3_tail set together; halts for k >= IMP_MAX_TX |
 <!-- trusted:end -->
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables

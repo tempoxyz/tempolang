@@ -115,3 +115,46 @@ fn xn_jmark() -> u64 {
     }
     return 0;
 }
+
+// Journal entry i's slot record: its value now into out32 (1), else 0.
+@span(out32, 32) fn xn_jval(i: u64, out32: u64) -> u64 {
+    if i >= st_jn {
+        return 0;
+    }
+    let r = st_jent(i);
+    if load64(r) != 2 {
+        return 0;
+    }
+    let s = st_sr(load64(r + 8));
+    hd_copy(out32, s + ST_S_VAL, 32);
+    return 1;
+}
+
+// Journal entry i's account record as it is now: bit 0 it exists, 1 it has
+// code (a code hash other than keccak256 of nothing), 2 its nonce is 0, 3 a
+// configuration commitment (TIP-1111); a record that does not exist reads
+// as nonce 0 and no code (bk_state_account's). XE_U64 for another entry.
+fn xn_jacct(i: u64) -> u64 {
+    if i >= st_jn {
+        return 18446744073709551615;
+    }
+    let r = st_jent(i);
+    if load64(r) != 1 {
+        return 18446744073709551615;
+    }
+    let a = st_ar(load64(r + 8));
+    if load64(a + ST_A_EXISTS) == 0 {
+        return 4;
+    }
+    let v = 1;
+    if st_eq(a + ST_A_CH, bufaddr(st_keb), 32) == 0 {
+        v = v | 2;
+    }
+    if load64(a + ST_A_NONCE) == 0 {
+        v = v | 4;
+    }
+    if st_is_zero32(a + ST_A_CC) == 0 {
+        v = v | 8;
+    }
+    return v;
+}

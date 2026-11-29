@@ -514,7 +514,7 @@ fn xpp_hints(b: u64) -> u64 {
     let hb = imp_hint_m();
     let h = 0;
     let k = 0;
-    while k < n && k < IMP_MAX_TX && b + k < PR_MAXTX fuel PR_MAXTX {
+    while k < n && k < IMP_MAX_TX && wadd(b, k) < PR_MAXTX fuel PR_MAXTX {
         let x = xe_src_rec(xpp_ref(wadd(b, k)));
         if (xr_flags(x) & XR_F_SENDER) != 0 {
             store8(hb + k * 21, 0);
@@ -594,7 +594,7 @@ fn xpp_hints(b: u64) -> u64 {
     let k = n;
     while k > cut fuel PR_MAXTX {
         k = k - 1;
-        if b + k < PR_MAXTX {
+        if wadd(b, k) < PR_MAXTX {
             xe_src_requeue(xpp_ref(wadd(b, k)));
         }
         xpp_l_cut = wadd(xpp_l_cut, 1);
@@ -672,12 +672,14 @@ fn xpp_result(kept: u64, k: u64) -> u64 {
     if e != 0 {
         x3_after(0);
         xpp_l_exe = wsub(imp_now_us(), t0);
+        x3_done(xpp_l_exe);
         xpp_code = e;
         xpp_back_all();
         return 0;
     }
     x3_after(1);                     // TL_XE=3: the cache follows the general segment's writes
     xpp_l_exe = wsub(imp_now_us(), t0);
+    x3_done(xpp_l_exe);
     return 1;
 }
 

@@ -2,19 +2,26 @@
 // the pipeline's XR slab refs (docs/engine/xe_x3.md). Prefix x3_.
 //
 // Per proposal (xe_pipe.tl xg_propose), on the leader L:
-//   x3_hot     the block's leading hot segment: each selected ref's record
-//              (xe_src.tl's slab) is completed once as admission would
-//              (x3_prep: one walk of its raw bytes, xe_fe.tl xfe_t76, the
-//              replay hash and seen key, account indexes and token columns
-//              from xe_idx.tl), up to the first that is not the kernel's
-//              shape; every cold cell those transactions read is filled from
-//              the node state (x3_acc, x3_bal); then the kernel (xe_kern.tl
-//              xe_tx) runs them in block order until the first that is not a
-//              plain success (XE_SLOW, invalid, or a revert, which is taken
-//              back out of the arenas: the kernel's revert rows are not yet
-//              checked against the generic path) or whose gas limit no
-//              longer fits the block (the import's gas cut: the block ends
-//              there, the rest back to the queue's head, as imp_execute1's).
+//   x3_hot     every selected ref's record (xe_src.tl's slab) is completed
+//              once as admission would (x3_prep: one walk of its raw bytes,
+//              xe_fe.tl xfe_t76, the sender when missing, the replay hash and
+//              seen key, account indexes and token columns from xe_idx.tl);
+//              the cold cells of those that have the kernel's shape are
+//              filled from the node state (x3_acc, x3_bal); the kernel
+//              (xe_kern.tl xe_tx) runs them in selection order, and one it
+//              does not run to a plain success (XE_SLOW, invalid, or a
+//              revert, which is taken back out of the arenas: the kernel's
+//              revert rows are not yet checked against the generic path)
+//              goes to the general segment while the next runs. A gas limit
+//              that no longer fits the block ends it (the import's gas cut:
+//              the rest back to the queue's head). The block is then ordered
+//              [hot segment][the rest in selection order] (x3_order): a hot
+//              transaction is an expiring-nonce one whose fee payer is its
+//              sender, so no per-sender nonce order ties it to the others,
+//              and the builder chooses the block's order. TL_XE3_ARRIVAL=1
+//              keeps arrival order: the hot segment is the leading run only.
+//              Each transaction that does not run hot has a reason (x3_rsn,
+//              counted in x3_why on the XP line).
 //   the general segment: xe_pipe.tl's seam executes the rest (build-mode
 //              imp_execute on a block of just those refs); at its start,
 //              after exec_block_begin, node/import.tl asks xe_hot_put, which
@@ -31,10 +38,12 @@
 //   x3_after   once the execution is final: the cache follows what the
 //              general segment and the block's end wrote: the ring and seen
 //              table catch up with the node's ring from the kernel's pointer
-//              to the node's (x3_ring_sync), and every account the open
-//              block's journal shows written after the hot segment's writes
-//              (an account record, a balance in a token xe knows, a receive
-//              policy) loses its cells (x3_kill: its fill epoch back to 0).
+//              to the node's (x3_ring_sync), and each cached cell whose
+//              record the open block's journal shows written after the hot
+//              segment's writes is refreshed in place from that record (a
+//              balance slot of a token xe knows, a receive policy, a
+//              user_tokens entry, an account record's code, nonce-0 and
+//              commitment facts: x3_inv), with no read through the state.
 //   x3_sealed  the block sealed: the cache now reflects it (x3_tag).
 //
 // The cache: the kernel's arenas (xe_nb.tl xe_mm: balances per token
@@ -52,11 +61,10 @@
 // first; x3_drop counts them.
 //
 // xe_ser_block is not used: it runs a whole block on xe_par.tl's own state
-// and does not stop at the first transaction that is not a success; this
-// loop is xe_batch's (the same prefetches) over xe_tx on xe_mm, stopping
-// there with nothing after it applied.
+// and does not stop at a transaction it refuses; this loop is xe_batch's
+// (the same prefetches) over xe_tx on xe_mm.
 //
-// TL_XE3_CANARY=1 skips the general segment's invalidation (x3_after), so a
+// TL_XE3_CANARY=1 skips the general segment's refresh (x3_after), so a
 // mixed load's chain must differ (tests/node/xe_x3/run.sh).
 
 const X3_AR = 128;                 // an account's cache record
@@ -97,6 +105,45 @@ const X3_SCH = 320;                // the rest unused
 const X3_U32 = 4294967295;
 
 var x3_k1: [u8; 16] = "TL_XE3_CANARY=";
+var x3_k2: [u8; 16] = "TL_XE3_ARRIVAL=";
+var x3_arr: u64;                   // TL_XE3_ARRIVAL=1: the block in arrival order, the hot segment its leading run
+
+// x3_why's reasons, one per transaction of a block that the kernel did not
+// run (x3_rsn per selection position, 0: it did): 1 TL_XE=3 off for the
+// block (the fork, a zone, TL_PAR workers), 2 no hot segment (no cache this
+// proposal, or no candidate); the record (x3_walk, x3_prep): 60 its raw
+// bytes' length, 61 not a 0x76 transaction, 62 the walk refused it, 63 not
+// the hot shape (xfe_t76's: a fee token other than pathUSD, a fee payer,
+// an access or authorization list, a virtual recipient, ...), 64 not a
+// transfer or transferWithMemo, 65 its signature, 66 no sender (recovery
+// failed), 67 the account index or token ids full; 70 the fee token's side
+// unread (xe_fee), 71 a cell the state did not answer, 72 a stored fee
+// token preference; the kernel (xe_nb.tl xe_kwhy's codes): 51 a revert,
+// 52-57 invalid (price, gas, time, fee, replay, the ring full), 100 + an
+// XE_SLOW case (106-109 the fee part, 110-115 the call's configs and flags,
+// 116-118 TIP-1060 credits and overflow, 119 gas); 80 after a gas cut (back
+// to the queue), 90 after the segment ended (TL_XE3_ARRIVAL=1).
+const X3_WN = 128;
+const X3_W_OFF = 1;
+const X3_W_CACHE = 2;
+const X3_W_RAW = 60;
+const X3_W_TYPE = 61;
+const X3_W_WALK = 62;
+const X3_W_SHAPE = 63;
+const X3_W_KIND = 64;
+const X3_W_SIG = 65;
+const X3_W_SENDER = 66;
+const X3_W_IDX = 67;
+const X3_W_FEE = 70;
+const X3_W_READ = 71;
+const X3_W_UTOK = 72;
+const X3_W_CUT = 80;
+const X3_W_AFTER = 90;
+var x3_rsn: [u64; 32768];           // per selection position (PR_MAXTX)
+var x3_cand: [u64; 32768];         // the candidates' positions, then the hot segment's
+var x3_rtmp: [u8; 131072];         // the selection's refs while x3_order reorders them (XPP_REFB)
+var x3_lwhy: [u64; 128];           // this proposal's reasons
+var x3_twhy: [u64; 128];           // the run's
 var x3_ready: u64;
 var x3_can: u64;                   // TL_XE3_CANARY
 var x3_accm_p: u64;
@@ -144,7 +191,7 @@ var x3_l_fus: u64;                 // us: fill (the records' completion and the 
 var x3_l_kus: u64;
 var x3_l_eus: u64;
 var x3_l_rus: u64;                 // us: emit's receipts (in x3_l_eus)
-var x3_l_xus: u64;                 // the imports (emit included), then the general segment's
+var x3_l_xus: u64;                 // us: the general segment (x3_done)
 var x3_n_hot: u64;
 var x3_n_gen: u64;
 var x3_n_fill: u64;
@@ -160,6 +207,7 @@ var x3_u_fill: u64;
 var x3_u_k: u64;
 var x3_u_e: u64;
 var x3_u_r: u64;
+var x3_u_x: u64;                   // the executions' us (xe_exec_run's clock)
 var x3_u_g: u64;
 
 // ---- memory --------------------------------------------------------------------
@@ -286,6 +334,10 @@ fn x3_init() -> u64 {
     if xe_getenv(bufaddr(x3_k1), 14) == 1 {
         x3_can = 1;
     }
+    x3_arr = 0;
+    if xe_getenv(bufaddr(x3_k2), 15) == 1 {
+        x3_arr = 1;
+    }
     x3_ep = 0;
     x3_valid = 0;
     x3_rhi = 0;
@@ -298,9 +350,10 @@ fn x3_init() -> u64 {
 // ---- the record --------------------------------------------------------------
 
 // The leader's mark on a record (bits 32-63 of its last word, XR_SEEN_KID,
-// unused by the v0 feed): 0 not looked at, else (hardfork + 1) << 8 |
-// X3_MNOFT when it names no fee token | 1 not the kernel's shape, or 2
-// completed for the kernel under that hardfork.
+// unused by the v0 feed): 0 not looked at, else (hardfork + 1) << 16 | its
+// reason << 8 (x3_why's code when it is not the kernel's shape) | X3_MNOFT
+// when it names no fee token | 1 not the kernel's shape, or 2 completed for
+// the kernel under that hardfork.
 const X3_MNOFT = 16;
 @span(x, XR_SZ) fn x3_mark(x: u64) -> u64 {
     return load64(x + 248) >> 32;
@@ -311,39 +364,54 @@ const X3_MNOFT = 16;
     return 0;
 }
 
-// Positions k0 .. of the selection completed as admission leaves their
-// records for the kernel, XE_KB at a time (once a fork: the mark): the hot
-// shape's fields from one walk of the raw bytes (xfe_t76, whose fee token
-// is pathUSD), the sender when the record has none (the signing hashes in
-// one keccak256_many, one batched recovery: xe_fe.tl's xe_fe_batch_recover),
-// the replay hashes keccak256(signing payload || sender) and seen keys
-// keccak256(replay hash || u(1)) in one keccak256_many each, the account
-// indexes and token columns, flags hot, sender and admitted. Returns how
-// many from k0 on are the kernel's shape, in a row.
+// Record x not the kernel's shape under hardfork hf, for reason why: the
+// reason, marked.
+@span(x, XR_SZ) @pre(why < 256) fn x3_nohot(x: u64, hf: u64, why: u64) -> u64 {
+    x3_set_mark(x, (wadd(hf, 1) << 16) | (why << 8) | 1);
+    return why;
+}
+
+// Selection positions k0 .. k0 + c - 1 (c <= XE_KB, up to n) completed as
+// admission leaves their records for the kernel (once a hardfork: the
+// mark): the hot shape's fields from one walk of the raw bytes (xfe_t76,
+// whose fee token is pathUSD or none), the sender when the record has none
+// (the signing hashes in one keccak256_many, one batched recovery:
+// xe_fe.tl's xe_fe_batch_recover), the replay hashes keccak256(signing
+// payload || sender) and seen keys keccak256(replay hash || u(1)) in one
+// keccak256_many each, the account indexes and token columns, flags hot,
+// sender and admitted. Each position's reason (x3_rsn: 0 the kernel's
+// shape, else x3_why's code) is set; returns c.
 fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
     if k0 >= n || n > PR_MAXTX {
         return 0;
     }
     let c = 0;
     // pass 1: the walks
-    while c < XE_KB && wadd(k0, c) < n fuel XE_KB {
+    while c < XE_KB && wadd(k0, c) < n && wadd(k0, c) < PR_MAXTX fuel XE_KB {
         let ref = xpp_ref(wadd(k0, c));
         x3_sref[c] = ref;
         x3_spn[c] = 0;
         x3_sq[c] = XE_U64;
         let x = xe_src_rec(ref);
         let mk = x3_mark(x);
-        if (mk >> 8) == wadd(hf, 1) {
+        let why = 0;
+        if (mk >> 16) == wadd(hf, 1) {
             if (mk & 15) != 2 {
-                break;
+                why = (mk >> 8) & 255;
+                if why == 0 {
+                    why = X3_W_SHAPE;
+                }
             }
-        } else if x3_walk(c, ref, hf) == 0 {
-            break;
+        } else {
+            why = x3_walk(c, ref, hf);
+        }
+        let p1 = wadd(k0, c);
+        if p1 < PR_MAXTX {
+            x3_rsn[p1] = why;
         }
         c = c + 1;
     }
     // pass 2: the signing hashes of those without a sender
-    let a = x3_kam();
     let m = 0;
     let j = 0;
     while j < c && j < XE_KB fuel XE_KB {
@@ -423,55 +491,52 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
     }
     xe_kmany(m);
     // pass 5: indexes, columns, flags, marks
-    let good = 0;
-    let run = 1;
     let j7 = 0;
     while j7 < c && j7 < XE_KB fuel XE_KB {
         let x7 = xe_src_rec(x3_sref[j7]);
-        if x3_spn[j7] != 0 {
+        let p7 = wadd(k0, j7);
+        if x3_spn[j7] != 0 && p7 < PR_MAXTX {
             let f7 = xr_flags(x7);
-            let si = XI_NONE;
-            if (f7 & XR_F_SENDER) != 0 {
-                si = xi_get(x7 + XR_SENDER);
-            }
-            let ti = xi_get(x7 + XR_TO);
-            let tok = xi_tokid(x7 + XR_TOKEN);
-            let ftk = tok;           // no fee token named: the call's (user_tokens[sender] zero: x3_hot checks it every block)
-            if (x3_mark(x7) & X3_MNOFT) == 0 {
-                ftk = xi_tokid(xi_fixa(XFA_PATH) + 12);
-            }
-            if si < XI_MAX && ti < XI_MAX && tok < XE_NTOK && ftk < XE_NTOK {
-                xr_set_idx(x7, si, ti);
-                xr_set_colf(x7, tok, ftk, f7 | XR_F_ADMIT);
-                x3_set_mark(x7, (wadd(hf, 1) << 8) | (x3_mark(x7) & X3_MNOFT) | 2);
+            if (f7 & XR_F_SENDER) == 0 {
+                x3_rsn[p7] = x3_nohot(x7, hf, X3_W_SENDER);
             } else {
-                run = 0;
+                let si = xi_get(x7 + XR_SENDER);
+                let ti = xi_get(x7 + XR_TO);
+                let tok = xi_tokid(x7 + XR_TOKEN);
+                let ftk = tok;           // no fee token named: the call's (user_tokens[sender] zero: x3_hot checks it every block)
+                if (x3_mark(x7) & X3_MNOFT) == 0 {
+                    ftk = xi_tokid(xi_fixa(XFA_PATH) + 12);
+                }
+                if si < XI_MAX && ti < XI_MAX && tok < XE_NTOK && ftk < XE_NTOK {
+                    xr_set_idx(x7, si, ti);
+                    xr_set_colf(x7, tok, ftk, f7 | XR_F_ADMIT);
+                    x3_set_mark(x7, (wadd(hf, 1) << 16) | (x3_mark(x7) & X3_MNOFT) | 2);
+                    x3_rsn[p7] = 0;
+                } else {
+                    x3_rsn[p7] = x3_nohot(x7, hf, X3_W_IDX);
+                }
             }
-        }
-        if run == 1 {
-            good = wadd(good, 1);
         }
         j7 = j7 + 1;
     }
-    return good;
+    return c;
 }
 
 // Position c's walk: ref's raw bytes through xfe_t76 into the scratch
 // record (a 0x76 naming no fee token taken too: the call's token pays,
 // marked X3_MNOFT), its hot fields copied into ref's record (its v0
 // fields, the sender among them, kept), its signing payload and signature
-// staged in slot c. 1 when it is a hot transfer or transferWithMemo, else
-// 0 (marked not hot).
+// staged in slot c. 0 when it is a hot transfer or transferWithMemo, else
+// x3_why's reason (marked not hot).
 @pre(c < XE_KB) fn x3_walk(c: u64, ref: u64, hf: u64) -> u64 {
     let x = xe_src_rec(ref);
-    x3_set_mark(x, (wadd(hf, 1) << 8) | 1);
     let n = xr_raw_len(x);
     if n < 2 || n > XFE_MAXRAW || n > XSV_RAWC {
-        return 0;
+        return x3_nohot(x, hf, X3_W_RAW);
     }
     let raw = xe_src_raw(ref, n);
     if load8(raw) != 0x76 {
-        return 0;
+        return x3_nohot(x, hf, X3_W_TYPE);
     }
     let t = x3_tmpm();
     let pb = x3_stpb(c);
@@ -479,17 +544,25 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
     let wr = xfe_t76(raw, n, t, pb, x3_stsl(c));
     xfe_okft = 0;
     if wr != 0 {
-        return 0;
+        return x3_nohot(x, hf, X3_W_WALK);
     }
     let tf = xr_flags(t);
     let kind = (tf >> XR_K_SHIFT) & 15;
     let pn = xfe_pn_set;
-    if (tf & XR_F_HOT) == 0 || (kind != XR_K_TRANSFER && kind != XR_K_MEMO) || pn == 0 || pn > XFE_PBS - 20 || xfe_par_set > 1 {
-        return 0;
+    if (tf & XR_F_HOT) == 0 {
+        return x3_nohot(x, hf, X3_W_SHAPE);
     }
+    if kind != XR_K_TRANSFER && kind != XR_K_MEMO {
+        return x3_nohot(x, hf, X3_W_KIND);
+    }
+    if pn == 0 || pn > XFE_PBS - 20 || xfe_par_set > 1 {
+        return x3_nohot(x, hf, X3_W_SIG);
+    }
+    let nf = 0;
     if xfe_noft == 1 {
-        x3_set_mark(x, x3_mark(x) | X3_MNOFT);
+        nf = X3_MNOFT;
     }
+    x3_set_mark(x, (wadd(hf, 1) << 16) | nf);
     store64(x + XR_GAS, load64(t + XR_GAS));
     store64(x + XR_VB, load64(t + XR_VB));
     store64(x + XR_MAXFEE, load64(t + XR_MAXFEE));
@@ -504,7 +577,7 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
     xr_set_colf(x, XR_NOCOL, XR_NOCOL, tf | (xr_flags(x) & XR_F_SENDER));
     x3_spn[c] = pn;
     x3_spar[c] = xfe_par_set;
-    return 1;
+    return 0;
 }
 
 // ---- the reverse map: a balance, receive-policy or user-token slot key -> its account ----
@@ -712,11 +785,33 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
     return 1;
 }
 
-// Account i's cells stale: filled again on its next touch.
-@pre(i < XI_MAX) fn x3_kill(i: u64) -> u64 {
+// Account i's balance cell in token t after journal entry j wrote its slot
+// (the general segment): refreshed in place from the slot record's value
+// now when the cell is cached (no read through the state).
+@pre(t < XE_NTOK && i < XI_MAX) fn x3_bal_sync(t: u64, i: u64, j: u64) -> u64 {
+    if i == xi_fm {
+        return 0;                    // the fee manager's are read every block (xe_fee)
+    }
     let a = x3_ar(i);
-    if load64(a + X3_AFE) != 0 {
-        store64(a + X3_AFE, 0);
+    if load64(a + X3_ABE + 8 * t) != x3_ep {
+        return 0;
+    }
+    let v = x3_s(X3_SV);
+    if xn_jval(j, v) == 0 {
+        return 0;
+    }
+    let lo = bswap(load64(v + 24));
+    let hi = bswap(load64(v + 16));
+    if (load64(v) | load64(v + 8)) != 0 {
+        lo = 0;
+        hi = 0;
+        let f = xe_flg(i);
+        store8(f, load8(f) | XF_WIDE);
+    }
+    let c = xe_cell(t, i);
+    if load64(c) != lo || load64(c + 8) != hi {
+        store64(c, lo);
+        store64(c + 8, hi);
         x3_l_inv = wadd(x3_l_inv, 1);
     }
     return 0;
@@ -1102,6 +1197,11 @@ fn x3_keys(h: u64) -> u64 {
     x3_l_eus = 0;
     x3_l_rus = 0;
     x3_l_xus = 0;
+    let c0 = 0;
+    while c0 < X3_WN fuel X3_WN {
+        x3_lwhy[c0] = 0;
+        c0 = c0 + 1;
+    }
     if xe_mode != 3 {
         return 0;
     }
@@ -1113,58 +1213,60 @@ fn x3_keys(h: u64) -> u64 {
     }
     x3_valid = 0;                    // the arenas change from here until a seal
     let n = xpp_n;
-    if n > PR_MAXTX || imp_px_w != 0 || imp_pa_on != 0 {
-        return 0;                    // (TL_PAR workers would read the state before the segment's writes)
+    if n == 0 || n > PR_MAXTX {
+        return 0;
     }
     let t0 = imp_now_us();
     let ts = ts_ms / 1000;
     let hf = imp_hf_at(ts);
     let fk = na_tempo(hf);
+    if imp_px_w != 0 || imp_pa_on != 0 || fk < Fork.T12 || fk > Fork.T15 || gas_zone != 0 || hf >= 4294967296 {
+        // (TL_PAR workers would read the state before the segment's writes)
+        x3_lwhy[X3_W_OFF] = n;
+        return 0;
+    }
+    if fk != x3_fk {
+        ok = 0;                      // the facts depend on the fork (T14's root-key retirement)
+        x3_fk = fk;
+    }
+    gas_set_fork(FORK_OSAKA, fk);
+    xe_fe_cfg(imp_chain, gp(GP_TX), gp(GP_TX_DATA_ZERO), gp(GP_TX_FLOOR_PER_TOKEN), HD_EXP_GAS);
+    x3_blk(ts);
+    x3_ser = wadd(x3_ser, 1);
+    x3_dn = 0;
+    let t = 0;
+    while t < 4 fuel 4 {
+        x3_fu[t] = 0;
+        t = t + 1;
+    }
+    // the records, every position (x3_rsn: 0 the kernel's shape)
+    let k = 0;
+    let step = 0;
+    while step < 129 && k < n fuel 129 {
+        step = step + 1;
+        let c = x3_prep(k, n, hf);
+        if c == 0 {
+            break;
+        }
+        k = wadd(k, c);
+    }
+    // their tokens' configs and fee sides (once a block)
     let m = 0;
-    if n > 0 && fk >= Fork.T12 && fk <= Fork.T15 && gas_zone == 0 && hf < 4294967296 {
-        if fk != x3_fk {
-            ok = 0;                  // the facts depend on the fork (T14's root-key retirement)
-            x3_fk = fk;
-        }
-        gas_set_fork(FORK_OSAKA, fk);
-        xe_fe_cfg(imp_chain, gp(GP_TX), gp(GP_TX_DATA_ZERO), gp(GP_TX_FLOOR_PER_TOKEN), HD_EXP_GAS);
-        x3_blk(ts);
-        x3_ser = wadd(x3_ser, 1);
-        x3_dn = 0;
-        let t = 0;
-        while t < 4 fuel 4 {
-            x3_fu[t] = 0;
-            t = t + 1;
-        }
-        let more = 1;
-        let step = 0;
-        while step < 129 && m < n && m < PR_MAXTX && more == 1 fuel 129 {
-            step = step + 1;
-            let g = x3_prep(m, n, hf);
-            let e = wadd(m, g);
-            if g < XE_KB {
-                more = 0;
-            }
-            let u = 0;
-            while u < XE_KB && m < e && m < PR_MAXTX fuel XE_KB {
-                u = u + 1;
-                let xc = x3_rec(m);
-                let tok = xr_token_col(xc);
-                let ftk = xr_fee_col(xc);
-                if tok >= XE_NTOK || ftk >= XE_NTOK {
-                    more = 0;
-                    break;
-                }
-                if x3_toks(tok, ftk) == 0 {
-                    more = 0;
-                    break;
-                }
-                m = m + 1;
-            }
-            if g == 0 {
-                more = 0;
+    let i = 0;
+    while i < n && i < PR_MAXTX fuel PR_MAXTX {
+        if x3_rsn[i] == 0 {
+            let xc = x3_rec(i);
+            let tok = xr_token_col(xc);
+            let ftk = xr_fee_col(xc);
+            if tok >= XE_NTOK || ftk >= XE_NTOK {
+                x3_rsn[i] = X3_W_IDX;
+            } else if x3_toks(tok, ftk) == 0 {
+                x3_rsn[i] = X3_W_FEE;
+            } else {
+                m = wadd(m, 1);
             }
         }
+        i = i + 1;
     }
     x3_l_pus = wsub(imp_now_us(), t0);
     if m > 0 && ok == 0 {
@@ -1174,40 +1276,66 @@ fn x3_keys(h: u64) -> u64 {
         // (never: the cache follows the node's ring) dropped and filled again
         ok = x3_drop();
     }
-    if ok == 0 {
+    if ok == 0 || m == 0 {
+        // no hot segment: the seam runs every transaction in arrival order
+        let i0 = 0;
+        while i0 < n && i0 < PR_MAXTX fuel PR_MAXTX {
+            let w0 = x3_rsn[i0];
+            if w0 == 0 {
+                w0 = X3_W_CACHE;
+            }
+            x3_why(w0);
+            i0 = i0 + 1;
+        }
         x3_l_fus = wsub(imp_now_us(), t0);
-        return 0;                    // no cache this proposal: the seam runs every transaction
+        return 0;
     }
     x3_live = 1;
-    // the cold cells
-    let i = 0;
-    while i < m && i < PR_MAXTX fuel PR_MAXTX {
-        let r = x3_rec(i);
-        let s = xr_sender_idx(r);
-        let d = xr_recip_idx(r);
-        let tk = xr_token_col(r);
-        let fc = xr_fee_col(r);
-        if s >= XI_MAX || d >= XI_MAX || tk >= XE_NTOK || fc >= XE_NTOK {
-            break;
+    // the cold cells of each candidate; with TL_XE3_ARRIVAL=1 only the
+    // leading run (the rest X3_W_AFTER)
+    let stop = 0;
+    let nc = 0;
+    let i1 = 0;
+    while i1 < n && i1 < PR_MAXTX fuel PR_MAXTX {
+        if x3_rsn[i1] == 0 && stop == 1 {
+            x3_rsn[i1] = X3_W_AFTER;
         }
-        if x3_acc(s) == 0 || x3_acc(d) == 0 {
-            break;
+        if x3_rsn[i1] == 0 {
+            let r = x3_rec(i1);
+            let s = xr_sender_idx(r);
+            let d = xr_recip_idx(r);
+            let tk = xr_token_col(r);
+            let fc = xr_fee_col(r);
+            let w = 0;
+            if s >= XI_MAX || d >= XI_MAX || tk >= XE_NTOK || fc >= XE_NTOK {
+                w = X3_W_IDX;
+            } else if x3_acc(s) == 0 || x3_acc(d) == 0 {
+                w = X3_W_READ;
+            } else if (x3_mark(r) & X3_MNOFT) != 0 && x3_utok(s) == 0 {
+                w = X3_W_UTOK;           // a stored fee token preference: the generic path's
+            } else if x3_bal(fc, s) == 0 || x3_bal(tk, s) == 0 || x3_bal(tk, d) == 0 {
+                w = X3_W_READ;
+            }
+            x3_rsn[i1] = w;
+            if w == 0 && nc < PR_MAXTX {
+                x3_cand[nc] = i1;
+                nc = wadd(nc, 1);
+            }
         }
-        if (x3_mark(r) & X3_MNOFT) != 0 && x3_utok(s) == 0 {
-            break;                   // a stored fee token preference: the generic path's
+        if x3_rsn[i1] != 0 && x3_arr == 1 {
+            stop = 1;
         }
-        if x3_bal(fc, s) == 0 || x3_bal(tk, s) == 0 || x3_bal(tk, d) == 0 {
-            break;
-        }
-        i = i + 1;
+        i1 = i1 + 1;
     }
-    m = i;
-    x3_m = m;
+    x3_m = nc;
     let t1 = imp_now_us();
-    // the kernel: block order, until the first that is not a plain success
-    // or whose gas limit no longer fits (imp_execute1's gas cut)
+    // the kernel over the candidates in selection order; one it does not
+    // run to a plain success (XE_SLOW, invalid, a revert, undone) goes to
+    // the general segment, the next runs (TL_XE3_ARRIVAL=1: the segment
+    // ends there); a gas limit that no longer fits ends the block
+    // (imp_execute1's gas cut: the rest back to the queue)
     let mm = xe_mm();
-    let w = xe_wsm();
+    let wsb = xe_wsm();
     let gl = imp_p_gas_limit;
     let shared = gl / 10;
     if hf >= HF_T4 {
@@ -1216,71 +1344,96 @@ fn x3_keys(h: u64) -> u64 {
     let left = wsub(gl, shared);
     x3_ptr0 = load64(xe_misc() + XM_PTR);
     let gas = 0;
-    let k = 0;
-    while k < m && k < PR_MAXTX fuel PR_MAXTX {
-        let r2 = x3_rec(k);
-        if load64(r2 + XR_GAS) > left {
-            x3_cut = 1;
-            break;
-        }
-        let j1 = k + 8;
-        if j1 < m {
-            xe_pf_tx(mm, x3_rec(j1));
-        }
-        let j2 = k + 24;
-        if j2 < m {
-            xe_pf_rec(x3_rec(j2));
-        }
-        let p = load64(xe_misc() + XM_PTR);
-        if p >= XE_RN {
-            rt_fatal(92);
+    let h = 0;
+    let j = 0;
+    stop = 0;
+    while j < nc && j < PR_MAXTX && h <= j fuel PR_MAXTX {
+        let pk = x3_cand[j];
+        if pk >= PR_MAXTX {
+            rt_fatal(98);
             return 0;
         }
-        let pq = p + 8;
-        if pq >= XE_RN {
-            pq = pq - XE_RN;
-        }
-        if pq < XE_RN {
-            xe_pf_ring(mm, pq);
-        }
-        let x = x3_tsp(k);
-        hd_copy(x + X3_TOLD, xe_ring(p), 32);
-        store64(x + X3_TEXP, load64(mem_sl(mm, XE_BYTES, XE_EXP + 8 * p, 8)));
-        store64(x + X3_TPOS, p);
-        let c = x3_cell(k);
-        xe_tx1(mm, r2, c, w, 0);
-        let st = load64(c) & 255;
-        if st != XE_OK {
-            if st == XE_REVERT {
-                x3_n_rev = wadd(x3_n_rev, 1);
-                if x3_undo(r2, c, w, x) == 0 {
-                    x3_live = 0;     // the arenas are not the node's: dropped next time
-                    return 0;
+        let r2 = x3_rec(pk);
+        if x3_cut == 1 {
+            x3_rsn[pk] = X3_W_CUT;
+        } else if stop == 1 {
+            x3_rsn[pk] = X3_W_AFTER;
+        } else if load64(r2 + XR_GAS) > left {
+            x3_cut = 1;
+            x3_rsn[pk] = X3_W_CUT;
+        } else {
+            let j1 = wadd(j, 8);
+            if j1 < nc && j1 < PR_MAXTX && x3_cand[j1] < PR_MAXTX {
+                xe_pf_tx(mm, x3_rec(x3_cand[j1]));
+            }
+            let j2 = wadd(j, 24);
+            if j2 < nc && j2 < PR_MAXTX && x3_cand[j2] < PR_MAXTX {
+                xe_pf_rec(x3_rec(x3_cand[j2]));
+            }
+            let p = load64(xe_misc() + XM_PTR);
+            if p >= XE_RN {
+                rt_fatal(92);
+                return 0;
+            }
+            let pq = p + 8;
+            if pq >= XE_RN {
+                pq = pq - XE_RN;
+            }
+            if pq < XE_RN {
+                xe_pf_ring(mm, pq);
+            }
+            let x = x3_tsp(h);
+            hd_copy(x + X3_TOLD, xe_ring(p), 32);
+            store64(x + X3_TEXP, load64(mem_sl(mm, XE_BYTES, XE_EXP + 8 * p, 8)));
+            store64(x + X3_TPOS, p);
+            let cl = x3_cell(h);
+            xe_tx1(mm, r2, cl, wsb, 0);
+            let cw = load64(cl);
+            let st = cw & 255;
+            if st != XE_OK {
+                if st == XE_REVERT {
+                    x3_n_rev = wadd(x3_n_rev, 1);
+                    if x3_undo(r2, cl, wsb, x) == 0 {
+                        x3_live = 0;     // the arenas are not the node's: dropped next time
+                        let i9 = 0;
+                        while i9 < n && i9 < PR_MAXTX fuel PR_MAXTX {
+                            x3_why(X3_W_CACHE);
+                            i9 = i9 + 1;
+                        }
+                        return 0;
+                    }
                 }
+                x3_rsn[pk] = x3_kwhy(r2, st, cw >> 8);
+                if x3_arr == 1 {
+                    stop = 1;
+                }
+            } else {
+                let used = cw >> 8;
+                left = wsub(left, used);
+                gas = wadd(gas, used);
+                let s2 = xr_sender_idx(r2);
+                let d2 = xr_recip_idx(r2);
+                let tk2 = xr_token_col(r2);
+                let fc2 = xr_fee_col(r2);
+                if s2 < XI_MAX && d2 < XI_MAX && tk2 < XE_NTOK && fc2 < XE_NTOK {
+                    x3_dirty(fc2, s2);
+                    x3_dirty(tk2, d2);
+                    if tk2 != fc2 {
+                        x3_dirty(tk2, s2);
+                    }
+                    x3_fu[fc2] = 1;
+                }
+                if h < PR_MAXTX {
+                    x3_cand[h] = pk;     // (h <= j: a candidate already taken)
+                }
+                h = wadd(h, 1);
             }
-            break;
         }
-        let used = load64(c) >> 8;
-        left = wsub(left, used);
-        gas = wadd(gas, used);
-        let s2 = xr_sender_idx(r2);
-        let d2 = xr_recip_idx(r2);
-        let tk2 = xr_token_col(r2);
-        let fc2 = xr_fee_col(r2);
-        if s2 < XI_MAX && d2 < XI_MAX && tk2 < XE_NTOK && fc2 < XE_NTOK {
-            x3_dirty(fc2, s2);
-            x3_dirty(tk2, d2);
-            if tk2 != fc2 {
-                x3_dirty(tk2, s2);
-            }
-            x3_fu[fc2] = 1;
-        }
-        k = k + 1;
+        j = j + 1;
     }
-    let h = k;
-    if xe_can == 1 && h > 0 {
+    if xe_can == 1 && h > 0 && x3_cand[0] < PR_MAXTX {
         // TL_XE_CANARY: the first recipient's balance one higher
-        let r3 = x3_rec(0);
+        let r3 = x3_rec(x3_cand[0]);
         let ti = xr_recip_idx(r3);
         let tok3 = xr_token_col(r3);
         if ti < XE_MAXA && tok3 < XE_NTOK {
@@ -1300,22 +1453,13 @@ fn x3_keys(h: u64) -> u64 {
             x3_rhi = x3_ptr1;
         }
     }
+    // the block: [the hot segment][the rest in selection order]; after a
+    // gas cut the hot segment alone, the rest back to the queue's head
+    x3_order(n);
     let q = 0;
     while q < h && q < PR_MAXTX fuel PR_MAXTX {
         xpp_res[q] = 1 | (((load64(x3_cell(q)) >> 8) & X3_U32) << 32);
         q = q + 1;
-    }
-    if x3_cut == 1 {
-        // the block ends here, as the import's gas cut: the rest back to
-        // the queue's head, last first
-        let z = n;
-        while z > h fuel PR_MAXTX {
-            z = z - 1;
-            xe_src_requeue(xpp_ref(z));
-            xpp_l_cut = wadd(xpp_l_cut, 1);
-        }
-        xpp_n = h;
-        x3_n_cut = wadd(x3_n_cut, 1);
     }
     x3_keys(h);
     let t2 = imp_now_us();
@@ -1331,6 +1475,105 @@ fn x3_keys(h: u64) -> u64 {
     }
     x3_n_fill = wadd(x3_n_fill, x3_l_fill);
     return h;
+}
+
+// The selection's n refs reordered as the block runs them: the positions
+// whose x3_rsn is 0 (the kernel ran them, in that order: x3_cand) first,
+// then the others in selection order, each counted in x3_why; after a gas
+// cut (x3_cut) the others go back to the queue's head instead, last first.
+fn x3_order(n: u64) -> u64 {
+    let h = x3_h;
+    if n > PR_MAXTX || h > n {
+        rt_fatal(98);
+        return 0;
+    }
+    let rb = bufaddr(xpp_refs);
+    let tb = bufaddr(x3_rtmp);
+    mem_copy(tb, rb, wmul(n, 4));
+    let o = 0;
+    while o < h && o < PR_MAXTX fuel PR_MAXTX {
+        let pk = x3_cand[o];
+        if pk >= n {
+            rt_fatal(98);
+            return 0;
+        }
+        xe_st32(mem_sl(rb, XPP_REFB, wmul(o, 4), 4), xe_ld32(mem_sl(tb, XPP_REFB, wmul(pk, 4), 4)));
+        o = o + 1;
+    }
+    if x3_cut == 1 {
+        let z = n;
+        while z > 0 && z <= PR_MAXTX fuel PR_MAXTX {
+            z = z - 1;
+            if x3_rsn[z] != 0 {
+                x3_why(x3_rsn[z]);
+                xe_src_requeue(xe_ld32(mem_sl(tb, XPP_REFB, wmul(z, 4), 4)));
+                xpp_l_cut = wadd(xpp_l_cut, 1);
+            }
+        }
+        xpp_n = h;
+        x3_n_cut = wadd(x3_n_cut, 1);
+        return 0;
+    }
+    let i = 0;
+    while i < n && i < PR_MAXTX && o < n fuel PR_MAXTX {
+        if x3_rsn[i] != 0 {
+            x3_why(x3_rsn[i]);
+            xe_st32(mem_sl(rb, XPP_REFB, wmul(o, 4), 4), xe_ld32(mem_sl(tb, XPP_REFB, wmul(i, 4), 4)));
+            o = wadd(o, 1);
+        }
+        i = i + 1;
+    }
+    if o != n {
+        rt_fatal(98);                // every ref placed once
+    }
+    return 0;
+}
+
+// The x3_why reason of a kernel status st (with its XE_SLOW case sub, the
+// record's cases 1, 6 and 10 resolved as xe_nb.tl xe_slow_case does).
+@span(r, XR_SZ) fn x3_kwhy(r: u64, st: u64, sub: u64) -> u64 {
+    let c = sub;
+    if st == XE_SLOW && (sub == 1 || sub == 6 || sub == 10) {
+        let a0 = load64(r + XR_IDX);
+        let s = a0 & 4294967295;
+        let d = a0 >> 32;
+        let a1 = load64(r + XR_COLF);
+        let tok = a1 & 65535;
+        let ftk = (a1 >> 16) & 65535;
+        let xf = a1 >> 32;
+        if sub == 1 {
+            c = xe_slow_rec(s, d, tok, ftk, xf, (xf >> XR_K_SHIFT) & 15);
+        } else if s < XE_MAXA && d < XE_MAXA && tok < XE_NTOK && ftk < XE_NTOK {
+            let mi = xe_misc();
+            let fs = load8(xe_flg(s));
+            if sub == 10 {
+                c = xe_slow_xfer(load64(mi + XM_CFG + 8 * tok), load8(xe_flg(d)), fs);
+            } else {
+                let gl = load64(r + XR_GAS);
+                let maxf = load64(r + XR_MAXFEE);
+                let prio = load64(r + XR_PRIO);
+                let bf = load64(mi + XM_BASEFEE);
+                let price = maxf;
+                if prio <= maxf && bf <= maxf - prio {
+                    price = bf + prio;
+                }
+                c = xe_slow_fee(xe_spend(gl, maxf), xe_spend(gl, price), load64(mi + XM_CFG + 8 * ftk), fs);
+            }
+        }
+    }
+    let w = xe_kwhy(st, c);
+    if w >= X3_WN {
+        return X3_W_SHAPE;
+    }
+    return w;
+}
+
+// One more transaction of the proposal's x3_why for reason w.
+fn x3_why(w: u64) -> u64 {
+    if w < X3_WN {
+        x3_lwhy[w] = wadd(x3_lwhy[w], 1);
+    }
+    return 0;
 }
 
 // The hot transactions ahead of the general segment (xe_pipe.tl assembles
@@ -1355,7 +1598,6 @@ fn x3_arm_on() -> u64 {
 fn x3_arm_off(us: u64) -> u64 {
     x3_arm = 0;
     x3_hb = 0;
-    x3_l_xus = wadd(x3_l_xus, us);
     return 0;
 }
 
@@ -1620,7 +1862,7 @@ fn x3_put_nonce(h: u64) -> u64 {
         imp_lanes_tx(1, g);
         if imp_keep == 1 {
             imp_gas_sum = cum;
-            x3_keep(i);
+            imp_keep_tx(i);
         }
         i = i + 1;
     }
@@ -1630,10 +1872,6 @@ fn x3_put_nonce(h: u64) -> u64 {
     x3_l_eus = wadd(x3_l_eus, wsub(t2, t0));
     x3_l_rus = wadd(x3_l_rus, wsub(t2, t1));
     return h;
-}
-
-@trusted("node/import.tl's imp_keep_tx (@legacy): the RPC's kept receipt k from if_success, imp_gas_sum, if_gas_used, if_logs and if_logs_len, which x3_tail set together; halts for k >= IMP_MAX_TX") fn x3_keep(k: u64) -> u64 {
-    return imp_keep_tx(k);
 }
 
 // The receipts xe_hot_put put ahead of the import's own (its kept receipt
@@ -1659,30 +1897,83 @@ fn x3_inv() -> u64 {
         if kind == 1 {
             let i = x3_find(a);
             if i < XI_MAX {
-                x3_kill(i);
+                x3_facts_sync(i, j);
             }
         } else if kind == 2 {
-            let hit = 0;
-            if hd_eqs(a, reg, 20) == 1 || hd_eqs(a, fma, 20) == 1 {
-                hit = 1;
-            } else {
-                let t = 0;
-                while t < XE_NTOK && hit == 0 fuel XE_NTOK {
-                    let tr = xi_trec(t);
-                    if load64(tr + XT_USED) == 1 && hd_eqs(a, tr + 12, 20) == 1 {
-                        hit = 1;
+            let i2 = x3_rm_find(k);
+            if i2 < XI_MAX {
+                let r = xi_rec(i2);
+                let ar = x3_ar(i2);
+                if xe_eq32(r + XA_BKEY, k) == 1 {
+                    let t = 0;
+                    while t < XE_NTOK fuel XE_NTOK {
+                        let tr = xi_trec(t);
+                        if load64(tr + XT_USED) == 1 && hd_eqs(a, tr + 12, 20) == 1 {
+                            x3_bal_sync(t, i2, j);
+                        }
+                        t = t + 1;
                     }
-                    t = t + 1;
-                }
-            }
-            if hit == 1 {
-                let i2 = x3_rm_find(k);
-                if i2 < XI_MAX {
-                    x3_kill(i2);
+                } else if xe_eq32(r + XA_PKEY, k) == 1 && hd_eqs(a, reg, 20) == 1 {
+                    if load64(ar + X3_AFE) == x3_ep && (load64(r + XA_SFL) & 255) == 0 {
+                        let v = x3_s(X3_SV);
+                        if xn_jval(j, v) == 1 {
+                            let f = xe_flg(i2);
+                            let o = load8(f);
+                            let nf = o & (255 - XF_POLICY);
+                            if load8(v + 31) != 0 {
+                                nf = nf | XF_POLICY;
+                            }
+                            if nf != o {
+                                store8(f, nf);
+                                x3_l_inv = wadd(x3_l_inv, 1);
+                            }
+                        }
+                    }
+                } else if xe_eq32(r + XA_UKEY, k) == 1 && hd_eqs(a, fma, 20) == 1 {
+                    if load64(ar + X3_AUE) == x3_ep {
+                        let v2 = x3_s(X3_SV);
+                        if xn_jval(j, v2) == 1 {
+                            let nz = 1 - xe_w32z(v2);
+                            if nz != load64(ar + X3_AUN) {
+                                store64(ar + X3_AUN, nz);
+                                x3_l_inv = wadd(x3_l_inv, 1);
+                            }
+                        }
+                    }
                 }
             }
         }
         j = j + 1;
+    }
+    return 0;
+}
+
+// Account i's facts after journal entry j wrote its record: its flags
+// byte's XF_SLOW from the record as it is now (code, an existing account
+// with nonce 0, from T14 a configuration commitment: x3_acc's rule), its
+// XF_POLICY and XF_WIDE kept.
+@pre(i < XI_MAX) fn x3_facts_sync(i: u64, j: u64) -> u64 {
+    let a = x3_ar(i);
+    if load64(a + X3_AFE) != x3_ep || (load64(xi_rec(i) + XA_SFL) & 255) != 0 {
+        return 0;
+    }
+    let v = xn_jacct(j);
+    if v == XE_U64 {
+        return 0;
+    }
+    let slow = 0;
+    if (v & 2) != 0 || (v & 5) == 5 {
+        slow = XF_SLOW;
+    }
+    if x3_fk >= Fork.T14 && (v & 8) != 0 {
+        slow = XF_SLOW;
+    }
+    let f = xe_flg(i);
+    let o = load8(f);
+    let nf = (o & (XF_POLICY | XF_WIDE)) | slow;
+    if nf != o {
+        store8(f, nf);
+        x3_l_inv = wadd(x3_l_inv, 1);
     }
     return 0;
 }
@@ -1699,7 +1990,6 @@ fn x3_after(ok: u64) -> u64 {
         x3_live = 0;
         return 0;
     }
-    let t0 = imp_now_us();
     let np = x3_node_ptr();
     let p = load64(xe_misc() + XM_PTR);
     if np >= XE_RN || p >= XE_RN {
@@ -1723,11 +2013,25 @@ fn x3_after(ok: u64) -> u64 {
         x3_inv();
     }
     x3_n_inv = wadd(x3_n_inv, x3_l_inv);
-    let g = wsub(x3_l_xus, x3_l_eus);
-    x3_l_xus = wadd(g, wsub(imp_now_us(), t0));    // the general segment's, with this
+    return 0;
+}
+
+// The execution took exe us in all (xe_pipe.tl xe_exec_run's clock): the
+// general segment's time is what the hot segment's phases (records and
+// fill, kernel, emit) and the block's roots (the P line's root_us, every
+// execution's) leave of it.
+fn x3_done(exe: u64) -> u64 {
+    if xe_mode != 3 {
+        return 0;
+    }
+    x3_l_xus = wsub(wsub(wsub(wsub(exe, x3_l_fus), x3_l_kus), x3_l_eus), pr_stg[PR_G_ROOT]);
+    if x3_l_xus > exe {
+        x3_l_xus = 0;
+    }
     x3_u_e = wadd(x3_u_e, x3_l_eus);
     x3_u_r = wadd(x3_u_r, x3_l_rus);
     x3_u_g = wadd(x3_u_g, x3_l_xus);
+    x3_u_x = wadd(x3_u_x, exe);
     return 0;
 }
 
@@ -1736,8 +2040,15 @@ fn x3_after(ok: u64) -> u64 {
     if x3_live == 1 && ok == 1 {
         mem_copy(bufaddr(x3_tag), out, 32);
         x3_valid = 1;
-        x3_l_gen = wsub(xpp_n, x3_h);
+    }
+    if xe_mode == 3 && ok == 1 {
+        x3_l_gen = wsub(xpp_n, x3_base());
         x3_n_gen = wadd(x3_n_gen, x3_l_gen);
+        let c = 0;
+        while c < X3_WN fuel X3_WN {
+            x3_twhy[c] = wadd(x3_twhy[c], x3_lwhy[c]);
+            c = c + 1;
+        }
     }
     x3_live = 0;
     return 0;
@@ -1767,11 +2078,15 @@ fn x3_kv(k: u64, v: u64) -> u64 {
 }
 
 // The XP line's (the last proposal): hot and general transactions, cells
-// filled, accounts invalidated, ring slots caught up, cache drops (total),
-// reverts undone (total), and L's ns a transaction in each phase: fill (the
-// records' completion and the cold cells) and kernel a hot transaction,
-// emit (the segment's writes and receipts) a hot transaction, general (the
-// import less emit, with the cache's catch-up) a general one.
+// filled from the node state, cells the general segment changed (refreshed
+// in place), ring slots caught up, cache drops (total), reverts undone
+// (total), the gas cut, and L's ns a transaction in each phase, from
+// xe_exec_run's clock: fill (the records' completion and the cold cells; of
+// it x3_prep_ns the records') and kernel (with the segment's keys) a hot
+// transaction, emit (the segment's writes and receipts; of it x3_rcpt_ns
+// the receipts) a hot transaction, general (the execution less those
+// three and the roots) a general one; then x3_why, why each of the rest
+// did not run hot.
 fn x3_summary() -> u64 {
     if xe_mode != 3 {
         return 0;
@@ -1792,6 +2107,42 @@ fn x3_summary() -> u64 {
     x3_kv(11, xe_per(x3_l_xus, 1000, g));
     x3_kv(12, xe_per(x3_l_pus, 1000, h));
     x3_kv(13, xe_per(x3_l_rus, 1000, h));
+    x3_wprint(0);
+    return 0;
+}
+
+// " x3_why=<reason>:<count>,..." of the proposal (t 0) or the run (t 1),
+// "-" when every transaction ran hot.
+fn x3_wprint(t: u64) -> u64 {
+    put(' ');
+    put('x');
+    put('3');
+    put('_');
+    put('w');
+    put('h');
+    put('y');
+    put('=');
+    let any = 0;
+    let c = 0;
+    while c < X3_WN fuel X3_WN {
+        let v = x3_lwhy[c];
+        if t == 1 {
+            v = x3_twhy[c];
+        }
+        if v != 0 {
+            if any == 1 {
+                put(',');
+            }
+            put_num(c);
+            put(':');
+            put_num(v);
+            any = 1;
+        }
+        c = c + 1;
+    }
+    if any == 0 {
+        put('-');
+    }
     return 0;
 }
 
@@ -1817,5 +2168,6 @@ fn x3_result() -> u64 {
     x3_kv(12, xe_per(x3_u_prep, 1000, h));
     x3_kv(13, xe_per(x3_u_r, 1000, h));
     x3_kv(14, x3_n_blk);
+    x3_wprint(1);
     return 0;
 }
