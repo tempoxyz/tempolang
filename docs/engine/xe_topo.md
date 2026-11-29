@@ -72,25 +72,25 @@ The serial item to watch is L touching ~25 lines per transaction to move write s
 
 ## 4. tl vs the floor
 
-xq_ at 19e1a3bd (run pieces xq_wbase/xq_rbase/xq_putn, XQ_O_NT), bench box, tl, ns per record, batch 256 unless noted:
+Bench box, N=3, b=256, ns per record, at 4ebddfc8 (the seeds after the instruction-selection change), with the C floor (scripts/engine/xe_sys.c) beside it:
 
-| Ring | Same CCD (0:1) plain / NT | Across CCDs (0:6) plain / NT |
-|---|---|---|
-| 4 B refs | 1.87 / 2.21 | 7.09 / 2.25 |
-| 64 B | 30.1 / 7.0 | 132 / 7.3 |
-| 256 B (XR) | 65.4 / 24.7 | 495 / 24.8 |
-| arena 100-600 B (b=64) | 61 / 106 | 666 / 134 |
-| arena 1000-3840 B (b=64) | 186 / 306 | 4261 / 331 |
+| Ring | Same CCD (0:1) plain / NT | C plain / NT | Across CCDs (0:6) plain / NT | C plain / NT |
+|---|---|---|---|---|
+| 4 B refs | 1.81 / 2.09 | 1.72 / 4.96 | 6.99 / 2.13 | 5.81 / 4.94 |
+| 64 B | 6.93 / 5.24 | 6.80 / 3.73 | 27.9 / 5.26 | 27.3 / 3.72 |
+| 256 B (XR) | 20.0 / 18.2 | 22.0 / 12.0 | 104 / 18.2 | 103 / 12.1 |
 
-One process, both ends (the API and copy cost alone): 64 B 7.7, 256 B 28.3, 4 B 1.7. NT across CCDs is now at or under the C floor's plain in-CCD figures, 18-20x faster than plain. At dd6bc7ad, before the run pieces, the per-entry API was 4-5x C (64 B 33 ns in a CCD); the pieces removed that.
+One process, both ends (the API and copy cost alone): 4 B 1.5, 64 B 4.8, 256 B 17.0.
 
-Rules as of today:
-- XQ_O_NT on every ring of 64 B entries or more whose ends sit on different L3s (xn_qnew does it from the table), and on the arena across CCDs.
-- Inside a CCD, plain stores should win (C: 2.7 vs 4.2 ns at 64 B), but tl's plain cross-process path is 30 ns at 64 B against 7.7 for the same code in one process. So something coherence-related is left in the plain path. Under investigation. Until it's fixed, in-CCD 64 B+ rings also run faster with NT; small refs and the in-CCD arena stay plain.
+tl's plain stores are now at the C floor. At 19e1a3bd the same runs cost 30.1 ns (64 B) and 71 ns (256 B) within a CCD, and 132 / 498 across CCDs. The cause was the old seed's expression temporaries: one stack store between payload stores. A C probe on the box (scripts/engine/xe_rfo.c) writing lines the consumer's core holds costs 6.6 ns a line with no extra store, and 30.0 with one stack store per data store (28.2 with prefetchw). The store sequence breaks up, so each line goes out half written. The newer seeds keep temporaries in registers, which removed it. prefetchw of a reservation helps only 4 B rings (1.79 -> 1.24 within a CCD, 7.1 -> 3.8 across) and slows 64 and 256 B rings, so it is not used.
+
+Rules:
+- XQ_O_NT on every ring of 64 B entries or more whose ends sit on different L3s (xn_qnew does it from the table), and on the arena across CCDs: 5-6x for 64 and 256 B records.
+- Inside a CCD, use plain stores for 4 B rings and the arena. For 64 B and 256 B rings, NT is slightly faster in tl (5.2 vs 6.9, 18.2 vs 20.0), so either works.
 - Barrier and wake are at the C floor (section 1).
-- Compiler requests, routed: guaranteed emission of every load and store (no hoisting out of spin loops), inline fence/pause/rdtsc, inlining of small @total accessors, load32/store32, store64_nt + sfence, register allocation across unrolled store64 runs, and two checker issues (fixed on a compiler branch).
+- What's left against C is the NT copy itself (64 B NT 5.2 vs 3.7, 256 B 18.2 vs 12.0): xo_ntcpy is a call2 into a JIT page per piece. It goes away with the compiler's store64_nt builtin.
 
-Budgets these numbers support (per batch, payload excluded): publish or release <= 1 index line + 1 fence (~50 ns); per 64 B entry <= 8 ns with NT across CCDs. The xq_ and xn_ hot functions get @insns at their static bounds, then ratchet toward these.
+Budgets these numbers support (per batch, payload excluded): publish or release <= 1 index line + 1 fence (~50 ns); per 64 B entry <= 8 ns with NT across CCDs. The xq_ and xn_ hot functions carry @insns at tl0c's static bounds; those that reach the JIT stubs wait for their @jit bounds.
 
 ## 5. io_uring on the network path
 
