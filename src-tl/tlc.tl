@@ -267,19 +267,30 @@ fn tlc_f(off: u64) -> u64 {
         put_src(la_s[lq], la_e[lq]);
         return 0;
     }
-    if k == 3 {
+    if k == 3 || k == 4 || k == 13 || k == 14 {
+        // A scalar or cell read; 13 and 14 read the pre-state (parse.tl
+        // add_expr, in old() or a when condition), as written: old(x)
+        // inside old(), x in a when condition.
+        let old = (k == 13 || k == 14) && e_old[id] != 0;
+        if old {
+            put('o');
+            put('l');
+            put('d');
+            put('(');
+        }
         tlc_put_st(e_a[id]);
-        return 0;
-    }
-    if k == 4 {
-        tlc_put_st(e_a[id]);
-        put('[');
-        put_keyref(op, e_b[id]);
-        put(']');
-        if e_c[id] != NO_KEY {
+        if k == 4 || k == 14 {
             put('[');
-            put_keyref(op, e_c[id]);
+            put_keyref(op, e_b[id]);
             put(']');
+            if e_c[id] != NO_KEY {
+                put('[');
+                put_keyref(op, e_c[id]);
+                put(']');
+            }
+        }
+        if old {
+            put(')');
         }
         return 0;
     }
