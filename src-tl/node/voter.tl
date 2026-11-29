@@ -249,6 +249,7 @@ var vt_ds_us: u64;          // the last vt_settle's time
 var vt_ds_gap: u64;         // its start less the time its block was left open (us)
 var vt_ds_site: u64;        // the site that ran it (VT_DS_*)
 var vt_ds_rx: u64;          // of its us: its receipts kept (vt_rx_save)
+var vt_ds_b: [u64; 4];      // wip: d3x_build's split of the seal
 var vt_ds_sl: u64;          // and its seal (ovl_seal; disk3: the stager's entry)
 var vt_n_ds: u64;           // seals deferred
 var vt_n_dsfail: u64;       // of those, failed or dropped in vt_settle
@@ -1685,6 +1686,10 @@ fn vt_settle(site: u64) -> u64 {
             vt_n_dsfail = wadd(vt_n_dsfail, 1);
         }
         vt_ds_sl = wsub(imp_now_us(), t1);
+        vt_ds_b[0] = d3x_b_ops / 1000;
+        vt_ds_b[1] = d3x_b_bk / 1000;
+        vt_ds_b[2] = d3x_b_n;
+        vt_ds_b[3] = d3x_b_by / 1024;
     }
     vt_rewind_rec();
     vt_ds_us = wsub(imp_now_us(), t0);

@@ -1196,6 +1196,18 @@ fn vg_vx_dls() -> u64 {
     return 0;
 }
 
+// wip: d3x_build's split of the last settle's seal: ops us / roots and
+// records us / ops / entry KB
+fn vg_vx_dlw() -> u64 {
+    let i = 0;
+    while i < 4 fuel 4 {
+        put('/');
+        put_num(vt_ds_b[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
 // Budget: today's static bound, ratchets down (vga_puts and put_num at
 // their fuel; target ~3,000: a fixed set of short fields).
 @insns(7084425078253526)
@@ -1348,6 +1360,7 @@ fn vg_vx_vline(digest: u64, r: u64) -> u64 {
     }
     vg_vx_dl();
     vg_vx_dls();
+    vg_vx_dlw();
     vg_wall();
     put(10);
     return 0;
