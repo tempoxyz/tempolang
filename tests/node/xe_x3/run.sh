@@ -12,9 +12,9 @@
 # receipts and transactions roots, bloom and gas) must be byte for byte
 # TL_XE unset's; and TL_XE=3 (every hot transaction first, x3_order), whose
 # chain the full validator must import with every root checked ("RESULT
-# check all_ok=1"; not on the T15 genesis, where the validator refuses the
-# builder's block 1 with TL_XE unset too, as tests/node/xe_m1 says) and
-# which must equal TL_XE unset's where every transaction runs hot; the
+# check all_ok=1", on the T15 genesis too: the validator runs the genesis's
+# fork lines, as the builder does) and which must equal TL_XE unset's where
+# every transaction runs hot; the
 # kernel must have run (x3_hot > 0), and on the mixes the reordered blocks
 # must run more of them hot than arrival order.
 # Inputs (val_full's genesis unless named; 150 transactions a block):
@@ -69,8 +69,8 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm};
     memo) zmix="0 1 0 0" ;;
     decoy) decoy=3 ;;
     cut) gl=2000000 ;;
-    t15) zmix="45 55 0 0"; gen=$W/genesis-t15.json; check=0 ;;
-    t15mix) acc=600; per=3; txg=0; mix="1 1 1 1 30 1"; gen=$W/genesis-t15.json; check=0 ;;
+    t15) zmix="45 55 0 0"; gen=$W/genesis-t15.json ;;
+    t15mix) acc=600; per=3; txg=0; mix="1 1 1 1 30 1"; gen=$W/genesis-t15.json ;;
     noacct) noacct=1 ;;
     cap) acc=600; per=3; txg=0; mix="1 1 1 1 30 1"; accts=1024 ;;
     evt) acc=2000; per=4; ring=7000; bms=2000; feed=1500 ;;
