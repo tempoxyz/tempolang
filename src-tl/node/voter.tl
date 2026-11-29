@@ -471,6 +471,22 @@ var vt_dc_pn: u64;
     return vt_decode(p, n);
 }
 
+// A kept block buffer's new capacity for n bytes: at least twice the old
+// one (and 64 KiB), so a buffer outgrown by blocks that grow a little at a
+// time is replaced a logarithmic number of times. The arena never frees: a
+// buffer regrown at every new maximum (n + 64) left ~310 MiB behind over a
+// 60 s ramp at 36k tx/s (53 + 33 regrowths, scripts/engine/xe_box.sh).
+@total fn vt_grow(old: u64, n: u64) -> u64 {
+    let c = wadd(n, 64);
+    if c < 65536 {
+        c = 65536;
+    }
+    if old < 4611686018427387904 && c < 2 * old {
+        c = 2 * old;
+    }
+    return c;
+}
+
 // Copies n bytes at p into slot s's buffer (vt_raw, vt_cap), or the
 // finalized tip's (vt_tip_raw, vt_tip_cap), grown in the arena when too
 // small; returns the buffer (nothing to copy when p is that buffer
@@ -484,8 +500,9 @@ fn vt_keep_slot(s: u64, p: u64, n: u64) -> u64 {
         return p;
     }
     if vt_cap[s] < n || vt_raw[s] == 0 {
-        vt_raw[s] = nd_alloc(n + 64);
-        vt_cap[s] = n + 64;
+        let c = vt_grow(vt_cap[s], n);
+        vt_raw[s] = nd_alloc(c);
+        vt_cap[s] = c;
     }
     mem_copy(vt_raw[s], p, n);
     return vt_raw[s];
@@ -497,8 +514,9 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
         return 0;
     }
     if vt_tip_cap < n || vt_tip_raw == 0 {
-        vt_tip_raw = nd_alloc(n + 64);
-        vt_tip_cap = n + 64;
+        let c = vt_grow(vt_tip_cap, n);
+        vt_tip_raw = nd_alloc(c);
+        vt_tip_cap = c;
     }
     mem_copy(vt_tip_raw, p, n);
     return vt_tip_raw;
