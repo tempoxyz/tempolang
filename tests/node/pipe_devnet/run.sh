@@ -137,8 +137,10 @@ build_val() { # build_val <full|disk3|xe|xe_d3> -> path (cached per input tree)
   [ "$1" = xe_d3 ] && st=xe && xc=disk3
   if [ ! -x "$o" ]; then
     echo "pipe_devnet: building the STATE_FILES=$st${xc:+ XE_COLD=$xc} validator (scripts/node-devnet/build-validator.sh)" >&2
-    STATE_FILES=$st XE_COLD=$xc sh scripts/node-devnet/build-validator.sh seed/tlc "$o" >&2
+    STATE_FILES=$st XE_COLD=$xc sh scripts/node-devnet/build-validator.sh seed/tlc "$o" >&2 ||
+      die "build failed: the STATE_FILES=$st${xc:+ XE_COLD=$xc} validator (scripts/node-devnet/build-validator.sh)"
   fi
+  [ -x "$o" ] || die "build failed: no validator at $o"
   echo "$o"
 }
 # a packed bundle: its payload (bin/sx_validator_full, bin/datadir_tool,
