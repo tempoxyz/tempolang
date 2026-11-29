@@ -227,6 +227,26 @@ var vt_nv_t: u64;
     vt_nv_t = t;
     return t;
 }
+
+// A verified block's seal after the vote: node/val_glue.tl's node_verify
+// sets vt_ds_want around vt_node_verify. The verdict rests on vt_apply
+// alone (every root, the receipts, gas and bloom are checked there), so
+// vt_at leaves the last block of the chain it verified executed on the
+// state, its writes open, and vt_settle keeps its receipts (vt_rx_save),
+// seals its overlay (disk3: the stager's entry, ~0.8 us per write) and
+// rewinds, at the next hook (val_glue.tl vg_dl_run and every hook that may
+// read or execute on the state call it first, so after the vote went
+// out) or at the next vt_* entry that reads the state. A seal that fails
+// there (the open block gone) leaves the block without an overlay, and the
+// next vt_at executes it again (vt_n_dsfail: never on a healthy node,
+// tests/node/tlnet/verify_net.sh checks it).
+var vt_ds_want: u64;
+var vt_ds: u64;             // 1: block vt_ds_d executed on the state, not sealed yet
+var vt_ds_d: [u8; 32];
+var vt_ds_reached: u64;     // its imp_exec_reached (vt_rx_save)
+var vt_ds_us: u64;          // the last vt_settle's time
+var vt_n_ds: u64;           // seals deferred
+var vt_n_dsfail: u64;       // of those, failed in vt_settle
 var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 
 // ---- checked access ----
@@ -975,11 +995,27 @@ fn vt_ad_save() -> u64 {
 // (vt_node_verify); ctx 1: the last one's consensus context is checked.
 // 0, else the import code of the block that failed (index vt_at_i) with
 // the state rewound to the tip.
+fn vt_settle() -> u64 {
+    if vt_ds == 0 {
+        return 0;
+    }
+    vt_ds = 0;
+    let t0 = imp_now_us();
+    vt_rx_save(bufaddr(vt_ds_d), vt_ds_reached);
+    if ovl_seal(bufaddr(vt_ds_d)) != IF_OK {
+        vt_n_dsfail = wadd(vt_n_dsfail, 1);
+    }
+    vt_rewind_rec();
+    vt_ds_us = wsub(imp_now_us(), t0);
+    return 1;
+}
+
 fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
     if n > VT_DEPTH {
         px_exit(70);
         return 0;
     }
+    vt_settle();
     let k = 0;
     let ov = 0;
     let q = imp_now_us();
@@ -1040,15 +1076,23 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
             return e;
         }
         let q2 = vt_nv(13, t1);
-        vt_rx_save(bufaddr(vt_dig) + c * 32, imp_exec_reached);
-        q2 = vt_nv(14, q2);
-        if ov == 1 {
-            if ovl_seal(vt_dg(c)) == IF_OK {
-                q2 = vt_nv(15, q2);
-                ovl_open(vt_dg(c));
-                vt_nv(16, q2);
-            } else {
-                ov = 0;
+        if ov == 1 && mark == 1 && vt_ds_want == 1 && i + 1 == n {
+            // sealed after the vote (vt_settle)
+            vt_ds = 1;
+            mem_copy(bufaddr(vt_ds_d), vt_dg(c), 32);
+            vt_ds_reached = imp_exec_reached;
+            vt_n_ds = wadd(vt_n_ds, 1);
+        } else {
+            vt_rx_save(bufaddr(vt_dig) + c * 32, imp_exec_reached);
+            q2 = vt_nv(14, q2);
+            if ov == 1 {
+                if ovl_seal(vt_dg(c)) == IF_OK {
+                    q2 = vt_nv(15, q2);
+                    ovl_open(vt_dg(c));
+                    vt_nv(16, q2);
+                } else {
+                    ov = 0;
+                }
             }
         }
         i = i + 1;
@@ -1103,6 +1147,7 @@ fn vt_prune() -> u64 {
 @grant(decode) @span(parent, 32, digest, 32) fn vt_node_verify(parent: u64, digest: u64) -> u64 {
     let q = imp_now_us();
     vt_init();
+    vt_settle();
     vt_n_verify = wadd(vt_n_verify, 1);
     let s = vt_find(digest);
     if s >= VT_N {
@@ -1150,7 +1195,9 @@ fn vt_prune() -> u64 {
     }
     let e = vt_at(n, 1, 1);
     q = imp_now_us();
-    vt_rewind_rec();
+    if vt_ds == 0 {
+        vt_rewind_rec();
+    }
     vt_nv(17, q);
     vt_last_code = e;
     let r = vt_verdict(e);
@@ -1166,6 +1213,7 @@ fn vt_prune() -> u64 {
 
 @span(digest, 32) fn vt_node_certify(digest: u64) -> u64 {
     vt_init();
+    vt_settle();
     let s = vt_find(digest);
     if s >= VT_N {
         return 2;
@@ -1494,6 +1542,7 @@ var vt_rxh: [u8; 24];
 
 @grant(final) @span(digest, 32) fn vt_node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
     vt_init();
+    vt_settle();
     if cert != 0 && vt_cert_ok(digest, epoch, view, cert, certlen) == 0 {
         vt_n_certbad = wadd(vt_n_certbad, 1);
         return 0;
