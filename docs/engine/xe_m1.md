@@ -144,23 +144,24 @@ rewinds and decoys need nothing from it.
 The exec window as the bench counts it (imp_execute less the roots, the
 tenth argument's instructions:u), ACCOUNTS=1000 PER=48 FEED=4000 VALID=25
 SIGNERS=2 TXG=1, 48,000 transfers, TL_XE=1, instructions a transaction
-(deterministic: identical on every run); 6bab3e5 (main at 2e64d19 counts
-the same) against this change:
+(deterministic: identical on every run); main before this change
+(0758035, with the kernel reading XR records) against it:
 
-| ring | phase | 6bab3e5 | now |
+| ring | phase | before | now |
 |---|---|---|---|
-| empty (the bench) | exec window | 21,467 | 20,454 |
-| | gather | 6,262 | 6,308 |
-| | kernel | 1,377 | 1,377 |
+| empty (the bench) | exec window | 21,683 | 20,665 |
+| | gather | 6,325 | 6,366 |
+| | kernel | 1,400 | 1,400 |
 | | write-back | 3,557 | 3,560 |
-| | the import's own | 10,271 | 9,209 |
-| come round (100,000 slots, 2 s blocks) | exec window | 22,928 | 21,919 |
-| | gather | 6,986 | 7,032 |
-| | kernel | 1,611 | 1,611 |
+| | the import's own | 10,401 | 9,339 |
+| come round (100,000 slots, 2 s blocks) | exec window | 23,144 | 22,130 |
+| | gather | 7,049 | 7,090 |
+| | kernel | 1,634 | 1,634 |
 | | write-back | 4,059 | 4,066 |
-| | the import's own | 10,272 | 9,210 |
+| | the import's own | 10,402 | 9,340 |
 
-The generic path (TL_XE unset): 64,889 -> 64,803 on the empty ring. The gather's +46 is the memo checks and the memo
+The generic path (TL_XE unset): 64,703 -> 64,617 on the empty ring. (At
+6bab3e5, before the XR kernel: 21,467 -> 20,454.) The gather's +41 is the memo checks and the memo
 message in its keccak pass.
 
 Where the window goes now (perf record -e instructions:u -c 4000000 -g,
