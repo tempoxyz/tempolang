@@ -2238,6 +2238,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/bn254_precompile.tl` | `bnp_pair_one` | call into crypto (bn254.tl's Fp decode of bnp_buf[64..192), G2 curve and subgroup checks and bn_pair_add) |
 | `src-tl/crypto/chacha20poly1305.tl` | `ct_cc_jcall` | calls chacha_jit.tl's generated ChaCha20 code (cp_jit_cc, cj_cc_build): reads the control block c (cp_jctl) and the 256 ng bytes at its src and writes the 256 ng bytes at its dst |
 | `src-tl/crypto/chacha20poly1305.tl` | `ct_py_jcall` | calls chacha_jit.tl's generated Poly1305 code (cp_jit_py, cj_py_build): updates the accumulator in c (cp_jpc) and reads the 16 nb bytes at the address in its word 6 |
+| `src-tl/crypto/chacha20poly1305.tl` | `ct_cc16_jcall` | calls chacha_jit.tl's generated 16-block ChaCha20 code (cp_jit_cc16, cj_cc16_build): reads the control block c (cp_jctl) and the 1024 n16 bytes at its src and writes the 1024 n16 bytes at its dst |
+| `src-tl/crypto/chacha20poly1305.tl` | `ct_pz_jcall` | calls chacha_jit.tl's generated IFMA Poly1305 code (cp_jit_pz, cj_pz_build): updates the accumulator and the scratch at 104..320 in c (cp_jpc) and reads the 128 ng bytes at the address in its word 6 |
 | `src-tl/crypto/ctx86.tl` | `cx_open` | open(2) of a NUL-terminated path in a 512-byte global (cx_path, cx_arg) |
 | `src-tl/crypto/ctx86.tl` | `cx_argv1` | copies argv 1 into cx_arg[0..511] |
 | `src-tl/crypto/drivers/bls_bench.tl` | `bb_argv` | the argv intrinsic: at most 16 bytes of argument i into the 16-byte bb_arg; its length |
@@ -2309,10 +2311,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/x86_jit.tl` | `xj_begin` | mmap(2) of a fresh XJ_PAGE-byte page for the function being built; xj_pos restarts at 0 in it |
 | `src-tl/crypto/x86_jit.tl` | `xj_end` | mprotect(2) of the XJ_PAGE-byte page xj_begin mapped to read+exec |
 | `src-tl/crypto/x86_jit.tl` | `xj_copy` | runs xj_copy_build's rep movsb page through call2 on the 16-byte block xj_cpc (dst, src): it writes only the n bytes at dst (the caller's span) from the n at src; halts when it is not built |
-| `src-tl/crypto/x86_jit.tl` | `xjn_have` | CPUID probe: runs the probe page xjn_probe_build made through call2, which writes eax..edx to the 16-byte arena block xjn_cpu, and reads them back |
-| `src-tl/crypto/x86_jit.tl` | `xjk_land` | patches the rel32 of the forward jcc xjk_fwd emitted at offset at (< xj_pos) in the JIT page xj_code |
-| `src-tl/crypto/x86_jit.tl` | `xjk_land5` | patches the rel32 of the forward jmp/call xjk_fwd5 emitted at offset at (< xj_pos) in the JIT page xj_code |
-| `src-tl/crypto/x86_jit.tl` | `xjk_have` | CPUID and XGETBV probes: runs the probe pages through call2, which write to the 16-byte arena block xjn_cpu, and reads the words back |
+| `src-tl/crypto/x86_jit.tl` | `xj_probe` | CPUID and XGETBV probes: runs xjn_probe_build's page (k 0) or xjk_xgetbv_build's (k 1) through call2, which writes to the 16-byte arena block xjn_cpu, and reads the u32 at off (at most 12) back |
+| `src-tl/crypto/x86_jit.tl` | `xj_patch32` | patches the 4 bytes at offset at (at + 4 <= xj_pos: the rel32 of a forward jcc xjk_fwd or jmp/call xjk_fwd5 emitted) in the JIT page xj_code |
 | `src-tl/drivers/cons_fuzz.tl` | `cf_unlink` | unlink(2) of cf_path, the NUL-terminated block store path main writes there before any call |
 | `src-tl/drivers/engine_admit.tl` | `eal_pl_lost_fill` | node/rpc_pool.tl's pl_lost_fill of pl_lfpk(the 20 bytes at a20, kind, the 32-byte key32) (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `eal_vr_anchor` | node/val_rpc.tl's vr_anchor of the n block bytes at b (ea_gen_synth's block, a buffer without a span) |
@@ -6360,12 +6360,17 @@ the scorecard reports them beside `cost_assumed`, not in it. xe_sys.tl's leaves 
 xo_ntcpy, C + K * T over T = n / 8 + 1) are constant bytes of their source that no builder varies, so
 tests/xe_jit decodes them with the same jb_bound (each exactly its declared form, and its instructions:u
 within it) instead of a check at setup. chacha_jit.tl's record cipher pages are checked at setup the
-same way (crypto/jit_bound_cp.tl, linked right after jit_bound.tl: jb_build_cc and jb_build_py, which
-cp_use_jit calls in place of the builders): ct_cc_jcall carries `@jit(CP_CC_C + CP_CC_K * ng)` (the
-ChaCha20 page, 11 + 329 per 256-byte group) and ct_py_jcall `@jit(CP_PY_C + CP_PY_K * nb)` (the
-Poly1305 page, 25 + 41 per 16-byte block), T the count in rsi, the loop's counter, hence `@pre(ng >= 1)`
-and `@pre(nb >= 1)`; tests/jit_bound checks both against those consts (each equal to its page's
-decoded bound) and measures them (equal to the bound at every count).
+same way (crypto/jit_bound_cp.tl, linked right after jit_bound.tl: jb_build_cc, jb_build_py,
+jb_build_cc16 and jb_build_pz, which cp_use_jit calls in place of the builders): ct_cc_jcall carries
+`@jit(CP_CC_C + CP_CC_K * ng)` (the ChaCha20 page, 11 + 329 per 256-byte group), ct_py_jcall
+`@jit(CP_PY_C + CP_PY_K * nb)` (the Poly1305 page, 25 + 41 per 16-byte block), ct_cc16_jcall
+`@jit(CP_CC16_C + CP_CC16_K * n16)` (the 16-block ChaCha20 page, 8 + 1,093 per 1 KiB group) and
+ct_pz_jcall `@jit(CP_PZ_C + CP_PZ_K * ng)` (the IFMA Poly1305 page, 508 + 61 per group of eight
+blocks), T the count in rsi, the loop's counter, hence `@pre(ng >= 1)` and the like; the IFMA page's
+loop runs ng - 1 trips (a jz before it skips it at ng = 1, the last group follows it), so its form in ng
+holds with one trip (61) to spare. tests/jit_bound checks all four against those consts (each equal to
+its page's decoded bound) and measures them (equal to the bound at every count, the IFMA page 61 under
+it).
 
 The check adds nothing to the node's hot layout: the decoder and jit_bound.tl keep no globals (their
 state is a block from rt_mmap per check), the validator, builder and follower builds link them last
@@ -9142,22 +9147,44 @@ Bench commands (box or devnet):
 
   The transport's ChaCha20-Poly1305 (cp_seal, cp_open) also runs on
   generated code once `cp_use_jit` (crypto/chacha_jit.tl) is called, as
-  the validator's node_start does. ChaCha20 runs four blocks at a time on
-  AVX-512: one block per 128-bit lane of zmm0..3 (columns, then diagonals
-  by vpshufd, rotations by vprold), and a 4x4 transpose of 128-bit lanes
-  (vshufi64x2) turns the rows into 256 bytes of keystream, XORed with the
-  data in place. A seal or open takes the one-time key and the first 192
-  bytes from one such group (blocks 0..3) and the rest in groups from
-  block 4; a partial group is XORed from keystream in a buffer. Poly1305
-  runs in radix 2^64 on plain x86-64 (mul and adc: h0 r0 + h1 s1, h0 r1 +
-  h1 r0 + h2 s1, h2 r0 with s1 = 5 r1 / 4, then the partial reduction by
-  2^130 = 5), so a CPU without AVX-512 keeps the tl0 ChaCha20 rounds and
-  still gets it; the tag is finished by the tl0 code from the same value in
-  26-bit limbs. `tests/crypto/chacha20poly1305/run.sh` runs every vector on
-  both builds and seals and opens every length 0..1,100 with four aad
-  lengths on the generated code, with and without the generated ChaCha20,
-  against the tl0 rounds (in place too, and with a flipped tag bit).
-  A seal on the hosted EPYC (shared Hand, nice 15, three interleaved runs):
+  the validator's node_start does. From 1 KiB, ChaCha20 runs sixteen
+  blocks (1 KiB) at a time on AVX-512, word-sliced: zmm w holds state word
+  w of the 16 blocks (counters 0..15 in word 12), so the four quarter
+  rounds of a round are four independent vpaddd / vpxord / vprold chains,
+  and a 16x16 dword transpose (vpunpck{l,h}dq, vpunpck{l,h}qdq, then a 4x4
+  transpose of 128-bit lanes by vshufi64x2) turns the words into 1 KiB of
+  keystream, XORed with the data in place. Shorter messages and the rest
+  of a message run four blocks at a time (one block per 128-bit lane of
+  zmm0..3: columns, then diagonals by vpshufd), which also makes the
+  one-time key and the first 192 bytes (blocks 0..3); a partial group is
+  XORed from keystream in a buffer. Poly1305 runs in radix 2^64 on plain
+  x86-64 (mul and adc: h0 r0 + h1 s1, h0 r1 + h1 r0 + h2 s1, h2 r0 with
+  s1 = 5 r1 / 4, then the partial reduction by 2^130 = 5), so a CPU
+  without AVX-512 keeps the tl0 ChaCha20 rounds and still gets it. On a
+  CPU with AVX-512 IFMA (CPUID.7 EBX bit 21, xjk_ifma), runs of 32 or more
+  blocks go eight at a time through vpmadd52luq/huq in radix 2^44 (one
+  block per qword lane; each step h = (h + 8 blocks) r^8, the last
+  multiplies lane j by r^(8 - j), the lanes are then summed back into the
+  radix-2^64 accumulator) and their last nb % 8 blocks through the scalar
+  code; r^2..r^8 come from r in the same code on each call. The tag is
+  finished by the tl0 code from the same value in 26-bit limbs.
+  cp_use_jit returns which kernels run: 3 all four (AVX-512 and IFMA), 2
+  the 16- and four-block ChaCha20 with the scalar Poly1305 (no IFMA), 1
+  the scalar Poly1305 alone over the tl0 ChaCha20 (no AVX-512).
+  `tests/crypto/chacha20poly1305/run.sh` runs every vector on the
+  generated code and seals and opens every length 0..1,100 with four aad
+  lengths, and 150 sampled lengths up to 70,000 (the kernels' 1 KiB,
+  128-byte and 512-byte edges, 4 KiB, 16 k +- 1) with aad up to 1,029
+  bytes, all-ones inputs and a block counter that wraps, against the tl0
+  rounds (in place too, and with a flipped tag bit): with everything
+  generated, without the 16-block ChaCha20, with the scalar Poly1305 only,
+  and with Poly1305 alone generated. Seals on the hosted EPYC 9554 (shared
+  Hand, eight alternating runs, medians; indicative), four-block ChaCha20
+  and scalar Poly1305 -> now: 64 to 576 bytes the same within noise,
+  1 KiB 964 -> 856 ns, 4 KiB 3.12 -> 1.73 us, 64 KiB 44.1 -> 18.2 us,
+  100 seals of 3.4 MB 250 -> 103 ms (five runs each).
+  A seal on the hosted EPYC (shared Hand, nice 15, three interleaved runs),
+  before the 16-block and IFMA kernels:
 
   | seal | 64 B | 256 B | 1 KiB | 16 KiB |
   |---|---|---|---|---|

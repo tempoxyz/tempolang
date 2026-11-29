@@ -710,26 +710,37 @@ fn xjn_get32(a: u64) -> u64 {
     return load8(a) | (load8(a + 1) << 8) | (load8(a + 2) << 16) | (load8(a + 3) << 24);
 }
 
-@modifies_assumed("x86_jit.tl's CPUID and XGETBV probe pages store only through their arguments (tests/jit_stores)") @trusted("CPUID probe: runs the probe page xjn_probe_build made through call2, which writes eax..edx to the 16-byte arena block xjn_cpu, and reads them back") @once fn xjn_have() -> u64 {
-    if xjn_ok != 0 {
-        return xjn_ok;
-    }
-    let f = xjn_probe_build();
+// One probe, the u32 at off (0, 4, 8 or 12) of what it writes: k 0 CPUID
+// leaf (subleaf 0) through xjn_probe_build's page (eax ebx ecx edx at 0 4
+// 8 12), k 1 XGETBV 0 through xjk_xgetbv_build's (XCR0's low and high
+// words at 0 4).
+@modifies_assumed("x86_jit.tl's CPUID and XGETBV probe pages store only through their arguments (tests/jit_stores)") @trusted("CPUID and XGETBV probes: runs xjn_probe_build's page (k 0) or xjk_xgetbv_build's (k 1) through call2, which writes to the 16-byte arena block xjn_cpu, and reads the u32 at off (at most 12) back") @pre(off <= 12)
+fn xj_probe(k: u64, leaf: u64, off: u64) -> u64 {
     if xjn_cpu == 0 {
         xjn_cpu = arena_alloc(16);
     }
+    if k == 0 {
+        call2(xjn_probe_build(), leaf, xjn_cpu);
+    } else {
+        call2(xjk_xgetbv_build(), xjn_cpu, 0);
+    }
+    return xjn_get32(xjn_cpu + off);
+}
+
+@once fn xjn_have() -> u64 {
+    if xjn_ok != 0 {
+        return xjn_ok;
+    }
+    xjn_probe_build();
     xjn_ok = 2;
     if xjn_nosha != 0 {
         return xjn_ok;
     }
-    call2(f, 0, xjn_cpu);
-    if xjn_get32(xjn_cpu) < 7 {
+    if xj_probe(0, 0, 0) < 7 {
         return xjn_ok;
     }
-    call2(f, 1, xjn_cpu);
-    let c1 = xjn_get32(xjn_cpu + 8);
-    call2(f, 7, xjn_cpu);
-    let b7 = xjn_get32(xjn_cpu + 4);
+    let c1 = xj_probe(0, 1, 8);
+    let b7 = xj_probe(0, 7, 4);
     if ((b7 >> 29) & 1) == 1 && ((c1 >> 9) & 1) == 1 && ((c1 >> 19) & 1) == 1 {
         xjn_ok = 1;
     }
@@ -942,6 +953,7 @@ fn xj_keccak_build() -> u64 {
 //   AVX-512VL (bit 31) and the OS saves the opmask and zmm state (OSXSAVE,
 //   leaf 1 ecx bit 27, then xgetbv XCR0 bits 1 2 5 6 7), else 2; cached in
 //   xjk_ok (a caller may set 2 first to force xj_keccak_build's plain code).
+//   It also sets xjk_ifma to cpuid's AVX512IFMA bit (leaf 7 ebx bit 21).
 // xjk_build() -> f, f(ctl, src), ctl (XJK_CTL bytes, the caller's):
 //     ctl + 0    iterations: nb + 1 for nb whole blocks at src (counts
 //                down to 0)
@@ -983,6 +995,7 @@ fn xj_keccak_build() -> u64 {
 const XJK_CTL = 872;
 
 var xjk_ok: u64;
+var xjk_ifma: u64;         // xjk_have's cpuid leaf 7 AVX512IFMA bit (ebx 21)
 var xjk_xg: u64;
 var xjk_fn: u64;
 var xjk_len: u64;          // its code size
@@ -1077,14 +1090,21 @@ fn xjk_fwd(jcc: u64) -> u64 {
     return at;
 }
 
-@trusted("patches the rel32 of the forward jcc xjk_fwd emitted at offset at (< xj_pos) in the JIT page xj_code") fn xjk_land(at: u64) -> u64 {
-    let rel = xj_pos - (at + 6);
+// The 4 bytes at offset at of the JIT page set to v (little-endian): the
+// rel32 of a forward branch xjk_fwd or xjk_fwd5 emitted, which xjk_land
+// and xjk_land5 set.
+@trusted("patches the 4 bytes at offset at (at + 4 <= xj_pos: the rel32 of a forward jcc xjk_fwd or jmp/call xjk_fwd5 emitted) in the JIT page xj_code") fn xj_patch32(at: u64, v: u64) -> u64 {
     let i = 0;
     while i < 4 fuel 4 {
-        store8(xj_code + at + 2 + i, (rel >> (8 * i)) & 255);
+        store8(xj_code + at + i, (v >> (8 * i)) & 255);
         i = i + 1;
     }
     return 0;
+}
+
+// The forward jcc xjk_fwd emitted at offset at lands at xj_pos.
+fn xjk_land(at: u64) -> u64 {
+    return xj_patch32(wadd(at, 2), wsub(xj_pos, wadd(at, 6)));
 }
 
 // A forward jmp/call (op 0xe9/0xe8, rel32) whose target xjk_land5 sets.
@@ -1095,14 +1115,9 @@ fn xjk_fwd5(op: u64) -> u64 {
     return at;
 }
 
-@trusted("patches the rel32 of the forward jmp/call xjk_fwd5 emitted at offset at (< xj_pos) in the JIT page xj_code") fn xjk_land5(at: u64) -> u64 {
-    let rel = xj_pos - (at + 5);
-    let i = 0;
-    while i < 4 fuel 4 {
-        store8(xj_code + at + 1 + i, (rel >> (8 * i)) & 255);
-        i = i + 1;
-    }
-    return 0;
+// The forward jmp/call xjk_fwd5 emitted at offset at lands at xj_pos.
+fn xjk_land5(at: u64) -> u64 {
+    return xj_patch32(wadd(at, 1), wsub(xj_pos, wadd(at, 5)));
 }
 
 // jb rel32 (0F 82), jmp rel32 (E9), call rel32 (E8) to buffer offset
@@ -1304,32 +1319,26 @@ fn xjk_xgetbv_build() -> u64 {
     return xjk_xg;
 }
 
-@modifies_assumed("x86_jit.tl's CPUID and XGETBV probe pages store only through their arguments (tests/jit_stores)") @trusted("CPUID and XGETBV probes: runs the probe pages through call2, which write to the 16-byte arena block xjn_cpu, and reads the words back") fn xjk_have() -> u64 {
+fn xjk_have() -> u64 {
     if xjk_ok != 0 {
         return xjk_ok;
     }
-    let f = xjn_probe_build();
-    if xjn_cpu == 0 {
-        xjn_cpu = arena_alloc(16);
-    }
+    xjn_probe_build();
     xjk_ok = 2;
-    call2(f, 0, xjn_cpu);
-    if xjn_get32(xjn_cpu) < 7 {
+    if xj_probe(0, 0, 0) < 7 {
         return xjk_ok;
     }
-    call2(f, 1, xjn_cpu);
-    let c1 = xjk_note(1, xjn_get32(xjn_cpu + 8));
+    let c1 = xjk_note(1, xj_probe(0, 1, 8));
     if ((c1 >> 27) & 1) == 0 {
         return xjk_ok;
     }
-    call2(f, 7, xjn_cpu);
-    let b7 = xjk_note(7, xjn_get32(xjn_cpu + 4));
+    let b7 = xjk_note(7, xj_probe(0, 7, 4));
+    xjk_ifma = (b7 >> 21) & 1;
     // AVX512F, AVX512BW (xjk_tail's vmovdqu8), AVX512VL, BMI2 (bzhi)
     if ((b7 >> 16) & 1) == 0 || ((b7 >> 30) & 1) == 0 || ((b7 >> 31) & 1) == 0 || ((b7 >> 8) & 1) == 0 {
         return xjk_ok;
     }
-    call2(xjk_xgetbv_build(), xjn_cpu, 0);
-    if (xjk_note(0, xjn_get32(xjn_cpu)) & 0xe6) == 0xe6 {
+    if (xjk_note(0, xj_probe(1, 0, 0)) & 0xe6) == 0xe6 {
         xjk_ok = 1;
     }
     return xjk_ok;
@@ -1879,3 +1888,54 @@ fn xjk_kmovw_store(base: u64, disp: u64, k: u64) -> u64 {
     return xj_modrm_m(k, base, disp);
 }
 
+// ---- zmm forms of crypto/chacha_jit.tl's 16-block ChaCha20 and IFMA
+// Poly1305 (EVEX.512.66; [base + disp32] memory operands):
+//   xjz_vpbroadcastd_m(d, base, disp)  EVEX.66.0F38.W0 58   the u32 at
+//                                      [base + disp] into all 16 dwords
+//   xjz_vpbroadcastq_m(d, base, disp)  EVEX.66.0F38.W1 59   the u64 into
+//                                      all 8 qwords
+//   xjz_vpaddd_bc(d, a, base, disp)    EVEX.66.0F.W0 FE {1to16}
+//   xjz_vpunpckldq / hdq (d, a, b)     EVEX.66.0F.W0 62 / 6A (per 128-bit
+//                                      lane: a0 b0 a1 b1 / a2 b2 a3 b3)
+//   xjz_vpunpcklqdq / hqdq (d, a, b)   EVEX.66.0F.W1 6C / 6D (a0 b0 / a1 b1)
+// Checked against GNU as by tests/crypto/x86/run.sh with the rest.
+
+fn xjz_vpbroadcastd_m(d: u64, base: u64, disp: u64) -> u64 {
+    xjk_w0 = 1;
+    xjz_rrm(2, 0x58, d, 0, base, disp, 0);
+    xjk_w0 = 0;
+    return 0;
+}
+
+fn xjz_vpbroadcastq_m(d: u64, base: u64, disp: u64) -> u64 {
+    return xjz_rrm(2, 0x59, d, 0, base, disp, 0);
+}
+
+fn xjz_vpaddd_bc(d: u64, a: u64, base: u64, disp: u64) -> u64 {
+    xjk_w0 = 1;
+    xjz_rrm(1, 0xfe, d, a, base, disp, 1);
+    xjk_w0 = 0;
+    return 0;
+}
+
+fn xjz_vpunpckldq(d: u64, a: u64, b: u64) -> u64 {
+    xjk_w0 = 1;
+    xjz_rrr(1, 0x62, d, a, b);
+    xjk_w0 = 0;
+    return 0;
+}
+
+fn xjz_vpunpckhdq(d: u64, a: u64, b: u64) -> u64 {
+    xjk_w0 = 1;
+    xjz_rrr(1, 0x6a, d, a, b);
+    xjk_w0 = 0;
+    return 0;
+}
+
+fn xjz_vpunpcklqdq(d: u64, a: u64, b: u64) -> u64 {
+    return xjz_rrr(1, 0x6c, d, a, b);
+}
+
+fn xjz_vpunpckhqdq(d: u64, a: u64, b: u64) -> u64 {
+    return xjz_rrr(1, 0x6d, d, a, b);
+}

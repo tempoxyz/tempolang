@@ -1450,14 +1450,22 @@ var vg_bsw_k: [u8; 16] = "TL_BS_W=";
 
 var vg_k_sfh: [u8; 16] = "TL_SFH_MB=";
 
-// "node: cipher jit <mode> avx512f=<0|1> avx512bw= avx512vl= bmi2=
-// osxsave= xcr0_zmm= avx512ifma=": which transport cipher path runs
-// (crypto/chacha_jit.tl cp_use_jit: 2 AVX-512 ChaCha20 and generated
-// Poly1305, 1 generated Poly1305 over the tl0 ChaCha20, 0 tl0 both) and the
-// bits crypto/x86_jit.tl xjk_have read for it: CPUID.7 AVX512F, BW, VL and
-// BMI2, CPUID.1 OSXSAVE, XCR0's SSE, AVX, opmask and ZMM state (0xe6) all
-// on; avx512ifma (CPUID.7 EBX bit 21) is printed, not checked.
+// "node: cipher jit <mode> chacha16=<0|1> chacha4= poly_ifma= poly=
+// avx512f=<0|1> avx512bw= avx512vl= bmi2= osxsave= xcr0_zmm= avx512ifma=":
+// which transport cipher path runs (crypto/chacha_jit.tl cp_use_jit: 3 the
+// 16- and four-block AVX-512 ChaCha20 and the IFMA and scalar generated
+// Poly1305, 2 both ChaCha20 kernels and the scalar Poly1305 (no IFMA), 1
+// the generated Poly1305 over the tl0 ChaCha20, 0 tl0 both), each kernel
+// in use (crypto/chacha20poly1305.tl cp_jit_cc16, cp_jit_cc, cp_jit_pz,
+// cp_jit_py set), and the bits crypto/x86_jit.tl xjk_have read for it:
+// CPUID.7 AVX512F, BW, VL and BMI2, CPUID.1 OSXSAVE, XCR0's SSE, AVX,
+// opmask and ZMM state (0xe6) all on for the ChaCha20 kernels, and
+// AVX512IFMA (CPUID.7 EBX bit 21) besides for the IFMA Poly1305.
 var vg_m_cj: [u8; 24] = "node: cipher jit ";
+var vg_m_cjk16: [u8; 16] = " chacha16=";
+var vg_m_cjk4: [u8; 16] = " chacha4=";
+var vg_m_cjkz: [u8; 16] = " poly_ifma=";
+var vg_m_cjky: [u8; 8] = " poly=";
 var vg_m_cjf: [u8; 16] = " avx512f=";
 var vg_m_cjb: [u8; 16] = " avx512bw=";
 var vg_m_cjv: [u8; 16] = " avx512vl=";
@@ -1469,6 +1477,14 @@ fn vg_cj_line(mode: u64) -> u64 {
     let b7 = xjk_b7;
     vga_puts(bufaddr(vg_m_cj), 24);
     put_num(mode);
+    vga_puts(bufaddr(vg_m_cjk16), 16);
+    put_num(cp_jit_cc16 != 0);
+    vga_puts(bufaddr(vg_m_cjk4), 16);
+    put_num(cp_jit_cc != 0);
+    vga_puts(bufaddr(vg_m_cjkz), 16);
+    put_num(cp_jit_pz != 0);
+    vga_puts(bufaddr(vg_m_cjky), 8);
+    put_num(cp_jit_py != 0);
     vga_puts(bufaddr(vg_m_cjf), 16);
     put_num((b7 >> 16) & 1);
     vga_puts(bufaddr(vg_m_cjb), 16);

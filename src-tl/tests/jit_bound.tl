@@ -4,8 +4,10 @@
 //   - every keccak page x86_jit.tl generates (the plain page, and the
 //     AVX-512 and 8-way pages, whose builders need no CPU support) decodes
 //     within keccak.tl's declared consts (KJ_C/KJ_K, KJ8_C/KJ8_K), and
-//     chacha_jit.tl's ChaCha20 and Poly1305 pages within
-//     chacha20poly1305.tl's (CP_CC_C/CP_CC_K, CP_PY_C/CP_PY_K), and they
+//     chacha_jit.tl's ChaCha20 and Poly1305 pages (four- and 16-block
+//     ChaCha20, scalar and IFMA Poly1305; their builders need no CPU
+//     support) within chacha20poly1305.tl's (CP_CC_C/CP_CC_K,
+//     CP_PY_C/CP_PY_K, CP_CC16_C/CP_CC16_K, CP_PZ_C/CP_PZ_K), and they
 //     are tight: within 5% of the decoded bounds (a ratchet: a builder that
 //     gets shorter lowers them, one that gets longer fails at setup);
 //   - keccak_use_jit's and cp_use_jit's own checks (jb_check,
@@ -399,7 +401,7 @@ fn tb_meas(w: u64, t: u64, f: u64, a: u64, b: u64, c: u64, k: u64) -> u64 {
         store64(k_jit_st + 600, t);
     } else if w == 7 {
         store64(k8_ctl, t);
-    } else if w == 101 {
+    } else if w == 101 || w == 103 {
         store64(bufaddr(cp_jpc) + 48, tb_src);
     }
     return 0;
@@ -409,9 +411,12 @@ var tb_dst: u64;                 // 4096 bytes the ChaCha20 page writes
 
 // chacha_jit.tl's pages on this CPU, T = the count in rsi: the Poly1305
 // page at nb = 1 .. 256 blocks of tb_src (always: plain x86-64), the
-// ChaCha20 page at ng = 1 .. 16 groups from tb_src to tb_dst (AVX-512
-// only), through the control blocks cp_use_jit set up (cp_jinit).
-fn tb_measure_cp(avx: u64) -> u64 {
+// ChaCha20 page at ng = 1 .. 16 groups and the 16-block one at n16 = 1 .. 4
+// from tb_src to tb_dst (AVX-512 only), the IFMA Poly1305 page at ng = 1 ..
+// 32 groups of eight blocks of tb_src (rc 3: IFMA), through the control
+// blocks cp_use_jit set up (cp_jinit, cp_jpinit).
+fn tb_measure_cp(rc: u64) -> u64 {
+    let avx = rc >= 2;
     if tb_fd == 0 {
         return 0;
     }
@@ -443,6 +448,19 @@ fn tb_measure_cp(avx: u64) -> u64 {
     while ng <= 16 fuel 5 {
         tb_meas(100, ng, cj_cc, c, ng, CP_CC_C, CP_CC_K);
         ng = ng * 2;
+    }
+    let nh = 1;
+    while nh <= 4 fuel 3 {
+        tb_meas(102, nh, cj_cc16, c, nh, CP_CC16_C, CP_CC16_K);
+        nh = nh * 2;
+    }
+    if rc != 3 {
+        return 0;
+    }
+    let g = 1;
+    while g <= 32 fuel 6 {
+        tb_meas(103, g, cj_pz, p, g, CP_PZ_C, CP_PZ_K);
+        g = g * 2;
     }
     return 0;
 }
@@ -482,6 +500,10 @@ fn main() -> u64 {
     tb_tight(CP_CC_C, CP_CC_K);
     tb_page(cj_py_build(), 101, CP_PY_C, CP_PY_K);
     tb_tight(CP_PY_C, CP_PY_K);
+    tb_page(cj_cc16_build(), 102, CP_CC16_C, CP_CC16_K);
+    tb_tight(CP_CC16_C, CP_CC16_K);
+    tb_page(cj_pz_build(), 103, CP_PZ_C, CP_PZ_K);
+    tb_tight(CP_PZ_C, CP_PZ_K);
     tb_synthetic();
     flush();
     xj_begin();
@@ -490,7 +512,7 @@ fn main() -> u64 {
     tb_src = rt_alloc(136 * 40);
     tb_dst = rt_alloc(4096);
     tb_measure(ret, r == 2);
-    tb_measure_cp(rc == 2);
+    tb_measure_cp(rc);
     tb_eflush();
     return tb_fail;
 }
