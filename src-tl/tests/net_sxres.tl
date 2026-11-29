@@ -370,7 +370,7 @@ fn tr_codec(path: u64) -> u64 {
         } else {
             let wl = tc_cl(want);
             let rk = sq_resp(ref, id, tc_at(want, wl), wl);
-            tr_check(k == rk && tr_eq(mem_sl(sq_txb(), SQ_TXN, 0, k), mem_sl(ref, TR_OUT, 0, k), k) == 1, 36);
+            tr_check(k == rk && tr_eq(mem_sl(sq_txb(), SQ_TXN, 0, rk), mem_sl(ref, TR_OUT, 0, rk), rk) == 1, 36);
             served = mem_inc(served);
         }
         v = wadd(v, 1);

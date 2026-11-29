@@ -175,7 +175,7 @@ fn tp_same(n: u64, tag: u64) -> u64 {
     while (w < k || got == 0) && t < 20000 fuel 20000 {
         if w < k {
             let r = np_wr(tp_fd, rec + w, k - w);
-            if r != U64_ALL {
+            if r != U64_ALL && r <= k - w {
                 w = w + r;
             }
         }
@@ -281,7 +281,9 @@ fn tp_main() -> u64 {
     tp_pump(30);
     let half = tp_got == 0 && tp_worst < 9000 && w == k / 2;
     let h = k / 2;
-    w = np_wr(tp_fd, rec + h, k - h);
+    if h <= k {
+        w = np_wr(tp_fd, rec + h, k - h);
+    }
     let got = 0;
     let t = 0;
     while got == 0 && t < 200 fuel 200 {
