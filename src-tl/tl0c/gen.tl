@@ -3611,6 +3611,7 @@ var il_kb: u64;             // the first binding of the body being compiled
             fell = 0;
             if tk_is_p(P_RB) == 0 {
                 asm_jmp(g_ret);
+                ic_ev(IC_RET, 0);
                 let ic1 = t0_nret;
                 if ic1 >= T0_U64_MAX {
                     fail_at(1, 0);
@@ -4899,6 +4900,9 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
         ic_ev(IC_LOOPC, c0);
     }
     asm_bind(head);
+    if ct == 0 {
+        ic_ev(IC_HEAD, c0);
+    }
     t0_stmt_tp = tp;
     // The condition and the fuel step run every iteration: their locals
     // are counted at the body's depth (registers, rc_use).
@@ -5009,6 +5013,7 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
             want_p(P_SEMI);
         }
         asm_jmp(g_ret);
+        ic_ev(IC_RET, 0);
         let ic2 = t0_nret;
         if ic2 >= T0_U64_MAX {
             fail_at(1, 0);
@@ -5022,6 +5027,7 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
             t0_fail(37);
         }
         asm_jmp(loop_end[n_loops - 1]);
+        ic_ev(IC_BRK, 0);
         return 0;
     }
     if eat_kw(S_CONTINUE) {
@@ -5030,6 +5036,7 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
             t0_fail(37);
         }
         asm_jmp(loop_head[n_loops - 1]);
+        ic_ev(IC_CONT, 0);
         return 0;
     }
     let s0 = tp;
@@ -5509,6 +5516,7 @@ fn gen_func_body(i: u64) -> u64 {
     gen_block(T0_DEPTH256);
     asm_mov_imm(RAX, 0);
     asm_bind(g_ret);
+    ic_ev(IC_EPI, 0);
     j = 0;
     while j < rc_nused fuel 16 {
         rc_frame_reg(0, rc_used[j], asm_neg32(8 * (base + 1 + j)));
