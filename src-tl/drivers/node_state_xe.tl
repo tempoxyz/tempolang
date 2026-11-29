@@ -367,7 +367,9 @@ fn dx_wacct(s: u64, ps: u64, i: u64) -> u64 {
     dx_wadd(i, DX_K_ACH, v, o);
     dx_tob(v, wadd(b, 10));
     dx_tob(o, wadd(pb, 10));
-    if dx_eqb(o, wadd(b, 10)) == 0 {
+    // ACC whenever the commitment is nonzero or changed: a group without
+    // it has commitment zero (docs/engine/xe_state_iface.md "Kinds")
+    if dx_eqb(o, wadd(b, 10)) == 0 || (dx_mg(wadd(b, 10)) | dx_mg(wadd(b, 11)) | dx_mg(wadd(b, 12)) | dx_mg(wadd(b, 13))) != 0 {
         dx_wadd(i, DX_K_ACC, v, o);
     }
     return 0;

@@ -82,7 +82,7 @@ are never persisted).
 |---|---|---|---|
 | SLOT | the slot's word (zero deletes) | `r3_slot(hown, hslot, v)` | put or delete, both hashed keys |
 | ABAL, ANONCE, ACH (one group, in order) | balance, nonce (low 8 bytes), code hash (zero: absent) | one `r3_acct`; ACH zero: `r3_delacct` | account put, or delete when ACH is zero |
-| ACC (right after its group, only when changed) | TIP-1108 commitment | part of that `r3_acct` | the account's commitment |
+| ACC (right after its group, whenever the commitment is nonzero or changed; without it the commitment is zero) | TIP-1108 commitment | part of that `r3_acct` | the account's commitment |
 | DEL | unused | `r3_delacct` | account delete with its storage |
 
 The ordering rules (the only ones: no sequence numbers, nothing downstream dedups):
@@ -310,6 +310,3 @@ sequentially today (verify execution 14.8 us/tx against the builder's 11.1 on th
   ~10 ns per entry shows in a profile.
 - The first xe-over-disk3 node run waits on xe's executor (`xe_par_block` / `xe_ser_block`) and builder.
 - Account-field writes stay in the general tier on L; the hot shape writes SLOT entries only.
-- src-tl/xe/xe_cold_mem.tl applies an ACC after a group with ACH zero (`xc_put` calls
-  `bk_state_set_config_commitment`, which re-creates the account): it should skip it, as
-  src-tl/tests/d3xe_full.tl does.
