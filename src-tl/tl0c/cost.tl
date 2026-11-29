@@ -3034,6 +3034,9 @@ fn ic_eval(f: u64) -> u64 {
     let wa = 0;
     let wb = SF_NONE;
     let wt = SF_NONE;
+    // the first loop with no numeric bound but a size's (why its numeric
+    // bound is none when nothing else is)
+    let wl = SF_NONE;
     let lp = ic_fp0[f];
     let e = e0 - 1;
     // inside an inlined @cost or @event body: its nesting (its code and
@@ -3202,8 +3205,16 @@ fn ic_eval(f: u64) -> u64 {
                 }
             }
             if m >= SF_INF && why == 0 {
-                why = IC_WLOOP;
-                wa = a;
+                if sp != 0 {
+                    // bounded by a size: unbounded only if nothing else in
+                    // its body says why (a call's size, ...): the end
+                    if wl == SF_NONE {
+                        wl = a;
+                    }
+                } else {
+                    why = IC_WLOOP;
+                    wa = a;
+                }
             }
             ic_headc(k, d);
             let tc = ic_sn;
@@ -3312,6 +3323,10 @@ fn ic_eval(f: u64) -> u64 {
     if bad || d != 0 || skip != 0 {
         why = IC_WNONE;
         wa = s;
+    }
+    if why == 0 && ic_sv[0] >= SF_INF && wl != SF_NONE {
+        why = IC_WLOOP;
+        wa = wl;
     }
     if why == 0 && ic_sv[0] >= SF_INF {
         why = IC_WBIG;

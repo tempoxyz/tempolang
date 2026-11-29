@@ -859,3 +859,8 @@ check0 < tests/safety/ok_insns_whole.tl => tests/safety/ok_insns_whole.report
 build0 insns < tests/safety/ok_insns_whole.tl => tests/safety/ok_insns_whole.insns
 !1 build0 < tests/safety/reject_insns_whole_over.tl => tests/safety/reject_insns_whole_over.out
 !1 check0 < tests/safety/reject_insns_whole_over.tl => tests/safety/reject_insns_whole_over.report
+# A loop bounded by a size whose body calls a function at a size with no
+# bound: the report names that size, not the loop (reject_insns_lin_why:
+# 137, "unbounded size n of w136").
+!1 build0 < tests/safety/reject_insns_lin_why.tl => tests/safety/reject_insns_lin_why.out
+!1 check0 < tests/safety/reject_insns_lin_why.tl => tests/safety/reject_insns_lin_why.report
