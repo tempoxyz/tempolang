@@ -50,7 +50,7 @@
 #   TL_GOSSIP_DEEP            defaults to 0 with --trusted-peers (every transaction gossiped; node/val_rpc.tl)
 #   TL_D3_STX                 defaults to 1 for a v2 bundle (disk3's stager owns datadir v2)
 #   TL_D3R_LAG                defaults to 1 for a v2 bundle (disk3's mempool reads a view behind the table)
-#   TL_RPC_HOLD, TL_POOL_PENDING  default to 110000 and 120000 for a v2 bundle, 64000 and 72000 with --trusted-peers (the RPC's
+#   TL_RPC_HOLD, TL_POOL_PENDING  default to 110000 and 120000 for a v2 bundle, 48000 and 56000 with --trusted-peers (the RPC's
 #                             hold and the pool's pending cap past what the pipeline has in flight)
 #   TL_V2_PREWRITE            defaults to 1 for a v2 bundle: a fresh WAL pre-written
 #   TL_PIPE                   defaults to 1 for a pipelined bundle (bin/PIPE:
@@ -339,8 +339,16 @@ run_node() {
   # (both orders): 13,688 / 12,997 -> 14,702 / 14,179 included tx/s, peer
   # verify 28-29 -> 22-23 us/tx, inclusion p50 9.0 -> 4.2 s, RPC p99 0.1 ->
   # 2.0 s (sends wait at the hold instead of being refused; docs/engine/netbench_gap.md).
+  # At ~21k tx/s it comes earlier still, at 48,000 and 56,000: the hold counts
+  # the whole pending subpool, transactions already in unfinalized blocks and
+  # peers' gossiped copies included, so a deeper pool only slows each block.
+  # AWS as above, both orders: 96,000 / 104,000 lost 12% (runs 46214844522 /
+  # 46214872640: 21,435 / 20,992 -> 18,849 / 18,829, ring full 12-74k a
+  # validator); 48,000 / 56,000 gained (46218143972 / 46218169366: 21,221 /
+  # 21,143 -> 21,323 / 21,347 included tx/s, inclusion p50 2.6-2.7 -> 1.9 s,
+  # p99 6.9-9.9 -> 4.3 s, interval p50 657-663 -> 629-635 ms).
   hold=110000 pend=120000
-  if [ -n "$tpeers" ]; then hold=64000 pend=72000; fi
+  if [ -n "$tpeers" ]; then hold=48000 pend=56000; fi
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_RPC_HOLD:-}" ]; then export TL_RPC_HOLD=$hold; fi
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_POOL_PENDING:-}" ]; then export TL_POOL_PENDING=$pend; fi
   # every validator gossips every transaction it admits (TL_GOSSIP_DEEP=0;
