@@ -85,12 +85,14 @@ macro_rules
     | (apply intr_store64; apply valid_of <;> ((try dsimp only); first | assumption | omega))
     | (show _ = _; rfl)
     | (show _ ≤ _; first | omega | ((try dsimp only); omega))
-    | (trace_state; fail "ev stuck"))
+    | fail "ev: no rule applies")
 
-/-- Runs the judgments' rules goal by goal, left to right, without backtracking. -/
+/-- Applies the judgments' rules to the first goal until none applies: left to
+right, depth first, without backtracking, so each intermediate state is known
+before the next statement needs it. -/
 syntax "ev" : tactic
 macro_rules
-  | `(tactic| ev) => `(tactic| ev_step <;> ev)
+  | `(tactic| ev) => `(tactic| repeat ev_step)
 
 set_option maxHeartbeats 1000000 in
 set_option maxRecDepth 100000 in
@@ -112,7 +114,7 @@ theorem w_add_c_s_runs (s : State) (d a b : Word)
   have td24 := toNat_add_k d 24 (by omega) (by omega)
   apply Exists.intro
   apply Exists.intro
-  repeat ev_step
+  ev
 
 set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 100000 in
@@ -139,7 +141,7 @@ theorem w_add_c_s_correct (s : State) (d a b : Word)
   apply Exists.intro
   apply Exists.intro
   refine ⟨?run, ?sum, ?carry, ?loc, ?dep, ?ev⟩
-  case run => repeat ev_step
+  case run => ev
   case loc => rfl
   case dep => rfl
   case ev => rfl
