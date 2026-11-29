@@ -132,6 +132,13 @@ var xo_popok: u64;          // 1 when the last XO_POP used MADV_POPULATE_WRITE, 
     return syscall6(149, a, n, 0, 0, 0, 0);
 }
 
+// madvise(2) MADV_DONTNEED of the caller's n bytes at a (a and n multiples
+// of 4096): a private anonymous mapping's pages there are freed and read
+// zero-filled again on the next touch. 0, or a negative errno.
+@trusted("raw syscall: madvise(a, n, MADV_DONTNEED) on the caller's n-byte span at a: private anonymous pages read back as zeros; no bytes outside the span") @span(a, n) fn xo_dontneed(a: u64, n: u64) -> u64 {
+    return syscall6(28, a, n, 4, 0, 0, 0);
+}
+
 // mbind(2) MPOL_PREFERRED of the caller's n bytes at a to NUMA node
 // (below 64), before its pages are faulted in: they come from that node
 // when it has memory. 0, or a negative errno (EINVAL on a one-node

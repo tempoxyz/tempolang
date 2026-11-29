@@ -117,6 +117,16 @@ var xe_nrerun: u64;
 var xe_nmemo: u64;     // of xe_ntx, transferWithMemo
 var xe_nev: u64;       // evicted seen entries the write-back zeroed
 var xe_nwrap: u64;     // runs whose ring pointer wrapped to 0
+// The kernel's ring and expiry column are per-run scratch, by absolute ring
+// slot (3,000,000 of them: 96 MiB and 24 MiB once the pointer has gone
+// round): the slots runs used since the last release, [xe_rla, xe_rle)
+// going forward from xe_rla (mod XE_RN), are released (xe_rel) every
+// XE_RELN slots and when the pointer jumps (a rebuilt block).
+const XE_RELN = 2048;
+var xe_rlon: u64;      // 1: [xe_rla, xe_rle) holds slots not released
+var xe_rla: u64;
+var xe_rle: u64;
+var xe_nrel: u64;      // releases
 var xe_ug: u64;        // us: gather, kernel, write-back
 var xe_uk: u64;
 var xe_uw: u64;
@@ -382,13 +392,14 @@ fn xe_init() -> u64 {
     hd_put64be(mt + 24, 0xf8ee1145927de7f0);
     xe_mbloom = xi_bloom(mt, 32);
     xe_rt_init();
-    // the seen table's pages (and the expiries after it) faulted in now,
-    // before the clock: the kernel touches two random cells a transaction
-    // (a page fault each on first touch, about 1 us a transaction over the
-    // bench's 48,000 otherwise)
+    // the seen table's pages faulted in now, before the clock: the kernel
+    // touches two random cells a transaction (a page fault each on first
+    // touch, about 1 us a transaction over the bench's 48,000 otherwise).
+    // Not the expiries after it: those are by ring slot, touched near the
+    // pointer only and released behind it (xe_rel)
     let mm = xe_mm();
     let pg = 0;
-    while pg < 22528 fuel 22528 {    // (XE_MISC - XE_SEEN) / 4096
+    while pg < 16384 fuel 16384 {    // XE_SCAP * 8 / 4096
         store8(mm + XE_SEEN + 4096 * pg, 0);
         pg = pg + 1;
     }
@@ -1216,6 +1227,93 @@ fn xe_gather(k: u64, m: u64) -> u64 {
     return n;
 }
 
+// ---- releasing the ring scratch ------------------------------------------------
+
+// The pages of slots [a, b) (a <= b <= XE_RN) of the ring and the expiry
+// column, rounded out to whole pages inside each (every byte there is
+// scratch: a run writes its slots before the kernel reads them, and reads
+// an expiry only through a seen cell, which the run empties).
+@pre(a <= b && b <= XE_RN) fn xe_rel2(a: u64, b: u64) -> u64 {
+    if a >= b || b > XE_RN || a > XE_RN {
+        return 0;
+    }
+    let mm = xe_mm();
+    let r0 = XE_RING + 4096 * ((32 * a) / 4096);
+    let r1 = XE_RING + 4096 * ((32 * b + 4095) / 4096);
+    if r1 > XE_SEEN {
+        r1 = XE_SEEN;
+    }
+    if r0 < r1 {
+        let rn = r1 - r0;
+        let rp = mem_sl(mm, XE_BYTES, r0, rn);
+        xo_dontneed(rp, rn);
+    }
+    let e0 = XE_EXP + 4096 * ((8 * a) / 4096);
+    let e1 = XE_EXP + 4096 * ((8 * b + 4095) / 4096);
+    if e1 > XE_MISC {
+        e1 = XE_MISC;
+    }
+    if e0 < e1 {
+        let en = e1 - e0;
+        let ep = mem_sl(mm, XE_BYTES, e0, en);
+        xo_dontneed(ep, en);
+    }
+    return 0;
+}
+
+// The span [xe_rla, xe_rle) released, wrapping at XE_RN.
+fn xe_rel() -> u64 {
+    if xe_rlon == 0 {
+        return 0;
+    }
+    xe_rlon = 0;
+    let a = xe_rla;
+    let e = xe_rle;
+    if a >= XE_RN || e > XE_RN {
+        return 0;
+    }
+    xe_nrel = wadd(xe_nrel, 1);
+    if a <= e {
+        return xe_rel2(a, e);
+    }
+    xe_rel2(a, XE_RN);
+    return xe_rel2(0, e);
+}
+
+// A run used slots [p0, p0 + m) (mod XE_RN): joined to the span, released
+// when it reaches XE_RELN slots or the run does not follow it.
+fn xe_rel_run(p0: u64, m: u64) -> u64 {
+    if m == 0 || p0 >= XE_RN || m > XE_RUNMAX {
+        return 0;
+    }
+    let e = p0 + m;
+    if e >= XE_RN {
+        e = e - XE_RN;
+    }
+    if xe_rlon == 1 {
+        let gap = p0 + XE_RN - xe_rle;
+        if gap >= XE_RN {
+            gap = gap - XE_RN;
+        }
+        if gap > XE_RUNMAX {
+            xe_rel();                // a jump (a rebuilt block, a rewind)
+        }
+    }
+    if xe_rlon == 0 {
+        xe_rlon = 1;
+        xe_rla = p0;
+    }
+    xe_rle = e;
+    let span = xe_rle + XE_RN - xe_rla;
+    if span >= XE_RN {
+        span = span - XE_RN;
+    }
+    if span >= XE_RELN {
+        xe_rel();
+    }
+    return 0;
+}
+
 // ---- the kernel --------------------------------------------------------------
 
 // The kernel over the gathered transactions until the first that is not a
@@ -1259,6 +1357,7 @@ fn xe_kernel(m: u64) -> u64 {
         }
         i = i + 1;
     }
+    xe_rel_run(xe_ptr0, m);          // the ring and expiry pages behind the pointer
     if xe_can == 1 && e > 0 {
         // TL_XE_CANARY=1: the first recipient's balance one higher, every
         // run (a block the builder builds again runs it again)
@@ -1688,6 +1787,7 @@ fn xe_summary() -> u64 {
     put(' '); put('x'); put('e'); put('_'); put('m'); put('e'); put('m'); put('o'); put('='); put_num(xe_nmemo);
     put(' '); put('x'); put('e'); put('_'); put('e'); put('v'); put('='); put_num(xe_nev);
     put(' '); put('x'); put('e'); put('_'); put('w'); put('r'); put('a'); put('p'); put('='); put_num(xe_nwrap);
+    put(' '); put('x'); put('e'); put('_'); put('r'); put('e'); put('l'); put('='); put_num(xe_nrel);
     put(' '); put('x'); put('e'); put('_'); put('w'); put('h'); put('y'); put('=');
     let wc = 0;
     let wi = 0;
