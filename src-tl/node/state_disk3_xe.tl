@@ -124,6 +124,7 @@ var d3e_n_rebuild: u64;
 var d3e_n_undo: u64;
 var d3e_m_bad: [u8; 48] = "\nstate_disk3: xe seam: a call outside it, site ";
 
+@cost(1, "prints the site and exits the process (77): no caller continues")
 @total fn d3e_bad(site: u64) -> u64 {
     flush();
     d3_say(bufaddr(d3e_m_bad), 48);
@@ -169,12 +170,95 @@ fn d3_xe_attach() -> u64 {
     return d3e_on;
 }
 
+// L only: xe's owner handle (one load of its MADV_WIPEONFORK page, zero in
+// any forked child), in place of node/state_disk3.tl's d3_owner, whose
+// getpid would be a system call on every fill and hand-back.
 fn d3e_owner(site: u64) -> u64 {
-    if d3e_on != 1 {
+    if d3e_on != 1 || xs_isown() != 1 {
         return d3e_bad(site);
     }
-    d3_owner();
     return 0;
+}
+
+// --- priced calls (@cost: tl0c's cost.tl takes N on trust for callers' @insns) ---------
+// The record-table and r3 calls on L's per-key and per-entry paths. Each wraps
+// one call so the price holds only here. "est." marks a figure not measured yet.
+
+@cost(300, "record-table probe of a key admission prefetched: 265 instructions a hit, 274 a miss (disk3.md section 2); a fill that reads the store is a counted miss")
+@span(a, 20) fn d3e_rt_acct(a: u64) -> u64 {
+    return d3_acct(a);
+}
+
+@cost(300, "record-table probe of a key admission prefetched: 265 instructions a hit, 274 a miss (disk3.md section 2); a fill that reads the store is a counted miss")
+@span(a, 20, s, 32) fn d3e_rt_slot(a: u64, s: u64) -> u64 {
+    return d3_slot(a, s);
+}
+
+// est.: the entry's seqlock taken, its xe flag set, the seqlock put back
+// (v3t_xo_set; v3t_spin is the DST's delay, off outside tests)
+@cost(80, "seqlock on, xe flag, seqlock off (est.)")
+fn d3e_rt_mark(o: V3Own, kid: u64, e: u64) -> u64 {
+    if d3e_isacct(kid) == 1 {
+        return v3t_xo_mark_a(o, e);
+    }
+    return v3t_xo_mark_s(o, e);
+}
+
+// est.: the owner's handle is one load (v3t_own); its other path halts (92)
+@cost(12, "one load of the record table's owner handle (est.); a child halts")
+fn d3e_rt_own(site: u64) -> V3Own {
+    return v3t_own(site);
+}
+
+// est.: one 72-byte record into r3's SPSC ring (~10 ns a record,
+// docs/engine/xe_state_iface.md); a full ring waits for r3's workers
+@cost(60, "one record into r3's ring (est.); a full ring waits for its workers")
+@span(h, 32, s, 32, v, 32) fn d3e_r3_slot(p: R3Prod, h: u64, s: u64, v: u64) -> u64 {
+    return r3_slot(p, h, s, v);
+}
+
+@cost(80, "one account record into r3's ring (est.); a full ring waits for its workers")
+@span(h, 32, bal, 32, ch, 32, cc, 32) fn d3e_r3_acct(p: R3Prod, h: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+    return r3_acct(p, h, nonce, bal, ch, cc);
+}
+
+@cost(60, "one record into r3's ring (est.); a full ring waits for its workers")
+@span(h, 32) fn d3e_r3_del(p: R3Prod, h: u64) -> u64 {
+    return r3_delacct(p, h);
+}
+
+// est.: the owner reads its own table, so no writer races the copy (the
+// seqlock's retry loop never runs on L)
+@cost(150, "the owner's copy of a resident account entry (est.)")
+@span(out, 112) fn d3e_rt_aget(e: u64, out: u64) -> u64 {
+    return v3t_aget(e, out);
+}
+
+@cost(150, "the owner's copy of a resident slot entry (est.)")
+@span(out32, 32) fn d3e_rt_sget(e: u64, out32: u64) -> u64 {
+    return v3t_sget(e, out32);
+}
+
+@cost(300, "record-table index probe: 265 instructions a hit, 274 a miss (disk3.md section 2)")
+@span(a, 20) fn d3e_rt_afind(a: u64) -> u64 {
+    return v3t_afind(a);
+}
+
+@cost(300, "record-table index probe: 265 instructions a hit, 274 a miss (disk3.md section 2)")
+@span(a, 20, s, 32) fn d3e_rt_sfind(a: u64, s: u64) -> u64 {
+    return v3t_sfind(a, s);
+}
+
+// est.: seqlock on, the final committed fields written, the mark cleared and
+// the epoch stamped, seqlock off
+@cost(200, "hand-back of an account entry (est.)")
+@span(bal, 32, ch, 32, cc, 32) fn d3e_rt_rel_a(o: V3Own, e: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+    return v3t_xo_rel_a(o, e, exists, nonce, bal, ch, cc);
+}
+
+@cost(120, "hand-back of a slot entry (est.)")
+@span(val, 32) fn d3e_rt_rel_s(o: V3Own, e: u64, val: u64) -> u64 {
+    return v3t_xo_rel_s(o, e, val);
 }
 
 // --- keys -------------------------------------------------------------------------------
@@ -206,7 +290,7 @@ fn d3e_isacct(kid: u64) -> u64 {
 }
 
 @span(v, 32) fn d3e_word(v: u64, x: u64) -> u64 {
-    pf_zero(v, 32);
+    xs_cp32(v, bufaddr(d3e_z));
     let j = 0;
     while j < 8 fuel 8 {
         pf_w8(v, 32, 31 - j, (x >> (8 * j)) & 255);
@@ -218,20 +302,16 @@ fn d3e_isacct(kid: u64) -> u64 {
 // Key kid's entry, resident after this (the miss path fills it).
 fn d3e_entry(kid: u64) -> u64 {
     if d3e_isacct(kid) == 1 {
-        return d3_acct(xk_addr(kid));
+        return d3e_rt_acct(xk_addr(kid));
     }
-    return d3_slot(xk_addr(kid), xk_slot(kid));
+    return d3e_rt_slot(xk_addr(kid), xk_slot(kid));
 }
 
 // Key kid's entry, resident and marked xe-owned (already marked: xe asks
 // for another field of a key it loads).
 fn d3e_hold(o: V3Own, kid: u64) -> u64 {
     let e = d3e_entry(kid);
-    if d3e_isacct(kid) == 1 {
-        v3t_xo_mark_a(o, e);
-    } else {
-        v3t_xo_mark_s(o, e);
-    }
+    d3e_rt_mark(o, kid, e);
     return e;
 }
 
@@ -270,51 +350,69 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
     let o = v3t_own(D3E_O_FILL);
     let k = 0;
     while k < n fuel 18446744073709551615 {
-        let kid = pf_r32(kids, kn, wmul(k, 4));
-        let e = d3e_hold(o, kid);
-        let q = mpt_sl(out, on, wmul(k, D3E_FE), D3E_FE);
-        pf_zero(q, D3E_FE);
-        if d3e_isacct(kid) == 1 {
-            let b = bufaddr(d3e_b);
-            v3t_aget(e, b);
-            rlp_copy_from(q, D3E_FE, 0, b, 112, 0, 112);
-            v3t_w(q, D3E_FE, 112, v3t_asrne(e));
-        } else {
-            v3t_sget(e, mpt_sl(q, D3E_FE, 0, 32));
-        }
-        d3e_n_filled = wadd(d3e_n_filled, 1);
+        d3e_fill1(o, pf_r32(kids, kn, wmul(k, 4)), mpt_sl(out, on, wmul(k, D3E_FE), D3E_FE));
         k = k + 1;
     }
+    return 0;
+}
+
+// One key of d3_fill_ahead (budget: today's static bound, ratchets down): its entry resident and xe-owned, its committed
+// value into q (D3E_FE bytes). The per-key cost of a fill once admission's
+// batch made the keys resident (target ~400 est.: a probe 265, the mark, the
+// copies).
+@insns(1806)
+@span(q, 128) fn d3e_fill1(o: V3Own, kid: u64, q: u64) -> u64 {
+    let e = d3e_hold(o, kid);
+    xs_cp32(q, bufaddr(d3e_z));
+    xs_cp32(mpt_sl(q, 128, 32, 32), bufaddr(d3e_z));
+    xs_cp32(mpt_sl(q, 128, 64, 32), bufaddr(d3e_z));
+    xs_cp32(mpt_sl(q, 128, 96, 32), bufaddr(d3e_z));
+    if d3e_isacct(kid) == 1 {
+        let b = bufaddr(d3e_b);
+        d3e_rt_aget(e, b);
+        xs_cp32(q, b);
+        xs_cp32(mpt_sl(q, 128, 32, 32), mpt_sl(b, 112, 32, 32));
+        xs_cp32(mpt_sl(q, 128, 64, 32), mpt_sl(b, 112, 64, 32));
+        pf_w64(q, 128, 96, v3t_r(b, 112, 96));
+        pf_w64(q, 128, 104, v3t_r(b, 112, 104));
+        v3t_w(q, 128, 112, v3t_asrne(e));
+    } else {
+        d3e_rt_sget(e, mpt_sl(q, 128, 0, 32));
+    }
+    d3e_n_filled = wadd(d3e_n_filled, 1);
     return 0;
 }
 
 // xe's cold-tier fill: key kid's committed value, a slot's word or account
 // field k (ABAL, ANONCE as a word, ACH, ACC; all zero for an absent
 // account, its code hash too), the entry resident and xe-owned.
+// Budget: today's static bound, ratchets down; target ~450 (est.: the probe
+// 265 of a resident key, the mark, one 32-byte copy).
+@insns(1675)
 @span(out32, 32) fn xc_fill(o: XsOwn, kid: u64, k: u64, out32: u64) -> u64 {
     d3e_owner(3);
-    pf_zero(out32, 32);
+    xs_cp32(out32, bufaddr(d3e_z));
     if (k == XS_K_SLOT) != (d3e_isacct(kid) == 0) || k > XS_K_ACC {
         return IF_INVALID;
     }
-    let e = d3e_hold(v3t_own(D3E_O_FILL), kid);
+    let e = d3e_hold(d3e_rt_own(D3E_O_FILL), kid);
     d3e_n_filled = wadd(d3e_n_filled, 1);
     if k == XS_K_SLOT {
-        return v3t_sget(e, out32);
+        return d3e_rt_sget(e, out32);
     }
     let b = bufaddr(d3e_b);
-    v3t_aget(e, b);
+    d3e_rt_aget(e, b);
     if v3t_r(b, 112, 0) == 0 {
         return IF_OK;
     }
     if k == XS_K_ABAL {
-        rlp_copy_from(out32, 32, 0, b, 112, 16, 32);
+        xs_cp32(out32, mpt_sl(b, 112, 16, 32));
     } else if k == XS_K_ANONCE {
         d3e_word(out32, v3t_r(b, 112, 8));
     } else if k == XS_K_ACH {
-        rlp_copy_from(out32, 32, 0, b, 112, 48, 32);
+        xs_cp32(out32, mpt_sl(b, 112, 48, 32));
     } else {
-        rlp_copy_from(out32, 32, 0, b, 112, 80, 32);
+        xs_cp32(out32, mpt_sl(b, 112, 80, 32));
     }
     return IF_OK;
 }
@@ -322,13 +420,15 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
 // Account key kid handed back with its final committed state (exists 0:
 // absent): into the entry, the mark cleared. Its last write must be
 // finalized (the watermark past it).
+// Budget: today's static bound; target ~500 (est.: a probe and the hand-back).
+@insns(849)
 @span(bal, 32, ch, 32, cc, 32) fn d3_release_acct(kid: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
     d3e_owner(4);
     if d3e_isacct(kid) != 1 {
         return d3e_bad(4);
     }
-    let e = v3t_afind(xk_addr(kid));
-    if e == 0 || v3t_xo_rel_a(v3t_own(D3E_O_REL), e, exists, nonce, bal, d3e_ch(ch), cc) != 0 {
+    let e = d3e_rt_afind(xk_addr(kid));
+    if e == 0 || d3e_rt_rel_a(d3e_rt_own(D3E_O_REL), e, exists, nonce, bal, d3e_ch(ch), cc) != 0 {
         return d3e_bad(4);
     }
     // the commitment at r3's position is the entry's again
@@ -338,13 +438,15 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
 }
 
 // Slot key kid handed back with its final committed value.
+// Budget: today's static bound; target ~400 (est.).
+@insns(592)
 @span(val, 32) fn d3_release(kid: u64, val: u64) -> u64 {
     d3e_owner(5);
     if d3e_isacct(kid) != 0 {
         return d3e_bad(5);
     }
-    let e = v3t_sfind(xk_addr(kid), xk_slot(kid));
-    if e == 0 || v3t_xo_rel_s(v3t_own(D3E_O_REL), e, val) != 0 {
+    let e = d3e_rt_sfind(xk_addr(kid), xk_slot(kid));
+    if e == 0 || d3e_rt_rel_s(d3e_rt_own(D3E_O_REL), e, val) != 0 {
         return d3e_bad(5);
     }
     d3e_n_rel = wadd(d3e_n_rel, 1);
@@ -430,18 +532,18 @@ fn d3_xe_reader(slot: u64) -> u64 {
 @span(out32, 32) fn d3e_cc_get(kid: u64, out32: u64) -> u64 {
     let p = d3e_ccp(kid);
     if v3t_r(p, D3E_CCE, 0) == d3e_ccg {
-        return rlp_copy_from(out32, 32, 0, p, D3E_CCE, 8, 32);
+        return xs_cp32(out32, mpt_sl(p, D3E_CCE, 8, 32));
     }
-    let e = d3_acct(xk_addr(kid));
+    let e = d3e_rt_acct(xk_addr(kid));
     let b = bufaddr(d3e_b);
-    v3t_aget(e, b);
-    return rlp_copy_from(out32, 32, 0, b, 112, 80, 32);
+    d3e_rt_aget(e, b);
+    return xs_cp32(out32, mpt_sl(b, 112, 80, 32));
 }
 
 @span(v, 32) fn d3e_cc_set(kid: u64, v: u64) -> u64 {
     let p = d3e_ccp(kid);
     v3t_w(p, D3E_CCE, 0, d3e_ccg);
-    return rlp_copy_from(p, D3E_CCE, 8, v, 32, 0, 32);
+    return xs_cp32(mpt_sl(p, D3E_CCE, 8, 32), v);
 }
 
 fn d3e_cc_drop(kid: u64) -> u64 {
@@ -490,16 +592,21 @@ fn d3e_dl_note(i: u64) -> u64 {
 
 // The entry or account group at ring index i (inside [i, end)) streamed into
 // r3 at its value (old 0) or old value (old 1): the entries it took.
+// The per-entry cost of d3_r3_range, xc_block and xc_undo (each n times
+// this, plus its own loop: unbounded until linear budgets; xc_undo's rebuilds
+// of destroyed accounts read the store). Budget: today's static bound;
+// target ~150 a slot entry (est.: two key-table loads and one r3 record).
+@insns(2191)
 fn d3e_r3_one(p: R3Prod, i: u64, end: u64, old: u64) -> u64 {
     let kid = xw_kid(i);
     let k = xw_kind(i);
     if k == XS_K_SLOT {
-        r3_slot(p, xk_hown(kid), xk_hslot(kid), d3e_vp(i, old));
+        d3e_r3_slot(p, xk_hown(kid), xk_hslot(kid), d3e_vp(i, old));
         return 1;
     }
     if k == XS_K_DEL {
         if old == 0 {
-            r3_delacct(p, xk_hown(kid));
+            d3e_r3_del(p, xk_hown(kid));
             d3e_cc_set(kid, bufaddr(d3e_z));
             d3e_dl_note(i);
         } else if d3e_rbn2 < 4096 {
@@ -515,7 +622,7 @@ fn d3e_r3_one(p: R3Prod, i: u64, end: u64, old: u64) -> u64 {
     let t = 3;
     let c = bufaddr(d3e_c32);
     if d3e_gacc(i, end) == 1 {
-        rlp_copy_from(c, 32, 0, d3e_vp(wadd(i, 3), old), 32, 0, 32);
+        xs_cp32(c, d3e_vp(wadd(i, 3), old));
         d3e_cc_set(kid, c);
         t = 4;
     } else {
@@ -524,13 +631,13 @@ fn d3e_r3_one(p: R3Prod, i: u64, end: u64, old: u64) -> u64 {
     let ch = d3e_vp(wadd(i, 2), old);
     if v3t_zero(ch) == 1 {
         // absent (an undone creation, or a removal beside its DEL)
-        r3_delacct(p, xk_hown(kid));
+        d3e_r3_del(p, xk_hown(kid));
         if old == 0 {
             d3e_dl_note(i);
         }
         return t;
     }
-    r3_acct(p, xk_hown(kid), d3e_nonce(d3e_vp(wadd(i, 1), old)), d3e_vp(i, old), ch, c);
+    d3e_r3_acct(p, xk_hown(kid), d3e_nonce(d3e_vp(wadd(i, 1), old)), d3e_vp(i, old), ch, c);
     return t;
 }
 
@@ -888,6 +995,9 @@ fn d3e_xalloc(n: u64) -> u64 {
 // Block d32 on parent32 (a pending block or the committed head), its range
 // [off, off + n) of xe's ring, rooted by the last d3_xe_close (its number
 // and close): bookkeeping only, no probe and no copy.
+// Budget: today's static bound (d3e_find scans the 1,040 pending slots);
+// target ~300 with an index by digest (est.).
+@insns(372646)
 @span(d32, 32, parent32, 32) fn d3_block_ws(d32: u64, parent32: u64, off: u64, n: u64) -> u64 {
     d3e_owner(9);
     if n > xs_wcap || d3e_lok != 1 || d3e_find(d32) != D3E_NONE {

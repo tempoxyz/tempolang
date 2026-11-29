@@ -983,3 +983,5 @@ STATE_FILES=full: every root and commit alike at 1 and 4 r3 workers and with a 1
 TL_D3E_CAN=1, a slot staged under the next kid's keys, and 2, xc_undo leaving r3's streamed mark at its
 range's start so that a sibling re-applied after a switch streams nothing: the seam's first version did
 that, and this test found it).
+
+**Budgets** (tl0c's `@insns`, docs/ARCHITECTURE.md "Static instruction budgets"): today's static bounds on the seam's per-key and per-entry paths, each only ratcheting down: `xc_fill` 1,675, `d3e_fill1` (one key of `d3_fill_ahead`) 1,806, `d3_release` 592, `d3_release_acct` 849, `d3e_r3_one` (one entry of `d3_r3_range`, `xc_block`, `xc_undo`) 2,191, `d3_block_ws` 372,646 (a scan of the pending slots). The record-table and r3 calls they make are priced by `@cost` wrappers in the seam (`d3e_rt_*`, `d3e_r3_*`): the index probes at 300 (265 instructions a hit, 274 a miss, section 2), the rest marked est. The range functions loop over n entries and stay unbounded until budgets can be linear in n. `d3e_owner` checks xe's owner handle (one load) instead of `d3_owner`'s getpid, so a fill or a hand-back makes no system call.
