@@ -70,13 +70,27 @@ The serial item to watch is L touching ~25 lines per transaction to move write s
 - Keep slice entries at 72 B packed, not in 128 B slots: 6.5 lines, not 11.5.
 - Let r3's workers read the write-set ring plus the key table directly, partitioned by nibble. That's the option already named in [xe_state_iface.md](xe_state_iface.md), now in progress as r3's WSR records (kid & 15 is the key's r3 nibble). L then writes each entry once instead of three times, and writes the ws ring with NT stores so workers on the far CCD scan it at in-CCD speed.
 
-## 4. tl vs the floor, and what's next
+## 4. tl vs the floor
 
-xq_ at dd6bc7ad, box, ns per record, tl / C: 64 B stream within a CCD 33 / 6.8 (batch 256), across CCDs 134 / 27; 256 B within 76 / 20, across 502 / 103; 4 B 5.2 / 1.5; arena 100-600 B within 63 / 35, across 659 / 192. Barrier and wake are at the C floor. xe_sysbench's raw ring mode in tl (no xq_ API) runs 64 B at 8.5 / 34.7 ns, so the gap is xq_'s per-entry API calls and byte-wise copies, not tl itself. In progress:
-- A contiguous run base (no call per entry), word copies, and XQ_O_NT through a JIT stopgap (xo_ntcpy) until the compiler's non-temporal store builtin lands.
-- Compiler requests, routed: guaranteed emission of every load and store (no hoisting out of spin loops), inline fence/pause/rdtsc, inlining of small @total accessors, load32/store32, store64_nt + sfence, and two checker issues.
+xq_ at 19e1a3bd (run pieces xq_wbase/xq_rbase/xq_putn, XQ_O_NT), bench box, tl, ns per record, batch 256 unless noted:
 
-Budgets these numbers support (per batch of B entries, payload excluded): publish or release <= 1 index line + 1 fence (~50 ns); per 64 B entry <= 10 ns within a CCD and <= 12 ns across with NT. The @budget lines go on xq_pub / xq_rel / the run copy once the compiler's cost probes cover them.
+| Ring | Same CCD (0:1) plain / NT | Across CCDs (0:6) plain / NT |
+|---|---|---|
+| 4 B refs | 1.87 / 2.21 | 7.09 / 2.25 |
+| 64 B | 30.1 / 7.0 | 132 / 7.3 |
+| 256 B (XR) | 65.4 / 24.7 | 495 / 24.8 |
+| arena 100-600 B (b=64) | 61 / 106 | 666 / 134 |
+| arena 1000-3840 B (b=64) | 186 / 306 | 4261 / 331 |
+
+One process, both ends (the API and copy cost alone): 64 B 7.7, 256 B 28.3, 4 B 1.7. NT across CCDs is now at or under the C floor's plain in-CCD figures, 18-20x faster than plain. At dd6bc7ad, before the run pieces, the per-entry API was 4-5x C (64 B 33 ns in a CCD); the pieces removed that.
+
+Rules as of today:
+- XQ_O_NT on every ring of 64 B entries or more whose ends sit on different L3s (xn_qnew does it from the table), and on the arena across CCDs.
+- Inside a CCD, plain stores should win (C: 2.7 vs 4.2 ns at 64 B), but tl's plain cross-process path is 30 ns at 64 B against 7.7 for the same code in one process. So something coherence-related is left in the plain path. Under investigation. Until it's fixed, in-CCD 64 B+ rings also run faster with NT; small refs and the in-CCD arena stay plain.
+- Barrier and wake are at the C floor (section 1).
+- Compiler requests, routed: guaranteed emission of every load and store (no hoisting out of spin loops), inline fence/pause/rdtsc, inlining of small @total accessors, load32/store32, store64_nt + sfence, register allocation across unrolled store64 runs, and two checker issues (fixed on a compiler branch).
+
+Budgets these numbers support (per batch, payload excluded): publish or release <= 1 index line + 1 fence (~50 ns); per 64 B entry <= 8 ns with NT across CCDs. The xq_ and xn_ hot functions get @insns at their static bounds, then ratchet toward these.
 
 ## 5. io_uring on the network path
 
