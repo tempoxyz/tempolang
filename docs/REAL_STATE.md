@@ -6,6 +6,64 @@ tempolang against Rust tempo (reth v1.19.0, `Tempo Version: 1.19.0`) on bloated
 state: the same dump imported by both, then node startup and sustained txgen
 load on one lone validator each.
 
+## xe over disk3, rerun with the on-demand ring fill: TL_XE=3 holds, m4-metal-large at aa63aee5 (2026-11-29)
+
+The rerun of the first xe-over-disk3 box run (below) on main aa63aee5, after xe's scheduler replaced
+TL_XE=3's whole-ring fill with an on-demand fill per block (fc6f985c): the ring slots a block reaches, the
+seen entries of the hashes they evict and each candidate's own seen entry, in prefetch rounds. One
+m4-metal-large (EPYC 9254, clock gate passed: 8 busy cores at 4,070 MHz before the runs, 4,060 after;
+two earlier boxes failed it, at 2,075 and 2,500 MHz, and their runs were thrown away), bloat10gf imported
+once, cold phase, DURATION=60, node on CPUS=0-7, MEM_CAP=24G, TXGEN_SEND_ARGS='--max-pending 0'; 150k
+offered with TXGEN_PIPES=4 TXGEN_CPUS=8-23 LOAD_ACCOUNTS=1250, 50k with TXGEN_PIPES=1 TXGEN_CPUS=8-15.
+N=3 per arm, the four arms interleaved with their order rotated each round; disk3's default (its split
+mempool process) once per rate after them. xe's arms run TL_SPLITVAL=0 (its v0 feed takes the mempool in
+the consensus process); TL_XE=3 with TL_PAR=0 TL_WARM_BUILD=0, and with disk3's prefetch for x3 (TL_V3_PF=1).
+Included tx/s are load_sum's (every run completed); medians [runs]; CPU us/tx the load cgroup's cpu_ms
+over the node's included transactions.
+
+| 150k offered | included tx/s | block p50 / p99 | CPU us/tx | serial: exec / build us/tx |
+|---|---|---|---|---|
+| disk3, TL_SPLITVAL=0 | 21,759 [22,026, 21,759, 21,512] | 294 / 611 ms | 156.3 | 11.63 / 14.74 |
+| xe TL_XE=1 | 23,920 [24,204, 23,920, 23,782] (+9.9%) | 325 / 554 ms | 142.5 | 10.65 / 12.41 |
+| xe TL_XE=3 | 26,783 [26,857, 26,783, 26,716] (+23.1%) | 321 / 506 ms | 130.8 | 7.58 / 9.73 |
+| xe TL_XE=3, TL_V3_PF=1 | **27,327** [27,502, 27,228, 27,327] (+25.6%) | 322 / 562 ms | 130.1 | 7.47 / 9.57 |
+| disk3 default (N=1) | 35,936 | 265 / 540 ms | 135.5 | 11.98 / 16.91 |
+
+| 50k offered | included tx/s | block p50 / p99 | CPU us/tx | serial: exec / build us/tx |
+|---|---|---|---|---|
+| disk3, TL_SPLITVAL=0 | 24,036 [24,036, 24,069, 23,887] | 327 / 572 ms | 134.8 | 9.05 / 11.51 |
+| xe TL_XE=1 | 26,620 [26,363, 26,938, 26,620] (+10.8%) | 332 / 542 ms | 119.2 | 8.17 / 9.76 |
+| xe TL_XE=3 | 28,490 [28,468, 28,490, 28,631] (+18.5%) | 356 / 481 ms | 113.9 | 5.72 / 7.44 |
+| xe TL_XE=3, TL_V3_PF=1 | **29,110** [28,807, 29,110, 29,180] (+21.1%) | 356 / 495 ms | 114.0 | 5.76 / 7.45 |
+| disk3 default (N=1) | 39,602 | 231 / 593 ms | 122.5 | 9.30 / 13.24 |
+
+TL_XE=3's counters (medians over the 3 runs; per hot transaction where so stated):
+
+| | 150k | 150k, TL_V3_PF=1 | 50k | 50k, TL_V3_PF=1 |
+|---|---|---|---|---|
+| hot share (x3_hot / n) | 99.92% (1,680,982 / 1,682,293) | 99.92% | 99.90% | 99.90% |
+| first hot block's exec | 161 ms | 64 ms | 164 ms | 89 ms |
+| x3_once_us | 0 | 0 (224 in one run) | 0 | 0 |
+| ring/seen values read (x3_rfill_n) per hot tx | 3.0 | 3.0 | 3.01 | 3.01 |
+| their time (x3_rfill_us) per hot tx | 1.01 us | 1.19 us | 0.98 us | 1.15 us |
+| hot exec us/tx | 7.61 | 7.48 | 5.73 | 5.76 |
+| x3_fill_ns / x3_emit_ns a hot tx | 2,042 / 2,502 | 2,179 / 2,344 | 1,921 / 1,710 | 2,052 / 1,607 |
+| x3_why | 104 (an XE_SLOW case): 1,320 | 104: 1,344 | 104: 1,778 | 104: 1,794 |
+
+- **TL_XE=3 now holds over disk3 in every run**: the first hot block takes 64-164 ms (11.2-26.8 s with
+  the whole-ring fill), x3_once_us is 0, and 99.9% of the transactions run hot. **Like for like
+  (TL_SPLITVAL=0) it includes +23% at 150k and +19% at 50k over disk3 (+26% / +21% with the prefetch),
+  at 16% less CPU a transaction**, with the serial thread's execution at 7.5 / 5.7 us/tx against disk3's
+  11.6 / 9.1.
+- In the ring's first lap every hot transaction reads 3.0 cold values (its ring slot, the evicted hash's
+  seen entry, its own seen entry), about 1 us of L's time a transaction over disk3. disk3's prefetch for
+  x3 batches them: +2.0-2.2% included, the first block 2x faster, rfill per tx a little higher (the batch
+  is counted in it).
+- disk3's default, with its split mempool process, is still ahead (35,936 / 39,602): xe's v0 feed can't
+  use that process; xe's admission replaces the feed.
+- This box runs every arm 10-20% below the first box run's (its disk3 TL_SPLITVAL=0 at 150k 21,759 vs
+  27,505 there; disk3's default 35,936 vs 34,722): compare arms within a run.
+
 ## xe over disk3: first box run, m4-metal-large at af4f4aec (2026-11-29)
 
 The first end-to-end run of the execution engine xe over disk3's state (STATE_FILES=xe XE_COLD=disk3,
