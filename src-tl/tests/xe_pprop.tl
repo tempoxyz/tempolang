@@ -71,7 +71,9 @@ const XP_SB = 1;                     // block slots: the segment
 const XP_BB = 2;                     //   the builder's re-formed segment
 const XP_D = 3;                      // model state: scratch (parallel model, builder, commit)
 const XP_RS = 2;                     // result slot: scratch
-const XP_RB = 131072;                // a record array: 64 records and XE_RECS2 past any
+const XP_RB = 131072;                // a segment's slab (XR_MN records, XR), refs and result cells, with room
+const XP_REFO = 16384;               // XR_MN * XR_SZ: the refs (XR_MN u32: 0, 1, 2, ...)
+const XP_RESO = 16640;               // + XR_MN * 4: the result cells (XR_MN)
 const XP_NP = 8;                     // the pool's size
 const XP_NK = 5;                     // shard counts tried: 1, 2, 3, 4, 8
 
@@ -283,30 +285,38 @@ fn xk_bad(kind: u64, j: u64, ws: u64, x: u64, y: u64) -> u64 {
     return 1;
 }
 
-// Records of block b (its first n transactions) at r.
+// Records of block b (its first n transactions) at r (XR), position j's
+// at slot j (ref j = j).
 @span(r, XP_RB) fn xp_recs(r: u64, b: u64, n: u64) -> u64 {
     let j = 0;
     while j < n && j < XR_MN fuel XR_MN {
-        xk_rec(r + XE_REC * j, b, j);
+        xk_rec(r + XR_SZ * j, b, j);
+        let a = r + XP_REFO + 4 * j;
+        store8(a, j);
+        store8(a + 1, 0);
+        store8(a + 2, 0);
+        store8(a + 3, 0);
         j = j + 1;
     }
     return 0;
 }
 
+// Position j's result cell.
 @span(r, XP_RB) fn xp_w0(r: u64, j: u64) -> u64 {
     if j >= XR_MN {
         rt_fatal(XR_BAD);
         return 0;
     }
-    return load64(r + XE_REC * j + 112);
+    return load64(r + XP_RESO + XE_RES * j);
 }
 
-@span(r, XP_RB) fn xp_w1(r: u64, j: u64) -> u64 {
+// Position j's fee (xe_res_fee on state m).
+@span(m, XE_BYTES, r, XP_RB) fn xp_w1(m: u64, r: u64, j: u64) -> u64 {
     if j >= XR_MN {
         rt_fatal(XR_BAD);
         return 0;
     }
-    return load64(r + XE_REC * j + 120);
+    return xe_res_fee(m, r + XR_SZ * j, load64(r + XP_RESO + XE_RES * j));
 }
 
 fn xp_dgw(k: u64) -> u64 {
@@ -314,17 +324,18 @@ fn xp_dgw(k: u64) -> u64 {
     return load64(d + 8 * (k & 3));
 }
 
-// The digest words of out words at r (n records), as xe_par_block's
-// leader sums them, against the last run's (xp_dg): 1 equal.
-@span(r, XP_RB) fn xp_dgeq(r: u64, n: u64) -> u64 {
+// The digest words of the result cells at r (n positions; fees on state
+// m), as xe_par_block's leader sums them, against the last run's (xp_dg):
+// 1 equal.
+@span(m, XE_BYTES, r, XP_RB) fn xp_dgeq(m: u64, r: u64, n: u64) -> u64 {
     let x = 0;
     let gas = 0;
     let fee = 0;
     let j = 0;
     while j < n && j < XR_MN fuel XR_MN {
         let w0 = xp_w0(r, j);
-        let w1 = xp_w1(r, j);
-        x = wadd(x, xy_rmix(j, w0, w1));
+        let w1 = xp_w1(m, r, j);
+        x = wadd(x, xy_rmix(j, w0));
         gas = wadd(gas, w0 >> 8);
         fee = wadd(fee, w1);
         j = j + 1;
@@ -365,9 +376,9 @@ fn xp_dgw(k: u64) -> u64 {
         }
         if xp_why[j] != 0 {
             if j > i0 {
-                xe_ser_block(r + XE_REC * i0, j - i0, 0, dg);
+                xe_ser_block(r, XR_MN, r + XP_REFO + 4 * i0, j - i0, r + XP_RESO + XE_RES * i0, 0, dg);
             }
-            xe_ser_block(r + XE_REC * j, 1, 0, dg);
+            xe_ser_block(r, XR_MN, r + XP_REFO + 4 * j, 1, r + XP_RESO + XE_RES * j, 0, dg);
             if (xp_w0(r, j) & 255) == XE_SLOW {
                 xp_inc(XP_N_SLOW, 1);
                 xk_sync(m, XK_S, XP_SB, j, mk);
@@ -377,7 +388,7 @@ fn xp_dgw(k: u64) -> u64 {
         j = j + 1;
     }
     if n > i0 && i0 < XR_MN {
-        xe_ser_block(r + XE_REC * i0, n - i0, 0, dg);
+        xe_ser_block(r, XR_MN, r + XP_REFO + 4 * i0, n - i0, r + XP_RESO + XE_RES * i0, 0, dg);
     }
     xp_ctx = 3;
     j = 0;
@@ -385,7 +396,7 @@ fn xp_dgw(k: u64) -> u64 {
         let w0 = xp_w0(r, j);
         let ks = w0 & 255;
         let kg = w0 >> 8;
-        let kf = xp_w1(r, j);
+        let kf = xp_w1(m, r, j);
         let hs = xp_hs[j];
         if ks == XE_SLOW {
             if xp_why[j] == 0 {
@@ -567,7 +578,7 @@ fn xp_cover(b: u64, n: u64, base: u64) -> u64 {
         let n2 = xr_len(XP_BB);
         xp_recs(r, XP_BB, n2);
         xy_use(p);
-        f = xy_par(r, n2, 0, dg, xp_kk);
+        f = xy_par(r, XR_MN, r + XP_REFO, n2, r + XP_RESO, 0, dg, xp_kk);
         if f != 0 {
             xp_ctx = 2;
             if f > n2 {
@@ -595,13 +606,13 @@ fn xp_cover(b: u64, n: u64, base: u64) -> u64 {
     while i < n2 && i < XR_MN fuel XR_MN {
         let w0 = xp_w0(r, i);
         let g = xr_res(XP_RS, i, 2);
-        if (w0 & 255) != XE_OK || xr_res(XP_RS, i, 0) != 1 || xr_res(XP_RS, i, 1) != 1 || (w0 >> 8) != g || xp_w1(r, i) != xr_spend(g, xr_price(XP_BB, i)) {
+        if (w0 & 255) != XE_OK || xr_res(XP_RS, i, 0) != 1 || xr_res(XP_RS, i, 1) != 1 || (w0 >> 8) != g || xp_w1(p, r, i) != xr_spend(g, xr_price(XP_BB, i)) {
             xk_bad(XP_M_BUILD, i, 3, w0, g);
         }
         i = i + 1;
     }
     xp_cover(XP_BB, n2, XP_N_CBLD);
-    if n2 != 0 && xp_dgeq(r, n2) == 0 {
+    if n2 != 0 && xp_dgeq(p, r, n2) == 0 {
         xk_bad(XP_M_BUILD, XR_MN, 4, xp_dgw(0), 0);
     }
     xp_stcheck(p, XP_D, n2);
@@ -636,7 +647,7 @@ fn xp_cover(b: u64, n: u64, base: u64) -> u64 {
     xp_recs(rp, XP_SB, n);
     xp_recs(rs, XP_SB, n);
     xy_use(p);
-    let f = xy_par(rp, n, 0, dg, kk);
+    let f = xy_par(rp, XR_MN, rp + XP_REFO, n, rp + XP_RESO, 0, dg, kk);
     let d0 = xp_dgw(0);
     let d1 = xp_dgw(1);
     let d2 = xp_dgw(2);
@@ -662,9 +673,9 @@ fn xp_cover(b: u64, n: u64, base: u64) -> u64 {
         while i < n && i < XR_MN fuel XR_MN {
             let w0 = xp_w0(rp, i);
             let g = xr_res(XK_R2, i, 2);
-            if w0 != xp_w0(rs, i) || xp_w1(rp, i) != xp_w1(rs, i) {
+            if w0 != xp_w0(rs, i) || xp_w1(p, rp, i) != xp_w1(s, rs, i) {
                 xk_bad(XP_M_PAR, i, 1, w0, xp_w0(rs, i));
-            } else if (w0 & 255) != XE_OK || xr_res(XK_R2, i, 0) != 1 || xr_res(XK_R2, i, 1) != 1 || (w0 >> 8) != g || xp_w1(rp, i) != xr_spend(g, xr_price(XP_SB, i)) {
+            } else if (w0 & 255) != XE_OK || xr_res(XK_R2, i, 0) != 1 || xr_res(XK_R2, i, 1) != 1 || (w0 >> 8) != g || xp_w1(p, rp, i) != xr_spend(g, xr_price(XP_SB, i)) {
                 xk_bad(XP_M_PAR, i, 2, w0, g);
             }
             i = i + 1;
@@ -674,7 +685,7 @@ fn xp_cover(b: u64, n: u64, base: u64) -> u64 {
             xk_bad(XP_M_PAR, XR_MN, 3, marks, n);
         }
         xp_stcheck(p, XK_S, n);
-        if xp_dgeq(rs, n) == 0 {
+        if xp_dgeq(s, rs, n) == 0 {
             xk_bad(XP_M_DG, XR_MN, 1, d0, 0);
         }
         let st = 0;
@@ -697,7 +708,7 @@ fn xp_cover(b: u64, n: u64, base: u64) -> u64 {
         }
         let i = 0;
         while i < fj && i < n && i < XR_MN fuel XR_MN {
-            if xp_w0(rp, i) != xp_w0(rs, i) || xp_w1(rp, i) != xp_w1(rs, i) {
+            if xp_w0(rp, i) != xp_w0(rs, i) || xp_w1(p, rp, i) != xp_w1(s, rs, i) {
                 xk_bad(XP_M_PREFIX, i, 2, xp_w0(rp, i), xp_w0(rs, i));
             }
             i = i + 1;

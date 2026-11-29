@@ -26,7 +26,10 @@
 // expired hashes (each transaction evicts one), every account funded in
 // tokens 0 (pathUSD, the fee token) and 1; transfers alternate the two,
 // random sender and recipient, fresh hashes. The clock moves one second a
-// block.
+// block. The records are admitted XRs (xe_rec.tl), each block's n in one
+// slab of its own (the region's next n records) with the refs 0 .. n - 1;
+// the result cells are shared (in the xe_mem.tl mapping), as the shards
+// write them.
 
 const XPB_NOW0 = 1800000000;
 const XPB_GL = 100000;
@@ -40,14 +43,61 @@ var xpb_cpus: [u64; 16];
 var xpb_dg: [u64; 4];
 var xpb_dg2: [u64; 4];
 var xpb_words: [u8; 512] = "xe_par bench=|accounts=|txs=|P=|pmode=|ws=|huge=|blocks=|ns_tx=|txs_s=|a_ns=|m_ns=|b_ns=|l_ns=|wait_ns=|flagged=|par|ser|xe_par check P=| ok| FAIL|faults=|wfaults=|";
-var xpb_recs: u64;                 // the blocks' records (shared)
+var xpb_recs: u64;                 // the blocks' records (shared), then XPB_SLACK, the refs and the result cells
 var xpb_nrec: u64;
 
-@trusted("xpb_recs is the xe_mem.tl region of xpb_nrec records the run planned and opened (its only assignment); j checked below xpb_nrec; halts on 0") @span(return, XE_REC) fn xpb_rec(j: u64) -> u64 {
+const XPB_SLACK = 8388608;         // XY_NMAX * XR_SZ: a block's slab span past the last record
+const XPB_REFB = 131072;           // XY_NMAX u32 refs
+const XPB_RESB = 262144;           // XY_NMAX result cells
+
+// The driver region's bytes for nrec records.
+@total fn xpb_drvb(nrec: u64) -> u64 {
+    return wadd(wadd(wmul(XR_SZ, nrec), XPB_SLACK), XPB_REFB + XPB_RESB);
+}
+
+@trusted("xpb_recs is the xe_mem.tl region of xpb_drvb(xpb_nrec) bytes the run planned and opened (its only assignment): xpb_nrec records first; j checked below xpb_nrec; halts on 0") @span(return, XR_SZ) fn xpb_rec(j: u64) -> u64 {
     if xpb_recs == 0 || j >= xpb_nrec {
         exit(XPB_HALT);
     }
-    return xpb_recs + XE_REC * j;
+    return xpb_recs + XR_SZ * j;
+}
+
+// The slab of the block whose first record is j: XY_NMAX records' bytes
+// from it lie in the region (the slack after the last record).
+@trusted("xpb_recs is the region of xpb_drvb(xpb_nrec) bytes: the records, then XPB_SLACK = XY_NMAX * XR_SZ bytes; j checked below xpb_nrec, so XPB_SLACK bytes from record j are mapped; halts on 0") @span(return, 8388608) fn xpb_slab(j: u64) -> u64 {
+    if xpb_recs == 0 || j >= xpb_nrec {
+        exit(XPB_HALT);
+    }
+    return xpb_recs + XR_SZ * j;
+}
+
+@trusted("the refs: XPB_REFB bytes after the records and the slack, inside the region of xpb_drvb(xpb_nrec) bytes; halts on 0") @span(return, 131072) fn xpb_refs() -> u64 {
+    if xpb_recs == 0 {
+        exit(XPB_HALT);
+    }
+    return xpb_recs + XR_SZ * xpb_nrec + XPB_SLACK;
+}
+
+@trusted("the result cells: XPB_RESB bytes after the refs, the region's last; halts on 0") @span(return, 262144) fn xpb_res() -> u64 {
+    if xpb_recs == 0 {
+        exit(XPB_HALT);
+    }
+    return xpb_recs + XR_SZ * xpb_nrec + XPB_SLACK + XPB_REFB;
+}
+
+// The refs 0 .. XY_NMAX - 1 (every block's: its slab's records in order).
+fn xpb_mkrefs() -> u64 {
+    let p = xpb_refs();
+    let j = 0;
+    while j < XY_NMAX fuel XY_NMAX {
+        let a = p + 4 * j;
+        store8(a, j & 255);
+        store8(a + 1, (j >> 8) & 255);
+        store8(a + 2, (j >> 16) & 255);
+        store8(a + 3, 0);
+        j = j + 1;
+    }
+    return 0;
 }
 
 @trusted("the kernel state main mapped (xo_map of XE_BYTES), checked nonzero") @span(return, XE_BYTES) fn xpb_st(m: u64) -> u64 {
@@ -171,32 +221,30 @@ fn xpb_gen(nb: u64, n: u64, na: u64) -> u64 {
             t = t + 1;
         }
         let amount = 1 + k % 1000;
-        store64(r, s | (t << 32));
-        store64(r + 8, k & 1);           // token 0 or 1, fee token 0
-        store64(r + 16, amount);
-        store64(r + 24, 0);
-        store64(r + 32, XPB_GL);
-        store64(r + 40, XPB_MAXF);
-        store64(r + 48, XPB_MAXF);
+        xr_set_idx(r, s, t);
+        xr_set_colf(r, k & 1, 0, XE_XF_WANT | (XR_K_TRANSFER << XR_K_SHIFT));   // token 0 or 1, fee token 0
+        store64(r + XR_AMT, amount);
+        store64(r + XR_AMT + 8, 0);
+        store64(r + XR_GAS, XPB_GL);
+        store64(r + XR_MAXFEE, XPB_MAXF);
+        store64(r + XR_PRIO, XPB_MAXF);
         let b = 0;
         if n != 0 {
             b = k / n;
         }
-        store64(r + 56, XPB_NOW0 + (b & 1048575) + 10);
+        store64(r + XR_VB, XPB_NOW0 + (b & 1048575) + 10);
+        store64(r + XR_VA, 0);
         // txgen's calldata: 146 tokens at most for these amounts
         let nz = 1;
         if amount >= 256 {
             nz = 2;
         }
         let tk = 16 + 12 + 80 + (32 - nz) + 4 * nz;
-        store64(r + 64, 21000 + 4 * tk + 13000);
-        store64(r + 72, 21000 + 10 * tk);
-        store64(r + 80, xpb_next());
-        store64(r + 88, xpb_next());
-        store64(r + 96, xpb_next());
-        store64(r + 104, xpb_next());
-        store64(r + 112, 0);
-        store64(r + 120, 0);
+        xr_set_len(r, 0, 21000 + 4 * tk + 13000);
+        store64(r + XR_REPLAY, xpb_next());
+        store64(r + XR_REPLAY + 8, xpb_next());
+        store64(r + XR_REPLAY + 16, xpb_next());
+        store64(r + XR_REPLAY + 24, xpb_next());
         k = k + 1;
     }
     return 0;
@@ -251,7 +299,7 @@ fn xpb_bench() -> u64 {
     if huge == 1 {
         opt = XO_HUGETLB | XO_POP | XM_LOCK;
     }
-    if xm_plan(XM_R_KERN, XE_BYTES, 2097152) != 0 || xm_plan(XM_R_DRV, XE_REC * nrec, 2097152) != 0 || xy_plan(np) != 0 || xm_open(opt) != 0 {
+    if xm_plan(XM_R_KERN, XE_BYTES, 2097152) != 0 || xm_plan(XM_R_DRV, xpb_drvb(nrec), 2097152) != 0 || xy_plan(np) != 0 || xm_open(opt) != 0 {
         return 3;
     }
     let m = xm_at(XM_R_KERN, XE_BYTES);
@@ -261,7 +309,8 @@ fn xpb_bench() -> u64 {
     }
     xpb_state(m, na, XE_RN, 1);
     xpb_nrec = nrec;
-    xpb_recs = xm_at(XM_R_DRV, XE_REC * nrec);
+    xpb_recs = xm_at(XM_R_DRV, xpb_drvb(nrec));
+    xpb_mkrefs();
     xpb_rng = 7;
     xpb_gen(tb, n, na);
     xy_k_mode = pmode;
@@ -287,16 +336,21 @@ fn xpb_bench() -> u64 {
     let b = 0;
     while b < tb && b < XPB_MAXB fuel XPB_MAXB {
         store64(m + XE_MISC + XM_NOW, XPB_NOW0 + b);
-        let blk = xpb_rec(b * n);
+        let blk = xpb_slab(b * n);
+        let refs = xpb_refs();
+        let res = xpb_res();
+        if n > XY_NMAX {
+            return 2;
+        }
         let w0 = xpb_waits(np);
         xm_fault_begin();
         let c0 = xo_tsc();
         let t0 = xo_now();
         let f = 0;
         if p == 0 {
-            xe_ser_block(blk, n, ws, xpb_dg);
+            xe_ser_block(blk, n, refs, n, res, ws, xpb_dg);
         } else {
-            f = xy_par(blk, n, ws, xpb_dg, p);
+            f = xy_par(blk, n, refs, n, res, ws, xpb_dg, p);
         }
         let t1 = xo_now();
         let c1 = xo_tsc();
@@ -399,7 +453,7 @@ fn xpb_check() -> u64 {
         i = i + 1;
     }
     let nrec = nb * n;
-    if xm_plan(XM_R_KERN, XE_BYTES, 2097152) != 0 || xm_plan(XM_R_DRV, XE_REC * nrec, 2097152) != 0 || xy_plan(8) != 0 || xm_open(XO_HUGETLB) != 0 {
+    if xm_plan(XM_R_KERN, XE_BYTES, 2097152) != 0 || xm_plan(XM_R_DRV, xpb_drvb(nrec), 2097152) != 0 || xy_plan(8) != 0 || xm_open(XO_HUGETLB) != 0 {
         return 3;
     }
     let mp = xm_at(XM_R_KERN, XE_BYTES);
@@ -407,7 +461,8 @@ fn xpb_check() -> u64 {
     xpb_state(mp, na, 30000, 1);
     xpb_state(ms, na, 30000, 1);
     xpb_nrec = nrec;
-    xpb_recs = xm_at(XM_R_DRV, XE_REC * nrec);
+    xpb_recs = xm_at(XM_R_DRV, xpb_drvb(nrec));
+    xpb_mkrefs();
     xpb_rng = 7;
     xpb_gen(nb, n, na);
     let c = 0;
@@ -426,11 +481,13 @@ fn xpb_check() -> u64 {
         xy_k_mode = (b / 4) & 1;
         store64(mp + XE_MISC + XM_NOW, XPB_NOW0 + b);
         store64(ms + XE_MISC + XM_NOW, XPB_NOW0 + b);
-        let blk = xpb_rec(b * n);
+        let blk = xpb_slab(b * n);
+        let refs = xpb_refs();
+        let res = xpb_res();
         xy_use(mp);
-        let f = xy_par(blk, n, b & 1, xpb_dg, p);
+        let f = xy_par(blk, n, refs, n, res, b & 1, xpb_dg, p);
         xy_use(ms);
-        let fs = xe_ser_block(blk, n, 0, xpb_dg2);
+        let fs = xe_ser_block(blk, n, refs, n, res, 0, xpb_dg2);
         let ok = 1;
         if f != 0 || fs != 0 || xpb_dg[0] != xpb_dg2[0] || xpb_dg[1] != xpb_dg2[1] || xpb_dg[2] != xpb_dg2[2] || xpb_sum(mp, na) != xpb_sum(ms, na) {
             ok = 0;

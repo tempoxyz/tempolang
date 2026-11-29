@@ -50,7 +50,7 @@ perf stat -e instructions true >/dev/null 2>&1 || PERF="sudo -n perf"
 med() { sort -n | awk '{ a[NR] = $1 } END { if (NR) print a[int((NR + 1) / 2)] }'; }
 
 case " $BENCHES " in *" faults "*)
-    sh scripts/build0.sh -o "$T/xmt" src-tl/rt.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_kern.tl src-tl/xe/xe_mem.tl src-tl/tests/xe_mem.tl || { echo "xe_mem: test build FAILED"; exit 1; }
+    sh scripts/build0.sh -o "$T/xmt" src-tl/rt.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_rec.tl src-tl/xe/xe_kern.tl src-tl/xe/xe_mem.tl src-tl/tests/xe_mem.tl || { echo "xe_mem: test build FAILED"; exit 1; }
     for pg in 1 0; do taskset -c "$CPU" "$T/xmt" 16 8192 "$pg"; echo "xe_mem faults pages=$pg rc=$?"; done ;;
 esac
 
@@ -72,7 +72,7 @@ case " $BENCHES " in *" seen "*)
 esac
 
 case " $BENCHES " in *" lines "*)
-    sh scripts/build0.sh -o "$T/kb" src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_kern.tl src-tl/xe/drivers/xe_kernbench.tl || { echo "xe_mem: kernbench build FAILED"; exit 1; }
+    sh scripts/build0.sh -o "$T/kb" src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_rec.tl src-tl/xe/xe_kern.tl src-tl/xe/drivers/xe_kernbench.tl || { echo "xe_mem: kernbench build FAILED"; exit 1; }
     EV=instructions,ls_any_fills_from_sys.dram_io_all,ls_l1_d_tlb_miss.all,dTLB-load-misses
     r=1
     while [ "$r" -le "$N" ]; do

@@ -40,10 +40,14 @@
 //   fees       collected_fees[coinbase][t] -> the kernel's per-token
 //              collected word; the fee manager's balance per token -> its
 //              index's cells
-//   intrinsic  the model's static 35,000 and floor 23,720 go in the record
+//   records    an admitted decoded record (XR, src-tl/xe/xe_rec.tl) per
+//              transaction: account indexes, token and fee columns (the
+//              kernel's token ids), the hot flags and kind transfer
+//   intrinsic  the model's static 35,000 goes in the record (its floor,
+//              23,720, is below it: XR's intrinsic gas is the larger)
 //   general    a sponsored or 2D-nonce transaction (XK_SPON, XK_TWOD) is
-//              a record with an admission flag: the kernel must answer
-//              XE_SLOW
+//              a record without the hot shape's flag (XR_F_HOT): the
+//              kernel must answer XE_SLOW
 // and, drawn per block from the driver's own PRNG (the generator's stream
 // is untouched), facts only the kernel has, which make transactions leave
 // its shape: one validator token (only it XC_FEE; otherwise every token
@@ -92,7 +96,9 @@ var xk_rs: u64;                      // the model's ring size
 var xk_marks: u64;                   // marks so far in the block
 var xk_cfg: [u64; 4];                // per model token: XC_* bits
 var xk_fl: [u64; 64];                // per model account: XF_* bits
-var xk_recs: [u8; 65536];            // XE_RECS2: one record at a time at the front
+var xk_recs: [u8; 256];              // XR_SZ: one record at a time
+var xk_ref0: [u8; 64];               // its ref, 0 (the record is its slab's only one)
+var xk_res: [u8; 64];                // its result cell
 var xk_ws: [u8; 49152];              // XE_WSB
 var xk_hb: [u8; 64];                 // a hash's 32 bytes
 
@@ -435,12 +441,12 @@ fn xk_slot(k: u64) -> u64 {
     return 0;
 }
 
-// Transaction j of block b as a kernel record at r.
-@span(r, XE_REC) fn xk_rec(r: u64, b: u64, j: u64) -> u64 {
+// Transaction j of block b as a kernel record (XR) at r.
+@span(r, XR_SZ) fn xk_rec(r: u64, b: u64, j: u64) -> u64 {
     let kind = xr_f(b, j, XF_KIND);
-    let fl = 0;
+    let fl = XE_XF_WANT | (XR_K_TRANSFER << XR_K_SHIFT);
     if kind != XK_HOT {
-        fl = 1;                      // sponsored or a 2D nonce: past the kernel's shape
+        fl = fl & not(XR_F_HOT);     // sponsored or a 2D nonce: past the kernel's shape
     }
     let gl = xr_f(b, j, XF_GL);
     let maxf = xr_f(b, j, XF_MAXF);
@@ -449,19 +455,20 @@ fn xk_slot(k: u64) -> u64 {
         rt_fatal(XR_BAD);
         return 0;
     }
-    store64(r, xk_ix(xr_f(b, j, XF_SND), xk_aoff) | (xk_ix(xr_f(b, j, XF_RCP), xk_aoff) << 32));
-    store64(r + 8, xk_tk(xr_f(b, j, XF_TTK)) | (xk_tk(xr_f(b, j, XF_FTK)) << 8) | (fl << 16));
-    store64(r + 16, xr_f(b, j, XF_AMT));
-    store64(r + 24, 0);
-    store64(r + 32, gl);
-    store64(r + 40, maxf * XK_PS);
-    store64(r + 48, prio * XK_PS);
-    store64(r + 56, xk_t(xr_f(b, j, XF_VB)));
-    store64(r + 64, XR_INTR);
-    store64(r + 72, XR_FLOOR);
-    xk_hash(r + 80, xr_f(b, j, XF_HASH) & 1023);
-    store64(r + 112, 0);
-    store64(r + 120, 0);
+    let w = 0;
+    while w < 32 fuel 32 {
+        store64(r + 8 * w, 0);
+        w = w + 1;
+    }
+    xr_set_idx(r, xk_ix(xr_f(b, j, XF_SND), xk_aoff), xk_ix(xr_f(b, j, XF_RCP), xk_aoff));
+    xr_set_colf(r, xk_tk(xr_f(b, j, XF_TTK)), xk_tk(xr_f(b, j, XF_FTK)), fl);
+    store64(r + XR_AMT, xr_f(b, j, XF_AMT));
+    store64(r + XR_GAS, gl);
+    store64(r + XR_MAXFEE, maxf * XK_PS);
+    store64(r + XR_PRIO, prio * XK_PS);
+    store64(r + XR_VB, xk_t(xr_f(b, j, XF_VB)));
+    xr_set_len(r, 0, XR_INTR);
+    xk_hash(r + XR_REPLAY, xr_f(b, j, XF_HASH) & 1023);
     return 0;
 }
 

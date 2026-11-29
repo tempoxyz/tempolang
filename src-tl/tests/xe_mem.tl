@@ -26,7 +26,8 @@ const XMT_GL = 100000;
 const XMT_MAXF = 20000000000;
 const XMT_BF = 10000000000;
 const XMT_RN = 262144;           // records in the slab (a ring: each block writes the next n)
-const XMT_RB = 33554432;         // XMT_RN * XE_REC
+const XMT_RB = 67108864;         // XMT_RN * XR_SZ
+const XMT_ALLB = 71303168;       // the slab, then a block's refs (XMT_TMAX u32) and result cells, in 4 MiB
 const XMT_RH = 131072;           // a block starts below this record
 const XMT_TMAX = 15872;          // records a block at most: XMT_RN - 2 * XE_BATCH
 
@@ -125,25 +126,34 @@ var xmt_words: [u8; 160] = "xe_mem test blocks=| txs=| got=| parent_bad=| attach
     return 0;
 }
 
-// Record k of the slab: a transfer of amount from s to t in token tok.
+// Record k of the slab: an admitted transfer (XR) of amount from s to t in
+// token tok, fee in token 0.
 @total @span(recs, XMT_RB) @pre(k < XMT_RN) fn xmt_rec(recs: u64, k: u64, s: u64, t: u64, tok: u64, amount: u64, now: u64) -> u64 {
-    let r = recs + XE_REC * k;
-    store64(r, s | (t << 32));
-    store64(r + 8, tok);
-    store64(r + 16, amount);
-    store64(r + 24, 0);
-    store64(r + 32, XMT_GL);
-    store64(r + 40, XMT_MAXF);
-    store64(r + 48, XMT_MAXF);
-    store64(r + 56, wadd(now, 10));
-    store64(r + 64, 21000 + 4 * 76 + 13000);
-    store64(r + 72, 21000 + 10 * 76);
-    store64(r + 80, xmt_next());
-    store64(r + 88, xmt_next());
-    store64(r + 96, xmt_next());
-    store64(r + 104, xmt_next());
-    store64(r + 112, 0);
-    store64(r + 120, 0);
+    let r = recs + XR_SZ * k;
+    xr_set_idx(r, s, t);
+    xr_set_colf(r, tok, 0, XE_XF_WANT | (XR_K_TRANSFER << XR_K_SHIFT));
+    store64(r + XR_GAS, XMT_GL);
+    store64(r + XR_VB, wadd(now, 10));
+    store64(r + XR_MAXFEE, XMT_MAXF);
+    store64(r + XR_PRIO, XMT_MAXF);
+    store64(r + XR_AMT, amount);
+    store64(r + XR_AMT + 8, 0);
+    xr_set_len(r, 0, 21000 + 4 * 76 + 13000);
+    store64(r + XR_VA, 0);
+    store64(r + XR_REPLAY, xmt_next());
+    store64(r + XR_REPLAY + 8, xmt_next());
+    store64(r + XR_REPLAY + 16, xmt_next());
+    store64(r + XR_REPLAY + 24, xmt_next());
+    return 0;
+}
+
+// Ref k (u32) of a block's refs at p.
+@total @span(p, XMT_TMAX * 4) @pre(k < XMT_TMAX) fn xmt_ref(p: u64, k: u64, v: u64) -> u64 {
+    let a = p + 4 * k;
+    store8(a, v & 255);
+    store8(a + 1, (v >> 8) & 255);
+    store8(a + 2, (v >> 16) & 255);
+    store8(a + 3, (v >> 24) & 255);
     return 0;
 }
 
@@ -152,7 +162,9 @@ var xmt_words: [u8; 160] = "xe_mem test blocks=| txs=| got=| parent_bad=| attach
 // The steady-state blocks that faulted.
 @pre(n <= XMT_TMAX && n > 0) fn xmt_blocks(b0: u64, nb: u64, n: u64, warm: u64) -> u64 {
     let m = xm_at(XM_R_KERN, XE_BYTES);
-    let recs = xm_at(XM_R_RECS, XMT_RB);
+    let recs = xm_at(XM_R_RECS, XMT_ALLB);
+    let refs = recs + XMT_RB;
+    let res = recs + XMT_RB + 4 * XMT_TMAX;
     let w = xm_at(XM_R_WS, XE_WSB);
     xm_fault_warm(warm);
     let blk = 0;
@@ -170,6 +182,7 @@ var xmt_words: [u8; 160] = "xe_mem test blocks=| txs=| got=| parent_bad=| attach
                 t = t + 1;
             }
             xmt_rec(recs, base + k, s, t, k & 1, 1 + k % 1000, now);
+            xmt_ref(refs, k, base + k);
             k = k + 1;
         }
         let b = 0;
@@ -178,14 +191,7 @@ var xmt_words: [u8; 160] = "xe_mem test blocks=| txs=| got=| parent_bad=| attach
             if c > XE_BATCH {
                 c = XE_BATCH;
             }
-            let nla = c;
-            if b + c + 8 <= n {
-                nla = c + 8;
-            }
-            let off = XE_REC * (base + b);
-            if off + XE_RECS2 <= XMT_RB {
-                xe_batch(m, recs + off, c, nla, w, 8);
-            }
+            xe_batch(m, recs, XMT_RN, refs, n, b, c, res, w, 8);
             b = b + XE_BATCH;
         }
         xm_fault_end();
@@ -236,7 +242,7 @@ fn main() -> u64 {
     if xm_plan(XM_R_KERN, XE_BYTES, 2097152) != 0 {
         xmt_fail(1, 0);
     }
-    if xm_plan(XM_R_RECS, XMT_RB, 2097152) != 0 {
+    if xm_plan(XM_R_RECS, XMT_ALLB, 2097152) != 0 {
         xmt_fail(1, 1);
     }
     if xm_plan(XM_R_WS, XE_WSB, 64) != 0 {

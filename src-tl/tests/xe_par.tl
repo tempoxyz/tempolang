@@ -49,10 +49,12 @@ var xpt_hg: [u64; 64];             // per token, accounts with a balance near 2^
 var xpt_hgn: [u64; 4];
 var xpt_rec4: [u64; 256];          // the last executed block's hashes (up to 64)
 @range(64) var xpt_nrec: u64;
-var xpt_blkp: u64;
+var xpt_blkp: u64;                 // the slab: XPT_MAXN records (XR), shared
+var xpt_refp: u64;                 // the block's refs: XPT_MAXN u32, shared
+var xpt_resp: u64;                 // its result cells: XPT_MAXN, shared
 var xpt_rng: u64;
 @range(511) var xpt_na: u64;       // accounts 0..na-1; the fee manager is na
-var xpt_out: [u64; 2560];          // (state, j): w0, w1
+var xpt_out: [u64; 2560];          // (state, j): result cell, fee (xe_res_fee)
 var xpt_old: [u64; 1024];          // j: the hash at its ring slot before the block
 var xpt_hseen: [u64; 1024];        // hashes recently generated (for tag collisions)
 var xpt_hn: u64;
@@ -104,11 +106,77 @@ const XPT_LABN = 512;
     return xpt_stp[k];
 }
 
-@trusted("xpt_blkp is the XPT_MAXN * XE_REC-byte shared block buffer main made; j checked below XPT_MAXN; halts on 0") @span(return, XE_REC) fn xpt_r(j: u64) -> u64 {
-    if j >= XPT_MAXN || xpt_blkp == 0 {
+// Ref j of the block (u32).
+@trusted("xpt_refp is the XPT_MAXN * 4-byte shared ref array main made; j checked below XPT_MAXN; halts on 0") fn xpt_ref_at(j: u64) -> u64 {
+    if j >= XPT_MAXN || xpt_refp == 0 {
         exit(XPT_HALT);
     }
-    return xpt_blkp + XE_REC * j;
+    let a = xpt_refp + 4 * j;
+    return load8(a) | (load8(a + 1) << 8) | (load8(a + 2) << 16) | (load8(a + 3) << 24);
+}
+
+@trusted("xpt_refp is the XPT_MAXN * 4-byte shared ref array main made; j checked below XPT_MAXN; halts on 0") fn xpt_ref_set(j: u64, v: u64) -> u64 {
+    if j >= XPT_MAXN || xpt_refp == 0 {
+        exit(XPT_HALT);
+    }
+    let a = xpt_refp + 4 * j;
+    store8(a, v & 255);
+    store8(a + 1, (v >> 8) & 255);
+    store8(a + 2, (v >> 16) & 255);
+    store8(a + 3, (v >> 24) & 255);
+    return 0;
+}
+
+// The record (XR) of position j: the slab's record its ref names.
+@trusted("xpt_blkp is the XPT_MAXN * XR_SZ-byte shared slab main made; the ref is checked below XPT_MAXN; halts on 0") @span(return, XR_SZ) fn xpt_r(j: u64) -> u64 {
+    let q = xpt_ref_at(j);
+    if q >= XPT_MAXN || xpt_blkp == 0 {
+        exit(XPT_HALT);
+    }
+    return xpt_blkp + XR_SZ * q;
+}
+
+// Position j's result cell.
+@trusted("xpt_resp is the XPT_MAXN * XE_RES-byte shared result array main made; j checked below XPT_MAXN; halts on 0") @span(return, XE_RES) fn xpt_cell(j: u64) -> u64 {
+    if j >= XPT_MAXN || xpt_resp == 0 {
+        exit(XPT_HALT);
+    }
+    return xpt_resp + XE_RES * j;
+}
+
+// The slab, refs and result cells whole, for xe_ser_block and xy_par.
+@trusted("xpt_blkp is the XPT_MAXN * XR_SZ-byte (65,536) shared slab main made; halts on 0") @span(return, 65536) fn xpt_slab() -> u64 {
+    if xpt_blkp == 0 {
+        exit(XPT_HALT);
+    }
+    return xpt_blkp;
+}
+
+@trusted("xpt_refp is the XPT_MAXN * 4-byte (1,024) shared ref array main made; halts on 0") @span(return, 1024) fn xpt_refs() -> u64 {
+    if xpt_refp == 0 {
+        exit(XPT_HALT);
+    }
+    return xpt_refp;
+}
+
+@trusted("xpt_resp is the XPT_MAXN * XE_RES-byte (2,048) shared result array main made; halts on 0") @span(return, 2048) fn xpt_res() -> u64 {
+    if xpt_resp == 0 {
+        exit(XPT_HALT);
+    }
+    return xpt_resp;
+}
+
+// A new block's refs: a permutation of the slab's slots (odd stride, an
+// offset), so a position is not its slot.
+fn xpt_perm() -> u64 {
+    let a = (xpt_next() % XPT_MAXN) | 1;
+    let b = xpt_next() % XPT_MAXN;
+    let j = 0;
+    while j < XPT_MAXN fuel XPT_MAXN {
+        xpt_ref_set(j, wadd(wmul(a, j), b) % XPT_MAXN);
+        j = j + 1;
+    }
+    return 0;
 }
 
 @total fn xpt_inc(k: u64, v: u64) -> u64 {
@@ -454,9 +522,9 @@ fn xpt_save(k: u64, n: u64) -> u64 {
     let j = 0;
     while j < n && j < XPT_MAXN fuel XPT_MAXN {
         if k < XPT_NS {
-            let r = xpt_r(j);
-            xpt_out[512 * k + 2 * j] = load64(r + 112);
-            xpt_out[512 * k + 2 * j + 1] = load64(r + 120);
+            let c = load64(xpt_cell(j));
+            xpt_out[512 * k + 2 * j] = c;
+            xpt_out[512 * k + 2 * j + 1] = xe_res_fee(xpt_s(k), xpt_r(j), c);
         }
         j = j + 1;
     }
@@ -583,26 +651,29 @@ fn xpt_gen(n: u64) -> u64 {
                 hi = 3;
             }
         }
-        store64(r, (s & 4294967295) | ((t & 4294967295) << 32));
-        store64(r + 8, tok | (ftk << 8) | (adm << 16));
-        store64(r + 16, lo);
-        store64(r + 24, hi);
-        store64(r + 32, gl);
-        store64(r + 40, maxf);
-        store64(r + 48, prio);
-        store64(r + 56, vb);
+        // an admitted hot transfer (XR); adm: a refusal code, past the kernel
+        let w = 0;
+        while w < 32 fuel 32 {
+            store64(r + 8 * w, 0);
+            w = w + 1;
+        }
+        xr_set_idx(r, s, t);
+        xr_set_colf(r, tok, ftk, XE_XF_WANT | (XR_K_TRANSFER << XR_K_SHIFT) | (adm << 8));
+        store64(r + XR_AMT, lo);
+        store64(r + XR_AMT + 8, hi);
+        store64(r + XR_GAS, gl);
+        store64(r + XR_MAXFEE, maxf);
+        store64(r + XR_PRIO, prio);
+        store64(r + XR_VB, vb);
         let tk = xpt_tokens(lo, hi);
-        store64(r + 64, 34000 + 4 * (tk & 255));
-        store64(r + 72, 21000 + 10 * (tk & 255));
-        store64(r + 112, 0);
-        store64(r + 120, 0);
+        xr_set_len(r, 0, 34000 + 4 * (tk & 255));
         // the hash: fresh, else a copy of an earlier one in the block, of
         // a ring slot this block evicts, or of one past the block
-        let h = r + 80;
+        let h = r + XR_REPLAY;
         xpt_hash(h);
         let hx = xpt_below(100);
         if hx < 6 && j > 0 {
-            xpt_copyh(h, xpt_r(xpt_below(j)) + 80);
+            xpt_copyh(h, xpt_r(xpt_below(j)) + XR_REPLAY);
         } else if hx < 14 && j > 0 {
             // evicted at an earlier position (allowed when expired)
             xpt_copyh(h, xpt_s(0) + XE_RING + 32 * xpt_slot(xpt_below(j)));
@@ -679,25 +750,25 @@ fn xpt_ref(n: u64) -> u64 {
             sk = s;
         }
         if xr0_stop[sk] == 0 {
-            let a1 = load64(r + 8);
-            let tok = a1 & 255;
-            let ftk = (a1 >> 8) & 255;
-            let amlo = load64(r + 16);
-            let amhi = load64(r + 24);
-            let gl = load64(r + 32);
-            let maxf = load64(r + 40);
-            let prio = load64(r + 48);
-            let vb = load64(r + 56);
-            let intr = load64(r + 64);
-            let fl = load64(r + 72);
+            let a1 = load64(r + XR_COLF);
+            let tok = a1 & 65535;
+            let ftk = (a1 >> 16) & 65535;
+            let xf = a1 >> 32;
+            let amlo = load64(r + XR_AMT);
+            let amhi = load64(r + XR_AMT + 8);
+            let gl = load64(r + XR_GAS);
+            let maxf = load64(r + XR_MAXFEE);
+            let prio = load64(r + XR_PRIO);
+            let vb = load64(r + XR_VB);
+            let intr = load64(r + XR_LEN) >> 32;
             let unch = 0;
             if (amlo | amhi) == 0 {
                 unch = 1;
             }
             let why = 0;
-            if s >= XE_MAXA || t >= XE_MAXA || tok >= 4 || ftk >= 4 || (a1 >> 16) != 0 || s == t {
+            if s >= XE_MAXA || t >= XE_MAXA || tok >= 4 || ftk >= 4 || xf != (XE_XF_WANT | (XR_K_TRANSFER << XR_K_SHIFT)) || s == t {
                 why = 1;
-            } else if prio > maxf || maxf < bf || gl > glim || gl > XE_TXCAP || gl < intr || gl < fl || vb <= now || vb > wadd(now, XE_WINDOW) {
+            } else if prio > maxf || maxf < bf || gl > glim || gl > XE_TXCAP || gl < intr || vb <= now || vb > wadd(now, XE_WINDOW) {
                 why = 2;
             }
             let same = 0;
@@ -742,9 +813,6 @@ fn xpt_ref(n: u64) -> u64 {
                         why = 1;
                     } else {
                         let used = wadd(intr, cg);
-                        if used < fl {
-                            used = fl;
-                        }
                         actual = xe_spend(used, price);
                     }
                 }
@@ -777,7 +845,7 @@ fn xpt_ref(n: u64) -> u64 {
                     }
                 }
                 if why == 0 {
-                    if xe_seen_val(m, r + 80) > now {
+                    if xe_seen_val(m, r + XR_REPLAY) > now {
                         why = 6;
                     }
                 }
@@ -819,9 +887,9 @@ fn xpt_ref(n: u64) -> u64 {
         if xr0_pass[j2] == 1 {
             let r2 = xpt_r(j2);
             let t2 = load64(r2) >> 32;
-            let tok2 = load64(r2 + 8) & 255;
-            let lo2 = load64(r2 + 16);
-            let hi2 = load64(r2 + 24);
+            let tok2 = load64(r2 + XR_COLF) & 65535;
+            let lo2 = load64(r2 + XR_AMT);
+            let hi2 = load64(r2 + XR_AMT + 8);
             let ri = xpt_ix(t2, tok2);
             if (lo2 | hi2) != 0 && ri < 2048 && t2 < XE_MAXA && tok2 < XE_NTOK {
                 let clo = load64(m + XE_COLB * tok2 + 16 * t2);
@@ -869,11 +937,11 @@ fn xpt_ref(n: u64) -> u64 {
             let i3 = 0;
             while i3 < n && i3 < XPT_MAXN fuel XPT_MAXN {
                 if xr0_pass[i3] == 1 && i3 != j3 {
-                    if i3 < j3 && xe_eq32(xpt_r(i3) + 80, xpt_r(j3) + 80) == 1 {
+                    if i3 < j3 && xe_eq32(xpt_r(i3) + XR_REPLAY, xpt_r(j3) + XR_REPLAY) == 1 {
                         xr0_flag[j3] = 1;
                         xr0_why[j3] = 10;
                     }
-                    if xr0_ev[j3] == 1 && xe_eq32(xpt_r(i3) + 80, xpt_s(0) + XE_RING + 32 * xpt_slot(j3)) == 1 {
+                    if xr0_ev[j3] == 1 && xe_eq32(xpt_r(i3) + XR_REPLAY, xpt_s(0) + XE_RING + 32 * xpt_slot(j3)) == 1 {
                         if i3 < j3 {
                             xr0_flag[j3] = 1;
                             xr0_why[j3] = 11;
@@ -896,7 +964,7 @@ fn xpt_ref(n: u64) -> u64 {
         let first = XE_U64;
         let j4 = 0;
         while j4 < n && j4 < XPT_MAXN fuel XPT_MAXN {
-            if xr0_pass[j4] == 1 && ((load64(xpt_r(j4) + 8) >> 8) & 255) == tk {
+            if xr0_pass[j4] == 1 && ((load64(xpt_r(j4) + XR_COLF) >> 16) & 65535) == tk {
                 flo = adc(flo, xr0_act[j4], 0);
                 fhi = adc(fhi, 0, carry());
                 if first == XE_U64 {
@@ -969,7 +1037,7 @@ fn xpt_digest(k: u64, n: u64, ptr: u64) -> u64 {
         let rp = m + XE_RING + 32 * slot;
         h = xpt_mix(h, load64(rp));
         h = xpt_mix(h, load64(rp + 24));
-        h = xpt_mix(h, xpt_seen(m, xpt_r(j) + 80));
+        h = xpt_mix(h, xpt_seen(m, xpt_r(j) + XR_REPLAY));
         let q = 0;
         while q < 4 fuel 4 {
             xpt_tmp[q] = xpt_old[4 * j + q];
@@ -1136,7 +1204,10 @@ fn xpt_seencheck(k: u64) -> u64 {
 
 fn xpt_ser(k: u64, n: u64) -> u64 {
     xy_use(xpt_s(k));
-    return xe_ser_block(xpt_blkp, n, 0, xpt_dgs);
+    if n > XPT_MAXN {
+        exit(XPT_HALT);
+    }
+    return xe_ser_block(xpt_slab(), XPT_MAXN, xpt_refs(), n, xpt_res(), 0, xpt_dgs);
 }
 
 // Drop the reference's flagged positions one at a time (the builder):
@@ -1152,19 +1223,17 @@ fn xpt_build(n0: u64) -> u64 {
         if f > XPT_MAXN {
             return n;
         }
+        // the builder defers it: its ref leaves the block (the slab's
+        // record stays where it is, at the end of the refs)
         let j = f - 1;
+        let fr = xpt_ref_at(j);
         let g = 0;
         while j + 1 < n && j + 1 < XPT_MAXN && g < XPT_MAXN fuel XPT_MAXN {
             g = g + 1;
-            let d = xpt_r(j);
-            let s = xpt_r(j + 1);
-            let w = 0;
-            while w < XE_REC fuel XE_REC {
-                store8(d + w, load8(s + w));
-                w = w + 1;
-            }
+            xpt_ref_set(j, xpt_ref_at(j + 1));
             j = j + 1;
         }
+        xpt_ref_set(n - 1, fr);
         n = n - 1;
         it = it + 1;
     }
@@ -1199,7 +1268,7 @@ fn xpt_block(n: u64) -> u64 {
             ws = 1;
         }
         xy_use(xpt_s(k));
-        let fk = xy_par(xpt_blkp, n, ws, xpt_dg, p);
+        let fk = xy_par(xpt_slab(), XPT_MAXN, xpt_refs(), n, xpt_res(), ws, xpt_dg, p);
         xpt_save(k, n);
         if fk != f {
             xpt_bad(1, p, fk);
@@ -1306,11 +1375,11 @@ fn xpt_block(n: u64) -> u64 {
     let jr = 0;
     while jr < n && jr < XPT_MAXN && nr < 64 fuel XPT_MAXN {
         let rr = xpt_r(jr);
-        if load64(rr + 56) > wadd(now0, 30) {
-            xpt_rec4[4 * nr] = load64(rr + 80);
-            xpt_rec4[4 * nr + 1] = load64(rr + 88);
-            xpt_rec4[4 * nr + 2] = load64(rr + 96);
-            xpt_rec4[4 * nr + 3] = load64(rr + 104);
+        if load64(rr + XR_VB) > wadd(now0, 30) {
+            xpt_rec4[4 * nr] = load64(rr + XR_REPLAY);
+            xpt_rec4[4 * nr + 1] = load64(rr + XR_REPLAY + 8);
+            xpt_rec4[4 * nr + 2] = load64(rr + XR_REPLAY + 16);
+            xpt_rec4[4 * nr + 3] = load64(rr + XR_REPLAY + 24);
             nr = nr + 1;
         }
         jr = jr + 1;
@@ -1401,7 +1470,9 @@ fn main() -> u64 {
         store64(mi + XM_NOW, XPT_NOW0);
         k = k + 1;
     }
-    xpt_blkp = xo_map(XPT_MAXN * XE_REC, XO_POP);
+    xpt_blkp = xo_map(XPT_MAXN * XR_SZ, XO_POP);
+    xpt_refp = xo_map(XPT_MAXN * 4, XO_POP);
+    xpt_resp = xo_map(XPT_MAXN * XE_RES, XO_POP);
     xpt_rng = 0x5eed1234;
     xy_k_mut = mut;
     if xy_open(xpt_s(1), 8, 20000) != 0 {
@@ -1434,6 +1505,7 @@ fn main() -> u64 {
             } else if nx < 3 {
                 n = 1 + xpt_next() % 4;
             }
+            xpt_perm();
             xpt_gen(n);
             if (b & 1) == 1 {
                 n = xpt_build(n);

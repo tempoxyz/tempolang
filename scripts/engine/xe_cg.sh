@@ -52,7 +52,7 @@ for L in tl c; do
     a=$(ins "$T/${L}99" probe 1048576 0 32 "$NT" 1); b=$(ins "$T/${L}16" probe 1048576 0 32 "$NT" 1)
     echo "xe_cg bench=probe cell=32 size=1M mode=pf16 lang=$L ins_op=$(per "$b" "$a" "$NT")"
 done
-K="src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_kern.tl src-tl/xe/drivers/xe_kernbench.tl"
+K="src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/jit_map.tl src-tl/crypto/x86_jit.tl src-tl/crypto/keccak_jit.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_rec.tl src-tl/xe/xe_kern.tl src-tl/xe/drivers/xe_kernbench.tl"
 tlb "$T/xkb" $K
 a=$(ins "$T/xkb" 0 "$NT" 20000 8 0 0 1 1); b=$(ins "$T/xkb" 0 "$NT" 20000 8 7 0 1 1)
 echo "xe_cg bench=kernel accounts=20000 pf=8 parts=7-0 lang=tl ins_tx=$(per "$b" "$a" "$NT")"

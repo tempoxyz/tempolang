@@ -39,11 +39,16 @@
 //             manager's index, the parts mask, per-token config and the fee
 //             manager's collected fees per token.
 //
-// A transaction is a XE_REC-byte record (xe_tx's comment). The kernel does
-// every check first, reading only, and writes only once the outcome is
-// known: an invalid transaction or one that needs the generic path (XE_SLOW)
-// leaves the state untouched, so the generic handler can run it from the
-// start. No allocation per transaction; no hashing.
+// A transaction is admission's decoded record (XR, src-tl/xe/xe_rec.tl,
+// linked before this file; xe_tx's comment), read where admission's pool
+// slab holds it: the slab is the kernel's record array, a block a u32 ref
+// array into it (the record at slab + XR_SZ * ref), and the kernel never
+// writes a record. Each transaction's outcome goes to its result cell
+// (XE_RES bytes, one per block position). The kernel does every check
+// first, reading only, and writes only once the outcome is known: an
+// invalid transaction or one that needs the generic path (XE_SLOW) leaves
+// the state untouched, so the generic handler can run it from the start.
+// No allocation per transaction; no hashing.
 
 const XE_NTOK = 4;
 const XE_MAXA = 2097152;          // accounts
@@ -81,7 +86,7 @@ const XP_FEE = 1;
 const XP_XFER = 2;
 const XP_NONCE = 4;
 
-// statuses (the record's out word, low 8 bits)
+// statuses (a result cell's low 8 bits)
 const XE_OK = 0;          // executed, the call succeeded
 const XE_REVERT = 1;      // executed (nonce marked, fee charged), the call reverted: InsufficientBalance
 const XE_INV_PRICE = 2;   // invalid: priority fee above max fee, or max fee below the base fee
@@ -93,11 +98,9 @@ const XE_INV_RING = 7;    // invalid: the ring slot's hash has not expired (ring
 const XE_SLOW = 8;        // not this kernel's case: nothing written, run the generic path
 const XE_NSTAT = 9;
 
-const XE_REC = 128;       // record bytes
+const XE_RES = 8;         // a result cell: status | gas used << 8
 const XE_WS_TX = 192;     // write-set bytes a transaction may add, at most
 const XE_BATCH = 256;     // records a batch
-const XE_RECS = 32768;    // XE_BATCH * XE_REC
-const XE_RECS2 = 65536;   // 2 * XE_RECS: a batch and the records after it it may prefetch
 const XE_WSB = 49152;     // XE_BATCH * XE_WS_TX
 const XE_WSL_TX = 48960;  // XE_WSB - XE_WS_TX: the last offset a transaction may start at
 const XE_WSL_E = 49120;   // XE_WSB - 32: the last entry
@@ -116,21 +119,21 @@ const XE_WINDOW = 300;            // MAX_EXPIRY_SECS from T11
 const XE_MARGIN = 4401;           // the lane's margin: cold SLOAD 2100 + SSTORE stipend 2300 + 1
 const XE_U64 = 18446744073709551615;
 
-// The record's admission flags (word 8, bits 16 and up). Bits 4-7 of them
-// (word bits 20-23) are the call's kind, as in XR's flags (src-tl/xe/
-// xe_rec.tl), so the leader copies the nibble: XE_K_TRANSFER, transfer(to,
-// amount) (selector 0xa9059cbb, 68 bytes of calldata; 0, a record written
-// without a kind, is transfer too), or XE_K_MEMO, transferWithMemo(to,
-// amount, memo) (selector 0x95777d59, 100 bytes): the same reads, writes,
-// checks and order, 30 more gas of input (4 words) and, on success, its
-// TransferWithMemo LOG4 after Transfer. The memo's bytes are not read
-// here: no state depends on them; the receipt builder takes them
-// (TransferWithMemo's third topic, the bloom) from the raw transaction.
-// Any other kind, and any other admission flag (XE_RF_OTHER), is XE_SLOW.
-const XE_K_SHIFT = 20;
-const XE_K_TRANSFER = 1;
-const XE_K_MEMO = 2;
-const XE_RF_OTHER = 18446744073693757440;   // bits 16 and up but the kind's 20-23
+// The record's flags (XR's, xe_rec.tl). The kernel runs a record whose
+// flags have XR_F_HOT, XR_F_SENDER and XR_F_ADMIT, no refusal code, bits 3
+// and 28-31 clear (XE_XF_MASK, XE_XF_WANT), and as the kind (bits 4-7)
+// XR_K_TRANSFER, transfer(to, amount) (selector 0xa9059cbb, 68 bytes of
+// calldata), or XR_K_MEMO, transferWithMemo(to, amount, memo) (selector
+// 0x95777d59, 100 bytes): the same reads, writes, checks and order, 30 more
+// gas of input (4 words) and, on success, its TransferWithMemo LOG4 after
+// Transfer. The memo's bytes are not read here: no state depends on them;
+// the receipt builder takes them (TransferWithMemo's third topic, the
+// bloom) from the raw transaction. Bits 16-27 (the calldata's offset) are
+// the sealer's. Any other record is XE_SLOW. The hot shape (XR_F_HOT)
+// already holds the amount below 2^128, the fees below 2^64 and a plain
+// secp256k1 signature; a valid_after (line 1) is XE_SLOW too.
+const XE_XF_MASK = 4026597135;   // 0xf000ff0f: flags bits 0-3, 8-15 (the refusal), 28-31
+const XE_XF_WANT = 7;            // XR_F_HOT | XR_F_SENDER | XR_F_ADMIT
 // transferWithMemo's input words (4 x 30) and TransferWithMemo(from, to,
 // amount, memo): 4 topics, 32 data bytes (375 + 4 * 375 + 8 * 32)
 const XE_MEMO_IN = 120;
@@ -332,11 +335,49 @@ const XE_MEMO_LOG = 2131;
     return 0;
 }
 
-// The record's out words: status | gas << 8, the fee charged.
-@total @span(r, XE_REC) @pre(gas <= XE_TXCAP) fn xe_out(r: u64, st: u64, gas: u64, fee: u64) -> u64 {
-    store64(r + 112, st | (gas << 8));
-    store64(r + 120, fee);
+// The transaction's result cell: status | gas used << 8. (The fee charged
+// follows from the gas, the record and the block: xe_res_fee.)
+@total @span(res, XE_RES) @pre(gas <= XE_TXCAP) fn xe_out(res: u64, st: u64, gas: u64) -> u64 {
+    store64(res, st | (gas << 8));
     return st;
+}
+
+// The fee the transaction of record r (XR) with result cell c was charged,
+// on state m with the block's base fee still in its misc words:
+// ceil(gas used * price / 1e12), price = min(max fee, base fee + priority
+// fee) (xe_tx's); 0 when it paid nothing (invalid, XE_SLOW) or the fee
+// part is off.
+@total @span(m, XE_BYTES, r, XR_SZ) fn xe_res_fee(m: u64, r: u64, c: u64) -> u64 {
+    let st = c & 255;
+    if (st != XE_OK && st != XE_REVERT) || (load64(m + XE_MISC + XM_PARTS) & XP_FEE) == 0 {
+        return 0;
+    }
+    let maxf = load64(r + XR_MAXFEE);
+    let prio = load64(r + XR_PRIO);
+    let bf = load64(m + XE_MISC + XM_BASEFEE);
+    let price = maxf;
+    if prio <= maxf && bf <= maxf - prio {
+        price = bf + prio;
+    }
+    let f = xe_spend(c >> 8, price);
+    if f == XE_U64 {
+        return 0;
+    }
+    return f;
+}
+
+// Ref i of the n u32 refs (little-endian) at refs.
+@total @span(refs, n * 4) @pre(i < n) fn xe_ref(refs: u64, n: u64, i: u64) -> u64 {
+    if i + 1 < n {
+        return load64(refs + 4 * i) & 4294967295;
+    }
+    if i > 0 {
+        let k = i - 1;
+        if k + 1 < n {
+            return load64(refs + 4 * k) >> 32;
+        }
+    }
+    return load8(refs) | (load8(refs + 1) << 8) | (load8(refs + 2) << 16) | (load8(refs + 3) << 24);
 }
 
 @total @span(m, XE_BYTES) @pre(st < XE_NSTAT) fn xe_count(m: u64, st: u64) -> u64 {
@@ -346,9 +387,9 @@ const XE_MEMO_LOG = 2131;
 }
 
 // Status st with nothing written.
-@total @span(m, XE_BYTES, r, XE_REC) @pre(st < XE_NSTAT) fn xe_none(m: u64, r: u64, st: u64) -> u64 {
+@total @span(m, XE_BYTES, res, XE_RES) @pre(st < XE_NSTAT) fn xe_none(m: u64, res: u64, st: u64) -> u64 {
     xe_count(m, st);
-    return xe_out(r, st, 0, 0);
+    return xe_out(res, st, 0);
 }
 
 // One write-set entry (four words) at w + wo.
@@ -371,26 +412,29 @@ const XE_MEMO_LOG = 2131;
     return 0;
 }
 
-// One transaction: the record at r, the state at m, its write set appended
-// at w + wo; returns the new write-set offset (wo + at most XE_WS_TX). Its
-// status, gas used and fee go to the record's out words (xe_out).
+// One transaction: the record (XR) at r, the state at m, its result cell
+// at res, its write set appended at w + wo; returns the new write-set
+// offset (wo + at most XE_WS_TX). Its status and gas used go to the result
+// cell (xe_out); nothing is written into the record.
 //
-// The record (XE_REC bytes, little-endian words):
-//    0 sender index | recipient index << 32 (the sender pays: no sponsor)
-//    8 token id | fee token id << 8 | admission flags << 16: the call's
-//      kind in their bits 4-7 (XE_K_*), any other bit set means the
-//      decoder saw something past this kernel (an amount of 2^128 or more,
-//      a max fee or priority fee of 2^64 or more, a valid_after, a
-//      signature other than secp256k1 without a keychain): XE_SLOW
-//   16 amount, low 64 bits      24 amount, high 64 bits
-//   32 gas limit                40 max fee per gas
-//   48 max priority fee per gas 56 valid_before
-//   64 intrinsic gas (21000 + signature gas + 4 per calldata token +
-//      13000 for the expiring nonce)   72 the EIP-7623 floor (21000 + 10
-//      per token); the tokens are the whole calldata's, memo included
-//   80 the replay hash (32 bytes: keccak256(0x76 || signing payload ||
-//      sender), admission's)
-//  112 out: status | gas used << 8   120 out: the fee charged (token units)
+// What it reads of the record (xe_rec.tl's fields):
+//   line 0  sender_idx, recip_idx (the sender pays: no sponsor); token_col
+//           and fee_col, the balance columns, which are the kernel's token
+//           ids (admission's column numbering is the kernel's: a column at
+//           or past XE_NTOK, XR_NOCOL included, is XE_SLOW); the flags
+//           (XE_XF_MASK above, the kind); gas limit, valid_before, max fee
+//           and priority fee per gas, the amount (u128)
+//   line 1  intrinsic gas (the front worker's: 21000 + 16 per nonzero and
+//           4 per zero calldata byte + 13000 for the expiring nonce, or the
+//           EIP-7623 floor 21000 + 10 per token when that is more), and
+//           valid_after (nonzero: XE_SLOW)
+//   line 2  the replay hash (keccak256(0x76 || signing payload || sender))
+// No floor here: the floor can't bind on this shape. Its tokens are the
+// calldata's (zero bytes + 4 x nonzero bytes), at most 4 x 100 = 400 for
+// transferWithMemo's 100 bytes (272 for transfer's 68), so the floor is at
+// most 21,000 + 10 x 400 = 25,000, below the 21,000 + 13,000 = 34,000 that
+// any intrinsic gas here starts at, and gas used is at least the intrinsic
+// gas (which the front worker already took as the larger of the two).
 //
 // Budget: the serial kernel's target is 3 us/tx. Measured through xe_batch
 // on a shared 5-vCPU Hand (EPYC 9554 VM, ~170 ns DRAM latency; direction
@@ -399,49 +443,48 @@ const XE_MEMO_LOG = 2131;
 // records prefetched, 290 and 385 without; of that the record stream and
 // loop ~55, fee ~21-25, transfer ~22-25, the expiring nonce ~90 (two random
 // seen cells a transaction: the new hash's and the evicted one's).
-@total @span(m, XE_BYTES, r, XE_REC, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx(m: u64, r: u64, w: u64, wo: u64) -> u64 {
+@total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
     let mi = m + XE_MISC;
     let parts = load64(mi + XM_PARTS);
-    let a0 = load64(r);
+    let a0 = load64(r + XR_IDX);
     let s = a0 & 4294967295;
     let t = a0 >> 32;
-    let a1 = load64(r + 8);
-    let tok = a1 & 255;
-    let ftk = (a1 >> 8) & 255;
-    let kind = (a1 >> XE_K_SHIFT) & 15;
-    if s >= XE_MAXA || t >= XE_MAXA || tok >= XE_NTOK || ftk >= XE_NTOK || (a1 & XE_RF_OTHER) != 0 || kind > XE_K_MEMO || s == t {
-        xe_none(m, r, XE_SLOW);
+    let a1 = load64(r + XR_COLF);
+    let tok = a1 & 65535;
+    let ftk = (a1 >> 16) & 65535;
+    let xf = a1 >> 32;
+    let kind = (xf >> XR_K_SHIFT) & 15;
+    if s >= XE_MAXA || t >= XE_MAXA || tok >= XE_NTOK || ftk >= XE_NTOK || (xf & XE_XF_MASK) != XE_XF_WANT || (kind != XR_K_TRANSFER && kind != XR_K_MEMO) || s == t || load64(r + XR_VA) != 0 {
+        xe_none(m, res, XE_SLOW);
         return wo;
     }
-    let amlo = load64(r + 16);
-    let amhi = load64(r + 24);
-    let gl = load64(r + 32);
-    let maxf = load64(r + 40);
-    let prio = load64(r + 48);
-    let vb = load64(r + 56);
-    let intr = load64(r + 64);
-    let floor = load64(r + 72);
+    let amlo = load64(r + XR_AMT);
+    let amhi = load64(r + XR_AMT + 8);
+    let gl = load64(r + XR_GAS);
+    let maxf = load64(r + XR_MAXFEE);
+    let prio = load64(r + XR_PRIO);
+    let vb = load64(r + XR_VB);
+    let intr = load64(r + XR_LEN) >> 32;
     let now = load64(mi + XM_NOW);
     let bf = load64(mi + XM_BASEFEE);
     // ---- validity (hd_aa before the fee): nothing read from state
     if prio > maxf || maxf < bf {
-        xe_none(m, r, XE_INV_PRICE);
+        xe_none(m, res, XE_INV_PRICE);
         return wo;
     }
     // hd_aa's order: the block's and the fork's gas caps (handler.tl:2282,
     // 2286), then an expired valid_before (vb != 0, now >= vb: 2303), then
-    // intrinsic gas and the floor (2525); vb == 0 only after the fee check
-    // (below).
+    // intrinsic gas (2525); vb == 0 only after the fee check (below).
     if gl > load64(mi + XM_GASLIM) || gl > XE_TXCAP {
-        xe_none(m, r, XE_INV_GAS);
+        xe_none(m, res, XE_INV_GAS);
         return wo;
     }
     if vb != 0 && vb <= now {
-        xe_none(m, r, XE_INV_TIME);
+        xe_none(m, res, XE_INV_TIME);
         return wo;
     }
-    if gl < intr || gl < floor {
-        xe_none(m, r, XE_INV_GAS);
+    if gl < intr {
+        xe_none(m, res, XE_INV_GAS);
         return wo;
     }
     let st = XE_OK;
@@ -469,20 +512,20 @@ const XE_MEMO_LOG = 2131;
         maxw = xe_spend(gl, maxf);
         coll = xe_spend(gl, price);
         if maxw == XE_U64 || maxw == 0 || coll == 0 || (cfg_f & XC_FEE) == 0 || (fs & (XF_SLOW | XF_WIDE)) != 0 {
-            xe_none(m, r, XE_SLOW);
+            xe_none(m, res, XE_SLOW);
             return wo;
         }
         if pbhi == 0 && pblo < maxw {
-            xe_none(m, r, XE_INV_FEE);
+            xe_none(m, res, XE_INV_FEE);
             return wo;
         }
     }
     if vb == 0 {
-        xe_none(m, r, XE_INV_TIME);
+        xe_none(m, res, XE_INV_TIME);
         return wo;
     }
     // ---- the expiring nonce (hd_ftn_mark), read only
-    let h = r + 80;
+    let h = r + XR_REPLAY;
     let ptr = load64(mi + XM_PTR);
     if ptr >= XE_RN {
         rt_fatal(92);                // the pointer is always below the ring's size
@@ -512,7 +555,7 @@ const XE_MEMO_LOG = 2131;
             }
         }
         if st != XE_OK {
-            xe_none(m, r, st);
+            xe_none(m, res, st);
             return wo;
         }
     }
@@ -536,13 +579,13 @@ const XE_MEMO_LOG = 2131;
     // transferWithMemo's (XE_K_MEMO)
     let cin = 90;
     let clog = 1756;
-    if kind == XE_K_MEMO {
+    if kind == XR_K_MEMO {
         cin = XE_MEMO_IN;
         clog = 1756 + XE_MEMO_LOG;
     }
     if (parts & XP_XFER) != 0 {
         if (cfg_t & XC_PLAIN) == 0 || ft != 0 || (fs & (XF_SLOW | XF_WIDE)) != 0 {
-            xe_none(m, r, XE_SLOW);
+            xe_none(m, res, XE_SLOW);
             return wo;
         }
         let slf = 2100;
@@ -578,7 +621,7 @@ const XE_MEMO_LOG = 2131;
                 ntz = 1;
             }
             if fz != nfz || tz != ntz || ovf != 0 {
-                xe_none(m, r, XE_SLOW);  // a TIP-1060 credit, or Panic(0x11) past 2^128
+                xe_none(m, res, XE_SLOW);  // a TIP-1060 credit, or Panic(0x11) past 2^128
                 return wo;
             }
             let unch = 0;
@@ -590,15 +633,12 @@ const XE_MEMO_LOG = 2131;
             callg = callg + xe_sst_gas(unch, ocf) + 2100 + xe_sst_gas(unch, 1) + clog;
         }
     }
-    // gas: intrinsic + the call, no refund on these paths, at least the floor
+    // gas: intrinsic + the call, no refund on these paths (no floor: above)
     if gl - intr < callg + XE_MARGIN {
-        xe_none(m, r, XE_SLOW);          // could run out of gas: the generic path meters it
+        xe_none(m, res, XE_SLOW);          // could run out of gas: the generic path meters it
         return wo;
     }
     let used = intr + callg;
-    if used < floor {
-        used = floor;
-    }
     // ---- fee settlement (hd_ftf_pre then hd_ftf_post), net: the payer
     // pays actual = ceil(used * price / 1e12) <= coll; the fee manager's
     // balance and collected_fees[coinbase][fee token] gain it
@@ -626,7 +666,7 @@ const XE_MEMO_LOG = 2131;
         cllo = adc(load64(cl), actual, 0);
         clhi = adc(load64(cl + 8), 0, carry());
         if o1 != 0 || carry() != 0 {
-            xe_none(m, r, XE_SLOW);
+            xe_none(m, res, XE_SLOW);
             return wo;
         }
     }
@@ -705,19 +745,27 @@ const XE_MEMO_LOG = 2131;
         return wo;
     }
     xe_count(m, st);
-    xe_out(r, st, used, actual);
+    xe_out(res, st, used);
     return wo;
 }
 
-// Prefetch what xe_tx will read for the record at r: the three balance
-// cells, the recipient's flags and the seen cell of its hash.
-@total @span(m, XE_BYTES, r, XE_REC) fn xe_pf_tx(m: u64, r: u64) -> u64 {
-    let a0 = load64(r);
+// Prefetch the three lines of the record at r xe_tx reads (lines 0-2).
+@total @span(r, XR_SZ) fn xe_pf_rec(r: u64) -> u64 {
+    prefetch(r);
+    prefetch(r + 64);
+    prefetch(r + 128);
+    return 0;
+}
+
+// Prefetch what xe_tx will read for the record at r (XR): the three
+// balance cells, the recipient's flags and the seen cell of its hash.
+@total @span(m, XE_BYTES, r, XR_SZ) fn xe_pf_tx(m: u64, r: u64) -> u64 {
+    let a0 = load64(r + XR_IDX);
     let s = a0 & 4294967295;
     let t = a0 >> 32;
-    let a1 = load64(r + 8);
+    let a1 = load64(r + XR_COLF);
     let tok = a1 & 3;
-    let ftk = (a1 >> 8) & 3;
+    let ftk = (a1 >> 16) & 3;
     if s < XE_MAXA && t < XE_MAXA {
         prefetch(m + XE_COLB * ftk + 16 * s);
         prefetch(m + XE_COLB * tok + 16 * s);
@@ -725,7 +773,7 @@ const XE_MEMO_LOG = 2131;
         prefetch(m + XE_FLG + t);
     }
     // the probe may run into the next line (a home in a line's last cells)
-    let c = m + XE_SEEN + 8 * ((load64(r + 80) >> 22) & XE_SMASK);
+    let c = m + XE_SEEN + 8 * ((load64(r + XR_REPLAY) >> 22) & XE_SMASK);
     prefetch(c);
     prefetch(c + 24);
     return 0;
@@ -754,18 +802,41 @@ const XE_PFR_K = 1;
     return 0;
 }
 
-// Run the n records at recs (n <= XE_BATCH), prefetching pf records ahead
-// (0: none) among the nla at recs (n <= nla <= 2 * XE_BATCH: the batch and
-// those after it, so the next batch starts prefetched); their write set
-// goes to w (XE_WSB bytes). Returns its length.
-@total @span(m, XE_BYTES, recs, XE_RECS2, w, XE_WSB) @pre(n <= XE_BATCH && nla <= 512 && pf <= 64) fn xe_batch(m: u64, recs: u64, n: u64, nla: u64, w: u64, pf: u64) -> u64 {
+// Run positions i0 to i0 + n - 1 (n <= XE_BATCH) of a block of nr
+// transactions, given as nr u32 refs at refs into the slab of ns records
+// (XR; admission's pool slab: position i's record is at slab + XR_SZ *
+// ref i, and a ref at or past ns halts), position i's result to cell i of
+// the nr at res; prefetching pf positions ahead (0: none) within the
+// block, so the next batch starts prefetched: their state cells pf ahead,
+// their record's three lines 2 * pf ahead (the state prefetch reads lines
+// 0 and 2). The write set goes to w (XE_WSB bytes). Returns its length.
+@total @span(m, XE_BYTES, slab, ns * XR_SZ, refs, nr * 4, res, nr * XE_RES, w, XE_WSB) @pre(n <= XE_BATCH && pf <= 64) fn xe_batch(m: u64, slab: u64, ns: u64, refs: u64, nr: u64, i0: u64, n: u64, res: u64, w: u64, pf: u64) -> u64 {
     let wo = 0;
-    let i = 0;
-    while i < n fuel XE_BATCH {
+    if i0 >= nr || n > nr - i0 {
+        rt_fatal(98);                    // positions outside the block
+        return wo;
+    }
+    let k = 0;
+    while k < n fuel XE_BATCH {
+        let i = wadd(i0, k);
+        if i >= nr {
+            rt_fatal(98);
+            return wo;
+        }
         if pf != 0 {
+            let j2 = i + 2 * pf;
+            if j2 < nr {
+                let q2 = xe_ref(refs, nr, j2);
+                if q2 < ns {
+                    xe_pf_rec(slab + XR_SZ * q2);
+                }
+            }
             let j = i + pf;
-            if j < nla {
-                xe_pf_tx(m, recs + XE_REC * j);
+            if j < nr {
+                let q1 = xe_ref(refs, nr, j);
+                if q1 < ns {
+                    xe_pf_tx(m, slab + XR_SZ * q1);
+                }
             }
             let p = load64(m + XE_MISC + XM_PTR);
             if p < XE_RN {
@@ -782,8 +853,13 @@ const XE_PFR_K = 1;
             rt_fatal(95);
             return wo;
         }
-        wo = xe_tx(m, recs + XE_REC * i, w, wo);
-        i = i + 1;
+        let q = xe_ref(refs, nr, i);
+        if q >= ns {
+            rt_fatal(98);                // a ref outside the slab
+            return wo;
+        }
+        wo = xe_tx(m, slab + XR_SZ * q, res + XE_RES * i, w, wo);
+        k = k + 1;
     }
     return wo;
 }

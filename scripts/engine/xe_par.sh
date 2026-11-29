@@ -58,7 +58,7 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM
 # CPUS as a list: 0-7 or 0,2,4-6
 cpus=$(echo "$CPUS" | tr ',' '\n' | awk -F- '{ if (NF == 2) { for (i = $1; i <= $2; i++) printf "%d ", i } else printf "%d ", $1 }')
-sh scripts/build0.sh -o "$T/xpb" src-tl/rt.tl src-tl/sys.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_mem.tl src-tl/xe/xe_kern.tl src-tl/xe/xe_pool.tl src-tl/xe/xe_par.tl src-tl/xe/drivers/xe_parbench.tl || { echo "xe_par build FAILED"; exit 1; }
+sh scripts/build0.sh -o "$T/xpb" src-tl/rt.tl src-tl/sys.tl src-tl/xe/xe_sys.tl src-tl/xe/xe_mem.tl src-tl/xe/xe_rec.tl src-tl/xe/xe_kern.tl src-tl/xe/xe_pool.tl src-tl/xe/xe_par.tl src-tl/xe/drivers/xe_parbench.tl || { echo "xe_par build FAILED"; exit 1; }
 if [ "$HUGE" = 1 ]; then
     need=${HUGEPAGES:-520}
     free=$(awk '/HugePages_Free/ { print $2 }' /proc/meminfo)

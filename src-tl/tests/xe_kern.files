@@ -5,5 +5,6 @@ crypto/jit_map.tl
 crypto/x86_jit.tl
 crypto/keccak_jit.tl
 xe/xe_sys.tl
+xe/xe_rec.tl
 xe/xe_kern.tl
 xe/drivers/xe_kernbench.tl

@@ -1,12 +1,14 @@
 // xe_par.tl: xe's sharded parallel kernel (X-M2). xe_par_block runs a block
-// of the kernel's records (src-tl/xe/xe_kern.tl, XE_REC bytes each) on P
-// shards of a pool forked once (src-tl/xe/xe_pool.tl), checking each
-// transaction against the conservative conditions of
-// docs/engine/xe_parallel.md; xe_ser_block is its serial twin, the kernel's
-// own xe_batch over the same records. Both run over the kernel's state (one
-// shared mapping, XE_BYTES) and give the same state and per-transaction
-// results (status, gas, fee in each record's out words) whenever
-// xe_par_block flags nothing; tests/xe_par checks that for P in 1, 2, 3, 8.
+// (n u32 refs into admission's pool slab of decoded records, XR, src-tl/xe/
+// xe_rec.tl: the record at slab + XR_SZ * ref, as the kernel reads them,
+// src-tl/xe/xe_kern.tl) on P shards of a pool forked once (src-tl/xe/
+// xe_pool.tl), checking each transaction against the conservative
+// conditions of docs/engine/xe_parallel.md; xe_ser_block is its serial
+// twin, the kernel's own xe_batch over the same refs. Both run over the
+// kernel's state (one shared mapping, XE_BYTES), never write a record, and
+// give the same state and per-transaction results (status | gas << 8 in
+// result cell j, XE_RES bytes, j the block position) whenever xe_par_block
+// flags nothing; tests/xe_par checks that for P in 1, 2, 3, 8.
 // Prefix xy_ (xp_ is xe_prop's and the kernel's XP_ part bits).
 //
 // Ownership. An account index belongs to one shard (idx % P, or contiguous
@@ -22,8 +24,7 @@
 //          sender's own earlier debits (its debit cell: credits are never
 //          counted), the zero-balance rule on the sender, the nonce at
 //          slot ptr + j against the committed seen and ring. A transaction
-//          that passes gets its status, gas and fee (the record's out
-//          words), adds its debits to its debit cells and sends a credit (to the
+//          that passes gets its status and gas (its result cell), adds its debits to its debit cells and sends a credit (to the
 //          recipient's owner), an insert of its hash and an eviction of the
 //          ring slot's hash (to the hashes' owners). One that fails is
 //          flagged, and its sender stops: none of its later transactions
@@ -60,12 +61,12 @@
 // Flagged blocks (the protocol). xe_par_block returns 0 when it ran the
 // block, else 1 + the index of the first flagged transaction, and then the
 // committed state is exactly as before the call: phases route, A and M
-// write no state (only private maps, the lists and the records' out words,
+// write no state (only private maps, the lists and the result cells,
 // which then hold nothing meaningful; the debit/credit cells, zeroed
 // before the round ends), so no undo or shadow copy is needed.
 // The builder defers the flagged transaction; a verifier runs the block
 // with xe_ser_block from the same committed state. Every transaction
-// before the first flag passed phase A, and its phase A status, gas and fee
+// before the first flag passed phase A, and its phase A status and gas
 // equal the serial run's (tests/xe_par checks it).
 //
 // Lists. Shard s writes its messages to shard d into its own arena (one
@@ -88,7 +89,8 @@
 // checks the sum).
 
 const XY_PMAX = 16;
-const XY_NMAX = 32768;            // records in a block, at most
+const XY_NMAX = 32768;            // transactions in a block, at most
+const XY_NSMAX = 131072;          // records a slab, at most (admission's pool, XAD_POOL)
 const XY_ARB = 6291456;           // a shard's arena: header page, chunks, a slack page
 const XY_HDRB = 4096;
 const XY_CHB = 4096;              // a chunk: count, next chunk + 1, then entries
@@ -174,8 +176,12 @@ var xy_dgw: [u64; 4];             // the last block's digest words
 var xy_t: [u64; 8];               // the leader's phase timestamps (TSC)
 var xy_fr: [u64; 16];             // flags by reason, the last flagged block
 
-// the round, from L's arguments
-var xy_blk: u64;
+// the round, from L's arguments: the slab (xy_ns records), the refs (xy_n
+// u32), the result cells (xy_n, shared: the shards write them)
+var xy_slab: u64;
+var xy_ns: u64;
+var xy_refs: u64;
+var xy_res: u64;
 @range(32768) var xy_n: u64;
 @range(16) var xy_p: u64;
 @range(15) var xy_me: u64;
@@ -253,19 +259,30 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
     return xy_dc;
 }
 
-@trusted("record j of the round's block: xe_par_block's and xe_ser_block's caller maps n * XE_REC bytes at blk (the kernel's record array); j is checked below xy_n; halts on 0") @span(return, XE_REC) fn xy_rec(j: u64) -> u64 {
-    if xy_blk == 0 || j >= xy_n {
+// Ref j of the round's block (u32, little-endian).
+@trusted("xe_par_block's and xe_ser_block's caller maps xy_n u32 refs at xy_refs; j is checked below xy_n, so its 4 bytes lie inside; halts on 0") fn xy_ref(j: u64) -> u64 {
+    if xy_refs == 0 || j >= xy_n {
         exit(XY_HALT);
     }
-    return xy_blk + XE_REC * j;
+    let a = xy_refs + 4 * j;
+    return load8(a) | (load8(a + 1) << 8) | (load8(a + 2) << 16) | (load8(a + 3) << 24);
 }
 
-@trusted("the records from j for xe_batch, which reads only the nla <= xy_n - j records its caller passes (xe_ser_block's), mapped by the caller; XE_RECS2 is xe_batch's formal span; halts on 0") @span(return, XE_RECS2) fn xy_recs(j: u64) -> u64 {
-    if xy_blk == 0 || j >= xy_n {
+@trusted("the record (XR) of position j: the caller maps xy_ns records of XR_SZ bytes at xy_slab (admission's pool slab); its ref is checked below xy_ns; halts on 0") @span(return, XR_SZ) fn xy_rec(j: u64) -> u64 {
+    let q = xy_ref(j);
+    if xy_slab == 0 || q >= xy_ns {
         exit(XY_HALT);
     }
-    return xy_blk + XE_REC * j;
+    return xy_slab + XR_SZ * q;
 }
+
+@trusted("result cell j: the caller maps xy_n cells of XE_RES bytes at xy_res, shared with the pool's workers (mapped before the fork); j is checked below xy_n; halts on 0") @span(return, XE_RES) fn xy_cell(j: u64) -> u64 {
+    if xy_res == 0 || j >= xy_n {
+        exit(XY_HALT);
+    }
+    return xy_res + XE_RES * j;
+}
+
 
 @trusted("entry e (esz bytes) of chunk c in arena s: c is checked below XY_NCH and 16 + (e + 1) * esz within the chunk, and a chunk or the slack page follows every chunk, so 48 bytes from the entry are mapped") @span(return, 48) fn xy_ent(s: u64, c: u64, e: u64, esz: u64) -> u64 {
     if c >= XY_NCH || esz == 0 || esz > 48 || e > 512 || 16 + (e + 1) * esz > XY_CHB {
@@ -328,9 +345,10 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
     return z ^ (z >> 31);
 }
 
-// A transaction's result in the block's digest (a sum, so shards add theirs).
-@total fn xy_rmix(j: u64, w0: u64, w1: u64) -> u64 {
-    return xy_mix(wadd(xy_mix(wadd(xy_mix(wadd(j, 0x9e3779b97f4a7c15)), w0)), w1));
+// A transaction's result cell c in the block's digest (a sum, so shards
+// add theirs).
+@total fn xy_rmix(j: u64, c: u64) -> u64 {
+    return xy_mix(wadd(xy_mix(wadd(j, 0x9e3779b97f4a7c15)), c));
 }
 
 // ---- ownership ----
@@ -630,8 +648,11 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
 }
 
 // Phase A of position j on the sender's shard (state m, private memory
-// pv, its arena ar): 0 when it passes (its out words written, its debits
+// pv, its arena ar): 0 when it passes (its result cell written, its debits
 // in the map, its messages sent), else the flag reason (the sender stops).
+// The record is read as xe_tx reads it (xe_kern.tl): a record the kernel
+// would leave to the generic path, and transferWithMemo (XR_K_MEMO: this
+// kernel's gas is transfer's), are XY_F_STATIC.
 //
 // Budget: ~150 ns/tx of one core (the kernel's own xe_tx is 144-172 ns on
 // the Hand with prefetch): its reads and checks, two map entries for its
@@ -639,29 +660,29 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
 @total @span(m, XE_BYTES, pv, XY_PVB, ar, XY_ARB, dc, XY_DCB) @pre(j < XY_NMAX) fn xy_txa(m: u64, pv: u64, ar: u64, dc: u64, j: u64) -> u64 {
     let r = xy_rec(j);
     let mi = m + XE_MISC;
-    let a0 = load64(r);
+    let a0 = load64(r + XR_IDX);
     let s = a0 & 4294967295;
     let t = a0 >> 32;
-    let a1 = load64(r + 8);
-    let tok = a1 & 255;
-    let ftk = (a1 >> 8) & 255;
-    if s >= XE_MAXA || t >= XE_MAXA || tok >= XE_NTOK || ftk >= XE_NTOK || (a1 >> 16) != 0 || s == t {
+    let a1 = load64(r + XR_COLF);
+    let tok = a1 & 65535;
+    let ftk = (a1 >> 16) & 65535;
+    let xf = a1 >> 32;
+    if s >= XE_MAXA || t >= XE_MAXA || tok >= XE_NTOK || ftk >= XE_NTOK || (xf & XE_XF_MASK) != XE_XF_WANT || ((xf >> XR_K_SHIFT) & 15) != XR_K_TRANSFER || s == t || load64(r + XR_VA) != 0 {
         return xy_flag_a(j, XY_F_STATIC);
     }
-    let amlo = load64(r + 16);
-    let amhi = load64(r + 24);
-    let gl = load64(r + 32);
-    let maxf = load64(r + 40);
-    let prio = load64(r + 48);
-    let vb = load64(r + 56);
-    let intr = load64(r + 64);
-    let floor = load64(r + 72);
+    let amlo = load64(r + XR_AMT);
+    let amhi = load64(r + XR_AMT + 8);
+    let gl = load64(r + XR_GAS);
+    let maxf = load64(r + XR_MAXFEE);
+    let prio = load64(r + XR_PRIO);
+    let vb = load64(r + XR_VB);
+    let intr = load64(r + XR_LEN) >> 32;
     let now = xy_now;
     let bf = load64(mi + XM_BASEFEE);
     if prio > maxf || maxf < bf {
         return xy_flag_a(j, XY_F_INV);
     }
-    if gl > load64(mi + XM_GASLIM) || gl > XE_TXCAP || gl < intr || gl < floor {
+    if gl > load64(mi + XM_GASLIM) || gl > XE_TXCAP || gl < intr {
         return xy_flag_a(j, XY_F_INV);
     }
     if vb <= now || vb - now > XE_WINDOW {
@@ -695,10 +716,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
     if gl - intr < callg + XE_MARGIN {
         return xy_flag_a(j, XY_F_STATIC);
     }
-    let used = intr + callg;
-    if used < floor {
-        used = floor;
-    }
+    let used = intr + callg;         // no floor (xe_tx's comment)
     if used > gl || used > XE_TXCAP {
         exit(XY_HALT);
     }
@@ -741,7 +759,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
         }
     }
     // the nonce against the committed seen and ring
-    let h = r + 80;
+    let h = r + XR_REPLAY;
     if xe_seen_val(m, h) > now {
         return xy_flag_a(j, XY_F_REPLAY);
     }
@@ -767,7 +785,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
         xy_touch(pv, te, (tok << 24) | s);
         xy_add128(te, amlo, amhi);
     }
-    xe_out(r, XE_OK, used, actual);
+    xe_out(xy_cell(j), XE_OK, used);
     if unch == 0 {
         let co = xy_put(ar, xy_owner(t), XY_K_CRED, 32);
         if co > XY_ARB - 48 {
@@ -810,16 +828,16 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
         xy_pfj[ftk] = j + 1;
     }
     xy_pgas = wadd(xy_pgas, used);
-    xy_pdg = wadd(xy_pdg, xy_rmix(j, load64(r + 112), load64(r + 120)));
+    xy_pdg = wadd(xy_pdg, xy_rmix(j, XE_OK | (used << 8)));
     xy_pnok = wadd(xy_pnok, 1);
     return 0;
 }
 
-// Prefetch for position j, far ahead: its record and its ring slot.
+// Prefetch for position j, far ahead: its record's three lines and its
+// ring slot.
 @total @span(m, XE_BYTES) @pre(j < XY_NMAX) fn xy_pf_far(m: u64, j: u64) -> u64 {
     let r = xy_rec(j);
-    prefetch(r);
-    prefetch(r + 64);
+    xe_pf_rec(r);
     let slot = xy_ptr0 + j;
     if slot >= XE_RN {
         slot = slot - XE_RN;
@@ -835,9 +853,9 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
 @total @span(m, XE_BYTES, dc, XY_DCB) @pre(j < XY_NMAX) fn xy_pf_near(m: u64, dc: u64, j: u64) -> u64 {
     let r = xy_rec(j);
     xe_pf_tx(m, r);
-    let s = load64(r) & 2097151;
-    let a1 = load64(r + 8);
-    prefetch(dc + XY_DCOL * ((a1 >> 8) & 3) + 32 * s);
+    let s = load64(r + XR_IDX) & 2097151;
+    let a1 = load64(r + XR_COLF);
+    prefetch(dc + XY_DCOL * ((a1 >> 16) & 3) + 32 * s);
     prefetch(dc + XY_DCOL * (a1 & 3) + 32 * s);
     let slot = xy_ptr0 + j;
     if slot >= XE_RN {
@@ -858,13 +876,16 @@ fn xy_begin(o: XhOwn) -> u64 {
         exit(XY_HALT);
     }
     xy_me = d;
-    xy_blk = xh_arg(0);
+    xy_slab = xh_arg(0);
     let n = xh_arg(1);
     if n > XY_NMAX {
         exit(XY_HALT);
     }
     xy_n = n;
     let cfg = xh_arg(2);
+    xy_ns = cfg >> 32;
+    xy_refs = xh_arg(6);
+    xy_res = xh_arg(7);
     let p = cfg & 255;
     if p == 0 || p > XY_PMAX {
         exit(XY_HALT);
@@ -1794,15 +1815,18 @@ fn xy_wfaults(p: u64) -> u64 {
     return 0;
 }
 
-// The block (n records at blk) on P shards of the pool (p <= the pool's
-// size): 0 when it ran (state, records' out words, the write set when ws
-// != 0, the digest words at dg), else 1 + the first flagged position, with
-// the state untouched (the caller runs xe_ser_block or defers it).
-@span(dg, 32) fn xe_par_block(blk: u64, n: u64, ws: u64, dg: u64) -> u64 {
-    return xy_par(blk, n, ws, dg, xy_np);
+// The block on P shards of the pool (p <= the pool's size): n refs (u32)
+// at refs into the slab of ns records (XR, admission's pool: the record at
+// slab + XR_SZ * ref), transaction j's result to cell j at res (n cells of
+// XE_RES bytes, mapped shared before the pool's fork: the shards write
+// them). 0 when it ran (state, result cells, the write set when ws != 0,
+// the digest words at dg), else 1 + the first flagged position, with the
+// state untouched (the caller runs xe_ser_block or defers it).
+@span(slab, ns * XR_SZ, refs, n * 4, res, n * XE_RES, dg, 32) fn xe_par_block(slab: u64, ns: u64, refs: u64, n: u64, res: u64, ws: u64, dg: u64) -> u64 {
+    return xy_par(slab, ns, refs, n, res, ws, dg, xy_np);
 }
 
-@span(dg, 32) fn xy_par(blk: u64, n: u64, ws: u64, dg: u64, p: u64) -> u64 {
+@span(slab, ns * XR_SZ, refs, n * 4, res, n * XE_RES, dg, 32) fn xy_par(slab: u64, ns: u64, refs: u64, n: u64, res: u64, ws: u64, dg: u64, p: u64) -> u64 {
     if n == 0 {
         store64(dg, 0);
         store64(dg + 8, 0);
@@ -1811,7 +1835,7 @@ fn xy_wfaults(p: u64) -> u64 {
         return 0;
     }
     let m = xy_st();
-    if blk == 0 || n > XY_NMAX || p == 0 || p > xy_np || load64(m + XE_MISC + XM_PARTS) != 7 {
+    if slab == 0 || refs == 0 || res == 0 || ns == 0 || ns > XY_NSMAX || n > XY_NMAX || p == 0 || p > xy_np || load64(m + XE_MISC + XM_PARTS) != 7 {
         return 1;
     }
     let o = xh_own();
@@ -1822,12 +1846,14 @@ fn xy_wfaults(p: u64) -> u64 {
     if ws != 0 {
         wsf = 1;
     }
-    xh_setarg(0, blk);
+    xh_setarg(0, slab);
     xh_setarg(1, n);
-    xh_setarg(2, p | (xy_k_mode << 8) | (wsf << 16) | ((xy_k_mut & 255) << 24));
+    xh_setarg(2, p | (xy_k_mode << 8) | (wsf << 16) | ((xy_k_mut & 255) << 24) | (ns << 32));
     xh_setarg(3, xy_k_nacct);
     xh_setarg(4, xy_k_marg);
     xh_setarg(5, xy_m);
+    xh_setarg(6, refs);
+    xh_setarg(7, res);
     xy_t[0] = xo_tsc();
     let lv = xh_post(o, XH_OP_RUN);
     if lv == 0 {
@@ -1887,22 +1913,32 @@ fn xy_wfaults(p: u64) -> u64 {
     return 0;
 }
 
-// The same block on the kernel alone, one core: xe_batch over it in
-// batches of XE_BATCH (8 records prefetched ahead), then xe_close when ws
-// != 0 (the slice of shard 0 holds the per-transaction write set). 0 when
-// every transaction is XE_OK, else 1 + the first that is not; the state
-// holds the whole block either way. The digest words as xe_par_block's.
-@span(dg, 32) fn xe_ser_block(blk: u64, n: u64, ws: u64, dg: u64) -> u64 {
+// The same block (xe_par_block's arguments) on the kernel alone, one
+// core: xe_batch over it in batches of XE_BATCH (8 transactions prefetched
+// ahead), then xe_close when ws != 0 (the slice of shard 0 holds the
+// per-transaction write set). 0 when every transaction is XE_OK, else 1 +
+// the first that is not; the state holds the whole block either way. The
+// digest words as xe_par_block's (the fees: what the collected-fee words
+// gained).
+@span(slab, ns * XR_SZ, refs, n * 4, res, n * XE_RES, dg, 32) fn xe_ser_block(slab: u64, ns: u64, refs: u64, n: u64, res: u64, ws: u64, dg: u64) -> u64 {
     let m = xy_st();
-    if n > XY_NMAX || blk == 0 {
+    if n > XY_NMAX || slab == 0 || refs == 0 || res == 0 || ns == 0 || ns > XY_NSMAX {
         return 1;
     }
-    xy_blk = blk;
+    xy_slab = slab;
+    xy_ns = ns;
+    xy_refs = refs;
+    xy_res = res;
     xy_n = n;
     let first = 0;
     let r = 0;
     let gas = 0;
-    let fee = 0;
+    let fee0 = 0;
+    let t0 = 0;
+    while t0 < XE_NTOK fuel XE_NTOK {
+        fee0 = wadd(fee0, load64(m + XE_MISC + XM_COLL + 16 * t0));
+        t0 = t0 + 1;
+    }
     let wso = 0;
     let i = 0;
     let bi = 0;
@@ -1912,37 +1948,37 @@ fn xy_wfaults(p: u64) -> u64 {
         if nb > XE_BATCH {
             nb = XE_BATCH;
         }
-        let nla = n - i;
-        if nla > 512 {
-            nla = 512;
-        }
         if ws != 0 {
             if wso > XY_SLWL {
                 exit(XY_HALT);
             }
-            let wo = xe_batch(m, xy_recs(i), nb, nla, xy_slw(0, wso), 8);
+            let wo = xe_batch(m, slab, ns, refs, n, i, nb, res, xy_slw(0, wso), 8);
             if wo > XE_WSB {
                 exit(XY_HALT);
             }
             wso = wso + wo;
         } else {
-            xe_batch(m, xy_recs(i), nb, nla, xy_pvp() + XY_PV_WS, 8);
+            xe_batch(m, slab, ns, refs, n, i, nb, res, xy_pvp() + XY_PV_WS, 8);
         }
         let k = 0;
         while k < nb && k < XE_BATCH fuel XE_BATCH {
-            let rc = xy_rec(i + k);
-            let w0 = load64(rc + 112);
-            let w1 = load64(rc + 120);
+            let w0 = load64(xy_cell(i + k));
             if (w0 & 255) != XE_OK && first == 0 {
                 first = i + k + 1;
             }
-            r = wadd(r, xy_rmix(i + k, w0, w1));
+            r = wadd(r, xy_rmix(i + k, w0));
             gas = wadd(gas, w0 >> 8);
-            fee = wadd(fee, w1);
             k = k + 1;
         }
         i = i + nb;
     }
+    let fee = 0;
+    let t1 = 0;
+    while t1 < XE_NTOK fuel XE_NTOK {
+        fee = wadd(fee, load64(m + XE_MISC + XM_COLL + 16 * t1));
+        t1 = t1 + 1;
+    }
+    fee = wsub(fee, fee0);
     if ws != 0 {
         if wso > XY_SLWL {
             exit(XY_HALT);
