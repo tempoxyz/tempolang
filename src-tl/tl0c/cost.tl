@@ -22,7 +22,11 @@
 // compiles each function's second pass (ic_ev: an if's arms, a loop's
 // body, a call of a function), each at its code position; the code between
 // two events is straight-line, and ic_dec decodes it into instructions and
-// their classes (tl0c/target_zen4.tl). A function's bound is then:
+// their classes (tl0c/target_zen4.tl). gen's peepholes that drop code they
+// just emitted move the events past the new end back with it (t0_rewind,
+// ic_rewind), and ic_align checks a function's events against its code
+// before its bound (error 138 when one is off an instruction boundary).
+// A function's bound is then:
 // straight-line code its instruction count; an if the larger of its arms
 // that fall through (an arm that ends in return, break or continue goes
 // where it jumps: gen records an event after each such jmp, and ic_xput
