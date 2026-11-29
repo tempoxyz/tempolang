@@ -496,20 +496,26 @@ fn xe_init() -> u64 {
 //     a value, 23 the calldata length, 24 transfer's selector, 25
 //     transferWithMemo's, 26 the recipient or amount word, 27-28 the fee
 //     token, 29 the gas cap, 30 no replay hash for this sender)
-//   41 the gather: the account index, the sender is the recipient, or the
-//     fee fields' width;
+//   41 the gather: the pool slot (31-35 below);
+//     (the fee fields: 35)
 //     42 a token id past XE_NTOK; 43 the accounts' facts or the fee side;
 //     44 a balance (or the gather's balance list is full); 45 a stored fee
 //     token preference (user_tokens); 46 seen[h] nonzero; 47 the ring or an
 //     evicted entry; 48 the ring pointer
 //   50 + the kernel's status for the transaction it stopped at (51 a
 //     revert, 52-57 invalid: price, gas, time, fee, replay, the ring full;
-//     58 XE_SLOW, the kernel's generic case)
-const XE_NWHY = 64;
-var xe_why: [u64; 64];
+//     58 XE_SLOW with no case), and for XE_SLOW 100 + its case (1-20,
+//     src-tl/xe/xe_kern.tl xe_out's list: 106-109 the fee part, 110-115
+//     the call's configs and flags, 116-118 TIP-1060 and overflow, 119 gas)
+//   the gather's 41 splits into 31 the calldata length, 32 the sender's
+//     account index, 33 the recipient's, 34 the sender is the recipient,
+//     35 the fee fields' width (41 is left for the pool slot)
+const XE_NWHY = 128;
+var xe_why: [u64; 128];
 var xe_awhy: u64;      // xe_admit's last refusal
 var xe_gwhy: u64;      // the gather's
 var xe_kst: u64;       // the kernel's status for the transaction it stopped at
+var xe_ksub: u64;      // its XE_SLOW case (xe_kern.tl xe_out's list)
 
 @total fn xe_no(c: u64) -> u64 {
     xe_awhy = c;
@@ -519,6 +525,53 @@ var xe_kst: u64;       // the kernel's status for the transaction it stopped at
 @total fn xe_gno(c: u64) -> u64 {
     xe_gwhy = c;
     return 0;
+}
+
+// XE_SLOW's case for run transaction i, the kernel's code sub refined: the
+// record, fee and call checks store their group's first code (1, 6, 10),
+// and xe_kern.tl's xe_slow_rec, xe_slow_fee and xe_slow_xfer say which from
+// the same inputs (the kernel wrote nothing for the transaction, so the
+// arenas are as it read them).
+@span(mm, XE_BYTES) @pre(i < XE_RUNMAX) fn xe_slow_case(mm: u64, i: u64, sub: u64) -> u64 {
+    if sub != 1 && sub != 6 && sub != 10 {
+        return sub;
+    }
+    let r = xe_rec(i);
+    let a0 = load64(r + XR_IDX);
+    let s = a0 & 4294967295;
+    let t = a0 >> 32;
+    let a1 = load64(r + XR_COLF);
+    let tok = a1 & 65535;
+    let ftk = (a1 >> 16) & 65535;
+    let xf = a1 >> 32;
+    if sub == 1 {
+        return xe_slow_rec(s, t, tok, ftk, xf, (xf >> XR_K_SHIFT) & 15);
+    }
+    if s >= XE_MAXA || t >= XE_MAXA || tok >= XE_NTOK || ftk >= XE_NTOK {
+        return sub;
+    }
+    let mi = xe_misc();
+    let fs = load8(xe_flg(s));
+    if sub == 10 {
+        return xe_slow_xfer(load64(mi + XM_CFG + 8 * tok), load8(xe_flg(t)), fs);
+    }
+    let gl = load64(r + XR_GAS);
+    let maxf = load64(r + XR_MAXFEE);
+    let prio = load64(r + XR_PRIO);
+    let bf = load64(mi + XM_BASEFEE);
+    let price = maxf;
+    if prio <= maxf && bf <= maxf - prio {
+        price = bf + prio;
+    }
+    return xe_slow_fee(xe_spend(gl, maxf), xe_spend(gl, price), load64(mi + XM_CFG + 8 * ftk), fs);
+}
+
+// The pass reason of a kernel status st (with its XE_SLOW case sub).
+@total fn xe_kwhy(st: u64, sub: u64) -> u64 {
+    if st == XE_SLOW && sub >= 1 && sub <= 27 {
+        return 100 + sub;
+    }
+    return 50 + (st & 15);
 }
 
 // Reason c's count.
@@ -868,7 +921,7 @@ fn xe_detect(k: u64) -> u64 {
     let df = fld(c, 2);
     let dl = pool_l(df);
     if (dl != 68 && dl != 100) || dl < 68 || dl > 100 {
-        return xe_gno(41);
+        return xe_gno(31);
     }
     let dfull = pool_span(df, dl);
     let d = mem_sl(dfull, dl, 0, 68);
@@ -876,8 +929,14 @@ fn xe_detect(k: u64) -> u64 {
     let snd = imp_sender_at(k);
     let si = xi_get(snd);
     let ti = xi_get(d + 16);
-    if si >= XI_MAX || ti >= XI_MAX || si == ti {
-        return xe_gno(41);
+    if si >= XI_MAX {
+        return xe_gno(32);
+    }
+    if ti >= XI_MAX {
+        return xe_gno(33);
+    }
+    if si == ti {
+        return xe_gno(34);
     }
     let tok = xi_tokid(tok20);
     let ftk = tok;
@@ -928,7 +987,7 @@ fn xe_detect(k: u64) -> u64 {
     let pl = pool_l(pf);
     let ml = pool_l(mf);
     if pl > 8 || ml > 8 {
-        return xe_gno(41);
+        return xe_gno(35);
     }
     let prio = 0;
     if pl > 0 {
@@ -1165,6 +1224,7 @@ fn xe_kernel(m: u64) -> u64 {
         wo = xe_tx(mm, r, rc, w, wo);
         if (load64(rc) & 255) != XE_OK {
             xe_kst = load64(rc) & 255;
+            xe_ksub = xe_slow_case(mm, i, load64(rc) >> 8);
             break;
         }
         e = i + 1;
@@ -1512,9 +1572,10 @@ fn xe_leave() -> u64 {
             stop = 1;
         }
         let kst = xe_kst;
+        let ksub = xe_ksub;
         xe_flush();
         if stop == 1 {
-            xe_pass1(50 + (kst & 7) + (kst & 8));
+            xe_pass1(xe_kwhy(kst, ksub));
             xe_leave();
             return XE_PASS;
         }
@@ -1539,7 +1600,7 @@ fn xe_leave() -> u64 {
         // start with one transaction and double while they run whole, so a
         // refusal costs a run of one, not a gather of the rest of the block
         if xe_nm > 0 {
-            xe_pass1(50 + (xe_kst & 7) + (xe_kst & 8));
+            xe_pass1(xe_kwhy(xe_kst, xe_ksub));
         } else {
             xe_pass1(xe_gwhy);
         }

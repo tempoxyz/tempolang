@@ -339,7 +339,32 @@ const XE_MEMO_LOG = 2131;
 }
 
 // The transaction's result cell: status | gas used << 8. (The fee charged
-// follows from the gas, the record and the block: xe_res_fee.)
+// follows from the gas, the record and the block: xe_res_fee.) For XE_SLOW
+// the gas field is instead which case sent it to the generic path (the
+// node's xe_why reports 100 + it; nothing reads gas from an XE_SLOW cell).
+// The record, fee and call checks store their group's first code (1, 6,
+// 10), which xe_slow_rec, xe_slow_fee and xe_slow_xfer refine from the
+// same inputs outside xe_tx (src-tl/xe/xe_nb.tl xe_slow_case), keeping
+// xe_tx's static bound:
+//    1 an index or token column past the kernel's (XE_MAXA, XE_NTOK)
+//    2 the XR flags (not hot, sender recovered and admitted)
+//    3 the call's kind (not transfer or transferWithMemo)
+//    4 the sender is the recipient     5 a valid_after
+//    6 the fee spend: gas limit x max fee or x price past u64, or zero
+//    7 the fee token's config lacks XC_FEE (not USD, paused, bound in the
+//      registry, policy not 1, or not the coinbase's validator token)
+//    8 the payer is XF_SLOW (code, a retired root key, a precompile, a
+//      TIP-20, a fixed contract, virtual)     9 the payer is XF_WIDE
+//   10 the token's config lacks XC_PLAIN (uninitialized, paused, bound in
+//      the registry, policy not 1)
+//   11 the recipient is XF_SLOW   12 the recipient has a receive policy
+//      (XF_POLICY)   13 the recipient is XF_WIDE
+//   14 the sender is XF_SLOW in the call (the fee part off)   15 XF_WIDE
+//   16 TIP-1060: balances[from] becomes zero (or was zero)
+//   17 TIP-1060: balances[to] goes from zero to nonzero
+//   18 balances[to] past 2^128
+//   19 the gas left could run out (the generic path meters it)
+//   20 the fee manager's balance or collected_fees past 2^128
 @total @span(res, XE_RES) @pre(gas <= XE_TXCAP) fn xe_out(res: u64, st: u64, gas: u64) -> u64 {
     store64(res, st | (gas << 8));
     return st;
@@ -393,6 +418,63 @@ const XE_MEMO_LOG = 2131;
 @total @span(m, XE_BYTES, res, XE_RES) @pre(st < XE_NSTAT) fn xe_none(m: u64, res: u64, st: u64) -> u64 {
     xe_count(m, st);
     return xe_out(res, st, 0);
+}
+
+// XE_SLOW with its case (xe_out's list) in the gas field.
+@total @span(m, XE_BYTES, res, XE_RES) @pre(sub <= 20) fn xe_slow(m: u64, res: u64, sub: u64) -> u64 {
+    xe_count(m, XE_SLOW);
+    return xe_out(res, XE_SLOW, sub);
+}
+
+// The case of xe_tx's first refusal (the record's fields).
+@total fn xe_slow_rec(s: u64, t: u64, tok: u64, ftk: u64, xf: u64, kind: u64) -> u64 {
+    if s >= XE_MAXA || t >= XE_MAXA || tok >= XE_NTOK || ftk >= XE_NTOK {
+        return 1;
+    }
+    if (xf & XE_XF_MASK) != XE_XF_WANT {
+        return 2;
+    }
+    if kind != XR_K_TRANSFER && kind != XR_K_MEMO {
+        return 3;
+    }
+    if s == t {
+        return 4;
+    }
+    return 5;
+}
+
+// The fee part's (payer flags fs).
+@total fn xe_slow_fee(maxw: u64, coll: u64, cfg_f: u64, fs: u64) -> u64 {
+    if maxw == XE_U64 || maxw == 0 || coll == 0 {
+        return 6;
+    }
+    if (cfg_f & XC_FEE) == 0 {
+        return 7;
+    }
+    if (fs & XF_SLOW) != 0 {
+        return 8;
+    }
+    return 9;
+}
+
+// The call's (token config cfg_t, recipient flags ft, sender flags fs).
+@total fn xe_slow_xfer(cfg_t: u64, ft: u64, fs: u64) -> u64 {
+    if (cfg_t & XC_PLAIN) == 0 {
+        return 10;
+    }
+    if (ft & XF_SLOW) != 0 {
+        return 11;
+    }
+    if (ft & XF_POLICY) != 0 {
+        return 12;
+    }
+    if ft != 0 {
+        return 13;
+    }
+    if (fs & XF_SLOW) != 0 {
+        return 14;
+    }
+    return 15;
 }
 
 // One write-set entry (four words) at w + wo.
@@ -453,7 +535,8 @@ const XE_MEMO_LOG = 2131;
 // transaction (parts=7 less parts=0 unchanged at 997).
 // target 1,100 (997 measured: xe_cg's parts=7 less parts=0); the budget is
 // the static bound on XR records rounded up, the largest over the builds
-// that link it (1,834 in the kernel bench, 1,969 in the node's)
+// that link it (1,834 in the kernel bench, 1,969 in the node's; 1,843 in the
+// kernel bench with XE_SLOW's case codes)
 @insns(2000) @total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
     let mi = m + XE_MISC;
     let parts = load64(mi + XM_PARTS);
@@ -466,7 +549,7 @@ const XE_MEMO_LOG = 2131;
     let xf = a1 >> 32;
     let kind = (xf >> XR_K_SHIFT) & 15;
     if s >= XE_MAXA || t >= XE_MAXA || tok >= XE_NTOK || ftk >= XE_NTOK || (xf & XE_XF_MASK) != XE_XF_WANT || (kind != XR_K_TRANSFER && kind != XR_K_MEMO) || s == t || load64(r + XR_VA) != 0 {
-        xe_none(m, res, XE_SLOW);
+        xe_slow(m, res, 1);         // xe_slow_rec says which
         return wo;
     }
     let amlo = load64(r + XR_AMT);
@@ -523,7 +606,7 @@ const XE_MEMO_LOG = 2131;
         maxw = xe_spend(gl, maxf);
         coll = xe_spend(gl, price);
         if maxw == XE_U64 || maxw == 0 || coll == 0 || (cfg_f & XC_FEE) == 0 || (fs & (XF_SLOW | XF_WIDE)) != 0 {
-            xe_none(m, res, XE_SLOW);
+            xe_slow(m, res, 6);     // xe_slow_fee says which
             return wo;
         }
         if pbhi == 0 && pblo < maxw {
@@ -596,7 +679,7 @@ const XE_MEMO_LOG = 2131;
     }
     if (parts & XP_XFER) != 0 {
         if (cfg_t & XC_PLAIN) == 0 || ft != 0 || (fs & (XF_SLOW | XF_WIDE)) != 0 {
-            xe_none(m, res, XE_SLOW);
+            xe_slow(m, res, 10);    // xe_slow_xfer says which
             return wo;
         }
         let slf = 2100;
@@ -632,7 +715,15 @@ const XE_MEMO_LOG = 2131;
                 ntz = 1;
             }
             if fz != nfz || tz != ntz || ovf != 0 {
-                xe_none(m, res, XE_SLOW);  // a TIP-1060 credit, or Panic(0x11) past 2^128
+                // a TIP-1060 credit, or Panic(0x11) past 2^128
+                let sc = 18;
+                if tz != ntz {
+                    sc = 17;
+                }
+                if fz != nfz {
+                    sc = 16;
+                }
+                xe_slow(m, res, sc);
                 return wo;
             }
             let unch = 0;
@@ -646,7 +737,7 @@ const XE_MEMO_LOG = 2131;
     }
     // gas: intrinsic + the call, no refund on these paths (no floor: above)
     if gl - intr < callg + XE_MARGIN {
-        xe_none(m, res, XE_SLOW);          // could run out of gas: the generic path meters it
+        xe_slow(m, res, 19);               // could run out of gas: the generic path meters it
         return wo;
     }
     let used = intr + callg;
@@ -677,7 +768,7 @@ const XE_MEMO_LOG = 2131;
         cllo = adc(load64(cl), actual, 0);
         clhi = adc(load64(cl + 8), 0, carry());
         if o1 != 0 || carry() != 0 {
-            xe_none(m, res, XE_SLOW);
+            xe_slow(m, res, 20);
             return wo;
         }
     }

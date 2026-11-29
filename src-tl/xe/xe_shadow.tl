@@ -72,7 +72,7 @@ fn xe_sh_pre(k: u64) -> u64 {
     }
     if xe_go(k, 1) != 1 {
         if xe_nm > 0 {
-            xe_pass1(50 + (xe_kst & 7) + (xe_kst & 8));
+            xe_pass1(xe_kwhy(xe_kst, xe_ksub));
         } else {
             xe_pass1(xe_gwhy);
         }
