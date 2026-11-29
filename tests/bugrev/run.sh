@@ -123,7 +123,14 @@ one() {
       eval "[ -n \"\${$v}\" ]" || { fail "$name" "$v= missing in $name.rev"; return; }
     done
     d=$T/$name; mkdir -p "$d/tree"
-    (cd "$ROOT" && { git ls-files -z; git ls-files -z --others --exclude-standard; } | xargs -0 cp --parents -t "$d/tree") 2> "$d/log" || { fail "$name" "could not copy the tree"; return; }
+    # A git checkout copies its tracked and untracked files (not ignored
+    # ones); a tree without git (an archive) copies everything but .git and
+    # the build outputs under target/.
+    if git -C "$ROOT" rev-parse --is-inside-work-tree > /dev/null 2>&1; then
+      (cd "$ROOT" && { git ls-files -z; git ls-files -z --others --exclude-standard; } | xargs -0 cp --parents -t "$d/tree") 2> "$d/log" || { fail "$name" "could not copy the tree (git ls-files): $(head -c 200 "$d/log")"; return; }
+    else
+      (cd "$ROOT" && tar -cf - --exclude=./.git --exclude=./target .) 2> "$d/log" | (cd "$d/tree" && tar -xf -) 2>> "$d/log" || { fail "$name" "could not copy the tree (no git checkout, tar): $(head -c 200 "$d/log")"; return; }
+    fi
     f=$d/tree/src-tl/$file
     [ -f "$f" ] || { fail "$name" "no file src-tl/$file"; return; }
     perl -0pe "$edit" "$ROOT/src-tl/$file" > "$f.new" && mv "$f.new" "$f"
