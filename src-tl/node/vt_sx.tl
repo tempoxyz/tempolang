@@ -732,6 +732,10 @@ fn vsx_rx_same() -> u64 {
     vt_extra = bufaddr(vsx_x);
     pr_nsel = 0;
     let st = 2;
+    // the header writer's resolution (pr_fee_own); the stream's own
+    // beneficiary (part 0's) is the one executed, as before
+    pr_fee_own(ts, 1);
+    vt_fee_recipient = bufaddr(vsx_fee);
     let len = pr_block(ts, vsx_view, bufaddr(pr_zero), bufaddr(pr_eroot), bufaddr(pr_eroot), bufaddr(pr_zero), 0);
     let e = vt_decode(pr_buf, len);
     if e == 0 {
