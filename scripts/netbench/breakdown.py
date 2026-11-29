@@ -12,7 +12,12 @@ and from the validators' logs:
   tempolang: the proposer's P lines (build, its stages, the selection cap c),
     the time from the proposal's send to the next leader's build, split into
     delivery and pa_ms (parent arrival -> the next build), the "node: vx"
-    verify lines when TL_VXLOG=1, and the mempool's gossip (rpcw, gskip).
+    verify lines when TL_VXLOG=1, and the mempool's gossip (rpcw, gskip):
+    per validator, what its mempool process did with peers' transactions
+    (shed at the hold, dropped at a full queue, dropped as committed copies
+    with TL_GOSSIP_DUPF, admitted new or refused), its CPU and its front
+    workers' (node/val_glue.tl's "dup ... cpu self/fw" group) and the
+    service's whole CPU (systemd's "Consumed").
   Rust tempo: the payload builder's "Built payload" and each validator's
     "Block added" (newPayload) times.
 txgen's sender is a closed loop: --max-pending reserves a slot per send and
@@ -139,6 +144,62 @@ def tempolang(L, lo, hi):
               f"({100 * tot['gskip'] / tot['rpcw']:.0f}%, the TL_GOSSIP_DEEP backlog rule)")
 
 
+def intake(L):
+    """Each validator's mempool-process gossip counters for the phase (its last line)."""
+    def last(ls, key):
+        for s in reversed(ls):
+            if s.startswith(key):
+                return s
+        return ''
+    def grp(s, lab):
+        g = re.search(re.escape(lab) + r' ([\d/]+)', s)
+        return [int(x) for x in g.group(1).split('/')] if g else []
+    rows = []
+    for v, ls in sorted(L.items()):
+        s = last(ls, 'node: mpool ')
+        if not s:
+            continue
+        # the A/B builds of 46274654377 / 46274663116 printed the three labels before their values
+        s = re.sub(r'dup put/post/adm/ref/job us new/ref/put cpu self/fw (\S+) (\S+) (\S+)',
+                   r'dup put/post/adm/ref/job \1 us new/ref/put \2 cpu self/fw \3', s)
+        c = re.sub(r'dup put/post/adm/ref/job us new/ref/put cpu self/fw (\S+) (\S+) (\S+)',
+                   r'dup put/post/adm/ref/job \1 us new/ref/put \2 cpu self/fw \3', last(ls, 'node: tip '))
+        it = grp(s, 'claim/full/low/other')
+        go = grp(s, 'gossip out/in/new')
+        ho = grp(s, 'shed/drop')
+        du = grp(s, 'put/post/adm/ref/job')
+        us = grp(s, 'us new/ref/put')
+        cpu = grp(s, 'cpu self/fw')
+        ccpu = grp(c, 'cpu self/fw')
+        bz = grp(s, 'mpool busy/rep/ops')
+        rw = grp(s, 'rpcw')
+        sv = None
+        for x in ls:
+            g = re.search(r'Consumed (?:(\d+)h )?(?:(\d+)min )?([\d.]+)s CPU time', x)
+            if g:
+                sv = int(g.group(1) or 0) * 3600 + int(g.group(2) or 0) * 60 + float(g.group(3))
+        if len(it) < 20 or len(go) < 3:
+            continue
+        rows.append(dict(v=v, rpc=rw[1] if len(rw) > 1 else 0, gin=go[1], new=go[2], qdrop=it[4], adm=it[5],
+                         shed=ho[-1] if ho else 0, other=it[19], low=it[18], full=it[17],
+                         put=du[0] if du else None, post=du[1] if du else None, dadm=du[2] if du else None,
+                         ref=du[3] if du else None, job=du[4] if du else None,
+                         us_new=us[0] if us else None, us_ref=us[1] if us else None, us_put=us[2] if us else None,
+                         cpu=cpu[0] if cpu else None, fw=cpu[1] if len(cpu) > 1 else None,
+                         ccpu=ccpu[0] if ccpu else None, busy=bz[0] if bz else None, svc=sv))
+    if not rows:
+        return
+    print("  gossip intake per validator (the phase's mempool process; counts, ms):")
+    for r in rows:
+        dup = '' if r['put'] is None else (f" committed copies dropped put/post/adm {r['put']:,}/{r['post']:,}/{r['dadm']:,}, "
+                                          f"refused-committed {r['ref']:,} (with a job {r['job']:,}); admission ms new/refused "
+                                          f"{r['us_new']:,}/{r['us_ref']:,}, queueing {r['us_put']:,}; CPU ms mempool {r['cpu']:,}, "
+                                          f"front workers {r['fw']:,}, consensus {r['ccpu']:,}")
+        print(f"    v{r['v']}: rpc {r['rpc']:,} gossip in {r['gin']:,} new {r['new']:,} | shed {r['shed']:,} queue-full {r['qdrop']:,} "
+              f"admitted {r['adm']:,} refused other/low/full {r['other']:,}/{r['low']:,}/{r['full']:,} | busy {r['busy']:,}"
+              f"{'' if r['svc'] is None else f', service CPU {r[chr(115) + chr(118) + chr(99)]:,.0f} s'}{dup}")
+
+
 def rust(L, lo, hi):
     B, A = [], []
     for v, ls in L.items():
@@ -172,6 +233,7 @@ def main():
             L = logs(f'{R}/cloud-artifacts/us-east-1', ph)
             if any(s.startswith('P ') for ls in L.values() for s in ls):
                 tempolang(L, lo, hi + 1)
+                intake(L)
             else:
                 rust(L, lo, hi + 1)
 
