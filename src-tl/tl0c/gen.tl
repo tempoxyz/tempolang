@@ -7988,7 +7988,7 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
         t0_ea_end = 0;
     } else if t0_vz_end != 0 && t0_vz_end == al && asm_bound_at != al + 1 && al >= 2 && asm_code[al - 2] == 0x31 && asm_code[al - 1] == 0xc0 {
         // vcopy's and vzero's xor eax, eax goes too.
-        asm_len = al - 2;
+        t0_rewind(al - 2);
         t0_vz_end = 0;
         t0_st_end = 0;
         t0_ub_end = 0;
