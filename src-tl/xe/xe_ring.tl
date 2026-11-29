@@ -57,6 +57,7 @@ const XQ_AMAX = 4294967296;       // arena bytes, at most 4 GiB
 const XQ_NONE = 18446744073709551615;
 const XQ_ETIMEDOUT = 18446744073709551506;  // -110
 const XQ_FUEL = 1099511627776;
+const XQ_PMAX = 65536;            // xq_bstep's polls at most (a bounded step)
 
 // region kinds (header @256)
 const XQ_K_RING = 1;
@@ -1124,6 +1125,71 @@ var xq_z64: [u8; 64];
         }
     }
     return sl;
+}
+
+// One bounded step of the wait for generation g (xq_barrive's): 1 when
+// every participant this one waits for has arrived at g (a central leader
+// then stores the release word and wakes its followers, so call it until
+// it returns 1), else 0 after at most polls pause-spins and one futex sleep
+// (at most the backstop) on the first word still short; polls <= XQ_PMAX. For callers that
+// must bound each wait (the topology's supervisors and budgets).
+@total @pre(polls <= XQ_PMAX) fn xq_bstep(t: XqB, g: u64, polls: u64) -> u64 {
+    let b = xq_bof(t);
+    let i = xq_bme(t);
+    let r = xq_reg(b);
+    let n = load64(r + XQ_BHDR + 8);
+    let kind = load64(r + XQ_BHDR + 24);
+    if n > XQ_BMAX || g >= 576460752303423488 || i >= XQ_BMAX {
+        return xq_die();
+    }
+    // the word to wait on: the release word (a central follower), else the
+    // first participant short of g
+    let off = XQ_BREL;
+    let flv = g * 32 + 17;
+    let short = 0;
+    if kind == XQ_CENTRAL && i != 0 {
+        if load64(r + XQ_BREL) < g {
+            short = 1;
+        }
+    } else {
+        let j = 0;
+        while j < n && j < XQ_BMAX && short == 0 fuel 16 {
+            if j != i && load64(r + XQ_BP + 128 * j) < g {
+                short = 1;
+                off = XQ_BP + 128 * j;
+                flv = g * 32 + j + 1;
+            }
+            j = j + 1;
+        }
+    }
+    if short == 1 {
+        let x = load64(r + off);
+        let k = 0;
+        while x < g && k < polls fuel XQ_PMAX {
+            xo_pause();
+            x = load64(r + off);
+            k = k + 1;
+        }
+        if x < g {
+            xq_sleep(b, off, x, XQ_BP + 128 * i + 8, flv, XQ_BP + 128 * i + 16, XQ_BP + 128 * i + 24);
+        }
+        return 0;
+    }
+    if kind == XQ_CENTRAL && i == 0 && load64(r + XQ_BREL) < g {
+        store64(r + XQ_BREL, g);
+        xo_fence();
+        let woke = 0;
+        let j = 1;
+        while j < n && j < XQ_BMAX && woke == 0 fuel 16 {
+            if load64(r + XQ_BP + 128 * j + 8) == g * 32 + 17 {
+                xo_wake(xq_word(b, XQ_BREL), 2147483647);
+                store64(r + XQ_BP + 32, wadd(load64(r + XQ_BP + 32), 1));
+                woke = 1;
+            }
+            j = j + 1;
+        }
+    }
+    return 1;
 }
 
 // Arrive and wait: the generation passed.

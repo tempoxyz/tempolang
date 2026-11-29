@@ -18,11 +18,11 @@
 //       xq_put from a staging buffer (non-temporal stores, an sfence before
 //       the head store); RUN 1 writes and reads whole pieces through
 //       xq_wseg / xq_wbase and xq_rseg / xq_rbase (no call per entry).
-//   xe_ring bar P G KIND POLLS [CANARY]   P processes pass G generations of
+//   xe_ring bar P G KIND POLLS [CANARY [STEP]]   P processes pass G generations of
 //       a barrier (KIND 0 flat, 1 central): each writes its generation into
 //       its slot of a shared array before it arrives, and after passing g
 //       finds every slot at g or g + 1 (nobody passed early, nobody ran two
-//       ahead).
+//       ahead); STEP 1 waits through the bounded xq_bstep instead of xq_bar.
 //   xe_ring fork   endpoints outside their role halt (exit 94) in a forked
 //       child: no role, the other end's role, a second role, a barrier token
 //       of a non-participant; the right role's token works in the child.
@@ -836,6 +836,8 @@ fn xu_stack(d: u64) -> u64 {
 
 // ---- bar: P processes, G generations ----
 
+var xu_bstep: u64;                // bar: 1 waits with xq_bstep steps instead of xq_bar
+
 // Participant i (role 10 + i) of barrier b: G generations, checking the
 // shared slots (slot j at chk + 128 j). Its errors.
 @span(chk, 4096) fn xu_brun(b: u64, i: u64, p: u64, g: u64, polls: u64, chk: u64) -> u64 {
@@ -847,7 +849,21 @@ fn xu_stack(d: u64) -> u64 {
     let k = 1;
     while k <= g && k < XU_FUEL fuel XU_FUEL {
         store64(chk + 128 * i, k);
-        let got = xq_bar(t, polls);
+        let got = 0;
+        if xu_bstep == 1 {
+            // the bounded step, called until it says every participant arrived
+            got = xq_barrive(t);
+            let sp = polls;
+            if sp > XQ_PMAX {
+                sp = XQ_PMAX;
+            }
+            let st = 0;
+            while xq_bstep(t, got, sp) == 0 && st < XU_FUEL fuel XU_FUEL {
+                st = st + 1;
+            }
+        } else {
+            got = xq_bar(t, polls);
+        }
         if got != k {
             err = wadd(err, 1);
         }
@@ -1033,6 +1049,7 @@ fn main() -> u64 {
         xu_pair(mv_argnum(2, 10000000), mv_argnum(3, 1024), mv_argnum(4, 16), mv_argnum(5, 64), mv_argnum(6, 1000), mv_argnum(7, 0));
     } else if m == 'b' {
         xq_set_canary(mv_argnum(6, 0));
+        xu_bstep = mv_argnum(7, 0) & 1;
         xu_bar(mv_argnum(2, 4), mv_argnum(3, 20000), mv_argnum(4, 0), mv_argnum(5, 2000));
     } else if m == 'f' {
         xu_fork();
