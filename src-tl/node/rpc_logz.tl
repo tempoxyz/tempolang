@@ -170,6 +170,11 @@ var lz_op: u64;              // lz_enc's position in lz_eb
 // One topic (32 bytes at t) of a log whose tx sent s20: its 2-bit kind
 // (lz_tid its dictionary id for kind 3, the value added when new).
 var lz_tid: u64;
+var lz_tj: u64;              // lz_ekind: the topic's position
+var lz_lt: [u8; 128];        // per position the last value found in the dictionary
+var lz_ltid: [u64; 4];       // and its id + 1 (0: none)
+var lz_la: [u8; 20];         // the last log address found, its id + 1
+var lz_laid: u64;
 var lz_tp: [u64; 4];         // lz_elog: each topic's address and id
 var lz_ti: [u64; 4];
 @total @span(t, 32, s20, 20) fn lz_ekind(t: u64, s20: u64) -> u64 {
@@ -180,13 +185,27 @@ var lz_ti: [u64; 4];
             return 2;
         }
     }
+    // the value this position held last (most logs repeat the event's
+    // signature, the fee manager): no hash, no probe
+    let j = lz_tj & 3;
+    let lt = mem_sl(lz_ltp(), 128, j * 32, 32);
+    if lz_ltid[j] != 0 && mem_eq(lt, t, 32) == 1 {
+        lz_tid = wsub(lz_ltid[j], 1);
+        return 3;
+    }
     mem_copy(lz_vp(), t, 32);
     let id = lz_find();
     if id != LZ_NONE {
         lz_tid = id;
+        mem_copy(lt, t, 32);
+        lz_ltid[j] = wadd(id, 1);
         return 3;
     }
     return pad;
+}
+
+@total @span(return, 128) fn lz_ltp() -> u64 {
+    return mem_sl(bufaddr(lz_lt), 128, 0, 128);
 }
 
 // Encodes the n-byte RLP log list at b (a tx whose sender is s20) into
@@ -291,8 +310,18 @@ var lz_ti: [u64; 4];
         return 1;
     }
     let h = nt;
-    lz_pad(a);
-    let aid = lz_find();
+    let la = mem_sl(bufaddr(lz_la), 20, 0, 20);
+    let aid = LZ_NONE;
+    if lz_laid != 0 && mem_eq(la, a, 20) == 1 {
+        aid = wsub(lz_laid, 1);
+    } else {
+        lz_pad(a);
+        aid = lz_find();
+        if aid != LZ_NONE {
+            mem_copy(la, a, 20);
+            lz_laid = wadd(aid, 1);
+        }
+    }
     if aid != LZ_NONE {
         h = h | 8;
     }
@@ -314,6 +343,7 @@ var lz_ti: [u64; 4];
     while j < nt && j < 4 fuel 4 {
         rlp_fixed(t, te, 32);
         let tv = mem_sl(b, n, wsub(rd_off, b), 32);
+        lz_tj = j;
         let kj = lz_ekind(tv, s20);
         k = k | (kj << (2 * j));
         lz_tp[j] = rd_off;
