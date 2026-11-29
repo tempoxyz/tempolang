@@ -539,7 +539,12 @@ HTTP (tests/xe/in_send.sh: txgen's hot shape, and a general mix of EIP-1559, pro
 and sponsored transactions) and checks the answers byte for byte (but each run's hashes), that every admitted
 transaction landed, that xe's pipeline proposed them, the full node's import of the xe chain (pipe_devnet), that no
 mempool process ran, that no other process of the xe validator holds a quarter of its memory (PSS), and that every
-block eth_blockNumber reports is readable at once with a receipt for each of its transactions.
+block eth_blockNumber reports is readable at once with a receipt for each of its transactions. `bash
+tests/xe/big.sh` (GROUP=xe, xe_big) sends a lone xe validator a burst of 34,000 hot transfers (pipelined single
+requests over keep-alive connections: xe's front workers take single requests, a JSON batch goes today's path) under
+a long cadence and build deadline (pipe_devnet's VAL_T, VAL_K) and a 4G gas limit, so one block holds 30,000+ of
+them (xe's selection cap, PR_MAXTX 32,768), reads every block and that block's body and receipts over the RPC, and
+compares them with the full node's replay of its block store (pipe_devnet's STORE_HOOK): the same JSON.
 
 Indicative (a 48-core box, the test's one-validator devnet, 40 transfers; not a benchmark): the xe validator's
 admission stats `in/adm/rdy/fin/pool 60/40/40/40/0 refused 2:10 4:5 9:5` (the 10 repeats, 5 expired, 5 unfunded);

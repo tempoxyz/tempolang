@@ -22,7 +22,7 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh, tests/xe/big.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full),
 #              val_full (and par), sync_bench, fin_follow; tlnet, bloat and rpconly run only when named
 #              (their validators run for minutes; tlnet also runs rpconly,
@@ -1091,6 +1091,15 @@ fi
 if [ -f tests/xe/in.sh ] && grp xe && want xe_in; then
   if bash tests/xe/in.sh > "$T/xe_in.log" 2>&1; then ok "xe_in ($(tail -n 2 "$T/xe_in.log" | head -n 1 | cut -c1-200))"; else bad xe_in "$(grep FAIL "$T/xe_in.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_in
+fi
+
+# Blocks of 30,000+ transactions through xe's intake (tests/xe/big.sh: a
+# lone STATE_FILES=xe validator with TL_XE_SRC=1 takes a burst in one block;
+# every block and the biggest one's body and receipts read over its RPC and
+# compared with the full node's replay of its block store).
+if [ -f tests/xe/big.sh ] && grp xe && want xe_big; then
+  if bash tests/xe/big.sh > "$T/xe_big.log" 2>&1; then ok "xe_big ($(tail -n 1 "$T/xe_big.log" | cut -c1-200))"; else bad xe_big "$(grep FAIL "$T/xe_big.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_big
 fi
 
 echo "times:$times"

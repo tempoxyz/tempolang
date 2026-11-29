@@ -66,6 +66,18 @@
 #              (args: its RPC port, the run's file prefix, node_keys, node_load,
 #              its pid: the leader of its session)
 #   NOFEED     1: step 1 feeds nothing from the node input (LONE_HOOK's only)
+#   VAL_T      the validator under test's cadence (ms): its node input's
+#              "T <ms>" line (node/val_glue.tl; default none: 400 ms), e.g. a
+#              long one so one block takes what LONE_HOOK sent at once
+#   VAL_K      its build deadline (ms): the node input's "K <ms>" line
+#              (default none: 300 ms), which caps a block's transactions at
+#              the deadline over their measured cost (node/propose.tl)
+#   GAS_LIMIT  the genesis gasLimit (every block's; default the genesis
+#              file's 500,000,000: about 9,000 expiring-nonce TIP-20 transfers
+#              at ~55,000 gas each)
+#   STORE_HOOK a script verify_store runs once REF replayed the block store
+#              and its chain was read, before REF stops (args: REF's RPC port
+#              XRPC, the run's file prefix); its failure is a failed check
 #   REF        the STATE_FILES=full validator ELF that verifies (default: built)
 #   FOL, FOL_STATE (full), FOL_ENV   step 3's follower (default REF)
 #   DT         the V2 datadir tool (default: VAL's bundle's, else built,
@@ -203,6 +215,9 @@ gzip -dc "$D/genesis.json.gz" > "$G"
 if [ "${T15:-0}" = 1 ]; then
   jq '.config |= with_entries(if (.key | test("^t[0-9a-z]+Time$")) and .value == null then .value = 0 else . end)' "$G" > "$G.t15" && mv "$G.t15" "$G"
 fi
+if [ -n "${GAS_LIMIT:-}" ]; then
+  jq --arg g "$(printf '0x%x' "$GAS_LIMIT")" '.gasLimit = $g' "$G" > "$G.gl" && mv "$G.gl" "$G"
+fi
 python3 -I tests/store/temposb_gen.py "$W/dump.bin" "$P0,$P1,$FE" "$PAIRS" --blocks-per-addr 2 --seed 7 --zero-every 7 --dup-every 11
 # the canary dump: one value byte off (the first block's sixth pair)
 cp "$W/dump.bin" "$W/dump_bad.bin"
@@ -251,7 +266,9 @@ lap inputs "$t0"
 node_input() {
   local mp=$W/$1.mp
   [ -f "$mp" ] || : > "$mp"
-  { echo "M $mp"; echo "H $4"; [ -z "$SPEC" ] || echo "P $SPEC"; tld "$2" node-input --datadir "$3"; } > "$W/$1.in"
+  { echo "M $mp"; echo "H $4"; [ -z "$SPEC" ] || echo "P $SPEC"
+    case $1 in fol|cfol) ;; *) [ -z "${VAL_T:-}" ] || echo "T $VAL_T"; [ -z "${VAL_K:-}" ] || echo "K $VAL_K" ;; esac
+    tld "$2" node-input --datadir "$3"; } > "$W/$1.in"
 }
 # start <name> <bin> <state> <datadir> <port> <sk> <share> <rpc> <env>: in its
 # own process group (setsid), so a kill takes its forked processes too;
@@ -390,6 +407,10 @@ verify_store() {
   VERIFY_N=${m:-0}; local r=1
   if [ -n "$m" ] && [ "$m" -ge "$n" ] && grep -q "^node: from the block store $m blocks 1\.\.$m\$" "$W/$tag.vout"; then
     chain "$XRPC" "$m" "$W/$tag.chain" && [ "$(awk -v n="$n" '$1 == n { print substr($2, 3) }' "$W/$tag.chain")" = "$h" ] && r=0
+  fi
+  # STORE_HOOK: a script run with REF's RPC up on the replayed chain
+  if [ "$r" = 0 ] && [ -n "${STORE_HOOK:-}" ]; then
+    bash "$STORE_HOOK" "$XRPC" "$W/$2" || bad "$2: STORE_HOOK $STORE_HOOK failed"
   fi
   kill -9 $p 2> /dev/null || :; wait $p 2> /dev/null || :
   return $r
