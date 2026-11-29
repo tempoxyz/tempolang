@@ -6164,15 +6164,23 @@ callers' bounds); the node scorecard counts them (`cost_assumed`, a `max` ratche
 
 - **What is counted**: the code gen.tl emitted, not the source. As it compiles each function's second
   pass (the first pass's code is rewound), gen records an event at the code position of each if's
-  condition and arms, each loop's body, each inlined body and each call of a function (cost.tl ic_ev,
-  ic_fn). The code between two events is straight-line; cost.tl ic_dec decodes it (the one-byte, 0f,
+  condition and arms, each loop's head and body, each inlined body, each call of a function, each
+  return, break and continue (just after its jmp) and the function's epilogue (cost.tl ic_ev, ic_fn). The code between two events is straight-line; cost.tl ic_dec decodes it (the one-byte, 0f,
   0f38 and 0f3a maps, VEX and EVEX: what tl0c and its JITs emit; an unknown byte counts as one
   instruction) into instructions and their classes.
 - **Composition**: straight-line code is its instruction count; an if the larger of its arms (plus its
   condition, once); a loop its body times its trip bound, plus the condition and fuel set-up once (a
   `ct_` loop, whose condition is only at the top, its condition trip + 1 times); a call the callee's
   bound, or its `@cost`; an inlined body its compiled code with its own ifs and loops, except an inlined
-  `@cost` function, which is its `@cost`. Bounds are computed callees first (cost.tl ic_need, an explicit
+  `@cost` function, which is its `@cost`. An arm that ends in return, break or continue leaves: its path
+  (to its jmp) goes to where it jumps, not into the code after the if, and an if whose arms all leave
+  falls through to nothing (cost.tl ic_xput, ic_xup). A return goes to the function's epilogue (or the
+  inlined body's end): the bound is the longest of the paths that fall through and the paths that
+  return. A loop is m trips (m its trip bound), each the longest path around, through the body's end or
+  a continue and the condition at its head (which a continue runs again), or m - 1 such trips and then
+  one that breaks; a return inside it leaves after m - 1 trips and its own path (ic_pool). So a probe
+  loop's hit arm counts once, not on every trip, and never below the longest path: on tests/tl0/insns_exit
+  the bounds equal the single-stepped counts of the worst inputs. Bounds are computed callees first (cost.tl ic_need, an explicit
   stack: a call back into an open function is recursion).
 - **Trip bounds** come from safety.tl's proof of the loop's condition (sf_iters: a conjunct `x < T` with
   `x = x + K` the body's only assignment to x and hi(T) known from a literal, a const, a `@pre`, a
@@ -6231,7 +6239,10 @@ reject_insns_over and reject_insns_unbounded with their reports, and ok_insns.in
 order, per-call arguments), insns_lin_le (x <= p: p + 1 trips), insns_lin_over (136), insns_lin_arg
 and insns_lin_assigned (137: an assigned parameter is no size), insns_lin_bad and insns_lin_bad2 (60),
 insns_event, insns_event_cost (60); tests/safety ok_insns_lin (with .insns), reject_insns_lin_over,
-reject_insns_lin_arg and ok_insns_event with their reports. The measured counterpart is tests/node/ft_budget (instructions:u of the
+reject_insns_lin_arg and ok_insns_event with their reports. Leaving arms: tests/tl0 insns_exit (budgets
+under the fall-through count: return, break, continue, nested loops, an else if chain, an inlined
+return) and insns_exit_over (136: a continue goes around); tests/safety ok_insns_exit (with .insns) and
+reject_insns_exit_over with their reports. The measured counterpart is tests/node/ft_budget (instructions:u of the
 builder's execution, per transaction).
 
 #### The machine description (tl0c/target_zen4.tl)

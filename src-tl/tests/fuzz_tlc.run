@@ -62,6 +62,8 @@ mutate $B 0x3a7e0000 300 $B/tlc tests/tl0/insns_over.tl tests/tl0/insns_unbounde
 # The linear budgets and @event: forms in parameters, per-call-site
 # arguments ("unbounded size p of f line L"), cold-path events.
 mutate $B 0x3a7f0000 300 $B/tlc tests/tl0/insns_lin*.tl tests/tl0/insns_event*.tl
+# The leaving arms (return, break, continue) the bound walk follows.
+mutate $B 0x3a800000 300 $B/tlc tests/tl0/insns_exit*.tl
 # tl0c past each of its fixed tables: error 45 naming the table, or
 # x86.tl's message for code past ASM_CAP, with exit 1: on the shipped tlc
 # (code limit 8 MiB; the remainder chains reach it with about 871K tokens)

@@ -744,3 +744,12 @@ build0 insns < tests/safety/ok_insns_lin.tl => tests/safety/ok_insns_lin.insns
 !1 check0 < tests/safety/reject_insns_lin_arg.tl => tests/safety/reject_insns_lin_arg.report
 build0 < tests/safety/ok_insns_event.tl
 check0 < tests/safety/ok_insns_event.tl => tests/safety/ok_insns_event.report
+# An arm that returns, breaks or continues leaves: its path counts once, to
+# where it goes (the budgets in ok_insns_exit are under the fall-through
+# count); a continue still goes around, so reject_insns_exit_over's 8,000
+# is under its longest path (single-stepped at 8,565): 136.
+build0 < tests/safety/ok_insns_exit.tl
+check0 < tests/safety/ok_insns_exit.tl => tests/safety/ok_insns_exit.report
+build0 insns < tests/safety/ok_insns_exit.tl => tests/safety/ok_insns_exit.insns
+!1 build0 < tests/safety/reject_insns_exit_over.tl => tests/safety/reject_insns_exit_over.out
+!1 check0 < tests/safety/reject_insns_exit_over.tl => tests/safety/reject_insns_exit_over.report
