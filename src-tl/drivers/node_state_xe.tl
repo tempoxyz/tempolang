@@ -369,7 +369,7 @@ fn dx_kslotj(kid: u64) -> u64 {
 var dx_ov: [u8; 32];
 
 // Account i's group at state s over its parent's ps: ABAL, ANONCE, ACH
-// (zero: absent), then ACC when the commitment changed.
+// (zero: absent), then ACC whenever the commitment is nonzero or changed.
 fn dx_wacct(s: u64, ps: u64, i: u64) -> u64 {
     let b = dx_aw(s, i);
     let pb = dx_aw(ps, i);

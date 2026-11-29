@@ -1331,7 +1331,7 @@ fn d3x_apply(q: u64) -> u64 {
     if (pf_r64(h, D3X_HB, 48) & D3X_FXE) != 0 {
         // an xe block: its writes from xe's ring and key table
         // (node/state_disk3_xe.tl)
-        d3x_rc(d3e_stx_stage(pf_r64(h, D3X_HB, 96), pf_r64(h, D3X_HB, 104)), 8);
+        d3x_rc(d3e_stx_stage(pf_r64(h, D3X_HB, 96), pf_r64(h, D3X_HB, 104), block), 8);
     }
     let srs = mpt_sl(bufaddr(d3s_srs), 75497472, 0, 75497472);
     if srn > 0 {

@@ -22,7 +22,8 @@
 # reader trusts an xe-owned (stale) entry, 4 xc_undo of a range no pending
 # block holds (a rejected block) streams none of its old values, 5
 # d3_fv_take inserts answers without the epoch rule (evict-all, checked):
-# each caught. Every 4th commit a forked reader (d3_xe_reserve,
+# each caught; 6 a committed block's kid freed in the block before it: the
+# stager stops (95) with its message. Every 4th commit a forked reader (d3_xe_reserve,
 # d3_xe_reader) reads every key through d3_read while the owner waits, each
 # value the committed state's; the runs must meet stale xe-owned entries
 # there ("XR checks held stale"). Every run also has a forked reader
@@ -133,6 +134,15 @@ for c in 1 2 3 4 5; do
   done
   if [ "$caught" = 1 ]; then ok "canary $c caught (seed $s)"; else bad "canary $c not caught"; fi
 done
+
+# canary 6: a committed block's kid freed in the block before it; the
+# stager's check (xk_reusable) must stop the run with its message
+caught=0
+for s in $(seq 1 "$SEEDS"); do
+  rc=0; x3run "$W/d.out" "$s" TL_D3E_CAN=6 || rc=$?
+  if [ "$rc" != 0 ] && grep -q 'xe stager: a kid freed before its block' "$W/d.out" "$W/d.out.err"; then caught=1; break; fi
+done
+if [ "$caught" = 1 ]; then ok "canary 6 caught by the stager's check (seed $s, exit $rc)"; else bad "canary 6 not caught by the stager's check"; fi
 
 echo "state_disk3 xe: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

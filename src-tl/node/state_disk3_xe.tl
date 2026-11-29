@@ -100,7 +100,7 @@ var d3e_rbk: [u64; 1024];
 var d3e_xa: u64;                   // D3E_XA (private)
 var d3e_xh: u64;
 // destroys the r3 stream met (ring indexes), for the commits
-var d3e_dl: [u64; 65536];
+var d3e_dl: [u64; 65536];           // ring indexes past the last commit's range
 var d3e_dln: u64;
 var d3e_r3hw: u64;                 // the ring streamed up to (this block)
 var d3e_r3part: u64;               // 1: d3_r3_range streamed part of the open block
@@ -118,8 +118,7 @@ var d3e_z: [u8; 32];
 var d3e_cput: [u64; 524288];       // the stager: codes it put (by the code cache's entry)
 var d3e_sdel: [u64; 4096];         // the stager: kids a range destroyed
 var d3e_sdn: u64;
-var d3e_s2: [u8; 136];             // the stager: v2_account's record
-var d3e_canary: u64;               // TL_D3E_CAN: 1 the stager stages a slot from the next kid's key; 2 xc_undo leaves r3's streamed mark at its range; 3 a forked reader trusts an xe-owned entry; 4 xc_undo of a range no pending block holds (a rejected block) streams none of its old values; 5 d3_fv_take inserts a reader's answer without the epoch rule
+var d3e_canary: u64;               // TL_D3E_CAN: 1 the stager stages a slot from the next kid's key; 2 xc_undo leaves r3's streamed mark at its range; 3 a forked reader trusts an xe-owned entry; 4 xc_undo of a range no pending block holds (a rejected block) streams none of its old values; 5 d3_fv_take inserts a reader's answer without the epoch rule; 6 (tests/d3xe_seam.tl) a committed block's kid freed in the block before
 var d3e_evall: u64;                // TL_D3E_EVALL=1 (tests): d3_xe_idle evicts every entry eviction may drop
 var d3e_k_evall: [u8; 16] = "TL_D3E_EVALL=";
 var d3e_k_can: [u8; 16] = "TL_D3E_CAN=";
@@ -136,6 +135,8 @@ var d3e_n_wipe: u64;
 var d3e_n_rebuild: u64;
 var d3e_n_undo: u64;
 var d3e_m_bad: [u8; 48] = "\nstate_disk3: xe seam: a call outside it, site ";
+var d3e_m_reuse: [u8; 64] = "\nstate_disk3: xe stager: a kid freed before its block, kid ";
+var d3e_m_rblk: [u8; 8] = " block ";
 
 @total fn d3e_bad(site: u64) -> u64 {
     flush();
@@ -204,8 +205,10 @@ fn d3e_owner(site: u64) -> u64 {
 
 // The same for the calls that take the table's token (V3Own: v3t_own halts
 // a process that does not own the table, 92) or r3's (R3Prod, 100) before
-// they touch either, and for d3_block_ws, which writes only this process's
-// own bookkeeping: xe's handle only, one load.
+// they write either (what they read first, the index probes and xe's ring
+// and key table, changes only this process's own globals), and for
+// d3_block_ws, which writes only this process's own bookkeeping (which
+// d3_commit, with the full check, reads): xe's handle only, one load.
 fn d3e_owner_x(site: u64) -> u64 {
     if d3e_on != 1 || xs_isown() != 1 {
         return d3e_bad(site);
@@ -587,6 +590,9 @@ fn d3e_gacc(i: u64, end: u64) -> u64 {
     return xw_val(i);
 }
 
+// A destroy at ring index i noted for the commit of its block (d3e_wipes
+// keeps only the notes past each commit's range; more notes than the list
+// holds between two commits stop that commit, 77, rather than lose a wipe).
 fn d3e_dl_note(i: u64) -> u64 {
     d3e_dl[d3e_dln % D3E_DL] = i;
     d3e_dln = wadd(d3e_dln, 1);
@@ -1178,28 +1184,40 @@ fn d3e_free_marked() -> u64 {
     return 0;
 }
 
-// The destroys the r3 stream noted inside ring range [off, off + n): each
-// account's resident slot entries zeroed with the commit that follows
-// (store/v3_rt.tl v3t_xe_wipe). How many.
+// The destroys the r3 stream noted inside ring range [off, off + n) (the
+// committed block's): each account's resident slot entries zeroed with the
+// commit that follows (store/v3_rt.tl v3t_xe_wipe). How many. Ring entries
+// are read only inside that range (xe keeps it until the watermark passes
+// the block). Notes at or below the range's end are dropped: every block
+// still pending is under the committed one, so its range starts past it;
+// the notes past it (pending blocks, or dropped siblings) stay.
 fn d3e_wipes(o: V3Own, off: u64, n: u64) -> u64 {
-    let w = 0;
-    let lo = 0;
     if d3e_dln > D3E_DL {
-        lo = d3e_dln - D3E_DL;
+        // the list wrapped: a note was overwritten
+        return d3e_bad(26);
     }
-    let j = lo;
-    while j < d3e_dln fuel 18446744073709551615 {
-        let i = d3e_dl[j % D3E_DL];
-        let kd = xw_kind(i);
-        if i >= off && wsub(i, off) < n && (kd == XS_K_DEL || kd == XS_K_ABAL) {
-            let a = v3t_afind(xk_addr(xw_kid(i)));
-            if a != 0 {
-                v3t_xe_wipe(o, a);
+    let w = 0;
+    let end = wadd(off, n);
+    let k = 0;
+    let j = 0;
+    while j < d3e_dln && j < D3E_DL fuel D3E_DL {
+        let i = d3e_dl[j];
+        if i >= off && i < end {
+            let kd = xw_kind(i);
+            if kd == XS_K_DEL || kd == XS_K_ABAL {
+                let a = v3t_afind(xk_addr(xw_kid(i)));
+                if a != 0 {
+                    v3t_xe_wipe(o, a);
+                }
+                w = wadd(w, 1);
             }
-            w = wadd(w, 1);
+        } else if i >= end && k < D3E_DL {
+            d3e_dl[k] = i;
+            k = k + 1;
         }
         j = j + 1;
     }
+    d3e_dln = k;
     d3e_n_wipe = wadd(d3e_n_wipe, w);
     return w;
 }
@@ -1695,11 +1713,13 @@ fn d3e_sdeladd(kid: u64) -> u64 {
 // In the stager: ring range [off, off + n) staged into v2 as d3_stage_path
 // stages a block: accounts first (DEL as a delete; a group as a put of its
 // fields, or a delete when ACH is zero; its commitment the ACC after it,
-// else zero after a destroy in the range, else the store's), then slots
-// with both hashed keys from xe's key table, which xe keeps until the
-// watermark passes the block. 0, or a store call's code (95: entries
-// outside the contract).
-fn d3e_stx_stage(off: u64, n: u64) -> u64 {
+// else zero), then slots with both hashed keys from xe's key table, which
+// xe keeps until the watermark passes the block (num). 0, or a store call's
+// code (95: entries outside the contract, or a kid xe freed in a block
+// before num: the owner may give it to another key once the watermark
+// reaches that block, which can happen before this block is staged; a kid
+// freed in num itself keeps its keys until num is finalized).
+fn d3e_stx_stage(off: u64, n: u64, num: u64) -> u64 {
     if n > xs_wcap {
         return 95;
     }
@@ -1711,6 +1731,9 @@ fn d3e_stx_stage(off: u64, n: u64) -> u64 {
         g = g + 1;
         let kid = xw_kid(i);
         let k = xw_kind(i);
+        if num > 0 && xk_reusable(kid, num - 1) != 0 {
+            return d3e_stx_reused(kid, num);
+        }
         if k == XS_K_SLOT {
             if d3e_isacct(kid) != 0 {
                 return 95;
@@ -1755,6 +1778,22 @@ fn d3e_stx_stage(off: u64, n: u64) -> u64 {
         k2 = k2 + 1;
     }
     return 0;
+}
+
+// The stager met kid, freed before block num: named, then 95.
+fn d3e_stx_reused(kid: u64, num: u64) -> u64 {
+    flush();
+    d3_say(bufaddr(d3e_m_reuse), 64);
+    put_num(kid);
+    d3_say(bufaddr(d3e_m_rblk), 8);
+    put_num(num);
+    put(' ');
+    put('f');
+    put(' ');
+    put_num(xk_freed(kid));
+    put(10);
+    flush();
+    return 95;
 }
 
 // The account group at ring index i (inside [i, end)) of kid staged.

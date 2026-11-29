@@ -1081,12 +1081,19 @@ hand-over, write-set format, commit and watermark, fork switches) is [state_ifac
 `d3_read` reads a committed value without inserting. r3: `d3_r3_range` streams finished slices, `xc_block` the
 rest of a range, `xc_undo` a range's old values (rebuilding the accounts it destroyed), `d3_xe_close` and
 `d3_xe_root` close and root. Blocks: `d3_block_ws` registers a range in O(1), `d3_commit` hands it to the
-stager (which stages it from xe's ring and key table, `d3e_stx_stage`), `d3_xe_drop` forgets one,
+stager (which stages it from xe's ring and key table, `d3e_stx_stage`, and stops, 95 with its message, at a
+kid xe freed in a block before the one it stages: xe may give such a kid to another key once the watermark
+reaches the block it was freed in, `xk_reusable`), and zeroes the resident slots of the accounts its range
+destroyed (`d3e_wipes`: it reads ring entries only inside that range and keeps only the destroy notes past it,
+since every block still pending starts there; more notes than its 65,536 between two commits stop the commit,
+77), `d3_xe_drop` forgets one,
 `d3_xe_committed` is the watermark. Tests: tests/node/state_disk3/xe.sh (drivers/node_state_xe.tl against
 STATE_FILES=full: every root and commit alike at 1 and 4 r3 workers and with a 1 MiB budget; canaries
 TL_D3E_CAN=1, a slot staged under the next kid's keys, and 2, xc_undo leaving r3's streamed mark at its
 range's start so that a sibling re-applied after a switch streams nothing: the seam's first version did
-that, and this test found it; and 4, an undo of a rejected block's range that streams none of its old values).
+that, and this test found it; 4, an undo of a rejected block's range that streams none of its old values; and 6, from
+tests/d3xe_seam.tl, a committed block's kid freed in the block before it, which the stager's check must stop by
+name).
 **Rejected blocks**: L may close and root a block, then refuse it (its root mismatched, or a transaction was
 invalid) and undo its range with `xc_undo` without ever calling `d3_block_ws`. The undo rebuilds the
 accounts the range destroyed at its parent, which for a range no pending block holds is where r3 stood

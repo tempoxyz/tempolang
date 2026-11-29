@@ -15,6 +15,8 @@
 var dz_kid: [u64; 520];            // the driver's key -> xe's kid
 var dz_off: [u64; 40];             // each pending block's ring range
 var dz_n: [u64; 40];
+var dz_num: [u64; 40];             // and its number
+var dz_rg: [u8; 16];
 var dz_kb: [u8; 8];
 var dz_c: [u8; 32];
 
@@ -265,6 +267,7 @@ fn dz_fv_end() -> u64 {
     dz_range(num, w, wb, n, out32);
     dz_off[x] = dz_roff;
     dz_n[x] = dz_rn;
+    dz_num[x] = num;
     return d3_block_ws(d32, pd, dz_roff, dz_rn);
 }
 
@@ -343,7 +346,30 @@ fn dz_redo(x: u64) -> u64 {
 }
 
 @span(d32, 32) fn dz_commit(d32: u64) -> u64 {
+    if d3e_canary == 6 {
+        dz_can6(d32);
+    }
     return d3_commit(d32);
+}
+
+// Canary 6: the committed block's first kid freed in the block before it,
+// as an owner that frees a key still in a pending block's range would: the
+// stager must stop (95, named) before it stages under keys that may change.
+@span(d32, 32) fn dz_can6(d32: u64) -> u64 {
+    if d3_ws_of(d32, bufaddr(dz_rg)) != 0 {
+        return 0;
+    }
+    let off = pf_r64(bufaddr(dz_rg), 16, 0);
+    let x = 0;
+    while x < DX_MB && x < 40 fuel 40 {
+        let f = dz_num[x];
+        if dz_off[x] == off && dz_n[x] > 0 && f > 1 && xk_freed(xw_kid(off)) == 0 {
+            xk_free(xs_own(7), xw_kid(off), f - 1);
+            return 1;
+        }
+        x = x + 1;
+    }
+    return 0;
 }
 
 @span(d32, 32) fn dz_drop(d32: u64) -> u64 {
