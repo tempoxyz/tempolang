@@ -355,6 +355,7 @@ fn d3s_start() -> u64 {
     d3s_epoch = d3s_env(bufaddr(d3s_k_ep), 15, n, 256);
     d3s_mib = d3s_env(bufaddr(d3s_k_mib), 13, n, 1536);
     d3s_xu = d3s_env(bufaddr(d3s_k_xu), 12, n, 0);
+    d3s_xsync = d3s_env(bufaddr(d3s_k_xsync), 15, n, 0);
     d3s_xcan = d3s_env(bufaddr(d3s_k_xcan), 12, n, 0);
     // tests: the n-th finalization from staging handed a root off by a bit
     d3s_canary = d3s_env(bufaddr(d3s_k_cn), 16, n, 0);
@@ -840,8 +841,7 @@ fn d3s_over() -> u64 {
 
 // 1 when no published entry the stager has not taken is an xe block (its
 // writes are in xe's ring, which a catch-up does not read).
-fn d3s_xe_free() -> u64 {
-    let q0 = d3x_cr(D3X_TAKEN);
+fn d3s_xe_free(q0: u64) -> u64 {
     let h = bufaddr(d3s_xh);
     let n = 0;
     while n < 1024 && wadd(q0, n) < d3x_put fuel 1024 {
@@ -912,29 +912,91 @@ const D3S_E_XRESET = 121;
 const D3S_E_XACK = 122;
 var d3s_k_xcan: [u8; 16] = "TL_D3S_XCAN=";
 
-// r3 restarted under the stager between blocks: the workers stopped, the
-// rings reset, the stager forks the new ones over its store (every layer
-// merged into its pages, so they read the pages alone at entry P), and
-// the published entries from P stream in; the kept slots and the path
-// stream at the next sync, as after any restart.
-fn d3s_xrestart() -> u64 {
+// r3 restarted under the stager, between blocks, in two steps so the
+// workers go on rooting while the stager prepares the next ones
+// (docs/engine/r3_bound.md):
+//  - d3s_xpost (some worker over its budget): the stager is asked to fork
+//    new workers over its store (every layer merged into its pages, so they
+//    read the pages alone at entry P); they wait at a gate.
+//  - d3s_xswitch (a later close, once it answered): the workers stopped,
+//    the rings reset for the new ones, their pids and slots adopted, the
+//    gate opened, the published entries from P streamed in; the kept slots
+//    and the path stream at the next sync, as after any restart.
+// TL_D3_R3_XSYNC=1 waits for the answer in the close that asked.
+var d3s_xreq: u64;                 // the pending fork request (0: none)
+var d3s_xpbn: u64;                 // its close
+var d3s_xsync: u64;
+var d3s_k_xsync: [u8; 16] = "TL_D3_R3_XSYNC=";
+var d3s_xwait: u64;                // ns the close that switched waited for the answer
+
+// d3s_post's step: 2 when this close switches to new workers.
+fn d3s_xstep() -> u64 {
+    if d3s_xreq == 0 {
+        if d3s_over() == 0 || d3s_xe_free(d3x_cr(D3X_TAKEN)) == 0 {
+            return 0;
+        }
+        d3s_xpost();
+        if d3s_xsync == 0 {
+            return 0;
+        }
+    }
+    d3s_xwait = 0;
+    if d3x_r3_acked(d3s_xreq) == 0 {
+        if d3s_xsync == 0 {
+            return 0;
+        }
+        let t0 = r3s_now();
+        let it = 0;
+        while d3x_r3_acked(d3s_xreq) == 0 && it < 600000 fuel 600000 {
+            r3s_wait(d3x_cwp(D3X_R3ACK), d3x_cr(D3X_R3ACK), 1000000);
+            it = it + 1;
+        }
+        if d3x_r3_acked(d3s_xreq) == 0 {
+            return d3s_fail(D3S_E_XACK);
+        }
+        d3s_xwait = wsub(r3s_now(), t0);
+    }
+    // the catch-up reads no xe entry (their writes are in xe's ring)
+    if d3s_xe_free(d3x_cr(D3X_R3P)) == 0 {
+        return 0;
+    }
+    return 2;
+}
+
+// The fork asked for (the validator's own open-time reader slots named for
+// the stager to release once these workers are gone).
+fn d3s_xpost() -> u64 {
+    let w = 0;
+    while w < 16 fuel 16 {
+        if v3p_slot[w] != 0 {
+            d3x_vslot_set(w, v3p_slot[w]);
+        }
+        w = w + 1;
+    }
+    d3s_xreq = d3x_r3_post(d3s_nw, d3s_flush);
+    d3s_xpbn = d3s_bn;
+    return 0;
+}
+
+fn d3s_xswitch() -> u64 {
+    let t0 = r3s_now();
+    let req = d3s_xreq;
     r3_stop(r3_prod(D3S_P_STOP));
     if r3_rings_reset(d3s_nw, d3s_flush) != 0 {
         return d3s_fail(D3S_E_XRESET);
     }
-    // the slots the validator reserved at open: the stager releases them
     let w = 0;
     while w < 16 fuel 16 {
-        if v3p_slot[w] != 0 {
-            r3_shw(1024 * w + R3_C_SLOT, v3p_slot[w]);
-            v3p_slot[w] = 0;
+        v3p_slot[w] = 0;
+        if w < d3s_nw {
+            r3_remote_set(w, d3x_npid(w), d3x_nslot(w));
         }
         w = w + 1;
     }
-    let pq = d3x_r3_request(d3s_nw, d3s_flush);
-    if pq == D3X_NONE {
-        return d3s_fail(D3S_E_XACK);
-    }
+    let pq = d3x_cr(D3X_R3P);
+    d3x_r3_go(req);
+    d3s_xreq = 0;
+    let t1 = r3s_now();
     if d3s_xcan == 2 {
         pq = wadd(pq, 1);
     }
@@ -944,11 +1006,61 @@ fn d3s_xrestart() -> u64 {
     d3s_np = 0;
     d3s_top = V3T_NONE;
     d3s_fins = 0;
+    let m0 = d3s_n_xcatch;
     d3s_xcatch(pq, d3x_put);
+    let t2 = r3s_now();
     d3s_warm(0);
+    let t3 = r3s_now();
     d3s_n_xrest = wadd(d3s_n_xrest, 1);
     d3s_n_restart = wadd(d3s_n_restart, 1);
+    // one line a restart (load runs): its block, the closes since it was
+    // asked, the entries and records caught up, each phase in microseconds
+    // (the stager's settle and fork ran while the old workers rooted), then
+    // the stager's counters; the first root after it says its own time
+    // (d3s_take)
+    d3s_xv[0] = d3s_n_xrest;
+    d3s_xv[1] = d3s_bn;
+    d3s_xv[2] = wsub(d3s_bn, d3s_xpbn);
+    d3s_xv[3] = wsub(d3x_put, pq);
+    d3s_xv[4] = wsub(d3s_n_xcatch, m0);
+    d3s_xv[5] = d3s_xwait / 1000;
+    d3s_xv[6] = wsub(t1, t0) / 1000;
+    d3s_xv[7] = d3x_tphase(2);
+    d3s_xv[8] = d3x_tphase(3);
+    d3s_xv[9] = wsub(t2, t1) / 1000;
+    d3s_xv[10] = wsub(t3, t2) / 1000;
+    d3s_words_out(bufaddr(d3s_xw), 192, 11);
+    d3x_report();
+    d3s_xfirst = t3;
     return 0;
+}
+
+var d3s_xv: [u64; 16];
+var d3s_xfirst: u64;               // a restart's end (ns), until the first root after it
+var d3s_xw: [u8; 192] = "state_disk3: r3 restart| block=| closes=| entries=| records=| wait_us=| stop_us=| settle_us=| fork_us=| catchup_us=| warm_us=|";
+var d3s_xfw: [u8; 64] = "state_disk3: r3 restart| first_root_us=|";
+
+// The words at m (n bytes, '|' between them) with the values d3s_xv[0..k),
+// one line.
+@span(m, n) fn d3s_words_out(m: u64, n: u64, k: u64) -> u64 {
+    let j = 0;
+    let i = 0;
+    while j < k && j < 16 fuel 16 {
+        while i < n && i < 256 && load8(m + i) != '|' fuel 256 {
+            put(load8(m + i));
+            i = i + 1;
+        }
+        if i < n {
+            i = i + 1;
+        }
+        if j == 0 {
+            put(' ');
+        }
+        put_num(d3s_xv[j]);
+        j = j + 1;
+    }
+    put(10);
+    return flush();
 }
 
 // d3_close with r3 on: the state at the current position, closed and rooted.
@@ -980,14 +1092,14 @@ fn d3s_post() -> u64 {
     if d3x_on != 1 && d3s_inl == 0 && (dch == 1 || (d3s_epoch > 0 && d3s_fins >= d3s_epoch && (v2l_fcount() <= 8 || d3s_fins >= wmul(d3s_epoch, 2)))) {
         rs = 1;
     }
-    if d3x_on == 1 && d3s_inl == 0 && d3s_over() == 1 && d3s_xe_free() == 1 {
-        rs = 2;
+    if d3x_on == 1 && d3s_inl == 0 {
+        rs = d3s_xstep();
     }
     if d3p_blk != 0 && (rs != 0 || wsub(d3s_bn, d3p_bn) >= 32) {
         d3p_settle(0);
     }
     if rs == 2 {
-        d3s_xrestart();
+        d3s_xswitch();
     }
     if rs == 1 {
         // rebase on the store: the workers' pinned views go back
@@ -1013,6 +1125,12 @@ fn d3s_post() -> u64 {
         return d3s_fail(e);
     }
     d3s_n_roots = wadd(d3s_n_roots, 1);
+    if d3s_xfirst != 0 {
+        d3s_xv[0] = d3s_n_xrest;
+        d3s_xv[1] = wsub(r3s_now(), d3s_xfirst) / 1000;
+        d3s_xfirst = 0;
+        d3s_words_out(bufaddr(d3s_xfw), 64, 2);
+    }
     return 0;
 }
 

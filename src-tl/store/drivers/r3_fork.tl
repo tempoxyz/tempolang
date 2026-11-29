@@ -41,7 +41,8 @@ var f_r2: [u8; 32];
 var f_m_bad: [u8; 40] = "r3_fork: FAIL: a forked child published";
 var f_wsm: u64;            // 1: slots go through the write set (mode 7's first run)
 var f_wh: u64;             // the write set's head
-var f_ro: [u8; 512];       // r3_fork_workers' read-only regions (modes 8, 9)
+var f_ro: [u8; 512];
+var f_gate: [u8; 8];       // r3_fork_workers' gate, open (0 >= 0)       // r3_fork_workers' read-only regions (modes 8, 9)
 const F_WCAP = 4096;
 const F_KCAP = 1024;
 
@@ -177,7 +178,7 @@ fn f_stager(r: u64, a: u64, n: u64) -> u64 {
     if pid == 0 {
         pf_w64(bufaddr(f_ro), 512, 0, a);
         pf_w64(bufaddr(f_ro), 512, 8, n);
-        if r3_fork_workers(r, 0, bufaddr(f_ro), 1) != 0 {
+        if r3_fork_workers(r, 0, bufaddr(f_ro), 1, bufaddr(f_gate), 0) != 0 {
             r3s_exit(3);
         }
         let k = 0;
