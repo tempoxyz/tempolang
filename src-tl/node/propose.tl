@@ -2870,8 +2870,28 @@ var pr_rt_n: u64;
 // the full state, the open block becomes its overlay), and vt_node_verify
 // of it checks the consensus context only. Else it is verified as a
 // peer's.
+// TL_BAD_GAS=<n> (tests/node/tlnet/sx.sh, a faulty leader): every n-th
+// block with transactions this validator seals claims one gas more than it
+// used, so its peers find it invalid (E_GAS_SUM). Unset: 0.
+var pr_bad_k: [u8; 16] = "TL_BAD_GAS=";
+var pr_bad_n: u64;                 // n + 1, 0 not read yet
+var pr_bad_c: u64;
+fn pr_badgas() -> u64 {
+    if pr_bad_n == 0 {
+        pr_bad_n = wadd(imp_env(bufaddr(pr_bad_k), 11, 0), 1);
+    }
+    if pr_bad_n <= 1 || pr_nsel == 0 {
+        return 0;
+    }
+    pr_bad_c = wadd(pr_bad_c, 1);
+    if pr_bad_c % (pr_bad_n - 1) == 0 {
+        return 1;
+    }
+    return 0;
+}
+
 @after(pr_fee_own) @grant(decode) @span(parent, 32, out, 32) fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
-    let len = pr_block(ts, view, bufaddr(pr_sr), bufaddr(pr_txroot), bufaddr(pr_rr), bufaddr(pr_bl), pr_gas);
+    let len = pr_block(ts, view, bufaddr(pr_sr), bufaddr(pr_txroot), bufaddr(pr_rr), bufaddr(pr_bl), wadd(pr_gas, pr_badgas()));
     if pr_skipped == 0 && vt_self_check == 0 && vt_decode(pr_buf, len) == 0 {
         let hdr = fld(0, 0);
         let e = imp_header_alone(hdr);

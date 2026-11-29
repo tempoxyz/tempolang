@@ -87,6 +87,10 @@ var vsx_n_fail: u64;               // children that failed or exited
 var vsx_n_mism: u64;               // results not adopted (a mismatch, a load or root that failed)
 var vsx_n_late: u64;               // waited past VSX_WAIT_MS
 var vsx_n_wait: u64;               // adoptions that waited for the child
+var vsx_n_specw: u64;              // speculative builds that waited for a child
+var vsx_n_speca: u64;              // speculative builds on a block adopted from its stream
+var vsx_ad: [u8; 32];              // the last block adopted
+var vsx_have_ad: u64;
 var vsx_n_hint: u64;
 var vsx_n_nohint: u64;
 var vsx_n_vsw: u64;                // senders posted to the sender workers
@@ -102,7 +106,7 @@ var vsx_us_end: u64;               // its child: from the final part to its resu
 var vsx_us_exec: u64;
 var vsx_vx: u64;                   // 1: the vx line's block was adopted (vt_sx_vx)
 var vsx_m_vx: [u8; 8] = " sx=";              // its child's execution (us)
-var vsx_m: [u8; 112] = " sx fork/ref/abort/adopt/fail/mism/late/wait/hint/vsw/nohint/chk_ok/chk_bad/why ";
+var vsx_m: [u8; 128] = " sx fork/ref/abort/adopt/fail/mism/late/wait/hint/vsw/nohint/chk_ok/chk_bad/why/specw/speca ";
 var vsx_k_env: [u8; 8] = "TL_SX=";
 
 @total fn vsx_cfg() -> u64 {
@@ -116,21 +120,41 @@ var vsx_k_env: [u8; 8] = "TL_SX=";
     return vsx_on;
 }
 
-// The ring's word i (its header and results).
-@pre(i < 512) fn vsx_w(i: u64) -> u64 { return mem_ld64(imp_sx_m(), 23396864, i); }
-@pre(i < 512) fn vsx_set(i: u64, v: u64) -> u64 { return mem_st64(imp_sx_m(), 23396864, i, v); }
-@pre(i < VSX_RS) fn vsx_r(i: u64) -> u64 { return vsx_w(VSX_RS + i); }
-@pre(i < VSX_RS) fn vsx_rset(i: u64, v: u64) -> u64 { return vsx_set(VSX_RS + i, v); }
-@span(return, 32) fn vsx_rdig() -> u64 { return mem_sl(imp_sx_m(), IMP_SX_SZ, 32, 32); }
-@span(return, n) fn vsx_res(o: u64, n: u64) -> u64 { return mem_sl(imp_sx_m(), IMP_SX_SZ, IMP_SX_RES + o, n); }
-@span(return, IMP_SX_OUTCAP) fn vsx_out() -> u64 { return mem_sl(imp_sx_m(), IMP_SX_SZ, IMP_SX_OUT, IMP_SX_OUTCAP); }
+// The ring's word i (its header and results). Budgets: today's static
+// bounds, ratchets down (the mem_* call's).
+@insns(28) @pre(i < 512) fn vsx_w(i: u64) -> u64 { return mem_ld64(imp_sx_m(), 23396864, i); }
+@insns(31) @pre(i < 512) fn vsx_set(i: u64, v: u64) -> u64 { return mem_st64(imp_sx_m(), 23396864, i, v); }
+@insns(31) @pre(i < VSX_RS) fn vsx_r(i: u64) -> u64 { return vsx_w(VSX_RS + i); }
+@insns(34) @pre(i < VSX_RS) fn vsx_rset(i: u64, v: u64) -> u64 { return vsx_set(VSX_RS + i, v); }
+@insns(29) @span(return, 32) fn vsx_rdig() -> u64 { return mem_sl(imp_sx_m(), IMP_SX_SZ, 32, 32); }
+@insns(37) @span(return, n) fn vsx_res(o: u64, n: u64) -> u64 { return mem_sl(imp_sx_m(), IMP_SX_SZ, IMP_SX_RES + o, n); }
+@insns(29) @span(return, IMP_SX_OUTCAP) fn vsx_out() -> u64 { return mem_sl(imp_sx_m(), IMP_SX_SZ, IMP_SX_OUT, IMP_SX_OUTCAP); }
 
 // 1 while a child holds the store's forked child.
+// Budget: today's static bound, ratchets down (vsx_stale's drop).
+@insns(721)
 fn vt_sx_busy() -> u64 {
     return vsx_stale();
 }
 
+// node/val_glue.tl vg_spec_run, before the speculative build on par: 1
+// while a streamed verify's child holds the store's child (the build waits:
+// asked again at the voter's next step), else 0. Counts the waits and the
+// builds on a parent this validator adopted from its stream (the handoff).
+@span(par, 32) fn vt_sx_spec(par: u64) -> u64 {
+    if vt_sx_busy() == 1 {
+        vsx_n_specw = wadd(vsx_n_specw, 1);
+        return 1;
+    }
+    if vsx_have_ad == 1 && mem_eq(bufaddr(vsx_ad), par, 32) == 1 {
+        vsx_n_speca = wadd(vsx_n_speca, 1);
+    }
+    return 0;
+}
+
 // The live child gone: killed when still running, reaped, its slot given back.
+// Budget: today's static bound, ratchets down (the kill, the reap and the store slot released).
+@insns(678)
 fn vsx_drop() -> u64 {
     if vsx_live == 0 {
         return 0;
@@ -150,6 +174,8 @@ fn vsx_drop() -> u64 {
 }
 
 // The child reaped after it wrote its result (it exits right after).
+// Budget: today's static bound, ratchets down (the reap and the store slot released).
+@insns(632)
 fn vsx_reap() -> u64 {
     let p = vsx_pid;
     if p != 0 {
@@ -435,6 +461,8 @@ fn vsx_reap() -> u64 {
 // did not come: the child dropped. The aborts themselves (vgb_sx_abort,
 // under vg_bp_idle's instruction budget) only reset the stream; this runs
 // where the child matters (a new stream, a part, a verify, the spec build).
+// Budget: today's static bound, ratchets down (a stream state compare and vsx_drop).
+@insns(709)
 fn vsx_stale() -> u64 {
     if vsx_live == 1 && vsx_hit == 0 && (bps_st == 0 || bps_view != vsx_view || bps_epoch != vsx_epoch) {
         vsx_n_abort = wadd(vsx_n_abort, 1);
@@ -445,6 +473,8 @@ fn vsx_stale() -> u64 {
 
 // node_block: the channel 3 block of digest d matched the stream (same 1)
 // or did not.
+// Budget: today's static bound, ratchets down (two digest compares and vsx_drop).
+@insns(1873)
 @span(d, 32) fn vt_sx_hit(d: u64, same: u64) -> u64 {
     if vsx_live == 0 {
         return 0;
@@ -460,6 +490,8 @@ fn vsx_stale() -> u64 {
 
 // 1 when the block of digest d32 is the live stream's hit: its parts'
 // senders went to the workers already (node/voter.tl vt_vs_block skips it).
+// Budget: today's static bound, ratchets down (a digest compare).
+@insns(1182)
 @span(d32, 32) fn vt_sx_mine(d32: u64) -> u64 {
     if vsx_live == 1 && vsx_hit == 1 && mem_eq(bufaddr(vsx_dig), d32, 32) == 1 {
         return 1;
@@ -595,6 +627,8 @@ fn vsx_stale() -> u64 {
     imp_exec_reached = 3;
     vsx_us_end = wsub(vsx_r(7), vsx_tf);
     vsx_us_exec = wsub(vsx_r(6), vsx_r(5));
+    mem_copy(bufaddr(vsx_ad), vt_dg(s), 32);
+    vsx_have_ad = 1;
     vsx_reap();
     vsx_vx = 1;
     vsx_n_adopt = wadd(vsx_n_adopt, 1);
@@ -616,6 +650,8 @@ fn vt_sx_check(c: u64, e: u64) -> u64 {
     }
     if ok == 1 {
         vsx_n_chk_ok = wadd(vsx_n_chk_ok, 1);
+        mem_copy(bufaddr(vsx_ad), vt_dg(c), 32);
+        vsx_have_ad = 1;
     } else {
         vsx_n_chk_bad = wadd(vsx_n_chk_bad, 1);
         put('S'); put('X'); put(' '); put('B'); put('A'); put('D'); put(' ');
@@ -769,11 +805,12 @@ fn vt_sx_stats() -> u64 {
     if vsx_on == 0 {
         return 0;
     }
-    na_eputs(bufaddr(vsx_m), 80);
+    na_eputs(bufaddr(vsx_m), 92);
     na_enum(vsx_n_fork); na_eput(47); na_enum(vsx_n_ref); na_eput(47); na_enum(vsx_n_abort); na_eput(47);
     na_enum(vsx_n_adopt); na_eput(47); na_enum(vsx_n_fail); na_eput(47); na_enum(vsx_n_mism); na_eput(47);
     na_enum(vsx_n_late); na_eput(47); na_enum(vsx_n_wait); na_eput(47); na_enum(vsx_n_hint); na_eput(47); na_enum(vsx_n_vsw); na_eput(47);
     na_enum(vsx_n_nohint); na_eput(47); na_enum(vsx_n_chk_ok); na_eput(47); na_enum(vsx_n_chk_bad); na_eput(47); na_enum(vsx_mwhy);
+    na_eput(47); na_enum(vsx_n_specw); na_eput(47); na_enum(vsx_n_speca);
     return 0;
 }
 

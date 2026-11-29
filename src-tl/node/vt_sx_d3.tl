@@ -29,6 +29,8 @@
 }
 
 // The child reaped (or killed and reaped): its slot free for the next arm.
+// Budget: today's static bound, ratchets down (d3c_reaped's unpin).
+@insns(577)
 fn vsk_done() -> u64 {
     if d3c_kind_of() == 2 {
         d3c_reaped();
@@ -37,7 +39,7 @@ fn vsk_done() -> u64 {
 }
 
 // 1 when its write set may load (nothing off its path committed meanwhile).
-@total fn vsk_ws_ok() -> u64 {
+@insns(14) @total fn vsk_ws_ok() -> u64 {
     return d3c_ws_ok();
 }
 
