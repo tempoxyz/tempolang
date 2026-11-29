@@ -219,6 +219,7 @@ const VG_RECW = 2;
 var vg_recw: u64;
 var vg_m_rw: [u8; 24] = "recovery workers ";
 var vg_m_rws: [u8; 48] = " workers posted/taken/full/waits ";
+var vg_m_vsw: [u8; 16] = ", verify's ";
 var vg_m_cc: [u8; 16] = " bal_cached ";
 // Speculative builds (node/propose.tl pr_sp_build): after a verified block of
 // view v, between messages, the block this validator would propose at
@@ -1134,6 +1135,7 @@ var vg_m_vqb: [u8; 8] = " nvs=";
 var vg_m_vqc: [u8; 8] = " hm=";
 var vg_m_vqd: [u8; 8] = " snd=";
 var vg_m_vqe: [u8; 8] = " ft=";
+var vg_m_vqg: [u8; 8] = " vsw=";
 @total @pre(i < 6) fn vg_nv(i: u64, t0: u64) -> u64 {
     let t = imp_now_us();
     vg_nvp[i] = wsub(t, t0);
@@ -1271,6 +1273,22 @@ fn vg_vx_more(s: u64) -> u64 {
     }
     return 0;
 }
+// The vx line's vsw=: verification's sender workers (voter.tl
+// vt_vs_block), the last block's jobs posted, senders taken, jobs late,
+// wait and post time (us).
+fn vg_vx_vsw() -> u64 {
+    vga_puts(bufaddr(vg_m_vqg), 5);
+    put_num(vt_vs_np);
+    put('/');
+    put_num(vt_vs_took);
+    put('/');
+    put_num(vt_vs_late);
+    put('/');
+    put_num(vt_vs_wus);
+    put('/');
+    put_num(vt_vs_prep);
+    return 0;
+}
 fn vg_vx_vline(digest: u64, r: u64) -> u64 {
     let s = vt_find(digest);
     let now = sk_now_ms();
@@ -1304,6 +1322,7 @@ fn vg_vx_vline(digest: u64, r: u64) -> u64 {
     put_num(r);
     if s != VT_NONE && s < VT_N && vg_arr_d[s] == load64(bufaddr(vga_wd)) {
         vg_vx_more(s);
+        vg_vx_vsw();
     } else {
         vg_vx_more(VT_N);
     }
@@ -1612,10 +1631,15 @@ fn node_start(gen: u64) -> u64 {
         flush();
         vh_fork_idle(1);
         let nw = vgl_rcw_start(vg_recw);
+        // and for the senders of peers' blocks the pool lacks (voter.tl
+        // vt_vs_start)
+        let nv = vt_vs_start();
         vh_fork_idle(0);
         vga_puts(bufaddr(vg_m_node), 16);
         vga_puts(bufaddr(vg_m_rw), 24);
         put_num(nw);
+        vga_puts(bufaddr(vg_m_vsw), 16);
+        put_num(nv);
         put(10);
     }
     flush();
