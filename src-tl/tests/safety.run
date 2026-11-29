@@ -687,6 +687,18 @@ build0 < tests/safety/ok_ensures_word.tl
 !1 check0 < tests/safety/reject_ensures_word_use.tl => tests/safety/reject_ensures_word_use.report
 !1 build0 < tests/safety/reject_ensures_word_term.tl => tests/safety/reject_ensures_word_term.out
 !1 check0 < tests/safety/reject_ensures_word_term.tl => tests/safety/reject_ensures_word_term.report
+check0 < tests/safety/ok_ensures_when_if.tl => tests/safety/ok_ensures_when_if.report
+build0 < tests/safety/ok_ensures_when_if.tl
+check0 < tests/safety/ok_ensures_word_old.tl => tests/safety/ok_ensures_word_old.report
+build0 < tests/safety/ok_ensures_word_old.tl
+!1 build0 < tests/safety/reject_ensures_when_if_use.tl => tests/safety/reject_ensures_when_if_use.out
+!1 check0 < tests/safety/reject_ensures_when_if_use.tl => tests/safety/reject_ensures_when_if_use.report
+!1 build0 < tests/safety/reject_ensures_when_or.tl => tests/safety/reject_ensures_when_or.out
+!1 check0 < tests/safety/reject_ensures_when_or.tl => tests/safety/reject_ensures_when_or.report
+!1 build0 < tests/safety/reject_ensures_word_old.tl => tests/safety/reject_ensures_word_old.out
+!1 check0 < tests/safety/reject_ensures_word_old.tl => tests/safety/reject_ensures_word_old.report
+!1 build0 < tests/safety/reject_ensures_word_old_use.tl => tests/safety/reject_ensures_word_old_use.out
+!1 check0 < tests/safety/reject_ensures_word_old_use.tl => tests/safety/reject_ensures_word_old_use.report
 # Proven sums (tl0c/safety.tl sf_pv_final): tlc build0 sums lists the +
 # sums compiled without their jb trap; pv_span_cut.tl is pv_sums.tl with
 # sum8's @span cut, whose p + i keeps its trap.
