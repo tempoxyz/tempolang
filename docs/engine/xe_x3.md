@@ -35,8 +35,9 @@ Per proposal, on the leader, after selection:
    which case the call's token pays, as X-M1's), the senders missing
    (keccak256_many of the signing payloads, one batched recovery), the replay
    hashes and seen keys (keccak256_many), account indexes and token columns
-   (xe_idx.tl). The mark (the record's last u32, XR_SEEN_KID, unused by v0)
-   says done, hot or not, and why not. Every position of the selection is
+   (xe_idx.tl). The mark (beside the slab, one cell a ref
+   tagged with the arrival's XR_POS and hash: x3 writes nothing into the
+   record's last word, XR_SEEN_KID) says done, hot or not, and why not. Every position of the selection is
    prepared; the candidates are those whose records are hot and whose
    tokens' configs and fee side read this block (xe_nb.tl xe_tcfg, xe_fee:
    every block).

@@ -439,18 +439,64 @@ fn x3_init() -> u64 {
 
 // ---- the record --------------------------------------------------------------
 
-// The leader's mark on a record (bits 32-63 of its last word, XR_SEEN_KID,
-// unused by the v0 feed): 0 not looked at, else (hardfork + 1) << 16 | its
-// reason << 8 (x3_why's code when it is not the kernel's shape) | X3_MNOFT
-// when it names no fee token | 1 not the kernel's shape, or 2 completed for
-// the kernel under that hardfork.
+// The leader's mark on a record: 0 not looked at, else (hardfork + 1) <<
+// 16 | its reason << 8 (x3_why's code when it is not the kernel's shape) |
+// X3_MNOFT when it names no fee token | 1 not the kernel's shape, or 2
+// completed for the kernel under that hardfork. Kept beside the slab, never
+// in the record (admission owns the slab; the record's last word is
+// XR_SEEN_KID or a general record's slot): X3_MKN cells of X3_MKC bytes, one
+// per ref of xe_src.tl's slab (the record's index there), each the
+// arrival it was set for (the record's XR_POS and first XR_HASH word: a
+// ref reused by another arrival reads 0) and the mark.
 const X3_MNOFT = 16;
+const X3_MKN = 131072;             // xe_src.tl's XSV_N
+const X3_MKC = 24;                 // XR_POS, XR_HASH's first word, the mark
+const X3_MKB = 3145728;            // X3_MKN * X3_MKC
+var x3_mkm_p: u64;
+
+@span(return, X3_MKB) fn x3_mkm() -> u64 {
+    if x3_mkm_p == 0 {
+        x3_mkm_p = nd_mmap(X3_MKB);
+    }
+    if x3_mkm_p == 0 { exit(99); }
+    return x3_mkm_p;
+}
+
+// Record x's index in the slab (its mark cell), X3_MKN for a record
+// outside it (it keeps no mark).
+@span(x, XR_SZ) fn x3_mki(x: u64) -> u64 {
+    if xsv_slab == 0 || x < xsv_slab {
+        return X3_MKN;
+    }
+    let o = x - xsv_slab;
+    let i = o / XR_SZ;
+    if i >= X3_MKN || o != XR_SZ * i {
+        return X3_MKN;
+    }
+    return i;
+}
+
 @span(x, XR_SZ) fn x3_mark(x: u64) -> u64 {
-    return load64(x + 248) >> 32;
+    let i = x3_mki(x);
+    if i >= X3_MKN {
+        return 0;
+    }
+    let m = mem_sl(x3_mkm(), X3_MKB, X3_MKC * i, X3_MKC);
+    if load64(m) != load64(x + XR_POS) || load64(m + 8) != load64(x + XR_HASH) {
+        return 0;
+    }
+    return load64(m + 16);
 }
 
 @span(x, XR_SZ) fn x3_set_mark(x: u64, v: u64) -> u64 {
-    store64(x + 248, (load64(x + 248) & X3_U32) | ((v & X3_U32) << 32));
+    let i = x3_mki(x);
+    if i >= X3_MKN {
+        return 0;
+    }
+    let m = mem_sl(x3_mkm(), X3_MKB, X3_MKC * i, X3_MKC);
+    store64(m, load64(x + XR_POS));
+    store64(m + 8, load64(x + XR_HASH));
+    store64(m + 16, v & X3_U32);
     return 0;
 }
 
