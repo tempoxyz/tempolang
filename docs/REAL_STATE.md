@@ -6,6 +6,18 @@ tempolang against Rust tempo (reth v1.19.0, `Tempo Version: 1.19.0`) on bloated
 state: the same dump imported by both, then node startup and sustained txgen
 load on one lone validator each.
 
+## xe TL_XE=3: the pipeline's hot segment on the kernel, builder bench (2026-11-29)
+
+m4-metal-large (EPYC 9254), performance governor, 4.04 GHz all-core on CPUs 0-7 (before and after), main 7994e09, scripts/node-build/bench.sh XE_PIPE=1 (the STATE_FILES=xe pipeline's propose path), TXG=1 ACCOUNTS=1000 PER=48 FEED=4000 VALID=25, TASKSET=4 (one core), 48,000 transfers, three arms interleaved, N=3:
+
+| arm | builder tx/s (RESULT tx_per_s) | exec tx/s (exec_tx_s) | per hot tx |
+|---|---|---|---|
+| TL_XE unset (the seam: build-mode imp_execute, senders recovered inside it) | 24,475 / 24,369 / 24,501 | 27,478 / 27,320 / 27,457 | |
+| TL_XE=1 (X-M1: gather -> kernel -> write-back inside imp_execute) | 27,037 / 26,888 / 27,125 | 30,716 / 30,429 / 30,778 | gather 0.83, kernel 0.17, write-back 0.21 us |
+| **TL_XE=3** (hot segment on the kernel over persistent arenas, one write per key) | **74,792 / 74,780 / 74,577** | **111,179 / 111,690 / 110,027** | records 8.0 us (sender recovery: the builder's v0 records carry no sender), kernel + keys 0.30, emit 0.62 (receipts 0.21) |
+
+Chains are identical to TL_XE unset on every input of tests/node/xe_x3. With admission filling XR's sender, replay hash, seen key, account indexes and token columns (ADMIT), the 8.0 us/tx of record completion leaves L and its exec window is ~0.9 us/tx.
+
 ## xe X-M1: the serial kernel inside the offline builder (2026-11-29)
 
 m4-metal-large (EPYC 9254), performance governor, ~4.06 GHz all-core on CPUs 0-7, main 6bab3e5, scripts/engine/xe_m1_bench.sh (A_CPU=4, N=3 interleaved, ACCOUNTS=1000 PER=48 FEED=4000 VALID=25, 48,000 transfers in 4,000-tx blocks), exec window = imp_execute less the state and receipts roots, microsecond timer. Chains with TL_XE=1 and unset are cmp-identical (tests/node/xe_m1), and the shadow mode agrees on all 48,000 transactions.
