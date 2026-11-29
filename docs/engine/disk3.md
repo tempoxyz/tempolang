@@ -1459,8 +1459,10 @@ from the store again before r3 rooted it. Three changes, all in the store's file
 - **The fill log and the fold** (node/state_disk3_kid.tl, TL_D3_KFOLD, default 1). Every committed value the armed
   child reads from outside the table (the store, admission's side table, its block-begin batch) is appended to a
   shared log (16 MiB NORESERVE, mapped at the store's open; header written by the validator at the arm, records and
-  their end by the child), and the validator folds it into the table as fills (`d3c_fold`: keys it does not hold;
-  a slot whose account it does not hold is skipped): while it waits for the child, and at `ovl_load` before the
+  their end by the child, the end raised after the record's bytes and nothing appended once the child dumped its write
+  set, since the validator may arm the next child before it exits), and the validator folds it into the table as fills
+  (`d3c_fold`: records wholly below the end it read; keys it does not hold; a slot whose account it does not hold is
+  skipped): while it waits for the child, and at `ovl_load` before the
   write set, so adoption reads none of the child's keys from the store (the write-only load: a written key the
   child read is resident before its write applies). Why a folded value is the committed value now: the child reads
   the committed state only for keys its base does not hold, and while armed nothing but the path's slots commits
@@ -1530,9 +1532,10 @@ child's base 0-1.4 ms (one path slot, a ring entry) and its block's open 10 us: 
 index. A child taking the generation the validator holds (its index inherited by the fork), or children that live
 across blocks (section 14's persistent workers: their page tables, index and epoch cache stay), remove it.
 
-**W7's additions** (on this branch): the streamed verify's child (node/vt_sx.tl, a D3cKid of kind 2) reads ahead each
-batch of transactions its parts place (`d3pf_rd_grow`, from node/import.tl `imp_sx_grow` through the glue, `d3pf_rd_txs` over a
-range: its block opens with none, so the block-begin read ahead finds nothing); a child logs every seen-set answer it
+**W7's additions**: the streamed verify's child (node/vt_sx.tl, a D3cKid of kind 2; W7's, not on main yet, so until it
+lands nothing calls `d3pf_rd_grow`) reads ahead each batch of transactions its parts place (`d3pf_rd_grow`, from node/import.tl
+`imp_sx_grow` through the glue, `d3pf_rd_txs` over a range: its block opens with none, so the block-begin read ahead finds
+nothing); a child logs every seen-set answer it
 takes (node/state_disk3_rds.tl, a committed value at its pinned epoch like a store read) for the fold, since the seen
 slot of each expiring nonce is the one key per transaction the table never holds; and the validator folds a running
 child's log at idle (`d3_idle`, 4,096 records a call). **AWS** (4 validators, bloat10g, tip20 with 1,000 accounts,
