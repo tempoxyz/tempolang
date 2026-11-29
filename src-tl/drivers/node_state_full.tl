@@ -23,6 +23,7 @@ const IF_INVALID = 2;
 var if_nonce: u64;
 var if_rec: u64;          // node/iface.tl's, which store/state.tl writes
 var if_code: u64;
+var if_shint: u64;
 var if_code_len: u64;
 
 const SD_OV = 1024;

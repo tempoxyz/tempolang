@@ -1097,6 +1097,23 @@ fn v3t_anslots(e: u64) -> u64 {
     return 0;
 }
 
+// 1 when e names a live slot entry of (addr, slot): a caller's handle from
+// an earlier v3t_sfind (node/state_disk3.tl's write-back hint), checked
+// before it is used in place of a lookup.
+@span(addr, 20, slot, 32) fn v3t_shint_ok(e: u64, addr: u64, slot: u64) -> u64 {
+    if e == 0 || e > v3t_shw || e > V3T_SMAX || v3t_sslab == 0 {
+        return 0;
+    }
+    let b = v3t_sslab + (e - 1) * 160;
+    if (load64(b) & 1) == 0 {
+        return 0;
+    }
+    if load64(b + 64) == load64(slot) && load64(b + 72) == load64(slot + 8) && load64(b + 80) == load64(slot + 16) && load64(b + 88) == load64(slot + 24) && load64(b + 32) == load64(addr) && load64(b + 40) == load64(addr + 8) && (load64(b + 48) & 0xFFFFFFFF) == (load64(addr + 12) >> 32) {
+        return 1;
+    }
+    return 0;
+}
+
 // 1 when the last slot miss was (addr, slot) (hash h) and no index cell
 // changed since (v3t_amiss_holds' rule).
 @span(addr, 20, slot, 32) fn v3t_smiss_holds(addr: u64, slot: u64, h: u64) -> u64 {

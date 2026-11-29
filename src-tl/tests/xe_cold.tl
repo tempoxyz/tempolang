@@ -17,6 +17,7 @@ const IF_INVALID = 2;
 var if_nonce: u64;
 var if_rec: u64;
 var if_code: u64;
+var if_shint: u64;
 var if_code_len: u64;
 
 const XC_NA = 12;         // accounts 0..7 exist at genesis, 8..11 appear later

@@ -158,6 +158,7 @@ var d3_hck: [u8; 16] = "TL_D3H_CHECK=";
 var d3_hkk: [u8; 16] = "TL_D3H_HKCAN=";
 var d3_mkk: [u8; 16] = "TL_D3_MERGE_K=";
 var d3_ppk: [u8; 16] = "TL_V3_RT_POP=";
+var d3_shk: [u8; 16] = "TL_D3_SHINT=";
 var d3_fdk: [u8; 16] = "TL_D3H_FEED=";
 var d3_dwk: [u8; 16] = "TL_D3H_WAIT=";
 var d3_rslot: u64;                 // the v2 reader slot reserved for the split mempool process (v2e_reserve's id + 1, 0 none)
@@ -305,6 +306,8 @@ fn d3_env_mib() -> u64 {
     if d3_env_num(bufaddr(d3_ppk), 13, 1, 0) == 0 {
         v3t_nopop = 1;
     }
+    // TL_D3_SHINT=0: no write-back hints (d3_slot_hinted)
+    d3_shint_on = d3_env_num(bufaddr(d3_shk), 12, 1, 0);
     v3t_init(d3_mib);
     st_keccak256(bufaddr(d3_kempty), 0, bufaddr(d3_kempty));
     st_kempty = bufaddr(d3_kempty);
@@ -594,6 +597,29 @@ fn d3_scold(a: u64) -> u64 {
 }
 
 // The entry of (addr20, slot32), filled from the store on a miss.
+// d3_slot, from exec's hint (node/iface.tl if_shint: the entry its read
+// found) when it still names a live entry of this key (store/v3_rt.tl
+// v3t_shint_ok); TL_D3_SHINT=0 never gives or takes one, TL_D3H_CHECK=1
+// compares a taken hint with the lookup.
+var d3_shint_on: u64;
+var d3_n_shint: u64;               // hints taken
+var d3_n_shint_miss: u64;          // hints given that no longer held
+@span(addr20, 20, slot32, 32) fn d3_slot_hinted(addr20: u64, slot32: u64) -> u64 {
+    let h = if_shint;
+    if_shint = 0;
+    if h != 0 && d3_shint_on == 1 {
+        if v3t_shint_ok(h, addr20, slot32) == 1 {
+            if d3h_check == 1 && v3t_sfind(addr20, slot32) != h {
+                exit(75);
+            }
+            d3_n_shint = wadd(d3_n_shint, 1);
+            return h;
+        }
+        d3_n_shint_miss = wadd(d3_n_shint_miss, 1);
+    }
+    return d3_slot(addr20, slot32);
+}
+
 @span(addr20, 20, slot32, 32) fn d3_slot(addr20: u64, slot32: u64) -> u64 {
     let s = v3t_sfind(addr20, slot32);
     if s != 0 {
@@ -786,6 +812,9 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     }
     let s = d3_slot(addr20, slot32);
     v3t_sget(s, out32);
+    if d3_shint_on == 1 {
+        if_shint = s;
+    }
     return IF_OK;
 }
 
@@ -991,7 +1020,7 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
     if d3_need_block() == 1 {
         return IF_UNAVAILABLE;
     }
-    let s = d3_slot(addr20, slot32);
+    let s = d3_slot_hinted(addr20, slot32);
     let a = v3t_sacct(s);
     let cur = bufaddr(d3_sv);
     v3t_sget(s, cur);
@@ -1293,6 +1322,8 @@ fn d3_path_writes(x: u64) -> u64 {
 }
 
 fn bk_state_begin_block(number: u64, parent_root32_in: u64) -> u64 {
+    // no write-back hint crosses a block boundary (d3_slot_hinted)
+    if_shint = 0;
     let r = d3_begin(number, parent_root32_in);
     if r == IF_OK {
         // the block's transactions' keys read ahead when node/import.tl

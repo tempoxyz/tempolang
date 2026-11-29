@@ -85,6 +85,8 @@ var tp_wbl: [u64; 65536];    // code length
 @range(140737488355328) var tp_wbb: u64;             // 32 * SX_MAXA: balance (word)
 var tp_n_wb_skip: u64;       // accounts not written again (stats)
 var tp_spend: [u8; 524288];  // SX_MAXS
+var tp_shint: [u64; 524288];  // SX_MAXS: the backend's handle of each slot entry's read (if_shint), stamped with sx_gen
+const TP_SH_IDX = 1099511627775;   // a handle's bits (40); sx_gen's low 24 bits above them
 
 const TP_ENVB = 288;        // 32 * ENV_N: evm.tl ev_env
 
@@ -2290,7 +2292,9 @@ var px_hm_h1: u64;
         return 0;
     }
     let b = tp_mbb();
+    if_shint = 0;
     tp_if_sload(b + 12, b + 32, b + 64);
+    tp_shint_keep(e);
     return tp_slot_spend(e);
 }
 @total fn tp_miss_slot(e: u64) -> u64 {
@@ -2298,8 +2302,39 @@ var px_hm_h1: u64;
         return 0;
     }
     let b = tp_mbb();
+    if_shint = 0;
     let st = tp_if_sload(b + 12, b + 32, b + 64);
+    tp_shint_keep(e);
     return tp_miss_slot_post(e, st);
+}
+
+// The backend's handle of slot entry e's read (node/iface.tl if_shint),
+// kept for the write-back (tp_wb_run).
+@total fn tp_shint_keep(e: u64) -> u64 {
+    if e >= SX_MAXS {
+        rt_fatal(99); return 0;
+    }
+    // stamped with the cache's generation (state.tl sx_gen, bumped by
+    // every sx_reset, so at every block's begin): a hint lives one block
+    let h = if_shint & TP_SH_IDX;
+    if h != 0 {
+        h = h | ((sx_gen & 16777215) << 40);
+    }
+    tp_shint[e] = h;
+    if_shint = 0;
+    return 0;
+}
+
+// Slot entry e's hint when it was kept in this cache generation, else 0.
+@total fn tp_shint_get(e: u64) -> u64 {
+    if e >= SX_MAXS {
+        rt_fatal(99); return 0;
+    }
+    let h = tp_shint[e];
+    if h == 0 || (h >> 40) != (sx_gen & 16777215) {
+        return 0;
+    }
+    return h & TP_SH_IDX;
 }
 
 // Slot entry e's soft-load mark from the read just made.
@@ -2881,7 +2916,10 @@ fn tp_bat_ent(e: u64) -> u64 {
             if hk == 1 {
                 tp_hk_offer(qi);
             }
+            // the entry its read found, for the backend to check and reuse
+            if_shint = tp_shint_get(e);
             px_sstore(tp_addr20(acct_addr(ai), 0), k32, v32);
+            if_shint = 0;
         }
     }
     return IF_OK;

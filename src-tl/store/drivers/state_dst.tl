@@ -29,6 +29,7 @@ const IF_INVALID = 2;
 var if_nonce: u64;
 var if_rec: u64;          // node/iface.tl's, which store/state.tl writes
 var if_code: u64;
+var if_shint: u64;
 var if_code_len: u64;
 
 var sd_words: [u8; 256] = "state_dst|blocks|ops|root_checks|read_checks|mismatches|canary|genesis|ok|FAIL|perf|dirty|accounts|slots|MISMATCH|seed|block|root|read|code|reverts|aborts|full|compactions|destroys|slab|unavailable|";
