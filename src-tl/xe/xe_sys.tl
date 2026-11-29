@@ -306,13 +306,14 @@ var xo_jit: u64;
     return 0;
 }
 
-// Copy n bytes (n rounded down to a multiple of 8) from s to d with
+// Copy n bytes (n rounded down to a multiple of 8, n <= XO_NTMAX) from s to d with
 // non-temporal stores (movnti): the lines go to memory, not this core's
 // cache, so a consumer on another CCD reads them without a remote dirty
 // line per 64 bytes. Weakly ordered: xo_sfence before the store that
 // publishes them.
+const XO_NTMAX = 4096;       // xo_ntcpy's n at most (a bounded call)
 var xo_ntb: [u8; 32];
-@trusted("call2 into xo_jit_init's read+exec page at offset 64 with rdi = its own 32-byte xo_ntb holding d, s and n: reads n & ~7 bytes at s and writes them at d (both the caller's n-byte spans), 8 at a time with movnti; touches nothing else") @span(d, n, s, n) fn xo_ntcpy(d: u64, s: u64, n: u64) -> u64 {
+@pre(n <= XO_NTMAX) @trusted("call2 into xo_jit_init's read+exec page at offset 64 with rdi = its own 32-byte xo_ntb holding d, s and n: reads n & ~7 bytes at s and writes them at d (both the caller's n-byte spans), 8 at a time with movnti; touches nothing else") @span(d, n, s, n) fn xo_ntcpy(d: u64, s: u64, n: u64) -> u64 {
     store64(bufaddr(xo_ntb), d);
     store64(bufaddr(xo_ntb) + 8, s);
     store64(bufaddr(xo_ntb) + 16, n);
