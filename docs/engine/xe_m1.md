@@ -144,7 +144,8 @@ rewinds and decoys need nothing from it.
 The exec window as the bench counts it (imp_execute less the roots, the
 tenth argument's instructions:u), ACCOUNTS=1000 PER=48 FEED=4000 VALID=25
 SIGNERS=2 TXG=1, 48,000 transfers, TL_XE=1, instructions a transaction
-(deterministic: identical on every run); 6bab3e5 against this change:
+(deterministic: identical on every run); 6bab3e5 (main at 2e64d19 counts
+the same) against this change:
 
 | ring | phase | 6bab3e5 | now |
 |---|---|---|---|
@@ -181,9 +182,9 @@ the seen and ring records (a new state_hint_mk) moved their creation out
 of the write-back (-800 there) but cost more at the gather (+1,050 on the
 empty ring, +1,700 come round): not kept.
 
-Time (shared 5-vCPU machine, direction only): the empty-ring window was
-5.18 us/tx at 6bab3e5 (scripts/engine/xe_m1_bench.sh N=3); time from the
-bench box replaces it.
+Time: the bench box measured the empty-ring window at 1.64 us/tx at
+6bab3e5 (docs/REAL_STATE.md "xe X-M1"); this change has no bench-box time
+yet (the development machine's are direction only).
 
 Budgets (comments on the functions): gather 1,400 ns/tx, kernel 250 ns/tx
 (400-500 on that machine with the seen table's pages faulted in at start),
