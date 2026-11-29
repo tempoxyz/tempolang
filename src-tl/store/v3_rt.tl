@@ -58,8 +58,8 @@
 // store view taken after the pin (finalized layers only), which then
 // holds the committed state at E exactly when the store's epoch is still E
 // after the read (v3t_rd_miss_ok): no block past E was finalized before
-// the view was taken. A miss never trusts the table's index (eviction's
-// backward shift may hide a resident key from a probe, and a committed
+// the view was taken. A miss never trusts the table's index (a fill's move
+// may hide a resident key from a probe, v3t_ix_move, and a committed
 // destroy changes slots that were never resident), only the store.
 //
 // Checked: every region is a span global of constant size, read through
@@ -87,10 +87,12 @@ const V3T_JSLAB = 1207959552;    // V3T_JMAX * V3T_JE
 const V3T_AIXB = 268435456;      // V3T_AIXMAX * 8
 const V3T_SIXB = 2147483648;     // V3T_SIXMAX * 8
 const V3T_OV = 1040;             // overlay slots: 1024 sealed, the open one, spare
-const V3T_MAXP = 1024;           // index cells a probe walks at most (the probe limit, below)
+const V3T_BL = 7;                // index cells per bucket: lanes 1-7 of a 64-byte line, lane 0 its header (v3t_ix_*)
 const V3T_NONE = 18446744073709551615;
 const V3T_HALT = 95;
-const V3T_IDX = 1099511627775;   // an index cell's entry index (low 40 bits)
+const V3T_IDX = 2147483647;      // an index cell's entry index (low 31 bits; bit 31 V3T_CALT, the high 32 its tag)
+const V3T_CALT = 2147483648;     // an index cell in its key's other bucket, not its home
+const V3T_KQ = 114;              // buckets a fill's move search keeps (2 homes, 14 at one move, 98 at two)
 const V3T_FLM = 23;              // word 0: the flags (bits 0-2) and the xe mark (bit 4)
 const V3T_BUSY = 8;              // the owner is changing the committed value
 const V3T_XO = 16;               // xe-owned: the committed value is stale until xe hands it back (v3t_xo_*)
@@ -99,7 +101,7 @@ const V3T_CNTM = 268435424;      // the change count's bits
 const V3T_SQM = 18446744073709551608; // the seqlock's bits (busy, count, stamp)
 const V3T_STS = 28;              // the stamp's shift
 const V3T_STMAX = 68719476735;   // stamps (36 bits)
-const V3T_HDB = 4096;            // the shared header: 0 the table's epoch | 8 the store's | 16 eviction's sequence (odd while it moves index cells) | 24 the last epoch that committed a wipe | 32 eviction's stamp limit (v3t_evict_lim)
+const V3T_HDB = 4096;            // the shared header: 0 the table's epoch | 8 the store's | 16 the index's move sequence (odd while a fill moves index cells, v3t_ix_move) | 24 the last epoch that committed a wipe | 32 eviction's stamp limit (v3t_evict_lim)
 
 // An overlay slot (a pending block): never a block number or an entry.
 unit V3Ov;
@@ -146,15 +148,21 @@ var v3t_six: u64;
 @range(268435456) var v3t_scap: u64;    // slot index cells
 @range(16777216) var v3t_amaxn: u64;    // account entries at most (3/4 of the cells)
 @range(134217728) var v3t_smaxn: u64;
-// The probe limit: every used index cell is less than this many cells from
-// its entry's home (v3t_ix_dist), so a probe that walked it without the
-// key's entry or an empty cell has a miss, and a fill whose first empty
-// cell is farther is refused (v3t_halt_full, as a full table). V3T_MAXP;
-// tests set less. At 3/4 full (v3t_smaxn) the farthest cell measured
-// 159-219 (v3_rt_bench mode 8: 2^20-2^24 cells; 76 of 12.6M at 128 or
-// more), ~260 extrapolated for 2^28 cells: 1024 is 4x that.
-var v3t_amaxp: u64;
-var v3t_smaxp: u64;
+// The lanes a fill may use in each bucket (V3T_BL; tests set less, so
+// fills meet full buckets, move cells and are refused). Probes read every
+// lane whatever it is.
+var v3t_alim: u64;
+var v3t_slim: u64;
+// v3t_ix_move's search (breadth first from the new key's buckets): each
+// node's bucket, its parent node (V3T_NONE: one of the key's buckets) and
+// the parent's cell that moves into it.
+var v3t_kq_b: [u64; 114];
+var v3t_kq_p: [u64; 114];
+var v3t_kq_l: [u64; 114];
+var v3t_mvo: u64;                        // 1: a fill moved cells, the move sequence odd until v3t_ix_put
+var v3t_n_mvc: u64;                      // fills that moved cells
+var v3t_n_mvs: u64;                      // cells moved
+var v3t_n_b2: u64;                       // keys placed in their other bucket
 var v3t_abud: u64;                       // entries kept after an eviction
 var v3t_sbud: u64;
 @range(16777216) var v3t_ahw: u64;       // account entries ever handed out
@@ -194,14 +202,15 @@ var v3t_n_evict_s: u64;
 var v3t_n_wscan: u64;
 var v3t_n_xo: u64;                       // entries xe-owned now (v3t_xo_*)
 var v3t_rd_xo: u64;                      // a forked reader: 1 when a probe since v3t_rd_xo_clear met an xe-owned entry
-var v3t_canary: u64;                     // tests only: 11 eviction drops an xe-owned entry, 12 a reader trusts one, 13 a lagging reader answers one from a lagging view; 1 a read ignores the wipe, 2 a revert keeps created versions, 3 eviction drops a dirty entry, 4 a reader ignores the seqlock, 5 a reader trusts every miss, 6 a batched probe loses a group's first key, 7 a lagging reader ignores eviction's limit, 8 its sequence, 9 a lagging slot read ignores the last wipe, 10 a fill trusts a stale miss (another key's, or index cells changed since), 14 a lagging reader probes while eviction's sequence is odd
+var v3t_canary: u64;                     // tests only: 11 eviction drops an xe-owned entry, 12 a reader trusts one, 13 a lagging reader answers one from a lagging view; 1 a read ignores the wipe, 2 a revert keeps created versions, 3 eviction drops a dirty entry, 4 a reader ignores the seqlock, 5 a reader trusts every miss, 6 a batched probe loses a group's first key, 7 a lagging reader ignores eviction's limit, 8 the move sequence, 9 a lagging slot read ignores the last wipe, 10 a fill trusts a stale miss (another key's, or index cells changed since), 14 a lagging reader probes while the move sequence is odd, 15 a fill's move keeps its cell's bucket flag and spill count
 // The last miss (v3t_sfind / v3t_afind, in the probing process's private
-// memory): the key a probe did not find, its hash, the empty cell that
-// ended the walk and the index's generation (v3t_ixg: one more at every
-// index cell written), so the fill that follows (v3t_sfill, v3t_sfill_h,
-// v3t_afill) neither probes again nor walks to the empty cell when the key
-// and generation are still the same: no cell changed since, so the key is
-// still absent and that cell is still the first empty one from its home.
+// memory): the key a probe did not find, its hash, its home's header and
+// cell of its tag (v3t_mcell: the fill takes the home's first free lane
+// when the home holds no cell of the tag) and the index's generation (v3t_ixg: one
+// more at every index cell written), so the fill that follows (v3t_sfill,
+// v3t_sfill_h, v3t_afill) neither probes again nor reads the buckets again
+// when the key and generation are still the same: no cell changed since,
+// so the key is still absent and that cell still free.
 // (A direct-mapped memo of recent cells probed before the index was
 // measured and dropped: once a block's other work passed between a key's
 // read and its write-back, the memo's lines were as cold as the index's,
@@ -209,12 +218,14 @@ var v3t_canary: u64;                     // tests only: 11 eviction drops an xe-
 var v3t_ixg: u64;                        // index cells written (fills, deletes)
 var v3t_sm_ok: u64;                      // 1: the last slot miss below holds
 var v3t_sm_h: u64;
-var v3t_sm_c: u64;
+var v3t_sm_hd: u64;                      // the home's header
+var v3t_sm_tc: u64;                      // the home's cell of the key's tag (0: none)
 var v3t_sm_g: u64;
 var v3t_sm_k: [u8; 52];                  // its key: addr20 | slot32
 var v3t_am_ok: u64;
 var v3t_am_h: u64;
-var v3t_am_c: u64;
+var v3t_am_hd: u64;
+var v3t_am_tc: u64;
 var v3t_am_g: u64;
 var v3t_am_k: [u8; 20];
 // forked readers
@@ -228,7 +239,7 @@ var v3t_nst: u64;                        // the stamp a commit gives what it cha
 var v3t_slow: u64;                       // tests only: spins inside each change, so readers meet it
 var v3t_slowx: u64;
 var v3t_gate: u64;                       // tests only (0 in the node): a 4096-byte page shared before fork, v3t_park's handshake
-var v3t_garm: u64;                       // tests only: the park points this process parks at (v3t_pt): 1 its next v3t_spin, 2 a reader's entry copy, 4 a lagging reader's wait for an even eviction sequence, 8 an eviction's last cell clear
+var v3t_garm: u64;                       // tests only: the park points this process parks at (v3t_pt): 1 its next v3t_spin, 2 a reader's entry copy, 4 a lagging reader's wait for an even move sequence, 8 a fill's move chain (the sequence just odd, and after the key's write)
 var v3t_grole: u64;                      // tests only: v3t_park's side, 0 the owner, 1 a forked reader
 var v3t_ts: [u8; 16];                    // v3t_rd_nap's timespec
 var v3t_wof0: u64;                       // the owner's handle page (v3t_wof, in v3t_init)
@@ -456,8 +467,8 @@ var v3t_nopop: u64;                 // tests: 1 populates nothing (the faults as
     }
     v3t_amaxn = am;
     v3t_smaxn = sm;
-    v3t_amaxp = V3T_MAXP;
-    v3t_smaxp = V3T_MAXP;
+    v3t_alim = V3T_BL;
+    v3t_slim = V3T_BL;
     v3t_open = V3T_NONE;
     v3t_tip = V3T_NONE;
     v3t_ready = 1;
@@ -819,6 +830,122 @@ fn v3t_gate_map() -> u64 {
     return 0;
 }
 
+// --- the indexes ------------------------------------------------------------------
+// Each index (accounts v3t_aix, slots v3t_six) is a bucketized cuckoo hash
+// table: its cells (cap: v3t_acap / v3t_scap, a power of two) are buckets of
+// one 64-byte line each, cap / 8 of them. A bucket's cell 0 is its header:
+// bytes 0-6 the fingerprints of its lanes 1-7 (0: the lane is empty), byte 7
+// its spill count, how many keys of this home live in their other bucket
+// (sticky at 255). A used lane holds tag << 32 | V3T_CALT (in its other
+// bucket) | entry, the tag the high 32 bits of the key's hash (never 0).
+// A key lives in one of two buckets: its home (the hash's low bits) or the
+// other (v3t_alt: the home xor an odd offset from its tag alone, so a cell
+// moves between its two buckets without reading its entry). No bucket holds
+// two cells of one tag (a fill that would break it takes the other bucket,
+// or is refused, as a full table, when both hold one). So a probe reads at
+// most two buckets and compares at most one key in each, by construction:
+// the home's header (one load: the lanes whose fingerprint matches, by word
+// ops), those lanes' cells for the tag, one entry for the key; then, only
+// when the home's spill count is not zero, the other bucket the same way.
+// A miss of a key whose home spilled nothing reads one line. A fill takes a
+// free lane of the home, else of the other bucket (the home's spill count
+// one more first), else moves cells along a path to a free lane
+// (v3t_ix_move: breadth first, at most two moves at two homes), its last
+// cell first, so every key stays in some cell, inside the move sequence
+// (header word 16: odd while cells move): a forked reader whose miss must
+// see every resident key (v3t_rd_lag_ok) probes only while it is even and
+// unchanged. A delete (eviction) clears its lane and moves nothing.
+
+// The tag of hash h: its high 32 bits with bit 31 set, never 0 (an empty
+// cell is 0).
+@total fn v3t_tag(h: u64) -> u64 {
+    return (h >> 32) | 0x80000000;
+}
+
+// Tag t's fingerprint in a bucket header: its low 7 bits with bit 7 set,
+// never 0 (an empty lane).
+@total fn v3t_fp(t: u64) -> u64 {
+    return (t & 127) | 128;
+}
+
+// The other bucket of a cell of tag t in bucket b (bm: buckets - 1).
+@total fn v3t_alt(b: u64, t: u64, bm: u64) -> u64 {
+    return b ^ (((wmul(t, 0x9E3779B97F4A7C15) >> 32) | 1) & bm);
+}
+
+// Bit 7 of each of header hd's lane bytes (0-6) that equals f (f 0: the
+// empty lanes), by word ops: no carry crosses a byte.
+@total fn v3t_hmatch(hd: u64, f: u64) -> u64 {
+    let z = hd ^ wmul(f, 0x0001010101010101);
+    return ((wadd(z & 0x7F7F7F7F7F7F7F7F, 0x7F7F7F7F7F7F7F7F) | z) & 0x0080808080808080) ^ 0x0080808080808080;
+}
+
+// The lane (0-6) of a v3t_hmatch mask's lowest bit (mk not 0).
+@total fn v3t_hlane(mk: u64) -> u64 {
+    return wmul((mk & wsub(0, mk)) >> 7, 0x0001020304050607) >> 56;
+}
+
+// The cell of the bucket at px (its 64-byte line) holding tag t, among the
+// lanes whose fingerprint (fw: the byte in each of lanes 0-6) its header
+// may match, by word ops; 0: none. At most 7 loads, all of that line.
+@span(px, 64) fn v3t_lcand(px: u64, fw: u64, t: u64) -> u64 {
+    let z = load64(px) ^ fw;
+    // bit 7 of lanes 0-6 whose byte is 0: exact for the lowest, maybe also
+    // above it (a borrow), which the tag compare rejects
+    let mk = wsub(z, 0x0001010101010101) & (z ^ 0xFFFFFFFFFFFFFFFF) & 0x0080808080808080;
+    let j = 0;
+    while j < 7 && mk != 0 fuel 7 {
+        // the lowest matching lane's byte offset: lane k (0-6) at 8 (k + 1)
+        let c = load64(px + ((wmul((mk & wsub(0, mk)) >> 7, 0x0810182028303840) >> 56) & 56));
+        if (c >> 32) == t {
+            return c;
+        }
+        mk = mk & wsub(mk, 1);
+        j = j + 1;
+    }
+    return 0;
+}
+
+// 1 when the 20-byte address at p (an entry's: its last 4 bytes in the low
+// half of word 16) is the one whose words are a0, a1 and a2 (its last 4
+// bytes).
+@span(p, 24) fn v3t_kw20(p: u64, a0: u64, a1: u64, a2: u64) -> u64 {
+    if load64(p) == a0 && load64(p + 8) == a1 && (load64(p + 16) & 0xFFFFFFFF) == a2 {
+        return 1;
+    }
+    return 0;
+}
+
+// 1 when the 32 bytes at p are the words s0-s3.
+@span(p, 32) fn v3t_kw32(p: u64, s0: u64, s1: u64, s2: u64, s3: u64) -> u64 {
+    if load64(p) == s0 && load64(p + 8) == s1 && load64(p + 16) == s2 && load64(p + 24) == s3 {
+        return 1;
+    }
+    return 0;
+}
+
+// The cell a fill of a key of hash h takes after its miss in index six
+// read the home's header hd and found tc, the home's cell of the key's tag
+// (0: none): the home's first free lane below the lane limit when tc is 0,
+// else V3T_NONE (v3t_ix_slot chooses).
+fn v3t_mcell(six: u64, h: u64, hd: u64, tc: u64) -> u64 {
+    let fr = v3t_hmatch(hd, 0);
+    if tc != 0 || fr == 0 {
+        return V3T_NONE;
+    }
+    let ln = v3t_hlane(fr);
+    let cap = v3t_acap;
+    let lim = v3t_alim;
+    if six == 1 {
+        cap = v3t_scap;
+        lim = v3t_slim;
+    }
+    if ln >= lim || cap < 16 {
+        return V3T_NONE;
+    }
+    return wadd(wmul(h & ((cap >> 3) - 1), 8), wadd(1, ln));
+}
+
 // --- account entries --------------------------------------------------------------
 // 0 flags (1 used, 2 referenced, 4 hk set) | 8 version head | 16 hash |
 // 24 addr (20) | 48 hk (32) | 80 exists | 88 nonce | 96 balance |
@@ -826,50 +953,51 @@ fn v3t_gate_map() -> u64 {
 // 200 slot entries naming it | 208 stamp | 216 free list link
 
 // The entry of addr, or 0.
-// v3t_sfind's form: the index and slab read from their span globals
-// (v3t_aix: V3T_AIXB bytes, v3t_aslab: V3T_ASLAB), no check per load.
-// Budget and cost as v3t_sfind's (its comment): at most V3T_MAXP cells
-// (v3t_amaxp); instructions:u, v3_rt_bench modes 5-7, at 3/4 full
-// (v3t_amaxn): 199 a hit, 392 a miss; at 1/2 170 and 218; at 1/4 160 and
-// 186. Target: 50-70 a probe once tl0c's codegen gaps close.
-@insns(135291)
+// v3t_sfind's form (its comment): the index and slab read from their span
+// globals (v3t_aix: V3T_AIXB bytes, v3t_aslab: V3T_ASLAB), no check per
+// load; at most two buckets and one key compare in each.
+@insns(761)
 @span(addr, 20) fn v3t_afind(addr: u64) -> u64 {
     let h = v3t_ahash(addr);
-    if v3t_aix == 0 || v3t_aslab == 0 || v3t_acap == 0 {
+    if v3t_aix == 0 || v3t_aslab == 0 || v3t_acap < 16 {
         return v3t_halt(V3T_HALT);
     }
-    let tag = h >> 40;
-    let m = v3t_acap - 1;
+    let t = v3t_tag(h);
+    let fw = wmul(v3t_fp(t), 0x0001010101010101);
+    let bm = (v3t_acap >> 3) - 1;
     let a0 = load64(addr);
     let a1 = load64(addr + 8);
     let a2 = load64(addr + 12) >> 32;
-    let i = h;
-    let n = 0;
-    while n < v3t_amaxp && n < V3T_MAXP fuel V3T_MAXP {
-        let c = load64(v3t_aix + (i & m & 33554431) * 8);
-        if c == 0 {
-            v3t_am_ok = 1;
-            v3t_am_h = h;
-            v3t_am_c = i;
-            v3t_am_g = v3t_ixg;
-            v3t_cp20(bufaddr(v3t_am_k), addr);
-            return 0;
+    let px = v3t_aix + (h & bm & 4194303) * 64;
+    let c = v3t_lcand(px, fw, t);
+    if c != 0 {
+        let e = c & V3T_IDX;
+        if e == 0 || e > V3T_AMAX {
+            return v3t_halt(V3T_HALT);
         }
-        if (c >> 40) == tag {
-            let e = c & V3T_IDX;
-            if e == 0 || e > V3T_AMAX {
+        if v3t_kw20(v3t_aslab + (e - 1) * 224 + 24, a0, a1, a2) == 1 {
+            return e;
+        }
+    }
+    if (load64(px) >> 56) != 0 {
+        let c2 = v3t_lcand(v3t_aix + (v3t_alt(h & bm, t, bm) & 4194303) * 64, fw, t);
+        if c2 != 0 {
+            let e2 = c2 & V3T_IDX;
+            if e2 == 0 || e2 > V3T_AMAX {
                 return v3t_halt(V3T_HALT);
             }
-            let b = v3t_aslab + (e - 1) * 224;
-            if load64(b + 24) == a0 && load64(b + 32) == a1 && (load64(b + 40) & 0xFFFFFFFF) == a2 {
-                return e;
+            if v3t_kw20(v3t_aslab + (e2 - 1) * 224 + 24, a0, a1, a2) == 1 {
+                return e2;
             }
         }
-        i = wadd(i, 1);
-        n = n + 1;
     }
-    // the probe limit: a miss, with no empty cell for a fill (v3t_aslot refuses)
-    v3t_am_ok = 0;
+    // a miss: what its fill needs (v3t_mcell)
+    v3t_am_ok = 1;
+    v3t_am_h = h;
+    v3t_am_hd = load64(px);
+    v3t_am_tc = c;
+    v3t_am_g = v3t_ixg;
+    v3t_cp20(bufaddr(v3t_am_k), addr);
     return 0;
 }
 
@@ -882,8 +1010,8 @@ fn v3t_gate_map() -> u64 {
 }
 
 // 1 when the last account miss was addr's (hash h) and no index cell
-// changed since: addr is still absent and v3t_am_c is the first empty cell
-// from its home.
+// changed since: addr is still absent and the home's header the probe
+// read (v3t_am_hd) still the same.
 @span(addr, 20) fn v3t_amiss_holds(addr: u64, h: u64) -> u64 {
     if v3t_canary == 10 && v3t_am_ok == 1 {
         return 1;
@@ -927,49 +1055,23 @@ fn v3t_anew(o: V3Own) -> u64 {
     return e;
 }
 
-// Index cell for a new entry of hash h: its address; refused as a full
-// table (v3t_halt_full) when no cell within the probe limit is empty.
-@insns(26672)
-fn v3t_aslot(h: u64) -> u64 {
-    if v3t_aix == 0 || v3t_acap == 0 {
-        return v3t_halt(V3T_HALT);
-    }
-    let m = v3t_acap - 1;
-    let i = h;
-    let n = 0;
-    let lim = v3t_amaxp;
-    if v3t_canary == 15 {
-        // past the limit: a probe misses the entry (tests/store/v3_rt.sh)
-        lim = v3t_acap;
-    }
-    while n < lim && n < V3T_MAXP fuel V3T_MAXP {
-        if load64(v3t_aix + (i & m & 33554431) * 8) == 0 {
-            return i;
-        }
-        i = wadd(i, 1);
-        n = n + 1;
-    }
-    return v3t_halt_full();
-}
 
 // The entry of addr with its committed state (exists 0: absent, the rest
 // ignored), or the entry already there unchanged. srne: 1 the stored
 // storage is empty, 2 it is not, 0 unknown.
 @span(addr, 20, bal, 32, ch, 32, cc, 32) fn v3t_afill(o: V3Own, addr: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64, srne: u64) -> u64 {
     let h = v3t_ahash(addr);
-    let cell = 0;
-    if v3t_amiss_holds(addr, h) == 1 {
-        // the probe that just missed it ended at this cell
-        cell = v3t_am_c;
-    } else {
+    if v3t_amiss_holds(addr, h) == 0 {
         let f = v3t_afind(addr);
         if f != 0 {
             return f;
         }
-        cell = v3t_am_c;
-        if v3t_amiss_holds(addr, h) == 0 {
-            cell = v3t_aslot(h);
-        }
+    }
+    // the home's free lane the probe that just missed it saw, else
+    // v3t_ix_slot's choice
+    let cell = v3t_mcell(0, h, v3t_am_hd, v3t_am_tc);
+    if cell == V3T_NONE {
+        cell = v3t_ix_slot(o, 0, h);
     }
     v3t_am_ok = 0;
     let e = v3t_anew(o);
@@ -988,8 +1090,7 @@ fn v3t_aslot(h: u64) -> u64 {
         v3t_w(p, V3T_AE, 192, 1);
     }
     v3t_sq_put(p, V3T_AE, w0, 3, v3t_fill_stamp());
-    v3t_w(v3t_aixc(cell), 8, 0, ((h >> 40) << 40) | e);
-    v3t_ixg = wadd(v3t_ixg, 1);
+    v3t_ix_put(o, 0, cell, h, e);
     return e;
 }
 
@@ -1035,25 +1136,23 @@ fn v3t_anslots(e: u64) -> u64 {
 // to the index's largest size and an entry's index bounded by V3T_SMAX, so
 // the checker proves every load and tl0c emits no bounds or halting check
 // for them, and the key's words are loaded once, outside the walk.
-// The walk stops at the key's cell, the first empty one or the probe limit
-// (v3t_smaxp, at most V3T_MAXP cells: no used cell is farther from its
-// home), so its budget is V3T_MAXP cells. What it costs is the load's:
-// v3t_snew keeps at most 3/4 of the cells used (v3t_smaxn; eviction brings
-// a node back to v3t_sbud, under 1/2, between blocks), where a walk reads
-// 2.5 cells for a hit and 8.5 for a miss on average (Knuth's linear
-// probing); a cell whose 24-bit tag differs costs about 30 instructions and
-// reads no entry. instructions:u, v3_rt_bench modes 1-3 with the key's cost
-// subtracted, at 3/4 full (N 786000, table MiB 64): 290 a hit, 485 a miss;
-// at 1/2 259 and 301; at 1/4 249 and 267. Target: 60-80 instructions a
-// probe once tl0c's codegen gaps close (v3t_shash is 92 today).
-@insns(175300)
+// At most two buckets (the indexes' comment above v3t_tag): in each, its
+// header, the cells of the lanes whose fingerprint matches until one holds
+// the tag (at most 7, each a load and a compare in the same line), and at
+// most one entry's key compared; the other bucket only when the home's
+// spill count is not zero. So the static bound (@insns) is two buckets'
+// worth, whatever the load. A miss records the cell its fill takes (the
+// home's first free lane when the home holds no cell of the tag; else
+// V3T_NONE, v3t_ix_slot's search).
+@insns(909)
 @span(addr, 20, slot, 32) fn v3t_sfind(addr: u64, slot: u64) -> u64 {
     let h = v3t_shash(addr, slot);
-    if v3t_six == 0 || v3t_sslab == 0 || v3t_scap == 0 {
+    if v3t_six == 0 || v3t_sslab == 0 || v3t_scap < 16 {
         return v3t_halt(V3T_HALT);
     }
-    let tag = h >> 40;
-    let m = v3t_scap - 1;
+    let t = v3t_tag(h);
+    let fw = wmul(v3t_fp(t), 0x0001010101010101);
+    let bm = (v3t_scap >> 3) - 1;
     let a0 = load64(addr);
     let a1 = load64(addr + 8);
     let a2 = load64(addr + 12) >> 32;
@@ -1061,40 +1160,44 @@ fn v3t_anslots(e: u64) -> u64 {
     let s1 = load64(slot + 8);
     let s2 = load64(slot + 16);
     let s3 = load64(slot + 24);
-    let i = h;
-    let n = 0;
-    while n < v3t_smaxp && n < V3T_MAXP fuel V3T_MAXP {
-        let ci = i & m & 268435455;
-        let c = load64(v3t_six + ci * 8);
-        if c == 0 {
-            v3t_sm_ok = 1;
-            v3t_sm_h = h;
-            v3t_sm_c = i;
-            v3t_sm_g = v3t_ixg;
-            let k = bufaddr(v3t_sm_k);
-            store64(k, a0);
-            store64(k + 8, a1);
-            store64(k + 16, a2 | (s0 << 32));
-            store64(k + 24, (s0 >> 32) | (s1 << 32));
-            store64(k + 32, (s1 >> 32) | (s2 << 32));
-            store64(k + 40, (s2 >> 32) | (s3 << 32));
-            store64(k + 44, s3);
-            return 0;
+    let px = v3t_six + (h & bm & 33554431) * 64;
+    let c = v3t_lcand(px, fw, t);
+    if c != 0 {
+        let e = c & V3T_IDX;
+        if e == 0 || e > V3T_SMAX {
+            return v3t_halt(V3T_HALT);
         }
-        if (c >> 40) == tag {
-            let e = c & V3T_IDX;
-            if e == 0 || e > V3T_SMAX {
+        let p = v3t_sslab + (e - 1) * 160;
+        if v3t_kw32(p + 64, s0, s1, s2, s3) == 1 && v3t_kw20(p + 32, a0, a1, a2) == 1 {
+            return e;
+        }
+    }
+    if (load64(px) >> 56) != 0 {
+        let c2 = v3t_lcand(v3t_six + (v3t_alt(h & bm, t, bm) & 33554431) * 64, fw, t);
+        if c2 != 0 {
+            let e2 = c2 & V3T_IDX;
+            if e2 == 0 || e2 > V3T_SMAX {
                 return v3t_halt(V3T_HALT);
             }
-            let b = v3t_sslab + (e - 1) * 160;
-            if load64(b + 64) == s0 && load64(b + 72) == s1 && load64(b + 80) == s2 && load64(b + 88) == s3 && load64(b + 32) == a0 && load64(b + 40) == a1 && (load64(b + 48) & 0xFFFFFFFF) == a2 {
-                return e;
+            let p2 = v3t_sslab + (e2 - 1) * 160;
+            if v3t_kw32(p2 + 64, s0, s1, s2, s3) == 1 && v3t_kw20(p2 + 32, a0, a1, a2) == 1 {
+                return e2;
             }
         }
-        i = wadd(i, 1);
-        n = n + 1;
     }
-    v3t_sm_ok = 0;
+    v3t_sm_ok = 1;
+    v3t_sm_h = h;
+    v3t_sm_hd = load64(px);
+    v3t_sm_tc = c;
+    v3t_sm_g = v3t_ixg;
+    let k = bufaddr(v3t_sm_k);
+    store64(k, a0);
+    store64(k + 8, a1);
+    store64(k + 16, a2 | (s0 << 32));
+    store64(k + 24, (s0 >> 32) | (s1 << 32));
+    store64(k + 32, (s1 >> 32) | (s2 << 32));
+    store64(k + 40, (s2 >> 32) | (s3 << 32));
+    store64(k + 44, s3);
     return 0;
 }
 
@@ -1131,13 +1234,16 @@ fn v3t_anslots(e: u64) -> u64 {
     return 1;
 }
 
-// The first empty index cell from h's home for (addr, slot), which is not
-// in the index: the last miss's cell when it holds, else a walk.
-@span(addr, 20, slot, 32) fn v3t_scell(addr: u64, slot: u64, h: u64) -> u64 {
+// The index cell a fill of (addr, slot), which is not in the index, takes:
+// the last miss's choice when it holds, else v3t_ix_slot's.
+@span(addr, 20, slot, 32) fn v3t_scell(o: V3Own, addr: u64, slot: u64, h: u64) -> u64 {
     if v3t_smiss_holds(addr, slot, h) == 1 {
-        return v3t_sm_c;
+        let c = v3t_mcell(1, h, v3t_sm_hd, v3t_sm_tc);
+        if c != V3T_NONE {
+            return c;
+        }
     }
-    return v3t_sslot(h);
+    return v3t_ix_slot(o, 1, h);
 }
 
 fn v3t_snew(o: V3Own) -> u64 {
@@ -1162,28 +1268,6 @@ fn v3t_snew(o: V3Own) -> u64 {
     return e;
 }
 
-// v3t_aslot's for a slot entry.
-@insns(26672)
-fn v3t_sslot(h: u64) -> u64 {
-    if v3t_six == 0 || v3t_scap == 0 {
-        return v3t_halt(V3T_HALT);
-    }
-    let m = v3t_scap - 1;
-    let i = h;
-    let n = 0;
-    let lim = v3t_smaxp;
-    if v3t_canary == 15 {
-        lim = v3t_scap;
-    }
-    while n < lim && n < V3T_MAXP fuel V3T_MAXP {
-        if load64(v3t_six + (i & m & 268435455) * 8) == 0 {
-            return i;
-        }
-        i = wadd(i, 1);
-        n = n + 1;
-    }
-    return v3t_halt_full();
-}
 
 // The entry of (addr, slot) of account entry a with its committed value
 // (zero: absent), or the entry already there unchanged.
@@ -1222,7 +1306,7 @@ fn v3t_sslot(h: u64) -> u64 {
         return v3t_halt(V3T_HALT);
     }
     let h = v3t_shash(addr, slot);
-    let cell = v3t_scell(addr, slot, h);
+    let cell = v3t_scell(o, addr, slot, h);
     v3t_sm_ok = 0;
     let e = v3t_snew(o);
     let p = v3t_s(e);
@@ -1234,8 +1318,7 @@ fn v3t_sslot(h: u64) -> u64 {
     v3t_cp32(p, V3T_SE, 128, val, 32, 0);
     v3t_w(pa, V3T_AE, 200, wadd(v3t_r(pa, V3T_AE, 200), 1));
     v3t_sq_put(p, V3T_SE, w0, 3, v3t_fill_stamp());
-    v3t_w(v3t_sixc(cell), 8, 0, ((h >> 40) << 40) | e);
-    v3t_ixg = wadd(v3t_ixg, 1);
+    v3t_ix_put(o, 1, cell, h, e);
     return e;
 }
 
@@ -2150,118 +2233,446 @@ fn v3t_sv_ent(v: u64) -> u64 {
 
 // --- eviction ---------------------------------------------------------------------
 
-// Index cell holding entry e of hash h emptied (linear probing: the cells
-// after it move back where their home allows).
-fn v3t_ix_del(o: V3Own, six: u64, h: u64, e: u64) -> u64 {
+// Buckets - 1 of index six (1 slots, 0 accounts).
+fn v3t_ixbm(six: u64) -> u64 {
     let cap = v3t_acap;
     if six == 1 {
         cap = v3t_scap;
     }
-    if cap == 0 {
+    if cap < 16 {
         return v3t_halt(V3T_HALT);
     }
-    let m = cap - 1;
-    let i = h & m;
+    return (cap >> 3) - 1;
+}
+
+// The lanes a fill may use in index six's buckets.
+fn v3t_ixlim(six: u64) -> u64 {
+    if six == 1 {
+        return v3t_slim;
+    }
+    return v3t_alim;
+}
+
+// How many lanes of bucket b of index six hold a cell of tag t (those whose
+// fingerprint the header matches: the cells of any other lane hold other
+// tags).
+fn v3t_bnt(six: u64, b: u64, t: u64) -> u64 {
+    let x = wmul(b, 8);
+    let mk = v3t_hmatch(v3t_ixr(six, x), v3t_fp(t));
     let n = 0;
-    let found = 0;
-    while n < cap && n < V3T_SIXMAX fuel V3T_SIXMAX {
-        let c = v3t_ixr(six, i);
-        if c == 0 {
-            break;
+    let j = 0;
+    while j < 7 && mk != 0 fuel 7 {
+        if (v3t_ixr(six, wadd(x, wadd(1, v3t_hlane(mk)))) >> 32) == t {
+            n = wadd(n, 1);
         }
-        if (c & V3T_IDX) == e {
-            found = 1;
-            break;
-        }
-        i = (i + 1) & m;
-        n = n + 1;
+        mk = mk & wsub(mk, 1);
+        j = j + 1;
     }
-    if found == 0 {
+    return n;
+}
+
+// The cell of bucket b's first free lane below the lane limit, or V3T_NONE.
+fn v3t_bfree(six: u64, b: u64) -> u64 {
+    let fr = v3t_hmatch(v3t_ixr(six, wmul(b, 8)), 0);
+    if fr == 0 || v3t_hlane(fr) >= v3t_ixlim(six) {
+        return V3T_NONE;
+    }
+    return wadd(wmul(b, 8), 1 + v3t_hlane(fr));
+}
+
+// The cell of bucket b that names entry e, or V3T_NONE.
+fn v3t_bfind_e(six: u64, b: u64, e: u64) -> u64 {
+    let l = 0;
+    while l < V3T_BL fuel 7 {
+        let ci = wadd(wmul(b, 8), wadd(1, l));
+        let c = v3t_ixr(six, ci);
+        if c != 0 && (c & V3T_IDX) == e {
+            return ci;
+        }
+        l = l + 1;
+    }
+    return V3T_NONE;
+}
+
+// The header of cell ci's bucket with ci's lane fingerprint f (0: empty).
+fn v3t_hset(o: V3Own, six: u64, ci: u64, f: u64) -> u64 {
+    let ln = ci & 7;
+    if ln == 0 || f > 255 {
         return v3t_halt(V3T_HALT);
     }
-    // backward shift
-    let hole = i;
-    let j = (i + 1) & m;
-    n = 0;
-    while n < cap && n < V3T_SIXMAX fuel V3T_SIXMAX {
-        let c = v3t_ixr(six, j);
-        if c == 0 {
-            break;
+    let sh = (ln - 1) * 8;
+    let hi = wsub(ci, ln);
+    let hd = v3t_ixr(six, hi);
+    return v3t_ixw(o, six, hi, (hd & not(255 << sh)) | (f << sh));
+}
+
+// Bucket b's spill count one more (up 1) or one less (up 0); at 255 it
+// stays (a probe then always reads the other bucket).
+fn v3t_hspill(o: V3Own, six: u64, b: u64, up: u64) -> u64 {
+    let hi = wmul(b, 8);
+    let hd = v3t_ixr(six, hi);
+    let n = hd >> 56;
+    if n == 255 {
+        return 0;
+    }
+    if up == 1 {
+        n = n + 1;
+    } else if n > 0 {
+        n = n - 1;
+    } else if v3t_canary != 15 {
+        return v3t_halt(V3T_HALT);
+    }
+    return v3t_ixw(o, six, hi, (hd & 0x00FFFFFFFFFFFFFF) | (n << 56));
+}
+
+// The cell a fill of a new key of hash h takes in index six without moving
+// a cell: a free lane (below the lane limit) of one of its two buckets that
+// holds no cell of its tag, its home first; V3T_NONE when neither has one,
+// V3T_NONE - 1 when both hold a cell of its tag (refused).
+@insns(2037)
+fn v3t_ix_free(six: u64, h: u64) -> u64 {
+    let bm = v3t_ixbm(six);
+    let t = v3t_tag(h);
+    let b1 = h & bm;
+    let b2 = v3t_alt(b1, t, bm);
+    let ok = 0;
+    if v3t_bnt(six, b1, t) == 0 {
+        ok = 1;
+        let c = v3t_bfree(six, b1);
+        if c != V3T_NONE {
+            return c;
         }
-        let ce = c & V3T_IDX;
-        let home = 0;
-        if six == 1 {
-            home = v3t_r(v3t_s(ce), V3T_SE, 16) & m;
-        } else {
-            home = v3t_r(v3t_a(ce), V3T_AE, 16) & m;
+    }
+    if v3t_bnt(six, b2, t) == 0 {
+        ok = 1;
+        let c = v3t_bfree(six, b2);
+        if c != V3T_NONE {
+            return c;
         }
-        // c may fill the hole when its home is not in (hole, j]
-        let dh = wsub(j, home) & m;
-        let dj = wsub(j, hole) & m;
-        if dh >= dj {
-            v3t_ixw(o, six, hole, c);
-            hole = j;
-            v3t_spin();
+    }
+    if ok == 0 {
+        return V3T_NONE - 1;
+    }
+    return V3T_NONE;
+}
+
+// The cell a fill of a new key of hash h takes in index six: v3t_ix_free's,
+// else a lane v3t_ix_move frees (the move sequence then odd until
+// v3t_ix_put writes the key); refused as a full table (v3t_halt_full) when
+// both buckets hold a cell of its tag or no path frees a lane.
+fn v3t_ix_slot(o: V3Own, six: u64, h: u64) -> u64 {
+    let c = v3t_ix_free(six, h);
+    if c < V3T_NONE - 1 {
+        return c;
+    }
+    if c == V3T_NONE - 1 {
+        return v3t_halt_full();
+    }
+    let bm = v3t_ixbm(six);
+    let t = v3t_tag(h);
+    let b1 = h & bm;
+    let b2 = v3t_alt(b1, t, bm);
+    let ok1 = 0;
+    if v3t_bnt(six, b1, t) == 0 {
+        ok1 = 1;
+    }
+    let ok2 = 0;
+    if v3t_bnt(six, b2, t) == 0 {
+        ok2 = 1;
+    }
+    return v3t_ix_move(o, six, b1, b2, ok1, ok2, bm);
+}
+
+// 1 when bucket y is node k's or one of its ancestors' (a path through a
+// bucket twice would move a cell the search did not look at).
+fn v3t_kq_anc(k: u64, y: u64) -> u64 {
+    let x = k;
+    let d = 0;
+    while d < 8 fuel 8 {
+        if x >= V3T_KQ {
+            return 0;
         }
-        j = (j + 1) & m;
+        if v3t_kq_b[x] == y {
+            return 1;
+        }
+        x = v3t_kq_p[x];
+        d = d + 1;
+    }
+    return 1;
+}
+
+// A lane of the new key's full buckets freed by moving cells (breadth
+// first: each cell of a node's bucket to its other bucket, which must hold
+// no cell of its tag; a node's bucket expanded only for the first 16
+// nodes, so at most two moves from two homes), or refused as a full table.
+fn v3t_ix_move(o: V3Own, six: u64, b1: u64, b2: u64, ok1: u64, ok2: u64, bm: u64) -> u64 {
+    let n = 0;
+    if ok1 == 1 {
+        v3t_kq_b[0] = b1;
+        v3t_kq_p[0] = V3T_NONE;
+        v3t_kq_l[0] = V3T_NONE;
+        n = 1;
+    }
+    if ok2 == 1 && n < 2 {
+        v3t_kq_b[n] = b2;
+        v3t_kq_p[n] = V3T_NONE;
+        v3t_kq_l[n] = V3T_NONE;
         n = n + 1;
     }
-    v3t_ixw(o, six, hole, 0);
-    if v3t_garm != 0 {
-        v3t_pt(8);
+    let k = 0;
+    while k < 16 && k < n fuel 16 {
+        let b = v3t_kq_b[k];
+        let l = 0;
+        while l < V3T_BL fuel 7 {
+            let ci = wadd(wmul(b, 8), wadd(1, l));
+            let c = v3t_ixr(six, ci);
+            if c != 0 {
+                let tc = c >> 32;
+                let y = v3t_alt(b, tc, bm);
+                if v3t_kq_anc(k, y) == 0 && v3t_bnt(six, y, tc) == 0 {
+                    let fc = v3t_bfree(six, y);
+                    if fc != V3T_NONE {
+                        return v3t_ix_chain(o, six, k, ci, fc);
+                    }
+                    if n < V3T_KQ {
+                        v3t_kq_b[n] = y;
+                        v3t_kq_p[n] = k;
+                        v3t_kq_l[n] = ci;
+                        n = n + 1;
+                    }
+                }
+            }
+            l = l + 1;
+        }
+        k = k + 1;
+    }
+    return v3t_halt_full();
+}
+
+// The path to node k's cell ci, which moves to free cell fc: that cell
+// first, then each parent's cell into the cell its child left, up to one
+// of the key's buckets, whose cell (a copy of the one moved out of it) the
+// key takes: the result. Every key stays in some cell all along; the move
+// sequence is odd from here until v3t_ix_put.
+fn v3t_ix_chain(o: V3Own, six: u64, k: u64, ci: u64, fc: u64) -> u64 {
+    if v3t_mvo == 0 {
+        v3t_mvo = 1;
+        v3t_evmark(o);
+        if v3t_garm != 0 {
+            v3t_pt(8);
+        }
+    }
+    v3t_n_mvc = wadd(v3t_n_mvc, 1);
+    let dst = fc;
+    let src = ci;
+    let x = k;
+    let d = 0;
+    while d < 8 fuel 8 {
+        if x >= V3T_KQ {
+            return v3t_halt(V3T_HALT);
+        }
+        v3t_ix_mv(o, six, src, dst);
+        dst = src;
+        if v3t_kq_p[x] == V3T_NONE {
+            return dst;
+        }
+        src = v3t_kq_l[x];
+        x = v3t_kq_p[x];
+        d = d + 1;
+    }
+    return v3t_halt(V3T_HALT);
+}
+
+// The cell at src copied to dst (a free lane of its other bucket, or a lane
+// whose cell the chain already moved on), then dst's fingerprint: leaving
+// its home, the home's spill count one more first; coming home, one less
+// after. Canary 15 (tests only): the move keeps the cell's bucket flag and
+// spill counts as they were.
+fn v3t_ix_mv(o: V3Own, six: u64, src: u64, dst: u64) -> u64 {
+    let bm = v3t_ixbm(six);
+    let c = v3t_ixr(six, src);
+    if c == 0 {
+        return v3t_halt(V3T_HALT);
+    }
+    let nc = c ^ V3T_CALT;
+    if v3t_canary == 15 {
+        nc = c;
+    } else if (c & V3T_CALT) == 0 {
+        v3t_hspill(o, six, (src >> 3) & bm, 1);
+    }
+    v3t_ixw(o, six, dst, nc);
+    v3t_hset(o, six, dst, v3t_fp(c >> 32));
+    if (c & V3T_CALT) != 0 && v3t_canary != 15 {
+        v3t_hspill(o, six, (dst >> 3) & bm, 0);
+    }
+    v3t_n_mvs = wadd(v3t_n_mvs, 1);
+    v3t_spin();
+    return 0;
+}
+
+// Entry e of hash h into cell ci of index six (the miss's or v3t_ix_slot's
+// choice): the cell, then its fingerprint, so a reader that sees the
+// fingerprint finds the cell; in the key's other bucket, the home's spill
+// count one more first. Ends the move sequence a chain opened.
+fn v3t_ix_put(o: V3Own, six: u64, ci: u64, h: u64, e: u64) -> u64 {
+    let bm = v3t_ixbm(six);
+    let t = v3t_tag(h);
+    let ln = ci & 7;
+    if e == 0 || e > V3T_IDX || ln == 0 {
+        return v3t_halt(V3T_HALT);
+    }
+    let c = (t << 32) | e;
+    let b = (ci >> 3) & bm;
+    if b != (h & bm) {
+        c = c | V3T_CALT;
+        v3t_hspill(o, six, h & bm, 1);
+        v3t_n_b2 = wadd(v3t_n_b2, 1);
+    }
+    // the cell, then its lane's fingerprint in the header: one line
+    let sh = (ln - 1) * 8;
+    if six == 1 {
+        if v3t_six == 0 {
+            return v3t_halt(V3T_HALT);
+        }
+        let ps = v3t_six + (b & 33554431) * 64;
+        store64(ps + ln * 8, c);
+        store64(ps, (load64(ps) & not(255 << sh)) | (v3t_fp(t) << sh));
+    } else {
+        if v3t_aix == 0 {
+            return v3t_halt(V3T_HALT);
+        }
+        let pa = v3t_aix + (b & 4194303) * 64;
+        store64(pa + ln * 8, c);
+        store64(pa, (load64(pa) & not(255 << sh)) | (v3t_fp(t) << sh));
+    }
+    v3t_ixg = wadd(v3t_ixg, 2);
+    if v3t_mvo == 1 {
+        if v3t_garm != 0 {
+            v3t_pt(8);
+        }
+        v3t_mvo = 0;
+        v3t_evmark(o);
     }
     return 0;
 }
 
-// How far index cell i is from its entry's home (six 1: the slot index),
-// or V3T_NONE when it is empty. Every used cell is less than the index's
-// probe limit (v3t_smaxp / v3t_amaxp) from its home.
-fn v3t_ix_dist(six: u64, i: u64) -> u64 {
-    let c = v3t_ixr(six, i);
-    if c == 0 {
-        return V3T_NONE;
+// Index cell holding entry e of hash h emptied: its fingerprint, then the
+// cell (a reader that saw the fingerprint finds an empty cell, or the
+// entry, whose seqlock and key it checks); in the key's other bucket, the
+// home's spill count one less. Nothing moves.
+fn v3t_ix_del(o: V3Own, six: u64, h: u64, e: u64) -> u64 {
+    let bm = v3t_ixbm(six);
+    let b1 = h & bm;
+    let ci = v3t_bfind_e(six, b1, e);
+    if ci == V3T_NONE {
+        ci = v3t_bfind_e(six, v3t_alt(b1, v3t_tag(h), bm), e);
     }
-    let e = c & V3T_IDX;
-    if e == 0 || e > V3T_SMAX || (six != 1 && e > V3T_AMAX) {
+    if ci == V3T_NONE {
         return v3t_halt(V3T_HALT);
     }
-    if six == 1 {
-        return wsub(i, v3t_r(v3t_s(e), V3T_SE, 16)) & wsub(v3t_scap, 1);
+    let c = v3t_ixr(six, ci);
+    v3t_hset(o, six, ci, 0);
+    v3t_spin();
+    v3t_ixw(o, six, ci, 0);
+    if (c & V3T_CALT) != 0 && v3t_canary != 15 {
+        v3t_hspill(o, six, b1, 0);
     }
-    return wsub(i, v3t_r(v3t_a(e), V3T_AE, 16)) & wsub(v3t_acap, 1);
+    return 0;
 }
 
-// The largest v3t_ix_dist of the index (six 1: slots), 0 when it is empty.
-fn v3t_ix_dmax(six: u64) -> u64 {
-    let cap = v3t_acap;
-    if six == 1 {
-        cap = v3t_scap;
-    }
-    let mx = 0;
-    let i = 0;
-    while i < cap && i < V3T_SIXMAX fuel V3T_SIXMAX {
-        let d = v3t_ix_dist(six, i);
-        if d != V3T_NONE && d > mx {
-            mx = d;
+// Index six's structure (tests, tiny indexes): how many lanes break it.
+// A used lane: its fingerprint its tag's, its tag its entry's hash's, in
+// the entry's home (V3T_CALT clear) or other bucket (set; the home's spill
+// count then not 0), below the lane limit, the only lane of its bucket with
+// its tag; an empty lane: fingerprint 0. And the spill counts add up to the
+// lanes in their other bucket (one more when they do not).
+fn v3t_ix_bad(six: u64) -> u64 {
+    let bm = v3t_ixbm(six);
+    let lim = v3t_ixlim(six);
+    let bad = 0;
+    let nalt = 0;
+    let nsp = 0;
+    let b = 0;
+    while b <= bm && b < 33554432 fuel 33554432 {
+        let hd = v3t_ixr(six, wmul(b, 8));
+        nsp = wadd(nsp, hd >> 56);
+        let l = 0;
+        while l < V3T_BL fuel 7 {
+            let c = v3t_ixr(six, wadd(wmul(b, 8), 1 + l));
+            let fb = (hd >> (l * 8)) & 255;
+            if c == 0 {
+                if fb != 0 {
+                    bad = wadd(bad, 1);
+                }
+            } else {
+                let e = c & V3T_IDX;
+                let eh = 0;
+                if six == 1 && e != 0 && e <= V3T_SMAX {
+                    eh = v3t_r(v3t_s(e), V3T_SE, 16);
+                }
+                if six != 1 && e != 0 && e <= V3T_AMAX {
+                    eh = v3t_r(v3t_a(e), V3T_AE, 16);
+                }
+                let t = v3t_tag(eh);
+                let home = eh & bm;
+                let ok = 1;
+                if e == 0 || (c >> 32) != t || fb != v3t_fp(t) || l >= lim || v3t_bnt(six, b, t) != 1 {
+                    ok = 0;
+                }
+                if (c & V3T_CALT) == 0 && b != home {
+                    ok = 0;
+                }
+                if (c & V3T_CALT) != 0 {
+                    nalt = wadd(nalt, 1);
+                    if b != v3t_alt(home, t, bm) || (v3t_ixr(six, wmul(home, 8)) >> 56) == 0 {
+                        ok = 0;
+                    }
+                }
+                if ok == 0 {
+                    bad = wadd(bad, 1);
+                }
+            }
+            l = l + 1;
         }
-        i = i + 1;
+        b = b + 1;
     }
-    return mx;
+    if nsp != nalt {
+        bad = wadd(bad, 1);
+    }
+    return bad;
 }
 
+
+// Index cell i (masked to the index) of index six (1 slots, 0 accounts),
+// read or written straight from the index's span global (v3t_ixw: the
+// index's generation one more).
 fn v3t_ixr(six: u64, i: u64) -> u64 {
     if six == 1 {
-        return v3t_r(v3t_sixc(i), 8, 0);
+        if v3t_six == 0 || v3t_scap == 0 {
+            return v3t_halt(V3T_HALT);
+        }
+        return load64(v3t_six + (i & (v3t_scap - 1) & 268435455) * 8);
     }
-    return v3t_r(v3t_aixc(i), 8, 0);
+    if v3t_aix == 0 || v3t_acap == 0 {
+        return v3t_halt(V3T_HALT);
+    }
+    return load64(v3t_aix + (i & (v3t_acap - 1) & 33554431) * 8);
 }
 
 fn v3t_ixw(o: V3Own, six: u64, i: u64, c: u64) -> u64 {
     v3t_ixg = wadd(v3t_ixg, 1);
     if six == 1 {
-        return v3t_w(v3t_sixc(i), 8, 0, c);
+        if v3t_six == 0 || v3t_scap == 0 {
+            return v3t_halt(V3T_HALT);
+        }
+        store64(v3t_six + (i & (v3t_scap - 1) & 268435455) * 8, c);
+        return 0;
     }
-    return v3t_w(v3t_aixc(i), 8, 0, c);
+    if v3t_aix == 0 || v3t_acap == 0 {
+        return v3t_halt(V3T_HALT);
+    }
+    store64(v3t_aix + (i & (v3t_acap - 1) & 33554431) * 8, c);
+    return 0;
 }
 
 // Clean entries dropped (CLOCK: a referenced entry gets one more round)
@@ -2279,9 +2690,10 @@ fn v3t_evict_lim(o: V3Own, lim: u64) -> u64 {
     return v3t_w(v3t_hd(), V3T_HDB, 32, lim);
 }
 
-// Eviction's sequence word (header 16) one more: odd while a pass may move
-// index cells (v3t_ix_del's backward shift can hide a resident key from a
-// forked reader's probe meanwhile), even after it.
+// The index's move sequence (header word 16) one more: odd while a fill
+// moves cells (v3t_ix_move: a reader's probe may meanwhile miss a resident
+// key, read in a bucket before it arrives and in the other after it left),
+// even after it. Eviction moves no cell.
 fn v3t_evmark(o: V3Own) -> u64 {
     v3t_evseq = wadd(v3t_evseq, 1);
     return v3t_w(v3t_hd(), V3T_HDB, 16, v3t_evseq);
@@ -2294,11 +2706,8 @@ fn v3t_evict(o: V3Own, abud: u64, sbud: u64) -> u64 {
     if v3t_sn <= sbud && v3t_an <= abud {
         return 0;
     }
-    v3t_evmark(o);
     let gs = v3t_evict_ss(o, sbud);
-    let got = wadd(gs, v3t_evict_aa(o, abud));
-    v3t_evmark(o);
-    return got;
+    return wadd(gs, v3t_evict_aa(o, abud));
 }
 
 fn v3t_evict_ss(o: V3Own, sbud: u64) -> u64 {
@@ -2561,10 +2970,10 @@ const V3T_BGN = 1048576;                 // groups in one call at most (V3T_BMAX
 var v3t_bh: [u64; 16];
 var v3t_bw: u64;                         // the warming loads' sum (kept, so no load is dropped)
 
-// Group k0..k0+m of the keys warmed: their home cells, then the entries
-// the cells name. kind 1 accounts (20-byte keys), 2 slots (52: addr20 |
+// Group k0..k0+m of the keys warmed: the cells of their home buckets whose
+// fingerprint matches, then the entries the cells name. kind 1 accounts (20-byte keys), 2 slots (52: addr20 |
 // slot32); keys of kb bytes each.
-@insns(4213)
+@insns(4853)
 @span(keys, kn) fn v3t_bwarm(kind: u64, keys: u64, kn: u64, kb: u64, k0: u64, m: u64) -> u64 {
     let w = v3t_bw;
     let k = 0;
@@ -2615,21 +3024,33 @@ var v3t_bw: u64;                         // the warming loads' sum (kept, so no 
     return v3t_shome_h(v3t_shash(addr, slot));
 }
 
-// The home index cell of hash h (0 before v3t_init): one load.
-@insns(31)
+// The cell of hash h's home bucket whose fingerprint matches first (0:
+// none, or before v3t_init): the home line's load, then the cell's, in the
+// same line.
+@insns(72)
 fn v3t_shome_h(h: u64) -> u64 {
-    if v3t_six == 0 || v3t_scap == 0 {
+    if v3t_six == 0 || v3t_scap < 16 {
         return 0;
     }
-    return load64(v3t_six + (h & (v3t_scap - 1) & 268435455) * 8);
+    let px = v3t_six + (h & ((v3t_scap >> 3) - 1) & 33554431) * 64;
+    let mk = v3t_hmatch(load64(px), v3t_fp(v3t_tag(h)));
+    if mk == 0 {
+        return 0;
+    }
+    return load64(px + ((wmul((mk & wsub(0, mk)) >> 7, 0x0810182028303840) >> 56) & 56));
 }
 
-@insns(31)
+@insns(72)
 fn v3t_ahome_h(h: u64) -> u64 {
-    if v3t_aix == 0 || v3t_acap == 0 {
+    if v3t_aix == 0 || v3t_acap < 16 {
         return 0;
     }
-    return load64(v3t_aix + (h & (v3t_acap - 1) & 33554431) * 8);
+    let px = v3t_aix + (h & ((v3t_acap >> 3) - 1) & 4194303) * 64;
+    let mk = v3t_hmatch(load64(px), v3t_fp(v3t_tag(h)));
+    if mk == 0 {
+        return 0;
+    }
+    return load64(px + ((wmul((mk & wsub(0, mk)) >> 7, 0x0810182028303840) >> 56) & 56));
 }
 
 @insns(42)
@@ -2701,7 +3122,7 @@ fn v3t_swent(c: u64) -> u64 {
         if m > V3T_BG {
             m = V3T_BG;
         }
-        // warm: hashes, home cells, the entries they name
+        // warm: hashes, home buckets' matching cells, the entries they name
         let w = 0;
         while w < m && w < V3T_BG fuel V3T_BG {
             let kq = mpt_sl(keys, kn, wmul(wadd(k0, w), 52), 52);
@@ -2762,39 +3183,49 @@ fn v3t_rd_miss_ok(ev: u64) -> u64 {
 // one); 3 it changed under the copy (read again).
 @span(addr, 20, out, 128) fn v3t_rd_a(addr: u64, out: u64, ev: u64) -> u64 {
     let h = v3t_ahash(addr);
-    let tag = h >> 40;
-    let i = h;
-    let n = 0;
-    while n < v3t_amaxp && n < V3T_MAXP fuel V3T_MAXP {
-        let c = v3t_r(v3t_aixc(i), 8, 0);
-        if c == 0 {
+    let t = v3t_tag(h);
+    let f = v3t_fp(t);
+    let bm = v3t_ixbm(0);
+    let x = (h & bm) << 3;
+    let q = 0;
+    while q < 2 fuel 2 {
+        let hd = v3t_r(v3t_aixc(x), 8, 0);
+        v3t_spin();
+        let mk = v3t_hmatch(hd, f);
+        let j = 0;
+        while j < 7 && mk != 0 fuel 7 {
+            let c = v3t_r(v3t_aixc(wadd(x, wadd(1, v3t_hlane(mk)))), 8, 0);
+            mk = mk & wsub(mk, 1);
+            let e = c & V3T_IDX;
+            if (c >> 32) == t && e != 0 && e <= V3T_AMAX {
+                let p = v3t_a(e);
+                let w1 = v3t_r(p, V3T_AE, 0);
+                if (w1 & 1) == 1 && v3t_aeq(p, V3T_AE, 24, addr) == 1 {
+                    if (w1 & V3T_XO) != 0 && v3t_canary != 12 {
+                        // xe holds its value: the store's at the pinned epoch
+                        v3t_rd_xo = 1;
+                        return 0;
+                    }
+                    if v3t_garm != 0 {
+                        v3t_pt(2);
+                    }
+                    v3t_w(out, 128, 0, v3t_r(p, V3T_AE, 80));
+                    v3t_w(out, 128, 8, v3t_r(p, V3T_AE, 88));
+                    v3t_cp32(out, 128, 16, p, V3T_AE, 96);
+                    v3t_cp32(out, 128, 48, p, V3T_AE, 128);
+                    v3t_cp32(out, 128, 80, p, V3T_AE, 160);
+                    v3t_w(out, 128, 112, v3t_r(p, V3T_AE, 192));
+                    return v3t_rd_end(w1, v3t_r(p, V3T_AE, 0), ev);
+                }
+            }
+            j = j + 1;
+        }
+        // the home's spill count, from the header read above
+        if (hd >> 56) == 0 {
             return 0;
         }
-        let e = c & V3T_IDX;
-        if (c >> 40) == tag && e != 0 && e <= V3T_AMAX {
-            let p = v3t_a(e);
-            let w1 = v3t_r(p, V3T_AE, 0);
-            if (w1 & 1) == 1 && v3t_aeq(p, V3T_AE, 24, addr) == 1 {
-                if (w1 & V3T_XO) != 0 && v3t_canary != 12 {
-                    // xe holds its value: the store's at the pinned epoch
-                    v3t_rd_xo = 1;
-                    return 0;
-                }
-                if v3t_garm != 0 {
-                    v3t_pt(2);
-                }
-                v3t_w(out, 128, 0, v3t_r(p, V3T_AE, 80));
-                v3t_w(out, 128, 8, v3t_r(p, V3T_AE, 88));
-                v3t_cp32(out, 128, 16, p, V3T_AE, 96);
-                v3t_cp32(out, 128, 48, p, V3T_AE, 128);
-                v3t_cp32(out, 128, 80, p, V3T_AE, 160);
-                v3t_w(out, 128, 112, v3t_r(p, V3T_AE, 192));
-                return v3t_rd_end(w1, v3t_r(p, V3T_AE, 0), ev);
-            }
-        }
-        v3t_spin();
-        i = wadd(i, 1);
-        n = n + 1;
+        x = v3t_alt(x >> 3, t, bm) << 3;
+        q = q + 1;
     }
     return 0;
 }
@@ -2802,30 +3233,39 @@ fn v3t_rd_miss_ok(ev: u64) -> u64 {
 // The committed slot (addr, slot) at view ev into out32: as v3t_rd_a.
 @span(addr, 20, slot, 32, out32, 32) fn v3t_rd_s(addr: u64, slot: u64, out32: u64, ev: u64) -> u64 {
     let h = v3t_shash(addr, slot);
-    let tag = h >> 40;
-    let i = h;
-    let n = 0;
-    while n < v3t_smaxp && n < V3T_MAXP fuel V3T_MAXP {
-        let c = v3t_r(v3t_sixc(i), 8, 0);
-        if c == 0 {
+    let t = v3t_tag(h);
+    let f = v3t_fp(t);
+    let bm = v3t_ixbm(1);
+    let x = (h & bm) << 3;
+    let q = 0;
+    while q < 2 fuel 2 {
+        let hd = v3t_r(v3t_sixc(x), 8, 0);
+        v3t_spin();
+        let mk = v3t_hmatch(hd, f);
+        let j = 0;
+        while j < 7 && mk != 0 fuel 7 {
+            let c = v3t_r(v3t_sixc(wadd(x, wadd(1, v3t_hlane(mk)))), 8, 0);
+            mk = mk & wsub(mk, 1);
+            let e = c & V3T_IDX;
+            if (c >> 32) == t && e != 0 && e <= V3T_SMAX {
+                let p = v3t_s(e);
+                let w1 = v3t_r(p, V3T_SE, 0);
+                if (w1 & 1) == 1 && v3t_eq32(p, V3T_SE, 64, slot, 32, 0) == 1 && v3t_aeq(p, V3T_SE, 32, addr) == 1 {
+                    if (w1 & V3T_XO) != 0 && v3t_canary != 12 {
+                        v3t_rd_xo = 1;
+                        return 0;
+                    }
+                    v3t_cp32(out32, 32, 0, p, V3T_SE, 128);
+                    return v3t_rd_end(w1, v3t_r(p, V3T_SE, 0), ev);
+                }
+            }
+            j = j + 1;
+        }
+        if (hd >> 56) == 0 {
             return 0;
         }
-        let e = c & V3T_IDX;
-        if (c >> 40) == tag && e != 0 && e <= V3T_SMAX {
-            let p = v3t_s(e);
-            let w1 = v3t_r(p, V3T_SE, 0);
-            if (w1 & 1) == 1 && v3t_eq32(p, V3T_SE, 64, slot, 32, 0) == 1 && v3t_aeq(p, V3T_SE, 32, addr) == 1 {
-                if (w1 & V3T_XO) != 0 && v3t_canary != 12 {
-                    v3t_rd_xo = 1;
-                    return 0;
-                }
-                v3t_cp32(out32, 32, 0, p, V3T_SE, 128);
-                return v3t_rd_end(w1, v3t_r(p, V3T_SE, 0), ev);
-            }
-        }
-        v3t_spin();
-        i = wadd(i, 1);
-        n = n + 1;
+        x = v3t_alt(x >> 3, t, bm) << 3;
+        q = q + 1;
     }
     return 0;
 }
@@ -2852,14 +3292,14 @@ fn v3t_rd_miss_ok(ev: u64) -> u64 {
 // drops only entries stamped below its limit (v3t_evict_lim, published at
 // 32), so a key the probe did not find last changed below that limit; the
 // view holds every block up to d, so the answer holds when the limit - 1 <= d,
-// the probe saw every resident key (eviction's sequence, published at 16,
-// even and unchanged around the probe and the store read: its backward shift
-// moves cells), the view holds no block past ev (u <= ev; else pin newer),
+// the probe saw every resident key (the index's move sequence, published at
+// 16, even and unchanged around the probe and the store read: a fill's move
+// chain moves cells), the view holds no block past ev (u <= ev; else pin newer),
 // and, for a slot, no wipe committed in (d, ev] (published at 24: a committed
 // destroy changes slots that were never resident).
 
-// Eviction's sequence before such a probe: even (waits while a pass runs,
-// between the owner's blocks).
+// The move sequence before such a probe: even (waits while a fill's move
+// chain runs: a few cells).
 fn v3t_rd_evseq() -> u64 {
     let s = v3t_r(v3t_hd(), V3T_HDB, 16);
     let it = 0;
@@ -2943,7 +3383,9 @@ fn v3t_rd_lag_need(ev: u64, slot: u64) -> u64 {
 }
 
 // Counts: 0 accounts, 1 slots, 2 account versions, 3 slot versions,
-// 4 accounts evicted, 5 slots evicted, 6 wipe scans, 7 live wipes.
+// 4 accounts evicted, 5 slots evicted, 6 wipe scans, 7 live wipes, 8 fills
+// that moved index cells, 9 cells moved, 10 keys placed in their other
+// bucket.
 @total fn v3t_stat(i: u64) -> u64 {
     if i == 0 {
         return v3t_an;
@@ -2965,6 +3407,15 @@ fn v3t_rd_lag_need(ev: u64, slot: u64) -> u64 {
     }
     if i == 6 {
         return v3t_n_wscan;
+    }
+    if i == 8 {
+        return v3t_n_mvc;
+    }
+    if i == 9 {
+        return v3t_n_mvs;
+    }
+    if i == 10 {
+        return v3t_n_b2;
     }
     return v3t_nwipe;
 }

@@ -22,28 +22,32 @@
 # (READER=3, the driver's 6th argument the case): the reader parks at a
 # fixed point of its read (store/v3_rt.tl v3t_pt, tests only) while the
 # owner changes the table there, so the race each reader canary breaks
-# happens on every run: 0 a lagging probe parked after its first cell while
-# an eviction pass shifts its key back past it, 1 an entry copy parked
+# happens on every run: 0 a lagging probe parked after its key's home
+# header while a fill moves its key to its other bucket, 1 an entry copy parked
 # between its seqlock reads while a commit changes it, 2 a miss parked
 # before its store read while the store and the table commit the next
 # block, 3 a lagging miss below eviction's limit, 4 a lagging slot miss
-# behind a committed wipe, 5 a lagging probe while the owner's eviction
-# pass is parked after each cell clear (its sequence odd). Seeds 1..SEEDS
+# behind a committed wipe, 5 a lagging probe while the owner's fill is
+# parked inside its move chain (the move sequence odd). Seeds 1..SEEDS
 # of each must pass with the reader's exact counts, and each canary must
 # fail at every one of seeds 1..4 with the reader's value check: 4 (the
 # reader ignores the seqlock) in case 1, 5 (it trusts a miss the store
 # answered from a view past its epoch) in 2, 7 (a lagging reader ignores
-# eviction's limit) in 3, 8 (eviction's sequence) in 0 and 5, 9 (the last
+# eviction's limit) in 3, 8 (the index's move sequence) in 0 and 5, 9 (the last
 # committed wipe) in 4, 14 (it probes while the sequence is odd) in 5. Batched probes
 # (v3t_afind_many / v3t_sfind_many) of every key and some absent ones equal
 # the single probes at every full check; canary 6 (a group's first key
 # lost) must fail. The fill's use of the last miss (store/v3_rt.tl
 # v3t_sm_*): a fill sometimes follows another key's probe after its own
-# miss; canary 10 (a fill trusts a stale miss) must fail. The probe limit
-# (store/v3_rt.tl v3t_smaxp): every full check of the tiny indexes finds
-# each used cell within it of its home (kind 31); canary 15 (a fill walks
-# past it, with the limit at 2) must make a probe answer wrong (a mismatch),
-# and a limit of 2 without it refuses fills (exit 95) with no mismatch.
+# miss; canary 10 (a fill trusts a stale miss) must fail. The cuckoo index
+# (store/v3_rt.tl v3t_ix_*): every full check of the tiny indexes checks
+# its structure (kind 31: each cell in its key's home or other bucket, the
+# headers' fingerprints and spill counts); seeds 1..SEEDS with fills
+# limited to 6 lanes a bucket (the driver's 7th argument), alone and with
+# each reader, must pass, and their even seeds move cells; canary 15 (a
+# move keeps its cell's bucket flag and spill count, at 6 lanes) must make
+# a probe answer wrong (a mismatch), and a limit of 2 lanes refuses fills
+# (exit 95) with no mismatch.
 # One writer (store/drivers/v3_rt_fork.tl, docs/engine/disk3.md "Fork
 # safety"): seeds 1..SEEDS of each mode: a forked reader holding the reader
 # slot reads only committed values (resident and missed) while the owner
@@ -168,6 +172,24 @@ for dc in 0 1 2 3 4 5; do
     done
 done
 echo "v3_rt: directed reads: 6 cases x $SEEDS seeds, last: $rl"
+# fills limited to 6 lanes a bucket: cells move (the even seeds' tiny
+# indexes), alone and under each reader
+mv=0
+for rd in 0 1 2; do
+    s=1
+    while [ $s -le $SEEDS ]; do
+        out=$(run "$T/v3_rt_dst" $s $STEPS 0 $rd 0 0 6 2>&1); rc=$?
+        last=$(echo "$out" | tail -n 1)
+        runs=$((runs + 1))
+        case "$last" in
+            *" fail=0") [ $rc -eq 0 ] || { echo "v3_rt FAIL lanes 6 reader $rd seed $s rc=$rc: $last"; fail=1; } ;;
+            *) echo "v3_rt FAIL lanes 6 reader $rd seed $s rc=$rc: $last"; echo "$out" | grep '^mismatch\|^rd fail' | head -n 3; fail=1 ;;
+        esac
+        case "$last" in *" moved=0 "*) ;; *" moved="*) mv=$((mv + 1)) ;; esac
+        s=$((s + 1))
+    done
+done
+if [ $mv -eq 0 ]; then echo "v3_rt: lanes 6: no run moved a cell"; fail=1; else echo "v3_rt: lanes 6: $mv of $((SEEDS * 3)) runs moved cells, last: $last"; fi
 # xe-owned entries: one SEED STEPS READER with XE 1
 xone() {
     out=$(run "$T/v3_rt_dst" "$1" "$2" 0 "$3" 1 2>&1); rc=$?
@@ -245,17 +267,17 @@ for c in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
     done
     if [ $caught = 0 ]; then echo "v3_rt: canary $c NOT caught in 40 seeds"; fail=1; else echo "v3_rt: canary $c caught (seed $caught)"; fi
 done
-# The probe limit (v3t_smaxp / v3t_amaxp) lowered to 2 (the driver's 7th
-# argument): a fill whose first empty cell is farther is refused as a full
-# table (exit 95) and never placed; every run passes or stops so, without a
-# mismatch, and the tiny indexes of even seeds meet it.
+# Fills limited to 2 lanes a bucket (v3t_slim / v3t_alim, the driver's 7th
+# argument): a fill that finds no free lane and no path to one is refused
+# as a full table (exit 95) and never placed; every run passes or stops so,
+# without a mismatch, and the tiny indexes of even seeds meet it.
 nl=0; n95=0; s=1
 while [ $s -le $SEEDS ]; do
     out=$(run "$T/v3_rt_dst" $s $STEPS 0 0 0 0 2 2>&1); rc=$?
-    case "$out" in *mismatch*) echo "v3_rt FAIL probe limit seed $s: $(echo "$out" | head -n 2 | tr '\n' ' ')"; fail=1 ;; esac
-    if [ $rc -eq 95 ]; then n95=$((n95 + 1)); else case "$out" in *" fail=0") [ $rc -eq 0 ] || { echo "v3_rt FAIL probe limit seed $s rc=$rc"; fail=1; } ;; *) echo "v3_rt FAIL probe limit seed $s rc=$rc"; fail=1 ;; esac; fi
+    case "$out" in *mismatch*) echo "v3_rt FAIL lane limit seed $s: $(echo "$out" | head -n 2 | tr '\n' ' ')"; fail=1 ;; esac
+    if [ $rc -eq 95 ]; then n95=$((n95 + 1)); else case "$out" in *" fail=0") [ $rc -eq 0 ] || { echo "v3_rt FAIL lane limit seed $s rc=$rc"; fail=1; } ;; *) echo "v3_rt FAIL lane limit seed $s rc=$rc"; fail=1 ;; esac; fi
     nl=$((nl + 1)); s=$((s + 1))
 done
-if [ $n95 -eq 0 ]; then echo "v3_rt: probe limit 2 never refused a fill in $nl runs"; fail=1; else echo "v3_rt: probe limit 2: $n95 of $nl runs refused a fill (exit 95), no mismatch"; fi
+if [ $n95 -eq 0 ]; then echo "v3_rt: lane limit 2 never refused a fill in $nl runs"; fail=1; else echo "v3_rt: lane limit 2: $n95 of $nl runs refused a fill (exit 95), no mismatch"; fi
 [ $fail -eq 0 ] && echo "v3_rt: PASS"
 exit $fail

@@ -283,10 +283,11 @@ fn vb_only(m: u64, n: u64, q: u64) -> u64 {
     return 0;
 }
 
-// Mode 8 (slots) or 9 (after n account entries more): how far each used index cell is
-// from its entry's home after the fill (store/v3_rt.tl v3t_ix_dist), as
-// " cell C used U max D" and one "d <lo> <count>" line per power-of-two
-// range of distances (lo 0, 1, 2, 4, ...).
+// Mode 8 (slots) or 9 (after n account entries more): the index's buckets
+// after the fill (store/v3_rt.tl's cuckoo index), as " cell C used U b2 A
+// spill S mvc M mvs V" (cells, used lanes, lanes in their key's other
+// bucket, buckets whose spill count is not 0, fills that moved cells, cells
+// moved) and one "d <lanes> <buckets>" line per lane count 0-7.
 fn vb_dist(six: u64) -> u64 {
     let cap = v3t_acap;
     if six == 1 {
@@ -298,45 +299,47 @@ fn vb_dist(six: u64) -> u64 {
         i = i + 1;
     }
     let used = 0;
-    let mx = 0;
-    i = 0;
-    while i < cap && i < 268435456 fuel 268435456 {
-        let d = v3t_ix_dist(six, i);
-        if d != V3T_NONE {
-            used = wadd(used, 1);
-            if d > mx {
-                mx = d;
-            }
-            let b = 0;
-            let x = d;
-            while x > 0 && b < 39 fuel 40 {
-                x = x >> 1;
-                b = b + 1;
-            }
-            if b < 40 {
-                vb_hist[b] = wadd(vb_hist[b], 1);
-            }
+    let alt = 0;
+    let sp = 0;
+    let b = 0;
+    while b < cap / 8 && b < 33554432 fuel 33554432 {
+        let hd = v3t_ixr(six, b * 8);
+        if (hd >> 56) != 0 {
+            sp = wadd(sp, 1);
         }
-        i = i + 1;
+        let n = 0;
+        let l = 1;
+        while l < 8 fuel 8 {
+            let c = v3t_ixr(six, b * 8 + l);
+            if c != 0 {
+                n = wadd(n, 1);
+                if (c & V3T_CALT) != 0 {
+                    alt = wadd(alt, 1);
+                }
+            }
+            l = l + 1;
+        }
+        used = wadd(used, n);
+        if n < 8 {
+            vb_hist[n] = wadd(vb_hist[n], 1);
+        }
+        b = b + 1;
     }
     vb_lab('c', 'e', 'l', 'l', cap);
     vb_lab('u', 's', 'e', 'd', used);
-    vb_lab('m', 'a', 'x', 0, mx);
+    vb_lab('b', '2', 0, 0, alt);
+    vb_lab('s', 'p', 'i', 'l', sp);
+    vb_lab('m', 'v', 'c', 0, v3t_stat(8));
+    vb_lab('m', 'v', 's', 0, v3t_stat(9));
     put(10);
     i = 0;
-    while i < 40 fuel 40 {
-        if vb_hist[i] != 0 {
-            put('d');
-            put(' ');
-            if i == 0 {
-                put_num(0);
-            } else {
-                put_num(1 << (i - 1));
-            }
-            put(32);
-            put_num(vb_hist[i]);
-            put(10);
-        }
+    while i < 8 fuel 8 {
+        put('d');
+        put(' ');
+        put_num(i);
+        put(32);
+        put_num(vb_hist[i]);
+        put(10);
         i = i + 1;
     }
     flush();
