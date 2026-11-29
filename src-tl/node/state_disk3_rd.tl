@@ -1027,6 +1027,11 @@ fn d3r_cchk_bad(kind: u64) -> u64 {
         if r == 0 && nt == 1 {
             r = d3rs_try(addr, slot, out32, d3r_ev, g);
             if r == 1 {
+                // the owner's seen set answered: its committed value at
+                // d3r_ev, logged for the fold as a store read is (a seen
+                // slot a child's block writes, one per expiring nonce, is
+                // then resident at ovl_load instead of a store read)
+                d3c_lg_s(addr, slot, out32);
                 return 0;
             }
         }
