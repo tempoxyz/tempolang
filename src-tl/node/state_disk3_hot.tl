@@ -91,6 +91,7 @@ var d3h_hs: u64;
 var d3h_ha: u64;
 var d3h_hn: u64;                    // of them: a new hash's, noted (d3h_noted)
 var d3h_fall: u64;
+var d3h_n_rhint: u64;              // ring misses answered at the fast lane's pointer (d3h_ring_at)
 var d3h_ms: u64;
 var d3h_syncs: u64;
 var d3h_why: u64;
@@ -488,6 +489,15 @@ fn d3h_open() -> u64 {
 // between blocks) answers D3H_CAP at once: this miss is not ring[p], and
 // no keccak is spent finding that out.
 @span(raw, 32) fn d3h_ring_at(raw: u64) -> u64 {
+    // the fast lane's own pointer for the slot it is looking up
+    // (node/handler_ft.tl hd_ftn_mark: raw is hd_ringk, which it hashed
+    // from hd_ringh - 1): within a block the pointer has moved past the
+    // one the record table holds and the feeder's window
+    if hd_ringh != 0 && hd_ringh <= D3H_CAP && v3t_eq32(raw, 32, 0, bufaddr(hd_ringk), 32, 0) == 1 {
+        d3h_n_rhint = wadd(d3h_n_rhint, 1);
+        d3h_ev = 0;
+        return hd_ringh - 1;
+    }
     let er = bufaddr(d3h_eraw);
     if d3h_ev == 1 && v3t_eq32(raw, 32, 0, er, 32, 0) == 1 {
         return d3h_exp;

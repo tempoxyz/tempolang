@@ -646,6 +646,11 @@ fn hd_ftk_pf(k: u64, stage: u64) -> u64 {
 // the same order, each slot looked up once. 0 when marked; otherwise
 // nonzero (the window, a replay, a full ring or a stored word that does
 // not fit its cell), with nothing written, as the generated op's errors.
+// The ring slot hd_ftn_mark is looking up (hd_ringk, keccak256(pad32(ptr)
+// || pad32(HD_RING))) and its pointer + 1 (hd_ringh; 0 outside that lookup).
+var hd_ringh: u64;
+var hd_ringk: [u8; 32];
+
 @grant(rawstate) @effect(txstate) @span(hh, 32) fn hd_ftn_mark(ft: FtTx, hh: u64, vb: u64, now: u64) -> u64 {
     let b = hd_ftb();
     let k = b + 64;
@@ -678,9 +683,14 @@ fn hd_ftk_pf(k: u64, stage: u64) -> u64 {
     if w_low64(sw) > now {
         return 4;
     }
-    // the ring slot at the pointer: expiring_nonce_ring[ptr]
+    // the ring slot at the pointer: expiring_nonce_ring[ptr], its pointer
+    // offered to a backend whose miss answer reads the ring
+    // (node/state_disk3_hot.tl d3h_ring_at) while it is looked up
     hd_ftk_ring(ptr, k);
+    hd_copy(bufaddr(hd_ringk), k, 32);
+    hd_ringh = ptr + 1;
     let er = hd_ftn_ent(k);
+    hd_ringh = 0;
     let old = b + 96;
     w_to_be(old, 0, sx_ent(er) + 40);
     if hd_iszero(old, 32) == 0 {

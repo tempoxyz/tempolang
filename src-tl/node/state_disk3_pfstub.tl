@@ -21,3 +21,8 @@
 // d3h_noted reads: none here (no handler; the state drivers note their own,
 // tests/node/state_disk/build.sh).
 var hd_snk: [u8; 2097152];
+
+// node/handler_ft.tl's ring hint for node/state_disk3_hot.tl d3h_ring_at:
+// never set without the handler.
+var hd_ringh: u64;
+var hd_ringk: [u8; 32];
