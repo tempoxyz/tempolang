@@ -1072,7 +1072,7 @@ fn d3e_free(x: u64) -> u64 {
 // Budget: today's static bound (the parent's lookup in the digest index,
 // a free slot popped and one put, which refuses a digest already pending;
 // it ratchets down).
-@insns(1201)
+@insns(725)
 @span(d32, 32, parent32, 32) fn d3_block_ws(d32: u64, parent32: u64, off: u64, n: u64) -> u64 {
     d3e_owner_x(9);
     if n > xs_wcap || d3e_lok != 1 || d3e_ishead(d32) == 1 {
