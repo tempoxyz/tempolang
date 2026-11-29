@@ -101,7 +101,7 @@ m4-metal-large FRA (EPYC 9254), 4,060 MHz all-core on CPUs 0-7 (gate), scripts/e
 txgen tip20 at 150k offered, bloat1gf, MEM_CAP=32G, bundle `FULL_R3=1 STATE_FILES=xe`, TL_XE=3 TL_FULL_R3=1 W=2
 TL_PAR=0 TL_WARM_BUILD=0 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 (and TL_FULL_R3_STATS=100), perf record of
 the validator's main thread (cpu-clock 499 Hz, 25 s) and psamp on every run. Base = main d0cf3f7 (on 13034ada's
-codegen); treatment = the same tree plus 167a5f4's code (runtime-identical to the commit). Arms interleaved
+codegen); treatment = the same tree plus ba4fcf3's code (runtime-identical to the commit). Arms interleaved
 b2 n3 b3 n4 b4 n5, N=3. Landed tx/s from the node's P lines (blocks of 1,000+ txs over the phase); per-tx
 figures are summed over blocks of 5,000+ txs (~18k txs a block, ~185 blocks a run) and divided by their txs.
 
@@ -131,7 +131,7 @@ the mempool process runs ~0.93 core and its two children ~0.8 each). Of L's on-C
 ns: it divided the block's rest (~0.4 ms) by its ~20 general transactions; the XP line now prints the rest per
 block (x3_rest_us) and its parts.
 
-**Cut: the hot segment's records go to r3 when written (167a5f4).** xe_hot_put streams the segment's dirty
+**Cut: the hot segment's records go to r3 when written (ba4fcf3).** xe_hot_put streams the segment's dirty
 records to r3 right after writing them (store/state_r3.tl sr3_early), so r3's workers apply and hash them
 during the receipts, the general segment and the receipts root instead of after the close.
 
