@@ -13,7 +13,9 @@
 # (the kernel's results used; the builder's RESULT line must show xe_tx > 0,
 # transactions the kernel ran) and TL_XE=2 (shadow: every admitted
 # transaction run by the kernel and by exec and compared, xe_sh_ok > 0; the
-# builder exits 70 on the first difference).
+# builder exits 70 on the first difference). With xe's block pipeline
+# (src-tl/xe/xe_pipe.tl) it also runs node mode against the full node
+# (below, nodemode).
 #   XE_MODES   builder STATE_FILES modes (default: xe when sources.sh
 #              builds it, else nothing: the check skips)
 #   XE_NODE_SELF=1  also the harness's self-test, builder full (~9 min on a
@@ -54,10 +56,46 @@ run() {
     echo "xe_node FAIL $3 (builder STATE_FILES=$1${2:+ TL_XE=$2}):"; tail -n 8 "$T/$3.log"; fail=1
   fi
 }
+# Node mode (src-tl/xe/xe_pipe.tl: the validator's own proposals through
+# xe's dataflow, bench.sh XE_PIPE=1) with the kernel on (TL_XE=1, and the
+# shadow TL_XE=2), against the default full node on the same input, with
+# deterministic timestamps and a per-block cap so both select in arrival
+# order: the chains (B and R lines; a block hash covers its state root,
+# receipts root, transactions root and bloom, so every written slot and
+# receipt) must be byte for byte the same, the xe chain must be imported by
+# the full validator, and the kernel must run the transactions (xe_tx > 0).
+NP='ACCOUNTS=800 PER=2 FEED=0 RCW=0 BMS=500 NB_MAXTX=150 SIGNERS=4 TXG=1 VALID=25'
+nodemode() { # nodemode <TL_XE> <label>
+  w=${W:-$HOME/.cache/tl-build-bench}
+  # shellcheck disable=SC2086
+  if env $NP W="$w" CHECK=1 XE_PIPE=1 XE=$1 sh scripts/node-build/bench.sh > "$T/$2.log" 2>&1 &&
+     grep -q '^RESULT check all_ok=1' "$T/$2.log"; then
+    grep '^[BR] ' "$w/chain.raw" > "$T/$2.chain"
+  else
+    echo "xe_node FAIL $2 (node mode, TL_XE=$1):"; tail -n 8 "$T/$2.log"; fail=1; return
+  fi
+  xt=$(sed -n 's/^RESULT blocks=.* xe_tx=\([0-9]*\).*/\1/p' "$T/$2.log" | head -n 1)
+  if [ "${xt:-0}" = 0 ]; then echo "xe_node FAIL $2: the kernel ran no transaction (xe_tx=${xt:-missing})"; fail=1; return; fi
+  if [ ! -f "$T/node_full.chain" ]; then
+    # shellcheck disable=SC2086
+    env $NP W="$w" sh scripts/node-build/bench.sh > "$T/node_full.log" 2>&1 || { echo "xe_node FAIL node_full:"; tail -n 8 "$T/node_full.log"; fail=1; return; }
+    grep '^[BR] ' "$w/chain.raw" > "$T/node_full.chain"
+  fi
+  nb=$(grep -c '^B ' "$T/node_full.chain" || :)
+  if [ "$nb" -gt 2 ] && cmp -s "$T/node_full.chain" "$T/$2.chain"; then
+    out="$out $2:chain_same,blocks=$nb,all_ok=1,xe_tx=$xt"
+  else
+    echo "xe_node FAIL $2: the chain differs from the full node's ($nb blocks; $(cmp "$T/node_full.chain" "$T/$2.chain" 2>&1 | head -n 1))"; fail=1
+  fi
+}
 for m in $modes; do
   if [ "$m" = xe ] && [ -f src-tl/xe/xe_nb.tl ]; then
     run xe 1 xe
     run xe 2 xe_shadow
+    if [ -f src-tl/xe/xe_pipe.tl ]; then
+      nodemode 1 xe_nodemode
+      nodemode 2 xe_nodemode_shadow
+    fi
   else
     run "$m" "" "$m"
   fi
