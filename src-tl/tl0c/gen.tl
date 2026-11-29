@@ -8941,6 +8941,14 @@ var tx_keep: u64;
             l = r;
             r = tmp;
         }
+        // (x << a) | (x >> b), a + b = 64, x a local: rol x, a (one read)
+        if op == P_PIPE && tx_k[l] == 3 && tx_k[r] == 3 {
+            let ro = tx_rot(l, r);
+            if ro < TX_N {
+                l = ro;
+                continue;
+            }
+        }
         if op == P_PLUS && tx_k[r] == 1 && tx_k[l] == 3 && tx_v[l] == P_PLUS {
             let lr = tx_r[l];
             if lr >= TX_N {
@@ -8963,6 +8971,45 @@ var tx_keep: u64;
     return l;
 }
 
+// The rol node for (x << a) | (x >> b) (l and r the two shifts, either
+// order) when a + b = 64 and x is the same local, else TX_N.
+@total fn tx_rot(l: u64, r: u64) -> u64 {
+    if l >= TX_N || r >= TX_N {
+        fail_at(1, 0);
+    }
+    let a = l;
+    let b = r;
+    if tx_v[l] == P_SHR && tx_v[r] == P_SHL {
+        a = r;
+        b = l;
+    }
+    if tx_v[a] != P_SHL || tx_v[b] != P_SHR {
+        return TX_N;
+    }
+    let xa = tx_l[a];
+    let ka = tx_r[a];
+    let xb = tx_l[b];
+    let kb = tx_r[b];
+    if xa >= TX_N || ka >= TX_N || xb >= TX_N || kb >= TX_N {
+        fail_at(1, 0);
+    }
+    if tx_k[xa] != 2 || tx_k[xb] != 2 || tx_v[xa] != tx_v[xb] {
+        return TX_N;
+    }
+    let sa = tx_v[ka];
+    let sb = tx_v[kb];
+    if sa == 0 || sb == 0 || sa >= 64 || sb >= 64 || sa + sb != 64 {
+        return TX_N;
+    }
+    // the second read of x is gone
+    let nl = tx_nloc;
+    if nl == 0 {
+        fail_at(1, 0);
+    }
+    tx_nloc = nl - 1;
+    return tx_new(3, 102, tx_t[a], xa, ka);
+}
+
 // Sethi-Ullman: the registers node n needs.
 @rec(T0_DEPTH256) fn tx_need(dep: u64, n: u64) -> u64 {
     if dep == 0 || n >= TX_N {
@@ -8977,7 +9024,7 @@ var tx_keep: u64;
         if r >= TX_N {
             fail_at(1, 0);
         }
-        if tx_opnd(r) == 0 && !(tx_v[n] == P_SHL || tx_v[n] == P_SHR) {
+        if tx_opnd(r) == 0 && !(tx_v[n] == P_SHL || tx_v[n] == P_SHR || tx_v[n] == 102) {
             b = tx_need(dep - 1, r);
         }
         if a > TX_N || b > TX_N {
@@ -9085,13 +9132,15 @@ var tx_keep: u64;
     if n >= TX_N || r >= 16 {
         fail_at(1, 0);
     }
-    if op == P_SHL || op == P_SHR {
+    if op == P_SHL || op == P_SHR || op == 102 {
         asm_rex(1, 0, r);
         asm_byte(0xc1);
         if op == P_SHL {
             asm_byte(0xe0 | (r & 7));
-        } else {
+        } else if op == P_SHR {
             asm_byte(0xe8 | (r & 7));
+        } else {
+            asm_byte(0xc0 | (r & 7));
         }
         asm_byte(tx_v[n] & 63);
         return 0;
@@ -9220,7 +9269,7 @@ var tx_keep: u64;
     if l >= TX_N || rt >= TX_N {
         fail_at(1, 0);
     }
-    if tx_opnd(rt) || op == P_SHL || op == P_SHR {
+    if tx_opnd(rt) || op == P_SHL || op == P_SHR || op == 102 {
         tx_gen(dep - 1, l, r, m);
         tx_apply(op, tx_pf[n], r, rt, 16);
         return 0;
