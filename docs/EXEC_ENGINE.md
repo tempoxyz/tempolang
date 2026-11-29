@@ -164,6 +164,8 @@ Moving the expiry out of the cell halves the table (128 to 64 MiB) and cuts the 
 
 **Balance columns** (xe_sys.sh bal, tl, u128 cells of 16 B, three cells read-modify-write per transfer): with hot senders (20,000 accounts of 16M), pf 8: 16.8 ns hugetlb vs 23.0 ns 4 KiB. Uniform over 16M accounts, pf 8: 62.6 vs 65.9.
 
+**Static instruction budgets** (@insns, tl0c/cost.tl; today's static bound, ratcheted down from here): `xai_find` 247 and `xai_insert` 299 instructions, `xai_find_many` 88,850 per 256 addresses (~347 each: the prefetch and the lookup both hash the home), with the probe itself priced `@cost(200)` (its static bound is the 4,096-cell stop; at load <= 0.5 a lookup reads 1.44 cells, ~180 instructions). The fault meter is `xm_fault_begin` 55 + `xm_fault_end` 98 + `xo_faults` 50 per block. A bound can differ between the builds that link a function, so each budget is the largest over them (the xe test builds and the STATE_FILES=xe node). Targets: a probe at 80-100 (cost model), so `xai_find` ~120 and a batch ~150 per address with the home hashed once.
+
 ### What this means for the budget
 
 - At 100k tx/s the kernel's state is 0.4-0.8 DRAM lines per transaction on one core (8 B seen cells). Any stage that touches a cell a second time on another core adds a line transfer per touch, so cells are touched once per block by their owner shard and handed on by kid in the write set (xe_state_iface.md).

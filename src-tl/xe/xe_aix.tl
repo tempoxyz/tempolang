@@ -81,7 +81,7 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 }
 
 // Cell i (masked by the capacity).
-@trusted("xai_t is 0 or xm_at(XM_R_AIX, XAI_CE * xai_cap) (set once in xai_init, xai_cap a power of two set once in xai_plan); i is masked by xai_cap - 1, so the 32-byte cell lies inside the region; halts on 0") @span(return, XAI_CE) fn xai_cell(i: u64) -> u64 {
+@insns(31) @trusted("xai_t is 0 or xm_at(XM_R_AIX, XAI_CE * xai_cap) (set once in xai_init, xai_cap a power of two set once in xai_plan); i is masked by xai_cap - 1, so the 32-byte cell lies inside the region; halts on 0") @span(return, XAI_CE) fn xai_cell(i: u64) -> u64 {
     if xai_t == 0 || xai_cap == 0 {
         exit(XAI_HALT);
     }
@@ -90,14 +90,14 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 
 // The home cell of the address at a: a keyed hash of its three words
 // (bytes 0..8, 8..16, 12..20).
-@total @span(a, 20) fn xai_home(a: u64) -> u64 {
+@insns(68) @total @span(a, 20) fn xai_home(a: u64) -> u64 {
     let h = xai_mix(load64(a) ^ xai_k0);
     h = xai_mix(h ^ load64(a + 8) ^ xai_k1);
     h = xai_mix(h ^ load64(a + 12) ^ xai_k2);
     return h;
 }
 
-@total @span(a, 20, c, XAI_CE) fn xai_eq(a: u64, c: u64) -> u64 {
+@insns(46) @total @span(a, 20, c, XAI_CE) fn xai_eq(a: u64, c: u64) -> u64 {
     if load64(c) != load64(a) || load64(c + 8) != load64(a + 8) || load64(c + 12) != load64(a + 12) {
         return 0;
     }
@@ -105,7 +105,7 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 }
 
 // Prefetch the home line of the address at a.
-@total @span(a, 20) fn xai_pf(a: u64) -> u64 {
+@insns(110) @total @span(a, 20) fn xai_pf(a: u64) -> u64 {
     if xai_t != 0 {
         prefetch(xai_cell(xai_home(a)));
     }
@@ -114,7 +114,12 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 
 // The cell holding the address at a, or the empty cell ending its probe:
 // the cell's number (unmasked count from the home is not kept).
-@total @span(a, 20) fn xai_slot(a: u64) -> u64 {
+// Priced per call (its static bound is the XAI_PMAX-cell stop, 319,590):
+// the keyed home (68) plus ~78 per cell read; at load <= 0.5 a lookup reads
+// 1.44 cells on average (tests/xe_aix, ground addresses included), ~180.
+// Cost-model target for a probe: 80-100 (an unkeyed home and the cell
+// checks folded would get there).
+@cost(200, "keyed home 68 + 78 per cell; linear probing at load <= 0.5 reads 1.44 cells per lookup on average (tests/xe_aix, ground addresses included); a probe past XAI_PMAX cells halts") @total @span(a, 20) fn xai_slot(a: u64) -> u64 {
     let i = xai_home(a);
     let n = 0;
     while n < XAI_PMAX fuel XAI_PMAX {
@@ -134,7 +139,8 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 }
 
 // The index of the address at a, or XAI_NONE.
-@total @span(a, 20) fn xai_find(a: u64) -> u64 {
+// Budget: today's static bound; target ~120 with a probe at 100.
+@insns(247) @total @span(a, 20) fn xai_find(a: u64) -> u64 {
     let c = xai_cell(xai_slot(a));
     let v = load64(c + 24);
     if v == 0 {
@@ -145,7 +151,7 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 
 // The index of the address at a, assigned (the next free) when new; or
 // XAI_NONE when it is new and maxa accounts are assigned. The writer only.
-@total @span(a, 20) fn xai_insert(a: u64) -> u64 {
+@insns(299) @total @span(a, 20) fn xai_insert(a: u64) -> u64 {
     let c = xai_cell(xai_slot(a));
     let v = load64(c + 24);
     if v != 0 {
@@ -166,7 +172,10 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 // The n addresses at as (20 bytes each, n <= XAI_B): their indexes (or
 // XAI_NONE) into out (8 bytes each), the home lines prefetched XAI_PF
 // lookups ahead.
-@total @span(as, XAI_BA, out, XAI_BO) @pre(n <= XAI_B) fn xai_find_many(as: u64, n: u64, out: u64) -> u64 {
+// Budget: ~347 per address today (the prefetch hashes the home, the
+// lookup hashes it again: 68 twice); target ~150 per address with the home
+// computed once per batch and a probe at 100.
+@insns(88850) @total @span(as, XAI_BA, out, XAI_BO) @pre(n <= XAI_B) fn xai_find_many(as: u64, n: u64, out: u64) -> u64 {
     let j = 0;
     while j < XAI_PF && j < n fuel XAI_PF {
         xai_pf(as + 20 * j);
@@ -185,7 +194,7 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
 
 // As xai_find_many, assigning new addresses their indexes in order. The
 // writer only. How many were XAI_NONE (the index full).
-@total @span(as, XAI_BA, out, XAI_BO) @pre(n <= XAI_B) fn xai_insert_many(as: u64, n: u64, out: u64) -> u64 {
+@insns(102163) @total @span(as, XAI_BA, out, XAI_BO) @pre(n <= XAI_B) fn xai_insert_many(as: u64, n: u64, out: u64) -> u64 {
     let j = 0;
     while j < XAI_PF && j < n fuel XAI_PF {
         xai_pf(as + 20 * j);
