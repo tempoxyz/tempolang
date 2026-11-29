@@ -13,9 +13,9 @@ site 51 kind 2
 site 53 kind 3
 site 53 kind 14
 summary fns 6 bounded 6 recursive 0 unbounded 0 bound_attr 0 total_attr 2 traps 20 unproven 8 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 0 inferred 0 dropped 0
-insns words line 13 ins 21 + 5 * n / 4 budget 40 + 10 * n cycles 8 + 1 * n / 2 top loop line 16 10485760
-insns blocks line 25 ins 22 + 11 * n / 16 budget 40 + 12 * n cycles 8 + 1 * n / 4 top loop line 28 11534336
-insns tail line 37 ins 24 + 8 * n budget 40 + 12 * n cycles 10 + 3 * n
-insns back line 50 ins 26 + 11 * n budget 40 + 12 * n cycles 10 + 4 * n
-insns all line 61 ins 503 budget 3000 cycles 176 top loop line 41 160, loop line 53 160, loop line 16 80
+insns words line 13 ins 19 + 5 * n / 4 budget 40 + 10 * n cycles 7 + 1 * n / 2 top loop line 16 10485760
+insns blocks line 25 ins 20 + 11 * n / 16 budget 40 + 12 * n cycles 7 + 1 * n / 4 top loop line 28 11534336
+insns tail line 37 ins 22 + 8 * n budget 40 + 12 * n cycles 9 + 3 * n
+insns back line 50 ins 24 + 11 * n budget 40 + 12 * n cycles 9 + 4 * n
+insns all line 61 ins 501 budget 3000 cycles 175 top loop line 41 160, loop line 53 160, loop line 16 80
 insns budgets 5 over 0 unbounded 0 cost_assumed 0

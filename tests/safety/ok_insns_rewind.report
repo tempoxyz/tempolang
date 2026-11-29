@@ -13,11 +13,11 @@ fn s_four2 line 101 cost 7 traps 2 unproven 0 raw 0 @total
 fn s_and line 109 cost 18 traps 1 unproven 0 raw 0 @total
 summary fns 13 bounded 13 recursive 0 unbounded 0 bound_attr 0 total_attr 13 traps 19 unproven 0 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 0 inferred 0 dropped 0
 region: 1 raw sites and 1 additions proven, 3 call sites checked, 1 functions with requirements, 1 of 1 span arguments proven
-insns s_put line 65 ins 22 budget 22 cycles 8
-insns s_pick line 72 ins 14 budget 14 cycles 6
-insns s_lt line 78 ins 15 budget 15 cycles 6
-insns s_seven line 86 ins 14 budget 14 cycles 6
-insns s_four line 93 ins 14 budget 14 cycles 7
-insns s_four2 line 101 ins 14 budget 14 cycles 6
-insns s_and line 109 ins 22 budget 22 cycles 9
+insns s_put line 65 ins 20 budget 22 cycles 8
+insns s_pick line 72 ins 12 budget 14 cycles 5
+insns s_lt line 78 ins 13 budget 15 cycles 6
+insns s_seven line 86 ins 12 budget 14 cycles 5
+insns s_four line 93 ins 12 budget 14 cycles 6
+insns s_four2 line 101 ins 12 budget 14 cycles 5
+insns s_and line 109 ins 20 budget 22 cycles 8
 insns budgets 7 over 0 unbounded 0 cost_assumed 0
