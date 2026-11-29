@@ -266,3 +266,21 @@ What the root costs at 100k tx/s: ~6-7 us/tx of worker CPU at 2.9 GHz (about 0.6
 
 The sealer's roots (xe_seal) have no box number yet: on a 4-vCPU dev VM they ran 1.1-1.4 us/tx at the public mix's 55% transferWithMemo (2.6-3.7 for the node's path on the same inputs), about twice their keccak floor; the next cut is the two tries on two cores.
 
+## Intake, admission and the node (ADMIT)
+
+Scoreboard (docs/REAL_STATE.md, "xe milestone: the in-memory xe node under load.sh at the scoreboard's 24G"): xe
+45,322 tx/s median (N=3, 8ca14e00) against the in-memory node's 34,771 (36c6148c; at 8ca14e00 the full node is OOM-killed
+at 24G), load.sh tip20 at 150k offered, bloat1gf, CPUS=0-7, MEM_CAP=24G.
+
+| Stage, per tx (bench box) | Today's node | xe | Where |
+|---|---|---|---|
+| front end: HTTP, JSON, hex, RLP, answer | ~4.4 us | 1.16 us | xe_fe.tl (decode once into XR) |
+| the four keccaks (tx hash, signing hash, replay, seen) | ~1.69 us | 0.44 us (8-way) | xe_fe.tl |
+| sender recovery (8-lane IFMA, batch 256) | 7.3 us | 7.3 us | crypto |
+| admission | 1.79 us (+ the mempool process's decode, pool, mirror) | 0.20 us (batch), fin 0.04 | xe_adm.tl |
+| selection on the leader | 1.6-1.9 us | ~0.01 us | xe_pipe.tl (a ring pop) |
+| processes holding the state | 2 (validator + mempool mirror) | 1 | xe_in.tl (no mempool process) |
+
+Open: admission in a process of its own reading only xe's arenas (today it runs between the leader's steps, so a
+single sender pipe's answers wait up to a build: W8 measured ~34.2k vs ~41.2k offered on one pipe at 50k);
+front-worker syscalls (~10 us/tx of kernel for the loopback answer).
