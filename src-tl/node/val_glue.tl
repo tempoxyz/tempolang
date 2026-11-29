@@ -497,6 +497,7 @@ var vg_m_bt: [u8; 88] = " built txs/blocks/retry/empty/skip/early/cut/fee/expire
             na_enum(vg_n_co_fork);
         }
     }
+    vg_bp_stats();
     if imp_px_w != 0 {
         na_eputs(vg_m_px, 32);
         na_enum(imp_px_blocks);
@@ -1428,6 +1429,8 @@ fn node_start(gen: u64) -> u64 {
             if vg_st_ms == 0 {
                 vg_st_ms = VG_BUILD_MS;
             }
+        } else if tag == 'I' {
+            vg_bp = vg_bp_mode(get_dec());
         } else if tag == 'D' {
             vg_devp2p_line();
         } else if tag == 'J' || tag == 'Q' || tag == 'X' || tag == 'Y' {
@@ -1814,6 +1817,9 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
 }
 
 @span(p, n) fn node_tx_in(p: u64, n: u64) -> u64 {
+    if n >= 2 && load8(p) == BP_TAG && load8(p + 1) == BP_VER {
+        return vg_bp_in(p, n);
+    }
     if n >= 2 && load8(p) == VG_ST_TAG && (load8(p + 1) == 1 || load8(p + 1) == 2) {
         return vg_st_in(p, n);
     }
@@ -2668,6 +2674,783 @@ fn vg_st_try() -> u64 {
     return 0;
 }
 
+// --- block parts (TL_BP: channel 6, tempolang peers only; net/bparts.tl) ----------
+//
+// Streamed execution's transport: a leader's block goes to its gossip peers
+// (the "G" lines: tempolang validators only, as tempo and zempo drop channel
+// 6) as parts, each its own channel 6 message (net/bparts.tl has the
+// format): part 0 the env (everything before the first transaction:
+// epoch, view, parent view, parent digest, number, timestamp, gas limit,
+// base fee, fee recipient, extra data, the consensus context's leader key)
+// and a first batch, then batches of BP_TXS transactions or BP_BYTES bytes,
+// whichever comes first, in execution order; the final part carries the
+// header digest of the channel 3 proposal to come and the transaction
+// count. Channel 3's block is unchanged.
+//
+// The node input's "I <mode>" (scripts/harness/tempo writes it from TL_BP):
+//   0 / no line  off: nothing is sent, received parts are only counted
+//   1  the proposer's build emits parts as it executes (node/propose.tl
+//      calls vg_bp_open, vg_bp_emit or vg_bp_put per executed batch,
+//      vg_bp_close with the sealed block's digest, vg_bp_abort on a cut or
+//      a build that is thrown away), on the validator's own thread only
+//   2  test: node_propose sends its finished block's parts right after the
+//      build, before the channel 3 broadcast, and the receiver checks that
+//      the parts' transactions, env and digest equal the channel 3 block's
+//      ("bp match/mismatch")
+// The receiver (any mode but 0) takes parts only from the view's leader,
+// strictly in order (net/bparts.tl bp_seq): a gap, a duplicate or a part
+// out of order, a non-leader's, a malformed one or BP_TMO_MS without a part
+// aborts the stream at once (vgb_sx_abort); one stream at a time, a newer
+// view's part 0 aborts an older one. When the view's channel 3 block
+// arrives (node_block), a stream that ended with its digest is a hit, else
+// a miss (an open stream is aborted: BP_R_BLOCK). With TL_RX3=1 each block
+// whose stream ended prints "node: bp rx3 view=<v> p0_us=<us> fin_us=<us>
+// hit=<0|1>": from part 0's arrival and from the final part's to the
+// block's (its record read whole, net/peers.tl np_rx3_done).
+const VG_BP_SCAP = 2097152;      // a part going out: a batch, one more large transaction, the env
+const VG_BP_RCAP = 9437184;      // the stream's transactions kept (TL_BP=2): a block's 8 MiB and their lengths
+const VG_BP_ECAP = 65668;        // BP_ENV + BP_XMAX
+var vg_bp: u64;                  // the mode
+var vg_bp_pid: u64;              // the validator's process (parts leave only from it)
+var vga_bp_tx: [u8; VG_BP_SCAP];
+var vga_bp_env: [u8; 136];       // the stream going out: its env record (BP_ENV)
+var vga_bp_sx: [u8; 65536];      // and extra data (BP_XMAX)
+var vg_bp_xn: u64;
+var vg_bp_son: u64;              // 1: a stream is going out
+var vg_bp_sep: u64;              // its epoch and view
+var vg_bp_sv: u64;
+var vg_bp_si: u64;               // the part being filled: its index,
+var vg_bp_so: u64;               // where its next record goes,
+var vg_bp_sk: u64;               // its transactions and
+var vg_bp_sb: u64;               // their bytes
+var vg_bp_stot: u64;             // the stream's transactions so far
+var vga_bp_z32: [u8; 32];        // no digest (a part that is not final)
+var vga_bp_k32: [u8; 32];        // the view leader's key
+var vga_bp_renv: [u8; VG_BP_ECAP];   // the stream received: its env record and extra data
+var vg_bp_renvn: u64;
+var vga_bp_rx: [u8; VG_BP_RCAP]; // TL_BP=2: its transactions' records as received
+var vg_bp_rxn: u64;
+var vg_bp_rxk: u64;
+var vg_bp_rxbad: u64;            // 1: they did not fit
+var vg_bp_t0: u64;               // part 0's arrival (us)
+var vg_bp_tf: u64;               // the final part's
+var vg_bp_cv: u64;               // the last view whose channel 3 block was counted, + 1
+var vga_bp_penv: [u8; 136];      // vgb_bp_parse: the block's env record,
+var vg_bp_pep: u64;              // its consensus context's epoch and view,
+var vg_bp_pv: u64;
+var vg_bp_pxo: u64;              // its extra data (offset, length) and
+var vg_bp_pxn: u64;
+var vg_bp_pto: u64;              // its transaction list's payload (offsets)
+var vg_bp_pte: u64;
+var vg_n_bp_sent: u64;           // parts sent
+var vg_n_bp_sbytes: u64;         // their bytes (once, not per peer)
+var vg_n_bp_in: u64;             // parts received
+var vg_n_bp_end: u64;            // streams ended (final part placed)
+var vg_n_bp_hit: u64;            // channel 3 blocks whose stream ended with their digest
+var vg_n_bp_miss: u64;           // ... with none
+var vg_n_bp_match: u64;          // TL_BP=2: ended streams equal to their block
+var vg_n_bp_mism: u64;           // ... not
+var vg_n_bp_drop: u64;           // parts dropped (stale, or bad with no stream open)
+var vg_n_bp_ab: [u64; 10];       // streams aborted, by reason (net/bparts.tl BP_R_*)
+var vg_m_bp: [u8; 72] = " bp sent/bytes/in/end/hit/miss/match/mismatch/drop ";
+var vg_m_bpa: [u8; 80] = " bp aborts malformed/leader/order/timeout/newer/peer/count/block/verify ";
+var vg_m_bpr: [u8; 24] = "node: bp rx3 view=";
+var vg_m_bpr0: [u8; 8] = " p0_us=";
+var vg_m_bprf: [u8; 8] = " fin_us=";
+var vg_m_bprh: [u8; 8] = " hit=";
+
+// "I <mode>": 0, 1 or 2 (anything else is off).
+@total fn vg_bp_mode(m: u64) -> u64 {
+    vg_bp_pid = nd_getpid();
+    if m > 2 {
+        return 0;
+    }
+    return m;
+}
+
+// The stats line's block-parts fields.
+fn vg_bp_stats() -> u64 {
+    if vg_bp == 0 && vg_n_bp_in == 0 {
+        return 0;
+    }
+    na_eputs(bufaddr(vg_m_bp), 52);
+    na_enum(vg_n_bp_sent);
+    na_eput(47);
+    na_enum(vg_n_bp_sbytes);
+    na_eput(47);
+    na_enum(vg_n_bp_in);
+    na_eput(47);
+    na_enum(vg_n_bp_end);
+    na_eput(47);
+    na_enum(vg_n_bp_hit);
+    na_eput(47);
+    na_enum(vg_n_bp_miss);
+    na_eput(47);
+    na_enum(vg_n_bp_match);
+    na_eput(47);
+    na_enum(vg_n_bp_mism);
+    na_eput(47);
+    na_enum(vg_n_bp_drop);
+    na_eputs(bufaddr(vg_m_bpa), 72);
+    let r = 1;
+    while r < BP_NR fuel BP_NR {
+        if r > 1 {
+            na_eput(47);
+        }
+        na_enum(vg_n_bp_ab[r]);
+        r = r + 1;
+    }
+    return 0;
+}
+
+// ---- sending ----
+
+// A stream going out for view (epoch), its env record and extra data
+// (vg_bp_xn bytes) in place: part 0 starts filling. A stream still going
+// out is aborted first.
+fn vgb_bp_start(epoch: u64, view: u64) -> u64 {
+    if vg_bp_son == 1 {
+        vg_bp_abort();
+    }
+    if vg_bp_xn > BP_XMAX {
+        return 0;
+    }
+    vg_bp_son = 1;
+    vg_bp_sep = epoch;
+    vg_bp_sv = view;
+    vg_bp_si = 0;
+    vg_bp_so = bp_tx_at(0, vg_bp_xn);
+    vg_bp_sk = 0;
+    vg_bp_sb = 0;
+    vg_bp_stot = 0;
+    return 1;
+}
+
+// Sends the part being filled (final: with digest d and the stream's
+// count) to the gossip peers; 1 sent.
+@span(d, 32) fn vgb_bp_flush(fin: u64, d: u64) -> u64 {
+    let fl = 0;
+    if fin == 1 {
+        fl = BP_F_FINAL;
+    }
+    let xn = vg_bp_xn;
+    if xn > BP_XMAX {
+        return 0;
+    }
+    let b = bufaddr(vga_bp_tx);
+    let n = bp_put_part(b, VG_BP_SCAP, vg_bp_so, fl, vg_bp_sep, vg_bp_sv, vg_bp_si, bufaddr(vga_bp_env), bufaddr(vga_bp_sx), xn, vg_bp_sk, d, vg_bp_stot);
+    if n == 0 || n > VG_BP_SCAP {
+        return 0;
+    }
+    vg_gossip_send(mem_sl(b, VG_BP_SCAP, 0, n), n);
+    vg_n_bp_sent = wadd(vg_n_bp_sent, 1);
+    vg_n_bp_sbytes = wadd(vg_n_bp_sbytes, n);
+    vg_bp_si = wadd(vg_bp_si, 1);
+    vg_bp_so = bp_tx_at(1, 0);
+    vg_bp_sk = 0;
+    vg_bp_sb = 0;
+    return 1;
+}
+
+// Appends one executed transaction (raw bytes t, m of them: a typed one's
+// type byte and payload, a legacy one's RLP list) to the stream going out,
+// sending the part first when it holds BP_TXS transactions or this one
+// would take it past BP_BYTES. 1 appended; 0 none going out, or the stream
+// was aborted (a transaction that fits no part).
+fn vg_bp_put(t: u64, m: u64) -> u64 {
+    if vg_bp_son == 0 {
+        return 0;
+    }
+    if vg_bp_sk >= BP_TXS || (vg_bp_sk > 0 && wadd(vg_bp_sb, m) > BP_BYTES) {
+        if vgb_bp_flush(0, bufaddr(vga_bp_z32)) == 0 {
+            vg_bp_abort();
+            return 0;
+        }
+    }
+    let o = vg_bp_so;
+    if m == 0 || t == 0 || o > VG_BP_SCAP {
+        vg_bp_abort();
+        return 0;
+    }
+    let r = VG_BP_SCAP - o;
+    if r < BP_FIN + 8 || m > r - (BP_FIN + 8) {
+        vg_bp_abort();
+        return 0;
+    }
+    let b = bufaddr(vga_bp_tx);
+    store64(mem_sl(b, VG_BP_SCAP, o, 8), m);
+    mem_copy(mem_sl(b, VG_BP_SCAP, o + 8, m), t, m);
+    vg_bp_so = o + 8 + m;
+    vg_bp_sk = wadd(vg_bp_sk, 1);
+    vg_bp_sb = wadd(vg_bp_sb, m);
+    vg_bp_stot = wadd(vg_bp_stot, 1);
+    return 1;
+}
+
+// TL_BP=1, the build's hooks (node/propose.tl, on the validator's own
+// thread: a forked build child must not send, as the peers' sealed streams
+// are this process's):
+//   vg_bp_open(view, ts_ms)  before the first transaction executes, once the
+//     build's parent is loaded (imp_p_*) and the glue set its context
+//     (vt_ctx_*, vt_fee_recipient, vt_extra): the env as pr_block writes
+//     the header (number imp_p_number + 1, timestamp ts_ms, gas limit
+//     imp_p_gas_limit, base fee imp_next_base_fee(ts_ms / 1000)). 1 opened.
+//   vg_bp_emit(k0, k1)  pr_sel[k0..k1) executed (in that order); those
+//     the build left out (imp_skip[k] = 1) are not sent.
+//   vg_bp_put(t, m)  one executed transaction's raw bytes, instead.
+//   vg_bp_close(digest)  the block sealed with exactly what was emitted.
+//   vg_bp_abort()  the build cut or threw away what was emitted (a rebuild
+//     opens a new stream; the peers drop the old one on its abort part).
+fn vg_bp_open(view: u64, ts_ms: u64) -> u64 {
+    if vg_bp != 1 || vg_inrun == 0 || nd_getpid() != vg_bp_pid {
+        return 0;
+    }
+    let xn = vt_extra_n;
+    if xn > BP_XMAX || vt_fee_recipient == 0 || imp_p_hash == 0 || (xn > 0 && vt_extra == 0) {
+        return 0;
+    }
+    let env = bufaddr(vga_bp_env);
+    store64(env, vt_ctx_pview);
+    store64(env + 8, wadd(imp_p_number, 1));
+    store64(env + 16, ts_ms);
+    store64(env + 24, imp_p_gas_limit);
+    store64(env + 32, imp_next_base_fee(ts_ms / 1000));
+    mem_copy(env + 40, imp_p_hash, 32);
+    mem_copy(env + 72, bufaddr(vt_ctx_leader), 32);
+    mem_copy(env + 104, vt_fee_recipient, 20);
+    store64(env + 124, xn);
+    if xn > 0 {
+        mem_copy(mem_sl(bufaddr(vga_bp_sx), BP_XMAX, 0, xn), vt_extra, xn);
+    }
+    vg_bp_xn = xn;
+    return vgb_bp_start(vt_ctx_epoch, view);
+}
+
+fn vg_bp_emit(k0: u64, k1: u64) -> u64 {
+    if vg_bp_son == 0 {
+        return 0;
+    }
+    let k = k0;
+    while k < k1 && k < pr_nsel && k < PR_MAXTX fuel PR_MAXTX {
+        let s = pr_sel[k];
+        let left = 0;
+        if imp_n_skip > 0 && k < IMP_MAX_TX && load8(imp_skip_m() + k) == 1 {
+            left = 1;
+        }
+        if left == 0 && s < MP_N {
+            if vg_bp_put(mp_raw[s], mp_len[s]) == 0 {
+                return 0;
+            }
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
+@span(d, 32) fn vg_bp_close(d: u64) -> u64 {
+    if vg_bp_son == 0 {
+        return 0;
+    }
+    let r = vgb_bp_flush(1, d);
+    vg_bp_son = 0;
+    return r;
+}
+
+fn vg_bp_abort() -> u64 {
+    if vg_bp_son == 0 {
+        return 0;
+    }
+    vg_bp_son = 0;
+    if vg_bp_si == 0 {
+        return 0;                    // nothing went out
+    }
+    let b = bufaddr(vga_bp_tx);
+    let n = bp_put_abort(b, VG_BP_SCAP, vg_bp_sep, vg_bp_sv, vg_bp_si);
+    vg_gossip_send(mem_sl(b, VG_BP_SCAP, 0, n), n);
+    vg_n_bp_sent = wadd(vg_n_bp_sent, 1);
+    vg_n_bp_sbytes = wadd(vg_n_bp_sbytes, n);
+    return 1;
+}
+
+// The block b (n bytes, channel 3's RLP) into vga_bp_penv and vg_bp_p*: its
+// env record as part 0 carries it, its consensus context's epoch and view,
+// its extra data and its transaction list. 1 ok, 0 not a block with a
+// consensus context.
+@span(b, n) fn vgb_bp_parse(b: u64, n: u64) -> u64 {
+    let lim = b + n;
+    if rlp_list(b, lim) != 0 {
+        return 0;
+    }
+    let bl = rd_end;
+    let hs = rd_off;
+    if rlp_list(hs, bl) != 0 {
+        return 0;
+    }
+    let he = rd_end;
+    let p = rd_off;
+    // the general and shared gas limits, the timestamp's milliseconds
+    if rlp_uint(p, he, 32) != 0 {
+        return 0;
+    }
+    p = rd_end;
+    if rlp_uint(p, he, 32) != 0 {
+        return 0;
+    }
+    p = rd_end;
+    if rlp_u64(p, he) != 0 {
+        return 0;
+    }
+    let ms = rd_val;
+    p = rd_end;
+    if rlp_list(p, he) != 0 {
+        return 0;
+    }
+    let ie = rd_end;
+    let q = rd_off;
+    let env = bufaddr(vga_bp_penv);
+    if rlp_fixed(q, ie, 32) != 0 {
+        return 0;
+    }
+    mem_copy(env + 40, rd_off, 32);           // parent
+    q = rd_end;
+    if rlp_fixed(q, ie, 32) != 0 {
+        return 0;
+    }
+    q = rd_end;                               // ommers hash
+    if rlp_fixed(q, ie, 20) != 0 {
+        return 0;
+    }
+    mem_copy(env + 104, rd_off, 20);          // fee recipient
+    q = rd_end;
+    let f = 0;
+    while f < 3 fuel 3 {                      // state, transactions, receipts roots
+        if rlp_fixed(q, ie, 32) != 0 {
+            return 0;
+        }
+        q = rd_end;
+        f = f + 1;
+    }
+    if rlp_fixed(q, ie, 256) != 0 {
+        return 0;
+    }
+    q = rd_end;                               // logs bloom
+    if rlp_uint(q, ie, 32) != 0 {
+        return 0;
+    }
+    q = rd_end;                               // difficulty
+    if rlp_u64(q, ie) != 0 {
+        return 0;
+    }
+    store64(env + 8, rd_val);                 // number
+    q = rd_end;
+    if rlp_u64(q, ie) != 0 {
+        return 0;
+    }
+    store64(env + 24, rd_val);                // gas limit
+    q = rd_end;
+    if rlp_u64(q, ie) != 0 {
+        return 0;
+    }
+    q = rd_end;                               // gas used
+    if rlp_u64(q, ie) != 0 {
+        return 0;
+    }
+    store64(env + 16, wadd(wmul(rd_val, 1000), ms));   // timestamp (ms)
+    q = rd_end;
+    if rlp_str(q, ie) != 0 || rd_len > BP_XMAX || rd_off < b {
+        return 0;
+    }
+    vg_bp_pxo = rd_off - b;                   // extra data
+    vg_bp_pxn = rd_len;
+    store64(env + 124, rd_len);
+    q = rd_end;
+    if rlp_fixed(q, ie, 32) != 0 {
+        return 0;
+    }
+    q = rd_end;                               // mix hash
+    if rlp_fixed(q, ie, 8) != 0 {
+        return 0;
+    }
+    q = rd_end;                               // nonce
+    if rlp_u64(q, ie) != 0 {
+        return 0;
+    }
+    store64(env + 32, rd_val);                // base fee
+    // the consensus context: epoch, view, parent view, leader
+    if rlp_list(ie, he) != 0 {
+        return 0;
+    }
+    let ce = rd_end;
+    let c = rd_off;
+    if rlp_u64(c, ce) != 0 {
+        return 0;
+    }
+    vg_bp_pep = rd_val;
+    c = rd_end;
+    if rlp_u64(c, ce) != 0 {
+        return 0;
+    }
+    vg_bp_pv = rd_val;
+    c = rd_end;
+    if rlp_u64(c, ce) != 0 {
+        return 0;
+    }
+    store64(env, rd_val);                     // parent view
+    c = rd_end;
+    if rlp_fixed(c, ce, 32) != 0 {
+        return 0;
+    }
+    mem_copy(env + 72, rd_off, 32);           // leader
+    // the transactions
+    if rlp_list(he, bl) != 0 {
+        return 0;
+    }
+    let to = rd_off;
+    let te = rd_end;
+    if to < b || te < b || te < to {
+        return 0;
+    }
+    vg_bp_pto = to - b;
+    vg_bp_pte = te - b;
+    return 1;
+}
+
+// The transaction item at offset q of block b (n bytes) whose list ends at
+// offset e: its raw bytes at offset vg_bp_it, vg_bp_itn of them (a legacy
+// one's whole RLP list, a typed one's string payload). The next item's
+// offset, or 0 when it is malformed.
+var vg_bp_it: u64;
+var vg_bp_itn: u64;
+@span(b, n) fn vgb_bp_item(b: u64, n: u64, q: u64, e: u64) -> u64 {
+    if e > n || q >= e {
+        return 0;
+    }
+    let bq = b + q;
+    let be = b + e;
+    if rlp_hdr(bq, be) != 0 {
+        return 0;
+    }
+    let ro = rd_off;
+    let re = rd_end;
+    if ro < b || re < b || ro < bq || re <= bq || re > be || ro > re {
+        return 0;
+    }
+    let next = re - b;
+    if next <= q {
+        return 0;
+    }
+    if rd_list == 1 {
+        vg_bp_it = q;
+        vg_bp_itn = next - q;
+    } else {
+        vg_bp_it = ro - b;
+        vg_bp_itn = re - ro;
+    }
+    return next;
+}
+
+// TL_BP=2: the finished block b (n bytes, digest d) sent as parts.
+@span(d, 32, b, n) fn vg_bp_send_blk(d: u64, b: u64, n: u64) -> u64 {
+    if vg_bp != 2 || vgb_bp_parse(b, n) == 0 {
+        return 0;
+    }
+    let xn = vg_bp_pxn;
+    if xn > BP_XMAX {
+        return 0;
+    }
+    mem_copy(bufaddr(vga_bp_env), bufaddr(vga_bp_penv), BP_ENV);
+    if xn > 0 {
+        mem_copy(mem_sl(bufaddr(vga_bp_sx), BP_XMAX, 0, xn), mem_sl(b, n, vg_bp_pxo, xn), xn);
+    }
+    vg_bp_xn = xn;
+    let to = vg_bp_pto;
+    let te = vg_bp_pte;
+    if te > n || to > te {
+        return 0;
+    }
+    if vgb_bp_start(vg_bp_pep, vg_bp_pv) == 0 {
+        return 0;
+    }
+    let q = to;
+    let i = 0;
+    while q < te && i < PR_MAXTX fuel PR_MAXTX {
+        let nx = vgb_bp_item(b, n, q, te);
+        let it = vg_bp_it;
+        let m = vg_bp_itn;
+        if nx == 0 || it > n || m > n - it {
+            return vg_bp_abort();
+        }
+        if vg_bp_put(mem_sl(b, n, it, m), m) == 0 {
+            return 0;
+        }
+        q = nx;
+        i = i + 1;
+    }
+    return vg_bp_close(d);
+}
+
+// ---- receiving ----
+
+// The streamed verify's seam: W7's vt_sx_begin / vt_sx_txs / vt_sx_end /
+// vt_sx_abort (the verify in a forked child) go here. Today they count and
+// record; with TL_BP=2 vg_bp_blk compares what they recorded with the
+// channel 3 block.
+//   vgb_sx_begin(epoch, view, env, envn)  a stream of view opened: env is
+//     part 0's env record (BP_ENV bytes, net/bparts.tl's layout: parent
+//     view, number, timestamp ms, gas limit, base fee, parent digest,
+//     leader key, fee recipient, extra length) and the extra data after it
+//     (envn = BP_ENV + its length). Nothing has executed yet.
+//   vgb_sx_txs(recs, n, k)  the stream's next k transactions in execution
+//     order, as n bytes of records (u64 LE length, raw bytes). 1 go on;
+//     0 the verifier gave up (the stream is aborted, BP_R_VERIFY).
+//   vgb_sx_end(digest, total)  the final part: the header digest the
+//     channel 3 proposal will have and the stream's transaction count. The
+//     verdict (W7: 1 valid, 0 invalid, 2 pending); today 1.
+//   vgb_sx_abort(why)  the stream is gone (BP_R_*, 0 when its block came):
+//     drop its state.
+@span(env, envn) fn vgb_sx_begin(epoch: u64, view: u64, env: u64, envn: u64) -> u64 {
+    vg_bp_rxn = 0;
+    vg_bp_rxk = 0;
+    vg_bp_rxbad = 0;
+    vg_bp_renvn = 0;
+    if envn > VG_BP_ECAP {
+        return 0;
+    }
+    mem_copy(mem_sl(bufaddr(vga_bp_renv), VG_BP_ECAP, 0, envn), env, envn);
+    vg_bp_renvn = envn;
+    return 1;
+}
+
+@span(recs, n) fn vgb_sx_txs(recs: u64, n: u64, k: u64) -> u64 {
+    if vg_bp != 2 || vg_bp_rxbad == 1 {
+        return 1;
+    }
+    let o = vg_bp_rxn;
+    if o > VG_BP_RCAP || n > VG_BP_RCAP - o {
+        vg_bp_rxbad = 1;
+        return 1;
+    }
+    mem_copy(mem_sl(bufaddr(vga_bp_rx), VG_BP_RCAP, o, n), recs, n);
+    vg_bp_rxn = o + n;
+    vg_bp_rxk = wadd(vg_bp_rxk, k);
+    return 1;
+}
+
+@span(digest, 32) fn vgb_sx_end(digest: u64, total: u64) -> u64 {
+    return 1;
+}
+
+fn vgb_sx_abort(why: u64) -> u64 {
+    vg_bp_rxn = 0;
+    vg_bp_rxk = 0;
+    vg_bp_renvn = 0;
+    return 0;
+}
+
+// The stream received was aborted for reason r: counted, the seam told.
+fn vgb_bp_ab(r: u64) -> u64 {
+    if r < BP_NR {
+        vg_n_bp_ab[r] = wadd(vg_n_bp_ab[r], 1);
+    }
+    return vgb_sx_abort(r);
+}
+
+// The part bp_dec just read (p, n bytes) comes from its view's leader:
+// part 0's env names the sending peer as the leader, and when this epoch's
+// leader of the view is known (its seed came), it is that peer. 1 yes.
+@span(p, n) fn vgb_bp_lok(p: u64, n: u64) -> u64 {
+    let key = vd_keyp(np_from);
+    if bpd_idx == 0 && bpd_flags != BP_F_ABORT {
+        if n < BP_HDR + BP_ENV || mem_eq(mem_sl(p, n, BP_HDR + 72, 32), key, 32) == 0 {
+            return 0;
+        }
+    }
+    // sx_leader traps on a view whose offset overflows: none so far ahead
+    if bpd_epoch != vd_epoch || bpd_view >= 4611686018427387904 {
+        return 1;
+    }
+    let l = sx_leader(bpd_view);
+    if l == SX_NOLEADER || l >= SX_NMAX {
+        return 1;
+    }
+    if sx_participant_pk(l, bufaddr(vga_bp_k32)) != 1 {
+        return 0;
+    }
+    return mem_eq(bufaddr(vga_bp_k32), key, 32);
+}
+
+// A part (channel 6, tag BP_TAG) from peer np_from.
+@span(p, n) fn vg_bp_in(p: u64, n: u64) -> u64 {
+    vg_n_bp_in = wadd(vg_n_bp_in, 1);
+    if vg_bp == 0 {
+        return 0;
+    }
+    let e = bp_dec(p, n);
+    let lok = 0;
+    if e == 0 {
+        lok = vgb_bp_lok(p, n);
+    }
+    let a = bp_seq(p, n, e, np_from, lok, sk_now_ms());
+    if (a & BP_A_ABORT) != 0 {
+        vgb_bp_ab(bps_why);
+    }
+    if (a & (BP_A_STALE | BP_A_DROP)) != 0 {
+        vg_n_bp_drop = wadd(vg_n_bp_drop, 1);
+    }
+    if (a & BP_A_BEGIN) != 0 {
+        vg_bp_t0 = sk_now_us();
+        vg_bp_tf = 0;
+        let xn = bpd_xn;
+        if xn > BP_XMAX {
+            return 0;
+        }
+        let en = BP_ENV + xn;
+        vgb_sx_begin(bpd_epoch, bpd_view, mem_sl(p, n, BP_HDR, en), en);
+    }
+    let tn = bpd_txn;
+    let to = bpd_tx;
+    if (a & BP_A_TXS) != 0 && tn > 0 {
+        if vgb_sx_txs(mem_sl(p, n, to, tn), tn, bpd_k) == 0 {
+            bps_st = 0;
+            vgb_bp_ab(BP_R_VERIFY);
+            return 0;
+        }
+    }
+    if (a & BP_A_END) != 0 {
+        vg_bp_tf = sk_now_us();
+        vg_n_bp_end = wadd(vg_n_bp_end, 1);
+        vgb_sx_end(bufaddr(bps_dig), bps_n);
+    }
+    return a;
+}
+
+// Between messages: an open stream with no part for BP_TMO_MS is aborted.
+fn vg_bp_idle() -> u64 {
+    if vg_bp != 0 && bps_st == 1 && bp_tick(sk_now_ms()) == 1 {
+        vgb_bp_ab(BP_R_TIMEOUT);
+    }
+    return 0;
+}
+
+// TL_BP=2: the ended stream (what vgb_sx_* recorded, bps_dig) equals the
+// block b (n bytes, digest d) vgb_bp_parse just read: env record, extra
+// data, every transaction in order, digest. 1 equal.
+@span(d, 32, b, n) fn vgb_bp_same(d: u64, b: u64, n: u64) -> u64 {
+    if vg_bp_rxbad == 1 || mem_eq(bufaddr(bps_dig), d, 32) == 0 {
+        return 0;
+    }
+    let xn = vg_bp_pxn;
+    if xn > BP_XMAX || vg_bp_renvn != BP_ENV + xn {
+        return 0;
+    }
+    let re = bufaddr(vga_bp_renv);
+    if mem_eq(mem_sl(re, VG_BP_ECAP, 0, BP_ENV), bufaddr(vga_bp_penv), BP_ENV) == 0 {
+        return 0;
+    }
+    if xn > 0 && mem_eq(mem_sl(re, VG_BP_ECAP, BP_ENV, xn), mem_sl(b, n, vg_bp_pxo, xn), xn) == 0 {
+        return 0;
+    }
+    let rx = bufaddr(vga_bp_rx);
+    let rn = vg_bp_rxn;
+    if rn > VG_BP_RCAP {
+        return 0;
+    }
+    let to = vg_bp_pto;
+    let te = vg_bp_pte;
+    if te > n || to > te {
+        return 0;
+    }
+    let o = 0;
+    let q = to;
+    let i = 0;
+    while q < te && i < PR_MAXTX fuel PR_MAXTX {
+        let nx = vgb_bp_item(b, n, q, te);
+        let it = vg_bp_it;
+        let m = vg_bp_itn;
+        if nx == 0 || it > n || m > n - it || o > rn {
+            return 0;
+        }
+        let r = rn - o;
+        if r < 8 {
+            return 0;
+        }
+        let w = load64(mem_sl(rx, VG_BP_RCAP, o, 8));
+        if w != m || m > r - 8 {
+            return 0;
+        }
+        if mem_eq(mem_sl(rx, VG_BP_RCAP, o + 8, m), mem_sl(b, n, it, m), m) == 0 {
+            return 0;
+        }
+        o = o + 8 + m;
+        q = nx;
+        i = i + 1;
+    }
+    if q != te || o != rn || i != vg_bp_rxk {
+        return 0;
+    }
+    return 1;
+}
+
+// node_block's channel 3 path: the block b (n bytes, digest d) of a view
+// has arrived. A stream that ended with its digest is a hit (W7's verified
+// child's verdict is adopted here, later), else a miss; a stream still
+// open for it or an earlier view is aborted (BP_R_BLOCK).
+@span(d, 32, b, n) fn vg_bp_blk(d: u64, b: u64, n: u64) -> u64 {
+    if vg_bp == 0 || np_ch != 3 {
+        return 0;
+    }
+    let t3 = np_rx3_done;
+    if vgb_bp_parse(b, n) == 0 {
+        return 0;
+    }
+    let v = vg_bp_pv;
+    if wadd(v, 1) == vg_bp_cv {
+        return 0;
+    }
+    vg_bp_cv = wadd(v, 1);
+    if bps_st == 1 && v >= bps_view {
+        bps_st = 0;
+        vgb_bp_ab(BP_R_BLOCK);
+    }
+    if bps_st == 2 && bps_view < v {
+        bps_st = 0;                  // its block never came
+        vgb_sx_abort(BP_R_BLOCK);
+    }
+    let hit = 0;
+    if bps_st == 2 && bps_view == v && bps_epoch == vg_bp_pep {
+        if mem_eq(bufaddr(bps_dig), d, 32) == 1 {
+            hit = 1;
+        }
+        if vg_bp == 2 {
+            if vgb_bp_same(d, b, n) == 1 {
+                vg_n_bp_match = wadd(vg_n_bp_match, 1);
+            } else {
+                vg_n_bp_mism = wadd(vg_n_bp_mism, 1);
+            }
+        }
+        if vd_rx3_on == 1 {
+            na_eputs(bufaddr(vg_m_bpr), 18);
+            na_enum(v);
+            na_eputs(bufaddr(vg_m_bpr0), 7);
+            na_enum(wsub(t3, vg_bp_t0));
+            na_eputs(bufaddr(vg_m_bprf), 8);
+            na_enum(wsub(t3, vg_bp_tf));
+            na_eputs(bufaddr(vg_m_bprh), 5);
+            na_enum(hit);
+            na_eput(10);
+            na_eflush();
+        }
+        bps_st = 0;
+        vgb_sx_abort(0);
+    }
+    if hit == 1 {
+        vg_n_bp_hit = wadd(vg_n_bp_hit, 1);
+    } else {
+        vg_n_bp_miss = wadd(vg_n_bp_miss, 1);
+    }
+    return hit;
+}
+
 // --- sub-blocks (TL_SUBBLK, tl to tl only) -----------------------------------
 //
 // TL_SUBBLK=<ms> (0 or unset: off) splits a block's build among the round's
@@ -3429,6 +4212,7 @@ fn node_idle(now: u64) -> u64 {
         dw_poll(now);
     }
     vg_st_try();
+    vg_bp_idle();
     vg_sb_try();
     // the gossip batch going out, once it is VG_GB_MS old
     if vg_gbn > 2 && now >= vg_gbt && now - vg_gbt >= VG_GB_MS {
@@ -3537,6 +4321,7 @@ fn vg_spec_run() -> u64 {
 
 @span(digest, 32, bytes, len) fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
     vg_dl_run();
+    vg_bp_blk(digest, bytes, len);
     vt_node_block(digest, bytes, len);
     let s = vt_find(digest);
     if s < VT_N {
@@ -3940,6 +4725,11 @@ var vg_pa_ms: u64;
     if s >= VT_N {
         vg_prop_fail = wadd(vg_prop_fail, 1);
         return 0;
+    }
+    // TL_BP=2: the block's parts go to the tempolang peers before it
+    if vg_bp == 2 {
+        let bl = vt_len[s];
+        vg_bp_send_blk(out, vt_rawb(s, bl), bl);
     }
     // sent before the line is printed, so the line carries the send's time
     let wu = wsub(imp_now_us(), qu);

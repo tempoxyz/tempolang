@@ -79,7 +79,7 @@ done
 NC='s|^[[:space:]]*//.*$||'
 { for x in $HEAD $NODE; do sed "$NC" "$x"; printf '\n\034'; done
   for x in $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl; do sed "$NC" "$x"; printf '\n\034'; done
-  for x in $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $SNAP $S/node/vpx.tl $S/node/spv.tl $RPC $DP; do sed "$NC" "$x"; printf '\n\034'; done
+  for x in $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $SNAP $S/node/vpx.tl $S/node/spv.tl $S/net/bparts.tl $RPC $DP; do sed "$NC" "$x"; printf '\n\034'; done
   sed "$NC" "$S/node/val_glue.tl"; for x in $VGP; do sed "$NC" "$x"; done; printf '\n\034'; } > "$SD2/all.tl"
 [ -n "${KEEP_SRC:-}" ] && cp "$SD2/all.tl" "$KEEP_SRC"
 # comment-only lines go blank (line numbers kept) to stay under MAX_SRC

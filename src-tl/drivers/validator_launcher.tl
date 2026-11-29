@@ -193,7 +193,7 @@ fn vl_prepare_input() -> u64 {
     let st = vl_input(endpoint, fd, 0); sys_close(fd); return st;
 }
 fn vl_prefix(mempool: u64, port: u64) -> u64 {
-    // Construct final order directly: D Z O G U W T K P H M original.
+    // Construct final order directly: D Z O I G U W T K P H M original.
     let prefix = bufaddr(lp_empty);
     if lp_eq(lp_default(bufaddr(v_DEVP2P), bufaddr(v_zero)), bufaddr(v_one)) {
         let parsed = vl_json(1, vl_genesis);
@@ -205,6 +205,7 @@ fn vl_prefix(mempool: u64, port: u64) -> u64 {
     }
     prefix = lp_cat(prefix, vl_optional(bufaddr(v_Z), bufaddr(v_STREAM)));
     prefix = lp_cat(prefix, vl_optional(bufaddr(v_O), bufaddr(v_OVERLAP)));
+    prefix = lp_cat(prefix, vl_optional(bufaddr(v_I), bufaddr(v_BP)));
     prefix = lp_cat(prefix, vl_lines(bufaddr(v_G), lp_get(bufaddr(v_GOSSIP))));
     if lp_eq(lp_default(bufaddr(v_VXLOG), bufaddr(v_zero)), bufaddr(v_one)) { prefix = lp_cat(prefix, bufaddr(v_U)); }
     prefix = lp_cat(prefix, vl_optional(bufaddr(v_W), bufaddr(v_RECW)));
