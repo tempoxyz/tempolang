@@ -19,6 +19,14 @@ const XI_RB = 268435456;         // XI_MAX * XI_REC
 const XI_TCAP = 2097152;         // table slots: 2 * XI_MAX, so the load stays at most 1/2
 const XI_TMASK = 2097151;
 const XI_TB = 16777216;          // XI_TCAP * 8
+const XI_AMIN = 1024;            // the smallest account cap TL_XE_ACCTS takes
+
+// The account cap: TL_XE_ACCTS (rounded up to a power of two, XI_AMIN ..
+// XI_MAX; unset: XI_MAX) accounts, read once by xi_init. The table uses its
+// first 2 x xi_amax slots (xi_tmask + 1), so its resident size follows the
+// cap: every slot of the used part is touched (homes are random), 8 bytes
+// each, 16 MiB at XI_MAX, 2 MiB at 131,072. A new account past the cap
+// gets XI_NONE (the generic path), counted in xi_nfull.
 
 // An account's record.
 const XA_PAD = 0;      // pad32(addr): 12 zero bytes, then the address at 12
@@ -71,6 +79,11 @@ var xi_acc: u64;       // XI_RB bytes: the records
 var xi_tok: u64;       // XT_B bytes
 var xi_fix: u64;       // XF_B bytes
 @capacity(1048576, drop) var xi_n: u64;    // accounts indexed
+@range(1048577) var xi_amax: u64;          // the account cap (0 before xi_init: XI_MAX)
+var xi_tmask: u64;                         // 2 * xi_amax - 1 (0 before xi_init: XI_TMASK)
+var xi_nfull: u64;                         // new accounts refused at the cap
+var xi_k_acc: [u8; 16] = "TL_XE_ACCTS=";
+var xi_k_xe: [u8; 8] = "TL_XE=";
 var xi_fm: u64;        // the fee manager's index
 var xi_ready: u64;
 
@@ -197,10 +210,28 @@ var xi_ready: u64;
     return 0;
 }
 
+// The mask of the table's used slots.
+@total fn xi_mask() -> u64 {
+    let m = xi_tmask;
+    if m == 0 || m > XI_TMASK {
+        return XI_TMASK;
+    }
+    return m;
+}
+
+// The account cap in force.
+@total fn xi_cap() -> u64 {
+    let a = xi_amax;
+    if a == 0 || a > XI_MAX {
+        return XI_MAX;
+    }
+    return a;
+}
+
 // The table's home slot of the address at a20.
 @total @span(a20, 20) fn xi_home(a20: u64) -> u64 {
     let x = load64(a20) ^ rotl(load64(a20 + 8), 23) ^ rotl(load64(a20 + 12), 41);
-    return (wmul(x, 0x9E3779B97F4A7C15) >> 43) & XI_TMASK;
+    return (wmul(x, 0x9E3779B97F4A7C15) >> 43) & xi_mask();
 }
 
 // Fills account i's record for the address at a20.
@@ -231,12 +262,14 @@ var xi_ready: u64;
 @span(a20, 20) fn xi_get(a20: u64) -> u64 {
     let tb = xi_tabm();
     let j = xi_home(a20);
+    let m = xi_mask();
     let n = 0;
     while n < XI_TCAP fuel XI_TCAP {
         let s = mem_sl(tb, XI_TB, 8 * j, 8);
         let v = load64(s);
         if v == 0 {
-            if xi_n >= XI_MAX {
+            if xi_n >= XI_MAX || xi_n >= xi_cap() {
+                xi_nfull = wadd(xi_nfull, 1);
                 return XI_NONE;
             }
             let i = xi_n;
@@ -252,7 +285,32 @@ var xi_ready: u64;
                 return i;
             }
         }
-        j = (j + 1) & XI_TMASK;
+        j = (j + 1) & m;
+        n = n + 1;
+    }
+    return XI_NONE;
+}
+
+// The index of the address at a20 when it has one (no insert), else
+// XI_NONE (= XI_MAX). Probes the used part of the table as xi_get does.
+@span(a20, 20) fn xi_find(a20: u64) -> u64 {
+    let tb = xi_tabm();
+    let j = xi_home(a20);
+    let m = xi_mask();
+    let n = 0;
+    while n < XI_TCAP fuel XI_TCAP {
+        let v = load64(mem_sl(tb, XI_TB, 8 * j, 8));
+        if v == 0 {
+            return XI_NONE;
+        }
+        let i = v - 1;
+        if i < XI_MAX {
+            let r = xi_rec(i);
+            if load64(r + 12) == load64(a20) && load64(r + 20) == load64(a20 + 8) && load64(r + 24) == load64(a20 + 12) {
+                return i;
+            }
+        }
+        j = (j + 1) & m;
         n = n + 1;
     }
     return XI_NONE;
@@ -284,6 +342,30 @@ var xi_ready: u64;
 fn xi_init() -> u64 {
     if xi_ready == 1 {
         return 0;
+    }
+    if xi_n == 0 {
+        let want = imp_env(bufaddr(xi_k_acc), 12, 0);
+        let a = XI_MAX;
+        // TL_XE=3's x3_find probes the table with the full mask: the cap
+        // stays XI_MAX there until it probes through xi_find
+        if imp_env(bufaddr(xi_k_xe), 6, 0) == 3 {
+            want = 0;
+        }
+        if want != 0 && want < XI_MAX {
+            a = XI_AMIN;
+            let k = 0;
+            while k < 10 fuel 10 {
+                if a < want {
+                    a = a * 2;
+                }
+                k = k + 1;
+            }
+        }
+        if a > XI_MAX {
+            a = XI_MAX;
+        }
+        xi_amax = a;
+        xi_tmask = 2 * a - 1;
     }
     let f = xi_fixm();
     hd_zero(f, XF_B);

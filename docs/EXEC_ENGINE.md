@@ -178,6 +178,20 @@ Moving the expiry out of the cell halves the table (128 to 64 MiB) and cuts the 
 
 At 100k tx/s, with two lookups per transaction (sender and recipient), the index takes 0.2% of one core on the hot shape (2 x 9.7 ns x 100k) and 0.6% uniform over 8M accounts. Batched and prefetched, it is nowhere near a budget's limit.
 
+**Resident memory of the xe node** (the 24 GB cap; Hand, node mode: bench.sh XE_PIPE=1, 80,000 transactions in 20 blocks of 4,000, 20,000 accounts, TL_XE=3; mincore over each region at the end of the run; MiB resident of mapped). None of these regions goes through xe_mem's plan yet (nothing in the node build calls xm_open), so none is prefaulted: residency follows what the run touches.
+
+| region (owner) | before | after | note |
+|---|---|---|---|
+| xe_src raw cells, XSV_RAWB (ADMIT) | 312.5 of 512 | 39 of 64 | 4 KiB cell per queued tx -> 512 B (ebb00b6c); 64 MiB at a full 131,072-ref pool, was 512 |
+| kernel state xe_m, XE_BYTES (SCHED) | 91 of 312 | | seen 64 and exp 24 fully resident (random probes; for TL_XE=3 the real 3M-entry seen set), ring 2.4, balances 0.5 |
+| x3 reverse map, X3_RMB (SCHED) | 32 of 32 | | fully resident: to be sized from xi_cap() |
+| xe_src record slab, XSV_SLAB (ADMIT) | 19.5 of 32 | | 256 B per queued tx |
+| xe_idx table, XI_TB (ALLOC) | 15.9 of 16 | 0.5 at TL_XE_ACCTS=32768 | homes are random, so the used part is fully resident: 2 x cap x 8 B |
+| xe_idx records, XI_RB | 4.9 of 256 | | 256 B per account seen |
+| x3 account cache, X3_ARB | 2.4 of 128 | | |
+
+The xe run of this input sits ~468 MiB above the full node's in tree RSS. The raw-cell cut takes 273 MiB of it at this load and 448 MiB at a full pool, about twice the 0.2 GiB the bench box run missed the cap by.
+
 ### What this means for the budget
 
 - At 100k tx/s the kernel's state is 0.4-0.8 DRAM lines per transaction on one core (8 B seen cells). Any stage that touches a cell a second time on another core adds a line transfer per touch, so cells are touched once per block by their owner shard and handed on by kid in the write set (xe_state_iface.md).
