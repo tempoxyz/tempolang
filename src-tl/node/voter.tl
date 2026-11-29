@@ -492,7 +492,332 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
         vt_dc_arm(b, len);
     }
     let hdr = fld(0, 0);
-    return vt_node_keep(digest, b, len, imp_u(hdr, I_NUMBER), imp_ms(hdr), vtx_po(fld(imp_inner(hdr), I_PARENT)));
+    let r = vt_node_keep(digest, b, len, imp_u(hdr, I_NUMBER), imp_ms(hdr), vtx_po(fld(imp_inner(hdr), I_PARENT)));
+    vt_vs_block();
+    return r;
+}
+
+// At a kept block's arrival (vt_node_block, its decode in pool slot 0):
+// hashes its transactions (mempool.tl mp_txh, kept for its hints and its
+// finalization) and posts each one neither the pool nor the sender cache
+// knows to the sender workers (vs_post), so its sender is recovered off
+// this thread while the block waits for node_verify and its body is
+// checked; vt_mp_hints takes the senders (vs_take).
+const VT_VS_WAIT_US = 8000;        // vt_mp_hints waits at most this long for them
+var vt_vs_jp: [u64; IMP_MAX_TX];   // per transaction: its job's position + 1, 0 none
+var vt_vs_d: [u8; 32];             // the block vt_vs_jp is for
+var vt_vs_n: u64;                  // its transactions (0: none)
+var vt_vs_np: u64;                 // the last block's: jobs posted (node/val_glue.tl's vx line)
+var vt_vs_prep: u64;               // and vt_vs_block's time
+var vt_vs_took: u64;               // the last hints': senders taken from the workers
+var vt_vs_late: u64;               // jobs not done by the deadline
+var vt_vs_wus: u64;                // and the time spent waiting for jobs
+
+// --- the sender workers ---
+// A peer's block carries transactions this validator never pooled (17-34%
+// of a 13,400-transaction block on 4 AWS validators); execution recovered
+// each of those senders on this thread, ~2,300-3,500 a block, ~30 ms
+// between the block's arrival and its verdict. vt_vs_start forks vs_n
+// workers (TL_VSW, default half the CPUs, at most VS_MAXW) over a shared
+// ring of VS_N jobs: vt_vs_block posts the bytes of each missing
+// transaction (vs_post), worker w takes positions w, w + vs_n, ... in
+// batches of up to VS_B, decodes each one alone (vt_decode_tx) and
+// recovers its sender (recover_sender, queued: crypto/hooks.tl srq_arm,
+// one srq_flush a batch), and sleeps on the ring's wake word (futex)
+// between blocks. vs_take gives a done job's sender when the job still
+// holds the transaction's hash; the job's bytes are the ones that hash
+// names, copied from the block. A job not done by the caller's deadline,
+// or whose recovery failed, is left to execution, which recovers (and
+// rejects) it as before. Job layout: 0 posted (position + 1), 8 done
+// (position + 1), 16 the item's length, 24 the code (IF_*), 32 the sender
+// (20), 64 the transaction's hash (32), from VS_ITEM the transaction as a
+// block's list item (a typed one inside its string header).
+const VS_N = 16384;
+const VS_JOB = 1024;
+const VS_ITEM = 96;
+const VS_MAXB = 925;               // VS_JOB - VS_ITEM - 3: its bytes after a 3-byte header
+const VS_RING = 16781312;          // VS_N * VS_JOB + 4096: the ring, then the wake word
+const VS_MAXW = 16;
+const VS_B = 64;
+var vs_k: [u8; 8] = "TL_VSW=";
+var vs_ring: u64;                  // the shared ring (nd_mmap_shared)
+var vs_n: u64;                     // workers (0: none, nothing posted)
+var vs_ppid: u64;                  // the process that posts (forked them)
+var vs_p: u64;                     // next position to post at
+var vs_cpu: [u8; 128];
+var vs_pos: [u64; VS_B];           // a worker's batch: queue position + 1
+var vt_n_vsw_post: u64;            // jobs posted
+var vt_n_vsw_take: u64;            // senders taken
+var vt_n_vsw_full: u64;            // not posted: the ring's job still with its worker
+var vt_n_vsw_late: u64;            // not taken: not done by the deadline
+var vt_n_vsw_wus: u64;             // time vs_take waited for jobs (us)
+
+// The job at ring position p, and the wake word. Budgets (@insns): today's
+// static bounds, ratchets that only go down (target: the mem_sl call's).
+@insns(61) @total @span(return, VS_JOB) fn vs_job(p: u64) -> u64 {
+    if vs_ring == 0 {
+        rt_fatal(93);
+    }
+    return mem_sl(vs_ring, VS_RING, (p % VS_N) * VS_JOB, VS_JOB);
+}
+@insns(59) @total @span(return, 8) fn vs_wakew() -> u64 {
+    if vs_ring == 0 {
+        rt_fatal(93);
+    }
+    return mem_sl(vs_ring, VS_RING, VS_N * VS_JOB, 8);
+}
+
+// Forks the workers (TL_VSW of them; unset: half this process's CPUs, at
+// least 1), once, from the validator's process: how many, 0 when none.
+fn vt_vs_start() -> u64 {
+    if vs_n != 0 || vs_ring != 0 {
+        return 0;
+    }
+    nd_getaff(bufaddr(vs_cpu));
+    let nc = 0;
+    let i = 0;
+    while i < 1024 fuel 1024 {
+        nc = wadd(nc, (vs_cpu[i / 8] >> (i % 8)) & 1);
+        i = i + 1;
+    }
+    let def = nc / 2;
+    if def == 0 {
+        def = 1;
+    }
+    let n = imp_env(bufaddr(vs_k), 7, def);     // TL_VSW=0: none
+    if n == 0 {
+        return 0;
+    }
+    if n > VS_MAXW {
+        n = VS_MAXW;
+    }
+    vs_ring = nd_mmap_shared(VS_RING);
+    vs_ppid = nd_getpid();
+    let w = 0;
+    while w < n fuel VS_MAXW {
+        let pid = nd_fork();
+        if pid == 0 {
+            vs_worker(w, n, imp_pdeath(vs_ppid));
+        }
+        if pid > 18446744073709547520 {
+            return 0;                // a worker short: its positions would go unserved; post none
+        }
+        w = w + 1;
+    }
+    vs_n = n;
+    return n;
+}
+
+// Worker w of n: recovers the senders of its positions' jobs until the
+// validator exits.
+@grant(decode) fn vs_worker(w: u64, n: u64, armed: PdArmed) -> u64 {
+    let p = w;
+    let idle = 0;
+    while n > 0 fuel 18446744073709551615 {
+        let g = load64(vs_wakew());
+        if load64(vs_job(p)) != wadd(p, 1) {
+            imp_px_futex(vs_wakew(), 0, g, 50000000);   // 50 ms, then the parent check
+            idle = wadd(idle, 1);
+            if idle % 64 == 0 && nd_getppid() != vs_ppid {
+                syscall6(60, 0, 0, 0, 0, 0, 0);
+            }
+        } else {
+            idle = 0;
+            let m = 0;
+            let q = p;
+            while m < VS_B && load64(vs_job(q)) == wadd(q, 1) fuel VS_B {
+                let j = vs_job(q);
+                vs_pos[m] = 0;
+                let pos = srq_arm(mem_sl(j, VS_JOB, 32, 20));
+                let rc = vs_one(j);
+                srq_disarm();
+                if srq_n > pos && pos < 256 {
+                    vs_pos[m] = pos + 1;
+                } else {
+                    store64(j + 24, rc);
+                }
+                m = m + 1;
+                q = wadd(q, n);
+            }
+            srq_flush();
+            let k = 0;
+            q = p;
+            while k < m && k < VS_B fuel VS_B {
+                let jk = vs_job(q);
+                let qp = vs_pos[k];
+                if qp != 0 && qp <= 256 {
+                    store64(jk + 24, srq_rc[qp - 1]);
+                }
+                store64(jk + 8, wadd(q, 1));
+                k = k + 1;
+                q = wadd(q, n);
+            }
+            p = q;
+        }
+    }
+    syscall6(60, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// Worker: job j's transaction decoded alone and its sender recovered into
+// the job (or queued, srq_arm): recover_sender's code, 2 when it does not
+// decode.
+@grant(decode) @span(j, VS_JOB) fn vs_one(j: u64) -> u64 {
+    let len = load64(j + 16);
+    if len == 0 || len > VS_JOB - VS_ITEM {
+        return 2;
+    }
+    let t = vt_decode_tx(mem_sl(j, VS_JOB, VS_ITEM, len), len);
+    if t == 0 {
+        return 2;
+    }
+    return recover_sender(t, mem_sl(j, VS_JOB, 32, 20));
+}
+
+// Posts the n bytes at src (a transaction's EIP-2718 bytes, its hash h32)
+// to the workers: its position + 1, 0 when not posted (no workers, too
+// long, or the ring's job still with its worker).
+@span(h32, 32, src, n) fn vs_post(h32: u64, src: u64, n: u64) -> u64 {
+    if vs_n == 0 || n == 0 || n > VS_MAXB {
+        return 0;
+    }
+    let p = vs_p;
+    let j = vs_job(p);
+    if p >= VS_N && load64(j + 8) != wadd(p - VS_N, 1) {
+        vt_n_vsw_full = wadd(vt_n_vsw_full, 1);
+        return 0;
+    }
+    // as a block's list item: a legacy one is its own list, a typed one
+    // (its type byte below 0x80) goes inside a string header
+    let it = mem_sl(j, VS_JOB, VS_ITEM, VS_JOB - VS_ITEM);
+    let hl = 0;
+    if load8(src) < 192 {
+        if n < 56 {
+            store8(it, 128 + n);
+            hl = 1;
+        } else if n < 256 {
+            store8(it, 184);
+            store8(it + 1, n);
+            hl = 2;
+        } else {
+            store8(it, 185);
+            store8(it + 1, n / 256);
+            store8(it + 2, n % 256);
+            hl = 3;
+        }
+    }
+    mem_copy(it + hl, src, n);
+    store64(j + 8, 0);
+    store64(j + 16, hl + n);
+    store64(j + 24, 2);
+    mem_copy(mem_sl(j, VS_JOB, 64, 32), h32, 32);
+    store64(j, wadd(p, 1));          // posted last
+    vs_p = wadd(p, 1);
+    vt_n_vsw_post = wadd(vt_n_vsw_post, 1);
+    if vs_p % 32 == 0 {
+        vs_wake();                   // the workers start while the rest are posted
+    }
+    return vs_p;
+}
+
+// Wakes the workers sleeping on the wake word. Budget: today's static
+// bound, ratchets down (target: the futex call's).
+@insns(107) fn vs_wake() -> u64 {
+    if vs_n == 0 {
+        return 0;
+    }
+    let w = vs_wakew();
+    store64(w, wadd(load64(w), 1));
+    imp_px_futex(w, 1, 2147483647, 0);
+    return 0;
+}
+
+// The sender of the job at position p1 - 1 (vs_post's) into out20 when the
+// job still holds the transaction with hash h32 and its recovery
+// succeeded: 1, else 0. Waits for the job until imp_now_us() reaches until
+// (0 when it was not done by then).
+@span(h32, 32, out20, 20) fn vs_take(p1: u64, h32: u64, out20: u64, until: u64) -> u64 {
+    if vs_n == 0 || p1 == 0 || p1 > vs_p || wadd(p1, VS_N) <= vs_p {
+        return 0;
+    }
+    let j = vs_job(p1 - 1);
+    if load64(j) != p1 || mem_eq(mem_sl(j, VS_JOB, 64, 32), h32, 32) == 0 {
+        return 0;
+    }
+    if load64(j + 8) != p1 {
+        let t0 = imp_now_us();
+        let t = t0;
+        while load64(j + 8) != p1 && t < until fuel 18446744073709551615 {
+            t = imp_now_us();
+        }
+        vt_n_vsw_wus = wadd(vt_n_vsw_wus, wsub(t, t0));
+        if load64(j + 8) != p1 {
+            vt_n_vsw_late = wadd(vt_n_vsw_late, 1);
+            return 0;
+        }
+    }
+    if load64(j + 24) != IF_OK {
+        return 0;
+    }
+    mem_copy(out20, mem_sl(j, VS_JOB, 32, 20), 20);
+    vt_n_vsw_take = wadd(vt_n_vsw_take, 1);
+    return 1;
+}
+
+// 1 when this process posts to the sender workers: they were forked from
+// it (vt_vs_start), not from a process it forked, whose ring and positions
+// are its parent's. Budget: today's static bound, ratchets down (target:
+// the getpid call's).
+@insns(54) fn vt_vs_own() -> u64 {
+    if vs_n == 0 || nd_getpid() != vs_ppid {
+        return 0;
+    }
+    return 1;
+}
+fn vt_vs_block() -> u64 {
+    if vs_n == 0 || mp_on == 0 || mp_live == 0 || pr_ready == 0 || vt_find(bufaddr(imp_hash)) >= VT_N {
+        return 0;
+    }
+    if vt_vs_own() == 0 {
+        return 0;
+    }
+    let txs = fld(0, B_TXS);
+    let n = vtx_pl(txs);
+    if n == 0 || n > IMP_MAX_TX {
+        return 0;
+    }
+    let t0 = imp_now_us();
+    vt_vs_n = 0;
+    mp_hx_for(bufaddr(imp_hash));
+    if mp_txh(0) != n {
+        rt_fatal(70);       // the same block's transaction list
+        return 0;
+    }
+    let base = vtx_pv(txs);
+    let np = 0;
+    let k = 0;
+    while k < n && k < MP_HXN fuel IMP_MAX_TX {
+        vt_vs_jp[k] = 0;
+        let h = mp_hxp(k);
+        if mp_find(h) >= MP_N && sc_get(h) == 0 {
+            let r = dec_tx_raw(wadd(base, k));     // the bytes mp_txh hashed
+            if r < POOL {
+                let rn = pool_l(r);
+                let p1 = vs_post(h, pool_span(r, rn), rn);
+                vt_vs_jp[k] = p1;
+                if p1 != 0 {
+                    np = wadd(np, 1);
+                }
+            }
+        }
+        k = k + 1;
+    }
+    vs_wake();                       // for the rest
+    mem_copy(bufaddr(vt_vs_d), bufaddr(imp_hash), 32);
+    vt_vs_n = n;
+    vt_vs_np = np;
+    vt_vs_prep = wsub(imp_now_us(), t0);
+    return 0;
 }
 
 // vt_node_block's slot for a block whose bytes were decoded and checked
@@ -638,7 +963,10 @@ fn vt_ctx_ok() -> u64 {
     q = vt_nv(7, q);
     // the senders the mempool cannot give go to the recovery workers now,
     // so they recover while this thread checks the body
-    vt_rw_early(bufaddr(imp_hash), hdr);
+    // (not those the sender workers have from its arrival: vt_vs_block)
+    if vt_vs_n == 0 || mem_eq(bufaddr(vt_vs_d), bufaddr(imp_hash), 32) == 0 {
+        vt_rw_early(bufaddr(imp_hash), hdr);
+    }
     e = vtx_imp_body(0);
     imp_st_mark(ST_BODY);
     q = vt_nv(8, q);
@@ -719,6 +1047,9 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
 fn vt_mp_hints(hdr: u64) -> u64 {
     let txs = fld(0, B_TXS);
     let n = vtx_pl(txs);
+    vt_vs_took = 0;
+    vt_vs_late = 0;
+    vt_vs_wus = 0;
     if mp_on == 0 || mp_live == 0 || pr_ready == 0 {
         vt_hx_got = 0;
         vt_hm_n(9, n);
@@ -746,6 +1077,14 @@ fn vt_mp_hints(hdr: u64) -> u64 {
     }
     let got = 0;
     let m = 0;                // the unhinted, listed in vt_rw_u
+    // the senders vt_vs_block's workers recovered, waited for until vsu
+    let vs = 0;
+    if vt_vs_n == n && mem_eq(bufaddr(vt_vs_d), bufaddr(imp_hash), 32) == 1 {
+        vs = 1;
+    }
+    let vl0 = vt_n_vsw_late;
+    let vw0 = vt_n_vsw_wus;
+    let vsu = wadd(imp_now_us(), VT_VS_WAIT_US);
     let k = 0;
     while k < n && k < MP_HXN fuel IMP_MAX_TX {
         vtx_hint_flag(k, 1);
@@ -779,6 +1118,15 @@ fn vt_mp_hints(hdr: u64) -> u64 {
                     vt_n_rwhint = wadd(vt_n_rwhint, 1);
                     vt_hm_n(2, 1);
                     took = 1;
+                    rs = 3;
+                } else if vs == 1 && vt_vs_jp[k] != 0 && vs_take(vt_vs_jp[k], h, vtx_hint_from(k), vsu) == 1 {
+                    // (still counted below by why the pool had none)
+                    vtx_hint_flag(k, 0);
+                    got = wadd(got, 1);
+                    vt_vs_took = wadd(vt_vs_took, 1);
+                    took = 1;
+                }
+                if rs == 3 {
                 } else if s >= MP_N {
                     vt_hm_n(3, 1);
                 } else if mp_st[s] == MP_OK && pr_hs[s] == 1 {
@@ -806,6 +1154,8 @@ fn vt_mp_hints(hdr: u64) -> u64 {
     // the rest: this process's recovery workers and this thread at once
     got = wadd(got, vt_rw_help(txs, m));
     vt_hx_got = got;
+    vt_vs_late = wsub(vt_n_vsw_late, vl0);
+    vt_vs_wus = wsub(vt_n_vsw_wus, vw0);
     if got > 0 {
         imp_hint_n = n;
         mem_copy(bufaddr(vt_hint_d), bufaddr(imp_hash), 32);

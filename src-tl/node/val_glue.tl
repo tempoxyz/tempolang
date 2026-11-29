@@ -219,6 +219,7 @@ const VG_RECW = 2;
 var vg_recw: u64;
 var vg_m_rw: [u8; 24] = "recovery workers ";
 var vg_m_rws: [u8; 48] = " workers posted/taken/full/waits ";
+var vg_m_vsw: [u8; 16] = ", verify's ";
 var vg_m_cc: [u8; 16] = " bal_cached ";
 // Speculative builds (node/propose.tl pr_sp_build): after a verified block of
 // view v, between messages, the block this validator would propose at
@@ -1134,6 +1135,7 @@ var vg_m_vqb: [u8; 8] = " nvs=";
 var vg_m_vqc: [u8; 8] = " hm=";
 var vg_m_vqd: [u8; 8] = " snd=";
 var vg_m_vqe: [u8; 8] = " ft=";
+var vg_m_vqg: [u8; 8] = " vsw=";
 @total @pre(i < 6) fn vg_nv(i: u64, t0: u64) -> u64 {
     let t = imp_now_us();
     vg_nvp[i] = wsub(t, t0);
@@ -1255,6 +1257,18 @@ fn vg_vx_more(s: u64) -> u64 {
         put_num(wsub(hd_ft_c[i], vg_vs_ft[i]));
         i = i + 1;
     }
+    // verification's sender workers (voter.tl vt_vs_block): the last
+    // block's jobs posted, senders taken, jobs late, wait and post time (us)
+    vga_puts(bufaddr(vg_m_vqg), 5);
+    put_num(vt_vs_np);
+    put('/');
+    put_num(vt_vs_took);
+    put('/');
+    put_num(vt_vs_late);
+    put('/');
+    put_num(vt_vs_wus);
+    put('/');
+    put_num(vt_vs_prep);
     if imp_st_on != 0 {
         vga_puts(bufaddr(vg_m_vq6), 4);
         let i = 0;
@@ -1609,10 +1623,15 @@ fn node_start(gen: u64) -> u64 {
         flush();
         vh_fork_idle(1);
         let nw = vgl_rcw_start(vg_recw);
+        // and for the senders of peers' blocks the pool lacks (voter.tl
+        // vt_vs_start)
+        let nv = vt_vs_start();
         vh_fork_idle(0);
         vga_puts(bufaddr(vg_m_node), 16);
         vga_puts(bufaddr(vg_m_rw), 24);
         put_num(nw);
+        vga_puts(bufaddr(vg_m_vsw), 16);
+        put_num(nv);
         put(10);
     }
     flush();
