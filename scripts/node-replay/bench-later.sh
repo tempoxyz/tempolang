@@ -24,7 +24,7 @@
 #      SNAP   a snapshot manifest URL (default: the oldest listed)
 #      CACHE  fetch.sh's chunk cache (default $W/cache)
 #      RPC    (default https://rpc.tempo.xyz)
-#      TEMPO, TEMPO_VERSION, BIN, CPU, RUNS, RUST=0: as bench-rust.sh
+#      TEMPO, TEMPO_VERSION, FOLLOW_BIN, CPU, RUNS, RUST=0: as bench-rust.sh
 #      CONV   a built converter (default: built here)
 #      M      the converter's slab sizes "<accounts> <slots> <codes> <code
 #             bytes>" (default: 5/4 of the datadir's counts)
@@ -43,7 +43,7 @@ set -eu
 TLC=$1; NWANT=${2:-1000000}
 R=$(cd "$(dirname "$0")/../.." && pwd)
 W=${W:-$R/target/bench-later}; CACHE=${CACHE:-$W/cache}; RPC=${RPC:-https://rpc.tempo.xyz}
-TV=${TEMPO_VERSION:-1.18.3}; CPU=${CPU:-2}; RUNS=${RUNS:-3}; BIN=${BIN:-}; CONV=${CONV:-}
+TV=${TEMPO_VERSION:-1.18.3}; CPU=${CPU:-2}; RUNS=${RUNS:-3}; BIN=${FOLLOW_BIN:-}; CONV=${CONV:-}
 mkdir -p "$W"
 pin() { if command -v taskset > /dev/null; then taskset -c "$CPU" "$@"; else "$@"; fi; }
 ms() { echo $(( $(date +%s%N) / 1000000 )); }

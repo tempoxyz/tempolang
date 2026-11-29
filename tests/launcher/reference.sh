@@ -18,7 +18,7 @@
 #      with the highest finalized block; "-" none, the input from genesis;
 #      default http://127.0.0.1:10005), RPC_WAIT (seconds to wait for one
 #      to answer on a first start, default 10),
-#      BIN_DIR (default ~/mixnet/net/bin), BIN (a validator binary already
+#      BIN_DIR (default ~/mixnet/net/bin), TL_VAL_BIN (a validator binary already
 #      built from the same tempolang sources; default BIN_DIR/sx_validator_full-<commit>), AGE (default ~/devnet/bin/age),
 #      SECRET (the localnet key passphrase), SECONDS_RUN (default 1000000000),
 #      TMO_MS, VERBOSE, DROP3, FETCH_MS, DROP1, DROP1K, ALONE_MS
@@ -75,7 +75,7 @@ RPC=${RPC:-http://127.0.0.1:10005}
 BIN_DIR=${BIN_DIR:-$HOME/mixnet/net/bin}
 J=${3:-$BIN_DIR/../journal-$(basename "$SLOT")}
 AGE=${AGE:-$HOME/devnet/bin/age}; SECRET=${SECRET:-tempo-localnet-signing-key-secret}
-BIN=${BIN:-$BIN_DIR/sx_validator_full-$(git -C "$R" rev-parse --short HEAD 2> /dev/null || echo local)}
+BIN=${TL_VAL_BIN:-$BIN_DIR/sx_validator_full-$(git -C "$R" rev-parse --short HEAD 2> /dev/null || echo local)}
 if [ ! -x "$BIN" ]; then
   mkdir -p "$BIN_DIR"
   # one build of BIN: the others wait on its lock and find it built

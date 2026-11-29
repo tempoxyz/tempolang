@@ -11,7 +11,7 @@
 # with the genesis extra data as epoch 0's identity (K); from a snapshot
 # (SNAP, or START, a snapshot to resume from once): its child onwards.
 # usage: scripts/node-follow/p2p.sh <genesis.json> <enode,enode,...> [count, 0 = forever]
-# env: SECS (stop after that many seconds; default 0, never), BIN (a built
+# env: SECS (stop after that many seconds; default 0, never), FOLLOW_BIN (a built
 #      node_follow; default: built with STATE_FILES=full into W), FETCH (a
 #      built p2p_fetch), TLC (default tests/crypto/tlc.sh), TL0C (the seed),
 #      W (work directory, default a fresh one), SNAP / SNAP_EVERY (write a
@@ -27,7 +27,7 @@ TLC=${TLC:-$R/tests/crypto/tlc.sh}; TL0C=${TL0C:-$R/seed/tlc}
 W=${W:-$(mktemp -d)}; mkdir -p "$W"
 SECS=${SECS:-0}; SNAP=${SNAP:-}; SNAP_EVERY=${SNAP_EVERY:-1000}; START=${START:-}
 GENESIS=${GENESIS:--}; BATCH=${BATCH:-256}
-BIN=${BIN:-$W/node_follow_full}; FETCH=${FETCH:-$W/p2p_fetch}
+BIN=${FOLLOW_BIN:-$W/node_follow_full}; FETCH=${FETCH:-$W/p2p_fetch}
 [ -x "$BIN" ] || (cd "$R" && STATE_FILES=full sh scripts/node-follow/build.sh "$TLC" "$BIN" >&2)
 [ -x "$FETCH" ] || sh "$R/scripts/node-follow/build-p2p.sh" "$TL0C" "$FETCH" >&2
 NET=$(jq -r .config.chainId "$G")

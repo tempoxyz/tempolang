@@ -65,7 +65,7 @@ echo "box-run: rpc $RPC live $LIVE_RPC start $(block "$D/snap.bin" || :) last $L
 KP=$!
 trap 'kill $KP 2> /dev/null' EXIT
 st=0
-SNAP=$D/snap.bin SNAP_EVERY=${SNAP_EVERY:-250000} EVERY=${EVERY:-100000} BIN=$D/bin/node_follow \
+SNAP=$D/snap.bin SNAP_EVERY=${SNAP_EVERY:-250000} EVERY=${EVERY:-100000} FOLLOW_BIN=$D/bin/node_follow \
   SENDERS=${SENDERS:-4} SBIN=$D/bin/node_senders \
   sh scripts/node-replay/run.sh none "$RPC" "$LAST" "$FOLLOW" >> "$D/A.log" 2>&1 || st=$?
 [ ! -s "$D/snap.bin" ] || keep "$D/snap.bin" "$D/snaps" "$KEEP"

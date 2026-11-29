@@ -63,7 +63,7 @@ done
 np=$(echo "$PEERS" | tr , '\n' | grep -c enode || :)
 check "validators finalized $(fin_of 3) blocks in ${t}s, $np enodes" "$([ "$np" = 5 ] && [ "$(fin_of 3)" -ge "$CATCH" ] && echo ok || echo bad)"
 t0=$(date +%s%3N)
-W=$OUT/fw SECS=600 BIN=$FB FETCH=$PF sh scripts/node-follow/p2p.sh "$G" "$PEERS" "$COUNT" > "$OUT/f" 2> "$OUT/fe" || echo "follower exited $?" >> "$OUT/fe"
+W=$OUT/fw SECS=600 FOLLOW_BIN=$FB FETCH=$PF sh scripts/node-follow/p2p.sh "$G" "$PEERS" "$COUNT" > "$OUT/f" 2> "$OUT/fe" || echo "follower exited $?" >> "$OUT/fe"
 t1=$(date +%s%3N)
 nb=$(grep -c '^blk ' "$OUT/f" || :)
 nok=$(grep '^blk ' "$OUT/f" | grep -c 'code=ok\|genesis=ok' || :)

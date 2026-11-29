@@ -12,7 +12,7 @@
 # Every block's state root, receipts root, bloom and gas must match.
 # usage: scripts/node-replay/run.sh <tlc> <rpc url> [last block|head] [follow: 1|0]
 # env: NET (presto, default; moderato), EVERY (default 100000), LIVE_GAP
-#      (default 2000), BIN (a built follower), JOBS, CHUNK, CACHE (fetch.sh)
+#      (default 2000), FOLLOW_BIN (a built follower), JOBS, CHUNK, CACHE (fetch.sh)
 #      ROOT_EVERY: check the state root only on blocks divisible by it and at
 #      the end (default 1: every block; see drivers/node_follow.tl's Q line)
 #      SNAP: a snapshot file (src-tl/node/snap.tl): written every SNAP_EVERY
@@ -28,7 +28,7 @@ set -eu
 TLC=$1; RPC=$2; LAST=${3:-head}; FOLLOW=${4:-1}
 D=$(dirname "$0"); R=$D/../..
 NET=${NET:-presto}; EVERY=${EVERY:-100000}; LIVE_GAP=${LIVE_GAP:-2000}
-BIN=${BIN:-}
+BIN=${FOLLOW_BIN:-}
 if [ -z "$BIN" ]; then BIN=$(mktemp -d)/node_follow; STATE_FILES=full sh "$R/scripts/node-follow/build.sh" "$TLC" "$BIN" >&2; fi
 SNAP=${SNAP:-}; SNAP_EVERY=${SNAP_EVERY:-50000}
 SENDERS=${SENDERS:-0}; SBIN=${SBIN:-}

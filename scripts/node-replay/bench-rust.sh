@@ -18,7 +18,7 @@
 #      RPC    (default https://rpc.tempo.xyz)
 #      TEMPO  a tempo binary (default: release TEMPO_VERSION, downloaded)
 #      TEMPO_VERSION (default 1.18.3)
-#      BIN    a built follower (default: built here with STATE_FILES=full)
+#      FOLLOW_BIN a built follower (default: built here with STATE_FILES=full)
 #      CPU    the core single-core runs are pinned to (default 2)
 #      BLOCKS an existing file of blocks 1..LAST (default: fetched)
 #      RUNS   follower runs (default 3); RUST=0 skips tempo
@@ -27,7 +27,7 @@ set -eu
 TLC=$1; LAST=${2:-999999}; N=$(( LAST + 1 ))
 R=$(cd "$(dirname "$0")/../.." && pwd)
 W=${W:-$R/target/bench-rust}; CACHE=${CACHE:-$W/cache}; RPC=${RPC:-https://rpc.tempo.xyz}
-TV=${TEMPO_VERSION:-1.18.3}; CPU=${CPU:-2}; RUNS=${RUNS:-3}; BIN=${BIN:-}
+TV=${TEMPO_VERSION:-1.18.3}; CPU=${CPU:-2}; RUNS=${RUNS:-3}; BIN=${FOLLOW_BIN:-}
 mkdir -p "$W"
 pin() { if command -v taskset > /dev/null; then taskset -c "$CPU" "$@"; else "$@"; fi; }
 ms() { echo $(( $(date +%s%N) / 1000000 )); }
@@ -57,7 +57,7 @@ done
 echo "tl: wall_ms=$best"
 PAR=${PAR:-$(nproc)}; par=
 if [ "$PAR" != 0 ]; then
-  W=$W BLOCKS=$F BIN=$BIN JOBS=$PAR RUNS=$RUNS sh "$R/scripts/node-replay/bench-par.sh" "$TLC" "$LAST" > "$W/par.out"
+  W=$W BLOCKS=$F FOLLOW_BIN=$BIN JOBS=$PAR RUNS=$RUNS sh "$R/scripts/node-replay/bench-par.sh" "$TLC" "$LAST" > "$W/par.out"
   cat "$W/par.out"
   par=$(sed -n 's/^tl par .* wall_ms=//p' "$W/par.out")
 fi

@@ -23,7 +23,7 @@
 #             bench-rust.sh, whose block file it uses)
 #      BLOCKS the block file (default $W/blocks-LAST.rlp)
 #      TLSNAP a follower snapshot of block B, B its block
-#      BIN    a built follower (default: built here with STATE_FILES=full)
+#      FOLLOW_BIN a built follower (default: built here with STATE_FILES=full)
 #      JOBS   chunks and processes (default nproc; at most 64)
 #      RUNS   timed runs (default 3)
 #      LOADW  workers building the snapshot's tries ("U <path> <n>",
@@ -36,7 +36,7 @@
 set -eu
 TLC=$1; LAST=${2:-999999}
 R=$(cd "$(dirname "$0")/../.." && pwd)
-W=${W:-$R/target/bench-rust}; JOBS=${JOBS:-$(nproc)}; RUNS=${RUNS:-3}; BIN=${BIN:-}
+W=${W:-$R/target/bench-rust}; JOBS=${JOBS:-$(nproc)}; RUNS=${RUNS:-3}; BIN=${FOLLOW_BIN:-}
 LOADW=${LOADW:-$JOBS}; PIPE=${PIPE:-}
 F=${BLOCKS:-$W/blocks-$LAST.rlp}
 [ -s "$F" ] || { echo "bench-par: no block file $F (scripts/node-replay/bench-rust.sh fetches it)" >&2; exit 1; }
