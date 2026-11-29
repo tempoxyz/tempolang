@@ -849,3 +849,13 @@ check0 < tests/safety/ok_insns_site.tl => tests/safety/ok_insns_site.report
 build0 insns < tests/safety/ok_insns_site.tl => tests/safety/ok_insns_site.insns
 !1 build0 < tests/safety/reject_insns_site_over.tl => tests/safety/reject_insns_site_over.out
 !1 check0 < tests/safety/reject_insns_site_over.tl => tests/safety/reject_insns_site_over.report
+# A loop's whole trips at a call site (tl0c/cost.tl ic_ss*): a callee's
+# exact form, B floor((p + r) / K) per loop, at a number h counts whole
+# trips (ok_insns_whole: K = 64 and 136, two loops, arms, a loop around
+# the call, a term through an inlined p + 1); under the bound is 136
+# (reject_insns_whole_over).
+build0 < tests/safety/ok_insns_whole.tl
+check0 < tests/safety/ok_insns_whole.tl => tests/safety/ok_insns_whole.report
+build0 insns < tests/safety/ok_insns_whole.tl => tests/safety/ok_insns_whole.insns
+!1 build0 < tests/safety/reject_insns_whole_over.tl => tests/safety/reject_insns_whole_over.out
+!1 check0 < tests/safety/reject_insns_whole_over.tl => tests/safety/reject_insns_whole_over.report

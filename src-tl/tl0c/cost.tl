@@ -19,7 +19,9 @@
 //                          ic_arg_res); a
 //     C + K * p / D        coefficient may be a fraction (a loop whose
 //                          counter steps by D counts its body B times
-//                          (p + r) / D: B * p / D and ceil(B r / D), ic_q*)
+//                          (p + r) / D: B * p / D and ceil(B r / D), ic_q*;
+//                          a call at numbers counts its whole trips,
+//                          B floor((h + r) / D): ic_ss*)
 //     @event("reason")     a cold path: its calls count 0 and its body is
 //                          not walked for its callers' bounds
 //     @jit(N, "reason")    each call through a pointer (call2) in this
@@ -1531,12 +1533,254 @@ var ic_tfk: [u64; 16];           // IC_NP instructions, then IC_NP cycles
 var ic_tfd: [u64; 8];            // IC_NP denominators
 var ic_ta: [u64; 16];
 var ic_tad: [u64; 8];
+// per callee position (ic_lin_site): the caller's size its argument is at
+// most M p + A of (SF_NONE: none), M, A, and its bound (SF_INF: none)
+var ic_txq: [u64; 8];
+var ic_txm: [u64; 8];
+var ic_txa: [u64; 8];
+var ic_txh: [u64; 8];
 var ic_cwb: u64;
 var ic_cwt: u64;
 // The open inlined bodies of one walk: each one's callee and first
 // argument token.
 var ic_isym: [u64; IC_D];
 var ic_iat: [u64; IC_D];
+// Whole trips (ic_ss*): beside each rounded linear form, an exact one
+//     X + R_0 * p_0 + ... + sum of B * floor((p_j + r) / K)
+// with whole coefficients R and up to IC_NT loops' terms: a loop of body B
+// (cycles Bc) whose trips are (p_j + r) / K with K > 1 (K = 1 is B p_j +
+// B r: whole). An instance at p_j <= h counts B floor((h + r) / K), the
+// loop's whole trips, where the rounded form counts ceil(B h / K) +
+// ceil(B r / K) (135 / 136 of a block's body at 135 bytes). Sums add
+// (terms of one position and step add their bodies at the larger rest),
+// an if's arms take each part's larger, a loop of numeric bound m
+// multiplies, and a call substitutes its arguments (a term on the
+// caller's p + A has rest r + A). What does not fit (a fraction, a term
+// past IC_NT, a term on M p + A with M > 1) is rounded up to whole
+// coefficients: B floor((p + r) / K) <= ceil(B / K) p + ceil(B r / K).
+// Both forms bound the code: an instance takes the smaller. Per construct,
+// per the max of an if's finished arms (ic_sm*) and per function index
+// (ic_l*).
+const IC_NT = 4;
+var ic_stn: [u8; IC_D];
+var ic_stt: [u64; 81920];        // IC_D * IC_NT * 5: j, B, Bc, K, r
+var ic_sx0: [u64; IC_D];
+var ic_sxc0: [u64; IC_D];
+var ic_sxk: [u64; 32768];        // IC_D * IC_NP: R, and its cycles
+var ic_sxck: [u64; 32768];
+var ic_smtn: [u8; IC_D];
+var ic_smt: [u64; 81920];
+var ic_smx0: [u64; IC_D];
+var ic_smxc0: [u64; IC_D];
+var ic_smxk: [u64; 32768];
+var ic_smxck: [u64; 32768];
+var ic_ltn: [u8; MAX_FN];
+var ic_ltt: [u64; 1310720];      // MAX_FN * IC_NT * 5
+var ic_lx0: [u64; MAX_FN];
+var ic_lxc0: [u64; MAX_FN];
+var ic_lxk: [u64; 524288];       // MAX_FN * IC_NP
+var ic_lxck: [u64; 524288];
+// A callee's exact form (ic_lin_form): X (and cycles), R (IC_NP, then
+// IC_NP cycles), its terms.
+var ic_tfx: [u64; 2];
+var ic_tfr: [u64; 16];
+var ic_tfn: u64;
+var ic_tft: [u64; 20];
+// 1 while a caller of ic_lin_add / ic_lin_coq keeps the exact form itself.
+var ic_ssoff: u64;
+
+// Adds whole (n, c) to construct d's coefficient R of position q.
+@total fn ic_ss_r(d: u64, q: u64, n: u64, c: u64) -> u64 {
+    if d >= IC_D || q >= IC_NP {
+        fail_at(1, 0);
+    }
+    let x = d * IC_NP + q;
+    if x >= 32768 {
+        fail_at(1, 0);
+    }
+    ic_sxk[x] = sf_sadd(ic_sxk[x], n);
+    ic_sxck[x] = sf_sadd(ic_sxck[x], c);
+    return 0;
+}
+
+// Adds (n, c) to construct d's constant X.
+@total fn ic_ss_x(d: u64, n: u64, c: u64) -> u64 {
+    if d >= IC_D {
+        fail_at(1, 0);
+    }
+    ic_sx0[d] = sf_sadd(ic_sx0[d], n);
+    ic_sxc0[d] = sf_sadd(ic_sxc0[d], c);
+    return 0;
+}
+
+// Adds (n, c) / e on position q to construct d's exact form, rounded up to
+// a whole coefficient.
+@total fn ic_ss_co(d: u64, q: u64, n: u64, c: u64, e: u64) -> u64 {
+    if n == 0 && c == 0 {
+        return 0;
+    }
+    return ic_ss_r(d, q, ic_cdiv(n, e), ic_cdiv(c, e));
+}
+
+// A term B floor((p_j + r) / k) into construct d's whole part (rounded up:
+// ceil(B / k) p_j + ceil(B r / k)).
+@total fn ic_ss_fold(d: u64, j: u64, b: u64, bc: u64, k: u64, r: u64) -> u64 {
+    ic_ss_r(d, j, ic_cdiv(b, k), ic_cdiv(bc, k));
+    return ic_ss_x(d, ic_qup(b, k, r), ic_qup(bc, k, r));
+}
+
+// Term i of construct d (in ic_stt) at field f (0 j, 1 B, 2 Bc, 3 K, 4 r).
+@total fn ic_ss_ti(d: u64, i: u64, f: u64) -> u64 {
+    if d >= IC_D || i >= IC_NT || f >= 5 {
+        fail_at(1, 0);
+    }
+    let x = (d * IC_NT + i) * 5 + f;
+    if x >= 81920 {
+        fail_at(1, 0);
+    }
+    return x;
+}
+
+// Adds the term B floor((p_j + r) / k) to construct d's exact form (am 0),
+// or takes the larger of it and d's (am 1: an if's arms, ic_sm*).
+@total fn ic_ss_put(d: u64, j: u64, b: u64, bc: u64, k: u64, r: u64, am: u64) -> u64 {
+    if d >= IC_D || j >= IC_NP {
+        fail_at(1, 0);
+    }
+    if b == 0 && bc == 0 {
+        return 0;
+    }
+    let kk = ic_dn(k);
+    if kk == 1 || b >= SF_INF || bc >= SF_INF || r >= SF_INF {
+        // whole (or past 2^62: saturates there)
+        if am {
+            ic_smx0[d] = sf_sadd(ic_smx0[d], sf_smul(b, r));
+            ic_smxc0[d] = sf_sadd(ic_smxc0[d], sf_smul(bc, r));
+            let y = d * IC_NP + j;
+            if y >= 32768 {
+                fail_at(1, 0);
+            }
+            ic_smxk[y] = sf_sadd(ic_smxk[y], b);
+            ic_smxck[y] = sf_sadd(ic_smxck[y], bc);
+            return 0;
+        }
+        ic_ss_r(d, j, b, bc);
+        return ic_ss_x(d, sf_smul(b, r), sf_smul(bc, r));
+    }
+    let n = ic_stn[d];
+    if am {
+        n = ic_smtn[d];
+    }
+    let i = 0;
+    while i < n && i < IC_NT fuel IC_NT {
+        let x = ic_ss_ti(d, i, 0);
+        if x >= 81915 {
+            fail_at(1, 0);
+        }
+        if am {
+            if ic_smt[x] == j && ic_smt[x + 3] == kk {
+                // one position and step: the larger body and rest
+                ic_smt[x + 1] = sf_max(ic_smt[x + 1], b);
+                ic_smt[x + 2] = sf_max(ic_smt[x + 2], bc);
+                ic_smt[x + 4] = sf_max(ic_smt[x + 4], r);
+                return 0;
+            }
+        } else if ic_stt[x] == j && ic_stt[x + 3] == kk {
+            // B1 f(r1) + B2 f(r2) <= (B1 + B2) f(max r)
+            ic_stt[x + 1] = sf_sadd(ic_stt[x + 1], b);
+            ic_stt[x + 2] = sf_sadd(ic_stt[x + 2], bc);
+            ic_stt[x + 4] = sf_max(ic_stt[x + 4], r);
+            return 0;
+        }
+        i = i + 1;
+    }
+    if n >= IC_NT {
+        if am {
+            let y = d * IC_NP + j;
+            if y >= 32768 {
+                fail_at(1, 0);
+            }
+            ic_smxk[y] = sf_sadd(ic_smxk[y], ic_cdiv(b, kk));
+            ic_smxck[y] = sf_sadd(ic_smxck[y], ic_cdiv(bc, kk));
+            ic_smx0[d] = sf_sadd(ic_smx0[d], ic_qup(b, kk, r));
+            ic_smxc0[d] = sf_sadd(ic_smxc0[d], ic_qup(bc, kk, r));
+            return 0;
+        }
+        return ic_ss_fold(d, j, b, bc, kk, r);
+    }
+    let x = ic_ss_ti(d, n, 0);
+    if x >= 81915 {
+        fail_at(1, 0);
+    }
+    if am {
+        ic_smt[x] = j;
+        ic_smt[x + 1] = b;
+        ic_smt[x + 2] = bc;
+        ic_smt[x + 3] = kk;
+        ic_smt[x + 4] = r;
+        ic_smtn[d] = (n + 1) & 255;
+    } else {
+        ic_stt[x] = j;
+        ic_stt[x + 1] = b;
+        ic_stt[x + 2] = bc;
+        ic_stt[x + 3] = kk;
+        ic_stt[x + 4] = r;
+        ic_stn[d] = (n + 1) & 255;
+    }
+    return 0;
+}
+
+// Construct d's exact form (am 0; am 1: the max of an if's arms) added to
+// construct o's, times m.
+@total fn ic_ss_addto(o: u64, d: u64, am: u64, m: u64) -> u64 {
+    if o >= IC_D || d >= IC_D {
+        fail_at(1, 0);
+    }
+    let x0 = ic_sx0[d];
+    let xc0 = ic_sxc0[d];
+    let n = ic_stn[d];
+    if am {
+        x0 = ic_smx0[d];
+        xc0 = ic_smxc0[d];
+        n = ic_smtn[d];
+    }
+    ic_ss_x(o, sf_smul(x0, m), sf_smul(xc0, m));
+    let j = 0;
+    while j < IC_NP fuel IC_NP {
+        let x = d * IC_NP + j;
+        if x >= 32768 {
+            fail_at(1, 0);
+        }
+        if am {
+            ic_ss_r(o, j, sf_smul(ic_smxk[x], m), sf_smul(ic_smxck[x], m));
+        } else {
+            ic_ss_r(o, j, sf_smul(ic_sxk[x], m), sf_smul(ic_sxck[x], m));
+        }
+        j = j + 1;
+    }
+    let i = 0;
+    while i < n && i < IC_NT fuel IC_NT {
+        let x = ic_ss_ti(d, i, 0);
+        if x >= 81915 {
+            fail_at(1, 0);
+        }
+        if am {
+            ic_ss_put(o, ic_smt[x], sf_smul(ic_smt[x + 1], m), sf_smul(ic_smt[x + 2], m), ic_smt[x + 3], ic_smt[x + 4], 0);
+        } else {
+            ic_ss_put(o, ic_stt[x], sf_smul(ic_stt[x + 1], m), sf_smul(ic_stt[x + 2], m), ic_stt[x + 3], ic_stt[x + 4], 0);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// B floor((h + r) / k): a term's whole trips at p <= h.
+@total fn ic_ss_at(b: u64, h: u64, r: u64, k: u64) -> u64 {
+    if b == 0 {
+        return 0;
+    }
+    return sf_smul(b, ic_qtrip(h, r, k));
+}
 
 // Clears construct d's linear sums and arms.
 @total fn ic_lin_clr(d: u64) -> u64 {
@@ -1550,6 +1794,12 @@ var ic_iat: [u64; IC_D];
     ic_slp[d] = 0;
     ic_slpc[d] = 0;
     ic_slpk[d] = 0;
+    ic_stn[d] = 0;
+    ic_sx0[d] = 0;
+    ic_sxc0[d] = 0;
+    ic_smtn[d] = 0;
+    ic_smx0[d] = 0;
+    ic_smxc0[d] = 0;
     let b = d * IC_NP;
     let j = 0;
     while j < IC_NP fuel IC_NP {
@@ -1557,6 +1807,10 @@ var ic_iat: [u64; IC_D];
         if x >= 32768 {
             fail_at(1, 0);
         }
+        ic_sxk[x] = 0;
+        ic_sxck[x] = 0;
+        ic_smxk[x] = 0;
+        ic_smxck[x] = 0;
         ic_slk[x] = 0;
         ic_slck[x] = 0;
         ic_slmk[x] = 0;
@@ -1575,6 +1829,9 @@ var ic_iat: [u64; IC_D];
     }
     ic_sl0[d] = sf_sadd(ic_sl0[d], n);
     ic_slc0[d] = sf_sadd(ic_slc0[d], c);
+    if ic_ssoff == 0 {
+        ic_ss_x(d, n, c);
+    }
     return 0;
 }
 
@@ -1591,6 +1848,9 @@ var ic_iat: [u64; IC_D];
     let x = d * IC_NP + q;
     if x >= 32768 {
         fail_at(1, 0);
+    }
+    if ic_ssoff == 0 {
+        ic_ss_co(d, q, n, c, e);
     }
     ic_qadd(ic_slk[x], ic_slck[x], ic_sld[x], n, c, e, 0);
     ic_slk[x] = ic_qn;
@@ -1628,6 +1888,20 @@ var ic_iat: [u64; IC_D];
     let q = d - 1;
     ic_slm0[q] = sf_max(ic_slm0[q], ic_sl0[d]);
     ic_slmc0[q] = sf_max(ic_slmc0[q], ic_slc0[d]);
+    // the exact form: each part's larger (a term only one arm has is the
+    // larger of it and nothing)
+    ic_smx0[q] = sf_max(ic_smx0[q], ic_sx0[d]);
+    ic_smxc0[q] = sf_max(ic_smxc0[q], ic_sxc0[d]);
+    let i = 0;
+    let n = ic_stn[d];
+    while i < n && i < IC_NT fuel IC_NT {
+        let x = ic_ss_ti(d, i, 0);
+        if x >= 81915 {
+            fail_at(1, 0);
+        }
+        ic_ss_put(q, ic_stt[x], ic_stt[x + 1], ic_stt[x + 2], ic_stt[x + 3], ic_stt[x + 4], 1);
+        i = i + 1;
+    }
     let j = 0;
     while j < IC_NP fuel IC_NP {
         let x = d * IC_NP + j;
@@ -1635,6 +1909,8 @@ var ic_iat: [u64; IC_D];
         if x >= 32768 || y >= 32768 {
             fail_at(1, 0);
         }
+        ic_smxk[y] = sf_max(ic_smxk[y], ic_sxk[x]);
+        ic_smxck[y] = sf_max(ic_smxck[y], ic_sxck[x]);
         ic_qadd(ic_slmk[y], ic_slmck[y], ic_slmd[y], ic_slk[x], ic_slck[x], ic_sld[x], 1);
         ic_slmk[y] = ic_qn;
         ic_slmck[y] = ic_qc;
@@ -1650,6 +1926,7 @@ var ic_iat: [u64; IC_D];
         fail_at(1, 0);
     }
     let o = q - 1;
+    ic_ssoff = 1;
     ic_lin_add(o, ic_slm0[q], ic_slmc0[q]);
     let j = 0;
     while j < IC_NP fuel IC_NP {
@@ -1660,7 +1937,8 @@ var ic_iat: [u64; IC_D];
         ic_lin_coq(o, j, ic_slmk[y], ic_slmck[y], ic_slmd[y]);
         j = j + 1;
     }
-    return 0;
+    ic_ssoff = 0;
+    return ic_ss_addto(o, q, 1, 1);
 }
 
 // An inlined body d into d - 1: its sums added (the linear form keeps
@@ -1670,6 +1948,7 @@ var ic_iat: [u64; IC_D];
         fail_at(1, 0);
     }
     let o = d - 1;
+    ic_ssoff = 1;
     ic_lin_add(o, ic_sl0[d], ic_slc0[d]);
     let j = 0;
     while j < IC_NP fuel IC_NP {
@@ -1680,7 +1959,8 @@ var ic_iat: [u64; IC_D];
         ic_lin_coq(o, j, ic_slk[x], ic_slck[x], ic_sld[x]);
         j = j + 1;
     }
-    return 0;
+    ic_ssoff = 0;
+    return ic_ss_addto(o, d, 0, 1);
 }
 
 // Loop d into d - 1: its body times its trip bound. A symbolic bound
@@ -1697,14 +1977,26 @@ var ic_iat: [u64; IC_D];
     if sp != 0 && sp <= IC_NP && ic_lin_any(d) == 0 {
         let c = ic_slpc[d];
         let k = ic_dn(ic_slpk[d]);
+        ic_ssoff = 1;
         ic_lin_add(o, ic_qup(ic_sl0[d], k, c), ic_qup(ic_slc0[d], k, c));
         ic_lin_coq(o, sp - 1, ic_sl0[d], ic_slc0[d], k);
+        ic_ssoff = 0;
+        // exact: the term B floor((p + r) / K), B the body's exact
+        // constant when its exact form has no size (else its rounded one)
+        let b = ic_sx0[d];
+        let bc = ic_sxc0[d];
+        if ic_stn[d] != 0 || ic_ss_any(d) {
+            b = ic_sl0[d];
+            bc = ic_slc0[d];
+        }
+        ic_ss_put(o, sp - 1, b, bc, k, c, 0);
         return 0;
     }
     if m >= SF_INF {
         ic_lbad = 1;
         return 0;
     }
+    ic_ssoff = 1;
     ic_lin_add(o, sf_smul(ic_sl0[d], m), sf_smul(ic_slc0[d], m));
     let j = 0;
     while j < IC_NP fuel IC_NP {
@@ -1713,6 +2005,26 @@ var ic_iat: [u64; IC_D];
             fail_at(1, 0);
         }
         ic_lin_coq(o, j, sf_smul(ic_slk[x], m), sf_smul(ic_slck[x], m), ic_sld[x]);
+        j = j + 1;
+    }
+    ic_ssoff = 0;
+    return ic_ss_addto(o, d, 0, m);
+}
+
+// Whether construct d's exact form has a whole coefficient.
+@total fn ic_ss_any(d: u64) -> u64 {
+    if d >= IC_D {
+        fail_at(1, 0);
+    }
+    let j = 0;
+    while j < IC_NP fuel IC_NP {
+        let x = d * IC_NP + j;
+        if x >= 32768 {
+            fail_at(1, 0);
+        }
+        if ic_sxk[x] != 0 || ic_sxck[x] != 0 {
+            return 1;
+        }
         j = j + 1;
     }
     return 0;
@@ -1733,6 +2045,10 @@ var ic_iat: [u64; IC_D];
         let v = cv - 1;
         ic_tf0[0] = v;
         ic_tf0[1] = sf_smul(v, TZ_CPI_CC);
+        // a stated form's exact one: its coefficients rounded up to whole
+        ic_tfx[0] = ic_tf0[0];
+        ic_tfx[1] = ic_tf0[1];
+        ic_tfn = 0;
         let b = (lp - 1) * IC_NP;
         let j = 0;
         while j < IC_NP fuel IC_NP {
@@ -1746,6 +2062,8 @@ var ic_iat: [u64; IC_D];
             ic_tfk[j] = ic_lpk[x];
             ic_tfk[j + IC_NP] = sf_smul(ic_lpk[x], TZ_CPI_CC);
             ic_tfd[j] = ic_lpd[x];
+            ic_tfr[j] = ic_cdiv(ic_tfk[j], ic_tfd[j]);
+            ic_tfr[j + IC_NP] = ic_cdiv(ic_tfk[j + IC_NP], ic_tfd[j]);
             j = j + 1;
         }
         return 1;
@@ -1760,6 +2078,18 @@ var ic_iat: [u64; IC_D];
     }
     ic_tf0[0] = ic_l0[h];
     ic_tf0[1] = ic_lc0[h];
+    ic_tfx[0] = ic_lx0[h];
+    ic_tfx[1] = ic_lxc0[h];
+    ic_tfn = ic_ltn[h];
+    let i = 0;
+    while i < 20 fuel 20 {
+        let y = h * 20 + i;
+        if y >= 1310720 {
+            fail_at(1, 0);
+        }
+        ic_tft[i] = ic_ltt[y];
+        i = i + 1;
+    }
     let j = 0;
     while j < IC_NP fuel IC_NP {
         let x = h * IC_NP + j;
@@ -1772,6 +2102,8 @@ var ic_iat: [u64; IC_D];
         ic_tfk[j] = ic_lk[x];
         ic_tfk[j + IC_NP] = ic_lck[x];
         ic_tfd[j] = ic_ld[x];
+        ic_tfr[j] = ic_lxk[x];
+        ic_tfr[j + IC_NP] = ic_lxck[x];
         j = j + 1;
     }
     return 1;
@@ -2170,6 +2502,10 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
         let l0 = ic_tf0[0];
         let lc0 = ic_tf0[1];
         let lok = 1;
+        // the exact form (ic_ss*): its instance when every argument has a
+        // number (ev), else substituted into the caller's (eok)
+        let ex = 1;
+        let eok = 1;
         // the caller's coefficients, cleared before any callee position
         // adds to one (arguments may name the caller's sizes in any order)
         let j = 0;
@@ -2190,6 +2526,8 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
             let k = ic_tfk[j];
             let kc = ic_tfk[j + IC_NP];
             let kd = ic_tfd[j];
+            ic_txq[j] = SF_NONE;
+            ic_txh[j] = SF_INF;
             if k != 0 || kc != 0 {
                 let t = ic_lin_arg(at, j);
                 ic_rh = SF_INF;
@@ -2201,6 +2539,16 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
                 let q = ic_rq;
                 let qm = ic_rm;
                 let qa = ic_ra;
+                ic_txq[j] = q;
+                ic_txm[j] = qm;
+                ic_txa[j] = qa;
+                ic_txh[j] = h;
+                if h >= SF_INF {
+                    ex = 0;
+                    if q >= IC_NP {
+                        eok = 0;
+                    }
+                }
                 if h >= SF_INF {
                     if known {
                         wj = j;
@@ -2230,6 +2578,35 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
             }
             j = j + 1;
         }
+        if ex {
+            // every size a number: the exact form's instance
+            let ev = ic_tfx[0];
+            let evc = ic_tfx[1];
+            let jj = 0;
+            while jj < IC_NP fuel IC_NP {
+                ev = sf_sadd(ev, sf_smul(ic_tfr[jj], ic_txh[jj]));
+                evc = sf_sadd(evc, sf_smul(ic_tfr[jj + IC_NP], ic_txh[jj]));
+                jj = jj + 1;
+            }
+            let i = 0;
+            while i < ic_tfn && i < IC_NT fuel IC_NT {
+                if i >= 4 {
+                    fail_at(1, 0);
+                }
+                let tj = ic_tft[i * 5];
+                if tj >= IC_NP {
+                    fail_at(1, 0);
+                }
+                let th = ic_txh[tj];
+                ev = sf_sadd(ev, ic_ss_at(ic_tft[i * 5 + 1], th, ic_tft[i * 5 + 4], ic_tft[i * 5 + 3]));
+                evc = sf_sadd(evc, ic_ss_at(ic_tft[i * 5 + 2], th, ic_tft[i * 5 + 4], ic_tft[i * 5 + 3]));
+                i = i + 1;
+            }
+            sv = sf_min(sv, ev);
+            sc = sf_min(sc, evc);
+            l0 = sf_min(l0, ev);
+            lc0 = sf_min(lc0, evc);
+        }
         if known && sv < SF_INF && sv < v {
             v = sv;
             vc = sc;
@@ -2247,6 +2624,9 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
             }
         }
         if lok && l0 < SF_INF {
+            if eok {
+                ic_ssoff = 1;
+            }
             ic_lin_add(d, l0, lc0);
             let q = 0;
             while q < IC_NP fuel IC_NP {
@@ -2255,6 +2635,10 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
                 }
                 ic_lin_coq(d, q, ic_ta[q], ic_ta[q + IC_NP], ic_tad[q]);
                 q = q + 1;
+            }
+            ic_ssoff = 0;
+            if eok {
+                ic_ss_site(d);
             }
         } else if v < SF_INF {
             ic_lin_add(d, v, vc);
@@ -2273,6 +2657,54 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
     ic_note(s * 2, sf_smul(v, ic_sprod[d]));
     ic_add(d, v, vc);
     return v;
+}
+
+// The callee's exact form (ic_tf*) substituted into construct d's at its
+// arguments (ic_tx*, every one with a size of the caller or a number): X;
+// R on a size M p + A as R M p + R A, on a number h as R h; a term on p +
+// A (M = 1) as the caller's term with rest r + A, at a number h as B
+// floor((h + r) / K), on M p + A rounded up to whole.
+@total fn ic_ss_site(d: u64) -> u64 {
+    ic_ss_x(d, ic_tfx[0], ic_tfx[1]);
+    let j = 0;
+    while j < IC_NP fuel IC_NP {
+        let rk = ic_tfr[j];
+        let rc = ic_tfr[j + IC_NP];
+        let q = ic_txq[j];
+        if q < IC_NP {
+            ic_ss_r(d, q, sf_smul(rk, ic_txm[j]), sf_smul(rc, ic_txm[j]));
+            ic_ss_x(d, sf_smul(rk, ic_txa[j]), sf_smul(rc, ic_txa[j]));
+        } else {
+            ic_ss_x(d, sf_smul(rk, ic_txh[j]), sf_smul(rc, ic_txh[j]));
+        }
+        j = j + 1;
+    }
+    let i = 0;
+    while i < ic_tfn && i < IC_NT fuel IC_NT {
+        if i >= 4 {
+            fail_at(1, 0);
+        }
+        let tj = ic_tft[i * 5];
+        if tj >= IC_NP {
+            fail_at(1, 0);
+        }
+        let b = ic_tft[i * 5 + 1];
+        let bc = ic_tft[i * 5 + 2];
+        let k = ic_tft[i * 5 + 3];
+        let r = ic_tft[i * 5 + 4];
+        let q = ic_txq[tj];
+        if q < IC_NP && ic_txm[tj] == 1 {
+            ic_ss_put(d, q, b, bc, k, sf_sadd(r, ic_txa[tj]), 0);
+        } else if q < IC_NP {
+            // B floor((M p + A + r) / K) <= ceil(B M / K) p + ceil(B (A + r) / K)
+            ic_ss_fold(d, q, sf_smul(b, ic_txm[tj]), sf_smul(bc, ic_txm[tj]), k, 0);
+            ic_ss_x(d, ic_qup(b, k, sf_sadd(r, ic_txa[tj])), ic_qup(bc, k, sf_sadd(r, ic_txa[tj])));
+        } else {
+            ic_ss_x(d, ic_ss_at(b, ic_txh[tj], r, k), ic_ss_at(bc, ic_txh[tj], r, k));
+        }
+        i = i + 1;
+    }
+    return 0;
 }
 
 // Adds n instructions and c cycles (hundredths) to the innermost open
@@ -2913,6 +3345,11 @@ fn ic_eval(f: u64) -> u64 {
     if lok {
         ic_l0[f] = ic_sl0[0];
         ic_lc0[f] = ic_slc0[0];
+        // the exact form beside it (a cycle's walks keep the cycle's own:
+        // ic_rec_solve)
+        if ic_rmode == 0 {
+            ic_ss_keep(f);
+        }
         if lany {
             ic_lok[f] = 1;
         } else if why != 0 {
@@ -2938,6 +3375,36 @@ fn ic_eval(f: u64) -> u64 {
     if ic_sv[0] < ic_cmx {
         ic_mono[f] = ic_cms;
         ic_monov[f] = ic_cmx;
+    }
+    return 0;
+}
+
+// Function index f's exact form (ic_ss*) from its walk's construct 0.
+@total fn ic_ss_keep(f: u64) -> u64 {
+    if f >= MAX_FN {
+        fail_at(1, 0);
+    }
+    ic_lx0[f] = ic_sx0[0];
+    ic_lxc0[f] = ic_sxc0[0];
+    ic_ltn[f] = ic_stn[0];
+    let i = 0;
+    while i < 20 fuel 20 {
+        let y = f * 20 + i;
+        if y >= 1310720 {
+            fail_at(1, 0);
+        }
+        ic_ltt[y] = ic_stt[i];
+        i = i + 1;
+    }
+    let j = 0;
+    while j < IC_NP fuel IC_NP {
+        let x = f * IC_NP + j;
+        if x >= 524288 || j >= 32768 {
+            fail_at(1, 0);
+        }
+        ic_lxk[x] = ic_sxk[j];
+        ic_lxck[x] = ic_sxck[j];
+        j = j + 1;
     }
     return 0;
 }
@@ -3302,6 +3769,9 @@ fn ic_rec_solve(id: u64) -> u64 {
                 ic_lok[m] = 1;
                 ic_l0[m] = b;
                 ic_lc0[m] = bc;
+                ic_lx0[m] = b;
+                ic_lxc0[m] = bc;
+                ic_ltn[m] = 0;
                 let q = 0;
                 while q < IC_NP fuel IC_NP {
                     let x = m * IC_NP + q;
@@ -3311,9 +3781,13 @@ fn ic_rec_solve(id: u64) -> u64 {
                     ic_lk[x] = 0;
                     ic_lck[x] = 0;
                     ic_ld[x] = 1;
+                    ic_lxk[x] = 0;
+                    ic_lxck[x] = 0;
                     if q == 0 {
                         ic_lk[x] = b;
                         ic_lck[x] = bc;
+                        ic_lxk[x] = b;
+                        ic_lxck[x] = bc;
                     }
                     q = q + 1;
                 }
