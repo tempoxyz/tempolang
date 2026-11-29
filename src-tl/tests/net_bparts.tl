@@ -5,7 +5,13 @@
 // part out of order or without part 0, from another peer or another epoch,
 // from a peer that does not lead the view, a final count that differs, the
 // leader's abort part, a newer view's part 0, a stale part, a timeout and a
-// part after the final one.
+// part after the final one; then the two slots (the node's view and the
+// next): a next view's stream beside an ended one, the block's hit with
+// the next view's stream left open, the two interleaved, the next view's
+// stream not timed out until the node enters it, then timed from the
+// view's start or its last part, ended streams dropped when finalized or
+// BP_KEEP_MS later, part 0 of any other view dropped, a provisional
+// stream's leader confirmed or not, a slot reused and malformed parts.
 
 var tb_lab: [u8; 16] = "net_bparts";
 const TB_CAP = 65536;
@@ -392,11 +398,221 @@ fn tb_sequence() -> u64 {
     return 0;
 }
 
+// ---- two slots: the node's view and the next ----
+
+// A fresh receiver: both slots empty, the node in view (epoch 7) since 1000.
+fn tb_fresh(view: u64) -> u64 {
+    bpx_st[0] = 0;
+    bpx_st[1] = 0;
+    bp_ce = 0;
+    bp_cv = 0;
+    bp_cur(7, view, 0, 1000);
+    return 0;
+}
+
+// bp_rx over tb_b's first n bytes as peer from's part (lok) at now.
+fn tb_px(n: u64, from: u64, lok: u64, now: u64) -> u64 {
+    let b = mem_sl(bufaddr(tb_b), TB_CAP, 0, n);
+    let e = bp_dec(b, n);
+    return bp_rx(b, n, e, from, lok, now);
+}
+
+// Each slot's open stream of a view the node has entered timed at now: the
+// slots that timed out (bit s).
+fn tb_tick(now: u64) -> u64 {
+    let r = 0;
+    let s = 0;
+    while s < BP_NS fuel BP_NS {
+        if bp_due(s) == 1 {
+            if bp_tick(now) == 1 {
+                r = r | (1 << s);
+            }
+            bp_store(s);
+        }
+        s = s + 1;
+    }
+    return r;
+}
+
+fn tb_slots() -> u64 {
+    let n = 0;
+    let bt = BP_A_BEGIN | BP_A_TXS;
+    let te = BP_A_TXS | BP_A_END;
+    // v's stream ended, then v + 1's part 0 (its leader streams the build
+    // while v is notarized; its leader not known yet): both kept
+    tb_fresh(42);
+    n = tb_mk(7, 42, 0, 0, 0, 2, 0);
+    tb_check(tb_px(n, 1, 1, 1000) == bt && bps_s == 0 && bpx_ent[0] == 1 && bpx_nx[0] == 0 && bpx_pv[0] == 0, 300);
+    n = tb_mk(7, 42, 1, BP_F_FINAL, 2, 1, 3);
+    tb_check(tb_px(n, 1, 1, 1100) == te && bps_s == 0 && bpx_st[0] == 2, 301);
+    n = tb_mk(7, 43, 0, 0, 0, 2, 0);
+    tb_check(tb_px(n, 2, 2, 1200) == bt && bps_s == 1, 302);
+    tb_check(bpx_st[0] == 2 && bpx_view[0] == 42 && bpx_st[1] == 1 && bpx_view[1] == 43 && bpx_from[1] == 2, 303);
+    tb_check(bpx_nx[1] == 1 && bpx_ent[1] == 0 && bpx_pv[1] == 1, 304);
+    tb_check(mem_eq(mem_sl(bufaddr(bpx_dig), 64, 0, 32), bufaddr(tb_d), 32) == 1, 305);
+    // v's block: a hit on v's stream, v + 1's still open
+    tb_check(bp_blk(7, 42) == 0 && bps_h == 0 && bpx_st[1] == 1, 306);
+    bp_drop(bps_h);
+    // v + 1's next part with its leader known (lok 1) confirms it; the
+    // node enters v + 1 (v finalized): its clock starts then
+    n = tb_mk(7, 43, 1, 0, 2, 1, 0);
+    tb_check(tb_px(n, 2, 1, 1300) == BP_A_TXS && bps_s == 1 && bpx_pv[1] == 0 && bpx_next[1] == 2 && bpx_n[1] == 3, 307);
+    tb_check(bp_cur(7, 43, 42, 1400) == 0 && bpx_st[0] == 0 && bpx_ent[1] == 1 && bpx_t[1] == 1400, 308);
+    // ... and its block, the other slot empty: a hit
+    n = tb_mk(7, 43, 2, BP_F_FINAL, 3, 0, 3);
+    tb_check(tb_px(n, 2, 1, 1500) == te && bps_s == 1, 309);
+    tb_check(bp_blk(7, 43) == 0 && bps_h == 1, 310);
+    bp_drop(bps_h);
+
+    // interleaved: v's and v + 1's parts in turns, each to its own stream
+    tb_fresh(42);
+    n = tb_mk(7, 42, 0, 0, 0, 2, 0);
+    tb_check(tb_px(n, 1, 1, 1000) == bt && bps_s == 0, 311);
+    n = tb_mk(7, 43, 0, 0, 0, 1, 0);
+    tb_check(tb_px(n, 2, 2, 1010) == bt && bps_s == 1, 312);
+    n = tb_mk(7, 42, 1, 0, 2, 1, 0);
+    tb_check(tb_px(n, 1, 1, 1020) == BP_A_TXS && bps_s == 0, 313);
+    n = tb_mk(7, 43, 1, 0, 1, 2, 0);
+    tb_check(tb_px(n, 2, 2, 1030) == BP_A_TXS && bps_s == 1, 314);
+    n = tb_mk(7, 43, 2, BP_F_FINAL, 3, 1, 4);
+    tb_check(tb_px(n, 2, 2, 1040) == te && bps_s == 1 && bpx_st[1] == 2 && bpx_st[0] == 1, 315);
+    n = tb_mk(7, 42, 2, BP_F_FINAL, 3, 1, 4);
+    tb_check(tb_px(n, 1, 1, 1050) == te && bps_s == 0 && bpx_st[0] == 2, 316);
+    tb_check(bpx_n[0] == 4 && bpx_n[1] == 4 && bpx_next[0] == 3 && bpx_next[1] == 3, 317);
+    // another peer's part of v + 1: dropped, both ended streams stay
+    n = tb_mk(7, 43, 3, 0, 4, 1, 0);
+    tb_check(tb_px(n, 1, 1, 1060) == BP_A_DROP && bpx_st[0] == 2 && bpx_st[1] == 2, 318);
+    // a second part 0 for v + 1: its stream goes (BP_R_ORDER), v's stays
+    n = tb_mk(7, 43, 0, 0, 0, 1, 0);
+    tb_check(tb_px(n, 2, 1, 1070) == BP_A_ABORT && bps_why == BP_R_ORDER && bps_s == 1 && bpx_st[1] == 0 && bpx_st[0] == 2, 319);
+
+    // v + 1's stream pauses 2 s before the node enters v + 1 (a
+    // notarization): not timed out, however long
+    tb_fresh(42);
+    n = tb_mk(7, 43, 0, 0, 0, 2, 0);
+    tb_check(tb_px(n, 2, 2, 1000) == bt && bps_s == 0 && bpx_ent[0] == 0, 320);
+    tb_check(bp_cur(7, 42, 41, 3000) == 0 && tb_tick(3000) == 0 && bpx_st[0] == 1, 321);
+    tb_check(tb_tick(1000000) == 0 && bpx_st[0] == 1, 322);
+    // the node enters v + 1 at 3000: a stall of BP_TMO_MS from then times it out
+    tb_check(bp_cur(7, 43, 42, 3000) == 0 && bpx_ent[0] == 1 && bpx_t[0] == 3000, 323);
+    tb_check(tb_tick(3000 + BP_TMO_MS) == 0 && bpx_st[0] == 1, 324);
+    tb_check(tb_tick(3001 + BP_TMO_MS) == 1 && bpx_st[0] == 0 && bps_why == BP_R_TIMEOUT && bps_s == 0, 325);
+    // a stream of the node's view: from its last part when later than the view's start
+    tb_fresh(42);
+    n = tb_mk(7, 42, 0, 0, 0, 2, 0);
+    tb_check(tb_px(n, 1, 1, 1500) == bt && bps_s == 0 && bpx_t[0] == 1500, 326);
+    tb_check(tb_tick(1500 + BP_TMO_MS) == 0 && tb_tick(1501 + BP_TMO_MS) == 1, 327);
+
+    // ended streams: no timeout; v's goes once v is finalized, v + 1's
+    // BP_KEEP_MS after the node entered v + 1
+    tb_fresh(42);
+    n = tb_mk(7, 42, 0, BP_F_FINAL, 0, 2, 2);
+    tb_check(tb_px(n, 1, 1, 1000) == (bt | BP_A_END) && bps_s == 0, 330);
+    n = tb_mk(7, 43, 0, BP_F_FINAL, 0, 1, 1);
+    tb_check(tb_px(n, 2, 1, 1000) == (bt | BP_A_END) && bps_s == 1, 331);
+    tb_check(tb_tick(5000) == 0 && bpx_st[0] == 2 && bpx_st[1] == 2, 332);
+    tb_check(bp_cur(7, 43, 42, 1100) == 1 && bpx_st[0] == 0 && bpx_st[1] == 2, 333);
+    tb_check(bp_cur(7, 43, 42, 1100 + BP_KEEP_MS) == 0 && bpx_st[1] == 2, 334);
+    tb_check(bp_cur(7, 43, 42, 1101 + BP_KEEP_MS) == 2 && bpx_st[1] == 0, 335);
+    // an ended stream whose block never came: the next view's block drops it
+    n = tb_mk(7, 43, 0, BP_F_FINAL, 0, 1, 1);
+    tb_check(tb_px(n, 2, 1, 1000) == (bt | BP_A_END) && bps_s == 0, 336);
+    n = tb_mk(7, 44, 0, 0, 0, 1, 0);
+    tb_check(tb_px(n, 3, 1, 1000) == bt && bps_s == 1, 337);
+    tb_check(bp_blk(7, 44) == 6 && bps_h == BP_NS && bpx_st[0] == 0 && bpx_st[1] == 0, 338);
+
+    // part 0 of v + 2, of an older view, of another epoch: dropped
+    // (BP_R_VIEW), the streams stay
+    tb_fresh(42);
+    n = tb_mk(7, 42, 0, 0, 0, 2, 0);
+    tb_px(n, 1, 1, 1000);
+    n = tb_mk(7, 44, 0, 0, 0, 2, 0);
+    tb_check(tb_px(n, 3, 1, 1000) == BP_A_DROP && bps_why == BP_R_VIEW && bps_s == BP_NS && bpx_st[0] == 1 && bpx_st[1] == 0, 340);
+    n = tb_mk(7, 41, 0, 0, 0, 2, 0);
+    tb_check(tb_px(n, 3, 1, 1000) == BP_A_DROP && bps_why == BP_R_VIEW && bpx_st[0] == 1 && bpx_st[1] == 0, 341);
+    n = tb_mk(8, 43, 0, 0, 0, 2, 0);
+    tb_check(tb_px(n, 3, 1, 1000) == BP_A_DROP && bps_why == BP_R_VIEW && bpx_st[0] == 1 && bpx_st[1] == 0, 342);
+    // a later part of a view no slot holds: dropped; of an older one: stale
+    n = tb_mk(7, 43, 1, 0, 2, 1, 0);
+    tb_check(tb_px(n, 3, 1, 1000) == BP_A_DROP && bps_why == BP_R_ORDER && bpx_st[0] == 1, 343);
+    n = tb_mk(7, 41, 1, 0, 2, 1, 0);
+    tb_check(tb_px(n, 3, 1, 1000) == BP_A_STALE && bpx_st[0] == 1, 344);
+    // a non-leader's part 0 of v + 1 opens nothing
+    n = tb_mk(7, 43, 0, 0, 0, 2, 0);
+    tb_check(tb_px(n, 3, 0, 1000) == BP_A_DROP && bps_why == BP_R_LEADER && bpx_st[0] == 1 && bpx_st[1] == 0, 345);
+
+    // the leader of v + 1 known and not its stream's peer: v + 1's stream
+    // aborted (a part with lok 0, or the glue's bp_conf), v's stays
+    tb_fresh(42);
+    n = tb_mk(7, 42, 0, 0, 0, 2, 0);
+    tb_px(n, 1, 1, 1000);
+    n = tb_mk(7, 43, 0, 0, 0, 2, 0);
+    tb_check(tb_px(n, 2, 2, 1000) == bt && bps_s == 1 && bpx_pv[1] == 1, 350);
+    n = tb_mk(7, 43, 1, 0, 2, 1, 0);
+    tb_check(tb_px(n, 2, 0, 1100) == BP_A_ABORT && bps_why == BP_R_LEADER && bps_s == 1 && bpx_st[1] == 0 && bpx_st[0] == 1, 351);
+    n = tb_mk(7, 43, 0, BP_F_FINAL, 0, 2, 2);
+    tb_check(tb_px(n, 2, 2, 1200) == (bt | BP_A_END) && bps_s == 1 && bpx_pv[1] == 1, 352);
+    tb_check(bp_conf(1, 0) == BP_A_ABORT && bps_why == BP_R_LEADER && bps_s == 1 && bpx_st[1] == 0 && bpx_st[0] == 1, 353);
+    // ... and when it is the peer: confirmed, judged no more
+    n = tb_mk(7, 43, 0, 0, 0, 2, 0);
+    tb_check(tb_px(n, 2, 2, 1300) == bt && bps_s == 1 && bpx_pv[1] == 1, 354);
+    tb_check(bp_conf(1, 1) == 0 && bpx_pv[1] == 0 && bpx_st[1] == 1, 355);
+    tb_check(bp_conf(1, 0) == 0 && bpx_st[1] == 1 && bp_conf(0, 0) == 0 && bpx_st[0] == 1, 356);
+
+    // the node in v + 1: v's slot taken by v + 2's part 0 (v's ended
+    // stream quietly, an open one aborted: BP_R_NEWER), v + 1's stays
+    tb_fresh(42);
+    n = tb_mk(7, 42, 0, BP_F_FINAL, 0, 2, 2);
+    tb_px(n, 1, 1, 1000);
+    n = tb_mk(7, 43, 0, 0, 0, 2, 0);
+    tb_px(n, 2, 1, 1000);
+    tb_check(bp_cur(7, 43, 41, 1100) == 0 && bpx_st[0] == 2 && bpx_st[1] == 1, 360);
+    n = tb_mk(7, 44, 0, 0, 0, 1, 0);
+    tb_check(tb_px(n, 3, 1, 1200) == bt && bps_s == 0 && bpx_view[0] == 44 && bpx_nx[0] == 1 && bpx_st[1] == 1, 361);
+    tb_fresh(42);
+    n = tb_mk(7, 42, 0, 0, 0, 2, 0);
+    tb_px(n, 1, 1, 1000);
+    n = tb_mk(7, 43, 0, 0, 0, 2, 0);
+    tb_px(n, 2, 1, 1000);
+    bp_cur(7, 43, 41, 1100);
+    // a final part 0 whose count differs takes no slot
+    n = tb_mk(7, 44, 0, BP_F_FINAL, 0, 2, 3);
+    tb_check(tb_px(n, 3, 1, 1200) == BP_A_DROP && bps_why == BP_R_COUNT && bpx_st[0] == 1 && bpx_view[0] == 42, 362);
+    n = tb_mk(7, 44, 0, 0, 0, 1, 0);
+    tb_check(tb_px(n, 3, 1, 1200) == (BP_A_ABORT | bt) && bps_why == BP_R_NEWER && bps_s == 0 && bpx_view[0] == 44 && bpx_st[1] == 1, 363);
+
+    // malformed: a part of v + 1 (its header read) aborts v + 1's stream;
+    // one too short for a header, the sender's open stream
+    tb_fresh(42);
+    n = tb_mk(7, 42, 0, 0, 0, 2, 0);
+    tb_px(n, 1, 1, 1000);
+    n = tb_mk(7, 43, 0, 0, 0, 2, 0);
+    tb_px(n, 2, 1, 1000);
+    n = tb_mk(7, 43, 1, 0, 2, 1, 0);
+    tb_check(tb_px(n + 1, 2, 1, 1100) == BP_A_ABORT && bps_why == BP_R_MALFORMED && bps_s == 1 && bpx_st[1] == 0 && bpx_st[0] == 1, 370);
+    tb_check(tb_px(BP_HDR - 1, 3, 1, 1100) == BP_A_DROP && bpx_st[0] == 1, 371);
+    tb_check(tb_px(BP_HDR - 1, 1, 1, 1100) == BP_A_ABORT && bps_why == BP_R_MALFORMED && bps_s == 0 && bpx_st[0] == 0, 372);
+    // the leader's abort part ends its stream only
+    tb_fresh(42);
+    n = tb_mk(7, 42, 0, 0, 0, 2, 0);
+    tb_px(n, 1, 1, 1000);
+    n = tb_mk(7, 43, 0, 0, 0, 2, 0);
+    tb_px(n, 2, 1, 1000);
+    n = bp_put_abort(bufaddr(tb_b), TB_CAP, 7, 43, 1);
+    tb_check(tb_px(n, 2, 1, 1100) == BP_A_ABORT && bps_why == BP_R_PEER && bps_s == 1 && bpx_st[1] == 0 && bpx_st[0] == 1, 373);
+    // a block of v + 1 aborts v's open stream and v + 1's
+    n = tb_mk(7, 43, 0, 0, 0, 2, 0);
+    tb_px(n, 2, 1, 1000);
+    tb_check(bp_blk(7, 43) == 3 && bps_h == BP_NS && bpx_st[0] == 0 && bpx_st[1] == 0, 374);
+    return 0;
+}
+
 fn main() -> u64 {
     tb_roundtrip();
     tb_malformed();
     tb_count_cap();
     tb_sequence();
+    tb_slots();
     tb_puts(bufaddr(tb_lab));
     put(' ');
     put_num(tb_pass);

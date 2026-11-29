@@ -36,8 +36,10 @@
 #    empty block's only part is its final part, and a block of a few
 #    transactions executes in less than LEAD_MS; a speculative build's
 #    block, spec on, has no stream).
-# Prints the sums, the abort reasons and the mean p0_us / fin_us (smoke
-# numbers of this host, not a benchmark).
+# Prints the sums, the abort reasons, the streams opened before their
+# view and their hits ("bp next open/hit/viewdrop": a speculative build's
+# stream of the next view) and the mean p0_us / fin_us (smoke numbers of
+# this host, not a benchmark).
 # usage: tests/node/tlnet/bp.sh <tlc>   (from the repository root; needs curl, jq)
 # env: TLNET_BIN (the validator; default built from this tree), NONCES (3000),
 #      CHUNK (1500), FEED_MS (200), WAIT (seconds, 240), PORT (RPC base port,
@@ -125,15 +127,16 @@ done
 check "every proposal verified ($nv verified)" $r "($nb invalid, $nx X lines)"
 # the last stats line's bp fields of each slot, summed
 add() { echo "$1 $2" | awk '{ n = split($1, x, "/"); split($2, y, "/"); o = ""; for (k = 1; k <= n; k++) o = o (k > 1 ? "/" : "") x[k] + y[k]; print o }'; }
-sum=0/0/0/0/0/0/0/0/0; abs=0/0/0/0/0/0/0/0/0; bld=0/0/0/0/0
+sum=0/0/0/0/0/0/0/0/0; abs=0/0/0/0/0/0/0/0/0; bld=0/0/0/0/0; nxt=0/0/0
 for i in $SLOTS; do
   s=$(grep -ao 'bp sent/bytes/in/end/hit/miss/match/mismatch/drop [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $3 }')
   a=$(grep -ao 'bp aborts malformed/leader/order/timeout/newer/peer/count/block/verify [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $4 }')
   o=$(grep -ao 'bp build open/close/abort/again/cut [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $4 }')
+  x=$(grep -ao 'bp next open/hit/viewdrop [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $4 }')
   echo "  slot $i: bp sent/bytes/in/end/hit/miss/match/mismatch/drop ${s:-none} aborts ${a:-none} build ${o:-none}"
-  sum=$(add "$sum" "${s:-0/0/0/0/0/0/0/0/0}"); abs=$(add "$abs" "${a:-0/0/0/0/0/0/0/0/0}"); bld=$(add "$bld" "${o:-0/0/0/0/0}")
+  sum=$(add "$sum" "${s:-0/0/0/0/0/0/0/0/0}"); abs=$(add "$abs" "${a:-0/0/0/0/0/0/0/0/0}"); bld=$(add "$bld" "${o:-0/0/0/0/0}"); nxt=$(add "$nxt" "${x:-0/0/0}")
 done
-echo "  total: bp sent/bytes/in/end/hit/miss/match/mismatch/drop $sum aborts malformed/leader/order/timeout/newer/peer/count/block/verify $abs build open/close/abort/again/cut $bld"
+echo "  total: bp sent/bytes/in/end/hit/miss/match/mismatch/drop $sum aborts malformed/leader/order/timeout/newer/peer/count/block/verify $abs build open/close/abort/again/cut $bld next open/hit/viewdrop $nxt"
 f() { echo "$sum" | cut -d/ -f"$1"; }
 cat "$OUT"/e? | grep -a '^node: bp rx3 ' > "$OUT/rx3" || :
 nr=$(wc -l < "$OUT/rx3")
