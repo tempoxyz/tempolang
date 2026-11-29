@@ -61,15 +61,24 @@ fn r3s_now() -> u64 {
 // futex(FUTEX_WAIT) on the shared word at a while it holds v, at most ns
 // nanoseconds: returns at once when the word differs; spurious wakes are
 // the caller's loop.
-@trusted("raw syscall: futex(a, FUTEX_WAIT, v, timeout) on the 8-byte word at a (its declared span) with the relative timeout in its own r3s_ws") @span(a, 8) fn r3s_wait(a: u64, v: u64, ns: u64) -> u64 {
-    store64(bufaddr(r3s_ws), ns / 1000000000);
-    store64(bufaddr(r3s_ws) + 8, ns % 1000000000);
-    syscall6(202, a, 0, v & 0xFFFFFFFF, bufaddr(r3s_ws), 0, 0);
+@trusted("raw syscall: futex on the 8-byte word at a (its declared span), from its two callers below: FUTEX_WAIT while it holds v (op 0) with the relative timeout in its own 16-byte r3s_ws, or FUTEX_WAKE of all (any other op)") @span(a, 8) fn r3s_futex(a: u64, op: u64, v: u64) -> u64 {
+    if op == 0 {
+        return syscall6(202, a, 0, v & 0xFFFFFFFF, bufaddr(r3s_ws), 0, 0);
+    }
+    return syscall6(202, a, 1, 2147483647, 0, 0, 0);
+}
+
+// futex(FUTEX_WAIT) while the word at a holds v, at most ns nanoseconds.
+@span(a, 8) fn r3s_wait(a: u64, v: u64, ns: u64) -> u64 {
+    pf_w64(bufaddr(r3s_ws), 16, 0, ns / 1000000000);
+    pf_w64(bufaddr(r3s_ws), 16, 8, ns % 1000000000);
+    r3s_futex(a, 0, v);
     return 0;
 }
 
-@trusted("raw syscall: futex(a, FUTEX_WAKE, all) on the 8-byte word at a (its declared span)") @span(a, 8) fn r3s_wake(a: u64) -> u64 {
-    syscall6(202, a, 1, 2147483647, 0, 0, 0);
+// futex(FUTEX_WAKE) of every waiter on the word at a.
+@span(a, 8) fn r3s_wake(a: u64) -> u64 {
+    r3s_futex(a, 1, 0);
     return 0;
 }
 
