@@ -146,7 +146,7 @@ const XE_MEMO_LOG = 2131;
 // them; else cold 2100), the keychain's TLOAD 100, receive_policies[to]
 // (cold 2100), balances[from] (warm when it is the fee token's payer slot)
 // and its SSTORE, balances[to] (cold) and its SSTORE, and LOG3 with 32 data
-// bytes (375 + 3 * 375 + 8 * 32 = 1756). transferWithMemo (XE_K_MEMO):
+// bytes (375 + 3 * 375 + 8 * 32 = 1756). transferWithMemo (XR_K_MEMO):
 // input 120 (4 words) instead of 90, and after Transfer its LOG4 (2131).
 @total @pre(same <= 1) fn xe_cfg_gas(same: u64) -> u64 {
     if same == 1 {
@@ -576,7 +576,7 @@ const XE_MEMO_LOG = 2131;
     let nthi = 0;
     let callg = 0;
     // the call's input gas and its success logs: transfer's, or
-    // transferWithMemo's (XE_K_MEMO)
+    // transferWithMemo's (XR_K_MEMO)
     let cin = 90;
     let clog = 1756;
     if kind == XR_K_MEMO {

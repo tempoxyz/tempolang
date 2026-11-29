@@ -83,7 +83,7 @@ fn xe_sh_post(k: u64, s: u64) -> u64 {
     }
     xe_sh_k = 0;
     let r = xe_rec(0);
-    let gas = load64(r + 112) >> 8;
+    let gas = load64(xe_resc(0)) >> 8;
     if s != IF_OK || if_success != 1 {
         xe_sh_fail(k, 1, s, IF_OK);
     }
@@ -141,7 +141,7 @@ fn xe_sh_post(k: u64, s: u64) -> u64 {
     if xe_sh_eq(nm, x + XNB_SEEN, w) == 0 {
         xe_sh_fail(k, 9, 0, 0);
     }
-    if xe_sh_eq(nm, x + XNB_RING, r + 80) == 0 {
+    if xe_sh_eq(nm, x + XNB_RING, r + XR_REPLAY) == 0 {
         xe_sh_fail(k, 10, 0, 0);
     }
     if load64(x + XNB_FL) == 1 && xe_sh_eq(nm, x + XNB_OSEEN, mem_sl(xe_sbm(), XE_SB, XB_Z, 32)) == 0 {

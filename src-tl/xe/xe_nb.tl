@@ -22,7 +22,8 @@
 // in its first run, so a chain comparison must fail.
 
 const XE_RUNMAX = 4096;          // transactions a run
-const XE_RECB = 524288;          // XE_RUNMAX * XE_REC
+const XE_RECB = 1081344;         // XE_RUNMAX * XR_SZ (the run's records), then XE_RUNMAX result cells
+const XE_RESO = 1048576;         // XE_RUNMAX * XR_SZ: the result cells
 const XE_TS = 256;               // per-transaction scratch
 const XE_TSB = 1048576;          // XE_RUNMAX * XE_TS
 const XE_GMAX = 16384;           // balance cells a run reads
@@ -61,7 +62,7 @@ var xe_mode: u64;      // TL_XE: 0 off, 1 on, 2 shadow
 var xe_can: u64;       // the canary: 1 armed, 2 spent
 var xe_ready: u64;
 var xe_m: u64;         // the kernel's arenas (XE_BYTES)
-var xe_recs: u64;      // the run's kernel records
+var xe_recs: u64;      // the run's records (XR, a private slab as admission's) and result cells
 var xe_tsc: u64;       // the run's per-transaction scratch
 var xe_g: u64;         // the run's balance cells: tok | idx << 8, then the value read (lo, hi)
 var xe_ka: u64;        // keccak256_many's arrays
@@ -170,8 +171,13 @@ var xe_iw: u64;
 }
 
 // Run transaction i's kernel record and scratch.
-@span(return, XE_REC) @pre(i < XE_RUNMAX) fn xe_rec(i: u64) -> u64 {
-    return mem_sl(xe_recm(), XE_RECB, XE_REC * i, XE_REC);
+@span(return, XR_SZ) @pre(i < XE_RUNMAX) fn xe_rec(i: u64) -> u64 {
+    return mem_sl(xe_recm(), XE_RECB, XR_SZ * i, XR_SZ);
+}
+
+// Run transaction i's result cell (the kernel's: status | gas << 8).
+@span(return, XE_RES) @pre(i < XE_RUNMAX) fn xe_resc(i: u64) -> u64 {
+    return mem_sl(xe_recm(), XE_RECB, XE_RESO + XE_RES * i, XE_RES);
 }
 
 @span(return, XE_TS) @pre(i < XE_RUNMAX) fn xe_ts(i: u64) -> u64 {
@@ -750,19 +756,26 @@ fn xe_detect(k: u64) -> u64 {
     if gp(GP_TX_FLOOR_PER_TOKEN) != 0 {
         floor = wadd(gp(GP_TX), wmul(gp(GP_TX_FLOOR_PER_TOKEN), tokens));
     }
-    store64(r, si | (ti << 32));
-    store64(r + 8, tok | (ftk << 8));
-    store64(r + 16, bswap(load64(d + 60)));
-    store64(r + 24, bswap(load64(d + 52)));
-    store64(r + 32, gl);
-    store64(r + 40, maxf);
-    store64(r + 48, prio);
-    store64(r + 56, vb);
-    store64(r + 64, intr);
-    store64(r + 72, floor);
-    hd_copy(r + 80, mem_sl(hr, HD_FTK_REC, 0, 32), 32);
-    store64(r + 112, XE_SLOW);
-    store64(r + 120, 0);
+    // the decoded record (XR, src-tl/xe/xe_rec.tl) as admission leaves
+    // it in its pool: the kernel's layout in the node; intrinsic gas the
+    // larger of the two, as the front worker writes it
+    let kind = XR_K_TRANSFER;
+    let ig = intr;
+    if floor > ig {
+        ig = floor;
+    }
+    xr_set_idx(r, si, ti);
+    xr_set_colf(r, tok, ftk, XR_F_HOT | XR_F_SENDER | XR_F_ADMIT | (kind << XR_K_SHIFT));
+    store64(r + XR_GAS, gl);
+    store64(r + XR_VB, vb);
+    store64(r + XR_MAXFEE, maxf);
+    store64(r + XR_PRIO, prio);
+    store64(r + XR_AMT, bswap(load64(d + 60)));
+    store64(r + XR_AMT + 8, bswap(load64(d + 52)));
+    xr_set_len(r, 68, ig);
+    store64(r + XR_VA, 0);
+    hd_copy(r + XR_REPLAY, mem_sl(hr, HD_FTK_REC, 0, 32), 32);
+    store64(xe_resc(i), XE_SLOW);
     store64(x + XNB_FL, 0);
     store64(x + XNB_VB, vb);
     return 1;
@@ -945,8 +958,9 @@ fn xe_kernel(m: u64) -> u64 {
             wo = 0;
         }
         let r = xe_rec(i);
-        wo = xe_tx(mm, r, w, wo);
-        if (load64(r + 112) & 255) != XE_OK {
+        let rc = xe_resc(i);
+        wo = xe_tx(mm, r, rc, w, wo);
+        if (load64(rc) & 255) != XE_OK {
             break;
         }
         e = i + 1;
@@ -965,9 +979,8 @@ fn xe_kernel(m: u64) -> u64 {
     }
     if xe_can == 1 && e > 0 {
         // TL_XE_CANARY: the first recipient's balance one higher
-        let a0 = load64(xe_rec(0));
-        let ti = a0 >> 32;
-        let tok = load64(xe_rec(0) + 8) & 255;
+        let ti = xr_recip_idx(xe_rec(0));
+        let tok = xr_token_col(xe_rec(0));
         if ti < XE_MAXA && tok < XE_NTOK {
             let cc = xe_cell(tok, ti);
             store64(cc, wadd(load64(cc), 1));
@@ -1001,12 +1014,11 @@ fn xe_go(k: u64, m: u64) -> u64 {
 // Transfer(payer, fee manager, fee) by the fee token).
 @pre(i < XE_RUNMAX) fn xe_take(i: u64) -> u64 {
     let r = xe_rec(i);
-    let a0 = load64(r);
-    let si = a0 & 4294967295;
-    let ti = a0 >> 32;
-    let a1 = load64(r + 8);
-    let tok = a1 & 255;
-    let ftk = (a1 >> 8) & 255;
+    let cw = load64(xe_resc(i));
+    let si = xr_sender_idx(r);
+    let ti = xr_recip_idx(r);
+    let tok = xr_token_col(r);
+    let ftk = xr_fee_col(r);
     let fm = xi_fm;
     if si >= XI_MAX || ti >= XI_MAX || tok >= XE_NTOK || ftk >= XE_NTOK || fm >= XI_MAX {
         rt_fatal(98); return 0;
@@ -1029,14 +1041,14 @@ fn xe_go(k: u64, m: u64) -> u64 {
     hd_copy(p + 3, kr + 12, 20);
     hd_copy(p + 59, sr, 32);
     hd_copy(p + 92, tr, 32);
-    xe_put128(p + 125, load64(r + 16), load64(r + 24));
+    xe_put128(p + 125, load64(r + XR_AMT), load64(r + XR_AMT + 8));
     let q = b + 427;
     hd_copy(q + 3, fk + 12, 20);
     hd_copy(q + 59, sr, 32);
     hd_copy(q + 92, fr, 32);
-    xe_put128(q + 125, load64(r + 120), 0);
+    xe_put128(q + 125, xe_res_fee(xe_mm(), r, cw), 0);
     if_success = 1;
-    if_gas_used = load64(r + 112) >> 8;
+    if_gas_used = cw >> 8;
     if_rtail = b;
     if_logs = b + 267;
     if_logs_len = XE_RT - 267;
@@ -1126,7 +1138,7 @@ fn xe_wb(n: u64) -> u64 {
         if load64(x2 + XNB_FL) == 0 {
             xn_offer(x2 + XNB_RING, x2 + XNB_RTRIE);
         }
-        if xn_wr(nm, x2 + XNB_RING, 0, xe_rec(i2) + 80) == 0 {
+        if xn_wr(nm, x2 + XNB_RING, 0, xe_rec(i2) + XR_REPLAY) == 0 {
             rt_fatal(99); return 0;
         }
         i2 = i2 + 1;

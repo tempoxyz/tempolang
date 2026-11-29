@@ -3108,7 +3108,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/tl0c/parse.tl` | `t0_depth_now` | the runtime's call-depth counter: r10, which every prologue and epilogue keeps |
 | `src-tl/witness_fix/process.tl` | `wf_sys` | raw syscall gate: poll with no descriptors (a sleep), setpgid, kill, prctl, lseek, fcntl, fchmod, fsync and madvise(MADV_DONTNEED) take integers or the caller's own capture block; read takes at most WF_CAP bytes into that block; waitid, fstat, rt_sigaction, rt_sigprocmask, signalfd4 and getdents64 get fixed private buffers of their size here; memfd_create, unlink and rename read NUL-terminated strings, execve also 0-terminated argv/envp tables, the caller built; any other number exits 4 |
 | `src-tl/xe/drivers/xe_kernbench.tl` | `xb_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte xb_arg; its length |
-| `src-tl/xe/drivers/xe_parbench.tl` | `xpb_rec` | xpb_recs is the xe_mem.tl region of xpb_nrec records the run planned and opened (its only assignment); j checked below xpb_nrec; halts on 0 |
+| `src-tl/xe/drivers/xe_parbench.tl` | `xpb_rec` | xpb_recs is the xe_mem.tl region of xpb_drvb(xpb_nrec) bytes the run planned and opened (its only assignment): xpb_nrec records first; j checked below xpb_nrec; halts on 0 |
+| `src-tl/xe/drivers/xe_parbench.tl` | `xpb_slab` | xpb_recs is the region of xpb_drvb(xpb_nrec) bytes: the records, then XPB_SLACK = XY_NMAX * XR_SZ bytes; j checked below xpb_nrec, so XPB_SLACK bytes from record j are mapped; halts on 0 |
+| `src-tl/xe/drivers/xe_parbench.tl` | `xpb_refs` | the refs: XPB_REFB bytes after the records and the slack, inside the region of xpb_drvb(xpb_nrec) bytes; halts on 0 |
+| `src-tl/xe/drivers/xe_parbench.tl` | `xpb_res` | the result cells: XPB_RESB bytes after the refs, the region's last; halts on 0 |
 | `src-tl/xe/drivers/xe_parbench.tl` | `xpb_st` | the kernel state main mapped (xo_map of XE_BYTES), checked nonzero |
 | `src-tl/xe/drivers/xe_sysbench.tl` | `xb_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte xb_arg; its length |
 | `src-tl/xe/drivers/xe_sysbench.tl` | `xb_sl` | base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes |
@@ -3127,8 +3130,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_par.tl` | `xy_slice` | xy_wsr is 0 or the xy_np * XY_SLB-byte shared mapping xy_open made; s is checked below xy_np; halts on 0 |
 | `src-tl/xe/xe_par.tl` | `xy_pvp` | xy_pv is 0 or the XY_PVB-byte private mapping this process made (xy_open in the leader, xy_worker in a forked worker: their only assignments); halts on 0 |
 | `src-tl/xe/xe_par.tl` | `xy_dcp` | xy_dc is 0 or the XY_DCB-byte shared mapping xy_open made (its only assignment); halts on 0 |
-| `src-tl/xe/xe_par.tl` | `xy_rec` | record j of the round's block: xe_par_block's and xe_ser_block's caller maps n * XE_REC bytes at blk (the kernel's record array); j is checked below xy_n; halts on 0 |
-| `src-tl/xe/xe_par.tl` | `xy_recs` | the records from j for xe_batch, which reads only the nla <= xy_n - j records its caller passes (xe_ser_block's), mapped by the caller; XE_RECS2 is xe_batch's formal span; halts on 0 |
+| `src-tl/xe/xe_par.tl` | `xy_ref` | xe_par_block's and xe_ser_block's caller maps xy_n u32 refs at xy_refs; j is checked below xy_n, so its 4 bytes lie inside; halts on 0 |
+| `src-tl/xe/xe_par.tl` | `xy_rec` | the record (XR) of position j: the caller maps xy_ns records of XR_SZ bytes at xy_slab (admission's pool slab); its ref is checked below xy_ns; halts on 0 |
+| `src-tl/xe/xe_par.tl` | `xy_cell` | result cell j: the caller maps xy_n cells of XE_RES bytes at xy_res, shared with the pool's workers (mapped before the fork); j is checked below xy_n; halts on 0 |
 | `src-tl/xe/xe_par.tl` | `xy_ent` | entry e (esz bytes) of chunk c in arena s: c is checked below XY_NCH and 16 + (e + 1) * esz within the chunk, and a chunk or the slack page follows every chunk, so 48 bytes from the entry are mapped |
 | `src-tl/xe/xe_par.tl` | `xy_msg` | a message address taken from this round's lists (an entry of a chunk in an arena, kept in a table or a deferred list): checked to lie in the arenas with 48 bytes left, which every chunk entry has (a chunk or the slack page follows each chunk) |
 | `src-tl/xe/xe_par.tl` | `xy_slw` | the write-set slice of shard s from offset off, checked at most XY_SLWL so XE_WSB bytes follow inside the slice |

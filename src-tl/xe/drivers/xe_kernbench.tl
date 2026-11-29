@@ -657,7 +657,7 @@ fn xb_check() -> u64 {
     // 15: the layout: 2 MiB regions, the seen cell's pos + 1 fits 22 bits
     xb_ck(XE_RN + 1 <= XE_PMASK && XE_EXP == XE_SEEN + 8 * XE_SCAP && XE_MISC >= XE_EXP + 8 * XE_RN && XE_BYTES == XE_MISC + 2097152, 1501);
     xb_ck(XE_SEEN % 2097152 == 0 && XE_EXP % 2097152 == 0 && XE_MISC % 2097152 == 0 && XE_SEEN >= XE_RING + 32 * XE_RN, 1502);
-    // 16-20: transferWithMemo (XE_K_MEMO), from ring slot 3000 on (empty:
+    // 16-20: transferWithMemo (XR_K_MEMO), from ring slot 3000 on (empty:
     // no eviction; memos change nothing in the nonce's handling)
     let fm0 = xb_bal(m, 0, fm);
     let cl0 = xb_coll(m, 0);

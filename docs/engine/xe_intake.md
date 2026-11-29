@@ -153,8 +153,8 @@ slot's line for the nonce insert; admission prefetches it into the executing cor
 | 3 | 252 | 4 | seen_kid: the seen key's id in xe's key table (xk_intern), so the kernel and the write-set emitter never probe the index | L |
 
 The kernel (B1: xe_par_block / xe_ser_block) takes a block as a u32 ref array into admission's pool slab
-(the record at base + 256 x ref) and writes a parallel result array, per tx {status u8, deferred bit,
-gas_used u32}. Accounts get their index from admission, the index's one writer (xi_insert: the key first,
+(the record at base + 256 x ref) and writes a parallel result array, an 8-byte cell per tx: status (low 8 bits) | gas_used << 8
+(xe_kern.tl xe_batch, xe_par.tl; the fee charged follows from it: xe_res_fee). Accounts get their index from admission, the index's one writer (xi_insert: the key first,
 the index word last; insert-only within an epoch, so readers on other cores are safe); a new index's
 cells are filled by the leader from the cold tier before its first block, and a tx whose cells are not
 filled yet runs the general tier. Admission's reads of committed balances and the seen table race the
