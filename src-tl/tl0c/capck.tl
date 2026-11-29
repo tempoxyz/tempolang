@@ -243,8 +243,19 @@ var cy_jhi: u64;
     if b == 0 {
         fail_at(1, 0);
     }
-    let t = b;
-    while t < T0_TOK1 && t + 1 < e fuel MAX_TOK {
+    // With no counter declared nothing is found: return at once when no
+    // token it reads names a symbol past SYM_CAP (sf_tt_big).
+    if sf_tt_ok != 0 && cy_nv == 0 && sf_tt_big == 0 && e <= sf_tt_lim {
+        return 0;
+    }
+    // Only the tokens that may be stores (tl0c/safety.tl sf_nxt).
+    let t = sf_nxt(b);
+    let q = 0;
+    while t < T0_TOK1 && t + 1 < e && q < MAX_TOK fuel MAX_TOK {
+        q = q + 1;
+        if t == 0 {
+            fail_at(1, 0);
+        }
         if tok_kind[t] == TK_IDENT {
             let s = tok_val[t];
             if s >= SYM_CAP {
@@ -254,7 +265,7 @@ var cy_jhi: u64;
                 return s + 1;
             }
         }
-        t = t + 1;
+        t = sf_nxt(t + 1);
     }
     return 0;
 }
