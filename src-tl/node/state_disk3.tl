@@ -1881,6 +1881,9 @@ fn d3_commit_to(x: u64) -> u64 {
     d3_evict_idle();
     d3hf_step();
     d3s_warm_poll();
+    // a forked child's reads folded in while it runs (node/state_disk3_kid.tl:
+    // nothing without one, or once a commit left its path)
+    d3c_fold(4096);
     d3_memline();
     return 0;
 }
