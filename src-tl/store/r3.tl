@@ -820,6 +820,7 @@ var r3_ops: u64;          // writes since the last flush
 
 // Put key r3_kw -> r3_vb[0..vl) into the trie of root block rb: 0 when
 // done, or the stub that must be revealed first (stubs 0: halt instead).
+@insns(33800)
 @total fn r3_walk_put(rb: u64, vl: u64, stubs: u64) -> u64 {
     r3_np = 0;
     r3_wd = 0;
@@ -2843,6 +2844,7 @@ var r3_al: [u64; 1048576];
 var r3_blk: u64;          // the block being applied (its number + 1; 0 before the first close)
 var r3_cur: u64;          // epoch of the block being applied (its close count + 1)
 
+@insns(85)
 @total fn r3_touch(rb: u64) -> u64 {
     if rb >= R3_PU - 16 {
         return r3_halt(R3_HALT);
@@ -2877,6 +2879,7 @@ var r3_cur: u64;          // epoch of the block being applied (its close count +
 // zero). The value's words are shifted left past its leading zero bytes
 // and stored whole after the header byte (r3_vb's bytes past the length
 // are scratch: a leaf copies and compares only its length).
+@insns(240)
 @span(p, 32) fn r3_uval(p: u64) -> u64 {
     let w0 = bswap(load64(p));
     let w1 = bswap(load64(p + 8));
