@@ -838,30 +838,52 @@ var t0_ad_r: u64;
 // op rax, the local at d (op one of the REX.W r64, r/m64 opcodes).
 @total fn t0_loc_op(op: u64, d: u64) -> u64 {
     let r = rc_use(d);
+    let at = asm_len;
     if r == 0 {
         asm_b3(0x48, op, 0x85);
         asm_u32(d);
+        t0_ch_op(at, 0, 2, 0);
         return 0;
     }
     r = r - 1;
     asm_rex(1, 0, r);
     asm_byte(op);
     asm_byte(0xc0 | (r & 7));
+    t0_ch_op(at, 0, 2, t0_rbit(r));
     return 0;
 }
 
-// rcx = the local at d.
+// rcx = the local at d (a chain op that reads no rax, t0_ch_op kind 3).
 @total fn t0_loc_rcx(d: u64) -> u64 {
     let r = rc_use(d);
+    let at = asm_len;
     if r == 0 {
         asm_b3(0x48, 0x8b, 0x8d);
         asm_u32(d);
+        t0_ch_op(at, 3, 0, 0);
         return 0;
     }
     r = r - 1;
     asm_rex(1, 1, r);
     asm_byte(0x8b);
     asm_byte(0xc8 | (r & 7));
+    t0_ch_op(at, 3, 0, t0_rbit(r));
+    return 0;
+}
+
+// The t0_ch_op register mask of register g (none for 16 and up).
+@total fn t0_rbit(g: u64) -> u64 {
+    if g >= 16 {
+        return 0;
+    }
+    return 1 << g;
+}
+
+// jcc cc to the trap, a chain op (kind 3).
+@total fn t0_ch_trap(cc: u64) -> u64 {
+    let at = asm_len;
+    asm_jcc(cc, t0_g_trap);
+    t0_ch_op(at, 3, 0, 0);
     return 0;
 }
 
@@ -2255,11 +2277,16 @@ const T0_AM_LIM = 0x7fff0000;
 @total fn t0_am_load(n: u64) -> u64 {
     let b = t0_am_reg(t0_am_b, 0);
     let ix = t0_am_reg(t0_am_i, 1);
+    // the load alone (after any frame loads of its base and index) is what
+    // a register local stored right after takes (t0_lt_note)
+    let at = asm_len;
     if n == S_LOAD64 {
         t0_ea_emit(1, 0x8b, 0, 0, b, ix, t0_am_s, t0_am_c);
+        t0_lt_note(at, 1, b, ix, t0_am_s, t0_am_c);
     } else {
         // movzx eax, byte [...]
         t0_ea_emit(0, 0x0f, 0xb6, 0, b, ix, t0_am_s, t0_am_c);
+        t0_lt_note(at, 4, b, ix, t0_am_s, t0_am_c);
         t0_ub_set(255);
     }
     return 0;
@@ -2892,17 +2919,29 @@ var t0_open_at: u64;
             asm_mov_rax_rdx();
         }
     } else if op == P_SHL && t0_nc {
+        let at = asm_len;
         asm_shl_rax_cl();
+        t0_ch_op(at, 1, 2, t0_rbit(RCX));
     } else if op == P_SHR && t0_nc {
+        let at = asm_len;
         asm_shr_rax_cl();
-    } else if op == P_PLUS && t0_nc {
-        asm_add_rax_rcx();
+        t0_ch_op(at, 1, 2, t0_rbit(RCX));
     } else if op == P_PLUS {
-        asm_add_checked(t0_g_trap);
-    } else if op == P_MINUS && t0_nc {
-        asm_sub_rax_rcx();
+        // add rax, rcx; jc trap unless proven
+        let at = asm_len;
+        asm_add_rax_rcx();
+        t0_ch_op(at, 1, 2, t0_rbit(RCX));
+        if t0_nc == 0 {
+            t0_ch_trap(CC_B);
+        }
     } else if op == P_MINUS {
-        asm_sub_checked(t0_g_trap);
+        // sub rax, rcx; jb trap unless proven
+        let at = asm_len;
+        asm_sub_rax_rcx();
+        t0_ch_op(at, 1, 2, t0_rbit(RCX));
+        if t0_nc == 0 {
+            t0_ch_trap(CC_B);
+        }
     } else if op == P_STAR && t0_nc {
         asm_mul_rcx();
     } else if op == P_STAR {
@@ -2911,16 +2950,29 @@ var t0_open_at: u64;
         asm_divmod(0, t0_g_trap);
     } else if op == P_PCT {
         asm_divmod(1, t0_g_trap);
-    } else if op == P_AMP {
-        asm_and_rax_rcx();
-    } else if op == P_PIPE {
-        asm_or_rax_rcx();
-    } else if op == P_CARET {
-        asm_xor_rax_rcx();
-    } else if op == P_SHL {
-        asm_shift(1, t0_g_trap);
-    } else if op == P_SHR {
-        asm_shift(0, t0_g_trap);
+    } else if op == P_AMP || op == P_PIPE || op == P_CARET {
+        let at = asm_len;
+        if op == P_AMP {
+            asm_and_rax_rcx();
+        } else if op == P_PIPE {
+            asm_or_rax_rcx();
+        } else {
+            asm_xor_rax_rcx();
+        }
+        t0_ch_op(at, 1, 2, t0_rbit(RCX));
+    } else if op == P_SHL || op == P_SHR {
+        // cmp rcx, 63; ja trap; shl / shr rax, cl
+        let at = asm_len;
+        asm_cmp_rcx_63();
+        t0_ch_op(at, 3, 0, t0_rbit(RCX));
+        t0_ch_trap(ASM_CC_A);
+        let a2 = asm_len;
+        if op == P_SHL {
+            asm_shl_rax_cl();
+        } else {
+            asm_shr_rax_cl();
+        }
+        t0_ch_op(a2, 1, 2, t0_rbit(RCX));
     } else if op == P_EQEQ {
         asm_cmp_set(CC_E);
     } else if op == P_NE {
@@ -3386,7 +3438,7 @@ var t0_nc: u64;
 @total fn t0_op_tail(op: u64) -> u64 {
     if op == P_PLUS || op == P_MINUS {
         if t0_nc == 0 {
-            asm_jcc(CC_B, t0_g_trap);
+            t0_ch_trap(CC_B);
         }
         return 0;
     }
@@ -3698,20 +3750,28 @@ var t0_nc: u64;
         }
         if s < 31 {
             // cmp rax, 2^s; jae trap
+            let at = asm_len;
             asm_b2(0x48, 0x3d);
             asm_u32(1 << s);
-            asm_jcc(CC_AE, t0_g_trap);
+            t0_ch_op(at, 2, 0, 0);
+            t0_ch_trap(CC_AE);
         } else {
             // mov rcx, rax; shr rcx, s; jnz trap
+            let at = asm_len;
             asm_b3(0x48, 0x89, 0xc1);
+            t0_ch_op(at, 0, 2, 0);
+            let a2 = asm_len;
             asm_b3(0x48, 0xc1, 0xe9);
             asm_byte(s);
-            asm_jcc(CC_NE, t0_g_trap);
+            t0_ch_op(a2, 3, 0, t0_rbit(RCX));
+            t0_ch_trap(CC_NE);
         }
     }
     // shl rax, k
+    let a3 = asm_len;
     asm_b3(0x48, 0xc1, 0xe0);
     asm_byte(k);
+    t0_ch_op(a3, 1, 2, 0);
     return 0;
 }
 
@@ -3728,10 +3788,12 @@ var t0_nc: u64;
         }
         return 0;
     }
+    let at = asm_len;
     if op == P_SLASH {
         // shr rax, k
         asm_b3(0x48, 0xc1, 0xe8);
         asm_byte(k);
+        t0_ch_op(at, 1, 2, 0);
         return 0;
     }
     let m = (1 << k) - 1;
@@ -3739,6 +3801,7 @@ var t0_nc: u64;
         // and rax, imm32
         asm_b2(0x48, 0x25);
         asm_u32(m);
+        t0_ch_op(at, 2, 0, 0);
     } else if k == 32 {
         // mov eax, eax
         asm_b2(0x89, 0xc0);
@@ -3746,8 +3809,11 @@ var t0_nc: u64;
         // shl rax, 64 - k; shr rax, 64 - k
         asm_b3(0x48, 0xc1, 0xe0);
         asm_byte(64 - k);
+        t0_ch_op(at, 1, 2, 0);
+        let a2 = asm_len;
         asm_b3(0x48, 0xc1, 0xe8);
         asm_byte(64 - k);
+        t0_ch_op(a2, 1, 2, 0);
     }
     return 0;
 }
@@ -3947,9 +4013,11 @@ var t0_nc: u64;
         }
         if sk == 4 && rm != 0 {
             // op rax, [disp32]
+            let at = asm_len;
             asm_b3(0x48, rm, 0x04);
             asm_byte(0x25);
             asm_u32(v);
+            t0_ch_op(at, 0, 2, 0);
             t0_op_tail(op);
             return 0;
         }
@@ -3982,8 +4050,10 @@ var t0_nc: u64;
     }
     if rm != 0 && v < 0x80000000 {
         // op rax, imm32: the rax-only opcode is rm + 2 (05 2d 25 0d 35 3d).
+        let at = asm_len;
         asm_b2(0x48, rm + 2);
         asm_u32(v);
+        t0_ch_op(at, 2, 0, 0);
         let ae = asm_len;
         t0_op_tail(op);
         if op == P_PLUS && asm_len == ae {
@@ -3992,21 +4062,17 @@ var t0_nc: u64;
         return 0;
     }
     if (op == P_SHL || op == P_SHR) && v < 64 {
+        let at = asm_len;
         if op == P_SHL {
             asm_b3(0x48, 0xc1, 0xe0);
         } else {
             asm_b3(0x48, 0xc1, 0xe8);
         }
         asm_byte(v);
+        t0_ch_op(at, 1, 2, 0);
         return 0;
     }
-    if v < 0x80000000 {
-        // mov ecx, imm32
-        asm_byte(0xb9);
-        asm_u32(v);
-    } else {
-        asm_mov_imm(RCX, v);
-    }
+    t0_rcx_simple(1, v);
     gen_op(op);
     return 0;
 }
@@ -4134,13 +4200,17 @@ var r2_ot: u64;
 @total fn t0_rcx_simple(k: u64, v: u64) -> u64 {
     if k == 2 {
         t0_loc_rcx(v);
-    } else if v < 0x80000000 {
+        return 0;
+    }
+    let at = asm_len;
+    if v < 0x80000000 {
         // mov ecx, imm32
         asm_byte(0xb9);
         asm_u32(v);
     } else {
         asm_mov_imm(RCX, v);
     }
+    t0_ch_op(at, 3, 0, 0);
     return 0;
 }
 
@@ -4149,6 +4219,9 @@ var r2_ot: u64;
     t0_rcx_simple(r2_k1, r2_v1);
     let op = r2_op;
     let v = r2_v2;
+    // every instruction here reads no rax: a chain op (t0_ch_op kind 3)
+    let at = asm_len;
+    let rd = t0_rbit(RCX);
     if op == P_SHL || op == P_SHR {
         // shl / shr rcx, imm8
         if op == P_SHL {
@@ -4169,6 +4242,7 @@ var r2_ot: u64;
             asm_rex(1, 1, r);
             asm_byte(rm);
             asm_byte(0xc8 | (r & 7));
+            rd = rd | t0_rbit(r);
         }
     } else if op == P_AMP && v == 0xffffffff {
         // mov ecx, ecx
@@ -4194,10 +4268,14 @@ var r2_ot: u64;
     } else {
         // mov rdx, v; op rcx, rdx
         asm_mov_imm(RDX, v);
+        t0_ch_op(at, 3, 0, 0);
+        at = asm_len;
+        rd = rd | t0_rbit(RDX);
         asm_b3(0x48, t0_op_rm(op), 0xca);
     }
+    t0_ch_op(at, 3, 0, rd);
     if (op == P_PLUS || op == P_MINUS) && t0_pv(r2_ot) == 0 {
-        asm_jcc(CC_B, t0_g_trap);
+        t0_ch_trap(CC_B);
     }
     tp = r2_end;
     return 0;
@@ -4293,38 +4371,49 @@ var cf_cc: u64;
 @total fn t0_cf_emit() -> u64 {
     let cc = cf_cc;
     let d = cf_d;
+    // each instruction reads no rax: a chain op (t0_ch_op kind 3)
     if cc == CC_B || cc == CC_AE {
         // cmp the local, the operand: CF = local < operand
         if cf_k == 1 && cf_v < 0x80000000 {
+            let at = asm_len;
             t0_loc_rmi(0x81, 7, d);
             asm_u32(cf_v);
+            t0_ch_op(at, 3, 0, t0_rbit(t0_lreg));
         } else {
             t0_rcx_simple(cf_k, cf_v);
+            let at = asm_len;
             t0_loc_rmw(0x39, d, RCX);
+            t0_ch_op(at, 3, 0, t0_rbit(t0_lreg) | t0_rbit(RCX));
         }
     } else {
         // rcx = the operand; cmp rcx, the local: CF = operand < local
         t0_rcx_simple(cf_k, cf_v);
         let r = rc_use(d);
+        let at = asm_len;
         if r == 0 {
             asm_b3(0x48, 0x3b, 0x8d);
             asm_u32(d);
+            t0_ch_op(at, 3, 0, t0_rbit(RCX));
         } else {
             r = r - 1;
             asm_rex(1, r, RCX);
             asm_byte(0x39);
             asm_byte(0xc1 | ((r & 7) << 3));
+            t0_ch_op(at, 3, 0, t0_rbit(r) | t0_rbit(RCX));
         }
     }
     if cc == CC_AE || cc == ASM_CC_BE {
         // cmc
+        let at = asm_len;
         asm_byte(0xf5);
+        t0_ch_op(at, 3, 0, 0);
     }
     return 0;
 }
 
 // rax = rax - CF (sub 1) or rax + CF: sbb rax, 0 / adc rax, 0.
 @total fn t0_cf_take(sub: u64) -> u64 {
+    let at = asm_len;
     if sub {
         asm_b2(0x48, 0x83);
         asm_b2(0xd8, 0x00);
@@ -4332,6 +4421,7 @@ var cf_cc: u64;
         asm_b2(0x48, 0x83);
         asm_b2(0xd0, 0x00);
     }
+    t0_ch_op(at, 1, 2, 0);
     return 0;
 }
 
@@ -4555,6 +4645,9 @@ var r3_u: u64;
         if t0_simple_tok(yt) == 0 {
             fail_at(1, 0);
         }
+        // a chain op that reads no rax (t0_ch_op kind 3)
+        let at = asm_len;
+        let rd = t0_rbit(RCX);
         if sa_k == 1 {
             // imul rcx, rcx, imm32
             asm_b3(0x48, 0x69, 0xc9);
@@ -4571,8 +4664,10 @@ var r3_u: u64;
                 asm_rex(1, RCX, r);
                 asm_b2(0x0f, 0xaf);
                 asm_byte(0xc8 | (r & 7));
+                rd = rd | t0_rbit(r);
             }
         }
+        t0_ch_op(at, 3, 0, rd);
         tp = e;
         return 0;
     }
@@ -4585,29 +4680,39 @@ var r3_u: u64;
         }
         let s = 64 - k;
         r3_u = t0_ub_op(P_STAR, u, 1 << k, 1);
+        // each a chain op that reads no rax (t0_ch_op kind 3)
+        let rd = t0_rbit(RCX);
         if (u >> s) != 0 && t0_pv(r3_ot) == 0 {
+            let at = asm_len;
             if k == 1 {
                 // add rcx, rcx; jc trap
                 asm_b3(0x48, 0x01, 0xc9);
-                asm_jcc(CC_B, t0_g_trap);
+                t0_ch_op(at, 3, 0, rd);
+                t0_ch_trap(CC_B);
                 return 0;
             }
             if s < 31 {
                 // cmp rcx, 2^s; jae trap
                 asm_b3(0x48, 0x81, 0xf9);
                 asm_u32(1 << s);
-                asm_jcc(CC_AE, t0_g_trap);
+                t0_ch_op(at, 3, 0, rd);
+                t0_ch_trap(CC_AE);
             } else {
                 // mov rdx, rcx; shr rdx, s; jnz trap
                 asm_b3(0x48, 0x89, 0xca);
+                t0_ch_op(at, 3, 0, rd);
+                let a2 = asm_len;
                 asm_b3(0x48, 0xc1, 0xea);
                 asm_byte(s);
-                asm_jcc(CC_NE, t0_g_trap);
+                t0_ch_op(a2, 3, 0, t0_rbit(RDX));
+                t0_ch_trap(CC_NE);
             }
         }
         // shl rcx, k
+        let a3 = asm_len;
         asm_b3(0x48, 0xc1, 0xe1);
         asm_byte(k);
+        t0_ch_op(a3, 3, 0, rd);
         return 0;
     }
     let c = r3_j;
@@ -4616,38 +4721,49 @@ var r3_u: u64;
     }
     let r = rc_use(d);
     let base = RCX;
+    // the instructions before the mul or op read no rax: chain ops (t0_ch_op
+    // kind 3)
+    let at = asm_len;
     if r3_ot != 0 && t0_pv(r3_ot) == 0 {
         // rcx = x + c; jc trap
         if r == 0 {
             asm_b3(0x48, 0x8b, 0x8d);
             asm_u32(d);
+            t0_ch_op(at, 3, 0, 0);
         } else {
             asm_rex(1, RCX, r - 1);
             asm_byte(0x8b);
             asm_byte(0xc8 | ((r - 1) & 7));
+            t0_ch_op(at, 3, 0, t0_rbit(r - 1));
         }
         if c != 0 {
+            let a2 = asm_len;
             asm_b3(0x48, 0x81, 0xc1);
             asm_u32(c);
-            asm_jcc(CC_B, t0_g_trap);
+            t0_ch_op(a2, 3, 0, t0_rbit(RCX));
+            t0_ch_trap(CC_B);
         }
         c = 0;
     } else if r == 0 {
         // rcx = x
         asm_b3(0x48, 0x8b, 0x8d);
         asm_u32(d);
+        t0_ch_op(at, 3, 0, 0);
     } else {
         base = r - 1;
     }
+    let am = asm_len;
     if r3_kind == 3 {
         // movzx ecx, byte [base + c]
         t0_mrm(0x0f, 0xb6, RCX, base, c);
+        t0_ch_op(am, 3, 0, t0_rbit(base));
         r3_u = 255;
         return 0;
     }
     let rm = t0_op_rm(op);
     if op == P_STAR {
-        // mul qword [base + c]; jc trap
+        // mul qword [base + c]; jc trap (mul reads rax implicitly: no
+        // chain op)
         t0_mrm(0xf7, 0, 4, base, c);
         if t0_nc == 0 {
             asm_jcc(CC_B, t0_g_trap);
@@ -4655,13 +4771,15 @@ var r3_u: u64;
         return 1;
     }
     if rm != 0 {
-        // op rax, [base + c]
+        // op rax, [base + c] (rax in ModRM.reg: kind 0)
         t0_mrm(rm, 0, RAX, base, c);
+        t0_ch_op(am, 0, 2, t0_rbit(base));
         t0_op_tail(op);
         return 1;
     }
     // mov rcx, [base + c]
     t0_mrm(0x8b, 0, RCX, base, c);
+    t0_ch_op(am, 3, 0, t0_rbit(base));
     return 0;
 }
 
@@ -4964,7 +5082,7 @@ var r3_u: u64;
                 t0_cf_emit();
                 t0_cf_take(op == P_MINUS);
                 if t0_pv(ot) == 0 {
-                    asm_jcc(CC_B, t0_g_trap);
+                    t0_ch_trap(CC_B);
                 }
                 let ct = tp;
                 if ct >= MAX_TOK - 5 {
@@ -8009,6 +8127,10 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
 // opcodes 01 09 21 29 31).
 @total fn t0_loc_rmw(op: u64, d: u64, s: u64) -> u64 {
     let r = rc_use(d);
+    t0_lreg = 16;
+    if r != 0 {
+        t0_lreg = r - 1;
+    }
     if r == 0 {
         asm_rex(1, s, 0);
         asm_byte(op);
@@ -8023,10 +8145,18 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     return 0;
 }
 
+// The register t0_loc_rmw or t0_loc_rmi last used for its local (16: the
+// frame).
+var t0_lreg: u64;
+
 // The opcode byte b (81 or c1) and /ext on the local at d; the caller
 // emits the immediate.
 @total fn t0_loc_rmi(b: u64, ext: u64, d: u64) -> u64 {
     let r = rc_use(d);
+    t0_lreg = 16;
+    if r != 0 {
+        t0_lreg = r - 1;
+    }
     if r == 0 {
         asm_b3(0x48, b, 0x85 | (ext << 3));
         asm_u32(d);
