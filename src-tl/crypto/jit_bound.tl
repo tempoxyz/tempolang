@@ -27,7 +27,11 @@
 //     end) to its top; branches from outside the loop go only to its top;
 //     inside it, forward branches and exits;
 //   - a call rel goes to a subroutine, straight-line code ending in ret,
-//     counted where it is called (the call, the body and its ret).
+//     counted where it is called (the call, the body and its ret);
+//   - the stack: pushes and pops balance on every path (the same depth where
+//     paths meet and around the loop), every ret is at depth 0 (so it returns
+//     to the caller, or from a subroutine to its call: no forged return), and
+//     nothing else names rsp (no rsp-based memory, no write of rsp).
 // A trip runs at most L_back instructions (top to the backward branch,
 // taken) and the last one at most L_last (top to an exit), so a path
 // through the loop counts (T - 1) L_back + L_last; jb_k is L_back, jb_c
@@ -45,6 +49,7 @@ const JB_ESUB = 6;               // a subroutine that is not straight-line
 const JB_EEND = 7;               // a path runs off the page's end
 const JB_EBIG = 8;               // tables full or counts too large
 const JB_ESNAP = 9;              // the page is not the one x86_jit.tl copied last
+const JB_ESTK = 10;              // the stack: unbalanced, a ret off depth 0, or rsp named
 
 var jb_c: u64;
 var jb_k: u64;
@@ -59,6 +64,7 @@ var jb_ns: u64;
 var jb_pt: [u64; JB_T];          // pending forward edges: target, lane, count
 var jb_pl: [u64; JB_T];
 var jb_pv: [u64; JB_T];
+var jb_pd: [u64; JB_T];          // and the stack depth there
 var jb_np: u64;
 var jb_ok: [u64; 16];            // pages jb_check passed
 var jb_nok: u64;
@@ -85,6 +91,63 @@ var jb_nok: u64;
     return b;
 }
 
+// What the instruction xd_dec just decoded does to the stack: 0 nothing
+// (or a call or ret, which the walk handles), 1 a push, 2 a pop, 3
+// anything else that names rsp (refused): rsp-based memory, a write or read
+// of rsp as a general register, pop rsp, enter, leave.
+@total fn jb_stk() -> u64 {
+    let op = xd_op;
+    let map = xd_map;
+    if xd_mem && xd_base == 4 {
+        return 3;
+    }
+    if xd_vex == 0 && map == 0 {
+        if op == 0xc8 || op == 0xc9 {
+            return 3;
+        }
+        if (op >= 0x58 && op <= 0x5f) || (op >= 0x91 && op <= 0x97) || (op >= 0xb8 && op <= 0xbf) {
+            if ((op & 7) | (xd_xb << 3)) == 4 {
+                return 3;
+            }
+        }
+    }
+    if xd_k == TZ_K_PUSH {
+        return 1;
+    }
+    if xd_k == TZ_K_POP {
+        if xd_rm3 == 4 {
+            return 3;
+        }
+        return 2;
+    }
+    if xd_vex == 0 && map == 1 && (op == 0xa0 || op == 0xa8) {
+        return 1;
+    }
+    if xd_vex == 0 && map == 1 && (op == 0xa1 || op == 0xa9) {
+        return 2;
+    }
+    if xd_k == TZ_K_CALL || xd_k == TZ_K_RET {
+        return 0;
+    }
+    if xd_k != TZ_K_VEC {
+        if (xd_regop == 0 && xd_regx == 4) || xd_rm3 == 4 || (xd_vex != 0 && xd_vv == 4) {
+            return 3;
+        }
+        return 0;
+    }
+    // vector forms with a general-register operand
+    if map == 1 && op == 0x7e && xd_rm3 == 4 {
+        return 3;
+    }
+    if map == 1 && (op == 0x50 || op == 0xd7 || op == 0x2c || op == 0x2d || op == 0x93) && xd_regx == 4 {
+        return 3;
+    }
+    if map == 3 && op >= 0x14 && op <= 0x17 && xd_rm3 == 4 {
+        return 3;
+    }
+    return 0;
+}
+
 // The count of the subroutine at t (decoded by jb_scan), or JB_BIG.
 @total fn jb_sub(t: u64) -> u64 {
     let i = 0;
@@ -108,6 +171,7 @@ fn jb_subscan(t: u64, n: u64) -> u64 {
     }
     let p = t;
     let c = 0;
+    let dep = 0;
     let it = 0;
     while it < 65536 && p < n fuel 65536 {
         it = it + 1;
@@ -116,7 +180,21 @@ fn jb_subscan(t: u64, n: u64) -> u64 {
             return JB_EUNK;
         }
         c = jb_add(c, 1);
+        let sk = jb_stk();
+        if sk == 3 {
+            return JB_ESTK;
+        } else if sk == 1 {
+            dep = jb_add(dep, 1);
+        } else if sk == 2 {
+            if dep == 0 {
+                return JB_ESTK;
+            }
+            dep = dep - 1;
+        }
         if xd_br == XD_BR_RET {
+            if dep != 0 {
+                return JB_ESTK;
+            }
             let s = jb_ns;
             if s >= JB_S {
                 return JB_EBIG;
@@ -201,7 +279,7 @@ fn jb_scan(n: u64) -> u64 {
 
 // A pending edge to t on lane ln (0 a path before the loop, 1 one through
 // it, 2 inside it, counting from its top) with count v. 0, or JB_EBIG.
-@total fn jb_push(t: u64, ln: u64, v: u64) -> u64 {
+@total fn jb_push(t: u64, ln: u64, v: u64, dp: u64) -> u64 {
     let i = jb_np;
     if i >= JB_T {
         return JB_EBIG;
@@ -209,20 +287,34 @@ fn jb_scan(n: u64) -> u64 {
     jb_pt[i] = t;
     jb_pl[i] = ln;
     jb_pv[i] = v;
+    jb_pd[i] = dp;
     jb_np = i + 1;
     return 0;
+}
+
+// A lane reached with depth dp where it already holds depth d (r: it was
+// reached): the depth, or JB_BIG when they differ.
+@total fn jb_dmeet(r: u64, d: u64, dp: u64) -> u64 {
+    if r != 0 && d != dp {
+        return JB_BIG;
+    }
+    return dp;
 }
 
 // The longest paths (pass 2): sets jb_c and jb_k. 0, or a JB_E* code.
 fn jb_paths(n: u64) -> u64 {
     jb_np = 0;
-    let r0 = 1;                  // lane 0: reached, count before this instruction
+    let r0 = 1;                  // lane 0: reached, count before this instruction, stack depth
     let v0 = 0;
+    let d0 = 0;
     let r1 = 0;                  // lane 1: through the loop (its last trip counted)
     let v1 = 0;
+    let d1 = 0;
     let rw = 0;                  // inside the loop: reached, count from its top
     let w = 0;
-    let ent = 0;                 // the loop's entry count (lane 0 at its top)
+    let dw = 0;
+    let ent = 0;                 // the loop's entry count and depth (lane 0 at its top)
+    let edep = 0;
     let lr = 0;                  // the loop is reached
     let lb = 0;                  // L_back
     let inl = 0;
@@ -243,7 +335,7 @@ fn jb_paths(n: u64) -> u64 {
             }
             j = j + 1;
         }
-        // the pending edges that land here
+        // the pending edges that land here (the same depth on every edge)
         j = 0;
         let ir = 0;
         while ir < JB_T && j < jb_np && j < JB_T fuel JB_T {
@@ -251,24 +343,31 @@ fn jb_paths(n: u64) -> u64 {
             if jb_pt[j] == p {
                 let ln = jb_pl[j];
                 let v = jb_pv[j];
+                let dp = jb_pd[j];
                 if ln == 0 {
+                    d0 = jb_dmeet(r0, d0, dp);
                     if r0 == 0 {
                         v0 = v;
                     }
                     r0 = 1;
                     v0 = jb_max(v0, v);
                 } else if ln == 1 {
+                    d1 = jb_dmeet(r1, d1, dp);
                     if r1 == 0 {
                         v1 = v;
                     }
                     r1 = 1;
                     v1 = jb_max(v1, v);
                 } else {
+                    dw = jb_dmeet(rw, dw, dp);
                     if rw == 0 {
                         w = v;
                     }
                     rw = 1;
                     w = jb_max(w, v);
+                }
+                if d0 == JB_BIG || d1 == JB_BIG || dw == JB_BIG {
+                    return JB_ESTK;
                 }
                 let m = jb_np - 1;
                 if m >= JB_T {
@@ -277,6 +376,7 @@ fn jb_paths(n: u64) -> u64 {
                 jb_pt[j] = jb_pt[m];
                 jb_pl[j] = jb_pl[m];
                 jb_pv[j] = jb_pv[m];
+                jb_pd[j] = jb_pd[m];
                 jb_np = m;
             } else {
                 j = j + 1;
@@ -289,8 +389,10 @@ fn jb_paths(n: u64) -> u64 {
             inl = 1;
             lr = r0;
             ent = v0;
+            edep = d0;
             rw = r0;
             w = 0;
+            dw = d0;
             r0 = 0;
             v0 = 0;
         }
@@ -300,18 +402,27 @@ fn jb_paths(n: u64) -> u64 {
         if br == XD_BR_CALL {
             cost = jb_add(1, jb_sub(t));
         }
+        // the stack: a push or pop moves every reached lane's depth; a ret
+        // must be at depth 0; nothing else may name rsp
+        let sk = jb_stk();
+        if sk == 3 && (r0 != 0 || r1 != 0 || (inl != 0 && rw != 0)) {
+            return JB_ESTK;
+        }
         if inl != 0 {
             if rw != 0 {
                 let wn = jb_add(w, cost);
                 if br == XD_BR_JCC || br == XD_BR_JMP {
                     if p == jb_back {
+                        if dw != edep {
+                            return JB_ESTK;
+                        }
                         lb = jb_max(lb, wn);
                     } else if t > jb_back {
-                        if jb_push(t, 1, jb_add(ent, wn)) != 0 {
+                        if jb_push(t, 1, jb_add(ent, wn), dw) != 0 {
                             return JB_EBIG;
                         }
                     } else if t > p {
-                        if jb_push(t, 2, wn) != 0 {
+                        if jb_push(t, 2, wn, dw) != 0 {
                             return JB_EBIG;
                         }
                     } else {
@@ -321,13 +432,27 @@ fn jb_paths(n: u64) -> u64 {
                         rw = 0;
                     }
                 } else if br == XD_BR_RET {
+                    if dw != 0 {
+                        return JB_ESTK;
+                    }
                     c1 = jb_max(c1, jb_add(ent, wn));
                     rw = 0;
+                } else if sk == 1 {
+                    dw = jb_add(dw, 1);
+                } else if sk == 2 {
+                    if dw == 0 {
+                        return JB_ESTK;
+                    }
+                    dw = dw - 1;
                 }
                 w = wn;
             }
             if p == jb_back {
                 if rw != 0 {
+                    d1 = jb_dmeet(r1, d1, dw);
+                    if d1 == JB_BIG {
+                        return JB_ESTK;
+                    }
                     if r1 == 0 {
                         v1 = 0;
                     }
@@ -346,7 +471,7 @@ fn jb_paths(n: u64) -> u64 {
                     return JB_ELOOP;
                 }
                 if r0 != 0 {
-                    if jb_push(t, 0, jb_add(v0, cost)) != 0 {
+                    if jb_push(t, 0, jb_add(v0, cost), d0) != 0 {
                         return JB_EBIG;
                     }
                 }
@@ -354,7 +479,7 @@ fn jb_paths(n: u64) -> u64 {
                     if t == jb_top {
                         return JB_ELOOP;
                     }
-                    if jb_push(t, 1, jb_add(v1, cost)) != 0 {
+                    if jb_push(t, 1, jb_add(v1, cost), d1) != 0 {
                         return JB_EBIG;
                     }
                 }
@@ -363,6 +488,9 @@ fn jb_paths(n: u64) -> u64 {
                     r1 = 0;
                 }
             } else if br == XD_BR_RET {
+                if (r0 != 0 && d0 != 0) || (r1 != 0 && d1 != 0) {
+                    return JB_ESTK;
+                }
                 if r0 != 0 {
                     c0 = jb_max(c0, jb_add(v0, cost));
                 }
@@ -371,6 +499,19 @@ fn jb_paths(n: u64) -> u64 {
                 }
                 r0 = 0;
                 r1 = 0;
+            } else if sk == 1 {
+                d0 = jb_add(d0, 1);
+                d1 = jb_add(d1, 1);
+            } else if sk == 2 {
+                if (r0 != 0 && d0 == 0) || (r1 != 0 && d1 == 0) {
+                    return JB_ESTK;
+                }
+                if d0 > 0 {
+                    d0 = d0 - 1;
+                }
+                if d1 > 0 {
+                    d1 = d1 - 1;
+                }
             }
             v0 = jb_add(v0, cost);
             v1 = jb_add(v1, cost);
