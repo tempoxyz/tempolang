@@ -42,16 +42,15 @@ echo 'fn eng_root(out: u64) -> u64 { exit(88); return 0; }' >> "$TMPD/kept0.tl"
 cat > "$TMPD/pp_fake.tl" <<'PPEOF'
 var pp_fk_root: [u8; 32];
 var pp_fk_blk: u64;
-fn pp_st_defer(block: u64) -> u64 { state_root(bufaddr(pp_fk_root)); pp_fk_blk = block + 1; return 0; }
-fn pp_st_ready(block: u64) -> u64 { if pp_fk_blk == block + 1 { return 1; } return 0; }
-fn pp_st_attach(block: u64, out32: u64) -> u64 { if pp_fk_blk != block + 1 { return 9; } st_cp32(out32, bufaddr(pp_fk_root)); return 0; }
-fn pp_st_drop(block: u64) -> u64 { if pp_fk_blk == block + 1 { pp_fk_blk = 0; } return 0; }
+fn pp_st_defer(block: u64) -> u64 { state_root(bufaddr(pp_fk_root)); pp_fk_blk = wadd(block, 1); return 0; }
+fn pp_st_ready(block: u64) -> u64 { if pp_fk_blk == wadd(block, 1) { return 1; } return 0; }
+@span(out32, 32) fn pp_st_attach(block: u64, out32: u64) -> u64 { if pp_fk_blk != wadd(block, 1) { return 9; } st_cp32(out32, bufaddr(pp_fk_root)); return 0; }
+fn pp_st_drop(block: u64) -> u64 { if pp_fk_blk == wadd(block, 1) { pp_fk_blk = 0; } return 0; }
 fn d_pipe_kill() -> u64 { return 0; }
 fn d_pipe_stat() -> u64 { return 0; }
 fn d_seen_note(k32: u64) -> u64 { return 0; }
 fn d_kid(step: u64) -> u64 { return 0; }
 fn d_kid_end(step: u64) -> u64 { return 0; }
-@legacy;
 PPEOF
 EXTRA="$S/node/store_load_stub.tl $TMPD/kept0.tl $TMPD/pp_fake.tl"
 if [ "$MODE" = disk3 ]; then
@@ -73,12 +72,12 @@ fn eng_kept_fast() -> u64 { dkc_line(); if d3s_stat(0) == 1 { d3s_report(); } re
 fn imp_env(key: u64, klen: u64, def: u64) -> u64 { return def; }
 var sf_canary: u64;
 var d_hkb: [u8; 32];
-fn d_seen_note(k32: u64) -> u64 { let i = 0; while i < 32 fuel 32 { store8(bufaddr(hd_snk) + 32 * (load64(k32 + 24) & 65535) + i, load8(k32 + i)); i = i + 1; } st_keccak256(k32, 32, bufaddr(d_hkb)); st_hk_hint(k32, bufaddr(d_hkb)); return 0; }
+@span(k32, 32) fn d_seen_note(k32: u64) -> u64 { let s = mem_sl(bufaddr(hd_snk), 2097152, 32 * (load64(k32 + 24) & 65535), 32); let i = 0; while i < 32 fuel 32 { store8(s + i, load8(k32 + i)); i = i + 1; } st_keccak256(k32, 32, bufaddr(d_hkb)); st_hk_hint(k32, bufaddr(d_hkb)); return 0; }
 fn sf_stats_applied() -> u64 { return 0; }
 fn sf_stats_records() -> u64 { return 0; }
 fn state_root_full(out32: u64) -> u64 { return IF_UNAVAILABLE; }
-fn st_eq(a: u64, b: u64, n: u64) -> u64 { return mem_eq(a, b, n); }
-fn st_zero32(p: u64) -> u64 { store64(p, 0); store64(p + 8, 0); store64(p + 16, 0); store64(p + 24, 0); return 0; }
+@span(a, n, b, n) @pre(n <= 512) fn st_eq(a: u64, b: u64, n: u64) -> u64 { return mem_eq(a, b, n); }
+@span(p, 32) fn st_zero32(p: u64) -> u64 { store64(p, 0); store64(p + 8, 0); store64(p + 16, 0); store64(p + 24, 0); return 0; }
 fn d_pipe_kill() -> u64 { return 0; }
 fn d_pipe_stat() -> u64 {
     put('P');
@@ -87,7 +86,6 @@ fn d_pipe_stat() -> u64 {
     put(10);
     return 0;
 }
-@legacy;
 EOF
   SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
   # (the JIT keccak for r3, the roots of TL_D3_R3=1)
