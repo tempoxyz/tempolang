@@ -933,6 +933,7 @@ fn d3_rd() -> u64 {
     if st_fork_rd != 3 || d3r_on != 0 {
         return d3_nord();
     }
+    d3r_mp = 1;
     d3r_start(d3_rslot);
     v3t_rdhold_set();
     return 1;

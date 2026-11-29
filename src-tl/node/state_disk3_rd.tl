@@ -115,6 +115,15 @@ var d3r_n_bfail: u64;
 // slot's value with its low bit flipped).
 var d3r_cchk: u64;
 var d3r_k_cchk: [u8; 16] = "TL_D3R_CCHK=";
+// The split mempool process's reader (node/state_disk3.tl d3_rd sets
+// d3r_mp): with TL_D3R_SCAN=1 (default; 0 off) its store view keeps no
+// union of the layers (store/v2_delta.tl v2l_rd_scan): its misses, a few
+// dozen a block, search the layers one by one, and moving the view at a
+// pin no longer merges each new layer's every entry into a union (13% of
+// that process's CPU at 150k offered).
+var d3r_mp: u64;
+var d3r_scan: u64;
+var d3r_k_scan: [u8; 16] = "TL_D3R_SCAN=";
 var d3r_m_cchk: [u8; 48] = "state_disk3: rd cache answer differs, kind ";
 var d3r_fo: [u8; 128];
 var d3r_fv: [u8; 32];
@@ -351,6 +360,9 @@ fn d3r_start(slot: u64) -> u64 {
         return 0;
     }
     v2e_finonly = 1;
+    if d3r_mp == 1 && d3s_env(bufaddr(d3r_k_scan), 12, d3_env_read(), 1) != 0 {
+        d3r_scan = v2l_rd_scan();
+    }
     sd2r_start(slot);
     d3r_init();
     d3r_on = 1;

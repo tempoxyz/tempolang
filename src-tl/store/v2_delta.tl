@@ -97,6 +97,7 @@ var v2l_canary: u64;              // 1: v2l_leaves merges the layers one by one;
                                   // 2: the union forgets wipes (must be caught)
 var v2l_hits: u64;
 var v2l_veiled: u64;              // 1: the top layer is hidden (v2l_veil)
+var v2l_rscan: u64;               // 1: a reader that keeps no union (v2l_rd_scan)
 
 @total fn v2l_halt(code: u64) -> u64 {
     exit(code);
@@ -362,6 +363,21 @@ fn v2l_view_set(n: u64, fin: u64) -> u64 {
     if n > V2L_LCAP || fin > n {
         return 1;
     }
+    if v2l_rscan == 1 {
+        // no union: its reads search the layers one by one (v2l_rd_scan)
+        let i = 0;
+        while i < n && i < V2L_LCAP fuel V2L_LCAP {
+            v2l_set_id(i, v2l_cr(V2L_IDS + 8 * i));
+            i = i + 1;
+        }
+        v2l_n = n;
+        v2l_fin = fin;
+        v2l_off = 0;
+        v2l_it_on = 0;
+        v2l_ai_on = 0;
+        v2lu_stale = 1;
+        return 0;
+    }
     let ext = 0;
     if n >= v2l_n && v2l_n <= V2L_LCAP && v2lu_stale == 0 {
         ext = 1;
@@ -399,6 +415,24 @@ fn v2l_view_set(n: u64, fin: u64) -> u64 {
     return 0;
 }
 var v2l_vadds: u64;               // views a reader took by merging only the appended layers
+
+// A reader whose reads of the layers are few (node/state_disk3_rd.tl: the
+// split mempool process misses the record table a few dozen times a block)
+// keeps no union from here on: a view only takes the layers' ids, and
+// v2l_acct, v2l_slot and v2l_leaves search every layer, newest first
+// (their *_scan forms, the union's references, which the DSTs hold equal
+// to it), instead of merging every new layer into the union at every
+// advance (v2lu_add: a layer's every entry, once a block). Anything else
+// that reads the union rebuilds it at its use (v2lu_stale). Never in the
+// process that owns the shared regions (0 there). 1 on.
+fn v2l_rd_scan() -> u64 {
+    if v2l_mine() == 1 {
+        return 0;
+    }
+    v2l_rscan = 1;
+    v2lu_stale = 1;
+    return 1;
+}
 
 // Of the published view's first n layers, how many have ids below lim
 // (ids rise with the position).
@@ -869,6 +903,9 @@ fn v2l_drop(k: u64) -> u64 {
 // Haddr hk in the layers: 0 not there (the pages answer), 1 it exists
 // (its PF_AR record in store/v2.tl's v2_rec), 2 deleted.
 @span(hk, 32) fn v2l_acct(hk: u64) -> u64 {
+    if v2l_rscan == 1 {
+        return v2l_acct_scan(hk);
+    }
     let p = v2lu_afind(hk);
     if p == V2_NONE {
         return 0;
@@ -904,6 +941,9 @@ fn v2l_drop(k: u64) -> u64 {
 // Slot (hk, hs) in the layers: 0 not there, else 1 with its value at out
 // (zero: absent, deleted or wiped).
 @span(hk, 32, hs, 32, out, 32) fn v2l_slot(hk: u64, hs: u64, out: u64) -> u64 {
+    if v2l_rscan == 1 {
+        return v2l_slot_scan(hk, hs, out);
+    }
     let p = v2lu_slo(hk, v2_k8(hs));
     let it = 0;
     while p < v2lu_ns && it < V2LU_CAP fuel V2LU_CAP {
@@ -1052,7 +1092,7 @@ fn v2l_merge_older(n: u64, m: u64) -> u64 {
 // wiped the owner, so the pages hold none of its leaves. Arrays 0 and 1
 // are scratch.
 @span(owner, 32) fn v2l_leaves(x: u64, owner: u64, lo8: u64, hi8: u64) -> u64 {
-    if v2l_canary == 1 {
+    if v2l_canary == 1 || v2l_rscan == 1 {
         return v2l_leaves_scan(x, owner, lo8, hi8);
     }
     v2l_wipe = 0;
