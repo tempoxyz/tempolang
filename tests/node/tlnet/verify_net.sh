@@ -10,7 +10,9 @@
 # block node_verify executes prints its "node: vx" line (node/val_glue.tl
 # vg_vx_vline: txs, us its vt_apply, arr_ms from its bytes' arrival to the
 # verdict, vs_ms from the arrival to node_verify, nv_us node_verify's time,
-# vpx= TL_PAR's persistent workers forked/restarted so far). VAL_ENV
+# vpx= TL_PAR's persistent workers forked/restarted so far, dl_us= the
+# last seal of a verified block after its vote: its us/deferred/failed so
+# far/the site that ran it/us from the verdict). VAL_ENV
 # defaults to TL_PAR=4, so the validators have TL_PAR workers as the
 # validator's default gives them on 8 CPUs or more (a quarter of its CPUs).
 # Checks:
@@ -18,6 +20,9 @@
 #  - every transfer is included (each key's nonce on slot 3's RPC);
 #  - no proposal fails verification (invalid 0, no X line), and peers
 #    verified blocks with transactions (vx lines with txs > 0);
+#  - peers sealed verified blocks after their vote (node/voter.tl
+#    vt_settle: dl_us='s deferred count above 0) and no such seal failed
+#    (its failed count 0: a failed one leaves the block to execute again);
 #  - disk3 (VAL_STATE=disk3): no TL_PAR verify worker was ever forked
 #    (every vx line's vpx= is 0/0). disk3 has no write-set mirror
 #    (node/state_disk3_stub.tl), so node/vpx.tl's workers cannot follow its
@@ -130,6 +135,9 @@ cat "$OUT"/e? "$OUT"/o? | grep -a 'node: vx [0-9]' | grep -a ' vs_ms=' > "$OUT/v
 nvx=$(awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^txs=/ && substr($i, 5) + 0 > 0) n++ } END { print n + 0 }' "$OUT/vx")
 [ "$nb" = 0 ] && [ "$nx" = 0 ] && [ "$nv" -gt 0 ] && [ "$nvx" -gt 0 ] && r=ok || r=bad
 check "every proposal verified ($nv verified, $nvx peer blocks with transactions)" $r "($nb invalid, $nx X lines)"
+ds=$(awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^dl_us=/) { split(substr($i, 7), a, "/"); if (a[2] > d) d = a[2]; if (a[3] > f) f = a[3] } } END { print d + 0, f + 0 }' "$OUT/vx")
+[ "${ds% *}" -gt 0 ] && [ "${ds#* }" = 0 ] && r=ok || r=bad
+check "verified blocks sealed after the vote (${ds% *} deferred)" $r "(${ds#* } failed)"
 if [ "$ST" = disk3 ]; then
   vf=$(awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^vpx=/) { split(substr($i, 5), a, "/"); if (a[1] + a[2] > m) m = a[1] + a[2] } } END { print m + 0 }' "$OUT/vx")
   [ "$vf" = 0 ] && r=ok || r=bad

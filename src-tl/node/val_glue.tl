@@ -1107,7 +1107,10 @@ var vg_m_vxo: [u8; 8] = " ok=";
 // verify workers forked/restarted so far, hint= the last block's senders
 // taken from the pool (the rest recovered in execution), hx_us the hints'
 // time, rw= how many of those hints were recovered for it (voter.tl
-// vt_rw_help; all / by the recovery workers), and with
+// vt_rw_help; all / by the recovery workers), dl_us= the last seal of a
+// verified block after its vote, so the block before this one's (voter.tl
+// vt_settle: its us, the seals deferred and failed so far, the site that
+// ran it, VT_DS_*, and the us from its verdict to it), and with
 // TL_STAGES=1 st= each import stage's us (node/import.tl ST_*) in it.
 var vg_vs_us: u64;
 var vg_vs_ms: u64;
@@ -1148,6 +1151,7 @@ var vg_m_vqg: [u8; 8] = " vsw=";
     return t;
 }
 var vg_m_vqf: [u8; 8] = " rw=";
+var vg_m_vqh: [u8; 8] = " dl_us=";
 fn vg_vx_snap() -> u64 {
     vg_vs_us = imp_now_us();
     vg_vs_ms = sk_now_ms();
@@ -1182,6 +1186,25 @@ fn vg_vx_snap() -> u64 {
     imp_sn_ftk = 0;
     return 0;
 }
+// The vx line's dl_us= (voter.tl vt_settle): the last settle's us, the
+// seals deferred and failed so far, its site and the us from its verdict.
+// Budget: today's static bound, ratchets down (vga_puts and put_num at
+// their fuel; target ~400: five short fields).
+@insns(473520144639154)
+fn vg_vx_dl() -> u64 {
+    vga_puts(bufaddr(vg_m_vqh), 7);
+    put_num(vt_ds_us);
+    put('/');
+    put_num(vt_n_ds);
+    put('/');
+    put_num(vt_n_dsfail);
+    put('/');
+    put_num(vt_ds_site);
+    put('/');
+    put_num(vt_ds_gap);
+    return 0;
+}
+
 // Budget: today's static bound, ratchets down (vga_puts and put_num at
 // their fuel; target ~3,000: a fixed set of short fields).
 @insns(7084425078253526)
@@ -1332,6 +1355,7 @@ fn vg_vx_vline(digest: u64, r: u64) -> u64 {
     } else {
         vg_vx_more(VT_N);
     }
+    vg_vx_dl();
     vg_wall();
     put(10);
     return 0;
@@ -1789,6 +1813,7 @@ var vg_m_in: [u8; 128] = " intake q/hi/in/dup/drop/adm/self/late/new/bout/bin/sl
 
 // Appends transaction p (n bytes) to the batch going out; 1 queued.
 fn node_gossip_tx(p: u64, n: u64) -> u64 {
+    vt_settle(VT_DS_GOSSIP);         // voter.tl vt_ds
     if vg_g_all == 0 && vg_g_n == 0 {
         return 0;
     }
@@ -1852,6 +1877,7 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
 }
 
 @span(p, n) fn node_tx_in(p: u64, n: u64) -> u64 {
+    vt_settle(VT_DS_TXIN);           // voter.tl vt_ds
     if n >= 2 && load8(p) == BP_TAG && load8(p + 1) == BP_VER {
         return vg_bp_in(p, n);
     }
@@ -2145,6 +2171,7 @@ fn vg_iq_admit(end: u64) -> u64 {
 // about VG_IN_US (the queue half of it first, the RPC at least one
 // request). Returns the RPC's busy level (node/val_rpc.tl vr_poll_until).
 fn node_intake(now: u64) -> u64 {
+    vt_settle(VT_DS_INTAKE);         // voter.tl vt_ds
     vg_inf_pub();
     if spv_role == 1 {
         return spv_pump(now);
@@ -4193,6 +4220,7 @@ var vg_gen_h: [u8; 32];
 
 // A devp2p peer's transaction: queued for admission as channel 6's are.
 @span(p, n) fn node_dw_tx(p: u64, n: u64) -> u64 {
+    vt_settle(VT_DS_DWTX);           // voter.tl vt_ds
     if spv_role == 1 {
         return spv_gin_put(2, p, n);
     }
@@ -4213,6 +4241,7 @@ var vg_dl_out: [u8; 32];
 var vg_dl_view: u64;
 var vg_dl_ts: u64;
 fn vg_dl_run() -> u64 {
+    vt_settle(VT_DS_DL);             // a verified block's seal (voter.tl vt_ds)
     if vg_dl_on == 0 {
         return 0;
     }
@@ -4224,6 +4253,7 @@ fn vg_dl_run() -> u64 {
 }
 
 fn node_idle(now: u64) -> u64 {
+    vt_settle(VT_DS_IDLE);           // voter.tl vt_ds
     vg_dl_run();
     if vg_inrun == 1 && mp_fd != 0 && now >= vg_idle_t && now - vg_idle_t >= VG_IDLE_MS {
         vg_idle_t = now;
@@ -4351,6 +4381,7 @@ fn vg_spec_run() -> u64 {
 }
 
 @span(digest, 32, bytes, len) fn node_block(digest: u64, bytes: u64, len: u64) -> u64 {
+    vt_settle(VT_DS_BLOCK);          // voter.tl vt_ds
     vg_dl_run();
     vg_bp_blk(digest, bytes, len);
     vt_node_block(digest, bytes, len);
@@ -4453,6 +4484,7 @@ fn vg_inf_pub() -> u64 {
 
 @span(parent, 32, digest, 32) fn node_verify(parent: u64, digest: u64) -> u64 {
     let q = imp_now_us();
+    vt_settle(VT_DS_NVERIFY);        // voter.tl vt_ds
     vg_dl_run();
     q = vg_nv(0, q);
     // the epoch's boundary block re-proposed in a later view (commonware
@@ -4498,7 +4530,9 @@ fn vg_inf_pub() -> u64 {
     if vg_vx != 0 {
         vg_vx_snap();
     }
+    vt_ds_want = 1;                  // its seal after the vote (voter.tl vt_ds)
     let r = vt_node_verify(parent, digest);
+    vt_ds_want = 0;
     if vg_vx != 0 && vt_vx_n > vx0 {
         vg_vx_vline(digest, r);
     }
@@ -4542,6 +4576,9 @@ fn vg_inf_pub() -> u64 {
 var vg_cpar: [u8; 32];
 
 @span(digest, 32) fn node_certify(digest: u64) -> u64 {
+    // no vt_settle: the tip check and vt_node_certify read slots alone (a
+    // held block goes through node_verify, which settles), so a verified
+    // block's seal stays after the finalize vote this certification sends
     // a boundary block re-proposed after we committed it
     if vt_have_tip == 1 && mem_eq(digest, bufaddr(vt_tip), 32) == 1 {
         return 1;
@@ -4696,6 +4733,7 @@ var vg_pa_ms: u64;
     if vd_tr != 0 {
         vd_tr_ev('b', view, 0);
     }
+    vt_settle(VT_DS_PROPOSE);        // voter.tl vt_ds
     vg_dl_run();
     pr_fx_ps = 0;                    // a deferred load not made by now is not made
     let qu = imp_now_us();
@@ -4985,6 +5023,7 @@ var vg_pa_ms: u64;
 @budget(stage=finalize, us_tx=1.0, ratchet=4.8, field=F.fin_us, per=F.txs)
 @budget(stage=finalize.commit, us_tx=0.5, ratchet=3.0, field=PD.commit_us, per=P.t)
 @span(digest, 32, cert, certlen) fn node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+    vt_settle(VT_DS_FINAL);          // voter.tl vt_ds
     vg_dl_run();
     vd_fin = wadd(vd_fin, 1);
     if vd_tr != 0 {
@@ -5627,6 +5666,7 @@ fn vg_bd_keep(e: u64, d: u64, x: u64, xn: u64) -> u64 {
 }
 
 fn node_boundary(e: u64, d: u64, x: u64, cap: u64) -> u64 {
+    vt_settle(VT_DS_BOUND);          // voter.tl vt_ds
     let i = e % VG_NBD;
     if vg_bd_n[i] == 0 || vg_bd_ep[i] != e || vg_bd_n[i] > cap {
         return 0;
@@ -5654,6 +5694,7 @@ var vg_sy_lat_t: u64;
 var vg_sy_lat_h: u64;
 
 fn node_sync(tip: u64, now: u64) -> u64 {
+    vt_settle(VT_DS_SYNC);           // voter.tl vt_ds
     vg_sy_run = 0;
     if vg_inrun == 0 || vt_have_tip == 0 || (vg_pfin_on == 0 && vg_sy_later == 0) {
         vg_sy_since = 0;
@@ -5709,6 +5750,7 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 }
 
 @span(digest, 32, cert, certlen) fn node_sync_commit(digest: u64, h: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+    vt_settle(VT_DS_SYNCC);          // voter.tl vt_ds
     if vt_have_tip == 1 && vt_tip_num >= h {
         return 1;
     }
@@ -5724,6 +5766,7 @@ fn node_sync(tip: u64, now: u64) -> u64 {
 // --- snapshot (node/snap.tl) -------------------------------------------------
 
 @span(path, pn) fn node_stop(path: u64, pn: u64) -> u64 {
+    vt_settle(VT_DS_STOP);           // voter.tl vt_ds
     if path == 0 || vg_anchored == 0 || vt_have_tip == 0 {
         return 0;
     }
@@ -5765,7 +5808,7 @@ session Build {
 @span(parent, 32) fn vgl_pr_begin(parent: u64, view: u64, ts_ms: u64) -> Selected { return pr_begin(parent, view, ts_ms); }
 @span(parent, 32, out, 32) fn vgl_pr_end(b: Selected, parent: u64, view: u64, out: u64) -> u64 { return pr_end(b, parent, view, out); }
 @trusted("node/snap.tl's snap_write (@legacy, not checked yet)") fn vgl_snap_write(epoch_len: u64) -> u64 { return snap_write(epoch_len); }
-@trusted("store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { return state_sload(addr20, slot32, out32); }
+@trusted("store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { vt_settle(VT_DS_SLOAD); return state_sload(addr20, slot32, out32); }
 @trusted("node/val_rpc.tl's vr_anchor (@legacy, not checked yet)") fn vgl_vr_anchor(raw: u64, n: u64) -> u64 { return vr_anchor(raw, n); }
 @trusted("node/val_rpc.tl's vr_gossip_in_job (@legacy, not checked yet)") fn vgl_vr_gossip_in_job(p: u64, n: u64, jp: u64) -> u64 { return vr_gossip_in_job(p, n, jp); }
 @trusted("node/val_rpc.tl's vr_listen (@legacy, not checked yet)") fn vgl_vr_listen(port: u64) -> u64 { return vr_listen(port); }
