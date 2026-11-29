@@ -33,10 +33,30 @@
     return if_rec;
 }
 
+// Prefetch, the batched cold fills' seam (TL_XE=3, src-tl/xe/xe_x3.tl
+// x3_pf_block and x3_ring_sync): xn_pf(a20, k32) queues slot k32 of a20,
+// xn_pf_acct(a20) the account at a20 (its record: nonce, code hash,
+// existence and the configuration commitment), for reads that follow;
+// xn_pf_flush() issues what is queued, so those reads then find their keys
+// in place. Hints only: every read is right without them. xn_pf_on() is 1
+// when the backend batches (the caller's pass that queues is worth its
+// work), 0 when it reads in place, as here (the full state in memory:
+// every one a no-op, and x3 skips its passes).
+@total fn xn_pf_on() -> u64 {
+    return 0;
+}
 
+@total @span(a20, 20, k32, 32) fn xn_pf(a20: u64, k32: u64) -> u64 {
+    return 0;
+}
 
+@total @span(a20, 20) fn xn_pf_acct(a20: u64) -> u64 {
+    return 0;
+}
 
-
+@total fn xn_pf_flush() -> u64 {
+    return 0;
+}
 
 // The open block's journal (store/state.tl's undo journal: an entry per
 // record written, once per checkpoint): its length.

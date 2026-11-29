@@ -62,10 +62,26 @@ const XN_NOREC = 18446744073709551615;
     return if_rec;
 }
 
+// Prefetch (xe_nst.tl's contract: xn_pf queues a slot, xn_pf_acct an
+// account record, xn_pf_flush issues the queue, xn_pf_on 1 when the
+// backend batches). A no-op stub for now, xe_nst.tl's: disk3's side
+// (the queue into node/state_disk3_xe.tl d3_fill_ahead or the admission
+// prefetch batch, one submission a flush) replaces it.
+@total fn xn_pf_on() -> u64 {
+    return 0;
+}
 
+@total @span(a20, 20, k32, 32) fn xn_pf(a20: u64, k32: u64) -> u64 {
+    return 0;
+}
 
+@total @span(a20, 20) fn xn_pf_acct(a20: u64) -> u64 {
+    return 0;
+}
 
-
+@total fn xn_pf_flush() -> u64 {
+    return 0;
+}
 
 // The open block's journal (store/v3_rt.tl: one record per write, in
 // write order, truncated by a revert): its length.

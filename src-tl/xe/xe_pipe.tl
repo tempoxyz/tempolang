@@ -53,6 +53,14 @@ const XPP_ROUNDS = 4;                // executions a block, at most
 const XFN_N = 64;                    // sealed blocks waiting for finalization
 const XFN_RN = 524288;               // their refs' ring (4 * XSV_N refs)
 const XFN_RB = 2097152;              // XFN_RN * 4
+// The execution's ns a transaction (xpp_xns) is learned from blocks of
+// XPP_EST_N or more besides node/propose.tl's rule (PR_EST_MIN or more, or
+// a capped one that filled its cap), each sample at most XPP_XNS_MAX, and
+// without TL_XE=3's one-time costs (xe_x3.tl x3_once_us): one slow block
+// (an 11 s first execution filling the cache cold from disk3) set a cap of
+// 87 transactions a block that no block under PR_EST_MIN could lower.
+const XPP_EST_N = 32;
+const XPP_XNS_MAX = 200000;
 
 var xpp_ready_once: u64;
 var xpp_buf: u64;                    // XPP_CAP bytes: the block
@@ -81,6 +89,7 @@ var xpp_xfail: u64;                  // 1: the last proposal failed in its execu
 var xpp_t0: u64;                     // the proposal's start (us)
 var xpp_xns: u64;                    // execution ns a tx (moving average)
 var xpp_zns: u64;                    // seal ns a tx
+var xpp_xs_max: u64;                 // the largest execution sample learned (ns a tx, before XPP_XNS_MAX)
 var xpp_selcap: u64;
 var xpp_bo: u64;                     // the first ref xpp_block assembles (TL_XE=3: the general segment's)
 var xpp_par: [u8; 32];               // the proposal's parent (x3_hot)
@@ -560,7 +569,8 @@ fn xpp_hints(b: u64) -> u64 {
         if z > vt_build_ms / 3 {
             z = vt_build_ms / 3;
         }
-        imp_b_deadline = wsub(wadd(pr_t0, vt_build_ms), z);
+        // (and TL_XE=3's one-time costs already spent: x3_once_us)
+        imp_b_deadline = wsub(wadd(wadd(pr_t0, vt_build_ms), x3_once_us() / 1000), z);
     }
     imp_b_maxtx = vt_build_maxtx;
     imp_b_root_us = 0;
@@ -1066,15 +1076,26 @@ fn xfn_back(i: u64) -> u64 {
         vt_n_prop_tx = wadd(vt_n_prop_tx, n);
         vt_n_prop_txblk = wadd(vt_n_prop_txblk, 1);
     }
-    if n >= PR_EST_MIN {
-        let xs = wmul(xpp_l_exe, 1000) / n;
+    let once = x3_once_us();         // TL_XE=3: the ring fill and a cold cache's fills, not learned
+    let ex = 0;
+    if xpp_l_exe > once {
+        ex = xpp_l_exe - once;
+    }
+    if n > 0 && (n >= XPP_EST_N || n >= PR_EST_MIN || (xpp_selcap > 0 && xpp_selcap < PR_COLD && wmul(n, 8) >= wmul(xpp_selcap, 7))) {
+        let xs = wmul(ex, 1000) / n;
+        if xs > xpp_xs_max {
+            xpp_xs_max = xs;
+        }
+        if xs > XPP_XNS_MAX {
+            xs = XPP_XNS_MAX;
+        }
         let zs = wmul(xpp_l_seal, 1000) / n;
         if xpp_xns == 0 {
             xpp_xns = xs;
             xpp_zns = zs;
         } else {
-            xpp_xns = wadd(xpp_xns * 3, xs) / 4;
-            xpp_zns = wadd(xpp_zns * 3, zs) / 4;
+            xpp_xns = wadd(wmul(xpp_xns, 3), xs) / 4;
+            xpp_zns = wadd(wmul(xpp_zns, 3), zs) / 4;
         }
     }
     xpp_l_n = n;

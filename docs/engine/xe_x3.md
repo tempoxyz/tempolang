@@ -4,7 +4,8 @@ Status: built, Nov 29 2026. Code: src-tl/xe/xe_x3.tl (prefix x3_), its seams
 in src-tl/xe/xe_pipe.tl (xpp_exec_once's switch point, xe_exec_run,
 xg_propose), node/import.tl (xe_block_begin's result, the import's first
 receipt index, and xe_hot_base; src-tl/xe/xe_none.tl's stubs elsewhere), src-tl/xe/xe_nst.tl (the journal: xn_jn, xn_jmark,
-xn_jent, xn_jval, xn_jacct; xe_nst_d3.tl's over disk3) and src-tl/xe/xe_fe.tl (xfe_okft: a 0x76 naming no fee token
+xn_jent, xn_jval, xn_jacct; the prefetch seam: xn_pf_on, xn_pf, xn_pf_acct,
+xn_pf_flush; xe_nst_d3.tl's over disk3) and src-tl/xe/xe_fe.tl (xfe_okft: a 0x76 naming no fee token
 walked as hot). Test: tests/node/xe_x3/run.sh (scripts/test.sh, groups xe
 and val_full).
 
@@ -47,7 +48,15 @@ Per proposal, on the leader, after selection:
    Warm accounts cost nothing. The ring and seen table are filled once, at
    the first proposal and after a drop (x3_ring_fill: the node's ring from
    its pointer, oldest first, each hash's seen value), then kept by the
-   kernel and x3_ring_sync.
+   kernel and x3_ring_sync. On a backend that batches its cold reads
+   (xe_nst.tl's prefetch seam: xn_pf_on() 1), the fills read keys already
+   fetched: before the candidates' fills one pass (x3_pf_block) queues every
+   key this epoch's fills will read (each account's record and receive
+   policy, its balance in each token it is used in, a sender's user_tokens
+   entry; each account's once, X3_APF) with xn_pf / xn_pf_acct and issues
+   them with one xn_pf_flush; x3_ring_sync does the same 4,096 slots at a
+   time (the slots' keys, then the seen keys of the hashes they hold). Over
+   the full state xn_pf_on() is 0 and neither pass runs.
 3. **Kernel**: xe_tx over the candidates in selection order (xe_batch's
    prefetches, on xe_mm). One that is not a plain success (XE_SLOW or an
    invalid one: nothing written; a revert, XE_REVERT, is taken back out of
@@ -99,6 +108,25 @@ Per proposal, on the leader, after selection:
    its resident part follows the cap (32 KiB at 1,024, 4 MiB at 131,072).
    Account lookups go through xi_find, which probes the capped table.
 
+**The selection's estimate.** xe_pipe.tl's selection caps a block at what
+fits the time left over the learned ns a transaction (xpp_xns, a moving
+average). A ring fill and a cache filled from nothing are not costs of the
+block's size: x3 reports them (x3_once_us: the ring fills' us, x3_rfill_us,
+and the cold fills past X3_FILL_SS = 200 us a candidate) and xg_propose
+learns from the execution less them; the first execution's deadline
+(imp_b_deadline) moves by them too. Besides node/propose.tl's rule
+(PR_EST_MIN transactions or more, or a capped block that filled its cap)
+xe_pipe learns from every block of XPP_EST_N = 32 or more, and a sample is
+at most XPP_XNS_MAX = 200 us a transaction. Before this, a bench-box disk3
+run's first hot block (809 transactions, 11.4 s, nearly all of it the ring
+fill read slot by slot from disk3) set xpp_xns to about 14 ms, the cap to
+87 transactions a block, and no 87-transaction block (under PR_EST_MIN)
+could lower it: 111.7 tx/s for the rest of the run. The ring is still
+filled at the first proposal, not at the node's start: the node has no
+hook where the state is known to be at the next proposal's parent (the
+idle loop is val_glue.tl's and the state's position is the voter's), so
+the first block pays for it, unlearned.
+
 A proposal whose parent is not the block the cache reflects (a decoy, a
 nullified view, a rewind, a proposal that failed or never sealed, a cache
 whose ring pointer is not the node's) drops it first (x3_drop: a new epoch,
@@ -122,8 +150,14 @@ writes and receipts; x3_rcpt_ns the receipts), x3_gen_ns (a general
 transaction: the execution less the other three and the roots, so with the
 cache's catch-up and every round's re-execution of a block that struck a
 transaction); then x3_why=<reason>:<count>,... (why each transaction of the
-selection did not run hot; "-" when all did). RESULT adds x3_blk= (blocks
-with a hot segment).
+selection did not run hot; "-" when all did). Then x3_rfill_us= (us in ring
+fills: the first one and the drops'), x3_once_us= (the one-time us the
+selection did not learn: the ring fills and cold fills past X3_FILL_SS a
+candidate), x3_pf= (keys queued for prefetch; 0 over the full state) and
+xpp_xns= (the selection's learned execution ns a transaction after this
+block). RESULT adds x3_blk= (blocks with a hot segment), the totals of the
+first three, the final xpp_xns= and xpp_xs_max= (the largest sample
+learned, ns a transaction).
 
 x3_why's reasons (xe_x3.tl's list): 1 TL_XE=3 off for the block (the fork,
 a zone, TL_PAR workers), 2 no hot segment (no cache, or no candidate); the
@@ -175,6 +209,12 @@ transaction runs hot it equals TL_XE unset's too):
 | cap | mix with TL_XE_ACCTS=1024 | 1,556 / 220 | chains identical | |
 | evt, evf | TXG=1 on a ring that has come round (TL_NB_RING=7000; evf with a live slot) | 1,800 / 0 | the same | a wrapped ring filled |
 | evm | the mix on such a ring | 772 / 3,692 | | |
+
+On every input the selection must not learn the ring fill: where the
+fill (x3_rfill_us) over a block of 150 is more than 1 ms a transaction
+(evt and evf fill a wrapped ring: about 0.7 s, 4.8 ms a transaction on the
+Hand) every learned sample (xpp_xs_max: 59-84 us there) is below it, which
+the fill's own block would not be if its time were learned.
 
 (*) The full validator refuses the builder's block 1 on the T15 genesis
 with TL_XE unset too (tests/node/xe_m1 says the same), so there the chains

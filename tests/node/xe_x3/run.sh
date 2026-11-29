@@ -44,6 +44,9 @@
 #          (drivers/node_build.tl TL_NB_RING: the cache fills a wrapped ring
 #          of 3,000,000 slots; evictions, the pointer's wrap, hashes in two
 #          slots; evf with a live slot the kernel refuses, evm the mix)
+# On every input the selection's estimate must not learn the ring fill
+# (x3_rfill_us, xpp_xs_max on the RESULT line; checked where the fill is
+# over 1 ms a transaction of its block: evt, evf).
 # Canaries, each must change the mix chain in both orders: TL_XE3_CANARY=1
 # (the general segment's refresh skipped) and TL_XE_CANARY=1 (one balance
 # the kernel writes one higher).
@@ -87,6 +90,18 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm};
   echo "xe_x3: $inp: $(echo "$out" | grep '^RESULT check') x3_hot=$(kv x3_hot "$r") x3_gen=$(kv x3_gen "$r") x3_fill=$(kv x3_fill "$r") x3_inv=$(kv x3_inv "$r") x3_ring=$(kv x3_ring "$r") x3_drop=$(kv x3_drop "$r") x3_cut=$(kv x3_cut "$r") x3_rev=$(kv x3_rev "$r") ns/tx: fill=$(kv x3_fill_ns "$r") kernel=$(kv x3_k_ns "$r") emit=$(kv x3_emit_ns "$r") general=$(kv x3_gen_ns "$r") x3_why=$(kv x3_why "$r")"
   [ "$(kv all_built "$r")" = 1 ] && [ "$(kv left "$r")" = 0 ] || f "$inp: not every block built: $r"
   ht=$(kv x3_hot "$r"); [ -n "$ht" ] && [ "$ht" -gt 0 ] || f "$inp: the kernel ran no transaction"
+  # the selection does not learn a ring fill (xe_pipe.tl xg_propose less
+  # xe_x3.tl x3_once_us): where the fills' us over a block of NB_MAXTX
+  # exceed 1 ms a transaction (evt and evf fill a wrapped ring), every
+  # sample learned (xpp_xs_max, ns a transaction) is below that, which the
+  # fill's own block would not be if it were learned
+  rf=$(kv x3_rfill_us "$r"); xm=$(kv xpp_xs_max "$r")
+  if [ -z "$rf" ] || [ -z "$xm" ]; then f "$inp: no x3_rfill_us or xpp_xs_max: $r"; else
+    rft=$((rf * 1000 / NB_MAXTX))
+    echo "xe_x3: $inp: x3_rfill_us=$rf x3_once_us=$(kv x3_once_us "$r") xpp_xns=$(kv xpp_xns "$r") xpp_xs_max=$xm (ring fill $rft ns a transaction of its block)"
+    if [ "$rft" -gt 1000000 ]; then [ "$xm" -lt "$rft" ] || f "$inp: the selection learned the ring fill: xpp_xs_max=$xm ns, the fill $rft ns a transaction"; fi
+    case $inp in evt|evf) [ "$rft" -gt 1000000 ] || f "$inp: the wrapped ring's fill took $rf us, too little to check the estimate" ;; esac
+  fi
   case $inp in
     txg|memo|t15|noacct) [ "$(kv x3_gen "$r")" = 0 ] || f "$inp: x3_gen=$(kv x3_gen "$r"), every transaction should be hot" ;;
     mix|t15mix|cap) v=$(kv x3_inv "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_inv=$v (want > 0)" ;;
