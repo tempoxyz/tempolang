@@ -101,7 +101,7 @@ fn pcj_have_ni() -> u64 {
     return st;
 }
 
-@trusted("call into generated code: the sha256 block function on the 512-byte state st and the n blocks at src") fn pcj_run(code: u64, st: u64, src: u64) -> u64 {
+@modifies_assumed("x86_jit.tl's sha256 pages (SHA-NI and plain) store only through their arguments and their own stack (tests/jit_stores)") @trusted("call into generated code: the sha256 block function on the 512-byte state st and the n blocks at src") fn pcj_run(code: u64, st: u64, src: u64) -> u64 {
     call2(code, st, src);
     return 0;
 }

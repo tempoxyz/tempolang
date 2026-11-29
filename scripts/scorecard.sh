@@ -294,6 +294,9 @@ build_line() { # one build: its files, function lines and shares
     k && /^C / { if (p) G += $2 + $4 + $6; else { C += $2; TT += $4; L += $6 } }
     END { N = C + TT + L + G; printf "build %s files %d fn_lines %d checked %d (%.1f%%) hand_written %d trusted %d proven %d\n", b, nf, N, C, 100 * C / N, L, TT, G }' "$T/$1.files" "$T/raw"
 }
+# @modifies_assumed: functions whose call2 runs generated code assumed to
+# store no tl0 global (tests/jit_stores checks it), counted per source line.
+echo "modifies_assumed $(cat $(cat "$T/node.files") | grep -c '@modifies_assumed(' || :)" >> "$T/sum"
 echo "legacy_files $(grep -l '^@legacy;' $(awk 'NR == FNR { g[$1] = 1; next } !($0 in g)' "$T/gen0.ok" "$T/node.files") | wc -l)" >> "$T/sum"
 
 # ---- duplicate definitions ----
