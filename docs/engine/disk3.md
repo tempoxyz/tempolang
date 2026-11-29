@@ -1290,7 +1290,7 @@ index. A child taking the generation the validator holds (its index inherited by
 across blocks (section 14's persistent workers: their page tables, index and epoch cache stay), remove it.
 
 **W7's additions** (on this branch): the streamed verify's child (node/vt_sx.tl, a D3cKid of kind 2) reads ahead each
-batch of transactions its parts place (`d3pf_grow` from node/import.tl `imp_sx_grow`, through `d3pf_rd_txs` over a
+batch of transactions its parts place (`d3pf_rd_grow`, from node/import.tl `imp_sx_grow` through the glue, `d3pf_rd_txs` over a
 range: its block opens with none, so the block-begin read ahead finds nothing); a child logs every seen-set answer it
 takes (node/state_disk3_rds.tl, a committed value at its pinned epoch like a store read) for the fold, since the seen
 slot of each expiring nonce is the one key per transaction the table never holds; and the validator folds a running
