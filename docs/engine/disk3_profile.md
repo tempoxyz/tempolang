@@ -452,3 +452,63 @@ run's anon growth squeezes (cold 374 B/tx against warm 3.2 KB/tx on the box). Bo
 5). W2 asks: merges that do not rewrite every seen-set page each time (random-keyed churn: e.g. merge the
 Nonce precompile's storage less often than the rest, or keep it in pages a merge rewrites only when full), and
 adoptions and readers that take only the index chunks a merge rewrote.
+
+## Every process at main 2bca3f18, 50k and 150k offered (2026-11-29)
+
+The node's whole CPU against M2e's 131 / 141 us/tx (budget 80; Rust ~327). One clock-gated
+m4-metal-large (EPYC 9254; one busy core 4,150 MHz, cores 0-7 4,054), disk3 at 2bca3f18,
+bloat10gf, CPUS=0-7 MEM_CAP=24G COLD=1, scripts/engine/loadprof/run.sh (psamp.py's /proc
+samples). 50k: TXGEN_PIPES=1 TXGEN_CPUS=8-15 LOAD_ACCOUNTS=2000, so no sender runs out of fee
+token (M2e's 3-4% refusals were txgen's 1,000 accounts running dry: "insufficient funds", not the
+hold). 150k: TXGEN_PIPES=4 TXGEN_CPUS=8-23 LOAD_ACCOUNTS=1250 --max-pending 0. Two loads at each
+rate. In the first of each, perf -g of every node process for 15 s, 30 s after the RPC answered.
+
+The node's cgroup CPU over the whole load (both phases, load.cpu_ms): **121.5 / 121.8 us/tx at
+50k** (35.2-35.9k included tx/s), **131.7 / 134.0 at 150k** (37.1-38.2k). psamp.py's per-thread
+deltas over the busy blocks give 97.6-99.8 us/tx: they miss the stager's short-lived apply
+children (forked per batch, gone before the window's last sample) and the idle time between
+phases. So the table takes each process's share from perf and scales it by the included rate at
+that moment (35.4k at 50k, 38.0k at 150k): 116 and 112 us/tx in all, against the cgroup's 121.5 and 133.
+
+| Process | 50k us/tx | 150k us/tx | Owner | What it spends it on (perf, self) |
+|---|---|---|---|---|
+| 4 RPC front workers (node/rpc_fw.tl) | **36.0** | 30.2 | W5 | sender recovery 50% at 50k (18 us: batches of 1-3 signatures), send path (kernel TCP) 23%, request parse 18%, staging (rfr_dispatch) 13% |
+| Mempool process (node/spv.tl) | 25.1 | 21.7 | W4 (admission), W1 (its reads) | node_intake 86%: state reads (v3t_rd_a 8.6, v2l_scmp 7.8, d3r_afind 4.0, v3t_rd_s 3.3), decode 4.7, generated code 9.6; spv_replay 11% |
+| Validator process (serial thread and its own threads) | 20.6 | 21.9 | W3 (stages), W1 (v3t), W5 (exec) | serial thread 17.5-20.6 us/tx, busy 66-79%: build 15.0 (execution with root 10.9, selection 2.1, lane merge 1.5, seal 1.3), finalize 1.5-2.5; v3t_sfind 4.4%, sx_slookup 2.7% |
+| Stager and its apply children (node/state_disk3_stx.tl d3x_child) | 17.1 (6.7 + 10.4) | 19.0 (7.6 + 11.4) | W1 (stager), W2 (v2 staging) | d3x_apply 100%: kernel 17%, v2l_scmp 13, rlp_copy_s 11.6, pf_fs_addp 9.6, v2_put_slot_h 6.6, v2_abort 5.2, v2_rsort 3.2 |
+| 2 validator recovery workers (node/propose.tl rcw_worker) | 7.5 | 7.5 | W4 | rcw_one 90%: generated code 37%, decode and re-encode of each transaction (dec_*, enc_*, pr_*) ~25% |
+| 4 r3 workers (store/r3.tl r3_wmain) | 6.8 | 7.9 | W2 | r3_drain: generated code (keccak) 35%, r3_bk_sum 9, r3_bm_get 7.4, r3_bk_export 6.7 |
+| Nonce feeder (node/state_disk3_hot.tl d3hf_feed) | 2.8 | 3.0 | W5 | |
+| 2 mempool recovery workers, metrics, WAL syncer, readers | 0.4 | 0.3 | W4 / W2 | |
+| **Node (perf)** | **116** | **112** | | 4.12 / 4.24 cores |
+
+- The front workers are the largest item and W5's: 36 us/tx at 50k, half of it sender recovery.
+  A batch of 1 or 2 signatures costs 26-28 us each on the 8-lane engine, a batch of 8 or more
+  ~7 us each (crypto/drivers/ecrecover_batch_bench.tl on this box, one core: 1 27.6, 2 26.0,
+  4 14.6, 8 7.4, 16 7.2, 64 7.0, 256 6.95 us). At 50k each worker loop queued a few, so recovery
+  cost 18 us/tx there against 9.3 at 150k. Cut below (TL_FW_RQ_US).
+- The rest of the front: the send path is ~8 us/tx at both rates (the kernel's TCP loopback into
+  txgen's socket and the box's netfilter, which Rust pays too) and parsing 6-10 us/tx.
+- The mempool process (25 us/tx, one core at ~0.9) and the stager with its apply children
+  (17-19) come next, then the serial thread (~20).
+
+### The cut: sender recovery in batches of eight (TL_FW_RQ_US)
+
+A front worker's loop used to flush its queued recoveries every pass. Now it waits until eight
+are queued, or until 500 us after the first one (node/rpc_fw.tl fw_flush_due, TL_FW_RQ_US; 0 is
+the old behaviour). Until then it posts only the ring entries before the first one still waiting
+(fw_post_to), so the validator never meets an entry whose sender is pending and recovers it
+itself. With anything queued, epoll waits 1 ms at most. One bundle on the box above, arms by
+env, rotated b a a b a b:
+
+| Offered | Arm | front us/tx (psamp, cold / warm) | node cgroup us/tx | included cold / warm tx/s |
+|---|---|---|---|---|
+| 50k, N=3 | TL_FW_RQ_US=0 (as main) | 32.8 / 32.1, 33.3 / 32.9, 32.9 / 33.0 | 121.4, 121.6, 121.5 | 35,944 / 35,438, 35,557 / 35,926, 35,615 / 35,797 |
+| 50k, N=3 | 500 us | 27.6 / 27.6, 27.6 / 27.4, 27.4 / 27.5 | 116.6, 116.6, 116.3 | 35,627 / 35,685, 35,255 / 35,633, 35,533 / 35,048 |
+| 150k, N=1 | TL_FW_RQ_US=0 | 30.0 / 28.8 | 132.4 | 36,857 / 37,739 |
+| 150k, N=1 | 500 us | 29.7 / 28.7 | 130.5 | 37,225 / 38,321 |
+
+- At 50k the front workers drop 5.3 us/tx (-16%) and the node 5.1 (-4.2%), with no overlap
+  between arms. Included tx/s doesn't move (50k is offer-bound at ~35.5k), and block p50 stays at
+  279-289 ms.
+- At 150k batches were already mostly full, so the change is neutral there.
