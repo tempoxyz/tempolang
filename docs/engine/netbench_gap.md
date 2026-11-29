@@ -230,6 +230,50 @@ transactions waiting, so blocks come faster but leave smaller, some empty,
 the same starvation as the 32,000 total hold. The total hold stays the
 default; the ready hold stays behind its knob.
 
+## Committed copies (2026-11-29)
+
+Duplicate intake on the network, measured with per-validator counters in
+the mempool process (node/val_glue.tl, the stats line's "dup", "us" and
+"cpu" groups; scripts/netbench/breakdown.py prints them per validator).
+There are no redundant copies on the wire: each validator gossips its own
+RPC's transactions once to each peer (gossip out = its RPC admissions,
+621-634k a phase) and never forwards a peer's (pl_sink_peer), so each
+receives 3 x 630k = ~1.89M and every one is the only copy it gets. The
+waste is in time: under load a peer's intake queue (VG_IQ_CAP, 16 MiB) runs
+seconds behind, and the validator that gossiped a transaction often leads
+a block with it before the copy reaches admission. Each such copy was
+hashed, posted to a recovery worker, decoded and validated (state reads)
+in the mempool process only to be refused as an expiring nonce already
+included ("other"): 0.49-0.72M of ~1.4M admissions a validator a phase,
+98-100% of them committed and every one with a recovery job spent, 33-48 s
+of the mempool process's 90 s phase (67 us each), while 0.27-0.48M new
+transactions fell off the full queue.
+
+TL_GOSSIP_DUPF (default 1; 0: off) drops a copy whose hash the RPC's
+receipt index holds (rs_tx_by_hash: in a committed block) when it is
+queued, before its recovery job is posted, and before admission. Only
+committed transactions are dropped, which the pool refuses anyway, so what
+admission takes and gossips (to tempolang, tempo and zempo peers) is
+unchanged.
+
+A/B, matrix setup, uncapped (--max-pending 0), the same commit with the
+filter off (harness TL_GOSSIP_DUPF=0) and on, both phase orders, TL_VXLOG=1;
+runs 46274654377 (off first) and 46274663116 (on first):
+
+| Run / phase | Arm | Included tx/s | Inclusion p50 / p99 | Interval p50 | Verify us/tx | Copies refused / dropped early (per validator) | New gossip admitted | Queue-full drops | Admission ms on copies |
+|---|---|---|---|---|---|---|---|---|---|
+| 46274654377 ph1 | off | 25,570 | 2.19 / 5.66 s | 547 ms | 14.9 | 646-724k refused | 668-738k | 381-479k | 42,980-48,461 |
+| 46274654377 ph2 | **on** | **25,740** | 1.49 / 3.23 s | 445 ms | 14.7 | 311-356k dropped (190-214k before the job) | 1.40-1.48M | 0-7k | 1,324-1,718 |
+| 46274663116 ph1 | **on** | **25,955** | 1.73 / 3.64 s | 515 ms | 14.7 | 235-372k dropped (142-262k before the job) | 1.40-1.47M | 0.3-13k | 1,377-2,115 |
+| 46274663116 ph2 | off | 25,700 | 2.19 / 5.64 s | 554 ms | 14.9 | 485-661k refused | 772-933k | 275-395k | 33,108-43,207 |
+
++0.7% and +1.0% included, inclusion p50 -32% / -21% and p99 -43% / -35%,
+twice the peers' transactions admitted into each pool. CPU does not fall:
+the mempool process polls (102-124 s a phase either way), the front
+workers (41-47 s) never see gossip, and the consensus process (68-72 s)
+is unchanged; the freed mempool time goes to admitting new transactions,
+and 142-262k recovery jobs a validator a phase are never posted.
+
 ## Next
 
 - A fresh 3-round matrix against Rust with the new default and
