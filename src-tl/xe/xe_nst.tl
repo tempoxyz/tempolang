@@ -121,6 +121,20 @@ fn xn_lreads() -> u64 {
 @total fn xn_hpf(h: u64) -> u64 {
     if h != 0 {
         prefetch(h);
+        prefetch(wadd(h, 64));
+    }
+    return 0;
+}
+
+// xn_hpf ahead of a write of handle h's record: every line of it a write
+// touches (its key, value, dirty mark and journal epoch: store/state.tl's
+// ST_S_* up to ST_S_JEP), not the first two only. Hints only.
+@total fn xn_hpfw(h: u64) -> u64 {
+    if h != 0 {
+        prefetch(h);
+        prefetch(wadd(h, 64));
+        prefetch(wadd(h, 128));
+        prefetch(wadd(h, 151));
     }
     return 0;
 }

@@ -129,6 +129,10 @@ fn xn_lreads() -> u64 {
     return 0;
 }
 
+@total fn xn_hpfw(h: u64) -> u64 {
+    return 0;
+}
+
 // The value of slot k32 of a20 (32 big-endian bytes) into out32; h a
 // handle, 0 or XN_NOREC. 1 when the state answered.
 @span(a20, 20, k32, 32, out32, 32) fn xn_rd(a20: u64, k32: u64, h: u64, out32: u64) -> u64 {
