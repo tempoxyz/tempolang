@@ -1488,6 +1488,7 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
             }
         }
         sf_pv_ur(j, ok);
+        sf_pv_us(j, ok);
         sf_sitek(ok, line, 19);
         let st = 4;
         if sw == 3 {

@@ -4814,6 +4814,8 @@ var t0_mw_tp: u64;
     let vd = t0_void;
     t0_void = 0;
     let np = fn_np[n];
+    // the call (the token after its "("), whose proofs safety.tl recorded
+    let at = tp;
     // il_scan inlines only functions of at most 64 parameters.
     if np > 64 {
         fail_at(1, 0);
@@ -4962,7 +4964,7 @@ var t0_mw_tp: u64;
     il_sn = st;
     il_cur = fi;
     ic_ev(IC_INL, n);
-    t0_pre_entry(dep - 1, fi);
+    t0_pre_entry(dep - 1, fi, at);
     tp = t0_find_lb(fl_tok[fi]);
     want_p(P_LB);
     g_ret = asm_label();
@@ -6892,13 +6894,19 @@ fn gen_func(i: u64) -> u64 {
 // unchecked caller compiles so; tl0c/safety.tl sf_pv_ck): its condition,
 // compiled as an if's, jumps to the trap when false, so every fact the
 // checker drew from the @pre holds in the body and past it (the sums it
-// proves compile without their trap). Leaves tp anywhere.
-@rec(T0_DEPTH256) fn t0_pre_entry(dep: u64, i: u64) -> u64 {
+// proves compile without their trap); first its span lengths
+// (t0_span_entry), except in a copy inlined at a call (cs: the token after
+// its "("; MAX_TOK for the function itself) every real walk proved them
+// at (sf_pv_cs). Leaves tp anywhere.
+@rec(T0_DEPTH256) fn t0_pre_entry(dep: u64, i: u64, cs: u64) -> u64 {
     if dep == 0 {
         t0_fail(48);
     }
     if i >= MAX_FN {
         fail_at(1, 0);
+    }
+    if sf_pv_sck(i) && sf_pv_cs(cs) == 0 {
+        t0_span_entry(i);
     }
     if sf_pv_ck(i) == 0 {
         return 0;
@@ -6914,6 +6922,63 @@ fn gen_func(i: u64) -> u64 {
     tp = ps;
     t0_stmt_tp = ps;
     t0_cond(dep - 1, t0_g_trap);
+    return 0;
+}
+
+// Function i's @span lengths on entry, when some call did not prove a
+// @span or an unwalked caller may call it (tl0c/safety.tl sf_pv_sck): each
+// @span(p, n * K) (K 1 unscaled) is n <= 2^47 / K, else the trap. That is
+// the interval the checker gave n on entry (region.tl rg_spans: K * n
+// mapped bytes lie below 2^47), so it, and every fact drawn from it, holds
+// in the body. A constant length gives no interval and is not checked;
+// the region facts a span gives keep their traps where sf_pv_taint says.
+// In an inlined copy (bound parameters in force) a parameter bound to a
+// constant loads as one; the spans are read with those bindings out of
+// force, as the checker read them. Leaves tp anywhere.
+@total fn t0_span_entry(i: u64) -> u64 {
+    if i >= MAX_FN {
+        fail_at(1, 0);
+    }
+    let y = fl_sym[i];
+    if y >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let np = fn_np[y];
+    let t = rg_spn[y];
+    if t == 0 {
+        return 0;
+    }
+    let e = sf_match(t - 1);
+    let g = 0;
+    while g < MAX_TOK && t < MAX_TOK && t + 2 < e fuel MAX_TOK {
+        g = g + 1;
+        il_kundo(il_kb, il_kn);
+        let pk = SF_NONE;
+        if sf_iskw(t, S_RETURN) == 0 {
+            pk = rg_pof(i, tok_val[t]);
+        }
+        let lk = rg_slen(i, t + 2);
+        let nk = rg_sc;
+        let ss = rg_ss;
+        let sw = rg_sw;
+        il_kdo(il_kb, il_kn);
+        if pk != SF_NONE && lk == 2 && nk < np && ss >= 1 && ss <= RG_SMAX {
+            // rax = n; n >= 2^47 / K + 1 traps
+            let pt = il_ptok(i, nk);
+            if pt >= MAX_TOK - 1 || t0_simple_at(pt, P_COLON) == 0 {
+                fail_at(1, 0);
+            }
+            t0_load_simple(pt, P_COLON, RAX);
+            asm_mov_imm(RCX, SF_ADDR_TOP / ss + 1);
+            asm_b3(0x48, 0x39, 0xc8);       // cmp rax, rcx
+            asm_jcc(CC_AE, t0_g_trap);
+        }
+        let st = 4;
+        if sw == 3 {
+            st = 6;
+        }
+        t = t + st;
+    }
     return 0;
 }
 
@@ -7063,7 +7128,7 @@ fn gen_func_body(i: u64) -> u64 {
     n_slots = 0;
     max_slots = 0;
     let bt = tp;
-    t0_pre_entry(T0_DEPTH256, i);
+    t0_pre_entry(T0_DEPTH256, i, MAX_TOK);
     tp = bt;
     gen_block(T0_DEPTH256);
     asm_mov_imm(RAX, 0);
