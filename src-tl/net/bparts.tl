@@ -116,6 +116,8 @@ var bps_why: u64;               // the last abort or drop reason
 var bps_dig: [u8; 32];          // ended: the header digest
 
 // Part p (n bytes) checked and read into bpd_*: 0, or a BP_E_* error.
+// Budget: today's static bound, ratchets down (target ~20k: a part's header and its per-tx lengths, at most BP_TXMAX of them).
+@insns(1147078)
 @span(p, n) fn bp_dec(p: u64, n: u64) -> u64 {
     bpd_env = 0;
     bpd_xn = 0;
@@ -298,6 +300,8 @@ var bps_dig: [u8; 32];          // ended: the header digest
 
 // An open stream with no part since BP_TMO_MS before now: aborted
 // (BP_R_TIMEOUT), 1.
+// Budget: today's static bound, ratchets down (a timeout compare).
+@insns(25)
 @total fn bp_tick(now: u64) -> u64 {
     if bps_st != 1 || now < bps_t || now - bps_t <= BP_TMO_MS {
         return 0;

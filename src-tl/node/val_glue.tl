@@ -3160,6 +3160,8 @@ fn vg_bp_abort() -> u64 {
 // offset, or 0 when it is malformed.
 var vg_bp_it: u64;
 var vg_bp_itn: u64;
+// Budget: today's static bound, ratchets down (one transaction's length header).
+@insns(268)
 @span(b, n) fn vgb_bp_item(b: u64, n: u64, q: u64, e: u64) -> u64 {
     if e > n || q >= e {
         return 0;
@@ -3297,6 +3299,8 @@ fn vgb_bp_ab(r: u64) -> u64 {
 // The part bp_dec just read (p, n bytes) comes from its view's leader:
 // part 0's env names the sending peer as the leader, and when this epoch's
 // leader of the view is known (its seed came), it is that peer. 1 yes.
+// Budget: today's static bound, ratchets down (the view's leader key lookup and compare).
+@insns(3149)
 @span(p, n) fn vgb_bp_lok(p: u64, n: u64) -> u64 {
     let key = vd_keyp(np_from);
     if bpd_idx == 0 && bpd_flags != BP_F_ABORT {
@@ -3364,6 +3368,8 @@ fn vgb_bp_ab(r: u64) -> u64 {
 }
 
 // Between messages: an open stream with no part for BP_TMO_MS is aborted.
+// Budget: today's static bound, ratchets down (the stream timeout on every idle pass).
+@insns(106)
 fn vg_bp_idle() -> u64 {
     if vg_bp != 0 && bps_st == 1 && bp_tick(sk_now_ms()) == 1 {
         vgb_bp_ab(BP_R_TIMEOUT);
