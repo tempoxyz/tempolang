@@ -631,12 +631,10 @@ fn pl_claim_take(h32: u64, out20: u64) -> u64 {
 // sender it holds for hash h32 into out20 (IF_OK), else 99; and a sender
 // pl_admit found for decoded tx t (with the keychain fields recover_sender
 // left, for a 0x76 one), kept for the mempool entry's classification.
-fn pl_sc_take(h32: u64, out20: u64) -> u64 {
-    let e = sc_get(h32);
-    if e == 0 {
+@span(h32, 32, out20, 20) fn pl_sc_take(h32: u64, out20: u64) -> u64 {
+    if sc_take20(h32, out20) == 0 {
         return 99;
     }
-    mem_copy(out20, e + 32, 20);
     return IF_OK;
 }
 
