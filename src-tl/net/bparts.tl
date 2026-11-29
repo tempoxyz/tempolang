@@ -14,11 +14,11 @@
 //   (u64 LE), 40 parent digest (32), 72 leader key (32: the consensus
 //   context's), 104 fee recipient (20), 124 the extra data's length (u64 LE)
 // Every part but an abort then carries transactions in execution order:
-// their count (u64 LE), then per transaction its length (u64 LE, at least
-// 1) and raw bytes (EIP-2718: a typed one's type byte and payload, a legacy
-// one's RLP list). The final part (BP_F_FINAL; part 0 may be final too)
-// ends with the header digest (32: the digest the channel 3 proposal will
-// have) and the stream's transaction count (u64 LE). An abort part
+// their count (u64 LE, at most BP_TXS), then per transaction its length
+// (u64 LE, at least 1) and raw bytes (EIP-2718: a typed one's type byte and
+// payload, a legacy one's RLP list). The final part (BP_F_FINAL; part 0 may
+// be final too) ends with the header digest (32: the digest the channel 3
+// proposal will have) and the stream's transaction count (u64 LE). An abort part
 // (BP_F_ABORT) is the BP_HDR bytes alone and cancels the view's stream.
 // Anything else (bytes after the end, a length past it, a zero-length
 // transaction, both flags) is malformed.
@@ -51,10 +51,11 @@ const BP_HDR = 27;              // tag, version, flags, epoch, view, index
 const BP_ENV = 132;             // part 0's env record (before the extra data)
 const BP_FIN = 40;              // the final part's digest and count
 const BP_XMAX = 65536;          // extra data (a DKG log or outcome) at most
-const BP_KMAX = 32768;          // transactions a part may carry
 const BP_PMAX = 16777216;       // a part's bytes at most (a channel 6 message)
+const BP_PMAX32 = 524288;       // BP_PMAX / 32: bp_copy's 32-byte steps at most
 // The sender's batches: BP_TXS transactions or BP_BYTES bytes, whichever
-// comes first (a transaction larger than that goes alone).
+// comes first (a transaction larger than that goes alone). BP_TXS is also
+// the most a part may carry: the encoder and bp_dec refuse more.
 const BP_TXS = 2048;
 const BP_BYTES = 262144;
 const BP_TMO_MS = 1000;         // an open stream with no part this long is aborted
@@ -66,7 +67,7 @@ const BP_E_FLAGS = 3;           // unknown flags, or final and abort both
 const BP_E_ABORT = 4;           // an abort part with bytes after its header
 const BP_E_ENV = 5;             // part 0 shorter than its env record
 const BP_E_EXTRA = 6;           // the extra data past BP_XMAX or the part
-const BP_E_COUNT = 7;           // no count, or over BP_KMAX
+const BP_E_COUNT = 7;           // no count, or over BP_TXS
 const BP_E_TX = 8;              // a transaction of length 0 or past the part
 const BP_E_FIN = 9;             // a final part without its digest and count
 const BP_E_TRAIL = 10;          // bytes after the part's end
@@ -115,9 +116,34 @@ var bps_t: u64;                 // the last part's time (ms)
 var bps_why: u64;               // the last abort or drop reason
 var bps_dig: [u8; 32];          // ended: the header digest
 
+// The k transaction records (length word, bytes) from offset q0 of part p
+// (n bytes): where they end, or 0 when one is empty or runs past the part.
+// wsub(n - q, 8) and wadd(q + 8, m) cannot wrap: q + 8 <= n is known, and
+// m is at most n - q - 8.
+// Budget: today's static bound, ratchets down (BP_TXS records, 28
+// instructions each in the validator builds).
+@insns(57368)
+@span(p, n) @pre(k <= BP_TXS) fn bp_walk(p: u64, n: u64, q0: u64, k: u64) -> u64 {
+    let q = q0;
+    let i = 0;
+    while i < k fuel BP_TXS {
+        if q > n || n - q < 8 {
+            return 0;
+        }
+        let m = load64(p + q);
+        if m == 0 || m > wsub(n - q, 8) {
+            return 0;
+        }
+        q = wadd(q + 8, m);
+        i = i + 1;
+    }
+    return q;
+}
+
 // Part p (n bytes) checked and read into bpd_*: 0, or a BP_E_* error.
-// Budget: today's static bound, ratchets down (target ~20k: a part's header and its per-tx lengths, at most BP_TXMAX of them).
-@insns(1147078)
+// Budget: today's static bound, ratchets down (a part's header, then
+// bp_walk over at most BP_TXS records; target ~20k).
+@insns(57544)
 @span(p, n) fn bp_dec(p: u64, n: u64) -> u64 {
     bpd_env = 0;
     bpd_xn = 0;
@@ -168,27 +194,11 @@ var bps_dig: [u8; 32];          // ended: the header digest
         return BP_E_COUNT;
     }
     let k = load64(mem_sl(p, n, o, 8));
-    if k > BP_KMAX {
+    if k > BP_TXS {
         return BP_E_COUNT;
     }
     let t0 = o + 8;
-    let q = t0;
-    let i = 0;
-    while i < k fuel BP_KMAX {
-        if q > n {
-            return BP_E_TX;
-        }
-        let r = n - q;
-        if r < 8 {
-            return BP_E_TX;
-        }
-        let m = load64(mem_sl(p, n, q, 8));
-        if m == 0 || m > r - 8 {
-            return BP_E_TX;
-        }
-        q = q + 8 + m;
-        i = i + 1;
-    }
+    let q = bp_walk(p, n, t0, k);
     if q < t0 || q > n {
         return BP_E_TX;
     }
@@ -226,6 +236,9 @@ var bps_dig: [u8; 32];          // ended: the header digest
 // from sent at now (ms); lok: 0 when it does not come from its view's
 // leader. The BP_A_* actions taken; an ended stream's digest is copied to
 // bps_dig.
+// Budget: today's static bound, ratchets down (compares and the 32-byte
+// digest copy).
+@insns(159)
 @span(p, n) fn bp_seq(p: u64, n: u64, e: u64, from: u64, lok: u64, now: u64) -> u64 {
     if e != 0 {
         return bp_kill(BP_R_MALFORMED);
@@ -292,7 +305,7 @@ var bps_dig: [u8; 32];          // ended: the header digest
     }
     if bpd_flags == BP_F_FINAL {
         bps_st = 2;
-        rlp_copy(bufaddr(bps_dig), mem_sl(p, n, bpd_dig, 32), 32);
+        bp_cp32(bufaddr(bps_dig), mem_sl(p, n, bpd_dig, 32));
         a = a | BP_A_END;
     }
     return a;
@@ -311,6 +324,51 @@ var bps_dig: [u8; 32];          // ended: the header digest
     return 1;
 }
 
+// ---- copies -----------------------------------------------------------------
+// Bounded by what a part holds, so the codec's static bounds (tl0c/cost.tl)
+// are the parts' sizes, not rlp_copy_s's address-space fuel.
+
+// dst[0..32] = src[0..32], four words.
+@total @span(dst, 32, src, 32) fn bp_cp32(dst: u64, src: u64) -> u64 {
+    let a = load64(src);
+    let b = load64(src + 8);
+    let c = load64(src + 16);
+    let d = load64(src + 24);
+    store64(dst, a);
+    store64(dst + 8, b);
+    store64(dst + 16, c);
+    store64(dst + 24, d);
+    return 0;
+}
+
+// dst[0..n] = src[0..n] for n at most a part (no overlap): rlp_copy_s's
+// 32-byte words, then at most 31 bytes. n.
+@span(dst, n, src, n) @pre(n <= BP_PMAX) fn bp_copy(dst: u64, src: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n fuel BP_PMAX32 {
+        if n - i < 32 {
+            break;
+        }
+        let a = load64(src + i);
+        let b = load64(src + i + 8);
+        let c = load64(src + i + 16);
+        let d = load64(src + i + 24);
+        store64(dst + i, a);
+        store64(dst + i + 8, b);
+        store64(dst + i + 16, c);
+        store64(dst + i + 24, d);
+        i = i + 32;
+    }
+    // n - i < 32 here: the loop stops at n or with fewer than 32 left
+    let t = 0;
+    while i < n && t < 31 fuel 31 {
+        store8(dst + i, load8(src + i));
+        i = i + 1;
+        t = t + 1;
+    }
+    return n;
+}
+
 // ---- encoding ---------------------------------------------------------------
 
 // Where part idx's transaction records start (part 0: after its env record,
@@ -326,9 +384,12 @@ var bps_dig: [u8; 32];          // ended: the header digest
 }
 
 // Appends one transaction (raw bytes t, m of them) at offset o of b (cap
-// bytes): the offset after it, or 0 when it does not fit with the final
-// part's trailer after it.
-@span(b, cap, t, m) fn bp_put_tx(b: u64, cap: u64, o: u64, t: u64, m: u64) -> u64 {
+// bytes, at most a part): the offset after it, or 0 when it does not fit
+// with the final part's trailer after it.
+// Budget: today's static bound, ratchets down (bp_copy of a transaction
+// as large as a part).
+@insns(31982264)
+@span(b, cap, t, m) @pre(cap <= BP_PMAX) fn bp_put_tx(b: u64, cap: u64, o: u64, t: u64, m: u64) -> u64 {
     if m == 0 || o > cap {
         return 0;
     }
@@ -341,7 +402,7 @@ var bps_dig: [u8; 32];          // ended: the header digest
         return 0;
     }
     store64(mem_sl(b, cap, o, 8), m);
-    rlp_copy(mem_sl(b, cap, o + 8, m), t, m);
+    bp_copy(mem_sl(b, cap, o + 8, m), t, m);
     return o + 8 + m;
 }
 
@@ -350,8 +411,11 @@ var bps_dig: [u8; 32];          // ended: the header digest
 // BP_ENV bytes; its length word is set to xn) and the extra data (x, xn
 // bytes), the count, and for a final part the digest (d, 32 bytes) and the
 // stream's count total. The part's length, or 0 when it does not fit.
+// Budget: today's static bound, ratchets down (bp_copy of the env record
+// and up to BP_XMAX bytes of extra data, linear in their lengths).
+@insns(5319407)
 @span(b, cap, env, BP_ENV, x, xn, d, 32) fn bp_put_part(b: u64, cap: u64, o: u64, flags: u64, epoch: u64, view: u64, idx: u64, env: u64, x: u64, xn: u64, k: u64, d: u64, total: u64) -> u64 {
-    if xn > BP_XMAX || k > BP_KMAX || flags >= 3 {
+    if xn > BP_XMAX || k > BP_TXS || flags >= 3 {
         return 0;
     }
     let t0 = bp_tx_at(idx, xn);
@@ -366,16 +430,16 @@ var bps_dig: [u8; 32];          // ended: the header digest
     store64(h + 11, view);
     store64(h + 19, idx);
     if idx == 0 {
-        rlp_copy(mem_sl(b, cap, BP_HDR, BP_ENV), env, BP_ENV);
+        bp_copy(mem_sl(b, cap, BP_HDR, BP_ENV), env, BP_ENV);
         store64(mem_sl(b, cap, BP_HDR + 124, 8), xn);
         if xn > 0 {
-            rlp_copy(mem_sl(b, cap, BP_HDR + BP_ENV, xn), x, xn);
+            bp_copy(mem_sl(b, cap, BP_HDR + BP_ENV, xn), x, xn);
         }
     }
     store64(mem_sl(b, cap, t0 - 8, 8), k);
     let e = o;
     if flags == BP_F_FINAL {
-        rlp_copy(mem_sl(b, cap, e, 32), d, 32);
+        bp_cp32(mem_sl(b, cap, e, 32), d);
         store64(mem_sl(b, cap, e + 32, 8), total);
         e = e + BP_FIN;
     }
