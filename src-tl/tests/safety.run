@@ -793,3 +793,10 @@ build0 insns < tests/safety/ok_insns_rec.tl => tests/safety/ok_insns_rec.insns
 !1 check0 < tests/safety/reject_insns_rec_fan.tl => tests/safety/reject_insns_rec_fan.report
 !1 build0 < tests/safety/reject_insns_rec_norec.tl => tests/safety/reject_insns_rec_norec.out
 !1 check0 < tests/safety/reject_insns_rec_norec.tl => tests/safety/reject_insns_rec_norec.report
+# A peephole that drops code right after an inlined body moves the events
+# recorded past the new end back with it (gen.tl t0_rewind): each bound in
+# ok_insns_rewind is its single-stepped count, with every event on an
+# instruction boundary (cost.tl ic_align, else error 138).
+build0 < tests/safety/ok_insns_rewind.tl
+check0 < tests/safety/ok_insns_rewind.tl => tests/safety/ok_insns_rewind.report
+build0 insns < tests/safety/ok_insns_rewind.tl => tests/safety/ok_insns_rewind.insns
