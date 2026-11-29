@@ -238,7 +238,7 @@ var vg_m_fk: [u8; 32] = " spec forks/waits/lost ";
 var vg_m_skip: [u8; 32] = " spec other leader ";
 var vg_m_mh: [u8; 40] = " held blocks/marked/skipped/read ";  // node/pr_held.tl: kept blocks marked, entries marked, selection skips without a state read, replay/expiry drops that read state
 var vg_m_cmp: [u8; 24] = " mempool compacted ";   // node/mempool.tl mp_compact: entries moved to the tail so a ring with holes admits
-var vg_m_px: [u8; 32] = " par blocks/rep/run ";      // with TL_PAR: verified, rebuilt and built (children's included)
+var vg_m_px: [u8; 48] = " par blocks/rep/run/nap/late/self ";   // with TL_PAR: verified, rebuilt and built (children's included); the committer's naps on records, records given up, txs run with the workers given up (this process's)
 var vg_m_pre: [u8; 80] = " preclassified/senders from mempool/selection full/cap/slow ";
 var vg_m_bt: [u8; 88] = " built txs/blocks/retry/empty/skip/early/cut/fee/expired/fallback/max_ms/basefee ";
 
@@ -500,12 +500,18 @@ var vg_m_bt: [u8; 88] = " built txs/blocks/retry/empty/skip/early/cut/fee/expire
     }
     vg_bp_stats();
     if imp_px_w != 0 {
-        na_eputs(vg_m_px, 32);
+        na_eputs(vg_m_px, 48);
         na_enum(imp_px_blocks);
         na_eput('/');
         na_enum(imp_px_rep);
         na_eput('/');
         na_enum(imp_px_run);
+        na_eput('/');
+        na_enum(imp_px_n1nap);
+        na_eput('/');
+        na_enum(imp_px_n1late);
+        na_eput('/');
+        na_enum(imp_px_n1self);
     }
     na_eput(10);
     na_eflush();

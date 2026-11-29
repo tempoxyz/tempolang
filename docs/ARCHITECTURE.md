@@ -6984,7 +6984,22 @@ parent's overlay from its mirror (vpx_w_build), runs its share and leaves
 the rest once the committer stops (imp_wm_done, or the verifier reaping its
 child). The mirror ring stays the verifier's alone: the child never writes
 it, and the verifier hands no block to the workers while a build child runs
-(vpx_wm_busy). Blocks are the same byte for byte (the build_bench warm run's
+(vpx_wm_busy). One build holds the workers at a time (the mailbox's poster
+pid and generation, words 32 and 40): a builder posts only while no other
+live process holds them, leaves only its own generation, and the verifier
+reaping its child leaves only the child's; a child for a view that was not
+taken is reaped before the validator builds the view itself (pr_fx_take).
+The committer (imp_px_exec) takes records already in without waiting once
+the block's workers are given up (imp_px_dall), and gives up a record no
+worker gets closer to (each worker's beat word, imp_px_beat) for
+PX_LATE_NAPS naps, about 32 ms; the counts are the summary's par_naps,
+par_late and par_self and the stats line's par nap/late/self. Before,
+a speculative child still building beside the validator's own build of
+the same view ended by leaving the latest generation, the validator's: its
+workers left that build, and its committer napped out every transaction
+(7 naps, ~4 ms each), so a lone RPC-fed validator built blocks of tens of
+transactions at the build deadline (build_bench "warm left" and "warm
+stale poster" check both: 12,600 naps for 1,800 transactions before). Blocks are the same byte for byte (the build_bench warm run's
 chain imports with every root checked; tlnet and rpconly pass with
 TL_PAR=2 TL_WARM_BUILD=1). On the shared Hand (a cgroup quota of 4 CPUs,
 3 interleaved rounds, NB_BUILD_MS=300, all 30 blocks but the first eight)

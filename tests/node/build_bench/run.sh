@@ -33,7 +33,16 @@
 # which measures nothing, and every later block did the same (max_txs=1).
 # And warm (TL_WARM_BUILD=1, two TL_PAR workers): the builds executed by
 # the persistent workers (node/vpx.tl, wm_hands > 0, none refused), with
-# the same checks.
+# the same checks. Warm stale poster (TL_WM_CANARY=1: after each post a
+# forked builder that had posted the generation before ends its build, as
+# the validator's speculative child did beside its own build): every
+# record replayed (par_rep=1800, par_late=0, par_self=0); when that ending
+# left the latest generation, the workers left the build and the
+# committer napped 7 times on each transaction (par_naps=12600, 8.7 s).
+# Warm left (TL_WM_CANARY=2: each build left right after its post): the
+# committer runs the transactions itself without waiting once the
+# workers are given up (par_self > 0, at most 64 naps a block); before,
+# every transaction waited its 7 naps.
 # Expiring: 0x76 transfers on expiring nonces (MIX kind 4, txgen's tip20
 # load), which share one nonce lane (propose.tl's loose lane). Every block
 # takes the whole lane, and placing the next block's arrivals must meet
@@ -120,6 +129,17 @@ want "cold check" '^RESULT check all_ok=1 blocks=8$'
 run warm $B PAR=2 TL_PAR_MIN=1 TL_PAR_TIME=1 TL_WARM_BUILD=1
 want "warm builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* skip=0 cut=0 left=0 .* wm_hands=[1-9][0-9]* wm_miss=0 '
 want "warm check" '^RESULT check all_ok=1 blocks=[1-9]'
+run "warm stale poster" $B PAR=2 TL_PAR_MIN=1 TL_WARM_BUILD=1 TL_WM_CANARY=1
+want "warm stale poster builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* par_rep=1800 par_run=0 .* par_late=0 par_self=0 wm_hands=[1-9][0-9]* wm_miss=0 '
+want "warm stale poster check" '^RESULT check all_ok=1 blocks=[1-9]'
+run "warm left" $B PAR=2 TL_PAR_MIN=1 TL_WARM_BUILD=1 TL_WM_CANARY=2
+want "warm left builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* par_self=[1-9][0-9]* wm_hands=[1-9][0-9]* wm_miss=0 '
+want "warm left check" '^RESULT check all_ok=1 blocks=[1-9]'
+if [ $skip = 0 ]; then
+  nl=$(echo "$o" | sed -n 's/^RESULT blocks=\([0-9]*\) .* par_naps=\([0-9]*\) .*/\1 \2/p')
+  if [ -n "$nl" ] && [ "${nl#* }" -le $((64 * ${nl% *})) ]; then echo "warm left naps: ok (blocks naps: $nl)"
+  else echo "warm left naps: FAIL (blocks naps: ${nl:-none}, want naps <= 64 a block)"; fail=1; fi
+fi
 run expiring $B MIX="0 0 0 0 1" VALID=25 TL_LOOSE_KEY=0
 want "expiring builder" '^RESULT blocks=[0-9]* txs=1800 .* all_built=1 .* skip=0 cut=0 left=0$'
 want "expiring check" '^RESULT check all_ok=1 blocks=[1-9]'

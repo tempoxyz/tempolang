@@ -3748,6 +3748,10 @@ fn pr_fx_est() -> u64 {
     if load64(h) != pr_fx_gen || load64(h + 8) == 1 {
         return 0;
     }
+    // its waits on the workers' records, built or not (the stats line)
+    imp_px_n1nap = wadd(imp_px_n1nap, load64(h + 344));
+    imp_px_n1late = wadd(imp_px_n1late, load64(h + 352));
+    imp_px_n1self = wadd(imp_px_n1self, load64(h + 360));
     if load64(h + 192) > 0 {
         pr_xns = load64(h + 192);
         pr_zns = load64(h + 200);
@@ -3765,7 +3769,7 @@ fn pr_fx_est() -> u64 {
 fn pr_fx_reap(st: u64) -> u64 {
     if pr_fx_pid[0] != 0 {
         pr_fx_est();
-        imp_wm_done1();                            // its warm build's workers stop
+        imp_wm_done1(pr_fx_pid[0]);                // its warm build's workers stop
         let c = pr_fx_unpark(0);
         if c != 0 { if st < 2 || pr_fx_zfree() == 0 { pr_fx_end(c); } else { pr_fx_zpark(c); } }
     }
@@ -3902,6 +3906,9 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64, armed: PdArmed) -> u64 {
     let pb = imp_px_blocks;
     let pp = imp_px_rep;
     let pn = imp_px_run;
+    let pz = imp_px_n1nap;
+    let pl = imp_px_n1late;
+    let ps = imp_px_n1self;
     let r = 0;
     if pr_fx_st == 1 {
         vt_stream = 1;
@@ -3917,6 +3924,9 @@ fn pr_fx_child(parent: u64, view: u64, ts_ms: u64, armed: PdArmed) -> u64 {
     store64(h + 168, wsub(imp_px_blocks, pb));
     store64(h + 176, wsub(imp_px_rep, pp));
     store64(h + 184, wsub(imp_px_run, pn));
+    store64(h + 344, wsub(imp_px_n1nap, pz));       // its waits on the workers' records (node/import.tl imp_px_exec)
+    store64(h + 352, wsub(imp_px_n1late, pl));
+    store64(h + 360, wsub(imp_px_n1self, ps));
     store64(h + 192, pr_xns);
     store64(h + 200, pr_zns);
     store64(h + 208, pr_mns);
@@ -4042,6 +4052,13 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
     }
     let h = pr_fxm();
     if load64(h) != pr_fx_gen || load64(h + 32) != view || load64(h + 40) != vt_ctx_pview || load64(h + 48) != vt_ctx_epoch || vt_extra_n != 0 || mem_eq(h + 104, parent, 32) == 0 || ts_ms > wadd(load64(h + 56), PR_SP_AGE_MS) {
+        if load64(h) == pr_fx_gen && load64(h + 32) <= view {
+            // a child for this view or an earlier one is no use to any
+            // proposal now: stop it before this build, which would
+            // otherwise run beside it (and find the warm-build workers
+            // held: node/import.tl imp_wm_hand)
+            pr_fx_reap(load64(h + 8));
+        }
         return 0;
     }
     pr_fx_hs = 0;

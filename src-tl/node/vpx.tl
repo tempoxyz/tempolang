@@ -710,6 +710,7 @@ fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
             // is ahead of it there)
             idle = 0;
             bseen = bg;
+            imp_px_beat(w);          // node/import.tl: the committer's wait sees progress
             let f = 1;
             if vpx_stale == 0 && imp_px_vcan == 0 {
                 f = vpx_w_build(w);
@@ -776,6 +777,7 @@ fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
         }
         vpx_rd = wadd(vpx_rd, len);
         vpx_st64(vpx_ctlp(), 512, 8 + w, vpx_rd);
+        imp_px_beat(w);
     }
     return 0;
 }

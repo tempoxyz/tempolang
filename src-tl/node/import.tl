@@ -1980,6 +1980,9 @@ const PX_BAR_SPIN = 8;            // sched_yield looks before imp_px_bar sleeps 
 const PX_QSTEP = 16;              // slot entries moved per look while the committer waits (st_q_step)
 const PX_NAP_SPIN = 8;            // sched_yield looks before the committer sleeps on a record (imp_px_nap)
 const PX_NAP_NS = 500000;         // the longest such sleep (a missed wake)
+const PX_LATE_NAPS = 64;          // persistent workers: naps on one record with no worker's beat moving (~32 ms) before the committer runs its tx itself
+const PX_LATE_CAP = 2048;         // ... or that many naps on it whatever the beats (~1 s)
+const PX_BEAT_OFF = 1024;         // worker w's progress count at imp_px_slots() + PX_BEAT_OFF + 8 w (imp_px_beat)
 const PX_DONE_OFF = 512;          // node/vpx.tl done words at imp_px_slots() + PX_DONE_OFF + 8 w (past imp_px_nap's wake word at 16 * PX_MAXW)
 const PX_HTN = 131072;      // sender table slots (twice IMP_MAX_TX)
 var imp_px_w: u64;          // workers (0: off)
@@ -2403,6 +2406,10 @@ var imp_po_nt: u64;         // taints (summary parx_otaint)
     return 0;
 }
 
+var imp_px_n1nap: u64;       // TL_PAR (imp_px_on 1): the committer's naps on a pending record (imp_px_nap)
+var imp_px_n1late: u64;      // TL_PAR: records given up after PX_LATE_NAPS naps (the tx run here)
+var imp_px_n1self: u64;      // TL_PAR: txs run here without waiting, the block's workers given up (imp_px_dall)
+var imp_px_lbl8: [u8; 32] = " par_naps= par_late= par_self=";
 var imp_px_late: u64;        // TL_PARX: txs run here with their sender in but no record yet
 var imp_px_self: u64;        // TL_PARX: txs whose sender the committer recovered (no worker had yet)
 var imp_px_inv: u64;         // TL_PARX: records whose reads no longer matched
@@ -2586,6 +2593,19 @@ var imp_px_k14: [u8; 16] = "TL_PX_HINT=";  // TL_PX_HINT (default 1): record hin
 // hints. The workers' records go to the verifier's mapping (imp_px_mem),
 // which the builder keeps (no imp_px_own), and the verifier hands no block
 // while a warm build runs.
+//
+// One build holds the workers and their headers at a time: words 32 (the
+// pid of the process that posted last) and 40 (its generation while its
+// build runs, 0 once it is done). A builder posts only while no other live
+// process holds them, and a builder leaves (word 16) only its own
+// generation. The validator's speculative build child and the validator's
+// own build both post: when the child, still building for a view that was
+// not taken, ended its build after the validator posted the proposal's,
+// imp_wm_done wrote the latest generation (the validator's) to word 16, the
+// workers left the proposal's build, and its committer waited out every
+// transaction's record (imp_px_exec's naps, ~4 ms a tx: blocks of tens of
+// transactions at the build deadline); posting over a live build also
+// cleared the headers the other committer was reading.
 var imp_wm: u64;
 var imp_wm_dflt: u64;       // TL_WARM_BUILD's default (the validator sets 1: val_glue vg_par_default)
 var imp_wm_k: [u8; 16] = "TL_WARM_BUILD=";
@@ -2595,6 +2615,10 @@ var imp_wm_pend: u64;       // builder: this build was posted
 var imp_wm_cur: u64;        // worker: the build generation it runs (0 none)
 var imp_wm_hands: u64;
 var imp_wm_miss: u64;       // builds not posted (the workers busy or off)
+var imp_wm_held: u64;       // of those, another live builder held the workers
+var imp_wm_g: u64;          // builder: the generation it posted
+var imp_wm_can: u64;        // TL_WM_CANARY (tests): 1 a stale builder ends after each post, 2 each build left at once
+var imp_wm_kc: [u8; 16] = "TL_WM_CANARY=";
 var imp_wm_lbl: [u8; 64] = " wm_hands= wm_miss= wm_lat_us= wm_dec_us= wm_run_us=";
 const WM_PAY = 16777216;
 const WM_RAW = 128;
@@ -2663,7 +2687,19 @@ const WM_IDLE_MS = 50;
     if WM_RAW + pad + 21 * nh > WM_PAY {
         return 0;
     }
+    if imp_px_hot(fld(0, B_TXS), n) != 0 {
+        return 0;                    // imp_execute1 runs it serially: the workers would only spend the cores
+    }
     let bx = imp_wm_bx();
+    let me = nd_getpid();
+    let hp = load64(bx + 32);
+    if load64(bx + 40) != 0 && hp != me && imp_wm_alive(hp) == 1 {
+        // another builder's committer still reads the headers (the
+        // speculative child): this build runs alone
+        imp_wm_held = wadd(imp_wm_held, 1);
+        imp_wm_miss = wadd(imp_wm_miss, 1);
+        return 0;
+    }
     let g0 = load64(bx);
     if imp_wm_idle(g0, WM_IDLE_MS) == 0 {
         imp_wm_miss = wadd(imp_wm_miss, 1);
@@ -2692,29 +2728,63 @@ const WM_IDLE_MS = 50;
     }
     store64(bx, g);
     store64(bx + 24, imp_now_us());
+    store64(bx + 32, me);
+    store64(bx + 40, g);             // held until imp_wm_done (imp_wm_done1 when reaped)
     store64(bx + 8, g);              // last: the workers take it
     imp_px_pgen = g;
     imp_wm_pend = 1;
+    imp_wm_g = g;
     imp_wm_hands = wadd(imp_wm_hands, 1);
+    if imp_wm_can == 1 {
+        // a builder that posted generation g - 1 ends its build now, as
+        // the speculative child did after the validator's post
+        let pid = nd_fork();
+        if pid == 0 {
+            imp_wm_g = wsub(g, 1);
+            imp_wm_done();
+            syscall6(60, 0, 0, 0, 0, 0, 0);
+        }
+        if slt(pid, 0) == 0 {
+            syscall6(61, pid, bufaddr(imp_px_st), 0, 0, 0, 0);
+        }
+    } else if imp_wm_can == 2 {
+        store64(bx + 16, g);         // left at once: the committer runs the block itself
+    }
     return 1;
 }
 
-// Builder, after the build's imp_execute: the workers leave what is left.
+// 1 while process pid exists (kill(2) with signal 0).
+@total fn imp_wm_alive(pid: u64) -> u64 {
+    if pid == 0 || syscall6(62, pid, 0, 0, 0, 0, 0) == wsub(0, 3) {
+        return 0;                    // ESRCH
+    }
+    return 1;
+}
+
+// Builder, after the build's imp_execute: the workers leave what is left
+// of its own build (never a later generation another builder posted).
 @total fn imp_wm_done() -> u64 {
     if imp_wm_box != 0 && imp_wm_pend == 1 {
         let bx = imp_wm_bx();
-        store64(bx + 16, load64(bx + 8));
+        store64(bx + 16, imp_wm_g);
+        if load64(bx + 32) == nd_getpid() && load64(bx + 40) == imp_wm_g {
+            store64(bx + 40, 0);
+        }
     }
     imp_wm_pend = 0;
     return 0;
 }
 
-// The verifier, reaping its speculative builder: its warm build's workers
-// leave the rest.
-@total fn imp_wm_done1() -> u64 {
-    if imp_wm_box != 0 {
+// The verifier, reaping its speculative builder pid: the workers leave
+// the rest of that child's warm build, if it still holds them.
+@total fn imp_wm_done1(pid: u64) -> u64 {
+    if imp_wm_box != 0 && pid != 0 {
         let bx = imp_wm_bx();
-        store64(bx + 16, load64(bx + 8));
+        let g = load64(bx + 40);
+        if load64(bx + 32) == pid && g != 0 {
+            store64(bx + 16, g);
+            store64(bx + 40, 0);
+        }
     }
     return 0;
 }
@@ -2920,6 +2990,12 @@ var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec 
     put_num(imp_px_nmin);
     imp_px_put(mem_sl(bufaddr(imp_px_lbl7), 64, 50, 9), 9);
     put_num(imp_px_nhot);
+    imp_px_put(mem_sl(bufaddr(imp_px_lbl8), 32, 0, 10), 10);
+    put_num(imp_px_n1nap);
+    imp_px_put(mem_sl(bufaddr(imp_px_lbl8), 32, 10, 10), 10);
+    put_num(imp_px_n1late);
+    imp_px_put(mem_sl(bufaddr(imp_px_lbl8), 32, 20, 10), 10);
+    put_num(imp_px_n1self);
     if imp_px_tim != 0 {
         imp_px_put(mem_sl(bufaddr(imp_px_lbl5), 64, 0, 13), 13);
         put_num(imp_px_tm);
@@ -4350,6 +4426,7 @@ fn imp_px_init() -> u64 {
         wd = 0;
     }
     imp_wm = imp_env(bufaddr(imp_wm_k), 14, wd);
+    imp_wm_can = imp_env(bufaddr(imp_wm_kc), 13, 0);
     exec_par_hints(imp_env(bufaddr(imp_px_k14), 11, 1));
     imp_rq_dis = imp_env(bufaddr(imp_rq_k), 9, 1);
     if imp_px_tim < 3 {
@@ -4819,10 +4896,12 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
         if imp_sqn >= nb {
             imp_px_sq_resolve();
         }
+        imp_px_beat(w);
         k = wadd(k, nw);
         it = it + 1;
     }
     imp_px_sq_resolve();
+    imp_px_beat(w);
     exec_par_keep(1);
     imp_px_lanes(w, txs, n);
     let x0 = imp_px_xptr0();
@@ -4883,6 +4962,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
                 imp_px_pub(h_2, 2);
             }
         }
+        imp_px_beat(w);
         k = k + 1;
     }
     if imp_px_trust == 0 || imp_px_shd >= 2 {
@@ -4964,6 +5044,28 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 // set the shared word at imp_px_slots() + 16 * PX_MAXW to h). The wake is
 // the hint; a wake missed because the store and the load passed each other
 // costs the committer one PX_NAP_NS timeout, never a result.
+// Worker w made progress (a sender, a transaction, a mirror entry): its
+// own word, which only it writes; the committer's wait (imp_px_exec) gives
+// a record up only once no worker's word moved for PX_LATE_NAPS naps.
+@total fn imp_px_beat(w: u64) -> u64 {
+    if w >= PX_MAXW || imp_px_mem == 0 {
+        return 0;
+    }
+    let a = imp_px_slots() + PX_BEAT_OFF + 8 * w;
+    store64(a, wadd(load64(a), 1));
+    return 0;
+}
+@total fn imp_px_beats() -> u64 {
+    let s = 0;
+    let w = 0;
+    let sl = imp_px_slots();
+    while w < imp_px_w && w < PX_MAXW fuel PX_MAXW {
+        s = wadd(s, load64(sl + PX_BEAT_OFF + 8 * w));
+        w = w + 1;
+    }
+    return s;
+}
+
 @total @span(h, 8) fn imp_px_pub(h: u64, v: u64) -> u64 {
     store64(h, v);
     if imp_px_nowk == 0 && load64(imp_px_slots() + 16 * PX_MAXW) == h {
@@ -5224,6 +5326,7 @@ var imp_px_lastn: u64;      // txs of the last parallel block
                 imp_px_pub(h, 1);
             }
         }
+        imp_px_beat(w);
         k = wadd(k, nw);
         it = it + 1;
     }
@@ -5867,10 +5970,19 @@ const IMP_SB_RCAP = 33554432;    // node/propose.tl PR_SB_RCAP
         w = k % imp_px_w;
     }
     let i = 0;
+    let nn = 0;                  // naps on this record with no worker's beat moving (imp_px_on 1)
+    let na = 0;                  // naps on it
+    let b0 = 0;                  // the workers' beats at the last nap
     let t0 = imp_px_us();
     let tw0 = 0;                 // imp_px_ww's clock at the first look that waits
     while imp_px_state(h) == 0 fuel 18446744073709551615 {
         if w >= imp_px_nk {
+            break;
+        }
+        if imp_px_on == 1 && imp_px_dall == 1 {
+            // the block's workers were given up (dead, stopped short or
+            // late): what is in is taken, nothing is waited for
+            imp_px_n1self = wadd(imp_px_n1self, 1);
             break;
         }
         if imp_px_on == 2 && imp_pa_wait == 0 {
@@ -5925,7 +6037,25 @@ const IMP_SB_RCAP = 33554432;    // node/propose.tl PR_SB_RCAP
             // then the tables' pages the pool fork shared (store/state.tl st_pop_arm)
             i = 0;
         } else if nap == 1 {
+            if imp_px_pool == 1 {
+                // persistent workers (no fork on the way): a record no
+                // worker is getting closer to is run here, and every later
+                // record of the block taken with its reads checked
+                let bt = imp_px_beats();
+                if bt != b0 {
+                    b0 = bt;
+                    nn = 0;
+                }
+                if nn >= PX_LATE_NAPS || na >= PX_LATE_CAP {
+                    imp_px_n1late = wadd(imp_px_n1late, 1);
+                    imp_px_dall = 1;
+                    break;
+                }
+            }
             imp_px_nap(h);
+            nn = wadd(nn, 1);
+            na = wadd(na, 1);
+            imp_px_n1nap = wadd(imp_px_n1nap, 1);
         } else {
             syscall6(24, 0, 0, 0, 0, 0, 0);
         }
@@ -6002,7 +6132,7 @@ const IMP_SB_RCAP = 33554432;    // node/propose.tl PR_SB_RCAP
         }
         let j = 0;
         let tm0 = imp_px_us();
-        while imp_px_on == 1 && imp_px_shd >= 2 && imp_px_kmem != 0 && imp_px_aff == 1 && load8(h + 53) == 0 fuel 18446744073709551615 {
+        while imp_px_on == 1 && imp_px_shd >= 2 && imp_px_kmem != 0 && imp_px_aff == 1 && imp_px_dall == 0 && load8(h + 53) == 0 fuel 18446744073709551615 {
             j = wadd(j, 1);
             if (j & 255) == 0 && imp_px_anydead() == 1 && load8(h + 53) == 0 {
                 break;
@@ -6182,7 +6312,13 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     imp_b_cut = n;
     if imp_px_w > 0 && (imp_build == 0 || imp_px_bld == 1 || imp_wm_pend == 1 || imp_wm_cur != 0) && n >= imp_px_min && if_par_veto == 0 && imp_sb_n == 0 && imp_sb_rec == 0 {
         imp_px_on = 1;
-        if imp_px_hot(txs, n) != 0 {
+        // A persistent worker (imp_px_role) takes the block as handed:
+        // whoever handed it (vpx_hand, imp_wm_hand) found it not hot with
+        // its own imp_px_xone, which a worker's copy (from its fork, never
+        // updated: imp_px_xnote runs where blocks commit) need not equal.
+        // A worker that found it hot ran the whole block itself, published
+        // no record, and the committer waited out each transaction.
+        if imp_px_role == 0 && imp_px_hot(txs, n) != 0 {
             imp_px_on = 0;
             imp_px_nhot = wadd(imp_px_nhot, 1);
         }
