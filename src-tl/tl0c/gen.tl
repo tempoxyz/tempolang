@@ -69,6 +69,13 @@ var max_slots: u64;
 var loop_head: [u64; MAX_LOOPS];
 var loop_end: [u64; MAX_LOOPS];
 @capacity(MAX_LOOPS, fatal) var n_loops: u64;
+// rc_use's weight per open loop, as a shift: log2 of the loop's trip bound
+// (safety.tl sf_iters, recorded in cost.tl ic_trip), rounded up and at most
+// RC_LOOP_SH; a loop without a proven bound gets RC_LOOP_SH. rc_sh is their
+// sum over the open loops.
+const RC_LOOP_SH = 5;
+var loop_sh: [u64; MAX_LOOPS];
+var rc_sh: u64;
 
 // A local's displacement + 1, or 0 when s is not a local.
 @total fn gen_local(s: u64) -> u64 {
@@ -181,7 +188,7 @@ var rc_save_base: u64;
         return 0;
     }
     if rc_mode == 1 {
-        let sh = n_loops;         // 2x per enclosing loop
+        let sh = rc_sh;           // min(trip bound, 2^RC_LOOP_SH)x per enclosing loop
         if sh > 30 {
             sh = 30;
         }
@@ -4840,6 +4847,23 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     return sym_pool[st] == 'c' && sym_pool[st + 1] == 't' && sym_pool[st + 2] == '_';
 }
 
+// The loop whose condition starts at token c: its rc_use shift (RC_LOOP_SH).
+@total fn rc_loop_sh(c: u64) -> u64 {
+    if c >= MAX_TOK {
+        return RC_LOOP_SH;
+    }
+    let t = ic_trip[c];
+    if t == 0 || t >= IC_UNB {
+        return RC_LOOP_SH;
+    }
+    let n = t - 1;
+    let sh = 0;
+    while sh < RC_LOOP_SH && (1 << sh) < n fuel 64 {
+        sh = sh + 1;
+    }
+    return sh;
+}
+
 @rec(T0_DEPTH256) fn gen_while(dep: u64) -> u64 {
     if dep == 0 {
         t0_fail(48);
@@ -4902,6 +4926,9 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     if n_loops == MAX_LOOPS {
         t0_fail(45);
     }
+    let lsh = rc_loop_sh(c0);
+    loop_sh[n_loops] = lsh;
+    rc_sh = sf_sadd(rc_sh, lsh);
     n_loops = n_loops + 1;
     t0_cond(dep - 1, end);
     want_kw(S_FUEL);
@@ -4954,6 +4981,10 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
         }
     }
     ic_ev(IC_POOL, 0);
+    if rc_sh < lsh {
+        fail_at(1, 0);
+    }
+    rc_sh = rc_sh - lsh;
     asm_bind(end);
     bm_n = s0;
     t0_exit = 0;
