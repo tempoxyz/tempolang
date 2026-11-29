@@ -625,6 +625,8 @@ fn pp_attach(p: Posted) -> Attached {
 // pr_gas, pr_ms and its parts, its stages; root_us the wait for its root,
 // seal_us its real seal), for node_propose's line and the drivers.
 @budget(stage=done, us_tx=0.2, ratchet=0.65, field=PP.call_us-PP.sel_us-PP.exe_us-PP.dfr_us-PP.psl_us-PP.wait_us-PP.seal_us, per=P.t)
+// static bound today 191 x86 instructions per call (tlc build0 insns); target the same: it copies one block's figures, no loop
+@insns(191)
 fn pp_done(sd: Sealed) -> u64 {
     let q = pp_slot(sd + 0);
     pr_nsel = pp_ns[q];
