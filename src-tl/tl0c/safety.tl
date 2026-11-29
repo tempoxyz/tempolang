@@ -149,7 +149,8 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-var sf_words: [u8; 224] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies modifies_assumed ";
+const SF_WBUF = 224;     // sf_words's bytes
+var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies modifies_assumed ";
 // @modifies_assumed("reason") per function symbol, and the pending one: the
 // function's call2 sites run generated code assumed to store no tl0 global
 // (tests/jit_stores checks the generated code; scripts/scorecard.sh counts
@@ -455,12 +456,12 @@ var sf_usl: [u64; SF_US];
         fail_at(1, 0);
     }
     while k < n fuel 64 {
-        if k >= 64 || st >= POOL_CAP || ws >= 192 {
+        if k >= 64 || st >= POOL_CAP || ws >= SF_WBUF {
             fail_at(1, 0);
         }
         let p = st + k;
         let q = ws + k;
-        if p >= POOL_CAP || q >= 192 {
+        if p >= POOL_CAP || q >= SF_WBUF {
             fail_at(1, 0);
         }
         if sym_pool[p] != sf_words[q] {
@@ -482,7 +483,7 @@ var sf_usl: [u64; SF_US];
     let i = 0;
     let w = 1;
     let ws = 0;
-    while i < 224 fuel 224 {
+    while i < SF_WBUF fuel SF_WBUF {
         let c = sf_words[i];
         if c == 0 {
             return 0;
