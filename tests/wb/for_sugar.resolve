@@ -1,0 +1,83 @@
+0 6 const -
+1 6 N D
+2 7 const -
+3 7 K D
+4 8 var -
+5 8 g D
+6 8 u64 P
+7 9 fn -
+8 9 sum D
+9 9 n D
+10 9 u64 P
+11 9 u64 P
+12 10 let -
+13 10 s D
+14 11 for -
+15 11 i D
+16 11 in -
+17 11 n R 9
+18 11 fuel -
+19 12 s R 13
+20 12 i R 15
+21 14 return -
+22 14 s R 13
+23 16 fn -
+24 16 main D
+25 16 u64 P
+26 17 let -
+27 17 t D
+28 18 for -
+29 18 i D
+30 18 in -
+31 18 N R 1
+32 19 if -
+33 19 i R 29
+34 20 continue -
+35 22 if -
+36 22 i R 29
+37 23 break -
+38 25 t R 27
+39 25 i R 29
+40 26 for -
+41 26 j D
+42 26 in -
+43 26 K R 3
+44 27 if -
+45 27 j R 41
+46 28 continue -
+47 30 g R 5
+48 30 j R 41
+49 33 for -
+50 33 k D
+51 33 in -
+52 33 fuel -
+53 34 t R 27
+54 34 k R 50
+55 36 for -
+56 36 m D
+57 36 in -
+58 37 t R 27
+59 39 let -
+60 39 w D
+61 40 for -
+62 40 v D
+63 40 in -
+64 41 let -
+65 41 x D
+66 42 while -
+67 42 x R 65
+68 42 fuel -
+69 43 x R 65
+70 44 if -
+71 44 x R 65
+72 45 continue -
+73 47 w R 60
+74 47 v R 62
+75 50 if -
+76 50 t R 27
+77 50 g R 5
+78 50 sum R 8
+79 50 w R 60
+80 51 return -
+81 53 return -
+82 55 legacy -

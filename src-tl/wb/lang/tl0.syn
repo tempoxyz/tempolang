@@ -127,3 +127,19 @@ Member.Name = ID
 Member.Num = NUM
 
 priority Exp.Call Exp.Index Exp.Field > Exp.Not > Exp.Mul Exp.Div Exp.Rem > Exp.Add Exp.Sub > Exp.Shl Exp.Shr > Exp.BitAnd > Exp.Xor > Exp.BitOr > Exp.Eq Exp.Ne Exp.Lt Exp.Le Exp.Gt Exp.Ge > Exp.And > Exp.Or
+
+// ---- Rust-style forms (docs/WORKBENCH.md, "For free") ----
+// Each is a production here, a binding rule in tl0.bind if it binds, and
+// a rewrite to plain tl0 in tl0.ds; wb's parser, printer and resolver
+// follow with no code of their own.
+Item.InnerAttr = "#" "!" "[" ID "]"
+Stmt.For = "for" ID "in" Exp ".." Exp Fuel? Block
+Stmt.AddAssign = Exp "+=" Exp ";"
+Stmt.SubAssign = Exp "-=" Exp ";"
+Stmt.MulAssign = Exp "*=" Exp ";"
+Stmt.AndAssign = Exp "&=" Exp ";"
+Stmt.OrAssign = Exp "|=" Exp ";"
+Stmt.XorAssign = Exp "^=" Exp ";"
+Stmt.ShlAssign = Exp "<<=" Exp ";"
+Stmt.ShrAssign = Exp ">>=" Exp ";"
+Stmt.ForTo = "for" ID "in" Exp "..=" Exp Fuel? Block

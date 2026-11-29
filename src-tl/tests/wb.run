@@ -4,3 +4,6 @@
 gen src-tl/wb/lang/tl0.syn => tests/wb/tl0.gen
 parse src-tl/wb/lang/tl0.syn < tests/wb/reject_block.tl => tests/wb/reject_block.aterm
 resolve src-tl/wb/lang/tl0.syn src-tl/wb/lang/tl0.bind < tests/wb/reject_priv.tl => tests/wb/reject_priv.resolve
+parse src-tl/wb/lang/tl0.syn < tests/wb/for_sugar.tl => tests/wb/for_sugar.aterm
+resolve src-tl/wb/lang/tl0.syn src-tl/wb/lang/tl0.bind < tests/wb/for_sugar.tl => tests/wb/for_sugar.resolve
+desugar src-tl/wb/lang/tl0.syn src-tl/wb/lang/tl0.ds < tests/wb/for_sugar.tl => tests/wb/for_sugar.plain

@@ -68,6 +68,19 @@ l 1048637 >
 l 1048638 >=
 l 1048639 &&
 l 1048640 ||
+l 1048641 #
+l 1048642 for w
+l 1048643 in w
+l 1048644 ..
+l 1048645 +=
+l 1048646 -=
+l 1048647 *=
+l 1048648 &=
+l 1048649 |=
+l 1048650 ^=
+l 1048651 <<=
+l 1048652 >>=
+l 1048653 ..=
 p Program.Program o0 l0 a0
 p File.File o0 l0 a0
 p Item.ModAttr o0 l0 a0
@@ -167,3 +180,14 @@ p Exp.And o1 l2 a1
 p Exp.Or o1 l1 a1
 p Member.Name o0 l0 a0
 p Member.Num o0 l0 a0
+p Item.InnerAttr o0 l0 a0
+p Stmt.For o0 l0 a0
+p Stmt.AddAssign o0 l0 a0
+p Stmt.SubAssign o0 l0 a0
+p Stmt.MulAssign o0 l0 a0
+p Stmt.AndAssign o0 l0 a0
+p Stmt.OrAssign o0 l0 a0
+p Stmt.XorAssign o0 l0 a0
+p Stmt.ShlAssign o0 l0 a0
+p Stmt.ShrAssign o0 l0 a0
+p Stmt.ForTo o0 l0 a0

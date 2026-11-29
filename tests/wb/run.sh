@@ -147,7 +147,7 @@ for f in "$@"; do
   chmod +x "$T/$x.d.elf"; "$T/$x.d.elf" > /dev/null 2>&1; code=$?
   if [ $code != 0 ]; then bad "sugar/$x" "exit $code"; continue; fi
   "$WB" names2 $L/tl0.syn $L/tl0.bind $L/tl0.ds < "$f" > "$T/$x.names" || { bad "sugar/$x" "names: $(head -n 1 "$T/$x.names")"; continue; }
-  ok "sugar/$x (tl0c's ELF, $(wc -c < "$T/$x.d.elf") bytes; runs; names resolve)"
+  ok "sugar/$x (tl0c's ELF, sha256 $(sha256sum < "$T/$x.d.elf" | cut -c1-12); runs; names resolve)"
 done
 
 echo "wb: $pass passed, $fail failed"
