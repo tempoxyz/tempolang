@@ -1552,14 +1552,15 @@ fn d3_commit_to(x: u64) -> u64 {
     return 0;
 }
 
-// Between blocks: the slabs' pages ahead of their allocation present, the
-// record table back to its budget, then the nonce feeder's window inserted
+// Between blocks: the slabs' and the stager ring's pages ahead of their
+// allocation present, the record table back to its budget, then the nonce feeder's window inserted
 // (node/state_disk3_hot.tl d3hf_step: after the eviction, so it stays).
 fn d3_idle() -> u64 {
     // the stager's view moved on (node/state_disk3_stx.tl): what the table
     // may evict
     d3x_tick();
     v3t_ahead();
+    d3x_ahead();
     d3_evict_idle();
     d3hf_step();
     d3s_warm_poll();

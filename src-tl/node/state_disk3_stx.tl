@@ -109,11 +109,60 @@ var d3x_n_drain: u64;
 var d3x_n_adv: u64;
 var d3x_n_waits: u64;              // ring waits
 var d3x_n_bytes: u64;
+var d3x_pop: u64;                  // the ring's bytes populated on its first lap (d3x_ahead)
 var d3x_m_on: [u8; 40] = "state_disk3: stager on, pid ";
 var d3x_m_err: [u8; 48] = "\nstate_disk3: the stager failed, code ";
 var d3x_m_big: [u8; 56] = "\nstate_disk3: a block does not fit the stager's ring\n";
 
 // --- the shared regions ---------------------------------------------------------------
+
+// The byte ring's pages present ahead of its head on its first lap (a
+// written page stays: nothing frees the ring): a page an entry's build
+// writes first faults inside the seal and the kernel zeroes it there. On a
+// 4-core host d3x_put_at's faults were about half of d3x_build in a
+// profile of verified blocks (clear_page alone 30% of the deferred seal),
+// and a 90-second benchmark never leaves the first lap of the 2 GiB ring.
+// d3x_open populates the first D3X_POP0 bytes; d3_idle (between blocks)
+// calls d3x_ahead, which populates up to D3X_POPC more while less than half
+// of D3X_POPW is present past the head. The bytes populated now.
+// The ring as its D3X_AB-byte span.
+@trusted("d3x_ar is 0 or the D3X_AB-byte shared mapping d3x_open made (r3s_shm halts rather than return a failure; its only assignment); halts on 0") @span(return, D3X_AB) fn d3x_arp() -> u64 {
+    if d3x_ar == 0 {
+        exit(95);
+    }
+    return d3x_ar;
+}
+
+const D3X_POP0 = 268435456;
+const D3X_POPW = 67108864;
+const D3X_POPC = 16777216;
+fn d3x_ahead() -> u64 {
+    if d3x_on != 1 || d3x_ar == 0 || d3x_pop >= D3X_AB {
+        return 0;
+    }
+    let h = d3x_head;
+    if h >= D3X_AB {
+        d3x_pop = D3X_AB;            // the first lap is over: every page was written
+        return 0;
+    }
+    if d3x_pop >= wadd(h, D3X_POPW / 2) {
+        return 0;
+    }
+    let from = d3x_pop;
+    if from < h {
+        from = h;
+    }
+    let to = wadd(h, D3X_POPW);
+    if to > wadd(from, D3X_POPC) {
+        to = wadd(from, D3X_POPC);
+    }
+    if to > D3X_AB {
+        to = D3X_AB;
+    }
+    v3t_populate(d3x_arp(), D3X_AB, from, to);
+    d3x_pop = to;
+    return wsub(to, from);
+}
 
 fn d3x_cr(off: u64) -> u64 {
     if d3x_c == 0 || off > D3X_CB - 8 {
@@ -844,6 +893,9 @@ fn d3x_open() -> u64 {
     d3x_alloc = 0;
     d3x_put = 0;
     d3x_norec = 0;
+    // the ring's first pages present before anything forks (d3x_ahead)
+    v3t_populate(d3x_arp(), D3X_AB, 0, D3X_POP0);
+    d3x_pop = D3X_POP0;
     flush();
     let me = d3_getpid();
     let pid = r3s_fork();
