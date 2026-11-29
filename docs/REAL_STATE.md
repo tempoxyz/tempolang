@@ -598,6 +598,50 @@ N=2 alternating):
 
 ### public-mix on the bench box, Rust vs disk3 (2026-11-28)
 
+**Matched offer, the scoreboard's public-mix row from 2026-11-28.** The
+offer is about 1.1x what each node includes under a flood, so both pools take
+the mix as offered rather than choosing it. Here that is TPS=6000 with
+`--max-pending 0` on both arms (checked in each run's txgen arguments), at
+main 1152d182. Bench box 30: EPYC 9254, performance governor, clock gate one
+core 4,150 / cores 0-7 4,068 MHz, loopback conntrack off. A first box held
+at 2,499 MHz was rejected. Two runs per arm, alternating. A row counts as
+matched only if every template's share of included transactions is within
+2 points of the offered mix.
+
+| Metric | Rust tempo | **disk3 1152d182** |
+|---|---|---|
+| Included tx/s | 4,211 / 4,405 | **4,862 / 4,908** (1.13x Rust, median) |
+| Mgas/s | 324 / 341 | **369 / 373** (1.12x Rust) |
+| Gas per included tx | 72.9k / 73.5k | 72.2k / 72.2k |
+| Sent / refused per phase | 539k / 39-57k (7-11%) | 537k / 0-1 |
+| Block p50 / p99 | 275-287 ms / 8,823-10,062 ms | 333-338 / 430-443 ms |
+| Blocks in the window | 165 / 150 | 284 / 283 |
+| Node CPU over the phase | 359 / 350 s | 283 / 283 s |
+| Reverts | 0 | 0 |
+
+Share of included transactions by template (%), offered mix (from
+mixw.py) beside each arm's two runs:
+
+| Template | Offered | Rust | disk3 |
+|---|---|---|---|
+| transfer | 35.51 | 35.47 / 35.41 | 35.60 / 35.60 |
+| transfer_memo | 55.54 | 55.31 / 55.11 | 55.47 / 55.47 |
+| mint | 1.24 | 1.24 / 1.24 | 1.25 / 1.25 |
+| mpp_open_only | 3.73 | 3.68 / 3.68 | 3.71 / 3.71 |
+| zone_deposit | 2.32 | 2.51 / 2.66 | 2.32 / 2.32 |
+| zone_withdraw | 0.43 | 0.47 / 0.50 | 0.44 / 0.44 |
+| vault_deposit | 0.74 | 0.80 / 0.84 | 0.74 / 0.74 |
+| vault_withdraw | 0.49 | 0.53 / 0.56 | 0.49 / 0.49 |
+
+- **Both rows are matched**: the largest gap is 0.43 points (Rust's
+  transfer_memo), and disk3 is within 0.09 points everywhere. With the same
+  mix in the blocks, **disk3 includes 1.13x Rust's transactions and 1.12x
+  its gas**, and takes every send, where Rust refuses 7-11%. Rust's block
+  p99 stays at 8.8-10 s at this rate too.
+- The flood rows below (TPS=50000) are now a secondary diagnostic: they
+  measure each pool's admission policy and the stalls, not throughput on
+  the offered mix.
+
 txgen's default preset public-mix through scripts/storage/load.sh (mixed
 presets since 117e4f8: fixed count weights from scripts/storage/mixw.py,
 since tempolang's RPC has no eth_simulateV1; the reference node's faucet on
