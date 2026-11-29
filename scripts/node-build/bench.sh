@@ -35,7 +35,10 @@
 #      a quarter of the transfers go to a contract reading its parent's hash
 #      by BLOCKHASH and another quarter to one reading it from the EIP-2935
 #      history contract, 2 at depths 0 to 259 instead; default 0), VPAR
-#      (CHECK: the importing validator's TL_PAR, default PAR), PREWARM
+#      (CHECK: the importing validator's TL_PAR, default PAR), VR3
+#      (CHECK: the importing validator's TL_FULL_R3, e.g. 0 for its
+#      mpt_mem roots; default unset: r3's), FULL_R3 (1: the builder
+#      linked with r3's roots, store/state_r3.tl), PREWARM
 #      (CHECK: 1 fills the validator's mempool with the transactions first,
 #      their senders recovered by VRCW workers, default 2)
 #      MIX (drivers/node_load.tl's kind weights w1559 wproto w2d wfresh wexp
@@ -86,6 +89,9 @@ NBS=${STATE_FILES:-full}; [ "${XE:-0}" != 0 ] && NB=$NB-xe && NBS=xe
 # with drivers/node_build_xe.tl: src-tl/xe/xe_pipe.tl), checked by the
 # default validator
 [ "${XE_PIPE:-0}" = 1 ] && NB=$NB-xepipe && NBS=xe
+# FULL_R3=1: the builder's state roots through r3 (store/state_r3.tl), a
+# binary of its own
+[ "${FULL_R3:-0}" = 1 ] && NB=$NB-r3
 [ -x "$NB" ] || STATE_FILES=$NBS sh scripts/node-build/build.sh "$TLC" "$NB" > /dev/null
 if [ "$CHECK" = 1 ] && [ ! -x "$B/val" ]; then env -u PIPE_PROPOSE -u STATE_FILES -u XE_PIPE sh scripts/node-devnet/build-validator.sh "${TL0C:-seed/tlc}" "$B/val" > /dev/null; fi
 case $GENESIS in *.gz) gzip -dc "$GENESIS" > "$W/genesis.json" ;; *) cp "$GENESIS" "$W/genesis.json" ;; esac
@@ -177,6 +183,7 @@ if [ "$CHECK" = 1 ]; then
   # next one
   VP=${VPAR:-$PAR}; VTS=; [ -n "${TASKSET:-}" ] && VTS="taskset -c $TASKSET"
   [ "$VP" -gt 0 ] && VTS="env TL_PAR=$VP $VTS"
+  [ -n "${VR3:-}" ] && VTS="env TL_FULL_R3=$VR3 $VTS"
   for t in 1 2 3; do
     env -u TL_XE $VTS "$B/val" $PORT $NK - "$W/genesis.json" 0 < "$W/chain" > "$W/check" 2> "$W/check.err" || :
     grep -q 'sx_validator: fail 8$' "$W/check.err" || break

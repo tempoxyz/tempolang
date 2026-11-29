@@ -51,6 +51,11 @@
 #          invalid on both paths; after a drop its hash is in the node's
 #          seen table and not the cache's, so x3_ring_need must read it
 #          and refuse it (x3_why 56 > 0)
+#   r3, r3mix  txg and mix on a builder whose state roots go through r3
+#          (FULL_R3=1, store/state_r3.tl, on with TL_FULL_R3=1; TL_XE3_R3E_N=7: the hot
+#          segment's writes stream to r3 every 7 writes, xe_x3.tl
+#          x3_r3_tick), every root checked by the validator's mpt_mem roots
+#          (VR3=0), and its chains compared as above
 # On every input the ring and seen fills read at most what the blocks'
 # candidates can reach (x3_rfill_n <= 3 a transaction the kernel ran or
 # refused, or that was not hot: x3_hot plus x3_why's counts, plus 2 a ring
@@ -72,8 +77,8 @@ fail=0
 f() { echo "xe_x3: $*"; fail=1; }
 kv() { echo "$2" | tr ' ' '\n' | sed -n "s/^$1=//p" | head -1; }
 gzip -dc tests/node/val_full/genesis.json.gz | jq '.config.t14Time = 0 | .config.t15Time = 0' > "$W/genesis-t15.json"
-for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm rpl}; do
-  acc=800; per=2; txg=1; mix=1; zmix=; decoy=0; gl=4000000000; ring=0; live=0; noacct=0; accts=; bms=500; feed=0; rpl=
+for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm rpl r3 r3mix}; do
+  acc=800; per=2; txg=1; mix=1; zmix=; decoy=0; gl=4000000000; ring=0; live=0; noacct=0; accts=; bms=500; feed=0; rpl=; r3=0
   gen=tests/node/val_full/genesis.json.gz; check=1
   case $inp in
     txg) ;;
@@ -89,13 +94,20 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
     evf) acc=2000; per=4; ring=7000; live=1001; bms=2000; feed=1500 ;;
     evm) acc=2000; per=4; txg=0; mix="1 1 1 1 4 1"; ring=4000; bms=2000; feed=1500 ;;
     rpl) acc=2000; per=4; ring=7000; bms=2000; feed=1500; decoy=3; rpl="40 900" ;;
+    r3) r3=1 ;;
+    r3mix) acc=600; per=3; txg=0; mix="1 1 1 1 30 1"; r3=1 ;;
     *) f "unknown input $inp"; continue ;;
   esac
   export NB_MAXTX=150 NB_DECOY=$decoy TL_NB_RING=$ring TL_NB_RING_LIVE=$live TL_NB_NOACCT=$noacct
   if [ -n "$accts" ]; then export TL_XE_ACCTS=$accts; else unset TL_XE_ACCTS; fi
+  # r3: the builder linked with r3's roots (its own binary: bench.sh's
+  # -r3), the validator on its mpt_mem roots
+  sfx=; fr3=0; vr3=
+  if [ $r3 = 1 ]; then sfx=-r3; fr3=1; vr3=0; export TL_FULL_R3=1 TL_XE3_R3E_N=7; else unset TL_FULL_R3 TL_XE3_R3E_N; fi
   out=$(W=$W REPLAY="$rpl" ACCOUNTS=$acc PER=$per TXG=$txg MIX="$mix" ZMIX="$zmix" GAS_LIMIT=$gl BMS=$bms FEED=$feed RCW=0 SIGNERS=4 VALID=25 \
-    GENESIS=$gen XE_PIPE=1 XE=3 CHECK=$check TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { f "$inp: bench failed: $(echo "$out" | tail -3)"; continue; }
+    GENESIS=$gen XE_PIPE=1 XE=3 CHECK=$check FULL_R3=$fr3 VR3=$vr3 TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { f "$inp: bench failed: $(echo "$out" | tail -3)"; continue; }
   r=$(echo "$out" | grep '^RESULT blocks=' | head -1)
+  [ $r3 = 0 ] || grep -q '^state_full: r3 roots' "$W/out" || f "$inp: the builder's roots did not go through r3"
   if [ $check = 1 ]; then echo "$out" | grep -q '^RESULT check all_ok=1' || f "$inp: the validator did not import the TL_XE=3 chain: $(echo "$out" | grep '^RESULT check')"; fi
   echo "xe_x3: $inp: $(echo "$out" | grep '^RESULT check') x3_hot=$(kv x3_hot "$r") x3_gen=$(kv x3_gen "$r") x3_fill=$(kv x3_fill "$r") x3_inv=$(kv x3_inv "$r") x3_ring=$(kv x3_ring "$r") x3_drop=$(kv x3_drop "$r") x3_cut=$(kv x3_cut "$r") x3_rev=$(kv x3_rev "$r") ns/tx: fill=$(kv x3_fill_ns "$r") kernel=$(kv x3_k_ns "$r") emit=$(kv x3_emit_ns "$r") rest_us/block=$(kv x3_rest_us "$r") x3_why=$(kv x3_why "$r")"
   [ "$(kv all_built "$r")" = 1 ] && [ "$(kv left "$r")" = 0 ] || f "$inp: not every block built: $r"
@@ -111,14 +123,14 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
     [ "$rn" -le "$lim" ] || f "$inp: the ring and seen fills read $rn values, more than the blocks reach ($lim)"
   fi
   case $inp in
-    txg|memo|t15|noacct) [ "$(kv x3_gen "$r")" = 0 ] || f "$inp: x3_gen=$(kv x3_gen "$r"), every transaction should be hot" ;;
-    mix|t15mix|cap) v=$(kv x3_inv "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_inv=$v (want > 0)" ;;
+    txg|memo|t15|noacct|r3) [ "$(kv x3_gen "$r")" = 0 ] || f "$inp: x3_gen=$(kv x3_gen "$r"), every transaction should be hot" ;;
+    mix|t15mix|cap|r3mix) v=$(kv x3_inv "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_inv=$v (want > 0)" ;;
     decoy) v=$(kv x3_drop "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_drop=$v (want > 0)" ;;
     cut) v=$(kv x3_cut "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_cut=$v (want > 0)" ;;
     rpl) v=$(kv x3_why "$r" | tr ',' '\n' | sed -n 's/^56://p'); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: no replay refused (x3_why=$(kv x3_why "$r"))"
          v=$(kv x3_drop "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_drop=$v (want > 0)" ;;
   esac
-  nb=$(ls -td "$W"/bin-*/ | head -1)nb-xe-xepipe
+  nb=$(ls -td "$W"/bin-*/ | head -1)nb-xe-xepipe$sfx
   in=$(echo "$out" | sed -n 's/^bench: input //p' | tail -1)
   [ -s "$in" ] || { f "$inp: no input"; continue; }
   "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.a" || f "$inp: TL_XE unset chain run failed"
@@ -146,5 +158,5 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
     done
   fi
 done
-unset NB_MAXTX NB_DECOY TL_NB_RING TL_NB_RING_LIVE TL_NB_NOACCT TL_XE_ACCTS
+unset NB_MAXTX NB_DECOY TL_NB_RING TL_NB_RING_LIVE TL_NB_NOACCT TL_XE_ACCTS TL_FULL_R3 TL_XE3_R3E_N
 [ $fail = 0 ] && echo "xe_x3: ok" || { echo "xe_x3: FAILED"; exit 1; }

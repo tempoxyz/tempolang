@@ -127,11 +127,13 @@ const X3_RSB = 24000000;           // XE_RN * 8: each ring slot's fill epoch (x3
 const X3_HLB = 12000000;           // XE_RN * 4: the slots held this epoch, in the order they were (u32: x3_hold)
 const X3_HLD = 750000;             // a drop deletes the cells of at most this many held slots' hashes, else empties the table
 const X3_HDB = 48000000;           // XE_RN * 16: per ring slot, its record in the node state and the seen record of the hash it holds (x3_hdl)
+const X3_R3E_N = 4096;             // the segment's writes between its streams to r3 (x3_r3_tick)
 const X3_FILL_SS = 200;            // us a candidate: cold fills up to this are a block's own work, past it a cache filled from nothing (x3_once_us)
 
 var x3_k1: [u8; 16] = "TL_XE3_CANARY=";
 var x3_k2: [u8; 16] = "TL_XE3_ARRIVAL=";
 var x3_k3: [u8; 16] = "TL_XE3_NOR3E=";
+var x3_k4: [u8; 16] = "TL_XE3_R3E_N=";
 var x3_arr: u64;                   // TL_XE3_ARRIVAL=1: the block in arrival order, the hot segment its leading run
 
 // x3_why's reasons, one per transaction of a block that the kernel did not
@@ -212,6 +214,8 @@ var x3_hb: u64;                    // xe_hot_base: the receipts xe_hot_put put
 var x3_jm: u64;                    // the journal's length after the segment's writes
 var x3_jset: u64;                  // 1: xe_hot_put ran in the last execution
 var x3_r3e: u64;                   // 1: the segment's records go to r3 at once (xe_hot_put; TL_XE3_NOR3E=1: at the root, as before)
+var x3_r3n: u64;                   // with x3_r3e: they go every that many writes while the segment is written (x3_r3_tick; TL_XE3_R3E_N, default X3_R3E_N)
+var x3_r3c: u64;                   // writes since the last of them
 
 // Counters: the last proposal's, then totals.
 var x3_l_hot: u64;
@@ -475,6 +479,10 @@ fn x3_init() -> u64 {
     x3_r3e = 1;
     if xe_getenv(bufaddr(x3_k3), 13) == 1 {
         x3_r3e = 0;
+    }
+    x3_r3n = xe_getenv(bufaddr(x3_k4), 13);
+    if x3_r3n == 0 {
+        x3_r3n = X3_R3E_N;
     }
     x3_ep = 0;
     x3_valid = 0;
@@ -2401,6 +2409,25 @@ fn x3_arm_off(us: u64) -> u64 {
 
 // ---- the segment into the node state -----------------------------------------------
 
+// With the early r3 stream on (x3_r3e), n more writes of the segment into
+// the node state: every x3_r3n of them the records written so far go to
+// r3 (xn_root_early: store/state_r3.tl sr3_early), so its workers apply and
+// hash them while the rest of the segment is written, not only after it.
+// Any point between two writes is safe: a write is whole when xn_wr
+// returns, and a record written again is marked and streamed again.
+fn x3_r3_tick(n: u64) -> u64 {
+    if x3_r3e == 0 {
+        return 0;
+    }
+    x3_r3c = wadd(x3_r3c, n);
+    if x3_r3c < x3_r3n {
+        return 0;
+    }
+    x3_r3c = 0;
+    xn_root_early();
+    return 0;
+}
+
 // Every balance cell the segment wrote, its final value, then the fee
 // manager's balance and collected_fees[coinbase] in each fee token it paid
 // in.
@@ -2435,6 +2462,7 @@ fn x3_put_bal() -> u64 {
                 return 0;
             }
             store64(r + XA_HB + 8 * t, h);
+            x3_r3_tick(1);
         }
         q = q + 1;
     }
@@ -2492,6 +2520,7 @@ fn x3_put_nonce(h: u64) -> u64 {
                 rt_fatal(99);
                 return 0;
             }
+            x3_r3_tick(1);
         }
         i = i + 1;
     }
@@ -2524,6 +2553,7 @@ fn x3_put_nonce(h: u64) -> u64 {
             return 0;
         }
         store64(hd, wr);
+        x3_r3_tick(2);
         i2 = i2 + 1;
     }
     if h > 0 {
@@ -2650,6 +2680,7 @@ fn x3_put_nonce(h: u64) -> u64 {
         return 0;
     }
     let t0 = imp_now_us();
+    x3_r3c = 0;
     if h > 0 {
         x3_put_bal();
         x3_put_nonce(h);
