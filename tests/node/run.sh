@@ -111,7 +111,7 @@ run bh_short import "$OUT/bh_short.txt"
 # holds is unavailable (cap_full), neither a crash nor a reject.
 awk 'function hx(s,  i,v){v=0; for(i=1;i<=length(s);i++) v=v*16+index("0123456789abcdef",substr(s,i,1))-1; return v}
   /^B /&&!b{print; b=1; next}
-  /^R /&&b&&!d{h=substr($2,3); hl=3+hx(substr(h,9,4)); hdr=substr(h,7,2*hl); n=1100000;
+  /^R /&&b&&!d{h=substr($2,3); hl=3+hx(substr(h,9,4)); hdr=substr(h,7,2*hl); n=4200000;
     t=sprintf("fa%06x",n); pay=hl+4+n+1;
     printf "R 0x%s%06x%s%s", "fa", pay, hdr, t; for(i=0;i<n;i++) printf "80"; print "c0"; d=1}' "$P" > "$OUT/cap_pool.txt"
 run cap_pool import "$OUT/cap_pool.txt"
