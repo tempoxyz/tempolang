@@ -97,6 +97,12 @@ var xin_n_in: u64;             // records drained, admitted, refs published to t
 var xin_n_adm: u64;
 var xin_n_rdy: u64;
 var xin_n_fin: u64;
+var xin_n_mp: u64;             // general records from the mempool, over XAD_RAWC bytes, footprints kept
+var xin_n_big: u64;
+var xin_n_fp: u64;
+var xin_mq: u64;               // the mempool ring position fed up to (xin_mfeed)
+var xin_fb: [u8; 1024];        // a pass's pooled refs (u32 each), for xe_adm_fps
+var xin_mrec: [u8; 256];       // the record xin_mfeed builds (XR_SZ)
 var xin_now0: u64;
 var xin_k_src: [u8; 16] = "TL_XE_SRC=";
 var xin_m_known: [u8; 16] = "already known";
@@ -686,6 +692,7 @@ fn xin_drain() -> u64 {
         total = wadd(total, xin_drain1(s));
         s = s + 1;
     }
+    total = wadd(total, xin_mfeed());
     xin_ready();
     xsa_pump();
     store64(xin_ctlp() + 40, xe_adm_pooled());
@@ -753,10 +760,19 @@ fn xin_drain1(s: u64) -> u64 {
     let raw = xq_ar(xin_a[s], 0, XIN_AB);
     let j = 0;
     let end = 0;
+    let k = 0;
     while j < n && j < 255 fuel 255 {
         let r = xq_at(c, f, j, XR_SZ);
-        if xe_adm_one(r, raw, XIN_AB) != XAD_NONE {
+        let ref = xe_adm_one(r, raw, XIN_AB);
+        if ref == XAD_NONE {
+            xin_dup(r);
+        }
+        if ref != XAD_NONE {
             xin_n_adm = wadd(xin_n_adm, 1);
+            if k < 255 {
+                xe_st32(mem_sl(bufaddr(xin_fb), 1024, k * 4, 4), ref);
+                k = k + 1;
+            }
         }
         if load64(r + XR_POS) != 0 {
             end = load64(r + XR_POS);
@@ -765,6 +781,7 @@ fn xin_drain1(s: u64) -> u64 {
     }
     xin_n_in = wadd(xin_n_in, n);
     xq_rel(c, f, n);
+    xin_fps(k);
     if end != 0 {
         xq_arel(xq_cons(xin_a[s], 4), end);
     }
@@ -775,10 +792,102 @@ fn xin_drain1(s: u64) -> u64 {
 }
 
 
+// A record admission refused as already pending (XAD_R_DUP) answers as
+// pl_admit would: its pl_validate (the expiring nonce's window, expiry and
+// replay against the committed state) runs before its "already known". So
+// one whose valid_before passed or lies past the window, or that the head
+// already shows included (seen), goes on today's path instead (its error
+// is pl_admit's: "expiring nonce transaction already included", ...).
+@span(r, XR_SZ) fn xin_dup(r: u64) -> u64 {
+    if ((xr_flags(r) >> 8) & 255) != XAD_R_DUP {
+        return 0;
+    }
+    let now = xad_now;
+    let vb = load64(r + XR_VB);
+    if vb <= now || vb - now > XAD_EXPIRY || xe_adm_seen(r + XR_SEEN) > now {
+        xad_refuse(r, XAD_R_SEEN);
+    }
+    return 0;
+}
+
+// The footprints (xe_adm.tl xe_adm_fps) of the k refs a pass just pooled,
+// at xin_fb: the general-tier ones get theirs (hot ones keep none).
+fn xin_fps(k: u64) -> u64 {
+    if k == 0 || k > 255 {
+        return 0;
+    }
+    xin_n_fp = wadd(xin_n_fp, xe_adm_fps(bufaddr(xin_fb), k, xm_at(XM_R_FP, XFP_REGB)));
+    return 0;
+}
+
+// The general tier: what reached the consensus process's mempool another
+// way (today's RPC path for shapes xe_fe does not take and for refusals it
+// gives to pl_admit, peers' gossip, the node input's M file), each new
+// entry pooled as a general record (xe_adm_put: pl_admit checked it), from
+// a cursor over the mempool's ring positions, as xe_src.tl's v0 feed reads
+// them: its hash (mp_add's), its sender when the node has it already
+// (xsv_v0_sender), its gas limit (one RLP walk), its bytes. Up to 255 a
+// pass; a transaction over XAD_RAWC bytes is left to the mempool (counted:
+// not proposed), and a full pool leaves the rest for a later pass. The
+// entry stays in the mempool, which the finalization of the block that
+// includes it empties by the hashes the seal kept (xe_pipe.tl
+// xe_seal_keep); a dropped one is taken out of it (xe_src_adm.tl
+// xsa_unpool). The entries pooled.
+fn xin_mfeed() -> u64 {
+    let q = xin_mq;
+    if q < mp_head {
+        q = mp_head;
+    }
+    let k = 0;
+    let c = 0;
+    while c < 4096 && k < 255 && q < mp_tail fuel 4096 {
+        c = c + 1;
+        let s = mp_slot(q);
+        if mp_st[s] != MP_FREE {
+            let n = mp_len[s & (MP_N - 1)];
+            if n == 0 || n > XAD_RAWC {
+                xin_n_big = wadd(xin_n_big, 1);
+            } else {
+                let x = bufaddr(xin_mrec);
+                let i = 0;
+                while i < 32 fuel 32 {
+                    store64(x + i * 8, 0);
+                    i = i + 1;
+                }
+                let raw = mp_raw_of(s, n);
+                let h = mp_hash_of(s);
+                mem_copy(x + XR_HASH, h, 32);
+                xr_set_len(x, n, 0);
+                store64(x + XR_GAS, xsv_v0_gas(raw, n));
+                store64(x + XR_POS, q);
+                let fl = 0;
+                if xsv_v0_sender(h, x, s & (MP_N - 1)) == 1 {
+                    fl = XR_F_SENDER;
+                }
+                xr_set_colf(x, XR_NOCOL, XR_NOCOL, fl);
+                xr_set_idx(x, XR_NOIDX, XR_NOIDX);
+                let ref = xe_adm_put(x, raw, n);
+                if ref == XAD_NONE {
+                    break;                   // the pool is full: from q next pass
+                }
+                xsa_note(ref, q);
+                xe_st32(mem_sl(bufaddr(xin_fb), 1024, k * 4, 4), ref);
+                k = k + 1;
+                xin_n_mp = wadd(xin_n_mp, 1);
+            }
+        }
+        q = q + 1;
+    }
+    xin_mq = q;
+    xin_fps(k);
+    return k;
+}
+
 // Admission's stats line, once a second: records drained / admitted /
 // published to the leader / freed by it / pooled.
 var xin_m_st: [u8; 32] = "node: xin in/adm/rdy/fin/pool ";
 var xin_m_ref: [u8; 16] = " refused";
+var xin_m_mp: [u8; 16] = " mp/big/fp ";
 @total fn xin_stats() -> u64 {
     if xin_role != 1 {
         return 0;
@@ -805,6 +914,12 @@ var xin_m_ref: [u8; 16] = " refused";
         }
         k = k + 1;
     }
+    na_eputs(bufaddr(xin_m_mp), 16);
+    na_enum(xin_n_mp);
+    na_eput(47);
+    na_enum(xin_n_big);
+    na_eput(47);
+    na_enum(xin_n_fp);
     na_eput(10);
     na_eflush();
     return 0;

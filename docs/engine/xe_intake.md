@@ -509,6 +509,17 @@ flowchart LR
   admission's pool holds XIN_FULL (2^17 - 4096) refs or more, "txpool is full" at once, before staging, with no hold
   loop. Any other refusal (the balance, the window, a bad signature, ...) sends that request on today's path from
   there, so its answer is pl_admit's whatever it says.
+- General tier: everything that is not xe_fe's hot shape (EIP-1559 transactions, 0x76 ones on protocol or 2D
+  nonces, fee-token payers, sponsored ones, several calls) and the hot-shape ones admission refuses for a reason
+  pl_admit may not share still take today's path, so their answers are pl_admit's; peers' gossip and the node
+  input's M file reach the same mempool. Admission's step then pools each new mempool entry as a general record
+  (xin_mfeed, xe_adm.tl xe_adm_put: hot bit clear, no columns, no index, no pending cell or debit, since pl_admit
+  checked it), as the v0 feed built them (hash, sender when the node has it, gas limit, raw bytes), up to 255 a
+  pass; the leader runs them in its general segment by ref. Each pass's pooled refs, hot and general, go to
+  xe_adm_fps, which keeps a footprint for each general one with one spec-defined call. The mempool entry stays
+  until the finalization of the block that includes it (the seal's kept hashes), and a dropped ref takes it out
+  (xsa_unpool). A transaction over XAD_RAWC (512) bytes is left in the mempool and not proposed (counted: the
+  stats line's `mp/big/fp`).
 - Leader: xe_src_adm.tl (xsa_*) behind xe_src.tl's names. Admission's step ends by moving the ready ring's refs onto
   the leader's own queue (xsa_pump); pop, requeue (head) and retry (tail, dropped after XSV_TRIES) stay there; fin
   and drop queue refs for the fin ring, which the next step sends. The pipeline's calls, under the voter's handlers
@@ -524,7 +535,8 @@ flowchart LR
 Run: build with `STATE_FILES=xe sh scripts/node-devnet/build-validator.sh seed/tlc <out>` and start it as any
 validator with its RPC on; `bash tests/xe/in.sh` (scripts/test.sh GROUP=xe, xe_in) runs a lone xe validator and a
 full one on tests/node/pipe_devnet's one-validator genesis, sends both the same eth_sendRawTransaction calls over
-HTTP (tests/xe/in_send.sh) and checks the answers byte for byte (but each run's hashes), that every admitted
+HTTP (tests/xe/in_send.sh: txgen's hot shape, and a general mix of EIP-1559, protocol-nonce, 2D-nonce, fee-token
+and sponsored transactions) and checks the answers byte for byte (but each run's hashes), that every admitted
 transaction landed, that xe's pipeline proposed them, the full node's import of the xe chain (pipe_devnet), that no
 mempool process ran, that no other process of the xe validator holds a quarter of its memory (PSS), and that every
 block eth_blockNumber reports is readable at once with a receipt for each of its transactions.
@@ -539,6 +551,6 @@ The account index's @insns budgets (xe/xe_aix.tl) are the validator's: with the 
 the validator, so its hash keys and probe cap are no longer constants there and xai_home, the probe loops and the
 batch forms cost what check0 measures on the xe validator (the probe ~39 instructions a cell there).
 
-Not yet: transactions that reach the mempool another way (gossip, the node input, today's RPC path for shapes xe
-does not take) are not proposed while the intake is on; a transaction admission refused for a reason pl_admit does
-not share (its pending debits, the account index) can be admitted by today's path and then waits in the mempool.
+Not yet: transactions over 512 bytes reach the mempool but no block while the intake is on; a hot-shape
+transaction that reaches the mempool by gossip as well as admission by the RPC is pooled twice (the second copy
+fails at execution and is dropped after XSV_TRIES blocks).

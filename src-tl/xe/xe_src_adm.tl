@@ -37,6 +37,7 @@ var xsa_qt: u64;
 var xsa_pr: [u64; 131072];     // refs for the fin ring not yet sent (a ring)
 var xsa_ph: u64;
 var xsa_pt: u64;
+var xsa_mp: [u64; 131072];     // a general record's mempool ring position + 1 (xe_in.tl xin_mfeed), 0 none
 var xsa_n_in: u64;             // refs taken from the ready ring, sent back
 var xsa_n_out: u64;
 
@@ -85,6 +86,7 @@ fn xsa_give(r: u64) -> u64 {
     }
     xsa_st[r] = 0;
     xsa_try[r] = 0;
+    xsa_mp[r] = 0;
     xsa_pr[xsa_pt & XSA_NM] = r;
     xsa_pt = wadd(xsa_pt, 1);
     return 1;
@@ -151,7 +153,31 @@ fn xsa_requeue(r: u64) -> u64 {
 }
 
 fn xsa_drop(r: u64) -> u64 {
+    xsa_unpool(r);
     return xsa_give(r);
+}
+
+// A general record xin_mfeed took from the mempool at ring position q.
+@total fn xsa_note(r: u64, q: u64) -> u64 {
+    if r < XSA_N {
+        xsa_mp[r] = wadd(q, 1);
+    }
+    return 0;
+}
+
+// A dropped general record's mempool entry, when its slot still holds it,
+// dropped from the mempool too (it failed in XSV_TRIES of xe's blocks), as
+// xe_src.tl's xsv_v0_unpool does.
+fn xsa_unpool(r: u64) -> u64 {
+    if r >= XSA_N || xsa_mp[r] == 0 {
+        return 0;
+    }
+    let s = mp_slot(wsub(xsa_mp[r], 1));
+    let x = xe_src_rec(r);
+    if mp_st[s] != MP_FREE && mem_eq(mp_hash_of(s), x + XR_HASH, 32) == 1 {
+        mp_drop(s);
+    }
+    return 0;
 }
 
 // 1 queued again (tail), 0 dropped.

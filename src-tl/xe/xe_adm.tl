@@ -159,6 +159,7 @@ const XAD_R_FULL = 10;         // the pool is full
 const XAD_R_IDX = 11;          // unused: a transaction with no account index is admitted as the general tier
 const XAD_NOIX = 4294967294;   // xe_adm_idx answers at or above it carry no index (XAI_SLOW, XR_NOIDX)
 const XAD_DKX = 4294967296;    // debit keys of senders with no index: XAD_DKX + a fold of the address
+const XAD_DKG = 4611686018427387904;   // xe_adm_put's records: live, with no debit cell (2^62)
 const XAD_R_ACCT = 12;         // the sender's account refused (code, unreadable)
 const XAD_R_HEAD = 13;         // no head facts yet
 
@@ -201,6 +202,7 @@ var xad_tk2: [u64; 4];
 var xad_ntk: u64;              // columns taken
 var xad_n_in: u64;             // counters
 var xad_n_ok: u64;
+var xad_n_put: u64;            // general records pooled by xe_adm_put
 var xad_n_fin: u64;
 var xad_n_rq: u64;
 var xad_n_ref: [u64; 16];      // refusals by code
@@ -886,6 +888,40 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
     xad_rdq[xad_rt & XAD_PMK] = ref;
     xad_rt = wadd(xad_rt, 1);
     xad_n_ok = wadd(xad_n_ok, 1);
+    return ref;
+}
+
+// A general-tier record another admission already checked (node/rpc_pool.tl
+// pl_admit's, into the consensus process's mempool: src-tl/xe/xe_in.tl's
+// mempool feed), pooled with no check of its own: no pending cell (the
+// mempool deduplicated it), no debit (pl_admit checked the balance), no
+// index, no columns, no footprint yet (xe_adm_fps), and onto the ready
+// queue. Its len raw bytes at raw. The ref, or XAD_NONE when the pool is
+// full or the bytes do not fit a slot (XAD_RAWC).
+@span(r, XR_SZ, raw, len) fn xe_adm_put(r: u64, raw: u64, len: u64) -> u64 {
+    if len == 0 || len > XAD_RAWC {
+        return XAD_NONE;
+    }
+    let top = xad_nf;
+    if top == 0 || top > XAD_POOL {
+        return XAD_NONE;
+    }
+    xad_nf = top - 1;
+    let ref = xad_fs[top - 1] & XAD_PMK;
+    let d = xad_rec(ref);
+    let nf = (xr_flags(r) & 4294967054) | XR_F_ADMIT;   // no hot bit, no hot kind (bits 4-7)
+    xad_copyr(d, r);
+    xad_copy(xad_raw(ref), raw, len, len);
+    store64(d + XR_RAW, XAD_SLABB + XAD_RAWC * ref);
+    xr_set_idx(d, XR_NOIDX, XR_NOIDX);
+    xr_set_colf(d, XR_NOCOL, XR_NOCOL, nf);
+    xr_set_fp_slot(d, XR_FP_NONE);
+    xad_live[ref] = XAD_DKG;
+    xad_nlo[ref] = 0;
+    xad_nhi[ref] = 0;
+    xad_rdq[xad_rt & XAD_PMK] = ref;
+    xad_rt = wadd(xad_rt, 1);
+    xad_n_put = wadd(xad_n_put, 1);
     return ref;
 }
 
