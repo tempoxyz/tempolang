@@ -6,6 +6,17 @@ tempolang against Rust tempo (reth v1.19.0, `Tempo Version: 1.19.0`) on bloated
 state: the same dump imported by both, then node startup and sustained txgen
 load on one lone validator each.
 
+## xe X-M1: the serial kernel inside the offline builder (2026-11-29)
+
+m4-metal-large (EPYC 9254), performance governor, ~4.06 GHz all-core on CPUs 0-7, main 6bab3e5, scripts/engine/xe_m1_bench.sh (A_CPU=4, N=3 interleaved, ACCOUNTS=1000 PER=48 FEED=4000 VALID=25, 48,000 transfers in 4,000-tx blocks), exec window = imp_execute less the state and receipts roots, microsecond timer. Chains with TL_XE=1 and unset are cmp-identical (tests/node/xe_m1), and the shadow mode agrees on all 48,000 transactions.
+
+| input | today's serial path (fast lanes) | xe (TL_XE=1) | xe: gather / kernel / write-back |
+|---|---|---|---|
+| TXG=1 (txgen tip20 preset) | 5.343 us/tx (5.333-5.351) | **1.639 us/tx (1.638-1.645)**, 3.26x | 0.681 / 0.171 / 0.201 us/tx |
+| MIX "0 0 0 0 1" (expiring) | 5.157 (5.145-5.557) | **1.616 (1.612-1.618)**, 3.19x | 0.665 / 0.169 / 0.198 |
+
+Instructions (deterministic, development machine): TXG 64,882 -> 21,455 per tx (gather 6,262, kernel 1,371, write-back 3,557, the import's own ~10.3k). The rest of the 1.64 us is the import's loop, receipts and their trie puts. Analysis: docs/EXEC_ENGINE.md section 1; design: docs/engine/xe_m1.md.
+
 ## xe X-M0: microbenchmarks for the in-memory execution engine (2026-11-28)
 
 m4-metal-large (EPYC 9254), governor performance, 4.04 GHz all-core on CPUS=0-7 under load, 1,536 reserved 2 MiB hugepages, main e65bdd2, N=3 interleaved, medians. Scripts: scripts/engine/xe_kern.sh (CPU=2) and scripts/engine/xe_sys.sh (CPUS=0-7, RING_PAIRS='0:1 0:6'). Analysis and the cost model: docs/EXEC_ENGINE.md sections 1-3.

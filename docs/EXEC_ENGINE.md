@@ -50,7 +50,7 @@ Status: v0, 2026-11-28. Every measured row cites the benchmark and the commit it
 
 At ~28 us/tx the node needs 2.8 of its 8 cores at 100k tx/s; the serial chain of ~2 us/tx caps the leader near 500k tx/s. Measured today, the two items that break 100k are both outside execution: **intake + admission (~58 us/tx, must reach ~12)** and the per-block serial path of the current node (select, execute through the generic store, root, seal, finalize: ~28 us/tx on the validator thread, xe_intake.md 1a), which xe replaces by gather -> kernel -> write set with roots on r3's workers.
 
-What X-M1 measures next: the same kernel inside the offline builder bench (scripts/node-build/bench.sh, TXG=1), with its gather (values from the node state into the columns) and write-back timed separately, against today's serial execution of 5.55 us/tx (docs/PERF.md, fa7a8adb) and 64,799 instructions/tx (tests/node/ft_budget).
+**X-M1 (measured, main 6bab3e5, bench box, N=3):** the kernel inside the offline builder (gather the run's values from the node state into the kernel's columns, run xe_tx, write each final value back once) takes the builder's exec window from 5.34 to **1.64 us/tx** on txgen's tip20 shape (3.26x; gather 0.68, kernel 0.17, write-back 0.20, the rest the import's loop and receipts), with chains byte-identical to the serial builder (docs/REAL_STATE.md "xe X-M1", docs/engine/xe_m1.md). In the node, gather moves to admission and the cold tier, write-back to the write set (xe_st.tl) streamed to r3 and the store, so L keeps the kernel's ~0.1-0.2 us/tx.
 
 ## 2. The execution kernel (SCHED)
 
