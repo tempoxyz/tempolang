@@ -149,7 +149,7 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-var sf_words: [u8; 192] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost ensures modifies modifies_assumed ";
+var sf_words: [u8; 192] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost ensures modifies ~ modifies_assumed ";
 // @modifies_assumed("reason") per function symbol, and the pending one: the
 // function's call2 sites run generated code assumed to store no tl0 global
 // (tests/jit_stores checks the generated code; scripts/scorecard.sh counts
@@ -472,7 +472,7 @@ var sf_usl: [u64; SF_US];
 }
 
 // The attribute word symbol s spells: 1 init .. 6 consensus .. 10 trusted,
-// 11 legacy .. 26 modifies_assumed, or 0.
+// 11 legacy .. 27 modifies_assumed (26 reserved), or 0.
 @total fn sf_word_of(s: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
@@ -680,8 +680,9 @@ fn sf_attrs() -> u64 {
             es_attr(0);
         } else if w == 25 {
             es_attr(1);
-        } else if w == 26 {
-            // @modifies_assumed("reason"): the reason is required.
+        } else if w == 27 {
+            // @modifies_assumed("reason"): the reason is required (26 is
+            // reserved for @event).
             if eat_p(P_LP) == 0 {
                 t0_fail(60);
             }
