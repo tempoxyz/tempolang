@@ -236,7 +236,12 @@ STATE_API=${STATE_API-$S/node/state_api.tl}
 # after the node).
 XE_HOOK=$S/xe/xe_none.tl
 [ -z "$XE_FILES" ] || XE_HOOK=
-HOOKS="$STATE_API $PC $ST $EXEC ${HANDLER_FILES:-} $XE_HOOK $DKG"
+# The build's block parts calls in node/propose.tl and node/import.tl
+# (TL_BP=1): the validator links node/pr_bp.tl after its glue
+# (scripts/node-devnet/build-validator.sh sets BP_HOOK empty); every other
+# build their no-ops, src-tl/node/pr_bp_none.tl.
+BP_HOOK=${BP_HOOK-$S/node/pr_bp_none.tl}
+HOOKS="$STATE_API $PC $ST $EXEC ${HANDLER_FILES:-} $XE_HOOK $BP_HOOK $DKG"
 # FIN=1: node/fin.tl (finalization certificates, network identity) over
 # consensus/codec.tl + verify.tl and CRYPTO_DIR's BLS files; FINS links
 # after HOOKS (exec, when it lists them, already carries the BLS files).

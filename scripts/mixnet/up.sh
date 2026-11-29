@@ -57,9 +57,9 @@
 #      the default: each full-state tl validator's proposals stream their
 #      selection to those gossip peers, scripts/node-devnet/
 #      tl-validator-full.sh STREAM), TL_BP (block parts on channel 6 to
-#      those gossip peers, node/val_glue.tl vg_bp_*: 2 sends each
-#      finished proposal's parts before its block, tl-validator-full.sh
-#      BP), TL_OVERLAP (1: their speculative
+#      those gossip peers, node/val_glue.tl vg_bp_*: 1 sends them as the
+#      build executes (node/pr_bp.tl), 2 each finished proposal's parts
+#      before its block, tl-validator-full.sh BP), TL_OVERLAP (1: their speculative
 #      builds stream their selection while they execute and peers fork on
 #      the rebuilt block, tl-validator-full.sh OVERLAP), TL_DEVP2P (1, the default: each
 #      full-state tl validator speaks devp2p eth/68 on its slot's execution

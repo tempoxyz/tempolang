@@ -2723,14 +2723,16 @@ fn vg_st_try() -> u64 {
 //
 // The node input's "I <mode>" (scripts/harness/tempo writes it from TL_BP):
 //   0 / no line  off: nothing is sent, received parts are only counted
-//   1  the proposer's build emits parts as it executes (node/propose.tl
-//      calls vg_bp_open, vg_bp_emit or vg_bp_put per executed batch,
-//      vg_bp_close with the sealed block's digest, vg_bp_abort on a cut or
-//      a build that is thrown away), on the validator's own thread only
+//   1  the proposer's build emits parts as it executes (node/pr_bp.tl,
+//      from node/propose.tl pr_end and node/import.tl's loop: vg_bp_open,
+//      vg_bp_emit per executed batch, vg_bp_close with the sealed block's
+//      digest, vg_bp_abort on a retry or a build that is thrown away), on
+//      the validator's own thread only (a speculative or forked child's
+//      build sends nothing: that block goes on channel 3 alone)
 //   2  test: node_propose sends its finished block's parts right after the
-//      build, before the channel 3 broadcast, and the receiver checks that
-//      the parts' transactions, env and digest equal the channel 3 block's
-//      ("bp match/mismatch")
+//      build, before the channel 3 broadcast
+// In 1 and 2 the receiver checks that the parts' transactions, env and
+// digest equal the channel 3 block's ("bp match/mismatch").
 // The receiver (any mode but 0) takes parts only from the view's leader,
 // strictly in order (net/bparts.tl bp_seq): a gap, a duplicate or a part
 // out of order, a non-leader's, a malformed one or BP_TMO_MS without a part
@@ -2742,7 +2744,7 @@ fn vg_st_try() -> u64 {
 // hit=<0|1>": from part 0's arrival and from the final part's to the
 // block's (its record read whole, net/peers.tl np_rx3_done).
 const VG_BP_SCAP = 2097152;      // a part going out: a batch, one more large transaction, the env
-const VG_BP_RCAP = 9437184;      // the stream's transactions kept (TL_BP=2): a block's 8 MiB and their lengths
+const VG_BP_RCAP = 9437184;      // the stream's transactions kept (TL_BP=1, 2): a block's 8 MiB and their lengths
 const VG_BP_ECAP = 65668;        // BP_ENV + BP_XMAX
 var vg_bp: u64;                  // the mode
 var vg_bp_pid: u64;              // the validator's process (parts leave only from it)
@@ -2762,7 +2764,7 @@ var vga_bp_z32: [u8; 32];        // no digest (a part that is not final)
 var vga_bp_k32: [u8; 32];        // the view leader's key
 var vga_bp_renv: [u8; VG_BP_ECAP];   // the stream received: its env record and extra data
 var vg_bp_renvn: u64;
-var vga_bp_rx: [u8; VG_BP_RCAP]; // TL_BP=2: its transactions' records as received
+var vga_bp_rx: [u8; VG_BP_RCAP]; // TL_BP=1, 2: its transactions' records as received
 var vg_bp_rxn: u64;
 var vg_bp_rxk: u64;
 var vg_bp_rxbad: u64;            // 1: they did not fit
@@ -2782,7 +2784,7 @@ var vg_n_bp_in: u64;             // parts received
 var vg_n_bp_end: u64;            // streams ended (final part placed)
 var vg_n_bp_hit: u64;            // channel 3 blocks whose stream ended with their digest
 var vg_n_bp_miss: u64;           // ... with none
-var vg_n_bp_match: u64;          // TL_BP=2: ended streams equal to their block
+var vg_n_bp_match: u64;          // TL_BP=1, 2: ended streams equal to their block
 var vg_n_bp_mism: u64;           // ... not
 var vg_n_bp_drop: u64;           // parts dropped (stale, or bad with no stream open)
 var vg_n_bp_ab: [u64; 10];       // streams aborted, by reason (net/bparts.tl BP_R_*)
@@ -2834,6 +2836,7 @@ fn vg_bp_stats() -> u64 {
         na_enum(vg_n_bp_ab[r]);
         r = r + 1;
     }
+    pb_stats();
     return 0;
 }
 
@@ -3227,7 +3230,7 @@ var vg_bp_itn: u64;
 
 // The streamed verify's seam: W7's vt_sx_begin / vt_sx_txs / vt_sx_end /
 // vt_sx_abort (the verify in a forked child) go here. Today they count and
-// record; with TL_BP=2 vg_bp_blk compares what they recorded with the
+// record; with TL_BP=1 or 2 vg_bp_blk compares what they recorded with the
 // channel 3 block.
 //   vgb_sx_begin(epoch, view, env, envn)  a stream of view opened: env is
 //     part 0's env record (BP_ENV bytes, net/bparts.tl's layout: parent
@@ -3256,7 +3259,7 @@ var vg_bp_itn: u64;
 }
 
 @span(recs, n) fn vgb_sx_txs(recs: u64, n: u64, k: u64) -> u64 {
-    if vg_bp != 2 || vg_bp_rxbad == 1 {
+    if vg_bp == 0 || vg_bp_rxbad == 1 {
         return 1;
     }
     let o = vg_bp_rxn;
@@ -3366,7 +3369,7 @@ fn vg_bp_idle() -> u64 {
     return 0;
 }
 
-// TL_BP=2: the ended stream (what vgb_sx_* recorded, bps_dig) equals the
+// TL_BP=1, 2: the ended stream (what vgb_sx_* recorded, bps_dig) equals the
 // block b (n bytes, digest d) vgb_bp_parse just read: env record, extra
 // data, every transaction in order, digest. 1 equal.
 @span(d, 32, b, n) fn vgb_bp_same(d: u64, b: u64, n: u64) -> u64 {
@@ -3455,7 +3458,7 @@ fn vg_bp_idle() -> u64 {
         if mem_eq(bufaddr(bps_dig), d, 32) == 1 {
             hit = 1;
         }
-        if vg_bp == 2 {
+        if vg_bp != 0 {
             if vgb_bp_same(d, b, n) == 1 {
                 vg_n_bp_match = wadd(vg_n_bp_match, 1);
             } else {
@@ -4781,6 +4784,7 @@ var vg_pa_ms: u64;
     if sbr != 1 {
         vg_co_wait(view);
     }
+    pb_now = 1;                      // TL_BP=1: the build below sends its parts as it executes (node/pr_bp.tl)
     if sbr == 1 {
         r = vg_sb_seal(parent, view, out);
     } else if vg_st_on == 1 && pr_fx_take(parent, view, ts_ms, out) == 1 {
@@ -4803,6 +4807,7 @@ var vg_pa_ms: u64;
         r = vgl_vt_node_propose(parent, view, ts_ms, out);
         pr_fx_dd = 0;
     }
+    pb_end();                        // (a stream its build left open: aborted)
     vt_extra_n = 0;
     if r != 1 {
         // the voter asks again on every step until the view ends: count

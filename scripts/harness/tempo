@@ -42,8 +42,9 @@
 #                           --p2p-secret-key are given)
 #   --tl.spec N  "P N"   --tl.build-ms N  "K N"   --tl.block-ms N  "T N"
 #   --tl.recw N  "W N"   --tl.stream N    "Z N"   --tl.overlap N   "O N"
-#   --tl.bp N    "I N"   (TL_BP: block parts to the tempolang peers; 2 the
-#                         test mode, node/val_glue.tl vg_bp_*)
+#   --tl.bp N    "I N"   (TL_BP: block parts to the tempolang peers; 1 as
+#                         the build executes, node/pr_bp.tl; 2 the test
+#                         mode, node/val_glue.tl vg_bp_*)
 #   --tl.vxlog 1 "U 1"   --tl.rpc-ring N  (H's ring bytes)
 #   --tl.timeout-ms N (2000)  --tl.fetch-ms N (300)  --tl.alone-ms N (20000)
 #   --tl.verbose N (0)        validator arguments, as tl-validator-full.sh's

@@ -1,9 +1,15 @@
 #!/bin/sh
 # Block parts (node/val_glue.tl vg_bp_*, net/bparts.tl) between tempolang
-# validators in test mode (TL_BP=2, "I 2" on each node input): every
-# proposer sends its finished block's parts on channel 6 to its gossip peers
-# ("G *") right before the channel 3 broadcast, and each peer checks the
-# streamed transactions, env and digest against the block when it arrives.
+# validators: with TL_BP=1 ("I 1" on each node input, the default here)
+# every proposer's build sends its block's parts on channel 6 to its gossip
+# peers ("G *") as it executes (node/pr_bp.tl), the final part once the
+# block is sealed, before the channel 3 broadcast; with BP=2 (the test mode)
+# the finished block's parts go right before the broadcast. Each peer checks
+# the streamed transactions, env and digest against the block when it
+# arrives. With BP=1 and CUT=<n> (TL_BP_CUT), streams are cut once their
+# first part went out, as a retry round cuts them (node/pr_bp.tl: by turns
+# one left aborted, one aborted and opened again, n - 1 not cut): those
+# blocks still verify.
 # tests/node/tlnet's network (5 of a 7-validator localnet, slots 2..6, from
 # genesis on loopback, exactly a quorum; the localnet has no 4-validator
 # genesis), full state, each slot's mempool file fed its own test key's
@@ -18,13 +24,19 @@
 #    part: more parts received than streams ended), and the channel 3 blocks
 #    they preceded were hits whose transactions, env and digest matched
 #    ("bp sent/bytes/in/end/hit/miss/match/mismatch/drop" sums: hit and
-#    match above 0, mismatch 0), and rx3 bp lines were printed.
+#    match above 0, mismatch 0), and rx3 bp lines were printed;
+#  - BP=1: the builds opened and closed streams ("bp build
+#    open/close/abort/again/cut" sums), part 0 came earlier than the final
+#    part (mean p0_us above fin_us: parts left during the build; without
+#    CUT), and with CUT the cut streams were aborted on the wire (peer
+#    aborts above 0).
 # Prints the sums, the abort reasons and the mean p0_us / fin_us (smoke
 # numbers of this host, not a benchmark).
 # usage: tests/node/tlnet/bp.sh <tlc>   (from the repository root; needs curl, jq)
 # env: TLNET_BIN (the validator; default built from this tree), NONCES (3000),
 #      CHUNK (1500), FEED_MS (200), WAIT (seconds, 240), PORT (RPC base port,
-#      18980), BP (the mode, 2), KEEP (copy the logs there on failure)
+#      18980), BP (the mode, 1), CUT (TL_BP_CUT with BP=1; 0, the default, none), KEEP
+#      (copy the logs there on failure)
 #      (the consensus ports are the localnet's 8200..8600: one run per host,
 #      tests/node/tlnet/lock.sh)
 set -eu
@@ -42,7 +54,8 @@ for x in rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl 
 chmod +x "$OUT/sign"
 . "$D/lock.sh"
 tlnet_lock
-B=${PORT:-18980}; W=${WAIT:-240}; N=${NONCES:-3000}; CH=${CHUNK:-1500}; FMS=${FEED_MS:-200}; BPM=${BP:-2}
+B=${PORT:-18980}; W=${WAIT:-240}; N=${NONCES:-3000}; CH=${CHUNK:-1500}; FMS=${FEED_MS:-200}; BPM=${BP:-1}
+CUT=${CUT:-0}; [ "$BPM" = 1 ] || CUT=0
 gzip -dc $D/genesis.json.gz > "$OUT/genesis.json"
 gzip -dc $D/node0.txt.gz > "$OUT/node0.txt"
 SLOTS="2 3 4 5 6"
@@ -61,7 +74,7 @@ done
 for i in $SLOTS; do
   : > "$OUT/m$i"
   { echo "M $OUT/m$i"; echo "H $((B + i))"; echo "G *"; echo "I $BPM"; cat "$OUT/node0.txt"; } > "$OUT/in$i"
-  env TL_RX3=1 "$V" "8${i}00" "$(cat "$OUT/key$i")" "$OUT/share$i" "$OUT/genesis.json" 1000 "$OUT/j$i" 2000 0 < "$OUT/in$i" >> "$OUT/o$i" 2>> "$OUT/e$i" &
+  env TL_RX3=1 TL_BP_CUT=$CUT "$V" "8${i}00" "$(cat "$OUT/key$i")" "$OUT/share$i" "$OUT/genesis.json" 1000 "$OUT/j$i" 2000 0 < "$OUT/in$i" >> "$OUT/o$i" 2>> "$OUT/e$i" &
   PIDS="$PIDS $!"
 done
 call() { curl -s -m 10 -X POST -H 'content-type: application/json' --data "$2" "http://127.0.0.1:$((B + $1))"; }
@@ -103,23 +116,36 @@ done
 check "every proposal verified ($nv verified)" $r "($nb invalid, $nx X lines)"
 # the last stats line's bp fields of each slot, summed
 add() { echo "$1 $2" | awk '{ n = split($1, x, "/"); split($2, y, "/"); o = ""; for (k = 1; k <= n; k++) o = o (k > 1 ? "/" : "") x[k] + y[k]; print o }'; }
-sum=0/0/0/0/0/0/0/0/0; abs=0/0/0/0/0/0/0/0/0
+sum=0/0/0/0/0/0/0/0/0; abs=0/0/0/0/0/0/0/0/0; bld=0/0/0/0/0
 for i in $SLOTS; do
   s=$(grep -ao 'bp sent/bytes/in/end/hit/miss/match/mismatch/drop [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $3 }')
   a=$(grep -ao 'bp aborts malformed/leader/order/timeout/newer/peer/count/block/verify [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $4 }')
-  echo "  slot $i: bp sent/bytes/in/end/hit/miss/match/mismatch/drop ${s:-none} aborts ${a:-none}"
-  sum=$(add "$sum" "${s:-0/0/0/0/0/0/0/0/0}"); abs=$(add "$abs" "${a:-0/0/0/0/0/0/0/0/0}")
+  o=$(grep -ao 'bp build open/close/abort/again/cut [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $4 }')
+  echo "  slot $i: bp sent/bytes/in/end/hit/miss/match/mismatch/drop ${s:-none} aborts ${a:-none} build ${o:-none}"
+  sum=$(add "$sum" "${s:-0/0/0/0/0/0/0/0/0}"); abs=$(add "$abs" "${a:-0/0/0/0/0/0/0/0/0}"); bld=$(add "$bld" "${o:-0/0/0/0/0}")
 done
-echo "  total: bp sent/bytes/in/end/hit/miss/match/mismatch/drop $sum aborts malformed/leader/order/timeout/newer/peer/count/block/verify $abs"
+echo "  total: bp sent/bytes/in/end/hit/miss/match/mismatch/drop $sum aborts malformed/leader/order/timeout/newer/peer/count/block/verify $abs build open/close/abort/again/cut $bld"
 f() { echo "$sum" | cut -d/ -f"$1"; }
 cat "$OUT"/e? | grep -a '^node: bp rx3 ' > "$OUT/rx3" || :
 nr=$(wc -l < "$OUT/rx3")
 awk '{ for (i = 1; i <= NF; i++) { split($i, g, "="); if (g[1] == "p0_us") a += g[2]; if (g[1] == "fin_us") b += g[2] } n++ }
-  END { if (n) printf "  rx3: %d streamed blocks, mean p0_us %.0f fin_us %.0f (part 0 / final part to the channel 3 block)\n", n, a / n, b / n }' "$OUT/rx3"
+  END { if (n) printf "%.0f %.0f\n", a / n, b / n; else print "0 0" }' "$OUT/rx3" > "$OUT/rx3m"
+p0=$(cut -d' ' -f1 "$OUT/rx3m"); pf=$(cut -d' ' -f2 "$OUT/rx3m")
+echo "  rx3: $nr streamed blocks, mean p0_us $p0 fin_us $pf (part 0 / final part to the channel 3 block)"
 [ "$(f 1)" -gt 0 ] && [ "$(f 4)" -gt 0 ] && [ "$(f 3)" -gt "$(f 4)" ] && r=ok || r=bad
 check "parts sent $(f 1) ($(f 2) bytes), received $(f 3), streams ended $(f 4)" $r
 [ "$(f 5)" -gt 0 ] && [ "$(f 7)" -gt 0 ] && [ "$(f 8)" = 0 ] && [ "$nr" -gt 0 ] && r=ok || r=bad
 check "hits $(f 5) (misses $(f 6)), matches $(f 7), mismatches $(f 8), rx3 lines $nr" $r
+if [ "$BPM" = 1 ]; then
+  g() { echo "$bld" | cut -d/ -f"$1"; }
+  [ "$(g 1)" -gt 0 ] && [ "$(g 2)" -gt 0 ] && { [ "$CUT" -gt 0 ] || [ "$p0" -gt "$pf" ]; } && r=ok || r=bad
+  check "in-build streams: opened $(g 1), closed $(g 2), aborted $(g 3), again $(g 4); mean p0_us $p0 > fin_us $pf" $r
+  if [ "$CUT" -gt 0 ]; then
+    pa=$(echo "$abs" | cut -d/ -f6)
+    [ "$(g 5)" -gt 0 ] && [ "$pa" -gt 0 ] && r=ok || r=bad
+    check "cut streams $(g 5) aborted on the wire (peer aborts $pa; $(($(g 1) - $(g 2))) left aborted), their blocks verified" $r
+  fi
+fi
 [ $fail = 0 ] || [ -z "${KEEP:-}" ] || { mkdir -p "$KEEP"; cp "$OUT"/o? "$OUT"/e? "$KEEP"/ 2> /dev/null || :; }
 [ $fail = 0 ] && echo "tlnet bp: ok" || echo "tlnet bp: FAIL"
 exit $fail

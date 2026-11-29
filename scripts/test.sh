@@ -933,12 +933,17 @@ if [ -f tests/node/tlnet/run.sh ] && case ",${GROUP:-}," in *,tlnet,*) true ;; *
     # peer block's arrival to verdict
     if VAL_STATE=disk3 sh tests/node/tlnet/verify_net.sh "$TL0C" > "$T/tlnet_vfy.log" 2>&1; then ok "tlnet_verify_net ($(grep -c ': ok$' "$T/tlnet_vfy.log") checks;$(grep -o ' verify (mean.*' "$T/tlnet_vfy.log"))"; else bad tlnet_verify_net "$(grep FAIL "$T/tlnet_vfy.log" | head -n 3 | tr '\n' ' ')"; fi
     took tlnet_verify_net
-    # tests/node/tlnet/bp.sh: block parts (TL_BP=2, "I 2") among the five:
-    # every proposal's parts go on channel 6 before its block, and every
-    # block they preceded is a hit whose transactions, env and digest match
-    # (node/val_glue.tl vg_bp_*, net/bparts.tl)
-    if TLNET_BIN=$T/tlnet_val sh tests/node/tlnet/bp.sh "$TL0C" > "$T/tlnet_bp.log" 2>&1; then ok "tlnet_bp ($(grep -c ': ok$' "$T/tlnet_bp.log") checks; $(grep -o 'hits [0-9]* (misses [0-9]*), matches [0-9]*, mismatches [0-9]*' "$T/tlnet_bp.log"))"; else bad tlnet_bp "$(grep FAIL "$T/tlnet_bp.log" | head -n 3 | tr '\n' ' ')"; fi
+    # tests/node/tlnet/bp.sh: block parts (TL_BP=1, "I 1") among the five:
+    # each proposal built now sends its parts on channel 6 as it executes
+    # (node/pr_bp.tl), and every block they preceded is a hit whose
+    # transactions, env and digest match (node/val_glue.tl vg_bp_*,
+    # net/bparts.tl); tlnet_bp_cut again with TL_BP_CUT=1: streams cut as a
+    # retry round cuts them (aborted, or aborted and opened again), every
+    # block still verified
+    if TLNET_BIN=$T/tlnet_val sh tests/node/tlnet/bp.sh "$TL0C" > "$T/tlnet_bp.log" 2>&1; then ok "tlnet_bp ($(grep -c ': ok$' "$T/tlnet_bp.log") checks; $(grep -o 'hits [0-9]* (misses [0-9]*), matches [0-9]*, mismatches [0-9]*' "$T/tlnet_bp.log"); $(grep -o 'mean p0_us [0-9]* > fin_us [0-9]*' "$T/tlnet_bp.log"))"; else bad tlnet_bp "$(grep FAIL "$T/tlnet_bp.log" | head -n 3 | tr '\n' ' ')"; fi
     took tlnet_bp
+    if CUT=1 TLNET_BIN=$T/tlnet_val sh tests/node/tlnet/bp.sh "$TL0C" > "$T/tlnet_bp_cut.log" 2>&1; then ok "tlnet_bp_cut ($(grep -c ': ok$' "$T/tlnet_bp_cut.log") checks; $(grep -o 'cut streams [0-9]* aborted on the wire (peer aborts [0-9]*; [0-9]* left aborted)' "$T/tlnet_bp_cut.log"))"; else bad tlnet_bp_cut "$(grep FAIL "$T/tlnet_bp_cut.log" | head -n 3 | tr '\n' ' ')"; fi
+    took tlnet_bp_cut
   else
     bad tlnet "validator build: $(tail -n 3 "$T/tlnet_build.log" | tr '\n' ' ')"
   fi

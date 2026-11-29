@@ -2656,7 +2656,7 @@ var pr_rt_n: u64;
     let tx0 = pr_exec_t0();
     let us0 = imp_now_us();
     imp_wm_hand(mem_sl(pr_bufm(), PR_CAP, 0, len), len);       // TL_WARM_BUILD: on the persistent workers
-    e = imp_execute(0);
+    e = imp_execute(0); pb_built(e);   // the rest of a block parts stream (node/pr_bp.tl)
     imp_wm_done();
     pr_us_exec = wadd(pr_us_exec, wsub(wsub(imp_now_us(), us0), imp_b_root_us));
     pr_ms_exec = wadd(pr_ms_exec, pr_build_took(tx0));
@@ -3404,7 +3404,7 @@ fn pr_dk_fix() -> u64 {
 // The second half: execute the selection, seal it (digest at out). 1, else 0.
 @span(parent, 32, out, 32) fn pr_end(b: Selected, parent: u64, view: u64, out: u64) -> u64 {
     let ts = pr_b_ts;
-    let e = pr_build(ts, view);
+    pb_open(view, ts); let e = pr_build(ts, view);   // TL_BP=1: its parts go out as it executes (node/pr_bp.tl)
     imp_sb_n = 0;
     // A struck tx may have held back another at its nonce (a replacement):
     // select again without it, and execute again only when that changes
@@ -3420,7 +3420,7 @@ fn pr_dk_fix() -> u64 {
         }
         let ae = pr_reapply(pr_b_n);
         if ae != 0 {
-            return pr_fail(ae);
+            pb_abort(); return pr_fail(ae);
         }
         pr_select(ts, view);
         let same = pr_nsel == n2;
@@ -3435,7 +3435,7 @@ fn pr_dk_fix() -> u64 {
             break;
         }
         vt_n_build_retry = wadd(vt_n_build_retry, 1);
-        e = pr_build(ts, view);
+        pb_again(view, ts); e = pr_build(ts, view);   // executed again: its parts too
     }
     let v = 0;
     if e == 0 {
@@ -3443,7 +3443,7 @@ fn pr_dk_fix() -> u64 {
     }
     if e != 0 || (v != 1 && pr_skipped > 0) {
         // built again by re-execution
-        vt_n_build_fallback = wadd(vt_n_build_fallback, 1);
+        vt_n_build_fallback = wadd(vt_n_build_fallback, 1); pb_abort();
         let ae = pr_reapply(pr_b_n);
         if ae != 0 {
             return pr_fail(ae);
@@ -3458,9 +3458,9 @@ fn pr_dk_fix() -> u64 {
         v = pr_seal_t(parent, ts, view, out);
     }
     if v != 1 {
-        return pr_fail(vt_propose_code);
+        pb_abort(); return pr_fail(vt_propose_code);
     }
-    vt_propose_code = 0;
+    vt_propose_code = 0; pb_close(out);   // the parts' final part: the sealed block, if it is what went out
     pr_ntx();
     pr_ms = wsub(imp_now_ms(), pr_t0);
     if pr_ms > vt_build_ms_max {
