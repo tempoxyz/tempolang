@@ -1826,12 +1826,23 @@ var imp_b_deadline: u64;
 var imp_b_maxtx: u64;
 var imp_b_cut: u64;
 // The build's block parts (TL_BP=1, node/pr_bp.tl): while imp_bp_on is 1
-// (a stream is open for the block node_propose builds now) a skipping
-// build's loop calls pb_tick(k) at the first k >= imp_bp_k, pr_sel[0..k)
-// having executed or been left out; pb_tick sets the next imp_bp_k. Every
-// other build links node/pr_bp_none.tl's no-op.
+// (a stream is open for the block node_propose builds now) the build's
+// deadline check in imp_execute1's loop (imp_b_clock, read every 16
+// transactions the build ran and only in a skipping build, so an import's
+// loop is the one it was before block parts) calls pb_tick(k) at the first
+// such k >= imp_bp_k, pr_sel[0..k) having executed or been left out; pb_tick
+// sets the next imp_bp_k. Every other build links node/pr_bp_none.tl's
+// no-op (imp_bp_on stays 0).
 var imp_bp_on: u64;
 var imp_bp_k: u64;
+
+// The build's deadline check's clock (ms), a block parts tick first.
+fn imp_b_clock(k: u64) -> Millis {
+    if imp_bp_on == 1 && k >= imp_bp_k {
+        pb_tick(k);
+    }
+    return imp_now_ms();
+}
 // Deferred sealing (drivers/node_build.tl SEAL=1, a sealer process): the
 // build stages its receipts (imp_rq, at a buffer the caller sets) and
 // computes neither the receipts trie, the state root nor the transactions
@@ -6390,9 +6401,9 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     while k < n && it < IMP_MAX_TX fuel IMP_MAX_TX {
         it = it + 1;
         let t = wadd(pool_v(txs), k);
-        let s = 0; if skipping == 1 && imp_bp_on == 1 && k >= imp_bp_k { pb_tick(k); }   // block parts: pr_sel[0..k) executed (node/pr_bp.tl)
+        let s = 0;
         let mt = xe_owns(k) * 20;  // a non-system tx's imp_px_meta facts (xe's run: a payment, src-tl/xe)
-        if skipping == 1 && imp_b_cut == n && ran > 0 && ((imp_b_maxtx > 0 && ran >= imp_b_maxtx) || (imp_b_deadline > 0 && (ran & 15) == 0 && imp_now_ms() >= imp_b_deadline)) {
+        if skipping == 1 && imp_b_cut == n && ran > 0 && ((imp_b_maxtx > 0 && ran >= imp_b_maxtx) || (imp_b_deadline > 0 && (ran & 15) == 0 && imp_b_clock(k) >= imp_b_deadline)) {
             imp_b_cut = k;
         }
         if skipping == 1 && (k >= imp_b_cut || load8(sk + k) == 1) {

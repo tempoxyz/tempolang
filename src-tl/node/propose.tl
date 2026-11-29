@@ -2711,6 +2711,9 @@ var pr_rt_n: u64;
         }
         imp_b_deadline = wsub(wadd(pr_t0, vt_build_ms), z);
     }
+    if imp_bp_on == 1 && imp_b_deadline == 0 {
+        imp_b_deadline = 0xffffffffffffffff;   // never reached: a stream ticks in the deadline check (node/import.tl imp_b_clock)
+    }
     imp_b_maxtx = vt_build_maxtx;
     imp_b_root_us = 0;
     let tx0 = pr_exec_t0();

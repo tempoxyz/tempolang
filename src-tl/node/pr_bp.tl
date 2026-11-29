@@ -15,9 +15,12 @@
 //     block it proposes now (pb_now, the glue's), never for the
 //     speculative build, a forked child (vg_bp_open's pid check) or the
 //     pipelined path's provisional builds (they call pr_build alone).
-//   pb_tick(k)  node/import.tl imp_execute1's loop, at the top of tx k of a
-//     skipping build while imp_bp_on: pr_sel[0..k) have executed or been
-//     left out (a later cut only ends the block), so they are emitted
+//   pb_tick(k)  node/import.tl imp_b_clock, the build's deadline check at
+//     the top of tx k of imp_execute1's loop (a skipping build with a
+//     deadline, once a transaction ran and while none was cut; pr_build
+//     gives a streaming build a deadline), while imp_bp_on and k reached
+//     imp_bp_k: pr_sel[0..k) have executed or been left out (a later cut
+//     only ends the block), so they are emitted
 //     every PB_TXS transactions or PB_MS ms, and the part filling goes
 //     out every PB_FLUSH_MS ms; until part 0 went out, at every tick
 //     (every PB_STEP transactions), so it leaves with the first executed
