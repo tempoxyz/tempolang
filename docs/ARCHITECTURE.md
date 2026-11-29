@@ -1871,9 +1871,9 @@ with `--check`: it fails if the checked share drops below the ratchet line
 below (lowering it is an edit here, with a reason) or if the `@trusted`
 functions differ from the trusted table.
 
-Ratchet: checked >= 95.4% of src-tl function lines.
+Ratchet: checked >= 96.1% of src-tl function lines.
 
-Ratchet: legacy files <= 11 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 9 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Raised to 93.8% when gen.tl, tv.tl and their drivers were retired (370,914 of 395,188 function lines, 93.85%). Raised to 87.4% when crypto/bls12381_jit.tl and its bench driver drivers/bls_bench.tl dropped @legacy (304,370 of 348,203 function lines, 87.41%). Raised to 86.4% when crypto/bn254_jit.tl dropped @legacy (299,336 of
 346,179 function lines, 86.47%).
@@ -2303,28 +2303,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/x86_jit.tl` | `xjk_land5` | patches the rel32 of the forward jmp/call xjk_fwd5 emitted at offset at (< xj_pos) in the JIT page xj_code |
 | `src-tl/crypto/x86_jit.tl` | `xjk_have` | CPUID and XGETBV probes: runs the probe pages through call2, which write to the 16-byte arena block xjn_cpu, and reads the words back |
 | `src-tl/drivers/cons_fuzz.tl` | `cf_unlink` | unlink(2) of cf_path, the NUL-terminated block store path main writes there before any call |
-| `src-tl/drivers/engine_admit.tl` | `eal_pl_init` | node/rpc_pool.tl's pl_init (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_pl_head_env` | node/rpc_pool.tl's pl_head_env (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_pl_decode` | node/rpc_pool.tl's pl_decode of the n bytes at pl_buf (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_pl_admit` | node/rpc_pool.tl's pl_admit of the n bytes at pl_buf (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_pl_find_hash` | node/rpc_pool.tl's pl_find_hash of the 32 bytes at h32 (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_pl_find_slot` | node/rpc_pool.tl's pl_find_slot of the 20 bytes at a20 (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_pl_shed_new` | node/rpc_pool.tl's pl_shed_new (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_pl_fields` | node/rpc_pool.tl's pl_fields of decoded slot t (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_pl_aa_limits` | node/rpc_pool.tl's pl_aa_limits of struct slot s (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_pl_intrinsic` | node/rpc_pool.tl's pl_intrinsic of decoded slot t (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_pl_state_nonce` | node/rpc_pool.tl's pl_state_nonce of the 20 bytes at a20 and the 32-byte key32 (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_pl_admit_room` | node/rpc_pool.tl's pl_admit_room (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `eal_pl_lost_fill` | node/rpc_pool.tl's pl_lost_fill of pl_lfpk(the 20 bytes at a20, kind, the 32-byte key32) (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_pl_put` | node/rpc_pool.tl's pl_put of the n bytes at pl_buf and the 32 bytes at h32 (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_pl_place` | node/rpc_pool.tl's pl_place (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_pl_fit` | node/rpc_pool.tl's pl_fit (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_pl_announce_new` | node/rpc_pool.tl's pl_announce_new (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_pl_remove` | node/rpc_pool.tl's pl_remove (@legacy, not checked yet), granted lanegap: the bench drops every entry at once, which opens no lane gap |
-| `src-tl/drivers/engine_admit.tl` | `eal_pl_rawp` | node/rpc_pool.tl's pl_rawp: entry i's raw bytes (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_pl_head_bf` | node/rpc_pool.tl's pl_head_bf (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_pl_sender_pass` | node/rpc_pool.tl's pl_sender_pass of the 20 bytes at a20 (@legacy, not checked yet) |
-| `src-tl/drivers/engine_admit.tl` | `eal_rpool_on_block` | node/rpc_pool.tl's rpool_on_block (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit.tl` | `eal_vr_anchor` | node/val_rpc.tl's vr_anchor of the n block bytes at b (ea_gen_synth's block, a buffer without a span) |
 | `src-tl/drivers/engine_admit.tl` | `eal_spv_sink` | node/val_rpc.tl's spv_sink of a pool entry's n raw bytes at p and its 32-byte hash at h32 (node/rpc_pool.tl's entry slots, which carry no span) |
 | `src-tl/drivers/engine_admit.tl` | `eal_state_begin_block` | the state front's state_begin_block (node/state_api.tl or drivers/engine_admit_state.tl, @legacy or trusted) |
@@ -2348,8 +2327,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/engine_admit_state.tl` | `state_exists` | the count build's state front: ea_note, then node/state_full.tl's bk_state_exists (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit_state.tl` | `state_has_storage` | the count build's state front: ea_note, then node/state_full.tl's bk_state_has_storage (@legacy, not checked yet) |
 | `src-tl/drivers/engine_admit_state.tl` | `state_destroy` | the count build's state front: node/state_full.tl's bk_state_destroy (@legacy, not checked yet) |
-| `src-tl/drivers/engine_decode.tl` | `dbx_pl_init` | node/rpc_pool.tl's pl_init (@legacy, not checked yet): maps the pool's buffers once |
-| `src-tl/drivers/engine_decode.tl` | `dbx_pl_decode` | node/rpc_pool.tl's pl_decode (@legacy, not checked yet) of the n bytes the caller copied to pl_buf (n <= PL_BUFCAP) |
 | `src-tl/drivers/engine_decode.tl` | `dbx_argv` | argv: copies command-line argument i (at most 23 bytes) into the 24-byte dbx_arg |
 | `src-tl/drivers/engine_decode.tl` | `dbx_getsockname` | raw syscall: getsockname(fd) into its own 16-byte dbx_sa, the length in its own 8-byte dbx_sal |
 | `src-tl/drivers/engine_decode.tl` | `dbx_futex_wake` | raw syscall: futex FUTEX_WAKE of one waiter on its own 8-byte word dbx_fw |
@@ -2869,12 +2846,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/propose.tl` | `pr_x_begin_block` | the state backend's state_begin_block of slot s's block number with no parent root pointer (0, which the backends read as the zero root) |
 | `src-tl/node/rlp.tl` | `enc_at` | wb is 0 or the ENC_CAP-byte arena block enc_init allocated (its only assignment; the arena never frees); halts on 0 and unless p + k <= ENC_CAP |
 | `src-tl/node/rlp.tl` | `mem_copy` | raw memmove: callers pass an n-byte destination and source (they may overlap) |
-| `src-tl/node/rpc.tl` | `rpl_on_block` | node/rpc_pool.tl's rpool_on_block (@legacy, not checked yet): drops the pool's mined transactions after a stored block |
-| `src-tl/node/rpc.tl` | `rpl_tx_by_hash` | node/rpc_pool.tl's rpool_tx_by_hash (@legacy, not checked yet): h32 is rs_tmp, 256 bytes |
-| `src-tl/node/rpc.tl` | `rpl_pending_nonce` | node/rpc_pool.tl's rpool_pending_nonce (@legacy, not checked yet): a20 is rpc_a20, 32 bytes |
-| `src-tl/node/rpc.tl` | `rpl_prefetch` | node/rpc_pool.tl's rpool_prefetch (@legacy, not checked yet): the n bytes at a lie in the request rpc_handle was given |
-| `src-tl/node/rpc.tl` | `rpl_pool` | node/rpc_pool.tl's rpc_pool dispatcher (@legacy, not checked yet): m is the request's method, mn <= 65536 bytes |
-| `src-tl/node/rpc.tl` | `rpl_rfr_dispatch` | node/rpc_pool.tl's rfr_dispatch (@legacy, not checked yet): a validator's front worker; m is the request's method, mn <= 65536 bytes |
 | `src-tl/node/rpc_filter.tl` | `flt_getrandom` | getrandom(2) of 16 bytes into flt_rnd, a 16-byte global |
 | `src-tl/node/rpc_fw.tl` | `fw_rlimit` | getrlimit(2) (op 97) or setrlimit(2) (op 160) of RLIMIT_NOFILE with the 16-byte rlimit buffer fw_rl: the kernel touches no other memory |
 | `src-tl/node/rpc_fw.tl` | `fw_ep` | epoll_wait(2) of at most n 12-byte events into ev (op 0), else epoll_ctl(2) of fd with the 12-byte event at ev (n >= 1): the kernel touches no other memory |
@@ -2882,7 +2853,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc_json.tl` | `rj_lit` | raw loads of a NUL-terminated literal in the program image |
 | `src-tl/node/rpc_json.tl` | `rq_at` | b + i for an index i of the caller's span b (no wrap) |
 | `src-tl/node/rpc_json.tl` | `rq_eq_at` | raw loads of the NUL-terminated literal s, stopping at its NUL, and of b[o + i] for o + i < o + l <= n (checked here) |
-| `src-tl/node/rpc_pool.tl` | `pl_tx_json_bufl` | node/rpc_pool.tl's pl_tx_json_buf (not checked yet: pl_decode, pl_fields, pl_pending_form): the n <= PL_BUFCAP bytes at pl_buf as a pending transaction object |
+| `src-tl/node/rpc_pool.tl` | `pl_rawn` | entry i's raw bytes: pl_big[i] maps pl_bcap[i] >= pl_len[i] bytes (pl_put allocates it when longer than PL_SMALL), else its PL_SMALL-byte slot of pl_raw (PL_N * PL_SMALL bytes); n == pl_len[i] and i < PL_N are checked here |
 | `src-tl/node/rpc_trace.tl` | `trf_code` | words w, w + 1 of an account record (14/15 pre, 16/17 post) are the code address and length exec/trace.tl's tr_state_pre/tr_state_post took from state.tl's code (if_code, if_code_len), mapped while the trace is written; halts unless n is that length |
 | `src-tl/node/state_disk3.tl` | `d3_slurp` | raw syscalls: open(2) O_RDONLY of the path in its own 4096-byte d3_cgp (its callers end it with a NUL inside it), read(2) into the caller's cap-byte span dst at most cap bytes in all, close(2); returns the bytes read, at most cap |
 | `src-tl/node/state_disk3.tl` | `d3_punch` | raw syscall: madvise(p, n, MADV_REMOVE) of the caller's n-byte span p, which its callers take from a shared anonymous mapping (the nonce tables, node/state_disk3_hot.tl d3h_tab; page-aligned ranges of the stager's byte ring, node/state_disk3_stx.tl d3x_span): only those pages are freed, and they read back as zeros in every process that maps them |
@@ -2910,13 +2881,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_snap_write` | node/snap.tl's snap_write (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_state_sload` | store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
 | `src-tl/node/val_glue.tl` | `vgl_vr_anchor` | node/val_rpc.tl's vr_anchor of the vt_tip_len block bytes at vt_tip_raw (the voter's tip block, a pointer without a span) |
-| `src-tl/node/val_rpc.tl` | `vrl_rfr_start` | node/rpc_workers.tl's rfr_start (@legacy, not checked yet) |
-| `src-tl/node/val_rpc.tl` | `vrl_pl_init` | node/rpc_pool.tl's pl_init (@legacy, not checked yet) |
-| `src-tl/node/val_rpc.tl` | `vrl_pl_head_env` | node/rpc_pool.tl's pl_head_env (@legacy, not checked yet) |
-| `src-tl/node/val_rpc.tl` | `vrl_pl_admit` | node/rpc_pool.tl's pl_admit of the n request bytes at pl_buf (@legacy, not checked yet) |
-| `src-tl/node/val_rpc.tl` | `vrl_pl_drop` | node/rpc_pool.tl's pl_remove of entry i < PL_N (@legacy, not checked yet), after pl_sink_del of its 32-byte hash at pl_hash + 32 i |
-| `src-tl/node/val_rpc.tl` | `vrl_rpool_gossip_in` | node/rpc_pool.tl's rpool_gossip_in of the n bytes at p (@legacy, not checked yet) |
-| `src-tl/node/val_rpc.tl` | `vrl_rpool_raw` | node/rpc_pool.tl's rpool_raw of the 32-byte hash at h32 (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vt_rawb` | vt_raw[i] / vt_cap[i] are assigned together only in vt_keep_slot, to nd_alloc(n + 64) / n + 64 (an arena block; the arena never frees), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i] |
 | `src-tl/node/voter.tl` | `vtx_ovl_has` | the state backend's ovl_has for node/vpx.tl and node/pipe.tl: d32 is 32 bytes (vpx_vdig, vpx_vpar and pp_dg slot digests, which carry no span) |
 | `src-tl/node/voter.tl` | `vtx_ovl_seal` | the state backend's ovl_seal for node/vpx.tl: d32 is 32 bytes (a vpx_at entry digest) |
