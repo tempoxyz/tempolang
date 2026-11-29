@@ -7,7 +7,7 @@ syms, data = sys.argv[1], sys.argv[2]; top = int(sys.argv[3]) if len(sys.argv) >
 S = []
 for l in open(syms):
     f = l.split()
-    if len(f) >= 2: S.append((int(f[0], 16), f[1]))
+    if len(f) >= 2 and all(c in "0123456789abcdef" for c in f[0]): S.append((int(f[0], 16), f[1]))
 S.sort(); SA = [a for a, _ in S]
 def fn(pc):
     i = bisect.bisect_right(SA, pc) - 1
