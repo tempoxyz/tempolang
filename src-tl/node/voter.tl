@@ -239,6 +239,8 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 @trusted("node/import.tl's imp_body (@legacy, not checked yet)") fn vtx_imp_body(blk: u64) -> u64 { return imp_body(blk); }
 @trusted("node/import.tl's imp_execute (@legacy, not checked yet)") fn vtx_imp_execute(blk: u64) -> u64 { return imp_execute(blk); }
 @trusted("node/propose.tl's rcw_state (@legacy, not checked yet)") fn vtx_rcw_state(s: u64) -> u64 { return rcw_state(s); }
+@trusted("node/propose.tl's vsw_post (@legacy, not checked yet)") @span(h32, 32, src, len) fn vtx_vsw_post(h32: u64, src: u64, len: u64) -> u64 { return vsw_post(h32, src, len); }
+@trusted("node/propose.tl's vsw_take (@legacy, not checked yet)") @span(h32, 32, out20, 20) fn vtx_vsw_take(p1: u64, h32: u64, out20: u64, until: u64) -> u64 { return vsw_take(p1, h32, out20, until); }
 @trusted("node/val_rpc.tl's vt_committed (@legacy, not checked yet)") @effect(final) fn vtx_committed(s: u64) -> u64 { return vt_committed(s); }
 @trusted("the state front's state_abort: node/state_api.tl's, or drivers/engine_admit_state.tl's (@legacy, not checked yet) in the admit bench's count build") fn vtx_state_abort() -> u64 { return state_abort(); }
 @trusted("the state front's state_commit: node/state_api.tl's, or drivers/engine_admit_state.tl's (@legacy, not checked yet) in the admit bench's count build") fn vtx_state_commit() -> u64 { return state_commit(); }
@@ -492,7 +494,79 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
         vt_dc_arm(b, len);
     }
     let hdr = fld(0, 0);
-    return vt_node_keep(digest, b, len, imp_u(hdr, I_NUMBER), imp_ms(hdr), vtx_po(fld(imp_inner(hdr), I_PARENT)));
+    let r = vt_node_keep(digest, b, len, imp_u(hdr, I_NUMBER), imp_ms(hdr), vtx_po(fld(imp_inner(hdr), I_PARENT)));
+    vt_vs_block();
+    return r;
+}
+
+// At a kept block's arrival (vt_node_block, its decode in pool slot 0):
+// hashes its transactions (mempool.tl mp_txh, kept for its hints and its
+// finalization) and posts each one neither the pool nor the sender cache
+// knows to the sender workers (node/propose.tl vsw_post), so its sender is
+// recovered off this thread while the block waits for node_verify and its
+// body is checked; vt_mp_hints takes the senders.
+const VT_VS_WAIT_US = 5000;        // vt_mp_hints waits at most this long for them
+var vt_vs_jp: [u64; IMP_MAX_TX];   // per transaction: its job's position + 1, 0 none
+var vt_vs_d: [u8; 32];             // the block vt_vs_jp is for
+var vt_vs_n: u64;                  // its transactions (0: none)
+var vt_vs_np: u64;                 // the last block's: jobs posted (node/val_glue.tl's vx line)
+var vt_vs_prep: u64;               // and vt_vs_block's time
+var vt_vs_took: u64;               // the last hints': senders taken from the workers
+var vt_vs_late: u64;               // jobs not done by the deadline
+var vt_vs_wus: u64;                // and the time spent waiting for jobs
+// 1 when this process posts to the sender workers: they were started
+// here (propose.tl vsw_start), not in a process forked from this one,
+// whose ring and positions are its parent's.
+fn vt_vs_own() -> u64 {
+    if vsw_n == 0 || rcw_ro == 1 || nd_getpid() != vsw_ppid {
+        return 0;
+    }
+    return 1;
+}
+fn vt_vs_block() -> u64 {
+    if vsw_n == 0 || mp_on == 0 || mp_live == 0 || pr_ready == 0 || vt_find(bufaddr(imp_hash)) >= VT_N {
+        return 0;
+    }
+    if vt_vs_own() == 0 {
+        return 0;
+    }
+    let txs = fld(0, B_TXS);
+    let n = vtx_pl(txs);
+    if n == 0 || n > IMP_MAX_TX {
+        return 0;
+    }
+    let t0 = imp_now_us();
+    vt_vs_n = 0;
+    mp_hx_for(bufaddr(imp_hash));
+    if mp_txh(0) != n {
+        rt_fatal(70);       // the same block's transaction list
+        return 0;
+    }
+    let base = vtx_pv(txs);
+    let np = 0;
+    let k = 0;
+    while k < n && k < MP_HXN fuel IMP_MAX_TX {
+        vt_vs_jp[k] = 0;
+        let h = mp_hxp(k);
+        if mp_find(h) >= MP_N && sc_get(h) == 0 {
+            let r = dec_tx_raw(wadd(base, k));     // the bytes mp_txh hashed
+            if r < POOL {
+                let rn = pool_l(r);
+                let p1 = vtx_vsw_post(h, pool_span(r, rn), rn);
+                vt_vs_jp[k] = p1;
+                if p1 != 0 {
+                    np = wadd(np, 1);
+                }
+            }
+        }
+        k = k + 1;
+    }
+    vtx_vsw_post(bufaddr(imp_hash), bufaddr(imp_hash), 0);    // wakes the workers for the rest
+    mem_copy(bufaddr(vt_vs_d), bufaddr(imp_hash), 32);
+    vt_vs_n = n;
+    vt_vs_np = np;
+    vt_vs_prep = wsub(imp_now_us(), t0);
+    return 0;
 }
 
 // vt_node_block's slot for a block whose bytes were decoded and checked
@@ -714,6 +788,9 @@ fn vt_mempool_hints(hdr: u64) -> u64 {
 fn vt_mp_hints(hdr: u64) -> u64 {
     let txs = fld(0, B_TXS);
     let n = vtx_pl(txs);
+    vt_vs_took = 0;
+    vt_vs_late = 0;
+    vt_vs_wus = 0;
     if mp_on == 0 || mp_live == 0 || pr_ready == 0 {
         vt_hx_got = 0;
         vt_hm_n(9, n);
@@ -740,6 +817,14 @@ fn vt_mp_hints(hdr: u64) -> u64 {
         return 0;
     }
     let got = 0;
+    // the senders vt_vs_block's workers recovered, waited for until vsu
+    let vs = 0;
+    if vt_vs_n == n && mem_eq(bufaddr(vt_vs_d), bufaddr(imp_hash), 32) == 1 {
+        vs = 1;
+    }
+    let vl0 = vt_n_vsw_late;
+    let vw0 = vt_n_vsw_wus;
+    let vsu = wadd(imp_now_us(), VT_VS_WAIT_US);
     let k = 0;
     while k < n && k < MP_HXN fuel IMP_MAX_TX {
         vtx_hint_flag(k, 1);
@@ -771,6 +856,14 @@ fn vt_mp_hints(hdr: u64) -> u64 {
                     got = wadd(got, 1);
                     vt_n_rwhint = wadd(vt_n_rwhint, 1);
                     vt_hm_n(2, 1);
+                    rs = 3;
+                } else if vs == 1 && vt_vs_jp[k] != 0 && vtx_vsw_take(vt_vs_jp[k], h, vtx_hint_from(k), vsu) == 1 {
+                    // (still counted below by why the pool had none)
+                    vtx_hint_flag(k, 0);
+                    got = wadd(got, 1);
+                    vt_vs_took = wadd(vt_vs_took, 1);
+                }
+                if rs == 3 {
                 } else if s >= MP_N {
                     vt_hm_n(3, 1);
                 } else if mp_st[s] == MP_OK && pr_hs[s] == 1 {
@@ -789,6 +882,8 @@ fn vt_mp_hints(hdr: u64) -> u64 {
         k = k + 1;
     }
     vt_hx_got = got;
+    vt_vs_late = wsub(vt_n_vsw_late, vl0);
+    vt_vs_wus = wsub(vt_n_vsw_wus, vw0);
     if got > 0 {
         imp_hint_n = n;
         mem_copy(bufaddr(vt_hint_d), bufaddr(imp_hash), 32);
