@@ -181,6 +181,77 @@ fn xd_emit(b: u64) -> u64 {
     return 0;
 }
 
+// Mode 2: an account with a TIP-1108 commitment removed through the write
+// set (its group with ACH zero, then the ACC its removal zeroes, carrying
+// the old commitment): the root is the direct removal's, and the undo
+// brings the account and its commitment back (docs/engine/state_iface.md
+// section 3: that ACC applies nothing).
+var xd_cc: [u8; 32];
+var xd_c2: [u8; 32];
+var xd_r0: [u8; 32];
+var xd_r1: [u8; 32];
+fn xd_acc() -> u64 {
+    st_begin_any(0);
+    xc_word(bufaddr(xc_v), 1000);
+    bk_state_set_account(xd_ap(0), 1, bufaddr(xc_v), bufaddr(st_keb));
+    bk_state_sstore(xd_ap(0), xd_sp(0), bufaddr(xc_v));
+    xc_word(bufaddr(xc_v), 77);
+    bk_state_set_account(xd_ap(8), 5, bufaddr(xc_v), bufaddr(st_keb));
+    xc_word(bufaddr(xd_cc), 4242);
+    bk_state_set_config_commitment(xd_ap(8), bufaddr(xd_cc));
+    state_root(bufaddr(xd_r0));
+    st_commit_one();
+    st_begin_any(1);
+    let o = xs_own(3);
+    let w = xw_begin(o, 1);
+    if w == 0 {
+        return xd_fail(20, 1);
+    }
+    let off = xw_off();
+    let kb = xk_intern(o, xd_ap(8), bufaddr(xc_r), XS_K_ABAL);
+    if kb == 0 {
+        xw_end(w);
+        return xd_fail(21, 1);
+    }
+    xs_zero32(bufaddr(xc_v));
+    xc_fill(o, kb, XS_K_ABAL, bufaddr(xc_o));
+    xw_put(w, kb, XS_K_ABAL, bufaddr(xc_v), bufaddr(xc_o));
+    xc_fill(o, kb, XS_K_ANONCE, bufaddr(xc_o));
+    xw_put(w, kb, XS_K_ANONCE, bufaddr(xc_v), bufaddr(xc_o));
+    xc_fill(o, kb, XS_K_ACH, bufaddr(xc_o));
+    xw_put(w, kb, XS_K_ACH, bufaddr(xc_v), bufaddr(xc_o));
+    xc_fill(o, kb, XS_K_ACC, bufaddr(xc_o));
+    xw_put(w, kb, XS_K_ACC, bufaddr(xc_v), bufaddr(xc_o));
+    let cnt = xw_end(w);
+    if xc_block(o, off, cnt) != IF_OK {
+        xd_fail(22, 1);
+    }
+    state_root(bufaddr(xd_r1));
+    if xc_undo(o, off, cnt) != IF_OK {
+        xd_fail(23, 1);
+    }
+    state_root(bufaddr(xc_root));
+    if xd_eq(bufaddr(xc_root), bufaddr(xd_r0)) == 0 {
+        xd_fail(24, 1);
+    }
+    bk_state_config_commitment(xd_ap(8), bufaddr(xd_c2));
+    if xd_eq(bufaddr(xd_c2), bufaddr(xd_cc)) == 0 {
+        xd_fail(25, 1);
+    }
+    bk_state_destroy(xd_ap(8));
+    state_root(bufaddr(xc_root));
+    if xd_eq(bufaddr(xc_root), bufaddr(xd_r1)) == 0 {
+        xd_fail(26, 1);
+    }
+    st_commit_one();
+    mv_put('a'); mv_put('c'); mv_put('c'); mv_put(' '); mv_num(xc_bad); mv_put(10);
+    mv_flush();
+    if xc_bad != 0 {
+        return 1;
+    }
+    return 0;
+}
+
 fn main() -> u64 {
     let mode = mv_argnum(1, 0);
     let seed = mv_argnum(2, 1);
@@ -211,6 +282,9 @@ fn main() -> u64 {
         i = i + 1;
     }
     xs_zero32(bufaddr(xc_r));
+    if mode == 2 {
+        return xd_acc();
+    }
     // genesis: accounts 0..7, each with every slot set, directly in both modes
     st_begin_any(0);
     let a = 0;

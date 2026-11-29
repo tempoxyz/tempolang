@@ -92,6 +92,13 @@ var xc_ch: [u8; 32];
     return r;
 }
 
+@total @span(p, 32) fn xc_z32(p: u64) -> u64 {
+    if (load64(p) | load64(p + 8) | load64(p + 16) | load64(p + 24)) == 0 {
+        return 1;
+    }
+    return 0;
+}
+
 // Ring entry i's value (old 0) or old value (old 1).
 @total @span(return, 32) fn xc_vp(i: u64, old: u64) -> u64 {
     if old == 1 {
@@ -115,6 +122,14 @@ var xc_ch: [u8; 32];
         return 1;
     }
     if k == XS_K_ACC {
+        // right after its group (docs/engine/state_iface.md section 3): when
+        // the group leaves the account absent (ACH zero), the ACC carries
+        // the old commitment for an undo and applies nothing (a commitment
+        // write would re-create the account as an empty leaf)
+        let p = wsub(i, 1);
+        if xw_kind(p) == XS_K_ACH && xw_kid(p) == kid && xc_z32(xc_vp(p, old)) == 1 {
+            return 1;
+        }
         if bk_state_set_config_commitment(a, v) != IF_OK {
             return 0;
         }
@@ -173,6 +188,16 @@ var xc_ch: [u8; 32];
         g = g + 1;
         let i = j - 1;
         let t = 1;
+        // an ACC right after its group: the group's old values first (they
+        // bring the account back), then the old commitment on it
+        if i >= 3 && xw_kind(wadd(off, i)) == XS_K_ACC && xw_kind(wadd(off, i - 1)) == XS_K_ACH && xw_kind(wadd(off, i - 2)) == XS_K_ANONCE && xw_kind(wadd(off, i - 3)) == XS_K_ABAL && xw_kid(wadd(off, i - 1)) == xw_kid(wadd(off, i)) {
+            if xc_put(wadd(off, i - 3), 1) != 3 || xc_put(wadd(off, i), 1) != 1 {
+                xc_count(3, 1);
+                return IF_INVALID;
+            }
+            j = i - 3;
+            continue;
+        }
         // the last entry of an account group: undo the group from its ABAL
         if i >= 2 && xw_kind(wadd(off, i)) == XS_K_ACH && xw_kind(wadd(off, i - 1)) == XS_K_ANONCE && xw_kind(wadd(off, i - 2)) == XS_K_ABAL {
             i = i - 2;
