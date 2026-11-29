@@ -120,7 +120,20 @@ Per proposal, on the leader, after selection:
    checked and only slower, st_hint_slot). The slots and seen entries
    expected in the big table are prefetched there only (xn_spfb, not the
    TL_NOCOW overlay's cell); x3_ring_need reads the slots first, then looks
-   for their hashes' cells, prefetched as each slot is read.)
+   for their hashes' cells, prefetched as each slot is read. Each of those
+   loops also fetches, X3_PFK = 48 positions ahead, the line holding the
+   key its table prefetch (X3_PFD = 32 ahead) hashes (x3_tsp's, a record's
+   XR_SEEN), a handle's record whole ahead of a write (xe_nst.tl xn_hpfw),
+   and the balance write-back an account's xi record 16 ahead. A ring slot
+   with no handle yet (the first pass over the ring after a start) is
+   offered a guessed record (x3_gslot, x3_gseen): records stay where they
+   were made, so a ring loaded or written in order puts slot p + 1's
+   record a fixed stride after slot p's and its hash's seen record at a
+   fixed offset from it; once two strides (offsets) in a row agree the
+   next one is offered, checked by st_hint_slot like any handle (a wrong
+   guess costs the line it read, then the probe), and prefetched in place
+   of the table cell. xn_guess_on() is 0 over disk3, whose handles are not
+   records.)
 5. **General**: xpp_exec_once assembles and executes the rest as today
    (build-mode imp_execute on just those refs; failed ones struck and the
    block executed again, writing the hot segment again each time).
@@ -308,7 +321,8 @@ decode), x3_imp_us (the imports less emit and roots: senders, block begin
 and end, the general transactions), x3_aft_us (x3_after), x3_r3s_us and
 x3_r3w_us (r3's streaming, early and at the root, and its root wait; 0
 without r3) and x3_root_us (the receipts and state roots, the P line's
-root_us).
+root_us). Both then give x3_gn= and x3_gh= (run totals: ring slot and
+seen records x3_ring_need guessed, and the guesses that were the record).
 
 x3_why's reasons (xe_x3.tl's list): 1 TL_XE=3 off for the block (the fork,
 a zone, TL_PAR workers), 2 no hot segment (no cache, or no candidate); the
