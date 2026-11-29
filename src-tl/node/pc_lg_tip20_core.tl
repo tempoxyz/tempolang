@@ -414,6 +414,7 @@ var tlg_tip20_core_a0: [u8; 32];
     return hd_sstore(tlg_tip20_core_acct(), sl, sl + 32);
 }
 
+@ensures(tlg_tip20_core_m == 0)
 fn tlg_tip20_core_do_transfer(x0: u64, x1: u64, x2: u64) -> u64 {
     let a = tlg_tip20_core_nw() + 128;
     w_from_be(a, x0, 0, 20);
@@ -467,6 +468,7 @@ fn tlg_tip20_core_do_mint(x0: u64, x1: u64, sd: u64) -> u64 {
     return tlg_tip20_core_rev(e);
 }
 
+@ensures(tlg_tip20_core_m == 0)
 fn tlg_tip20_core_do_burn(x0: u64, x1: u64) -> u64 {
     let a = tlg_tip20_core_nw() + 128;
     w_from_be(a, x0, 0, 20);
