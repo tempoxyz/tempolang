@@ -166,7 +166,123 @@ All of it is off the hot path: a switch happens only when consensus picks anothe
 | kids stay stable while a consumer holds their block | `xk_reusable`; tests/xe_st |
 | undo then re-apply gives the same roots | tests/xe_cold (in memory); xe.sh's switches and rebuilds (disk3) |
 
-## 7. Open
+## 7. Phases: xe over disk3 in the node
+
+Agreed by xe's lead, its state-interface lane and its scheduler lane.
+
+- **Phase 1 (now): disk3's overlay is the one source of truth.** `STATE_FILES=xe XE_COLD=disk3` builds
+  xe's files over disk3's state files (node/sources.sh) instead of the in-memory state. xe reads and writes
+  only through disk3's state interface: `xe_nst.tl` (`state_sload`, `state_sstore`, `state_account`;
+  disk3 answers `state_hint_*` with no handle) and, for the scheduler's `TL_XE=3` blocks, `xe_cold_mem.tl`'s
+  `xc_fill` / `xc_block` over disk3's `bk_state_*`. Its arenas are a cache: a key the general tier
+  (imp_execute) writes is invalidated there, so the next fill reads it again. disk3 makes versions, roots
+  through r3 and stages through the stager exactly as for `STATE_FILES=disk3`, and no entry is ever
+  xe-owned. The check is the same blocks through `STATE_FILES=disk3` and `STATE_FILES=xe XE_COLD=disk3`:
+  every state root, receipts root and transaction result alike.
+  (In progress: that program needs a larger label table than main's seed has, and tl0c's global
+  layout puts xe's globals past 2 GiB when disk3's large arrays are linked first, which raises xe's
+  `@insns` bounds. `XE_COLD` lands once the compiler fixes for both are on main.)
+- **Phase 2: xe's arenas hold the tip.** Once the general tier emits its writes into xe's write set
+  instead of disk3's overlay, `xe_cold_mem.tl` gives way to node/state_disk3_xe.tl (`D3_XE=1`): keys
+  are handed over (section 2), the block's range streams into r3 from L and the stager stages it
+  (sections 3 and 4). One switch moves both tiers. Until then a key has one writer only because the
+  seam is not linked: with the general tier writing through `bk_state`, a key xe holds would have two.
+
+## 8. Parallel execution over disk3
+
+Two kinds of parallel execution have to run over disk3, and they need different things from it. Today
+disk3 vetoes both (`if_par_veto`, node/state_disk3.tl at the store's open and at every block's begin):
+every block runs in the validator's process, because a forked worker reading the record table would
+race its one writer, and a worker writing would halt (93).
+
+| | verifier workers (TL_PAR, persistent vpx) | xe's shards (`xe_par_block`) |
+|---|---|---|
+| what a worker reads | the state at the block's parent: committed values plus the pending path above the head | only xe's arenas, which L filled before the block |
+| what it writes | nothing shared: a record of its transactions' reads and writes | its own columns and its own xq ring of final write-set entries |
+| who merges | the verifier replays each record whose reads still match its own state (`imp_px_exec`), in block order, into disk3's open block | L copies the rings into the block's write-set range (`xw_take`), one entry per key |
+| r3 and the stager see | the verifier's writes, through disk3's write calls (`d3s_*`), as today | one write-set range: L streams it into r3, the stager stages it at commit (sections 3 and 4) |
+| disk3 must provide | per-worker read views at the parent (8.1), and the veto lifted for those forks only (8.3) | the fill API and the block range (sections 2 to 4): nothing per shard |
+
+### 8.1 Per-worker read views (verifier workers)
+
+A worker is a forked reader (disk3.md 3.1) that also sees the pending path between the committed head and
+the block's parent. disk3's build child (disk3.md section 12, `d3c_*`) already is exactly that, for one
+child. N workers generalize it:
+
+- **Slots.** L reserves one v2 reader slot per worker before the fork (`v2e_reserve`; the store has
+  `V2E_SLOTS` = 64, shared with the split mempool process, the build child and the stager's view). Each
+  worker claims its own (`d3r_start`, `v3t_rdhold_set`), so its children inherit none.
+- **Epochs.** A worker pins the table's committed epoch at its claim and at each block's begin. A value
+  is taken from the table only under the seqlock rule, and a miss reads the store at that epoch through
+  its slot (`v3t_rd_miss_ok`, or the lagging rule `v3t_rd_lag_ok` with the stager on). Workers never
+  insert: a miss costs a store read in the worker, off the verifier's path.
+- **The pending path.** A worker's private overlay holds, as a base below its journal, the writes of the
+  path from the head to the parent, as the build child's does. Kept slots come from the stager's shared
+  ring (disk3.md section 11: each kept slot's write set is built there at its keep, published in order at
+  its commit, in memory mapped before the fork). The ring is a sound mirror only for kept slots, and only
+  with a validity check at every read of its bytes, not once at the claim: the lowest position a cut
+  moved the head back to (`D3X_CUTLO`) must not be below the entry's start, and the entry must lie inside
+  the ring's write end (`D3X_HMAX`). A cut never overwrites published bytes, but it can rewrite the region
+  above its position. A worker that finds the ring moved drops its share (the verifier runs those
+  transactions itself).
+- **The rest of the path** (a slot that was not kept: a destroy, a root not from r3's close at it,
+  another fork's slots) is not in the ring: L exports it at every hand-off, as `d3c_arm` does. So
+  persistent workers cannot follow the ring alone: every fork switch needs that export. In the pipelined
+  validator nearly every block is kept, so it is rare, but not never.
+- **At a commit** a persistent worker drops the committed slot from its base and pins the new committed
+  view (`d3r_pin`): committed values come through the reader protocol from then on, not from the ring.
+- **What a pin costs.** Each worker holds a v2 reader slot (8 of `V2E_SLOTS` = 64 for 8 workers, beside
+  r3's workers, the build child, the mempool process and the nonce builder). The v2 pages a pinned view
+  can still read are not freed after a merge, so disk and page cache grow while a pin is old. Eviction in
+  the record table is not held back: its limit follows the stager's view, and lagging readers do not move
+  it. The rule: re-pin at every hand-off (once a block), so no pin outlives a block or two.
+
+### 8.2 The merge into r3 and the stager
+
+- **Verifier workers.** The verifier stays the only writer: it replays the workers' records into disk3's
+  open block through the same write calls a sequential import makes, so r3 gets one stream (the
+  verifier's, `R3Prod`), the stager one entry per committed block, roots and verdicts are the sequential
+  ones by construction, and a worker that read a stale value only costs a re-execution. **The replay is
+  serial on L and must be measured:** each write is a record-table probe and a version (`d3s_aput` /
+  `d3s_sput`, about 0.3-0.5 us), so ~24k writes a block cost 7-12 ms on the serial thread, which can eat
+  most of what the workers save. The A/B reports merge us/tx on L beside the verify time. If the merge
+  dominates, the fix is the xe route below (workers emit write-set ranges, `d3_block_ws` registers them in
+  O(1), the stager builds from them), not a faster replay into the record table.
+- **xe's shards.** One producer still: the shards publish only to their own xq rings, and L merges them
+  into the block's write-set range (W2's merge in front of r3: one entry per key, so no ordering across
+  shards is needed). L then streams the range into r3 (`d3_r3_range`, `xc_block`) and hands it to the
+  stager at commit (`d3_commit`). If L's publish of ~10 ns per entry shows in a profile, r3's workers can
+  read the range and key table directly, partitioned by the kid class (a kid's low nibble is its trie key's
+  first nibble, xe_state_iface.md), which is also what lets several producers share r3 without a merge.
+
+### 8.3 Replacing the veto
+
+`if_par_veto` stays a per-process flag, but disk3 lifts it per fork:
+
+- A fork that armed and claimed a reader slot (the build child today, verifier workers next) may read the
+  state as a forked reader. Every other forked process still halts at its first state read (92) before it
+  touches the table, so the guard against a racing writer stays.
+- Workers never write disk3 and never publish to r3: they return records to L. `V3Own` halts a
+  worker's table write (92) and `R3Prod` its publish (100). Their open block is private (the forked reader's journal), `ovl_commit`,
+  `ovl_seal` of a shared slot, `bk_state_commit` and `state_root` stay refused (93 / unavailable),
+  and the r3 producer token cannot cross the fork (118, exit 100).
+- The verifier forks workers only for a block whose parent it can describe to them (the head, a kept slot
+  or an exportable path) and imports it alone otherwise, as it does today.
+
+### 8.4 What is built and what is not
+
+| piece | state |
+|---|---|
+| forked reader protocol, epochs, xe-owned misses | on main (disk3.md 3.1, section 13) |
+| one claimed child with a path base, stager ring as mirror | on main for the build child (`d3c_*`, disk3.md section 12) |
+| N claimed workers, slots per worker, the veto lifted for them | to build: the store side by W1 (`d3c_arm` generalized to N reader slots reserved at open, typed so a token is claimed once), the import / vpx glue and the merge by W8 |
+| persistent workers following the stager ring | to build: the per-hand-off ring check and the export of the path's other slots (W1); vpx's hand-off over them instead of `ovl_mirror` (W8) |
+| xe's shard merge and one r3 producer | on main for xe (`xw_take`, xq rings); its disk3 side is the seam (sections 2 to 4) |
+
+The verifier-worker path is what W7's verify profile asks for: TL_PAR's veto is why disk3 verifies
+sequentially today (verify execution 14.8 us/tx against the builder's 11.1 on the AWS matrix).
+
+## 9. Open
 
 - r3 reading the ring and key table directly instead of an `r3_slot` per entry from L: W2's option if L's
   ~10 ns per entry shows in a profile.
