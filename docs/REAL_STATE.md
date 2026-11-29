@@ -303,6 +303,48 @@ full node lands ~3.0M transactions in the phase and ends at the cgroup cap; xe l
 SCHED's trim (94343de) and a 512-byte raw cell in xe_src (applied locally) did not change that. xe's own
 intake (front workers -> admission, no mirrored state) removes the second copy; the scoreboard row waits for it.
 
+## xe leader (L): the root wait, the hot segment streamed to r3 in chunks, and r3's worker count (dev, 2026-11-29)
+
+At the scoreboard's 24G with TL_XE_SRC=1 (section below) the roots are L's largest exec item: 3.1 us/tx, of it
+r3's wait 2.4-2.5. The leader waits in store/state_r3.tl sr3_root: the root's stream of what is still dirty,
+r3_close(N), then r3_root(N) (r3.tl r3_wait_p3: 20,000 polls, then futex sleeps). Since ba4fcf3 the hot
+segment's records went to r3 once, right after all of its writes (xe_hot_put), so the workers had the receipts,
+the general segment and the receipts root to apply and hash a block's ~4 records a transaction; with two workers
+that is less than their work, and the rest is the wait. Now xe_hot_put also streams every TL_XE3_R3E_N writes
+(default 4,096) while it writes the segment (xe_x3.tl x3_r3_tick), so the workers start during the writes.
+
+Dev Hand (5 vCPUs, shared), offline builder: scripts/node-build/bench.sh with XE_PIPE=1 XE=3 FULL_R3=1 TXG=1
+VALID=25 TL_FULL_R3=1 TL_FULL_R3_STATS=1 VERBOSE=1, blocks of 20,000 transactions, means over blocks 3 and later;
+the wait and close-to-root from the "r3:" lines, root_us from the nb lines. Two rounds each, arms interleaved.
+Input "big": ACCOUNTS=400000 PER=1 (20 blocks), which puts the dev run in the box's regime (main's wait 2.6-3.0
+us/tx); input "small": the default 40,000 accounts, PER=4 (7 blocks).
+
+| big input | r3 wait us/tx | close-to-root ms a block | root_us us/tx | workers' CPU ms a block |
+|---|---|---|---|---|
+| W=2, streamed once after the writes (main; TL_XE3_R3E_N=99999999) | 2.98 / 2.56 | 63.2 / 54.5 | 4.42 / 3.86 | 202 / 182 |
+| W=2, every 4,096 writes | **1.39 / 1.17** | 29.4 / 24.9 | 2.68 / 2.42 | 206 / 191 |
+| W=3, every 4,096 writes | **0.46 / 0.44** | 9.8 / 9.5 | 1.48 / 1.51 | 196 / 197 |
+| W=4, every 4,096 writes | **0.21 / 0.20** | 4.5 / 4.3 | 1.10 / 1.12 | 215 / 206 |
+| W=4, streamed once | 0.65 / 0.74 | 13.8 / 15.7 | 1.76 / 1.89 | 210 / 208 |
+
+The chunks halve the wait at two workers; three and four workers take it to the close's own work (~4 ms a block:
+the last chunk's paths and the levels above the hash-ahead cutoff). The workers' CPU is unchanged (the work moves,
+it does not grow), and on these inputs so is their memory: private dirty memory of all workers, the largest
+sample over the big run, 424 MB at W=2 and 427 MB at W=4 (not so on the box at 24G: below). On the small input at W=2 the
+wait goes from 0.77-1.04 to 0.17-0.21 us/tx; chunks of 512 to 8,192 writes give 0.16-0.34, and TL_FULL_R3_FLUSH
+8,192 against 4,096 doubles the close (p1 10 ms) while 1,024 or 2,048 is within noise, so both defaults stay.
+Streaming costs what it did (a block's stream ~5-7 ms on this Hand, once or in ~20 chunks); emit's own time
+is within the Hand's noise (2,103 vs 2,015 ns/tx in one pair).
+
+What this does not show: the dev Hand's emit is ~2-3 us/tx against the box's 0.69, so on the box the chunks add
+less time to the workers' window (the writes take ~0.4 us/tx there): the box's wait should drop by less than half
+at W=2. More workers would carry the rest, but at the scoreboard's 24G the box OOM-killed the xe node at 3 and 4
+workers (2 of 2 each, "In-memory node: state roots through r3" above: each worker's own revealed trie is ~0.67 GB
+at bloat1gf, where the dev inputs' is ~0.1-0.2 GB), so there they wait on memory cuts; the rest of the wait goes
+only with the root off the leader (docs/engine/xe_x3.md "The state root off the leader"). The box A/B to run:
+W=2 with and without the chunks (TL_XE3_R3E_N=99999999 for the old order) at 24G, and W=3/4 at 32G as a
+diagnostic, reading XP's x3_r3w_us, x3_emit_ns and the r3: lines.
+
 ## xe leader (L): the ring slots' record handles, the hashes' prefetch, admitted records skip the walk (2026-11-29)
 
 m4-metal-large FRA (EPYC 9254), 4,060 MHz all-core on CPUs 0-7 (gate), scripts/engine/xe_box.sh run: load.sh txgen

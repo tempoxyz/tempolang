@@ -91,14 +91,18 @@ Per proposal, on the leader, after selection:
    same epoch, exec's batched write-back at the block's end, would not show),
    then the receipts into the open receipts trie at keys 0..h-1 with
    cumulative gas and bloom (xe_nb.tl xe_take's tails, the lanes, the RPC's
-   kept receipts). With r3 roots (TL_FULL_R3=1), right after the writes
-   and before the receipts, the segment's dirty records go to r3 at once
-   (xe_nst.tl xn_root_early, store/state_r3.tl sr3_early: the root's stream,
-   mid-block), so r3's workers apply and hash them during the receipts, the
-   general segment and the receipts root rather than after the block's
-   close; a record written again is marked and streamed again at the root,
-   and a slot whose account is absent at that point stays dirty for the
-   root to decide. TL_XE3_NOR3E=1 streams at the root only, as before. The import's own receipts start at h and its gas at the
+   kept receipts). With r3 roots (TL_FULL_R3=1), while the writes go in
+   (every TL_XE3_R3E_N writes, default 4,096: xe_x3.tl x3_r3_tick) and
+   right after them, before the receipts, the segment's dirty records go to
+   r3 at once (xe_nst.tl xn_root_early, store/state_r3.tl sr3_early: the
+   root's stream, mid-block), so r3's workers apply and hash them during
+   the rest of the writes, the receipts, the general segment and the
+   receipts root rather than after the block's close; a record written
+   again is marked and streamed again at the root, and a slot whose
+   account is absent at that point stays dirty for the root to decide.
+   Any point between two writes is safe (a write is whole when xn_wr
+   returns). TL_XE3_NOR3E=1 streams at the root only, as before; a
+   TL_XE3_R3E_N larger than the segment's writes streams once, after them. The import's own receipts start at h and its gas at the
    segment's: roots, receipts root, bloom and the seal stay the node's.
    (The nonce writes prefetch the slot-table cells their probes start at
    (xe_nst.tl xn_spf, store/state.tl bk_state_sprefetch: the big table's
@@ -314,6 +318,36 @@ x3_ring_need refused before the kernel), 100 + an XE_SLOW
 case (106-109 the fee part, 110-115 the call's configs and flags, 116-118
 TIP-1060 credits and overflow, 119 gas); 80 after a gas cut (back to the
 queue); 90 after the segment ended (TL_XE3_ARRIVAL=1).
+
+## The state root off the leader (deferred root): not built yet
+
+What still waits on r3 is the leader itself: xg_propose executes a block and seals it in one call, and the seal
+needs the block's state root (the header holds it, the digest covers the header, and the candidate, the overlay,
+the kept receipts and the finalization keep are all keyed by the digest). Streaming earlier and more workers
+shorten the wait (docs/REAL_STATE.md "the root wait"); taking it off the leader needs the pipelined propose's shape
+(node/pipe.tl, docs/ARCHITECTURE.md "Pipelined propose"): block N + 1 executes on N's provisional post-state while
+r3 roots N, and N is sealed and returned once its root arrives. No consensus change for a lone validator, which is
+the only one xe's pipeline proposes for; what it takes:
+
+- Store: state_r3.tl split into a post (the root's stream and r3_close(N), no wait) and a take (r3_root(N)), with
+  every other root (sr3_mm_cur's catch-up for proofs and images, sr3_cap's restart, a root of another position)
+  taking a posted one first, and a dropped block's posted root still read in order and discarded (a rewind only
+  marks records dirty, so r3 needs no undo); over it the pipeline's store interface (pp_st_defer, pp_st_ready,
+  pp_st_attach, pp_st_drop) for the in-memory node with r3, whose only implementation today is the test fake
+  node/pipe_st_full.tl (it roots at once).
+- xe_pipe.tl: xg_propose split as pp_propose is: the pending block parked as posted; a call executes the next
+  block on its provisional digest (x3_hot's parent, x3_sealed and xe_fin_keep keyed by it, then renamed with the
+  candidate slot and the overlay, pp_st_rename), attaches the pending root, seals with this call's view and extra
+  data, rewrites the next block's EIP-2935 history slot to the real digest and executes it again when it read the
+  parent's hash (tp_bh_guard; the hot segment never does), then posts the next root.
+- Glue: xe_glue.tl and node/pipe_glue.tl both take val_glue_prop.tl's place, so one glue carrying the cadence
+  (ppg_cadence), the candidate journal kept before a proposal returns (pipe_cand.tl ppc_keep) and the extra-data
+  rule (pp_xok).
+- Checks: xe twins of tests/node/pipe (chains byte-identical with and without, BH=1/2 re-executions, decoys,
+  refused deferrals) and tests/node/pipe_devnet on a STATE_FILES=xe bundle.
+
+Returning N after N + 1's execution moves a block's latency from its own root wait to the next block's execution;
+the leader's busy time loses the wait.
 
 ## Running it
 
