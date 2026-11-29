@@ -1375,7 +1375,7 @@ fn m_logs() -> u64 {
 var rpc_native_dec: [u8; 80] = "4242424242424242424242424242424242424242424242424242424242424242424242424242";
 var rpc_nat_w: [u8; 32];
 var rpc_nat_ok: u64;
-fn rpc_native_word() -> u64 {
+@total fn rpc_native_word() -> u64 {
     if rpc_nat_ok == 1 {
         return 0;
     }
@@ -1616,7 +1616,7 @@ fn m_sha3() -> u64 {
 }
 
 var rpc_dec: [u8; 24];
-fn m_net_version() -> u64 {
+@total fn m_net_version() -> u64 {
     let v = imp_chain;
     let k = 0;
     if v == 0 {
@@ -1776,10 +1776,13 @@ fn rf_name(w: u64) -> u64 {
             if k == w {
                 break;
             }
-            k = k + 1;
+            k = wadd(k, 1);
             st = j + 1;
         }
         j = j + 1;
+    }
+    if j > 80 {
+        j = 80;
     }
     if st > j {
         st = j;

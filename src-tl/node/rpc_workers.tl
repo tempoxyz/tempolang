@@ -381,7 +381,7 @@ const RWP_LIVE = 8192;      // rwp_live's mapping (rwp_fresh)
     if rwp_live == 0 { exit(95); }
     return rwp_live;
 }
-fn rwp_old() -> u64 {
+@total fn rwp_old() -> u64 {
     if mem_ld64(rwp_livep(), RWP_LIVE / 8, 0) > rwp_mg {
         return 1;
     }
@@ -390,7 +390,7 @@ fn rwp_old() -> u64 {
 
 // In a worker: whether another worker waits in the shared set (so a ready
 // connection there does not wait on this one).
-fn rwp_idle() -> u64 {
+@total fn rwp_idle() -> u64 {
     let i = 1;
     while i < RWP_MAX fuel RWP_MAX {
         if mem_ld64(rwp_livep(), RWP_LIVE / 8, 8 + 8 * (wadd(rwp_ms, i) % RWP_MAX)) != 0 {
