@@ -194,7 +194,7 @@ run_node() {
   local datadir= sk_file= share_file= cport= cmetrics= http=0 haddr=127.0.0.1 hport=8545
   local ws=0 wport= metrics= faucet=0 fkey= famount= fadds=() chain=
   local p2port= p2key= tpeers= devp2p=${TL_DEVP2P:-}
-  local gossip=${TL_GOSSIP:-*} spec=${TL_SPEC:-} build_ms=${TL_BUILD_MS:-} block_ms=${TL_BLOCK_MS:-}
+  local gossip=${TL_GOSSIP:-*} spec=${TL_SPEC:-0} build_ms=${TL_BUILD_MS:-} block_ms=${TL_BLOCK_MS:-}
   local recw=${TL_RECW:-} stream=${TL_STREAM:-} overlap=${TL_OVERLAP:-} bp=${TL_BP:-1} vxlog=${TL_VXLOG:-1} ring=${TL_RPC_RING:-0}
   local tmo=${TL_TIMEOUT_MS:-2000} fetch=${TL_FETCH_MS:-300} alone=${TL_ALONE_MS:-20000} verbose=${TL_VERBOSE:-0}
   local dry=${TL_DRY_RUN:-0} ignored=() a v
@@ -321,6 +321,7 @@ run_node() {
   # the full validator is unchanged.
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_SPLITVAL:-}" ]; then export TL_SPLITVAL=1; fi
   [ -n "${TL_SX:-}" ] || export TL_SX=1
+  [ -n "${TL_RX3:-}" ] || export TL_RX3=1
   # and a fresh WAL is pre-written with zeros at its first open (store/v2_wal.tl
   # v2w_prewrite): fdatasync over written blocks costs 17 us against 75 us
   # appending into fallocated ones (docs/engine/microbench.md); tests keep
