@@ -153,6 +153,10 @@ to tip B over their common ancestor C:
    arenas and L calls `xc_block(o, off, n)`.
 3. A destroy undone outside `xc_undo`: `d3_r3_rebuild(kid, ...)`.
 
+A block L closes and roots but then rejects (its root mismatched, or a transaction was invalid) is
+undone the same way, `xc_undo(o, off, n)` of its range, without `d3_block_ws`: disk3 rebuilds its
+destroyed accounts on the block r3 stood on before it, and the next block on that parent streams whole.
+
 All of it is off the hot path: a switch happens only when consensus picks another proposal.
 
 ## 6. What each side assumes, and what holds it

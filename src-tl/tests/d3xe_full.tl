@@ -45,6 +45,26 @@ var dz_hd: [u8; 32];             // the head's digest (ovl_open of the head)
 // Block x (number num) on the head (ph 1) or the pending block pd: its n
 // writes (w, wb bytes) applied in order, its root into out32, sealed as d32.
 @span(pd, 32, pr, 32, w, wb, d32, 32, out32, 32) fn dz_block(x: u64, num: u64, ph: u64, pd: u64, pr: u64, w: u64, wb: u64, n: u64, d32: u64, out32: u64) -> u64 {
+    if dz_apply(num, ph, pd, pr, w, wb, n, out32) != 0 {
+        return 1;
+    }
+    if ovl_seal(d32) != IF_OK {
+        dx_bad(81, num);
+    }
+    return 0;
+}
+
+// A rejected block: as dz_block, its root into out32, then the open block
+// abandoned (never sealed).
+@span(pd, 32, pr, 32, w, wb, out32, 32) fn dz_reject(num: u64, ph: u64, pd: u64, pr: u64, w: u64, wb: u64, n: u64, out32: u64) -> u64 {
+    dz_apply(num, ph, pd, pr, w, wb, n, out32);
+    bk_state_abort();
+    return 0;
+}
+
+// A block's writes applied on its parent and its root into out32 (open
+// after: sealed or abandoned by the caller); 1 when it could not open.
+@span(pd, 32, pr, 32, w, wb, out32, 32) fn dz_apply(num: u64, ph: u64, pd: u64, pr: u64, w: u64, wb: u64, n: u64, out32: u64) -> u64 {
     let r = 0;
     if ph == 1 {
         ovl_head(bufaddr(dz_hd));
@@ -93,9 +113,6 @@ var dz_hd: [u8; 32];             // the head's digest (ovl_open of the head)
         k = k + 1;
     }
     state_root(out32);
-    if ovl_seal(d32) != IF_OK {
-        dx_bad(81, num);
-    }
     return 0;
 }
 

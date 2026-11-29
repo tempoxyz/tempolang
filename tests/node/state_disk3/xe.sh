@@ -6,20 +6,25 @@
 # groups with commitments, slots), fork switches (xc_undo of the blocks off
 # the new path, re-applied with xc_block), drops, commits through the
 # stager, keys filled xe-owned and handed back once the watermark passes
-# their last write, reads at the committed head. Full mode applies the same
+# their last write, reads at the committed head, and rejected blocks (one
+# new block in six: streamed, closed and rooted, then undone with xc_undo
+# without d3_block_ws, before the block taken on the same parent). Full mode applies the same
 # write sets through node/state_full.tl (src-tl/tests/d3xe_full.tl).
-# Checks: every G, E, R (block root) and C (commit) line alike per seed and
+# Checks: every G, E, R (block root), J (rejected root) and C (commit) line alike per seed and
 # r3 worker count, the driver's own checks (the stager's store root the
 # head's after every commit, every fill the committed value, no entry left
 # xe-owned at the end: fail=0), alike with a 1 MiB record budget (eviction
 # around xe-owned entries), and the run covering switches, rebuilds of
-# undone destroys, hand-backs, refills and reads. Canaries (TL_D3E_CAN): 1
-# the stager stages a slot under another key's hashed keys, 2 xc_undo
-# leaves r3's streamed mark at its range's start, 3 a forked reader trusts
-# an xe-owned (stale) entry: each caught. Every 4th commit a forked reader
-# (d3_xe_reserve, d3_xe_reader) reads every key through d3_read while the
-# owner waits, each value the committed state's; the runs must meet stale
-# xe-owned entries there ("XR checks held stale").
+# undone destroys, hand-backs, refills, reads, rejected blocks and rejected
+# blocks that destroyed an account on a pending parent. Canaries
+# (TL_D3E_CAN): 1 the stager stages a slot under another key's hashed keys,
+# 2 xc_undo leaves r3's streamed mark at its range's start, 3 a forked
+# reader trusts an xe-owned (stale) entry, 4 xc_undo of a range no pending
+# block holds (a rejected block) streams none of its old values: each
+# caught. Every 4th commit a forked reader (d3_xe_reserve, d3_xe_reader)
+# reads every key through d3_read while the owner waits, each value the
+# committed state's; the runs must meet stale xe-owned entries there ("XR
+# checks held stale").
 # Usage: bash tests/node/state_disk3/xe.sh [seeds (default 4)] [steps (default 300)]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -50,14 +55,14 @@ x3run() { # out seed [env...]
   env TL_D3_STX=1 TL_D3_R3=1 "$@" "$W/x3" "$STEPS" "$s" "$W/p.v2" < "$W/g.lines" > "$o" 2> "$o.err"
 }
 cmp_runs() { # tag full.out disk.out
-  if [ "$(grep -c '^[RC] ' "$2")" -gt 0 ] && diff <(grep '^[GERC] ' "$2") <(grep '^[GERC] ' "$3") > "$W/diff"; then
-    ok "$1: $(grep -c '^R ' "$2") roots, $(grep -c '^C ' "$2") commits alike"
+  if [ "$(grep -c '^[RC] ' "$2")" -gt 0 ] && diff <(grep '^[GERCJ] ' "$2") <(grep '^[GERCJ] ' "$3") > "$W/diff"; then
+    ok "$1: $(grep -c '^R ' "$2") roots, $(grep -c '^J ' "$2") rejected, $(grep -c '^C ' "$2") commits alike"
   else
     bad "$1: full and disk3 differ: $(head -3 "$W/diff" | tr '\n' ' ')"
   fi
 }
 last() { tail -1 "$1" | tr ' ' '\n' | sed -n "s/^$2=//p"; }
-T_SW=0; T_RB=0; T_REL=0; T_REF=0; T_RD=0; T_XR=0; T_XS=0
+T_SW=0; T_RB=0; T_REL=0; T_REF=0; T_RD=0; T_XR=0; T_XS=0; T_RJ=0; T_RJD=0
 for s in $(seq 1 "$SEEDS"); do
   "$W/xf" "$STEPS" "$s" "$W/d1.bin" < "$W/g.lines" > "$W/f.out" || bad "seed $s: full run exit $?"
   [ "$(sed -n 's/^G //p' "$W/f.out" | awk '{print $2}')" = "$ROOT2" ] || bad "seed $s: full mode's start root is not the import's"
@@ -73,13 +78,14 @@ for s in $(seq 1 "$SEEDS"); do
       T_SW=$((T_SW + $(last "$W/d.out" switches))); T_RB=$((T_RB + $(last "$W/d.out" rebuilds)))
       T_REL=$((T_REL + $(last "$W/d.out" releases))); T_REF=$((T_REF + $(last "$W/d.out" refills))); T_RD=$((T_RD + $(last "$W/d.out" reads)))
       T_XR=$((T_XR + $(awk '$1 == "XR" { print $2 }' "$W/d.out"))); T_XS=$((T_XS + $(awk '$1 == "XR" { print $4 }' "$W/d.out")))
+      T_RJ=$((T_RJ + $(last "$W/d.out" rejects))); T_RJD=$((T_RJD + $(last "$W/d.out" rejdel)))
     fi
   done
 done
-if [ "$T_SW" -gt 0 ] && [ "$T_RB" -gt 0 ] && [ "$T_REL" -gt 0 ] && [ "$T_REF" -gt 0 ] && [ "$T_RD" -gt 0 ] && [ "$T_XR" -gt 0 ] && [ "$T_XS" -gt 0 ]; then
-  ok "coverage: switches $T_SW, rebuilds $T_RB, hand-backs $T_REL, refills $T_REF, reads $T_RD, forked-reader checks $T_XR over $T_XS stale xe-owned entries"
+if [ "$T_SW" -gt 0 ] && [ "$T_RB" -gt 0 ] && [ "$T_REL" -gt 0 ] && [ "$T_REF" -gt 0 ] && [ "$T_RD" -gt 0 ] && [ "$T_XR" -gt 0 ] && [ "$T_XS" -gt 0 ] && [ "$T_RJ" -gt 0 ] && [ "$T_RJD" -gt 0 ]; then
+  ok "coverage: switches $T_SW, rebuilds $T_RB, hand-backs $T_REL, refills $T_REF, reads $T_RD, forked-reader checks $T_XR over $T_XS stale xe-owned entries, rejected $T_RJ (destroying on a pending parent $T_RJD)"
 else
-  bad "coverage: switches $T_SW, rebuilds $T_RB, hand-backs $T_REL, refills $T_REF, reads $T_RD, forked-reader checks $T_XR, stale entries $T_XS (each must be > 0)"
+  bad "coverage: switches $T_SW, rebuilds $T_RB, hand-backs $T_REL, refills $T_REF, reads $T_RD, forked-reader checks $T_XR, stale entries $T_XS, rejected $T_RJ, destroying on a pending parent $T_RJD (each must be > 0)"
 fi
 
 # a 1 MiB record budget: eviction runs around the xe-owned entries
@@ -88,12 +94,12 @@ rc=0; x3run "$W/d.out" 1 TL_V3_RT_MIB=1 || rc=$?
 if [ "$rc" = 0 ]; then cmp_runs "1 MiB budget seed 1" "$W/f.out" "$W/d.out"; else bad "1 MiB budget: exit $rc"; fi
 
 # canaries: each must change a root, fail a driver check or stop the run
-for c in 1 2 3; do
+for c in 1 2 3 4; do
   caught=0
   for s in $(seq 1 "$SEEDS"); do
     "$W/xf" "$STEPS" "$s" "$W/d1.bin" < "$W/g.lines" > "$W/f.out"
     rc=0; x3run "$W/d.out" "$s" TL_D3E_CAN=$c || rc=$?
-    if [ "$rc" != 0 ] || [ "$(last "$W/d.out" fail)" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/d.out") > /dev/null; then caught=1; break; fi
+    if [ "$rc" != 0 ] || [ "$(last "$W/d.out" fail)" != 0 ] || ! diff <(grep '^[GERCJ] ' "$W/f.out") <(grep '^[GERCJ] ' "$W/d.out") > /dev/null; then caught=1; break; fi
   done
   if [ "$caught" = 1 ]; then ok "canary $c caught (seed $s)"; else bad "canary $c not caught"; fi
 done

@@ -73,6 +73,11 @@ var d3e_bn: [u64; 1040];
 var d3e_mk: [u64; 1040];
 var d3e_pp: [u64; 1040];
 var d3e_head: [u8; 32];
+// where r3 stands below any range not registered yet: a pending block, or
+// D3E_NONE - 1 the committed head (D3E_NONE: a block freed under it); the
+// parent of a block L rejects (xc_undo of a range no pending block holds)
+var d3e_r3pos: u64;
+var d3e_rmax: u64;                 // the end of the newest registered range: a range at or past it is new
 var d3e_hnum: u64;
 var d3e_lnum: u64;                 // the last close's block number and close
 var d3e_lbn: u64;
@@ -106,7 +111,7 @@ var d3e_cput: [u64; 524288];       // the stager: codes it put (by the code cach
 var d3e_sdel: [u64; 4096];         // the stager: kids a range destroyed
 var d3e_sdn: u64;
 var d3e_s2: [u8; 136];             // the stager: v2_account's record
-var d3e_canary: u64;               // TL_D3E_CAN: 1 the stager stages a slot from the next kid's key; 2 xc_undo leaves r3's streamed mark at its range; 3 a forked reader trusts an xe-owned entry
+var d3e_canary: u64;               // TL_D3E_CAN: 1 the stager stages a slot from the next kid's key; 2 xc_undo leaves r3's streamed mark at its range; 3 a forked reader trusts an xe-owned entry; 4 xc_undo of a range no pending block holds (a rejected block) streams none of its old values
 var d3e_k_can: [u8; 16] = "TL_D3E_CAN=";
 // counters
 var d3e_n_fill: u64;
@@ -151,6 +156,7 @@ fn d3_xe_attach() -> u64 {
         i = i + 1;
     }
     d3e_fsn = D3E_OV;
+    d3e_r3pos = D3E_NONE - 1;
     // the digest index's seed: this process's own, so no block's digest
     // picks its cell
     d3d_init(xo_now() ^ wmul(xo_getpid(), 0x9E3779B97F4A7C15), 0, 0);
@@ -664,11 +670,21 @@ fn d3e_r3_stream(off: u64, n: u64) -> u64 {
 
 // xe's cold tier: block range [off, off + n) handed over (a new block, or one
 // re-applied after a fork switch): what d3_r3_range did not stream of it goes
-// to r3. The block is registered by d3_block_ws once rooted.
+// to r3. The block is registered by d3_block_ws once rooted, or L rejects
+// it (its root, or a transaction, was wrong) and undoes it with xc_undo
+// without registering it.
 fn xc_block(o: XsOwn, off: u64, n: u64) -> u64 {
     d3e_owner_x(19);
     if n > xs_wcap {
         return d3e_bad(19);
+    }
+    if off < d3e_rmax {
+        // a pending block's range re-applied (a fork switch, off the hot
+        // path): r3 stands on that block after it
+        let x = d3e_of_range(off);
+        if x < D3E_OV {
+            d3e_r3pos = x;
+        }
     }
     // what d3_r3_range streamed of this block: a prefix from its start
     let from = off;
@@ -714,10 +730,11 @@ fn d3e_of_range(off: u64) -> u64 {
 }
 
 // xe's cold tier: a fork switch undoes range [off, off + n) (a pending
-// block's; the blocks above it undone first): its old values into r3, last
-// entry first (an account group whole), then every account it destroyed
-// rebuilt at its parent from the group's old fields (its storage from the
-// store and the path). A range whose DEL has no group of its account (xe
+// block's; the blocks above it undone first), or L undoes a block it closed,
+// rooted and rejected without registering it (on the block r3 stood on
+// before it): its old values into r3, last entry first (an account group
+// whole), then every account it destroyed rebuilt at its parent from the
+// group's old fields (its storage from the store and the path). A range whose DEL has no group of its account (xe
 // emits one beside every DEL, ACH zero when it stays absent) is refused with
 // nothing streamed: the fields before it are not in the write set.
 fn xc_undo(o: XsOwn, off: u64, n: u64) -> u64 {
@@ -737,7 +754,13 @@ fn xc_undo(o: XsOwn, off: u64, n: u64) -> u64 {
     d3e_n_undo = wadd(d3e_n_undo, 1);
     let p = r3_prod(D3E_P_RANGE);
     d3e_rbn2 = 0;
+    // a pending block's range, or one never registered (a block L closed,
+    // rooted and rejected)
+    let x = d3e_of_range(off);
     let j = n;
+    if d3e_canary == 4 && x == D3E_NONE {
+        j = 0;
+    }
     let g = 0;
     while j > 0 && g < D3E_WMAX fuel D3E_WMAX {
         let i = j - 1;
@@ -753,9 +776,12 @@ fn xc_undo(o: XsOwn, off: u64, n: u64) -> u64 {
         j = i;
         g = g + 1;
     }
-    // its parent: where the rebuilt accounts stand
-    let x = d3e_of_range(off);
+    // its parent: where the rebuilt accounts stand, and r3 after this
     let tip = d3e_tipof(x);
+    if tip == D3E_NONE {
+        return d3e_bad(20);
+    }
+    d3e_r3pos = tip;
     let r = 0;
     while r < d3e_rbn2 && r < 4096 fuel 4096 {
         let kid = d3e_rb[r];
@@ -790,9 +816,14 @@ fn xc_undo(o: XsOwn, off: u64, n: u64) -> u64 {
     return IF_OK;
 }
 
-// Range x's parent: a pending block, or D3E_NONE - 1 the committed head.
+// The parent of range x (a pending block's, or D3E_NONE: a range never
+// registered, whose parent is where r3 stood before it): a pending block,
+// D3E_NONE - 1 the committed head, or D3E_NONE unknown.
 fn d3e_tipof(x: u64) -> u64 {
-    if x < D3E_OV && d3e_par[x] < D3E_OV {
+    if x >= D3E_OV {
+        return d3e_r3pos;
+    }
+    if d3e_par[x] < D3E_OV {
         return d3e_par[x];
     }
     return D3E_NONE - 1;
@@ -1002,6 +1033,9 @@ fn d3e_free(x: u64) -> u64 {
     }
     d3e_st[x] = 0;
     d3e_par[x] = D3E_NONE;
+    if d3e_r3pos == x {
+        d3e_r3pos = D3E_NONE;
+    }
     d3e_fs[d3e_fsn] = x;
     d3e_fsn = wadd(d3e_fsn, 1);
     return 0;
@@ -1012,6 +1046,7 @@ fn d3e_free(x: u64) -> u64 {
     d3e_owner(8);
     v3t_cp32(bufaddr(d3e_head), 32, 0, d32, 32, 0);
     d3e_hnum = num;
+    d3e_r3pos = D3E_NONE - 1;
     return 0;
 }
 
@@ -1021,7 +1056,7 @@ fn d3e_free(x: u64) -> u64 {
 // Budget: today's static bound (the parent's lookup in the digest index,
 // a free slot popped and one put, which refuses a digest already pending;
 // it ratchets down).
-@insns(1178)
+@insns(1201)
 @span(d32, 32, parent32, 32) fn d3_block_ws(d32: u64, parent32: u64, off: u64, n: u64) -> u64 {
     d3e_owner_x(9);
     if n > xs_wcap || d3e_lok != 1 || d3e_ishead(d32) == 1 {
@@ -1061,6 +1096,10 @@ fn d3e_free(x: u64) -> u64 {
     d3e_num[x] = d3e_lnum;
     d3e_bn[x] = bn;
     d3e_lok = 0;
+    d3e_r3pos = x;
+    if wadd(off, n) > d3e_rmax {
+        d3e_rmax = wadd(off, n);
+    }
     d3e_n_ws = wadd(d3e_n_ws, 1);
     return 0;
 }
@@ -1193,6 +1232,9 @@ fn d3e_wipes(o: V3Own, off: u64, n: u64) -> u64 {
         i = i + 1;
     }
     d3e_hnum = d3e_num[x];
+    if d3e_r3pos == x {
+        d3e_r3pos = D3E_NONE - 1;
+    }
     d3e_free(x);
     v3t_cp32(bufaddr(d3e_head), 32, 0, d32, 32, 0);
     d3e_n_commit = wadd(d3e_n_commit, 1);

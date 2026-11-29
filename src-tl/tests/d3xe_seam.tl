@@ -5,8 +5,10 @@
 // key is interned once; a block is an xw_begin .. xw_put (value and old
 // value) .. xw_end range, its account groups and slots streamed into r3 in
 // two parts (d3_r3_range, then xc_block for the rest), closed, rooted and
-// registered (d3_block_ws); a fork switch is xc_undo and xc_block of the
-// blocks' ranges; the watermark goes to xs_set_committed.
+// registered (d3_block_ws); a rejected block is the same range streamed,
+// closed and rooted, then undone with xc_undo and never registered; a fork
+// switch is xc_undo and xc_block of the blocks' ranges; the watermark goes
+// to xs_set_committed.
 
 var dz_kid: [u64; 520];            // the driver's key -> xe's kid
 var dz_off: [u64; 40];             // each pending block's ring range
@@ -69,6 +71,28 @@ fn dz_init() -> u64 {
     if x >= DX_MB {
         return pf_halt(DX_E);
     }
+    dz_range(num, w, wb, n, out32);
+    dz_off[x] = dz_roff;
+    dz_n[x] = dz_rn;
+    return d3_block_ws(d32, pd, dz_roff, dz_rn);
+}
+
+// A rejected block: its range streamed, closed and rooted as dz_block's,
+// then undone (xc_undo) without d3_block_ws.
+@span(pd, 32, pr, 32, w, wb, out32, 32) fn dz_reject(num: u64, ph: u64, pd: u64, pr: u64, w: u64, wb: u64, n: u64, out32: u64) -> u64 {
+    dz_range(num, w, wb, n, out32);
+    if xc_undo(xs_own(7), dz_roff, dz_rn) != IF_OK {
+        dx_bad(85, num);
+    }
+    return 0;
+}
+
+var dz_roff: u64;                  // dz_range's ring range
+var dz_rn: u64;
+
+// The n writes (w, wb bytes) as a write-set range, streamed into r3 in two
+// parts, closed and rooted (its root into out32): dz_roff, dz_rn.
+@span(w, wb, out32, 32) fn dz_range(num: u64, w: u64, wb: u64, n: u64, out32: u64) -> u64 {
     let o = xs_own(2);
     let b = xw_begin(o, num);
     if b == 0 {
@@ -105,9 +129,9 @@ fn dz_init() -> u64 {
     xc_block(o, off, cnt);
     let bn = d3_xe_close(num);
     d3_xe_root(bn, out32);
-    dz_off[x] = off;
-    dz_n[x] = cnt;
-    return d3_block_ws(d32, pd, off, cnt);
+    dz_roff = off;
+    dz_rn = cnt;
+    return 0;
 }
 
 fn dz_undo(x: u64) -> u64 {

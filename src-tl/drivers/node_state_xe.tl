@@ -16,7 +16,11 @@
 // rooted, registered; a move to another parent streams every key either
 // side wrote at its value at the new parent (an account a side destroyed
 // rebuilt: d3_r3_rebuild); commits of the head's child and drops of random
-// blocks. Keys are loaded with d3_fill_ahead (xe-owned) and handed back
+// blocks. One new block in six is first rejected: a block on the same
+// parent made, streamed, closed and rooted, then refused (its root did not
+// match, or a transaction was invalid) and undone with xc_undo without
+// ever being registered (no d3_block_ws), before the block taken on that
+// parent is made. Keys are loaded with d3_fill_ahead (xe-owned) and handed back
 // (d3_release) at random once the watermark passed their last committed
 // write and no pending block wrote them, then loaded again, each load
 // checked against the committed state, and some reads through d3_read. In
@@ -25,10 +29,12 @@
 //
 // Lines (alike in both modes): "G <root>" the store's root at open, "E
 // <sum>" a checksum of every key's loaded value, "R <step> <root>" every
-// sealed block, "C <step> <root>" every commit. xe mode only, after every
+// sealed block, "J <step> <root>" every rejected block, "C <step> <root>"
+// every commit. xe mode only, after every
 // commit: the stager's store root must be the head's ("W" fail). The last
 // line: "xe steps= blocks= commits= drops= switches= rebuilds= destroys=
-// releases= refills= reads= fail=N"; exit 1 when N > 0.
+// releases= refills= reads= rejects= rejdel= fail=N" (rejdel: rejected
+// blocks that destroyed an account on a pending parent); exit 1 when N > 0.
 //
 // Checked.
 
@@ -107,12 +113,14 @@ var dx_rels: u64;
 var dx_refills: u64;
 var dx_reads: u64;
 var dx_sum: u64;
-var dx_text: [u8; 192] = "xe steps=| blocks=| commits=| drops=| switches=| rebuilds=| destroys=| releases=| refills=| reads=| fail=|mismatch step=| kind=| key=|";
+var dx_rejects: u64;
+var dx_rejdel: u64;
+var dx_text: [u8; 224] = "xe steps=| blocks=| commits=| drops=| switches=| rebuilds=| destroys=| releases=| refills=| reads=| fail=|mismatch step=| kind=| key=| rejects=| rejdel=|";
 
 fn dx_say(id: u64) -> u64 {
     let seg = 0;
     let i = 0;
-    while i < 192 fuel 192 {
+    while i < 224 fuel 224 {
         let c = dx_text[i];
         if c == 0 {
             break;
@@ -808,6 +816,29 @@ fn dx_tr() -> u64 {
     return flush();
 }
 
+// A rejected block on parent p (r3 there): made in state s (the next
+// block's, made again after), streamed, closed and rooted, then refused
+// and undone (xe mode: xc_undo, never registered; full mode: the open
+// block abandoned): "J <step> <root>".
+fn dx_reject(p: u64, s: u64) -> u64 {
+    dx_copy(s, dx_state(p));
+    let d0 = dx_destroys;
+    dx_make(s, dx_state(p));
+    dx_tr();
+    dx_hold_writes();
+    let r = bufaddr(dx_rr);
+    if p != DX_NONE {
+        dz_reject(dx_step, 0, dx_digp(p), dx_rootp(p), bufaddr(dx_w), DX_WB, dx_wn0, r);
+        if dx_destroys != d0 {
+            dx_rejdel = wadd(dx_rejdel, 1);
+        }
+    } else {
+        dz_reject(dx_step, 1, bufaddr(dx_head_dig), bufaddr(dx_head_root), bufaddr(dx_w), DX_WB, dx_wn0, r);
+    }
+    dx_rejects = wadd(dx_rejects, 1);
+    return dx_line('J', r);
+}
+
 // A new block on parent p (a pending block, or DX_NONE: the head).
 fn dx_block(p: u64) -> u64 {
     let x = dx_lowfree();
@@ -816,6 +847,9 @@ fn dx_block(p: u64) -> u64 {
     }
     dx_move(p);
     let s = wadd(x, 1);
+    if dx_below(6) == 0 {
+        dx_reject(p, s);
+    }
     dx_copy(s, dx_state(p));
     dx_make(s, dx_state(p));
     dx_tr();
@@ -1280,6 +1314,8 @@ fn main() -> u64 {
     dx_saynum(7, dx_rels);
     dx_saynum(8, dx_refills);
     dx_saynum(9, dx_reads);
+    dx_saynum(14, dx_rejects);
+    dx_saynum(15, dx_rejdel);
     dx_saynum(10, dx_fail);
     put(10);
     flush();
