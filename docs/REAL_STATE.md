@@ -297,6 +297,26 @@ disk3 accessors, which keep no handles: xn_rdh leaves none there), tests/insns_m
 and the r3 builder (FULL_R3=1 TL_FULL_R3=1 TL_XE=3 NB_MAXTX=150, CHECK=1 against the full validator's mpt_mem roots):
 all_ok=1 on the mix (14 blocks) and txg (11).
 
+### With xe's intake (TL_XE_SRC=1) at MEM_CAP=24G: admitted records skip prep (2026-11-29)
+
+The same box model and recipe with TL_XE_SRC=1 and MEM_CAP=24G (the scoreboard's cap), no perf attached: base = main
+630a535 (just before this change), treatment = main 219a75d (this change). Runs w1 (treatment, warm-up with perf,
+dropped) t1 b1 t2 b2 t3 b3. Landed tx/s from the node's P lines (blocks of 1,000+ txs, first to last); the split from
+the XP lines over blocks of 5,000+ txs (load.sh's summary is not used: it fails in xe mode).
+
+| run | landed tx/s (P) | build window b | exe | records prep | ring+seen fill | kernel + keys | emit (receipts) | roots (r3 wait) | L CPU / busy | cgroup peak |
+|---|---|---|---|---|---|---|---|---|---|---|
+| base b1 / b2 / b3 | 47,954 / 48,021 / 47,876 | 6.20 / 6.19 / 6.34 | 5.46 / 5.46 / 5.60 | 0.58 / 0.58 / 0.59 | 0.65 / 0.64 / 0.65 | 0.30-0.31 | 0.80 / 0.78 / 0.81 (0.26-0.27) | 3.06-3.17 (2.41-2.53) | 8.17 / 8.16 / 8.15 us, 39% | 23.69-23.77 GB |
+| **treatment t1 / t2 / t3** | **49,424 / 49,667 / 49,101** | **5.70 / 5.52 / 5.49** | **4.96 / 4.78 / 4.76** | **0.135 / 0.131 / 0.134** | **0.57 / 0.58 / 0.58** | **0.24** | **0.72 / 0.69 / 0.67** (0.26-0.28) | 3.07-3.22 (2.43-2.56) | **7.46 / 7.44 / 7.47 us**, 37% | 23.87-23.96 GB |
+
+(us per landed tx; no OOM in any run.) Medians: records prep 0.58 -> 0.13 (left: xi's index lookups, xi_get), the
+fill 0.65 -> 0.58, keys 0.30 -> 0.24, emit 0.80 -> 0.69 (0.53 -> 0.42 without receipts), the exec window 5.46 ->
+4.78 (-12%), the build window 6.20 -> 5.52, L's CPU 8.16 -> **7.46 us/tx** (-0.70, -8.6%), landed tx/s 47,954 ->
+49,424 (+3%). With no mempool process there are no copy-on-write faults in emit (x3_put_nonce 2.9% of L's samples in
+w1, against ~10% with the v0 feed), which is why emit is 0.69 here and 1.19 there. The roots (3.1 us/tx, r3's wait
+2.4-2.5) are now L's largest exec item at this cap. The handles cost 48 MB (peak +0.1-0.2 GB with the extra landed
+blocks).
+
 ## xe leader: the block store's writes on a forked writer (TL_BS_W=1) (2026-11-29)
 
 m4-metal-large FRA (EPYC 9254), scripts/engine/xe_box.sh run as in the section below (load.sh txgen tip20 at
