@@ -13,6 +13,32 @@ fn sr3_rebase() -> u64 {
     return 0;
 }
 
+// The deferred root's halves (state_r3.tl's API): the root at once, kept
+// for the latest ticket.
+var sr3_prt: [u8; 32];
+var sr3_seq: u64;
+
+fn sr3_post() -> u64 {
+    if state_root(bufaddr(sr3_prt)) != IF_OK {
+        return 0;
+    }
+    sr3_seq = wadd(sr3_seq, 1);
+    return sr3_seq;
+}
+
+@span(out32, 32) fn sr3_take(t: u64, out32: u64) -> u64 {
+    if t == 0 || t != sr3_seq {
+        exit(74);
+    }
+    st_cp32(out32, bufaddr(sr3_prt));
+    return 0;
+}
+
+// Nothing is ever posted.
+@total fn sr3_wait() -> u64 {
+    return 0;
+}
+
 @total fn sr3_here() -> u64 {
     return 1;
 }

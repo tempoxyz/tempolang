@@ -325,7 +325,7 @@ case (106-109 the fee part, 110-115 the call's configs and flags, 116-118
 TIP-1060 credits and overflow, 119 gas); 80 after a gas cut (back to the
 queue); 90 after the segment ended (TL_XE3_ARRIVAL=1).
 
-## The state root off the leader (deferred root): not built yet
+## The state root off the leader (deferred root): the store's half built
 
 What still waits on r3 is the leader itself: xg_propose executes a block and seals it in one call, and the seal
 needs the block's state root (the header holds it, the digest covers the header, and the candidate, the overlay,
@@ -335,10 +335,11 @@ shorten the wait (docs/REAL_STATE.md "the root wait"); taking it off the leader 
 r3 roots N, and N is sealed and returned once its root arrives. No consensus change for a lone validator, which is
 the only one xe's pipeline proposes for; what it takes:
 
-- Store: state_r3.tl split into a post (the root's stream and r3_close(N), no wait) and a take (r3_root(N)), with
-  every other root (sr3_mm_cur's catch-up for proofs and images, sr3_cap's restart, a root of another position)
-  taking a posted one first, and a dropped block's posted root still read in order and discarded (a rewind only
-  marks records dirty, so r3 needs no undo); over it the pipeline's store interface (pp_st_defer, pp_st_ready,
+- Store (built): store/state_r3.tl's sr3_post (the root's stream and r3_close(N), no wait; a ticket) and
+  sr3_take(ticket, out32) (r3_root(N)), with every other root (state_root, sr3_mm_cur's catch-up for proofs and
+  images, sr3_cap's restart, loads) reading a posted one first, and a dropped block's posted root read and discarded
+  or left (a rewind only marks records dirty, so r3 needs no undo); its API note heads the file, docs/engine/r3.md
+  "Deferred root" has the rest. Not yet: over it the pipeline's store interface (pp_st_defer, pp_st_ready,
   pp_st_attach, pp_st_drop) for the in-memory node with r3, whose only implementation today is the test fake
   node/pipe_st_full.tl (it roots at once).
 - xe_pipe.tl: xg_propose split as pp_propose is: the pending block parked as posted; a call executes the next

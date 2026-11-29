@@ -14,7 +14,14 @@
 //     commits one (finality), checking the committed root. At the end every
 //     overlay is dropped and the root must be the last committed root.
 // Args after the input: steps (default 2000), seed, canary (sf_canary),
-// full-root period (default 16; 0 never).
+// full-root period (default 16; 0 never), defer (1: the deferred root,
+// store/state_r3.tl sr3_post / sr3_take: every sealed block's root is
+// posted, written past (more writes, mid-block r3 streams) and taken, each
+// against state_root_full at the post; aborted blocks stream mid-block and
+// are positioned on again before their parent's root; then a pipeline of
+// stacked blocks, each one's writes before the previous one's take, with
+// drops of posted blocks, commits and tries catch-ups (sr3_mm_cur): roots
+// against state_root_full; run with TL_FULL_R3=1).
 // Prints one summary line with timings; exit 0 iff no mismatch.
 
 const IF_OK = 0;
@@ -50,6 +57,11 @@ const D_NADDR = 256;
 var d_words: [u8; 250] = "state_full genesis_accounts=| genesis_slots=| genesis_root=| load_us=| root_us=|state_full overlays steps=| sealed=| aborted=| dropped=| committed=| switches=| records=| applied=| checks=| mismatches=| canary=| us=| open_commit_us=| seal_us=|";
 var d_cps: [u64; 4];
 var d_full: u64;          // state_root_full every d_full checked steps (0: never)
+var d_defer: u64;         // 1: the deferred root's checks
+var d_posts: u64;         // roots posted and taken (d_defer)
+var d_early: u64;         // mid-block r3 streams (d_defer)
+var d_drops: u64;         // posted blocks dropped (d_defer)
+var d_dw: [u8; 160] = "state_full defer posts=| early=| drops=| tries=| r3_posted=| r3_roots=| r3_caps=| r3_starts=|";
 
 @total fn d_rand() -> u64 {
     let x = d_rng;
@@ -194,6 +206,10 @@ fn d_block(step: u64) -> u64 {
                 state_revert(d_cps[depth]);
             }
         }
+        if d_defer == 1 && d_rand() % 6 == 0 {
+            // what is written so far to r3 mid-block (xe's chunks)
+            d_early = wadd(d_early, sr3_early());
+        }
         d_writes = wadd(d_writes, 1);
         o = o + 1;
     }
@@ -255,6 +271,7 @@ fn main() -> u64 {
     d_rng = 0x9E3779B97F4A7C15 ^ d_arg_num(2, 1);
     sf_canary = d_arg_num(3, 0);
     d_full = d_arg_num(4, 16);
+    d_defer = d_arg_num(5, 0);
     prestate_reset();
     let t0 = d_now_us();
     let ga = 0;
@@ -329,6 +346,14 @@ fn main() -> u64 {
                 if d_rand() % 8 == 0 {
                     d_drop_open();
                     d_aborted = wadd(d_aborted, 1);
+                    if d_defer == 1 {
+                        // positioned on the parent again before its root:
+                        // the undo of what went to r3 mid-block must stay
+                        // marked (node/state_full.tl sf_tat, sf_tclean)
+                        if ovl_open(d_parent_dig(p)) != IF_OK {
+                            d_fail('O', s);
+                        }
+                    }
                     d_check(d_parent_root(p), 'A', s);
                 } else {
                     let slot = 0;
@@ -345,7 +370,11 @@ fn main() -> u64 {
                     d_word(dg, 32);
                     store64(dg, s);
                     store64(dg + 8, 0x5EA1);
-                    state_root(d_ov_root(slot));
+                    if d_defer == 1 {
+                        d_deferred(d_ov_root(slot), s);
+                    } else {
+                        state_root(d_ov_root(slot));
+                    }
                     let tb = d_now_us();
                     if ovl_seal(dg) != IF_OK {
                         d_fail('S', s);
@@ -461,6 +490,13 @@ fn main() -> u64 {
         }
         round = round + 1;
     }
+    // the deferred root's pipeline (before the big block's 32768 slots,
+    // which would make every state_root_full slow)
+    let tries = 0;
+    if d_defer == 1 {
+        tries = d_pipe(steps);
+        ovl_home();
+    }
     // one block past tl-store's old journal cap (524288 records, which
     // blocks of a few thousand transactions reached on a devnet at 400
     // tx/s): 1048576 writes over 8 accounts' 4096 slots, sealed as an
@@ -538,9 +574,166 @@ fn main() -> u64 {
     put_w(18);
     put_num(d_seal_us);
     put('\n');
+    if d_defer == 1 {
+        d_pw(0);
+        put_num(d_posts);
+        d_pw(1);
+        put_num(d_early);
+        d_pw(2);
+        put_num(d_drops);
+        d_pw(3);
+        put_num(tries);
+        d_pw(4);
+        put_num(sr3_stat(13));
+        d_pw(5);
+        put_num(sr3_stat(0));
+        d_pw(6);
+        put_num(sr3_stat(11));
+        d_pw(7);
+        put_num(sr3_stat(8));
+        put('\n');
+    }
     flush();
     if d_bad > 0 {
         exit(1);
+    }
+    return 0;
+}
+
+// The sealed block's root through the deferred root (d_defer): posted,
+// then more writes (block N + 1's, before N's take; mid-block streams among
+// them), then taken: it must be state_root_full's at the post. The root
+// after the writes into out32, against state_root_full too.
+@span(out32, 32) fn d_deferred(out32: u64, step: u64) -> u64 {
+    let e = bufaddr(d_tmp) + 192;
+    let r = bufaddr(d_tmp) + 224;
+    state_root_full(e);
+    let t = sr3_post();
+    d_posts = wadd(d_posts, 1);
+    d_block(step);
+    sr3_take(t, r);
+    if st_eq(r, e, 32) == 0 {
+        d_fail('T', step);
+    }
+    state_root(out32);
+    state_root_full(e);
+    if st_eq(out32, e, 32) == 0 {
+        d_fail('N', step);
+    }
+    return 0;
+}
+
+// The pipeline's shape over stacked blocks (d_defer): each block's root
+// posted at its end and taken after the next block's first writes; at
+// random a parent check (state_root reads the posted root first), every
+// pending block dropped (posted ones among them: the take, now or never,
+// still gives the dropped block's root; the head's root after), the
+// pending blocks committed, or the tries caught up (sr3_mm_cur, which
+// reads the posted root and checks the tries' root against r3's). Every
+// root against state_root_full. Returns the catch-ups.
+const D_PIPE = 300;
+fn d_pipe(steps: u64) -> u64 {
+    let n = steps;
+    if n > D_PIPE {
+        n = D_PIPE;
+    }
+    let e = rt_alloc(32);
+    let r = rt_alloc(32);
+    let tk = 0;
+    let open = 0;
+    let tries = 0;
+    let b = 0;
+    while b < n fuel D_PIPE {
+        let num = wadd(steps, 8 + b);
+        let pr = 0;
+        if tk != 0 && d_rand() % 4 == 0 {
+            pr = e;
+        } else if open == 0 && d_rand() % 2 == 0 {
+            pr = bufaddr(d_head_root);
+        }
+        if state_begin_block(num, pr) != IF_OK {
+            d_fail('b', b);
+        }
+        open = 1;
+        d_block(num);
+        if tk != 0 {
+            sr3_take(tk, r);
+            if st_eq(r, e, 32) == 0 {
+                d_fail('T', b);
+            }
+            if d_rand() % 4 == 0 {
+                // taken again later: the same root
+                d_block(num);
+                sr3_take(tk, r);
+                if st_eq(r, e, 32) == 0 {
+                    d_fail('t', b);
+                }
+            }
+        }
+        d_block(num);
+        state_root_full(e);
+        tk = sr3_post();
+        d_posts = wadd(d_posts, 1);
+        let k = d_rand() % 8;
+        if k == 0 {
+            state_abort();
+            open = 0;
+            d_drops = wadd(d_drops, 1);
+            if d_rand() % 2 == 0 {
+                sr3_take(tk, r);
+                if st_eq(r, e, 32) == 0 {
+                    d_fail('X', b);
+                }
+            }
+            tk = 0;
+            d_check(bufaddr(d_head_root), 'U', 0);
+        } else if k == 1 {
+            if d_rand() % 2 == 0 {
+                state_commit();
+                sr3_take(tk, r);
+            } else {
+                sr3_take(tk, r);
+                state_commit();
+            }
+            if st_eq(r, e, 32) == 0 {
+                d_fail('Y', b);
+            }
+            tk = 0;
+            open = 0;
+            st_cp32(bufaddr(d_head_root), e);
+            d_check(bufaddr(d_head_root), 'c', 0);
+        } else if k == 2 && b % 3 == 0 {
+            sr3_mm_cur();
+            tries = wadd(tries, 1);
+        }
+        b = b + 1;
+    }
+    if open == 1 {
+        state_root_full(bufaddr(d_head_root));
+        state_commit();
+    }
+    if tk != 0 {
+        sr3_take(tk, r);
+        if st_eq(r, bufaddr(d_head_root), 32) == 0 {
+            d_fail('Y', 0);
+        }
+    }
+    d_check(bufaddr(d_head_root), 'p', 0);
+    return tries;
+}
+
+// Word k of d_dw ('|' separated).
+fn d_pw(k: u64) -> u64 {
+    let i = 0;
+    while k > 0 && i < 160 fuel 4096 {
+        if d_dw[i] == '|' {
+            k = k - 1;
+        }
+        i = i + 1;
+    }
+    while i < 160 && d_dw[i] != '|' fuel 4096 {
+        put(d_dw[i]);
+        i = i + 1;
     }
     return 0;
 }

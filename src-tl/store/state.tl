@@ -140,7 +140,7 @@ var st_rootb: [u8; 32];
 var st_nibb: [u8; 64];
 var st_erb: [u8; 32];    // mpt_eroot, the empty trie's root
 var st_atrie: u64;    // account trie root node
-var st_root_ok: u64;
+var st_root_ok: u64;  // 1: st_rootb is the tables' root; 2: r3's posted root will be (store/state_r3.tl sr3_post: nothing changed since); 0: neither
 var st_tgen: u64;     // bumped whenever the tries change (node/state_full.tl sf_tpos)
 // 1: state_root's root comes from the r3 engine (store/state_r3.tl
 // sr3_root, TL_FULL_R3): the dirty records are streamed to its workers
@@ -2016,7 +2016,7 @@ fn state_cow_own() -> u64 { st_x_on(); return mm_cow_mark(); }
     if st_ready == 0 {
         return IF_UNAVAILABLE;
     }
-    if st_root_ok == 0 {
+    if st_root_ok != 1 {
         if st_r3 == 1 {
             sr3_root();
         } else {
@@ -3162,6 +3162,11 @@ fn st_tab_reset() -> u64 {
 
 // Loading done: block number; memory mode rebuilds every trie.
 fn st_load_done(number: u64) -> u64 {
+    // r3's posted root read before the rebuild rewrites the tries its
+    // workers read (store/state_r3.tl)
+    if st_r3 == 1 {
+        sr3_wait();
+    }
     st_number = number;
     st_jn = 0;
     st_jep = wadd(st_jep, 1);
@@ -3256,7 +3261,7 @@ const ST_IMG_B = 512;     // 8 * ST_IMG_W
     if st_ready == 0 || st_fix == 0 || st_in_block != 0 || st_sfd != 0 {
         return 0;
     }
-    if st_jn != 0 || st_dan != 0 || st_dsn != 0 || st_root_ok == 0 {
+    if st_jn != 0 || st_dan != 0 || st_dsn != 0 || st_root_ok != 1 {
         return 0;
     }
     return 1;

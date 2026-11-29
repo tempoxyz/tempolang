@@ -11,6 +11,20 @@
 #     Canaries 1 (a sealed overlay loses a record) and 2 (a drop leaves
 #     the dropped writes applied) must each be caught as a mismatch (an M line; the run may then trap
 #     on the corrupted state).
+#     The deferred root (store/state_r3.tl sr3_post / sr3_take), the same
+#     driver's defer mode with TL_FULL_R3=1 at 2 and 4 workers, inline, with
+#     TL_FULL_R3_MAXMB=1 (restarts for the memory cap) and with r3 off
+#     (presto; moderato at 2 workers, 100 steps): each
+#     sealed block's root posted, written past and taken, the aborted
+#     blocks' mid-block streams, and a pipeline of stacked blocks, each one's
+#     writes before the previous one's take, with dropped posted blocks,
+#     commits and tries catch-ups; every root against state_root_full, 0
+#     mismatches. Canaries 3 (a take that returns the previous root), 4 (an
+#     undo of records r3 took mid-block whose marks a reposition drops: no
+#     st_tgen bump in sr3_early) and 5 (a take that passes N's root off as
+#     the tables' after N + 1's writes) are mutants of store/state_r3.tl
+#     that must each be caught on presto (an M line, or exit 76: the
+#     tries' root differs from r3's).
 #     drivers/node_state_cc_full.tl: TIP-1108 config commitments in the
 #     account leaves (roots against alloy-trie's, incremental and
 #     state_root_full), the journal and overlay switches.
@@ -58,7 +72,36 @@ for v in presto_genesis moderato_genesis; do
     "$OUT/sf" 500 1 $c 50 < "$OUT/$v.txt" > "$OUT/clog" || true
     if grep -q "^M " "$OUT/clog"; then echo "$v: canary $c caught"; else echo "$v: canary $c NOT caught"; fail=1; fi
   done
+  # the deferred root (moderato's 17,091 genesis slots make each
+  # state_root_full ~15 ms: 100 steps and one setting there)
+  cfgs='TL_FULL_R3=1|TL_FULL_R3=1 TL_FULL_R3_W=4|TL_FULL_R3=1 TL_FULL_R3_W=0|TL_FULL_R3=1 TL_FULL_R3_MAXMB=1|TL_FULL_R3=0'
+  n=500
+  if [ $v = moderato_genesis ]; then cfgs='TL_FULL_R3=1'; n=100; fi
+  oifs=$IFS; IFS='|'
+  for cfg in $cfgs; do
+    IFS=$oifs
+    if env $cfg "$OUT/sf" $n 2 0 50 1 < "$OUT/$v.txt" > "$OUT/dlog"; then :; else fail=1; echo "$v defer $cfg: exit $?"; fi
+    grep '^state_full defer' "$OUT/dlog" | sed "s|^|$v $cfg: |"
+    grep -q 'mismatches=0 ' "$OUT/dlog" || { echo "$v defer $cfg: mismatches"; fail=1; }
+    case $cfg in TL_FULL_R3=1*) grep -q 'r3_posted=[1-9]' "$OUT/dlog" || { echo "$v defer $cfg: no root posted"; fail=1; } ;; esac
+  done
 done
+# the deferred root's canaries: mutants of store/state_r3.tl
+SR3="$T/state_r3.tl"
+mutant() {
+  perl -0pe "$2" "$SR3" > "$OUT/m$1/state_r3.tl"
+  if cmp -s "$SR3" "$OUT/m$1/state_r3.tl"; then echo "canary $1: mutant not applied"; fail=1; return; fi
+  MSF=$(echo " $SF " | sed "s| $SR3 | $OUT/m$1/state_r3.tl |")
+  "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $MSF \
+    $S/node/state_full.tl $S/node/state_api.tl $S/sys.tl $S/drivers/node_state_full.tl -o "$OUT/m$1/sf" > /dev/null || { echo "canary $1: build failed"; fail=1; return; }
+  rc=0
+  TL_FULL_R3=1 "$OUT/m$1/sf" 500 2 0 50 1 < "$OUT/presto_genesis.txt" > "$OUT/m$1/log" 2>&1 || rc=$?
+  if grep -q "^M " "$OUT/m$1/log" || [ $rc = 76 ]; then echo "presto_genesis: canary $1 caught"; else echo "presto_genesis: canary $1 NOT caught"; fail=1; fi
+}
+mkdir -p "$OUT/m3" "$OUT/m4" "$OUT/m5"
+mutant 3 's/(return sr3_fail\(R3_E_SEQ\);\n    \}\n)    if sr3_wait\(\) == 1 \{\n        sr3_cap\(\);\n    \}\n/$1/'
+mutant 4 's/(    sr3_stream1\(1\);\n(    \/\/[^\n]*\n)*)    st_tgen = wadd\(st_tgen, 1\);\n/$1/'
+mutant 5 's/    if st_root_ok == 2 \{\n        st_cp32\(bufaddr\(st_rootb\)/    if st_root_ok != 1 {\n        st_cp32(bufaddr(st_rootb)/'
 HEAD="$S/rt.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 "$TLC" build0 $HEAD $CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl \

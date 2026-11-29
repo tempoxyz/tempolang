@@ -63,7 +63,36 @@
 // resident nodes, MiB in all, that restart them: sr3_cap; default 8192, 0
 // never).
 // Exits: 74 an r3 call failed (a worker died or halted, or an inline
-// engine's rebase), 76 the catch-up's mpt_mem root differs from r3's.
+// engine's rebase) or sr3_take was given a stale ticket, 76 the catch-up's
+// mpt_mem root differs from r3's.
+//
+// The deferred root (API; docs/engine/r3.md "Deferred root"): state_root in
+// two halves, so block N + 1 executes while r3's workers root N.
+//   t = sr3_post()      N's root posted: the dirty records streamed and
+//                       r3_close(N), no wait; a ticket (0: no state). With
+//                       r3 off or not started, or nothing changed since the
+//                       last root, it roots at once (the take then returns
+//                       at once). Over the memory cap (TL_FULL_R3_MAXMB) it
+//                       waits for the root and restarts the workers (sr3_cap).
+//   sr3_take(t, out32)  waits for that root and copies it to out32; again
+//                       as often as wanted while t is the latest ticket. An
+//                       older ticket halts (exit 74): the next sr3_post
+//                       invalidates it.
+//   state_root          is sr3_post + sr3_take; it keeps the ticket's root.
+// Between the two anything may run: block N + 1's writes, checkpoints and
+// reverts, sr3_early (xe's chunks, x3_r3_tick: r3 takes N + 1's writes
+// after close N), an abort or overlay switch that undoes N's writes (the
+// undo marks the records, so the next root streams their old values and r3
+// ends at what the tables hold), and any path that needs a root or the
+// tries: state_root (st_begin_one's parent check), sr3_mm_cur (proofs,
+// images), sr3_cap, loads (st_load_done, st_img_take, sr3_rebase). Those
+// read the posted root first (sr3_wait; the ticket keeps it), then root the
+// tables as they stand. At most one root is posted: sr3_post reads the
+// previous one first. A dropped block's ticket may be taken (its root is
+// then discarded by the caller) or left: the next root reads it anyway.
+// After the post st_root_ok is 2 (state.tl) while nothing changed: the
+// posted root, once read, is the tables' root (st_rootb). A write after the
+// post sets it to 0, so the take never passes N's root off as N + 1's.
 
 const SR3_ENVB = 65536;
 const SR3_MAPB = 4194304;          // /proc/self/maps bytes read (sr3_scan)
@@ -121,6 +150,12 @@ var sr3_n_start: u64;              // r3 starts
 var sr3_ns_stream: u64;            // streaming, ns
 var sr3_ns_wait: u64;              // the wait for the root after the close, ns
 var sr3_n_early: u64;              // mid-block streams (sr3_early)
+var sr3_n_post: u64;               // roots posted (sr3_post) and read later
+// the posted root (sr3_post, sr3_take)
+var sr3_pst: u64;                  // 0 none, 1 posted (r3_close(sr3_pbn), not read yet), 2 read (sr3_prt)
+var sr3_pbn: u64;                  // its close
+var sr3_seq: u64;                  // the latest ticket
+var sr3_prt: [u8; 32];             // its root, once read
 
 // The file at the NUL-terminated path read into p[0..n): the bytes read,
 // 0 when it cannot be opened or read (node/state_full.tl's sf_sys_open and
@@ -280,7 +315,7 @@ fn sr3_here() -> u64 {
 // sr3_fork_skip when it is one the workers never read, and sr3_shok
 // cleared when it lies over the shared pool's range but is not shared
 // (sr3_scan).
-fn sr3_take(a: u64, b: u64, rw: u64, sh: u64) -> u64 {
+fn sr3_keep(a: u64, b: u64, rw: u64, sh: u64) -> u64 {
     if sh == 0 && sr3_shend > mm_pool && sr3_over(a, b, mm_pool, wsub(sr3_shend, mm_pool)) == 1 {
         sr3_shok = 0;
     }
@@ -331,7 +366,7 @@ fn sr3_scan() -> u64 {
     while i < n && i < SR3_MAPB fuel SR3_MAPB {
         let c = sr3_maps[i];
         if c == 10 {
-            sr3_take(a, b, rw, sh);
+            sr3_keep(a, b, rw, sh);
             st = 0;
             a = 0;
             b = 0;
@@ -562,6 +597,7 @@ fn sr3_stop() -> u64 {
     if sr3_up == 0 {
         return 0;
     }
+    sr3_wait();
     r3_stop(r3_prod(SR3_P_STOP));
     sr3_up = 0;
     return 0;
@@ -597,6 +633,7 @@ fn sr3_pclear() -> u64 {
 // A load replaced the tables (state.tl st_load_done, st_img_take): the
 // tries hold them, r3 does not. It stops; a later root starts it again.
 fn sr3_rebase() -> u64 {
+    sr3_wait();
     sr3_pclear();
     if sr3_up == 0 {
         return 0;
@@ -722,13 +759,99 @@ fn sr3_early() -> u64 {
     }
     let t0 = r3s_now();
     sr3_stream1(1);
+    // r3's tries moved: node/state_full.tl's sf_tclean must not drop the
+    // marks of an undo of these records (an aborted block) as unchanged
+    st_tgen = wadd(st_tgen, 1);
     sr3_ns_stream = wadd(sr3_ns_stream, wsub(r3s_now(), t0));
     sr3_n_early = wadd(sr3_n_early, 1);
     return 1;
 }
 
-// state_root with st_r3 1 and st_root_ok 0: the root into st_rootb.
+// The root's stream and r3_close of the next block number, which it
+// returns (no wait): the dirty records to r3, their marks dropped.
+fn sr3_close1() -> u64 {
+    let t0 = r3s_now();
+    sr3_stream();
+    st_tgen = wadd(st_tgen, 1);
+    let bn = sr3_bn;
+    r3_close(r3_prod(SR3_P_CLOSE), bn);
+    sr3_bn = wadd(bn, 1);
+    sr3_ns_stream = wadd(sr3_ns_stream, wsub(r3s_now(), t0));
+    return bn;
+}
+
+// The posted root read (r3_root), when one is posted: into sr3_prt, and
+// with nothing changed since its post (st_root_ok 2) it is the tables' root
+// (st_rootb, st_root_ok 1). 1 then (the caller's sr3_cap may follow), else 0.
+fn sr3_wait() -> u64 {
+    if sr3_pst != 1 {
+        return 0;
+    }
+    let t1 = r3s_now();
+    let e = r3_root(sr3_pbn, bufaddr(sr3_prt));
+    if e != 0 {
+        return sr3_fail(e);
+    }
+    sr3_pst = 2;
+    sr3_ns_wait = wadd(sr3_ns_wait, wsub(r3s_now(), t1));
+    sr3_n_roots = wadd(sr3_n_roots, 1);
+    if st_root_ok == 2 {
+        st_cp32(bufaddr(st_rootb), bufaddr(sr3_prt));
+        st_root_ok = 1;
+        return 1;
+    }
+    return 0;
+}
+
+// The first half of state_root (the API above): N's root posted, a ticket.
+fn sr3_post() -> u64 {
+    if st_ready == 0 {
+        return 0;
+    }
+    if sr3_wait() == 1 {
+        sr3_cap();
+    }
+    sr3_seq = wadd(sr3_seq, 1);
+    if st_r3 == 1 && sr3_up == 1 && st_root_ok != 1 {
+        sr3_pbn = sr3_close1();
+        sr3_pst = 1;
+        st_root_ok = 2;
+        sr3_n_post = wadd(sr3_n_post, 1);
+        if sr3_capd() == 1 && sr3_wait() == 1 {
+            // the restart needs this root: read now
+            sr3_cap();
+        }
+        return sr3_seq;
+    }
+    // r3 off or not started (a start roots through the tries), or nothing
+    // changed since the last root: the root now
+    state_root(bufaddr(sr3_prt));
+    sr3_pst = 2;
+    return sr3_seq;
+}
+
+// The second half: ticket t's root (sr3_post's latest) into out32, waited
+// for when it is still being computed. 0; halts (74) on any other ticket.
+@span(out32, 32) fn sr3_take(t: u64, out32: u64) -> u64 {
+    if t == 0 || t != sr3_seq || sr3_pst == 0 {
+        return sr3_fail(R3_E_SEQ);
+    }
+    if sr3_wait() == 1 {
+        sr3_cap();
+    }
+    st_cp32(out32, bufaddr(sr3_prt));
+    return 0;
+}
+
+// state_root with st_r3 1 and st_root_ok not 1: a posted root read first,
+// then the tables' root into st_rootb.
 fn sr3_root() -> u64 {
+    if sr3_wait() == 1 {
+        sr3_cap();
+    }
+    if st_root_ok == 1 && st_dan == 0 && st_dsn == 0 {
+        return 0;
+    }
     if sr3_up == 0 {
         if sr3_shend > mm_pool && r3s_getpid() != sr3_pid {
             // forked over the shared pool: its inserts would be the node's
@@ -742,18 +865,12 @@ fn sr3_root() -> u64 {
         }
         return 0;
     }
-    let t0 = r3s_now();
-    sr3_stream();
-    st_tgen = wadd(st_tgen, 1);
-    let bn = sr3_bn;
-    r3_close(r3_prod(SR3_P_CLOSE), bn);
-    sr3_bn = wadd(bn, 1);
+    let bn = sr3_close1();
     let t1 = r3s_now();
     let e = r3_root(bn, bufaddr(st_rootb));
     if e != 0 {
         return sr3_fail(e);
     }
-    sr3_ns_stream = wadd(sr3_ns_stream, wsub(t1, t0));
     sr3_ns_wait = wadd(sr3_ns_wait, wsub(r3s_now(), t1));
     sr3_n_roots = wadd(sr3_n_roots, 1);
     st_root_ok = 1;
@@ -768,16 +885,7 @@ fn sr3_root() -> u64 {
 // (sr3_mm_cur: the catch-up, which costs this thread what mpt_mem's roots
 // of those records would have), so their memory stays bounded. Not inline.
 fn sr3_cap() -> u64 {
-    if sr3_maxu == 0 || sr3_inl == 1 || sr3_up == 0 {
-        return 0;
-    }
-    let u = 0;
-    let w = 0;
-    while w < r3_r && w < R3_WMAX fuel 16 {
-        u = wadd(u, r3_wstat(w, 7));
-        w = w + 1;
-    }
-    if u <= sr3_maxu {
+    if sr3_capd() == 0 {
         return 0;
     }
     sr3_n_cap = wadd(sr3_n_cap, 1);
@@ -790,6 +898,24 @@ fn sr3_cap() -> u64 {
         sr3_go();
     }
     return 0;
+}
+
+// 1 when r3's workers hold more than sr3_maxu units (as of their last
+// close): sr3_cap restarts them.
+fn sr3_capd() -> u64 {
+    if sr3_maxu == 0 || sr3_inl == 1 || sr3_up == 0 {
+        return 0;
+    }
+    let u = 0;
+    let w = 0;
+    while w < r3_r && w < R3_WMAX fuel 16 {
+        u = wadd(u, r3_wstat(w, 7));
+        w = w + 1;
+    }
+    if u <= sr3_maxu {
+        return 0;
+    }
+    return 1;
 }
 
 // Account record a listed for the catch-up's accounts (sr3_catchup: a
@@ -868,8 +994,9 @@ fn sr3_mm_cur() -> u64 {
     if st_r3 == 0 || sr3_up == 0 || st_ready == 0 {
         return 0;
     }
-    if st_root_ok == 0 || st_dan != 0 || st_dsn != 0 {
-        // not right after a root: root first (every mark gone)
+    if st_root_ok != 1 || st_dan != 0 || st_dsn != 0 {
+        // not right after a root (or one is posted): root first (every
+        // mark gone)
         sr3_root();
     }
     return sr3_mm_root();
@@ -924,7 +1051,8 @@ fn sr3_mm_root() -> u64 {
 // streamed, 4 streaming us, 5 root wait us, 6 catch-ups, 7 rebuilds,
 // 8 starts, 9 1 while r3 runs, 10 mappings the last start left out of the
 // workers (sr3_fork_skip), 11 restarts for the memory cap (sr3_cap), 12
-// bytes copied into the shared pool (sr3_share).
+// bytes copied into the shared pool (sr3_share), 13 roots posted and read
+// later (sr3_post).
 @total fn sr3_stat(k: u64) -> u64 {
     if k == 0 { return sr3_n_roots; }
     if k == 1 { return sr3_n_acct; }
@@ -939,5 +1067,6 @@ fn sr3_mm_root() -> u64 {
     if k == 10 { return sr3_n_skip; }
     if k == 11 { return sr3_n_cap; }
     if k == 12 { return sr3_n_share; }
+    if k == 13 { return sr3_n_post; }
     return 0;
 }
