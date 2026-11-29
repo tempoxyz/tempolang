@@ -277,6 +277,11 @@ fn xe_init() -> u64 {
     if xe_mode == 0 {
         return 0;
     }
+    // xe runs only in the plain build branch (node/import.tl imp_execute1's
+    // xok): no TL_PAR workers. The validator defaults them to a quarter of
+    // its CPUs (val_glue vg_par_default), so xe mode drops that default; an
+    // explicit TL_PAR= in the environment still wins, and turns xe off.
+    imp_px_dflt = 0;
     xi_init();
     let s = xe_sbm();
     hd_zero(s, XE_SB);
@@ -321,6 +326,7 @@ fn xe_init() -> u64 {
 // the forks whose rules src-tl/xe/xe_kern.tl states (T14's configurable
 // accounts change the intrinsic gas and the sender checks).
 @span(env, BE_SIZE) fn xe_block_begin(t0: u64, n: u64, env: u64, ok: u64) -> u64 {
+    xe_init();                       // the node calls no xe_init of its own: TL_XE is read here on first use
     xe_act = 0;
     xe_in = 0;
     xe_wrote = 0;
