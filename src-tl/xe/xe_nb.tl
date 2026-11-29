@@ -781,7 +781,18 @@ fn xe_detect(k: u64) -> u64 {
         if cd == XE_U64 {
             return 0;
         }
-        if (cd & 1) != 0 || (cd >> 1) == 0 {
+        // code: the generic path's. An account with no record at all (a
+        // holder whose balances are only TIP-20 storage, as txgen's senders
+        // and recipients drawn from the bloat dump) is xe's: an expiring
+        // nonce 0x76 transaction bumps no account nonce and charges no
+        // NewAccountCost (handler.tl hd_aa: HD_EXP_GAS; NewAccountCost only
+        // for nonce key 0 or a CREATE), the fee and the transfer touch only
+        // the tokens' storage, and touching an account with no record writes
+        // none. An existing account with nonce 0 and no code (empty) stays
+        // the generic path's (EIP-161's touched-empty rules).
+        if (cd & 1) != 0 {
+            fl = XF_SLOW;
+        } else if (cd >> 1) == 0 && xn_exists(r + 12) == 1 {
             fl = XF_SLOW;
         }
         let v = mem_sl(s, XE_SB, XB_V, 32);

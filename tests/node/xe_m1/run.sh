@@ -29,6 +29,10 @@
 #   t15   memx's input on a genesis with T14 and T15 at time 0 (val_full's
 #         genesis, t14Time and t15Time set to 0: the scoreboard devnet's
 #         forks), so xe runs T15's rules (xe_pass=0)
+#   noacct txg's input with its senders and recipients holding only their
+#         balance slots, no account record (drivers/node_build.tl
+#         TL_NB_NOACCT=1, as txgen's bloat-dump holders on the scoreboard
+#         devnet): every transaction xe's (xe_pass=0)
 #   evm   mix's input on a ring of 4,000 such slots (its pointer 2,000
 #         before the wrap: the mix's 3,500 or so expiring transactions,
 #         generic and xe's, wrap it)
@@ -60,8 +64,8 @@ fail=0
 f() { echo "xe_m1: $*"; fail=1; }
 kv() { echo "$2" | tr ' ' '\n' | sed -n "s/^$1=//p" | head -1; }
 gzip -dc tests/node/val_full/genesis.json.gz | jq '.config.t14Time = 0 | .config.t15Time = 0' > "$W/genesis-t15.json"
-for inp in ${ONLY:-txg exp mix memo memx t15 evt evf evm}; do
-  txg=0; zmix=; ring=0; live=0; bms=500; gen=tests/node/val_full/genesis.json.gz
+for inp in ${ONLY:-txg exp mix memo memx t15 noacct evt evf evm}; do
+  txg=0; zmix=; ring=0; live=0; bms=500; noacct=0; gen=tests/node/val_full/genesis.json.gz
   case $inp in
     txg) mix="0 0 0 0 1"; txg=1 ;;
     exp) mix="0 0 0 0 1" ;;
@@ -69,12 +73,13 @@ for inp in ${ONLY:-txg exp mix memo memx t15 evt evf evm}; do
     memo) mix="0 0 0 0 1"; txg=1; zmix="0 1 0 0" ;;
     memx) mix="0 0 0 0 1"; txg=1; zmix="45 55 0 0" ;;
     t15) mix="0 0 0 0 1"; txg=1; zmix="45 55 0 0"; gen=$W/genesis-t15.json ;;
+    noacct) mix="0 0 0 0 1"; txg=1; noacct=1 ;;
     evt) mix="0 0 0 0 1"; txg=1; ring=7000; bms=2000 ;;
     evf) mix="0 0 0 0 1"; txg=1; ring=7000; live=1001; bms=2000 ;;
     evm) mix="1 1 1 1 4 1"; ring=4000; bms=2000 ;;
     *) f "unknown input $inp"; continue ;;
   esac
-  export TL_NB_RING=$ring TL_NB_RING_LIVE=$live
+  export TL_NB_RING=$ring TL_NB_RING_LIVE=$live TL_NB_NOACCT=$noacct
   out=$(W=$W ACCOUNTS=${ACCOUNTS:-2000} PER=4 FEED=1500 VALID=25 BMS=$bms GENESIS=$gen MIX="$mix" TXG=$txg ZMIX="$zmix" XE=1 CHECK=1 TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { f "$inp: bench failed: $(echo "$out" | tail -3)"; continue; }
   echo "$out" | grep '^RESULT check' | sed "s/^/xe_m1: $inp: /"
   # t15: the HD_FT=0 validator refuses block 1 of the builder's T14/T15
@@ -116,5 +121,5 @@ for inp in ${ONLY:-txg exp mix memo memx t15 evt evf evm}; do
     cmp -s "$W/a.chain" "$W/c.chain" && f "$inp: canary $c did not change the chain"
   done
 done
-unset TL_NB_RING TL_NB_RING_LIVE
+unset TL_NB_RING TL_NB_RING_LIVE TL_NB_NOACCT
 [ $fail = 0 ] && echo "xe_m1: ok" || { echo "xe_m1: FAILED"; exit 1; }

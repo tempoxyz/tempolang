@@ -430,14 +430,27 @@ fn nb_gen_synth() -> u64 {
     return n;
 }
 
+var nb_ek13: [u8; 16] = "TL_NB_NOACCT=";
+var nb_noacct: u64;          // TL_NB_NOACCT
+var nb_noacct_rd: u64;       // 1 once read
+
 // F: balances[addr] of both tokens as alloc slots (printed as S lines for
 // the chain's check).
 fn nb_fund(a20: u64) -> u64 {
     // nonce 1: an account that sent before (a first transaction pays for
-    // the new account, 250k gas, which a devnet's warm senders do not)
-    prestate_account(a20, nb_zero, 1, nb_zero, 0);
+    // the new account, 250k gas, which a devnet's warm senders do not).
+    // TL_NB_NOACCT=1 (a test knob, tests/node/xe_m1): no account record at
+    // all, only the balance slots, as the bloat dump's holders txgen draws
+    // its senders and recipients from
+    if nb_noacct_rd == 0 {
+        nb_noacct = imp_env(bufaddr(nb_ek13), 13, 0);
+        nb_noacct_rd = 1;
+    }
+    if nb_noacct != 1 {
+        prestate_account(a20, nb_zero, 1, nb_zero, 0);
+    }
     xe_seed(a20);                // src-tl/xe: the account indexed before the clock
-    if nb_chain == 1 {
+    if nb_chain == 1 && nb_noacct != 1 {
         put('A'); put(' '); nb_hex(a20, 20); put(' '); nb_hex(nb_zero, 32); put(' '); put('1'); put(' '); put('0'); put('x'); put('\n');
     }
     np_bal_slot(nb_k, a20);
