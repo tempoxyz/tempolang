@@ -2947,6 +2947,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/drivers/r3_bench.tl` | `b_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte b_arg; its length |
 | `src-tl/store/drivers/r3_bench.tl` | `b_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte b_ts; nanoseconds |
 | `src-tl/store/drivers/r3_bench.tl` | `b_nap` | raw syscall: nanosleep of ns nanoseconds (below 1 s) on its own 16-byte b_nts |
+| `src-tl/store/drivers/r3_bmj_dst.tl` | `bj_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte bj_arg; its length |
+| `src-tl/store/drivers/r3_bmj_dst.tl` | `bj_guard` | mmap(2) of 128 KiB (mmap halts when it fails) and mprotect(2) PROT_NONE of its upper 64 KiB: the lower BJ_PG bytes stay mapped |
 | `src-tl/store/drivers/r3_dst.tl` | `d_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte d_arg; its length |
 | `src-tl/store/drivers/r3_fork.tl` | `f_argv` | the argv intrinsic: at most 28 bytes of argument i into the 32-byte f_arg; its length |
 | `src-tl/store/drivers/r3_lines.tl` | `l_argv` | the argv intrinsic: at most 76 bytes of argument i into the 80-byte l_arg; its length |
@@ -2985,6 +2987,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/r3.tl` | `r3_wp` | r3_wp0 is 0 or the 4096-byte private page r3s_wof made in r3_respawn (its only assignment); halts on 0 |
 | `src-tl/store/r3.tl` | `r3_sh` | r3_sh0 is 0 or the R3_SHB-byte shared mapping r3s_shm made in r3_start (its only assignment); halts on 0 |
 | `src-tl/store/r3.tl` | `r3_pool` | r3_pw is a global array of R3_PW words, R3_PB bytes: its address (an argument naming a global array passes its address) maps R3_PB bytes |
+| `src-tl/store/r3.tl` | `r3_bmj_call` | calls r3_bmj, generated once by r3_bmj_build in the process that starts r3 and never rewritten, only when it is not 0: it reads only xn[0, 768) and writes only w[5, 537), and returns 0 or len << 16 plus 5 or 6, the message being len bytes from w + 5 or w + 6 |
 | `src-tl/store/r3.tl` | `r3_wse` | r3_wsb is 0 or the R3_WSE * r3_wscap-byte shared mapping r3_ws_attach was given (its contract; r3_wscap a power of two, both set only there, before the workers fork); i is masked by r3_wscap - 1; halts on 0 |
 | `src-tl/store/r3.tl` | `r3_kte` | r3_ktb is 0 or the R3_WSKE * r3_ktcap-byte shared mapping r3_ws_attach was given (its contract; r3_ktcap a power of two, both set only there, before the workers fork); kid is masked by r3_ktcap - 1; halts on 0 |
 | `src-tl/store/r3_sys.tl` | `r3s_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it |
@@ -2992,14 +2995,13 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/r3_sys.tl` | `r3s_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent, a negative errno (above 2^64 - 4096) when it fails |
 | `src-tl/store/r3_sys.tl` | `r3s_getpid` | raw syscall: getpid |
 | `src-tl/store/r3_sys.tl` | `r3s_pdeath` | raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a worker dies with the process that forked it, and exits at once if that one is already gone |
-| `src-tl/store/r3_sys.tl` | `r3s_now` | raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte r3s_ts; nanoseconds |
+| `src-tl/store/r3_sys.tl` | `r3s_clock` | raw syscall: clock_gettime(clock) into its own 16-byte r3s_ts; nanoseconds |
 | `src-tl/store/r3_sys.tl` | `r3s_wait` | raw syscall: futex(a, FUTEX_WAIT, v, timeout) on the 8-byte word at a (its declared span) with the relative timeout in its own r3s_ws |
 | `src-tl/store/r3_sys.tl` | `r3s_wake` | raw syscall: futex(a, FUTEX_WAKE, all) on the 8-byte word at a (its declared span) |
 | `src-tl/store/r3_sys.tl` | `r3s_reap` | raw syscall: wait4(pid, NULL, nohang ? WNOHANG : 0, NULL): no buffers |
 | `src-tl/store/r3_sys.tl` | `r3s_kill` | raw syscall: kill(pid, sig): no buffers |
 | `src-tl/store/r3_sys.tl` | `r3s_huge` | raw syscall: madvise(a, n, MADV_HUGEPAGE) on the caller's n-byte span at a: a hint that changes no contents |
 | `src-tl/store/r3_sys.tl` | `r3s_populate` | raw syscall: madvise(a, n, MADV_POPULATE_WRITE) on the caller's n-byte span at a: faults the pages in (zero, as they were); its result is ignored |
-| `src-tl/store/r3_sys.tl` | `r3s_cpu` | raw syscall: clock_gettime(CLOCK_PROCESS_CPUTIME_ID) into its own 16-byte r3s_cs; this process's CPU time in nanoseconds |
 | `src-tl/store/simdisk.tl` | `sd_alloc` | arena_alloc halts when the arena is full, and gives n zeroed bytes |
 | `src-tl/store/simdisk.tl` | `sd_at` | sd_mem maps sd_memsz bytes once sd_init set both (sd_alloc's n-byte span, never freed); sd_mem != 0, off <= sd_memsz and k <= sd_memsz - off are checked (halts otherwise), so sd_mem + off maps k bytes |
 | `src-tl/store/simdisk.tl` | `sd_bread` | p is a raw page address from the caller's bufs word array; sd_get_batch's contract is that every bufs[i] has SD_BPAGE bytes |

@@ -1644,9 +1644,128 @@ var r3_ml1: u64;
     return s;
 }
 
+// ---- a branch's message as generated code (x86-64, crypto/x86_jit.tl) ----
+//
+// r3_bmj(xn, w): xn a branch's 768-byte span, w a 640-byte message slot
+// (payload from w + 8, as r3_branch_msg). When every child it holds has a
+// 33-byte reference (a hash; the usual case), it writes the message: each
+// child's 33 bytes as five 8-byte moves (the fifth overlapping the fourth)
+// or 80 for an empty one, the empty value 80, then the list header before
+// w + 8 (f8 len, or f9 len16: two children's references already make the
+// payload 81 bytes or more), and returns (length << 16) | the first byte's
+// offset in w (5 or 6). A child with a shorter (inline) reference, or a
+// payload under 56 bytes (no child or one: a short list, whose header the
+// long forms must never take), returns 0 and r3_branch_loop encodes it.
+// It reads only xn[0, 768) and writes only w[5, 537) (payload at most 16 x
+// 33 + 1 bytes from w + 8). Registers: rdi xn, rsi w, rdx the next payload
+// byte, rax and rcx scratch (all caller-saved). Built once in the process
+// that starts r3, before the workers fork, and never rewritten; called
+// only through r3_bmj_call. tests/store/r3_dst.sh checks it against the
+// loop byte for byte (store/drivers/r3_bmj_dst.tl; canaries 15 and 16
+// plant a wrong move and a wrong long-header threshold here).
+var r3_bmj: u64;          // its entry (0: not built; r3_branch_loop then)
+var r3_bmjf: [u64; 18];   // the forward jumps to its fail exit
+
+fn r3_bmj_build() -> u64 {
+    let f = xj_begin();
+    // lea rdx, [rsi + 8]
+    xj_b(0x48); xj_b(0x8d); xj_modrm_m(2, 6, 8);
+    let i = 0;
+    while i < 16 fuel 16 {
+        // mov rax, [rdi + child word]; test rax, rax; jz empty
+        xj_asm_m64(XJ_MOV + 2, 0, 7, 88 + (i << 3));
+        xj_asm_test64(0, 0);
+        let jz = xjk_fwd(0x84);
+        // cmp byte [rdi + reference length], 33; jnz fail
+        xj_b(0x80); xj_modrm_m(7, 7, 216 + 34 * i); xj_b(33);
+        r3_bmjf[i] = xjk_fwd(0x85);
+        let k = 0;
+        while k < 5 fuel 5 {
+            let o = k << 3;
+            if k == 4 {
+                o = 25;
+                if r3_canary == 15 {
+                    o = 24;
+                }
+            }
+            let r = k & 1;
+            xj_asm_m64(XJ_MOV + 2, r, 7, 217 + 34 * i + o);
+            xj_asm_m64(XJ_MOV, r, 2, o);
+            k = k + 1;
+        }
+        xj_asm_addi64(2, 33);
+        let jn = xjk_fwd5(0xe9);
+        xjk_land(jz);
+        // mov byte [rdx], 0x80; add rdx, 1
+        xj_b(0xc6); xj_modrm_m(0, 2, 0); xj_b(0x80);
+        xj_asm_addi64(2, 1);
+        xjk_land5(jn);
+        i = i + 1;
+    }
+    xj_b(0xc6); xj_modrm_m(0, 2, 0); xj_b(0x80);
+    xj_asm_addi64(2, 1);
+    // rax = payload length = rdx - rsi - 8
+    xj_asm_rr64(XJ_MOV, 0, 2);
+    xj_asm_rr64(XJ_SUB, 0, 6);
+    xj_asm_subi64(0, 8);
+    // under 56: a short list, left to the loop
+    xj_asm_cmpi64(0, 56);
+    r3_bmjf[16] = xjk_fwd(0x82);
+    let lim = 256;
+    if r3_canary == 16 {
+        lim = 274;
+    }
+    xj_asm_cmpi64(0, lim);
+    let jb = xjk_fwd(0x82);
+    // f9 len16 at w + 5
+    xj_b(0xc6); xj_modrm_m(0, 6, 5); xj_b(0xf9);
+    xj_b(0x88); xj_modrm_m(0, 6, 7);
+    xj_asm_rr64(XJ_MOV, 1, 0);
+    xj_asm_sh64(XJ_SHR, 1, 8);
+    xj_b(0x88); xj_modrm_m(1, 6, 6);
+    xj_asm_addi64(0, 3);
+    xj_asm_sh64(XJ_SHL, 0, 16);
+    xj_asm_ori64(0, 5);
+    xj_asm_ret();
+    // f8 len at w + 6
+    xjk_land(jb);
+    xj_b(0xc6); xj_modrm_m(0, 6, 6); xj_b(0xf8);
+    xj_b(0x88); xj_modrm_m(0, 6, 7);
+    xj_asm_addi64(0, 2);
+    xj_asm_sh64(XJ_SHL, 0, 16);
+    xj_asm_ori64(0, 6);
+    xj_asm_ret();
+    // fail: xor eax, eax; ret
+    i = 0;
+    while i < 17 fuel 17 {
+        xjk_land(r3_bmjf[i]);
+        i = i + 1;
+    }
+    xj_asm_rr32(XJ_XOR, 0, 0);
+    xj_asm_ret();
+    xj_end();
+    return f;
+}
+
+@trusted("calls r3_bmj, generated once by r3_bmj_build in the process that starts r3 and never rewritten, only when it is not 0: it reads only xn[0, 768) and writes only w[5, 537), and returns 0 or len << 16 plus 5 or 6, the message being len bytes from w + 5 or w + 6") @span(xn, 768, w, 640) fn r3_bmj_call(xn: u64, w: u64) -> u64 {
+    return rt_call2(r3_bmj, xn, w);
+}
+
 // branch id's own node: its children's references (held in it) and the
-// empty value
+// empty value; the generated encoder when it applies, else the loop
 @span(buf, cap) fn r3_branch_msg(buf: u64, cap: u64, base: u64, id: u64) -> u64 {
+    if r3_bmj != 0 {
+        let rv = r3_bmj_call(r3_nd(id), mpt_sl(buf, cap, base, 640));
+        if rv != 0 {
+            r3_ml1 = rv >> 16;
+            return base + (rv & 7);
+        }
+    }
+    return r3_branch_loop(buf, cap, base, id);
+}
+
+// The same message, a child at a time (any references).
+@span(buf, cap) fn r3_branch_loop(buf: u64, cap: u64, base: u64, id: u64) -> u64 {
     let w = mpt_sl(buf, cap, base, 640);
     let xn = r3_nd(id);
     let o = 8;
@@ -3844,6 +3963,9 @@ var r3_wss: u64;           // write-set entries skipped by kind (not a slot: the
     // the JIT keccak in this process before the workers fork (they inherit
     // its code), so nothing a restart runs allocates (r3_respawn)
     keccak_use_jit();
+    if r3_bmj == 0 {
+        r3_bmj = r3_bmj_build();
+    }
     return r3_respawn(r, inline, flush_ops);
 }
 

@@ -1,0 +1,275 @@
+// r3_bmj_dst.tl: store/r3.tl's generated branch encoder (r3_bmj, through
+// r3_bmj_call) against its loop (r3_branch_loop), byte for byte.
+//
+//   r3_bmj_dst SEED CASES CANARY
+//
+// Each case is a branch node in r3's pool: children in random positions
+// (none, one, two, sixteen, or 3..15; first every position empty in turn
+// beside 15 hashed children, and a 16-child branch with one inline
+// reference of each length 1..32), each reference a hash (a0 and 32 bytes)
+// or, in mixed cases, an inline one of the next length in 1..32 (so every
+// length comes up); the reference slots of empty children hold garbage.
+// The loop encodes it into its own slot; the node's 768 bytes are copied to
+// the end of a mapped page whose next page is PROT_NONE (an over-read
+// faults) and r3_bmj_call encodes that copy into a 640-byte slot holding a
+// guard pattern outside [5, 537) and garbage inside. The encoder must
+// return 0 exactly for a branch with an inline reference or fewer than two
+// children, else the loop's length and bytes from its returned offset; the
+// guard bytes must be unchanged after every call. CANARY 15 or 16 builds
+// the encoder with a planted bug (store/r3.tl r3_bmj_build), which must be
+// caught. Prints "r3_bmj_dst seed= cases= jit= loop= bad=" and exits 1 on
+// any mismatch.
+
+const BJ_PG = 65536;
+const BJ_GUARD = 0xa5;
+
+var bj_rng: u64;
+var bj_arg: [u8; 64];
+var bj_lb: [u8; 640];     // the loop's slot
+var bj_jw: [u8; 640];     // the encoder's slot
+var bj_pos: [u64; 16];
+var bj_ilen: u64;         // the next inline reference's length - 1
+var bj_words: [u8; 44] = "r3_bmj_dst seed=| cases=| jit=| loop=| bad=|";
+
+// Word k of bj_words (up to its '|'), then v.
+fn bj_say(k: u64, v: u64) -> u64 {
+    let i = 0;
+    let w = 0;
+    while i < 44 && w < k fuel 44 {
+        if bj_words[i] == '|' {
+            w = w + 1;
+        }
+        i = i + 1;
+    }
+    while i < 44 && bj_words[i] != '|' fuel 44 {
+        put(bj_words[i]);
+        i = i + 1;
+    }
+    return put_num(v);
+}
+
+@trusted("the argv intrinsic: at most 60 bytes of argument i into the 64-byte bj_arg; its length") fn bj_argv(i: u64) -> u64 {
+    return argv(i, bj_arg, 0, 60);
+}
+
+fn bj_num(i: u64, def: u64) -> u64 {
+    if argc() <= i {
+        return def;
+    }
+    let n = bj_argv(i);
+    let v = 0;
+    let j = 0;
+    while j < n && j < 60 fuel 60 {
+        let c = bj_arg[j];
+        if c >= '0' && c <= '9' && v < 100000000000000 {
+            v = v * 10 + c - '0';
+        }
+        j = j + 1;
+    }
+    return v;
+}
+
+// 128 KiB mapped, its upper 64 KiB PROT_NONE: the readable lower half
+// (mprotect returns 0).
+@trusted("mmap(2) of 128 KiB (mmap halts when it fails) and mprotect(2) PROT_NONE of its upper 64 KiB: the lower BJ_PG bytes stay mapped") @span(return, BJ_PG) fn bj_guard() -> u64 {
+    let pg = mmap(131072);
+    return pg + mprotect(pg + BJ_PG, BJ_PG, 0);
+}
+
+@total fn bj_next() -> u64 {
+    let z = wadd(bj_rng, 11400714819323198485);
+    bj_rng = z;
+    z = (z ^ (z >> 30)) ^ rotl(z, 17);
+    z = z ^ (z >> 27) ^ rotl(z, 41);
+    return z ^ (z >> 31);
+}
+
+// Branch xn (r3's node span): child i present (1) or not, its reference a
+// hash (hl 33) or an inline one of length hl.
+@span(xn, 768) fn bj_child(xn: u64, i: u64, present: u64, hl: u64) -> u64 {
+    if i >= 16 || hl > 33 {
+        return 0;
+    }
+    let r = xn + 216 + 34 * i;
+    let k = 0;
+    while k < 34 fuel 34 {
+        store8(r + k, bj_next() & 255);
+        k = k + 1;
+    }
+    if present == 0 {
+        store64(xn + 88 + (i << 3), 0);
+        return 0;
+    }
+    store64(xn + 88 + (i << 3), 1 + (bj_next() & 1023));
+    store8(r, hl);
+    if hl == 33 {
+        store8(r + 1, 0xa0);
+    }
+    return 1;
+}
+
+// The next inline length, 1..32 in turn.
+@total fn bj_inl() -> u64 {
+    let l = (bj_ilen % 32) + 1;
+    bj_ilen = wadd(bj_ilen, 1);
+    return l;
+}
+
+// Case n into node id: returns 1 when every present reference is a hash and
+// there are two children or more (the encoder must take it).
+fn bj_make(id: u64, n: u64) -> u64 {
+    let xn = r3_nd(id);
+    let i = 0;
+    while i < 16 fuel 16 {
+        bj_child(xn, i, 0, 0);
+        i = i + 1;
+    }
+    let cnt = 0;
+    let inl = 0;
+    if n < 16 {
+        // 15 hashed children, n empty
+        i = 0;
+        while i < 16 fuel 16 {
+            if i != n {
+                bj_child(xn, i, 1, 33);
+            }
+            i = i + 1;
+        }
+        return 1;
+    }
+    if n < 48 {
+        // 16 children, child n % 16 inline of length n - 15
+        i = 0;
+        while i < 16 fuel 16 {
+            if i == (n & 15) {
+                bj_child(xn, i, 1, n - 15);
+            } else {
+                bj_child(xn, i, 1, 33);
+            }
+            i = i + 1;
+        }
+        return 0;
+    }
+    let sel = bj_next() & 7;
+    cnt = 3 + bj_next() % 13;
+    if sel == 0 {
+        cnt = 0;
+    } else if sel == 1 {
+        cnt = 1;
+    } else if sel == 2 {
+        cnt = 2;
+    } else if sel == 3 {
+        cnt = 16;
+    }
+    let mixed = bj_next() & 1;
+    // a random subset of cnt positions
+    i = 0;
+    while i < 16 fuel 16 {
+        bj_pos[i] = i;
+        i = i + 1;
+    }
+    i = 0;
+    while i < 16 fuel 16 {
+        let j = i + bj_next() % (16 - i);
+        if j < 16 {
+            let t = bj_pos[i];
+            bj_pos[i] = bj_pos[j];
+            bj_pos[j] = t;
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < cnt && i < 16 fuel 16 {
+        let hl = 33;
+        if mixed == 1 && (bj_next() & 1) == 1 {
+            hl = bj_inl();
+            inl = 1;
+        }
+        bj_child(xn, bj_pos[i] & 15, 1, hl);
+        i = i + 1;
+    }
+    if inl == 0 && cnt >= 2 {
+        return 1;
+    }
+    return 0;
+}
+
+var bj_njit: u64;
+var bj_nloop: u64;
+
+// Case n: 1 when the encoder and the loop agree and the guard held.
+@span(g, BJ_PG, jw, 640) fn bj_case(id: u64, n: u64, g: u64, jw: u64) -> u64 {
+    let want = bj_make(id, n);
+    let s1 = r3_branch_loop(bufaddr(bj_lb), 640, 0, id);
+    let l1 = r3_ml1;
+    rlp_copy_from(g, BJ_PG, BJ_PG - 768, r3_pool(), R3_PB, r3_bo(id, 0), 768);
+    let k = 0;
+    while k < 640 fuel 640 {
+        if k < 5 || k >= 537 {
+            store8(jw + k, BJ_GUARD);
+        } else {
+            store8(jw + k, bj_next() & 255);
+        }
+        k = k + 1;
+    }
+    let rv = r3_bmj_call(mpt_sl(g, BJ_PG, BJ_PG - 768, 768), jw);
+    let ok = 1;
+    if want == 0 {
+        bj_nloop = wadd(bj_nloop, 1);
+        if rv != 0 {
+            ok = 0;
+        }
+    } else {
+        bj_njit = wadd(bj_njit, 1);
+        let o = rv & 65535;
+        let l = rv >> 16;
+        if rv == 0 || (o != 5 && o != 6) || l != l1 || l1 > 600 || s1 > 40 {
+            ok = 0;
+        } else {
+            k = 0;
+            while k < l && k < 600 fuel 600 {
+                if load8(jw + ((o + k) % 640)) != bj_lb[(s1 + k) % 640] {
+                    ok = 0;
+                }
+                k = k + 1;
+            }
+        }
+    }
+    k = 0;
+    while k < 640 fuel 640 {
+        if (k < 5 || k >= 537) && load8(jw + k) != BJ_GUARD {
+            ok = 0;
+        }
+        k = k + 1;
+    }
+    return ok;
+}
+
+fn main() -> u64 {
+    bj_rng = bj_num(1, 1);
+    let cases = bj_num(2, 20000);
+    let canary = bj_num(3, 0);
+    r3_config(canary, 0);
+    r3_bmj = r3_bmj_build();
+    let g = bj_guard();
+    let id = r3_new(R3_K_BRANCH);
+    let bad = 0;
+    let n = 0;
+    while n < cases && n < 100000000 fuel 100000000 {
+        if bj_case(id, n, g, mpt_sl(bufaddr(bj_jw), 640, 0, 640)) == 0 {
+            bad = wadd(bad, 1);
+        }
+        n = n + 1;
+    }
+    bj_say(0, bj_num(1, 1));
+    bj_say(1, cases);
+    bj_say(2, bj_njit);
+    bj_say(3, bj_nloop);
+    bj_say(4, bad);
+    put(10);
+    flush();
+    if bad != 0 {
+        exit(1);
+    }
+    return 0;
+}
