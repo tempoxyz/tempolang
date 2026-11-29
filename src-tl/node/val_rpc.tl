@@ -424,7 +424,7 @@ fn pl_sink_add(p: u64, n: u64, h32: u64) -> u64 {
     // block (rpool_on_block), nor the very entry a peer sent (pl_sink_peer)
     if pl_sink_new == 1 && pl_sink_peer == 0 {
         if vr_backlog() == 1 {
-            vr_n_gskip = vr_n_gskip + 1;
+            vr_n_gskip = wadd(vr_n_gskip, 1);
         } else {
             node_gossip_tx(p, n);
         }
@@ -434,9 +434,9 @@ fn pl_sink_add(p: u64, n: u64, h32: u64) -> u64 {
         return 0;
     }
     if mp_add(p, n) == 1 {
-        vr_n_sink = vr_n_sink + 1;
+        vr_n_sink = wadd(vr_n_sink, 1);
         if pl_sink_new == 0 {
-            vr_n_reoffer = vr_n_reoffer + 1;
+            vr_n_reoffer = wadd(vr_n_reoffer, 1);
         }
         // the recovery job admission took its sender from serves the
         // builder's classification too (node/propose.tl rcw_state)
@@ -535,7 +535,7 @@ fn pl_rec_post(p: u64, n: u64, h32: u64) -> u64 {
     let pos = rcw_post;
     let j = rcw_job(pos);
     if pos >= RCW_N && load64(j + 8) != pos - RCW_N + 1 {
-        vt_n_rcw_full = vt_n_rcw_full + 1;
+        vt_n_rcw_full = wadd(vt_n_rcw_full, 1);
         return 0;
     }
     store64(j + 8, 0);
@@ -545,7 +545,7 @@ fn pl_rec_post(p: u64, n: u64, h32: u64) -> u64 {
     store64(j, pos + 1);
     rcw_post = pos + 1;
     vr_pf_hi = pos + 1;
-    vt_n_rcw_post = vt_n_rcw_post + 1;
+    vt_n_rcw_post = wadd(vt_n_rcw_post, 1);
     return pos + 1;
 }
 
@@ -564,7 +564,7 @@ fn pl_rec_take(h32: u64, out20: u64) -> u64 {
     if vr_fr_e != 0 {
         if (load64(vr_fr_e + 8) & 1) == 1 && mem_eq(vr_fr_e + 16, h32, 32) == 1 {
             mem_copy(out20, vr_fr_e + 48, 20);
-            vr_n_fr_rec = vr_n_fr_rec + 1;
+            vr_n_fr_rec = wadd(vr_n_fr_rec, 1);
             return IF_OK;
         }
         return 99;
@@ -581,7 +581,7 @@ fn pl_rec_take(h32: u64, out20: u64) -> u64 {
             found = 1;
             break;
         }
-        p = p + 1;
+        p = wadd(p, 1);
     }
     if found == 0 {
         return 99;
@@ -594,20 +594,20 @@ fn pl_rec_take(h32: u64, out20: u64) -> u64 {
     if load64(j + 8) != p + 1 {
         let k = 0;
         while load64(j + 8) != p + 1 && k < VR_SPIN fuel VR_SPIN {
-            k = k + 1;
+            k = wadd(k, 1);
         }
         if load64(j + 8) != p + 1 {
-            vr_n_rec_miss = vr_n_rec_miss + 1;
+            vr_n_rec_miss = wadd(vr_n_rec_miss, 1);
             return 99;
         }
-        vr_n_rec_wait = vr_n_rec_wait + 1;
+        vr_n_rec_wait = wadd(vr_n_rec_wait, 1);
     }
     if load8(j + 56) != 0 {
         return 99;
     }
     mem_copy(out20, j + 32, 20);
     vr_rec_jp = p + 1;
-    vr_n_rec = vr_n_rec + 1;
+    vr_n_rec = wadd(vr_n_rec, 1);
     return load64(j + 24);
 }
 
@@ -629,7 +629,7 @@ fn pl_claim_take(h32: u64, out20: u64) -> u64 {
     if vr_claim_jp != 0 && vr_claim_jp <= rcw_post && mem_eq(rcw_job(vr_claim_jp - 1) + 96, h32, 32) == 1 {
         vr_rec_jp = vr_claim_jp;
     }
-    vr_n_claim = vr_n_claim + 1;
+    vr_n_claim = wadd(vr_n_claim, 1);
     return IF_OK;
 }
 
@@ -660,14 +660,14 @@ fn pl_sc_note(t: u64, h32: u64, from20: u64) -> u64 {
 var vr_lost: u64;
 fn pl_sink_lost() -> u64 {
     if spv_role == 2 {
-        let x = load64(spv_ctl + SPV_C_LOST) + spv_n_rdrop;
+        let x = wadd(load64(spv_ctl + SPV_C_LOST), spv_n_rdrop);
         if x == vr_lost {
             return 0;
         }
         vr_lost = x;
         return 1;
     }
-    let d = mp_n_strike + mp_n_old + mp_n_full + mp_n_refuse + mp_n_bad + 1;
+    let d = wadd(wadd(wadd(mp_n_strike, mp_n_old), wadd(mp_n_full, mp_n_refuse)), wadd(mp_n_bad, 1));
     if d == vr_lost {
         return 0;
     }
@@ -681,14 +681,14 @@ fn pl_sink_del(h32: u64) -> u64 {
     }
     if spv_role == 2 {
         if spv_rput(spv_rdy, SPV_RDY, SPV_C_RW, SPV_C_RR, 2, h32, 32, 0, 0) == 1 {
-            vr_n_del = vr_n_del + 1;
+            vr_n_del = wadd(vr_n_del, 1);
         }
         return 0;
     }
     let s = mp_find(h32);
     if s != MP_NONE {
         mp_drop(s);
-        vr_n_del = vr_n_del + 1;
+        vr_n_del = wadd(vr_n_del, 1);
     }
     return 0;
 }
