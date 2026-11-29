@@ -77,19 +77,3 @@ fn prestate_load_file(path: u64) -> u64 {
 @total fn state_hint_find(addr20: u64, slot32: u64) -> u64 { return 0; }
 @total fn state_hint_set(h: u64) -> u64 { return 0; }
 @total fn state_hint_info(i: u64) -> u64 { return 0; }
-
-// node/snap.tl's buffers, which node/val_glue.tl reads (vgc_snb): disk3
-// links node/snap_stub.tl, which has none (a snapshot line is refused).
-var sn_path: u64;
-var sn_tmp: u64;
-var sn_ready: u64;
-
-@total fn sn_init() -> u64 {
-    if sn_ready == 1 {
-        return 0;
-    }
-    sn_path = nd_alloc(4096);
-    sn_tmp = nd_alloc(4096);
-    sn_ready = 1;
-    return 0;
-}

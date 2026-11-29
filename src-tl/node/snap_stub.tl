@@ -10,6 +10,11 @@ fn snap_write(epoch_len: u64) -> u64 {
     return px_exit(8);
 }
 
+// (node/val_glue.tl's node_stop: its snap_write then refuses the snapshot)
+@span(path, pn) fn snap_set_path(path: u64, pn: u64) -> u64 {
+    return 0;
+}
+
 fn snap_load() -> u64 {
     return px_exit(8);
 }

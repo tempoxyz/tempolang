@@ -4890,19 +4890,6 @@ fn vgc_failed(d: u64) -> u64 {
     return mem_sl(bufaddr(vt_dig), VT_N * 32, k * 32, 32);
 }
 
-// node/snap.tl's path buffers: sn_path (t 0) or sn_tmp (t 1).
-@trusted("sn_path and sn_tmp are assigned only in node/snap.tl's sn_init, each to arena_alloc(4096) (the arena never frees); halts on 0") @span(return, 4096) fn vgc_snb(t: u64) -> u64 {
-    let p = sn_path;
-    if t == 1 {
-        p = sn_tmp;
-    }
-    if p == 0 {
-        rt_fatal(70);
-        return 0;
-    }
-    return p;
-}
-
 // " <key>=<value>" on a P line.
 @span(k, kn) fn vg_kv(k: u64, kn: u64, v: u64) -> u64 {
     put(' ');
@@ -6010,22 +5997,8 @@ fn node_sync(tip: u64, now: u64) -> u64 {
         return 0;
     }
     vt_rewind();
-    sn_init();
-    let sp = vgc_snb(0);
-    let st = vgc_snb(1);
-    let n = 0;
-    while n < 4000 && n < pn && mem_ld8(path, pn, n) != 0 fuel 4096 {
-        mem_st8(sp, 4096, n, mem_ld8(path, pn, n) & 255);
-        mem_st8(st, 4096, n, mem_ld8(path, pn, n) & 255);
-        n = n + 1;
-    }
-    mem_st8(sp, 4096, n, 0);
-    mem_st8(st, 4096, n, '.');
-    mem_st8(st, 4096, n + 1, 't');
-    mem_st8(st, 4096, n + 2, 'm');
-    mem_st8(st, 4096, n + 3, 'p');
-    mem_st8(st, 4096, n + 4, 0);
-    return vgl_snap_write(ep_len);
+    snap_set_path(path, pn);
+    return snap_write(ep_len);
 }
 
 // The legacy files val_glue calls into (each @legacy, not checked yet): one
@@ -6046,6 +6019,5 @@ session Build {
 }
 @span(parent, 32) fn vgl_pr_begin(parent: u64, view: u64, ts_ms: u64) -> Selected { return pr_begin(parent, view, ts_ms); }
 @after(pr_fee_own) @span(parent, 32, out, 32) fn vgl_pr_end(b: Selected, parent: u64, view: u64, out: u64) -> u64 { return pr_end(b, parent, view, out); }
-@trusted("node/snap.tl's snap_write (@legacy, not checked yet)") fn vgl_snap_write(epoch_len: u64) -> u64 { return snap_write(epoch_len); }
 @trusted("store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { vt_settle(VT_DS_SLOAD); return state_sload(addr20, slot32, out32); }
 @trusted("node/val_rpc.tl's vr_anchor of the vt_tip_len block bytes at vt_tip_raw (the voter's tip block, a pointer without a span)") fn vgl_vr_anchor(raw: u64, n: u64) -> u64 { return vr_anchor(raw, n); }

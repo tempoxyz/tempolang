@@ -47,6 +47,7 @@
 // tempo's FinalizationVerifier does (nfin_chain).
 
 const NFIN_SLOTS = 8;
+const NFIN_IDB = 768;     // 96 * NFIN_SLOTS: nfin_ids
 const NFIN_MAXSET = 65535;
 @slots(fe, 2) const NFIN_PK = 8104;    // fe slots: identity raw (2)
 const NFIN_ANCHOR_EPOCH = 2042;
@@ -99,7 +100,7 @@ fn nfin_init() -> u64 {
         i = i + 1;
     }
     cwv_init(ns, 5);
-    nfin_ids = nd_alloc(96 * NFIN_SLOTS);
+    nfin_ids = nd_alloc(NFIN_IDB);
     nfin_buf = nd_alloc(4096);
     let an = nd_alloc(96);
     nfin_anchor = an;
@@ -114,7 +115,7 @@ fn nfin_init() -> u64 {
 }
 
 // The arena blocks nfin_init allocates, as spans.
-@trusted("nfin_ids is 0 or the 96 * NFIN_SLOTS-byte arena block nfin_init allocated (its only assignment; the arena never frees); halts on 0") @span(return, 96 * NFIN_SLOTS) fn nfin_idsp() -> u64 {
+@span(return, NFIN_IDB) fn nfin_idsp() -> u64 {
     if nfin_ids == 0 {
         exit(72);
     }
