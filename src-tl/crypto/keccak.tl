@@ -74,6 +74,9 @@ const KJ_C = 13;
 const KJ_K = 5797;
 const KJ8_C = 245;
 const KJ8_K = 2725;
+// A call that hashes n bytes runs T = n / 136 + 1 trips at most, so
+// KJ_C + KJ_K * T <= KJ_C + KJ_K + KJ_KB * n (KJ_KB = ceil(KJ_K / 136)).
+const KJ_KB = (KJ_K + KECCAK_RATE - 1) / KECCAK_RATE;
 
 @total fn keccak_init() -> u64 {
     krc[0] = 0x0000000000000001;
@@ -208,6 +211,7 @@ fn ct_rotl(x: u64, n: u64) -> u64 {
 
 // keccak256(src, n, dst) on the generated code: the whole blocks straight
 // from src, then the padded last block, built at st + 608.
+@jit(KJ_C + KJ_K + KJ_KB * n, "each call runs at most n / 136 + 1 trips: the AVX-512 page n / 136 + 1 (n at + 0), the plain page n / 136 >= 1 blocks, then 1 (at + 600)")
 @trusted("hashes n bytes at caller memory src into the 32 bytes at dst through the generated code and its state at k_jit_st/k_jit_ctl, mapped by keccak_jit at setup") fn keccak256_jit(src: u64, n: u64, dst: u64) -> u64 {
     if k_jit_avx != 0 {
         let c = k_jit_ctl;
@@ -236,11 +240,11 @@ fn ct_rotl(x: u64, n: u64) -> u64 {
         i = i + 1;
     }
     i = 0;
-    while i + 8 <= rem fuel 17 {
+    while i + 8 <= rem && i < KECCAK_RATE fuel 17 {
         store64(blk + i, load64(src + off + i));
         i = i + 8;
     }
-    while i < rem fuel 8 {
+    while i < rem && i < KECCAK_RATE fuel 8 {
         store8(blk + i, load8(src + off + i));
         i = i + 1;
     }
@@ -258,6 +262,7 @@ fn ct_rotl(x: u64, n: u64) -> u64 {
 // The sponge (pad 0x01 keccak256, 0x06 sha3-256) on xjk_build()'s code
 // (mode 0), 32 digest bytes to arena dst: the state never leaves registers
 // and the generated code pads the last block itself.
+@jit(KJ_C + KJ_K + KJ_KB * n, "the AVX-512 page in mode 0 runs n / 136 + 1 trips (n at + 0); one call on each path")
 @trusted("runs the AVX-512 sponge on n bytes at caller memory src into 32 bytes at dst through the k_jit_ctl block") fn keccak_jit_sponge(src: u64, n: u64, dst: u64, pad: u64) -> u64 {
     let c = k_jit_ctl;
     store64(c, n);
@@ -584,7 +589,7 @@ fn keccak256_buf(off: u64, len: u64) -> u64 {
         i = i + 1;
     }
     let off = 0;
-    while n - off >= KECCAK_RATE fuel 1099511627776 {
+    while off < n && n - off >= KECCAK_RATE fuel 1099511627776 {
         let p = src + off;
         kst[0] = kst[0] ^ load64(p);
         kst[1] = kst[1] ^ load64(p + 8);
@@ -611,15 +616,15 @@ fn keccak256_buf(off: u64, len: u64) -> u64 {
     let rem = n - off;
     let w = rem / 8;
     i = 0;
-    while i < w fuel 17 {
+    while i < w && i < 17 fuel 17 {
         kst[i] = kst[i] ^ load64(src + off + 8 * i);
         i = i + 1;
     }
     let t = 0;
-    let j = rem;
-    while j > 8 * w fuel 8 {
-        j = j - 1;
-        t = (t << 8) | load8(src + off + j);
+    let j = 0;
+    while j < rem - 8 * w && j < 8 fuel 8 {
+        j = j + 1;
+        t = (t << 8) | load8(src + off + rem - j);
     }
     kst[w] = kst[w] ^ t ^ (1 << (8 * (rem - 8 * w)));
     kst[16] = kst[16] ^ 0x8000000000000000;
