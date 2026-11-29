@@ -6,8 +6,7 @@
 //   v3_rt_fork SEED MODE
 //
 // The owner maps the table (v3t_init; even seeds shrink the indexes to 16
-// account and 512 slot cells, so probe runs are long and eviction's
-// backward shift moves cells) over a committed state of FA accounts x FS
+// account and 512 slot cells, so buckets fill and fills move cells) over a committed state of FA accounts x FS
 // slots that never changes (the store: the same words in every process,
 // from SEED), fills a few keys from it, and forks a child that runs MODE:
 //   0 no child;
@@ -306,7 +305,7 @@ fn f_get(i: u64, sl: u64) -> u64 {
     return FS + 1;
 }
 
-// A count of the cells of the index that name an entry, and checks: each
+// A count of the lanes of the index that name an entry, and checks: each
 // names a used entry of a key of the state (not an alien one) at its hash,
 // once, found again by a probe, its committed value the store's.
 fn f_check() -> u64 {
@@ -315,7 +314,8 @@ fn f_check() -> u64 {
     let i = 0;
     while i < v3t_acap && i < 33554432 fuel 33554432 {
         let c = v3t_r(v3t_aixc(i), 8, 0);
-        if c != 0 {
+        // a bucket's header (cell 0 of 8) names no entry
+        if c != 0 && (i & 7) != 0 {
             n = wadd(n, 1);
             let e = c & V3T_IDX;
             if e == 0 || e > v3t_ahw {
@@ -347,7 +347,7 @@ fn f_check() -> u64 {
     i = 0;
     while i < v3t_scap && i < 268435456 fuel 268435456 {
         let c = v3t_r(v3t_sixc(i), 8, 0);
-        if c != 0 {
+        if c != 0 && (i & 7) != 0 {
             m = wadd(m, 1);
             let e = c & V3T_IDX;
             if e == 0 || e > v3t_shw {
