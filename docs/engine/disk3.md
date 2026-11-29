@@ -948,7 +948,8 @@ slots came from the ring with the stager on (31 of 104 in seed 1; the rest are t
 After applying the ring ops the child checks two words the validator publishes before it writes the ring:
 the lowest position a cut moved the head back to since the arm (`d3x_kid_arm` resets it; a cut of another
 fork's kept slots above the child's entries does not stop it) and the ring's write end (`D3X_HMAX`,
-before every `d3x_app`). Bytes [s, e) of its entries were not rewritten when no cut went below e and the write
+before every `d3x_app`, and up to 64 KiB ahead of the slot ops `d3x_build` writes in place, `d3x_rsv`, once
+that much room was checked). Bytes [s, e) of its entries were not rewritten when no cut went below e and the write
 end is within a ring's size of s; else exit 81, and the validator builds in its own process. A malformed or
 oversized op in a ring entry checks the ring first (81 when it moved).
 
