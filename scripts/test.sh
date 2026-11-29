@@ -153,6 +153,18 @@ else bad "build tlc_acap" "$(head -c 300 "$T/tlc_acap.err")"; fi
 took builds
 fi
 
+# tests/jit_stores: the generated code @modifies_assumed functions run
+# through call2 stores only through its arguments, its stack and declared
+# blocks (python3, Linux /proc/PID/mem).
+if grp core && want jit_stores && command -v python3 > /dev/null; then
+  if sh tests/jit_stores/run.sh "$T/tlc" > "$T/jit_stores" 2>&1; then
+    ok "jit_stores ($(grep -c 'caught as expected' "$T/jit_stores") canaries)"
+  else
+    bad jit_stores "$(grep 'FAIL' "$T/jit_stores" | head -n 3)"
+  fi
+  took jit_stores
+fi
+
 if grp core && want quotient_bounds; then
   if python3 -B tests/quotient_bounds/check_cases.py "$T/tlc" --out "$T/quotient_bounds"; then
     ok quotient_bounds

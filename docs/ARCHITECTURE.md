@@ -9051,6 +9051,7 @@ as the source file it was made from. A one-line file a build writes
 | trusted_lines, trusted_fns | `@trusted` function lines and functions |
 | forwarders | `@trusted` functions whose reason says forwarder or names a target that is `@legacy, not checked yet` (vgl_ shown apart) |
 | legacy_files | files with `@legacy;`, but gen0 modules |
+| modifies_assumed | `@modifies_assumed("reason")` functions: their call2 runs generated code the mod summaries (tl0c/safety.tl sf_mods) take to store no scalar tl0 global, checked on the pages themselves by tests/jit_stores |
 | dup_names | a name defined in more than one source file of one build |
 | dup_renames | a (name, file) a build renames with sed (a staged copy a build script writes) in a file that defines it: two definitions linked under two names |
 | dup_bodies | groups of functions with one normalized body: tokens without whitespace or comments, the function's own name as `$F`, its parameters and let-locals as `$1`, `$2`, ... in order of first use, and its signature's types. Constant stubs (`{ return 0; }`) and pure forwarders (`{ return f($1, $2); }`) are not compared |
