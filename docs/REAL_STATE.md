@@ -6,6 +6,65 @@ tempolang against Rust tempo (reth v1.19.0, `Tempo Version: 1.19.0`) on bloated
 state: the same dump imported by both, then node startup and sustained txgen
 load on one lone validator each.
 
+## xe over disk3: first box run, m4-metal-large at af4f4aec (2026-11-29)
+
+The first end-to-end run of the execution engine xe over disk3's state (STATE_FILES=xe XE_COLD=disk3,
+docs/engine/state_iface.md section 7, phase 1: disk3's overlay the one source of truth, xe's arenas a
+cache), against main's STATE_FILES=disk3 on the same box. Main af4f4aec; one m4-metal-large (EPYC 9254,
+2x PM9A3, performance governor, loopback conntrack off); bloat10gf (173.8M slots) imported once; cold
+phase only, DURATION=60, node on CPUS=0-7, MEM_CAP=24G, COLD=1, TXGEN_SEND_ARGS='--max-pending 0'; 150k
+offered with TXGEN_PIPES=4 TXGEN_CPUS=8-23 LOAD_ACCOUNTS=1250, 50k with TXGEN_PIPES=1 TXGEN_CPUS=8-15;
+N=3 per arm, the four arms interleaved with their order rotated each round. xe's v0 feed takes the
+mempool in the consensus process, so its arms run with TL_SPLITVAL=0, and disk3 runs both ways (its
+default splits the mempool into its own process).
+
+Included tx/s are load_sum's over RPC where it ran; "node" is the same rule (drop to the first block with
+a transaction, then 5 blocks, trailing empties; transactions over the first-to-last span) over the node's
+own P/XP lines, because over xe's pipeline load_sum and txgen stop at a block the RPC cannot read
+(eth_getBlockByNumber null past its head: 2 of 3 xe TL_XE=1 runs at 150k). Medians [runs]. CPU us/tx is
+the load cgroup's cpu_ms over the node's included transactions.
+
+| 150k offered | included tx/s (load_sum) | node | block p50 / p99 (node) | CPU us/tx |
+|---|---|---|---|---|
+| disk3 (default) | **34,722** [35,296, 34,526, 34,722] | 37,255 | 300 / 579 ms | 138.5 |
+| disk3 TL_SPLITVAL=0 | 27,505 [27,322, 27,505, 27,562] | 29,428 | 319 / 657 ms | 134.8 |
+| xe TL_XE=1 (TL_SPLITVAL=0) | 29,237 [one run; two stopped at an unreadable block] | **31,022** [32,626, 31,022, 27,509] | 273 / 693 ms | 117.7 |
+| xe TL_XE=3 (TL_SPLITVAL=0) | 112 [112, 120, 99] | 208 | 427 / 678 ms | - |
+
+| 50k offered | included tx/s (load_sum) | node | block p50 / p99 (node) | CPU us/tx |
+|---|---|---|---|---|
+| disk3 (default) | **39,430** [39,430, 39,761, 38,863] | 41,744 | 244 / 558 ms | 127.2 |
+| disk3 TL_SPLITVAL=0 | 25,504 [24,956, 25,504, 25,565] | 26,674 | 323 / 606 ms | 114.7 |
+| xe TL_XE=1 (TL_SPLITVAL=0) | **28,610** [28,544, 28,752, 28,610] | 29,712 | 325 / 593 ms | 104.8 |
+| xe TL_XE=3 (TL_SPLITVAL=0) | 235 [26,247, 235, 126] | 227 [33,903, 165, 227] | 417 / 669 ms | - |
+
+The serial thread per included transaction (median over full blocks past 20, from the P and XP lines; us):
+
+| arm | selection | execution | root | seal | build |
+|---|---|---|---|---|---|
+| disk3 150k / 50k | 2.40 / 2.26 | 13.27 / 10.01 | 1.32 / 1.17 | 2.21 / 1.87 | 18.83 / 14.79 |
+| disk3 TL_SPLITVAL=0 150k / 50k | 1.32 / 0.93 | 12.44 / 9.49 | 1.17 / 1.06 | 2.27 / 1.93 | 16.76 / 12.91 |
+| xe TL_XE=1 150k / 50k | 0.00 / 0.00 | 12.57 / 7.77 | 1.62 / 1.25 | 2.35 / 1.93 | 15.39 / 10.31 |
+| xe TL_XE=3 50k (the run that held) | 0.00 | **4.37** | 1.16 | 2.16 | 6.77 |
+
+- **Like for like (both TL_SPLITVAL=0), xe TL_XE=1 over disk3 includes +6% at 150k (29,237 vs 27,505;
+  node 31,022 vs 29,428) and +12% at 50k (28,610 vs 25,504), at 13-9% less CPU a transaction.** Its
+  kernel takes 99.9% of the transactions (xe_tx 1,841,166, xe_pass 1,438, all xe_why 34). disk3's default
+  (the split mempool process) is still ahead of both, because xe's v0 feed cannot use it; xe's admission
+  (ADMIT) replaces that feed.
+- **TL_XE=3 over disk3 runs the hot segment at 4.37 us/tx of execution** (disk3 10.01, xe TL_XE=1 7.77),
+  1.6M transactions hot (x3_hot 1,615,055 of 1,616,681), when it gets going. It did not get going in 5 of
+  6 runs: its first hot proposal fills the NonceManager's 3M-slot ring through the state, cold from disk3
+  on the serial path (exe_us 11.2-11.4 s for one block), after which the selection learned that block's
+  ns/tx and capped every block at 87 transactions (x3_why 54: the expiring transfers time out behind it).
+- Rerun with the scheduler's fixes (main 3ed3dc5: x3's one-time cost kept out of what the selection
+  learns) and disk3's prefetch for x3 (ae63ae42, TL_V3_PF=1): one run each at 150k. TL_XE=3 then holds
+  (x3_hot 1,423,356 of 1,424,478; node 29,884 tx/s, execution 6.73 us/tx), and the ring fill is the one
+  cost left: 11.2 s without the prefetch, 26.8 s with it (x3_rfill_us), so batching the ring's 3M keys
+  through d3_prefetch is slower than reading them one by one. TL_XE=1 on that tree gave 24,062 (one run;
+  main moved in between). The ring fill belongs before the first proposal, or in a forked reader's
+  prefetch: next for xe's scheduler and the seam.
+
 ## xe end to end on the node: load.sh, TL_XE=1 vs the in-memory node (2026-11-29; DIAGNOSTIC, not a scoreboard row)
 
 Not a scoreboard result: at the scoreboard's MEM_CAP=24G the xe arm is OOM-killed (3 of 3 runs), so these
