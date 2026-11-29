@@ -259,16 +259,21 @@ fn enc_wrap_end(s: u64, base: u64) -> u64 {
     return 0;
 }
 
+// 8 bytes at a time unless dst overlaps src from above (a forward byte copy
+// there repeats bytes, which the word copy would not), then the rest a byte
+// at a time. i is the end of the next word, so the word loop's condition is
+// i <= n, which the bound walk reads as at most n trips; each word is loaded
+// into a local before the store's address, which keeps it in a register.
 @trusted("raw memmove: callers pass an n-byte destination and source (they may overlap)") fn mem_copy(dst: u64, src: u64, n: u64) -> u64 {
-    let i = 0;
-    // 8 bytes at a time unless dst overlaps src from above (a forward byte
-    // copy there repeats bytes, which the word copy would not)
+    let i = 8;
     if dst <= src || dst >= src + n {
-        while i + 8 <= n fuel 67108864 {
-            store64(dst + i, load64(src + i));
+        while i <= n fuel 67108864 {
+            let w = load64(src + i - 8);
+            store64(dst + i - 8, w);
             i = i + 8;
         }
     }
+    i = i - 8;
     while i < n fuel 67108864 {
         store8(dst + i, load8(src + i));
         i = i + 1;
