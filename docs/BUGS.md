@@ -279,7 +279,9 @@ these cases put plausible ones back: bugrev/xe_seal_unexecuted (a proposal
 seals its selection without executing it: 112), bugrev/xe_block_unfinalized
 (a sealed block never finalized, its refs held for good: 124) and
 bugrev/xw_take_after_end (a shard's entries taken into a range already
-closed, landing under the next block: 123). tests/xe/run.sh's node
+closed, landing under the next block: 123) and bugrev/xw_se_set_owner_store
+(a shard-side entry write that also moves the leader's range start, outside
+its empty @modifies frame: 131). tests/xe/run.sh's node
 differential catches the run-time side: a chain that differs from the full
 node's, a kernel that runs no transaction, or proposals over twice the full
 node's time.

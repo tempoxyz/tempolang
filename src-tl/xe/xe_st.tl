@@ -357,6 +357,9 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 // when the regions were opened for another role (or none), this process
 // has another role, or it owns them already. Its handle is its own copy of
 // the MADV_WIPEONFORK page, so its later forks hold none either.
+// ownership: adopting writes only the process's own handle page
+@ensures(result <= 1)
+@modifies()
 @total fn xs_adopt(site: u64) -> u64 {
     if xs_wp0 == 0 || xs_orole == 0 || xq_role() != xs_orole {
         return 1;
@@ -376,6 +379,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
     return load64(xs_ctlp() + XS_C_DONE);
 }
 
+@modifies()
 @total fn xs_set_committed(o: XsOwn, n: u64) -> u64 {
     store64(xs_ctlp() + XS_C_DONE, n);
     return 0;
@@ -556,6 +560,8 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 // kid leaves xe's hot tier in block n (n >= 1): it keeps its keys and its
 // index cell until block n is committed (xk_reclaim). 0, or 1 when the
 // kid is already freed, n is 0 or n is below an earlier free's block.
+@ensures(result <= 1)
+@modifies(xs_fh, xs_flast)
 @insns(140)
 @total fn xk_free(o: XsOwn, kid: u64, n: u64) -> u64 {
     if n == 0 || xk_freed(kid) != 0 || n < xs_flast {
@@ -701,6 +707,8 @@ session XwBlock {
 }
 
 // Open block n's range (the token is n + 1; 0 when the ring is full).
+// the owner opens a range: only its own range start moves
+@modifies(xs_boff)
 @insns(70)
 @total fn xw_begin(o: XsOwn, n: u64) -> XwOpen {
     if wsub(xw_head(), xw_tail()) >= xs_wcap || n >= 18446744073709551615 {
@@ -714,6 +722,9 @@ session XwBlock {
 // the ring is full or kid or kind is out of range (nothing written).
 // budget: today's static bound over the programs that link it; target 40
 // per key (ws emit)
+// an entry lands in the shared ring only: no owner state but the ring's head
+@ensures(result <= 1)
+@modifies()
 @insns(220)
 @total @span(val32, 32, old32, 32) fn xw_put(b: XwOpen, kid: u64, kind: u64, val32: u64, old32: u64) -> u64 {
     let h = xw_head();
@@ -728,6 +739,7 @@ session XwBlock {
     return 0;
 }
 
+@modifies()
 @insns(30)
 @total fn xw_end(b: XwOpen) -> u64 {
     return wsub(xw_head(), xs_boff);
@@ -740,6 +752,8 @@ session XwBlock {
 
 // Release every ring entry before index i (a committed or dropped block's
 // range end). 0, or 1 when i is past the head or before the tail.
+@ensures(result <= 1)
+@modifies()
 @total fn xw_release(o: XsOwn, i: u64) -> u64 {
     if i > xw_head() || i < xw_tail() {
         return 1;
@@ -764,6 +778,9 @@ const XS_SLE = 128;
 // shard should not publish it).
 // budget: today's static bound over the programs that link it; target 40
 // per key (ws emit)
+// a shard writes its ring slot and nothing of the owner's
+@ensures(result <= 1)
+@modifies()
 @insns(140)
 @total @span(e, XS_SLE, val32, 32, old32, 32) fn xw_se_set(e: u64, kid: u64, kind: u64, val32: u64, old32: u64) -> u64 {
     if kid == 0 || kid >= xs_kcap || kid > 4294967295 || kind > XS_K_MAX {
