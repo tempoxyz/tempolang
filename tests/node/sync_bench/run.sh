@@ -44,6 +44,7 @@ gzip -dc tests/node/val_full/devnet200.txt.gz > "$OUT/in.txt"
 fail=0
 for m in "0 0 0" "1 0 0" "1 1 0" "2 0 0" "2 1 0" "2 0 1" "2 1 1" "2 1 2" "2 1 3"; do
   set -- $m
+  rm -f "$OUT/sync-bench.blocks" "$OUT/sync-bench-node.blocks"
   if ! timeout 120 "$OUT/bench" $1 "$DELAY" "$PEERS" "$LIMIT" "$OUT" $2 $3 < "$OUT/in.txt" > "$OUT/o" 2> "$OUT/e"; then fail=1; fi
   grep '^sync_bench' "$OUT/o" || { tail -n 5 "$OUT/o" "$OUT/e"; fail=1; }
   # a corrupt finalization is refused: by the run's check (bad), or, below
