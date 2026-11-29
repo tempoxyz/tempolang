@@ -26,7 +26,9 @@
 # answers whose class a block's timing decides are compared by class, and
 # every failure says why (in_send.sh's .hookerr lines among them).
 # usage: bash tests/xe/in.sh   env: VAL (an xe validator ELF), REF (a
-#        STATE_FILES=full one; both built when unset), N (40), NG (30), W (work dir)
+#        STATE_FILES=full one; both built when unset), N (40), NG (30), W (work dir),
+#        XE_ENV (more environment for the xe validator: TL_XE_ADM_PROC=1
+#        runs admission in a process of its own)
 set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd -P)
 cd "$R"
@@ -69,7 +71,7 @@ run() { # run <tag> <validator> <steps> [env]: pipe_devnet's step 1 (and 2: REF 
   else echo "xe_in: FAIL $1 lone run (ports $b..$((b + 5))): $(grep '^FAIL' "$W/$1.log" | head -3 | tr '\n' ' ')"; fail=1; fi
   [ ! -s "$W/$1/lone.hookerr" ] || { echo "xe_in: FAIL $1: in_send.sh: $(head -n 3 "$W/$1/lone.hookerr" | tr '\n' ' ')"; fail=1; }
 }
-run xe "$VAL" "1 2" TL_XE_SRC=1
+run xe "$VAL" "1 2" "TL_XE_SRC=1${XE_ENV:+ $XE_ENV}"
 run full "$REF" 1
 # the same calls through TL_XE=3's kernel (the scoreboard mode: it trusts
 # the admitted records' gas and columns) with r3's roots (TL_FULL_R3=1)

@@ -1065,6 +1065,9 @@ fn xfn_back(i: u64) -> u64 {
     xfn_id[f] = id;
     xfn_on[f] = 1;
     xfn_rt = end;
+    // admission (xe's intake in a process of its own) learns the sealed
+    // transactions' seen values (xe_src.tl xe_src_sealed)
+    xe_src_sealed(bufaddr(xpp_refs), n);
     return 1;
 }
 

@@ -467,7 +467,13 @@ fn xi_init() -> u64 {
         // indexes are the kernel's (the header)
         if xai_t != 0 && xai_cap != 0 {
             xi_ax = 1;
-            xi_wpid = xo_getpid();
+            // the inserting process: this one, unless xe_in.tl named
+            // admission's own process first (TL_XE_ADM_PROC=1: the leader
+            // then only finds, and its fee manager was indexed before the
+            // fork)
+            if xi_wpid == 0 {
+                xi_wpid = xo_getpid();
+            }
         }
     }
     let f = xi_fixm();
