@@ -36,6 +36,12 @@ var r3s_ws: [u8; 16];
     return syscall6(57, 0, 0, 0, 0, 0, 0);
 }
 
+@trusted("raw syscall: mprotect(a & ~4095, n rounded up to pages, PROT_READ) of a region the caller names (another store's shared map in a forked worker): no buffers; the result ignored") fn r3s_rdonly(a: u64, n: u64) -> u64 {
+    let b = a & 18446744073709547520;
+    syscall6(10, b, wadd(wsub(a, b), n), 1, 0, 0, 0);
+    return 0;
+}
+
 @trusted("raw syscall: getpid") fn r3s_getpid() -> u64 {
     return syscall6(39, 0, 0, 0, 0, 0, 0);
 }
@@ -82,10 +88,18 @@ fn r3s_now() -> u64 {
     return 0;
 }
 
-// wait4(pid, NULL, WNOHANG when nohang, NULL): the pid reaped, 0 when it
-// still runs (nohang), or a negative errno.
-@trusted("raw syscall: wait4(pid, NULL, nohang ? WNOHANG : 0, NULL): no buffers") fn r3s_reap(pid: u64, nohang: u64) -> u64 {
-    return syscall6(61, pid, 0, nohang & 1, 0, 0, 0);
+// wait4(pid, &status, WNOHANG when nohang, NULL): the pid reaped, 0 when it
+// still runs (nohang), or a negative errno; the reaped child's wait status
+// in r3s_wst (r3s_wstatus).
+var r3s_wst: [u8; 8];
+@trusted("raw syscall: wait4(pid, its own 8-byte r3s_wst, nohang ? WNOHANG : 0, NULL): the kernel writes at most the 4-byte status there") fn r3s_reap(pid: u64, nohang: u64) -> u64 {
+    return syscall6(61, pid, bufaddr(r3s_wst), nohang & 1, 0, 0, 0);
+}
+
+// The wait status of the child r3s_reap reaped last (exit code << 8, or the
+// signal in the low 7 bits).
+fn r3s_wstatus() -> u64 {
+    return pf_r64(bufaddr(r3s_wst), 8, 0) & 0xFFFFFFFF;
 }
 
 @trusted("raw syscall: kill(pid, sig): no buffers") fn r3s_kill(pid: u64, sig: u64) -> u64 {

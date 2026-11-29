@@ -2989,11 +2989,12 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/r3_sys.tl` | `r3s_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it |
 | `src-tl/store/r3_sys.tl` | `r3s_wof` | raw syscalls: mmap(NULL, 4096, PROT_READ   PROT_WRITE, MAP_PRIVATE   MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero |
 | `src-tl/store/r3_sys.tl` | `r3s_fork` | raw syscall: fork; 0 in the child, the child's pid in the parent, a negative errno (above 2^64 - 4096) when it fails |
+| `src-tl/store/r3_sys.tl` | `r3s_rdonly` | raw syscall: mprotect(a & ~4095, n rounded up to pages, PROT_READ) of a region the caller names (another store's shared map in a forked worker): no buffers; the result ignored |
 | `src-tl/store/r3_sys.tl` | `r3s_getpid` | raw syscall: getpid |
 | `src-tl/store/r3_sys.tl` | `r3s_pdeath` | raw syscalls: prctl(PR_SET_PDEATHSIG, SIGKILL), then getppid: a worker dies with the process that forked it, and exits at once if that one is already gone |
 | `src-tl/store/r3_sys.tl` | `r3s_clock` | raw syscall: clock_gettime(clock) into its own 16-byte r3s_ts; nanoseconds |
 | `src-tl/store/r3_sys.tl` | `r3s_futex` | raw syscall: futex on the 8-byte word at a (its declared span), from its two callers below: FUTEX_WAIT while it holds v (op 0) with the relative timeout in its own 16-byte r3s_ws, or FUTEX_WAKE of all (any other op) |
-| `src-tl/store/r3_sys.tl` | `r3s_reap` | raw syscall: wait4(pid, NULL, nohang ? WNOHANG : 0, NULL): no buffers |
+| `src-tl/store/r3_sys.tl` | `r3s_reap` | raw syscall: wait4(pid, its own 8-byte r3s_wst, nohang ? WNOHANG : 0, NULL): the kernel writes at most the 4-byte status there |
 | `src-tl/store/r3_sys.tl` | `r3s_kill` | raw syscall: kill(pid, sig): no buffers |
 | `src-tl/store/r3_sys.tl` | `r3s_madv` | raw syscall: madvise(a, n, advice) on the caller's n-byte span at a, advice MADV_HUGEPAGE (14, a hint) or MADV_POPULATE_WRITE (23, the pages faulted in, zero as they were) from its two callers below: no contents change; its result is ignored |
 | `src-tl/store/simdisk.tl` | `sd_alloc` | arena_alloc halts when the arena is full, and gives n zeroed bytes |

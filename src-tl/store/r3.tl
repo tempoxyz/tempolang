@@ -246,6 +246,14 @@ unit R3Prod = r3_prod until fork;
 
 var r3_wp0: u64;          // the handle's page (r3s_wof)
 var r3_ppid: u64;         // the producer's pid (r3_prod's message)
+// Workers forked by another process (the stager; docs/engine/r3_bound.md):
+// per worker in the control page, its pid @R3_C_PID, the v2 reader slot the
+// forker reserved for it @R3_C_SLOT (the forker's to release) and 1 @R3_C_GONE
+// once it left on a STOP.
+const R3_C_PID = 720;
+const R3_C_SLOT = 728;
+const R3_C_GONE = 736;
+var r3_remote: u64;       // producer: 1 while its workers are another process's children
 var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 
 @trusted("r3_wp0 is 0 or the 4096-byte private page r3s_wof made in r3_respawn (its only assignment); halts on 0") @span(return, 4096) fn r3_wp() -> u64 {
@@ -3765,7 +3773,7 @@ var r3_twait: u64;
                 if r3_isw == 0 && it % 64 == 0 && r3_inline == 0 {
                     let x = 0;
                     while x < r3_r && x < R3_WMAX fuel 16 {
-                        if r3s_reap(r3_pid[x], 1) != 0 {
+                        if r3_wdead(x) == 1 {
                             return R3_E_DEAD;
                         }
                         x = x + 1;
@@ -4296,6 +4304,7 @@ var r3_wss: u64;           // write-set entries skipped by kind (not a slot: the
         it = it + 1;
         let r = r3_drain();
         if r == 2 {
+            r3_shw(ro + R3_C_GONE, 1);
             return r3s_exit(0);
         }
         if r == 1 {
@@ -4341,6 +4350,44 @@ var r3_wss: u64;           // write-set entries skipped by kind (not a slot: the
     return r3_respawn(r, inline, flush_ops);
 }
 
+// A restart (W1's disk3 rebases r3 on the store now and then): the mapping
+// of the first start again, its control words, export counts, account
+// summaries and roots zeroed (the rings restart at 0 with the heads),
+// instead of a new mapping per start. Every worker's write-set mark (704)
+// and skip count (712) are in the control words: a mark left from before a
+// stop must not make r3_ws_done report a range of the new workers done.
+@total fn r3_reset_sh() -> u64 {
+    pf_zero(mpt_sl(r3_sh(), R3_SHB, 0, R3_CTLB), R3_CTLB);
+    r3_wq_post = 0;
+    let x = 0;
+    while x < R3_WMAX fuel 16 {
+        r3_shw(r3_xoff(x, 0), 0);
+        r3_shw(r3_xoff(x, 1), 0);
+        x = x + 1;
+    }
+    pf_zero(mpt_sl(r3_sh(), R3_SHB, R3_AOFF, R3_SOFF - R3_AOFF), R3_SOFF - R3_AOFF);
+    r3_sroot_clear();
+    r3_bk_clear();
+    return 0;
+}
+
+// This process becomes (again) the producer of a started r3 with empty
+// rings (its forks' children see the token's page zero).
+@total fn r3_reset_prod() -> u64 {
+    r3_wsr_on = 0;
+    r3_wss = 0;
+    r3_started = 1;
+    r3_ppid = r3s_getpid();
+    r3_prod_set(1);
+    let w = 0;
+    while w < r3_r && w < R3_WMAX fuel 16 {
+        r3_head[w] = 0;
+        r3_ptail[w] = 0;
+        w = w + 1;
+    }
+    return 0;
+}
+
 // r3_start again after an r3_stop, without allocating (a run-phase restart:
 // W1's disk3 rebases r3 on its store between blocks): the shared mapping of
 // the first start (a first-use allocation) and the JIT keccak r3_start set
@@ -4367,44 +4414,10 @@ var r3_wss: u64;           // write-set entries skipped by kind (not a slot: the
     if r3_sh0 == 0 {
         r3_sh0 = r3s_shm(R3_SHB);
     } else {
-        // a restart (W1's disk3 rebases r3 on the store now and then): the
-        // mapping of the first start again, its control words, export
-        // counts, account summaries and roots zeroed (the rings restart at
-        // 0 with the heads), instead of a new mapping per start
-        pf_zero(mpt_sl(r3_sh(), R3_SHB, 0, R3_CTLB), R3_CTLB);
-        r3_wq_post = 0;
-        let x = 0;
-        while x < R3_WMAX fuel 16 {
-            r3_shw(r3_xoff(x, 0), 0);
-            r3_shw(r3_xoff(x, 1), 0);
-            x = x + 1;
-        }
-        pf_zero(mpt_sl(r3_sh(), R3_SHB, R3_AOFF, R3_SOFF - R3_AOFF), R3_SOFF - R3_AOFF);
-        r3_sroot_clear();
-        r3_bk_clear();
+        r3_reset_sh();
     }
-    // every worker's write-set mark (704) and skip count (712) start at 0
-    // (the control words above are zeroed too; said here so a later
-    // change to that zeroing keeps it): a mark left from before a stop
-    // must not make r3_ws_done report a range of the new workers done
-    let wz = 0;
-    while wz < R3_WMAX fuel 16 {
-        r3_shw(1024 * wz + 704, 0);
-        r3_shw(1024 * wz + 712, 0);
-        wz = wz + 1;
-    }
-    r3_wsr_on = 0;
-    r3_wss = 0;
-    r3_started = 1;
-    // this process is the producer (its forks' children see the page zero)
-    r3_ppid = r3s_getpid();
-    r3_prod_set(1);
-    let w = 0;
-    while w < r3_r && w < R3_WMAX fuel 16 {
-        r3_head[w] = 0;
-        r3_ptail[w] = 0;
-        w = w + 1;
-    }
+    r3_remote = 0;
+    r3_reset_prod();
     if r3_inline == 1 {
         r3_w = 0;
         r3_wsetup();
@@ -4412,7 +4425,7 @@ var r3_wss: u64;           // write-set entries skipped by kind (not a slot: the
         return 0;
     }
     let me = r3_ppid;
-    w = 0;
+    let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
         let pid = r3s_fork();
         if pid > 18446744073709547520 {
@@ -4424,6 +4437,146 @@ var r3_wss: u64;           // write-set entries skipped by kind (not a slot: the
         }
         r3_pid[w] = pid;
         w = w + 1;
+    }
+    return 0;
+}
+
+// ---- workers forked by another process (docs/engine/r3_bound.md) ----
+//
+// Under disk3's stager the producer (the validator) stops r3's workers,
+// resets the rings with r3_rings_reset, and the stager, which owns v2,
+// forks the new workers with r3_fork_workers over the same shared mapping
+// (made by r3_start before the stager forked), so their provider reads the
+// stager's store. The producer stays the only process that publishes; the
+// stager never holds the token (its page is zero there, and r3_fork_workers
+// refuses a producer).
+
+// After r3_stop, in the producer's process: the shared words and rings reset
+// for r workers another process will fork (r3_fork_workers), this process
+// the producer again. 0, or 1 when refused (r3 running, a worker, not the
+// process that started r3, no mapping, r out of range).
+@total fn r3_rings_reset(r: u64, flush_ops: u64) -> u64 {
+    if r3_started == 1 || r3_isw == 1 || r3_sh0 == 0 || r3_ppid == 0 || r3s_getpid() != r3_ppid || r < 1 || r > R3_WMAX {
+        return 1;
+    }
+    r3_r = r;
+    r3_inline = 0;
+    r3_flush_ops = flush_ops;
+    r3_reset_sh();
+    r3_remote = 1;
+    r3_reset_prod();
+    return 0;
+}
+
+// In another process forked from the producer after r3_start (disk3's
+// stager): r workers forked over r3's shared mapping, each dying with this
+// process; each child first makes the first ro_n (at most 32) regions listed
+// at ro (a 512-byte table of address, length pairs: another store's shared,
+// writable maps the workers must not write) read-only. Publishes each worker's pid at R3_C_PID. 0, or 1 when a
+// fork failed (the started ones are published). Halts in the producer's
+// process, in a worker, or without r3's mapping.
+@span(ro, 512) fn r3_fork_workers(r: u64, flush_ops: u64, ro: u64, ro_n: u64) -> u64 {
+    let me = r3s_getpid();
+    if r3_isprod() == 1 || r3_isw == 1 || r3_sh0 == 0 || me == r3_ppid || r < 1 || r > R3_WMAX || ro_n > 32 {
+        return r3_halt(R3_HALT + 52);
+    }
+    r3_r = r;
+    r3_inline = 0;
+    r3_flush_ops = flush_ops;
+    if r3_ahset == 0 {
+        r3_ahk = R3_AHK;
+    }
+    if r3_spin == 0 {
+        r3_spin = 20000;
+    }
+    let w = 0;
+    while w < r && w < R3_WMAX fuel 16 {
+        let pid = r3s_fork();
+        if pid > 18446744073709547520 {
+            return 1;
+        }
+        if pid == 0 {
+            let k = 0;
+            while k < ro_n && k < 32 fuel 32 {
+                r3s_rdonly(pf_r64(ro, 512, wmul(k, 16)), pf_r64(ro, 512, wadd(wmul(k, 16), 8)));
+                k = k + 1;
+            }
+            r3_wmain(w, me);
+            return r3s_exit(0);
+        }
+        r3_pid[w] = pid;
+        r3_shw(1024 * w + R3_C_PID, pid);
+        w = w + 1;
+    }
+    return 0;
+}
+
+// In the forker: its workers that exited are reaped, and one that ended
+// with a nonzero status (an exit code or a signal) counted, its pid and
+// status kept (r3_reaped). The forker marks nothing in r3's words: the
+// producer may be zeroing them for its next run (r3_rings_reset), and it
+// finds a dead worker itself (r3_wdead). The workers still running.
+@total fn r3_reap_forked() -> u64 {
+    let n = 0;
+    let w = 0;
+    while w < r3_r && w < R3_WMAX fuel 16 {
+        let pid = r3_pid[w];
+        if pid != 0 {
+            let g = r3s_reap(pid, 1);
+            if g == pid {
+                let st = r3s_wstatus();
+                if st != 0 {
+                    r3_rf_n = wadd(r3_rf_n, 1);
+                    r3_rf_pid = pid;
+                    r3_rf_st = st;
+                }
+                r3_pid[w] = 0;
+            } else {
+                n = wadd(n, 1);
+            }
+        }
+        w = w + 1;
+    }
+    return n;
+}
+
+var r3_rf_n: u64;          // the forker: workers reaped with a nonzero status
+var r3_rf_pid: u64;        // the last of them
+var r3_rf_st: u64;         // its wait status (exit code << 8, or the signal)
+
+// The forker's reaped-worker record: 0 the count, 1 the last one's pid,
+// 2 its wait status.
+@total fn r3_reaped(i: u64) -> u64 {
+    if i == 0 {
+        return r3_rf_n;
+    }
+    if i == 1 {
+        return r3_rf_pid;
+    }
+    return r3_rf_st;
+}
+
+// The producer: 1 when worker w is gone (a child reaped, or another
+// process's worker that left or no longer exists), else 0.
+@total fn r3_wdead(w: u64) -> u64 {
+    if w >= R3_WMAX {
+        return 1;
+    }
+    if r3_remote == 0 {
+        if r3s_reap(r3_pid[w], 1) != 0 {
+            return 1;
+        }
+        return 0;
+    }
+    if r3_shr(1024 * w + R3_C_GONE) == 1 {
+        return 1;
+    }
+    let pid = r3_shr(1024 * w + R3_C_PID);
+    if pid == 0 {
+        return 0;
+    }
+    if r3s_kill(pid, 0) > 18446744073709547520 {
+        return 1;
     }
     return 0;
 }
@@ -4476,7 +4629,7 @@ var r3_ahset: u64;
         }
         // a worker that died without saying so (its provider halted, a
         // kill) never drains its ring: stop instead of waiting forever
-        if r3_inline == 0 && it % 65536 == 0 && r3s_reap(r3_pid[w], 1) != 0 {
+        if r3_inline == 0 && it % 65536 == 0 && r3_wdead(w) == 1 {
             r3_err = R3_E_DEAD;
             return r3_halt(R3_HALT + R3_E_DEAD);
         }
@@ -4924,7 +5077,7 @@ var r3_stat_every: u64;
             if r3_inline == 0 && it % 64 == 0 {
                 let x = 0;
                 while x < r3_r && x < R3_WMAX fuel 16 {
-                    if r3s_reap(r3_pid[x], 1) != 0 {
+                    if r3_wdead(x) == 1 {
                         return R3_E_DEAD;
                     }
                     x = x + 1;
@@ -4956,8 +5109,16 @@ var r3_stat_every: u64;
     }
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
-        r3s_kill(r3_pid[w], 9);
-        r3s_reap(r3_pid[w], 0);
+        if r3_remote == 1 {
+            // another process's children: it reaps them
+            let pid = r3_shr(1024 * w + R3_C_PID);
+            if pid != 0 {
+                r3s_kill(pid, 9);
+            }
+        } else {
+            r3s_kill(r3_pid[w], 9);
+            r3s_reap(r3_pid[w], 0);
+        }
         w = w + 1;
     }
     r3_started = 0;
@@ -4980,7 +5141,20 @@ var r3_stat_every: u64;
     }
     w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
-        r3s_reap(r3_pid[w], 0);
+        if r3_remote == 1 {
+            // another process's worker: until it left on the STOP (or is
+            // gone), at most about 10 s, then killed
+            let t = 0;
+            while r3_wdead(w) == 0 && t < 10000 fuel 10000 {
+                r3s_wait(mpt_sl(r3_sh(), R3_SHB, 1024 * w + R3_C_GONE, 8), 0, 1000000);
+                t = t + 1;
+            }
+            if r3_wdead(w) == 0 {
+                r3s_kill(r3_shr(1024 * w + R3_C_PID), 9);
+            }
+        } else {
+            r3s_reap(r3_pid[w], 0);
+        }
         w = w + 1;
     }
     r3_started = 0;

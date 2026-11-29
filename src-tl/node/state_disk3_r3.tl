@@ -74,6 +74,7 @@ const D3S_P_SYNC = 4;              // d3s_acct_sync
 const D3S_P_CLOSE = 5;             // d3s_post
 const D3S_P_STOP = 6;              // d3s_stop
 const D3S_P_WARM = 8;              // d3s_warm
+const D3S_P_XCATCH = 9;            // d3s_xcatch
 
 var d3s_on: u64;
 var d3s_up: u64;                   // 1: r3 runs and roots
@@ -99,6 +100,17 @@ var d3s_k_on: [u8; 16] = "TL_D3_R3=";
 var d3s_k_w: [u8; 16] = "TL_D3_R3_W=";
 var d3s_k_fl: [u8; 16] = "TL_D3_R3_FLUSH=";
 var d3s_k_ep: [u8; 16] = "TL_D3_R3_EPOCH=";
+// Under the stager r3 restarts once a worker's resident tries pass
+// TL_D3_R3_MIB MiB (default 1536; 0: never): the stager forks the new
+// workers (d3s_xrestart; docs/engine/r3_bound.md).
+var d3s_k_mib: [u8; 16] = "TL_D3_R3_MIB=";
+var d3s_mib: u64;
+var d3s_k_xu: [u8; 16] = "TL_D3_R3_XU=";
+var d3s_xu: u64;                   // tests: the budget in live units instead (0: TL_D3_R3_MIB's)
+var d3s_n_xrest: u64;              // restarts forked by the stager
+var d3s_n_xcatch: u64;             // records the catch-ups streamed
+var d3s_xo: [u8; 192];             // a catch-up op
+var d3s_xh: [u8; 128];             // its entry's header
 var d3s_k_cn: [u8; 16] = "TL_D3_R3_CANARY=";
 var d3s_k_pc: [u8; 16] = "TL_D3_R3_PCAN=";
 var d3s_k_st: [u8; 16] = "TL_D3_R3_STATS=";
@@ -196,6 +208,7 @@ var d3s_m_sr: [u8; 80] = "\nstate_disk3: r3's storage roots disagree with the st
     flush();
     d3_say(bufaddr(d3s_m_err), 40);
     put_num(e);
+    d3x_diag();
     put(10);
     flush();
     exit(74);
@@ -313,7 +326,8 @@ fn d3s_stop() -> u64 {
     r3_stop(r3_prod(D3S_P_STOP));
     let w = 0;
     while w < 16 fuel 16 {
-        if v3p_slot[w] != 0 {
+        // under the stager the slots are its to release (d3x_r3_fork)
+        if v3p_slot[w] != 0 && d3x_on != 1 {
             v2e_release(v3p_slot[w]);
             v3p_slot[w] = 0;
         }
@@ -339,6 +353,9 @@ fn d3s_start() -> u64 {
     }
     d3s_flush = d3s_env(bufaddr(d3s_k_fl), 15, n, 4096);
     d3s_epoch = d3s_env(bufaddr(d3s_k_ep), 15, n, 256);
+    d3s_mib = d3s_env(bufaddr(d3s_k_mib), 13, n, 1536);
+    d3s_xu = d3s_env(bufaddr(d3s_k_xu), 12, n, 0);
+    d3s_xcan = d3s_env(bufaddr(d3s_k_xcan), 12, n, 0);
     // tests: the n-th finalization from staging handed a root off by a bit
     d3s_canary = d3s_env(bufaddr(d3s_k_cn), 16, n, 0);
     // tests: store/v3_r3p.tl's canaries (4: no layer streamed at a restart)
@@ -801,6 +818,139 @@ fn d3s_commit1(x: u64) -> u64 {
 
 // --- roots ----------------------------------------------------------------------------
 
+// 1 when a worker's resident tries passed TL_D3_R3_MIB (its live units of
+// 128 bytes, r3_wstat 7, as of its last close).
+fn d3s_over() -> u64 {
+    if d3s_mib == 0 && d3s_xu == 0 {
+        return 0;
+    }
+    let lim = wmul(d3s_mib, 8192);
+    if d3s_xu != 0 {
+        lim = d3s_xu;
+    }
+    let w = 0;
+    while w < d3s_nw && w < 16 fuel 16 {
+        if r3_wstat(w, 7) > lim {
+            return 1;
+        }
+        w = w + 1;
+    }
+    return 0;
+}
+
+// 1 when no published entry the stager has not taken is an xe block (its
+// writes are in xe's ring, which a catch-up does not read).
+fn d3s_xe_free() -> u64 {
+    let q0 = d3x_cr(D3X_TAKEN);
+    let h = bufaddr(d3s_xh);
+    let n = 0;
+    while n < 1024 && wadd(q0, n) < d3x_put fuel 1024 {
+        d3x_get_at(d3x_er(wadd(q0, n), 0), h, 128, 0, 128);
+        if (pf_r64(h, 128, 48) & D3X_FXE) != 0 {
+            return 0;
+        }
+        n = n + 1;
+    }
+    return 1;
+}
+
+// The published entries [a, b) streamed into r3 as its records: account
+// deletes and puts, slots by hashed key (codes are not r3's).
+fn d3s_xcatch(a: u64, b: u64) -> u64 {
+    let p = r3_prod(D3S_P_XCATCH);
+    let h = bufaddr(d3s_xh);
+    let o = bufaddr(d3s_xo);
+    let m = 0;
+    let k = 0;
+    while k < 1024 && wadd(a, k) < b fuel 1024 {
+        let q = wadd(a, k);
+        let pos = d3x_er(q, 0);
+        d3x_get_at(pos, h, 128, 0, 128);
+        let nops = pf_r64(h, 128, 16);
+        let at = wadd(pos, 128);
+        let i = 0;
+        while i < nops && i < 4294967296 fuel 4294967296 {
+            d3x_get_at(at, o, 192, 0, 16);
+            let kind = pf_r64(o, 192, 0);
+            let n = pf_r64(o, 192, 8);
+            if n < 16 || n > 192 {
+                return d3s_fail(D3S_E_XOP);
+            }
+            d3x_get_at(wadd(at, 16), o, 192, 16, n - 16);
+            if d3s_xcan == 1 {
+                kind = 0;
+            }
+            if kind == D3X_OPDEL {
+                r3_delacct(p, mpt_sl(o, 192, 40, 32));
+                m = wadd(m, 1);
+            } else if kind == D3X_OPPUT {
+                r3_acct(p, mpt_sl(o, 192, 40, 32), pf_r64(o, 192, 72), mpt_sl(o, 192, 80, 32), mpt_sl(o, 192, 112, 32), mpt_sl(o, 192, 144, 32));
+                m = wadd(m, 1);
+            } else if kind == D3X_OPSLOT {
+                r3_slot(p, mpt_sl(o, 192, 40, 32), mpt_sl(o, 192, 104, 32), mpt_sl(o, 192, 136, 32));
+                m = wadd(m, 1);
+            }
+            at = wadd(at, n);
+            i = i + 1;
+        }
+        k = k + 1;
+    }
+    d3s_n_xcatch = wadd(d3s_n_xcatch, m);
+    return m;
+}
+
+// TL_D3S_XCAN (tests): 1 the catch-up streams no record, 2 it
+// starts one entry late (P + 1); either must fail the run. 3: the stager
+// makes r3's own region read-only in the workers it forks, so they die and
+// the error line must name their signal.
+var d3s_xcan: u64;
+// a restart under the stager that failed (the error line's number; exit 74):
+// a catch-up entry's op of a size no op has, r3_rings_reset refused, no ack
+// from the stager
+const D3S_E_XOP = 120;
+const D3S_E_XRESET = 121;
+const D3S_E_XACK = 122;
+var d3s_k_xcan: [u8; 16] = "TL_D3S_XCAN=";
+
+// r3 restarted under the stager between blocks: the workers stopped, the
+// rings reset, the stager forks the new ones over its store (every layer
+// merged into its pages, so they read the pages alone at entry P), and
+// the published entries from P stream in; the kept slots and the path
+// stream at the next sync, as after any restart.
+fn d3s_xrestart() -> u64 {
+    r3_stop(r3_prod(D3S_P_STOP));
+    if r3_rings_reset(d3s_nw, d3s_flush) != 0 {
+        return d3s_fail(D3S_E_XRESET);
+    }
+    // the slots the validator reserved at open: the stager releases them
+    let w = 0;
+    while w < 16 fuel 16 {
+        if v3p_slot[w] != 0 {
+            r3_shw(1024 * w + R3_C_SLOT, v3p_slot[w]);
+            v3p_slot[w] = 0;
+        }
+        w = w + 1;
+    }
+    let pq = d3x_r3_request(d3s_nw, d3s_flush);
+    if pq == D3X_NONE {
+        return d3s_fail(D3S_E_XACK);
+    }
+    if d3s_xcan == 2 {
+        pq = wadd(pq, 1);
+    }
+    d3s_up = 1;
+    // r3 holds nothing above the entries: the next sync streams the whole
+    // kept path (as d3s_pins resets it for a restart over the pages)
+    d3s_np = 0;
+    d3s_top = V3T_NONE;
+    d3s_fins = 0;
+    d3s_xcatch(pq, d3x_put);
+    d3s_warm(0);
+    d3s_n_xrest = wadd(d3s_n_xrest, 1);
+    d3s_n_restart = wadd(d3s_n_restart, 1);
+    return 0;
+}
+
 // d3_close with r3 on: the state at the current position, closed and rooted.
 @span(out32, 32) fn d3s_root(out32: u64) -> u64 {
     let bn = d3s_post();
@@ -830,8 +980,14 @@ fn d3s_post() -> u64 {
     if d3x_on != 1 && d3s_inl == 0 && (dch == 1 || (d3s_epoch > 0 && d3s_fins >= d3s_epoch && (v2l_fcount() <= 8 || d3s_fins >= wmul(d3s_epoch, 2)))) {
         rs = 1;
     }
-    if d3p_blk != 0 && (rs == 1 || wsub(d3s_bn, d3p_bn) >= 32) {
+    if d3x_on == 1 && d3s_inl == 0 && d3s_over() == 1 && d3s_xe_free() == 1 {
+        rs = 2;
+    }
+    if d3p_blk != 0 && (rs != 0 || wsub(d3s_bn, d3p_bn) >= 32) {
         d3p_settle(0);
+    }
+    if rs == 2 {
+        d3s_xrestart();
     }
     if rs == 1 {
         // rebase on the store: the workers' pinned views go back

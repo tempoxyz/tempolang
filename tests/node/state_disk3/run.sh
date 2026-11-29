@@ -46,6 +46,8 @@
 # pipelined run killed (SIGKILL) and reopened starts at a commit; canaries
 # (the keep at an attach staged with the open block shown; a root taken
 # off by a bit) caught. PIPE_ONLY=1: only these.
+# r3 restarted under the stager past its memory budget: see xrest_runs.
+# XREST_ONLY=1: only these.
 # Build child (W1, node/state_disk3_kid.tl): blocks built by forked children
 # over the path preloaded and loaded by the validator, and watchers reading
 # while it commits; see kid_runs. KID_ONLY=1: only these.
@@ -96,6 +98,7 @@ cmp_runs() { # tag full.out disk.out
 # the pipelined phase (W3): see the header. The driver's arguments 9
 # (pipe 1) and 11 (stray roots every 3rd pipeline block)
 r3s() { grep '^r3 ' "$1" | tail -1 | tr ' ' '\n' | sed -n "s/^$2=//p"; }
+stx() { grep '^stx ' "$1" | tail -1 | tr ' ' '\n' | sed -n "s/^$2=//p"; }
 # the driver's "K <n>" line (the r3 report may come between K and n)
 kfin() { awk '/^K / { if ($2 ~ /^[0-9]+$/) { print $2; exit } kp = 1; next } kp == 1 && /^[0-9]+$/ { print $1; exit }' "$1"; }
 PA="1 0 0 1 0 3"
@@ -335,6 +338,58 @@ par_runs() {
 }
 if [ -n "${PAR_ONLY:-}" ]; then
   par_runs
+  echo "state_disk3: $PASS passed, $FAIL failed"
+  [ "$FAIL" = 0 ]
+  exit
+fi
+# r3 restarted under the stager past its memory budget (docs/engine/r3_bound.md;
+# TL_D3_R3_XU: a budget of 64 live units, so restarts come every few blocks;
+# TL_D3X_SLOW=2: the stager waits 2 ms before each entry, so entries wait in
+# the ring at a restart): the validator stops the workers, the stager merges
+# its layers and forks the new ones, the published entries from its point
+# stream in. At 1 and 2 workers every G, E, R and C line alike, at least one
+# restart and one record caught up; at 2 workers with a merge forked after
+# every block too (TL_D3_MERGE_K=1), so a merge is in flight at most
+# restarts (the stager adopts it before its own: bugrev/d3x_r3_merge_inflight).
+# No old worker left unreaped at a fork (unreaped=0: a pid the stager forgets
+# stays a zombie, and enough of them stop fork: bugrev/d3x_r3_zombie).
+# Canaries: the catch-up streams nothing (TL_D3S_XCAN=1) or starts one entry
+# late (TL_D3S_XCAN=2): caught. XREST_ONLY=1: only these.
+xrest_one() { # tag env...
+  local t=$1; shift
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
+  cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+  rx=0
+  env TL_D3_R3=1 TL_D3_STX=1 TL_D3_R3_XU=64 TL_D3X_SLOW=2 "$@" "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+  xr=$(stx "$W/x.out" xrest || :)
+  xc=$(stx "$W/x.out" xcat || :)
+  xu=$(stx "$W/x.out" unreaped || :)
+  if [ "$rx" = 0 ] && [ "${xr:-0}" -ge 1 ] && [ "${xc:-0}" -ge 1 ] && [ "$xu" = 0 ]; then cmp_runs "$t seed $s ($xr restarts, $xc records caught up, $(stx "$W/x.out" taken) taken)" "$W/f.out" "$W/x.out"
+  else bad "$t seed $s: exit $rx restarts ${xr:-none} caught up ${xc:-none} unreaped ${xu:-none} $(grep -m1 'state_disk3' "$W/x.out" || :)"; fi
+}
+xrest_runs() {
+  for R in 1 2; do
+    for s in 1 2; do
+      xrest_one "stager restart R=$R" TL_D3_R3_W=$R
+    done
+  done
+  for s in 1 2; do
+    xrest_one "stager restart R=2 TL_D3_MERGE_K=1" TL_D3_R3_W=2 TL_D3_MERGE_K=1 TL_V2_RECHECK=1
+  done
+  for c in 1 2; do
+    caught=0
+    for s in 1 2 3; do
+      "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
+      cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+      rx=0
+      TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_D3_R3_XU=64 TL_D3X_SLOW=2 TL_D3S_XCAN=$c "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+      if [ "$rx" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null; then caught=$((caught + 1)); fi
+    done
+    [ "$caught" -ge 1 ] && ok "stager restart canary $c caught in $caught of 3 seeds" || bad "stager restart canary $c not caught"
+  done
+}
+if [ -n "${XREST_ONLY:-}" ]; then
+  xrest_runs
   echo "state_disk3: $PASS passed, $FAIL failed"
   [ "$FAIL" = 0 ]
   exit
@@ -768,7 +823,6 @@ done
 # a given root off by a bit (TL_D3_R3_CANARY=10), a record's leaf count
 # off by one (TL_D3_R3_PCAN=5, exit 119 from the stager's merge) and the
 # attach's keep staged with the open block shown (TL_D3P_CANARY=1) caught.
-stx() { grep '^stx ' "$1" | tail -1 | tr ' ' '\n' | sed -n "s/^$2=//p"; }
 for s in $(seq 1 "$SEEDS"); do
   "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
   for R in 1 4; do
@@ -797,6 +851,24 @@ for e in "TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_D3_MERGE_K=32 TL_V2_RECHECK=1 TL_
     else bad "stager $e seed $s: exit $rx $(grep -m1 'state_disk3' "$W/x.out")"; fi
   done
 done
+xrest_runs
+# workers that live long after a restart (a budget of 1,500 units: a restart
+# every ~40 closes) over 4x the steps at 4 workers: alike, at least two
+# restarts. Canary TL_D3S_XCAN=3 (r3's own region read-only in the workers
+# the stager forks): they die, and the error line names their signal.
+LS=$((STEPS * 4))
+"$W/sf" "$LS" 1 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
+cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+rx=0
+TL_D3_R3=1 TL_D3_R3_W=4 TL_D3_STX=1 TL_D3_R3_XU=1500 TL_D3X_SLOW=1 "$W/s3" "$LS" 1 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+xr=$(stx "$W/x.out" xrest || :)
+if [ "$rx" = 0 ] && [ "${xr:-0}" -ge 2 ]; then cmp_runs "stager restart, long-lived workers ($LS steps, $xr restarts)" "$W/f.out" "$W/x.out"
+else bad "stager restart, long-lived workers: exit $rx restarts ${xr:-none} $(grep -m1 'r3 failed' "$W/x.out" || :)"; fi
+cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+rx=0
+TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_D3_R3_XU=64 TL_D3S_XCAN=3 "$W/s3" "$STEPS" 1 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+if [ "$rx" = 74 ] && grep -q 'r3 failed, error 8 .* dead [1-9][0-9]* pid [0-9]* signal 11' "$W/x.out"; then ok "stager restart canary 3: the dead workers' signal named"
+else bad "stager restart canary 3: exit $rx $(grep -m1 'r3 failed' "$W/x.out" || :)"; fi
 # the block-begin prefetch alone with the stager (TL_V3_PF=4: admission's
 # prefetch off, no side table; node/state_disk3_pfb.tl d3pf_run): the
 # validator reads v2 at its view, so each batch begins as its misses do and
