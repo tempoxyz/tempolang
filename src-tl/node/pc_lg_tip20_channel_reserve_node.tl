@@ -17,6 +17,7 @@ const tlg_tip20_channel_reserve_node_N_OPS = 4;
 
 var tlg_tip20_channel_reserve_node_aj: [u64; 12];
 var tlg_tip20_channel_reserve_node_an: [u64; 12];
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_tip20_channel_reserve_node_close_grace_period(a: u64) -> u64 {
     let w = tlg_tip20_channel_reserve_node_ws();
     let c = 0;
@@ -25,6 +26,7 @@ fn tlg_tip20_channel_reserve_node_close_grace_period(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_tip20_channel_reserve_node_voucher_typehash(a: u64) -> u64 {
     let w = tlg_tip20_channel_reserve_node_ws();
     let c = 0;
@@ -33,6 +35,7 @@ fn tlg_tip20_channel_reserve_node_voucher_typehash(a: u64) -> u64 {
     return 0;
 }
 
+@cost(3600, "aara: sload 3, sstore 3, keccak 3, log 0, ops 6")
 fn tlg_tip20_channel_reserve_node_get_channel_state(a: u64) -> u64 {
     let w = tlg_tip20_channel_reserve_node_ws();
     let c = 0;
@@ -45,6 +48,7 @@ fn tlg_tip20_channel_reserve_node_get_channel_state(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1200, "aara: sload 1, sstore 1, keccak 1, log 0, ops 2")
 fn tlg_tip20_channel_reserve_node_storage_credits_of(a: u64) -> u64 {
     let w = tlg_tip20_channel_reserve_node_ws();
     let c = 0;

@@ -13,6 +13,7 @@ const tlg_tip20_factory_node_N_OPS = 2;
 
 var tlg_tip20_factory_node_aj: [u64; 12];
 var tlg_tip20_factory_node_an: [u64; 12];
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_tip20_factory_node_is_tip20_token(a: u64) -> u64 {
     let w = tlg_tip20_factory_node_ws();
     let c = 0;
@@ -31,6 +32,7 @@ fn tlg_tip20_factory_node_is_tip20_token(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_tip20_factory_node_get_token_address(a: u64) -> u64 {
     let w = tlg_tip20_factory_node_ws();
     let c = 0;

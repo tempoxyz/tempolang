@@ -60,6 +60,7 @@ const tlg_fee_manager_node_N_OPS = 18;
 
 var tlg_fee_manager_node_aj: [u64; 12];
 var tlg_fee_manager_node_an: [u64; 12];
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_fee_manager_node_m(a: u64) -> u64 {
     let w = tlg_fee_manager_node_ws();
     let c = 0;
@@ -68,6 +69,7 @@ fn tlg_fee_manager_node_m(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_fee_manager_node_n(a: u64) -> u64 {
     let w = tlg_fee_manager_node_ws();
     let c = 0;
@@ -76,6 +78,7 @@ fn tlg_fee_manager_node_n(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_fee_manager_node_scale(a: u64) -> u64 {
     let w = tlg_fee_manager_node_ws();
     let c = 0;
@@ -84,6 +87,7 @@ fn tlg_fee_manager_node_scale(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_fee_manager_node_min_liquidity(a: u64) -> u64 {
     let w = tlg_fee_manager_node_ws();
     let c = 0;
@@ -92,6 +96,7 @@ fn tlg_fee_manager_node_min_liquidity(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1200, "aara: sload 1, sstore 1, keccak 1, log 0, ops 2")
 fn tlg_fee_manager_node_user_token(a: u64) -> u64 {
     let w = tlg_fee_manager_node_ws();
     let c = 0;
@@ -100,6 +105,7 @@ fn tlg_fee_manager_node_user_token(a: u64) -> u64 {
     return 0;
 }
 
+@cost(2050, "aara: sload 2, sstore 2, keccak 1, log 0, ops 4")
 fn tlg_fee_manager_node_validator_token(a: u64) -> u64 {
     let w = tlg_fee_manager_node_ws();
     let c = 0;
@@ -117,6 +123,7 @@ fn tlg_fee_manager_node_validator_token(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1550, "aara: sload 1, sstore 1, keccak 2, log 0, ops 2")
 fn tlg_fee_manager_node_collected_fee(a: u64) -> u64 {
     let w = tlg_fee_manager_node_ws();
     let c = 0;
@@ -125,6 +132,7 @@ fn tlg_fee_manager_node_collected_fee(a: u64) -> u64 {
     return 0;
 }
 
+@cost(2400, "aara: sload 2, sstore 2, keccak 2, log 0, ops 4")
 fn tlg_fee_manager_node_pool(a: u64) -> u64 {
     let w = tlg_fee_manager_node_ws();
     let c = 0;
@@ -135,12 +143,14 @@ fn tlg_fee_manager_node_pool(a: u64) -> u64 {
     return 0;
 }
 
+@cost(0, "aara: sload 0, sstore 0, keccak 0, log 0, ops 0")
 fn tlg_fee_manager_node_get_pool_id(a: u64) -> u64 {
     let w = tlg_fee_manager_node_ws();
     let c = 0;
     return 0;
 }
 
+@cost(2400, "aara: sload 2, sstore 2, keccak 2, log 0, ops 4")
 fn tlg_fee_manager_node_get_pool(a: u64) -> u64 {
     let w = tlg_fee_manager_node_ws();
     let c = 0;
@@ -151,6 +161,7 @@ fn tlg_fee_manager_node_get_pool(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1200, "aara: sload 1, sstore 1, keccak 1, log 0, ops 2")
 fn tlg_fee_manager_node_get_total_supply(a: u64) -> u64 {
     let w = tlg_fee_manager_node_ws();
     let c = 0;
@@ -159,6 +170,7 @@ fn tlg_fee_manager_node_get_total_supply(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1550, "aara: sload 1, sstore 1, keccak 2, log 0, ops 2")
 fn tlg_fee_manager_node_liquidity_balance(a: u64) -> u64 {
     let w = tlg_fee_manager_node_ws();
     let c = 0;
@@ -167,6 +179,7 @@ fn tlg_fee_manager_node_liquidity_balance(a: u64) -> u64 {
     return 0;
 }
 
+@cost(2400, "aara: sload 1, sstore 2, keccak 2, log 1, ops 3")
 fn tlg_fee_manager_node_set_user_token(a: u64) -> u64 {
     let w = tlg_fee_manager_node_ws();
     let c = 0;
@@ -215,6 +228,7 @@ fn tlg_fee_manager_node_set_user_token(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1200, "aara: sload 0, sstore 1, keccak 1, log 1, ops 1")
 fn tlg_fee_manager_node_set_validator_token(a: u64) -> u64 {
     let w = tlg_fee_manager_node_ws();
     let c = 0;
@@ -248,6 +262,7 @@ fn tlg_fee_manager_node_set_validator_token(a: u64) -> u64 {
     return 0;
 }
 
+@cost(3550, "aara: sload 2, sstore 3, keccak 4, log 0 + host, ops 5")
 fn tlg_fee_manager_node_rebalance_swap(a: u64) -> u64 {
     let w = tlg_fee_manager_node_ws();
     let c = 0;
@@ -336,6 +351,7 @@ fn tlg_fee_manager_node_rebalance_swap(a: u64) -> u64 {
     return 0;
 }
 
+@cost(8550, "aara: sload 5, sstore 6, keccak 11, log 0 + host, ops 11")
 fn tlg_fee_manager_node_burn(a: u64) -> u64 {
     let w = tlg_fee_manager_node_ws();
     let c = 0;
@@ -534,6 +550,7 @@ fn tlg_fee_manager_node_burn(a: u64) -> u64 {
     return 0;
 }
 
+@cost(11050, "aara: sload 11, sstore 7, keccak 10, log 0 + host, ops 18")
 fn tlg_fee_manager_node_mint(a: u64) -> u64 {
     let w = tlg_fee_manager_node_ws();
     let c = 0;
@@ -755,6 +772,7 @@ fn tlg_fee_manager_node_mint(a: u64) -> u64 {
     return 0;
 }
 
+@cost(2700, "aara: sload 1, sstore 2, keccak 4, log 0 + host, ops 3")
 fn tlg_fee_manager_node_distribute_fees(a: u64) -> u64 {
     let w = tlg_fee_manager_node_ws();
     let c = 0;

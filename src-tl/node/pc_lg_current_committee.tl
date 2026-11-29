@@ -8,6 +8,7 @@ const tlg_current_committee_N_OPS = 1;
 
 var tlg_current_committee_aj: [u64; 12];
 var tlg_current_committee_an: [u64; 12];
+@cost(900, "aara: sload 0, sstore 2, keccak 0, log 0, ops 2")
 fn tlg_current_committee_set_committee_members(a: u64) -> u64 {
     let w = tlg_current_committee_ws();
     let c = 0;

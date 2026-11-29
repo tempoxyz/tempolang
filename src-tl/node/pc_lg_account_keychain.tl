@@ -73,6 +73,7 @@ const tlg_account_keychain_N_OPS = 18;
 
 var tlg_account_keychain_aj: [u64; 12];
 var tlg_account_keychain_an: [u64; 12];
+@cost(15550, "aara: sload 14, sstore 5, keccak 22, log 0, ops 19")
 fn tlg_account_keychain_authorize_key(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
@@ -315,6 +316,7 @@ fn tlg_account_keychain_authorize_key(a: u64) -> u64 {
     return 0;
 }
 
+@cost(16650, "aara: sload 15, sstore 5, keccak 24, log 0, ops 20")
 fn tlg_account_keychain_authorize_key_with_witness(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
@@ -566,6 +568,7 @@ fn tlg_account_keychain_authorize_key_with_witness(a: u64) -> u64 {
     return 0;
 }
 
+@cost(850, "aara: sload 1, sstore 1, keccak 0, log 0, ops 2")
 fn tlg_account_keychain_get_transaction_key(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
@@ -574,6 +577,7 @@ fn tlg_account_keychain_get_transaction_key(a: u64) -> u64 {
     return 0;
 }
 
+@cost(4200, "aara: sload 3, sstore 2, keccak 6, log 0, ops 5")
 fn tlg_account_keychain_is_admin_key(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
@@ -619,6 +623,7 @@ fn tlg_account_keychain_is_admin_key(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1550, "aara: sload 1, sstore 1, keccak 2, log 0, ops 2")
 fn tlg_account_keychain_is_key_authorization_witness_burned(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
@@ -638,6 +643,7 @@ fn tlg_account_keychain_is_key_authorization_witness_burned(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_account_keychain_set_transaction_key(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
@@ -645,6 +651,7 @@ fn tlg_account_keychain_set_transaction_key(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_account_keychain_set_tx_origin(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
@@ -652,6 +659,7 @@ fn tlg_account_keychain_set_tx_origin(a: u64) -> u64 {
     return 0;
 }
 
+@cost(4600, "aara: sload 0, sstore 4, keccak 8, log 0, ops 4")
 fn tlg_account_keychain_apply_limit(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
@@ -696,6 +704,7 @@ fn tlg_account_keychain_apply_limit(a: u64) -> u64 {
     return 0;
 }
 
+@cost(10250, "aara: sload 13, sstore 1, keccak 12, log 1, ops 14")
 fn tlg_account_keychain_burn_key_authorization_witness(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
@@ -813,6 +822,7 @@ fn tlg_account_keychain_burn_key_authorization_witness(a: u64) -> u64 {
     return 0;
 }
 
+@cost(14850, "aara: sload 13, sstore 5, keccak 20, log 1, ops 18")
 fn tlg_account_keychain_revoke_key(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
@@ -935,6 +945,7 @@ fn tlg_account_keychain_revoke_key(a: u64) -> u64 {
     return 0;
 }
 
+@cost(19200, "aara: sload 18, sstore 4, keccak 28, log 1, ops 22")
 fn tlg_account_keychain_update_spending_limit(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
@@ -1129,6 +1140,7 @@ fn tlg_account_keychain_update_spending_limit(a: u64) -> u64 {
     return 0;
 }
 
+@cost(12850, "aara: sload 15, sstore 2, keccak 17, log 0, ops 17")
 fn tlg_account_keychain_set_allowed_calls(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
@@ -1275,6 +1287,7 @@ fn tlg_account_keychain_set_allowed_calls(a: u64) -> u64 {
     return 0;
 }
 
+@cost(12800, "aara: sload 16, sstore 1, keccak 17, log 0, ops 17")
 fn tlg_account_keychain_remove_allowed_calls(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
@@ -1419,6 +1432,7 @@ fn tlg_account_keychain_remove_allowed_calls(a: u64) -> u64 {
     return 0;
 }
 
+@cost(14600, "aara: sload 15, sstore 2, keccak 22, log 0, ops 17")
 fn tlg_account_keychain_authorize_transfer(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
@@ -1583,6 +1597,7 @@ fn tlg_account_keychain_authorize_transfer(a: u64) -> u64 {
     return 0;
 }
 
+@cost(14600, "aara: sload 15, sstore 2, keccak 22, log 0, ops 17")
 fn tlg_account_keychain_authorize_approve(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
@@ -1753,6 +1768,7 @@ fn tlg_account_keychain_authorize_approve(a: u64) -> u64 {
     return 0;
 }
 
+@cost(15650, "aara: sload 17, sstore 1, keccak 24, log 0, ops 18")
 fn tlg_account_keychain_refund_spending_limit(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
@@ -1881,6 +1897,7 @@ fn tlg_account_keychain_refund_spending_limit(a: u64) -> u64 {
     return 0;
 }
 
+@cost(7750, "aara: sload 5, sstore 5, keccak 10, log 0, ops 10")
 fn tlg_account_keychain_get_key(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;
@@ -1934,6 +1951,7 @@ fn tlg_account_keychain_get_key(a: u64) -> u64 {
     return 0;
 }
 
+@cost(10400, "aara: sload 7, sstore 6, keccak 14, log 0, ops 13")
 fn tlg_account_keychain_get_remaining_limit(a: u64) -> u64 {
     let w = tlg_account_keychain_ws();
     let c = 0;

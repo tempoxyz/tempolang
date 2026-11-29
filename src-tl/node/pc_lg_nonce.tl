@@ -26,6 +26,7 @@ const tlg_nonce_N_OPS = 3;
 
 var tlg_nonce_aj: [u64; 12];
 var tlg_nonce_an: [u64; 12];
+@cost(3750, "aara: sload 2, sstore 1, keccak 6, log 1, ops 3")
 fn tlg_nonce_increment_nonce(a: u64) -> u64 {
     let w = tlg_nonce_ws();
     let c = 0;
@@ -54,6 +55,7 @@ fn tlg_nonce_increment_nonce(a: u64) -> u64 {
     return 0;
 }
 
+@cost(8600, "aara: sload 10, sstore 4, keccak 8, log 0, ops 14")
 fn tlg_nonce_check_and_mark_expiring_nonce(a: u64) -> u64 {
     let w = tlg_nonce_ws();
     let c = 0;
@@ -189,6 +191,7 @@ fn tlg_nonce_check_and_mark_expiring_nonce(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1550, "aara: sload 1, sstore 1, keccak 2, log 0, ops 2")
 fn tlg_nonce_get_nonce(a: u64) -> u64 {
     let w = tlg_nonce_ws();
     let c = 0;

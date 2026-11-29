@@ -11,6 +11,7 @@ const tlg_zone_verifier_N_OPS = 1;
 
 var tlg_zone_verifier_aj: [u64; 12];
 var tlg_zone_verifier_an: [u64; 12];
+@cost(900, "aara: sload 0, sstore 2, keccak 0, log 0, ops 2")
 fn tlg_zone_verifier_verify(a: u64) -> u64 {
     let w = tlg_zone_verifier_ws();
     let c = 0;

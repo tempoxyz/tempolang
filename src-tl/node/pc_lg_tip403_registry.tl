@@ -150,6 +150,7 @@ fn tlg_tip403_registry_ael(j: u64, k: u64) -> u64 {
     return tlg_tip403_registry_aword(o + 32 + 32 * k);
 }
 
+@cost(6150, "aara: sload 6, sstore 5, keccak 2, log 2, ops 11")
 fn tlg_tip403_registry_create_policy(a: u64) -> u64 {
     let w = tlg_tip403_registry_ws();
     let c = 0;
@@ -228,6 +229,7 @@ fn tlg_tip403_registry_create_policy(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1022367750, "aara: 6150 + 1950 * len(accounts) at len(accounts) <= 524288; sload 6 + 1 * len(accounts), sstore 5 + 1 * len(accounts), keccak 2 + 2 * len(accounts), log 2 + 1 * len(accounts), ops 11 + 2 * len(accounts)")
 fn tlg_tip403_registry_create_policy_with_accounts(a: u64) -> u64 {
     let w = tlg_tip403_registry_ws();
     let c = 0;
@@ -343,6 +345,7 @@ fn tlg_tip403_registry_create_policy_with_accounts(a: u64) -> u64 {
     return 0;
 }
 
+@cost(18050, "aara: sload 24, sstore 7, keccak 14, log 1, ops 31")
 fn tlg_tip403_registry_create_compound_policy(a: u64) -> u64 {
     let w = tlg_tip403_registry_ws();
     let c = 0;
@@ -521,6 +524,7 @@ fn tlg_tip403_registry_create_compound_policy(a: u64) -> u64 {
     return 0;
 }
 
+@cost(3850, "aara: sload 4, sstore 1, keccak 4, log 1, ops 5")
 fn tlg_tip403_registry_set_policy_admin(a: u64) -> u64 {
     let w = tlg_tip403_registry_ws();
     let c = 0;
@@ -564,6 +568,7 @@ fn tlg_tip403_registry_set_policy_admin(a: u64) -> u64 {
     return 0;
 }
 
+@cost(5700, "aara: sload 6, sstore 1, keccak 7, log 1, ops 7")
 fn tlg_tip403_registry_modify_policy_whitelist(a: u64) -> u64 {
     let w = tlg_tip403_registry_ws();
     let c = 0;
@@ -659,6 +664,7 @@ fn tlg_tip403_registry_modify_policy_whitelist(a: u64) -> u64 {
     return 0;
 }
 
+@cost(5700, "aara: sload 6, sstore 1, keccak 7, log 1, ops 7")
 fn tlg_tip403_registry_modify_policy_blacklist(a: u64) -> u64 {
     let w = tlg_tip403_registry_ws();
     let c = 0;
@@ -755,6 +761,7 @@ fn tlg_tip403_registry_modify_policy_blacklist(a: u64) -> u64 {
     return 0;
 }
 
+@cost(8300, "aara: sload 4, sstore 7, keccak 9, log 1, ops 11")
 fn tlg_tip403_registry_set_receive_policy(a: u64) -> u64 {
     let w = tlg_tip403_registry_ws();
     let c = 0;
@@ -904,6 +911,7 @@ fn tlg_tip403_registry_set_receive_policy(a: u64) -> u64 {
     return 0;
 }
 
+@cost(4200, "aara: sload 5, sstore 1, keccak 5, log 0, ops 6")
 fn tlg_tip403_registry_receive_policy(a: u64) -> u64 {
     let w = tlg_tip403_registry_ws();
     let c = 0;
@@ -950,6 +958,7 @@ fn tlg_tip403_registry_receive_policy(a: u64) -> u64 {
     return 0;
 }
 
+@cost(15550, "aara: sload 18, sstore 3, keccak 20, log 0, ops 21")
 fn tlg_tip403_registry_check_receive_policy(a: u64) -> u64 {
     let w = tlg_tip403_registry_ws();
     let c = 0;
@@ -1769,6 +1778,7 @@ fn tlg_tip403_registry_check_receive_policy(a: u64) -> u64 {
     return 0;
 }
 
+@cost(2490368450, "aara: 450 + 4750 * len(tokens) at len(tokens) <= 524288; sload 0 + 3 * len(tokens), sstore 1 + 4 * len(tokens), keccak 0 + 5 * len(tokens), log 0, ops 1 + 7 * len(tokens)")
 fn tlg_tip403_registry_migrate_transfer_policy_ids(a: u64) -> u64 {
     let w = tlg_tip403_registry_ws();
     let c = 0;
@@ -1808,6 +1818,7 @@ fn tlg_tip403_registry_migrate_transfer_policy_ids(a: u64) -> u64 {
     return 0;
 }
 
+@cost(3900, "aara: sload 2, sstore 3, keccak 5, log 0, ops 5")
 fn tlg_tip403_registry_migrate_transfer_policy_id(a: u64) -> u64 {
     let w = tlg_tip403_registry_ws();
     let c = 0;
@@ -1831,6 +1842,7 @@ fn tlg_tip403_registry_migrate_transfer_policy_id(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1600, "aara: sload 0, sstore 2, keccak 2, log 0, ops 2")
 fn tlg_tip403_registry_set_token_transfer_policy(a: u64) -> u64 {
     let w = tlg_tip403_registry_ws();
     let c = 0;
@@ -1840,6 +1852,7 @@ fn tlg_tip403_registry_set_token_transfer_policy(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1950, "aara: sload 2, sstore 1, keccak 2, log 0, ops 3")
 fn tlg_tip403_registry_token_policy_id(a: u64) -> u64 {
     let w = tlg_tip403_registry_ws();
     let c = 0;
@@ -1863,6 +1876,7 @@ fn tlg_tip403_registry_token_policy_id(a: u64) -> u64 {
     return 0;
 }
 
+@cost(2400, "aara: sload 2, sstore 2, keccak 2, log 0, ops 4")
 fn tlg_tip403_registry_token_transfer_policy_id(a: u64) -> u64 {
     let w = tlg_tip403_registry_ws();
     let c = 0;
@@ -1895,6 +1909,7 @@ fn tlg_tip403_registry_token_transfer_policy_id(a: u64) -> u64 {
     return 0;
 }
 
+@cost(20100, "aara: sload 25, sstore 3, keccak 25, log 0, ops 28")
 fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
     let w = tlg_tip403_registry_ws();
     let c = 0;
@@ -2849,6 +2864,7 @@ fn tlg_tip403_registry_is_authorized_as(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1700, "aara: sload 2, sstore 2, keccak 0, log 0, ops 4")
 fn tlg_tip403_registry_get_policy_id_counter(a: u64) -> u64 {
     let w = tlg_tip403_registry_ws();
     let c = 0;
@@ -2867,6 +2883,7 @@ fn tlg_tip403_registry_get_policy_id_counter(a: u64) -> u64 {
     return 0;
 }
 
+@cost(850, "aara: sload 1, sstore 1, keccak 0, log 0, ops 2")
 fn tlg_tip403_registry_policy_exists(a: u64) -> u64 {
     let w = tlg_tip403_registry_ws();
     let c = 0;
@@ -2894,6 +2911,7 @@ fn tlg_tip403_registry_policy_exists(a: u64) -> u64 {
     return 0;
 }
 
+@cost(5050, "aara: sload 6, sstore 2, keccak 5, log 0, ops 8")
 fn tlg_tip403_registry_policy_data(a: u64) -> u64 {
     let w = tlg_tip403_registry_ws();
     let c = 0;
@@ -2976,6 +2994,7 @@ fn tlg_tip403_registry_policy_data(a: u64) -> u64 {
     return 0;
 }
 
+@cost(5000, "aara: sload 7, sstore 1, keccak 5, log 0, ops 8")
 fn tlg_tip403_registry_compound_policy_data(a: u64) -> u64 {
     let w = tlg_tip403_registry_ws();
     let c = 0;

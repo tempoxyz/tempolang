@@ -40,6 +40,7 @@ const tlg_receive_policy_guard_N_OPS = 4;
 
 var tlg_receive_policy_guard_aj: [u64; 12];
 var tlg_receive_policy_guard_an: [u64; 12];
+@cost(5250, "aara: sload 8, sstore 3, keccak 2, log 0, ops 11")
 fn tlg_receive_policy_guard_store_blocked(a: u64) -> u64 {
     let w = tlg_receive_policy_guard_ws();
     let c = 0;
@@ -136,6 +137,7 @@ fn tlg_receive_policy_guard_store_blocked(a: u64) -> u64 {
     return 0;
 }
 
+@cost(2400, "aara: sload 2, sstore 2, keccak 2, log 0 + host, ops 4")
 fn tlg_receive_policy_guard_claim(a: u64) -> u64 {
     let w = tlg_receive_policy_guard_ws();
     let c = 0;
@@ -230,6 +232,7 @@ fn tlg_receive_policy_guard_claim(a: u64) -> u64 {
     return 0;
 }
 
+@cost(2400, "aara: sload 2, sstore 2, keccak 2, log 0 + host, ops 4")
 fn tlg_receive_policy_guard_burn_blocked_receipt(a: u64) -> u64 {
     let w = tlg_receive_policy_guard_ws();
     let c = 0;
@@ -292,6 +295,7 @@ fn tlg_receive_policy_guard_burn_blocked_receipt(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1200, "aara: sload 1, sstore 1, keccak 1, log 0, ops 2")
 fn tlg_receive_policy_guard_balance_of(a: u64) -> u64 {
     let w = tlg_receive_policy_guard_ws();
     let c = 0;

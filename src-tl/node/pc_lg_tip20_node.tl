@@ -85,6 +85,7 @@ const tlg_tip20_node_N_OPS = 33;
 
 var tlg_tip20_node_aj: [u64; 12];
 var tlg_tip20_node_an: [u64; 12];
+@cost(1200, "aara: sload 1, sstore 1, keccak 1, log 0, ops 2")
 fn tlg_tip20_node_balance_of(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -93,6 +94,7 @@ fn tlg_tip20_node_balance_of(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1550, "aara: sload 1, sstore 1, keccak 2, log 0, ops 2")
 fn tlg_tip20_node_allowance_of(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -101,6 +103,7 @@ fn tlg_tip20_node_allowance_of(a: u64) -> u64 {
     return 0;
 }
 
+@cost(850, "aara: sload 1, sstore 1, keccak 0, log 0, ops 2")
 fn tlg_tip20_node_get_total_supply(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -109,6 +112,7 @@ fn tlg_tip20_node_get_total_supply(a: u64) -> u64 {
     return 0;
 }
 
+@cost(850, "aara: sload 1, sstore 1, keccak 0, log 0, ops 2")
 fn tlg_tip20_node_get_supply_cap(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -117,6 +121,7 @@ fn tlg_tip20_node_get_supply_cap(a: u64) -> u64 {
     return 0;
 }
 
+@cost(850, "aara: sload 1, sstore 1, keccak 0, log 0, ops 2")
 fn tlg_tip20_node_is_paused(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -134,6 +139,7 @@ fn tlg_tip20_node_is_paused(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_tip20_node_decimals(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -142,6 +148,7 @@ fn tlg_tip20_node_decimals(a: u64) -> u64 {
     return 0;
 }
 
+@cost(850, "aara: sload 1, sstore 1, keccak 0, log 0, ops 2")
 fn tlg_tip20_node_quote_token(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -163,6 +170,7 @@ fn tlg_tip20_node_quote_token(a: u64) -> u64 {
     return 0;
 }
 
+@cost(850, "aara: sload 1, sstore 1, keccak 0, log 0, ops 2")
 fn tlg_tip20_node_next_quote_token(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -184,6 +192,7 @@ fn tlg_tip20_node_next_quote_token(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1200, "aara: sload 1, sstore 1, keccak 1, log 0, ops 2")
 fn tlg_tip20_node_nonces(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -192,6 +201,7 @@ fn tlg_tip20_node_nonces(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1550, "aara: sload 1, sstore 1, keccak 2, log 0, ops 2")
 fn tlg_tip20_node_has_role(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -209,6 +219,7 @@ fn tlg_tip20_node_has_role(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1200, "aara: sload 1, sstore 1, keccak 1, log 0, ops 2")
 fn tlg_tip20_node_get_role_admin(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -217,6 +228,7 @@ fn tlg_tip20_node_get_role_admin(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_tip20_node_pause_role(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -225,6 +237,7 @@ fn tlg_tip20_node_pause_role(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_tip20_node_unpause_role(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -233,6 +246,7 @@ fn tlg_tip20_node_unpause_role(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_tip20_node_issuer_role(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -241,6 +255,7 @@ fn tlg_tip20_node_issuer_role(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_tip20_node_burn_blocked_role(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -249,6 +264,7 @@ fn tlg_tip20_node_burn_blocked_role(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_tip20_node_burn_at_role(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -257,6 +273,7 @@ fn tlg_tip20_node_burn_at_role(a: u64) -> u64 {
     return 0;
 }
 
+@cost(850, "aara: sload 1, sstore 1, keccak 0, log 0, ops 2")
 fn tlg_tip20_node_get_global_reward_per_token(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -265,6 +282,7 @@ fn tlg_tip20_node_get_global_reward_per_token(a: u64) -> u64 {
     return 0;
 }
 
+@cost(850, "aara: sload 1, sstore 1, keccak 0, log 0, ops 2")
 fn tlg_tip20_node_get_opted_in_supply(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -273,6 +291,7 @@ fn tlg_tip20_node_get_opted_in_supply(a: u64) -> u64 {
     return 0;
 }
 
+@cost(2700, "aara: sload 3, sstore 1, keccak 3, log 0, ops 4")
 fn tlg_tip20_node_user_reward_info(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -285,6 +304,7 @@ fn tlg_tip20_node_user_reward_info(a: u64) -> u64 {
     return 0;
 }
 
+@cost(3850, "aara: sload 5, sstore 1, keccak 4, log 0, ops 6")
 fn tlg_tip20_node_get_pending_rewards(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -425,6 +445,7 @@ fn tlg_tip20_node_get_pending_rewards(a: u64) -> u64 {
     return 0;
 }
 
+@cost(4000, "aara: sload 1, sstore 4, keccak 4, log 1, ops 5")
 fn tlg_tip20_node_approve(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -437,6 +458,7 @@ fn tlg_tip20_node_approve(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_tip20_node_transfer_policy_id(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -445,6 +467,7 @@ fn tlg_tip20_node_transfer_policy_id(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0 + host, ops 1")
 fn tlg_tip20_node_transfer(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -453,12 +476,14 @@ fn tlg_tip20_node_transfer(a: u64) -> u64 {
     return 0;
 }
 
+@cost(0, "aara: sload 0, sstore 0, keccak 0, log 0 + host, ops 0")
 fn tlg_tip20_node_mint(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0 + host, ops 1")
 fn tlg_tip20_node_burn(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -466,6 +491,7 @@ fn tlg_tip20_node_burn(a: u64) -> u64 {
     return 0;
 }
 
+@cost(3400, "aara: sload 2, sstore 1, keccak 5, log 1, ops 3")
 fn tlg_tip20_node_set_role(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -482,6 +508,7 @@ fn tlg_tip20_node_set_role(a: u64) -> u64 {
     return 0;
 }
 
+@cost(2650, "aara: sload 1, sstore 1, keccak 4, log 1, ops 2")
 fn tlg_tip20_node_renounce_role(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -497,6 +524,7 @@ fn tlg_tip20_node_renounce_role(a: u64) -> u64 {
     return 0;
 }
 
+@cost(3050, "aara: sload 2, sstore 1, keccak 4, log 1, ops 3")
 fn tlg_tip20_node_set_role_admin(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -513,6 +541,7 @@ fn tlg_tip20_node_set_role_admin(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1950, "aara: sload 1, sstore 1, keccak 2, log 1, ops 2")
 fn tlg_tip20_node_pause(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -529,6 +558,7 @@ fn tlg_tip20_node_pause(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1950, "aara: sload 1, sstore 1, keccak 2, log 1, ops 2")
 fn tlg_tip20_node_unpause(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -544,6 +574,7 @@ fn tlg_tip20_node_unpause(a: u64) -> u64 {
     return 0;
 }
 
+@cost(2350, "aara: sload 2, sstore 1, keccak 2, log 1, ops 3")
 fn tlg_tip20_node_set_supply_cap(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -575,6 +606,7 @@ fn tlg_tip20_node_set_supply_cap(a: u64) -> u64 {
     return 0;
 }
 
+@cost(2350, "aara: sload 2, sstore 1, keccak 2, log 1, ops 3")
 fn tlg_tip20_node_change_policy(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;
@@ -661,6 +693,7 @@ fn tlg_tip20_node_change_policy(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1950, "aara: sload 1, sstore 1, keccak 2, log 1, ops 2")
 fn tlg_tip20_node_set_next_quote(a: u64) -> u64 {
     let w = tlg_tip20_node_ws();
     let c = 0;

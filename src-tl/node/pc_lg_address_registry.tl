@@ -32,6 +32,7 @@ const tlg_address_registry_N_OPS = 7;
 
 var tlg_address_registry_aj: [u64; 12];
 var tlg_address_registry_an: [u64; 12];
+@cost(1950, "aara: sload 1, sstore 1, keccak 2, log 1, ops 2")
 fn tlg_address_registry_register_virtual_master(a: u64) -> u64 {
     let w = tlg_address_registry_ws();
     let c = 0;
@@ -73,6 +74,7 @@ fn tlg_address_registry_register_virtual_master(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1200, "aara: sload 1, sstore 1, keccak 1, log 0, ops 2")
 fn tlg_address_registry_get_master(a: u64) -> u64 {
     let w = tlg_address_registry_ws();
     let c = 0;
@@ -81,6 +83,7 @@ fn tlg_address_registry_get_master(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1950, "aara: sload 2, sstore 1, keccak 2, log 0, ops 3")
 fn tlg_address_registry_resolve_recipient(a: u64) -> u64 {
     let w = tlg_address_registry_ws();
     let c = 0;
@@ -117,6 +120,7 @@ fn tlg_address_registry_resolve_recipient(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1200, "aara: sload 1, sstore 1, keccak 1, log 0, ops 2")
 fn tlg_address_registry_resolve_virtual_address(a: u64) -> u64 {
     let w = tlg_address_registry_ws();
     let c = 0;
@@ -136,6 +140,7 @@ fn tlg_address_registry_resolve_virtual_address(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_address_registry_is_virtual_address(a: u64) -> u64 {
     let w = tlg_address_registry_ws();
     let c = 0;
@@ -154,6 +159,7 @@ fn tlg_address_registry_is_virtual_address(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1350, "aara: sload 0, sstore 3, keccak 0, log 0, ops 3")
 fn tlg_address_registry_decode_virtual_address(a: u64) -> u64 {
     let w = tlg_address_registry_ws();
     let c = 0;
@@ -178,6 +184,7 @@ fn tlg_address_registry_decode_virtual_address(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_address_registry_is_implicitly_approved(a: u64) -> u64 {
     let w = tlg_address_registry_ws();
     let c = 0;

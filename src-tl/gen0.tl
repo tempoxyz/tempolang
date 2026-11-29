@@ -1281,7 +1281,7 @@ fn g0_const(mid: u64, s: u64, e: u64, v: u64) -> u64 {
 
 // ---- the cost flag: @cost lines from aara.tl's vectors ----
 //
-// gen0 FILE PREFIX cost (g0_aara 1) puts a line before each P_<op>:
+// gen0 FILE PREFIX (g0_aara 1; nocost sets 0) puts a line before each P_<op>:
 //   @cost(N, "aara: F at len(x) <= B ..; VECTOR")
 // VECTOR is op o's AARA bound as tlc cost prints it (aara.tl aa_infer:
 // sload, sstore, keccak, log, ops, each linear in the op's list and walk
@@ -1292,10 +1292,9 @@ fn g0_const(mid: u64, s: u64, e: u64, v: u64) -> u64 {
 // are over a function's parameters): the form is evaluated at the bounds
 // and kept in the reason, and an op without sizes states F itself. An op
 // with a walk (no bound on its length) or without a bound (aara.tl E176,
-// E178) gets a // comment saying so instead. The flag is off by default:
-// tl0c on main does not accept @cost (it comes with tl0c's static
-// budgets, not landed), and the committed src-tl/node/pc_lg_*.tl modules
-// are gen0's output byte for byte, which the flag would change.
+// E178) gets a // comment saying so instead. It is on by default:
+// tl0c's static budgets read the line (cost.tl), and the scorecard's
+// cost_assumed skips gen0 modules, whose costs are computed here.
 var g0_aara: u64;
 const G0_LF = 10;
 const G0_LT = 11;
@@ -1333,9 +1332,9 @@ fn g0_cw(k: u64) -> u64 {
     return W_OPS;
 }
 
-// 1 if p is the argument "cost".
+// 1 if p is the argument "nocost".
 @span(p, 4097) fn g0_cost_arg(p: u64) -> u64 {
-    return load8(p) == 'c' && load8(p + 1) == 'o' && load8(p + 2) == 's' && load8(p + 3) == 't' && load8(p + 4) == 0;
+    return load8(p) == 'n' && load8(p + 1) == 'o' && load8(p + 2) == 'c' && load8(p + 3) == 'o' && load8(p + 4) == 's' && load8(p + 5) == 't' && load8(p + 6) == 0;
 }
 
 // The cost flag's line for op o (above).

@@ -6,11 +6,11 @@
 //                       accepted, print its module with names PREFIX_*;
 //                       otherwise print nothing and exit 1 (tlc check FILE
 //                       gives the diagnostics)
-//   gen0 FILE PREFIX cost
-//                       the same, with an @cost line from aara.tl's vector
-//                       before each P_<op> (gen0.tl g0_cost_attr): for
-//                       tl0c's static budgets, which main's tl0c does not
-//                       accept yet, so it is off unless asked for
+//                       Each P_<op> gets an @cost line from aara.tl's
+//                       vector (gen0.tl g0_cost_attr), for tl0c's static
+//                       budgets.
+//   gen0 FILE PREFIX nocost
+//                       the same without the @cost lines
 
 // flow.tl's diagnostics flush; tlc.tl, which defines it for tlc, is not in this build.
 @total fn tlc_eflush() -> u64 {
@@ -21,6 +21,7 @@
 
 fn main() -> u64 {
     init_words();
+    g0_aara = 1;
     let na = argc();
     if na != 3 && na != 4 {
         exit(2);
@@ -29,7 +30,7 @@ fn main() -> u64 {
         if g0_cost_arg(sys_argv(3)) == 0 {
             exit(2);
         }
-        g0_aara = 1;
+        g0_aara = 0;
     }
     let path = sys_argv(1);
     if sys_load_src(path) != 0 {

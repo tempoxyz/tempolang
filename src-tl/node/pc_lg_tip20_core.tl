@@ -21,6 +21,7 @@ const tlg_tip20_core_N_OPS = 6;
 
 var tlg_tip20_core_aj: [u64; 12];
 var tlg_tip20_core_an: [u64; 12];
+@cost(3850, "aara: sload 3, sstore 2, keccak 5, log 0, ops 5")
 fn tlg_tip20_core_transfer(a: u64) -> u64 {
     let w = tlg_tip20_core_ws();
     let c = 0;
@@ -53,6 +54,7 @@ fn tlg_tip20_core_transfer(a: u64) -> u64 {
     return 0;
 }
 
+@cost(3600, "aara: sload 5, sstore 2, keccak 2, log 0, ops 7")
 fn tlg_tip20_core_mint(a: u64) -> u64 {
     let w = tlg_tip20_core_ws();
     let c = 0;
@@ -101,6 +103,7 @@ fn tlg_tip20_core_mint(a: u64) -> u64 {
     return 0;
 }
 
+@cost(3150, "aara: sload 3, sstore 2, keccak 3, log 0, ops 5")
 fn tlg_tip20_core_burn(a: u64) -> u64 {
     let w = tlg_tip20_core_ws();
     let c = 0;
@@ -125,6 +128,7 @@ fn tlg_tip20_core_burn(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1150, "aara: sload 0, sstore 1, keccak 2, log 0, ops 1")
 fn tlg_tip20_core_approve(a: u64) -> u64 {
     let w = tlg_tip20_core_ws();
     let c = 0;
@@ -132,6 +136,7 @@ fn tlg_tip20_core_approve(a: u64) -> u64 {
     return 0;
 }
 
+@cost(8300, "aara: sload 6, sstore 3, keccak 13, log 0, ops 9")
 fn tlg_tip20_core_transfer_from(a: u64) -> u64 {
     let w = tlg_tip20_core_ws();
     let c = 0;
@@ -185,6 +190,7 @@ fn tlg_tip20_core_transfer_from(a: u64) -> u64 {
     return 0;
 }
 
+@cost(850, "aara: sload 1, sstore 1, keccak 0, log 0, ops 2")
 fn tlg_tip20_core_set_supply_cap(a: u64) -> u64 {
     let w = tlg_tip20_core_ws();
     let c = 0;

@@ -11,6 +11,7 @@ const tlg_dex_price_kernel_N_OPS = 1;
 
 var tlg_dex_price_kernel_aj: [u64; 12];
 var tlg_dex_price_kernel_an: [u64; 12];
+@cost(5050, "aara: sload 7, sstore 5, keccak 0, log 0, ops 12")
 fn tlg_dex_price_kernel_convert(a: u64) -> u64 {
     let w = tlg_dex_price_kernel_ws();
     let c = 0;

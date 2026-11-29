@@ -21,6 +21,7 @@ const tlg_storage_credits_N_OPS = 5;
 
 var tlg_storage_credits_aj: [u64; 12];
 var tlg_storage_credits_an: [u64; 12];
+@cost(1600, "aara: sload 0, sstore 2, keccak 2, log 0, ops 2")
 fn tlg_storage_credits_set_mode(a: u64) -> u64 {
     let w = tlg_storage_credits_ws();
     let c = 0;
@@ -47,6 +48,7 @@ fn tlg_storage_credits_set_mode(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1600, "aara: sload 0, sstore 2, keccak 2, log 0, ops 2")
 fn tlg_storage_credits_set_budget(a: u64) -> u64 {
     let w = tlg_storage_credits_ws();
     let c = 0;
@@ -56,6 +58,7 @@ fn tlg_storage_credits_set_budget(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1600, "aara: sload 0, sstore 2, keccak 2, log 0, ops 2")
 fn tlg_storage_credits_end_budget(a: u64) -> u64 {
     let w = tlg_storage_credits_ws();
     let c = 0;
@@ -65,6 +68,7 @@ fn tlg_storage_credits_end_budget(a: u64) -> u64 {
     return 0;
 }
 
+@cost(2300, "aara: sload 2, sstore 1, keccak 3, log 0, ops 3")
 fn tlg_storage_credits_sstore_clear(a: u64) -> u64 {
     let w = tlg_storage_credits_ws();
     let c = 0;
@@ -99,6 +103,7 @@ fn tlg_storage_credits_sstore_clear(a: u64) -> u64 {
     return 0;
 }
 
+@cost(6100, "aara: sload 6, sstore 2, keccak 8, log 0, ops 8")
 fn tlg_storage_credits_sstore_create(a: u64) -> u64 {
     let w = tlg_storage_credits_ws();
     let c = 0;

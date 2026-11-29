@@ -35,6 +35,7 @@ const tlg_validator_config_N_OPS = 8;
 
 var tlg_validator_config_aj: [u64; 12];
 var tlg_validator_config_an: [u64; 12];
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_validator_config_initialize(a: u64) -> u64 {
     let w = tlg_validator_config_ws();
     let c = 0;
@@ -42,6 +43,7 @@ fn tlg_validator_config_initialize(a: u64) -> u64 {
     return 0;
 }
 
+@cost(8800, "aara: sload 6, sstore 8, keccak 8, log 0, ops 14")
 fn tlg_validator_config_add_validator(a: u64) -> u64 {
     let w = tlg_validator_config_ws();
     let c = 0;
@@ -120,6 +122,7 @@ fn tlg_validator_config_add_validator(a: u64) -> u64 {
     return 0;
 }
 
+@cost(14150, "aara: sload 5, sstore 13, keccak 18, log 0, ops 18")
 fn tlg_validator_config_update_validator(a: u64) -> u64 {
     let w = tlg_validator_config_ws();
     let c = 0;
@@ -248,6 +251,7 @@ fn tlg_validator_config_update_validator(a: u64) -> u64 {
     return 0;
 }
 
+@cost(9700, "aara: sload 7, sstore 6, keccak 12, log 0, ops 13")
 fn tlg_validator_config_change_validator_status(a: u64) -> u64 {
     let w = tlg_validator_config_ws();
     let c = 0;
@@ -289,6 +293,7 @@ fn tlg_validator_config_change_validator_status(a: u64) -> u64 {
     return 0;
 }
 
+@cost(17600, "aara: sload 18, sstore 6, keccak 22, log 0, ops 24")
 fn tlg_validator_config_change_validator_status_by_index(a: u64) -> u64 {
     let w = tlg_validator_config_ws();
     let c = 0;
@@ -351,6 +356,7 @@ fn tlg_validator_config_change_validator_status_by_index(a: u64) -> u64 {
     return 0;
 }
 
+@cost(850, "aara: sload 1, sstore 1, keccak 0, log 0, ops 2")
 fn tlg_validator_config_change_owner(a: u64) -> u64 {
     let w = tlg_validator_config_ws();
     let c = 0;
@@ -366,6 +372,7 @@ fn tlg_validator_config_change_owner(a: u64) -> u64 {
     return 0;
 }
 
+@cost(850, "aara: sload 1, sstore 1, keccak 0, log 0, ops 2")
 fn tlg_validator_config_set_next_full_dkg_ceremony(a: u64) -> u64 {
     let w = tlg_validator_config_ws();
     let c = 0;
@@ -381,6 +388,7 @@ fn tlg_validator_config_set_next_full_dkg_ceremony(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_validator_config_validators_of(a: u64) -> u64 {
     let w = tlg_validator_config_ws();
     let c = 0;

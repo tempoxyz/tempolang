@@ -110,6 +110,7 @@ const tlg_stablecoin_dex_node_N_OPS = 21;
 
 var tlg_stablecoin_dex_node_aj: [u64; 12];
 var tlg_stablecoin_dex_node_an: [u64; 12];
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_stablecoin_dex_node_min_tick(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
@@ -118,6 +119,7 @@ fn tlg_stablecoin_dex_node_min_tick(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_stablecoin_dex_node_max_tick(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
@@ -126,6 +128,7 @@ fn tlg_stablecoin_dex_node_max_tick(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_stablecoin_dex_node_tick_spacing(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
@@ -134,6 +137,7 @@ fn tlg_stablecoin_dex_node_tick_spacing(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_stablecoin_dex_node_price_scale(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
@@ -142,6 +146,7 @@ fn tlg_stablecoin_dex_node_price_scale(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_stablecoin_dex_node_min_order_amount(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
@@ -150,6 +155,7 @@ fn tlg_stablecoin_dex_node_min_order_amount(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_stablecoin_dex_node_min_price(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
@@ -158,6 +164,7 @@ fn tlg_stablecoin_dex_node_min_price(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_stablecoin_dex_node_max_price(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
@@ -166,6 +173,7 @@ fn tlg_stablecoin_dex_node_max_price(a: u64) -> u64 {
     return 0;
 }
 
+@cost(850, "aara: sload 1, sstore 1, keccak 0, log 0, ops 2")
 fn tlg_stablecoin_dex_node_get_next_order_id(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
@@ -184,6 +192,7 @@ fn tlg_stablecoin_dex_node_get_next_order_id(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1550, "aara: sload 1, sstore 1, keccak 2, log 0, ops 2")
 fn tlg_stablecoin_dex_node_balance_of(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
@@ -192,6 +201,7 @@ fn tlg_stablecoin_dex_node_balance_of(a: u64) -> u64 {
     return 0;
 }
 
+@cost(4450, "aara: sload 4, sstore 4, keccak 3, log 0, ops 8")
 fn tlg_stablecoin_dex_node_book_index_for_key(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
@@ -239,6 +249,7 @@ fn tlg_stablecoin_dex_node_book_index_for_key(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1600, "aara: sload 2, sstore 1, keccak 1, log 0, ops 3")
 fn tlg_stablecoin_dex_node_book_key_for_index(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
@@ -256,6 +267,7 @@ fn tlg_stablecoin_dex_node_book_key_for_index(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_stablecoin_dex_node_pair_key(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
@@ -263,6 +275,7 @@ fn tlg_stablecoin_dex_node_pair_key(a: u64) -> u64 {
     return 0;
 }
 
+@cost(10150, "aara: sload 8, sstore 10, keccak 7, log 0 + host, ops 18")
 fn tlg_stablecoin_dex_node_create_pair(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
@@ -388,6 +401,7 @@ fn tlg_stablecoin_dex_node_create_pair(a: u64) -> u64 {
     return 0;
 }
 
+@cost(6250, "aara: sload 7, sstore 3, keccak 6, log 0, ops 10")
 fn tlg_stablecoin_dex_node_set_book_index(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
@@ -509,6 +523,7 @@ fn tlg_stablecoin_dex_node_set_book_index(a: u64) -> u64 {
     return 0;
 }
 
+@cost(4050, "aara: sload 3, sstore 4, keccak 3, log 0, ops 7")
 fn tlg_stablecoin_dex_node_books(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
@@ -566,6 +581,7 @@ fn tlg_stablecoin_dex_node_books(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_stablecoin_dex_node_tick_to_price(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
@@ -632,6 +648,7 @@ fn tlg_stablecoin_dex_node_tick_to_price(a: u64) -> u64 {
     return 0;
 }
 
+@cost(450, "aara: sload 0, sstore 1, keccak 0, log 0, ops 1")
 fn tlg_stablecoin_dex_node_price_to_tick(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
@@ -714,6 +731,7 @@ fn tlg_stablecoin_dex_node_price_to_tick(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1200, "aara: sload 1, sstore 1, keccak 1, log 0, ops 2")
 fn tlg_stablecoin_dex_node_storage_credits_of(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
@@ -722,6 +740,7 @@ fn tlg_stablecoin_dex_node_storage_credits_of(a: u64) -> u64 {
     return 0;
 }
 
+@cost(18550, "aara: sload 19, sstore 15, keccak 12, log 0, ops 34")
 fn tlg_stablecoin_dex_node_get_order(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
@@ -900,6 +919,7 @@ fn tlg_stablecoin_dex_node_get_order(a: u64) -> u64 {
     return 0;
 }
 
+// aara: no @cost (a walk's length is unbounded): 6350 + 10750 * len(v); sload 5 + 14 * len(v), sstore 5 + 6 * len(v), keccak 6 + 7 * len(v), log 0, ops 10 + 20 * len(v)
 fn tlg_stablecoin_dex_node_get_tick_level(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;
@@ -1068,6 +1088,7 @@ fn tlg_stablecoin_dex_node_get_tick_level(a: u64) -> u64 {
     return 0;
 }
 
+@cost(3350, "aara: sload 2, sstore 1, keccak 6, log 0 + host, ops 3")
 fn tlg_stablecoin_dex_node_withdraw(a: u64) -> u64 {
     let w = tlg_stablecoin_dex_node_ws();
     let c = 0;

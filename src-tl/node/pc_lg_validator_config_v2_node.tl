@@ -68,6 +68,7 @@ const tlg_validator_config_v2_node_N_OPS = 14;
 
 var tlg_validator_config_v2_node_aj: [u64; 12];
 var tlg_validator_config_v2_node_an: [u64; 12];
+@cost(850, "aara: sload 1, sstore 1, keccak 0, log 0, ops 2")
 fn tlg_validator_config_v2_node_is_initialized(a: u64) -> u64 {
     let w = tlg_validator_config_v2_node_ws();
     let c = 0;
@@ -85,6 +86,7 @@ fn tlg_validator_config_v2_node_is_initialized(a: u64) -> u64 {
     return 0;
 }
 
+@cost(2100, "aara: sload 2, sstore 2, keccak 0, log 1, ops 4")
 fn tlg_validator_config_v2_node_transfer_ownership(a: u64) -> u64 {
     let w = tlg_validator_config_v2_node_ws();
     let c = 0;
@@ -117,6 +119,7 @@ fn tlg_validator_config_v2_node_transfer_ownership(a: u64) -> u64 {
     return 0;
 }
 
+@cost(2500, "aara: sload 3, sstore 2, keccak 0, log 1, ops 5")
 fn tlg_validator_config_v2_node_set_epoch(a: u64) -> u64 {
     let w = tlg_validator_config_v2_node_ws();
     let c = 0;
@@ -142,6 +145,7 @@ fn tlg_validator_config_v2_node_set_epoch(a: u64) -> u64 {
     return 0;
 }
 
+@cost(3900, "aara: sload 5, sstore 1, keccak 3, log 1, ops 6")
 fn tlg_validator_config_v2_node_set_fee_recipient(a: u64) -> u64 {
     let w = tlg_validator_config_v2_node_ws();
     let c = 0;
@@ -188,6 +192,7 @@ fn tlg_validator_config_v2_node_set_fee_recipient(a: u64) -> u64 {
     return 0;
 }
 
+@cost(7450, "aara: sload 7, sstore 4, keccak 7, log 1, ops 11")
 fn tlg_validator_config_v2_node_transfer_validator_ownership(a: u64) -> u64 {
     let w = tlg_validator_config_v2_node_ws();
     let c = 0;
@@ -259,6 +264,7 @@ fn tlg_validator_config_v2_node_transfer_validator_ownership(a: u64) -> u64 {
     return 0;
 }
 
+@cost(4750, "aara: sload 5, sstore 3, keccak 4, log 0 + host, ops 8")
 fn tlg_validator_config_v2_node_set_ip_addresses(a: u64) -> u64 {
     let w = tlg_validator_config_v2_node_ws();
     let c = 0;
@@ -307,6 +313,7 @@ fn tlg_validator_config_v2_node_set_ip_addresses(a: u64) -> u64 {
     return 0;
 }
 
+@cost(9100, "aara: sload 7, sstore 7, keccak 9, log 0 + host, ops 14")
 fn tlg_validator_config_v2_node_rotate_validator(a: u64) -> u64 {
     let w = tlg_validator_config_v2_node_ws();
     let c = 0;
@@ -380,6 +387,7 @@ fn tlg_validator_config_v2_node_rotate_validator(a: u64) -> u64 {
     return 0;
 }
 
+@cost(2450, "aara: sload 3, sstore 2, keccak 1, log 0 + host, ops 5")
 fn tlg_validator_config_v2_node_add_validator(a: u64) -> u64 {
     let w = tlg_validator_config_v2_node_ws();
     let c = 0;
@@ -436,6 +444,7 @@ fn tlg_validator_config_v2_node_add_validator(a: u64) -> u64 {
     return 0;
 }
 
+@cost(15800, "aara: sload 17, sstore 9, keccak 13, log 1, ops 26")
 fn tlg_validator_config_v2_node_deactivate_validator(a: u64) -> u64 {
     let w = tlg_validator_config_v2_node_ws();
     let c = 0;
@@ -524,6 +533,7 @@ fn tlg_validator_config_v2_node_deactivate_validator(a: u64) -> u64 {
     return 0;
 }
 
+@cost(11050, "aara: sload 12, sstore 13, keccak 0, log 1, ops 25")
 fn tlg_validator_config_v2_node_initialize_if_migrated(a: u64) -> u64 {
     let w = tlg_validator_config_v2_node_ws();
     let c = 0;
@@ -604,6 +614,7 @@ fn tlg_validator_config_v2_node_initialize_if_migrated(a: u64) -> u64 {
     return 0;
 }
 
+@cost(8850, "aara: sload 12, sstore 9, keccak 0, log 0, ops 21")
 fn tlg_validator_config_v2_node_migrate_validator(a: u64) -> u64 {
     let w = tlg_validator_config_v2_node_ws();
     let c = 0;
@@ -691,6 +702,7 @@ fn tlg_validator_config_v2_node_migrate_validator(a: u64) -> u64 {
     return 0;
 }
 
+@cost(850, "aara: sload 1, sstore 1, keccak 0, log 0, ops 2")
 fn tlg_validator_config_v2_node_validator_by_index(a: u64) -> u64 {
     let w = tlg_validator_config_v2_node_ws();
     let c = 0;
@@ -706,6 +718,7 @@ fn tlg_validator_config_v2_node_validator_by_index(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1200, "aara: sload 1, sstore 1, keccak 1, log 0, ops 2")
 fn tlg_validator_config_v2_node_validator_by_address(a: u64) -> u64 {
     let w = tlg_validator_config_v2_node_ws();
     let c = 0;
@@ -726,6 +739,7 @@ fn tlg_validator_config_v2_node_validator_by_address(a: u64) -> u64 {
     return 0;
 }
 
+@cost(1200, "aara: sload 1, sstore 1, keccak 1, log 0, ops 2")
 fn tlg_validator_config_v2_node_validator_by_public_key(a: u64) -> u64 {
     let w = tlg_validator_config_v2_node_ws();
     let c = 0;

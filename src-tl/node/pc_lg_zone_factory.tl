@@ -25,6 +25,7 @@ const tlg_zone_factory_N_OPS = 3;
 
 var tlg_zone_factory_aj: [u64; 12];
 var tlg_zone_factory_an: [u64; 12];
+@cost(1250, "aara: sload 1, sstore 1, keccak 0, log 1, ops 2")
 fn tlg_zone_factory_transfer_ownership(a: u64) -> u64 {
     let w = tlg_zone_factory_ws();
     let c = 0;
@@ -40,6 +41,7 @@ fn tlg_zone_factory_transfer_ownership(a: u64) -> u64 {
     return 0;
 }
 
+@cost(2850, "aara: sload 4, sstore 2, keccak 1, log 0, ops 6")
 fn tlg_zone_factory_create_zone(a: u64) -> u64 {
     let w = tlg_zone_factory_ws();
     let c = 0;
@@ -121,6 +123,7 @@ fn tlg_zone_factory_create_zone(a: u64) -> u64 {
     return 0;
 }
 
+@cost(850, "aara: sload 1, sstore 1, keccak 0, log 0, ops 2")
 fn tlg_zone_factory_is_zone_portal(a: u64) -> u64 {
     let w = tlg_zone_factory_ws();
     let c = 0;
