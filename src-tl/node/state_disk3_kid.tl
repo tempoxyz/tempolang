@@ -876,22 +876,19 @@ fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 {
     if d3w_v[7] == 1 {
         wp0 = d3w_v[9];
     }
+    // the child's log ends with its write set: the validator may release
+    // it (d3c_reaped) and arm the next child, which rewrites the log's
+    // header, before this process exits, so nothing is appended after
+    d3c_lgon = 0;
     return d3r_dump(d3_raw(out, cap), cap, wp0);
 }
 
-// A write set (ovl_dump's, n bytes at p) applied to the validator's open
-// block as execution writes (journaled, streamed into r3, kept by a seal):
-// kind 4 a destroy (of an account that exists), kind 1 an account (exists 0:
-// a destroy), kind 2 a slot (as an sstore: nothing when it holds the value),
-// kind 3 a code into the shared cache (its hash checked). IF_OK, or
-// IF_INVALID on a bad record, no block open, another process, or a child
-// whose path a commit left (d3c_commit; the caller drops the block).
 // ovl_load's next group of slot records from byte w of the write set q (n
 // bytes): the home cells of up to V3T_BG of their keys loaded, then the
 // entries those cells name (store/v3_rt.tl v3t_bwarm), so their probes'
 // misses are in flight together; nothing is decided by it. The offset past
 // the last record looked at (n at the end or at a record it does not know:
-// ovl_load checks every record itself).
+// ovl_load checks every record itself); a code record is stepped over.
 @span(q, n) fn d3c_warm(q: u64, n: u64, w0: u64) -> u64 {
     let k = bufaddr(d3c_wk);
     let m = 0;
@@ -908,6 +905,17 @@ fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 {
             sz = 32;
         } else if kind == 1 && left >= 144 {
             sz = 144;
+        } else if kind == 3 && left >= 48 {
+            // a code: stepped over (ovl_load checks its length again)
+            let len = pf_r64(q, n, wadd(w, 40));
+            if len > D3_CODE_CAP {
+                return n;
+            }
+            let pad = wmul(wadd(len, 7) / 8, 8);
+            if pad > left - 48 {
+                return n;
+            }
+            sz = wadd(48, pad);
         } else if kind == 2 && left >= 96 {
             sz = 96;
             rlp_copy_from(k, 832, wmul(m, 52), q, n, wadd(w, 8), 20);
@@ -925,6 +933,13 @@ fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 {
     return w;
 }
 
+// A write set (ovl_dump's, n bytes at p) applied to the validator's open
+// block as execution writes (journaled, streamed into r3, kept by a seal):
+// kind 4 a destroy (of an account that exists), kind 1 an account (exists 0:
+// a destroy), kind 2 a slot (as an sstore: nothing when it holds the value),
+// kind 3 a code into the shared cache (its hash checked). IF_OK, or
+// IF_INVALID on a bad record, no block open, another process, or a child
+// whose path a commit left (d3c_commit; the caller drops the block).
 fn ovl_load(p: u64, n: u64) -> u64 {
     d3_init();
     if v3t_isown() == 0 || d3_store != 1 || p == 0 || d3_need_block() == 1 || d3c_taint == 1 {
@@ -1084,6 +1099,9 @@ fn d3c_fold(max: u64) -> u64 {
         return 0;
     }
     let lg = d3c_lgp();
+    // the child's published end: every record below it is written (it
+    // raises the word after the record's bytes), and a record is folded
+    // only when it ends at or below it
     let end = pf_r64(lg, D3C_LGB, 0);
     if end > D3C_LGB {
         return 0;
@@ -1093,6 +1111,16 @@ fn d3c_fold(max: u64) -> u64 {
     let z = bufaddr(d3c_sv);
     while d3c_fpos < end && k < max && k < 1048576 fuel 1048576 {
         let kind = pf_r64(lg, D3C_LGB, d3c_fpos);
+        let sz = 0;
+        if kind == 1 {
+            sz = D3C_LGA;
+        } else if kind == 2 {
+            sz = D3C_LGS;
+        }
+        if sz != 0 && wadd(d3c_fpos, sz) > end {
+            // not below the published end whole: left for the next fold
+            break;
+        }
         if kind == 1 && d3c_fpos <= D3C_LGB - D3C_LGA {
             let r = mpt_sl(lg, D3C_LGB, d3c_fpos, D3C_LGA);
             let a20 = mpt_sl(r, D3C_LGA, 8, 20);
