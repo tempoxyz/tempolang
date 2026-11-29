@@ -2122,6 +2122,227 @@ fn rcw_pending(s: u64, now: u64) -> u64 {
 }
 
 
+// --- verification's sender workers (node/voter.tl vt_vs_block) ---------------
+// A peer's block carries transactions this validator never pooled (17% of
+// a 13,400-transaction block on 4 AWS validators); execution recovered
+// each of those senders on the validator's thread, ~2,300 a block, ~30 ms
+// between the block's arrival and its verdict. vsw_start forks vsw_n
+// workers (TL_VSW, default a quarter of the CPUs, 1 to VSW_MAXW) over a
+// shared ring of VSW_N jobs in rcw_one's layout: when a block arrives the
+// voter posts the bytes of each transaction neither the pool nor the
+// sender cache knows (vsw_post), worker w takes positions w, w + vsw_n,
+// ... in batches of up to VSW_B (one srq_flush each) and recovers each
+// sender with rcw_one, which classifies nothing there (its fork word,
+// rcw_ctl, is a zero word in a worker). The voter's hints then take a
+// done job's sender (vsw_take) when it holds the transaction's hash; the
+// job's bytes are the ones that hash names, copied from the block. A job
+// not done by the caller's deadline, or whose recovery failed, is left to
+// execution, which recovers (and rejects) it as before. The workers sleep
+// on the ring's wake word (futex) between blocks.
+const VSW_N = 16384;
+const VSW_MAXW = 16;
+const VSW_B = 64;
+var vsw_k: [u8; 8] = "TL_VSW=";
+var vsw_n: u64;                    // workers (0: none, posts refused)
+var vsw_base: u64;                 // the shared ring
+var vsw_ctl: u64;                  // its wake word (after the ring)
+var vsw_zero: u64;                 // a zero word: a worker's rcw_ctl
+var vsw_ts: u64;                   // futex timeout (a worker's)
+var vsw_ppid: u64;
+var vsw_p: u64;                    // next position to post at
+var vsw_pos: [u64; VSW_B];         // a worker's batch: queue position + 1
+var vsw_cpu: [u8; 128];
+var vt_n_vsw_post: u64;            // jobs posted
+var vt_n_vsw_take: u64;            // senders taken
+var vt_n_vsw_full: u64;            // not posted: the ring's job still with its worker
+var vt_n_vsw_late: u64;            // not taken: not done by the deadline
+var vt_n_vsw_wus: u64;             // time vsw_take waited for jobs (us)
+
+@total fn vsw_job(p: u64) -> u64 {
+    return wadd(vsw_base, (p % VSW_N) * RCW_SZ);
+}
+
+// Forks the workers (TL_VSW of them; unset: a quarter of this process's
+// CPUs, at least 1): how many, 0 when none started.
+fn vsw_start() -> u64 {
+    if vsw_n != 0 || rcw_ro == 1 {
+        return 0;
+    }
+    let nc = 0;
+    let nb = nd_getaff(bufaddr(vsw_cpu));
+    let i = 0;
+    while i < 1024 && i < 8 * nb fuel 1024 {
+        nc = nc + ((vsw_cpu[i / 8] >> (i % 8)) & 1);
+        i = i + 1;
+    }
+    let def = nc / 4;
+    if def == 0 {
+        def = 1;
+    }
+    let n = imp_env(bufaddr(vsw_k), 7, def);    // TL_VSW=0: none
+    if n == 0 {
+        return 0;
+    }
+    if n > VSW_MAXW {
+        n = VSW_MAXW;
+    }
+    pr_init();
+    let b = syscall6(9, 0, VSW_N * RCW_SZ + 4096, 3, 0x21, 18446744073709551615, 0);
+    if b > 18446744073709547520 {
+        return 0;
+    }
+    vsw_base = b;
+    vsw_ctl = b + VSW_N * RCW_SZ;
+    vsw_zero = arena_alloc(8);
+    store64(vsw_zero, 0);
+    vsw_ts = arena_alloc(16);
+    vsw_ppid = nd_getpid();
+    let w = 0;
+    while w < n fuel VSW_MAXW {
+        let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+        if pid == 0 {
+            vsw_worker(w, n, imp_pdeath(vsw_ppid));
+        }
+        if pid > 18446744073709547520 {
+            break;
+        }
+        w = w + 1;
+    }
+    if w < n {
+        return 0;                    // a worker short: its positions would go unserved; post none
+    }
+    vsw_n = n;
+    return n;
+}
+
+// Worker w of n: recovers the senders of its positions' jobs until the
+// validator exits.
+fn vsw_worker(w: u64, n: u64, armed: PdArmed) -> u64 {
+    if imp_p_hash == 0 {
+        imp_p_hash = arena_alloc(32);
+    }
+    rcw_ctl = vsw_zero;              // rcw_one only recovers (rcw_cls: no fork)
+    let p = w;
+    let idle = 0;
+    while 1 fuel 1000000000000 {
+        let g = load64(vsw_ctl);
+        if load64(vsw_job(p)) != p + 1 {
+            store64(vsw_ts, 0);
+            store64(vsw_ts + 8, 50000000);   // 50 ms, then the parent check
+            syscall6(202, vsw_ctl, 0, g & 4294967295, vsw_ts, 0, 0);
+            idle = idle + 1;
+            if idle % 64 == 0 && syscall6(110, 0, 0, 0, 0, 0, 0) != vsw_ppid {
+                syscall6(60, 0, 0, 0, 0, 0, 0);
+            }
+            continue;
+        }
+        idle = 0;
+        let m = 0;
+        let q = p;
+        while m < VSW_B && load64(vsw_job(q)) == q + 1 fuel VSW_B {
+            let j = vsw_job(q);
+            vsw_pos[m] = 0;
+            let pos = srq_arm(j + 32);
+            rcw_qpos = pos;
+            rcw_one(j);
+            srq_disarm();
+            if srq_n > pos {
+                vsw_pos[m] = pos + 1;
+            }
+            m = m + 1;
+            q = q + n;
+        }
+        srq_flush();
+        let k = 0;
+        q = p;
+        while k < m fuel VSW_B {
+            let jk = vsw_job(q);
+            if vsw_pos[k] != 0 {
+                store64(jk + 24, srq_rc[vsw_pos[k] - 1]);
+            }
+            store64(jk + 8, q + 1);
+            k = k + 1;
+            q = q + n;
+        }
+        p = q;
+    }
+    syscall6(60, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// Posts the len bytes at src (a transaction whose hash is h32) to the
+// workers: its position + 1, 0 when not posted (no workers, the forked
+// builder, too long, or the ring's job still with its worker).
+fn vsw_post(h32: u64, src: u64, len: u64) -> u64 {
+    if vsw_n == 0 || rcw_ro == 1 || len == 0 || len > RCW_PAY {
+        return 0;
+    }
+    let p = vsw_p;
+    let j = vsw_job(p);
+    if p >= VSW_N && load64(j + 8) != p - VSW_N + 1 {
+        vt_n_vsw_full = vt_n_vsw_full + 1;
+        return 0;
+    }
+    store64(j + 8, 0);
+    store64(j + 16, len);
+    store64(j + 24, 2);
+    store8(j + 58, 0);
+    mem_copy(j + 96, h32, 32);
+    mem_copy(j + RCW_HDR, src, len);
+    store64(j, p + 1);
+    vsw_p = p + 1;
+    vt_n_vsw_post = vt_n_vsw_post + 1;
+    if vsw_p % 32 == 0 {
+        vsw_wake();                  // the workers start while the rest are posted
+    }
+    return p + 1;
+}
+
+// Wakes the workers sleeping on the wake word: 1, else 0 when this
+// process posts nothing (no workers, or a process forked from the one
+// that started them, whose ring and positions are its parent's).
+fn vsw_wake() -> u64 {
+    if vsw_n == 0 || rcw_ro == 1 || nd_getpid() != vsw_ppid {
+        return 0;
+    }
+    store64(vsw_ctl, load64(vsw_ctl) + 1);
+    syscall6(202, vsw_ctl, 1, 2147483647, 0, 0, 0);   // FUTEX_WAKE (shared)
+    return 1;
+}
+
+// The sender of the job at position p1 - 1 (vsw_post's) into out20 when
+// the job still holds the transaction with hash h32 and its recovery
+// succeeded: 1, else 0. Waits for the job until imp_now_us() reaches
+// until (0 when it was not done by then).
+fn vsw_take(p1: u64, h32: u64, out20: u64, until: u64) -> u64 {
+    if vsw_n == 0 || rcw_ro == 1 || p1 == 0 || p1 > vsw_p || p1 + VSW_N <= vsw_p {
+        return 0;
+    }
+    let j = vsw_job(p1 - 1);
+    if load64(j) != p1 || mem_eq(j + 96, h32, 32) == 0 {
+        return 0;
+    }
+    if load64(j + 8) != p1 {
+        let t0 = imp_now_us();
+        let t = t0;
+        while load64(j + 8) != p1 && t < until fuel 1000000000000 {
+            t = imp_now_us();
+        }
+        vt_n_vsw_wus = vt_n_vsw_wus + (t - t0);
+        if load64(j + 8) != p1 {
+            vt_n_vsw_late = vt_n_vsw_late + 1;
+            return 0;
+        }
+    }
+    if load64(j + 24) != IF_OK {
+        return 0;
+    }
+    mem_copy(out20, j + 32, 20);
+    vt_n_vsw_take = vt_n_vsw_take + 1;
+    return 1;
+}
+
+
 // Picks the block's transactions from the mempool into pr_sel.
 // Classifies (decodes, recovers the sender of, pr_classify) the entries
 // that arrived since the last call, in arrival order, for up to max_ms: the

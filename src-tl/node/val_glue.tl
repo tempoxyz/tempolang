@@ -219,6 +219,7 @@ const VG_RECW = 2;
 var vg_recw: u64;
 var vg_m_rw: [u8; 24] = "recovery workers ";
 var vg_m_rws: [u8; 48] = " workers posted/taken/full/waits ";
+var vg_m_vsw: [u8; 16] = ", verify's ";
 var vg_m_cc: [u8; 16] = " bal_cached ";
 // Speculative builds (node/propose.tl pr_sp_build): after a verified block of
 // view v, between messages, the block this validator would propose at
@@ -1132,6 +1133,7 @@ var vg_m_vqb: [u8; 8] = " nvs=";
 var vg_m_vqc: [u8; 8] = " hm=";
 var vg_m_vqd: [u8; 8] = " snd=";
 var vg_m_vqe: [u8; 8] = " ft=";
+var vg_m_vqf: [u8; 8] = " vsw=";
 @total @pre(i < 6) fn vg_nv(i: u64, t0: u64) -> u64 {
     let t = imp_now_us();
     vg_nvp[i] = wsub(t, t0);
@@ -1246,6 +1248,18 @@ fn vg_vx_more(s: u64) -> u64 {
         put_num(wsub(hd_ft_c[i], vg_vs_ft[i]));
         i = i + 1;
     }
+    // verification's sender workers (voter.tl vt_vs_block): the last
+    // block's jobs posted, senders taken, jobs late, wait and post time (us)
+    vga_puts(bufaddr(vg_m_vqf), 5);
+    put_num(vt_vs_np);
+    put('/');
+    put_num(vt_vs_took);
+    put('/');
+    put_num(vt_vs_late);
+    put('/');
+    put_num(vt_vs_wus);
+    put('/');
+    put_num(vt_vs_prep);
     if imp_st_on != 0 {
         vga_puts(bufaddr(vg_m_vq6), 4);
         let i = 0;
@@ -1596,10 +1610,15 @@ fn node_start(gen: u64) -> u64 {
         flush();
         vh_fork_idle(1);
         let nw = vgl_rcw_start(vg_recw);
+        // and for the senders of peers' blocks the pool lacks (voter.tl
+        // vt_vs_block, propose.tl vsw_start)
+        let nv = vgl_vsw_start();
         vh_fork_idle(0);
         vga_puts(bufaddr(vg_m_node), 16);
         vga_puts(bufaddr(vg_m_rw), 24);
         put_num(nw);
+        vga_puts(bufaddr(vg_m_vsw), 16);
+        put_num(nv);
         put(10);
     }
     flush();
@@ -4858,6 +4877,7 @@ session Build {
 @trusted("node/propose.tl's pr_subblock (@legacy, not checked yet)") fn vgl_pr_subblock(parent: u64, view: u64, ts: u64) -> u64 { return pr_subblock(parent, view, ts); }
 @trusted("node/propose.tl's rcw_dispatch (@legacy, not checked yet)") fn vgl_rcw_dispatch() -> u64 { return rcw_dispatch(); }
 @trusted("node/propose.tl's rcw_start (@legacy, not checked yet)") fn vgl_rcw_start(n: u64) -> u64 { return rcw_start(n); }
+@trusted("node/propose.tl's vsw_start (@legacy, not checked yet)") fn vgl_vsw_start() -> u64 { return vsw_start(); }
 @trusted("node/snap.tl's snap_write (@legacy, not checked yet)") fn vgl_snap_write(epoch_len: u64) -> u64 { return snap_write(epoch_len); }
 @trusted("store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { return state_sload(addr20, slot32, out32); }
 @trusted("node/val_rpc.tl's vr_anchor (@legacy, not checked yet)") fn vgl_vr_anchor(raw: u64, n: u64) -> u64 { return vr_anchor(raw, n); }

@@ -2867,6 +2867,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/val_glue.tl` | `vgl_pr_subblock` | node/propose.tl's pr_subblock (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_rcw_dispatch` | node/propose.tl's rcw_dispatch (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_rcw_start` | node/propose.tl's rcw_start (@legacy, not checked yet) |
+| `src-tl/node/val_glue.tl` | `vgl_vsw_start` | node/propose.tl's vsw_start (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_snap_write` | node/snap.tl's snap_write (@legacy, not checked yet) |
 | `src-tl/node/val_glue.tl` | `vgl_state_sload` | store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet |
 | `src-tl/node/val_glue.tl` | `vgl_vr_anchor` | node/val_rpc.tl's vr_anchor (@legacy, not checked yet) |
@@ -2879,6 +2880,9 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/voter.tl` | `vtx_imp_body` | node/import.tl's imp_body (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_imp_execute` | node/import.tl's imp_execute (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_rcw_state` | node/propose.tl's rcw_state (@legacy, not checked yet) |
+| `src-tl/node/voter.tl` | `vtx_vsw_post` | node/propose.tl's vsw_post (@legacy, not checked yet) |
+| `src-tl/node/voter.tl` | `vtx_vsw_wake` | node/propose.tl's vsw_wake (@legacy, not checked yet) |
+| `src-tl/node/voter.tl` | `vtx_vsw_take` | node/propose.tl's vsw_take (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_committed` | node/val_rpc.tl's vt_committed (@legacy, not checked yet) |
 | `src-tl/node/voter.tl` | `vtx_state_abort` | the state front's state_abort: node/state_api.tl's, or drivers/engine_admit_state.tl's (@legacy, not checked yet) in the admit bench's count build |
 | `src-tl/node/voter.tl` | `vtx_state_commit` | the state front's state_commit: node/state_api.tl's, or drivers/engine_admit_state.tl's (@legacy, not checked yet) in the admit bench's count build |
