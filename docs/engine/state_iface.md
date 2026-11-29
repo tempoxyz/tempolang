@@ -270,8 +270,8 @@ child. N workers generalize it:
   into the block's write-set range (W2's merge in front of r3: one entry per key, so no ordering across
   shards is needed). L then streams the range into r3 (`d3_r3_range`, `xc_block`) and hands it to the
   stager at commit (`d3_commit`). If L's publish of ~10 ns per entry shows in a profile, r3's workers can
-  read the range and key table directly, partitioned by the kid class (a kid's low nibble is its trie key's
-  first nibble, xe_state_iface.md), which is also what lets several producers share r3 without a merge.
+  read the range and key table directly, partitioned by the nibble each slot entry carries in word 0 (its
+  trie key's first nibble, xe_state_iface.md), which is also what lets several producers share r3 without a merge.
 
 ### 8.3 Replacing the veto
 

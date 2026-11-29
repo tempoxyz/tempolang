@@ -68,7 +68,7 @@ Totals: ~45 lines per transaction cross a core. At the floor with NT on the cros
 
 The serial item to watch is L touching ~25 lines per transaction to move write sets: shards -> slices -> L's ring -> r3 records. Two ways to design it out, owned with the state interface and the root engine:
 - Keep slice entries at 72 B packed, not in 128 B slots: 6.5 lines, not 11.5.
-- Let r3's workers read the write-set ring plus the key table directly, partitioned by nibble. That's the option already named in [xe_state_iface.md](xe_state_iface.md), now in progress as r3's WSR records (kid & 15 is the key's r3 nibble). L then writes each entry once instead of three times, and writes the ws ring with NT stores so workers on the far CCD scan it at in-CCD speed.
+- Let r3's workers read the write-set ring plus the key table directly, partitioned by nibble. That's the option already named in [xe_state_iface.md](xe_state_iface.md), now in progress as r3's WSR records (each slot entry carries the key's r3 nibble in word 0). L then writes each entry once instead of three times, and writes the ws ring with NT stores so workers on the far CCD scan it at in-CCD speed.
 
 ## 4. tl vs the floor
 
