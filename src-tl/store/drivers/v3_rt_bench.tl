@@ -1,7 +1,7 @@
 // v3_rt_bench.tl: the record table's probe costs (store/v3_rt.tl), for
 // tests/store/v3_rt_bench.sh. Never linked into a node.
 //
-//   v3_rt_bench <slot keys N> <queries Q> [rounds R] [repeat distance D] [only M]
+//   v3_rt_bench <slot keys N> <queries Q> [rounds R] [repeat distance D] [only M] [table MiB T]
 //
 // Fills N slot entries of 16 accounts (random 32-byte slots, as TIP-20
 // balances: one token address, keccak'd holders), then times per op:
@@ -16,7 +16,10 @@
 //   key   making the key alone (subtracted from the others).
 // Prints "R <r> N <n> fill .. key .. hit .. hitg .. rep .. miss .. many .. wb .. ns".
 // M (a 5th argument) runs one loop of Q probes alone after the fill, for
-// perf stat: 1 hits, 2 the keys alone, 3 misses, 4 batched hits.
+// perf stat: 1 hits, 2 the keys alone, 3 misses, 4 batched hits. T (a 6th
+// argument) sizes the table (v3t_init's MiB; default N / 4096 + 64): 64
+// gives 1,048,576 index cells, so N = 786,000 runs the index at 3/4 full,
+// the most v3t_snew allows.
 
 const VB_TB = 67108864;            // the other writes between a read and its write-back
 var vb_ts: [u8; 16];
@@ -29,6 +32,7 @@ var vb_keys: [u8; 13312];
 var vb_eo: [u8; 2048];
 var vb_ae: [u64; 16];
 var vb_sum: u64;
+var vb_hist: [u64; 40];
 
 @trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte vb_ts; nanoseconds") fn vb_now() -> u64 {
     syscall6(228, 1, bufaddr(vb_ts), 0, 0, 0, 0);
@@ -224,11 +228,27 @@ fn vb_lab(a: u64, b: u64, c: u64, d: u64, v: u64) -> u64 {
     return 0;
 }
 
+// Account address i (any u64) into the 20 bytes at a (none of vb_addrs').
+@span(a, 20) fn vb_mka(i: u64, a: u64) -> u64 {
+    let w = wmul(i, 4);
+    pf_w64(a, 20, 0, v3t_mix(wadd(w, 1000001)));
+    pf_w64(a, 20, 8, v3t_mix(wadd(w, 1000002)));
+    pf_w32(a, 20, 16, v3t_mix(wadd(w, 1000003)) & 0xFFFFFFFF);
+    return 0;
+}
+
 // One loop of q probes (main's 5th argument): 1 hits, 2 the keys alone,
-// 3 misses, 4 batched hits (groups of 256).
+// 3 misses, 4 batched hits (groups of 256); after n account entries more,
+// 5 account hits, 6 account misses, 7 the addresses alone.
 fn vb_only(m: u64, n: u64, q: u64) -> u64 {
     if n == 0 {
         return 0;
+    }
+    if m == 8 {
+        return vb_dist(1);
+    }
+    if m >= 5 {
+        return vb_only_a(m, n, q);
     }
     let k = bufaddr(vb_key);
     let kp = mpt_sl(k, 52, 0, 20);
@@ -263,6 +283,104 @@ fn vb_only(m: u64, n: u64, q: u64) -> u64 {
     return 0;
 }
 
+// Mode 8 (slots) or 9 (after n account entries more): how far each used index cell is
+// from its entry's home after the fill (store/v3_rt.tl v3t_ix_dist), as
+// " cell C used U max D" and one "d <lo> <count>" line per power-of-two
+// range of distances (lo 0, 1, 2, 4, ...).
+fn vb_dist(six: u64) -> u64 {
+    let cap = v3t_acap;
+    if six == 1 {
+        cap = v3t_scap;
+    }
+    let i = 0;
+    while i < 40 fuel 40 {
+        vb_hist[i] = 0;
+        i = i + 1;
+    }
+    let used = 0;
+    let mx = 0;
+    i = 0;
+    while i < cap && i < 268435456 fuel 268435456 {
+        let d = v3t_ix_dist(six, i);
+        if d != V3T_NONE {
+            used = wadd(used, 1);
+            if d > mx {
+                mx = d;
+            }
+            let b = 0;
+            let x = d;
+            while x > 0 && b < 39 fuel 40 {
+                x = x >> 1;
+                b = b + 1;
+            }
+            if b < 40 {
+                vb_hist[b] = wadd(vb_hist[b], 1);
+            }
+        }
+        i = i + 1;
+    }
+    vb_lab('c', 'e', 'l', 'l', cap);
+    vb_lab('u', 's', 'e', 'd', used);
+    vb_lab('m', 'a', 'x', 0, mx);
+    put(10);
+    i = 0;
+    while i < 40 fuel 40 {
+        if vb_hist[i] != 0 {
+            put('d');
+            put(' ');
+            if i == 0 {
+                put_num(0);
+            } else {
+                put_num(1 << (i - 1));
+            }
+            put(32);
+            put_num(vb_hist[i]);
+            put(10);
+        }
+        i = i + 1;
+    }
+    flush();
+    return 0;
+}
+
+// vb_only's account modes: n account entries, then q probes of v3t_afind.
+fn vb_only_a(m: u64, n: u64, q: u64) -> u64 {
+    let a = mpt_sl(bufaddr(vb_key), 52, 0, 20);
+    let v = bufaddr(vb_val);
+    let i = 0;
+    while i < n fuel 18446744073709551615 {
+        vb_mka(i, a);
+        if v3t_afind(a) == 0 {
+            v3t_afill(v3t_own(1), a, 1, 1, v, v, v, 2);
+        }
+        i = i + 1;
+        if (i & 65535) == 0 {
+            v3t_ahead();
+        }
+    }
+    if m == 9 {
+        return vb_dist(0);
+    }
+    i = 0;
+    while i < q fuel 18446744073709551615 {
+        if m == 6 {
+            vb_mka(wadd(n, v3t_mix(i) % n), a);
+        } else {
+            vb_mka(v3t_mix(i) % n, a);
+        }
+        if m != 7 {
+            vb_sum = wadd(vb_sum, v3t_afind(a));
+        } else {
+            vb_sum = wadd(vb_sum, pf_r64(a, 20, 0));
+        }
+        i = i + 1;
+    }
+    put_num(vb_sum & 255);
+    put(10);
+    flush();
+    return 0;
+}
+
 fn main() -> u64 {
     let n = vb_argn(1, 1000000);
     let q = vb_argn(2, 1000000);
@@ -271,7 +389,9 @@ fn main() -> u64 {
     if n < 1024 || n > 100000000 || q < 256 || dist == 0 {
         return 1;
     }
-    v3t_init(n / 4096 + 64);
+    // the table's MiB (6th argument): a smaller table runs its index at a
+    // higher load (v3t_init: at most 3/4 of the cells hold entries)
+    v3t_init(vb_argn(6, n / 4096 + 64));
     let thr = v3t_shm(VB_TB);
     let i = 0;
     while i < 16 fuel 16 {

@@ -52,7 +52,11 @@
 // lagging reader ignores eviction's limit, 8 eviction's sequence, 9 the last
 // committed wipe, 14 it probes while eviction's sequence is odd), which must
 // make it fail at some seed; 4, 5, 7, 8, 9 and 14 at every seed with their
-// directed READER 3 case. Every full check also compares the batched probes
+// directed READER 3 case; 15 a fill walks past the probe limit, set to 2,
+// which a probe's wrong answer must catch. LIMIT (a 7th argument) lowers
+// the probe limit (store/v3_rt.tl v3t_smaxp / v3t_amaxp); every full check
+// of the tiny indexes finds each used cell within it of its home (kind 31).
+// Every full check also compares the batched probes
 // (v3t_afind_many, v3t_sfind_many) of every key and a few absent ones with
 // the single probes (kinds 23, 24).
 //
@@ -760,6 +764,18 @@ fn rd_chk_batch() -> u64 {
 fn rd_full() -> u64 {
     rd_chk_batch();
     rd_chk_all_lists();
+    // the probe limit holds for every used index cell (tiny indexes only:
+    // a walk of all cells; canary 15 leaves it to the probes)
+    if v3t_canary != 15 && v3t_acap <= 4096 && v3t_scap <= 4096 {
+        let da = v3t_ix_dmax(0);
+        if da >= v3t_amaxp {
+            rd_bad(31, 0, 0, da, v3t_amaxp);
+        }
+        let ds = v3t_ix_dmax(1);
+        if ds >= v3t_smaxp {
+            rd_bad(31, 1, 0, ds, v3t_smaxp);
+        }
+    }
     let i = 0;
     while i < RD_NA fuel 12 {
         rd_chk_acct(i);
@@ -2416,6 +2432,17 @@ fn main() -> u64 {
         v3t_amaxn = 12;
         v3t_scap = 512;
         v3t_smaxn = 384;
+    }
+    // the probe limit (store/v3_rt.tl v3t_smaxp): LIMIT (a 7th argument)
+    // lowers it, so fills meet it (refused: exit 95, as a full table);
+    // canary 15 (a fill walks past it) with 2
+    let lim = rd_argn(7, 0);
+    if v3t_canary == 15 && lim == 0 {
+        lim = 2;
+    }
+    if lim != 0 {
+        v3t_amaxp = lim;
+        v3t_smaxp = lim;
     }
     rd_rng = wadd(wmul(seed, 2654435761), 12345);
     rd_tip = RD_NONE;

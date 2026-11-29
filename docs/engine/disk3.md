@@ -104,6 +104,37 @@ V2 datadir tool imports for disk3 too.
   prologue saving eight registers and the call-depth count (about 20 instructions, paid for
   `v3t_shash`'s call); the loop's fuel counter in memory. A hit stays two dependent loads (the cell
   names the entry); the entry's seven key words are independent loads off one base.
+- **Instruction budgets and the probe limit** (W1 insns, 2026-11-28; docs/ARCHITECTURE.md "Static
+  instruction budgets"). Every used index cell is less than the probe limit (`v3t_smaxp` /
+  `v3t_amaxp`, V3T_MAXP = 1,024 cells) from its entry's home: a fill whose first empty cell is farther
+  is refused as a full table (`v3t_sslot` / `v3t_aslot`: `v3t_halt_full`, exit 95, the hard cap's
+  path; never placed, never dropped), and eviction's backward shift only moves cells toward their home.
+  So a probe that walked the limit without the key or an empty cell has a miss, and the walks are
+  statically bounded: `@insns` at V3T_MAXP cells, `v3t_sfind` 175,300, `v3t_afind` 135,291, the
+  fills' walks `v3t_sslot` / `v3t_aslot` 26,672 (the hot path is the same: the limit is the loop's one
+  compare, where the index size was). The limit's margin, from
+  v3_rt_bench mode 8 (a fill to the hard cap, 3/4 of the cells; distance of each used cell from its
+  home): farthest 159 at 2^20 cells, 219 at 2^22, 182 at 2^23, 216 at 2^24 (12,582,912 entries: 76 at
+  128 or more, 3,854 at 64-127); the tail falls ~50x per 64 cells, so ~260 for the largest index
+  (2^28 cells), and 1,024 is ~4x that. tests/store/v3_rt.sh checks the limit at every full check of
+  the tiny indexes (kind 31), refuses fills at a limit of 2 without a mismatch, and catches canary 15
+  (a fill walks past the limit) by a probe's wrong answer. What a probe costs is the load's: at most
+  3/4 of the cells used (`v3t_smaxn`; eviction brings a node back to `v3t_sbud`, under 1/2, between
+  blocks), 2.5 cells a hit and 8.5 a miss there (Knuth), ~30 instructions a cell. instructions:u per
+  probe, the key's making subtracted (v3_rt_bench modes 1-3 slots, 5-7 accounts; 1M and 3M probes; table
+  MiB 64 and N 786,000 for 3/4, the 6th argument): slots 249 hit / 267 miss at 1/4 full, 259 / 301 at
+  1/2, 290 / 485 at 3/4; accounts 160 / 186, 170 / 218, 199 / 392. `v3t_afind_many` /
+  `v3t_sfind_many` loop over groups of 16 with a constant step (g < V3T_BGN), so they are bounded
+  (batched instructions per key unchanged, 846). The version walks (`v3t_avis`, `v3t_svis`,
+  `v3t_awipe`, so `v3t_aget`, `v3t_aexists`, `v3t_sget`) are bounded by V3T_OV: a key has at
+  most one version per live overlay slot, and `v3t_begin` refuses a block when all V3T_OV are taken
+  (d3_begin answers IF_INVALID). A lower cap would refuse blocks whenever finality lags that many
+  (state_full.tl keeps 1,024 overlays too), so it stays. The leaves carry `@insns` at today's static
+  bound (a ratchet that only goes down): `v3t_mix` 26, `v3t_ahash` 57, `v3t_shash` 97,
+  `v3t_cp20` 42, `v3t_shome_h` / `v3t_ahome_h` 31, `v3t_swent` 42, `v3t_bwarm` 4,213,
+  `v3t_avis` / `v3t_svis` 87,434, `v3t_aexists` 87,563, `v3t_aget` 88,709, `v3t_awipe` 123,839,
+  `v3t_sget` 211,907. Targets: 60-80 instructions a probe once tl0c's codegen gaps above close, ~30 a
+  hash, ~40 a one- or two-version walk.
 - **A fill probes once** (d3probe, 2026-11-28). A probe that misses records the key, its hash, the empty cell
   that ended its walk and the index's generation (`v3t_ixg`, one more at every index cell written: fills and
   eviction's deletes); `v3t_sfill`, `v3t_sfill_h`, `v3t_sfill1` and `v3t_afill` take that cell when the

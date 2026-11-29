@@ -39,7 +39,11 @@
 # the single probes at every full check; canary 6 (a group's first key
 # lost) must fail. The fill's use of the last miss (store/v3_rt.tl
 # v3t_sm_*): a fill sometimes follows another key's probe after its own
-# miss; canary 10 (a fill trusts a stale miss) must fail.
+# miss; canary 10 (a fill trusts a stale miss) must fail. The probe limit
+# (store/v3_rt.tl v3t_smaxp): every full check of the tiny indexes finds
+# each used cell within it of its home (kind 31); canary 15 (a fill walks
+# past it, with the limit at 2) must make a probe answer wrong (a mismatch),
+# and a limit of 2 without it refuses fills (exit 95) with no mismatch.
 # One writer (store/drivers/v3_rt_fork.tl, docs/engine/disk3.md "Fork
 # safety"): seeds 1..SEEDS of each mode: a forked reader holding the reader
 # slot reads only committed values (resident and missed) while the owner
@@ -213,7 +217,7 @@ dcanary() {
     done
     if [ $n -eq 4 ]; then echo "v3_rt: canary $1 caught (directed case $2, 4 of 4 seeds)"; else echo "v3_rt: canary $1 NOT caught (directed case $2, $n of 4 seeds)"; fail=1; fi
 }
-for c in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
+for c in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
     case $c in
         4) dcanary 4 1 2; continue ;;
         5) dcanary 5 2 102; continue ;;
@@ -231,10 +235,27 @@ for c in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
     [ $c -eq 13 ] && rd=2
     while [ $s -le 40 ] && [ $caught = 0 ]; do
         out=$(run "$T/v3_rt_dst" $s $st $c $rd $xe 2>&1); rc=$?
-        case "$out" in *" fail=0") [ $rc -eq 0 ] || caught=$s ;; *) caught=$s ;; esac
+        if [ $c -eq 15 ]; then
+            # caught by a probe's answer, not by the run stopping
+            case "$out" in *mismatch*) caught=$s ;; esac
+        else
+            case "$out" in *" fail=0") [ $rc -eq 0 ] || caught=$s ;; *) caught=$s ;; esac
+        fi
         s=$((s + 1))
     done
     if [ $caught = 0 ]; then echo "v3_rt: canary $c NOT caught in 40 seeds"; fail=1; else echo "v3_rt: canary $c caught (seed $caught)"; fi
 done
+# The probe limit (v3t_smaxp / v3t_amaxp) lowered to 2 (the driver's 7th
+# argument): a fill whose first empty cell is farther is refused as a full
+# table (exit 95) and never placed; every run passes or stops so, without a
+# mismatch, and the tiny indexes of even seeds meet it.
+nl=0; n95=0; s=1
+while [ $s -le $SEEDS ]; do
+    out=$(run "$T/v3_rt_dst" $s $STEPS 0 0 0 0 2 2>&1); rc=$?
+    case "$out" in *mismatch*) echo "v3_rt FAIL probe limit seed $s: $(echo "$out" | head -n 2 | tr '\n' ' ')"; fail=1 ;; esac
+    if [ $rc -eq 95 ]; then n95=$((n95 + 1)); else case "$out" in *" fail=0") [ $rc -eq 0 ] || { echo "v3_rt FAIL probe limit seed $s rc=$rc"; fail=1; } ;; *) echo "v3_rt FAIL probe limit seed $s rc=$rc"; fail=1 ;; esac; fi
+    nl=$((nl + 1)); s=$((s + 1))
+done
+if [ $n95 -eq 0 ]; then echo "v3_rt: probe limit 2 never refused a fill in $nl runs"; fail=1; else echo "v3_rt: probe limit 2: $n95 of $nl runs refused a fill (exit 95), no mismatch"; fi
 [ $fail -eq 0 ] && echo "v3_rt: PASS"
 exit $fail

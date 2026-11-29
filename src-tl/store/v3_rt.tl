@@ -87,6 +87,7 @@ const V3T_JSLAB = 1207959552;    // V3T_JMAX * V3T_JE
 const V3T_AIXB = 268435456;      // V3T_AIXMAX * 8
 const V3T_SIXB = 2147483648;     // V3T_SIXMAX * 8
 const V3T_OV = 1040;             // overlay slots: 1024 sealed, the open one, spare
+const V3T_MAXP = 1024;           // index cells a probe walks at most (the probe limit, below)
 const V3T_NONE = 18446744073709551615;
 const V3T_HALT = 95;
 const V3T_IDX = 1099511627775;   // an index cell's entry index (low 40 bits)
@@ -145,6 +146,15 @@ var v3t_six: u64;
 @range(268435456) var v3t_scap: u64;    // slot index cells
 @range(16777216) var v3t_amaxn: u64;    // account entries at most (3/4 of the cells)
 @range(134217728) var v3t_smaxn: u64;
+// The probe limit: every used index cell is less than this many cells from
+// its entry's home (v3t_ix_dist), so a probe that walked it without the
+// key's entry or an empty cell has a miss, and a fill whose first empty
+// cell is farther is refused (v3t_halt_full, as a full table). V3T_MAXP;
+// tests set less. At 3/4 full (v3t_smaxn) the farthest cell measured
+// 159-219 (v3_rt_bench mode 8: 2^20-2^24 cells; 76 of 12.6M at 128 or
+// more), ~260 extrapolated for 2^28 cells: 1024 is 4x that.
+var v3t_amaxp: u64;
+var v3t_smaxp: u64;
 var v3t_abud: u64;                       // entries kept after an eviction
 var v3t_sbud: u64;
 @range(16777216) var v3t_ahw: u64;       // account entries ever handed out
@@ -446,6 +456,8 @@ var v3t_nopop: u64;                 // tests: 1 populates nothing (the faults as
     }
     v3t_amaxn = am;
     v3t_smaxn = sm;
+    v3t_amaxp = V3T_MAXP;
+    v3t_smaxp = V3T_MAXP;
     v3t_open = V3T_NONE;
     v3t_tip = V3T_NONE;
     v3t_ready = 1;
@@ -752,6 +764,7 @@ fn v3t_gate_map() -> u64 {
 
 // --- keys ------------------------------------------------------------------------
 
+@insns(26)
 @total fn v3t_mix(x0: u64) -> u64 {
     let x = x0 ^ (x0 >> 33);
     x = wmul(x, 0xff51afd7ed558ccd);
@@ -760,6 +773,7 @@ fn v3t_gate_map() -> u64 {
     return x ^ (x >> 33);
 }
 
+@insns(57)
 @total @span(addr, 20) fn v3t_ahash(addr: u64) -> u64 {
     let w0 = load64(addr);
     let w1 = load64(addr + 8);
@@ -767,6 +781,9 @@ fn v3t_gate_map() -> u64 {
     return v3t_mix(wadd(wadd(wmul(w0, 0x9E3779B97F4A7C15), wmul(w1, 0xC2B2AE3D27D4EB4F)), wmul(w2, 0x165667B19E3779F9)));
 }
 
+// Budget: today's static bound (a ratchet; target ~30: 7 loads, 7
+// multiplies, the adds and v3t_mix's 8).
+@insns(97)
 @total @span(addr, 20, slot, 32) fn v3t_shash(addr: u64, slot: u64) -> u64 {
     let h = wadd(wmul(load64(addr), 0x9E3779B97F4A7C15), wmul(load64(addr + 8), 0xC2B2AE3D27D4EB4F));
     h = wadd(h, wmul(load64(addr + 12) >> 32, 0x165667B19E3779F9));
@@ -810,6 +827,11 @@ fn v3t_gate_map() -> u64 {
 // The entry of addr, or 0.
 // v3t_sfind's form: the index and slab read from their span globals
 // (v3t_aix: V3T_AIXB bytes, v3t_aslab: V3T_ASLAB), no check per load.
+// Budget and cost as v3t_sfind's (its comment): at most V3T_MAXP cells
+// (v3t_amaxp); instructions:u, v3_rt_bench modes 5-7, at 3/4 full
+// (v3t_amaxn): 199 a hit, 392 a miss; at 1/2 170 and 218; at 1/4 160 and
+// 186. Target: 50-70 a probe once tl0c's codegen gaps close.
+@insns(135291)
 @span(addr, 20) fn v3t_afind(addr: u64) -> u64 {
     let h = v3t_ahash(addr);
     if v3t_aix == 0 || v3t_aslab == 0 || v3t_acap == 0 {
@@ -822,7 +844,7 @@ fn v3t_gate_map() -> u64 {
     let a2 = load64(addr + 12) >> 32;
     let i = h;
     let n = 0;
-    while n < v3t_acap && n < V3T_AIXMAX fuel V3T_AIXMAX {
+    while n < v3t_amaxp && n < V3T_MAXP fuel V3T_MAXP {
         let c = load64(v3t_aix + (i & m & 33554431) * 8);
         if c == 0 {
             v3t_am_ok = 1;
@@ -845,9 +867,12 @@ fn v3t_gate_map() -> u64 {
         i = wadd(i, 1);
         n = n + 1;
     }
+    // the probe limit: a miss, with no empty cell for a fill (v3t_aslot refuses)
+    v3t_am_ok = 0;
     return 0;
 }
 
+@insns(42)
 @total @span(d, 20, s, 20) fn v3t_cp20(d: u64, s: u64) -> u64 {
     store64(d, load64(s));
     store64(d + 8, load64(s + 8));
@@ -901,7 +926,9 @@ fn v3t_anew(o: V3Own) -> u64 {
     return e;
 }
 
-// Index cell for a new entry of hash h: its address.
+// Index cell for a new entry of hash h: its address; refused as a full
+// table (v3t_halt_full) when no cell within the probe limit is empty.
+@insns(26672)
 fn v3t_aslot(h: u64) -> u64 {
     if v3t_aix == 0 || v3t_acap == 0 {
         return v3t_halt(V3T_HALT);
@@ -909,7 +936,12 @@ fn v3t_aslot(h: u64) -> u64 {
     let m = v3t_acap - 1;
     let i = h;
     let n = 0;
-    while n < v3t_acap && n < V3T_AIXMAX fuel V3T_AIXMAX {
+    let lim = v3t_amaxp;
+    if v3t_canary == 15 {
+        // past the limit: a probe misses the entry (tests/store/v3_rt.sh)
+        lim = v3t_acap;
+    }
+    while n < lim && n < V3T_MAXP fuel V3T_MAXP {
         if load64(v3t_aix + (i & m & 33554431) * 8) == 0 {
             return i;
         }
@@ -1002,6 +1034,18 @@ fn v3t_anslots(e: u64) -> u64 {
 // to the index's largest size and an entry's index bounded by V3T_SMAX, so
 // the checker proves every load and tl0c emits no bounds or halting check
 // for them, and the key's words are loaded once, outside the walk.
+// The walk stops at the key's cell, the first empty one or the probe limit
+// (v3t_smaxp, at most V3T_MAXP cells: no used cell is farther from its
+// home), so its budget is V3T_MAXP cells. What it costs is the load's:
+// v3t_snew keeps at most 3/4 of the cells used (v3t_smaxn; eviction brings
+// a node back to v3t_sbud, under 1/2, between blocks), where a walk reads
+// 2.5 cells for a hit and 8.5 for a miss on average (Knuth's linear
+// probing); a cell whose 24-bit tag differs costs about 30 instructions and
+// reads no entry. instructions:u, v3_rt_bench modes 1-3 with the key's cost
+// subtracted, at 3/4 full (N 786000, table MiB 64): 290 a hit, 485 a miss;
+// at 1/2 259 and 301; at 1/4 249 and 267. Target: 60-80 instructions a
+// probe once tl0c's codegen gaps close (v3t_shash is 92 today).
+@insns(175300)
 @span(addr, 20, slot, 32) fn v3t_sfind(addr: u64, slot: u64) -> u64 {
     let h = v3t_shash(addr, slot);
     if v3t_six == 0 || v3t_sslab == 0 || v3t_scap == 0 {
@@ -1018,7 +1062,7 @@ fn v3t_anslots(e: u64) -> u64 {
     let s3 = load64(slot + 24);
     let i = h;
     let n = 0;
-    while n < v3t_scap && n < V3T_SIXMAX fuel V3T_SIXMAX {
+    while n < v3t_smaxp && n < V3T_MAXP fuel V3T_MAXP {
         let ci = i & m & 268435455;
         let c = load64(v3t_six + ci * 8);
         if c == 0 {
@@ -1049,6 +1093,7 @@ fn v3t_anslots(e: u64) -> u64 {
         i = wadd(i, 1);
         n = n + 1;
     }
+    v3t_sm_ok = 0;
     return 0;
 }
 
@@ -1099,6 +1144,8 @@ fn v3t_snew(o: V3Own) -> u64 {
     return e;
 }
 
+// v3t_aslot's for a slot entry.
+@insns(26672)
 fn v3t_sslot(h: u64) -> u64 {
     if v3t_six == 0 || v3t_scap == 0 {
         return v3t_halt(V3T_HALT);
@@ -1106,7 +1153,11 @@ fn v3t_sslot(h: u64) -> u64 {
     let m = v3t_scap - 1;
     let i = h;
     let n = 0;
-    while n < v3t_scap && n < V3T_SIXMAX fuel V3T_SIXMAX {
+    let lim = v3t_smaxp;
+    if v3t_canary == 15 {
+        lim = v3t_scap;
+    }
+    while n < lim && n < V3T_MAXP fuel V3T_MAXP {
         if load64(v3t_six + (i & m & 268435455) * 8) == 0 {
             return i;
         }
@@ -1228,6 +1279,9 @@ fn v3t_stamp(o: V3Own, kind: u64, e: u64, epoch: u64) -> u64 {
 }
 
 // The newest version of account entry e on the current path, or 0.
+// Budget: today's static bound, a walk of up to V3T_OV (1040) versions;
+// the chain holds one or two on the hot path (target ~40).
+@insns(87434)
 fn v3t_avis(e: u64) -> u64 {
     let v = v3t_r(v3t_a(e), V3T_AE, 8);
     let n = 0;
@@ -1243,6 +1297,8 @@ fn v3t_avis(e: u64) -> u64 {
     return 0;
 }
 
+// Budget: as v3t_avis'.
+@insns(87434)
 fn v3t_svis(e: u64) -> u64 {
     let v = v3t_r(v3t_s(e), V3T_SE, 8);
     let n = 0;
@@ -1259,6 +1315,7 @@ fn v3t_svis(e: u64) -> u64 {
 }
 
 // The newest wipe mark of account entry e on the current path, or 0.
+@insns(123839)
 fn v3t_awipe(e: u64) -> u64 {
     if v3t_nwipe == 0 {
         return 0;
@@ -1280,6 +1337,7 @@ fn v3t_awipe(e: u64) -> u64 {
 // Account entry e as the current position sees it into out (112 bytes):
 // exists @0, nonce @8, balance @16, code hash @48, cc @80 (all zero when
 // it does not exist). Its version, or 0 for the committed value.
+@insns(88709)
 @span(out, 112) fn v3t_aget(e: u64, out: u64) -> u64 {
     let p = v3t_a(e);
     v3t_w(p, V3T_AE, 0, v3t_r(p, V3T_AE, 0) | 2);
@@ -1302,6 +1360,7 @@ fn v3t_awipe(e: u64) -> u64 {
 }
 
 // 1 when account entry e exists at the current position.
+@insns(87563)
 fn v3t_aexists(e: u64) -> u64 {
     let v = v3t_avis(e);
     if v != 0 {
@@ -1311,6 +1370,9 @@ fn v3t_aexists(e: u64) -> u64 {
 }
 
 // Slot entry e's value at the current position into out32.
+// Budget: today's static bound (v3t_svis' and v3t_awipe's walks; target
+// ~80 for the one- or two-version chains of the hot path).
+@insns(211907)
 @span(out32, 32) fn v3t_sget(e: u64, out32: u64) -> u64 {
     let p = v3t_s(e);
     v3t_w(p, V3T_SE, 0, v3t_r(p, V3T_SE, 0) | 2);
@@ -2133,6 +2195,42 @@ fn v3t_ix_del(o: V3Own, six: u64, h: u64, e: u64) -> u64 {
     return 0;
 }
 
+// How far index cell i is from its entry's home (six 1: the slot index),
+// or V3T_NONE when it is empty. Every used cell is less than the index's
+// probe limit (v3t_smaxp / v3t_amaxp) from its home.
+fn v3t_ix_dist(six: u64, i: u64) -> u64 {
+    let c = v3t_ixr(six, i);
+    if c == 0 {
+        return V3T_NONE;
+    }
+    let e = c & V3T_IDX;
+    if e == 0 || e > V3T_SMAX || (six != 1 && e > V3T_AMAX) {
+        return v3t_halt(V3T_HALT);
+    }
+    if six == 1 {
+        return wsub(i, v3t_r(v3t_s(e), V3T_SE, 16)) & wsub(v3t_scap, 1);
+    }
+    return wsub(i, v3t_r(v3t_a(e), V3T_AE, 16)) & wsub(v3t_acap, 1);
+}
+
+// The largest v3t_ix_dist of the index (six 1: slots), 0 when it is empty.
+fn v3t_ix_dmax(six: u64) -> u64 {
+    let cap = v3t_acap;
+    if six == 1 {
+        cap = v3t_scap;
+    }
+    let mx = 0;
+    let i = 0;
+    while i < cap && i < V3T_SIXMAX fuel V3T_SIXMAX {
+        let d = v3t_ix_dist(six, i);
+        if d != V3T_NONE && d > mx {
+            mx = d;
+        }
+        i = i + 1;
+    }
+    return mx;
+}
+
 fn v3t_ixr(six: u64, i: u64) -> u64 {
     if six == 1 {
         return v3t_r(v3t_sixc(i), 8, 0);
@@ -2441,12 +2539,14 @@ fn v3t_xe_commit(o: V3Own) -> u64 {
 
 const V3T_BG = 16;
 const V3T_BMAX = 16777216;               // keys in one call at most
+const V3T_BGN = 1048576;                 // groups in one call at most (V3T_BMAX / V3T_BG)
 var v3t_bh: [u64; 16];
 var v3t_bw: u64;                         // the warming loads' sum (kept, so no load is dropped)
 
 // Group k0..k0+m of the keys warmed: their home cells, then the entries
 // the cells name. kind 1 accounts (20-byte keys), 2 slots (52: addr20 |
 // slot32); keys of kb bytes each.
+@insns(4213)
 @span(keys, kn) fn v3t_bwarm(kind: u64, keys: u64, kn: u64, kb: u64, k0: u64, m: u64) -> u64 {
     let w = v3t_bw;
     let k = 0;
@@ -2498,6 +2598,7 @@ var v3t_bw: u64;                         // the warming loads' sum (kept, so no 
 }
 
 // The home index cell of hash h (0 before v3t_init): one load.
+@insns(31)
 fn v3t_shome_h(h: u64) -> u64 {
     if v3t_six == 0 || v3t_scap == 0 {
         return 0;
@@ -2505,6 +2606,7 @@ fn v3t_shome_h(h: u64) -> u64 {
     return load64(v3t_six + (h & (v3t_scap - 1) & 268435455) * 8);
 }
 
+@insns(31)
 fn v3t_ahome_h(h: u64) -> u64 {
     if v3t_aix == 0 || v3t_acap == 0 {
         return 0;
@@ -2512,6 +2614,7 @@ fn v3t_ahome_h(h: u64) -> u64 {
     return load64(v3t_aix + (h & (v3t_acap - 1) & 33554431) * 8);
 }
 
+@insns(42)
 fn v3t_swent(c: u64) -> u64 {
     let e = c & V3T_IDX;
     if v3t_sslab != 0 && e != 0 && e <= V3T_SMAX {
@@ -2529,9 +2632,16 @@ fn v3t_swent(c: u64) -> u64 {
         return v3t_halt(V3T_HALT);
     }
     let got = 0;
-    let k0 = 0;
-    while k0 < n fuel 18446744073709551615 {
-        let m = n - k0;
+    // group g holds keys g * V3T_BG on: a constant step, so the loop's
+    // trip bound is V3T_BGN (the checker's, tl0c/cost.tl)
+    let ng = (n + V3T_BG - 1) / V3T_BG;
+    let g = 0;
+    while g < ng && g < V3T_BGN fuel V3T_BGN {
+        let k0 = g * V3T_BG;
+        let m = 0;
+        if n > k0 {
+            m = n - k0;
+        }
         if m > V3T_BG {
             m = V3T_BG;
         }
@@ -2548,7 +2658,7 @@ fn v3t_swent(c: u64) -> u64 {
             }
             k = k + 1;
         }
-        k0 = wadd(k0, m);
+        g = g + 1;
     }
     return got;
 }
@@ -2561,9 +2671,15 @@ fn v3t_swent(c: u64) -> u64 {
         return v3t_halt(V3T_HALT);
     }
     let got = 0;
-    let k0 = 0;
-    while k0 < n fuel 18446744073709551615 {
-        let m = n - k0;
+    // v3t_afind_many's groups
+    let ng = (n + V3T_BG - 1) / V3T_BG;
+    let g = 0;
+    while g < ng && g < V3T_BGN fuel V3T_BGN {
+        let k0 = g * V3T_BG;
+        let m = 0;
+        if n > k0 {
+            m = n - k0;
+        }
         if m > V3T_BG {
             m = V3T_BG;
         }
@@ -2594,7 +2710,7 @@ fn v3t_swent(c: u64) -> u64 {
             }
             k = k + 1;
         }
-        k0 = wadd(k0, m);
+        g = g + 1;
     }
     return got;
 }
@@ -2631,7 +2747,7 @@ fn v3t_rd_miss_ok(ev: u64) -> u64 {
     let tag = h >> 40;
     let i = h;
     let n = 0;
-    while n < v3t_acap && n < V3T_AIXMAX fuel V3T_AIXMAX {
+    while n < v3t_amaxp && n < V3T_MAXP fuel V3T_MAXP {
         let c = v3t_r(v3t_aixc(i), 8, 0);
         if c == 0 {
             return 0;
@@ -2671,7 +2787,7 @@ fn v3t_rd_miss_ok(ev: u64) -> u64 {
     let tag = h >> 40;
     let i = h;
     let n = 0;
-    while n < v3t_scap && n < V3T_SIXMAX fuel V3T_SIXMAX {
+    while n < v3t_smaxp && n < V3T_MAXP fuel V3T_MAXP {
         let c = v3t_r(v3t_sixc(i), 8, 0);
         if c == 0 {
             return 0;
