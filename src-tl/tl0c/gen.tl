@@ -3791,6 +3791,91 @@ var il_kb: u64;             // the first binding of the body being compiled
 }
 
 // Whether the call of n (after its "(") is compiled in place.
+// ---- inlining loop-bearing @total callees ----
+// A @total callee whose body has a loop, up to IL_MAX expanded tokens and
+// called from at most IL_HOT_ALL places in the program, is also inlined
+// outside loops where the function being compiled calls it at most twice
+// itself (not inside an inlined body): the call's frame and its
+// callee-saved saves and restores go, for at most IL_HOT_ALL copies of
+// the body. il_cc counts the calls of each function in the body being
+// compiled (il_hcount), il_lp caches whether a body has a loop (0 not
+// known, 1 no, 2 yes).
+const IL_HOT_ALL = 8;
+var il_cc: [u8; SYM_CAP];
+var il_lp: [u8; SYM_CAP];
+// the calls of each function in the whole program, up to 255 (il_hall)
+var il_ca: [u8; SYM_CAP];
+
+// il_ca from every token but definitions (once, before the functions
+// compile).
+fn il_hall() -> u64 {
+    let t = 1;
+    while t < t0_n_tok && t < MAX_TOK - 1 fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && tok_kind[t + 1] == TK_P && tok_val[t + 1] == P_LP && !(tok_kind[t - 1] == TK_IDENT && tok_val[t - 1] == S_FN) {
+            let s = tok_val[t];
+            if s < SYM_CAP {
+                let v = il_ca[s];
+                if v < 255 {
+                    il_ca[s] = v + 1;
+                }
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// The calls in function i's body counted into il_cc (on 1) or cleared.
+fn il_hcount(i: u64, on: u64) -> u64 {
+    if i >= SF_FN || i >= n_fl {
+        return 0;
+    }
+    let t = sf_bs[i];
+    let e = sf_be[i];
+    while t < e && t + 1 < MAX_TOK fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && tok_kind[t + 1] == TK_P && tok_val[t + 1] == P_LP {
+            let s = tok_val[t];
+            if s < SYM_CAP {
+                if on == 0 {
+                    il_cc[s] = 0;
+                } else {
+                    let v = il_cc[s];
+                    if v < 255 {
+                        il_cc[s] = v + 1;
+                    }
+                }
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+@total fn il_hot(n: u64) -> u64 {
+    if n >= SYM_CAP || il_lvl != 0 || il_cc[n] > 2 || il_ca[n] > IL_HOT_ALL || il_cost[n] > IL_MAX {
+        return 0;
+    }
+    if (sf_attr[n] & SF_A_TOTAL) == 0 {
+        return 0;
+    }
+    if il_lp[n] == 0 {
+        il_lp[n] = 1;
+        let fi1 = il_fi[n];
+        if fi1 != 0 && fi1 <= SF_FN {
+            let t = sf_bs[fi1 - 1];
+            let e = sf_be[fi1 - 1];
+            while t < e && t < MAX_TOK fuel MAX_TOK {
+                if tok_kind[t] == TK_IDENT && tok_val[t] == S_WHILE {
+                    il_lp[n] = 2;
+                    break;
+                }
+                t = t + 1;
+            }
+        }
+    }
+    return il_lp[n] == 2;
+}
+
 @total fn il_can(n: u64) -> u64 {
     let sn = il_sn;
     if n >= SYM_CAP || sn > IL_STK {
@@ -3801,7 +3886,7 @@ var il_kb: u64;             // the first binding of the body being compiled
         return 0;
     }
     // a memoised function or a generation's ender (tl0c/gens.tl) is called
-    return il_on && fn_def[n] && il_cost[n] != 0 && (il_cost[n] <= IL_SMALL || n_loops != 0) && il_fi[n] <= il_cur && sn + np <= IL_STK && gn_noinline(n) == 0;
+    return il_on && fn_def[n] && il_cost[n] != 0 && (il_cost[n] <= IL_SMALL || n_loops != 0 || il_hot(n)) && il_fi[n] <= il_cur && sn + np <= IL_STK && gn_noinline(n) == 0;
 }
 
 // The inlined call's depth guard at level lv: depth + lv > MAX_DEPTH traps
@@ -6040,6 +6125,7 @@ fn gen_func(i: u64) -> u64 {
         fail_at(1, 0);
     }
     t0_df = t0_dfree[i];
+    il_hcount(i, 1);
     // Pass 1 counts local accesses; its code is rewound.
     let a_len = asm_len;
     let a_labels = asm_n_labels;
@@ -6074,6 +6160,7 @@ fn gen_func(i: u64) -> u64 {
     t0_ilh = 0;
     t0_ilx = 0;
     t0_df = 0;
+    il_hcount(i, 0);
     rc_clear();
     return 0;
 }
@@ -6497,6 +6584,7 @@ fn gen_program() -> u64 {
         gen_runtime();
     }
     il_scan();
+    il_hall();
     t0_depth_free();
     let i = 0;
     while i < n_fl fuel MAX_FN {
