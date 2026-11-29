@@ -109,6 +109,10 @@ var d3x_n_drain: u64;
 var d3x_n_adv: u64;
 var d3x_n_waits: u64;              // ring waits
 var d3x_n_bytes: u64;
+var d3x_b_ops: u64;                // wip: the last build's ops ns
+var d3x_b_bk: u64;                 // wip: its storage roots and records ns
+var d3x_b_n: u64;                  // wip: its ops
+var d3x_b_by: u64;                 // wip: its bytes
 var d3x_pop: u64;                  // the ring's bytes populated on its first lap (d3x_ahead)
 var d3x_lim: u64;                  // the write end published last (D3X_HMAX's value)
 var d3x_ca: u64;                   // d3x_build: the account entry checked last (0: none)
@@ -655,6 +659,7 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
     pf_zero(h, D3X_HB);
     d3x_app(from, h, D3X_HB, 0, D3X_HB);
     let ep = v3t_stamp_new();
+    let wt0 = r3s_now();
     let ow = v3t_own(D3_O_STAMP);
     d3x_ca = 0;
     let nops = 0;
@@ -701,6 +706,7 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
         k2 = k2 + 1;
     }
     let opb = wsub(d3x_head, wadd(from, D3X_HB));
+    let wt1 = r3s_now();
     if srn > 0 {
         d3x_app(from, mpt_sl(bufaddr(d3s_srs), 75497472, 0, srn), srn, 0, srn);
     }
@@ -716,6 +722,10 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
     if bkn == 0 {
         d3s_n_bkx = wadd(d3s_n_bkx, 1);
     }
+    d3x_b_bk = wsub(r3s_now(), wt1);
+    d3x_b_ops = wsub(wt1, wt0);
+    d3x_b_n = nops;
+    d3x_b_by = wsub(d3x_head, from);
     pf_w64(h, D3X_HB, 0, d3_onum[x]);
     pf_w64(h, D3X_HB, 16, nops);
     pf_w64(h, D3X_HB, 24, opb);
