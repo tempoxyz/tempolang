@@ -75,8 +75,8 @@ var rc_na: [u8; 32];
 }
 
 // A simulated block over the head state: state_begin_block with no parent
-// root (0), which its @span(parent_root32, 32) cannot state.
-@trusted("the build's state_begin_block with parent root 0: no parent root, a simulated block over the head state") fn rcl_begin(number: u64) -> u64 { return state_begin_block(number, 0); }
+// root (0).
+fn rcl_begin(number: u64) -> u64 { return state_begin_block(number, 0); }
 
 // Address i of the request's access list (its 20 bytes).
 // (halts before rc_init and on i >= RC_ALMAX)

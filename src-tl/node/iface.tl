@@ -174,7 +174,9 @@ var if_bh_miss: u64;
 
 // --- state (lane tl-store, agent 48) --------------------------------------
 // state_begin_block opens a block's write set on top of the parent state
-// whose root is parent_root32. Reads see writes made since.
+// whose root is parent_root32 (0, or 32 bytes: 0 checks no parent root).
+// Reads see writes made since. ovl_open and ovl_drop take a 32-byte digest
+// or 0 (the committed head; the open block).
 
 // Account of addr20: sets if_nonce and writes balance (32) to bal32 and the
 // code hash (32) to codehash32. A missing account reads as nonce 0, balance

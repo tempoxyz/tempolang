@@ -7,9 +7,11 @@
 // scripts/node-follow/build.sh). node/sources.sh links it ahead of the
 // precompiles and exec so each call inlines (tl0c inlines a small body
 // compiled before its caller): the hot path pays no extra call. Checked:
-// each forwarder declares the spans its backends' bk_state_* declare.
+// each forwarder declares the spans its backends' bk_state_* declare
+// (state_begin_block's parent root is 0 or 32 bytes, which a span cannot
+// state: none).
 
-@span(parent_root32, 32) fn state_begin_block(number: u64, parent_root32: u64) -> u64 { return bk_state_begin_block(number, parent_root32); }
+fn state_begin_block(number: u64, parent_root32: u64) -> u64 { return bk_state_begin_block(number, parent_root32); }
 fn state_commit() -> u64 { return bk_state_commit(); }
 fn state_abort() -> u64 { return bk_state_abort(); }
 @span(addr20, 20, bal32, 32, codehash32, 32) fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 { return bk_state_account(addr20, bal32, codehash32); }

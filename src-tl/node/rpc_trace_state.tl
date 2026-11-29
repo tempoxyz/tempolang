@@ -979,7 +979,7 @@ var trs_bnum: u64;              // the replayed block (trs_load)
 
 // ---- the iface.tl state calls ----------------------------------------------------
 
-@span(parent_root32, 32) fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
+fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
     if rpc_on == 1 && trs_mode == 0 {
         tc_begin(number);
     }

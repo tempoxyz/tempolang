@@ -280,9 +280,9 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 @total fn vtx_imp_seal(blk: u64) -> u64 { return imp_seal(blk); }
 @trusted("node/val_rpc.tl's vt_committed (@legacy, not checked yet)") @effect(final) fn vtx_committed(s: u64) -> u64 { return vt_committed(s); }
 @trusted("the state backend's ovl_has for node/vpx.tl and node/pipe.tl: d32 is 32 bytes (vpx_vdig, vpx_vpar and pp_dg slot digests, which carry no span)") fn vtx_ovl_has(d32: u64) -> u64 { return ovl_has(d32); }
-@trusted("the state backend's ovl_open for node/vpx.tl: d32 is 0 (the committed head) or 32 bytes") fn vtx_ovl_open(d32: u64) -> u64 { return ovl_open(d32); }
+fn vtx_ovl_open(d32: u64) -> u64 { return ovl_open(d32); }
 @trusted("the state backend's ovl_seal for node/vpx.tl: d32 is 32 bytes (a vpx_at entry digest)") fn vtx_ovl_seal(d32: u64) -> u64 { return ovl_seal(d32); }
-@trusted("the state backend's ovl_drop for node/vpx.tl and node/pipe.tl: d32 is 0 (the open block) or 32 bytes") fn vtx_ovl_drop(d32: u64) -> u64 { return ovl_drop(d32); }
+fn vtx_ovl_drop(d32: u64) -> u64 { return ovl_drop(d32); }
 @trusted("the state backend's ovl_commit for node/vpx.tl: d32 is 32 bytes (a vpx_at entry digest)") fn vtx_ovl_commit(d32: u64) -> u64 { return ovl_commit(d32); }
 
 

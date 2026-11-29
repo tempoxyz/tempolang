@@ -132,7 +132,7 @@ fn pft_block_hashes() -> u64 {
     return 0;
 }
 
-@span(parent_root32, 32) fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
+fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
     put(80); put(70); put(66); put(32); put_num(number); put(10);
     pft_last = 0;
     // the handler names the next transaction when it starts it: until

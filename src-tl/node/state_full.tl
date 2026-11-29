@@ -228,12 +228,20 @@ fn prestate_reset() -> u64 {
 
 var sf_stacked: u64;          // blocks stacked on an open one (stats)
 
-@span(parent_root32_in, 32) fn bk_state_begin_block(number: u64, parent_root32_in: u64) -> u64 {
+// bk_state_begin_block's parent root and ovl_open's and ovl_drop's digest:
+// 0 (no parent root, the committed head, the open block) or 32 bytes.
+// Every use tests it for 0 first or passes it on to a reader that does
+// (sf_parent_root, st_begin_one).
+@trusted("p is 0 or a caller's 32-byte root or digest (state_begin_block, ovl_open and ovl_drop take 0 for no parent root, the committed head or the open block); its readers test it for 0 first") @span(return, 32) fn sf_r32(p: u64) -> u64 {
+    return p;
+}
+
+fn bk_state_begin_block(number: u64, parent_root32_in: u64) -> u64 {
     sf_init();
     sf_exec_full();
     // block 1 over a state-bloat dump: block 0's header root names the
     // bloated state (sf_parent_root, "state-bloat dump" below)
-    let parent_root32 = sf_parent_root(number, parent_root32_in);
+    let parent_root32 = sf_parent_root(number, sf_r32(parent_root32_in));
     if st_in_block == 0 {
         sf_blk_first = number;
         return st_begin_one(number, parent_root32);
@@ -452,7 +460,7 @@ fn sf_undirty() -> u64 {
     return IF_OK;
 }
 
-@span(d32, 32) fn ovl_open(d32: u64) -> u64 {
+fn ovl_open(d32: u64) -> u64 {
     sf_init();
     if sf_gen == 1 && sf_gen_n > 0 {
         st_load_done(0);
@@ -463,8 +471,8 @@ fn sf_undirty() -> u64 {
     }
     sf_open = 0;
     let x = SF_NONE;
-    if d32 != 0 && st_eq(d32, bufaddr(sf_hb), 32) == 0 {
-        x = sf_find(d32);
+    if d32 != 0 && st_eq(sf_r32(d32), bufaddr(sf_hb), 32) == 0 {
+        x = sf_find(sf_r32(d32));
         if x >= SF_OV_MAX {
             return IF_INVALID;
         }
@@ -644,7 +652,7 @@ fn sf_under(i: u64, x: u64) -> u64 {
     return 0;
 }
 
-@span(d32, 32) fn ovl_drop(d32: u64) -> u64 {
+fn ovl_drop(d32: u64) -> u64 {
     sf_init();
     if d32 == 0 {
         if st_in_block == 1 {
@@ -653,7 +661,8 @@ fn sf_under(i: u64, x: u64) -> u64 {
         sf_open = 0;
         return IF_OK;
     }
-    let x = sf_find(d32);
+    let dg = sf_r32(d32);
+    let x = sf_find(dg);
     if x >= SF_OV_MAX || st_in_block == 1 {
         return IF_INVALID;
     }
@@ -686,7 +695,7 @@ fn sf_under(i: u64, x: u64) -> u64 {
     sf_gc();
     sf_tfreed();
     if sf_ml != 0 {
-        sf_ml_op(3, d32, d32, 0, bufaddr(sf_mlhb), 0);
+        sf_ml_op(3, dg, dg, 0, bufaddr(sf_mlhb), 0);
     }
     return IF_OK;
 }
