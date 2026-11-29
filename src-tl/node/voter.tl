@@ -505,7 +505,7 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
 // knows to the sender workers (node/propose.tl vsw_post), so its sender is
 // recovered off this thread while the block waits for node_verify and its
 // body is checked; vt_mp_hints takes the senders.
-const VT_VS_WAIT_US = 5000;        // vt_mp_hints waits at most this long for them
+const VT_VS_WAIT_US = 8000;        // vt_mp_hints waits at most this long for them
 var vt_vs_jp: [u64; IMP_MAX_TX];   // per transaction: its job's position + 1, 0 none
 var vt_vs_d: [u8; 32];             // the block vt_vs_jp is for
 var vt_vs_n: u64;                  // its transactions (0: none)

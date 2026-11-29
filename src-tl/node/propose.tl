@@ -2127,13 +2127,12 @@ fn rcw_pending(s: u64, now: u64) -> u64 {
 // a 13,400-transaction block on 4 AWS validators); execution recovered
 // each of those senders on the validator's thread, ~2,300 a block, ~30 ms
 // between the block's arrival and its verdict. vsw_start forks vsw_n
-// workers (TL_VSW, default a quarter of the CPUs, 1 to VSW_MAXW) over a
+// workers (TL_VSW, default half the CPUs, 1 to VSW_MAXW) over a
 // shared ring of VSW_N jobs in rcw_one's layout: when a block arrives the
 // voter posts the bytes of each transaction neither the pool nor the
 // sender cache knows (vsw_post), worker w takes positions w, w + vsw_n,
 // ... in batches of up to VSW_B (one srq_flush each) and recovers each
-// sender with rcw_one, which classifies nothing there (its fork word,
-// rcw_ctl, is a zero word in a worker). The voter's hints then take a
+// sender (vsw_one). The voter's hints then take a
 // done job's sender (vsw_take) when it holds the transaction's hash; the
 // job's bytes are the ones that hash names, copied from the block. A job
 // not done by the caller's deadline, or whose recovery failed, is left to
@@ -2146,7 +2145,6 @@ var vsw_k: [u8; 8] = "TL_VSW=";
 var vsw_n: u64;                    // workers (0: none, posts refused)
 var vsw_base: u64;                 // the shared ring
 var vsw_ctl: u64;                  // its wake word (after the ring)
-var vsw_zero: u64;                 // a zero word: a worker's rcw_ctl
 var vsw_ts: u64;                   // futex timeout (a worker's)
 var vsw_ppid: u64;
 var vsw_p: u64;                    // next position to post at
@@ -2162,8 +2160,8 @@ var vt_n_vsw_wus: u64;             // time vsw_take waited for jobs (us)
     return wadd(vsw_base, (p % VSW_N) * RCW_SZ);
 }
 
-// Forks the workers (TL_VSW of them; unset: a quarter of this process's
-// CPUs, at least 1): how many, 0 when none started.
+// Forks the workers (TL_VSW of them; unset: half this process's CPUs, at
+// least 1): how many, 0 when none started.
 fn vsw_start() -> u64 {
     if vsw_n != 0 || rcw_ro == 1 {
         return 0;
@@ -2175,7 +2173,7 @@ fn vsw_start() -> u64 {
         nc = nc + ((vsw_cpu[i / 8] >> (i % 8)) & 1);
         i = i + 1;
     }
-    let def = nc / 4;
+    let def = nc / 2;
     if def == 0 {
         def = 1;
     }
@@ -2193,8 +2191,6 @@ fn vsw_start() -> u64 {
     }
     vsw_base = b;
     vsw_ctl = b + VSW_N * RCW_SZ;
-    vsw_zero = arena_alloc(8);
-    store64(vsw_zero, 0);
     vsw_ts = arena_alloc(16);
     vsw_ppid = nd_getpid();
     let w = 0;
@@ -2221,7 +2217,6 @@ fn vsw_worker(w: u64, n: u64, armed: PdArmed) -> u64 {
     if imp_p_hash == 0 {
         imp_p_hash = arena_alloc(32);
     }
-    rcw_ctl = vsw_zero;              // rcw_one only recovers (rcw_cls: no fork)
     let p = w;
     let idle = 0;
     while 1 fuel 1000000000000 {
@@ -2244,7 +2239,7 @@ fn vsw_worker(w: u64, n: u64, armed: PdArmed) -> u64 {
             vsw_pos[m] = 0;
             let pos = srq_arm(j + 32);
             rcw_qpos = pos;
-            rcw_one(j);
+            vsw_one(j);
             srq_disarm();
             if srq_n > pos {
                 vsw_pos[m] = pos + 1;
@@ -2267,6 +2262,29 @@ fn vsw_worker(w: u64, n: u64, armed: PdArmed) -> u64 {
         p = q;
     }
     syscall6(60, 0, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// Worker: job j's sender, recovered (or queued: srq_arm) from its bytes
+// decoded inside a one-transaction block (pr_block, as rcw_one and
+// pr_classify decode a pool entry) whose header is neither hashed nor read
+// (vt_decode_s without its seal); its code in the job, not its done word.
+@grant(decode) fn vsw_one(j: u64) -> u64 {
+    let len = load64(j + 16);
+    mp_raw[0] = j + RCW_HDR;
+    mp_cap[0] = len;                 // the job holds len bytes there (mp_raw_of)
+    mp_len[0] = len;
+    pr_sel[0] = 0;
+    pr_nsel = 1;
+    let bl = pr_block(0, 0, pr_zero, pr_eroot, pr_eroot, pr_zero, 0);
+    let rc = 2;
+    if vt_decode_s(pr_buf, bl, 0) == 0 {
+        let txs = fld(0, B_TXS);
+        if pl[txs] == 1 {
+            rc = recover_sender(pv[txs], j + 32);
+        }
+    }
+    store64(j + 24, rc);
     return 0;
 }
 
