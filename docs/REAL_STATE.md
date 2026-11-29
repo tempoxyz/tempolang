@@ -624,6 +624,35 @@ this row on). Two runs per arm, alternating (Rust, disk3, disk3, Rust).
   harness cap. A `TXGEN_SEND_ARGS="--max-pending 0"` run is the next
   public-mix row before it is read as node capacity.
 
+Uncapped, at main 1152d182 (txgen's recipient pool sized from the dump's
+holders, which ends the transfer reverts above): the same pair with
+`TXGEN_SEND_ARGS="--max-pending 0"` on both arms (checked in each run's
+txgen arguments), bench box 29 (EPYC 9254, performance governor, clock gate
+one core 4,150 / cores 0-7 4,054 MHz, loopback conntrack off; a first box
+held at 2,500 MHz was rejected), two runs per arm alternating:
+
+| Metric | Rust tempo | **disk3 1152d182** |
+|---|---|---|
+| Included tx/s | 3,787 / 4,138 | **4,833 / 4,817** (1.22x Rust, median) |
+| Mgas/s | 522 / 544 | 399 / 399 (0.75x Rust) |
+| Gas per included tx | 136k / 129k | 74.9k / 75.1k |
+| Sent / refused per phase | 3.22M / 2.61M (81%) | 3.86M / 3.26M (85%) |
+| RPC answered (offered) | 35,796 tx/s | 42,848 tx/s |
+| Block p50 / p99 | 276 / 7,598-8,827 ms | 368-370 / 521-535 ms |
+| Blocks in the window | 163 / 174 | 243 / 243 |
+| Node CPU over the phase | 602 / 611 s | 484 / 489 s |
+
+- **Reverts are gone** in both arms (0 of every kind), and disk3's gas per
+  transaction falls from 82.3k to 75k.
+- **The two nodes include different mixes under the flood.** disk3's blocks
+  keep the preset's shape (transfers 91% of transactions, zone and vault
+  calls 3.9%). Rust's tilt toward the heavy calls: zone_deposit 18-20% and
+  vault calls 10-11% of transactions, 62-64% of gas. So Rust includes 25%
+  fewer transactions but 33% more gas, and neither tx/s nor Mgas/s alone
+  compares them. Both refuse 81-85% of sends; which sends each pool keeps
+  decides the mix.
+- Rust still stalls (block p99 7.6-8.8 s); disk3's p99 stays near 530 ms.
+
 ### NVMe 4 KiB random reads on the bench box (2026-11-26)
 
 fio 3.36 on bench box 9's data disk (Samsung PM9A3 MZQL23T8HCLS,
