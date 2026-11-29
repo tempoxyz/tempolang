@@ -4455,14 +4455,14 @@ var r3_wss: u64;           // write-set entries skipped by kind (not a slot: the
 
 // In another process forked from the producer after r3_start (disk3's
 // stager): r workers forked over r3's shared mapping, each dying with this
-// process; each child first makes the first ro_n (at most 16) regions listed
-// at ro (a 256-byte table of address, length pairs: another store's shared,
+// process; each child first makes the first ro_n (at most 32) regions listed
+// at ro (a 512-byte table of address, length pairs: another store's shared,
 // writable maps the workers must not write) read-only. Publishes each worker's pid at R3_C_PID. 0, or 1 when a
 // fork failed (the started ones are published). Halts in the producer's
 // process, in a worker, or without r3's mapping.
-@span(ro, 256) fn r3_fork_workers(r: u64, flush_ops: u64, ro: u64, ro_n: u64) -> u64 {
+@span(ro, 512) fn r3_fork_workers(r: u64, flush_ops: u64, ro: u64, ro_n: u64) -> u64 {
     let me = r3s_getpid();
-    if r3_isprod() == 1 || r3_isw == 1 || r3_sh0 == 0 || me == r3_ppid || r < 1 || r > R3_WMAX || ro_n > 16 {
+    if r3_isprod() == 1 || r3_isw == 1 || r3_sh0 == 0 || me == r3_ppid || r < 1 || r > R3_WMAX || ro_n > 32 {
         return r3_halt(R3_HALT + 52);
     }
     r3_r = r;
@@ -4482,8 +4482,8 @@ var r3_wss: u64;           // write-set entries skipped by kind (not a slot: the
         }
         if pid == 0 {
             let k = 0;
-            while k < ro_n && k < 16 fuel 16 {
-                r3s_rdonly(pf_r64(ro, 256, wmul(k, 16)), pf_r64(ro, 256, wadd(wmul(k, 16), 8)));
+            while k < ro_n && k < 32 fuel 32 {
+                r3s_rdonly(pf_r64(ro, 512, wmul(k, 16)), pf_r64(ro, 512, wadd(wmul(k, 16), 8)));
                 k = k + 1;
             }
             r3_wmain(w, me);
