@@ -64,22 +64,70 @@ const XN_NOREC = 18446744073709551615;
 
 // Prefetch (xe_nst.tl's contract: xn_pf queues a slot, xn_pf_acct an
 // account record, xn_pf_flush issues the queue, xn_pf_on 1 when the
-// backend batches). A no-op stub for now, xe_nst.tl's: disk3's side
-// (the queue into node/state_disk3_xe.tl d3_fill_ahead or the admission
-// prefetch batch, one submission a flush) replaces it.
-@total fn xn_pf_on() -> u64 {
+// backend batches). Over disk3 the queue is the admission prefetch's key
+// list (node/state_disk3_pf.tl v3k_add, deduped), and a flush is one
+// d3_prefetch: the keys the record table lacks read in one io_uring batch
+// and filled as committed entries (an account record holds its existence,
+// nonce, code hash and configuration commitment), so the reads that follow
+// find them resident. On only where disk3's prefetch is set up (TL_V3_PF
+// not 0 or 3: its buffers and ring exist) and in the table's owner; else
+// every call is a no-op and the reads go to the store one by one. Hints
+// only: a key not prefetched is read as before.
+var xn_pfq: u64;                   // keys queued since the last flush
+var xn_pfz: [u8; 32];
+
+fn xn_pf_on() -> u64 {
+    if d3pf_on == 0 || d3pf_on == 3 || v3t_isown() != 1 {
+        return 0;
+    }
+    return 1;
+}
+
+@span(a20, 20, k32, 32) fn xn_pf(a20: u64, k32: u64) -> u64 {
+    if xn_pf_on() == 0 {
+        return 0;
+    }
+    xn_pf_start();
+    v3k_add(2, a20, k32);
+    return xn_pf_more();
+}
+
+@span(a20, 20) fn xn_pf_acct(a20: u64) -> u64 {
+    if xn_pf_on() == 0 {
+        return 0;
+    }
+    xn_pf_start();
+    v3k_add(1, a20, bufaddr(xn_pfz));
+    return xn_pf_more();
+}
+
+fn xn_pf_flush() -> u64 {
+    if xn_pfq == 0 || xn_pf_on() == 0 {
+        xn_pfq = 0;
+        return 0;
+    }
+    d3_prefetch();
+    v3k_reset();
+    xn_pfq = 0;
     return 0;
 }
 
-@total @span(a20, 20, k32, 32) fn xn_pf(a20: u64, k32: u64) -> u64 {
+// A queue's first key starts the list afresh (admission's block batch may
+// have left one).
+fn xn_pf_start() -> u64 {
+    if xn_pfq == 0 {
+        v3k_reset();
+    }
     return 0;
 }
 
-@total @span(a20, 20) fn xn_pf_acct(a20: u64) -> u64 {
-    return 0;
-}
-
-@total fn xn_pf_flush() -> u64 {
+// One more key; a list near full is issued now (the batch reads at most
+// D3PF_FLUSH keys, as d3_fill_ahead's).
+fn xn_pf_more() -> u64 {
+    xn_pfq = wadd(xn_pfq, 1);
+    if xn_pfq >= D3PF_FLUSH {
+        return xn_pf_flush();
+    }
     return 0;
 }
 
