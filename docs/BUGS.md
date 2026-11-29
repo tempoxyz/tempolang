@@ -260,6 +260,17 @@ outside its role halts (exit 94), and its canaries (a run released before
 it is read, an arena that never pads, a flat barrier that skips a
 participant) each fail their run.
 
+## Planted verifier-worker bugs (no past bug)
+
+disk3's verifier workers (node/state_disk3_par.tl, docs/engine/disk3.md
+section 14) have no fixed bug of their own; bugrev/d3w_claim_twice puts a
+worker that claims its token twice into their test front
+(src-tl/tests/d3w_front.tl): session D3wKid ends a token once per process,
+so it does not compile (123). tests/node/state_disk3/run.sh's par runs
+catch the run-time ones: a worker's table write halts (92), its r3 publish
+halts (100), and the canaries (no base, the base's wipes dropped, the ring
+moved under the reads) each fail or stop their run.
+
 ## Planted generation bugs (the stale-read class)
 
 node/handler_ft.tl's entry cache kept state.tl entry indexes across

@@ -687,11 +687,13 @@ fn d3x_cut(q: u64) -> u64 {
         return 0;
     }
     d3x_n_cut = wadd(d3x_n_cut, wsub(d3x_alloc, q));
-    // published before the head moves back (node/state_disk3_kid.tl, d3x_ring_ok)
+    // published before the head moves back (node/state_disk3_kid.tl, d3x_ring_ok;
+    // each verifier workers' hand its own: node/state_disk3_par.tl d3w_cut)
     let at = d3x_er(q, 0);
     if at < d3x_cr(D3X_CUTLO) {
         d3x_cw(D3X_CUTLO, at);
     }
+    d3w_cut(at);
     d3x_head = at;
     d3x_alloc = q;
     return 0;

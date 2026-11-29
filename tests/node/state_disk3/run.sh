@@ -49,6 +49,10 @@
 # Build child (W1, node/state_disk3_kid.tl): blocks built by forked children
 # over the path preloaded and loaded by the validator, and watchers reading
 # while it commits; see kid_runs. KID_ONLY=1: only these.
+# Verifier workers (W1, node/state_disk3_par.tl): N forked workers reading
+# through their base while the validator verifies and goes on, and
+# persistent ones taking a hand per block; see par_runs. PAR_ONLY=1: only
+# these.
 # Usage: bash tests/node/state_disk3/run.sh [seeds (default 4)] [steps (default 400)]
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -250,6 +254,91 @@ kid_runs() {
     fi
   done
 }
+# verifier workers (W1, node/state_disk3_par.tl, driven by
+# src-tl/tests/d3w_front.tl): N = 2..4 forked workers read every key the
+# workload can touch through their base (the stager's ring entries of the
+# kept slots at the path's bottom, the rest of the path and the open
+# block's writes exported) on blocks 1-3 pending slots above the head,
+# each read checked against the validator's value at that position:
+# TL_D3W_T=1 the validator waits and loads worker 0's execution of the
+# block (every G, E, R and C line alike with full mode); 2 watchers that
+# read in rounds while the validator goes on (path commits, evictions,
+# drops; a commit off the path kills them first); 3 persistent workers
+# forked once, taking a hand per job (d3w_begin / d3w_end) while the
+# validator goes on. With v2's roots, the stager at 1 worker and at 2 with
+# a 1 MiB budget: some alike, none bad, no exit but 0, 78, 81, 82 or a
+# kill by a commit off the path (so none reached the table's writes, 92,
+# or r3's stream, 100), ring hands with the stager. Canaries: no base
+# (TL_D3W_CAN=1) and the base's wipes dropped (2) read bad in some seed,
+# the ring moved under the reads (3) stops workers with ring entries (81)
+# or refuses their begin, a worker that writes the table (4) stops with 92
+# and one that reaches r3's stream (5) with 100. A second claim of one
+# token does not compile (bugrev/d3w_claim_twice). PAR_ONLY=1: only these.
+parv() { grep "^par " "$1" | tail -1 | tr ' ' '\n' | sed -n "s/^$2=//p"; }
+par_one() { # tag mode env...: the run into $W/pw.out, 0 when it exited 0
+  local tag=$1 m=$2; shift 2
+  cp --sparse=always "$W/a.v2" "$W/w.v2"; rm -f "$W/w.v2.wal"
+  local rk=0
+  env TL_D3W_T="$m" "$@" "$W/s3" "$STEPS" "$KS" 0 16 "$W/w.v2" 1 < "$W/g.lines" > "$W/pw.out" 2>&1 || rk=$?
+  if [ "$rk" != 0 ]; then bad "$tag: exit $rk: $(grep -m1 'state_disk3\|v3_rt\|^par ' "$W/pw.out")"; return 1; fi
+  return 0
+}
+par_runs() {
+  for KS in $(seq 1 "$SEEDS"); do
+    "$W/sf" "$STEPS" "$KS" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/kf.out" || bad "par seed $KS: full run exit $?"
+    for e in "TL_D3_R3=0" "TL_D3_R3=1 TL_D3_R3_W=1 TL_D3_STX=1" "TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_V3_RT_MIB=1"; do
+      for m in 1 2 3; do
+        t="par mode $m seed $KS $e"
+        # shellcheck disable=SC2086
+        if par_one "$t" "$m" $e; then
+          o=$(parv "$W/pw.out" ok); b=$(parv "$W/pw.out" bad); x=$(parv "$W/pw.out" other); lo=$(parv "$W/pw.out" loaded); rh=$(parv "$W/pw.out" ring_hands)
+          if [ "${o:-0}" -ge 1 ] && [ "$b" = 0 ] && [ "$x" = 0 ] && { [ "$m" != 1 ] || [ "${lo:-0}" -ge 1 ]; } && { [ "${e#*STX}" = "$e" ] || [ "${rh:-0}" -ge 1 ]; }; then
+            cmp_runs "$t: $o read alike ($lo loaded, $(parv "$W/pw.out" hands) hands, $rh with ring entries, $(parv "$W/pw.out" path_commits) path commits under them, $(parv "$W/pw.out" killed) killed, $(parv "$W/pw.out" void) void, $(parv "$W/pw.out" moved) moved, $(parv "$W/pw.out" hs) has_storage stops)" "$W/kf.out" "$W/pw.out"
+          else bad "$t: $(grep '^par ' "$W/pw.out")"; fi
+        fi
+      done
+    done
+  done
+  # canaries: no base, the base's wipes dropped (bad in some seed of 1-3)
+  local c
+  for c in 1 2; do
+    for m in 2 3; do
+      local caught=0
+      for KS in 1 2 3; do
+        # shellcheck disable=SC2086
+        par_one "par canary $c mode $m seed $KS" "$m" TL_D3W_CAN=$c TL_D3_R3=0 > /dev/null || :
+        [ "$(parv "$W/pw.out" bad)" -ge 1 ] 2> /dev/null && caught=$((caught + 1))
+      done
+      [ "$caught" -ge 1 ] && ok "par: canary $c caught by mode $m in $caught of 3 seeds" || bad "par: canary $c not caught by mode $m"
+    done
+  done
+  KS=1
+  "$W/sf" "$STEPS" 1 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/kf.out" || :
+  for m in 1 3; do
+    if par_one "par canary 3 mode $m" "$m" TL_D3_R3=1 TL_D3_R3_W=1 TL_D3_STX=1 TL_D3W_CAN=3; then
+      mv=$(parv "$W/pw.out" moved); x=$(parv "$W/pw.out" other); b=$(parv "$W/pw.out" bad)
+      if [ "${mv:-0}" -ge 1 ] && [ "$x" = 0 ] && [ "$b" = 0 ]; then
+        cmp_runs "par: the ring moved under the reads: $mv workers stopped or refused (mode $m)" "$W/kf.out" "$W/pw.out"
+      else bad "par canary 3 mode $m: $(grep '^par ' "$W/pw.out")"; fi
+    fi
+  done
+  for cs in "4 92 TL_D3_R3=0" "5 100 TL_D3_R3=1 TL_D3_R3_W=1"; do
+    read -r c code e <<< "$cs"
+    # shellcheck disable=SC2086
+    if par_one "par canary $c" 1 TL_D3W_CAN=$c $e; then
+      o=$(parv "$W/pw.out" ok); la=$(parv "$W/pw.out" last); x=$(parv "$W/pw.out" other)
+      if [ "$o" = 0 ] && [ "${x:-0}" -ge 1 ] && [ "$la" = "$code" ]; then
+        cmp_runs "par: workers stopped by canary $c exit $code ($x of them)" "$W/kf.out" "$W/pw.out"
+      else bad "par canary $c: $(grep '^par ' "$W/pw.out")"; fi
+    fi
+  done
+}
+if [ -n "${PAR_ONLY:-}" ]; then
+  par_runs
+  echo "state_disk3: $PASS passed, $FAIL failed"
+  [ "$FAIL" = 0 ]
+  exit
+fi
 if [ -n "${KID_ONLY:-}" ]; then
   kid_runs
   echo "state_disk3: $PASS passed, $FAIL failed"
@@ -840,5 +929,6 @@ for sm in "3 1" "2 2"; do
   else bad "stager nonce seed $s mode $m: exit full=$rf disk3=$rh: $(grep -m1 'state_disk3' "$W/h.out")"; fi
 done
 kid_runs
+par_runs
 echo "state_disk3: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

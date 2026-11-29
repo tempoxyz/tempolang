@@ -1480,8 +1480,10 @@ fn d3_commit1(x: u64) -> u64 {
         return d3_die(95);
     }
     // a forked build child armed on a path x is not on: killed first
-    // (node/state_disk3_kid.tl)
+    // (node/state_disk3_kid.tl); so are verifier workers of a hand whose
+    // path x is not on, and the hand is marked (node/state_disk3_par.tl)
     d3c_commit(x);
+    d3w_commit(x);
     v3t_position(x);
     // the block the pipeline deferred: its root first, and kept with it
     // when it can be (node/state_disk3_pipe.tl)
@@ -1683,9 +1685,9 @@ fn ovl_open(d32: u64) -> u64 {
 
 @span(d32, 32) fn ovl_seal(d32: u64) -> u64 {
     d3_init();
-    if d3c_kid == 1 {
-        // the forked build child: its block keeps the digest
-        // (node/state_disk3_kid.tl)
+    if d3c_kid == 1 || d3w_v[7] == 1 {
+        // the forked build child or a verifier worker: its block keeps the
+        // digest (node/state_disk3_kid.tl)
         return d3c_seal(d32);
     }
     if d3_ovopen == 0 || d3_inblk == 0 || d3_find(d32) != D3_NONE {

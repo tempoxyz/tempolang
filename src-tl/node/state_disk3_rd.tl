@@ -52,14 +52,18 @@
 
 const D3R_AE = 160;          // account: addr (24) | 24 written | 32 exists | 40 nonce | 48 balance | 80 code hash | 112 cc | 144 wipe | 152 its cell
 const D3R_SE = 112;          // slot: addr (24) | 24 slot | 56 written | 64 write position | 72 value | 104 its cell
-const D3R_AN = 65536;        // records (the build child's base takes up to half of each)
-const D3R_SN = 262144;
-const D3R_AB = 10485760;     // D3R_AN * D3R_AE
-const D3R_SB = 29360128;     // D3R_SN * D3R_SE
-const D3R_ACAP = 131072;     // index cells (powers of two; each page the child's base touches is a fault)
-const D3R_SCAP = 524288;
-const D3R_AIXB = 1048576;
-const D3R_SIXB = 4194304;
+const D3R_AN = 262144;       // records at most (a base sizes the index for itself: d3r_base_begin)
+const D3R_SN = 1048576;
+const D3R_AB = 41943040;     // D3R_AN * D3R_AE (private, touched only as far as used)
+const D3R_SB = 117440512;    // D3R_SN * D3R_SE
+const D3R_ACAP = 524288;     // index cells at most (powers of two; each page a base touches is a fault)
+const D3R_SCAP = 2097152;
+const D3R_AIXB = 4194304;
+const D3R_SIXB = 16777216;
+const D3R_ACAP0 = 131072;    // the index without a base (the mempool process): 65,536 accounts,
+const D3R_SCAP0 = 524288;    // 262,144 slots, as before the base had its own room
+const D3R_ARES = 32768;      // records a base leaves for the block: half of the old index's
+const D3R_SRES = 131072;
 const D3R_JE = 160;          // journal: kind (1 account, 2 slot) | record | its bytes from 24 (128)
 const D3R_JN = 1048576;
 const D3R_JB = 167772160;
@@ -118,6 +122,7 @@ var d3r_inblk: u64;
 var d3r_bon: u64;            // 1: the overlay holds a base layer (the build child's preload)
 var d3r_ban: u64;            // its account records
 var d3r_bsn: u64;            // its slot records
+var d3r_ixcap: [u64; 2];     // the index's cells in use, accounts and slots (powers of two, D3R_ACAP0 and D3R_SCAP0 until a base sizes them)
 var d3r_wp: u64;
 var d3r_ab: u64;
 var d3r_sb: u64;
@@ -333,6 +338,8 @@ var d3r_ready: u64;
     d3r_rb = mpt_block(D3R_RB, 1);
     d3r_ca = mpt_block(D3R_CAB, 1);
     d3r_cs = mpt_block(D3R_CSB, 1);
+    d3r_ixcap[0] = D3R_ACAP0;
+    d3r_ixcap[1] = D3R_SCAP0;
     d3r_ready = 1;
     return 0;
 }
@@ -377,14 +384,14 @@ fn d3r_start(slot: u64) -> u64 {
     if d3r_aix == 0 {
         exit(95);
     }
-    return mpt_sl(d3r_aix, D3R_AIXB, (h & (D3R_ACAP - 1)) * 8, 8);
+    return mpt_sl(d3r_aix, D3R_AIXB, (h & wsub(d3r_ixcap[0], 1) & (D3R_ACAP - 1)) * 8, 8);
 }
 
 @span(return, 8) fn d3r_sixc(h: u64) -> u64 {
     if d3r_six == 0 {
         exit(95);
     }
-    return mpt_sl(d3r_six, D3R_SIXB, (h & (D3R_SCAP - 1)) * 8, 8);
+    return mpt_sl(d3r_six, D3R_SIXB, (h & wsub(d3r_ixcap[1], 1) & (D3R_SCAP - 1)) * 8, 8);
 }
 
 @span(return, D3R_JE) fn d3r_j(i: u64) -> u64 {
@@ -405,14 +412,14 @@ fn d3r_start(slot: u64) -> u64 {
             if mk == 0 {
                 return 0;
             }
-            if d3r_an >= D3R_AN {
+            if d3r_an >= d3r_ixcap[0] / 2 || d3r_an >= D3R_AN {
                 return d3_die(95);
             }
             d3r_an = wadd(d3r_an, 1);
             let p = d3r_a(d3r_an);
             pf_zero(p, D3R_AE);
             v3t_aset(p, D3R_AE, 0, addr);
-            v3t_w(p, D3R_AE, 152, wadd(h, n) & (D3R_ACAP - 1));
+            v3t_w(p, D3R_AE, 152, wadd(h, n) & wsub(d3r_ixcap[0], 1));
             v3t_w(c, 8, 0, d3r_an);
             return d3r_an;
         }
@@ -434,7 +441,7 @@ fn d3r_start(slot: u64) -> u64 {
             if mk == 0 {
                 return 0;
             }
-            if d3r_sn >= D3R_SN {
+            if d3r_sn >= d3r_ixcap[1] / 2 || d3r_sn >= D3R_SN {
                 return d3_die(95);
             }
             d3r_sn = wadd(d3r_sn, 1);
@@ -442,7 +449,7 @@ fn d3r_start(slot: u64) -> u64 {
             pf_zero(p, D3R_SE);
             v3t_aset(p, D3R_SE, 0, addr);
             v3t_cp32(p, D3R_SE, 24, slot, 32, 0);
-            v3t_w(p, D3R_SE, 104, wadd(h, n) & (D3R_SCAP - 1));
+            v3t_w(p, D3R_SE, 104, wadd(h, n) & wsub(d3r_ixcap[1], 1));
             v3t_w(c, 8, 0, d3r_sn);
             return d3r_sn;
         }
@@ -529,20 +536,47 @@ fn d3r_to_base() -> u64 {
     return 0;
 }
 
-// --- the build child's base layer (node/state_disk3_kid.tl d3c_preload) -----------
+// --- a base layer (node/state_disk3_kid.tl d3c_preload, node/state_disk3_par.tl) -----
 
-// Started empty, outside any block.
-fn d3r_base_begin() -> u64 {
+// The smallest power of two at least 2 * n, between lo and hi.
+@total fn d3r_cap(n: u64, lo: u64, hi: u64) -> u64 {
+    let c = lo;
+    let i = 0;
+    while c < hi && c / 2 < n && i < 64 fuel 64 {
+        c = wmul(c, 2);
+        i = i + 1;
+    }
+    return c;
+}
+
+// Started empty, outside any block, its index sized for a base of up to
+// nops ops (each makes at most one record of each kind) plus the block's
+// room (D3R_ARES accounts, D3R_SRES slots), at half load: the index the
+// mempool process had for a base of up to 32,768 accounts and 131,072
+// slots, up to 4 and 16 MiB of cells for a path of whole blocks
+// (verifier workers: node/state_disk3_par.tl). The cells are cleared
+// under the old size first (d3r_clear walks the records' own cells).
+fn d3r_base_begin(nops: u64) -> u64 {
     d3r_bon = 0;
     d3r_inblk = 0;
     d3r_clear();
+    d3r_ixcap[0] = d3r_cap(wadd(nops, D3R_ARES), D3R_ACAP0, D3R_ACAP);
+    d3r_ixcap[1] = d3r_cap(wadd(nops, D3R_SRES), D3R_SCAP0, D3R_SCAP);
     return 0;
 }
 
-// Room for one more base record of each kind, half of each left for the
-// block: 1, or 0 (the preload does not fit).
+// Room for one more base record of each kind, the block's room left: 1,
+// or 0 (the base does not fit: exit 84 in the build child or a worker).
 @total fn d3r_base_room() -> u64 {
-    if d3r_an >= D3R_AN / 2 || d3r_sn >= D3R_SN / 2 {
+    let al = d3r_ixcap[0] / 2;
+    let sl = d3r_ixcap[1] / 2;
+    if al > D3R_AN {
+        al = D3R_AN;
+    }
+    if sl > D3R_SN {
+        sl = D3R_SN;
+    }
+    if wadd(d3r_an, D3R_ARES) >= al || wadd(d3r_sn, D3R_SRES) >= sl {
         return 0;
     }
     return 1;
