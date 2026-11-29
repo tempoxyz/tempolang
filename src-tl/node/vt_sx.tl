@@ -119,11 +119,16 @@ var vsx_m_c: [u8; 8] = " sxc=";
 var vsx_m_vx: [u8; 8] = " sx=";              // its child's execution (us)
 var vsx_m: [u8; 128] = " sx fork/ref/abort/adopt/fail/mism/late/wait/hint/vsw/nohint/chk_ok/chk_bad/why/specw/speca ";
 var vsx_k_env: [u8; 8] = "TL_SX=";
+var vsx_fresh: u64;                // wip knob (TL_SXF, default 1): the child drops its parent's exec tables (exec/state.tl sx_fresh)
+var vsx_k_fr: [u8; 8] = "TL_SXF=";
+var vsx_k_dec: [u8; 8] = "TL_SXD=";
 
 @total fn vsx_cfg() -> u64 {
     if vsx_cfg_done == 0 {
         vsx_cfg_done = 1;
         vsx_on = imp_env(bufaddr(vsx_k_env), 6, 0);
+        vsx_fresh = imp_env(bufaddr(vsx_k_fr), 7, 1);
+        imp_sx_dec = imp_env(bufaddr(vsx_k_dec), 7, 1);
         if vsx_on > 2 {
             vsx_on = 0;
         }
@@ -755,6 +760,23 @@ fn vsx_rx_same() -> u64 {
 }
 
 
+// The child's kept receipts (node/import.tl imp_kept, imp_kept_logs: its
+// block's are written from their start) dropped from it (MADV_DONTNEED) and
+// asked for huge pages, as exec/state.tl sx_fresh drops its exec tables: its
+// writes fault fresh pages, 2 MiB at a time where the host gives them,
+// instead of copying each page of its parent's last block's.
+fn vsx_kept_fresh() -> u64 {
+    if imp_kept != 0 {
+        imp_sx_madv(imp_kept, IMP_KEPT_REC, 4);
+        imp_sx_madv(imp_kept, IMP_KEPT_REC, 14);
+    }
+    if imp_kept_logs != 0 {
+        imp_sx_madv(imp_kept_logs, IMP_KEPT_CAP, 4);
+        imp_sx_madv(imp_kept_logs, IMP_KEPT_CAP, 14);
+    }
+    return 0;
+}
+
 // The forked child, its store claimed (node/vt_sx_d3.tl): the stream's
 // block executed as it arrives, its result in the ring; exits.
 @grant(decode) fn vsx_child() -> u64 {
@@ -804,6 +826,10 @@ fn vsx_rx_same() -> u64 {
                 fb = fb + 1;
             }
             imp_sx_dg[26] = hd_ftk_hit;
+            sx_fresh = vsx_fresh;
+            if vsx_fresh == 1 {
+                vsx_kept_fresh();
+            }
             e = imp_execute(0);
             imp_sx_on = 0;
             fb = 0;

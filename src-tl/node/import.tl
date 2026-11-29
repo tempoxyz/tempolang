@@ -6334,6 +6334,7 @@ var imp_sx_err: u64;               // imp_sx_grow's import code, 0 none
 var imp_sx_ts: [u8; 16];           // the nap's timespec
 var imp_sx_naps: u64;              // the child: naps waiting for parts
 var imp_sx_t1: u64;                // and when the stream ended (us, imp_now_us)
+var imp_sx_dec: u64;               // wip knob (TL_SXD, default 1; node/vt_sx.tl vsx_cfg): imp_sx_grow decodes what it places
 // diagnostics (wip): the child's split (node/vt_sx.tl sxc=): 0 batches, 1
 // wait us, 2 placement us (with senders), 3 sender us (jobs, recoveries),
 // 4 read ahead us, 5 ftk us, 6 exec us, 7 receipt us, 8 placement faults,
@@ -6347,12 +6348,22 @@ var imp_sx_dg: [u64; 32];
 @insns(17) @span(return, IMP_SX_SZ) fn imp_sx_m() -> u64 { if imp_sx_q == 0 { exit(95); } return imp_sx_q; }
 // The ring, mapped once (before any child forks). Budget: today's static
 // bound, ratchets down (the mmap call's).
-@insns(49)
+@insns(99)
 fn imp_sx_ring() -> u64 {
     if imp_sx_q == 0 {
         imp_sx_q = nd_mmap_shared(IMP_SX_SZ);
+        // huge pages where the host's shmem gives them under advise (the
+        // harness's TL_SHMEM_THP): fork copies no page tables of shared
+        // memory, so every child faulted at its first touch of each ring page
+        // it read (the items, indexes and hints) or wrote (its write set and
+        // receipts); 2 MiB a fault instead
+        imp_sx_madv(imp_sx_q, IMP_SX_SZ, 14);
     }
     return 0;
+}
+// madvise(2) of the ring or a buffer the streamed child drops (node/vt_sx.tl).
+@trusted("madvise(2) advice a (MADV_DONTNEED or MADV_HUGEPAGE) over [p, p + n), the streamed verify's own mappings: the ring (nd_mmap_shared of n bytes) or the kept receipts' (nd_mmap); no memory is read or written here") fn imp_sx_madv(p: u64, n: u64, a: u64) -> u64 {
+    return syscall6(28, p, n, a, 0, 0, 0);
 }
 var imp_sx_txon: u64;              // 1: imp_body takes imp_sx_txroot as the transactions' root (node/vt_sx.tl's adoption: its child's, over the streamed items the block's equal)
 var imp_sx_txroot: [u8; 32];
@@ -6474,6 +6485,24 @@ var imp_sx_txroot: [u8; 32];
     // child: node/vt_sx_d3.tl vsk_grow)
     vsk_grow(t0, k, c);
     pool_list_n(txs, c);
+    // the batch decoded, as the validator's own blocks are (vt_decode), so
+    // hd_ftk_more makes the fast lanes' records of its 0x76 transactions
+    // (their hashes, eight at a time) instead of hd_aa hashing each one
+    // alone as it runs (kept as its bytes, hd_ftk_span skips it); one that
+    // does not decode is kept as its bytes again, and its execution reports
+    // it as before. After the read ahead, which reads what it did before.
+    if imp_sx_dec == 1 {
+        let jd = k;
+        while jd < c && jd < IMP_SX_MAXTX fuel IMP_SX_MAXTX {
+            let td = wadd(t0, jd);
+            if dec_txl(td) != 0 {
+                let od = imp_sx_w(IMP_SX_IDX / 8 + 2 * jd);
+                let md = imp_sx_w(IMP_SX_IDX / 8 + 2 * jd + 1);
+                dec_txl_put(td, mem_sl(q, IMP_SX_SZ, od, md), md);
+            }
+            jd = jd + 1;
+        }
+    }
     let tg3 = imp_now_us();
     hd_ftk_more(k, c, imp_senders_m());
     let tg4 = imp_now_us();

@@ -1031,7 +1031,65 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return 0;
 }
 
+// A forked child's first sx_reset (node/vt_sx.tl vsx_child sets sx_fresh):
+// the tables its parent's last block filled are dropped from this process
+// instead of cleared slot by slot. Clearing wrote one word into each hash
+// slot and head the parent used, so each such page was copied (fork's
+// copy-on-write) only to zero a word, a fault apiece; MADV_DONTNEED makes the
+// whole pages read zero again (the edges of a range not on a page boundary
+// are zeroed here), and MADV_HUGEPAGE lets the child's own block fault them
+// 2 MiB at a time where the host gives anonymous memory huge pages. The
+// entries and their per-account fields need no zero (an entry is written
+// whole where sx_slot or sx_slookup makes it, as the parent reuses them),
+// but their pages are dropped the same way so the child's block faults
+// fresh pages, not copies. The per-account heads (static, below sx_shmax)
+// are still cleared by the loop.
+var sx_fresh: u64;
+@trusted("raw stores: [p, p + n) is one of the tables sx_init or the static arrays below give, whose bytes it zeroes; the whole pages inside it are dropped (MADV_DONTNEED: private anonymous memory, read back as zero) and asked for huge pages") fn sx_drop(p: u64, n: u64) -> u64 {
+    let e = p + n;
+    let a = (p + 4095) / 4096 * 4096;
+    let b = e / 4096 * 4096;
+    if b <= a {
+        a = e;
+        b = e;
+    }
+    let q = p;
+    while q < a fuel 4096 {
+        store8(q, 0);
+        q = q + 1;
+    }
+    q = b;
+    while q < e fuel 4096 {
+        store8(q, 0);
+        q = q + 1;
+    }
+    if b > a {
+        syscall6(28, a, b - a, 4, 0, 0, 0);
+        let ha = (a + 2097151) / 2097152 * 2097152;
+        let hb = b / 2097152 * 2097152;
+        if hb > ha {
+            syscall6(28, ha, hb - ha, 14, 0, 0, 0);
+        }
+    }
+    return 0;
+}
+
+fn sx_drop_all() -> u64 {
+    sx_drop(sx_ahash, 8 * (SX_AMASK + 1));
+    sx_drop(sx_shash, 8 * (SX_SMASK + 1));
+    sx_drop(sx_sto, SX_SE * SX_MAXS);
+    sx_drop(sx_addr, 32 * SX_MAXA);
+    sx_drop(sx_bal, 32 * SX_MAXA);
+    return 0;
+}
+
 @total fn sx_reset() -> u64 {
+    if sx_fresh == 1 {
+        sx_fresh = 0;
+        sx_drop_all();
+        sx_n = 0;
+        sx_sn = 0;
+    }
     let i = 0;
     let n = sx_n;
     while i < n fuel SX_MAXA {
