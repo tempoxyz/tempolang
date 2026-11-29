@@ -16,8 +16,11 @@ cd "$root/src-tl"
 # vec FILE: a vector file, gunzipped when it ends in .gz
 vec() { case $1 in *.gz) gzip -dc "$1" ;; *) cat "$1" ;; esac; }
 # the same vectors on crypto/chacha_jit.tl's generated ChaCha20 and Poly1305
-"$tlc" build0 rt.tl crypto/chacha20poly1305.tl crypto/jit_map.tl crypto/x86_jit.tl crypto/chacha_jit.tl \
-  crypto/drivers/vecfile.tl crypto/drivers/chacha20poly1305.tl crypto/drivers/chacha20poly1305_jit.tl -o "$out/cpj" >/dev/null
+# (each page checked at setup: crypto/jit_bound_cp.tl over jit_bound.tl,
+# which needs keccak.tl's consts)
+"$tlc" build0 rt.tl crypto/keccak.tl crypto/keccak_f.tl crypto/chacha20poly1305.tl crypto/jit_map.tl crypto/x86_jit.tl crypto/chacha_jit.tl \
+  crypto/drivers/vecfile.tl crypto/drivers/chacha20poly1305.tl crypto/drivers/chacha20poly1305_jit.tl \
+  x86dec.tl crypto/jit_bound.tl crypto/jit_bound_cp.tl -o "$out/cpj" >/dev/null
 fail=0
 for b in cpj; do
 for f in "$here/rfc8439.txt" "$here/wycheproof.txt" "$here/frozen/random.txt.gz"; do

@@ -276,13 +276,13 @@ fn cj_py_build() -> u64 {
 
 // 2: both generated; 1: Poly1305 only (no AVX-512).
 fn cp_use_jit() -> u64 {
-    cp_jit_py = cj_py_build();
+    cp_jit_py = jb_build_py();
     cp_jit_cc = 0;
     if xjk_have() != 1 {
         return 1;
     }
     cp_jinit();
-    cp_jit_cc = cj_cc_build();
+    cp_jit_cc = jb_build_cc();
     return 2;
 }
 
