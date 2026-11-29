@@ -293,7 +293,8 @@ const T0_SLOT_MAX = 2305843009213693951;
 
 const RC_SLOTS = 8192;
 const RC_N = 8448;
-const RC_NREG = TZ_RC_NREG;     // tl0c/target_zen4.tl
+// tl0c/target_zen4.tl's TZ_RC_NREG, and r10 in an r10-free function
+const RC_NREG = TZ_RC_NREG + 1;
 var rc_mode: u64;
 var rc_cnt: [u64; RC_N];
 var rc_reg: [u8; RC_N];
@@ -322,6 +323,8 @@ const RC_SEQ = 262144;
 const RC_LP = 16384;
 const RC_CAND = 1024;
 var rc_lr: u64;
+// The function being compiled may keep a local in r10 (t0_rfree).
+var rc_r10ok: u64;
 // The function's parameter count (rc_assign: stack parameters).
 var rc_np: u64;
 var rc_bad: u64;
@@ -1083,7 +1086,7 @@ var t0_ad_r: u64;
         nf = 0;
     }
     let it = 0;
-    while rc_nused < RC_NREG && it < 10 fuel 10 {
+    while rc_nused < TZ_RC_NREG && it < 10 fuel 10 {
         it = it + 1;
         let best = RC_N;
         let bc = TZ_RC_MIN;
@@ -1375,6 +1378,12 @@ var t0_vol: u64;
     }
     if j == 7 && cy_used == 0 {
         return 11;
+    }
+    if j == 7 && rc_r10ok != 0 {
+        return 10;
+    }
+    if j == 8 && cy_used == 0 && rc_r10ok != 0 {
+        return 10;
     }
     return 16;
 }
@@ -8593,9 +8602,11 @@ var t0_dftxt: [u8; 32] = "depth-free \0 of \0, r10 free \0";
     return 0;
 }
 
-fn t0_df_report() -> u64 {
-    t0_ndf = 0;
-    t0_depth_free();
+// t0_rfree per function (t0_dfree first): depth-free with every callee
+// r10-free, so it may keep a local in r10 (saved and restored, as a
+// caller that counts depth decrements r10 after the call). All 0 when the
+// fixed point is not reached.
+fn t0_rfree_calc() -> u64 {
     let n = n_fl;
     if n > SF_FN {
         return 0;
@@ -8638,10 +8649,28 @@ fn t0_df_report() -> u64 {
             i = i + 1;
         }
     }
+    if more != 0 {
+        i = 0;
+        while i < n fuel SF_FN {
+            t0_rfree[i] = 0;
+            i = i + 1;
+        }
+    }
+    return 0;
+}
+
+fn t0_df_report() -> u64 {
+    t0_ndf = 0;
+    t0_depth_free();
+    t0_rfree_calc();
+    let n = n_fl;
+    if n > SF_FN {
+        return 0;
+    }
     let nr = 0;
-    i = 0;
-    while i < n fuel SF_FN {
-        if t0_rfree[i] != 0 && more == 0 {
+    let i = 0;
+    while i < n && i < SF_FN fuel SF_FN {
+        if t0_rfree[i] != 0 {
             nr = wadd(nr, 1);
         }
         i = i + 1;
@@ -9523,6 +9552,12 @@ fn gen_func(i: u64) -> u64 {
         fail_at(1, 0);
     }
     rc_np = fn_np[fs];
+    rc_r10ok = 0;
+    if i < SF_FN && i < n_fl {
+        if t0_rfree[i] != 0 && t0_dfree[i] != 0 {
+            rc_r10ok = 1;
+        }
+    }
     let n1 = rc_t;
     let bad1 = rc_bad;
     // A huge function (rc_assign's loops grow with ranges times loops and
@@ -10017,6 +10052,7 @@ fn gen_program() -> u64 {
     }
     il_scan();
     t0_depth_free();
+    t0_rfree_calc();
     let i = 0;
     while i < n_fl fuel MAX_FN {
         gen_func(i);
