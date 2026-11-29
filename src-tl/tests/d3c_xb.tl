@@ -262,7 +262,7 @@ fn dxb_seed(k: u64) -> u64 {
 
 fn dxb_own(r: u64) -> u64 {
     dxb_seed(wmul(r, 2));
-    if ovl_open(dxb_par()) != IF_OK || bk_state_begin_block(wadd(1000, r), 0) != IF_OK {
+    if ovl_open(dxb_par()) != IfRes.Ok || bk_state_begin_block(wadd(1000, r), 0) != IfRes.Ok {
         exit(77);
     }
     let a0 = d3_stat(3);
@@ -337,13 +337,13 @@ fn dxb_kid(r: u64) -> u64 {
         flush();
         exit(77);
     }
-    if ovl_open(dxb_par()) != IF_OK || bk_state_begin_block(wadd(1000, r), 0) != IF_OK {
+    if ovl_open(dxb_par()) != IfRes.Ok || bk_state_begin_block(wadd(1000, r), 0) != IfRes.Ok {
         exit(77);
     }
     let a0 = d3_stat(3);
     let s0 = d3_stat(4);
     let l0 = r3s_now();
-    if ovl_load(dxb_w(), wn2) != IF_OK {
+    if ovl_load(dxb_w(), wn2) != IfRes.Ok {
         exit(77);
     }
     let l1 = r3s_now();
@@ -388,7 +388,7 @@ fn dxb_run(step: u64) -> u64 {
     }
     bk_state_abort();
     ovl_home();
-    if ovl_open(0) != IF_OK || bk_state_begin_block(900, 0) != IF_OK {
+    if ovl_open(0) != IfRes.Ok || bk_state_begin_block(900, 0) != IfRes.Ok {
         exit(77);
     }
     let i = 0;
@@ -399,18 +399,18 @@ fn dxb_run(step: u64) -> u64 {
     state_sstore(mpt_sl(bufaddr(dxb_tk1), 32, 0, 20), bufaddr(dxb_ck), bufaddr(dxb_v));
     state_root(bufaddr(dxb_root));
     dxb_dig(bufaddr(dxb_dg), 1);
-    if ovl_seal(bufaddr(dxb_dg)) != IF_OK || ovl_commit(bufaddr(dxb_dg)) != IF_OK {
+    if ovl_seal(bufaddr(dxb_dg)) != IfRes.Ok || ovl_commit(bufaddr(dxb_dg)) != IfRes.Ok {
         exit(77);
     }
     if dxb_p != 0 {
         // P: a sealed block of T transactions above the head, not committed
-        if ovl_open(bufaddr(dxb_dg)) != IF_OK || bk_state_begin_block(901, 0) != IF_OK {
+        if ovl_open(bufaddr(dxb_dg)) != IfRes.Ok || bk_state_begin_block(901, 0) != IfRes.Ok {
             exit(77);
         }
         dxb_block(0);
         state_root(bufaddr(dxb_root));
         dxb_dig(bufaddr(dxb_pd), 2);
-        if ovl_seal(bufaddr(dxb_pd)) != IF_OK {
+        if ovl_seal(bufaddr(dxb_pd)) != IfRes.Ok {
             exit(77);
         }
     }
