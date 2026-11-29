@@ -409,6 +409,14 @@ var hd_mc_miss: u64;
     return 0;
 }
 
+// out32 = keccak256 of the n <= 135 bytes at src: one keccak-f[1600]
+// permutation, priced (@cost) for @insns budgets: keccak256 runs through its
+// JIT (a call through a pointer) or the generic sponge (an absorb loop with
+// no static trip bound).
+@cost(9000, "keccak256 of at most 135 bytes, one keccak-f[1600] permutation: 8,794 instructions at 135 bytes, 8,501 at 64 and 8,421 at 32 on the generic path (crypto/keccak_f.tl), 2,858 on the JIT's (instructions:u by perf_event_open around one call, the read's own count subtracted)") @total @span(src, n, out32, 32) @pre(n <= 135) fn hd_kc(src: u64, n: u64, out32: u64) -> u64 {
+    return keccak256(src, n, out32);
+}
+
 // out32 = keccak256(b[0..32] || second half) through the cache half at c:
 // s0..s3 are the entry's second four words, and the second half is
 // pad32(s0) when m is 1 (hd_map), else s0..s3 as they are; it is written to
@@ -442,7 +450,7 @@ var hd_mc_miss: u64;
         store64(b + 48, s2);
         store64(b + 56, s3);
     }
-    keccak256(b, 64, out32);
+    hd_kc(b, 64, out32);
     store64(e, w0);
     store64(e + 8, w1);
     store64(e + 16, w2);
@@ -500,10 +508,10 @@ var hd_snk: [u8; 2097152];
 // copies), and out64[32..64] = keccak256 of those 32 bytes, the slot's
 // hashed key. b: 64 bytes of scratch.
 @span(out64, 64, h32, 32, b, 64) fn hd_seen_pair(out64: u64, h32: u64, b: u64) -> u64 {
-    hd_copy(b, h32, 32);
+    w_copy(b, h32);
     hd_u64_32(b + 32, HD_SEEN);
-    keccak256(b, 64, out64);
-    keccak256(out64, 32, out64 + 32);
+    hd_kc(b, 64, out64);
+    hd_kc(out64, 32, out64 + 32);
     return 0;
 }
 

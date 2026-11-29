@@ -19,6 +19,7 @@ sealed AdmOk = ak_ok(s);
 var ak_rec: [u8; 448];             // RCW_HDR bytes: the private copy of one job's header
 var ak_s: u64;                     // the entry the copy is of (MP_N: none)
 var ak_hf1: u64;                   // the fork + 1 it must have been classified under
+var ak_t: [u8; 32];                // ak_put20's scratch cell
 
 // Word k of the copy (the job's bytes 8k..8k+8).
 @total fn ak_w(k: u64) -> u64 {
@@ -29,7 +30,11 @@ var ak_hf1: u64;                   // the fork + 1 it must have been classified 
 }
 
 // Copies entry s's job (rcw_res, which rcw_state just found done) out of
-// the shared ring into ak_rec, for fork hf.
+// the shared ring into ak_rec, for fork hf: its RCW_HDR bytes as 14 32-byte
+// cells (a job is RCW_SZ = 42 cells, the ring 32-byte aligned).
+// @insns: its static bound when it got one (2026-11-29), a ratchet that
+// only goes down; target 600 (14 cells, 0.15 us at 4 GHz).
+@insns(1084)
 @ensures(result == 0 && ak_s <= MP_N)
 @modifies(ak_s, ak_hf1, ak_rec)
 @total fn ak_take(s: u64, hf: u64) -> u64 {
@@ -37,7 +42,12 @@ var ak_hf1: u64;                   // the fork + 1 it must have been classified 
     if rcw_res == 0 || s >= MP_N {
         return 0;
     }
-    mem_copy(bufaddr(ak_rec), rcw_res, RCW_HDR);
+    let b = bufaddr(ak_rec);
+    let k = 0;
+    while k < 14 fuel 14 {
+        w_copy(wadd(b, 32 * k), wadd(rcw_res, 32 * k));
+        k = k + 1;
+    }
     ak_s = s;
     ak_hf1 = wadd(hf, 1);
     return 0;
@@ -66,8 +76,26 @@ var ak_hf1: u64;                   // the fork + 1 it must have been classified 
     return ak_w(14) == mem_ld64(h, 4, 2) && ak_w(15) == mem_ld64(h, 4, 3);
 }
 
+// The 20 bytes at s into the first 20 of the 32-byte cell at d (one of
+// propose.tl's MP_N * 32-byte blocks), its last 12 kept: the cell is read
+// and written whole (w_copy) through ak_t.
+@span(s, 20) fn ak_put20(d: u64, s: u64) -> u64 {
+    let t = bufaddr(ak_t);
+    w_copy(t, d);
+    store64(t, load64(s));
+    store64(t + 8, load64(s + 8));
+    store64(t + 12, load64(s + 12));
+    return w_copy(d, t);
+}
+
 // pr_classify's fields of entry a from its worker's classification (the
 // copy's words at the job offsets rcw_cls wrote): entry a is MP_OK, 1.
+// Fixed-size copies only (ak_put20, w_copy), so its cost has a bound; the
+// sender cache's copy of the sender is pr_classify's (sc_put, after it).
+// @insns: its static bound when it got one (2026-11-29), a ratchet that
+// only goes down; target 400 (0.1 us of the serial chain's 8 us a
+// transaction at 4 GHz).
+@insns(1796)
 @ensures(result <= 1)
 @total fn ak_fill(a: AdmOk) -> u64 {
     if a >= MP_N {
@@ -75,8 +103,7 @@ var ak_hf1: u64;                   // the fork + 1 it must have been classified 
     }
     let r = bufaddr(ak_rec);
     let o = a * 32;
-    mem_copy(wadd(pr_from, o), wadd(r, 32), 20);
-    sc_put(mp_hash_of(a), wadd(r, 32), 0, 0, wadd(r, 64));
+    ak_put20(wadd(pr_from, o), mem_sl(r, RCW_HDR, 32, 20));
     pr_g[a] = ak_w(17);
     pr_mf[a] = ak_w(18);
     pr_bfc[a] = 0;
@@ -91,28 +118,29 @@ var ak_hf1: u64;                   // the fork + 1 it must have been classified 
     pr_gapc[a] = 0;
     pr_feec[a] = 0;
     pr_timec[a] = 0;
-    mem_copy(wadd(pr_payer, o), wadd(r, 32), 20);
+    ak_put20(wadd(pr_payer, o), mem_sl(r, RCW_HDR, 32, 20));
     if ak_w(RCW_A_ON / 8) == 1 {
         pr_va[a] = ak_w(RCW_A_VA / 8);
         pr_vb[a] = ak_w(RCW_A_VB / 8);
-        mem_copy(wadd(pr_payer, o), wadd(r, RCW_A_PAY), 20);
+        ak_put20(wadd(pr_payer, o), mem_sl(r, RCW_HDR, RCW_A_PAY, 20));
         // the replay hash or the nonce key: each read only under its check
-        mem_copy(wadd(pr_xh, o), wadd(r, RCW_A_H), 32);
-        mem_copy(wadd(pr_nkey, o), wadd(r, RCW_A_H), 32);
+        w_copy(wadd(pr_xh, o), wadd(r, RCW_A_H));
+        w_copy(wadd(pr_nkey, o), wadd(r, RCW_A_H));
         // an expiring one's seen slot and hashed key (rcw_cls's hd_seen_pair),
         // kept with the replay hash and the mempool hash they are for (pr_seen
         // uses them only while both still match the entry's)
         if pr_nchk[a] == PR_N_EXP && pr_xs != 0 {
             let x = wadd(pr_xs, a * 128);
-            mem_copy(x, wadd(r, RCW_A_XS), 64);
-            mem_copy(wadd(x, 64), wadd(r, RCW_A_H), 32);
-            mem_copy(wadd(x, 96), mp_hash_of(a), 32);
+            w_copy(x, wadd(r, RCW_A_XS));
+            w_copy(wadd(x, 32), wadd(r, RCW_A_XS + 32));
+            w_copy(wadd(x, 64), wadd(r, RCW_A_H));
+            w_copy(wadd(x, 96), mp_hash_of(a));
         }
         prl_take(a, r);              // its fee payer's balance slot: node/pr_lane.tl
     }
     pr_fk[a] = ak_w(22);
-    mem_copy(wadd(pr_ftok, o), wadd(r, 184), 20);
-    mem_copy(wadd(pr_maxw, o), wadd(r, 216), 32);
+    ak_put20(wadd(pr_ftok, o), mem_sl(r, RCW_HDR, 184, 20));
+    w_copy(wadd(pr_maxw, o), wadd(r, 216));
     rcw_jp[a] = 0;
     vt_n_rcw_hit = wadd(vt_n_rcw_hit, 1);
     vt_n_rcw_cls = wadd(vt_n_rcw_cls, 1);
@@ -123,6 +151,9 @@ var ak_hf1: u64;                   // the fork + 1 it must have been classified 
 // Entry s from its worker's job (rcw_state(s) 1, rcw_res the job) under
 // fork hf: 1 taken (pr_classify then links it), 0 when the copy does not
 // check (pr_classify classifies it itself).
+// @insns: its static bound when it got one (2026-11-29), a ratchet that
+// only goes down; target 1,000 (0.25 us at 4 GHz).
+@insns(3078)
 @ensures(result <= 1)
 @total fn ak_admit(s: u64, hf: u64) -> u64 {
     ak_take(s, hf);

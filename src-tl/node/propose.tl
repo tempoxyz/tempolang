@@ -836,6 +836,7 @@ fn pr_key_class(t: u64, s: u64, ot: u64) -> u64 {
     }
     pr_unlink(s);
     if rcw_state(s) == 1 && ak_admit(s, hf) == 1 {
+        sc_put(mp_hash_of(s), wadd(pr_from, s * 32), 0, 0, wadd(pr_kid, s * 32));   // its sender cached (ak_fill copies no more)
         return rcw_take_cls(s, hf);
     }
     // inside a one-transaction block (pr_block), as before 45b7866f: decoded alone
@@ -2078,32 +2079,52 @@ fn rcw_worker(w: u64, armed: PdArmed) -> u64 {
 // srq_flush), or tx_sbn. Its own copies of slot 0's pr_* entries are the
 // scratch.
 var rcw_qpos: u64;                 // srq_n before the job's recovery (rcw_worker)
+// rcw_cls's work on a job's transaction that has no static bound (the RLP
+// encoder's recursion, keccak's JIT, copies of variable length), each
+// priced (@cost) for a job's at most RCW_PAY = 896 bytes: the largest
+// instructions:u (perf_event_open around one call, keccak on its generic
+// path) over 22 transactions of 178 to 896 bytes, plus 10%, rounded up to a
+// thousand. They are a txgen transfer, an EIP-1559 one, and 0x76 and
+// EIP-1559 ones filled to 896 bytes with empty calls (the densest encoding,
+// four 1-byte items a call), TIP-20 calls, calldata, access lists, or key
+// authorizations with token limits or call scopes, on expiring and 2D
+// nonces, with and without a fee token.
+@cost(263000, "re-encodes a job's transaction (at most RCW_PAY = 896 bytes) and compares: measured at most 239,014 instructions (895 bytes, 198 empty calls), 9,058 for a 254-byte txgen transfer") @grant(decode) @span(j, RCW_SZ) fn rcw_canon(t: u64, j: u64, len: u64) -> u64 {
+    enc_init(); enc_tx_2718(t);
+    if wp != len || len > RCW_PAY { return 0; }
+    return mem_eq(enc_at(0, len), j + RCW_HDR, len);
+}
+@cost(314000, "pr_cls_nonce of a job's transaction (at most RCW_PAY = 896 bytes): an expiring nonce's signing payload re-encoded and keccak-hashed with the sender (up to seven permutations, 58,175 instructions on the generic path): measured at most 285,389 (894 bytes, 188 empty calls), 25,602 for a 254-byte txgen transfer") @span(j, RCW_SZ) fn rcw_nonce(t: u64, j: u64, hf: u64) -> u64 { return pr_cls_nonce(t, 0, hf, j + 32, j + 96); }
+@cost(11000, "pr_fee_class of a job's transaction (at most RCW_PAY = 896 bytes) with no fee payer signature (rcw_cls refuses those, so it recovers nothing): measured at most 9,348 instructions (hd_calls_of over 198 empty calls), 877 for a 254-byte txgen transfer") fn rcw_fee(t: u64, hf: u64) -> u64 { return pr_fee_class(t, 0, hf); }
+@cost(152000, "imp_is_payment of a job's transaction (at most RCW_PAY = 896 bytes): measured at most 137,398 instructions (a key authorization of 86 call-scope selector rules re-encoded for its KEY_AUTH_MAX_RLP check), 388 for a 254-byte txgen transfer") fn rcw_paym(t: u64, hf: u64) -> u64 { return imp_is_payment(t, hf); }
+// @insns: its static bound when it got one (2026-11-29), a ratchet that
+// only goes down, almost all of it the @cost assumptions above. Measured
+// 34,283 instructions for a 254-byte txgen transfer with keccak's JIT,
+// 62,475 without, at most 548,991 over the transactions above; target
+// 16,000 (4 us on a worker at 4 GHz).
+@insns(768845)
 @ensures(result == 0)
 @grant(decode) @span(j, RCW_SZ) fn rcw_cls(t: u64, j: u64, len: u64) -> u64 {
     let hf1 = load64(rcw_ctl());
     let aa = TxType(pool_o(t)) == TxType.Tempo;
     if hf1 == 0 || (aa && (load8(j + 56) != 0 || srq_n > rcw_qpos || tx_sbn(t) == 1 || pool_p(fld(pool_v(t), T_FEE_PAYER)) != 0)) { return 0; }
     let hf = hf1 - 1;
-    enc_init(); enc_tx_2718(t);
-    if wp != len || len > RCW_PAY || mem_eq(enc_at(0, len), j + RCW_HDR, len) == 0 || imp_is_system(t) == 1 { return 0; }
+    if rcw_canon(t, j, len) == 0 || imp_is_system(t) == 1 { return 0; }
     pr_g[0] = imp_tx_gaslim(t);
-    mem_copy(pr_from, j + 32, 20);
-    pr_cls_nonce(t, 0, hf, j + 32, j + 96);
-    if pr_fee_class(t, 0, hf) != 1 { return 0; }
-    store64(j + 160, pr_non[0]);
-    store64(j + 168, pr_nchk[0]);
-    store64(j + 136, pr_g[0]);
-    store64(j + 144, pr_tx_maxfee(t));
-    store64(j + 152, imp_is_payment(t, hf));
-    store64(j + 176, pr_fk[0]);
-    mem_copy(j + 184, pr_ftok, 20);
-    mem_copy(j + 216, pr_maxw, 32);
+    w_copy(pr_from, j + 32);         // 32-byte cells: slot 0's padding is the worker's scratch
+    rcw_nonce(t, j, hf);
+    if rcw_fee(t, hf) != 1 { return 0; }
+    store64(j + 160, pr_non[0]); store64(j + 168, pr_nchk[0]);
+    store64(j + 136, pr_g[0]); store64(j + 144, pr_tx_maxfee(t));
+    store64(j + 152, rcw_paym(t, hf)); store64(j + 176, pr_fk[0]);
+    w_copy(j + 184, pr_ftok);        // its bytes 204..216 are read by nobody
+    w_copy(j + 216, pr_maxw);
     if aa {
         store64(j + RCW_A_VA, pr_va[0]); store64(j + RCW_A_VB, pr_vb[0]);
-        mem_copy(j + RCW_A_PAY, pr_payer, 20);
+        w_copy(j + RCW_A_PAY, pr_payer);   // its last 12 bytes: RCW_A_H's, written next
         let hs = pr_nkey;            // a 2D nonce's key, or an expiring one's replay hash
         if pr_nchk[0] == PR_N_EXP { hs = pr_xh; hd_seen_pair(j + RCW_A_XS, pr_xh_at(0), mem_sl(pr_xbufm(), PR_XBUF, 0, 64)); }
-        mem_copy(j + RCW_A_H, hs, 32);
+        w_copy(j + RCW_A_H, hs);
         store64(j + RCW_A_ON, 1); prl_job(j);   // node/pr_lane.tl
     }
     store64(j + RCW_C_HF, hf1);

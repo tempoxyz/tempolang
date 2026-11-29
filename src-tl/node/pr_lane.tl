@@ -53,8 +53,13 @@ var vt_n_prl_late: u64;            // jobs classified after their batch's recove
 var prl_k: [u8; 16] = "TL_LOOSE_KEY=";
 var prl_kon: u64;                  // 0 not read, 1 the walk (TL_LOOSE_KEY=0), 2 no walk
 
+// Static instruction budgets (@insns): each function's bound when it got
+// one (2026-11-29), a ratchet that only goes down, its target beside it.
+
 // propose.tl pr_lmin's: 1 when lane l's heap key is its first live entry's
-// arrival with no walk (the loose lane; see 1 above), else 0.
+// arrival with no walk (the loose lane; see 1 above), else 0. No @insns:
+// its first call reads the environment (mp_env_flag), every later one is a
+// compare.
 fn prl_short(l: u64) -> u64 {
     if l != PR_LOOSE {
         return 0;
@@ -67,6 +72,7 @@ fn prl_short(l: u64) -> u64 {
 
 // pr_lmin's walk of lane l from its first live entry p found the earliest
 // arrival m: the loose lane's must be p's own (TL_LOOSE_KEY=0, the check).
+@insns(37)
 @total fn prl_walked(l: u64, p: u64, m: u64) -> u64 {
     if l == PR_LOOSE && m != pr_seq(p) {
         rt_fatal(98);
@@ -76,29 +82,54 @@ fn prl_short(l: u64) -> u64 {
 
 // Worker (node/propose.tl rcw_cls, a 0x76 job j it classified): the slot of
 // its fee payer's (RCW_A_PAY) balance in a TIP-20, as hd_map derives it
-// (keccak256(pad32(payer) || pad32(HD_T20_BALANCES))), at PRL_J.
+// (keccak256(pad32(payer) || pad32(HD_T20_BALANCES))), at PRL_J. Target:
+// the keccak alone.
+@insns(9172)
 @span(j, RCW_SZ) fn prl_job(j: u64) -> u64 {
     let b = bufaddr(prl_b);
     hd_mkey(b, mem_sl(j, RCW_SZ, RCW_A_PAY, 20), 20);
     hd_u64_32(mem_sl(b, 64, 32, 32), HD_T20_BALANCES);
-    keccak256(b, 64, mem_sl(j, RCW_SZ, PRL_J, 32));
+    hd_kc(b, 64, mem_sl(j, RCW_SZ, PRL_J, 32));
     return 0;
+}
+
+// The 32 (prl_cp32) or 20 (prl_cp20) bytes at s to d: fixed-size copies
+// (hd_copy's loop is bounded only by its n <= 16 MiB).
+@total @span(d, 32, s, 32) fn prl_cp32(d: u64, s: u64) -> u64 {
+    store64(d, load64(s));
+    store64(d + 8, load64(s + 8));
+    store64(d + 16, load64(s + 16));
+    store64(d + 24, load64(s + 24));
+    return 0;
+}
+@total @span(d, 20, s, 20) fn prl_cp20(d: u64, s: u64) -> u64 {
+    store64(d, load64(s));
+    store64(d + 8, load64(s + 8));
+    store64(d + 12, load64(s + 12));
+    return 0;
+}
+// 1 when the 20 bytes at a and b are equal (hd_eqs' loop has no bound).
+@total @span(a, 20, b, 20) fn prl_eq20(a: u64, b: u64) -> u64 {
+    return ((load64(a) ^ load64(b)) | (load64(a + 8) ^ load64(b + 8)) | (load64(a + 12) ^ load64(b + 12))) == 0;
 }
 
 // node/admok.tl ak_fill's, for a 0x76 job: entry a's record from the job's
 // private copy r (ak_rec), its slot and the payer prl_job derived it from.
+// Target 60.
+@insns(290)
 @span(r, RCW_HDR) fn prl_take(a: u64, r: u64) -> u64 {
     if a >= MP_N {
         return 0;
     }
     let e = mem_sl(bufaddr(prl_tab), PRL_TAB, a * PRL_W, PRL_W);
-    hd_copy(e, mem_sl(r, RCW_HDR, PRL_J, 32), 32);
-    hd_copy(mem_sl(e, PRL_W, 32, 20), mem_sl(r, RCW_HDR, RCW_A_PAY, 20), 20);
+    prl_cp32(mem_sl(e, PRL_W, 0, 32), mem_sl(r, RCW_HDR, PRL_J, 32));
+    prl_cp20(mem_sl(e, PRL_W, 32, 20), mem_sl(r, RCW_HDR, RCW_A_PAY, 20));
     mem_st8(e, PRL_W, 52, 1);
     return 0;
 }
 
 // pr_fee_ok's: entry s is the one its pr_covers calls are about.
+@insns(14)
 @total fn prl_for(s: u64) -> u64 {
     prl_s = s;
     return 0;
@@ -106,26 +137,32 @@ fn prl_short(l: u64) -> u64 {
 
 // pr_covers': out32 = holder20's balance slot in a TIP-20 (hd_map(out32,
 // holder20, 20, HD_T20_BALANCES)), from the record of entry prl_s when it
-// is set and of holder20, with hd_map's scratch left as hd_map leaves it.
+// is set and of holder20, with hd_map's scratch left as hd_map leaves it;
+// else through hd_map's memo, as hd_map does for a 20-byte key. Target 100
+// (a record's hit).
+@insns(9605)
 @span(out32, 32, holder20, 20) fn prl_slot(out32: u64, holder20: u64) -> u64 {
     let s = prl_s;
     if s < MP_N {
         let e = mem_sl(bufaddr(prl_tab), PRL_TAB, s * PRL_W, PRL_W);
-        if mem_ld8(e, PRL_W, 52) == 1 && hd_eqs(mem_sl(e, PRL_W, 32, 20), holder20, 20) == 1 {
+        if mem_ld8(e, PRL_W, 52) == 1 && prl_eq20(mem_sl(e, PRL_W, 32, 20), holder20) == 1 {
             hd_mkey(hd_bp(), holder20, 20);
-            hd_copy(out32, mem_sl(e, PRL_W, 0, 32), 32);
+            prl_cp32(out32, mem_sl(e, PRL_W, 0, 32));
             vt_n_prl_bal = wadd(vt_n_prl_bal, 1);
             return 0;
         }
     }
-    return hd_map(out32, holder20, 20, HD_T20_BALANCES);
+    let b = hd_bp();
+    hd_mkey(b, holder20, 20);
+    return hd_mc_get(out32, b, hd_mcp(), 1, HD_T20_BALANCES, 0, 0, 0);
 }
 
 // Worker (node/propose.tl rcw_worker), after its batch's srq_flush wrote
 // job j's sender and result: a 0x76 job that recovered, not through a
 // keychain (rcw_cls classifies none of those) and left unclassified (its
 // fork word 0) is classified now (see 3 above): 1 when rcw_worker is to
-// run it again (rcw_one, the sender as the job's), else 0.
+// run it again (rcw_one, the sender as the job's), else 0. Target 40.
+@insns(50)
 @span(j, RCW_SZ) fn prl_late(j: u64) -> u64 {
     if load64(j + 24) != IF_OK || load64(j + RCW_C_HF) != 0 {
         return 0;
