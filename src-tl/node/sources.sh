@@ -163,7 +163,7 @@ if [ "${STATE_FILES:-}" = disk2 ]; then echo "sources.sh: STATE_FILES=disk2 is r
 if [ "${STATE_FILES:-}" = disk3 ]; then
   SF_DISK=3
   SD3=$(mktemp -d)
-  if [ "${D3_XE:-}" = 1 ]; then D3XE="$S/xe/xe_sys.tl $S/xe/xe_mem.tl $S/xe/xe_ring.tl $S/xe/xe_st.tl $S/node/state_disk3_xe.tl"; else D3XE=$S/node/state_disk3_xestub.tl; fi
+  if [ "${D3_XE:-}" = 1 ]; then D3XE="$S/xe/xe_sys.tl $S/xe/xe_mem.tl $S/xe/xe_ring.tl $S/xe/xe_st.tl $S/node/state_disk3_dix.tl $S/node/state_disk3_xe.tl"; else D3XE=$S/node/state_disk3_xestub.tl; fi
   if [ -f "$X/node_adapter.tl" ] && grep -q '^var na_full_state' "$X/node_adapter.tl"; then
     echo 'fn sf_exec_full() -> u64 { na_full_state = 1; return 0; }' > "$SD3/sf_exec.tl"
   else

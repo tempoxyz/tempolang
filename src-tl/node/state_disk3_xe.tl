@@ -63,7 +63,9 @@ var d3e_ready: u64;
 // pending blocks (L)
 var d3e_st: [u64; 1040];
 var d3e_par: [u64; 1040];          // D3E_NONE: the committed head
-var d3e_dig: [u8; 33280];
+// pending blocks by digest: node/state_disk3_dix.tl (d3d_*), O(1) both ways
+var d3e_fs: [u64; 1040];           // free pending slots (a stack)
+var d3e_fsn: u64;
 var d3e_off: [u64; 1040];
 var d3e_n: [u64; 1040];
 var d3e_num: [u64; 1040];
@@ -143,8 +145,15 @@ fn d3_xe_attach() -> u64 {
     let i = 0;
     while i < D3E_OV fuel D3E_OV {
         d3e_par[i] = D3E_NONE;
+        d3e_st[i] = 0;
+        // popped lowest first
+        d3e_fs[i] = D3E_OV - 1 - i;
         i = i + 1;
     }
+    d3e_fsn = D3E_OV;
+    // the digest index's seed: this process's own, so no block's digest
+    // picks its cell
+    d3d_init(xo_now() ^ wmul(xo_getpid(), 0x9E3779B97F4A7C15), 0, 0);
     return 0;
 }
 
@@ -781,12 +790,12 @@ fn xc_undo(o: XsOwn, off: u64, n: u64) -> u64 {
     return IF_OK;
 }
 
-// Range x's parent's digest (a pending block), or the committed head's.
-@span(return, 32) fn d3e_tipof(x: u64) -> u64 {
+// Range x's parent: a pending block, or D3E_NONE - 1 the committed head.
+fn d3e_tipof(x: u64) -> u64 {
     if x < D3E_OV && d3e_par[x] < D3E_OV {
-        return d3e_digp(d3e_par[x]);
+        return d3e_par[x];
     }
-    return mpt_sl(bufaddr(d3e_head), 32, 0, 32);
+    return D3E_NONE - 1;
 }
 
 // L, on a fork switch that undid a destroy of account kid outside xc_undo:
@@ -796,14 +805,14 @@ fn xc_undo(o: XsOwn, off: u64, n: u64) -> u64 {
 // it the path wrote after its last destroy, oldest first.
 @span(bal, 32, ch, 32, cc, 32, tip32, 32) fn d3_r3_rebuild(kid: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64, tip32: u64) -> u64 {
     d3e_owner(21);
-    return d3e_rebuild(kid, exists, nonce, bal, ch, cc, tip32);
+    return d3e_rebuild(kid, exists, nonce, bal, ch, cc, d3e_find(tip32));
 }
 
-@span(bal, 32, ch, 32, cc, 32, tip32, 32) fn d3e_rebuild(kid: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64, tip32: u64) -> u64 {
+// d3_r3_rebuild at t: a pending block, or D3E_NONE - 1 the committed head.
+@span(bal, 32, ch, 32, cc, 32) fn d3e_rebuild(kid: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64, t: u64) -> u64 {
     if d3e_isacct(kid) != 1 {
         return d3e_bad(21);
     }
-    let t = d3e_find(tip32);
     if t == D3E_NONE {
         return d3e_bad(21);
     }
@@ -961,27 +970,41 @@ fn d3e_xalloc(n: u64) -> u64 {
 
 // --- pending blocks (L) --------------------------------------------------------------------
 
-@span(return, 32) fn d3e_digp(x: u64) -> u64 {
-    if x >= D3E_OV {
-        exit(D3E_E);
-    }
-    return mpt_sl(bufaddr(d3e_dig), 33280, x * 32, 32);
-}
-
 // The pending block of digest d32: D3E_NONE - 1 the committed head's,
-// D3E_NONE none.
+// D3E_NONE none (node/state_disk3_dix.tl's index: O(1)).
 @span(d32, 32) fn d3e_find(d32: u64) -> u64 {
-    if v3t_eq32(bufaddr(d3e_head), 32, 0, d32, 32, 0) == 1 {
+    if d3e_ishead(d32) == 1 {
         return D3E_NONE - 1;
     }
-    let x = 0;
-    while x < D3E_OV fuel D3E_OV {
-        if d3e_st[x] == 1 && v3t_eq32(d3e_digp(x), 32, 0, d32, 32, 0) == 1 {
-            return x;
-        }
-        x = x + 1;
+    let x = d3d_find(d32);
+    if x >= D3E_OV {
+        return D3E_NONE;
     }
-    return D3E_NONE;
+    return x;
+}
+
+// 1 when d32 is the committed head's digest.
+@span(d32, 32) fn d3e_ishead(d32: u64) -> u64 {
+    let h = bufaddr(d3e_head);
+    if (load64(h) ^ load64(d32)) | (load64(h + 8) ^ load64(d32 + 8)) | (load64(h + 16) ^ load64(d32 + 16)) | (load64(h + 24) ^ load64(d32 + 24)) == 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// Pending slot x freed: out of the digest index, onto the free stack.
+fn d3e_free(x: u64) -> u64 {
+    if x >= D3E_OV || d3e_st[x] != 1 {
+        return 0;
+    }
+    if d3d_del(x) != 0 || d3e_fsn >= D3E_OV {
+        return d3e_bad(15);
+    }
+    d3e_st[x] = 0;
+    d3e_par[x] = D3E_NONE;
+    d3e_fs[d3e_fsn] = x;
+    d3e_fsn = wadd(d3e_fsn, 1);
+    return 0;
 }
 
 // The committed head's digest and number (L, once the store is open).
@@ -995,12 +1018,13 @@ fn d3e_xalloc(n: u64) -> u64 {
 // Block d32 on parent32 (a pending block or the committed head), its range
 // [off, off + n) of xe's ring, rooted by the last d3_xe_close (its number
 // and close): bookkeeping only, no probe and no copy.
-// Budget: today's static bound (d3e_find scans the pending slots);
-// target ~300 with an index by digest (est.).
-@insns(189602)
+// Budget: today's static bound (the parent's lookup in the digest index,
+// a free slot popped and one put, which refuses a digest already pending;
+// it ratchets down).
+@insns(1178)
 @span(d32, 32, parent32, 32) fn d3_block_ws(d32: u64, parent32: u64, off: u64, n: u64) -> u64 {
     d3e_owner_x(9);
-    if n > xs_wcap || d3e_lok != 1 || d3e_find(d32) != D3E_NONE {
+    if n > xs_wcap || d3e_lok != 1 || d3e_ishead(d32) == 1 {
         return d3e_bad(9);
     }
     let p = d3e_find(parent32);
@@ -1014,23 +1038,31 @@ fn d3e_xalloc(n: u64) -> u64 {
     if d3e_rbn[bn % D3E_RR] != wadd(bn, 1) {
         return d3e_bad(10);
     }
-    let x = 0;
-    while x < D3E_OV fuel D3E_OV {
-        if d3e_st[x] == 0 {
-            d3e_st[x] = 1;
-            d3e_par[x] = p;
-            v3t_cp32(d3e_digp(x), 32, 0, d32, 32, 0);
-            d3e_off[x] = off;
-            d3e_n[x] = n;
-            d3e_num[x] = d3e_lnum;
-            d3e_bn[x] = bn;
-            d3e_lok = 0;
-            d3e_n_ws = wadd(d3e_n_ws, 1);
-            return 0;
-        }
-        x = x + 1;
+    if d3e_fsn == 0 || d3e_fsn > D3E_OV {
+        return d3e_bad(11);
     }
-    return d3e_bad(11);
+    let x = d3e_fs[d3e_fsn - 1];
+    if x >= D3E_OV || d3e_st[x] != 0 {
+        return d3e_bad(11);
+    }
+    let pr = d3d_put(x, d32);
+    if pr == 2 {
+        // a block of that digest is pending
+        return d3e_bad(9);
+    }
+    if pr != 0 {
+        return d3e_bad(11);
+    }
+    d3e_fsn = wsub(d3e_fsn, 1);
+    d3e_st[x] = 1;
+    d3e_par[x] = p;
+    d3e_off[x] = off;
+    d3e_n[x] = n;
+    d3e_num[x] = d3e_lnum;
+    d3e_bn[x] = bn;
+    d3e_lok = 0;
+    d3e_n_ws = wadd(d3e_n_ws, 1);
+    return 0;
 }
 
 // Block d32's range into out (first entry @0, count @8): 0, or 1 when no
@@ -1062,8 +1094,7 @@ fn d3e_free_marked() -> u64 {
     let i = 0;
     while i < D3E_OV fuel D3E_OV {
         if d3e_mk[i] == 1 {
-            d3e_st[i] = 0;
-            d3e_par[i] = D3E_NONE;
+            d3e_free(i);
             d3e_mk[i] = 0;
         }
         i = i + 1;
@@ -1161,10 +1192,9 @@ fn d3e_wipes(o: V3Own, off: u64, n: u64) -> u64 {
         }
         i = i + 1;
     }
-    d3e_st[x] = 0;
-    d3e_par[x] = D3E_NONE;
-    v3t_cp32(bufaddr(d3e_head), 32, 0, d32, 32, 0);
     d3e_hnum = d3e_num[x];
+    d3e_free(x);
+    v3t_cp32(bufaddr(d3e_head), 32, 0, d32, 32, 0);
     d3e_n_commit = wadd(d3e_n_commit, 1);
     if wipes != 0 {
         // a destroy changes slots the table never read: the view at the
