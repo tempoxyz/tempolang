@@ -121,7 +121,8 @@
 // and a result code whose meaning (what the call did) the caller misreads.
 
 const ES_STK = 65536;      // the @modifies call-graph walk's stack (SF_FN)
-const ES_CG = 32;          // old(g) terms of one callee, saved before a call
+const ES_CG = 32;
+const ES_RO_HOPS = 64;      // nested wsub / wadd calls es_ro_at looks through          // old(g) terms of one callee, saved before a call
 const ES_NC = 16;          // @ensures clauses of one function
 const ES_PA = 16;          // a call's arguments a clause may read
 const ES_PN = 8;           // open when-clauses (es_let), reused round robin
@@ -1020,12 +1021,32 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
 // (its value becomes 0 or 1, es_ro_cmp), or inside the innermost call
 // around it an argument that only reads: load64's or load8's address, or a
 // @span parameter a callee with @modifies leaves out of its list.
-@total fn es_ro_at(bs: u64, t: u64) -> u64 {
+@total fn es_ro_at(bs: u64, t0: u64) -> u64 {
+    let t = t0;
+    let hop = 0;
+    while hop < ES_RO_HOPS fuel ES_RO_HOPS {
+        hop = hop + 1;
+        let w = es_ro_at1(bs, t);
+        if w < MAX_TOK {
+            // the mention is an argument of wsub or wadd at w: the call's
+            // value is read-only where the call itself is
+            t = w;
+        } else {
+            return w == MAX_TOK + 1;
+        }
+    }
+    return 0;
+}
+
+// es_ro_at for one call level: MAX_TOK + 1 when the mention at t only
+// reads, MAX_TOK when it may not, or the name token of a wsub or wadd call
+// it is an argument of (es_ro_at then asks about that call's value).
+@total fn es_ro_at1(bs: u64, t: u64) -> u64 {
     if t >= MAX_TOK {
         fail_at(1, 0);
     }
     if es_ro_cmp(bs, t) {
-        return 1;
+        return MAX_TOK + 1;
     }
     let u = t;
     let d = 0;
@@ -1040,20 +1061,27 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
             d = d + 1;
         } else if sf_isp(u, P_LS) {
             if d == 0 {
-                return 0;
+                return MAX_TOK;
             }
             d = d - 1;
         } else if sf_isp(u, P_LP) {
             if d > 0 {
                 d = d - 1;
             } else if u > 0 && tok_kind[u - 1] == TK_IDENT {
-                return es_ro_arg(sf_ts(u - 1), u, t);
+                let c = sf_ts(u - 1);
+                if c == S_WSUB || c == S_WADD {
+                    return u - 1;
+                }
+                if es_ro_arg(c, u, t) {
+                    return MAX_TOK + 1;
+                }
+                return MAX_TOK;
             }
         } else if d == 0 && (sf_isp(u, P_SEMI) || sf_isp(u, P_LB) || sf_isp(u, P_RB)) {
-            return 0;
+            return MAX_TOK;
         }
     }
-    return 0;
+    return MAX_TOK;
 }
 
 // The operand around t, out to the nearest "(", "[", ",", ";", "{", "}",
@@ -1145,6 +1173,14 @@ var es_msg: [u8; 512] = "@ensures(\0) not proven at this return\0@modifies of \0
     }
     if c == S_LOAD64 || c == S_LOAD8 {
         return k == 0;
+    }
+    // The wide forms (lex.tl S_VCOPY..S_VEQ) read every argument but
+    // vcopy's and vzero's destination (the first).
+    if c == S_VISZERO || c == S_VEQ {
+        return 1;
+    }
+    if c == S_VCOPY || c == S_VZERO {
+        return k != 0;
     }
     if c >= SYM_CAP || !sf_user(c) {
         return 0;
