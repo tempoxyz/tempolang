@@ -724,8 +724,7 @@ fn pr_key_class(t: u64, s: u64, ot: u64) -> u64 {
 // the check, and for an expiring nonce the replay hash at pr_xh (handler.tl
 // hd_aa: from T1B keccak(signing payload || sender snd), before it the tx
 // hash h32), for a 2D one the nonce key at pr_nkey.
-@ensures(result == 0)
-@grant(decode) fn pr_cls_nonce(t: u64, s: u64, hf: u64, snd: u64, h32: u64) -> u64 {
+@ensures(result == 0) @grant(decode) fn pr_cls_nonce(t: u64, s: u64, hf: u64, snd: u64, h32: u64) -> u64 {
     let ty = TxType(po[t]);
     let c = pv[t];
     pr_va[s] = 0;
@@ -771,8 +770,7 @@ fn pr_key_class(t: u64, s: u64, ot: u64) -> u64 {
     return 0;
 }
 
-@ensures(result <= 1 && pr_dqn <= 256)
-@grant(decode) fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
+@ensures(result <= 1 && pr_dqn <= 256) @grant(decode) fn pr_classify(s: u64, ts: u64, view: u64, hf: u64) -> u64 {
     if mp_st[s] == MP_OK && pr_hf[s] == hf + 1 {
         return 1;
     }
@@ -1929,8 +1927,7 @@ fn rcw_worker(w: u64, armed: PdArmed) -> u64 {
 // srq_flush), or tx_sbn. Its own copies of slot 0's pr_* entries are the
 // scratch.
 var rcw_qpos: u64;                 // srq_n before the job's recovery (rcw_worker)
-@ensures(result == 0)
-@grant(decode) fn rcw_cls(t: u64, j: u64, len: u64) -> u64 {
+@ensures(result == 0) @grant(decode) fn rcw_cls(t: u64, j: u64, len: u64) -> u64 {
     let hf1 = load64(rcw_ctl);
     let aa = TxType(po[t]) == TxType.Tempo;
     if hf1 == 0 || (aa && (load8(j + 56) != 0 || srq_n > rcw_qpos || tx_sbn(t) == 1 || pp[fld(pv[t], T_FEE_PAYER)] != 0)) { return 0; }
@@ -1963,8 +1960,7 @@ var rcw_qpos: u64;                 // srq_n before the job's recovery (rcw_worke
 
 // pr_classify of entry s taken from its worker's classification (node/
 // admok.tl ak_admit filled it from its own copy of the job): linked, 1.
-@ensures(result == 1)
-fn rcw_take_cls(s: u64, hf: u64) -> u64 {
+@ensures(result == 1) fn rcw_take_cls(s: u64, hf: u64) -> u64 {
     if pr_lhf == hf + 1 {
         pr_link(s);
     }
