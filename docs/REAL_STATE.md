@@ -1430,6 +1430,61 @@ held at 2,500 MHz was rejected), two runs per arm alternating:
   decides the mix.
 - Rust still stalls (block p99 7.6-8.8 s); disk3's p99 stays near 530 ms.
 
+### m4-metal-large at 630a535a, disk3 M2f (2026-11-29)
+
+Milestone M2f on main 630a535a. Since M2e:
+- CPU cuts in the front workers, the recovery workers and the mempool process;
+- the settle cut;
+- pool compaction;
+- the RPC receipt fix for big blocks (1aff915a);
+- the r3 memory bound (32bd412c).
+
+Bundle 0.1.0-tempolang+630a535aa04d against Rust 1.19.0. Every box is an EPYC 9254 with direct NVMe, the
+`performance` governor and loopback conntrack off, and passed the clock gate (one busy core 4,149-4,150 MHz,
+cores 0-7 4,049-4,064 MHz). 10 GiB ran Rust and disk3 alternating on bench box 37 (50k N=3, then 150k N=3, startup
+last). At 75 GiB one 2 h box does not fit both arms (Rust's import alone took 86 min), so disk3 ran on bench box 42
+and Rust on bench box 38, each N=3: the 75 GiB ratio is across two boxes of the same plan. The 50k rows use
+LOAD_ACCOUNTS=2000 for both arms (no send failures, no funding failures). Medians of N=3, [min-max]:
+
+| Row | Rust tempo cold / warm | **disk3 630a535a cold / warm** | disk3 M2e 1de3d997 cold / warm |
+|---|---|---|---|
+| 10 GiB, 50k | 22,054 [21,814-22,232] / 22,469 | **39,407 [39,367-39,484] / 39,713** (1.79x / 1.77x Rust) | 34,931 / 35,113 |
+| 10 GiB, 150k | 18,247 [18,108-19,074] / 18,923 | **39,774 [38,628-40,315] / 43,402** (2.18x / 2.29x Rust) | 34,588 / 36,296 |
+| 75 GiB, 50k | 21,276 [20,987-21,415] / 21,692 | **37,660 [37,494-37,790] / 36,948** (1.77x / 1.70x Rust) | 34,391 / 34,703 |
+| 75 GiB, 150k | pending (Rust-only box running) | **38,119 [38,117-38,221] / 37,803** | |
+
+| Metric (median) | Rust 10 GiB 50k | disk3 10 GiB 50k | disk3 10 GiB 150k | disk3 75 GiB 50k | disk3 75 GiB 150k |
+|---|---|---|---|---|---|
+| Block p50 / p99, cold | 291 / 476 ms | 259 / 408 ms | 274 / 408 ms | 258 / 459 ms | 278 / 518 ms |
+| Block p50 / p99, warm | 291 / 476 ms | 257 / 408 ms | 271 / 497 ms | 258 / 573 ms | 271 / 1,163 ms |
+| Device read per tx, cold / warm | 523 / 182 B | 14 / 46 B | 35 / 807 B | 59 / 243 B | 300 / 1,335 B |
+| Node CPU per tx (budget.py) | 344 us | **112 us** | 121 us | 118 us | 131 us |
+| Sends refused per phase | 0 | 0 | 0 | 0 | 0 |
+| Load memory peak (cgroup, incl. page cache) | 19.9 GB | 25.8 GB (at MEM_CAP) | 25.8 GB | 25.8 GB | 25.8 GB |
+
+- **disk3 is 1.79x Rust cold at 10 GiB 50k** (+12.8% over M2e, which lost 3-4% to fee-token exhaustion at 1,000
+  senders) and **2.18x at 150k** (+15.0% over M2e), where Rust refuses 0.42-0.57M sends a phase and disk3 none.
+- CPU per transaction falls from 131 to 112 us at 50k (Rust 344 us).
+- 75 GiB holds within 5% of 10 GiB for disk3 at 50k (37,660 against 39,407); at 150k its warm block p99 rises to
+  1.16 s and warm reads to 1.3 KB per transaction.
+- No OOM and no node exit in any of the 21 loads. Import at 10 GiB: Rust 783 s, disk3 77 s; startup to ready
+  0.50 s against 5.18 s (75 GiB disk3: 5.83 s).
+
+**Cold-heavy at 10 GiB (WORKLOAD=cold, 50k offered, N=3 alternating, bench box 43):** disk3 survives every run
+(0 OOM, as since 32bd412c) and now leads Rust cold.
+
+| Metric (median) | Rust tempo | **disk3 630a535a** | disk3 32bd412c |
+|---|---|---|---|
+| Load, cold: tx/s | 5,619 [5,450-5,682] | **6,048 [5,944-7,297]** (1.08x Rust) | 4,530 (0.84x) |
+| Load, warm: tx/s | 8,778 [8,230-9,732] | 7,965 [7,260-7,986] (0.91x Rust) | 5,701 |
+| Block p50 / p99, cold | 271 / 19,680 ms | 364 / 512 ms | |
+| Block p50 / p99, warm | 284 / 9,974 ms | 360 / 12,984 ms | |
+| Device read per tx, cold / warm | 19.5 / 5.4 KB | 5.9 / 2.2 KB | |
+| Node CPU per tx | 533 us | 419 us | |
+
+- disk3 cold is +33% over 32bd412c and its cold block p99 is 0.5 s against Rust's 19.7 s; its warm phase still
+  has multi-second blocks (p99 8-18 s), where the r3 restart stall measured at 32bd412c showed.
+
 ### m4-metal-large at 1de3d997, disk3 M2e (2026-11-28)
 
 Milestone M2e on main 1de3d997. Since M2d:
