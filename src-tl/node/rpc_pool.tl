@@ -3017,3 +3017,70 @@ fn m_txpool_from() -> u64 {
 }
 
 @legacy;
+
+// ---- the front workers' staging (node/rpc_workers.tl rfr_start) ----
+
+// node/rpc.tl rpc_dispatch in a front worker (its state is
+// node/rpc_workers.tl's rfr_ globals; it lives here, beside pl_decode,
+// which checked code cannot call): staging (rfr_ph 1), an
+// eth_sendRawTransaction call's checks as m_send_raw makes them before
+// admission, then its bytes, hash and sender staged in its ring entry at
+// rfr_base + rfr_ns (node/rpc_fw.tl rfr_ent); any other method sends the
+// request to the validator. Answering (2): the staged call's answer from
+// the validator (with rfr_all, every call was staged: no second hex decode).
+@span(m, mn) @pre(mn <= 65536) fn rfr_dispatch(m: u64, mn: u64) -> u64 {
+    if rq_eq(m, mn, rn_sendRaw) == 0 {
+        rfr_main = 1;
+        return rpc_fail(1, 32601, rm_nometh, 24);
+    }
+    if rfr_ph == 2 && rfr_all == 1 {
+        return rfr_reply();
+    }
+    rfr_ci = wadd(rfr_ci, 1);
+    pl_init();
+    if rpc_np < 1 {
+        return flt_no_more();
+    }
+    let pn = rpc_pl[0];
+    if pn > 268435456 || pl_buf == 0 {
+        return rpc_inv();   // never: a request is at most RH_BUF bytes; pl_init maps pl_buf
+    }
+    let n = rq_hex(rq_param(0, pn), pn, pl_buf, PL_BUFCAP);
+    if n == 4294967295 {
+        return rpc_inv();
+    }
+    if n == 0 {
+        return rpc_fail(1, 32602, pm_empty, 24);
+    }
+    if rfr_ph == 1 {
+        if rfr_shed == 1 {
+            let hs = rfr_hdr(rwp_ms);
+            mem_st64(hs, 16, 2, wadd(mem_ld64(hs, 16, 2), 1));
+            return rpc_fail(1, 32003, pm_full, 16);
+        }
+        if rfr_main == 1 || rfr_again == 1 {
+            return 1;
+        }
+        if n > RFR_RAW || rfr_ns == RFR_MAXB {
+            rfr_main = 1;
+            return 1;
+        }
+        if rfr_ns >= rfr_room {
+            rfr_again = 1;
+            return 1;
+        }
+        let i = wadd(rfr_base, rfr_ns);
+        let e = rfr_ent(rwp_ms, i);
+        rfr_ns = rfr_ns + 1;
+        store64(e, n);
+        store64(e + 8, 0);
+        mem_copy(e + RFR_EBYTES, pl_buf, n);
+        keccak256(pl_buf, n, e + 16);
+        // the sender and the admission's stateless part (node/rpc_fw.tl fw_sender)
+        rs_pool_mark();
+        fw_sender(pl_decode(n), i);
+        rs_pool_release();
+        return 0;
+    }
+    return rfr_reply();
+}

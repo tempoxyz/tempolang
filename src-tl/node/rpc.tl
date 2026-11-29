@@ -47,7 +47,7 @@ const RS_F_ROOTS = 2;        // receipts, bloom and state roots matched
 @trusted("node/rpc_pool.tl's rpool_pending_nonce (@legacy, not checked yet): a20 is rpc_a20, 32 bytes") fn rpl_pending_nonce(a20: u64, n: u64) -> u64 { return rpool_pending_nonce(a20, n); }
 @trusted("node/rpc_pool.tl's rpool_prefetch (@legacy, not checked yet): a..e lies in the request rpc_handle was given") fn rpl_prefetch(a: u64, e: u64) -> u64 { return rpool_prefetch(a, e); }
 @trusted("node/rpc_pool.tl's rpc_pool dispatcher (@legacy, not checked yet): m is the request's method, mn <= 65536 bytes") fn rpl_pool(m: u64, mn: u64) -> u64 { return rpc_pool(m, mn); }
-@trusted("node/rpc_workers.tl's rfr_dispatch (@legacy, not checked yet): a validator's front worker; m is the request's method, mn <= 65536 bytes") fn rpl_rfr_dispatch(m: u64, mn: u64) -> u64 { return rfr_dispatch(m, mn); }
+@trusted("node/rpc_pool.tl's rfr_dispatch (@legacy, not checked yet): a validator's front worker; m is the request's method, mn <= 65536 bytes") fn rpl_rfr_dispatch(m: u64, mn: u64) -> u64 { return rfr_dispatch(m, mn); }
 @trusted("node/val_rpc.tl's pl_sink_more in the validator build (@legacy, not checked yet; node/rpc_sink_none.tl's elsewhere): m is the request's method, mn <= 65536 bytes") fn rpl_sink_more(m: u64, mn: u64) -> u64 { return pl_sink_more(m, mn); }
 
 var rs_mem: u64;
@@ -2208,7 +2208,7 @@ var rpc_extra_ret: u64;
     if mn > 65536 {
         return rpc_fail(1, 32601, rm_nometh, 24); // no method name is this long
     }
-    // a validator's front worker (node/rpc_workers.tl rfr_dispatch)
+    // a validator's front worker (node/rpc_pool.tl rfr_dispatch)
     if rfr_ph != 0 { return rpl_rfr_dispatch(m, mn); }
     if rq_eq(m, mn, rn_chainId) == 1 { return rj_qty(imp_chain); }
     if rq_eq(m, mn, rn_blockNumber) == 1 {

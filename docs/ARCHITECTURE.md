@@ -2853,7 +2853,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/rpc.tl` | `rpl_pending_nonce` | node/rpc_pool.tl's rpool_pending_nonce (@legacy, not checked yet): a20 is rpc_a20, 32 bytes |
 | `src-tl/node/rpc.tl` | `rpl_prefetch` | node/rpc_pool.tl's rpool_prefetch (@legacy, not checked yet): a..e lies in the request rpc_handle was given |
 | `src-tl/node/rpc.tl` | `rpl_pool` | node/rpc_pool.tl's rpc_pool dispatcher (@legacy, not checked yet): m is the request's method, mn <= 65536 bytes |
-| `src-tl/node/rpc.tl` | `rpl_rfr_dispatch` | node/rpc_workers.tl's rfr_dispatch (@legacy, not checked yet): a validator's front worker; m is the request's method, mn <= 65536 bytes |
+| `src-tl/node/rpc.tl` | `rpl_rfr_dispatch` | node/rpc_pool.tl's rfr_dispatch (@legacy, not checked yet): a validator's front worker; m is the request's method, mn <= 65536 bytes |
 | `src-tl/node/rpc.tl` | `rpl_sink_more` | node/val_rpc.tl's pl_sink_more in the validator build (@legacy, not checked yet; node/rpc_sink_none.tl's elsewhere): m is the request's method, mn <= 65536 bytes |
 | `src-tl/node/rpc_filter.tl` | `flt_getrandom` | getrandom(2) of 16 bytes into flt_rnd, a 16-byte global |
 | `src-tl/node/rpc_fw.tl` | `fw_rlimit` | getrlimit(2) (op 97) or setrlimit(2) (op 160) of RLIMIT_NOFILE with the 16-byte rlimit buffer fw_rl: the kernel touches no other memory |
@@ -4681,7 +4681,7 @@ registered once, the shared set of the listeners and of the connections the
 validator hands back, its eventfd), reads each ready connection once
 (recvfrom MSG_DONTWAIT), and stages every complete request made only of
 eth_sendRawTransaction calls straight into its ring entries in MAP_SHARED
-memory: hex, hash and decode in node/rpc_workers.tl rfr_dispatch, the
+memory: hex, hash and decode in node/rpc_pool.tl rfr_dispatch, the
 sender queued for the batched recovery (srq_*), which runs once a loop over
 every request staged in it, on the generated secp256k1 code the worker
 builds for itself. One store of the ring's posted word publishes the loop's

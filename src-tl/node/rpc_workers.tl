@@ -13,24 +13,27 @@
 // connection holds it for its next request (poll, RWP_HOLD ms) instead of
 // handing it back, so the connection stays on one warm worker and core and
 // its requests touch no shared epoll state. WebSocket upgrades and requests on the follower's own state
-// (rwp_main_only) go to it over the worker's socket (SCM_RIGHTS) with the
-// bytes read; it answers them and puts a kept connection back in the set. Call, proof and trace answers are shared through memory
+// (rwp_main_only) go to it over the worker's socket with the bytes read
+// (the connection's fd number: the file table is shared); it answers them and puts a kept connection back in the set. Call, proof and trace answers are shared through memory
 // mapped MAP_SHARED before the first clone (node/rpc_memo.tl; a worker
 // writes the partition of its slot). Workers die with the follower (PR_SET_PDEATHSIG). Raw
-// syscalls: socketpair 53, clone 56, wait4 61, fcntl 72, sendmsg 46,
-// recvmsg 47, epoll_wait 232, epoll_ctl 233, epoll_create1 291, prctl 157,
-// getppid 110, mmap 9, sched_getaffinity 204. Names rwp_.
+// syscalls: socketpair 53, clone 56, wait4 61, fcntl 72, epoll_wait 232,
+// epoll_ctl 233, epoll_create1 291, getppid 110, sched_getaffinity 204
+// (tl0c's typed syscalls). Names rwp_.
 //
 // Front workers (a validator's RPC, node/val_rpc.tl rfr_start): one
 // generation of event-loop processes (node/rpc_fw.tl), forked once here,
 // that read and answer the HTTP of eth_sendRawTransaction requests
-// themselves; node/rpc.tl calls rfr_dispatch here for each of their calls
+// themselves; node/rpc.tl calls rfr_dispatch (node/rpc_pool.tl, beside
+// pl_decode) for each of their calls
 // (staging it into a ring entry, or answering it from the validator's
 // result). Names rfr_.
 
 const RWP_MAX = 64;
 const RWP_ONESHOT = 1073741825;  // EPOLLIN | EPOLLONESHOT
 const RWP_HOLD = 1;              // ms a worker waits on a kept connection
+const RWP_CLONE = 1041;          // CLONE_FILES | SIGCHLD
+const RWP_SPIN = 1000000000000;  // a worker's events before it exits
 var rwp_n: u64;              // workers per generation, 0: none
 var rwp_role: u64;           // 1 in a worker
 var rwp_gen: u64;            // rpc_n_blocks + 1 of the live generation, 0 none
@@ -49,11 +52,10 @@ var rwp_wsock: u64;          // in a worker: its socket
 var rwp_ppid: u64;           // in a worker: the follower's pid
 var rwp_fds: [u8; 8];
 var rwp_msg: [u8; 64];
-var rwp_iov: [u8; 16];
-var rwp_cm: [u8; 24];
 var rwp_len: [u8; 8];
 var rwp_st: [u8; 8];
 var rwp_ev: [u8; 16];
+var rwp_wev: [u8; 16];       // in a worker: the event epoll_wait took
 var rwp_pf: [u8; 8];
 var rwp_npoll: u64;
 var rwp_sgen: [u64; 64];     // the generation of each socket's worker
@@ -107,7 +109,7 @@ var rfr_shed: u64;           // 1: the request's calls are refused (node/rpc_fw.
     return 0;
 }
 
-fn rwp_main_only(p: u64, n: u64) -> u64 {
+@span(p, n) fn rwp_main_only(p: u64, n: u64) -> u64 {
     if rwp_has(p, n, bufaddr(rwp_k1), 6) == 1 || rwp_has(p, n, bufaddr(rwp_k2), 8) == 1 || rwp_has(p, n, bufaddr(rwp_k3), 7) == 1 {
         return 1;
     }
@@ -115,10 +117,15 @@ fn rwp_main_only(p: u64, n: u64) -> u64 {
 }
 
 // An Upgrade header among the head's first hlen bytes.
-fn rwp_upgrade(hlen: u64) -> u64 {
+@total fn rwp_upgrade(hlen: u64) -> u64 {
+    if rh_buf == 0 || hlen > RH_BUF {
+        return 0;
+    }
+    let b = mem_sl(rh_buf, RH_BUF, 0, RH_BUF);
     let i = 0;
-    while i + 9 < hlen fuel 65536 {
-        if load8(rh_buf + i) == 10 && rh_ieq(rh_buf + i + 1, RH_BUF - i - 1, bufaddr(rwp_up), 16) == 1 {
+    while i + 9 < hlen && i < RH_BUF fuel RH_BUF {     // hlen <= RH_BUF (rh_serve)
+        let rn = RH_BUF - i - 1;
+        if mem_ld8(b, RH_BUF, i) == 10 && rh_ieq(mem_sl(b, RH_BUF, i + 1, rn), rn, bufaddr(rwp_up), 16) == 1 {
             return 1;
         }
         i = i + 1;
@@ -161,62 +168,21 @@ fn rwp_upgrade(hlen: u64) -> u64 {
     return 1;
 }
 
-// sendmsg of the 8 bytes n with fd attached on sock.
-fn rwp_sendfd(sock: u64, fd: u64, n: u64) -> u64 {
-    store64(bufaddr(rwp_len), n);
-    store64(bufaddr(rwp_iov), bufaddr(rwp_len));
-    store64(bufaddr(rwp_iov) + 8, 8);
-    let i = 0;
-    while i < 64 fuel 64 {
-        rwp_msg[i] = 0;
-        i = i + 1;
-    }
-    store64(bufaddr(rwp_msg) + 16, bufaddr(rwp_iov));
-    store64(bufaddr(rwp_msg) + 24, 1);
-    store64(bufaddr(rwp_msg) + 32, bufaddr(rwp_cm));
-    store64(bufaddr(rwp_msg) + 40, 24);
-    // cmsghdr { len 20, SOL_SOCKET 1, SCM_RIGHTS 1, fd }
-    store64(bufaddr(rwp_cm), 20);
-    store64(bufaddr(rwp_cm) + 8, 1 | (1 << 32));
-    store64(bufaddr(rwp_cm) + 16, fd);
-    if sk_bad(syscall6(46, sock, bufaddr(rwp_msg), 0, 0, 0, 0)) {
+// In a worker: fd's number and its n bytes read to the follower, as a
+// front worker hands a request over (node/rpc_fw.tl fw_hand): the file
+// table is shared, so the follower serves the same fd. Out of the shared
+// set first, so the follower's own epoll_ctl cannot race this worker's.
+// 3: handed off (the follower owns fd now).
+@total fn rwp_handoff(fd: u64, n: u64) -> u64 {
+    if rh_buf == 0 || n == 0 || n > RH_BUF {
         return 1;
     }
-    return 0;
-}
-
-// recvmsg of 8 bytes and an fd on sock: the fd + 1 (0: none), the 8 bytes
-// in rwp_len.
-fn rwp_recvfd(sock: u64) -> u64 {
-    store64(bufaddr(rwp_iov), bufaddr(rwp_len));
-    store64(bufaddr(rwp_iov) + 8, 8);
-    let i = 0;
-    while i < 64 fuel 64 {
-        rwp_msg[i] = 0;
-        i = i + 1;
-    }
-    i = 0;
-    while i < 24 fuel 24 {
-        rwp_cm[i] = 0;
-        i = i + 1;
-    }
-    store64(bufaddr(rwp_msg) + 16, bufaddr(rwp_iov));
-    store64(bufaddr(rwp_msg) + 24, 1);
-    store64(bufaddr(rwp_msg) + 32, bufaddr(rwp_cm));
-    store64(bufaddr(rwp_msg) + 40, 24);
-    let r = syscall6(47, sock, bufaddr(rwp_msg), 0, 0, 0, 0);
-    if sk_bad(r) || r != 8 || load64(bufaddr(rwp_cm)) != 20 {
-        return 0;
-    }
-    return (load64(bufaddr(rwp_cm) + 16) & 4294967295) + 1;
-}
-
-// In a worker: fd and its n bytes read to the follower. 3: handed off.
-fn rwp_handoff(fd: u64, n: u64) -> u64 {
-    if rwp_sendfd(rwp_wsock, fd, n) != 0 {
+    rwp_ctl(2, fd, 0);
+    mem_st64(bufaddr(rwp_msg), 8, 0, fd);
+    mem_st64(bufaddr(rwp_msg), 8, 1, n);
+    if rh_write(rwp_wsock, mem_sl(bufaddr(rwp_msg), 64, 0, 16), 16) != 0 || rh_write(rwp_wsock, mem_sl(rh_buf, RH_BUF, 0, n), n) != 0 {
         return 1;
     }
-    rh_write(rwp_wsock, rh_buf, n);
     return 3;
 }
 
@@ -225,7 +191,7 @@ fn rwp_handoff(fd: u64, n: u64) -> u64 {
 // asks for a WebSocket, else 0. Else its body p..p+pn: in a read worker
 // handed to the follower (rwp_handoff's result) when it calls a method only
 // the follower serves (rwp_main_only); else answered into rj and 0.
-fn rwp_req(fd: u64, n: u64, hlen: u64, p: u64, pn: u64) -> u64 {
+@span(p, pn) fn rwp_req(fd: u64, n: u64, hlen: u64, p: u64, pn: u64) -> u64 {
     if p == 0 {
         if rwp_upgrade(hlen) == 1 {
             return rwp_handoff(fd, n);
@@ -239,16 +205,17 @@ fn rwp_req(fd: u64, n: u64, hlen: u64, p: u64, pn: u64) -> u64 {
     return 0;
 }
 
-// A front worker's hand-off (node/rpc_fw.tl fw_hand): its fd's number (the
-// file table is shared) and its byte count, 16 bytes; the fd + 1 (0: none),
-// the count in rwp_len.
-fn rwp_recvnum(sock: u64) -> u64 {
+// A worker's hand-off (rwp_handoff, node/rpc_fw.tl fw_hand): its fd's
+// number (the file table is shared) and its byte count, 16 bytes; the fd
+// + 1 (0: none), the count in rwp_len.
+@total fn rwp_recvnum(sock: u64) -> u64 {
     let k = 0;
     let it = 0;
     while k < 16 && it < 16 fuel 16 {
         it = it + 1;
-        let q = syscall6(0, sock, mem_sl(bufaddr(rwp_msg), 64, k, 16 - k), 16 - k, 0, 0, 0);
-        if sk_bad(q) || q == 0 || q > 16 - k {
+        let room = 16 - k;
+        let q = syscall6(0, sock, mem_sl(bufaddr(rwp_msg), 64, k, room), room, 0, 0, 0);
+        if sk_bad(q) || q == 0 || q > room {
             return 0;
         }
         k = k + q;
@@ -259,26 +226,28 @@ fn rwp_recvnum(sock: u64) -> u64 {
 
 // The follower: a handed-off request on a worker's socket, served here.
 fn rwp_recv(s: u64) -> u64 {
-    let sock = rwp_sock[s] - 1;
-    let fd1 = 0;
-    if rwp_front == 1 {
-        fd1 = rwp_recvnum(sock);
-    } else {
-        fd1 = rwp_recvfd(sock);
+    if s >= RWP_MAX || rwp_sock[s] == 0 {
+        return 0;
     }
+    let sock = wsub(rwp_sock[s], 1);
+    let fd1 = rwp_recvnum(sock);
     if fd1 == 0 {
         return 0;
     }
     let fd = fd1 - 1;
     let n = load64(bufaddr(rwp_len));
-    if n == 0 || n > RH_BUF {
+    if n == 0 || n > RH_BUF || rh_buf == 0 {
         syscall6(3, fd, 0, 0, 0, 0, 0);
         return 0;
     }
+    let b = mem_sl(rh_buf, RH_BUF, 0, RH_BUF);
     let k = 0;
-    while k < n fuel 16777216 {
-        let q = syscall6(0, sock, rh_buf + k, n - k, 0, 0, 0);
-        if sk_bad(q) || q == 0 {
+    let it = 0;
+    while k < n && it < RH_BUF fuel RH_BUF {
+        it = it + 1;
+        let room = n - k;
+        let q = syscall6(0, sock, mem_sl(b, RH_BUF, k, room), room, 0, 0, 0);
+        if sk_bad(q) || q == 0 || q > room {
             syscall6(3, fd, 0, 0, 0, 0, 0);
             return 0;
         }
@@ -316,7 +285,8 @@ fn rwp_recv(s: u64) -> u64 {
 fn rwp_poll_done(p: u64) -> u64 {
     let i = 0;
     while i < rwp_npoll && i < RWP_MAX fuel RWP_MAX {
-        if ((load64(p + 8 * i) >> 48) & 65535) != 0 {
+        // p is rh_pfd's slot 2, where rwp_poll_add put them
+        if ((mem_ld64(bufaddr(rh_pfd), RH_PN, 2 + i) >> 48) & 65535) != 0 {
             rwp_recv(rwp_pidx[i]);
         }
         i = i + 1;
@@ -345,17 +315,17 @@ fn rwp_reap() -> u64 {
             if r == rwp_pid[s] || (sk_bad(r) && r != wsub(0, 4)) {
                 rwp_pid[s] = 0;
                 let k = 0;
-                while rwp_sock[s] != 0 && k < 64 && rwp_ready(rwp_sock[s] - 1) == 1 fuel 64 {
+                while rwp_sock[s] != 0 && k < 64 && rwp_ready(wsub(rwp_sock[s], 1)) == 1 fuel 64 {
                     if rwp_recv(s) == 0 {
                         break;
                     }
                     k = k + 1;
                 }
                 if rwp_sock[s] != 0 {
-                    syscall6(3, rwp_sock[s] - 1, 0, 0, 0, 0, 0);
+                    syscall6(3, wsub(rwp_sock[s], 1), 0, 0, 0, 0, 0);
                 }
                 if rwp_wsk[s] != 0 {
-                    syscall6(3, rwp_wsk[s] - 1, 0, 0, 0, 0, 0);
+                    syscall6(3, wsub(rwp_wsk[s], 1), 0, 0, 0, 0, 0);
                 }
                 rwp_sock[s] = 0;
                 rwp_wsk[s] = 0;
@@ -368,11 +338,11 @@ fn rwp_reap() -> u64 {
 }
 
 // epoll_ctl(op) of fd in the shared set with events ev (data: the fd).
-fn rwp_ctl(op: u64, fd: u64, ev: u64) -> u64 {
+@total fn rwp_ctl(op: u64, fd: u64, ev: u64) -> u64 {
     // struct epoll_event { u32 events; u64 data; } (packed)
-    store64(bufaddr(rwp_ev), ev | (fd << 32));
-    store64(bufaddr(rwp_ev) + 8, 0);
-    return syscall6(233, rwp_ep - 1, op, fd, bufaddr(rwp_ev), 0, 0);
+    mem_st64(bufaddr(rwp_ev), 2, 0, ev | (fd << 32));
+    mem_st64(bufaddr(rwp_ev), 2, 1, 0);
+    return syscall6(233, wsub(rwp_ep, 1), op, fd, bufaddr(rwp_ev), 0, 0);
 }
 
 // In a worker: whether a fresh generation took over.
@@ -406,7 +376,9 @@ const RWP_LIVE = 8192;      // rwp_live's mapping (rwp_fresh)
 // set for any worker.
 fn rwp_one(c: u64, armed: u64) -> u64 {
     let r = rh_serve_all(c);
-    while r == 4 && rwp_hold == 1 && rwp_old() == 0 && rwp_idle() == 1 fuel 1000000000000 {
+    let t = 0;
+    while r == 4 && rwp_hold == 1 && t < RWP_SPIN && rwp_old() == 0 && rwp_idle() == 1 fuel RWP_SPIN {
+        t = t + 1;
         store64(bufaddr(rwp_pf), c | (1 << 32));
         if syscall6(7, bufaddr(rwp_pf), 1, RWP_HOLD, 0, 0, 0) != 1 || rwp_old() == 1 {
             break;
@@ -420,6 +392,9 @@ fn rwp_one(c: u64, armed: u64) -> u64 {
             rwp_ctl(1, c, RWP_ONESHOT);
         }
         return 0;
+    }
+    if r == 3 {
+        return 0;     // handed off: the follower owns c (rwp_handoff)
     }
     if armed == 1 {
         rwp_ctl(2, c, 0);
@@ -440,20 +415,23 @@ fn rwp_one(c: u64, armed: u64) -> u64 {
 fn rwp_child(armed: PdArmed) -> u64 {
     n_out = 0;
     rwp_role = 1;
-    let lfd = rh_lfd - 1;
+    let lfd = wsub(rh_lfd, 1);
     let lfd2 = 4294967295;
     if rh_lfd2 != 0 {
         lfd2 = rh_lfd2 - 1;
     }
-    let ev = arena_alloc(16);
-    let idle = rwp_live + 64 + 64 * rwp_ms;
-    while 1 fuel 1000000000000 {
-        store64(idle, 1);
-        let r = syscall6(232, rwp_ep - 1, ev, 1, 50, 0, 0);
-        store64(idle, 0);
+    let ev = bufaddr(rwp_wev);
+    let iw = 8 + 8 * (rwp_ms % RWP_MAX);    // its idle word (rwp_idle)
+    let t = 0;
+    while t < RWP_SPIN fuel RWP_SPIN {
+        t = t + 1;
+        mem_st64(rwp_livep(), RWP_LIVE / 8, iw, 1);
+        let r = syscall6(232, wsub(rwp_ep, 1), ev, 1, 50, 0, 0);
+        mem_st64(rwp_livep(), RWP_LIVE / 8, iw, 0);
         let fd = 0;
         if r == 1 {
-            fd = load64(ev + 4) & 4294967295;
+            // struct epoll_event { u32 events; u64 data; }: the data's low word
+            fd = rwp_wev[4] | (rwp_wev[5] << 8) | (rwp_wev[6] << 16) | (rwp_wev[7] << 24);
         }
         if rwp_old() == 1 || (r != 1 && syscall6(110, 0, 0, 0, 0, 0, 0) != rwp_ppid) {
             // retired: an event taken goes back for the next generation
@@ -473,6 +451,7 @@ fn rwp_child(armed: PdArmed) -> u64 {
             }
         }
     }
+    exit(0);   // never: RWP_SPIN events
     return 0;
 }
 
@@ -483,7 +462,7 @@ var rwp_warm_ns: u64;
 var rwp_fork_ns: u64;
 var rwp_fork_max: u64;
 fn rwp_fresh() -> u64 {
-    if rwp_n == 0 || rh_lfd == 0 || (rwp_front == 0 && rwp_gen == rpc_n_blocks + 1) || (rwp_front == 1 && rwp_gen != 0) {
+    if rwp_n == 0 || rh_lfd == 0 || (rwp_front == 0 && rwp_gen == wadd(rpc_n_blocks, 1)) || (rwp_front == 1 && rwp_gen != 0) {
         return 0;
     }
     let t0 = rjc_now();
@@ -491,12 +470,12 @@ fn rwp_fresh() -> u64 {
         rjc_warm();
     }
     let t1 = rjc_now();
-    rwp_warm_ns = rwp_warm_ns + (t1 - t0);
+    rwp_warm_ns = wadd(rwp_warm_ns, wsub(t1, t0));
     if rwp_ep == 0 {
         // non-blocking: a worker that loses an accept goes back to the set
-        syscall6(72, rh_lfd - 1, 4, 2048, 0, 0, 0);
+        syscall6(72, wsub(rh_lfd, 1), 4, 2048, 0, 0, 0);
         if rh_lfd2 != 0 {
-            syscall6(72, rh_lfd2 - 1, 4, 2048, 0, 0, 0);
+            syscall6(72, wsub(rh_lfd2, 1), 4, 2048, 0, 0, 0);
         }
         // the answers the workers share (node/rpc_memo.tl) and the live
         // generation, mapped before any clone
@@ -509,30 +488,30 @@ fn rwp_fresh() -> u64 {
         let nb = syscall6(204, 0, 128, bufaddr(rwp_cpu), 0, 0, 0);
         let nc = 0;
         let i = 0;
-        while sk_bad(nb) == 0 && i < nb * 8 && i < 1024 fuel 1024 {
-            nc = nc + ((load8(bufaddr(rwp_cpu) + i / 8) >> (i % 8)) & 1);
+        while sk_bad(nb) == 0 && i < wmul(nb, 8) && i < 1024 fuel 1024 {
+            nc = wadd(nc, (rwp_cpu[i / 8] >> (i % 8)) & 1);
             i = i + 1;
         }
-        if 2 * rwp_n <= nc {
+        if wmul(2, rwp_n) <= nc {
             rwp_hold = 1;
         }
         let e = syscall6(291, 0, 0, 0, 0, 0, 0);
         if sk_bad(e) {
             return 1;
         }
-        rwp_ep = e + 1;
-        rwp_ctl(1, rh_lfd - 1, 1);
+        rwp_ep = wadd(e, 1);
+        rwp_ctl(1, wsub(rh_lfd, 1), 1);
         if rh_lfd2 != 0 {
-            rwp_ctl(1, rh_lfd2 - 1, 1);
+            rwp_ctl(1, wsub(rh_lfd2, 1), 1);
         }
     }
     rwp_reap();
     flush();
     let me = syscall6(39, 0, 0, 0, 0, 0, 0);
-    rwp_seq = rwp_seq + 1;
+    rwp_seq = wadd(rwp_seq, 1);
     let g = rwp_seq;
     let k = 0;
-    while k < rwp_n fuel RWP_MAX {
+    while k < rwp_n && k < RWP_MAX fuel RWP_MAX {
         let s = 0;
         while s < RWP_MAX && rwp_pid[s] != 0 fuel RWP_MAX {
             s = s + 1;
@@ -554,11 +533,11 @@ fn rwp_fresh() -> u64 {
                 syscall6(3, b, 0, 0, 0, 0, 0);
                 break;
             }
-            fw_pep[s] = pe + 1;
-            fw_efd[s] = ef + 1;
+            fw_pep[s] = wadd(pe, 1);
+            fw_efd[s] = wadd(ef, 1);
         }
         // clone(CLONE_FILES | SIGCHLD): copy-on-write memory, one file table
-        let pid = syscall6(56, 1024 | 17, 0, 0, 0, 0, 0);
+        let pid = syscall6(56, RWP_CLONE, 0, 0, 0, 0, 0);
         if pid == 0 {
             rwp_wsock = b;
             rwp_ppid = me;
@@ -589,7 +568,7 @@ fn rwp_fresh() -> u64 {
     }
     // the fresh generation answers from here on: retire the rest
     if k > 0 {
-        store64(rwp_live, g);
+        mem_st64(rwp_livep(), RWP_LIVE / 8, 0, g);
         let s2 = 0;
         while s2 < RWP_MAX fuel RWP_MAX {
             if rwp_pid[s2] != 0 && rwp_sgen[s2] != g {
@@ -598,10 +577,10 @@ fn rwp_fresh() -> u64 {
             s2 = s2 + 1;
         }
     }
-    rwp_gen = rpc_n_blocks + 1;
-    let df = rjc_now() - t1;
-    rwp_gens = rwp_gens + 1;
-    rwp_fork_ns = rwp_fork_ns + df;
+    rwp_gen = wadd(rpc_n_blocks, 1);
+    let df = wsub(rjc_now(), t1);
+    rwp_gens = wadd(rwp_gens, 1);
+    rwp_fork_ns = wadd(rwp_fork_ns, df);
     if df > rwp_fork_max {
         rwp_fork_max = df;
     }
@@ -610,73 +589,15 @@ fn rwp_fresh() -> u64 {
 
 // ---- front workers ---------------------------------------------------------
 
-// node/rpc.tl rpc_dispatch in a front worker: staging (rfr_ph 1), an
-// eth_sendRawTransaction call's checks as m_send_raw makes them before
-// admission, then its bytes, hash and sender staged in its ring entry at
-// rfr_base + rfr_ns (node/rpc_fw.tl rfr_ent); any other method sends the
-// request to the validator. Answering (2): the staged call's answer from
-// the validator (with rfr_all, every call was staged: no second hex decode).
-@span(m, mn) fn rfr_dispatch(m: u64, mn: u64) -> u64 {
-    if rq_eq(m, mn, rn_sendRaw) == 0 {
-        rfr_main = 1;
-        return rpc_fail(1, 32601, rm_nometh, 24);
-    }
-    if rfr_ph == 2 && rfr_all == 1 {
-        return rfr_reply();
-    }
-    rfr_ci = rfr_ci + 1;
-    pl_init();
-    if rpc_np < 1 {
-        return flt_no_more();
-    }
-    let n = rq_hex(rq_param(0, rpc_pl[0]), rpc_pl[0], pl_buf, PL_BUFCAP);
-    if n == 4294967295 {
-        return rpc_inv();
-    }
-    if n == 0 {
-        return rpc_fail(1, 32602, pm_empty, 24);
-    }
-    if rfr_ph == 1 {
-        if rfr_shed == 1 {
-            let hs = rfr_hdr(rwp_ms);
-            store64(hs + 16, load64(hs + 16) + 1);
-            return rpc_fail(1, 32003, pm_full, 16);
-        }
-        if rfr_main == 1 || rfr_again == 1 {
-            return 1;
-        }
-        if n > RFR_RAW || rfr_ns == RFR_MAXB {
-            rfr_main = 1;
-            return 1;
-        }
-        if rfr_ns >= rfr_room {
-            rfr_again = 1;
-            return 1;
-        }
-        let i = rfr_base + rfr_ns;
-        let e = rfr_ent(rwp_ms, i);
-        rfr_ns = rfr_ns + 1;
-        store64(e, n);
-        store64(e + 8, 0);
-        mem_copy(e + RFR_EBYTES, pl_buf, n);
-        keccak256(pl_buf, n, e + 16);
-        // the sender and the admission's stateless part (node/rpc_fw.tl fw_sender)
-        rs_pool_mark();
-        fw_sender(pl_decode(n), i);
-        rs_pool_release();
-        return 0;
-    }
-    return rfr_reply();
-}
-
 // Answering (rfr_ph 2): the next staged call's answer from the validator.
 fn rfr_reply() -> u64 {
-    let e2 = rfr_ent(rwp_ms, rfr_base + rfr_k);
-    rfr_k = rfr_k + 1;
+    let e2 = rfr_ent(rwp_ms, wadd(rfr_base, rfr_k));
+    rfr_k = wadd(rfr_k, 1);
     if load64(e2 + 72) == 0 {
         return rj_hex(e2 + 16, 32);
     }
-    rpc_fail_buf(load64(e2 + 80), load64(e2 + 88), e2 + RFR_EMSG, load64(e2 + 96));
+    let en = load64(e2 + 96) % 4097;   // at most RFR_EDATA - RFR_EMSG, as the validator writes it
+    rpc_fail_buf(load64(e2 + 80), load64(e2 + 88), mem_sl(e2, RFR_ES, RFR_EMSG, en), en);
     if load64(e2 + 104) == 1 {
         rpc_set_data(e2 + RFR_EDATA, load64(e2 + 120));
         rpc_edata_str = load64(e2 + 112);
@@ -705,4 +626,3 @@ fn rfr_start(k: u64) -> u64 {
     }
     return rwp_n;
 }
-@legacy;
