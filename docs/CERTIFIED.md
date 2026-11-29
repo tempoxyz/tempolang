@@ -528,10 +528,12 @@ MIR passes and gen.tl's peepholes, not a rewrite of the output.
 
 ## Results of the first increment
 
-Run on the shared Hand with scripts/tl0tv.sh, each function alone, 120 s
-each, two at a time; the programs as their build lists give them (word.tl
-with rt.tl and a main; the std modules from the std work in progress, with
-rt.tl, sys.tl and lib/mem.tl, their "use" lines dropped).
+Run on the shared Hand on main 9113cfd0 (rebased; it checks @span lengths
+on entry), with scripts/tl0tv.sh: each function alone, two at a time,
+60 s each. The suite (no arguments: the solver's test, every word.tl
+function, the planted bugs) took 10 minutes; std, which is not on main
+yet, ran from the std work in progress with rt.tl, sys.tl and lib/mem.tl,
+its "use" lines dropped.
 
 | program | functions | validated | counterexamples | unknown | out of scope |
 |---|---|---|---|---|---|
@@ -554,7 +556,7 @@ val / digit, all of ring (push_evict: 63 source and 50 machine paths,
 through adc / sbb and the carry in r11). Validation and the search together
 take 140 s for the 57 word.tl functions on one core.
 
-Out of scope, by reason: 29 at the time limit (Knuth division and every
+Out of scope, by reason: 27 at the time limit (Knuth division and every
 function over it: w_divcore, w_div, w_mod, w_sdiv, w_smod, w_addmod,
 w_mulmod, ...; w_mulp's nested loops; std's sort, span_eq / find8 and
 table probes) and 14 at the solver budget (loops whose trip count is data:
@@ -566,6 +568,11 @@ table (sort_u64).
 No counterexample stands against tl0c. Those tl0tv found on the way were in
 the statement of the semantics, and each changed it:
 
+- A call that breaks a callee's contract where tl0c checks nothing
+  (w_from_be passes its caller's n to w_from_be_s's @pre(n <= 32) and
+  @span, vouched for by its @trusted reason) is ub, not an obligation;
+  where some call does not prove them, tl0c checks them on entry and the
+  semantics traps there too.
 - tl0c compiles a function under facts its callers give it: f(a, b) =
   a + b, called only with small constants, has no overflow trap, and
   w_sg's address sum relies on w_scr's @range. The contract therefore
@@ -580,12 +587,12 @@ the statement of the semantics, and each changed it:
   evaluator parsing without effects for the rest of the body (w_signext,
   w_push_be): a bug in tl0tv, found by its own counterexample.
 
-The negative control: 120 bugs planted in 39 validated word.tl functions
-(conditional jumps negated, adds made subs), 120 counterexamples, 111 of
-them confirmed by the concrete re-run (the other 9 models gave overlapping
-loads values no memory can hold; the planted bug is caught all the same).
-In std, 70 bugs planted in 25 validated functions, 70 counterexamples (69
-confirmed concretely).
+The negative control: the suite plants bugs (conditional jumps negated,
+adds made subs, up to four of each) in 15 validated word.tl functions and
+refutes all 68; a wider run before the rework refuted 120 of 120 in all 39
+small validated word.tl functions (111 confirmed by the concrete re-run;
+the other 9 models gave overlapping loads values no memory can hold, the
+planted bug caught all the same) and 70 of 70 in 25 std functions.
 
 The solver on its own tests (tests/tl0tv/sat.tl): 8,000 random
 formulas over at most 12 inputs agree with enumeration; PHP(7,6) is
