@@ -373,6 +373,13 @@ fn trl_error(h: Halt) -> u64 {
 }
 
 fn trf_struct() -> u64 {
+    // A step table that filled up (TR_MAXST steps) leaves the log cut short:
+    // answer the size error, as reth does for a log past
+    // --rpc.max-response-size, never a partial log.
+    if tr_over == 1 {
+        rj_full = 1;
+        return 0;
+    }
     trl_init();
     rj_obj();
     rj_key(rk_failed);
