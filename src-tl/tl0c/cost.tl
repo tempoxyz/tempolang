@@ -21,8 +21,12 @@
 // body, a call of a function), each at its code position; the code between
 // two events is straight-line, and ic_dec decodes it into instructions and
 // their classes (tl0c/target_zen4.tl). A function's bound is then:
-// straight-line code its instruction count; an if the larger of its arms;
-// a loop its body times its trip bound (safety.tl's proven iteration bound
+// straight-line code its instruction count; an if the larger of its arms
+// that fall through (an arm that ends in return, break or continue goes
+// where it jumps: gen records an event after each such jmp, and ic_xput
+// keeps those paths apart until the function's epilogue, the inlined body's
+// end or the loop they leave); a loop its body times its trip bound, or
+// that less one trip and then the one that leaves (safety.tl's proven iteration bound
 // of the loop's condition, sf_iters; a loop with only its fuel has none: a
 // fuel is a safety stop, not a cost); a call the callee's bound (its
 // @cost if it has one). Inlined calls are in the caller's code, with their
@@ -50,6 +54,12 @@ const IC_POOL = 6;               // the loop ends
 const IC_CALL = 7;               // a call of function symbol arg
 const IC_INL = 8;                // an inlined body of function symbol arg starts
 const IC_LNI = 9;                // it ends
+const IC_RET = 10;               // a return's jmp to the function's (or the
+                                 // inlined body's) end was just emitted
+const IC_BRK = 11;               // a break's jmp past its loop
+const IC_CONT = 12;              // a continue's jmp to its loop's head
+const IC_HEAD = 13;              // a loop's head: its condition starts
+const IC_EPI = 14;               // the function's end: its epilogue starts
 const IC_WCALL2 = 1;             // why unbounded: a call through a pointer in fn
 const IC_WLOOP = 2;              // a loop (token) with only its fuel
 const IC_WREC = 3;               // recursion through fn
@@ -1055,6 +1065,26 @@ var ic_smc: [u64; IC_D];
 var ic_smul: [u64; IC_D];
 var ic_sprod: [u64; IC_D];
 var ic_stok: [u64; IC_D];
+// Paths that leave a construct before its end (ic_xput): bits 1 a return,
+// 2 a break, 4 a continue (ic_sfl), each kind's longest such path from
+// the construct's start (ic_srx / ic_sbx / ic_scx, cycles beside); ic_sdead:
+// its current point is past an exit (nothing falls through to it); ic_slive:
+// an if has an arm that falls through; ic_stc: a loop's condition at its
+// head (a continue runs it); ic_shd: the sum at a loop head just seen.
+var ic_sdead: [u8; IC_D];
+var ic_sfl: [u8; IC_D];
+var ic_slive: [u8; IC_D];
+var ic_srx: [u64; IC_D];
+var ic_srxc: [u64; IC_D];
+var ic_sbx: [u64; IC_D];
+var ic_sbxc: [u64; IC_D];
+var ic_scx: [u64; IC_D];
+var ic_scxc: [u64; IC_D];
+var ic_stc: [u64; IC_D];
+var ic_stcc: [u64; IC_D];
+var ic_shf: [u8; IC_D];
+var ic_shd: [u64; IC_D];
+var ic_shdc: [u64; IC_D];
 // A report's contributors: key (callee symbol x 2, or loop token x 2 + 1)
 // and instructions.
 var ic_tk: [u64; IC_TOP];
@@ -1205,6 +1235,26 @@ var ic_iat: [u64; IC_D];
             fail_at(1, 0);
         }
         ic_lin_co(o, j, ic_slmk[y], ic_slmck[y]);
+        j = j + 1;
+    }
+    return 0;
+}
+
+// An inlined body d into d - 1: its sums added (the linear form keeps
+// every path, exits included).
+@total fn ic_lin_inl(d: u64) -> u64 {
+    if d >= IC_D || d == 0 {
+        fail_at(1, 0);
+    }
+    let o = d - 1;
+    ic_lin_add(o, ic_sl0[d], ic_slc0[d]);
+    let j = 0;
+    while j < IC_NP fuel IC_NP {
+        let x = d * IC_NP + j;
+        if x >= 32768 {
+            fail_at(1, 0);
+        }
+        ic_lin_co(o, j, ic_slk[x], ic_slck[x]);
         j = j + 1;
     }
     return 0;
@@ -1585,7 +1635,204 @@ fn ic_lin_site(f: u64, s: u64, at: u64, inl: u64, d: u64) -> u64 {
     ic_smul[d] = m;
     ic_sprod[d] = sf_smul(ic_sprod[d - 1], m);
     ic_stok[d] = tok;
+    ic_xclr(d);
     ic_lin_clr(d);
+    return 0;
+}
+
+// Clears construct d's exits.
+@total fn ic_xclr(d: u64) -> u64 {
+    if d >= IC_D {
+        fail_at(1, 0);
+    }
+    ic_sdead[d] = 0;
+    ic_sfl[d] = 0;
+    ic_slive[d] = 0;
+    ic_srx[d] = 0;
+    ic_srxc[d] = 0;
+    ic_sbx[d] = 0;
+    ic_sbxc[d] = 0;
+    ic_scx[d] = 0;
+    ic_scxc[d] = 0;
+    ic_stc[d] = 0;
+    ic_stcc[d] = 0;
+    ic_shf[d] = 0;
+    ic_shd[d] = 0;
+    ic_shdc[d] = 0;
+    return 0;
+}
+
+// A path that leaves construct d (b: 1 return, 2 break, 4 continue) after
+// n instructions and c cycles from its start.
+@total fn ic_xput(d: u64, b: u64, n: u64, c: u64) -> u64 {
+    if d >= IC_D {
+        fail_at(1, 0);
+    }
+    if b == 1 {
+        ic_srx[d] = sf_max(ic_srx[d], n);
+        ic_srxc[d] = sf_max(ic_srxc[d], c);
+    } else if b == 2 {
+        ic_sbx[d] = sf_max(ic_sbx[d], n);
+        ic_sbxc[d] = sf_max(ic_sbxc[d], c);
+    } else {
+        ic_scx[d] = sf_max(ic_scx[d], n);
+        ic_scxc[d] = sf_max(ic_scxc[d], c);
+    }
+    ic_sfl[d] = (ic_sfl[d] | b) & 255;
+    return 0;
+}
+
+// Construct d's exits of the kinds in mask into o, which contains it: each
+// starts at o's current point (its sum so far) plus n, c.
+@total fn ic_xup(d: u64, o: u64, mask: u64, n: u64, c: u64) -> u64 {
+    if d >= IC_D || o >= IC_D {
+        fail_at(1, 0);
+    }
+    let f = ic_sfl[d] & mask;
+    let bn = sf_sadd(ic_sv[o], n);
+    let bc = sf_sadd(ic_sc2[o], c);
+    if (f & 1) != 0 {
+        ic_xput(o, 1, sf_sadd(bn, ic_srx[d]), sf_sadd(bc, ic_srxc[d]));
+    }
+    if (f & 2) != 0 {
+        ic_xput(o, 2, sf_sadd(bn, ic_sbx[d]), sf_sadd(bc, ic_sbxc[d]));
+    }
+    if (f & 4) != 0 {
+        ic_xput(o, 4, sf_sadd(bn, ic_scx[d]), sf_sadd(bc, ic_scxc[d]));
+    }
+    return 0;
+}
+
+// Construct d's end, where its exits of the kinds in mask arrive (an
+// inlined body's returns, the function's epilogue): the longer of what
+// falls through and those exits, into ic_sn / ic_sc.
+@total fn ic_xjoin(d: u64, mask: u64) -> u64 {
+    if d >= IC_D {
+        fail_at(1, 0);
+    }
+    let n = 0;
+    let c = 0;
+    if ic_sdead[d] == 0 {
+        n = ic_sv[d];
+        c = ic_sc2[d];
+    }
+    let f = ic_sfl[d] & mask;
+    if (f & 1) != 0 {
+        n = sf_max(n, ic_srx[d]);
+        c = sf_max(c, ic_srxc[d]);
+    }
+    if (f & 2) != 0 {
+        n = sf_max(n, ic_sbx[d]);
+        c = sf_max(c, ic_sbxc[d]);
+    }
+    if (f & 4) != 0 {
+        n = sf_max(n, ic_scx[d]);
+        c = sf_max(c, ic_scxc[d]);
+    }
+    ic_sn = n;
+    ic_sc = c;
+    return 0;
+}
+
+// Loop d (its body walked) into d - 1. One trip is the longest path
+// around: through the body's end, or a continue and the condition at the
+// head. The loop is m trips, or m - 1 and then one that breaks; a return
+// in it leaves after m - 1 trips and its own path.
+@total fn ic_pool(d: u64) -> u64 {
+    if d >= IC_D || d == 0 {
+        fail_at(1, 0);
+    }
+    let m = ic_smul[d];
+    let fl = ic_sfl[d];
+    let it = 0;
+    let itc = 0;
+    if ic_sdead[d] == 0 {
+        it = ic_sv[d];
+        itc = ic_sc2[d];
+    }
+    if (fl & 4) != 0 {
+        it = sf_max(it, sf_sadd(ic_scx[d], ic_stc[d]));
+        itc = sf_max(itc, sf_sadd(ic_scxc[d], ic_stcc[d]));
+    }
+    let m1 = 0;
+    if m >= SF_INF {
+        m1 = SF_INF;
+    } else if m > 0 {
+        m1 = m - 1;
+    }
+    let v = sf_smul(it, m);
+    let vc = sf_smul(itc, m);
+    if (fl & 2) != 0 && m > 0 {
+        v = sf_max(v, sf_sadd(sf_smul(it, m1), ic_sbx[d]));
+        vc = sf_max(vc, sf_sadd(sf_smul(itc, m1), ic_sbxc[d]));
+    }
+    if m > 0 {
+        ic_xup(d, d - 1, 1, sf_smul(it, m1), sf_smul(itc, m1));
+    }
+    let t = ic_stok[d];
+    if t < MAX_TOK {
+        ic_note(t * 2 + 1, sf_smul(v, ic_sprod[d - 1]));
+    }
+    ic_add(d - 1, v, vc);
+    ic_lin_pool(d);
+    return 0;
+}
+
+// The condition at the head of the loop that event k opens inside d (a
+// continue runs it again), into ic_sn / ic_sc: what d added since its
+// head event (else all of d so far); a ct_ loop's is in its body.
+@total fn ic_headc(k: u64, d: u64) -> u64 {
+    if d >= IC_D {
+        fail_at(1, 0);
+    }
+    let tc = 0;
+    let tcc = 0;
+    if k == IC_LOOP {
+        tc = ic_sv[d];
+        tcc = ic_sc2[d];
+        let h = ic_shd[d];
+        let hc = ic_shdc[d];
+        if ic_shf[d] != 0 && tc < SF_INF && tcc < SF_INF && tc >= h && tcc >= hc {
+            tc = tc - h;
+            tcc = tcc - hc;
+        }
+    }
+    ic_shf[d] = 0;
+    ic_sn = tc;
+    ic_sc = tcc;
+    return 0;
+}
+
+// An exit (k: IC_RET, IC_BRK, IC_CONT, just after its jmp), a loop's head
+// (IC_HEAD) or the function's epilogue (IC_EPI) in construct d.
+@total fn ic_xev(k: u64, d: u64) -> u64 {
+    if d >= IC_D {
+        fail_at(1, 0);
+    }
+    if k == IC_HEAD {
+        ic_shf[d] = 1;
+        ic_shd[d] = ic_sv[d];
+        ic_shdc[d] = ic_sc2[d];
+        return 0;
+    }
+    if k == IC_EPI {
+        // the returns join what falls through; the epilogue follows
+        ic_xjoin(d, 7);
+        ic_sv[d] = ic_sn;
+        ic_sc2[d] = ic_sc;
+        ic_sdead[d] = 0;
+        ic_sfl[d] = 0;
+        return 0;
+    }
+    // the code so far, its jmp included, leaves d here
+    let b = 1;
+    if k == IC_BRK {
+        b = 2;
+    } else if k == IC_CONT {
+        b = 4;
+    }
+    ic_xput(d, b, ic_sv[d], ic_sc2[d]);
+    ic_sdead[d] = 1;
     return 0;
 }
 
@@ -1623,6 +1870,7 @@ fn ic_eval(f: u64) -> u64 {
     ic_sc2[0] = 0;
     ic_smul[0] = 1;
     ic_sprod[0] = 1;
+    ic_xclr(0);
     ic_lin_clr(0);
     ic_lbad = 0;
     ic_sx = 0;
@@ -1700,19 +1948,29 @@ fn ic_eval(f: u64) -> u64 {
             } else if ic_sk[d] != IC_ARM {
                 bad = 1;
             } else {
-                // the arm into its if: the larger
+                // the arm into its if: the larger, when it falls through;
+                // its exits leave from the if's start
                 let q = d - 1;
-                if ic_sv[d] > ic_sm[q] {
-                    ic_sm[q] = ic_sv[d];
+                if ic_sdead[d] == 0 {
+                    if ic_sv[d] > ic_sm[q] {
+                        ic_sm[q] = ic_sv[d];
+                    }
+                    if ic_sc2[d] > ic_smc[q] {
+                        ic_smc[q] = ic_sc2[d];
+                    }
+                    ic_slive[q] = 1;
                 }
-                if ic_sc2[d] > ic_smc[q] {
-                    ic_smc[q] = ic_sc2[d];
-                }
+                ic_xup(d, q - 1, 7, 0, 0);
                 ic_lin_arm(d);
                 if k == IC_ARM {
                     ic_open(d, IC_ARM, 1, 0);
                 } else {
-                    ic_add(q - 1, ic_sm[q], ic_smc[q]);
+                    if ic_slive[q] != 0 {
+                        ic_add(q - 1, ic_sm[q], ic_smc[q]);
+                    } else {
+                        // every arm leaves: nothing reaches the code after it
+                        ic_sdead[q - 1] = 1;
+                    }
                     ic_lin_fi(q);
                     d = q - 1;
                 }
@@ -1775,12 +2033,17 @@ fn ic_eval(f: u64) -> u64 {
                 why = IC_WLOOP;
                 wa = a;
             }
+            ic_headc(k, d);
+            let tc = ic_sn;
+            let tcc = ic_sc;
             if d >= IC_D1 {
                 bad = 1;
             } else {
                 ic_open(d + 1, k, m, a);
                 ic_slp[d + 1] = sp;
                 ic_slpc[d + 1] = spc;
+                ic_stc[d + 1] = tc;
+                ic_stcc[d + 1] = tcc;
                 d = d + 1;
             }
         } else if k == IC_POOL {
@@ -1789,14 +2052,7 @@ fn ic_eval(f: u64) -> u64 {
             } else if ic_sk[d] != IC_LOOP && ic_sk[d] != IC_LOOPC {
                 bad = 1;
             } else {
-                let m = ic_smul[d];
-                let v = sf_smul(ic_sv[d], m);
-                let t = ic_stok[d];
-                if t < MAX_TOK {
-                    ic_note(t * 2 + 1, sf_smul(v, ic_sprod[d - 1]));
-                }
-                ic_add(d - 1, v, sf_smul(ic_sc2[d], m));
-                ic_lin_pool(d);
+                ic_pool(d);
                 d = d - 1;
             }
         } else if k == IC_CALL {
@@ -1813,23 +2069,60 @@ fn ic_eval(f: u64) -> u64 {
                 ic_iat[inl] = ic_et[e];
             }
             inl = sf_sadd(inl, 1);
+            // its returns end at its end
+            if d >= IC_D1 {
+                bad = 1;
+            } else {
+                ic_open(d + 1, IC_INL, 1, 0);
+                d = d + 1;
+            }
         } else if k == IC_LNI {
             if inl > 0 {
                 inl = inl - 1;
             }
+            if d < 1 {
+                bad = 1;
+            } else if ic_sk[d] != IC_INL {
+                bad = 1;
+            } else {
+                ic_xjoin(d, 7);
+                ic_add(d - 1, ic_sn, ic_sc);
+                ic_lin_inl(d);
+                d = d - 1;
+            }
+        } else if k == IC_RET || k == IC_BRK || k == IC_CONT || k == IC_HEAD || k == IC_EPI {
+            ic_xev(k, d);
         }
         }
         e = e + 1;
     }
     let p1 = ic_fp1[f];
+    let ln = 0;
+    let lc = 0;
     if p1 > lp {
         ic_seg(lp, p1);
+        ln = ic_sn;
+        lc = ic_sc;
         ic_add(d, ic_sn, ic_sc);
         ic_lin_add(d, ic_sn, ic_sc);
         if ic_sx && why == 0 {
             why = IC_WCALL2;
             wa = s;
         }
+    }
+    if d == 0 && ic_sfl[0] != 0 {
+        // exits with no epilogue event after them: each with the code
+        // after the last event
+        ic_srx[0] = sf_sadd(ic_srx[0], ln);
+        ic_srxc[0] = sf_sadd(ic_srxc[0], lc);
+        ic_sbx[0] = sf_sadd(ic_sbx[0], ln);
+        ic_sbxc[0] = sf_sadd(ic_sbxc[0], lc);
+        ic_scx[0] = sf_sadd(ic_scx[0], ln);
+        ic_scxc[0] = sf_sadd(ic_scxc[0], lc);
+        ic_sdead[0] = 0;
+        ic_xjoin(0, 7);
+        ic_sv[0] = ic_sn;
+        ic_sc2[0] = ic_sc;
     }
     if bad || d != 0 || skip != 0 {
         why = IC_WNONE;
@@ -2175,6 +2468,9 @@ fn ic_line(f: u64) -> u64 {
 // Function index f's three largest contributors (callees and loops, each
 // times the trip bounds around it): " top <a> N, <b> N, <c> N".
 fn ic_top(f: u64) -> u64 {
+    if f >= MAX_FN {
+        fail_at(1, 0);
+    }
     ic_track = 1;
     ic_tn = 0;
     ic_eval(f);
@@ -2196,6 +2492,11 @@ fn ic_top(f: u64) -> u64 {
             j = j + 1;
         }
         if best < IC_TOP {
+            // a part is at most the whole (a call in an arm that leaves a
+            // loop is noted at the loop's trips)
+            if bv > ic_ins[f] {
+                bv = ic_ins[f];
+            }
             if r == 0 {
                 ic_putw(5);
             } else {

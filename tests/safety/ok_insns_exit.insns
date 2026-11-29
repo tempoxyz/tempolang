@@ -1,0 +1,11 @@
+fn heavy line 13 ins 528 cyc 198 top loop line 16 512
+fn probe line 25 ins 663 cyc 242 top loop line 16 663, loop line 28 128
+fn brk line 39 ins 666 cyc 243 top loop line 16 666, loop line 43 645
+fn early line 55 ins 538 cyc 202 top loop line 16 538
+fn cont line 66 ins 8565 cyc 3195 top loop line 70 8544, loop line 16 8192
+fn nested line 83 ins 1353 cyc 458 top loop line 16 1353, loop line 87 816, loop line 89 768
+fn chain line 103 ins 1194 cyc 445 top loop line 16 1194, loop line 106 136
+fn find8 line 122 ins 534 cyc 201 top loop line 16 512
+fn inl line 129 ins 8549 cyc 3187 top loop line 133 8528, loop line 16 8192
+fn mixed line 142 ins 8647 cyc 3222 top loop line 146 8624, loop line 16 8192
+fn main line 160 ins 60434 cyc 22412 top mixed 17294, cont 17130, inl 17098
