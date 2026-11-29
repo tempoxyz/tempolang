@@ -1883,7 +1883,7 @@ functions differ from the trusted table.
 
 Ratchet: checked >= 96.6% of src-tl function lines.
 
-Ratchet: legacy files <= 4 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
+Ratchet: legacy files <= 2 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
 Determinism ratchet: deterministic >= 24021 function lines (tl0c/det.tl:
 functions of `@deterministic` files and functions; docs/HILLCLIMB.md,
@@ -2082,11 +2082,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/certs.tl` | `cct_send_h` | node hook: defined by the node or driver |
 | `src-tl/consensus/certs.tl` | `cct_recover_x` | call into crypto (bls12381_fr.tl) |
 | `src-tl/consensus/certs.tl` | `cct_identp` | cct_ident is 0 or cct_init's ident, which its @span(ident, 96) proved (its only assignment) and its caller keeps mapped for the epoch; halts on 0 |
-| `src-tl/consensus/certs.tl` | `cct_bufp` | cct_buf is 0 or the CT_BUFN-byte mapping cct_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/certs.tl` | `cct_seedp` | cct_seed is 0 or the CT_SEEDN-byte mapping cct_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/certs.tl` | `cct_outp` | cct_out is 0 or the 256-byte mapping cct_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/certs.tl` | `cct_sigp` | cct_sig is 0 or the 96-byte mapping cct_init made (its only assignment); halts on 0 |
-| `src-tl/consensus/certs.tl` | `cct_qbufp` | cct_qbuf is 0 or the CT_QBN-byte mapping cct_init made (its only assignment); halts on 0 |
 | `src-tl/consensus/codec.tl` | `cw_win` | b has m bytes mapped (its @span, which callers prove); the check keeps [b + off, b + off + len) inside them |
 | `src-tl/consensus/codec.tl` | `cw_payload_s` | cw_payload is cw_zero (64 bytes) or the 32 bytes cw_take(32) checked inside the decoded buffer; cw_sok bit 0 says it is whole; halts unless it is cw_zero or inside the cw_begin buffer (cw_inbuf) |
 | `src-tl/consensus/codec.tl` | `cw_vsig_s` | cw_vsig is the 48 bytes cw_take(48) checked inside the decoded buffer when cw_sok bit 1 is set; halts unless it is inside the cw_begin buffer (cw_inbuf) |
@@ -2350,6 +2345,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/node_build.tl` | `nb_perf_open` | perf_event_open(2) of the attr nb_pa, 128 bytes whose size field (128) is all the kernel reads; no other memory argument |
 | `src-tl/drivers/node_enc_bnd.tl` | `neb_argv` | argv builtin: argument i, at most 31 bytes, into the 32-byte neb_arg |
 | `src-tl/drivers/node_enc_bnd.tl` | `neb_perf_open` | perf_event_open(2) with neb_pa, a 128-byte perf_event_attr: the fd or an error |
+| `src-tl/drivers/node_follow.tl` | `ys_memfd` | memfd_create(2) of the NUL-terminated 8-byte global ys_mname: no other memory argument |
+| `src-tl/drivers/node_follow.tl` | `ys_fdmap` | mmap(2) with no hint of n read-write MAP_SHARED and MAP_NORESERVE bytes of fd, a memfd of at least n bytes: a result at or above 2^47 is the kernel's -errno and returns 0, any other maps n bytes |
+| `src-tl/drivers/node_follow.tl` | `ys_madv` | madvise(2) MADV_DONTFORK (10) or MADV_DOFORK (11), its only advice values (halts otherwise), of whole private anonymous mappings ys_dontfork read from /proc/self/maps (start and length as listed): the pages stay mapped in this process, only a fork leaves them out |
+| `src-tl/drivers/node_follow.tl` | `ys_exec` | execve(2) of the exec block ys_execblk wrote at s (s + 64 the NUL-terminated path, s the argv array, s + 16 the envp array, their strings inside its 512 bytes), in a child just forked, then exit_group(2) 127 when execve returns |
 | `src-tl/drivers/node_state_disk.tl` | `d_code` | if_code holds if_code_len bytes once state_code returned IF_OK (the backend sets them together); read only right after that call |
 | `src-tl/drivers/ws_client.tl` | `wc_argv1` | argv: copies command-line argument 1 into the 16-byte wc_arg, at most 16 bytes |
 | `src-tl/drivers/xe_intake.tl` | `xit_argv` | argv: copies command-line argument i (at most 23 bytes) into the 24-byte xit_arg |

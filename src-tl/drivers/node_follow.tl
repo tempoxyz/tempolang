@@ -128,10 +128,10 @@ var n_timed: u64;      // blocks whose import was timed (sum_us, sum_lag)
 const TIME_EVERY = 64;
 var b_first: u64;
 var b_last: u64;
-var pa: u64;
-var pb: u64;
-var pc: u64;
-var fin: u64;          // arena: certificate bytes
+var pa: [u8; 64];      // A/S/G line operands
+var pb: [u8; 64];
+var pc: [u8; 1048576]; // A/S/W/M line code or value bytes
+var fin: [u8; 4096];   // certificate bytes
 var fin_len: u64;
 var have_fin: u64;
 var epoch_len: u64;
@@ -140,12 +140,12 @@ var n_fin_bad: u64;
 var n_fin_na: u64;
 var fin_us: u64;
 var fin_us_max: u64;
-var kx: u64;           // arena: K line extra data
+var kx: [u8; 65536];   // K line extra data
 var quiet: u64;        // Q line: print blk lines only for blocks not all ok
 var stop_bad: u64;     // Q line: exit 7 after the first block not all ok
 var sum_every: u64;    // blocks between summaries (Q line; SUMMARY_EVERY)
 var have_b: u64;       // a B line came since the last R line
-var g_extra: u64;      // arena: G line extra data
+var g_extra: [u8; 65536]; // G line extra data
 var g_bad: u64;        // block 0 failed its genesis checks
 var n_genesis_ok: u64; // block 0 matched the chainspec genesis and its alloc root
 var n_bnd_ok: u64;     // executed epoch boundary blocks (DKG check, CurrentCommittee call) with the state root matched
@@ -159,7 +159,7 @@ const PAR_MAX = 64;    // X lines: chunks forked
 var par_pid: [u64; PAR_MAX];
 @capacity(PAR_MAX, fatal) var par_n: u64;
 var par_t0: u64;
-var par_log: u64;      // arena 4096: an X line's log path
+var par_log: [u8; 4096]; // an X line's log path
 var fin_mode: u64;     // a K or Z line came: hold blocks without a verified certificate
 @capacity(PEND_MAX, drop) var pend_n: u64;       // held blocks (a run, oldest first)
 var pend_num: [u64; PEND_MAX];
@@ -167,25 +167,35 @@ var pend_off: [u64; PEND_MAX];   // its blk line in pend_buf
 var pend_len: [u64; PEND_MAX];
 var pend_vp: [u64; PEND_MAX];    // offset of its "pend" fin verdict in the line
 var pend_show: [u64; PEND_MAX];  // print the line when finalized (not quiet-and-all-ok)
-var pend_buf: u64;     // arena PEND_BYTES
+var pend_buf: [u8; PEND_BYTES]; // their blk lines
 var pend_used: u64;
-var linebuf: u64;      // arena OUT_CAP: the current block's blk line
+var linebuf: [u8; OUT_CAP]; // the current block's blk line
 var n_fin_desc: u64;
 var snap_due: u64;     // a periodic snapshot fell due while blocks were held
 var bnd_have: u64;     // a held boundary block's outcome, learned once it is finalized
 var bnd_num: u64;
 var bnd_len: u64;
-var bnd_x: u64;        // arena 65536
+var bnd_x: [u8; 65536];
 var rep_unlink: u64;   // this block broke the held run's chain
 var rep_drop_n: u64;   // held blocks a reorg dropped at this block
 var rep_drop_first: u64;
 var rep_drop_last: u64;
+// Scratch: the raw block (an R or N line's, a Y file's), the expected block
+// hash (B line), hash outputs and a T line's tx hash (read and dropped).
+var fl_raw: [u8; RAW_CAP];
+var fl_bh: [u8; 64];
+var fl_tmp: [u8; 64];
+var fl_tx: [u8; 32];
+
 
 fn wch(which: u64, i: u64) -> u64 {
     if which == 0 {
         return clbl[i];
     }
     if which == 1 {
+        if i >= 128 {
+            return ' ';
+        }
         return ulbl[i];
     }
     if which == 3 {
@@ -332,18 +342,26 @@ fn summary() -> u64 {
     if quiet == 1 && n_blocks > 0 {
         t_last = fol_now_us();
     }
-    kv(35, (t_last - t_first) / 1000);
-    if n_blocks > 1 && t_last > t_first {
-        kv(36, (n_blocks - 1) * 100000000 / (t_last - t_first));
+    let tf = t_first;
+    let tl = t_last;
+    let dt = wsub(tl, tf);
+    kv(35, dt / 1000);
+    if n_blocks > 1 && tl > tf && dt > 0 {
+        kv(36, wmul(wsub(n_blocks, 1), 100000000) / dt);
     }
     if n_blocks > 0 {
-        kv(37, sum_us / (n_timed + (n_timed == 0)));
-        kv(38, sum_lag / (n_timed + (n_timed == 0)));
+        let nt = n_timed;
+        if nt < 1 {
+            nt = 1;
+        }
+        kv(37, sum_us / nt);
+        kv(38, sum_lag / nt);
     }
     kv(45, n_fin_bad);
     kv(46, n_fin_na);
-    if n_fin_ok + n_fin_bad > 0 {
-        kv(47, fin_us / (n_fin_ok + n_fin_bad));
+    let nf = wadd(n_fin_ok, n_fin_bad);
+    if nf > 0 {
+        kv(47, fin_us / nf);
         kv(48, fin_us_max);
     }
     kv2(2, n_fin_desc);
@@ -358,9 +376,9 @@ fn summary() -> u64 {
         kv(64, n_state_def);
         kv(65, imp_root_every);
     }
-    if n_blocks > 1 && t_last > t_first {
+    if n_blocks > 1 && tl > tf && dt > 0 {
         // gas per wall microsecond is Mgas/s
-        kv(62, n_gas * 100 / (t_last - t_first));
+        kv(62, wmul(n_gas, 100) / dt);
     }
     if rpc_on == 1 {
         // the JSON-RPC's window: the oldest block it keeps and the oldest
@@ -414,9 +432,11 @@ fn fin_check(num: u64) -> u64 {
         return 2;
     }
     let t0 = fol_now_us();
-    let v = nfin_verify(fin, fin_len, bufaddr(imp_hash), num, epoch_len);
-    let dt = fol_now_us() - t0;
-    fin_us = fin_us + dt;
+    let fl = fin_len;
+    let fc = mem_sl(bufaddr(fin), 4096, 0, fl);
+    let v = nfin_verify(fc, fl, bufaddr(imp_hash), num, epoch_len);
+    let dt = wsub(fol_now_us(), t0);
+    fin_us = wadd(fin_us, dt);
     if dt > fin_us_max {
         fin_us_max = dt;
     }
@@ -424,7 +444,7 @@ fn fin_check(num: u64) -> u64 {
 }
 
 // Learns the outcome at a..a+n; prints its fin_identity line.
-fn fin_learn(at: u64, a: u64, n: u64) -> u64 {
+@span(a, n) fn fin_learn(at: u64, a: u64, n: u64) -> u64 {
     let r = nfin_learn(a, n);
     w(49);
     put(' ');
@@ -445,9 +465,9 @@ fn fin_learn(at: u64, a: u64, n: u64) -> u64 {
 }
 
 // The bytes n at s to d (d <= s or the ranges apart), ascending.
-fn pend_copy(d: u64, s: u64, n: u64) -> u64 {
+@span(d, n, s, n) fn pend_copy(d: u64, s: u64, n: u64) -> u64 {
     let i = 0;
-    while i < n fuel PEND_BYTES {
+    while i < n && i < PEND_BYTES fuel PEND_BYTES {
         store8(d + i, load8(s + i));
         i = i + 1;
     }
@@ -456,11 +476,11 @@ fn pend_copy(d: u64, s: u64, n: u64) -> u64 {
 
 // Held block k's blk line with its fin verdict as desc (desc 1) or na.
 fn pend_put(k: u64, desc: u64) -> u64 {
-    let a = pend_buf + pend_off[k];
     let n = pend_len[k];
+    let a = mem_sl(bufaddr(pend_buf), PEND_BYTES, pend_off[k], n);
     let vp = pend_vp[k];
     let i = 0;
-    while i < vp fuel OUT_CAP {
+    while i < vp && i < n && i < OUT_CAP fuel OUT_CAP {
         put(load8(a + i));
         i = i + 1;
     }
@@ -469,8 +489,8 @@ fn pend_put(k: u64, desc: u64) -> u64 {
     } else {
         w(17);
     }
-    i = vp + 4;
-    while i < n fuel OUT_CAP {
+    i = wadd(vp, 4);
+    while i < n && i < OUT_CAP fuel OUT_CAP {
         put(load8(a + i));
         i = i + 1;
     }
@@ -508,9 +528,9 @@ fn pend_release(m: u64, desc: u64, by: u64, r: u64) -> u64 {
     let k = 0;
     while k < m fuel PEND_MAX {
         if desc == 1 {
-            n_fin_desc = n_fin_desc + 1;
+            n_fin_desc = wadd(n_fin_desc, 1);
         } else {
-            n_fin_na = n_fin_na + 1;
+            n_fin_na = wadd(n_fin_na, 1);
         }
         if pend_show[k] == 1 || desc == 0 {
             pend_put(k, desc);
@@ -521,27 +541,37 @@ fn pend_release(m: u64, desc: u64, by: u64, r: u64) -> u64 {
     let last = pend_num[m - 1];
     if bnd_have == 1 && bnd_num >= first && bnd_num <= last {
         if desc == 1 {
-            fin_learn(bnd_num, bnd_x, bnd_len);
+            let bl = bnd_len;
+            let bx = mem_sl(bufaddr(bnd_x), 65536, 0, bl);
+            fin_learn(bnd_num, bx, bl);
         }
         bnd_have = 0;
     }
     proof_line(first, last, m, by, r);
     let rest = pend_n - m;
-    if rest == 0 {
+    if rest == 0 || m >= PEND_MAX {
         pend_n = 0;
         pend_used = 0;
         return 0;
     }
     let base = pend_off[m];
-    pend_copy(pend_buf, pend_buf + base, pend_used - base);
-    pend_used = pend_used - base;
+    let keep = wsub(pend_used, base);
+    let pb0 = bufaddr(pend_buf);
+    let pd = mem_sl(pb0, PEND_BYTES, 0, keep);
+    let ps = mem_sl(pb0, PEND_BYTES, base, keep);
+    pend_copy(pd, ps, keep);
+    pend_used = keep;
     k = 0;
     while k < rest fuel PEND_MAX {
-        pend_num[k] = pend_num[k + m];
-        pend_off[k] = pend_off[k + m] - base;
-        pend_len[k] = pend_len[k + m];
-        pend_vp[k] = pend_vp[k + m];
-        pend_show[k] = pend_show[k + m];
+        let j = k + m;
+        if j >= PEND_MAX {
+            break;
+        }
+        pend_num[k] = pend_num[j];
+        pend_off[k] = wsub(pend_off[j], base);
+        pend_len[k] = pend_len[j];
+        pend_vp[k] = pend_vp[j];
+        pend_show[k] = pend_show[j];
         k = k + 1;
     }
     pend_n = rest;
@@ -551,16 +581,23 @@ fn pend_release(m: u64, desc: u64, by: u64, r: u64) -> u64 {
 // Holds block num, its blk line in linebuf[0..n] with the "pend" verdict at
 // vp; the oldest held blocks are given up while there is no room.
 fn pend_add(num: u64, n: u64, vp: u64, show: u64) -> u64 {
-    while pend_n == PEND_MAX || pend_used + n > PEND_BYTES fuel PEND_MAX {
+    let st = 0;
+    while st < PEND_MAX && (pend_n == PEND_MAX || wadd(pend_used, n) > PEND_BYTES) fuel PEND_MAX {
+        st = st + 1;
         pend_release(1, 0, num, 9);
+    }
+    if pend_n >= PEND_MAX || wadd(pend_used, n) > PEND_BYTES {
+        return 0;                            // never: releasing the oldest makes room
     }
     pend_num[pend_n] = num;
     pend_off[pend_n] = pend_used;
     pend_len[pend_n] = n;
     pend_vp[pend_n] = vp;
     pend_show[pend_n] = show;
-    pend_copy(pend_buf + pend_used, linebuf, n);
-    pend_used = pend_used + n;
+    let pd = mem_sl(bufaddr(pend_buf), PEND_BYTES, pend_used, n);
+    let ps = mem_sl(bufaddr(linebuf), OUT_CAP, 0, n);
+    pend_copy(pd, ps, n);
+    pend_used = wadd(pend_used, n);
     pend_n = pend_n + 1;
     return 0;
 }
@@ -575,7 +612,7 @@ fn pend_drop_from(num: u64) -> u64 {
         rep_drop_n = pend_n - k;
         rep_drop_first = pend_num[k];
         rep_drop_last = pend_num[pend_n - 1];
-        n_fin_na = n_fin_na + rep_drop_n;
+        n_fin_na = wadd(n_fin_na, rep_drop_n);
         pend_used = pend_off[k];
         pend_n = k;
     }
@@ -588,19 +625,23 @@ fn pend_drop_from(num: u64) -> u64 {
 // 1 when the outcome at a..a+n in boundary block num is the next epoch's
 // and keeps the current epoch's (trusted) identity: a reshare, safe to
 // learn before the block is finalized.
-fn bnd_trusted(num: u64, a: u64, n: u64) -> u64 {
+@span(a, n) fn bnd_trusted(num: u64, a: u64, n: u64) -> u64 {
     if nfin_outcome(a, n) == 0 {
         return 0;
     }
-    let e = num / epoch_len;
-    if nfin_o_epoch != e + 1 {
+    let el = epoch_len;
+    if el < 1 {
+        return 0;
+    }
+    let e = num / el;
+    if nfin_o_epoch != wadd(e, 1) {
         return 0;
     }
     let id = nfin_identity(e);
     if id == 0 {
         return 0;
     }
-    return nfin_eq(id, nfin_o_id, 96);
+    return nfin_eq(nfin_id96(id), nfin_oid(a, n), 96);
 }
 
 // "blk <number> <hash>"
@@ -609,7 +650,7 @@ fn line_head(num: u64) -> u64 {
     put(' ');
     put_num(num);
     put(' ');
-    put_hash(bh);
+    put_hash(bufaddr(fl_bh));
     return 0;
 }
 
@@ -627,7 +668,7 @@ fn root_settle(num: u64) -> u64 {
         return 1;
     }
     let ok = 0;
-    if state_root(tmp) == IF_OK && mem_eq(tmp, imp_p_state_root, 32) == 1 {
+    if state_root(bufaddr(fl_tmp)) == IF_OK && mem_eq(bufaddr(fl_tmp), imp_p_sroot_m(), 32) == 1 {
         ok = 1;
     }
     imp_root_deferred = 0;
@@ -685,14 +726,14 @@ fn root_eof() -> u64 {
         }
         put('\n');
         cr_report();
-        n_state_ok = n_state_ok + ta_checked;
-        n_state_def = n_state_def - ta_checked;
+        n_state_ok = wadd(n_state_ok, ta_checked);
+        n_state_def = wsub(n_state_def, ta_checked);
         if rq_was == 1 {
-            n_rcpt_ok = n_rcpt_ok + ta_checked;
-            n_bloom_ok = n_bloom_ok + ta_checked;
+            n_rcpt_ok = wadd(n_rcpt_ok, ta_checked);
+            n_bloom_ok = wadd(n_bloom_ok, ta_checked);
         }
         // a block whose root was not checked is not all ok
-        n_all_ok = n_all_ok - (ta_shipped - ta_checked);
+        n_all_ok = wsub(n_all_ok, wsub(ta_shipped, ta_checked));
         if imp_have_parent == 1 && imp_root_deferred == 1 && ta_bad == 1 && ta_first_bad == imp_p_number {
             root_say(imp_p_number, 0);
         }
@@ -722,13 +763,16 @@ fn rp_say(k: u64) -> u64 {
     }
     let i = 0;
     let n = 0;
-    while n <= k fuel 64 {
+    while i < 64 && n <= k fuel 64 {
         if rp_w[i] == '=' {
-            n = n + 1;
+            n = wadd(n, 1);
         }
         i = i + 1;
     }
-    let lo = i - 1;
+    let lo = 0;
+    if i > 0 {
+        lo = i - 1;
+    }
     while lo > 0 && rp_w[lo - 1] != ' ' fuel 64 {
         lo = lo - 1;
     }
@@ -749,7 +793,7 @@ fn ta_say(k: u64, v: u64) -> u64 {
     let i = 0;
     let lo = 0;
     let n = 0;
-    while n < k fuel 96 {
+    while i < 96 && n < k fuel 96 {
         if ta_w[i] == '=' {
             n = n + 1;
             lo = i + 1;
@@ -757,7 +801,7 @@ fn ta_say(k: u64, v: u64) -> u64 {
         i = i + 1;
     }
     i = lo;
-    while ta_w[i] != '=' fuel 96 {
+    while i < 96 && ta_w[i] != '=' fuel 96 {
         put(ta_w[i]);
         i = i + 1;
     }
@@ -786,18 +830,19 @@ var pipe_n: u64;
 var pipe_bad: u64;
 var pipe_child: u64;
 var pipe_t0: u64;
-var pipe_log: u64;      // arena 4096: the prefix, then .<block>
+var pipe_log: [u8; 4096]; // the prefix, then .<block>
+var pipe_st: [u8; 16];  // wait4 status
 var pipe_plen: u64;
 var pipe_w: [u8; 48] = "pipe verifiers failed wall_ms ";
 fn pipe_word(k: u64) -> u64 {
     let i = 0;
-    while k > 0 fuel 48 {
+    while i < 48 && k > 0 fuel 48 {
         if pipe_w[i] == ' ' {
             k = k - 1;
         }
         i = i + 1;
     }
-    while pipe_w[i] != ' ' fuel 48 {
+    while i < 48 && pipe_w[i] != ' ' fuel 48 {
         put(pipe_w[i]);
         i = i + 1;
     }
@@ -805,17 +850,16 @@ fn pipe_word(k: u64) -> u64 {
 }
 
 fn pipe_line() -> u64 {
-    if pipe_log == 0 {
-        pipe_log = arena_alloc(4096);
-    }
     pipe_every = get_dec();
     skip_sp();
+    let p = ip;
     let n = 0;
-    while ip < in_len && inb[ip] != ' ' && inb[ip] != '\n' && n < 4000 fuel 4096 {
-        store8(pipe_log + n, inb[ip]);
-        ip = ip + 1;
+    while n < 4000 && p < in_len && p < IN_CAP && inb[p] != ' ' && inb[p] != '\n' fuel 4096 {
+        pipe_log[n] = inb[p];
+        p = p + 1;
         n = n + 1;
     }
+    ip = p;
     pipe_plen = n;
     pipe_jobs = get_dec();
     if pipe_jobs == 0 {
@@ -830,10 +874,12 @@ fn pipe_line() -> u64 {
 
 // One ended verifier (blocking); counts a failure.
 fn pipe_reap() -> u64 {
-    let st = tmp + 64;
+    let st = bufaddr(pipe_st);
     store64(st, 0);
     let r = syscall6(61, wsub(0, 1), st, 0, 0, 0, 0);
-    while r == wsub(0, 4) fuel 1048576 {
+    let t = 0;
+    while t < 1048576 && r == wsub(0, 4) fuel 1048576 {
+        t = t + 1;
         r = syscall6(61, wsub(0, 1), st, 0, 0, 0, 0);
     }
     if slt(r, 0) == 1 {
@@ -841,16 +887,18 @@ fn pipe_reap() -> u64 {
         return 0;
     }
     if (load64(st) & 65535) != 0 {
-        pipe_bad = pipe_bad + 1;
+        pipe_bad = wadd(pipe_bad, 1);
     }
-    pipe_live = pipe_live - 1;
+    pipe_live = wsub(pipe_live, 1);
     return 0;
 }
 
 // After a block in the Y loop: 1 in a new verifier (its log open, the
 // file reopened at the executor's read position), 0 in the executor.
 fn pipe_fork(num: u64) -> u64 {
-    while pipe_live >= pipe_jobs fuel 1048576 {
+    let t = 0;
+    while t < 1048576 && pipe_live >= pipe_jobs fuel 1048576 {
+        t = t + 1;
         pipe_reap();
     }
     flush();
@@ -859,34 +907,40 @@ fn pipe_fork(num: u64) -> u64 {
         ys_exit(43);
     }
     if pid != 0 {
-        pipe_live = pipe_live + 1;
-        pipe_n = pipe_n + 1;
+        pipe_live = wadd(pipe_live, 1);
+        pipe_n = wadd(pipe_n, 1);
         return 0;
     }
     pipe_child = 1;
     pipe_every = 0;
     imp_root_every = 0;
-    let p = pipe_log + pipe_plen;
-    store8(p, '.');
-    let k = 1;
+    let p = pipe_plen;
+    if p > 4000 {
+        ys_exit(43);
+        return 0;
+    }
+    pipe_log[p] = '.';
+    let k = p + 1;
     let d = 1;
-    while d <= num / 10 fuel 20 {
+    let j = 0;
+    while j < 19 && d <= num / 10 fuel 20 {
+        j = j + 1;
         d = d * 10;
     }
-    while d > 0 fuel 21 {
-        store8(p + k, '0' + (num / d) % 10);
+    while k < 4095 && d > 0 fuel 4096 {
+        pipe_log[k] = '0' + (num / d) % 10;
         k = k + 1;
         d = d / 10;
     }
-    store8(p + k, 0);
-    let fd = syscall6(2, pipe_log, 577, 420, 0, 0, 0);
+    pipe_log[k] = 0;
+    let fd = syscall6(2, bufaddr(pipe_log), 577, 420, 0, 0, 0);
     if slt(fd, 0) == 1 {
         ys_exit(43);
     }
     syscall6(33, fd, 1, 0, 0, 0, 0);
     syscall6(33, fd, 2, 0, 0, 0, 0);
-    let yf = syscall6(2, yf_path, 0, 0, 0, 0, 0);
-    if slt(yf, 0) == 1 || syscall6(8, yf, yf_base + yf_e, 0, 0, 0, 0) != yf_base + yf_e {
+    let yf = syscall6(2, bufaddr(yf_path), 0, 0, 0, 0, 0);
+    if slt(yf, 0) == 1 || syscall6(8, yf, wadd(yf_base, yf_e), 0, 0, 0, 0) != wadd(yf_base, yf_e) {
         ys_exit(43);
     }
     yf_fd = yf;
@@ -924,7 +978,9 @@ fn pipe_end() -> u64 {
         }
         exit(0);
     }
-    while pipe_live > 0 fuel 1048576 {
+    let t = 0;
+    while t < 1048576 && pipe_live > 0 fuel 1048576 {
+        t = t + 1;
         pipe_reap();
     }
     pipe_word(0);
@@ -939,7 +995,7 @@ fn pipe_end() -> u64 {
     put(' ');
     pipe_word(3);
     put('=');
-    put_num((fol_now_us() - pipe_t0) / 1000);
+    put_num(wsub(fol_now_us(), pipe_t0) / 1000);
     put('\n');
     flush();
     if pipe_bad > 0 {
@@ -951,44 +1007,65 @@ fn pipe_end() -> u64 {
 // ---- Y: blocks from an RLP chain file ----
 const YF_CAP = 134217728;   // file bytes buffered at a time (a block fits: RAW_CAP)
 const YF_LPOP = 134217728;  // bytes of each TL_PARX write log populated at the start
-var yf_buf: u64;            // arena YF_CAP
-var yf_path: u64;           // arena 4096: NUL-terminated path
+var yf_buf: [u8; YF_CAP];
+var yf_path: [u8; 4096];    // NUL-terminated path
 var yf_fd: u64;
 var yf_s: u64;              // yf_buf[yf_s..yf_e) holds unread file bytes
 var yf_e: u64;
 var yf_eof: u64;
 var yf_tail: u64;           // Y tail: idle microseconds before the end (0: none)
-var yf_ts: u64;             // arena 64: nanosleep, then a root
+var yf_ts: [u8; 16];        // nanosleep
 
 // Tail mode: 1 while the file may still grow (it grew within tail of idle0,
 // the time it was first found not to have grown), after a 1 ms sleep; 0 at
 // its end.
 fn yf_wait(idle0: u64) -> u64 {
-    if yf_tail == 0 || fol_now_us() - idle0 > yf_tail {
+    if yf_tail == 0 || wsub(fol_now_us(), idle0) > yf_tail {
         return 0;
     }
-    store64(yf_ts, 0);
-    store64(yf_ts + 8, 1000000);
-    syscall6(35, yf_ts, 0, 0, 0, 0, 0);
+    let ts = bufaddr(yf_ts);
+    store64(ts, 0);
+    store64(ts + 8, 1000000);
+    syscall6(35, ts, 0, 0, 0, 0, 0);
     return 1;
 }
 var yf_base: u64;           // the file offset of yf_buf[0]
 
 // Until yf_buf holds n unread bytes (moving them to its start first when
 // they would not fit); 0 if the file ends before.
+// The unread bytes to yf_buf's start.
+fn yf_compact() -> u64 {
+    let s = yf_s;
+    let e = yf_e;
+    if s > e {
+        ys_exit(99);
+        return 0;
+    }
+    mem_copy(bufaddr(yf_buf), wadd(bufaddr(yf_buf), s), e - s);
+    yf_base = wadd(yf_base, s);
+    yf_e = e - s;
+    yf_s = 0;
+    return 0;
+}
+
 fn yf_need(n: u64) -> u64 {
-    if yf_s + n > YF_CAP {
-        mem_copy(yf_buf, yf_buf + yf_s, yf_e - yf_s);
-        yf_base = yf_base + yf_s;
-        yf_e = yf_e - yf_s;
-        yf_s = 0;
+    if wadd(yf_s, n) > YF_CAP {
+        yf_compact();
     }
     let idle0 = 0;
-    while yf_e - yf_s < n fuel 1099511627776 {
+    let st = 0;
+    while st < 1099511627776 && wsub(yf_e, yf_s) < n fuel 1099511627776 {
+        st = st + 1;
         if yf_eof == 1 {
             return 0;
         }
-        let r = syscall6(0, yf_fd, yf_buf + yf_e, YF_CAP - yf_e, 0, 0, 0);
+        let e = yf_e;
+        if e > YF_CAP {
+            ys_exit(99);
+            return 0;
+        }
+        let yb = bufaddr(yf_buf);
+        let r = syscall6(0, yf_fd, yb + e, YF_CAP - e, 0, 0, 0);
         if r == 0 && yf_tail != 0 {
             if idle0 == 0 {
                 idle0 = fol_now_us();
@@ -999,9 +1076,12 @@ fn yf_need(n: u64) -> u64 {
         } else if r == 0 || slt(r, 0) == 1 {
             yf_eof = 1;
         } else {
-            yf_e = yf_e + r;
+            yf_e = wadd(e, r);
             idle0 = 0;
         }
+    }
+    if wsub(yf_e, yf_s) < n {
+        return 0;
     }
     return 1;
 }
@@ -1009,12 +1089,12 @@ fn yf_need(n: u64) -> u64 {
 // The RLP item at a (lim bytes there): its payload's length, with
 // yf_ih set to its header's; 2^64 - 1 when it does not fit in lim.
 var yf_ih: u64;
-fn yf_item(a: u64, lim: u64) -> u64 {
+@span(a, lim) fn yf_item(a: u64, lim: u64) -> u64 {
     yf_ih = 1;
     if lim == 0 {
         return 18446744073709551615;
     }
-    let b = load8(a);
+    let b = mem_ld8(a, lim, 0);
     let len = 0;
     if b < 0x80 {
         yf_ih = 0;
@@ -1028,7 +1108,11 @@ fn yf_item(a: u64, lim: u64) -> u64 {
         }
         let k = 0;
         while k < ll fuel 8 {
-            len = (len << 8) | load8(a + 1 + k);
+            let x = 1 + k;
+            if x >= lim {
+                return 18446744073709551615;     // never: ll + 1 <= lim
+            }
+            len = (len << 8) | mem_ld8(a, lim, x);
             k = k + 1;
         }
         yf_ih = 1 + ll;
@@ -1041,7 +1125,11 @@ fn yf_item(a: u64, lim: u64) -> u64 {
         }
         let k = 0;
         while k < ll fuel 8 {
-            len = (len << 8) | load8(a + 1 + k);
+            let x = 1 + k;
+            if x >= lim {
+                return 18446744073709551615;     // never: ll + 1 <= lim
+            }
+            len = (len << 8) | mem_ld8(a, lim, x);
             k = k + 1;
         }
         yf_ih = 1 + ll;
@@ -1055,33 +1143,43 @@ fn yf_item(a: u64, lim: u64) -> u64 {
 // The transactions of the block of total bytes at a (its second field's
 // items), counted without decoding them: 0 when it does not parse (the
 // import then reports the block).
-fn yf_ntx(a: u64, total: u64) -> u64 {
+@span(a, total) fn yf_ntx(a: u64, total: u64) -> u64 {
     let bl = yf_item(a, total);
     if bl == 18446744073709551615 {
         return 0;
     }
-    let p = a + yf_ih;
-    let end = p + bl;
-    let hl = yf_item(p, end - p);
+    let o = yf_ih;
+    let end = wadd(o, bl);
+    let ha = mem_sl(a, total, o, bl);
+    let hl = yf_item(ha, bl);
     if hl == 18446744073709551615 {
         return 0;
     }
-    p = p + yf_ih + hl;
-    let tl = yf_item(p, end - p);
+    o = wadd(wadd(o, yf_ih), hl);
+    if o > end {
+        return 0;
+    }
+    let tn = end - o;
+    let ta = mem_sl(a, total, o, tn);
+    let tl = yf_item(ta, tn);
     if tl == 18446744073709551615 {
         return 0;
     }
-    p = p + yf_ih;
-    let te = p + tl;
+    o = wadd(o, yf_ih);
+    let te = wadd(o, tl);
     let n = 0;
-    while p < te fuel 16777216 {
-        prefetch(p + 1024);      // the walk 1 KB (a few txs) ahead: each length read waits on its line otherwise
-        let il = yf_item(p, te - p);
+    let st = 0;
+    while st < 16777216 && o < te fuel 16777216 {
+        st = st + 1;
+        prefetch(wadd(wadd(a, o), 1024));      // the walk 1 KB (a few txs) ahead: each length read waits on its line otherwise
+        let inn = te - o;
+        let ia = mem_sl(a, total, o, inn);
+        let il = yf_item(ia, inn);
         if il == 18446744073709551615 {
             return n;
         }
-        p = p + yf_ih + il;
-        n = n + 1;
+        o = wadd(wadd(o, yf_ih), il);
+        n = wadd(n, 1);
     }
     return n;
 }
@@ -1093,34 +1191,45 @@ fn yf_ntx(a: u64, total: u64) -> u64 {
 // block (TL_PX_EARLY: the window still running has them, par_ahead.tl pax_next).
 fn yf_window(cnt: u64, done: u64, q: u64) -> u64 {
     let m = pax_max();
-    if cnt != 0 && cnt - done < m {
-        m = cnt - done;
+    if cnt != 0 && wsub(cnt, done) < m {
+        m = wsub(cnt, done);
     }
-    let sl = pax_slots();
+    let sl = pax_g_off();
     if yf_s > YF_CAP / 2 {
         // the unread bytes to the buffer's start first, so the window is never cut short (or left empty) by the buffer's end
-        mem_copy(yf_buf, yf_buf + yf_s, yf_e - yf_s);
-        yf_base = yf_base + yf_s;
-        yf_e = yf_e - yf_s;
-        yf_s = 0;
+        yf_compact();
     }
     let p = q;
     let i = 0;
     let nt = 0;
     let tmax = 0;
-    while i < m && yf_need(p + 1) == 1 fuel 65536 {
-        let b = load8(yf_buf + yf_s + p);
+    while i < m && i < 65536 && yf_need(wadd(p, 1)) == 1 fuel 65536 {
+        let at = wadd(yf_s, p);
+        if at >= YF_CAP {
+            ys_exit(99);
+            return 0;
+        }
+        let b = yf_buf[at];
         let total = 0;
         if b >= 0xf8 {
             let ll = b - 0xf7;
-            if yf_need(p + 1 + ll) == 0 {
+            if yf_need(wadd(wadd(p, 1), ll)) == 0 {
                 break;
             }
+            let at2 = wadd(yf_s, p);
             let len = 0;
             let k = 0;
             while k < ll fuel 8 {
-                len = (len << 8) | load8(yf_buf + yf_s + p + 1 + k);
+                let x = wadd(wadd(at2, 1), k);
+                if x >= YF_CAP {
+                    ys_exit(99);
+            return 0;
+                }
+                len = (len << 8) | yf_buf[x];
                 k = k + 1;
+            }
+            if len > RAW_CAP {
+                break;
             }
             total = 1 + ll + len;
         } else if b >= 0xc0 {
@@ -1128,22 +1237,24 @@ fn yf_window(cnt: u64, done: u64, q: u64) -> u64 {
         } else {
             break;
         }
-        if total > RAW_CAP || yf_s + p + total > YF_CAP || yf_need(p + total) == 0 {
+        if total > RAW_CAP || wadd(wadd(yf_s, p), total) > YF_CAP || yf_need(wadd(p, total)) == 0 {
             break;
         }
-        let bt = yf_ntx(yf_buf + yf_s + p, total);
+        let tot = total;
+        let ba = mem_sl(bufaddr(yf_buf), YF_CAP, wadd(yf_s, p), tot);
+        let bt = yf_ntx(ba, tot);
         if i == 0 {
             tmax = pax_txmax(bt);
-        } else if nt + bt > tmax {
+        } else if wadd(nt, bt) > tmax {
             break;
         }
-        nt = nt + bt;
-        store64(sl + 16 * i, p - q);
-        store64(sl + 16 * i + 8, total);
-        p = p + total;
+        nt = wadd(nt, bt);
+        mem_st64(sl, 131072, 2 * i, wsub(p, q));
+        mem_st64(sl, 131072, 2 * i + 1, total);
+        p = wadd(p, total);
         i = i + 1;
     }
-    pax_start(yf_buf + yf_s + q, i, nt);
+    pax_start(wadd(wadd(bufaddr(yf_buf), yf_s), q), i, nt);
     return 0;
 }
 
@@ -1170,9 +1281,18 @@ const YS_REC = 63;          // per tx: the 21-byte sender hint, then HD_HX
                             // bytes of hd_aa's recovery hints (handler.tl)
 var ys_n: u64;              // workers (0: inline)
 var ys_ahead: u64;
-var ys_mem: u64;            // header page, slots, hint regions
-var ys_len: u64;
-var ys_hb: u64;             // first hint region
+// The ring: a header page (word 0 the blocks imported, worker w's hint
+// bytes consumed at word 8 + 8 w), then 32-byte slots (YS_SL bytes with
+// both), then a YS_HREG hint region per worker; mapped once per process,
+// YS_RING bytes (MAP_NORESERVE: pages are used as touched).
+const YS_SL = 33558528;     // 4096 + 32 * 1048576 (the most ahead)
+const YS_RING = 1107300352; // YS_SL + YS_MAXW * YS_HREG
+const YS_RW = 138412544;    // YS_RING / 8
+var ys_mem: u64;            // the ring (0 until the first Y line with workers)
+var ys_len: u64;            // YS_RING once mapped (the workers are told it)
+const YS_EBN = 8192;        // YS_MAXW * 512
+const YS_SLW = 4194816;     // YS_SL / 8
+var ys_eb: u64;             // the workers' exec blocks (YS_EBN bytes, shared)
 // Each worker is a YsWorker token from its fork until it is killed and
 // reaped, and waits in ys_pid (the session's park table) between the two:
 // only ys_park and ys_unpark write a slot, only ys_end (SIGKILL, then the
@@ -1198,9 +1318,9 @@ session YsWorker {
 }
 var ys_pid: [u64; YS_MAXW];
 var ys_ppid: u64;
-var ys_ts: u64;             // arena 16: nanosleep
-var ys_st: u64;             // arena 8: wait4 status
-var ys_tmp: u64;            // arena 32: one sender
+var ys_ts: [u8; 16];        // nanosleep
+var ys_st: [u8; 16];        // wait4 status
+var ys_tmp: [u8; 64];       // one sender
 var ys_blocks: u64;
 var ys_fall: u64;
 var ys_wait: u64;
@@ -1209,17 +1329,77 @@ var ys_execd: u64;          // workers started re-executed (the last Y line)
 
 fn ys_word(k: u64) -> u64 {
     let i = 0;
-    while k > 0 fuel 64 {
+    while i < 64 && k > 0 fuel 64 {
         if ys_w[i] == ' ' {
             k = k - 1;
         }
         i = i + 1;
     }
-    while ys_w[i] != ' ' fuel 64 {
+    while i < 64 && ys_w[i] != ' ' fuel 64 {
         put(ys_w[i]);
         i = i + 1;
     }
     return 0;
+}
+
+// The ring, as a span: ys_mem is 0 or a YS_RING-byte mapping (ys_fdmap or
+// nd_shm of YS_RING, its only assignments).
+@span(return, YS_RING) fn ys_ring() -> u64 {
+    if ys_mem == 0 {
+        ys_exit(72);
+        exit(72);
+    }
+    return ys_mem;
+}
+
+// The exec blocks, as a span: ys_eb is 0 or nd_shm(YS_EBN).
+@span(return, YS_EBN) fn ys_ebp() -> u64 {
+    if ys_eb == 0 {
+        ys_exit(72);
+        exit(72);
+    }
+    return ys_eb;
+}
+
+// The ring's memfd: a new one, and n bytes of one mapped read-write and
+// shared (0 when that fails).
+@trusted("memfd_create(2) of the NUL-terminated 8-byte global ys_mname: no other memory argument") fn ys_memfd() -> u64 { return syscall6(319, bufaddr(ys_mname), 0, 0, 0, 0, 0); }
+@trusted("mmap(2) with no hint of n read-write MAP_SHARED and MAP_NORESERVE bytes of fd, a memfd of at least n bytes: a result at or above 2^47 is the kernel's -errno and returns 0, any other maps n bytes") @span(return, n) fn ys_fdmap(fd: u64, n: u64) -> u64 {
+    let m = syscall6(9, 0, n, 3, 16385, fd, 0);
+    if m >= 140737488355328 { return 0; }
+    return m;
+}
+
+// The ring in a new memfd (its fd into ys_mfd, sized YS_RING) into ys_mem;
+// ys_mem stays 0 when any step fails (the memfd closed again).
+fn ys_ring_new() -> u64 {
+    let f = ys_memfd();
+    if slt(f, 0) == 1 {
+        return 0;
+    }
+    if syscall6(77, f, YS_RING, 0, 0, 0, 0) != 0 {
+        syscall6(3, f, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    ys_mem = ys_fdmap(f, YS_RING);
+    if ys_mem == 0 {
+        syscall6(3, f, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    ys_mfd = f;
+    return 0;
+}
+
+// MADV_DONTFORK (10) or MADV_DOFORK (11) of the n bytes at a.
+@trusted("madvise(2) MADV_DONTFORK (10) or MADV_DOFORK (11), its only advice values (halts otherwise), of whole private anonymous mappings ys_dontfork read from /proc/self/maps (start and length as listed): the pages stay mapped in this process, only a fork leaves them out") fn ys_madv(a: u64, n: u64, adv: u64) -> u64 {
+    if adv != 10 && adv != 11 { exit(81); }
+    return syscall6(28, a, n, adv, 0, 0, 0);
+}
+
+// Re-executes the follower in a child just forked (exit 127 when that fails).
+@trusted("execve(2) of the exec block ys_execblk wrote at s (s + 64 the NUL-terminated path, s the argv array, s + 16 the envp array, their strings inside its 512 bytes), in a child just forked, then exit_group(2) 127 when execve returns") fn ys_exec(s: u64) -> u64 {
+    syscall6(59, s + 64, s, s + 16, 0, 0, 0);
+    return syscall6(231, 127, 0, 0, 0, 0, 0);
 }
 
 // A short wait: yields first, then sleeps 50 us a time.
@@ -1228,19 +1408,20 @@ fn ys_pause(k: u64) -> u64 {
         syscall6(24, 0, 0, 0, 0, 0, 0);
         return 0;
     }
-    store64(ys_ts, 0);
-    store64(ys_ts + 8, 50000);
-    syscall6(35, ys_ts, 0, 0, 0, 0, 0);
+    let ts = bufaddr(ys_ts);
+    store64(ts, 0);
+    store64(ts + 8, 50000);
+    syscall6(35, ts, 0, 0, 0, 0, 0);
     return 0;
 }
 
 // The byte length of the block RLP at p with avail bytes after it (header
 // and payload), 0 when it is not a list or does not fit.
-fn ys_blen(p: u64, avail: u64) -> u64 {
+@span(p, avail) fn ys_blen(p: u64, avail: u64) -> u64 {
     if avail < 1 {
         return 0;
     }
-    let b = load8(p);
+    let b = mem_ld8(p, avail, 0);
     let total = 0;
     if b >= 0xf8 {
         let ll = b - 0xf7;
@@ -1250,7 +1431,11 @@ fn ys_blen(p: u64, avail: u64) -> u64 {
         let len = 0;
         let k = 0;
         while k < ll fuel 8 {
-            len = (len << 8) | load8(p + 1 + k);
+            let x = 1 + k;
+            if x >= avail {
+                return 0;                        // never: 1 + ll <= avail
+            }
+            len = (len << 8) | mem_ld8(p, avail, x);
             k = k + 1;
         }
         if len > RAW_CAP {
@@ -1271,14 +1456,18 @@ fn ys_blen(p: u64, avail: u64) -> u64 {
 // Worker w: from byte off of yf_path, cnt blocks (0: to the end); exits
 // without flushing anything.
 fn ys_child(w: u64, off: u64, cnt: u64) -> u64 {
-    syscall6(157, 1, 9, 0, 0, 0, 0);        // PR_SET_PDEATHSIG SIGKILL
-    if syscall6(110, 0, 0, 0, 0, 0, 0) != ys_ppid {
-        syscall6(231, 0, 0, 0, 0, 0, 0);
-    }
+    imp_pdeath(ys_ppid);                     // PR_SET_PDEATHSIG SIGKILL; gone with the importer
     if_txquiet = 1;
+    let ring = ys_ring();
+    let nw = ys_n;
+    let ah = ys_ahead;
+    if w >= YS_MAXW || nw == 0 || ah == 0 || ah > 1048576 {
+        syscall6(231, 1, 0, 0, 0, 0, 0);
+        return 0;
+    }
     let fd = ys_ffd;
     if fd == 0 {
-        fd = syscall6(2, yf_path, 0, 0, 0, 0, 0);
+        fd = syscall6(2, bufaddr(yf_path), 0, 0, 0, 0, 0);
     }
     if slt(fd, 0) == 1 {
         syscall6(231, 0, 0, 0, 0, 0, 0);
@@ -1290,24 +1479,30 @@ fn ys_child(w: u64, off: u64, cnt: u64) -> u64 {
     // PROT_READ, MAP_PRIVATE; in tail mode 1 TiB, so the bytes appended
     // later are in the mapping too (a page is read at its first fault, and
     // only up to the size last seen)
-    let mlen = size;
+    let ml0 = size;
     if yf_tail != 0 {
-        mlen = 1099511627776;
+        ml0 = 1099511627776;
     }
+    let mlen = ml0;
     let m = syscall6(9, 0, mlen, 1, 2, fd, 0);
-    if m > 18446744073709547520 {
+    if m >= 140737488355328 {
         syscall6(231, 0, 0, 0, 0, 0, 0);
+        return 0;
     }
-    let reg = ys_hb + w * YS_HREG;
-    let cons = ys_mem + 64 + w * 64;
+    let reg = YS_SL + w * YS_HREG;           // its hint region, in the ring
+    let cw = 8 + 8 * w;                      // its consumed word
     let p = off;
     let i = 0;
     let wp = 0;
     let idle0 = 0;
-    while cnt == 0 || i < cnt fuel 1099511627776 {
+    let st = 0;
+    while st < 1099511627776 && (cnt == 0 || i < cnt) fuel 1099511627776 {
+        st = st + 1;
         let total = 0;
         if p < size {
-            total = ys_blen(m + p, size - p);
+            let av = size - p;
+            let bp = mem_sl(m, mlen, p, av);
+            total = ys_blen(bp, av);
         }
         if total == 0 {
             let ns = syscall6(8, fd, 0, 2, 0, 0, 0);
@@ -1325,24 +1520,30 @@ fn ys_child(w: u64, off: u64, cnt: u64) -> u64 {
             continue;
         }
         idle0 = 0;
-        if i % ys_n == w {
+        if i % nw == w {
             let q = 0;
-            while i >= load64(ys_mem) + ys_ahead fuel 1099511627776 {
+            let s2 = 0;
+            while s2 < 1099511627776 && i >= wadd(mem_ld64(ring, YS_RW, 0), ah) fuel 1099511627776 {
+                s2 = s2 + 1;
                 ys_pause(q);
-                q = q + 1;
+                q = wadd(q, 1);
                 if q % 4096 == 0 && syscall6(110, 0, 0, 0, 0, 0, 0) != ys_ppid {
                     syscall6(231, 0, 0, 0, 0, 0, 0);
                 }
             }
-            let s = ys_mem + 4096 + (i % ys_ahead) * 32;
-            mem_copy(raw, m + p, total);
+            let sw = 512 + (i % ah) * 4;     // its slot's first word
+            let rp = bufaddr(fl_raw);
+            mem_copy(rp, wadd(m, p), total);
             pn = 1;
             codec_err = 0;
-            let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, raw, total);
+            let e = 1;
+            if total <= RAW_CAP {
+                e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, rp, total);
+            }
             let nt = 0;
             let bad = 1;
-            if e == 0 && rd_end == raw + total {
-                nt = pl[fld(0, B_TXS)];
+            if e == 0 && rd_end == wadd(rp, total) {
+                nt = pool_l(fld(0, B_TXS));
                 bad = 0;
             }
             if nt > IMP_MAX_TX || nt * YS_REC > YS_HREG {
@@ -1353,17 +1554,19 @@ fn ys_child(w: u64, off: u64, cnt: u64) -> u64 {
             let at = wp;
             if nt > 0 {
                 let empty = 0;
-                if load64(cons) == wp {
+                if mem_ld64(ring, YS_RW, cw) == wp {
                     empty = 1;
                 }
                 if (at % YS_HREG) + len > YS_HREG {
-                    at = at + YS_HREG - at % YS_HREG;
+                    at = wadd(at, YS_HREG - at % YS_HREG);
                 }
                 q = 0;
-                while empty == 0 && at + len - load64(cons) > YS_HREG fuel 1099511627776 {
+                let s3 = 0;
+                while s3 < 1099511627776 && empty == 0 && wsub(wadd(at, len), mem_ld64(ring, YS_RW, cw)) > YS_HREG fuel 1099511627776 {
+                    s3 = s3 + 1;
                     ys_pause(q);
-                    q = q + 1;
-                    if load64(cons) == wp {
+                    q = wadd(q, 1);
+                    if mem_ld64(ring, YS_RW, cw) == wp {
                         empty = 1;
                     }
                     if q % 4096 == 0 && syscall6(110, 0, 0, 0, 0, 0, 0) != ys_ppid {
@@ -1371,16 +1574,18 @@ fn ys_child(w: u64, off: u64, cnt: u64) -> u64 {
                     }
                 }
                 let txs = fld(0, B_TXS);
-                let o = reg + at % YS_HREG;
+                let t0 = pool_v(txs);
+                let hr = mem_sl(ring, YS_RING, reg + at % YS_HREG, len);
+                let tmp20 = bufaddr(ys_tmp);
                 let k = 0;
                 while k < nt fuel IMP_MAX_TX {
-                    let h = o + k * 21;
-                    let x = o + nt * 21 + k * HD_HX;
+                    let h = mem_sl(hr, len, k * 21, 21);
+                    let x = mem_sl(hr, len, nt * 21 + k * HD_HX, HD_HX);
                     hd_hx_none(x);
-                    if recover_sender(pv[txs] + k, ys_tmp) == IF_OK {
-                        hd_hx_fill(pv[txs] + k, ys_tmp, x, 1);
+                    if recover_sender(wadd(t0, k), tmp20) == IF_OK {
+                        hd_hx_fill(wadd(t0, k), tmp20, x, 1);
                         store8(h, 0);
-                        mem_copy(h + 1, ys_tmp, 20);
+                        mem_copy(h + 1, tmp20, 20);
                     } else {
                         let z = 0;
                         while z < 21 fuel 21 {
@@ -1391,15 +1596,15 @@ fn ys_child(w: u64, off: u64, cnt: u64) -> u64 {
                     }
                     k = k + 1;
                 }
-                wp = at + len;
+                wp = wadd(at, len);
             }
-            store64(s + 8, at);
-            store64(s + 16, nt);
-            store64(s + 24, bad);
-            store64(s, i + 1);
+            mem_st64(ring, YS_RW, sw + 1, at);
+            mem_st64(ring, YS_RW, sw + 2, nt);
+            mem_st64(ring, YS_RW, sw + 3, bad);
+            mem_st64(ring, YS_RW, sw, wadd(i, 1));
         }
-        p = p + total;
-        i = i + 1;
+        p = wadd(p, total);
+        i = wadd(i, 1);
     }
     syscall6(231, 0, 0, 0, 0, 0, 0);
     return 0;
@@ -1419,8 +1624,10 @@ var ys_mfd: u64;
 var ys_ffd: u64;            // a re-executed worker's file
 var ys_mname: [u8; 8] = "ysring";
 var ys_exe: [u8; 16] = "/proc/self/exe";
-var ys_envp: [u8; 24] = "/proc/self/environ";
-var ys_mapsp: [u8; 16] = "/proc/self/maps";
+var ys_envp: [u8; 4096] = "/proc/self/environ";   // paths in PATH_MAX buffers (open(2))
+var ys_mapsp: [u8; 4096] = "/proc/self/maps";
+var ys_envb: [u8; 65536];   // a re-executed worker's environment
+var ys_maps: [u8; 4194304]; // /proc/self/maps (ys_dontfork)
 var ys_key: [u8; 8] = "TL_YSW=";
 var ys_kfork: [u8; 16] = "TL_YSFORK=";
 var ys_arg: [u64; 10];
@@ -1447,7 +1654,7 @@ var ys_dfn: u64;
 
 // Worker w's exec block at s: argv at s, envp at s + 16, the path at
 // s + 64, its one environment string at s + 128.
-fn ys_execblk(s: u64, ffd: u64, w: u64, off: u64, cnt: u64) -> u64 {
+@span(s, 512) fn ys_execblk(s: u64, ffd: u64, w: u64, off: u64, cnt: u64) -> u64 {
     let i = 0;
     while i < 16 fuel 16 {
         store8(s + 64 + i, ys_exe[i]);
@@ -1458,7 +1665,6 @@ fn ys_execblk(s: u64, ffd: u64, w: u64, off: u64, cnt: u64) -> u64 {
         store8(s + 128 + i, ys_key[i]);
         i = i + 1;
     }
-    let p = s + 135;
     ys_arg[0] = ys_mfd;
     ys_arg[1] = ffd;
     ys_arg[2] = w;
@@ -1469,16 +1675,25 @@ fn ys_execblk(s: u64, ffd: u64, w: u64, off: u64, cnt: u64) -> u64 {
     ys_arg[7] = yf_tail;
     ys_arg[8] = ys_ppid;
     ys_arg[9] = ys_len;
+    // ten numbers of at most 20 digits and their separators: they end by
+    // byte 345
+    let o = 135;
     i = 0;
     while i < 10 fuel 10 {
-        if i > 0 {
-            store8(p, ' ');
-            p = p + 1;
+        if o > 480 {
+            break;
         }
-        p = ys_putd(p, ys_arg[i]);
+        if i > 0 {
+            store8(s + o, ' ');
+            o = o + 1;
+        }
+        let q = mem_sl(s, 512, o, 20);
+        o = wadd(o, wsub(ys_putd(q, ys_arg[i]), q));
         i = i + 1;
     }
-    store8(p, 0);
+    if o < 512 {
+        store8(s + o, 0);
+    }
     store64(s, s + 64);
     store64(s + 8, 0);
     store64(s + 16, s + 128);
@@ -1487,13 +1702,15 @@ fn ys_execblk(s: u64, ffd: u64, w: u64, off: u64, cnt: u64) -> u64 {
 }
 
 // The environment (at most 64 KiB) into b; its length.
-fn ys_environ(b: u64) -> u64 {
+@span(b, 65536) fn ys_environ(b: u64) -> u64 {
     let n = 0;
     let fd = syscall6(2, bufaddr(ys_envp), 0, 0, 0, 0, 0);
     if slt(fd, 0) == 0 {
-        while n < 65536 fuel 1024 {
+        let t = 0;
+        while t < 1024 && n < 65536 fuel 1024 {
+            t = t + 1;
             let r = syscall6(0, fd, b + n, 65536 - n, 0, 0, 0);
-            if slt(r, 1) == 1 {
+            if slt(r, 1) == 1 || r > 65536 - n {
                 break;
             }
             n = n + r;
@@ -1503,15 +1720,17 @@ fn ys_environ(b: u64) -> u64 {
     return n;
 }
 
-// A hex number at b[i..n) into ys_arg[0]; the index after it.
-fn ys_hex(b: u64, i: u64, n: u64) -> u64 {
+// A hex number at ys_maps[i..n) into ys_arg[0]; the index after it.
+fn ys_hex(i: u64, n: u64) -> u64 {
     let v = 0;
-    while i < n fuel 20 {
-        let c = load8(b + i);
+    let d = 0;
+    while d < 20 && i < n && i < 4194304 fuel 20 {
+        d = d + 1;
+        let c = ys_maps[i];
         if c >= '0' && c <= '9' {
-            v = v * 16 + c - '0';
+            v = wadd(wmul(v, 16), c - '0');
         } else if c >= 'a' && c <= 'f' {
-            v = v * 16 + c - 87;
+            v = wadd(wmul(v, 16), c - 87);
         } else {
             break;
         }
@@ -1526,8 +1745,8 @@ fn ys_hex(b: u64, i: u64, n: u64) -> u64 {
 fn ys_dontfork(keep: u64, on: u64) -> u64 {
     if on == 0 {
         let k = 0;
-        while k < ys_dfn fuel 64 {
-            syscall6(28, ys_dfa[k], ys_dfl[k], 11, 0, 0, 0);
+        while k < ys_dfn && k < 64 fuel 64 {
+            ys_madv(ys_dfa[k], ys_dfl[k], 11);
             k = k + 1;
         }
         ys_dfn = 0;
@@ -1535,43 +1754,52 @@ fn ys_dontfork(keep: u64, on: u64) -> u64 {
     }
     ys_dfn = 0;
     let cap = 4194304;
-    let b = mmap(cap);
+    let b = bufaddr(ys_maps);
     let n = 0;
     let fd = syscall6(2, bufaddr(ys_mapsp), 0, 0, 0, 0, 0);
     if slt(fd, 0) == 1 {
-        syscall6(11, b, cap, 0, 0, 0, 0);
         return 0;
     }
-    while n < cap fuel 65536 {
+    let t = 0;
+    while t < 65536 && n < cap fuel 65536 {
+        t = t + 1;
         let r = syscall6(0, fd, b + n, cap - n, 0, 0, 0);
-        if slt(r, 1) == 1 {
+        if slt(r, 1) == 1 || r > cap - n {
             break;
         }
         n = n + r;
     }
     syscall6(3, fd, 0, 0, 0, 0, 0);
+    if n > cap {
+        n = cap;
+    }
     // "start-end perms offset dev inode [path]" per line
     let i = 0;
-    while i < n fuel 1048576 {
-        i = ys_hex(b, i, n);
+    let st = 0;
+    while st < 1048576 && i < n fuel 1048576 {
+        st = st + 1;
+        i = ys_hex(i, n);
         let a = ys_arg[0];
-        i = ys_hex(b, i + 1, n);
+        i = ys_hex(wadd(i, 1), n);
         let e = ys_arg[0];
         let wr = 0;
-        if i + 2 < n && load8(b + i + 2) == 'w' {
+        let i2 = wadd(i, 2);
+        if i2 < n && ys_maps[i2] == 'w' {
             wr = 1;
         }
         // the sixth field: a path, or none
         let f = 0;
         let anon = 1;
         let sp = 1;
-        while i < n && load8(b + i) != '\n' fuel 8192 {
-            let c = load8(b + i);
+        let q = 0;
+        while q < 8192 && i < n && ys_maps[i] != '\n' fuel 8192 {
+            q = q + 1;
+            let c = ys_maps[i];
             if c == ' ' {
                 sp = 1;
             } else {
                 if sp == 1 {
-                    f = f + 1;
+                    f = wadd(f, 1);
                 }
                 sp = 0;
                 if f == 4 && c != '0' {
@@ -1583,74 +1811,85 @@ fn ys_dontfork(keep: u64, on: u64) -> u64 {
             }
             i = i + 1;
         }
-        i = i + 1;
+        i = wadd(i, 1);
         if wr == 1 && anon == 1 && e > a && e - a >= 1048576 && (keep < a || keep >= e) && ys_dfn < 64 {
-            if syscall6(28, a, e - a, 10, 0, 0, 0) == 0 {
-                ys_dfa[ys_dfn] = a;
-                ys_dfl[ys_dfn] = e - a;
-                ys_dfn = ys_dfn + 1;
+            if ys_madv(a, e - a, 10) == 0 {
+                let d = ys_dfn;
+                if d < 64 {
+                    ys_dfa[d] = a;
+                    ys_dfl[d] = e - a;
+                    ys_dfn = d + 1;
+                }
             }
         }
     }
-    syscall6(11, b, cap, 0, 0, 0, 0);
     return 0;
 }
 
 // A re-executed worker (TL_YSW in its environment): maps the ring, runs
 // ys_child and exits; 0 in any other process.
 fn ys_worker() -> u64 {
-    let b = mmap(65536);
-    let n = ys_environ(b);
+    let n = ys_environ(bufaddr(ys_envb));
+    if n > 65536 {
+        n = 65536;
+    }
     // find TL_YSW= at the start of an entry
     let i = 0;
     let at = n;
-    while i + 7 <= n && at == n fuel 1048576 {
+    let st = 0;
+    while st < 1048576 && wadd(i, 7) <= n && at == n fuel 1048576 {
+        st = st + 1;
         let j = 0;
-        while j < 7 && load8(b + i + j) == ys_key[j] fuel 8 {
+        while j < 7 fuel 8 {
+            let x = wadd(i, j);
+            if x >= n || ys_envb[x] != ys_key[j] {
+                break;
+            }
             j = j + 1;
         }
         if j == 7 {
-            at = i + 7;
+            at = wadd(i, 7);
         } else {
-            while i < n && load8(b + i) != 0 fuel 1048576 {
+            while i < n && ys_envb[i] != 0 fuel 65536 {
                 i = i + 1;
             }
-            i = i + 1;
+            i = wadd(i, 1);
         }
     }
     if at == n {
-        syscall6(11, b, 65536, 0, 0, 0, 0);
         return 0;
     }
     let k = 0;
     let p = at;
     while k < 10 fuel 10 {
         let x = 0;
-        while p < n && load8(b + p) >= '0' && load8(b + p) <= '9' fuel 20 {
-            x = x * 10 + load8(b + p) - '0';
+        let d = 0;
+        while d < 20 && p < n fuel 20 {
+            d = d + 1;
+            let c = ys_envb[p];
+            if c < '0' || c > '9' {
+                break;
+            }
+            x = wadd(wmul(x, 10), c - '0');
             p = p + 1;
         }
         ys_arg[k] = x;
-        p = p + 1;
+        p = wadd(p, 1);
         k = k + 1;
     }
-    syscall6(11, b, 65536, 0, 0, 0, 0);
     ys_ffd = ys_arg[1];
     ys_n = ys_arg[3];
     ys_ahead = ys_arg[4];
     yf_tail = ys_arg[7];
     ys_ppid = ys_arg[8];
     ys_len = ys_arg[9];
-    ys_ts = arena_alloc(16);
-    ys_st = arena_alloc(8);
-    ys_tmp = arena_alloc(64);
-    yf_ts = arena_alloc(64);
-    let m = syscall6(9, 0, ys_len, 3, 16385, ys_arg[0], 0);
-    if m > 18446744073709547520 || ys_n == 0 || ys_ahead == 0 || ys_ffd == 0 {
+    if ys_len != YS_RING || ys_n == 0 || ys_ahead == 0 || ys_ffd == 0 {
         syscall6(231, 1, 0, 0, 0, 0, 0);
     }
-    ys_mem = m;
-    ys_hb = m + (4096 + ys_ahead * 32 + 4095) / 4096 * 4096;
+    ys_mem = ys_fdmap(ys_arg[0], YS_RING);
+    if ys_mem == 0 {
+        syscall6(231, 1, 0, 0, 0, 0, 0);
+    }
     ys_child(ys_arg[2], ys_arg[5], ys_arg[6]);
     return 0;
 }
@@ -1670,37 +1909,32 @@ fn ys_start(want: u64, ahead: u64, off: u64, cnt: u64) -> u64 {
     if ahead > 1048576 {
         ahead = 1048576;
     }
-    if ys_ts == 0 {
-        ys_ts = arena_alloc(16);
-        ys_st = arena_alloc(8);
-        ys_tmp = arena_alloc(64);
+    // the ring, mapped once per process: a memfd the re-executed workers map
+    // too (MAP_SHARED | MAP_NORESERVE), or with no memfd MAP_SHARED |
+    // MAP_ANONYMOUS | MAP_NORESERVE. ys_stop truncates the memfd (its pages
+    // freed) and a later Y line sizes it again, zero; an anonymous ring's
+    // header and slots are zeroed instead. TL_YSFORK=1, or no memfd: forked
+    // workers that keep the parent's mappings
+    let plain = 0;
+    if imp_env(bufaddr(ys_kfork), 10, 0) == 1 {
+        plain = 1;
     }
-    let sl = (4096 + ahead * 32 + 4095) / 4096 * 4096;
-    ys_len = sl + want * YS_HREG;
-    // a memfd the re-executed workers map too (MAP_SHARED |
-    // MAP_NORESERVE); TL_YSFORK=1, or no memfd: MAP_SHARED | MAP_ANONYMOUS |
-    // MAP_NORESERVE and forked workers that keep the parent's mappings
-    ys_mfd = 0;
-    let m = 18446744073709551615;
-    if imp_env(bufaddr(ys_kfork), 10, 0) != 1 {
-        let mfd = syscall6(319, bufaddr(ys_mname), 0, 0, 0, 0, 0);
-        if slt(mfd, 0) == 0 && syscall6(77, mfd, ys_len, 0, 0, 0, 0) == 0 {
-            m = syscall6(9, 0, ys_len, 3, 16385, mfd, 0);
-            ys_mfd = mfd;
+    if ys_mem == 0 {
+        ys_ring_new();
+        if ys_mem == 0 {
+            ys_mem = nd_shm(YS_RING);
         }
-        if m > 18446744073709547520 && slt(mfd, 0) == 0 {
-            syscall6(3, mfd, 0, 0, 0, 0, 0);
-            ys_mfd = 0;
+        if ys_mem == 0 {
+            return 0;
         }
+    } else if ys_mfd != 0 {
+        if syscall6(77, ys_mfd, YS_RING, 0, 0, 0, 0) != 0 {
+            return 0;
+        }
+    } else {
+        ys_zero();
     }
-    if ys_mfd == 0 {
-        m = syscall6(9, 0, ys_len, 3, 16417, 18446744073709551615, 0);
-    }
-    if m > 18446744073709547520 {
-        return 0;
-    }
-    ys_mem = m;
-    ys_hb = m + sl;
+    ys_len = YS_RING;
     ys_ahead = ahead;
     ys_n = want;
     ys_ppid = syscall6(39, 0, 0, 0, 0, 0, 0);
@@ -1709,24 +1943,28 @@ fn ys_start(want: u64, ahead: u64, off: u64, cnt: u64) -> u64 {
     let eb = 0;
     let ffd = 0;
     ys_execd = 0;
-    if ys_mfd != 0 {
-        ffd = syscall6(2, yf_path, 0, 0, 0, 0, 0);
-        // MAP_SHARED | MAP_ANONYMOUS: one 512-byte exec block per worker
-        eb = syscall6(9, 0, YS_MAXW * 512, 3, 33, 18446744073709551615, 0);
-        if slt(ffd, 0) == 1 || eb > 18446744073709547520 {
-            eb = 0;
+    if ys_mfd != 0 && plain == 0 {
+        ffd = syscall6(2, bufaddr(yf_path), 0, 0, 0, 0, 0);
+        if ys_eb == 0 {
+            // MAP_SHARED | MAP_ANONYMOUS: one 512-byte exec block per worker
+            ys_eb = nd_shm(YS_EBN);
+        }
+        if slt(ffd, 0) == 0 && ys_eb != 0 {
+            eb = 1;
         }
     }
     if eb != 0 {
-        ys_dontfork(eb, 1);
+        ys_dontfork(ys_eb, 1);
     }
     while w < want fuel YS_MAXW {
-        let s = eb + w * 512;
+        let s = 0;
         if eb != 0 {
-            ys_execblk(s, ffd, w, off, cnt);
+            let sb = mem_sl(ys_ebp(), YS_EBN, w * 512, 512);
+            ys_execblk(sb, ffd, w, off, cnt);
             ys_execd = w + 1;
+            s = sb;
         }
-        let c = ys_fork(eb, s, w, off, cnt);
+        let c = ys_fork(s, w, off, cnt);
         if c == 0 {
             break;
         }
@@ -1734,14 +1972,10 @@ fn ys_start(want: u64, ahead: u64, off: u64, cnt: u64) -> u64 {
         w = w + 1;
     }
     if eb != 0 {
-        ys_dontfork(eb, 0);
-        syscall6(11, eb, YS_MAXW * 512, 0, 0, 0, 0);
+        ys_dontfork(ys_eb, 0);
     }
     if slt(ffd, 1) == 0 {
         syscall6(3, ffd, 0, 0, 0, 0, 0);
-    }
-    if ys_mfd != 0 {
-        syscall6(3, ys_mfd, 0, 0, 0, 0, 0);
     }
     if w < want {
         // fewer than asked: the ones forked take blocks no one else would
@@ -1752,17 +1986,27 @@ fn ys_start(want: u64, ahead: u64, off: u64, cnt: u64) -> u64 {
     return 0;
 }
 
-// Forks worker w (s: its exec block when eb != 0): the worker's pid, 0
+// The ring's header page and slots zeroed (an anonymous ring used again).
+fn ys_zero() -> u64 {
+    let r = ys_ring();
+    let k = 0;
+    while k < YS_SLW fuel YS_SLW {
+        mem_st64(r, YS_RW, k, 0);
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Forks worker w (s: its exec block, or 0 for none): the worker's pid, 0
 // when the fork failed. The child re-executes at once, or runs ys_child,
 // and never returns.
-fn ys_fork(eb: u64, s: u64, w: u64, off: u64, cnt: u64) -> YsLive {
+fn ys_fork(s: u64, w: u64, off: u64, cnt: u64) -> YsLive {
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
-        if eb != 0 {
+        if s != 0 {
             // re-exec at once: no page of the parent's state is ever
             // shared (its large mappings are not even in this child)
-            syscall6(59, s + 64, s, s + 16, 0, 0, 0);
-            syscall6(231, 127, 0, 0, 0, 0, 0);
+            ys_exec(s);
         }
         ys_child(w, off, cnt);
     }
@@ -1774,7 +2018,10 @@ fn ys_fork(eb: u64, s: u64, w: u64, off: u64, cnt: u64) -> YsLive {
 // Kills worker c and reaps it.
 fn ys_end(c: YsLive) -> u64 {
     syscall6(62, c, 9, 0, 0, 0, 0);
-    while syscall6(61, c, ys_st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 { }
+    let t = 0;
+    while t < 1048576 && syscall6(61, c, bufaddr(ys_st), 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+        t = t + 1;
+    }
     return 0;
 }
 // Worker c exited and was reaped (ys_take's wait4).
@@ -1786,49 +2033,61 @@ fn ys_take(k: u64) -> u64 {
     if ys_n == 0 {
         return 0;
     }
-    let s = ys_mem + 4096 + (k % ys_ahead) * 32;
-    let w = k % ys_n;
-    if load64(s) != k + 1 {
+    let ring = ys_ring();
+    let nw = ys_n;
+    let ah = ys_ahead;
+    if nw > YS_MAXW || ah == 0 || ah > 1048576 {
+        ys_exit(99);
+        return 0;
+    }
+    let sw = 512 + (k % ah) * 4;             // its slot's first word
+    let w = k % nw;
+    let k1 = wadd(k, 1);
+    if mem_ld64(ring, YS_RW, sw) != k1 {
         let t0 = fol_now_us();
         let q = 0;
-        while load64(s) != k + 1 fuel 1099511627776 {
+        while q < 1099511627776 && mem_ld64(ring, YS_RW, sw) != k1 fuel 1099511627776 {
             ys_pause(q);
             q = q + 1;
-            if q % 1024 == 0 && load64(s) != k + 1 {
-                store64(ys_st, 0);
-                if syscall6(61, ys_pid[w], ys_st, 1, 0, 0, 0) == ys_pid[w] {
+            if q % 1024 == 0 && mem_ld64(ring, YS_RW, sw) != k1 {
+                let st = bufaddr(ys_st);
+                store64(st, 0);
+                if syscall6(61, ys_pid[w], st, 1, 0, 0, 0) == ys_pid[w] {
                     let c = ys_unpark(w);
                     if c != 0 { ys_reaped(c); }
-                    if load64(s) != k + 1 {
-                        ys_wait = ys_wait + fol_now_us() - t0;
+                    if mem_ld64(ring, YS_RW, sw) != k1 {
+                        ys_wait = wadd(ys_wait, wsub(fol_now_us(), t0));
                         ys_stop();
-                        ys_fall = ys_fall + 1;
+                        ys_fall = wadd(ys_fall, 1);
                         return 0;
                     }
                 }
             }
         }
-        ys_wait = ys_wait + fol_now_us() - t0;
+        ys_wait = wadd(ys_wait, wsub(fol_now_us(), t0));
     }
-    let at = load64(s + 8);
-    let nt = load64(s + 16);
-    if load64(s + 24) != 0 {
-        ys_fall = ys_fall + 1;
+    let at = mem_ld64(ring, YS_RW, sw + 1);
+    let nt = mem_ld64(ring, YS_RW, sw + 2);
+    if mem_ld64(ring, YS_RW, sw + 3) != 0 {
+        ys_fall = wadd(ys_fall, 1);
+    }
+    if nt > IMP_MAX_TX {
+        nt = 0;                              // never: a worker keeps nt <= IMP_MAX_TX
     }
     if nt > 0 {
-        let o = ys_hb + w * YS_HREG + at % YS_HREG;
-        mem_copy(imp_hint, o, nt * 21);
-        mem_copy(imp_hx, o + nt * 21, nt * HD_HX);
+        let hr = mem_sl(ring, YS_RING, YS_SL + w * YS_HREG + at % YS_HREG, nt * YS_REC);
+        mem_copy(imp_hint, hr, nt * 21);
+        mem_copy(imp_hx, wadd(hr, nt * 21), nt * HD_HX);
         imp_hint_n = nt;
         imp_hx_n = nt;
-        ys_blocks = ys_blocks + 1;
-        store64(ys_mem + 64 + w * 64, at + nt * YS_REC);
+        ys_blocks = wadd(ys_blocks, 1);
+        mem_st64(ring, YS_RW, 8 + 8 * w, wadd(at, nt * YS_REC));
     }
-    store64(ys_mem, k + 1);
+    mem_st64(ring, YS_RW, 0, k1);
     return 0;
 }
 
-// Stops and reaps the workers, unmaps the ring.
+// Stops and reaps the workers, frees the ring's pages.
 fn ys_stop() -> u64 {
     let w = 0;
     while w < YS_MAXW fuel YS_MAXW {
@@ -1837,7 +2096,9 @@ fn ys_stop() -> u64 {
         w = w + 1;
     }
     if ys_n != 0 {
-        syscall6(11, ys_mem, ys_len, 0, 0, 0, 0);
+        if ys_mfd != 0 {
+            syscall6(77, ys_mfd, 0, 0, 0, 0, 0);    // the ring's pages freed (ys_start sizes it again)
+        }
         ys_n = 0;
     }
     return 0;
@@ -1861,7 +2122,7 @@ fn ys_report(n: u64, h0: u64) -> u64 {
     ys_word(0);
     ys_kv(1, n);
     ys_kv(2, ys_blocks);
-    ys_kv(3, imp_hinted - h0);
+    ys_kv(3, wsub(imp_hinted, h0));
     ys_kv(4, ys_fall);
     ys_kv(5, ys_wait / 1000);
     ys_kv(6, ys_execd);
@@ -1875,18 +2136,16 @@ fn ys_report(n: u64, h0: u64) -> u64 {
 // end of the file; 1 when it cannot be opened, ends inside a block or holds
 // something other than a list.
 fn yf_import() -> u64 {
-    if yf_buf == 0 {
-        yf_buf = arena_alloc(YF_CAP);
-        yf_path = arena_alloc(4096);
-    }
     skip_sp();
+    let p = ip;
     let n = 0;
-    while ip < in_len && inb[ip] != ' ' && inb[ip] != '\n' && inb[ip] != '\r' && n < 4000 fuel 4096 {
-        store8(yf_path + n, inb[ip]);
-        ip = ip + 1;
+    while n < 4000 && p < in_len && p < IN_CAP && inb[p] != ' ' && inb[p] != '\n' && inb[p] != '\r' fuel 4096 {
+        yf_path[n] = inb[p];
+        p = p + 1;
         n = n + 1;
     }
-    store8(yf_path + n, 0);
+    ip = p;
+    yf_path[n] = 0;
     // optional: the byte offset of the first block to import (a snapshot
     // line's yoff=) and how many blocks to import (0: to the end)
     let off = get_dec();
@@ -1895,11 +2154,8 @@ fn yf_import() -> u64 {
     let ysw = get_dec();
     let ysa = get_dec();
     // optional: tail seconds (the file may still be growing)
-    yf_tail = get_dec() * 1000000;
-    if yf_ts == 0 {
-        yf_ts = arena_alloc(64);
-    }
-    yf_fd = syscall6(2, yf_path, 0, 0, 0, 0, 0);
+    yf_tail = wmul(get_dec(), 1000000);
+    yf_fd = syscall6(2, bufaddr(yf_path), 0, 0, 0, 0, 0);
     if slt(yf_fd, 0) == 1 {
         return 1;
     }
@@ -1915,7 +2171,7 @@ fn yf_import() -> u64 {
     // the first verifier: from the state so far to the first <every>-th block
     let pe = pipe_every;
     if pe != 0 && imp_have_parent == 1 && pipe_fork(imp_p_number) == 1 {
-        cnt = pe - imp_p_number % pe;
+        cnt = wsub(pe, imp_p_number % pe);
     }
     pax_dwant = 0;
     if ta_on == 1 || (quiet == 1 && pe == 0 && pipe_child == 0) {
@@ -1929,8 +2185,8 @@ fn yf_import() -> u64 {
         pax_dline = ta_nw;
     }
     pax_init();
-    syscall6(28, pax_lgm, YF_LPOP, 23, 0, 0, 0);   // the write logs' first pages present (MADV_POPULATE_WRITE):
-    syscall6(28, pax_lgm + PAX_LOGCAP, YF_LPOP, 23, 0, 0, 0);   // no first-touch fault per page in the committer
+    imp_px_pop(pax_lgm, YF_LPOP);                      // the write logs' first pages present (MADV_POPULATE_WRITE):
+    imp_px_pop(wadd(pax_lgm, PAX_LOGCAP), YF_LPOP);    // no first-touch fault per page in the committer
     if ta_on == 1 {
         pax_dpin(ta_pid);
         pax_dpin(ta_rpid);
@@ -1940,7 +2196,7 @@ fn yf_import() -> u64 {
         // TL_PARX in replay mode (Q line: verdicts only for bad blocks): the state
         // roots on another core (store/trie_async.tl) unless TL_PARX_D=0 or a D line started it
         prestate_reset();
-        state_root(yf_ts + 16);
+        state_root(bufaddr(fl_tmp));
         flush();
         // TL_PARX_D=k (k >= 2): each root split between the k cores par_ahead.tl left
         if pax_d >= 2 {
@@ -1962,14 +2218,21 @@ fn yf_import() -> u64 {
     ys_start(ysw, ysa, off, cnt);
     let ysn = ys_n;
     let bad = 0;
-    while (cnt == 0 || done < cnt) && yf_need(1) == 1 fuel 1099511627776 {
+    let st = 0;
+    while st < 1099511627776 && (cnt == 0 || done < cnt) && yf_need(1) == 1 fuel 1099511627776 {
+        st = st + 1;
         let q = pax_next(pe | pipe_child);
         if q != 0 {
             let crd = cr_ev(CR_DISP, 0);
-            yf_window(cnt, done + pax_left(), q - 1);
+            yf_window(cnt, wadd(done, pax_left()), q - 1);
             cr_back(crd);
         }
-        let b = load8(yf_buf + yf_s);
+        let at = yf_s;
+        if at >= YF_CAP {
+            bad = 1;                 // never: yf_need(1) left a byte
+            break;
+        }
+        let b = yf_buf[at];
         let total = 0;
         if b >= 0xf8 {
             let ll = b - 0xf7;
@@ -1977,13 +2240,20 @@ fn yf_import() -> u64 {
                 bad = 1;
                 break;
             }
+            let at2 = yf_s;
             let len = 0;
             let k = 0;
+            let lbad = 0;
             while k < ll fuel 8 {
-                len = (len << 8) | load8(yf_buf + yf_s + 1 + k);
+                let x = wadd(wadd(at2, 1), k);
+                if x >= YF_CAP {
+                    lbad = 1;        // never: yf_need(1 + ll) left them
+                    break;
+                }
+                len = (len << 8) | yf_buf[x];
                 k = k + 1;
             }
-            if len > RAW_CAP {
+            if len > RAW_CAP || lbad == 1 {
                 bad = 1;
                 break;
             }
@@ -1998,9 +2268,10 @@ fn yf_import() -> u64 {
             bad = 1;
             break;
         }
-        mem_copy(raw, yf_buf + yf_s, total);
-        yf_s = yf_s + total;
-        sn_yoff = yf_base + yf_s + 1;
+        let s1 = yf_s;
+        mem_copy(bufaddr(fl_raw), wadd(bufaddr(yf_buf), s1), total);
+        yf_s = wadd(s1, total);
+        sn_yoff = wadd(wadd(yf_base, yf_s), 1);
         prestate_reset();
         have_b = 0;
         let okb = n_all_ok;
@@ -2010,9 +2281,9 @@ fn yf_import() -> u64 {
         cr_mark(CR_BDONE, imp_p_number);
         imp_hint_n = 0;
         flush();
-        done = done + 1;
-        if pe != 0 && pipe_child == 0 && n_all_ok == okb + 1 && imp_root_deferred == 0 && imp_p_number % pe == 0 && pipe_fork(imp_p_number) == 1 {
-            cnt = done + pe;
+        done = wadd(done, 1);
+        if pe != 0 && pipe_child == 0 && n_all_ok == wadd(okb, 1) && imp_root_deferred == 0 && imp_p_number % pe == 0 && pipe_fork(imp_p_number) == 1 {
+            cnt = wadd(done, pe);
         }
     }
     ys_stop();
@@ -2052,18 +2323,23 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     codec_err = 0;
     cap_full = 0;
     imp_st_mark(ST_IO);
-    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, raw, rawlen);
+    if rawlen > RAW_CAP {
+        ys_exit(99);                     // never: R and N lines and Y blocks fit RAW_CAP
+        return 0;
+    }
+    let rp = bufaddr(fl_raw);
+    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, rp, rawlen);
     imp_st_mark(ST_DEC);
     if have_b == 0 {
         // An R line alone: the number is the header's (the previous block's
         // + 1 when it does not decode) and the hash the sealed header's, so
         // hash_ok checks nothing; parent links still chain every block.
-        num = imp_p_number + 1;
-        if e == 0 && rd_end == raw + rawlen {
+        num = wadd(imp_p_number, 1);
+        if e == 0 && rd_end == wadd(rp, rawlen) {
             num = imp_u(fld(0, 0), I_NUMBER);
             imp_seal(0);
             sealed = 1;
-            mem_copy(bh, bufaddr(imp_hash), 32);
+            mem_copy(bufaddr(fl_bh), bufaddr(imp_hash), 32);
         }
     }
     have_b = 0;
@@ -2071,9 +2347,9 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         t_first = t0;
         b_first = num;
     }
-    n_blocks = n_blocks + 1;
+    n_blocks = wadd(n_blocks, 1);
     b_last = num;
-    if e != 0 || rd_end != raw + rawlen {
+    if e != 0 || rd_end != wadd(rp, rawlen) {
         if pend_n > 0 {
             pend_release(pend_n, 0, num, 8);
         }
@@ -2092,13 +2368,13 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     }
     let hdr = fld(0, 0);
     let inner = imp_inner(hdr);
-    let ntx = pl[fld(0, B_TXS)];
-    n_txs = n_txs + ntx;
+    let ntx = pool_l(fld(0, B_TXS));
+    n_txs = wadd(n_txs, ntx);
     if sealed == 0 {
         imp_seal(0);
     }
-    let hash_ok = mem_eq(bufaddr(imp_hash), bh, 32);
-    n_hash_ok = n_hash_ok + hash_ok;
+    let hash_ok = mem_eq(bufaddr(imp_hash), bufaddr(fl_bh), 32);
+    n_hash_ok = wadd(n_hash_ok, hash_ok);
     if imp_u(hdr, I_NUMBER) == 0 {
         // Block 0: checked against the chainspec genesis (G line) and the
         // root of its alloc (A/S lines after B 0), as drivers/node_import.tl.
@@ -2113,8 +2389,8 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         e = imp_genesis(0);
         if e == 0 && hash_ok == 1 {
             w(15);
-            n_genesis_ok = n_genesis_ok + imp_genesis_root_ok;
-            n_all_ok = n_all_ok + 1;
+            n_genesis_ok = wadd(n_genesis_ok, imp_genesis_root_ok);
+            n_all_ok = wadd(n_all_ok, 1);
             imp_advance(0);
             fol_ring_save();
         } else {
@@ -2135,7 +2411,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     // block's line is in out[] in one piece.
     // Link: the last block, a recent one (reorg), or none (anchor / gap);
     // lk is its word, larg the reorg depth or the blocks missed.
-    let par = po[fld(inner, I_PARENT)];
+    let par = pool_span(fld(inner, I_PARENT), 32);
     let linked = 0;
     let anchored = 0;
     let lk = 21;
@@ -2144,21 +2420,21 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         lk = 20;
         anchored = 1;
         rep_unlink = 1;
-    } else if num == imp_p_number + 1 && mem_eq(par, imp_p_hash, 32) == 1 {
+    } else if num == wadd(imp_p_number, 1) && mem_eq(par, imp_p_hash_m(), 32) == 1 {
         lk = 15;
         linked = 1;
     } else if num > 0 && num <= imp_p_number && fol_ring_has(num - 1, par) == 1 {
         lk = 18;
-        larg = imp_p_number + 1 - num;
-        n_reorg = n_reorg + 1;
+        larg = wsub(wadd(imp_p_number, 1), num);
+        n_reorg = wadd(n_reorg, 1);
         pend_drop_from(num);
         fol_ring_drop_above(num - 1, imp_p_number);
         fol_ring_restore(num - 1);
         linked = 1;
-    } else if num > imp_p_number + 1 {
+    } else if num > wadd(imp_p_number, 1) {
         lk = 19;
-        larg = num - imp_p_number - 1;
-        n_gap = n_gap + 1;
+        larg = wsub(wsub(num, imp_p_number), 1);
+        n_gap = wadd(n_gap, 1);
         imp_have_parent = 0;
         anchored = 1;
         rep_unlink = 1;
@@ -2172,8 +2448,8 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     }
     let first = e;
     if e == 0 {
-        n_hdr_ok = n_hdr_ok + 1;
-        n_linked = n_linked + linked;
+        n_hdr_ok = wadd(n_hdr_ok, 1);
+        n_linked = wadd(n_linked, linked);
     }
     let hdr_v = b2v(e != 0);
     imp_st_mark(ST_HDR);
@@ -2183,12 +2459,12 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         first = e;
     }
     if e == 0 {
-        n_body_ok = n_body_ok + 1;
+        n_body_ok = wadd(n_body_ok, 1);
     }
     let body_v = b2v(e != 0);
     let txr_v = 2 - 2 * imp_tx_root_checked;
     if first == 0 {
-        fpx_hand(raw, rawlen);       // node/fpx.tl: the persistent TL_PAR workers take it
+        fpx_hand(rp, rawlen);       // node/fpx.tl: the persistent TL_PAR workers take it
     }
     e = imp_execute(0);
     let r = imp_exec_reached;
@@ -2199,10 +2475,10 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     let exec_v = 2;
     if r >= 2 {
         exec_v = 0;
-        n_exec = n_exec + 1;
-        n_gas = n_gas + imp_u(hdr, I_GAS_USED);
+        n_exec = wadd(n_exec, 1);
+        n_gas = wadd(n_gas, imp_u(hdr, I_GAS_USED));
         if ntx > 0 {
-            n_exec_tx = n_exec_tx + 1;
+            n_exec_tx = wadd(n_exec_tx, 1);
         }
     }
     let v = 2;
@@ -2210,7 +2486,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         v = 1;
         if imp_gas_sum == imp_u(hdr, I_GAS_USED) {
             v = 0;
-            n_gas_ok = n_gas_ok + 1;
+            n_gas_ok = wadd(n_gas_ok, 1);
         }
     }
     let gas_v = v;
@@ -2223,7 +2499,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     } else if e == 0 || e == E_BLOOM || e == E_STATE_ROOT || e == U_STATE_ROOT {
         v = 0;
         if rq == 0 {
-            n_rcpt_ok = n_rcpt_ok + 1;
+            n_rcpt_ok = wadd(n_rcpt_ok, 1);
         }
     }
     let rcpt_v = v;
@@ -2234,24 +2510,24 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         v = 0;
     } else if r >= 2 {
         v = 1;
-        if mem_eq(imp_bloom, po[fld(inner, I_BLOOM)], 256) == 1 {
+        if mem_eq(imp_bloom_m(), pool_span(fld(inner, I_BLOOM), 256), 256) == 1 {
             v = 0;
-            n_bloom_ok = n_bloom_ok + 1;
+            n_bloom_ok = wadd(n_bloom_ok, 1);
         }
     }
     let bloom_v = v;
     v = 2;
     if e == 0 && imp_root_deferred == 1 {
-        n_state_def = n_state_def + 1;
+        n_state_def = wadd(n_state_def, 1);
     } else if e == 0 {
         v = 0;
-        n_state_ok = n_state_ok + 1;
+        n_state_ok = wadd(n_state_ok, 1);
         let bel = epoch_len;
         if bel == 0 {
             bel = 21600;
         }
-        if (num + 1) % bel == 0 {
-            n_bnd_ok = n_bnd_ok + 1;
+        if wadd(num, 1) % bel == 0 {
+            n_bnd_ok = wadd(n_bnd_ok, 1);
         }
     } else if e == E_STATE_ROOT {
         v = 1;
@@ -2268,15 +2544,15 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         held = 1;
     }
     if v == 0 {
-        n_fin_ok = n_fin_ok + 1;
+        n_fin_ok = wadd(n_fin_ok, 1);
     } else if v == 1 {
-        n_fin_bad = n_fin_bad + 1;
+        n_fin_bad = wadd(n_fin_bad, 1);
     } else if held == 0 {
-        n_fin_na = n_fin_na + 1;
+        n_fin_na = wadd(n_fin_na, 1);
     }
     let fin_v = v;
     if gas_v == 0 && rcpt_v == 0 && bloom_v == 0 && first == 0 && hash_ok == 1 && linked + anchored > 0 {
-        n_all_ok = n_all_ok + 1;
+        n_all_ok = wadd(n_all_ok, 1);
     }
     if first == 0 {
         first = e;
@@ -2287,10 +2563,10 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         state_commit();
         committed = 1;
         if ta_on == 1 {
-            ta_rq_root = po[fld(inner, I_RECEIPTS_ROOT)];
-            ta_rq_bloom = po[fld(inner, I_BLOOM)];
+            ta_rq_root = pool_span(fld(inner, I_RECEIPTS_ROOT), 32);
+            ta_rq_bloom = pool_span(fld(inner, I_BLOOM), 256);
             ta_stale = 1;
-            ta_ship(num, po[fld(inner, I_STATE_ROOT)]);
+            ta_ship(num, pool_span(fld(inner, I_STATE_ROOT), 32));
         }
     } else if e <= 100 || e >= 107 {
         state_abort();
@@ -2303,13 +2579,14 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     if timed {
         t1 = fol_now_us();
         t_last = t1;
-        sum_us = sum_us + (t1 - t0);
+        sum_us = wadd(sum_us, wsub(t1, t0));
         let bms = imp_ms(hdr);
-        if t1 / 1000 > bms {
-            lag = t1 / 1000 - bms;
+        let tms = t1 / 1000;
+        if tms > bms {
+            lag = tms - bms;
         }
-        sum_lag = sum_lag + lag;
-        n_timed = n_timed + 1;
+        sum_lag = wadd(sum_lag, lag);
+        n_timed = wadd(n_timed, 1);
     }
     if n_out + 4096 > OUT_CAP {
         // room for the whole line
@@ -2346,7 +2623,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
             put(' ');
             w(43);
             put('=');
-            vpos = n_out - lmark;
+            vpos = wsub(n_out, lmark);
             w2(0);
         } else {
             verdict(43, fin_v);
@@ -2355,11 +2632,14 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         w(12);
         put('=');
         put_code(first);
-        kv(13, t1 - t0);
+        kv(13, wsub(t1, t0));
         kv(14, lag);
         put('\n');
-        ln = n_out - lmark;
-        pend_copy(linebuf, bufaddr(out) + lmark, ln);
+        let lnn = wsub(n_out, lmark);
+        let ld = mem_sl(bufaddr(linebuf), OUT_CAP, 0, lnn);
+        let lsrc = mem_sl(bufaddr(out), OUT_CAP, lmark, lnn);
+        pend_copy(ld, lsrc, lnn);
+        ln = lnn;
         n_out = lmark;
     }
     // The line (out[lmark..n_out]) waits in linebuf while the held run is
@@ -2387,21 +2667,21 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         pend_add(num, ln, vpos, show);
     } else if quiet == 0 || all_ok == 0 {
         let i = 0;
-        while i < ln fuel OUT_CAP {
-            put(load8(linebuf + i));
+        while i < ln && i < OUT_CAP fuel OUT_CAP {
+            put(linebuf[i]);
             i = i + 1;
         }
     }
-    if all_ok == 0 && snap_on == 1 && snap_bad == 0 && stop_bad == 1 && committed == 0 && linked == 1 && snap_last != num - 1 && pend_before == 0 && imp_root_every <= 1 {
+    if all_ok == 0 && snap_on == 1 && snap_bad == 0 && stop_bad == 1 && committed == 0 && linked == 1 && snap_last != wsub(num, 1) && pend_before == 0 && imp_root_every <= 1 {
         // The block changed no committed state: snapshot its parent (from
         // the ring, the fin round as before its certificate), where a
         // replay resumes once the block imports after a fix.
-        fol_ring_restore(num - 1);
+        fol_ring_restore(wsub(num, 1));
         nfin_seen = fs0;
         nfin_r_epoch = fe0;
         nfin_r_view = fv0;
         snap_write(epoch_len);
-        snap_last = num - 1;
+        snap_last = wsub(num, 1);
     }
     if all_ok == 0 {
         snap_bad = 1;
@@ -2421,7 +2701,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         summary();
         ys_exit(7);
     }
-    if all_ok && snap_on == 1 && snap_bad == 0 && snap_every != 0 && (num - snap_base) % snap_every == 0 && root_settle(num) == 1 {
+    if all_ok && snap_on == 1 && snap_bad == 0 && snap_every != 0 && wsub(num, snap_base) % snap_every == 0 && root_settle(num) == 1 {
         if pend_n == 0 {
             snap_write(epoch_len);
             snap_last = num;
@@ -2433,18 +2713,20 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         snap_last = num;
         snap_due = 0;
     }
-    if epoch_len != 0 && (num + 1) % epoch_len == 0 && hash_ok == 1 && fin_v != 1 {
+    if epoch_len != 0 && wadd(num, 1) % epoch_len == 0 && hash_ok == 1 && fin_v != 1 {
         // the next epoch's identity: from a finalized boundary block, or a
         // held one that keeps the current identity; a held one with a new
         // identity waits for its proof (pend_release)
         let ex = fld(inner, I_EXTRA);
-        if fin_v == 0 || fin_mode == 0 || (held == 1 && bnd_trusted(num, po[ex], pl[ex]) == 1) {
-            fin_learn(num, po[ex], pl[ex]);
-        } else if held == 1 && pl[ex] <= 65536 {
+        let exl = pool_l(ex);
+        let exa = pool_span(ex, exl);
+        if fin_v == 0 || fin_mode == 0 || (held == 1 && bnd_trusted(num, exa, exl) == 1) {
+            fin_learn(num, exa, exl);
+        } else if held == 1 && exl <= 65536 {
             bnd_have = 1;
             bnd_num = num;
-            bnd_len = pl[ex];
-            pend_copy(bnd_x, po[ex], bnd_len);
+            bnd_len = exl;
+            pend_copy(bufaddr(bnd_x), exa, exl);
             w(49);
             put(' ');
             put_num(num);
@@ -2453,7 +2735,8 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
             put('\n');
         }
     }
-    if n_blocks % sum_every == 0 {
+    let se = sum_every;
+    if se > 0 && n_blocks % se == 0 {
         summary();
     }
     return 0;
@@ -2464,13 +2747,13 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
 var par_w: [u8; 64] = "par jobs failed wall_ms exit ";
 fn par_word(k: u64) -> u64 {
     let i = 0;
-    while k > 0 fuel 64 {
+    while i < 64 && k > 0 fuel 64 {
         if par_w[i] == ' ' {
             k = k - 1;
         }
         i = i + 1;
     }
-    while par_w[i] != ' ' fuel 64 {
+    while i < 64 && par_w[i] != ' ' fuel 64 {
         put(par_w[i]);
         i = i + 1;
     }
@@ -2478,23 +2761,22 @@ fn par_word(k: u64) -> u64 {
 }
 
 fn par_fork() -> u64 {
-    if par_log == 0 {
-        par_log = arena_alloc(4096);
-    }
     if par_n == PAR_MAX {
         exit(43);
     }
     skip_sp();
+    let p = ip;
     let n = 0;
-    while ip < in_len && inb[ip] != ' ' && inb[ip] != '\n' && n < 4000 fuel 4096 {
-        store8(par_log + n, inb[ip]);
-        ip = ip + 1;
+    while n < 4000 && p < in_len && p < IN_CAP && inb[p] != ' ' && inb[p] != '\n' fuel 4096 {
+        par_log[n] = inb[p];
+        p = p + 1;
         n = n + 1;
     }
-    store8(par_log + n, 0);
+    ip = p;
+    par_log[n] = 0;
     let dl = snap_get_path(1);
     let delta = 1;
-    if dl == 1 && load8(sn_lpath) == '-' {
+    if dl == 1 && load8(sn_lp()) == '-' {
         delta = 0;
     }
     if par_n == 0 {
@@ -2518,7 +2800,7 @@ fn par_fork() -> u64 {
         return 0;
     }
     // the child: O_WRONLY | O_CREAT | O_TRUNC
-    let fd = syscall6(2, par_log, 577, 420, 0, 0, 0);
+    let fd = syscall6(2, bufaddr(par_log), 577, 420, 0, 0, 0);
     if slt(fd, 0) == 1 {
         exit(43);
     }
@@ -2554,17 +2836,20 @@ fn par_fork() -> u64 {
 // EOF with chunks forked: wait for each; "par jobs=<n> failed=<m>
 // wall_ms=<first fork to last exit>", a "par exit=<status> <k>" line per
 // failed chunk; exit 44 when any failed.
+var par_st: [u8; 16];       // wait4 status
 fn par_wait() -> u64 {
-    let st = arena_alloc(8);
+    let st = bufaddr(par_st);
     let bad = 0;
     let k = 0;
     while k < par_n fuel PAR_MAX {
         store64(st, 0);
-        while syscall6(61, par_pid[k], st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+        let t = 0;
+        while t < 1048576 && syscall6(61, par_pid[k], st, 0, 0, 0, 0) == wsub(0, 4) fuel 1048576 {
+            t = t + 1;
         }
         let s = load64(st) & 65535;
         if s != 0 {
-            bad = bad + 1;
+            bad = wadd(bad, 1);
             par_word(0);
             put(' ');
             par_word(4);
@@ -2592,7 +2877,7 @@ fn par_wait() -> u64 {
     put(' ');
     par_word(3);
     put('=');
-    put_num((fol_now_us() - par_t0) / 1000);
+    put_num(wsub(fol_now_us(), par_t0) / 1000);
     put('\n');
     flush();
     if bad > 0 {
@@ -2604,19 +2889,6 @@ fn par_wait() -> u64 {
 fn main() -> u64 {
     hash_use_jit();                  // crypto/hash_jit.tl: generated keccak and sha256
     tempo_schemas();
-    raw = arena_alloc(RAW_CAP);
-    bh = arena_alloc(64);
-    tmp = arena_alloc(64);
-    pa = arena_alloc(64);
-    pb = arena_alloc(64);
-    pc = arena_alloc(1048576);
-    txh = arena_alloc(MAX_TX * 32);
-    fin = arena_alloc(4096);
-    kx = arena_alloc(65536);
-    pend_buf = arena_alloc(PEND_BYTES);
-    linebuf = arena_alloc(OUT_CAP);
-    bnd_x = arena_alloc(65536);
-    g_extra = arena_alloc(65536);
     sum_every = SUMMARY_EVERY;
     snap_last = 18446744073709551615;
     nfin_init();
@@ -2629,7 +2901,9 @@ fn main() -> u64 {
     let inited = 0;
     let num = 0;
     let nt = 0;
-    while 1 fuel 1000000000 {
+    let lines = 0;
+    while lines < 1000000000 fuel 1000000000 {
+        lines = lines + 1;
         // the head's read workers (node/rpc_workers.tl), then the RPC
         // served until the next input line
         if rh_lfd != 0 && rh_line_ready() == 0 {
@@ -2641,7 +2915,7 @@ fn main() -> u64 {
         }
         let tag = get_tag();
         if tag != 'J' {
-            rjm_tick = rjm_tick + 1;    // node/rpc_memo.tl: every input but J moves the head tag
+            rjm_tick = wadd(rjm_tick, 1);    // node/rpc_memo.tl: every input but J moves the head tag
         }
         if tag == 'V' {
             // V <fork ordinal> <activation timestamp | n>: the chain spec
@@ -2657,7 +2931,7 @@ fn main() -> u64 {
                 inited = 1;
             }
             num = get_dec();
-            get_hex(bh, 64);
+            get_hex(bufaddr(fl_bh), 64);
             get_dec();
             nt = 0;
             have_fin = 0;
@@ -2670,50 +2944,51 @@ fn main() -> u64 {
             if nt >= MAX_TX {
                 px_exit(6);
             }
-            get_hex(txh + nt * 32, 32);
+            get_hex(bufaddr(fl_tx), 32);
             nt = nt + 1;
         } else if tag == 'A' {
-            get_hex(pa, 64);
-            get_hex(pb, 64);
+            get_hex(bufaddr(pa), 64);
+            get_hex(bufaddr(pb), 64);
             let pnonce = get_dec();
-            let cl = get_hex(pc, 1048576);
-            prestate_account(pa, pb, pnonce, pc, cl);
+            let cl = get_hex(bufaddr(pc), 1048576);
+            let ca = mem_sl(bufaddr(pc), 1048576, 0, cl);
+            prestate_account(bufaddr(pa), bufaddr(pb), pnonce, ca, cl);
             if num == 0 {
-                imp_genesis_account(pa, pb, pnonce, pc, cl);
+                imp_genesis_account(bufaddr(pa), bufaddr(pb), pnonce, bufaddr(pc), cl);
             }
         } else if tag == 'S' {
-            get_hex(pa, 64);
-            get_hex(pb, 64);
-            get_hex(pc, 1048576);
-            prestate_slot(pa, pb, pc);
+            get_hex(bufaddr(pa), 64);
+            get_hex(bufaddr(pb), 64);
+            get_hex(bufaddr(pc), 1048576);
+            prestate_slot(bufaddr(pa), bufaddr(pb), bufaddr(pc));
             if num == 0 {
-                imp_genesis_slot(pa, pb, pc);
+                imp_genesis_slot(bufaddr(pa), bufaddr(pb), bufaddr(pc));
             }
         } else if tag == 'W' {
-            let wl = get_hex(pc, 1048576);
-            witness_node(pc, wl);
+            let wl = get_hex(bufaddr(pc), 1048576);
+            witness_node(bufaddr(pc), wl);
         } else if tag == 'M' {
             // M <rlp trie node hex>: a node of the head block's post-state
             // from upstream's eth_getProof (node/state_store.tl
             // witness_more), for a proof whose path the witness left
-            let ml = get_hex(pc, 1048576);
-            witness_more(pc, ml);
+            let ml = get_hex(bufaddr(pc), 1048576);
+            witness_more(bufaddr(pc), ml);
         } else if tag == 'F' {
-            get_hex(tmp, 64);
+            get_hex(bufaddr(fl_tmp), 64);
         } else if tag == 'G' {
             // G <nonce> <timestamp> <gas limit> <base fee> <extra> <mix> <coinbase>
             if inited == 0 {
                 imp_init(chain);
                 inited = 1;
             }
-            get_hex(pa, 64);
+            get_hex(bufaddr(pa), 64);
             let gts = get_dec();
             let ggl = get_dec();
             let gbf = get_dec();
-            let gxl = get_hex(g_extra, 65536);
-            get_hex(pb, 64);
-            get_hex(tmp, 64);
-            imp_genesis_header(pa, gts, ggl, gbf, g_extra, gxl, pb, tmp);
+            let gxl = get_hex(bufaddr(g_extra), 65536);
+            get_hex(bufaddr(pb), 64);
+            get_hex(bufaddr(fl_tmp), 64);
+            imp_genesis_header(bufaddr(pa), gts, ggl, gbf, bufaddr(g_extra), gxl, bufaddr(pb), bufaddr(fl_tmp));
         } else if tag == 'O' {
             pipe_line();
         } else if tag == 'D' {
@@ -2737,7 +3012,7 @@ fn main() -> u64 {
             // seal a genesis load and sync the tries, so both copies
             // start from clean tries
             prestate_reset();
-            state_root(tmp);
+            state_root(bufaddr(fl_tmp));
             flush();
             st_x_on();           // long-lived forks: new slot entries in the overlay
             if ta_start() == 0 {
@@ -2774,24 +3049,27 @@ fn main() -> u64 {
                 inited = 1;
             }
             if tag == 'N' {
-                let hn = get_hex(raw, RAW_CAP);
+                let hn = get_hex(bufaddr(fl_raw), RAW_CAP);
                 imp_hint_n = IMP_MAX_TX + 1;
                 if hn % 21 == 0 && hn <= IMP_MAX_TX * 21 {
-                    mem_copy(imp_hint, raw, hn);
+                    mem_copy(imp_hint, bufaddr(fl_raw), hn);
                     imp_hint_n = hn / 21;
                 }
             }
-            let n = get_hex(raw, RAW_CAP);
+            let n = get_hex(bufaddr(fl_raw), RAW_CAP);
             if have_b == 0 {
                 // no B line: what B does for the prestate and certificate
                 prestate_reset();
             }
             do_block(num, n);
             imp_hint_n = 0;
+            let ra = mem_sl(bufaddr(fl_raw), RAW_CAP, 0, n);
             if have_fin == 1 {
-                rpc_after_block(raw, n, fin, fin_len);
+                let fl = fin_len;
+                let ca = mem_sl(bufaddr(fin), 4096, 0, fl);
+                rpc_after_block(ra, n, ca, fl);
             } else {
-                rpc_after_block(raw, n, 0, 0);
+                rpc_after_block(ra, n, bufaddr(fin), 0);
             }
             flush();
         } else if tag == 'Y' {
@@ -2869,12 +3147,14 @@ fn main() -> u64 {
             }
             par_fork();
         } else if tag == 'Z' {
-            fin_len = get_hex(fin, 4096);
+            fin_len = get_hex(bufaddr(fin), 4096);
             have_fin = 1;
             fin_mode = 1;
         } else if tag == 'K' {
             fin_mode = 1;
-            fin_learn(0, kx, get_hex(kx, 65536));
+            let kn = get_hex(bufaddr(kx), 65536);
+            let ka = mem_sl(bufaddr(kx), 65536, 0, kn);
+            fin_learn(0, ka, kn);
         } else if tag == 'E' {
             epoch_len = get_dec();
             // a chain whose epoch length is given (scripts/mixnet's
@@ -2950,4 +3230,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@legacy;

@@ -118,24 +118,24 @@ fn cct_inc(x: u64) -> u64 {
     if cct_ident == 0 { rt_fatal(70); return 0; }
     return cct_ident;
 }
-@trusted("cct_buf is 0 or the CT_BUFN-byte mapping cct_init made (its only assignment); halts on 0") @span(return, CT_BUFN) fn cct_bufp() -> u64 {
-    if cct_buf == 0 { rt_fatal(70); return 0; }
+@span(return, CT_BUFN) fn cct_bufp() -> u64 {
+    if cct_buf == 0 { rt_fatal(70); exit(70); }
     return cct_buf;
 }
-@trusted("cct_seed is 0 or the CT_SEEDN-byte mapping cct_init made (its only assignment); halts on 0") @span(return, CT_SEEDN) fn cct_seedp() -> u64 {
-    if cct_seed == 0 { rt_fatal(70); return 0; }
+@span(return, CT_SEEDN) fn cct_seedp() -> u64 {
+    if cct_seed == 0 { rt_fatal(70); exit(70); }
     return cct_seed;
 }
-@trusted("cct_out is 0 or the 256-byte mapping cct_init made (its only assignment); halts on 0") @span(return, 256) fn cct_outp() -> u64 {
-    if cct_out == 0 { rt_fatal(70); return 0; }
+@span(return, 256) fn cct_outp() -> u64 {
+    if cct_out == 0 { rt_fatal(70); exit(70); }
     return cct_out;
 }
-@trusted("cct_sig is 0 or the 96-byte mapping cct_init made (its only assignment); halts on 0") @span(return, 96) fn cct_sigp() -> u64 {
-    if cct_sig == 0 { rt_fatal(70); return 0; }
+@span(return, 96) fn cct_sigp() -> u64 {
+    if cct_sig == 0 { rt_fatal(70); exit(70); }
     return cct_sig;
 }
-@trusted("cct_qbuf is 0 or the CT_QBN-byte mapping cct_init made (its only assignment); halts on 0") @span(return, CT_QBN) fn cct_qbufp() -> u64 {
-    if cct_qbuf == 0 { rt_fatal(70); return 0; }
+@span(return, CT_QBN) fn cct_qbufp() -> u64 {
+    if cct_qbuf == 0 { rt_fatal(70); exit(70); }
     return cct_qbuf;
 }
 

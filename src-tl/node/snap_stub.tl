@@ -35,6 +35,13 @@ fn snap_track_begin() -> u64 {
 
 var sn_lpath: u64;
 
+// node/snap.tl's snapshot path: none here (snap_get_path refused the
+// line first), an empty one.
+var sn_lpb: [u8; 8];
+@span(return, 8) fn sn_lp() -> u64 {
+    return bufaddr(sn_lpb);
+}
+
 fn snap_image_write(epoch_len: u64) -> u64 {
     return px_exit(8);
 }
