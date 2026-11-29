@@ -80,7 +80,8 @@ const XS_C_TAIL = 128;
 const XS_C_NK = 192;
 const XS_C_NR = 256;
 const XS_C_NV = 320;
-const XS_CAPMAX = 268435456;  // key table / ring / slice entries, at most 2^28
+const XS_CAPMAX = 268435456;
+const XS_PMAX = 32;       // index probe length (xk_cell)  // key table / ring / slice entries, at most 2^28
 
 var xs_kt: u64;           // key table, XS_KE * xs_kcap bytes (shared)
 @range(268435456) var xs_kcap: u64;
@@ -434,14 +435,23 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 }
 
 // The index cell holding (addr, slot, kind)'s kid, else the empty cell its
-// insert would take; xs_icap when the probe ran the whole table.
+// insert would take; xs_icap when neither lies within XS_PMAX cells of the
+// key's home. Every indexed key lies within XS_PMAX of its home: an insert
+// takes only such a cell (else the intern is refused, as a full table:
+// at the index's load of at most 1/2 a run of 32 occupied cells is
+// vanishingly rare), and a removal's backward shift only moves keys toward
+// their homes; so a key not found within XS_PMAX is not indexed.
+// budget: the static bound (XS_PMAX cells) over the programs that link
+// it; cost-model target ~100 (one probe, ~1.5 cells at the index's load of
+// 1/2)
+@insns(7300)
 @total @span(addr20, 20, slot32, 32) fn xk_cell(addr20: u64, slot32: u64, kind: u64) -> u64 {
     let h = xk_hash(addr20, slot32, kind);
     let tag = h >> 32;
     let m = wsub(xs_icap, 1);
     let c = h & m;
     let i = 0;
-    while i < xs_icap fuel 536870912 {
+    while i < XS_PMAX && i < xs_icap fuel 32 {
         let v = load64(xs_icell(c));
         if v == 0 {
             return c;
@@ -457,6 +467,8 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 
 // (addr, slot, kind)'s kid, 0 when xe holds no such key. Owner only (the
 // index changes under the owner's interns and reclaims).
+// budget: xk_cell plus the cell read; target ~100
+@insns(7350)
 @total @span(addr20, 20, slot32, 32) fn xk_find(o: XsOwn, addr20: u64, slot32: u64, kind: u64) -> u64 {
     let c = xk_cell(addr20, slot32, kind);
     if c >= xs_icap {
@@ -544,6 +556,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 // kid leaves xe's hot tier in block n (n >= 1): it keeps its keys and its
 // index cell until block n is committed (xk_reclaim). 0, or 1 when the
 // kid is already freed, n is 0 or n is below an earlier free's block.
+@insns(140)
 @total fn xk_free(o: XsOwn, kid: u64, n: u64) -> u64 {
     if n == 0 || xk_freed(kid) != 0 || n < xs_flast {
         return 1;
@@ -688,6 +701,7 @@ session XwBlock {
 }
 
 // Open block n's range (the token is n + 1; 0 when the ring is full).
+@insns(70)
 @total fn xw_begin(o: XsOwn, n: u64) -> XwOpen {
     if wsub(xw_head(), xw_tail()) >= xs_wcap || n >= 18446744073709551615 {
         return 0;
@@ -698,6 +712,9 @@ session XwBlock {
 
 // Append (kid, kind, value, old value) to the open range. 0, or 1 when
 // the ring is full or kid or kind is out of range (nothing written).
+// budget: today's static bound over the programs that link it; target 40
+// per key (ws emit)
+@insns(220)
 @total @span(val32, 32, old32, 32) fn xw_put(b: XwOpen, kid: u64, kind: u64, val32: u64, old32: u64) -> u64 {
     let h = xw_head();
     if wsub(h, xw_tail()) >= xs_wcap || kid == 0 || kid >= xs_kcap || kid > 4294967295 || kind > XS_K_MAX {
@@ -711,6 +728,7 @@ session XwBlock {
     return 0;
 }
 
+@insns(30)
 @total fn xw_end(b: XwOpen) -> u64 {
     return wsub(xw_head(), xs_boff);
 }
@@ -744,6 +762,9 @@ const XS_SLE = 128;
 // Write one shard entry into a ring slot. 0, or 1 when kid or kind is out
 // of range (the slot is then a no-op entry, kid 0, which xw_take skips; the
 // shard should not publish it).
+// budget: today's static bound over the programs that link it; target 40
+// per key (ws emit)
+@insns(140)
 @total @span(e, XS_SLE, val32, 32, old32, 32) fn xw_se_set(e: u64, kid: u64, kind: u64, val32: u64, old32: u64) -> u64 {
     if kid == 0 || kid >= xs_kcap || kid > 4294967295 || kind > XS_K_MAX {
         store64(e + XS_W_KK, 0);
