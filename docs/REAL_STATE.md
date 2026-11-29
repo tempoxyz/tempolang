@@ -1654,6 +1654,34 @@ AWS had no capacity for the load generator.
   is the 935 ms RPC p99. W2's next A/B is that hold, 64,000 against 96,000
   pending.
 
+**N3 matrix, disk3 at d31c6a21 vs Rust 1.19.0** (2026-11-29, run by W2). Same
+setup as N2: uncapped (`--max-pending 0`), three rounds alternating. Runs:
+r1-disk3 [46285119316](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46285119316),
+r1-rust [46285127702](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46285127702),
+r2-rust [46287881583](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46287881583),
+r2-disk3 [46287890649](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46287890649),
+r3-disk3 [46289635696](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46289635696),
+r3-rust [46289644274](https://github.com/tempoxyz/tempo-multi-region-benchmark/actions/runs/46289644274).
+
+| Metric (median [min-max] over 6 phases) | Rust tempo | **disk3 d31c6a21** |
+|---|---|---|
+| Included tx/s | 13,187 [13,012-13,541] | **25,381 [24,884-26,589]** (1.92x Rust) |
+| Accepted sends/s | 13,859 | 25,758 |
+| Refused per phase | 1.5-1.8M | 0 |
+| Inclusion latency p50 / p99 | 4.76 / 10.0 s | 1.72 / 3.77 s |
+| Block interval p50 | 541.5 ms | 523.5 ms |
+| Tx per block | 7,096 | 12,821 |
+| RPC latency p99 | 104 ms | 622 ms |
+
+- **disk3 is +22% over N2** (20,876 at 8b92e4ee, 1.57x Rust); Rust holds at
+  13,187 (13,320 in N2).
+- The load generator is not the cap. txgen's generate step defaults to 2
+  signing workers. With 16 signing workers, offered 80,000 tx/s and 4,000
+  concurrent requests, Rust was sent 32-34k/s and still included ~13.5k,
+  while disk3 accepted only ~25k/s (its RPC hold). So disk3's cap in this
+  setup is its admission path. Networked runs use `--signing-workers 16`
+  from N3 on.
+
 ## 75 GiB: bloat75gf, Rust tempo vs disk2 (2026-11-24)
 
 Stage 3 (docs/DISK_NODE.md §9 step 7) at 75 GiB, with the method of
