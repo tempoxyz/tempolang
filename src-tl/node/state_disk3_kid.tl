@@ -104,6 +104,7 @@ var d3c_sdig: [u8; 32];
 var d3c_pdig: [u8; 33280];         // per path slot: its digest at the arm
 var d3c_nc: u64;                   // path slots committed since the arm
 var d3c_taint: u64;                // 1: something off the path committed while the child was armed
+var d3c_kind: u64;                 // the armed child's kind (d3c_kind_set: 1 a build, 2 a streamed verify), 0 none
 // TL_D3C_CAN (tests): 1 no base preloaded, 2 the base's wipes dropped, 3
 // the ring moved under the copy (the validator counts a cut after the
 // fork), 4 the child writes the table (92), 5 it reaches r3's stream (100)
@@ -481,7 +482,20 @@ fn d3c_release(a: D3cArmed) -> u64 {
 fn d3c_unpin() -> u64 {
     d3c_unpin_slot(d3c_slot);
     d3c_armed = 0;
+    d3c_kind = 0;
     return 0;
+}
+
+// The armed child's kind (1 a build, 2 a streamed verify: node/vt_sx_d3.tl),
+// set after its arm; a take of a build refuses another kind.
+@total fn d3c_kind_set(k: u64) -> u64 {
+    if d3c_armed == 1 {
+        d3c_kind = k;
+    }
+    return 0;
+}
+@total fn d3c_kind_of() -> u64 {
+    return d3c_kind;
 }
 
 // Reserved slot s (v2e_reserve's id + 1, 0 none) pinning nothing, this

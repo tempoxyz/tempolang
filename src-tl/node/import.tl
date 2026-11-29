@@ -640,6 +640,11 @@ fn imp_body(blk: u64) -> u64 {
         imp_tx_root_checked = 1;
     } else if imp_pa_txok() == 1 {
         imp_tx_root_checked = 1;         // a TL_PARX worker matched it
+    } else if imp_sx_txon == 1 {
+        if mem_eq(pool_span(txf, 32), bufaddr(imp_sx_txroot), 32) == 0 {
+            return E_TX_ROOT;
+        }
+        imp_tx_root_checked = 1;
     } else if imp_list_root(txs, 1, imp_root_m()) == IF_OK {
         if mem_eq(pool_span(txf, 32), imp_root_m(), 32) == 0 {
             return E_TX_ROOT;
@@ -6126,6 +6131,150 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     imp_fr_checked = wadd(imp_fr_checked, 1);
     return 0;
 }
+// ---- streamed verify (TL_SX; node/vt_sx.tl forks the child) ---------------
+// A peer's block executes in a forked child while its parts arrive (net/
+// bparts.tl): the child decodes a block made of part 0's env with no
+// transactions, reserves imp_sx_cap pool slots after it for the list, and
+// runs imp_execute1 with imp_sx_on. The block starts with no transactions;
+// each time the loop has run every one it holds, imp_sx_grow waits for the
+// validator to publish more in the shared ring and places them (their
+// senders first: the validator's hint, else recovered here), until the
+// stream ended. The ring (IMP_SX_SZ bytes, shared, mapped before the fork):
+//   IMP_SX_HDR  words: 0 state (1 open, 2 ended, 3 aborted), 1 transactions
+//               published, 2 the stream's count once ended, 3 its id;
+//               the child's results from IMP_SX_RES (node/vt_sx.tl)
+//   IMP_SX_IDX  per transaction its item's offset in the ring and length
+//   IMP_SX_HNT  per transaction 64 bytes: byte 0 is 0 when the sender at
+//               1..21 is the validator's hint, 2 when the sender workers
+//               recover it (node/voter.tl vs_post: its position + 1 at 24,
+//               the transaction's hash at 32; node/vt_sx.tl vt_sx_jtake),
+//               else 1 (recovered here)
+//   IMP_SX_TXB  the items (a typed transaction as its RLP string, a legacy
+//               one as its list: a block's list items)
+//   IMP_SX_OUT  the child's write set and receipts (node/vt_sx.tl)
+// The validator writes a transaction's item, index and hint before the
+// count that publishes it, and the count before the state that ends the
+// stream (x86-64 keeps stores in order).
+const IMP_SX_HDR = 0;
+const IMP_SX_RES = 512;
+const IMP_SX_IDX = 4096;
+const IMP_SX_HNT = 528384;         // IMP_SX_IDX + 16 * IMP_SX_MAXTX
+const IMP_SX_TXB = 2625536;        // IMP_SX_HNT + 64 * IMP_SX_MAXTX
+const IMP_SX_TXCAP = 16777216;
+const IMP_SX_OUT = 19402752;       // IMP_SX_TXB + IMP_SX_TXCAP
+const IMP_SX_OUTCAP = 167772160;
+const IMP_SX_SZ = 187174912;       // IMP_SX_OUT + IMP_SX_OUTCAP
+const IMP_SX_MAXTX = 32768;
+const IMP_SX_SPIN = 64;            // looks before the child naps waiting for a part
+const IMP_SX_NAP_NS = 20000;
+const IMP_SX_WAIT = 300000000;     // naps at most (the validator aborts a stream that times out first)
+var imp_sx_on: u64;                // 1: imp_execute1's block grows from the ring
+var imp_sx_q: u64;                 // the ring (node/vt_sx.tl vsx_ring: nd_mmap_shared(IMP_SX_SZ), its only assignment)
+var imp_sx_err: u64;               // imp_sx_grow's import code, 0 none
+var imp_sx_ts: [u8; 16];           // the nap's timespec
+var imp_sx_naps: u64;              // the child: naps waiting for parts
+var imp_sx_t1: u64;                // and when the stream ended (us, imp_now_us)
+@span(return, IMP_SX_SZ) fn imp_sx_m() -> u64 { if imp_sx_q == 0 { exit(95); } return imp_sx_q; }
+// The ring, mapped once (before any child forks).
+fn imp_sx_ring() -> u64 {
+    if imp_sx_q == 0 {
+        imp_sx_q = nd_mmap_shared(IMP_SX_SZ);
+    }
+    return 0;
+}
+var imp_sx_txon: u64;              // 1: imp_body takes imp_sx_txroot as the transactions' root (node/vt_sx.tl's adoption: its child's, over the streamed items the block's equal)
+var imp_sx_txroot: [u8; 32];
+
+// The ring's word i (i < IMP_SX_SZ / 8).
+@pre(i < 23396864) fn imp_sx_w(i: u64) -> u64 { return mem_ld64(imp_sx_m(), 23396864, i); }
+
+// Waits until the ring holds a transaction past index k or the stream
+// ended, then places transactions k.. of the published ones in the list
+// txs (their senders recovered or hinted, the fast lanes' records made):
+// the list's new length, k when the stream ended there. imp_sx_err: an
+// import code (a sender that fails, more than the slots reserved, a bad
+// index), and the child exits (79) when the stream was aborted.
+@grant(decode) fn imp_sx_grow(txs: u64, k: u64) -> u64 {
+    imp_sx_err = 0;
+    let c = 0;
+    let w = 0;
+    let done = 0;
+    while done == 0 && w < IMP_SX_WAIT fuel IMP_SX_WAIT {
+        w = w + 1;
+        c = imp_sx_w(1);
+        if c > k {
+            done = 1;
+        } else {
+            let st = imp_sx_w(0);
+            if st == 2 {
+                if imp_sx_w(1) <= k {
+                    imp_sx_t1 = imp_now_us();
+                    return k;
+                }
+            } else if st != 1 {
+                exit(79);
+            }
+            if w > IMP_SX_SPIN {
+                store64(bufaddr(imp_sx_ts), 0);
+                store64(bufaddr(imp_sx_ts) + 8, IMP_SX_NAP_NS);
+                syscall6(35, bufaddr(imp_sx_ts), 0, 0, 0, 0, 0);
+                imp_sx_naps = wadd(imp_sx_naps, 1);
+            } else {
+                syscall6(24, 0, 0, 0, 0, 0, 0);
+            }
+        }
+    }
+    if done == 0 {
+        exit(79);
+    }
+    if c > IMP_SX_MAXTX {
+        imp_sx_err = E_TX_INVALID;
+        return k;
+    }
+    let t0 = pool_v(txs);
+    let q = imp_sx_m();
+    let sk = imp_skip_m();
+    let sy = imp_sys_m();
+    let nd = imp_px_need_m();
+    let hxb = imp_hx_m();
+    let j = k;
+    while j < c && j < IMP_SX_MAXTX fuel IMP_SX_MAXTX {
+        let o = imp_sx_w(IMP_SX_IDX / 8 + 2 * j);
+        let m = imp_sx_w(IMP_SX_IDX / 8 + 2 * j + 1);
+        if o < IMP_SX_TXB || m < 2 || o > IMP_SX_OUT || m > IMP_SX_OUT - o {
+            imp_sx_err = E_TX_INVALID;
+            return k;
+        }
+        let t = wadd(t0, j);
+        dec_txl_put(t, mem_sl(q, IMP_SX_SZ, o, m), m);
+        store8(sk + j, 0);
+        store8(sy + j, imp_is_system(dec_txl_leg(t)));
+        store8(nd + j, 0);
+        hd_hx_none(hxb + j * HD_HX);
+        let snd = imp_sender_at(j);
+        let h = mem_sl(q, IMP_SX_SZ, IMP_SX_HNT + 64 * j, 64);
+        let hf = mem_ld8(h, 64, 0);
+        if hf == 0 || (hf == 2 && vt_sx_jtake(h, snd) == 1) {
+            if hf == 0 {
+                mem_copy(snd, mem_sl(h, 64, 1, 20), 20);
+            }
+            imp_hinted = wadd(imp_hinted, 1);
+            imp_sn_hint = wadd(imp_sn_hint, 1);
+        } else {
+            let s = recover_sender(t, snd);
+            imp_sn_rec = wadd(imp_sn_rec, 1);
+            if s != IF_OK {
+                imp_bad_tx = j;
+                imp_sx_err = E_SENDER;
+                return k;
+            }
+        }
+        j = j + 1;
+    }
+    pool_list_n(txs, c);
+    hd_ftk_more(k, c, imp_senders_m());
+    return c;
+}
 
 @roots(report) fn imp_execute1(blk: u64) -> u64 {
     // A block that failed after trie_begin left its receipts trie open:
@@ -6334,7 +6483,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         store8(bl + i, 0);
         i = i + 1;
     }
-    if (imp_rq == 1 && imp_build == 0) || (imp_build == 1 && imp_b_defer == 1) {
+    if (imp_rq == 1 && imp_build == 0 && imp_sx_on == 0) || (imp_build == 1 && imp_b_defer == 1) {
         imp_rq_on = 1;
         imp_rq_n = 0;
         imp_rq_cnt = 0;
@@ -6387,6 +6536,11 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     }
     k = 0;
     let it = 0;
+    let sxr = 1;                 // imp_sx_on: run again on the stream's next transactions
+    let sxi = 0;
+    while sxr == 1 && sxi < IMP_MAX_TX fuel IMP_MAX_TX {
+    sxi = sxi + 1;
+    sxr = 0;
     while k < n && it < IMP_MAX_TX fuel IMP_MAX_TX {
         it = it + 1;
         let t = wadd(pool_v(txs), k);
@@ -6516,6 +6670,19 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         kk = wadd(kk, 1);
         k = k + 1;
     }
+    if imp_sx_on == 1 {
+        n = imp_sx_grow(txs, k);
+        if imp_sx_err != 0 {
+            return imp_sx_err;
+        }
+        if n > IMP_MAX_TX {
+            return E_TX_INVALID;
+        }
+        if k < n {
+            sxr = 1;
+        }
+    }
+    }
     if lt0 != 0 {
         imp_px_ts = wsub(wsub(wadd(imp_px_ts, imp_px_clkc()), lt0), wsub(wadd(imp_px_tw, imp_px_tm), lw0));
     }
@@ -6543,6 +6710,14 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         r0 = imp_now_us();
     }
     imp_st_mark(ST_END);
+    if imp_sx_on == 1 {
+        imp_b_gas = imp_gas_sum;
+        imp_trie_open = 0;
+        if trie_root(imp_b_rroot_m()) != IF_OK {
+            return U_TRIE;
+        }
+        return 0;
+    }
     if imp_build == 1 && imp_b_defer == 1 {
         imp_b_gas = imp_gas_sum;
         imp_trie_open = 0;

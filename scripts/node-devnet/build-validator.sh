@@ -62,6 +62,10 @@ done
 # them (disk3) links the stub, as the follower build does
 SNAP=$S/node/snap.tl
 case " $ST " in *"/state_full.tl "*) ;; *) SNAP="$S/node/snap_stub.tl";; esac
+# the streamed verify's forked child (node/vt_sx.tl): disk3's store child,
+# none on another backend
+VSK=$S/node/vt_sx_nokid.tl
+case " $ST " in *"/state_disk3_kid.tl "*) VSK="$S/node/vt_sx_d3.tl";; esac
 VGP="$S/node/val_glue_prop.tl"
 # the store interface: the in-memory fake for STATE_FILES=full only; disk3
 # (sources.sh SF_DISK=3) links its own pp_st_* (node/state_disk3_pipe.tl),
@@ -94,7 +98,7 @@ done
 NC='s|^[[:space:]]*//.*$||'
 { for x in $HEAD $NODE; do sed "$NC" "$x"; printf '\n\034'; done
   for x in $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl; do sed "$NC" "$x"; printf '\n\034'; done
-  for x in $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $SNAP $S/node/vpx.tl $S/node/spv.tl $S/net/bparts.tl $S/node/pr_bp.tl $RPC $DP; do sed "$NC" "$x"; printf '\n\034'; done
+  for x in $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $SNAP $S/node/vpx.tl $S/node/spv.tl $S/net/bparts.tl $S/node/pr_bp.tl $S/node/vt_sx.tl $VSK $RPC $DP; do sed "$NC" "$x"; printf '\n\034'; done
   sed "$NC" "$S/node/val_glue.tl"; for x in $VGP; do sed "$NC" "$x"; done; printf '\n\034'
   for x in $JITCK; do sed "$NC" "$x"; printf '\n\034'; done; } > "$SD2/all.tl"
 [ -n "${KEEP_SRC:-}" ] && cp "$SD2/all.tl" "$KEEP_SRC"

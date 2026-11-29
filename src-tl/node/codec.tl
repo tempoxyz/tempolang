@@ -198,6 +198,36 @@ fn dec_txl_at(t: u64, o: u64, n: u64) -> u64 {
     return 0;
 }
 
+// Slot t as dec_txl_at makes it, its n bytes at p (node/import.tl
+// imp_sx_grow: a streamed block's transaction, an item in the stream's
+// shared ring, mapped for the process's life).
+fn dec_txl_put(t: u64, p: u64, n: u64) -> u64 {
+    if t >= POOL { exit(99); }
+    pk[t] = K_TXL;
+    po[t] = p;
+    pl[t] = n;
+    pp[t] = 1;
+    pv[t] = dec_txl_tbyte(t);
+    return 0;
+}
+
+// List slot i holds its first n children (node/import.tl imp_sx_grow: the
+// streamed block's list, its slots reserved after its first child).
+@total fn pool_list_n(i: u64, n: u64) -> u64 {
+    if i >= POOL { exit(99); }
+    pl[i] = n;
+    return 0;
+}
+
+// List slot i's children start at slot first (node/vt_sx.tl: the slots it
+// reserved for the streamed block's list), n of them.
+@total fn pool_list_at(i: u64, first: u64, n: u64) -> u64 {
+    if i >= POOL { exit(99); }
+    pv[i] = first;
+    pl[i] = n;
+    return 0;
+}
+
 // Slot t's span as dec_txl_at takes it, its offset from the list's
 // payload << 24 | its length; 0 when it is not kept as bytes there.
 fn dec_txl_off(t: u64) -> u64 {
@@ -328,7 +358,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
 }
 
 // The n bytes of slot f's span (n must be pl[f]).
-@trusted("dec_field sets po[f] and pl[f] together to bytes inside the [p, lim) it decodes (dec_txl_at inside the list payload dec_listof recorded), which the caller keeps mapped while it reads the pool; f >= POOL or n != pl[f] halts (checked here)") @span(return, n) fn pool_span(f: u64, n: u64) -> u64 {
+@trusted("dec_field sets po[f] and pl[f] together to bytes inside the [p, lim) it decodes (dec_txl_at inside the list payload dec_listof recorded, dec_txl_put inside the streamed block's shared ring, mapped for the process's life), which the caller keeps mapped while it reads the pool; f >= POOL or n != pl[f] halts (checked here)") @span(return, n) fn pool_span(f: u64, n: u64) -> u64 {
     if f >= POOL || n != pl[f] { exit(99); }
     return po[f];
 }

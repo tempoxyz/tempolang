@@ -10,3 +10,11 @@
 @total fn pb_tick(k: u64) -> u64 { return 0; }
 @total fn pb_built(e: u64) -> u64 { return 0; }
 @total @span(out, 32) fn pb_close(out: u64) -> u64 { return 0; }
+
+// node/vt_sx.tl's streamed verify (the validator links it): none.
+fn vt_sx_busy() -> u64 { return 0; }
+@total fn vt_sx_want(s: u64) -> u64 { return 0; }
+@total fn vt_sx_apply(s: u64, hdr: u64) -> u64 { return 1; }
+@total fn vt_sx_check(c: u64, e: u64) -> u64 { return 0; }
+@span(h, 64, out20, 32) fn vt_sx_jtake(h: u64, out20: u64) -> u64 { return 0; }
+@span(d32, 32) fn vt_sx_mine(d32: u64) -> u64 { return 0; }
