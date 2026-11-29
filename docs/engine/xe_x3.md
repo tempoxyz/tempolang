@@ -118,13 +118,29 @@ tests/node/xe_x3/run.sh, inputs on the offline builder, each chain with
 TL_XE unset and TL_XE=3 byte for byte the same (the B and R lines: a block
 hash covers its state, receipts and transactions roots, bloom and gas) and
 the TL_XE=3 chain imported by the full validator ("RESULT check all_ok=1"):
-txg (TXG=1: all 1,600 hot), mix (MIX "1 1 1 1 30 1": general and hot
-transactions in each block, failed ones retried, x3_gen, x3_inv, x3_ring >
-0), memo (every call transferWithMemo), decoy (NB_DECOY=3: x3_drop > 0), cut
-(GAS_LIMIT 2,000,000: x3_cut > 0). Canaries on mix: TL_XE3_CANARY=1 skips
-the invalidation, TL_XE_CANARY=1 adds 1 to a balance the kernel writes;
-each must change the chain. Not covered: a revert in the hot segment (no
-input reverts; x3_rev counts them), a full ring's drop.
+
+| input | what | x3_hot / x3_gen | also |
+|---|---|---|---|
+| txg | TXG=1 | 1,600 / 0 | |
+| mix | MIX "1 1 1 1 30 1" (EIP-1559, protocol and 2D nonces, fresh accounts, expiring with the fee token left to the call's, fee-token payers), failed ones retried | 280 / 1,496 | x3_inv 400, x3_ring 1,276 |
+| memo | TXG=1, every call transferWithMemo | 1,600 / 0 | |
+| decoy | TXG=1, NB_DECOY=3 | 2,050 / 0 | x3_drop 3 |
+| cut | TXG=1, block gas limit 2,000,000 | 1,600 / 0 | x3_cut 45 |
+| t15 | TXG=1, 55% transferWithMemo, T14 and T15 from genesis | 1,600 / 0 | chains only (*) |
+| t15mix | mix on that genesis | 280 / 1,496 | chains only (*) |
+| evt, evf | TXG=1 on a ring that has come round (TL_NB_RING=7000; evf with a live slot) | 1,800 / 0 | a wrapped ring filled |
+| evm | the mix on such a ring | 26 / 4,312 | |
+
+(*) The full validator refuses the builder's block 1 on the T15 genesis
+with TL_XE unset too (tests/node/xe_m1 says the same), so there the chains
+are the check. Canaries on mix: TL_XE3_CANARY=1 skips the invalidation,
+TL_XE_CANARY=1 adds 1 to a balance the kernel writes; each changes the
+chain. Not covered: a revert in the hot segment (no input reverts; x3_rev
+counts them), a drop on a full ring (evt fills one once, about 0.4 s on the
+Hand). On mix only the blocks that start with a hot transaction have a hot
+segment: an account that never sent a nonce-bearing transaction (nonce 0) is
+the generic path's (xe_nb.tl xe_acc's rule), so most of its expiring
+transfers are general.
 
 The mix found the journal epoch (step 4): without the new epoch, exec's
 batched write-back of a balance the hot segment had written in the same

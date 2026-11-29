@@ -40,7 +40,7 @@
 # writes one higher).
 # usage: tests/node/xe_x3/run.sh <tlc>   (from the repository root; tlc a
 #        stdin build0 like seed/tlc, used as TL0C when TL0C is unset)
-# env: W (a work dir to keep; default temporary), ONLY (the inputs to run,
+# env: W (a work dir to keep; default temporary), X3_ONLY (the inputs to run,
 #      default all, in the order above)
 set -eu
 TLC=$1
@@ -51,7 +51,7 @@ fail=0
 f() { echo "xe_x3: $*"; fail=1; }
 kv() { echo "$2" | tr ' ' '\n' | sed -n "s/^$1=//p" | head -1; }
 gzip -dc tests/node/val_full/genesis.json.gz | jq '.config.t14Time = 0 | .config.t15Time = 0' > "$W/genesis-t15.json"
-for inp in ${ONLY:-txg mix memo decoy cut t15 t15mix evt evf evm}; do
+for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix evt evf evm}; do
   acc=800; per=2; txg=1; mix=1; zmix=; decoy=0; gl=4000000000; ring=0; live=0; bms=500; feed=0
   gen=tests/node/val_full/genesis.json.gz; check=1
   case $inp in
