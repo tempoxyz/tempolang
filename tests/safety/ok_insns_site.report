@@ -12,10 +12,10 @@ fn slin line 80 cost 4194318 traps 2 unproven 0 raw 0 @total @pre
 fn w8 line 87 cost 4194309 traps 5 unproven 1 raw 0 @trusted
 site 90 kind 14
 summary fns 12 bounded 12 recursive 0 unbounded 0 bound_attr 0 total_attr 11 traps 34 unproven 1 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 0 inferred 0 dropped 0
-insns s10 line 55 ins 64 budget 64 cycles 23 top w8 49
-insns s7 line 61 ins 50 budget 50 cycles 18 top w8 34
-insns s24 line 67 ins 80 budget 80 cycles 29 top w8 64
-insns sl20 line 73 ins 60 budget 60 cycles 22 top loop line 29 45
-insns slin line 80 ins 57 + 15 * n / 8 budget 57 + 15 * n / 8 cycles 20 + 3 * n / 4 top w8 1909
-insns w8 line 87 ins 33 + 15 * n / 8 budget 33 + 15 * n / 8 cycles 12 + 3 * n / 4 top loop line 90 15728640
+insns s10 line 55 ins 56 budget 64 cycles 20 top w8 47
+insns s7 line 61 ins 42 budget 50 cycles 16 top w8 32
+insns s24 line 67 ins 72 budget 80 cycles 26 top w8 62
+insns sl20 line 73 ins 51 budget 60 cycles 17 top loop line 29 39
+insns slin line 80 ins 49 + 15 * n / 8 budget 57 + 15 * n / 8 cycles 18 + 3 * n / 4 top w8 1907
+insns w8 line 87 ins 31 + 15 * n / 8 budget 33 + 15 * n / 8 cycles 11 + 3 * n / 4 top loop line 90 15728640
 insns budgets 6 over 0 unbounded 0 cost_assumed 0

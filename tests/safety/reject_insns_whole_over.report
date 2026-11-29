@@ -5,5 +5,5 @@ site 18 kind 2
 site 18 kind 14
 violation 136 line 10
 summary fns 3 bounded 3 recursive 0 unbounded 0 bound_attr 0 total_attr 2 traps 8 unproven 2 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 1 inferred 0 dropped 0
-insns b135 line 10 ins 35 budget 34 cycles 13 top w136 22
+insns b135 line 10 ins 29 budget 28 cycles 11 top w136 20
 insns budgets 1 over 1 unbounded 0 cost_assumed 0

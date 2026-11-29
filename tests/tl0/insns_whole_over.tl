@@ -1,13 +1,13 @@
 // expect: error error 136
 // Whole trips under the bound: w136 at 135 counts its constant and no
-// block (tl0c/cost.tl ic_ss*), 35 for b135, over the stated 34.
+// block (tl0c/cost.tl ic_ss*), 29 for b135, over the stated 28.
 var buf: [u64; 64];
 
 fn main() -> u64 {
     return b135() & 1;
 }
 
-@insns(34)
+@insns(28)
 fn b135() -> u64 {
     return w136(135);
 }
