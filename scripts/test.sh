@@ -49,11 +49,17 @@ ok() { pass=$((pass + 1)); echo "PASS $1"; }
 bad() { fail=$((fail + 1)); failed="$failed $1"; echo "FAIL $1${2:+: $2}"; }
 want() { [ -z "${ONLY:-}" ] || case $1 in *"$ONLY"*) return 0 ;; *) return 1 ;; esac; }
 grp() { [ -z "${GROUP:-}" ] || case ",$GROUP," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
-# jq: the node, store and bugrev tests read genesis.json and JSON-RPC
-# answers with it (src-tl/node/genesis.sh). Without it they fail far from
-# the cause (bugrev/lane_dead_tail's "node_build failed", store's v2_import
-# "genesis FAILED"), so say it once up front.
-command -v jq > /dev/null || bad tools "jq not found (apt-get install jq); the node, store and bugrev tests that read JSON fail without it"
+# What the groups need from the host (jq, python3, comparator binaries:
+# the node, store and bugrev tests read JSON with jq, and without it fail far
+# from the cause):
+# scripts/gate-preflight.sh, which stops the run at once with "needs X"
+# lines rather than letting tests fail far from the cause. PREFLIGHT=0
+# skips it.
+if [ "${PREFLIGHT:-1}" != 0 ]; then
+  sh scripts/gate-preflight.sh "${GROUP:-}" > "$T/preflight" 2>&1; pre=$?
+  cat "$T/preflight"
+  [ "$pre" = 0 ] || { echo "FAIL preflight: $(grep '^needs' "$T/preflight" | cut -d: -f1 | tr '\n' ' ')(PREFLIGHT=0 skips)"; echo "summary: 0 passed, 1 failed"; exit 1; }
+fi
 BUILD_JOBS=${BUILD_JOBS:-$(nproc 2>/dev/null || echo 2)}
 throttle() { while [ "$(jobs -rp | wc -l)" -ge "$BUILD_JOBS" ]; do wait -n; done; }
 # took NAME: the seconds since the last took, printed at the end.
