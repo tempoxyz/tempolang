@@ -61,6 +61,7 @@ var neb_nm: [u8; 152] = "tx      decoded canon   big     runs    classed n_none 
     let keepn = pr_nsel;
     pr_sel[0] = 0;
     pr_nsel = 1;
+    pr_fee_own(0, 0);              // a block only to decode: no beneficiary to resolve (as pipe.tl's no-block path)
     let bl = pr_block(0, 0, bufaddr(pr_zero), bufaddr(pr_eroot), bufaddr(pr_eroot), bufaddr(pr_zero), 0);
     pr_nsel = keepn;
     pr_sel[0] = keep;
