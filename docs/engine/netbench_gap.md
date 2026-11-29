@@ -211,7 +211,24 @@ pools to select from, the ring filling); a shallower one starves them
 (blocks leave with room). 48,000 / 56,000 is the networked default since
 30d0780b. A total is the wrong measure, though: what the next leader can
 take is the ready count, pending minus what is already in unfinalized
-blocks. Holding on that is the next change (node/val_rpc.tl vr_hold_tick).
+blocks.
+
+d1e91109 added that hold (node/vr_hold.tl, `TL_RPC_HOLD_READY`, off by
+default): the RPC holds while pending minus the transactions in blocks
+not yet finalized reaches the limit. At 24,000 ready, against the 48,000
+total default, it lost in both phase orders:
+
+| Arm | Included tx/s | Inclusion p50 / p99 | Interval p50 | Txs a block, mean (min) |
+|---|---|---|---|---|
+| 48,000 total (A first) | 22,430 | 2.0 / 4.9 s | 574 ms | 11,805 (1,243) |
+| 24,000 ready | 21,586 (-3.8%) | 1.4 / 4.5 s | 449 ms | 9,862 (449) |
+| 24,000 ready (B first) | 20,782 | 1.3 / 3.7 s | 422 ms | 8,949 (0) |
+| 48,000 total | 22,263 (-6.6% for ready) | 2.0 / 5.0 s | 578 ms | 11,649 (1,433) |
+
+Runs: 46247838726, 46247871731. Holding on the ready count keeps fewer
+transactions waiting, so blocks come faster but leave smaller, some empty,
+the same starvation as the 32,000 total hold. The total hold stays the
+default; the ready hold stays behind its knob.
 
 ## Next
 
