@@ -8,7 +8,9 @@
 // back to THP; got= says which), 0 plain shared pages. Then LOOKUPS present
 // addresses, drawn uniformly over the first HOT accounts (0: all), looked
 // up: MODE 0 one at a time (xai_find), 1 in batches of 256 (xai_find_many:
-// homes hashed once, home lines prefetched 8 ahead). Prints one line:
+// homes hashed once, home lines prefetched 8 ahead), 2 none (the bench's own
+// per-lookup work: drawing and copying the addresses, for instruction
+// counts by difference). Prints one line:
 //   xe_aix bench accts= pages= got= mode= hot= lookups= ns_lookup= slow= bad=
 
 const XB_MAXA = 16777216;         // accounts at most
@@ -98,7 +100,7 @@ fn main() -> u64 {
     let hot = xb_num(4, 0);
     let mode = xb_num(5, 1);
     xb_rng = xb_num(6, 1);
-    if na < XAI_B || na > XB_MAXA || nq < XAI_B || nq > XB_MAXQ || mode > 1 || hot > na {
+    if na < XAI_B || na > XB_MAXA || nq < XAI_B || nq > XB_MAXQ || mode > 2 || hot > na {
         return 2;
     }
     if hot == 0 {
@@ -168,7 +170,7 @@ fn main() -> u64 {
             sink = wadd(sink, load64(bufaddr(xb_out) + 8 * 255));
             i = i + XAI_B;
         }
-    } else {
+    } else if mode == 0 {
         while i < nq && i < XB_MAXQ fuel XB_MAXQ {
             sink = wadd(sink, xai_find(xb_ad(qs, nq, i)));
             i = i + 1;
