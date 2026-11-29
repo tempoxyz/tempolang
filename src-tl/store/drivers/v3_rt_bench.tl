@@ -17,7 +17,8 @@
 // Prints "R <r> N <n> fill .. key .. hit .. hitg .. rep .. miss .. many .. wb .. ns".
 // M (a 5th argument) runs one loop of Q probes alone after the fill, for
 // perf stat: 1 hits, 2 the keys alone, 3 misses, 4 batched hits (8-10:
-// index cell distances, vb_dist and vb_high). T (a 6th
+// index cell distances, vb_dist and vb_high; 11 a crowded window,
+// vb_crowd). T (a 6th
 // argument) sizes the table (v3t_init's MiB; default N / 4096 + 64): 64
 // gives 1,048,576 index cells, so N = 786,000 runs the index at 3/4 full,
 // the most v3t_snew allows.
@@ -34,6 +35,7 @@ var vb_eo: [u8; 2048];
 var vb_ae: [u64; 16];
 var vb_sum: u64;
 var vb_hist: [u64; 40];
+var vb_cj: [u64; 4096];             // mode 11's keys
 
 @trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte vb_ts; nanoseconds") fn vb_now() -> u64 {
     syscall6(228, 1, bufaddr(vb_ts), 0, 0, 0, 0);
@@ -66,10 +68,10 @@ fn vb_argn(i: u64, d: u64) -> u64 {
 @span(k, 52) fn vb_mk(i: u64, k: u64) -> u64 {
     v3t_cp20(mpt_sl(k, 52, 0, 20), mpt_sl(bufaddr(vb_addrs), 320, (i % 16) * 20, 20));
     let w = wmul(i, 4);
-    pf_w64(k, 52, 20, v3t_mix(wadd(w, 1)));
-    pf_w64(k, 52, 28, v3t_mix(wadd(w, 2)));
-    pf_w64(k, 52, 36, v3t_mix(wadd(w, 3)));
-    pf_w64(k, 52, 44, v3t_mix(wadd(w, 4)));
+    pf_w64(k, 52, 20, st_seed_mix(wadd(w, 1)));
+    pf_w64(k, 52, 28, st_seed_mix(wadd(w, 2)));
+    pf_w64(k, 52, 36, st_seed_mix(wadd(w, 3)));
+    pf_w64(k, 52, 44, st_seed_mix(wadd(w, 4)));
     return 0;
 }
 
@@ -119,7 +121,7 @@ fn vb_lab(a: u64, b: u64, c: u64, d: u64, v: u64) -> u64 {
     t0 = vb_now();
     i = 0;
     while i < q fuel 18446744073709551615 {
-        vb_mk(v3t_mix(wadd(x, i)) % n, k);
+        vb_mk(st_seed_mix(wadd(x, i)) % n, k);
         vb_sum = wadd(vb_sum, pf_r64(k, 52, 20));
         i = i + 1;
     }
@@ -127,7 +129,7 @@ fn vb_lab(a: u64, b: u64, c: u64, d: u64, v: u64) -> u64 {
     t0 = vb_now();
     i = 0;
     while i < q fuel 18446744073709551615 {
-        vb_mk(v3t_mix(wadd(x, i)) % n, k);
+        vb_mk(st_seed_mix(wadd(x, i)) % n, k);
         vb_sum = wadd(vb_sum, v3t_sfind(kp, ks));
         i = i + 1;
     }
@@ -136,7 +138,7 @@ fn vb_lab(a: u64, b: u64, c: u64, d: u64, v: u64) -> u64 {
     t0 = vb_now();
     i = 0;
     while i < q fuel 18446744073709551615 {
-        vb_mk(v3t_mix(wadd(x, i)) % n, k);
+        vb_mk(st_seed_mix(wadd(x, i)) % n, k);
         let s = v3t_sfind(kp, ks);
         if s != 0 {
             v3t_sget(s, bufaddr(vb_out));
@@ -153,7 +155,7 @@ fn vb_lab(a: u64, b: u64, c: u64, d: u64, v: u64) -> u64 {
         if ((i / dist) & 1) == 1 && i >= dist {
             j = i - dist;
         }
-        vb_mk(v3t_mix(wadd(x, j)) % n, k);
+        vb_mk(st_seed_mix(wadd(x, j)) % n, k);
         vb_sum = wadd(vb_sum, v3t_sfind(kp, ks));
         i = i + 1;
     }
@@ -161,7 +163,7 @@ fn vb_lab(a: u64, b: u64, c: u64, d: u64, v: u64) -> u64 {
     t0 = vb_now();
     i = 0;
     while i < q fuel 18446744073709551615 {
-        vb_mk(wadd(n, v3t_mix(wadd(x, i)) % n), k);
+        vb_mk(wadd(n, st_seed_mix(wadd(x, i)) % n), k);
         vb_sum = wadd(vb_sum, v3t_sfind(kp, ks));
         i = i + 1;
     }
@@ -172,7 +174,7 @@ fn vb_lab(a: u64, b: u64, c: u64, d: u64, v: u64) -> u64 {
     while i < q fuel 18446744073709551615 {
         let g = 0;
         while g < 256 fuel 256 {
-            vb_mk(v3t_mix(wadd(x, wadd(i, g))) % n, mpt_sl(bufaddr(vb_keys), 13312, g * 52, 52));
+            vb_mk(st_seed_mix(wadd(x, wadd(i, g))) % n, mpt_sl(bufaddr(vb_keys), 13312, g * 52, 52));
             g = g + 1;
         }
         vb_sum = wadd(vb_sum, v3t_sfind_many(bufaddr(vb_keys), 13312, bufaddr(vb_eo), 2048));
@@ -185,7 +187,7 @@ fn vb_lab(a: u64, b: u64, c: u64, d: u64, v: u64) -> u64 {
     while nb < 8 fuel 8 {
         i = 0;
         while i < 32768 fuel 32768 {
-            vb_mk(v3t_mix(wadd(x, i)) % n, k);
+            vb_mk(st_seed_mix(wadd(x, i)) % n, k);
             vb_sum = wadd(vb_sum, v3t_sfind(kp, ks));
             i = i + 1;
         }
@@ -193,7 +195,7 @@ fn vb_lab(a: u64, b: u64, c: u64, d: u64, v: u64) -> u64 {
         t0 = vb_now();
         i = 0;
         while i < 32768 fuel 32768 {
-            vb_mk(v3t_mix(wadd(x, i)) % n, k);
+            vb_mk(st_seed_mix(wadd(x, i)) % n, k);
             vb_sum = wadd(vb_sum, v3t_sfind(kp, ks));
             i = i + 1;
         }
@@ -232,9 +234,9 @@ fn vb_lab(a: u64, b: u64, c: u64, d: u64, v: u64) -> u64 {
 // Account address i (any u64) into the 20 bytes at a (none of vb_addrs').
 @span(a, 20) fn vb_mka(i: u64, a: u64) -> u64 {
     let w = wmul(i, 4);
-    pf_w64(a, 20, 0, v3t_mix(wadd(w, 1000001)));
-    pf_w64(a, 20, 8, v3t_mix(wadd(w, 1000002)));
-    pf_w32(a, 20, 16, v3t_mix(wadd(w, 1000003)) & 0xFFFFFFFF);
+    pf_w64(a, 20, 0, st_seed_mix(wadd(w, 1000001)));
+    pf_w64(a, 20, 8, st_seed_mix(wadd(w, 1000002)));
+    pf_w32(a, 20, 16, st_seed_mix(wadd(w, 1000003)) & 0xFFFFFFFF);
     return 0;
 }
 
@@ -251,6 +253,9 @@ fn vb_only(m: u64, n: u64, q: u64) -> u64 {
     if m == 10 {
         return vb_high(q);
     }
+    if m == 11 {
+        return vb_crowd(q);
+    }
     if m >= 5 {
         return vb_only_a(m, n, q);
     }
@@ -262,16 +267,16 @@ fn vb_only(m: u64, n: u64, q: u64) -> u64 {
         if m == 4 {
             let g = 0;
             while g < 256 fuel 256 {
-                vb_mk(v3t_mix(wadd(i, g)) % n, mpt_sl(bufaddr(vb_keys), 13312, g * 52, 52));
+                vb_mk(st_seed_mix(wadd(i, g)) % n, mpt_sl(bufaddr(vb_keys), 13312, g * 52, 52));
                 g = g + 1;
             }
             vb_sum = wadd(vb_sum, v3t_sfind_many(bufaddr(vb_keys), 13312, bufaddr(vb_eo), 2048));
             i = wadd(i, 256);
         } else {
             if m == 3 {
-                vb_mk(wadd(n, v3t_mix(i) % n), k);
+                vb_mk(wadd(n, st_seed_mix(i) % n), k);
             } else {
-                vb_mk(v3t_mix(i) % n, k);
+                vb_mk(st_seed_mix(i) % n, k);
             }
             if m != 2 {
                 vb_sum = wadd(vb_sum, v3t_sfind(kp, ks));
@@ -289,10 +294,7 @@ fn vb_only(m: u64, n: u64, q: u64) -> u64 {
 
 // Mode 10: q more slot keys of account 0 (q at most 65,536) that differ
 // only in the top 4 bits of each of their four slot words, then mode 8's
-// distances. A hash whose words' high bits reach only its high bits (a sum
-// of words times constants) gives them at most a few dozen homes, so the
-// fills pass the probe limit and halt (exit 95); the keyed hash spreads
-// them like random keys.
+// distances: the keyed hash spreads them like random keys.
 fn vb_high(q: u64) -> u64 {
     let k = bufaddr(vb_key);
     let kp = mpt_sl(k, 52, 0, 20);
@@ -310,6 +312,67 @@ fn vb_high(q: u64) -> u64 {
         i = i + 1;
     }
     return vb_dist(1);
+}
+
+// Mode 11: q slot keys (at most 4,096) picked, with this process's hash,
+// so that their homes fall in one window of 512 index cells: the run they
+// make is longer than the probe limit, so its last fills take overflow
+// cells (store/v3_rt.tl v3t_st_slot). Then every key is probed again and
+// its value compared. Prints "crowd keys K tries T ovf O lost L" and exits
+// 1 unless every key was found with its value (L 0). The 7th argument sets
+// v3t_canary (16: probes skip the overflow, so L > 0).
+fn vb_crowd(q: u64) -> u64 {
+    v3t_canary = vb_argn(7, 0);
+    let k = bufaddr(vb_key);
+    let kp = mpt_sl(k, 52, 0, 20);
+    let ks = mpt_sl(k, 52, 20, 32);
+    let m = wsub(v3t_scap, 1);
+    let j = 1099511627776;
+    vb_mk(j, k);
+    let home = v3t_shash(kp, ks) & m;
+    let got = 0;
+    let tries = 0;
+    while got < q && got < 4096 && tries < 1000000000 fuel 1000000000 {
+        vb_mk(j, k);
+        if (wsub(v3t_shash(kp, ks), home) & m) < 512 {
+            pf_w64(bufaddr(vb_val), 32, 0, j);
+            if v3t_sfind(kp, ks) == 0 {
+                v3t_sfill(v3t_own(4), vb_ae[j % 16], kp, ks, bufaddr(vb_val));
+            }
+            vb_cj[got] = j;
+            got = got + 1;
+        }
+        j = wadd(j, 1);
+        tries = tries + 1;
+    }
+    let lost = 0;
+    let i = 0;
+    while i < got && i < 4096 fuel 4096 {
+        let jj = vb_cj[i];
+        vb_mk(jj, k);
+        let e = v3t_sfind(kp, ks);
+        if e == 0 {
+            lost = wadd(lost, 1);
+        } else {
+            v3t_scommitted(e, bufaddr(vb_out));
+            if pf_r64(bufaddr(vb_out), 32, 0) != jj {
+                lost = wadd(lost, 1);
+            }
+        }
+        i = i + 1;
+    }
+    put('c'); put('r'); put('o'); put('w'); put('d');
+    vb_lab('k', 'e', 'y', 's', got);
+    put(' '); put('t'); put('r'); put('i'); put('e'); put('s'); put(' ');
+    put_num(tries);
+    vb_lab('o', 'v', 'f', 0, v3t_stat(11));
+    vb_lab('l', 'o', 's', 't', lost);
+    put(10);
+    flush();
+    if lost != 0 {
+        return 1;
+    }
+    return 0;
 }
 
 // Mode 8 (slots) or 9 (after n account entries more): how far each used index cell is
@@ -393,9 +456,9 @@ fn vb_only_a(m: u64, n: u64, q: u64) -> u64 {
     i = 0;
     while i < q fuel 18446744073709551615 {
         if m == 6 {
-            vb_mka(wadd(n, v3t_mix(i) % n), a);
+            vb_mka(wadd(n, st_seed_mix(i) % n), a);
         } else {
-            vb_mka(v3t_mix(i) % n, a);
+            vb_mka(st_seed_mix(i) % n, a);
         }
         if m != 7 {
             vb_sum = wadd(vb_sum, v3t_afind(a));
@@ -425,9 +488,9 @@ fn main() -> u64 {
     let i = 0;
     while i < 16 fuel 16 {
         let a = mpt_sl(bufaddr(vb_addrs), 320, i * 20, 20);
-        pf_w64(a, 20, 0, v3t_mix(i + 77));
-        pf_w64(a, 20, 8, v3t_mix(i + 99));
-        pf_w32(a, 20, 16, v3t_mix(i + 111) & 0xFFFFFFFF);
+        pf_w64(a, 20, 0, st_seed_mix(i + 77));
+        pf_w64(a, 20, 8, st_seed_mix(i + 99));
+        pf_w32(a, 20, 16, st_seed_mix(i + 111) & 0xFFFFFFFF);
         vb_ae[i] = v3t_afill(v3t_own(1), a, 1, 1, bufaddr(vb_val), bufaddr(vb_val), bufaddr(vb_val), 2);
         i = i + 1;
     }

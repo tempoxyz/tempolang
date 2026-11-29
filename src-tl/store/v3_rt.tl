@@ -88,6 +88,11 @@ const V3T_AIXB = 268435456;      // V3T_AIXMAX * 8
 const V3T_SIXB = 2147483648;     // V3T_SIXMAX * 8
 const V3T_OV = 1040;             // overlay slots: 1024 sealed, the open one, spare
 const V3T_MAXP = 1024;           // index cells a probe walks at most (the probe limit, below)
+const V3T_STC = 4096;            // overflow cells of each index (v3t_stc, below)
+const V3T_STB = 32768;           // V3T_STC * 8
+const V3T_STP = 64;              // overflow cells a probe walks at most
+const V3T_STN = 2048;            // overflow entries at most (half its cells)
+const V3T_STBIT = 9223372036854775808; // a fill's cell number in the overflow (bit 63)
 const V3T_NONE = 18446744073709551615;
 const V3T_HALT = 95;
 const V3T_IDX = 1099511627775;   // an index cell's entry index (low 40 bits)
@@ -99,7 +104,7 @@ const V3T_CNTM = 268435424;      // the change count's bits
 const V3T_SQM = 18446744073709551608; // the seqlock's bits (busy, count, stamp)
 const V3T_STS = 28;              // the stamp's shift
 const V3T_STMAX = 68719476735;   // stamps (36 bits)
-const V3T_HDB = 4096;            // the shared header: 0 the table's epoch | 8 the store's | 16 eviction's sequence (odd while it moves index cells) | 24 the last epoch that committed a wipe | 32 eviction's stamp limit (v3t_evict_lim) | 40 the index hash's seed (v3t_init)
+const V3T_HDB = 4096;            // the shared header: 0 the table's epoch | 8 the store's | 16 eviction's sequence (odd while it moves index cells) | 24 the last epoch that committed a wipe | 32 eviction's stamp limit (v3t_evict_lim) | 40 the index hash's seed (v3t_init) | 48 account overflow entries | 56 slot overflow entries
 
 // An overlay slot (a pending block): never a block number or an entry.
 unit V3Ov;
@@ -142,14 +147,29 @@ var v3t_svslab: u64;
 var v3t_jslab: u64;
 var v3t_aix: u64;
 var v3t_six: u64;
+// The overflow: a fill whose first empty index cell is past the probe
+// limit takes a cell here instead (a second linear-probe table per index,
+// V3T_STC cells, homes from v3t_sth of the key's hash, probes of at most
+// V3T_STP cells; MAP_SHARED as the index). Every probe that misses in the
+// index looks here too while it holds entries (v3t_ast_n / v3t_sst_n, and
+// header words 48 / 56 for forked readers); eviction empties its cells as
+// the index's. Counted: v3t_stat 8-11. Past V3T_STN entries, or with no
+// empty cell within V3T_STP, a fill is refused as a full table.
+var v3t_ast: u64;
+var v3t_sst: u64;
+var v3t_ast_n: u64;
+var v3t_sst_n: u64;
+var v3t_n_ovf_a: u64;                    // account fills that took an overflow cell
+var v3t_n_ovf_s: u64;
 @range(33554432) var v3t_acap: u64;     // account index cells (a power of two)
 @range(268435456) var v3t_scap: u64;    // slot index cells
 @range(16777216) var v3t_amaxn: u64;    // account entries at most (3/4 of the cells)
 @range(134217728) var v3t_smaxn: u64;
 // The probe limit: every used index cell is less than this many cells from
 // its entry's home (v3t_ix_dist), so a probe that walked it without the
-// key's entry or an empty cell has a miss, and a fill whose first empty
-// cell is farther is refused (v3t_halt_full, as a full table). V3T_MAXP;
+// key's entry or an empty cell has a miss (then the overflow, v3t_st_*),
+// and a fill whose first empty cell is farther takes an overflow cell
+// (v3t_st_slot). V3T_MAXP;
 // tests set less. At 3/4 full (v3t_smaxn) the farthest cell measured
 // 159-219 (v3_rt_bench mode 8: 2^20-2^24 cells; 76 of 12.6M at 128 or
 // more), ~260 extrapolated for 2^28 cells: 1024 is 4x that.
@@ -231,9 +251,7 @@ var v3t_gate: u64;                       // tests only (0 in the node): a 4096-b
 var v3t_garm: u64;                       // tests only: the park points this process parks at (v3t_pt): 1 its next v3t_spin, 2 a reader's entry copy, 4 a lagging reader's wait for an even eviction sequence, 8 an eviction's last cell clear
 var v3t_grole: u64;                      // tests only: v3t_park's side, 0 the owner, 1 a forked reader
 var v3t_ts: [u8; 16];                    // v3t_rd_nap's timespec
-var v3t_seed: u64;                       // the index hash's seed (v3t_init; header word 40)
-var v3t_seedp: u64;                      // tests: the seed v3t_seed_pin set (v3t_seedps 1)
-var v3t_seedps: u64;
+var v3t_seed: u64;                       // the index hash's seed (store/seed.tl st_seed64, at v3t_init; header word 40)
 var v3t_k0: u64;                         // the index hash's keys (odd multipliers, v3t_keys)
 var v3t_k1: u64;
 var v3t_k2: u64;
@@ -241,10 +259,6 @@ var v3t_k3: u64;
 var v3t_k4: u64;
 var v3t_k5: u64;
 var v3t_k6: u64;
-var v3t_rnd: [u8; 16];                   // v3t_seed_draw's bytes
-var v3t_urnd: [u8; 16] = "/dev/urandom";  // its source (NUL-terminated)
-var v3t_tsr: [u8; 16];                   // v3t_seed_draw's fallback timespecs
-var v3t_tsm: [u8; 16];
 var v3t_wof0: u64;                       // the owner's handle page (v3t_wof, in v3t_init)
 var v3t_m_own: [u8; 64] = "\nv3_rt: a write outside the table's owner (forked), site ";
 const V3T_E_OWN = 92;                    // v3t_own's exit
@@ -415,60 +429,25 @@ var v3t_nopop: u64;                 // tests: 1 populates nothing (the faults as
 }
 
 // --- the index hash's seed --------------------------------------------------------
-// A key's home cell is v3t_mix of its words times seven odd 64-bit keys
-// drawn from one per-process seed (v3t_ahash, v3t_shash), so which keys
-// share a home, and so how long a probe run grows, depends on the seed:
-// keys picked to land on one home without it spread like random ones,
-// far inside the probe limit (V3T_MAXP). The owner draws the seed in
-// v3t_init, before anything forks, from the kernel (/dev/urandom); every
-// process forked after it inherits the keys and hashes alike. The seed is
-// also published in the shared header (word 40). Tests pin it
-// (v3t_seed_pin before v3t_init; the node's TL_V3_RT_SEED) so a run
-// repeats.
-
-// tests: the seed v3t_init takes instead of drawing one (call before it).
-fn v3t_seed_pin(s: u64) -> u64 {
-    v3t_seedp = s;
-    v3t_seedps = 1;
-    return 0;
-}
-
-// A seed from the kernel's generator (8 bytes of /dev/urandom: sys.tl's
-// sys_open, then read and close, typed syscalls); when that fails, the
-// realtime and monotonic clocks' nanoseconds and the process id, mixed.
-fn v3t_seed_draw() -> u64 {
-    let fd = sys_open(bufaddr(v3t_urnd), 524288, 0);
-    if slt(fd, 0) == 0 {
-        let got = syscall6(0, fd, bufaddr(v3t_rnd), 8, 0, 0, 0);
-        syscall6(3, fd, 0, 0, 0, 0, 0);
-        if got == 8 {
-            let v = 0;
-            let i = 0;
-            while i < 8 fuel 8 {
-                v = (v << 8) | v3t_rnd[i];
-                i = i + 1;
-            }
-            return v;
-        }
-    }
-    syscall6(228, 0, bufaddr(v3t_tsr), 0, 0, 0, 0);
-    syscall6(228, 1, bufaddr(v3t_tsm), 0, 0, 0, 0);
-    let pid = syscall6(39, 0, 0, 0, 0, 0, 0);
-    let x = v3t_mix(wadd(load64(bufaddr(v3t_tsr)), wmul(load64(bufaddr(v3t_tsr) + 8), 0x9E3779B97F4A7C15)));
-    x = v3t_mix(x ^ wadd(load64(bufaddr(v3t_tsm)), wmul(load64(bufaddr(v3t_tsm) + 8), 0xC2B2AE3D27D4EB4F)));
-    return v3t_mix(x ^ wmul(pid, 0x165667B19E3779F9));
-}
+// A key's home cell is a keyed hash of its words (v3t_ahash, v3t_shash)
+// under seven 64-bit keys derived from the process's seed (store/seed.tl
+// st_seed64, drawn from the kernel), so which keys share a home, and so how
+// long a probe run grows, depends on the seed. The owner takes it in
+// v3t_init, before anything forks; every process forked after it inherits
+// the keys and hashes alike. The seed is also published in the shared
+// header (word 40). Tests pin it (store/seed.tl st_seed_pin before
+// v3t_init; the node's TL_V3_RT_SEED) so a run repeats.
 
 // The seven keys of seed s: odd, so each word's multiply keeps all its bits.
 fn v3t_keys(s: u64) -> u64 {
     v3t_seed = s;
-    v3t_k0 = v3t_mix(wadd(s, 0x9E3779B97F4A7C15)) | 1;
-    v3t_k1 = v3t_mix(wadd(s, 0x3C6EF372FE94F82A)) | 1;
-    v3t_k2 = v3t_mix(wadd(s, 0xDAA66D2C7DDF743F)) | 1;
-    v3t_k3 = v3t_mix(wadd(s, 0x78DDE6E5FD29F054)) | 1;
-    v3t_k4 = v3t_mix(wadd(s, 0x1715609D7C746C69)) | 1;
-    v3t_k5 = v3t_mix(wadd(s, 0xB54CDA56FBBEE87E)) | 1;
-    v3t_k6 = v3t_mix(wadd(s, 0x5384540F7B096493)) | 1;
+    v3t_k0 = st_seed_mix(wadd(s, 0x9E3779B97F4A7C15)) | 1;
+    v3t_k1 = st_seed_mix(wadd(s, 0x3C6EF372FE94F82A)) | 1;
+    v3t_k2 = st_seed_mix(wadd(s, 0xDAA66D2C7DDF743F)) | 1;
+    v3t_k3 = st_seed_mix(wadd(s, 0x78DDE6E5FD29F054)) | 1;
+    v3t_k4 = st_seed_mix(wadd(s, 0x1715609D7C746C69)) | 1;
+    v3t_k5 = st_seed_mix(wadd(s, 0xB54CDA56FBBEE87E)) | 1;
+    v3t_k6 = st_seed_mix(wadd(s, 0x5384540F7B096493)) | 1;
     return 0;
 }
 
@@ -492,13 +471,11 @@ fn v3t_seed_get() -> u64 {
     v3t_aix = v3t_shm(V3T_AIXB);
     v3t_six = v3t_shm(V3T_SIXB);
     v3t_hdr = v3t_shm(V3T_HDB);
+    v3t_ast = v3t_shm(V3T_STB);
+    v3t_sst = v3t_shm(V3T_STB);
     v3t_wof0 = v3t_wof();
     pf_w64(v3t_wp(), 4096, 0, 1);
-    if v3t_seedps == 1 {
-        v3t_keys(v3t_seedp);
-    } else {
-        v3t_keys(v3t_seed_draw());
-    }
+    v3t_keys(st_seed64());
     v3t_w(v3t_hd(), V3T_HDB, 40, v3t_seed);
     let m = mib;
     if m == 0 {
@@ -552,12 +529,14 @@ fn v3t_seed_get() -> u64 {
 // that mapped them: the owner, before anything forks), the journal's first
 // records and each slab's first window.
 fn v3t_pop_init() -> u64 {
-    if v3t_aix == 0 || v3t_six == 0 || v3t_jslab == 0 {
+    if v3t_aix == 0 || v3t_six == 0 || v3t_jslab == 0 || v3t_ast == 0 || v3t_sst == 0 {
         return 0;
     }
     v3t_populate(mpt_sl(v3t_aix, V3T_AIXB, 0, V3T_AIXB), V3T_AIXB, 0, wmul(v3t_acap, 8));
     v3t_populate(mpt_sl(v3t_six, V3T_SIXB, 0, V3T_SIXB), V3T_SIXB, 0, wmul(v3t_scap, 8));
     v3t_populate(v3t_hd(), V3T_HDB, 0, V3T_HDB);
+    v3t_populate(mpt_sl(v3t_ast, V3T_STB, 0, V3T_STB), V3T_STB, 0, V3T_STB);
+    v3t_populate(mpt_sl(v3t_sst, V3T_STB, 0, V3T_STB), V3T_STB, 0, V3T_STB);
     v3t_populate(mpt_sl(v3t_jslab, V3T_JSLAB, 0, V3T_JSLAB), V3T_JSLAB, 0, V3T_JPOP);
     return v3t_ahead();
 }
@@ -651,6 +630,30 @@ fn v3t_ahead() -> u64 {
         exit(V3T_HALT);
     }
     return mpt_sl(v3t_six, V3T_SIXB, (h & (v3t_scap - 1)) * 8, 8);
+}
+
+// Overflow cell i (masked) of index six (1: slots).
+@span(return, 8) fn v3t_stc(six: u64, i: u64) -> u64 {
+    if v3t_ast == 0 || v3t_sst == 0 {
+        exit(V3T_HALT);
+    }
+    if six == 1 {
+        return mpt_sl(v3t_sst, V3T_STB, (i & 4095) * 8, 8);
+    }
+    return mpt_sl(v3t_ast, V3T_STB, (i & 4095) * 8, 8);
+}
+
+// The overflow home of hash h: independent of its index home.
+@total fn v3t_sth(h: u64) -> u64 {
+    return st_seed_mix(h ^ 0x2545F4914F6CDD1D);
+}
+
+// Overflow entries of index six now.
+@total fn v3t_st_n(six: u64) -> u64 {
+    if six == 1 {
+        return v3t_sst_n;
+    }
+    return v3t_ast_n;
 }
 
 @span(return, V3T_HDB) fn v3t_hd() -> u64 {
@@ -847,14 +850,6 @@ fn v3t_gate_map() -> u64 {
 
 // --- keys ------------------------------------------------------------------------
 
-@insns(26)
-@total fn v3t_mix(x0: u64) -> u64 {
-    let x = x0 ^ (x0 >> 33);
-    x = wmul(x, 0xff51afd7ed558ccd);
-    x = x ^ (x >> 33);
-    x = wmul(x, 0xc4ceb9fe1a85ec53);
-    return x ^ (x >> 33);
-}
 
 // x * y's 128-bit product, its two halves folded (xor): every bit of
 // either input reaches the low bits.
@@ -933,15 +928,17 @@ fn v3t_gate_map() -> u64 {
     let a2 = load64(addr + 12) >> 32;
     let i = h;
     let n = 0;
+    let hole = 0;
     while n < v3t_amaxp && n < V3T_MAXP fuel V3T_MAXP {
         let c = load64(v3t_aix + (i & m & 33554431) * 8);
         if c == 0 {
             v3t_am_ok = 1;
             v3t_am_h = h;
-            v3t_am_c = i;
+            v3t_am_c = i & m;
             v3t_am_g = v3t_ixg;
             v3t_cp20(bufaddr(v3t_am_k), addr);
-            return 0;
+            hole = 1;
+            break;
         }
         if (c >> 40) == tag {
             let e = c & V3T_IDX;
@@ -956,8 +953,34 @@ fn v3t_gate_map() -> u64 {
         i = wadd(i, 1);
         n = n + 1;
     }
-    // the probe limit: a miss, with no empty cell for a fill (v3t_aslot refuses)
-    v3t_am_ok = 0;
+    if hole == 0 {
+        // the probe limit: no empty cell for a fill (v3t_aslot takes an
+        // overflow cell)
+        v3t_am_ok = 0;
+    }
+    if v3t_ast_n != 0 && v3t_canary != 16 {
+        return v3t_afind_st(addr, h);
+    }
+    return 0;
+}
+
+// The entry of addr (hash h) in the account overflow, or 0.
+@span(addr, 20) fn v3t_afind_st(addr: u64, h: u64) -> u64 {
+    let tag = h >> 40;
+    let i = v3t_sth(h);
+    let n = 0;
+    while n < V3T_STP fuel V3T_STP {
+        let c = v3t_r(v3t_stc(0, i), 8, 0);
+        if c == 0 {
+            return 0;
+        }
+        let e = c & V3T_IDX;
+        if (c >> 40) == tag && e != 0 && e <= V3T_AMAX && v3t_aeq(v3t_a(e), V3T_AE, 24, addr) == 1 {
+            return e;
+        }
+        i = wadd(i, 1);
+        n = n + 1;
+    }
     return 0;
 }
 
@@ -986,21 +1009,21 @@ fn v3t_gate_map() -> u64 {
     return 1;
 }
 
-@total fn v3t_halt_full() -> u64 {
+@total fn v3t_table_full() -> u64 {
     return v3t_halt(V3T_HALT);
 }
 
 // A fresh account entry (halts when the table is full).
 fn v3t_anew(o: V3Own) -> u64 {
     if v3t_an >= v3t_amaxn {
-        return v3t_halt_full();
+        return v3t_table_full();
     }
     let e = v3t_afree;
     if e != 0 {
         v3t_afree = v3t_r(v3t_a(e), V3T_AE, 216);
     } else {
         if v3t_ahw >= V3T_AMAX {
-            return v3t_halt_full();
+            return v3t_table_full();
         }
         v3t_ahw = v3t_ahw + 1;
         e = v3t_ahw;
@@ -1015,8 +1038,8 @@ fn v3t_anew(o: V3Own) -> u64 {
     return e;
 }
 
-// Index cell for a new entry of hash h: its address; refused as a full
-// table (v3t_halt_full) when no cell within the probe limit is empty.
+// Index cell for a new entry of hash h: its number, or an overflow cell
+// (v3t_st_slot) when no cell within the probe limit is empty.
 @insns(26672)
 fn v3t_aslot(h: u64) -> u64 {
     if v3t_aix == 0 || v3t_acap == 0 {
@@ -1032,12 +1055,12 @@ fn v3t_aslot(h: u64) -> u64 {
     }
     while n < lim && n < V3T_MAXP fuel V3T_MAXP {
         if load64(v3t_aix + (i & m & 33554431) * 8) == 0 {
-            return i;
+            return i & m;
         }
         i = wadd(i, 1);
         n = n + 1;
     }
-    return v3t_halt_full();
+    return v3t_st_slot(0, h);
 }
 
 // The entry of addr with its committed state (exists 0: absent, the rest
@@ -1076,7 +1099,7 @@ fn v3t_aslot(h: u64) -> u64 {
         v3t_w(p, V3T_AE, 192, 1);
     }
     v3t_sq_put(p, V3T_AE, w0, 3, v3t_fill_stamp());
-    v3t_w(v3t_aixc(cell), 8, 0, ((h >> 40) << 40) | e);
+    v3t_cell_put(o, 0, cell, ((h >> 40) << 40) | e);
     v3t_ixg = wadd(v3t_ixg, 1);
     return e;
 }
@@ -1151,13 +1174,14 @@ fn v3t_anslots(e: u64) -> u64 {
     let s3 = load64(slot + 24);
     let i = h;
     let n = 0;
+    let hole = 0;
     while n < v3t_smaxp && n < V3T_MAXP fuel V3T_MAXP {
         let ci = i & m & 268435455;
         let c = load64(v3t_six + ci * 8);
         if c == 0 {
             v3t_sm_ok = 1;
             v3t_sm_h = h;
-            v3t_sm_c = i;
+            v3t_sm_c = i & m;
             v3t_sm_g = v3t_ixg;
             let k = bufaddr(v3t_sm_k);
             store64(k, a0);
@@ -1167,7 +1191,8 @@ fn v3t_anslots(e: u64) -> u64 {
             store64(k + 32, (s1 >> 32) | (s2 << 32));
             store64(k + 40, (s2 >> 32) | (s3 << 32));
             store64(k + 44, s3);
-            return 0;
+            hole = 1;
+            break;
         }
         if (c >> 40) == tag {
             let e = c & V3T_IDX;
@@ -1182,7 +1207,35 @@ fn v3t_anslots(e: u64) -> u64 {
         i = wadd(i, 1);
         n = n + 1;
     }
-    v3t_sm_ok = 0;
+    if hole == 0 {
+        v3t_sm_ok = 0;
+    }
+    if v3t_sst_n != 0 && v3t_canary != 16 {
+        return v3t_sfind_st(addr, slot, h);
+    }
+    return 0;
+}
+
+// The entry of (addr, slot) (hash h) in the slot overflow, or 0.
+@span(addr, 20, slot, 32) fn v3t_sfind_st(addr: u64, slot: u64, h: u64) -> u64 {
+    let tag = h >> 40;
+    let i = v3t_sth(h);
+    let n = 0;
+    while n < V3T_STP fuel V3T_STP {
+        let c = v3t_r(v3t_stc(1, i), 8, 0);
+        if c == 0 {
+            return 0;
+        }
+        let e = c & V3T_IDX;
+        if (c >> 40) == tag && e != 0 && e <= V3T_SMAX {
+            let p = v3t_s(e);
+            if v3t_eq32(p, V3T_SE, 64, slot, 32, 0) == 1 && v3t_aeq(p, V3T_SE, 32, addr) == 1 {
+                return e;
+            }
+        }
+        i = wadd(i, 1);
+        n = n + 1;
+    }
     return 0;
 }
 
@@ -1274,14 +1327,14 @@ fn v3t_anslots(e: u64) -> u64 {
 
 fn v3t_snew(o: V3Own) -> u64 {
     if v3t_sn >= v3t_smaxn {
-        return v3t_halt_full();
+        return v3t_table_full();
     }
     let e = v3t_sfree;
     if e != 0 {
         v3t_sfree = v3t_r(v3t_s(e), V3T_SE, 8);
     } else {
         if v3t_shw >= V3T_SMAX {
-            return v3t_halt_full();
+            return v3t_table_full();
         }
         v3t_shw = v3t_shw + 1;
         e = v3t_shw;
@@ -1309,12 +1362,52 @@ fn v3t_sslot(h: u64) -> u64 {
     }
     while n < lim && n < V3T_MAXP fuel V3T_MAXP {
         if load64(v3t_six + (i & m & 268435455) * 8) == 0 {
-            return i;
+            return i & m;
         }
         i = wadd(i, 1);
         n = n + 1;
     }
-    return v3t_halt_full();
+    return v3t_st_slot(1, h);
+}
+
+// An overflow cell of index six for a new entry of hash h (its number with
+// V3T_STBIT); refused as a full table past V3T_STN entries or with no empty
+// cell within V3T_STP.
+fn v3t_st_slot(six: u64, h: u64) -> u64 {
+    if v3t_st_n(six) >= V3T_STN {
+        return v3t_table_full();
+    }
+    let i = v3t_sth(h);
+    let n = 0;
+    while n < V3T_STP fuel V3T_STP {
+        if v3t_r(v3t_stc(six, i), 8, 0) == 0 {
+            return (i & 4095) | V3T_STBIT;
+        }
+        i = wadd(i, 1);
+        n = n + 1;
+    }
+    return v3t_table_full();
+}
+
+// A fill's cell (v3t_aslot / v3t_sslot, or a miss's: index cells masked
+// to the index, so below V3T_STBIT) of index six set to c:
+// an index cell, or an overflow cell (counted, published for readers).
+fn v3t_cell_put(o: V3Own, six: u64, cell: u64, c: u64) -> u64 {
+    if (cell & V3T_STBIT) == 0 {
+        if six == 1 {
+            return v3t_w(v3t_sixc(cell), 8, 0, c);
+        }
+        return v3t_w(v3t_aixc(cell), 8, 0, c);
+    }
+    v3t_w(v3t_stc(six, cell), 8, 0, c);
+    if six == 1 {
+        v3t_sst_n = wadd(v3t_sst_n, 1);
+        v3t_n_ovf_s = wadd(v3t_n_ovf_s, 1);
+        return v3t_w(v3t_hd(), V3T_HDB, 56, v3t_sst_n);
+    }
+    v3t_ast_n = wadd(v3t_ast_n, 1);
+    v3t_n_ovf_a = wadd(v3t_n_ovf_a, 1);
+    return v3t_w(v3t_hd(), V3T_HDB, 48, v3t_ast_n);
 }
 
 // The entry of (addr, slot) of account entry a with its committed value
@@ -1366,7 +1459,7 @@ fn v3t_sslot(h: u64) -> u64 {
     v3t_cp32(p, V3T_SE, 128, val, 32, 0);
     v3t_w(pa, V3T_AE, 200, wadd(v3t_r(pa, V3T_AE, 200), 1));
     v3t_sq_put(p, V3T_SE, w0, 3, v3t_fill_stamp());
-    v3t_w(v3t_sixc(cell), 8, 0, ((h >> 40) << 40) | e);
+    v3t_cell_put(o, 1, cell, ((h >> 40) << 40) | e);
     v3t_ixg = wadd(v3t_ixg, 1);
     return e;
 }
@@ -1548,7 +1641,7 @@ fn v3t_avnew(o: V3Own) -> u64 {
         v3t_avfree = v3t_r(v3t_av(v), V3T_AV, 0);
     } else {
         if v3t_avhw >= V3T_AVMAX {
-            return v3t_halt_full();
+            return v3t_table_full();
         }
         v3t_avhw = v3t_avhw + 1;
         v = v3t_avhw;
@@ -1564,7 +1657,7 @@ fn v3t_svnew(o: V3Own) -> u64 {
         v3t_svfree = v3t_r(v3t_sv(v), V3T_SV, 0);
     } else {
         if v3t_svhw >= V3T_SVMAX {
-            return v3t_halt_full();
+            return v3t_table_full();
         }
         v3t_svhw = v3t_svhw + 1;
         v = v3t_svhw;
@@ -2309,7 +2402,8 @@ fn v3t_ix_del(o: V3Own, six: u64, h: u64, e: u64) -> u64 {
         n = n + 1;
     }
     if found == 0 {
-        return v3t_halt(V3T_HALT);
+        // a fill past the probe limit put it in the overflow
+        return v3t_st_del(o, six, h, e);
     }
     // backward shift
     let hole = i;
@@ -2343,6 +2437,88 @@ fn v3t_ix_del(o: V3Own, six: u64, h: u64, e: u64) -> u64 {
         v3t_pt(8);
     }
     return 0;
+}
+
+// v3t_ix_del in the overflow of index six (1: slots).
+fn v3t_st_del(o: V3Own, six: u64, h: u64, e: u64) -> u64 {
+    let i = v3t_sth(h) & 4095;
+    let n = 0;
+    let found = 0;
+    while n < V3T_STC fuel V3T_STC {
+        let c = v3t_r(v3t_stc(six, i), 8, 0);
+        if c == 0 {
+            break;
+        }
+        if (c & V3T_IDX) == e {
+            found = 1;
+            break;
+        }
+        i = (i + 1) & 4095;
+        n = n + 1;
+    }
+    if found == 0 {
+        return v3t_halt(V3T_HALT);
+    }
+    let hole = i;
+    let j = (i + 1) & 4095;
+    n = 0;
+    while n < V3T_STC fuel V3T_STC {
+        let c = v3t_r(v3t_stc(six, j), 8, 0);
+        if c == 0 {
+            break;
+        }
+        let ce = c & V3T_IDX;
+        let ch = 0;
+        if six == 1 {
+            ch = v3t_r(v3t_s(ce), V3T_SE, 16);
+        } else {
+            ch = v3t_r(v3t_a(ce), V3T_AE, 16);
+        }
+        let home = v3t_sth(ch) & 4095;
+        let dh = wsub(j, home) & 4095;
+        let dj = wsub(j, hole) & 4095;
+        if dh >= dj {
+            v3t_ixg = wadd(v3t_ixg, 1);
+            v3t_w(v3t_stc(six, hole), 8, 0, c);
+            hole = j;
+            v3t_spin();
+        }
+        j = (j + 1) & 4095;
+        n = n + 1;
+    }
+    v3t_ixg = wadd(v3t_ixg, 1);
+    v3t_w(v3t_stc(six, hole), 8, 0, 0);
+    if six == 1 {
+        v3t_sst_n = wsub(v3t_sst_n, 1);
+        return v3t_w(v3t_hd(), V3T_HDB, 56, v3t_sst_n);
+    }
+    v3t_ast_n = wsub(v3t_ast_n, 1);
+    return v3t_w(v3t_hd(), V3T_HDB, 48, v3t_ast_n);
+}
+
+// The largest distance of an overflow cell of index six from its home
+// (0 when it is empty): every one is less than V3T_STP.
+fn v3t_st_dmax(six: u64) -> u64 {
+    let mx = 0;
+    let i = 0;
+    while i < V3T_STC fuel V3T_STC {
+        let c = v3t_r(v3t_stc(six, i), 8, 0);
+        if c != 0 {
+            let ce = c & V3T_IDX;
+            let ch = 0;
+            if six == 1 {
+                ch = v3t_r(v3t_s(ce), V3T_SE, 16);
+            } else {
+                ch = v3t_r(v3t_a(ce), V3T_AE, 16);
+            }
+            let d = wsub(i, v3t_sth(ch)) & 4095;
+            if d > mx {
+                mx = d;
+            }
+        }
+        i = i + 1;
+    }
+    return mx;
 }
 
 // How far index cell i is from its entry's home (six 1: the slot index),
@@ -2900,35 +3076,65 @@ fn v3t_rd_miss_ok(ev: u64) -> u64 {
     while n < v3t_amaxp && n < V3T_MAXP fuel V3T_MAXP {
         let c = v3t_r(v3t_aixc(i), 8, 0);
         if c == 0 {
+            break;
+        }
+        let r = v3t_rd_a1(c, tag, addr, out, ev);
+        if r != 255 {
+            return r;
+        }
+        v3t_spin();
+        i = wadd(i, 1);
+        n = n + 1;
+    }
+    // the overflow, while it holds entries (header word 48)
+    if v3t_r(v3t_hd(), V3T_HDB, 48) == 0 || v3t_canary == 16 {
+        return 0;
+    }
+    i = v3t_sth(h);
+    n = 0;
+    while n < V3T_STP fuel V3T_STP {
+        let c = v3t_r(v3t_stc(0, i), 8, 0);
+        if c == 0 {
             return 0;
         }
-        let e = c & V3T_IDX;
-        if (c >> 40) == tag && e != 0 && e <= V3T_AMAX {
-            let p = v3t_a(e);
-            let w1 = v3t_r(p, V3T_AE, 0);
-            if (w1 & 1) == 1 && v3t_aeq(p, V3T_AE, 24, addr) == 1 {
-                if (w1 & V3T_XO) != 0 && v3t_canary != 12 {
-                    // xe holds its value: the store's at the pinned epoch
-                    v3t_rd_xo = 1;
-                    return 0;
-                }
-                if v3t_garm != 0 {
-                    v3t_pt(2);
-                }
-                v3t_w(out, 128, 0, v3t_r(p, V3T_AE, 80));
-                v3t_w(out, 128, 8, v3t_r(p, V3T_AE, 88));
-                v3t_cp32(out, 128, 16, p, V3T_AE, 96);
-                v3t_cp32(out, 128, 48, p, V3T_AE, 128);
-                v3t_cp32(out, 128, 80, p, V3T_AE, 160);
-                v3t_w(out, 128, 112, v3t_r(p, V3T_AE, 192));
-                return v3t_rd_end(w1, v3t_r(p, V3T_AE, 0), ev);
-            }
+        let r = v3t_rd_a1(c, tag, addr, out, ev);
+        if r != 255 {
+            return r;
         }
         v3t_spin();
         i = wadd(i, 1);
         n = n + 1;
     }
     return 0;
+}
+
+// v3t_rd_a's cell c (an index or overflow cell): 255 when it names no
+// entry of addr, else v3t_rd_a's answer.
+@span(addr, 20, out, 128) fn v3t_rd_a1(c: u64, tag: u64, addr: u64, out: u64, ev: u64) -> u64 {
+    let e = c & V3T_IDX;
+    if (c >> 40) != tag || e == 0 || e > V3T_AMAX {
+        return 255;
+    }
+    let p = v3t_a(e);
+    let w1 = v3t_r(p, V3T_AE, 0);
+    if (w1 & 1) == 0 || v3t_aeq(p, V3T_AE, 24, addr) == 0 {
+        return 255;
+    }
+    if (w1 & V3T_XO) != 0 && v3t_canary != 12 {
+        // xe holds its value: the store's at the pinned epoch
+        v3t_rd_xo = 1;
+        return 0;
+    }
+    if v3t_garm != 0 {
+        v3t_pt(2);
+    }
+    v3t_w(out, 128, 0, v3t_r(p, V3T_AE, 80));
+    v3t_w(out, 128, 8, v3t_r(p, V3T_AE, 88));
+    v3t_cp32(out, 128, 16, p, V3T_AE, 96);
+    v3t_cp32(out, 128, 48, p, V3T_AE, 128);
+    v3t_cp32(out, 128, 80, p, V3T_AE, 160);
+    v3t_w(out, 128, 112, v3t_r(p, V3T_AE, 192));
+    return v3t_rd_end(w1, v3t_r(p, V3T_AE, 0), ev);
 }
 
 // The committed slot (addr, slot) at view ev into out32: as v3t_rd_a.
@@ -2940,26 +3146,55 @@ fn v3t_rd_miss_ok(ev: u64) -> u64 {
     while n < v3t_smaxp && n < V3T_MAXP fuel V3T_MAXP {
         let c = v3t_r(v3t_sixc(i), 8, 0);
         if c == 0 {
+            break;
+        }
+        let r = v3t_rd_s1(c, tag, addr, slot, out32, ev);
+        if r != 255 {
+            return r;
+        }
+        v3t_spin();
+        i = wadd(i, 1);
+        n = n + 1;
+    }
+    if v3t_r(v3t_hd(), V3T_HDB, 56) == 0 || v3t_canary == 16 {
+        return 0;
+    }
+    i = v3t_sth(h);
+    n = 0;
+    while n < V3T_STP fuel V3T_STP {
+        let c = v3t_r(v3t_stc(1, i), 8, 0);
+        if c == 0 {
             return 0;
         }
-        let e = c & V3T_IDX;
-        if (c >> 40) == tag && e != 0 && e <= V3T_SMAX {
-            let p = v3t_s(e);
-            let w1 = v3t_r(p, V3T_SE, 0);
-            if (w1 & 1) == 1 && v3t_eq32(p, V3T_SE, 64, slot, 32, 0) == 1 && v3t_aeq(p, V3T_SE, 32, addr) == 1 {
-                if (w1 & V3T_XO) != 0 && v3t_canary != 12 {
-                    v3t_rd_xo = 1;
-                    return 0;
-                }
-                v3t_cp32(out32, 32, 0, p, V3T_SE, 128);
-                return v3t_rd_end(w1, v3t_r(p, V3T_SE, 0), ev);
-            }
+        let r = v3t_rd_s1(c, tag, addr, slot, out32, ev);
+        if r != 255 {
+            return r;
         }
         v3t_spin();
         i = wadd(i, 1);
         n = n + 1;
     }
     return 0;
+}
+
+// v3t_rd_s's cell c: 255 when it names no entry of (addr, slot), else
+// v3t_rd_s's answer.
+@span(addr, 20, slot, 32, out32, 32) fn v3t_rd_s1(c: u64, tag: u64, addr: u64, slot: u64, out32: u64, ev: u64) -> u64 {
+    let e = c & V3T_IDX;
+    if (c >> 40) != tag || e == 0 || e > V3T_SMAX {
+        return 255;
+    }
+    let p = v3t_s(e);
+    let w1 = v3t_r(p, V3T_SE, 0);
+    if (w1 & 1) == 0 || v3t_eq32(p, V3T_SE, 64, slot, 32, 0) == 0 || v3t_aeq(p, V3T_SE, 32, addr) == 0 {
+        return 255;
+    }
+    if (w1 & V3T_XO) != 0 && v3t_canary != 12 {
+        v3t_rd_xo = 1;
+        return 0;
+    }
+    v3t_cp32(out32, 32, 0, p, V3T_SE, 128);
+    return v3t_rd_end(w1, v3t_r(p, V3T_SE, 0), ev);
 }
 
 // A copy between words w1 and w2 of its entry: 1 it holds at view ev, 2
@@ -3077,8 +3312,22 @@ fn v3t_rd_lag_need(ev: u64, slot: u64) -> u64 {
 }
 
 // Counts: 0 accounts, 1 slots, 2 account versions, 3 slot versions,
-// 4 accounts evicted, 5 slots evicted, 6 wipe scans, 7 live wipes.
+// 4 accounts evicted, 5 slots evicted, 6 wipe scans, 7 live wipes,
+// 8 account and 9 slot entries in the overflow now, 10 account and 11 slot
+// fills that took an overflow cell (past the probe limit).
 @total fn v3t_stat(i: u64) -> u64 {
+    if i == 8 {
+        return v3t_ast_n;
+    }
+    if i == 9 {
+        return v3t_sst_n;
+    }
+    if i == 10 {
+        return v3t_n_ovf_a;
+    }
+    if i == 11 {
+        return v3t_n_ovf_s;
+    }
     if i == 0 {
         return v3t_an;
     }

@@ -42,8 +42,15 @@
 # miss; canary 10 (a fill trusts a stale miss) must fail. The probe limit
 # (store/v3_rt.tl v3t_smaxp): every full check of the tiny indexes finds
 # each used cell within it of its home (kind 31); canary 15 (a fill walks
-# past it, with the limit at 2) must make a probe answer wrong (a mismatch),
-# and a limit of 2 without it refuses fills (exit 95) with no mismatch.
+# past it, with the limit at 2) must make a probe answer wrong (a mismatch).
+# The overflow (store/v3_rt.tl v3t_st_*): at a limit of 2 fills past it take
+# overflow cells (counted, "ovf="), alone, with a reader and with a lagging
+# reader, every answer right and every overflow cell within 64 of its home
+# (kind 32); canary 16 (probes skip the overflow) must fail. A crowded
+# window (store/drivers/v3_rt_bench.tl mode 11): 2,048 slot keys picked
+# with the process's hash so their homes share 512 index cells; the run
+# passes the probe limit, its last fills take overflow cells, and every key
+# reads back its value; with canary 16 some are lost.
 # One writer (store/drivers/v3_rt_fork.tl, docs/engine/disk3.md "Fork
 # safety"): seeds 1..SEEDS of each mode: a forked reader holding the reader
 # slot reads only committed values (resident and missed) while the owner
@@ -74,7 +81,7 @@ T=${TMPDIR:-/tmp}/tl-store-v3rt.$$
 mkdir -p "$T"
 trap 'rm -rf "$T"' EXIT
 S=src-tl/store
-"$TLC" build0 src-tl/rt.tl src-tl/sys.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl $S/v3_rt.tl $S/drivers/v3_rt_dst.tl -o "$T/v3_rt_dst" >/dev/null || { echo "v3_rt: build FAILED"; exit 1; }
+"$TLC" build0 src-tl/rt.tl src-tl/sys.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl $S/seed.tl $S/v3_rt.tl $S/drivers/v3_rt_dst.tl -o "$T/v3_rt_dst" >/dev/null || { echo "v3_rt: build FAILED"; exit 1; }
 run() { i=0; while :; do "$@" && return 0; rc=$?; { [ $rc -ne 126 ] || [ $i -ge 5 ]; } && return $rc; i=$((i+1)); sleep 0.2; done; }
 if [ -n "${ONE:-}" ]; then
     # shellcheck disable=SC2086
@@ -219,7 +226,7 @@ dcanary() {
     done
     if [ $n -eq 4 ]; then echo "v3_rt: canary $1 caught (directed case $2, 4 of 4 seeds)"; else echo "v3_rt: canary $1 NOT caught (directed case $2, $n of 4 seeds)"; fail=1; fi
 }
-for c in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+for c in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
     case $c in
         4) dcanary 4 1 2; continue ;;
         5) dcanary 5 2 102; continue ;;
@@ -248,28 +255,40 @@ for c in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
     if [ $caught = 0 ]; then echo "v3_rt: canary $c NOT caught in 40 seeds"; fail=1; else echo "v3_rt: canary $c caught (seed $caught)"; fi
 done
 # The probe limit (v3t_smaxp / v3t_amaxp) lowered to 2 (the driver's 7th
-# argument): a fill whose first empty cell is farther is refused as a full
-# table (exit 95) and never placed; every run passes or stops so, without a
-# mismatch, and the tiny indexes of even seeds meet it.
-nl=0; n95=0; s=1
+# argument): fills whose first empty cell is farther take overflow cells;
+# every run passes (alone, READER 1 and READER 2), and the tiny indexes of
+# even seeds overflow.
+nl=0; nov=0; s=1
 while [ $s -le $SEEDS ]; do
-    out=$(run "$T/v3_rt_dst" $s $STEPS 0 0 0 0 2 2>&1); rc=$?
-    case "$out" in *mismatch*) echo "v3_rt FAIL probe limit seed $s: $(echo "$out" | head -n 2 | tr '\n' ' ')"; fail=1 ;; esac
-    if [ $rc -eq 95 ]; then n95=$((n95 + 1)); else case "$out" in *" fail=0") [ $rc -eq 0 ] || { echo "v3_rt FAIL probe limit seed $s rc=$rc"; fail=1; } ;; *) echo "v3_rt FAIL probe limit seed $s rc=$rc"; fail=1 ;; esac; fi
-    nl=$((nl + 1)); s=$((s + 1))
+    for rd in 0 1 2; do
+        out=$(run "$T/v3_rt_dst" $s $STEPS 0 $rd 0 0 2 2>&1); rc=$?
+        case "$out" in *" fail=0") [ $rc -eq 0 ] || { echo "v3_rt FAIL probe limit seed $s reader $rd rc=$rc"; fail=1; } ;; *) echo "v3_rt FAIL probe limit seed $s reader $rd rc=$rc: $(echo "$out" | head -n 2 | tr '\n' ' ')"; fail=1 ;; esac
+        ov=$(echo "$out" | sed -n 's/.* ovf=\([0-9]*\).*/\1/p' | tail -n 1)
+        [ -n "$ov" ] && [ "$ov" -gt 0 ] && nov=$((nov + 1))
+        nl=$((nl + 1))
+    done
+    s=$((s + 1))
 done
-if [ $n95 -eq 0 ]; then echo "v3_rt: probe limit 2 never refused a fill in $nl runs"; fail=1; else echo "v3_rt: probe limit 2: $n95 of $nl runs refused a fill (exit 95), no mismatch"; fi
+if [ $nov -eq 0 ]; then echo "v3_rt: probe limit 2: no fill took an overflow cell in $nl runs"; fail=1; else echo "v3_rt: probe limit 2: $nl runs pass, $nov of them with overflow cells"; fi
 # The keyed index hash (store/v3_rt.tl v3t_ahash / v3t_shash, v3t_keys):
 # 65,536 slot keys that differ only in the top 4 bits of each slot word
-# (store/drivers/v3_rt_bench.tl mode 10). The old unkeyed hash gave them a
-# few dozen homes and refused the fills at the probe limit (exit 95); with
-# a drawn seed (unpinned) every cell must stay within 64 of its home, three
-# times.
-"$TLC" build0 src-tl/rt.tl src-tl/sys.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl $S/v3_rt.tl $S/drivers/v3_rt_bench.tl -o "$T/v3_rt_bench" >/dev/null || { echo "v3_rt: bench build FAILED"; exit 1; }
+# (store/drivers/v3_rt_bench.tl mode 10) spread like random keys with a
+# drawn seed (unpinned): every cell within 64 of its home, three times.
+"$TLC" build0 src-tl/rt.tl src-tl/sys.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/rlp.tl $S/mpt.tl $S/pages.tl $S/seed.tl $S/v3_rt.tl $S/drivers/v3_rt_bench.tl -o "$T/v3_rt_bench" >/dev/null || { echo "v3_rt: bench build FAILED"; exit 1; }
 for r in 1 2 3; do
     out=$("$T/v3_rt_bench" 1024 65536 1 64 10 64 2>&1); rc=$?
     mx=$(echo "$out" | sed -n 's/.* max \([0-9]*\).*/\1/p' | head -n 1)
     if [ $rc -ne 0 ] || [ -z "$mx" ] || [ "$mx" -ge 64 ]; then echo "v3_rt FAIL keyed hash run $r rc=$rc max=$mx"; fail=1; else echo "v3_rt: keyed hash: high-bit keys spread (run $r, farthest cell $mx)"; fi
 done
+# the crowded window (mode 11): every key found with its value and some
+# overflow cells taken, three times; canary 16 loses keys
+for r in 1 2 3; do
+    out=$("$T/v3_rt_bench" 1024 2048 1 64 11 64 2>&1); rc=$?
+    ov=$(echo "$out" | sed -n 's/.* ovf \([0-9]*\).*/\1/p' | head -n 1)
+    case "$out" in *" lost 0") ;; *) rc=1 ;; esac
+    if [ $rc -ne 0 ] || [ -z "$ov" ] || [ "$ov" -eq 0 ]; then echo "v3_rt FAIL crowded window run $r rc=$rc: $out"; fail=1; else echo "v3_rt: crowded window: $out"; fi
+done
+out=$("$T/v3_rt_bench" 1024 2048 1 64 11 64 16 2>&1); rc=$?
+if [ $rc -ne 0 ]; then echo "v3_rt: canary 16 caught by the crowded window ($out)"; else echo "v3_rt: canary 16 NOT caught by the crowded window"; fail=1; fi
 [ $fail -eq 0 ] && echo "v3_rt: PASS"
 exit $fail

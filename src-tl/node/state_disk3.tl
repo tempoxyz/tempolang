@@ -486,7 +486,7 @@ fn d3_getpid() -> u64 {
     // seed pinned, so a run repeats its layout; else drawn at random
     let sd = d3_env_num(bufaddr(d3_sdk), 14, 0, 1);
     if sd != 0 {
-        v3t_seed_pin(sd);
+        st_seed_pin(sd);
     }
     v3t_init(d3_mib);
     st_keccak256(bufaddr(d3_kempty), 0, bufaddr(d3_kempty));

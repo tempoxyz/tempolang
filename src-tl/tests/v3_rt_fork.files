@@ -6,5 +6,6 @@ rlp.tl
 store/mpt.tl
 store/pages.tl
 store/r3_sys.tl
+store/seed.tl
 store/v3_rt.tl
 store/drivers/v3_rt_fork.tl

@@ -53,9 +53,13 @@
 // committed wipe, 14 it probes while eviction's sequence is odd), which must
 // make it fail at some seed; 4, 5, 7, 8, 9 and 14 at every seed with their
 // directed READER 3 case; 15 a fill walks past the probe limit, set to 2,
-// which a probe's wrong answer must catch. LIMIT (a 7th argument) lowers
-// the probe limit (store/v3_rt.tl v3t_smaxp / v3t_amaxp); every full check
-// of the tiny indexes finds each used cell within it of its home (kind 31).
+// which a probe's wrong answer must catch; 16 a probe (the owner's or a
+// reader's) skips the overflow, which a probe's wrong answer must catch at
+// a LIMIT of 2. LIMIT (a 7th argument) lowers the probe limit
+// (store/v3_rt.tl v3t_smaxp / v3t_amaxp), so fills pass it and take
+// overflow cells (counted: "ovf="); every full check of the tiny indexes
+// finds each used cell within it of its home (kind 31), and every full
+// check each overflow cell within 64 of its overflow home (kind 32).
 // Every full check also compares the batched probes
 // (v3t_afind_many, v3t_sfind_many) of every key and a few absent ones with
 // the single probes (kinds 23, 24).
@@ -160,7 +164,7 @@ var rd_n_xw: u64;
 var rd_n_xwipe: u64;
 var rd_n_xc: u64;
 var rd_xtext: [u8; 64] = "xe marks=| releases=| writes=| wipes=| commits=|";
-var rd_text: [u8; 256] = "v3_rt_dst seed=| steps=| blocks=| commits=| drops=| aborts=| reverts=| evicted=| reads=| fail=|mismatch step=| kind=| acct=| slot=| got=| want=| tip=| open=| wscans=|";
+var rd_text: [u8; 256] = "v3_rt_dst seed=| steps=| blocks=| commits=| drops=| aborts=| reverts=| evicted=| reads=| fail=|mismatch step=| kind=| acct=| slot=| got=| want=| tip=| open=| wscans=| ovf=|";
 
 fn rd_say(id: u64) -> u64 {
     let seg = 0;
@@ -775,6 +779,15 @@ fn rd_full() -> u64 {
         if ds >= v3t_smaxp {
             rd_bad(31, 1, 0, ds, v3t_smaxp);
         }
+    }
+    // every overflow cell within the overflow's probe limit of its home
+    let oa = v3t_st_dmax(0);
+    if oa >= 64 {
+        rd_bad(32, 0, 0, oa, 64);
+    }
+    let os = v3t_st_dmax(1);
+    if os >= 64 {
+        rd_bad(32, 1, 0, os, 64);
     }
     let i = 0;
     while i < RD_NA fuel 12 {
@@ -2426,7 +2439,7 @@ fn main() -> u64 {
     v3t_canary = rd_argn(3, 0);
     // the index hash's seed follows the run's (each seed its own layout;
     // a run repeats)
-    v3t_seed_pin(v3t_mix(wadd(seed, 0x6A09E667F3BCC909)));
+    st_seed_pin(st_seed_mix(wadd(seed, 0x6A09E667F3BCC909)));
     v3t_init(1);
     if seed % 2 == 0 {
         // tiny indexes (before any insert): probes cluster, and eviction's
@@ -2437,10 +2450,10 @@ fn main() -> u64 {
         v3t_smaxn = 384;
     }
     // the probe limit (store/v3_rt.tl v3t_smaxp): LIMIT (a 7th argument)
-    // lowers it, so fills meet it (refused: exit 95, as a full table);
-    // canary 15 (a fill walks past it) with 2
+    // lowers it, so fills pass it and take overflow cells; canaries 15 (a
+    // fill walks past it) and 16 (probes skip the overflow) with 2
     let lim = rd_argn(7, 0);
-    if v3t_canary == 15 && lim == 0 {
+    if (v3t_canary == 15 || v3t_canary == 16) && lim == 0 {
         lim = 2;
     }
     if lim != 0 {
@@ -2604,6 +2617,7 @@ fn rd_report(seed: u64, steps: u64) -> u64 {
     rd_saynum(6, rd_reverts);
     rd_saynum(7, rd_evicted);
     rd_saynum(18, v3t_stat(6));
+    rd_saynum(19, wadd(v3t_stat(10), v3t_stat(11)));
     rd_saynum(8, rd_reads);
     rd_saynum(9, rd_fail);
     put(10);
