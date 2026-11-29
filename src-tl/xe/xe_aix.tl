@@ -18,40 +18,62 @@
 // after the address (x86 keeps stores in order), so a reader that sees
 // idx + 1 != 0 sees the whole address.
 //
+// The hot path probes at most XAI_PCAP (32) cells, so every hot function
+// has a proven static bound (@insns, no @cost). An insert whose probe run
+// is longer goes to the overflow stash (XAI_OVF entries after the cells,
+// scanned only off the hot path), and a lookup that reads 32 occupied
+// cells without its address answers XAI_SLOW: the caller asks the stash
+// (xai_find_slow / xai_insert_slow, or xai_get / xai_put for both). Runs
+// only grow (no deletion), so an address in the cells is always within 32
+// of its home and one in the stash always has a full run there. At load
+// <= 0.5 with the keyed home a run of 32 is astronomically rare; each one
+// is counted (xai_slow_count, xai_over_count) and tests/xe_aix forces
+// them with a shorter cap.
+//
 //   xai_plan(cap)        before xm_open: cap cells (a power of two)
 //   xai_init(maxa, seed) after xm_open: at most maxa accounts (<= cap / 2)
-//   xai_find(a)          idx, or XAI_NONE
-//   xai_insert(a)        idx (assigned when new), or XAI_NONE when full
-//   xai_find_many / xai_insert_many   n <= XAI_B addresses, the home
-//                        lines prefetched XAI_PF ahead
+//   xai_find(a)          idx, XAI_NONE, or XAI_SLOW (ask the stash)
+//   xai_insert(a)        idx (assigned when new), XAI_NONE when full, or
+//                        XAI_SLOW (xai_insert_slow puts it in the stash)
+//   xai_find_many / xai_insert_many   n <= XAI_B addresses: every home
+//                        hashed once, then the lookups with the home lines
+//                        prefetched XAI_PF ahead; XAI_SLOW entries as above
 //   xai_pf(a)            prefetch a's home line (one stage ahead)
 
 const XAI_CE = 32;
 const XAI_NONE = 4294967295;
+const XAI_SLOW = 4294967294;      // the probe ran XAI_PCAP occupied cells: ask the stash
+const XAI_RUN = 18446744073709551615;  // xai_slot_h: no match nor empty cell within the cap
 const XAI_HALT = 85;
 const XAI_CAPMAX = 67108864;      // 2^26 cells, 2 GiB
 const XAI_B = 256;                // addresses a batch
 const XAI_BA = 5120;              // XAI_B * 20
 const XAI_BO = 2048;              // XAI_B * 8
 const XAI_PF = 8;                 // lookups prefetched ahead in a batch
-const XAI_PMAX = 4096;            // a probe longer than this halts (load <= 0.5 makes it astronomically rare)
+const XAI_PCAP = 32;              // cells a hot probe reads at most
+const XAI_OVF = 4096;             // stash entries (32 bytes each, after a 64-byte header)
+const XAI_SB = 131136;            // the stash's bytes: 64 + XAI_OVF * XAI_CE
 
-var xai_t: u64;                   // the cells: XM_R_AIX, XAI_CE * xai_cap bytes
+var xai_t: u64;                   // the cells: XM_R_AIX, XAI_CE * xai_cap bytes, then the stash
+var xai_s: u64;                   // the stash: count u64 @0 (the writer's, shared), entries from 64
 @range(67108864) var xai_cap: u64;
 @range(4294967295) var xai_maxa: u64;
 @range(4294967295) var xai_n: u64;          // accounts assigned (the writer's)
+@range(32) var xai_pc: u64;                 // the probe cap in use: XAI_PCAP (tests lower it)
 var xai_k0: u64;                  // hash keys
 var xai_k1: u64;
 var xai_k2: u64;
-var xai_probes: u64;              // cells read past the home (the writer's, for the bench and test)
+var xai_nslow: u64;               // this process's lookups that answered XAI_SLOW
+var xai_nover: u64;               // addresses the writer put in the stash
+var xai_hb: [u64; 256];           // a batch's homes (XAI_B)
 
-// Plan cap cells (a power of two, 16 .. XAI_CAPMAX) as region XM_R_AIX.
-// 0, or 1.
+// Plan cap cells (a power of two, 16 .. XAI_CAPMAX) and the stash as
+// region XM_R_AIX. 0, or 1.
 fn xai_plan(cap: u64) -> u64 {
     if cap < 16 || cap > XAI_CAPMAX || (cap & (cap - 1)) != 0 || xai_cap != 0 {
         return 1;
     }
-    if xm_plan(XM_R_AIX, XAI_CE * cap, 2097152) != 0 {
+    if xm_plan(XM_R_AIX, XAI_CE * cap + XAI_SB, 2097152) != 0 {
         return 1;
     }
     xai_cap = cap;
@@ -71,21 +93,51 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
     if cap == 0 || xai_t != 0 || maxa == 0 || maxa > cap / 2 {
         return 1;
     }
-    xai_t = xm_at(XM_R_AIX, XAI_CE * cap);
+    let n = XAI_CE * cap + XAI_SB;
+    let r = xm_at(XM_R_AIX, n);
+    xai_t = r;
+    xai_s = r + XAI_CE * cap;
     xai_maxa = maxa;
     xai_n = 0;
+    xai_pc = XAI_PCAP;
     xai_k0 = xai_mix(wadd(seed, 0x9e3779b97f4a7c15));
     xai_k1 = xai_mix(wadd(seed, 0x3c6ef372fe94f82a));
     xai_k2 = xai_mix(wadd(seed, 0xdaa66d2c7ddf743f));
     return 0;
 }
 
+// Tests only, right after xai_init: a probe cap below XAI_PCAP, so runs
+// overflow into the stash often. The cap must not change once an address
+// is in.
+@total fn xai_test_cap(c: u64) -> u64 {
+    if c >= 1 && c <= XAI_PCAP && xai_n == 0 {
+        xai_pc = c;
+    }
+    return 0;
+}
+
 // Cell i (masked by the capacity).
-@insns(31) @trusted("xai_t is 0 or xm_at(XM_R_AIX, XAI_CE * xai_cap) (set once in xai_init, xai_cap a power of two set once in xai_plan); i is masked by xai_cap - 1, so the 32-byte cell lies inside the region; halts on 0") @span(return, XAI_CE) fn xai_cell(i: u64) -> u64 {
+@insns(31) @trusted("xai_t is 0 or xm_at(XM_R_AIX, XAI_CE * xai_cap + XAI_SB) (set once in xai_init, xai_cap a power of two set once in xai_plan); i is masked by xai_cap - 1, so the 32-byte cell lies inside the region's cells; halts on 0") @span(return, XAI_CE) fn xai_cell(i: u64) -> u64 {
     if xai_t == 0 || xai_cap == 0 {
         exit(XAI_HALT);
     }
     return xai_t + XAI_CE * (i & (xai_cap - 1));
+}
+
+// The stash's header (count @0).
+@trusted("xai_s is 0 or xai_t + XAI_CE * xai_cap (set once in xai_init), the region's last XAI_SB bytes; halts on 0") @span(return, 64) fn xai_shdr() -> u64 {
+    if xai_s == 0 {
+        exit(XAI_HALT);
+    }
+    return xai_s;
+}
+
+// Stash entry j (j checked below XAI_OVF), laid out as a cell.
+@trusted("xai_s is 0 or the region's last XAI_SB bytes (xai_init); entry j < XAI_OVF lies at 64 + XAI_CE * j inside them; halts on 0 or j out of range") @span(return, XAI_CE) fn xai_sent(j: u64) -> u64 {
+    if xai_s == 0 || j >= XAI_OVF {
+        exit(XAI_HALT);
+    }
+    return xai_s + 64 + XAI_CE * j;
 }
 
 // The home cell of the address at a: a keyed hash of its three words
@@ -112,17 +164,15 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
     return 0;
 }
 
-// The cell holding the address at a, or the empty cell ending its probe:
-// the cell's number (unmasked count from the home is not kept).
-// Priced per call (its static bound is the XAI_PMAX-cell stop, 319,590):
-// the keyed home (68) plus ~78 per cell read; at load <= 0.5 a lookup reads
-// 1.44 cells on average (tests/xe_aix, ground addresses included), ~180.
-// Cost-model target for a probe: 80-100 (an unkeyed home and the cell
-// checks folded would get there).
-@cost(200, "keyed home 68 + 78 per cell; linear probing at load <= 0.5 reads 1.44 cells per lookup on average (tests/xe_aix, ground addresses included); a probe past XAI_PMAX cells halts") @total @span(a, 20) fn xai_slot(a: u64) -> u64 {
-    let i = xai_home(a);
+// From home h: the cell holding the address at a, or the empty cell ending
+// its probe (the cell's number, unmasked), or XAI_RUN when the first
+// xai_pc (at most XAI_PCAP) cells are occupied by other addresses.
+// Budget: today's static bound (the 32-cell cap; ~78 per cell). At load
+// <= 0.5 a lookup reads 1.44 cells on average (~180).
+@insns(2490) @total @span(a, 20) fn xai_slot_h(a: u64, h: u64) -> u64 {
+    let i = h;
     let n = 0;
-    while n < XAI_PMAX fuel XAI_PMAX {
+    while n < XAI_PCAP && n < xai_pc fuel XAI_PCAP {
         let c = xai_cell(i);
         if load64(c + 24) == 0 {
             return i;
@@ -132,81 +182,124 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
         }
         i = wadd(i, 1);
         n = n + 1;
-        xai_probes = wadd(xai_probes, 1);
     }
-    rt_fatal(XAI_HALT);
-    return i;
+    return XAI_RUN;
 }
 
-// The index of the address at a, or XAI_NONE.
-// Budget: today's static bound; target ~120 with a probe at 100.
-@insns(247) @total @span(a, 20) fn xai_find(a: u64) -> u64 {
-    let c = xai_cell(xai_slot(a));
-    let v = load64(c + 24);
+// From home h: the index of the address at a, XAI_NONE, or XAI_SLOW.
+// Budget: today's static bound; target ~120 (cost model: a probe at 80-100).
+@insns(2547) @total @span(a, 20) fn xai_find_h(a: u64, h: u64) -> u64 {
+    let s = xai_slot_h(a, h);
+    if s == XAI_RUN {
+        xai_nslow = wadd(xai_nslow, 1);
+        return XAI_SLOW;
+    }
+    let v = load64(xai_cell(s) + 24);
     if v == 0 {
         return XAI_NONE;
     }
     return (v - 1) & 4294967295;
 }
 
-// The index of the address at a, assigned (the next free) when new; or
-// XAI_NONE when it is new and maxa accounts are assigned. The writer only.
-@insns(299) @total @span(a, 20) fn xai_insert(a: u64) -> u64 {
-    let c = xai_cell(xai_slot(a));
+// The index of the address at a, XAI_NONE, or XAI_SLOW (xai_find_slow).
+@insns(2632) @total @span(a, 20) fn xai_find(a: u64) -> u64 {
+    return xai_find_h(a, xai_home(a));
+}
+
+// The writer's next index, or XAI_NONE when maxa are assigned.
+@total fn xai_next() -> u64 {
+    let k = xai_n;
+    if k >= xai_maxa || k >= 4294967294 {
+        return XAI_NONE;
+    }
+    xai_n = k + 1;
+    return k;
+}
+
+// From home h: the index of the address at a, assigned (the next free) when
+// new; XAI_NONE when it is new and maxa accounts are assigned; XAI_SLOW when
+// its probe run is full (xai_insert_slow). The writer only.
+@insns(2607) @total @span(a, 20) fn xai_insert_h(a: u64, h: u64) -> u64 {
+    let s = xai_slot_h(a, h);
+    if s == XAI_RUN {
+        xai_nslow = wadd(xai_nslow, 1);
+        return XAI_SLOW;
+    }
+    let c = xai_cell(s);
     let v = load64(c + 24);
     if v != 0 {
         return (v - 1) & 4294967295;
     }
-    let k = xai_n;
-    if k >= xai_maxa || k >= 4294967294 {
+    let k = xai_next();
+    if k == XAI_NONE {
         return XAI_NONE;
     }
     store64(c, load64(a));
     store64(c + 8, load64(a + 8));
     store64(c + 12, load64(a + 12));
     store64(c + 24, k + 1);
-    xai_n = k + 1;
     return k;
 }
 
-// The n addresses at as (20 bytes each, n <= XAI_B): their indexes (or
-// XAI_NONE) into out (8 bytes each), the home lines prefetched XAI_PF
-// lookups ahead.
-// Budget: ~347 per address today (the prefetch hashes the home, the
-// lookup hashes it again: 68 twice); target ~150 per address with the home
-// computed once per batch and a probe at 100.
-@insns(88850) @total @span(as, XAI_BA, out, XAI_BO) @pre(n <= XAI_B) fn xai_find_many(as: u64, n: u64, out: u64) -> u64 {
+@insns(2692) @total @span(a, 20) fn xai_insert(a: u64) -> u64 {
+    return xai_insert_h(a, xai_home(a));
+}
+
+// Hash the homes of the n addresses at as into xai_hb.
+@insns(16923) @total @span(as, XAI_BA) @pre(n <= XAI_B) fn xai_homes(as: u64, n: u64) -> u64 {
     let j = 0;
-    while j < XAI_PF && j < n fuel XAI_PF {
-        xai_pf(as + 20 * j);
-        j = j + 1;
-    }
-    j = 0;
-    while j < n fuel XAI_B {
-        if j + XAI_PF < n {
-            xai_pf(as + 20 * (j + XAI_PF));
-        }
-        store64(out + 8 * j, xai_find(as + 20 * j));
+    while j < n && j < XAI_B fuel XAI_B {
+        xai_hb[j] = xai_home(as + 20 * j);
         j = j + 1;
     }
     return 0;
 }
 
-// As xai_find_many, assigning new addresses their indexes in order. The
-// writer only. How many were XAI_NONE (the index full).
-@insns(102163) @total @span(as, XAI_BA, out, XAI_BO) @pre(n <= XAI_B) fn xai_insert_many(as: u64, n: u64, out: u64) -> u64 {
+// Prefetch the home line of batch entry j (when j < n).
+@insns(43) @total @pre(n <= XAI_B) fn xai_pfh(j: u64, n: u64) -> u64 {
+    if j < n && j < XAI_B {
+        prefetch(xai_cell(xai_hb[j]));
+    }
+    return 0;
+}
+
+// The n addresses at as (20 bytes each, n <= XAI_B): their indexes (or
+// XAI_NONE, or XAI_SLOW) into out (8 bytes each). Every home is hashed
+// once, then the lookups run with the home lines prefetched XAI_PF ahead.
+// Budget: today's static bound, the 32-cell cap per address; target ~150
+// per address (a probe at 80-100 plus the hash).
+@insns(673898) @total @span(as, XAI_BA, out, XAI_BO) @pre(n <= XAI_B) fn xai_find_many(as: u64, n: u64, out: u64) -> u64 {
+    xai_homes(as, n);
     let j = 0;
     while j < XAI_PF && j < n fuel XAI_PF {
-        xai_pf(as + 20 * j);
+        xai_pfh(j, n);
+        j = j + 1;
+    }
+    j = 0;
+    while j < n && j < XAI_B fuel XAI_B {
+        xai_pfh(j + XAI_PF, n);
+        store64(out + 8 * j, xai_find_h(as + 20 * j, xai_hb[j]));
+        j = j + 1;
+    }
+    return 0;
+}
+
+// As xai_find_many, assigning new addresses their indexes in order (an
+// XAI_SLOW entry gets its index from xai_insert_slow, which keeps the order
+// only if called before the next insert). The writer only. How many were
+// XAI_NONE (the index full).
+@insns(699751) @total @span(as, XAI_BA, out, XAI_BO) @pre(n <= XAI_B) fn xai_insert_many(as: u64, n: u64, out: u64) -> u64 {
+    xai_homes(as, n);
+    let j = 0;
+    while j < XAI_PF && j < n fuel XAI_PF {
+        xai_pfh(j, n);
         j = j + 1;
     }
     j = 0;
     let full = 0;
-    while j < n fuel XAI_B {
-        if j + XAI_PF < n {
-            xai_pf(as + 20 * (j + XAI_PF));
-        }
-        let k = xai_insert(as + 20 * j);
+    while j < n && j < XAI_B fuel XAI_B {
+        xai_pfh(j + XAI_PF, n);
+        let k = xai_insert_h(as + 20 * j, xai_hb[j]);
         if k == XAI_NONE {
             full = wadd(full, 1);
         }
@@ -216,6 +309,78 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
     return full;
 }
 
+// ---- off the hot path: the overflow stash ----
+
+// The index of the address at a in the stash, or XAI_NONE. Any process.
+@total @span(a, 20) fn xai_find_slow(a: u64) -> u64 {
+    let n = load64(xai_shdr());
+    let j = 0;
+    while j < n && j < XAI_OVF fuel XAI_OVF {
+        let e = xai_sent(j);
+        if xai_eq(a, e) == 1 {
+            return wsub(load64(e + 24), 1) & 4294967295;
+        }
+        j = j + 1;
+    }
+    return XAI_NONE;
+}
+
+// After xai_insert answered XAI_SLOW: the address's index from the stash,
+// assigned and appended when new (published by the count, after the
+// entry); XAI_NONE when maxa are assigned or the stash is full. The writer
+// only.
+@total @span(a, 20) fn xai_insert_slow(a: u64) -> u64 {
+    let k0 = xai_find_slow(a);
+    if k0 != XAI_NONE {
+        return k0;
+    }
+    let h = xai_shdr();
+    let n = load64(h);
+    if n >= XAI_OVF {
+        return XAI_NONE;
+    }
+    let k = xai_next();
+    if k == XAI_NONE {
+        return XAI_NONE;
+    }
+    let e = xai_sent(n);
+    store64(e, load64(a));
+    store64(e + 8, load64(a + 8));
+    store64(e + 12, load64(a + 12));
+    store64(e + 24, k + 1);
+    store64(h, n + 1);
+    xai_nover = wadd(xai_nover, 1);
+    return k;
+}
+
+// Both paths: the index of the address at a, or XAI_NONE.
+@total @span(a, 20) fn xai_get(a: u64) -> u64 {
+    let k = xai_find(a);
+    if k == XAI_SLOW {
+        return xai_find_slow(a);
+    }
+    return k;
+}
+
+// Both paths: the index of the address at a, assigned when new, or
+// XAI_NONE when full. The writer only.
+@total @span(a, 20) fn xai_put(a: u64) -> u64 {
+    let k = xai_insert(a);
+    if k == XAI_SLOW {
+        return xai_insert_slow(a);
+    }
+    return k;
+}
+
 @total fn xai_count() -> u64 {
     return xai_n;
+}
+
+// Lookups this process answered XAI_SLOW, and addresses in the stash.
+@total fn xai_slow_count() -> u64 {
+    return xai_nslow;
+}
+
+@total fn xai_over_count() -> u64 {
+    return load64(xai_shdr());
 }

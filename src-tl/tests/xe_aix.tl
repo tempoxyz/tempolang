@@ -5,9 +5,13 @@
 // addresses and still finds old ones; a forked reader that attached finds
 // every address with no page fault in its steady-state blocks. A third of
 // the addresses share bytes 0..12 and another third bytes 8..20 (ground
-// addresses): the keyed home keeps their probes short.
+// addresses): the keyed home keeps their probes short, so at the hot cap
+// (32 cells) nothing reaches the stash. With a cap of 4 (the second
+// argument) runs overflow into the stash on purpose: every lookup still
+// answers its index, the hot path answering XAI_SLOW for exactly the
+// stashed addresses.
 //
-//   xe_aix [seed]
+//   xe_aix [seed] [cap]
 // Prints one summary line; exit 0 iff no mismatch.
 
 const XT_N = 30000;               // addresses in the model
@@ -20,6 +24,7 @@ var xt_rng: u64;
 var xt_bad: u64;
 var xt_arg: [u8; 64];
 var xt_out: [u8; 2048];           // XAI_BO
+var xt_idx: [u64; 30000];         // the model: address u's index, XAI_NONE when not in
 
 @trusted("the argv intrinsic: at most 60 bytes of argument i into the 64-byte xt_arg; its length") fn xt_argv(i: u64) -> u64 {
     return argv(i, xt_arg, 0, 60);
@@ -47,7 +52,7 @@ fn xt_num(i: u64, def: u64) -> u64 {
     return xai_mix(xt_rng);
 }
 
-var xt_words: [u8; 128] = "xe_aix test accounts=| probes_x100=| child_bad=| child_faults=| ok=| FAIL |";
+var xt_words: [u8; 128] = "xe_aix test accounts=| cap=| stashed=| slow=| child_bad=| ok=| FAIL |";
 
 @total fn xt_word(k: u64) -> u64 {
     let i = 0;
@@ -67,7 +72,7 @@ var xt_words: [u8; 128] = "xe_aix test accounts=| probes_x100=| child_bad=| chil
 
 @total fn xt_fail(what: u64, a: u64, b: u64) -> u64 {
     if xt_bad < 10 {
-        xt_word(5); put_num(what); put(' '); put_num(a); put(' '); put_num(b); put(10);
+        xt_word(6); put_num(what); put(' '); put_num(a); put(' '); put_num(b); put(10);
     }
     xt_bad = wadd(xt_bad, 1);
     return 0;
@@ -115,17 +120,13 @@ var xt_words: [u8; 128] = "xe_aix test accounts=| probes_x100=| child_bad=| chil
     return 0;
 }
 
-// The index the model gives address u: its insertion order (u for all).
-// Check every address: inserted ones (u < upto) found as u, others absent.
-@span(as, XT_AB) @pre(upto <= XT_N) fn xt_check_all(as: u64, upto: u64, tag: u64) -> u64 {
+// Check every address against the model (both paths: xai_get).
+@span(as, XT_AB) fn xt_check_all(as: u64, tag: u64) -> u64 {
     let u = 0;
     let bad = 0;
     while u < XT_N fuel XT_N {
-        let k = xai_find(as + 20 * u);
-        let want = XAI_NONE;
-        if u < upto {
-            want = u;
-        }
+        let k = xai_get(as + 20 * u);
+        let want = xt_idx[u];
         if k != want {
             if tag != 0 {
                 xt_fail(tag, u, k);
@@ -137,8 +138,32 @@ var xt_words: [u8; 128] = "xe_aix test accounts=| probes_x100=| child_bad=| chil
     return bad;
 }
 
+// Address u went in with index k (XAI_NONE: refused): the model takes it,
+// and k must be new (the next in order) or u's own.
+@pre(u < XT_N) fn xt_took(u: u64, k: u64, tag: u64) -> u64 {
+    if k == XAI_NONE || k == XAI_SLOW {
+        xt_fail(tag, u, k);
+        return 0;
+    }
+    if xt_idx[u] == XAI_NONE {
+        xt_idx[u] = k;
+    } else if xt_idx[u] != k {
+        xt_fail(tag + 1, u, k);
+    }
+    return 0;
+}
+
 fn main() -> u64 {
     xt_rng = xt_num(1, 1);
+    let cap = xt_num(2, 32);
+    if cap < 1 || cap > XAI_PCAP {
+        return 2;
+    }
+    let u = 0;
+    while u < XT_N fuel XT_N {
+        xt_idx[u] = XAI_NONE;
+        u = u + 1;
+    }
     if xai_plan(XT_CAP) != 0 {
         xt_fail(1, 0, 0);
     }
@@ -154,30 +179,25 @@ fn main() -> u64 {
     if xai_init(XT_BIN, xt_next()) != 0 {
         xt_fail(3, 1, 0);
     }
+    xai_test_cap(cap);
     let as = xo_map(XT_AB, XO_PRIV | XO_POP);
     xt_fill(as);
-    // one at a time, twice each: the second insert returns the same index
-    xai_probes = 0;
-    let u = 0;
+    // one at a time, twice each: the second put returns the same index
+    u = 0;
     while u < XT_IN fuel XT_IN {
-        let k = xai_insert(as + 20 * u);
+        let k = xai_put(as + 20 * u);
         if k != u {
             xt_fail(4, u, k);
         }
-        if xai_insert(as + 20 * u) != u {
+        xt_took(u, k, 20);
+        if xai_put(as + 20 * u) != u {
             xt_fail(5, u, 0);
         }
         u = u + 1;
     }
-    let pr = xai_probes;
-    // two inserts per address at load <= 0.31 here: linear probing averages
-    // well under one extra cell each; a hash the ground thirds defeat
-    // (one that ignores some of the address's bytes) goes far past it
-    if pr > 2 * XT_IN {
-        xt_fail(15, pr, 0);
-    }
-    xt_check_all(as, XT_IN, 6);
-    // batches: 8,000 more inserted, then every address looked up in batches
+    xt_check_all(as, 6);
+    // batches: 8,000 more inserted (XAI_SLOW entries through the stash, in
+    // order), then every address looked up in batches
     let b = XT_IN;
     while b < XT_BIN fuel XT_BIN {
         let n = XT_BIN - b;
@@ -190,8 +210,12 @@ fn main() -> u64 {
             }
             let j = 0;
             while j < n fuel XAI_B {
-                if load64(bufaddr(xt_out) + 8 * j) != b + j {
-                    xt_fail(8, b + j, load64(bufaddr(xt_out) + 8 * j));
+                let k = load64(bufaddr(xt_out) + 8 * j);
+                if k == XAI_SLOW {
+                    k = xai_insert_slow(as + 20 * (b + j));
+                }
+                if b + j < XT_N {
+                    xt_took(b + j, k, 22);
                 }
                 j = j + 1;
             }
@@ -206,12 +230,14 @@ fn main() -> u64 {
             xai_find_many(as + 20 * bq, XAI_B, bufaddr(xt_out));
             let j = 0;
             while j < XAI_B fuel XAI_B {
-                let want = XAI_NONE;
-                if bq + j < XT_BIN {
-                    want = bq + j;
+                let k = load64(bufaddr(xt_out) + 8 * j);
+                if k == XAI_SLOW {
+                    k = xai_find_slow(as + 20 * (bq + j));
                 }
-                if load64(bufaddr(xt_out) + 8 * j) != want {
-                    xt_fail(9, bq + j, load64(bufaddr(xt_out) + 8 * j));
+                if bq + j < XT_N {
+                    if k != xt_idx[bq + j] {
+                        xt_fail(9, bq + j, k);
+                    }
                 }
                 j = j + 1;
             }
@@ -222,17 +248,40 @@ fn main() -> u64 {
     if xai_count() != XT_BIN {
         xt_fail(10, xai_count(), 0);
     }
-    if xai_insert(as + 20 * (XT_N - 1)) != XAI_NONE {
+    if xai_put(as + 20 * (XT_N - 1)) != XAI_NONE {
         xt_fail(11, 0, 0);
     }
-    if xai_insert(as + 20 * 5) != 5 {
+    if xai_put(as + 20 * 5) != xt_idx[5] {
         xt_fail(12, 0, 0);
     }
-    xt_check_all(as, XT_BIN, 13);
+    xt_check_all(as, 13);
+    // at the hot cap nothing reaches the stash (a hash the ground thirds
+    // defeat would); with a short cap the stash is used, and the hot path
+    // answers XAI_SLOW for exactly the stashed addresses
+    let st = xai_over_count();
+    if cap == XAI_PCAP && (st != 0 || xai_slow_count() != 0) {
+        xt_fail(15, st, xai_slow_count());
+    }
+    if cap < 8 && st == 0 {
+        xt_fail(16, 0, 0);
+    }
+    let ns = 0;
+    u = 0;
+    while u < XT_BIN fuel XT_BIN {
+        if xai_find(as + 20 * u) == XAI_SLOW {
+            ns = wadd(ns, 1);
+            if xai_find_slow(as + 20 * u) != xt_idx[u] {
+                xt_fail(17, u, 0);
+            }
+        }
+        u = u + 1;
+    }
+    if ns != st {
+        xt_fail(18, ns, st);
+    }
     flush();
     // a forked reader that attached: every address, no steady-state fault
     let cb = 255;
-    let cf = 255;
     let pid = xo_fork();
     if pid == 0 {
         xm_attach(1 << XM_R_AIX);
@@ -241,7 +290,7 @@ fn main() -> u64 {
         let r = 0;
         while r < 4 fuel 4 {
             xm_fault_begin();
-            bad = wadd(bad, xt_check_all(as, XT_BIN, 0));
+            bad = wadd(bad, xt_check_all(as, 0));
             xm_fault_end();
             r = r + 1;
         }
@@ -261,9 +310,11 @@ fn main() -> u64 {
         xt_fail(14, cb, 0);
     }
     xt_word(0); put_num(xai_count());
-    xt_word(1); put_num(wmul(pr, 100) / XT_IN);
-    xt_word(2); put_num(cb);
-    xt_word(4);
+    xt_word(1); put_num(cap);
+    xt_word(2); put_num(st);
+    xt_word(3); put_num(xai_slow_count());
+    xt_word(4); put_num(cb);
+    xt_word(5);
     if xt_bad == 0 {
         put('1');
     } else {
