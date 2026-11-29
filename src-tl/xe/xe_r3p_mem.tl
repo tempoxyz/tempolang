@@ -186,12 +186,22 @@ fn xpm_ix_build() -> u64 {
     return 0;
 }
 
-// The account record whose hashed key is owner and that had a storage trie
-// at the base, or 0.
-@span(owner, 32) fn xpm_owner(owner: u64) -> u64 {
+// The index, built unless this process has it (xpm_ix_ok). The build walks
+// the account slab twice, once per process (its first storage question):
+// not a per-question cost, so a question prices this call at its check.
+@cost(40, "the index check (xpm_ix_ok); the build behind it runs once per process, on its first storage question, two passes over the account slab, not per question") fn xpm_ix_need() -> u64 {
     if xpm_ix_ok() == 0 {
         xpm_ix_build();
     }
+    return 0;
+}
+
+// The account record whose hashed key is owner and that had a storage trie
+// at the base, or 0.
+// Budget: the static bound today; target 60 (est.): one index probe at the
+// base's load (at most a half), where the bound counts every cell.
+@insns(28454158425) @span(owner, 32) fn xpm_owner(owner: u64) -> u64 {
+    xpm_ix_need();
     let m = xpm_ixm;
     let k0 = load64(owner);
     let h = k0 & m;
@@ -216,7 +226,9 @@ fn xpm_ix_build() -> u64 {
 }
 
 // The root node of the trie asked about (0: empty).
-@span(owner, 32) fn xpm_root(st: u64, owner: u64) -> u64 {
+// Budget: the static bound today; target 60 (est.): the last owner again,
+// else xpm_owner.
+@insns(28454158597) @span(owner, 32) fn xpm_root(st: u64, owner: u64) -> u64 {
     if st == 0 {
         return st_atrie;
     }
@@ -308,7 +320,9 @@ fn xpm_ix_build() -> u64 {
 // of xpm_nb, walking from root n: a leaf, an extension (its branch at or
 // below d) or a branch at depth d, starting at nibble depth xpm_fd; 0 when
 // no key has the prefix.
-fn xpm_find(n: u64, d: u64) -> u64 {
+// Budget: the static bound today; target 400 (est.): a walk of about ten
+// nodes from the root or the cached branch.
+@insns(312856) fn xpm_find(n: u64, d: u64) -> u64 {
     let root = n;
     let pos = 0;
     if xpm_cok == 1 && xpm_croot == root && xpm_cgen == st_tgen && xpm_cp < d && xpm_lcp(xpm_cp) == 1 {
@@ -403,8 +417,44 @@ fn xpm_lcp(p: u64) -> u64 {
     return touch & 0;
 }
 
+// d[0..n) = s[0..n) for a leaf value (n <= R3_VMAX): 8 bytes a step, then
+// the last 8 again (n >= 8), or byte by byte (n < 8).
+// Budget: the static bound today; target 30 (est.): a leaf value of 33 to
+// 110 bytes.
+@insns(644) @span(d, n, s, n) @pre(n <= R3_VMAX) fn xpm_vcopy(d: u64, s: u64, n: u64) -> u64 {
+    if n < 8 {
+        let j = 0;
+        while j < n && j < 8 fuel 8 {
+            store8(d + j, load8(s + j));
+            j = j + 1;
+        }
+        return n;
+    }
+    let i = 0;
+    while i < n && i < R3_VMAX fuel 22 {
+        if n - i < 8 {
+            break;
+        }
+        store64(d + i, load64(s + i));
+        i = i + 8;
+    }
+    let e = n - 8;
+    store64(mpt_sl(d, n, e, 8), load64(mpt_sl(s, n, e, 8)));
+    return n;
+}
+
+// keccak256 of the n <= 33 bytes at a into h (canary 2's careless
+// reference only): st_keccak256 runs keccak_jit's generated code through
+// call2, which tl0c's count cannot follow.
+@cost(350, "st_keccak256 of at most 33 bytes: one block, one Keccak-f[1600] permutation in keccak_jit's generated code, reached through call2; canary 2's path only") @span(a, n, h, 32) @pre(n <= 33) fn xpm_k(a: u64, n: u64, h: u64) -> u64 {
+    st_keccak256(a, n, h);
+    return 0;
+}
+
 // Leaf node s (its path from depth pos) as a LEAF answer.
-@span(s, MM_NB, out, R3_SB) fn xpm_leaf_out(s: u64, pos: u64, out: u64) -> u64 {
+// Budget: the static bound today; target 200 (est.): a LEAF answer: its key
+// and value.
+@insns(4251) @span(s, MM_NB, out, R3_SB) fn xpm_leaf_out(s: u64, pos: u64, out: u64) -> u64 {
     let pl = load64(s + 8 * MM_PL);
     if pl > 64 || wadd(pos, pl) != 64 {
         return xpm_bad();
@@ -416,12 +466,14 @@ fn xpm_lcp(p: u64) -> u64 {
     }
     xpm_pack(out, R3_SB, 0);
     pf_w64(out, R3_SB, 88, vl);
-    rlp_copy_from(out, R3_SB, 96, mm_at(load64(s + 8 * MM_VA), vl), vl, 0, vl);
+    xpm_vcopy(mpt_sl(out, R3_SB, 96, vl), mm_at(load64(s + 8 * MM_VA), vl), vl);
     xpm_count(2, 1);
     return R3_LEAF;
 }
 
-@span(owner, 32, key, 32, out, 288) fn r3p_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> u64 {
+// Budget: the static bound today; target 700 (est.): one question: the
+// root, the key's nibbles, the walk and the answer.
+@insns(28454481574) @span(owner, 32, key, 32, out, 288) fn r3p_sum(st: u64, owner: u64, key: u64, d: u64, out: u64) -> u64 {
     xpm_count(0, 1);
     if d == 0 || d > 64 {
         return xpm_bad();
@@ -465,14 +517,21 @@ fn xpm_lcp(p: u64) -> u64 {
     pf_w64(out, R3_SB, 32, b);
     pf_w64(out, R3_SB, 40, 33);
     if rl == 33 {
-        rlp_copy_from(out, R3_SB, 48, cs, MM_NB, 8 * MM_REF, 33);
+        // the 33-byte reference as five words: the answer's bref field is 40 bytes
+        let rd = mpt_sl(out, R3_SB, 48, 40);
+        let rs = mpt_sl(cs, MM_NB, 8 * MM_REF, 40);
+        store64(rd, load64(rs));
+        store64(rd + 8, load64(rs + 8));
+        store64(rd + 16, load64(rs + 16));
+        store64(rd + 24, load64(rs + 24));
+        store64(rd + 32, load64(rs + 32));
     } else {
         // canary 2: a hash of the inline encoding, as a careless store might
         if rl == 0 || rl > 33 {
             return xpm_bad();
         }
         pf_w8(out, R3_SB, 48, 0xa0);
-        st_keccak256(mpt_sl(cs, MM_NB, 8 * MM_REF, rl), rl, mpt_sl(out, R3_SB, 49, 32));
+        xpm_k(mpt_sl(cs, MM_NB, 8 * MM_REF, rl), rl, mpt_sl(out, R3_SB, 49, 32));
     }
     if xpm_canary == 1 {
         pf_w8(out, R3_SB, 49, pf_r8(out, R3_SB, 49) ^ 1);

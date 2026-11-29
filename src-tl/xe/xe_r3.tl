@@ -37,6 +37,23 @@ var xr3_pos: u64;          // the next write-set index not posted to r3
 var xr3_z: [u8; 32];       // zero
 var xr3_n: [u64; 4];       // accounts (r3_acct), removals (r3_delacct), ranges (WSR), refused
 
+// r3's publishes from L, each priced (@cost) at its records' stores when the
+// ring has room: r3_slot_at waits for room (back-pressure from the
+// workers; an inline engine drains there), which no static count bounds.
+// Estimates from the parts' static bounds (store/r3.tl: r3_publish 160,
+// pf_w64 93, a 32-byte copy about 120, r3_slot_at's free path about 40).
+@cost(1100, "r3_acct when its worker's ring has room: two ring records (three words, four 32-byte copies) and a publish") @span(addr, 32, bal, 32, code, 32, cc, 32) fn xr3_r3acct(p: R3Prod, addr: u64, nonce: u64, bal: u64, code: u64, cc: u64) -> u64 {
+    return r3_acct(p, addr, nonce, bal, code, cc);
+}
+
+@cost(7000, "r3_delacct when the rings have room: a record (a word, a 32-byte copy) and a publish to each of up to R3_WMAX (16) workers") @span(addr, 32) fn xr3_r3del(p: R3Prod, addr: u64) -> u64 {
+    return r3_delacct(p, addr);
+}
+
+@cost(11000, "r3_wsr when the rings have room: a record of four words, a publish and a wake to each of up to R3_WMAX (16) workers") fn xr3_r3wsr(p: R3Prod, off: u64, n: u64) -> u64 {
+    return r3_wsr(p, off, n);
+}
+
 // Attach xe's write set (xs_open done) to r3, before r3_start. 0, or 1 when
 // r3 refuses (it runs already) or xe_st is not open.
 @total fn xr3_attach(o: XsOwn) -> u64 {
@@ -50,7 +67,9 @@ var xr3_n: [u64; 4];       // accounts (r3_acct), removals (r3_delacct), ranges 
 // (the WSR's) or a DEL, 3 or 4 for an account group (4 with its ACC); 0
 // when the entry at i opens no well-formed record inside [i, b) (a group
 // split or broken, a standalone ANONCE, ACH or ACC).
-@total fn xr3_span(i: u64, b: u64) -> u64 {
+// Budget: the static bound today; target 30 (est.): an entry's kind, and an
+// account group's three or four kids and kinds.
+@insns(303) @total fn xr3_span(i: u64, b: u64) -> u64 {
     let k = xw_kind(i);
     if k == XS_K_SLOT || k == XS_K_DEL {
         return 1;
@@ -76,26 +95,28 @@ var xr3_n: [u64; 4];       // accounts (r3_acct), removals (r3_delacct), ranges 
 }
 
 // The account record at entry i (t entries, xr3_span), posted.
-@total fn xr3_acct(p: R3Prod, i: u64, t: u64) -> u64 {
+// Budget: the static bound today; target 300 (est.): one account record, or
+// r3_delacct to every worker (rare: the general tier's accounts).
+@insns(15445) @total fn xr3_acct(p: R3Prod, i: u64, t: u64) -> u64 {
     let kid = xw_kid(i);
     if xw_kind(i) == XS_K_DEL {
-        r3_delacct(p, xk_hown(kid));
+        xr3_r3del(p, xk_hown(kid));
         xr3_n[1] = wadd(xr3_n[1], 1);
         return 0;
     }
     let ch = xw_val(wadd(i, 2));
     if xr3_iszero(ch) == 1 {
         // a zero code hash: the account is absent
-        r3_delacct(p, xk_hown(kid));
+        xr3_r3del(p, xk_hown(kid));
         xr3_n[1] = wadd(xr3_n[1], 1);
         return 0;
     }
     // ANONCE: the nonce in the value's low 8 bytes (big-endian)
     let nonce = bswap(load64(xw_val(wadd(i, 1)) + 24));
     if t == 4 {
-        r3_acct(p, xk_hown(kid), nonce, xw_val(i), ch, xw_val(wadd(i, 3)));
+        xr3_r3acct(p, xk_hown(kid), nonce, xw_val(i), ch, xw_val(wadd(i, 3)));
     } else {
-        r3_acct(p, xk_hown(kid), nonce, xw_val(i), ch, bufaddr(xr3_z));
+        xr3_r3acct(p, xk_hown(kid), nonce, xw_val(i), ch, bufaddr(xr3_z));
     }
     xr3_n[0] = wadd(xr3_n[0], 1);
     return 0;
@@ -106,7 +127,10 @@ var xr3_n: [u64; 4];       // accounts (r3_acct), removals (r3_delacct), ranges 
 // the last one ended (xr3_pos). 0, or 1 when refused, with nothing posted:
 // a out of order, b before a or over the ring, or a malformed account
 // record (xr3_span).
-@total fn xr3_part(p: R3Prod, a: u64, b: u64) -> u64 {
+// Budget: the static bound today, its loops bounded at 2^28 records;
+// target (est.) about 40 an entry and one WSR a range (the cost model's
+// ~10 ns a write-set entry on L).
+@insns(4330400787295) @total fn xr3_part(p: R3Prod, a: u64, b: u64) -> u64 {
     if b < a || wsub(b, a) > xs_wcap || (xr3_on == 1 && a != xr3_pos) {
         xr3_n[3] = wadd(xr3_n[3], 1);
         return 1;
@@ -137,7 +161,7 @@ var xr3_n: [u64; 4];       // accounts (r3_acct), removals (r3_delacct), ranges 
         g = g + 1;
     }
     if b > a {
-        r3_wsr(p, a, wsub(b, a));
+        xr3_r3wsr(p, a, wsub(b, a));
         xr3_n[2] = wadd(xr3_n[2], 1);
     }
     xr3_on = 1;

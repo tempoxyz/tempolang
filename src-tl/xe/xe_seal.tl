@@ -59,6 +59,14 @@
 // log address and as a topic word are kept in xsl_bc, so a block hashes
 // only the addresses it has not seen, 8 at a time (xsl_bpre).
 //
+// Budgets: each hot function carries @insns(N), N its static bound today
+// (tl0c/cost.tl: its longest path in x86-64 instructions, callees
+// included), and a comment with its target (est.), its share of the cost
+// model's 800 instructions a transaction for both roots and the bloom
+// (docs/ENGINE.md section 4), keccak priced apart: a 32-byte keccak256 is
+// assumed at 350 (xsl_k32's @cost), keccak256_many's batches are outside
+// every budget. The gap between bound and target is the work left.
+//
 // Use: xsl_init(fee token) once; per block, for each transaction k < n,
 // xsl_put or xsl_put_xr (the hot shape: its raw bytes, its record (XR),
 // status, gas used, fee)
@@ -205,7 +213,9 @@ var xsl_ready: u64;
 
 // Sets the three bits packed in m in the bloom bl (import.tl
 // imp_bloom_bits: bit b is byte 255 - b / 8, bit b % 8).
-@total @span(bl, 256) fn xsl_bits(bl: u64, m: u64) -> u64 {
+// Budget: the static bound today; target 15 (est.): three bit sets: shifts,
+// masks, three byte read-modify-writes.
+@insns(108) @total @span(bl, 256) fn xsl_bits(bl: u64, m: u64) -> u64 {
     let b0 = m & 2047;
     let b1 = (m >> 11) & 2047;
     let b2 = (m >> 22) & 2047;
@@ -238,11 +248,20 @@ var xsl_ready: u64;
     return 0;
 }
 
+// keccak256 of the n <= 32 bytes at a into h: one absorbed block, one
+// Keccak-f[1600] permutation. keccak256 runs crypto/keccak_jit.tl's
+// generated code through call2, which tl0c's count cannot follow, so its
+// price is assumed (the cost model's 350 instructions a call).
+@cost(350, "keccak256 of at most 32 bytes: one block, one Keccak-f[1600] permutation in keccak_jit's generated AVX-512 code, reached through call2") @span(a, n, h, 32) @pre(n <= 32) fn xsl_k32(a: u64, n: u64, h: u64) -> u64 {
+    keccak256(a, n, h);
+    return 0;
+}
+
 // The bits of the n (20 or 32) bytes at a, hashed now.
 @span(a, n) @pre(n <= 32) fn xsl_bits1(a: u64, n: u64) -> u64 {
     let h = bufaddr(xsl_dg);
-    keccak256(a, n, h);
-    return xsl_pack(h, n);
+    xsl_k32(a, n, h);
+    return xsl_pack(mpt_sl(h, 64, 0, 32), n);
 }
 
 // ---- the keys ----
@@ -460,7 +479,7 @@ fn xsl_shape(n: u64) -> u64 {
     if len >= 16777216 {
         return xsl_halt();
     }
-    let n = rlp_blen(len);
+    let n = xsl_blen(len);
     if n == 0 || n > 3 {
         return xsl_halt();
     }
@@ -492,12 +511,39 @@ fn xsl_shape(n: u64) -> u64 {
     return xsl_rp[k];
 }
 
+// The bytes of v's big-endian form without leading zeros (1 for v < 256,
+// zero included): a compare chain, where rlp_blen shifts in a loop.
+@total fn xsl_blen(v: u64) -> u64 {
+    if v < 0x100 {
+        return 1;
+    }
+    if v < 0x10000 {
+        return 2;
+    }
+    if v < 0x1000000 {
+        return 3;
+    }
+    if v < 0x100000000 {
+        return 4;
+    }
+    if v < 0x10000000000 {
+        return 5;
+    }
+    if v < 0x1000000000000 {
+        return 6;
+    }
+    if v < 0x100000000000000 {
+        return 7;
+    }
+    return 8;
+}
+
 // rlp(v)'s length for the u64 v.
 @total fn xsl_ulen(v: u64) -> u64 {
     if v < 128 {
         return 1;
     }
-    return 1 + rlp_blen(v);
+    return 1 + xsl_blen(v);
 }
 
 // Hot receipt k's length: 0x76, 0xf9 and two length bytes, then the
@@ -517,7 +563,14 @@ fn xsl_shape(n: u64) -> u64 {
     if xsl_rf[k] != 0 {
         lp = lp + XSL_LOG;
     }
-    return 4 + 1 + xsl_ulen(xsl_cum[k]) + 259 + rlp_hlen(lp) + lp;
+    let lh = 1;
+    if lp > 0 {
+        lh = 2;
+        if lp > 255 {
+            lh = 3;
+        }
+    }
+    return 4 + 1 + xsl_ulen(xsl_cum[k]) + 259 + lh + lp;
 }
 
 // Value i's length in trie t (at most XSL_VMAX: the puts refuse longer).
@@ -597,7 +650,9 @@ fn xsl_vhlen(t: u64, i: u64, vl: u64) -> u64 {
 // One hot log at d: rlp([a, [Transfer, t1's word, t2's word], amount]),
 // the amount hi << 64 | lo (f8 9b 94 | a | f8 63 a0 | topic | a0, 12
 // zeros, t1 | a0, 12 zeros, t2 | a0, the amount).
-@total @span(d, XSL_LOG, a, 20, t1, 20, t2, 20) fn xsl_log(d: u64, a: u64, t1: u64, t2: u64, hi: u64, lo: u64) -> u64 {
+// Budget: the static bound today; target 45 (est.): a 157-byte log as 20
+// word stores.
+@insns(300) @total @span(d, XSL_LOG, a, 20, t1, 20, t2, 20) fn xsl_log(d: u64, a: u64, t1: u64, t2: u64, hi: u64, lo: u64) -> u64 {
     xsl_lhead(d, a, t1, t2, bufaddr(xsl_topic), 0x949bf8, 0xa063f8);
     xsl_amt(d + 124, hi, lo);
     return 0;
@@ -606,7 +661,9 @@ fn xsl_vhlen(t: u64, i: u64, vl: u64) -> u64 {
 // A TransferWithMemo log at d: rlp([a, [TransferWithMemo, t1's word, t2's
 // word, memo], amount]) (f8 bc 94 | a | f8 84 a0 | topic | a0, 12 zeros,
 // t1 | a0, 12 zeros, t2 | a0, the memo | a0, the amount).
-@total @span(d, XSL_MLOG, a, 20, t1, 20, t2, 20, memo, 32) fn xsl_mlog(d: u64, a: u64, t1: u64, t2: u64, memo: u64, hi: u64, lo: u64) -> u64 {
+// Budget: the static bound today; target 50 (est.): a 190-byte log as 25
+// word stores.
+@insns(353) @total @span(d, XSL_MLOG, a, 20, t1, 20, t2, 20, memo, 32) fn xsl_mlog(d: u64, a: u64, t1: u64, t2: u64, memo: u64, hi: u64, lo: u64) -> u64 {
     xsl_lhead(d, a, t1, t2, bufaddr(xsl_mtopic), 0x94bcf8, 0xa084f8);
     store64(d + 124, 0xa0);
     store64(d + 125, load64(memo));
@@ -628,7 +685,9 @@ fn xsl_vhlen(t: u64, i: u64, vl: u64) -> u64 {
 
 // Hot receipt k (rl bytes: xsl_rlen) at b[off..off + rl) of the cap-byte
 // span b, its bloom from xsl_prep's bits: rl.
-@span(b, cap) fn xsl_rput(k: u64, b: u64, cap: u64, off: u64, rl: u64) -> u64 {
+// Budget: the static bound today; target 250 (est.): one hot receipt: its
+// prefix, a 256-byte bloom with up to 14 items, two or three logs.
+@insns(2954) @span(b, cap) fn xsl_rput(k: u64, b: u64, cap: u64, off: u64, rl: u64) -> u64 {
     if k >= XSL_MAXN || off > cap || rl > cap - off || rl < 266 || rl > 65535 {
         return xsl_halt();
     }
@@ -650,7 +709,7 @@ fn xsl_vhlen(t: u64, i: u64, vl: u64) -> u64 {
     } else if cum < 128 {
         store8(h + 5, cum);
     } else {
-        let n = rlp_blen(cum);
+        let n = xsl_blen(cum);
         if n == 0 || n > 8 {
             return xsl_halt();
         }
@@ -683,7 +742,24 @@ fn xsl_vhlen(t: u64, i: u64, vl: u64) -> u64 {
     }
     o = o + 259;
     // the logs: the token's Transfer (and TransferWithMemo), then the fee's
-    o = o + rlp_put_hdr_s(b, cap, o, 0xc0, lp);
+    if lp == 0 {
+        store8(mpt_sl(b, cap, o, 1), 0xc0);
+        o = o + 1;
+    } else {
+        // 157 to 504 bytes of logs follow: 0xf8 and one length byte, or
+        // 0xf9 and two
+        let lh = mpt_sl(b, cap, o, 3);
+        if lp < 256 {
+            store8(lh, 0xf8);
+            store8(lh + 1, lp);
+            o = o + 2;
+        } else {
+            store8(lh, 0xf9);
+            store8(lh + 1, (lp >> 8) & 255);
+            store8(lh + 2, lp & 255);
+            o = o + 3;
+        }
+    }
     if ok {
         let hi = load64(r + XR_AMT + 8);
         let lo = load64(r + XR_AMT);
@@ -788,12 +864,21 @@ fn xsl_plen(t: u64, x: u64) -> u64 {
 }
 
 // Node x's reference bytes at b[off..]: their length.
+// Five word copies of the slot's 40 bytes: the bytes past the reference
+// land in what the caller writes next, or past the node (b is the scratch
+// with its slack).
 @span(b, cap) fn xsl_refput(b: u64, cap: u64, off: u64, x: u64) -> u64 {
     if x >= XSL_MAXND {
         return xsl_halt();
     }
     let l = xsl_rl(x);
-    rlp_copy_from(b, cap, off, bufaddr(xsl_ref), XSL_REB, XSL_RE * x + 8, l);
+    let s = mpt_sl(bufaddr(xsl_ref), XSL_REB, XSL_RE * x + 8, 40);
+    let d = mpt_sl(b, cap, off, 40);
+    store64(d, load64(s));
+    store64(d + 8, load64(s + 8));
+    store64(d + 16, load64(s + 16));
+    store64(d + 24, load64(s + 24));
+    store64(d + 32, load64(s + 32));
     return l;
 }
 
@@ -833,14 +918,14 @@ fn xsl_nput(t: u64, x: u64, off: u64, p: u64) -> u64 {
             return xsl_halt();
         }
         o = wadd(o, xsl_hpput(b, XSL_SB, o, xsl_idx(xsl_sn, xsl_nr[x] & 0xffffffff), d, e, 0));
-        o = wadd(o, xsl_refput(b, XSL_SB, o, xsl_nc[x]));
+        o = wadd(o, xsl_refput(b, XSL_SBT, o, xsl_nc[x]));
     } else {
         let mask = w >> 32;
         let j = xsl_nc[x];
         let c = 0;
         while c < 16 fuel 16 {
             if ((mask >> c) & 1) == 1 {
-                o = wadd(o, xsl_refput(b, XSL_SB, o, j));
+                o = wadd(o, xsl_refput(b, XSL_SBT, o, j));
                 j = wadd(j, 1);
             } else {
                 store8(mpt_sl(b, XSL_SB, o, 1), 0x80);
@@ -854,19 +939,14 @@ fn xsl_nput(t: u64, x: u64, off: u64, p: u64) -> u64 {
     return wsub(o, off);
 }
 
-// Leaf x of trie t at the scratch's offset o: its RLP's length; 0 when
-// it would end past the scratch (the caller flushes and writes it at 0),
-// XSL_SBT for a value of one byte (xsl_nput's, as it may be its own
-// encoding). Its list header, path (xsl_nh) and value header are word
-// stores, each over the previous one's spill, then the value.
-fn xsl_leaf(t: u64, x: u64, o: u64) -> u64 {
-    if x >= XSL_MAXND || o > XSL_SB {
+// Leaf x's list header, path (xsl_nh) and value header for a value of vl
+// bytes (2 or more) at the scratch's offset o, as word stores, each over
+// the previous one's spill: the leaf's RLP length (its value starts at
+// o + length - vl), or 0 when it would end past the scratch.
+// Budget: the static bound today; target 40 (est.): three header words.
+@insns(406) fn xsl_lhdr(x: u64, o: u64, vl: u64) -> u64 {
+    if x >= XSL_MAXND || o > XSL_SB || vl > XSL_VMAX || vl < 2 {
         return xsl_halt();
-    }
-    let i = xsl_nc[x];
-    let vl = xsl_vlen(t, i);
-    if vl == 1 {
-        return XSL_SBT;
     }
     let hp = xsl_nh[x];
     let hpl = (hp >> 56) & 7;
@@ -879,20 +959,199 @@ fn xsl_leaf(t: u64, x: u64, o: u64) -> u64 {
     if len > XSL_SB - o {
         return 0;
     }
-    let sb = bufaddr(xsl_sb);
-    let w = mpt_sl(sb, XSL_SBT, o, 32);
+    let w = mpt_sl(bufaddr(xsl_sb), XSL_SBT, o, 32);
     store64(w, lh & 0xffffffffffffff);
     store64(w + lhl, hp & 0xffffffffffffff);
     store64(w + lhl + hpl, vh & 0xffffffffffffff);
-    let vo = o + lhl + hpl + vhl;
-    if t == 0 {
-        rlp_copy(mpt_sl(sb, XSL_SB, vo, vl), xsl_tsrc(i, vl), vl);
-    } else if i < XSL_MAXN && xsl_ql[i] != 0 {
-        rlp_copy(mpt_sl(sb, XSL_SB, vo, vl), xsl_qsrc(i, vl), vl);
+    return len;
+}
+
+// d[0..n) = s[0..n) (n <= XSL_VMAX): 32 bytes a step, then the last 32
+// again (n >= 32), or byte by byte (n < 32). The regions do not overlap.
+// Budget: the static bound today; target n / 8 + 20 (est.): a copy of n
+// bytes; a 190-byte transfer about 45.
+@insns(2228330) @span(d, n, s, n) @pre(n <= XSL_VMAX) fn xsl_vcopy(d: u64, s: u64, n: u64) -> u64 {
+    if n < 32 {
+        let j = 0;
+        while j < n && j < 32 fuel 32 {
+            store8(d + j, load8(s + j));
+            j = j + 1;
+        }
+        return n;
     } else {
-        xsl_rput(i, sb, XSL_SB, vo, vl);
+        let e = n - 32;
+        let i = 0;
+        while i < n && i < XSL_VMAX fuel 32768 {
+            if n - i < 32 {
+                break;
+            }
+            store64(d + i, load64(s + i));
+            store64(d + i + 8, load64(s + i + 8));
+            store64(d + i + 16, load64(s + i + 16));
+            store64(d + i + 24, load64(s + i + 24));
+            i = i + 32;
+        }
+        xsl_cp32(mpt_sl(d, n, e, 32), mpt_sl(s, n, e, 32));
+    }
+    return n;
+}
+
+// Leaf x of trie t whose value is a copy (a raw transaction, or
+// xsl_put_gen's receipt) at the scratch's offset o: its RLP's length; 0
+// when it would end past the scratch (the caller flushes and writes it at
+// 0), XSL_SBT for a value of one byte (xsl_nput's, as it may be its own
+// encoding).
+// Budget: the static bound today; target 60 + its value's copy (est.): a
+// transaction leaf: its header, then the copy.
+@insns(2228981) fn xsl_leaf(t: u64, x: u64, o: u64) -> u64 {
+    if x >= XSL_MAXND || o > XSL_SB {
+        return xsl_halt();
+    }
+    let i = xsl_nc[x];
+    let vl = xsl_vlen(t, i);
+    if vl == 1 {
+        return XSL_SBT;
+    }
+    let len = xsl_lhdr(x, o, vl);
+    if len == 0 {
+        return 0;
+    }
+    let d = mpt_sl(bufaddr(xsl_sb), XSL_SB, wadd(o, wsub(len, vl)), vl);
+    if t == 0 {
+        xsl_vcopy(d, xsl_tsrc(i, vl), vl);
+    } else {
+        xsl_vcopy(d, xsl_qsrc(i, vl), vl);
     }
     return len;
+}
+
+// Leaf x of the receipts trie whose value is hot receipt i (xsl_rput,
+// written in place): as xsl_leaf.
+// Budget: the static bound today; target 300 (est.): a hot receipt leaf:
+// its header and xsl_rput.
+@insns(3517) fn xsl_leaf_rc(x: u64, o: u64) -> u64 {
+    if x >= XSL_MAXND || o > XSL_SB {
+        return xsl_halt();
+    }
+    let i = xsl_nc[x];
+    let vl = xsl_rlen(i);
+    let len = xsl_lhdr(x, o, vl);
+    if len == 0 {
+        return 0;
+    }
+    xsl_rput(i, bufaddr(xsl_sb), XSL_SB, wadd(o, wsub(len, vl)), vl);
+    return len;
+}
+
+// Branch x at the scratch's offset o: 16 child references (0x80 for a
+// missing child), then an empty value. Its RLP's length, or 0 when it
+// would end past the scratch.
+// Budget: the static bound today; target 600 (est.): a branch of 16
+// references, about 40 a transaction at 15 leaves a branch.
+@insns(2942) fn xsl_branch(x: u64, o: u64) -> u64 {
+    if x >= XSL_MAXND || o > XSL_SB {
+        return xsl_halt();
+    }
+    let w = xsl_nk[x];
+    let mask = w >> 32;
+    let j0 = xsl_nc[x];
+    let p = 1;
+    let j = j0;
+    let c = 0;
+    while c < 16 fuel 16 {
+        if ((mask >> c) & 1) == 1 {
+            p = wadd(p, xsl_rl(j));
+            j = wadd(j, 1);
+        } else {
+            p = wadd(p, 1);
+        }
+        c = c + 1;
+    }
+    if p > 545 {
+        return xsl_halt();
+    }
+    let lh = xsl_hw(0xc0, p);
+    let lhl = (lh >> 56) & 7;
+    let len = lhl + p;
+    if len > XSL_SB - o {
+        return 0;
+    }
+    let sb = bufaddr(xsl_sb);
+    store64(mpt_sl(sb, XSL_SBT, o, 8), lh & 0xffffffffffffff);
+    let q = o + lhl;
+    j = j0;
+    c = 0;
+    while c < 16 fuel 16 {
+        if ((mask >> c) & 1) == 1 {
+            q = wadd(q, xsl_refput(sb, XSL_SBT, q, j));
+            j = wadd(j, 1);
+        } else {
+            store8(mpt_sl(sb, XSL_SBT, q, 1), 0x80);
+            q = wadd(q, 1);
+        }
+        c = c + 1;
+    }
+    store8(mpt_sl(sb, XSL_SBT, q, 1), 0x80);
+    if wadd(q, 1) != o + len {
+        return xsl_halt();
+    }
+    return len;
+}
+
+// Node x's encoding at the scratch's offset o is in place (len bytes):
+// the root queued for its hash into out, a node of 32 bytes or more queued
+// for its hash into its reference slot (0xa0 and the hash), a smaller one
+// copied there (inline). h queued so far: the new count.
+// Budget: the static bound today; target 25 (est.): the node's hash queued
+// or its inline copy.
+@insns(158) @span(out, 32) @pre(h < XSL_HB) fn xsl_queue(x: u64, o: u64, len: u64, h: u64, out: u64) -> u64 {
+    if x >= XSL_MAXND || o > XSL_SB || len > XSL_SB - o {
+        return xsl_halt();
+    }
+    let sb = bufaddr(xsl_sb);
+    let rs = XSL_RE * x;
+    if x == 0 {
+        xsl_hs[h] = sb + o;
+        xsl_hl[h] = len;
+        xsl_hd[h] = out;
+        return h + 1;
+    }
+    if len >= 32 {
+        xsl_ref[rs] = 33;
+        xsl_ref[rs + 8] = 0xa0;
+        xsl_hs[h] = sb + o;
+        xsl_hl[h] = len;
+        xsl_hd[h] = bufaddr(xsl_ref) + rs + 9;
+        return h + 1;
+    }
+    xsl_ref[rs] = len;
+    xsl_cp32(mpt_sl(bufaddr(xsl_ref), XSL_REB, rs + 8, 32), mpt_sl(sb, XSL_SBT, o, 32));
+    return h;
+}
+
+// Node x of trie t by its fast path at the scratch's offset o: a leaf
+// (xsl_leaf_rc for a hot receipt, else xsl_leaf) or a branch
+// (xsl_branch): its RLP's length, 0 when it would end past the scratch,
+// XSL_SBT when the node takes the generic path (an extension, a value of
+// one byte).
+// Budget: the static bound today; target the larger of its three callees
+// (est.): one node: a leaf or a branch.
+@insns(2235496) fn xsl_fast(t: u64, x: u64, o: u64) -> u64 {
+    if x >= XSL_MAXND {
+        return xsl_halt();
+    }
+    let kind = xsl_nk[x] & 255;
+    if kind == 1 {
+        return xsl_branch(x, o);
+    }
+    if kind != 0 {
+        return XSL_SBT;
+    }
+    let i = xsl_nc[x];
+    if t == 1 && i < XSL_MAXN && xsl_ql[i] == 0 {
+        return xsl_leaf_rc(x, o);
+    }
+    return xsl_leaf(t, x, o);
 }
 
 @total fn xsl_flush(h: u64) -> u64 {
@@ -908,7 +1167,6 @@ fn xsl_leaf(t: u64, x: u64, o: u64) -> u64 {
 // reference slot instead (inline), except the root, hashed whatever its
 // length. A level is flushed before the level above it is encoded.
 @span(out, 32) fn xsl_hash(t: u64, out: u64) -> u64 {
-    let sb = bufaddr(xsl_sb);
     let lv = xsl_nlev;
     if lv >= XSL_NLEV {
         return xsl_halt();
@@ -925,15 +1183,12 @@ fn xsl_leaf(t: u64, x: u64, o: u64) -> u64 {
                 o = 0;
                 h = 0;
             }
-            let len = 0;
-            if (xsl_nk[x] & 255) == 0 {
-                len = xsl_leaf(t, x, o);
-                if len == 0 {
-                    xsl_flush(h);
-                    o = 0;
-                    h = 0;
-                    len = xsl_leaf(t, x, 0);
-                }
+            let len = xsl_fast(t, x, o);
+            if len == 0 {
+                xsl_flush(h);
+                o = 0;
+                h = 0;
+                len = xsl_fast(t, x, 0);
             }
             if len == 0 || len == XSL_SBT {
                 let p = xsl_plen(t, x);
@@ -950,26 +1205,10 @@ fn xsl_leaf(t: u64, x: u64, o: u64) -> u64 {
                     return xsl_halt();
                 }
             }
-            if len > XSL_SB - o {
+            if len > XSL_SB - o || h >= XSL_HB {
                 return xsl_halt();
             }
-            let rs = XSL_RE * x;
-            if x == 0 {
-                xsl_hs[h] = sb + o;
-                xsl_hl[h] = len;
-                xsl_hd[h] = out;
-                h = h + 1;
-            } else if len >= 32 {
-                xsl_ref[rs] = 33;
-                xsl_ref[rs + 8] = 0xa0;
-                xsl_hs[h] = sb + o;
-                xsl_hl[h] = len;
-                xsl_hd[h] = bufaddr(xsl_ref) + rs + 9;
-                h = h + 1;
-            } else {
-                xsl_ref[rs] = len;
-                xsl_cp32(mpt_sl(bufaddr(xsl_ref), XSL_REB, rs + 8, 32), mpt_sl(sb, XSL_SBT, o, 32));
-            }
+            h = xsl_queue(x, o, len, h, out);
             o = o + len;
             x = x + 1;
         }
@@ -998,7 +1237,9 @@ fn xsl_leaf(t: u64, x: u64, o: u64) -> u64 {
 }
 
 // a's entry, filled now (two keccaks) unless it already holds a's bits.
-@span(a, 20) fn xsl_bget(a: u64) -> u64 {
+// Budget: the static bound today; target 40 and two keccaks (est.): a hit,
+// else two keccaks (xsl_k32).
+@insns(1071) @span(a, 20) fn xsl_bget(a: u64) -> u64 {
     let e = xsl_bslot(a);
     if e > XSL_BCW - 5 {
         return xsl_halt();
@@ -1058,16 +1299,15 @@ fn xsl_bflush() -> u64 {
 
 // Queues a's hashes unless its entry holds or awaits them: the entry takes
 // a's words now (bits 0: pending), xsl_bflush fills it.
-@span(a, 20) fn xsl_bpre(a: u64) -> u64 {
+// Budget: the static bound today; target 60 (est.): one address queued for
+// its two hashes.
+@insns(250) @span(a, 20) fn xsl_bpre(a: u64) -> u64 {
     let e = xsl_bslot(a);
     if e > XSL_BCW - 5 {
         return xsl_halt();
     }
     if xsl_bkeq(a, e) == 1 {
         return 0;
-    }
-    if xsl_jn >= XSL_JN {
-        xsl_bflush();
     }
     let j = xsl_jn;
     if j >= XSL_JN {
@@ -1090,7 +1330,9 @@ fn xsl_bflush() -> u64 {
 
 // a's bits (w 3: as a log address, 4: as a topic word) when its entry
 // holds them, else 0 with its hashes queued (xsl_bpre).
-@span(a, 20) @pre(w >= 3 && w <= 4) fn xsl_bhit(a: u64, w: u64) -> u64 {
+// Budget: the static bound today; target 40 (est.): an address cache hit; a
+// miss queues, xsl_bpre.
+@insns(363) @span(a, 20) @pre(w >= 3 && w <= 4) fn xsl_bhit(a: u64, w: u64) -> u64 {
     let e = xsl_bslot(a);
     if xsl_bkeq(a, e) == 1 && e <= XSL_BCW - 5 {
         let m = xsl_bc[e + w];
@@ -1152,6 +1394,10 @@ fn xsl_prep(n: u64) -> u64 {
         cum = wadd(cum, (xsl_rs[k] >> 8) & 0xffffffff);
         xsl_cum[k] = cum;
         if xsl_ql[k] == 0 {
+            // room for this transaction's three addresses (xsl_bpre queues, never flushes)
+            if xsl_jn > XSL_JN - 3 {
+                xsl_bflush();
+            }
             let r0 = xsl_rec(k);
             xsl_mt[k] = xsl_bhit(mpt_sl(r0, XR_SZ, XR_TOKEN, 20), 3);
             xsl_ms[k] = xsl_bhit(mpt_sl(r0, XR_SZ, XR_SENDER, 20), 4);
@@ -1249,7 +1495,9 @@ fn xsl_val(k: u64, p: u64, l: u64) -> u64 {
 // until xsl_block returns. 0, else XSL_E_PUT (refused, and the next
 // xsl_block fails): a kind other than transfer and transferWithMemo, or a
 // memo's calldata (100 bytes) past the raw bytes.
-@span(rec, XR_SZ) fn xsl_put(k: u64, raw: u64, rl: u64, rec: u64, st: u64, gas: u64, fee: u64) -> u64 {
+// Budget: the static bound today; target 30 (est.): a transaction's inputs
+// recorded.
+@insns(85) @span(rec, XR_SZ) fn xsl_put(k: u64, raw: u64, rl: u64, rec: u64, st: u64, gas: u64, fee: u64) -> u64 {
     let f = xr_flags(rec);
     let kind = (f >> XR_K_SHIFT) & 15;
     let cd = (f >> XR_CD_SHIFT) & 0xfff;
@@ -1277,7 +1525,9 @@ fn xsl_val(k: u64, p: u64, l: u64) -> u64 {
 // until xsl_block returns): its raw bytes at raw + its XR_RAW offset
 // (raw the producer's raw arena of cap bytes, xr_raw_len bytes, checked
 // inside it), with the kernel's status, gas used and fee.
-@span(rec, XR_SZ) fn xsl_put_xr(k: u64, rec: u64, raw: u64, cap: u64, st: u64, gas: u64, fee: u64) -> u64 {
+// Budget: the static bound today; target 40 (est.): xsl_put from the
+// decoded record.
+@insns(134) @span(rec, XR_SZ) fn xsl_put_xr(k: u64, rec: u64, raw: u64, cap: u64, st: u64, gas: u64, fee: u64) -> u64 {
     let ro = load64(rec + XR_RAW);
     let rl = xr_raw_len(rec);
     if ro > cap || rl > cap - ro {
