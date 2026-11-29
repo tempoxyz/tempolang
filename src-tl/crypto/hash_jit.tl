@@ -15,6 +15,8 @@
 
 fn hash_use_jit() -> u64 {
     keccak_use_jit();
+    // and x86_jit.tl's byte copy (xj_copy), for the node's large copies
+    xj_copy_build();
     return 1 + sha256_use_jit();
 }
 
