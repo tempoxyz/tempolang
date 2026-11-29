@@ -634,6 +634,7 @@ fn v3t_ahead() -> u64 {
 // Tests only: v3t_slow spins, so a change lasts long enough for a reader,
 // and a process armed with v3t_garm parks there (v3t_park). The node keeps
 // v3t_slow 0: one load and a branch, as before.
+@event("DST-only delay: the node keeps v3t_slow 0, one load and a branch")
 @total fn v3t_spin() -> u64 {
     if v3t_slow == 0 {
         return 0;

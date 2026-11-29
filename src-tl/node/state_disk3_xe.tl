@@ -204,7 +204,6 @@ fn d3e_owner_x(site: u64) -> u64 {
 
 // est.: the entry's seqlock taken, its xe flag set, the seqlock put back
 // (v3t_xo_set; v3t_spin is the DST's delay, off outside tests)
-@cost(80, "seqlock on, xe flag, seqlock off (est.)")
 fn d3e_rt_mark(o: V3Own, kid: u64, e: u64) -> u64 {
     if d3e_isacct(kid) == 1 {
         return v3t_xo_mark_a(o, e);
@@ -220,17 +219,14 @@ fn d3e_rt_own(site: u64) -> V3Own {
 
 // est.: one 72-byte record into r3's SPSC ring (~10 ns a record,
 // docs/engine/xe_state_iface.md); a full ring waits for r3's workers
-@cost(60, "one record into r3's ring (est.); a full ring waits for its workers")
 @span(h, 32, s, 32, v, 32) fn d3e_r3_slot(p: R3Prod, h: u64, s: u64, v: u64) -> u64 {
     return r3_slot(p, h, s, v);
 }
 
-@cost(80, "one account record into r3's ring (est.); a full ring waits for its workers")
 @span(h, 32, bal, 32, ch, 32, cc, 32) fn d3e_r3_acct(p: R3Prod, h: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
     return r3_acct(p, h, nonce, bal, ch, cc);
 }
 
-@cost(60, "one record into r3's ring (est.); a full ring waits for its workers")
 @span(h, 32) fn d3e_r3_del(p: R3Prod, h: u64) -> u64 {
     return r3_delacct(p, h);
 }
@@ -259,12 +255,10 @@ fn d3e_rt_own(site: u64) -> V3Own {
 
 // est.: seqlock on, the final committed fields written, the mark cleared and
 // the epoch stamped, seqlock off
-@cost(200, "hand-back of an account entry (est.)")
 @span(bal, 32, ch, 32, cc, 32) fn d3e_rt_rel_a(o: V3Own, e: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
     return v3t_xo_rel_a(o, e, exists, nonce, bal, ch, cc);
 }
 
-@cost(120, "hand-back of a slot entry (est.)")
 @span(val, 32) fn d3e_rt_rel_s(o: V3Own, e: u64, val: u64) -> u64 {
     return v3t_xo_rel_s(o, e, val);
 }
@@ -358,7 +352,7 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
 // value into q (D3E_FE bytes). The per-key cost of a fill once admission's
 // batch made the keys resident (target ~400 est.: a probe 265, the mark, the
 // copies).
-@insns(1167)
+@insns(1795)
 @span(q, 128) fn d3e_fill1(o: V3Own, kid: u64, q: u64) -> u64 {
     let e = d3e_hold(o, kid);
     xs_cp32(q, bufaddr(d3e_z));
@@ -386,7 +380,7 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
 // account, its code hash too), the entry resident and xe-owned.
 // Budget: today's static bound, ratchets down; target ~450 (est.: the probe
 // 265 of a resident key, the mark, one 32-byte copy).
-@insns(836)
+@insns(1461)
 @span(out32, 32) fn xc_fill(o: XsOwn, kid: u64, k: u64, out32: u64) -> u64 {
     d3e_owner_x(3);
     xs_cp32(out32, bufaddr(d3e_z));
@@ -419,7 +413,7 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
 // absent): into the entry, the mark cleared. Its last write must be
 // finalized (the watermark past it).
 // Budget: today's static bound; target ~500 (est.: a probe and the hand-back).
-@insns(630)
+@insns(982)
 @span(bal, 32, ch, 32, cc, 32) fn d3_release_acct(kid: u64, exists: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
     d3e_owner_x(4);
     if d3e_isacct(kid) != 1 {
@@ -435,7 +429,7 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
 
 // Slot key kid handed back with its final committed value.
 // Budget: today's static bound; target ~400 (est.).
-@insns(548)
+@insns(752)
 @span(val, 32) fn d3_release(kid: u64, val: u64) -> u64 {
     d3e_owner_x(5);
     if d3e_isacct(kid) != 0 {
@@ -574,7 +568,7 @@ fn d3e_dl_note(i: u64) -> u64 {
 // this, plus its own loop: unbounded until linear budgets; xc_undo's rebuilds
 // of destroyed accounts read the store). Budget: today's static bound;
 // target ~150 a slot entry (est.: two key-table loads and one r3 record).
-@insns(643)
+@insns(2585)
 fn d3e_r3_one(p: R3Prod, i: u64, end: u64, old: u64) -> u64 {
     let kid = xw_kid(i);
     let k = xw_kind(i);
@@ -1003,7 +997,7 @@ fn d3e_xalloc(n: u64) -> u64 {
 // and close): bookkeeping only, no probe and no copy.
 // Budget: today's static bound (d3e_find scans the pending slots);
 // target ~300 with an index by digest (est.).
-@insns(225012)
+@insns(189602)
 @span(d32, 32, parent32, 32) fn d3_block_ws(d32: u64, parent32: u64, off: u64, n: u64) -> u64 {
     d3e_owner_x(9);
     if n > xs_wcap || d3e_lok != 1 || d3e_find(d32) != D3E_NONE {

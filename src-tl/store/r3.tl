@@ -4610,7 +4610,11 @@ var r3_ahset: u64;
 
 // Room for one record in ring w: its shared offset (the producer waits;
 // inline, it applies the ring).
-@total fn r3_slot_at(w: u64) -> u64 {
+// Worker w's ring full: wait until its worker frees a record (the inline
+// engine drains its rings itself). A cold path: the rings hold a block's
+// records, and the wait is the workers' time, not this process's work.
+@event("ring full: waits for r3's workers (the inline engine drains them)")
+@total fn r3_slot_wait(w: u64) -> u64 {
     if w >= R3_WMAX {
         return r3_halt(R3_HALT + 49);
     }
@@ -4633,6 +4637,16 @@ var r3_ahset: u64;
             r3_err = R3_E_DEAD;
             return r3_halt(R3_HALT + R3_E_DEAD);
         }
+    }
+    return 0;
+}
+
+@total fn r3_slot_at(w: u64) -> u64 {
+    if w >= R3_WMAX {
+        return r3_halt(R3_HALT + 49);
+    }
+    if wsub(r3_head[w], r3_ptail[w]) >= R3_RCAP - 2 {
+        r3_slot_wait(w);
     }
     return R3_ROFF + R3_RB * w + ((r3_head[w] & (R3_RCAP - 1)) << 7);
 }
