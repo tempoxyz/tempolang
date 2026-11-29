@@ -36,11 +36,14 @@ gate)
   sleep 3; turbostat --quiet --show CPU,Busy%,Bzy_MHz,PkgWatt --num_iterations 1 --interval 3 2>&1 | head -10
   kill $pids ;;
 pack)
-  out=${1:?pack OUT}; TL_SYMS=1 sh scripts/harness/pack.sh "$out" ;;
+  out=${1:?pack OUT}; mkdir -p "$(dirname "$out")"; TL_SYMS=1 sh scripts/harness/pack.sh "$out" ;;
 run)
   tag=${1:?run TAG BUNDLE}; bundle=${2:?run TAG BUNDLE}; shift 2
   export DS TL_FRONT_MEM=$bundle CPUS=0-7 MEM_CAP=${MEM_CAP:-24G} COLD=1 DURATION=${DURATION:-60} TXGEN_PIPES=4 TXGEN_CPUS=8-23,32-47 PROFILE=0 PHASES=cold
-  [ -d "$SD/dd/tempolang@mem-$DS" ] || GROUP=imp-mem AXES=import sh scripts/storage/stage100.sh import tempolang@mem
+  # the imported datadir every run copies; a failed import can leave it empty
+  imp="$SD/dd/tempolang@mem-$DS"
+  [ -n "$(ls -A "$imp" 2> /dev/null)" ] || { rm -rf "$imp"; GROUP=imp-mem AXES=import sh scripts/storage/stage100.sh import tempolang@mem; }
+  [ -n "$(ls -A "$imp" 2> /dev/null)" ] || { echo "xe_box: import of $DS failed ($imp is empty)" >&2; exit 1; }
   python3 scripts/engine/loadprof/psamp.py "$SD/results/$tag" 900 0.01 & sp=$!
   env "$@" TPS=${TPS:-150000} TXGEN_SEND_ARGS="--max-pending 0" GROUP=$tag sh scripts/storage/stage100.sh load tempolang@mem || echo "xe_box: load $tag failed" >&2
   kill $sp; wait $sp 2> /dev/null
