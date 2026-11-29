@@ -60,7 +60,9 @@ V2 datadir tool imports for disk3 too.
   (`v3t_commit1`, a child of the head) collapses its versions into the committed values, re-parents its
   children to the head and drops every other subtree of the head.
 - **Eviction**: CLOCK over clean entries only (no version; an account no slot entry names), between
-  blocks, down to TL_V3_RT_MIB (default 8192 MiB: 1/8 accounts, 7/8 slots). The budget is soft: the hard cap
+  blocks, down to TL_V3_RT_MIB (default 8192 MiB, or under a memory cgroup a sixth of its memory.max
+  when less, at least 1024: 4096 at MEM_CAP=24G, read at open from /proc/self/cgroup, node/state_disk3.tl
+  d3_env_mib; 1/8 accounts, 7/8 slots). The budget is soft: the hard cap
   is 3/4 of the index cells (at least 2^20 of each kind).
 - **No first-touch faults on the block path** (`v3t_populate`, `v3t_ahead`). On 4 KiB shmem pages every
   first touch of a page is a fault that zeroes it, and a fresh slot entry touches a random page of the
@@ -828,7 +830,7 @@ Hand profile below: those were 11% of the serial thread's CPU in a build bench, 
 the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
 
 - **Handing.** A sealed slot disk3 keeps (section 4's conditions: r3's last close at it, no destroy) is
-  built at its keep into an entry of a shared byte ring (2 GiB NORESERVE, 1024 entries): the slot's own
+  built at its keep into an entry of a shared byte ring (1 GiB NORESERVE, 1024 entries): the slot's own
   writes as `d3_stage_path` would stage them (account deletes and puts, a new code by its place in the
   shared code cache, slots with both hashed keys), r3's storage roots and bucket records of that close,
   its block and root. Its commit publishes the entry (`d3x_publish`; kept slots are a chain from the
@@ -877,14 +879,29 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   the pass is parked after each cell clear (canary 14, the odd sequence's wait ignored), each caught at
   every seed; tests/node/state_disk3/run.sh's stager runs with the split mempool process and
   TL_D3R_LAG=1.
-- **r3 does not restart** while the stager runs: a restart forks workers that read this process's
-  summaries, which no longer follow the store. So no epoch restarts (the workers' generation pins hold
-  r3's base pages for the run, and their resident tries grow with what the run touches), and after an
-  adoption that loaded a trie at a new depth no bucket records are handed (v2 rebuilds those buckets).
-  W2 ask: a provider view that advances (section 7.5), or r3 workers forked by the stager, so restarts
-  come back.
-- Counters: the line "stx built= kpub= fpub= cut= drains= advances= waits= bytes= stms= rec= taken="
-  after r3's (`d3s_report`).
+- **r3 makes no epoch restarts** while the stager runs: they would fork workers that read this
+  process's summaries, which no longer follow the store. After an adoption that loaded a trie at a new
+  depth no bucket records are handed (v2 rebuilds those buckets). Without restarts the workers' resident
+  tries grow with every key the run touches: under the cold-heavy load (every transaction pays a
+  never-touched holder) on the bench box (7d5eed04, bloat10gf, MEM_CAP=24G), each of the 4 workers'
+  private memory grew 1.2 -> 4.5 GB in ~100 s, and the memory cgroup killed the node at ~243 blocks.
+  Since 32bd412c, r3 restarts past TL_D3_R3_MIB per worker, with the workers forked by the stager
+  (docs/engine/r3_bound.md).
+- **The ring's pages given back** (`d3x_reclaim`, between blocks): every entry the stager took is dead,
+  so once TL_D3X_PUNCH bytes (default 64 MiB; 0 off) below the oldest entry not taken have passed,
+  their shared pages are removed (MADV_REMOVE), and 64 MiB ahead of the head are kept present (at most
+  16 MiB more a pass; the first window at the open, before anything forks), so the block path's entry
+  writes fault no page (it replaces d3x_ahead, 59c86558, which populated only the first lap). Not while
+  a build child is armed (it may copy entries that committed and were taken since its arm). Before,
+  the 2 GiB ring was resident whole after its first lap (shared memory counts against the memory
+  cgroup); the ring is 1 GiB now, resident only for the entries not taken yet and the window, and the
+  "stx" line counts the bytes given back (punched=).
+- **Memory line**: every TL_D3_MEM idle passes between blocks (default 64; 0 none) "state_disk3 mem:
+  r3 MiB s max m table MiB t budget MiB b ring MiB r freed MiB f": r3's workers' trie nodes in use
+  (r3_wstat 7, 128 bytes a unit) summed and the largest worker's, the record table's entries and its
+  budget, the stager ring's bytes not taken yet, and given back so far.
+- Counters: the line "stx built= kpub= fpub= cut= drains= advances= waits= bytes= stms= rec= taken=
+  xrest= xcat= unreaped= punched=" after r3's (`d3s_report`).
 - Tests (tests/node/state_disk3/run.sh, the stager section): every G, E, R and C line alike at 1 and 4
   workers with the store's root after every commit the head's (the driver's check, after the stager
   took every block), most blocks from their keep, 48 of 48 pipelined; inline r3 runs none; merges every

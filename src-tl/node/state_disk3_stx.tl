@@ -45,7 +45,9 @@
 // workers that read the validator's summaries, which no longer follow the
 // store); a restart past r3's memory budget is forked by the stager instead
 // (d3x_r3_request, d3x_r3_fork; docs/engine/r3_bound.md). After an adoption that loaded a trie at a new depth
-// no bucket records are handed (v2 rebuilds those buckets). Exits: 76 the
+// no bucket records are handed (v2 rebuilds those buckets). The ring's
+// pages under the oldest entry not taken are given back between blocks
+// (d3x_reclaim). Exits: 76 the
 // stager failed or died (its own code when it set one), 95 an entry that
 // does not fit the ring.
 //
@@ -57,7 +59,7 @@ const D3X_RN = 1024;               // ring entries
 const D3X_RE = 32;                 // an entry: start @0 | bytes @8 | block @16 | epoch @24
 const D3X_RB = 32768;              // D3X_RN * D3X_RE
 const D3X_CRB = 36864;             // D3X_CB + D3X_RB
-const D3X_AB = 2147483648;         // the byte ring (NORESERVE)
+const D3X_AB = 1073741824;         // the byte ring (NORESERVE; its taken pages given back, d3x_reclaim)
 const D3X_HB = 128;                // an entry's header: block @0 | epoch @8 | ops @16 | op bytes @24 | srs bytes @32 | records bytes @40 | flags @48 | root @64 | xe's ws range @96, @104
 const D3X_FXE = 1;                 // flags: an xe block (node/state_disk3_xe.tl): the stager stages its ws range itself
 const D3X_OB = 192;                // an op's scratch
@@ -134,56 +136,32 @@ var d3x_n_drain: u64;
 var d3x_n_adv: u64;
 var d3x_n_waits: u64;              // ring waits
 var d3x_n_bytes: u64;
-var d3x_pop: u64;                  // the ring's bytes populated on its first lap (d3x_ahead)
+// The ring's pages given back (d3x_reclaim): the bytes of every entry the
+// stager took are dead, so the shared pages below the oldest entry still
+// needed are removed (madvise MADV_REMOVE: shmem pages freed, reading back
+// as zeros) once TL_D3X_PUNCH bytes (default 64 MiB; 0 off) passed, and
+// a window of D3X_POPW ahead of the head is kept present (up to D3X_POPC
+// more a pass; the first window at the open, before anything forks), so
+// the block path's entry writes fault no page (a first-touch fault zeroes
+// the page inside the seal: about half of d3x_build in a profile of
+// verified blocks on a 4-core host). Without it the ring is resident whole
+// after its first lap, and shared memory counts against the memory cgroup.
+const D3X_PG = 4096;
+var d3x_pz: u64;                   // ring bytes below this (absolute) given back
+var d3x_pa: u64;                   // present up to here (absolute)
+var d3x_punch: u64;                // TL_D3X_PUNCH: bytes given back at once at least
+var d3x_pcan: u64;                 // TL_D3X_PCAN (tests): 1 gives back up to the head (the canary)
+var d3x_n_punched: u64;            // bytes given back
+var d3x_kpunch: [u8; 16] = "TL_D3X_PUNCH=";
+var d3x_kpcan: [u8; 16] = "TL_D3X_PCAN=";
 var d3x_m_on: [u8; 40] = "state_disk3: stager on, pid ";
 var d3x_m_err: [u8; 48] = "\nstate_disk3: the stager failed, code ";
 var d3x_m_big: [u8; 56] = "\nstate_disk3: a block does not fit the stager's ring\n";
 
 // --- the shared regions ---------------------------------------------------------------
 
-// The byte ring's pages present ahead of its head on its first lap (a
-// written page stays: nothing frees the ring): a page an entry's build
-// writes first faults inside the seal and the kernel zeroes it there. On a
-// 4-core host d3x_put_at's faults were about half of d3x_build in a
-// profile of verified blocks (clear_page alone 30% of the deferred seal),
-// and a 90-second benchmark never leaves the first lap of the 2 GiB ring.
-// d3x_open populates the first D3X_POP0 bytes; d3_idle (between blocks)
-// calls d3x_ahead, which populates up to D3X_POPC more while less than half
-// of D3X_POPW is present past the head. The bytes populated now.
-const D3X_POP0 = 268435456;
 const D3X_POPW = 67108864;
 const D3X_POPC = 16777216;
-// Budget: today's static bound, ratchets down (v3t_populate's touch loop
-// at its fuel; target ~300: one madvise).
-@insns(891289832)
-fn d3x_ahead() -> u64 {
-    if d3x_on != 1 || d3x_ar == 0 || d3x_pop >= D3X_AB {
-        return 0;
-    }
-    let h = d3x_head;
-    if h >= D3X_AB {
-        d3x_pop = D3X_AB;            // the first lap is over: every page was written
-        return 0;
-    }
-    if d3x_pop >= wadd(h, D3X_POPW / 2) {
-        return 0;
-    }
-    let from = d3x_pop;
-    if from < h {
-        from = h;
-    }
-    let to = wadd(h, D3X_POPW);
-    if to > wadd(from, D3X_POPC) {
-        to = wadd(from, D3X_POPC);
-    }
-    if to > D3X_AB {
-        to = D3X_AB;
-    }
-    v3t_populate(d3x_ar, D3X_AB, from, to);
-    d3x_pop = to;
-    return wsub(to, from);
-}
-
 fn d3x_cr(off: u64) -> u64 {
     if d3x_c == 0 || off > D3X_CB - 8 {
         exit(95);
@@ -267,6 +245,84 @@ fn d3x_ew(q: u64, w: u64, v: u64) -> u64 {
     if a < n {
         rlp_copy_from(dst, dn, wadd(di, a), d3x_ar, D3X_AB, 0, n - a);
     }
+    return 0;
+}
+
+// madvise(2) MADV_REMOVE (punch: 1) or MADV_POPULATE_WRITE (0) of the
+// ring's absolute bytes [a, b), at most one ring long (it wraps).
+fn d3x_span(a: u64, b: u64, punch: u64) -> u64 {
+    if d3x_ar == 0 || b <= a {
+        return 0;
+    }
+    let n = wsub(b, a);
+    if n > D3X_AB {
+        return 0;
+    }
+    let o = a % D3X_AB;
+    if n <= D3X_AB - o {
+        return d3x_madv(mpt_sl(d3x_ar, D3X_AB, o, n), n, punch);
+    }
+    let n1 = D3X_AB - o;
+    let n2 = wsub(n, n1);
+    d3x_madv(mpt_sl(d3x_ar, D3X_AB, o, n1), n1, punch);
+    return d3x_madv(mpt_sl(d3x_ar, D3X_AB, 0, n2), n2, punch);
+}
+
+@span(p, n) fn d3x_madv(p: u64, n: u64, punch: u64) -> u64 {
+    if punch == 1 {
+        d3_punch(p, n);
+        d3x_n_punched = wadd(d3x_n_punched, n);
+        return 0;
+    }
+    return r3s_populate(p, n);
+}
+
+// Between blocks (d3x_tick), in the validator: the window ahead of the
+// head present, and the pages of entries the stager took given back. Not
+// while a build child is armed: it may still copy entries of its path
+// that committed and were taken since its arm (node/state_disk3_kid.tl).
+// The bytes below the oldest entry not taken (d3x_tail) are dead: the
+// stager reads only entries from D3X_TAKEN on, the validator only the
+// entries it built and has not published, a build child only its arm's.
+// The floor keeps the window ahead: positions below head + D3X_POPW - D3X_AB
+// share the window's pages.
+fn d3x_reclaim() -> u64 {
+    if d3x_on != 1 || d3x_ar == 0 {
+        return 0;
+    }
+    let want = wadd(d3x_head, D3X_POPW);
+    if d3x_pa < wadd(d3x_head, D3X_POPW / 2) {
+        let from = d3x_pa;
+        if from < d3x_head {
+            from = d3x_head;
+        }
+        let to = want;
+        if to > wadd(from, D3X_POPC) {
+            to = wadd(from, D3X_POPC);
+        }
+        d3x_span(from, to, 0);
+        d3x_pa = to;
+    }
+    if d3x_punch == 0 || d3c_armed == 1 {
+        return 0;
+    }
+    let hi = d3x_tail(d3x_head);
+    if d3x_pcan == 1 {
+        hi = d3x_head;
+    }
+    hi = wsub(hi, hi % D3X_PG);
+    let lo = d3x_pz;
+    if want > D3X_AB && lo < wsub(want, D3X_AB) {
+        lo = wsub(want, D3X_AB);
+    }
+    if lo % D3X_PG != 0 {
+        lo = wadd(lo, wsub(D3X_PG, lo % D3X_PG));
+    }
+    if hi <= lo || wsub(hi, lo) < d3x_punch {
+        return 0;
+    }
+    d3x_span(lo, hi, 1);
+    d3x_pz = hi;
     return 0;
 }
 
@@ -427,6 +483,7 @@ fn d3x_tick() -> u64 {
         return 0;
     }
     d3x_check();
+    d3x_reclaim();
     if v2e_adoptions() != d3x_vadopt || wsub(v3t_epoch, d3x_v) >= 64 {
         return d3x_advance();
     }
@@ -1207,12 +1264,16 @@ fn d3x_open() -> u64 {
     d3x_alloc = 0;
     d3x_put = 0;
     d3x_norec = 0;
-    // the ring's first pages present before anything forks (d3x_ahead)
-    d3x_pop = 0;
+    d3x_pz = 0;
+    d3x_pa = 0;
+    // the ring's first window present before anything forks (d3x_reclaim
+    // keeps it ahead of the head from then on)
     if d3x_ar != 0 {
-        v3t_populate(d3x_ar, D3X_AB, 0, D3X_POP0);
-        d3x_pop = D3X_POP0;
+        v3t_populate(d3x_ar, D3X_AB, 0, D3X_POPW);
+        d3x_pa = D3X_POPW;
     }
+    d3x_punch = d3_env_num(bufaddr(d3x_kpunch), 13, 67108864, 0);
+    d3x_pcan = d3_env_num(bufaddr(d3x_kpcan), 12, 0, 0);
     flush();
     let me = d3_getpid();
     let pid = r3s_fork();
@@ -1281,7 +1342,9 @@ fn d3x_miss_ok(ev: u64) -> u64 {
 // Counters: 0 on, 1 built, 2 published from a keep, 3 from staging, 4 cut,
 // 5 drains, 6 advances, 7 ring waits, 8 bytes, 9 stager ms finalizing, 10
 // records the stager handed, 11 entries taken, 12 r3 restarts it forked, 13
-// records their catch-ups streamed, 14 old workers left unreaped at a fork.
+// records their catch-ups streamed, 14 old workers left unreaped at a fork,
+// 15 ring bytes given back, 16 ring bytes not taken yet (the head past the
+// oldest entry still needed).
 fn d3x_stat(i: u64) -> u64 {
     if i == 0 {
         return d3x_on;
@@ -1328,13 +1391,19 @@ fn d3x_stat(i: u64) -> u64 {
     if i == 14 {
         return d3x_cr(D3X_R3UNR);
     }
+    if i == 15 {
+        return d3x_n_punched;
+    }
+    if i == 16 {
+        return wsub(d3x_head, d3x_tail(d3x_head));
+    }
     return d3x_cr(D3X_TAKEN);
 }
 
 // "stx built= kpub= fpub= cut= drains= advances= waits= bytes= stms= rec=
-// taken= xrest= xcat= unreaped=" (tests: tests/node/state_disk3/run.sh reads it; state_disk3_r3.tl
+// taken= xrest= xcat= unreaped= punched=" (tests: tests/node/state_disk3/run.sh reads it; state_disk3_r3.tl
 // d3s_report prints it after r3's line).
-var d3x_words: [u8; 128] = "stx built=| kpub=| fpub=| cut=| drains=| advances=| waits=| bytes=| stms=| rec=| taken=| xrest=| xcat=| unreaped=|";
+var d3x_words: [u8; 144] = "stx built=| kpub=| fpub=| cut=| drains=| advances=| waits=| bytes=| stms=| rec=| taken=| xrest=| xcat=| unreaped=| punched=|";
 
 fn d3x_report() -> u64 {
     if d3x_on != 1 {
@@ -1342,12 +1411,12 @@ fn d3x_report() -> u64 {
     }
     let k = 0;
     let i = 0;
-    while k < 14 fuel 14 {
-        while i < 128 && d3x_words[i] != '|' fuel 128 {
+    while k < 15 fuel 15 {
+        while i < 144 && d3x_words[i] != '|' fuel 144 {
             put(d3x_words[i]);
             i = i + 1;
         }
-        if i < 128 {
+        if i < 144 {
             i = i + 1;
         }
         put_num(d3x_stat(k + 1));

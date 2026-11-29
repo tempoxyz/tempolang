@@ -2869,10 +2869,10 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/spv.tl` | `spvl_rfr_start` | node/rpc_workers.tl's rfr_start (@legacy, not checked yet) |
 | `src-tl/node/spv.tl` | `spv_ctlp` | spv_ctl (node/val_rpc.tl) is 0 or the 4096-byte shared mapping spv_start made with nd_shm (its only assignment; never unmapped); halts on 0 |
 | `src-tl/node/spv.tl` | `spv_m2p` | spv_m2 is 0 or the SPV_M2-byte shared mapping spv_start made with nd_shm (its only assignment; never unmapped); halts on 0 |
-| `src-tl/node/state_disk3.tl` | `d3_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own D3_ENVB-byte d3_envb, close; returns the bytes read, at most D3_ENVB |
+| `src-tl/node/state_disk3.tl` | `d3_slurp` | raw syscalls: open(2) O_RDONLY of the path in its own 4096-byte d3_cgp (its callers end it with a NUL inside it), read(2) into the caller's cap-byte span dst at most cap bytes in all, close(2); returns the bytes read, at most cap |
+| `src-tl/node/state_disk3.tl` | `d3_punch` | raw syscall: madvise(p, n, MADV_REMOVE) of the caller's n-byte span p, which its callers take from a shared anonymous mapping (the nonce tables, node/state_disk3_hot.tl d3h_tab; page-aligned ranges of the stager's byte ring, node/state_disk3_stx.tl d3x_span): only those pages are freed, and they read back as zeros in every process that maps them |
 | `src-tl/node/state_disk3.tl` | `d3_getpid` | raw syscall: getpid |
 | `src-tl/node/state_disk3.tl` | `d3_raw` | p is a caller's buffer of n bytes: a 32-byte root or digest the node passes, a NUL-terminated path read only up to its NUL, or the write-set buffer of n bytes ovl_dump and ovl_load are given |
-| `src-tl/node/state_disk3_hot.tl` | `d3h_zero` | raw syscall: madvise(MADV_REMOVE) of the D3H_M-byte shared anonymous mapping d3h_mem names (nd_shm made it): its pages are freed, and it reads as zeros in every process that maps it |
 | `src-tl/node/state_disk3_hot.tl` | `d3h_exit` | raw syscall: exit_group(code) of the builder; no memory argument |
 | `src-tl/node/state_disk3_hot.tl` | `d3h_nice` | raw syscall: setpriority(PRIO_PROCESS, this process, 10): the builder yields the cores to the node; no memory argument |
 | `src-tl/node/state_disk3_hot.tl` | `d3h_wait` | raw syscall: wait4(pid, d3h_wst, WNOHANG when nohang, 0) on the builder this process forked, retried on EINTR; its own 16-byte status buffer |

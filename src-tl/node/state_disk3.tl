@@ -169,6 +169,28 @@ var d3_m_nord: [u8; 80] = "\nstate_disk3: a forked process read the state with n
 var d3_m_pre: [u8; 64] = "\nstate_disk3: a storage check needs slot preimages\n";
 var d3_m_rc: [u8; 32] = "state_disk3: store call ";
 var d3_m_ev: [u8; 32] = "state_disk3: evicted ";
+// The record table's default budget under a memory cgroup (d3_env_mib): the
+// limit this process runs under, from /proc/self/cgroup's "0::" line and
+// that cgroup's memory.max (cgroup v2).
+var d3_cgp: [u8; 4096];            // a path (NUL-terminated)
+var d3_cgb: [u8; 4096];            // a file read
+var d3_cgself: [u8; 24] = "/proc/self/cgroup";
+var d3_cgroot: [u8; 16] = "/sys/fs/cgroup";
+var d3_cgmax: [u8; 16] = "/memory.max";
+var d3_cgmib: u64;                 // the limit seen at open, MiB (0 none)
+// TL_D3_MEM: a "state_disk3 mem" line every that many idle passes between
+// blocks (default 64; 0 none): r3's workers' trie nodes in use (summed and
+// the largest worker's), the record table's entries, the stager's ring not
+// taken yet and given back, so a run's log shows what grows.
+var d3_memk: [u8; 16] = "TL_D3_MEM=";
+var d3_memev: u64;
+var d3_memn: u64;
+var d3_m_mem: [u8; 32] = "state_disk3 mem: r3 MiB ";
+var d3_m_mem1: [u8; 16] = " max ";
+var d3_m_mem2: [u8; 16] = " table MiB ";
+var d3_m_mem3: [u8; 16] = " ring MiB ";
+var d3_m_mem4: [u8; 16] = " freed MiB ";
+var d3_m_mem5: [u8; 16] = " budget MiB ";
 
 // --- small helpers ---------------------------------------------------------------
 
@@ -218,16 +240,27 @@ var d3_m_ev: [u8; 32] = "state_disk3: evicted ";
     return 0;
 }
 
-@trusted("raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own D3_ENVB-byte d3_envb, close; returns the bytes read, at most D3_ENVB") fn d3_env_read() -> u64 {
-    let fd = syscall6(2, bufaddr(d3_envpath), 0, 0, 0, 0, 0);
+// /proc/self/environ into d3_envb: the bytes read, at most D3_ENVB.
+fn d3_env_read() -> u64 {
+    let i = 0;
+    while i < 18 fuel 18 {
+        d3_cgp[i] = d3_envpath[i];
+        i = i + 1;
+    }
+    d3_cgp[18] = 0;
+    return d3_slurp(mpt_sl(bufaddr(d3_envb), D3_ENVB, 0, D3_ENVB), D3_ENVB);
+}
+
+@trusted("raw syscalls: open(2) O_RDONLY of the path in its own 4096-byte d3_cgp (its callers end it with a NUL inside it), read(2) into the caller's cap-byte span dst at most cap bytes in all, close(2); returns the bytes read, at most cap") @span(dst, cap) fn d3_slurp(dst: u64, cap: u64) -> u64 {
+    let fd = syscall6(2, bufaddr(d3_cgp), 0, 0, 0, 0, 0);
     if slt(fd, 0) == 1 {
         return 0;
     }
     let k = 0;
     let t = 0;
-    while t < 64 && k < D3_ENVB fuel 65 {
-        let r = syscall6(0, fd, bufaddr(d3_envb) + k, D3_ENVB - k, 0, 0, 0);
-        if r == 0 || slt(r, 0) == 1 || r > D3_ENVB - k {
+    while t < 64 && k < cap fuel 65 {
+        let r = syscall6(0, fd, dst + k, cap - k, 0, 0, 0);
+        if r == 0 || slt(r, 0) == 1 || r > cap - k {
             t = 64;
         } else {
             k = k + r;
@@ -238,9 +271,147 @@ var d3_m_ev: [u8; 32] = "state_disk3: evicted ";
     return k;
 }
 
-// TL_V3_RT_MIB from the environment, in [1, D3_MAX_MIB], else the default.
+@trusted("raw syscall: madvise(p, n, MADV_REMOVE) of the caller's n-byte span p, which its callers take from a shared anonymous mapping (the nonce tables, node/state_disk3_hot.tl d3h_tab; page-aligned ranges of the stager's byte ring, node/state_disk3_stx.tl d3x_span): only those pages are freed, and they read back as zeros in every process that maps them") @span(p, n) fn d3_punch(p: u64, n: u64) -> u64 {
+    syscall6(28, p, n, 9, 0, 0, 0);
+    return 0;
+}
+
+// TL_V3_RT_MIB from the environment, in [1, D3_MAX_MIB], else the default:
+// D3_DEF_MIB, or under a memory cgroup a sixth of its limit when that is
+// less (at least 1024): 4096 at a 24 GiB cap, so the table (its entries
+// and its indexes, shared memory charged to the cgroup) leaves room for
+// r3's workers, the other processes and the page cache. At 8192 the
+// cold-heavy load filled it toward the budget beside r3 until the memory
+// cgroup killed the node (docs/REAL_STATE.md).
 fn d3_env_mib() -> u64 {
-    return d3_env_num(bufaddr(d3_key), 13, D3_DEF_MIB, 1);
+    d3_cgmib = d3_cg_mib();
+    let dflt = D3_DEF_MIB;
+    if d3_cgmib > 0 && d3_cgmib / 6 < dflt {
+        dflt = d3_cgmib / 6;
+        if dflt < 1024 {
+            dflt = 1024;
+        }
+    }
+    return d3_env_num(bufaddr(d3_key), 13, dflt, 1);
+}
+
+// The file at d3_cgp into d3_cgb: the bytes read, at most 4095.
+fn d3_cg_read() -> u64 {
+    return d3_slurp(mpt_sl(bufaddr(d3_cgb), 4096, 0, 4095), 4095);
+}
+
+// The memory cgroup limit this process runs under, in MiB: cgroup v2's
+// "0::path" line of /proc/self/cgroup, then /sys/fs/cgroup/path/memory.max;
+// 0 when there is none ("max"), or either file cannot be read.
+fn d3_cg_mib() -> u64 {
+    let i = 0;
+    while i < 17 fuel 17 {
+        d3_cgp[i] = d3_cgself[i];
+        i = i + 1;
+    }
+    d3_cgp[17] = 0;
+    let n = d3_cg_read();
+    if n > 4095 {
+        return 0;
+    }
+    let st = 0;
+    let j = 0;
+    let nl = 1;
+    while j < n && j < 4093 fuel 4096 {
+        if nl == 1 && d3_cgb[j] == '0' && d3_cgb[j + 1] == ':' && d3_cgb[j + 2] == ':' {
+            st = j + 3;
+            break;
+        }
+        nl = 0;
+        if d3_cgb[j] == 10 {
+            nl = 1;
+        }
+        j = j + 1;
+    }
+    if st == 0 {
+        return 0;
+    }
+    let w = 0;
+    while w < 14 fuel 14 {
+        d3_cgp[w] = d3_cgroot[w];
+        w = w + 1;
+    }
+    let q = st;
+    while q < n && q < 4095 && w < 4000 fuel 4096 {
+        let c = d3_cgb[q];
+        if c == 10 {
+            break;
+        }
+        d3_cgp[w] = c;
+        w = w + 1;
+        q = q + 1;
+    }
+    let k = 0;
+    while k < 11 && w < 4080 fuel 11 {
+        d3_cgp[w] = d3_cgmax[k];
+        w = w + 1;
+        k = k + 1;
+    }
+    if w >= 4096 {
+        return 0;
+    }
+    d3_cgp[w] = 0;
+    let m = d3_cg_read();
+    let v = 0;
+    let got = 0;
+    let x = 0;
+    while x < m && x < 20 && x < 4095 fuel 20 {
+        let c2 = d3_cgb[x];
+        if c2 < '0' || c2 > '9' {
+            break;
+        }
+        v = wadd(wmul(v, 10), c2 - '0');
+        got = 1;
+        x = x + 1;
+    }
+    if got == 0 {
+        return 0;
+    }
+    return v / 1048576;
+}
+
+// Between blocks, every d3_memev passes: the "state_disk3 mem" line.
+fn d3_memline() -> u64 {
+    if d3_memev == 0 {
+        return 0;
+    }
+    d3_memn = wadd(d3_memn, 1);
+    if d3_memn < d3_memev {
+        return 0;
+    }
+    d3_memn = 0;
+    let sum = 0;
+    let mx = 0;
+    if d3s_up == 1 && d3s_inl == 0 {
+        let w = 0;
+        while w < d3s_nw && w < 16 fuel 16 {
+            let u = r3_wstat(w, 7);
+            sum = wadd(sum, u);
+            if u > mx {
+                mx = u;
+            }
+            w = w + 1;
+        }
+    }
+    d3_say(bufaddr(d3_m_mem), 32);
+    put_num(sum / 8192);
+    d3_say(bufaddr(d3_m_mem1), 16);
+    put_num(mx / 8192);
+    d3_say(bufaddr(d3_m_mem2), 16);
+    put_num(wadd(wmul(v3t_stat(0), V3T_AE), wmul(v3t_stat(1), V3T_SE)) / 1048576);
+    d3_say(bufaddr(d3_m_mem5), 16);
+    put_num(d3_mib);
+    d3_say(bufaddr(d3_m_mem3), 16);
+    put_num(d3x_stat(16) / 1048576);
+    d3_say(bufaddr(d3_m_mem4), 16);
+    put_num(d3x_stat(15) / 1048576);
+    put(10);
+    return flush();
 }
 
 // The number after key (kn bytes, its '=' included) in the environment,
@@ -302,6 +473,7 @@ fn d3_env_mib() -> u64 {
         return 0;
     }
     d3_mib = d3_env_mib();
+    d3_memev = d3_env_num(bufaddr(d3_memk), 10, 64, 0);
     // TL_V3_RT_POP=0 (tests, A/B): the table's pages fault in as touched
     if d3_env_num(bufaddr(d3_ppk), 13, 1, 0) == 0 {
         v3t_nopop = 1;
@@ -1593,10 +1765,10 @@ fn d3_idle() -> u64 {
     // may evict
     d3x_tick();
     v3t_ahead();
-    d3x_ahead();
     d3_evict_idle();
     d3hf_step();
     d3s_warm_poll();
+    d3_memline();
     return 0;
 }
 

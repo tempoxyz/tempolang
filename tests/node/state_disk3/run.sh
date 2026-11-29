@@ -202,7 +202,7 @@ kid_one() { # tag full.out mode env...
 kid_runs() {
   for KS in $(seq 1 "$SEEDS"); do
     "$W/sf" "$STEPS" "$KS" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/kf.out" || bad "kid seed $KS: full run exit $?"
-    for e in "TL_D3_R3=0" "TL_D3_R3=1 TL_D3_R3_W=0" "TL_D3_R3=1 TL_D3_R3_W=1 TL_D3_STX=1" "TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_V3_RT_MIB=1"; do
+    for e in "TL_D3_R3=0" "TL_D3_R3=1 TL_D3_R3_W=0" "TL_D3_R3=1 TL_D3_R3_W=1 TL_D3_STX=1" "TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_V3_RT_MIB=1 TL_D3X_PUNCH=1"; do
       t="kid seed $KS $e"
       # shellcheck disable=SC2086
       if kid_one "$t" "$W/kf.out" 1 $e; then
@@ -821,8 +821,12 @@ done
 # pipelined phase, the nonce
 # workload with destroys, kills and reopens: alike or at a commit. Canaries:
 # a given root off by a bit (TL_D3_R3_CANARY=10), a record's leaf count
-# off by one (TL_D3_R3_PCAN=5, exit 119 from the stager's merge) and the
-# attach's keep staged with the open block shown (TL_D3P_CANARY=1) caught.
+# off by one (TL_D3_R3_PCAN=5, exit 119 from the stager's merge), the
+# attach's keep staged with the open block shown (TL_D3P_CANARY=1) and the
+# ring's pages given back past the entries taken (TL_D3X_PCAN=1) caught.
+# The ring's taken pages given back (TL_D3X_PUNCH=1: at every pass between
+# blocks) with 4 workers, merges every block, the split mempool process and
+# a 1 MiB budget: alike, some pages given back.
 for s in $(seq 1 "$SEEDS"); do
   "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
   for R in 1 4; do
@@ -840,13 +844,14 @@ cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
 rx=0
 TL_D3_R3=1 TL_D3_R3_W=0 TL_D3_STX=1 "$W/s3" "$STEPS" 1 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
 if [ "$rx" = 0 ] && ! grep -q '^stx ' "$W/x.out"; then cmp_runs "stager: inline r3 runs none" "$W/f.out" "$W/x.out"; else bad "stager inline: exit $rx $(grep '^stx ' "$W/x.out")"; fi
-for e in "TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_D3_MERGE_K=32 TL_V2_RECHECK=1 TL_D3_R3_W=4" "TL_V3_RT_MIB=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=0 TL_V3_RT_MIB=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=1 TL_D3R_LAG=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=0 TL_V3_RT_MIB=1 TL_D3R_LAG=1"; do
+for e in "TL_D3_MERGE_K=1 TL_V2_RECHECK=1" "TL_D3_MERGE_K=32 TL_V2_RECHECK=1 TL_D3_R3_W=4" "TL_V3_RT_MIB=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=0 TL_V3_RT_MIB=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=1 TL_D3R_LAG=1" "TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_V3_PF_BLK=0 TL_V3_RT_MIB=1 TL_D3R_LAG=1" "TL_D3X_PUNCH=1 TL_D3_R3_W=4" "TL_D3X_PUNCH=1 TL_D3_MERGE_K=1 TL_V2_RECHECK=1 TL_SPLITVAL=1 TL_V3_PF_SPLIT=1 TL_V3_PF=2 TL_D3R_LAG=1 TL_V3_RT_MIB=1"; do
   for s in 1 2; do
     "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
     cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
     rx=0
     # shellcheck disable=SC2086
     env TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 $e "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+    case "$e" in *PUNCH*) [ "$(stx "$W/x.out" punched)" -gt 0 ] 2> /dev/null || rx="$rx (no ring page given back)";; esac
     if [ "$rx" = 0 ] && [ -n "$(stx "$W/x.out" taken)" ]; then cmp_runs "stager $e seed $s ($(stx "$W/x.out" taken) taken, $(stx "$W/x.out" advances) views)" "$W/f.out" "$W/x.out"
     else bad "stager $e seed $s: exit $rx $(grep -m1 'state_disk3' "$W/x.out")"; fi
   done
@@ -948,6 +953,18 @@ for s in 1 2 3; do
   if [ "$rx" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null; then caught=$((caught + 1)); fi
 done
 [ "$caught" -ge 1 ] && ok "stager: a given root off by a bit caught in $caught of 3 seeds" || bad "stager: the root canary not caught"
+# the ring's pages given back up to the head (TL_D3X_PCAN=1: entries not
+# taken yet punched too) must be caught: the stager reads zeros (95) or
+# finalizes other writes
+caught=0
+for s in 1 2; do
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
+  cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+  rx=0
+  TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_D3X_PUNCH=1 TL_D3X_PCAN=1 "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+  if [ "$rx" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null; then caught=$((caught + 1)); fi
+done
+[ "$caught" = 2 ] && ok "stager: the ring given back past the entries taken caught in 2 of 2 seeds" || bad "stager: the ring canary caught in $caught of 2 seeds"
 caught=0
 for s in 2 3 4; do
   cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"

@@ -95,9 +95,11 @@ var d3h_check: u64;                 // 1 (tests, TL_D3H_CHECK=1): every answer r
 var d3h_cmp: [u8; 32];
 var d3h_m7: [u8; 48] = "state_disk3: nonce answer differs, path ";
 
-@trusted("raw syscall: madvise(MADV_REMOVE) of the D3H_M-byte shared anonymous mapping d3h_mem names (nd_shm made it): its pages are freed, and it reads as zeros in every process that maps it") fn d3h_zero() -> u64 {
+// The tables' pages freed (state_disk3.tl d3_punch): they read as zeros in
+// every process that maps them.
+fn d3h_zero() -> u64 {
     if d3h_mem != 0 {
-        syscall6(28, d3h_mem, D3H_M, 9, 0, 0, 0);
+        d3_punch(d3h_tab(), D3H_M);
     }
     return 0;
 }
