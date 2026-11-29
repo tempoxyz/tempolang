@@ -511,6 +511,11 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
     return xs_hh[0] >> 4;
 }
 
+// budget: today's static bound over the programs that link it (7f5db682's
+// computed keccak bounds; most of it keccak256's non-JIT fallback, whose
+// bound is loose: the JIT path is 18,528 + 129 n a hash); target ~400
+// (one probe, one 8-way keccak share)
+@insns(7321558)
 @total @span(addr20, 20, slot32, 32) fn xk_intern(o: XsOwn, addr20: u64, slot32: u64, kind: u64) -> u64 {
     if kind > XS_K_ABAL {
         return 0;
@@ -680,6 +685,8 @@ const XS_FP_ACCT = 32;
 const XS_FP_FLAGS = 56;
 const XS_FP_MAX = 48;     // entries of one op's footprint (6144 bytes, imp_fp_call's out)
 
+// budget: XS_FP_MAX (48) interns at today's static bound
+@insns(351436734)
 @total @span(fp, 6144, kids, 384) @pre(n <= XS_FP_MAX) fn xk_intern_fp(o: XsOwn, fp: u64, n: u64, kids: u64) -> u64 {
     let i = 0;
     while i < n && i < XS_FP_MAX fuel 48 {
