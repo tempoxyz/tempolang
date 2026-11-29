@@ -402,6 +402,7 @@ run_node() {
   # per-transaction gossip work (bench box, disk3, 50k: 29,843 / 30,958
   # cold / warm tx/s with 0 against 32,612 / 33,949 with 16,384).
   if [ -n "$tpeers" ] && [ -z "${TL_GOSSIP_DEEP:-}" ]; then export TL_GOSSIP_DEEP=0; fi
+  [ -n "${TL_ADM_FAST:-}" ] || export TL_ADM_FAST=0
   # disk3's stager (node/state_disk3_stx.tl, TL_D3_STX=1): a forked process
   # owns datadir v2, so staging, the WAL record, the delta layer and merges
   # leave the validator thread. Bench box at 989bd41c (EPYC 9254 at 4.16 GHz,
