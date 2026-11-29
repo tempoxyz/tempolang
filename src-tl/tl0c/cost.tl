@@ -131,6 +131,10 @@ var ic_ltp: [u8; MAX_TOK];
 var ic_ltc: [u8; MAX_TOK];
 var ic_itp: u64;                 // sf_iters' symbolic bound: position + 1
 var ic_itc: u64;
+// For @insns only: an iteration bound sf_iters proves from a condition
+// shape it does not use itself (ic_cj5), so nothing else the checker or
+// the code generator decides changes; SF_NONE: none.
+var ic_itn: u64;
 // Stated forms: coefficients per entry; per function symbol the entry + 1
 // of its @insns and of its @cost (their constants in ic_bud / ic_cst).
 var ic_lpk: [u64; 32768];
@@ -367,6 +371,230 @@ var ic_nev: u64;
     if j < IC_NP {
         ic_itp = j + 1;
         ic_itc = le != 0;
+    }
+    return 0;
+}
+
+// Local s of function index f, read in a loop condition at token u: the
+// root operand token X of its one declaration "let s = X;" or
+// "let s = X op y;" (op one of - / %, y one name or number), so s <= X
+// (a "-" traps on underflow, "/" and "%" on zero). That declaration comes
+// before u in a block that is still open at u, s is no parameter of f,
+// and nothing assigns s but tokens lo..hi (lo > hi: nothing). Else
+// SF_NONE.
+@total fn ic_lin_def(f: u64, s: u64, u: u64, lo: u64, hi: u64) -> u64 {
+    if f >= MAX_FN || f >= SF_FN {
+        fail_at(1, 0);
+    }
+    if ic_lin_pidx(ic_lin_ft(f), s) < IC_NP {
+        return SF_NONE;
+    }
+    let t = sf_bs[f];
+    let e = sf_be[f];
+    if t == 0 || e >= MAX_TOK - 6 || u >= MAX_TOK {
+        return SF_NONE;
+    }
+    let at = 0;
+    while t < e fuel MAX_TOK {
+        if sf_tk(t) == TK_IDENT && sf_tv(t) == s && !sf_isp(t - 1, P_DOT) {
+            if sf_iskw(t - 1, S_LET) {
+                if at != 0 {
+                    return SF_NONE;
+                }
+                at = t;
+            } else if sf_isp(t + 1, P_EQ) && (t < lo || t > hi) {
+                return SF_NONE;
+            }
+        }
+        t = t + 1;
+    }
+    if at == 0 || at >= u || !sf_isp(at + 1, P_EQ) || sf_tk(at + 2) != TK_IDENT {
+        return SF_NONE;
+    }
+    let x = at + 2;
+    if !sf_isp(x + 1, P_SEMI) {
+        if !(sf_isp(x + 1, P_MINUS) || sf_isp(x + 1, P_SLASH) || sf_isp(x + 1, P_PCT)) || !ic_opnd(x + 2) || !sf_isp(x + 3, P_SEMI) {
+            return SF_NONE;
+        }
+    }
+    // the declaration's block is still open at u
+    let d = 0;
+    t = at;
+    while t < u fuel MAX_TOK {
+        if sf_isp(t, P_LB) {
+            d = sf_add64(d, 1);
+        } else if sf_isp(t, P_RB) {
+            if d == 0 {
+                return SF_NONE;
+            }
+            d = d - 1;
+        }
+        t = t + 1;
+    }
+    return x;
+}
+
+// The size (a parameter of function index f that keeps its value, ic_lin_fixed)
+// that name s, read at token u, is at most: s itself, or a local whose
+// declaration chain (ic_lin_def, at most 4 deep) ends at one. Its
+// position below IC_NP, else SF_NONE.
+@total fn ic_lin_loc(f: u64, s: u64, u: u64) -> u64 {
+    let d = 0;
+    while d < 4 fuel 4 {
+        let j = ic_lin_fixed(f, s);
+        if j < IC_NP {
+            return j;
+        }
+        let x = ic_lin_def(f, s, u, 1, 0);
+        if x >= MAX_TOK {
+            return SF_NONE;
+        }
+        s = sf_tv(x);
+        u = x;
+        d = d + 1;
+    }
+    return SF_NONE;
+}
+
+// sf_iters: a conjunct bounding x stepping up by T (x < T, x <= T or
+// weaker, le 1 for T + 1 iterations) whose numeric bound b is none: a
+// local T at most a size counts as that size (ic_lin_loc), as a
+// parameter does (ic_lin_iter).
+@total fn ic_lin_up(tt: u64, le: u64, b: u64) -> u64 {
+    if ic_itp != 0 || sf_tk(tt) != TK_IDENT {
+        return 0;
+    }
+    if b != SF_NONE {
+        return ic_lin_iter(tt, le);
+    }
+    let j = ic_lin_loc(sf_cur, sf_tv(tt), tt);
+    if j < IC_NP {
+        ic_itp = j + 1;
+        ic_itc = le != 0;
+    }
+    return 0;
+}
+
+// sf_iters: local x (token xt) steps down once per iteration of the loop
+// whose condition starts at token a and body is bs..be, with no numeric
+// bound: when x's one declaration "let x = V;" comes before the loop
+// and only the body assigns x, it runs at most V + 1 times, and V is at
+// most a size (ic_lin_def, ic_lin_loc).
+@total fn ic_lin_dn(xt: u64, a: u64, bs: u64, be: u64) -> u64 {
+    if ic_itp != 0 || sf_tk(xt) != TK_IDENT {
+        return 0;
+    }
+    let f = sf_cur;
+    let v = ic_lin_def(f, sf_tv(xt), a, bs, be);
+    if v >= MAX_TOK {
+        return 0;
+    }
+    let j = ic_lin_loc(f, sf_tv(v), v);
+    if j < IC_NP {
+        ic_itp = j + 1;
+        ic_itc = 1;
+    }
+    return 0;
+}
+
+// A one-token term's upper bound for ic_cj5, read without starting to
+// track anything (sf_term may track a global): a number, a local's
+// interval, else T0_U64_MAX.
+@total fn ic_thi(t: u64) -> u64 {
+    if t >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if tok_kind[t] == TK_NUM {
+        return tok_val[t];
+    }
+    if tok_kind[t] != TK_IDENT {
+        return T0_U64_MAX;
+    }
+    let s = sf_ts(t);
+    if sf_loc[s] != 0 {
+        return sf_vhi[s];
+    }
+    return T0_U64_MAX;
+}
+
+// Whether token t is one operand: a name or a number.
+@total fn ic_opnd(t: u64) -> u64 {
+    let k = sf_tk(t);
+    return k == TK_IDENT || k == TK_NUM;
+}
+
+// Whether token t is + - * / or %: a three-token term a op b, which binds
+// tighter than a comparison.
+@total fn ic_arith(t: u64) -> u64 {
+    return sf_isp(t, P_PLUS) || sf_isp(t, P_MINUS) || sf_isp(t, P_STAR) || sf_isp(t, P_SLASH) || sf_isp(t, P_PCT);
+}
+
+// The step of local x (token xt) in the body bs..be: K >= 1 when it steps
+// up (dn 0) or down (dn 1) by K once per iteration ahead of any continue
+// (cpos), else 0 (sf_inc_ok; sf_inc_at kept for sf_iters).
+fn ic_step(xt: u64, bs: u64, be: u64, cpos: u64, dn: u64) -> u64 {
+    if sf_tk(xt) != TK_IDENT || sf_loc[sf_ts(xt)] == 0 {
+        return 0;
+    }
+    let at = sf_inc_at;
+    let k = sf_inc_ok(sf_tv(xt), bs, be, dn);
+    if cpos < be && sf_inc_at >= cpos {
+        k = 0;
+    }
+    sf_inc_at = at;
+    return k;
+}
+
+// sf_iters' conjunct of five tokens from a (the condition's first token
+// cs), for @insns only: x + c < T or x + c <= T (T > x + c, T >= x + c)
+// and P - x >= C or P - x > C (C <= P - x, C < P - x) with local x
+// stepping up by K: x <= T (x <= P: a "-" traps on underflow), so at most
+// hi(T) / K + 1 iterations; x > E or x >= E (E < x, E <= x) with E a
+// three-token term and local x stepping down by K: at most hi(x) / K + 1.
+// None when that is SF_NONE (a size: ic_lin_up, ic_lin_dn). Sets ic_itn.
+fn ic_cj5(a: u64, cs: u64, bs: u64, be: u64, cpos: u64) -> u64 {
+    if a >= MAX_TOK - 6 {
+        fail_at(1, 0);
+    }
+    let xt = SF_NONE;
+    let tt = SF_NONE;
+    if sf_isp(a + 1, P_PLUS) && (sf_isp(a + 3, P_LT) || sf_isp(a + 3, P_LE)) && ic_opnd(a + 2) && ic_opnd(a + 4) {
+        xt = a;
+        tt = a + 4;
+    } else if (sf_isp(a + 1, P_GT) || sf_isp(a + 1, P_GE)) && sf_isp(a + 3, P_PLUS) && ic_opnd(a) && ic_opnd(a + 4) {
+        xt = a + 2;
+        tt = a;
+    } else if sf_isp(a + 1, P_MINUS) && (sf_isp(a + 3, P_GE) || sf_isp(a + 3, P_GT)) && ic_opnd(a) && ic_opnd(a + 4) {
+        xt = a + 2;
+        tt = a;
+    } else if (sf_isp(a + 1, P_LE) || sf_isp(a + 1, P_LT)) && sf_isp(a + 3, P_MINUS) && ic_opnd(a) && ic_opnd(a + 2) {
+        xt = a + 4;
+        tt = a + 2;
+    }
+    if xt != SF_NONE {
+        let k = ic_step(xt, bs, be, cpos, 0);
+        if k != 0 {
+            let b = sf_add64(ic_thi(tt) / k, 1);
+            ic_itn = sf_min(ic_itn, b);
+            ic_lin_up(tt, 1, b);
+            return 0;
+        }
+    }
+    xt = SF_NONE;
+    if (sf_isp(a + 1, P_GT) || sf_isp(a + 1, P_GE)) && ic_arith(a + 3) && ic_opnd(a + 2) && ic_opnd(a + 4) {
+        xt = a;
+    } else if (sf_isp(a + 3, P_LT) || sf_isp(a + 3, P_LE)) && ic_arith(a + 1) && ic_opnd(a) && ic_opnd(a + 2) {
+        xt = a + 4;
+    }
+    if xt != SF_NONE {
+        let k = ic_step(xt, bs, be, cpos, 1);
+        if k != 0 {
+            let b = sf_add64(ic_thi(xt) / k, 1);
+            ic_itn = sf_min(ic_itn, b);
+            if b == SF_NONE {
+                ic_lin_dn(xt, cs, bs, be);
+            }
+        }
     }
     return 0;
 }

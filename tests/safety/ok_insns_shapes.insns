@@ -1,0 +1,6 @@
+fn words line 13 ins 10485780 cyc 3491765 top loop line 16 10485760
+fn blocks line 25 ins 11534357 cyc 4016054 top loop line 28 11534336
+fn tail line 37 ins 24 + 8 * n cyc 10 + 3 * n
+fn back line 50 ins 37 + 11 * n cyc 14 + 4 * n
+fn all line 61 ins 1746 cyc 549 top loop line 28 715, loop line 16 650, loop line 53 168
+fn main line 65 ins inf unbounded size n of tail line 67
