@@ -1,0 +1,169 @@
+t ID 1
+t NUM 2
+t CHR 3
+t STR 4
+t FS 5
+l 1048576 const w r
+l 1048577 struct w r
+l 1048578 var w r
+l 1048579 fn w r
+l 1048580 let w r
+l 1048581 if w r
+l 1048582 else w r
+l 1048583 while w r
+l 1048584 return w r
+l 1048585 break w r
+l 1048586 continue w r
+l 1048587 @
+l 1048588 ;
+l 1048589 (
+l 1048590 ,
+l 1048591 )
+l 1048592 :
+l 1048593 =
+l 1048594 {
+l 1048595 }
+l 1048596 enum w
+l 1048597 unit w
+l 1048598 sealed w
+l 1048599 session w
+l 1048600 gen w
+l 1048601 priv w
+l 1048602 effect w
+l 1048603 grant w
+l 1048604 ->
+l 1048605 =>
+l 1048606 folded w
+l 1048607 until w
+l 1048608 fork w
+l 1048609 by w
+l 1048610 parks w
+l 1048611 drain w
+l 1048612 ends w
+l 1048613 counter w
+l 1048614 grows w
+l 1048615 protects w
+l 1048616 reads w
+l 1048617 [
+l 1048618 ]
+l 1048619 match w
+l 1048620 fuel w
+l 1048621 |
+l 1048622 !
+l 1048623 .
+l 1048624 *
+l 1048625 /
+l 1048626 %
+l 1048627 +
+l 1048628 -
+l 1048629 <<
+l 1048630 >>
+l 1048631 &
+l 1048632 ^
+l 1048633 ==
+l 1048634 !=
+l 1048635 <
+l 1048636 <=
+l 1048637 >
+l 1048638 >=
+l 1048639 &&
+l 1048640 ||
+p Program.Program o0 l0 a0
+p File.File o0 l0 a0
+p Item.ModAttr o0 l0 a0
+p Item.Fn o0 l0 a0
+p Item.Var o0 l0 a0
+p Item.Const o0 l0 a0
+p Item.Struct o0 l0 a0
+p Item.Enum o0 l0 a0
+p Item.Unit o0 l0 a0
+p Item.Sealed o0 l0 a0
+p Item.Session o0 l0 a0
+p Item.Gen o0 l0 a0
+p Priv.Priv o0 l0 a0
+p Attr.Effect o0 l0 a0
+p Attr.Grant o0 l0 a0
+p Attr.Attr o0 l0 a0
+p AttrArgs.Args o0 l0 a0
+p AArg.RetKV o0 l0 a0
+p AArg.Ret o0 l0 a0
+p AArg.KV o0 l0 a0
+p AArg.Named o0 l0 a0
+p AArg.Exp o0 l0 a0
+p Param.Param o0 l0 a0
+p Ret.Ret o0 l0 a0
+p Field.Field o0 l0 a0
+p Init.Str o0 l0 a0
+p Init.Table o0 l0 a0
+p Entry.Entry o0 l0 a0
+p Variant.Variant o0 l0 a0
+p Folded.Folded o0 l0 a0
+p VName.Name o0 l0 a0
+p VInit.Init o0 l0 a0
+p UnitDef.Until o0 l0 a0
+p UnitDef.Eq o0 l0 a0
+p UnitDef.Of o0 l0 a0
+p SealDef.Call o0 l0 a0
+p SealDef.Eq o0 l0 a0
+p SessRule.Init o0 l0 a0
+p SessRule.End o0 l0 a0
+p SessRule.Step o0 l0 a0
+p SessRule.Parks o0 l0 a0
+p SessRule.Uses o0 l0 a0
+p SessRule.Drain o0 l0 a0
+p SessRule.Flag o0 l0 a0
+p GenClause.Ends o0 l0 a0
+p GenClause.Counter o0 l0 a0
+p GenClause.Grows o0 l0 a0
+p GenClause.Protects o0 l0 a0
+p GenClause.Reads o0 l0 a0
+p Type.Array o0 l0 a0
+p Type.Named o0 l0 a0
+p Block.Block o0 l0 a0
+p Stmt.Let o0 l0 a0
+p Stmt. o0 l0 a0
+p Stmt.While o0 l0 a0
+p Stmt.Return o0 l0 a0
+p Stmt.Break o0 l0 a0
+p Stmt.Continue o0 l0 a0
+p Stmt.Match o0 l0 a0
+p Stmt.Assign o0 l0 a0
+p Stmt.Expr o0 l0 a0
+p Stmt. o0 l0 a0
+p LetType.Type o0 l0 a0
+p If.If o0 l0 a0
+p Else.ElseIf o0 l0 a0
+p Else.Else o0 l0 a0
+p Fuel.Num o0 l0 a0
+p Fuel.Name o0 l0 a0
+p Arm.Arm o0 l0 a0
+p Exp.CallN o0 l0 a0
+p Exp.Var o0 l0 a0
+p Exp.Num o0 l0 a0
+p Exp.Chr o0 l0 a0
+p Exp.Str o0 l0 a0
+p Exp.Paren o0 l0 a0
+p Exp.Not o2 l10 a0
+p Exp.Call o1 l11 a0
+p Exp.Index o1 l11 a0
+p Exp.Field o1 l11 a0
+p Exp.Mul o1 l9 a1
+p Exp.Div o1 l9 a1
+p Exp.Rem o1 l9 a1
+p Exp.Add o1 l8 a1
+p Exp.Sub o1 l8 a1
+p Exp.Shl o1 l7 a1
+p Exp.Shr o1 l7 a1
+p Exp.BitAnd o1 l6 a1
+p Exp.Xor o1 l5 a1
+p Exp.BitOr o1 l4 a1
+p Exp.Eq o1 l3 a1
+p Exp.Ne o1 l3 a1
+p Exp.Lt o1 l3 a1
+p Exp.Le o1 l3 a1
+p Exp.Gt o1 l3 a1
+p Exp.Ge o1 l3 a1
+p Exp.And o1 l2 a1
+p Exp.Or o1 l1 a1
+p Member.Name o0 l0 a0
+p Member.Num o0 l0 a0

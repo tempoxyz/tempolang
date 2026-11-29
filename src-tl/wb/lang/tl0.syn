@@ -1,0 +1,129 @@
+// tl0's syntax (docs/WORKBENCH.md): the language src-tl is written in, as
+// tl0c's lexer and parser read it (src-tl/tl0c/lex.tl, parse.tl, gen.tl).
+// wb reads this file to lex, parse (to one abstract tree), print and
+// resolve tl0; tests/wb checks it against tl0c on every file of src-tl.
+language tl0
+start Program
+
+lexical ID = [A-Za-z_] [A-Za-z0-9_]*
+lexical NUM = [0-9] [A-Za-z0-9_]*
+lexical CHR = ['] ( [\\] [^] ['] | [^] ['] )
+lexical STR = ["] ( [\\] [^] | [^"\\\n] )* ["]
+lexical FS = [\x1c]
+layout = [ \t\r\n]+
+layout = "//" [^\n]*
+reserved const struct var fn let if else while return break continue
+
+// A program: files, each ended by the file separator (scripts/build0.sh).
+Program.Program = {File FS}*
+File.File = Item*
+
+Item.ModAttr = "@" ID AttrArgs? ";"
+Item.Fn = Attr* Priv? "fn" ID "(" {Param ","}* ")" Ret? Block
+Item.Var = Attr* Priv? "var" ID ":" Type Init? ";"
+Item.Const = Attr* Priv? "const" ID "=" Exp ";"
+Item.Struct = Attr* Priv? "struct" ID "{" Field* "}"
+Item.Enum = Priv? "enum" ID "{" Variant* "}"
+Item.Unit = "unit" ID UnitDef? ";"
+Item.Sealed = "sealed" ID SealDef? ";"
+Item.Session = "session" ID "{" SessRule* "}"
+Item.Gen = "gen" ID GenClause* ";"
+
+Priv.Priv = "priv"
+Attr.Effect = "@" "effect" "(" {ID ","}+ ")"
+Attr.Grant = "@" "grant" "(" {ID ","}+ ")"
+Attr.Attr = "@" ID AttrArgs?
+AttrArgs.Args = "(" {AArg ","}* ")"
+AArg.RetKV = "return" ":" Exp
+AArg.Ret = "return"
+AArg.KV = ID "=" Exp
+AArg.Named = ID ":" Exp
+AArg.Exp = Exp
+
+Param.Param = ID ":" Type
+Ret.Ret = "->" Type
+Field.Field = ID ":" Type ","?
+Init.Str = "=" STR
+Init.Table = "=" "{" {Entry ","}* ","? "}"
+Entry.Entry = Exp "=>" STR
+
+Variant.Variant = ID Folded? VName? VInit? ","?
+Folded.Folded = "folded"
+VName.Name = STR
+VInit.Init = "=" Exp
+
+UnitDef.Until = "=" ID "until" "fork"
+UnitDef.Eq = "=" Exp
+UnitDef.Of = "@" ID
+SealDef.Call = "=" ID "(" {ID ","}* ")"
+SealDef.Eq = "=" ID
+
+SessRule.Init = "->" ID "by" ID ";"
+SessRule.End = ID "->" "by" ID ";"
+SessRule.Step = ID "->" ID "by" ID ";"
+SessRule.Parks = "parks" {ID ","}+ ";"
+SessRule.Uses = ID ":" {ID ","}+ ";"
+SessRule.Drain = "drain" ID ";"
+SessRule.Flag = ID ";"
+
+GenClause.Ends = "ends" "by" ID
+GenClause.Counter = "counter" ID
+GenClause.Grows = "grows" "by" {ID ","}+
+GenClause.Protects = "protects" {ID ","}+
+GenClause.Reads = "reads" {ID ","}+
+
+Type.Array = "[" Type ";" Exp "]"
+Type.Named = ID
+
+Block.Block = "{" Stmt* "}"
+
+Stmt.Let = "let" ID LetType? "=" Exp ";"
+Stmt = If
+Stmt.While = "while" Exp Fuel? Block
+Stmt.Return = "return" Exp? ";"
+Stmt.Break = "break" ";"
+Stmt.Continue = "continue" ";"
+Stmt.Match = "match" Exp "{" Arm* "}"
+Stmt.Assign = Exp "=" Exp ";"
+Stmt.Expr = Exp ";"
+Stmt = Block
+LetType.Type = ":" Type
+If.If = "if" Exp Block Else?
+Else.ElseIf = "else" If
+Else.Else = "else" Block
+Fuel.Num = "fuel" NUM
+Fuel.Name = "fuel" ID
+Arm.Arm = {Exp "|"}+ "=>" Block
+
+Exp.CallN = ID "(" {Exp ","}* ")"
+Exp.Var = ID
+Exp.Num = NUM
+Exp.Chr = CHR
+Exp.Str = STR
+Exp.Paren = "(" Exp ")" {bracket}
+Exp.Not = "!" Exp
+Exp.Call = Exp "(" {Exp ","}* ")"
+Exp.Index = Exp "[" Exp "]"
+Exp.Field = Exp "." Member
+Exp.Mul = Exp "*" Exp {left}
+Exp.Div = Exp "/" Exp {left}
+Exp.Rem = Exp "%" Exp {left}
+Exp.Add = Exp "+" Exp {left}
+Exp.Sub = Exp "-" Exp {left}
+Exp.Shl = Exp "<<" Exp {left}
+Exp.Shr = Exp ">>" Exp {left}
+Exp.BitAnd = Exp "&" Exp {left}
+Exp.Xor = Exp "^" Exp {left}
+Exp.BitOr = Exp "|" Exp {left}
+Exp.Eq = Exp "==" Exp {left}
+Exp.Ne = Exp "!=" Exp {left}
+Exp.Lt = Exp "<" Exp {left}
+Exp.Le = Exp "<=" Exp {left}
+Exp.Gt = Exp ">" Exp {left}
+Exp.Ge = Exp ">=" Exp {left}
+Exp.And = Exp "&&" Exp {left}
+Exp.Or = Exp "||" Exp {left}
+Member.Name = ID
+Member.Num = NUM
+
+priority Exp.Call Exp.Index Exp.Field > Exp.Not > Exp.Mul Exp.Div Exp.Rem > Exp.Add Exp.Sub > Exp.Shl Exp.Shr > Exp.BitAnd > Exp.Xor > Exp.BitOr > Exp.Eq Exp.Ne Exp.Lt Exp.Le Exp.Gt Exp.Ge > Exp.And > Exp.Or
