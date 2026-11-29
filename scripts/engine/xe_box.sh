@@ -11,7 +11,8 @@
 #   sudo -E bash scripts/engine/xe_box.sh run TAG BUNDLE [VAR=value ...]
 #                                                          one cold phase at TPS (150000) offered
 #   bash scripts/engine/xe_box.sh show TAG...              tps, block p50/p99, oom, peak memory
-# env: SD (/data/storage), DS (bloat1gf), TPS (150000), DURATION (60).
+# env: SD (/data/storage), DS (bloat1gf), TPS (150000), DURATION (60), MEM_CAP (24G:
+# the scoreboard's; a larger cap is a diagnostic row).
 # run's results: $SD/results/TAG.jsonl and TAG.load.tempolang@mem.out, the
 # psamp snapshots ($SD/results/TAG.tree.jsonl, for loadprof/breakdown.py) and
 # the node log's path in $SD/results/TAG.logname.
@@ -38,7 +39,7 @@ pack)
   out=${1:?pack OUT}; TL_SYMS=1 sh scripts/harness/pack.sh "$out" ;;
 run)
   tag=${1:?run TAG BUNDLE}; bundle=${2:?run TAG BUNDLE}; shift 2
-  export DS TL_FRONT_MEM=$bundle CPUS=0-7 MEM_CAP=24G COLD=1 DURATION=${DURATION:-60} TXGEN_PIPES=4 TXGEN_CPUS=8-23,32-47 PROFILE=0 PHASES=cold
+  export DS TL_FRONT_MEM=$bundle CPUS=0-7 MEM_CAP=${MEM_CAP:-24G} COLD=1 DURATION=${DURATION:-60} TXGEN_PIPES=4 TXGEN_CPUS=8-23,32-47 PROFILE=0 PHASES=cold
   [ -d "$SD/dd/tempolang@mem-$DS" ] || GROUP=imp-mem AXES=import sh scripts/storage/stage100.sh import tempolang@mem
   python3 scripts/engine/loadprof/psamp.py "$SD/results/$tag" 900 0.01 & sp=$!
   env "$@" TPS=${TPS:-150000} TXGEN_SEND_ARGS="--max-pending 0" GROUP=$tag sh scripts/storage/stage100.sh load tempolang@mem || echo "xe_box: load $tag failed" >&2
