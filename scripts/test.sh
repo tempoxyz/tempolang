@@ -65,8 +65,10 @@ took() { times="$times $1=$((SECONDS - tsec))s"; tsec=$SECONDS; }
 build() {
   local name=$1 f; shift
   for f in "$@"; do cat "$f"; printf '\n\034'; done > "$T/$name.src" || return 1
-  "$TL0C" build0 < "$T/$name.src" > "$T/$name" 2> "$T/$name.err" || return 1
-  chmod +x "$T/$name"
+  # Written under another name and moved into place once closed and
+  # executable, so no job can exec a program still open for writing.
+  "$TL0C" build0 < "$T/$name.src" > "$T/$name.part" 2> "$T/$name.err" || return 1
+  chmod +x "$T/$name.part" && mv -f "$T/$name.part" "$T/$name"
 }
 
 # Programs and their build lists (src-tl/), as tests/selfhost_tl0c.rs has them.
@@ -194,23 +196,35 @@ if grp core; then
 # Each driver's cases run in chunks of up to 400, BUILD_JOBS chunks at once.
 # golden_chunk DRV K CASE...: prints "cases differing first-differing...".
 golden_chunk() {
-  local drv=$1 k=$2 c n=0 nbad=0 first= code exp sin A
+  local drv=$1 k=$2 c n=0 nbad=0 first= code exp sin A try
   local S=$T/gs.$drv.$k got=$T/gs.$drv.$k.got err=$T/gs.$drv.$k.err
   shift 2
   for c in "$@"; do
     n=$((n + 1))
+    # Status 126 is bash failing to exec the driver (no case expects it):
+    # the run is repeated up to 3 times, and each failure's message kept
+    # in $T/exec126 for the summary.
+    try=0
+    while :; do
+      if [ -f "$c.args" ]; then
+        rm -rf "$S"; mkdir -p "$S"; cp "$c.in" "$S/p.tl"
+        sin=/dev/null; [ -f "$c.stdin" ] && sin=$c.stdin
+        read -r -a A < "$c.args"
+        (cd "$S" && exec "$T/$drv" "${A[@]}") < "$sin" > "$got" 2> "$err"
+        code=$?
+      else
+        { "$T/$drv" < "$c.in" > "$got"; } 2> "$err"
+        code=$?
+      fi
+      [ $code = 126 ] && [ $try -lt 3 ] || break
+      try=$((try + 1))
+      echo "$drv/${c##*/}: $(head -c 200 "$err" | tr '\n' ' ')" >> "$T/exec126"
+      sleep 1
+    done
     if [ -f "$c.args" ]; then
-      rm -rf "$S"; mkdir -p "$S"; cp "$c.in" "$S/p.tl"
-      sin=/dev/null; [ -f "$c.stdin" ] && sin=$c.stdin
-      read -r -a A < "$c.args"
-      (cd "$S" && exec "$T/$drv" "${A[@]}") < "$sin" > "$got" 2> "$err"
-      code=$?
       { echo "--stderr"; cat "$err"
         if [ -f "$S/out.bin" ]; then echo "--out.bin"; od -An -tx1 -v "$S/out.bin" | tr -d ' \n'; echo; fi
       } >> "$got"
-    else
-      { "$T/$drv" < "$c.in" > "$got"; } 2> /dev/null
-      code=$?
     fi
     exp=; IFS= read -r -n 32 exp < "$c.out" || :
     case $exp in
@@ -255,6 +269,9 @@ for drv in $gdrv; do
 done
 if [ -f "$T/refrozen" ]; then
   sh scripts/golden.sh pack "$T/golden" > /dev/null && echo "UPDATE: refroze the differing golden cases from the tl drivers"
+fi
+if [ -f "$T/exec126" ]; then
+  echo "NOTE golden: $(wc -l < "$T/exec126") driver runs did not start (status 126) and were repeated; first: $(head -n 3 "$T/exec126" | cut -c1-200 | paste -sd'|')"
 fi
 took golden
 
