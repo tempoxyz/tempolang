@@ -452,7 +452,7 @@ fn sh_rs_empty(t: u64) -> u64 {
 // (recover_sender's): any type but Tempo, or a Tempo tx whose signature is a
 // primitive secp256k1 one (no keychain), with sg_* as recover_sender's
 // sig_parse leaves them. Front workers recover these senders in their batch
-// (node/rpc_workers.tl rfr_dispatch) and admission takes them (rpc_pool.tl
+// (node/rpc_pool.tl rfr_dispatch) and admission takes them (rpc_pool.tl
 // pl_admit); a keychain, P256, WebAuthn or configurable signature's sender
 // (and its key id) stays admission's own recovery.
 fn tx_direct_secp(t: u64) -> u64 {

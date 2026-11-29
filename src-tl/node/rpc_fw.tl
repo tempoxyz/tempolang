@@ -6,7 +6,7 @@
 // the listeners and of the connections the validator hands back, and its
 // eventfd), reads every ready connection once (recvfrom MSG_DONTWAIT; the
 // socket stays blocking for the validator), stages every complete request's
-// calls straight into ring entries (node/rpc_workers.tl rfr_dispatch: hex,
+// calls straight into ring entries (node/rpc_pool.tl rfr_dispatch: hex,
 // hash, decode, the sender queued for the batched recovery), recovers all
 // queued senders in one batch (crypto/hooks.tl srq_flush, 8-lane IFMA) and
 // posts them with one store of the ring's posted word. It never waits on
@@ -19,7 +19,7 @@
 // asleep word); a 2 ms timeout covers a missed store order. A request with
 // any other method, a transaction over RFR_RAW bytes, a WebSocket upgrade
 // or a request too large for a connection's buffer goes to the validator
-// with the connection (SCM_RIGHTS, node/rpc_workers.tl rwp_sendfd) once its
+// with the connection (its fd number, fw_hand; node/rpc_workers.tl rwp_recv) once its
 // earlier answers are written, as before. With io_uring (store/uring.tl
 // ur_sk_*; TL_FW_URING=0 turns it off) a loop's reads, and its sends, go
 // in one io_uring_enter each when there are two or more (fw_rbatch,
@@ -172,7 +172,7 @@ fn fw_nofile() -> u64 {
 
 // A request body p..p+n through node/rpc.tl (rpc_ws.tl's forwarder) in a
 // front worker: ph 1 stages its eth_sendRawTransaction calls into the ring
-// from position a on, b entries at most (node/rpc_workers.tl rfr_dispatch):
+// from position a on, b entries at most (node/rpc_pool.tl rfr_dispatch):
 // how many (rfr_main 1: the validator serves the request; rfr_again 1: the
 // ring had no room; rfr_ci its calls); ph 2 answers it into rj from the
 // entries from a on (b 1: every call was staged).
@@ -396,7 +396,7 @@ var fw_k_ur: [u8; 16] = "TL_FW_URING=";
 }
 
 // The queued recoveries done; each valid one marks its entry's sender found
-// (node/rpc_workers.tl rfr_dispatch queues them).
+// (node/rpc_pool.tl rfr_dispatch queues them).
 @total fn fw_flush() -> u64 {
     let n = srq_flush();
     let i = 0;
@@ -412,7 +412,7 @@ var fw_k_ur: [u8; 16] = "TL_FW_URING=";
     return n;
 }
 
-// node/rpc_workers.tl rfr_dispatch's staged call at ring position i,
+// node/rpc_pool.tl rfr_dispatch's staged call at ring position i,
 // decoded as slot t (POOL: not one transaction): its sender, as pl_admit
 // would recover it (a 0x76 transaction's only with a primitive secp256k1
 // signature, sighash.tl tx_direct_secp), queued for the batched recovery

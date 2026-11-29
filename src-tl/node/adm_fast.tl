@@ -50,7 +50,7 @@
 // Everything above that needs no state or pool is a function of the
 // transaction's bytes and of the head env's chain id, gas limit, timestamp
 // and the fork's four gas constants, so a front worker
-// (node/rpc_workers.tl rfr_dispatch, node/rpc_fw.tl fw_sender) computes it
+// (node/rpc_pool.tl rfr_dispatch, node/rpc_fw.tl fw_sender) computes it
 // once per call into the call's ring entry (af_wpre, af_wfin): af_shape,
 // the head checks (af_hchk) against the head the mempool process published
 // (af_pub, when it learns a key's facts), the replay hash with the sender
