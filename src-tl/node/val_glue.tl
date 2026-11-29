@@ -1785,6 +1785,71 @@ var vg_n_in_slow: u64;         // node_intake calls over twice their budget
 var vg_in_max: u64;            // the longest node_intake call (us, since the last stats line)
 var vg_in_hot: u64;            // the RPC's busy level at the last node_intake
 var vg_m_in: [u8; 128] = " intake q/hi/in/dup/drop/adm/self/late/new/bout/bin/slow/max_us/rpc_max_us/known/reoffer/claim/full/low/other ";
+// Peers' copies of committed transactions (TL_GOSSIP_DUPF, default 1; 0:
+// off). Every validator gossips each transaction its RPC admits to every
+// peer, and a peer's intake queue runs seconds behind under load, so by the
+// time a copy reaches admission the validator that sent it has often led a
+// block with it: on AWS (4 validators, uncapped) 0.45-0.78M of each
+// validator's ~1.4M gossiped admissions a phase were such copies, each
+// posted to a recovery worker, decoded and validated only to be refused
+// (an expiring nonce already included). A copy whose hash the RPC's receipt
+// index holds (node/rpc_store.tl rs_tx_by_hash: a committed block's
+// transaction, the RPC's ring of blocks) is dropped as it is queued, before
+// its recovery job is posted, and before its admission; a block's own
+// transaction is refused by the pool's rules anyway, so what admission
+// takes and gossips (to tempolang, tempo and zempo peers) is unchanged.
+var vg_k_dupf: [u8; 16] = "TL_GOSSIP_DUPF=";
+var vg_dupf: u64;              // 1: drop committed copies early (read when the queue comes up)
+var vg_n_dup_put: u64;         // dropped as queued: committed
+var vg_n_dup_post: u64;        // dropped before their recovery job: committed since queued
+var vg_n_dup_adm: u64;         // dropped before admission: committed since posted
+var vg_n_dup_ref: u64;         // admitted (tried) and refused, committed: what the filter would drop
+var vg_n_dup_job: u64;         // of those, with a recovery worker's job spent on them
+var vg_us_new: u64;            // us admitting peers' transactions the pool took
+var vg_us_ref: u64;            // us admitting peers' transactions the pool refused
+var vg_us_put: u64;            // us queueing peers' batches (node_tx_in in the mempool process)
+var vg_cpu_ts: [u8; 16];
+var vg_m_dup: [u8; 64] = " dup put/post/adm/ref/job us new/ref/put cpu self/fw ";
+
+// 1 when the transaction with hash h32 is in a committed block the RPC
+// still holds (its receipt index), with the filter on.
+@span(h32, 32) fn vg_committed(h32: u64) -> u64 {
+    if vg_dupf == 0 {
+        return 0;
+    }
+    if rs_tx_by_hash(h32) != RS_NONE {
+        return 1;
+    }
+    return 0;
+}
+
+// Process pid's CPU time (ms; 0: the calling process), clock_gettime of its
+// CPU-time clock (CLOCK_PROCESS_CPUTIME_ID, or the pid's: ~pid << 3 | 2).
+@total fn vg_cpu_ms(pid: u64) -> u64 {
+    let c = 2;
+    if pid != 0 {
+        c = (((18446744073709551615 - pid) << 3) | 2) & 4294967295;
+    }
+    store64(bufaddr(vg_cpu_ts), 0);
+    store64(bufaddr(vg_cpu_ts) + 8, 0);
+    if syscall6(228, c, bufaddr(vg_cpu_ts), 0, 0, 0, 0) != 0 {
+        return 0;
+    }
+    return wadd(wmul(load64(bufaddr(vg_cpu_ts)), 1000), load64(bufaddr(vg_cpu_ts) + 8) / 1000000);
+}
+
+// The front workers' CPU time (ms) this process started (node/rpc_workers.tl rwp_pid).
+@total fn vg_fw_cpu_ms() -> u64 {
+    let t = 0;
+    let s = 0;
+    while s < RWP_MAX fuel RWP_MAX {
+        if rwp_pid[s] != 0 {
+            t = wadd(t, vg_cpu_ms(rwp_pid[s]));
+        }
+        s = s + 1;
+    }
+    return t;
+}
 
 // Appends transaction p (n bytes) to the batch going out; 1 queued.
 fn node_gossip_tx(p: u64, n: u64) -> u64 {
@@ -1896,6 +1961,7 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
     // version 2: each transaction after the sender its pool recovered
     if n >= 2 && load8(p) == VG_GB_TAG && load8(p + 1) == 2 {
         vg_n_gbin = wadd(vg_n_gbin, 1);
+        let t0 = imp_now_us();
         let q = 2;
         let a = 0;
         let it = 0;
@@ -1916,6 +1982,7 @@ fn node_gossip_tx(p: u64, n: u64) -> u64 {
         if it == 1048576 && q <= n && n - q >= 28 {
             px_exit(99);   // the old loop's fuel ran out
         }
+        vg_us_put = wadd(vg_us_put, wsub(imp_now_us(), t0));
         return a;
     }
     vg_n_gin = wadd(vg_n_gin, 1);
@@ -1944,12 +2011,18 @@ fn vg_iq_put(p: u64, n: u64, from20: u64) -> u64 {
     if vg_iq == 0 {
         vg_iq = bufaddr(vga_iqa);
         vg_seen = bufaddr(vga_seen);
+        vg_dupf = imp_env(bufaddr(vg_k_dupf), 15, 1);
     }
     keccak256(p, n, bufaddr(vg_iq_hash));
     let hk = load64(bufaddr(vg_iq_hash));
     let sl = hk % VG_SEEN;
     if mem_ld64(bufaddr(vga_seen), VG_SEEN, sl) == hk {
         vg_n_iq_dup = wadd(vg_n_iq_dup, 1);
+        return 0;
+    }
+    if vg_committed(bufaddr(vg_iq_hash)) == 1 {
+        mem_st64(bufaddr(vga_seen), VG_SEEN, sl, hk);
+        vg_n_dup_put = wadd(vg_n_dup_put, 1);
         return 0;
     }
     // one the pool holds (its RPC took it first) or a block included is
@@ -2041,7 +2114,13 @@ fn vg_iq_post() -> u64 {
         let n = load64(r);
         if n > VG_IQ_CAP { rt_fatal(99); return 0; }   // vg_iq_put queues n + VG_IQ_HDR <= VG_IQ_CAP
         let jp = VG_IQ_SELF;
-        if n <= RCW_PAY {
+        // committed since it was queued: no job, dropped at admission
+        let stale = vg_committed(mem_sl(r, VG_IQ_HDR, 16, 32));
+        if stale == 1 {
+            store64(r + 56, 2);
+            vg_n_dup_post = wadd(vg_n_dup_post, 1);
+        }
+        if stale == 0 && n <= RCW_PAY {
             let pos = rcw_post;
             let j = rcw_job(pos);
             if pos >= RCW_N && load64(j + 8) != wadd(pos - RCW_N, 1) {
@@ -2086,8 +2165,13 @@ fn vg_iq_admit(end: u64) -> u64 {
             posted = 1;
         }
         // one a block committed since it was queued is not admitted
-        if mp_was_included(mem_sl(r, VG_IQ_HDR, 16, 32)) == 1 {
+        if load64(r + 56) == 2 {
             vg_n_iq_known = wadd(vg_n_iq_known, 1);
+        } else if mp_was_included(mem_sl(r, VG_IQ_HDR, 16, 32)) == 1 {
+            vg_n_iq_known = wadd(vg_n_iq_known, 1);
+        } else if vg_committed(mem_sl(r, VG_IQ_HDR, 16, 32)) == 1 {
+            vg_n_iq_known = wadd(vg_n_iq_known, 1);
+            vg_n_dup_adm = wadd(vg_n_dup_adm, 1);
         } else {
             let use = 0;
             let claim = 0;
@@ -2119,7 +2203,22 @@ fn vg_iq_admit(end: u64) -> u64 {
             } else if use == 0 {
                 vg_n_iq_self = wadd(vg_n_iq_self, 1);
             }
-            vg_n_gnew = wadd(vg_n_gnew, vgl_vr_gossip_in_job(mem_sl(iq, VG_IQ_CAP, wadd(off, VG_IQ_HDR), n), n, use));
+            let ta = imp_now_us();
+            let took = vgl_vr_gossip_in_job(mem_sl(iq, VG_IQ_CAP, wadd(off, VG_IQ_HDR), n), n, use);
+            let tb = imp_now_us();
+            if took == 1 {
+                vg_n_gnew = wadd(vg_n_gnew, 1);
+                vg_us_new = wadd(vg_us_new, wsub(tb, ta));
+            } else {
+                vg_us_ref = wadd(vg_us_ref, wsub(tb, ta));
+                // refused: a committed block's (what the filter drops when on)
+                if rs_tx_by_hash(mem_sl(r, VG_IQ_HDR, 16, 32)) != RS_NONE {
+                    vg_n_dup_ref = wadd(vg_n_dup_ref, 1);
+                    if use != 0 || cjp != 0 {
+                        vg_n_dup_job = wadd(vg_n_dup_job, 1);
+                    }
+                }
+            }
             vr_claim20 = 0;
             vr_claim_jp = 0;
             vg_n_iq_adm = wadd(vg_n_iq_adm, 1);
@@ -2303,6 +2402,26 @@ var vg_m_pool: [u8; 64] = " rpool pend/queued/gossip/full/acct/evp/evq/cut/trim/
     na_enum(vr_hshed);
     na_eput(47);
     na_enum(vg_n_iq_shed);
+    na_eputs(bufaddr(vg_m_dup), 64);
+    na_enum(vg_n_dup_put);
+    na_eput(47);
+    na_enum(vg_n_dup_post);
+    na_eput(47);
+    na_enum(vg_n_dup_adm);
+    na_eput(47);
+    na_enum(vg_n_dup_ref);
+    na_eput(47);
+    na_enum(vg_n_dup_job);
+    na_eput(32);
+    na_enum(vg_us_new / 1000);
+    na_eput(47);
+    na_enum(vg_us_ref / 1000);
+    na_eput(47);
+    na_enum(vg_us_put / 1000);
+    na_eput(32);
+    na_enum(vg_cpu_ms(0));
+    na_eput(47);
+    na_enum(vg_fw_cpu_ms());
     vg_in_max = 0;
     vg_in_rpc_max = 0;
     vg_iq_hi = 0;
