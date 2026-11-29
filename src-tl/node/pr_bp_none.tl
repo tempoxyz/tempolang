@@ -21,7 +21,7 @@
 @total fn pb_sp_skip(view: u64) -> u64 { return 0; }
 
 // node/vt_sx.tl's streamed verify (the validator links it): none.
-fn vt_sx_busy() -> u64 { return 0; }
+@total fn vt_sx_busy() -> u64 { return 0; }
 @total fn vt_sx_want(s: u64) -> u64 { return 0; }
 @total fn vt_sx_apply(s: u64, hdr: u64) -> u64 { return 1; }
 @total fn vt_sx_check(c: u64, e: u64) -> u64 { return 0; }
