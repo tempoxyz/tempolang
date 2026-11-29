@@ -38,6 +38,15 @@
     return state_hint_find(a20, k32);
 }
 
+// The configuration commitment of the account at a20 (TIP-1111, T14+; zero
+// for none) into out32. 1 when the state answered.
+@span(a20, 20, out32, 32) fn xn_cc(a20: u64, out32: u64) -> u64 {
+    if state_config_commitment(a20, out32) != IF_OK {
+        return 0;
+    }
+    return 1;
+}
+
 // The trie key t32 = keccak256(k32) of slot key k32, for the next write
 // that makes k32's record (it would hash it again otherwise).
 @total @span(k32, 32, t32, 32) fn xn_offer(k32: u64, t32: u64) -> u64 {

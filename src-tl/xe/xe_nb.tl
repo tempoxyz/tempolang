@@ -85,6 +85,8 @@ var xe_bltv: [u64; 32];   // 1: template j is built
 
 // The block (xe_block_begin).
 var xe_blk: u64;       // 1: this block may run xe
+var xe_bwhy: u64;      // else why not (xe_why's 1-5)
+var xe_fk: u64;        // the block's Tempo fork
 var xe_t0: u64;
 var xe_bn: u64;
 var xe_now: u64;
@@ -410,23 +412,44 @@ fn xe_init() -> u64 {
 
 // imp_execute1, once its transactions' senders and hd_ftk's hashes are
 // known and the block is open (ok: 1 for the plain build branch, where
-// exec's write-back is batched). xe runs only on T12 and T13 outside zones,
-// the forks whose rules src-tl/xe/xe_kern.tl states (T14's configurable
-// accounts change the intrinsic gas and the sender checks).
+// exec's write-back is batched). xe runs on T12 to T15 outside zones. For
+// this shape T14 and T15 change one thing (node/handler.tl hd_aa's T14
+// validate_state): a sender whose account has a configuration commitment
+// (TIP-1111) cannot sign with its root key (RootKeyRetired), which xe_acc
+// leaves to the generic path (XF_SLOW). The configurable roles' gas
+// (hd_t14_roles, hd_ca_role) is 0 without a fee payer, keychain, key
+// authorization or configurable signature, which admission refuses, and
+// the call, fee and nonce steps are unchanged.
 @span(env, BE_SIZE) fn xe_block_begin(t0: u64, n: u64, env: u64, ok: u64) -> u64 {
     xe_init();                       // the node calls no xe_init of its own: TL_XE is read here on first use
     xe_act = 0;
     xe_in = 0;
     xe_wrote = 0;
     xe_blk = 0;
-    if xe_mode == 0 || ok == 0 || n == 0 || n > IMP_MAX_TX || hd_ftk_n != n || hd_ftk_t0 != t0 {
+    xe_bwhy = 1;
+    if xe_mode == 0 || ok == 0 || n == 0 || n > IMP_MAX_TX {
+        return 0;
+    }
+    xe_bwhy = 2;
+    if hd_ftk_n != n || hd_ftk_t0 != t0 {
         return 0;
     }
     let hf = load64(env + BE_HARDFORK);
     let fk = na_tempo(hf);
-    if fk < Fork.T12 || fk >= Fork.T14 || gas_zone != 0 || hf >= 4294967296 {
+    xe_bwhy = 3;
+    if fk < Fork.T12 || fk > Fork.T15 {
         return 0;
     }
+    xe_bwhy = 4;
+    if gas_zone != 0 {
+        return 0;
+    }
+    xe_bwhy = 5;
+    if hf >= 4294967296 {
+        return 0;
+    }
+    xe_bwhy = 0;
+    xe_fk = fk;
     gas_set_fork(FORK_OSAKA, fk);
     xe_t0 = t0;
     xe_bn = n;
@@ -459,6 +482,59 @@ fn xe_init() -> u64 {
 
 // ---- admission -------------------------------------------------------------
 
+// The pass reasons (xe_summary's xe_why=<code>:<count>,...), one count per
+// transaction xe passed to exec_tx:
+//   1 not the plain build branch (TL_PAR, sub-blocks, deferred roots, ...)
+//   2 no replay hashes for the block (hd_ftk_block did not run on it)
+//   3 the fork (below T12, past T15), 4 a zone, 5 the block's timestamp,
+//     base fee or hardfork past the kernel's words
+//   11-30 xe_admit's checks in their order (11 the pool slot, 12 not a 0x76
+//     transaction, 13 the chain id or a valid_after, 14 a fee payer, key
+//     authorization, authorization list or access list, 15 the signature or
+//     the fee fields' width, 16-17 not the expiring nonce key, 18 not one
+//     call, 19 the call's target or calldata length, 20 not a TIP-20, 21-22
+//     a value, 23 the calldata length, 24 transfer's selector, 25
+//     transferWithMemo's, 26 the recipient or amount word, 27-28 the fee
+//     token, 29 the gas cap, 30 no replay hash for this sender)
+//   41 the gather: the account index, the sender is the recipient, or the
+//     fee fields' width;
+//     42 a token id past XE_NTOK; 43 the accounts' facts or the fee side;
+//     44 a balance (or the gather's balance list is full); 45 a stored fee
+//     token preference (user_tokens); 46 seen[h] nonzero; 47 the ring or an
+//     evicted entry; 48 the ring pointer
+//   50 + the kernel's status for the transaction it stopped at (51 a
+//     revert, 52-57 invalid: price, gas, time, fee, replay, the ring full;
+//     58 XE_SLOW, the kernel's generic case)
+const XE_NWHY = 64;
+var xe_why: [u64; 64];
+var xe_awhy: u64;      // xe_admit's last refusal
+var xe_gwhy: u64;      // the gather's
+var xe_kst: u64;       // the kernel's status for the transaction it stopped at
+
+@total fn xe_no(c: u64) -> u64 {
+    xe_awhy = c;
+    return 0;
+}
+
+@total fn xe_gno(c: u64) -> u64 {
+    xe_gwhy = c;
+    return 0;
+}
+
+// Reason c's count.
+@total @pre(c < XE_NWHY) fn xe_why_at(c: u64) -> u64 {
+    return xe_why[c];
+}
+
+// One transaction passed for reason c.
+@total fn xe_pass1(c: u64) -> u64 {
+    xe_npass = wadd(xe_npass, 1);
+    if c < XE_NWHY {
+        xe_why[c] = wadd(xe_why[c], 1);
+    }
+    return 0;
+}
+
 // Transaction k of the block (pool slot t) has the kernel's shape, from its
 // fields and sender alone: a 0x76 transaction of this chain on the expiring
 // nonce key, no valid_after, no fee payer, key authorization,
@@ -472,32 +548,32 @@ fn xe_init() -> u64 {
 // this sender. Everything that depends on state is the gather's.
 fn xe_admit(k: u64, t: u64) -> u64 {
     if t >= POOL || k >= IMP_MAX_TX || k >= HD_FTK_MAX {
-        return 0;
+        return xe_no(11);
     }
     if pool_k(t) != K_TX || pool_o(t) != 0x76 {
-        return 0;
+        return xe_no(12);
     }
     let s = pool_v(t);
     if pool_v(fld(s, 0)) != xe_chain || pool_v(fld(s, 9)) != 0 {
-        return 0;
+        return xe_no(13);
     }
     if pool_p(fld(s, T_FEE_PAYER)) != 0 || pool_p(fld(s, T_KEYAUTH)) != 0 || pool_l(fld(s, T_AUTHS)) != 0 || pool_l(fld(s, 5)) != 0 {
-        return 0;
+        return xe_no(14);
     }
     if pool_l(fld(s, T_SIG)) != 65 || pool_l(fld(s, 1)) > 8 || pool_l(fld(s, 2)) > 8 {
-        return 0;
+        return xe_no(15);
     }
     let nk = fld(s, 6);
     if pool_l(nk) != 32 {
-        return 0;
+        return xe_no(16);
     }
     let nkb = pool_span(nk, 32);
     if (load64(nkb) & load64(nkb + 8) & load64(nkb + 16) & load64(nkb + 24)) != XE_U64 {
-        return 0;
+        return xe_no(17);
     }
     let cs = fld(s, 4);
     if pool_l(cs) != 1 {
-        return 0;
+        return xe_no(18);
     }
     let c = fld(cs, 0);
     let to = fld(c, 0);
@@ -505,51 +581,51 @@ fn xe_admit(k: u64, t: u64) -> u64 {
     let df = fld(c, 2);
     let dl = pool_l(df);
     if pool_p(to) == 0 || pool_l(to) != 20 || (dl != 68 && dl != 100) {
-        return 0;
+        return xe_no(19);
     }
     if hd_is_tip20(pool_span(to, 20)) == 0 {
-        return 0;
+        return xe_no(20);
     }
     let vl = pool_l(vf);
     if vl > 32 {
-        return 0;
+        return xe_no(21);
     }
     if vl != 0 {
         if hd_iszero(pool_span(vf, vl), vl) == 0 {
-            return 0;
+            return xe_no(22);
         }
     }
     if dl < 68 || dl > 100 {
-        return 0;
+        return xe_no(23);
     }
     let d = mem_sl(pool_span(df, dl), dl, 0, 68);
     if dl == 68 {
         if load8(d) != 0xa9 || load8(d + 1) != 0x05 || load8(d + 2) != 0x9c || load8(d + 3) != 0xbb {
-            return 0;
+            return xe_no(24);
         }
     } else if load8(d) != 0x95 || load8(d + 1) != 0x77 || load8(d + 2) != 0x7d || load8(d + 3) != 0x59 {
-        return 0;                    // transferWithMemo
+        return xe_no(25);                    // transferWithMemo
     }
     // the recipient word's top 12 bytes, the amount's top 16
     if load64(d + 4) != 0 || (load64(d + 12) & 0xffffffff) != 0 || load64(d + 36) != 0 || load64(d + 44) != 0 {
-        return 0;
+        return xe_no(26);
     }
     let ft = fld(s, T_FEE_TOKEN);
     if pool_p(ft) != 0 {
         if pool_l(ft) != 20 {
-            return 0;
+            return xe_no(27);
         }
         if hd_is_tip20(pool_span(ft, 20)) == 0 {
-            return 0;
+            return xe_no(28);
         }
     }
     let cap = gp(GP_TX_GAS_CAP);
     if cap != 0 && pool_v(fld(s, 3)) > cap {
-        return 0;
+        return xe_no(29);
     }
     let r = hd_ftk_rec(k);
     if load64(r + 120) != hd_ftk_ser || hd_eqs(mem_sl(r, HD_FTK_REC, 96, 20), imp_sender_at(k), 20) == 0 {
-        return 0;
+        return xe_no(30);
     }
     return 1;
 }
@@ -662,6 +738,17 @@ fn xe_detect(k: u64) -> u64 {
         if load8(v + 31) != 0 {
             fl = fl | XF_POLICY;
         }
+        // from T14 an account with a configuration commitment has its root
+        // key retired (node/handler.tl hd_aa: RootKeyRetired for a sender
+        // signing with it, tempo.tl tp_root_key_retired): the generic path's
+        if xe_fk >= Fork.T14 {
+            if xn_cc(r + 12, v) == 0 {
+                return 0;
+            }
+            if xe_w32z(v) == 0 {
+                fl = fl | XF_SLOW;
+            }
+        }
     }
     store8(xe_flg(i), fl);
     store64(r + XA_RUN, xe_run);
@@ -773,7 +860,7 @@ fn xe_detect(k: u64) -> u64 {
 @pre(i < XE_RUNMAX) fn xe_g1(k: u64, i: u64) -> u64 {
     let t = wadd(xe_t0, k);
     if t >= POOL || k >= IMP_MAX_TX || k >= HD_FTK_MAX {
-        return 0;
+        return xe_gno(41);
     }
     let s = pool_v(t);
     let cs = fld(s, 4);
@@ -781,7 +868,7 @@ fn xe_detect(k: u64) -> u64 {
     let df = fld(c, 2);
     let dl = pool_l(df);
     if (dl != 68 && dl != 100) || dl < 68 || dl > 100 {
-        return 0;
+        return xe_gno(41);
     }
     let dfull = pool_span(df, dl);
     let d = mem_sl(dfull, dl, 0, 68);
@@ -790,7 +877,7 @@ fn xe_detect(k: u64) -> u64 {
     let si = xi_get(snd);
     let ti = xi_get(d + 16);
     if si >= XI_MAX || ti >= XI_MAX || si == ti {
-        return 0;
+        return xe_gno(41);
     }
     let tok = xi_tokid(tok20);
     let ftk = tok;
@@ -798,40 +885,40 @@ fn xe_detect(k: u64) -> u64 {
     let named = pool_p(ft);
     if named != 0 {
         if pool_l(ft) != 20 {
-            return 0;
+            return xe_gno(42);
         }
         ftk = xi_tokid(pool_span(ft, 20));
     }
     if tok >= XE_NTOK || ftk >= XE_NTOK {
-        return 0;
+        return xe_gno(42);
     }
     xe_tcfg(tok);
     xe_tcfg(ftk);
     if xe_acc(si) == 0 || xe_acc(ti) == 0 || xe_fee(ftk) == 0 {
-        return 0;
+        return xe_gno(43);
     }
     if xe_bal(ftk, si) == 0 || xe_bal(tok, si) == 0 || xe_bal(tok, ti) == 0 {
-        return 0;
+        return xe_gno(44);
     }
     let sv = mem_sl(xe_sbm(), XE_SB, XB_V, 32);
     if named == 0 {
         let sr = xi_rec(si);
         if load64(sr + XA_URUN) != xe_run {
             if xn_rd(xi_fixa(XFA_FM) + 12, sr + XA_UKEY, load64(sr + XA_HU), sv) == 0 {
-                return 0;
+                return xe_gno(45);
             }
             store64(sr + XA_UNZ, 1 - xe_w32z(sv));
             store64(sr + XA_URUN, xe_run);
         }
         if load64(sr + XA_UNZ) != 0 {
-            return 0;                // a stored fee token preference
+            return xe_gno(45);                // a stored fee token preference
         }
     }
     let hr = hd_ftk_rec(k);
     let x = xe_ts(i);
     hd_copy(x + XNB_SEEN, mem_sl(hr, HD_FTK_REC, 64, 32), 32);
     if xn_rd(xi_fixa(XFA_NM) + 12, x + XNB_SEEN, 0, sv) == 0 || xe_w32z(sv) == 0 {
-        return 0;
+        return xe_gno(46);
     }
     // the record (src-tl/xe/xe_kern.tl xe_tx's comment)
     let r = xe_rec(i);
@@ -841,7 +928,7 @@ fn xe_detect(k: u64) -> u64 {
     let pl = pool_l(pf);
     let ml = pool_l(mf);
     if pl > 8 || ml > 8 {
-        return 0;
+        return xe_gno(41);
     }
     let prio = 0;
     if pl > 0 {
@@ -1028,6 +1115,7 @@ fn xe_gather(k: u64, m: u64) -> u64 {
     let kp = mem_sl(s, XE_SB, XB_K, 32);
     let v = mem_sl(s, XE_SB, XB_V, 32);
     hd_u64_32(kp, HD_RING_PTR);
+    xe_gwhy = 48;
     if xn_rd(xe_fixa_nm(), kp, xe_hptr, v) == 0 || hd_iszero(v, 24) == 0 {
         return 0;
     }
@@ -1036,6 +1124,7 @@ fn xe_gather(k: u64, m: u64) -> u64 {
     if p >= XE_RN {
         return 0;
     }
+    xe_gwhy = 47;                    // xe_gnonce's (xe_g1 sets its own)
     xe_ptr0 = p;
     store64(xe_misc() + XM_PTR, p);
     let i = 0;
@@ -1075,6 +1164,7 @@ fn xe_kernel(m: u64) -> u64 {
         let rc = xe_resc(i);
         wo = xe_tx(mm, r, rc, w, wo);
         if (load64(rc) & 255) != XE_OK {
+            xe_kst = load64(rc) & 255;
             break;
         }
         e = i + 1;
@@ -1400,6 +1490,9 @@ fn xe_leave() -> u64 {
 // dropped (xe_leave), and the caller runs exec_tx.
 @span(env, BE_SIZE) fn xe_run_tx(k: u64, t: u64, env: u64) -> u64 {
     if xe_blk == 0 {
+        if xe_mode != 0 {
+            xe_pass1(xe_bwhy);
+        }
         return XE_PASS;
     }
     if xe_mode == 2 {
@@ -1418,35 +1511,39 @@ fn xe_leave() -> u64 {
         if k == xe_k0 + xe_nt && xe_nt == xe_ne && xe_ne < xe_nm {
             stop = 1;
         }
+        let kst = xe_kst;
         xe_flush();
         if stop == 1 {
-            xe_npass = wadd(xe_npass, 1);
+            xe_pass1(50 + (kst & 7) + (kst & 8));
             xe_leave();
             return XE_PASS;
         }
     }
     let m = xe_detect(k);
     if m == 0 {
-        xe_npass = wadd(xe_npass, 1);
+        xe_pass1(xe_awhy);
         xe_leave();
         return XE_PASS;
     }
     if xe_in == 0 {
         if tp_bat_flush() != IF_OK {
-            xe_npass = wadd(xe_npass, 1);
+            xe_pass1(1);
             return XE_PASS;
         }
         xe_in = 1;
     }
     let e = xe_go(k, m);
     if e == 0 {
-        // the kernel refused the run's first transaction (a ring that
-        // stays full refuses every one after it): the next runs start
-        // with one transaction and double while they run whole
+        // the gather or the kernel refused the run's first transaction (a
+        // ring that stays full refuses every one after it): the next runs
+        // start with one transaction and double while they run whole, so a
+        // refusal costs a run of one, not a gather of the rest of the block
         if xe_nm > 0 {
-            xe_gcap = 1;
+            xe_pass1(50 + (xe_kst & 7) + (xe_kst & 8));
+        } else {
+            xe_pass1(xe_gwhy);
         }
-        xe_npass = wadd(xe_npass, 1);
+        xe_gcap = 1;
         xe_leave();
         return XE_PASS;
     }
@@ -1512,6 +1609,23 @@ fn xe_summary() -> u64 {
     put(' '); put('x'); put('e'); put('_'); put('m'); put('e'); put('m'); put('o'); put('='); put_num(xe_nmemo);
     put(' '); put('x'); put('e'); put('_'); put('e'); put('v'); put('='); put_num(xe_nev);
     put(' '); put('x'); put('e'); put('_'); put('w'); put('r'); put('a'); put('p'); put('='); put_num(xe_nwrap);
+    put(' '); put('x'); put('e'); put('_'); put('w'); put('h'); put('y'); put('=');
+    let wc = 0;
+    let wi = 0;
+    while wi < XE_NWHY fuel XE_NWHY {
+        let wv = xe_why_at(wi);
+        if wv != 0 {
+            if wc > 0 {
+                put(',');
+            }
+            put_num(wi); put(':'); put_num(wv);
+            wc = wadd(wc, 1);
+        }
+        wi = wi + 1;
+    }
+    if wc == 0 {
+        put('-');
+    }
     put(' '); put('x'); put('e'); put('_'); put('g'); put('_'); put('n'); put('s'); put('='); put_num(xe_per(xe_ug, 1000, n));
     put(' '); put('x'); put('e'); put('_'); put('k'); put('_'); put('n'); put('s'); put('='); put_num(xe_per(xe_uk, 1000, n));
     put(' '); put('x'); put('e'); put('_'); put('w'); put('_'); put('n'); put('s'); put('='); put_num(xe_per(xe_uw, 1000, n));

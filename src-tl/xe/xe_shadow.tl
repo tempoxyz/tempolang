@@ -58,7 +58,7 @@ fn xe_sh_fail(k: u64, c: u64, got: u64, want: u64) -> u64 {
 fn xe_sh_pre(k: u64) -> u64 {
     xe_sh_k = 0;
     if xe_admit(k, wadd(xe_t0, k)) == 0 {
-        xe_npass = wadd(xe_npass, 1);
+        xe_pass1(xe_awhy);
         return XE_PASS;
     }
     // what node/import.tl takes for a transaction of xe's run (xe_owns)
@@ -67,11 +67,15 @@ fn xe_sh_pre(k: u64) -> u64 {
         xe_sh_fail(k, 13, mt, 20);
     }
     if tp_bat_flush() != IF_OK {
-        xe_npass = wadd(xe_npass, 1);
+        xe_pass1(1);
         return XE_PASS;
     }
     if xe_go(k, 1) != 1 {
-        xe_npass = wadd(xe_npass, 1);
+        if xe_nm > 0 {
+            xe_pass1(50 + (xe_kst & 7) + (xe_kst & 8));
+        } else {
+            xe_pass1(xe_gwhy);
+        }
         return XE_PASS;
     }
     xe_take(0);

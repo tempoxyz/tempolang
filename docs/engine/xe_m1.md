@@ -27,8 +27,12 @@ workers, the batched write-back) asks `xe_run_tx(k)` before `exec_tx`:
    the intrinsic gas and floor), with a clean recipient word and an amount
    below 2^128, the fee token named as a TIP-20 or left to the call's, a
    gas limit within the fork's cap, and hd_ftk's replay hash for this
-   sender. Only T12 and T13 outside zones (T14's configurable accounts
-   change the intrinsic gas and the sender checks).
+   sender. T12 to T15 outside zones: from T14 the only change for this
+   shape is that an account with a configuration commitment (TIP-1111) has
+   its root key retired (RootKeyRetired for its sender), which the gather
+   reads (xn_cc) and leaves to the generic path; the configurable roles'
+   intrinsic gas is 0 without a fee payer, keychain, key authorization or
+   configurable signature, which admission refuses.
 2. `xe_gather` reads from the node state every value the run needs into
    the kernel's arenas (one mapping, the kernel's layout): the ring pointer;
    per token once a run its config (initialized, paused, the registry

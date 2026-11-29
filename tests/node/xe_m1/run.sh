@@ -26,6 +26,9 @@
 #         (TL_NB_RING_LIVE): the ring is full there, so the transactions
 #         that reach it are invalid on both paths (skip > 0, xe_pass > 0)
 #         until the block time passes its expiry
+#   t15   memx's input on a genesis with T14 and T15 at time 0 (val_full's
+#         genesis, t14Time and t15Time set to 0: the scoreboard devnet's
+#         forks), so xe runs T15's rules (xe_pass=0)
 #   evm   mix's input on a ring of 4,000 such slots (its pointer 2,000
 #         before the wrap: the mix's 3,500 or so expiring transactions,
 #         generic and xe's, wrap it)
@@ -56,29 +59,35 @@ B=$W/bin-$SRC; mkdir -p "$B"
 fail=0
 f() { echo "xe_m1: $*"; fail=1; }
 kv() { echo "$2" | tr ' ' '\n' | sed -n "s/^$1=//p" | head -1; }
-for inp in ${ONLY:-txg exp mix memo memx evt evf evm}; do
-  txg=0; zmix=; ring=0; live=0; bms=500
+gzip -dc tests/node/val_full/genesis.json.gz | jq '.config.t14Time = 0 | .config.t15Time = 0' > "$W/genesis-t15.json"
+for inp in ${ONLY:-txg exp mix memo memx t15 evt evf evm}; do
+  txg=0; zmix=; ring=0; live=0; bms=500; gen=tests/node/val_full/genesis.json.gz
   case $inp in
     txg) mix="0 0 0 0 1"; txg=1 ;;
     exp) mix="0 0 0 0 1" ;;
     mix) mix="1 1 1 1 4 1" ;;
     memo) mix="0 0 0 0 1"; txg=1; zmix="0 1 0 0" ;;
     memx) mix="0 0 0 0 1"; txg=1; zmix="45 55 0 0" ;;
+    t15) mix="0 0 0 0 1"; txg=1; zmix="45 55 0 0"; gen=$W/genesis-t15.json ;;
     evt) mix="0 0 0 0 1"; txg=1; ring=7000; bms=2000 ;;
     evf) mix="0 0 0 0 1"; txg=1; ring=7000; live=1001; bms=2000 ;;
     evm) mix="1 1 1 1 4 1"; ring=4000; bms=2000 ;;
     *) f "unknown input $inp"; continue ;;
   esac
   export TL_NB_RING=$ring TL_NB_RING_LIVE=$live
-  out=$(W=$W ACCOUNTS=${ACCOUNTS:-2000} PER=4 FEED=1500 VALID=25 BMS=$bms MIX="$mix" TXG=$txg ZMIX="$zmix" XE=1 CHECK=1 TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { f "$inp: bench failed: $(echo "$out" | tail -3)"; continue; }
+  out=$(W=$W ACCOUNTS=${ACCOUNTS:-2000} PER=4 FEED=1500 VALID=25 BMS=$bms GENESIS=$gen MIX="$mix" TXG=$txg ZMIX="$zmix" XE=1 CHECK=1 TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { f "$inp: bench failed: $(echo "$out" | tail -3)"; continue; }
   echo "$out" | grep '^RESULT check' | sed "s/^/xe_m1: $inp: /"
-  echo "$out" | grep -q '^RESULT check all_ok=1' || f "$inp: the validator did not import the xe chain"
+  # t15: the HD_FT=0 validator refuses block 1 of the builder's T14/T15
+  # chain (E_STATE_ROOT, with TL_XE unset too: the builder and the validator
+  # disagree on a chain with T14 and T15 from genesis), so there the chains
+  # and the shadow are the check
+  [ $inp = t15 ] || echo "$out" | grep -q '^RESULT check all_ok=1' || f "$inp: the validator did not import the xe chain"
   nb=$B/nb-xe; in=$(echo "$out" | sed -n 's/^bench: input //p' | tail -1)
   [ -s "$in" ] || { f "$inp: no input"; continue; }
   r=$(TL_XE=1 "$nb" $bms 1500 0 0 0 0 0 1 0 < "$in" 2> /dev/null | grep '^RESULT') || { f "$inp: TL_XE=1 builder failed"; continue; }
   [ "$(kv all_built "$r")" = 1 ] && [ "$(kv left "$r")" = 0 ] || f "$inp: not every block built: $r"
   xt=$(kv xe_tx "$r"); xp=$(kv xe_pass "$r"); xm=$(kv xe_memo "$r"); xv=$(kv xe_ev "$r"); xw=$(kv xe_wrap "$r"); sk=$(kv skip "$r")
-  echo "xe_m1: $inp: xe_tx=$xt xe_pass=$xp xe_runs=$(kv xe_runs "$r") xe_memo=$xm xe_ev=$xv xe_wrap=$xw skip=$sk"
+  echo "xe_m1: $inp: xe_tx=$xt xe_pass=$xp xe_runs=$(kv xe_runs "$r") xe_memo=$xm xe_ev=$xv xe_wrap=$xw skip=$sk xe_why=$(kv xe_why "$r")"
   [ -n "$xt" ] && [ "$xt" -gt 0 ] || f "$inp: xe ran no transaction"
   case $inp in
     mix|evm) [ -n "$xp" ] && [ "$xp" -gt 0 ] || f "$inp: no handoff (xe_pass=$xp)" ;;
@@ -87,7 +96,7 @@ for inp in ${ONLY:-txg exp mix memo memx evt evf evm}; do
   esac
   case $inp in
     memo) [ "$xm" = "$xt" ] || f "$inp: xe ran $xm of $xt as transferWithMemo" ;;
-    memx) [ -n "$xm" ] && [ "$xm" -gt 0 ] && [ "$xm" -lt "$xt" ] || f "$inp: xe_memo=$xm of $xt" ;;
+    memx|t15) [ -n "$xm" ] && [ "$xm" -gt 0 ] && [ "$xm" -lt "$xt" ] || f "$inp: xe_memo=$xm of $xt" ;;
     *) [ "$xm" = 0 ] || f "$inp: xe_memo=$xm" ;;
   esac
   case $inp in
