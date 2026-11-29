@@ -194,6 +194,14 @@ var xmt_words: [u8; 160] = "xe_mem test blocks=| txs=| got=| parent_bad=| attach
             xe_batch(m, recs, XMT_RN, refs, n, b, c, res, w, 8);
             b = b + XE_BATCH;
         }
+        // in the first steady-state block, a call 48 KiB deeper than the
+        // loop went before, as a worker's first futex sleep would be: 0
+        // faults, since xm_open and xm_attach wrote 64 KiB of stack
+        if blk == warm {
+            if xo_stack(1536) != 0 {
+                xmt_fail(13, 0);
+            }
+        }
         xm_fault_end();
         blk = blk + 1;
     }

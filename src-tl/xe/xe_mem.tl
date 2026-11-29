@@ -23,7 +23,10 @@
 //          mapping's page tables at fork: a child's first touch of every
 //          page (4 KiB, or 2 MiB on hugetlb) is a minor fault, prefaulted
 //          parent or not. Attaching prefaults the child's own page tables
-//          over the regions it uses (no page is allocated: they exist).
+//          over the regions it uses (no page is allocated: they exist),
+//          and writes 64 KiB of stack below the caller (xo_stack): the
+//          child's stack pages are copy-on-write, so its first deeper call
+//          in a block would fault otherwise.
 //   meter  xm_fault_begin() / xm_fault_end() around each block: this
 //          process's page faults in it (getrusage ru_minflt + ru_majflt).
 //          After xm_fault_warm(w)'s first w blocks every block must take 0:
@@ -159,6 +162,8 @@ fn xm_node(id: u64, node: u64) -> u64 {
 // the largest alignment planned (at least 2 MiB) and its base rounded up
 // to it: plain mmap returns 4 KiB-aligned addresses, and THP backs only
 // 2 MiB-aligned ranges. Regions with a node are bound before the prefault.
+// The opener's stack is written 64 KiB below the caller (xo_stack), as
+// xm_attach does for a forked process.
 // 0, or 1 (opened already, or nothing planned).
 fn xm_open(opt: u64) -> u64 {
     if xm_base != 0 || xm_total == 0 {
@@ -201,7 +206,7 @@ fn xm_open(opt: u64) -> u64 {
     if (opt & XM_LOCK) != 0 {
         xm_lock = xo_mlock(all, n);
     }
-    return 0;
+    return xo_stack(XO_STKF);
 }
 
 // In a process forked after xm_open: prefault this process's page tables
@@ -216,14 +221,14 @@ fn xm_attach(mask: u64) -> u64 {
         }
         id = id + 1;
     }
-    return 0;
+    return xo_stack(XO_STKF);
 }
 
 fn xm_attach_all() -> u64 {
     let n = xm_size;
     let a = xm_all(n);
     xo_populate(a, n);
-    return 0;
+    return xo_stack(XO_STKF);
 }
 
 // ---- the fault meter ----

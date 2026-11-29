@@ -151,6 +151,21 @@ var xo_ru: [u8; 144];
     return wadd(load64(bufaddr(xo_ru) + 64), load64(bufaddr(xo_ru) + 72));
 }
 
+// Frames xo_stack goes down: 2048 of 32 bytes, 64 KiB of stack.
+const XO_STKF = 2048;
+
+// Write the stack d frames below the caller's, once (as xe_ring.tl's
+// xq_stack). After fork(2) every private page is copy-on-write and the
+// stack below the parent's deepest call is not mapped at all, so a child's
+// first store to each stack page is a minor fault: the first time its hot
+// loop goes deeper than before it would take one there. xm_attach calls it.
+@rec(XO_STKF) fn xo_stack(d: u64) -> u64 {
+    if d == 0 {
+        return 0;
+    }
+    return wadd(xo_stack(d - 1), 0);
+}
+
 // A fork wrapper as tl0c knows one (its body returns the fork's result), so
 // until-fork units read past a call of it are 118.
 @trusted("raw syscall: fork; 0 in the child, the child's pid in the parent, a negative errno (above 2^64 - 4096) when it fails") fn xo_fork() -> u64 {
