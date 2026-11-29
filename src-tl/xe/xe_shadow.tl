@@ -137,14 +137,14 @@ fn xe_sh_post(k: u64, s: u64) -> u64 {
     }
     let x = xe_ts(0);
     let nm = xe_fixa_nm();
-    hd_u64_32(w, load64(x + XS_VB));
-    if xe_sh_eq(nm, x + XS_SEEN, w) == 0 {
+    hd_u64_32(w, load64(x + XNB_VB));
+    if xe_sh_eq(nm, x + XNB_SEEN, w) == 0 {
         xe_sh_fail(k, 9, 0, 0);
     }
-    if xe_sh_eq(nm, x + XS_RING, r + 80) == 0 {
+    if xe_sh_eq(nm, x + XNB_RING, r + 80) == 0 {
         xe_sh_fail(k, 10, 0, 0);
     }
-    if load64(x + XS_FL) == 1 && xe_sh_eq(nm, x + XS_OSEEN, mem_sl(xe_sbm(), XE_SB, XB_Z, 32)) == 0 {
+    if load64(x + XNB_FL) == 1 && xe_sh_eq(nm, x + XNB_OSEEN, mem_sl(xe_sbm(), XE_SB, XB_Z, 32)) == 0 {
         xe_sh_fail(k, 11, 0, 0);
     }
     let p = xe_ptr0 + 1;

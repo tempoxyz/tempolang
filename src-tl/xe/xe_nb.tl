@@ -33,16 +33,16 @@ const XE_RT = 584;               // a receipt tail: 8 + 3 + 256 + 3 + 2 * 157
 const XE_SB = 512;
 
 // A transaction's scratch (XE_TS bytes).
-const XS_SEEN = 0;     // seen[h]'s slot key (hd_ftk's record)
-const XS_STRIE = 32;   // its trie key
-const XS_RING = 64;    // ring[pos]'s slot key
-const XS_RTRIE = 96;   // its trie key (when ring[pos] was empty)
-const XS_OLD = 128;    // ring[pos]'s value when gathered (the hash it evicts)
-const XS_PRE = 160;    // u(1): with XS_OLD the preimage of seen[old]'s key
-const XS_OSEEN = 192;  // seen[old]'s slot key
-const XS_FL = 224;     // 1: old is nonzero
-const XS_VB = 232;     // valid_before
-const XS_POS = 240;    // ring position
+const XNB_SEEN = 0;     // seen[h]'s slot key (hd_ftk's record)
+const XNB_STRIE = 32;   // its trie key
+const XNB_RING = 64;    // ring[pos]'s slot key
+const XNB_RTRIE = 96;   // its trie key (when ring[pos] was empty)
+const XNB_OLD = 128;    // ring[pos]'s value when gathered (the hash it evicts)
+const XNB_PRE = 160;    // u(1): with XNB_OLD the preimage of seen[old]'s key
+const XNB_OSEEN = 192;  // seen[old]'s slot key
+const XNB_FL = 224;     // 1: old is nonzero
+const XNB_VB = 232;     // valid_before
+const XNB_POS = 240;    // ring position
 
 // Scratch (XE_SB bytes).
 const XB_V = 0;        // a value
@@ -715,8 +715,8 @@ fn xe_detect(k: u64) -> u64 {
     }
     let hr = hd_ftk_rec(k);
     let x = xe_ts(i);
-    hd_copy(x + XS_SEEN, mem_sl(hr, HD_FTK_REC, 64, 32), 32);
-    if xn_rd(xi_fixa(XFA_NM) + 12, x + XS_SEEN, 0, sv) == 0 || xe_w32z(sv) == 0 {
+    hd_copy(x + XNB_SEEN, mem_sl(hr, HD_FTK_REC, 64, 32), 32);
+    if xn_rd(xi_fixa(XFA_NM) + 12, x + XNB_SEEN, 0, sv) == 0 || xe_w32z(sv) == 0 {
         return 0;
     }
     // the record (src-tl/xe/xe_kern.tl xe_tx's comment)
@@ -757,8 +757,8 @@ fn xe_detect(k: u64) -> u64 {
     hd_copy(r + 80, mem_sl(hr, HD_FTK_REC, 0, 32), 32);
     store64(r + 112, XE_SLOW);
     store64(r + 120, 0);
-    store64(x + XS_FL, 0);
-    store64(x + XS_VB, vb);
+    store64(x + XNB_FL, 0);
+    store64(x + XNB_VB, vb);
     return 1;
 }
 
@@ -807,10 +807,10 @@ fn xe_gnonce(m: u64) -> u64 {
         if p >= XE_RN {
             p = wsub(p, XE_RN);
         }
-        store64(x1 + XS_POS, p);
-        hd_u64_32(x1 + XS_OLD, p);
-        hd_u64_32(x1 + XS_PRE, HD_RING);
-        xe_kput(j, x1 + XS_OLD, 64, x1 + XS_RING);
+        store64(x1 + XNB_POS, p);
+        hd_u64_32(x1 + XNB_OLD, p);
+        hd_u64_32(x1 + XNB_PRE, HD_RING);
+        xe_kput(j, x1 + XNB_OLD, 64, x1 + XNB_RING);
         j = j + 1;
         i = i + 1;
     }
@@ -820,17 +820,17 @@ fn xe_gnonce(m: u64) -> u64 {
     let i2 = 0;
     while i2 < m fuel XE_RUNMAX {
         let x2 = xe_ts(i2);
-        let p2 = load64(x2 + XS_POS);
+        let p2 = load64(x2 + XNB_POS);
         if p2 >= XE_RN {
             return i2;
         }
-        if xn_rd(nm, x2 + XS_RING, 0, x2 + XS_OLD) == 0 {
+        if xn_rd(nm, x2 + XNB_RING, 0, x2 + XNB_OLD) == 0 {
             return i2;
         }
-        hd_copy(xe_ring(p2), x2 + XS_OLD, 32);
-        hd_u64_32(x2 + XS_PRE, HD_SEEN);
-        if xe_w32z(x2 + XS_OLD) == 0 {
-            store64(x2 + XS_FL, 1);
+        hd_copy(xe_ring(p2), x2 + XNB_OLD, 32);
+        hd_u64_32(x2 + XNB_PRE, HD_SEEN);
+        if xe_w32z(x2 + XNB_OLD) == 0 {
+            store64(x2 + XNB_FL, 1);
         }
         i2 = i2 + 1;
     }
@@ -843,11 +843,11 @@ fn xe_gnonce(m: u64) -> u64 {
             j3 = 0;
         }
         let x3 = xe_ts(i3);
-        xe_kput(j3, x3 + XS_SEEN, 32, x3 + XS_STRIE);
-        if load64(x3 + XS_FL) == 0 {
-            xe_kput(j3 + 1, x3 + XS_RING, 32, x3 + XS_RTRIE);
+        xe_kput(j3, x3 + XNB_SEEN, 32, x3 + XNB_STRIE);
+        if load64(x3 + XNB_FL) == 0 {
+            xe_kput(j3 + 1, x3 + XNB_RING, 32, x3 + XNB_RTRIE);
         } else {
-            xe_kput(j3 + 1, x3 + XS_OLD, 64, x3 + XS_OSEEN);
+            xe_kput(j3 + 1, x3 + XNB_OLD, 64, x3 + XNB_OSEEN);
         }
         j3 = j3 + 2;
         i3 = i3 + 1;
@@ -860,12 +860,12 @@ fn xe_gnonce(m: u64) -> u64 {
     let i4 = 0;
     while i4 < m fuel XE_RUNMAX {
         let x4 = xe_ts(i4);
-        if load64(x4 + XS_FL) == 1 {
-            if xn_rd(nm, x4 + XS_OSEEN, 0, v) == 0 || hd_iszero(v, 24) == 0 {
+        if load64(x4 + XNB_FL) == 1 {
+            if xn_rd(nm, x4 + XNB_OSEEN, 0, v) == 0 || hd_iszero(v, 24) == 0 {
                 return i4;
             }
             let ex = bswap(load64(v + 24));
-            let p4 = load64(x4 + XS_POS);
+            let p4 = load64(x4 + XNB_POS);
             if ex != 0 && p4 < XE_RN {
                 xe_seen_put(mm, xe_ring(p4), p4, ex);
             }
@@ -948,7 +948,7 @@ fn xe_kernel(m: u64) -> u64 {
     }
     i = 0;
     while i < m fuel XE_RUNMAX {
-        let p = load64(xe_ts(i) + XS_POS);
+        let p = load64(xe_ts(i) + XNB_POS);
         if p < XE_RN {
             let c = xe_seen_find(mm, xe_ring(p));
             if c != 0 && c <= XE_SCAP {
@@ -1102,8 +1102,8 @@ fn xe_wb(n: u64) -> u64 {
     let i1 = 0;
     while i1 < n fuel XE_RUNMAX {
         let x1 = xe_ts(i1);
-        if load64(x1 + XS_FL) == 1 {
-            if xn_wr(nm, x1 + XS_OSEEN, 0, z) == 0 {
+        if load64(x1 + XNB_FL) == 1 {
+            if xn_wr(nm, x1 + XNB_OSEEN, 0, z) == 0 {
                 rt_fatal(99); return 0;
             }
         }
@@ -1112,15 +1112,15 @@ fn xe_wb(n: u64) -> u64 {
     let i2 = 0;
     while i2 < n fuel XE_RUNMAX {
         let x2 = xe_ts(i2);
-        hd_u64_32(v, load64(x2 + XS_VB));
-        xn_offer(x2 + XS_SEEN, x2 + XS_STRIE);
-        if xn_wr(nm, x2 + XS_SEEN, 0, v) == 0 {
+        hd_u64_32(v, load64(x2 + XNB_VB));
+        xn_offer(x2 + XNB_SEEN, x2 + XNB_STRIE);
+        if xn_wr(nm, x2 + XNB_SEEN, 0, v) == 0 {
             rt_fatal(99); return 0;
         }
-        if load64(x2 + XS_FL) == 0 {
-            xn_offer(x2 + XS_RING, x2 + XS_RTRIE);
+        if load64(x2 + XNB_FL) == 0 {
+            xn_offer(x2 + XNB_RING, x2 + XNB_RTRIE);
         }
-        if xn_wr(nm, x2 + XS_RING, 0, xe_rec(i2) + 80) == 0 {
+        if xn_wr(nm, x2 + XNB_RING, 0, xe_rec(i2) + 80) == 0 {
             rt_fatal(99); return 0;
         }
         i2 = i2 + 1;
