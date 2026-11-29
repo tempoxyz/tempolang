@@ -748,6 +748,60 @@ held at 2,500 MHz was rejected), two runs per arm alternating:
   decides the mix.
 - Rust still stalls (block p99 7.6-8.8 s); disk3's p99 stays near 530 ms.
 
+### m4-metal-large at 1de3d997, disk3 M2e (2026-11-28)
+
+Milestone M2e on main 1de3d997. Since M2d:
+- the single-node RPC hold at 58,000 pending (ef19a84a);
+- selection off the serial thread (b5fdf35a);
+- seen-once (7c88bbb1);
+- pool compaction (6d7f64ea);
+- front-worker io_uring (3c781b48);
+- two compiler seeds.
+
+Bundle 0.1.0-tempolang+1de3d997a89e against Rust 1.19.0. 10 GiB ran on bench
+box 33 and 75 GiB on bench box 34, in parallel. Both are EPYC 9254 with
+direct NVMe, the `performance` governor and loopback conntrack off. Clock
+gate: one busy core 4,150 / 4,149 MHz, cores 0-7 4,065 / 4,071 MHz. Rust and
+disk3 alternate in every round; startup ran after every load.
+
+At 50k offered (TXGEN_CPUS=8-15, one pipeline), N=3:
+
+| Metric | Rust tempo | **disk3 1de3d997** | disk3 M2d 6a77e583 |
+|---|---|---|---|
+| Load, cold: tx/s | 23,977 [23,867-24,102] | **34,931 [34,775-34,938]** (1.46x Rust) | 32,802 |
+| Load, warm: tx/s | 23,628 [23,611-23,790] | **35,113 [35,065-35,170]** (1.49x Rust) | 33,831 |
+| Offered (RPC answered) cold / warm | 24,508 / 24,134 | 37,424 / 37,919 | 35,694 / 35,692 |
+| Send failed per phase, cold / warm | 0 / 0 | 131,077 / 175,293 (2.9% / 3.8%) | 9,667 / 9,413 |
+| Block p50 / p99, cold | 291 / 465 ms | 282 / 430 ms | 286 / 428 ms |
+| Block p50 / p99, warm | 292 / 437 ms | 283 / 434 ms | 278 / 430 ms |
+| Device read per tx, cold / warm | 423 / 124 B | 8 / 108 B | 8 / 118 B |
+| Node CPU per tx (budget.py) | 326 us | **131 us** (1.64x over 80) | 141 us |
+| Load memory peak (cgroup, incl. page cache) | 19.5 GB | 25.8 GB (at MEM_CAP) | 25.8 GB |
+| Import / startup to ready | 772 s / 0.50 s | 77 s / 5.4 s | 80 s / 5.61 s |
+
+- **disk3 is 1.46x Rust cold and 1.49x warm**, +6.5% cold and +3.8% warm
+  over M2d, with every run above Rust's best.
+- CPU per transaction falls 7%, from 141 to 131 us.
+- The RPC hold at 58,000 refuses 3-4% of sends at 50k offered: the node
+  answers ~37.5k calls/s and includes ~35k.
+
+High-offered row at 10 GiB (TPS=150000 TXGEN_PIPES=4 TXGEN_CPUS=8-23
+LOAD_ACCOUNTS=1250 TXGEN_SEND_ARGS='--max-pending 0', node on CPUS=0-7,
+N=2 alternating):
+
+| Metric | Rust tempo | **disk3 1de3d997** | disk3 M2d |
+|---|---|---|---|
+| Included cold / warm: tx/s | 18,665 / 18,676 | **34,588 / 36,296** (1.85x / 1.94x Rust) | 30,076 / 32,264 |
+| Offered (RPC answered) cold / warm | 25,581 / 23,907 | 36,008 / 37,664 | 110,480 / 106,495 |
+| Send failed cold / warm (median) | 509,379 / 366,957 | 0 / 0 | 7.1M / 6.6M |
+| Block p50 / p99, cold | 294 / 680 ms | 307 / 430 ms | 342 / 557 ms |
+| Node CPU per tx (budget.py) | 455 us | 141 us | 218 us |
+
+- **Under the flood disk3 now includes as much as at 50k** (34.6-36.3k),
+  +15% cold over M2d. Its RPC holds sends rather than refusing them, so the
+  node answers only what it can include (~36k calls/s, against ~110k at
+  M2d), and CPU per transaction drops from 218 to 141 us.
+
 ### NVMe 4 KiB random reads on the bench box (2026-11-26)
 
 fio 3.36 on bench box 9's data disk (Samsung PM9A3 MZQL23T8HCLS,
@@ -1178,6 +1232,15 @@ node CPU 144 us/tx (1.80x over the 80 us budget); import 640 s; datadir
 MEM_CAP (25.8 GB, page cache included) without an OOM kill. disk3 now holds
 its 10 GiB rate at 75 GiB (32,802 cold at 10 GiB, 33,302 at 75 GiB); Rust
 loses 2%.
+
+**disk3 at 1de3d997, M2e (2026-11-28)**, bench box 34 (EPYC 9254, direct
+NVMe, performance governor, clock gate passed), N=3: cold **34,391
+[34,389-34,697]**, warm **34,703 [34,266-34,728]** tx/s (+3.3% over M2d's
+33,302); block p50/p99 cold 281 / 517 ms; device read per tx 35 / 518 B;
+node CPU 136 us/tx; import 625 s; datadir 48.3 GB; startup 6.0 s (RSS 8.9
+GB). **1.46x Rust cold at 75 GiB** (23,566 on bench box 18). The load cgroup
+peak sits at MEM_CAP without an OOM kill. disk3 holds its 10 GiB rate at
+75 GiB (34,931 to 34,391, -1.5%).
 
 - **From 10 to 75 GiB Rust loses 2% (26,300 to 25,807 cold) and disk2
   29% (4,460 to 3,178)**, so the gap widens from 5.9x to 8.1x on this box
