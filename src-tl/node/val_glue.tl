@@ -1423,7 +1423,13 @@ fn node_start(gen: u64) -> u64 {
         if tag == 'C' {
             chain = get_dec();
         } else if tag == 'V' {
-            imp_v_gas();   // V g only: other V lines leave the forks as built
+            // V <fork ordinal> <timestamp | n> and V g <gas>: the genesis
+            // chainspec's schedule (node/genesis.sh), which the builder and
+            // every other driver apply too; the chain id's built-in
+            // schedule (1337: T13 at genesis) holds only without V lines
+            if imp_v_line() != 0 {
+                px_exit(41);
+            }
         } else if tag == 'M' {
             vg_mempool_open();
         } else if tag == 'W' {

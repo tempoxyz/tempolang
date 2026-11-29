@@ -345,8 +345,11 @@ fn imp_init(chain: u64) -> u64 {
 // V <ordinal> <timestamp | n>: one chainspec fork line (node/genesis.sh,
 // scripts/node-devnet/follow.sh); n is not scheduled. V g <gas>: the
 // chainspec's general gas limit override (genesis config.generalGasLimit).
-// The drivers call this with the input at the line's first argument.
-@total fn imp_v_line() -> u64 {
+// The drivers call this with the input at the line's first argument. A
+// driver takes the whole line here: imp_v_gas alone (only imp_v_line holds
+// its grant, error 90 elsewhere) would drop the fork lines and keep the
+// chain id's built-in schedule, as the validator did on a T15 genesis.
+@grant(vline) @total fn imp_v_line() -> u64 {
     if imp_v_gas() == 1 {
         return 0;
     }
@@ -6870,8 +6873,8 @@ var imp_gh_moderato: [u8; 64] = "ba49153e6f3996a340f3fe3d69e7c0826b717ae672cb115
     return (gl - shared) / 2;
 }
 
-// V g <gas> (imp_v_line, and drivers that read no fork lines): 1 if read
-@total fn imp_v_gas() -> u64 {
+// V g <gas> (imp_v_line's first step): 1 if read
+@effect(vline) @total fn imp_v_gas() -> u64 {
     skip_sp();
     let p = ip;
     if in_len <= IN_CAP && p < in_len && inb[p] == 'g' {

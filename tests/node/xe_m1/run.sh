@@ -83,11 +83,7 @@ for inp in ${XE_M1_INPUTS:-txg exp mix memo memx t15 noacct evt evf evm}; do
   export TL_NB_RING=$ring TL_NB_RING_LIVE=$live TL_NB_NOACCT=$noacct
   out=$(W=$W ACCOUNTS=${ACCOUNTS:-2000} PER=4 FEED=1500 VALID=25 BMS=$bms GENESIS=$gen MIX="$mix" TXG=$txg ZMIX="$zmix" XE=1 CHECK=1 TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || { f "$inp: bench failed: $(echo "$out" | tail -3)"; continue; }
   echo "$out" | grep '^RESULT check' | sed "s/^/xe_m1: $inp: /"
-  # t15: the HD_FT=0 validator refuses block 1 of the builder's T14/T15
-  # chain (E_STATE_ROOT, with TL_XE unset too: the builder and the validator
-  # disagree on a chain with T14 and T15 from genesis), so there the chains
-  # and the shadow are the check
-  [ $inp = t15 ] || echo "$out" | grep -q '^RESULT check all_ok=1' || f "$inp: the validator did not import the xe chain"
+  echo "$out" | grep -q '^RESULT check all_ok=1' || f "$inp: the validator did not import the xe chain"
   nb=$B/nb-xe; in=$(echo "$out" | sed -n 's/^bench: input //p' | tail -1)
   [ -s "$in" ] || { f "$inp: no input"; continue; }
   r=$(TL_XE=1 "$nb" $bms 1500 0 0 0 0 0 1 0 < "$in" 2> /dev/null | grep '^RESULT') || { f "$inp: TL_XE=1 builder failed"; continue; }
