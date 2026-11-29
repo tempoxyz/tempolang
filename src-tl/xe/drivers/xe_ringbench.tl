@@ -5,7 +5,7 @@
 // store per batch, a fence before reading the sleep flag, futex sleeps with
 // a backstop) and takes medians. Lines read xe_sys bench=q... lang=tl.
 //
-//   xe_sysbench qring  A_CPU B_CPU ESZ B RECORDS PINGPONG POLLS FENCE CAP NT RUN
+//   xe_sysbench qring  A_CPU B_CPU ESZ B RECORDS PINGPONG POLLS FENCE CAP NT RUN [PROF]
 //   xe_sysbench qarena A_CPU B_CPU RECORDS LMIN LMAX B POLLS SIZE NT RUN
 //   xe_sysbench qbar   P ROUNDS KIND POLLS CPU0 CPU1 ...
 //   xe_sysbench qwake  A_CPU B_CPU ROUNDS MODE
@@ -27,7 +27,10 @@
 // each batch is written and read as at most two contiguous pieces
 // (xq_wseg / xq_wbase, xq_rseg / xq_rbase; xq_putn for NT) with word loops
 // over the piece, no call per entry; RUN 0 goes through xq_slot / xq_at
-// (xq_put) per entry.
+// (xq_put) per entry. PROF 1: TSC
+// reads around each side's steps split the time, as ns per entry: the
+// producer's wait for room (p_wait) and its writes (p_wr), the consumer's
+// wait (c_wait) and its reads (c_rd), and peek the consumer's mean run.
 // qarena: raw-transaction-shaped bytes: per record LMIN..LMAX bytes into a
 // SIZE-byte arena (xq_await, xq_aput, write) and a 16-byte (offset, length)
 // entry in a ring, published every B records; the consumer reads the bytes
@@ -72,6 +75,21 @@ var xv_k_run: [u8; 8] = " run=";
 var xv_stg: [u8; 4096];
 var xv_big: [u8; 1048576];        // a staging piece for NT runs
 var xv_bad: u64;
+var xv_prof: u64;                 // qring PROF, and its TSC sums
+var xv_pw: u64;
+var xv_pq: u64;
+var xv_k_pw: [u8; 8] = " p_wr=";
+var xv_k_pq: [u8; 16] = " p_wait=";
+var xv_k_cr: [u8; 8] = " c_rd=";
+var xv_k_cq: [u8; 16] = " c_wait=";
+var xv_k_pk: [u8; 8] = " peek=";
+
+@total fn xv_tsc() -> u64 {
+    if xv_prof == 0 {
+        return 0;
+    }
+    return xo_tsc();
+}
 
 // ---- entry contents ----
 
@@ -368,13 +386,17 @@ session XqBatch {
     let it = 0;
     while s < n && it < XV_FUEL fuel XV_FUEL {
         it = it + 1;
+        let a0 = xv_tsc();
         if xq_wait_room(p, b, polls) < b {
+            xv_pq = wadd(xv_pq, wsub(xv_tsc(), a0));
             continue;
         }
         let f = xq_reserve(p, b);
         if f == 0 {
             continue;
         }
+        let a1 = xv_tsc();
+        xv_pq = wadd(xv_pq, wsub(a1, a0));
         let k = xq_free_n(f);
         let kk = k;
         if run == 1 {
@@ -390,6 +412,7 @@ session XqBatch {
             }
             i = i + 1;
         }
+        xv_pw = wadd(xv_pw, wsub(xv_tsc(), a1));
         xq_pub(p, f, k);
         s = wadd(s, k);
         if pp == 1 {
@@ -439,15 +462,23 @@ fn xv_echo(qb: u64, polls: u64) -> u64 {
     let bad = 0;
     let sum = 0;
     let it = 0;
+    let cr = 0;
+    let cq = 0;
+    let cn = 0;
     while s < n && it < XV_FUEL fuel XV_FUEL {
         it = it + 1;
+        let a0 = xv_tsc();
         if xq_wait(c, polls) == 0 {
+            cq = wadd(cq, wsub(xv_tsc(), a0));
             continue;
         }
         let f = xq_peek(c, 4096);
         if f == 0 {
             continue;
         }
+        let a1 = xv_tsc();
+        cq = wadd(cq, wsub(a1, a0));
+        cn = wadd(cn, 1);
         let k = xq_full_n(f);
         let kk = k;
         if run == 1 {
@@ -466,16 +497,30 @@ fn xv_echo(qb: u64, polls: u64) -> u64 {
             }
             i = i + 1;
         }
+        cr = wadd(cr, wsub(xv_tsc(), a1));
         xq_rel(c, f, k);
         s = wadd(s, k);
         if pp == 1 && b != 0 && s % b == 0 {
             xv_echo(qb, polls);
         }
     }
+    store64(res + 32, cr);
+    store64(res + 40, cq);
+    store64(res + 48, cn);
     store64(res, wadd(bad, xv_bad));
     store64(res + 8, sum);
     store64(res + 16, 1);
     return 0;
+}
+
+// TSC ticks over n entries as hundredths of a ns per entry, with ns
+// nanoseconds measured over dt ticks.
+@total fn xv_tns(ticks: u64, n: u64, ns: u64, dt: u64) -> u64 {
+    let per = xb_per(ticks, n);
+    if dt == 0 || ns > 1099511627776 || per > 1048576 {
+        return 0;
+    }
+    return per * ns / dt;
 }
 
 fn xv_qring() -> u64 {
@@ -490,6 +535,7 @@ fn xv_qring() -> u64 {
     let cap = xb_num(10, 4096);
     let nt = xb_num(11, 0);
     let run = xb_num(12, 0);
+    xv_prof = xb_num(13, 0);
     if acpu >= 1024 || bcpu >= 1024 || b < 1 || b > 4096 || b > cap || n > XB_MAXQ || esz > 4096 {
         return xb_halt();
     }
@@ -521,10 +567,12 @@ fn xv_qring() -> u64 {
     }
     xo_pin(acpu);
     xv_spin_until(res, 4096, 24, 1);
+    let c0 = xv_tsc();
     let t0 = xo_now();
     xv_prod(q, qb, n, b, esz, pp, polls, nt, run);
     xv_spin_until(res, 4096, 16, 1);
     let t1 = xo_now();
+    let c1 = xv_tsc();
     xo_reap(pid);
     let ns = wsub(t1, t0);
     let nb = n / b;
@@ -541,6 +589,17 @@ fn xv_qring() -> u64 {
     xb_kv(xv_k_nt, 8, nt);
     xb_kv(xv_k_run, 8, run);
     xb_ps(xb_s_lang, 16);
+    if xv_prof == 1 && n > 0 && c1 > c0 {
+        let dt = wsub(c1, c0);
+        xb_kfx(xv_k_pq, 16, xv_tns(xv_pq, n, ns, dt));
+        xb_kfx(xv_k_pw, 8, xv_tns(xv_pw, n, ns, dt));
+        xb_kfx(xv_k_cq, 16, xv_tns(load64(res + 40), n, ns, dt));
+        xb_kfx(xv_k_cr, 8, xv_tns(load64(res + 32), n, ns, dt));
+        let cn = load64(res + 48);
+        if cn > 0 {
+            xb_kv(xv_k_pk, 8, n / cn);
+        }
+    }
     if nb > 0 && n > 0 {
         xb_kfx(xb_k_ns, 8, xb_per(ns, nb));
         xb_kfx(xb_k_nrec, 16, xb_per(ns, n));

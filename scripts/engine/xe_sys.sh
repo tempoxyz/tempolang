@@ -50,6 +50,7 @@
 #   QNTS [0 1]  (1: XQ_O_NT, non-temporal payload stores, for qring and qarena)
 #   QRUNS [0 1]  (1: whole pieces through xq_wbase / xq_rbase; 0: xq_slot / xq_at per entry)
 #   FENCES [1]  (0: XQ_O_NOFENCE)  QCAP [4096]  QRECORDS [4194304] (ping-pong runs use QRECORDS/64)
+#   QPROF [0]   (1: qring splits each side's time: p_wait, p_wr, c_wait, c_rd ns per entry, peek; tl only)
 #   QLENS ["100:600 1000:3840"] arena record lengths  QARECORDS [1048576]  QASIZE [4194304]  QAB [64]
 #   QPS [2 4 6 8]  QKINDS [0 1] (flat central)  QBARPOLLS ["1000000000 2000"] (spin; futex after 2000 polls)  QROUNDS [200000]
 #   QWAKES [0 1] (futex spin)  QWROUNDS [2000]
@@ -148,7 +149,7 @@ for b in ${BENCHES:-probe bal ring bar fault qring qarena qbar qwake qloop qaloo
         for pair in ${QPAIRS:-$RING_PAIRS}; do for pp in ${QPPS:-0 1}; do for es in ${ESZS:-4 64 256}; do for bb in ${QBS:-1 16 64 256}; do for po in ${QPOLLS:-1000000}; do for fe in ${FENCES:-1}; do for nt in ${QNTS:-0 1}; do for ru in ${QRUNS:-0 1}; do
             recs=${QRECORDS:-4194304}
             [ "$pp" = 1 ] && recs=$((recs / 64))
-            echo "nopin qring ${pair%%:*} ${pair##*:} $es $bb $recs $pp $po $fe ${QCAP:-4096} $nt $ru" >> "$C"
+            echo "nopin qring ${pair%%:*} ${pair##*:} $es $bb $recs $pp $po $fe ${QCAP:-4096} $nt $ru ${QPROF:-0}" >> "$C"
         done; done; done; done; done; done; done; done ;;
     qarena)
         for pair in ${QPAIRS:-$RING_PAIRS}; do for ln in ${QLENS:-100:600 1000:3840}; do for nt in ${QNTS:-0 1}; do for ru in ${QRUNS:-0 1}; do
@@ -212,7 +213,7 @@ awk '
     key = ""; split("", v)
     for (i = 2; i <= NF; i++) {
       split($i, kv, "=")
-      if (kv[1] == "ns" || kv[1] == "ns_rec" || kv[1] == "mrec_s" || kv[1] == "cpu_ns" || kv[1] == "sleeps_k" || kv[1] == "huge_mb" || kv[1] == "err" || kv[1] == "oneway_ns" || kv[1] == "gbs" || kv[1] == "min_ns" || kv[1] == "touts") v[kv[1]] = kv[2]
+      if (kv[1] == "ns" || kv[1] == "ns_rec" || kv[1] == "mrec_s" || kv[1] == "cpu_ns" || kv[1] == "sleeps_k" || kv[1] == "huge_mb" || kv[1] == "err" || kv[1] == "oneway_ns" || kv[1] == "gbs" || kv[1] == "min_ns" || kv[1] == "touts" || kv[1] == "p_wait" || kv[1] == "p_wr" || kv[1] == "c_wait" || kv[1] == "c_rd" || kv[1] == "peek") v[kv[1]] = kv[2]
       else key = key (key == "" ? "" : " ") $i
     }
     if (!(key in n)) { order[++nk] = key; n[key] = 0 }
@@ -232,8 +233,8 @@ awk '
       key = order[o]; c = n[key]
       line = "xe_sys " key " N=" c
       x = med(key, "ns", c); if (x != "") line = line " ns_med=" x " range=" lo "-" hi
-      split("ns_rec mrec_s cpu_ns sleeps_k huge_mb oneway_ns gbs min_ns touts", fs, " ")
-      for (q = 1; q <= 9; q++) { x = med(key, fs[q], c); if (x != "") line = line " " fs[q] "_med=" x }
+      split("ns_rec mrec_s cpu_ns sleeps_k huge_mb oneway_ns gbs min_ns touts p_wait p_wr c_wait c_rd peek", fs, " ")
+      for (q = 1; q <= 14; q++) { x = med(key, fs[q], c); if (x != "") line = line " " fs[q] "_med=" x }
       x = med(key, "err", c); if (x != "") line = line " err_max=" hi
       print line
     }

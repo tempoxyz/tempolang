@@ -607,8 +607,8 @@ session XqBatch {
 }
 
 // Reserve up to want free entries of p's ring: their count n (0: full).
-// Budget: 145 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~40: the cached tail, the shared tail line only when the cache says short.
-@insns(145) @total fn xq_reserve(p: XqP, want: u64) -> RgFree {
+// Budget: 104 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~40: the cached tail, the shared tail line only when the cache says short.
+@insns(104) @total fn xq_reserve(p: XqP, want: u64) -> RgFree {
     let q = xq_qof(p, XQ_K_RING);
     return xq_free(q, want);
 }
@@ -618,8 +618,8 @@ session XqBatch {
 }
 
 // Entry i (< n) of the reservation f, k bytes of it (k <= the ring's esz).
-// Budget: 111 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~15: one masked entry address.
-@insns(111) @total @span(return, k) fn xq_slot(p: XqP, f: RgFree, i: u64, k: u64) -> u64 {
+// Budget: 79 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~15: one masked entry address.
+@insns(79) @total @span(return, k) fn xq_slot(p: XqP, f: RgFree, i: u64, k: u64) -> u64 {
     let q = xq_qof(p, XQ_K_RING);
     if i >= f {
         xq_die();
@@ -716,16 +716,16 @@ session XqBatch {
 // i (i = 0, then i = that length while i < n), xq_wbase its address for
 // bytes = entries * esz, so a producer writes a piece with plain loads and
 // stores at base + k * esz: no call and no check per entry.
-// Budget: 77 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~20: where the piece ends (the run or the ring).
-@insns(77) @total fn xq_wseg(p: XqP, f: RgFree, i: u64) -> u64 {
+// Budget: 55 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~20: where the piece ends (the run or the ring).
+@insns(55) @total fn xq_wseg(p: XqP, f: RgFree, i: u64) -> u64 {
     let q = xq_qof(p, XQ_K_RING);
     return xq_seg(q, xq_ph[q], f + 0, i);
 }
 
 // The address of entries [i, i + bytes / esz) of the reservation f; bytes
 // at most xq_wseg(p, f, i) * esz.
-// Budget: 171 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~30: the piece's address, checked once for the whole piece.
-@insns(171) @total @span(return, bytes) fn xq_wbase(p: XqP, f: RgFree, i: u64, bytes: u64) -> u64 {
+// Budget: 133 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~30: the piece's address, checked once for the whole piece.
+@insns(133) @total @span(return, bytes) fn xq_wbase(p: XqP, f: RgFree, i: u64, bytes: u64) -> u64 {
     let q = xq_qof(p, XQ_K_RING);
     let seg = xq_seg(q, xq_ph[q], f + 0, i);
     if seg > XQ_CAPMAX || bytes > (seg << xq_esh[q]) {
@@ -827,8 +827,8 @@ session XqBatch {
 }
 
 // Peek up to max published entries of c's ring: their count n (0: empty).
-// Budget: 162 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~40: the cached head, the shared head line only when the cache says empty.
-@insns(162) @total fn xq_peek(c: XqC, max: u64) -> RgFull {
+// Budget: 122 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~40: the cached head, the shared head line only when the cache says empty.
+@insns(122) @total fn xq_peek(c: XqC, max: u64) -> RgFull {
     let q = xq_qof(c, XQ_K_RING);
     let a = xq_have(q);
     if a > max {
@@ -846,8 +846,8 @@ session XqBatch {
 }
 
 // Entry i (< n) of the run f, k bytes of it (k <= the ring's esz).
-// Budget: 111 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~15: one masked entry address.
-@insns(111) @total @span(return, k) fn xq_at(c: XqC, f: RgFull, i: u64, k: u64) -> u64 {
+// Budget: 79 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~15: one masked entry address.
+@insns(79) @total @span(return, k) fn xq_at(c: XqC, f: RgFull, i: u64, k: u64) -> u64 {
     let q = xq_qof(c, XQ_K_RING);
     if i >= f {
         xq_die();
@@ -856,14 +856,14 @@ session XqBatch {
 }
 
 // The consumer's pieces, as xq_wseg and xq_wbase.
-// Budget: 77 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~20: where the piece ends (the run or the ring).
-@insns(77) @total fn xq_rseg(c: XqC, f: RgFull, i: u64) -> u64 {
+// Budget: 55 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~20: where the piece ends (the run or the ring).
+@insns(55) @total fn xq_rseg(c: XqC, f: RgFull, i: u64) -> u64 {
     let q = xq_qof(c, XQ_K_RING);
     return xq_seg(q, xq_ct[q], f + 0, i);
 }
 
-// Budget: 171 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~30: the piece's address, checked once for the whole piece.
-@insns(171) @total @span(return, bytes) fn xq_rbase(c: XqC, f: RgFull, i: u64, bytes: u64) -> u64 {
+// Budget: 133 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~30: the piece's address, checked once for the whole piece.
+@insns(133) @total @span(return, bytes) fn xq_rbase(c: XqC, f: RgFull, i: u64, bytes: u64) -> u64 {
     let q = xq_qof(c, XQ_K_RING);
     let seg = xq_seg(q, xq_ct[q], f + 0, i);
     if seg > XQ_CAPMAX || bytes > (seg << xq_esh[q]) {
@@ -954,8 +954,8 @@ session XqBatch {
 
 // The offset of len (1..size) contiguous bytes of p's arena, XQ_NONE when
 // the arena has no room for them (and their padding) now.
-// Budget: 283 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~40: the padding, the cached tail, one head store.
-@insns(283) @total fn xq_aput(p: XqP, len: u64) -> u64 {
+// Budget: 207 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~40: the padding, the cached tail, one head store.
+@insns(207) @total fn xq_aput(p: XqP, len: u64) -> u64 {
     let a = xq_qof(p, XQ_K_ARENA);
     let sz = wadd(xq_mask[a], 1);
     if len == 0 || len > sz {
@@ -990,8 +990,8 @@ session XqBatch {
 }
 
 // The producer's view of bytes [off, off + len) it reserved.
-// Budget: 121 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~20: the reserved bytes' address.
-@insns(121) @total @span(return, len) fn xq_aw(p: XqP, off: u64, len: u64) -> u64 {
+// Budget: 93 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~20: the reserved bytes' address.
+@insns(93) @total @span(return, len) fn xq_aw(p: XqP, off: u64, len: u64) -> u64 {
     let a = xq_qof(p, XQ_K_ARENA);
     let back = wsub(xq_ph[a], off);
     if back > wadd(xq_mask[a], 1) || back < len {
@@ -1042,8 +1042,8 @@ var xq_z64: [u8; 64];
 
 // A reader's view of bytes [off, off + len) of arena a (any process, after
 // it read the record that carried off).
-// Budget: 73 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~15: the record's bytes' address.
-@insns(73) @total @span(return, len) fn xq_ar(a: u64, off: u64, len: u64) -> u64 {
+// Budget: 68 instructions on the longest path (tlc build0 insns, the largest over the builds that link this file); target ~15: the record's bytes' address.
+@insns(68) @total @span(return, len) fn xq_ar(a: u64, off: u64, len: u64) -> u64 {
     return xq_abyte(a, off, len);
 }
 
