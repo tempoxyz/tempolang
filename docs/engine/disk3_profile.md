@@ -512,3 +512,72 @@ env, rotated b a a b a b:
   between arms. Included tx/s doesn't move (50k is offer-bound at ~35.5k), and block p50 stays at
   279-289 ms.
 - At 150k batches were already mostly full, so the change is neutral there.
+
+## The validator's recovery workers and the mempool's store view (W4, 2026-11-29)
+
+Per-process CPU: utime + stime of every node process over 10 s, 20 s into each load, divided by
+the load's included tx/s (load_cold.tps); processes told apart by their perf -g stacks (rcw_worker,
+spv_child, fw_child, r3_wmain, ...) or, without stacks, by their place in the process tree. One
+clock-gated m4-metal-large per part (busy core 4,150 MHz; cores 0-7 4,024-4,074 under load),
+bloat10gf, CPUS=0-7 MEM_CAP=24G COLD=1, 60 s cold phase, TXGEN_PIPES=4 TXGEN_CPUS=8-23
+--max-pending 0. At both TPS=150000 and TPS=50000 txgen's four pipes offered ~34k (the node's
+answers pace them), so the two rates measure the same regime.
+
+Before (perf -g of every node process, 10 s at 499 Hz, 150k, main 2b95c793; perf adds ~15%):
+
+- The validator's 2 recovery workers (8.8 us/tx): each job's transaction was decoded inside a
+  one-transaction block (pr_block_decode: a whole header encoded around it) and vt_decode then
+  sealed that header, re-encoding and hashing ~600 bytes (imp_seal 25.5%, the block's encoding
+  11.6%, the header's decode most of the rest of vt_decode's 40%); rcw_cls 25%, the batch's
+  recovery 6% (senders the cache did not hold).
+- The mempool process (26.1 us/tx): 13% moving its store view at every pin (d3r_pin, d3r_lag_view,
+  v2e_advance_lim, v2l_view_set): v2lu_add merges each new finalized layer's every entry into the
+  reader's union of the layers (v2l_scmp 9.7% self). The record table answers almost every read
+  (v3t_rd_a 8.8%, d3r_afind 4.7, v3t_rd_s 3.5 self): 157.6M reads, 23,946 misses over 557 blocks,
+  so the union served ~43 lookups a block. Admission (pl_exec, hd_aa) reads ~85 keys a
+  transaction: node/adm_fast.tl accepts only forks in [T12, T14), so on this chain every
+  transaction takes the whole path.
+
+The cuts:
+
+1. node/propose.tl rcw_one decodes the job's transaction alone, as a block's list item (pr_item,
+   voter.tl vt_decode_tx), as the verifier's workers do (vs_one): nothing in the worker reads a
+   header. The classification is the same bytes' (tests/node/enc_bnd, whose driver now decodes as
+   the worker does).
+2. The split mempool process's reader keeps no union (store/v2_delta.tl v2l_rd_scan, set by
+   node/state_disk3_rd.tl d3r_start for that process only; TL_D3R_SCAN=0 turns it off): a view
+   takes only the layers' ids, and its misses search the layers one by one (v2l_acct_scan,
+   v2l_slot_scan, v2l_leaves_scan, the union's references). No owner-side path changes.
+
+Rotated A/B, N=3 per arm (us/tx: per process; tx/s: included):
+
+| Part, offered | Arm | tx/s | recovery workers | mempool | front | node |
+|---|---|---|---|---|---|---|
+| 1, 150k | rcw decode alone | 32,812, 32,606, 32,479 | 4.3, 4.6, 4.7 | 21.9, 23.2, 23.0 | 36.6, 36.3, 37.2 | 105.0, 107.1, 109.0 |
+| 1, 150k | main acc44a17 | 33,159, 33,353, 34,435 | 7.2, 7.5, 7.1 | 22.6, 22.9, 22.3 | 36.9, 36.3, 34.3 | 108.3, 109.2, 105.1 |
+| 1, 50k | rcw decode alone | 33,710, 32,767, 33,876 | 4.4, 4.5, 4.5 | 23.7, 25.8, 23.9 | 35.6, 35.8, 34.7 | 106.1, 110.9, 106.0 |
+| 1, 50k | main acc44a17 | 32,681, 32,637, 33,025 | 7.4, 7.9, 7.9 | 22.3, 24.6, 25.7 | 34.3, 36.6, 36.2 | 105.8, 112.9, 112.3 |
+| 2, 150k | no union | 33,390, 33,768, 32,479 | 4.9, 4.9, 4.8 | 21.1, 19.1, 20.9 | 38.8, 37.3, 40.7 | 108.2, 102.9, 110.2 |
+| 2, 150k | part 1 | 32,694, 32,089, 32,711 | 4.8, 4.8, 4.6 | 23.5, 24.5, 22.5 | 36.1, 37.5, 36.0 | 107.7, 111.2, 105.9 |
+| 2, 50k | no union | 33,737, 34,218, 34,863 | 4.7, 5.3, 4.7 | 21.2, 22.2, 21.5 | 38.8, 38.4, 37.1 | 106.0, 109.9, 105.1 |
+| 2, 50k | part 1 | 32,535, 33,620, 32,771 | 4.9, 4.8, 3.7 | 24.2, 24.7, 19.8 | 37.5, 34.9, 36.0 | 109.5, 108.3, 95.1 |
+
+Orders: part 1 at 150k new base base new new base (cores 0-7 at 4,024, 4,049, 4,049, 4,044, 4,024,
+4,024 MHz), at 50k base new new base base new (4,074, 4,024, 4,024, 4,024, 4,039, 4,024); part 2
+at 150k new base base new new base (4,024, 4,049, 4,024, 4,049, 4,032, 4,035), at 50k base new new
+base base new (all 4,024). The fifth part-2 50k run (part 1 arm) sampled a lull: every process,
+the serial thread included, ran 15-20% under its other runs.
+
+- Part 1: the recovery workers drop 3.0 us/tx (-40%), with no overlap. Included tx/s is within
+  the runs' spread (-2% at 150k, +3% at 50k).
+- Part 2: the mempool process drops ~2.7 us/tx (-12%: medians 20.9 vs 23.5 at 150k, 21.5 vs 24.2
+  at 50k); included tx/s +2.1% and +4.4% (medians). The front workers read ~2 us/tx higher in the
+  part-2 arm at both rates, so the node's total moves less than the mempool's share.
+
+After (perf as above, 150k, both parts): recovery workers 5.6 us/tx: rcw_cls 45%, of it keccak
+(the expiring nonce's replay hash in eb_nonce 12%, its seen slot and hashed key 13.5%, the lane's
+key in prl_job 5.8%), the decode alone 11.4%, the batch's recovery 5.8%. The mempool process 22.9
+us/tx with no v2l_* function above 0.5%; what is left is admission's ~85 record-table reads a
+transaction (v3t_rd_a 10.1%, d3r_afind 4.8, v3t_rd_s 4.1 self), which a fast path for the
+chain's fork (node/adm_fast.tl at T14 and later) would remove.
+
