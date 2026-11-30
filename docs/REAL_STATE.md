@@ -257,9 +257,12 @@ front defaults (read back from the node's environ). L's per-stage table from the
 
 **Superseded, pending a rerun:** these runs used binaries from before 1812e072, which fixed r3's dirty-leaf block tag
 (it aliased every 256 blocks, so long-lived r3 workers could miss dirty leaves). Runs on older binaries do not count.
-The verifying validator here was a plain `STATE_FILES=full` bundle (no FULL_R3: r3 is not linked), so its roots came
-from store/mpt_mem.tl, independent of r3, and its all_ok was a real check of the xe arm's roots; still, the row is
-rerun at 1812e072 or later (same arms, N=3) before it counts.
+Correction (audit): the verifying validator was a `STATE_FILES=full` bundle, and scripts/node-devnet/build-validator.sh
+exports FULL_R3=1 for full builds, so it linked r3 (store/state_r3.tl); r3 was off at run time only because its
+default at this commit (809f5648, after 9dfdcc94) is TL_FULL_R3=0 and the verify step (`bash xe_box.sh verify TAG`,
+which does not pass run's VAR=value arguments) had no TL_FULL_R3 in its environment. The replay logs are gone with the
+box, so 'r3 off in the verifier' rests on the code and the run script, not on a log line. The row is rerun at
+1812e072 or later with the fixed verifier (same arms, N=3) before it counts.
 
 m4-metal-large FRA (EPYC 9254, 4,060 MHz all-core on CPUs 0-7 under load, performance governor, loopback NOTRACK),
 main 809f5648 plus the verifier fix (a1b957b51), scripts/engine/xe_box.sh run (load.sh tempolang@mem, bloat1gf, txgen
