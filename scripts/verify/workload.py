@@ -185,7 +185,22 @@ def cmd_spec_exp(out, preset, chain_id, a0, a1, tokens, abi):
     open(out, "w").write("# scripts/verify/workload.sh EXP=1: tempo v1.19.0 presets/tip20.yml\n" + t)
 
 
+def addr_words(inp):
+    # the call's arguments that look like addresses: 32-byte words with 12
+    # zero bytes and a 20-byte value too large to be an amount
+    out = []
+    for i in range(4, len(inp) - 31, 32):
+        w = inp[i:i + 32]
+        if w[:12] == bytes(12) and b2i(w[12:]) >> 140:
+            out.append(hx(w[12:]))
+    return out
+
+
 def cmd_scan(path, od, recover_every=0):
+    # WL_TOUCH_EVERY=K: of the addresses a deferred-signing file's calls name
+    # (recipients), keep 1 in K (address mod K == 0) in touched; senders and
+    # called contracts always
+    every = int(os.environ.get("WL_TOUCH_EVERY", "1") or 1)
     os.makedirs(od, exist_ok=True)
     h = hashlib.sha256()
     hashes, touched, delta, nonces = [], set(), {}, {}
@@ -202,9 +217,14 @@ def cmd_scan(path, od, recover_every=0):
                 q = d["late_sign"]["payload"]["request"]
                 fl = {"nonce": int(q["nonce"], 16), "calls": []}
                 for c in q["calls"]:
-                    inp = bytes.fromhex((c.get("input") or "0x")[2:])
+                    inp = bytes.fromhex((c.get("input") or c.get("data") or "0x")[2:])
                     cc = {"to": c["to"]}
-                    if inp[:4] == TRANSFER and len(inp) == 68:
+                    if c.get("to"):
+                        touched.add(c["to"].lower())
+                    for a in addr_words(inp):
+                        if every == 1 or int(a, 16) % every == 0:
+                            touched.add(a.lower())
+                    if inp[:4] == TRANSFER and len(inp) == 68 and (every == 1 or int(hx(inp[16:36]), 16) % every == 0):
                         cc["recipient"] = hx(inp[16:36]); cc["amount"] = b2i(inp[36:68])
                     fl["calls"].append(cc)
                 hashes.append("%s %d %d" % (snd, int(q.get("nonceKey") or "0x0", 16), fl["nonce"]))
@@ -234,7 +254,7 @@ def cmd_scan(path, od, recover_every=0):
         l.sort()
         if l != list(range(l[0], l[0] + len(l))):
             gaps += 1
-    meta = {"file": os.path.abspath(path), "sha256": h.hexdigest(), "txs": n, "senders": len(nonces),
+    meta = {"file": os.path.abspath(path), "sha256": h.hexdigest(), "txs": n, "senders": len(nonces), "touch_every": every,
             "touched": len(touched), "nonce_lanes_with_gaps": gaps,
             "hash_set_sha256": hashlib.sha256(hs.encode()).hexdigest()}
     json.dump({"meta": meta, "sender_txs": {s: [l[0], len(l)] for s, l in nonces.items()},
@@ -246,14 +266,15 @@ def cmd_scan(path, od, recover_every=0):
 
 def cmd_chain(url, od, frm=1, full=False):
     os.makedirs(od, exist_ok=True)
-    ids = []
+    ids = []; hid = {}
     head = int(must(url, "eth_blockNumber", []), 16)
 
     def one(n):
         b = must(url, "eth_getBlockByNumber", [hex(n), full])
         if full:
-            ids.extend("%s %d %d" % ((t.get("from") or "?").lower(), int(t.get("nonceKey") or "0x0", 16), int(t.get("nonce") or "0x0", 16))
-                       for t in b.get("transactions") or [])
+            for t in b.get("transactions") or []:
+                i = "%s %d %d" % ((t.get("from") or "?").lower(), int(t.get("nonceKey") or "0x0", 16), int(t.get("nonce") or "0x0", 16))
+                ids.append(i); hid[t["hash"]] = i
             b["transactions"] = [t["hash"] for t in b.get("transactions") or []]
         rc, e = rpc(url, "eth_getBlockReceipts", [hex(n)])
         return n, b, rc
@@ -278,6 +299,9 @@ def cmd_chain(url, od, frm=1, full=False):
     open(os.path.join(od, "txs"), "w").write("\n".join(txs) + "\n")
     if full:
         open(os.path.join(od, "ids"), "w").write("\n".join(sorted(ids)) + "\n")
+        # per id: block, receipt status, gas used (the txs file's, by id)
+        open(os.path.join(od, "idtxs"), "w").write("\n".join(sorted(
+            "%s %s %s %s" % (hid.get(f[0], "? ? ?"), f[1], f[2], f[3]) for f in (l.split() for l in txs))) + "\n")
     print(json.dumps({"head": head, "blocks": len(blocks), "txs": len(txs)}))
 
 
@@ -349,7 +373,44 @@ def cmd_compare(scan, dirs):
             if f:
                 g[f[0]] = (f[2], f[3])
         gots[os.path.basename(os.path.normpath(d))] = g
-    gn = [] if by_id else list(gots)
+    if by_id:
+        # per (sender, nonce key, nonce) of the file: the same status and gas
+        gots = {}
+        for d in dirs:
+            g = {}
+            p = os.path.join(d, "idtxs")
+            if os.path.exists(p):
+                for l in open(p):
+                    f = l.split()
+                    if len(f) == 6 and " ".join(f[:3]) in exp:
+                        g[" ".join(f[:3])] = (f[4], f[5])
+            gots[os.path.basename(os.path.normpath(d))] = g
+        # every chain's whole id set (funding and setup too) against the first
+        allids = {os.path.basename(os.path.normpath(d)): set(l.strip() for l in open(os.path.join(d, "ids")) if l.strip()) for d in dirs}
+        an = list(allids)
+        for b in an[1:]:
+            a = an[0]
+            rep["chain_ids_%s_vs_%s" % (a, b)] = {"a": len(allids[a]), "b": len(allids[b]), "only_a": len(allids[a] - allids[b]),
+                                                  "only_b": len(allids[b] - allids[a]), "only_a_sample": sorted(allids[a] - allids[b])[:10],
+                                                  "only_b_sample": sorted(allids[b] - allids[a])[:10]}
+    # a recorded fixture preset (workload.sh record): each run's setup pass
+    # output and prepared spec against the recording's
+    out = os.path.normpath(scan)[:-len(".scan")] if os.path.normpath(scan).endswith(".scan") else None
+    if out and os.path.exists(out + ".setup"):
+        def sha(p):
+            return hashlib.sha256(open(p, "rb").read()).hexdigest() if os.path.exists(p) else None
+
+        def spec_norm(p):
+            if not os.path.exists(p):
+                return None
+            t = "".join(l for l in open(p) if not l.startswith("include:"))
+            return hashlib.sha256(t.encode()).hexdigest()
+        rec = {"setup_sha256": sha(out + ".setup"), "spec": spec_norm(out + ".spec.orig")}
+        for d in dirs:
+            name = os.path.basename(os.path.normpath(d))
+            rep["setup_" + name] = {"setup_same": sha(os.path.join(d, "setup.ndjson")) == rec["setup_sha256"],
+                                    "spec_same": spec_norm(os.path.join(d, "spec.yml")) == rec["spec"]}
+    gn = list(gots)
     for b in gn[1:]:
         a = gn[0]
         diff = [[h, v, gots[b].get(h)] for h, v in gots[a].items() if h in gots[b] and gots[b][h] != v]
