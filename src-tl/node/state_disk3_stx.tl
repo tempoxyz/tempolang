@@ -810,13 +810,8 @@ fn d3x_bk_app(from: u64, bn: u64) -> u64 {
         r3_tag_is(bo + 16, bn);
         w = w + 1;
     }
-    if v3p_canary == 5 && got > 0 {
-        // d3s_bk_copy's canary: the first record's leaf count off by one
-        let c = bufaddr(d3x_sv);
-        d3x_get_at(wadd(at, 124), c, 32, 0, 1);
-        store8(c, load8(c) ^ 1);
-        d3x_put_at(wadd(at, 124), c, 32, 0, 1);
-    }
+    // d3s_bk_copy's canary in the test builds (tests/d3_canary.tl)
+    d3t_stx_bk(at, got);
     return wmul(got, R3_BKE);
 }
 

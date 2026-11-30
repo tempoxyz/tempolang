@@ -111,8 +111,6 @@ var d3s_n_xrest: u64;              // restarts forked by the stager
 var d3s_n_xcatch: u64;             // records the catch-ups streamed
 var d3s_xo: [u8; 192];             // a catch-up op
 var d3s_xh: [u8; 128];             // its entry's header
-var d3s_k_cn: [u8; 16] = "TL_D3_R3_CANARY=";
-var d3s_k_pc: [u8; 16] = "TL_D3_R3_PCAN=";
 var d3s_k_st: [u8; 16] = "TL_D3_R3_STATS=";
 var d3s_k_wm: [u8; 16] = "TL_D3_R3_WARM=";
 var d3s_wm: u64;                   // the warm-up: 0 off, else ms the store's open waits for it (TL_D3_R3_WARM)
@@ -139,7 +137,6 @@ var d3s_n_fin: u64;
 var d3s_n_keep: u64;
 var d3s_n_krefused: u64;
 var d3s_ns: u64;
-var d3s_canary: u64;
 var d3s_srs: [u8; 75497472];       // storage roots for v2 (V2G_SRCAP records of V2G_SRE bytes: r3_sroot_get's layout)
 var d3s_ctop: u64;                 // the position at r3's last close (d3_top then)
 var d3s_cbn: u64;                  // that close's number
@@ -315,7 +312,7 @@ fn d3s_regp() -> u64 {
     d3s_up = 1;
     // over the pages: the finalized layers above them first (the kept ones
     // are slots above the head, which the next sync streams)
-    if v3p_canary != 4 {
+    if d3t_nocatch() == 0 {
         v3p_catchup(v2l_fcount());
     }
     d3s_warm(0);
@@ -357,10 +354,9 @@ fn d3s_start() -> u64 {
     d3s_mib = d3s_env(bufaddr(d3s_k_mib), 13, n, 1536);
     d3s_xu = d3s_env(bufaddr(d3s_k_xu), 12, n, 0);
     d3s_xcan = d3s_env(bufaddr(d3s_k_xcan), 12, n, 0);
-    // tests: the n-th finalization from staging handed a root off by a bit
-    d3s_canary = d3s_env(bufaddr(d3s_k_cn), 16, n, 0);
-    // tests: store/v3_r3p.tl's canaries (4: no layer streamed at a restart)
-    v3p_canary = d3s_env(bufaddr(d3s_k_pc), 14, n, 0);
+    // the test builds' canary knobs (tests/d3_canary.tl; a no-op in a node:
+    // node/state_disk3_canary_none.tl)
+    d3t_env(n);
     // an "r3:" line of root timings every that many roots (0: none)
     r3_stat_every = d3s_env(bufaddr(d3s_k_st), 15, n, 0);
     // the warm-up's wait at open, ms (0: no warm-up)
@@ -1198,11 +1194,8 @@ fn d3s_fin(x: u64) -> u64 {
         d3_stage_path(x, V3T_NONE);
     }
     d3s_n_fin = wadd(d3s_n_fin, 1);
-    if d3s_canary != 0 && d3s_n_fin == d3s_canary {
-        // the canary: a root off by a bit (the store's own checks, a merge's
-        // or the next block's parent check, must catch it)
-        d3s_fr[31] = d3s_fr[31] ^ 1;
-    }
+    // the test builds' canary: a root off by a bit (tests/d3_canary.tl)
+    d3t_fin(d3s_n_fin, bufaddr(d3s_fr));
     if d3x_on == 1 {
         // the stager stages and finalizes it (node/state_disk3_stx.tl)
         v3t_store_ahead(v3t_own(D3_O_STORE));
@@ -1290,12 +1283,9 @@ fn d3s_bk_copy(bn: u64, off: u64, room: u64) -> u64 {
         r3_bk_get(bn, k, d3s_bkat(wadd(off, wmul(k, D3S_BKE)), D3S_BKE));
         k = k + 1;
     }
-    if v3p_canary == 5 && n > 0 {
-        // the canary: the first record's leaf count off by one (a self-check
-        // merge must halt: V2_HALT + 26)
-        let c = d3s_bkat(wadd(off, 124), 1);
-        store8(c, load8(c) ^ 1);
-    }
+    // the test builds' canary: the first record's leaf count off by one
+    // (tests/d3_canary.tl)
+    d3t_bk(off, n);
     return bytes;
 }
 
