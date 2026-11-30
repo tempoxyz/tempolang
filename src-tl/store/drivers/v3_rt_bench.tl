@@ -18,7 +18,7 @@
 // M (a 5th argument) runs one loop of Q probes alone after the fill, for
 // perf stat: 1 hits, 2 the keys alone, 3 misses, 4 batched hits (8-10:
 // index cell distances, vb_dist and vb_high; 11 a crowded window,
-// vb_crowd). T (a 6th
+// vb_crowd; 12 and 13 destroys, vb_destroy). T (a 6th
 // argument) sizes the table (v3t_init's MiB; default N / 4096 + 64): 64
 // gives 1,048,576 index cells, so N = 786,000 runs the index at 3/4 full,
 // the most v3t_snew allows.
@@ -257,6 +257,9 @@ fn vb_only(m: u64, n: u64, q: u64) -> u64 {
     if m == 11 {
         return vb_crowd(q);
     }
+    if m == 12 || m == 13 {
+        return vb_destroy(m, n, q);
+    }
     if m >= 5 {
         return vb_only_a(m, n, q);
     }
@@ -438,6 +441,110 @@ fn vb_dist(six: u64) -> u64 {
         put(10);
         i = i + 1;
     }
+    flush();
+    return 0;
+}
+
+// Modes 12 and 13: d = q / 256 destroys timed one by one over the n entries
+// main filled, each its own block committed (v3t_commit1): 12 an account
+// absent at the head with one slot entry read as zero (d3_slot's fill of a
+// zero answer), made, written and destroyed in the block (EIP-6780's
+// create, SSTORE and SELFDESTRUCT in one transaction); 13 an existing
+// account whose one slot entry holds a non-zero committed value, filled
+// last, destroyed (a committed wipe that must zero it). Prints the commit's
+// ns: "destroy <mode> n <n> d <d> min <ns> avg <ns> max <ns>". A slot that
+// does not read zero after its destroy stops it (exit 1, "9999").
+var vb_dt: [u64; 4096];
+fn vb_destroy(m: u64, n: u64, q: u64) -> u64 {
+    let d = q / 256;
+    if d == 0 || d > 4096 {
+        return 1;
+    }
+    // a 7th argument: v3t_canary (18: every wipe scans the slot slab)
+    v3t_canary = vb_argn(7, 0);
+    let a = mpt_sl(bufaddr(vb_key), 52, 0, 20);
+    let s = mpt_sl(bufaddr(vb_key), 52, 20, 32);
+    let v = bufaddr(vb_val);
+    let z = bufaddr(vb_out);
+    pf_w64(z, 32, 0, 0);
+    pf_w64(z, 32, 8, 0);
+    pf_w64(z, 32, 16, 0);
+    pf_w64(z, 32, 24, 0);
+    let i = 0;
+    while i < d && i < 4096 fuel 4096 {
+        vb_mka(wadd(500000000, i), a);
+        pf_w64(s, 32, 0, wadd(i, 1));
+        pf_w64(s, 32, 8, 0);
+        pf_w64(s, 32, 16, 0);
+        pf_w64(s, 32, 24, 0);
+        let e = 0;
+        let se = 0;
+        if m == 12 {
+            e = v3t_afill(v3t_own(1), a, 0, 0, z, z, z, 1);
+            se = v3t_sfill(v3t_own(2), e, a, s, z);
+        } else {
+            e = v3t_afill(v3t_own(1), a, 1, 1, v, v, v, 2);
+            se = v3t_sfill(v3t_own(2), e, a, s, v);
+        }
+        let x = v3t_begin();
+        if x == V3T_NONE {
+            return 1;
+        }
+        if m == 12 {
+            v3t_aput(v3t_own(3), e, 1, 1, z, v, z);
+            v3t_sput(v3t_own(3), se, v);
+        }
+        v3t_akill(v3t_own(3), e, z);
+        v3t_seal();
+        let t0 = vb_now();
+        if v3t_commit1(v3t_own(4), x) != 0 {
+            return 1;
+        }
+        vb_dt[i] = wsub(vb_now(), t0);
+        let g = bufaddr(vb_out);
+        v3t_sget(se, g);
+        if pf_r64(g, 32, 0) != 0 {
+            put_num(9999);
+            put(10);
+            flush();
+            return 1;
+        }
+        i = i + 1;
+    }
+    let mn = 18446744073709551615;
+    let mx = 0;
+    i = 0;
+    while i < d && i < 4096 fuel 4096 {
+        if vb_dt[i] < mn {
+            mn = vb_dt[i];
+        }
+        if vb_dt[i] > mx {
+            mx = vb_dt[i];
+        }
+        i = i + 1;
+    }
+    let sum = 0;
+    i = 0;
+    while i < d && i < 4096 fuel 4096 {
+        sum = wadd(sum, vb_dt[i]);
+        i = i + 1;
+    }
+    let med = sum / d;
+    put('d');
+    put('e');
+    put('s');
+    put('t');
+    put('r');
+    put('o');
+    put('y');
+    put(' ');
+    put_num(m);
+    vb_lab('n', 0, 0, 0, n);
+    vb_lab('d', 0, 0, 0, d);
+    vb_lab('m', 'i', 'n', 0, mn);
+    vb_lab('a', 'v', 'g', 0, med);
+    vb_lab('m', 'a', 'x', 0, mx);
+    put(10);
     flush();
     return 0;
 }
