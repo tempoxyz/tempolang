@@ -21,7 +21,8 @@
 //     PP_W_*: 2 extra data not ours to carry, 6 an empty pool; 0 none>,
 //     then this call's time on the
 //     thread by stage (us): sel_us= exe_us= (the selections, and the
-//     executions with their transactions and receipts roots), dfr_us=
+//     executions with their transactions and receipts roots; rr_us= of
+//     exe_us, those two roots and the bloom alone), dfr_us=
 //     psl_us= (the roots deferred, the provisional seals), call_us= (the
 //     whole call; wait_us and seal_us are of it), rx= rxhit= (finalized
 //     blocks executed again for their receipts, and receipts found kept:
@@ -62,6 +63,7 @@ var ppg_k20: [u8; 8] = "rxhit";
 var ppg_k21: [u8; 8] = "hx";
 var ppg_k22: [u8; 8] = "hxhit";
 var ppg_k23: [u8; 8] = "full";
+var ppg_k24: [u8; 8] = "rr_us";
 
 // The cadence the next call waits for (vg_block_ms, read by
 // node/val_glue.tl vg_pace_wait before node_propose builds): a block
@@ -207,6 +209,7 @@ var ppg_k23: [u8; 8] = "full";
     vg_kv(bufaddr(ppg_k13), 8, pp_why);
     vg_kv(bufaddr(ppg_k14), 8, pp_c_sel);
     vg_kv(bufaddr(ppg_k15), 8, pp_c_exe);
+    vg_kv(bufaddr(ppg_k24), 8, pp_c_rr);
     vg_kv(bufaddr(ppg_k16), 8, pp_c_dfr);
     vg_kv(bufaddr(ppg_k17), 8, pp_c_psl);
     vg_kv(bufaddr(ppg_k18), 8, pp_c_call);

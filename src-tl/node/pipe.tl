@@ -158,6 +158,7 @@ var pp_xok: u64;                   // the caller's extra data (vt_extra) is not 
 // selection, execution, deferral and provisional seal; a piped one one.
 var pp_c_sel: u64;
 var pp_c_exe: u64;
+var pp_c_rr: u64;                  // of pp_c_exe: pp_xbuild's transactions root and receipts root and bloom (pr_root, imp_rq_roots)
 var pp_c_dfr: u64;
 var pp_c_psl: u64;
 var pp_c_call: u64;
@@ -207,7 +208,13 @@ session Build {
         vt_rewind();
         return PpErr.Skip;
     }
+    let tr = imp_now_us();
+    let re = 0;
     if pr_root(ts, view) != 0 || imp_rq_roots(imp_rq_buf, imp_rq_cnt, bufaddr(pr_rr), bufaddr(pr_bl)) != 0 {
+        re = 1;
+    }
+    pp_c_rr = wadd(pp_c_rr, wsub(imp_now_us(), tr));
+    if re == 1 {
         vt_rewind();
         return PpErr.Exec;
     }
@@ -853,6 +860,7 @@ fn pp_flush() -> u64 {
     pp_init();
     pp_c_sel = 0;
     pp_c_exe = 0;
+    pp_c_rr = 0;
     pp_c_dfr = 0;
     pp_c_psl = 0;
     let t0 = imp_now_us();
