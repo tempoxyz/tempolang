@@ -25,7 +25,7 @@
 //
 // Status of every np_* step, the enum PcStatus: Ok, Rev (revert, np_out
 // holds the revert data), Oog (out of gas: exceptional halt, all gas
-// consumed), Uns (a path not modelled yet: the seam answers IF_UNAVAILABLE
+// consumed), Uns (a path not modelled yet: the seam answers IfRes.Unavailable
 // so the block counts as unavailable instead of wrong), NotPc: no precompile.
 //
 // Call context (tl-exec tempo.tl tp_pc_is_static / tp_pc_is_delegate, set
@@ -39,7 +39,7 @@
 enum PcStatus { Ok,     // the step succeeded: go on
     Rev,                // revert: np_out holds the revert data
     Oog,                // out of gas: exceptional halt, all gas consumed
-    Uns,                // a path not modelled yet (IF_UNAVAILABLE)
+    Uns,                // a path not modelled yet (IfRes.Unavailable)
     NotPc, }
 
 @deterministic;
@@ -75,7 +75,7 @@ var np_now: u64;          // the block timestamp of the call (np_env's BE_TIMEST
 var np_bn: BlockNum;           // the block number of the call (np_env's BE_NUMBER)
 var np_flag: u64;         // boolean results of the np_* checks
 var np_pid: u64;          // transfer policy id result
-var np_nuns: u64;         // calls answered IF_UNAVAILABLE
+var np_nuns: u64;         // calls answered IfRes.Unavailable
 var np_nomint: u64;       // 1: TIP-1060 x->0 clears mint no credit (set_tip1060_storage_credit_minting(false))
 var np_uns_why: u64;      // reason code of the last PcStatus.Uns
 var np_ncalls: u64;
@@ -832,10 +832,10 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
     }
     if st == PcStatus.Uns {
         np_nuns = wadd(np_nuns, 1);
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if st == PcStatus.NotPc {
-        return IF_NOT_PRECOMPILE;
+        return IfRes.NotPrecompile;
     }
     if_pc_out = np_out;
     if_pc_out_len = np_out_len;
@@ -843,7 +843,7 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
         if_pc_gas = gas;
         if_pc_out_len = 0;
         if_pc_success = 2;
-        return IF_OK;
+        return IfRes.Ok;
     }
     if_pc_gas = np_gas_used(gas, left);
     if st == PcStatus.Ok {
@@ -851,7 +851,7 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
     } else {
         if_pc_success = 0;
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // TIP-1114 configurable accounts (T14+): the [0xef] account code's shim
@@ -871,7 +871,7 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
     cf_gas = saved;
     if st == PcStatus.Uns {
         np_nuns = wadd(np_nuns, 1);
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if_pc_out = np_out;
     if_pc_out_len = np_out_len;
@@ -879,7 +879,7 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
         if_pc_gas = gas;
         if_pc_out_len = 0;
         if_pc_success = 2;
-        return IF_OK;
+        return IfRes.Ok;
     }
     if_pc_gas = np_gas_used(gas, left);
     if st == PcStatus.Ok {
@@ -887,7 +887,7 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
     } else {
         if_pc_success = 0;
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 // store_bytes_like(p[0..l]) at slot s32 of account a20: the one string store
 // the precompiles use (tf_store_str, the validator configs, zones). full = 1

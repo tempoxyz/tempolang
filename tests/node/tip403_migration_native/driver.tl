@@ -237,7 +237,7 @@ fn tm_call(n: u64, gas: Gas, success: u64, result: u64, partial: u64) -> u64 {
     let snap = jr_n; let saved = cf_gas;
     let r = tempo_precompile_call(np_a_403, tm_zero, tm_zero, tm_p, n, gas, tm_env);
     tm_cases = tm_cases + 1;
-    tm_want(r, IF_OK); tm_want(if_pc_success, success);
+    tm_want(r, IfRes.Ok); tm_want(if_pc_success, success);
     tm_want(cf_gas, saved); tm_want(if_pc_gas <= gas, 1);
     if success == 1 {
         tm_want(if_pc_out_len, 32);

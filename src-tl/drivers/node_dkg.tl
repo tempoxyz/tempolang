@@ -118,7 +118,7 @@ fn nd_xor(off: u64, m: u64) -> u64 {
     while i < ns fuel ND_MAXS {
         if dkg_cmp(mem_sl(bufaddr(nd_st), ND_STB, 64 * i, 32), slot32) == 1 {
             hd_copy(out32, mem_sl(bufaddr(nd_st), ND_STB, 64 * i + 32, 32), 32);
-            return IF_OK;
+            return IfRes.Ok;
         }
         i = i + 1;
     }
@@ -130,9 +130,9 @@ fn nd_xor(off: u64, m: u64) -> u64 {
         put('x');
         put_hex(slot32, 32);
         put(10);
-        return IF_OK;
+        return IfRes.Ok;
     }
-    return IF_UNAVAILABLE;
+    return IfRes.Unavailable;
 }
 
 fn nd_sp() -> u64 {

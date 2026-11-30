@@ -317,7 +317,7 @@ fn nb_gen_line() -> u64 {
 // Block 0 from the E line over the loaded alloc, into nb_g0; its length
 // (node/val_glue.tl vg_gen_synth).
 fn nb_gen_synth() -> u64 {
-    if state_root(bufaddr(nb_e_root)) != IF_OK {
+    if state_root(bufaddr(nb_e_root)) != IfRes.Ok {
         exit(62);
     }
     let i = 0;
@@ -714,7 +714,7 @@ fn nbp_nap(ns: u64) -> u64 {
     if wl > NBP_WS {
         exit(71);
     }
-    if vtx_ovl_open(0) != IF_OK || vpl_state_begin_block(wadd(k, 1), 0) != IF_OK || ovl_load(mem_sl(res, NBP_RES, 64 + PR_MAXTX, wl), wl) != IF_OK {
+    if vtx_ovl_open(0) != IfRes.Ok || vpl_state_begin_block(wadd(k, 1), 0) != IfRes.Ok || ovl_load(mem_sl(res, NBP_RES, 64 + PR_MAXTX, wl), wl) != IfRes.Ok {
         exit(71);
     }
     state_par_settle();
@@ -1332,7 +1332,7 @@ fn nbk_sealer(bms: u64, ts0: u64) -> u64 {
         if pr_at_parent(par, ts) == 0 {
             nbk_fill(k);
             let wl = load64(res + 16);
-            if wl <= NBP_WS && vpl_state_begin_block(num, 0) == IF_OK && ovl_load(mem_sl(res, NBP_RES, 64 + PR_MAXTX, wl), wl) == IF_OK {
+            if wl <= NBP_WS && vpl_state_begin_block(num, 0) == IfRes.Ok && ovl_load(mem_sl(res, NBP_RES, 64 + PR_MAXTX, wl), wl) == IfRes.Ok {
                 ok = 1;
             }
         }
@@ -1340,7 +1340,7 @@ fn nbk_sealer(bms: u64, ts0: u64) -> u64 {
             ok = 0;
         }
         let t1 = nb_us();
-        if ok == 1 && state_root(bufaddr(pr_sr)) != IF_OK {
+        if ok == 1 && state_root(bufaddr(pr_sr)) != IfRes.Ok {
             ok = 0;
         }
         let t2 = nb_us();
@@ -2185,4 +2185,3 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@kinds("a test or tool driver: compares its IF_ kinds as numbers");

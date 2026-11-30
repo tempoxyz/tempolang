@@ -29,9 +29,15 @@
 // then no pipeline and no big block).
 // Prints one summary line with timings; exit 0 iff no mismatch.
 
-const IF_OK = 0;
-const IF_UNAVAILABLE = 1;
-const IF_INVALID = 2;
+// The node/iface.tl seam's results (a state backend, the precompile
+// dispatch): node/iface.tl declares them, and a program that links a
+// stub in its place declares the same enum.
+enum IfRes {
+    Ok,
+    Unavailable,
+    Invalid,
+    NotPrecompile,
+}
 var if_nonce: u64;
 var if_rec: u64;          // node/iface.tl's, which store/state.tl writes
 var if_code: u64;
@@ -336,7 +342,7 @@ fn main() -> u64 {
                 let p = d_pick();
                 let a0 = sf_stats_applied();
                 let ta = d_now_us();
-                if ovl_open(d_parent_dig(p)) != IF_OK {
+                if ovl_open(d_parent_dig(p)) != IfRes.Ok {
                     d_fail('O', s);
                 }
                 d_open_us = wadd(d_open_us, wsub(d_now_us(), ta));
@@ -344,7 +350,7 @@ fn main() -> u64 {
                     d_switches = wadd(d_switches, 1);
                 }
                 d_check(d_parent_root(p), 'P', s);
-                if state_begin_block(s, d_parent_root(p)) != IF_OK {
+                if state_begin_block(s, d_parent_root(p)) != IfRes.Ok {
                     d_fail('B', s);
                 }
                 d_block(s);
@@ -355,7 +361,7 @@ fn main() -> u64 {
                         // positioned on the parent again before its root:
                         // the undo of what went to r3 mid-block must stay
                         // marked (node/state_full.tl sf_tat, sf_tclean)
-                        if ovl_open(d_parent_dig(p)) != IF_OK {
+                        if ovl_open(d_parent_dig(p)) != IfRes.Ok {
                             d_fail('O', s);
                         }
                     }
@@ -381,7 +387,7 @@ fn main() -> u64 {
                         state_root(d_ov_root(slot));
                     }
                     let tb = d_now_us();
-                    if ovl_seal(dg) != IF_OK {
+                    if ovl_seal(dg) != IfRes.Ok {
                         d_fail('S', s);
                     }
                     d_seal_us = wadd(d_seal_us, wsub(d_now_us(), tb));
@@ -394,7 +400,7 @@ fn main() -> u64 {
         } else if k < 13 {
             let p = d_pick();
             if p != SD_OV {
-                if ovl_drop(d_ov_dig(p)) != IF_OK {
+                if ovl_drop(d_ov_dig(p)) != IfRes.Ok {
                     d_fail('D', s);
                 }
                 // mirror: p and its descendants (by asking state_full)
@@ -414,7 +420,7 @@ fn main() -> u64 {
             let p = d_pick();
             if p != SD_OV {
                 let tc = d_now_us();
-                if ovl_commit(d_ov_dig(p)) != IF_OK {
+                if ovl_commit(d_ov_dig(p)) != IfRes.Ok {
                     d_fail('C', s);
                 }
                 d_open_us = wadd(d_open_us, wsub(d_now_us(), tc));
@@ -471,7 +477,7 @@ fn main() -> u64 {
             } else {
                 rc = state_begin_block(steps + 1, bufaddr(d_head_root));
             }
-            if rc != IF_OK {
+            if rc != IfRes.Ok {
                 d_fail('b', b);
             }
             d_block(steps + 1 + b);
@@ -520,7 +526,7 @@ fn main() -> u64 {
     store64(bd, 0x6b636f6c62676962);
     store64(bd + 8, steps);
     ovl_open(sf_dig(SF_NONE));
-    if state_begin_block(steps + 4, bufaddr(d_head_root)) != IF_OK {
+    if state_begin_block(steps + 4, bufaddr(d_head_root)) != IfRes.Ok {
         d_fail('B', 0);
     }
     let w = bufaddr(d_tmp) + 128;
@@ -534,14 +540,14 @@ fn main() -> u64 {
         i = i + 1;
     }
     state_root(br);
-    if ovl_seal(bd) != IF_OK {
+    if ovl_seal(bd) != IfRes.Ok {
         d_fail('S', 0);
     }
     ovl_home();
     d_check(bufaddr(d_head_root), 'H', 0);
     ovl_open(bd);
     d_check(br, 'O', 0);
-    if ovl_commit(bd) != IF_OK {
+    if ovl_commit(bd) != IfRes.Ok {
         d_fail('C', 0);
     }
     st_cp32(bufaddr(d_head_root), br);
@@ -664,7 +670,7 @@ fn d_pipe(steps: u64) -> u64 {
         } else if open == 0 && d_rand() % 2 == 0 {
             pr = bufaddr(d_head_root);
         }
-        if state_begin_block(num, pr) != IF_OK {
+        if state_begin_block(num, pr) != IfRes.Ok {
             d_fail('b', b);
         }
         open = 1;
@@ -851,7 +857,7 @@ fn d_wrap(nb: u64, steps: u64) -> u64 {
     let b = 0;
     while b < nb && b < 100000 fuel 100000 {
         let num = wadd(steps, 16 + b);
-        if state_begin_block(num, 0) != IF_OK {
+        if state_begin_block(num, 0) != IfRes.Ok {
             d_fail('b', b);
         }
         d_block(num);
@@ -947,4 +953,3 @@ fn put_w(k: u64) -> u64 {
     }
     return 0;
 }
-@kinds("a test or tool driver: compares its IF_ kinds as numbers");

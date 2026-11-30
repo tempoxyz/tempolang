@@ -390,7 +390,7 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
     let err = 0;
     if imp_env == 0 {
         err = 1;
-    } else if exec_block_begin(imp_env) != IF_OK {
+    } else if exec_block_begin(imp_env) != IfRes.Ok {
         err = 1;
     }
     if block == 1 {
@@ -428,18 +428,18 @@ fn trp_run(s: u64, last: u64, want: u64, block: u64) -> u64 {
                 ev_trace = 3;
             }
         }
-        let r = IF_OK;
+        let r = IfRes.Ok;
         if imp_is_system(t) == 1 {
             if_success = 1;
             if_gas_used = 0;
         } else if imp_env == 0 {
-            r = IF_UNAVAILABLE;
+            r = IfRes.Unavailable;
         } else {
-            r = exec_tx(t, e, imp_env);
+            r = IfRes(exec_tx(t, e, imp_env));
         }
         tr_on = 0;
         ev_trace = 0;
-        if r != IF_OK || trs_miss == 1 || if_bh_miss == 1 {
+        if r != IfRes.Ok || trs_miss == 1 || if_bh_miss == 1 {
             err = 1;
         } else if if_success != load64(e + 88) || if_gas_used != load64(e + 104) {
             err = 2;
@@ -1409,4 +1409,3 @@ unitless trf_ab.off "a field offset in an account record, kept u64: this small a
 unitless trf_sb.off "a field offset in a slot record, kept u64: this small accessor is inlined at callers passing const offsets, and tl0c binds a const argument only to a parameter spelled u64 (a unit here changes the ELF)";
 unitless m_trace_block.by_hash "a 0/1 flag: select the block by hash rather than by number, not a hash";
 unitless trf_call.root "a 0/1 flag: this is the outermost call frame, not a trie root";
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

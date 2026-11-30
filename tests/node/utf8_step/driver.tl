@@ -106,7 +106,7 @@ fn us_call(addr: u64, n: u64, fork: Fork, malformed: u64) -> u64 {
     gas_set_fork(FORK_OSAKA, fork); store64(us_env + BE_HARDFORK, fork);
     ev_pc_static = 1; ev_pc_delegate = 0;
     let saved = cf_gas;
-    us_eq(tempo_precompile_call(addr, us_zero, us_zero, us_p, n, 30000000, us_env), IF_OK);
+    us_eq(tempo_precompile_call(addr, us_zero, us_zero, us_p, n, 30000000, us_env), IfRes.Ok);
     us_eq(cf_gas, saved);
     if malformed && fork >= Fork.T11 {
         us_eq(np_abi_bad, 1); us_eq(if_pc_success, 0); us_eq(if_pc_out_len, 0);

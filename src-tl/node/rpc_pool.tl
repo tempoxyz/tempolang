@@ -755,7 +755,7 @@ fn pl_state_nonce(a20: u64, kind: NonceKind, key32: u64) -> Nonce {
     if kind == NonceKind.TwoD {
         let sl = pl_tw(12);
         pl_nonce_slot(sl, a20, key32);
-        if state_sload(pl_nonce_addr(), sl, pl_tw(13)) != IF_OK {
+        if state_sload(pl_nonce_addr(), sl, pl_tw(13)) != IfRes.Ok {
             return 0;
         }
         return hd_be64(pl_tw(13));
@@ -782,10 +782,10 @@ var pl_ch: u64;                    // 32
 // Checks the decoded tx t from a20 on a block opened over the head state
 // and drops it: handler.tl's checks before the calls (intrinsic gas, gas
 // limit, fees, fee token and the fee payer's balance, keychain, nonce
-// rules), then IF_OK without running the calls (hd_vonly / tz_vonly), as
+// rules), then IfRes.Ok without running the calls (hd_vonly / tz_vonly), as
 // the Rust pool validates with state reads and no EVM; TL_POOL_EXEC=1 runs
-// the whole transaction as before. IF_OK, IF_INVALID (pl_txerr / pl_inv) or
-// IF_UNAVAILABLE.
+// the whole transaction as before. IfRes.Ok, IfRes.Invalid (pl_txerr / pl_inv) or
+// IfRes.Unavailable.
 fn pl_exec(t: u64, a20: u64) -> u64 {
     if pl_bal == 0 {
         pl_bal = nd_alloc(32);
@@ -794,15 +794,15 @@ fn pl_exec(t: u64, a20: u64) -> u64 {
     pl_txerr = TxErr.None;
     pl_inv = 0;
     // the common 0x76 shape: accepted without the block when node/adm_fast.tl can tell
-    if af_admit(t, a20, pl_envp(), pl_xmode, pl_env_n, pl_env_h) == 1 { return IF_OK; }
-    if state_begin_block(wadd(pl_envw(BE_NUMBER), 1), 0) != IF_OK {   // 0: no parent root to check (bk_state_begin_block)
-        return IF_UNAVAILABLE;
+    if af_admit(t, a20, pl_envp(), pl_xmode, pl_env_n, pl_env_h) == 1 { return IfRes.Ok; }
+    if state_begin_block(wadd(pl_envw(BE_NUMBER), 1), 0) != IfRes.Ok {   // 0: no parent root to check (bk_state_begin_block)
+        return IfRes.Unavailable;
     }
     mem_copy(pl_xenv, pl_env, BE_SIZE);
     pl_xenv_set(BE_BASE_FEE, 0);
-    if exec_block_begin(pl_xenvp()) != IF_OK {
+    if exec_block_begin(pl_xenvp()) != IfRes.Ok {
         state_abort();
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     gas_set_fork(FORK_OSAKA, na_tempo(hf_load(mem_sl(pl_xenvp(), BE_SIZE, BE_HARDFORK, 8))));
     // the transaction's nonce stands in for the state's (the pool takes
@@ -1198,10 +1198,10 @@ fn pl_validate(n: u64) -> u64 {
         }
     }
     let r = pl_exec(t, bufaddr(pl_from20));
-    if r == IF_UNAVAILABLE {
+    if r == IfRes.Unavailable {
         return rpc_fail(1, 32000, pm_nostate, 24);
     }
-    if r != IF_OK {
+    if r != IfRes.Ok {
         return pl_exec_err();
     }
     pl_vsn = 0;
@@ -2787,17 +2787,17 @@ fn rpool_gossip_in(raw: u64, n: u64) -> u64 {
     }
     if rc == 99 && tx_direct_secp(pl_t) == 1 {
         rc = pl_rec_take(h, bufaddr(pl_from20));
-        if rc == IF_OK {
+        if rc == IfRes.Ok {
             pl_sc_note(pl_t, h, bufaddr(pl_from20));
         }
     }
     if rc == 99 {
         rc = recover_sender(pl_t, bufaddr(pl_from20));
-        if rc == IF_OK {
+        if rc == IfRes.Ok {
             pl_sc_note(pl_t, h, bufaddr(pl_from20));
         }
     }
-    if rc != IF_OK {
+    if rc != IfRes.Ok {
         return rs_refuse(32000, pm_sig, 40);
     }
     if rpc_acct_known(bufaddr(pl_from20)) == 0 {
@@ -3578,4 +3578,3 @@ unitless pl_envw.off "a byte offset into the env, kept u64: this small accessor 
 unitless pl_xenv_set.off "a byte offset into the env, kept u64: this small setter is inlined at callers passing const offsets, and tl0c binds a const argument only to a parameter spelled u64 (a unit here changes the ELF)";
 unitless pla_hash "the address of a table of PL_AN 32-byte transaction hashes, not one hash";
 unitless pl_key_nonce "writes the nonce key as a JSON object key and returns 0, not a nonce";
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

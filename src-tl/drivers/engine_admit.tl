@@ -478,7 +478,7 @@ fn ea_gen_line() -> u64 {
 }
 
 fn ea_gen_synth() -> u64 {
-    if state_root(bufaddr(ea_e_root)) != IF_OK {
+    if state_root(bufaddr(ea_e_root)) != IfRes.Ok {
         exit(62);
     }
     let i = 0;
@@ -616,7 +616,7 @@ fn ea_nline() -> u64 {
     let t = pl_decode(n);
     let h = bufaddr(ea_qh);
     let snd = bufaddr(ea_pa);
-    if t >= POOL || recover_sender(t, snd) != IF_OK || tx_sighash(t, h) != 0 {
+    if t >= POOL || recover_sender(t, snd) != IfRes.Ok || tx_sighash(t, h) != 0 {
         exit(65);
     }
     let w = wp;
@@ -713,16 +713,16 @@ fn ea_exec(t: u64) -> u64 {
     if eal_af_admit(t, a20) == 1 {
         ea_tick(9);
         ea_tick(10);
-        return IF_OK;
+        return IfRes.Ok;
     }
-    if eal_state_begin_block(wadd(ea_env64(BE_NUMBER), 1), 0) != IF_OK {
-        return IF_UNAVAILABLE;
+    if eal_state_begin_block(wadd(ea_env64(BE_NUMBER), 1), 0) != IfRes.Ok {
+        return IfRes.Unavailable;
     }
     mem_copy(pl_xenv, pl_env, BE_SIZE);
     ea_xenv_set(BE_BASE_FEE, 0);
-    if eal_exec_block_begin() != IF_OK {
+    if eal_exec_block_begin() != IfRes.Ok {
         eal_state_abort();
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     gas_set_fork(FORK_OSAKA, na_tempo(ea_env_hf()));
     if plf_kind == NonceKind.TwoD {
@@ -776,13 +776,13 @@ fn ea_seq(i: u64, rec: u64) -> u64 {
         return 12;
     }
     ea_tick(3);
-    let rc = IF_OK;
+    let rc = IfRes.Ok;
     if rec == 1 {
-        rc = recover_sender(pl_t, bufaddr(pl_from20));
+        rc = IfRes(recover_sender(pl_t, bufaddr(pl_from20)));
     } else {
         mem_copy(bufaddr(pl_from20), ea_fromp(i), 20);
     }
-    if rc != IF_OK {
+    if rc != IfRes.Ok {
         rs_pool_release();
         return 13;
     }
@@ -804,7 +804,7 @@ fn ea_seq(i: u64, rec: u64) -> u64 {
         return 16;
     }
     ea_tick(7);
-    if ea_exec(pl_t) != IF_OK {
+    if ea_exec(pl_t) != IfRes.Ok {
         rs_pool_release();
         return 17;
     }
@@ -896,12 +896,12 @@ fn ea_pass(kind: u64) -> u64 {
     let i = 0;
     if kind == 4 || kind == 5 {
         while i < ea_n && i < EA_MAXN fuel EA_MAXN {
-            if eal_state_begin_block(wadd(ea_env64(BE_NUMBER), 1), 0) != IF_OK {
+            if eal_state_begin_block(wadd(ea_env64(BE_NUMBER), 1), 0) != IfRes.Ok {
                 ea_bad(50);
             }
             mem_copy(pl_xenv, pl_env, BE_SIZE);
             ea_xenv_set(BE_BASE_FEE, 0);
-            if eal_exec_block_begin() != IF_OK {
+            if eal_exec_block_begin() != IfRes.Ok {
                 ea_bad(51);
             }
             if kind == 5 {
@@ -1518,7 +1518,7 @@ fn ea_plfrom(j: u64) -> u64 {
 // the full path for each transaction alone, on the head state (no pool):
 // "F <i> <fast> <full> <inv> <txerr> <seen>", fast 1 when af_admit
 // accepted, full ea_exec's status with af_admit off (pl_exec's block and
-// handler.tl hd_aa, validation only; IF_OK 0), its hd_inv_last and
+// handler.tl hd_aa, validation only; IfRes.Ok 0), its hd_inv_last and
 // na_txerr, seen 1 when the full path noted (hd_seen_note) the fast path's
 // seen slot at its index, 0 when it noted another there, 3 none (its
 // handler_ft lane notes it, the nonce precompile's path does not), 2 when
@@ -1707,7 +1707,7 @@ fn main() -> u64 {
         rs_pool_mark();
         let t = pl_decode(ea_len(i));
         mem_copy(bufaddr(pl_from20), bufaddr(ea_z32), 20);
-        if t >= POOL || recover_sender(t, bufaddr(pl_from20)) != IF_OK {
+        if t >= POOL || recover_sender(t, bufaddr(pl_from20)) != IfRes.Ok {
             ea_norec[i] = 1;
             if count != 2 && count != 5 {
                 ea_bad(3);
@@ -1774,4 +1774,3 @@ fn main() -> u64 {
     }
     return 0;
 }
-@kinds("a test or tool driver: compares its IF_ kinds as numbers");

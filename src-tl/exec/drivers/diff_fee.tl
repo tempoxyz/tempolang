@@ -98,7 +98,7 @@ fn dp_fee_before() -> u64 {
     }
     // the rest of resolve_fee_context, as hd_exec_tx runs it: TIP-20 USD fee
     // token and balance >= max fee (not only the effective-price collection)
-    if hd_fee_check(maxw) != IF_OK {
+    if hd_fee_check(maxw) != IfRes.Ok {
         return TxErr.Funds;
     }
     return 0;
@@ -224,4 +224,3 @@ fn dp_fee_dump_logs() -> u64 {
     put('\n');
     return 0;
 }
-@kinds("a test or tool driver: compares its IF_ kinds as numbers");

@@ -17,7 +17,7 @@ fn imp_env(key: u64, klen: u64, def: u64) -> u64 { return def; }
 
 // node/pipe.tl's
 @span(out32, 32) fn pp_xroot(out32: u64) -> u64 {
-    if state_root(out32) != IF_OK {
+    if state_root(out32) != IfRes.Ok {
         return 1;
     }
     return 0;
@@ -55,4 +55,3 @@ fn rk_cleanup() -> u64 { return 0; }
     }
     return 0;
 }
-@kinds("a test or tool driver: compares its IF_ kinds as numbers");

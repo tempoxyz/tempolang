@@ -1,8 +1,8 @@
 // The node's state seam (src-tl/node/iface.tl: state_*) over tl-store, in
 // tl0. Prefix st_ (and the iface's state_* names). Build after
 // store/keccak.tl, store/rlp.tl, store/mpt.tl, store/mpt_mem.tl,
-// store/state_root.tl and after a file declaring IF_OK, IF_UNAVAILABLE,
-// IF_INVALID, if_nonce, if_code and if_code_len (node/iface.tl minus its
+// store/state_root.tl and after a file declaring IfRes.Ok, IfRes.Unavailable,
+// IfRes.Invalid, if_nonce, if_code and if_code_len (node/iface.tl minus its
 // state_* stubs, or a driver's shim). Memory only: the persisted path
 // (store/state_kv.tl) and its stub (drivers/state_kv_stub.tl) were deleted.
 //
@@ -1658,28 +1658,28 @@ fn st_q_flush() -> u64 {
 // st_begin_one without a parent root to check.
 fn st_begin_any(number: BlockNum) -> u64 {
     if st_ready == 0 || st_in_block == 1 {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     st_in_block = 1;
     st_number = number;
     st_jn = 0;
     st_jep = wadd(st_jep, 1);
     st_nwiped = 0;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // Block number opens over the state whose root is the 32 bytes at
 // parent_root32 (0: no check, never read).
 @span(parent_root32, 32) fn st_begin_one(number: BlockNum, parent_root32: StateRoot) -> u64 {
     if st_ready == 0 || st_in_block == 1 {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     // (a process forked after r3's start cannot root: store/state_r3.tl)
     if parent_root32 != 0 && sr3_here() == 1 {
         let t = bufaddr(st_tb) + 256;
         state_root(t);
         if st_eq(t, parent_root32, 32) == 0 {
-            return IF_INVALID;
+            return IfRes.Invalid;
         }
     }
     return st_begin_any(number);
@@ -1687,7 +1687,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
 
 @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let a = 0;
     if st_want != 0 && st_hint_acct(st_want, addr20) == 1 {
@@ -1702,24 +1702,24 @@ fn st_begin_any(number: BlockNum) -> u64 {
         if_nonce = 0;
         st_zero32(bal32);
         st_cp32(codehash32, bufaddr(st_keb));
-        return IF_OK;
+        return IfRes.Ok;
     }
     let r = st_ar(a);
     if load64(r + ST_A_EXISTS) == 0 {
         if_nonce = 0;
         st_zero32(bal32);
         st_cp32(codehash32, bufaddr(st_keb));
-        return IF_OK;
+        return IfRes.Ok;
     }
     if_nonce = load64(r + ST_A_NONCE);
     st_cp32(bal32, r + ST_A_BAL);
     st_cp32(codehash32, r + ST_A_CH);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @refines(rs_set_account, rk_check_all) @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let h = st_want;
     st_want = 0;
@@ -1734,7 +1734,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
         if_rec = st_amk(addr20);
     }
     if if_rec == ST_FULL {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let a = st_ar(if_rec);
     st_jacct(a);
@@ -1743,12 +1743,12 @@ fn st_begin_any(number: BlockNum) -> u64 {
     st_cp32(a + ST_A_BAL, bal32);
     st_cp32(a + ST_A_CH, codehash32);
     st_dirty_a(a);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20, slot32, 32, out32, 32) fn bk_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let s = 0;
     if st_want != 0 && st_hint_slot(st_want, addr20, slot32) == 1 {
@@ -1761,21 +1761,21 @@ fn st_begin_any(number: BlockNum) -> u64 {
         let a = st_aget(addr20);
         if a == 0 {
             st_zero32(out32);
-            return IF_OK;
+            return IfRes.Ok;
         }
         s = st_sget(st_ar(a), slot32);
     }
     if s == 0 {
         st_zero32(out32);
-        return IF_OK;
+        return IfRes.Ok;
     }
     st_cp32(out32, st_sr(s) + ST_S_VAL);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @refines(rs_sstore, rk_check_all) @span(addr20, 20, slot32, 32, val32, 32) fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let h = st_want;
     st_want = 0;
@@ -1788,23 +1788,23 @@ fn st_begin_any(number: BlockNum) -> u64 {
     } else {
         a0 = st_amk(addr20);
         if a0 == ST_FULL {
-            return IF_UNAVAILABLE;
+            return IfRes.Unavailable;
         }
         if_rec = st_smk(st_ar(a0), slot32);
         if if_rec == ST_FULL {
-            return IF_UNAVAILABLE;
+            return IfRes.Unavailable;
         }
     }
     let a = st_ar(a0);
     let s = st_sr(if_rec);
     if load64(a + ST_A_EXISTS) == 1 && st_eq(s + ST_S_VAL, val32, 32) == 1 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     st_touch(a);
     st_jslot(s);
     st_cp32(s + ST_S_VAL, val32);
     st_dirty_s(s);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // bk_state_sstore of a slot whose trie key hslot32 the caller already
@@ -1813,37 +1813,37 @@ fn st_begin_any(number: BlockNum) -> u64 {
 // would take it from bk_state_hslot_offer's memo; no record hint.
 @span(addr20, 20, slot32, 32, val32, 32, hslot32, 32) fn bk_state_sstore_h(addr20: u64, slot32: u64, val32: u64, hslot32: u64) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     st_want = 0;
     let a0 = st_amk(addr20);
     if a0 == ST_FULL {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if_rec = st_smk_h(st_ar(a0), slot32, hslot32);
     if if_rec == ST_FULL {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let a = st_ar(a0);
     let s = st_sr(if_rec);
     if load64(a + ST_A_EXISTS) == 1 && st_eq(s + ST_S_VAL, val32, 32) == 1 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     st_touch(a);
     st_jslot(s);
     st_cp32(s + ST_S_VAL, val32);
     st_dirty_s(s);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(codehash32, 32) fn bk_state_code(codehash32: CodeHash) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if st_eq(codehash32, bufaddr(st_keb), 32) == 1 {
         if_code = st_kempty;
         if_code_len = 0;
-        return IF_OK;
+        return IfRes.Ok;
     }
     if st_ctab == 0 {
         exit(81);
@@ -1856,12 +1856,12 @@ fn st_begin_any(number: BlockNum) -> u64 {
     if e == 0 {
         if_code = 0;
         if_code_len = 0;
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     let r = st_cr(e);
     if_code = load64(r + 32);
     if_code_len = load64(r + 40);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // 1 when account record a already has exactly this code: empty code under
@@ -1906,11 +1906,11 @@ fn st_begin_any(number: BlockNum) -> u64 {
 
 @refines(rs_set_code, rk_check_all) @span(addr20, 20, code, code_len) fn bk_state_set_code(addr20: u64, code: u64, code_len: Len) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let a0 = st_amk(addr20);
     if a0 == ST_FULL {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let a = st_ar(a0);
     let ch = bufaddr(st_tb) + 320;
@@ -1929,7 +1929,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
         if st_cent(h) == 0 {
             let e = st_cnew_ent(ch, code_len, h);
             if e == ST_FULL {
-                return IF_UNAVAILABLE;
+                return IfRes.Unavailable;
             }
             rlp_copy(st_cbuf(load64(st_cr(e) + 32), code_len), code, code_len);
             if st_fetch == 1 {
@@ -1945,7 +1945,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
     st_jacct(a);
     st_cp32(a + ST_A_CH, ch);
     st_dirty_a(a);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // TIP-1108 config commitment (node/iface.tl): zero for a missing account.
@@ -1953,36 +1953,36 @@ fn st_begin_any(number: BlockNum) -> u64 {
 // validate here (the extension rule applies where a leaf is decoded).
 @span(addr20, 20, out32, 32) fn bk_state_config_commitment(addr20: u64, out32: u64) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let a = st_aget(addr20);
     if a == 0 {
         st_zero32(out32);
-        return IF_OK;
+        return IfRes.Ok;
     }
     let r = st_ar(a);
     if load64(r + ST_A_EXISTS) == 0 {
         st_zero32(out32);
-        return IF_OK;
+        return IfRes.Ok;
     }
     st_cp32(out32, r + ST_A_CC);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @refines(rs_set_cc, rk_check_all) @span(addr20, 20, h32, 32) fn bk_state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let a0 = st_amk(addr20);
     if a0 == ST_FULL {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let a = st_ar(a0);
     st_touch(a);
     st_jacct(a);
     st_cp32(a + ST_A_CC, h32);
     st_dirty_a(a);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // The account leaf's extension item (alloy-trie account-ext, Tempo's
@@ -2002,15 +2002,15 @@ fn st_begin_any(number: BlockNum) -> u64 {
 // header). A missing account is left alone.
 @refines(rs_destroy, rk_check_all) @span(addr20, 20) fn bk_state_destroy(addr20: u64) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let a0 = st_aget(addr20);
     if a0 == 0 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     let a = st_ar(a0);
     if load64(a + ST_A_EXISTS) == 0 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     if st_fetch == 1 {
         // the stored slots first, so the loop below clears every one
@@ -2026,7 +2026,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
     st_dirty_a(a);
     st_nwiped = wadd(st_nwiped, 1);
     if st_canary == 4 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     let s = load64(a + ST_A_SLOTS);
     let n = 0;
@@ -2040,7 +2040,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
         s = load64(r + ST_S_NEXT);
         n = n + 1;
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // EIP-161: delete a touched empty account (and anything in its storage).
@@ -2055,17 +2055,17 @@ fn st_begin_any(number: BlockNum) -> u64 {
 
 @refines(rs_revert, rk_check_all) fn state_revert(cp: u64) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if cp > st_jn {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     while st_jn > cp fuel 1099511627776 {
         st_jn = st_jn - 1;
         st_undo(st_jent(st_jn));
     }
     st_jep = wadd(st_jep, 1);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // Around the forks of workers that never touch the tries (node/import.tl
@@ -2090,7 +2090,7 @@ fn state_root_pre() -> u64 {
 
 @run @refines(rs_root, rk_check_all) @span(out32, 32) fn state_root(out32: u64) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if st_root_ok != 1 {
         if st_r3 == 1 {
@@ -2100,7 +2100,7 @@ fn state_root_pre() -> u64 {
         }
     }
     st_cp32(out32, bufaddr(st_rootb));
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // The root from the mpt_mem tries: the dirty records inserted, the changed
@@ -2121,7 +2121,7 @@ fn st_root_mm() -> u64 {
 
 fn st_commit_one() -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if st_nwiped > 0 {
         let j = 0;
@@ -2139,12 +2139,12 @@ fn st_commit_one() -> u64 {
     st_jep = wadd(st_jep, 1);
     st_in_block = 0;
     if st_fetch == 1 { st_back(StBack.Idle, 0, 0, 0); }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @refines(rs_abort, rk_check_all) fn bk_state_abort() -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if st_canary == 2 && st_jn > 0 {
         st_jn = st_jn - 1;
@@ -2152,7 +2152,7 @@ fn st_commit_one() -> u64 {
     state_revert(0);
     st_nwiped = 0;
     st_in_block = 0;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // --- incremental root (memory mode) -----------------------------------------
@@ -3061,7 +3061,7 @@ var st_par_ran: u64;
 // The same root recomputed from scratch over the tables (state_root.tl).
 @span(out32, 32) fn state_root_full(out32: u64) -> u64 {
     if st_ready == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     sr_begin();
     let i = 0;
@@ -3082,7 +3082,7 @@ var st_par_ran: u64;
         i = i + 1;
     }
     sr_root(out32);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // Counts for reports: accounts and slot records held, writes refused.

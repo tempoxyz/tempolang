@@ -113,7 +113,7 @@ var xsn_miss: u64;
         return 18446744073709551615;
     }
     let v = bufaddr(xsn_v);
-    if tp_if_sload(bufaddr(xsn_non), slot, v) != IF_OK {
+    if tp_if_sload(bufaddr(xsn_non), slot, v) != IfRes.Ok {
         return 18446744073709551615;
     }
     if xsn_be8(v) != 0 || xsn_be8(v + 8) != 0 || xsn_be8(v + 16) != 0 {
@@ -132,7 +132,7 @@ var xsn_miss: u64;
         return XadRej.Acct;
     }
     let ch = bufaddr(xsn_ch);
-    if tp_if_account(a, bufaddr(xsn_bal), ch) != IF_OK {
+    if tp_if_account(a, bufaddr(xsn_bal), ch) != IfRes.Ok {
         return XadRej.Acct;
     }
     let ke = bufaddr(xsn_ke);
@@ -155,7 +155,7 @@ var xsn_miss: u64;
     let sl = bufaddr(xsn_sl);
     keccak256(mb, 64, sl);
     let v = bufaddr(xsn_v);
-    if tp_if_sload(bufaddr(xsn_path), sl, v) != IF_OK {
+    if tp_if_sload(bufaddr(xsn_path), sl, v) != IfRes.Ok {
         return XadRej.Acct;
     }
     if xsn_be8(v) != 0 || xsn_be8(v + 8) != 0 {
@@ -386,7 +386,7 @@ fn xe_adm_open() -> u64 {
     let sl = bufaddr(xsn_sl);
     keccak256(mb, 64, sl);
     let v = bufaddr(xsn_v);
-    if tp_if_sload(bufaddr(xsn_403), sl, v) != IF_OK {
+    if tp_if_sload(bufaddr(xsn_403), sl, v) != IfRes.Ok {
         return 0;
     }
     if load8(v + 23) != 0 {
@@ -397,7 +397,7 @@ fn xe_adm_open() -> u64 {
     store64(sl + 16, 0);
     store64(sl + 24, 0);
     store8(sl + 31, 7);
-    if tp_if_sload(t, sl, v) != IF_OK {
+    if tp_if_sload(t, sl, v) != IfRes.Ok {
         return 0;
     }
     return xsn_be8(v + 4) == 1;
@@ -888,4 +888,3 @@ fn xsn_tok_refresh() -> u64 {
     if k == 6 { return xsn_n_del; }
     return xsn_n_ev;
 }
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

@@ -420,7 +420,7 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
     d3e_owner_x(3);
     xs_cp32(out32, bufaddr(d3e_z));
     if (k == XsKind.Slot) != (d3e_isacct(kid) == 0) || k > XsKind.Acc {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     let e = d3e_hold(d3e_rt_own(D3Site.Fill), kid);
     d3e_n_filled = wadd(d3e_n_filled, 1);
@@ -430,7 +430,7 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
     let b = bufaddr(d3e_b);
     d3e_rt_aget(e, b);
     if v3t_r(b, 112, 0) == 0 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     if k == XsKind.ABal {
         xs_cp32(out32, mpt_sl(b, 112, 16, 32));
@@ -441,7 +441,7 @@ fn d3e_hold(o: V3Own, kid: u64) -> u64 {
     } else {
         xs_cp32(out32, mpt_sl(b, 112, 80, 32));
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // Account key kid handed back with its final committed state (exists 0:
@@ -733,7 +733,7 @@ fn d3e_r3_stream(off: Off, n: Len) -> u64 {
     }
     d3e_r3part = 0;
     d3e_r3hw = wadd(off, n);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // The ring index of account kid's group in [off, end), or D3E_NONE.
@@ -780,7 +780,7 @@ fn d3e_of_range(off: Off) -> u64 {
     while k < n fuel D3E_WMAX {
         let i = wadd(off, k);
         if xw_kind(i) == XsKind.Del && d3e_gfind(xw_kid(i), off, end) == D3E_NONE {
-            return IF_INVALID;
+            return IfRes.Invalid;
         }
         k = k + 1;
     }
@@ -849,7 +849,7 @@ fn d3e_of_range(off: Off) -> u64 {
         d3e_r3lo = off;
         d3e_r3hw = off;
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // The parent of range x (a pending block's, or D3E_NONE: a range never

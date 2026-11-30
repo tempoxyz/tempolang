@@ -2420,11 +2420,11 @@ Units rule ratchet: units_untyped <= 0 declarations (those with neither a unit n
 
 Fork ratchet: raw_forks <= 0 under src-tl (scripts/meter.d/kinds.sh: a comparison or cast of a Fork or Hardfork outside exec/gas.tl and its gate functions; tl0c rejects them as error 161, and the meter keeps the files no build reaches at 0 too).
 
-Kinds ratchet: raw_kinds <= 356 in node/, exec/, store/, xe/, net/, consensus/ (scripts/meter.d/kinds.sh: == or != with a const of a kind family; it only goes down as families become enums).
+Kinds ratchet: raw_kinds <= 130 in node/, exec/, store/, xe/, net/, consensus/ (scripts/meter.d/kinds.sh: == or != with a const of a kind family; it only goes down as families become enums).
 
-Enum share ratchet: enum_share >= 893 tenths of a percent of the kind comparisons there on enums (it only goes up).
+Enum share ratchet: enum_share >= 961 tenths of a percent of the kind comparisons there on enums (it only goes up).
 
-Kinds escape ratchet: kinds_escapes <= 55 files under those directories marked @kinds("why") (it only goes down).
+Kinds escape ratchet: kinds_escapes <= 15 files under those directories marked @kinds("why") (it only goes down).
 
 Schedule ratchet: builtin_scheds <= 6 calls of imp_sched_builtin outside node/import.tl (scripts/meter.d/kinds.sh: each runs a chain id's built-in fork schedule on purpose; it only goes down).
 
@@ -2925,7 +2925,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/drivers/node_follow.tl` | `ys_fdmap` | mmap(2) with no hint of n read-write MAP_SHARED and MAP_NORESERVE bytes of fd, a memfd of at least n bytes: a result at or above 2^47 is the kernel's -errno and returns 0, any other maps n bytes |
 | `src-tl/drivers/node_follow.tl` | `ys_madv` | madvise(2) MADV_DONTFORK (10) or MADV_DOFORK (11), its only advice values (halts otherwise), of whole private anonymous mappings ys_dontfork read from /proc/self/maps (start and length as listed): the pages stay mapped in this process, only a fork leaves them out |
 | `src-tl/drivers/node_follow.tl` | `ys_exec` | execve(2) of the exec block ys_execblk wrote at s (s + 64 the NUL-terminated path, s the argv array, s + 16 the envp array, their strings inside its 512 bytes), in a child just forked, then exit_group(2) 127 when execve returns |
-| `src-tl/drivers/node_state_disk.tl` | `d_code` | if_code holds if_code_len bytes once state_code returned IF_OK (the backend sets them together); read only right after that call |
+| `src-tl/drivers/node_state_disk.tl` | `d_code` | if_code holds if_code_len bytes once state_code returned IfRes.Ok (the backend sets them together); read only right after that call |
 | `src-tl/drivers/ws_client.tl` | `wc_argv1` | argv: copies command-line argument 1 into the 16-byte wc_arg, at most 16 bytes |
 | `src-tl/drivers/xe_intake.tl` | `xit_argv` | argv: copies command-line argument i (at most 23 bytes) into the 24-byte xit_arg |
 | `src-tl/dst/rng.tl` | `dst_argv` | calls the argv builtin, which writes at most 64 bytes into dst_abuf ([u8; 64]) |
@@ -3134,7 +3134,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/exec/tempo.tl` | `tp_evenv` | ev_env is 0 or the TP_ENVB-byte block evm.tl's init (rt_alloc(32 * ENV_N)) allocated (its only assignment); halts on 0 |
 | `src-tl/exec/tempo.tl` | `tp_tg` | tp_t is 0 or the 512-byte block (32 * 16) tp_init allocated (its only assignment); halts on 0 |
 | `src-tl/exec/tempo.tl` | `tp_mbb` | tp_mb is 0 or the 128-byte block tp_init made (its only assignment); halts on 0 |
-| `src-tl/exec/tempo.tl` | `tp_ifcode` | if_code holds if_code_len bytes once tp_if_code returned IF_OK (the interface sets them together); halts unless n == if_code_len and if_code != 0 |
+| `src-tl/exec/tempo.tl` | `tp_ifcode` | if_code holds if_code_len bytes once tp_if_code returned IfRes.Ok (the interface sets them together); halts unless n == if_code_len and if_code != 0 |
 | `src-tl/exec/tempo.tl` | `tp_ccb` | tp_cc is 0 or the TP_CCB-byte block tp_cc_alloc allocated (its only assignment); allocates it here; halts on 0 |
 | `src-tl/exec/tempo.tl` | `tp_bh_acct` | raw loads of the caller's 20-byte address |
 | `src-tl/exec/tempo.tl` | `tp_if_account` | node state interface: the embedder's state_account |

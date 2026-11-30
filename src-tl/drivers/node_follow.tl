@@ -668,7 +668,7 @@ fn root_settle(num: u64) -> u64 {
         return 1;
     }
     let ok = 0;
-    if state_root(bufaddr(fl_tmp)) == IF_OK && mem_eq(bufaddr(fl_tmp), imp_p_sroot_m(), 32) == 1 {
+    if state_root(bufaddr(fl_tmp)) == IfRes.Ok && mem_eq(bufaddr(fl_tmp), imp_p_sroot_m(), 32) == 1 {
         ok = 1;
     }
     imp_root_deferred = 0;
@@ -1582,7 +1582,7 @@ fn ys_child(w: u64, off: u64, cnt: u64) -> u64 {
                     let h = mem_sl(hr, len, k * 21, 21);
                     let x = mem_sl(hr, len, nt * 21 + k * HD_HX, HD_HX);
                     hd_hx_none(x);
-                    if recover_sender(wadd(t0, k), tmp20) == IF_OK {
+                    if recover_sender(wadd(t0, k), tmp20) == IfRes.Ok {
                         hd_hx_fill(wadd(t0, k), tmp20, x, 1);
                         store8(h, 0);
                         mem_copy(h + 1, tmp20, 20);
@@ -3231,4 +3231,3 @@ fn main() -> u64 {
     return 0;
 }
 @halts("a test or tool: bad input or a failed check stops it");
-@kinds("a test or tool driver: compares its IF_ kinds as numbers");

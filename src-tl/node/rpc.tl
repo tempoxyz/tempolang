@@ -1826,10 +1826,10 @@ fn m_code() -> u64 {
     if rpc_acct_known(bufaddr(rpc_a20)) == 0 {
         return rpc_fail(1, 32000, rm_nostate, 32);
     }
-    if state_account(bufaddr(rpc_a20), bufaddr(rpc_w1), bufaddr(rpc_w2)) != IF_OK {
+    if state_account(bufaddr(rpc_a20), bufaddr(rpc_w1), bufaddr(rpc_w2)) != IfRes.Ok {
         return rpc_fail(1, 32000, rm_nostate, 32);
     }
-    if state_code(bufaddr(rpc_w2)) != IF_OK {
+    if state_code(bufaddr(rpc_w2)) != IfRes.Ok {
         return rpc_fail(1, 32000, rm_nostate, 32);
     }
     // the code (state_code's if_code_len bytes at if_code) through the
@@ -1857,7 +1857,7 @@ fn m_storage() -> u64 {
     if rpc_slot_known(bufaddr(rpc_a20), bufaddr(rpc_w1)) == 0 {
         return rpc_fail(1, 32000, rm_nostate, 32);
     }
-    if state_sload(bufaddr(rpc_a20), bufaddr(rpc_w1), bufaddr(rpc_w2)) != IF_OK {
+    if state_sload(bufaddr(rpc_a20), bufaddr(rpc_w1), bufaddr(rpc_w2)) != IfRes.Ok {
         return rpc_fail(1, 32000, rm_nostate, 32);
     }
     return rj_hex(bufaddr(rpc_w2), 32);
@@ -1873,7 +1873,7 @@ fn m_tx_count() -> u64 {
     if rpc_acct_known(bufaddr(rpc_a20)) == 0 {
         return rpc_fail(1, 32000, rm_nostate, 32);
     }
-    if state_account(bufaddr(rpc_a20), bufaddr(rpc_w1), bufaddr(rpc_w2)) != IF_OK {
+    if state_account(bufaddr(rpc_a20), bufaddr(rpc_w1), bufaddr(rpc_w2)) != IfRes.Ok {
         return rpc_fail(1, 32000, rm_nostate, 32);
     }
     let n1 = rpc_pl[1];
@@ -2641,4 +2641,3 @@ unitless m_block_by.by_hash "a 0/1 flag: select the block by hash rather than by
 unitless m_count_by.by_hash "a 0/1 flag: select the block by hash rather than by number, not a hash";
 unitless m_uncles_by.by_hash "a 0/1 flag: select the block by hash rather than by number, not a hash";
 unitless m_tx_by_idx.by_hash "a 0/1 flag: select the block by hash rather than by number, not a hash";
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

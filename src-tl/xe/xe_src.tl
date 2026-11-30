@@ -435,7 +435,7 @@ var xsv_v0_w: [u8; 32];
     if rcw_state(s) == 1 && rcw_res != 0 {
         // the job's status (u64) and sender at rcw_res + 24 and + 32
         mem_copy(bufaddr(xsv_v0_w), wadd(rcw_res, 24), 28);
-        if load64(bufaddr(xsv_v0_w)) == IF_OK {
+        if load64(bufaddr(xsv_v0_w)) == IfRes.Ok {
             mem_copy(r + XR_SENDER, bufaddr(xsv_v0_w) + 8, 20);
             return 1;
         }
@@ -558,4 +558,3 @@ fn xsv_v0_unpool(r: u64) -> u64 {
     }
     return 0;
 }
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

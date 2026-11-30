@@ -288,12 +288,12 @@ var sf_stacked: u64;          // blocks stacked on an open one (stats)
         let rb = bufaddr(sf_tb) + 128;
         state_root(rb);
         if st_eq(rb, parent_root32, 32) == 0 {
-            return IF_INVALID;
+            return IfRes.Invalid;
         }
     }
     st_number = number;
     sf_stacked = wadd(sf_stacked, 1);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // ---- existence ----
@@ -495,7 +495,7 @@ fn sf_undirty() -> u64 {
 @span(d32, 32) fn ovl_head(d32: u64) -> u64 {
     sf_init();
     st_cp32(bufaddr(sf_hb), d32);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @refines(rs_ovl_open, rk_check_all) fn ovl_open(d32: u64) -> u64 {
@@ -512,13 +512,13 @@ fn sf_undirty() -> u64 {
     if d32 != 0 && st_eq(sf_r32(d32), bufaddr(sf_hb), 32) == 0 {
         x = sf_find(sf_r32(d32));
         if x >= SF_OV_MAX {
-            return IF_INVALID;
+            return IfRes.Invalid;
         }
     }
     sf_position(x);
     sf_open = 1;
     sf_open_par = x;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // A new capture-set epoch for n journal entries: its cells are the first
@@ -570,14 +570,14 @@ fn sf_set_add(e: u64) -> u64 {
 @refines(rs_ovl_seal, rk_check_all) @span(d32, 32) fn ovl_seal(d32: u64) -> u64 {
     sf_init();
     if sf_open == 0 || st_in_block == 0 || sf_find(d32) != SF_NONE {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     let slot = 0;
     while slot < SF_OV_MAX && sf_ov_live[slot] == 1 fuel SF_OV_MAX {
         slot = slot + 1;
     }
     if slot == SF_OV_MAX {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     // the tries hold the block's post-state when its root was the last
     // thing computed (see sf_tpos)
@@ -654,7 +654,7 @@ fn sf_set_add(e: u64) -> u64 {
             sf_ml_op(1, d32, sf_dig(sf_open_par), st_number, sf_mlat(0, wn), wn);
         }
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // The digest of overlay o, the committed head's for SF_NONE.
@@ -698,12 +698,12 @@ fn sf_under(i: u64, x: u64) -> u64 {
             bk_state_abort();
         }
         sf_open = 0;
-        return IF_OK;
+        return IfRes.Ok;
     }
     let dg = sf_r32(d32);
     let x = sf_find(dg);
     if x >= SF_OV_MAX || st_in_block == 1 {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     let p = 0;
     while p < sf_depth && sf_path[p] != x fuel SF_OV_MAX {
@@ -736,14 +736,14 @@ fn sf_under(i: u64, x: u64) -> u64 {
     if sf_ml != 0 {
         sf_ml_op(3, dg, dg, 0, bufaddr(sf_mlhb), 0);
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @refines(rs_ovl_commit, rk_check_all) @span(d32, 32) fn ovl_commit(d32: u64) -> u64 {
     sf_init();
     let x = sf_find(d32);
     if x >= SF_OV_MAX || st_in_block == 1 {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     sf_position(x);
     if st_fetch == 1 {
@@ -812,7 +812,7 @@ fn sf_under(i: u64, x: u64) -> u64 {
         sf_ml_op(2, d32, d32, 0, bufaddr(sf_mlhb), 0);
     }
     if st_fetch == 1 { st_back(StBack.Idle, 0, 0, 0); }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // ovl_commit ends with StBack.Idle on a disk store (st_fetch 1), as
@@ -904,7 +904,7 @@ fn sf_compact() -> u64 {
     }
     sf_open = 0;
     sf_position(SF_NONE);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // ---- history ----
@@ -1294,12 +1294,12 @@ var sf_ws_code: u64;
 }
 
 // Applies a write set (ovl_dump's, n bytes at p) to the open block,
-// journaled as execution would: IF_OK, IF_INVALID on a bad record or a
+// journaled as execution would: IfRes.Ok, IfRes.Invalid on a bad record or a
 // full slab (the caller drops the open block).
 @span(p, n) fn ovl_load(p: u64, n: u64) -> u64 {
     sf_init();
     if sf_open == 0 {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     return ovl_ws_apply(p, n);
 }
@@ -1309,7 +1309,7 @@ var sf_ws_code: u64;
 @span(p, n) fn ovl_ws_apply(p: u64, n: u64) -> u64 {
     sf_init();
     if st_in_block == 0 {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     let w = 0;
     let it = 0;
@@ -1317,24 +1317,24 @@ var sf_ws_code: u64;
         it = it + 1;
         let left = n - w;
         if left < 8 {
-            return IF_INVALID;
+            return IfRes.Invalid;
         }
         let kind = load64(st_sl(p, n, w, 8));
         if kind == 1 && left >= SF_WS_A {
-            if sf_ws_set_acct(st_sl(p, n, w, SF_WS_A)) != IF_OK {
-                return IF_INVALID;
+            if sf_ws_set_acct(st_sl(p, n, w, SF_WS_A)) != IfRes.Ok {
+                return IfRes.Invalid;
             }
             w = w + SF_WS_A;
         } else if kind == 2 && left >= SF_WS_S {
-            if sf_ws_set_slot(st_sl(p, n, w, SF_WS_S)) != IF_OK {
-                return IF_INVALID;
+            if sf_ws_set_slot(st_sl(p, n, w, SF_WS_S)) != IfRes.Ok {
+                return IfRes.Invalid;
             }
             w = w + SF_WS_S;
         } else if kind == 3 && left >= SF_WS_C {
             let qc = st_sl(p, n, w, SF_WS_C);
             let len = load64(qc + 40);
             if len > n || (len + 7) / 8 * 8 > left - SF_WS_C {
-                return IF_INVALID;
+                return IfRes.Invalid;
             }
             if st_ctab == 0 {
                 exit(81);
@@ -1343,24 +1343,24 @@ var sf_ws_code: u64;
             if st_cent(h) == 0 {
                 let e = st_cnew_ent(qc + 8, len, h);
                 if e == ST_FULL {
-                    return IF_INVALID;
+                    return IfRes.Invalid;
                 }
                 rlp_copy(st_cbuf(load64(st_cr(e) + 32), len), st_sl(p, n, w + SF_WS_C, len), len);
             }
             w = w + SF_WS_C + (len + 7) / 8 * 8;
         } else {
-            return IF_INVALID;
+            return IfRes.Invalid;
         }
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // A kind 1 (account) and a kind 2 (slot) write set record applied to the
-// open block, journaled: IF_OK, IF_INVALID for a full slab.
+// open block, journaled: IfRes.Ok, IfRes.Invalid for a full slab.
 @span(q, SF_WS_A) fn sf_ws_set_acct(q: u64) -> u64 {
     let a = st_amk(q + 8);
     if a == ST_FULL {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     let ar = st_ar(a);
     st_jacct(ar);
@@ -1370,23 +1370,23 @@ var sf_ws_code: u64;
     st_cp32(ar + ST_A_CH, q + 80);
     st_cp32(ar + ST_A_CC, q + 112);
     st_dirty_a(ar);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(q, SF_WS_S) fn sf_ws_set_slot(q: u64) -> u64 {
     let a = st_amk(q + 8);
     if a == ST_FULL {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     let s = st_smk(st_ar(a), q + 32);
     if s == ST_FULL {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     let sr = st_sr(s);
     st_jslot(sr);
     st_cp32(sr + ST_S_VAL, q + 64);
     st_dirty_s(sr);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // exec/par_ahead.tl's long-lived workers, after replaying the committer's
@@ -1907,7 +1907,7 @@ var sf_bl_n: u64;             // dump entries read (stats)
 @span(out32, 32) fn state_genesis_root(out32: u64) -> u64 {
     if sf_al_on == 1 {
         st_cp32(out32, bufaddr(sf_al_fb));
-        return IF_OK;
+        return IfRes.Ok;
     }
     return state_root(out32);
 }
@@ -2236,4 +2236,3 @@ fn sf_file_size(path: u64) -> u64 {
 
 
 unitless sf_mlat.off "an offset in the write-set scratch, kept u64: callers pass 0 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");
