@@ -405,9 +405,15 @@ verify)
   # over RPC (TAG.chain) and the blocks load_sum.py counted (the run's
   # blocks-<phase>.jsonl), and the run's last finalized block against the
   # stored one at its height (xe_chain_check.py)
+  # A run with neither (no load.sh measurement to tie, such as a replay of a
+  # kept store) skips the check: no import_chain_ok row, nothing refused.
   ca=(); [ ! -s "$SD/results/$tag.chain" ] || ca=(--chain "$SD/results/$tag.chain")
-  [ ${#ca[@]} -gt 0 ] || echo "xe_box: verify $tag: no chain over RPC ($SD/results/$tag.chain, load.sh's LOAD_CHAIN): only load_sum's blocks checked" >&2
   rows=(); for f in "$log".d/blocks-*.jsonl; do [ ! -f "$f" ] || rows+=("$f"); done
+  cok=1
+  if [ ${#ca[@]} -eq 0 ] && [ ${#rows[@]} -eq 0 ]; then
+    echo "xe_box: verify $tag: no chain over RPC ($SD/results/$tag.chain) and no load_sum blocks: the store is not tied to a measurement" >&2
+  else
+  [ ${#ca[@]} -gt 0 ] || echo "xe_box: verify $tag: no chain over RPC ($SD/results/$tag.chain, load.sh's LOAD_CHAIN): only load_sum's blocks checked" >&2
   vc=$SD/results/$tag.verify.chain
   python3 -I scripts/engine/xe_chain_check.py "$st" "$n" "${ca[@]}" --fin "$n" "$h" "${rows[@]}" > "$vc" 2>&1
   cok=$(sed -n 's/^chain_ok //p' "$vc"); crows=$(sed -n 's/^chain_rows //p' "$vc"); clines=$(sed -n 's/^chain_lines //p' "$vc")
@@ -419,6 +425,7 @@ verify)
     else echo "xe_box: verify $tag: FAIL: xe_chain_check.py gave no verdict: $vc"; fi
   fi
   printf '{"metric":"import_chain_ok","value":%s}\n{"metric":"import_chain_lines","value":%s}\n{"metric":"import_chain_rows","value":%s}\n' "${cok:-0}" "${clines:-0}" "${crows:-0}" >> "$SD/results/$tag.jsonl"
+  fi
   [ $rr = 0 ] && [ $tlv = 0 ] && [ "$cok" = 1 ] ;;
 rverify)
   # TAG N HASH: Rust tempo (scripts/verify/rust_replay.sh) re-executes the
