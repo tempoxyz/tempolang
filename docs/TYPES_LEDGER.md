@@ -40,6 +40,15 @@ without one, and a ratchet without a meter. Today: deterministic (det.sh),
 trusted, trusted_lines (trusted.sh), intrinsics (intrinsics.sh), bugrev
 and corpus_open (corpus.sh).
 
+CI: the light gate (.github/workflows/light-gate.yml, non-blocking) runs
+`meter.sh --check`, `scorecard.sh --check` and `lint-tree.sh` in one job
+and bugrev in six shards on every push to main and every pull request. Its
+first main run (cf8f0d41, ubuntu-latest): checks 4m53s, bugrev 1/6 2m00s,
+2/6 2m57s, 3/6 6m37s, 4/6 3m07s, 5/6 2m16s, 6/6 18m47s. The long shard is
+the one holding bugrev/d3h_owner_wipe, which runs the whole disk3 state
+suite (`tests/node/state_disk3/run.sh 1 300`); more shards do not shorten
+it. That run's meter failed on main itself (halts_input 4615 > 4614).
+
 ## Ledger
 
 | rank | feature (default-on) | bug classes killed | bugs caught (bugrev) | perf delta | meter | commit |
