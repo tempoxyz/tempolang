@@ -2883,10 +2883,12 @@ the count at 0, so a new file is checked by default).
 Determinism scope ratchet: det_unmarked <= 0 files (the scope's files
 without either marker; scripts/meter.d/det.sh lists them as detunmarked).
 
-Determinism escape ratchet: det_escaped <= 4225 function lines (the lines of
+Determinism escape ratchet: det_escaped <= 4232 function lines (the lines of
 `@nondeterministic("why")` functions and of escaped files under src-tl: 51
 functions and net/p2p_fetch.tl when it was set; it only goes down, in the
-push that narrows an escape into a seam).
+push that narrows an escape into a seam; 4225 to 4232 for the warm-build
+post's claim, node/import.tl imp_wm_hand's handshake with the other
+builder, process coordination over shared memory like the rest of it).
 
 Units ratchet: units_typed >= 1092 declarations (the domain-named globals, parameters and results of node/, exec/, store/, xe/, consensus/ and net/ that carry a unit: scripts/meter.d/units.sh, "Domain units by default"). Raise it as coverage grows.
 
