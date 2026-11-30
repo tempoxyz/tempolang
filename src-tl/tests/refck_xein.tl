@@ -72,11 +72,11 @@
 // page's gtx bumped after each leader step, 2 a staged record's intrinsic
 // gas one less, 3 one admitted ref dropped from the pool, 4 the reference's
 // table from FORK_CANCUN (no EIP-7623 floor). The word "cap" signs template
-// 7 with a gas limit over the per-transaction cap (30,000,001): admission
-// checks the block's gas limit only (xin_ahead's xe_adm_head(ts, 0, gl))
-// and admits it where the node's pl_admit (af_hchk, hd_aa's
-// validate_tx_gas_limit_cap) refuses it: a known divergence, pinned as a
-// failing line in refck_xein.run until admission takes the fork's cap.
+// 7 with a gas limit over the per-transaction cap (30,000,001), under the
+// block's 500,000,000: the node's pl_admit (af_hchk, hd_aa's
+// validate_tx_gas_limit_cap) refuses it, and so must admission (xin_lhead
+// publishes gp(GP_TX_GAS_CAP) with the head, xin_ahead caps at the lower
+// of it and the block's gas limit, xin_gcap).
 // Prints "refck_xein ok ..." (exit 0) or "refck_xein: FAIL <check> ..."
 // lines and "refck_xein: FAILED ..." (exit 1).
 
@@ -1154,11 +1154,11 @@ var rfxi_o: u64;                // the writer's position in its buffer
                 rfxi_nadm = wadd(rfxi_nadm, 1);
                 let ok = 0;
                 if xad_hok == 1 {
-                    ok = rfxi_ref_admit(i, xad_cap, xad_now);
+                    ok = rfxi_ref_admit(i, RFXI_GL, xad_now);
                 }
                 if ok == 0 {
                     // the reason: not accepted at that head (11), or held already (12)
-                    if xad_hok == 1 && rfxi_accept(i, RFXI_CHAIN, xad_cap, xad_now) == 1 {
+                    if xad_hok == 1 && rfxi_accept(i, RFXI_CHAIN, RFXI_GL, xad_now) == 1 {
                         rfxi_fail(12, i, 1, rfxi_pool[i]);
                     } else {
                         rfxi_fail(11, i, 1, 0);
@@ -1326,7 +1326,7 @@ var rfxi_o: u64;                // the writer's position in its buffer
         b = b + 1;
     }
     b = 0;
-    while b < 32 fuel 32 {
+    while b < 40 fuel 40 {
         store8(c + XIN_C_HEAD + b, 0);
         b = b + 1;
     }
