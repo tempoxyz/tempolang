@@ -217,6 +217,14 @@ xsg_np2 xstage 5 2 2 0 1
 xsg_drop_pb1 xstage 4 3 1 1 1
 # planted: xsg_done without its wake
 !deadlock xsg_done_nowake xstage_nowake 1 3 1 0 1
+# fixed: a stage process that dies halts L (XSG_HALT, the crash these
+# expect): xsg_wait_done polls the stage processes (xsg_alive, wait4 shimmed
+# by tests/conc/xstage_die.files) after each nap on a laggard's done word
+# (it waited on that word for good: the run went past the depth bound). The
+# nap's timeout is what notices (TOUT 1). DIE 1: the roots stage's process,
+# which the seal stage and then L wait on; DIE 2: the seal stage, L's
+!crash xsg_stage_death xstage_die 1 1 1 0 0 0 1 1
+!crash xsg_stage_death_seal xstage_die 1 1 1 0 0 0 1 2
 #
 # xe_seal's root helper (src-tl/xe/xe_seal.tl xsl_, src-tl/tests/mc_xseal.tl):
 #   B N PB RUNS TOUT DIE
