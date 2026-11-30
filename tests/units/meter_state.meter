@@ -1,0 +1,52 @@
+C 27 T 0 L 0
+D 0 0 0 0 0 0
+h 19 42 0
+h 44 46 0
+U 0 0 0
+SK 3 ST_IDLE 0
+SK 4 ST_RUN 2
+SK 5 ST_ALIAS ST_RUN
+SK 6 ST_SUM ?
+SK 7 SW_PH 8
+SK 8 Ph.A 0
+SK 8 Ph.B 5
+SK 8 Ph.C 6
+SM 9 Lamp
+SV 13 st_ph u64 0 -
+SV 14 st_tab u8 1 -
+SV 15 st_init u64 0 1
+SV 16 st_buf u8 1 -
+SN 19 p
+SN 19 n
+SN 20 k
+SX 20 n
+SS 21 st_ph c ST_RUN
+SS 22 st_ph c Ph.B
+SS 23 st_tab | 4
+SS 24 st_tab & 1
+SS 25 st_init c k
+SW 26 p c 2
+SW 26 SW_PH c 2
+SX 26 p
+SX 26 SW_PH
+SW 27 p | 1
+SW 27 SW_PH | 1
+SW 28 p c k
+SW 28 SW_PH c k
+SP 28 k
+SB 29 st_ph c ST_ALIAS
+SB 29 ST_ALIAS c st_ph
+SB 29 st_init b -
+SB 32 st_tab c 3
+SB 32 st_tab a 4
+SS 33 k o -
+SX 33 k
+SX 33 st_init
+SB 35 st_ph m -
+SL 38 p c 2
+SL 38 SW_PH c 2
+SB 38 st_ph c k
+SB 38 k c st_ph
+SA 39 st_buf
+SP 39 st_ph
+SX 41 st_tab
