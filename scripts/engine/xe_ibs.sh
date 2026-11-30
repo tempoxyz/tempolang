@@ -17,6 +17,11 @@
 # their disassembly, load count, mean load latency and data source mix, and
 # the top mispredicting branches. tl0c's ELF has no symbol table: functions
 # come from tlc build0 syms, instructions from objdump of the raw text.
+# For each account count with parts 7 and 0 in PARTS it also writes
+# OUT/diff-<accts>.txt (scripts/engine/xe_ibs/diff.py): the kernel alone,
+# parts=7 minus parts=0, per tx.
+# perf stat as a user needs perf_event_paranoid at most 2 (some images set
+# 4): echo -1 | sudo tee /proc/sys/kernel/perf_event_paranoid
 # env: TL0C (default seed/tlc), ACCTS ("20000 1000000"), PARTS ("7 0"), NT
 #      (transactions, 1000000), PF (prefetch distance, 8), PERIOD (IBS op
 #      period, 100000), CPU (2), TOP (40), PERF (perf binary, default perf)
@@ -50,4 +55,8 @@ for A in $ACCTS; do
     python3 -I scripts/engine/xe_ibs/agg.py "$OUT/xkb.syms" "$OUT/xkb.dis" "$OUT/$tag.ibs.txt" "$OUT/$tag.misp.txt" "$OUT/$tag.stat" "$NT" "$TOP" > "$OUT/$tag.txt"
     echo "xe_ibs accts=$A parts=$P: $OUT/$tag.txt"
   done
+  if [ -f "$OUT/$A-7.stat" ] && [ -f "$OUT/$A-0.stat" ]; then
+    PERIOD=$PERIOD python3 -I scripts/engine/xe_ibs/diff.py "$OUT/xkb.syms" "$OUT/$A-7.stat" "$OUT/$A-7.ibs.txt" "$OUT/$A-0.stat" "$OUT/$A-0.ibs.txt" "$NT" > "$OUT/diff-$A.txt"
+    echo "xe_ibs accts=$A kernel only (7 minus 0): $OUT/diff-$A.txt"
+  fi
 done

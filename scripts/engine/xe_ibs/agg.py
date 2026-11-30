@@ -39,15 +39,26 @@ def level(src):
 
 per_ip, per_fn = {}, {}
 nsamp = 0
-for line in open(ibs_f):
-    p = line.split(None, 2)
-    if len(p) < 2:
-        continue
+KERNEL = 0x800000000000
+def ibs_line(line):
+    """perf script -F ip,weight,data_src prints the data source (hex, then
+    its |OP ..|LVL ..| text), then the weight, then the ip last."""
+    p = line.split()
+    if len(p) < 3:
+        return None
     try:
-        ip = int(p[0], 16); w = int(p[1])
+        ip = int(p[-1], 16); w = int(p[-2])
     except ValueError:
+        return None
+    return ip, w, " ".join(p[:-2])
+
+for line in open(ibs_f):
+    r = ibs_line(line)
+    if r is None:
         continue
-    src = p[2] if len(p) > 2 else ""
+    ip, w, src = r
+    if ip >= KERNEL:
+        continue
     nsamp += 1
     d = per_ip.setdefault(ip, {"n": 0, "w": 0, "ld": 0, "lw": 0, "lv": {}})
     d["n"] += 1
@@ -83,13 +94,24 @@ for ip, d in rows:
     ml = d["lw"] / d["ld"] if d["ld"] else 0
     mix = " ".join("%s:%d" % (k, v) for k, v in sorted(d["lv"].items(), key=lambda kv: -kv[1]))
     print("  %x %-22s n %5d loads %5d lat %6.1f sum %8d  %-24s %s" % (ip, fn(ip), d["n"], d["ld"], ml, d["lw"], mix, dis.get(ip, "?")))
+def far(d):
+    return sum(v for k, v in d["lv"].items() if k in ("L3", "DRAM", "far"))
+print("# top %d instructions by loads served past L2 (L3, DRAM, remote)" % top)
+for ip, d in sorted(per_ip.items(), key=lambda kv: (-far(kv[1]), -kv[1]["lw"]))[:top]:
+    if not far(d):
+        break
+    ml = d["lw"] / d["ld"] if d["ld"] else 0
+    mix = " ".join("%s:%d" % (k, v) for k, v in sorted(d["lv"].items(), key=lambda kv: -kv[1]))
+    print("  %x %-22s loads %5d past-L2 %5d lat %6.1f  %-24s %s" % (ip, fn(ip), d["ld"], far(d), ml, mix, dis.get(ip, "?")))
 mis = {}
 for line in open(misp_f):
     p = line.split()
     if p:
         try:
-            ip = int(p[0], 16)
+            ip = int(p[-1], 16)
         except ValueError:
+            continue
+        if ip >= KERNEL:
             continue
         mis[ip] = mis.get(ip, 0) + 1
 tot = sum(mis.values())
