@@ -285,13 +285,19 @@ var mp_cmp_on: u64;               // 0 not read yet, 1 off, 2 on
 // The slot buffers' pages faulted in now (the validator, before its
 // clock: node/val_glue.tl), not one first touch at a time as arrivals
 // first fill them: the ring cycles through every slot within its first
-// MP_N arrivals anyway, so the resident memory is the same.
+// MP_N arrivals anyway, so the resident memory is the same. Each page's
+// first byte is written back as it is: the mempool source is read before
+// this (val_glue's "mempool read", a restart's whole file), so the slots
+// may hold entries already, and a 0 stored there cleared the type byte
+// of every eighth one (MP_SLOT = 512, eight slots a page), which
+// pr_classify then refused (mp_reject).
 var mp_slab: u64;
 fn mp_touch() -> u64 {
     mp_init();
     let pg = 0;
     while pg < 16384 fuel 16384 {    // MP_N * MP_SLOT / 4096
-        store8(mp_raw_of((pg * 4096) / MP_SLOT, MP_SLOT), 0);
+        let a = mp_raw_of((pg * 4096) / MP_SLOT, MP_SLOT);
+        store8(a, load8(a));
         pg = pg + 1;
     }
     return 0;
