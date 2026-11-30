@@ -1,0 +1,12 @@
+# #432's clear that probes again, put back with the bwprobe grant it would
+# need (so 90 does not stop it first): each entry's slot found by a probe of
+# the table instead of the slot it recorded. px_bw_unslot's @insns budget is
+# per recorded entry (size global px_bwn, tl0c/cost.tl ic_g*); a probe walks
+# up to the whole table per entry: 136.
+class=capacity
+fix="#432 (871e5afb)"
+file=node/handler_par_tail.tl
+edit='s/\nfn px_bw_unslot\(\)/\n\@grant(bwprobe) fn px_bw_unslot()/; s/store64\(px_bwtg\(\) \+ 8 \* \(load64\(e \+ 136\) & \(PX_BWTAB - 1\)\), 0\);/store64(px_bwtg() + 8 * (px_bw_sloth(px_bw_hash(PxKind(load64(e)), e + 8, e + 32), PxKind(load64(e)), e + 8, e + 32) \& (PX_BWTAB - 1)), 0);/'
+build=validator
+expect=136
+at='fn px_bw_unslot'

@@ -2611,7 +2611,10 @@ fn tp_wb_lists() -> u64 {
 }
 
 // tp_wb_lists unsorted: each account once (marks), the entries as listed
-// (sx_dle holds each once).
+// (sx_dle holds each once). Its budget is per account and entry on the
+// transaction's lists (size globals, tl0c/cost.tl ic_g*): a visit of the
+// whole cache on this per-transaction path (#214) is over it.
+@insns(40 + 75 * sx_dln + 75 * sx_nln + 30 * sx_dlen)
 fn tp_wb_lists_marked() -> u64 {
     tp_wlser = wadd(tp_wlser, 1);
     let n = 0;
@@ -2738,7 +2741,9 @@ fn tp_write_back() -> u64 {
 // listed; tp_bat_add's own marks drop the repeats tp_wb_lists_marked's
 // would), and 1; else 0 with nothing changed, and tp_write_back runs as
 // before. The copies are read only within tp_write_back, so skipping them
-// changes nothing else.
+// changes nothing else. Budgeted per listed account and entry, as
+// tp_wb_lists_marked (#214).
+@insns(90 + 125 * sx_dln + 125 * sx_nln + 119 * sx_dlen)
 fn tp_wb_bat_direct() -> u64 {
     tp_wb_alloc();
     let dn = sx_dln;
@@ -3161,6 +3166,7 @@ fn tp_bat_end() -> u64 {
     return r;
 }
 
+@insns(30 + 90 * na + 104 * ne)
 @pre(na <= SX_MAXA && ne <= SX_MAXS) fn tp_bat_add(na: u64, ne: u64) -> u64 {
     let q = 0;
     while q < na fuel 65536 {
