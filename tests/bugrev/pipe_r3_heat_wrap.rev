@@ -11,9 +11,12 @@
 # workers when they are not restarted: TL_D3_R3_EPOCH past 256, the run's
 # epoch argument). Putting the old rule back
 # in r3_heat and r3_hot (no R3_H_HL condition) is that rejection.
+# (The header's close number is untyped here too, let ep: R3Cl8 becomes
+# let ep: typed, the old rule is error 147 at compile time,
+# bugrev/r3_close8_wrap; this case checks the run-time net under it.)
 class=overflow-width
 fix="1812e072 (fix(r3): a hot leaf counts on only while listed in this close)"
 file=store/r3.tl
-edit='s/if ep == cur && \(cnt < 2 \|\| \(h & R3_H_HL\) != 0 \|\| r3_canary == 22\) \{/if ep == cur {/; s/ && \(\(h & R3_H_HL\) != 0 \|\| r3_canary == 22\) \{/ {/'
+edit='s/let ep: R3Cl8 = /let ep = /; s/if ep == cur && \(cnt < 2 \|\| \(h & R3_H_HL\) != 0 \|\| r3_canary == 22\) \{/if ep == cur {/; s/ && \(\(h & R3_H_HL\) != 0 \|\| r3_canary == 22\) \{/ {/'
 test='for f in $(bash scripts/list.sh src-tl/tests/refck_pipe_d3.files); do cat "src-tl/$f"; printf "\n\034"; done > rk.src && "$TL0C" build0 < rk.src > rk && chmod +x rk && ./rk 300 7 0 0 0 0 0'
 want='refck_pipe: REJECT attach  sched=256 step=257'
