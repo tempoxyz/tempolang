@@ -1414,8 +1414,12 @@ var ic_xd: [u8; XD_SZ];
 // The issue cost (hundredths of a cycle) of the instruction in the
 // decoder's block, of class k: a wide form's own (tz_f_cost; one that
 // reads a memory source, as vpxor v0, v0, [b], adds its load's, as
-// TZ_C_LDOP is a load's and an ALU op's), else its class's (tz_cost).
+// TZ_C_LDOP is a load's and an ALU op's), a serializing form's, pause's or
+// movnti's (tz_kcost), else its class's (tz_cost).
 @total fn ic_icost(k: u64) -> u64 {
+    if tz_kform(bufaddr(ic_xd), k) != k {
+        return tz_kcost(bufaddr(ic_xd), k);
+    }
     if k != TZ_K_VEC {
         return tz_cost(k);
     }

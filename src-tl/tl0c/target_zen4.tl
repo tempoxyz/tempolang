@@ -56,7 +56,14 @@ const TZ_FETCH = 32;               // instruction bytes fetched a cycle [AMD 2.9
 
 // ---- instruction classes: the TZ_K_* consts are in x86dec.tl, the
 // decoder that puts every instruction in one ----
-const TZ_NK = 20;
+// Two more are cost classes only: xd_dec counts the serializing forms and
+// pause in the classes it decodes them to (the fences and pause TZ_K_NOP,
+// rdtsc and cpuid TZ_K_ALU, xgetbv and movnti TZ_K_VEC), which its
+// count-only users (crypto/jit_bound.tl) keep; tz_kform moves them here for
+// pricing, and movnti (0f c3, a non-temporal store) to TZ_K_STORE.
+const TZ_K_SER = 20;     // mfence, lfence, sfence, rdtsc, cpuid, xgetbv: each priced by its form (TZ_F_MFENCE ..)
+const TZ_K_PAUSE = 21;   // pause (f3 90)
+const TZ_NK = 22;
 
 // Issue cost per class in hundredths of a cycle: the reciprocal throughput
 // on the class's pipes (25 = four a cycle) [AMD 2.9-2.11, UOPS ZEN4].
@@ -80,6 +87,8 @@ const TZ_C_ICALL = 50;
 const TZ_C_NOP = 17;     // dispatch slot only (6 a cycle)
 const TZ_C_STR = 100;    // one step (rcx is not known statically)
 const TZ_C_UNK = 100;
+const TZ_C_SER = 3500;   // rdtsc's [UOPS ZEN4]; each form has its own (TZ_FC_MFENCE ..)
+const TZ_C_PAUSE = 6500; // PAUSE: 65 cycles measured [UOPS ZEN4]
 
 // Latency per class in cycles on the critical path [AMD 2.12, UOPS ZEN4].
 const TZ_L_ALU = 1;
@@ -98,6 +107,8 @@ const TZ_L_SYS = 70;
 const TZ_L_NOP = 0;      // no result
 const TZ_L_STR = 1;      // one step, as TZ_C_STR prices it
 const TZ_L_UNK = 1;
+const TZ_L_SER = 35;     // rdtsc; each form has its own (TZ_FL_MFENCE ..)
+const TZ_L_PAUSE = 65;   // not published: its issue cost (nothing waits on a result)
 
 // A callee priced by @cost(N, "reason") has no code to decode: its N
 // instructions cost TZ_CPI_CC hundredths of a cycle each (an integer stream
@@ -135,7 +146,18 @@ const TZ_F_XPXOR = 10;     // vpxor xmm, xmm, xmm: FP0123 (zeroing idiom: no uop
 const TZ_F_XPOR = 11;      // vpor xmm, xmm, xmm: FP0123
 const TZ_F_XPCMPEQB = 12;  // vpcmpeqb xmm, xmm, xmm: FP0123
 const TZ_F_XPMOVMSKB = 13; // vpmovmskb r32, xmm: FP45
-const TZ_NF = 14;
+// The serializing and ordering forms (class TZ_K_SER), each priced on its
+// own: uops.info ZEN4 measured reciprocal throughput (unrolled) in
+// hundredths of a cycle. Their latency is not published except xgetbv's
+// (50); for the others it is taken as the throughput, rounded up, a proxy
+// (a serializing form holds what comes after it about that long).
+const TZ_F_MFENCE = 14;    // mfence (0f ae f0): 6 uops, ucode
+const TZ_F_LFENCE = 15;    // lfence (0f ae e8): 1 uop
+const TZ_F_SFENCE = 16;    // sfence (0f ae f8): 1 uop, not serializing on Zen 4
+const TZ_F_RDTSC = 17;     // rdtsc (0f 31): 46 uops, ucode
+const TZ_F_CPUID = 18;     // cpuid (0f a2): 88 uops, ucode (leaf 0 measured)
+const TZ_F_XGETBV = 19;    // xgetbv (0f 01 d0): 56 uops, ucode
+const TZ_NF = 20;
 const TZ_FC_VLOAD = 50;    // two 256-bit loads a cycle
 const TZ_FC_VSTORE = 100;  // one 256-bit store a cycle
 const TZ_FC_VPTEST = 100;
@@ -164,6 +186,18 @@ const TZ_FL_XPXOR = 1;
 const TZ_FL_XPOR = 1;
 const TZ_FL_XPCMPEQB = 1;
 const TZ_FL_XPMOVMSKB = 5;
+const TZ_FC_MFENCE = 5870;
+const TZ_FC_LFENCE = 1000;
+const TZ_FC_SFENCE = 100;
+const TZ_FC_RDTSC = 3500;
+const TZ_FC_CPUID = 14558;
+const TZ_FC_XGETBV = 4800;
+const TZ_FL_MFENCE = 59;
+const TZ_FL_LFENCE = 10;
+const TZ_FL_SFENCE = 1;
+const TZ_FL_RDTSC = 35;
+const TZ_FL_CPUID = 146;
+const TZ_FL_XGETBV = 50;   // [UOPS ZEN4] measured, to edx:eax
 
 // The issue cost (hundredths of a cycle) of one wide form f (TZ_F_*).
 @total fn tz_f_cost(f: u64) -> u64 {
@@ -180,6 +214,12 @@ const TZ_FL_XPMOVMSKB = 5;
     if f == TZ_F_XPXOR { return TZ_FC_XPXOR; }
     if f == TZ_F_XPOR { return TZ_FC_XPOR; }
     if f == TZ_F_XPCMPEQB { return TZ_FC_XPCMPEQB; }
+    if f == TZ_F_MFENCE { return TZ_FC_MFENCE; }
+    if f == TZ_F_LFENCE { return TZ_FC_LFENCE; }
+    if f == TZ_F_SFENCE { return TZ_FC_SFENCE; }
+    if f == TZ_F_RDTSC { return TZ_FC_RDTSC; }
+    if f == TZ_F_CPUID { return TZ_FC_CPUID; }
+    if f == TZ_F_XGETBV { return TZ_FC_XGETBV; }
     return TZ_FC_XPMOVMSKB;
 }
 
@@ -198,7 +238,65 @@ const TZ_FL_XPMOVMSKB = 5;
     if f == TZ_F_XPXOR { return TZ_FL_XPXOR; }
     if f == TZ_F_XPOR { return TZ_FL_XPOR; }
     if f == TZ_F_XPCMPEQB { return TZ_FL_XPCMPEQB; }
+    if f == TZ_F_MFENCE { return TZ_FL_MFENCE; }
+    if f == TZ_F_LFENCE { return TZ_FL_LFENCE; }
+    if f == TZ_F_SFENCE { return TZ_FL_SFENCE; }
+    if f == TZ_F_RDTSC { return TZ_FL_RDTSC; }
+    if f == TZ_F_CPUID { return TZ_FL_CPUID; }
+    if f == TZ_F_XGETBV { return TZ_FL_XGETBV; }
     return TZ_FL_XPMOVMSKB;
+}
+
+// The serializing form (TZ_F_MFENCE .. TZ_F_XGETBV) of the instruction in
+// the decoder's block s, which xd_dec put in class k, or TZ_NF: the fences
+// (0f ae, register form, reg 5 lfence, 6 mfence, 7 sfence), rdtsc (0f 31),
+// cpuid (0f a2) and xgetbv (0f 01 d0).
+@total @span(s, XD_SZ) fn tz_sform(s: u64, k: u64) -> u64 {
+    if xd_get(s, XD_W_VEX) != 0 || xd_get(s, XD_W_MAP) != 1 {
+        return TZ_NF;
+    }
+    let op = xd_get(s, XD_W_OP);
+    let mem = xd_get(s, XD_W_MEM);
+    let r = xd_get(s, XD_W_REG);
+    if k == TZ_K_NOP && op == 0xae && mem == 0 {
+        if r == 5 { return TZ_F_LFENCE; }
+        if r == 6 { return TZ_F_MFENCE; }
+        if r == 7 { return TZ_F_SFENCE; }
+        return TZ_NF;
+    }
+    if k == TZ_K_ALU && op == 0x31 { return TZ_F_RDTSC; }
+    if k == TZ_K_ALU && op == 0xa2 { return TZ_F_CPUID; }
+    if k == TZ_K_VEC && op == 0x01 && mem == 0 && r == 2 && (xd_get(s, XD_W_RM3) & 7) == 0 {
+        return TZ_F_XGETBV;
+    }
+    return TZ_NF;
+}
+
+// The cost class of the instruction in the decoder's block s, which xd_dec
+// put in class k: TZ_K_SER for a serializing form (tz_sform), TZ_K_PAUSE
+// for pause (f3 90), TZ_K_STORE for movnti (0f c3 to memory), else k.
+@total @span(s, XD_SZ) fn tz_kform(s: u64, k: u64) -> u64 {
+    if tz_sform(s, k) < TZ_NF {
+        return TZ_K_SER;
+    }
+    if k == TZ_K_NOP && xd_get(s, XD_W_MAP) == 0 && xd_get(s, XD_W_OP) == 0x90 && xd_get(s, XD_W_REP) != 0 {
+        return TZ_K_PAUSE;
+    }
+    if k == TZ_K_VEC && xd_get(s, XD_W_VEX) == 0 && xd_get(s, XD_W_MAP) == 1 && xd_get(s, XD_W_OP) == 0xc3 && xd_get(s, XD_W_MEM) != 0 {
+        return TZ_K_STORE;
+    }
+    return k;
+}
+
+// The issue cost (hundredths of a cycle) of the instruction in the
+// decoder's block s, of decoded class k: a serializing form's own
+// (tz_f_cost), else its cost class's (tz_kform, tz_cost).
+@total @span(s, XD_SZ) fn tz_kcost(s: u64, k: u64) -> u64 {
+    let f = tz_sform(s, k);
+    if f < TZ_NF {
+        return tz_f_cost(f);
+    }
+    return tz_cost(tz_kform(s, k));
 }
 
 // ---- registers (x86-64) ----
@@ -275,6 +373,8 @@ const TZ_PREFETCH_HINT = 1;
     if k == TZ_K_ICALL { return TZ_C_ICALL; }
     if k == TZ_K_NOP { return TZ_C_NOP; }
     if k == TZ_K_STR { return TZ_C_STR; }
+    if k == TZ_K_SER { return TZ_C_SER; }
+    if k == TZ_K_PAUSE { return TZ_C_PAUSE; }
     return TZ_C_UNK;
 }
 
@@ -299,6 +399,8 @@ const TZ_PREFETCH_HINT = 1;
     if k == TZ_K_ICALL { return TZ_L_CALL; }
     if k == TZ_K_NOP { return TZ_L_NOP; }
     if k == TZ_K_STR { return TZ_L_STR; }
+    if k == TZ_K_SER { return TZ_L_SER; }
+    if k == TZ_K_PAUSE { return TZ_L_PAUSE; }
     return TZ_L_UNK;
 }
 

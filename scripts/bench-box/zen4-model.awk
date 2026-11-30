@@ -26,6 +26,8 @@ function cls(t,   a, m, ops, mem, dst) {
   if (m == "(bad)") return K["UNK"]
   if (m ~ /^(nop|ud2|prefetch|endbr)/) return K["NOP"]
   if (m == "syscall") return K["SYS"]
+  if (m ~ /^(mfence|lfence|sfence|rdtsc|cpuid|xgetbv)$/) return K["SER"]
+  if (m == "pause") return K["PAUSE"]
   if (ops ~ /%[xyz]mm|%k[0-7]/ || m ~ /^v/) return K["VEC"]
   if (ops ~ /%es:/) return K["STR"]
   gsub(/\([^)]*\)/, "M", ops); mem = (ops ~ /M/)
@@ -42,11 +44,13 @@ function cls(t,   a, m, ops, mem, dst) {
   if (m ~ /^set/) return mem ? K["STORE"] : K["ALU"]
   if (m ~ /^(shl|shr|sar|sal|rol|ror|rcl|rcr|bswap|shld|shrd)/) return mem ? K["LDOP"] : K["SHIFT"]
   return mem ? K["LDOP"] : K["ALU"] }
-# a VEX wide form's own issue cost in hundredths (target_zen4.tl TZ_FC_*,
-# as tl0c/cost.tl ic_icost prices it: a memory source adds its load's), or
-# -1 for any other instruction (its class prices it)
+# a VEX wide form's or a serializing form's own issue cost in hundredths
+# (target_zen4.tl TZ_FC_*, as tl0c/cost.tl ic_icost prices it: a memory
+# source adds its load's), or -1 for any other instruction (its class
+# prices it; movnti is a mov to memory: TZ_K_STORE, as tz_kform)
 function fcost(t,   a, m, ops, w, mem, dst, f) {
   split(t, a, " "); m = a[1]
+  if (m ~ /^(mfence|lfence|sfence|rdtsc|cpuid|xgetbv)$/) return FC[toupper(m)]
   ops = t; sub(/^[^ ]+ */, "", ops); gsub(/ /, "", ops); sub(/#.*/, "", ops)
   if (ops ~ /%zmm|%k[0-7]|\{/) return -1
   if (ops ~ /%ymm/) w = "V"; else if (ops ~ /%xmm/) w = "X"; else return -1
