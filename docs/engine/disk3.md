@@ -1339,7 +1339,7 @@ node/state_disk3_fx.tl in its place):
 
 - `ovl_kid_fork(P)` (pr_fx_spawn's fork): `ovl_open(P)`, `d3c_arm(P)`, the fork, `d3c_claim` in the
   child, `d3c_park` in the validator. A refused arm returns no child: pr_fork builds in this process as
-  before. `TL_D3_FX=0` refuses every arm (the A/B switch: the same binary builds on the thread).
+  before. Off by default: without `TL_D3_FX=1` every arm is refused (the A/B switch: the same binary builds on the thread).
 - The child (`ovl_kid_child`, from pr_fx_child): pr_begin's selection, positioned by `ovl_kid_at` (from
   pr_reapply: the parent record only, no overlay move), executed with the state root deferred
   (node/import.tl `imp_b_defer`, as node/pipe.tl pp_xbuild: transactions root, receipts root and bloom

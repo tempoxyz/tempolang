@@ -14,7 +14,7 @@
 //           block), d3c_arm(P) (the child's reader slot, the path's writes
 //           as its base), the fork, d3c_claim in the child, d3c_park in
 //           the validator. A refused arm builds in this process as before
-//           (pr_fork's pr_sp_build); TL_D3_FX=0 refuses every arm.
+//           (pr_fork's pr_sp_build); without TL_D3_FX=1 (the default) every arm is refused.
 //   child   ovl_kid_child: pr_begin's selection (pr_at_parent positions
 //           without moving the table: ovl_kid_at, the parent record only),
 //           executed with the state root deferred (node/import.tl
@@ -42,7 +42,7 @@
 // whose path a commit left is refused (ovl_load, d3c_ws_ok) and the block
 // is built in this process.
 
-var d3k_on: u64;                   // 0: unread, 1 on, 2 off (TL_D3_FX=0)
+var d3k_on: u64;                   // 0: unread, 1 on (TL_D3_FX=1), 2 off (the default)
 var d3k_kon: [u8; 16] = "TL_D3_FX=";
 var d3k_real: [u8; 32];            // the child's imp_b_preal: its parent's (real) digest
 var d3k_sr: [u8; 32];              // the take's state root
@@ -71,7 +71,7 @@ var d3k_s_clm: u64;
 fn d3k_enabled() -> u64 {
     if d3k_on == 0 {
         d3k_on = 1;
-        if d3_env_num(bufaddr(d3k_kon), 9, 1, 0) == 0 {
+        if d3_env_num(bufaddr(d3k_kon), 9, 0, 0) == 0 {
             d3k_on = 2;
         }
     }
