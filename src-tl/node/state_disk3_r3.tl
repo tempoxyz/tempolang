@@ -949,8 +949,20 @@ fn d3s_xrestart() -> u64 {
     d3s_warm(0);
     d3s_n_xrest = wadd(d3s_n_xrest, 1);
     d3s_n_restart = wadd(d3s_n_restart, 1);
+    // one line a restart (its number, the close it follows, the entries
+    // caught up), for the merges' history in a node log
+    d3_say(bufaddr(d3s_m_xr), 32);
+    put_num(d3s_n_xrest);
+    put(32);
+    put_num(d3s_bn);
+    put(32);
+    put_num(wsub(d3x_put, pq));
+    put(10);
+    flush();
     return 0;
 }
+
+var d3s_m_xr: [u8; 32] = "state_disk3: r3 restart ";
 
 // d3_close with r3 on: the state at the current position, closed and rooted.
 @span(out32, 32) fn d3s_root(out32: u64) -> u64 {

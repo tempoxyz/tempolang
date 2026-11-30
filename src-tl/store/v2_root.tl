@@ -3774,9 +3774,53 @@ fn v2f_install(t: u64, d: u64, b: u64, e: u64) -> u64 {
     v2f_cmps = wadd(v2f_cmps, 1);
     v2f_mc = wadd(v2f_mc, 1);
     if ok == 0 {
-        flush();
+        v2f_say_bad(e, s, 0);
         return v2_halt(V2_HALT + 26);
     }
+    return 0;
+}
+
+// The self-check's mismatch, one line before its halt: the record's key
+// (trie << 24 | bucket), its block, depth and bucket, the merge's newest
+// finalized block, then kind / lcp / count and the first 8 bytes of the
+// hash and of the key, the record's and then the rebuilt summary's (what =
+// 0 a summary, 1 a leaf's value).
+var v2f_m_bad: [u8; 40] = "v2f: bucket record mismatch what=";
+var v2f_m_sp: [u8; 4] = " ";
+
+@span(s, V2_SE) fn v2f_say_bad(e: u64, s: u64, what: u64) -> u64 {
+    let x = v2f_ep(e);
+    let rs = mpt_sl(x, V2F_E, 80, V2_SE);
+    flush();
+    let i = 0;
+    while i < 40 && v2f_m_bad[i] != 0 fuel 40 {
+        put(v2f_m_bad[i]);
+        i = i + 1;
+    }
+    put_num(what);
+    v2f_say_w(pf_r64(x, V2F_E, 0));
+    v2f_say_w(pf_r64(x, V2F_E, 8));
+    v2f_say_w(pf_r64(x, V2F_E, 32));
+    v2f_say_w(pf_r64(x, V2F_E, 40));
+    v2f_say_w(v2f_fb);
+    v2f_say_w(v2_s_kind(rs));
+    v2f_say_w(v2_s_lcp(rs));
+    v2f_say_w(v2_s_cnt(rs));
+    v2f_say_w(bswap(pf_r64(rs, V2_SE, 0)));
+    v2f_say_w(bswap(pf_r64(rs, V2_SE, 32)));
+    v2f_say_w(v2_s_kind(s));
+    v2f_say_w(v2_s_lcp(s));
+    v2f_say_w(v2_s_cnt(s));
+    v2f_say_w(bswap(pf_r64(s, V2_SE, 0)));
+    v2f_say_w(bswap(pf_r64(s, V2_SE, 32)));
+    put(10);
+    flush();
+    return 0;
+}
+
+@total fn v2f_say_w(v: u64) -> u64 {
+    put(32);
+    put_num(v);
     return 0;
 }
 
@@ -3797,7 +3841,7 @@ fn v2f_install(t: u64, d: u64, b: u64, e: u64) -> u64 {
         }
     }
     if ok == 0 {
-        flush();
+        v2f_say_bad(e, mpt_sl(x, V2F_E, 80, V2_SE), 1);
         return v2_halt(V2_HALT + 26);
     }
     return 0;

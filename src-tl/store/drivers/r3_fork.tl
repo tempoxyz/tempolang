@@ -229,6 +229,9 @@ fn f_start(r: u64, first: u64) -> u64 {
 fn main() -> u64 {
     let r = f_num(1, 2);
     let mode = f_num(2, 1);
+    if mode == 10 {
+        return w_main();
+    }
     if r > 16 {
         r = 16;
     }
@@ -341,6 +344,151 @@ fn main() -> u64 {
     put(10);
     flush();
     if ok == 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// ---- mode 10: the 8-bit close number's wrap (r3_heat) ----
+//
+//   r3_fork R 10 GAP [CANARY]
+//
+// A leaf written twice in one close (hot) and next written GAP closes
+// later must root as a fresh engine roots the same final state in one
+// close; at GAP 256 the leaf header's 8-bit close number has come round.
+// CANARY 22 (store/r3.tl) counts a leaf as hot from that number alone, as
+// r3 did before R3_H_HL, and must fail at GAP 256. Prints "r3_wrap R= gap=
+// same=" and exits 1 unless the roots agree.
+
+var w_a: [u8; 32];
+var w_b: [u8; 32];
+var w_s: [u8; 32];
+var w_v: [u8; 32];
+var w_z: [u8; 32];
+var w_ch: [u8; 32];
+var w_r1: [u8; 32];
+var w_r2: [u8; 32];
+
+@span(p, 32) fn w_key(p: u64, i: u64) -> u64 {
+    pf_zero(p, 32);
+    pf_w64(p, 32, 0, wadd(i, 1));
+    st_keccak256(p, 32, p);
+    return 0;
+}
+
+// slot j of account a (0: A, 1: B) set to value v
+fn w_slot(a: u64, j: u64, v: u64) -> u64 {
+    let p = r3_prod(1);
+    if a == 0 {
+        w_key(bufaddr(w_a), 1);
+    } else {
+        w_key(bufaddr(w_a), 2);
+    }
+    w_key(bufaddr(w_s), wadd(1000, j));
+    pf_zero(bufaddr(w_v), 32);
+    pf_w64(bufaddr(w_v), 32, 24, bswap(v));
+    r3_slot(p, bufaddr(w_a), bufaddr(w_s), bufaddr(w_v));
+    return 0;
+}
+
+fn w_accts() -> u64 {
+    let p = r3_prod(2);
+    pf_zero(bufaddr(w_v), 32);
+    w_v[31] = 9;
+    w_key(bufaddr(w_a), 1);
+    r3_acct(p, bufaddr(w_a), 1, bufaddr(w_v), bufaddr(w_ch), bufaddr(w_z));
+    w_key(bufaddr(w_a), 2);
+    r3_acct(p, bufaddr(w_a), 1, bufaddr(w_v), bufaddr(w_ch), bufaddr(w_z));
+    return 0;
+}
+
+fn w_start(r: u64, first: u64) -> u64 {
+    let inl = 0;
+    let n = r;
+    if r == 0 {
+        inl = 1;
+        n = 1;
+    }
+    if first == 1 {
+        return r3_start(n, inl, 0);
+    }
+    return r3_respawn(n, inl, 0);
+}
+
+fn w_main() -> u64 {
+    let r = f_num(1, 0);
+    let gap = f_num(3, 256);
+    if r > 16 {
+        r = 16;
+    }
+    if gap > 2000 {
+        gap = 2000;
+    }
+    keccak_use_jit();
+    r3_config(f_num(4, 0), 0);
+    w_key(bufaddr(w_ch), 777);
+    if w_start(r, 1) != 0 {
+        return 3;
+    }
+    // close 1: accounts, slot 0 of A written twice (hot), slot 1 of A once
+    w_accts();
+    w_slot(0, 0, 5);
+    w_slot(0, 0, 6);
+    w_slot(0, 1, 7);
+    let bn = 1;
+    r3_close(r3_prod(3), bn);
+    if r3_root(bn, bufaddr(w_r1)) != 0 {
+        return 4;
+    }
+    // closes 2 .. gap: another account's slots only
+    let b = 1;
+    while b < gap && b < 2000 fuel 2000 {
+        bn = wadd(bn, 1);
+        w_slot(1, b, wadd(b, 100));
+        r3_close(r3_prod(4), bn);
+        if r3_root(bn, bufaddr(w_r1)) != 0 {
+            return 5;
+        }
+        b = b + 1;
+    }
+    // close gap + 1: slot 0 of A again, once
+    bn = wadd(bn, 1);
+    w_slot(0, 0, 8);
+    r3_close(r3_prod(5), bn);
+    if r3_root(bn, bufaddr(w_r1)) != 0 {
+        return 6;
+    }
+    r3_stop(r3_prod(6));
+    // the same final state in one close of a fresh engine
+    if w_start(r, 0) != 0 {
+        return 7;
+    }
+    w_accts();
+    w_slot(0, 0, 8);
+    w_slot(0, 1, 7);
+    b = 1;
+    while b < gap && b < 2000 fuel 2000 {
+        w_slot(1, b, wadd(b, 100));
+        b = b + 1;
+    }
+    r3_close(r3_prod(7), 1);
+    if r3_root(1, bufaddr(w_r2)) != 0 {
+        return 8;
+    }
+    r3_stop(r3_prod(8));
+    let same = pf_cmp(bufaddr(w_r1), bufaddr(w_r2));
+    put('r'); put('3'); put('_'); put('w'); put('r'); put('a'); put('p');
+    put(' '); put('R'); put('='); put_num(r);
+    put(' '); put('g'); put('a'); put('p'); put('='); put_num(gap);
+    put(' '); put('s'); put('a'); put('m'); put('e'); put('=');
+    if same == 1 {
+        put('1');
+    } else {
+        put('0');
+    }
+    put(10);
+    flush();
+    if same != 1 {
         return 1;
     }
     return 0;

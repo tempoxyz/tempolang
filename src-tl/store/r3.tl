@@ -1218,13 +1218,19 @@ var r3_ops: u64;          // writes since the last flush
 // write, 32..39 its writes in that block (bits a branch uses for b and its
 // reference's length, which a leaf has not).
 
+// The close number is 8 bits, so a leaf last written 256 closes ago looks
+// written this close: its count goes on only while it is listed this close
+// (R3_H_HL, set when r3_written lists it, cleared by the close's walk of
+// the list), else it starts again at 1 and its write marks its path.
+const R3_H_HL = 1099511627776;   // leaf header bit 40: listed in this close's hot leaves
+
 @total fn r3_heat(l: u64) -> u64 {
     let ln = r3_nd(l);
     let h = load64(ln);
     let ep = (h >> 24) & 255;
     let cnt = (h >> 32) & 255;
     let cur = r3_cur & 255;
-    if ep == cur {
+    if ep == cur && (cnt < 2 || (h & R3_H_HL) != 0 || r3_canary == 22) {
         if cnt < 255 {
             cnt = cnt + 1;
         }
@@ -1273,6 +1279,8 @@ var r3_hlfull: u64;
             return r3_mark(r3_np);
         }
         r3_hlrb[n] = rb;
+        let hn = r3_nd(l);
+        store64(hn, load64(hn) | R3_H_HL);
         r3_hlk[(n << 2)] = r3_kw[0];
         r3_hlk[(n << 2) + 1] = r3_kw[1];
         r3_hlk[(n << 2) + 2] = r3_kw[2];
@@ -1325,6 +1333,8 @@ var r3_hlfull: u64;
         let k = hd & 255;
         if k == R3_K_LEAF || k == R3_K_LONG {
             if r3_keq(c) == 1 {
+                // no longer listed: the next close's writes count afresh
+                store64(cn, hd & not(R3_H_HL));
                 return r3_mark(r3_np);
             }
             return 0;
@@ -1345,7 +1355,7 @@ var r3_hlfull: u64;
 }
 
 @total fn r3_hot(h: u64) -> u64 {
-    if ((h >> 24) & 255) == (r3_cur & 255) && ((h >> 32) & 255) >= 2 {
+    if ((h >> 24) & 255) == (r3_cur & 255) && ((h >> 32) & 255) >= 2 && ((h & R3_H_HL) != 0 || r3_canary == 22) {
         return 1;
     }
     return 0;

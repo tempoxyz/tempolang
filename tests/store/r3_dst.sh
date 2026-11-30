@@ -79,6 +79,7 @@ C="src-tl/rt.tl src-tl/crypto/keccak.tl src-tl/crypto/keccak_f.tl src-tl/crypto/
 "$TLC" build0 $C $S/r3_sys.tl $S/r3.tl $S/r3_nostore.tl $S/drivers/r3_lines.tl -o "$T/lines" >/dev/null || { echo "r3 build (lines) FAILED"; exit 1; }
 # shellcheck disable=SC2086
 "$TLC" build0 $(sed 's|^|src-tl/|' src-tl/tests/r3_fork.files) -o "$T/fork" >/dev/null || { echo "r3 build (fork) FAILED"; exit 1; }
+
 "$TLC" build0 src-tl/rt.tl src-tl/exec/span.tl src-tl/lib/json.tl $S/drivers/genesis_vec.tl -o "$T/gv" >/dev/null || { echo "r3 build (genesis_vec) FAILED"; exit 1; }
 # shellcheck disable=SC2086
 "$TLC" build0 $C $S/r3_sys.tl $S/r3.tl $S/r3_nostore.tl $S/drivers/r3_bmj_dst.tl -o "$T/bmj" >/dev/null || { echo "r3 build (bmj) FAILED"; exit 1; }
@@ -199,6 +200,19 @@ for r in 0 1 4 16; do
         case "$out" in *" ok=1"*) [ $rc -eq 0 ] || { echo "r3 FAIL fork R=$r mode=$m rc=$rc: $out"; fail=1; } ;; *) echo "r3 FAIL fork R=$r mode=$m rc=$rc: $out"; fail=1 ;; esac
     done
 done
+# a hot leaf written again exactly 256 and 512 closes later, when its 8-bit
+# close number has come round (store/drivers/r3_fork.tl mode 10): the root a fresh
+# engine makes of the final state, inline and at 1 and 4 workers; canary 22
+# (the count goes on from the close number alone) must fail
+for r in 0 1 4; do
+    for g in 255 256 512; do
+        out=$(timeout 120 "$T/fork" $r 10 $g 2>&1); rc=$?
+        nfork=$((nfork + 1))
+        case "$out" in *" same=1"*) [ $rc -eq 0 ] || { echo "r3 FAIL wrap R=$r gap=$g rc=$rc: $out"; fail=1; } ;; *) echo "r3 FAIL wrap R=$r gap=$g rc=$rc: $out"; fail=1 ;; esac
+    done
+done
+timeout 120 "$T/fork" 1 10 256 22 > /dev/null 2>&1; rc=$?
+if [ $rc -eq 0 ] || [ $rc -eq 124 ]; then echo "r3 FAIL canary 22 (wrap) was not caught"; fail=1; fi
 # workers forked by another process (mode 8), and its canary (mode 9: the
 # workers' r3 map read-only, so they die; the parent must fail, not hang)
 for r in 1 4 16; do
@@ -216,5 +230,5 @@ while read -r name root; do
         [ $rc -eq 0 ] || { echo "r3 FAIL genesis $name R=$r: $out (want $root)"; fail=1; }
     done
 done < tests/store/vectors/state_roots.txt
-[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges), 28 canaries caught, branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
+[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nws through write-set ranges), 29 canaries caught (22: the close number wraps), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
 exit $fail
