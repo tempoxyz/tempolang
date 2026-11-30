@@ -68,6 +68,7 @@ build0 < tests/units/ok_off_len.tl
 build0 < tests/units/ok_wrap_order.tl
 build0 < tests/units/ok_round_down.tl
 meter0 < tests/units/meter_names.tl => tests/units/meter_names.meter
+meter0 < tests/units/meter_state.tl => tests/units/meter_state.meter
 # Session types (src-tl/tl0c/session.tl, docs/TYPESTATE.md): protocol misuse as
 # compile errors. Each tests/session/reject_X.tl names in its header the
 # "tl0c: error N line L" build0 stops with (its .out); each ok_X.tl builds

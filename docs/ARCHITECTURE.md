@@ -1640,6 +1640,51 @@ sealed type or a minted unit; 44 of 87 when the meter landed). It only goes
 up as steps get their tokens; a listed function missing from its file fails
 the meter.
 
+#### Implicit state
+
+A state machine whose state lives in a place, a global or one slot of a
+global array (`xx_state[i] = 2`, `inited = 1`), is implicit until the
+place is typed by a machine (docs/TYPESTATE.md, "Machines"); sessions
+cover state that flows as a token. The meter `implicit_state`
+(`scripts/meter.d/state.sh` over `tlc meter0`'s S rows,
+`src-tl/tl0c/checked.tl` ist_meter0; lexing only, joined across files by
+name) counts these places in node/, store/, exec/, xe/, net/, consensus/
+and proto/ (their drivers/ and gen0's generated modules aside), each once:
+
+- state: a top-level `var g: u64`, `u8`, `[u64; K]` or `[u8; K]`
+  declared there (a machine-typed place, or one of any other type, is not
+  one) whose every store `g = RHS;` or `g[..] = RHS;`, in any metered
+  file, stores one constant: a number, a const or an enum variant whose
+  value, followed through const aliases, is at most 255; whose stored
+  values with its initial one (0 without an initializer) number two or
+  more; and that an if, while or match condition tests: compared with a
+  constant, bare (alone, under `!`, an operand of `&&` or `||`),
+  `& constant`, or as a match scrutinee. A place is data, not counted,
+  when anything stores a computed value into it (a counter, a pointer, a
+  pid), it is an operand of `+ - * / % << >>` or compared with a
+  non-constant (a quantity), or its address is taken (`bufaddr(g)`, or
+  an array passed whole: stores through the pointer are not seen). A name
+  that a let or parameter declares in a file is that local there; a name
+  declared in several files (a build's stub) is one place.
+- stateflags: the same, with some stores `g = g | C` or `g = g & C`
+  (bits set and cleared) beside the constant ones.
+- shared: a const OFF declared there that a store64, store32, store64_nt
+  or store8 has next to a `+` in its address, whose every such store
+  stores a constant at most 255 (or its own `loadN(..) | C` or `& C`),
+  two or more values counting fresh memory's 0, and some loadN whose
+  address has OFF tested in a condition as above (a load copied into a
+  let first is not seen).
+
+`sh scripts/meter.d/state.sh` alone (or `VERBOSE=1 scripts/meter.sh`)
+prints the worklist, `state FILE:LINE NAME values=0,1,2 stores=N
+branches=M` (`stateflags ... bits=|1,&254 ...`, `state FILE:LINE OFF
+shared ...`), sorted, then `statedir` counts per directory. A place
+leaves the count by becoming a machine (`var g: Phase` is not a u64);
+one that is really a quantity leaves by taking its unit (`var sq_retry:
+Millis`). tests/units/meter_state.tl pins meter0's rows.
+
+State ratchet: implicit_state <= 723 places (scripts/meter.d/state.sh; 723 at the first count, 673 of them two-valued flags; it only goes down as places become machines).
+
 #### Memory bounds
 
 `tlc mem0` (`src-tl/tl0c/mem.tl`, after check0's passes) proves an upper
