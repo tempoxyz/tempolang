@@ -143,3 +143,8 @@ Stmt.XorAssign = Exp "^=" Exp ";"
 Stmt.ShlAssign = Exp "<<=" Exp ";"
 Stmt.ShrAssign = Exp ">>=" Exp ";"
 Stmt.ForTo = "for" ID "in" Exp "..=" Exp Fuel? Block
+
+// use std::NAME; and use std::{A, B}; (the std library, src-tl/std): tl0c
+// drops the line (ds0_use); the files named are in the build list.
+Item.Use = "use" ID "::" ID ";"
+Item.UseMany = "use" ID "::" "{" {ID ","}+ "}" ";"
