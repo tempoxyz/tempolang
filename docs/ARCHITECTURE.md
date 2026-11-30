@@ -2496,9 +2496,11 @@ Halt ratchet: halts_input <= 4596 sites (calls of exit, of a raw exit syscall or
 
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 1079 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 1081 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
 Trusted lines ratchet: trusted_lines <= 8725 function lines of @trusted functions under src-tl (the same).
+
+Raised from 1079 to 1081 functions (lines unchanged at 8725: the new driver's timer and nap use store/r3_sys.tl's checked r3s_now and r3s_wait) for store/v3_r3p.tl's v3p_khash, which hashes a kept bucket's leaf nodes in one keccak256_many call (docs/engine/r3.md "Cold buckets"), and store/drivers/r3_cold_bench.tl's cb_argv.
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -3798,6 +3800,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/drivers/r3_bench.tl` | `b_nap` | raw syscall: nanosleep of ns nanoseconds (below 1 s) on its own 16-byte b_nts |
 | `src-tl/store/drivers/r3_bmj_dst.tl` | `bj_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte bj_arg; its length |
 | `src-tl/store/drivers/r3_bmj_dst.tl` | `bj_guard` | mmap(2) of 128 KiB (mmap halts when it fails) and mprotect(2) PROT_NONE of its upper 64 KiB: the lower BJ_PG bytes stay mapped |
+| `src-tl/store/drivers/r3_cold_bench.tl` | `cb_argv` | the argv intrinsic: at most cap <= 4000 bytes of argument i into the 4096-byte cb_arg; its length |
 | `src-tl/store/drivers/r3_dst.tl` | `d_argv` | the argv intrinsic: at most 60 bytes of argument i into the 64-byte d_arg; its length |
 | `src-tl/store/drivers/r3_fork.tl` | `f_argv` | the argv intrinsic: at most 28 bytes of argument i into the 32-byte f_arg; its length |
 | `src-tl/store/drivers/r3_lines.tl` | `l_argv` | the argv intrinsic: at most 76 bytes of argument i into the 80-byte l_arg; its length |
@@ -3925,6 +3928,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_root.tl` | `v2r_pair` | raw syscall: socketpair(AF_UNIX, SOCK_SEQPACKET   SOCK_CLOEXEC, 0, sv) into its own 16-byte v2r_ms; the two fds into v2r_ch at 2w (the parent's end) and 2w + 1 (the worker's; w < V2R_WMAX checked); 1 when it fails |
 | `src-tl/store/v2_root.tl` | `v2r_hash` | keccak256_many over the caller arrays v2r_ks, v2r_kl and v2r_kd (V2R_CH words each, v2r_bsetup mapped them), whose first cnt <= V2R_CH entries v2r_kset filled: messages inside v2r_mg, 32-byte digests inside v2r_lref, v2r_br or the result region |
 | `src-tl/store/v2_root.tl` | `v2r_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own V2R_ENVB-byte v2r_envb, close; returns the bytes read |
+| `src-tl/store/v3_r3p.tl` | `v3p_khash` | keccak256_many over v3p_ks, v3p_kl and v3p_kd (V3P_CCAP words each), whose first cnt <= V3P_CCAP words v3p_crefs set: messages inside v3p_msg, 32-byte digests inside v3p_lref |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_open_fd` | raw syscalls: open(O_RDWR   O_CLOEXEC, with O_CREAT when create is 1) of v2wd_path, which v2wd_open NUL-terminates within its 4096 bytes; fstat into its own 256-byte v2wd_st (st_size at +48); close on failure |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_grow_fd` | raw syscalls: fallocate(fd, 0, 0, size), or ftruncate(fd, size) when the filesystem refuses fallocate, on the open WAL file |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_pread1` | raw syscall: pread64 of at most n bytes at off of the WAL file into the n-byte span dst |

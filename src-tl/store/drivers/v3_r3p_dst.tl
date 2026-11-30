@@ -1,7 +1,7 @@
 // v3_r3p_dst.tl: store/r3.tl's roots over store/v3_r3p.tl (its provider over
 // datadir v2) against store/v2.tl's own roots (tests/store/v3_r3p.sh).
 //
-//   v3_r3p_dst SEED BASE BLOCKS BUCKET R PATH RESTART [CANARY [BIG]]
+//   v3_r3p_dst SEED BASE BLOCKS BUCKET R PATH RESTART [CANARY [BIG [OFF]]]
 //
 // A datadir v2 (a file at PATH, or the simulated device when PATH is 0)
 // grows BASE blocks of random contents (RP_NA accounts with up to RP_NS
@@ -25,6 +25,8 @@
 // workers), exit status 0 when fail=0. CANARY (store/v3_r3p.tl
 // v3p_canary): 1 a NODE answer's hash off by a bit, 2 the workers hold no
 // reader epoch (the merger reuses pages their view names); each must fail.
+// OFF: the provider's v3p_pmode (store/v3_r3p.tl: 3 as before its kept
+// buckets).
 
 const RP_NA = 160;
 const RP_NS = 600;
@@ -327,6 +329,7 @@ fn main() -> u64 {
     let restart = rp_arg(7, 0);
     v3p_canary = rp_arg(8, 0);
     rp_big = rp_arg(9, 0);
+    v3p_pmode = rp_arg(10, 0);
     let file = 0;
     if argc() > 6 {
         let pn = rp_argv(6);
