@@ -72,6 +72,8 @@ var tvs_eqo: [u8; SYM_CAP];
 // opaque word unknown at address term x (tvt_havoc(3, x)): the word
 // contracts as predicates over shared word unknowns.
 var tvs_eqw: [u8; SYM_CAP];
+// x86 never tested the trap that ended the run (any check, also u8 stores)
+var tvs_tnx: u64;
 
 @total fn tvs_kind(t: u64) -> u64 {
     if t >= MAX_TOK {
@@ -263,6 +265,7 @@ fn tvs_trap(p: u64, tok: u64) -> u64 {
         // of the x86 run: a flipped or wrong check still fails)
         tvs_tforked = tok < MAX_TOK && tvp_among(tvt_pbase(p), tvs_xnl) == 0;
         tvs_tglob = tok < MAX_TOK && tvt_hasload(6, tvt_pbase(p));
+        tvs_tnx = tvp_among(tvt_pbase(p), tvs_xnl) == 0;
         tvs_st = 1;
         tvc_out(TVC_SRC, TVO_TRAP, 0);
         return 1;
@@ -1378,6 +1381,7 @@ fn tvs_run(i: u64) -> u64 {
     tvs_isym = 0;
     tvs_tforked = 0;
     tvs_tglob = 0;
+    tvs_tnx = 0;
     tvs_gln = 0;
     tvs_glused = 0;
     tvs_lsp = 0;
