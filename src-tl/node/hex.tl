@@ -335,31 +335,34 @@ var nd_pp: [u8; 64];          // 1 once val_glue.tl printed the entry
     let v0 = k0 ^ 0x736f6d6570736575;
     let v1 = k1 ^ 0x646f72616e646f6d;
     let v2 = k0 ^ 0x6c7967656e657261;
-    let v3 = k1 ^ 0x7465646279746573;
-    let b = 576460752303423488;       // the length 8 in the last block's top byte
-    let blk = 0;
-    while blk < 2 fuel 2 {
-        let x = m;
-        if blk == 1 {
-            x = b;
-        }
-        v3 = v3 ^ x;
-        v0 = wadd(v0, v1); v1 = rotl(v1, 13); v1 = v1 ^ v0; v0 = rotl(v0, 32);
-        v2 = wadd(v2, v3); v3 = rotl(v3, 16); v3 = v3 ^ v2;
-        v0 = wadd(v0, v3); v3 = rotl(v3, 21); v3 = v3 ^ v0;
-        v2 = wadd(v2, v1); v1 = rotl(v1, 17); v1 = v1 ^ v2; v2 = rotl(v2, 32);
-        v0 = v0 ^ x;
-        blk = blk + 1;
-    }
+    let v3 = k1 ^ 0x7465646279746573 ^ m;
+    // the message block: one round
+    v0 = wadd(v0, v1); v1 = rotl(v1, 13); v1 = v1 ^ v0; v0 = rotl(v0, 32);
+    v2 = wadd(v2, v3); v3 = rotl(v3, 16); v3 = v3 ^ v2;
+    v0 = wadd(v0, v3); v3 = rotl(v3, 21); v3 = v3 ^ v0;
+    v2 = wadd(v2, v1); v1 = rotl(v1, 17); v1 = v1 ^ v2; v2 = rotl(v2, 32);
+    // the length block (8 in the top byte): one round
+    v0 = v0 ^ m;
+    v3 = v3 ^ 576460752303423488;
+    v0 = wadd(v0, v1); v1 = rotl(v1, 13); v1 = v1 ^ v0; v0 = rotl(v0, 32);
+    v2 = wadd(v2, v3); v3 = rotl(v3, 16); v3 = v3 ^ v2;
+    v0 = wadd(v0, v3); v3 = rotl(v3, 21); v3 = v3 ^ v0;
+    v2 = wadd(v2, v1); v1 = rotl(v1, 17); v1 = v1 ^ v2; v2 = rotl(v2, 32);
+    v0 = v0 ^ 576460752303423488;
+    // finalization: three rounds
     v2 = v2 ^ 255;
-    let r = 0;
-    while r < 3 fuel 3 {
-        v0 = wadd(v0, v1); v1 = rotl(v1, 13); v1 = v1 ^ v0; v0 = rotl(v0, 32);
-        v2 = wadd(v2, v3); v3 = rotl(v3, 16); v3 = v3 ^ v2;
-        v0 = wadd(v0, v3); v3 = rotl(v3, 21); v3 = v3 ^ v0;
-        v2 = wadd(v2, v1); v1 = rotl(v1, 17); v1 = v1 ^ v2; v2 = rotl(v2, 32);
-        r = r + 1;
-    }
+    v0 = wadd(v0, v1); v1 = rotl(v1, 13); v1 = v1 ^ v0; v0 = rotl(v0, 32);
+    v2 = wadd(v2, v3); v3 = rotl(v3, 16); v3 = v3 ^ v2;
+    v0 = wadd(v0, v3); v3 = rotl(v3, 21); v3 = v3 ^ v0;
+    v2 = wadd(v2, v1); v1 = rotl(v1, 17); v1 = v1 ^ v2; v2 = rotl(v2, 32);
+    v0 = wadd(v0, v1); v1 = rotl(v1, 13); v1 = v1 ^ v0; v0 = rotl(v0, 32);
+    v2 = wadd(v2, v3); v3 = rotl(v3, 16); v3 = v3 ^ v2;
+    v0 = wadd(v0, v3); v3 = rotl(v3, 21); v3 = v3 ^ v0;
+    v2 = wadd(v2, v1); v1 = rotl(v1, 17); v1 = v1 ^ v2; v2 = rotl(v2, 32);
+    v0 = wadd(v0, v1); v1 = rotl(v1, 13); v1 = v1 ^ v0; v0 = rotl(v0, 32);
+    v2 = wadd(v2, v3); v3 = rotl(v3, 16); v3 = v3 ^ v2;
+    v0 = wadd(v0, v3); v3 = rotl(v3, 21); v3 = v3 ^ v0;
+    v2 = wadd(v2, v1); v1 = rotl(v1, 17); v1 = v1 ^ v2; v2 = rotl(v2, 32);
     return v0 ^ v1 ^ v2 ^ v3;
 }
 
