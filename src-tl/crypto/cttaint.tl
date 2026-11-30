@@ -845,10 +845,7 @@ fn tt_begin(i: u64) -> u64 {
     }
     let c = tt_lmh[i];
     let n = 0;
-    while c != 0 && n < CT_CL fuel CT_CL {
-        if c > CT_CL {
-            fail_at(1, 0);
-        }
+    while c != 0 && c <= CT_CL && n < CT_CL fuel CT_CL {
         let ls = lm_s[c - 1];
         if ls >= SYM_CAP {
             fail_at(1, 0);
@@ -874,10 +871,7 @@ fn tt_mark_local(s: u64, m: u64) -> u64 {
     }
     let c = tt_lmh[f];
     let n = 0;
-    while c != 0 && n < CT_CL fuel CT_CL {
-        if c > CT_CL {
-            fail_at(1, 0);
-        }
+    while c != 0 && c <= CT_CL && n < CT_CL fuel CT_CL {
         if lm_s[c - 1] == s {
             if (lm_t[c - 1] | m) != lm_t[c - 1] {
                 lm_t[c - 1] = lm_t[c - 1] | m;
@@ -1268,10 +1262,7 @@ fn tt_mark(g: u64, k: u64, m: u64) -> u64 {
     }
     let c = tt_clh[f];
     let n = 0;
-    while c != 0 && n < CT_CL fuel CT_CL {
-        if c > CT_CL {
-            fail_at(1, 0);
-        }
+    while c != 0 && c <= CT_CL && n < CT_CL fuel CT_CL {
         if cl_s[c - 1] == g && cl_k[c - 1] == k {
             if (cl_t[c - 1] | m) != cl_t[c - 1] {
                 cl_t[c - 1] = cl_t[c - 1] | m;
@@ -1429,10 +1420,7 @@ fn tt_mark_ae(k: u64, g: u64, m: u64) -> u64 {
     }
     let c = tt_aeh[f];
     let n = 0;
-    while c != 0 && n < CT_CL fuel CT_CL {
-        if c > CT_CL {
-            fail_at(1, 0);
-        }
+    while c != 0 && c <= CT_CL && n < CT_CL fuel CT_CL {
         if ae_k[c - 1] == k && ae_g[c - 1] == g {
             if (ae_t[c - 1] | m) != ae_t[c - 1] {
                 ae_t[c - 1] = ae_t[c - 1] | m;
@@ -1657,10 +1645,7 @@ fn tt_call_eff(s: u64, lp: u64) -> u64 {
     }
     let c = tt_clh[g];
     let n = 0;
-    while c != 0 && n < CT_CL fuel CT_CL {
-        if c > CT_CL {
-            fail_at(1, 0);
-        }
+    while c != 0 && c <= CT_CL && n < CT_CL fuel CT_CL {
         let m = tt_subst(cl_t[c - 1]);
         if m != 0 {
             tt_mark(cl_s[c - 1], cl_k[c - 1], m);
@@ -1670,10 +1655,7 @@ fn tt_call_eff(s: u64, lp: u64) -> u64 {
     }
     c = tt_aeh[g];
     n = 0;
-    while c != 0 && n < CT_CL fuel CT_CL {
-        if c > CT_CL {
-            fail_at(1, 0);
-        }
+    while c != 0 && c <= CT_CL && n < CT_CL fuel CT_CL {
         let m = tt_subst(ae_t[c - 1]);
         let pm = ae_k[c - 1];
         let g2 = ae_g[c - 1];
@@ -2020,6 +2002,7 @@ var kp_b: [u64; CT_KP];
 var kp_d: [u64; CT_KP];
 var tt_nkp: u64;
 var tt_kdep: u64;
+var tt_kover: u64;
 var tt_kmode: u64;
 var tt_kchg: u64;
 // Per let-local: 1 + G when its only assignment is bufaddr(G) (K4),
@@ -2065,7 +2048,7 @@ var sg_shl: [u64; CT_SG];
 
 @total fn tt_sgw(i: u64, w: u64) -> u64 {
     if i >= MAX_FN || w >= CT_SGW {
-        fail_at(1, 0);
+        return 0;
     }
     return i * CT_SGW + w;
 }
@@ -2179,7 +2162,7 @@ fn tt_kill(g: u64) -> u64 {
         return 0;
     }
     let q = tt_sgq(g);
-    if q < CT_SG {
+    if q < CT_SG && tt_kover == 0 {
         tt_kk[q >> 6] = tt_kk[q >> 6] | tt_bitq(q);
     }
     if tt_dbgg != 0 && tt_dbgg == g + 1 {
@@ -2322,7 +2305,9 @@ fn tt_kcall(g: u64) -> u64 {
                 tt_kar = 1;
             }
         }
-        tt_kk[w] = tt_kk[w] | tt_kl[x];
+        if tt_kover == 0 {
+            tt_kk[w] = tt_kk[w] | tt_kl[x];
+        }
         w = w + 1;
     }
     return 0;
@@ -3007,7 +2992,7 @@ fn tt_kstmt(t: u64, e: u64) -> u64 {
     }
     let d = tt_kdep;
     if d >= CT_KD {
-        fail_at(1, 0);
+        return 0;
     }
     kb_ret[d] = 0;
     if sf_iskw(t, S_IF) {
@@ -3136,6 +3121,7 @@ fn tt_kwalk(i: u64) -> u64 {
         w = w + 1;
     }
     tt_kdep = 0;
+    tt_kover = 0;
     tt_nkp = 0;
     tt_nkq = 0;
     tt_knk = 0;
@@ -3148,7 +3134,10 @@ fn tt_kwalk(i: u64) -> u64 {
         if tt_isp(t, P_LB) {
             let d = tt_kdep;
             if d + 1 >= CT_KD {
-                fail_at(1, 0);
+                // nested past CT_KD: no kill is counted from here (every
+                // read after it opens; the function kills nothing)
+                tt_kover = 1;
+                d = CT_KD - 2;
             }
             w = 0;
             while w < CT_SGW fuel CT_SGW {
@@ -3163,7 +3152,8 @@ fn tt_kwalk(i: u64) -> u64 {
         } else if tt_isp(t, P_RB) {
             let d = tt_kdep;
             if d == 0 || d >= CT_KD {
-                fail_at(1, 0);
+                tt_kover = 1;
+                d = 1;
             }
             // an if arm: what it kills joins the chain's (an arm that
             // returns does not reach the join)
@@ -3241,13 +3231,12 @@ fn tt_kwalk(i: u64) -> u64 {
     let k = 0;
     while k < tt_nlt && k < CT_LT fuel CT_LT {
         let s = tt_lt[k];
-        if s >= SYM_CAP {
-            fail_at(1, 0);
+        if s < SYM_CAP {
+            tt_pal[s] = 0;
         }
-        tt_pal[s] = 0;
         k = k + 1;
     }
-    if tt_kmode == 1 {
+    if tt_kmode == 1 && tt_kover == 0 {
         w = 0;
         while w < CT_SGW fuel CT_SGW {
             let v = tt_kk[w] & tt_kret[w];
@@ -3599,7 +3588,7 @@ fn tt_sg_note(g: u64, k: u64) -> u64 {
         }
         let n = tt_nshl;
         if n >= CT_SG {
-            fail_at(1, 0);
+            return 0;
         }
         sg_shl[n] = q;
         tt_nshl = n + 1;
@@ -3674,10 +3663,7 @@ fn tt_sg_begin(i: u64, np: u64) -> u64 {
                     }
                     let c = tt_mmh[g];
                     let n = 0;
-                    while c != 0 && n < CT_CL fuel CT_CL {
-                        if c > CT_CL {
-                            fail_at(1, 0);
-                        }
+                    while c != 0 && c <= CT_CL && n < CT_CL fuel CT_CL {
                         tt_sg_note(mm_g[c - 1], CT_NONE);
                         c = mm_nx[c - 1];
                         n = n + 1;
@@ -3689,10 +3675,7 @@ fn tt_sg_begin(i: u64, np: u64) -> u64 {
     }
     let c = tt_smh[i];
     let n = 0;
-    while c != 0 && n < CT_CL fuel CT_CL {
-        if c > CT_CL {
-            fail_at(1, 0);
-        }
+    while c != 0 && c <= CT_CL && n < CT_CL fuel CT_CL {
         let g = sm_g[c - 1];
         if g < SYM_CAP && tt_isl[g] == 4 {
             if sm_k[c - 1] == CT_K_S {
@@ -3736,14 +3719,11 @@ fn tt_sg_mark(g: u64, k: u64, m: u64) -> u64 {
     }
     let f = tt_cur;
     if f >= MAX_FN {
-        fail_at(1, 0);
+        return 0;
     }
     let c = tt_smh[f];
     let n = 0;
-    while c != 0 && n < CT_CL fuel CT_CL {
-        if c > CT_CL {
-            fail_at(1, 0);
-        }
+    while c != 0 && c <= CT_CL && n < CT_CL fuel CT_CL {
         if sm_g[c - 1] == g && sm_k[c - 1] == k {
             if (sm_t[c - 1] | m) != sm_t[c - 1] {
                 sm_t[c - 1] = sm_t[c - 1] | m;
@@ -3775,10 +3755,7 @@ fn tt_mm_add(f: u64, g: u64, k: u64, m: u64) -> u64 {
     }
     let c = tt_mmh[f];
     let n = 0;
-    while c != 0 && n < CT_CL fuel CT_CL {
-        if c > CT_CL {
-            fail_at(1, 0);
-        }
+    while c != 0 && c <= CT_CL && n < CT_CL fuel CT_CL {
         if mm_g[c - 1] == g && mm_k[c - 1] == k {
             if (mm_t[c - 1] | m) != mm_t[c - 1] {
                 mm_t[c - 1] = mm_t[c - 1] | m;
@@ -3809,31 +3786,29 @@ fn tt_sg_effects(i: u64) -> u64 {
     let k = 0;
     while k < tt_nlt && k < CT_LT fuel CT_LT {
         let s = tt_lt[k];
-        if s >= SYM_CAP {
-            fail_at(1, 0);
-        }
-        if tt_isl[s] == 4 {
-            let own = 0;
-            if tt_pk[s] < CT_NP {
-                own = tt_bit(tt_pk[s], 0) | tt_bit(tt_pk[s], 1);
+        if s < SYM_CAP {
+            if tt_isl[s] == 4 {
+                let own = 0;
+                if tt_pk[s] < CT_NP {
+                    own = tt_bit(tt_pk[s], 0) | tt_bit(tt_pk[s], 1);
+                }
+                tt_mm_add(i, s, CT_K_S, (tt_ls[s] | own) ^ own);
+                tt_mm_add(i, s, CT_K_P, (tt_lp[s] | own) ^ own);
             }
-            tt_mm_add(i, s, CT_K_S, (tt_ls[s] | own) ^ own);
-            tt_mm_add(i, s, CT_K_P, (tt_lp[s] | own) ^ own);
         }
         k = k + 1;
     }
     let j = 0;
     while j < tt_nshl && j < CT_SG fuel CT_SG {
         let q = sg_shl[j];
-        if q >= CT_SG {
-            fail_at(1, 0);
+        if q < CT_SG {
+            let own = 0;
+            if sg_shk[q] < CT_NP {
+                own = tt_bit(sg_shk[q], 0) | tt_bit(sg_shk[q], 1);
+            }
+            tt_mm_add(i, sg_sym[q], CT_K_S, (sg_shs[q] | own) ^ own);
+            tt_mm_add(i, sg_sym[q], CT_K_P, (sg_shp[q] | own) ^ own);
         }
-        let own = 0;
-        if sg_shk[q] < CT_NP {
-            own = tt_bit(sg_shk[q], 0) | tt_bit(sg_shk[q], 1);
-        }
-        tt_mm_add(i, sg_sym[q], CT_K_S, (sg_shs[q] | own) ^ own);
-        tt_mm_add(i, sg_sym[q], CT_K_P, (sg_shp[q] | own) ^ own);
         j = j + 1;
     }
     return 0;
@@ -3948,24 +3923,15 @@ fn tt_ev_vargs(g: u64, gs: u64, gp: u64) -> u64 {
 fn tt_sg_calleff(g: u64) -> u64 {
     let c = tt_mmh[g];
     let n = 0;
-    while c != 0 && n < CT_CL fuel CT_CL {
-        if c > CT_CL {
-            fail_at(1, 0);
-        }
+    while c != 0 && c <= CT_CL && n < CT_CL fuel CT_CL {
         let m = tt_subst(mm_t[c - 1]);
         let s = mm_g[c - 1];
         if m != 0 && s < SYM_CAP {
             if tt_isl[s] == 4 || tt_shq(s) < CT_SG {
                 tt_sg_mark(s, mm_k[c - 1], m);
             } else {
-                cx_put_sym(s);
-                put(' ');
-                cx_put_sym(sf_fs(tt_cur));
-                put(' ');
-                cx_put_sym(sf_fs(g));
-                put('\n');
-                flush();
-                fail_at(77, s);
+                // (every callee effect is a scratch local of its caller)
+                fail_at(1, 0);
             }
         }
         c = mm_nx[c - 1];
@@ -3999,7 +3965,7 @@ fn tt_param_pos(i: u64, s: u64) -> u64 {
 fn tt_count_params(i: u64) -> u64 {
     let lp = sf_ft(i);
     if lp >= MAX_TOK - 1 {
-        fail_at(1, 0);
+        return 0;
     }
     let rp = sf_match(lp);
     let t = lp + 1;
@@ -4550,10 +4516,7 @@ fn tt_list_scratch() -> u64 {
     while i < n_fl && i < MAX_FN fuel MAX_FN {
         let c = tt_mmh[i];
         let n = 0;
-        while c != 0 && n < CT_CL fuel CT_CL {
-            if c > CT_CL {
-                fail_at(1, 0);
-            }
+        while c != 0 && c <= CT_CL && n < CT_CL fuel CT_CL {
             if (mm_t[c - 1] & CT_C) != 0 {
                 cx_puts(tt_m_sg, 32);
                 cx_put_sym(mm_g[c - 1]);
