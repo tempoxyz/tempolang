@@ -8,6 +8,40 @@ load on one lone validator each.
 
 **Nov 29 2026, 1812e072:** r3 (the state-root workers xe, the in-memory node and disk3 share) computed wrong state roots on long runs: a leaf's 8-bit block tag aliased every 256 blocks, so long-lived r3 workers missed dirty leaves. Every result below measured on a binary older than 1812e072 does not count, verified or not, until rerun on 1812e072 or later. That covers M2f (630a535a), X1 (f049e15b), X-M3a (be06ba86), the networked N3 matrix (d31c6a21) and everything before them.
 
+## xe milestone X-M3b (688a339e) on the bench: import-verified (2026-11-29)
+
+Every tempolang run's chain imported by a full validator: scripts/engine/xe_box.sh run keeps the node's block store
+(LOAD_STORE) and verify replays it block by block in a STATE_FILES=full validator, every root checked. 12 of 12
+tempolang runs: all_ok. Main 688a339e (past the r3 fix 1812e072 and the verifier a1b957b51). Bench box 48: m4-metal-large
+AMS, EPYC 9254, performance governor, loopback NOTRACK, clock gate before every run (cores 0-7: 4,049-4,074 MHz, none
+dropped). xe_box.sh's method: bloat1gf, txgen tip20, cold phase 60 s, TXGEN_PIPES=4, txgen on the node's box
+(TXGEN_CPUS=8-23,32-47), `--max-pending 0`, node CPUS=0-7, MEM_CAP=24G, COLD=1. Three rounds rotating the arm order.
+
+- **xe**: `FULL_R3=1 STATE_FILES=xe` bundle; TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144
+  TL_RPCW=8 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 (4 r3 workers, the default).
+- **in-memory node**: `STATE_FILES=full` at the same commit, its defaults plus TL_RPC_HOLD=110000 TL_POOL_PENDING=120000.
+- **Rust tempo** 1.19.0 (same load, no chain check: not tempolang).
+
+CPU per transaction is the node's CPU over the run divided by (tx/s x 60 s).
+
+| 150k offered | Included tx/s (3 runs) | Median | Block p50 / p99 | CPU / tx | cgroup peak | Chain import |
+|---|---|---|---|---|---|---|
+| **xe** | 81,282 / 81,498 / 81,615 | **81,498** (2.16x in-memory, 3.76x Rust) | 339-343 / 428-448 ms | 102-108 us | 25.8 GB (the cap) | all_ok 3/3 |
+| in-memory node | 37,706 / 37,810 / 38,280 | **37,810** | 317-321 / 428 ms | 121 us | 25.8 GB (the cap) | all_ok 3/3 |
+| Rust tempo | 20,130 / 21,678 / 22,089 | **21,678** | 289-291 / 474-708 ms | 398-432 us | 15.0-15.5 GB | |
+
+| 50k offered | Included tx/s (3 runs) | Median | Block p50 / p99 | CPU / tx | cgroup peak | Chain import |
+|---|---|---|---|---|---|---|
+| **xe** | 44,810 / 45,266 / 45,425 | **45,266** | 376-377 / 428 ms | 98-99 us | 23.8-23.9 GB | all_ok 3/3 |
+| in-memory node | 38,015 / 38,144 / 38,432 | **38,144** | 315-317 / 428 ms | 112-119 us | 25.8 GB (the cap) | all_ok 3/3 |
+| Rust tempo | 20,807 / 20,885 / 21,541 | **20,885** | 288-294 / 475-692 ms | 410-419 us | 15.3-15.4 GB | |
+
+- No OOM and no node exit in any of the 18 runs.
+- This replaces X-M3a's withdrawn xe rows (below): verified, on a binary past the r3 fix, against the in-memory node at
+  the same commit. The 150k median matches the integrator's own verified box run (81,291 against 37,531).
+- xe is a lone-validator mode (multi-validator networks fall back to the current propose path); with TL_XE_SRC=1 only
+  RPC-submitted and mempool transactions are proposed through xe's source.
+
 ## xe over disk3 with xe's intake and admission in its own process, against xe in memory: the disk tier's cost (2026-11-30; DIAGNOSTIC box)
 
 DIAGNOSTIC, not a scoreboard row: the only box free (ASH m4-metal-large) ran 2,500 MHz all-core under load with the
