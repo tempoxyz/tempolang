@@ -1156,7 +1156,7 @@ var np_t20_xbb: [u8; 128];
         if ms != PcStatus.Ok {
             return ms;
         }
-        return np_t20_permit(tok, inp);
+        return np_t20_permit(tok, inp, n);
     }
     if op == 44 {
         r = np_t20_domain(tok, v);
@@ -1170,7 +1170,7 @@ var np_t20_xbb: [u8; 128];
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(am, np_arg(inp, 0), 0, 32);
+        w_from_be(am, np_arg(inp, n, 0), 0, 32);
         let ms = np_mut();
         if ms != PcStatus.Ok {
             return ms;
@@ -1186,7 +1186,7 @@ var np_t20_xbb: [u8; 128];
         if ms != PcStatus.Ok {
             return ms;
         }
-        return np_t20_set_rr(tok, caller20, np_arg_addr(inp, 0));
+        return np_t20_set_rr(tok, caller20, np_arg_addr(inp, n, 0));
     }
     return np_uns(2);                        // unreachable: every ITIP20 selector has a branch above
 }
@@ -1883,11 +1883,11 @@ var np_t20_pmb: [u8; 192];               // permit's struct hash input
 var np_t20_pmd: [u8; 96];                // its digest input (66 bytes)
 
 // permit(owner, spender, value, deadline, v, r, s).
-@span(tok, 20) fn np_t20_permit(tok: Tip20Addr, inp: u64) -> PcStatus {
-    let owner = np_arg_addr(inp, 0);
-    let spender = np_arg_addr(inp, 1);
+@span(tok, 20, inp, n) fn np_t20_permit(tok: Tip20Addr, inp: u64, n: u64) -> PcStatus {
+    let owner = np_arg_addr(inp, n, 0);
+    let spender = np_arg_addr(inp, n, 1);
     let dl = np_rx(25);
-    w_from_be(dl, np_arg(inp, 3), 0, 32);
+    w_from_be(dl, np_arg(inp, n, 3), 0, 32);
     let now = np_rx(26);
     w_set64(now, np_now);
     if w_gt(now, dl) {
@@ -1907,9 +1907,9 @@ var np_t20_pmd: [u8; 96];                // its digest input (66 bytes)
     hd_copy(b + 44, owner, 20);
     hd_zero(b + 64, 12);
     hd_copy(b + 76, spender, 20);
-    hd_copy(b + 96, np_arg(inp, 2), 32);
+    hd_copy(b + 96, np_arg(inp, n, 2), 32);
     hd_copy(b + 128, nv, 32);
-    hd_copy(b + 160, np_arg(inp, 3), 32);
+    hd_copy(b + 160, np_arg(inp, n, 3), 32);
     let sh = np_rx(29);
     r = np_t20_keccak(b, 192, sh);
     if r != PcStatus.Ok { return r; }
@@ -1924,11 +1924,11 @@ var np_t20_pmd: [u8; 96];                // its digest input (66 bytes)
     if r != PcStatus.Ok { return r; }
     r = np_use(3000);
     if r != PcStatus.Ok { return r; }
-    let vv = load8(np_arg(inp, 4) + 31);
+    let vv = load8(np_arg(inp, n, 4) + 31);
     if vv < 27 || vv > 28 {
         return np_rev(E_INVALID_SIG);
     }
-    let sp = np_arg(inp, 6);
+    let sp = np_arg(inp, n, 6);
     // low s: s <= n/2
     let sw = np_rx(25);
     w_from_be(sw, sp, 0, 32);
@@ -1944,7 +1944,7 @@ var np_t20_pmd: [u8; 96];                // its digest input (66 bytes)
     }
     let rec = np_rx(31);
     hd_zero(rec, 32);
-    if secp256k1_recover(dg, vv - 27, np_arg(inp, 5), sp, rec) != 0 {
+    if secp256k1_recover(dg, vv - 27, np_arg(inp, n, 5), sp, rec) != 0 {
         return np_rev(E_INVALID_SIG);
     }
     if hd_iszero(rec, 20) || hd_eq(rec, owner, 20) == 0 {
@@ -1970,10 +1970,10 @@ var np_t20_pmd: [u8; 96];                // its digest input (66 bytes)
     if r != PcStatus.Ok { return r; }
     let ak = np_rx(27);
     np_allow_slot(ak, owner, spender);
-    r = np_sstore(tok, ak, np_arg(inp, 2));
+    r = np_sstore(tok, ak, np_arg(inp, n, 2));
     if r != PcStatus.Ok { return r; }
     let am = np_rx(28);
-    w_from_be(am, np_arg(inp, 2), 0, 32);
+    w_from_be(am, np_arg(inp, n, 2), 0, 32);
     r = np_t20_ev(tok, NP_T_APPROVAL, owner, spender, 2, am);
     if r != PcStatus.Ok { return r; }
     np_out_len = 0;

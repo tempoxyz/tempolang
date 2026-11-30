@@ -328,7 +328,7 @@ var vc_lzm: [u8; VC_LZ2]; // string arguments 0 and 1, copied (from_utf8_lossy: 
 // bytes at inp + vc_so), 0 on a decode error, 2 longer than VC_STRCAP
 // (unreachable: past the gas cap).
 @total @span(inp, n) fn vc_arg_str(inp: u64, n: u64, i: u64) -> u64 {
-    let o = np_arg(inp, i);
+    let o = np_arg(inp, n, i);
     if hd_iszero(o, 24) == 0 {
         return 0;
     }
