@@ -565,6 +565,41 @@ verify thread: x3_prep's batched recovery, one core. Now:
   executes.
 
 The senders reach x3v_load as hints, so x3_prep recovers none of them.
+
+**On the bench box** (Nov 30 2026, one m4-metal-large in FRA, EPYC 9254,
+cores 0-7 at 4,060 MHz gated): one xe_box.sh load with this change (built
+at a54a745b, the same tree as 3f9b65b2 before its rebase onto ee242622;
+TL_XE=3 TL_FULL_R3=1 TL_XE_SRC=1, 150k offered): the leader included 135,040 tx/s, 403 blocks, 8,427,552
+transactions, Rust tempo 1.19.0 replaying all 403 blocks with every check
+passing (rust_import_ok=1) and the full validator all_ok. Its block store
+replayed by xe_verify_box.sh into the bundle before (6812397c) and after,
+N=3 each, interleaved, every replay all_ok:
+
+| arm | before: import tx/s | after: import tx/s | median gain |
+|---|---|---|---|
+| xe_vfy (TL_XE_VERIFY=2, own trie roots) | 59,475 / 60,818 / 59,753 (**59,753**) | 99,087 / 101,820 / 102,977 (**101,820**) | +70% |
+| xe_vfy_r3 (the same with TL_FULL_R3=1) | 84,302 / 82,228 / 83,250 (**83,250**) | 195,267 / 194,187 / 186,851 (**194,187**) | +133% |
+
+xe_vfy_r3's roots are r3's, as the leader's were, so its all_ok is not an
+independent check (the xe_vfy rows and Rust's replay are). The catch-up's
+stages (TL_STAGES=1, us a transaction over the 8,427,552, one replay each):
+
+| stage | xe_vfy before | xe_vfy after | xe_vfy_r3 before | xe_vfy_r3 after |
+|---|---|---|---|---|
+| between blocks (st_io: store read, commit, the next block kept) | 1.46 | 1.59 | 1.43 | 1.61 |
+| decode (the block posted ahead is decoded again) | 0 | 0.32 | 0 | 0.32 |
+| body checks | 0.33 | 0.33 | 0.33 | 0.33 |
+| senders and xe_vfy_begin (st_snd) | 8.88 | 1.47 | 8.71 | 1.45 |
+| execution (st_exec) | 0.39 | 0.40 | 0.50 | 0.50 |
+| receipts root | 0.58 | 0.59 | 0.62 | 0.63 |
+| state root | 5.17 | 5.38 | 0.27 | 0.28 |
+| total | 16.8 | 10.1 | 11.9 | 5.1 |
+
+Within st_snd after: x3_prep 0.49 (was 7.88), kernel and keys 0.27, ring
+and seen reads 0.23, cold fills 0.05, the rest the hints (taking the
+workers' jobs and this thread's share of the far end). With r3 roots the
+follower now imports faster than the leader includes (194k vs 135k).
+
 Local check (dev run on the shared Hand, direction only): tests/xe/multi.sh
 GOSSIP=1's store replayed (34,000 transactions, 249 blocks, same tip
 digest), x3_prep's time 389 ms -> 38 ms and the catch-up's mp_hints 0 ->
