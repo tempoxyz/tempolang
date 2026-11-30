@@ -54,7 +54,9 @@ var rr_io: [u64; 16384];    // sorted order
 var rr_ni: u64;
 
 var rr_buf: [u8; 327680];   // RR_LV x RR_LB
-var rr_tmp: [u8; 256];
+// 512: an account list at rr_tmp + 128 is up to 147 bytes (nonce, balance,
+// storage root, code hash and the 34-byte code commitment item)
+var rr_tmp: [u8; 512];
 var rr_vt: [u8; 256];
 var rr_canary: u64;
 
