@@ -49,7 +49,7 @@
 #   --tl.timeout-ms N (2000)  --tl.fetch-ms N (300)  --tl.alone-ms N (20000)
 #   --tl.verbose N (0)        validator arguments, as tl-validator-full.sh's
 #   TL_SPLITVAL               defaults to 1 for a v2 bundle (bin/DATADIR_V2: disk3)
-#   TL_V3_PF, TL_V3_PF_BLK    default to 0 and 1 for a v2 bundle (disk3's admission prefetch off)
+#   TL_V3_PF, TL_V3_PF_BLK    default to 4 and 1 for a v2 bundle (the block-begin batch, no admission prefetch)
 #   TL_GOSSIP_DEEP            defaults to 0 with --trusted-peers (every transaction gossiped; node/val_rpc.tl)
 #   TL_D3_STX                 defaults to 1 for a v2 bundle (disk3's stager owns datadir v2)
 #   TL_D3R_LAG                defaults to 1 for a v2 bundle (disk3's mempool reads a view behind the table)
@@ -355,7 +355,13 @@ run_node() {
   # warm; 150k 28,921 -> 29,772, 28,870 -> 31,448; bloat75gf 50k 25,324 ->
   # 26,710, 18,784 -> 20,133; 150k 26,545 -> 27,881, 19,587 -> 24,801 tx/s
   # (docs/engine/disk3.md section 5).
-  if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_V3_PF:-}" ]; then export TL_V3_PF=0; fi
+  # perf/mr-exec-pf: the block-begin batch (TL_V3_PF=4, as xe-over-disk3
+  # bundles run it, with the stats line) instead, for the multi-region
+  # public-mix load, whose transfers, memos and mints all pay bloat holders
+  # (100 GiB: ~410M of them), so each recipient's balance is a cold store
+  # read the executor otherwise makes one at a time; to be A/B'd against
+  # TL_V3_PF=0 on that load before it becomes the default.
+  if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_V3_PF:-}" ]; then export TL_V3_PF=4; fi
   if [ -f "$H/bin/DATADIR_V2" ] && [ -z "${TL_V3_PF_BLK:-}" ]; then export TL_V3_PF_BLK=1; fi
   # the RPC holds sends at TL_RPC_HOLD pending pool entries (node/val_rpc.tl,
   # binary default 32,768) and the pool takes at most TL_POOL_PENDING (50,000),
