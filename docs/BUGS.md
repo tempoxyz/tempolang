@@ -644,6 +644,20 @@ bugrev/sx_set_nonce_plus1 (exec/state.tl's journaled setter sx_set_nonce
 stores n + 1) and bugrev/acct_set_nonce_index (acct_set_nonce stores at
 account 0, not i), against their `@ensures(sx_nonce[i] == n && result ==
 0)`: 130 at the return.
+conserved, so only transfer's ensures catches it, error[ensures]). The
+exec journal's atomic-revert specs (exec/state.tl) have three:
+bugrev/jr_push_no_bump (jr_push writes the entry but no longer moves jr_n
+past it, so the next push overwrites it, against
+`@ensures(jr_n >= 1 when result != 0)`: 130 at its return),
+bugrev/tx_end_journal_kept (sx_tx_end's dirty-list path ends the
+transaction without emptying the journal, so a later revert undoes
+committed changes, against `@ensures(result == 0 && jr_n == 0)`: 130 at
+that path's return) and bugrev/jr_revert_gone_store (undoing a Live entry
+also clears sx_gone, the deletion mark only sx_tx_end sets, which
+jr_revert's `@modifies` does not list: 131 at the store). A revert loop
+that stops one entry early has no case: the walk cannot prove
+`jr_n == snap` at jr_revert's returns (docs/PROPERTIES.md, tl0
+properties).
 
 ## Planted bugs (tests/oracle/mutants.txt)
 
