@@ -109,8 +109,9 @@
 # is read), in both orders.
 # TL_X3_COV=1 (src-tl/xe/xe_x3r.tl: the ring loaded whole once an epoch, so
 # coverage holds under TL_XE=3) with TL_X3_STRICT=1 on every input: its
-# chain TL_XE=3's in both orders, x3r_bad=0, and where no cache drop happens covered
-# with no fill read (x3r_cov=1, x3_rfill_n 0).
+# chain TL_XE=3's in both orders, x3r_bad=0, and where no cache drop happens
+# and the clean-genesis token was minted (x3_gclean=1) covered with no fill
+# read (x3r_cov=1, x3_rfill_n 0).
 # Canaries, each must change the mix chain in both orders: TL_XE3_CANARY=1
 # (the general segment's refresh skipped) and TL_XE_CANARY=1 (one balance
 # the kernel writes one higher); rpl's, gcl's and gpf's in both orders:
@@ -268,7 +269,7 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
   cmp -s "$W/$inp.p" "$W/$inp.c" && echo "xe_x3: $inp: TL_X3_COV=1: chain identical to TL_XE=3's" || f "$inp: the TL_X3_COV=1 chain differs from TL_XE=3's: $(cmp "$W/$inp.p" "$W/$inp.c" 2>&1 | head -1)"
   c3r=$(grep '^RESULT blocks=' "$W/$inp.c3" | head -1)
   [ "$(kv x3r_bad "$c3r")" = 0 ] || f "$inp: TL_X3_COV=1 strict: x3r_bad=$(kv x3r_bad "$c3r") (a fill read once covered, or the load gave up)"
-  if [ "$decoy" = 0 ]; then
+  if [ "$decoy" = 0 ] && [ "$(kv x3_gclean "$c3r")" = 1 ]; then
     [ "$(kv x3r_cov "$c3r")" = 1 ] && [ "$(kv x3_rfill_n "$c3r")" = 0 ] && echo "xe_x3: $inp: TL_X3_COV=1: ring covered (x3r_us=$(kv x3r_us "$c3r"), no fill read)" || f "$inp: TL_X3_COV=1: ring not covered (x3r_cov=$(kv x3r_cov "$c3r") x3_rfill_n=$(kv x3_rfill_n "$c3r"))"
   fi
   TL_XE=3 TL_X3_COV=1 TL_X3_STRICT=1 TL_XE3_ARRIVAL=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.cb" || f "$inp: TL_X3_COV=1 arrival-order chain run failed"

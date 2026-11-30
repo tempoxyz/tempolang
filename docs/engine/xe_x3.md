@@ -460,6 +460,15 @@ whole ring once an epoch, so coverage holds under TL_XE=3 too:
   L asks for one window a block and installs the last answer at the next
   block's hot segment, before x3_ring_need. It never waits.
 
+Coverage is claimed only with the clean-genesis token (x4_covered needs
+x3_gc, as TL_XE=4's does since the token landed): a genesis seen entry no
+ring slot holds is in neither the dump nor the ring. Over disk3 the token is
+not minted today (xe_nst_d3.tl xn_gnm answers 0: a datadir may be past
+genesis), so there the load holds every slot and names every ring hash's
+seen value, which leaves x3_ring_need's (a) and (b) nothing to read, and
+only (c), each candidate's own seen entry, stays on L (one read a
+candidate instead of up to three).
+
 Installing a window, with T the kernel's pointer:
 
 1. First every slot of P .. T - 1 not held is read through x3_ring_sync, at
