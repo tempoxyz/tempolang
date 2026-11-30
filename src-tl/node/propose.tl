@@ -1945,7 +1945,8 @@ fn pr_usd(tok20: u64) -> u64 {
 // 24 recover_sender's code, 32 sender (20), 56 keychain user flag, 57
 // inner signature type, 58 1 when the sender came with the job (the
 // validator's sender cache: not a 0x76 one, the worker only classifies
-// it), 64 access key id (20), 96 hash (32), then
+// it), 59 1 when the worker only recovers the sender (pr_cls_skip: no
+// rcw_cls), 64 access key id (20), 96 hash (32), then
 // rcw_cls's: 128 the fork + 1 it classified under (0: not classified), 136
 // gas limit, 144 max fee per gas (saturated), 152 is_payment, 160 nonce,
 // 168 nonce check (PR_N_*), 176 fee check (PR_F_*), 184 its token (20),
@@ -1969,6 +1970,15 @@ const RCW_A_H = 288;
 const RCW_A_ON = 320;
 const RCW_A_XS = 384;
 var vt_n_rcw_cls: u64;             // classifications that took a worker's
+// 1 while this validator proposes through xe's pipeline (xe/xe_glue.tl,
+// a lone validator), which takes only an entry's sender from the mempool
+// (xe/xe_src.tl xsv_v0_sender: the sender cache's, else a worker's): no
+// entry is classified ahead of a build (pr_preclassify), a worker gets no
+// job whose sender the cache holds, and recovers the others without
+// classifying them (rcw_cls). 0 (every other build and validator): as
+// before. A proposal through the old path (a whole execution failed)
+// classifies in its own selection (pr_select).
+var pr_cls_skip: u64;
 const RCW_MAXW = 16;
 const RCW_WAIT_MS = 100;           // a job older than this is not waited for
 var rcw_n: u64;                    // workers (0: none)
@@ -2094,8 +2104,9 @@ var rcw_bpos: [u64; 256];          // batch job k: its queue position + 1, 0 rec
             let bp = rcw_bpos[k];
             if bp > 256 { rt_fatal(97); return 0; }
             if bp != 0 {
-                store64(jk + 24, srq_rc[bp - 1]); if prl_late(jk) == 1 { rcw_one(jk); }   // node/pr_lane.tl
+                store64(jk + 24, srq_rc[bp - 1]); if load8(jk + 59) == 0 && prl_late(jk) == 1 { rcw_one(jk); }   // node/pr_lane.tl
             }
+            store8(jk + 59, 0);              // clear for the job's next poster (not all set it)
             store64(jk + 8, wadd(q, 1));
             k = k + 1;
             q = wadd(q, rcw_n);
@@ -2141,7 +2152,7 @@ var rcw_bpos: [u64; 256];          // batch job k: its queue position + 1, 0 rec
                 mem_copy(j + 64, sh_buf + 64, 20);
             }
         }
-        if rc == IF_OK {
+        if rc == IF_OK && load8(j + 59) == 0 {
             rcw_cls(t, j, len);
         }
     }
@@ -2282,7 +2293,7 @@ fn rcw_fork(i: u64) -> RcLive {
             ce = e;
             kc = load8(e + 52);
         }
-        if ce != 0 && load8(mp_raw_of(s, 1)) == 0x76 && kc != 0 {
+        if ce != 0 && (pr_cls_skip == 1 || (load8(mp_raw_of(s, 1)) == 0x76 && kc != 0)) {
             vt_n_rcw_cached = wadd(vt_n_rcw_cached, 1);
         } else if mp_st[s] == MpState.New && mp_len[s] <= RCW_PAY && rcw_state(s) == 0 {
             let p = rcw_post;
@@ -2295,6 +2306,7 @@ fn rcw_fork(i: u64) -> RcLive {
             let n = mp_len[s];
             mem_copy(j + RCW_HDR, mp_raw_of(s, n), n);
             store64(j + 16, n);
+            store8(j + 59, pr_cls_skip & 1);
             mem_copy(j + 96, mp_hash_of(s), 32);
             if ce != 0 {
                 mem_copy(j + 32, ce + 32, 20);
@@ -2381,6 +2393,10 @@ var pr_pcq: u64;                   // ring position classified up to
 var vt_n_preclass: u64;            // entries classified ahead of a build
 fn pr_preclassify(ts_ms: u64, max_ms: Millis) -> u64 {
     if mp_live == 0 {
+        return 0;
+    }
+    if pr_cls_skip == 1 {
+        rcw_dispatch();              // xe's proposals: senders only (pr_cls_skip)
         return 0;
     }
     pr_init();
