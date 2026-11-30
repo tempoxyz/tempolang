@@ -8,6 +8,57 @@ load on one lone validator each.
 
 **Nov 29 2026, 1812e072:** r3 (the state-root workers xe, the in-memory node and disk3 share) computed wrong state roots on long runs: a leaf's 8-bit block tag aliased every 256 blocks, so long-lived r3 workers missed dirty leaves. Every result below measured on a binary older than 1812e072 does not count, verified or not, until rerun on 1812e072 or later. That covers M2f (630a535a), X1 (f049e15b), X-M3a (be06ba86), the networked N3 matrix (d31c6a21) and everything before them.
 
+## TigerBeetle's ideas against xe's kernel: the prefetch phase rejected, one core kept (2026-11-30)
+
+Analysis and the TigerBeetle source references: docs/engine/xe_tigerbeetle.md. Scripts: scripts/engine/xe_tb.sh (kern, par, node, tb). Box C: m4-metal-large FRA (EPYC 9254), performance governor, 4.035 GHz all-core / 4.134 GHz one core (memlat freq), 2 MiB pages, tree main 386fc444 (past 1812e072's r3 fix) plus this change's bench driver and scripts (no src-tl change outside src-tl/xe/drivers). Every config interleaved round by round, N=3, medians, ranges within 3% unless noted. Superseded first runs on main 0d54265 (before 1812e072; none of these binaries links r3): box A (FRA, 4.03 / 4.14 GHz) agreed within 2% in the kernel, 5% for the shards and 3% in the node; box B (FRA2, the same CPU held at 2.49 GHz by its firmware: acpi-cpufreq, scaling_max_freq 2.9 GHz) at 1.5-1.6x the times, every conclusion the same. TigerBeetle ran on box A (its binary does not depend on the tempolang base) and on box B.
+
+**Kernel: xe_batch's rolling prefetch (pf 8) against TigerBeetle's prefetch phase** (xe_kernbench ALGO 1: each window prefetched whole, then run; ALGO 2: the next window's phase before the current one runs), CPU 2, 1,000,000 transfers, ns/tx, box C [box B, 0d54265]:
+
+| accounts | pf 8 | pf 16 | phase 32 | phase 256 | phase 8,192 | phase 20,480 | phase 102,400 | overlapped 256 |
+|---|---|---|---|---|---|---|---|---|
+| 20,000 | 84.9 [138.8] | 85.8 [146.8] | 149.1 [209.4] | 150.0 [209.1] | 185.6 [251.8] | 200.7 [265.5] | 206.5 [278.0] | 148.8 [209.7] |
+| 1,000,000 | 109.5 [167.5] | 110.7 [174.4] | 196.9 [266.4] | 195.4 [262.3] | 222.6 [290.4] | 225.6 [287.3] | 231.8 [306.7] | 195.2 [261.5] |
+| 10,000,000 (2^24 layout) | 157.8 [224.6] | 157.6 [227.1] | 237.7 [311.5] | 236.1 [307.2] | 256.8 [317.4] | 263.1 [323.0] | 272.4 [356.9] | 235.9 [308.4] |
+
+Same outcomes in every config (1,000,000 OK). User instructions per transfer at 20,000 accounts (deterministic, the same on every box): 1,563.7 with pf 8 or 16, 1,567.8-1,572.4 with a phase. DRAM on box A: 115.2 ns a dependent load, 126.5 ns with 16 chains in flight, 195.9 with 32 (memlat chase, 4 GiB, 2 MiB pages).
+
+**TL_XE=3 in the offline builder** (scripts/node-build/bench.sh XE_PIPE=1 XE=3 TXG=1 on CPU 4; TL_XE3_KB=W from scripts/engine/xe_tb_x3.py's patch of a copy of the tree), x3_k_ns (kernel loop and keys, ns per hot transfer; per-round values for the 20,000-transfer blocks), box C [box B, 0d54265]:
+
+| blocks | main | patched, off | W=256 | W=4,096 | W = the block |
+|---|---|---|---|---|---|
+| 4,000 (1,000 accounts x 48) | 218 [368] | 218 [369] | 216 [367] | 219 [372] | 219 [372] |
+| 20,000 (2,000 accounts x 50) | 225: 220, 225, 225 [377] | 225: 223, 225, 226 [376] | 222: 221, 222, 222 [382] | 228: 227, 228, 228 [386] | 230: 228, 230, 230 [386] |
+
+x3_fill_ns 8,218-8,263 [13,782-13,987] in every arm (7.9 [13.1] us of it the v0 records' sender recovery); builder tx/s 80.5-81.8k [41.7-45.5k]; every arm's chain byte-identical to main's, all_ok=1 on the full validator's import.
+
+**Sharded kernel** (xe_par_block, contiguous ranges, CPUs 0-11, 0-5 one CCD; xe_ser_block on the same blocks; 20 timed blocks after 3; no block flagged), wall ns/tx (speedup; core ns/tx = wall x P), box C:
+
+| accounts | block | serial | P=1 | P=2 | P=4 | P=6 | P=8 | P=12 |
+|---|---|---|---|---|---|---|---|---|
+| 20,000 | 8,192 | 112.1 | 224.8 | 134.0 | 69.9 | 50.0 (2.24x; 300) | 78.4 | 54.7 (2.05x; 656) |
+| 20,000 | 20,000 | 99.4 | 217.8 | 126.1 | 67.0 | 45.8 (2.17x; 275) | 67.3 | 46.7 (2.13x; 560) |
+| 20,000 | 32,768 | 92.4 | 210.4 | 126.5 | 66.5 | 45.1 (2.05x; 271) | 63.6 | 42.4 (2.18x; 509) |
+| 1,000,000 | 8,192 | 134.5 | 333.0 | 167.2 | 91.6 | 62.7 (2.15x; 376) | 80.0 | 58.3 (2.31x; 700) |
+| 1,000,000 | 20,000 | 115.7 | 315.1 | 164.4 | 86.2 | 60.9 (1.90x; 365) | 84.3 | 55.1 (2.10x; 661) |
+| 1,000,000 | 32,768 | 115.2 | 341.4 | 186.7 | 93.3 | 67.0 (1.72x; 402) | 73.9 | 53.5 (2.15x; 642) |
+| 10,000,000 | 8,192 | 176.4 | 436.4 | 236.3 | 127.9 | 90.0 (1.96x; 540) | 98.7 | 72.1 (2.45x; 865) |
+| 10,000,000 | 20,000 | 166.5 | 467.8 | 243.4 | 125.6 | 88.1 (1.89x; 528) | 95.9 | 68.9 (2.42x; 827) |
+| 10,000,000 | 32,768 | 159.2 | 496.3 | 269.9 | 133.6 | 92.3 (1.73x; 554) | 98.0 | 68.5 (2.33x; 822) |
+
+Box B (0d54265): the same shape at 1.5-1.6x the times (P=6 at 20,000-transfer blocks: 2.19x, 2.07x, 1.93x at 20k, 1M and 10M accounts; P=12: 2.00x, 2.15x, 2.26x).
+
+**TigerBeetle 0.17.9** (tigerbeetle benchmark's defaults: one client, batches of 8,189, 10,000,000 transfers; the replica pinned to CPU 4, the load on CPUs 8-15, its data file on a spare NVMe [box B: a spare RAID-controller volume], a fresh file each run; replica CPU per transfer from the run less a one-transfer run):
+
+| accounts | box A: transfers/s | p50 / p99 batch ms | replica CPU a transfer (busy) | box B: transfers/s | replica CPU a transfer (busy) |
+|---|---|---|---|---|---|
+| 10,000 | 470,961 | 12 / 35 | 1.90 us (89%) | 296,677 | 2.93 us (87%) |
+| 1,000,000 | 349,565 | 17 / 49 | 2.52 us (88%) | 235,966 | 3.75 us (88%) |
+| 10,000,000 | 248,554 | 26 / 70 | 3.28 us (81%) | 177,830 | 4.87 us (87%) |
+
+On box A's root RAID1 (resyncing), before the move to a spare disk, the 10,000-account default ran 156,608 transfers/s at 31% replica busy (IO-bound): not a result.
+
+Reading: the kernel's own prefetch stays (TigerBeetle's prefetch phase costs 1.5-2.4x in the kernel at the same instructions, and in TL_XE=3 nothing better than the rounds' spread, +2.2% for whole blocks); one core executes the hot shape at 6.3-11.8M tx/s, while sharding it buys 1.7-2.45x for 2.8-5.7x the core time; TigerBeetle's whole single-threaded replica costs 1.9-3.3 us of CPU a transfer on the same CPU. docs/engine/xe_tigerbeetle.md has the analysis and the projection.
+
 ## xe over disk3 at its defaults (TL_XE_SRC=0 TL_V3_PF=4), main 68ca7088: 10 and 75 GiB, cold-heavy, TL_RPCW=6, the chain's import (2026-11-30)
 
 One m4-metal-large (EPYC 9254, clock gate passed: 8 busy cores at 4,060 MHz), stage100 load, CPUS=0-7, MEM_CAP=24G,
