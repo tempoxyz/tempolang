@@ -1662,17 +1662,13 @@ fn v2_lazy(t: u64, k: u64, i: u64) -> u64 {
     if v2_pget(v2x_pid(e), v2x_cs(e), PF_FA, pg) == 0 {
         return 0;
     }
-    let d = v2_decode(V2X_FA, pg, hk);
-    let i = 0;
-    while i < d && i < 5041 fuel 5041 {
-        let ar = v2_deca(i);
-        if v2_eq32(ar, hk) == 1 {
-            rlp_copy_from(bufaddr(v2_rec), 256, 0, ar, PF_AR, 0, PF_AR);
-            return 1;
-        }
-        i = i + 1;
+    // the one record (pf_fa_find), not the whole page decoded
+    let f = pf_fa_find(pg, 4096, hk, mpt_sl(bufaddr(v2_rec), 256, 0, PF_AR));
+    if f == PF_BAD {
+        v2_corrupt(2);
+        return 0;
     }
-    return 0;
+    return f;
 }
 
 @span(addr, 20, dst, 136) fn v2_account(addr: u64, dst: u64) -> u64 {
