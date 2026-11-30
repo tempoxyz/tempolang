@@ -652,6 +652,14 @@ fn tvt_eq(a: u64, b: u64) -> u64 {
     if tvt_kind(d) == TVK_BOOL {
         return tvt_notp(tvt_ta(d));
     }
+    // x >> s == 0 is x < 2^s
+    if tvt_kind(d) == TVK_SHR && tvt_isk(tvt_tb(d)) {
+        let sh = tvt_kval(tvt_tb(d));
+        let x = tvt_ta(d);
+        if sh >= 1 && sh <= 63 && tvt_isk(x) == 0 && tvt_kind(x) != TVK_BOOL {
+            return tvt_node(TVK_ULT, x, tvt_k(1 << sh), 0);
+        }
+    }
     return tvt_node(TVK_EQ, d, 0, 0);
 }
 
@@ -681,9 +689,14 @@ fn tvt_ult(a: u64, b: u64) -> u64 {
         if v == TVT_MAXK {
             return 0;
         }
+        // k < b is not b < k + 1: constants on the right
         if v == 0 {
             return tvt_ne(b, tvt_k(0));
         }
+        if tvt_kind(b) == TVK_BOOL {
+            return 0;
+        }
+        return tvt_notp(tvt_node(TVK_ULT, b, tvt_k(v + 1), 0));
     }
     if tvt_kind(a) == TVK_BOOL && tvt_isk(b) {
         return tvt_pk(tvt_ta(b) > 1);
