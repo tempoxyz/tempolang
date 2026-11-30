@@ -132,11 +132,23 @@ var xo_popok: u64;          // 1 when the last XO_POP used MADV_POPULATE_WRITE, 
     return syscall6(149, a, n, 0, 0, 0, 0);
 }
 
-// madvise(2) MADV_DONTNEED of the caller's n bytes at a (a and n multiples
-// of 4096): a private anonymous mapping's pages there are freed and read
-// zero-filled again on the next touch. 0, or a negative errno.
-@trusted("raw syscall: madvise(a, n, MADV_DONTNEED) on the caller's n-byte span at a: private anonymous pages read back as zeros; no bytes outside the span") @span(a, n) fn xo_dontneed(a: u64, n: u64) -> u64 {
-    return syscall6(28, a, n, 4, 0, 0, 0);
+// madvise(2) of the caller's n bytes at a (a and n multiples of 4096),
+// advice adv: MADV_DONTNEED (4: a private anonymous mapping's pages there
+// are freed and read zero-filled again on the next touch), MADV_DONTFORK
+// (10: a child forked after it has no mapping there, so it inherits none of
+// the parent's big private memory; a child must never touch the range) or
+// MADV_DOFORK (11: undoes it). 0, or a negative errno.
+@trusted("raw syscall: madvise(a, n, how) on the caller's n-byte span at a, how DONTNEED 4 (pages read back as zeros), DONTFORK 10 or DOFORK 11 (only what a later fork inherits); no bytes outside the span") @span(a, n) @pre(how >= 4 && how <= 11 && how != 5 && how != 6 && how != 7 && how != 8 && how != 9) fn xo_madv(a: u64, n: u64, how: u64) -> u64 {
+    return syscall6(28, a, n, how, 0, 0, 0);
+}
+@total @span(a, n) fn xo_dontneed(a: u64, n: u64) -> u64 {
+    return xo_madv(a, n, 4);
+}
+@total @span(a, n) fn xo_dontfork(a: u64, n: u64) -> u64 {
+    return xo_madv(a, n, 10);
+}
+@total @span(a, n) fn xo_dofork(a: u64, n: u64) -> u64 {
+    return xo_madv(a, n, 11);
 }
 
 // mbind(2) MPOL_PREFERRED of the caller's n bytes at a to NUMA node

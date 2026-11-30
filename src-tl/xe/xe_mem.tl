@@ -64,6 +64,7 @@ const XM_R_PWS = 11;    // xe_par.tl's write-set slices, P x XY_SLB (X-M2)
 const XM_R_DRV = 12;    // a driver's own region (xe_parbench.tl's records)
 const XM_R_FE = 13;     // the front workers' staging, XFE_STB each (xe_fe.tl, FE)
 const XM_R_FP = 14;     // general-tier footprints: a count column, then 1 KiB entry slots (IFACE)
+const XM_R_STG = 15;    // TL_XE=4's stage region (xe_stage.tl, SCHED)
 const XM_R_RING = 16;   // rings between stages: 16 .. 31 (TPC)
 
 var xm_roff: [u64; 32];           // region offsets in the mapping
