@@ -7,3 +7,5 @@
 7 300000 1
 # probe and shift caps lowered, homes narrowed: full probe runs and tombstones (xat_caps)
 8 20000 2
+# new senders with no pathUSD, refused or costing nothing, take no account index (1,024 here); a funded new one still does
+9 4096 3

@@ -22,7 +22,10 @@
 //            ring, xsn_ask) and again for each sender whose transaction the
 //            leader finalized, before it gives the ref back. A cell never
 //            filled, torn or older than XSN_BAGE heads is not known:
-//            xe_adm_bal says so in xsn_unk and the caller waits
+//            xe_adm_bal says so in xsn_unk and the caller waits. A sender
+//            with no index yet (admission indexes it only once it pays)
+//            has a cell by address instead (XSN_NB buckets of XSN_NW,
+//            asked for with XSN_RK_NEW), the same until it has an index
 //   mempool  the hashes of the transactions today's path took into the
 //            mempool (the leader's xin_mfeed, kept XSN_MPT seconds): one
 //            admission meets is sent today's path again, as the in-process
@@ -386,6 +389,10 @@ const XSN_TOKB = 512;          // the token table: seq @0, count @8, entries @64
 const XSN_RQE = 32;            // a request: kind | idx << 8 @0, the address @8
 const XSN_RK_BAL = 1;
 const XSN_RK_TOK = 2;
+const XSN_RK_NEW = 3;          // a balance by address, for a sender with no account index yet
+const XSN_NB = 8192;           // new senders' balance cells: XSN_NB buckets of XSN_NW cells (64 bytes)
+const XSN_NW = 4;
+const XSN_NBB = 2097152;       // their bytes: XSN_NB * XSN_NW * 64
 const XSN_RQN = 1024;          // admission's asks remembered (a direct-mapped table)
 const XSN_RQMS = 20;           // an ask repeated at most this often (ms)
 
@@ -394,6 +401,8 @@ var xsn_seen0: u64;            // the caches' shared mappings (xe_in.tl maps the
 var xsn_mp0: u64;              // the mempool's transactions (xsn_kv table XSN_T_MP)
 var xsn_bal0: u64;
 var xsn_baln: u64;             // balance cells: admission's account cap
+var xsn_new0: u64;             // new senders' balance cells (by address)
+var xsn_nst: u64;              // the leader: their fill stamp
 var xsn_tok0: u64;
 var xsn_rq: u64;               // the request ring (admission -> the leader, XSN_RQE bytes an entry)
 var xsn_hd: u64;               // admission: the head number it checks against
@@ -425,6 +434,7 @@ var xsn_mapped: u64;
     xsn_seen0 = xo_map(XSN_SEENB, XO_POP);
     xsn_mp0 = xo_map(XSN_SEENB, XO_POP);
     xsn_bal0 = xo_map(64 * xsn_baln, XO_POP);
+    xsn_new0 = xo_map(XSN_NBB, XO_POP);
     xsn_tok0 = xo_map(XSN_TOKB, XO_POP);
     xsn_rq = rq;
     return 0;
@@ -432,7 +442,7 @@ var xsn_mapped: u64;
 
 // Admission's process, after its fork: the seams read the caches.
 fn xsn_ap_on() -> u64 {
-    if xsn_seen0 == 0 || xsn_bal0 == 0 || xsn_tok0 == 0 {
+    if xsn_seen0 == 0 || xsn_bal0 == 0 || xsn_new0 == 0 || xsn_tok0 == 0 {
         return 1;
     }
     xsn_ap = 1;
@@ -577,7 +587,7 @@ fn xsn_ap_on() -> u64 {
 // token's policy at a), unless the same was asked within XSN_RQMS.
 @span(a, 20) fn xsn_ask(kind: u64, idx: u64, a: u64) -> u64 {
     let key = kind | (idx << 8);
-    if kind == XSN_RK_TOK {
+    if kind != XSN_RK_BAL {
         key = kind | ((load64(a) ^ load64(a + 8) ^ load64(a + 12)) << 8);
     }
     let h = wmul(key, 0x9E3779B97F4A7C15) >> 54;
@@ -611,14 +621,105 @@ fn xsn_ap_on() -> u64 {
     return 1;
 }
 
+// A new sender's balance cell (by address): bucket b's cell w, 64 bytes:
+// seq @0, head number + 1 @8, code | fill stamp << 8 @16, lo @24, hi @32,
+// the address @40..60. The leader writes them, admission reads.
+@span(return, 64) fn xsn_newc(b: u64, w: u64) -> u64 {
+    if xsn_new0 == 0 {
+        rt_fatal(97);
+    }
+    return mem_sl(xsn_new0, XSN_NBB, 64 * (XSN_NW * (b & (XSN_NB - 1)) + (w & (XSN_NW - 1))), 64);
+}
+
+// Admission: the cell by address of a sender with no index yet, when it
+// is known (filled for a, not torn, read within XSN_BAGE heads): its code,
+// the balance into out; else 256.
+@span(a, 20, out, 16) fn xsn_new_get(a: u64, out: u64) -> u64 {
+    let b = xai_home(a) >> 40;
+    let w = 0;
+    while w < XSN_NW fuel 4 {
+        let c = xsn_newc(b, w);
+        let s1 = load64(c);
+        let hd = load64(c + 8);
+        let rc = load64(c + 16) & 255;
+        let lo = load64(c + 24);
+        let hi = load64(c + 32);
+        if s1 != 0 && (s1 & 1) == 0 && hd != 0 && wadd(hd, XSN_BAGE) > xsn_hd && load64(c + 40) == load64(a) && load64(c + 48) == load64(a + 8) && load64(c + 52) == load64(a + 12) && load64(c) == s1 {
+            store64(out, lo);
+            store64(out + 8, hi);
+            return rc;
+        }
+        w = w + 1;
+    }
+    return 256;
+}
+
+// The leader: the cell by address of a (admission's ask for a sender with
+// no index yet) from the state at head number hd: a's cell in its bucket,
+// else the one filled longest ago.
+@span(a, 20) fn xsn_new_fill(a: u64, hd: u64) -> u64 {
+    if xsn_new0 == 0 {
+        return 0;
+    }
+    let b = xai_home(a) >> 40;
+    let v = 0;
+    let old = 18446744073709551615;
+    let hit = 0;
+    let w = 0;
+    while w < XSN_NW fuel 4 {
+        let c = xsn_newc(b, w);
+        if hit == 0 && load64(c + 40) == load64(a) && load64(c + 48) == load64(a + 8) && load64(c + 52) == load64(a + 12) {
+            v = w;
+            hit = 1;
+        }
+        if hit == 0 && (load64(c + 16) >> 8) < old {
+            v = w;
+            old = load64(c + 16) >> 8;
+        }
+        w = w + 1;
+    }
+    let fb = bufaddr(xsn_fb);
+    let rc = xsn_bal_read(a, fb) & 255;
+    xsn_nst = wadd(xsn_nst, 1);
+    let c = xsn_newc(b, v);
+    let s = load64(c);
+    store64(c, wadd(s | 1, 0));
+    store64(c + 8, wadd(hd, 1));
+    store64(c + 16, rc | (xsn_nst << 8));
+    store64(c + 24, load64(fb));
+    store64(c + 32, load64(fb + 8));
+    store64(c + 40, load64(a));
+    store64(c + 48, load64(a + 8));
+    store64(c + 52, load64(a + 12));
+    store64(c, wadd(s | 1, 1));
+    xsn_n_fill = wadd(xsn_n_fill, 1);
+    return 0;
+}
+
 // Admission's xe_adm_bal: account idx's cell when it is known (filled, not
 // torn, and read within XSN_BAGE heads): its code, the balance into out;
 // else xsn_unk = 1, an ask, and XAD_R_ACCT (the caller waits). A sender
-// with no index has no cell: XAD_R_ACCT, today's path answers it.
+// with no index yet (admission inserts one only once it pays, xe_adm.tl)
+// has its cell by address instead (asked for, and waited on, the same
+// way), which also stands in for a just-indexed sender's cell by index
+// until the leader fills that one. A sender the index cannot take (full,
+// or in its stash) has no cell: XAD_R_ACCT, today's path answers it.
 @span(a, 20, out, 16) fn xsn_bal_get(a: u64, idx: u64, out: u64) -> u64 {
     store64(out, 0);
     store64(out + 8, 0);
-    if idx >= XR_NOIDX || idx >= xsn_baln {
+    if idx >= XR_NOIDX {
+        if xai_count() >= xai_maxa || xai_find(a) != XAI_NONE {
+            return XAD_R_ACCT;
+        }
+        let nr = xsn_new_get(a, out);
+        if nr < 256 {
+            return nr;
+        }
+        xsn_unk = 1;
+        xsn_ask(XSN_RK_NEW, 0, a);
+        return XAD_R_ACCT;
+    }
+    if idx >= xsn_baln {
         return XAD_R_ACCT;
     }
     let c = xsn_balc(idx);
@@ -632,8 +733,12 @@ fn xsn_ap_on() -> u64 {
         store64(out + 8, hi);
         return rc & 255;
     }
-    xsn_unk = 1;
     xsn_ask(XSN_RK_BAL, idx, a);
+    let nr = xsn_new_get(a, out);
+    if nr < 256 {
+        return nr;
+    }
+    xsn_unk = 1;
     return XAD_R_ACCT;
 }
 

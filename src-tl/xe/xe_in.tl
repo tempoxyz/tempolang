@@ -1216,10 +1216,11 @@ fn xin_drain1(s: u64) -> u64 {
         while i < n && i < 255 fuel 255 {
             let r2 = xq_at(c, f, i, XR_SZ);
             if (xr_flags(r2) & (XR_F_HOT | XR_F_SENDER)) == (XR_F_HOT | XR_F_SENDER) {
-                let si = xe_adm_idx(r2 + XR_SENDER);
-                if si < XAD_NOIX {
-                    xe_adm_bal(r2 + XR_SENDER, si, bufaddr(xin_tmp16));
+                let si = xai_find(r2 + XR_SENDER);
+                if si >= XAD_NOIX {
+                    si = XR_NOIDX;          // none yet: asked by address (xe_seam_node.tl xsn_bal_get)
                 }
+                xe_adm_bal(r2 + XR_SENDER, si, bufaddr(xin_tmp16));
             }
             i = i + 1;
         }
@@ -1800,6 +1801,8 @@ fn xin_lfill() -> u64 {
         let a = mem_sl(e, XSN_RQE, 8, 20);
         if (w & 255) == XSN_RK_BAL {
             xsn_bal_fill(w >> 8, a, xin_lhd, 0);
+        } else if (w & 255) == XSN_RK_NEW {
+            xsn_new_fill(a, xin_lhd);
         } else if (w & 255) == XSN_RK_TOK {
             xsn_tok_add(a);
         }
