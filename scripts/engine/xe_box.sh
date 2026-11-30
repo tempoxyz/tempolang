@@ -11,6 +11,13 @@
 #   sudo -E bash scripts/engine/xe_box.sh run TAG BUNDLE [VAR=value ...]
 #                                                          one cold phase at TPS (150000) offered
 #   bash scripts/engine/xe_box.sh show TAG...              tps, block p50/p99, oom, peak memory, import
+#   sudo -E bash scripts/engine/xe_box.sh d3run TAG BUNDLE [VAR=value ...]
+#                                                          the same over disk3 (tempolang@disk3, BUNDLE a
+#                                                          v2 bundle: disk3's or xe over disk3's,
+#                                                          scripts/harness/pack.sh) on DS's datadir v2
+#                                                          import, then verify as run does (the full
+#                                                          validator starts from a tempolang@mem import
+#                                                          of the same dataset, made once)
 #   sudo -E bash scripts/engine/xe_box.sh verify TAG       the run's block store (kept by load.sh's
 #                                                          LOAD_STORE) replayed by a STATE_FILES=full
 #                                                          validator from the same datadir, every
@@ -28,7 +35,7 @@ set -u
 R=$(cd "$(dirname "$0")/../.." && pwd); cd "$R"
 export SD=${SD:-/data/storage}
 DS=${DS:-bloat1gf}
-cmd=${1:?usage: xe_box.sh setup|gate|pack|run|show|verify}; shift
+cmd=${1:?usage: xe_box.sh setup|gate|pack|run|d3run|show|verify}; shift
 case $cmd in
 setup)
   for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo performance > "$g"; done
@@ -59,6 +66,27 @@ run)
   ls -t "$SD"/logs/load-tempolang-$DS-*.log | head -1 > "$SD/results/$tag.logname"
   # every xe row carries its chain's import by a full validator
   [ "${VERIFY:-1}" = 0 ] || bash "$0" verify "$tag" ;;
+d3run)
+  tag=${1:?d3run TAG BUNDLE}; bundle=${2:?d3run TAG BUNDLE}; shift 2
+  export DS TL_FRONT_DISK3=$bundle CPUS=0-7 MEM_CAP=${MEM_CAP:-24G} COLD=1 DURATION=${DURATION:-60} PROFILE=0 PHASES=${PHASES:-cold}
+  export TXGEN_PIPES=${TXGEN_PIPES:-4} TXGEN_CPUS=${TXGEN_CPUS:-8-23}
+  # the datadir v2 import every run copies (stage100.sh's tempolang@disk3)
+  imp3="$SD/dd/tempolang@disk3-$DS"
+  [ -n "$(ls -A "$imp3" 2> /dev/null)" ] || { rm -rf "$imp3"; GROUP=imp-d3 AXES=import sh scripts/storage/stage100.sh import tempolang@disk3; }
+  [ -n "$(ls -A "$imp3" 2> /dev/null)" ] || { echo "xe_box: disk3 import of $DS failed ($imp3 is empty)" >&2; exit 1; }
+  # the verifier's state: the same dataset imported for the full validator
+  # (a v0 datadir: tempolang@mem with the full bundle), made once
+  full=${VERIFY_BUNDLE:-$SD/bundle-verify-full}
+  if [ "${VERIFY:-1}" != 0 ]; then
+    [ -x "$full" ] || STATE_FILES=full sh scripts/harness/pack.sh "$full" > "$SD/results/$tag.verify.pack" 2>&1 ||
+      { echo "xe_box: d3run $tag: packing the full bundle failed ($SD/results/$tag.verify.pack)" >&2; exit 1; }
+    impm="$SD/dd/tempolang@mem-$DS"
+    [ -n "$(ls -A "$impm" 2> /dev/null)" ] || { rm -rf "$impm"; TL_FRONT_MEM=$full GROUP=imp-mem AXES=import sh scripts/storage/stage100.sh import tempolang@mem; }
+  fi
+  rm -f "$SD/results/$tag.store"
+  env "$@" LOAD_STORE="$SD/results/$tag.store" TPS=${TPS:-150000} TXGEN_SEND_ARGS="${TXGEN_SEND_ARGS:---max-pending 0}" GROUP=$tag sh scripts/storage/stage100.sh load tempolang@disk3 || echo "xe_box: d3run $tag failed" >&2
+  ls -t "$SD"/logs/load-tempolang-$DS-*.log | head -1 > "$SD/results/$tag.logname"
+  [ "${VERIFY:-1}" = 0 ] || VERIFY_BUNDLE=$full bash "$0" verify "$tag" ;;
 verify)
   tag=${1:?verify TAG}
   st=$SD/results/$tag.store
@@ -73,6 +101,15 @@ verify)
   # the state the load's node started on: the imported datadir, regenesised
   # onto the dataset's lone devnet (scripts/storage/load.sh)
   imp=$SD/dd/tempolang@mem-$DS; nd=$SD/$DS/node-devnet; vd=$SD/dd/verify-$tag; vo=$SD/results/$tag.verify
+  # VERIFY_STATE=disk3: the replaying validator is disk3's own (VERIFY_BUNDLE
+  # a disk3 bundle, default $SD/bundle/tl-disk3) on a copy of the run's
+  # datadir v2 import: a disk3 run's block 0 is built on that import, whose
+  # regenesis (--sync-validator-config-v2) gives another state root than the
+  # v0 import's on the bloat datasets, so a full validator cannot take its
+  # chain; it re-executes every block through disk3's import path (not x3)
+  if [ "${VERIFY_STATE:-full}" = disk3 ]; then
+    imp=$SD/dd/tempolang@disk3-$DS; full=${VERIFY_BUNDLE:-$SD/bundle/tl-disk3}
+  fi
   [ -n "$(ls -A "$imp" 2> /dev/null)" ] || { echo "xe_box: verify $tag: no imported datadir $imp" >&2; exit 1; }
   rm -rf "$vd"; cp -a "$imp" "$vd"
   "$full" regenesis --chain "$nd/genesis.json" --datadir "$vd" --sync-validator-config-v2 > "$vo.regenesis" 2>&1 ||
@@ -122,7 +159,7 @@ show)
     for m in tps block_p50_ms block_p99_ms blocks import_ok import_first_bad; do
       printf ' %s=%s' $m "$(grep -ho "\"metric\":\"$m\",\"value\":[0-9.]*" "$SD/results/$t.jsonl" 2> /dev/null | head -1 | sed 's/.*://')"
     done
-    awk '$2 ~ /^load\.(oom|peak_rss_bytes|cgroup_peak_bytes)$/ { printf " %s=%s", substr($2, 6), $5 }' "$SD/results/$t.load.tempolang@mem.out" 2> /dev/null
+    awk '$2 ~ /^load\.(oom|peak_rss_bytes|cgroup_peak_bytes)$/ { printf " %s=%s", substr($2, 6), $5 }' $SD/results/$t.load.tempolang@*.out 2> /dev/null
     echo
   done ;;
 *) echo "xe_box.sh: unknown command $cmd" >&2; exit 2 ;;
