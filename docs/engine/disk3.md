@@ -859,6 +859,71 @@ streamed (section 4), so deferring its root costs one close:
   canaries TL_D3P_CANARY=1, the keep staged with the open block shown, and 2, a root off by a bit) and
   tests/node/pipe_devnet with VAL_STATE=disk3 VAL_ENV="TL_PIPE=1 TL_D3_R3=1".
 
+### 10.1 One deferred-root path, and more than one validator (TL_PIPE_NET)
+
+Two deferred roots were built, both off by default: this section's TL_PIPE (node/pipe.tl over the pp_st_*
+interface, on main) and xe's TL_XE_DEFER (src-tl/xe/xe_dfr.tl over node/pipe_st_r3.tl, on the branch
+wip/xe-defer, never landed). They compare as follows.
+
+| | TL_PIPE (node/pipe.tl) | TL_XE_DEFER (xe_dfr.tl) |
+|---|---|---|
+| What is deferred | block N's state root: posted where build mode roots it (pp_st_defer), taken at the next call (pp_st_attach) | the same, through sr3_post / sr3_take (pipe_st_r3.tl's pp_st_*) |
+| Where the wait goes | under N + 1's selection and execution on N's provisional post-state; what is left is pp_attach's wait | the same; what is left is dfr_wait_us |
+| Stores | disk3 over r3 (d3p_, section 10), full's test fake; disk2's sealer process (retired) | the in-memory state with r3 only; over disk3 it stays sequential (xn_dfr_ok 0) |
+| Provisional digest | d' (zero state root), the candidate slot and overlay renamed to d at the real seal (pp_st_rename) | the same, plus xe's kept receipts, finalization keep and x3 cache tag |
+| BLOCKHASH / EIP-2935 | N's ring cell empty while N + 1 runs on d'; a read of N's hash (tp_bh_guard) executes N + 1 again on d; N + 1's history slot rewritten d' -> d | the same (xdf_again, xn slot rewrite) |
+| Parent hash | N + 1's parent check skipped on d' (imp_b_preal holds the real parent) | the same (imp_b_xdr bit 2) |
+| Drops, reorgs | a pending block on another parent, or one that no longer fits the call's extra data, is dropped (pp_st_drop, overlay and candidate) and the call builds at once | the same; the dropped block's refs go back to xe's queue |
+| Restarts | provisional blocks are never sent, journaled or finalized: a kill loses the pending block only; the pipeline defers again after a restart (tests/node/pipe) | the same |
+| How peers verify | unchanged: every block sent is sealed with its real root and is the sequential path's byte for byte | unchanged (lone validator only) |
+| More than one validator | TL_PIPE_NET (below); without it vd_n > 1 hands every view to vt_node_propose | none: lone only |
+| Typestate, refinement | BlockPipe tokens (docs/TYPESTATE.md), @refines on the deferred steps, @budget per stage | none |
+| Tests | tests/node/pipe (chains byte-identical, BH=1/2, decoys, refusals, restarts), state_disk3 PIPE_ONLY runs, pipe_devnet, tlnet pipe_spec (NET=1 below) | tests/node/xe_dfr (offline builder, byte-identical chains) |
+
+**The pick: TL_PIPE.** It is the one on main, the one that runs over disk3 (the engine's cold tier), and
+the only one with typestate, refinement and devnet tests. xe_dfr.tl is a second copy of pp_propose's
+sequence written against xe's builder; its store half (node/pipe_st_r3.tl, pp_st_* over sr3_post /
+sr3_take) is the same interface, so xe gets the deferred root by sending its seal through node/pipe.tl's
+steps over that interface rather than landing its own copy. Until then xe over disk3 keeps rooting
+inline.
+
+**More than one validator (TL_PIPE_NET=1 with TL_PIPE=1, default off).** Votes are on the digest, so a
+leader still sends only a block sealed with its real root. What can overlap is the next block's execution
+with this block's root, on the validator that will build the next block:
+
+1. node_verify asks vgl_verify_want (node/pipe_net.tl) before it verifies a peer's block N: 1 when this
+   validator leads view v + 1 or its leader is not known yet, speculative builds are on and fed, N is not
+   near an epoch's boundary or our dealer log, and builds run on this thread (disk3's one-writer table or
+   r3's roots: if_par_veto or if_root_here; TL_PIPE_NET=2 also on full, for the tests).
+2. The voter executes N with its state root left to the glue (node/voter.tl vt_vr_want, node/import.tl
+   imp_v_post): receipts root and bloom checked, the header's state root kept in imp_v_hroot.
+3. vgl_verify_root: when the cadence's build time for N + 1 has come (vg_pace_wait 0) and the store takes
+   the deferral (pp_st_defer), N's overlay is sealed under N's own digest (vt_settle: the digest is the
+   proposer's, so nothing is renamed), N + 1 is selected and executed on it (pp_exec PP_REAL: N's hash is
+   known, so no BLOCKHASH re-execution and no history slot to rewrite), then N's root is taken
+   (pp_st_attach) and compared with the header's (ppn_build). Only then does the verdict, and so the vote,
+   leave. A root that differs marks N invalid (E_STATE_ROOT, no vote) and drops N + 1. Otherwise N + 1's
+   root is posted (pp_post, provisional digest, never sent) and parked. With the cadence not due, or the
+   store refusing, the root is taken at once and compared (pp_xroot), as without the switch.
+4. When view v + 1 comes, the proposal on N (pipe_glue.tl, ppn_propose) takes N + 1's root (pp_attach),
+   seals the real header with that call's consensus context, keeps the candidate journal (ppc_keep) and
+   returns its digest. A parked block on another parent, or older than PR_SP_AGE_MS, is dropped and the
+   call builds the old way; so does any verification of another block (pp_flush).
+
+So the only changes on the wire are when this validator's vote for N leaves (after N + 1's execution
+instead of after N's root; the other validators' votes form the quorum meanwhile) and that its proposal of
+N + 1 is ready earlier, with N + 1's root computed while the view turns. Every vote, digest and block is
+the one the plain path makes from the same transactions. Lines: PN after each such verification (go, ok,
+nt, why, pre_ms, wait_us, v_us and the go_n/now_n/built/used/bad totals), PP lines with net=1 for a block
+proposed that way.
+
+Tests: tests/node/tlnet/pipe_spec.sh NET=1 (five validators with no cadence, full with TL_PIPE_NET=2 and
+disk3 with TL_PIPE_NET=1, fed 125 transfers every 100 ms): finalized height, digests agree, every
+transfer included, every proposal verified, blocks built in verifications and proposed, no root
+unequal. That the compare refuses a block whose root differs was checked by hand with a canary build
+(every compared root unequal: PN ok=0 and X lines with code 27 on every such verification, full and
+disk3); canaries stay out of the node builds (scripts/meter.d/testonly.sh), so it is not a gate.
+
 ## 11. The stager (TL_D3_STX=1 with TL_D3_R3=1, W1 d3v2)
 
 **On by default in v2 bundles** (scripts/harness/tempo sets TL_D3_STX=1 when unset; the binary's default
