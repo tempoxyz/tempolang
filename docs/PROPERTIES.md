@@ -385,6 +385,77 @@ fact, or the cell is a heap word. A name in a `@cell(K, G)` list, like one
 in a `@modifies` list, takes no address, so it leaves G's cell facts on.
 Tests: tests/safety/ok_cell_specs, ok_cell_elem and reject_cell_unspecced.
 
+### Atomic revert on the exec journal
+
+exec/state.tl keeps the execution state's journal: jr_push appends an entry
+(kind jr_k, place jr_a, old scalar jr_b, old 32-byte word at jr_w + 32 * j)
+at jr_n, a snapshot is the value of jr_n, jr_revert(snap) pops entries back
+to snap and restores each, and sx_tx_end empties it. What is stated and
+proven, per function by safety.tl's interval and relation walk (modular:
+each function once, from its own body and its callees' clauses, so it holds
+for every input and every journal length, with no bound on entries or loop
+trips):
+
+- jr_push: `@ensures(jr_n >= 1 when result != 0)` and
+  `@modifies(jr_k, jr_a, jr_b, jr_n, sx_dln, sx_dlen)`: a push that returns
+  its entry's address has moved the counter past an entry, and it stores no
+  global but the journal and the dirty lists' fill counters. (The `when`
+  leaves out the full journal's `rt_fatal(94); return 0;`: ensures.tl still
+  visits a return after a call to a `-> !` function.)
+- jr_revert: `@ensures(result == 0)` and `@modifies(jr_n, sx_nonce,
+  sx_code, sx_clen, sx_warm, sx_live, sx_new, sx_dead, sx_touch, sx_refund,
+  sx_cmask, tp_cc, tp_reg)`: a revert, with everything it calls (sx_unmask,
+  tp_cc_undo, tp_cc_alloc, sx_ef_set, w_copy), stores no global outside the
+  tables the journal's kinds restore: never sx_gone (sx_tx_end's deletion
+  marks), the account and entry counts, the hash tables, the dirty lists or
+  anything of the node's.
+- sx_tx_end: `@ensures(result == 0 && jr_n == 0)`: every path ends the
+  transaction with the journal empty, so no revert in the next one reaches
+  back into it.
+
+Caveats, and what proving more would need:
+
+- The frame is over globals. What the journal restores through memory
+  (balances at sx_bal, storage words in sx_sto's entries, transient values
+  in sx_ts, tp_cc's commitment words, the journal's own old words at jr_w)
+  is arena bytes written by w_copy and sx_ef_set; `@modifies` frames bytes
+  only through a function's `@span` parameters and jr_revert has none, so
+  it says nothing about which of those bytes a revert writes.
+- The counter is not proven. `jr_n == snap when old(jr_n) >= snap` and
+  `jr_n == old(jr_n) when old(jr_n) <= snap` on jr_revert, and
+  `jr_n == old(jr_n) + 1` on jr_push, all fail (130): the walk keeps no
+  equality between `let j = jr_n;` and jr_n (so even `jr_n <= snap` fails
+  at the loop's early return), it has no loop invariant over trips (`jr_n
+  >= snap`), the fall off after the SX_JMAX-fuel loop knows nothing of
+  jr_n, and an exact change is kept only for a store written `g = g + K;`
+  while jr_push stores `jr_n = j + 1;`. Writing the code in the shapes the
+  walk follows (`if jr_n <= snap`, `jr_n = jr_n - 1;`) changes the
+  node's code (a toy of the loop compiles to a different ELF) and still
+  fails at the fall off, so the code stays. It would take local-to-global
+  equalities and a fuel loop's invariant (`c + jr_n == old(jr_n)`). So a
+  revert loop that stops one entry early is not caught.
+- Not proven: that each popped entry's old value goes back to the place it
+  names. That needs terms for the journal's contents and a quantifier over
+  the popped range: for every j in [snap, old(jr_n)), newest first,
+  `jr_k[j] == Nonce` gives `sx_nonce[old(jr_a[j])] == old(jr_b[j])` (the
+  oldest entry for a place wins), and the word kinds a term for the
+  32-byte word at `jr_w + 32 * j` on entry. Array-element terms (`g[x]`,
+  `old(g[x])`) name one entry; the range needs the quantifier, which the
+  fragment does not have.
+- sx_tx_begin states nothing: its `jr_n = 0;` and `sx_refund = 0;` hold
+  at its normal returns, but its dirty-list loops' `rt_fatal(99); return
+  0;` are returns the walk visits with no fact about jr_n, and every path
+  returns 0, so no `when` sets them apart.
+
+bugrev/jr_push_no_bump (130), bugrev/tx_end_journal_kept (130) and
+bugrev/jr_revert_gone_store (131) plant a bug against each clause
+(docs/BUGS.md). The node's ELFs are unchanged (the attributes sit on each
+function's own line, so no line moves). check0 over the validator
+(one 6.2 MB program, three runs each on a shared 5-CPU host under load):
+11.4, 11.4 and 12.2 s before, 10.0, 12.1 and 13.1 s with them, within
+the noise; it reports `ensures fns 35 returns 141 calls 87` (32, 124 and
+56 before) and `modifies fns 8 reached 40` (6 and 21).
+
 ### Path properties over the call graph
 
 A path property says what must, or must not, come before a call on every
