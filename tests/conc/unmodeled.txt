@@ -13,6 +13,3 @@ xe/drivers/xe_sysbench.tl:xb_bwait a benchmark driver of the barrier's futex rou
 xe/xe_in.tl:xin_aloop admission's nap on a word nobody writes (XIN_C_NAP): a timed sleep, not a handshake; xe_in links only in the node
 xe/xe_stage.tl:xsg_close xe_stage's close post: mc_xstage links it, but no case closes a stage
 xe/xe_stage.tl:xsg_sealed xe_stage's seal post: mc_xstage links it, but no case seals a stage
-xe/xe_x4.tl:x4_post xe_x4's sealer post: x4 links only in the STATE_FILES=xe node; no harness yet
-xe/xe_x4.tl:x4_wait xe_x4's sealer wait: x4 links only in the STATE_FILES=xe node; no harness yet
-xe/xe_x4.tl:x4_zmain xe_x4's sealer loop: x4 links only in the STATE_FILES=xe node; no harness yet
