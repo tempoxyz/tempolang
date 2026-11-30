@@ -1325,10 +1325,7 @@ fn rd_xsq_set(q: u64, v: u64) -> u64 {
     return 0;
 }
 
-fn rd_xa_set(i: u64, v: u64) -> u64 {
-    if i >= RD_NA {
-        return pf_halt(RD_E_IDX);
-    }
+@pre(i < RD_NA) fn rd_xa_set(i: u64, v: u64) -> u64 {
     rd_xa[i] = v;
     return 0;
 }
@@ -1362,10 +1359,8 @@ fn rd_xe_acct_bb(i: u64) -> u64 {
 
 // A random clean key marked xe-owned.
 fn rd_xe_mark() -> u64 {
-    let i = rd_below(RD_NA);
-    if i >= RD_NA {
-        return pf_halt(RD_E_IDX);
-    }
+    // rd_below's answer is below RD_NA; the remainder says so to the checker
+    let i = rd_below(RD_NA) % RD_NA;
     let a = rd_aentry(i);
     if v3t_r(v3t_a(a), V3T_AE, 8) != 0 {
         return 0;
@@ -1781,28 +1776,17 @@ fn rr_say(id: u64) -> u64 {
 }
 
 // Control word i (< 512).
-fn rr_c(i: u64) -> u64 {
-    if i >= 512 {
-        return pf_halt(RD_E_IDX);
-    }
+@pre(i < 512) fn rr_c(i: u64) -> u64 {
     return load64(rr_ctlp() + 8 * i);
 }
 
-fn rr_cset(i: u64, v: u64) -> u64 {
-    if i >= 512 {
-        return pf_halt(RD_E_IDX);
-    }
+@pre(i < 512) fn rr_cset(i: u64, v: u64) -> u64 {
     store64(rr_ctlp() + 8 * i, v);
     return 0;
 }
 
-fn rr_cinc(i: u64) -> u64 {
-    if i >= 512 {
-        return pf_halt(RD_E_IDX);
-    }
-    let c = rr_ctlp();
-    store64(c + 8 * i, wadd(load64(c + 8 * i), 1));
-    return 0;
+@pre(i < 512) fn rr_cinc(i: u64) -> u64 {
+    return rr_cset(i, wadd(rr_c(i), 1));
 }
 
 // The ring's word w of epoch ev.
@@ -2343,16 +2327,14 @@ fn rd_dkick() -> u64 {
         rd_dredraw(0);
         t = t + 1;
     }
-    if rd_dkfit(bk, hk) == 0 {
-        return pf_halt(RD_E_IDX);
-    }
     let bf = v3t_alt(bk, v3t_tag(v3t_ahash(rd_ap(0))), 3);
     t = 0;
     while (v3t_ahash(rd_ap(2)) & 3) != bf && t < 100000 fuel 100000 {
         rd_dredraw(2);
         t = t + 1;
     }
-    if (v3t_ahash(rd_ap(2)) & 3) != bf {
+    // both draws checked here: N fits K, F's home is N's other bucket
+    if rd_dkfit(bk, hk) == 0 || (v3t_ahash(rd_ap(2)) & 3) != bf {
         return pf_halt(RD_E_IDX);
     }
     return 0;

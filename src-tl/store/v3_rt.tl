@@ -302,13 +302,11 @@ world v3_rt_os { spawn: v3t_wof, v3t_shm; clock: v3t_rd_nap; }
 
 @trusted("raw syscalls: mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero") @span(return, 4096) fn v3t_wof() -> u64 {
     let p = syscall6(9, 0, 4096, 3, 34, 18446744073709551615, 0);
-    if p > 18446744073709547520 {
-        exit(V3T_HALT);
+    if p <= 18446744073709547520 && syscall6(28, p, 4096, 18, 0, 0, 0) == 0 {
+        return p;
     }
-    if syscall6(28, p, 4096, 18, 0, 0, 0) != 0 {
-        exit(V3T_HALT);
-    }
-    return p;
+    exit(V3T_HALT);
+    return 0;
 }
 
 @trusted("v3t_wof0 is 0 or the 4096-byte private page v3t_wof made in v3t_init (its only assignment); halts on 0") @span(return, 4096) fn v3t_wp() -> u64 {
@@ -1690,10 +1688,9 @@ fn v3t_st_slot(six: u64, h: u64) -> u64 {
 
 // Overflow cell (number with V3T_STBIT, from v3t_st_slot) of index six set
 // to c (tag << 32 | entry, as a lane's): counted, published for readers.
+// Called by v3t_ix_put for a cell with V3T_STBIT only (v3t_stc takes the
+// cell's low bits).
 fn v3t_cell_put(o: V3Own, six: u64, cell: u64, c: u64) -> u64 {
-    if (cell & V3T_STBIT) == 0 {
-        return v3t_halt(V3T_HALT);
-    }
     v3t_w(v3t_stc(six, cell), 8, 0, c);
     v3t_ixg = wadd(v3t_ixg, 1);
     if six == 1 {
@@ -2192,27 +2189,27 @@ fn v3t_sown(o: V3Own, e: u64) -> u64 {
     let kind = v3t_r(jr, V3T_JE, 0);
     let v = v3t_r(jr, V3T_JE, 8);
     let x = v3t_open;
-    if x >= V3T_OV {
-        return v3t_halt(V3T_HALT);
+    if x < V3T_OV {
+        if kind == 1 {
+            return v3t_undo_a(o, jr, v, x);
+        }
+        if kind == 2 {
+            let q2 = v3t_sv(v);
+            v3t_w(q2, V3T_SV, 32, v3t_r(jr, V3T_JE, 16));
+            v3t_cp32(q2, V3T_SV, 40, jr, V3T_JE, 48);
+            return 0;
+        }
+        if v3t_canary == 2 {
+            return 0;
+        }
+        if kind == 3 {
+            return v3t_undo_av(o, v, x);
+        }
+        if kind == 4 {
+            return v3t_undo_sv(o, v, x);
+        }
     }
-    if kind == 1 {
-        return v3t_undo_a(o, jr, v, x);
-    }
-    if kind == 2 {
-        let q2 = v3t_sv(v);
-        v3t_w(q2, V3T_SV, 32, v3t_r(jr, V3T_JE, 16));
-        v3t_cp32(q2, V3T_SV, 40, jr, V3T_JE, 48);
-        return 0;
-    }
-    if v3t_canary == 2 {
-        return 0;
-    }
-    if kind == 3 {
-        return v3t_undo_av(o, v, x);
-    }
-    if kind == 4 {
-        return v3t_undo_sv(o, v, x);
-    }
+    // no block open, or a record of no kind
     return v3t_halt(V3T_HALT);
 }
 
@@ -2969,10 +2966,7 @@ fn v3t_ix_chain(o: V3Own, six: u64, k: u64, ci: u64, fc: u64) -> u64 {
     let src = ci;
     let x = k;
     let d = 0;
-    while d < 8 fuel 8 {
-        if x >= V3T_KQ {
-            return v3t_halt(V3T_HALT);
-        }
+    while d < 8 && x < V3T_KQ fuel 8 {
         v3t_ix_mv(o, six, src, dst);
         dst = src;
         if v3t_kq_p[x] == V3T_NONE {
@@ -3019,16 +3013,16 @@ fn v3t_ix_mv(o: V3Own, six: u64, src: u64, dst: u64) -> u64 {
 fn v3t_ix_put(o: V3Own, six: u64, ci: u64, h: u64, e: u64) -> u64 {
     let bm = v3t_ixbm(six);
     let t = v3t_tag(h);
-    if (ci & V3T_STBIT) != 0 {
-        // an overflow cell (v3t_st_slot): no lane, header or move
-        if e == 0 || e > V3T_IDX || v3t_mvo != 0 {
-            return v3t_halt(V3T_HALT);
-        }
-        return v3t_cell_put(o, six, ci, (t << 32) | e);
-    }
     let ln = ci & 7;
-    if e == 0 || e > V3T_IDX || ln == 0 {
+    // an overflow cell (V3T_STBIT, v3t_st_slot) takes no move, a bucket's
+    // cell a lane
+    let ov = (ci >> 63) & 1;
+    if e == 0 || e > V3T_IDX || (ov == 1 && v3t_mvo != 0) || (ov == 0 && ln == 0) {
         return v3t_halt(V3T_HALT);
+    }
+    if ov == 1 {
+        // no lane, header or move
+        return v3t_cell_put(o, six, ci, (t << 32) | e);
     }
     let c = (t << 32) | e;
     let b = (ci >> 3) & bm;
@@ -3037,22 +3031,19 @@ fn v3t_ix_put(o: V3Own, six: u64, ci: u64, h: u64, e: u64) -> u64 {
         v3t_hspill(o, six, h & bm, 1);
         v3t_n_b2 = wadd(v3t_n_b2, 1);
     }
-    // the cell, then its lane's fingerprint in the header: one line
-    let sh = (ln - 1) * 8;
-    if six == 1 {
-        if v3t_six == 0 {
-            return v3t_halt(V3T_HALT);
-        }
+    // the cell, then its lane's fingerprint in the header: one line (ln is
+    // 1 to 7 here)
+    let sh = (wsub(ln, 1) & 7) * 8;
+    if six == 1 && v3t_six != 0 {
         let ps = v3t_six + (b & 33554431) * 64;
         store64(ps + ln * 8, c);
         store64(ps, (load64(ps) & not(255 << sh)) | (v3t_fp(t) << sh));
-    } else {
-        if v3t_aix == 0 {
-            return v3t_halt(V3T_HALT);
-        }
+    } else if six != 1 && v3t_aix != 0 {
         let pa = v3t_aix + (b & 4194303) * 64;
         store64(pa + ln * 8, c);
         store64(pa, (load64(pa) & not(255 << sh)) | (v3t_fp(t) << sh));
+    } else {
+        return v3t_halt(V3T_HALT);
     }
     v3t_ixg = wadd(v3t_ixg, 2);
     if v3t_mvo == 1 {
@@ -3244,31 +3235,27 @@ fn v3t_ix_bad(six: u64) -> u64 {
 // index's generation one more).
 fn v3t_ixr(six: u64, i: u64) -> u64 {
     if six == 1 {
-        if v3t_six == 0 || v3t_scap == 0 {
-            return v3t_halt(V3T_HALT);
+        if v3t_six != 0 && v3t_scap != 0 {
+            return load64(v3t_six + (i & (v3t_scap - 1) & 268435455) * 8);
         }
-        return load64(v3t_six + (i & (v3t_scap - 1) & 268435455) * 8);
+    } else if v3t_aix != 0 && v3t_acap != 0 {
+        return load64(v3t_aix + (i & (v3t_acap - 1) & 33554431) * 8);
     }
-    if v3t_aix == 0 || v3t_acap == 0 {
-        return v3t_halt(V3T_HALT);
-    }
-    return load64(v3t_aix + (i & (v3t_acap - 1) & 33554431) * 8);
+    return v3t_halt(V3T_HALT);
 }
 
 fn v3t_ixw(o: V3Own, six: u64, i: u64, c: u64) -> u64 {
     v3t_ixg = wadd(v3t_ixg, 1);
     if six == 1 {
-        if v3t_six == 0 || v3t_scap == 0 {
-            return v3t_halt(V3T_HALT);
+        if v3t_six != 0 && v3t_scap != 0 {
+            store64(v3t_six + (i & (v3t_scap - 1) & 268435455) * 8, c);
+            return 0;
         }
-        store64(v3t_six + (i & (v3t_scap - 1) & 268435455) * 8, c);
+    } else if v3t_aix != 0 && v3t_acap != 0 {
+        store64(v3t_aix + (i & (v3t_acap - 1) & 33554431) * 8, c);
         return 0;
     }
-    if v3t_aix == 0 || v3t_acap == 0 {
-        return v3t_halt(V3T_HALT);
-    }
-    store64(v3t_aix + (i & (v3t_acap - 1) & 33554431) * 8, c);
-    return 0;
+    return v3t_halt(V3T_HALT);
 }
 
 // Clean entries dropped (CLOCK: a referenced entry gets one more round)
