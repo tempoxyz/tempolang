@@ -735,7 +735,7 @@ fn tlg_receive_policy_guard_do_store_blocked(x0: u64, x1: u64, x2: u64, x3: u64,
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 0), 12, 20);
         r = gd_claim_key(a + 64);
         if r != PcStatus.Ok {
             return r;

@@ -1412,7 +1412,7 @@ fn tlg_fee_manager_node_pflush() -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
         tlg_fee_manager_node_m = 1;
         tlg_fee_manager_node_err = PcStatus.Ok;
         let e = tlg_fee_manager_node_user_token(a);
@@ -1434,7 +1434,7 @@ fn tlg_fee_manager_node_pflush() -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
         tlg_fee_manager_node_m = 1;
         tlg_fee_manager_node_err = PcStatus.Ok;
         let e = tlg_fee_manager_node_validator_token(a);
@@ -1456,8 +1456,8 @@ fn tlg_fee_manager_node_pflush() -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 1), 12, 20);
         tlg_fee_manager_node_m = 1;
         tlg_fee_manager_node_err = PcStatus.Ok;
         let e = tlg_fee_manager_node_collected_fee(a);
@@ -1479,7 +1479,7 @@ fn tlg_fee_manager_node_pflush() -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 0, 32);
+        w_from_be(a, np_arg(inp, n, 0), 0, 32);
         tlg_fee_manager_node_m = 1;
         tlg_fee_manager_node_err = PcStatus.Ok;
         let e = tlg_fee_manager_node_pool(a);
@@ -1502,7 +1502,7 @@ fn tlg_fee_manager_node_pflush() -> u64 {
         if np_need(n, 1) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 0, 32);
+        w_from_be(a, np_arg(inp, n, 0), 0, 32);
         tlg_fee_manager_node_m = 1;
         tlg_fee_manager_node_err = PcStatus.Ok;
         let e = tlg_fee_manager_node_get_total_supply(a);
@@ -1524,8 +1524,8 @@ fn tlg_fee_manager_node_pflush() -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 0, 32);
-        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 0, 32);
+        w_from_be(a + 32, np_arg(inp, n, 1), 12, 20);
         tlg_fee_manager_node_m = 1;
         tlg_fee_manager_node_err = PcStatus.Ok;
         let e = tlg_fee_manager_node_liquidity_balance(a);
@@ -1552,7 +1552,7 @@ fn tlg_fee_manager_node_pflush() -> u64 {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 0), 12, 20);
         tlg_fee_manager_node_m = 1;
         tlg_fee_manager_node_err = PcStatus.Ok;
         let e = tlg_fee_manager_node_set_user_token(a);
@@ -1582,7 +1582,7 @@ fn tlg_fee_manager_node_pflush() -> u64 {
             return r;
         }
         w_from_be(a, c20, 0, 20);
-        w_from_be(a + 32, np_arg(inp, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 0), 12, 20);
         tlg_fee_manager_node_m = 1;
         tlg_fee_manager_node_err = PcStatus.Ok;
         let e = tlg_fee_manager_node_set_validator_token(a);
@@ -1611,8 +1611,8 @@ fn tlg_fee_manager_node_pflush() -> u64 {
         if r != PcStatus.Ok {
             return r;
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 1), 12, 20);
         tlg_fee_manager_node_hk = 1;
         tlg_fee_manager_node_m = 1;
         tlg_fee_manager_node_err = PcStatus.Ok;
@@ -1639,8 +1639,8 @@ fn tlg_fee_manager_node_pflush() -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 1), 12, 20);
         r = fe_pid_host(a);
         if r != PcStatus.Ok {
             return r;
@@ -1669,8 +1669,8 @@ fn tlg_fee_manager_node_pflush() -> u64 {
         if np_need(n, 2) == 0 {
             return np_rev_empty();
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 1), 12, 20);
         r = fe_pid_host(a);
         if r != PcStatus.Ok {
             return r;
@@ -1702,10 +1702,10 @@ fn tlg_fee_manager_node_pflush() -> u64 {
         if r != PcStatus.Ok {
             return r;
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
-        w_from_be(a + 64, np_arg(inp, 2), 0, 32);
-        w_from_be(a + 96, np_arg(inp, 3), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 1), 12, 20);
+        w_from_be(a + 64, np_arg(inp, n, 2), 0, 32);
+        w_from_be(a + 96, np_arg(inp, n, 3), 12, 20);
         w_from_be(a + 128, c20, 0, 20);
         r = fe_pid_host(a);
         if r != PcStatus.Ok {
@@ -1741,10 +1741,10 @@ fn tlg_fee_manager_node_pflush() -> u64 {
         if r != PcStatus.Ok {
             return r;
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
-        w_from_be(a + 64, np_arg(inp, 2), 0, 32);
-        w_from_be(a + 96, np_arg(inp, 3), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 1), 12, 20);
+        w_from_be(a + 64, np_arg(inp, n, 2), 0, 32);
+        w_from_be(a + 96, np_arg(inp, n, 3), 12, 20);
         w_from_be(a + 128, c20, 0, 20);
         r = fe_pid_args(a);
         if r != PcStatus.Ok {
@@ -1781,10 +1781,10 @@ fn tlg_fee_manager_node_pflush() -> u64 {
         if r != PcStatus.Ok {
             return r;
         }
-        w_from_be(a, np_arg(inp, 0), 12, 20);
-        w_from_be(a + 32, np_arg(inp, 1), 12, 20);
-        w_from_be(a + 64, np_arg(inp, 2), 0, 32);
-        w_from_be(a + 96, np_arg(inp, 3), 12, 20);
+        w_from_be(a, np_arg(inp, n, 0), 12, 20);
+        w_from_be(a + 32, np_arg(inp, n, 1), 12, 20);
+        w_from_be(a + 64, np_arg(inp, n, 2), 0, 32);
+        w_from_be(a + 96, np_arg(inp, n, 3), 12, 20);
         w_from_be(a + 128, c20, 0, 20);
         r = fe_pid_args(a);
         if r != PcStatus.Ok {
