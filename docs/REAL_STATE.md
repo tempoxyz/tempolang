@@ -8,6 +8,98 @@ load on one lone validator each.
 
 **Nov 29 2026, 1812e072:** r3 (the state-root workers xe, the in-memory node and disk3 share) computed wrong state roots on long runs: a leaf's 8-bit block tag aliased every 256 blocks, so long-lived r3 workers missed dirty leaves. Every result below measured on a binary older than 1812e072 does not count, verified or not, until rerun on 1812e072 or later. That covers M2f (630a535a), X1 (f049e15b), X-M3a (be06ba86), the networked N3 matrix (d31c6a21) and everything before them.
 
+## xe leader at ~105k: build vs finalize (main 386fc444 + 4619a824, 2026-11-30)
+
+**Run.** m4-metal-large FRA (EPYC 9254), 4,060 MHz all-core on CPUs 0-7 (xe_box.sh gate, before and after), txgen on the same box
+(TXGEN_CPUS=8-23,32-47). Tree: main 386fc444 (past 1812e072's r3 fix) merged with 4619a824 (TL_XE_ADM_PROC=1, not
+on main yet; a clean merge). Bundle `FULL_R3=1 STATE_FILES=xe`, scripts/engine/xe_box.sh run with MEM_CAP=24G
+TL_XE_SRC=1 TL_XE_ADM_PROC=1 TL_RPCW=8 TL_XE=3 TL_FULL_R3=1 TL_FULL_R3_W=4 TL_PAR=0 TL_WARM_BUILD=0 TL_BS_W=1
+TL_RPC_HOLD=110000 TL_POOL_PENDING=120000, tip20 at 150k offered, bloat1gf, DRAIN_TIMEOUT=20 (after the phase only).
+Three runs s1 s2 s3, each with perf record of L's thread only (`perf record -e cycles -g -F 999 -t <validator main
+thread>`, 25-27 s from 20 s after the RPC answers, inside the busy phase) and psamp. Per-tx stage figures from the
+P, XP and F lines of the busy phase (the run of consecutive blocks with 1,000+ txs and b >= 20 ms, ~60 s); L's CPU
+from psamp's serial thread (breakdown.py's serial_us_tx, same window) and, for the table, over the perf window.
+Functions from the bundle's syms (`^[0-9a-f]{8,} ` lines; budget lines skipped), callchains by frame pointer (2.6%
+of samples end in JIT code without a caller; counted as other). us/tx of an item = its share of L's samples x L's
+CPU per landed tx over the perf window.
+
+| run | landed tx/s (P, busy phase) | load.sh tps | txs/block | L CPU us/tx (busy / perf window) | L R state | import |
+|---|---|---|---|---|---|---|
+| s1 | 113,096 | 109,266 | 28,492 | 7.27 / 7.75 | 86% | all_ok, 861 blocks |
+| s2 | 114,267 | 110,522 | 27,364 | 7.52 / 7.69 | 91% | all_ok, 870 blocks |
+| s3 | 113,668 | 110,064 | 27,347 | 7.57 / 7.74 | 90% | all_ok, 896 blocks |
+
+Import: xe_box.sh verify after each run, the chain replayed by a STATE_FILES=full validator (r3 off, packed from the same tree) with every root checked.
+
+L is the bound: R 86-91% of the phase, the rest r3's root wait (futex, 7-9%) and poll; P pace_ms 0.12-1.5 us/tx.
+
+**Per block (ms) and per tx (us), medians of s1-s3.**
+
+| stage (field) | ms/block | us/tx |
+|---|---|---|
+| build window (P b), of it: | 134.2 | 4.91 |
+| - exec window (XP exe_us) | 101.1 | 3.67 |
+| -- x3 records prep (x3_prep_ns) | 10.6 | 0.38 |
+| -- x3 fill without prep (x3_fill_ns - prep; ring fill x3_rfill_us 0.43) | 13.1 | 0.48 |
+| -- kernel + keys (x3_k_ns) | 9.2 | 0.33 |
+| -- emit (x3_emit_ns, receipts x3_rcpt_ns 0.30 in it) | 21.5 | 0.77 |
+| -- roots (P root_us): receipts root on L, r3 wait (x3_r3w_us) | 45.7 | 1.67 (wait 0.87) |
+| - seal (P seal_us) | 26.8 | 0.98 |
+| broadcast (P send_us) | 2.5 | 0.09 |
+| finalize (F fin_us) | 88.3 | 3.23 |
+
+**Where L's CPU goes (perf, 22.4k samples a run).** BUILD (under node_propose) 52.3-52.6% = 4.05 us/tx, FINALIZE
+(under node_finalized) 41.6-41.8% = 3.23 us/tx, admission's drain on L (node_intake) 2.2% = 0.17, consensus, poll
+and unwound 3.5-3.6% = 0.27. Items, medians (us/tx, share of L's samples; per run in brackets):
+
+| # | item | phase | us/tx | share | owner |
+|---|---|---|---|---|---|
+| 1 | receipts root: trie_root over the block's receipts (mpt_root, keccak) | build | 0.69 (0.69/0.67/0.68) | 8.8% | node/import.tl, store/mpt.tl |
+| 2 | RPC store: the finalized block decoded twice (rpc_after_block, rs_decode) | finalize | 0.68 (0.68/0.67/0.68) | 8.8% | node/rpc.tl |
+| 3 | x3 ring and seen fill (x3_ring_need) | build | 0.52 (0.53/0.52/0.52) | 6.8% | SCHED (xe_x3) |
+| 4 | RPC store: each tx's hash (rs_tx_hash keccak) | finalize | 0.48 (0.50/0.46/0.48) | 6.2% | node/rpc.tl |
+| 5 | RPC store: each tx re-encoded to hash it (enc_tx_2718, enc_field) | finalize | 0.47 (0.46/0.47/0.49) | 6.1% | node/rpc.tl, node/codec.tl |
+| 6 | x3 emit: nonce, seen, ring and balance writes (x3_put_nonce, x3_put_bal, x3_tail) | build | 0.44 (0.44/0.43/0.44) | 5.7% | SCHED (xe_x3; store/state.tl writes) |
+| 7 | RPC store: the receipts' logs staged (lz_stage_block) | finalize | 0.41 (0.41/0.41/0.41) | 5.3% | node/rpc_logz.tl |
+| 8 | x3 records prep (x3_prep: walk, t76 decode, keccak) | build | 0.36 (0.35/0.36/0.36) | 4.6% | SCHED (xe_x3) |
+| 9 | block decoded again for the mempool's removal (vt_decode_s) | finalize | 0.34 (0.35/0.34/0.34) | 4.5% | node/voter.tl |
+| 10 | state back to the committed head at seal (vt_rewind_to: ovl_home, sf_position, sf_put) | build | 0.32 (0.32/0.31/0.32) | 4.1% | node/voter.tl, node/state_full.tl |
+| 11 | tx root (xpp_txroot, xsl_hash keccak) | build | 0.32 (0.32/0.31/0.32) | 4.1% | ADMIT (xe_pipe, xe_seal) |
+| 12 | mempool removal (mp_seen_n/mp_include, mp_txh keccak) | finalize | 0.27 (0.27/0.27/0.27) | 3.5% | node/mempool.tl |
+| 13 | RPC store: record copies and tx index (rpc_after_block, rs_tx_put) | finalize | 0.26 (0.26/0.27/0.26) | 3.4% | node/rpc.tl, node/rpc_store.tl |
+| 14 | overlay seal (ovl_seal) | build | 0.19 (0.19/0.19/0.19) | 2.5% | node/state_full.tl |
+| 15 | admission's drain on L (xin_drain: xsa_pump, xsn_bal_fill) | intake | 0.17 (0.17/0.17/0.17) | 2.2% | ADMIT (xe_in, xe_src_adm, xe_seam_node) |
+| 16 | overlay commit (ovl_commit: sf_compact, sfh_file) | finalize | 0.17 (0.17/0.17/0.17) | 2.2% | node/state_full.tl |
+| 17 | x3 keys (x3_keys keccak) | build | 0.15 | 1.9% | SCHED (xe_x3) |
+| 18 | receipts (imp_receipt_tail, imp_keep_tx) | build | 0.14 | 1.9% | node/import.tl |
+| 19 | block assembly (xpp_block) | build | 0.12 | 1.6% | ADMIT (xe_pipe) |
+| 20 | broadcast (np_bcast_skip, rv_store) | build | 0.12 | 1.6% | net/peers.tl, net/resolver.tl |
+| 21 | overlay open at the parent (pr_at_parent: ovl_open, sf_position) | build | 0.11 | 1.5% | node/propose.tl, node/state_full.tl |
+| 22 | sealed block kept for admission (xe_fin_keep: xin_lsealed, xsn_kv_put) | build | 0.10 | 1.3% | ADMIT (xe_in, xe_seam_node) |
+| 23 | kernel (xe_tx) | build | 0.09 | 1.1% | SCHED (xe_kern) |
+| 24 | r3 stream at emit (sr3_early) | build | 0.08 | 1.1% | ROOTS (state_r3) |
+| 25 | overlay open at finalize (vt_at) | finalize | 0.08 | 1.0% | node/voter.tl, node/state_full.tl |
+
+**FINALIZE (88 ms a ~27.4k-tx block, 3.23 us/tx) is:** the RPC store's keep of the block (node/rpc.tl
+rpc_after_block, 2.30 us/tx, 30% of L): it decodes the block, copies it into its ring and decodes the copy again
+(0.68), re-encodes every transaction and keccaks it for its hash (0.95), stages the receipts' logs (0.41) and writes
+the tx index (0.26); the mempool's removal (0.61): mp_seen_kept finds no kept hashes under xe, so vt_fin_ovl decodes
+the block once more (0.34) and hashes every transaction again (mp_txh, 0.13) before mp_include (0.14); the overlay's
+commit (ovl_commit 0.17) and open (vt_at 0.08). The block store's write is not on L (TL_BS_W=1: bs_put 0.4% of L's
+samples, under the vote's persist) and consensus bookkeeping inside finalize is under 0.05 us/tx. The same block is
+decoded three times on L at finalize and every transaction's hash is computed three times (tx root, RPC store,
+mempool), besides admission's.
+
+**BUILD (4.05 us/tx of CPU, plus the r3 wait 0.87 off CPU):** x3 (records prep, fill, kernel, keys, emit, r3 stream) 1.64,
+the receipts root 0.69, seal 0.95 (state back to the committed head
+0.32, tx root 0.32, overlay seal 0.19, block assembly 0.12), receipts 0.14, the open at the parent 0.11, admission's
+keep of the sealed block 0.10, broadcast 0.12, the rest (x3_hot's own code, selection, small items) ~0.3.
+
+What this shows for L's ~1 us/tx goal: about 2.9 us/tx of finalize (the RPC store's keep and the mempool's
+removal) recompute what L or admission already had (the decoded block, the tx hashes, the receipts' logs); moved off
+L (the RPC writer, TL_RPCW) or fed from what the build kept, L's CPU would be ~4.8 us/tx. Not measured here: an arm
+without perf (each run had perf attached; the busy-phase CPU 7.3-7.6 us/tx is in line with SHARD's 7.9).
+
 ## TigerBeetle's ideas against xe's kernel: the prefetch phase rejected, one core kept (2026-11-30)
 
 Analysis and the TigerBeetle source references: docs/engine/xe_tigerbeetle.md. Scripts: scripts/engine/xe_tb.sh (kern, par, node, tb). Box C: m4-metal-large FRA (EPYC 9254), performance governor, 4.035 GHz all-core / 4.134 GHz one core (memlat freq), 2 MiB pages, tree main 386fc444 (past 1812e072's r3 fix) plus this change's bench driver and scripts (no src-tl change outside src-tl/xe/drivers). Every config interleaved round by round, N=3, medians, ranges within 3% unless noted. Superseded first runs on main 0d54265 (before 1812e072; none of these binaries links r3): box A (FRA, 4.03 / 4.14 GHz) agreed within 2% in the kernel, 5% for the shards and 3% in the node; box B (FRA2, the same CPU held at 2.49 GHz by its firmware: acpi-cpufreq, scaling_max_freq 2.9 GHz) at 1.5-1.6x the times, every conclusion the same. TigerBeetle ran on box A (its binary does not depend on the tempolang base) and on box B.
