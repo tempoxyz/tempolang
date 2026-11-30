@@ -1438,6 +1438,151 @@ first state call, `d3c_park` after the fork and `d3c_reaped` in pr_fx_reaped / p
 posted), and `ovl_load` in the take; lift if_par_veto for that fork only (sb_store_load sets it for every
 fork).
 
+**W3's glue (node/state_disk3_fx.tl).** node/propose.tl's pr_fork forks this child on disk3 (it built
+on the validator's thread before: tests/node/tlnet/pipe_spec.sh showed spec forks 0 on disk3). The
+backend hooks `ovl_kid_*` (stubs in node/state_full.tl and node/state_store.tl, and in
+node/state_disk3_fxs.tl for the disk3 builds without propose.tl; the validator builds link
+node/state_disk3_fx.tl in its place):
+
+- pr_fx_spawn's fork: `ovl_kid_pre(P)` before it (`ovl_open(P)`, `d3c_arm(P)`, the token parked through the
+  fork with pid 0), `ovl_kid_claim` in the child (`d3c_unpark`, `d3c_claim`), `ovl_kid_post(pid)` in the validator
+  (`d3c_unpark`, `d3c_park` with the pid), so the fork and its child block stay pr_fx_spawn's. A refused arm returns no child: pr_fork builds in this process as
+  before. Off by default: without `TL_D3_FX=1` every arm is refused (the A/B switch: the same binary builds on the thread).
+- The child (`ovl_kid_child`, from pr_fx_child): pr_begin's selection, positioned by `ovl_kid_at` (from
+  pr_reapply: the parent record only, no overlay move), executed with the state root deferred
+  (node/import.tl `imp_b_defer`, as node/pipe.tl pp_xbuild: transactions root, receipts root and bloom
+  here, BLOCKHASH(P) the real hash), the block's bytes with a zero state root, its receipts (`vt_rx_put`)
+  and its write set (`ovl_dump(0, ...)`) into pr_fx's mapping, then its state word and exit. A struck
+  transaction or nothing selected fails it (the proposal builds in this process).
+- The take (`ovl_kid_take`, from pr_fx_take after the child's state word): `ovl_open(P)`,
+  `state_begin_block`, `ovl_load`, `state_root` (r3), the root written into the header's 32 bytes (the RLP
+  lengths are unchanged), the real digest, `vt_node_keep`, `ovl_seal`, VALID. The child's own digest
+  never leaves it; the block proposed is rooted by r3 over P and the child's writes.
+- `ovl_kid_gone` (pr_fx_reap: the child published or was killed and reaped) is `d3c_reaped`. A child that
+  stopped without its state word (81, 82, a halt) is waited for until the build deadline, then counted lost.
+
+**Measured, lone validator at 150k offered (2026-11-30, branch wip/disk3-spec-fork2, not landed).** An
+m4-metal-large bench box (EPYC 9254, FRA, server sv_MDEOaP4KyawgB, governor performance, 48 busy loops
+3,417 MHz: the three boxes offered that day all read 3,410-3,425), bloat10gf, CPUS=0-7 MEM_CAP=24G COLD=1,
+TXGEN_CPUS=8-23 TXGEN_PIPES=4 LOAD_ACCOUNTS=1250 --max-pending 0, scripts/storage/run.sh load, one
+binary, rotated, N=3. A lone RPC-fed validator builds nothing speculatively (val_glue vg_spec_fed), so
+TL_SPEC_LONE=1 turns that on for the measurement: d3 is plain disk3 (no speculative build), fx is
+TL_SPEC_LONE=1 TL_D3_FX=1 (every block built by the forked child), sp is TL_SPEC_LONE=1 TL_D3_FX=0 (the
+speculative block built on the validator's thread between messages, pr_sp_build).
+
+| 150k offered, N=3 | d3 | fx (forked child) | sp (speculative, on the thread) |
+|---|---|---|---|
+| Included tx/s, cold | 52,118, 53,988, 52,043 (52,716) | 26,084, 25,361, 25,438 (25,628): **-51.4%** | 49,169, 49,200, 49,004 (49,124): -6.8% |
+| Included tx/s, warm | 49,076, 51,110, 54,008 (51,398) | 24,067, 26,433, 26,226 (25,575): **-50.2%** | 51,049, 51,456, 51,178 (51,228): -0.3% |
+| Execute, us/tx (P x=, blocks of 500+) | 10.03-10.09 (16.1-16.4k txs a block) | 16.44-17.09 in the child (11.4-11.7k): 1.64-1.69x | 9.59-9.66 (pre=2) |
+| Build, us/tx (P b=) | 12.7-13.1 | 22.0-23.3 | 11.6-11.7 |
+| Fork / take, per block | - | 11.5-12.5 ms / 103-107 ms (~9 us/tx: ovl_load, r3's root, seal) | - |
+| Proposal wait (wait_us) / interval | 211-215 / 323-327 ms | 369-375 / 459-465 ms | 2.1 / 323-327 ms |
+
+The child is 1.6-1.7x slower per transaction than the inline build, and its take puts ~9 us/tx back on the
+validator's path after it, so the fork halves the lone validator's rate: TL_D3_FX stays off by default.
+Building the next block on the thread between messages (sp) ties.
+
+Where the child's time goes (perf on CPUs 0-7, 40 s of the cold phase, 1999 Hz, symbols from the
+bundle's syms; CPU per included transaction): the child 28.9 us/tx against the inline validator thread's
+13.4 (its whole thread). Kernel 6.95 against 0.26 (pages zeroed on first touch, the exit's page-table
+teardown, copy-on-write copies, store preads); v2 store lookups (v2l_, v2x_, v2lu_, v2q_) 3.51 against
+0.67; the forked reader's base lookups (d3r_afind, d3r_sfind) 1.28 and view/cache 0.75, neither on the
+validator; table reads at the epoch (v3t_rd_*) 1.59 against 0.84; the handler 5.82 against 4.95; the
+JIT (roots and hashing, now the child's) 3.20 against 1.58. Its counters (the stats line's kids
+txs/reads/store/cache/minflt/claim_ms): 26.5 reads a transaction, 0.57 of them from the store and 0.58
+from the epoch cache, 2.25 minor faults a transaction (20.5k a child), claim 0.15 ms and base preload
+8.3 ms a child. The validator, meanwhile, spends 8.4 us/tx in the kernel (the fork's page-table copy,
+copy-on-write after it, and the take's 0.2 ms polls).
+
+**The persistent build worker (TL_D3_PW=1, W3; node/state_disk3_fx.tl d3b_*).** The same speculative build in
+one long-lived process instead of a fork per block. It is section 14's persistent verifier worker (W1's
+`d3w_*`) used to build: `d3w_reserve(1)` and `d3w_arm0(0)` before its fork, `d3w_claim0` after it, and per
+block a hand (`d3w_hand(P)`: the stager's ring entries of the path's kept slots, the rest exported into the
+shared export ring), `d3w_begin` (the newest epoch pinned, the hand's base applied, a block opened on it) and
+`d3w_end` (1 when no commit left the hand's path). Processes, regions and who writes what:
+
+| | the validator (L) | the worker (W) |
+|---|---|---|
+| fork | once, at the first speculative build (pr_fork: `ovl_pw_need`, then pr_fx_spawn: `ovl_kid_pre` arms its reader slot, the child claims it in `ovl_kid_claim`, pr_fx_child runs `ovl_kid_child` -> `d3b_loop`; again after a death, at most 8 times) | pr_fx_child's setup, then every page of pr_fx's mapping mapped once (`nd_prefault`, docs/ENGINE.md 10.10) |
+| per block, the job | `ovl_pw_post`: pr_begin's selection on P (the pool is L's), the block's bytes with zero roots (pr_block, as pr_build makes them) and the senders' hints into pr_fx at PR_FX_HDR, the hand, P's parent record, the beneficiary and the build deadline into header words 3072.., then the job's generation (`D3B_SEQ`, written last) and a futex wake | asleep on `D3B_SEQ` (futex, 100 ms) |
+| the build | goes on (votes, finalizes P: P's commit is on the hand's path) | `d3w_begin`, the block decoded from the mapping, its transactions root (`imp_list_root`), `imp_execute` in build mode with the state root deferred (`imp_b_defer`, BLOCKHASH(P) the real digest, every other BLOCKHASH a state read: `if_bh_reset`), receipts root and bloom (`imp_rq_roots`), receipts (`vt_rx_put`) and write set (`ovl_dump`) into the mapping, `d3w_end`; then its result words and `D3B_DONE` = the generation (written last) and a futex wake |
+| the take | pr_fx_take (or node_idle's early take): waits on `D3B_DONE` (futex); `d3w_hand_ok`; the selection kept at the post, P's record and beneficiary as at the post (pr_fee_own again: refused if it changed), the header remade with W's roots and gas (pr_block) and its body compared with the bytes W executed (a pool entry rewritten since: refused); a deadline cut: the posted block made again and compared whole, the executed prefix rooted here (pr_root); then the child's take (`ovl_load`, r3's root, the real digest, keep, seal) | idle |
+
+Every word has one writer: L writes the job words and `D3B_SEQ`, W the result words and `D3B_DONE`; a post
+while W still runs an abandoned job builds in L instead (no double buffer). The worker never writes the table
+or r3's rings (d3w's rules: 92, 100); a skipped transaction fails the job (the proposal builds in L). Its
+counters are the stats line's `disk3 build worker` (ovl_pw_stat 0..24: posted, refused busy/other, taken,
+takes failed, jobs failed, cuts, skips, forks, then sums of post, queue, execution, base, decode+roots+dump,
+handoff and take us, the worker's and the validator's minor faults, transactions, reads, store reads,
+epoch-cache answers, job us, jobs dropped (taken or not) and base ops).
+
+**Measured, lone validator at 150k offered (2026-11-30, wip/w3-pw a524b33).** An m4-metal-large bench box
+(EPYC 9254, FRA2, server sv_w8MVaoAwwN23g, governor performance, 48 busy loops 3,366-3,374 MHz; FRA had no
+stock, the first FRA2 box read 3,100), bloat10gf, CPUS=0-7 COLD=1 (MEM_CAP not applied: the job was not root),
+TXGEN_CPUS=8-23 TXGEN_PIPES=4 LOAD_ACCOUNTS=1250 --max-pending 0, one binary, rotated, N=3. d3 is plain disk3
+(`TL_D3_FX=0`), pw `TL_SPEC_LONE=1 TL_D3_PW=1`.
+
+| 150k offered, N=3 | d3 (inline build) | pw (persistent worker) |
+|---|---|---|
+| Included tx/s, cold | 50,889, 52,067, 51,197 (51,384) | 35,159, 37,199, 38,358 (36,905): -28.2% |
+| Included tx/s, warm | 53,305, 53,229, 54,106 (53,547) | 40,113, 40,691, 40,060 (40,288): -24.8% |
+| Execute, us/tx (P x=, blocks of 500+) | 10.60-10.74 (15.5-15.6k txs a block) | 10.84-11.31 in the worker (14.8-15.2k): **1.01-1.07x** (the fork's child: 1.64-1.69x) |
+| Build, us/tx (P b=) | 12.89-13.05 | 14.87-15.29 (L's selection plus W's job) |
+| Proposal wait / interval | 203-205 / 304 ms | 244-247 / 345-349 ms |
+
+Per taken block (the counters; ~13k transactions a taken block, cut ones included): post on L 21.0-21.5 ms
+(of it the selection, which the inline build pays too: s= 1.38 us/tx), queue (post to pickup) 0.01-0.02 ms,
+W's base 12.8-13.3 ms (82-84k ops: the path's writes exported, not ring entries), W's execution 153-159 ms,
+W's decode + roots + dump 22.5-23.5 ms, W's job 191-196 ms, handoff (W done to L's take) 0.85-1.3 ms, L's
+take 54-56 ms (4.1-4.3 us/tx; the fork's: 103-107 ms). Minor faults: W 378-384 a block (0.03 a transaction,
+against the fork's child 2.25 a transaction, 20.5k a child), L's post and take 102-272 a block. W's reads:
+25.5 a transaction, 0.07-0.19 of them from the store (the child: 0.57), 0.07-0.23 epoch-cache answers. A
+deadline cut ended 18% of the jobs (93-100 of ~525), taken all the same; 17% of the speculative builds were
+not posted (refused: nothing selected or no hand) and built on L.
+
+The final head (541a77d, the fork through pr_fx_spawn) again, two runs each: d3 50,727 and 52,235 cold, 53,900
+and 54,025 warm, x= 10.68 and 10.50; pw 37,209 and 37,888 cold, 41,054 and 40,296 warm, x= 10.84 and 10.91
+(1.02-1.04x), take 56.4-56.9 ms, W's base 13.7-14.0 ms, W's faults 383-386 a block. Over each process's whole
+run (/proc minflt every 5 s) the validator took ~3,500 minor faults a second inline and ~3,250 beside the
+worker, the worker ~840.
+
+Where the time goes (perf on CPUs 0-7, 40 s from 75 s into those two runs, 1999 Hz, symbols from the bundle's
+syms; CPU per included transaction at each run's cold rate): the worker 13.72 us/tx against the inline
+validator thread's 14.74 (its whole thread: selection and roots included) and the fork's child's 28.9. Kernel
+0.22 (the child 6.95, the inline thread 0.34); v2 store lookups 0.58 (the child 3.51, the inline thread
+0.69); the reader's base lookups 1.20 and view/cache 0.58 (the child 1.28 and 0.75); table reads 1.43 (the
+inline thread 1.08); the handler 5.73 (5.34); the JIT 1.06. The validator beside it: 9.35 us/tx, 1.03 of it
+in the kernel (the fork's validator spent 8.4 there), table reads 1.77 and other table calls 0.72 (the
+take's ovl_load), selection 1.16.
+
+So the worker executes at the inline rate, but a lone validator has nothing to overlap with its build: the
+next block's build starts only after this one's take, so post + job + take (~270 ms) replaces the inline
+build (~200 ms) on the chain's critical path and the rate drops 25-28%. It pays only where L has other
+work while W builds (more validators: verification, votes), and once the take is nearly free. TL_D3_PW stays
+off by default. What would make the take nearly free and the base free is the store's (W1), below.
+
+**What the worker needs from the store (W1).**
+
+- A reader view of the pending slots instead of the base: the version records are already shared
+  (store/v3_rt.tl:504-505, `v3t_avslab`/`v3t_svslab` mapped with `v3t_shm` in `v3t_init`), but each slot's
+  version lists are L's private arrays (store/v3_rt.tl:211-217, `v3t_ov_ah`/`v3t_ov_sh`...), and readers read
+  committed values only. With the lists in the shared header and a per-slot generation, W would read P's
+  versions in place: no export on L (`d3w_hand`, node/state_disk3_par.tl:414) and no base on W (`d3w_base`,
+  node/state_disk3_par.tl:832: 12.8-13.3 ms and 82-84k ops a block here).
+- Adopting W's write set by reference: `ovl_load` (node/state_disk3_kid.tl:807) replays every record
+  through the table's write calls; W could allocate its versions from a range of the shared version slabs
+  it alone writes (one writer per range), so L links them into an overlay slot (each entry's version head,
+  one write per key) instead of rewriting them.
+- Feeding r3 while W executes: r3's stream has one producer, L (node/state_disk3_r3.tl:426, exit 100 for any
+  other); a per-producer input ring (or L forwarding W's write-set chunks as W publishes them) would leave
+  only the last chunk's hashing at the take, so the root is ready when W is done.
+- Warm reads across blocks: W's misses never fill the table and its epoch cache is keyed by the pinned
+  epoch (node/state_disk3_rd.tl:1011, `d3r_cae` entries valid at `d3r_ev + 1` only), so a key W read in the
+  last block is a store read again. Either L fills W's misses (W returns key, value and the epoch it read
+  at; `v3t_afill`/`v3t_sfill`, store/v3_rt.tl:1137 and 1483, when the store's epoch is unchanged), or the
+  cache keeps a miss across epochs while no commit wrote the key (its table stamp) or wiped its account.
+
 ## 13. The xe seam: disk3 as xe's cold tier
 
 The in-memory execution engine xe keeps the tip of every key it touches in its own arenas, so disk3 makes no
