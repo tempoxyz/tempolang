@@ -6794,6 +6794,7 @@ fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
     // the first conjunct bounded by a parameter, and the bound of the
     // shapes only @insns reads (tl0c/cost.tl)
     ic_itp = 0;
+    ic_fbp = 0;
     ic_itn = SF_NONE;
     // A continue skips the rest of the body, so the step counts only when it
     // comes before the first continue (it is top-level, so it runs first).
@@ -6863,22 +6864,20 @@ fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
                         }
                     }
                     best = sf_min(best, b);
-                    if b == SF_NONE || xhi >= T0_U64_MAX {
-                        // symbolically (no bound on x but its type's: by
-                        // its declaration) (tl0c/cost.tl ic_lin_dn): at most
-                        // (V + r) / kd from x <= V, r = kd - 1 - lo(T)
-                        // (kd - lo(T)), at least 0
-                        let r = kd;
-                        if op == P_LT {
-                            r = kd - 1;
-                        }
-                        if tlo >= r {
-                            r = 0;
-                        } else {
-                            r = r - tlo;
-                        }
-                        ic_lin_dn(tt, kd, r, cs, bs, be);
+                    // symbolically (by x's declaration) (tl0c/cost.tl
+                    // ic_lin_dn): at most (V + r) / kd from x <= V, r = kd
+                    // - 1 - lo(T) (kd - lo(T)), at least 0; with a numeric
+                    // bound too only when no other conjunct gives one
+                    let r = kd;
+                    if op == P_LT {
+                        r = kd - 1;
                     }
+                    if tlo >= r {
+                        r = 0;
+                    } else {
+                        r = r - tlo;
+                    }
+                    ic_lin_dn(tt, kd, r, cs, bs, be, !(b == SF_NONE || xhi >= T0_U64_MAX));
                 }
                 if k != 0 {
                     // x >= lo (its bound on entry, sf_wlo: the body only
@@ -7417,6 +7416,7 @@ fn sf_while() -> u64 {
     // the loop's trip bound for @insns (tl0c/cost.tl), from real walks
     if sf_quiet == 0 && sf_infer == 0 && sf_kmode == 0 {
         ic_trip_note(cs, sf_min(n, ic_itn), it != SF_NONE || ic_itn != SF_NONE);
+        ic_lin_fbuse(cs, sf_min(n, ic_itn));
         ic_lin_trip(cs);
     }
     sf_assume(cs, ce, 1);
@@ -7567,6 +7567,8 @@ fn sf_walk(i: u64) -> u64 {
     }
     // refined parameters (tl0c/modes.tl) hold on entry
     sf_md_refine(i, s);
+    // each size's bound on entry, for @insns (tl0c/cost.tl ic_lin_fbuse)
+    ic_lin_entry(i);
     let cm = sf_nlg;
     cy_reset();
     sf_cy_keep(cm);

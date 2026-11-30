@@ -879,3 +879,17 @@ build0 insns < tests/safety/ok_insns_whole.tl => tests/safety/ok_insns_whole.ins
 build0 < tests/safety/ok_insns_wide.tl
 check0 < tests/safety/ok_insns_wide.tl => tests/safety/ok_insns_wide.report
 build0 insns < tests/safety/ok_insns_wide.tl => tests/safety/ok_insns_wide.insns
+# A down-counter from a size counts its trips symbolically with a numeric
+# bound (@pre) beside them, from a start that decrements elsewhere keep at
+# most the size, and a local bound at most a size with a numeric bound too
+# (tl0c/cost.tl ic_lin_dn, ic_lin_def, ic_lin_up), each only when no other
+# conjunct gives a bound and, at the size's bound on entry, it is within
+# 1/64 of the numeric trips (ok_insns_dn_pre: 16-byte steps down, 8-byte steps
+# then a byte tail down, j > n / 2, a decremented local bound, a block
+# move both ways and a call at constants); a form over its budget is 136
+# (reject_insns_dn_pre_over).
+build0 < tests/safety/ok_insns_dn_pre.tl
+check0 < tests/safety/ok_insns_dn_pre.tl => tests/safety/ok_insns_dn_pre.report
+build0 insns < tests/safety/ok_insns_dn_pre.tl => tests/safety/ok_insns_dn_pre.insns
+!1 build0 < tests/safety/reject_insns_dn_pre_over.tl => tests/safety/reject_insns_dn_pre_over.out
+!1 check0 < tests/safety/reject_insns_dn_pre_over.tl => tests/safety/reject_insns_dn_pre_over.report
