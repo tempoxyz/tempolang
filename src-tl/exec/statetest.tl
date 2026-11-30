@@ -333,7 +333,7 @@ fn st_word(n: u64) -> u64 {
     return w;
 }
 
-@grant(rawstate) fn st_load_pre(pre: u64) -> u64 {
+@unspecced("test driver: loads a state test prestate nonce through acct_set_nonce") @grant(rawstate) fn st_load_pre(pre: u64) -> u64 {
     let n = j_len(pre);
     if n > ST_ACCTS { rt_fatal(99); return 0; }
     let k = 0;

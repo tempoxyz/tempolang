@@ -41,7 +41,7 @@ var ro_inited: u64;
 var ro_addr: [u8; 8192];        // 32 per account (20 used)
 var ro_fl: [u64; RO_AMAX];
 var ro_bal: [u8; 8192];         // 32 per account
-var ro_nonce: [Nonce; RO_AMAX];
+@cell(nonce) var ro_nonce: [Nonce; RO_AMAX];
 var ro_co: [u64; RO_AMAX];      // code offset in ro_heap
 var ro_cn: [u64; RO_AMAX];
 var ro_s0: [u64; RO_AMAX];      // first slot
@@ -411,7 +411,7 @@ var ro_k_mv2: [u8; 32] = "MovePrecompileToAddress";
 
 // Account i's override at a[0..n]. More members than the loop's bound
 // (65 and up, so repeated fields) are invalid.
-@span(a, n) @pre(i < RO_AMAX) fn ro_account(i: u64, a: u64, n: u64) -> u64 {
+@unspecced("ro_nonce[i] is the nonce an eth_call override requests: no array-element term") @span(a, n) @pre(i < RO_AMAX) fn ro_account(i: u64, a: u64, n: u64) -> u64 {
     if n == 0 || n > RO_NMAX || load8(a) != '{' {
         return ro_bad();
     }

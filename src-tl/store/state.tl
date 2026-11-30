@@ -1685,7 +1685,7 @@ fn st_begin_any(number: BlockNum) -> u64 {
     return st_begin_any(number);
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
+@unspecced("if_nonce is the account nonce the store holds: no term names a stored record") @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
     if st_ready == 0 {
         return IfRes.Unavailable;
     }

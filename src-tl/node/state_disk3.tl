@@ -1002,7 +1002,7 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     return 0;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
+@unspecced("if_nonce is the account nonce the disk3 store holds: no term names a stored record") @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
     d3_init();
     if d3_rd() == 1 {
         return d3r_account(addr20, bal32, codehash32);

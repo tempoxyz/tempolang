@@ -2662,7 +2662,7 @@ fn x3_r3_tick(n: u64) -> u64 {
 // Every balance cell the segment wrote, its final value, then the fee
 // manager's balance and collected_fees[coinbase] in each fee token it paid
 // in.
-fn x3_put_bal() -> u64 {
+@unspecced("writes each balance into its store record through xn_wr: no term names a store record") @cell(balance) fn x3_put_bal() -> u64 {
     let v = x3_s(X3_SV);
     let n = x3_dn;
     if n > X3_DLN {
@@ -2744,7 +2744,7 @@ fn x3_put_bal() -> u64 {
 // The segment's nonces: every evicted hash's seen entry zeroed, then each
 // transaction's seen entry (its valid_before) and ring slot, then the ring
 // pointer (xe_nb.tl xe_wb's order: evictions before inserts).
-fn x3_put_nonce(h: u64) -> u64 {
+@unspecced("writes the nonce entries into store records through xn_wr: no term names a store record") @cell(nonce) fn x3_put_nonce(h: u64) -> u64 {
     if h > PR_MAXTX {
         return 0;
     }
@@ -2910,7 +2910,7 @@ fn x3_put_nonce(h: u64) -> u64 {
 // kept receipts; returns h, the general segment's first receipt index.
 // 0 when not armed.
 // budget: emit 900 ns/tx (5 shared vCPUs, direction only)
-@span(env, BE_SIZE) fn xe_hot_put(ok: u64, env: u64) -> u64 {
+@unspecced("calls x3_put_bal and x3_put_nonce, whose cells are store records no term names") @span(env, BE_SIZE) fn xe_hot_put(ok: u64, env: u64) -> u64 {
     x3_hb = 0;
     x3_vskip = 0;
     if x3_arm == 0 {

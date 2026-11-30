@@ -63,7 +63,7 @@ var pf_n_old: u64;           // answers at an older block (stats)
 var pf_addr: [u8; 32];
 var pf_val: [u8; 32];
 // filled by the seam's pf_account
-var pf_nonce: Nonce;
+@cell(nonce) var pf_nonce: Nonce;
 var pf_bal: [u8; 32];
 var pf_ch: [u8; 32];
 var pf_sroot: [u8; 32];

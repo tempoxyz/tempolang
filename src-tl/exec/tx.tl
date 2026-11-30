@@ -260,7 +260,7 @@ fn tz_init() -> u64 {
 // authority, sets its code to 0xef0100 || address (cleared for the zero
 // address), bumps its nonce and refunds GP_AUTH_REFUND when the authority
 // already existed. Returns the number applied.
-fn tz_apply_auths() -> u64 {
+@unspecced("bumps sx_nonce of each authority through sx_set_nonce: no array-element term") fn tz_apply_auths() -> u64 {
     let applied = 0;
     let half = tz_tw(9);
     span_st64(half, 4, 0, 0xDFE92F46681B20A0);
@@ -696,7 +696,7 @@ fn tx_run() -> TxErr {
 // The validity checks tx_run made (tx_run alone makes a TxValid; a
 // ChainOk comes only from tz_chain_ok), so no path applies a transaction
 // that skipped them (tl0c/units.tl).
-@grant(rawstate) @pre(sender < SX_MAXA && nonce < 18446744073709551615 && intr <= gl && floor <= gl) fn tz_apply(v: TxValid, chain: ChainOk, sender: u64, nonce: Nonce, gl: Gas, intr: Gas, floor: Gas, blobgas: Gas, is_create: u64) -> TxErr {
+@unspecced("debits the heap balance word of the sender (sx_set_bal) and bumps sx_nonce[sender] (sx_set_nonce): no term for either yet") @grant(rawstate) @pre(sender < SX_MAXA && nonce < 18446744073709551615 && intr <= gl && floor <= gl) fn tz_apply(v: TxValid, chain: ChainOk, sender: u64, nonce: Nonce, gl: Gas, intr: Gas, floor: Gas, blobgas: Gas, is_create: u64) -> TxErr {
     let tempo = fork_isnt(tz_tempo, Fork.None);
     let basefee = ev_env + 32 * ENV_BASEFEE;
     let t2 = tz_tw(3);
