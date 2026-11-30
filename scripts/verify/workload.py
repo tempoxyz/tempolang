@@ -403,7 +403,15 @@ def cmd_compare(scan, dirs):
         def spec_norm(p):
             if not os.path.exists(p):
                 return None
-            t = "".join(l for l in open(p) if not l.startswith("include:"))
+            # without the include (the run's own load directory; plain or folded onto the next line)
+            ls = open(p).readlines(); keep = []; skip = False
+            for l in ls:
+                if skip:
+                    skip = False; continue
+                if l.startswith("include:"):
+                    skip = l.rstrip().endswith((">-", ">", "|", "|-", "include:")); continue
+                keep.append(l)
+            t = "".join(keep)
             return hashlib.sha256(t.encode()).hexdigest()
         rec = {"setup_sha256": sha(out + ".setup"), "spec": spec_norm(out + ".spec.orig")}
         for d in dirs:

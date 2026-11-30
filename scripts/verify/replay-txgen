@@ -32,12 +32,13 @@ if [ $g = 1 ]; then
   fi
   if [ -n "${WL_RECORD:-}" ]; then
     f=$WL_RECORD; nm=$(basename "$spec" .yml)
-    inc=$(awk '/^include:/ { sub(/^include:[[:space:]]*/, ""); print; exit }' "$spec")
+    # include: as nushell's to yaml writes it, plain or folded (>-) onto the next line
+    inc=$(awk '/^include:/ { v = $0; sub(/^include:[[:space:]]*/, "", v); if (v ~ /^([>|]-?)?$/) { getline v; sub(/^[[:space:]-]*/, "", v) } print v; exit }' "$spec")
     [ -n "$inc" ] && [ -f "$inc" ] || { echo "replay-txgen: no include file in $spec" >&2; exit 1; }
     rm -rf "$f.txgen"; mkdir -p "$f.txgen"
     cp -a "$(dirname "$(dirname "$inc")")/." "$f.txgen/"
     cp "$spec" "$f.spec.orig"
-    sed "s#^include:.*#include: $(basename "$inc")#" "$spec" > "$f.txgen/$(basename "$(dirname "$inc")")/$nm.prepared.yml"
+    awk -v i="$(basename "$inc")" '/^include:/ && !k { k = 1; print "include: " i; if ($0 ~ /^include:[[:space:]]*([>|]-?)?$/) getline; next } { print }' "$spec" > "$f.txgen/$(basename "$(dirname "$inc")")/$nm.prepared.yml"
     [ -z "$ssi" ] || cp "$ssi" "$f.setup-state.json"
     env | grep '^TXGEN_' | sort > "$f.env"
     t0=$(date +%s)
