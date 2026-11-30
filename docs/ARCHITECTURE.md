@@ -10929,9 +10929,13 @@ facts assumed; K skipped, F failed; P paths)`; it exits 1 when any fails.
   locals, checked and wrapping + - * & | ^ << >>, comparisons, && || !,
   if/else, return, constants and enum constants, direct calls (opaque or
   inlined), global scalars and array elements (u64 and u8, with their bounds
-  traps), load8/32/64, store8/32/64, bufaddr and exit; anything else is
-  skipped, naming the construct. Loops (by induction at the loop head),
-  division by constants and the carry intrinsics come next.
+  traps), load8/32/64, store8/32/64, bufaddr and exit; syscalls (syscall6,
+  read, write, mprotect, argc, argv), arena_alloc and mmap, call2 and
+  prefetch as ordered effects (src-tl/tvx/intr.tl); division and remainder
+  by a constant, tl0c's magic multiply and divisibility test meeting UDIV
+  through stated lemmas; anything else is skipped, naming the construct.
+  Loops (by induction at the loop head) and the vector and carry
+  intrinsics come next.
 - Caveats, stated rather than checked: effects before a trap are not
   compared (a trap ends the process); the call-depth guard is a resource
   trap, so a path where only the x86 traps by depth is accepted (partial
@@ -10963,7 +10967,11 @@ facts assumed; K skipped, F failed; P paths)`; it exits 1 when any fails.
   tl0c/gen.tl, change their witnesses' code (tests/tl0/pv_index_trap,
   pv_trusted_chain_trap, pv_trusted_spanlen_trap,
   pv_trusted_spanlen_const_trap), which tvx from the fixed tree validates and
-  tvx from the edited tree refuses. tests/bugrev/tvx_pre_entry and
+  tvx from the edited tree refuses; and 11 planted edits of the intrinsics'
+  lowering (tests/tvx/intr_mut.sh: a wrong magic constant, shift,
+  remainder constant, divisibility limit or condition, syscall argument
+  order, write bound, mprotect jump, call2 argument order or volatile
+  restore) each FAIL their function of tests/tvx/intr.tl. tests/bugrev/tvx_pre_entry and
   tvx_span_entry pin the same two in the bugrev suite.
 - Cost: building tvx takes about as long as building tlc; making the three
   inputs about 6 s each. The validators' run times and path counts are
@@ -10973,21 +10981,23 @@ facts assumed; K skipped, F failed; P paths)`; it exits 1 when any fails.
 
   | validator | validated / functions | strict | assumed | skipped | failed | paths | run time |
   |---|---|---|---|---|---|---|---|
-  | full | 4173 / 8355 | 2366 | 1807 | 4182 | 0 | 53872 | 35.0 s |
-  | disk3 | 4927 / 9647 (51.0%) | 2788 | 2139 | 4720 | 0 | 68227 | 33.1 s |
-  | xe | 4553 / 9010 | 2563 | 1990 | 4457 | 0 | 56539 | 33.8 s |
+  | full | 4740 / 8355 | 2734 | 2006 | 3615 | 0 | 74076 | 41.5 s |
+  | disk3 | 5612 / 9647 (58.2%) | 3245 | 2367 | 4035 | 0 | 89153 | 42.9 s |
+  | xe | 5215 / 9018 | 2964 | 2251 | 3803 | 0 | 81315 | 43.2 s |
 
-  Top skip reasons (full / disk3 / xe): a while loop (src-while) 2731 /
-  3050 / 2825; syscall6 396 / 525 / 440; arena_alloc 209 / 208 / 263;
-  vcopy 189 / 191 / 190; viszero 138 / 139 / 138; vzero 109 / 123 / 110;
-  mmap 100 / 116 / 154; division by a constant (src-div-const) 85 / 100 /
-  90. jcc mutants: 50/50 refuted (every 479th of the 23991 sites in
+  With syscalls, the allocation intrinsics, call2 and constant division
+  in (tvx/intr), the top skip reasons (full / disk3 / xe) are a while loop
+  (src-while) 3017 / 3371 / 3174; vcopy 197 / 202 / 202; viszero 143 /
+  144 / 147; vzero 115 / 130 / 118; x86-stack 33 / 55 / 45; veq 28 / 45 /
+  31; adc 36 / 36 / 36; the path cap 24 / 27 / 28 (before: syscall6 525,
+  arena_alloc 208, mmap 116 and src-div-const 100 on disk3). jcc mutants: 49/49 refuted (every 547th of the 27362 sites in
   validated disk3 functions, of 167568; 23 sites jump to their
-  fall-through, left out; 0 skipped; on earlier heads one or two more
-  were equivalent, no path reaching them, in m_call and lg_addr). Planted tl0c edits: 4/4 refuted (179f9a92 on pv_index_trap
+  fall-through, left out; 1 more equivalent, no path reaching it, in
+  r3_touch; 0 skipped; earlier heads had such sites in m_call and
+  lg_addr). Planted intrinsic edits: 11/11 refuted. Planted tl0c edits: 4/4 refuted (179f9a92 on pv_index_trap
   and pv_trusted_chain_trap, 00520437 on pv_trusted_spanlen_trap and
   pv_trusted_spanlen_const_trap: each "FAIL outcome x86=1 src=2 on path
-  0"). Building tvx: 2.2 s (tlc 2.9 s); the whole gate 348 s (validators 2 at a time, then 50 mutants). Run times vary by about 15% between runs on the shared Hand.
+  0"). Building tvx: 2.2 s (tlc 2.9 s); the whole gate 421 s with the intrinsic edits (validators 2 at a time, then 50 mutants, 4 tl0c edits and 11 intrinsic edits, each building tvx from an edited copy; run beside other gates). Run times vary by about 15% between runs on the shared Hand.
 - Meter (scripts/meter.d/tvx.sh, reusing the gate's kept output when the
   input's and tvx's sha256 match): tvx, the disk3 validator's functions
   validated (strict and assumed); tvx_strict, those with no fact assumed;
@@ -11021,9 +11031,9 @@ facts assumed; K skipped, F failed; P paths)`; it exits 1 when any fails.
   per statement) are each refuted on their target with a path. Cost:
   8 s for the three proofs, 177 s for the whole harness (the input made, eqx built, 18 mutants); no run-time cost.
 
-Translation validation ratchet: tvx >= 4900 functions of the disk3 validator validated (4925 to 4927 of 9647 at the first measured runs, rounded down: main's own edits move the count by a few, as when a callee starts to reach arena_alloc; it only rises)
-Translation validation strict ratchet: tvx_strict >= 2780 functions validated with no checker fact assumed (2787 to 2791 at the first measured runs, rounded down; it only rises)
-Translation validation share ratchet: tvx_share >= 500 tenths of a percent of the disk3 validator's functions (510 at the first measured runs, rounded down; it only rises)
+Translation validation ratchet: tvx >= 5600 functions of the disk3 validator validated (5610 and 5612 of 9647 with syscalls, allocation intrinsics, call2 and constant division; 4925 to 4927 before; rounded down: main's own edits move the count by a few; it only rises)
+Translation validation strict ratchet: tvx_strict >= 3240 functions validated with no checker fact assumed (3245 with the intrinsics, 2787 to 2791 before; rounded down; it only rises)
+Translation validation share ratchet: tvx_share >= 580 tenths of a percent of the disk3 validator's functions (581 with the intrinsics, 510 before; rounded down; it only rises)
 
 ## Oracle
 

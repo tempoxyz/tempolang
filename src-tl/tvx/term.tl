@@ -527,6 +527,11 @@ fn tvt_shr(a: u64, b0: u64) -> u64 {
         if s <= 63 && tvt_isk(a) {
             return tvt_k(tvt_ta(a) >> s);
         }
+        // tl0c's division by a constant (tvx/intr.tl)
+        let mg = tvi_shr_magic(a, s);
+        if mg != TVI_NOM {
+            return mg;
+        }
         if s <= 63 && tvt_kind(a) == TVK_BOOL {
             return tvt_k(0);
         }
@@ -570,6 +575,10 @@ fn tvt_urem(a: u64, b: u64) -> u64 {
     if tvt_isk(b) && db != 0 && (db & (db - 1)) == 0 {
         // a % 2^k is a & (2^k - 1)
         return tvt_and(a, tvt_k(db - 1));
+    }
+    if tvt_isk(b) && db != 0 {
+        // a % d is a - d * (a / d) (tvx/intr.tl)
+        return tvt_sub(a, tvt_scale(tvt_udiv(a, b), db));
     }
     return tvt_node(TVK_UREM, a, b, 0);
 }
@@ -765,6 +774,11 @@ fn tvt_ult(a: u64, b: u64) -> u64 {
         }
         if tvt_kind(b) == TVK_BOOL {
             return 0;
+        }
+        // tl0c's divisibility test (tvx/intr.tl)
+        let dv = tvi_divtest(b, v);
+        if dv != TVI_NOM {
+            return dv;
         }
         return tvt_notp(tvt_node(TVK_ULT, b, tvt_k(v + 1), 0));
     }

@@ -33,5 +33,6 @@ tvx/path.tl
 tvx/x86s.tl
 tvx/src.tl
 tvx/check.tl
+tvx/intr.tl
 tvx/eq.tl
 drivers/eqx.tl
