@@ -5035,30 +5035,363 @@ var v2_rd_idx: u64;
     return v2_bad;
 }
 
+// --- the shared index (TL_V2_SHX, node/state_disk3_stx.tl) ------------------------
+// A reader's advance to a new generation reloads both indexes (v2_rd_load:
+// every chunk page read, checked and copied), on disk3's validator thread
+// at a block's begin. The owner (disk3's stager) loads the same chunks at
+// its adoption (store/v2_merge.tl v2m_parse), so it publishes them:
+// v2sx_publish copies its directory and chunk buffers into a bank of
+// shared memory mapped before the fork (v2sx_map), and a reader whose view
+// moves to that generation points v2x_dir and v2x_cb at the bank
+// (v2sx_install) instead of loading, after checking each directory record
+// (both keys, page id and checksum) against the meta chain it parsed
+// itself. Three banks (V2SX_NB). A bank is written again only when its generation is
+// below every pinned reader's (v2e_min), the rule retired pages follow: a
+// reader pins the generation it moves to before it installs a bank, a
+// process forked by a reader inherits its pointers with a slot the node
+// reserved at its generation or older, pins only grow, and a bank is
+// written whole before its state word names it (x86 TSO keeps the stores'
+// order), so no process reads a bank while it is written. A reader whose
+// generation has no bank (the owner skipped it: no bank was free) loads as
+// before. The header: bank b at 64 b: state (generation + 1 once written, 0
+// while written or never), the two indexes' chunks, buffers; at 512
+// published, 520 skipped, 528 the newest generation handled + 1 (published
+// or skipped), 536 the owner's ns copying (its caller's count).
+const V2SX_HB = 4096;
+const V2SX_BB = 4395630592;      // a bank: V2X_DIRB + V2X_CBB
+var v2sx_h: u64;                 // the header (0: off)
+var v2sx_b0: u64;                // the banks (V2SX_BB each)
+var v2sx_b1: u64;
+var v2sx_b2: u64;
+const V2SX_NB = 3;
+var v2sx_pg: [u64; 3];           // the owner: each bank's generation (V2_NONE: none)
+var v2sx_pdir: u64;              // this process's own directory and buffers (v2x_init's)
+var v2sx_pcb: u64;
+var v2sx_in: u64;                // 1: v2x_dir and v2x_cb are a bank's
+var v2sx_ninst: u64;             // a reader's installs, loads without a bank, banks refused
+var v2sx_nfall: u64;
+var v2sx_nbad: u64;
+var v2sx_nsr: u64;               // a reader's ns in v2_rd_load: reset and superblock, meta chain, indexes
+var v2sx_nsm: u64;
+var v2sx_nsi: u64;
+// tests (TL_V2SX_CAN): 1 the owner publishes the slot index's last
+// directory record with its page id off by one (readers refuse the bank),
+// 2 every chunk entry's page id off by one and readers install banks
+// without the directory check (their reads meet wrong pages)
+var v2sx_canary: u64;
+
+// The header and both banks mapped (before the owner forks; v2x_init
+// done): 0, or 1 when the index is not set up.
+fn v2sx_map() -> u64 {
+    if v2sx_h != 0 {
+        return 0;
+    }
+    if v2x_dir == 0 || v2x_cb == 0 {
+        return 1;
+    }
+    v2sx_pdir = v2x_dir;
+    v2sx_pcb = v2x_cb;
+    v2sx_b0 = v2l_shm(V2SX_BB);
+    v2sx_b1 = v2l_shm(V2SX_BB);
+    v2sx_b2 = v2l_shm(V2SX_BB);
+    v2sx_pg[0] = V2_NONE;
+    v2sx_pg[1] = V2_NONE;
+    v2sx_pg[2] = V2_NONE;
+    v2sx_h = v2l_shm(V2SX_HB);
+    return 0;
+}
+
+@total fn v2sx_on() -> u64 {
+    if v2sx_h != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+fn v2sx_hr(i: u64) -> u64 {
+    if v2sx_h == 0 || i > V2SX_HB - 8 {
+        return 0;
+    }
+    return pf_r64(v2sx_h, V2SX_HB, i);
+}
+
+fn v2sx_hw(i: u64, v: u64) -> u64 {
+    if v2sx_h == 0 || i > V2SX_HB - 8 {
+        return 0;
+    }
+    return pf_w64(v2sx_h, V2SX_HB, i, v);
+}
+
+// Bank b (halts unless mapped).
+@span(return, V2SX_BB) fn v2sx_bank(b: u64) -> u64 {
+    if b == 1 {
+        if v2sx_b1 == 0 {
+            exit(V2X_HALT);
+        }
+        return mpt_sl(v2sx_b1, V2SX_BB, 0, V2SX_BB);
+    }
+    if b == 2 {
+        if v2sx_b2 == 0 {
+            exit(V2X_HALT);
+        }
+        return mpt_sl(v2sx_b2, V2SX_BB, 0, V2SX_BB);
+    }
+    if b != 0 || v2sx_b0 == 0 {
+        exit(V2X_HALT);
+    }
+    return mpt_sl(v2sx_b0, V2SX_BB, 0, V2SX_BB);
+}
+
+// Bank b's directory record ci of index x, and its buffer k.
+@span(return, V2X_DE) fn v2sx_de(b: u64, x: u64, ci: u64) -> u64 {
+    if b >= V2SX_NB || x > 1 || ci >= V2X_DCAP {
+        exit(V2X_HALT);
+    }
+    return mpt_sl(v2sx_bank(b), V2SX_BB, (x * V2X_DCAP + ci) * V2X_DE, V2X_DE);
+}
+
+@span(return, 4096) fn v2sx_buf(b: u64, k: u64) -> u64 {
+    if b >= V2SX_NB || k >= V2X_CBCAP {
+        exit(V2X_HALT);
+    }
+    return mpt_sl(v2sx_bank(b), V2SX_BB, V2X_DIRB + k * 4096, 4096);
+}
+
+// The newest generation the owner handled, + 1 (0: none).
+fn v2sx_handled() -> u64 {
+    return v2sx_hr(528);
+}
+
+// 1 when the owner may write bank i: it holds no generation, or one below
+// m (every pinned reader's).
+fn v2sx_free(i: u64, m: u64) -> u64 {
+    if i >= V2SX_NB {
+        return 0;
+    }
+    let pg = v2sx_pg[i];
+    if pg == V2_NONE || pg < m {
+        return 1;
+    }
+    return 0;
+}
+
+// The owner, after an adoption (v2_gen the adopted generation; m every
+// pinned reader's generation and v2_gen's least, store/v2_merge.tl
+// v2e_min): its index copied into a bank whose generation is below m, or
+// the generation skipped. 1 when it published.
+fn v2sx_publish(m: u64) -> u64 {
+    if v2sx_h == 0 || v2sx_hr(528) == wadd(v2_gen, 1) {
+        return 0;
+    }
+    let g = v2_gen;
+    // the oldest free bank (one never written first)
+    let b = V2SX_NB;
+    let i = 0;
+    while i < V2SX_NB fuel V2SX_NB {
+        if v2sx_free(i, m) == 1 {
+            if b >= V2SX_NB {
+                b = i;
+            } else if v2sx_pg[b] != V2_NONE && (v2sx_pg[i] == V2_NONE || v2sx_pg[i] < v2sx_pg[b]) {
+                b = i;
+            }
+        }
+        i = i + 1;
+    }
+    if b >= V2SX_NB {
+        v2sx_hw(520, wadd(v2sx_hr(520), 1));
+        v2sx_hw(528, wadd(g, 1));
+        return 0;
+    }
+    v2sx_hw(64 * b, 0);
+    v2sx_pg[b] = V2_NONE;
+    let k = 0;
+    let x = 0;
+    while x < 2 fuel 2 {
+        let nc = v2x_nchunks(x);
+        let ci = 0;
+        while ci < nc && ci < V2X_DCAP fuel V2X_DCAP {
+            let s = v2x_de(x, ci);
+            let d = v2sx_de(b, x, ci);
+            rlp_copy_from(d, V2X_DE, 0, s, V2X_DE, 0, V2X_DE);
+            rlp_copy_from(v2sx_buf(b, k), 4096, 0, v2x_buf(pf_r64(s, V2X_DE, 16)), 4096, 0, 4096);
+            pf_w64(d, V2X_DE, 16, k);
+            if v2sx_canary == 1 && x == 1 && wadd(ci, 1) == nc {
+                pf_w32(d, V2X_DE, 24, pf_r32(d, V2X_DE, 24) ^ 1);
+            }
+            if v2sx_canary == 2 {
+                v2sx_can2(v2sx_buf(b, k), pf_r32(d, V2X_DE, 32));
+            }
+            k = wadd(k, 1);
+            ci = ci + 1;
+        }
+        x = x + 1;
+    }
+    v2sx_hw(64 * b + 8, v2x_nchunks(0));
+    v2sx_hw(64 * b + 16, v2x_nchunks(1));
+    v2sx_hw(64 * b + 24, k);
+    v2sx_hw(64 * b, wadd(g, 1));
+    v2sx_pg[b] = g;
+    v2sx_hw(512, wadd(v2sx_hr(512), 1));
+    v2sx_hw(528, wadd(g, 1));
+    return 1;
+}
+
+// Canary 2: each of a bank chunk's n entries names the next page.
+@span(pg, 4096) fn v2sx_can2(pg: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n && i < V2X_ICAP fuel V2X_ICAP {
+        let e = v2x_ent(pg, i);
+        pf_w32(e, V2X_IE, 16, wadd(pf_r32(e, V2X_IE, 16), 1) & 0xFFFFFFFF);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A reader, before it loads a generation: its own directory and buffers
+// back (the meta chain's directory records go there).
+fn v2sx_own() -> u64 {
+    if v2sx_in == 1 && v2sx_pdir != 0 && v2sx_pcb != 0 {
+        v2x_dir = mpt_sl(v2sx_pdir, V2X_DIRB, 0, V2X_DIRB);
+        v2x_cb = mpt_sl(v2sx_pcb, V2X_CBB, 0, V2X_CBB);
+        v2sx_in = 0;
+    }
+    return 0;
+}
+
+// A reader that parsed generation g's meta chain (its directory records in
+// its own v2x_dir): g's bank installed. 0, or 1 when there is none or it
+// does not match (the reader loads the chunks itself).
+fn v2sx_install(g: u64) -> u64 {
+    if v2sx_h == 0 || v2sx_pdir == 0 || v2x_dir != v2sx_pdir {
+        return 1;
+    }
+    let b = V2SX_NB;
+    let i = 0;
+    while i < V2SX_NB fuel V2SX_NB {
+        if v2sx_hr(64 * i) == wadd(g, 1) {
+            b = i;
+        }
+        i = i + 1;
+    }
+    if b >= V2SX_NB {
+        v2sx_nfall = wadd(v2sx_nfall, 1);
+        return 1;
+    }
+    let nb = v2sx_hr(64 * b + 24);
+    if v2sx_hr(64 * b + 8) != v2x_nchunks(0) || v2sx_hr(64 * b + 16) != v2x_nchunks(1) || nb > V2X_CBCAP {
+        v2sx_nbad = wadd(v2sx_nbad, 1);
+        return 1;
+    }
+    let x = 0;
+    while x < 2 && v2sx_canary != 2 fuel 2 {
+        let nc = v2x_nchunks(x);
+        let ci = 0;
+        while ci < nc && ci < V2X_DCAP fuel V2X_DCAP {
+            let s = v2x_de(x, ci);
+            let d = v2sx_de(b, x, ci);
+            if pf_r64(s, V2X_DE, 0) != pf_r64(d, V2X_DE, 0) || pf_r64(s, V2X_DE, 8) != pf_r64(d, V2X_DE, 8) || pf_r64(s, V2X_DE, 24) != pf_r64(d, V2X_DE, 24) || pf_r32(d, V2X_DE, 32) == 0 {
+                v2sx_nbad = wadd(v2sx_nbad, 1);
+                return 1;
+            }
+            ci = ci + 1;
+        }
+        x = x + 1;
+    }
+    let p = v2sx_bank(b);
+    v2x_cbhw = nb;
+    v2x_nfree = 0;
+    v2x_dir = mpt_sl(p, V2SX_BB, 0, V2X_DIRB);
+    v2x_cb = mpt_sl(p, V2SX_BB, V2X_DIRB, V2X_CBB);
+    v2sx_in = 1;
+    v2sx_ninst = wadd(v2sx_ninst, 1);
+    return 0;
+}
+
+// 1 when a reader may move its view to the newest published one now: the
+// shared index off, or the owner handled the view's generation (its bank
+// published or skipped).
+fn v2sx_view_ready() -> u64 {
+    if v2sx_h == 0 {
+        return 1;
+    }
+    let s = v2l_view_seq();
+    let g = v2l_view_word(1);
+    if (s & 1) == 1 || v2l_view_seq() != s {
+        return 0;
+    }
+    if v2sx_hr(528) >= wadd(g, 1) {
+        return 1;
+    }
+    return 0;
+}
+
+// Counters: 0 installs, 1 loads without a bank, 2 banks refused (this
+// process); 4 published, 5 skipped, 6 the owner's us copying (shared); 7,
+// 8, 9 this reader's us in v2_rd_load's reset and superblock, meta chain
+// and indexes.
+fn v2sx_stat(i: u64) -> u64 {
+    if i == 0 {
+        return v2sx_ninst;
+    }
+    if i == 1 {
+        return v2sx_nfall;
+    }
+    if i == 2 {
+        return v2sx_nbad;
+    }
+    if i == 4 {
+        return v2sx_hr(512);
+    }
+    if i == 7 {
+        return v2sx_nsr / 1000;
+    }
+    if i == 8 {
+        return v2sx_nsm / 1000;
+    }
+    if i == 9 {
+        return v2sx_nsi / 1000;
+    }
+    if i == 5 {
+        return v2sx_hr(520);
+    }
+    return v2sx_hr(536) / 1000;
+}
+
 // The view moved to superblock generation g (the one the node adopted:
 // store/v2_merge.tl v2e_advance): its index, meta chain, codes and tries,
 // every layer and the page cache dropped. Corruption is soft while it
 // loads (a page the node freed since). 0, or 4 when the superblock slot
 // holds another generation by now or a page read back wrong.
 fn v2_rd_load(g: u64) -> u64 {
+    let t0 = v2r_ns();
     let sb = v2_pgb(5);
     if v2d_read((g % 2) * 4096, sb, 4096) != 0 || v2_sb_ok(sb) == 0 || pf_r64(sb, 4096, 16) != g {
         return 4;
     }
     let ss = v2_soft;
     let wid = v2_wal_id;
+    v2sx_own();
     v2_reset();
     v2_soft = 1;
     v2_wal_id = wid;
     v2_gen = g;
     v2_blk = pf_r64(sb, 4096, 24);
     rlp_copy_from(bufaddr(v2_root_c), 32, 0, sb, 4096, 32, 32);
+    let t1 = v2r_ns();
     let rc = v2_load(sb);
+    let t2 = v2r_ns();
     if rc == 0 && v2_rd_idx == 1 {
-        rc = v2_load_index();
+        // the owner's published index when it has this generation's
+        if v2sx_install(g) != 0 {
+            rc = v2_load_index();
+        }
     } else if rc == 0 {
         rc = v2_load_pages();
     }
+    let t3 = v2r_ns();
+    v2sx_nsr = wadd(v2sx_nsr, wsub(t1, t0));
+    v2sx_nsm = wadd(v2sx_nsm, wsub(t2, t1));
+    v2sx_nsi = wadd(v2sx_nsi, wsub(t3, t2));
     let bad = v2_bad;
     v2_bad = 0;
     v2_soft = ss;
