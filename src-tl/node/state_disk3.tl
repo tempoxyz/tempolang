@@ -162,6 +162,7 @@ var d3_ppk: [u8; 16] = "TL_V3_RT_POP=";
 var d3_shk: [u8; 16] = "TL_D3_SHINT=";
 var d3_sdk: [u8; 16] = "TL_V3_RT_SEED=";
 var d3_fdk: [u8; 16] = "TL_D3H_FEED=";
+var d3_cfk: [u8; 16] = "TL_D3_CFUSE=";
 var d3_dwk: [u8; 16] = "TL_D3H_WAIT=";
 var d3_rslot: u64;                 // the v2 reader slot reserved for the split mempool process (v2e_reserve's id + 1, 0 none)
 var d3_envb: [u8; 131072];
@@ -2288,6 +2289,10 @@ fn sb_store_load(path: u64) -> u64 {
     d3h_hkcan = d3_env_num(bufaddr(d3_hkk), 13, 0, 0);   // the hint canary (d3h_hk_chk)
     // the nonce feeder (node/state_disk3_hot.tl d3hf_*; TL_D3H_FEED=0: off)
     d3hf_on = d3_env_num(bufaddr(d3_fdk), 12, 1, 0);
+    v3t_cnofuse = 0;
+    if d3_env_num(bufaddr(d3_cfk), 12, 1, 0) == 0 {
+        v3t_cnofuse = 1;
+    }
     // a fresh WAL pre-written (store/v2_wal.tl v2w_prewrite; the front sets
     // TL_V2_PREWRITE=1 for v2 bundles)
     v2w_prewrite = d3_env_num(bufaddr(d3_pwk), 15, 0, 0);
