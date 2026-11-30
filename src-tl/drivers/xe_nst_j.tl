@@ -219,19 +219,19 @@ fn xnj_ops(step: u64) -> u64 {
             if xnj_eq32(v0, v) == 1 {
                 chg = 0;
             }
-            if state_sstore(a, k, v) == IfRes.Ok && chg == 1 {
+            @ignore("a failed write is not noted in the journal model") if state_sstore(a, k, v) == IfRes.Ok && chg == 1 {
                 xnj_note(2, a, k);
             }
         } else if r < 13 {
             hd_copy(a, xnj_ap(xnj_below(XNJ_NA)), 20);
             xnj_val(v);
-            if state_set_account(a, xnj_below(9), v, bufaddr(xnj_kempty)) == IfRes.Ok {
+            @ignore("a failed write is not noted in the journal model") if state_set_account(a, xnj_below(9), v, bufaddr(xnj_kempty)) == IfRes.Ok {
                 xnj_note(1, a, k);
             }
         } else if r == 13 {
             hd_copy(a, xnj_ap(wadd(xnj_below(wsub(XNJ_NA, 8)), 8)), 20);
             // (a destroy of a missing account writes nothing)
-            if state_exists(a) != 0 && state_destroy(a) == IfRes.Ok {
+            @ignore("a failed destroy is not noted in the journal model") if state_exists(a) != 0 && state_destroy(a) == IfRes.Ok {
                 xnj_note(3, a, k);
             }
         } else if r < 16 {

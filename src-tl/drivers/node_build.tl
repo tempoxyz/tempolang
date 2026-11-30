@@ -1415,7 +1415,7 @@ fn nbk_fill(k: u64) -> u64 {
 }
 
 // The sealer process: never returns.
-fn nbk_sealer(bms: u64, ts0: u64) -> u64 {
+@grant(build) fn nbk_sealer(bms: u64, ts0: u64) -> u64 {
     imp_pdeath(nbk_ppid);               // PR_SET_PDEATHSIG, SIGKILL
     let h = nbs_m();
     imp_b_defer = 0;
@@ -1462,7 +1462,7 @@ fn nbk_sealer(bms: u64, ts0: u64) -> u64 {
         if pr_at_parent(par, ts) == 0 {
             nbk_fill(k);
             let wl = load64(res + 16);
-            if wl <= NBP_WS && vpl_state_begin_block(num, 0) == IfRes.Ok && ovl_load(mem_sl(res, NBP_RES, 64 + PR_MAXTX, wl), wl) == IfRes.Ok {
+            @ignore("any failed step leaves ok 0") if wl <= NBP_WS && vpl_state_begin_block(num, 0) == IfRes.Ok && ovl_load(mem_sl(res, NBP_RES, 64 + PR_MAXTX, wl), wl) == IfRes.Ok {
                 ok = 1;
             }
         }

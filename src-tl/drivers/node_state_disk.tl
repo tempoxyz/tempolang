@@ -669,7 +669,7 @@ fn d_block(step: u64) -> u64 {
             d_fold(w + 64, 64);
             store64(w + 64, if_nonce);
             d_fold(w + 64, 8);
-            if state_code(w + 96) == IfRes.Ok {
+            @ignore("code it cannot read adds nothing to the fold") if state_code(w + 96) == IfRes.Ok {
                 let cl = if_code_len;
                 if cl <= 33554432 {
                     d_fold(d_code(cl), cl);

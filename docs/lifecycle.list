@@ -60,6 +60,11 @@ src-tl/node/state_api.tl state_commit block
 src-tl/node/state_api.tl state_abort block
 src-tl/exec/node_adapter.tl exec_block_begin block
 src-tl/exec/node_adapter.tl exec_block_end block
+# header: the header checks (timestamp, gas limits, base fee)
+src-tl/node/import.tl imp_header_alone header
+src-tl/node/import.tl imp_header_parent header
+src-tl/node/import.tl imp_ts_ok header
+src-tl/node/import.tl imp_header_limits header
 # root: compute, attach, compare (verify), deferred roots, the drivers' all ok count
 src-tl/node/import.tl imp_execute root
 src-tl/node/import.tl imp_body root
@@ -80,6 +85,8 @@ src-tl/store/r3.tl r3_close_p2 root
 src-tl/store/r3.tl r3_close_end root
 src-tl/drivers/node_follow.tl fol_root_ok root
 src-tl/drivers/node_follow.tl fol_all_ok root
+src-tl/drivers/node_follow.tl fol_root_bad root
+src-tl/drivers/node_follow.tl fol_all_off root
 src-tl/drivers/rpc_call_check.tl fol_root_ok root
 src-tl/drivers/rpc_call_check.tl fol_all_ok root
 # store: the datadir v2 block log

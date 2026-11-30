@@ -463,7 +463,7 @@ var gd_mode: u64;
 // from the guard: the escrow's move to zero, the supply's fall and
 // BurnBlocked(owner, amount); the amount stays at gd_bw(3) for the log.
 @total @span(v, 32) fn gd_burn_hook(v: u64) -> PcStatus {
-    gd_claim_amt(v);
+    @ignore("only its side effect: the amount at gd_bw(3) for the log") gd_claim_amt(v);
     let tok = bufaddr(gd_rcb) + 44;
     if np_is_tip20(tok) == 0 {
         return np_uns(152);             // unreachable: as in gd_paused_in

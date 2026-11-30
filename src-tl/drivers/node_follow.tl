@@ -216,6 +216,30 @@ fn fol_all_ok(r: RootOk) -> u64 {
     return 0;
 }
 
+// A deferred state root (Q's root every) that settled bad, as a linear
+// token: fol_root_bad prints "deferred_root <num> bad" and stops
+// snapshots, and its DefBad ends only in fol_all_off, which takes the block
+// out of all_ok, so a bad verdict that leaves the block counted all ok is a
+// dropped token (124, bugrev/allok_deferred_root). The block was counted
+// when it ran (its root deferred, not refuted); it is the one the root
+// stood for, the last block of its chunk.
+session DefRoot {
+    -> DefBad by fol_root_bad;
+    DefBad -> by fol_all_off;
+}
+var def_bad: u64;                  // a deferred root settled bad here (exit 44 at EOF)
+
+fn fol_root_bad(num: u64) -> DefBad {
+    root_say(num, 0);
+    return 1;
+}
+
+// The block a DefBad stands for leaves all_ok.
+fn fol_all_off(b: DefBad) -> u64 {
+    n_all_ok_off = wadd(n_all_ok_off, 1);
+    return 0;
+}
+
 // The summary's all_ok: blocks counted, less those taken back.
 fn all_ok_n() -> u64 {
     return wsub(n_all_ok, n_all_ok_off);
@@ -689,8 +713,10 @@ fn line_head(num: u64) -> u64 {
 
 // After a deferred state root (Q's root every), the root of the state now
 // (block num's) against block num's header, before a snapshot and at EOF:
-// prints "deferred_root <num> ok|bad"; a bad one stops snapshots. Returns 1
-// when the state's root is checked (also when nothing was deferred).
+// prints "deferred_root <num> ok|bad"; a bad one stops snapshots, takes
+// block num out of all_ok (fol_all_off) and fails the run at EOF (exit
+// 44). Returns 1 when the state's root is checked and matched (also when
+// nothing was deferred).
 fn root_settle(num: u64) -> u64 {
     if ta_on == 1 || ta_stale == 1 {
         // the executor's tries are stale once a block shipped (D line), also
@@ -701,12 +727,18 @@ fn root_settle(num: u64) -> u64 {
         return 1;
     }
     let ok = 0;
-    if state_root(bufaddr(fl_tmp)) == IfRes.Ok && mem_eq(bufaddr(fl_tmp), imp_p_sroot_m(), 32) == 1 {
+    @ignore("a root that cannot be computed reports not ok: ok stays 0") if state_root(bufaddr(fl_tmp)) == IfRes.Ok && mem_eq(bufaddr(fl_tmp), imp_p_sroot_m(), 32) == 1 {
         ok = 1;
     }
     imp_root_deferred = 0;
-    root_say(num, ok);
-    return ok;
+    if ok == 1 {
+        root_say(num, 1);
+        return 1;
+    }
+    let b = fol_root_bad(num);
+    fol_all_off(b);
+    def_bad = 1;
+    return 0;
 }
 
 // "deferred_root <num> ok|bad"; a bad one stops snapshots.
@@ -731,8 +763,10 @@ fn root_say(num: u64, ok: u64) -> u64 {
 // of the state now is not the state's: the verifier's verdict on the last
 // block stands for it, and "deferred_root <num> bad" is printed only when
 // that block's state root was the verifier's bad one. root_settle then
-// refuses the stale tries itself (ta_stale), with no flag to clear here. Returns 1 when the
-// verifier found any bad block (exit 44).
+// refuses the stale tries itself (ta_stale), with no flag to clear here.
+// A deferred root that settled bad (here or before a snapshot) takes its
+// block out of all_ok. Returns 1 when the verifier found any bad block or
+// a deferred root settled bad (exit 44).
 fn root_eof() -> u64 {
     let ta_was = ta_on;
     let rq_was = imp_rq;
@@ -765,16 +799,26 @@ fn root_eof() -> u64 {
             n_rcpt_ok = wadd(n_rcpt_ok, ta_checked);
             n_bloom_ok = wadd(n_bloom_ok, ta_checked);
         }
-        // a block whose root was not checked is not all ok
-        n_all_ok_off = wadd(n_all_ok_off, wsub(ta_shipped, ta_checked));
+        // a block whose root was not checked is not all ok; the last
+        // block, when its root was the verifier's bad one, leaves through
+        // its DefBad, the rest by count
+        let off = wsub(ta_shipped, ta_checked);
         if imp_have_parent == 1 && imp_root_deferred == 1 && ta_bad == 1 && ta_first_bad == imp_p_number {
-            root_say(imp_p_number, 0);
+            if off != 0 {
+                off = wsub(off, 1);
+            }
+            let b = fol_root_bad(imp_p_number);
+            fol_all_off(b);
         }
+        n_all_ok_off = wadd(n_all_ok_off, off);
     }
     if imp_have_parent == 1 {
         root_settle(imp_p_number);
     }
     if ta_was == 1 && ta_bad != 0 {
+        return 1;
+    }
+    if def_bad == 1 {
         return 1;
     }
     return 0;

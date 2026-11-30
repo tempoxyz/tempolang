@@ -260,7 +260,7 @@ fn na_eip2935(env: u64) -> u64 {
     if na_full_state == 1 {
         let bal = na_tw(3);
         let ch = na_tw(4);
-        if fk_if_account(a, bal, ch) == IfRes.Ok {
+        @ignore("an unreadable account is not known empty: the general path below runs") if fk_if_account(a, bal, ch) == IfRes.Ok {
             if tp_empty_hash_at(ch) == 1 {
                 return 0;
             }

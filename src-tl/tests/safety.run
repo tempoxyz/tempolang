@@ -662,6 +662,19 @@ check0 < tests/safety/ok_wrap_cap.tl => tests/safety/ok_wrap_cap.report
 !1 check0 < tests/safety/reject_wrap_cap_mod.tl => tests/safety/reject_wrap_cap_mod.report
 !1 build0 < tests/safety/reject_wrap_cap_else.tl => tests/safety/reject_wrap_cap_else.out
 !1 check0 < tests/safety/reject_wrap_cap_else.tl => tests/safety/reject_wrap_cap_else.report
+# ok_fuel_gain.tl: a sum of steps that may not run caps a local (sf_gain_ok); loop fuel and == / != constants as widening thresholds.
+build0 < tests/safety/ok_fuel_gain.tl
+check0 < tests/safety/ok_fuel_gain.tl => tests/safety/ok_fuel_gain.report
+!1 build0 < tests/safety/reject_fuel_gain_nested.tl => tests/safety/reject_fuel_gain_nested.out
+!1 check0 < tests/safety/reject_fuel_gain_nested.tl => tests/safety/reject_fuel_gain_nested.report
+!1 build0 < tests/safety/reject_fuel_gain_exact.tl => tests/safety/reject_fuel_gain_exact.out
+!1 check0 < tests/safety/reject_fuel_gain_exact.tl => tests/safety/reject_fuel_gain_exact.report
+!1 build0 < tests/safety/reject_fuel_gain_wrap.tl => tests/safety/reject_fuel_gain_wrap.out
+!1 check0 < tests/safety/reject_fuel_gain_wrap.tl => tests/safety/reject_fuel_gain_wrap.report
+!1 build0 < tests/safety/reject_fuel_gain_reset.tl => tests/safety/reject_fuel_gain_reset.out
+!1 check0 < tests/safety/reject_fuel_gain_reset.tl => tests/safety/reject_fuel_gain_reset.report
+!1 build0 < tests/safety/reject_fuel_gain_alias.tl => tests/safety/reject_fuel_gain_alias.out
+!1 check0 < tests/safety/reject_fuel_gain_alias.tl => tests/safety/reject_fuel_gain_alias.report
 # global_mods.tl: a call havocs only the globals its callee may store (sf_mods).
 !1 check0 < tests/safety/global_mods.tl => tests/safety/global_mods.report
 # global_mods_span.tl: a call in an && / || right operand or an if havocs only its callee's globals.

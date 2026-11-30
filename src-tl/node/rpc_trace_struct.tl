@@ -386,7 +386,7 @@ fn trf_struct() -> u64 {
     rj_obj();
     rj_key(rk_failed);
     let failed = 1;
-    if tr_batch == 0 && tr_nf > 0 && tr_fw(0, TRF_ST / 8) == EvStatus.Ok {
+    @ignore("a failed frame leaves failed 1") if tr_batch == 0 && tr_nf > 0 && tr_fw(0, TRF_ST / 8) == EvStatus.Ok {
         failed = 0;
     }
     if tr_nf == 0 && if_success == 1 {

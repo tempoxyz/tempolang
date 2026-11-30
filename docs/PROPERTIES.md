@@ -189,9 +189,11 @@ tempoxyz/tempo) does: the cells it writes and the values it leaves
 (`ensures`), the cells it must not touch (`modifies`), and the program's
 bounds, conservation, monotone counters and one-way flags. The measure is
 the oracle's planted bugs: `sh tests/oracle/static.sh` applies each source
-mutant of tests/oracle/mutants.txt and runs `tlc check`; 115 of 128 are
-now rejected at compile time (3 before properties, 96 before `completes`
-and `reverts`), and tests/oracle/static.txt
+mutant of tests/oracle/mutants.txt and runs `tlc check`; 130 of 143 are
+now rejected at compile time: 115 of the 128 against the model specs (3
+before properties, 96 before `completes` and `reverts`) and all 15 against
+the node-linked `*_node.tl` specs, which compiled before those stated
+their conservation and per-op effects; tests/oracle/static.txt
 lists them as a ratchet (scripts/test.sh's oracle/static fails when one
 compiles again; the oracle reports them as SKIP, the front end rejects).
 Of the 13 still caught only at run time, 6 change only a revert reason,
@@ -512,6 +514,26 @@ charged accessor that reads before its charge is 132
 (bugrev/sload_uncharged, bugrev/tload_charge_late), and one that reads
 around the wrappers is 90. np_sstore reads first and prices the write from
 the slot, so it keeps the grant.
+
+### State-transition properties on the node path
+
+What is proven of the node's state transitions, by property, as of the
+specs lane's PRs (#845, #855, #856, #874, #875). "Unbounded" means inductive per
+op or modular per function over every input; "bounded" a checker that
+enumerates within a stated bound; "tested" run-time checks and tests only.
+
+| property | statement | prover, fragment | scope | caveats | rejects |
+|---|---|---|---|---|---|
+| TIP-20 supply | `sum(balances) == total_supply && total_supply <= supply_cap` (examples/tip20_core.tl, examples/precompiles/tip20_node.tl), per-op ensures/modifies | check.tl per op, alias case and path; prover.tl FM over the integers; gen0 + tv0 carry it to node/pc_lg_tip20_* | unbounded (spec); tv0 exhaustive per op within its path budget | tip20_node's ops move nothing themselves, tip20_core's module does; the glue in node/pc_tip20.tl that wires them is outside the proof (its 4 tl0 clauses only clear glue flags); tv0 checks cells and outcome, not reads or gas | t20-node-* mutants, bugrev/tip20_credit_from |
+| fee collection and refunds | fee_manager_node.tl: `sum(liquidity_balances) <= sum(total_supply)`; mint, burn, rebalance_swap and distribute_fees state their exact cell changes | same | unbounded (spec) | fees.tl's `moves` and `solvent` sums are model-only: the node spec has no TIP-20 balance cells, token moves are host steps, and collected_fees is credited in hand-written node/pc_fee.tl: tested only | fm-node-* mutants |
+| DEX credits | stablecoin_dex_node.tl: `old(balances[u][t]) >= balances[u][t]` across ops it owns, withdraw debits exactly amount | same | unbounded (spec) | place, cancel, swap and deposits are hand-written (np_dex_rest): tested only | dex-node-* mutants |
+| 2D and expiring nonces | nonce.tl `nonce_mono[a][k]: old(nonces[a][k]) <= nonces[a][k]`, increment_nonce `+ 1`, expiring window guard and ring bound | check.tl step invariants | unbounded (spec), tv0 to the node | none beyond tv0's | n-* mutants |
+| protocol nonce | setters: `sx_nonce[i] == n` (acct_set_nonce, sx_set_nonce), `result == sx_nonce[i]` (acct_nonce) | ensures.tl cell facts over the safety.tl walk | unbounded per function | the +1 per included tx (hd_aa, tz_apply, ev_create) is escaped (139's @unspecced): tested only | bugrev/sx_set_nonce_plus1, acct_set_nonce_index (130) |
+| no balance goes negative | ledger: every subtraction proven not to underflow and every cell within its width, on every path (diag underflow, overflow) | check.tl | unbounded (spec) | the exec state's 256-bit balance words (sx_bal via w_sub, heap words) have no clause: tested only | - |
+| failed tx reverts atomically | ledger: require-before-write (DK_RAE) unless `rollback`; exec journal: jr_revert writes only its frame (`@modifies` of 13 globals), jr_push leaves `jr_n >= 1`, sx_tx_end leaves `jr_n == 0` | check.tl; ensures.tl frames and scalar globals | unbounded (spec, per function) | that jr_revert writes each entry's old value back, and its counter equalities (`jr_n == snap`), are unproven: tested only; frames cover globals, not the arena words balances and storage live in | bugrev/jr_push_no_bump, tx_end_journal_kept (130), jr_revert_gone_store (131) |
+| gas | imp_tx_gas_fits: `used <= gl when result != 0`; ev_use: `cf_gas <= old(cf_gas)`, unchanged when refused; imp_exec_system_tx: `if_gas_used == 0` on success; imp_lanes_begin resets the block's lane state | ensures.tl, scalar globals | unbounded per function | block gas_used == sum of the txs' is the run-time ImpErr.GasSum at import (none in build mode): tested only; the exact charge (cf_gas == old(cf_gas) - g) needs old(x) minus a parameter | bugrev/gas_fits_over, ev_use_wrap, sysgas_used_kept, lanes_incentive_kept, lanes_section_back (130) |
+| receipts and roots | none static | - | tested: root equality at import, replay in Rust tempo, bounded refck_* refinements | nothing states that receipts commit to exactly the executed txs | - |
+| fork-gate monotonicity | imp_hf_at writes only its one-entry cache (`@modifies`); Fork and Hardfork compare only through exec/gas.tl's gates (161) and reach imp_init only as a SchedChain (163) | ensures.tl frames; tl0c enums | unbounded per function | monotonicity across blocks compares two calls, which a single-call clause cannot state: tested (tests/node/fork_schedule) | bugrev/hf_at_schedule_write (131) |
 
 ## Errors
 

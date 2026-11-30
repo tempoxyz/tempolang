@@ -434,37 +434,301 @@ fn ct_sk_sub(d: u64, a: u64, b: u64, m: u64) -> u64 {
     return 0;
 }
 
-// sk_t[0..17] = a * b as normalized 32-bit limbs.
+// sk_t[0..17] = a * b as normalized 32-bit limbs: straight-line column
+// sums in locals (lk takes the low halves of column k, hk the high halves
+// of column k - 1, each at most 8 terms below 2^32).
 // ct-public: a b
 @slots(skf, a, b)
 @pre(a < SK_NSLOT && b < SK_NSLOT)
-@trusted("sk_u column accumulators below 2^40 across the product loops, a bound the interval prover does not keep")
 fn ct_sk_mulraw(a: u64, b: u64) -> u64 {
-    let i = 0;
-    while i < 18 fuel 18 {
-        sk_u[i] = 0;
-        i = i + 1;
-    }
-    i = 0;
-    while i < 8 fuel 8 {
-        let x = skf[a * 8 + i];
-        let j = 0;
-        while j < 8 fuel 8 {
-            let p = x * skf[b * 8 + j];
-            sk_u[i + j] = sk_u[i + j] + (p & SK_M32);
-            sk_u[i + j + 1] = sk_u[i + j + 1] + (p >> 32);
-            j = j + 1;
-        }
-        i = i + 1;
-    }
-    let c = 0;
-    i = 0;
-    while i < 17 fuel 17 {
-        let v = sk_u[i] + c;
-        sk_t[i] = v & SK_M32;
-        c = v >> 32;
-        i = i + 1;
-    }
+    let a0 = skf[a * 8 + 0];
+    let a1 = skf[a * 8 + 1];
+    let a2 = skf[a * 8 + 2];
+    let a3 = skf[a * 8 + 3];
+    let a4 = skf[a * 8 + 4];
+    let a5 = skf[a * 8 + 5];
+    let a6 = skf[a * 8 + 6];
+    let a7 = skf[a * 8 + 7];
+    let b0 = skf[b * 8 + 0];
+    let b1 = skf[b * 8 + 1];
+    let b2 = skf[b * 8 + 2];
+    let b3 = skf[b * 8 + 3];
+    let b4 = skf[b * 8 + 4];
+    let b5 = skf[b * 8 + 5];
+    let b6 = skf[b * 8 + 6];
+    let b7 = skf[b * 8 + 7];
+    let l0 = 0;
+    let l1 = 0;
+    let l2 = 0;
+    let l3 = 0;
+    let l4 = 0;
+    let l5 = 0;
+    let l6 = 0;
+    let l7 = 0;
+    let l8 = 0;
+    let l9 = 0;
+    let l10 = 0;
+    let l11 = 0;
+    let l12 = 0;
+    let l13 = 0;
+    let l14 = 0;
+    let h1 = 0;
+    let h2 = 0;
+    let h3 = 0;
+    let h4 = 0;
+    let h5 = 0;
+    let h6 = 0;
+    let h7 = 0;
+    let h8 = 0;
+    let h9 = 0;
+    let h10 = 0;
+    let h11 = 0;
+    let h12 = 0;
+    let h13 = 0;
+    let h14 = 0;
+    let h15 = 0;
+    let p = 0;
+    p = a0 * b0;
+    l0 = l0 + (p & SK_M32);
+    h1 = h1 + (p >> 32);
+    p = a0 * b1;
+    l1 = l1 + (p & SK_M32);
+    h2 = h2 + (p >> 32);
+    p = a0 * b2;
+    l2 = l2 + (p & SK_M32);
+    h3 = h3 + (p >> 32);
+    p = a0 * b3;
+    l3 = l3 + (p & SK_M32);
+    h4 = h4 + (p >> 32);
+    p = a0 * b4;
+    l4 = l4 + (p & SK_M32);
+    h5 = h5 + (p >> 32);
+    p = a0 * b5;
+    l5 = l5 + (p & SK_M32);
+    h6 = h6 + (p >> 32);
+    p = a0 * b6;
+    l6 = l6 + (p & SK_M32);
+    h7 = h7 + (p >> 32);
+    p = a0 * b7;
+    l7 = l7 + (p & SK_M32);
+    h8 = h8 + (p >> 32);
+    p = a1 * b0;
+    l1 = l1 + (p & SK_M32);
+    h2 = h2 + (p >> 32);
+    p = a1 * b1;
+    l2 = l2 + (p & SK_M32);
+    h3 = h3 + (p >> 32);
+    p = a1 * b2;
+    l3 = l3 + (p & SK_M32);
+    h4 = h4 + (p >> 32);
+    p = a1 * b3;
+    l4 = l4 + (p & SK_M32);
+    h5 = h5 + (p >> 32);
+    p = a1 * b4;
+    l5 = l5 + (p & SK_M32);
+    h6 = h6 + (p >> 32);
+    p = a1 * b5;
+    l6 = l6 + (p & SK_M32);
+    h7 = h7 + (p >> 32);
+    p = a1 * b6;
+    l7 = l7 + (p & SK_M32);
+    h8 = h8 + (p >> 32);
+    p = a1 * b7;
+    l8 = l8 + (p & SK_M32);
+    h9 = h9 + (p >> 32);
+    p = a2 * b0;
+    l2 = l2 + (p & SK_M32);
+    h3 = h3 + (p >> 32);
+    p = a2 * b1;
+    l3 = l3 + (p & SK_M32);
+    h4 = h4 + (p >> 32);
+    p = a2 * b2;
+    l4 = l4 + (p & SK_M32);
+    h5 = h5 + (p >> 32);
+    p = a2 * b3;
+    l5 = l5 + (p & SK_M32);
+    h6 = h6 + (p >> 32);
+    p = a2 * b4;
+    l6 = l6 + (p & SK_M32);
+    h7 = h7 + (p >> 32);
+    p = a2 * b5;
+    l7 = l7 + (p & SK_M32);
+    h8 = h8 + (p >> 32);
+    p = a2 * b6;
+    l8 = l8 + (p & SK_M32);
+    h9 = h9 + (p >> 32);
+    p = a2 * b7;
+    l9 = l9 + (p & SK_M32);
+    h10 = h10 + (p >> 32);
+    p = a3 * b0;
+    l3 = l3 + (p & SK_M32);
+    h4 = h4 + (p >> 32);
+    p = a3 * b1;
+    l4 = l4 + (p & SK_M32);
+    h5 = h5 + (p >> 32);
+    p = a3 * b2;
+    l5 = l5 + (p & SK_M32);
+    h6 = h6 + (p >> 32);
+    p = a3 * b3;
+    l6 = l6 + (p & SK_M32);
+    h7 = h7 + (p >> 32);
+    p = a3 * b4;
+    l7 = l7 + (p & SK_M32);
+    h8 = h8 + (p >> 32);
+    p = a3 * b5;
+    l8 = l8 + (p & SK_M32);
+    h9 = h9 + (p >> 32);
+    p = a3 * b6;
+    l9 = l9 + (p & SK_M32);
+    h10 = h10 + (p >> 32);
+    p = a3 * b7;
+    l10 = l10 + (p & SK_M32);
+    h11 = h11 + (p >> 32);
+    p = a4 * b0;
+    l4 = l4 + (p & SK_M32);
+    h5 = h5 + (p >> 32);
+    p = a4 * b1;
+    l5 = l5 + (p & SK_M32);
+    h6 = h6 + (p >> 32);
+    p = a4 * b2;
+    l6 = l6 + (p & SK_M32);
+    h7 = h7 + (p >> 32);
+    p = a4 * b3;
+    l7 = l7 + (p & SK_M32);
+    h8 = h8 + (p >> 32);
+    p = a4 * b4;
+    l8 = l8 + (p & SK_M32);
+    h9 = h9 + (p >> 32);
+    p = a4 * b5;
+    l9 = l9 + (p & SK_M32);
+    h10 = h10 + (p >> 32);
+    p = a4 * b6;
+    l10 = l10 + (p & SK_M32);
+    h11 = h11 + (p >> 32);
+    p = a4 * b7;
+    l11 = l11 + (p & SK_M32);
+    h12 = h12 + (p >> 32);
+    p = a5 * b0;
+    l5 = l5 + (p & SK_M32);
+    h6 = h6 + (p >> 32);
+    p = a5 * b1;
+    l6 = l6 + (p & SK_M32);
+    h7 = h7 + (p >> 32);
+    p = a5 * b2;
+    l7 = l7 + (p & SK_M32);
+    h8 = h8 + (p >> 32);
+    p = a5 * b3;
+    l8 = l8 + (p & SK_M32);
+    h9 = h9 + (p >> 32);
+    p = a5 * b4;
+    l9 = l9 + (p & SK_M32);
+    h10 = h10 + (p >> 32);
+    p = a5 * b5;
+    l10 = l10 + (p & SK_M32);
+    h11 = h11 + (p >> 32);
+    p = a5 * b6;
+    l11 = l11 + (p & SK_M32);
+    h12 = h12 + (p >> 32);
+    p = a5 * b7;
+    l12 = l12 + (p & SK_M32);
+    h13 = h13 + (p >> 32);
+    p = a6 * b0;
+    l6 = l6 + (p & SK_M32);
+    h7 = h7 + (p >> 32);
+    p = a6 * b1;
+    l7 = l7 + (p & SK_M32);
+    h8 = h8 + (p >> 32);
+    p = a6 * b2;
+    l8 = l8 + (p & SK_M32);
+    h9 = h9 + (p >> 32);
+    p = a6 * b3;
+    l9 = l9 + (p & SK_M32);
+    h10 = h10 + (p >> 32);
+    p = a6 * b4;
+    l10 = l10 + (p & SK_M32);
+    h11 = h11 + (p >> 32);
+    p = a6 * b5;
+    l11 = l11 + (p & SK_M32);
+    h12 = h12 + (p >> 32);
+    p = a6 * b6;
+    l12 = l12 + (p & SK_M32);
+    h13 = h13 + (p >> 32);
+    p = a6 * b7;
+    l13 = l13 + (p & SK_M32);
+    h14 = h14 + (p >> 32);
+    p = a7 * b0;
+    l7 = l7 + (p & SK_M32);
+    h8 = h8 + (p >> 32);
+    p = a7 * b1;
+    l8 = l8 + (p & SK_M32);
+    h9 = h9 + (p >> 32);
+    p = a7 * b2;
+    l9 = l9 + (p & SK_M32);
+    h10 = h10 + (p >> 32);
+    p = a7 * b3;
+    l10 = l10 + (p & SK_M32);
+    h11 = h11 + (p >> 32);
+    p = a7 * b4;
+    l11 = l11 + (p & SK_M32);
+    h12 = h12 + (p >> 32);
+    p = a7 * b5;
+    l12 = l12 + (p & SK_M32);
+    h13 = h13 + (p >> 32);
+    p = a7 * b6;
+    l13 = l13 + (p & SK_M32);
+    h14 = h14 + (p >> 32);
+    p = a7 * b7;
+    l14 = l14 + (p & SK_M32);
+    h15 = h15 + (p >> 32);
+    let v = l0;
+    sk_t[0] = v & SK_M32;
+    let c = v >> 32;
+    v = l1 + h1 + c;
+    sk_t[1] = v & SK_M32;
+    c = v >> 32;
+    v = l2 + h2 + c;
+    sk_t[2] = v & SK_M32;
+    c = v >> 32;
+    v = l3 + h3 + c;
+    sk_t[3] = v & SK_M32;
+    c = v >> 32;
+    v = l4 + h4 + c;
+    sk_t[4] = v & SK_M32;
+    c = v >> 32;
+    v = l5 + h5 + c;
+    sk_t[5] = v & SK_M32;
+    c = v >> 32;
+    v = l6 + h6 + c;
+    sk_t[6] = v & SK_M32;
+    c = v >> 32;
+    v = l7 + h7 + c;
+    sk_t[7] = v & SK_M32;
+    c = v >> 32;
+    v = l8 + h8 + c;
+    sk_t[8] = v & SK_M32;
+    c = v >> 32;
+    v = l9 + h9 + c;
+    sk_t[9] = v & SK_M32;
+    c = v >> 32;
+    v = l10 + h10 + c;
+    sk_t[10] = v & SK_M32;
+    c = v >> 32;
+    v = l11 + h11 + c;
+    sk_t[11] = v & SK_M32;
+    c = v >> 32;
+    v = l12 + h12 + c;
+    sk_t[12] = v & SK_M32;
+    c = v >> 32;
+    v = l13 + h13 + c;
+    sk_t[13] = v & SK_M32;
+    c = v >> 32;
+    v = l14 + h14 + c;
+    sk_t[14] = v & SK_M32;
+    c = v >> 32;
+    v = h15 + c;
+    sk_t[15] = v & SK_M32;
+    c = v >> 32;
+    sk_t[16] = c;
     sk_t[17] = 0;
     return 0;
 }
@@ -2698,65 +2962,6 @@ fn ct_fe_sqrt(d: u64, a: u64) -> u64 {
 }
 
 // ---- scalars mod n: fold by c = 2^256 - n (129 bits) ----
-
-// sk_t = sk_t[0..8] + sk_t[8..16] * c, normalized.
-@trusted("sk_u column accumulators below 2^40 across the fold loops, a bound the interval prover does not keep")
-fn ct_sk_foldn() -> u64 {
-    let i = 0;
-    while i < 18 fuel 18 {
-        sk_u[i] = 0;
-        i = i + 1;
-    }
-    i = 0;
-    while i < 8 fuel 8 {
-        sk_u[i] = sk_t[i];
-        i = i + 1;
-    }
-    i = 0;
-    while i < 8 fuel 8 {
-        let x = sk_t[8 + i];
-        let j = 0;
-        while j < 5 fuel 5 {
-            let p = x * skf[SK_CN * 8 + j];
-            sk_u[i + j] = sk_u[i + j] + (p & SK_M32);
-            sk_u[i + j + 1] = sk_u[i + j + 1] + (p >> 32);
-            j = j + 1;
-        }
-        i = i + 1;
-    }
-    let c = 0;
-    i = 0;
-    while i < 17 fuel 17 {
-        let v = sk_u[i] + c;
-        sk_t[i] = v & SK_M32;
-        c = v >> 32;
-        i = i + 1;
-    }
-    return 0;
-}
-
-// d = sk_t[0..16] mod n: 512 -> 386 -> 260 -> 257 -> 256 bits, then one
-// conditional subtraction.
-// ct-public: d
-@slots(skf, d)
-@pre(d < SK_NSLOT)
-fn ct_sk_redn(d: u64) -> u64 {
-    ct_sk_foldn();
-    ct_sk_foldn();
-    ct_sk_foldn();
-    ct_sk_foldn();
-    let i = 0;
-    while i < 8 fuel 8 {
-        sk_s[i] = sk_t[i];
-        i = i + 1;
-    }
-    sk_sh = sk_t[8];
-    ct_sk_csub(d, SK_N);
-    return 0;
-}
-
-
-
 
 // d = a mod n for any 256-bit a (one conditional subtraction).
 // ct-public: d a
@@ -5912,7 +6117,7 @@ var ecb_in: [u8; 24832];
 var ecb_out: [u8; 16384];
 var ecb_ok: [u64; 256];
 var ecb_lows: [u64; 256];
-var ecb_prev: [u64; 256];   // the previous valid entry + 1 (0: none)
+@range(EB_MAX) var ecb_prev: [u64; 256];   // the previous valid entry + 1 (0: none)
 
 // Big-endian 32 bytes of ecb_in at off -> skf slot d.
 @slots(skf, d)
@@ -6585,7 +6790,6 @@ fn ecv_sqrt(cnt: u64) -> u64 {
 
 // Recovers ecb_in's n entries (n <= EB_MAX); returns how many recovered.
 // ct-public-fn: recovers keys from public signatures and hashes in the field slots signing shares
-@trusted("batch indices from ecb_prev links, which hold earlier entry numbers below 256 that no @range states")
 fn ec_recover_batch(n: u64) -> u64 {
     sk_init();
     k6_gbig();
@@ -6625,7 +6829,9 @@ fn ec_recover_batch(n: u64) -> u64 {
         let cv = 0;
         i = 0;
         while i < n fuel EB_MAX {
-            cv = cv + ecb_ok[i];
+            if ecb_ok[i] == 1 {
+                cv = cv + 1;
+            }
             i = i + 1;
         }
         if cv >= ECV_PAD {
@@ -6654,19 +6860,22 @@ fn ec_recover_batch(n: u64) -> u64 {
     let u = K6N_A;
     let t = K6N_ACC;
     ecb_ninv(u, K6N_BAT + 2 * (last - 1) + 1);
+    // (the valid entries from the last down, as their ecb_prev links run)
     let k = last;
-    while k != 0 fuel EB_MAX {
+    while k > 0 fuel EB_MAX {
         i = k - 1;
-        let p = ecb_prev[i];
-        let ri = K6N_BAT + 2 * i;
-        if p != 0 {
-            k6_nmul(t, u, K6N_BAT + 2 * (p - 1) + 1);
-            k6_nmul(u, u, ri);
-            ecb_n_copy(ri, t);
-        } else {
-            ecb_n_copy(ri, u);
+        if ecb_ok[i] == 1 {
+            let p = ecb_prev[i];
+            let ri = K6N_BAT + 2 * i;
+            if p != 0 {
+                k6_nmul(t, u, K6N_BAT + 2 * (p - 1) + 1);
+                k6_nmul(u, u, ri);
+                ecb_n_copy(ri, t);
+            } else {
+                ecb_n_copy(ri, u);
+            }
         }
-        k = p;
+        k = k - 1;
     }
     // 3: u1 G + u2 R per entry, Jacobian, then the running product of the Z
     i = 0;
@@ -6702,26 +6911,28 @@ fn ec_recover_batch(n: u64) -> u64 {
     k6_vinv(uz, K6_BAT + 4 * (last - 1) + 3);
     let got = 0;
     k = last;
-    while k != 0 fuel EB_MAX {
+    while k > 0 fuel EB_MAX {
         i = k - 1;
-        let p = ecb_prev[i];
-        let e = K6_BAT + 4 * i;
-        if p != 0 {
-            k6_vmul(zi, uz, K6_BAT + 4 * (p - 1) + 3);
-            k6_vmul(uz, uz, e + 2);
-        } else {
-            ct_k6_copy(zi, uz);
+        if ecb_ok[i] == 1 {
+            let p = ecb_prev[i];
+            let e = K6_BAT + 4 * i;
+            if p != 0 {
+                k6_vmul(zi, uz, K6_BAT + 4 * (p - 1) + 3);
+                k6_vmul(uz, uz, e + 2);
+            } else {
+                ct_k6_copy(zi, uz);
+            }
+            k6_vsqn(z2, zi, 1);
+            k6_vmul(tq, e, z2);
+            ct_k6_to32(EC_QX, tq);
+            k6_vmul(z2, z2, zi);
+            k6_vmul(tq, e + 1, z2);
+            ct_k6_to32(EC_QY, tq);
+            ecb_store(EC_QX, 64 * i);
+            ecb_store(EC_QY, 64 * i + 32);
+            got = got + 1;
         }
-        k6_vsqn(z2, zi, 1);
-        k6_vmul(tq, e, z2);
-        ct_k6_to32(EC_QX, tq);
-        k6_vmul(z2, z2, zi);
-        k6_vmul(tq, e + 1, z2);
-        ct_k6_to32(EC_QY, tq);
-        ecb_store(EC_QX, 64 * i);
-        ecb_store(EC_QY, 64 * i + 32);
-        got = got + 1;
-        k = p;
+        k = k - 1;
     }
     return got;
 }

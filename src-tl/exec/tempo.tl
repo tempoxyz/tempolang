@@ -1393,7 +1393,7 @@ fn px_end() -> u64 {
                 rt_fatal(99); return 0;
             }
             let f = span_ld64(px_efg(), SX_MAXS, se);
-            if (f >> 3) == px_ser && (f & 3) == 1 && px_famt == 0 && span_ld64(a, 19, 9) == IfRes.Ok {
+            @ignore("a stored status word compared with Ok, not a call's failure") if (f >> 3) == px_ser && (f & 3) == 1 && px_famt == 0 && span_ld64(a, 19, 9) == IfRes.Ok {
                 if px_np != 0 && px_prow(a + 16, a + 40) != 0 {
                     if (f & 4) != 0 && px_pneed(a + 16, a + 40, a + 80, a + 120) == 1 {
                         span_st64(a, 19, 14, 3);
@@ -2232,7 +2232,7 @@ var px_hm_h1: u64;
     let empty = tp_empty_hash_at(b + 64);
     tp_cmiss[i] = 0;
     tp_load_failed = 0;
-    if empty == 0 && tp_if_code(b + 64) == IfRes.Ok && if_code_len != 0 {
+    @ignore("code that cannot be read is treated as no code: the analysed-copy path is skipped") if empty == 0 && tp_if_code(b + 64) == IfRes.Ok && if_code_len != 0 {
         // the analysed copy kept by code hash (evm.tl ev_pac_get), else a
         // copy on the state heap for this transaction
         let h32 = mem_sl(tp_mbb(), 128, 64, 32);

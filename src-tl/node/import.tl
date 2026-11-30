@@ -503,10 +503,38 @@ unit InnerHdr;
     return T0_BASE_FEE;
 }
 
+// The header's timestamp checked: TempoConsensus::validate_header's millis
+// part < 1000 (tempo crates/evm/src/consensus/mod.rs:84,
+// InvalidTimestampMillisPart) is a token only imp_ts_ok makes, and
+// imp_header_limits, the shared and general gas limits the fork at that
+// timestamp selects, takes one, so the standalone checks read the fork
+// only for a checked timestamp, in the reference's order (millis part, then
+// the two limits). The strictly increasing timestamp_millis rule stays the
+// last check of imp_header_parent, as in validate_header_against_parent
+// (mod.rs:144-155): the reference checks the base fee, which also reads
+// the fork at the timestamp, before it, so a token there would reorder
+// which error a header breaking both reports.
+// No bound against the local clock here, as in the reference: reth's
+// EthBeaconConsensus::validate_header checks TimestampIsInFuture only before
+// the merge (crates/ethereum/consensus/src/lib.rs:171-200 at reth f53574ac),
+// and Tempo is post-merge from genesis; its consensus application decides
+// a proposal on the header checks and only waits for the local clock to
+// reach the timestamp before voting (tempo
+// crates/consensus/src/consensus/application/impl.rs:582-585,
+// wait_until_timestamp), which node/voter.tl vt_node_certify does through
+// world voter_os's clock.
+sealed TsOk = imp_ts_ok;
+
+@total fn imp_ts_ok(hdr: u64) -> TsOk {
+    if pool_v(fld(hdr, H_MILLIS)) >= 1000 {
+        return 0;
+    }
+    return 1;
+}
+
 @total fn imp_header_alone(hdr: u64) -> u64 {
     let inner = imp_inner(hdr);
     let gl = imp_u(hdr, I_GAS_LIMIT);
-    let ts = imp_u(hdr, I_TIMESTAMP);
     // EthBeaconConsensus::validate_header
     if pool_l(fld(inner, I_EXTRA)) > MAX_EXTRA {
         return ImpErr.Extra;
@@ -538,11 +566,21 @@ unit InnerHdr;
     if imp_has(hdr, I_BEACON_ROOT) == 0 || imp_u(hdr, I_BLOB_USED) != 0 {
         return ImpErr.BlobFields;
     }
-    // TempoConsensus::validate_header
-    let ms = pool_v(fld(hdr, H_MILLIS));
-    if ms >= 1000 {
+    // TempoConsensus::validate_header: the millis part, then the gas limits
+    // the fork at its timestamp selects, read only under its TsOk
+    let ok = imp_ts_ok(hdr);
+    if ok == 0 {
         return ImpErr.Millis;
     }
+    return imp_header_limits(hdr, ok);
+}
+
+// TempoConsensus::validate_header's shared and general gas limits, as the
+// fork at the header's timestamp defines them, for a header whose timestamp
+// imp_ts_ok checked.
+@total fn imp_header_limits(hdr: u64, ok: TsOk) -> u64 {
+    let gl = imp_u(hdr, I_GAS_LIMIT);
+    let ts = imp_u(hdr, I_TIMESTAMP);
     let f = imp_hf_at(ts);
     let shared = gl / 10;
     if hf_at(f, Hardfork.T4) {

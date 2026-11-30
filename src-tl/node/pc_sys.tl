@@ -424,7 +424,7 @@ const NP_ROLE_MINT = 3;
     let k = np_pb(62);
     let v = np_pb(63);
     hd_map(k, coinbase20, 20, 0);
-    np_sload(hd_afm(), k, v);
+    @ignore("warms the slot for gas: only the access matters") np_sload(hd_afm(), k, v);
     let forbid = 0;
     if np_is_tip20(tok20) {
         // ensure_authorized_as(payer, sender) from T8, else
@@ -451,18 +451,18 @@ const NP_ROLE_MINT = 3;
         } else if r != PcStatus.Ok {
             forbid = 1;
         }
-        np_t20_paused(tok20);
+        @ignore("warms the pause slot for gas: only the access matters") np_t20_paused(tok20);
         if tempo_before(Fork.T8) {
             // transfer_fee_pre_tx's update_rewards(payer) reads (no state change modelled)
             let b = np_pb(61);
             hd_map(b, payer20, 20, 17);
-            np_sload(tok20, b, v);
+            @ignore("warms the slot for gas: only the access matters") np_sload(tok20, b, v);
             np_slot_add(k, b, 1);
-            np_sload(tok20, k, v);
+            @ignore("warms the slot for gas: only the access matters") np_sload(tok20, k, v);
             np_slot_add(k, b, 2);
-            np_sload(tok20, k, v);
+            @ignore("warms the slot for gas: only the access matters") np_sload(tok20, k, v);
             np_u64_32(k, 15);
-            np_sload(tok20, k, v);
+            @ignore("warms the slot for gas: only the access matters") np_sload(tok20, k, v);
         }
     }
     cf_gas = saved;
