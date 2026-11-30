@@ -1875,16 +1875,13 @@ var ev_bx_off: u64;                   // 1: no blocks, ev_loop steps every op (d
             break;
         }
         gas = gas - g;
-        // k: the ops left after this one; rem (k + 1, k then 0) hands the
-        // op at pc over, its gas and the rest's given back
+        // k: the ops left, this one included; an op that hands over breaks
+        // with k counting it, so its gas and the rest's are given back
         let k = e & 255;
-        let rem = 0;
         while k > 0 fuel 256 {
-            k = k - 1;
             pc = pc & EV_PCM;
             sp = sp & EV_SPM;
             if pc + 48 > cl {
-                rem = k + 1;
                 break;               // never
             }
             let op = load8(code + pc);
@@ -1900,8 +1897,7 @@ var ev_bx_off: u64;                   // 1: no blocks, ev_loop steps every op (d
                 pc = pc + (op - 0x5e);
             } else if op >= 0x80 {
                 if op >= 0xa0 {
-                    rem = k + 1;
-                break;        // never: no class-1 op here
+                    break;        // never: no class-1 op here
                 } else if op >= 0x90 {
                     let wb = top - ((op - 0x8e) << 5);
                     let wt = bufaddr(ev_swt);
@@ -1919,13 +1915,11 @@ var ev_bx_off: u64;                   // 1: no blocks, ev_loop steps every op (d
                         sp = wsub(sp, 2) & EV_SPM;
                         pc = pc + 1;
                     } else if !viszero(top - 24, 24) {
-                        rem = k + 1;
-                break;
+                        break;
                     } else {
                         let x = load64(top - 32);
                         if x >= cf_clen || x >= cl || load8(jd + x) != 1 {
-                            rem = k + 1;
-                break;
+                            break;
                         } else {
                             sp = wsub(sp, 1 + (op == 0x57)) & EV_SPM;
                             pc = x;
@@ -1952,14 +1946,13 @@ var ev_bx_off: u64;                   // 1: no blocks, ev_loop steps every op (d
                     } else {
                         cf_gas = gas;
                         if ev_mem_u(om, 32) == 0 {
-                            rem = k + 1;
-                break;
+                            break;
                         } else {
                             gas = cf_gas;
                             pm = wadd(cf_mem, ev_moff);
                         }
                     }
-                    if rem == 0 {
+                    if pm != 0 {
                         if op == 0x51 {
                             w_load_be32(om, pm);
                         } else {
@@ -1978,8 +1971,7 @@ var ev_bx_off: u64;                   // 1: no blocks, ev_loop steps every op (d
                     sp = (sp + 1) & EV_SPM;
                     pc = pc + 1;
                 } else {
-                    rem = k + 1;
-                break;        // never: no other class-1 op here
+                    break;        // never: no other class-1 op here
                 }
             } else if op >= 0x20 {
                 cf_sp = sp;
@@ -2034,14 +2026,33 @@ var ev_bx_off: u64;                   // 1: no blocks, ev_loop steps every op (d
                         let vc = 0;
                         if op == 0x14 {
                             vc = veq(a, b, 32);
-                        } else if op == 0x10 {
-                            vc = w_lt(a, b);
-                        } else if op == 0x11 {
-                            vc = w_lt(b, a);
-                        } else if op == 0x12 {
-                            vc = w_slt(a, b);
                         } else {
-                            vc = w_slt(b, a);
+                            // LT a < b, GT b < a; SLT and SGT with the sign
+                            // bits flipped: the first limb from the top that
+                            // differs decides
+                            let fl = 0;
+                            if op >= 0x12 {
+                                fl = 9223372036854775808;
+                            }
+                            let x = load64(a + 24) ^ fl;
+                            let y = load64(b + 24) ^ fl;
+                            if x == y {
+                                x = load64(a + 16);
+                                y = load64(b + 16);
+                                if x == y {
+                                    x = load64(a + 8);
+                                    y = load64(b + 8);
+                                    if x == y {
+                                        x = load64(a);
+                                        y = load64(b);
+                                    }
+                                }
+                            }
+                            if op == 0x11 || op == 0x13 {
+                                vc = y < x;
+                            } else {
+                                vc = x < y;
+                            }
                         }
                         store64(b, vc);
                         vzero(b + 8, 24);
@@ -2050,7 +2061,84 @@ var ev_bx_off: u64;                   // 1: no blocks, ev_loop steps every op (d
                 }
                 pc = pc + 1;
             } else if op == 0x03 {
-                w_sub(top - 64, top - 32, top - 64);
+                // a - b into b
+                let a = top - 32;
+                let b = top - 64;
+                let a0 = load64(a);
+                let b0 = load64(b);
+                let c = a0 < b0;
+                let a1 = load64(a + 8);
+                let b1 = load64(b + 8);
+                let t1 = wsub(a1, b1);
+                let r1 = wsub(t1, c);
+                let c1 = (a1 < b1) | (t1 < c);
+                let a2 = load64(a + 16);
+                let b2 = load64(b + 16);
+                let t2 = wsub(a2, b2);
+                let r2 = wsub(t2, c1);
+                let c2 = (a2 < b2) | (t2 < c1);
+                store64(b + 24, wsub(wsub(load64(a + 24), load64(b + 24)), c2));
+                store64(b, wsub(a0, b0));
+                store64(b + 8, r1);
+                store64(b + 16, r2);
+                sp = wsub(sp, 1) & EV_SPM;
+                pc = pc + 1;
+            } else if (op == 0x1b || op == 0x1c) && viszero(top - 24, 24) && load64(top - 32) < 256 {
+                // SHL and SHR by under 256: limb moves of q, bit shifts of r
+                // (x << 1 << (63 - r) is x << (64 - r), 0 when r is 0)
+                let b = top - 64;
+                let sv = load64(top - 32);
+                let q = sv >> 6;
+                let r = sv & 63;
+                let l0 = load64(b);
+                let l1 = load64(b + 8);
+                let l2 = load64(b + 16);
+                let l3 = load64(b + 24);
+                if op == 0x1c {
+                    // s_k = l_(k + q)
+                    if q == 1 {
+                        l0 = l1;
+                        l1 = l2;
+                        l2 = l3;
+                        l3 = 0;
+                    } else if q == 2 {
+                        l0 = l2;
+                        l1 = l3;
+                        l2 = 0;
+                        l3 = 0;
+                    } else if q == 3 {
+                        l0 = l3;
+                        l1 = 0;
+                        l2 = 0;
+                        l3 = 0;
+                    }
+                    store64(b, (l0 >> r) | ((l1 << 1) << (63 - r)));
+                    store64(b + 8, (l1 >> r) | ((l2 << 1) << (63 - r)));
+                    store64(b + 16, (l2 >> r) | ((l3 << 1) << (63 - r)));
+                    store64(b + 24, l3 >> r);
+                } else {
+                    // s_k = l_(k - q)
+                    if q == 1 {
+                        l3 = l2;
+                        l2 = l1;
+                        l1 = l0;
+                        l0 = 0;
+                    } else if q == 2 {
+                        l3 = l1;
+                        l2 = l0;
+                        l1 = 0;
+                        l0 = 0;
+                    } else if q == 3 {
+                        l3 = l0;
+                        l2 = 0;
+                        l1 = 0;
+                        l0 = 0;
+                    }
+                    store64(b + 24, (l3 << r) | ((l2 >> 1) >> (63 - r)));
+                    store64(b + 16, (l2 << r) | ((l1 >> 1) >> (63 - r)));
+                    store64(b + 8, (l1 << r) | ((l0 >> 1) >> (63 - r)));
+                    store64(b, l0 << r);
+                }
                 sp = wsub(sp, 1) & EV_SPM;
                 pc = pc + 1;
             } else {
@@ -2060,9 +2148,10 @@ var ev_bx_off: u64;                   // 1: no blocks, ev_loop steps every op (d
                 sp = cf_sp & EV_SPM;
                 pc = cf_pc;
             }
+            k = k - 1;
         }
-        if rem != 0 {
-            gas = wadd(gas, ev_bt_gas(cb, cl, pc, rem));
+        if k != 0 {
+            gas = wadd(gas, ev_bt_gas(cb, cl, pc, k));
             break;
         }
     }

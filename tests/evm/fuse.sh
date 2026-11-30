@@ -74,9 +74,15 @@ mutant shl_fold_carry 1 'sa >> (64 - ks)' 'sa >> (63 - ks)'
 mutant block_gas 1 '        gas = gas - g;' ''
 mutant block_lo 1 'sp < ((e >> 24) & 255) || ' ''
 mutant block_hi 1 ' || sp > ((e >> 32) & 2047)' ''
-mutant block_giveback 1 'gas = wadd(gas, ev_bt_gas(cb, cl, pc, rem));' ''
+mutant block_giveback 1 'gas = wadd(gas, ev_bt_gas(cb, cl, pc, k));' ''
 mutant block_jumpdest 1 'if x >= cf_clen || x >= cl || load8(jd + x) != 1 {' 'if x >= cf_clen || x >= cl {'
 mutant block_mem_gas 1 '                            gas = cf_gas;' ''
 mutant block_past_jump 1 '        if c == 2 {' '        if c == 9 {'
 mutant block_need 1 '            lo = need;' ''
+# ev_bx's own SUB, SHR, SHL and SLT/SGT: the borrow, the bits carried
+# across limbs both ways, the sign flip
+mutant block_sub_borrow 1 'let c1 = (a1 < b1) | (t1 < c);' 'let c1 = (a1 < b1);'
+mutant block_shr_carry 1 'store64(b, (l0 >> r) | ((l1 << 1) << (63 - r)));' 'store64(b, l0 >> r);'
+mutant block_shl_carry 1 'store64(b + 8, (l1 << r) | ((l0 >> 1) >> (63 - r)));' 'store64(b + 8, l1 << r);'
+mutant block_slt_sign 1 'fl = 9223372036854775808;' 'fl = 0;'
 exit $fail
