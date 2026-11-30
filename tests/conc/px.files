@@ -216,7 +216,6 @@ edit node/import.tl s/(imp_execute1 runs it serially: the workers would only spe
 edit node/import.tl s/(    imp_px_pgen = g;\n    let t0 = )imp_now_ms\(\);/$1xo_now();/
 edit node/import.tl s/if \(i & 63\) == 0 && wsub\(imp_now_ms\(\), t0\) > ms \{/if (i \& 63) == 0 \&\& wsub(xo_now(), t0) > ms {/
 edit node/import.tl s/if pid == 0 \|\| syscall6\(62, pid, 0, 0, 0, 0, 0\) == wsub\(0, 3\) \{/if pid == 0 || mch_kill0(pid) == wsub(0, 3) {/
-edit node/import.tl s/(    store64\(bx \+ 8, g\);)(              \/\/ last: the workers take it)/$1 mch_post_fence(0);$2/
 edit node/import.tl s/        store64\(bx \+ 16, imp_wm_g\);/        if mch_can(5) == 1 { store64(bx + 16, load64(bx + 8)); } else { store64(bx + 16, imp_wm_g); }/
 # the worker steps src-tl/tests/mc_px.tl copies (its harness:LINE accesses)
 # must still be in the real functions: a copy whose statement is gone is

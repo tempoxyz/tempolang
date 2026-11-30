@@ -2962,10 +2962,12 @@ the count at 0, so a new file is checked by default).
 Determinism scope ratchet: det_unmarked <= 0 files (the scope's files
 without either marker; scripts/meter.d/det.sh lists them as detunmarked).
 
-Determinism escape ratchet: det_escaped <= 4225 function lines (the lines of
+Determinism escape ratchet: det_escaped <= 4232 function lines (the lines of
 `@nondeterministic("why")` functions and of escaped files under src-tl: 51
 functions and net/p2p_fetch.tl when it was set; it only goes down, in the
-push that narrows an escape into a seam).
+push that narrows an escape into a seam; 4225 to 4232 for the warm-build
+post's claim, node/import.tl imp_wm_hand's handshake with the other
+builder, process coordination over shared memory like the rest of it).
 
 Units ratchet: units_typed >= 1092 declarations (the domain-named globals, parameters and results of node/, exec/, store/, xe/, consensus/ and net/ that carry a unit: scripts/meter.d/units.sh, "Domain units by default"). Raise it as coverage grows.
 
@@ -8017,7 +8019,10 @@ child). The mirror ring stays the verifier's alone: the child never writes
 it, and the verifier hands no block to the workers while a build child runs
 (vpx_wm_busy). One build holds the workers at a time (the mailbox's poster
 pid and generation, words 32 and 40): a builder posts only while no other
-live process holds them, leaves only its own generation, and the verifier
+live process holds them or claims the post (each builder's claim word, 48
+the validator's and 56 its child's: its pid, a futex wake's full barrier,
+then the other's, so of two builders posting at once at most one does),
+leaves only its own generation, and the verifier
 reaping its child leaves only the child's; a child for a view that was not
 taken is reaped before the validator builds the view itself (pr_fx_take).
 The committer (imp_px_exec) takes records already in without waiting once
@@ -10523,17 +10528,14 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | disk3's stager and r3's restart under it (node/state_disk3_stx.tl, store/v2_merge.tl) | mc_d3x | never two flips from one base generation, at most one merge at a time, every finalized entry in the pages at the new workers' fork | bugrev/d3x_r3_merge_inflight_mc (r3bound); 2 waits woken only by their timeout today |
 | disk3's verifier workers (node/state_disk3_par.tl) | mc_d3w | a kept base holds exactly the hand's bytes; a kept block read no commit made after its hand | 7 planted check removals |
 | xe's forked fill reader and the block store's writer (node/state_disk3_xe.tl, net/bstore.tl) | mc_fv, mc_bs | requests and entries race-free; no lost wake with timeouts off (every post, put and stop changes the sleeper's futex word) | the head published before what it announces (fv_m_order, bs_m_order: races); before the fix both stops slept out their timeout (fv_stop, bs_stop) |
-| TL_PAR's publish/nap, imp_px_bar, the phase marks, TL_PARX's phase-1 words, the warm-build mailbox (node/import.tl, exec/par_ahead.tl) | mc_px | the committer gives up a dead worker's records and never naps after; a fallback for every transaction given up pending (#654); one writer per barrier word | bugrev/mc_parx_sibling_654, mc_parx_push_654 (#654), mc_px_given_up, mc_wm_stale_done; the warm-build post's check-then-act (two posters race: must-fail case) |
+| TL_PAR's publish/nap, imp_px_bar, the phase marks, TL_PARX's phase-1 words, the warm-build mailbox (node/import.tl, exec/par_ahead.tl) | mc_px | the committer gives up a dead worker's records and never naps after; a fallback for every transaction given up pending (#654); one writer per barrier word; at most one warm-build post at a time | bugrev/mc_parx_sibling_654, mc_parx_push_654 (#654), mc_px_given_up, mc_wm_stale_done; the warm-build post's check-then-act, now an exclusive claim (px_wm_two_posts, px_wm_post_window: two posters raced before it) |
 | disk2's root workers and attach (retired; models from git history) | mc_model_v2r, mc_model_attach | own regions: results are f(own jobs); bump-and-flip: a reader's copy is whole | bugrev/sealer_shared_regions_mc, attach_inplace_mc |
 
 Findings (each a must-fail case today with the fix's variant passing with
 timeouts off; fixes land separately): the stager loop checks R3REQ, then
 sleeps on PUT, which a restart request does not change
 (up to 100 ms on the close that restarts r3); d3x_r3_request reads ACK twice
-(1 ms); imp_wm_hand's holder
-check is a load, then the post's stores, so the validator and its
-speculative child can both post one generation (two committers on one set of
-headers); TL_PAR's publish/nap is an unfenced Dekker pair whose lost wake
+(1 ms); TL_PAR's publish/nap is an unfenced Dekker pair whose lost wake
 costs one PX_NAP_NS nap (by design; a hardware litmus saw none in 1.7M
 naps). Redundant: xq_sleep's, xh_until's and
 xn_wait1's waiter-side fences (the futex syscall drains the store buffer
@@ -10565,7 +10567,11 @@ The fv reader's and the block-store
 writer's stop woke their word without changing it, so a sleeper that read
 the flag 0 slept out its timeout, 2 ms and 1 ms (every post, put and stop
 now change the sleeper's futex word, D3E_FVC 192 and BS_W_WAKE: fv_stop,
-bs_stop).
+bs_stop); imp_wm_hand's holder check was a load, then the post's stores,
+so the validator and its speculative child could both post one generation
+(two committers on one set of headers): each builder now claims the post
+(its own claim word, a futex wake's full barrier, then the other's:
+px_wm_two_posts, px_wm_post_window).
 
 The rule, on by default: every function under src-tl (but src-tl/tests)
 that makes a futex call (tests/conc/futex_fns.sh: xo_wait, xo_wake, a raw
@@ -10576,7 +10582,7 @@ tests/conc/unmodeled.txt. `scripts/meter.sh` (its plugin scripts/meter.d/conc.sh
 futex functions, M model-checked, U unmodeled, N unlisted; H harnesses" and
 meter conc_checked, and `--check` fails on an unlisted one or when M drops below the ratchet.
 
-Concurrency ratchet: conc_checked >= 49 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
+Concurrency ratchet: conc_checked >= 50 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
 
 What it rests on: the bound (PB preemptions, the workloads' sizes; no case
 is unbounded), x86-TSO as the memory model (non-temporal stores' weaker

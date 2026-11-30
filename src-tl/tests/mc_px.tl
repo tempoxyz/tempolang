@@ -43,9 +43,9 @@
 //       commits it (imp_px_exec, imp_px_pool 1) and ends it (imp_wm_done);
 //       participant 1 is, with STALE 1, builder A whose earlier build ends
 //       meanwhile (imp_wm_done of generation 1), else a second builder like
-//       B (STALE 2: one that posts only while builder 0, the speculative
-//       child, is not building: the proposed fix). Checks: 40 a builder's own transaction given up, 43 two builders
-//       holding the workers at once.
+//       B (the speculative child's claim word, imp_wm_slot 1, against B's
+//       0). Checks: 40 a builder's own transaction given up, 43 two
+//       builders holding the workers at once (and the post's races).
 //   mc_px bar NW G DIE PB RUNS TOUT   imp_px_bar: NW workers pass G
 //       epochs, each through the words at 256 then 512 with the epoch (as
 //       imp_px_shard does), writing its data slot before the first and
@@ -80,8 +80,6 @@ var mx_can: u64;
 //   6  (the harness's worker) phase 2 does not wait for the phase-1 marks:
 //      the owner's read-modify-write of a header's word 56 races the
 //      sender worker's store
-//   7  imp_wm_hand's post fences after its last store, so a second
-//      builder's holder check sees it as soon as it is made
 @trusted("mc harness: the canary test") fn mch_can(n: u64) -> u64 {
     if mx_can == n {
         return 1;
@@ -92,14 +90,6 @@ var mx_can: u64;
 // Canary 2's fence (mc_fence: the store buffer drained), at line LINE.
 @trusted("mc harness: the proposed fix's fence") fn mch_fix_fence(line: u64) -> u64 {
     if mx_can == 2 {
-        mc_fence(line);
-    }
-    return 0;
-}
-
-// Canary 7's fence after imp_wm_hand's post.
-@trusted("mc harness: a fence after the post") fn mch_post_fence(line: u64) -> u64 {
-    if mx_can == 7 {
         mc_fence(line);
     }
     return 0;
@@ -449,7 +439,7 @@ var mx_raw: [u8; 16];
     store64(bx + 8, 1);
     store64(imp_wm_pay, 1);
     store64(imp_px_slots() + PX_DONE_OFF, 2);
-    mc_shared(bx, 48);               // words 0 .. 40
+    mc_shared(bx, 64);               // words 0 .. 40, and the claims 48 and 56
     mc_data(imp_wm_pay, 128);        // the payload's head (its raw block is 8 bytes here)
     let k = 0;
     while k < mx_n fuel 64 {
@@ -466,9 +456,7 @@ var mx_raw: [u8; 16];
     mc_shared(sl + PX_DONE_OFF, 8);            // the worker's done word
     mc_shared(sl + PX_BEAT_OFF, 8);            // its beat (the pool's late check reads it)
     mx_stop = nd_mmap_shared(4096);
-    store64(mx_stop + 16, 1);
     mc_shared(mx_stop, 8);
-    mc_shared(mx_stop + 16, 8);
     return 0;
 }
 
@@ -479,18 +467,13 @@ var mx_raw: [u8; 16];
 @trusted("mc harness: a warm builder over the real imp_wm_post (imp_wm_hand's post), imp_px_exec and imp_wm_done") fn mx_wm_build(b: u64) -> u64 {
     imp_wm_g = 0;
     imp_wm_pend = 0;
+    imp_wm_slot = b;                 // B the validator's claim word, the other its child's
     imp_px_dall = 0;
     imp_px_n1late = 0;
     imp_px_n1nap = 0;
     px_set(0, MX_FPID + mch_np() - 1);
     let raw = bufaddr(mx_raw);
-    let posted = 0;
-    if b == 0 || mx_at != 2 || mc_hld(mx_stop + 16) != 1 {
-        // STALE 2, the proposed fix: the validator (builder 1) posts only
-        // while its speculative child (builder 0) is not building
-        // (vpx_wm_busy: the child's state word, 1 from before its fork)
-        posted = imp_wm_post(raw, 8, mx_n, 0, 8);
-    }
+    let posted = imp_wm_post(raw, 8, mx_n, 0, 8);
     if posted == 1 {
         let hc = mc_hld(mx_stop + 8);
         mc_hst(mx_stop + 8, hc + 1);
@@ -511,9 +494,6 @@ var mx_raw: [u8; 16];
         mc_hst(mx_stop + 8, mc_hld(mx_stop + 8) - 1);
     }
     imp_wm_done();
-    if b == 0 {
-        mc_hst(mx_stop + 16, 2);     // the speculative child's state word: built (pr_fx's h + 8)
-    }
     imp_px_stop();
     let u = 0;
     while u < PX_MAXK fuel PX_MAXK {
