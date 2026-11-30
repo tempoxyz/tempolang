@@ -1,0 +1,15 @@
+# a planted bug in xe_stage (with the waits' proposed fix, tests/conc/xstage_fix.files)
+# for tests/conc/cases (src-tl/tests/mc_xstage.tl): xsg_done marks the epoch without waking its waiters
+rt.tl
+store/lines.tl
+lib/mem.tl
+xe/xe_sys.tl
+!xe/xe_stage.tl
+tests/mc.tl
+tests/mc_xstage.tl
+edit xe/xe_stage.tl s/const XSG_NB = 8; /const XSG_NB = 2; /
+edit xe/xe_stage.tl s/if xsg_all_done\(old\) == 1 \|\| xsg_crd\(XSG_C_DROP\) >= old \{/if xsg_all_done(old) == 1 || (xsg_crd(XSG_C_DROP) >= old && xsg_crd(XSG_C_DROPTO) < old) {/
+edit xe/xe_stage.tl s/xo_wait\(mem_sl\(xsg_m\(\), XSG_REGB, XSG_C_POST, 8\), xsg_crd\(XSG_C_POST\), 1000000\);/xsg_nap(XSG_NS, old);/
+edit xe/xe_stage.tl s/let w = xsg_line\(k, 0\) \+ XSG_L_DONE;\n            xo_wait\(w, load64\(w\), 1000000\);/xsg_nap(k, e);\n            \/\/ (the laggard's word, as it was seen)/
+edit xe/xe_stage.tl s/\z/\n\/\/ Sleep (1 ms at most) on the done word of the first registered process of\n\/\/ stage k (every running stage when k is XSG_NS) that has not finished\n\/\/ epoch e, while that word still holds what it was seen at: 1, or 0 when\n\/\/ none lags.\nfn xsg_nap(k: u64, e: u64) -> u64 {\n    let j = 0;\n    while j < XSG_NS fuel XSG_NS {\n        if k == j || k == XSG_NS {\n            let np = xsg_crd(XSG_C_NP + 8 * j);\n            let p = 0;\n            while p < np && p < XSG_NP fuel XSG_NP {\n                let w = xsg_line(j, p) + XSG_L_DONE;\n                let d = load64(w);\n                if d < e {\n                    xo_wait(w, d, 1000000);\n                    return 1;\n                }\n                p = p + 1;\n            }\n        }\n        j = j + 1;\n    }\n    return 0;\n}\n/
+edit xe/xe_stage.tl s/(    store64\(w, e\);\n    )xo_wake\(w, 64\);/$1\/\/ planted: no wake/

@@ -2726,7 +2726,7 @@ Enum share ratchet: enum_share >= 976 tenths of a percent of the kind comparison
 
 Kinds escape ratchet: kinds_escapes <= 10 files under those directories marked @kinds("why") (it only goes down).
 
-Schedule ratchet: builtin_scheds <= 6 calls of imp_sched_builtin outside node/import.tl (scripts/meter.d/kinds.sh: each runs a chain id's built-in fork schedule on purpose; it only goes down).
+Schedule ratchet: builtin_scheds <= 7 calls of imp_sched_builtin outside node/import.tl (scripts/meter.d/kinds.sh: each runs a chain id's built-in fork schedule on purpose, the seventh the model checker's TL_PAR harness, src-tl/tests/mc_px.tl; it only goes down).
 
 Class meters. Every meter but checked, legacy and trusted is a file of its
 own, `scripts/meter.d/NAME.sh` (determinism is `det.sh`), so a class adds
@@ -10503,6 +10503,116 @@ the source):
 | `src-tl/xe/xe_x3.tl` | `x3_order` | `rx3_ref` | `rx3_abs` |
 | `src-tl/xe/xe_x3.tl` | `x3_after` | `rx3_ref` | `rx3_abs` |
 <!-- refines:end -->
+
+### Concurrency: model checking the real code
+
+The engine's processes share memory with plain loads and stores, fences and
+futexes (xe_sys.tl's rule: every shared word has one writer; a sleep/wake
+handshake fences between the flag store and the word load on both sides).
+No type or local check decides whether such a protocol loses a wake, races
+on a payload, deadlocks or gives a result that depends on the schedule, so
+`mc` (src-tl/tests/mc.tl) model-checks the protocols' real code:
+
+- tests/conc/inst.pl copies a protocol's source file with every load64,
+  store64, load8 and store8 turned into a hook, and xo_fence, xo_sfence,
+  xo_wait, xo_wake, raw futex syscalls, sched_yield, nanosleep, xo_tsc and
+  xo_now into theirs, each carrying its own line (every line stays where it
+  was, so a report names the real file's line). Outside a run, or on memory
+  the harness did not register as shared, a hook is the raw access.
+- A harness (src-tl/tests/mc_NAME.tl, its list tests/conc/NAME.files) sets
+  the protocol's shared regions up with the real code in a run root,
+  registers them (synchronization words; payload, checked for races; words
+  whose writer changes through synchronization; counters nobody
+  synchronizes on), and forks participants that call the real entry points
+  on a small workload. Where a file does not link alone (node/import.tl,
+  state_disk3_stx.tl, state_disk3_par.tl) the list keeps the named
+  functions at their own lines and blanks the rest, so the harness runs their
+  current text; the shims are edit lines that keep every line in place, and
+  guard edits stop the build when a step the harness copies is gone. Two
+  retired disk2 protocols are models of their code from git history
+  (src-tl/tests/mc_model_v2r.tl, mc_model_attach.tl).
+- One participant runs at a time. A load of a shared word, a futex wait and
+  a futex wake are scheduling points; a store enters its process's store
+  buffer (x86-TSO: FIFO, loads forward from their own buffer, a fence or a
+  futex call drains it) and reaches memory when the schedule picks that
+  buffer's flusher. The explorer runs every schedule with at most PB
+  preemptions (CHESS's bound: a switch away from an agent that could go
+  on), depth first, replaying each prefix in a fresh fork; several explorers
+  split a case's schedules by their first deviation. A participant can be
+  made to die at a chosen point (mc_die), so a protocol's recovery from a
+  dead sibling is explored too.
+- A run fails on a deadlock (no agent can move and a participant has not
+  finished: with futex timeouts off, a lost wake is one; the report names
+  the sleeper's line and the store whose wake never came), a race (two
+  accesses to a payload word, one a write, not ordered by happens-before:
+  program order, a load of a synchronization word reading a flushed store,
+  a wake to the woken, a reaped death to the reaper; vector clocks), two
+  writers of a word, the harness's own check, a participant's halt, a result
+  that differs between two complete schedules (schedule independence), or a
+  run past 16,384 points (a livelock). A protocol that leans on its futex
+  timeouts by design runs with the backstop on: a wait may time out when
+  nothing else can move.
+
+What tests/conc covers (tests/conc/cases, run by tests/conc/run.sh and
+scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
+2-4 participants, 1-4 items or blocks):
+
+| protocol | harness | properties | planted bugs and corpus bugs it rejects |
+|---|---|---|---|
+| xe_ring's SPSC ring, byte arena, flat and central barriers, xq_bstep (xe/xe_ring.tl) | mc_xq | no lost wake with timeouts off, payload race-free, one writer per word, entries in order | its 3 canaries; its 3 fences removed (xq_kick, xq_barrive, the central release): lost wakes |
+| xe_pool's control page (xe/xe_pool.tl) | mc_xh | no lost wake (the wakers' fences carry it; the waiter's is redundant), one writer, step payload race-free | bugrev/xh_wake_nofence, xh_mark_nofence |
+| xe_par's sharded block (xe/xe_par.tl over xe_pool and xe_kern's seen table) | mc_xy | data-race freedom under the barriers' happens-before; the block's result (return, result cells, digest, state, seen cells) the same in every schedule; equal to xe_ser_block's (seen compared logically) or the flag with the state unchanged | bugrev/xy_def1_early (race), xy_insert_first (differs from serial); tests/xe_par's 3 mutants |
+| xe_topo's shard pool, start gate, stop and supervisor (xe/xe_topo.tl) | mc_xtopo | xn_wait1/xn_post's Dekker pair loses no wake, every role dying handled, one writer | bugrev/xn_post_fence |
+| xe_stage's waits (xe/xe_stage.tl, no caller yet) | mc_xstage | with the proposed fix: no lost wake, no slot reused early | today: two waits woken only by their 1 ms timeout and a slot reused after a drop (must-fail cases) |
+| xe_seal's root helper (xe/xe_seal.tl) | mc_xseal | no lost wake, the answer ordered after the root, a dead helper survived | bugrev/xsl_answer_early |
+| r3's rings, close session (p1, barrier, p2, p3), root handoff, warm-up and stop (store/r3.tl) | mc_r3 | roots equal the inline engine's in every schedule, records and exports race-free, one producer | bugrev/r3_fork_mc (r3fork); 6 planted orders; 4 waits woken only by their timeout today (r3fix.files carries the fix) |
+| disk3's record table: one writer, forked readers (store/v3_rt.tl) | mc_v3 | every value a reader takes is the committed state at its pinned epoch; one writer; a forked child stays off the write paths | bugrev/mc_v3_miss_store_ahead (d3rd), mc_v3_fork_fill (d3fill), mc_v3_own_write (d3write); 8 reader canaries, 3 publication-order mutants |
+| disk3's stager and r3's restart under it (node/state_disk3_stx.tl, store/v2_merge.tl) | mc_d3x | never two flips from one base generation, at most one merge at a time, every finalized entry in the pages at the new workers' fork | bugrev/d3x_r3_merge_inflight_mc (r3bound); 2 waits woken only by their timeout today |
+| disk3's verifier workers (node/state_disk3_par.tl) | mc_d3w | a kept base holds exactly the hand's bytes; a kept block read no commit made after its hand | 7 planted check removals |
+| xe's forked fill reader and the block store's writer (node/state_disk3_xe.tl, net/bstore.tl) | mc_fv, mc_bs | requests and entries race-free | stop wakes woken only by their timeout (must-fail cases; fixes in fv_m_fix, bs_m_fix) |
+| TL_PAR's publish/nap, imp_px_bar, the phase marks, TL_PARX's phase-1 words, the warm-build mailbox (node/import.tl, exec/par_ahead.tl) | mc_px | the committer gives up a dead worker's records and never naps after; a fallback for every transaction given up pending (#654); one writer per barrier word | bugrev/mc_parx_sibling_654, mc_parx_push_654 (#654), mc_px_given_up, mc_wm_stale_done; the warm-build post's check-then-act (two posters race: must-fail case) |
+| disk2's root workers and attach (retired; models from git history) | mc_model_v2r, mc_model_attach | own regions: results are f(own jobs); bump-and-flip: a reader's copy is whole | bugrev/sealer_shared_regions_mc, attach_inplace_mc |
+
+Findings (each a must-fail case today with the fix's variant passing with
+timeouts off; fixes land separately): r3_stop sleeps out a 1 ms timeout on
+almost every stop of stager-forked workers (C_GONE is stored without a
+wake); r3_warm_wait has no waker (1 ms a check); r3_wait_all and
+r3_wait_p3 sleep on a second read of their word (a store between the check
+and that read is slept through until the 0.2 ms timeout); the stager loop
+checks R3REQ, then sleeps on PUT, which a restart request does not change
+(up to 100 ms on the close that restarts r3); d3x_r3_request reads ACK twice
+(1 ms); xe_stage's two waits sleep on the wrong word and a slot is reused
+after a drop; the fv reader's and the block-store writer's stop wake their
+word without changing it (2 ms and 1 ms, test paths); imp_wm_hand's holder
+check is a load, then the post's stores, so the validator and its
+speculative child can both post one generation (two committers on one set of
+headers); TL_PAR's publish/nap is an unfenced Dekker pair whose lost wake
+costs one PX_NAP_NS nap (by design; a hardware litmus saw none in 1.7M
+naps); xe_pool's leader waits forever on a worker that died (xe_par is
+linked only by tests and a bench). Redundant: xq_sleep's, xh_until's and
+xn_wait1's waiter-side fences (the futex syscall drains the store buffer
+before it compares the word).
+
+The rule, on by default: every function under src-tl (but src-tl/tests)
+that makes a futex call (tests/conc/futex_fns.sh: xo_wait, xo_wake, a raw
+futex syscall or a futex wrapper's call) is model-checked
+(tests/conc/covered.txt, which run.sh COV=1 checks against the lines the
+passing cases reach) or carries an escape with its reason in
+tests/conc/unmodeled.txt. `scripts/meter.sh` (its plugin scripts/meter.d/conc.sh) prints "concurrency: F
+futex functions, M model-checked, U unmodeled, N unlisted; H harnesses" and
+meter conc_checked, and `--check` fails on an unlisted one or when M drops below the ratchet.
+
+Concurrency ratchet: conc_checked >= 48 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
+
+What it rests on: the bound (PB preemptions, the workloads' sizes; no case
+is unbounded), x86-TSO as the memory model (non-temporal stores' weaker
+order is not modelled: xo_ntcpy is plain stores), the harness's
+registration of which words are shared and which are payload, the code
+between two hooks running as one step (one process runs at a time and only
+hooked accesses touch shared memory), and, where a harness models a side
+(a worker's run of a transaction, the v2 store, the export ring), that model.
+It adds no code to any shipped build: only the instrumented copies in test
+builds change, so the follower and validator ELFs are byte-identical.
 
 ### Node scorecard
 

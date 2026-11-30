@@ -1,0 +1,7 @@
+# xe_pool's control page under the model checker (src-tl/tests/mc_xh.tl)
+rt.tl
+store/lines.tl
+xe/xe_sys.tl
+!xe/xe_pool.tl
+tests/mc.tl
+tests/mc_xh.tl
