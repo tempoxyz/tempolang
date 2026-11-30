@@ -15,13 +15,15 @@
 //   xe_seal 2 SEED N M H hot blocks (H 1: with the helper, xsl_start):
 //                        random hot transactions (M percent
 //                        transferWithMemo, default 55; reverts, zero
-//                        fees, 4 tokens, 3,000 accounts) with every
+//                        fees, 5 tokens, each fee in a random one of them
+//                        (xsl_cols), 3,000 accounts) with every
 //                        tenth one a generic receipt (xsl_put_gen), blocks
 //                        of 0, 1, 2, 17, 129, 300, 2000 and N transactions
 //   xe_seal 3 SEED       the canary: a value byte changed after the
-//                        reference, a status flipped in xe_seal's inputs
-//                        and a transferWithMemo put as a transfer must all
-//                        be caught (exit 1 when they are)
+//                        reference, a status flipped in xe_seal's inputs,
+//                        a transferWithMemo put as a transfer and a fee
+//                        token column changed must all be caught (exit 1
+//                        when they are)
 //   xe_seal 4 N SEED R M the microbenchmark: N hot transactions (M percent
 //                        transferWithMemo, default 55; a 190-byte transfer,
 //                        a 222-byte memo transfer, 2,000 accounts), xsl_block cold, then
@@ -54,7 +56,9 @@ var xt_st: [u64; XT_MAXN];
 var xt_gas: [u64; XT_MAXN];
 var xt_fee: [u64; XT_MAXN];
 var xt_addr: [u8; 60000];         // XT_NA addresses
-var xt_tok: [u8; 100];            // 5 tokens: pathUSD (the fee token), then 4 others
+var xt_tok: [u8; 100];            // 5 tokens: pathUSD, then 4 others
+var xt_ctab: [u8; 160];           // the same 5 as xsl_cols's fee token columns (32 bytes each)
+var xt_fc: [u64; XT_MAXN];        // transaction k's fee column (its fee token xt_t(fc))
 var xt_fm: [u8; 32];
 var xt_topic: [u8; 32];
 var xt_w1: [u8; 32];
@@ -461,7 +465,7 @@ var xr_bh: [u8; 32];
 // Reference receipt k (hot: its record at rec, status, cumulative gas cum,
 // fee) at the reference area's offset qo: its length, its bloom ORed into
 // xt_bl (and left in xt_rb).
-@trusted("the reference receipt: rec is a record of XR_SZ bytes in the pool") fn xt_ref_rcpt(k: u64, rec: u64, st: u64, cum: u64, fee: u64, qo: u64, memo: u64) -> u64 {
+@trusted("the reference receipt: rec is a record of XR_SZ bytes in the pool") fn xt_ref_rcpt(k: u64, rec: u64, st: u64, cum: u64, fee: u64, qo: u64, memo: u64, ft: u64) -> u64 {
     // the log list (handler_ft.tl's token Transfer, then hd_logs_build's fee Transfer)
     enc_init();
     let s = enc_list_begin();
@@ -488,7 +492,7 @@ var xr_bh: [u8; 32];
         xt_word(bufaddr(xt_w1), xt_rf(rec, XR_SENDER));
         xt_word(bufaddr(xt_w2), bufaddr(xt_fm));
         xt_be(bufaddr(xt_amt), 0, fee);
-        xt_enc_log(bufaddr(xt_tok));
+        xt_enc_log(ft);
     }
     enc_list_end(s);
     let ll = wp;
@@ -589,7 +593,14 @@ var xr_bh: [u8; 32];
             kind = 2;
         }
         let fl = ((r2 >> 32) & 0xf000ff0f) | (kind << 4) | (cd << 16);
-        store64(rec + XR_COLF, (load64(rec + XR_COLF) & 0xffffffff) | (fl << 32));
+        // the fee token: column fc of xsl_cols's (pathUSD in the bench), the
+        // token column random
+        let fc = 0;
+        if bench == 0 {
+            fc = xt_next() % 5;
+        }
+        xt_fc[k] = fc;
+        store64(rec + XR_COLF, (load64(rec + XR_COLF) & 0xffff) | (fc << 16) | (fl << 32));
         let mp = 0;
         xt_mo[k] = 0;
         if mo {
@@ -618,7 +629,7 @@ var xr_bh: [u8; 32];
         xt_gas[k] = gas;
         xt_fee[k] = fee;
         xt_gen[k] = 0;
-        let ql = xt_ref_rcpt(k, rec, st, cum, fee, qo, mp);
+        let ql = xt_ref_rcpt(k, rec, st, cum, fee, qo, mp, xt_t(fc));
         xt_qo[k] = qo;
         xt_ql[k] = ql;
         let e = 0;
@@ -726,11 +737,27 @@ fn xt_mode2(big: u64) -> u64 {
         xt_check(300);
         c3 = xt_bad > b1;
     }
+    // a fee token column changed in xe_seal's inputs only: the fee log's
+    // token must be caught
+    xt_mkblock(300, XT_NA, 0, 55);
+    let f = 0;
+    while f < 300 && (xt_fee[f] == 0 || xt_gen[f] == 1) fuel 300 {
+        f = f + 1;
+    }
+    let c4 = 0;
+    if f < 300 {
+        let rec = xt_p(XT_RECB + XR_SZ * f, XR_SZ);
+        let fc = (xt_fc[f] + 1) % 5;
+        store64(rec + XR_COLF, (load64(rec + XR_COLF) & not(0xffff0000)) | (fc << 16));
+        let b2 = xt_bad;
+        xt_check(300);
+        c4 = xt_bad > b2;
+    }
     put('x'); put('e'); put('_'); put('s'); put('e'); put('a'); put('l'); put(' ');
     put('c'); put('a'); put('n'); put('a'); put('r'); put('y'); put(' ');
-    put_num(c1); put(' '); put_num(c2); put(' '); put_num(c3); put(10);
+    put_num(c1); put(' '); put_num(c2); put(' '); put_num(c3); put(' '); put_num(c4); put(10);
     flush();
-    if c1 && c2 && c3 {
+    if c1 && c2 && c3 && c4 {
         exit(1);
     }
     return 0;
@@ -1044,7 +1071,15 @@ fn main() -> u64 {
     xt_fm[1] = 0xec;
     keccak256(bufaddr(xt_tsig), 33, bufaddr(xt_topic));
     keccak256(bufaddr(xt_msig), 49, bufaddr(xt_mtopic));
-    xsl_init(bufaddr(xt_tok));
+    i = 0;
+    while i < 100 fuel 100 {
+        xt_ctab[32 * (i / 20) + i % 20] = xt_tok[i];
+        i = i + 1;
+    }
+    xsl_init();
+    if xsl_cols(bufaddr(xt_ctab), 160) != 0 {
+        xt_fail(51, 0, 0);
+    }
     if mode == 1 {
         xt_mode1();
     } else if mode == 2 {

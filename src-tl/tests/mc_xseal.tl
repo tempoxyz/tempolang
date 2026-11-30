@@ -188,7 +188,7 @@ fn main() -> u64 {
         mx_q[i] = wadd(i, 0xc0) & 255;
         i = i + 1;
     }
-    xsl_init(bufaddr(mx_q));
+    xsl_init();
     mx_ref();
     mc_set_shard(mv_argnum(18, 0), mv_argnum(19, 1));
     let r = mc_explore(pb, runs, tout, 1);
