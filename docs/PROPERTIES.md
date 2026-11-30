@@ -426,9 +426,11 @@ trips):
 - jr_push: `@ensures(jr_n >= 1 when result != 0)` and
   `@modifies(jr_k, jr_a, jr_b, jr_n, sx_dln, sx_dlen)`: a push that returns
   its entry's address has moved the counter past an entry, and it stores no
-  global but the journal and the dirty lists' fill counters. (The `when`
-  leaves out the full journal's `rt_fatal(94); return 0;`: ensures.tl still
-  visits a return after a call to a `-> !` function.)
+  global but the journal and the dirty lists' fill counters. With its copy
+  `let j = jr_n;` it also states `@ensures(jr_n == old(jr_n) + 1 when
+  result != 0)` (the exact change through a copy of a global, above); the
+  full journal's `rt_fatal(94); return 0;` is a return the walk no longer
+  visits.
 - jr_revert: `@ensures(result == 0)` and `@modifies(jr_n, sx_nonce,
   sx_code, sx_clen, sx_warm, sx_live, sx_new, sx_dead, sx_touch, sx_refund,
   sx_cmask, tp_cc, tp_reg)`: a revert, with everything it calls (sx_unmask,
@@ -448,19 +450,14 @@ Caveats, and what proving more would need:
   is arena bytes written by w_copy and sx_ef_set; `@modifies` frames bytes
   only through a function's `@span` parameters and jr_revert has none, so
   it says nothing about which of those bytes a revert writes.
-- The counter is not proven. `jr_n == snap when old(jr_n) >= snap` and
-  `jr_n == old(jr_n) when old(jr_n) <= snap` on jr_revert, and
-  `jr_n == old(jr_n) + 1` on jr_push, all fail (130): the walk keeps no
-  equality between `let j = jr_n;` and jr_n (so even `jr_n <= snap` fails
-  at the loop's early return), it has no loop invariant over trips (`jr_n
-  >= snap`), the fall off after the SX_JMAX-fuel loop knows nothing of
-  jr_n, and an exact change is kept only for a store written `g = g + K;`
-  while jr_push stores `jr_n = j + 1;`. Writing the code in the shapes the
-  walk follows (`if jr_n <= snap`, `jr_n = jr_n - 1;`) changes the
-  node's code (a toy of the loop compiles to a different ELF) and still
-  fails at the fall off, so the code stays. It would take local-to-global
-  equalities and a fuel loop's invariant (`c + jr_n == old(jr_n)`). So a
-  revert loop that stops one entry early is not caught.
+- jr_revert's counter is not proven. `jr_n == snap when old(jr_n) >= snap`
+  and `jr_n == old(jr_n) when old(jr_n) <= snap` fail (130): the walk now
+  keeps `let j = jr_n;` equal to jr_n, but the loop stores `jr_n = j;`
+  after `j = j - 1;` on every trip, it has no loop invariant over trips
+  (`jr_n >= snap`), and the fall off after the SX_JMAX-fuel loop knows
+  nothing of jr_n. It would take a fuel loop's invariant
+  (`c + jr_n == old(jr_n)`). So a revert loop that stops one entry early is
+  not caught. (jr_push's `jr_n == old(jr_n) + 1` is proven now.)
 - Not proven: that each popped entry's old value goes back to the place it
   names. That needs terms for the journal's contents and a quantifier over
   the popped range: for every j in [snap, old(jr_n)), newest first,
@@ -469,10 +466,9 @@ Caveats, and what proving more would need:
   32-byte word at `jr_w + 32 * j` on entry. Array-element terms (`g[x]`,
   `old(g[x])`) name one entry; the range needs the quantifier, which the
   fragment does not have.
-- sx_tx_begin states nothing: its `jr_n = 0;` and `sx_refund = 0;` hold
-  at its normal returns, but its dirty-list loops' `rt_fatal(99); return
-  0;` are returns the walk visits with no fact about jr_n, and every path
-  returns 0, so no `when` sets them apart.
+- sx_tx_begin: `@ensures(result == 0 && jr_n == 0 && sx_refund == 0)`.
+  Its dirty-list loops' `rt_fatal(99); return 0;` are returns after a call
+  that never returns, which the walk no longer visits.
 
 bugrev/jr_push_no_bump (130), bugrev/tx_end_journal_kept (130) and
 bugrev/jr_revert_gone_store (131) plant a bug against each clause
