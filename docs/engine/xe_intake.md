@@ -648,8 +648,8 @@ flowchart LR
   time in passes that had records or fins.
 - **Shards by sender (TL_XE_ADM_K=K, 1..8, default 1; only with TL_XE_ADM_PROC=1).** K admission processes,
   forked one after another right after the front workers, shard j owning the senders with
-  snd_part(sender, K) == j (the sender partition src-tl/lib/snd_part.tl defines; xe_in.tl carries a copy
-  until it lands, its seed drawn in xin_init before every fork). A sender's transactions, and so its pending
+  snd_part(sender, K) == j (the sender partition src-tl/lib/snd_part.tl defines, linked before xe_in.tl; its
+  seed drawn in xin_init before every fork). A sender's transactions, and so its pending
   cells, debits, forwarded transactions and repeats, all meet in one shard; a record with no recovered sender
   goes to shard 0, which refuses it as before.
   - Rings: each front worker s has K rings and K arenas, one per shard (an arena is released in order, so one

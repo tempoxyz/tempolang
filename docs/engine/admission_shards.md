@@ -75,7 +75,7 @@ the same function, so a sender's transactions, and its nonce order, stay in one 
   (nd_random64), drawn on the first call and returned unchanged after. The consensus process calls it before it
   forks anything; the seed is a plain global, so every process forked later (front workers, shards) has the same
   one. `snd_seed_pin(s)` sets it instead, for tests and replays.
-- `snd_part(a20, n) -> u64` (@total, @span(a20, 20), @pre(1 <= n <= 64), @insns(27)): the shard in [0, n) of
+- `snd_part(a20, n) -> u64` (@total, @span(a20, 20), @pre(1 <= n <= 64), @insns(31)): the shard in [0, n) of
   the 20-byte sender at a20. k = ld64le(a20) ^ ld64le(a20 + 8) ^ ld32le(a20 + 16) ^ seed; h = the high 32 bits of
   k * 0x9E3779B97F4A7C15 (mod 2^64); the shard is (h * n) >> 32. No division and no keccak: a sender is already
   keccak output, and the seed, unknown outside the node, keeps crafted senders from piling onto one shard.
