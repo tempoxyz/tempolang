@@ -5865,12 +5865,24 @@ const IMP_SB_RCAP = 33554432;    // node/propose.tl PR_SB_RCAP
 
 // Commits the record exec_par_run wrote for transaction k (a sub-block's
 // builder): its length is in its header.
-@trusted("imp_sb_rk[k] is the exec_par_run record node/propose.tl pr_sb_take stored for selection index k (a builder's record, mapped for the block): its header word 24 is the offset of its read list, whose first word is that list's length") fn imp_sb_commit_rec(k: u64, env: u64) -> u64 {
+@trusted("imp_sb_rk[k] is the exec_par_run record node/propose.tl pr_sb_take stored for selection index k (a builder's record, mapped for the block): its header word 24 is the offset of its read list, whose first word is that list's length") fn imp_sb_rec_len(k: u64) -> u64 {
     let rec = imp_sb_rk[k];
-    return exec_par_commit(rec, (load64(rec + 24) + 15 + load64(rec + load64(rec + 24))) & 18446744073709551608, env);
+    return (load64(rec + 24) + 15 + load64(rec + load64(rec + 24))) & 18446744073709551608;
 }
 
-@pre(k < IMP_MAX_TX) fn imp_sb_commit(k: u64, t: u64, env: u64) -> u64 {
+@trusted("imp_sb_rk[k] is the exec_par_run record node/propose.tl pr_sb_take stored for selection index k (a builder's record, mapped for the block): its header word 24 is the offset of its read list, whose first word is that list's length, so it maps imp_sb_rec_len(k) bytes; halts unless n is that") @span(return, n) fn imp_sb_rec(k: u64, n: u64) -> u64 {
+    if n != imp_sb_rec_len(k) {
+        exit(95);
+    }
+    return imp_sb_rk[k];
+}
+
+@span(env, BE_SIZE) fn imp_sb_commit_rec(k: u64, env: u64) -> u64 {
+    let n = imp_sb_rec_len(k);
+    return exec_par_commit(imp_sb_rec(k, n), n, env);
+}
+
+@span(env, BE_SIZE) @pre(k < IMP_MAX_TX) fn imp_sb_commit(k: u64, t: u64, env: u64) -> u64 {
     // a record's hints are its builder's node addresses: never offered here
     let ho = px_hon;
     px_hon = 0;

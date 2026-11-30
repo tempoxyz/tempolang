@@ -126,7 +126,7 @@ fn tp_init() -> u64 {
     return 0;
 }
 
-@total @pre(k < 16) fn tp_tw(k: u64) -> u64 {
+@total @span(return, 32) @pre(k < 16) fn tp_tw(k: u64) -> u64 {
     return tp_tg() + 32 * k;
 }
 
@@ -282,13 +282,13 @@ var tp_bh_hit: u64;
 @span(addr20, 20, k32, 32, v32, 32) @trusted("node state interface: the embedder's state_sstore") fn tp_if_sstore(addr20: u64, k32: u64, v32: u64) -> u64 {
     return state_sstore(addr20, k32, v32);
 }
-@trusted("node seam: the embedder's tempo_precompile_call") fn tp_if_precompile_call(a20: u64, c20: u64, v32: u64, inp: u64, n: u64, gas: Gas, env: u64) -> u64 {
+@span(a20, 20, c20, 20, v32, 32, inp, n, env, 64) @trusted("node seam: the embedder's tempo_precompile_call") fn tp_if_precompile_call(a20: u64, c20: u64, v32: u64, inp: u64, n: u64, gas: Gas, env: u64) -> u64 {
     return tempo_precompile_call(a20, c20, v32, inp, n, gas, env);
 }
 @total fn tp_if_precompile_set(a: u64) -> u64 {
     return tempo_precompile_set(a);
 }
-@trusted("node seam: the embedder's tempo_account_call") fn tp_if_account_call(a20: u64, inp: u64, n: u64, gas: Gas, env: u64) -> u64 {
+@span(a20, 20, inp, n, env, 64) @trusted("node seam: the embedder's tempo_account_call") fn tp_if_account_call(a20: u64, inp: u64, n: u64, gas: Gas, env: u64) -> u64 {
     return tempo_account_call(a20, inp, n, gas, env);
 }
 
@@ -559,6 +559,13 @@ fn tp_op_millis() -> u64 {
     return cf_code;
 }
 
+@trusted("cf_data maps cf_dlen bytes (the frame's call data); halts unless n == cf_dlen") @span(return, n) fn tp_cfdata(n: u64) -> u64 {
+    if n != cf_dlen {
+        rt_fatal(99); return 0;
+    }
+    return cf_data;
+}
+
 @trusted("sx_code[s] maps sx_clen[s] bytes (account s's code); halts unless n == sx_clen[s]") @span(return, n) fn tp_sxcode(s: u64, n: u64) -> u64 {
     if s >= SX_MAXA || n != sx_clen[s] {
         rt_fatal(99); return 0;
@@ -595,7 +602,8 @@ fn tp_op_ef() -> u64 {
         return EV_ERR;
     }
     let a20 = tp_addr20(acct_addr(s), 0);
-    let r = tp_if_account_call(a20, cf_data, cf_dlen, cf_gas, tp_env_rec());
+    let dl = cf_dlen;
+    let r = tp_if_account_call(a20, tp_cfdata(dl), dl, cf_gas, tp_env_rec());
     if r != IF_OK {
         tp_unsup = wadd(tp_unsup, 1);
         evm_unsupported = 33;
@@ -750,7 +758,7 @@ fn tp_op_ef() -> u64 {
     return b + 12;
 }
 
-fn tp_env_rec() -> u64 {
+@trusted("tp_env_ext is 0 or exec_block_begin's env (its only assignment, node_adapter.tl: @span(env, TPE_SIZE)); else tp_envg's TPE_SIZE bytes") @span(return, TPE_SIZE) fn tp_env_rec() -> u64 {
     if tp_env_ext != 0 {
         return tp_env_ext;
     }
@@ -785,7 +793,7 @@ fn tp_env_rec() -> u64 {
     return ev_pc_delegate;
 }
 
-fn tp_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> u64 {
+@span(inp, n) fn tp_precompile(i: u64, inp: u64, n: u64, gas: Gas) -> u64 {
     let caller = cf_self;
     if tp_caller != 0 {
         caller = tp_caller - 1;

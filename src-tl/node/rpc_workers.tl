@@ -191,6 +191,15 @@ var rfr_shed: u64;           // 1: the request's calls are refused (node/rpc_fw.
 // asks for a WebSocket, else 0. Else its body p..p+pn: in a read worker
 // handed to the follower (rwp_handoff's result) when it calls a method only
 // the follower serves (rwp_main_only); else answered into rj and 0.
+// rwp_req's head-only case (p 0): rwp_handoff's result when the head asks
+// for a WebSocket, else 0.
+fn rwp_head(fd: u64, n: u64, hlen: u64) -> u64 {
+    if rwp_upgrade(hlen) == 1 {
+        return rwp_handoff(fd, n);
+    }
+    return 0;
+}
+
 @span(p, pn) fn rwp_req(fd: u64, n: u64, hlen: u64, p: u64, pn: u64) -> u64 {
     if p == 0 {
         if rwp_upgrade(hlen) == 1 {

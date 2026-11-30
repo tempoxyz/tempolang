@@ -1068,6 +1068,15 @@ fn sx_nullified(v: u64) -> u64 {
 
 // Digest of the notarized proposal at view pv (genesis at 0, the finalized
 // digest at the finalized view), or 0.
+// A nonzero sx_notarized_dig result as the 32-byte digest it is.
+@trusted("p is a nonzero sx_notarized_dig result: sx_genesis's or sx_pdig's 32 bytes, or a 32-byte entry of sx_findig, sx_anc_dig or sa_dig; halts on 0") @span(return, 32) fn sx_dig32(p: u64) -> u64 {
+    if p == 0 {
+        rt_fatal(70);
+        return 0;
+    }
+    return p;
+}
+
 fn sx_notarized_dig(pv: u64) -> u64 {
     if pv == 0 {
         return sx_genesis();
@@ -1202,7 +1211,7 @@ fn sx_set_hook(v: u64, pv: u64, leader: u64) -> u64 {
     return node_certify(digest);
 }
 
-@trusted("node hook: defined by the node or driver") fn sx_node_propose(parent: u64, view: u64, ts: u64, out: u64) -> u64 {
+@span(parent, 32, out, 32) @trusted("node hook: defined by the node or driver") fn sx_node_propose(parent: u64, view: u64, ts: u64, out: u64) -> u64 {
     return node_propose(parent, view, ts, out);
 }
 
@@ -1436,7 +1445,7 @@ fn sx_vote_finalize(t: SvOpenF, k: u64) -> u64 {
     }
     sx_set_hook(v, pv, sx_me[sx_inst]);
     let t = sx_tmp_m();
-    if sx_node_propose(pd, v, sx_now[sx_inst], t) != 1 {
+    if sx_node_propose(sx_dig32(pd), v, sx_now[sx_inst], mem_sl(t, SX_TMPN, 0, 32)) != 1 {
         return 0;
     }
     sx_proposed[sx_inst] = v;
