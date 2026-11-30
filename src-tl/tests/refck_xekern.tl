@@ -72,8 +72,9 @@
 //      values stay below 2^60): a recipient overflow, a wide sender, the
 //      fee manager's balance and collected fees at the top must be XE_SLOW
 //      with nothing written
-//   5  random (tested, not bounded): BOUND random sequences of 16 steps
-//      over rx_tier2 from each of the 3 roots
+//   5  random (tested, not bounded): BOUND random sequences of up to 16
+//      steps over rx_tier2 from each of the 3 roots, each ending before
+//      its seventh nonce mark (the model's ring has 8 slots)
 // Argument 2 the bound; argument 3 a canary (serial lanes: 1 the engine
 // credits the recipient once more, 2 the engine forgets the new seen
 // cell, 3 abs reads the fee manager in the other column, 4 abs ignores
@@ -1798,7 +1799,8 @@ var rx_rng: u64;
         while s < n fuel 100000000 {
             rx_restore(0);
             let k = 0;
-            while k < 16 fuel 16 {
+            while k < 16 && xr_ptr_get(RX_S) + 1 < RX_R fuel 16 {
+                // (a sequence ends before the model's ring would reuse a slot)
                 let li = rx_next() % rx_nl;
                 if rx_bj >= 24 {
                     li = 15;

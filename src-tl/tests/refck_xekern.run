@@ -6,7 +6,7 @@
 # Lane 1: every one of the 8,640 product transactions from 3 roots (<1 s).
 1 1
 # Lane 2: every sequence of up to 4 steps over the 23-letter alphabet
-# (21 transactions, 2 block closes) from 3 roots: 877,680 steps (~12 s).
+# (21 transactions, 2 block closes) from 3 roots: 877,680 steps (~8 s).
 2 4
 # Lane 3: every block of up to 3 transactions over the 13 hot letters from
 # 2 roots on 5 pool configurations (1, 2 and 4 shards), the builder's
@@ -14,7 +14,8 @@
 3 3
 # Lane 4: near 2^128, XE_SLOW with nothing written (<1 s).
 4 0
-# Lane 5 (tested, not bounded): 2,000 random 16-step sequences a root (~1 s).
+# Lane 5 (tested, not bounded): 2,000 random sequences of up to 16 steps a
+# root (~1 s).
 5 2000
 # Canaries, each rejected (exit 1): the engine credits the recipient once
 # more; the engine forgets the new seen cell; abs reads the fee manager in
