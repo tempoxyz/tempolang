@@ -9093,18 +9093,14 @@ var tx_keep: u64;
     return 0;
 }
 
-// mov r, [b + disp32] (w 1) or movzx r32, byte [b + disp32] (w 0), any
-// base: SIB, no index.
+// mov r, [b + disp] (w 1) or movzx r32, byte [b + disp] (w 0): the
+// shortest form (t0_ea_emit: no displacement, disp8 or disp32).
 @total fn tx_load(w: u64, r: u64, b: u64, disp: u64) -> u64 {
-    asm_byte(0x40 | (w << 3) | ((r >> 3) << 2) | (b >> 3));
     if w {
-        asm_byte(0x8b);
+        t0_ea_emit(1, 0x8b, 0, r, b, 16, 0, disp);
     } else {
-        asm_b2(0x0f, 0xb6);
+        t0_ea_emit(0, 0x0f, 0xb6, r, b, 16, 0, disp);
     }
-    asm_byte(0x84 | ((r & 7) << 3));
-    asm_byte(0x20 | (b & 7));
-    asm_u32(disp);
     return 0;
 }
 
