@@ -15,7 +15,8 @@
 # last events with file:line (the harness's own accesses are harness:0).
 #
 #   tests/conc/run.sh [NAME...]     env: TL0C (default seed/tlc), CONC_ONLY,
-#                                   JOBS (default nproc), COV=1 (the futex
+#                                   JOBS (default nproc), CONC_SHARD=i/n
+#                                   (every n-th case, the i-th), COV=1 (the futex
 #                                   functions the passing cases reached,
 #                                   compared with tests/conc/covered.txt;
 #                                   UPDATE=1 rewrites it)
@@ -133,6 +134,11 @@ while read -r a rest; do
   if [ $# -gt 0 ]; then case " $* " in *" $a "*) ;; *) continue ;; esac; fi
   echo "$a $kind $rest" >> "$T/sel"
 done < "$C/cases"
+# CONC_SHARD=i/n: every n-th selected case, the i-th, counting from 1 (the
+# light gate's conc jobs; shards are disjoint and together every case)
+case ${CONC_SHARD:-} in
+  */*) awk -v i="${CONC_SHARD%/*}" -v n="${CONC_SHARD#*/}" '(NR - 1) % n == i - 1' "$T/sel" > "$T/sel.s" && mv "$T/sel.s" "$T/sel" ;;
+esac
 [ -s "$T/sel" ] || { echo "conc: no cases"; exit 1; }
 for h in $(awk '{print $3}' "$T/sel" | sort -u); do
   build "$h" || { echo "FAIL conc/build-$h"; exit 1; }
