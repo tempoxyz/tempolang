@@ -10423,7 +10423,7 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | xe_pool's control page (xe/xe_pool.tl) | mc_xh | no lost wake (the wakers' fences carry it; the waiter's is redundant), one writer, step payload race-free | bugrev/xh_wake_nofence, xh_mark_nofence |
 | xe_par's sharded block (xe/xe_par.tl over xe_pool and xe_kern's seen table) | mc_xy | data-race freedom under the barriers' happens-before; the block's result (return, result cells, digest, state, seen cells) the same in every schedule; equal to xe_ser_block's (seen compared logically) or the flag with the state unchanged | bugrev/xy_def1_early (race), xy_insert_first (differs from serial); tests/xe_par's 3 mutants |
 | xe_topo's shard pool, start gate, stop and supervisor (xe/xe_topo.tl) | mc_xtopo | xn_wait1/xn_post's Dekker pair loses no wake, every role dying handled, one writer | bugrev/xn_post_fence |
-| xe_stage's waits (xe/xe_stage.tl, no caller yet) | mc_xstage | no lost wake; with the proposed fix: no slot reused early | xsg_wait_done's sleep on a stale read of the word and xsg_wait_free's on a word no stage wakes (both fixed); today: a slot reused after a drop (must-fail case) |
+| xe_stage's waits (xe/xe_stage.tl, no caller yet) | mc_xstage | no lost wake, no slot reused early | xsg_done without its wake; found and fixed: xsg_wait_done's sleep on a stale read of the word, xsg_wait_free's on a word no stage wakes, a slot reused after a drop |
 | xe_seal's root helper (xe/xe_seal.tl) | mc_xseal | no lost wake, the answer ordered after the root, a dead helper survived | bugrev/xsl_answer_early |
 | r3's rings, close session (p1, barrier, p2, p3), root handoff, warm-up and stop (store/r3.tl) | mc_r3 | roots equal the inline engine's in every schedule, records and exports race-free, one producer | bugrev/r3_fork_mc (r3fork); 6 planted orders; 3 waits woken only by their timeout today (r3fix.files carries the fix); r3_stop's C_GONE wait, fixed (r3_stop_gone, timeouts off) |
 | disk3's record table: one writer, forked readers (store/v3_rt.tl) | mc_v3 | every value a reader takes is the committed state at its pinned epoch; one writer; a forked child stays off the write paths | bugrev/mc_v3_miss_store_ahead (d3rd), mc_v3_fork_fill (d3fill), mc_v3_own_write (d3write); 8 reader canaries, 3 publication-order mutants |
@@ -10439,7 +10439,7 @@ r3_wait_p3 sleep on a second read of their word (a store between the check
 and that read is slept through until the 0.2 ms timeout); the stager loop
 checks R3REQ, then sleeps on PUT, which a restart request does not change
 (up to 100 ms on the close that restarts r3); d3x_r3_request reads ACK twice
-(1 ms); xe_stage's xsg_wait_free reuses a slot after a drop; the fv reader's and the block-store writer's stop wake their
+(1 ms); the fv reader's and the block-store writer's stop wake their
 word without changing it (2 ms and 1 ms, test paths); imp_wm_hand's holder
 check is a load, then the post's stores, so the validator and its
 speculative child can both post one generation (two committers on one set of
@@ -10457,7 +10457,10 @@ slept through until the 1 ms timeout; it sleeps on the first laggard's
 done word only while the value it read there is below the epoch
 (xsg_lagw). xsg_wait_free slept on L's own posted word, which no stage
 wakes (only its 1 ms timeout ended the wait); it sleeps the same way on
-the laggard's done word.
+the laggard's done word. xsg_wait_free freed a slot whenever the last
+drop was at or past its epoch, so a drop of epoch 2 back to 1 let epoch 3
+take epoch 1's slot before every stage read it; it frees one early only
+for an epoch the drop abandoned (past the epoch it rolls back to).
 
 The rule, on by default: every function under src-tl (but src-tl/tests)
 that makes a futex call (tests/conc/futex_fns.sh: xo_wait, xo_wake, a raw

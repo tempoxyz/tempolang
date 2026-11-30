@@ -248,7 +248,8 @@ fn xsg_alive() -> u64 {
 }
 
 // Back-pressure: wait until epoch e may take its slot (every stage process
-// finished e - XSG_NB, or that epoch was dropped).
+// finished e - XSG_NB, or the last drop abandoned that epoch: past the
+// epoch it rolls back to).
 fn xsg_wait_free(e: u64) -> u64 {
     if e <= XSG_NB {
         return 0;
@@ -256,7 +257,7 @@ fn xsg_wait_free(e: u64) -> u64 {
     let old = e - XSG_NB;
     let it = 0;
     while it < 18446744073709551615 fuel 18446744073709551615 {
-        if xsg_all_done(old) == 1 || xsg_crd(XSG_C_DROP) >= old {
+        if xsg_all_done(old) == 1 || (xsg_crd(XSG_C_DROP) >= old && xsg_crd(XSG_C_DROPTO) < old) {
             return it;
         }
         if it > xsg_spin {
