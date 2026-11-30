@@ -21,7 +21,9 @@
 //     left for the next block> freed=<refs finalized> back=<refs of dead
 //     blocks queued again> ready=<refs queued> live=<refs not free>
 //     slow=<blocks verified as a peer's> old=<proposals the old path built>,
-//     then the kernel's counters (xe_nb.tl xe_summary: xe= xe_tx= xe_pass= ...,
+//     rx=<finalized blocks executed again for their receipts> rxhit=<those
+//     whose kept receipts it took> hxhit=<blocks whose kept hashes took
+//     their transactions out of the mempool> (all since the start), then the kernel's counters (xe_nb.tl xe_summary: xe= xe_tx= xe_pass= ...,
 //     with TL_XE=1), TL_XE=3's (xe_x3.tl x3_summary) and the general
 //     segment's footprints (xe_fp.tl xfp_summary: xfp_n= xfp_keys=
 //     xfp_none= xfp_skip= xfp_full= xfp_freed= xfp_recl=) and, over disk3,
@@ -155,6 +157,7 @@ var xgg_k19: [u8; 8] = "stale";
 var xgg_k20: [u8; 8] = "held";
 var xgg_k21: [u8; 8] = "fnote";
 var xgg_k22: [u8; 8] = "fhx";
+var xgg_khx: [u8; 8] = "hxhit";
 @pre(n > 1) fn xgg_nospec_multi(n: u64) -> u64 {
     if vg_spec != 0 {
         vg_spec = 0;
@@ -224,6 +227,11 @@ var xgg_k22: [u8; 8] = "fhx";
         vg_kv(bufaddr(xgg_k21), 8, xpp_n_fnote);
     }
     vg_kv(bufaddr(xgg_k22), 8, xpp_n_fhx);
+    // finalization's receipts and mempool hashes: blocks executed again,
+    // receipts kept, hashes kept (node/voter.tl vt_fin_ovl, mempool.tl mp_hx)
+    vg_kv(bufaddr(vg_k_rx), 8, vt_n_rx);
+    vg_kv(bufaddr(vg_k_rxhit), 8, vt_n_rxhit);
+    vg_kv(bufaddr(xgg_khx), 8, mp_n_hxhit);
     xe_summary();                   // the kernel's counters (src-tl/xe/xe_nb.tl; nothing with TL_XE off)
     x3_summary();                   // TL_XE=3's (src-tl/xe/xe_x3.tl)
     x3v_summary();                  // TL_XE_VERIFY=1's (src-tl/xe/xe_x3v.tl)

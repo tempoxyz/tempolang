@@ -538,8 +538,14 @@ fn vr_poll_until(end: u64) -> u64 {
 // xe/xe_pipe.tl xe_seal_keep, node/pipe.tl pp_hx_arm; or its verification's
 // or finalization's, node/mempool.tl mp_txh), so the RPC store copies them
 // (rs_hx_at) instead of hashing every transaction again.
+var rs_hx_slot: u64;                // mp_hx's slot rs_hx_has found
 @span(d32, 32) fn rs_hx_has(d32: u64, n: u64) -> u64 {
-    if mp_hx_ok == 1 && mp_hx_n == n && n <= MP_HXN && mem_eq(bufaddr(mp_hx_d), d32, 32) == 1 {
+    if n > MP_HXN {
+        return 0;
+    }
+    let f = mp_hx_find(d32);
+    if f < MP_HXR && mp_hx_n[f] == n {
+        rs_hx_slot = f;
         return 1;
     }
     return 0;
@@ -547,11 +553,11 @@ fn vr_poll_until(end: u64) -> u64 {
 
 // Transaction k's kept hash (rs_hx_has said 1 for its block) into out32.
 @span(out32, 32) fn rs_hx_at(k: u64, out32: u64) -> u64 {
-    if k >= mp_hx_n || k >= MP_HXN {
+    if k >= mp_hx_n[rs_hx_slot & 7] || k >= MP_HXN {
         rt_fatal(99);                   // rs_hx_has checked the count
         return 0;
     }
-    mem_copy(out32, mp_hxp(k), 32);
+    mem_copy(out32, mp_hxsp(rs_hx_slot, k), 32);
     return 0;
 }
 
