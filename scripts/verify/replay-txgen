@@ -1,0 +1,19 @@
+#!/bin/sh
+# replay-txgen: txgen-tempo for scripts/verify/workload.sh runs. load.sh's
+# pipelines call it as txgen-tempo; generate streams the fixed file
+# (WL_FILE, or with WL_PIPES > 1 the shard of pipeline i = --seed - 99,
+# load.sh's and tempo's helpers.nu default seed moved by i) instead of
+# generating; generate -n 0 (the setup pass) streams nothing; anything else
+# goes to the real txgen-tempo (WL_TXGEN).
+g=0; n=; s=; p=
+for a; do
+  case $p in -n | --count) n=$a ;; --seed) s=$a ;; esac
+  [ "$a" != generate ] || g=1
+  p=$a
+done
+if [ $g = 1 ]; then
+  [ "$n" != 0 ] || exit 0
+  if [ "${WL_PIPES:-1}" = 1 ]; then exec cat "$WL_FILE"; fi
+  exec cat "$WL_FILE.p$(( ${s:-99} - 99 )).of$WL_PIPES"
+fi
+exec "$WL_TXGEN" "$@"

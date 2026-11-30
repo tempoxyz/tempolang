@@ -438,6 +438,12 @@ for phase in ${PHASES:-cold warm}; do
     sb_emit "${ax}_$phase" "$impl" "$ds" "$m" "$v" "$u"
   done < "$out/sum-$phase"
 done
+# LOAD_AFTER=<command>: run by sh with WL_URL set to the node's RPC, after
+# the phases and before the node stops (scripts/verify/workload.sh reads the
+# node's chain and the state of the accounts its workload touched)
+if [ -n "${LOAD_AFTER:-}" ] && ! node_gone "LOAD_AFTER"; then
+  WL_URL=$url sh -c "$LOAD_AFTER" || echo "storage: load $impl $ds: LOAD_AFTER failed" >&2
+fi
 # LOAD_CHAIN=<file>: the node's chain over its RPC before it stops
 # (scripts/engine/xe_chain.sh: <file> and <file>.br), for a full
 # validator's import of it (scripts/engine/xe_box.sh verify)

@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+# Helpers for scripts/verify/workload.sh (read its header): one fixed,
+# pre-signed TIP-20 transfer workload replayed into any node, and the checks
+# that every node included the same transactions and reached the same
+# account state. Runs under uv (workload.sh): eth-account (rlp, keccak,
+# secp256k1).
+#   workload.py spec OUT CHAIN_ID A0 A1 TOKENS ABI      the fixed spec (protocol nonces)
+#   workload.py spec-exp OUT PRESET CHAIN_ID A0 A1 TOKENS ABI   tempo's tip20 preset (expiring)
+#   workload.py scan FILE OUTDIR [RECOVER_EVERY]        hashes, senders, recipients, expected deltas
+#   workload.py chain URL OUTDIR [FROM]                 every block's txs and receipts over RPC
+#   workload.py state URL OUTDIR ADDRS_FILE TOKENS      nonce and token balances per address
+#   workload.py compare SCANDIR CHAINDIR...             same tx set? same end state?
+import json, os, sys, hashlib, urllib.request, concurrent.futures as cf
+
+import rlp
+from eth_hash.auto import keccak
+from eth_keys import keys as ekeys
+
+TT = 0x76
+SECP_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+TRANSFER = bytes.fromhex("a9059cbb")
+
+
+def die(m):
+    print("workload.py: " + m, file=sys.stderr)
+    sys.exit(1)
+
+
+def b2i(b):
+    return int.from_bytes(b, "big") if b else 0
+
+
+def i2b(i):
+    return i.to_bytes((i.bit_length() + 7) // 8, "big") if i else b""
+
+
+def hx(b):
+    return "0x" + b.hex()
+
+
+# Tempo transactions (type 0x76; tempo crates/primitives tempo_transaction.rs):
+# chain_id, max_priority_fee, max_fee, gas_limit, calls [[to, value, input]],
+# access_list, nonce_key, nonce, valid_before, valid_after, fee_token,
+# fee_payer_signature, authorization_list, [key_authorization], signature
+def decode(raw):
+    if raw[0] != TT:
+        die("not a Tempo transaction (type 0x%02x)" % raw[0])
+    return rlp.decode(raw[1:])
+
+
+def encode(items):
+    return bytes([TT]) + rlp.encode(items)
+
+
+def sighash(items):
+    # encode_for_signing: the fields without the signature (no fee payer here)
+    f = list(items[:-1])
+    if f[11] != b"":
+        die("sponsored transactions are not supported")
+    return keccak(bytes([TT]) + rlp.encode(f))
+
+
+def recover(items):
+    sig = items[-1]
+    if len(sig) != 65:
+        return None
+    r, s, v = b2i(sig[:32]), b2i(sig[32:64]), sig[64]
+    v = v - 27 if v >= 27 else v
+    try:
+        pk = ekeys.Signature(vrs=(v, r, s)).recover_public_key_from_msg_hash(sighash(items))
+    except Exception:
+        return None
+    return pk.to_checksum_address().lower()
+
+
+def sign(items, key):
+    sg = key.sign_msg_hash(sighash(items))
+    items = list(items)
+    items[-1] = sg.r.to_bytes(32, "big") + sg.s.to_bytes(32, "big") + bytes([27 + sg.v])
+    return items
+
+
+def tx_fields(raw):
+    it = decode(raw)
+    out = {"nonce_key": b2i(it[6]), "nonce": b2i(it[7]), "gas": b2i(it[3]), "max_fee": b2i(it[2]),
+           "chain_id": b2i(it[0]), "fee_token": hx(it[10]) if it[10] else None, "calls": []}
+    for c in it[4]:
+        to, val, inp = c[0], b2i(c[1]), c[2]
+        d = {"to": hx(to), "value": val}
+        if inp[:4] == TRANSFER and len(inp) == 68:
+            d["recipient"] = hx(inp[16:36])
+            d["amount"] = b2i(inp[36:68])
+        out["calls"].append(d)
+    return it, out
+
+
+def rpc(url, method, params, timeout=60):
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
+    err = ""
+    for _ in range(5):
+        try:
+            req = urllib.request.Request(url, body, {"content-type": "application/json"})
+            r = json.load(urllib.request.urlopen(req, timeout=timeout))
+            if "error" in r:
+                return None, r["error"]
+            return r.get("result"), None
+        except Exception as e:  # a busy node: retry
+            err = str(e)
+    return None, {"message": "transport: " + err}
+
+
+def must(url, method, params):
+    r, e = rpc(url, method, params)
+    if e is not None:
+        die("%s %s: %s" % (method, json.dumps(params)[:200], e))
+    return r
+
+
+def cmd_spec(out, chain_id, a0, a1, tokens, abi):
+    toks = json.dumps(tokens.split(","))
+    s = """# scripts/verify/workload.sh's fixed workload: tempo's contrib/bench/txgen
+# presets/tip20.yml (tempo/v1.19.0) with protocol nonces (nonce key 0, one
+# lane per sender) instead of expiring ones, so the signed file stays valid
+# whenever it is replayed (no valid_before).
+chain_id: %s
+
+gas:
+  max_fee_per_gas: 100000000000
+  max_priority_fee_per_gas: 100000000000
+
+accounts:
+  users:
+    mnemonic: "test test test test test test test test test test test junk"
+    range:
+      - %s
+      - %s
+
+artifacts:
+  ERC20: %s
+
+templates:
+  tip20_transfer:
+    type: tempo
+    from:
+      pool: users
+      select: random
+    gas_limit: 300000
+    max_fee_per_gas: 100000000000
+    max_priority_fee_per_gas: 100000000000
+    fee_token: "0x20c0000000000000000000000000000000000000"
+    call:
+      to:
+        choice: %s
+      abi: ERC20
+      function: transfer
+      args:
+        - pool:
+            pool: users
+            select: random
+        - 1
+
+mix:
+  - template: tip20_transfer
+    weight: 100
+""" % (chain_id, a0, a1, abi, toks)
+    open(out, "w").write(s)
+
+
+def cmd_spec_exp(out, preset, chain_id, a0, a1, tokens, abi):
+    # tempo's tip20 preset as it is (expiring nonces, valid_for_secs 10), its
+    # pipeline variables filled in: generated with --defer-signing, so bench
+    # send signs each transaction (valid_before = send time + 10 s) as it sends
+    t = open(preset).read()
+    t = t.replace("${TXGEN_ACCOUNTS}", str(a1)).replace("${TXGEN_TIP20_TOKENS}", json.dumps(tokens.split(",")))
+    lines = []
+    for l in t.splitlines():
+        if l.startswith("chain_id:"):
+            l = "chain_id: %s" % chain_id
+        if l.strip().startswith("ERC20:"):
+            l = "  ERC20: %s" % abi
+        lines.append(l)
+    t = "\n".join(lines) + "\n"
+    # the users range starts at a0
+    t = t.replace("range:\n      - 0\n", "range:\n      - %s\n" % a0, 1)
+    open(out, "w").write("# scripts/verify/workload.sh EXP=1: tempo v1.19.0 presets/tip20.yml\n" + t)
+
+
+def cmd_scan(path, od, recover_every=0):
+    os.makedirs(od, exist_ok=True)
+    h = hashlib.sha256()
+    hashes, touched, delta, nonces = [], set(), {}, {}
+    n = 0; bad = 0
+    with open(path, "rb") as f:
+        for line in f:
+            h.update(line)
+            d = json.loads(line)
+            if d.get("phase", "workload") != "workload":
+                continue
+            snd = d["sender"].lower()
+            if d.get("late_sign"):
+                # a deferred-signing record: identity (sender, nonce key, nonce)
+                q = d["late_sign"]["payload"]["request"]
+                fl = {"nonce": int(q["nonce"], 16), "calls": []}
+                for c in q["calls"]:
+                    inp = bytes.fromhex((c.get("input") or "0x")[2:])
+                    cc = {"to": c["to"]}
+                    if inp[:4] == TRANSFER and len(inp) == 68:
+                        cc["recipient"] = hx(inp[16:36]); cc["amount"] = b2i(inp[36:68])
+                    fl["calls"].append(cc)
+                hashes.append("%s %d %d" % (snd, int(q.get("nonceKey") or "0x0", 16), fl["nonce"]))
+            else:
+                raw = bytes.fromhex(d["raw"][2:])
+                it, fl = tx_fields(raw)
+                if recover_every and n % recover_every == 0 and recover(it) != snd:
+                    bad += 1
+                hashes.append(hx(keccak(raw)))
+            nonces.setdefault(snd, []).append(fl["nonce"])
+            touched.add(snd)
+            for c in fl["calls"]:
+                if "recipient" in c:
+                    r = c["recipient"].lower(); t = c["to"].lower(); a = c["amount"]
+                    touched.add(r)
+                    delta[(t, snd)] = delta.get((t, snd), 0) - a
+                    delta[(t, r)] = delta.get((t, r), 0) + a
+            n += 1
+    if bad:
+        die("%d sampled transactions do not recover to their sender field" % bad)
+    hashes.sort()
+    hs = "\n".join(hashes) + "\n"
+    open(os.path.join(od, "hashes"), "w").write(hs)
+    open(os.path.join(od, "touched"), "w").write("\n".join(sorted(touched)) + "\n")
+    gaps = 0
+    for s, l in nonces.items():
+        l.sort()
+        if l != list(range(l[0], l[0] + len(l))):
+            gaps += 1
+    meta = {"file": os.path.abspath(path), "sha256": h.hexdigest(), "txs": n, "senders": len(nonces),
+            "touched": len(touched), "nonce_lanes_with_gaps": gaps,
+            "hash_set_sha256": hashlib.sha256(hs.encode()).hexdigest()}
+    json.dump({"meta": meta, "sender_txs": {s: [l[0], len(l)] for s, l in nonces.items()},
+               "delta": {"%s %s" % k: v for k, v in delta.items() if v}},
+              open(os.path.join(od, "expected.json"), "w"))
+    json.dump(meta, open(os.path.join(od, "meta.json"), "w"), indent=1)
+    print(json.dumps(meta))
+
+
+def cmd_chain(url, od, frm=1, full=False):
+    os.makedirs(od, exist_ok=True)
+    ids = []
+    head = int(must(url, "eth_blockNumber", []), 16)
+
+    def one(n):
+        b = must(url, "eth_getBlockByNumber", [hex(n), full])
+        if full:
+            ids.extend("%s %d %d" % ((t.get("from") or "?").lower(), int(t.get("nonceKey") or "0x0", 16), int(t.get("nonce") or "0x0", 16))
+                       for t in b.get("transactions") or [])
+            b["transactions"] = [t["hash"] for t in b.get("transactions") or []]
+        rc, e = rpc(url, "eth_getBlockReceipts", [hex(n)])
+        return n, b, rc
+
+    blocks, txs = [], []
+    with cf.ThreadPoolExecutor(32) as ex:
+        for n, b, rc in ex.map(one, range(frm, head + 1)):
+            th = b.get("transactions") or []
+            blocks.append("%d %s %s %s %s %d %d %d %d" % (
+                n, b["hash"], b.get("stateRoot"), b.get("receiptsRoot"), (b.get("miner") or "").lower(),
+                len(th), int(b.get("gasUsed", "0x0"), 16), int(b.get("baseFeePerGas") or "0x0", 16),
+                int(b.get("timestamp", "0x0"), 16)))
+            rmap = {r["transactionHash"]: r for r in (rc or [])}
+            for t in th:
+                r = rmap.get(t)
+                if r is None:
+                    r = rpc(url, "eth_getTransactionReceipt", [t])[0] or {}
+                txs.append("%s %d %s %d %s %d" % (
+                    t, n, int(r.get("status", "0x9"), 16), int(r.get("gasUsed", "0x0"), 16),
+                    (r.get("from") or "?").lower(), int(r.get("effectiveGasPrice") or "0x0", 16)))
+    open(os.path.join(od, "blocks"), "w").write("\n".join(blocks) + "\n")
+    open(os.path.join(od, "txs"), "w").write("\n".join(txs) + "\n")
+    if full:
+        open(os.path.join(od, "ids"), "w").write("\n".join(sorted(ids)) + "\n")
+    print(json.dumps({"head": head, "blocks": len(blocks), "txs": len(txs)}))
+
+
+def cmd_state(url, od, addrs_file, tokens, tag="latest"):
+    os.makedirs(od, exist_ok=True)
+    addrs = [a.strip().lower() for a in open(addrs_file) if a.strip()]
+    toks = tokens.split(",")
+
+    def one(a):
+        row = [a]
+        n, e = rpc(url, "eth_getTransactionCount", [a, tag])
+        row.append(str(int(n, 16)) if e is None else "ERR")
+        for t in toks:
+            r, e = rpc(url, "eth_call", [{"to": t, "data": "0x70a08231" + "0" * 24 + a[2:]}, tag])
+            row.append(str(int(r, 16)) if e is None and r and r != "0x" else "ERR")
+        return " ".join(row)
+
+    with cf.ThreadPoolExecutor(32) as ex:
+        rows = list(ex.map(one, addrs))
+    open(os.path.join(od, "state"), "w").write("\n".join(rows) + "\n")
+    print(json.dumps({"addresses": len(rows), "errors": sum(r.count("ERR") for r in rows)}))
+
+
+def load_state(p):
+    d = {}
+    for l in open(p):
+        f = l.split()
+        if f:
+            d[f[0]] = f[1:]
+    return d
+
+
+def cmd_compare(scan, dirs):
+    exp = set(l.strip() for l in open(os.path.join(scan, "hashes")) if l.strip())
+    by_id = bool(exp) and " " in next(iter(exp))
+    rep = {"expected_txs": len(exp), "key": "sender nonce_key nonce" if by_id else "tx hash", "chains": {}}
+    states = {}
+    for d in dirs:
+        name = os.path.basename(os.path.normpath(d))
+        got, failed, dup = {}, 0, 0
+        for l in open(os.path.join(d, "txs")):
+            f = l.split()
+            if not f:
+                continue
+            dup += f[0] in got
+            got[f[0]] = f
+            failed += f[2] != "1"
+        gs = set(got)
+        if by_id:
+            ids = [l.strip() for l in open(os.path.join(d, "ids")) if l.strip()]
+            dup = len(ids) - len(set(ids)); gs = set(ids)
+        miss = sorted(exp - gs); extra = sorted(gs - exp)
+        rep["chains"][name] = {"included": len(gs), "duplicates": dup, "failed_status": failed,
+                               "missing": len(miss), "extra": len(extra),
+                               "missing_sample": miss[:10], "extra_sample": extra[:10],
+                               "gas_used_total": sum(int(g[3]) for g in got.values() if by_id or g[0] in exp),
+                               "miners": sorted(set(l.split()[4] for l in open(os.path.join(d, "blocks")) if l.split()))}
+        open(os.path.join(d, "missing"), "w").write("\n".join(miss) + "\n")
+        open(os.path.join(d, "extra"), "w").write("\n".join(extra) + "\n")
+        sp = os.path.join(d, "state")
+        if os.path.exists(sp):
+            states[name] = load_state(sp)
+    # per transaction: the same status and gas used on every chain as on the first
+    gots = {}
+    for d in dirs:
+        g = {}
+        for l in open(os.path.join(d, "txs")):
+            f = l.split()
+            if f:
+                g[f[0]] = (f[2], f[3])
+        gots[os.path.basename(os.path.normpath(d))] = g
+    gn = [] if by_id else list(gots)
+    for b in gn[1:]:
+        a = gn[0]
+        diff = [[h, v, gots[b].get(h)] for h, v in gots[a].items() if h in gots[b] and gots[b][h] != v]
+        rep["tx_diff_%s_vs_%s" % (a, b)] = {"common": len(set(gots[a]) & set(gots[b])), "differ": len(diff), "sample": diff[:10]}
+    names = list(states)
+    for b in names[1:]:
+        a = names[0]
+        diffs = [[k, v, states[b].get(k)] for k, v in states[a].items() if states[b].get(k) != v]
+        rep["state_diff_%s_vs_%s" % (a, b)] = {"addresses": len(states[a]), "differ": len(diffs), "sample": diffs[:30]}
+    print(json.dumps(rep, indent=1))
+
+
+def main():
+    a = sys.argv[1:]
+    if not a:
+        die("usage: spec|scan|chain|state|compare")
+    c = a[0]
+    if c == "spec":
+        cmd_spec(*a[1:7])
+    elif c == "scan":
+        cmd_scan(a[1], a[2], int(a[3]) if len(a) > 3 else 0)
+    elif c == "spec-exp":
+        cmd_spec_exp(*a[1:8])
+    elif c == "chain":
+        cmd_chain(a[1], a[2], int(a[3]) if len(a) > 3 else 1, len(a) > 4 and a[4] == "full")
+    elif c == "state":
+        cmd_state(a[1], a[2], a[3], a[4], a[5] if len(a) > 5 else "latest")
+    elif c == "compare":
+        cmd_compare(a[1], a[2:])
+    else:
+        die("unknown command " + c)
+
+
+if __name__ == "__main__":
+    main()
