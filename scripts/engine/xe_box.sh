@@ -220,7 +220,7 @@ verify)
 show)
   for t in "$@"; do
     printf '%s' "$t"
-    for m in tps block_p50_ms block_p99_ms blocks import_ok import_first_bad; do
+    for m in tps block_p50_ms block_p99_ms blocks cpu_us_tx cpu_cores import_ok import_first_bad; do
       printf ' %s=%s' $m "$(grep -ho "\"metric\":\"$m\",\"value\":[0-9.]*" "$SD/results/$t.jsonl" 2> /dev/null | head -1 | sed 's/.*://')"
     done
     awk '$2 ~ /^load\.(oom|peak_rss_bytes|cgroup_peak_bytes)$/ { printf " %s=%s", substr($2, 6), $5 }' $SD/results/$t.load.tempolang@*.out 2> /dev/null

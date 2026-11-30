@@ -11,6 +11,10 @@
 # first drops the blocks before the first with a transaction, so a phase whose
 # txgen spends its first seconds deriving keys is measured from its first
 # transfer (without it those empty blocks past the 5 count in the span).
+# LOAD_CPU=<file> ("<ms> <usage_usec>" lines: the node cgroup's cpu.stat over
+# the phase, load.sh): cpu_us_tx, its CPU from the first kept block's
+# timestamp to the last's (each interpolated between the samples around it)
+# over the transactions tps counts, and cpu_cores, that CPU over the span.
 #   load_sum.py <rpc url> <lo> <read bytes> <out>
 import json, os, sys, urllib.request
 url, lo, rd, out = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
@@ -40,3 +44,19 @@ print("blocks", len(k)); print("txs", tx); print("span_s", round(span, 1))
 print("tps", round(tx / span, 1) if span else ""); print("mgas_s", round(gas / span / 1e6, 2) if span else "")
 print("block_p50_ms", q(0.5)); print("block_p99_ms", q(0.99))
 print("read_b_per_tx", round(rd / tx, 1) if tx else "")
+def cpu_at(sm, t):
+    for (t0, u0), (t1, u1) in zip(sm, sm[1:]):
+        if t0 <= t <= t1:
+            return u0 + (u1 - u0) * (t - t0) / (t1 - t0) if t1 > t0 else u0
+    return None
+cu = None
+if os.environ.get("LOAD_CPU") and len(k) > 1:
+    try:
+        sm = [tuple(int(x) for x in l.split()) for l in open(os.environ["LOAD_CPU"]) if len(l.split()) == 2]
+    except (OSError, ValueError):
+        sm = []
+    a, b = cpu_at(sm, k[0]["timestamp_ms"]), cpu_at(sm, k[-1]["timestamp_ms"])
+    if a is not None and b is not None:
+        cu = b - a
+print("cpu_us_tx", round(cu / tx, 2) if cu is not None and tx else "")
+print("cpu_cores", round(cu / 1e6 / span, 2) if cu is not None and span else "")
