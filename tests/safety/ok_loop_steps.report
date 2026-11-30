@@ -1,0 +1,9 @@
+fn sum line 10 cost 229 traps 5 unproven 0 raw 0 @total @pre
+fn cpy line 21 cost 44 traps 6 unproven 0 raw 0 @total
+fn halt line 30 cost 4 traps 1 unproven 0 raw 0 @total
+fn cpf line 35 cost 54 traps 7 unproven 0 raw 0 @total
+fn sl line 42 cost 10 traps 4 unproven 0 raw 0 @total
+fn win line 50 cost 10 traps 4 unproven 0 raw 0 @total
+fn main line 61 cost 323 traps 11 unproven 0 raw 0 @total
+summary fns 7 bounded 7 recursive 0 unbounded 0 bound_attr 0 total_attr 7 traps 38 unproven 0 raw 0 alloc_fns 0 run_reach 0 alloc_in_run 0 violations 0 inferred 0 dropped 0
+region: 6 raw sites and 8 additions proven, 7 call sites checked, 0 functions with requirements, 7 of 7 span arguments proven

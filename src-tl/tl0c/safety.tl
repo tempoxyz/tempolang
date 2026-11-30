@@ -110,7 +110,9 @@
 // of its condition has the body's only assignment to x a top-level
 // "x = x + K;" (K >= 1), no continue in the body before that step, and hi(T) - lo (that
 // + 1) at most the fuel, lo x's lower bound on entry (the body only steps
-// x up, so it never drops below it). A depth guard counts as proven when the function is
+// x up, so it never drops below it); or every assignment to x is such a
+// step, one a statement of the body, each continue after a step in a
+// block around it (sf_inc_multi), with K the least step. A depth guard counts as proven when the function is
 // not recursive (its callers' depth is the caller's guard's business).
 //
 // tlc check0 prints all of this per function and a summary (sf_report).
@@ -135,6 +137,8 @@ const SF_FIT_SUM = SYM_CAP;
 const SF_FIT_MUL = SYM_CAP + SYM_CAP;
 // A difference fact b <= a + c, kept as b to a + SF_DIF (sf_dif_add).
 const SF_DIF = SYM_CAP + SYM_CAP + SYM_CAP;
+// sf_win_add's kind: x + y <= K for a local K (sf_rlk, sf_rlvk beside).
+const SF_FIT_WIN = SYM_CAP * 4;
 const SF_IJ = 4096;          // if-join entries over all open ifs and loops
 const SF_LW_BUDGET = 65536;  // tokens a function's loop joins may walk quietly
 const SF_LW_PASSES = 16;     // quiet body walks for a loop's invariant
@@ -516,6 +520,8 @@ var sf_rls: [u64; SF_REL];
 @capacity(SF_REL, drop) var sf_nrl: u64;
 // The relation an accessor guard's call left (sf_gd_call): 1, else 0.
 var sf_rlg: [u8; SF_REL];
+var sf_rlk: [u64; SF_REL];
+var sf_rlvk: [u64; SF_REL];
 var sf_pms: [u64; SF_PM];
 @capacity(SF_PM, drop) var sf_npm: u64;
 // Pending results saved by each enclosing if: at its start (for the else
@@ -4834,12 +4840,77 @@ fn sf_infer_ranges() -> u64 {
     return 0;
 }
 
+// x + y <= kk is known (kk a local): kept as the relation x to
+// y + SF_FIT_WIN, kk and its version beside it (sf_rlk, sf_rlvk), which no
+// other query matches.
+@total fn sf_win_add(x: u64, y: u64, kk: u64) -> u64 {
+    if sf_nrl < SF_REL {
+        if x >= SYM_CAP || y >= SYM_CAP || kk >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        sf_rls[sf_nrl] = 0;
+        sf_rlg[sf_nrl] = 0;
+        sf_rla[sf_nrl] = x;
+        sf_rlb[sf_nrl] = y + SF_FIT_WIN;
+        sf_rlva[sf_nrl] = sf_ver[x];
+        sf_rlvb[sf_nrl] = sf_ver[y];
+        sf_rlk[sf_nrl] = kk;
+        sf_rlvk[sf_nrl] = sf_ver[kk];
+        sf_nrl = sf_nrl + 1;
+    }
+    return 0;
+}
+
+// Whether a + b <= kk is known, in either order (all three locals, none
+// assigned since): a window of b bytes at offset a inside kk bytes.
+@total fn sf_win(a: u64, b: u64, kk: u64) -> u64 {
+    if a >= SYM_CAP || b >= SYM_CAP || kk >= SYM_CAP {
+        return 0;
+    }
+    let i = 0;
+    while i < sf_nrl fuel SF_REL {
+        let x = sf_rla[i];
+        let y = sf_rlb[i];
+        if sf_rlk[i] == kk && ((x == a && y == b + SF_FIT_WIN) || (x == b && y == a + SF_FIT_WIN)) {
+            let yb = a;
+            if x == a {
+                yb = b;
+            }
+            if x >= SYM_CAP || yb >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            if sf_rlva[i] == sf_ver[x] && sf_rlvb[i] == sf_ver[yb] && sf_rlvk[i] == sf_ver[kk] {
+                return 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 // The five-token atom x > K - y (or x > K / y) assumed false, or x <= K - y
 // (x <= K / y) assumed true, K one token: x + y (x * y) is at most K, which
 // the condition computed without a trap, so it fits.
 @total fn sf_atom_fit(s: u64, pos: u64) -> u64 {
     if s >= MAX_TOK - 5 {
         fail_at(1, 0);
+    }
+    // Flipped: K - y < x assumed false, or K - y >= x assumed true (K and
+    // y locals): x + y <= K (cw_win's "m - off < len").
+    if tok_kind[s] == TK_IDENT && sf_isp(s + 1, P_MINUS) && tok_kind[s + 2] == TK_IDENT && tok_kind[s + 4] == TK_IDENT && ((pos == 0 && sf_isp(s + 3, P_LT)) || (pos != 0 && sf_isp(s + 3, P_GE))) {
+        let fk = tok_val[s];
+        let fy = tok_val[s + 2];
+        let fx = tok_val[s + 4];
+        if fk >= SYM_CAP || fy >= SYM_CAP || fx >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        if sf_loc[fx] == 0 || sf_loc[fy] == 0 || cy_stale(fx) || cy_stale(fy) {
+            return 0;
+        }
+        if sf_loc[fx] != 3 && sf_loc[fy] != 3 && sf_loc[fk] != 0 && sf_loc[fk] != 3 && !cy_stale(fk) {
+            sf_win_add(fx, fy, fk);
+        }
+        return 0;
     }
     if tok_kind[s] != TK_IDENT || tok_kind[s + 4] != TK_IDENT {
         return 0;
@@ -4867,6 +4938,12 @@ fn sf_infer_ranges() -> u64 {
         return 0;
     }
     sf_fit_add(x, y, k);
+    // K a local too (not a global a call may store): x + y <= K, a window
+    // of x bytes at offset y inside K (tl0c/region.tl rg_win_at).
+    let kk = tok_val[s + 2];
+    if k == SF_FIT_SUM && tok_kind[s + 2] == TK_IDENT && kk < SYM_CAP && sf_loc[x] != 3 && sf_loc[y] != 3 && sf_loc[kk] != 0 && sf_loc[kk] != 3 && !cy_stale(kk) {
+        sf_win_add(x, y, kk);
+    }
     return 0;
 }
 
@@ -5039,7 +5116,7 @@ fn sf_infer_ranges() -> u64 {
         let b = sf_rlb[i];
         let d = sf_rls[i];
         let dif = 0;
-        if b >= SF_DIF {
+        if b >= SF_DIF && b < SF_FIT_WIN {
             dif = 1;
             b = b - SF_DIF;
         }
@@ -7319,6 +7396,7 @@ fn sf_stmt() -> u64 {
             if s0 >= MAX_TOK {
                 fail_at(1, 0);
             }
+            rg_rs0 = s0;
             rg_return(tok_line[s0], sf_dvx);
             if sf_dvx == 0 && sf_dead == 0 {
                 sf_cretr = 1;
@@ -7836,6 +7914,75 @@ fn sf_ij_put(b: u64, k: u64) -> u64 {
     return 0;
 }
 
+// The versions the joined locals have before an if's branches
+// (sf_rel_carry reads them).
+var sf_ijv: [u64; SF_IJ];
+fn sf_ij_ver(b: u64, k: u64) -> u64 {
+    let i = b;
+    let ie = sf_ijend(b, k);
+    while i < ie fuel SF_IJ {
+        let x = sf_ijx[i];
+        if x >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        sf_ijv[i] = sf_ver[x];
+        i = i + 1;
+    }
+    return 0;
+}
+
+// After an if one branch of which always leaves, and the havoc: a joined
+// local that only the leaving branch assigns (none of tokens s..e, the
+// path that goes on, does) has its value from before the if, so each
+// relation on it from before the if (one of the first rm, keyed by the
+// version sf_ij_ver saw) holds again under its new version. The leaving
+// branch's own state reaches only its exits (a continue joins the loop's
+// head, sf_lw_move): px_eqb's "if ... { i = i + 8; continue; }" keeps
+// i < n for the byte loads after it.
+fn sf_rel_carry(b: u64, k: u64, rm: u64, s: u64, e: u64) -> u64 {
+    if rm > SF_REL || rm > sf_nrl {
+        fail_at(1, 0);
+    }
+    let i = b;
+    let ie = sf_ijend(b, k);
+    while i < ie fuel SF_IJ {
+        let x = sf_ijx[i];
+        if x >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        if x != 0 && sf_loc[x] == 1 && sf_assigns(x, s, e) == 0 {
+            let v0 = sf_ijv[i];
+            let j = 0;
+            while j < rm fuel SF_REL {
+                if sf_rla[j] == x && sf_rlva[j] == v0 {
+                    sf_rlva[j] = sf_ver[x];
+                }
+                if sf_rlb[j] == x && sf_rlvb[j] == v0 {
+                    sf_rlvb[j] = sf_ver[x];
+                }
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// Whether tokens s..e assign or declare x.
+fn sf_assigns(x: u64, s: u64, e: u64) -> u64 {
+    let t = s;
+    if e > MAX_TOK {
+        fail_at(1, 0);
+    }
+    while t < e fuel MAX_TOK {
+        if t > 0 && sf_tk(t) == TK_IDENT && sf_tv(t) == x && ((sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT)) || sf_iskw(t - 1, S_LET)) {
+            return 1;
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
 // After "if": the condition's facts hold in the then block and their
 // negation in the else block (or, with no else, on the way past the then
 // block). After the if, a local a branch assigns is in the join of its
@@ -7870,6 +8017,7 @@ fn sf_if() -> u64 {
     let pv = sf_npv;
     let p0 = sf_npm;
     let pb = sf_pm_save(p0);
+    sf_ij_ver(b, k);
     sf_assume(cs, ce, 1);
     es_cond(cs, ce, 1);
     let ct = sf_block_d(dep - 1);
@@ -7954,6 +8102,11 @@ fn sf_if() -> u64 {
     sf_havoc(st, tp);
     if sf_ncall != nc {
         sf_gh_span(st, tp);
+    }
+    if tx && ex == 0 {
+        sf_rel_carry(b, k, rm, te, tp);
+    } else if ex && tx == 0 {
+        sf_rel_carry(b, k, rm, cs, te);
     }
     if tx && ex == 0 && sf_clobbers(cs, ce, te, tp) == 0 {
         // Only the else path (or none) goes on, and it keeps the
@@ -8081,10 +8234,14 @@ fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
                     op = sf_flip(op);
                 }
                 let k = 0;
+                let km = 0;
                 if (op == P_LT || op == P_LE) && sf_tk(xt) == TK_IDENT && sf_loc[sf_ts(xt)] != 0 {
                     k = sf_inc_ok(tok_val[xt], bs, be, 0);
                     if cpos < be && sf_inc_at >= cpos {
                         k = 0;
+                    }
+                    if k == 0 {
+                        km = sf_inc_multi(tok_val[xt], bs, be);
                     }
                 }
                 // A decreasing local: T < x (T <= x), flipped back to x > T.
@@ -8133,7 +8290,12 @@ fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
                     }
                     ic_lin_dn(tt, kd, r, cs, bs, be, !(b == SF_NONE || xhi >= T0_U64_MAX));
                 }
-                if k != 0 {
+                // several steps (km): at least km a pass, the same bound
+                let ks = k;
+                if ks == 0 {
+                    ks = km;
+                }
+                if ks != 0 {
                     // x >= lo (its bound on entry, sf_wlo: the body only
                     // steps it up) steps by k while x < T (x <= T): at
                     // most ceil((hi(T) - lo) / k) (floor((hi(T) - lo) / k)
@@ -8155,34 +8317,37 @@ fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
                     if sf_rhi > lo {
                         h = sf_rhi - lo;
                     }
-                    let b = h / k;
+                    let b = h / ks;
                     if op == P_LE {
                         b = sf_add64(b, 1);
-                    } else if h % k != 0 {
+                    } else if h % ks != 0 {
                         if b >= T0_U64_MAX {
                             fail_at(1, 0);
                         }
                         b = b + 1;
                     }
                     best = sf_min(best, b);
-                    // symbolically (tl0c/cost.tl ic_lin_up): at most
-                    // (T + r) / k, r = k - 1 - lo (k - lo), at least 0
-                    let r = k;
-                    if op == P_LT {
-                        r = k - 1;
+                    // symbolically (tl0c/cost.tl ic_lin_up), for one step
+                    // a pass: at most (T + r) / k, r = k - 1 - lo (k -
+                    // lo), at least 0
+                    if k != 0 {
+                        let r = k;
+                        if op == P_LT {
+                            r = k - 1;
+                        }
+                        if lo >= r {
+                            r = 0;
+                        } else {
+                            r = r - lo;
+                        }
+                        // no bound on T but its type's: a local at most a
+                        // size counts as that size
+                        let bl = b;
+                        if sf_rhi >= T0_U64_MAX {
+                            bl = SF_NONE;
+                        }
+                        ic_lin_up(tt, k, r, bl);
                     }
-                    if lo >= r {
-                        r = 0;
-                    } else {
-                        r = r - lo;
-                    }
-                    // no bound on T but its type's: a local at most a
-                    // size counts as that size
-                    let bl = b;
-                    if sf_rhi >= T0_U64_MAX {
-                        bl = SF_NONE;
-                    }
-                    ic_lin_up(tt, k, r, bl);
                 }
             } else if t - a == 5 {
                 ic_cj5(a, cs, bs, be, cpos);
@@ -8192,6 +8357,98 @@ fn sf_iters(cs: u64, ce: u64, bs: u64, be: u64, wb: u64, wn: u64) -> u64 {
         t = t + 1;
     }
     return best;
+}
+
+// Steps that cover a continue (sf_inc_multi): per open block depth below
+// the loop body, whether a step ran earlier in it.
+const SF_IM_D = 64;
+var sf_im_cov: [u64; 64];
+
+// K, the least step, when every assignment to x in the body bs..be is a
+// step "x = x + K;" (K >= 1 a number or const) at the head of a statement,
+// the body declares no x, one step is a statement of the body itself, and
+// each continue of this loop (not of a loop inside it) follows a step
+// earlier in a block that encloses it; else 0. Then every pass through the
+// body, to its end or to a continue, steps x up by at least K (several
+// steps only add): px_eqb's "if n - i >= 8 && ... { i = i + 8; continue; }"
+// then "i = i + 1;". Only the fuel bound reads it (sf_iters), not the fuel
+// caps or cost.tl's trips, which need one step per pass.
+fn sf_inc_multi(x: u64, bs: u64, be: u64) -> u64 {
+    if x >= SYM_CAP || bs == 0 || be >= MAX_TOK || bs >= be || !sf_isp(bs, P_LB) {
+        return 0;
+    }
+    if sf_loc[x] == 3 && sf_has_call(bs, be) && sf_gkept(x, bs, be) == 0 {
+        return 0;
+    }
+    let kmin = 0;
+    let d = 0;
+    let inner = 0;
+    let wpend = 0;
+    let t = bs;
+    while t <= be && t < MAX_TOK - 6 fuel MAX_TOK {
+        if sf_isp(t, P_LB) {
+            if d >= SF_IM_D - 1 {
+                return 0;
+            }
+            d = d + 1;
+            sf_im_cov[d] = 0;
+            if wpend != 0 && inner == 0 {
+                inner = d;
+            }
+            wpend = 0;
+        } else if sf_isp(t, P_RB) {
+            if d == 0 {
+                return 0;
+            }
+            if inner == d {
+                inner = 0;
+            }
+            d = d - 1;
+        } else if sf_iskw(t, S_WHILE) {
+            wpend = 1;
+        } else if sf_iskw(t, S_CONTINUE) && inner == 0 {
+            // a continue of this loop: some enclosing block stepped first
+            let cov = 0;
+            let j = 1;
+            while j <= d && j < SF_IM_D fuel SF_IM_D {
+                if sf_im_cov[j] != 0 {
+                    cov = 1;
+                }
+                j = j + 1;
+            }
+            if cov == 0 {
+                return 0;
+            }
+        } else if t > 0 && sf_tk(t) == TK_IDENT && sf_tv(t) == x && !sf_isp(t - 1, P_DOT) {
+            if sf_iskw(t - 1, S_LET) {
+                return 0;
+            }
+            if sf_isp(t + 1, P_EQ) {
+                let kv = 0;
+                if (sf_isp(t - 1, P_SEMI) || sf_isp(t - 1, P_LB) || sf_isp(t - 1, P_RB)) && sf_tk(t + 2) == TK_IDENT && sf_tv(t + 2) == x && sf_isp(t + 3, P_PLUS) && sf_isp(t + 5, P_SEMI) {
+                    if sf_tk(t + 4) == TK_NUM {
+                        kv = sf_tv(t + 4);
+                    } else if sf_tk(t + 4) == TK_IDENT && cn_def[sf_ts(t + 4)] {
+                        kv = cn_val[sf_ts(t + 4)];
+                    }
+                }
+                if kv == 0 || d == 0 {
+                    return 0;
+                }
+                if kmin == 0 || kv < kmin {
+                    kmin = kv;
+                }
+                if d < SF_IM_D {
+                    sf_im_cov[d] = 1;
+                }
+            }
+        }
+        t = t + 1;
+    }
+    if t <= be || d != 0 || sf_im_cov[1] == 0 {
+        return 0;
+    }
+    return kmin;
 }
 
 // The token of the step sf_inc_ok last accepted.

@@ -178,7 +178,7 @@ var xb_s_htouch: [u8; 16] = "huge_touch";
 var xb_k_nopop: [u8; 16] = " pop=fallback";
 
 // The bytes of the global array s up to its first NUL, at most n.
-@trusted("load8 of s[0..n): s names a global byte array of at least n bytes (each caller passes one with its declared size)") fn xb_ps(s: u64, n: u64) -> u64 {
+@span(s, n) fn xb_ps(s: u64, n: u64) -> u64 {
     let i = 0;
     while i < n && i < 64 fuel 64 {
         let c = load8(s + i);
@@ -263,13 +263,13 @@ fn xb_mode(m: u64) -> u64 {
     return 0;
 }
 
-fn xb_kv(k: u64, n: u64, v: u64) -> u64 {
+@span(k, n) fn xb_kv(k: u64, n: u64, v: u64) -> u64 {
     xb_ps(k, n);
     put_num(v);
     return 0;
 }
 
-fn xb_kfx(k: u64, n: u64, v: u64) -> u64 {
+@span(k, n) fn xb_kfx(k: u64, n: u64, v: u64) -> u64 {
     xb_ps(k, n);
     xb_fx(v);
     return 0;
@@ -1142,7 +1142,7 @@ fn xb_bar() -> u64 {
     return 0;
 }
 
-fn xb_fault_line(kind: u64, kn: u64, ns100: u64, note: u64) -> u64 {
+@span(kind, kn) fn xb_fault_line(kind: u64, kn: u64, ns100: u64, note: u64) -> u64 {
     xb_ps(xb_s_head, 16);
     xb_ps(xb_s_fault, 8);
     xb_ps(xb_k_kind, 8);

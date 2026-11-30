@@ -147,7 +147,7 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
     store64(base + i * 8, v);
     return 0;
 }
-@trusted("base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes") @span(base, n, return, k) fn vpx_sl(base: u64, n: u64, off: u64, k: u64) -> u64 {
+@span(base, n, return, k) fn vpx_sl(base: u64, n: u64, off: u64, k: u64) -> u64 {
     if off > n || k > n - off { rt_fatal(70); return 0; }
     return base + off;
 }

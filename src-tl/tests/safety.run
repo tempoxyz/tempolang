@@ -979,3 +979,25 @@ check0 < tests/safety/ok_align_region.tl => tests/safety/ok_align_region.report
 !1 check0 < tests/safety/reject_align_region.tl => tests/safety/reject_align_region.report
 !1 build0 < tests/safety/reject_align_short.tl => tests/safety/reject_align_short.out
 !1 check0 < tests/safety/reject_align_short.tl => tests/safety/reject_align_short.report
+build0 < tests/safety/ok_loop_steps.tl
+check0 < tests/safety/ok_loop_steps.tl => tests/safety/ok_loop_steps.report
+build0 < tests/safety/ok_loop_carry.tl
+check0 < tests/safety/ok_loop_carry.tl => tests/safety/ok_loop_carry.report
+!1 build0 < tests/safety/reject_loop_steps_skip.tl => tests/safety/reject_loop_steps_skip.out
+!1 check0 < tests/safety/reject_loop_steps_skip.tl => tests/safety/reject_loop_steps_skip.report
+!1 build0 < tests/safety/reject_loop_steps_reset.tl => tests/safety/reject_loop_steps_reset.out
+!1 check0 < tests/safety/reject_loop_steps_reset.tl => tests/safety/reject_loop_steps_reset.report
+!1 build0 < tests/safety/reject_loop_steps_inner.tl => tests/safety/reject_loop_steps_inner.out
+!1 check0 < tests/safety/reject_loop_steps_inner.tl => tests/safety/reject_loop_steps_inner.report
+!1 build0 < tests/safety/reject_carry_falls.tl => tests/safety/reject_carry_falls.out
+!1 check0 < tests/safety/reject_carry_falls.tl => tests/safety/reject_carry_falls.report
+!1 build0 < tests/safety/reject_carry_else.tl => tests/safety/reject_carry_else.out
+!1 check0 < tests/safety/reject_carry_else.tl => tests/safety/reject_carry_else.report
+!1 build0 < tests/safety/reject_win_other.tl => tests/safety/reject_win_other.out
+!1 check0 < tests/safety/reject_win_other.tl => tests/safety/reject_win_other.report
+!1 build0 < tests/safety/reject_win_moved.tl => tests/safety/reject_win_moved.out
+!1 check0 < tests/safety/reject_win_moved.tl => tests/safety/reject_win_moved.report
+!1 build0 < tests/safety/reject_dead_ret.tl => tests/safety/reject_dead_ret.out
+!1 check0 < tests/safety/reject_dead_ret.tl => tests/safety/reject_dead_ret.report
+!1 build0 < tests/safety/reject_win_flip.tl => tests/safety/reject_win_flip.out
+!1 check0 < tests/safety/reject_win_flip.tl => tests/safety/reject_win_flip.report

@@ -68,7 +68,7 @@ const MEM_BAD = 70;
 }
 
 // The k bytes at base + off of a span of n bytes, as a span of k bytes.
-@trusted("base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes") @span(base, n, return, k) fn mem_sl(base: u64, n: u64, off: u64, k: u64) -> u64 {
+@span(base, n, return, k) fn mem_sl(base: u64, n: u64, off: u64, k: u64) -> u64 {
     if off > n || k > n - off {
         mem_bad();
     }

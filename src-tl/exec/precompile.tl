@@ -230,7 +230,7 @@ var pc_memo_len: u64;
 var pc_memo_out: [u64; 4];
 
 // The n bytes at byte o of p, a span of len bytes, as a span of its own.
-@trusted("o + n <= len, checked: the window lies inside the span; halts otherwise") @span(p, len, return, n) fn pc_sub(p: u64, len: u64, o: u64, n: u64) -> u64 {
+@span(p, len, return, n) fn pc_sub(p: u64, len: u64, o: u64, n: u64) -> u64 {
     if o > len || n > len - o { rt_fatal(SPAN_BAD); return 0; }
     return p + o;
 }
