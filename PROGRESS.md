@@ -35,7 +35,14 @@ plain gets a typed let so its planted call stays a call.
 ## Measured (hosted Hand, counts only)
 - xe_cg: unchanged (kernel 699.2 -> 699.1; per function identical).
 - tlc: 1,963,475 -> 2,037,203 bytes.
-- See the result for ft_budget and validator size at the final head.
+- ft_budget (expiring / txg): 43,888 / 46,576 -> 43,425 / 46,105 (-1.05% / -1.01%).
+- validator (default build): 6,577,349 -> 6,913,221 bytes (+5.1%); static
+  instructions 1,539,171 -> 1,613,118 (+4.8%).
+- gates80 at c318b3e65: green apart from scorecard dup_bodies 37 > 36 (as
+  on main) and host process-limit failures; those reran alone and passed
+  (fee, store, node/check0, xe_m1, node/benef, node/par, fuzz_tlc,
+  bugrev/d3_vpx_churn); tlnet rpconly, fetch_blocks and mixnet_follow are
+  the known host failures.
 
 ## Box A/B still to run
 xe_kern 20k/1M parts 0/7 N=8, xe_sys bal/probe, replay N=8 ab.sh.
