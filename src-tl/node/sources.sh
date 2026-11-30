@@ -155,6 +155,11 @@ if [ "${STATE_FILES:-}" = xe ]; then
   XSV_ADM_SRC="$S/xe/xe_src_adm.tl $FWD/xe_src.tl"
 fi
 SF_DISK=0
+# xe/xe_sys.tl's code page for pause and fence (store/r3.tl's waits and
+# wakes, node/val_glue.tl nd_warm maps it at startup): linked in every state
+# mode unless xe's files (XE_FILES, or disk3's D3_XE seam) link it
+R3XS=$S/xe/xe_sys.tl
+if [ -n "$XE_FILES" ] || [ "${D3_XE:-}" = 1 ]; then R3XS=; fi
 if [ "${STATE_FILES:-}" = disk2 ]; then echo "sources.sh: STATE_FILES=disk2 is retired: use disk3 (docs/engine/disk3.md)" >&2; exit 2; fi
 # STATE_FILES=disk3: the backend at layer 2 (node/state_disk3.tl over the
 # record table store/v3_rt.tl and datadir v2; docs/engine/disk3.md): its
@@ -183,7 +188,7 @@ if [ "${STATE_FILES:-}" = disk3 ]; then
   else
     echo 'fn sf_exec_full() -> u64 { return 0; }' > "$SD3/sf_exec.tl"
   fi
-  STATE_FILES="$T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_nrun.tl $T/v2_file.tl $T/v2_wal_file.tl $T/uring.tl $T/v2_file_batch.tl $T/v3_pf.tl $T/seed.tl $T/v3_rt.tl $T/r3_sys.tl $T/fork_skip.tl $T/r3.tl $T/v3_r3p.tl $S/node/state_disk3_canary_none.tl $S/node/state_disk3.tl $S/node/state_disk3_pf.tl $S/node/state_disk3_pfb.tl $S/node/state_disk3_r3.tl $S/node/state_disk3_pipe.tl $S/node/state_disk3_stx.tl $S/node/state_disk2_rd.tl $S/node/state_disk3_rd.tl $S/node/state_disk3_hot.tl $S/node/state_disk3_rds.tl $S/node/state_disk3_kid.tl $S/node/state_disk3_par.tl $S/node/state_disk3_fxs.tl $D3SH $D3XE $S/node/state_disk3_stub.tl $SD3/sf_exec.tl"
+  STATE_FILES="$T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_nrun.tl $T/v2_file.tl $T/v2_wal_file.tl $T/uring.tl $T/v2_file_batch.tl $T/v3_pf.tl $T/seed.tl $T/v3_rt.tl $R3XS $T/r3_sys.tl $T/fork_skip.tl $T/r3.tl $T/v3_r3p.tl $S/node/state_disk3_canary_none.tl $S/node/state_disk3.tl $S/node/state_disk3_pf.tl $S/node/state_disk3_pfb.tl $S/node/state_disk3_r3.tl $S/node/state_disk3_pipe.tl $S/node/state_disk3_stx.tl $S/node/state_disk2_rd.tl $S/node/state_disk3_rd.tl $S/node/state_disk3_hot.tl $S/node/state_disk3_rds.tl $S/node/state_disk3_kid.tl $S/node/state_disk3_par.tl $S/node/state_disk3_fxs.tl $D3SH $D3XE $S/node/state_disk3_stub.tl $SD3/sf_exec.tl"
 fi
 if [ "${STATE_FILES:-}" = full ]; then
   # store/fork_skip.tl (fork hygiene: state_r3.tl's workers and xe_x4.tl's
@@ -204,9 +209,9 @@ if [ "${STATE_FILES:-}" = full ]; then
   if [ "${FULL_R3:-0}" = 1 ]; then
     SR3D=$(mktemp -d)
     echo "const SR3_WMIB = $SR3_WMIB;" > "$SR3D/state_r3_w.tl"
-    STATE_FILES="$STATE_FILES $T/pages.tl $T/r3_sys.tl $T/r3.tl $S/xe/xe_r3p_mem.tl $SR3D/state_r3_w.tl $T/state_r3.tl"
+    STATE_FILES="$STATE_FILES $T/pages.tl $R3XS $T/r3_sys.tl $T/r3.tl $S/xe/xe_r3p_mem.tl $SR3D/state_r3_w.tl $T/state_r3.tl"
   else
-    STATE_FILES="$STATE_FILES $T/state_r3_none.tl"
+    STATE_FILES="$STATE_FILES $R3XS $T/state_r3_none.tl"
   fi
   # state_full.tl's bk_state_begin_block stacks pending blocks on tl-store's
   # st_begin_one, and its bk_state_commit files the block's records (for

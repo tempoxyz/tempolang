@@ -16,6 +16,7 @@ store/lines.tl
 store/kv_rng.tl
 store/state.tl
 store/state_r3_none.tl
+xe/xe_sys.tl
 store/r3_sys.tl
 store/r3.tl
 xe/xe_r3p_mem.tl

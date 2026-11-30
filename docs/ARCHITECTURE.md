@@ -10729,7 +10729,7 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | xe_stage's waits, close and seal posts (xe/xe_stage.tl, no caller yet) | mc_xstage | no lost wake, no slot reused early; the close and seal posts (SEAL 1) race-free beside the stages, one writer, a dead stage process halts L | xsg_done without its wake; found and fixed: xsg_wait_done's sleep on a stale read of the word, xsg_wait_free's on a word no stage wakes, a slot reused after a drop, xsg_wait_done's wait for good on a stage that died, a second drop hiding the first's epochs |
 | xe_seal's root helper (xe/xe_seal.tl) | mc_xseal | no lost wake, the answer ordered after the root, a dead helper survived | bugrev/xsl_answer_early |
 | TL_XE=4's sealer Z: L's posts (HOT, early or late FIN, a refused proposal) and waits, Z's loop and its answer (xe/xe_x4.tl; the receipts' bytes and trie are stubs) | mc_x4 | no lost wake with timeouts off, payload and answer race-free, one writer per word, the root and bloom L takes those of its own inputs, a dead Z halts L (through its timeouts) | 5 planted: either wake removed, the answer before the serve, the sequence number before the op word (a wrong root), x4_hot's wait for the last answer removed (a race) |
-| r3's rings, close session (p1, barrier, p2, p3), root handoff, warm-up, stop and write-set ranges (WSR, MODE 4) (store/r3.tl) | mc_r3 | roots equal the inline engine's in every schedule, records and exports race-free, one producer; a WSR's mark published once its entries are applied | bugrev/r3_fork_mc (r3fork); 8 planted orders (2 on the WSR: the head before the record, no mark); fixed, with timeouts off: a full ring's wait, which only the worker's 1 ms nap timeout ended (r3_ring_nap), r3_stop's C_GONE wait (r3_stop_gone), r3_wait_all's and r3_wait_p3's re-read (r3_bar_wake, r3_p3_wake), r3_warm_wait's missing waker (r3_warm_wake) |
+| r3's rings, close session (p1, barrier, p2, p3), root handoff, warm-up, stop and write-set ranges (WSR, MODE 4) (store/r3.tl) | mc_r3 | roots equal the inline engine's in every schedule, records and exports race-free, one producer; a WSR's mark published once its entries are applied; the workers' empty-ring sleeps and the producer's full-ring sleep lose no wake with timeouts off (r3_idle_sleep, r3_wake_w, r3_wake_all, r3_slot_wait, r3_tail_set) | bugrev/r3_fork_mc (r3fork); 8 planted orders (2 on the WSR: the head before the record, no mark); 3 wake mutants (r3_wake_all's and r3_tail_set's fences, the announcement's number); fixed, with timeouts off: r3_stop's C_GONE wait (r3_stop_gone), r3_wait_all's and r3_wait_p3's re-read (r3_bar_wake, r3_p3_wake), r3_warm_wait's missing waker (r3_warm_wake), a full ring's wait (r3_ring) |
 | disk3's record table: one writer, forked readers (store/v3_rt.tl) | mc_v3 | every value a reader takes is the committed state at its pinned epoch, across the cuckoo index's moves (a fill that moves the read key to its other bucket) and its overflow behind both buckets; one writer; a forked child stays off the write paths | bugrev/mc_v3_miss_store_ahead (d3rd), mc_v3_fork_fill (d3fill), mc_v3_own_write (d3write); 10 reader canaries (the move sequence ignored or probed while odd, a move that keeps its cell's bucket flag, probes that skip the overflow among them), 3 publication-order mutants |
 | disk3's stager and r3's restart under it (node/state_disk3_stx.tl, store/v2_merge.tl) | mc_d3x | never two flips from one base generation, at most one merge at a time, every finalized entry in the pages at the new workers' fork; with TL_D3X_SETTLE=stream, nothing taken or adopted before the validator holds the new workers' store; a stager that fails (d3x_fail, d3x_rc) halts the validator with its code (FAIL), its wake not lost with timeouts off | bugrev/d3x_r3_merge_inflight_mc (r3bound); the stager loop's, d3x_r3_request's and the stream settle's lost wakes (fixed: d3x_req_woken, d3x_ack_woken, d3x_stream), d3x_fail's and d3x_rc's wake of TAKEN, slept through (d3x_fail_lost)) |
 | disk3's verifier workers (node/state_disk3_par.tl) | mc_d3w | a kept base holds exactly the hand's bytes; a kept block read no commit made after its hand | 7 planted check removals |
@@ -10751,8 +10751,9 @@ xq_sleep's, xh_until's and xn_wait1's waiter-side fences (the futex
 syscall drains the store buffer before it compares the word). Fixed:
 r3's producer spun on a full ring while its worker napped on a head
 nobody woke (r3_slot, r3_acct and r3_delacct publish without a wake),
-until the nap's 1 ms timeout; r3_slot_wait wakes the worker once before
-it spins on the tail, so the publishes stay a store each (r3_ring_nap).
+until the nap's 1 ms timeout; now a worker announces its sleep and a
+publish wakes it, and r3_slot_wait wakes it after its fence before it
+sleeps on the tail (r3_ring).
 r3_stop slept out a 1 ms timeout on almost every stop of stager-forked
 workers (C_GONE was stored without a wake; the worker now wakes it:
 r3_stop_gone). r3_wait_all and r3_wait_p3 slept on a second read of
@@ -10817,7 +10818,7 @@ tests/conc/unmodeled.txt. `scripts/meter.sh` (its plugin scripts/meter.d/conc.sh
 futex functions, M model-checked, U unmodeled, N unlisted; H harnesses" and
 meter conc_checked, and `--check` fails on an unlisted one or when M drops below the ratchet.
 
-Concurrency ratchet: conc_checked >= 64 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
+Concurrency ratchet: conc_checked >= 65 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
 
 What it rests on: the bound (PB preemptions, the workloads' sizes; no case
 is unbounded), x86-TSO as the memory model (non-temporal stores' weaker
