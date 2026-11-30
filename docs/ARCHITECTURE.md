@@ -4294,7 +4294,7 @@ on their direct callers (classification: propose.tl pr_classify,
 pr_cls_nonce, rcw_one, rcw_cls; the build and seal: pr_build,
 pr_build_retry, pr_seal, pipe.tl pp_seal; verification and the chain:
 voter.tl's vt_node_verify, vt_node_block, vt_apply, vt_anchor, vt_fin_ovl,
-vt_rewind_to, vt_parent_at, vpx.tl's vpx_hand, vpx_w_exec; recovery and
+vt_rewind_to, vt_parent_at, vpx.tl's vpx_hand, vpx_w_exec, state_disk3_fx.tl's d3k_build and ovl_kid_take (disk3's build child and its take); recovery and
 admission: sighash.tl recover_sender, tx_keyid, adm_fast.tl af_admit,
 mempool.tl mp_txh; the handler: hd_chctx_get, handler_ft.tl hd_ftp_check,
 state_disk3_pftx.tl v3k_exph; import.tl imp_list_root, rpc.tl rs_tx_hash,

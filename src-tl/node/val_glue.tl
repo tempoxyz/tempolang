@@ -250,6 +250,9 @@ var vg_sp_any: u64;               // 1 once a speculative build was wanted
 var vg_m_sp: [u8; 24] = " spec built/used ";
 var vg_m_fk: [u8; 32] = " spec forks/waits/lost ";
 var vg_m_skip: [u8; 32] = " spec other leader ";
+var vg_m_kd: [u8; 88] = " disk3 kids refused/taken/failed/early, sums pre_ms/build_ms/fork_ms/take_ms ";   // node/state_disk3_fx.tl ovl_kid_stat
+var vg_m_kd2: [u8; 48] = " kids txs/reads/store/cache/minflt/claim_ms ";
+var vg_m_pw: [u8; 24] = " disk3 build worker ";   // node/state_disk3_fx.tl ovl_pw_stat 0..24 (TL_D3_PW)
 var vg_m_mh: [u8; 40] = " held blocks/marked/skipped/read ";  // node/pr_held.tl: kept blocks marked, entries marked, selection skips without a state read, replay/expiry drops that read state
 var vg_m_cmp: [u8; 24] = " mempool compacted ";   // node/mempool.tl mp_compact: entries moved to the tail so a ring with holes admits
 var vg_m_px: [u8; 48] = " par blocks/rep/run/nap/late/self ";   // with TL_PAR: verified, rebuilt and built (children's included); the committer's naps on records, records given up, txs run with the workers given up (this process's)
@@ -471,6 +474,36 @@ var vg_m_npool: [u8; 16] = "node: pool ";
         na_enum(vt_n_spec_waits);
         na_eput('/');
         na_enum(vt_n_spec_lost);
+        if if_par_veto != 0 {
+            na_eputs(vg_m_kd, 88);
+            let ki = 1;
+            while ki < 9 fuel 8 {
+                if ki > 1 {
+                    na_eput('/');
+                }
+                na_enum(ovl_kid_stat(ki));
+                ki = ki + 1;
+            }
+            na_eputs(vg_m_kd2, 48);
+            while ki < 15 fuel 6 {
+                if ki > 9 {
+                    na_eput('/');
+                }
+                na_enum(ovl_kid_stat(ki));
+                ki = ki + 1;
+            }
+            if ovl_pw_on() == 1 {
+                na_eputs(vg_m_pw, 20);
+                let pi = 0;
+                while pi < 25 fuel 25 {
+                    if pi > 0 {
+                        na_eput('/');
+                    }
+                    na_enum(ovl_pw_stat(pi));
+                    pi = pi + 1;
+                }
+            }
+        }
         na_eputs(vg_m_skip, 32);
         na_enum(vg_n_sp_skip);
         na_eputs(vg_m_mh, 40);
@@ -3874,6 +3907,7 @@ fn vg_dl_run() -> u64 {
     vt_settle(VtSite.Idle);           // voter.tl vt_ds
     np_pf_tip = vt_tip_num;          // TL_NETPROF's stat line
     vg_dl_run();
+    ovl_kid_early();                 // disk3: a finished speculative child's block loaded now (node/state_disk3_fx.tl)
     if vg_inrun == 1 && vg_fed() == 1 && now >= vg_idle_t && now - vg_idle_t >= VG_IDLE_MS {
         vg_idle_t = now;
         mp_poll(now);
@@ -3933,6 +3967,9 @@ fn vg_dl_run() -> u64 {
         return 1;
     }
     let nv = vd_n;
+    if vr_on == 1 && nv == 1 && vg_spec_lone() == 1 {
+        return 1;
+    }
     if vr_on == 1 && nv > 1 {
         return vg_spec_rpc(nv);
     }
@@ -3940,6 +3977,25 @@ fn vg_dl_run() -> u64 {
 }
 @total @pre(n > 1) fn vg_spec_rpc(n: u64) -> u64 {
     return 1;
+}
+
+// TL_SPEC_LONE=1 (default 0): a lone RPC-fed validator builds speculatively
+// all the same, to measure disk3's forked build child (node/state_disk3_fx.tl,
+// TL_D3_FX) on the single-validator load harness. Off, the lone path is
+// vg_spec_fed's (no speculative builds).
+var vg_spl_k: [u8; 16] = "TL_SPEC_LONE=";
+var vg_spl: u64;                   // 0 unread, 1 on, 2 off
+@total fn vg_spec_lone() -> u64 {
+    if vg_spl == 0 {
+        vg_spl = 2;
+        if imp_env(bufaddr(vg_spl_k), 13, 0) == 1 {
+            vg_spl = 1;
+        }
+    }
+    if vg_spl == 1 {
+        return 1;
+    }
+    return 0;
 }
 
 // 1 when view v's leader is known (the seed of the view before it, or
