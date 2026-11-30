@@ -3,7 +3,7 @@
 // a < 8 is not proven for a field (72), and a slot of k6v computed from a
 // counter with no region named is refused: own.tl follows the counter to
 // its let, the literal 0, not a region of k6v (99).
-// Expected: tl0c: error 99 line 38 (check0 also lists line 29)
+// Expected: tl0c: error 99 line 39 (check0 also lists line 30)
 var on: u64;
 var k6v: [u64; 64];
 @slots(k6v, 4) const R0 = 0;
