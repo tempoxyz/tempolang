@@ -753,7 +753,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
 
 // One record r (its raw bytes at raw + raw_ref, rawn bytes there): its
 // verdict written into r; the pool ref, or XAD_NONE when refused.
-@span(r, XR_SZ, raw, rawn) fn xe_adm_one(r: u64, raw: u64, rawn: u64) -> u64 {
+@refines(rfxi_ref_admit, rfxi_abs_intake) @span(r, XR_SZ, raw, rawn) fn xe_adm_one(r: u64, raw: u64, rawn: u64) -> u64 {
     xad_n_in = wadd(xad_n_in, 1);
     let fl = xr_flags(r);
     let len = xr_raw_len(r);

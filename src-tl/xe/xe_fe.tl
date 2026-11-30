@@ -1348,7 +1348,7 @@ fn xe_fe_set_ref(i: u64, pos: u64, raw_ref: u64) -> u64 {
 // returns), the record decoded (xe_fe_rec(xe_fe_count() - 1)). Statuses in
 // the header.
 // budget (comment): stage=fe_stage us_tx=1.5 with xe_fe_answer (the header)
-@must @span(req, n, raw, rcap) @pre(n <= 16777216 && rcap <= 16777216) fn xe_fe_stage(req: u64, n: u64, raw: u64, rcap: u64) -> u64 {
+@refines(rfxi_refview, rfxi_abs_intake) @must @span(req, n, raw, rcap) @pre(n <= 16777216 && rcap <= 16777216) fn xe_fe_stage(req: u64, n: u64, raw: u64, rcap: u64) -> u64 {
     if xfe_xr == 0 {
         return XFE_NOTMINE;
     }
