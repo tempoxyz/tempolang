@@ -11,4 +11,4 @@ ctx86 tests/crypto/ctlint/cttbad.files: tb_memo+11: conditional jump to a label 
 ctx86 tests/crypto/ctlint/cttbad.files: tb_memo+25: conditional jump to a label no if, loop, && or || names
 ctx86 tests/crypto/ctlint/cttbad.files: tb_memo+44: conditional jump to a label no if, loop, && or || names
 ctx86 tests/crypto/ctlint/cttbad.files: 0 ct_ 0 B 10 trap 0 loop 2 call 3 v
-cttaint tests/crypto/ctlint/cttbad.files: 15 fn handle secrets (0 ct_), 1 sources, 7 proven at source, 14 proven at x86 (15 more scanned, 19 if/loop jumps, 3 unattributed), 1 declassify, 0 trusted, 9 v (2 rounds, 0 harness, 1 public-fn, 1 public region, 0 public fields), 2 scratch ( 1 kills, 0 reset, 1 demoted, 0 over, 6 rounds)
+cttaint tests/crypto/ctlint/cttbad.files: 15 fn handle secrets (0 ct_), 1 sources, 7 proven at source, 14 proven at x86 (15 more scanned, 19 if/loop jumps, 3 unattributed), 1 declassify, 0 trusted, 9 v (2 rounds, 0 harness, 1 public-fn, 1 public region, 0 public fields), 2 scratch ( 2 kills, 0 reset, 1 demoted, 0 over, 6 rounds, 0 slots, 0 twins, 1 unrolled)
