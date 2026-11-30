@@ -27,12 +27,12 @@ fn fb_parse(batch: u64) -> u64 {
     if data == 0 || data >= 140737488355328 || size >= WF_CAP { return wf_die(1); }
     js_in = data; j_in = data; js_len = size; fb_parse_root = j_parse();
     if batch != 0 {
-        if j_kind(fb_parse_root) != J_ARR { return wf_die(1); }
+        if j_kind(fb_parse_root) != JNode.Arr { return wf_die(1); }
         i = 0; let m = j_len(fb_parse_root);
         if m > J_STEPS { return wf_die(1); }
         while i < m fuel J_STEPS {
             let result = fb_getn(j_at(fb_parse_root, i), bufaddr(fb_k_result), 6);
-            if result == 0 || j_kind(result) == J_NULL { return wf_die(1); }
+            if result == 0 || j_kind(result) == JNode.Null { return wf_die(1); }
             i = i + 1;
         }
     }
@@ -64,4 +64,3 @@ fn fb_post() -> u64 {
     }
     return wf_die(1);
 }
-@kinds("outside the node: compares its J_ kinds as numbers");
