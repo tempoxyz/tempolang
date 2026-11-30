@@ -10,6 +10,14 @@ load on one lone validator each.
 
 **Nov 30 2026, what verified means:** a row is verified when Rust tempo replayed its chain block by block, every block the run finalized, with every header, root, gas and receipts check passing (scripts/engine/xe_box.sh verify runs scripts/verify/rust_replay.sh; the row has rust_import_ok=1 and rust_blocks equal to its finalized height, and xe_box.sh show prints tps=N). A chain only tempolang's own validator imported all_ok (a STATE_FILES=full bundle, or disk3's replayer) is TL_ONLY (show: tps=TL_ONLY:N). Every row below dated before Nov 30 that says verified, import-verified or all_ok was checked by tempolang's own validator only.
 
+**Nov 30 2026, Rust cross-check ([VERIFICATION.md](VERIFICATION.md)):** Rust tempo 1.19.0 re-executed the chains behind the rows below, block by block (rust_replay.sh), and the rows were re-measured on the same boxes, interleaved, N=3. What holds and what does not:
+
+- **Chains:** every single-box xe, in-memory and disk3 chain replayed (tip20 at every tree of the rows below, the fixed workloads, public-mix) and all 20 networked disk3 tip20 phases are valid Rust chains. Not valid: networked disk3 public-mix chains (2,500 gas too much per first zone deposit under the newer ZonePortal; the storage-credit hook did not warm 0x1060, fixed in #818). The v0 (in-memory, xe) datadir's block 0 header differs from Rust's regenesis (0x6bdace.. vs 0x93e22e..; same state), so Rust follows those chains only from the merged genesis.
+- **xe 80-112k on tip20, bloat1gf, 60 s cold:** reproduces (xe 80,323; xe with the admission process 112,148 by load.sh, 115,975-120,261 by the busy window, which runs 3.4% high; full 37,010; Rust 21,122). It is a hot-path microbenchmark: 99.9% of the txs take xe's one hot shape; the same transfers with protocol nonces take it 0% (xe 36,925, offer-bound); xe never proposes a tx over 512 raw bytes, so it cannot run public-mix; the in-memory arms are OOM-killed in the warm phase at 24G (9 of 9) and cannot start on bloat10gf at 24G or 96G.
+- **disk3 vs Rust:** tip20 bloat10gf 46,441 vs 20,709 (2.2x) holds; on the cold-heavy load Rust leads (cold 13,446 vs 8,339 at 24G; 20,515 vs 8,383 at bench-e2e.nu's 16 CPUs / 60G); on public-mix at capacity Rust leads (bloat1gf 11,723 vs 10,686 at 24G, 16,083 vs 11,038 at 16 CPUs / 60G; bloat10gf 10,980 vs 5,354).
+- **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
+- **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
+
 ## xe over disk3 against xe in memory at X-M4's settings: the disk tier costs L 4.7 µs/tx (2026-11-30)
 
 One m4-metal-large (AMS, EPYC 9254; clock gate 4,059-4,060 MHz before every run), main 8202b934, scripts/engine/xe_box.sh
@@ -68,6 +76,8 @@ block-0 header is fixed. L's store reads: the XP lines' l_ss / l_sus (386fc444).
   disk3's r3; xe over disk3 now builds its block in 190 ms against 268-291 ms in memory on this box.
 
 ## xe milestone X-M4 (29a20b37): the verified 100k row (2026-11-29)
+
+*Rust cross-check (VERIFICATION.md): tip20 hot shape, lone validator, bloat1gf, 60 s cold only; the in-memory arms OOM in the warm phase at 24G and xe cannot run public-mix. Not rerun at 29a20b37; the neighbouring trees replay all_ok in Rust. CPU / tx here is the lifetime formula, ~45% high.*
 
 **xe includes 104,642 tx/s at 150k offered, every chain imported by a full validator that computes its roots without r3.**
 Main 29a20b37 (admission in a process of its own by default, past the r3 fix 1812e072). One m4-metal-large in AMS
@@ -319,6 +329,8 @@ their bytes, a 0x76 one decoded only when its fee payer field is not empty) and 
 
 ## xe leader at ~105k: build vs finalize (main 386fc444 + 4619a824, 2026-11-30)
 
+*Rust cross-check (VERIFICATION.md): the same tree measures 116,265 / 112,148 / 112,147 by load.sh (N=3, 422257c8 box); quote 112k, not the busy-window 113.7k. Chains replay all_ok in Rust 1.19.0.*
+
 *Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold (other settings as below). Not a node-vs-node comparison: xe has not run with peers.*
 
 **Run.** m4-metal-large FRA (EPYC 9254), 4,060 MHz all-core on CPUs 0-7 (xe_box.sh gate, before and after), txgen on the same box
@@ -490,6 +502,8 @@ front defaults (read back from the node's environ). L's per-stage table from the
   a lone validator (xe/xe_glue.tl: more validators keep the old path), disk3's default stays disk3's own validator.
 
 ## xe, verified: every block imported by a full validator (2026-11-30)
+
+*Rust cross-check (VERIFICATION.md): rerun at main 422257c8, xe 80,323 and full 37,010 (N=3), every chain replayed all_ok by Rust 1.19.0; tip20 hot shape and 60 s cold only.*
 
 *Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 60 s cold (other settings as below). Not a node-vs-node comparison: xe has not run with peers.*
 
@@ -1976,6 +1990,8 @@ past a memory budget (TL_D3_R3_MIB, default 1,536 MiB per worker). Bench box
 
 ### public-mix on the bench box, Rust vs disk3 (2026-11-28)
 
+*Rust cross-check (VERIFICATION.md): 1.13x is at a 6k offer both nodes keep up with, not capacity. At one pipeline's ceiling (TPS=40000, e0265fd8, N=3) Rust leads: bloat1gf 11,723 vs 10,686 (24G), bloat10gf 10,980 vs 5,354.*
+
 **Matched offer, the scoreboard's public-mix row from 2026-11-28.** The
 offer is about 1.1x what each node includes under a flood, so both pools take
 the mix as offered rather than choosing it. Here that is TPS=6000 with
@@ -2508,6 +2524,8 @@ r3-rust [46289644274](https://github.com/tempoxyz/tempo-multi-region-benchmark/a
   while disk3 accepted only ~25k/s (its RPC hold). So disk3's cap in this
   setup is its admission path. Networked runs use `--signing-workers 16`
   from N3 on.
+
+*Rust cross-check (VERIFICATION.md): N3b's Rust arm predates the benchmark repository's Rust tuning (default pools, no maxperf build, immediate consensus verification) and refused half its sends. Rerun at b803e214: this harness 29,228 vs 13,282 (2.20x); tuned Rust arm 28,949 vs 17,080 (**1.69x**). Rust 1.19.0 re-executed all 20 exported disk3 tip20 phases all_ok.*
 
 **N3b matrix, disk3 at acb97057 vs Rust 1.19.0** (2026-11-30, run by W2),
 the rerun of N3 past 1812e072 (N3 is withdrawn with every pre-fix result).
