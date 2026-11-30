@@ -24,7 +24,7 @@
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
 #              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
-#              validators on tests/node/pipe_devnet: xe_d3, xe_rpc),
+#              validators on tests/node/pipe_devnet: xe_d3, xe_rpc, xe_x4),
 #              val_full (and par), sync_bench, fin_follow; tlnet, bloat and rpconly run only when named
 #              (their validators run for minutes; tlnet also runs rpconly,
 #              and CI gives them their own job)
@@ -1035,6 +1035,20 @@ if [ -f tests/node/pipe_devnet/run.sh ] && grp xe && want xe_rpc && command -v p
   if VAL_STATE=xe VAL_ENV="TL_XE=3 TL_XE_SRC=1" RPC_CMP=1 STEPS="1 2" bash tests/node/pipe_devnet/run.sh > "$T/xe_rpc.log" 2>&1; then ok "xe_rpc ($(grep -c '^ok ' "$T/xe_rpc.log") checks)"
   else bad xe_rpc "$(grep FAIL "$T/xe_rpc.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_rpc
+fi
+
+# TL_XE=4 (src-tl/xe/xe_x4.tl: the forked sealer Z) at the scoreboard's node
+# arguments (scripts/engine/xe_box.sh run: r3 roots, 4 workers, 8 RPC
+# workers) on the in-memory xe validator built with FULL_R3=1
+# (tests/node/pipe_devnet VAL_STATE=xe_r3, steps 1 and 2; the v0 feed, so
+# hot segments): every transfer included, Z sealed blocks, the chain
+# imported by REF with every root checked. Z died on its first general
+# receipt with a log when L had mapped node/import.tl's bloom cache before
+# Z's fork (L halts, exit 91).
+if [ -f tests/node/pipe_devnet/run.sh ] && grp xe && want xe_x4 && command -v python3 > /dev/null; then
+  if VAL_STATE=xe_r3 VAL_ENV="TL_XE=4 TL_RPCW=8 TL_FULL_R3=1 TL_FULL_R3_W=4 TL_PAR=0 TL_WARM_BUILD=0 TL_BS_W=1" STEPS="1 2" bash tests/node/pipe_devnet/run.sh > "$T/xe_x4.log" 2>&1; then ok "xe_x4 ($(grep -c '^ok ' "$T/xe_x4.log") checks)"
+  else bad xe_x4 "$(grep FAIL "$T/xe_x4.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_x4
 fi
 
 # The xe kernel in the offline builder (tests/node/xe_m1/run.sh): with
