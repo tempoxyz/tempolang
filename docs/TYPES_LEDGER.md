@@ -117,8 +117,8 @@ xe and full validators building:
   before, 4,516 then 188 after; rv_store 894 and 1,259 before, 0 after;
   vt_rx_save 1,314 and 1,803 before, 0 after; admission 1,171 faults over
   a 34,500-tx burst before, 142 after; xe's ring and expiries 338 pages
-  first touched during the load before, none after. The audit's RPC ring
-  estimate was high: stored transfers are 407-421 B, not 557, and the
+  first touched during the load before, none after. The RPC ring's estimate
+  above was high: stored transfers are 407-421 B, not 557, and the
   ring cannot shrink (load_sum.py reads every block of the phase back).
 - wip/static-alloc-pc-words (9 commits): gen0's program words and node
   scratch, and the hand-written precompiles' fixed buffers, as static
