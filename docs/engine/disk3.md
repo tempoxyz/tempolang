@@ -63,7 +63,17 @@ V2 datadir tool imports for disk3 too.
   blocks, down to TL_V3_RT_MIB (default 8192 MiB, or under a memory cgroup a sixth of its memory.max
   when less, at least 1024: 4096 at MEM_CAP=24G, read at open from /proc/self/cgroup, node/state_disk3.tl
   d3_env_mib; 1/8 accounts, 7/8 slots). The budget is soft: the hard cap
-  is 3/4 of the index cells (at least 2^20 of each kind).
+  is 3/4 of the index cells (at least 2^20 of each kind). A pass walks the over-budget kind's slab at
+  most twice (the first round clears reference marks) and walks past pinned entries: a version, the xe
+  mark, a stamp at the stager's limit (`v3t_evict_lim`), or, for an account, slot entries naming it. The
+  latest pass's pinned entries, each counted once, go on the memory line. A pass that ends over budget
+  left only pinned entries and ones referenced since, so the idle pass (`v3t_evict_idle`, d3_idle's)
+  skips while the epoch, the limit, xe's hand-backs, the versions, the entry counts and the budgets are
+  what they were after it, rather than walking both rounds again between every two blocks; a hit's
+  reference mark is not in that signature, so such an entry waits for the next commit's pass. Nothing
+  holds the block path back over budget: the table's only pinned growth is the open and sealed blocks'
+  versions, xe's marked entries and the stager's lag, which d3_idle already moves on (`d3x_advance`)
+  before a second pass, and past the hard cap a fill halts (exit 95).
 - **No first-touch faults on the block path** (`v3t_populate`, `v3t_ahead`). On 4 KiB shmem pages every
   first touch of a page is a fault that zeroes it, and a fresh slot entry touches a random page of the
   index (1 GiB of cells at the default budget) and the next page of its slab: W5's bench-box profile had
@@ -939,9 +949,10 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   runs the stager with merges every block at TL_D3X_WARM=1, 2 and 0, alike, each warmer printing its line
   "state_disk3: merge read-ahead pages P batches B ms T skip S naps N".
 - **Memory line**: every TL_D3_MEM idle passes between blocks (default 64; 0 none) "state_disk3 mem:
-  r3 MiB s max m table MiB t budget MiB b ring MiB r freed MiB f": r3's workers' trie nodes in use
-  (r3_wstat 7, 128 bytes a unit) summed and the largest worker's, the record table's entries and its
-  budget, the stager ring's bytes not taken yet, and given back so far.
+  r3 MiB s max m table MiB t budget MiB b ring MiB r freed MiB f pinned p skipped k": r3's workers'
+  trie nodes in use (r3_wstat 7, 128 bytes a unit) summed and the largest worker's, the record table's
+  entries and its budget, the stager ring's bytes not taken yet, and given back so far, the entries the
+  latest eviction pass walked past pinned (v3t_stat 12 and 13) and the idle passes skipped (14).
 - Counters: the line "stx built= kpub= fpub= cut= drains= advances= waits= bytes= stms= rec= taken=
   xrest= xcat= unreaped= punched= padv= views= viewus= radv= radvus=" after r3's (`d3s_report`):
   padv the views moved at a block's begin (`d3x_pre`), views and viewus every view advance and the us

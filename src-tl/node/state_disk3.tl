@@ -204,6 +204,8 @@ var d3_m_mem1: [u8; 16] = " max ";
 var d3_m_mem2: [u8; 16] = " table MiB ";
 var d3_m_mem3: [u8; 16] = " ring MiB ";
 var d3_m_mem4: [u8; 16] = " freed MiB ";
+var d3_m_mem6: [u8; 16] = " pinned ";
+var d3_m_mem7: [u8; 16] = " skipped ";
 var d3_m_mem5: [u8; 16] = " budget MiB ";
 
 // --- small helpers ---------------------------------------------------------------
@@ -427,6 +429,10 @@ fn d3_memline() -> u64 {
     put_num(d3x_stat(16) / 1048576);
     d3_say(bufaddr(d3_m_mem4), 16);
     put_num(d3x_stat(15) / 1048576);
+    d3_say(bufaddr(d3_m_mem6), 16);
+    put_num(wadd(v3t_stat(12), v3t_stat(13)));
+    d3_say(bufaddr(d3_m_mem7), 16);
+    put_num(v3t_stat(14));
     put(10);
     return flush();
 }
@@ -1895,11 +1901,11 @@ fn d3_evict_idle() -> u64 {
     // entry's committed value leaves the table
     d3h_sync();
     let o = v3t_own(D3Site.Evict);
-    let n = v3t_evict(o, v3t_budget(1), v3t_budget(2));
+    let n = v3t_evict_idle(o, v3t_budget(1), v3t_budget(2));
     if d3x_on == 1 && (v3t_stat(0) > v3t_budget(1) || v3t_stat(1) > v3t_budget(2)) && d3x_v < v3t_epoch {
         // what the stager's view held back: the view moved on, again
         d3x_advance();
-        n = wadd(n, v3t_evict(o, v3t_budget(1), v3t_budget(2)));
+        n = wadd(n, v3t_evict_idle(o, v3t_budget(1), v3t_budget(2)));
     }
     d3h_after_evict();
     if n > 0 {

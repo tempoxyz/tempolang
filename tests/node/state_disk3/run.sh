@@ -441,15 +441,18 @@ for s in $(seq 1 "$SEEDS"); do
 done
 
 # eviction (store/v3_rt.tl v3t_evict, at commits over the budget): with a
-# 1 MiB budget the runs stay alike, and each seed evicts at least once
+# 1 MiB budget the runs stay alike, each seed evicts at least once, and the
+# memory line (TL_D3_MEM=1: every idle pass) ends with the latest pass's
+# pinned entries and the passes skipped
 for s in 1 2; do
   cp --sparse=always "$W/a.v2" "$W/e.v2"; rm -f "$W/e.v2.wal"
   rf=0; re=0
   "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || rf=$?
-  TL_V3_RT_MIB=1 "$W/s3" "$STEPS" "$s" 0 16 "$W/e.v2" 1 < "$W/g.lines" > "$W/e.out" || re=$?
+  TL_D3_MEM=1 TL_V3_RT_MIB=1 "$W/s3" "$STEPS" "$s" 0 16 "$W/e.v2" 1 < "$W/g.lines" > "$W/e.out" || re=$?
   ne=$(grep -c '^state_disk3: evicted ' "$W/e.out" || :)
-  if [ "$rf/$re" = 0/0 ] && [ "$ne" -ge 1 ]; then cmp_runs "evict seed $s ($ne evictions)" "$W/f.out" "$W/e.out"
-  else bad "evict seed $s: exit full=$rf disk3=$re, $ne evictions"; fi
+  nm=$(grep -cE '^state_disk3 mem: .* pinned [0-9]+ skipped [0-9]+$' "$W/e.out" || :)
+  if [ "$rf/$re" = 0/0 ] && [ "$ne" -ge 1 ] && [ "$nm" -ge 1 ]; then cmp_runs "evict seed $s ($ne evictions, $nm memory lines)" "$W/f.out" "$W/e.out"
+  else bad "evict seed $s: exit full=$rf disk3=$re, $ne evictions, $nm memory lines"; fi
 done
 
 # prefetch (node/state_disk3_pfb.tl, TL_V3_PF; src-tl/tests/d3pf_front.tl

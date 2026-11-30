@@ -221,6 +221,11 @@ var v3t_tip: u64;                        // the sealed slot the state stands on 
 // counters
 var v3t_n_evict_a: u64;
 var v3t_n_evict_s: u64;
+var v3t_ev_pin_s: u64;                   // slot and account entries the latest eviction pass walked past
+var v3t_ev_pin_a: u64;                   // as pinned (a version, the xe mark, a stamp at eviction's limit, or slot entries naming the account), each once
+var v3t_ev_sig: u64;                     // what could unpin an entry, as it stood after the latest pass that ended over budget (0: none)
+var v3t_n_ev_skip: u64;                  // passes skipped: nothing changed since a pass that ended over budget
+var v3t_n_xorel: u64;                    // xe marks cleared (v3t_xo_end)
 var v3t_n_wscan: u64;
 var v3t_n_xo: u64;                       // entries xe-owned now (v3t_xo_*)
 var v3t_rd_xo: u64;                      // a forked reader: 1 when a probe since v3t_rd_xo_clear met an xe-owned entry
@@ -2628,10 +2633,49 @@ fn v3t_evict(o: V3Own, abud: u64, sbud: u64) -> u64 {
         return 0;
     }
     v3t_evmark(o);
+    v3t_ev_pin_s = 0;
+    v3t_ev_pin_a = 0;
     let gs = v3t_evict_ss(o, sbud);
     let got = wadd(gs, v3t_evict_aa(o, abud));
     v3t_evmark(o);
+    v3t_ev_sig = 0;
+    if v3t_sn > sbud || v3t_an > abud {
+        v3t_ev_sig = v3t_ev_sig_now(abud, sbud);
+    }
     return got;
+}
+
+// v3t_evict between blocks, skipped when the latest pass ended over budget
+// and nothing that could unpin an entry moved since: a pass that ends over
+// budget walked the over-budget kind's slab twice (the first round cleared
+// every reference mark) and kept only pinned entries and ones referenced
+// again since, so another pass at the same epoch, eviction limit,
+// hand-backs, versions, entry counts and budgets would walk it twice for
+// at most those. A hit's reference mark (v3t_aget, v3t_sget) is not in the
+// signature: such an entry waits for the next commit's pass, as CLOCK
+// would keep it one more round. 0 when skipped.
+fn v3t_evict_idle(o: V3Own, abud: u64, sbud: u64) -> u64 {
+    if v3t_ev_sig != 0 && v3t_ev_sig_now(abud, sbud) == v3t_ev_sig {
+        v3t_n_ev_skip = wadd(v3t_n_ev_skip, 1);
+        return 0;
+    }
+    return v3t_evict(o, abud, sbud);
+}
+
+// What a pass's outcome depends on besides reference marks, folded into a
+// word (never 0): the epoch, eviction's limit, the hand-backs, the versions,
+// the entries held and the budgets.
+@total fn v3t_ev_sig_now(abud: u64, sbud: u64) -> u64 {
+    let h = wmul(wadd(v3t_epoch, 0x9E3779B97F4A7C15), 0xBF58476D1CE4E5B9);
+    h = wmul(h ^ wadd(v3t_evlim, 1), 0x94D049BB133111EB);
+    h = wmul(h ^ wadd(v3t_n_xorel, 2), 0xBF58476D1CE4E5B9);
+    h = wmul(h ^ wadd(v3t_avn, 3), 0x94D049BB133111EB);
+    h = wmul(h ^ wadd(v3t_svn, 4), 0xBF58476D1CE4E5B9);
+    h = wmul(h ^ wadd(v3t_an, 5), 0x94D049BB133111EB);
+    h = wmul(h ^ wadd(v3t_sn, 6), 0xBF58476D1CE4E5B9);
+    h = wmul(h ^ wadd(abud, 7), 0x94D049BB133111EB);
+    h = wmul(h ^ wadd(sbud, 8), 0xBF58476D1CE4E5B9);
+    return h | 1;
 }
 
 fn v3t_evict_ss(o: V3Own, sbud: u64) -> u64 {
@@ -2644,7 +2688,13 @@ fn v3t_evict_ss(o: V3Own, sbud: u64) -> u64 {
             e = 1;
         }
         v3t_shand = e;
-        got = wadd(got, v3t_evict_s1(o, e));
+        let r = v3t_evict_s1(o, e);
+        if r == 1 {
+            got = wadd(got, 1);
+        }
+        if r == 2 && steps < v3t_shw {
+            v3t_ev_pin_s = wadd(v3t_ev_pin_s, 1);
+        }
         steps = steps + 1;
     }
     return got;
@@ -2660,25 +2710,36 @@ fn v3t_evict_aa(o: V3Own, abud: u64) -> u64 {
             f = 1;
         }
         v3t_ahand = f;
-        got = wadd(got, v3t_evict_a1(o, f));
+        let r = v3t_evict_a1(o, f);
+        if r == 1 {
+            got = wadd(got, 1);
+        }
+        if r == 2 && k < v3t_ahw {
+            v3t_ev_pin_a = wadd(v3t_ev_pin_a, 1);
+        }
         k = k + 1;
     }
     return got;
 }
 
 // Slot entry e evicted when clean and not referenced since the last round
-// (a referenced one loses its mark): 1 when it was.
+// (a referenced one loses its mark): 1 when it was, 2 when it is pinned
+// (a version, the xe mark, a stamp at eviction's limit), 0 when free or
+// referenced.
 fn v3t_evict_s1(o: V3Own, e: u64) -> u64 {
     let p = v3t_s(e);
     let fl = v3t_r(p, V3T_SE, 0);
-    if (fl & 1) == 0 || (v3t_r(p, V3T_SE, 8) != 0 && v3t_canary != 3) {
+    if (fl & 1) == 0 {
         return 0;
+    }
+    if v3t_r(p, V3T_SE, 8) != 0 && v3t_canary != 3 {
+        return 2;
     }
     if (fl & V3T_XO) != 0 && v3t_canary != 11 {
-        return 0;
+        return 2;
     }
     if v3t_evlim != 0 && (fl >> 28) >= v3t_evlim {
-        return 0;
+        return 2;
     }
     if (fl & 2) == 2 {
         v3t_w(p, V3T_SE, 0, fl & 0xFFFFFFFFFFFFFFFD);
@@ -2697,17 +2758,21 @@ fn v3t_evict_s1(o: V3Own, e: u64) -> u64 {
     return 1;
 }
 
+// Account entry e as v3t_evict_s1 (slot entries naming it pin it too).
 fn v3t_evict_a1(o: V3Own, e: u64) -> u64 {
     let p = v3t_a(e);
     let fl = v3t_r(p, V3T_AE, 0);
-    if (fl & 1) == 0 || v3t_r(p, V3T_AE, 8) != 0 || v3t_r(p, V3T_AE, 200) != 0 {
+    if (fl & 1) == 0 {
         return 0;
+    }
+    if v3t_r(p, V3T_AE, 8) != 0 || v3t_r(p, V3T_AE, 200) != 0 {
+        return 2;
     }
     if (fl & V3T_XO) != 0 && v3t_canary != 11 {
-        return 0;
+        return 2;
     }
     if v3t_evlim != 0 && (fl >> 28) >= v3t_evlim {
-        return 0;
+        return 2;
     }
     if (fl & 2) == 2 {
         v3t_w(p, V3T_AE, 0, fl & 0xFFFFFFFFFFFFFFFD);
@@ -2797,6 +2862,7 @@ fn v3t_xo_mark_s(o: V3Own, e: u64) -> u64 {
 // The mark cleared (it ends the change v3t_sq_on began: w0).
 @span(p, n) fn v3t_xo_end(p: u64, n: u64, w0: u64) -> u64 {
     v3t_sq_put(p, n, w0, w0 & V3T_FLM & 7, v3t_epoch);
+    v3t_n_xorel = wadd(v3t_n_xorel, 1);
     if v3t_n_xo > 0 {
         v3t_n_xo = v3t_n_xo - 1;
     }
@@ -3339,8 +3405,20 @@ fn v3t_rd_lag_need(ev: u64, slot: u64) -> u64 {
 // Counts: 0 accounts, 1 slots, 2 account versions, 3 slot versions,
 // 4 accounts evicted, 5 slots evicted, 6 wipe scans, 7 live wipes,
 // 8 account and 9 slot entries in the overflow now, 10 account and 11 slot
-// fills that took an overflow cell (past the probe limit).
+// fills that took an overflow cell (past the probe limit), 12 slot and 13
+// account entries the latest eviction pass walked past pinned, 14 passes
+// skipped (nothing that could unpin an entry changed since one that ended
+// over budget).
 @total fn v3t_stat(i: u64) -> u64 {
+    if i == 12 {
+        return v3t_ev_pin_s;
+    }
+    if i == 13 {
+        return v3t_ev_pin_a;
+    }
+    if i == 14 {
+        return v3t_n_ev_skip;
+    }
     if i == 8 {
         return v3t_ast_n;
     }
