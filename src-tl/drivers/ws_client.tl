@@ -43,10 +43,6 @@ var wc_hacc: [u8; 24] = "sec-websocket-accept:";
     return argv(1, wc_arg, 0, 16);
 }
 
-@total fn wc_bad(r: u64) -> u64 {
-    return r >= 0xfffffffffffff000;
-}
-
 // The buffers main maps, as spans; each halts when its mapping is missing
 // (the mapping after rt_fatal is never reached).
 @span(return, WC_CAP) fn wc_inb() -> u64 {
@@ -86,7 +82,7 @@ fn wc_now_ms() -> u64 {
     while k < n && tries < 1073741824 fuel 1073741824 {
         tries = tries + 1;
         let r = syscall6(1, wc_fd, p + k, n - k, 0, 0, 0);
-        if wc_bad(r) || r == 0 || r > n - k {
+        if sk_bad(r) || r == 0 || r > n - k {
             exit(3);
         }
         k = k + r;
@@ -129,7 +125,7 @@ fn wc_connect(port: u64) -> u64 {
     while tries < 100000 fuel 100000 {
         tries = tries + 1;
         let fd = syscall6(41, 2, 1, 0, 0, 0, 0);
-        if wc_bad(fd) {
+        if sk_bad(fd) {
             exit(2);
         }
         let i = 0;
@@ -142,7 +138,7 @@ fn wc_connect(port: u64) -> u64 {
         wc_sa[3] = port & 255;
         wc_sa[4] = 127;
         wc_sa[7] = 1;
-        if wc_bad(syscall6(42, fd, bufaddr(wc_sa), 16, 0, 0, 0)) == 0 {
+        if sk_bad(syscall6(42, fd, bufaddr(wc_sa), 16, 0, 0, 0)) == 0 {
             wc_fd = fd;
             return 0;
         }
@@ -227,7 +223,7 @@ fn wc_upgrade() -> u64 {
         let n0 = wc_inn;
         let room = WC_CAP - n0;
         let r = syscall6(0, wc_fd, inb + n0, WC_CAP - n0, 0, 0, 0);
-        if wc_bad(r) || r == 0 || r > room {
+        if sk_bad(r) || r == 0 || r > room {
             exit(2);
         }
         let nn = n0 + r;
@@ -363,7 +359,7 @@ fn wc_recv() -> u64 {
     let n0 = wc_inn;
     let room = WC_CAP - n0;
     let r = syscall6(0, wc_fd, inb + n0, WC_CAP - n0, 0, 0, 0);
-    if wc_bad(r) || r == 0 || r > room {
+    if sk_bad(r) || r == 0 || r > room {
         exit(3);
     }
     let nn = n0 + r;
@@ -384,7 +380,7 @@ fn wc_poll(withcmd: u64, ms: u64) -> u64 {
         n = 2;
     }
     let r = syscall6(7, bufaddr(wc_pfd), n, ms, 0, 0, 0);
-    if wc_bad(r) || r == 0 {
+    if sk_bad(r) || r == 0 {
         return 0;
     }
     if ((load64(bufaddr(wc_pfd)) >> 48) & 65535) != 0 {
@@ -630,7 +626,7 @@ fn main() -> ! {
         if ev != 0 {
             let room = WC_CAP - left;
             let r = syscall6(0, 0, cmd + left, WC_CAP - left, 0, 0, 0);
-            if wc_bad(r) || r == 0 {
+            if sk_bad(r) || r == 0 {
                 wc_eof = 1;
             } else {
                 if r > room {
