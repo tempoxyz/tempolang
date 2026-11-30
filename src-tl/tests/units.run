@@ -38,6 +38,9 @@
 !1 build0 < tests/units/reject_field_store.tl => tests/units/reject_field_store.out
 !1 build0 < tests/units/reject_off_len.tl => tests/units/reject_off_len.out
 !1 build0 < tests/units/reject_wrap_order.tl => tests/units/reject_wrap_order.out
+!1 build0 < tests/units/reject_genesis_unchecked.tl => tests/units/reject_genesis_unchecked.out
+!1 build0 < tests/units/reject_genesis_zero.tl => tests/units/reject_genesis_zero.out
+build0 < tests/units/ok_genesis_clean.tl
 build0 < tests/units/ok_aa_cert.tl
 build0 < tests/units/ok_auth_role.tl
 build0 < tests/units/ok_t20_checked.tl

@@ -568,9 +568,19 @@ fn x4_take(t0: u64) -> u64 {
 // evicted hash's seen entry, its own seen entry) answer nothing new: a
 // slot is held, a hash with no cell has seen value 0. A drop (x3_drop: a
 // new epoch, x3_hln 0) falls back to the on-demand reads until every slot
-// is held again (one wrap of the ring).
+// is held again (one wrap of the ring). "A live entry belongs to the hash
+// some slot last inserted" is xe_x3.tl's (P), which a genesis holding a
+// seen entry no slot holds breaks (tests/node/xe_x3 gsn: its replay ran
+// hot): covered only with the clean-genesis token (x3_gclean).
 @total fn x4_covered() -> u64 {
-    if xe_x4 == 1 && (x3_hln >= XE_RN || (tcx_x4() == 2 && x4_loaded == 1)) {
+    if xe_x4 == 1 && tcx_x4() == 2 && x4_loaded == 1 {
+        return 1;                    // the canary: claimed without the load
+    }
+    let gc = x3_gc;
+    if gc == 0 {
+        return 0;
+    }
+    if xe_x4 == 1 && x3_hln >= XE_RN {
         return 1;
     }
     return 0;
