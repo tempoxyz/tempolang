@@ -2064,6 +2064,14 @@ fn hd_prim_sig_gas() -> Gas {
 
 var hd_au_b: u64;        // 3 words + 64 bytes: authority, delegated address, chain id, code
 
+// hd_auth_apply's scratch, on first use or at startup (hd_static_init).
+@once fn hd_au_init() -> u64 {
+    if hd_au_b == 0 {
+        hd_au_b = nd_alloc(192);
+    }
+    return 0;
+}
+
 // apply_authorization_list (handler.rs) over the tx's tempo_authorization_list:
 // from T0 entries signed through a keychain are skipped; an entry for another
 // chain (chain id not 0), with nonce u64::MAX or whose authority does not
@@ -2072,10 +2080,8 @@ var hd_au_b: u64;        // 3 words + 64 bytes: authority, delegated address, ch
 // address, cleared for the zero address) and bump its nonce. Returns the
 // regular refund: TxEip7702AuthRefund per applied entry whose authority
 // existed or was touched (the sender). The sg_* globals are kept.
-@once fn hd_auth_apply(auths: u64, sender: u64) -> u64 {
-    if hd_au_b == 0 {
-        hd_au_b = nd_alloc(192);
-    }
+fn hd_auth_apply(auths: u64, sender: u64) -> u64 {
+    hd_au_init();
     if hd_au_b == 0 { exit(99); }    // just allocated
     let b = hd_au_b;
     let t0 = sg_type; let t1 = sg_prim; let t2 = sg_r; let t3 = sg_s;
@@ -2200,6 +2206,14 @@ var hd_hx_h: u64;        // arena 32
     return hd_hx + (tx - hd_hx_t0) * HD_HX;
 }
 
+// hd_hx_fill's fee payer hash, on first use or at startup (hd_static_init).
+fn hd_hx_init() -> u64 {
+    if hd_hx_h == 0 {
+        hd_hx_h = nd_alloc(32);
+    }
+    return 0;
+}
+
 // Right after recover_sender(t, sender) returned IfRes.Ok: t's record at rec.
 // The key id is kept for a Tempo tx with a keychain signature; with fp != 0
 // the fee payer is recovered too.
@@ -2217,9 +2231,7 @@ var hd_hx_h: u64;        // arena 32
         store8(rec, 0);
     }
     if fp != 0 && pool_p(fld(s, T_FEE_PAYER)) != 0 {
-        if hd_hx_h == 0 {
-            hd_hx_h = nd_alloc(32);
-        }
+        hd_hx_init();
         if hd_hx_h == 0 { exit(99); }     // just allocated
         let h = hd_hx_h;
         if tx_fee_payer_hash(t, sender, h) == 0 {
@@ -4270,3 +4282,55 @@ var hd_sn: u64;          // length of the last hd_set_len
 }
 
 unitless hd_set_len "a status (0, or 1 + a helper code) of loading a checked length into hd_sn, not a length";
+
+// The handler's and exec's first-use buffers, mapped at startup instead of
+// on the block path (node/val_glue.tl node_start calls this before its
+// first fork). Each is an arena block or a private MAP_NORESERVE mapping
+// whose pages stay untouched until the run uses them, so only when the
+// range is mapped changes; a process forked later inherits it untouched,
+// which reads as the zeroed block it would have made itself. The few that
+// write (hd_fp_init, hd_ka_init, hd_kc_init: 32 bytes each; ap_init: the
+// environment) write what the first block would.
+@init fn hd_static_init() -> u64 {
+    hd_fp_init();
+    hd_rpc_mw_once();
+    hd_au_init();
+    hd_hx_init();
+    hd_rk_init();
+    hd_rww(0);
+    hd_ka_init();
+    hd_sw(0);
+    hd_kc_init();
+    hd_ftb();
+    hd_ftcb();
+    hd_ftkr();
+    hd_ftkp();
+    hd_ftka();
+    hd_ftkq();
+    hd_ftc_named();
+    hd_ftfb();
+    hd_fttb();
+    hd_blc();
+    px_fd_alloc();
+    px_pn_alloc();
+    px_tf_alloc();
+    px_t_alloc();
+    px_bw_alloc();
+    px_ef_alloc();
+    px_dt_alloc();
+    px_ws_alloc();
+    tp_cc_alloc();
+    tp_chh_alloc();
+    tp_wbb_alloc();
+    tp_wb_alloc();
+    tp_pw_alloc();
+    tp_bat_alloc();
+    al_init();
+    lg_init();
+    ap_init();
+    ev_pac_init();
+    sx_rs_init();
+    fk_rt_alloc();
+    return 0;
+}
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");
