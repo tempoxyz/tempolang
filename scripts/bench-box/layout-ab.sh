@@ -145,7 +145,7 @@ if [ "$PERF" = 1 ]; then
     else miss="$miss $e"; fi
   done
   echo "perf events=$EV${miss:+ missing:$miss}" | tee -a "$O/header"
-  [ -n "$EV" ] || { echo "layout-ab.sh: no perf events" >&2; exit 2; }
+  [ -n "$EV" ] || { echo "layout-ab.sh: no perf events (kernel.perf_event_paranoid=$(cat /proc/sys/kernel/perf_event_paranoid 2> /dev/null): user-space counting needs 2 or less, e.g. sudo sysctl -w kernel.perf_event_paranoid=1; a VM may have no core counters)" >&2; exit 2; }
 fi
 # pre <file>: the perf stat prefix into PRE (empty without PERF=1)
 pre() { PRE=(); [ "$PERF" != 1 ] || PRE=(perf stat -x, -o "$1" -e "$EV" --); }
