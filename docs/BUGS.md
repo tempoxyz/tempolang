@@ -292,6 +292,19 @@ our nullify, the DST's SXM_FIN_AFTER_NULL as source: 121) and
 bugrev/sx_null_after_fin (a deadline's nullify past our finalize: 121);
 and our notarize is one per view, none after our nullify (SvNotar):
 bugrev/sx_notar_twice (a verified proposal notarized by slot: 121).
+The node verifies a proposal only on a parent digest sx_parent_ok made
+(sealed SxParentOk): bugrev/sx_verify_no_gap takes the parent's
+notarization alone (sx_notarized_dig, the DST's SXM_NO_GAP at the call
+site, without the nullified views between): 115.
+
+## Planted datadir v2 merge bugs (no past bug)
+
+The forked merge's steps around its job (docs/TYPESTATE.md, V2MJob's path
+properties in store/v2_merge.tl) have no fixed bug of their own; these
+cases put plausible ones into the real file: bugrev/v2m_adopt_running (the
+poll that finds the child still running adopts its superblock anyway,
+before v2m_reap: 132) and bugrev/v2m_tt_clean_early (the TT pages' dirty
+flags cleared before the fork, so the child writes none of them: 132).
 
 ## Planted voter bugs the model checker rejects (no past bug)
 

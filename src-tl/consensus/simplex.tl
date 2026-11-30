@@ -1103,7 +1103,12 @@ fn sx_have_notar(pv: u64) -> u64 {
 
 // The parent of proposal k at slot s is notarized and every view between is
 // nullified (the model's parent_ok). Returns the parent's digest or 0.
-@pre(s < SX_NS && k < SX_P) fn sx_parent_ok(s: u64, k: u64) -> u64 {
+// Sealed: the node verifies a proposal (sx_node_verify) only on a parent
+// digest this check made, so a path that takes the parent's notarized
+// digest alone (sx_notarized_dig), skipping the nullified views between,
+// does not compile (115; docs/TYPESTATE.md, SxParentOk).
+sealed SxParentOk = sx_parent_ok;
+@pre(s < SX_NS && k < SX_P) fn sx_parent_ok(s: u64, k: u64) -> SxParentOk {
     let v = sv_view[s];
     let pv = sp_parent[s * SX_P + k];
     if pv < v && sx_anc_parent(v) == pv {
@@ -1194,7 +1199,7 @@ fn sx_set_hook(v: u64, pv: u64, leader: u64) -> u64 {
 
 // The node's hooks (see the header) are defined by the node or a driver,
 // outside the checked consensus code: each is called through one wrapper.
-@trusted("node hook: defined by the node or driver") fn sx_node_verify(parent: u64, digest: u64) -> u64 {
+@trusted("node hook: defined by the node or driver") fn sx_node_verify(parent: SxParentOk, digest: u64) -> u64 {
     return node_verify(parent, digest);
 }
 
