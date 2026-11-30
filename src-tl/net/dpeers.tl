@@ -136,6 +136,7 @@ var dw_kpath: [u8; 512];
 var dw_haskey: u64;
 var dw_lport: u64;
 var dw_lfd: u64;
+// ct-secret
 var dw_priv: [u8; 32];
 var dw_pub: [u8; 64];
 var dw_gen: [u8; 32];
@@ -191,6 +192,10 @@ var dw_rnd: [u8; 512];
 var dw_pfd: [u8; 160];
 var dw_pmap: [u64; 20];
 var dw_kb: [u8; 4096];
+// The node key file's text (dw_read_key, dw_write_key): secret, so its
+// decode and encode are held to the constant-time rules (crypto/cttaint.tl).
+// ct-secret
+var dw_kt: [u8; 4096];
 var dw_one: [u8; 8];
 var dw_sol: [u8; 16];
 var dw_gp: u64;
@@ -292,11 +297,11 @@ world dpeers_net { net: dw_sys_recv, dw_sys_send, dw_sys_opt, dw_sys_socket, dw_
 }
 
 @total fn dw_read_key() -> u64 {
-    return sys_read_file(bufaddr(dw_kpath), bufaddr(dw_kb), 4000);
+    return sys_read_file(bufaddr(dw_kpath), bufaddr(dw_kt), 4000);
 }
 
 @total fn dw_write_key(fd: u64) -> u64 {
-    return sys_write_all(fd, bufaddr(dw_kb), 64);
+    return sys_write_all(fd, bufaddr(dw_kt), 64);
 }
 
 // The program's hooks into the node (the pool and its blocks): the host
@@ -446,8 +451,10 @@ world dpeers_host { host: dw_have, dw_get, dw_tx, dw_live, dw_block_h, dw_block_
 }
 
 // n bytes (n <= 64) from 2n hex digits at s into dst: 1, or 0 on a
-// non-digit.
+// non-digit. Branch-free in the digits (the node key's text goes through
+// it): every digit is decoded (na_hexd) and the verdict ORed once.
 @span(s, sl, dst, dl) @pre(n <= 64) fn dw_unhex(s: u64, sl: u64, n: u64, dst: u64, dl: u64) -> u64 {
+    let bad = 0;
     let i = 0;
     while i < n fuel 64 {
         let j = 2 * i;
@@ -457,15 +464,13 @@ world dpeers_host { host: dw_have, dw_get, dw_tx, dw_live, dw_block_h, dw_block_
             rt_fatal(70);
             return 0;
         }
-        let h = hex_val(mem_ld8(s, sl, j));
-        let l = hex_val(mem_ld8(s, sl, j1));
-        if h > 15 || l > 15 {
-            return 0;
-        }
-        mem_st8(dst, dl, i, h * 16 + l);
+        let h = na_hexd(mem_ld8(s, sl, j));
+        let l = na_hexd(mem_ld8(s, sl, j1));
+        bad = bad | h | l;
+        mem_st8(dst, dl, i, (h & 15) * 16 + (l & 15));
         i = i + 1;
     }
-    return 1;
+    return 1 ^ ((bad >> 9) & 1);
 }
 
 // dw_unhex of the 2n digits at byte so of (s, sl) into byte dof of (d, dl).
@@ -477,13 +482,14 @@ world dpeers_host { host: dw_have, dw_get, dw_tx, dw_live, dw_block_h, dw_block_
     return dw_unhex(s + so, sl - so, n, d + dof, dl - dof);
 }
 
-var dw_hx: [u8; 16] = "0123456789abcdef";
+// The n bytes at src as 2n lowercase hex digits at dst, branch-free (the
+// node key goes through it: no table indexed by its bytes).
 @span(src, n, dst, 128) @pre(n <= 64) fn dw_tohex(src: u64, n: u64, dst: u64) -> u64 {
     let i = 0;
     while i < n && i < 64 fuel 64 {
         let b = mem_ld8(src, n, i);
-        mem_st8(dst, 128, 2 * i, dw_hx[(b >> 4) & 15]);
-        mem_st8(dst, 128, 2 * i + 1, dw_hx[b & 15]);
+        mem_st8(dst, 128, 2 * i, na_hexc(b >> 4) & 255);
+        mem_st8(dst, 128, 2 * i + 1, na_hexc(b & 15) & 255);
         i = i + 1;
     }
     return 2 * n;
@@ -724,15 +730,22 @@ fn dw_cur(s: u64, e: u64) -> u64 {
 fn dw_key() -> u64 {
     let n = dw_read_key();
     if n != U64_ALL {
+        // ct-declassify: a 0x prefix is the key file's format, not the key
+        let px = ((dw_kt[0] ^ '0') | (dw_kt[1] ^ 'x')) == 0;
         let p = 0;
-        if n >= 2 && dw_kb[0] == '0' && dw_kb[1] == 'x' {
+        if n >= 2 && px == 1 {
             p = 2;
         }
         if p > 2 {
             rt_fatal(70);
             return 2;
         }
-        if n < p + 64 || dw_unhex_at(dw_kb, 4096, p, 32, dw_priv, 32, 0) == 0 {
+        if n < p + 64 {
+            return 2;
+        }
+        // ct-declassify: whether the file holds 64 hex digits (the node stops on a bad key file)
+        let hx = dw_unhex_at(dw_kt, 4096, p, 32, dw_priv, 32, 0);
+        if hx == 0 {
             return 2;
         }
         if ei_pub(bufaddr(dw_priv), bufaddr(dw_pub)) == 0 {
@@ -750,7 +763,7 @@ fn dw_key() -> u64 {
     if ok == 0 {
         return 2;
     }
-    dw_tohex(dw_priv, 32, dw_kb);
+    dw_tohex(dw_priv, 32, dw_kt);
     let fd = sys_open(bufaddr(dw_kpath), O_WRONLY_CREAT_TRUNC, 384);
     if slt(fd, 0) == 1 {
         return 2;
@@ -759,7 +772,7 @@ fn dw_key() -> u64 {
     sys_close(fd);
     let i = 0;
     while i < 64 fuel 64 {
-        dw_kb[i] = 0;
+        dw_kt[i] = 0;
         i = i + 1;
     }
     if w != 0 {
