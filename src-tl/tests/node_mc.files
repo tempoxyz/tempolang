@@ -146,4 +146,5 @@ node/val_rpc_none.tl
 net/args.tl
 node/pipe_cand.tl
 node/pipe_glue.tl
+node/val_fin.tl
 drivers/node_mc.tl

@@ -6,7 +6,9 @@
 # propose.tl's hooks are vt_node_* (the glue's node_* wrap them with the
 # fetching, broadcasting and printing the validator needs). node/fin.tl,
 # node/follow.tl and node/snap.tl give the glue's node_stop the follower's
-# snapshot format and network identities.
+# snapshot format and network identities. node/val_fin.tl (node_finalized,
+# the F line and vg_commit, split out so node_mc links them) follows
+# val_glue.tl with no separator: one scope, val_glue.tl's own text.
 # usage: scripts/node-devnet/build-validator.sh <tlc build0 reading stdin, e.g. seed/tlc> <out bin>   (from the repository root)
 # env: as src-tl/node/sources.sh (CRYPTO_DIR, STORE_DIR, EXEC_DIR, ...);
 # TL_ALIGN_FN, TL_ALIGN_LOOP, TL_TEXT_PAD reach tlc build0 (the code
@@ -101,11 +103,11 @@ NC='\|^[[:space:]]*// ct-|!s|^[[:space:]]*//.*$||'
 # no test-only file (scripts/testonly.sh)
 . "$(dirname "$0")/../testonly.sh"
 # shellcheck disable=SC2086
-testonly_refuse build-validator $HEAD $NODE $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $SNAP $S/node/vpx.tl $S/node/spv.tl $S/net/bparts.tl $S/node/pr_bp.tl $RPC $DP $S/node/val_glue.tl $VGP $JITCK $S/crypto/jit_bound_cp.tl
+testonly_refuse build-validator $HEAD $NODE $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $SNAP $S/node/vpx.tl $S/node/spv.tl $S/net/bparts.tl $S/node/pr_bp.tl $RPC $DP $S/node/val_glue.tl $S/node/val_fin.tl $VGP $JITCK $S/crypto/jit_bound_cp.tl
 { for x in $HEAD $NODE; do sed "$NC" "$x"; printf '\n\034'; done
   for x in $SX $S/consensus/outcome.tl $S/consensus/vcfg.tl; do sed "$NC" "$x"; printf '\n\034'; done
   for x in $S/crypto/chacha_jit.tl $S/node/fin.tl $S/node/follow.tl $SNAP $S/node/vpx.tl $S/node/spv.tl $S/net/bparts.tl $S/node/pr_bp.tl $RPC $DP; do sed "$NC" "$x"; printf '\n\034'; done
-  sed "$NC" "$S/node/val_glue.tl"; for x in $VGP; do sed "$NC" "$x"; done; printf '\n\034'
+  sed "$NC" "$S/node/val_glue.tl"; sed "$NC" "$S/node/val_fin.tl"; for x in $VGP; do sed "$NC" "$x"; done; printf '\n\034'
   for x in $JITCK $S/crypto/jit_bound_cp.tl; do sed "$NC" "$x"; printf '\n\034'; done; } > "$SD2/all.tl"
 [ -n "${KEEP_SRC:-}" ] && cp "$SD2/all.tl" "$KEEP_SRC"
 # comment-only lines go blank (line numbers kept) to stay under MAX_SRC

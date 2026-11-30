@@ -42,8 +42,8 @@ src-tl/node/propose.tl pr_build block
 src-tl/node/propose.tl pr_seal block
 src-tl/node/propose.tl pr_end block
 src-tl/node/propose.tl pr_root block
-src-tl/node/val_glue.tl vg_commit block
-src-tl/node/val_glue.tl node_finalized block
+src-tl/node/val_fin.tl vg_commit block
+src-tl/node/val_fin.tl node_finalized block
 src-tl/node/pipe.tl pp_xbegin block
 src-tl/node/pipe.tl pp_xbuild block
 src-tl/node/pipe.tl pp_exec block

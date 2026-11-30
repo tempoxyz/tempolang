@@ -4594,10 +4594,26 @@ mc_sync_base_192, mc_cand_unkept_w3 and mc_cand_nosync_w3 put the bugs
 back in forms the type rules do not see (an empty held arm, a held arm
 that returns 1, a run failed through rv_sy_accept and rv_sy_unapplied, a
 proposal returned without ppc_keep or ppc_voted, no fdatasync) and
-node_mc rejects each. P4 (#159, the F line after the commit) is
-node/val_glue.tl's node_finalized, which needs the whole validator:
-node_mc does not check it (132 does), nor JOURNAL.blocks' durability
-against the state (vg_commit).
+node_mc rejects each. P4 (#159, the F line after the durable commit):
+node_finalized, vg_fline, vg_commit and vg_fin_state live in
+node/val_fin.tl (split from val_glue.tl, which build-validator.sh
+concatenates it to with no separator: every function's size in the
+validator ELF is unchanged), so node_mc links the real ones over stubs for
+the simplex state and a block-store seam (bs_put and bs_durable record the
+output position at which each height was stored and made durable; the
+node's stdout goes to a pipe node_mc reads back). Over 192 cases (each
+subset of b1, b2, x1 held, verified or not, then one or two finalizations
+of b1, b2 or x1) an F line that says n=h names the voter's committed tip h
+and every height it committed is in the block store, durable, before the
+line's first byte. The faithful edits (bugrev/fline_commit_159,
+bugrev/bs_commit_unsynced) are error 132 before node_mc runs;
+bugrev/mc_fline_commit_159 prints the line's head itself ahead of
+vg_commit (no vg_fline) and bugrev/mc_commit_unsynced commits through
+vt_node_finalized without bs_durable (no vg_fin_state), neither of which
+132 sees, and P4 rejects each (64 of 192 cases). Not covered: bstore's own
+writer and fdatasync (bs_durable returning is taken as durable), ' *' and
+the leader count (no simplex slot), certificates (vgc_cert stubbed; every
+case passes none).
 
 scripts/meter.d/sxmc.sh runs the default suite in `scripts/meter.sh` and
 prints the coverage rows refined; the run must pass (no violation, every
@@ -4605,7 +4621,7 @@ mutant caught, the lint clean).
 
 Consensus model ratchet: sxmc_transitions >= 14 of the voter's 14 transitions exercised and refined against proto/simplex.tl by sx_mc's default suite (scripts/meter.d/sxmc.sh; it only goes up).
 
-Node consensus ratchet: nodemc_properties >= 3 of node_mc's four node-level properties checked over the real node code (P1 #119, P2 #192, P3 the W3 restart; P4 #159 not yet: scripts/meter.d/nodemc.sh; it only goes up).
+Node consensus ratchet: nodemc_properties >= 4 of node_mc's four node-level properties checked over the real node code (P1 #119, P2 #192, P3 the W3 restart, P4 #159: scripts/meter.d/nodemc.sh; it only goes up).
 
 Datadir v2's crash consistency is enumerated, not sampled: crashmc
 (store/drivers/v2_dst.tl mode E over store/simdisk.tl's outcome selector,
