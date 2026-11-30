@@ -2029,6 +2029,29 @@ fn vd_dv_tick(max: u64) -> u64 {
     return 0;
 }
 
+// The resolver's block slots (net/resolver.tl rv_store: RV_NS slots of
+// RV_BMAX bytes, each block received or proposed copied into the next),
+// faulted in once at start (MADV_POPULATE_WRITE) instead of a page at a
+// time by the copies of the first RV_NS blocks (on 4 KiB pages ~1,300 a
+// block of 5 MB), and made MADV_WIPEONFORK: no process the validator forks
+// serves peers, so none shares the slots' pages copy-on-write. All of
+// them (RV_SBUFN, 512 MiB): a minute of full blocks (PR_CAP each) fills
+// them within its first 64 blocks anyway.
+fn vd_rv_fresh() -> u64 {
+    let a = rv_sbufg();
+    let lo = wadd(a, 4095) & 18446744073709547520;
+    let hi = wadd(a, RV_SBUFN) & 18446744073709547520;
+    if hi > lo {
+        rt_madv(lo, hi - lo, 18);
+    }
+    let plo = a & 18446744073709547520;
+    let phi = wadd(wadd(a, RV_SBUFN), 4095) & 18446744073709547520;
+    if phi > plo {
+        rt_madv(plo, phi - plo, 23);
+    }
+    return 0;
+}
+
 @run @span(b, n) fn vd_on_block(now: u64, b: u64, n: u64) -> u64 {
     let e = sb_next % VD_NB;
     sb_len[e] = 0;
@@ -3356,6 +3379,7 @@ fn main() -> u64 {
     fr_init();
     keccak_init();
     rv_init(sk_now_ms());
+    vd_rv_fresh();
     sq_init();
     rv_trace = vd_verbose;
     if jpath != 0 {
