@@ -1,0 +1,16 @@
+# The follower's summary counted a block all ok when every check but its
+# state root passed: a root compared with the header's that did not match
+# (state=bad, code=state_root) still counted in all_ok. A pipelined
+# verifier ("O" line) judges its chunk by that count (all_ok = blocks, else
+# exit 45), so with the stop off ("Q 100 0") a verifier that printed
+# state=bad exited 0 and the run reported "pipe verifiers=10 failed=0". The
+# count now leaves out a compared root that did not match (a deferred or an
+# unavailable one still counts, as the blk line's state=na). Putting the
+# old condition back makes tests/node/snap's stop-off pipelined case pass
+# the flipped root again.
+class=missing-validation
+fix="all_ok root, 2026-11-30"
+file=drivers/node_follow.tl
+edit='s/ && linked \+ anchored > 0 && e != E_STATE_ROOT \{/ && linked + anchored > 0 {/'
+test='sh tests/node/snap/run.sh tests/crypto/tlc.sh'
+want='FAIL pipelined verification, stop off: a flipped root \(exit 0,'

@@ -2551,7 +2551,10 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         n_fin_na = wadd(n_fin_na, 1);
     }
     let fin_v = v;
-    if gas_v == 0 && rcpt_v == 0 && bloom_v == 0 && first == 0 && hash_ok == 1 && linked + anchored > 0 {
+    // all ok: every check that ran passed; a state root compared with
+    // the header's that did not match (state=bad) is not ok, one deferred
+    // to a later covering check or unavailable (state=na) still counts
+    if gas_v == 0 && rcpt_v == 0 && bloom_v == 0 && first == 0 && hash_ok == 1 && linked + anchored > 0 && e != E_STATE_ROOT {
         n_all_ok = wadd(n_all_ok, 1);
     }
     if first == 0 {

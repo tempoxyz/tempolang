@@ -203,6 +203,17 @@ printf '' | dd of="$OUT/pbad.rlp" bs=1 seek=$((o / 2 + 31)) conv=notrunc 2> /de
 rm -rf "$OUT/pv"; mkdir -p "$OUT/pv"
 if { mb; echo "O 50 $OUT/pv/v 2"; echo "Y $OUT/pbad.rlp"; } | "$OUT/nf" > "$OUT/p.log" 2>&1; then st=0; else st=$?; fi
 [ "$st" = 44 ] && grep -q '^pipe verifiers=10 failed=1 ' "$OUT/p.log" && grep -q '^blk 4260 .* state=bad' "$OUT/pv/v.4250"   && ok 1 "pipelined verification: a flipped root fails its verifier (exit 44)" || ok 0 "pipelined verification: a flipped root (exit $st)"
+# 10b. The same flipped root with the stop off ("Q 100 0"): block 4260's
+#     state root, compared with its header's and not matching, is not all
+#     ok, so its verifier's summary says all_ok=9 of 10 and it fails (exit
+#     45), the run exits 44. Counting that block all ok (its other checks
+#     passed) let the run pass with failed=0 while the verifier printed
+#     state=bad.
+rm -rf "$OUT/pv"; mkdir -p "$OUT/pv"
+if { head -1 "$OUT/g.txt"; echo "Q 100 0"; echo "U $MS"; echo "O 50 $OUT/pv/v 2"; echo "Y $OUT/pbad.rlp"; } | "$OUT/nf" > "$OUT/p.log" 2>&1; then st=0; else st=$?; fi
+pv=$(awk '/^summary/ { for (i = 1; i <= NF; i++) { split($i, kv, "="); if (kv[1] == "blocks") b = kv[2]; if (kv[1] == "all_ok") a = kv[2] } } END { print b + 0, a + 0 }' "$OUT/pv/v.4250")
+[ "$st" = 44 ] && grep -q '^pipe verifiers=10 failed=1 ' "$OUT/p.log" && [ "$pv" = "10 9" ] && grep -q '^blk 4260 .* state=bad' "$OUT/pv/v.4250" \
+  && ok 1 "pipelined verification, stop off: a flipped root is not all ok and fails its verifier (exit 44)" || ok 0 "pipelined verification, stop off: a flipped root (exit $st, verifier blocks and all_ok $pv)"
 # 11. Asynchronous state roots ("D"): 3841..4260 from the load with every
 #     root checked by the verifier (async_root checked=420 bad=0,
 #     state_ok=420, all_ok); the last block's flipped header root
