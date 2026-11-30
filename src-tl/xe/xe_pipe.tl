@@ -1044,22 +1044,40 @@ fn xpp_txroot() -> u64 {
     xpp_gas = imp_b_gas;
     let reached = imp_exec_reached;
     let num = wadd(imp_p_number, 1);
-    let te = xpp_txroot();
+    // TL_XE_RSEAL=1: the sealer's transactions root and list, when its
+    // answer for this block holds them (xe_x4.tl x4_rs_ok)
+    let zs = x4_rs_ok(xpp_n);
+    let te = 0;
+    if zs == 1 {
+        x4_rs_txr(bufaddr(xpp_txr));
+    } else {
+        te = xpp_txroot();
+    }
+    let t1 = imp_now_us();
     if te != 0 {
         vt_rewind();
         vt_propose_code = te;
         xpp_l_seal = wsub(imp_now_us(), t0);
         return 0;
     }
-    let len = xpp_block(ts_ms, view, bufaddr(xpp_sr), bufaddr(xpp_txr), bufaddr(xpp_rr), bufaddr(xpp_bl), xpp_gas);
+    let len = 0;
+    if zs == 1 {
+        len = x4_rs_block(ts_ms, view, bufaddr(xpp_sr), bufaddr(xpp_txr), bufaddr(xpp_rr), bufaddr(xpp_bl), xpp_gas);
+    }
+    if len == 0 {
+        x4_bz = 0;
+        len = xpp_block(ts_ms, view, bufaddr(xpp_sr), bufaddr(xpp_txr), bufaddr(xpp_rr), bufaddr(xpp_bl), xpp_gas);
+    }
+    let bk = x4_bkp();               // the block's first byte: xpp_buf, or in the sealer's buffer
     if xpp_buf == 0 || xpp_hoff > XPP_CAP || xpp_hlen > XPP_CAP - xpp_hoff {
         rt_fatal(70);
         return 0;
     }
-    keccak256(xpp_buf + xpp_hoff, xpp_hlen, out);
+    x4_seal_note(wsub(t1, t0), wsub(imp_now_us(), t1));
+    keccak256(bk + xpp_hoff, xpp_hlen, out);
     if xpp_dirty == 0 && vt_self_check == 0 {
         xe_seal_keep(out);
-        vt_node_keep(out, xpp_buf, len, num, ts_ms, parent);
+        vt_node_keep(out, bk, len, num, ts_ms, parent);
         let s = vt_find(out);
         if s < VT_N && mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 1 {
             if vt_st[s] != VtSt.Valid && ovl_on() == 1 {
@@ -1093,7 +1111,7 @@ fn xpp_txroot() -> u64 {
     // verified as a peer's (pr_seal's slow path)
     xpp_n_slow = wadd(xpp_n_slow, 1);
     vt_rewind();
-    let de = vt_decode(xpp_buf, len);
+    let de = vt_decode(bk, len);
     if de != 0 {
         vt_propose_code = de;
         xpp_l_seal = wsub(imp_now_us(), t0);
@@ -1104,7 +1122,7 @@ fn xpp_txroot() -> u64 {
         xpp_l_seal = wsub(imp_now_us(), t0);
         return 0;
     }
-    vt_node_block(out, xpp_buf, len);
+    vt_node_block(out, bk, len);
     let save = vt_ctx_on;
     vt_ctx_on = 0;
     let v = vt_node_verify(parent, out);

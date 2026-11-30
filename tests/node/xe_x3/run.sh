@@ -112,6 +112,12 @@
 # chain TL_XE=3's in both orders, x3r_bad=0, and where no cache drop happens
 # and the clean-genesis token was minted (x3_gclean=1) covered with no fill
 # read (x3r_cov=1, x3_rfill_n 0).
+# TL_XE_RSEAL=1 (docs/engine/xe_pipe_roots.md step 1: the sealer's
+# transactions root and transactions list are the seal's, the leader writes
+# only the header in front of the list) on every input: its chain byte for
+# byte TL_XE=4's, in both orders, with the sealer's list used (x4_rs > 0);
+# on mix with the sealer 3 ms late, and on txg and mix the canary
+# TL_XE4_CANARY=3 (a bit of the list's first byte flipped) changes the chain.
 # Canaries, each must change the mix chain in both orders: TL_XE3_CANARY=1
 # (the general segment's refresh skipped) and TL_XE_CANARY=1 (one balance
 # the kernel writes one higher); rpl's, gcl's and gpf's in both orders:
@@ -274,10 +280,20 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
   fi
   TL_XE=3 TL_X3_COV=1 TL_X3_STRICT=1 TL_XE3_ARRIVAL=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.cb" || f "$inp: TL_X3_COV=1 arrival-order chain run failed"
   cmp -s "$W/$inp.b" "$W/$inp.cb" && echo "xe_x3: $inp: TL_X3_COV=1 arrival order: chain identical" || f "$inp: the TL_X3_COV=1 arrival-order chain differs"
+  # TL_XE_RSEAL=1: the sealer's transactions root and list; the chain is TL_XE=4's
+  TL_XE=4 TL_XE_RSEAL=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" > "$W/$inp.r4" 2> /dev/null || f "$inp: TL_XE_RSEAL=1 chain run failed"
+  grep '^[ASBR] ' "$W/$inp.r4" > "$W/$inp.rs" || :
+  rsn=$(grep '^RESULT blocks=' "$W/$inp.r4" | head -1 | tr ' ' '\n' | sed -n 's/^x4_rs=//p')
+  if cmp -s "$W/$inp.q" "$W/$inp.rs"; then echo "xe_x3: $inp: TL_XE_RSEAL=1: chain identical to TL_XE=4's (x4_rs=$rsn)"; else f "$inp: the TL_XE_RSEAL=1 chain differs from TL_XE=4's: $(cmp "$W/$inp.q" "$W/$inp.rs" 2>&1 | head -1)"; fi
+  [ -n "$rsn" ] && [ "$rsn" -gt 0 ] || f "$inp: TL_XE_RSEAL=1: no block sealed from the sealer's list (x4_rs=$rsn)"
+  TL_XE=4 TL_XE_RSEAL=1 TL_XE3_ARRIVAL=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.rb" || f "$inp: TL_XE_RSEAL=1 arrival-order chain run failed"
+  cmp -s "$W/$inp.qb" "$W/$inp.rb" && echo "xe_x3: $inp: TL_XE_RSEAL=1 arrival order: chain identical" || f "$inp: the TL_XE_RSEAL=1 arrival-order chain differs"
   case $inp in
     txg|mix)
       TL_XE=4 TL_XE4_CANARY=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.qc" || :
-      if cmp -s "$W/$inp.p" "$W/$inp.qc"; then f "$inp: the canary TL_XE4_CANARY=1 did not change the chain"; else echo "xe_x3: $inp: canary TL_XE4_CANARY=1 caught"; fi ;;
+      if cmp -s "$W/$inp.p" "$W/$inp.qc"; then f "$inp: the canary TL_XE4_CANARY=1 did not change the chain"; else echo "xe_x3: $inp: canary TL_XE4_CANARY=1 caught"; fi
+      TL_XE=4 TL_XE_RSEAL=1 TL_XE4_CANARY=3 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.qc" || :
+      if cmp -s "$W/$inp.q" "$W/$inp.qc"; then f "$inp: the canary TL_XE4_CANARY=3 did not change the chain"; else echo "xe_x3: $inp: canary TL_XE4_CANARY=3 caught"; fi ;;
   esac
   if [ "$inp" = evf ]; then
     # coverage claimed without the load: the live slot's seen entry is missed
@@ -290,6 +306,8 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
     cmp -s "$W/$inp.p" "$W/$inp.ql" && echo "xe_x3: $inp: TL_XE=4 with a late sealer: chain identical" || f "$inp: TL_XE=4 with a late sealer: the chain differs"
     TL_XE=4 TL_XE4_TXR=1 TL_XE4_LAG=3000 TL_XE3_ARRIVAL=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.ql" || f "$inp: TL_XE=4 TL_XE4_LAG arrival-order chain run failed"
     cmp -s "$W/$inp.b" "$W/$inp.ql" && echo "xe_x3: $inp: TL_XE=4 with a late sealer, arrival order: chain identical" || f "$inp: TL_XE=4 with a late sealer, arrival order: the chain differs"
+    TL_XE=4 TL_XE_RSEAL=1 TL_XE4_LAG=3000 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.ql" || f "$inp: TL_XE_RSEAL=1 TL_XE4_LAG chain run failed"
+    cmp -s "$W/$inp.q" "$W/$inp.ql" && echo "xe_x3: $inp: TL_XE_RSEAL=1 with a late sealer: chain identical" || f "$inp: TL_XE_RSEAL=1 with a late sealer: the chain differs"
   fi
   if [ "$inp" = mix ] || [ "$inp" = t15mix ]; then
     ra=$(TL_XE=3 TL_XE3_ARRIVAL=1 "$nb" $bms $feed 0 0 0 0 0 1 0 < "$in" 2> /dev/null | grep '^RESULT blocks=')

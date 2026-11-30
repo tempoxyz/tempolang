@@ -201,6 +201,14 @@ var mx_cum: [u64; 64];      // L: cumulative gas at position k
     return 1;
 }
 
+// TL_XE_RSEAL's list (xe_x4.tl x4_zitem, x4_zlist): never reached, the
+// harness's requests ask for no list (X4_C_BODY 0)
+@span(raw, rl) fn x4_zitem(o: u64, raw: u64, rl: u64) -> u64 {
+    return 0;
+}
+fn x4_zlist(bo: u64, blk: u64) -> u64 {
+    return 6;
+}
 @trusted("mc harness: rlp.tl's rlp_copy (whole words) through the hooks") @span(dst, n, src, n) fn rlp_copy(dst: u64, src: u64, n: u64) -> u64 {
     let i = 0;
     while i + 8 <= n && i < 4096 fuel 512 {
@@ -347,7 +355,7 @@ var mx_cum: [u64; 64];      // L: cumulative gas at position k
     x4_lag = 0;
     imp_kept = xo_map(IMP_KEPT_REC, 0);
     imp_kept_logs = xo_map(MX_LOGB, 0);
-    x4_sh = xo_map(X4_SHB, XO_POP);
+    x4_sh = xo_map(X4_SHT, XO_POP);   // (xe_x4.tl x4_regm: the control region, then the block buffer)
     x4_vb = xo_map(X4_VB, XO_PRIV);
     x4_bc = 1;
     x4_wr(X4_C_REQ, 0);
