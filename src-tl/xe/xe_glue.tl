@@ -181,6 +181,7 @@ var xgg_k22: [u8; 8] = "fhx";
     vg_kv(bufaddr(xgg_k22), 8, xpp_n_fhx);
     xe_summary();                   // the kernel's counters (src-tl/xe/xe_nb.tl; nothing with TL_XE off)
     x3_summary();                   // TL_XE=3's (src-tl/xe/xe_x3.tl)
+    x3v_summary();                  // TL_XE_VERIFY=1's (src-tl/xe/xe_x3v.tl)
     xfp_summary();                  // the general segment's footprints (src-tl/xe/xe_fp.tl)
     xn_lreads();                    // store reads on L over disk3 (src-tl/xe/xe_nst_d3.tl)
     put(10);

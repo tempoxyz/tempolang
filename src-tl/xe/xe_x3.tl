@@ -131,6 +131,15 @@ const X3_HLD = 750000;             // a drop deletes the cells of at most this m
 const X3_HDB = 48000000;           // XE_RN * 16: per ring slot, its record in the node state and the seen record of the hash it holds (x3_hdl)
 const X3_R3E_N = 4096;             // the segment's writes between its streams to r3 (x3_r3_tick)
 const X3_FILL_SS = 200;            // us a candidate: cold fills up to this are a block's own work, past it a cache filled from nothing (x3_once_us)
+// TL_XE_VERIFY=1 (src-tl/xe/xe_x3v.tl): a peer's block's leading hot run on
+// the kernel. Its records and raw bytes are arenas of their own, a ref being
+// the block position (x3_srec, x3_sraw), never the pipeline's slab
+const X3_VRB = 8388608;            // PR_MAXTX * XR_SZ: the block's records
+const X3_VWB = 16777216;           // PR_MAXTX * XSV_RAWC: their raw bytes
+var x3_vm: u64;                    // 1: x3's records are a peer block's (xe_vfy_begin to xe_vfy_end)
+var x3_vrecs: [u8; X3_VRB];        // (static: no allocation on the block path; untouched pages cost nothing)
+var x3_vraws: [u8; X3_VWB];
+var x3_vskip: u64;                 // xe_hot_skip: the block's leading transactions xe_hot_put wrote (verifying)
 
 var x3_k1: [u8; 16] = "TL_XE3_CANARY=";
 var x3_k2: [u8; 16] = "TL_XE3_ARRIVAL=";
@@ -456,10 +465,49 @@ var x3_sadm: [u64; 256];           // 1: admission completed the record (x3_adm)
     return mem_sl(x3_sbm(), X3_SB, o, 32);
 }
 
-// The record at block position k of the selection (xpp_refs).
+@span(return, X3_VRB) fn x3_vrecm() -> u64 {
+    return bufaddr(x3_vrecs);
+}
+
+@span(return, X3_VWB) fn x3_vrawm() -> u64 {
+    return bufaddr(x3_vraws);
+}
+
+// Ref r's record: the pipeline's (xe_src.tl), or verifying a peer's block
+// (x3_vm), block position r's.
+@span(return, XR_SZ) fn x3_srec(r: u64) -> u64 {
+    if x3_vm == 1 {
+        return mem_sl(x3_vrecm(), X3_VRB, wmul(XR_SZ, r), XR_SZ);
+    }
+    return xe_src_rec(r);
+}
+
+// Ref r's raw bytes, the first n (n <= XSV_RAWC: x3_walk and the memo's
+// keys check it first).
+@pre(n <= XSV_RAWC) @span(return, n) fn x3_sraw(r: u64, n: u64) -> u64 {
+    if x3_vm == 1 {
+        return mem_sl(x3_vrawm(), X3_VWB, wmul(XSV_RAWC, r), n);
+    }
+    return xe_src_raw(r, n);
+}
+
+// The ref at block position k: the selection's (xpp_refs), or k itself
+// verifying a peer's block.
+fn x3_ref(k: u64) -> u64 {
+    if x3_vm == 1 {
+        return k;
+    }
+    return xpp_ref(k);
+}
+
+// The record at block position k of the selection (xpp_refs), or of the
+// peer's block being verified.
 @insns(110) @span(return, XR_SZ) fn x3_rec(k: u64) -> u64 {
     if k >= PR_MAXTX {
         rt_fatal(98);
+    }
+    if x3_vm == 1 {
+        return mem_sl(x3_vrecm(), X3_VRB, XR_SZ * k, XR_SZ);
     }
     return xe_src_rec(xpp_ref(k));
 }
@@ -507,8 +555,9 @@ fn x3_init() -> u64 {
 // ref reused by another arrival reads 0) and the mark.
 const X3_MNOFT = 16;
 const X3_MKN = 131072;             // xe_src.tl's XSV_N
+const X3_MKT = 163840;             // X3_MKN, then PR_MAXTX cells for the verify records (x3_vrecm)
 const X3_MKC = 24;                 // XR_POS, XR_HASH's first word, the mark
-const X3_MKB = 3145728;            // X3_MKN * X3_MKC
+const X3_MKB = 3932160;            // X3_MKT * X3_MKC
 var x3_mkm_p: u64;
 
 @span(return, X3_MKB) fn x3_mkm() -> u64 {
@@ -519,23 +568,32 @@ var x3_mkm_p: u64;
     return x3_mkm_p;
 }
 
-// Record x's index in the slab (its mark cell), X3_MKN for a record
-// outside it (it keeps no mark).
+// Record x's index in the slab (its mark cell), X3_MKN + its position for
+// a verify record (x3_vrecm), X3_MKT for a record outside both (it keeps
+// no mark).
 @span(x, XR_SZ) fn x3_mki(x: u64) -> u64 {
+    let vb = bufaddr(x3_vrecs);
+    if x >= vb {
+        let ov = x - vb;
+        let iv = ov / XR_SZ;
+        if iv < PR_MAXTX && ov == XR_SZ * iv {
+            return X3_MKN + iv;
+        }
+    }
     if xsv_slab == 0 || x < xsv_slab {
-        return X3_MKN;
+        return X3_MKT;
     }
     let o = x - xsv_slab;
     let i = o / XR_SZ;
     if i >= X3_MKN || o != XR_SZ * i {
-        return X3_MKN;
+        return X3_MKT;
     }
     return i;
 }
 
 @span(x, XR_SZ) fn x3_mark(x: u64) -> u64 {
     let i = x3_mki(x);
-    if i >= X3_MKN {
+    if i >= X3_MKT {
         return 0;
     }
     let m = mem_sl(x3_mkm(), X3_MKB, X3_MKC * i, X3_MKC);
@@ -547,7 +605,7 @@ var x3_mkm_p: u64;
 
 @span(x, XR_SZ) fn x3_set_mark(x: u64, v: u64) -> u64 {
     let i = x3_mki(x);
-    if i >= X3_MKN {
+    if i >= X3_MKT {
         return 0;
     }
     let m = mem_sl(x3_mkm(), X3_MKB, X3_MKC * i, X3_MKC);
@@ -581,12 +639,12 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
     let c = 0;
     // pass 1: the walks
     while c < XE_KB && wadd(k0, c) < n && wadd(k0, c) < PR_MAXTX fuel XE_KB {
-        let ref = xpp_ref(wadd(k0, c));
+        let ref = x3_ref(wadd(k0, c));
         x3_sref[c] = ref;
         x3_spn[c] = 0;
         x3_sq[c] = XE_U64;
         x3_sadm[c] = 0;
-        let x = xe_src_rec(ref);
+        let x = x3_srec(ref);
         let why = 0;
         if x3_adm(x) == 1 {
             x3_sadm[c] = 1;
@@ -613,7 +671,7 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
     let m = 0;
     let j = 0;
     while j < c && j < XE_KB fuel XE_KB {
-        let x2 = xe_src_rec(x3_sref[j]);
+        let x2 = x3_srec(x3_sref[j]);
         if x3_spn[j] != 0 && (xr_flags(x2) & XR_F_SENDER) == 0 && m < XE_KB {
             xe_kput(m, x3_stpb(j), x3_spn[j], x3_stsl(j) + XFS_SH);
             m = m + 1;
@@ -628,7 +686,7 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
     }
     let j3 = 0;
     while j3 < c && j3 < XE_KB fuel XE_KB {
-        let x3 = xe_src_rec(x3_sref[j3]);
+        let x3 = x3_srec(x3_sref[j3]);
         if x3_spn[j3] != 0 && (xr_flags(x3) & XR_F_SENDER) == 0 {
             let sl = x3_stsl(j3);
             let d = mem_sl(x3, XR_SZ, XR_SENDER, 20);
@@ -654,7 +712,7 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
         while j4 < c && j4 < XE_KB fuel XE_KB {
             let ps = x3_sq[j4];
             if ps < 256 && srq_rc[ps] == 0 {
-                xfe_flag(xe_src_rec(x3_sref[j4]), XR_F_SENDER);
+                xfe_flag(x3_srec(x3_sref[j4]), XR_F_SENDER);
             }
             j4 = j4 + 1;
         }
@@ -663,7 +721,7 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
     m = 0;
     let j5 = 0;
     while j5 < c && j5 < XE_KB fuel XE_KB {
-        let x5 = xe_src_rec(x3_sref[j5]);
+        let x5 = x3_srec(x3_sref[j5]);
         let pn = x3_spn[j5];
         if pn != 0 && (xr_flags(x5) & XR_F_SENDER) != 0 && pn <= XFE_PBS - 20 && m < XE_KB {
             let pb = x3_stpb(j5);
@@ -677,7 +735,7 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
     m = 0;
     let j6 = 0;
     while j6 < c && j6 < XE_KB fuel XE_KB {
-        let x6 = xe_src_rec(x3_sref[j6]);
+        let x6 = x3_srec(x3_sref[j6]);
         if x3_spn[j6] != 0 && (xr_flags(x6) & XR_F_SENDER) != 0 && m < XE_KB {
             let sl6 = x3_stsl(j6);
             hd_copy(mem_sl(sl6, XFE_SLS, XFS_SEEN, 32), x6 + XR_REPLAY, 32);
@@ -691,7 +749,7 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
     // pass 5: indexes, columns, flags, marks
     let j7 = 0;
     while j7 < c && j7 < XE_KB fuel XE_KB {
-        let x7 = xe_src_rec(x3_sref[j7]);
+        let x7 = x3_srec(x3_sref[j7]);
         let p7 = wadd(k0, j7);
         if (x3_spn[j7] != 0 || x3_sadm[j7] == 1) && p7 < PR_MAXTX {
             let f7 = xr_flags(x7);
@@ -737,12 +795,12 @@ fn x3_prep(k0: u64, n: u64, hf: u64) -> u64 {
 // staged in slot c. 0 when it is a hot transfer or transferWithMemo, else
 // x3_why's reason (marked not hot).
 @insns(79500) @pre(c < XE_KB) fn x3_walk(c: u64, ref: u64, hf: u64) -> u64 {
-    let x = xe_src_rec(ref);
+    let x = x3_srec(ref);
     let n = xr_raw_len(x);
     if n < 2 || n > XFE_MAXRAW || n > XSV_RAWC {
         return x3_nohot(x, hf, X3_W_RAW);
     }
-    let raw = xe_src_raw(ref, n);
+    let raw = x3_sraw(ref, n);
     if load8(raw) != 0x76 {
         return x3_nohot(x, hf, X3_W_TYPE);
     }
@@ -1736,13 +1794,21 @@ fn x3_ring_need(nc: u64) -> u64 {
 // (xe_nb.tl xe_block_begin's), the per-block reads (token configs, fee
 // sides) due again.
 fn x3_blk(ts: Timestamp) -> u64 {
-    let s = xe_sbm();
-    let cb = mem_sl(s, XE_SB, XB_CB, 32);
     let cn = x3_s(X3_SCN);
     hd_zero(cn, 32);
     if vt_fee_recipient != 0 {
         mem_copy(cn + 12, vt_fee_recipient, 20);
     }
+    return x3_blk_at(ts, imp_next_base_fee(ts), imp_p_gas_limit);
+}
+
+// The same with the coinbase already in x3_s(X3_SCN) (a 32-byte word),
+// base fee bf and gas limit gl: the leader's (x3_blk) or a peer header's
+// (xe_x3v.tl).
+fn x3_blk_at(ts: Timestamp, bf: u64, gl: u64) -> u64 {
+    let s = xe_sbm();
+    let cb = mem_sl(s, XE_SB, XB_CB, 32);
+    let cn = x3_s(X3_SCN);
     if xi_eqw(cn, cb) == 0 || xe_hvt == 0 {
         hd_copy(cb, cn, 32);
         xi_map(mem_sl(s, XE_SB, XB_VTK, 32), cb, HD_FM_VALIDATOR);
@@ -1755,8 +1821,8 @@ fn x3_blk(ts: Timestamp) -> u64 {
         }
     }
     x3_now = ts;
-    x3_bf = imp_next_base_fee(ts);
-    x3_gl = imp_p_gas_limit;
+    x3_bf = bf;
+    x3_gl = gl;
     let mi = xe_misc();
     store64(mi + XM_NOW, x3_now);
     store64(mi + XM_BASEFEE, x3_bf);
@@ -2589,8 +2655,8 @@ fn x3_put_nonce(h: u64) -> u64 {
 // exec's outputs (if_success, if_gas_used, if_logs) for the RPC's kept
 // receipt. The tail's address: an 8-byte length, then the bytes.
 @pre(i < PR_MAXTX) fn x3_tail(i: u64) -> u64 {
-    let ref = xpp_ref(i);
-    let r = xe_src_rec(ref);
+    let ref = x3_ref(i);
+    let r = x3_srec(ref);
     let cw = load64(x3_cell(i));
     let si = xr_sender_idx(r);
     let ti = xr_recip_idx(r);
@@ -2615,7 +2681,7 @@ fn x3_put_nonce(h: u64) -> u64 {
             rt_fatal(98);
             return 0;
         }
-        let memo = mem_sl(xe_src_raw(ref, n), n, cd + 68, 32);
+        let memo = mem_sl(x3_sraw(ref, n), n, cd + 68, 32);
         let md = x3_s(X3_SK2);
         keccak256(memo, 32, md);
         let b2 = xe_rt2m();
@@ -2678,6 +2744,7 @@ fn x3_put_nonce(h: u64) -> u64 {
 // budget: emit 900 ns/tx (5 shared vCPUs, direction only)
 @span(env, BE_SIZE) fn xe_hot_put(ok: u64, env: u64) -> u64 {
     x3_hb = 0;
+    x3_vskip = 0;
     if x3_arm == 0 {
         return 0;
     }
@@ -2687,7 +2754,19 @@ fn x3_put_nonce(h: u64) -> u64 {
         rt_fatal(98);
         return 0;
     }
-    if h > 0 && (ok == 0 || load64(env + BE_TIMESTAMP) != x3_now || load64(env + BE_BASE_FEE) != x3_bf || load64(env + BE_GAS_LIMIT) != x3_gl) {
+    let facts = 1;
+    if load64(env + BE_TIMESTAMP) != x3_now || load64(env + BE_BASE_FEE) != x3_bf || load64(env + BE_GAS_LIMIT) != x3_gl {
+        facts = 0;
+    }
+    if x3_vm == 1 {
+        // verifying a peer's block (xe_x3v.tl): its import's plain branch
+        // (ok 2) on the header the segment ran on, else nothing written:
+        // the import runs every transaction and the cache is dropped
+        if ok != 2 || facts == 0 {
+            x3_live = 0;
+            return 0;
+        }
+    } else if h > 0 && (ok != 1 || facts == 0) {
         rt_fatal(98);                // the segment ran on other block facts, or the import is not the plain build
         return 0;
     }
@@ -2715,7 +2794,7 @@ fn x3_put_nonce(h: u64) -> u64 {
     x3_jm = xn_jmark();
     x3_jset = 1;
     let t1 = imp_now_us();
-    if xe_x4 == 1 && x4_on == 1 {
+    if xe_x4 == 1 && x4_on == 1 && x3_vm == 0 {
         // TL_XE=4: no receipt on L: the sealer builds them (xe_x4.tl)
         x4_put(h);
         x3_hb = h;
@@ -2751,6 +2830,9 @@ fn x3_put_nonce(h: u64) -> u64 {
     }
     imp_gas_sum = cum;
     x3_hb = h;
+    if x3_vm == 1 {
+        x3_vskip = h;                // the import starts at block position h
+    }
     let t2 = imp_now_us();
     x3_l_eus = wadd(x3_l_eus, wsub(t2, t0));
     x3_l_rus = wadd(x3_l_rus, wsub(t2, t1));
@@ -2761,6 +2843,14 @@ fn x3_put_nonce(h: u64) -> u64 {
 // index base).
 @total fn xe_hot_base() -> u64 {
     return x3_hb;
+}
+
+// The block's leading transactions xe_hot_put wrote that the import's own
+// loop skips: a peer's block verified through xe (its block holds them,
+// xe_x3v.tl); 0 on the leader, whose import's block is the general
+// segment alone.
+@total fn xe_hot_skip() -> u64 {
+    return x3_vskip;
 }
 
 // ---- after the execution ---------------------------------------------------------

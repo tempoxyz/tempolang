@@ -40,6 +40,17 @@
 # path on every validator): it must print no XP line, and the chain checks
 # hold (with the node's default 300 ms build deadline, VAL_K_OFF: the old
 # path's capped blocks at 3 ms let expiring transfers lapse).
+# VERIFY=1 adds TL_XE_VERIFY=1 (src-tl/xe/xe_x3v.tl): each validator verifies
+# the others' blocks through xe, their leading hot run on the kernel, and
+# keeps its cache across them. Also checked, on every validator's last XP
+# line: peer blocks verified through xe's kernel (xv_blk > 0, xv_hot > 0),
+# the cache kept across them (xv_keep > 0), none refused (xv_bad 0, no XV
+# line). NEG=1 (with VERIFY=1) runs slot NEG_SLOT (3) with TL_XE_CANARY=1
+# too: its first proposal with a hot segment writes one recipient's balance
+# one higher (a wrong state root in its header); instead of no refusal, the
+# other three must refuse that block through xe's verify path (an XV line
+# with code 27, E_STATE_ROOT, and hot > 0, and their X line for it), and
+# the chain checks hold without it.
 # usage: bash tests/xe/multi.sh   env: VAL (an xe validator ELF), REF (a
 #        STATE_FILES=full one; both built when unset), VAL_ENV (default
 #        "TL_XE=3 TL_XE_MULTI=1"; OFF=1: "TL_XE=3"), PER (2), HOT (200),
@@ -51,7 +62,8 @@ set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd -P)
 cd "$R"
 VAL_K=${VAL_K:-3}; [ "${OFF:-0}" != 1 ] || VAL_K=${VAL_K_OFF:-300}; PER=${PER:-2}; HOT=${HOT:-200}; FEEDS=${FEEDS:-8}; FEED_MS=${FEED_MS:-1500}; WAIT=${WAIT:-240}; B=${PORT:-19480}
-if [ "${OFF:-0}" = 1 ]; then VAL_ENV=${VAL_ENV-TL_XE=3}; else VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=1}; fi
+[ "${NEG:-0}" != 1 ] || VERIFY=1; NEG_SLOT=${NEG_SLOT:-3}
+if [ "${OFF:-0}" = 1 ]; then VAL_ENV=${VAL_ENV-TL_XE=3}; elif [ "${VERIFY:-0}" = 1 ]; then VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=1 TL_XE_VERIFY=1}; else VAL_ENV=${VAL_ENV-TL_XE=3 TL_XE_MULTI=1}; fi
 if [ -n "${W:-}" ]; then mkdir -p "$W"; W=$(cd "$W" && pwd -P); else W=$(mktemp -d "${TMPDIR:-/tmp}/xe_multi.XXXXXX"); fi
 SLOTS="2 3 4 5"
 NK=1111111111111111111111111111111111111111111111111111111111111111
@@ -107,8 +119,9 @@ tlnet_lock
 for i in $SLOTS; do
   : > "$W/m$i"
   { echo "M $W/m$i"; echo "H $((B + i))"; echo "G *"; echo "K $VAL_K"; cat "$W/g.lines"; } > "$W/in$i"
+  XENV=; [ "${NEG:-0}" != 1 ] || [ "$i" != "$NEG_SLOT" ] || XENV=TL_XE_CANARY=1
   # shellcheck disable=SC2086
-  setsid env $VAL_ENV "$VAL" "8${i}00" "$(cat "$W/key$i")" "$W/share$i" "$G" 100000 "$W/j$i" 2000 0 < "$W/in$i" >> "$W/o$i" 2>> "$W/e$i" &
+  setsid env $VAL_ENV $XENV "$VAL" "8${i}00" "$(cat "$W/key$i")" "$W/share$i" "$G" 100000 "$W/j$i" 2000 0 < "$W/in$i" >> "$W/o$i" 2>> "$W/e$i" &
   PIDS="$PIDS $!"
 done
 rpc() { curl -sf -m 30 -X POST -H 'content-type: application/json' --data-binary @- "http://127.0.0.1:$1"; }
@@ -188,6 +201,18 @@ for i in $SLOTS; do chain "$i" "$hmin" "$W/chain$i" && nc=$((nc + 1)) || bad "sl
 same=0; for i in 3 4 5; do cmp -s "$W/chain2" "$W/chain$i" && same=$((same + 1)); done
 [ $nc = 4 ] && [ $same = 3 ] && ok "the same chain over all four RPCs: hash, state root, receipts root, txs at heights 0..$hmin" ||
   bad "the four RPCs' chains differ at heights 0..$hmin ($same of 3 equal to slot 2's)"
+if [ "${VERIFY:-0}" = 1 ]; then
+  # the receipts of the block with the most transactions, as each RPC keeps
+  # them (three of the four verified it, through xe with TL_XE_VERIFY)
+  hb=$(sort -k5,5n "$W/chain2" | tail -n 1 | awk '{ print $1 }')
+  nr=0
+  for i in $SLOTS; do
+    printf '{"jsonrpc":"2.0","id":1,"method":"eth_getBlockReceipts","params":["0x%x"]}' "$hb" | rpc $((B + i)) | jq -S '.result' > "$W/rc$i" 2> /dev/null || :
+  done
+  for i in 3 4 5; do [ -s "$W/rc2" ] && cmp -s "$W/rc2" "$W/rc$i" && nr=$((nr + 1)); done
+  nrc=$(jq 'length' "$W/rc2" 2> /dev/null || echo 0)
+  [ $nr = 3 ] && [ "$nrc" -gt 0 ] && ok "block $hb's $nrc receipts the same JSON over all four RPCs" || bad "block $hb's receipts differ ($nr of 3 equal to slot 2's, $nrc receipts)"
+fi
 for i in $SLOTS; do kill -TERM -- "-$(echo $PIDS | cut -d' ' -f$((i - 1)))" 2> /dev/null || :; done
 sleep 1
 for p in $PIDS; do kill -9 -- "-$p" 2> /dev/null || :; wait "$p" 2> /dev/null || :; done; PIDS=""
@@ -203,7 +228,19 @@ for i in $SLOTS; do
   vl=$(grep -ao 'verify ok/invalid/pending [0-9/]*' "$W/e$i" | tail -1 | awk '{ print $3 }')
   ninv=$((ninv + $(echo "${vl:-0/0/0}" | cut -d/ -f2)))
 done
-[ $nx = 0 ] && [ $ninv = 0 ] && ok "no proposal failed verification (no X line, verify invalid 0)" || bad "$nx X lines, $ninv invalid verifications"
+if [ "${NEG:-0}" = 1 ]; then
+  # the canary's block refused by the other three, through xe's verify path
+  nref=0; nxl=0
+  for i in $SLOTS; do
+    [ "$i" != "$NEG_SLOT" ] || continue
+    grep -q '^XV [0-9]* refused code=27 hot=[1-9]' "$W/o$i" && nref=$((nref + 1))
+    grep -q '^X [0-9]* 27 ' "$W/o$i" && nxl=$((nxl + 1))
+  done
+  [ $nref = 3 ] && [ $nxl = 3 ] && ok "slot $NEG_SLOT's canary block (a balance one higher) refused by the other three through xe's verify path (XV code 27, its hot segment run; X lines: $nx)" ||
+    bad "the canary block refused through xe on $nref of 3 validators (XV code 27), X lines with code 27 on $nxl of 3"
+else
+  [ $nx = 0 ] && [ $ninv = 0 ] && ok "no proposal failed verification (no X line, verify invalid 0)" || bad "$nx X lines, $ninv invalid verifications"
+fi
 # xe's proposals per validator: XP lines with transactions, the kernel's hot transactions
 xp_sum() { awk -v k="$2" '$1 == "XP" { for (i = 1; i <= NF; i++) { split($i, f, "="); if (f[1] == k) s += f[2] } } END { print s + 0 }' "$1"; }
 xp_last() { awk -v k="$2" '$1 == "XP" { for (i = 1; i <= NF; i++) { split($i, f, "="); if (f[1] == k) v = f[2] } } END { print v + 0 }' "$1"; }
@@ -224,6 +261,23 @@ else
     bad "xe led blocks with transactions on $nlead of 4 validators, hot ones on $nhot"
   [ $((st + hd)) -gt 0 ] && [ "$fn" -gt 0 ] && ok "multi bookkeeping: $st stale refs freed, $hd held, $fn of our blocks freed by finalization" ||
     bad "multi bookkeeping idle: stale $st held $hd fnote $fn"
+fi
+if [ "${VERIFY:-0}" = 1 ]; then
+  # TL_XE_VERIFY's counters on each validator's last XP line (totals)
+  nv=0; vline=""; drops=0
+  for i in $SLOTS; do
+    vb=$(xp_last "$W/o$i" xv_blk); vh=$(xp_last "$W/o$i" xv_hot); vk=$(xp_last "$W/o$i" xv_keep); vbad=$(xp_last "$W/o$i" xv_bad)
+    nxv=$(grep -c '^XV ' "$W/o$i" || :); dr=$(xp_last "$W/o$i" x3_drop); drops=$((drops + dr))
+    vline="$vline slot $i: $vb blocks, $vh hot, kept $vk, drops $dr;"
+    if [ "${NEG:-0}" = 1 ] && [ "$i" != "$NEG_SLOT" ]; then
+      [ "$vb" -gt 0 ] && [ "$vh" -gt 0 ] && [ "$vk" -gt 0 ] && [ "$vbad" = 1 ] && [ "$nxv" = 1 ] && nv=$((nv + 1))
+    else
+      [ "$vb" -gt 0 ] && [ "$vh" -gt 0 ] && [ "$vk" -gt 0 ] && [ "$vbad" = 0 ] && [ "$nxv" = 0 ] && nv=$((nv + 1))
+    fi
+  done
+  echo "xe_multi: xe verify (peer blocks through the kernel, the cache kept across them; x3_drop: the proposals' cache drops):$vline"
+  [ $nv = 4 ] && ok "every validator verified peer blocks through xe's kernel and kept its cache across them ($drops proposal drops in all)" ||
+    bad "xe verify on $nv of 4 validators ($vline)"
 fi
 # REF imports slot 2's chain from genesis, every root checked
 n=$(tail -1 "$W/chain2" | awk '{ print $1 }'); h=$(tail -1 "$W/chain2" | awk '{ print substr($2, 3) }')

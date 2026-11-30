@@ -48,7 +48,11 @@
 #      FULL_R3 (1: the builder linked with r3's roots, store/state_r3.tl,
 #      and run with TL_FULL_R3=1: r3 is off by default), PREWARM
 #      (CHECK: 1 fills the validator's mempool with the transactions first,
-#      their senders recovered by VRCW workers, default 2)
+#      their senders recovered by VRCW workers, default 2), VBIN (CHECK: the
+#      importing validator's ELF, default the STATE_FILES=full one built
+#      here without r3 (val-mm); e.g. a STATE_FILES=xe validator), VENV (CHECK: more of its
+#      environment, e.g. "TL_XE=3 TL_XE_VERIFY=1": src-tl/xe/xe_x3v.tl's
+#      verify path)
 #      MIX (drivers/node_load.tl's kind weights w1559 wproto w2d wfresh wexp
 #      wfee, default "1": EIP-1559 transfers; "0 0 0 0 1": 0x76 transfers on
 #      expiring nonces, txgen's tip20 preset), VALID (valid_before in s,
@@ -230,7 +234,8 @@ if [ "$CHECK" = 1 ]; then
   [ "$VP" -gt 0 ] && VTS="env TL_PAR=$VP $VTS"
   VTS="env TL_FULL_R3=$VR3 $VTS"
   for t in 1 2 3; do
-    env -u TL_XE $VTS "$VB" $PORT $NK - "$W/genesis.json" 0 < "$W/chain" > "$W/check" 2> "$W/check.err" || :
+    # shellcheck disable=SC2086
+    env -u TL_XE $VTS ${VENV:+env $VENV} "${VBIN:-$VB}" $PORT $NK - "$W/genesis.json" 0 < "$W/chain" > "$W/check" 2> "$W/check.err" || :
     grep -q 'sx_validator: fail 8$' "$W/check.err" || break
     PORT=$((PORT + 7))
   done

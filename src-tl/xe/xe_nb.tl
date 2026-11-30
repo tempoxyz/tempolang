@@ -455,7 +455,7 @@ fn xe_init() -> u64 {
         return xe_hot_put(ok, env);
     }
     xe_bwhy = 1;
-    if xe_mode == 0 || ok == 0 || n == 0 || n > IMP_MAX_TX {
+    if xe_mode == 0 || ok != 1 || n == 0 || n > IMP_MAX_TX {
         return 0;
     }
     xe_bwhy = 2;

@@ -1340,6 +1340,20 @@ if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi; then
   if bash tests/xe/multi.sh > "$T/xe_multi.log" 2>&1; then ok "xe_multi ($(grep 'xe proposals with' "$T/xe_multi.log" | head -n 1 | cut -c10-200))"; else bad xe_multi "$(grep FAIL "$T/xe_multi.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_multi
 fi
+# The same network with TL_XE_VERIFY=1 (tests/xe/multi.sh VERIFY=1: each
+# validator verifies the others' blocks through xe's kernel and keeps its
+# cache across them; the receipts of the biggest block the same over all
+# four RPCs), and NEG=1: one validator's canary block (a balance one
+# higher, so a wrong state root) refused by the other three through xe's
+# verify path with E_STATE_ROOT.
+if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi_verify; then
+  if VERIFY=1 bash tests/xe/multi.sh > "$T/xe_multi_verify.log" 2>&1; then ok "xe_multi_verify ($(grep 'xe verify (' "$T/xe_multi_verify.log" | head -n 1 | cut -c10-220))"; else bad xe_multi_verify "$(grep FAIL "$T/xe_multi_verify.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_multi_verify
+fi
+if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi_neg; then
+  if NEG=1 bash tests/xe/multi.sh > "$T/xe_multi_neg.log" 2>&1; then ok "xe_multi_neg ($(grep 'canary block' "$T/xe_multi_neg.log" | head -n 1 | cut -c20-220))"; else bad xe_multi_neg "$(grep FAIL "$T/xe_multi_neg.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_multi_neg
+fi
 
 # One keep-alive sender's answer latency through xe's intake (tests/xe/lat.sh:
 # a lone xe validator answering requests sent one at a time, every one

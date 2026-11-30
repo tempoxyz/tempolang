@@ -1223,8 +1223,19 @@ fn xfn_back(i: u64) -> u64 {
 
 // A block on parent at view, timestamp ts_ms, through xe's pipeline: 1
 // with its digest at out, else 0 (vt_propose_code; xpp_xfail 1 when its
-// execution failed whole, its refs back to the queue).
+// execution failed whole, its refs back to the queue). While it runs
+// (xpp_busy), the blocks it imports itself (its ancestors, a round's
+// re-execution, a seal verified as a peer's) take the generic import, not
+// TL_XE_VERIFY's (xe_x3v.tl): x3's cells and arenas are this proposal's.
+var xpp_busy: u64;
 @run @span(parent, 32, out, 32) fn xg_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
+    xpp_busy = 1;
+    let r = xg_propose1(parent, view, ts_ms, out);
+    xpp_busy = 0;
+    return r;
+}
+
+@span(parent, 32, out, 32) fn xg_propose1(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     vt_init();
     pr_init();
     xsv_init();
