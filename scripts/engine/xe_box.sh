@@ -4,7 +4,8 @@
 # and run one load with a /proc sample of every node process
 # (docs/engine/xe_intake.md, the end-to-end runs). Run from a checkout's root
 # as root (sudo -E), on an m4-metal-large box.
-#   sudo -E bash scripts/engine/xe_box.sh setup            governor, loopback NOTRACK,
+#   sudo -E bash scripts/engine/xe_box.sh setup            governor, loopback NOTRACK and
+#                                                          early ACCEPT,
 #                                                          stage100 prep + the bloat1gf data
 #   bash scripts/engine/xe_box.sh gate                     the all-core clock on CPUS 0-7
 #   STATE_FILES=xe bash scripts/engine/xe_box.sh pack OUT   scripts/harness/pack.sh with syms; STATE_FILES
@@ -238,6 +239,14 @@ setup)
   # conntrack off on loopback for every arm (box overhead, not node work)
   iptables -t raw -C PREROUTING -i lo -j NOTRACK 2> /dev/null || iptables -t raw -I PREROUTING -i lo -j NOTRACK
   iptables -t raw -C OUTPUT -o lo -j NOTRACK 2> /dev/null || iptables -t raw -I OUTPUT -o lo -j NOTRACK
+  # loopback accepted first in the filter chains, so its packets skip the
+  # rules and jumps after it (the box agent's and Tailscale's chains, which
+  # never act on lo); accept only: nothing else changes. What netfilter
+  # runs per packet is kept beside the results (base chains still each cost
+  # an nft_do_chain per packet).
+  iptables -C INPUT -i lo -j ACCEPT 2> /dev/null || iptables -I INPUT 1 -i lo -j ACCEPT
+  iptables -C OUTPUT -o lo -j ACCEPT 2> /dev/null || iptables -I OUTPUT 1 -o lo -j ACCEPT
+  mkdir -p "$SD/results"; { nft list ruleset 2> /dev/null || iptables-save; } > "$SD/results/netfilter.txt" 2>&1
   # prep packs a disk3 bundle unless TL_FRONT_DISK3 names one: a placeholder
   ph=$SD/xe_box_placeholder; mkdir -p "$SD"; printf '#!/bin/sh\nexit 0\n' > "$ph"; chmod +x "$ph"
   env DS=$DS SIZE_MIB=1024 BLOAT_BALANCE=16777215 TL_FRONT_DISK3=$ph sh scripts/storage/stage100.sh prep &&
