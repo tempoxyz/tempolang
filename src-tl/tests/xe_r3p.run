@@ -8,6 +8,17 @@
 0 4 8 40 300 0 6
 0 5 4 12 3000 0 0
 0 6 2 40 300 0 9
+# the inline engine over tries that move at every root (the test roots
+# through mpt_mem after each close): seeds 2..5 failed from block 4 when the
+# provider walked storage tries from the root nodes its index copied at the
+# build (xe/xe_r3p_mem.tl xpm_live), and so did the 3000-op blocks and the
+# inline wrap run
+0 2 0 40 300 0 0
+0 3 0 40 300 0 0
+0 4 0 40 300 0 0
+0 5 0 40 300 0 0
+0 5 0 12 3000 0 0
+2 1 0 640 100 0 0
 # canaries: a NODE answer's reference off by a bit; a branch whose encoding
 # is inline answered as NODE (seed 4 reveals such branches)
 !1 0 1 4 20 60 1 0

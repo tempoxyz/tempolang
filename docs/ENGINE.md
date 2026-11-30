@@ -375,3 +375,14 @@ Past the cap the ring does not degrade gracefully: the slot at ptr refuses every
 Per-operation cost does not limit any option: 50 ns at 1M tx/s is 5% of one core, and partitioned by hash it spreads over the lanes (10.5). Memory beyond xe's tables is the state's 2 slots per entry (ring[i] and seen[h]): ~107 B per entry on Rust's disk (TIP-1093), 2 x 128 B key-table entries plus their 64 B index in xe over disk3 (docs/engine/xe_state_iface.md), ~640 B in memory tries (STORAGE.md's ~320 B a leaf, est.): 15M entries would take ~6-10 GB of the 24G in memory (est.), so (b) past ~15M does not fit.
 
 **Recommendation.** For the 200k, 500k and 1M milestones run txgen with W = 10, 4 and 2 s (load.sh TXGEN_VALID_SECS; 3 s at 1M if inclusion latency needs it, at no margin) and report the window with every number. Because the protocol sustains 10k tx/s whatever the mix, a production rate above that needs a protocol change, and (c) is the shape: a bigger ring (b) still stops at one 300 s window, and sized for 300 s at 1M it does not fit.
+
+### 10.10 Static allocation: startup regions and pre-faulting
+
+The block path should not map memory or take a first-touch page fault. node/hex.tl holds the one helper every validator build links:
+
+- `nd_map(n, sh)`: n zeroed bytes, MAP_SHARED (sh 1) or MAP_PRIVATE (sh 0), MAP_NORESERVE, with the huge-page hint at 2 MiB or more; 0 when the mapping fails. nd_shm and nd_mmap_shared are its shared form.
+- `nd_prefault(a, n, touch)`: madvise MADV_POPULATE_WRITE (Linux 5.14+) of the pages over [a, a + n), contents kept. With touch 1, a kernel that rejects the advice (EINVAL or ENOSYS) gets one rewrite of a byte per 4 KiB page instead; touch 0 never writes (for ranges other processes may be writing).
+- `nd_region(n, sh)`: both, at startup, before the forks.
+
+What a fork keeps (src-tl/tests/node_prefault.tl, 8 MiB regions, one hosted Linux 6.18 machine): a child reads a private region pre-faulted before the fork with 0 minor faults, since its page tables are copied. A shared region is not: the kernel copies no page tables of a shared mapping at fork, so the child takes faults on its first read (129 for 2,048 pages, with fault-around) unless it calls nd_prefault itself after the fork (then 0; the pages are already there, so this only maps them). So a shared ring or staging area needs the parent's pre-fault once and each forked reader's pre-fault after its fork, the pattern node/import.tl imp_px_fresh already follows per worker.
+

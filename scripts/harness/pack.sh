@@ -23,6 +23,8 @@
 # as a v2 bundle (disk3's datadir tool, bin/DATADIR_V2) marked bin/XE_D3, so
 # the front runs it with xe's defaults (scripts/harness/tempo: TL_XE=3
 # TL_XE_SRC=0 TL_V3_PF=4 TL_PAR=0 TL_WARM_BUILD=0).
+# The stub's third line says what the bundle is:
+#   # tempolang-bundle: state_files=S root=r3|mpt_mem elf=SHA256/16
 # PIPE_PROPOSE=1 builds the pipelined validator
 # (node/pipe.tl; build-validator.sh) and marks the bundle (bin/PIPE), so the
 # front runs it with TL_PIPE=1 unless TL_PIPE is set; with an ELF given,
@@ -54,6 +56,17 @@ fi
 cp "$ELF" "$B/bin/sx_validator_full"
 [ "${PIPE_PROPOSE:-0}" != 1 ] || echo 1 > "$B/bin/PIPE"
 [ "$XE_D3" != 1 ] || echo 1 > "$B/bin/XE_D3"
+# The bundle's root engine (bin/ROOT, and the stub's "tempolang-bundle"
+# line with the ELF's hash): r3 when the validator links store/state_r3.tl
+# (so TL_FULL_R3=1 takes) or runs disk3 (whose roots are r3's), else
+# mpt_mem (roots inline on the validator's thread; TL_FULL_R3 is not read).
+# The front refuses TL_FULL_R3=1 on an mpt_mem bundle instead of ignoring
+# it, and scripts/engine/xe_box.sh refuses a load whose leader roots inline
+# and a verify whose verifier is the producer's build or root engine.
+ROOT=mpt_mem
+if grep -aq 'state_full: r3 roots, workers ' "$ELF" || [ "$STATE_FILES" = disk3 ] || [ "$XE_D3" = 1 ]; then ROOT=r3; fi
+echo "$ROOT" > "$B/bin/ROOT"
+ELFSHA=$(sha256sum "$ELF" | cut -c1-16)
 # STATE_FILES=disk3: the node opens datadir v2, so the tool is v2's and
 # tl-datadir makes v2 datadirs (bin/DATADIR_V2); a full bundle makes v0
 # datadirs, which need no tool
@@ -76,6 +89,7 @@ stub() {
 #!/usr/bin/env bash
 # tempolang's tempo (scripts/harness, $(cat "$B/VERSION")): a self-extracting
 # bundle; payload $ID at byte offset $1.
+# tempolang-bundle: state_files=$STATE_FILES root=$ROOT elf=$ELFSHA
 set -euo pipefail
 id=$ID off=$1
 self=\$(readlink -f "\$0")

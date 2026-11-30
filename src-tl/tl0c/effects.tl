@@ -712,3 +712,4 @@ var bg_txt: [u8; 64] = "budget \0 stage=\0 us_tx=\0 ratchet=\0 field=\0 per=\0bu
     put('\n');
     return 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

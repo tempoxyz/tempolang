@@ -44,19 +44,27 @@ var b3_mt: [u64; 16];
 var b3_v: [u64; 16];
 var b3_o: [u64; 16];
 var b3_key: [u64; 8];
+// ct-public
 var b3_flags: u64;
 var b3_ccv: [u64; 8];
 var b3_cblk: [u8; 64];
+// ct-public
 var b3_cblen: u64;
+// ct-public
 var b3_cnb: u64;
+// ct-public
 var b3_cctr: u64;
+// ct-public
 var b3_sn: u64;
 var b3_stk: [u64; 432];
 var b3_ncv: [u64; 8];
 var b3_ocv: [u64; 8];
 var b3_obw: [u64; 16];
+// ct-public
 var b3_octr: u64;
+// ct-public
 var b3_oblen: u64;
+// ct-public
 var b3_oflg: u64;
 var b3_ctxk: [u8; 32];
 
@@ -411,6 +419,7 @@ fn ct_b3_load(a: u64) -> u64 {
     return 0;
 }
 
+// ct-reset: b3_cblk: a new chunk; its bytes below b3_cblen (0 here) are written by b3_chunk_update before they are compressed
 @total fn b3_chunk_reset(ctr: u64) -> u64 {
     ct_b3_cvkey();
     b3_cblen = 0;
@@ -574,6 +583,7 @@ fn b3_finalize_seek(out: u64, outn: u64, seek: u64) -> u64 {
     return b3_finalize_seek(out, outn, 0);
 }
 
+// ct-reset: b3_stk: a new hash; the stack's entries below b3_sn (0 here) are pushed by b3_add_cv before they are read
 @total fn b3_init() -> u64 {
     b3_ivs();
     ct_b3_ivkey();
@@ -582,6 +592,7 @@ fn b3_finalize_seek(out: u64, outn: u64, seek: u64) -> u64 {
     return b3_chunk_reset(0);
 }
 
+// ct-reset: b3_stk: a new hash; the stack's entries below b3_sn (0 here) are pushed by b3_add_cv before they are read
 @span(key, 32)
 fn b3_init_keyed(key: u64) -> u64 {
     b3_ivs();
@@ -593,6 +604,7 @@ fn b3_init_keyed(key: u64) -> u64 {
 
 // derive_key: the context string is hashed into the key of a second hasher
 // that takes the key material through b3_update.
+// ct-reset: b3_stk: a new hash; the stack's entries below b3_sn (0 here) are pushed by b3_add_cv before they are read
 @span(ctx, ctxn)
 fn b3_init_derive(ctx: u64, ctxn: u64) -> u64 {
     b3_ivs();

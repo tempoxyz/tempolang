@@ -129,15 +129,15 @@ fn ck(id: u64, got: u64, want: u64) -> u64 {
         exit(90);
         return 0;
     }
-    let k = wn_kind[id];
-    if k != WK_LEAF && k != WK_EXT && k != WK_BRANCH {
+    let k = WtKind(wn_kind[id]);
+    if k != WtKind.Leaf && k != WtKind.Ext && k != WtKind.Branch {
         return 0;
     }
     let n = wt_enc(id, bufaddr(cc_buf));
     wt_add(bufaddr(cc_buf), n);
-    if k == WK_EXT {
+    if k == WtKind.Ext {
         cc_dump(d - 1, wn_c[id]);
-    } else if k == WK_BRANCH {
+    } else if k == WtKind.Branch {
         let ch = wt_mem(wn_a[id], 128);
         let j = 0;
         while j < 16 fuel 16 {

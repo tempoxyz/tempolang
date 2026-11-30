@@ -1,4 +1,4 @@
-presto_40m: summary blocks=40 first=40000000 last=40000039 hash_ok=40 linked=39 executed=40 exec_with_txs=14 gas_ok=40 rcpt_ok=40 bloom_ok=40 state_ok=0 all_ok=40 reorgs=0 gaps=0 txs_total=25 fin_ok=0 fin_bad=0 fin_na=40 fin_desc=0 fin_pend=0 pay=24 nonpay=1 sys=0 dkg_checked=0 boundary_ok=0 gas_used=1312647 rpc_oldest=40000000 trace_oldest=40000000 trace_blocks=40 trace_bytes=105960 trace_code_bytes=21464 rpc_blocks=40 rpc_bytes=41047
+presto_40m: summary blocks=40 first=40000000 last=40000039 hash_ok=40 linked=39 executed=40 exec_with_txs=14 gas_ok=40 rcpt_ok=40 bloom_ok=40 state_ok=0 all_ok=40 reorgs=0 gaps=0 txs_total=25 fin_ok=0 fin_bad=0 fin_na=40 fin_desc=0 fin_pend=0 pay=24 nonpay=1 sys=0 dkg_checked=0 boundary_ok=0 gas_used=1312647 rpc_oldest=40000000 trace_oldest=40000000 trace_blocks=40 trace_bytes=105960 trace_code_bytes=21464 rpc_blocks=40 rpc_bytes=42007
 presto_40m: debug_getRawBlock 40/40
 presto_40m: debug_getRawHeader 40/40
 presto_40m: debug_getRawReceipts 81/81
@@ -42,7 +42,7 @@ presto_40m: tempo_forkSchedule 1/1
 presto_40m: eth_blockNumber 1/1
 presto_40m: cache 654 answers, identical
 presto_40m: memo 932 answers, identical
-moderato_43m: summary blocks=10 first=43905946 last=43905955 hash_ok=10 linked=9 executed=10 exec_with_txs=9 gas_ok=10 rcpt_ok=10 bloom_ok=10 state_ok=0 all_ok=10 reorgs=0 gaps=0 txs_total=54 fin_ok=0 fin_bad=0 fin_na=10 fin_desc=0 fin_pend=0 pay=18 nonpay=36 sys=0 dkg_checked=0 boundary_ok=0 gas_used=9438453 rpc_oldest=43905946 trace_oldest=43905946 trace_blocks=10 trace_bytes=123480 trace_code_bytes=56168 rpc_blocks=10 rpc_bytes=40796
+moderato_43m: summary blocks=10 first=43905946 last=43905955 hash_ok=10 linked=9 executed=10 exec_with_txs=9 gas_ok=10 rcpt_ok=10 bloom_ok=10 state_ok=0 all_ok=10 reorgs=0 gaps=0 txs_total=54 fin_ok=0 fin_bad=0 fin_na=10 fin_desc=0 fin_pend=0 pay=18 nonpay=36 sys=0 dkg_checked=0 boundary_ok=0 gas_used=9438453 rpc_oldest=43905946 trace_oldest=43905946 trace_blocks=10 trace_bytes=123480 trace_code_bytes=56168 rpc_blocks=10 rpc_bytes=41926
 moderato_43m: debug_getRawBlock 10/10
 moderato_43m: debug_getRawHeader 10/10
 moderato_43m: debug_getRawReceipts 21/21
@@ -176,12 +176,12 @@ devnet_dev: tempo_forkSchedule 1/1
 devnet_dev: eth_blockNumber 1/1
 devnet_dev: cache 2184 answers, identical
 devnet_dev: memo 14028 answers, identical
-presto_wit: summary blocks=1 first=48965097 last=48965097 hash_ok=1 linked=0 executed=1 exec_with_txs=1 gas_ok=1 rcpt_ok=1 bloom_ok=1 state_ok=1 all_ok=1 reorgs=0 gaps=0 txs_total=1 fin_ok=0 fin_bad=0 fin_na=1 fin_desc=0 fin_pend=0 pay=0 nonpay=1 sys=0 dkg_checked=0 boundary_ok=0 gas_used=964992 rpc_oldest=48965097 trace_oldest=48965097 trace_blocks=1 trace_bytes=9600 trace_code_bytes=24616 rpc_blocks=1 rpc_bytes=6560
+presto_wit: summary blocks=1 first=48965097 last=48965097 hash_ok=1 linked=0 executed=1 exec_with_txs=1 gas_ok=1 rcpt_ok=1 bloom_ok=1 state_ok=1 all_ok=1 reorgs=0 gaps=0 txs_total=1 fin_ok=0 fin_bad=0 fin_na=1 fin_desc=0 fin_pend=0 pay=0 nonpay=1 sys=0 dkg_checked=0 boundary_ok=0 gas_used=964992 rpc_oldest=48965097 trace_oldest=48965097 trace_blocks=1 trace_bytes=9600 trace_code_bytes=24616 rpc_blocks=1 rpc_bytes=7065
 presto_wit: eth_getProof 21/21
 presto_wit: rpc parity 21/21
 presto_wit: cache 0 answers, identical
 presto_wit: memo 42 answers, identical
-presto_wit2: summary blocks=1 first=49005803 last=49005803 hash_ok=1 linked=0 executed=1 exec_with_txs=1 gas_ok=1 rcpt_ok=1 bloom_ok=1 state_ok=1 all_ok=1 reorgs=0 gaps=0 txs_total=2 fin_ok=0 fin_bad=0 fin_na=1 fin_desc=0 fin_pend=0 pay=0 nonpay=2 sys=0 dkg_checked=0 boundary_ok=0 gas_used=509674 rpc_oldest=49005803 trace_oldest=49005803 trace_blocks=1 trace_bytes=21720 trace_code_bytes=117032 rpc_blocks=1 rpc_bytes=2123
+presto_wit2: summary blocks=1 first=49005803 last=49005803 hash_ok=1 linked=0 executed=1 exec_with_txs=1 gas_ok=1 rcpt_ok=1 bloom_ok=1 state_ok=1 all_ok=1 reorgs=0 gaps=0 txs_total=2 fin_ok=0 fin_bad=0 fin_na=1 fin_desc=0 fin_pend=0 pay=0 nonpay=2 sys=0 dkg_checked=0 boundary_ok=0 gas_used=509674 rpc_oldest=49005803 trace_oldest=49005803 trace_blocks=1 trace_bytes=21720 trace_code_bytes=117032 rpc_blocks=1 rpc_bytes=6831
 presto_wit2: eth_getProof 60/60
 presto_wit2: rpc parity 60/60
 presto_wit2: cache 0 answers, identical
@@ -296,14 +296,14 @@ rpc_override: eth_estimateGas 916/916
 rpc_override: trace_call 892/892
 rpc_override: trace_callMany 227/227
 rpc_override: debug_traceCall txIndex (devnet_dev) 849/849
-ring_16384: rpc_oldest=40000027 trace_oldest=40000028 trace_blocks=12 trace_bytes=50160 rpc_blocks=13 rpc_bytes=16126
-ring_16384: debug_traceBlockByNumber traced 25/25, unavailable 2/2, older 54
-ring_16384: trace_block traced 13/13, unavailable 1/1, older 27
-ring_16384: trace_replayBlockTransactions traced 12/12, unavailable 1/1, older 27
-ring_32768: rpc_oldest=40000012 trace_oldest=40000024 trace_blocks=16 trace_bytes=71160 rpc_blocks=28 rpc_bytes=31189
-ring_32768: debug_traceBlockByNumber traced 33/33, unavailable 24/24, older 24
-ring_32768: trace_block traced 17/17, unavailable 12/12, older 12
-ring_32768: trace_replayBlockTransactions traced 16/16, unavailable 12/12, older 12
+ring_16384: rpc_oldest=40000028 trace_oldest=40000028 trace_blocks=12 trace_bytes=50160 rpc_blocks=12 rpc_bytes=15930
+ring_16384: debug_traceBlockByNumber traced 25/25, unavailable 0/0, older 56
+ring_16384: trace_block traced 13/13, unavailable 0/0, older 28
+ring_16384: trace_replayBlockTransactions traced 12/12, unavailable 0/0, older 28
+ring_32768: rpc_oldest=40000013 trace_oldest=40000024 trace_blocks=16 trace_bytes=71160 rpc_blocks=27 rpc_bytes=31395
+ring_32768: debug_traceBlockByNumber traced 33/33, unavailable 22/22, older 26
+ring_32768: trace_block traced 17/17, unavailable 11/11, older 13
+ring_32768: trace_replayBlockTransactions traced 16/16, unavailable 11/11, older 13
 code_presto_fin_32768: rpc_oldest=48952906 trace_oldest=48952931 trace_blocks=5 trace_bytes=16080 trace_code_bytes=24616 rpc_blocks=30 rpc_bytes=42174 within=1
 code_presto_fin_32768: debug_traceBlockByNumber traced 11/11, unavailable 50/50, older 0
 code_presto_fin_32768: trace_block traced 6/6, unavailable 25/25, older 0
@@ -312,7 +312,7 @@ code_presto_fin_57344: rpc_oldest=48952906 trace_oldest=48952912 trace_blocks=24
 code_presto_fin_57344: debug_traceBlockByNumber traced 49/49, unavailable 12/12, older 0
 code_presto_fin_57344: trace_block traced 25/25, unavailable 6/6, older 0
 code_presto_fin_57344: trace_replayBlockTransactions traced 24/24, unavailable 6/6, older 0
-code_moderato_43m_40960: rpc_oldest=43905946 trace_oldest=43905947 trace_blocks=9 trace_bytes=110160 trace_code_bytes=37984 rpc_blocks=10 rpc_bytes=40796 within=1
+code_moderato_43m_40960: rpc_oldest=43905946 trace_oldest=43905947 trace_blocks=9 trace_bytes=110160 trace_code_bytes=37984 rpc_blocks=10 rpc_bytes=41926 within=1
 code_moderato_43m_40960: debug_traceBlockByNumber traced 19/19, unavailable 2/2, older 0
 code_moderato_43m_40960: trace_block traced 10/10, unavailable 1/1, older 0
 code_moderato_43m_40960: trace_replayBlockTransactions traced 9/9, unavailable 1/1, older 0

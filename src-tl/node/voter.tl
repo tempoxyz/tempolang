@@ -54,19 +54,17 @@
 // evict when every slot is taken (#59: a lagging node's table filled with
 // blocks near the network's tip and dropped the blocks it commits next).
 
+@deterministic;
+
 const VT_N = 256;
-const VT_EMPTY = 0;
-const VT_HAVE = 1;     // bytes kept, not verified
-const VT_VALID = 2;
-const VT_INVALID = 3;
-// A slot's state as an enum (the same values as VT_EMPTY..VT_INVALID), for
+// A slot's state, for
 // the answers that must decide every state: vt_node_certify matches on it
 // without a _ arm, so a state it forgets is error 80 (#119: a held block,
 // never verified, fell through to "pending" and was never certified;
 // bugrev/certify_held_119).
 enum VtSt {
     Empty,
-    Have,
+    Have,       // bytes kept, not verified
     Valid,
     Invalid,
 }
@@ -90,14 +88,14 @@ const VT_NONE = 18446744073709551615;
 const VT_DEPTH = 256;
 
 var vt_ready: u64;
-@capacity(VT_N, evict) var vt_used: u64;   // slots not VT_EMPTY
+@capacity(VT_N, evict) var vt_used: u64;   // slots not VtSt.Empty
 var vt_dig: [u8; VT_N * 32];            // VT_N * 32
 var vt_par: [u8; VT_N * 32];            // VT_N * 32
 var vt_raw: [u64; VT_N];
 var vt_cap: [u64; VT_N];
-var vt_len: [u64; VT_N];
-var vt_num: [u64; VT_N];
-var vt_ms: [u64; VT_N];
+var vt_len: [Len; VT_N];
+var vt_num: [BlockNum; VT_N];
+var vt_ms: [Millis; VT_N];
 var vt_st: [u64; VT_N];
 var vt_code: [u64; VT_N];   // import code of the last verification
 var vt_chain: [u64; VT_DEPTH];
@@ -110,8 +108,8 @@ var vt_chain: [u64; VT_DEPTH];
     return 0;
 }
 fn vt_free_of(s: u64) -> VtFree { return vt_in(s, 1); }
-fn vt_held_of(s: u64) -> VtHeld { return vt_in(s, 6); }     // VT_HAVE, VT_VALID
-fn vt_occ_of(s: u64) -> VtOcc { return vt_in(s, 14); }      // any but VT_EMPTY
+fn vt_held_of(s: u64) -> VtHeld { return vt_in(s, 6); }     // VtSt.Have, VtSt.Valid
+fn vt_occ_of(s: u64) -> VtOcc { return vt_in(s, 14); }      // any but VtSt.Empty
 // The slot of token value t (VT_NONE for 0 or past VT_N).
 @total fn vt_slot_of(t: u64) -> u64 {
     if t == 0 || t > VT_N {
@@ -122,21 +120,21 @@ fn vt_occ_of(s: u64) -> VtOcc { return vt_in(s, 14); }      // any but VT_EMPTY
 fn vt_hold(t: VtFree) -> u64 {
     let s = vt_slot_of(t + 0);
     if s < VT_N {
-        vt_st[s] = VT_HAVE;
+        vt_st[s] = VtSt.Have;
     }
     return 0;
 }
 fn vt_ok(t: VtHeld) -> u64 {
     let s = vt_slot_of(t + 0);
     if s < VT_N {
-        vt_st[s] = VT_VALID;
+        vt_st[s] = VtSt.Valid;
     }
     return 0;
 }
 fn vt_bad(t: VtHeld) -> u64 {
     let s = vt_slot_of(t + 0);
     if s < VT_N {
-        vt_st[s] = VT_INVALID;
+        vt_st[s] = VtSt.Invalid;
     }
     return 0;
 }
@@ -158,7 +156,7 @@ fn vt_mark_bad(s: u64) -> u64 {
 fn vt_drop(t: VtOcc) -> u64 {
     let s = vt_slot_of(t + 0);
     if s < VT_N {
-        vt_st[s] = VT_EMPTY;
+        vt_st[s] = VtSt.Empty;
     }
     return 0;
 }
@@ -167,17 +165,17 @@ var vt_have_tip: u64;
 var vt_tip: [u8; 32];            // 32: the finalized tip's digest
 var vt_tip_raw: u64;
 var vt_tip_cap: u64;
-var vt_tip_len: u64;
-var vt_tip_num: u64;
-var vt_tip_ms: u64;         // its header's timestamp (ms)
+var vt_tip_len: Len;
+var vt_tip_num: BlockNum;
+var vt_tip_ms: Millis;         // its header's timestamp (ms)
 var vt_ts: u64;             // 16: timespec
 var vt_h: [u8; 32];              // 32 scratch
 
 // Expected consensus context of the block being verified, set by the
 // voter glue before vt_node_verify / vt_node_certify (vt_ctx_on = 0: not checked).
 var vt_ctx_on: u64;
-var vt_ctx_epoch: u64;
-var vt_ctx_view: u64;
+var vt_ctx_epoch: Epoch;
+var vt_ctx_view: View;
 var vt_ctx_pview: u64;
 var vt_ctx_leader: [u8; 32];     // 32: the leader's ed25519 key
 
@@ -247,30 +245,32 @@ var vt_ds_reached: u64;     // its imp_exec_reached (vt_rx_save)
 var vt_ds_t: u64;           // when it was left open (us)
 var vt_ds_us: u64;          // the last vt_settle's time
 var vt_ds_gap: u64;         // its start less the time its block was left open (us)
-var vt_ds_site: u64;        // the site that ran it (VT_DS_*)
+var vt_ds_site: VtSite;        // the site that ran it (a VtSite)
 var vt_ds_rx: u64;          // of its us: its receipts kept (vt_rx_save)
 var vt_ds_sl: u64;          // and its seal (ovl_seal; disk3: the stager's entry)
 var vt_n_ds: u64;           // seals deferred
 var vt_n_dsfail: u64;       // of those, failed or dropped in vt_settle
 // vt_settle's sites: node/val_glue.tl's hooks, then voter.tl's entries
-const VT_DS_DL = 1;         // val_glue.tl vg_dl_run (a hook not named below)
-const VT_DS_INTAKE = 2;     // node_intake
-const VT_DS_TXIN = 3;       // node_tx_in
-const VT_DS_GOSSIP = 4;     // node_gossip_tx
-const VT_DS_DWTX = 5;       // node_dw_tx
-const VT_DS_IDLE = 6;       // node_idle
-const VT_DS_BOUND = 7;      // node_boundary
-const VT_DS_SYNC = 8;       // node_sync
-const VT_DS_SYNCC = 9;      // node_sync_commit
-const VT_DS_STOP = 10;      // node_stop
-const VT_DS_AT = 11;        // vt_at (a build, a re-execution)
-const VT_DS_VERIFY = 12;    // vt_node_verify
-const VT_DS_FIN = 13;       // vt_node_finalized
-const VT_DS_SLOAD = 14;     // val_glue.tl vgl_state_sload (the validator config's reads)
-const VT_DS_BLOCK = 15;     // node_block
-const VT_DS_NVERIFY = 16;   // node_verify
-const VT_DS_PROPOSE = 17;   // node_propose
-const VT_DS_FINAL = 18;     // node_finalized
+enum VtSite {
+    Dl = 1,         // val_glue.tl vg_dl_run (a hook not named below)
+    Intake,     // node_intake
+    Txin,       // node_tx_in
+    Gossip,     // node_gossip_tx
+    Dwtx,       // node_dw_tx
+    Idle,       // node_idle
+    Bound,      // node_boundary
+    Sync,       // node_sync
+    Syncc,      // node_sync_commit
+    Stop,      // node_stop
+    At,        // vt_at (a build, a re-execution)
+    Verify,    // vt_node_verify
+    Fin,       // vt_node_finalized
+    Sload,     // val_glue.tl vgl_state_sload (the validator config's reads)
+    Block,     // node_block
+    Nverify,   // node_verify
+    Propose,   // node_propose
+    Final,     // node_finalized
+}
 var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 
 // ---- checked access ----
@@ -279,9 +279,9 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 // one-line forwarders below, and the raw memory it reads through the
 // accessors after them.
 
-@total fn vtx_imp_seal(blk: u64) -> u64 { return imp_seal(blk); }
+@halts("unreviewed") fn vtx_imp_seal(blk: u64) -> u64 { return imp_seal(blk); }
 // Slot i's block (vt_raw / vt_len) as a span of its n bytes.
-@trusted("vt_raw[i] / vt_cap[i] are assigned together only in vt_keep_slot, to nd_alloc(n + 64) / n + 64 (an arena block; the arena never frees), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i]") @span(return, n) fn vt_rawb(i: u64, n: u64) -> u64 {
+@trusted("vt_raw[i] / vt_cap[i] are assigned together only in vt_init, to nd_mmap(VT_SLOTB) / VT_SLOTB (never unmapped), and in vt_keep_slot, to nd_alloc(c) / c (an arena block; the arena never frees), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i]") @span(return, n) fn vt_rawb(i: u64, n: u64) -> u64 {
     if i >= VT_N || vt_raw[i] == 0 || n != vt_len[i] || n > vt_cap[i] {
         rt_fatal(70);
         return 0;
@@ -310,16 +310,46 @@ fn vtx_pl(i: u64) -> u64 {
     return pl[i];
 }
 
+// Every block buffer is mapped here, once, at its limit (static
+// allocation, as TigerBeetle's: sized at start-up, nothing allocated once
+// the node runs): each slot's VT_SLOTB bytes, the finalized tip's, and the
+// receipts ring's VT_RXN entries (vt_rx_save). The mappings are lazy, so a
+// buffer's pages are touched only as far as its largest block. The growth
+// paths in vt_keep_slot, vt_keep_tip and vt_rx_save stay for a block past
+// the limit (none decodes: node/vectors.tl RAW_CAP).
+const VT_SLOTB = 134217728;     // a block's bytes at most (node/vectors.tl RAW_CAP)
 @once fn vt_init() -> u64 {
     if vt_ready == 1 {
         return 0;
     }
     vt_ts = nd_alloc(16);
+    let s = 0;
+    while s < VT_N fuel VT_N {
+        if vt_cap[s] < VT_SLOTB {
+            vt_raw[s] = nd_mmap(VT_SLOTB);
+            vt_cap[s] = VT_SLOTB;
+        }
+        s = s + 1;
+    }
+    if vt_tip_cap < VT_SLOTB {
+        vt_tip_raw = nd_mmap(VT_SLOTB);
+        vt_tip_cap = VT_SLOTB;
+    }
+    let e = 0;
+    while e < VT_RXN fuel VT_RXN {
+        if vt_rx_cap[e] < VT_RXCAP {
+            vt_rx_mem[e] = nd_mmap(VT_RXCAP);
+            vt_rx_cap[e] = VT_RXCAP;
+        }
+        e = e + 1;
+    }
     vt_ready = 1;
     return 0;
 }
 
-@trusted("clock_gettime(2) (CLOCK_REALTIME) into vt_ts, the 16-byte arena block vt_init allocates (its only assignment; the arena never frees), read back as ms (seconds * 1000 does not wrap for 584 million years); halts on 0") fn vt_now_ms() -> u64 {
+// The voter's world seam (tl0c/det.tl): its wall clock.
+world voter_os { clock: vt_now_ms; }
+@trusted("clock_gettime(2) (CLOCK_REALTIME) into vt_ts, the 16-byte arena block vt_init allocates (its only assignment; the arena never frees), read back as ms (seconds * 1000 does not wrap for 584 million years); halts on 0") fn vt_now_ms() -> Millis {
     if vt_ts == 0 { rt_fatal(70); return 0; }
     syscall6(228, 0, vt_ts, 0, 0, 0, 0);
     return load64(vt_ts) * 1000 + load64(vt_ts + 8) / 1000000;
@@ -328,7 +358,7 @@ fn vtx_pl(i: u64) -> u64 {
 @total @span(d32, 32) fn vt_find(d32: u64) -> u64 {
     let i = 0;
     while i < VT_N fuel VT_N {
-        if vt_st[i] != VT_EMPTY && mem_eq(bufaddr(vt_dig) + i * 32, d32, 32) == 1 {
+        if vt_st[i] != VtSt.Empty && mem_eq(bufaddr(vt_dig) + i * 32, d32, 32) == 1 {
             return i;
         }
         i = i + 1;
@@ -339,7 +369,7 @@ fn vtx_pl(i: u64) -> u64 {
 @total fn vt_free_slot() -> u64 {
     let i = 0;
     while i < VT_N fuel VT_N {
-        if vt_st[i] == VT_EMPTY {
+        if vt_st[i] == VtSt.Empty {
             return i;
         }
         i = i + 1;
@@ -358,7 +388,7 @@ fn vt_evict(num: u64) -> u64 {
     let f = 0;          // m holds a slot
     let i = 0;
     while i < VT_N fuel VT_N {
-        if vt_st[i] != VT_EMPTY && (f == 0 || vt_num[i] > vt_num[m]) {
+        if vt_st[i] != VtSt.Empty && (f == 0 || vt_num[i] > vt_num[m]) {
             m = i;
             f = 1;
         }
@@ -381,7 +411,7 @@ fn vt_evict(num: u64) -> u64 {
 @trusted("p is vt_raw[s] / vt_tip_raw with n = vt_len[s] / vt_tip_len (vt_keep_slot sized them), vt_raw[s] with n at most vt_cap[s] (vt_node_block, after vt_keep_slot sized it to n) or a caller's received message of n bytes; halts if [p, p + n) wraps") @span(return, n) fn vt_bytes(p: u64, n: u64) -> u64 { if n > VT_NONE - p { rt_fatal(70); } return p; }
 
 // Decodes n bytes at p into pool slot 0 and seals it (imp_hash). 0 ok,
-// RLP_E_* or U_CAP otherwise.
+// RLP_E_* or ImpErr.UnavCap otherwise.
 var vt_dec_seq: u64;               // vt_decode calls
 @effect(decode) fn vt_decode(p: u64, n: u64) -> u64 {
     return vt_decode_s(p, n, 1);
@@ -396,9 +426,9 @@ var vt_dec_seq: u64;               // vt_decode calls
     pn = 1;
     codec_err = 0;
     cap_full = 0;
-    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, vt_bytes(p, n), n);
+    let e = dec_field(DEC_DEP, FieldKind.Struct, S_BLOCK, 0, vt_bytes(p, n), n);
     if e != 0 && cap_full != 0 {
-        return U_CAP;
+        return ImpErr.UnavCap;
     }
     if e != 0 {
         return e;
@@ -422,7 +452,7 @@ var vt_dec_seq: u64;               // vt_decode calls
     codec_err = 0;
     cap_full = 0;
     let t = pool_alloc(1);
-    if t >= POOL || dec_field(DEC_DEP, K_TX, 0, t, vt_bytes(p, n), n) != 0 || rd_end != wadd(p, n) {
+    if t >= POOL || dec_field(DEC_DEP, FieldKind.Tx, 0, t, vt_bytes(p, n), n) != 0 || rd_end != wadd(p, n) {
         return 0;
     }
     return t;
@@ -531,7 +561,7 @@ fn vt_keep_tip(p: u64, n: u64) -> u64 {
 
 // ---- hooks ----
 
-@grant(decode) @span(digest, 32) fn vt_node_block(digest: u64, bytes: u64, len: u64) -> u64 {
+@grant(decode) @span(digest, 32) fn vt_node_block(digest: u64, bytes: u64, len: Len) -> u64 {
     vt_init();
     vt_n_block = wadd(vt_n_block, 1);
     if vt_find(digest) != VT_NONE {
@@ -608,7 +638,6 @@ var vs_ring: u64;                  // the shared ring (nd_mmap_shared)
 var vs_n: u64;                     // workers (0: none, nothing posted)
 var vs_ppid: u64;                  // the process that posts (forked them)
 var vs_p: u64;                     // next position to post at
-var vs_cpu: [u8; 128];
 var vs_pos: [u64; VS_B];           // a worker's batch: queue position + 1
 var vt_n_vsw_post: u64;            // jobs posted
 var vt_n_vsw_take: u64;            // senders taken
@@ -618,13 +647,13 @@ var vt_n_vsw_wus: u64;             // time vs_take waited for jobs (us)
 
 // The job at ring position p, and the wake word. Budgets (@insns): today's
 // static bounds, ratchets that only go down (target: the mem_sl call's).
-@insns(61) @total @span(return, VS_JOB) fn vs_job(p: u64) -> u64 {
+@insns(61) @halts("unreviewed") @span(return, VS_JOB) fn vs_job(p: u64) -> u64 {
     if vs_ring == 0 {
         rt_fatal(93);
     }
     return mem_sl(vs_ring, VS_RING, (p % VS_N) * VS_JOB, VS_JOB);
 }
-@insns(59) @total @span(return, 8) fn vs_wakew() -> u64 {
+@insns(59) @halts("unreviewed") @span(return, 8) fn vs_wakew() -> u64 {
     if vs_ring == 0 {
         rt_fatal(93);
     }
@@ -637,18 +666,8 @@ fn vt_vs_start() -> u64 {
     if vs_n != 0 || vs_ring != 0 {
         return 0;
     }
-    nd_getaff(bufaddr(vs_cpu));
-    let nc = 0;
-    let i = 0;
-    while i < 1024 fuel 1024 {
-        nc = wadd(nc, (vs_cpu[i / 8] >> (i % 8)) & 1);
-        i = i + 1;
-    }
-    let def = nc / 2;
-    if def == 0 {
-        def = 1;
-    }
-    let n = imp_env(bufaddr(vs_k), 7, def);     // TL_VSW=0: none
+    // half the CPUs, 1 to 16 (lib/layout.tl)
+    let n = ly_use(LY_VSW, imp_env(bufaddr(vs_k), 7, ly_count(LY_VSW)));     // TL_VSW=0: none
     if n == 0 {
         return 0;
     }
@@ -661,6 +680,7 @@ fn vt_vs_start() -> u64 {
     while w < n fuel VS_MAXW {
         let pid = nd_fork();
         if pid == 0 {
+            ly_child();
             vs_worker(w, n, imp_pdeath(vs_ppid));
         }
         if pid > 18446744073709547520 {
@@ -674,7 +694,7 @@ fn vt_vs_start() -> u64 {
 
 // Worker w of n: recovers the senders of its positions' jobs until the
 // validator exits.
-@grant(decode) fn vs_worker(w: u64, n: u64, armed: PdArmed) -> u64 {
+@run(report) @grant(decode) fn vs_worker(w: u64, n: u64, armed: PdArmed) -> ! {
     let p = w;
     let idle = 0;
     while n > 0 fuel 18446744073709551615 {
@@ -887,7 +907,7 @@ fn vt_vs_block() -> u64 {
 // vt_node_block's slot for a block whose bytes were decoded and checked
 // against digest already (its number, header ms and parent digest at
 // par32 given): a build's seal, the forked child's block (propose.tl).
-@span(digest, 32) fn vt_node_keep(digest: u64, bytes: u64, len: u64, num: u64, ms: u64, par32: u64) -> u64 {
+@span(digest, 32) fn vt_node_keep(digest: u64, bytes: u64, len: Len, num: BlockNum, ms: Millis, par32: u64) -> u64 {
     if vt_find(digest) != VT_NONE || (vt_have_tip == 1 && num <= vt_tip_num) {
         return 0;
     }
@@ -989,7 +1009,7 @@ fn vt_ctx_ok() -> u64 {
 
 // Imports slot s's block on the current parent record and state (applied,
 // not committed). 0 when every check and root matches.
-@grant(decode) @roots(report) fn vt_apply(s: u64, check_ctx: u64) -> u64 {
+@run(report) @grant(decode) @roots(report) fn vt_apply(s: u64, check_ctx: u64) -> u64 {
     if s >= VT_N {
         px_exit(70);
         return 0;
@@ -999,19 +1019,19 @@ fn vt_ctx_ok() -> u64 {
     let e = vt_decode_kept(vt_raw[s], vt_len[s], mem_sl(bufaddr(vt_dig), VT_N * 32, s * 32, 32));
     imp_st_mark(ST_DEC);
     q = vt_nv(6, q);
-    if e == U_CAP {
-        return U_CAP;
+    if e == ImpErr.UnavCap {
+        return ImpErr.UnavCap;
     }
     if e != 0 {
-        return E_TX_INVALID;
+        return ImpErr.TxInvalid;
     }
     if mem_eq(bufaddr(imp_hash), bufaddr(vt_dig) + s * 32, 32) == 0 {
-        return E_PARENT_HASH;
+        return ImpErr.ParentHash;
     }
     let hdr = fld(0, 0);
     vt_ap_ntx = vtx_pl(fld(0, B_TXS));   // its transactions (vt_vx_note; the pool is reused past here)
     if check_ctx == 1 && vt_ctx_ok() == 0 {
-        return E_EXTRA;
+        return ImpErr.Extra;
     }
     e = imp_header_alone(hdr);
     if e != 0 {
@@ -1073,7 +1093,7 @@ var vt_hint_d: [u8; 32];           // the block the hints were made for
 // senders taken 0 classified under the block's fork, 1 from the sender
 // cache, 2 from a recovery worker's job; not taken 3 not in the pool
 // (mp_find), 4 classified under another fork, 5 in the pool neither new nor
-// MP_OK, 6 not classified and no worker job (none posted, or its ring slot
+// MpState.Ok, 6 not classified and no worker job (none posted, or its ring slot
 // reused), 7 its job not done yet, 8 its job failed; 9 transactions of
 // blocks the hints did not look at (pool off, empty or not ready).
 var vt_hm: [u64; 10];
@@ -1147,7 +1167,7 @@ fn vt_mp_hints(hdr: u64) -> u64 {
         let h = mp_hxp(k);
         let s = mp_find(h);
         mh_mark(s);
-        if s < MP_N && mp_st[s] == MP_OK && pr_hf[s] == hf1 && pr_hs[s] == 1 {
+        if s < MP_N && mp_st[s] == MpState.Ok && pr_hf[s] == hf1 && pr_hs[s] == 1 {
             vtx_hint_flag(k, 0);
             mem_copy(vtx_hint_from(k), pr_from_at(s), 20);
             got = wadd(got, 1);
@@ -1185,9 +1205,9 @@ fn vt_mp_hints(hdr: u64) -> u64 {
                 if rs == 3 {
                 } else if s >= MP_N {
                     vt_hm_n(3, 1);
-                } else if mp_st[s] == MP_OK && pr_hs[s] == 1 {
+                } else if mp_st[s] == MpState.Ok && pr_hs[s] == 1 {
                     vt_hm_n(4, 1);
-                } else if mp_st[s] != MP_OK && mp_st[s] != MP_NEW {
+                } else if mp_st[s] != MpState.Ok && mp_st[s] != MpState.New {
                     vt_hm_n(5, 1);
                 } else if rs == 0 {
                     vt_hm_n(6, 1);
@@ -1333,7 +1353,7 @@ fn vt_rw_workers() -> u64 {
 @pre(k < MP_HXN) fn vt_rw_pooled(k: u64, hf1: u64) -> u64 {
     let h = mp_hxp(k);
     let s = mp_find(h);
-    if s < MP_N && mp_st[s] == MP_OK && pr_hf[s] == hf1 && pr_hs[s] == 1 {
+    if s < MP_N && mp_st[s] == MpState.Ok && pr_hf[s] == hf1 && pr_hs[s] == 1 {
         return 1;
     }
     if sc_get(h) != 0 {
@@ -1540,7 +1560,7 @@ fn vt_link(i: u64) -> u64 {
 
 // Fills vt_chain with the slots from the tip's child up to slot s (in
 // order); returns its length, VT_NONE when an ancestor is missing (or the
-// chain is deeper than VT_DEPTH), VT_INVALID + VT_DEPTH when an ancestor
+// chain is deeper than VT_DEPTH), VtSt.Invalid + VT_DEPTH when an ancestor
 // is known invalid.
 fn vt_path(s: u64) -> u64 {
     if s >= VT_N {
@@ -1553,8 +1573,8 @@ fn vt_path(s: u64) -> u64 {
     while top == 0 && n < VT_DEPTH fuel VT_DEPTH {
         vt_chain[n] = cur;
         n = n + 1;
-        if vt_st[cur] == VT_INVALID {
-            return VT_DEPTH + VT_INVALID;
+        if vt_st[cur] == VtSt.Invalid {
+            return VT_DEPTH + VtSt.Invalid;
         }
         let pd = bufaddr(vt_par) + cur * 32;
         if vt_have_tip == 0 || mem_eq(pd, bufaddr(vt_tip), 32) == 1 {
@@ -1594,11 +1614,11 @@ const VT_ADN = 8;
 var vt_ad_d: [u8; 256];          // VT_ADN * 32: the blocks' hashes
 var vt_ad_sr: [u8; 256];         // their state roots
 var vt_ad_ok: [u64; VT_ADN];
-var vt_ad_num: [u64; VT_ADN];
-var vt_ad_ms: [u64; VT_ADN];
-var vt_ad_gl: [u64; VT_ADN];
-var vt_ad_gu: [u64; VT_ADN];
-var vt_ad_bf: [u64; VT_ADN];
+var vt_ad_num: [BlockNum; VT_ADN];
+var vt_ad_ms: [Millis; VT_ADN];
+var vt_ad_gl: [Gas; VT_ADN];
+var vt_ad_gu: [Gas; VT_ADN];
+var vt_ad_bf: [GasPrice; VT_ADN];
 var vt_ad_ex: [u64; VT_ADN];
 var vt_ad_bu: [u64; VT_ADN];
 var vt_ad_next: u64;
@@ -1628,7 +1648,7 @@ fn vt_ad_save() -> u64 {
 // its builder wrote (no blob gas: both blob fields 0). xe's seal
 // (xe/xe_pipe.tl xe_seal_block), so neither the next proposal on it nor
 // its finalization decodes the block for its header.
-@span(d32, 32, sr, 32) fn vt_ad_built(d32: u64, sr: u64, num: u64, ms: u64, gl: u64, gu: u64, bf: u64) -> u64 {
+@span(d32, 32, sr, 32) fn vt_ad_built(d32: u64, sr: u64, num: BlockNum, ms: Millis, gl: Gas, gu: Gas, bf: GasPrice) -> u64 {
     let i = vt_ad_next % VT_ADN;
     vt_ad_next = wadd(vt_ad_next, 1);
     mem_copy(bufaddr(vt_ad_d) + 32 * i, d32, 32);
@@ -1707,12 +1727,12 @@ fn vt_ad_save() -> u64 {
     return 0;
 }
 
-// The open block's seal (vt_ds), at site (VT_DS_* below: the hook or
+// The open block's seal (vt_ds), at site (a VtSite below: the hook or
 // entry that ran it): its receipts kept, its overlay sealed, the state
 // rewound to the tip (vt_ds_us its time). A block whose slot left meanwhile is dropped, not
 // sealed (an overlay no slot names would never be pruned); that and a seal
 // that fails count in vt_n_dsfail. 1 when a block was open.
-fn vt_settle(site: u64) -> u64 {
+fn vt_settle(site: VtSite) -> u64 {
     if vt_ds == 0 {
         return 0;
     }
@@ -1751,7 +1771,7 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
         px_exit(70);
         return 0;
     }
-    vt_settle(VT_DS_AT);
+    vt_settle(VtSite.At);
     let k = 0;
     let ov = 0;
     let q = imp_now_us();
@@ -1862,7 +1882,7 @@ fn vt_prune() -> u64 {
         if d != 0 {
             mem_copy(bufaddr(vt_pd), d, 32);
             let s = vt_find(bufaddr(vt_pd));
-            if s >= VT_N || vt_st[s] != VT_VALID {
+            if s >= VT_N || vt_st[s] != VtSt.Valid {
                 ovl_drop(bufaddr(vt_pd));
             }
         }
@@ -1884,7 +1904,7 @@ fn vt_prune() -> u64 {
 @grant(decode) @span(parent, 32, digest, 32) fn vt_node_verify(parent: u64, digest: u64) -> u64 {
     let q = imp_now_us();
     vt_init();
-    vt_settle(VT_DS_VERIFY);
+    vt_settle(VtSite.Verify);
     vt_n_verify = wadd(vt_n_verify, 1);
     let s = vt_find(digest);
     if s >= VT_N {
@@ -1895,13 +1915,13 @@ fn vt_prune() -> u64 {
         vt_n_invalid = wadd(vt_n_invalid, 1);
         return 0;
     }
-    if vt_st[s] == VT_INVALID {
+    if vt_st[s] == VtSt.Invalid {
         vt_n_invalid = wadd(vt_n_invalid, 1);
         return 0;
     }
     // executed already (verified, kept as an overlay, or our own build):
     // only the consensus context is left to check
-    if vt_st[s] == VT_VALID || ovl_has(digest) == 1 {
+    if vt_st[s] == VtSt.Valid || ovl_has(digest) == 1 {
         let ok = 1;
         if vt_ctx_on == 1 {
             ok = 0;
@@ -1914,7 +1934,7 @@ fn vt_prune() -> u64 {
             vt_n_valid = wadd(vt_n_valid, 1);
             return 1;
         }
-        vt_last_code = E_EXTRA;
+        vt_last_code = ImpErr.Extra;
         vt_n_invalid = wadd(vt_n_invalid, 1);
         return 0;
     }
@@ -1925,7 +1945,7 @@ fn vt_prune() -> u64 {
         vt_n_pending = wadd(vt_n_pending, 1);
         return 2;
     }
-    if n == VT_DEPTH + VT_INVALID {
+    if n == VT_DEPTH + VtSt.Invalid {
         vt_mark_bad(s);
         vt_n_invalid = wadd(vt_n_invalid, 1);
         return 0;
@@ -1977,7 +1997,7 @@ fn vt_prune() -> u64 {
             return 2;               // vt_find takes no empty slot
         }
     }
-    if vt_st[s] != VT_VALID {
+    if vt_st[s] != VtSt.Valid {
         return 2;
     }
     if vt_ms[s] > vt_now_ms() {
@@ -2003,7 +2023,7 @@ fn vt_prune() -> u64 {
 
 // Anchors the node at a block known final (genesis, or the first block of
 // a follow run) without executing it: its bytes become the tip.
-@grant(decode) fn vt_anchor(bytes: u64, len: u64) -> u64 {
+@grant(decode) fn vt_anchor(bytes: u64, len: Len) -> u64 {
     vt_init();
     if vt_decode(bytes, len) != 0 {
         return 1;
@@ -2024,7 +2044,7 @@ fn vt_prune() -> u64 {
 @total fn vt_free_below() -> u64 {
     let k = 0;
     while k < VT_N fuel VT_N {
-        if vt_st[k] != VT_EMPTY && vt_num[k] <= vt_tip_num {
+        if vt_st[k] != VtSt.Empty && vt_num[k] <= vt_tip_num {
             let o = vt_occ_of(k);
             if o != 0 {
                 vt_drop(o);
@@ -2064,7 +2084,7 @@ var vt_n_rxhit: u64;
 // IMP_MAX_TX, u <= IMP_KEPT_CAP: 2 * IMP_KEPT_REC + IMP_KEPT_CAP + 8),
 // mapped once (its pages are touched only as used).
 const VT_RXCAP = 71303176;
-@trusted("vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_rx_save, to nd_mmap(cap) / cap, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e]") @span(return, k) fn vtx_rxm(e: u64, off: u64, k: u64) -> u64 {
+@trusted("vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_init and vt_rx_save, to nd_mmap(VT_RXCAP) / VT_RXCAP, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e]") @span(return, k) fn vtx_rxm(e: u64, off: u64, k: u64) -> u64 {
     if e >= VT_RXN || vt_rx_mem[e] == 0 || off > vt_rx_cap[e] || k > vt_rx_cap[e] - off { rt_fatal(70); return 0; }
     return vt_rx_mem[e] + off;
 }
@@ -2232,7 +2252,7 @@ var vt_rxh: [u8; 24];
             // (none was free), else executed for its receipts only
             state_abort();
             if ovl_open(bufaddr(vt_tip)) != IF_OK {
-                e = U_CAP;
+                e = ImpErr.UnavCap;
             } else {
                 e = vt_parent_at(0);
             }
@@ -2241,12 +2261,12 @@ var vt_rxh: [u8; 24];
                 vt_n_rx = wadd(vt_n_rx, 1);
             }
             if e == 0 && ovl_has(d) == 0 && ovl_seal(d) != IF_OK {
-                e = U_CAP;
+                e = ImpErr.UnavCap;
             }
             state_abort();
         }
         if e == 0 && ovl_commit(d) != IF_OK {
-            e = U_CAP;
+            e = ImpErr.UnavCap;
         }
         if e != 0 {
             break;
@@ -2257,8 +2277,14 @@ var vt_rxh: [u8; 24];
         if mp_on == 1 {
             mp_tr_num = vt_num[c];
             mp_hx_for(d);
-            if mp_seen_kept() == 0 && vt_decode(vt_raw[c], vt_len[c]) == 0 {
-                mp_seen(0);
+            if mp_seen_kept() == 0 {
+                if xe_fin_hx(d) == 1 {
+                    // xe's sealed block: its hashes from its records
+                    mp_hx_for(d);
+                    mp_seen_kept();
+                } else if vt_decode(vt_raw[c], vt_len[c]) == 0 {
+                    mp_seen(0);
+                }
             }
         }
         xe_fin_note(d);              // xe's sealed blocks (src-tl/xe/xe_pipe.tl; a no-op without xe)
@@ -2280,9 +2306,9 @@ var vt_rxh: [u8; 24];
     return 0;
 }
 
-@grant(final) @span(digest, 32) fn vt_node_finalized(digest: u64, epoch: u64, view: u64, cert: u64, certlen: u64) -> u64 {
+@grant(final) @span(digest, 32) fn vt_node_finalized(digest: u64, epoch: Epoch, view: View, cert: u64, certlen: u64) -> u64 {
     vt_init();
-    vt_settle(VT_DS_FIN);
+    vt_settle(VtSite.Fin);
     if cert != 0 && vt_cert_ok(digest, epoch, view, cert, certlen) == 0 {
         vt_n_certbad = wadd(vt_n_certbad, 1);
         return 0;
@@ -2296,7 +2322,7 @@ var vt_rxh: [u8; 24];
         return 0;
     }
     let n = vt_path(s);
-    if n == VT_NONE || n == VT_DEPTH + VT_INVALID {
+    if n == VT_NONE || n == VT_DEPTH + VtSt.Invalid {
         vt_n_finfail = wadd(vt_n_finfail, 1);
         return 0;
     }
@@ -2341,3 +2367,7 @@ var vt_rxh: [u8; 24];
     vt_rewind_rec();
     return 0;
 }
+
+unitless vt_ts "the address of a 16-byte struct timespec for clock_gettime(2), not a timestamp";
+unitless vtx_rxm.off "a byte offset in a saved receipt block, kept u64: callers pass 0 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

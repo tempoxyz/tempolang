@@ -88,6 +88,8 @@ const IC_BRK = 11;               // a break's jmp past its loop
 const IC_CONT = 12;              // a continue's jmp to its loop's head
 const IC_HEAD = 13;              // a loop's head: its condition starts
 const IC_EPI = 14;               // the function's end: its epilogue starts
+const IC_SC = 15;                // an && or ||'s short circuit lands here (a
+                                 // jump target ctx86 names; no cost of its own)
 const IC_WCALL2 = 1;             // why unbounded: a call through a pointer in fn
 const IC_WLOOP = 2;              // a loop (token) with only its fuel
 const IC_WREC = 3;               // recursion through fn
@@ -4450,7 +4452,7 @@ fn ic_top(f: u64) -> u64 {
 // build0's rejection of a budget: "tl0c: error <code> line <line>" as
 // fail_at writes it (fuzz_mut and the tests read a rejection's first line),
 // then the function's insns line, out[k0, k1); exits 1.
-fn ic_fail(code: u64, line: u64, k0: u64, k1: u64) -> u64 {
+fn ic_fail(code: u64, line: u64, k0: u64, k1: u64) -> ! {
     let i = 0;
     while i < 12 fuel 12 {
         err_put(err_head[i]);
@@ -4721,3 +4723,4 @@ fn tl0c_insns() -> u64 {
     flush();
     return 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

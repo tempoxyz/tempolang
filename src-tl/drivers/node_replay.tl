@@ -73,7 +73,7 @@ fn enc2_cmp(num: u64, n: u64) -> u64 {
     if raw == 0 || rawlen > RAW_CAP {
         exit(4);
     }
-    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, raw, rawlen);
+    let e = dec_field(DEC_DEP, FieldKind.Struct, S_BLOCK, 0, raw, rawlen);
     if e != 0 {
         report(num, 8, codec_err, wsub(codec_err_at, raw));
         return 0;

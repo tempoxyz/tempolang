@@ -35,6 +35,8 @@
 // start restores the blocks kept there above the committed tip (ppc_init),
 // so a restart never holds a notarize vote for a block it cannot serve.
 
+@deterministic;
+
 var ppg_have: u64;
 var ppg_bms: u64;                  // the node input's cadence (vg_block_ms before the pipeline)
 var ppg_k1: [u8; 8] = "piped";
@@ -116,8 +118,8 @@ var ppg_k23: [u8; 8] = "full";
 // validator's pipeline replaces it, n the validator count (vd_n). vg_spec
 // is sticky (set once from VG_SPEC or the node input's P line), so turning
 // it off in a call that then gave a network of several validators to the
-// old path took main's speculative builds (vg_spec_want, vg_co_want) from
-// every later view; @pre(n <= 1) makes a call outside the lone path error
+// old path took main's speculative builds (vg_spec_want) from every
+// later view; @pre(n <= 1) makes a call outside the lone path error
 // 72 (bugrev/pipe_spec_multi).
 @pre(n <= 1) fn ppg_nospec(n: u64) -> u64 {
     vg_spec = 0;
@@ -125,7 +127,7 @@ var ppg_k23: [u8; 8] = "full";
 }
 
 @budget(stage=glue, us_tx=0.3, ratchet=0.5, field=P.wait_us-PP.call_us, per=P.t)
-@span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
+@span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     pp_init();
     // the blocks our journal may have voted for, held again after a restart
     // (node/pipe_cand.tl): the voter asks again, with the parent known

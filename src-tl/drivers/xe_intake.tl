@@ -80,7 +80,7 @@ var xit_hd: u64;                // XIT_ANS: the reference answer's head
 
 var xit_rawn: [u64; XIT_MAXN];
 var xit_reqn: [u64; XIT_MAXN];
-var xit_st: [u64; 256];         // a batch's staged statuses
+var xit_st: [XfeStat; 256];     // a batch's staged statuses
 var xit_tim: [u64; 64];
 var xit_tt: [u64; 512];         // per stage (8) and run (64): accumulated ns
 var xit_ts: [u8; 16];
@@ -765,10 +765,10 @@ fn xit_check() -> u64 {
             }
             let st = xe_fe_stage(xit_reqp(i), rn, xit_dstp(i), XIT_RAW);
             xit_st[k] = st;
-            if st != XFE_OK && st != XFE_NOTMINE {
+            if st != XfeStat.Ok && st != XfeStat.NotMine {
                 xit_bad(1, i);
             }
-            if st == XFE_OK && xe_fe_used() != rn {
+            if st == XfeStat.Ok && xe_fe_used() != rn {
                 xit_bad(3, i);
             }
             i = i + 1;
@@ -778,7 +778,7 @@ fn xit_check() -> u64 {
         let j = 0;
         let s = 0;
         while j < k && j < 256 fuel 256 {
-            if xit_st[j] == XFE_OK {
+            if xit_st[j] == XfeStat.Ok {
                 xit_ref(b + j, s);
                 xit_ans_ref(b + j, s);
                 s = wadd(s, 1);
@@ -796,7 +796,7 @@ fn xit_check() -> u64 {
 // hm, cut: 1 its last 7 bytes dropped, 2 the request twice, 3 only its
 // first 40 bytes): its status must be want; a staged one must give tx 0's
 // record.
-@span(h, 128, b, bn) fn xit_shape(h: u64, b: u64, bn: u64, hm: u64, cut: u64, want: u64, code: u64) -> u64 {
+@span(h, 128, b, bn) fn xit_shape(h: u64, b: u64, bn: u64, hm: u64, cut: u64, want: XfeStat, code: u64) -> u64 {
     let q = xit_reqp(XIT_MAXN - 1);
     let n = xit_mkreq(q, XIT_RQ, h, 128, b, bn, 0, hm);
     if n > XIT_RQ {
@@ -823,7 +823,7 @@ fn xit_check() -> u64 {
         xe_fe_reset();
         return xit_bad(code, st);
     }
-    if st == XFE_OK {
+    if st == XfeStat.Ok {
         if xe_fe_used() != n {
             xe_fe_reset();
             return xit_bad(code, 100);
@@ -843,26 +843,26 @@ fn xit_shapes() -> u64 {
     if xit_n == 0 || xit_n >= XIT_MAXN - 1 || xit_rawn[0] > 1500 || (xit_f0 & 3) != 3 {
         return 0;
     }
-    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b1), 128, 0, 0, XFE_OK, 50);
-    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b2), 160, 0, 0, XFE_OK, 51);
-    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b3), 128, 0, 0, XFE_OK, 52);
-    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b4), 128, 0, 0, XFE_OK, 53);
-    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b0), 128, 1, 0, XFE_OK, 54);
-    xit_shape(bufaddr(xit_v_h1), bufaddr(xit_v_b0), 128, 0, 0, XFE_OK, 55);
-    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b0), 128, 0, 2, XFE_OK, 56);
-    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b5), 128, 0, 0, XFE_NOTMINE, 60);
-    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b0), 128, 2, 0, XFE_NOTMINE, 61);
-    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b0), 128, 3, 0, XFE_NOTMINE, 62);
-    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b0), 128, 4, 0, XFE_NOTMINE, 63);
-    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b6), 128, 0, 0, XFE_NOTMINE, 64);
-    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b7), 128, 0, 0, XFE_NOTMINE, 65);
-    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b8), 128, 0, 0, XFE_NOTMINE, 66);
-    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b9), 128, 0, 0, XFE_NOTMINE, 67);
-    xit_shape(bufaddr(xit_v_h2), bufaddr(xit_v_b0), 128, 0, 0, XFE_NOTMINE, 68);
-    xit_shape(bufaddr(xit_v_h3), bufaddr(xit_v_b0), 128, 0, 0, XFE_NOTMINE, 69);
-    xit_shape(bufaddr(xit_v_h4), bufaddr(xit_v_b0), 128, 0, 0, XFE_NOTMINE, 70);
-    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b0), 128, 0, 1, XFE_MORE, 71);
-    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b0), 128, 0, 3, XFE_MORE, 72);
+    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b1), 128, 0, 0, XfeStat.Ok, 50);
+    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b2), 160, 0, 0, XfeStat.Ok, 51);
+    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b3), 128, 0, 0, XfeStat.Ok, 52);
+    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b4), 128, 0, 0, XfeStat.Ok, 53);
+    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b0), 128, 1, 0, XfeStat.Ok, 54);
+    xit_shape(bufaddr(xit_v_h1), bufaddr(xit_v_b0), 128, 0, 0, XfeStat.Ok, 55);
+    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b0), 128, 0, 2, XfeStat.Ok, 56);
+    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b5), 128, 0, 0, XfeStat.NotMine, 60);
+    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b0), 128, 2, 0, XfeStat.NotMine, 61);
+    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b0), 128, 3, 0, XfeStat.NotMine, 62);
+    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b0), 128, 4, 0, XfeStat.NotMine, 63);
+    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b6), 128, 0, 0, XfeStat.NotMine, 64);
+    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b7), 128, 0, 0, XfeStat.NotMine, 65);
+    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b8), 128, 0, 0, XfeStat.NotMine, 66);
+    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b9), 128, 0, 0, XfeStat.NotMine, 67);
+    xit_shape(bufaddr(xit_v_h2), bufaddr(xit_v_b0), 128, 0, 0, XfeStat.NotMine, 68);
+    xit_shape(bufaddr(xit_v_h3), bufaddr(xit_v_b0), 128, 0, 0, XfeStat.NotMine, 69);
+    xit_shape(bufaddr(xit_v_h4), bufaddr(xit_v_b0), 128, 0, 0, XfeStat.NotMine, 70);
+    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b0), 128, 0, 1, XfeStat.More, 71);
+    xit_shape(bufaddr(xit_v_h0), bufaddr(xit_v_b0), 128, 0, 3, XfeStat.More, 72);
     return 0;
 }
 
@@ -930,7 +930,7 @@ fn xit_pass2(r: u64) -> u64 {
             if rn > XIT_RQ {
                 rn = XIT_RQ;
             }
-            if xe_fe_stage(xit_reqp(i), rn, xit_dstp(i), XIT_RAW) != XFE_OK {
+            if xe_fe_stage(xit_reqp(i), rn, xit_dstp(i), XIT_RAW) != XfeStat.Ok {
                 xit_bad(80, i);
             }
             i = i + 1;
@@ -1067,7 +1067,7 @@ fn xit_bench() -> u64 {
     if rn > XIT_RQ {
         rn = XIT_RQ;
     }
-    if xe_fe_stage(xit_reqp(0), rn, xit_dstp(0), XIT_RAW) != XFE_OK {
+    if xe_fe_stage(xit_reqp(0), rn, xit_dstp(0), XIT_RAW) != XfeStat.Ok {
         return xit_bad(82, 0);
     }
     xe_fe_batch();

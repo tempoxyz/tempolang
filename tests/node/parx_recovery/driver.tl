@@ -75,17 +75,17 @@ fn pr_done() -> u64 {
     return pr_failed != 0;
 }
 
-// Actual PX_W_SLOT record: header32 + op104 + END8 + logs-length8.
+// Actual PxKind.WSlot record: header32 + op104 + END8 + logs-length8.
 fn pr_write(rec: u64, slot: u64, value: u64) -> u64 {
     pr_zero(rec, 160);
     store64(rec + 8, 1);
     store64(rec + 24, 144);
     let p = rec + 32;
-    store64(p, PX_W_SLOT);
+    store64(p, PxKind.WSlot);
     mem_copy(p + 8, pr_addr, 20);
     mem_copy(p + 32, slot, 32);
     pr_word(p + 64, value);
-    store64(p + 104, PX_END);
+    store64(p + 104, PxKind.End);
     return 0;
 }
 
@@ -95,17 +95,17 @@ fn pr_later(rec: u64) -> u64 {
     store64(rec + 8, 1);
     store64(rec + 24, 304);
     let p = rec + 32;
-    store64(p, PX_R_SLOT);
+    store64(p, PxKind.RSlot);
     mem_copy(p + 16, pr_addr, 20);
     mem_copy(p + 40, pr_x, 32);
     store64(p + 72, IF_OK);
     pr_word(p + 80, 1);
     p = p + 160;
-    store64(p, PX_W_SLOT);
+    store64(p, PxKind.WSlot);
     mem_copy(p + 8, pr_addr, 20);
     mem_copy(p + 32, pr_z, 32);
     pr_word(p + 64, 1);
-    store64(p + 104, PX_END);
+    store64(p + 104, PxKind.End);
     return 0;
 }
 
@@ -136,7 +136,7 @@ fn main() -> u64 {
     pr_want(103, exec_par_commit(prior, 152, imp_env), IF_OK);
     exec_par_own(0);
     pr_want(104, px_wreadk(pr_addr, pr_x), 1);
-    pr_want(105, px_oread(PX_R_SLOT, pr_addr, pr_x, 1, 0), 0);
+    pr_want(105, px_oread(PxKind.RSlot, pr_addr, pr_x, 1, 0), 0);
     pr_want(106, px_oon, 1);
 
     imp_px_on = 2; imp_pa_gen = 1; imp_pa_g = 2;
@@ -218,7 +218,7 @@ fn main() -> u64 {
     pr_word(pr_value, 0);
     pr_want(604, state_sstore(pr_addr, pr_z, pr_value), IF_OK);
     imp_po_resolve(0);                 // REAL production resolution, no fake map
-    pr_want(301, px_oread(PX_R_SLOT, pr_addr, pr_x, 1, 0), 1);
+    pr_want(301, px_oread(PxKind.RSlot, pr_addr, pr_x, 1, 0), 1);
     exec_par_full(0); exec_par_own(1);
     pr_want(302, exec_par_commit(later, 312, imp_env), IF_INVALID);
     exec_par_own(0);
@@ -248,3 +248,4 @@ fn main() -> u64 {
 // Test-local raw pointers, shared-map synchronization and fixture bookkeeping
 // are not production proofs. All reviewed production helpers remain unchanged.
 @legacy;
+@kinds("a test or tool driver: compares its IF_ kinds as numbers");

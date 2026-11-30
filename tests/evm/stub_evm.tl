@@ -164,5 +164,5 @@ var sb_ns: u64;
 @trusted("test stand-in for the exec build: loader test only") fn tx_add_auth(chain: u64, addr: u64, nonce: u64, y: u64, r: u64, s: u64) -> u64 { return 0; }
 @trusted("test stand-in for the exec build: loader test only") fn tx_add_blob_hash(w: u64) -> u64 { return 0; }
 @trusted("test stand-in for the exec build: loader test only") fn tx_set_fork(f: u64) -> u64 { return 0; }
-@trusted("test stand-in for the exec build: loader test only") fn tx_run() -> u64 { return TXERR_OTHER; }
+@trusted("test stand-in for the exec build: loader test only") fn tx_run() -> TxErr { return TxErr.Other; }
 @legacy;

@@ -6,6 +6,8 @@
 // has them (crypto/x86_jit.tl's xjn_sha256_build), else on its
 // xj_sha256_build().
 
+@deterministic;
+
 // 0 auto (SHA extensions if present, else the scalar generated code), 1
 // scalar generated code only, 2 no generated code (crypto's tl0 keccak,
 // sha256 and blake2f rounds). Set before pc_jit_init (pctest's argument).

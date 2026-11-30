@@ -19,12 +19,12 @@ var fz_s: u64;
 var fz_w: u64;
 var fz_h: u64;
 var fz_r: u64;
-var fz_gas: u64;
+var fz_gas: Gas;
 var fz_out: u64;
-var fz_len: u64;
+var fz_len: Len;
 var fz_hs: u64;
 var fz_hop: u64;
-var fz_hgas: u64;
+var fz_hgas: Gas;
 var fz_hsp: u64;
 var fz_fix: [u64; 64];
 const FZ_CODE = 8192;     // the code buffer's size
@@ -359,31 +359,31 @@ fn main() -> u64 {
     // fixed vectors, fused (ev_trace 0)
     // PUSH1 3 JUMP | PUSH1 5 PUSH1 6 ADD STOP: 3 is a PUSH marked as a pair
     let n = fz_hex(code, 0);
-    fz_check(fz_run(code, FZ_CODE, n, 1000, 0) == EV_ERR && ev_halt_op == 0x56, 10);
+    fz_check(fz_run(code, FZ_CODE, n, 1000, 0) == EvStatus.Err && ev_halt_op == 0x56, 10);
     let p = fz_kept(code, FZ_CODE, n);
-    fz_check(fz_runk(p, n, 1000, 0) == EV_ERR && ev_halt_op == 0x56, 11);
+    fz_check(fz_runk(p, n, 1000, 0) == EvStatus.Err && ev_halt_op == 0x56, 11);
     // PUSH1 1 PUSH1 5 JUMPI | DUP1 DUP1 ADD STOP: 5 is a DUP marked as a pair
     n = fz_hex(code, 1);
-    fz_check(fz_run(code, FZ_CODE, n, 1000, 0) == EV_ERR && ev_halt_op == 0x57, 12);
+    fz_check(fz_run(code, FZ_CODE, n, 1000, 0) == EvStatus.Err && ev_halt_op == 0x57, 12);
     // PUSH1 6 JUMP to a byte that is not a JUMPDEST: never a fused jump
     n = fz_hex(code, 2);
-    fz_check(fz_run(code, FZ_CODE, n, 1000, 0) == EV_ERR && ev_halt_op == 0x56 && ev_halt_sp == 1, 13);
+    fz_check(fz_run(code, FZ_CODE, n, 1000, 0) == EvStatus.Err && ev_halt_op == 0x56 && ev_halt_sp == 1, 13);
     // PUSH1 1 PUSH1 2 ADD STOP: 9 gas; with 8 ADD runs out (sp 2, 2 left)
     n = fz_hex(code, 3);
-    fz_check(fz_run(code, FZ_CODE, n, 9, 0) == EV_OK && ev_r_gas == 0, 14);
-    fz_check(fz_run(code, FZ_CODE, n, 8, 0) == EV_ERR && ev_halt_op == 0x01 && ev_halt_sp == 2 && ev_halt_gas == 2, 15);
-    fz_check(fz_run(code, FZ_CODE, n, 5, 0) == EV_ERR && ev_halt_op == 0x60 && ev_halt_sp == 1 && ev_halt_gas == 2, 16);
+    fz_check(fz_run(code, FZ_CODE, n, 9, 0) == EvStatus.Ok && ev_r_gas == 0, 14);
+    fz_check(fz_run(code, FZ_CODE, n, 8, 0) == EvStatus.Err && ev_halt_op == 0x01 && ev_halt_sp == 2 && ev_halt_gas == 2, 15);
+    fz_check(fz_run(code, FZ_CODE, n, 5, 0) == EvStatus.Err && ev_halt_op == 0x60 && ev_halt_sp == 1 && ev_halt_gas == 2, 16);
     // PUSH2 4 JUMP JUMPDEST STOP: 3 + 8 + 1 gas; with 11 the JUMPDEST runs out
     n = fz_hex(code, 4);
-    fz_check(fz_run(code, FZ_CODE, n, 12, 0) == EV_OK && ev_r_gas == 0, 17);
-    fz_check(fz_run(code, FZ_CODE, n, 11, 0) == EV_ERR && ev_halt_op == 0x5b && ev_halt_gas == 0, 18);
+    fz_check(fz_run(code, FZ_CODE, n, 12, 0) == EvStatus.Ok && ev_r_gas == 0, 17);
+    fz_check(fz_run(code, FZ_CODE, n, 11, 0) == EvStatus.Err && ev_halt_op == 0x5b && ev_halt_gas == 0, 18);
     // PUSH1 1 PUSH1 7 JUMPI ... JUMPDEST STOP: 3 + 3 + 10 + 1
     n = fz_hex(code, 5);
-    fz_check(fz_run(code, FZ_CODE, n, 17, 0) == EV_OK && ev_r_gas == 0, 19);
-    fz_check(fz_run(code, FZ_CODE, n, 16, 0) == EV_ERR && ev_halt_op == 0x5b, 20);
+    fz_check(fz_run(code, FZ_CODE, n, 17, 0) == EvStatus.Ok && ev_r_gas == 0, 19);
+    fz_check(fz_run(code, FZ_CODE, n, 16, 0) == EvStatus.Err && ev_halt_op == 0x5b, 20);
     // DUP1 on an empty stack, fused with the PUSH after it: underflow at DUP1
     n = fz_hex(code, 6);
-    fz_check(fz_run(code, FZ_CODE, n, 100, 0) == EV_ERR && ev_halt_op == 0x80 && ev_halt_sp == 0, 21);
+    fz_check(fz_run(code, FZ_CODE, n, 100, 0) == EvStatus.Err && ev_halt_op == 0x80 && ev_halt_sp == 0, 21);
     // 1023 PCs (not fused), then PUSH1 PUSH1 (DUP1 PUSH1): the second overflows
     // the stack, so the pair is not fused
     let q = 0;
@@ -402,7 +402,7 @@ fn main() -> u64 {
         n = fz_b(code, n, 0x60);
         n = fz_b(code, n, 1);
         n = fz_b(code, n, 0x00);
-        fz_check(fz_run(code, FZ_CODE, n, 100000, 0) == EV_ERR && ev_halt_op == 0x60 && ev_halt_sp == 1024, 23 + q);
+        fz_check(fz_run(code, FZ_CODE, n, 100000, 0) == EvStatus.Err && ev_halt_op == 0x60 && ev_halt_sp == 1024, 23 + q);
         q = q + 1;
     }
     // random programs at a sweep of gas limits, fused against unfused
@@ -445,7 +445,7 @@ fn main() -> u64 {
     n = fz_bb(big, FZ_BIG, n, 0x56);
     p = fz_kept(big, FZ_BIG, n);
     fz_pair(big, FZ_BIG, p, n, 10000000);
-    fz_check(fz_r == EV_ERR && fz_hop == 0x56, 25);
+    fz_check(fz_r == EvStatus.Err && fz_hop == 0x56, 25);
     fz_pair(big, FZ_BIG, p, n, 50000);
     if fz_bad != 0 {
         put('F');

@@ -2,11 +2,13 @@
 // crypto/bn254_precompile.tl straight from pc_call). pc_* contract as in
 // precompile.tl: return 0 ok / 1 failure, set pc_gas, pc_out, pc_out_len.
 
+@deterministic;
+
 var pcb_in: [u8; 192];
 
 // pcb_in[0..n) = the input bytes [s, s+n), zero past its end.
 @pre(n <= 192 && s <= 64)
-@span(buf, len) fn pcb_load(buf: u64, off: u64, len: u64, s: u64, n: u64) -> u64 {
+@span(buf, len) fn pcb_load(buf: u64, off: Off, len: Len, s: u64, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 192 {
         pcb_in[i] = pc_in(buf, off, len, s + i) & 255;
@@ -17,7 +19,7 @@ var pcb_in: [u8; 192];
 
 // --- 0x01 ecrecover ---
 
-@span(buf, len) fn pc_ecrecover(buf: u64, off: u64, len: u64) -> u64 {
+@span(buf, len) fn pc_ecrecover(buf: u64, off: Off, len: Len) -> u64 {
     pcb_load(buf, off, len, 0, 128);
     let i = 0;
     while i < 31 fuel 31 {

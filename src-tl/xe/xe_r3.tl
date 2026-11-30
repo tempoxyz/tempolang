@@ -5,7 +5,7 @@
 // mapped from xe_mem's plan before any fork, so r3's workers inherit them).
 // Then each range of
 // a block goes to r3 as
-//   - its account kinds, in ring order, as r3's own records: XS_K_DEL as
+//   - its account kinds, in ring order, as r3's own records: XsKind.Del as
 //     r3_delacct, an account group (ABAL, ANONCE, ACH of one kid, then ACC
 //     when present) as r3_acct of its fields, or r3_delacct when ACH is zero
 //     (the account is absent, as xe_cold_mem.tl's xc_put reads it);
@@ -18,7 +18,7 @@
 // The account records go ahead of the WSR in every ring, so a DEL of an
 // owner wipes its storage before any of the range's slot writes of that
 // owner (xe's rule: an owner's DEL precedes its other entries in a block,
-// and L's own entries open the block's range); the R3_E_NOACCT check (a
+// and L's own entries open the block's range); the R3Err.NoAcct check (a
 // storage write to an owner with no leaf and no r3_acct in the block)
 // stays at r3's close. A block's slot entries may go out in pieces while
 // it runs (xr3_part: the phase-A expiring-nonce slices), then the rest at
@@ -33,6 +33,8 @@
 // zero: an emitter must send ACC with every group of an account whose
 // commitment is not zero.
 
+@deterministic;
+
 var xr3_on: u64;           // 1 once a range went out (xr3_pos holds)
 var xr3_pos: u64;          // the next write-set index not posted to r3
 var xr3_z: [u8; 32];       // zero
@@ -43,7 +45,7 @@ var xr3_n: [u64; 4];       // accounts (r3_acct), removals (r3_delacct), ranges 
 // workers; an inline engine drains there), which no static count bounds.
 // Estimates from the parts' static bounds (store/r3.tl: r3_publish 160,
 // pf_w64 93, a 32-byte copy about 120, r3_slot_at's free path about 40).
-@cost(1100, "r3_acct when its worker's ring has room: two ring records (three words, four 32-byte copies) and a publish") @span(addr, 32, bal, 32, code, 32, cc, 32) fn xr3_r3acct(p: R3Prod, addr: u64, nonce: u64, bal: u64, code: u64, cc: u64) -> u64 {
+@cost(1100, "r3_acct when its worker's ring has room: two ring records (three words, four 32-byte copies) and a publish") @span(addr, 32, bal, 32, code, 32, cc, 32) fn xr3_r3acct(p: R3Prod, addr: u64, nonce: Nonce, bal: u64, code: u64, cc: u64) -> u64 {
     return r3_acct(p, addr, nonce, bal, code, cc);
 }
 
@@ -51,7 +53,7 @@ var xr3_n: [u64; 4];       // accounts (r3_acct), removals (r3_delacct), ranges 
     return r3_delacct(p, addr);
 }
 
-@cost(11000, "r3_wsr when the rings have room: a record of four words, a publish and a wake to each of up to R3_WMAX (16) workers") fn xr3_r3wsr(p: R3Prod, off: u64, n: u64) -> u64 {
+@cost(11000, "r3_wsr when the rings have room: a record of four words, a publish and a wake to each of up to R3_WMAX (16) workers") fn xr3_r3wsr(p: R3Prod, off: Off, n: Len) -> u64 {
     return r3_wsr(p, off, n);
 }
 
@@ -72,18 +74,18 @@ var xr3_n: [u64; 4];       // accounts (r3_acct), removals (r3_delacct), ranges 
 // account group's three or four kids and kinds.
 @insns(303) @total fn xr3_span(i: u64, b: u64) -> u64 {
     // a slot entry may carry its nibble above the kind (XS_W_NIB_SHIFT)
-    let k = xw_kind(i) & 255;
-    if k == XS_K_SLOT || k == XS_K_DEL {
+    let k = XsKind(xw_kind(i) & 255);
+    if k == XsKind.Slot || k == XsKind.Del {
         return 1;
     }
-    if k != XS_K_ABAL || wsub(b, i) < 3 {
+    if k != XsKind.ABal || wsub(b, i) < 3 {
         return 0;
     }
     let kid = xw_kid(i);
-    if xw_kid(wadd(i, 1)) != kid || xw_kind(wadd(i, 1)) != XS_K_ANONCE || xw_kid(wadd(i, 2)) != kid || xw_kind(wadd(i, 2)) != XS_K_ACH {
+    if xw_kid(wadd(i, 1)) != kid || xw_kind(wadd(i, 1)) != XsKind.ANonce || xw_kid(wadd(i, 2)) != kid || xw_kind(wadd(i, 2)) != XsKind.ACh {
         return 0;
     }
-    if wsub(b, i) > 3 && xw_kid(wadd(i, 3)) == kid && xw_kind(wadd(i, 3)) == XS_K_ACC {
+    if wsub(b, i) > 3 && xw_kid(wadd(i, 3)) == kid && xw_kind(wadd(i, 3)) == XsKind.Acc {
         return 4;
     }
     return 3;
@@ -101,7 +103,7 @@ var xr3_n: [u64; 4];       // accounts (r3_acct), removals (r3_delacct), ranges 
 // r3_delacct to every worker (rare: the general tier's accounts).
 @insns(15445) @total fn xr3_acct(p: R3Prod, i: u64, t: u64) -> u64 {
     let kid = xw_kid(i);
-    if xw_kind(i) == XS_K_DEL {
+    if xw_kind(i) == XsKind.Del {
         xr3_r3del(p, xk_hown(kid));
         xr3_n[1] = wadd(xr3_n[1], 1);
         return 0;
@@ -132,7 +134,7 @@ var xr3_n: [u64; 4];       // accounts (r3_acct), removals (r3_delacct), ranges 
 // Budget: the static bound today, its loops bounded at 2^28 records;
 // target (est.) about 40 an entry and one WSR a range (the cost model's
 // ~10 ns a write-set entry on L).
-@insns(4330400787295) @total fn xr3_part(p: R3Prod, a: u64, b: u64) -> u64 {
+@refines(xck_ref, xck_r3) @insns(4330400787295) @total fn xr3_part(p: R3Prod, a: u64, b: u64) -> u64 {
     if b < a || wsub(b, a) > xs_wcap || (xr3_on == 1 && a != xr3_pos) {
         xr3_n[3] = wadd(xr3_n[3], 1);
         return 1;
@@ -156,7 +158,7 @@ var xr3_n: [u64; 4];       // accounts (r3_acct), removals (r3_delacct), ranges 
         if t == 0 {
             return 1;
         }
-        if (xw_kind(i) & 255) != XS_K_SLOT {
+        if (xw_kind(i) & 255) != XsKind.Slot {
             xr3_acct(p, i, t);
         }
         i = wadd(i, t);
@@ -175,7 +177,7 @@ var xr3_n: [u64; 4];       // accounts (r3_acct), removals (r3_delacct), ranges 
 // xr3_pos when it lies inside the range, else all of it: a range after a
 // dropped one). The caller then closes the block (r3_close). 0, or 1 as
 // xr3_part.
-@total fn xr3_block(p: R3Prod, off: u64, n: u64) -> u64 {
+@refines(xck_ref, xck_r3) @total fn xr3_block(p: R3Prod, off: Off, n: Len) -> u64 {
     let end = wadd(off, n);
     let a = off;
     if xr3_on == 1 && xr3_pos >= off && xr3_pos <= end {

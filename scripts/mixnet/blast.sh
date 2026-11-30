@@ -126,7 +126,7 @@ build() { # build <out> <files under src-tl>
 }
 build "$W/node_load" rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl \
   crypto/secp256k1_sign.tl drivers/node_load.tl
-build "$W/loadgen" rt.tl lib/mem.tl node/hex.tl sys.tl drivers/loadgen.tl
+build "$W/loadgen" rt.tl lib/mem.tl lib/layout.tl node/hex.tl sys.tl drivers/loadgen.tl
 rpc() { curl -sf -m "${2:-20}" -X POST -H 'content-type: application/json' --data @"$1" "$RPC"; }
 q1() { curl -sf -m 10 -X POST -H 'content-type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":[${2:-}]}" "$RPC" | jq -r .result; }
 if [ "$OFFLINE" = 1 ]; then CID=${CHAIN_ID:-1337}

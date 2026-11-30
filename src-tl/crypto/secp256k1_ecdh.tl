@@ -251,6 +251,7 @@ fn ct_ecdh_load_pt(p64: u64) -> u64 {
 // out64 = k * P (P = G when p64 is 0): 1, or 0 when k is not in [1, n-1]
 // or P is not a point of the curve (coordinates below p, on the curve).
 // Only those two public outcomes decide a branch.
+// ct-secret: k32
 // ct-entry
 // ct-public: k32 p64 out64
 @span(k32, 32, out64, 64)

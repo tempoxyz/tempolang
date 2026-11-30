@@ -80,13 +80,15 @@ const DW_EINPROGRESS = 18446744073709551501;
 const DW_DW = 64;
 const DW_DWNS = 16448;
 
-const DW_FREE = 0;
-const DW_CONN = 1;      // dialing: waiting for the connect
-const DW_ACKW = 2;      // auth sent, waiting for ack
-const DW_AUTHW = 3;     // accepted, waiting for auth
-const DW_HELLO = 4;     // Hello sent, waiting for theirs
-const DW_STATUS = 5;    // Status sent, waiting for theirs
-const DW_LIVE = 6;
+enum DwState {
+    Free,
+    Conn,           // dialing: waiting for the connect
+    Ackw,           // auth sent, waiting for ack
+    Authw,          // accepted, waiting for auth
+    Hello,          // Hello sent, waiting for theirs
+    Status,         // Status sent, waiting for theirs
+    Live,
+}
 
 // A connection's handshake as a session (docs/TYPESTATE.md, "Parking"):
 // slot i's state waits in the park table dw_st between polls, and only
@@ -136,15 +138,16 @@ var dw_kpath: [u8; 512];
 var dw_haskey: u64;
 var dw_lport: u64;
 var dw_lfd: u64;
+// ct-secret
 var dw_priv: [u8; 32];
 var dw_pub: [u8; 64];
 var dw_gen: [u8; 32];
-var dw_gtime: u64;
+var dw_gtime: Timestamp;
 var dw_net: u64;
 var dw_head: [u8; 32];
 var dw_headn: u64;
 var dw_fd: [u64; DW_MAX];
-var dw_st: [u64; DW_MAX];
+var dw_st: [DwState; DW_MAX];
 var dw_c: [u64; DW_MAX];
 var dw_ib: [u64; DW_MAX];
 var dw_in: [u64; DW_MAX];
@@ -185,11 +188,16 @@ var dw_want: u64;
 @capacity(DW_WANT, drop) var dw_wn: u64;
 var dw_rtag: u64;
 var dw_rtime: u64;
+unitless dw_rtime "the address of the 8 * DW_RT-byte table of request send times (dw_rtimeb), not a time";
 var dw_rid: u64;
 var dw_rnd: [u8; 512];
 var dw_pfd: [u8; 160];
 var dw_pmap: [u64; 20];
 var dw_kb: [u8; 4096];
+// The node key file's text (dw_read_key, dw_write_key): secret, so its
+// decode and encode are held to the constant-time rules (crypto/cttaint.tl).
+// ct-secret
+var dw_kt: [u8; 4096];
 var dw_one: [u8; 8];
 var dw_sol: [u8; 16];
 var dw_gp: u64;
@@ -291,27 +299,31 @@ world dpeers_net { net: dw_sys_recv, dw_sys_send, dw_sys_opt, dw_sys_socket, dw_
 }
 
 @total fn dw_read_key() -> u64 {
-    return sys_read_file(bufaddr(dw_kpath), bufaddr(dw_kb), 4000);
+    return sys_read_file(bufaddr(dw_kpath), bufaddr(dw_kt), 4000);
 }
 
 @total fn dw_write_key(fd: u64) -> u64 {
-    return sys_write_all(fd, bufaddr(dw_kb), 64);
+    return sys_write_all(fd, bufaddr(dw_kt), 64);
 }
 
 // The program's hooks into the node (the pool and its blocks): the host
 // seam (tl0c/det.tl), as node/val_glue.tl's voter hooks are.
-world dpeers_host { host: dw_have, dw_get, dw_tx, dw_live, dw_block; }
+world dpeers_host { host: dw_have, dw_get, dw_tx, dw_live, dw_block_h, dw_block_n; }
 
-@trusted("the program's hook node_dw_have: 1 when the pool holds hash h") fn dw_have(h: u64) -> u64 {
+// 1 when the pool holds hash h (node_dw_have).
+@span(h, 32) fn dw_have(h: u64) -> u64 {
     return node_dw_have(h);
 }
 
-@trusted("the program's hook node_dw_get: the raw length of hash h's transaction (dw_gp its bytes, dw_gn their count)") fn dw_get(h: u64) -> u64 {
+// The raw length of hash h's transaction (node_dw_get; dw_gp its bytes,
+// dw_gn their count).
+@span(h, 32) fn dw_get(h: u64) -> u64 {
     dw_gn = node_dw_get(h);
     return dw_gn;
 }
 
-@trusted("the program's hook node_dw_tx: 1 when transaction raw (n bytes) entered the pool") fn dw_tx(raw: u64, n: u64) -> u64 {
+// 1 when transaction raw (n bytes) entered the pool (node_dw_tx).
+@span(raw, n) fn dw_tx(raw: u64, n: u64) -> u64 {
     return node_dw_tx(raw, n);
 }
 
@@ -319,8 +331,16 @@ world dpeers_host { host: dw_have, dw_get, dw_tx, dw_live, dw_block; }
     return node_dw_live(i);
 }
 
-@trusted("the program's hook node_dw_block: a held block's length by hash or number (dw_gp its bytes, dw_gn their count)") fn dw_block(h: u64, num: u64) -> u64 {
-    dw_gn = node_dw_block(h, num);
+// A held block's length by hash h (node_dw_block; dw_gp its bytes, dw_gn
+// their count).
+@span(h, 32) fn dw_block_h(h: u64) -> u64 {
+    dw_gn = node_dw_block(h, 0);
+    return dw_gn;
+}
+
+// The same by number.
+@trusted("node_dw_block's hash 0 asks by number: it reads no hash bytes") fn dw_block_n(num: u64) -> u64 {
+    dw_gn = node_dw_block(0, num);
     return dw_gn;
 }
 
@@ -397,7 +417,7 @@ world dpeers_host { host: dw_have, dw_get, dw_tx, dw_live, dw_block; }
 }
 
 // dw_eq of n bytes of (a, an) and (b, bn); halts unless n fits both.
-@span(a, an, b, bn) fn dw_eqs(a: u64, an: u64, b: u64, bn: u64, n: u64) -> u64 {
+@span(a, an, b, bn) fn dw_eqs(a: u64, an: u64, b: u64, bn: Len, n: u64) -> u64 {
     if n > an || n > bn {
         rt_fatal(70);
         return 0;
@@ -424,7 +444,7 @@ world dpeers_host { host: dw_have, dw_get, dw_tx, dw_live, dw_block; }
 }
 
 // n bytes at byte off of dw_bld.
-@trusted("dw_bld maps DW_BLDN bytes (its declaration); off + n <= DW_BLDN is checked here; halts otherwise") @span(return, n) fn dw_bld_at(off: u64, n: u64) -> u64 {
+@trusted("dw_bld maps DW_BLDN bytes (its declaration); off + n <= DW_BLDN is checked here; halts otherwise") @span(return, n) fn dw_bld_at(off: Off, n: u64) -> u64 {
     if off > DW_BLDN || n > DW_BLDN - off {
         rt_fatal(70);
         return 0;
@@ -433,8 +453,10 @@ world dpeers_host { host: dw_have, dw_get, dw_tx, dw_live, dw_block; }
 }
 
 // n bytes (n <= 64) from 2n hex digits at s into dst: 1, or 0 on a
-// non-digit.
+// non-digit. Branch-free in the digits (the node key's text goes through
+// it): every digit is decoded (na_hexd) and the verdict ORed once.
 @span(s, sl, dst, dl) @pre(n <= 64) fn dw_unhex(s: u64, sl: u64, n: u64, dst: u64, dl: u64) -> u64 {
+    let bad = 0;
     let i = 0;
     while i < n fuel 64 {
         let j = 2 * i;
@@ -444,15 +466,13 @@ world dpeers_host { host: dw_have, dw_get, dw_tx, dw_live, dw_block; }
             rt_fatal(70);
             return 0;
         }
-        let h = hex_val(mem_ld8(s, sl, j));
-        let l = hex_val(mem_ld8(s, sl, j1));
-        if h > 15 || l > 15 {
-            return 0;
-        }
-        mem_st8(dst, dl, i, h * 16 + l);
+        let h = na_hexd(mem_ld8(s, sl, j));
+        let l = na_hexd(mem_ld8(s, sl, j1));
+        bad = bad | h | l;
+        mem_st8(dst, dl, i, (h & 15) * 16 + (l & 15));
         i = i + 1;
     }
-    return 1;
+    return 1 ^ ((bad >> 9) & 1);
 }
 
 // dw_unhex of the 2n digits at byte so of (s, sl) into byte dof of (d, dl).
@@ -464,13 +484,14 @@ world dpeers_host { host: dw_have, dw_get, dw_tx, dw_live, dw_block; }
     return dw_unhex(s + so, sl - so, n, d + dof, dl - dof);
 }
 
-var dw_hx: [u8; 16] = "0123456789abcdef";
+// The n bytes at src as 2n lowercase hex digits at dst, branch-free (the
+// node key goes through it: no table indexed by its bytes).
 @span(src, n, dst, 128) @pre(n <= 64) fn dw_tohex(src: u64, n: u64, dst: u64) -> u64 {
     let i = 0;
     while i < n && i < 64 fuel 64 {
         let b = mem_ld8(src, n, i);
-        mem_st8(dst, 128, 2 * i, dw_hx[(b >> 4) & 15]);
-        mem_st8(dst, 128, 2 * i + 1, dw_hx[b & 15]);
+        mem_st8(dst, 128, 2 * i, na_hexc(b >> 4) & 255);
+        mem_st8(dst, 128, 2 * i + 1, na_hexc(b & 15) & 255);
         i = i + 1;
     }
     return 2 * n;
@@ -509,7 +530,7 @@ var dw_w_enode: [u8; 16] = "enode://";
 var dw_cp: u64;
 
 // dw_word at byte off of (s, n).
-@span(s, n, w, 8) fn dw_word_at(s: u64, n: u64, off: u64, w: u64) -> u64 {
+@span(s, n, w, 8) fn dw_word_at(s: u64, n: u64, off: Off, w: u64) -> u64 {
     if off > n {
         rt_fatal(70);
         return 0;
@@ -711,15 +732,22 @@ fn dw_cur(s: u64, e: u64) -> u64 {
 fn dw_key() -> u64 {
     let n = dw_read_key();
     if n != U64_ALL {
+        // ct-declassify: a 0x prefix is the key file's format, not the key
+        let px = ((dw_kt[0] ^ '0') | (dw_kt[1] ^ 'x')) == 0;
         let p = 0;
-        if n >= 2 && dw_kb[0] == '0' && dw_kb[1] == 'x' {
+        if n >= 2 && px == 1 {
             p = 2;
         }
         if p > 2 {
             rt_fatal(70);
             return 2;
         }
-        if n < p + 64 || dw_unhex_at(dw_kb, 4096, p, 32, dw_priv, 32, 0) == 0 {
+        if n < p + 64 {
+            return 2;
+        }
+        // ct-declassify: whether the file holds 64 hex digits (the node stops on a bad key file)
+        let hx = dw_unhex_at(dw_kt, 4096, p, 32, dw_priv, 32, 0);
+        if hx == 0 {
             return 2;
         }
         if ei_pub(bufaddr(dw_priv), bufaddr(dw_pub)) == 0 {
@@ -737,7 +765,7 @@ fn dw_key() -> u64 {
     if ok == 0 {
         return 2;
     }
-    dw_tohex(dw_priv, 32, dw_kb);
+    dw_tohex(dw_priv, 32, dw_kt);
     let fd = sys_open(bufaddr(dw_kpath), O_WRONLY_CREAT_TRUNC, 384);
     if slt(fd, 0) == 1 {
         return 2;
@@ -746,7 +774,7 @@ fn dw_key() -> u64 {
     sys_close(fd);
     let i = 0;
     while i < 64 fuel 64 {
-        dw_kb[i] = 0;
+        dw_kt[i] = 0;
         i = i + 1;
     }
     if w != 0 {
@@ -809,7 +837,7 @@ fn dw_listen(port: u64) -> u64 {
 fn dw_slot(now: u64) -> DwFree {
     let i = 0;
     while i < DW_MAX fuel DW_MAX {
-        if dw_st[i] == DW_FREE {
+        if dw_st[i] == DwState.Free {
             if dw_ib[i] == 0 {
                 dw_ib[i] = rt_alloc(DW_IN);
                 dw_ob[i] = rt_alloc(DW_OUT);
@@ -918,7 +946,7 @@ fn dw_ecies_rnd() -> u64 {
 }
 
 // Slot i's token while it is in state st, else 0.
-fn dw_is(i: u64, st: u64) -> u64 {
+fn dw_is(i: u64, st: DwState) -> u64 {
     if i < DW_MAX && dw_st[i] == st {
         return i + 1;
     }
@@ -926,32 +954,32 @@ fn dw_is(i: u64, st: u64) -> u64 {
 }
 
 fn dw_dial_of(i: u64) -> DwDial {
-    return dw_is(i, DW_CONN);
+    return dw_is(i, DwState.Conn);
 }
 
 fn dw_ackw_of(i: u64) -> DwAckW {
-    return dw_is(i, DW_ACKW);
+    return dw_is(i, DwState.Ackw);
 }
 
 fn dw_authw_of(i: u64) -> DwAuthW {
-    return dw_is(i, DW_AUTHW);
+    return dw_is(i, DwState.Authw);
 }
 
 fn dw_hellow_of(i: u64) -> DwHelloW {
-    return dw_is(i, DW_HELLO);
+    return dw_is(i, DwState.Hello);
 }
 
 fn dw_statusw_of(i: u64) -> DwStatusW {
-    return dw_is(i, DW_STATUS);
+    return dw_is(i, DwState.Status);
 }
 
 fn dw_live_of(i: u64) -> DwLive {
-    return dw_is(i, DW_LIVE);
+    return dw_is(i, DwState.Live);
 }
 
 // Live slot i's licence for eth and tempo/1 messages (0: not live).
 fn dw_up_of(i: u64) -> DwUp {
-    return dw_is(i, DW_LIVE);
+    return dw_is(i, DwState.Live);
 }
 
 // The slot of token value t (the slot + 1), halting on 0 or past DW_MAX.
@@ -973,38 +1001,38 @@ fn dw_ix(t: u64) -> u64 {
 // Each state's close: the slot freed (a live one counted out).
 fn dw_end_dial(t: DwDial) -> u64 {
     let i = dw_ix(t + 0);
-    dw_st[i] = DW_FREE;
+    dw_st[i] = DwState.Free;
     return dw_shut(i);
 }
 
 fn dw_end_ackw(t: DwAckW) -> u64 {
     let i = dw_ix(t + 0);
-    dw_st[i] = DW_FREE;
+    dw_st[i] = DwState.Free;
     return dw_shut(i);
 }
 
 fn dw_end_authw(t: DwAuthW) -> u64 {
     let i = dw_ix(t + 0);
-    dw_st[i] = DW_FREE;
+    dw_st[i] = DwState.Free;
     return dw_shut(i);
 }
 
 fn dw_end_hellow(t: DwHelloW) -> u64 {
     let i = dw_ix(t + 0);
-    dw_st[i] = DW_FREE;
+    dw_st[i] = DwState.Free;
     return dw_shut(i);
 }
 
 fn dw_end_statusw(t: DwStatusW) -> u64 {
     let i = dw_ix(t + 0);
-    dw_st[i] = DW_FREE;
+    dw_st[i] = DwState.Free;
     return dw_shut(i);
 }
 
 fn dw_end_live(t: DwLive) -> u64 {
     let i = dw_ix(t + 0);
     dw_n_live = mem_sub(dw_n_live, 1);
-    dw_st[i] = DW_FREE;
+    dw_st[i] = DwState.Free;
     return dw_shut(i);
 }
 
@@ -1156,7 +1184,7 @@ fn dw_end_live(t: DwLive) -> u64 {
 // A devp2p base message (Ping, Pong, Disconnect) to slot i once its
 // frames are keyed (our Hello queued), else nothing: 1 queued.
 @grant(dwframe) @span(data, n) @pre(i < DW_MAX) fn dw_send_p2p(i: u64, id: u64, data: u64, n: u64) -> u64 {
-    if id > 3 || dw_st[i] < DW_HELLO {
+    if id > 3 || dw_st[i] < DwState.Hello {
         return 0;
     }
     return dw_send(i, id, data, n);
@@ -1209,7 +1237,7 @@ var dw_ping0: [u8; 8];
         return 0;
     }
     dw_send(i, 0x10, dw_bld, n);
-    dw_st[i] = DW_STATUS;
+    dw_st[i] = DwState.Status;
     return 0;
 }
 
@@ -1217,7 +1245,7 @@ var dw_ping0: [u8; 8];
 // other peers first, then the pool and the newest certificate to it.
 fn dw_go_live(t: DwStatusW) -> u64 {
     let i = dw_ix(t + 0);
-    dw_st[i] = DW_LIVE;
+    dw_st[i] = DwState.Live;
     dw_n_live = mem_inc(dw_n_live);
     dw_n_lived = mem_inc(dw_n_lived);
     // the queued announcements go to every live peer first, so the
@@ -1232,13 +1260,13 @@ fn dw_go_live(t: DwStatusW) -> u64 {
 // queued; 1 when the slot was closed (a bad ack).
 @grant(dwframe) @span(p, pn) fn dw_go_ack(t: DwAckW, p: u64, pn: u64) -> u64 {
     let i = dw_ix(t + 0);
-    if rx_read_ack(dw_conn(i), p, pn) != 0 {
+    if rx_read_ack(dw_conn(i), p, pn) != RxErr.None {
         dw_n_bad = mem_inc(dw_n_bad);
         dw_end_ackw(t);
         return 1;
     }
     dw_hello(i);
-    dw_st[i] = DW_HELLO;
+    dw_st[i] = DwState.Hello;
     dw_t0[i] = dw_now;
     return 0;
 }
@@ -1270,7 +1298,7 @@ fn dw_go_live(t: DwStatusW) -> u64 {
 @pre(t < DW_TGT) fn dw_go_dial(f: DwFree, fd: u64, t: u64) -> u64 {
     let i = dw_ix(f + 0);
     dw_fd[i] = fd;
-    dw_st[i] = DW_CONN;
+    dw_st[i] = DwState.Conn;
     dw_tg[i] = t;
     dw_out[i] = 1;
     dw_hask[i] = 1;
@@ -1312,7 +1340,7 @@ fn dw_go_auth(t: DwDial) -> u64 {
         dw_n_bad = mem_inc(dw_n_bad);
         return dw_end_dial(t);
     }
-    dw_st[i] = DW_ACKW;
+    dw_st[i] = DwState.Ackw;
     dw_t0[i] = dw_now;
     return dw_flush(i);
 }
@@ -1356,7 +1384,7 @@ fn dw_go_accept(f: DwFree, fd: u64) -> u64 {
     let i = dw_ix(f + 0);
     dw_nodelay(fd);
     dw_fd[i] = fd;
-    dw_st[i] = DW_AUTHW;
+    dw_st[i] = DwState.Authw;
     dw_n_in = mem_inc(dw_n_in);
     return 0;
 }
@@ -1393,7 +1421,7 @@ fn dw_accept() -> u64 {
 @span(kb, kbl) fn dw_has_conn(kb: u64, kbl: u64, ko: u64) -> u64 {
     let i = 0;
     while i < DW_MAX fuel DW_MAX {
-        if dw_st[i] != DW_FREE && dw_hask[i] == 1 && dw_eq2(dw_keys, 1024, 64 * i, kb, kbl, ko, 64) == 1 {
+        if dw_st[i] != DwState.Free && dw_hask[i] == 1 && dw_eq2(dw_keys, 1024, 64 * i, kb, kbl, ko, 64) == 1 {
             return 1;
         }
         i = i + 1;
@@ -1420,14 +1448,18 @@ fn dw_txs(p: u64, e: u64) -> u64 {
             return 1;
         }
         let nx = rd_end;
-        let raw = q;
-        let n = mem_sub(rd_end, q);
-        if rd_list == 0 {
-            raw = rd_off;
-            n = rd_len;
-        }
         dw_n_txin = mem_inc(dw_n_txin);
-        dw_n_txnew = mem_add(dw_n_txnew, dw_tx(raw, n));
+        let got = 0;
+        if rd_list == 0 {
+            // a typed transaction: the string's payload
+            let n = rd_len;
+            got = dw_tx(dw_in_msg(rd_off, n), n);
+        } else {
+            // an untyped transaction: the whole list item
+            let n = mem_sub(nx, q);
+            got = dw_tx(dw_in_msg(q, n), n);
+        }
+        dw_n_txnew = mem_add(dw_n_txnew, got);
         q = nx;
         c = c + 1;
     }
@@ -1548,13 +1580,14 @@ fn dw_msg_end() -> u64 {
         let h = rd_off;
         hq = rd_end;
         dw_n_ain = mem_inc(dw_n_ain);
-        if dw_wn < DW_WANT && dw_have(h) == 0 && dw_fresh(dw_in_msg(h, 32)) == 1 {
+        let hp = dw_in_msg(h, 32);
+        if dw_wn < DW_WANT && dw_have(hp) == 0 && dw_fresh(hp) == 1 {
             let wn = dw_wn;
             if wn >= DW_WANT {
                 rt_fatal(70);
                 return 1;
             }
-            dw_cp2(dw_wantb(), DW_WANTB, 32 * wn, dw_in_msg(h, 32), 32, 0, 32);
+            dw_cp2(dw_wantb(), DW_WANTB, 32 * wn, hp, 32, 0, 32);
             dw_wn = wn + 1;
         }
         c = c + 1;
@@ -1659,7 +1692,7 @@ fn dw_msg_end() -> u64 {
         }
         let h = rd_off;
         hq = rd_end;
-        let n = dw_get(h);
+        let n = dw_get(dw_in_msg(h, 32));
         if n > 0 && mem_add(mem_add(k, n), 9) <= DW_REPLY {
             let g = dw_gp_at(dw_gp, n, n);
             if mem_ld8(g, n, 0) >= 0xc0 {
@@ -1732,7 +1765,7 @@ var dw_n_fin: u64;         // finalization certificates sent (tempo/1)
     let num = 0;
     let n = 0;
     if ol == 32 {
-        n = dw_block(ob, 0);
+        n = dw_block_h(dw_in_msg(ob, 32));
     } else {
         if ol > 8 {
             // the old loop's fuel ran out
@@ -1745,7 +1778,7 @@ var dw_n_fin: u64;         // finalization certificates sent (tempo/1)
             num = ((num & 72057594037927935) << 8) | (mem_ld8(obp, ol, k) & 255);
             k = k + 1;
         }
-        n = dw_block(0, num);
+        n = dw_block_n(num);
     }
     let used = 0;
     let got = 0;
@@ -1800,7 +1833,7 @@ var dw_n_fin: u64;         // finalization certificates sent (tempo/1)
         } else {
             num = mem_add(num, step);
         }
-        n = dw_block(0, num);
+        n = dw_block_n(num);
     }
     dw_n_hdrs = mem_add(dw_n_hdrs, got);
     return dw_reply_list(i, 0x14, rid, used);
@@ -1845,7 +1878,7 @@ var dw_n_fin: u64;         // finalization certificates sent (tempo/1)
         }
         let h = rd_off;
         hq = rd_end;
-        let n = dw_block(h, 0);
+        let n = dw_block_h(dw_in_msg(h, 32));
         if n == 0 || rlp_list(dw_gp, mem_add(dw_gp, n)) != 0 {
             break;
         }
@@ -1881,7 +1914,7 @@ var dw_fcn: u64;
     dw_fcn = n;
     let i = 0;
     while i < DW_MAX fuel DW_MAX {
-        if dw_st[i] == DW_LIVE && dw_tp[i] == 1 {
+        if dw_st[i] == DwState.Live && dw_tp[i] == 1 {
             dw_send_eth(dw_up_of(i), DP_NEW_FIN, dw_fc, n);
             dw_n_fin = mem_inc(dw_n_fin);
         }
@@ -1933,7 +1966,7 @@ fn dw_read_status() -> u64 {
     if id == 3 {
         return 0;
     }
-    if dw_st[i] == DW_HELLO {
+    if dw_st[i] == DwState.Hello {
         if id != 0 || dw_read_hello() != 0 {
             dw_n_bad = mem_inc(dw_n_bad);
             dw_drop(i, 2);
@@ -1959,7 +1992,7 @@ fn dw_read_status() -> u64 {
         }
         return 0;
     }
-    if dw_st[i] == DW_STATUS {
+    if dw_st[i] == DwState.Status {
         if id != 0x10 {
             return 0;
         }
@@ -1968,7 +2001,7 @@ fn dw_read_status() -> u64 {
             dw_drop(i, 0x10);
             return 1;
         }
-        if fi_validate(dw_gen, dw_gtime, dw_headn, dw_now / 1000, dp_fhash, dp_fnext) != FI_OK {
+        if fi_validate(dw_gen, dw_gtime, dw_headn, dw_now / 1000, dp_fhash, dp_fnext) != ForkIdCheck.Ok {
             dw_n_bad = mem_inc(dw_n_bad);
             dw_drop(i, 0x10);
             return 1;
@@ -1976,7 +2009,7 @@ fn dw_read_status() -> u64 {
         // a second connection to a key already live (both sides dialed)
         let j = 0;
         while j < DW_MAX fuel DW_MAX {
-            if j != i && dw_st[j] == DW_LIVE && dw_eq2(dw_keys, 1024, 64 * j, dw_keys, 1024, 64 * i, 64) == 1 {
+            if j != i && dw_st[j] == DwState.Live && dw_eq2(dw_keys, 1024, 64 * j, dw_keys, 1024, 64 * i, 64) == 1 {
                 dw_n_dup = mem_inc(dw_n_dup);
                 dw_drop(i, 5);
                 return 1;
@@ -1989,7 +2022,7 @@ fn dw_read_status() -> u64 {
         }
         return 0;
     }
-    if dw_st[i] != DW_LIVE {
+    if dw_st[i] != DwState.Live {
         return 0;
     }
     if id == 0x12 {
@@ -2028,7 +2061,7 @@ fn dw_read_status() -> u64 {
 @grant(dwframe) @span(p, pn) fn dw_go_authed(t: DwAuthW, p: u64, pn: u64) -> u64 {
     let i = dw_ix(t + 0);
     let c = dw_conn(i);
-    if rx_read_auth(c, p, pn) != 0 {
+    if rx_read_auth(c, p, pn) != RxErr.None {
         dw_n_bad = mem_inc(dw_n_bad);
         dw_end_authw(t);
         return 1;
@@ -2048,7 +2081,7 @@ fn dw_read_status() -> u64 {
         return 1;
     }
     dw_hello(i);
-    dw_st[i] = DW_HELLO;
+    dw_st[i] = DwState.Hello;
     dw_t0[i] = dw_now;
     return 0;
 }
@@ -2078,13 +2111,13 @@ fn dw_read_status() -> u64 {
     let pos = 0;
     let it = 0;
     while it < DW_LOOP fuel 1048576 {
-        if dw_st[i] == DW_FREE {
+        if dw_st[i] == DwState.Free {
             break;
         }
         let have = mem_sub(dw_in[i], pos);
         let p = mem_add(ib, pos);
         let st = dw_st[i];
-        if st == DW_ACKW || st == DW_AUTHW {
+        if st == DwState.Ackw || st == DwState.Authw {
             if have < 2 {
                 break;
             }
@@ -2141,7 +2174,7 @@ fn dw_read_status() -> u64 {
                 break;
             }
             let bp = dw_in_at(i, mem_add(pos, 32), bl);
-            if rx_open_body(c, bp, fs, bl) != 0 || dp_take(c, dw_in_at(i, mem_add(pos, 32), fs), fs) != 0 {
+            if rx_open_body(c, bp, fs, bl) != 0 || dp_take(c, dw_in_at(i, mem_add(pos, 32), fs), fs) != DpErr.None {
                 dw_n_bad = mem_inc(dw_n_bad);
                 dw_close(i);
                 return 1;
@@ -2155,12 +2188,12 @@ fn dw_read_status() -> u64 {
         }
         it = it + 1;
     }
-    if it == DW_LOOP && dw_st[i] != DW_FREE {
+    if it == DW_LOOP && dw_st[i] != DwState.Free {
         // the old loop's fuel ran out
         rt_fatal(70);
         return 1;
     }
-    if dw_st[i] == DW_FREE {
+    if dw_st[i] == DwState.Free {
         return 1;
     }
     if pos > 0 {
@@ -2224,7 +2257,7 @@ var dw_apeer: u64;
         rt_fatal(70);
         return 0;
     }
-    if dw_st[i] != DW_LIVE {
+    if dw_st[i] != DwState.Live {
         return 0;
     }
     dw_ann_q(raw, n, h32);
@@ -2285,9 +2318,9 @@ fn dw_flush_ann() -> u64 {
     rlp_put_hdr_s(dw_bld, DW_BLDN, 16 - h, 0xc0, k);
     let i = 0;
     while i < DW_MAX fuel DW_MAX {
-        if dw_st[i] == DW_LIVE && dw_apeer == 0 && dw_skip_tl == 1 && dw_tl[i] == 1 {
+        if dw_st[i] == DwState.Live && dw_apeer == 0 && dw_skip_tl == 1 && dw_tl[i] == 1 {
             dw_n_askip = mem_add(dw_n_askip, m);
-        } else if dw_st[i] == DW_LIVE && (dw_apeer == 0 || dw_apeer == i + 1) {
+        } else if dw_st[i] == DwState.Live && (dw_apeer == 0 || dw_apeer == i + 1) {
             let sn = mem_add(k, h);
             if dw_send_eth(dw_up_of(i), 0x18, dw_bld_at(mem_sub(16, h), sn), sn) == 1 {
                 dw_n_aout = mem_add(dw_n_aout, m);
@@ -2438,9 +2471,9 @@ fn dw_poll(now: u64) -> u64 {
     }
     let i = 0;
     while i < DW_MAX fuel DW_MAX {
-        if dw_st[i] != DW_FREE {
+        if dw_st[i] != DwState.Free {
             let ev = 1;
-            if dw_st[i] == DW_CONN || dw_ot[i] > dw_oh[i] {
+            if dw_st[i] == DwState.Conn || dw_ot[i] > dw_oh[i] {
                 ev = 5;
             }
             if k >= 20 || ev > 5 {
@@ -2476,7 +2509,7 @@ fn dw_poll(now: u64) -> u64 {
                 // dw_pmap holds slots and U64_ALL
                 rt_fatal(70);
                 return 0;
-            } else if dw_st[s] == DW_CONN {
+            } else if dw_st[s] == DwState.Conn {
                 if (rev & 28) != 0 {
                     dw_connected(s);
                 }
@@ -2493,23 +2526,23 @@ fn dw_poll(now: u64) -> u64 {
     i = 0;
     while i < DW_MAX fuel DW_MAX {
         let st = dw_st[i];
-        if st != DW_FREE {
-            if st != DW_LIVE && now > mem_add(dw_t0[i], DW_HS_MS) {
-                if st == DW_CONN {
+        if st != DwState.Free {
+            if st != DwState.Live && now > mem_add(dw_t0[i], DW_HS_MS) {
+                if st == DwState.Conn {
                     dw_n_dfail = mem_inc(dw_n_dfail);
                 } else {
                     dw_n_bad = mem_inc(dw_n_bad);
                 }
                 dw_drop(i, 0x0b);
-            } else if st == DW_LIVE && now > mem_add(dw_last[i], DW_IDLE_MS) {
+            } else if st == DwState.Live && now > mem_add(dw_last[i], DW_IDLE_MS) {
                 dw_drop(i, 0x0b);
             } else {
-                if st == DW_LIVE && now >= mem_add(dw_ping[i], DW_PING_MS) {
+                if st == DwState.Live && now >= mem_add(dw_ping[i], DW_PING_MS) {
                     dw_ping0[0] = 0xc0;
                     dw_send_p2p(i, 2, dw_ping0, 1);
                     dw_ping[i] = now;
                 }
-                if dw_ot[i] > dw_oh[i] && dw_st[i] != DW_CONN {
+                if dw_ot[i] > dw_oh[i] && dw_st[i] != DwState.Conn {
                     if dw_flush(i) == 0 && dw_ot[i] > dw_oh[i] && now > mem_add(dw_moved[i], DW_STUCK_MS) {
                         dw_drop(i, 255);
                     }
@@ -2522,4 +2555,7 @@ fn dw_poll(now: u64) -> u64 {
 }
 
 
+unitless dw_eq2.bn "b's mapped byte Len, kept u64: tl0c inlines dw_eq2 and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless dw_in_at.off "an Off into the slot's input buffer, kept u64: tl0c inlines dw_in_at and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless dw_out_at.off "an Off into the slot's output buffer, kept u64: tl0c inlines dw_out_at and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
 @deterministic;

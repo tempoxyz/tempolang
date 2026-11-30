@@ -133,6 +133,7 @@ fn hm_end(out: u64) -> u64 {
     return hm_end_n(out, 32);
 }
 
+// ct-secret: key
 // ct-entry
 // ct-public: key klen msg n out
 @span(key, klen, msg, n, out, 32)
@@ -143,6 +144,7 @@ fn hm_sha256(key: u64, klen: u64, msg: u64, n: u64, out: u64) -> u64 {
 }
 
 // An empty salt is HMAC's all-zero key, which a zero-length key already is.
+// ct-secret: ikm
 // ct-entry
 // ct-public: salt salt_n ikm ikm_n prk
 @span(salt, salt_n, ikm, ikm_n, prk, 32)
@@ -153,6 +155,7 @@ fn hk_extract(salt: u64, salt_n: u64, ikm: u64, ikm_n: u64, prk: u64) -> u64 {
 // ct-entry
 // ct-public: prk prk_n info info_n l out
 // Block i (1 to ceil(l / 32)) is T(i), its bytes out[32 (i - 1)..] up to l.
+// ct-secret: prk
 @span(prk, prk_n, info, info_n, out, l)
 fn hk_expand(prk: u64, prk_n: u64, info: u64, info_n: u64, l: u64, out: u64) -> u64 {
     if l > 255 * 32 {

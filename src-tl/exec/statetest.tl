@@ -12,6 +12,8 @@
 // balance via acct_balance, acct_set_code, sto_set), env_set for every ENV_x,
 // tx_set / tx_set_data / access list / blob hashes, tx_set_fork, tx_run.
 
+@deterministic;
+
 var st_pool: [u8; 640] = "pre|post|env|transaction|balance|nonce|code|storage|state|indexes|data|gas|value|expectException|currentCoinbase|currentNumber|currentTimestamp|currentGasLimit|currentBaseFee|currentRandom|currentDifficulty|currentExcessBlobGas|sender|to|gasLimit|gasPrice|maxFeePerGas|maxPriorityFeePerGas|accessLists|address|storageKeys|blobVersionedHashes|maxFeePerBlobGas|authorizationList|Cancun|Prague|Osaka|count|hash|logs|chainId|v|yParity|r|s|";
 
 const K_PRE = 0;
@@ -687,7 +689,7 @@ fn st_case(test: u64, entry: u64) -> u64 {
         return 0;
     }
     let expect = j_get(entry, K_EXPECT);
-    if expect != 0 && r == 0 {
+    if expect != 0 && r == TxErr.None {
         st_fail(SM_APPLIED);
         put(' ');
         j_put_str(expect);
@@ -695,7 +697,7 @@ fn st_case(test: u64, entry: u64) -> u64 {
         st_fail = wadd(st_fail, 1);
         return 0;
     }
-    if expect == 0 && r != 0 {
+    if expect == 0 && r != TxErr.None {
         st_fail(SM_REJECTED);
         put_num(r);
         st_end();
@@ -777,7 +779,7 @@ fn st_check_hex(root: u64) -> u64 {
     return 0;
 }
 
-fn st_main() -> u64 {
+@nondeterministic("the statetest command's entry: reads argc to choose the fork and the count mode; the cases it runs come from stdin and every function it calls is checked") fn st_main() -> u64 {
     exec_init();
     er_init();
     j_init();
@@ -866,7 +868,7 @@ fn st_main() -> u64 {
     return 0;
 }
 
-@total @span(a, n, b, n) fn st_bytes_eq(a: u64, b: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(a, n, b, n) fn st_bytes_eq(a: u64, b: u64, n: u64) -> u64 {
     if n > J_STEPS { rt_fatal(99); return 0; }
     let i = 0;
     while i < n fuel J_STEPS {
@@ -885,12 +887,12 @@ fn st_main() -> u64 {
 }
 
 // Byte access to a harness buffer p[0..n) (words: p[0..8n)): @pre and a halting check keep it inside.
-@total @span(p, n) @pre(i < n) fn st_ld8(p: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(p, n) @pre(i < n) fn st_ld8(p: u64, n: u64, i: u64) -> u64 {
     if i >= n { rt_fatal(99); return 0; }
     return load8(p + i);
 }
 
-@total @span(p, n) @pre(i < n && v <= 255) fn st_st8(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(p, n) @pre(i < n && v <= 255) fn st_st8(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n || v > 255 { rt_fatal(99); return 0; }
     store8(p + i, v);
     return 0;
@@ -901,6 +903,11 @@ fn st_main() -> u64 {
     if i >= n / 8 { rt_fatal(99); return 0; }
     store64(p + i * 8, v);
     return 0;
+}
+
+// The command line (tl0c/det.tl): argv's one reader.
+world statetest_os {
+    env: st_argv_raw;
 }
 
 @trusted("argv builtin: argv[i] into the 64-byte st_arg, at most 64 bytes") fn st_argv_raw(i: u64) -> u64 {
@@ -947,3 +954,5 @@ fn st_jstr(n: u64) -> u64 {
     return j_in + j_start(n);
 }
 
+unitless st_check_hex.root "a node index of the parsed JSON tree (its top object), not a state root";
+@kinds("compares J_ kinds as numbers: those families are not enums yet");

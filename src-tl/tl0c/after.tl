@@ -521,3 +521,4 @@ var af_txt: [u8; 24] = "after reqs \0 sites \0";
     put('\n');
     return 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

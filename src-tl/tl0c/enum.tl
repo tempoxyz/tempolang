@@ -44,7 +44,14 @@
 //   86  an enum name declared twice or also naming another item;
 //   87  two variants with the same value (checked after pass 1, en_post);
 //   88  names on an enum with explicit values;
-//   89  a comparison (== != < > <= >=) with a folded variant.
+//   89  a comparison (== != < > <= >=) with a folded variant;
+//  160  == or != with a const of a kind family (below) outside a file
+//       marked @kinds("why");
+//  161  a gated enum compared, matched or cast outside its file and its
+//       gate functions (below);
+//  162  a malformed @expand function or call (below);
+//  163  a call of an @expand function marked @needs(g) in a function that
+//       does not call g itself (the chainspec's schedule needs its reader).
 //
 // A variant declared "V folded" is a value another state also runs as (the
 // node's Genesis hardfork runs as Fork.T0 with gas_genesis set), so a
@@ -58,13 +65,16 @@
 // is u64 (0), and a number or plain const is EN_LIT.
 
 const EN_MAXE = 4096;
+const EN_XDEPTH = 16;           // @expand calls nested in arguments
+const EN_MAXRP = 4096;          // casts of primaries open at once (their ) dropped)
+const EN_FAM_ON = 1;            // error 160 (kind families) on
 const EN_MAXV = 65536;
 const EN_MAXP = 262144;
 const EN_MAXM = 1024;
 const EN_LIT = 4294967295;
 const EN_NONE = 18446744073709551615;
 
-var en_text: [u8; 56] = "enum match names count priv _ __en folded ";
+var en_text: [u8; 72] = "enum match names count priv _ __en folded expand gate kinds needs ";
 var en_nbuf: [u8; 512];
 var en_sym_enum: u64;           // symbol + 1, 0 when the source never spells it
 var en_sym_match: u64;
@@ -80,6 +90,7 @@ var en_vt: [u64; SYM_CAP];      // a variant's symbol (E.V): enum id + 1
 var en_vix: [u64; SYM_CAP];     // a variant's symbol: its index in en_vs + 1
 var en_cst: [u8; SYM_CAP];      // a plain const
 var en_gv: [u64; SYM_CAP];      // a global's enum + 1
+var en_gae: [u64; SYM_CAP];     // a global array's element enum + 1 (var T: [E; N])
 var en_lv: [u64; SYM_CAP];      // a local's enum + 1, valid when en_lst is the fn's stamp
 var en_lst: [u64; SYM_CAP];
 var en_fret: [u64; SYM_CAP];    // a function's return enum + 1
@@ -197,7 +208,7 @@ var en_msg: [u8; 640] = "match on | misses |expected |, found |a number or plain
     return 0;
 }
 
-@total fn en_end() -> u64 {
+@total fn en_end() -> ! {
     err_put('\n');
     err_flush();
     rt_fatal(1);
@@ -224,7 +235,7 @@ var en_msg: [u8; 640] = "match on | misses |expected |, found |a number or plain
     return 0;
 }
 
-@total fn en_fail(code: u64, line: u64, k: u64) -> u64 {
+@total fn en_fail(code: u64, line: u64, k: u64) -> ! {
     en_err(code, line);
     en_m(k);
     en_end();
@@ -398,29 +409,29 @@ var en_msg: [u8; 640] = "match on | misses |expected |, found |a number or plain
 
 // The symbol of en_text's word k, + 1; with always 0, only when the source
 // spelled it (it was interned before), else 0.
-@total fn en_word(k: u64, always: u64) -> u64 {
+@total fn en_word(k: u72, always: u72) -> u72 {
     let p = 0;
     let j = 0;
     if k >= 16 {
         fail_at(1, 0);
     }
     while j < k fuel 16 {
-        while p < 56 && en_text[p] != ' ' fuel 56 {
+        while p < 72 && en_text[p] != ' ' fuel 72 {
             p = p + 1;
         }
         // Every word of en_text ends with a space.
-        if p >= 56 {
+        if p >= 72 {
             fail_at(1, 0);
         }
         p = p + 1;
         j = j + 1;
     }
     let n = 0;
-    if p >= 56 {
+    if p >= 72 {
         fail_at(1, 0);
     }
     let q = p;
-    while n < 56 && q < 56 && en_text[q] != ' ' fuel 56 {
+    while n < 72 && q < 72 && en_text[q] != ' ' fuel 72 {
         en_nbuf[n] = en_text[q];
         n = n + 1;
         q = q + 1;
@@ -436,13 +447,20 @@ var en_msg: [u8; 640] = "match on | misses |expected |, found |a number or plain
 // ---- output ----
 
 fn en_out(kind: u64, val: u64, n: u64, line: u64) -> u64 {
+    if en_mute != 0 {
+        return 0;
+    }
     if en_nout == MAX_TOK {
         fail_lim(0, line);
+    }
+    let ln = line;
+    if en_lnov != 0 {
+        ln = en_lnov;
     }
     en_ok[en_nout] = kind;
     en_ov[en_nout] = val;
     en_ol[en_nout] = n;
-    en_oline[en_nout] = line;
+    en_oline[en_nout] = ln;
     en_nout = en_nout + 1;
     return 0;
 }
@@ -521,9 +539,42 @@ fn en_out(kind: u64, val: u64, n: u64, line: u64) -> u64 {
     return 0;
 }
 
-// Copies the token at i (or the variant starting there): the next index.
+// Copies the token at i (or the variant starting there, or the call of an
+// @expand function): the next index.
 fn en_emit1(i: u64) -> u64 {
-    if en_enum_at(i) {
+    return en_emit1d(EN_XDEPTH, i);
+}
+
+// en_emit1 with dep more @expand calls nested in arguments allowed.
+@rec(EN_XDEPTH) fn en_emit1d(dep: u64, i: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    if i >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if en_xcall(i) {
+        return en_expand(dep - 1, i);
+    }
+    return en_emit1n(i);
+}
+
+// Whether the token at i calls an @expand function.
+@total fn en_xcall(i: u64) -> u64 {
+    if i >= MAX_TOK || i + 1 >= MAX_TOK || tok_kind[i] != TK_IDENT || en_p(i + 1, P_LP) == 0 {
+        return 0;
+    }
+    let v = tok_val[i];
+    if v >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    return en_xb[v] != 0 && (i == 0 || tok_kind[i - 1] != TK_IDENT || tok_val[i - 1] != S_FN);
+}
+
+// en_emit1 without expansion (an expansion's own tokens).
+fn en_emit1n(i: u64) -> u64 {
+    let e = en_enum_at(i);
+    if e {
         if en_p(i + 1, P_DOT) {
             if i >= MAX_TOK {
                 fail_at(1, 0);
@@ -532,12 +583,37 @@ fn en_emit1(i: u64) -> u64 {
             return i + 3;
         }
         if en_p(i + 1, P_LP) {
-            return i + 1;       // the cast E(x) is (x)
+            if i >= EN_TOK2 {
+                fail_at(1, 0);
+            }
+            en_gate_chk(e, tok_line[i]);
+            // The cast E(x) is (x), and x alone when x is a primary (a
+            // name, a number, a variant or a call): parentheses around a
+            // call's argument or a returned call are not free in tl0c's
+            // code, so the cast costs nothing either way.
+            let c = en_close(i + 1);
+            if en_prim(i + 2, c) {
+                // drop the ( here and its ) when it is reached
+                if en_nrps == EN_MAXRP {
+                    fail_lim(13, tok_line[i]);
+                }
+                if en_nrps >= EN_MAXRP {
+                    t0_lim(13);
+                }
+                en_rps[en_nrps] = c;
+                en_nrps = en_nrps + 1;
+                return i + 2;
+            }
+            return i + 1;
         }
         if i >= MAX_TOK {
             fail_at(1, 0);
         }
         en_outid(S_U64, tok_line[i]);
+        return i + 1;
+    }
+    if en_nrps > 0 && en_nrps <= EN_MAXRP && en_rps[en_nrps - 1] == i {
+        en_nrps = en_nrps - 1;
         return i + 1;
     }
     en_copy(i);
@@ -620,6 +696,16 @@ fn en_type(s: u64, e: u64) -> u64 {
     if s >= MAX_TOK {
         fail_at(1, 0);
     }
+    if tok_kind[s] == TK_IDENT && en_p(s + 1, P_LS) && en_close(s + 1) == e - 1 {
+        let ga = tok_val[s];
+        if ga >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        if en_fn == 0 || en_lst[ga] != en_stamp {
+            return en_gae[ga];
+        }
+        return 0;
+    }
     if tok_kind[s] == TK_IDENT && en_p(s + 1, P_LP) && en_close(s + 1) == e - 1 {
         if e0 {
             return e0;
@@ -654,10 +740,749 @@ fn en_want(want: u64, s: u64, e: u64, line: u64) -> u64 {
     return 0;
 }
 
+// ---- kind families, gated enums and @expand functions ----
+//
+// A kind family is a run of three or more top-level consts, one after
+// another with nothing else between them (comments are not tokens), each
+// const NAME = number; (or priv const), NAME starting with a capital, whose names share the part before
+// their first '_' (E_, TX_, XR_) and whose values count up by one (E_A = 1,
+// E_B = 2, E_C = 3). Such a run names kinds, so == or != with one of its
+// consts is error 160: the family should be an enum. A file may opt out
+// with the module attribute @kinds("why"); (the meter counts it). Bit
+// flags, offsets and sizes do not count up by one and are not families.
+//
+// enum E gate(f, g) { .. } declares a gated enum: its values are compared
+// (== != < > <= >=), matched or cast E(x) only in the file that declares it
+// and in the bodies of the functions it names (error 161 elsewhere), so
+// code elsewhere asks the file's predicates (exec/gas.tl's Fork: tempo_at,
+// fork_at, ..., and na_tempo, the one place a block's fork is made from the
+// chainspec schedule's ordinal).
+//
+// @expand fn p(a: A, b: B) -> T { return expr; } is a predicate whose
+// calls this pass replaces by (expr) with each parameter replaced by its
+// argument: it has no body at run time, and a call compiles to the
+// expression it stands for (the follower's and validator's ELFs are those
+// of the hand-written comparisons). Its body is one return and calls no
+// @expand function (an argument may, EN_XDEPTH deep); an argument whose
+// parameter the body names more than once is a name, a number or a variant, which
+// reads nothing that the expression could change, so naming a parameter
+// twice or out of order means what the call meant. Error 162 for a
+// malformed one or a call that breaks these.
+
+const EN_MAXF = 8192;
+const EN_MAXR = 4096;
+const EN_MAXXP = 4096;
+const EN_MAXXA = 16;
+
+var en_msg2: [u8; 1024] = " is a kind (family | from |, | consts, line |): make it an enum or mark the file @kinds(reason)|@kinds needs a reason| is gated: compare it through its predicates (declared line |)|malformed @expand function: fn f(params) -> T { return expr; }|an @expand argument used twice is a name, a number or a variant|an @expand call has the wrong number of arguments|an @expand body calls an @expand function, or calls nest too deep| needs a call of | in each function that calls it|";
+
+var en_fam: [u64; SYM_CAP];     // a kind family's const: its family + 1
+var en_fmsym: [u64; EN_MAXF];   // the family's first const
+var en_fmline: [u64; EN_MAXF];
+var en_fmn: [u64; EN_MAXF];
+@capacity(EN_MAXF, fatal) var en_nf: u64;
+var en_rbuf: [u64; EN_MAXR];    // the run being read
+@capacity(EN_MAXR, fatal) var en_rn: u64;
+var en_rline: u64;
+var en_rval: u64;
+var en_rnext: u64;              // the token after the run's last ;
+var en_fesc: [u8; MAX_FILES1];  // a file's @kinds escape
+var en_xb: [u64; SYM_CAP];      // an @expand function: its expression's first token + 1
+var en_xe: [u64; SYM_CAP];      // its ;
+var en_xp: [u64; SYM_CAP];      // its first parameter in en_xps
+var en_xn: [u64; SYM_CAP];      // its parameter count
+var en_xps: [u64; EN_MAXXP];
+var en_xpu: [u64; EN_MAXXP];    // how often the body names it
+@capacity(EN_MAXXP, fatal) var en_nxp: u64;
+var en_xas: [u64; EN_MAXXA];    // the call being expanded: its arguments
+var en_xae: [u64; EN_MAXXA];
+var en_gfn: [u8; SYM_CAP];      // a gate function (of the enums in en_gpe)
+const EN_MAXG = 1024;
+var en_gpf: [u64; EN_MAXG];     // the gate lists: function, enum + 1
+var en_gpe: [u64; EN_MAXG];
+@capacity(EN_MAXG, fatal) var en_ngp: u64;
+var en_egate: [u8; EN_MAXE];
+var en_ehome: [u64; EN_MAXE];   // a gated enum's file + 1
+var en_curf: u64;               // the rewrite's file + 1
+var en_mute: u64;               // 1 inside an @expand function's own item
+var en_lnov: u64;               // the line of the call being expanded
+var en_inx: u64;                // 1 while an expansion is emitted
+var en_sym_expand: u64;
+var en_rps: [u64; EN_MAXRP];    // the ) of each open cast of a primary, innermost last
+@capacity(EN_MAXRP, fatal) var en_nrps: u64;
+var en_sym_gate: u64;
+var en_sym_kinds: u64;
+var en_sym_needs: u64;
+var en_npend: u64;              // pass 1: the @needs(f) before the next @expand, f + 1
+var en_xneed: [u64; SYM_CAP];   // an @expand function's @needs(f): f + 1
+var en_fb0: u64;                // the function being rewritten: its fn and its body's }
+var en_fb1: u64;
+var en_famon: u64;              // 1: kind families are checked in this program
+
+// Message k of en_msg2.
+@total fn en_m2(k: u64) -> u64 {
+    let p = 0;
+    let j = 0;
+    if k >= 64 {
+        fail_at(1, 0);
+    }
+    while j < k fuel 64 {
+        while p < 1024 && en_msg2[p] != '|' fuel 1024 {
+            p = p + 1;
+        }
+        if p >= 1000 {
+            fail_at(1, 0);
+        }
+        p = p + 1;
+        j = j + 1;
+    }
+    while p < 1024 && en_msg2[p] != '|' fuel 1024 {
+        err_put(en_msg2[p]);
+        p = p + 1;
+    }
+    return 0;
+}
+
+// The file (+ 1) that token i is in: fs_tok holds each file's first token.
+@total fn en_file_at(i: u64) -> u64 {
+    let f = 0;
+    while f < n_fs && f < MAX_FILES && fs_tok[f] <= i fuel MAX_FILES {
+        f = f + 1;
+    }
+    return f;
+}
+
+// The length of s's part before its first '_' (0: none, a leading _, or a
+// name that does not start with a capital: a family is spelled E_A, E_B).
+@total fn en_pfx(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let n = sym_len[s];
+    let b = sym_start[s];
+    if n > MAX_SRC || b >= POOL_CAP {
+        fail_at(1, 0);
+    }
+    let c0 = sym_pool[b];
+    if c0 < 'A' || c0 > 'Z' {
+        return 0;
+    }
+    let k = 0;
+    while k < n fuel MAX_SRC {
+        let p = b + k;
+        if p >= POOL_CAP {
+            fail_at(1, 0);
+        }
+        if sym_pool[p] == '_' {
+            return k;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Whether a and b have the same nonempty part before their first '_'.
+@total fn en_pfx_eq(a: u64, b: u64) -> u64 {
+    let n = en_pfx(a);
+    if n == 0 || n != en_pfx(b) {
+        return 0;
+    }
+    if a >= SYM_CAP || b >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let pa = sym_start[a];
+    let pb = sym_start[b];
+    let k = 0;
+    while k < n fuel MAX_SRC {
+        let x = pa + k;
+        let y = pb + k;
+        if x >= POOL_CAP || y >= POOL_CAP {
+            fail_at(1, 0);
+        }
+        if sym_pool[x] != sym_pool[y] {
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
+// The run read so far is a family when it has three consts or more.
+@total fn en_fam_commit() -> u64 {
+    let n = en_rn;
+    en_rn = 0;
+    if n < 3 {
+        return 0;
+    }
+    if en_nf == EN_MAXF {
+        fail_lim(13, en_rline);
+    }
+    if en_nf >= EN_MAXF {
+        t0_lim(13);
+    }
+    let fid = en_nf;
+    en_nf = en_nf + 1;
+    let k = 0;
+    while k < n && k < EN_MAXR fuel EN_MAXR {
+        let s = en_rbuf[k];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        en_fam[s] = fid + 1;
+        k = k + 1;
+    }
+    en_fmsym[fid] = en_rbuf[0];
+    en_fmline[fid] = en_rline;
+    en_fmn[fid] = n;
+    return 0;
+}
+
+// Pass 1: the const at i (the word const, at the top level) in a run.
+@total fn en_fam_const(i: u64) -> u64 {
+    if i + 5 >= MAX_TOK {
+        return 0;
+    }
+    if tok_kind[i + 1] != TK_IDENT || en_p(i + 2, P_EQ) == 0 || tok_kind[i + 3] != TK_NUM || en_p(i + 4, P_SEMI) == 0 {
+        return 0;
+    }
+    let n = tok_val[i + 1];
+    let v = tok_val[i + 3];
+    let st = i;
+    if i > 0 && en_isid(i - 1, en_sym_priv) {
+        st = i - 1;
+    }
+    let more = 0;
+    if en_rn > 0 && en_rn < EN_MAXR && st == en_rnext && en_rval < T0_U64_MAX && v == en_rval + 1 {
+        more = en_pfx_eq(en_rbuf[0], n);
+    }
+    if more {
+        if en_rn >= EN_MAXR {
+            t0_lim(13);
+        }
+        en_rbuf[en_rn] = n;
+        en_rn = en_rn + 1;
+    } else {
+        en_fam_commit();
+        if en_pfx(n) != 0 {
+            en_rbuf[0] = n;
+            en_rn = 1;
+            en_rline = tok_line[i];
+        }
+    }
+    en_rval = v;
+    en_rnext = i + 5;
+    return 0;
+}
+
+// Whether the identifier s is a family's const here (no local shadows it).
+@total fn en_famc(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if en_fam[s] == 0 {
+        return 0;
+    }
+    if en_fn != 0 && en_lst[s] == en_stamp {
+        return 0;
+    }
+    return 1;
+}
+
+// The == or != at input token i: an operand next to it that is a
+// family's const is error 160, unless the file carries @kinds.
+@total fn en_fam_chk(i: u64) -> u64 {
+    if en_famon == 0 {
+        return 0;
+    }
+    let cf = en_curf;
+    if cf == 0 || cf > MAX_FILES || i == 0 || i + 2 >= MAX_TOK {
+        return 0;
+    }
+    if en_fesc[cf - 1] {
+        return 0;
+    }
+    let y = EN_NONE;
+    if tok_kind[i - 1] == TK_IDENT && (i < 2 || en_p(i - 2, P_DOT) == 0) {
+        if en_famc(tok_val[i - 1]) {
+            y = tok_val[i - 1];
+        }
+    }
+    if y == EN_NONE && tok_kind[i + 1] == TK_IDENT && en_p(i + 2, P_LP) == 0 && en_p(i + 2, P_DOT) == 0 && en_p(i + 2, P_LS) == 0 {
+        if en_famc(tok_val[i + 1]) {
+            y = tok_val[i + 1];
+        }
+    }
+    if y == EN_NONE {
+        return 0;
+    }
+    if y >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let f1 = en_fam[y];
+    if f1 == 0 || f1 > EN_MAXF {
+        fail_at(1, 0);
+    }
+    let fid = f1 - 1;
+    let fs = en_fmsym[fid];
+    en_err(160, tok_line[i]);
+    en_sym(y);
+    en_m2(0);
+    // the family's prefix: its first const up to and with the first '_'
+    let n = en_pfx(fs);
+    if fs >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let b = sym_start[fs];
+    let k = 0;
+    while k <= n && k < MAX_SRC fuel MAX_SRC {
+        let p = b + k;
+        if p >= POOL_CAP {
+            fail_at(1, 0);
+        }
+        err_put(sym_pool[p]);
+        k = k + 1;
+    }
+    en_m2(1);
+    en_sym(fs);
+    en_m2(2);
+    err_num(en_fmn[fid]);
+    en_m2(3);
+    err_num(en_fmline[fid]);
+    en_m2(4);
+    en_end();
+    return 0;
+}
+
+// Error 161 when e (an enum + 1) is gated and the code here is neither in
+// its file nor in one of its gate functions.
+@total fn en_gate_chk(e: u64, line: u64) -> u64 {
+    if e == 0 || e > EN_MAXE || en_inx != 0 {
+        return 0;
+    }
+    if en_egate[e - 1] == 0 || en_curf == en_ehome[e - 1] {
+        return 0;
+    }
+    let fs = en_fn;
+    if fs != 0 && fs <= SYM_CAP && en_gfn[fs - 1] != 0 {
+        let k = 0;
+        while k < en_ngp && k < EN_MAXG fuel EN_MAXG {
+            if en_gpf[k] == fs - 1 && en_gpe[k] == e {
+                return 0;
+            }
+            k = k + 1;
+        }
+    }
+    en_err(161, line);
+    en_sym(en_esym[e - 1]);
+    en_m2(6);
+    err_num(en_eline[e - 1]);
+    en_m2(7);
+    en_end();
+    return 0;
+}
+
+// The comparison at input token i: an operand next to it that is a name
+// of a gated enum's type, or a variant of one, is error 161 outside the
+// enum's file and gate functions, whatever the rest of the operand is
+// (en_cmp checks whole operands it can delimit; this catches the rest,
+// such as gas_tempo < table[i]).
+@total fn en_gate_adj(i: u64) -> u64 {
+    if i < 4 || i + 4 >= MAX_TOK {
+        return 0;
+    }
+    let line = tok_line[i];
+    // left: a name, or the V of E.V
+    if tok_kind[i - 1] == TK_IDENT {
+        if en_p(i - 2, P_DOT) {
+            en_gate_chk(en_enum_at(i - 3), line);
+        } else {
+            en_gate_chk(en_local(tok_val[i - 1]), line);
+        }
+    }
+    // right: a name (not a call, field or element), or E.V
+    if tok_kind[i + 1] == TK_IDENT {
+        let e = en_enum_at(i + 1);
+        if e != 0 && en_p(i + 2, P_DOT) {
+            en_gate_chk(e, line);
+        } else if en_p(i + 2, P_LP) == 0 && en_p(i + 2, P_DOT) == 0 && en_p(i + 2, P_LS) == 0 {
+            en_gate_chk(en_local(tok_val[i + 1]), line);
+        }
+    }
+    return 0;
+}
+
+// The { of the enum declared at i (the word enum), past a gate list.
+@total fn en_enum_lb(i: u64) -> u64 {
+    if i + 3 >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let b = i + 2;
+    if en_isid(b, en_sym_gate) && en_p(b + 1, P_LP) {
+        let c = en_close(b + 1);
+        b = c + 1;
+    }
+    return b;
+}
+
+// Pass 1: the gate list of the gated enum id declared at i.
+@total fn en_scan_gate(i: u64, id: u64) -> u64 {
+    if i + 3 >= MAX_TOK || id >= EN_MAXE {
+        fail_at(1, 0);
+    }
+    let b = i + 2;
+    if en_isid(b, en_sym_gate) == 0 || en_p(b + 1, P_LP) == 0 {
+        return 0;
+    }
+    en_egate[id] = 1;
+    en_ehome[id] = en_file_at(i);
+    let c = en_close(b + 1);
+    let j = b + 2;
+    while j < c && j < MAX_TOK fuel MAX_TOK {
+        if tok_kind[j] == TK_IDENT {
+            let g = tok_val[j];
+            if g >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            en_gfn[g] = 1;
+            if en_ngp == EN_MAXG {
+                fail_lim(13, tok_line[j]);
+            }
+            if en_ngp >= EN_MAXG {
+                t0_lim(13);
+            }
+            en_gpf[en_ngp] = g;
+            en_gpe[en_ngp] = id + 1;
+            en_ngp = en_ngp + 1;
+        } else if en_p(j, P_COMMA) == 0 {
+            en_fail(84, tok_line[j], 14);
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+@total fn en_xfail(k: u64, line: u64) -> ! {
+    en_err(162, line);
+    en_m2(k);
+    en_end();
+}
+
+// Pass 1: the @expand function at i (the word fn).
+@total fn en_scan_expand(i: u64) -> u64 {
+    if i + 4 >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let line = tok_line[i];
+    if tok_kind[i] != TK_IDENT || tok_val[i] != S_FN || tok_kind[i + 1] != TK_IDENT || en_p(i + 2, P_LP) == 0 {
+        en_xfail(8, line);
+    }
+    let f = tok_val[i + 1];
+    if f >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let c = en_close(i + 2);
+    let first = en_nxp;
+    let np = 0;
+    let j = i + 3;
+    while np < MAX_TOK && j < c fuel MAX_TOK {
+        if j + 2 >= MAX_TOK {
+            fail_at(1, 0);
+        }
+        if tok_kind[j] != TK_IDENT || en_p(j + 1, P_COLON) == 0 {
+            en_xfail(8, line);
+        }
+        if en_nxp == EN_MAXXP {
+            fail_lim(15, line);
+        }
+        if en_nxp >= EN_MAXXP {
+            t0_lim(15);
+        }
+        en_xps[en_nxp] = tok_val[j];
+        en_nxp = en_nxp + 1;
+        np = np + 1;
+        j = en_expr_end(j + 2);
+        if en_p(j, P_COMMA) {
+            j = j + 1;
+        }
+    }
+    if np > EN_MAXXA {
+        en_xfail(8, line);
+    }
+    let b = c + 1;
+    if en_p(b, P_ARROW) {
+        b = b + 2;
+    }
+    if b + 2 >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    if en_p(b, P_LB) == 0 || tok_kind[b + 1] != TK_IDENT || tok_val[b + 1] != S_RETURN {
+        en_xfail(8, line);
+    }
+    let s = b + 2;
+    let e = en_expr_end(s);
+    if e <= s || e + 1 >= MAX_TOK {
+        en_xfail(8, line);
+    }
+    if en_p(e, P_SEMI) == 0 || en_p(e + 1, P_RB) == 0 {
+        en_xfail(8, line);
+    }
+    // how often the body names each parameter
+    let t = s;
+    while t < e && t < MAX_TOK fuel MAX_TOK {
+        if t > 0 && tok_kind[t] == TK_IDENT && en_p(t - 1, P_DOT) == 0 {
+            let q = 0;
+            while q < np && q < EN_MAXXA fuel EN_MAXXA {
+                let pq = first + q;
+                if pq >= EN_MAXXP {
+                    fail_at(1, 0);
+                }
+                let u = en_xpu[pq];
+                if en_xps[pq] == tok_val[t] && u < MAX_TOK {
+                    en_xpu[pq] = u + 1;
+                }
+                q = q + 1;
+            }
+        }
+        t = t + 1;
+    }
+    en_xb[f] = s + 1;
+    en_xe[f] = e;
+    en_xneed[f] = en_npend;
+    en_xp[f] = first;
+    en_xn[f] = np;
+    return 0;
+}
+
+// Whether the tokens a..e are a primary: a name, a number, a variant or a
+// call, which parentheses would not change.
+@total fn en_prim(a: u64, e: u64) -> u64 {
+    if a >= EN_TOK2 || e > MAX_TOK || e <= a {
+        return 0;
+    }
+    if e == a + 1 {
+        return tok_kind[a] == TK_IDENT || tok_kind[a] == TK_NUM;
+    }
+    if e == a + 3 && en_enum_at(a) && en_p(a + 1, P_DOT) {
+        return 1;
+    }
+    if tok_kind[a] == TK_IDENT && en_p(a + 1, P_LP) && en_close(a + 1) + 1 == e {
+        return 1;
+    }
+    return 0;
+}
+
+// Whether the tokens a..e hold || outside parentheses.
+@total fn en_has_or(a: u64, e: u64) -> u64 {
+    let d = 0;
+    let k = a;
+    while k < e && k < MAX_TOK fuel MAX_TOK {
+        if tok_kind[k] == TK_P {
+            let v = tok_val[k];
+            if v == P_LP || v == P_LS {
+                if d < MAX_TOK {
+                    d = d + 1;
+                }
+            } else if v == P_RP || v == P_RS {
+                if d > 0 {
+                    d = d - 1;
+                }
+            } else if v == P_OROR && d == 0 {
+                return 1;
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Whether the function being rewritten calls g (an identifier g followed
+// by '(' in its body).
+@total fn en_called_here(g: u64) -> u64 {
+    let k = en_fb0;
+    while k < en_fb1 && k + 1 < MAX_TOK fuel MAX_TOK {
+        if tok_kind[k] == TK_IDENT && tok_val[k] == g && en_p(k + 1, P_LP) {
+            return 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Pass 2: the call of an @expand function at i: (its expression), with
+// each parameter replaced by its argument. The next input index.
+@rec(EN_XDEPTH) fn en_expand(dep: u64, i: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    if i >= EN_TOK2 {
+        fail_at(1, 0);
+    }
+    if i + 2 >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    let f = tok_val[i];
+    let line = tok_line[i];
+    if f >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let c = en_close(i + 1);
+    let np = en_xn[f];
+    let p0 = en_xp[f];
+    if np > EN_MAXXA {
+        fail_at(1, 0);
+    }
+    let j = i + 2;
+    let k = 0;
+    while k < MAX_TOK && j < c fuel MAX_TOK {
+        let e = en_expr_end(j);
+        if e + 1 >= MAX_TOK || j + 1 >= MAX_TOK {
+            fail_at(1, 0);
+        }
+        if k >= np || k >= EN_MAXXA {
+            en_xfail(10, line);
+        }
+        // An argument whose parameter the body names more than once is a
+        // name, a number or a variant; one named once is evaluated where
+        // it stands, as the expression it replaces would be.
+        let ok = 0;
+        if e == j + 1 && (tok_kind[j] == TK_IDENT || tok_kind[j] == TK_NUM) {
+            ok = 1;
+        }
+        if e == j + 3 && en_enum_at(j) && en_p(j + 1, P_DOT) {
+            ok = 1;
+        }
+        let pq = p0 + k;
+        if pq >= EN_MAXXP {
+            fail_at(1, 0);
+        }
+        if en_xpu[pq] <= 1 {
+            ok = 1;
+        }
+        if ok == 0 {
+            en_xfail(9, line);
+        }
+        // its own checks
+        let a = j;
+        while a < e && a + 1 < MAX_TOK fuel MAX_TOK {
+            en_check(a);
+            a = a + 1;
+        }
+        en_xas[k] = j;
+        en_xae[k] = e;
+        k = k + 1;
+        j = e;
+        if en_p(j, P_COMMA) {
+            j = j + 1;
+        }
+    }
+    if k != np {
+        en_xfail(10, line);
+    }
+    let nd = en_xneed[f];
+    if nd != 0 && en_called_here(nd - 1) == 0 {
+        en_err(163, line);
+        en_sym(f);
+        en_m2(12);
+        en_sym(nd - 1);
+        en_m2(13);
+        en_end();
+    }
+    en_lnov = line;
+    en_inx = 1;
+    let t = en_xb[f];
+    if t == 0 {
+        fail_at(1, 0);
+    }
+    t = t - 1;
+    let te = en_xe[f];
+    // (expr), but a lone name or number stands as itself (parentheses
+    // around an operand of arithmetic are not free in tl0c's code)
+    let lone = en_prim(t, te);
+    // An expression in a place that ends it on both sides (if, while,
+    // return, an argument, a let, && or || next to it) needs no
+    // parentheses unless it has || of its own: the predicates' comparisons
+    // then cost the tokens they did as written (the inliner counts them).
+    if lone == 0 && i > 0 && c + 1 < MAX_TOK && en_lbound(i - 1) && en_rbound(c + 1) && en_has_or(t, te) == 0 {
+        lone = 1;
+    }
+    if lone && te == t + 1 && tok_kind[t] == TK_IDENT && t < MAX_TOK {
+        // a lone parameter takes its argument's shape: parenthesized unless
+        // the argument is a primary (a name, a number, a variant or a call)
+        let q = 0;
+        while q < np && q < EN_MAXXA fuel EN_MAXXA {
+            let pq = p0 + q;
+            if pq >= EN_MAXXP {
+                fail_at(1, 0);
+            }
+            if en_xps[pq] == tok_val[t] && en_prim(en_xas[q], en_xae[q]) == 0 {
+                lone = 0;
+            }
+            q = q + 1;
+        }
+    }
+    if lone == 0 {
+        en_outp(P_LP, line);
+    }
+    let it = 0;
+    while it < MAX_TOK && t < te && t < EN_TOK1 fuel MAX_TOK {
+        it = it + 1;
+        // the parameter t names, if any
+        let hit = EN_NONE;
+        if tok_kind[t] == TK_IDENT && (t == 0 || en_p(t - 1, P_DOT) == 0) {
+            let q = 0;
+            while q < np && q < EN_MAXXA fuel EN_MAXXA {
+                let pq = p0 + q;
+                if pq >= EN_MAXXP {
+                    fail_at(1, 0);
+                }
+                if en_xps[pq] == tok_val[t] {
+                    hit = q;
+                }
+                q = q + 1;
+            }
+        }
+        if hit != EN_NONE && hit < EN_MAXXA {
+            let a = en_xas[hit];
+            let ae = en_xae[hit];
+            let ia = 0;
+            while ia < MAX_TOK && a < ae fuel MAX_TOK {
+                if dep >= 2 {
+                    a = en_emit1d(dep - 1, a);
+                } else {
+                    if en_xcall(a) {
+                        en_xfail(11, line);
+                    }
+                    a = en_emit1n(a);
+                }
+                ia = ia + 1;
+            }
+            t = t + 1;
+        } else {
+            if tok_kind[t] == TK_IDENT && en_p(t + 1, P_LP) {
+                let g = tok_val[t];
+                if g >= SYM_CAP {
+                    fail_at(1, 0);
+                }
+                if en_xb[g] != 0 {
+                    en_xfail(11, line);
+                }
+            }
+            t = en_emit1n(t);
+        }
+    }
+    if lone == 0 {
+        en_outp(P_RP, line);
+    }
+    en_lnov = 0;
+    en_inx = 0;
+    return c + 1;
+}
+
 // ---- pass 1: enums, signatures, globals and consts ----
 
 @total fn en_scan_enum(i: u64) -> u64 {
-    if en_p(i + 2, P_LB) == 0 {
+    let lb = en_enum_lb(i);
+    if en_p(lb, P_LB) == 0 {
         if i >= MAX_TOK {
             fail_at(1, 0);
         }
@@ -704,8 +1529,9 @@ fn en_want(want: u64, s: u64, e: u64, line: u64) -> u64 {
     }
     en_nmsym[id] = en_dot(name, sn - 1);
     en_cntsym[id] = en_dot(name, sc - 1);
-    let c = en_close(i + 2);
-    let j = i + 3;
+    en_scan_gate(i, id);
+    let c = en_close(lb);
+    let j = lb + 1;
     if c >= MAX_TOK {
         fail_at(1, 0);
     }
@@ -897,6 +1723,35 @@ fn en_ty_at(i: u64) -> u64 {
             if depth > 0 {
                 depth = depth - 1;
             }
+        } else if depth == 0 && en_p(i, P_AT) && en_isid(i + 1, en_sym_needs) && en_p(i + 2, P_LP) {
+            if i + 6 >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            if tok_kind[i + 3] != TK_IDENT || en_p(i + 4, P_RP) == 0 || en_p(i + 5, P_AT) == 0 || en_isid(i + 6, en_sym_expand) == 0 {
+                en_xfail(8, tok_line[i]);
+            }
+            let nd = tok_val[i + 3];
+            if nd >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            en_npend = nd + 1;
+        } else if depth == 0 && en_p(i, P_AT) && en_isid(i + 1, en_sym_expand) {
+            en_scan_expand(i + 2);
+            en_npend = 0;
+        } else if depth == 0 && en_p(i, P_AT) && en_isid(i + 1, en_sym_kinds) && en_p(i + 2, P_LP) {
+            if i + 5 >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            if tok_kind[i + 3] != TK_STR || tok_len[i + 3] == 0 || en_p(i + 4, P_RP) == 0 {
+                en_err(160, tok_line[i]);
+                en_m2(5);
+                en_end();
+            }
+            let kf = en_file_at(i);
+            if kf == 0 || kf > MAX_FILES {
+                fail_at(1, 0);
+            }
+            en_fesc[kf - 1] = 1;
         } else if depth == 0 && tok_kind[i] == TK_IDENT && tok_kind[i + 1] == TK_IDENT && tok_val[i] <= S_FN {
             let n = tok_val[i + 1];
             if n >= SYM_CAP {
@@ -910,17 +1765,22 @@ fn en_ty_at(i: u64) -> u64 {
             }
             if tok_val[i] == S_CONST {
                 en_cst[n] = 1;
+                en_fam_const(i);
             } else if tok_val[i] == S_VAR && en_p(i + 2, P_COLON) {
                 if n >= SYM_CAP {
                     fail_at(1, 0);
                 }
                 en_gv[n] = en_ty_at(i + 3);
+                if en_p(i + 3, P_LS) && i + 5 < MAX_TOK && en_p(i + 5, P_SEMI) {
+                    en_gae[n] = en_ty_at(i + 4);
+                }
             } else if tok_val[i] == S_FN {
                 en_scan_fn(i);
             }
         }
         i = i + 1;
     }
+    en_fam_commit();
     return 0;
 }
 
@@ -967,8 +1827,9 @@ fn en_ty_at(i: u64) -> u64 {
         fail_at(1, 0);
     }
     let line = tok_line[i];
-    let c = en_close(i + 2);
-    let j = i + 3;
+    let lb = en_enum_lb(i);
+    let c = en_close(lb);
+    let j = lb + 1;
     let k = 0;
     let s0 = n_str;
     let pv = en_sym_priv;
@@ -1252,6 +2113,7 @@ fn en_arms(b: u64, c: u64, st: u64, line: u64) -> u64 {
                 }
                 if e == 0 {
                     e = ev;
+                    en_gate_chk(e, tok_line[j]);
                 } else if ev != e {
                     if e > EN_MAXE {
                         fail_at(1, 0);
@@ -1654,6 +2516,11 @@ fn en_cmp(i: u64) -> u64 {
     en_fold(r, e);
     let a = en_type(s, i);
     let b = en_type(r, e);
+    if i >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    en_gate_chk(a, tok_line[i]);
+    en_gate_chk(b, tok_line[i]);
     let bad = 0;
     if a != 0 && a != EN_LIT && b != 0 && b != EN_LIT && a != b {
         bad = 1;
@@ -1738,6 +2605,12 @@ fn en_check(i: u64) -> u64 {
         if v == P_EQEQ || v == P_NE || v == P_LT || v == P_GT || v == P_LE || v == P_GE {
             en_cmp(i);
         }
+        if v == P_EQEQ || v == P_NE || v == P_LT || v == P_GT || v == P_LE || v == P_GE {
+            en_gate_adj(i);
+        }
+        if EN_FAM_ON != 0 && (v == P_EQEQ || v == P_NE) {
+            en_fam_chk(i);
+        }
         return 0;
     }
     let fs = en_fn;
@@ -1754,7 +2627,9 @@ fn en_check(i: u64) -> u64 {
         let x = tok_val[i + 1];
         let t = 0;
         let s = i + 3;
+        let ann = 0;
         if en_p(i + 2, P_COLON) {
+            ann = 1;
             t = en_ty_at(i + 3);
             s = i + 4;
             while s < MAX_TOK && en_p(s, P_EQ) == 0 && tok_kind[s] != TK_EOF fuel MAX_TOK {
@@ -1768,7 +2643,9 @@ fn en_check(i: u64) -> u64 {
         let e = en_expr_end(s);
         if t {
             en_want(t, s, e, tok_line[i]);
-        } else {
+        } else if ann == 0 {
+            // an unannotated let takes its value's enum; let x: u64 = v
+            // keeps x a plain number
             t = en_type(s, e);
             if t == EN_LIT {
                 t = 0;
@@ -1815,6 +2692,18 @@ fn en_check(i: u64) -> u64 {
         return 0;
     }
     let c = en_close(i + 2);
+    // the body: the first { after the parameters, to its }
+    en_fb0 = i;
+    en_fb1 = i;
+    let lb = c + 1;
+    let q = 0;
+    while q < 16 && lb < MAX_TOK && en_p(lb, P_LB) == 0 && tok_kind[lb] != TK_EOF fuel 16 {
+        lb = lb + 1;
+        q = q + 1;
+    }
+    if lb < MAX_TOK && en_p(lb, P_LB) {
+        en_fb1 = en_close(lb);
+    }
     let j = i + 3;
     // Each parameter moves j forward.
     let it = 0;
@@ -1843,6 +2732,7 @@ fn en_rewrite() -> u64 {
             fs_tok[f] = en_nout;
             f = f + 1;
         }
+        en_curf = f;
         if i >= MAX_TOK {
             fail_at(1, 0);
         }
@@ -1853,7 +2743,21 @@ fn en_rewrite() -> u64 {
         }
         // h: the token at i was handled (a declaration, table or match).
         let h = 0;
-        if depth == 0 {
+        if depth == 0 && en_p(i, P_AT) && en_isid(i + 1, en_sym_expand) {
+            // an @expand function's own item emits nothing (en_out)
+            en_mute = 1;
+            i = i + 2;
+            h = 1;
+        } else if depth == 0 && en_p(i, P_AT) && en_isid(i + 1, en_sym_kinds) && en_p(i + 2, P_LP) {
+            i = en_close(i + 2) + 1;
+            if en_p(i, P_SEMI) {
+                i = i + 1;
+            }
+            h = 1;
+        } else if depth == 0 && en_p(i, P_AT) && en_isid(i + 1, en_sym_needs) && en_p(i + 2, P_LP) {
+            i = en_close(i + 2) + 1;
+            h = 1;
+        } else if depth == 0 {
             if en_isid(i, en_sym_enum) && un_tk(i + 1) == TK_IDENT {
                 i = en_decl(i, 0);
                 h = 1;
@@ -1886,6 +2790,7 @@ fn en_rewrite() -> u64 {
                 i = i + 1;
                 if depth == 0 {
                     en_fn = 0;
+                    en_mute = 0;
                 }
                 let ns = en_nms;
                 if ns > 0 && depth == en_msdepth[ns - 1] {
@@ -1922,19 +2827,27 @@ fn en_rewrite() -> u64 {
     return 0;
 }
 
-// After t0_lex, before t0_scope: rewrite enums and matches. A program that
-// never spells enum is left as it is.
+// After t0_lex, before t0_scope: rewrite enums, matches and @expand calls.
+// A program that spells none of enum, expand and kinds is left as it is.
 fn t0_enum() -> u64 {
     en_sym_enum = en_word(0, 0);
-    if en_sym_enum == 0 {
+    en_sym_expand = en_word(8, 0);
+    en_sym_kinds = en_word(10, 0);
+    en_sym_needs = en_word(11, 0);
+    if en_sym_enum == 0 && en_sym_expand == 0 && en_sym_kinds == 0 {
         return 0;
     }
+    // Kind families are checked in programs that declare an enum or an
+    // @expand function; one that only spells @kinds (a file it shares with
+    // the node, such as x86dec.tl in tlc itself) just drops the attribute.
+    en_famon = en_sym_enum != 0 || en_sym_expand != 0;
     en_sym_match = en_word(1, 0);
     en_sym_names = en_word(2, 1);
     en_sym_count = en_word(3, 1);
     en_sym_priv = en_word(4, 1);
     en_sym_us = en_word(5, 1);
     en_sym_folded = en_word(7, 0);
+    en_sym_gate = en_word(9, 0);
     en_pass1();
     en_rewrite();
     return 0;
@@ -1985,3 +2898,4 @@ fn t0_enum() -> u64 {
     }
     return 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

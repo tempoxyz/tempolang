@@ -32,7 +32,7 @@ const RP_SIM = 268435456;
 
 var rp_rng: u64;
 var rp_fail: u64;
-var rp_roots: u64;
+var rp_roots: Len;
 var rp_restarts: u64;
 var rp_addr: [u8; 5120];        // RP_NA * 32 (20-byte addresses at 12)
 var rp_raw: [u8; 19200];        // RP_NS * 32
@@ -46,7 +46,7 @@ var rp_root3: [u8; 32];
 var rp_path: [u8; 4096];
 var rp_put: [u8; 160];          // this batch: 1 put, 2 wiped, 3 wiped then put
 var rp_nw: u64;
-var rp_bn: u64;
+var rp_bn: BlockNum;
 var rp_v2ns: u64;               // v2_root_pending's time, summed
 var rp_r3ns: u64;               // r3's close to root, summed (writes streamed as staged)
 var rp_big: u64;                // BIG: every block's writes x 8

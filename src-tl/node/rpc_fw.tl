@@ -31,6 +31,8 @@
 // epoll_wait 232 (fw_ep); recvfrom 45, sendto 44, accept 43, setsockopt
 // 54, poll 7, write 1, close 3, clock_gettime 228 typed. Names fw_.
 
+@deterministic;
+
 // The ring (shared, mapped by rfr_start before the clones): 128 bytes per
 // slot (RWP_MAX; the last is the hold word), then RFR_N entries of RFR_ES
 // bytes per worker. A worker's header: posted at +0, requests held +8, calls
@@ -59,21 +61,21 @@ const RFR_EDATA = 4352;
 const RFR_EBYTES = 8448;
 const FW_RING = 805314560;   // 128 * RWP_MAX + FW_MAX * RFR_N * RFR_ES
 var fw_ring: u64;            // the ring (nd_mmap_shared)
-var rfr_hold_ms: u64;        // the validator's TL_RPC_HOLD_MS, set before the fork
+var rfr_hold_ms: Millis;     // the validator's TL_RPC_HOLD_MS, set before the fork
 var fw_pep: [u64; 16];       // each worker's own epoll set + 1 (node/rpc_workers.tl rwp_fresh)
 var vr_fr_e: u64;            // the validator: the entry pl_admit is admitting (node/val_rpc.tl vr_fr_one)
 var vr_n_fr: u64;            // and the calls it admitted from the rings
 var fw_efd: [u64; 16];       // and its eventfd + 1
 
 // Worker s's header, and its entry for ring position i.
-@total @span(return, 128) fn rfr_hdr(s: u64) -> u64 {
+@halts("unreviewed") @span(return, 128) fn rfr_hdr(s: u64) -> u64 {
     if fw_ring == 0 || s >= 64 {
         rt_fatal(93);
     }
     return mem_sl(fw_ring, FW_RING, 128 * s, 128);
 }
 
-@total @span(return, RFR_ES) fn rfr_ent(s: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(return, RFR_ES) fn rfr_ent(s: u64, i: u64) -> u64 {
     if fw_ring == 0 || s >= FW_MAX {
         rt_fatal(93);
     }
@@ -84,6 +86,9 @@ var fw_efd: [u64; 16];       // and its eventfd + 1
 // with entries out: its asleep word).
 var fw_one: [u8; 8];
 var fw_xone: [u8; 8];
+// the world seam: thin syscall wrappers a simulation world replaces
+world rpc_fw_os { clock: fw_now_us; net: fw_ep, rfr_wake; env: fw_rlimit; }
+
 @total fn rfr_wake(s: u64) -> u64 {
     if s >= FW_MAX || fw_efd[s] == 0 {
         return 0;
@@ -103,7 +108,7 @@ var fw_xone: [u8; 8];
 // waking every 2 ms) for up to rfr_hold_ms, so a client's requests wait at
 // the RPC, then answers every call "txpool is full" (-32003) before its hex
 // is decoded or a sender recovered. Counted in the worker's header.
-@total fn rfr_hold_set(v: u64) -> u64 {
+@nondeterministic("sets the RPC front workers' shared hold word and wakes them through their eventfds: transaction intake backpressure, timing-dependent by design and outside block execution") @total fn rfr_hold_set(v: u64) -> u64 {
     if fw_ring == 0 {
         return 0;
     }
@@ -137,7 +142,7 @@ var fw_xone: [u8; 8];
 
 // The ring, mapped once before the workers fork (node/rpc_workers.tl
 // rfr_start).
-fn fw_map() -> u64 {
+@nondeterministic("creates the xe eventfd and maps the RPC front workers' shared request ring before they fork: RPC serving only, not block results") fn fw_map() -> u64 {
     if FW_XE == 1 && np_xfd == 0 {
         // xe: the eventfd the workers write after publishing records, which
         // the consensus process polls with its network (net/peers.tl np_poll)
@@ -213,6 +218,8 @@ const FW_OB = 65536;         // a connection's unsent answer bytes
 const FW_OBT = 134217728;    // FW_CN * FW_OB
 const FW_SB = 67108864;      // answers waiting behind earlier requests
 const FW_PQ = 32;            // requests pending on a connection
+const FW_PAB = 256;          // a pending request's precomputed answer (fw_pacell)
+const FW_PAT = 16777216;     // FW_CN * FW_PQ * FW_PAB
 const FW_CW = 16;            // words per connection
 const FW_EV = 256;           // events per epoll_wait
 const FW_TAG_SH = 1099511627776;   // event data: the shared set (2^40)
@@ -255,6 +262,8 @@ var fw_q: [u64; 262144];
 var fw_ib: u64;              // FW_CN request buffers (nd_mmap_shared)
 var fw_ob: u64;              // FW_CN answer buffers
 var fw_sb: u64;              // the stash
+var fw_pa: u64;              // FW_CN * FW_PQ precomputed answers (fw_pacell)
+var fw_n_pre: u64;           // answers written from them
 var fw_sbn: u64;             // stash bytes used
 var fw_sblive: u64;          // stashed answers not yet written
 var fw_free: [u64; 2048];    // free connection slots
@@ -346,21 +355,46 @@ var fw_k_ur: [u8; 16] = "TL_FW_URING=";
 }
 
 // Connection c's request and answer buffers.
-@total @span(return, FW_IB) fn fw_ibuf(c: u64) -> u64 {
+@halts("unreviewed") @span(return, FW_IB) fn fw_ibuf(c: u64) -> u64 {
     if fw_ib == 0 || c >= FW_CN {
         rt_fatal(93);
     }
     return mem_sl(fw_ib, FW_IBT, c * FW_IB, FW_IB);
 }
 
-@total @span(return, FW_OB) fn fw_obuf(c: u64) -> u64 {
+@halts("unreviewed") @span(return, FW_OB) fn fw_obuf(c: u64) -> u64 {
     if fw_ob == 0 || c >= FW_CN {
         rt_fatal(93);
     }
     return mem_sl(fw_ob, FW_OBT, c * FW_OB, FW_OB);
 }
 
-@total @span(return, FW_SB) fn fw_sbuf() -> u64 {
+// Connection c's pending request j's precomputed answer: the body staging
+// rendered when every call was staged, each with its hash as its result
+// (node/rpc_pool.tl rfr_dispatch), which is the answer when the validator
+// admitted them all (fw_answer).
+@halts("unreviewed") @span(return, FW_PAB) fn fw_pacell(c: u64, j: u64) -> u64 {
+    if fw_pa == 0 || c >= FW_CN {
+        rt_fatal(93);
+    }
+    let i = wadd(fw_cg(c, FC_QH), j) % FW_PQ;
+    return mem_sl(fw_pa, FW_PAT, (c * FW_PQ + i) * FW_PAB, FW_PAB);
+}
+
+// 1 when the validator admitted each of ring entries [a, a + n) (pl_admit's
+// result 0, the answer node/rpc_workers.tl rfr_reply gives as the hash).
+@total fn fw_pass(a: u64, n: u64) -> u64 {
+    let k = 0;
+    while k < n && k < RFR_MAXB fuel RFR_MAXB {
+        if load64(rfr_ent(rwp_ms, wadd(a, k)) + 72) != 0 {
+            return 0;
+        }
+        k = k + 1;
+    }
+    return 1;
+}
+
+@halts("unreviewed") @span(return, FW_SB) fn fw_sbuf() -> u64 {
     if fw_sb == 0 {
         rt_fatal(93);
     }
@@ -461,7 +495,7 @@ fn fw_sender(t: u64, i: u64) -> u64 {
 // ---- connections -----------------------------------------------------------
 
 // Closes connection c; its pending requests' entries are abandoned.
-fn fw_close(c: u64) -> u64 {
+@nondeterministic("closes an RPC client's socket and abandons its pending requests: client connections are outside consensus") fn fw_close(c: u64) -> u64 {
     let fd1 = fw_cg(c, FC_FD);
     if fd1 == 0 || c >= FW_CN {
         return 0;
@@ -509,7 +543,7 @@ fn fw_close(c: u64) -> u64 {
 
 // A connection fd (accepted, or handed back by the validator) into a slot
 // and this worker's set, once: edge-triggered, TCP_NODELAY.
-fn fw_adopt(fd: u64) -> u64 {
+@nondeterministic("takes an accepted RPC client socket into a front worker's slot and epoll set (setsockopt, close on failure): RPC serving only") fn fw_adopt(fd: u64) -> u64 {
     if fw_fn == 0 || fw_fn > FW_CN {
         syscall6(3, fd, 0, 0, 0, 0, 0);
         return 0;
@@ -546,7 +580,7 @@ fn fw_adopt(fd: u64) -> u64 {
 
 // What the shared set holds: new connections on a listener (fewer when this
 // worker holds more than the others) and connections the validator kept.
-fn fw_take() -> u64 {
+@nondeterministic("accepts RPC client connections from the shared listener set, balanced by the other workers' connection counts: depends on clients and worker timing") fn fw_take() -> u64 {
     let n = fw_ep(wsub(rwp_ep, 1), 0, 0, bufaddr(fw_sev), 16, 0);
     if sk_bad(n) || n > 16 {
         return 0;
@@ -589,7 +623,7 @@ fn fw_take() -> u64 {
 // The unsent answer bytes of c written without waiting (wait 0), or waiting
 // up to 5 s at a time for room (wait 1); a failed connection is closed. 1
 // when all were written.
-fn fw_send(c: u64, wait: u64) -> u64 {
+@nondeterministic("writes a connection's queued RPC answer bytes (send, poll for room, close on failure): output to RPC clients") fn fw_send(c: u64, wait: u64) -> u64 {
     let ob = fw_obuf(c);
     let fd1 = fw_cg(c, FC_FD);
     let oh = fw_cg(c, FC_OH);
@@ -636,7 +670,7 @@ fn fw_send(c: u64, wait: u64) -> u64 {
 // n bytes at src to connection c after its unsent ones: into its answer
 // buffer (sent at the loop's end), else (they do not fit) after the buffer
 // was written, waiting; 1 when the connection failed.
-@span(src, n) fn fw_put(c: u64, src: u64, n: u64) -> u64 {
+@nondeterministic("queues RPC answer bytes for a client, or writes them at once when they do not fit (send, poll): output to RPC clients") @span(src, n) fn fw_put(c: u64, src: u64, n: u64) -> u64 {
     let ob = fw_obuf(c);
     let fd1 = fw_cg(c, FC_FD);
     let oh = fw_cg(c, FC_OH);
@@ -1053,10 +1087,19 @@ fn fw_parse(c: u64) -> u64 {
             if rfr_ci == ns {
                 fl2 = fl2 | 4;
             }
+            // every call staged: staging's answer (each call's hash as its
+            // result) kept, the answer when all of them are admitted
+            let pn = rj_n;
+            if (fl2 & 4) != 0 && pn > 0 && pn <= FW_PAB {
+                mem_copy(fw_pacell(c, qn), mem_sl(rj_mem(), RJ_CAP, 0, pn), pn);
+                fl2 = fl2 | 16;
+            } else {
+                pn = 0;
+            }
             fw_qs(c, qn, 0, fl2 | (ns << 8));
             fw_qs(c, qn, 1, he | (clen << 32));
             fw_qs(c, qn, 2, base);
-            fw_qs(c, qn, 3, 0);
+            fw_qs(c, qn, 3, pn);
             fw_cs(c, FC_QN, qn + 1);
             fw_cur = wadd(base, ns);
             if fw_hn < RFR_N {
@@ -1105,6 +1148,16 @@ fn fw_answer(s: Staged, c: u64) -> u64 {
     if bo > FW_IB || bn > FW_IB - bo {
         fw_close(c);
         return 1;
+    }
+    // every call admitted: staging's answer, without parsing the request again
+    let pn = fw_qg(c, 0, 3);
+    if (w0 & 16) != 0 && pn > 0 && pn <= FW_PAB && fw_pass(base, w0 >> 8) == 1 {
+        let h = fw_head((w0 >> 1) & 1, pn);
+        if h == 0 || h > 256 || fw_put(c, bufaddr(fw_hd), h) != 0 {
+            return 1;
+        }
+        fw_n_pre = wadd(fw_n_pre, 1);
+        return fw_put(c, mem_sl(fw_pacell(c, 0), FW_PAB, 0, pn), pn);
     }
     let b = fw_ibuf(c);
     fw_rpc(2, base, (w0 >> 2) & 1, mem_sl(b, FW_IB, bo, bn), bn);
@@ -1279,7 +1332,7 @@ fn fw_rgot(c: u64, r: u64) -> u64 {
 }
 
 // Bytes on connection c read (once, or to its end after a hang-up).
-fn fw_read(c: u64) -> u64 {
+@nondeterministic("reads RPC request bytes from a client socket (recvfrom) into its buffer for the parser: input from clients") fn fw_read(c: u64) -> u64 {
     let b = fw_ibuf(c);
     let k = 0;
     while k < 64 && fw_rwant(c) == 1 fuel 64 {
@@ -1465,7 +1518,7 @@ var fw_rq_t0: u64;           // when the oldest queued recovery was queued (us +
 }
 
 // One loop: wait, take what is ready, stage, post, answer, send.
-@span(h, 128) fn fw_loop(h: u64) -> u64 {
+@nondeterministic("the RPC front worker's event loop: epoll wait, the monotonic clock for its hold and flush timers, the parent check and the eventfd wake; serves clients, outside block results") @run(report) @span(h, 128) fn fw_loop(h: u64) -> u64 {
     let tmo = 50;
     if fw_cur != fw_cons || fw_held == 1 || fw_hn > 0 || fw_actn > 0 {
         tmo = 2;
@@ -1640,12 +1693,14 @@ fn fw_child(armed: PdArmed) -> u64 {
     if rwp_ms >= FW_MAX || fw_pep[rwp_ms] == 0 || rwp_ep == 0 {
         exit(0);
     }
-    fw_ib = nd_mmap_shared(FW_IBT);
+    fw_ib = nd_mmap_sparse(FW_IBT);
     nd_pool_note(fw_ib, FW_IBT, ND_P_FW_IB);
-    fw_ob = nd_mmap_shared(FW_OBT);
+    fw_ob = nd_mmap_sparse(FW_OBT);
     nd_pool_note(fw_ob, FW_OBT, ND_P_FW_OB);
     fw_sb = nd_mmap_shared(FW_SB);
     nd_pool_note(fw_sb, FW_SB, ND_P_FW_SB);
+    fw_pa = nd_mmap_shared(FW_PAT);
+    nd_pool_note(fw_pa, FW_PAT, ND_P_FW_PA);
     let i = 0;
     while i < FW_CN fuel FW_CN {
         fw_free[i] = FW_CN - 1 - i;
@@ -1672,3 +1727,7 @@ fn fw_child(armed: PdArmed) -> u64 {
     }
     return 0;
 }
+
+unitless fw_ep.ms "the epoll_wait timeout in ms, kept u64: this one-line syscall wrapper is inlined, and tl0c binds a literal or lone-local argument only to a parameter spelled u64 (a unit here changes the ELF)";
+unitless rfr_hold_sum.off "a header word offset, kept u64: this small summing helper is inlined at callers passing literal offsets, and tl0c binds a literal argument only to a parameter spelled u64 (a unit here changes the ELF)";
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

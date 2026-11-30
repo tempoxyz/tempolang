@@ -27,7 +27,7 @@ var sm_code: u64;
 }
 
 // Runs code (bytes at sm_code, n) with calldata empty and gas 100000; returns slot key's value low64.
-@grant(rawstate) fn sm_case(name: u64, n: u64, key: u64, want: u64, want_gas: u64) -> u64 {
+@grant(rawstate) fn sm_case(name: u64, n: u64, key: u64, want: u64, want_gas: Gas) -> u64 {
     sx_reset();
     let w = w_new();
     let a = w_new();
@@ -72,7 +72,7 @@ var sm_code: u64;
     put_num(tz_status);
     put(' ');
     put_num(acct_nonce(s));
-    if r != 0 || w_low64(o) != want || (want_gas != 0 && tz_gas_used != want_gas) {
+    if r != TxErr.None || w_low64(o) != want || (want_gas != 0 && tz_gas_used != want_gas) {
         put(' ');
         put('F');
         sm_bad = wadd(sm_bad, 1);

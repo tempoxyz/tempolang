@@ -495,3 +495,4 @@ fn proto_ample() -> u64 {
 }
 
 @deterministic;
+@kinds("outside the node: compares its K_, M_ kinds as numbers");

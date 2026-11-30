@@ -18,6 +18,8 @@
 // this process may use), TL_V2_BUCKET (leaves per bucket; default 512),
 // TL_V2_CANARY (store/v2_import.tl's canaries, for tests).
 
+@deterministic;
+
 const ENG_MMAX = 256;
 const V2E_ENVB = 65536;
 
@@ -32,6 +34,9 @@ var v2e_h: [u8; 32];
 var v2e_bulk: u64;
 var v2e_t0: u64;
 var v2e_m_raw: [u8; 80] = "datadir v2: this datadir keeps no slot preimages (TL_V2_PREIMAGES=1)\n";
+
+// The environment (tuning knobs read through v2e_getenv).
+world v2_eng_os { env: v2e_env_read; }
 
 @trusted("raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own V2E_ENVB-byte v2e_env, close; the bytes read") fn v2e_env_read() -> u64 {
     let fd = syscall6(2, bufaddr(v2e_envpath), 0, 0, 0, 0, 0);
@@ -155,7 +160,7 @@ fn eng_close() -> u64 {
     return v2_slot(addr, slot, out);
 }
 
-@span(hash, 32, dst, cap) fn eng_code(hash: u64, dst: u64, cap: u64) -> u64 {
+@span(hash, 32, dst, cap) fn eng_code(hash: CodeHash, dst: u64, cap: u64) -> u64 {
     return v2_code(hash, dst, cap);
 }
 
@@ -199,7 +204,7 @@ var v2e_cc: [u8; 32];
     return 0;
 }
 
-@span(addr, 20, bal, 32, ch, 32) fn eng_put_account(addr: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+@span(addr, 20, bal, 32, ch, 32) fn eng_put_account(addr: u64, nonce: Nonce, bal: u64, ch: u64, cc: u64) -> u64 {
     v2e_cc_in(cc);
     return v2_put_account(addr, nonce, bal, ch, bufaddr(v2e_cc));
 }
@@ -212,11 +217,11 @@ var v2e_cc: [u8; 32];
     return v2_del_account(addr);
 }
 
-@span(hash, 32, p, len) fn eng_put_code(hash: u64, p: u64, len: u64) -> u64 {
+@span(hash, 32, p, len) fn eng_put_code(hash: CodeHash, p: u64, len: Len) -> u64 {
     return v2_put_code(hash, p, len);
 }
 
-@span(p, len) fn eng_set_meta(p: u64, len: u64) -> u64 {
+@span(p, len) fn eng_set_meta(p: u64, len: Len) -> u64 {
     return v2_set_meta(p, len);
 }
 
@@ -291,7 +296,7 @@ fn eng_bulk_dump(fd: u64, size: u64) -> u64 {
     return v2i_entries_n();
 }
 
-@span(addr, 20, bal, 32, ch, 32) fn eng_bulk_account(addr: u64, nonce: u64, bal: u64, ch: u64, cc: u64) -> u64 {
+@span(addr, 20, bal, 32, ch, 32) fn eng_bulk_account(addr: u64, nonce: Nonce, bal: u64, ch: u64, cc: u64) -> u64 {
     if v2e_bulk == 0 {
         return 12;
     }
@@ -313,7 +318,7 @@ fn eng_bulk_dump(fd: u64, size: u64) -> u64 {
     return v2_put_slot(addr, slot, val);
 }
 
-@span(hash, 32, p, len) fn eng_bulk_code(hash: u64, p: u64, len: u64) -> u64 {
+@span(hash, 32, p, len) fn eng_bulk_code(hash: CodeHash, p: u64, len: Len) -> u64 {
     if v2e_bulk == 0 {
         return 12;
     }
@@ -323,7 +328,7 @@ fn eng_bulk_dump(fd: u64, size: u64) -> u64 {
 // The bulk load committed as block 0 (meta: mlen bytes); its root to
 // root_out: 0, or an engine code (8: imported slots of an address that no
 // genesis account names).
-@span(meta, mlen, root_out, 32) fn eng_bulk_finish(meta: u64, mlen: u64, root_out: u64) -> u64 {
+@span(meta, mlen, root_out, 32) fn eng_bulk_finish(meta: u64, mlen: u64, root_out: StateRoot) -> u64 {
     if v2e_bulk == 0 {
         return 12;
     }

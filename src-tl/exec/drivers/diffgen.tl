@@ -338,28 +338,28 @@ fn dg_keep(s: u64) -> u64 {
 }
 
 // MSTORE of an edge word (structured) at memory offset off.
-fn dg_mw_hx(off: u64, i: u64) -> u64 {
+fn dg_mw_hx(off: Off, i: u64) -> u64 {
     dg_push_hx(i);
     dg_push2(off);
     dg_byte(0x52);
     return 37;
 }
 
-fn dg_mw_v(off: u64, v: u64) -> u64 {
+fn dg_mw_v(off: Off, v: u64) -> u64 {
     dg_pushv(v);
     dg_push2(off);
     dg_byte(0x52);
     return 12;
 }
 
-fn dg_mw_edge(off: u64) -> u64 {
+fn dg_mw_edge(off: Off) -> u64 {
     dg_push_edge();
     dg_push2(off);
     dg_byte(0x52);
     return 37;
 }
 
-fn dg_mw_rand(off: u64) -> u64 {
+fn dg_mw_rand(off: Off) -> u64 {
     dg_push_rand();
     dg_push2(off);
     dg_byte(0x52);
@@ -368,7 +368,7 @@ fn dg_mw_rand(off: u64) -> u64 {
 
 // A curve coordinate or scalar for bn254: 0, 1, 2, 3, p, p - 1, n, 2^256-1,
 // random.
-fn dg_mw_bn(off: u64) -> u64 {
+fn dg_mw_bn(off: Off) -> u64 {
     let k = dg_r(10);
     if k < 4 {
         return dg_mw_v(off, k);
@@ -392,7 +392,7 @@ fn dg_mw_bn(off: u64) -> u64 {
 }
 
 // A modexp length: mostly small, sometimes past EIP-7823's 1024 or huge.
-fn dg_mw_modlen(off: u64) -> u64 {
+fn dg_mw_modlen(off: Off) -> u64 {
     let k = dg_r(16);
     if k < 9 {
         return dg_mw_v(off, dg_r(5) * 8 + dg_r(2));
@@ -1143,7 +1143,7 @@ fn dg_small() -> u64 {
     return 255;
 }
 
-fn dg_code(nc: u64, len: u64) -> u64 {
+fn dg_code(nc: u64, len: Len) -> u64 {
     if dg_cap == 0 {
         put('0');
         put('x');
@@ -1188,7 +1188,7 @@ fn dg_hexnum(v: u64) -> u64 {
 }
 
 // 20 address bytes of v (DG_AUTH + k: authority k) at dg_kb + off.
-fn dg_addr20(v: u64, off: u64) -> u64 {
+fn dg_addr20(v: u64, off: Off) -> u64 {
     let i = 0;
     while i < 20 fuel 20 {
         let o = wadd(off, i);
@@ -1243,7 +1243,7 @@ fn dg_addr(v: u64) -> u64 {
 }
 
 // Bytes off..off + n of arena buffer b (cap bytes) in hex.
-@span(b, cap) fn dg_put_bytes(b: u64, cap: u64, off: u64, n: u64) -> u64 {
+@span(b, cap) fn dg_put_bytes(b: u64, cap: u64, off: Off, n: u64) -> u64 {
     put('0');
     put('x');
     let i = 0;
@@ -1293,7 +1293,7 @@ fn dg_rlp_u64(p: u64, v: u64) -> u64 {
 }
 
 // dg_ca = the CREATE address of (sender v, nonce).
-fn dg_create_addr(v: u64, nonce: u64) -> u64 {
+fn dg_create_addr(v: u64, nonce: Nonce) -> u64 {
     dg_kst(1, 0x94);
     dg_addr20(v, 2);
     let p = dg_rlp_u64(22, nonce);
@@ -2101,3 +2101,4 @@ fn main() -> u64 {
     flush();
     return 0;
 }
+unitless dg_mw_bn "an MSTORE of a bn254-shaped word (bn is the curve, not a block number); its result is the count of code bytes it emitted";

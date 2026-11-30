@@ -3,6 +3,8 @@
 // (rpc_block_json), its transaction objects (rpc_tx_obj) and their consensus
 // form (rpc_strip_block_fields).
 
+@deterministic;
+
 // Tx k of the open block (rpc_open) as eth_getTransactionBy*'s object.
 fn rpc_tx_obj(k: u64) -> u64 {
     let e = rpc_txe(k);

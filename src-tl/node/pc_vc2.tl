@@ -36,6 +36,15 @@
 // are parsed by pc_ip.tl (std's SocketAddr / IpAddr, IPv4 and IPv6); string
 // arguments decode as in pc_vc.tl (vc_arg_str, vc_sput).
 
+enum V2Msg {
+    Ipport,
+    Ip,
+    Long,
+    Mapped,
+}
+
+@deterministic;
+
 const V2_E_ALREADY_INIT = 0x0dc149f0;    // AlreadyInitialized()
 const V2_E_INGRESS = 0x8591b353;         // IngressAlreadyExists(string)
 const V2_E_EMPTY_V1 = 0x77c218dd;        // EmptyV1ValidatorSet()
@@ -76,10 +85,6 @@ var v2_th: [u8; 704] = "2f013b45d5e1f23545bf878cd3fd902f5a327541c96f83fc826a2d9b
 const V2_TXT_LEN = 223;
 var v2_txt: [u8; V2_TXT_LEN] = "TEMPO_VALIDATOR_CONFIG_V2_ADD_VALIDATORTEMPO_VALIDATOR_CONFIG_V2_ROTATE_VALIDATORinput was not of the form `<ip>:<port>`input was not a valid IP addressIP address exceeds 255 bytesIPv4-mapped IPv6 address; use the IPv4 form";
 // v2_rev_parse messages
-const V2_M_IPPORT = 0;
-const V2_M_IP = 1;
-const V2_M_LONG = 2;
-const V2_M_MAPPED = 3;
 
 var v2_inited: u64;
 var v2_a: u64;           // 0xcccccccc00..01
@@ -291,27 +296,27 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
 }
 
 // Big-endian byte index of active_indices element i inside its slot.
-@total fn v2_ai_off(i: u64) -> u64 {
+@total fn v2_ai_off(i: u64) -> Off {
     return 24 - 8 * (i % 4);
 }
 
 // The length of the Vec at slot 'slot' into np_pid (UnderOverflow past u32).
-@total fn v2_vlen(slot: u64) -> u64 {
+@total fn v2_vlen(slot: u64) -> PcStatus {
     let k = v2_w(2);
     let v = v2_w(3);
     np_u64_32(k, slot);
     let r = np_sload(v2_acct(), k, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_iszero(v, 28) == 0 {
         return np_t20_ovf();                    // Panic(0x11) past u32, as the reference's checked length
     }
     np_pid = np_be(v + 24, 8);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
-@total fn v2_set_len(slot: u64, len: u64) -> u64 {
+@total fn v2_set_len(slot: u64, len: Len) -> PcStatus {
     let k = v2_w(2);
     let v = v2_w(3);
     np_u64_32(k, slot);
@@ -321,22 +326,22 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
 
 // A u64 mapping value (address_to_index 2 / pubkey_to_index 3) into np_pid:
 // Panic(0x11) past u64, as the reference's checked read.
-@total @span(key, klen) @pre(klen <= 32) fn v2_map_u64(key: u64, klen: u64, slot: u64) -> u64 {
+@total @span(key, klen) @pre(klen <= 32) fn v2_map_u64(key: u64, klen: u64, slot: u64) -> PcStatus {
     let k = v2_w(5);
     let v = v2_w(6);
     hd_map(k, key, klen, slot);
     let r = np_sload(v2_acct(), k, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_iszero(v, 24) == 0 {
         return np_t20_ovf();
     }
     np_pid = np_be(v + 24, 8);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
-@total @span(key, klen) @pre(klen <= 32) fn v2_map_put(key: u64, klen: u64, slot: u64, val: u64) -> u64 {
+@total @span(key, klen) @pre(klen <= 32) fn v2_map_put(key: u64, klen: u64, slot: u64, val: u64) -> PcStatus {
     let k = v2_w(5);
     let v = v2_w(6);
     hd_map(k, key, klen, slot);
@@ -346,10 +351,10 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
 
 // Read-modify-write of nb bytes at big-endian index off of slot s32: the
 // low nb bytes of val, big-endian.
-@total @span(s32, 32) fn v2_put_packed(s32: u64, off: u64, nb: u64, val: u64) -> u64 {
+@total @span(s32, 32) fn v2_put_packed(s32: u64, off: Off, nb: u64, val: u64) -> PcStatus {
     let v = v2_w(7);
     let r = np_sload(v2_acct(), s32, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if off > 24 || nb > 8 {
@@ -363,10 +368,10 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
 
 // ---- strings (bytes_like.rs) -----------------------------------------------
 
-@total @span(s32, 32, dst, VC_STRBUF) fn v2_load_str(s32: u64, dst: u64) -> u64 {
+@total @span(s32, 32, dst, VC_STRBUF) fn v2_load_str(s32: u64, dst: u64) -> PcStatus {
     let v = v2_w(8);
     let r = np_sload(v2_acct(), s32, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if (load8(v + 31) & 1) == 0 {
@@ -376,7 +381,7 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
         }
         hd_copy(dst, v, l);
         v2_sl = l;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let l = vc_long_len(v);
     if l == 0xffffffffffffffff || l > VC_STRCAP {
@@ -390,7 +395,7 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
     while i < nch fuel VC_NCH {
         vc_slot(ck, ds, i);
         r = np_sload(v2_acct(), ck, v);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         let o = 32 * i;
@@ -405,69 +410,69 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
         i = i + 1;
     }
     v2_sl = l;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // ---- records ---------------------------------------------------------------
 
 // validators[i].read() into the v2_* record.
-@total fn v2_rec_load(i: u64) -> u64 {
+@total fn v2_rec_load(i: u64) -> PcStatus {
     let b = v2_w(14);
     let s = v2_w(15);
     let v = v2_w(16);
     v2_rec_base(i, b);
     let r = np_sload(v2_acct(), b, v2_pkb());
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     vc_slot(s, b, 1);
     r = np_sload(v2_acct(), s, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     hd_copy(v2_adb(), v + 12, 20);
     vc_slot(s, b, 2);
     r = v2_load_str(s, v2_inb());
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     v2_inl = v2_sl;
     vc_slot(s, b, 3);
     r = v2_load_str(s, v2_egb());
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     v2_egl = v2_sl;
     vc_slot(s, b, 4);
     r = np_sload(v2_acct(), s, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     hd_copy(v2_feeb(), v + 12, 20);
     v2_idx = np_be(v + 4, 8);
     vc_slot(s, b, 5);
     r = np_sload(v2_acct(), s, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     v2_aidx = np_be(v + 24, 8);
     v2_added = np_be(v + 16, 8);
     v2_deact = np_be(v + 8, 8);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // The packed group at slot s32 as the struct store starts it: its old value
 // before T4, zero from T4.
-@total @span(s32, 32, v, 32) fn v2_group(s32: u64, v: u64) -> u64 {
+@total @span(s32, 32, v, 32) fn v2_group(s32: u64, v: u64) -> PcStatus {
     hd_zero(v, 32);
-    if gas_tempo < Fork.T4 {
+    if tempo_before(Fork.T4) {
         return np_sload(v2_acct(), s32, v);
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // validators[i].write(record) (init = 1: the push's INIT store).
-@total fn v2_rec_store(i: u64, init: u64) -> u64 {
+@total fn v2_rec_store(i: u64, init: u64) -> PcStatus {
     let il = v2_inl;
     let el = v2_egl;
     if il > VC_STRBUF || el > VC_STRBUF {
@@ -482,43 +487,43 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
     let v = v2_w(16);
     v2_rec_base(i, b);
     let r = np_sstore(v2_acct(), b, v2_pkb());
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     vc_slot(s, b, 1);
     r = v2_group(s, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     hd_copy(v + 12, v2_adb(), 20);
     r = np_sstore(v2_acct(), s, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     vc_slot(s, b, 2);
     r = np_store_str(v2_acct(), s, v2_inb(), il, full);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     vc_slot(s, b, 3);
     r = np_store_str(v2_acct(), s, v2_egb(), el, full);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     vc_slot(s, b, 4);
     r = v2_group(s, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     hd_copy(v + 12, v2_feeb(), 20);
     hd_put64be(v + 4, v2_idx);
     r = np_sstore(v2_acct(), s, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     vc_slot(s, b, 5);
     r = v2_group(s, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     hd_put64be(v + 24, v2_aidx);
@@ -528,24 +533,24 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
 }
 
 // validators[i].deactivated_at_height into np_pid.
-@total fn v2_deact_of(i: u64) -> u64 {
+@total fn v2_deact_of(i: u64) -> PcStatus {
     let b = v2_w(17);
     let v = v2_w(18);
     v2_rec_base(i, b);
     vc_slot(b, b, 5);
     let r = np_sload(v2_acct(), b, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     np_pid = np_be(v + 8, 8);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // ---- endpoints (ip.rs, std SocketAddr / IpAddr parsing) --------------------
 
 // NotIpPort / NotIp / InvalidIp(input, Display of the parse error m, a
 // V2_M_*).
-@total @span(p, l) fn v2_rev_parse(sel: u64, p: u64, l: u64, m: u64) -> u64 {
+@total @span(p, l) fn v2_rev_parse(sel: u64, p: u64, l: u64, m: V2Msg) -> PcStatus {
     if l > NP_OUTCAP - 228 {
         return np_uns(144);                     // unreachable: a lossy echo past 16 MiB needs over 5 MiB of calldata
     }
@@ -556,28 +561,28 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
     at = wadd(at, vc_put_str(at, p, l));
     np_u64_32(npo1 + 36, wsub(at, 4));
     let t = bufaddr(v2_txt);
-    if m == V2_M_IPPORT {
+    if m == V2Msg.Ipport {
         at = wadd(at, vc_put_str(at, mem_sl(t, V2_TXT_LEN, 81, 39), 39));
-    } else if m == V2_M_IP {
+    } else if m == V2Msg.Ip {
         at = wadd(at, vc_put_str(at, mem_sl(t, V2_TXT_LEN, 120, 32), 32));
-    } else if m == V2_M_LONG {
+    } else if m == V2Msg.Long {
         at = wadd(at, vc_put_str(at, mem_sl(t, V2_TXT_LEN, 152, 28), 28));
     } else {
         at = wadd(at, vc_put_str(at, mem_sl(t, V2_TXT_LEN, 180, 43), 43));
     }
     np_out_len = at;
-    return NP_REV;
+    return PcStatus.Rev;
 }
 
 // IngressAlreadyExists(ingress)
-@total @span(p, l) fn v2_rev_ingress(p: u64, l: u64) -> u64 {
+@total @span(p, l) fn v2_rev_ingress(p: u64, l: u64) -> PcStatus {
     if l > NP_OUTCAP - 100 {
         return np_uns(144);                     // unreachable: the string parsed as a socket address
     }
     np_rev(V2_E_INGRESS);
     np_u64_32(np_o() + 4, 32);
     np_out_len = wadd(36, vc_put_str(36, p, l));
-    return NP_REV;
+    return PcStatus.Rev;
 }
 
 // validate_endpoints(ingress, egress): IpAddrWithPort::parse(ingress), then
@@ -585,64 +590,64 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
 // bytes (before parsing) or when it parses as an IPv4-mapped IPv6 address.
 // A string past 16 MiB is from_utf8_lossy's (calldata holds at most 8 MiB),
 // so it holds U+FFFD and parses as no address.
-@total @span(ip, il, ep, el) fn v2_validate(ip: u64, il: u64, ep: u64, el: u64) -> u64 {
-    if gas_tempo >= Fork.T14 && il > 255 {
-        return v2_rev_parse(V2_E_INVALID_IP, ip, il, V2_M_LONG);
+@total @span(ip, il, ep, el) fn v2_validate(ip: u64, il: u64, ep: u64, el: u64) -> PcStatus {
+    if tempo_at(Fork.T14) && il > 255 {
+        return v2_rev_parse(V2_E_INVALID_IP, ip, il, V2Msg.Long);
     }
     let k = 0;
     if il <= 16777216 {
         k = ip_sock(ip, il);
     }
     if k == 0 {
-        return v2_rev_parse(V2_E_NOT_IPPORT, ip, il, V2_M_IPPORT);
+        return v2_rev_parse(V2_E_NOT_IPPORT, ip, il, V2Msg.Ipport);
     }
-    if gas_tempo >= Fork.T14 && k == 6 && ip_mapped() {
-        return v2_rev_parse(V2_E_INVALID_IP, ip, il, V2_M_MAPPED);
+    if tempo_at(Fork.T14) && k == 6 && ip_mapped() {
+        return v2_rev_parse(V2_E_INVALID_IP, ip, il, V2Msg.Mapped);
     }
-    if gas_tempo >= Fork.T14 && el > 255 {
-        return v2_rev_parse(V2_E_INVALID_IP, ep, el, V2_M_LONG);
+    if tempo_at(Fork.T14) && el > 255 {
+        return v2_rev_parse(V2_E_INVALID_IP, ep, el, V2Msg.Long);
     }
     k = 0;
     if el <= 16777216 {
         k = ip_addr(ep, el);
     }
     if k == 0 {
-        return v2_rev_parse(V2_E_NOT_IP, ep, el, V2_M_IP);
+        return v2_rev_parse(V2_E_NOT_IP, ep, el, V2Msg.Ip);
     }
-    if gas_tempo >= Fork.T14 && k == 6 && ip_mapped() {
-        return v2_rev_parse(V2_E_INVALID_IP, ep, el, V2_M_MAPPED);
+    if tempo_at(Fork.T14) && k == 6 && ip_mapped() {
+        return v2_rev_parse(V2_E_INVALID_IP, ep, el, V2Msg.Mapped);
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // ingress_key(p[0..l]) into out32 (NotIpPort when not a socket address).
-@total @span(p, l, out32, 32) fn v2_ingress_key(p: u64, l: u64, out32: u64) -> u64 {
+@total @span(p, l, out32, 32) fn v2_ingress_key(p: u64, l: u64, out32: u64) -> PcStatus {
     let k = 0;
     if l <= 16777216 {
         k = ip_sock(p, l);                      // past 16 MiB: lossy, no address (v2_validate)
     }
     if k == 0 {
-        return v2_rev_parse(V2_E_NOT_IPPORT, p, l, V2_M_IPPORT);
+        return v2_rev_parse(V2_E_NOT_IPPORT, p, l, V2Msg.Ipport);
     }
     let b = v2_ipb();
     keccak256(b, ip_key_pre(b, k), out32);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // active_ingress_ips[key32] into np_flag.
-@total @span(key32, 32) fn v2_ingress_used(key32: u64) -> u64 {
+@total @span(key32, 32) fn v2_ingress_used(key32: u64) -> PcStatus {
     let k = v2_w(19);
     let v = v2_w(20);
     hd_map(k, key32, 32, 5);
     let r = np_sload(v2_acct(), k, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     np_flag = hd_iszero(v, 32) == 0;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
-@total @span(key32, 32) fn v2_ingress_set(key32: u64, on: u64) -> u64 {
+@total @span(key32, 32) fn v2_ingress_set(key32: u64, on: u64) -> PcStatus {
     let k = v2_w(19);
     let v = v2_w(20);
     hd_map(k, key32, 32, 5);
@@ -651,45 +656,45 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
 }
 
 // require_unique_ingress(p[0..l]): the key into out32.
-@total @span(p, l, out32, 32) fn v2_unique_ingress(p: u64, l: u64, out32: u64) -> u64 {
+@total @span(p, l, out32, 32) fn v2_unique_ingress(p: u64, l: u64, out32: u64) -> PcStatus {
     let r = v2_ingress_key(p, l, out32);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = v2_ingress_used(out32);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if np_flag {
         return v2_rev_ingress(p, l);
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // update_ingress_ip_tracking(old, new).
-@total @span(op, ol, np, nl) fn v2_track_ingress(op: u64, ol: u64, np: u64, nl: u64) -> u64 {
+@total @span(op, ol, np, nl) fn v2_track_ingress(op: u64, ol: u64, np: u64, nl: u64) -> PcStatus {
     let ok = v2_w(21);
     let nk = v2_w(22);
     let r = v2_ingress_key(op, ol, ok);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = v2_ingress_key(np, nl, nk);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_eq(ok, nk, 32) {
-        return NP_OK;
+        return PcStatus.Ok;
     }
     r = v2_ingress_used(nk);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if np_flag {
         return v2_rev_ingress(np, nl);
     }
     r = v2_ingress_set(ok, 0);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     return v2_ingress_set(nk, 1);
@@ -706,26 +711,26 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
 // np_flag = 1 when a20 has no active validator: its address_to_index (a
 // u64, Panic(0x11) past it), then, when set, that record's
 // deactivated_at_height alone.
-@total @span(a20, 20) fn v2_addr_free(a20: u64) -> u64 {
+@total @span(a20, 20) fn v2_addr_free(a20: u64) -> PcStatus {
     let r = v2_map_u64(a20, 20, 2);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     np_flag = 1;
     if np_pid != 0 {
         r = v2_deact_of(np_pid - 1);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         np_flag = np_pid != 0;
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // verify_validator_signature over the signature the call decoded (sl
 // bytes; its 64 at v2_sgb, v2_cap): with the fee recipient fee20 when wf
 // is 1 (addValidator), without it when 0 (a rotation).
-@total @span(pk32, 32, val20, 20, ip, il, ep, el, fee20, 20) fn v2_verify(pk32: u64, sl: u64, val20: u64, ip: u64, il: u64, ep: u64, el: u64, fee20: u64, wf: u64) -> u64 {
+@total @span(pk32, 32, val20, 20, ip, il, ep, el, fee20, 20) fn v2_verify(pk32: u64, sl: u64, val20: u64, ip: u64, il: u64, ep: u64, el: u64, fee20: u64, wf: u64) -> PcStatus {
     if sl != 64 {
         return np_rev(V2_E_SIG_FMT);
     }
@@ -771,7 +776,7 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
     if bad != 0 {
         return np_rev(V2_E_SIG);
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // ---- events -----------------------------------------------------------------
@@ -804,7 +809,7 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
     return wadd(32, l + pad);
 }
 
-@total @pre(t <= 10 && ntop <= 4 && n <= 16777216) fn v2_emit(t: u64, ntop: u64, n: u64) -> u64 {
+@total @pre(t <= 10 && ntop <= 4 && n <= 16777216) fn v2_emit(t: u64, ntop: u64, n: u64) -> PcStatus {
     hd_copy(v2_evb(), v2_topic(t), 32);
     return np_emit(v2_acct(), ntop, v2_evb(), v2_evd(), n);
 }
@@ -823,9 +828,9 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
 
 // append_validator(the record in v2_*; index and active_idx set here): the
 // index into np_pid.
-@total fn v2_append() -> u64 {
+@total fn v2_append() -> PcStatus {
     let r = v2_vlen(1);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let count = np_pid;
@@ -833,22 +838,22 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
     if v2_deact == 0 {
         // active_indices.push(count + 1)
         r = v2_vlen(6);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         let al = np_pid;
         let s = v2_w(25);
         v2_ai_slot(al, s);
         r = v2_put_packed(s, v2_ai_off(al), 8, wadd(count, 1));     // count < 2^32
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         r = v2_set_len(6, wadd(al, 1));     // al < 2^32
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         r = v2_vlen(6);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         v2_aidx = np_pid;
@@ -856,28 +861,28 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
     v2_idx = count;
     // validators.push(v)
     r = v2_vlen(1);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let len = np_pid;
     r = v2_rec_store(len, 1);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = v2_set_len(1, wadd(len, 1));        // len < 2^32
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = v2_map_put(v2_pkb(), 32, 3, wadd(count, 1));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = v2_map_put(v2_adb(), 20, 2, wadd(count, 1));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     np_pid = count;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // migrateValidator's step (node hook migrate_validator step), after
@@ -890,7 +895,7 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
 // saturating; AddressAlreadyHasValidator for an address an active record
 // holds; else append_validator, the ingress tracked when active and
 // ValidatorMigrated.
-@total @span(v, 32) fn v2_mig_step(v: u64) -> u64 {
+@total @span(v, 32) fn v2_mig_step(v: u64) -> PcStatus {
     v2_init();
     vc_init();
     let idx = load64(v);
@@ -901,7 +906,7 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
     let h = tlg_validator_config_v2_node_in_height;     // np_env's BE_NUMBER (np_valconf2)
     // v1.validators(v1.validators_array(idx))
     let r = vc_len();
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if idx >= np_pid {
@@ -911,13 +916,13 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
     let vw = v2_w(27);
     vc_elem_slot(idx, k);
     r = np_sload(bufaddr(vc_ab), k, vw);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let b = v2_w(28);
     vc_base(vw + 12, b);
     r = vc_load(b);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let il = vc_in_len;
@@ -946,7 +951,7 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
     }
     if skip == 0 {
         r = v2_map_u64(pk, 32, 3);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         if np_pid != 0 {
@@ -955,7 +960,7 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
     }
     if skip == 0 {
         r = v2_addr_free(ad);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         if np_flag == 0 {
@@ -966,12 +971,12 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
     let ib = mem_sl(bufaddr(vc_inb), VC_STRBUF, 0, il);
     if skip == 0 {
         r = v2_ingress_key(ib, il, ik);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         if active {
             r = v2_ingress_used(ik);
-            if r != NP_OK {
+            if r != PcStatus.Ok {
                 return r;
             }
             if np_flag {
@@ -984,7 +989,7 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
         v2_t_addr(2, ad);
         hd_copy(v2_evd(), pk, 32);
         r = v2_emit(V2_T_SKIP, 3, 32);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         np_u64_32(k, 0);
@@ -1004,13 +1009,13 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
         v2_deact = h;
     }
     r = v2_append();
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let mi = np_pid;
     if active {
         r = v2_ingress_set(ik, 1);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     }
@@ -1024,14 +1029,14 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
 // metered), at out32: validators_array's length (slot 1, validator_count():
 // Panic(0x11) past u32) or next_full_dkg_ceremony (slot 3,
 // get_next_full_dkg_ceremony(): Panic(0x11) past u64).
-@total @span(k0, 32, out32, 32) fn v2_v1_word(k0: u64, out32: u64) -> u64 {
+@total @span(k0, 32, out32, 32) fn v2_v1_word(k0: u64, out32: u64) -> PcStatus {
     v2_init();
     vc_init();
     let k = v2_w(26);
     let n = load64(k0);
     np_u64_32(k, n);
     let r = np_sload(bufaddr(vc_ab), k, out32);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let hi = 24;
@@ -1041,14 +1046,14 @@ const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
     if hd_iszero(out32, hi) == 0 {
         return vc_panic(0x11);
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // deactivateValidator's step (node hook deactivate_validator step), after
 // the checks: active_ingress_ips[ingress_key(the record's ingress)]
 // deleted (a stored ingress that does not parse reverts NotIpPort, as
 // ingress_key's ?).
-fn v2_deact_step(v: u64) -> u64 {
+fn v2_deact_step(v: u64) -> PcStatus {
     v2_init();
     vc_init();
     if tlg_validator_config_v2_node_vsok() == 0 {
@@ -1060,7 +1065,7 @@ fn v2_deact_step(v: u64) -> u64 {
     }
     let ik = v2_w(29);
     let r = v2_ingress_key(mem_sl(tlg_validator_config_v2_node_vsp(2), 65536, 0, l), l, ik);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     return v2_ingress_set(ik, 0);
@@ -1077,7 +1082,7 @@ fn v2_deact_step(v: u64) -> u64 {
 // require_unique_ingress, verify_validator_signature (with the fee
 // recipient), active_ingress_ips[key] set and append_validator, whose index
 // the op reads (node input add_index).
-@total fn v2_add_step(v: u64) -> u64 {
+@total fn v2_add_step(v: u64) -> PcStatus {
     if vc_big != 0 {
         return np_uns(149);                     // unreachable: see vc_arg_str
     }
@@ -1090,23 +1095,23 @@ fn v2_deact_step(v: u64) -> u64 {
     let ip = v2_sbytes(0, il);
     let ep = v2_sbytes(1, el);
     let r = v2_validate(ip, il, ep, el);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let ik = v2_w(29);
     r = v2_unique_ingress(ip, il, ik);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = v2_verify(pk, v2_sgn, va + 12, ip, il, ep, el, fee, 1);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if il > 255 || el > 255 {
         return np_uns(147);                     // unreachable: v2_verify bounds them
     }
     r = v2_ingress_set(ik, 1);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     hd_copy(v2_pkb(), pk, 32);
@@ -1119,11 +1124,11 @@ fn v2_deact_step(v: u64) -> u64 {
     v2_added = tlg_validator_config_v2_node_in_height;     // np_env's BE_NUMBER (np_valconf2)
     v2_deact = 0;
     r = v2_append();
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     tlg_validator_config_v2_node_in_add_index = np_pid;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // The (ingress, egress) string pair of the call's log after a data head of
@@ -1138,7 +1143,7 @@ fn v2_deact_step(v: u64) -> u64 {
 }
 
 // v2_emit of a log whose data v2_d_args wrote (dn bytes).
-@total @pre(t <= 10 && ntop <= 4) fn v2_emit_args(t: u64, ntop: u64, dn: u64) -> u64 {
+@total @pre(t <= 10 && ntop <= 4) fn v2_emit_args(t: u64, ntop: u64, dn: u64) -> PcStatus {
     if dn > 16777216 {
         return np_uns(144);                     // unreachable: the call's host step parsed both strings
     }
@@ -1147,7 +1152,7 @@ fn v2_deact_step(v: u64) -> u64 {
 
 // ValidatorAdded(index, validatorAddress, publicKey, ingress, egress,
 // feeRecipient), after an addValidator call (node emit).
-@total fn v2_add_log(a: u64) -> u64 {
+@total fn v2_add_log(a: u64) -> PcStatus {
     v2_t_u64(1, tlg_validator_config_v2_node_in_add_index);
     v2_t_addr(2, v2_w(30) + 12);
     hd_copy(v2_evd(), np_arg(v2_inp, 1), 32);
@@ -1169,13 +1174,13 @@ var v2_sgn: u64;
 var v2_sgb: [u8; 64];
 var v2_sgc: u64;
 
-@total fn v2_sig_arg(d: u64) -> u64 {
+@total fn v2_sig_arg(d: u64) -> PcStatus {
     v2_sgp = np_dp;
     v2_sgn = np_dn;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
-@span(c20, 20, inp, n) fn v2_abi(c20: u64, inp: u64, n: u64) -> u64 {
+@span(c20, 20, inp, n) fn v2_abi(c20: u64, inp: u64, n: u64) -> PcStatus {
     v2_cap(inp, n);
     return tlg_validator_config_v2_node_abi(c20, inp, n);
 }
@@ -1220,7 +1225,7 @@ var v2_sgc: u64;
 // the record's address, after require_new_pubkey: validate_endpoints,
 // require_unique_ingress, verify_validator_signature and
 // update_ingress_ip_tracking(the record's ingress, the new one).
-fn v2_rot_check(v: u64) -> u64 {
+fn v2_rot_check(v: u64) -> PcStatus {
     if vc_big != 0 {
         return np_uns(149);                     // unreachable: see vc_arg_str
     }
@@ -1234,15 +1239,15 @@ fn v2_rot_check(v: u64) -> u64 {
     let ip = v2_sbytes(0, il);
     let ep = v2_sbytes(1, el);
     let r = v2_validate(ip, il, ep, el);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = v2_unique_ingress(ip, il, v2_w(29));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = v2_verify(np_arg(v2_inp, 1), v2_sgn, va + 12, ip, il, ep, el, v2_feeb(), 0);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let ol = tlg_validator_config_v2_node_vsn(2);
@@ -1261,22 +1266,22 @@ fn v2_rot_check(v: u64) -> u64 {
 // stay for the log.
 var v2_rk_app: u64;
 
-@total fn v2_rot_push(v: u64) -> u64 {
+@total fn v2_rot_push(v: u64) -> PcStatus {
     let x = v2_w(31);
     w_to_be(x, 0, v);
     let r = v2_rec_load(np_be(x + 24, 8));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let opk = v2_w(34);
     hd_copy(opk, v2_pkb(), 32);
     r = v2_vlen(1);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let app = np_pid;
     r = v2_vlen(1);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     v2_rk_app = app;
@@ -1284,11 +1289,11 @@ var v2_rk_app: u64;
     v2_aidx = 0;
     v2_deact = tlg_validator_config_v2_node_in_height;     // np_env's BE_NUMBER (np_valconf2)
     r = v2_rec_store(app, 1);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     r = v2_set_len(1, wadd(app, 1));            // app < 2^32 (v2_vlen)
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     return v2_map_put(opk, 32, 3, wadd(app, 1));
@@ -1297,7 +1302,7 @@ var v2_rk_app: u64;
 // ValidatorRotated(index, deactivatedIndex, validatorAddress, oldPublicKey,
 // newPublicKey, ingress, egress, caller), after a rotateValidator call
 // (node emit); its arguments at a, the address v2_rot_check read.
-@total fn v2_rot_log(a: u64) -> u64 {
+@total fn v2_rot_log(a: u64) -> PcStatus {
     let c = v2_w(32);
     w_to_be(c, 0, a);
     let x = v2_w(31);
@@ -1315,7 +1320,7 @@ var v2_rk_app: u64;
 // transferValidatorOwnership's require_new_address lookup (the generated
 // module's host input addr_free; its op checks zero first): v2_addr_free
 // of the address at key word k0.
-@total fn v2_addr_free_in(k0: u64) -> u64 {
+@total fn v2_addr_free_in(k0: u64) -> PcStatus {
     v2_init();
     let a = v2_w(35);
     w_to_be(a, 0, k0);
@@ -1348,7 +1353,7 @@ var v2_inp: u64;         // the call's input, for rotateValidator's host steps
 // setIpAddresses' host step (node hook set_ip_addresses step), after
 // its authorization: validate_endpoints(ingress, egress), then
 // update_ingress_ip_tracking(the record's ingress, the new one).
-fn v2_ip_step(v: u64) -> u64 {
+fn v2_ip_step(v: u64) -> PcStatus {
     if vc_big != 0 {
         return np_uns(149);                     // unreachable: see vc_arg_str
     }
@@ -1359,7 +1364,7 @@ fn v2_ip_step(v: u64) -> u64 {
     let el = vc_an[1];
     let ip = v2_sbytes(0, il);
     let r = v2_validate(ip, il, v2_sbytes(1, el), el);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     let ol = tlg_validator_config_v2_node_vsn(2);
@@ -1371,7 +1376,7 @@ fn v2_ip_step(v: u64) -> u64 {
 
 // IpAddressesUpdated(index, ingress, egress, caller), after a setIpAddresses
 // call (node emit); its arguments at a.
-@total fn v2_ip_log(a: u64) -> u64 {
+@total fn v2_ip_log(a: u64) -> PcStatus {
     let c = v2_w(30);
     w_to_be(c, 0, a);
     let x = v2_w(31);
@@ -1394,7 +1399,7 @@ var v2_acb: [u8; 32];     // its bytes (static: no allocation in the run phase)
     return bufaddr(v2_acb);
 }
 
-@span(caller20, 20, inp, n) fn np_valconf2(caller20: u64, inp: u64, n: u64) -> u64 {
+@span(caller20, 20, inp, n) fn np_valconf2(caller20: u64, inp: u64, n: u64) -> PcStatus {
     if np_a_vc2 == 0 {
         let a = v2_acb_at();
         store8(a, 0xcc);
@@ -1404,14 +1409,16 @@ var v2_acb: [u8; 32];     // its bytes (static: no allocation in the run phase)
         store8(a + 19, 1);
         np_a_vc2 = v2_acb_at();
     }
-    if gas_tempo < Fork.T2 {
+    if tempo_before(Fork.T2) {
         let r = np_use(np_input_cost(n));
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         np_out_len = 0;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     tlg_validator_config_v2_node_in_height = np_bn;
     return v2_abi(caller20, inp, n);
 }
+
+unitless v2_set_len "an NP_* status of the store; its len is typed Len";

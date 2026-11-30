@@ -34,11 +34,11 @@ fn np_lg_capld(a20: u64, sl: u64, out: u64) -> u64 {
 }
 
 fn np_rev(sel: u64) -> u64 {
-    return NP_REV;
+    return PcStatus.Rev;
 }
 
 fn np_uns(why: u64) -> u64 {
-    return NP_REV;
+    return PcStatus.Rev;
 }
 
 fn fz_call(op: u64, a: u64) -> u64 {

@@ -45,9 +45,9 @@
 //              kernel's token ids), the hot flags and kind transfer
 //   intrinsic  the model's static 35,000 goes in the record (its floor,
 //              23,720, is below it: XR's intrinsic gas is the larger)
-//   general    a sponsored or 2D-nonce transaction (XK_SPON, XK_TWOD) is
+//   general    a sponsored or 2D-nonce transaction (XrKind.Spon, XrKind.TwoD) is
 //              a record without the hot shape's flag (XR_F_HOT): the
-//              kernel must answer XE_SLOW
+//              kernel must answer XeStat.Slow
 // and, drawn per block from the driver's own PRNG (the generator's stream
 // is untouched), facts only the kernel has, which make transactions leave
 // its shape: one validator token (only it XC_FEE; otherwise every token
@@ -443,9 +443,9 @@ fn xk_slot(k: u64) -> u64 {
 
 // Transaction j of block b as a kernel record (XR) at r.
 @span(r, XR_SZ) fn xk_rec(r: u64, b: u64, j: u64) -> u64 {
-    let kind = xr_f(b, j, XF_KIND);
+    let kind = XrKind(xr_f(b, j, XF_KIND));
     let fl = XE_XF_WANT | (XR_K_TRANSFER << XR_K_SHIFT);
-    if kind != XK_HOT {
+    if kind != XrKind.Hot {
         fl = fl & not(XR_F_HOT);     // sponsored or a 2D nonce: past the kernel's shape
     }
     let gl = xr_f(b, j, XF_GL);
@@ -475,47 +475,47 @@ fn xk_slot(k: u64) -> u64 {
 // ---- one transaction ---------------------------------------------------------------
 // The handler's outcome of the model's last xr_seq_tx (row j of XK_R1) as
 // a kernel status.
-fn xk_handler(r: u64, j: u64) -> u64 {
+fn xk_handler(r: u64, j: u64) -> XeStat {
     if xr_res(r, j, 0) == 1 {
         if xr_res(r, j, 1) == 1 {
-            return XE_OK;
+            return XeStat.Ok;
         }
-        return XE_REVERT;
+        return XeStat.Revert;
     }
     let inv = xr_res(r, j, 4);
     if inv == 1 {
-        return XE_INV_PRICE;
+        return XeStat.InvPrice;
     }
     if inv == 2 || inv == 10 {
-        return XE_INV_GAS;
+        return XeStat.InvGas;
     }
     if inv == 4 || inv == 16 {
-        return XE_INV_TIME;
+        return XeStat.InvTime;
     }
     if inv == 31 {
-        return XE_INV_FEE;
+        return XeStat.InvFee;
     }
     if inv == 17 {
         if xr_last_mark == 4 {
-            return XE_INV_REPLAY;
+            return XeStat.InvReplay;
         }
         if xr_last_mark == 6 {
-            return XE_INV_RING;
+            return XeStat.InvRing;
         }
-        return XE_INV_TIME;          // the window
+        return XeStat.InvTime;          // the window
     }
-    return XE_SLOW;                  // a general transaction's own checks (12, 18)
+    return XeStat.Slow;                  // a general transaction's own checks (12, 18)
 }
 
 // Why transaction j is outside the kernel's shape, as an XK_N_WHY
 // reason (0: inside). Reads the model's last xr_seq_tx.
 fn xk_oos(b: u64, r: u64, j: u64) -> u64 {
-    let kind = xr_f(b, j, XF_KIND);
+    let kind = XrKind(xr_f(b, j, XF_KIND));
     let snd = xr_f(b, j, XF_SND);
     let rcp = xr_f(b, j, XF_RCP);
     let ftk = xr_f(b, j, XF_FTK) & 3;
     let ttk = xr_f(b, j, XF_TTK) & 3;
-    if kind != XK_HOT {
+    if kind != XrKind.Hot {
         return 1;
     }
     if snd == rcp {
@@ -560,7 +560,7 @@ fn xk_oos(b: u64, r: u64, j: u64) -> u64 {
     return xk_kb(m, t, a, 0) == xr_bal_get(s, t, a);
 }
 
-// The generic path's stand-in after a XE_SLOW: the model's effects of
+// The generic path's stand-in after a XeStat.Slow: the model's effects of
 // transaction j copied into the kernel's cells (balances, fee manager,
 // collected fees; with marked its nonce mark, as hd_ftn_mark writes it).
 @span(m, XE_BYTES) fn xk_sync(m: u64, s: u64, b: u64, j: u64, marked: u64) -> u64 {
@@ -683,10 +683,10 @@ fn xk_oos(b: u64, r: u64, j: u64) -> u64 {
                 rt_fatal(XR_BAD);
                 return 1;
             }
-            if load64(w + o) != (XW_BAL | (kt << 8) | (xk_ix(XK_FMA, xk_aoff) << 32)) || load64(w + o + 8) != xr_fm_get(s, t) || load64(w + o + 16) != 0 {
+            if load64(w + o) != (XwKind.Bal | (kt << 8) | (xk_ix(XK_FMA, xk_aoff) << 32)) || load64(w + o + 8) != xr_fm_get(s, t) || load64(w + o + 16) != 0 {
                 return xk_bad(XK_M_CLOSE, XR_MN, 1, kt, load64(w + o + 8));
             }
-            if load64(w + o + 32) != (XW_COLL | (kt << 8)) || load64(w + o + 40) != xk_col(s, xr_cb, t) || load64(w + o + 48) != 0 {
+            if load64(w + o + 32) != (XwKind.Coll | (kt << 8)) || load64(w + o + 40) != xk_col(s, xr_cb, t) || load64(w + o + 48) != 0 {
                 return xk_bad(XK_M_CLOSE, XR_MN, 2, kt, load64(w + o + 40));
             }
             o = o + 64;
@@ -697,7 +697,7 @@ fn xk_oos(b: u64, r: u64, j: u64) -> u64 {
         rt_fatal(XR_BAD);
         return 1;
     }
-    if cw != o + 32 || load64(w + o) != XW_PTR || load64(w + o + 8) != xk_slot(marks) {
+    if cw != o + 32 || load64(w + o) != XwKind.Ptr || load64(w + o + 8) != xk_slot(marks) {
         return xk_bad(XK_M_CLOSE, XR_MN, 3, cw, o);
     }
     return 0;
@@ -772,3 +772,4 @@ fn xk_chain(seed: u64) -> u64 {
     }
     return 0;
 }
+@halts("a test or tool: bad input or a failed check stops it");

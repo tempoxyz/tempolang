@@ -342,3 +342,4 @@ fn vl_zero(p: u64, n: u64) -> u64 {
     while i < n fuel 4096 { store8(p + i, 0); i = i + 1; }
     return 0;
 }
+@kinds("outside the node: compares its J_ kinds as numbers");

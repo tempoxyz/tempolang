@@ -2,11 +2,13 @@
 // needs STATE_FILES=full): a P, U or I line is refused (exit 8, past the parallel
 // workers' drain: PxWorker).
 
-fn snap_get_path(load: u64) -> u64 {
+@deterministic;
+
+fn snap_get_path(load: u64) -> ! {
     return px_exit(8);
 }
 
-fn snap_write(epoch_len: u64) -> u64 {
+fn snap_write(epoch_len: Len) -> ! {
     return px_exit(8);
 }
 
@@ -15,21 +17,21 @@ fn snap_write(epoch_len: u64) -> u64 {
     return 0;
 }
 
-fn snap_load() -> u64 {
+fn snap_load() -> ! {
     return px_exit(8);
 }
 
-var sn_epoch_len: u64;
+var sn_epoch_len: Len;
 var sn_par: u64;
 var sn_split: u64;
 var sn_keep: u64;
 var sn_yoff: u64;
 
-fn snap_load_delta() -> u64 {
+fn snap_load_delta() -> ! {
     return px_exit(8);
 }
 
-fn snap_track_begin() -> u64 {
+fn snap_track_begin() -> ! {
     return px_exit(8);
 }
 
@@ -42,6 +44,6 @@ var sn_lpb: [u8; 8];
     return bufaddr(sn_lpb);
 }
 
-fn snap_image_write(epoch_len: u64) -> u64 {
+fn snap_image_write(epoch_len: Len) -> ! {
     return px_exit(8);
 }

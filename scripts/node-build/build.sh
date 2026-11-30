@@ -16,7 +16,7 @@ export STATE_FILES
 JITCK_LAST=1
 . "$S/node/sources.sh" > /dev/null
 HEAD="$S/rt.tl $S/sys.tl $S/node/hex.tl"
-CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
+CODEC="$S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 NBP="$S/drivers/node_build_prop.tl"
 # the store interface: the in-memory fake for STATE_FILES=full only; disk3
 # (sources.sh SF_DISK=3) links its own pp_st_* (node/state_disk3_pipe.tl),

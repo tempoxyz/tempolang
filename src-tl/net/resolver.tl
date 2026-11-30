@@ -234,8 +234,8 @@ var rv_kdig: u64;
 var rv_kh: u64;
 var rv_kep: u64;
 var rv_kview: u64;
-@range(4294967296) var rv_off: u64;
-@range(4294967296) var rv_len: u64;
+@range(4294967296) var rv_off: Off;
+@range(4294967296) var rv_len: Len;
 // the length of the message rv_decode read last
 @range(4294967296) var rv_mn: u64;
 @range(140737488355328) var rv_got_dig: u64;
@@ -256,7 +256,7 @@ var rv_kin: [u64; 3];
 var rv_kok: [u64; 3];
 var rv_fstored: u64;
 var rv_astored: u64;
-var rv_open_ms: u64;
+var rv_open_ms: Millis;
 // blocks rv_want found in the store (entry indexes), for rv_local
 const RV_NL = 16;
 const RV_LOCAL_TICK = 16;
@@ -670,7 +670,7 @@ fn rv_key(k: u64) -> u64 {
 // is_tx: items are transactions (a string item's payload is the value,
 // a list item its whole encoding), else every item is a list (its whole
 // encoding). 1 ok.
-@span(b, bn, out, 32) fn rv_list_root(b: u64, bn: u64, p: u64, lim: u64, is_tx: u64, out: u64) -> u64 {
+@span(b, bn, out, 32) fn rv_list_root(b: u64, bn: Len, p: u64, lim: u64, is_tx: u64, out: u64) -> u64 {
     if rlp_list(p, lim) != 0 {
         return 0;
     }
@@ -1793,7 +1793,7 @@ fn rv_vlen(x: u64) -> u64 {
 }
 
 // The response header (id, 0x01, varint len) in rv_tx; its length.
-fn rv_resp_hdr(len: u64) -> u64 {
+fn rv_resp_hdr(len: Len) -> u64 {
     mem_put_be64(rv_txg(), rv_id);
     mem_st8(rv_txg(), 9, 8, 1);
     return rv_putv(rv_txg(), 9, len);
@@ -3008,7 +3008,7 @@ fn rv_sy_cut(k: u64) -> SyRun {
 }
 
 // The run's length.
-fn rv_sy_len(r: SyRun) -> u64 {
+fn rv_sy_len(r: SyRun) -> Len {
     return rv_sy_rk;
 }
 

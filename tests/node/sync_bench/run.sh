@@ -26,7 +26,7 @@ export STATE_FILES=full
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 HEAD="$S/rt.tl $S/world/os.tl $S/sys.tl $S/node/hex.tl"
-CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
+CODEC="$S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 NODE="$CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $S/node/import.tl $S/node/mempool.tl $S/node/voter.tl $S/node/propose.tl $S/node/admok.tl $S/node/pr_lane.tl $S/node/enc_bnd.tl $S/node/pr_hx.tl $S/node/pr_held.tl $S/node/vt_cert_none.tl $S/node/val_rpc_none.tl"
 NET=""
 for x in crypto/sha256.tl crypto/bls12381_consts.tl crypto/bls12381_h2c_consts.tl crypto/bls12381_fp.tl crypto/bls12381_fpmul.tl crypto/jit_map.tl crypto/bls12381_jit.tl crypto/bls12381_tower.tl crypto/bls12381_curve.tl crypto/bls12381_codec.tl crypto/bls12381_pairing.tl crypto/bls12381_h2c.tl crypto/bls12381_fr.tl crypto/keccak_f.tl crypto/keccak.tl crypto/blake3.tl crypto/transcript.tl crypto/sha512.tl crypto/ed25519.tl crypto/x25519.tl crypto/chacha20poly1305.tl net/stream.tl net/sock.tl net/conn.tl net/args.tl net/p2p.tl net/peers.tl net/bstore.tl net/resolver.tl consensus/vote.tl consensus/codec.tl consensus/verify.tl consensus/sign.tl drivers/sync_bench.tl; do

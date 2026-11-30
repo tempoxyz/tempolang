@@ -286,3 +286,4 @@ var nat_cw_b: [u8; 32];
 @trusted("g0m_const(c) for c < n_consts, the module's own constant count (gen0 emits no name for it)") @span(return, 32) fn g0n_const(c: u64) -> u64 { return g0m_const(c); }
 
 @total fn g0n_rollback() -> u64 { return rollback(); }
+@halts("a test or tool: bad input or a failed check stops it");

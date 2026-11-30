@@ -12,7 +12,7 @@ S=src-tl
 OUT=$(mktemp -d)
 . "$S/node/sources.sh"
 HEAD="$S/rt.tl $S/node/hex.tl"
-CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
+CODEC="$S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 V="$S/node/vectors.tl"
 b() { n=$1; shift; for t in 1 2 3; do "$TLC" build0 "$@" -o "$OUT/$n" > /dev/null && return 0; sleep 1; done; return 1; }
 b replay $HEAD $CRYPTO $CODEC $V $S/node/sighash.tl $S/drivers/node_replay.tl

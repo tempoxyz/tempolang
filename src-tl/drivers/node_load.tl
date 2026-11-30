@@ -128,7 +128,7 @@ var ld_data: [u8; 104];
 var ld_ksig: [u8; 96];  // 86: a keychain signature; also the V2 hash input (53)
 var ld_usig: [u8; 72];  // 65: the sender's signature of a sponsored transaction
 
-fn ld_die(c: u64) -> u64 {
+fn ld_die(c: u64) -> ! {
     flush();
     exit(c);
     return 0;

@@ -2,9 +2,11 @@
 // the lines src-tl/node/fetch.sh writes ("B <number> <hash> <ntx>",
 // "T <tx hash>", "R <raw block hex>"), plus numbered output words.
 
+@deterministic;
+
 const IN_CAP = 268435456;
 var inb: [u8; IN_CAP];
-var in_len: u64;
+var in_len: Len;
 var ip: u64;
 var in_trunc: u64;   // read_in hit IN_CAP and dropped the input's tail
 
@@ -17,7 +19,7 @@ const MAX_TX = 65536;
 // node drivers keep half the input buffer again, as before the 1 GiB squeeze).
 const RAW_CAP = 134217728;
 
-@total fn vec_read(off: u64) -> u64 {
+@halts("unreviewed") fn vec_read(off: u64) -> u64 {
     if off > IN_CAP {
         exit(5);
     }
@@ -45,7 +47,7 @@ fn read_in() -> u64 {
         if n == IN_CAP {
             // Input larger than the buffer: keep the complete lines read so
             // far and drop the rest (in_trunc tells the driver).
-            cap_hit(CAP_INPUT);
+            cap_hit(CapKind.Input);
             in_trunc = 1;
             while n > 0 && inb[n - 1] != '\n' fuel IN_CAP {
                 n = n - 1;
@@ -262,3 +264,5 @@ fn skip_line() -> u64 {
     ip = p;
     return 0;
 }
+
+unitless vec_read.off "the read position, kept u64: its one caller passes in_len, the length read so far (a Len), as the next write offset";

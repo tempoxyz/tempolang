@@ -135,7 +135,7 @@ fn cj_qr(a: u64, b: u64, c: u64, d: u64) -> u64 {
     return cj_vprold(b, b, 7);
 }
 
-@total
+@halts("unreviewed")
 fn cj_cc_build() -> u64 {
     if cj_cc != 0 {
         return cj_cc;
@@ -356,7 +356,7 @@ fn cj_round16(diag: u64) -> u64 {
 // blocks' words per 128-bit lane, and cj_cc_build's vshufi64x2 4x4 lane
 // transpose turns words 0..15 of block 4 L + k into one register, XORed
 // with the source and stored. AVX-512F only.
-@total
+@halts("unreviewed")
 fn cj_cc16_build() -> u64 {
     if cj_cc16 != 0 {
         return cj_cc16;
@@ -589,7 +589,7 @@ fn cj_pstep(b: u64, s1: u64, s2: u64) -> u64 {
 // then the lanes are summed, carried and stored back in radix 2^64 with
 // h2 <= 4, the form cj_py_build's code takes and leaves. No branch but the
 // public step count: constant time.
-@total
+@halts("unreviewed")
 fn cj_pz_build() -> u64 {
     if cj_pz != 0 {
         return cj_pz;

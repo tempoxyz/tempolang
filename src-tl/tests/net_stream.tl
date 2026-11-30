@@ -419,7 +419,7 @@ fn tn_part_b() -> u64 {
             o = ns_unframe(dsyn, 1 + NS_SYN, NS_SYN);
             tn_check(o == 1, 230 + cases);
             let r = ns_listen_start(cl, ns, nsn, dpre + 1, dsyn + 1, syn);
-            tn_check(r == 0, 240 + cases);
+            tn_check(r == NsErr.None, 240 + cases);
             let m = ns_frame_s(fsyn, 256, syn, NS_SYNACK);
             tn_check(m == n && n <= 256 && tn_eq(fsyn, fr, n), 250 + cases);
             // dialer: SynAck -> Ack
@@ -430,12 +430,12 @@ fn tn_part_b() -> u64 {
                 fo = 0;
             }
             r = ns_dial_end(cd, fr + fo, ack);
-            tn_check(r == 0, 270 + cases);
+            tn_check(r == NsErr.None, 270 + cases);
             m = ns_frame_s(fsyn, 256, ack, NS_ACK);
             tn_check(m == 33 && tn_eq(fsyn, dack, 33), 280 + cases);
             // listener: Ack
             r = ns_listen_end(cl, dack + 1);
-            tn_check(r == 0, 290 + cases);
+            tn_check(r == NsErr.None, 290 + cases);
             if cases < 1000 {
                 cases = cases + 1;
             }
@@ -490,7 +490,7 @@ fn tn_pair(svd: u64, cvd: u64, svl: u64, cvl: u64, td: u64, lo_d: u64, hi_d: u64
         store8(bufaddr(tn_syn) + 50, load8(bufaddr(tn_syn) + 50) ^ 1);
     }
     let r = ns_listen_start(bufaddr(tn_cl), bufaddr(tn_ns), 9, bufaddr(tn_cd) + NS_PK, bufaddr(tn_syn), bufaddr(tn_sa));
-    if r != 0 {
+    if r != NsErr.None {
         return 10 + r;
     }
     if tamper == 2 {
@@ -500,14 +500,14 @@ fn tn_pair(svd: u64, cvd: u64, svl: u64, cvl: u64, td: u64, lo_d: u64, hi_d: u64
         store8(bufaddr(tn_sa) + 110, load8(bufaddr(tn_sa) + 110) ^ 1);
     }
     r = ns_dial_end(bufaddr(tn_cd), bufaddr(tn_sa), bufaddr(tn_ack));
-    if r != 0 {
+    if r != NsErr.None {
         return 20 + r;
     }
     if tamper == 4 {
         store8(bufaddr(tn_ack) + 3, load8(bufaddr(tn_ack) + 3) ^ 128);
     }
     r = ns_listen_end(bufaddr(tn_cl), bufaddr(tn_ack));
-    if r != 0 {
+    if r != NsErr.None {
         return 30 + r;
     }
     return 0;
@@ -555,7 +555,7 @@ fn tn_part_c() -> u64 {
         let cvl = (i >> 3) & 1;
         let r = tn_pair(svd, cvd, svl, cvl, T, T, T + 5000, T + 3, T - 10000, T + 5000, 0);
         if svd != svl {
-            tn_check(r == 10 + NS_E_SIG, 500 + i);
+            tn_check(r == 10 + NsErr.Sig, 500 + i);
         } else {
             tn_check(r == 0, 520 + i);
             if cvd == cvl {
@@ -568,21 +568,21 @@ fn tn_part_c() -> u64 {
         i = i + 1;
     }
     // timestamps: the listener's window excludes the dialer's time, then the reverse
-    tn_check(tn_pair(0, 0, 0, 0, T, T, T + 5000, T + 3, T + 1, T + 5000, 0) == 10 + NS_E_TIME, 600);
-    tn_check(tn_pair(0, 0, 0, 0, T, T + 4, T + 5000, T + 3, T - 10000, T + 5000, 0) == 20 + NS_E_TIME, 601);
-    tn_check(tn_pair(0, 0, 0, 0, T, T, T + 3, T + 3, T - 10000, T + 5000, 0) == 20 + NS_E_TIME, 602);
+    tn_check(tn_pair(0, 0, 0, 0, T, T, T + 5000, T + 3, T + 1, T + 5000, 0) == 10 + NsErr.Time, 600);
+    tn_check(tn_pair(0, 0, 0, 0, T, T + 4, T + 5000, T + 3, T - 10000, T + 5000, 0) == 20 + NsErr.Time, 601);
+    tn_check(tn_pair(0, 0, 0, 0, T, T, T + 3, T + 3, T - 10000, T + 5000, 0) == 20 + NsErr.Time, 602);
     // forged Syn signature, forged SynAck signature, wrong confirmations
-    tn_check(tn_pair(0, 0, 0, 0, T, T, T + 5000, T + 3, T - 10000, T + 5000, 1) == 10 + NS_E_SIG, 603);
-    tn_check(tn_pair(1, 1, 1, 1, T, T, T + 5000, T + 3, T - 10000, T + 5000, 2) == 20 + NS_E_SIG, 604);
-    tn_check(tn_pair(0, 0, 0, 0, T, T, T + 5000, T + 3, T - 10000, T + 5000, 3) == 20 + NS_E_CONF, 605);
-    tn_check(tn_pair(1, 0, 1, 0, T, T, T + 5000, T + 3, T - 10000, T + 5000, 4) == 30 + NS_E_CONF, 606);
+    tn_check(tn_pair(0, 0, 0, 0, T, T, T + 5000, T + 3, T - 10000, T + 5000, 1) == 10 + NsErr.Sig, 603);
+    tn_check(tn_pair(1, 1, 1, 1, T, T, T + 5000, T + 3, T - 10000, T + 5000, 2) == 20 + NsErr.Sig, 604);
+    tn_check(tn_pair(0, 0, 0, 0, T, T, T + 5000, T + 3, T - 10000, T + 5000, 3) == 20 + NsErr.Conf, 605);
+    tn_check(tn_pair(1, 0, 1, 0, T, T, T + 5000, T + 3, T - 10000, T + 5000, 4) == 30 + NsErr.Conf, 606);
     // the wrong listener identity: the dialer expects key b, a third key answers
     ns_init(bufaddr(tn_cd), 0, 0, bufaddr(tn_ka), T, T, T + 5000, bufaddr(tn_ea));
     ns_init(bufaddr(tn_cl), 0, 0, bufaddr(tn_ka), T + 3, T - 10000, T + 5000, bufaddr(tn_eb));
     let third = rt_alloc(NS_BYTES);
     ns_init(third, 0, 0, bufaddr(tn_kb), T, T, T + 5000, bufaddr(tn_ea));
     ns_dial_start(bufaddr(tn_cd), bufaddr(tn_ns), 9, third + NS_PK, bufaddr(tn_syn));
-    tn_check(ns_listen_start(bufaddr(tn_cl), bufaddr(tn_ns), 9, bufaddr(tn_cd) + NS_PK, bufaddr(tn_syn), bufaddr(tn_sa)) == NS_E_SIG, 607);
+    tn_check(ns_listen_start(bufaddr(tn_cl), bufaddr(tn_ns), 9, bufaddr(tn_cd) + NS_PK, bufaddr(tn_syn), bufaddr(tn_sa)) == NsErr.Sig, 607);
     // a low-order ephemeral key (u = 0 and u = 1) in the Syn
     ns_init(bufaddr(tn_cd), 1, 1, bufaddr(tn_ka), T, T, T + 5000, bufaddr(tn_ea));
     ns_init(bufaddr(tn_cl), 1, 1, bufaddr(tn_kb), T + 3, T - 10000, T + 5000, bufaddr(tn_eb));
@@ -594,7 +594,7 @@ fn tn_part_c() -> u64 {
         z = z + 1;
     }
     ns_dial_start(bufaddr(tn_cd), bufaddr(tn_ns), 9, bufaddr(tn_cl) + NS_PK, bufaddr(tn_syn));
-    tn_check(ns_listen_start(bufaddr(tn_cl), bufaddr(tn_ns), 9, bufaddr(tn_cd) + NS_PK, bufaddr(tn_syn), bufaddr(tn_sa)) == NS_E_EPK, 608);
+    tn_check(ns_listen_start(bufaddr(tn_cl), bufaddr(tn_ns), 9, bufaddr(tn_cd) + NS_PK, bufaddr(tn_syn), bufaddr(tn_sa)) == NsErr.Epk, 608);
     // records: tamper, replay, truncate, wrong length prefix; V0 and V1
     let cvv = 0;
     while cvv < 2 fuel 2 {

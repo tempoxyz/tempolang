@@ -5,6 +5,8 @@
 // with fallocate in whole steps (v2d_grow); a filesystem that refuses
 // fallocate gets ftruncate (sparse).
 
+@deterministic;
+
 const V2D_EINTR = 18446744073709551612;   // -4
 
 var v2d_fd: u64;
@@ -13,6 +15,10 @@ var v2d_bytes: u64;
 var v2d_st: [u8; 256];
 var v2d_ts: [u8; 16];
 var v2d_path: [u8; 4096];
+
+// The datadir file's syscalls (store/v2_sim.tl defines the same functions
+// over the simulated disk).
+world v2_file_os { disk: v2d_open_fd, v2d_grow_fd, v2d_pread1, v2d_pwrite1, v2d_sync, v2d_drop_fd, v2d_close; }
 
 // 0 opened with data, 1 opened empty (new), 6 locked, 7 cannot open (or
 // missing, without create).
@@ -106,16 +112,16 @@ fn v2d_grow(size: u64) -> u64 {
     return 0;
 }
 
-@trusted("raw syscall: pread64 of at most n bytes at off into the n-byte span dst") @span(dst, n) fn v2d_pread1(dst: u64, n: u64, off: u64) -> u64 {
+@trusted("raw syscall: pread64 of at most n bytes at off into the n-byte span dst") @span(dst, n) fn v2d_pread1(dst: u64, n: u64, off: Off) -> u64 {
     return syscall6(17, v2d_fd, dst, n, off, 0, 0);
 }
 
-@trusted("raw syscall: pwrite64 of at most n bytes of the n-byte span src at off") @span(src, n) fn v2d_pwrite1(src: u64, n: u64, off: u64) -> u64 {
+@trusted("raw syscall: pwrite64 of at most n bytes of the n-byte span src at off") @span(src, n) fn v2d_pwrite1(src: u64, n: u64, off: Off) -> u64 {
     return syscall6(18, v2d_fd, src, n, off, 0, 0);
 }
 
 // n bytes at off into dst: 0, or 1 on a short read or an error.
-@span(dst, n) fn v2d_read(off: u64, dst: u64, n: u64) -> u64 {
+@span(dst, n) fn v2d_read(off: Off, dst: u64, n: u64) -> u64 {
     let k = 0;
     let t = 0;
     while k < n && t < 1048576 fuel 1048576 {
@@ -136,7 +142,7 @@ fn v2d_grow(size: u64) -> u64 {
 }
 
 // n bytes of src at off: 0, or 1 on an error.
-@span(src, n) fn v2d_write(off: u64, src: u64, n: u64) -> u64 {
+@span(src, n) fn v2d_write(off: Off, src: u64, n: u64) -> u64 {
     let k = 0;
     let t = 0;
     while k < n && t < 1048576 fuel 1048576 {

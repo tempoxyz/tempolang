@@ -2,7 +2,6 @@
 // (20-byte account, 32-byte slot), with metered calls counted and injectable
 // failures. t_ent is the original drivers' shorthand for account t_acct.
 
-const NP_OK = 0;
 var t_acct: [u8; 20];
 var t_accounts: [u8; 640];
 var t_keys: [u8; 1024];
@@ -197,7 +196,6 @@ fn t_count(what: u64, sl: u64, gl: u64, ss: u64) -> u64 {
 // Fallible account-code stub for input_host.tl. Full-address matching;
 // a failed account load deliberately leaves a stale true flag behind.
 // Generated input bindings must propagate the status, not read that flag.
-const NP_OOG = 2;
 var np_flag: u64;
 var t_code_calls: u64;
 var t_code_fail: u64;
@@ -210,8 +208,8 @@ fn np_acct_code(a20: u64) -> u64 {
     t_event(4, a20, bufaddr(t_code_zero));
     if t_code_calls == t_code_fail {
         np_flag = 1;
-        return NP_OOG;
+        return PcStatus.Oog;
     }
     np_flag = hd_eq(a20, bufaddr(t_code_a), 20) || hd_eq(a20, bufaddr(t_code_b), 20);
-    return NP_OK;
+    return PcStatus.Ok;
 }

@@ -1,5 +1,7 @@
 // In-block parallel execution (TL_PAR): moved out of handler.tl, checked.
 
+@deterministic;
+
 
 
 var px_t: u64;        // committer scratch: 4 words, 16 additive keys (a20, slot, gain)
@@ -215,11 +217,11 @@ var px_zk: [u8; 32];         // zero: the slot word of an account key
 
 
 
-@total @span(e, 64, a20, 20, k32, 32) fn px_bw_same(e: u64, kind: u64, a20: u64, k32: u64) -> u64 {
+@total @span(e, 64, a20, 20, k32, 32) fn px_bw_same(e: u64, kind: PxKind, a20: u64, k32: u64) -> u64 {
     if load64(e) != kind || load64(e + 8) != load64(a20) || load64(e + 16) != load64(a20 + 8) || load64(e + 20) != load64(a20 + 12) {
         return 0;
     }
-    if kind == PX_W_SLOT && w_eq(e + 32, k32) == 0 {
+    if kind == PxKind.WSlot && w_eq(e + 32, k32) == 0 {
         return 0;
     }
     return 1;
@@ -351,6 +353,7 @@ const PX_TFN = 131072;        // PX_TFB / 8
     return px_tf;
 }
 var px_tr_off: u64;           // 1: not for the rest of the block
+unitless px_tr_off "a 0/1 switch: taking records is off for the rest of the block, not an offset";
 var px_ntr: u64;              // records taken here
 var px_tr_can: u64;           // TL_PAR_TRUST=2 (tests): other workers' writes ignored, which must break a chain with conflicts; 3 (px_tr_can 2): the ring pointer's read unchecked
 
@@ -543,4 +546,5 @@ fn px_fxw(i: u64) -> u64 {
     return 0;
 }
 
-
+unitless exec_par_time "TL_PAR_TIME's switch (on: the split timers), read from the environment, not a time";
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

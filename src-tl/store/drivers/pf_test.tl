@@ -108,7 +108,7 @@ fn pt_r() -> u64 {
     return mpt_sl(bufaddr(pt_recs), PT_RC, wmul(i, rsz), rsz);
 }
 
-@span(return, n) fn pt_outp(off: u64, n: u64) -> u64 {
+@span(return, n) fn pt_outp(off: Off, n: u64) -> u64 {
     return mpt_sl(bufaddr(pt_out), PT_RC, off, n);
 }
 

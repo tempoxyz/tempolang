@@ -132,7 +132,7 @@ var xat_noix: u64;            // pooled transactions with no account index (the 
 @span(a, 20, out, 16) fn xe_adm_bal(a: u64, idx: u64, out: u64) -> u64 {
     let s = load8(a + 1) & 15;
     if s == 15 {
-        return XAD_R_ACCT;
+        return XadRej.Acct;
     }
     store64(out, xat_bal[s]);
     store64(out + 8, 0);
@@ -218,32 +218,32 @@ var xat_noix: u64;            // pooled transactions with no account index (the 
 fn xat_expect(rid: u64, s: u64, shape: u64, va: u64, vb: u64, gl: u64, ig: u64, mf: u64, extra: u64) -> u64 {
     let r = rid & XAT_RM;
     if shape == 0 {
-        return XAD_R_SHAPE;
+        return XadRej.Shape;
     }
     if xat_pend[r] != 0 {
-        return XAD_R_DUP;
+        return XadRej.Dup;
     }
     if xat_hok == 0 {
-        return XAD_R_HEAD;
+        return XadRej.Head;
     }
     let now = xat_now;
     if va != 0 && now < va {
-        return XAD_R_EARLY;
+        return XadRej.Early;
     }
     if vb <= now {
-        return XAD_R_EXPIRED;
+        return XadRej.Expired;
     }
     if vb - now > 300 {
-        return XAD_R_WINDOW;
+        return XadRej.Window;
     }
     if gl < ig || (xat_cap != 0 && gl > xat_cap) {
-        return XAD_R_GAS;
+        return XadRej.Gas;
     }
     if mf < xat_base {
-        return XAD_R_FEE;
+        return XadRej.Fee;
     }
     if xat_seen[r] > now {
-        return XAD_R_SEEN;
+        return XadRej.Seen;
     }
     if gl > 1000000 || mf > 1000000000000 || extra > 1000000000000 {
         return 99;                  // the model's arithmetic stays in 64 bits
@@ -251,13 +251,13 @@ fn xat_expect(rid: u64, s: u64, shape: u64, va: u64, vb: u64, gl: u64, ig: u64, 
     let need = (gl * mf + XAT_D - 1) / XAT_D + extra;
     let si = s & 15;
     if si == 15 {
-        return XAD_R_ACCT;
+        return XadRej.Acct;
     }
     if xat_bal[si] < wadd(xat_deb[si], need) {
-        return XAD_R_BAL;
+        return XadRej.Bal;
     }
     if xat_np >= XAD_POOL || xat_np >= 262144 {
-        return XAD_R_FULL;
+        return XadRej.Full;
     }
     xat_deb[si] = wadd(xat_deb[si], need);
     xat_need[r] = need;
@@ -646,9 +646,9 @@ fn xat_run(m: u64) -> u64 {
         if want == 99 {
             xat_fail(9);
         }
-        if want == 0 && code == XAD_R_FULL && (f & XR_F_ADMIT) == 0 && xe_adm_count(16) > xat_nrun {
+        if want == 0 && code == XadRej.Full && (f & XR_F_ADMIT) == 0 && xe_adm_count(16) > xat_nrun {
             xat_unadmit(load64(r + XR_REPLAY + 8));
-            want = XAD_R_FULL;
+            want = XadRej.Full;
         }
         if want == 0 {
             if (f & XR_F_ADMIT) == 0 || code != 0 {
@@ -698,7 +698,7 @@ fn xat_check() -> u64 {
 
 // FULL 2: the probe caps lowered and the homes narrowed (xe_adm_test_cap:
 // probes of 4 cells, shifts of 3, 256 pending homes and 4 debit homes), so
-// full probe runs (refused XAD_R_FULL, counted) and tombstones happen. No
+// full probe runs (refused XadRej.Full, counted) and tombstones happen. No
 // model: each fresh transaction is admitted or refused full; the same batch
 // again, each admitted one is a duplicate; after each round's random
 // finalizes every live cell lies within the cap of its home with no empty
@@ -766,10 +766,10 @@ fn xat_caps(n: u64) -> u64 {
             let f = xr_flags(r);
             xat_exp[i] = 0;
             if (f & XR_F_ADMIT) == 0 {
-                if ((f >> 8) & 255) != XAD_R_FULL {
+                if ((f >> 8) & 255) != XadRej.Full {
                     xat_fail(30);
                 }
-                xat_exp[i] = XAD_R_FULL;
+                xat_exp[i] = XadRej.Full;
             }
             xr_set_colf(r, XR_NOCOL, XR_NOCOL, XR_F_HOT | XR_F_SENDER);
             i = i + 1;
@@ -780,10 +780,10 @@ fn xat_caps(n: u64) -> u64 {
         while i < m && i < XAT_B fuel 300 {
             let f = xr_flags(recs + XR_SZ * i);
             let code = (f >> 8) & 255;
-            if xat_exp[i] == 0 && code != XAD_R_DUP {
+            if xat_exp[i] == 0 && code != XadRej.Dup {
                 xat_fail(31);
             }
-            if xat_exp[i] != 0 && (f & XR_F_ADMIT) == 0 && code != XAD_R_FULL {
+            if xat_exp[i] != 0 && (f & XR_F_ADMIT) == 0 && code != XadRej.Full {
                 xat_fail(32);
             }
             i = i + 1;
@@ -816,6 +816,24 @@ fn main() -> u64 {
     let n = xat_num(2, 20000);
     let full = xat_num(3, 0);
     xat_x = wadd(xat_mix(seed), 1);
+    // a verdict keeps the calldata's offset (odd and even) and drops a stale code
+    let fo = 0;
+    while fo < 2 fuel 2 {
+        let r0 = bufaddr(xat_recs);
+        let off = 77 + fo;
+        let fl = XR_F_HOT | XR_F_SENDER | XR_F_ADMIT | (XR_K_MEMO << XR_K_SHIFT) | (9 << 8) | (off << XR_CD_SHIFT);
+        xr_set_colf(r0, 1, 2, fl);
+        xad_refuse(r0, XadRej.Full);
+        let g = xr_flags(r0);
+        if ((g >> XR_CD_SHIFT) & 4095) != off || ((g >> 8) & 255) == 9 || (g & XR_F_ADMIT) != 0 || ((g >> XR_K_SHIFT) & 15) != XR_K_MEMO {
+            xat_fail(15);
+        }
+        let h = (fl & XAD_FLKEEP) | XR_F_ADMIT;
+        if ((h >> XR_CD_SHIFT) & 4095) != off || ((h >> 8) & 255) != 0 || (h & XR_F_ADMIT) == 0 {
+            xat_fail(16);
+        }
+        fo = fo + 1;
+    }
     // 128-bit fees
     let k = 0;
     while k < 4000 fuel 4000 {
@@ -919,7 +937,7 @@ fn main() -> u64 {
     if np != 0 || xad_aud_deb != 0 || xad_aud_bad != 0 || xe_adm_pooled() != 0 {
         xat_fail(15);
     }
-    if full == 1 && (xat_full != XAD_POOL || xat_codes[XAD_R_FULL] == 0) {
+    if full == 1 && (xat_full != XAD_POOL || xat_codes[XadRej.Full] == 0) {
         xat_fail(16);
     }
     // the token columns: pathUSD 0, AlphaUSD 1, then two of 3..6 first come,
@@ -944,8 +962,8 @@ fn main() -> u64 {
     if full == 0 && n >= 20000 {
         // every refusal the stream aims at happened
         let c = 1;
-        while c <= XAD_R_HEAD && c < 16 fuel 16 {
-            if c != XAD_R_FULL && c != XAD_R_IDX && xat_codes[c] == 0 {
+        while c <= XadRej.Head && c < 16 fuel 16 {
+            if c != XadRej.Full && c != XadRej.Idx && xat_codes[c] == 0 {
                 xat_fail(2000 + c);
             }
             c = c + 1;

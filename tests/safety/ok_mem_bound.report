@@ -1,0 +1,10 @@
+fn tb_init line 14 cost 6 traps 2 unproven 1 raw 0
+fn use_buf line 21 cost 5 traps 2 unproven 1 raw 0
+fn main line 27 cost 356 traps 9 unproven 2 raw 1 alloc
+site 18 kind 12
+site 23 kind 12
+site 30 kind 12
+site 33 kind 12
+site 39 kind 15
+summary fns 3 bounded 3 recursive 0 unbounded 0 bound_attr 0 total_attr 0 traps 13 unproven 4 raw 1 alloc_fns 1 run_reach 0 alloc_in_run 0 violations 0 inferred 0 dropped 0
+region: 2 raw sites and 0 additions proven, 0 call sites checked, 0 functions with requirements

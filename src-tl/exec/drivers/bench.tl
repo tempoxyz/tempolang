@@ -5,8 +5,8 @@
 // with a stack-neutral BODY of bn_ops opcodes.
 var bn_arg: [u8; 64];
 var bn_hex: [u8; 512];
-var bn_n: u64;
-var bn_ops: u64;
+var bn_n: Len;
+var bn_ops: Len;
 var bn_X: [u8; 66] = "7fe5d6c7b8a9f0e1d2c3b4a5968778695a4b3c2d1e0ffedcba98765432100f1e2d";
 
 fn bn_put(h: u64) -> u64 {
@@ -28,7 +28,7 @@ fn bn_b(v: u64) -> u64 {
     return 0;
 }
 
-fn bn_label(off: u64, n: u64) -> u64 {
+fn bn_label(off: Off, n: u64) -> u64 {
     let i = 0;
     while i < n fuel 24 {
         put(bn_lbl[off + i]);

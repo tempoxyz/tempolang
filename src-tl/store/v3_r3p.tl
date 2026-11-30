@@ -26,6 +26,8 @@
 //   - d > D (or a trie without buckets): the leaves under the prefix (one:
 //     LEAF; more: LEAVES, at most R3_LVCAP, else their NODE built here).
 
+@deterministic;
+
 const V3P_LVB = 917504;           // R3_LVCAP * R3_LE
 
 var v3p_slot: [u64; 16];          // the workers' reader slots (v2e_reserve's id + 1)
@@ -77,9 +79,9 @@ fn v3p_hold() -> u64 {
 // The leaves under the first d nibbles of key into v2's leaf array 0: their
 // count (also v3p_n, remembered for r3p_leaves).
 @span(owner, 32, key, 32) fn v3p_read(st: u64, owner: u64, key: u64, d: u64) -> u64 {
-    let x = V2X_FS;
+    let x = V2Idx.Fs;
     if st == 0 {
-        x = V2X_FA;
+        x = V2Idx.Fa;
     }
     let dd = d;
     if dd > 15 {
@@ -122,7 +124,7 @@ fn v3p_hold() -> u64 {
     v2_cp32(out, l);
     pf_w64(out, R3_SB, 88, vl);
     rlp_copy_from(out, R3_SB, 96, l, V2_LR, 40, vl);
-    return R3_LEAF;
+    return R3Sum.Leaf;
 }
 
 // A NODE answer: a sample key under the prefix, the branch depth b and the
@@ -140,27 +142,27 @@ fn v3p_hold() -> u64 {
     if v3p_canary == 1 {
         pf_w8(out, R3_SB, 49, pf_r8(out, R3_SB, 49) ^ 1);
     }
-    return R3_NODE;
+    return R3Sum.Node;
 }
 
 // The answer from the leaves under the prefix.
 @span(owner, 32, key, 32, out, R3_SB) fn v3p_from_leaves(st: u64, owner: u64, key: u64, d: u64, out: u64) -> u64 {
     let n = v3p_read(st, owner, key, d);
     if n == 0 {
-        return R3_EMPTY;
+        return R3Sum.Empty;
     }
     if n == 1 {
         return v3p_leaf_out(v2_lrp(0, 0), out);
     }
     if n <= R3_LVCAP {
-        return R3_LEAVES;
+        return R3Sum.Leaves;
     }
     // too many to list: their branch, built here
     v3p_ok = 0;
     let s = bufaddr(v3p_sum);
     v2_build(66, 0, 0, n, d, s);
     v3p_n_build = wadd(v3p_n_build, 1);
-    if v2_s_kind(s) != V2_NODE {
+    if v2_s_kind(s) != V2Kind.Node {
         return v2_halt(V2_HALT + 8);
     }
     return v3p_node_out(mpt_sl(s, V2_SE, 32, 32), v2_s_lcp(s), mpt_sl(s, V2_SE, 0, 32), out);
@@ -252,11 +254,11 @@ fn v3p_hold() -> u64 {
     v3p_n_sum = wadd(v3p_n_sum, 1);
     let s = v2_sp(t, d, v3p_pre(key, d));
     let kind = v2_s_kind(s);
-    if kind == V2_EMPTY {
-        return R3_EMPTY;
+    if kind == V2Kind.Empty {
+        return R3Sum.Empty;
     }
     let known = load8(s + 66);
-    if kind == V2_LEAF {
+    if kind == V2Kind.Leaf {
         if known != 1 {
             return v3p_from_leaves(st, owner, key, d, out);
         }
@@ -268,7 +270,7 @@ fn v3p_hold() -> u64 {
         v2_cp32(out, mpt_sl(s, V2_SE, 32, 32));
         pf_w64(out, R3_SB, 88, vl);
         rlp_copy_from(out, R3_SB, 96, vp, V2_VE, 8, vl);
-        return R3_LEAF;
+        return R3Sum.Leaf;
     }
     let lcp = v2_s_lcp(s);
     if lcp < d {

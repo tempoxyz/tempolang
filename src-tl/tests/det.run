@@ -47,3 +47,17 @@ check0 < tests/det/ok_det_escape.tl => tests/det/ok_det_escape.report
 !1 check0 < tests/det/reject_det_madvise.tl => tests/det/reject_det_madvise.report
 build0 < tests/det/ok_det_madvise.tl
 check0 < tests/det/ok_det_madvise.tl => tests/det/ok_det_madvise.report
+build0 < tests/det/ok_det_fn_escape.tl
+check0 < tests/det/ok_det_fn_escape.tl => tests/det/ok_det_fn_escape.report
+!1 build0 < tests/det/reject_det_fn_escape_var.tl => tests/det/reject_det_fn_escape_var.out
+!1 check0 < tests/det/reject_det_fn_escape_var.tl => tests/det/reject_det_fn_escape_var.report
+!1 build0 < tests/det/reject_det_fn_both.tl => tests/det/reject_det_fn_both.out
+!1 check0 < tests/det/reject_det_fn_both.tl => tests/det/reject_det_fn_both.report
+!1 build0 < tests/det/reject_det_fn_escape_callee.tl => tests/det/reject_det_fn_escape_callee.out
+!1 check0 < tests/det/reject_det_fn_escape_callee.tl => tests/det/reject_det_fn_escape_callee.report
+build0 < tests/det/ok_det_shadow.tl
+check0 < tests/det/ok_det_shadow.tl => tests/det/ok_det_shadow.report
+!1 build0 < tests/det/reject_det_shadow_global.tl => tests/det/reject_det_shadow_global.out
+!1 check0 < tests/det/reject_det_shadow_global.tl => tests/det/reject_det_shadow_global.report
+!1 build0 < tests/det/reject_fold_escape.tl => tests/det/reject_fold_escape.out
+!1 check0 < tests/det/reject_fold_escape.tl => tests/det/reject_fold_escape.report

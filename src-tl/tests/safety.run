@@ -32,6 +32,12 @@ check0 < tests/safety/ok_must_loop.tl => tests/safety/ok_must_loop.report
 !1 check0 < tests/safety/reject_total_div.tl => tests/safety/reject_total_div.report
 !1 build0 < tests/safety/reject_total_index.tl => tests/safety/reject_total_index.out
 !1 check0 < tests/safety/reject_total_index.tl => tests/safety/reject_total_index.report
+!1 build0 < tests/safety/reject_total_halt.tl => tests/safety/reject_total_halt.out
+!1 check0 < tests/safety/reject_total_halt.tl => tests/safety/reject_total_halt.report
+!1 build0 < tests/safety/reject_halt_untyped.tl => tests/safety/reject_halt_untyped.out
+!1 check0 < tests/safety/reject_halt_untyped.tl => tests/safety/reject_halt_untyped.report
+build0 < tests/safety/ok_halts.tl
+check0 < tests/safety/ok_halts.tl => tests/safety/ok_halts.report
 !1 build0 < tests/safety/reject_infer_trusted_caller.tl => tests/safety/reject_infer_trusted_caller.out
 !1 check0 < tests/safety/reject_infer_trusted_caller.tl => tests/safety/reject_infer_trusted_caller.report
 !1 build0 < tests/safety/reject_infer_widen.tl => tests/safety/reject_infer_widen.out
@@ -541,6 +547,12 @@ build0 < tests/safety/ok_once_call_first.tl
 check0 < tests/safety/ok_once_call_first.tl => tests/safety/ok_once_call_first.report
 build0 < tests/safety/ok_run_mmap.tl
 check0 < tests/safety/ok_run_mmap.tl => tests/safety/ok_run_mmap.report
+build0 < tests/safety/ok_run_report.tl
+check0 < tests/safety/ok_run_report.tl => tests/safety/ok_run_report.report
+build0 < tests/safety/ok_run_warm.tl
+check0 < tests/safety/ok_run_warm.tl => tests/safety/ok_run_warm.report
+!1 build0 < tests/safety/reject_run_report_word.tl => tests/safety/reject_run_report_word.out
+!1 check0 < tests/safety/reject_run_report_word.tl => tests/safety/reject_run_report_word.report
 !1 build0 < tests/safety/reject_once_else.tl => tests/safety/reject_once_else.out
 !1 check0 < tests/safety/reject_once_else.tl => tests/safety/reject_once_else.report
 !1 build0 < tests/safety/reject_once_guard2.tl => tests/safety/reject_once_guard2.out
@@ -726,6 +738,31 @@ check0 < tests/safety/pv_sums.tl => tests/safety/pv_sums.report
 build0 sums < tests/safety/pv_sums.tl => tests/safety/pv_sums.sums
 check0 < tests/safety/pv_span_cut.tl => tests/safety/pv_span_cut.report
 build0 sums < tests/safety/pv_span_cut.tl => tests/safety/pv_span_cut.sums
+# A span length a marked caller bounds only by region facts is checked on
+# entry (pv_span_sl: dec_t's insns count holds the check, dec_u's not).
+check0 < tests/safety/pv_span_sl.tl => tests/safety/pv_span_sl.report
+build0 insns < tests/safety/pv_span_sl.tl => tests/safety/pv_span_sl.insns
+# Taint (tl0c/safety.tl sf_pv_taint): the functions whose region-proven
+# sums keep their trap because a region contract some call did not prove
+# may break their facts: a callee with a contract on its parameters
+# (pv_taint_callee), a caller of a function that gives results a region
+# (pv_taint_caller), users of a span global (pv_taint_global); not a
+# callee with only a @span(return, ...) (pv_taint_ret), nor span global
+# users when nothing marked assigns it (pv_taint_global_free).
+check0 < tests/safety/pv_taint_callee.tl => tests/safety/pv_taint_callee.report
+build0 sums < tests/safety/pv_taint_callee.tl => tests/safety/pv_taint_callee.sums
+check0 < tests/safety/pv_taint_caller.tl => tests/safety/pv_taint_caller.report
+build0 sums < tests/safety/pv_taint_caller.tl => tests/safety/pv_taint_caller.sums
+check0 < tests/safety/pv_taint_global.tl => tests/safety/pv_taint_global.report
+build0 sums < tests/safety/pv_taint_global.tl => tests/safety/pv_taint_global.sums
+check0 < tests/safety/pv_taint_global_free.tl => tests/safety/pv_taint_global_free.report
+build0 sums < tests/safety/pv_taint_global_free.tl => tests/safety/pv_taint_global_free.sums
+check0 < tests/safety/pv_taint_ret.tl => tests/safety/pv_taint_ret.report
+build0 sums < tests/safety/pv_taint_ret.tl => tests/safety/pv_taint_ret.sums
+# A function still marked keeps the wider rules' marks at its callees
+# (pv_taint_same: per-function sums as before the narrower rules).
+check0 < tests/safety/pv_taint_same.tl => tests/safety/pv_taint_same.report
+build0 sums < tests/safety/pv_taint_same.tl => tests/safety/pv_taint_same.sums
 # Accessor guards (tl0c/safety.tl sf_gd_call): "guards proven P kept K",
 # the inlined accessors' halting ifs the checker proved false at the call.
 check0 < tests/safety/gd_sums.tl => tests/safety/gd_sums.report
@@ -893,3 +930,30 @@ check0 < tests/safety/ok_insns_dn_pre.tl => tests/safety/ok_insns_dn_pre.report
 build0 insns < tests/safety/ok_insns_dn_pre.tl => tests/safety/ok_insns_dn_pre.insns
 !1 build0 < tests/safety/reject_insns_dn_pre_over.tl => tests/safety/reject_insns_dn_pre_over.out
 !1 check0 < tests/safety/reject_insns_dn_pre_over.tl => tests/safety/reject_insns_dn_pre_over.report
+# Memory bounds (tl0c/mem.tl): tlc mem0's report, @mem_budget's 212 (over)
+# and 213 (no bound), in check0 and mem0; build0 is unchanged by them.
+build0 < tests/safety/ok_mem_bound.tl
+mem0 < tests/safety/ok_mem_bound.tl => tests/safety/ok_mem_bound.mem
+check0 < tests/safety/ok_mem_bound.tl => tests/safety/ok_mem_bound.report
+!1 mem0 < tests/safety/reject_mem_over.tl => tests/safety/reject_mem_over.mem
+!1 check0 < tests/safety/reject_mem_over.tl => tests/safety/reject_mem_over.report
+!1 mem0 < tests/safety/reject_mem_unbounded.tl => tests/safety/reject_mem_unbounded.mem
+!1 check0 < tests/safety/reject_mem_unbounded.tl => tests/safety/reject_mem_unbounded.report
+# Resident bounds (tl0c/mem.tl @mem_fill): a fixed mapping counted at its
+# fill counter's capacity (an input) in the resident bound, which main's
+# @mem_budget checks; 214 when the counter is held only by a constant.
+build0 < tests/safety/ok_mem_fill.tl
+mem0 < tests/safety/ok_mem_fill.tl => tests/safety/ok_mem_fill.mem
+check0 < tests/safety/ok_mem_fill.tl => tests/safety/ok_mem_fill.report
+!1 mem0 < tests/safety/reject_mem_fill.tl => tests/safety/reject_mem_fill.mem
+!1 check0 < tests/safety/reject_mem_fill.tl => tests/safety/reject_mem_fill.report
+# Phase 2's default-on rules (halting wrappers, first-use blocks and flags
+# set after calls, local once flags, counters, call values, fill-if-zero
+# locals, cycles that map nothing, read-only descriptor mappings) and the
+# @mem_once escape: a finite bound that runs; 215 for an arena regrowth
+# that does not double (and the @mem_grow escape, counted).
+build0 < tests/safety/ok_mem_rules.tl
+mem0 < tests/safety/ok_mem_rules.tl => tests/safety/ok_mem_rules.mem
+check0 < tests/safety/ok_mem_rules.tl => tests/safety/ok_mem_rules.report
+!1 mem0 < tests/safety/reject_mem_regrow.tl => tests/safety/reject_mem_regrow.mem
+!1 check0 < tests/safety/reject_mem_regrow.tl => tests/safety/reject_mem_regrow.report

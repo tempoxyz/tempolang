@@ -3,6 +3,8 @@
 // hash) sum frames, gas used, self and inclusive ns. At the 2^k-th top-level
 // frame (and every 4096) ./tl-evprof.txt gets "total frames gas self_ns",
 // then the top 64 by self ns: "<code hash> len frames gas self_ns incl_ns".
+@deterministic;
+
 const AP_N = 8192;
 var ap_state: u64;               // 0 unread, 1 off, 2 on
 var ap_envp: [u8; 24] = "/proc/self/environ";
@@ -47,6 +49,14 @@ var ap_pk: [u64; 64];
         }
     }
     return 0;
+}
+
+// The profile's OS seam (tl0c/det.tl): the clock it times frames with, the
+// environment read that turns it on, and the profile file it writes.
+world aot_prof_os {
+    clock: ap_now;
+    env: ap_env_read;
+    disk: ap_sys;
 }
 
 fn ap_enter(depth: u64) -> u64 {

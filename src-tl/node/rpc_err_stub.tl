@@ -3,6 +3,8 @@
 // rpc_set_data_json), keeping the error in globals the driver writes out.
 // A build with node/rpc.tl drops this file.
 
+@deterministic;
+
 var rpc_e_on: u64;          // an error is set
 var rpc_e_neg: u64;         // 1: the code is negative
 var rpc_e_code: u64;        // its magnitude

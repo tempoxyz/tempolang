@@ -992,3 +992,4 @@ fn main() -> u64 {
     }
     return dst_sweep(seeds, views, base, only_c, only_m);
 }
+@kinds("a test or tool driver: compares its K_, M_ kinds as numbers");
