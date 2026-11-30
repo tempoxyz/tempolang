@@ -1525,6 +1525,20 @@ fn rg_span_call(j: u64, base: u64, na: u64, line: u64) -> u64 {
         }
         sf_pv_ur(j, ok);
         sf_pv_us(j, ok);
+        // n * K below 2^47 by n's interval, or only by region facts
+        // (sf_pvsl: then a caller in sf_pvtr leaves it unproven)
+        if ok && sf_quiet == 0 && sf_infer == 0 && lk == 2 && sc < na && ss >= 1 && sf_pvat < MAX_TOK {
+            if base >= SF_ARGS || sc >= SF_ARGS {
+                fail_at(1, 0);
+            }
+            let xl = base + sc;
+            if xl >= SF_ARGS {
+                fail_at(1, 0);
+            }
+            if sf_ash[xl] > SF_ADDR_TOP / ss {
+                sf_pvsl[sf_pvat] = 1;
+            }
+        }
         sf_sitek(ok, line, 19);
         let st = 4;
         if sw == 3 {
