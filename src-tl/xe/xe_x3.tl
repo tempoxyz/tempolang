@@ -490,6 +490,7 @@ fn x3_init() -> u64 {
     hd_zero(s, X3_SB);
     hd_u64_32(mem_sl(s, X3_SB, X3_SKP, 32), HD_RING_PTR);
     x3_prefault();
+    x3_prefault_blk();
     return 0;
 }
 
@@ -520,6 +521,57 @@ var x3_pfd: u64;                   // 1 once x3_prefault ran
     xo_populate(x3_rsm(), X3_RSB);
     xo_populate(x3_hdm(), X3_HDB);
     xo_populate(x3_hlm(), X3_HLB);
+    return 0;
+}
+
+// The proposal's own scratch faulted in at x3_init too, each at its
+// capacity: the hot positions' scratch (X3_TSB, 256 B a position) and
+// result cells (X3_RESB), the dirty-cell list (X3_DLB, 3 a transaction),
+// the walks' staging (X3_STPB, X3_STSB: XE_KB slots), the marks beside
+// admission's slab (X3_MKB, a cell per ref) and the reverse map's used
+// cells (8 x xi_cap(): x3_rm_mask, 8 MiB at TL_XE_ACCTS=262144). A block of
+// 30,000 transactions writes 7.3 of the 8 MiB of positions and nearly all
+// the rest, so the first full blocks faulted about 2,000 new pages each and
+// the steady state holds them anyway. Mapped shared, as x3_prefault's.
+var x3_pfb: u64;                   // 1 once x3_prefault_blk ran
+@once fn x3_prefault_blk() -> u64 {
+    if x3_pfb != 0 {
+        return 0;
+    }
+    x3_pfb = 1;
+    if x3_tsm_p == 0 {
+        x3_tsm_p = nd_mmap_shared(X3_TSB);
+    }
+    if x3_resm_p == 0 {
+        x3_resm_p = nd_mmap_shared(X3_RESB);
+    }
+    if x3_dlm_p == 0 {
+        x3_dlm_p = nd_mmap_shared(X3_DLB);
+    }
+    if x3_stpb_p == 0 {
+        x3_stpb_p = nd_mmap_shared(X3_STPB);
+    }
+    if x3_stsl_p == 0 {
+        x3_stsl_p = nd_mmap_shared(X3_STSB);
+    }
+    if x3_mkm_p == 0 {
+        x3_mkm_p = nd_mmap_shared(X3_MKB);
+    }
+    if x3_rmm_p == 0 {
+        x3_rmm_p = nd_mmap_shared(X3_RMB);
+    }
+    xo_populate(x3_tsm(), X3_TSB);
+    xo_populate(x3_resm(), X3_RESB);
+    xo_populate(x3_dlm(), X3_DLB);
+    let c = 0;
+    while c < XE_KB fuel XE_KB {
+        xo_populate(x3_stpb(c), XFE_PBS);
+        xo_populate(x3_stsl(c), XFE_SLS);
+        c = c + 1;
+    }
+    xo_populate(x3_mkm(), X3_MKB);
+    let nb = x3_rm_used();
+    xo_populate(mem_sl(x3_rmm(), X3_RMB, 0, nb), nb);
     return 0;
 }
 
@@ -830,6 +882,15 @@ fn x3_rm_mask() -> u64 {
         x3_rmask = m;
     }
     return x3_rmask;
+}
+
+// The reverse map's used bytes (x3_rm_mask's cells).
+fn x3_rm_used() -> u64 {
+    let m = x3_rm_mask();
+    if m >= X3_RMN {
+        return X3_RMB;
+    }
+    return 4 * (m + 1);
 }
 
 // Account i under slot key k32 (one of its keys). A cell already naming i
