@@ -9,7 +9,9 @@
 #   bash scripts/engine/xe_box.sh gate                     the all-core clock on CPUS 0-7
 #   STATE_FILES=xe bash scripts/engine/xe_box.sh pack OUT   scripts/harness/pack.sh with syms
 #   sudo -E bash scripts/engine/xe_box.sh run TAG BUNDLE [VAR=value ...]
-#                                                          one cold phase at TPS (150000) offered
+#                                                          one cold phase at TPS (150000) offered;
+#                                                          fails when a front worker's Private_Dirty
+#                                                          passes FWPD_MAX_KB (loadprof/fwpd.py)
 #   bash scripts/engine/xe_box.sh show TAG...              tps, block p50/p99, oom, peak memory, import
 #   sudo -E bash scripts/engine/xe_box.sh d3run TAG BUNDLE [VAR=value ...]
 #                                                          the same over disk3 (tempolang@disk3, BUNDLE a
@@ -27,7 +29,9 @@
 # env: SD (/data/storage), DS (bloat1gf), TPS (150000), DURATION (60), MEM_CAP (24G:
 # the scoreboard's; a larger cap is a diagnostic row), VERIFY (1: run verifies
 # its load's chain; 0 skips), VERIFY_BUNDLE (the STATE_FILES=full bundle that
-# imports it, packed into $SD/bundle-verify-full when absent).
+# imports it, packed into $SD/bundle-verify-full when absent), FWPD_MAX_KB
+# (32768: a front worker keeps only its buffers' touched pages; huge pages on
+# its per-connection buffers once took 300 MB each).
 # run's results: $SD/results/TAG.jsonl and TAG.load.tempolang@mem.out, the
 # psamp snapshots ($SD/results/TAG.tree.jsonl, for loadprof/breakdown.py) and
 # the node log's path in $SD/results/TAG.logname.
@@ -60,12 +64,22 @@ run)
   [ -n "$(ls -A "$imp" 2> /dev/null)" ] || { rm -rf "$imp"; GROUP=imp-mem AXES=import sh scripts/storage/stage100.sh import tempolang@mem; }
   [ -n "$(ls -A "$imp" 2> /dev/null)" ] || { echo "xe_box: import of $DS failed ($imp is empty)" >&2; exit 1; }
   python3 scripts/engine/loadprof/psamp.py "$SD/results/$tag" 900 0.01 & sp=$!
+  rm -f "$SD/results/$tag.fwpd" "$SD/results/$tag.fwpd.stop"
+  python3 scripts/engine/loadprof/fwpd.py "$SD/results/$tag" 900 2 & fp=$!
   rm -f "$SD/results/$tag.store"
   env "$@" LOAD_STORE="$SD/results/$tag.store" TPS=${TPS:-150000} TXGEN_SEND_ARGS="--max-pending 0" GROUP=$tag sh scripts/storage/stage100.sh load tempolang@mem || echo "xe_box: load $tag failed" >&2
   kill $sp; wait $sp 2> /dev/null
+  touch "$SD/results/$tag.fwpd.stop"; wait $fp 2> /dev/null
   ls -t "$SD"/logs/load-tempolang-$DS-*.log | head -1 > "$SD/results/$tag.logname"
+  # a front worker's private memory (loadprof/fwpd.py): its buffers' touched
+  # pages only, at most FWPD_MAX_KB (32 MiB)
+  fw=$(awk '$1 == "fw_private_dirty_max_kb" { print $2 }' "$SD/results/$tag.fwpd" 2> /dev/null)
+  printf '{"metric":"fw_private_dirty_max_kb","value":%s}\n' "${fw:-0}" >> "$SD/results/$tag.jsonl"
+  fwfail=0
+  if [ "${fw:-0}" -gt "${FWPD_MAX_KB:-32768}" ]; then echo "xe_box: $tag: FAIL: a front worker held ${fw} kB private (over ${FWPD_MAX_KB:-32768})" >&2; fwfail=1; fi
   # every xe row carries its chain's import by a full validator
-  [ "${VERIFY:-1}" = 0 ] || bash "$0" verify "$tag" ;;
+  vr=0; [ "${VERIFY:-1}" = 0 ] || bash "$0" verify "$tag" || vr=1
+  [ "$fwfail" = 0 ] && [ "$vr" = 0 ] ;;
 d3run)
   tag=${1:?d3run TAG BUNDLE}; bundle=${2:?d3run TAG BUNDLE}; shift 2
   export DS TL_FRONT_DISK3=$bundle CPUS=0-7 MEM_CAP=${MEM_CAP:-24G} COLD=1 DURATION=${DURATION:-60} PROFILE=0 PHASES=${PHASES:-cold}
@@ -156,7 +170,7 @@ verify)
 show)
   for t in "$@"; do
     printf '%s' "$t"
-    for m in tps block_p50_ms block_p99_ms blocks import_ok import_first_bad; do
+    for m in tps block_p50_ms block_p99_ms blocks import_ok import_first_bad fw_private_dirty_max_kb; do
       printf ' %s=%s' $m "$(grep -ho "\"metric\":\"$m\",\"value\":[0-9.]*" "$SD/results/$t.jsonl" 2> /dev/null | head -1 | sed 's/.*://')"
     done
     awk '$2 ~ /^load\.(oom|peak_rss_bytes|cgroup_peak_bytes)$/ { printf " %s=%s", substr($2, 6), $5 }' $SD/results/$t.load.tempolang@*.out 2> /dev/null
