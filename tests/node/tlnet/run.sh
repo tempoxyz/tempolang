@@ -59,8 +59,6 @@
 # env: TLNET_BIN (a validator already built from this tree), KEEP (a directory
 #      to copy the validators' logs and journals into on failure), TLNET_LOCK
 #      (the lock that keeps runs on one host apart: tests/node/tlnet/lock.sh)
-#      TLNET_OVERLAP (1: every validator gossips to the others and runs
-#      with val_glue.tl's overlap, "G *" and "O 1" on its node input)
 # Exits 1 on any failure.
 set -eu
 TLC=$1
@@ -81,10 +79,7 @@ GEN="2 3 4 5 6"; ALL="$GEN 7"; SLOTS=$ALL
 while read -r i k s; do
   echo "$k" > "$OUT/key$i"
   if [ "$s" = - ]; then echo - > "$OUT/sharearg$i"; else echo "$s" > "$OUT/share$i"; echo "$OUT/share$i" > "$OUT/sharearg$i"; fi
-  # TL_SUBBLK: sub-blocks go to the gossip peers ("G *": every peer is tl);
-  # TLNET_OVERLAP: so do the overlap's streams ("O <n>" turns it on)
-  G=""; [ "${TL_SUBBLK:-0}" = 0 ] && [ -z "${TLNET_OVERLAP:-}" ] || G="G *"
-  : > "$OUT/m$i"; { echo "M $OUT/m$i"; [ -z "$G" ] || echo "$G"; [ -z "${TLNET_OVERLAP:-}" ] || echo "O $TLNET_OVERLAP"; cat "$OUT/node0.txt"; } > "$OUT/in$i"
+  : > "$OUT/m$i"; { echo "M $OUT/m$i"; cat "$OUT/node0.txt"; } > "$OUT/in$i"
 done < $D/slots.txt
 # tx NAME: txs.txt's transaction NAME into every validator's mempool
 tx() { x=$(awk -v n="$1" '$1 == n { print $2 }' $D/txs.txt); for i in $ALL; do echo "T $x" >> "$OUT/m$i"; done; }
@@ -137,15 +132,7 @@ np=0; for i in $GEN; do [ "$(grep -c '^P ' "$OUT/o$i")" -gt 0 ] && np=$((np + 1)
 nsp=0; nfk=0; for i in $GEN; do u=$(grep -ao 'spec built/used [0-9]*/[0-9]*' "$OUT/e$i" | tail -1 | sed 's/.*\///'); nsp=$((nsp + ${u:-0}))
   f=$(grep -ao 'spec forks/waits/lost [0-9/]*' "$OUT/e$i" | tail -1); echo "  slot $i: $(grep -ao 'spec built/used [0-9/]*' "$OUT/e$i" | tail -1) $f $(grep -ao 'spec other leader [0-9]*' "$OUT/e$i" | tail -1)"
   f=${f#spec forks/waits/lost }; f=${f%%/*}; nfk=$((nfk + ${f:-0})); done
-# under TL_SUBBLK the leader seals sub-block unions instead (node/val_glue.tl
-# vg_sb_*): every validator built and sent sub-blocks, and leaders took them
-if [ -n "${TL_SUBBLK:-}" ] && [ "${TL_SUBBLK:-0}" != 0 ]; then
-  nb=0; ni=0; for i in $GEN; do x=$(grep -ao 'subblk req/rin/built/btx/bms/in/used/union/wait/late [0-9/]*' "$OUT/e$i" | tail -1 | sed 's/.* //')
-    echo "  slot $i: subblk $x"; nb=$((nb + $(echo "${x:-0/0/0}" | cut -d/ -f3))); ni=$((ni + $(echo "${x:-0/0/0/0/0/0}" | cut -d/ -f6))); done
-  [ $nb -gt 0 ] && [ $ni -gt 0 ] && echo "sub-blocks built and taken: ok ($nb built, $ni taken)" || { echo "sub-blocks built and taken: FAIL ($nb built, $ni taken)"; fail=1; }
-else
-  [ $nsp -gt 0 ] && [ $nfk -gt 0 ] && echo "speculative blocks proposed: ok" || { echo "speculative blocks proposed: FAIL"; fail=1; }
-fi
+[ $nsp -gt 0 ] && [ $nfk -gt 0 ] && echo "speculative blocks proposed: ok" || { echo "speculative blocks proposed: FAIL"; fail=1; }
 ne=0; for i in $GEN; do grep -q '^EPOCH 0 ' "$OUT/e$i" && grep -q '^EPOCH 1 ' "$OUT/e$i" && ne=$((ne + 1)); done
 [ $ne = 5 ] && echo "epochs 0 and 1 ended: 5 of 5" || { echo "epochs 0 and 1 ended: FAIL ($ne of 5)"; fail=1; }
 entered 7 0 noshare && entered 7 1 noshare && entered 7 $k share && echo "slot 7 added: ok" || { echo "slot 7 added: FAIL"; fail=1; }

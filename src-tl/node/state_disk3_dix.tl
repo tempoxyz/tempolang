@@ -18,12 +18,19 @@
 // at 1,032 live keys: 1 stash put in 100,516), and the stash overflows
 // (d3d_put refuses; the seam halts) only when five such keys are pending
 // at once. The seed (d3d_init) keeps a block's digest from picking
-// its cell.
+// its cell. The cells and the stash are @keyed(d3d_seed) (tl0c/det.tl):
+// only d3d_init, d3d_home, d3d_findw, d3d_put and d3d_del read the seed or
+// walk them, and d3d_stat's stash count is a @commutative fold. Which keys
+// land in the stash, and so whether d3d_put refuses, still depends on the
+// seed; the seed itself comes from the caller (node/state_disk3_xe.tl:
+// the clock and the pid, through seams the rule does not follow).
 //
 // Tests: src-tl/tests/d3e_dix.tl (random puts, finds and deletions against
 // a model, with homes and first words drawn to collide; canaries).
 //
 // Checked.
+
+@deterministic;
 
 const D3D_N = 1040;                // slots (node/state_disk3_xe.tl's D3E_OV)
 const D3D_IXN = 65536;             // cells
@@ -34,16 +41,16 @@ const D3D_NONE = 18446744073709551615;
 
 var d3d_dw: [u64; 4160];           // slot x's digest: words 4x .. 4x + 3 (little-endian loads of its bytes)
 var d3d_in: [u64; 1040];           // 1: slot x is in the table
-var d3d_ck0: [u64; 65536];         // a cell's digest words
-var d3d_ck1: [u64; 65536];
-var d3d_ck2: [u64; 65536];
-var d3d_ck3: [u64; 65536];
-var d3d_ixv: [u64; 65536];         // its slot + 1 (0: empty)
-var d3d_sk0: [u64; 4];             // the stash: digest words
-var d3d_sk1: [u64; 4];
-var d3d_sk2: [u64; 4];
-var d3d_sk3: [u64; 4];
-var d3d_sxv: [u64; 4];             // and slot + 1 (0: empty)
+@keyed(d3d_seed) var d3d_ck0: [u64; 65536];         // a cell's digest words
+@keyed(d3d_seed) var d3d_ck1: [u64; 65536];
+@keyed(d3d_seed) var d3d_ck2: [u64; 65536];
+@keyed(d3d_seed) var d3d_ck3: [u64; 65536];
+@keyed(d3d_seed) var d3d_ixv: [u64; 65536];         // its slot + 1 (0: empty)
+@keyed(d3d_seed) var d3d_sk0: [u64; 4];             // the stash: digest words
+@keyed(d3d_seed) var d3d_sk1: [u64; 4];
+@keyed(d3d_seed) var d3d_sk2: [u64; 4];
+@keyed(d3d_seed) var d3d_sk3: [u64; 4];
+@keyed(d3d_seed) var d3d_sxv: [u64; 4];             // and slot + 1 (0: empty)
 var d3d_seed: u64;
 var d3d_raw: u64;                  // tests: 1 a key's home is its first word's low bits (no hash)
 var d3d_can: u64;                  // tests: 1 a deletion shifts nothing back, 2 a lookup matches the first word alone, 3 a lookup stops at an empty cell without the stash
@@ -52,7 +59,7 @@ var d3d_n_stash: u64;              // puts into the stash
 var d3d_n_refused: u64;            // puts refused (stash full)
 
 // The table emptied; seed: the hash's (per process); raw, can: tests.
-fn d3d_init(seed: u64, raw: u64, can: u64) -> u64 {
+@keyed(d3d_seed) fn d3d_init(seed: u64, raw: u64, can: u64) -> u64 {
     let c = 0;
     while c < D3D_IXN fuel D3D_IXN {
         d3d_ixv[c] = 0;
@@ -76,7 +83,7 @@ fn d3d_init(seed: u64, raw: u64, can: u64) -> u64 {
 }
 
 // First word w0's home cell.
-@total fn d3d_home(w0: u64) -> u64 {
+@keyed(d3d_seed) @total fn d3d_home(w0: u64) -> u64 {
     if d3d_raw == 1 {
         return w0 & D3D_IXM;
     }
@@ -84,7 +91,7 @@ fn d3d_init(seed: u64, raw: u64, can: u64) -> u64 {
 }
 
 // The slot of digest w0..w3, or D3D_NONE: its window, then the stash.
-fn d3d_findw(w0: u64, w1: u64, w2: u64, w3: u64) -> u64 {
+@keyed(d3d_seed) fn d3d_findw(w0: u64, w1: u64, w2: u64, w3: u64) -> u64 {
     let h = d3d_home(w0);
     let cn = d3d_can;
     let k = 0;
@@ -123,7 +130,7 @@ fn d3d_findw(w0: u64, w1: u64, w2: u64, w3: u64) -> u64 {
 // full); nothing changed but on 0. One pass over the window and the stash
 // finds both a place and a duplicate: d32 sits, when present, before the
 // window's first empty cell (or in the stash).
-@span(d32, 32) fn d3d_put(x: u64, d32: u64) -> u64 {
+@keyed(d3d_seed) @span(d32, 32) fn d3d_put(x: u64, d32: u64) -> u64 {
     if x >= D3D_N || d3d_in[x] != 0 {
         return 1;
     }
@@ -190,7 +197,7 @@ fn d3d_findw(w0: u64, w1: u64, w2: u64, w3: u64) -> u64 {
 // Slot x out of the table: 0, or 1 when it was not in it. A table cell is
 // emptied and the cells after it, up to the next empty one, shift back
 // when that moves their key no further from its home.
-fn d3d_del(x: u64) -> u64 {
+@keyed(d3d_seed) fn d3d_del(x: u64) -> u64 {
     if x >= D3D_N || d3d_in[x] == 0 {
         return 1;
     }
@@ -255,7 +262,7 @@ fn d3d_word(x: u64, j: u64) -> u64 {
 }
 
 // Counters: 0 keys, 1 stash puts, 2 refused puts, 3 keys in the stash now.
-@total fn d3d_stat(i: u64) -> u64 {
+@commutative @total fn d3d_stat(i: u64) -> u64 {
     if i == 0 {
         return d3d_n;
     }

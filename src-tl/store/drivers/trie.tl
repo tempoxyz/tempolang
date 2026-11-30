@@ -34,7 +34,7 @@ var tr_w: [u8; 1024];
 @range(MV_IN) var tr_name_e: u64;
 
 // Put (or, with vl == 0, delete) tr_kb[0..kl] -> tr_vb[0..vl].
-@total fn tr_add(kl: u64, vl: u64) -> u64 {
+@halts("unreviewed") fn tr_add(kl: u64, vl: u64) -> u64 {
     if kl > TR_BUF || vl > TR_BUF {
         exit(9);
         return 0;
@@ -49,7 +49,7 @@ var tr_w: [u8; 1024];
 }
 
 // Left-pad the current hex token into a 32-byte big-endian word at dst.
-@total @span(dst, 32) fn tr_word(dst: u64) -> u64 {
+@halts("unreviewed") @span(dst, 32) fn tr_word(dst: u64) -> u64 {
     let n = mv_unhex(bufaddr(tr_w), 1024);
     if n > 32 {
         exit(6);
@@ -101,7 +101,7 @@ var tr_w: [u8; 1024];
 }
 
 // A <addr> <nonce> <balance> <code|->
-@total fn tr_account() -> u64 {
+@halts("unreviewed") fn tr_account() -> u64 {
     if tr_acct == 0 {
         sr_begin();
         tr_acct = 1;
@@ -190,7 +190,7 @@ var tr_w: [u8; 1024];
 }
 
 // One input line starting with the tag c (its first token).
-@total fn tr_line(c: u64) -> u64 {
+@halts("unreviewed") fn tr_line(c: u64) -> u64 {
     if c == 'S' {
         tr_secure = 1;
     } else if c == 'P' {

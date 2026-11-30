@@ -1522,3 +1522,4 @@ fn aa_fm_clause(k: u64) -> u64 {
     flush();
     return aa_nerr;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

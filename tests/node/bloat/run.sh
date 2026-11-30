@@ -16,8 +16,8 @@
 #     verified on alloc + dump, whose root is not block 0's header root
 #     (node/state_full.tl's root alias);
 #  4. bad dumps stop the validator before it starts (exit 1, "fail <code>",
-#     node/state_full.tl SB_E_*): bad magic is no state-bloat dump
-#     (SB_E_FORMAT from the stub store loader), a bad version or flags, an
+#     node/state_full.tl SbErr): bad magic is no state-bloat dump
+#     (SbErr.Format from the stub store loader), a bad version or flags, an
 #     empty block, truncation, an account that is no genesis account, no file.
 # usage: tests/node/bloat/run.sh <tlc>   (from the repository root)
 # env: BLOAT_BIN (a validator already built from this tree), TLNET_LOCK

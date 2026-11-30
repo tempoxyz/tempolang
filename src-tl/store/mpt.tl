@@ -17,6 +17,8 @@
 // reached (it read or wrote outside its buffers instead), except that
 // mpt_build's recursion stops (exit 75) for keys over MPT_KEY_MAX bytes.
 
+@deterministic;
+
 // The trie key of a new slot record (store/state.tl st_smk): its keccak,
 // except in a TL_PARX worker (st_hlazy, set by exec/par_ahead.tl
 // pax_worker), whose state takes no root and ships nothing: there it stays
@@ -607,7 +609,7 @@ fn mpt_nib(e: u64, i: u64) -> u64 {
 
 // RLP string of the hex-prefix encoding of e's nibbles [s, t), at
 // buf[off..] of the span buf[0..cap).
-@span(buf, cap) fn mpt_hp(buf: u64, cap: u64, off: u64, e: u64, s: u64, t: u64, leaf: u64) -> u64 {
+@span(buf, cap) fn mpt_hp(buf: u64, cap: u64, off: Off, e: u64, s: u64, t: u64, leaf: u64) -> u64 {
     // t is at most a key's nibbles (mpt_kl keeps keys within MPT_DATA)
     if s > t || t > 2 * MPT_DATA {
         exit(73);
@@ -1073,3 +1075,9 @@ fn mpt_leaves(k: u64) -> u64 {
     mpt_sp = save;
     return 0;
 }
+
+unitless mpt_eroot "the address of the empty trie's root, which serves as a state, storage, transactions or receipts root alike";
+unitless mpt_sl.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
+unitless mpt_slw.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
+unitless mpt_put8.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
+unitless mpt_wrap_s.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";

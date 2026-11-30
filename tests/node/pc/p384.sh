@@ -15,7 +15,7 @@ S=src-tl
 O=${TMPDIR:-/tmp}/p384t.$$
 trap 'rm -f "$O"' EXIT
 P384_DIFF="cases=6755 valid=926 .* dig=14820731529177838844$"
-"$TLC" build0 $S/rt.tl $S/lib/mem.tl $S/sys.tl $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/node/pc_p384.tl $S/node/pc_p384_jit.tl $S/drivers/node_pc_p384.tl -o "$O"
+"$TLC" build0 $S/rt.tl $S/lib/mem.tl $S/lib/layout.tl $S/sys.tl $S/crypto/jit_map.tl $S/crypto/x86_jit.tl $S/node/pc_p384.tl $S/node/pc_p384_jit.tl $S/drivers/node_pc_p384.tl -o "$O"
 "$O" < tests/node/pc/p384_vectors.txt
 for m in diff diff0; do
   out=$("$O" $m < tests/node/pc/p384_vectors.txt)

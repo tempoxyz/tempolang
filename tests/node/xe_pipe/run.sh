@@ -64,21 +64,21 @@ want() { # want <name> <pattern> (in the xe run's output)
 }
 run plain 1 $B
 want "plain builder" '^RESULT blocks=[0-9]* txs=1800 .*all_built=1 .* xpipe=1 xpipe_in=1800 xpipe_fin=1650 xpipe_drop=0 '
-want "plain check" '^RESULT check all_ok=1 blocks=1[0-9]$'
+want "plain check" '^RESULT check all_ok=1 blocks=1[0-9] builder_r3=[01] checker_r3=[01]$'
 run feed 1 $B FEED=400
 want "feed builder" '^RESULT blocks=[0-9]* txs=1800 .*all_built=1 .* xpipe=1 xpipe_in=1800 xpipe_fin=1650 xpipe_drop=0 '
-want "feed check" '^RESULT check all_ok=1 blocks=1[0-9]$'
+want "feed check" '^RESULT check all_ok=1 blocks=1[0-9] builder_r3=[01] checker_r3=[01]$'
 run txg 1 ACCOUNTS=800 PER=2 FEED=0 RCW=0 BMS=500 NB_MAXTX=150 SIGNERS=4 TXG=1 VALID=25
 want "txg builder" '^RESULT blocks=[0-9]* txs=1600 .*all_built=1 .* xpipe=1 xpipe_in=1600 xpipe_fin=1500 xpipe_drop=0 '
-want "txg check" '^RESULT check all_ok=1 blocks=1[0-9]$'
+want "txg check" '^RESULT check all_ok=1 blocks=1[0-9] builder_r3=[01] checker_r3=[01]$'
 run decoy 1 $B NB_DECOY=3
 want "decoy builder" '^RESULT blocks=[0-9]* txs=1800 .*all_built=1 .* xpipe=1 xpipe_in=1800 xpipe_fin=1650 xpipe_drop=0 .* xpipe_dead=[1-9][0-9]* '
-want "decoy check" '^RESULT check all_ok=1 blocks=1[0-9]$'
+want "decoy check" '^RESULT check all_ok=1 blocks=1[0-9] builder_r3=[01] checker_r3=[01]$'
 run extra 1 $B NB_EXTRA=3
 want "extra builder" '^RESULT blocks=[0-9]* txs=1800 .*all_built=1 .* xpipe=1 '
-want "extra check" '^RESULT check all_ok=1 blocks=1[0-9]$'
+want "extra check" '^RESULT check all_ok=1 blocks=1[0-9] builder_r3=[01] checker_r3=[01]$'
 run mix 0 ACCOUNTS=600 PER=3 FEED=0 RCW=0 BMS=500 NB_MAXTX=150 SIGNERS=4 MIX="1 1 1 0 1 1" VALID=25
 want "mix builder" '^RESULT blocks=[0-9]* txs=1800 .*all_built=1 .* xpipe=1 xpipe_in=1800 xpipe_fin=[0-9]* '
-want "mix check" '^RESULT check all_ok=1 blocks=[0-9]*$'
+want "mix check" '^RESULT check all_ok=1 blocks=[0-9]* builder_r3=[01] checker_r3=[01]$'
 [ $fail = 0 ] && echo "xe_pipe: ok"
 exit $fail

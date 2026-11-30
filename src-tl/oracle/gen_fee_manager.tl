@@ -161,7 +161,7 @@ fn gf_src_is(s: u64, e: u64, o: u64, n: u64) -> u64 {
     return 1;
 }
 
-fn gf_lacks(o: u64, n: u64) -> u64 {
+fn gf_lacks(o: u64, n: u64) -> ! {
     let i = 0;
     while i < 35 fuel 64 {
         put(gf_msgs[219 + i]);
@@ -1618,3 +1618,4 @@ fn gf_run(op: u64) -> u64 {
     }
     return 0;
 }
+@halts("a test or tool: bad input or a failed check stops it");

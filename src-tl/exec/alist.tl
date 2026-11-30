@@ -19,6 +19,8 @@
 //   al_an / al_kn              addresses and keys held; al_full when a cap was hit
 //   al_addr(i), al_key(j), al_key_acct(j)   the entries (20 / 32 bytes, owner index)
 
+@deterministic;
+
 const AL_AMAX = 16384;
 const AL_AHT = 32768;
 const AL_KMAX = 65536;
@@ -178,7 +180,7 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
 // Index of address a20, added when absent (add 1); AL_AMAX when absent and
 // not added or full. The table (AL_AHT slots, at most AL_AMAX used) always
 // has an empty slot, so the probe ends within AL_AHT steps.
-@total @span(a20, 20) fn al_find(a20: u64, add: u64) -> u64 {
+@halts("unreviewed") @span(a20, 20) fn al_find(a20: u64, add: u64) -> u64 {
     al_init();
     let h = al_mix(a20, 20, 0) % AL_AHT;
     let c = 0;
@@ -219,7 +221,7 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
     return 0;
 }
 
-@total @span(a20, 20, k32, 32) fn al_add_key(a20: u64, k32: u64) -> u64 {
+@halts("unreviewed") @span(a20, 20, k32, 32) fn al_add_key(a20: u64, k32: u64) -> u64 {
     let a = al_find(a20, 1);
     if a >= AL_AMAX {
         return 0;
@@ -272,7 +274,7 @@ var al_pre: u64;        // 1: the fork's built-in precompiles are excluded
 
 // Whether a20 is excluded: listed, or (al_pre) a built-in precompile of
 // the fork.
-@total @span(a20, 20) fn al_excluded(a20: u64) -> u64 {
+@halts("unreviewed") @span(a20, 20) fn al_excluded(a20: u64) -> u64 {
     let xn = al_xn;
     if xn > AL_XMAX { rt_fatal(99); return 0; }
     let i = 0;

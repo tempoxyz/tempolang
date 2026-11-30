@@ -66,6 +66,7 @@ var ei_cx: u64;              // the one AES-CTR context ECIES reuses
 }
 
 fn ei_pub(k: u64, out: u64) -> u64 {
+    // ct-declassify: k G is the public key
     return ei_mul(k, 0, out);
 }
 
@@ -154,6 +155,7 @@ fn ei_kdf() -> u64 {
     let co = mem_at(out, on, 81);
     ei_cp(out + 81, on - 81, msg, n, n);
     let cx = ei_ctx(iv);
+    // ct-declassify: the ciphertext goes on the wire
     ei_ctr(cx, co, n);
     ei_mac(ivo, 16 + n, s2, s2n);
     let tp = 81 + n;
@@ -161,6 +163,7 @@ fn ei_kdf() -> u64 {
         rt_fatal(70);
         return 0;
     }
+    // ct-declassify: the tag goes on the wire
     ei_cp(out + tp, on - tp, ei_tag, 32, 32);
     return on;
 }
@@ -191,6 +194,7 @@ fn ei_kdf() -> u64 {
         d = d | (ei_tag[i] ^ mem_ld8(t, tn, i));
         i = i + 1;
     }
+    // ct-declassify: only its zero test is used (the tag check's verdict)
     return d;
 }
 
@@ -224,6 +228,8 @@ fn ei_kdf() -> u64 {
     }
     ei_cp(out, m, in + 81, n - 81, m);
     let cx = ei_ctx(ivi);
+    // ct-declassify: the plaintext is the peer's auth or ack message (its
+    // nonce and keys go public in the handshake)
     ei_ctr(cx, out, m);
     return m;
 }

@@ -180,7 +180,7 @@ fn wt_put_word(w: u64) -> u64 {
 }
 
 // One case: the line starting at s (s < len). Returns where the next starts.
-fn wt_case(s: u64, len: u64) -> u64 {
+fn wt_case(s: u64, len: Len) -> u64 {
     let pos = s;
     let c = 0;
     while pos < len && js_at(pos) != ' ' && js_at(pos) != '\n' && c < 64 fuel 64 {

@@ -4,7 +4,6 @@
 // when and data, and the ghosts past eight in P_gx's words of their own.
 
 const ghost12 = 1;
-const NP_REV = 3;
 var np_out_len: u64;
 var t_out: [u8; 512];
 var t_in: [u8; 256];
@@ -14,7 +13,7 @@ var t_lg: [u64; 32];
 var t_nl: u64;
 
 fn np_use(c: u64) -> u64 {
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 fn np_input_cost(n: u64) -> u64 {
@@ -38,11 +37,11 @@ fn np_uns(why: u64) -> u64 {
 }
 
 fn np_mut() -> u64 {
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 fn np_rev(sel: u64) -> u64 {
-    return NP_REV;
+    return PcStatus.Rev;
 }
 
 fn np_abi_ok(g: u64, inp: u64, n: u64) -> u64 {
@@ -90,7 +89,7 @@ fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
     t_lg[2 * t_nl] = ntop;
     t_lg[2 * t_nl + 1] = load8(data + 31);
     t_nl = t_nl + 1;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // set(v) from caller 0x0a
@@ -120,7 +119,7 @@ fn t_ret(k: u64) -> u64 {
 fn main() -> u64 {
     w_init();
     // v 7: g11 0, no log; twelve words, ghost k's value k + 1 but g10's v
-    t_want(1, t_call(7), NP_OK);
+    t_want(1, t_call(7), PcStatus.Ok);
     t_want(2, np_out_len, 384);
     let k = 0;
     while k < 10 fuel 10 {
@@ -133,7 +132,7 @@ fn main() -> u64 {
     t_want(23, t_nt, 1);
     t_want(24, t_trace[0], 2);
     // v 5: g11 1, logged as the data word
-    t_want(30, t_call(5), NP_OK);
+    t_want(30, t_call(5), PcStatus.Ok);
     t_want(31, t_ret(10), 5);
     t_want(32, t_ret(11), 1);
     t_want(33, t_ret(9), 10);

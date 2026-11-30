@@ -48,7 +48,7 @@ fn ci_puts(a: u64) -> u64 {
 }
 
 @span(msg, CI_STR, path, CI_STR)
-fn ci_err(msg: u64, path: u64) -> u64 {
+fn ci_err(msg: u64, path: u64) -> ! {
     ci_puts(msg);
     put(' ');
     ci_puts(path);
@@ -65,7 +65,7 @@ fn ci_neg(v: u64) -> u64 {
     return v >= 0x8000000000000000;
 }
 
-fn ci_die() -> u64 {
+fn ci_die() -> ! {
     ci_err(bufaddr(ci_m_sys), bufaddr(ci_m_sys));
     return 0;
 }
@@ -78,7 +78,7 @@ var ci_m_gz: [u8; CI_STR] = "FAIL gzip -dc";
 // The argv of gzip -dc, av[0] the path sys_execve runs.
 var ci_av: [u8; 24];
 
-fn ci_gzip_exec() -> u64 {
+fn ci_gzip_exec() -> ! {
     let av = bufaddr(ci_av);
     store64(av, bufaddr(ci_gz1));
     store64(av + 8, bufaddr(ci_gza));

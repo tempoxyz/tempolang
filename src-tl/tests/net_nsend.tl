@@ -296,7 +296,7 @@ fn tq_dial(k: u64, sk: u64, lpk: u64) -> u64 {
     if ns_unframe(b, NS_SYNACK + 2, NS_SYNACK) != 2 {
         return 0;
     }
-    if ns_dial_end(c, b + 2, b + 256) != 0 {
+    if ns_dial_end(c, b + 2, b + 256) != NsErr.None {
         return 0;
     }
     n = ns_frame_s(b, 512, b + 256, NS_ACK);

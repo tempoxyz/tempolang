@@ -56,7 +56,7 @@ fn cpj_rand() -> u64 {
     return x;
 }
 
-fn cpj_fail(n: u64, an: u64, what: u64) -> u64 {
+fn cpj_fail(n: u64, an: u64, what: u64) -> ! {
     vf_puts(bufaddr(cpj_m_bad), 48);
     put_num(n);
     vf_puts(bufaddr(cpj_m_aad), 8);

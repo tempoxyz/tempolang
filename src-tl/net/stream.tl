@@ -34,9 +34,9 @@
 // API: a connection lives in NS_BYTES of arena at c (arena_alloc(NS_BYTES)).
 //   ns_init(c, sv, cv, sk32, time_ms, lo, hi, esk32)   keys and versions
 //   ns_dial_start(c, ns, nsn, peer32, out) -> 104      Syn into out
-//   ns_dial_end(c, synack, out) -> 0 | NS_E_*          Ack (32) into out
-//   ns_listen_start(c, ns, nsn, peer32, syn, out) -> 0 | NS_E_*  SynAck (136)
-//   ns_listen_end(c, ack) -> 0 | NS_E_*
+//   ns_dial_end(c, synack, out) -> NsErr.None | another NsErr          Ack (32) into out
+//   ns_listen_start(c, ns, nsn, peer32, syn, out) -> NsErr.None | another NsErr  SynAck (136)
+//   ns_listen_end(c, ack) -> NsErr.None | another NsErr
 //   ns_frame_s(out, on, msg, n) -> framed length       varint(n) || msg
 //   ns_unframe(buf, n, want) -> offset of the message, or NS_FAIL
 //   ns_seal(c, pt, n, out) -> record length (out may not overlap pt)
@@ -53,12 +53,16 @@
 // as CUPS requires. Names ns_ / NS_.
 
 const NS_FAIL = 18446744073709551615;
-const NS_E_TIME = 1;
-const NS_E_SIG = 2;
-const NS_E_EPK = 3;
-const NS_E_CONF = 4;
-const NS_E_FRAME = 5;
-const NS_E_PEER = 6;
+enum NsErr {
+    None,
+    Time,
+    Sig,
+    Epk,
+    Conf,
+    Frame,
+    Peer,
+    Io,             // net/conn.tl: the socket failed
+}
 
 const NS_SYN = 104;
 const NS_SYNACK = 136;
@@ -70,6 +74,7 @@ const NS_TR = 0;
 const NS_SV = 4160;
 const NS_CV = 4168;
 const NS_TIME = 4176;
+field NS_TIME: Millis;
 const NS_LO = 4184;
 const NS_HI = 4192;
 const NS_SCTR = 4200;
@@ -253,6 +258,8 @@ var ns_sum2: [u8; 32];
         ns_tr_commit(t, pkd, 32);
     }
     ns_tr_commit(t, epkd, 32);
+    // ct-declassify: the summary the dialer signs covers public handshake
+    // fields only (the shared secret is committed later)
     return ns_tr_sum(t, ns_at(c, NS_SUM));
 }
 
@@ -268,6 +275,8 @@ var ns_sum2: [u8; 32];
 @span(c, NS_BYTES) fn ns_ks_synack(c: u64, tl: u64, epkl: u64) -> u64 {
     ns_commit_u64(c, tl);
     ns_tr_commit(ns_tr(c), epkl, 32);
+    // ct-declassify: the summary the listener signs covers public handshake
+    // fields only (the shared secret is committed later)
     return ns_tr_sum(ns_tr(c), ns_at(c, NS_SUM));
 }
 
@@ -298,7 +307,8 @@ var ns_sum2: [u8; 32];
 
 // --- handshake --------------------------------------------------------------
 
-@span(c, NS_BYTES, sk, 32, esk, 32) fn ns_init(c: u64, sv: u64, cv: u64, sk: u64, time: u64, lo: u64, hi: u64, esk: u64) -> u64 {
+// ct-secret: sk esk
+@span(c, NS_BYTES, sk, 32, esk, 32) fn ns_init(c: u64, sv: u64, cv: u64, sk: u64, time: Millis, lo: u64, hi: u64, esk: u64) -> u64 {
     ns_st(c, NS_SV, sv);
     ns_st(c, NS_CV, cv);
     ns_st(c, NS_TIME, time);
@@ -331,39 +341,40 @@ var ns_sum2: [u8; 32];
     return NS_SYN;
 }
 
-@span(c, NS_BYTES, m, NS_SYNACK) fn ns_dial_end(c: u64, m: u64, out: u64) -> u64 {
+@span(c, NS_BYTES, m, NS_SYNACK) fn ns_dial_end(c: u64, m: u64, out: u64) -> NsErr {
     let tl = mem_get_be64(m);
     if ns_time_ok(c, tl) == 0 {
-        return NS_E_TIME;
+        return NsErr.Time;
     }
     ns_ks_synack(c, tl, mem_at(m, NS_SYNACK, 8));
     if ns_ed_verify(ns_at(c, NS_PEER), ns_at(c, NS_SUM), 32, mem_at(m, NS_SYNACK, 40)) != 0 {
-        return NS_E_SIG;
+        return NsErr.Sig;
     }
     if ns_x(ns_at(c, NS_SS), ns_at(c, NS_ESK), mem_at(m, NS_SYNACK, 8)) != 0 {
-        return NS_E_EPK;
+        return NsErr.Epk;
     }
     ns_ks_secret(c, ns_at(c, NS_SS), bufaddr(ns_sum2), out);
+    // ct-declassify: the confirmation check's verdict
     if ns_eq(ns_sum2, m + 104, 32) == 0 {
-        return NS_E_CONF;
+        return NsErr.Conf;
     }
     // dialer: receives l2d, sends d2l
     ns_ks_cups(c, ns_at(c, NS_RKEY), ns_at(c, NS_SKEY));
     ns_st(c, NS_DEAD, 0);
-    return 0;
+    return NsErr.None;
 }
 
-@span(c, NS_BYTES, peer, 32, m, NS_SYN, out, NS_SYNACK) fn ns_listen_start(c: u64, ns: u64, nsn: u64, peer: u64, m: u64, out: u64) -> u64 {
+@span(c, NS_BYTES, peer, 32, m, NS_SYN, out, NS_SYNACK) fn ns_listen_start(c: u64, ns: u64, nsn: u64, peer: u64, m: u64, out: u64) -> NsErr {
     ns_st(c, NS_ROLE, 1);
     ns_copy(c + NS_PEER, peer, 32);
     let td = mem_get_be64(m);
     if ns_time_ok(c, td) == 0 {
-        return NS_E_TIME;
+        return NsErr.Time;
     }
     ns_ks_start(c, ns, nsn);
     ns_ks_syn(c, td, ns_at(c, NS_PK), ns_at(c, NS_PEER), mem_at(m, NS_SYN, 8));
     if ns_ed_verify(ns_at(c, NS_PEER), ns_at(c, NS_SUM), 32, mem_at(m, NS_SYN, 40)) != 0 {
-        return NS_E_SIG;
+        return NsErr.Sig;
     }
     ns_ks_syn_post(c, ns_at(c, NS_PEER));
     let tl = ns_ld(c, NS_TIME);
@@ -372,20 +383,21 @@ var ns_sum2: [u8; 32];
     ns_copy(out + 8, c + NS_EPK, 32);
     ns_ed_sign(ns_at(c, NS_SK), ns_at(c, NS_SUM), 32, mem_at(out, NS_SYNACK, 40));
     if ns_x(ns_at(c, NS_SS), ns_at(c, NS_ESK), mem_at(m, NS_SYN, 8)) != 0 {
-        return NS_E_EPK;
+        return NsErr.Epk;
     }
     ns_ks_secret(c, ns_at(c, NS_SS), mem_at(out, NS_SYNACK, 104), ns_at(c, NS_CONF));
-    return 0;
+    return NsErr.None;
 }
 
-@span(c, NS_BYTES, ack, 32) fn ns_listen_end(c: u64, ack: u64) -> u64 {
+@span(c, NS_BYTES, ack, 32) fn ns_listen_end(c: u64, ack: u64) -> NsErr {
+    // ct-declassify: the confirmation check's verdict
     if ns_eq(c + NS_CONF, ack, 32) == 0 {
-        return NS_E_CONF;
+        return NsErr.Conf;
     }
     // listener: sends l2d, receives d2l
     ns_ks_cups(c, ns_at(c, NS_SKEY), ns_at(c, NS_RKEY));
     ns_st(c, NS_DEAD, 0);
-    return 0;
+    return NsErr.None;
 }
 
 // --- framing ------------------------------------------------------------------
@@ -525,6 +537,8 @@ fn ns_vfeed(b: u64) -> u64 {
     }
     let ctr = ns_ld(c, NS_RCTR);
     ns_st(c, NS_RCTR, mem_inc(ctr));
+    // ct-declassify: a record's plaintext is the peer's message, which the
+    // protocol does not keep secret (the keys and the keystream stay so)
     let r = ns_cp_open(ns_at(c, NS_RKEY), ns_mknonce(ctr), ct, n16, out);
     if r == CP_FAIL {
         ns_st(c, NS_DEAD, 1);
@@ -563,7 +577,7 @@ fn ns_vfeed(b: u64) -> u64 {
     return 0;
 }
 
-@span(c, NS_BYTES) fn ns_hdr_len(c: u64) -> u64 {
+@span(c, NS_BYTES) fn ns_hdr_len(c: u64) -> Len {
     if ns_ld(c, NS_CV) == 0 {
         return 0;
     }
@@ -573,7 +587,7 @@ fn ns_vfeed(b: u64) -> u64 {
 // V0's prefix: the frame length (with tag) of buf[0..n] and its varint size
 // in ns_vlen; NS_FAIL when invalid or incomplete.
 @range(5) var ns_vlen: u64;
-@span(buf, n) fn ns_v0_len(buf: u64, n: u64) -> u64 {
+@untrusted @span(buf, n) fn ns_v0_len(buf: u64, n: u64) -> Len {
     ns_vreset();
     let i = 0;
     while i < n && i < 5 fuel 5 {
@@ -590,7 +604,7 @@ fn ns_vfeed(b: u64) -> u64 {
     return NS_FAIL;
 }
 
-@span(c, NS_BYTES) fn ns_v1_open_hdr(c: u64, hdr: u64) -> u64 {
+@untrusted @span(c, NS_BYTES) fn ns_v1_open_hdr(c: u64, hdr: u64) -> u64 {
     if ns_open1(c, hdr, 20, bufaddr(ns_hdr)) == NS_FAIL {
         return NS_FAIL;
     }
@@ -637,4 +651,9 @@ fn ns_vfeed(b: u64) -> u64 {
     return ns_open1(c, mem_at(rec, n, 20), n - 20, out);
 }
 
+unitless ns_cp_seal.nonce "the address of the 12-byte ChaCha20-Poly1305 nonce ns_mknonce builds from the frame counter, not an account's Nonce";
+unitless ns_cp_open.nonce "the address of the 12-byte ChaCha20-Poly1305 nonce ns_mknonce builds from the frame counter, not an account's Nonce";
+unitless ns_ld.off "an Off into the connection record, kept u64: tl0c inlines ns_ld and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless ns_st.off "an Off into the connection record, kept u64: tl0c inlines ns_st and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless ns_at.off "an Off into the connection record, kept u64: tl0c inlines ns_at and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
 @deterministic;

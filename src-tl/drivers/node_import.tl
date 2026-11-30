@@ -114,7 +114,7 @@ fn ni_flip(f: u64, i: u64) -> u64 {
 // the header's general gas limit (the non-payment budget) set to the
 // block's non-payment gas (must still match) and to one less (a
 // non-payment tx spills into the incentive section: valid before T4,
-// E_INCENTIVE_GAS from T4), then once more for real.
+// ImpErr.IncentiveGas from T4), then once more for real.
 var n_lc_pre: u64;
 var n_lc_post: u64;
 
@@ -145,9 +145,9 @@ fn classify_by_fork() -> u64 {
         let t = wadd(t0, k);
         if imp_is_system(t) == 0 {
             n_cls = wadd(n_cls, 1);
-            n_cls_v1 = wadd(n_cls_v1, imp_is_payment(t, HF_T4));
-            n_cls_v2 = wadd(n_cls_v2, imp_is_payment(t, HF_T5));
-            n_cls_v3 = wadd(n_cls_v3, imp_is_payment(t, HF_T15));
+            n_cls_v1 = wadd(n_cls_v1, imp_is_payment(t, Hardfork.T4));
+            n_cls_v2 = wadd(n_cls_v2, imp_is_payment(t, Hardfork.T5));
+            n_cls_v3 = wadd(n_cls_v3, imp_is_payment(t, Hardfork.T15));
         }
         k = k + 1;
     }
@@ -161,7 +161,7 @@ fn lane_canary(num: u64, e0: u64) -> u64 {
     if imp_blk_pay == 0 || imp_blk_nonpay == 0 {
         return e0;
     }
-    if hf < HF_T4 {
+    if hf_before(hf, Hardfork.T4) {
         if n_lc_pre != 0 {
             return e0;
         }
@@ -375,7 +375,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     pn = 1;
     codec_err = 0;
     cap_full = 0;
-    let e = dec_field(DEC_DEP, K_STRUCT, S_BLOCK, 0, bufaddr(ni_raw), rawlen);
+    let e = dec_field(DEC_DEP, FieldKind.Struct, S_BLOCK, 0, bufaddr(ni_raw), rawlen);
     if e != 0 && cap_full != 0 {
         n_unavail[6] = wadd(n_unavail[6], 1);
         imp_have_parent = 0;
@@ -409,7 +409,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         return 0;
     }
     if g_bad == 1 {
-        reject(num, 4, E_PARENT_HASH);
+        reject(num, 4, ImpErr.ParentHash);
         n_unlinked = wadd(n_unlinked, 1);
         return 0;
     }
@@ -445,7 +445,7 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     }
     classify_by_fork();
     e = imp_execute(0);
-    if (e == 0 || e == U_STATE_ROOT) && imp_blk_pay > 0 && imp_blk_nonpay > 0 {
+    if (e == 0 || e == ImpErr.UnavStateRoot) && imp_blk_pay > 0 && imp_blk_nonpay > 0 {
         e = lane_canary(num, e);
     }
     if imp_exec_reached >= 1 {
@@ -454,26 +454,26 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
     if imp_exec_reached >= 2 {
         n_exec = wadd(n_exec, 1);
     }
-    if imp_exec_reached >= 2 && e != E_GAS_SUM {
+    if imp_exec_reached >= 2 && e != ImpErr.GasSum {
         n_gas_ok = wadd(n_gas_ok, 1);
         if pool_l(fld(0, B_TXS)) > 0 {
             n_exec_tx = wadd(n_exec_tx, 1);
         }
     }
-    if e == 0 || e == U_STATE_ROOT || e == E_STATE_ROOT {
+    if e == 0 || e == ImpErr.UnavStateRoot || e == ImpErr.StateRoot {
         n_rcpt_ok = wadd(n_rcpt_ok, 1);
     }
     if e == 0 {
         n_matched = wadd(n_matched, 1);
         state_commit();
-    } else if e == U_STATE_ROOT {
+    } else if e == ImpErr.UnavStateRoot {
         n_unavail[e - 100] = wadd(n_unavail[e - 100], 1);
         state_commit();
     } else if e > 100 && e < 107 {
         n_unavail[e - 100] = wadd(n_unavail[e - 100], 1);
     } else {
         reject(num, 8, e);
-        if e == E_GAS_SUM {
+        if e == ImpErr.GasSum {
             put_word(1, 24);
             put(' ');
             put_num(num);
@@ -492,20 +492,20 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
 fn main() -> u64 {
     hash_use_jit();                  // crypto/hash_jit.tl: generated keccak and sha256
     tempo_schemas();
-    c_expect[0] = E_PARENT_HASH;
-    c_expect[1] = E_NUMBER;
-    c_expect[2] = E_GAS_USED;
-    c_expect[3] = E_MILLIS;
-    c_expect[4] = E_TIMESTAMP;
-    c_expect[5] = E_BASE_FEE;
-    c_expect[6] = E_GENERAL_GAS;
-    c_expect[7] = E_SHARED_GAS;
-    c_expect[8] = E_GAS_LIMIT_DELTA;
-    c_expect[9] = E_OMMERS_HASH;
-    c_expect[10] = E_NONCE;
-    c_expect[11] = E_TX_ROOT;
-    c_expect[12] = E_WD_ROOT;
-    c_expect[13] = E_EXTRA;
+    c_expect[0] = ImpErr.ParentHash;
+    c_expect[1] = ImpErr.Number;
+    c_expect[2] = ImpErr.GasUsed;
+    c_expect[3] = ImpErr.Millis;
+    c_expect[4] = ImpErr.Timestamp;
+    c_expect[5] = ImpErr.BaseFee;
+    c_expect[6] = ImpErr.GeneralGas;
+    c_expect[7] = ImpErr.SharedGas;
+    c_expect[8] = ImpErr.GasLimitDelta;
+    c_expect[9] = ImpErr.OmmersHash;
+    c_expect[10] = ImpErr.Nonce;
+    c_expect[11] = ImpErr.TxRoot;
+    c_expect[12] = ImpErr.WdRoot;
+    c_expect[13] = ImpErr.Extra;
     read_in();
     let chain = 4217;
     let inited = 0;
@@ -527,7 +527,7 @@ fn main() -> u64 {
             chain = get_dec();
         } else if tag == 'B' {
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             num = get_dec();
@@ -567,7 +567,7 @@ fn main() -> u64 {
         } else if tag == 'G' {
             // G <nonce> <timestamp> <gas limit> <base fee> <extra> <mix> <coinbase>
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             get_hex(bufaddr(pa), 64);
@@ -585,7 +585,7 @@ fn main() -> u64 {
             // any V lines) as "V <ordinal> <timestamp>", scheduled forks only
             // (src-tl/node/forks.sh's form; tests/node/fork_schedule)
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             let pf = 1;
@@ -599,7 +599,7 @@ fn main() -> u64 {
         } else if tag == 'K' {
             // K <fork ordinal> <timestamp>: schedule a fork (tests only)
             if inited == 0 {
-                imp_init(chain);
+                imp_init(imp_sched_spec(chain));
                 inited = 1;
             }
             let kf = get_dec();

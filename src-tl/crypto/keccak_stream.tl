@@ -13,6 +13,7 @@
 // length. Uses keccak.tl's kst and kblk as scratch.
 
 const KX_BUF = 200;
+// ct-public
 const KX_POS = 336;
 const KX_SIZE = 344;
 

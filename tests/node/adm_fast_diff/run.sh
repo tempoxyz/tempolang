@@ -68,7 +68,7 @@ trap 'rm -rf "$OUT"' EXIT
 fail() { echo "adm_fast_diff: FAIL $*"; exit 1; }
 S=src-tl
 "$TLC" build0 $S/rt.tl $S/sys.tl $S/node/hex.tl $S/crypto/keccak.tl $S/crypto/keccak_f.tl $S/crypto/sha256.tl $S/crypto/secp256k1.tl $S/crypto/secp256k1_sign.tl $S/crypto/ecrecover.tl $S/drivers/node_keys.tl -o "$OUT/keys" > /dev/null
-"$TLC" build0 $S/rt.tl $S/node/hex.tl $S/crypto/keccak.tl $S/crypto/keccak_f.tl $S/crypto/sha256.tl $S/crypto/secp256k1.tl $S/crypto/secp256k1_sign.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $S/drivers/adm_sign.tl -o "$OUT/sign" > /dev/null
+"$TLC" build0 $S/rt.tl $S/node/hex.tl $S/crypto/keccak.tl $S/crypto/keccak_f.tl $S/crypto/sha256.tl $S/crypto/secp256k1.tl $S/crypto/secp256k1_sign.tl $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/vectors.tl $S/drivers/adm_sign.tl -o "$OUT/sign" > /dev/null
 DRIVER=$S/drivers/engine_admit.tl sh scripts/node-witness/build-valrpc.sh "$TLC" "$OUT/admit" > "$OUT/build.log" 2>&1 || { tail -5 "$OUT/build.log"; fail build; }
 
 TS=1700000000
@@ -210,7 +210,7 @@ EOF
   canary two_calls $CF base 'if pool_l(cs) != 1 {' 'if pool_l(cs) == 0 {'
   canary key_auth $CF base 'pool_p(fld(s, T_KEYAUTH)) != 0 || ' ''
   canary fee_payer $CF base 'pool_p(fld(s, T_FEE_PAYER)) != 0 || ' ''
-  canary keychain_sig $CF base 'sg_type != SG_SECP || sg_prim != SG_SECP || sg_user != 0' 'sg_prim != SG_SECP'
+  canary keychain_sig $CF base 'sg_type != SigType.Secp || sg_prim != SigType.Secp || sg_user != 0' 'sg_prim != SigType.Secp'
   canary fork_t11 T11 base 'fk < Fork.T12' 'fk < Fork.T11'
   canary paused $CF paused 'hd_u64_32(sl, 12);\n    if tp_if_sload(pa, sl, v) != IF_OK || hd_iszero(v, 32) == 0 {' 'hd_u64_32(sl, 12);\n    if tp_if_sload(pa, sl, v) != IF_OK {'
   canary policy $CF blacklist 'if np_be(v + 24, 8) != 1 {' 'if np_be(v + 24, 8) == 0 {'

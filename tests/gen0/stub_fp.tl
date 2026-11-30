@@ -3,8 +3,6 @@
 // whole-table snapshots. hd_map and hd_map2 are keccak256's Solidity
 // layout (node/keccak.tl), so a slot is the node's.
 
-const NP_OK = 0;
-const NP_REV = 1;
 const FZ_CAP = 1024;
 const FZ_LOG = 512;
 const FZ_SNAP = 4;
@@ -161,17 +159,17 @@ fn hd_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
 
 fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
     hd_sload(a20, k32, out32);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 fn np_sstore(a20: u64, k32: u64, v32: u64) -> u64 {
     hd_sstore(a20, k32, v32);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 fn np_group_load(a20: u64, k32: u64) -> u64 {
     fz_note(fz_ent(a20, k32), 0);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // Snapshot k := the table.

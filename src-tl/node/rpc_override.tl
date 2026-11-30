@@ -21,6 +21,8 @@
 // movePrecompileToAddress is parsed and ignored: reth moves precompiles for
 // eth_simulateV1 only. difficulty and beaconRoot have no effect after the
 // merge (the call env runs no beacon root call).
+@deterministic;
+
 const RO_AMAX = 256;            // overridden accounts
 const RO_SMAX = 65536;          // overridden slots
 const RO_SKB = 2097152;         // 32 * RO_SMAX: ro_sk's and ro_sv's bytes
@@ -39,7 +41,7 @@ var ro_inited: u64;
 var ro_addr: [u8; 8192];        // 32 per account (20 used)
 var ro_fl: [u64; RO_AMAX];
 var ro_bal: [u8; 8192];         // 32 per account
-var ro_nonce: [u64; RO_AMAX];
+var ro_nonce: [Nonce; RO_AMAX];
 var ro_co: [u64; RO_AMAX];      // code offset in ro_heap
 var ro_cn: [u64; RO_AMAX];
 var ro_s0: [u64; RO_AMAX];      // first slot
@@ -56,7 +58,7 @@ var ro_eh: [u8; 32];            // keccak("") (imp_ehash)
 var ro_b_on: u64;               // any block field (blockHash aside)
 var ro_b_num: u64;
 var ro_has_num: u64;
-var ro_b_time: u64;
+var ro_b_time: Timestamp;
 var ro_has_time: u64;
 var ro_b_gl: u64;
 var ro_has_gl: u64;
@@ -1025,3 +1027,7 @@ fn ro_end() -> u64 {
     }
     return 0;
 }
+
+unitless ro_has_time "a 0/1 flag: the block override set a timestamp";
+unitless ro_err_len "writes the serde 'invalid length' error and returns its status, not a length";
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

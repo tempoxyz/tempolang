@@ -16,6 +16,9 @@
 //                          cost bounds, trap sites, allocation in run)
 //   tlc meter0             one tl0 file's function lines checked, @trusted
 //                          and @legacy (tl0c/checked.tl, scripts/meter.sh)
+//   tlc mem0               the same program's memory bound: per kind, as a
+//                          form in its @mem_input inputs, what has none and
+//                          its largest sites (tl0c/mem.tl)
 //   tlc infer0             the same program's functions: checked, @trusted,
 //                          inferred checked or not (tl0c/infer.tl)
 //   tlc cost FILE          check, then each op's worst-path storage operations
@@ -904,7 +907,7 @@ fn tlc_diag(path: u64, i: u64) -> u64 {
 // which runs gen0's module of the program.)
 var tlc_usage_s: [u8; 256] = "usage: tlc check <file.tl> | tlc run <file.tl> | tlc cost <file.tl> | tlc facts <file.tl> | tlc build0\n";
 
-@total fn tlc_usage() -> u64 {
+@total fn tlc_usage() -> ! {
     let i = 0;
     while i < 256 && tlc_usage_s[i] != 0 fuel 256 {
         put(tlc_usage_s[i]);
@@ -3200,6 +3203,10 @@ fn main() -> u64 {
     if mt_is_meter0(cmd) && argc() == 2 {
         return tl0c_meter0();
     }
+    if mm_is_mem0(cmd) && (argc() == 2 || argc() == 3) {
+        mm_verb = argc() == 3;
+        return tl0c_mem0();
+    }
     if in_is_infer0(cmd) && argc() == 2 {
         return tl0c_infer0();
     }
@@ -3228,4 +3235,4 @@ fn main() -> u64 {
     }
     return tlc_usage();
 }
-
+@halts("the compiler: a bad program or a full table stops it with its error code");

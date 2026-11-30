@@ -25,9 +25,11 @@ tl0c/units.tl
 tl0c/session.tl
 tl0c/gens.tl
 tl0c/modes.tl
+tl0c/taint.tl
 tl0c/capck.tl
 tl0c/effects.tl
 tl0c/cost.tl
+tl0c/mem.tl
 tl0c/det.tl
 tl0c/after.tl
 tl0c/ensures.tl

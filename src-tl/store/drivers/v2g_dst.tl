@@ -49,7 +49,7 @@ const G_SVB = 3072000;            // GA * GS * 32
 
 var g_rng: u64;
 var g_fail: u64;
-var g_bn: u64;
+var g_bn: BlockNum;
 var g_src: u64;
 var g_r: u64;
 var g_addr: [u8; 5120];
@@ -116,7 +116,7 @@ var g_srs: [u8; 75497472];        // storage roots for v2 (hashed owner | root |
 var g_bench: u64;                 // BENCH 1: timings only (no model, no checks)
 var g_bops: u64;                  // BENCH: ops per block, on average (the 11th argument; 400: ~9k writes)
 var g_ns_stage: u64;
-var g_ns_root: u64;
+var g_ns_root: Nanos;
 var g_ns_fin: u64;
 var g_nwr: u64;                   // writes staged
 var g_ns_prep: u64;
@@ -572,7 +572,7 @@ fn g_r3_stop() -> u64 {
 // drop is 1: their bytes; g_left 1 when one was left out.
 var g_left: u64;
 
-@span(hk, 32, root, 32) fn g_rec(k: u64, hk: u64, root: u64, ex: u64) -> u64 {
+@span(hk, 32, root, 32) fn g_rec(k: u64, hk: u64, root: StorageRoot, ex: u64) -> u64 {
     let o = wmul(k, 72);
     if o > 75497472 - 72 {
         return pf_halt(70);
@@ -1162,3 +1162,4 @@ fn g_bench_run(b0: u64, blocks: u64) -> u64 {
     flush();
     return g_fail;
 }
+

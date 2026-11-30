@@ -53,6 +53,8 @@
 //
 // Checked.
 
+@deterministic;
+
 const D3X_NONE = 18446744073709551615; // d3x_r3_request: the stager failed
 const D3X_CB = 4096;               // the control page (shared)
 const D3X_RN = 1024;               // ring entries
@@ -63,10 +65,12 @@ const D3X_AB = 1073741824;         // the byte ring (NORESERVE; its taken pages 
 const D3X_HB = 128;                // an entry's header: block @0 | epoch @8 | ops @16 | op bytes @24 | srs bytes @32 | records bytes @40 | flags @48 | root @64 | xe's ws range @96, @104
 const D3X_FXE = 1;                 // flags: an xe block (node/state_disk3_xe.tl): the stager stages its ws range itself
 const D3X_OB = 192;                // an op's scratch
-const D3X_OPDEL = 1;               // kind @0 | bytes @8 | addr @16 | hk @40
-const D3X_OPPUT = 2;               //   | nonce @72 | balance @80 | code hash @112 | cc @144
-const D3X_OPCODE = 3;              // kind | bytes | hash @16 | offset @48 | length @56 (in the shared code cache)
-const D3X_OPSLOT = 4;              // kind | bytes | addr @16 | hk @40 | slot @72 | hs @104 | value @136
+enum D3xOp {
+    Del = 1,               // kind @0 | bytes @8 | addr @16 | hk @40
+    Put,               //   | nonce @72 | balance @80 | code hash @112 | cc @144
+    Code,              // kind | bytes | hash @16 | offset @48 | length @56 (in the shared code cache)
+    Slot,              // kind | bytes | addr @16 | hk @40 | slot @72 | hs @104 | value @136
+}
 const D3X_SRB = 75497472;          // state_disk3_r3.tl's d3s_srs
 // control words
 const D3X_PUT = 0;                 // entries published (validator)
@@ -429,7 +433,7 @@ fn d3x_diag() -> u64 {
     return 0;
 }
 
-fn d3x_dead(st: u64) -> u64 {
+fn d3x_dead(st: u64) -> ! {
     let e = d3x_cr(D3X_ERR);
     if e == 0 && st != V2WD_RUN {
         e = st;
@@ -495,7 +499,7 @@ fn d3x_advance() -> u64 {
     d3x_vadopt = v2e_adoptions();
     sd2r_advance();
     d3x_v = d;
-    v3t_evict_lim(v3t_own(D3_O_EVLIM), wadd(d, 1));
+    v3t_evict_lim(v3t_own(D3Site.Evlim), wadd(d, 1));
     d3x_n_adv = wadd(d3x_n_adv, 1);
     return 0;
 }
@@ -653,7 +657,7 @@ fn d3x_app_op(from: u64) -> u64 {
     return 0;
 }
 
-fn d3x_op(kind: u64, n: u64) -> u64 {
+fn d3x_op(kind: D3xOp, n: u64) -> u64 {
     let o = bufaddr(d3x_ob);
     pf_zero(o, D3X_OB);
     pf_w64(o, D3X_OB, 0, kind);
@@ -671,7 +675,7 @@ fn d3x_stage_a(from: u64, e: u64, ep: u64) -> u64 {
     let ex = v3t_r(b, 112, 0);
     let n = 0;
     if v3t_awipe(e) != 0 || (ex == 0 && v3t_r(v3t_a(e), V3T_AE, 80) == 1) {
-        d3x_op(D3X_OPDEL, 72);
+        d3x_op(D3xOp.Del, 72);
         rlp_copy_from(o, D3X_OB, 16, v3t_aaddr(e), 20, 0, 20);
         rlp_copy_from(o, D3X_OB, 40, v3t_ahk(e), 32, 0, 32);
         d3x_app_op(from);
@@ -680,7 +684,7 @@ fn d3x_stage_a(from: u64, e: u64, ep: u64) -> u64 {
     if ex == 0 {
         return n;
     }
-    d3x_op(D3X_OPPUT, 176);
+    d3x_op(D3xOp.Put, 176);
     rlp_copy_from(o, D3X_OB, 16, v3t_aaddr(e), 20, 0, 20);
     rlp_copy_from(o, D3X_OB, 40, v3t_ahk(e), 32, 0, 32);
     pf_w64(o, D3X_OB, 72, v3t_r(b, 112, 8));
@@ -694,7 +698,7 @@ fn d3x_stage_a(from: u64, e: u64, ep: u64) -> u64 {
         let ce = d3_ce(c);
         if (v3t_r(ce, D3_CE, 48) & 1) == 0 && v3t_r(ce, D3_CE, 56) != ep {
             v3t_w(ce, D3_CE, 56, ep);
-            d3x_op(D3X_OPCODE, 64);
+            d3x_op(D3xOp.Code, 64);
             rlp_copy_from(o, D3X_OB, 16, ce, D3_CE, 0, 32);
             pf_w64(o, D3X_OB, 48, v3t_r(ce, D3_CE, 32));
             pf_w64(o, D3X_OB, 56, v3t_r(ce, D3_CE, 40));
@@ -720,7 +724,7 @@ fn d3x_stage_s(from: u64, s: u64, u: u64, x: u64, xon: u64) -> u64 {
             let oh = bufaddr(d3x_oh);
             let hk = v3t_ahk(a);
             let ae = v3t_a(a);
-            pf_w64(oh, 72, 0, D3X_OPSLOT);
+            pf_w64(oh, 72, 0, D3xOp.Slot);
             pf_w64(oh, 72, 8, 168);
             pf_w64(oh, 72, 16, pf_r64(ae, V3T_AE, 24));
             pf_w64(oh, 72, 24, pf_r64(ae, V3T_AE, 32));
@@ -767,7 +771,7 @@ fn d3x_stage_s0(from: u64, s: u64) -> u64 {
         return 0;
     }
     let o = bufaddr(d3x_ob);
-    d3x_op(D3X_OPSLOT, 168);
+    d3x_op(D3xOp.Slot, 168);
     rlp_copy_from(o, D3X_OB, 16, v3t_aaddr(a), 20, 0, 20);
     rlp_copy_from(o, D3X_OB, 40, v3t_ahk(a), 32, 0, 32);
     rlp_copy_from(o, D3X_OB, 72, v3t_sslot32(s), 32, 0, 32);
@@ -783,7 +787,7 @@ fn d3x_stage_s0(from: u64, s: u64) -> u64 {
 // d3s_bk_copy into the records' arena and then into the ring made two, a
 // record at a time (an entry of a 13k-transaction block is ~13 MB, mostly
 // these). Their bytes, or 0 (none, gone, or more than V2F_PCAP).
-fn d3x_bk_app(from: u64, bn: u64) -> u64 {
+fn d3x_bk_app(from: u64, bn: R3Close) -> u64 {
     let n = r3_bk_n(bn);
     if n == R3_SR_NONE || n == 0 || n > V2F_PCAP {
         return 0;
@@ -800,20 +804,18 @@ fn d3x_bk_app(from: u64, bn: u64) -> u64 {
     w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
         let bo = r3_boff(w, bn & 1);
+        r3_tag_is(bo + 16, bn);
         let k = r3_shr(bo);
         if k > 0 {
             d3x_app(from, r3_sh(), R3_SHB, wadd(bo, 64), wmul(k, R3_BKE));
             got = wadd(got, k);
         }
+        // still block bn's area after the copy (store/r3.tl r3_tag_is)
+        r3_tag_is(bo + 16, bn);
         w = w + 1;
     }
-    if v3p_canary == 5 && got > 0 {
-        // d3s_bk_copy's canary: the first record's leaf count off by one
-        let c = bufaddr(d3x_sv);
-        d3x_get_at(wadd(at, 124), c, 32, 0, 1);
-        store8(c, load8(c) ^ 1);
-        d3x_put_at(wadd(at, 124), c, 32, 0, 1);
-    }
+    // d3s_bk_copy's canary in the test builds (tests/d3_canary.tl)
+    d3t_stx_bk(at, got);
     return wmul(got, R3_BKE);
 }
 
@@ -841,7 +843,7 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
 // own writes at the current position's values (d3_stage_path(x, its
 // parent)), r3's storage roots of close bn already in d3s_srs (srn bytes)
 // and its bucket records (none when rec is 0), with root: its number.
-@span(root, 32) fn d3x_build(x: u64, bn: u64, srn: u64, rec: u64, root: u64) -> u64 {
+@span(root, 32) fn d3x_build(x: u64, bn: R3Close, srn: u64, rec: u64, root: StateRoot) -> u64 {
     if x >= D3_OV || srn > D3X_SRB {
         exit(95);
     }
@@ -862,7 +864,7 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
     pf_zero(h, D3X_HB);
     d3x_app(from, h, D3X_HB, 0, D3X_HB);
     let ep = v3t_stamp_new();
-    let ow = v3t_own(D3_O_STAMP);
+    let ow = v3t_own(D3Site.Stamp);
     d3x_ca = 0;
     let nops = 0;
     let v = v3t_ov_alist(x);
@@ -945,7 +947,7 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
 // in the header for the stager to stage from xe's ring and key table
 // itself, then r3's storage roots (srn bytes) and bucket records (bkn) of
 // its close, its number and root.
-@span(srs, srn, bk, bkn, root, 32) fn d3x_build_xe(num: u64, off: u64, n: u64, srs: u64, srn: u64, bk: u64, bkn: u64, root: u64) -> u64 {
+@span(srs, srn, bk, bkn, root, 32) fn d3x_build_xe(num: BlockNum, off: Off, n: Len, srs: u64, srn: u64, bk: u64, bkn: u64, root: StateRoot) -> u64 {
     if srn > D3X_SRB || bkn > D3S_BKA {
         exit(95);
     }
@@ -992,7 +994,7 @@ fn d3x_pf(i: u64, kind: u64) -> u64 {
 // Entry q published for the commit that makes epoch ep (the oldest built
 // one not published: kept slots commit in their chain's order), slot x the
 // head after it (root at its root).
-@span(root, 32) fn d3x_publish(q: u64, ep: u64, root: u64) -> u64 {
+@span(root, 32) fn d3x_publish(q: u64, ep: u64, root: StateRoot) -> u64 {
     if q != d3x_put || q >= d3x_alloc {
         exit(95);
     }
@@ -1266,7 +1268,7 @@ fn d3x_r3_fork(q: u64) -> u64 {
 
 // --- the stager -------------------------------------------------------------------------
 
-fn d3x_fail(code: u64) -> u64 {
+fn d3x_fail(code: u64) -> ! {
     d3x_cw(D3X_ERR, code);
     r3s_wake(d3x_cwp(D3X_TAKEN));
     flush();
@@ -1304,20 +1306,20 @@ fn d3x_apply(q: u64) -> u64 {
     let i = 0;
     while i < nops && i < 4294967296 fuel 4294967296 {
         d3x_get_at(p, o, D3X_OB, 0, 16);
-        let kind = pf_r64(o, D3X_OB, 0);
+        let kind = D3xOp(pf_r64(o, D3X_OB, 0));
         let n = pf_r64(o, D3X_OB, 8);
         if n < 16 || n > D3X_OB {
             return d3x_fail(95);
         }
         d3x_get_at(wadd(p, 16), o, D3X_OB, 16, n - 16);
-        if kind == D3X_OPDEL {
+        if kind == D3xOp.Del {
             d3x_rc(v2_del_account_h(mpt_sl(o, D3X_OB, 16, 20), mpt_sl(o, D3X_OB, 40, 32)), 1);
-        } else if kind == D3X_OPPUT {
+        } else if kind == D3xOp.Put {
             d3x_rc(v2_put_account_h(mpt_sl(o, D3X_OB, 16, 20), mpt_sl(o, D3X_OB, 40, 32), pf_r64(o, D3X_OB, 72), mpt_sl(o, D3X_OB, 80, 32), mpt_sl(o, D3X_OB, 112, 32), mpt_sl(o, D3X_OB, 144, 32)), 2);
-        } else if kind == D3X_OPCODE {
+        } else if kind == D3xOp.Code {
             let cl = pf_r64(o, D3X_OB, 56);
             d3x_rc(v2_put_code(mpt_sl(o, D3X_OB, 16, 32), d3_cbytes(pf_r64(o, D3X_OB, 48), cl), cl), 5);
-        } else if kind == D3X_OPSLOT {
+        } else if kind == D3xOp.Slot {
             d3x_rc(v2_put_slot_hh(mpt_sl(o, D3X_OB, 16, 20), mpt_sl(o, D3X_OB, 40, 32), mpt_sl(o, D3X_OB, 72, 32), mpt_sl(o, D3X_OB, 104, 32), mpt_sl(o, D3X_OB, 136, 32)), 3);
         } else {
             return d3x_fail(95);
@@ -1365,7 +1367,7 @@ fn d3x_apply(q: u64) -> u64 {
 }
 
 // The stager's loop (it never returns: it dies with the node).
-fn d3x_child(ppid: u64) -> u64 {
+fn d3x_child(ppid: u64) -> ! {
     v2wd_pdeath(ppid);
     d3x_on = 2;
     v2l_set_owner(r3s_getpid());
@@ -1481,7 +1483,7 @@ fn d3x_open() -> u64 {
     sd2r_start(slot);
     d3x_v = ep;
     d3x_vadopt = v2e_adoptions();
-    v3t_evict_lim(v3t_own(D3_O_EVLIM), wadd(ep, 1));
+    v3t_evict_lim(v3t_own(D3Site.Evlim), wadd(ep, 1));
     d3_say(bufaddr(d3x_m_on), 40);
     put_num(pid);
     put(10);
@@ -1625,3 +1627,7 @@ fn d3x_report() -> u64 {
     flush();
     return 0;
 }
+
+unitless d3x_cr.off "an offset in the stager control page, kept u64: callers pass D3X_* consts and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+unitless d3x_cw.off "an offset in the stager control page, kept u64: callers pass D3X_* consts and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+unitless d3x_cwp.off "an offset in the stager control page, kept u64: callers pass D3X_* consts and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";

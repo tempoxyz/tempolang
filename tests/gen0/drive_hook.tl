@@ -4,7 +4,6 @@
 // write, the emit after a success, and every failure's stop.
 
 const hook = 1;
-const NP_REV = 3;
 var np_out_len: u64;
 var np_dp: u64;
 var np_dn: u64;
@@ -23,7 +22,7 @@ var t_rev_sel: u64;
 var t_z: [u8; 32];
 
 fn np_use(c: u64) -> u64 {
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 fn np_input_cost(n: u64) -> u64 {
@@ -43,12 +42,12 @@ fn np_uns(why: u64) -> u64 {
 }
 
 fn np_mut() -> u64 {
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 fn np_rev(sel: u64) -> u64 {
     t_rev_sel = sel;
-    return NP_REV;
+    return PcStatus.Rev;
 }
 
 fn np_abi_ok(g: u64, inp: u64, n: u64) -> u64 {
@@ -91,7 +90,7 @@ fn t_key(d: u64) -> u64 {
     hd_zero(b, 32);
     store8(b + 31, load8(np_dp));
     w_from_be(d, b, 0, 32);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 fn t_rest(c20: u64, inp: u64, n: u64, sel: u64) -> u64 {
@@ -104,7 +103,7 @@ fn t_paused(k0: u64) -> u64 {
         return 81;
     }
     np_flag = t_hpaused;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // allowed[sender]: k0 is the sender's word
@@ -116,7 +115,7 @@ fn t_allowed(k0: u64) -> u64 {
     let b = arena_alloc(32);
     w_to_be(b, 0, k0);
     np_flag = t_hallow && hd_eq(b + 12, bufaddr(t_caller), 20);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // burnt -= amount: burnt reads as all ones, so v is the amount's complement
@@ -131,7 +130,7 @@ fn t_hook(v: u64) -> u64 {
     if t_hook_fail {
         return 83;
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 fn t_log(a: u64) -> u64 {
@@ -140,7 +139,7 @@ fn t_log(a: u64) -> u64 {
     w_to_be(b, 0, a);
     t_log_who = load8(b + 31);
     t_logs = t_logs + 1;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 fn t_call(k: u64) -> u64 {
@@ -185,7 +184,7 @@ fn main() -> u64 {
     t_hallow = 1;
     t_seed(7, 5);
     // success: read, paused, allowed, hook, the write, then the log
-    t_want(1, t_call(7), NP_OK);
+    t_want(1, t_call(7), PcStatus.Ok);
     t_want(2, t_kinds(), 0x1abc2d);
     t_want(3, t_hook_amt, 5);
     t_want(4, t_logs, 1);
@@ -193,20 +192,20 @@ fn main() -> u64 {
     t_want(6, np_out_len, 0);
     t_count(10, 1, 0, 1);
     // the balance is gone: Empty after the one read, no input
-    t_want(20, t_call(7), NP_REV);
+    t_want(20, t_call(7), PcStatus.Rev);
     t_want(21, t_rev_sel, 0x11111111);
     t_want(22, t_kinds(), 0x1);
     t_count(23, 1, 0, 0);
     // paused: stops before allowed and the hook
     t_seed(7, 5);
     t_hpaused = 1;
-    t_want(30, t_call(7), NP_REV);
+    t_want(30, t_call(7), PcStatus.Rev);
     t_want(31, t_rev_sel, 0x22222222);
     t_want(32, t_kinds(), 0x1a);
     t_hpaused = 0;
     // not allowed
     t_hallow = 0;
-    t_want(40, t_call(7), NP_REV);
+    t_want(40, t_call(7), PcStatus.Rev);
     t_want(41, t_rev_sel, 0x33333333);
     t_want(42, t_kinds(), 0x1ab);
     t_hallow = 1;
@@ -241,12 +240,12 @@ fn main() -> u64 {
     t_ss_fail = 0;
     // outside the abi call the ghost is a plain ghost
     // (the last call's failure stays in tlo_err until the next call)
-    tlo_err = NP_OK;
+    tlo_err = PcStatus.Ok;
     let w = arena_alloc(32);
     tlo_get(w, tlo_S_burnt, w, w);
     let b = arena_alloc(32);
     w_to_be(b, 0, w);
-    t_want(90, tlo_err, NP_OK);
+    t_want(90, tlo_err, PcStatus.Ok);
     t_want(91, load8(b), 0);
     exit(t_fail);
     return t_fail;

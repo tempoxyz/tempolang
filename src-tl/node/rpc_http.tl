@@ -14,6 +14,8 @@
 // setsockopt 54, poll 7, read 0, sendto 44, write 1 (a non-socket fd),
 // close 3); names rh_.
 
+@deterministic;
+
 const RH_BUF = 16777216;     // request bytes
 var rh_lfd: u64;             // listening socket + 1, 0 none
 var rh_lfd2: u64;            // a second listener (rh_listen2) + 1, 0 none
@@ -51,6 +53,9 @@ var rh_pf1: [u8; 8];         // rh_ready's pollfd
 // drops their SYNs, which clients retry only after 1, 3 and 7 s, so a
 // short backlog showed up as requests stalling for seconds.
 const RH_BACKLOG = 65535;
+// the world seam: thin syscall wrappers a simulation world replaces
+world rpc_http_os { net: rh_sock, rh_ready, rh_write, rh_write_more; }
+
 fn rh_sock(port: u64) -> u64 {
     let fd = syscall6(41, 2, 1, 0, 0, 0, 0);
     if sk_bad(fd) {
@@ -128,7 +133,7 @@ fn rh_ready(fd: u64) -> u64 {
 
 // The connection accepted from listener l (fd + 1) served as rh_step
 // serves the first listener's.
-fn rh_accept(l: u64) -> u64 {
+@nondeterministic("accepts an RPC client connection and serves it or keeps it for later: depends on clients") fn rh_accept(l: u64) -> u64 {
     let c = syscall6(43, wsub(l, 1), 0, 0, 0, 0, 0);
     if sk_bad(c) == 0 {
         // served now when its request is already here, else kept
@@ -144,7 +149,7 @@ fn rh_accept(l: u64) -> u64 {
 }
 
 // Whether the follower's input holds a complete line (or ended).
-@total fn rh_line_ready() -> u64 {
+@halts("unreviewed") fn rh_line_ready() -> u64 {
     if fol_eof == 1 {
         return 1;
     }
@@ -172,7 +177,7 @@ fn rh_accept(l: u64) -> u64 {
 // One poll of the listener and the WebSocket connections (and stdin when
 // sin is 1), waiting at most ms (4294967295: no limit); serves what is
 // ready. Bit 0: stdin is readable; bit 1: a connection was served.
-fn rh_step(sin: u64, ms: u64) -> u64 {
+@nondeterministic("one poll of the RPC listeners and client connections, serving what is ready: depends on clients and timing") fn rh_step(sin: u64, ms: Millis) -> u64 {
     // pollfd { int fd; short events; short revents; }: POLLIN 1
     let fd0 = 0;
     if sin == 0 {
@@ -261,7 +266,7 @@ fn rh_step(sin: u64, ms: u64) -> u64 {
 
 // Kept connection slot k's fd (closing the least recently used one when
 // every slot is taken); RH_KN when it cannot be kept.
-fn rh_kput(c: u64) -> u64 {
+@nondeterministic("keeps an RPC client socket in a kept-connection slot, closing the least recently used one when all are taken: depends on clients") fn rh_kput(c: u64) -> u64 {
     let k = 0;
     let old = 0;
     while k < RH_KN fuel RH_KN {
@@ -286,7 +291,7 @@ fn rh_kput(c: u64) -> u64 {
 // Serves connection c (in kept slot k, or RH_KN when not kept yet): the
 // requests read on it; kept when the client keeps it, else closed (a
 // WebSocket goes to node/rpc_ws.tl).
-fn rh_conn(c: u64, k: u64) -> u64 {
+@nondeterministic("serves an RPC client connection, then keeps or closes its socket: depends on clients") fn rh_conn(c: u64, k: u64) -> u64 {
     rh_keep_ok = 1;
     let r = rh_serve_all(c);
     rh_keep_ok = 0;
@@ -470,7 +475,7 @@ const RH_MORE = 32768;       // MSG_MORE
 }
 
 // The length of the literal s (NUL-terminated in its sn bytes).
-@total @span(s, sn) fn rh_lit_len(s: u64, sn: u64) -> u64 {
+@total @span(s, sn) fn rh_lit_len(s: u64, sn: u64) -> Len {
     let n = 0;
     while n < sn && n < 4096 && load8(s + n) != 0 fuel 4096 {
         n = n + 1;
@@ -479,7 +484,7 @@ const RH_MORE = 32768;       // MSG_MORE
 }
 
 // One request on fd: headers, then Content-Length bytes of body.
-fn rh_serve(fd: u64) -> u64 {
+@nondeterministic("reads one HTTP request from a client socket (with 5 s socket timeouts) and writes its answer: the JSON-RPC server's per-connection I/O, answers depend on clients") fn rh_serve(fd: u64) -> u64 {
     rh_n_conn = wadd(rh_n_conn, 1);
     rh_rest = 0;
     // 5 s receive and send timeouts (SO_RCVTIMEO 20, SO_SNDTIMEO 21) so a

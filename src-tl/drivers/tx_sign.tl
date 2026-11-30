@@ -63,7 +63,7 @@ var ts_pkey: [u8; 32];
 var ts_owner: [u8; 20];
 var ts_spender: [u8; 20];
 
-fn ts_die(c: u64) -> u64 {
+fn ts_die(c: u64) -> ! {
     flush();
     exit(c);
     return 0;

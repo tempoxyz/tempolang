@@ -17,13 +17,13 @@
 // committed one:
 //   P  xe_par_block runs the segment's records.
 //   S  xe_ser_block runs the same records (split at the transactions the
-//      kernel leaves to the generic path, XE_SLOW, whose effects the model
+//      kernel leaves to the generic path, XeStat.Slow, whose effects the model
 //      supplies, as tests/xe_kprop does), checked transaction by
 //      transaction against the model's xr_seq_tx run, and at the end
 //      against that run's state (every balance, collected fees, the ring
 //      window and pointer, every seen value and the live count), which
 //      must equal xr_seq_block's (digest): the verifier's fallback.
-//   accepted (0): every transaction XE_OK in P with the status, gas and
+//   accepted (0): every transaction XeStat.Ok in P with the status, gas and
 //      fee S and the model give (the model's: valid, the call succeeded);
 //      P's state equals the model's sequential result cell by cell; the
 //      digest words equal S's out words' (results mix, gas, fees), and
@@ -79,7 +79,7 @@ const XP_NK = 5;                     // shard counts tried: 1, 2, 3, 4, 8
 
 // mismatch kinds beyond xe_ktr.tl's (BAL 7, RING 8, SEEN 9, CLOSE 10, XLATE 12)
 const XP_M_CLASS = 1;                // serial: the status differs from the handler's
-const XP_M_SLOW = 2;                 // serial: XE_SLOW on a transaction in the kernel's shape
+const XP_M_SLOW = 2;                 // serial: XeStat.Slow on a transaction in the kernel's shape
 const XP_M_GAS = 3;
 const XP_M_FEE = 4;
 const XP_M_COLL = 5;                 // collected fees
@@ -98,7 +98,7 @@ const XP_M_N = 20;
 const XP_N_BLK = 0;                  // blocks
 const XP_N_SEG = 1;                  // blocks with a nonempty segment
 const XP_N_TX = 2;                   // segment transactions (each P)
-const XP_N_SLOW = 3;                 // serial XE_SLOW: the model's effects copied
+const XP_N_SLOW = 3;                 // serial XeStat.Slow: the model's effects copied
 const XP_N_TOL = 4;                  // known deviations seen (tolerated)
 const XP_N_EVA = 5;                  // evictions in accepted runs (at once or built)
 const XP_N_EMI = 6;                  //   an eviction meeting a later insert of its hash
@@ -128,7 +128,7 @@ var xp_have: [u64; 2];               // per kernel state (P, S): xk_install's
 var xp_paoff: [u64; 2];              //   record of what it installed last
 var xp_pbase: [u64; 2];
 var xp_prs: [u64; 2];
-var xp_hs: [u64; 64];                // per segment position, the model's run: the handler's status
+var xp_hs: [XeStat; 64];             // per segment position, the model's run: the handler's status
 var xp_why: [u64; 64];               //   why the kernel's shape excludes it (xk_oos)
 var xp_val: [u64; 64];               //   valid
 var xp_mg: [u64; 64];                //   gas used
@@ -346,7 +346,7 @@ fn xp_dgw(k: u64) -> u64 {
 // ---- the serial twin and the verifier's fallback -----------------------------
 // The segment's records at r through xe_ser_block on state m (split at the
 // transactions outside the kernel's shape, whose effects the model's run
-// supplies when the kernel answers XE_SLOW), the model's xr_seq_tx run in
+// supplies when the kernel answers XeStat.Slow), the model's xr_seq_tx run in
 // XK_S beside it; then compared transaction by transaction and at the
 // end. Returns the model's marks.
 @span(m, XE_BYTES, r, XP_RB) fn xp_serial(m: u64, r: u64, n: u64) -> u64 {
@@ -379,7 +379,7 @@ fn xp_dgw(k: u64) -> u64 {
                 xe_ser_block(r, XR_MN, r + XP_REFO + 4 * i0, j - i0, r + XP_RESO + XE_RES * i0, 0, dg);
             }
             xe_ser_block(r, XR_MN, r + XP_REFO + 4 * j, 1, r + XP_RESO + XE_RES * j, 0, dg);
-            if (xp_w0(r, j) & 255) == XE_SLOW {
+            if (xp_w0(r, j) & 255) == XeStat.Slow {
                 xp_inc(XP_N_SLOW, 1);
                 xk_sync(m, XK_S, XP_SB, j, mk);
             }
@@ -394,20 +394,20 @@ fn xp_dgw(k: u64) -> u64 {
     j = 0;
     while j < n && j < XR_MN fuel XR_MN {
         let w0 = xp_w0(r, j);
-        let ks = w0 & 255;
+        let ks = XeStat(w0 & 255);
         let kg = w0 >> 8;
         let kf = xp_w1(m, r, j);
         let hs = xp_hs[j];
-        if ks == XE_SLOW {
+        if ks == XeStat.Slow {
             if xp_why[j] == 0 {
                 xk_bad(XP_M_SLOW, j, 0, 0, 0);
             }
         } else if ks != hs {
             let vb = xr_f(XP_SB, j, XF_VB);
             let gl = xr_f(XP_SB, j, XF_GL);
-            if ks == XE_INV_TIME && hs == XE_INV_FEE && vb == 0 {
+            if ks == XeStat.InvTime && hs == XeStat.InvFee && vb == 0 {
                 xk_bad(XP_M_K1, j, 0, 0, 0);
-            } else if ks == XE_INV_GAS && hs == XE_INV_TIME && gl < XR_INTR && vb != 0 && xr_now >= vb {
+            } else if ks == XeStat.InvGas && hs == XeStat.InvTime && gl < XR_INTR && vb != 0 && xr_now >= vb {
                 xk_bad(XP_M_K2, j, 0, 0, 0);
             } else {
                 xk_bad(XP_M_CLASS, j, 0, ks, hs);
@@ -451,7 +451,7 @@ fn xp_explain(j: u64, why: u64) -> u64 {
         xp_ref[t] = 0;
         t = t + 1;
     }
-    if why == XR_F_ZR {
+    if why == XrWhy.ZRcp {
         let c = xr_bal_get(XK_C, ttk, rcp);
         let net = 0;
         let i = 0;
@@ -468,7 +468,7 @@ fn xp_explain(j: u64, why: u64) -> u64 {
         }
         return c > net;
     }
-    if why != XR_F_FEE && why != XR_F_AMT && why != XR_F_ZS {
+    if why != XrWhy.Fee && why != XrWhy.Amt && why != XrWhy.ZSnd {
         return 0;
     }
     let i = 0;
@@ -606,7 +606,7 @@ fn xp_cover(b: u64, n: u64, base: u64) -> u64 {
     while i < n2 && i < XR_MN fuel XR_MN {
         let w0 = xp_w0(r, i);
         let g = xr_res(XP_RS, i, 2);
-        if (w0 & 255) != XE_OK || xr_res(XP_RS, i, 0) != 1 || xr_res(XP_RS, i, 1) != 1 || (w0 >> 8) != g || xp_w1(p, r, i) != xr_spend(g, xr_price(XP_BB, i)) {
+        if (w0 & 255) != XeStat.Ok || xr_res(XP_RS, i, 0) != 1 || xr_res(XP_RS, i, 1) != 1 || (w0 >> 8) != g || xp_w1(p, r, i) != xr_spend(g, xr_price(XP_BB, i)) {
             xk_bad(XP_M_BUILD, i, 3, w0, g);
         }
         i = i + 1;
@@ -654,7 +654,7 @@ fn xp_cover(b: u64, n: u64, base: u64) -> u64 {
     xp_inc(XP_N_K + kb, 1);
     xp_inc(XP_N_TX, n);
     // the model's conservative check with K = P
-    xr_par_block(XK_C, XP_D, XP_SB, kk, XP_RS, 0);
+    xr_par_block(XK_C, XP_D, XP_SB, kk, XP_RS, XrMut.None);
     let mf = n;
     let j = 0;
     while j < n && j < XR_MN fuel XR_MN {
@@ -675,7 +675,7 @@ fn xp_cover(b: u64, n: u64, base: u64) -> u64 {
             let g = xr_res(XK_R2, i, 2);
             if w0 != xp_w0(rs, i) || xp_w1(p, rp, i) != xp_w1(s, rs, i) {
                 xk_bad(XP_M_PAR, i, 1, w0, xp_w0(rs, i));
-            } else if (w0 & 255) != XE_OK || xr_res(XK_R2, i, 0) != 1 || xr_res(XK_R2, i, 1) != 1 || (w0 >> 8) != g || xp_w1(p, rp, i) != xr_spend(g, xr_price(XP_SB, i)) {
+            } else if (w0 & 255) != XeStat.Ok || xr_res(XK_R2, i, 0) != 1 || xr_res(XK_R2, i, 1) != 1 || (w0 >> 8) != g || xp_w1(p, rp, i) != xr_spend(g, xr_price(XP_SB, i)) {
                 xk_bad(XP_M_PAR, i, 2, w0, g);
             }
             i = i + 1;
@@ -778,7 +778,7 @@ fn xp_cover(b: u64, n: u64, base: u64) -> u64 {
     let cut = 0;
     let j = 0;
     while j < m && j < XR_MN fuel XR_MN {
-        if xr_f(XK_B, j, XF_KIND) == XK_HOT {
+        if xr_f(XK_B, j, XF_KIND) == XrKind.Hot {
             if xr_len(XP_SB) < xk_rs {
                 xr_append(XP_SB, XK_B, j);
             } else {
@@ -908,7 +908,7 @@ fn xp_coverage() -> u64 {
     // the kernel can run
     let c = 0;
     while c < XA_NC fuel XA_NC {
-        if c != XA_SELF && c != XA_EXPIRED && c != XA_GENERAL && wadd(xp_get(XP_N_CACC + c), xp_get(XP_N_CBLD + c)) == 0 {
+        if c != XaCase.Self && c != XaCase.Expired && c != XaCase.General && wadd(xp_get(XP_N_CACC + c), xp_get(XP_N_CBLD + c)) == 0 {
             return 20 + c;
         }
         c = c + 1;
@@ -972,3 +972,4 @@ fn main() -> u64 {
     return 0;
 }
 
+@kinds("a test or tool driver: compares its XP_ kinds as numbers");

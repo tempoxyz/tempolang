@@ -21,7 +21,7 @@
 }
 
 // Never returns: heavy, then exit.
-fn die(x: u64) -> u64 {
+fn die(x: u64) -> ! {
     let s = heavy(x);
     exit(42 + (s & 0));
     return 0;
@@ -29,7 +29,7 @@ fn die(x: u64) -> u64 {
 
 // Never returns and has no bound: its loop has only its fuel.
 @trusted("halves x to 1, then exits")
-fn die_slow(x: u64) -> u64 {
+fn die_slow(x: u64) -> ! {
     let i = x;
     while i > 1 fuel 1048576 {
         i = i / 2;

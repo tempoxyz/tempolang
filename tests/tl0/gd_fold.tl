@@ -18,19 +18,19 @@
 
 var buf: [u8; 256];
 
-@total fn halt() -> u64 {
+@halts("stops the process") fn halt() -> ! {
     exit(7);
     return 0;
 }
 
-@total @span(p, n) fn r64(p: u64, n: u64, i: u64) -> u64 {
+@halts("stops the process") @span(p, n) fn r64(p: u64, n: u64, i: u64) -> u64 {
     if i > n || n - i < 8 {
         return halt();
     }
     return load64(p + i);
 }
 
-@total @span(p, n) fn w64(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("stops the process") @span(p, n) fn w64(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i > n || n - i < 8 {
         return halt();
     }
@@ -40,7 +40,7 @@ var buf: [u8; 256];
 
 // The other form, "k > n - off" with k a parameter: its argument's
 // largest value proves, its smallest is what a returned call leaves.
-@total fn len(n: u64, off: u64, k: u64) -> u64 {
+@halts("stops the process") fn len(n: u64, off: u64, k: u64) -> u64 {
     if off > n || k > n - off {
         return halt();
     }

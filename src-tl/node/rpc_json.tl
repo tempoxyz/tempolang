@@ -4,6 +4,8 @@
 // Keys and literals are NUL-terminated global arrays ("var k: [u8; 8] =
 // "hash";", passed by name).
 
+@deterministic;
+
 const RJ_CAP = 167772160;       // one response (a batch included): reth's default --rpc.max-response-size, 160 MiB
 
 var rj: u64;                    // mmap RJ_CAP
@@ -36,7 +38,7 @@ var rj_buf: u64;                // the first buffer (rpc_writer swaps rj)
 
 // The response buffer: rj_buf, or rpc_ws.tl's notification buffer while a
 // notification is written (both RJ_CAP-byte mappings); halts on 0.
-@total @span(return, RJ_CAP) fn rj_mem() -> u64 {
+@halts("unreviewed") @span(return, RJ_CAP) fn rj_mem() -> u64 {
     if rj == 0 {
         rt_fatal(92);
     }
@@ -630,7 +632,7 @@ var rq_en: [u64; 64];
 }
 
 // rq_elems(a, n): rq_elems_i over the array at a[0..n].
-@span(a, n) fn rq_elems(a: u64, n: u64) -> u64 {
+@untrusted @span(a, n) fn rq_elems(a: u64, n: u64) -> u64 {
     if n == 0 {
         return 4294967295;
     }
@@ -739,7 +741,7 @@ var rq_hex_digits: u64;
 // A quantity "0x.." into a u64; rq_bad = 1 when malformed or above 2^64-1.
 var rq_bad: u64;
 var rq_qb: [u8; 40];
-@span(a, n) @pre(n <= 268435456) fn rq_qty(a: u64, n: u64) -> u64 {
+@untrusted @span(a, n) @pre(n <= 268435456) fn rq_qty(a: u64, n: u64) -> u64 {
     rq_bad = 0;
     let nb = rq_hex(a, n, rq_qb, 32);
     if nb == 4294967295 || rq_hex_digits == 0 {

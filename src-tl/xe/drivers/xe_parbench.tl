@@ -304,7 +304,7 @@ fn xpb_bench() -> u64 {
     }
     let m = xm_at(XM_R_KERN, XE_BYTES);
     let hg = 0;
-    if xm_got == XO_GOT_HUGETLB {
+    if xm_got == XoGot.HugeTlb {
         hg = 1;
     }
     xpb_state(m, na, XE_RN, 1);

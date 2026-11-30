@@ -31,6 +31,8 @@
 // come from node/rpc_filter.tl's generator. Over HTTP or J lines the two
 // methods answer -32603 "Internal error", as jsonrpsee does. Names rw_.
 
+@deterministic;
+
 const RW_N = 64;
 const RW_IN = 1048576;
 const RW_SUBS = 256;
@@ -51,7 +53,7 @@ enum SubKind {
 }
 
 var rw_fd: [u64; RW_N];          // fd + 1, 0 free
-var rw_bn: [u64; RW_N];
+var rw_bn: [Len; RW_N];
 var rw_buf: u64;                 // RW_N x RW_IN
 var rw_asm: u64;                 // RW_N x RW_IN: a fragmented message so far
 var rw_an: [u64; RW_N];
@@ -331,7 +333,7 @@ var rw_vn: u64;
     return 1;
 }
 
-fn rw_close(i: u64) -> u64 {
+@nondeterministic("closes a WebSocket client's socket and ends its subscriptions: depends on clients") fn rw_close(i: u64) -> u64 {
     if i >= RW_N {
         return 0;
     }
@@ -517,7 +519,7 @@ fn rw_frames(i: u64) -> u64 {
 }
 
 // Connection i is readable (node/rpc_http.tl rh_wait).
-fn rws_readable(i: u64) -> u64 {
+@nondeterministic("reads WebSocket bytes from a client socket and parses its frames: input from clients") fn rws_readable(i: u64) -> u64 {
     if i >= RW_N {
         return 0;
     }

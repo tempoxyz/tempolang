@@ -49,7 +49,7 @@ var mb_tag: u64;
 var mb_n: u64;
 var mb_hdr: u64;
 
-fn mb_die(c: u64) -> u64 {
+fn mb_die(c: u64) -> ! {
     flush();
     exit(c);
     return 0;

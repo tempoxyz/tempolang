@@ -15,7 +15,9 @@ tlc=${1:-$here/tlc.sh}
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 cd "$root/src-tl"
-libs=$(grep -L '^fn main()' crypto/*.tl)  # programs (ctlint, ctx86) excluded
+# programs (ctlint, ctx86) and ctx86's pass over tl0c's tables (cttaint)
+# excluded
+libs=$(grep -L '^fn main()' crypto/*.tl | grep -vx 'crypto/cttaint.tl')
 printf 'fn main() -> u64 {\n    return 0;\n}\n' > "$out/main.tl"
 "$tlc" build0 rt.tl x86.tl x86dec.tl $libs "$out/main.tl" -o "$out/all" >/dev/null 2> "$out/err" || { cat "$out/err"; echo "clash: crypto libraries do not link together"; exit 1; }
 names() { awk 'match($0,/^(var|const|fn|struct) +[A-Za-z_][A-Za-z0-9_]*/){s=substr($0,RSTART,RLENGTH); sub(/^(var|const|fn|struct) +/,"",s); print s}' "$@"; }

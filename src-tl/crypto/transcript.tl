@@ -42,7 +42,9 @@
 
 const TR_V0 = 0;
 const TR_V1 = 1;
+// ct-public
 const TR_PEND = 4136;
+// ct-public
 const TR_VER = 4144;
 const TR_BYTES = 4152;
 
@@ -105,7 +107,7 @@ fn tr_start(t: u64, tag: u64, keyed: u64, sum: u64, ver: u64) -> u64 {
 // pend + n for a span length n (at most 2^47): halts once pend passes
 // 2^64 - 1 - 2^47, where Rust's u64 addition could panic (a transcript
 // never gets near: that is 2^64 - 2^47 bytes appended).
-@total @pre(b <= 140737488355328) fn tr_add(a: u64, b: u64) -> u64 {
+@halts("unreviewed") @pre(b <= 140737488355328) fn tr_add(a: u64, b: u64) -> u64 {
     if a > 18446603336221196287 {
         rt_fatal(70);
     }

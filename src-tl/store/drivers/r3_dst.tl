@@ -44,7 +44,7 @@
 // carried nibble; the rest carry none (r3 routes by kid & 15). CANARY 15
 // drops each range's last entry per worker. WS 4: as WS 1 with one carried
 // nibble wrong (the third range's first carried entry): r3 must stop with
-// R3_E_WS (r3_root's error: exit 3, the error printed as w0_hashes=14).
+// R3Err.Ws (r3_root's error: exit 3, the error printed as w0_hashes=14).
 // WRAP 1: a smaller base, and groups of leaves hot in one close and written
 // again 255, 256, 257, 511 and 512 closes later (d_wround below), so a
 // leaf's 8-bit close number has come round; run 600 blocks or more. CANARY
@@ -524,7 +524,7 @@ var d_wnr: u64;             // groups' closes GAP later
 
 // A new account of the base the random operations leave alone (slot keys
 // under an l-nibble shared prefix).
-@total fn d_wacct(l: u64) -> u64 {
+@halts("unreviewed") fn d_wacct(l: u64) -> u64 {
     let it = 0;
     while it < 16 fuel 16 {
         let a = d_new_acct();
@@ -539,7 +539,7 @@ var d_wnr: u64;             // groups' closes GAP later
 }
 
 // The groups' accounts and leaves, in the base (before b_freeze).
-@total fn d_wsetup() -> u64 {
+@halts("unreviewed") fn d_wsetup() -> u64 {
     let h0 = d_wacct(0);
     let h1 = d_wacct(20);
     let i = 0;
@@ -750,7 +750,7 @@ var d_bkh: [u8; 32];
 
 // Every record of block bn checked, and every bucket the block touched
 // covered: the number of problems.
-@total fn d_check_bk(bn: u64) -> u64 {
+@total fn d_check_bk(bn: R3Close) -> u64 {
     if d_bkd == 0 {
         d_nt = 0;
         return 0;
@@ -877,7 +877,7 @@ var d_bkh: [u8; 32];
     return 0;
 }
 
-@total fn d_ref_sroot(a: u64) -> u64 {
+@halts("unreviewed") fn d_ref_sroot(a: u64) -> u64 {
     mm_reset();
     let n = 0;
     let e = d_ah[a % DA];
@@ -905,7 +905,7 @@ var d_bkh: [u8; 32];
 }
 
 // The account leaf of a (storage root sr) at d_tmp[1024 ..]: its length.
-@span(sr, 32) fn d_acct_rlp(a: u64, sr: u64, nonce: u64, bal: u64, code: u64, cc: u64) -> u64 {
+@span(sr, 32) fn d_acct_rlp(a: u64, sr: u64, nonce: Nonce, bal: u64, code: u64, cc: u64) -> u64 {
     let pay = 1024;
     let o = 0;
     o = rlp_put_u64_s(bufaddr(d_tmp), 4096, pay, nonce);
@@ -1062,7 +1062,7 @@ var d_bkh: [u8; 32];
 
 // Freeze the model as the base: copies, storage roots, account values,
 // sorted orders.
-@total fn b_freeze() -> u64 {
+@halts("unreviewed") fn b_freeze() -> u64 {
     rlp_copy_from(bufaddr(b_ak), 32768, 0, bufaddr(d_ak), 32768, 0, 32768);
     rlp_copy_from(bufaddr(b_sk), 8388608, 0, bufaddr(d_sk), 8388608, 0, 8388608);
     rlp_copy_from(bufaddr(b_sv), 8388608, 0, bufaddr(d_sv), 8388608, 0, 8388608);
@@ -1202,7 +1202,7 @@ var r_t: u64;
 }
 
 // Leaf value of position i into buf[off ..] (cap bytes): its length.
-@span(buf, cap) fn r_val(buf: u64, cap: u64, off: u64, i: u64) -> u64 {
+@span(buf, cap) fn r_val(buf: u64, cap: u64, off: Off, i: u64) -> u64 {
     if r_t == DA {
         let a = b_aord[i % DA] % DA;
         let n = b_avl[a];
@@ -1223,13 +1223,13 @@ var r_t: u64;
     let lo = r_lo;
     let hi = r_hi;
     if hi <= lo {
-        return R3_EMPTY;
+        return R3Sum.Empty;
     }
     if hi - lo == 1 {
         rlp_copy_from(out, 288, 0, r_key(r_t, lo), 32, 0, 32);
         let vl = r_val(out, 288, 96, lo);
         pf_w64(out, 288, 88, vl);
-        return R3_LEAF;
+        return R3Sum.Leaf;
     }
     let b = pf_lcpn(r_key(r_t, lo), r_key(r_t, hi - 1));
     let pick = 0;
@@ -1242,7 +1242,7 @@ var r_t: u64;
         pick = 1;
     }
     if pick == 1 && hi - lo <= R3_LVCAP {
-        return R3_LEAVES;
+        return R3Sum.Leaves;
     }
     if b >= 64 {
         return pf_halt(71);
@@ -1265,7 +1265,7 @@ var r_t: u64;
     pf_w64(out, 288, 40, 33);
     pf_w8(out, 288, 48, 0xa0);
     mm_root(mpt_sl(out, 288, 49, 32));
-    return R3_NODE;
+    return R3Sum.Node;
 }
 
 // The v2 bucket depth of every trie (BKD), and a bucket's leaves at the
@@ -1308,7 +1308,7 @@ var d_nsr: u64;           // records checked
 // Every storage-root record of block bn against the model (d_ref_root just
 // computed the storage roots of the existing accounts): 0, or the number of
 // records that differ.
-@total fn d_check_sroots(bn: u64) -> u64 {
+@total fn d_check_sroots(bn: R3Close) -> u64 {
     let n = r3_sroot_n(bn);
     if n > 1048576 {
         return 1;

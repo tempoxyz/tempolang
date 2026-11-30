@@ -6,9 +6,11 @@
 // it halts. It halts through rt_fatal, which exits in src-tl/rt.tl and traps
 // in src-tl/spf/rt_core.tl, where exit is not allowed.
 
+@deterministic;
+
 const SPAN_BAD = 70;
 
-@total @span(base, n * 8) @pre(i < n) fn span_ld64(base: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(base, n * 8) @pre(i < n) fn span_ld64(base: u64, n: u64, i: u64) -> u64 {
     if i >= n {
         rt_fatal(SPAN_BAD);
         return 0;
@@ -16,7 +18,7 @@ const SPAN_BAD = 70;
     return load64(base + i * 8);
 }
 
-@total @span(base, n * 8) @pre(i < n) fn span_st64(base: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(base, n * 8) @pre(i < n) fn span_st64(base: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n {
         rt_fatal(SPAN_BAD);
         return 0;
@@ -25,7 +27,7 @@ const SPAN_BAD = 70;
     return 0;
 }
 
-@total @span(base, n) @pre(i < n) fn span_ld8(base: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(base, n) @pre(i < n) fn span_ld8(base: u64, n: u64, i: u64) -> u64 {
     if i >= n {
         rt_fatal(SPAN_BAD);
         return 0;
@@ -33,7 +35,7 @@ const SPAN_BAD = 70;
     return load8(base + i);
 }
 
-@total @span(base, n) @pre(i < n && v <= 255) fn span_st8(base: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(base, n) @pre(i < n && v <= 255) fn span_st8(base: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n || v > 255 {
         rt_fatal(SPAN_BAD);
         return 0;

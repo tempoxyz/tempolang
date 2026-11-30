@@ -35,6 +35,8 @@
 // block's refs return to the queue (xsa_back). xsa_live counts admission's
 // refs only then.
 
+@deterministic;
+
 const XSA_N = 131072;          // refs: admission's pool slots (XAD_POOL)
 const XSA_NM = 131071;
 const XSA_OUT = 2;             // popped (in a block being built or sealed)
@@ -232,7 +234,7 @@ fn xsa_unpool(r: u64) -> u64 {
     }
     let s = mp_slot(wsub(xsa_mp[r], 1));
     let x = xe_src_rec(r);
-    if mp_st[s] != MP_FREE && mem_eq(mp_hash_of(s), x + XR_HASH, 32) == 1 {
+    if mp_st[s] != MpState.Free && mem_eq(mp_hash_of(s), x + XR_HASH, 32) == 1 {
         mp_drop(s);
     }
     return 0;

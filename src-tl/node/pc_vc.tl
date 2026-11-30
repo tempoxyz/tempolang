@@ -26,6 +26,8 @@
 // at most VC_STRCAP bytes: calldata bounds them, and 8 MiB of calldata is
 // past the 30M transaction gas cap.
 
+@deterministic;
+
 const VC_E_UNAUTH = 0x82b42900;      // Unauthorized()
 const VC_E_EXISTS = 0x8d09a73e;      // ValidatorAlreadyExists()
 const VC_E_NOT_FOUND = 0x580e542f;   // ValidatorNotFound()
@@ -45,9 +47,9 @@ var vc_b_buf: [u8; 1024];
 var vc_pk: u64;          // loaded record: public key (32): bufaddr(vc_pkb)
 var vc_s1: u64;          // loaded record: packed slot 1 (32): bufaddr(vc_s1b)
 var vc_in: u64;          // loaded record: inbound address bytes: bufaddr(vc_inb)
-var vc_in_len: u64;
+var vc_in_len: Len;
 var vc_out: u64;         // loaded record: outbound address bytes: bufaddr(vc_outb)
-var vc_out_len: u64;
+var vc_out_len: Len;
 const VC_STRBUF = 8388672;           // VC_STRCAP + 64
 var vc_pkb: [u8; 32];
 var vc_s1b: [u8; 32];
@@ -116,7 +118,7 @@ var vc_lz: u64;          // string arguments 0 and 1, copied (from_utf8_lossy: 3
 
 // Stored long-string length of head word v, or U64_MAX past u32 (the
 // reference's UnderOverflow).
-@total @span(v, 32) fn vc_long_len(v: u64) -> u64 {
+@total @span(v, 32) fn vc_long_len(v: u64) -> Len {
     if hd_iszero(v, 24) == 0 {
         return 0xffffffffffffffff;
     }
@@ -128,10 +130,10 @@ var vc_lz: u64;          // string arguments 0 and 1, copied (from_utf8_lossy: 3
 }
 
 // load_bytes_like of the string at slot s32 into dst; length into vc_sl.
-@total @span(s32, 32, dst, VC_STRBUF) fn vc_load_str(s32: u64, dst: u64) -> u64 {
+@total @span(s32, 32, dst, VC_STRBUF) fn vc_load_str(s32: u64, dst: u64) -> PcStatus {
     let v = vc_w(20);
     let r = np_sload(bufaddr(vc_ab), s32, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if (load8(v + 31) & 1) == 0 {
@@ -141,7 +143,7 @@ var vc_lz: u64;          // string arguments 0 and 1, copied (from_utf8_lossy: 3
         }
         hd_copy(dst, v, l);
         vc_sl = l;
-        return NP_OK;
+        return PcStatus.Ok;
     }
     let l = vc_long_len(v);
     if l == 0xffffffffffffffff {
@@ -158,7 +160,7 @@ var vc_lz: u64;          // string arguments 0 and 1, copied (from_utf8_lossy: 3
     while i < nch fuel VC_NCH {
         vc_slot(ck, ds, i);
         r = np_sload(bufaddr(vc_ab), ck, v);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         let o = 32 * i;
@@ -177,38 +179,38 @@ var vc_lz: u64;          // string arguments 0 and 1, copied (from_utf8_lossy: 3
         i = i + 1;
     }
     vc_sl = l;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // Validator::load at base32 into vc_pk, vc_s1, vc_in, vc_out.
-@total @span(base32, 32) fn vc_load(base32: u64) -> u64 {
+@total @span(base32, 32) fn vc_load(base32: u64) -> PcStatus {
     let s = vc_w(10);
     let r = np_sload(bufaddr(vc_ab), base32, bufaddr(vc_pkb));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     vc_slot(s, base32, 1);
     r = np_sload(bufaddr(vc_ab), s, bufaddr(vc_s1b));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     vc_slot(s, base32, 2);
     r = vc_load_str(s, bufaddr(vc_inb));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     vc_in_len = vc_sl;
     vc_slot(s, base32, 3);
     r = vc_load_str(s, bufaddr(vc_outb));
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     vc_out_len = vc_sl;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // Zeroes the data slots [from, to) of the string at slot s32.
-@total @span(s32, 32) fn vc_clear_chunks(s32: u64, from: u64, to: u64) -> u64 {
+@total @span(s32, 32) fn vc_clear_chunks(s32: u64, from: u64, to: u64) -> PcStatus {
     let v = vc_w(23);
     let ds = vc_w(24);
     let ck = vc_w(25);
@@ -221,19 +223,19 @@ var vc_lz: u64;          // string arguments 0 and 1, copied (from_utf8_lossy: 3
     while i < to fuel VC_NCH {
         vc_slot(ck, ds, i);
         let r = np_sstore(bufaddr(vc_ab), ck, v);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
         i = i + 1;
     }
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // delete_bytes_like at slot s32.
-@total @span(s32, 32) fn vc_delete_str(s32: u64) -> u64 {
+@total @span(s32, 32) fn vc_delete_str(s32: u64) -> PcStatus {
     let v = vc_w(26);
     let r = np_sload(bufaddr(vc_ab), s32, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if (load8(v + 31) & 1) != 0 {
@@ -242,7 +244,7 @@ var vc_lz: u64;          // string arguments 0 and 1, copied (from_utf8_lossy: 3
             return np_uns(122);             // unreachable: as above
         }
         r = vc_clear_chunks(s32, 0, wadd(pl, 31) / 32);     // pl <= 0xffffffff: no wrap
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     }
@@ -251,18 +253,18 @@ var vc_lz: u64;          // string arguments 0 and 1, copied (from_utf8_lossy: 3
 }
 
 // Validator::store at base32 (FULL context).
-@total @span(base32, 32, pk, 32, addr20, 20, ip, il, op, ol) fn vc_store(base32: u64, pk: u64, active: u64, index: u64, addr20: u64, ip: u64, il: u64, op: u64, ol: u64) -> u64 {
+@total @span(base32, 32, pk, 32, addr20, 20, ip, il, op, ol) fn vc_store(base32: u64, pk: u64, active: u64, index: u64, addr20: u64, ip: u64, il: u64, op: u64, ol: u64) -> PcStatus {
     let s = vc_w(12);
     let v = vc_w(13);
     let r = np_sstore(bufaddr(vc_ab), base32, pk);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     vc_slot(s, base32, 1);
     hd_zero(v, 32);
-    if gas_tempo < Fork.T4 {
+    if tempo_before(Fork.T4) {
         r = np_sload(bufaddr(vc_ab), s, v);
-        if r != NP_OK {
+        if r != PcStatus.Ok {
             return r;
         }
     }
@@ -270,12 +272,12 @@ var vc_lz: u64;          // string arguments 0 and 1, copied (from_utf8_lossy: 3
     hd_put64be(v + 23, index);
     hd_copy(v + 3, addr20, 20);
     r = np_sstore(bufaddr(vc_ab), s, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     vc_slot(s, base32, 2);
     r = np_store_str(bufaddr(vc_ab), s, ip, il, 1);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     vc_slot(s, base32, 3);
@@ -283,22 +285,22 @@ var vc_lz: u64;          // string arguments 0 and 1, copied (from_utf8_lossy: 3
 }
 
 // Validator::delete at base32: the strings, then slots 0 and 1.
-@total @span(base32, 32) fn vc_delete(base32: u64) -> u64 {
+@total @span(base32, 32) fn vc_delete(base32: u64) -> PcStatus {
     let s = vc_w(12);
     let z = vc_w(13);
     vc_slot(s, base32, 2);
     let r = vc_delete_str(s);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     vc_slot(s, base32, 3);
     r = vc_delete_str(s);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     hd_zero(z, 32);
     r = np_sstore(bufaddr(vc_ab), base32, z);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     vc_slot(s, base32, 1);
@@ -306,19 +308,19 @@ var vc_lz: u64;          // string arguments 0 and 1, copied (from_utf8_lossy: 3
 }
 
 // validators_array.len() into np_pid.
-@total fn vc_len() -> u64 {
+@total fn vc_len() -> PcStatus {
     let k = vc_w(2);
     let v = vc_w(3);
     np_u64_32(k, 1);
     let r = np_sload(bufaddr(vc_ab), k, v);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     if hd_iszero(v, 28) == 0 {
         return np_uns(124);                     // unreachable: Rust Panic(0x11) past u32; the array only grows by push
     }
     np_pid = np_be(v + 24, 8);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 // validators_array element i slot into out32.
@@ -376,7 +378,7 @@ var vc_lz: u64;          // string arguments 0 and 1, copied (from_utf8_lossy: 3
 }
 
 // NotHostPort / NotIpPort(field, input, err): T2+ Display, before T2 Debug.
-@total @span(ip, il) fn vc_err_addr(sel: u64, fo: u64, fl: u64, ip: u64, il: u64) -> u64 {
+@total @span(ip, il) fn vc_err_addr(sel: u64, fo: u64, fl: u64, ip: u64, il: u64) -> PcStatus {
     if il > NP_OUTCAP - 324 || fl > VC_MSG_LEN {
         return np_uns(125);                     // unreachable: a lossy echo past 16 MiB needs over 5 MiB of calldata; fl is 14 or 15
     }
@@ -388,22 +390,22 @@ var vc_lz: u64;          // string arguments 0 and 1, copied (from_utf8_lossy: 3
     np_u64_32(npo1 + 36, wsub(at, 4));
     at = wadd(at, vc_put_str(at, ip, il));
     np_u64_32(npo1 + 68, wsub(at, 4));
-    if gas_tempo >= Fork.T2 {
+    if tempo_at(Fork.T2) {
         at = wadd(at, vc_put_msg(at, 29, 39));
     } else {
         at = wadd(at, vc_put_msg(at, 68, 29));
     }
     np_out_len = at;
-    return NP_REV;
+    return PcStatus.Rev;
 }
 
-@total fn vc_panic(code: u64) -> u64 {
+@total fn vc_panic(code: u64) -> PcStatus {
     np_rev(0x4e487b71);
     let o = np_o();
     hd_zero(o + 4, 32);
     store8(o + 35, code & 255);
     np_out_len = 36;
-    return NP_REV;
+    return PcStatus.Rev;
 }
 
 // The record of the generated V1 ops (node record 2 vc_rload vc_rstore in
@@ -412,19 +414,19 @@ var vc_lz: u64;          // string arguments 0 and 1, copied (from_utf8_lossy: 3
 // of its bytes, 0 when empty), and stored whole (vc_store) from them, a
 // string from the bytes the load read when the op copied its word, or from
 // the string argument whose marker the op wrote (addValidator's).
-@total @span(a20, 20, w, 128) fn vc_rload(a20: u64, w: u64) -> u64 {
+@total @span(a20, 20, w, 128) fn vc_rload(a20: u64, w: u64) -> PcStatus {
     vc_init();
     let b = vc_w(14);
     vc_base(a20, b);
     let r = vc_load(b);
-    if r != NP_OK {
+    if r != PcStatus.Ok {
         return r;
     }
     hd_copy(w, bufaddr(vc_pkb), 32);
     hd_copy(w + 32, bufaddr(vc_s1b), 32);
     vc_sid(bufaddr(vc_inb), vc_in_len, w + 64);
     vc_sid(bufaddr(vc_outb), vc_out_len, w + 96);
-    return NP_OK;
+    return PcStatus.Ok;
 }
 @total @span(out, 32) fn vc_sid(p: u64, n: u64, out: u64) -> u64 {
     if n == 0 {
@@ -434,7 +436,7 @@ var vc_lz: u64;          // string arguments 0 and 1, copied (from_utf8_lossy: 3
     keccak256(p, n, out);
     return 0;
 }
-@total @span(a20, 20, w, 128) fn vc_rstore(a20: u64, w: u64) -> u64 {
+@total @span(a20, 20, w, 128) fn vc_rstore(a20: u64, w: u64) -> PcStatus {
     vc_init();
     let b = vc_w(14);
     vc_base(a20, b);
@@ -490,7 +492,7 @@ var vc_lz: u64;          // string arguments 0 and 1, copied (from_utf8_lossy: 3
 // The record's delete (node record .. delete vc_rdel): updateValidator's
 // rotation deletes the old record whole (Validator::delete) once it has
 // zeroed its every field, before the address checks.
-@total @span(a20, 20) fn vc_rdel(a20: u64) -> u64 {
+@total @span(a20, 20) fn vc_rdel(a20: u64) -> PcStatus {
     vc_init();
     let b = vc_w(14);
     vc_base(a20, b);
@@ -549,7 +551,7 @@ var vc_big: u64;         // a string past VC_STRCAP (unreachable: see vc_arg_str
         hd_copy(d, p, sl);
         return sl;
     }
-    if gas_tempo >= Fork.T11 {
+    if tempo_at(Fork.T11) {
         return IP_FAIL;
     }
     return ip_lossy(p, sl, d, VC_LZN);
@@ -584,12 +586,14 @@ var vc_big: u64;         // a string past VC_STRCAP (unreachable: see vc_arg_str
 }
 
 // NotHostPort / NotIpPort (node revert .. host): the refused argument.
-@total fn vc_rev_inbound() -> u64 {
+@total fn vc_rev_inbound() -> PcStatus {
     let l = vc_an[0];
     return vc_err_addr(VC_E_HOSTPORT, 0, 14, mem_sl(vc_lzb(0), VC_LZN, 0, l), l);
 }
 
-@total fn vc_rev_outbound() -> u64 {
+@total fn vc_rev_outbound() -> PcStatus {
     let l = vc_an[1];
     return vc_err_addr(VC_E_IPPORT, 14, 15, mem_sl(vc_lzb(1), VC_LZN, 0, l), l);
 }
+
+unitless vc_len "an NP_* status (the length goes to np_pid), not a length";

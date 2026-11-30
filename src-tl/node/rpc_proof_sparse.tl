@@ -20,6 +20,8 @@
 // verified post-state trie, so they are checked against the block's state
 // root as they are read.
 
+@deterministic;
+
 var pf_nib: [u8; 64];  // 64 nibbles of the hashed key
 var pf_h: [u8; 64];    // scratch
 var pf_wv: u64;      // value bytes of the last pf_get
@@ -30,7 +32,7 @@ var pf_miss: u64;     // 1: the request reached a node the witness lacks
 var pf_misses: u64;   // proof_miss lines printed
 
 // ws_post's root (state_store.tl maps it with the witness state).
-@total @span(return, 32) fn pf_post_rootp() -> u64 {
+@halts("unreviewed") @span(return, 32) fn pf_post_rootp() -> u64 {
     if ws_post_root == 0 {
         exit(SV_HALT);
     }
@@ -63,7 +65,7 @@ fn pf_ready() -> u64 {
 
 // Older blocks: the witness build keeps only the head block's post-state
 // trie.
-@total fn pf_goto(b: u64, root32: u64) -> u64 {
+@total fn pf_goto(b: u64, root32: StateRoot) -> u64 {
     return 1;
 }
 
@@ -137,11 +139,11 @@ fn pf_walk(id: u64, emit: u64) -> u64 {
         if n >= WT_MAXN || d > 64 {
             exit(WT_HALT);
         }
-        let k = wn_kind[n];
-        if k == WK_EMPTY {
+        let k = WtKind(wn_kind[n]);
+        if k == WtKind.Empty {
             return 0;
         }
-        if k == WK_HASH {
+        if k == WtKind.Hash {
             pf_miss = 1;
             return 2;
         }
@@ -156,7 +158,7 @@ fn pf_walk(id: u64, emit: u64) -> u64 {
             wt_sp = save;
         }
         let rest = 64 - d;
-        if k == WK_LEAF {
+        if k == WtKind.Leaf {
             if wn_b[n] == rest && mem_eq(wt_mem(wn_a[n], rest), mem_sl(bufaddr(pf_nib), 64, d, rest), rest) == 1 {
                 pf_wv = wn_c[n];
                 pf_wvl = wn_d[n];
@@ -164,7 +166,7 @@ fn pf_walk(id: u64, emit: u64) -> u64 {
             }
             return 0;
         }
-        if k == WK_EXT {
+        if k == WtKind.Ext {
             let pl = wn_b[n];
             if pl > rest || mem_eq(wt_mem(wn_a[n], pl), mem_sl(bufaddr(pf_nib), 64, d, pl), pl) == 0 {
                 return 0;

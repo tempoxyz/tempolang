@@ -14,7 +14,7 @@ D=tests/node/rpc_ws
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 [ "$(cast block-number --rpc-url "$RPC")" = 0 ] || { echo "regen: needs a fresh chain" >&2; exit 1; }
 S=src-tl
-tests/crypto/tlc.sh build0 $S/rt.tl $S/crypto/sha1.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/hex.tl $S/node/ws.tl $S/drivers/ws_client.tl -o "$W/wsc" > /dev/null
+tests/crypto/tlc.sh build0 $S/rt.tl $S/crypto/sha1.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/hex.tl $S/node/ws.tl $S/drivers/ws_client.tl -o "$W/wsc" > /dev/null
 : > "$W/req"; : > "$W/resp"; : > "$W/ids"
 mkfifo "$W/cin"
 "$W/wsc" "$WSP" < "$W/cin" > "$W/ws.txt" &

@@ -152,7 +152,7 @@ var vd_dig: u64;                // 65536 shared: 16 per block b % 2048 (b + 1 | 
 var vd_pchk: u64;
 var vd_mode: u64;
 var vd_fail: u64;
-var vd_roots: u64;
+var vd_roots: Len;
 var vd_reads: u64;
 var vd_crashes: u64;
 var vd_detected: u64;
@@ -1972,7 +1972,7 @@ fn vd_psnap() -> u64 {
 // After an attach: the entries a reader could have been reading (at the
 // offset vd_psnap saw) are as they were (the rooted ones went elsewhere),
 // and the layer names the new place.
-fn vd_pflip(l: u64, off: u64, na: u64) -> u64 {
+fn vd_pflip(l: u64, off: Off, na: u64) -> u64 {
     vd_ok(pf_r64(v2l_tp(l), V2L_TE, 32) != off, 144);
     let i = 0;
     while i < na && i < 32 fuel 32 {
@@ -2377,6 +2377,1469 @@ fn vd_kill(seed: u64, blocks: u64, pre: u64) -> u64 {
     return 0;
 }
 
+// --- mode E: every crash point, enumerated (docs/DISK_NODE.md "Crash points,
+// enumerated") ---------------------------------------------------------------
+//   v2_dst E SEED BLOCKS BUCKET PRE CANARY KINDS P OMAX RJ LANES SAMPLES STOP LEVEL
+// A fixed workload (vd_cm_work: create; BLOCKS blocks finalized through the
+// WAL, in-line merges every 2 blocks, an aborted block in five, meta every
+// third; a clean close and reopen at BLOCKS / 2; two blocks left unmerged,
+// then a drop and a WAL replay that merges them (the given path: a replay,
+// then v2_given_settle's merge); a clean close at the end) runs over simdisk
+// with sd_cm_on: before every disk op k = 1..K (a write or an fsync) and once
+// after the last (K + 1), simdisk sends what a power loss there leaves (the
+// durable image and the writes pending since the last fsync) to the lane's
+// server (simdisk sd_cm_emit), with the phase and the blocks it may recover
+// to: lo, the last acknowledged (finalize returned), to hi, the last issued.
+// KINDS: 1 the plain path (v2_finalize), 2 the given-root path (disk3's:
+// v2_finalize_given with the model's storage roots and bucket records, every
+// in-line merge's summaries exported, undone and imported as the forked
+// merger's adoption takes them), 3 both (the default).
+// The server, forked before any store code ran (vd_cm_serve), takes each
+// crash point and enumerates the outcomes of its pending writes (simdisk
+// sd_sel): each lost, landed whole, or torn at a sector boundary (its first
+// t sectors landed), in issue order; every combination when there are at
+// most P pending writes and at most OMAX combinations (exhaustive), else
+// SAMPLES fixed ones (sampled: all lost, all whole, issue-order prefixes, a
+// prefix with the next write torn half way, each write lost alone and
+// landed alone, then seeded random ones). Each outcome is recovered in a
+// child of the server, a fresh process to the store (vd_cm_wrun): the
+// outcome applied (sd_crash), v2w_open (v2.tl's superblock choice, then WAL
+// recovery and its merges), and vd_cm_check: the open succeeds (a crash in
+// create may also leave no datadir), nothing is reported damaged, the block
+// B recovered has lo <= B <= hi, its root, meta, accounts, slots, slot
+// iteration and codes are the model's of B, a probe block staged over it
+// roots to the model's root of B plus the probe, and (LEVEL 3: after the
+// all-lost and all-whole outcomes; 4: after every one) a clean close and a
+// reopen give B again with every read the same. With RJ != 0, for the
+// all-lost and all-whole outcomes of every point, recovery itself loses
+// power at each of its first RJ disk ops, its pending writes all lost and
+// all whole, and another fresh process recovers that image and checks the
+// same (vd_cm_hrun). LANES (0: one per online CPU) split the points by
+// k % LANES: each lane replays the workload and has its own server, so the
+// counts do not depend on LANES. STOP 1: a lane stops at its first failure.
+// LEVEL 0..2 check less (0: the block and root, 1: and the reads, 2: and
+// the probe). Each failure prints "crashmc FAIL point k=K op=... kind=...
+// phase=... blocks LO..HI pending=N outcome=..." (L lost, W whole, Tt torn
+// after t sectors) and why; then a summary, the points by phase, and the
+// meter line.
+
+const VD_CMDEV = 16777216;
+const VD_CMRESV = 2101248;      // 2 MiB + 4 KiB: two 1 MiB WAL halves and the header page
+const VD_CMB = 48;              // model slots (blocks 0..47)
+const VD_CMS = 330320;          // a model slot: accounts | slots | codes | ncode | root | probe root | metan | meta
+const VD_CMT = 15855360;        // VD_CMB * VD_CMS
+const VD_CMO_MS = 3840;
+const VD_CMO_CD = 311040;
+const VD_CMO_NC = 329984;
+const VD_CMO_RT = 329992;
+const VD_CMO_PR = 330024;
+const VD_CMO_MN = 330056;
+const VD_CMO_MB = 330064;
+const VD_CMNA = 8;              // accounts the workload writes
+const VD_CMNS = 48;             // slots per owner it writes
+const VD_CMRJ = 4096;
+const VD_CMBS = 240;
+var vd_cm_mt: [u8; 15855360];
+var vd_cm_cnt: [u64; 24];       // 0 points 1 exhaustive 2 sampled 3 outcomes 4 recoveries 5 fails 6 first failing k + 1 7 recovery crash points 8 most pending 9 most pending exhaustive 10 lost children
+var vd_cm_tot: [u64; 24];       // a lane's: as vd_cm_cnt, 11 clean reopens, 12 the workload's own failures, 13 + p points of phase p + 1
+var vd_cm_w: [u64; 24];         // a request's or a report's words
+var vd_cm_selw: [u64; 2048];    // the outcome being sent
+var vd_cm_req: u64;             // the server's requests pipe (read end, write end)
+var vd_cm_reqw: u64;
+var vd_cm_rsp: u64;             // its answers
+var vd_cm_rspw: u64;
+var vd_cm_pfd: [u8; 8];
+var vd_cm_phase: u64;           // 1 create 2 finalize 3 close 4 open 5 settle 6 replay 7 end
+var vd_cm_lo: u64;
+var vd_cm_hi: u64;
+var vd_cm_k: u64;
+var vd_cm_opk: u64;
+var vd_cm_opoff: u64;
+var vd_cm_oplen: u64;
+var vd_cm_npend: u64;
+var vd_cm_stamp: u64;           // the server's: the stamp of the image it holds
+var vd_cm_o: u64;               // the outcome a recovery runs (its number)
+var vd_cm_j: u64;               // and the recovery op it loses power at (0 none)
+var vd_cm_sel2: u64;
+var vd_cm_P: u64;
+var vd_cm_omax: u64;
+var vd_cm_rj: u64;
+var vd_cm_sm: u64;
+var vd_cm_stop: u64;
+var vd_cm_big: u64;             // kind 4 (wrap): blocks of every account and VD_CMBS slots each, records of over half the WAL ring
+var vd_cm_ns: u64;              // the slots per owner the workload writes and the reads check
+var vd_cm_from: u64;            // crash points from this block's finalization on (0, 1: all)
+var vd_cm_reop: u64;
+var vd_cm_named: [u8; 8192];    // the server's: the pages the durable superblock names (a bit each, pages below 65536)
+var vd_cm_sbv: u64;             // 1 when the durable image opens (v2_open): vd_cm_named, vd_cm_sbgen and vd_cm_np hold
+var vd_cm_sbgen: u64;
+var vd_cm_np: u64;            // in a recovery's process: 1 once it closed and reopened (never set in the server)
+var vd_cm_lvl: u64;             // what a recovery checks: 0 the block and root, 1 reads, 2 the probe, 3 a clean close and reopen after the uniform outcomes, 4 after all
+var vd_cm_pre: u64;
+var vd_cm_seed: u64;
+var vd_cm_kind: u64;
+var vd_cm_meta: [u8; 264];      // the meta the workload set last: len u64 | bytes
+var vd_cm_rng: u64;
+var vd_cm_ts: [u8; 16];
+var vd_cm_aff: [u8; 128];
+var vd_cm_g: [u8; 64];          // roots read back
+
+@span(return, VD_CMS) @pre(b < VD_CMB) fn vd_cm_slot(b: u64) -> u64 {
+    return mpt_sl(bufaddr(vd_cm_mt), VD_CMT, b * VD_CMS, VD_CMS);
+}
+
+@total fn vd_cm_now() -> u64 {
+    syscall6(228, 1, bufaddr(vd_cm_ts), 0, 0, 0, 0);
+    return wadd(wmul(load64(bufaddr(vd_cm_ts)), 1000), load64(bufaddr(vd_cm_ts) + 8) / 1000000);
+}
+
+// The CPUs this process may run on (sched_getaffinity), at least 1.
+fn vd_cm_cpus() -> u64 {
+    let r = syscall6(204, 0, 128, bufaddr(vd_cm_aff), 0, 0, 0);
+    if slt(r, 1) == 1 || r > 128 {
+        return 1;
+    }
+    let n = 0;
+    let i = 0;
+    while i < r && i < 128 fuel 128 {
+        let b = vd_cm_aff[i];
+        let k = 0;
+        while k < 8 fuel 8 {
+            n = wadd(n, (b >> k) & 1);
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    if n == 0 {
+        return 1;
+    }
+    return n;
+}
+
+// A pipe: its read end in r's place and its write end in w's (as one word
+// read << 32 | write), or exits 77.
+fn vd_cm_pipe() -> u64 {
+    if syscall6(293, bufaddr(vd_cm_pfd), 0, 0, 0, 0, 0) != 0 {
+        exit(77);
+    }
+    let p = bufaddr(vd_cm_pfd);
+    return ((load8(p) | (load8(p + 1) << 8) | (load8(p + 2) << 16)) << 32) | (load8(p + 4) | (load8(p + 5) << 8) | (load8(p + 6) << 16));
+}
+
+fn vd_cm_close(fd: u64) -> u64 {
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    return 0;
+}
+
+// n words of vd_cm_w to fd (n <= 16).
+fn vd_cm_send(fd: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n && i < 16 fuel 16 {
+        if sd_wword(fd, vd_cm_w[i]) != 0 {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// n words from fd into vd_cm_w: 0, or 1 at an end first.
+fn vd_cm_recv(fd: u64, n: u64) -> u64 {
+    let i = 0;
+    while i < n && i < 16 fuel 16 {
+        let v = sd_rword(fd);
+        if v == SD_MAXSIZE + 1 {
+            return 1;
+        }
+        vd_cm_w[i] = v;
+        i = i + 1;
+    }
+    return 0;
+}
+
+var vd_cm_st: [u8; 8];
+
+// The wait status of child pid once it ended (wait4, retried on EINTR);
+// 65280 when it cannot be waited for.
+fn vd_cm_wait(pid: u64) -> u64 {
+    let t = 0;
+    while t < 1000000 fuel 1000000 {
+        t = t + 1;
+        let r = syscall6(61, pid, bufaddr(vd_cm_st), 0, 0, 0, 0);
+        if r == pid {
+            return vd_cm_st[0] | (vd_cm_st[1] << 8);
+        }
+        if r != 18446744073709551612 {
+            return 65280;
+        }
+    }
+    return 65280;
+}
+
+fn vd_cm_fork() -> u64 {
+    flush();
+    let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
+    if slt(pid, 0) == 1 {
+        exit(77);
+    }
+    return pid;
+}
+
+// --- the model, per block ---
+
+// The model as it stands (accounts, slots, codes), its root (vd_ref_root's,
+// which also sets its storage roots), the root with the probe block staged
+// over it, and the meta set last, into slot b.
+@pre(b < VD_CMB) fn vd_cm_put(b: u64) -> u64 {
+    let m = vd_cm_slot(b);
+    let rt = bufaddr(vd_cm_g);
+    vd_ref_root(rt);
+    vd_cp(mpt_sl(m, VD_CMS, 0, VD_MAN), bufaddr(vd_ma), VD_MAN);
+    vd_cp(mpt_sl(m, VD_CMS, VD_CMO_MS, VD_MSN), bufaddr(vd_ms), VD_MSN);
+    vd_cp(mpt_sl(m, VD_CMS, VD_CMO_CD, VD_CDN), bufaddr(vd_codes), VD_CDN);
+    pf_w64(m, VD_CMS, VD_CMO_NC, vd_ncode);
+    vd_cp(mpt_sl(m, VD_CMS, VD_CMO_RT, 32), rt, 32);
+    vd_cp(mpt_sl(m, VD_CMS, VD_CMO_MN, 264), bufaddr(vd_cm_meta), 264);
+    vd_cm_probe(0);
+    vd_ref_root(rt);
+    vd_cp(mpt_sl(m, VD_CMS, VD_CMO_PR, 32), rt, 32);
+    vd_cm_get(b);
+    return 0;
+}
+
+// Slot b made the model (the accounts, slots and codes).
+@pre(b < VD_CMB) fn vd_cm_get(b: u64) -> u64 {
+    let m = vd_cm_slot(b);
+    vd_cp(bufaddr(vd_ma), mpt_sl(m, VD_CMS, 0, VD_MAN), VD_MAN);
+    vd_cp(bufaddr(vd_ms), mpt_sl(m, VD_CMS, VD_CMO_MS, VD_MSN), VD_MSN);
+    vd_cp(bufaddr(vd_codes), mpt_sl(m, VD_CMS, VD_CMO_CD, VD_CDN), VD_CDN);
+    let nc = pf_r64(m, VD_CMS, VD_CMO_NC);
+    if nc > 64 {
+        nc = 64;
+    }
+    vd_ncode = nc;
+    return 0;
+}
+
+// The probe block: slots 1 and 7 of the first live account of the
+// workload's, and account VD_NA - 1 put, all fixed values; into the model
+// (store 0) or staged in the store (store 1).
+fn vd_cm_probe(store: u64) -> u64 {
+    let v = bufaddr(vd_cm_g) + 32;
+    let a = 0;
+    let own = VD_NA;
+    while a < VD_CMNA && a < VD_NA fuel VD_CMNA {
+        if own == VD_NA && vd_exists(a) == 1 {
+            own = a;
+        }
+        a = a + 1;
+    }
+    if own < VD_NA {
+        let q = 0;
+        while q < 2 fuel 2 {
+            let s = 1 + 6 * q;
+            pf_zero(v, 32);
+            store8(v + 30, 90);
+            store8(v + 31, s);
+            if store == 1 {
+                vd_ok(v2_put_slot(vd_ad(own), vd_rw(s), v) == 0, 200);
+            } else {
+                vd_cp(vd_slot(own, s), v, 32);
+            }
+            q = q + 1;
+        }
+    }
+    let m = vd_acc(VD_NA - 1);
+    if store == 1 {
+        pf_zero(v, 32);
+        store8(v + 31, 77);
+        let z = bufaddr(vd_tmp) + 4400;
+        pf_zero(z, 32);
+        vd_ok(v2_put_account(vd_ad(VD_NA - 1), 7, v, bufaddr(v2_kempty), z) == 0, 201);
+    } else {
+        store64(m, 1);
+        store64(m + 8, 7);
+        pf_zero(m + 16, 32);
+        store8(m + 47, 77);
+        vd_cp(m + 48, bufaddr(v2_kempty), 32);
+        pf_zero(m + 80, 32);
+    }
+    return 0;
+}
+
+// A block of the workload: puts on accounts below VD_CMNA and their slots
+// below VD_CMNS, sometimes a wipe (re-created half the time) or a code.
+fn vd_cm_block() -> u64 {
+    vd_untouch();
+    if vd_cm_big == 1 {
+        let a = 0;
+        while a < VD_NA fuel VD_NA {
+            if vd_exists(a) == 0 {
+                vd_put_acct(a);
+            }
+            let s = 0;
+            while s < VD_CMBS && s < VD_NS fuel VD_CMBS {
+                vd_put_slot(a, s);
+                s = s + 1;
+            }
+            a = a + 1;
+        }
+        return 0;
+    }
+    let ops = 1 + vd_below(12) % 12;
+    let k = 0;
+    while k < ops && k < 13 fuel 13 {
+        let a = vd_below(VD_CMNA) % VD_NA;
+        let w = vd_below(100);
+        if w < 20 {
+            vd_put_acct(a);
+        } else if w < 25 && vd_exists(a) == 1 {
+            vd_del(a);
+            if vd_below(2) == 0 {
+                vd_put_acct(a);
+            }
+        } else if w < 30 && vd_exists(a) == 1 {
+            let n = 4 + vd_below(20) % 20;
+            let j = 0;
+            while j < n && j < 24 fuel 24 {
+                vd_put_slot(a, vd_below(VD_CMNS) % VD_NS);
+                j = j + 1;
+            }
+        } else if w < 33 && vd_ncode < 64 {
+            let c = vd_code(vd_ncode);
+            let len = 1 + vd_below(250) % 250;
+            store64(c, len);
+            let i = 0;
+            while i < len fuel 256 {
+                store8(c + 40 + i, vd_r() & 255);
+                i = i + 1;
+            }
+            st_keccak256(c + 40, len, c + 8);
+            vd_ok(v2_put_code(c + 8, c + 40, len) == 0, 4);
+            vd_ncode = vd_ncode + 1;
+        } else if vd_exists(a) == 1 {
+            vd_put_slot(a, vd_below(VD_CMNS) % VD_NS);
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// vd_check_reads over what the workload writes: every account (and the
+// probe's), each one's slots below VD_CMNS, its slot iteration, the codes.
+fn vd_cm_reads() -> u64 {
+    let dst = bufaddr(vd_tmp) + 2200;
+    let a = 0;
+    while a < VD_NA fuel VD_NA {
+        let m = vd_acc(a);
+        let f = v2_account(vd_ad(a), dst);
+        vd_reads = wadd(vd_reads, 1);
+        vd_ok(f == load64(m), 11);
+        if f == 1 && load64(m) == 1 {
+            vd_ok(load64(dst) == load64(m + 8), 12);
+            vd_ok(vd_eq(dst + 8, m + 16, 32), 13);
+            vd_ok(vd_eq(dst + 40, m + 48, 32), 14);
+            vd_ok(vd_eq(dst + 72, m + 112, 32), 15);
+            vd_ok(vd_eq(dst + 104, m + 80, 32), 16);
+        }
+        let s = 0;
+        let live = 0;
+        while s < vd_cm_ns && s < VD_NS fuel VD_NS {
+            let v = bufaddr(vd_tmp) + 2400;
+            let g = v2_slot(vd_ad(a), vd_rw(s), v);
+            vd_reads = wadd(vd_reads, 1);
+            let mv = vd_slot(a, s);
+            if load64(m) == 0 {
+                vd_ok(g == 0, 17);
+            } else {
+                vd_ok(vd_eq(v, mv, 32), 18);
+                if vd_z(mv, 32) == 0 {
+                    live = wadd(live, 1);
+                }
+            }
+            s = s + 1;
+        }
+        if (v2_flags & 1) == 1 && load64(m) == 1 {
+            v2_slots_iter(vd_ad(a));
+            let n = 0;
+            let kk = bufaddr(vd_tmp) + 2500;
+            let vv = bufaddr(vd_tmp) + 2532;
+            while n < 100000 && v2_next(kk, vv) == 1 fuel 100000 {
+                let idx = load8(kk + 30) * 256 + load8(kk + 31);
+                vd_ok(vd_z(kk, 30) == 1 && idx < vd_cm_ns, 19);
+                if idx < VD_NS {
+                    vd_ok(vd_eq(vv, vd_slot(a, idx), 32), 20);
+                }
+                n = n + 1;
+            }
+            vd_ok(n == live, 21);
+        }
+        a = a + 1;
+    }
+    let c = 0;
+    while c < vd_ncode fuel 64 {
+        let e = vd_code(c);
+        let ln = vd_clen(e);
+        let got = v2_code(e + 8, bufaddr(vd_tmp) + 3000, 512);
+        vd_ok(got == ln + 1, 22);
+        if got == ln + 1 {
+            vd_ok(vd_eq(bufaddr(vd_tmp) + 3000, e + 40, ln), 23);
+        }
+        c = c + 1;
+    }
+    return 0;
+}
+
+// --- failure reports ---
+
+var vd_cm_wd: [u8; 1152] = "create|finalize|close|open|settle|replay|end|open failed|damage reported|recovered a block outside the range|root differs|meta differs|reads differ|probe root differs|clean close failed|reopen failed|reopen differs|recovery process died|second recovery process died|crashmc FAIL point k=| op=write off=| len=| op=fsync| op=after-the-last| kind=|given|plain| phase=| blocks |..| pending=| outcome=| then recovery lost power at its op | with its writes lost| with its writes whole|: | (got |crashmc kinds=| blocks=| bucket=| lanes=| P=| omax=| samples=| rj=| points=| of=| exhaustive=| sampled=| outcomes=| recovery_crashes=| recoveries=| most_pending=| most_pending_exhaustive=| first_failing_point=| fail=|meter: crashmc points | of | checked (exhaustive |, sampled |), outcomes |, recoveries |, P<=|, | s|crash point process died (wait status)| reopens=|crashmc points by phase:|wrap|flip protocol: a superblock written with a generation other than the durable one's + 1|flip protocol: the durable superblock's own slot written|flip protocol: a page the durable superblock names written before the flip| flip_checks=|";
+
+fn vd_cm_word(k: u64) -> u64 {
+    let i = 0;
+    let w = 0;
+    while i < 1152 && w < k fuel 1152 {
+        if vd_cm_wd[i] == '|' {
+            w = w + 1;
+        }
+        i = i + 1;
+    }
+    while i < 1152 && vd_cm_wd[i] != '|' fuel 1152 {
+        put(vd_cm_wd[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// "crashmc FAIL point k=K op=... phase=P blocks LO..HI pending=N outcome=..."
+// then, for a crash in recovery, "recovery lost power at its op J with its
+// writes lost|whole", then ": " and why (word r) and the block it got.
+fn vd_cm_fail(r: u64, got: u64) -> u64 {
+    vd_cm_word(19);
+    put_num(vd_cm_k);
+    if vd_cm_opk == 1 {
+        vd_cm_word(20);
+        put_num(vd_cm_opoff);
+        vd_cm_word(21);
+        put_num(vd_cm_oplen);
+    } else if vd_cm_opk == 2 {
+        vd_cm_word(22);
+    } else {
+        vd_cm_word(23);
+    }
+    vd_cm_word(24);
+    if vd_cm_kind == 2 {
+        vd_cm_word(25);
+    } else if vd_cm_kind == 4 {
+        vd_cm_word(68);
+    } else {
+        vd_cm_word(26);
+    }
+    vd_cm_word(27);
+    if vd_cm_phase >= 1 && vd_cm_phase <= 7 {
+        vd_cm_word(vd_cm_phase - 1);
+    }
+    vd_cm_word(28);
+    put_num(vd_cm_lo);
+    vd_cm_word(29);
+    put_num(vd_cm_hi);
+    vd_cm_word(30);
+    put_num(vd_cm_npend);
+    vd_cm_word(31);
+    let i = 0;
+    while i < vd_cm_npend && i < 2048 fuel 2048 {
+        if i > 0 {
+            put(',');
+        }
+        let c = sd_sel[i];
+        if c == 0 {
+            put('L');
+        } else if c == 1 {
+            put('W');
+        } else {
+            put('T');
+            put_num(c - 1);
+        }
+        i = i + 1;
+    }
+    if vd_cm_npend == 0 {
+        put('-');
+    }
+    if vd_cm_j != 0 {
+        vd_cm_word(32);
+        put_num(vd_cm_j);
+        if vd_cm_sel2 == 0 {
+            vd_cm_word(33);
+        } else {
+            vd_cm_word(34);
+        }
+    }
+    vd_cm_word(35);
+    vd_cm_word(r);
+    if got != V2_NONE {
+        vd_cm_word(36);
+        put_num(got);
+        put(')');
+    }
+    put(10);
+    flush();
+    return 1;
+}
+
+// The recovered store against the model: 0, or 1 (reported).
+fn vd_cm_check(orc: u64) -> u64 {
+    if orc != 0 {
+        if vd_cm_phase == 1 {
+            // a crash inside create: no datadir yet is a right answer
+            return 0;
+        }
+        return vd_cm_fail(7, orc);
+    }
+    if v2_bad != 0 {
+        return vd_cm_fail(8, V2_NONE);
+    }
+    let b = v2_block();
+    if b < vd_cm_lo || b > vd_cm_hi || b >= VD_CMB {
+        return vd_cm_fail(9, b);
+    }
+    vd_cm_get(b);
+    let m = vd_cm_slot(b);
+    let g = bufaddr(vd_cm_g);
+    v2_root(g);
+    if vd_eq(g, mpt_sl(m, VD_CMS, VD_CMO_RT, 32), 32) == 0 {
+        return vd_cm_fail(10, b);
+    }
+    let mb = bufaddr(vd_tmp) + 4000;
+    let mn = v2_meta(mb);
+    let wn = pf_r64(m, VD_CMS, VD_CMO_MN);
+    if mn != wn || wn > 256 || vd_eq(mb, mpt_sl(m, VD_CMS, VD_CMO_MB, 256), wn) == 0 {
+        return vd_cm_fail(11, b);
+    }
+    if vd_cm_lvl == 0 {
+        return 0;
+    }
+    let f0 = vd_fail;
+    vd_cm_reads();
+    if vd_fail != f0 {
+        return vd_cm_fail(12, b);
+    }
+    if vd_cm_lvl == 1 {
+        return 0;
+    }
+    vd_cm_probe(1);
+    let prc = v2_root_pending(g);
+    v2_abort();
+    if prc != 0 || vd_eq(g, mpt_sl(m, VD_CMS, VD_CMO_PR, 32), 32) == 0 {
+        return vd_cm_fail(13, b);
+    }
+    vd_cm_get(b);
+    if vd_cm_lvl == 2 || (vd_cm_lvl == 3 && vd_cm_uniform(vd_cm_npend) == 2) {
+        // the clean close and reopen: after the outcomes with every
+        // pending write lost or every one whole (level 3), or all (4)
+        return 0;
+    }
+    vd_cm_reop = 1;
+    if v2w_close() != 0 {
+        return vd_cm_fail(14, b);
+    }
+    if v2w_open(bufaddr(vd_path)) != 0 {
+        return vd_cm_fail(15, b);
+    }
+    v2_root(g);
+    if v2_block() != b || v2_bad != 0 || vd_eq(g, mpt_sl(m, VD_CMS, VD_CMO_RT, 32), 32) == 0 {
+        return vd_cm_fail(16, v2_block());
+    }
+    vd_cm_reads();
+    if vd_fail != f0 {
+        return vd_cm_fail(16, b);
+    }
+    return 0;
+}
+
+// --- the server: a process forked before any store code ran ---
+
+// A recovery in a child of the server: the outcome in sd_sel applied, the
+// store opened (losing power at its op j when j != 0) and checked.
+// Reports [code, ops recovery took, block, recoveries] on rep and exits:
+// code 0 passed, 1 failed (printed), 3 power lost at op j and the image
+// sent on q, 4 recovery took fewer than j ops.
+fn vd_cm_wrun(rep: u64, q: u64) -> ! {
+    sd_selon = 1;
+    sd_crash();
+    sd_ops = 0;
+    if vd_cm_j != 0 {
+        sd_crash_at = vd_cm_j;
+    }
+    v2_config_failstop(0);
+    let orc = v2w_open(bufaddr(vd_path));
+    let rec = sd_ops;
+    let code = 0;
+    if vd_cm_j != 0 {
+        if sd_crashed == 1 {
+            let i = 0;
+            while i < sd_n_pend && i < SD_PEND_MAX fuel SD_PEND_MAX {
+                sd_sel[i] = vd_cm_sel2;
+                i = i + 1;
+            }
+            sd_crash();
+            code = 3;
+            if sd_send_img(q) != 0 {
+                code = 2;
+            }
+        } else {
+            code = 4;
+        }
+    } else {
+        code = vd_cm_check(orc);
+    }
+    vd_cm_w[0] = code;
+    vd_cm_w[1] = rec;
+    vd_cm_w[2] = v2_block();
+    vd_cm_w[3] = 1;
+    vd_cm_w[4] = vd_cm_reop;
+    vd_cm_send(rep, 5);
+    flush();
+    exit(0);
+    return 0;
+}
+
+// The second recovery (after power was lost in the first): the image read
+// from q, opened and checked; reports as vd_cm_wrun (code 5: no image).
+fn vd_cm_hrun(rep: u64, q: u64) -> ! {
+    let rc = sd_recv_img(q);
+    let code = 0;
+    if rc == 2 {
+        code = 5;
+    } else if rc != 0 {
+        code = 2;
+    } else {
+        sd_n_pend = 0;
+        sd_data_used = 0;
+        v2_config_failstop(0);
+        let orc = v2w_open(bufaddr(vd_path));
+        code = vd_cm_check(orc);
+    }
+    vd_cm_w[0] = code;
+    vd_cm_w[1] = 0;
+    vd_cm_w[2] = v2_block();
+    vd_cm_w[3] = 1;
+    vd_cm_w[4] = vd_cm_reop;
+    vd_cm_send(rep, 5);
+    flush();
+    exit(0);
+    return 0;
+}
+
+// A child's report from rd (closing it) and its exit: the report's words
+// in vd_cm_w[0..4], code 2 when it ended without one.
+fn vd_cm_reap(pid: u64, rd: u64) -> u64 {
+    let got = vd_cm_recv(rd, 5);
+    vd_cm_close(rd);
+    let st = vd_cm_wait(pid);
+    if got != 0 || st != 0 {
+        vd_cm_w[0] = 2;
+        vd_cm_w[1] = 0;
+        vd_cm_w[2] = st;
+        vd_cm_w[3] = 0;
+        vd_cm_w[4] = 0;
+    }
+    vd_cm_tot[11] = wadd(vd_cm_tot[11], vd_cm_w[4]);
+    return vd_cm_w[0];
+}
+
+// One RUN: [code, ops, block, recoveries] to the answers pipe.
+fn vd_cm_run1() -> u64 {
+    let rp = vd_cm_pipe();
+    if vd_cm_j == 0 {
+        let pid = vd_cm_fork();
+        if pid == 0 {
+            vd_cm_close(rp >> 32);
+            vd_cm_wrun(rp & 0xFFFFFFFF, 0);
+        }
+        vd_cm_close(rp & 0xFFFFFFFF);
+        let c = vd_cm_reap(pid, rp >> 32);
+        if c == 2 {
+            vd_cm_fail(17, vd_cm_w[2]);
+            vd_cm_w[0] = 1;
+        }
+        return vd_cm_w[0];
+    }
+    let qp = vd_cm_pipe();
+    let hp = vd_cm_pipe();
+    let hpid = vd_cm_fork();
+    if hpid == 0 {
+        vd_cm_close(qp & 0xFFFFFFFF);
+        vd_cm_close(rp >> 32);
+        vd_cm_close(rp & 0xFFFFFFFF);
+        vd_cm_close(hp >> 32);
+        vd_cm_hrun(hp & 0xFFFFFFFF, qp >> 32);
+    }
+    vd_cm_close(hp & 0xFFFFFFFF);
+    let wpid = vd_cm_fork();
+    if wpid == 0 {
+        vd_cm_close(qp >> 32);
+        vd_cm_close(rp >> 32);
+        vd_cm_close(hp >> 32);
+        vd_cm_wrun(rp & 0xFFFFFFFF, qp & 0xFFFFFFFF);
+    }
+    vd_cm_close(qp >> 32);
+    vd_cm_close(qp & 0xFFFFFFFF);
+    vd_cm_close(rp & 0xFFFFFFFF);
+    let wc = vd_cm_reap(wpid, rp >> 32);
+    let wops = vd_cm_w[1];
+    let hc = vd_cm_reap(hpid, hp >> 32);
+    let hst = vd_cm_w[2];
+    let code = 0;
+    let nrec = 1;
+    if wc == 2 {
+        vd_cm_fail(17, V2_NONE);
+        code = 1;
+    } else if wc == 3 {
+        nrec = 2;
+        if hc == 2 {
+            vd_cm_fail(18, hst);
+            code = 1;
+        } else if hc != 0 {
+            code = 1;
+        }
+    } else if wc == 4 {
+        code = 4;
+    } else if wc != 0 {
+        code = 1;
+    }
+    vd_cm_w[0] = code;
+    vd_cm_w[1] = wops;
+    vd_cm_w[2] = 0;
+    vd_cm_w[3] = nrec;
+    return code;
+}
+
+// The server's loop: the lane's messages until its pipe ends or QUIT:
+// MODEL b (a slot follows), POINT (simdisk sd_cm_emit's), QUIT (the
+// totals answered).
+var vd_cm_halt: u64;            // 1 once a point failed with STOP 1: later points are read, not run
+fn vd_cm_serve() -> ! {
+    let it = 0;
+    while it < 1099511627776 fuel 1099511627776 {
+        it = it + 1;
+        let kind = sd_rword(vd_cm_req);
+        if kind == 1 {
+            let b = sd_rword(vd_cm_req);
+            if b >= VD_CMB || sd_rall(vd_cm_req, vd_cm_slot(b % VD_CMB), VD_CMS) != 0 {
+                exit(79);
+            }
+        } else if kind == 2 {
+            if vd_cm_recv(vd_cm_req, 9) != 0 {
+                exit(79);
+            }
+            vd_cm_k = vd_cm_w[0];
+            vd_cm_phase = vd_cm_w[1];
+            vd_cm_lo = vd_cm_w[2];
+            vd_cm_hi = vd_cm_w[3];
+            vd_cm_kind = vd_cm_w[4];
+            vd_cm_opk = vd_cm_w[5];
+            vd_cm_opoff = vd_cm_w[6];
+            vd_cm_oplen = vd_cm_w[7];
+            let img = vd_cm_w[8];
+            if img == 1 && sd_recv_img(vd_cm_req) != 0 {
+                exit(79);
+            }
+            if img == 1 && vd_cm_halt == 0 {
+                // before the pending writes reach the current image
+                vd_cm_inspect();
+            }
+            if sd_recv_pend(vd_cm_req) != 0 {
+                exit(79);
+            }
+            vd_cm_npend = sd_n_pend;
+            if vd_cm_halt == 0 {
+                vd_cm_point();
+            }
+        } else {
+            let i = 0;
+            while i < 24 fuel 24 {
+                sd_wword(vd_cm_rspw, vd_cm_tot[i]);
+                i = i + 1;
+            }
+            flush();
+            exit(0);
+        }
+    }
+    exit(0);
+    return 0;
+}
+
+// --- a crash point (in sd_cm_point's child) ---
+
+// Outcome f of the sampled families into sd_sel (n pending writes, nsec of
+// each from sd_p_len): 0 when f is past them.
+fn vd_cm_fam(f: u64, n: u64) -> u64 {
+    let i = 0;
+    let sv = n;
+    if sv > 12 {
+        sv = 12;
+    }
+    // 0 all lost, 1 all whole, 2.. prefixes, then prefixes with the next
+    // write torn half way, each lost alone, each landed alone, random
+    let kind = 0;
+    let q = 0;
+    if f == 0 {
+        kind = 0;
+    } else if f == 1 {
+        kind = 1;
+    } else if f < wadd(2, sv) {
+        kind = 2;
+        q = wsub(f, 2);
+    } else if f < wadd(2, wmul(2, sv)) {
+        kind = 3;
+        q = wsub(wsub(f, 2), sv);
+    } else if f < wadd(2, wmul(3, sv)) {
+        kind = 4;
+        q = wsub(wsub(f, 2), wmul(2, sv));
+    } else if f < wadd(2, wmul(4, sv)) {
+        kind = 5;
+        q = wsub(wsub(f, 2), wmul(3, sv));
+    } else if f < vd_cm_sm {
+        kind = 6;
+    } else {
+        return 0;
+    }
+    let m = wmul(wadd(q, 1), n) / (sv % 64 + 1);
+    if kind == 6 {
+        vd_cm_rng = wadd(wmul(vd_cm_rng, 6364136223846793005), 1442695040888963407);
+    }
+    while i < n && i < SD_PEND_MAX fuel SD_PEND_MAX {
+        let ns = sd_p_len[i] / SD_SECTOR;
+        let c = 0;
+        if kind == 1 {
+            c = 1;
+        } else if kind == 2 || kind == 3 {
+            if i < m {
+                c = 1;
+            } else if i == m && kind == 3 && ns >= 2 {
+                c = 1 + ns / 2;
+            }
+        } else if kind == 4 {
+            if i != m {
+                c = 1;
+            }
+        } else if kind == 5 {
+            if i == m {
+                c = 1;
+            }
+        } else if kind == 6 {
+            vd_cm_rng = wadd(wmul(vd_cm_rng, 6364136223846793005), 1442695040888963407);
+            c = (vd_cm_rng >> 33) % (ns + 1);
+        }
+        sd_sel[i] = c;
+        i = i + 1;
+    }
+    return 1;
+}
+
+// Outcome o of the exhaustive enumeration (mixed radix: write i's digit
+// is its code, 0..its sectors) into sd_sel.
+fn vd_cm_mixed(o: u64, n: u64) -> u64 {
+    let x = o;
+    let i = 0;
+    while i < n && i < SD_PEND_MAX fuel SD_PEND_MAX {
+        let r = sd_p_len[i] / SD_SECTOR + 1;
+        sd_sel[i] = x % r;
+        x = x / r;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// sd_sel's outcome is all lost (0), all whole (1), or neither (2).
+fn vd_cm_uniform(n: u64) -> u64 {
+    let lost = 1;
+    let whole = 1;
+    let i = 0;
+    while i < n && i < SD_PEND_MAX fuel SD_PEND_MAX {
+        if sd_sel[i] != 0 {
+            lost = 0;
+        }
+        if sd_sel[i] != 1 {
+            whole = 0;
+        }
+        i = i + 1;
+    }
+    if lost == 1 {
+        return 0;
+    }
+    if whole == 1 {
+        return 1;
+    }
+    return 2;
+}
+
+// One recovery of the outcome in sd_sel (losing power again at its op j
+// when j != 0, its writes then all lost (sel2 0) or whole (1)): its code.
+fn vd_cm_ask(o: u64, j: u64, sel2: u64) -> u64 {
+    vd_cm_o = o;
+    vd_cm_j = j;
+    vd_cm_sel2 = sel2;
+    let c = vd_cm_run1();
+    vd_cm_tot[4] = wadd(vd_cm_tot[4], vd_cm_w[3]);
+    return c;
+}
+
+// The flip protocol (docs/DISK_NODE.md "Crash points, enumerated"): the
+// durable image just received opened by v2.tl's own v2_open in a child of
+// the server (no WAL, nothing written), which reports its superblock's
+// generation, its page count and the pages it names (v2_free_map's set).
+fn vd_cm_inspect() -> u64 {
+    vd_cm_sbv = 0;
+    let rp = vd_cm_pipe();
+    let pid = vd_cm_fork();
+    if pid == 0 {
+        vd_cm_close(rp >> 32);
+        let w = rp & 0xFFFFFFFF;
+        v2_config_failstop(0);
+        let rc = v2_open(bufaddr(vd_path));
+        if rc == 0 && v2_np <= 65536 && v2_pset != 0 {
+            sd_wword(w, 1);
+            sd_wword(w, v2_gen);
+            sd_wword(w, v2_np);
+            sd_wall(w, mpt_sl(v2_pset, V2_PSET, 0, 8192), 8192);
+        } else {
+            sd_wword(w, 0);
+        }
+        flush();
+        exit(0);
+    }
+    vd_cm_close(rp & 0xFFFFFFFF);
+    let fd = rp >> 32;
+    if sd_rword(fd) == 1 {
+        vd_cm_sbgen = sd_rword(fd);
+        vd_cm_np = sd_rword(fd);
+        if sd_rall(fd, bufaddr(vd_cm_named), 8192) == 0 && vd_cm_np <= 65536 {
+            vd_cm_sbv = 1;
+        }
+    }
+    vd_cm_close(fd);
+    vd_cm_wait(pid);
+    return 0;
+}
+
+// Every write pending at this crash point against the flip protocol: a
+// superblock (page 0 or 1) is written with the durable generation + 1 into
+// the slot the durable one does not use (gen mod 2), and every other page of
+// the state file it writes is one the durable superblock does not name
+// (copy-on-write: a power loss before the flip must find every page it
+// names as it was). 0, or 1 (reported).
+fn vd_cm_flipcheck() -> u64 {
+    if vd_cm_sbv == 0 {
+        return 0;
+    }
+    let lim = VD_CMDEV - VD_CMRESV;
+    let n = sd_n_pend;
+    let i = 0;
+    while i < n && i < SD_PEND_MAX fuel SD_PEND_MAX {
+        let off = sd_p_off[i];
+        let ln = sd_p_len[i];
+        if off < lim && ln != 0 && ln <= SD_PEND_BYTES && off < SD_MAXSIZE {
+            let p = off / 4096;
+            let e = (off + ln - 1) / 4096;
+            while p <= e && p < 65536 fuel 65536 {
+                vd_cm_tot[20] = wadd(vd_cm_tot[20], 1);
+                if p <= 1 {
+                    if off == p * 4096 && ln >= 4096 {
+                        let g = pf_r64(sd_datp(sd_p_dat[i], ln), ln, 16);
+                        if g != wadd(vd_cm_sbgen, 1) {
+                            return vd_cm_fail(69, g);
+                        }
+                        if p == vd_cm_sbgen % 2 {
+                            return vd_cm_fail(70, p);
+                        }
+                    }
+                } else if p < vd_cm_np && ((vd_cm_named[p / 8] >> (p % 8)) & 1) == 1 {
+                    return vd_cm_fail(71, p);
+                }
+                p = p + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The crash point the server just received: every outcome recovered and
+// checked in a child of its own; the totals counted.
+fn vd_cm_point() -> u64 {
+    let n = sd_n_pend;
+    let k = vd_cm_k;
+    vd_cm_tot[0] = wadd(vd_cm_tot[0], 1);
+    if vd_cm_phase >= 1 && vd_cm_phase <= 7 {
+        vd_cm_tot[12 + vd_cm_phase] = wadd(vd_cm_tot[12 + vd_cm_phase], 1);
+    }
+    if n > vd_cm_tot[8] {
+        vd_cm_tot[8] = n;
+    }
+    if vd_cm_flipcheck() != 0 {
+        vd_cm_tot[5] = wadd(vd_cm_tot[5], 1);
+        if vd_cm_tot[6] == 0 || k < vd_cm_tot[6] {
+            vd_cm_tot[6] = k;
+        }
+        if vd_cm_stop == 1 {
+            vd_cm_halt = 1;
+        }
+        return 0;
+    }
+    // the outcome space: the product of (sectors + 1), saturating
+    let tot = 1;
+    let i = 0;
+    while i < n && i < SD_PEND_MAX fuel SD_PEND_MAX {
+        let r = sd_p_len[i] / SD_SECTOR + 1;
+        if tot > 1099511627776 / r {
+            tot = 1099511627776;
+        } else {
+            tot = tot * r;
+        }
+        i = i + 1;
+    }
+    let ex = 0;
+    if n <= vd_cm_P && tot <= vd_cm_omax {
+        ex = 1;
+        vd_cm_tot[1] = wadd(vd_cm_tot[1], 1);
+        if n > vd_cm_tot[9] {
+            vd_cm_tot[9] = n;
+        }
+    } else {
+        vd_cm_tot[2] = wadd(vd_cm_tot[2], 1);
+    }
+    vd_cm_rng = wadd(wmul(k, 0x9E3779B97F4A7C15), vd_cm_seed);
+    let bad = 0;
+    let o = 0;
+    let more = 1;
+    while o < 1099511627776 && more == 1 && bad == 0 fuel 1099511627776 {
+        if ex == 1 {
+            if o >= tot {
+                more = 0;
+            } else {
+                vd_cm_mixed(o, n);
+            }
+        } else if vd_cm_fam(o, n) == 0 {
+            more = 0;
+        }
+        if more == 1 {
+            vd_cm_tot[3] = wadd(vd_cm_tot[3], 1);
+            let c = vd_cm_ask(o, 0, 0);
+            let ops = vd_cm_w[1];
+            if c != 0 {
+                bad = 1;
+            } else if vd_cm_rj != 0 && vd_cm_uniform(n) != 2 {
+                // power lost again in recovery, at each of its ops
+                let j = 1;
+                while bad == 0 && j <= ops && j <= vd_cm_rj && j <= VD_CMRJ fuel VD_CMRJ {
+                    let s2 = 0;
+                    while s2 < 2 && bad == 0 fuel 2 {
+                        vd_cm_tot[7] = wadd(vd_cm_tot[7], 1);
+                        let c2 = vd_cm_ask(o, j, s2);
+                        if c2 != 0 && c2 != 4 {
+                            bad = 1;
+                        }
+                        s2 = s2 + 1;
+                    }
+                    j = j + 1;
+                }
+            }
+        }
+        o = o + 1;
+    }
+    if bad == 1 {
+        vd_cm_tot[5] = wadd(vd_cm_tot[5], 1);
+        if vd_cm_tot[6] == 0 || k < vd_cm_tot[6] {
+            vd_cm_tot[6] = k;
+        }
+        if vd_cm_stop == 1 {
+            vd_cm_halt = 1;
+        }
+    }
+    return 0;
+}
+
+fn vd_cm_phase_set(ph: u64, lo: u64, hi: u64) -> u64 {
+    sd_cm_tag[0] = ph;
+    sd_cm_tag[1] = lo;
+    sd_cm_tag[2] = hi;
+    sd_cm_tag[3] = vd_cm_kind;
+    return 0;
+}
+
+// The model as it stands sent to the server as block b's.
+fn vd_cm_model(b: u64) -> u64 {
+    if b >= VD_CMB {
+        exit(80);
+    }
+    vd_cm_put(b % VD_CMB);
+    sd_wword(vd_cm_reqw, 1);
+    sd_wword(vd_cm_reqw, b);
+    sd_wall(vd_cm_reqw, vd_cm_slot(b % VD_CMB), VD_CMS);
+    return 0;
+}
+
+// The workload: simdisk sends the lane's crash points to its server as
+// the disk ops come (sd_cm_emit), the model of each block before it.
+fn vd_cm_work(blocks: u64) -> u64 {
+    vd_rng = wadd(wmul(vd_cm_seed, 2654435761), 12345);
+    pf_zero(bufaddr(vd_cm_meta), 264);
+    vd_cm_model(0);
+    vd_cm_phase_set(1, 0, 0);
+    sd_cm_on = 1;
+    if vd_cm_from > 1 {
+        sd_cm_on = 0;
+    }
+    let rc = vd_create(vd_cm_pre);
+    vd_ok(rc == 0, 30);
+    let root = bufaddr(vd_tmp) + 2048;
+    let want = bufaddr(vd_tmp) + 2080;
+    let acked = 0;
+    let b = 1;
+    while b <= blocks && b < VD_CMB fuel VD_CMB {
+        vd_restore();
+        vd_cm_block();
+        if b % 5 == 3 {
+            // an aborted block
+            if vd_given == 0 {
+                v2_root_pending(root);
+            } else {
+                vd_ref_root(want);
+                vd_flat(b);
+            }
+            v2_abort();
+            vd_restore();
+            vd_cm_block();
+        }
+        if b % 3 == 1 {
+            let mb = bufaddr(vd_cm_meta) + 8;
+            store64(mb, b);
+            store64(mb + 8, vd_cm_seed);
+            store64(bufaddr(vd_cm_meta), 16);
+            vd_ok(v2_set_meta(mb, 16) == 0, 39);
+        }
+        vd_ref_root(want);
+        if vd_given == 0 {
+            vd_ok(v2_root_pending(root) == 0, 31);
+            vd_ok(vd_eq(root, want, 32), 32);
+        } else {
+            vd_cp(bufaddr(vd_tmp) + 2160, want, 32);
+        }
+        vd_cm_model(b);
+        if b == vd_cm_from {
+            sd_cm_on = 1;
+        }
+        if b == blocks / 2 + 1 && vd_cm_big == 0 {
+            // two layers left unmerged for the replay below
+            v2w_config(3, 1073741824, 0);
+        }
+        vd_cm_phase_set(2, acked, b);
+        let rc2 = vd_commit(b);
+        vd_ok(rc2 == 0, 37);
+        vd_save();
+        acked = b;
+        if b == blocks / 2 && vd_cm_big == 0 {
+            vd_cm_phase_set(3, acked, acked);
+            let rc3 = v2w_close();
+                vd_ok(rc3 == 0, 41);
+            vd_cm_phase_set(4, acked, acked);
+            let rc4 = v2w_open(bufaddr(vd_path));
+                vd_ok(rc4 == 0, 38);
+        }
+        if b == blocks / 2 + 2 && vd_cm_big == 0 {
+            // a drop and a WAL replay of the two blocks since the reopen:
+            // merged by the replay (plain: merges every 2 blocks again), or
+            // by the given path's settle after it
+            vd_cm_phase_set(6, acked, acked);
+            v2w_drop();
+            if vd_given == 0 {
+                v2w_config(2, 1073741824, 0);
+            }
+            let rc5 = v2w_open(bufaddr(vd_path));
+            vd_ok(rc5 == 0, 38);
+            if vd_given != 0 {
+                vd_cm_phase_set(5, acked, acked);
+                let rc6 = v2_given_settle();
+                vd_ok(rc6 == 0, 90);
+            }
+            v2w_config(2, 1073741824, 0);
+        }
+        b = b + 1;
+    }
+    vd_cm_phase_set(7, acked, acked);
+    let rc7 = v2w_close();
+    vd_ok(rc7 == 0, 42);
+    // the point after the last op
+    sd_opk = 0;
+    if sd_cm_mine(wadd(sd_ops, 1)) == 1 {
+        sd_cm_emit(wadd(sd_ops, 1));
+    }
+    sd_cm_on = 0;
+    return 0;
+}
+
+// One lane: its server forked first, then the workload; its totals and
+// the workload's op count to out.
+fn vd_cm_lane(lane: u64, lanes: u64, blocks: u64, out: u64) -> ! {
+    let rq = vd_cm_pipe();
+    let rs = vd_cm_pipe();
+    vd_cm_req = rq >> 32;
+    vd_cm_reqw = rq & 0xFFFFFFFF;
+    vd_cm_rsp = rs >> 32;
+    vd_cm_rspw = rs & 0xFFFFFFFF;
+    let spid = vd_cm_fork();
+    if spid == 0 {
+        vd_cm_close(vd_cm_reqw);
+        vd_cm_close(vd_cm_rsp);
+        vd_cm_close(out);
+        vd_cm_serve();
+    }
+    vd_cm_close(vd_cm_req);
+    vd_cm_close(vd_cm_rspw);
+    sd_cm_mod = lanes;
+    sd_cm_lane = lane;
+    sd_cm_fd = vd_cm_reqw;
+    vd_cm_work(blocks);
+    let ops = sd_ops;
+    sd_wword(vd_cm_reqw, 6);
+    let i = 0;
+    while i < 24 fuel 24 {
+        vd_cm_tot[i] = sd_rword(vd_cm_rsp);
+        i = i + 1;
+    }
+    vd_cm_wait(spid);
+    vd_cm_tot[10] = ops;
+    vd_cm_tot[12] = vd_fail;
+    i = 0;
+    while i < 24 fuel 24 {
+        sd_wword(out, vd_cm_tot[i]);
+        i = i + 1;
+    }
+    flush();
+    exit(0);
+    return 0;
+}
+
+fn vd_cm_main(seed: u64, blocks: u64, bucket: u64, pre: u64) -> u64 {
+    let kinds = vd_arg(7, 3);
+    vd_cm_P = vd_arg(8, 4);
+    vd_cm_omax = vd_arg(9, 1024);
+    vd_cm_rj = vd_arg(10, 64);
+    let lanes = vd_arg(11, 0);
+    vd_cm_sm = vd_arg(12, 48);
+    vd_cm_stop = vd_arg(13, 1);
+    vd_cm_lvl = vd_arg(14, 3);
+    vd_cm_from = vd_arg(15, 0);
+    if lanes == 0 {
+        lanes = vd_cm_cpus();
+    }
+    if lanes > 64 {
+        lanes = 64;
+    }
+    if blocks >= VD_CMB {
+        blocks = VD_CMB - 1;
+    }
+    vd_path[0] = 0;
+    vd_cm_seed = seed;
+    vd_cm_pre = pre;
+    let t0 = vd_cm_now();
+    v2r_config(1, 1);
+    mm_init();
+    v2_config(bucket);
+    v2_patch_checks(1);
+    // the empty roots and the store's maps (what any open sets up first)
+    v2_setup();
+    vd_tch_on = 1;
+    v2g_selfcheck = 1;
+    vd_wal = 1;
+    v2wd_reserve(VD_CMRESV);
+    v2w_config(2, 1073741824, 0);
+    vd_rng = wadd(wmul(seed, 2654435761), 12345);
+    let i = 0;
+    while i < VD_NA fuel VD_NA {
+        vd_rand32(vd_ad(i), 12);
+        st_keccak256(vd_ad(i), 20, vd_ha(i));
+        i = i + 1;
+    }
+    i = 0;
+    while i < VD_NS fuel VD_NS {
+        store8(vd_rw(i) + 30, i >> 8);
+        store8(vd_rw(i) + 31, i & 255);
+        st_keccak256(vd_rw(i), 32, vd_hr(i));
+        i = i + 1;
+    }
+    sd_init(VD_CMDEV, seed);
+    sd_faults = 1;
+    let K = 0;
+    let fails = 0;
+    let firstk = 0;
+    let kx = 0;
+    while kx < 3 fuel 3 {
+        let kd = 1 << kx;
+        if (kinds & kd) != 0 {
+            vd_cm_kind = kd;
+            vd_given = 0;
+            v2g_xk = 0;
+            vd_cm_big = 0;
+            vd_cm_ns = VD_CMNS;
+            if kd == 2 {
+                vd_given = 1;
+                v2g_xk = 1;
+            }
+            if kd == 4 {
+                vd_cm_big = 1;
+                vd_cm_ns = VD_CMBS;
+            }
+            let rp = vd_cm_pipe();
+            let l = 0;
+            while l < lanes && l < 64 fuel 64 {
+                let pid = vd_cm_fork();
+                if pid == 0 {
+                    vd_cm_close(rp >> 32);
+                    vd_cm_lane(l, lanes, blocks, rp & 0xFFFFFFFF);
+                }
+                l = l + 1;
+            }
+            vd_cm_close(rp & 0xFFFFFFFF);
+            l = 0;
+            while l < lanes && l < 64 fuel 64 {
+                let j = 0;
+                let got = 1;
+                while j < 24 fuel 24 {
+                    let v = sd_rword(rp >> 32);
+                    if v == SD_MAXSIZE + 1 {
+                        got = 0;
+                        v = 0;
+                    }
+                    vd_cm_w[j] = v;
+                    j = j + 1;
+                }
+                if got == 0 {
+                    fails = wadd(fails, 1);
+                } else {
+                    let c = 0;
+                    while c < 6 fuel 6 {
+                        vd_cm_cnt[c] = wadd(vd_cm_cnt[c], vd_cm_w[c]);
+                        c = c + 1;
+                    }
+                    vd_cm_cnt[7] = wadd(vd_cm_cnt[7], vd_cm_w[7]);
+                    if vd_cm_w[8] > vd_cm_cnt[8] {
+                        vd_cm_cnt[8] = vd_cm_w[8];
+                    }
+                    if vd_cm_w[9] > vd_cm_cnt[9] {
+                        vd_cm_cnt[9] = vd_cm_w[9];
+                    }
+                    if vd_cm_w[6] != 0 && (firstk == 0 || vd_cm_w[6] < firstk) {
+                        firstk = vd_cm_w[6];
+                    }
+                    fails = wadd(fails, vd_cm_w[12]);
+                    let c2 = 11;
+                    while c2 < 21 fuel 10 {
+                        if c2 != 12 {
+                            vd_cm_cnt[c2] = wadd(vd_cm_cnt[c2], vd_cm_w[c2]);
+                        }
+                        c2 = c2 + 1;
+                    }
+                    if l == 0 {
+                        K = wadd(K, wadd(vd_cm_w[10], 1));
+                    }
+                }
+                l = l + 1;
+            }
+            vd_cm_close(rp >> 32);
+            // reap the lanes
+            l = 0;
+            while l < lanes && l < 64 fuel 64 {
+                syscall6(61, 18446744073709551615, bufaddr(vd_cm_st), 0, 0, 0, 0);
+                l = l + 1;
+            }
+        }
+        kx = kx + 1;
+    }
+    let t1 = vd_cm_now();
+    let ms = wsub(t1, t0);
+    vd_cm_word(37);
+    put_num(kinds);
+    vd_cm_word(38);
+    put_num(blocks);
+    vd_cm_word(39);
+    put_num(bucket);
+    vd_cm_word(40);
+    put_num(lanes);
+    vd_cm_word(41);
+    put_num(vd_cm_P);
+    vd_cm_word(42);
+    put_num(vd_cm_omax);
+    vd_cm_word(43);
+    put_num(vd_cm_sm);
+    vd_cm_word(44);
+    put_num(vd_cm_rj);
+    vd_cm_word(45);
+    put_num(vd_cm_cnt[0]);
+    vd_cm_word(46);
+    put_num(K);
+    vd_cm_word(47);
+    put_num(vd_cm_cnt[1]);
+    vd_cm_word(48);
+    put_num(vd_cm_cnt[2]);
+    vd_cm_word(49);
+    put_num(vd_cm_cnt[3]);
+    vd_cm_word(50);
+    put_num(vd_cm_cnt[7]);
+    vd_cm_word(51);
+    put_num(vd_cm_cnt[4]);
+    vd_cm_word(66);
+    put_num(vd_cm_cnt[11]);
+    vd_cm_word(72);
+    put_num(vd_cm_cnt[20]);
+    vd_cm_word(52);
+    put_num(vd_cm_cnt[8]);
+    vd_cm_word(53);
+    put_num(vd_cm_cnt[9]);
+    if firstk != 0 {
+        vd_cm_word(54);
+        put_num(firstk);
+    }
+    vd_cm_word(55);
+    put_num(wadd(fails, vd_cm_cnt[5]));
+    put(10);
+    vd_cm_word(67);
+    let ph = 1;
+    while ph <= 7 fuel 7 {
+        put(' ');
+        vd_cm_word(ph - 1);
+        put('=');
+        put_num(vd_cm_cnt[12 + ph]);
+        ph = ph + 1;
+    }
+    put(10);
+    vd_cm_word(56);
+    put_num(vd_cm_cnt[0]);
+    vd_cm_word(57);
+    put_num(K);
+    vd_cm_word(58);
+    put_num(vd_cm_cnt[1]);
+    vd_cm_word(59);
+    put_num(vd_cm_cnt[2]);
+    vd_cm_word(60);
+    put_num(vd_cm_cnt[3]);
+    vd_cm_word(61);
+    put_num(vd_cm_cnt[4]);
+    vd_cm_word(62);
+    put_num(vd_cm_P);
+    vd_cm_word(63);
+    put_num(ms / 1000);
+    put('.');
+    put_num(ms % 1000 / 100);
+    vd_cm_word(64);
+    put(10);
+    flush();
+    if wadd(fails, vd_cm_cnt[5]) != 0 {
+        return 1;
+    }
+    return 0;
+}
+
 // The argv intrinsic into vd_path: at most max bytes of argument i.
 @trusted("the argv intrinsic: at most max bytes of argument i into the 4096-byte vd_path (every caller passes max <= 4000); its length") fn vd_argv(i: u64, max: u64) -> u64 {
     return argv(i, vd_path, 0, max);
@@ -2452,6 +3915,10 @@ fn main() -> u64 {
         v2w_canary = can - 10;
     } else {
         v2_canary = can;
+    }
+    if mode == 'E' {
+        // every crash point, enumerated (vd_cm_main above)
+        return vd_cm_main(seed, blocks, bucket, pre);
     }
     let rw = vd_arg(7, 1);
     v2r_use_ref(vd_arg(9, 0), vd_arg(8, 0));

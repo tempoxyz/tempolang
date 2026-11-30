@@ -2,6 +2,8 @@
 // state is one u64 word in memory (an arena address), so several
 // independent streams (workload, disk faults) can run side by side.
 
+@deterministic;
+
 @total @span(st, 8) fn kvr_seed(st: u64, seed: u64) -> u64 {
     store64(st, wmul(seed, 0x9E3779B97F4A7C15) ^ 0xD1B54A32D192ED03);
     return 0;

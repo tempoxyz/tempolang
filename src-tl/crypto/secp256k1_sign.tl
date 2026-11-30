@@ -55,6 +55,7 @@ var sg_dig: [u8; 32];
 
 // The affine table j*G, j = 1..15, at SG_TAB + 2j (entry 0 holds G as a
 // dummy that the P2 = inf mask discards). Public; built once.
+// ct-public-fn: builds the table of j G, public multiples of the generator, in the field slots signing shares
 fn sg_init() -> u64 {
     if sg_ready == 1 {
         return 0;
@@ -428,6 +429,8 @@ fn ct_sg_sign(hash32: u64, key32: u64, out65: u64) -> u64 {
 // Recoverable ECDSA signature of hash32 under key32 into out65 (r || s ||
 // recid). 0 ok, 2 key not in [1, n-1], 3 r or s zero. Only the key's
 // validity (also in the result) decides a branch.
+// ct-public-out: out65
+// ct-secret: key32
 // ct-entry
 // ct-public: hash32 key32 out65
 @span(hash32, 32, key32, 32, out65, 65)

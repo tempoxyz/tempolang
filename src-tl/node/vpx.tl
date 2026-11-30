@@ -52,6 +52,8 @@
 // u64 (0 or the block's transaction count), the raw block padded to 8, the
 // hints (21 bytes a transaction).
 
+@deterministic;
+
 const VPX_LOG = 536870912;       // mirror ring bytes (shared, touched as used)
 const VPX_BUF = 268435456;       // an entry's payload scratch
 const VPX_WAIT_MS = 400;         // the block handed before must be done by then
@@ -138,11 +140,11 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
 }
 // lib/mem.tl's span accessors, here for the builds that do not link it
 // (scripts/node-build/build.sh)
-@total @span(base, n * 8) @pre(i < n) fn vpx_ld64(base: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(base, n * 8) @pre(i < n) fn vpx_ld64(base: u64, n: u64, i: u64) -> u64 {
     if i >= n { rt_fatal(70); return 0; }
     return load64(base + i * 8);
 }
-@total @span(base, n * 8) @pre(i < n) fn vpx_st64(base: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(base, n * 8) @pre(i < n) fn vpx_st64(base: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n { rt_fatal(70); return 0; }
     store64(base + i * 8, v);
     return 0;
@@ -151,14 +153,16 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
     if off > n || k > n - off { rt_fatal(70); return 0; }
     return base + off;
 }
-@total @span(base, n) @pre(i <= n) fn vpx_at(base: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(base, n) @pre(i <= n) fn vpx_at(base: u64, n: u64, i: u64) -> u64 {
     if i > n { rt_fatal(70); return 0; }
     return base + i;
 }
 @trusted("mmap (tl's builtin) of n private bytes, at start-up only (vpx_init)") fn vpx_mmap(n: u64) -> u64 { return mmap(n); }
 @trusted("arena_alloc (tl's builtin) of n zeroed bytes, at start-up only (vpx_init)") fn vpx_alloc(n: u64) -> u64 { return arena_alloc(n); }
-@total fn vpx_exit(c: u64) -> u64 { return syscall6(60, c, 0, 0, 0, 0, 0); }
+@halts("halt primitive: stops the process") fn vpx_exit(c: u64) -> ! { return syscall6(60, c, 0, 0, 0, 0, 0); }
 
+// World seam (tl0c/det.tl): the sleep.
+world vpx_os { clock: vpx_nap; }
 // nanosleep(2) of us microseconds (callers pass 50), its timespec the
 // 16-byte vpx_ts (checked: tl0c/safety.tl sf_sys_ok).
 @total fn vpx_nap(us: u64) -> u64 {
@@ -389,7 +393,7 @@ fn vpx_idle() -> u64 {
     if vpx_on == 1 && imp_px_pub == 1 && mem_eq(d, bufaddr(vpx_hd), 32) == 1 {
         return 1;
     }
-    if vt_st[s] != VT_HAVE || vtx_ovl_has(d) == 1 {
+    if vt_st[s] != VtSt.Have || vtx_ovl_has(d) == 1 {
         return 0;
     }
     let pd = vpx_vpar(s);
@@ -536,7 +540,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
 }
 
 // Its part of a handed block: 0 done, 1 stopped short.
-@grant(decode) fn vpx_w_exec(w: u64) -> u64 {
+@run(report) @grant(decode) fn vpx_w_exec(w: u64) -> u64 {
     let p = vpx_bufp();
     let rl = vpx_ld64(p, VPX_BUF / 8, 1);
     let nh = vpx_ld64(p, VPX_BUF / 8, 2);
@@ -586,7 +590,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
     }
     vtx_ovl_drop(0);
     state_par_settle();
-    if e == U_PXW {
+    if e == ImpErr.UnavPxw {
         return 0;
     }
     return 1;
@@ -599,7 +603,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
 }
 
 // Its part of a warm build (imp_wm_pay): 0 done, 1 stopped short.
-@grant(wmbox) fn vpx_w_build(w: u64) -> u64 {
+@run(report) @grant(wmbox) fn vpx_w_build(w: u64) -> u64 {
     let t0 = imp_now_us();
     let p = vpx_wpayp();
     let g = vpx_ld64(p, WM_PAY / 8, 0);
@@ -675,7 +679,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
     }
     vtx_ovl_drop(0);
     state_par_settle();
-    if e == U_PXW {
+    if e == ImpErr.UnavPxw {
         return 0;
     }
     return 1;
@@ -784,6 +788,10 @@ fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
 }
 
 // ---- calls into files not checked yet ----
-@trusted("the state front's state_begin_block with parent root 0 (none), which its @span(parent_root32, 32) cannot state") fn vpl_state_begin_block(number: u64, parent_root32: u64) -> u64 { return state_begin_block(number, parent_root32); }
+@trusted("the state front's state_begin_block with parent root 0 (none), which its @span(parent_root32, 32) cannot state") fn vpl_state_begin_block(number: BlockNum, parent_root32: u64) -> u64 { return state_begin_block(number, parent_root32); }
 fn vpl_imp_px_pdone(w: u64) -> u64 { return imp_px_pdone(w); }
 fn vpl_imp_px_hot(txs: u64, n: u64) -> u64 { return imp_px_hot(txs, n); }
+
+unitless vpx_sl.off "a byte offset in a span, kept u64: callers pass 24 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+unitless vpl_state_begin_block.parent_root32 "the parent state root, kept u64: callers pass 0 (none) and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");
