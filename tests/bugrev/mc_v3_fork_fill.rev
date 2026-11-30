@@ -9,6 +9,6 @@
 class=resource-lifecycle
 fix="d3fill (v3t_own, V3Own until fork, the MADV_WIPEONFORK handle; d3_rd routes a forked process to the reader path)"
 file=store/v3_rt.tl
-edit='s/(fn v3t_wof\(\) -> u64 \{\n(?:.*\n){4})    if syscall6\(28, p, 4096, 18, 0, 0, 0\) != 0 \{/$1    if p == 0 {/'
+edit='s/if p <= 18446744073709547520 && syscall6\(28, p, 4096, 18, 0, 0, 0\) == 0 \{/if p <= 18446744073709547520 {/'
 test='sh tests/conc/run.sh v3_fork'
 want='mc: error writers store/v3_rt.tl:1104 p1 '

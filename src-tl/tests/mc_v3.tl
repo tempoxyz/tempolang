@@ -55,8 +55,10 @@
 //
 // VAR (bits): 1 MODE l / m / y: the done epoch one block further (see MODE
 // l); MODE f: the evicting child; 2 the reader checks the index (checks 4
-// and 5) after each read; 4 a probe limit of 1 cell (v3t_amaxp,
-// v3t_smaxp), so B (Y) lives in the overflow (v3t_st_*).
+// and 5) after each read; 4 was a probe limit of 1 cell (v3t_amaxp,
+// v3t_smaxp), so B (Y) lived in the overflow (v3t_st_*): since 6d57164e
+// the indexes are bucketized cuckoo tables with no probe limit, and VAR 4
+// changes nothing (the overflow behind both buckets is not explored yet).
 //
 // MODE c: no protocol: mv3_inst (check 6), that the bulk operations run
 // through the hooks.
@@ -600,13 +602,8 @@ var mv3_arg: [u8; 16];
     v3t_amaxn = 12;
     v3t_scap = MV3_ACAP;
     v3t_smaxn = 12;
-    if (mv3_var & 4) != 0 {
-        // the probe limit at 1 cell (v3_rt_dst.tl's LIMIT): B (Y), homed at
-        // A's (X's) cell, takes an overflow cell (v3t_st_slot), published
-        // with header word 48 (56)
-        v3t_amaxp = 1;
-        v3t_smaxp = 1;
-    }
+    // (VAR 4, the probe limit at 1 cell that put B (Y) in the overflow,
+    // has no counterpart in the cuckoo index since 6d57164e)
     let o = v3t_own(0);
     let a = mv3_afill(o, 0, 0);
     if (mv3_lag == 1 || mv3_xe == 1) && mv3_slots == 0 {
