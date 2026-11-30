@@ -25,12 +25,12 @@ fn df_init() -> u64 {
     return 0;
 }
 
-@trusted("df_env is 0 or the DF_ENV-byte mapping df_init made (its only assignment); halts on 0") @span(return, DF_ENV) fn df_e() -> u64 {
+@span(return, DF_ENV) fn df_e() -> u64 {
     if df_env == 0 { rt_fatal(93); return 0; }
     return df_env;
 }
 
-@trusted("df_b is 0 or the 64-byte mapping df_init made (its only assignment); halts on 0") @span(return, 64) fn df_bp() -> u64 {
+@span(return, 64) fn df_bp() -> u64 {
     if df_b == 0 { rt_fatal(93); return 0; }
     return df_b;
 }
@@ -41,7 +41,7 @@ fn df_init() -> u64 {
 @trusted("handler.tl's tx globals, not checked yet: block env e (BE_SIZE bytes), no fee log, keychain off, no unsupported route, sender = fee payer = address word w") @span(e, BE_SIZE, w, 32) fn df_hd_tx(e: u64, w: u64) -> u64 { hd_env = e; hd_fee_log = 0; hd_kc_on = 0; hd_nunsup = 0; df_addr20(hd_fee_payer, w); hd_sender = hd_fee_payer; return 0; }
 @trusted("handler.tl's hd_fee_set_user, not checked yet: the 32-byte to (none when h is 0, a create) and n calldata bytes at data") @span(to, 32, data, n) fn df_hd_set_user(h: u64, to: u64, data: u64, n: u64) -> u64 { if h == 0 { return hd_fee_set_user(0, 0, data, n); } return hd_fee_set_user(1, to, data, n); }
 @total @span(to, 32, data, n) fn df_hd_dex_in(h: u64, to: u64, data: u64, n: u64) -> u64 { if h == 0 { return hd_fee_dex_in(0, data, n); } return hd_fee_dex_in(to, data, n); }
-@trusted("handler.tl's hd_tw, not checked yet: scratch word k < 24 of hd_w") @span(return, 32) fn df_hd_tw(k: u64) -> u64 { if k >= 24 { rt_fatal(93); return 0; } return hd_tw(k); }
+@span(return, 32) fn df_hd_tw(k: u64) -> u64 { if k >= 24 { rt_fatal(93); return 0; } return hd_tw(k); }
 @trusted("handler.tl's hd_map, not checked yet: mapping slot of the 20-byte fee payer at base slot into the 32 bytes at k") @span(k, 32) fn df_hd_map_payer(k: u64, slot: u64) -> u64 { return hd_map(k, hd_fee_payer, 20, slot); }
 @trusted("handler.tl's hd_fsload, not checked yet: slot k of fee contract t (0 fee manager, 1 pathUSD, 2 OUSD) into the 32 bytes at v") @span(k, 32, v, 32) fn df_hd_fsload(t: u64, k: u64, v: u64) -> u64 { if t == 0 { return hd_fsload(hd_a_fm, k, v); } if t == 1 { return hd_fsload(hd_a_path, k, v); } return hd_fsload(hd_a_ousd, k, v); }
 @trusted("handler.tl's hd_fee_token, not checked yet: copies the 20-byte token at a20 when t is 0, else fee contract t (1 pathUSD, else OUSD)") @span(a20, 20) fn df_hd_set_token(a20: u64, t: u64) -> u64 { if t == 0 { return hd_copy(hd_fee_token, a20, 20); } if t == 1 { return hd_copy(hd_fee_token, hd_a_path, 20); } return hd_copy(hd_fee_token, hd_a_ousd, 20); }

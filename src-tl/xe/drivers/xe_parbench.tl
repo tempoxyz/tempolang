@@ -100,7 +100,7 @@ fn xpb_mkrefs() -> u64 {
     return 0;
 }
 
-@trusted("the kernel state main mapped (xo_map of XE_BYTES), checked nonzero") @span(return, XE_BYTES) fn xpb_st(m: u64) -> u64 {
+@span(return, XE_BYTES) fn xpb_st(m: u64) -> u64 {
     if m == 0 {
         exit(XPB_HALT);
     }

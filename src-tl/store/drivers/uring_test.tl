@@ -68,7 +68,7 @@ var ut_lbls: [u8; 512] = "uring items= batches= mismatches= short= ring= why= er
     return syscall6(221, fd, 0, 0, 1, 0, 0);
 }
 
-@trusted("arena_alloc halts when the arena is full") @span(return, n) fn ut_alloc(n: u64) -> u64 {
+@span(return, n) fn ut_alloc(n: u64) -> u64 {
     return arena_alloc(n);
 }
 

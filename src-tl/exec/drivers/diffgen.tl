@@ -72,19 +72,19 @@ var dg_ca: [u8; 20];     // a computed CREATE address
 const DG_KB = 256;
 
 // The scratch buffers as spans: each is 0 or its rt_alloc in main (its only assignment).
-@trusted("dg_kb is 0 or rt_alloc(DG_KB) (main, its only assignment); halts on 0") @span(return, DG_KB) fn dg_kbp() -> u64 {
+@span(return, DG_KB) fn dg_kbp() -> u64 {
     if dg_kb == 0 { rt_fatal(SPAN_BAD); return 0; }
     return dg_kb;
 }
-@trusted("dg_kd is 0 or rt_alloc(32) (main, its only assignment); halts on 0") @span(return, 32) fn dg_kdp() -> u64 {
+@span(return, 32) fn dg_kdp() -> u64 {
     if dg_kd == 0 { rt_fatal(SPAN_BAD); return 0; }
     return dg_kd;
 }
-@trusted("dg_key is 0 or rt_alloc(32) (main, its only assignment); halts on 0") @span(return, 32) fn dg_keyp() -> u64 {
+@span(return, 32) fn dg_keyp() -> u64 {
     if dg_key == 0 { rt_fatal(SPAN_BAD); return 0; }
     return dg_key;
 }
-@trusted("dg_sig is 0 or rt_alloc(72) (main, its only assignment); halts on 0") @span(return, 72) fn dg_sigp() -> u64 {
+@span(return, 72) fn dg_sigp() -> u64 {
     if dg_sig == 0 { rt_fatal(SPAN_BAD); return 0; }
     return dg_sig;
 }

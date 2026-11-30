@@ -139,12 +139,12 @@ const EA_PC = 1048576;
 
 // ---- node code it drives through wrappers ------------------------------------
 
-@trusted("node/rpc_pool.tl's pl_lost_fill of pl_lfpk(the 20 bytes at a20, kind, the 32-byte key32) (@legacy, not checked yet)") fn eal_pl_lost_fill(a20: u64, kind: NonceKind, key32: u64, nonce: u64) -> u64 { return pl_lost_fill(pl_lfpk(a20, kind, key32), nonce); }
+fn eal_pl_lost_fill(a20: u64, kind: NonceKind, key32: u64, nonce: u64) -> u64 { return pl_lost_fill(pl_lfpk(a20, kind, key32), nonce); }
 @grant(lanegap) fn eal_pl_remove(i: u64) -> u64 { return pl_remove(i); }
 @trusted("node/val_rpc.tl's vr_anchor of the n block bytes at b (ea_gen_synth's block, a buffer without a span)") fn eal_vr_anchor(b: u64, n: u64) -> u64 { return vr_anchor(b, n); }
 @trusted("node/val_rpc.tl's spv_sink of a pool entry's n raw bytes at p and its 32-byte hash at h32 (node/rpc_pool.tl's entry slots, which carry no span)") fn eal_spv_sink(p: u64, n: u64, h32: u64) -> u64 { return spv_sink(p, n, h32); }
-@trusted("the state front's state_begin_block (node/state_api.tl or drivers/engine_admit_state.tl, @legacy or trusted)") fn eal_state_begin_block(number: u64, root32: u64) -> u64 { return state_begin_block(number, root32); }
-@trusted("the state front's state_abort (node/state_api.tl or drivers/engine_admit_state.tl, @legacy or trusted)") fn eal_state_abort() -> u64 { return state_abort(); }
+fn eal_state_begin_block(number: u64, root32: u64) -> u64 { return state_begin_block(number, root32); }
+fn eal_state_abort() -> u64 { return state_abort(); }
 @trusted("the state front's state_account of the 20 bytes at a20 into the 32-byte bal32 and codehash32 (@legacy or trusted)") fn eal_state_account(a20: u64, bal32: u64, ch32: u64) -> u64 { return state_account(a20, bal32, ch32); }
 @trusted("the state front's state_set_account of the 20 bytes at a20, the 32-byte bal32 and codehash32 (@legacy or trusted)") fn eal_state_set_account(a20: u64, nonce: Nonce, bal32: u64, ch32: u64) -> u64 { return state_set_account(a20, nonce, bal32, ch32); }
 
@@ -164,7 +164,7 @@ fn ea_xenv_set(off: u64, v: u64) -> u64 {
     store64(pl_xenv + off, v);
     return 0;
 }
-@trusted("pl_tw(12) and pl_tw(13) are rpc_pool.tl's 32-byte scratch words: pl_exec's 2D-nonce branch copied line for line (the tx's nonce into nonces[a20][key])") fn ea_k2d(a20: u64) -> u64 {
+fn ea_k2d(a20: u64) -> u64 {
     let sl = pl_tw(12);
     pl_nonce_slot(sl, a20, plf_nk);
     let v = pl_tw(13);

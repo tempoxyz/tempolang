@@ -148,7 +148,7 @@ fn rp_ok(c: u64, tag: u64) -> u64 {
     return argv(i, rp_path, 0, 4000);
 }
 
-@trusted("simdisk.tl's sd_init (@legacy): a fresh simulated device of RP_SIM bytes") fn rp_sim(seed: u64) -> u64 {
+fn rp_sim(seed: u64) -> u64 {
     sd_init(RP_SIM, seed);
     return 0;
 }
