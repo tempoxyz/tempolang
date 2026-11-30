@@ -80,7 +80,6 @@ src-tl/crypto/bls12381_eip2537.tl	em_den	region_global	crypto
 src-tl/crypto/bls12381_eip2537.tl	em_apply	region_global	crypto
 src-tl/crypto/bls12381_eip2537.tl	em_batch	region_global	crypto
 src-tl/crypto/bls12381_eip2537.tl	em_reduce	region_param	crypto
-src-tl/crypto/bls12381_h2c.tl	h2c_init	arena_alloc	crypto
 src-tl/crypto/bls12381_jit.tl	bj_b	jit_cpu	crypto
 src-tl/crypto/bls12381_jit.tl	bj_prot	jit_cpu	crypto
 src-tl/crypto/bls12381_jit.tl	ct_fp_mul	jit_cpu	crypto
@@ -104,7 +103,6 @@ src-tl/crypto/bls12381_jit.tl	ct_g1_lookup	jit_cpu	crypto
 src-tl/crypto/bls12381_jit.tl	ct_g2_lookup	jit_cpu	crypto
 src-tl/crypto/bls12381_pairing.tl	miller_multi	region_global	crypto
 src-tl/crypto/bn254_jit.tl	bnj_protect	jit_cpu	crypto
-src-tl/crypto/bn254_precompile.tl	bnp_pair_one	call_unchecked	crypto
 src-tl/crypto/chacha20poly1305.tl	ct_cc_jcall	jit_cpu	crypto
 src-tl/crypto/chacha20poly1305.tl	ct_py_jcall	jit_cpu	crypto
 src-tl/crypto/chacha20poly1305.tl	ct_cc16_jcall	jit_cpu	crypto
@@ -334,7 +332,6 @@ src-tl/exec/tempo.tl	tp_cd_get	region_global	regions
 src-tl/exec/tempo.tl	px_u	region_global	regions
 src-tl/exec/tempo.tl	px_ent	region_global	regions
 src-tl/exec/tempo.tl	px_b	region_global	regions
-src-tl/exec/tempo.tl	px_eqb	byte_loop	crypto
 src-tl/exec/tempo.tl	tp_empty_hash_at	region_param	regions
 src-tl/exec/tempo_iface_stub.tl	tns_alloc_pad	arena_alloc	regions
 src-tl/exec/tempo_iface_stub.tl	tns_ag	region_global	regions
