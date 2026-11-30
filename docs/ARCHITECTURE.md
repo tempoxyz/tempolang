@@ -3600,6 +3600,18 @@ mutant caught, the lint clean).
 
 Consensus model ratchet: sxmc_transitions >= 12 of the voter's 14 transitions exercised and refined against proto/simplex.tl by sx_mc's default suite (scripts/meter.d/sxmc.sh; it only goes up).
 
+Datadir v2's crash consistency is enumerated, not sampled: crashmc
+(store/drivers/v2_dst.tl mode E over store/simdisk.tl's outcome selector,
+tests/store/crashmc.sh; docs/DISK_NODE.md 5.1) crashes at every disk op of
+its workload on the plain and the given-root (disk3) path, lands each
+pending write lost, whole or torn at every sector (exhaustive up to 3
+pending writes, 10 fixed outcomes past that), recovers in a fresh process
+and checks the store against the committed prefix, a second crash during
+recovery and the superblock flip protocol. scripts/meter.d/crashmc.sh runs
+the default enumeration in `scripts/meter.sh`; every point must pass.
+
+Crash points ratchet: crashmc_points >= 138 crash points of datadir v2's default workload enumerated and recovered to a committed prefix (scripts/meter.d/crashmc.sh; it only goes up).
+
 Two checks need no attribute and run on every program tl0c builds:
 
 - **Pure results** (`src-tl/tl0c/pure.tl`, error 95): a function with no
