@@ -686,3 +686,709 @@ fn tl0c_infer0() -> u64 {
     flush();
     return 0;
 }
+
+// ---- array summaries: fills and accumulators ----
+//
+// docs/ARCHITECTURE.md, "Array summaries". A global array A whose every use
+// in the program is an index A[...] (its address never escapes, so only
+// its own stores change it) gets, inside one function walk, a bound on
+// every cell (as_hi, plus one; 0 off: its var bound, @range or inferred,
+// holds as before):
+// - a fill at the function's top level, "while i < N fuel F { ... A[i] =
+//   e; ... i = i + 1; }" with i == 0 on entry, N at least A's length, a
+//   body with no break, continue, return, user call or other use of A,
+//   stores every cell, so A's bound is then e's (a strong update);
+// - a store A[x] = v anywhere else joins v's bound (a weak update);
+// - a loop that stores an A with a bound (none with a user call or call2:
+//   any call turns every bound off) holds A at its cap for its whole run:
+//   max(entry bound, plain stores' bounds) + the sum over its
+//   accumulations A[x] = A[x] + R of C * hi(R), C the additions one cell
+//   can take from it in one run of the loop: the product of the fuels of
+//   the loops from this one down to the store's, less the innermost one
+//   when x is that loop's counter plus terms it does not assign (each run
+//   of it then reaches a cell at most once). The hi(R) are found by quiet
+//   walks of the body from its havoc'd head with the cap they give, until
+//   no hi(R) passes its guess (AS_PASS walks, else off): then every
+//   addition adds at most its guess, so no cell passes the cap within the
+//   run, which bounds every load in it and A after it.
+// Checks only: loads take the least of the var bound and this one.
+
+const AS_NE = 256;
+const AS_NA = 32;
+const AS_PASS = 4;
+const AS_BUDGET = 65536;
+var as_el: [u8; SYM_CAP];
+var as_hi: [u64; SYM_CAP];
+var as_cap: [u8; SYM_CAP];
+var as_on: [u64; SF_GL];
+@capacity(SF_GL, drop) var as_non: u64;
+var as_fbs: u64;
+var as_bud: u64;
+var as_act: u64;
+var as_et: [u64; AS_NE];
+var as_ea: [u64; AS_NE];
+var as_ec: [u64; AS_NE];
+var as_eg: [u64; AS_NE];
+var as_eo: [u64; AS_NE];
+var as_ne: u64;
+var as_aa: [u64; AS_NA];
+var as_ah: [u64; AS_NA];
+var as_na: u64;
+var as_plus: u64;
+var as_semi: u64;
+var as_rok: u64;
+var as_rest: u64;
+var as_fa: u64;
+var as_fv: u64;
+var as_pmv: [u64; SF_PM];
+
+// Before a function's body: no array has a bound; bs is the body's "{".
+@total fn as_begin(bs: u64) -> u64 {
+    let k = 0;
+    while k < as_non && k < SF_GL fuel SF_GL {
+        let a = as_on[k];
+        if a < SYM_CAP {
+            as_hi[a] = 0;
+            as_cap[a] = 0;
+        }
+        k = k + 1;
+    }
+    as_non = 0;
+    as_fbs = bs;
+    as_bud = AS_BUDGET;
+    as_act = 0;
+    as_na = 0;
+    as_ne = 0;
+    as_fa = 0;
+    as_fv = 0;
+    as_plus = SF_NONE;
+    as_rok = 0;
+    return 0;
+}
+
+// Every cell of a is at most h1 - 1 (h1 >= 1).
+@total fn as_set(a: u64, h1: u64) -> u64 {
+    if a >= SYM_CAP || h1 == 0 {
+        return 0;
+    }
+    if as_hi[a] == 0 {
+        if as_non >= SF_GL {
+            return 0;
+        }
+        as_on[as_non] = a;
+        as_non = as_non + 1;
+    }
+    as_hi[a] = h1;
+    return 0;
+}
+
+// A call may store any array: every bound goes off.
+@total fn as_kill() -> u64 {
+    let k = 0;
+    while k < as_non && k < SF_GL fuel SF_GL {
+        let a = as_on[k];
+        if a < SYM_CAP {
+            as_hi[a] = 0;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Whether a is a global array of u64 or u8 whose every use is indexed.
+fn as_elig(a: u64) -> u64 {
+    if a >= SYM_CAP {
+        return 0;
+    }
+    let e = as_el[a];
+    if e != 0 {
+        return e == 1;
+    }
+    as_el[a] = 2;
+    if gv_def[a] == 0 || sf_tt_ok == 0 {
+        return 0;
+    }
+    let t = gv_ty[a];
+    if t >= MAX_TY || ty_kind[t] != TYK_ARR {
+        return 0;
+    }
+    let et = ty_a[t];
+    if et >= MAX_TY || (ty_kind[et] != TYK_U64 && ty_kind[et] != TYK_U8) {
+        return 0;
+    }
+    let k = sf_ix_lb(SF_IX_ALL, a, 0);
+    let ke = sf_ix_end(SF_IX_ALL, a);
+    while k < ke fuel MAX_TOK {
+        let p = sf_ix_at(SF_IX_ALL, k);
+        if p == 0 || p >= MAX_TOK - 1 {
+            return 0;
+        }
+        if !sf_iskw(p - 1, S_VAR) && (!sf_isp(p + 1, P_LS) || sf_isp(p - 1, P_DOT)) {
+            return 0;
+        }
+        k = k + 1;
+    }
+    as_el[a] = 1;
+    return 1;
+}
+
+// A load of the place just walked (tl0c/safety.tl sf_val).
+@total fn as_place_hi() -> u64 {
+    let b = in_pb;
+    if in_pf == 0 && b != 0 && b <= SYM_CAP {
+        let h = as_hi[b - 1];
+        if h != 0 {
+            return h - 1;
+        }
+    }
+    return T0_U64_MAX;
+}
+
+// The "+" of "A[x] = A[x] + R;" at s0 (x the same tokens, no call or
+// index in it), else SF_NONE.
+fn as_acc_at(s0: u64) -> u64 {
+    if s0 >= MAX_TOK - 8 || sf_tk(s0) != TK_IDENT || !sf_isp(s0 + 1, P_LS) {
+        return SF_NONE;
+    }
+    let a = sf_ts(s0);
+    let m = sf_match(s0 + 1);
+    if m <= s0 + 1 || m >= MAX_TOK - 8 || !sf_isp(m + 1, P_EQ) || sf_tk(m + 2) != TK_IDENT || sf_tv(m + 2) != a || !sf_isp(m + 3, P_LS) {
+        return SF_NONE;
+    }
+    let n = m - s0;
+    let m2 = sf_match(m + 3);
+    if m2 != m + 2 + n || m2 >= MAX_TOK - 2 || !sf_isp(m2 + 1, P_PLUS) {
+        return SF_NONE;
+    }
+    let i = 1;
+    while i < n fuel MAX_TOK {
+        let x = s0 + 1 + i;
+        let y = m + 3 + i;
+        if sf_tk(x) != sf_tk(y) || sf_tv(x) != sf_tv(y) {
+            return SF_NONE;
+        }
+        if sf_isp(x, P_LS) || (sf_tk(x) == TK_IDENT && sf_isp(x + 1, P_LP)) {
+            return SF_NONE;
+        }
+        i = i + 1;
+    }
+    return m2 + 1;
+}
+
+// A statement starts at s0 (tl0c/safety.tl sf_stmt): note its
+// accumulation's "+", whose right operand sf_expr_d reports (as_rhs).
+fn as_stmt(s0: u64) -> u64 {
+    as_plus = SF_NONE;
+    as_rok = 0;
+    if as_act == 0 {
+        return 0;
+    }
+    let p = as_acc_at(s0);
+    if p != SF_NONE {
+        as_plus = p;
+        as_semi = sf_find_p(p, P_SEMI);
+    }
+    return 0;
+}
+
+// The right operand of the "+" at opt was walked, ending at token t, in
+// [_, hi].
+@total fn as_rhs(opt: u64, t: u64, hi: u64) -> u64 {
+    if opt == as_plus && t == as_semi {
+        as_rok = 1;
+        as_rest = hi;
+    }
+    return 0;
+}
+
+// A store of a value at most hi to root rt (tl0c/infer.tl in_root) at the
+// "=" token eqt.
+fn as_store(rt: u64, eqt: u64, hi: u64) -> u64 {
+    if rt == 0 || rt > SYM_CAP {
+        as_plus = SF_NONE;
+        return 0;
+    }
+    let a = rt - 1;
+    if as_act != 0 {
+        let k = 0;
+        while k < as_ne && k < AS_NE fuel AS_NE {
+            if as_et[k] == eqt {
+                let o = hi;
+                if as_ec[k] != 0 {
+                    o = T0_U64_MAX;
+                    if as_rok != 0 {
+                        o = as_rest;
+                    }
+                }
+                let o1 = sf_add64(o, 1);
+                if o1 > as_eo[k] {
+                    as_eo[k] = o1;
+                }
+            }
+            k = k + 1;
+        }
+    }
+    as_plus = SF_NONE;
+    as_rok = 0;
+    if as_fa == rt {
+        as_fv = sf_max(as_fv, sf_add64(hi, 1));
+    }
+    if as_cap[a] != 0 {
+        return 0;
+    }
+    let h = as_hi[a];
+    if h != 0 {
+        if hi >= T0_U64_MAX - 1 {
+            as_hi[a] = 0;
+        } else {
+            as_hi[a] = sf_max(h, hi + 1);
+        }
+    }
+    return 0;
+}
+
+// Whether tokens s..e hold a call that may store an array (a program
+// function or call2).
+fn as_ucall(s: u64, e: u64) -> u64 {
+    let t = sf_nct(s);
+    if e > MAX_TOK - 1 {
+        fail_at(1, 0);
+    }
+    let q = 0;
+    while t < e && q < MAX_TOK fuel MAX_TOK {
+        q = q + 1;
+        if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) {
+            let n = tok_val[t];
+            if n < SYM_CAP && (sf_user(n) || n == S_CALL2) {
+                return 1;
+            }
+        }
+        t = sf_nct(t + 1);
+    }
+    return 0;
+}
+
+// The value of the fuel bound at token t (a number or a const).
+@total fn as_fuel(t: u64) -> u64 {
+    if sf_tk(t) == TK_NUM {
+        return sf_tv(t);
+    }
+    if sf_tk(t) == TK_IDENT {
+        let s = sf_ts(t);
+        if cn_def[s] {
+            return cn_val[s];
+        }
+    }
+    return T0_U64_MAX;
+}
+
+// Whether tokens bs..be assign or declare x.
+fn as_assigns(x: u64, bs: u64, be: u64) -> u64 {
+    if be > MAX_TOK - 1 || bs == 0 {
+        fail_at(1, 0);
+    }
+    let t = bs;
+    while t < be fuel MAX_TOK {
+        if tok_kind[t] == TK_IDENT && tok_val[t] == x {
+            if (sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT)) || sf_iskw(t - 1, S_LET) {
+                return 1;
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// Whether index tokens x0..x1 (exclusive) are the counter of the loop
+// with block bs..be plus terms that loop does not change: the counter c
+// steps up by one top-level "c = c + K" (tl0c/safety.tl sf_inc_ok), appears
+// once, added at the top level, and every other operator at the top level
+// is + or -, so each run of the loop reaches a cell at most once.
+fn as_inj(x0: u64, x1: u64, bs: u64, be: u64) -> u64 {
+    if x1 > MAX_TOK - 1 || x0 == 0 || x0 >= x1 || bs == 0 || bs >= be || be >= MAX_TOK - 8 {
+        return 0;
+    }
+    let c = SF_NONE;
+    let d = 0;
+    let t = x0;
+    while t < x1 fuel MAX_TOK {
+        if sf_isp(t, P_LP) {
+            if d >= MAX_TOK {
+                return 0;
+            }
+            d = d + 1;
+        } else if sf_isp(t, P_RP) {
+            if d == 0 {
+                return 0;
+            }
+            d = d - 1;
+        } else if sf_isp(t, P_LS) || sf_isp(t, P_RS) {
+            return 0;
+        } else if tok_kind[t] == TK_P {
+            if d == 0 && !sf_isp(t, P_PLUS) && !sf_isp(t, P_MINUS) {
+                return 0;
+            }
+        } else if tok_kind[t] == TK_IDENT {
+            let x = tok_val[t];
+            if sf_isp(t + 1, P_LP) || x >= SYM_CAP {
+                return 0;
+            }
+            let lone = d == 0 && (t == x0 || sf_isp(t - 1, P_PLUS)) && (t + 1 == x1 || sf_isp(t + 1, P_PLUS) || sf_isp(t + 1, P_MINUS));
+            if c == SF_NONE && lone && sf_inc_ok(x, bs, be, 0) != 0 {
+                c = x;
+            } else if as_assigns(x, bs, be) {
+                return 0;
+            }
+        }
+        t = t + 1;
+    }
+    return c != SF_NONE;
+}
+
+// The additions one cell can take from the accumulation whose array name
+// is at token t (index tokens t + 2 .. m - 1) in one run of the loop with
+// block bs..be and fuel fv; T0_U64_MAX when too many.
+fn as_count(t: u64, m: u64, bs: u64, be: u64, fv: u64) -> u64 {
+    if t >= MAX_TOK - 2 || bs >= t {
+        fail_at(1, 0);
+    }
+    let n = 1;
+    let ibs = bs;
+    let ibe = be;
+    let ifv = fv;
+    let w = bs + 1;
+    while w < t fuel MAX_TOK {
+        if sf_iskw(w, S_WHILE) {
+            let f = sf_find_kw(w + 1, S_FUEL);
+            if f < t && f < MAX_TOK - 8 {
+                let wb = f + 2;
+                let we = sf_match(wb);
+                if wb < t && sf_isp(wb, P_LB) && t < we && we < MAX_TOK - 8 {
+                    n = sf_mul64(n, ifv);
+                    ibs = wb;
+                    ibe = we;
+                    ifv = as_fuel(f + 1);
+                }
+            }
+        }
+        w = w + 1;
+    }
+    if as_inj(t + 2, m, ibs, ibe) == 0 {
+        n = sf_mul64(n, ifv);
+    }
+    return n;
+}
+
+// One quiet walk of the loop body (tokens: st "while", condition cs..ce,
+// block bs..be) from its head with every assigned local havoc'd, as a pass
+// of tl0c/safety.tl sf_lw_fix_d.
+@rec(ASM_MAX_DEPTH) fn as_walk(dep: u64, st: u64, cs: u64, ce: u64, bs: u64, be: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    let t0 = tp;
+    let m = sf_nlg;
+    let rm = sf_nrl;
+    let lx = sf_lastx;
+    let ec = sf_ecost;
+    let ijn = sf_ijn;
+    let npm = sf_npm;
+    let q = 0;
+    while q < npm fuel SF_PM {
+        as_pmv[q] = sf_pm[sf_pms[q]];
+        q = q + 1;
+    }
+    let qu = sf_quiet;
+    let io = in_on;
+    let crl = sf_crlo;
+    let crh = sf_crhi;
+    let crr = sf_cretr;
+    sf_quiet = 1;
+    in_on = 0;
+    sf_havoc(st, sf_cadd(be, 1));
+    sf_gh_span(cs, be);
+    tp = cs;
+    sf_ecost = 0;
+    sf_val(sf_expr(1));
+    sf_assume(cs, ce, 1);
+    tp = bs;
+    let ob = sf_lcb;
+    let ok = sf_lck;
+    let ocs = sf_lccs;
+    let oce = sf_lcce;
+    let obe = sf_lcbe;
+    let omv = sf_lcmv;
+    let obb = sf_bkb;
+    let obk = sf_bkk;
+    sf_lck = 0;
+    sf_bkk = 0;
+    sf_block_d(dep - 1);
+    sf_lcb = ob;
+    sf_lck = ok;
+    sf_lccs = ocs;
+    sf_lcce = oce;
+    sf_lcbe = obe;
+    sf_lcmv = omv;
+    sf_bkb = obb;
+    sf_bkk = obk;
+    sf_undo(m);
+    sf_nrl = rm;
+    sf_lastx = lx;
+    sf_ecost = ec;
+    sf_ijn = ijn;
+    q = 0;
+    while q < npm fuel SF_PM {
+        sf_pm[sf_pms[q]] = as_pmv[q];
+        q = q + 1;
+    }
+    tp = t0;
+    sf_quiet = qu;
+    in_on = io;
+    sf_crlo = crl;
+    sf_crhi = crh;
+    sf_cretr = crr;
+    return 0;
+}
+
+// Whether token t sits right inside the block opened at token b.
+@total fn as_in1(t: u64, b: u64) -> u64 {
+    if t >= MAX_TOK || b >= MAX_TOK {
+        return 0;
+    }
+    let d = sf_bd[b];
+    return d < T0_U64_MAX && sf_bd[t] == d + 1;
+}
+
+// A top-level fill (see above) of the loop: its array, plus one, else 0.
+fn as_fill(st: u64, cs: u64, ce: u64, bs: u64, be: u64, fv: u64) -> u64 {
+    if sf_tt_ok == 0 || st >= MAX_TOK || as_fbs >= MAX_TOK || ce != cs + 3 || be >= MAX_TOK - 1 {
+        return 0;
+    }
+    if as_in1(st, as_fbs) == 0 || bs >= MAX_TOK - 1 {
+        return 0;
+    }
+    if sf_tk(cs) != TK_IDENT || !sf_isp(cs + 1, P_LT) {
+        return 0;
+    }
+    let i = sf_ts(cs);
+    let nv = as_fuel(cs + 2);
+    if sf_loc[i] != 1 || sf_vlo[i] != 0 || sf_vhi[i] != 0 || nv > fv {
+        return 0;
+    }
+    if sf_has_kw(bs, be, S_BREAK) || sf_has_kw(bs, be, S_CONTINUE) || sf_has_kw(bs, be, S_RETURN) || sf_inc_ok(i, bs, be, 0) != 1 {
+        return 0;
+    }
+    let t = bs + 1;
+    while t < be fuel MAX_TOK {
+        if t > 0 && t + 4 < be && as_in1(t, bs) && tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LS) && sf_tk(t + 2) == TK_IDENT && sf_tv(t + 2) == i && sf_isp(t + 3, P_RS) && sf_isp(t + 4, P_EQ) && (sf_isp(t - 1, P_SEMI) || sf_isp(t - 1, P_LB) || sf_isp(t - 1, P_RB)) {
+            let a = tok_val[t];
+            if a < SYM_CAP && as_elig(a) {
+                let ty = gv_ty[a];
+                if ty >= MAX_TY {
+                    fail_at(1, 0);
+                }
+                // Every cell, and no other use of A in the body.
+                let k = sf_ix_lb(SF_IX_ALL, a, bs);
+                let ke = sf_ix_lb(SF_IX_ALL, a, be);
+                if ty_b[ty] <= nv && ke == k + 1 {
+                    return a + 1;
+                }
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// At a loop (tokens: st "while", condition cs..ce, fuel fv, block bs..be),
+// before its walks: 1 a fill, 2 arrays held at their caps, else 0.
+@rec(ASM_MAX_DEPTH) fn as_loop(dep: u64, st: u64, cs: u64, ce: u64, bs: u64, be: u64, fv: u64) -> u64 {
+    if dep == 0 {
+        rt_fatal(2);
+    }
+    if sf_tt_ok == 0 || st >= MAX_TOK || as_fbs >= MAX_TOK || be >= MAX_TOK - 8 || bs == 0 || bs >= be || cs >= bs {
+        as_kill();
+        return 0;
+    }
+    let top = as_in1(st, as_fbs);
+    if as_non == 0 && top == 0 {
+        return 0;
+    }
+    if as_ucall(cs, be) {
+        as_kill();
+        return 0;
+    }
+    let fa = 0;
+    if top {
+        fa = as_fill(st, cs, ce, bs, be, fv);
+    }
+    // The arrays with a bound the body stores, and their stores.
+    let na = 0;
+    let ne = 0;
+    let bad = as_act != 0;
+    if as_non != 0 {
+        let t = bs + 1;
+        while t < be fuel MAX_TOK {
+            if t > 0 && tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LS) && (sf_isp(t - 1, P_SEMI) || sf_isp(t - 1, P_LB) || sf_isp(t - 1, P_RB)) {
+                let a = tok_val[t];
+                let m = sf_match(t + 1);
+                let h = 0;
+                if a < SYM_CAP {
+                    h = as_hi[a];
+                }
+                if a < SYM_CAP && a + 1 != fa && h != 0 && as_cap[a] == 0 && m < be && sf_isp(m + 1, P_EQ) {
+                    if bad || ne >= AS_NE {
+                        as_hi[a] = 0;
+                        bad = 1;
+                    } else {
+                        let j = 0;
+                        while j < na && as_aa[j] != a fuel AS_NA {
+                            j = j + 1;
+                        }
+                        if j == na && na < AS_NA {
+                            as_aa[na] = a;
+                            as_ah[na] = h - 1;
+                            na = na + 1;
+                        }
+                        if j == AS_NA {
+                            as_hi[a] = 0;
+                            bad = 1;
+                        } else {
+                            as_et[ne] = m + 1;
+                            as_ea[ne] = a;
+                            as_ec[ne] = 0;
+                            if as_acc_at(t) != SF_NONE {
+                                as_ec[ne] = sf_max(as_count(t, m, bs, be, fv), 1);
+                            }
+                            as_eg[ne] = 0;
+                            as_eo[ne] = 0;
+                            ne = ne + 1;
+                        }
+                    }
+                }
+            }
+            t = t + 1;
+        }
+    }
+    if bad {
+        let j = 0;
+        while j < na fuel AS_NA {
+            as_hi[as_aa[j]] = 0;
+            j = j + 1;
+        }
+        na = 0;
+    }
+    if fa != 0 {
+        // The fill's array is off while the loop runs (nothing in it reads
+        // A) and takes the bound of what it stores after (as_loop_end).
+        as_hi[fa - 1] = 0;
+        as_fa = fa;
+        as_fv = 0;
+    }
+    if na == 0 {
+        return fa != 0;
+    }
+    as_na = na;
+    as_ne = ne;
+    let ok = 0;
+    let pass = 0;
+    while pass < AS_PASS && ok == 0 fuel AS_PASS {
+        pass = pass + 1;
+        let over = 0;
+        let j = 0;
+        while j < na fuel AS_NA {
+            let a = as_aa[j];
+            let base = as_ah[j];
+            let sum = 0;
+            let k = 0;
+            while k < ne fuel AS_NE {
+                if as_ea[k] == a {
+                    if as_ec[k] == 0 {
+                        base = sf_max(base, as_eg[k]);
+                    } else {
+                        sum = sf_add64(sum, sf_mul64(as_ec[k], as_eg[k]));
+                    }
+                }
+                k = k + 1;
+            }
+            let cap = sf_add64(base, sum);
+            if cap >= T0_U64_MAX - 1 {
+                over = 1;
+            } else {
+                as_set(a, cap + 1);
+                as_cap[a] = 1;
+            }
+            j = j + 1;
+        }
+        let blen = 0;
+        if be > cs {
+            blen = be - cs;
+        }
+        if over || blen > as_bud {
+            break;
+        }
+        as_bud = as_bud - blen;
+        let k = 0;
+        while k < ne fuel AS_NE {
+            as_eo[k] = 0;
+            k = k + 1;
+        }
+        as_act = 1;
+        as_walk(dep - 1, st, cs, ce, bs, be);
+        as_act = 0;
+        ok = 1;
+        k = 0;
+        while k < ne fuel AS_NE {
+            let o1 = as_eo[k];
+            if o1 != 0 {
+                let o = o1 - 1;
+                if o > as_eg[k] {
+                    ok = 0;
+                    as_eg[k] = o;
+                }
+            }
+            k = k + 1;
+        }
+    }
+    if ok == 0 {
+        let j = 0;
+        while j < na fuel AS_NA {
+            let a = as_aa[j];
+            as_hi[a] = 0;
+            as_cap[a] = 0;
+            j = j + 1;
+        }
+        as_na = 0;
+        return fa != 0;
+    }
+    return 2 + (fa != 0);
+}
+
+// After the loop's walks (k from as_loop): the fill's array takes its
+// stores' bound; capped arrays keep their caps as bounds.
+fn as_loop_end(k: u64) -> u64 {
+    if k >= 2 {
+        let j = 0;
+        while j < as_na && j < AS_NA fuel AS_NA {
+            let a = as_aa[j];
+            if a < SYM_CAP {
+                as_cap[a] = 0;
+            }
+            j = j + 1;
+        }
+        as_na = 0;
+    }
+    if (k & 1) != 0 {
+        let fa = as_fa;
+        as_fa = 0;
+        if fa != 0 && fa <= SYM_CAP {
+            if as_fv != 0 && as_fv < T0_U64_MAX {
+                as_set(fa - 1, as_fv);
+            } else {
+                as_hi[fa - 1] = 0;
+            }
+        }
+    }
+    return 0;
+}
+

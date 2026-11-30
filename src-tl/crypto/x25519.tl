@@ -15,10 +15,14 @@
 // Field 2^255 - 19 in ten limbs of 26 and 25 bits (radix 2^25.5, as ref10)
 // held unsigned in u64: tl0 has no 64x64 high multiply, and these limbs keep
 // every product sum below 2^61. Elements live in x2_f in slots of ten
-// limbs; the ct_ field ops take public slot numbers. After every op each
-// limb is below 2^26 (limb 1 below 2^25 + 2^14), which the bounds rely on:
-// a mul's column sums are at most 10 * 2 * 2^52.1 < 2^57, folded with *19
-// below 2^61, and sub adds 4p limb-wise so it never goes negative.
+// limbs; the ct_ field ops take public slot numbers. Every op ends with
+// ct_x2_carry, so each limb in x2_f is below 2^26 (limb 1 below 2^25 +
+// 2^15): x2_f's @range, which every store keeps (an op's loose sums live
+// in x2_u and x2_t, never in x2_f). The checker proves the bounds the ops
+// rely on from it (docs/ARCHITECTURE.md, "Array summaries"): a mul's
+// columns take at most 10 products below 2^53 each (x2_t, zeroed first),
+// folded with *19 below 2^61 into x2_u, and sub adds 4p limb-wise so it
+// never goes negative.
 // The ladder is the RFC's: 255 steps, one constant-time conditional swap
 // per step (mask from the scalar bit), inversion by Fermat's fixed chain.
 // Every ct_ function passes ctlint.
@@ -29,8 +33,10 @@ const X2_NSLOT = 24;
 
 // slots: 0 x1, 1 x2, 2 z2, 3 x3, 4 z3, 5 a, 6 aa, 7 b, 8 bb, 9 e, 10 c,
 // 11 d, 12 da, 13 cb, 14 t, 15..21 inversion temporaries, 22 out
-var x2_f: [u64; 240];
+@range(X2_M26) var x2_f: [u64; 240];
+// mul's 19 columns (x2_t[19] stays 0) and an op's ten loose limbs
 var x2_t: [u64; 20];
+var x2_u: [u64; 10];
 var x2_k: [u8; 32];
 var x2_o: [u8; 32];
 
@@ -40,33 +46,33 @@ var x2_o: [u8; 32];
     return 26 - (i & 1);
 }
 
-// Carry slot d's limbs (each below 2^63) into range.
+// Slot d = the loose limbs x2_u[0..10], carried: limb i below 2^w(i), but
+// limb 1 below 2^25 + 2^15 (the top carry folds back as 19 * c).
 // ct-public: d
-@trusted("limb carry: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f")
+@pre(d < X2_NSLOT)
 fn ct_x2_carry(d: u64) -> u64 {
     let b = d * 10;
+    let c = 0;
     let i = 0;
-    while i < 9 fuel 9 {
+    while i < 10 fuel 10 {
         let w = ct_x2_w(i);
-        let v = x2_f[b + i];
+        let v = x2_u[i] + c;
         x2_f[b + i] = v & ((1 << w) - 1);
-        x2_f[b + i + 1] = x2_f[b + i + 1] + (v >> w);
+        c = v >> w;
         i = i + 1;
     }
-    let top = x2_f[b + 9];
-    x2_f[b + 9] = top & X2_M25;
-    let l0 = x2_f[b] + 19 * (top >> 25);
+    let l0 = x2_f[b] + 19 * c;
     x2_f[b] = l0 & X2_M26;
-    x2_f[b + 1] = x2_f[b + 1] + (l0 >> 26);
+    x2_f[b + 1] = (x2_f[b + 1] & X2_M25) + (l0 >> 26);
     return 0;
 }
 
 // ct-public: d a b
-@trusted("limb add: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f")
+@pre(d < X2_NSLOT && a < X2_NSLOT && b < X2_NSLOT)
 fn ct_x2_add(d: u64, a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 10 fuel 10 {
-        x2_f[d * 10 + i] = x2_f[a * 10 + i] + x2_f[b * 10 + i];
+        x2_u[i] = x2_f[a * 10 + i] + x2_f[b * 10 + i];
         i = i + 1;
     }
     return ct_x2_carry(d);
@@ -74,12 +80,12 @@ fn ct_x2_add(d: u64, a: u64, b: u64) -> u64 {
 
 // d = a + 4p - b (4p limb-wise: 4 * (2^26 - 19), 4 * (2^25 - 1), ...).
 // ct-public: d a b
-@trusted("limb sub: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f")
+@pre(d < X2_NSLOT && a < X2_NSLOT && b < X2_NSLOT)
 fn ct_x2_sub(d: u64, a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 10 fuel 10 {
         let p4 = 4 * ((1 << ct_x2_w(i)) - 1) - 72 * (1 - ((i + 15) >> 4));
-        x2_f[d * 10 + i] = x2_f[a * 10 + i] + p4 - x2_f[b * 10 + i];
+        x2_u[i] = x2_f[a * 10 + i] + p4 - x2_f[b * 10 + i];
         i = i + 1;
     }
     return ct_x2_carry(d);
@@ -87,10 +93,10 @@ fn ct_x2_sub(d: u64, a: u64, b: u64) -> u64 {
 
 // d = a * b (d may be a or b).
 // ct-public: d a b
-@trusted("limb mul: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f")
+@pre(d < X2_NSLOT && a < X2_NSLOT && b < X2_NSLOT)
 fn ct_x2_mul(d: u64, a: u64, b: u64) -> u64 {
     let i = 0;
-    while i < 19 fuel 19 {
+    while i < 20 fuel 20 {
         x2_t[i] = 0;
         i = i + 1;
     }
@@ -108,14 +114,9 @@ fn ct_x2_mul(d: u64, a: u64, b: u64) -> u64 {
         }
         j = j + 1;
     }
-    let q = 0;
-    while q < 9 fuel 9 {
-        x2_t[q] = x2_t[q] + 19 * x2_t[q + 10];
-        q = q + 1;
-    }
     let r = 0;
     while r < 10 fuel 10 {
-        x2_f[d * 10 + r] = x2_t[r];
+        x2_u[r] = x2_t[r] + 19 * x2_t[r + 10];
         r = r + 1;
     }
     return ct_x2_carry(d);
@@ -123,11 +124,11 @@ fn ct_x2_mul(d: u64, a: u64, b: u64) -> u64 {
 
 // d = a * 121665 (a24 = (486662 - 2) / 4).
 // ct-public: d a
-@trusted("limb mul by 121665: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f")
+@pre(d < X2_NSLOT && a < X2_NSLOT)
 fn ct_x2_mul_a24(d: u64, a: u64) -> u64 {
     let i = 0;
     while i < 10 fuel 10 {
-        x2_f[d * 10 + i] = x2_f[a * 10 + i] * 121665;
+        x2_u[i] = x2_f[a * 10 + i] * 121665;
         i = i + 1;
     }
     return ct_x2_carry(d);
@@ -241,30 +242,29 @@ fn ct_x2_frombytes(d: u64, a: u64) -> u64 {
 }
 
 // Slot d fully reduced (canonical, below p) and stored as 32 bytes at out.
+// The slot is carried (every op ends with ct_x2_carry), so its value is
+// below 2^255 + 2^41: q = (value + 19) >> 255 is 0 or 1, and value + 19q
+// with bit 255 dropped is value mod p.
 // ct-public: d out
-@trusted("limb carry and freeze; out is the caller's 32 bytes: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f")
+@pre(d < X2_NSLOT)
+@span(out, 32)
 fn ct_x2_tobytes(out: u64, d: u64) -> u64 {
-    ct_x2_carry(d);
-    ct_x2_carry(d);
-    ct_x2_carry(d);
     let b = d * 10;
-    // now value < 2^255; q = 1 iff value + 19 >= 2^255 iff value >= p
     let c = (x2_f[b] + 19) >> 26;
     let i = 1;
     while i < 10 fuel 9 {
         c = (x2_f[b + i] + c) >> ct_x2_w(i);
         i = i + 1;
     }
-    x2_f[b] = x2_f[b] + 19 * c;
+    c = 19 * c;
     let j = 0;
-    while j < 9 fuel 9 {
+    while j < 10 fuel 10 {
         let w = ct_x2_w(j);
-        let v = x2_f[b + j];
+        let v = x2_f[b + j] + c;
         x2_f[b + j] = v & ((1 << w) - 1);
-        x2_f[b + j + 1] = x2_f[b + j + 1] + (v >> w);
+        c = v >> w;
         j = j + 1;
     }
-    x2_f[b + 9] = x2_f[b + 9] & X2_M25;
     let w0 = x2_f[b] | (x2_f[b + 1] << 26) | (x2_f[b + 2] << 51);
     let w1 = (x2_f[b + 2] >> 13) | (x2_f[b + 3] << 13) | (x2_f[b + 4] << 38);
     let w2 = x2_f[b + 5] | (x2_f[b + 6] << 25) | (x2_f[b + 7] << 51);

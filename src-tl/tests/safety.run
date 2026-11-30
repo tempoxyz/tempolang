@@ -465,6 +465,24 @@ build0 < tests/safety/ok_infer.tl
 check0 < tests/safety/ok_infer.tl => tests/safety/ok_infer.report
 build0 < tests/safety/ok_infer_widen.tl
 check0 < tests/safety/ok_infer_widen.tl => tests/safety/ok_infer_widen.report
+build0 < tests/safety/ok_accum.tl
+check0 < tests/safety/ok_accum.tl => tests/safety/ok_accum.report
+!1 build0 < tests/safety/reject_accum_nofill.tl => tests/safety/reject_accum_nofill.out
+!1 check0 < tests/safety/reject_accum_nofill.tl => tests/safety/reject_accum_nofill.report
+!1 build0 < tests/safety/reject_accum_call.tl => tests/safety/reject_accum_call.out
+!1 check0 < tests/safety/reject_accum_call.tl => tests/safety/reject_accum_call.report
+!1 build0 < tests/safety/reject_accum_samecell.tl => tests/safety/reject_accum_samecell.out
+!1 check0 < tests/safety/reject_accum_samecell.tl => tests/safety/reject_accum_samecell.report
+!1 build0 < tests/safety/reject_accum_twice.tl => tests/safety/reject_accum_twice.out
+!1 check0 < tests/safety/reject_accum_twice.tl => tests/safety/reject_accum_twice.report
+!1 build0 < tests/safety/reject_accum_fill_break.tl => tests/safety/reject_accum_fill_break.out
+!1 check0 < tests/safety/reject_accum_fill_break.tl => tests/safety/reject_accum_fill_break.report
+!1 build0 < tests/safety/reject_accum_fill_if.tl => tests/safety/reject_accum_fill_if.out
+!1 check0 < tests/safety/reject_accum_fill_if.tl => tests/safety/reject_accum_fill_if.report
+!1 build0 < tests/safety/reject_accum_escape.tl => tests/safety/reject_accum_escape.out
+!1 check0 < tests/safety/reject_accum_escape.tl => tests/safety/reject_accum_escape.report
+!1 build0 < tests/safety/reject_accum_self.tl => tests/safety/reject_accum_self.out
+!1 check0 < tests/safety/reject_accum_self.tl => tests/safety/reject_accum_self.report
 build0 < tests/safety/ok_loop_continue.tl
 check0 < tests/safety/ok_loop_continue.tl => tests/safety/ok_loop_continue.report
 build0 < tests/safety/ok_once_grow.tl

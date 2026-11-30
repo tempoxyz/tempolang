@@ -2068,6 +2068,7 @@ fn sf_gh_call(n: u64) -> u64 {
     if n >= SYM_CAP {
         fail_at(1, 0);
     }
+    as_kill();
     if n == S_CALL2 && sf_mok != 0 && sf_c2cur() != 0 {
         return 0;
     }
@@ -5887,6 +5888,7 @@ fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
             sf_rhi = sf_min(sf_rhi, sf_prng - 1);
         }
         sf_rhi = sf_min(sf_rhi, in_place_hi());
+        sf_rhi = sf_min(sf_rhi, as_place_hi());
     }
     return 0;
 }
@@ -6124,6 +6126,7 @@ fn sf_expr(min: u64) -> u64 {
                 mk = rg_mk;
             }
             sf_val(k2);
+            as_rhs(opt, tp, sf_rhi);
             // Region facts (tl0c/region.tl): an address plus an offset (the
             // left operand is the base when both have a form).
             let rk = rg_xk;
@@ -7478,6 +7481,7 @@ fn sf_stmt() -> u64 {
         return sf_sadd(sf_unit, sf_ecost);
     }
     let s0 = tp;
+    as_stmt(s0);
     let pbr = sf_pb_find(s0);
     let pbx = pb_ex;
     let k = sf_expr(1);
@@ -7507,6 +7511,7 @@ fn sf_stmt() -> u64 {
             }
         }
         sf_val(sf_expr(1));
+        as_store(rt, eqt, sf_rhi);
         want_p(P_SEMI);
         sf_pb_check(pbr, pbx, s0, line);
         if t >= MAX_TY {
@@ -9077,6 +9082,8 @@ fn sf_while() -> u64 {
     }
     let bs = ce + 2;
     let be = sf_match(bs);
+    // Array bounds through the loop (tl0c/infer.tl as_loop).
+    let ak = as_loop(dep - 1, st, cs, ce, bs, be, fv);
     // Each condition local's lower bound on entry, before the havoc
     // forgets it (sf_iters: a local the body only steps up keeps it).
     // Entries past the stack's room stay unrecorded (lower bound 0).
@@ -9285,6 +9292,7 @@ fn sf_while() -> u64 {
     sf_lck = olck;
     sf_bkb = obkb;
     sf_bkk = obkk;
+    as_loop_end(ak);
     return sf_sadd(sf_smul(sf_sadd(n, 1), cc), sf_smul(n, cb));
 }
 
@@ -9392,6 +9400,7 @@ fn sf_walk(i: u64) -> u64 {
     }
     sf_cretr = 0;
     sf_dead = 0;
+    as_begin(tp);
     let c = sf_sadd(sf_unit, sf_block());
     let bdv = sf_dvx;
     if sf_cretr != 0 {

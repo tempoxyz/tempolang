@@ -1602,6 +1602,71 @@ reject_loop_capstep_elem, reject_loop_nezero, reject_infer_loop_trusted,
 reject_infer_loop_link) pin it. On the follower's source check0's
 unproven trap sites fall from 1,113 to 1,028 (compiler sources unchanged
 at 13); check0 on the follower source takes about 9.2 s, from 7.1 s (a Hand under load, three runs each): the prepass walks every loop to its invariant in each of its rounds.
+#### Array summaries
+
+Interval facts for locals never reached array cells: a load of A[k] took
+A's own bound (its @range, or the join of every store to A in the program),
+so a scratch array a function zeroes and then sums into (column
+accumulators, carry chains through memory) loaded unbounded wherever any
+function stored a large value, and multi-limb arithmetic needed
+`@trusted`. Each function walk now keeps a bound on every cell of a
+global array A of u64 or u8 whose every use in the program is an index
+A[...] (its address never escapes, so nothing but its own stores changes
+it; `tl0c/infer.tl` as_*, hooks in safety.tl's sf_val, sf_stmt, sf_expr_d,
+sf_gh_call and sf_while_d), on by default for every function:
+
+- A fill, a loop at the function's top level `while i < N fuel F { ...
+  A[i] = e; ... i = i + 1; }` with i == 0 on entry, N at least A's
+  length and at most F, its store at the body's top level, and no break,
+  continue, return, call or other use of A in the body, writes every cell
+  (or traps), so after it A's cells are in e's interval (the join over
+  every walk of the store): a strong update.
+- Any other store A[x] = v joins v's bound (a weak update), so an if needs
+  no join; a call to a program function or call2 turns every bound off
+  (back to A's own bound, which always holds), and so does a loop whose
+  body holds one.
+- A loop that stores an A with a bound holds A at a cap for its whole run:
+  max(bound on entry, plain stores' bounds) plus, for each accumulation
+  `A[x] = A[x] + R;` (the same index tokens, no call or index in them, R
+  binding tighter than +), C * hi(R), C the additions one cell can take
+  from it in one run: the product of the fuels of the loops from this one
+  down to the store's innermost loop, less that loop's fuel when x is its
+  counter (one top-level `c = c + K`, sf_inc_ok) plus terms the loop
+  does not assign, so each of its runs reaches a cell at most once. The
+  hi(R) and plain bounds are found by quiet walks of the body from its
+  havoc'd head under the cap they give (at most 4); when none passes its
+  guess, every concrete addition adds at most its guess (by induction on
+  the additions, each walk state covering the concrete one), so no cell
+  passes the cap in the run, which bounds every load in the loop and A
+  after it. With no fixed point, or a cap past 2^64, A's bound goes off.
+  Loops nested in a capped loop keep the outer cap.
+
+A load takes the least of A's own bound and this one. The facts change no
+check's rules, only what intervals reach them; a function with no fill
+never gains a bound, and the walks it adds run only after one. It frees
+secp256k1's scalar product and fold (ct_sk_mulraw, ct_sk_foldn: sk_u is
+zeroed, then each column takes at most 16 halves of products below 2^32,
+on top of one sk_t limb in the fold, below 2^37) and X25519's field ops: crypto/x25519.tl keeps x2_f's limbs
+tight (`@range(X2_M26)`, every store masked) and an op's loose sums in
+x2_t (mul's columns, zeroed, each taking at most 10 products below 2^53)
+and x2_u (folded `x2_t[r] + 19 * x2_t[r + 10]`, below 2^61, which
+ct_x2_carry carries into a slot through a local carry), and ct_x2_tobytes
+freezes a carried slot directly (below 2^255 + 2^41, so q is 0 or 1):
+ct_x2_carry, ct_x2_add, ct_x2_sub, ct_x2_mul, ct_x2_mul_a24 and
+ct_x2_tobytes check with no `@trusted` (6 functions, 116 lines, and 66 in
+secp256k1). tests/safety/ok_accum.tl pins a fill, a nest whose inner
+counter moves the cell (8 additions per cell, where 64 would wrap) and a
+plain store in the cap; the reject_accum_* cases are each way it could be
+unsound: a zeroing loop one cell short (nofill), a call after the fill
+(call), an inner loop whose counter does not move the cell (samecell), two
+accumulations into one cell (twice), a fill that may break (fill_break) or
+sits in an if (fill_if), an array whose address escapes (escape) and an
+addend that reads the array (self), all error 65. Like @range and inferred
+var bounds, it assumes only checked code writes A's cells (a raw store in
+@trusted code could reach them through another array's address). On the
+node follower's build source check0 proves 6 more trap sites (the two
+secp256k1 functions' sums; 1,113 to 1,107 unproven) in the same time
+(6.35 s before, 6.25 s after, one run each on the Hand).
 
 #### Proven sums
 
@@ -2489,8 +2554,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/keccak.tl` | `keccak256_raw` | callers pass src with n bytes and dst with 32 bytes, which the checks at its call sites do not prove yet |
 | `src-tl/crypto/keccak.tl` | `keccak_sponge_raw` | callers pass addr with len bytes, which the checks at its call sites do not prove yet; pad is 0x01 or 0x06 |
 | `src-tl/crypto/keccak_stream.tl` | `kx_new` | a new KX_SIZE-byte context in the arena; arena_alloc halts when the arena is full |
-| `src-tl/crypto/secp256k1.tl` | `ct_sk_mulraw` | sk_u column accumulators below 2^40 across the product loops, a bound the interval prover does not keep |
-| `src-tl/crypto/secp256k1.tl` | `ct_sk_foldn` | sk_u column accumulators below 2^40 across the fold loops, a bound the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ec_wnaf` | wNAF digit loop: bit skips and window steps keep bit <= nb <= 263 and words below 2^w, which the fuel and interval proofs do not see |
 | `src-tl/crypto/secp256k1.tl` | `k6_pdbl` | dispatches to JIT-generated code through call2 on k6v addresses |
 | `src-tl/crypto/secp256k1.tl` | `k6_pmadd` | dispatches to JIT-generated code through call2 on k6v addresses |

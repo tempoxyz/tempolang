@@ -438,7 +438,6 @@ fn ct_sk_sub(d: u64, a: u64, b: u64, m: u64) -> u64 {
 // ct-public: a b
 @slots(skf, a, b)
 @pre(a < SK_NSLOT && b < SK_NSLOT)
-@trusted("sk_u column accumulators below 2^40 across the product loops, a bound the interval prover does not keep")
 fn ct_sk_mulraw(a: u64, b: u64) -> u64 {
     let i = 0;
     while i < 18 fuel 18 {
@@ -2700,7 +2699,6 @@ fn ct_fe_sqrt(d: u64, a: u64) -> u64 {
 // ---- scalars mod n: fold by c = 2^256 - n (129 bits) ----
 
 // sk_t = sk_t[0..8] + sk_t[8..16] * c, normalized.
-@trusted("sk_u column accumulators below 2^40 across the fold loops, a bound the interval prover does not keep")
 fn ct_sk_foldn() -> u64 {
     let i = 0;
     while i < 18 fuel 18 {
