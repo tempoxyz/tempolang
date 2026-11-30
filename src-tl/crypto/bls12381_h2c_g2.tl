@@ -325,7 +325,7 @@ fn h2g_clear(d: u64, p: u64) -> u64 {
 // 1 if the on-curve projective G1 point p is in G1: phi(p) == -x^2 p, by
 // bls12381_curve.tl's g1_in_subgroup (one Jacobian chain over x^2).
 @slots(fe, p)
-@pre(p < NSLOT)
+@pre(p < BFP_NS3)
 fn g1_in_g1(p: u64) -> u64 {
     return g1_in_subgroup(p);
 }
@@ -333,7 +333,7 @@ fn g1_in_g1(p: u64) -> u64 {
 // 1 if the on-curve projective G2 point p is in G2: psi(p) == x p, by
 // bls12381_curve.tl's g2_in_subgroup (one Jacobian chain over |x|).
 @slots(fe, p)
-@pre(p < NSLOT)
+@pre(p < BFP_NS6)
 fn g2_in_g2(p: u64) -> u64 {
     return g2_in_subgroup(p);
 }
