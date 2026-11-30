@@ -5521,10 +5521,11 @@ var sa_v: u64;
 // compiled again where the call is, as a block whose returns jump to its
 // end. A function is inlined (il_scan) when its body has at most IL_MAX
 // tokens, counting those of the calls inlined in it, and no typed let; at
-// a call site it is inlined only when it comes before the function being
-// compiled in the source (il_cur), so the inlined code was already
-// compiled once on its own (any compile error is still reported where it
-// was) and inlining cannot recurse. The arguments are evaluated in order,
+// a call site it is inlined when it comes before the function being
+// compiled in the source (il_cur), or after it at a call in that
+// function's own body (il_order): inside an inlined body il_cur is the
+// body's function, so il_cur falls with each nested level past the first
+// and inlining cannot recurse. The arguments are evaluated in order,
 // each exactly once, into fresh frame slots that bind the parameters (an
 // argument that is a lone local of the caller, for a parameter the body
 // never assigns, binds the parameter to that local itself: nothing in the
@@ -5913,7 +5914,24 @@ var t0_mw_tp: u64;
         return 0;
     }
     // a memoised function or a generation's ender (tl0c/gens.tl) is called
-    return il_on && fn_def[n] && il_cost[n] != 0 && (il_cost[n] <= IL_SMALL || n_loops != 0) && il_fi[n] <= il_cur && sn + np <= IL_STK && gn_noinline(n) == 0;
+    return il_on && fn_def[n] && il_cost[n] != 0 && (il_cost[n] <= IL_SMALL || n_loops != 0) && il_order(n) && sn + np <= IL_STK && gn_noinline(n) == 0;
+}
+
+// Whether n's place in the source lets the function being compiled inline
+// it: n comes before it (il_cur), or n comes after it and this is a call
+// in the function's own body (not in an inlined one). Inside an inlined
+// body il_cur is that body's function, and only functions before it are
+// inlined there, so il_cur falls with every level past the first and
+// inlining cannot recurse.
+@total fn il_order(n: u64) -> u64 {
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let f1 = il_fi[n];
+    if f1 == 0 {
+        return 0;
+    }
+    return f1 <= il_cur || (il_lvl == 0 && f1 > il_cur + 1);
 }
 
 // The inlined call's depth guard at level lv: depth + lv > MAX_DEPTH traps
@@ -6571,7 +6589,7 @@ const IL_KLVL = 4;
     }
     // too long to inline as it is: past IL_MAX (il_big), or past IL_SMALL
     // outside a loop (il_can)
-    if (il_big[n] == 0 && il_cost[n] <= IL_SMALL) || il_on == 0 || fn_def[n] == 0 || il_lvl >= IL_KLVL || il_fi[n] > il_cur || il_fi[n] == 0 {
+    if (il_big[n] == 0 && il_cost[n] <= IL_SMALL) || il_on == 0 || fn_def[n] == 0 || il_lvl >= IL_KLVL || il_order(n) == 0 {
         return 0;
     }
     let np = fn_np[n];
