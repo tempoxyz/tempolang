@@ -119,7 +119,7 @@ fn cd_acct() -> u64 {
 }
 
 fn cd_call() -> u64 {
-    return cd_call_at(ca_a);
+    return cd_call_at(bufaddr(ca_ab));   // ca_a: the precompile's address bytes
 }
 
 // Z <addr> <caller> <static> <gas> <calldata>: cd_call at any precompile.
