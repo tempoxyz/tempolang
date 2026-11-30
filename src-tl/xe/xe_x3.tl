@@ -1588,7 +1588,7 @@ fn x3_ring_need(nc: u64) -> u64 {
         let rs1 = xe_ring(ps);
         if f1 == 1 {
             let hd1 = x3_hdl(ps);
-            if xn_rdh(nm, x1 + X3_TRK, load64(hd1), x1 + X3_TOLD) == 0 {
+            if xn_ring_rd(ps, nm, x1 + X3_TRK, load64(hd1), x1 + X3_TOLD) == 0 {
                 return XE_U64;
             }
             store64(hd1, xn_lrec);

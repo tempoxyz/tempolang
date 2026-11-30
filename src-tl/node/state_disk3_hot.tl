@@ -516,6 +516,29 @@ fn d3h_open() -> u64 {
         }
     }
     if p < D3H_CAP && d3hf_covers(p) == 1 {
+        // the window's slots are resident, so this miss is no ring slot
+        // in it, but it may be one past it: xe's ring fill (xe/xe_x3.tl
+        // x3_ring_need) reads a whole block's ring slots ahead, well past
+        // the feeder's window. Predicted: the next index after the last one
+        // answered when that lies past the window, else the window's end
+        // (one keccak, as an uncovered pointer's prediction costs; a miss
+        // that is no ring slot then compares with it above, no keccak)
+        let e = d3h_exp;
+        if e >= D3H_CAP || d3hf_covers(e) == 1 {
+            e = wadd(d3hf_cs, d3hf_cn);
+            if e >= D3H_CAP {
+                e = wsub(e, D3H_CAP);
+            }
+        }
+        if d3h_ev == 1 && e == d3h_exp {
+            return D3H_CAP;             // compared above
+        }
+        d3h_exp = e;
+        d3h_rslot(e, er);
+        d3h_ev = 1;
+        if v3t_eq32(raw, 32, 0, er, 32, 0) == 1 {
+            return e;
+        }
         return D3H_CAP;
     }
     if d3h_ev == 0 {

@@ -103,6 +103,13 @@ var xn_lrec: u64;
     return 0;
 }
 
+// x3's read of ring slot i (k32 its raw slot): xn_rdh's, the index given so
+// a backend that answers ring misses from its own tables finds it at once
+// (xe_nst_d3.tl); in memory, xn_rdh.
+@span(a20, 20, k32, 32, out32, 32) fn xn_ring_rd(i: u64, a20: u64, k32: u64, h: u64, out32: u64) -> u64 {
+    return xn_rdh(a20, k32, h, out32);
+}
+
 // The XP line's store reads on L since the last line (xe_nst_d3.tl over
 // disk3); in memory there are none: nothing printed.
 fn xn_lreads() -> u64 {

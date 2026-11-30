@@ -147,6 +147,19 @@ var xn_lrec: u64;
     return xn_rd(a20, k32, h, out32);
 }
 
+// xe_nst.tl's xn_ring_rd: ring slot i read with its index offered, as
+// the handler's fast lane offers it (node/handler_ft.tl hd_ftn_mark), so a
+// record-table miss is answered from the nonce ring's tables
+// (node/state_disk3_hot.tl d3h_ring_at) whatever block x3's fill is ahead
+// of: the tables' own prediction knows only the committed pointer.
+@span(a20, 20, k32, 32, out32, 32) fn xn_ring_rd(i: u64, a20: u64, k32: u64, h: u64, out32: u64) -> u64 {
+    hd_copy(bufaddr(hd_ringk), k32, 32);
+    hd_ringh = wadd(i, 1);
+    let r = xn_rdh(a20, k32, h, out32);
+    hd_ringh = 0;
+    return r;
+}
+
 // Slot k32 of a20 takes v32; h a handle or 0. The record written (a handle
 // for the next time), or 0 when the state refused.
 @span(a20, 20, k32, 32, v32, 32) fn xn_wr(a20: u64, k32: u64, h: u64, v32: u64) -> u64 {
