@@ -70,6 +70,12 @@
 # a view behind its epoch) must fail.
 # The keyed index hash: slot keys differing only in their words' high bits
 # (the bench driver's mode 10) spread like random ones with a drawn seed.
+# Account entries' counts of their slot entries and of those with a
+# non-zero committed value (store/v3_rt.tl v3t_anz, which lets a committed
+# wipe skip the slab) match the slab at every full check (kind 33); canary
+# 17 (a commit leaves a slot it made non-zero uncounted) must fail. A
+# destroy's commit costs the same over 65,536 and DESTROY_N slot entries
+# (the bench driver's mode 12); canary 18 (a scanning wipe) must not.
 # Usage: sh tests/store/v3_rt.sh [SEEDS] [STEPS]
 # ONE="SEED STEPS [CANARY]": that run alone.
 set -u
@@ -226,7 +232,7 @@ dcanary() {
     done
     if [ $n -eq 4 ]; then echo "v3_rt: canary $1 caught (directed case $2, 4 of 4 seeds)"; else echo "v3_rt: canary $1 NOT caught (directed case $2, $n of 4 seeds)"; fail=1; fi
 }
-for c in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
+for c in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17; do
     case $c in
         4) dcanary 4 1 2; continue ;;
         5) dcanary 5 2 102; continue ;;
@@ -290,5 +296,22 @@ for r in 1 2 3; do
 done
 out=$("$T/v3_rt_bench" 1024 2048 1 64 11 64 16 2>&1); rc=$?
 if [ $rc -ne 0 ]; then echo "v3_rt: canary 16 caught by the crowded window ($out)"; else echo "v3_rt: canary 16 NOT caught by the crowded window"; fail=1; fi
+# A destroy costs the same at any table size (store/drivers/v3_rt_bench.tl
+# mode 12: an account absent at the head with a slot entry read as zero,
+# made, written and destroyed in one block, EIP-6780's shape; its commit
+# timed): the fastest of 16 commits over DESTROY_N slot entries (4,000,000;
+# 100,000,000 where memory allows) at most 4x that over 65,536, plus 50 us.
+# Before account entries counted their non-zero slots (store/v3_rt.tl
+# v3t_anz) every such commit scanned the slot slab: ~10 ns an entry on this
+# Hand. Canary 18 (every wipe scans the slab) must break the bound.
+DN=${DESTROY_N:-4000000}
+dmin() { "$T/v3_rt_bench" "$1" 4096 1 64 12 $(($1 / 4096 + 64)) "${2:-0}" 2>&1 | sed -n 's/^destroy 12 .* min \([0-9]*\) .*/\1/p'; }
+ds=$(dmin 65536); dl=$(dmin "$DN"); dc=$(dmin "$DN" 18)
+if [ -z "$ds" ] || [ -z "$dl" ] || [ "$dl" -gt $((ds * 4 + 50000)) ]; then
+    echo "v3_rt FAIL destroy cost grows with the table: ${ds:-?} ns at 65536 entries, ${dl:-?} ns at $DN"; fail=1
+else
+    echo "v3_rt: destroy: $ds ns at 65536 slot entries, $dl ns at $DN"
+fi
+if [ -n "$dc" ] && [ -n "$ds" ] && [ "$dc" -gt $((ds * 4 + 50000)) ]; then echo "v3_rt: canary 18 caught (a scanning destroy: $dc ns at $DN)"; else echo "v3_rt: canary 18 NOT caught (${dc:-?} ns)"; fail=1; fi
 [ $fail -eq 0 ] && echo "v3_rt: PASS"
 exit $fail
