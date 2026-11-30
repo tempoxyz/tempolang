@@ -816,6 +816,24 @@ fn main() -> u64 {
     let n = xat_num(2, 20000);
     let full = xat_num(3, 0);
     xat_x = wadd(xat_mix(seed), 1);
+    // a verdict keeps the calldata's offset (odd and even) and drops a stale code
+    let fo = 0;
+    while fo < 2 fuel 2 {
+        let r0 = bufaddr(xat_recs);
+        let off = 77 + fo;
+        let fl = XR_F_HOT | XR_F_SENDER | XR_F_ADMIT | (XR_K_MEMO << XR_K_SHIFT) | (9 << 8) | (off << XR_CD_SHIFT);
+        xr_set_colf(r0, 1, 2, fl);
+        xad_refuse(r0, XadRej.Full);
+        let g = xr_flags(r0);
+        if ((g >> XR_CD_SHIFT) & 4095) != off || ((g >> 8) & 255) == 9 || (g & XR_F_ADMIT) != 0 || ((g >> XR_K_SHIFT) & 15) != XR_K_MEMO {
+            xat_fail(15);
+        }
+        let h = (fl & XAD_FLKEEP) | XR_F_ADMIT;
+        if ((h >> XR_CD_SHIFT) & 4095) != off || ((h >> 8) & 255) != 0 || (h & XR_F_ADMIT) == 0 {
+            xat_fail(16);
+        }
+        fo = fo + 1;
+    }
     // 128-bit fees
     let k = 0;
     while k < 4000 fuel 4000 {
