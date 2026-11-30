@@ -1393,6 +1393,37 @@ fn d3x_pnum(at: u64, m: u64) -> u64 {
     return v;
 }
 
+// Field f of /proc/<pid>/stat (3 its state, 10 its minor faults, 12 its
+// major faults; numbered from 1 with the comm in parentheses as field 2):
+// 0 when it cannot be read or is not a number.
+fn d3x_pfld(pid: u64, f: u64) -> u64 {
+    let n = d3x_pread(pid, 0);
+    if n == 0 || n > 1023 {
+        return 0;
+    }
+    let rp = 0;
+    let i = 0;
+    while i < n && i < 1024 fuel 1024 {
+        if d3x_pb[i] == ')' {
+            rp = i;
+        }
+        i = i + 1;
+    }
+    // the space after ')' starts field 3
+    let g = 2;
+    i = rp + 1;
+    while i < n && i < 1024 && g < f fuel 1024 {
+        if d3x_pb[i] == ' ' {
+            g = g + 1;
+        }
+        i = i + 1;
+    }
+    if g != f {
+        return 0;
+    }
+    return d3x_pnum(i, n);
+}
+
 // The stager: the merge child it watches read once more: its CPU ms
 // (/proc/<pid>/stat's utime and stime, 100 ticks a second), its bytes
 // written (/proc/<pid>/io's write_bytes: counted as it dirties pages, so

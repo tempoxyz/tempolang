@@ -207,7 +207,7 @@ var d3_m_mem4: [u8; 16] = " freed MiB ";
 // d3_commit_to (the commit, d3_idle included)
 var d3_lns: [u64; 8];
 var d3_m_lt: [u8; 128] = "state_disk3 L: commits=| pre_us=| build_us=| reclaim_us=| c1_us=| hf_us=| x_us=| commit_us=|";
-var d3_m_lt2: [u8; 128] = " views=| view_us=| sxi=| sxf=| sxb=| ld0_us=| ldm_us=| ldi_us=| sxpub=| sxskip=| hfb=| hfk=| hfr=|";
+var d3_m_lt2: [u8; 128] = " views=| view_us=| sxi=| sxf=| sxb=| ld0_us=| ldm_us=| ldi_us=| sxpub=| sxskip=| hfb=| hfk=| hfr=| minflt=| majflt=|";
 var d3_m_mem5: [u8; 16] = " budget MiB ";
 // the stager's counters on the node's log after the mem line (its
 // "stx built=" line, node/state_disk3_stx.tl d3x_report)
@@ -470,11 +470,13 @@ fn d3_ltline() -> u64 {
         }
         k = k + 1;
     }
-    // the view advances (state_disk2_rd.tl) and the shared index's
-    // counters (store/v2.tl v2sx_stat)
+    // the view advances (state_disk2_rd.tl), the shared index's counters
+    // (store/v2.tl v2sx_stat), the nonce feeder's, and this process's minor
+    // and major faults so far (/proc/<pid>/stat fields 10 and 12: over
+    // commits=, the faults a block)
     k = 0;
     i = 0;
-    while k < 13 fuel 13 {
+    while k < 15 fuel 15 {
         while i < 128 && d3_m_lt2[i] != '|' fuel 128 {
             put(d3_m_lt2[i]);
             i = i + 1;
@@ -495,8 +497,12 @@ fn d3_ltline() -> u64 {
             v = d3hf_nb;
         } else if k == 11 {
             v = d3hf_nk;
-        } else {
+        } else if k == 12 {
             v = d3hf_nr;
+        } else if k == 13 {
+            v = d3x_pfld(d3_getpid(), 10);
+        } else {
+            v = d3x_pfld(d3_getpid(), 12);
         }
         put_num(v);
         k = k + 1;

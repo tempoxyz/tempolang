@@ -429,6 +429,7 @@ xrest_runs() {
 # it (idle-own: banks published, none skipped; idle: counted only), busy
 # alike too, and canary 3 (the mempool process installs banks all the
 # same) caught by its miss check (exit) or a differing run.
+ltv() { grep '^state_disk3 L: ' "$1" | tail -1 | tr ' ' '\n' | sed -n "s/^$2=//p"; }
 sxv() { grep '^v2sx ' "$1" | tail -1 | tr ' ' '
 ' | sed -n "s/^$2=//p"; }
 sx_runs() {
@@ -437,6 +438,7 @@ for c in 0 1 2 off idle idle-own own own3; do
   cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
   e="TL_V2SX_CAN=$c"
   case $c in
+  0) e="TL_V2SX_CAN=0 TL_D3_MEM=8" ;;
   off) e="TL_V2_SHX=0" ;;
   idle) e="TL_V3_PF_SPLIT=0" ;;
   idle-own) e="TL_V3_PF_SPLIT=0 TL_D3R_SXOWN=1" ;;
@@ -449,7 +451,11 @@ for c in 0 1 2 off idle idle-own own own3; do
   same=0; diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null && [ "$(grep -c '^C ' "$W/f.out")" -gt 0 ] && same=1
   t="shared index $e: exit $rx, $(grep '^v2sx ' "$W/x.out" | tail -1 || :)"
   case $c in
-  0) if [ "$rx" = 0 ] && [ "$same" = 1 ] && [ "$(sxv "$W/x.out" inst)" -ge 10 ] 2> /dev/null && [ "$(sxv "$W/x.out" bad)" = 0 ]; then ok "$t"; else bad "$t (alike $same)"; fi ;;
+  0) if [ "$rx" = 0 ] && [ "$same" = 1 ] && [ "$(sxv "$W/x.out" inst)" -ge 10 ] 2> /dev/null && [ "$(sxv "$W/x.out" bad)" = 0 ]; then ok "$t"; else bad "$t (alike $same)"; fi
+    # the memory line's L line (TL_D3_MEM=8): the commits and the
+    # validator's minor faults so far, both counted
+    lc=$(ltv "$W/x.out" commits); lf=$(ltv "$W/x.out" minflt)
+    if [ "${lc:-0}" -ge 1 ] 2> /dev/null && [ "${lf:-0}" -ge 1 ] 2> /dev/null && ltv "$W/x.out" majflt | grep -q '^[0-9][0-9]*$'; then ok "L line: commits=$lc minflt=$lf"; else bad "L line: $(grep '^state_disk3 L: ' "$W/x.out" | tail -1 || :)"; fi ;;
   1) if [ "$rx" = 0 ] && [ "$same" = 1 ] && [ "$(sxv "$W/x.out" bad)" -ge 1 ] 2> /dev/null && [ "$(sxv "$W/x.out" inst)" = 0 ]; then ok "$t (refused)"; else bad "$t (alike $same)"; fi ;;
   2) if [ "$rx" != 0 ] || [ "$same" = 0 ]; then ok "shared index canary 2 caught: exit $rx alike $same"; else bad "shared index canary 2 not caught: $t"; fi ;;
   off) if [ "$rx" = 0 ] && [ "$same" = 1 ] && ! grep -q '^v2sx ' "$W/x.out"; then ok "$t (alike, no bank)"; else bad "$t (alike $same)"; fi ;;
