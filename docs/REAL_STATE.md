@@ -120,6 +120,40 @@ COLD=1, TXGEN_CPUS=8-15,32-39, LOAD_ACCOUNTS=2000). Box R (a second m4-metal-lar
   The chains (r1-r3 .store, 96-99 MB each, finalized heights 363 / 359 / 362) and genesis were not kept off the boxes.
 - Rerun once rust_replay.sh's base leaves reth's pipeline past block 0 (W2's fix), the same two-box method.
 
+## r3: proofs from the workers' tries and where r3's workers run (2026-11-30)
+
+**eth_getProof no longer stops r3: with one proof a second at 50k offered the node keeps 48,106 tx/s (main 24,088), proof p50 1.4 ms (main 526 ms). r3's workers allowed on L's core (TL_FULL_R3_ONL=1, layout.tl's default) beat every other placement at 150k: off L's core -3.65% (N=8 over 4 pads), off L's CCD -5.5% (N=3).**
+
+Proofs. One m4-metal-large (FRA, EPYC 9254), clock gate 4,059 MHz on CPUs 0-7 (server id not recorded).
+Producer bundles pack.sh STATE_FILES=xe FULL_R3=1 at main+59d38cb9 (B) and the proofs commit before its port
+(a9240422b, H; it later moved its batch word off a control word the sleep/wake commit uses). xe_box.sh run,
+TPS=50000, DURATION=60, MEM_CAP=24G, TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_FULL_R3_W=4 TL_PAR=0 TL_WARM_BUILD=0
+TL_XE_ACCTS=262144 TL_RPCW=8, bloat1gf, cold phase. The proof load: eth_getProof of a genesis TIP-20 token with
+three storage keys at latest, once a second over the run. N=3 per cell, interleaved. VERIFY=0 for the timed runs;
+H's third proof run replayed by xe_box.sh verify's tempolang verifier: all_ok, 263 blocks (no Rust replay).
+
+| landed tx/s (median of 3) | no proofs | one proof a second | proof p50 / p99 | block p99 with proofs |
+|---|---|---|---|---|
+| B: proofs stop r3 and catch mpt_mem up on the node thread | 48,023 | 24,088 | 526 / 1,005 ms | 1,140 ms |
+| H: proofs from the workers' resident tries | 48,157 (+0.28%, within noise) | 48,106 (2.00x) | 1.4 / 101 ms | 428 ms |
+
+Placement. One m4-metal-large (FRA, server sv_g3PYaRzxJayoz, EPYC 9254), clock gate 4,060-4,061 MHz on CPUs
+0-7 before every row; L on CPU 0, admission CPU 1, txgen on 8-23,32-47. One bundle (pack.sh STATE_FILES=xe
+FULL_R3=1 of the sleep/wake, WSR and proofs commits before their port) for every arm, xe_box.sh run, TPS=150000,
+MEM_CAP=24G, TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_FULL_R3_W=4 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144
+TL_RPCW=8. 25 rows, all valid (memory.events high/max/oom 0/0/0). A screen of 3 interleaved rounds at pad 0,
+then A and B over K=4 text pads (TL_TEXT_PAD 0/16/32/48), 2 rounds. The arm-D CPU set came from a mask knob
+on the box only (not in the tree). One A row (111,072 tx/s) Rust-replayed: all_ok, blocks 1..332.
+
+| r3 workers on | median landed tx/s | vs A | rule |
+|---|---|---|---|
+| A: 0, 2-7 (may share L's core; the default) | 109,846 (N=8, K=4) | | |
+| B: 2-7 (off L's core) | 105,832 (N=8, K=4) | -3.65% (pads -2.8 to -6.3%, lower in 8 of 8 pairs) | passes N >= 6 over 4 pads |
+| D: 6-7, 30-31 (off L's CCD) | 103,895 (N=3) | -5.5%, block p50 +7 ms | >= 4% at N=3 |
+
+Off L's core and its SMT sibling is B's CPU set on this box (L's sibling, CPU 24, is outside CPUS=0-7), so it
+had no runs of its own. The deferred root (r3's workers hashing while L executes) is not measured: no
+TL_XE_DEFER on main yet.
 ## xe over disk3: TL_X3_COV after the clean-ring token, a diagnostic A/B (2026-12-01): no default change
 
 *Scope: one m4-metal-small (12 cores: CPUS=0-5, TXGEN_CPUS=6-11), shared with the gate runs for most of the A/B, lone validator, bloat1gf, 150k offered, 60 s cold. A diagnostic, not a row of record.*
