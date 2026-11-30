@@ -42,18 +42,18 @@ Today: bench box, scoreboard config (TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1, MEM_CAP=2
 
 | Stage | Today, measured | ENGINE 10.1 at 1M | xe at 1M | The design that gets there |
 |---|---|---|---|---|
-| RPC receive and parse: HTTP, JSON, hex, RLP, the four keccaks, the answer, syscalls | Front workers ~28-34 in all, recovery included (6 workers at 4.7-5.6 each, ~0.35-0.4 core each at ~70k; TL_RPCW=6, c6412a3a, not import-verified, TPC). Per request (Hand): recv and parse ~5, keccak, recovery and copies ~17, answer and loopback send ~6; ~13 of it kernel time. xe_fe's decode 1.16 and keccaks 0.44 (8-way) | 0 / 9 / 9.0, recovery included | 0 / **3.0** / 3.0 | Many transactions per request (JSON-RPC batches of 64, or a framed binary ingress for gateways and txgen), one io_uring enter per loop with multishot receive, decode straight into XR. Syscalls go from ~10-13 to <= 1 us/tx |
+| RPC receive and parse: HTTP, JSON, hex, RLP, the four keccaks, the answer, syscalls | Front workers ~28-34 in all, recovery included (6 workers at 4.7-5.6 each, ~0.35-0.4 core each at ~70k; TL_RPCW=6, c6412a3a, not import-verified, TPC). Per request (Hand): recv and parse ~5, keccak, recovery and copies ~17, answer and loopback send ~6; ~13 of it kernel time. xe_fe's decode 1.16 and keccaks 0.44 (8-way). ARCH's profile (0d54265d, 2,500 MHz): 45.55 in all, syscalls 16.61 (sendto 11.05), recovery ~18.7, parse and answers 5.24 | 0 / 9 / 9.0, recovery included | 0 / **3.0** / 3.0 | Many transactions per request (JSON-RPC batches of 64, or a framed binary ingress for gateways and txgen), one io_uring enter per loop with multishot receive, decode straight into XR. Syscalls go from ~10-13 to <= 1 us/tx |
 | Signature recovery | 7.1-7.3 in the front workers at batch 256 (8-lane IFMA, docs/ENGINE.md section 8); ~27 at batch 1-2 | inside the front's 9 | 0 / **7.2** / 7.2 | Fully parallel, batches kept full at every offer, spread across admission shards (SHARD). This is the model's floor: 7 cores on every validator at 1M |
-| Admission: dedup, seen, fee and balance check, pool | 0.20 (batch) + fin 0.04 in the consensus process, between L's steps; ~0.5 page faults/tx from its reads of the node state (section "Allocation and layout") | 0 / 1.0 / 1.0 | 0 / **0.5** / 0.5 | Admission shards by sender in their own processes, reading only xe's columns, each feeding a ready ring; zero faults after start |
-| Ordering on the leader (L) | **L: 7.31 us/tx of CPU** (26cd8ea, N=3, 24G, ~49.7k landed); 7.7 in TPC's front-worker sweep; ~56% busy at ~78k (468aef0b) | 0.05 + the rest of L's 0.27 | **0.3** / 0 / 0.3 | L only orders: it pops ready refs, assigns positions and lane slices, closes the block's accumulators (ring_ptr, fee manager balance, collected fees) and hands one record per slice to the execution lanes, r3 and the sealer. Nothing per transaction on L reads or writes state |
+| Admission: dedup, seen, fee and balance check, pool | 0.20 (batch) + fin 0.04 in the consensus process, between L's steps; ~0.5 page faults/tx from its reads of the node state (section "Allocation and layout"). ARCH's profile: 2.23 on L at 2,500 MHz, 40% of it keccak | 0 / 1.0 / 1.0 | 0 / **0.5** / 0.5 | Admission shards by sender in their own processes, reading only xe's columns, each feeding a ready ring; zero faults after start |
+| Ordering on the leader (L) | **L: 7.31 us/tx of CPU** (26cd8ea, N=3, 24G, ~49.7k landed); 7.7 in TPC's front-worker sweep; ~56% busy at ~78k (468aef0b). ARCH's profile: 25.5 at 2,500 MHz, saturated, with the root inline and the RPC store on L | 0.05 + the rest of L's 0.27 | **0.3** / 0 / 0.3 | L only orders: it pops ready refs, assigns positions and lane slices, closes the block's accumulators (ring_ptr, fee manager balance, collected fees) and hands one record per slice to the execution lanes, r3 and the sealer. Nothing per transaction on L reads or writes state |
 | Execution: records, ring and seen fill, kernel | Kernel alone 0.085-0.098 at 20k accounts, 0.109-0.115 at 1M (one core). On L: records 0.06, ring and seen fill ~0.6, kernel and keys 0.24 (SCHED) | 0.1 / 1.5 / 1.6 | 0.05 / **1.5** / 1.5 | Account-sharded execution lanes (xe_par_block's two phases, section 3) within one CCD each, the fill for block N+1 prefetched while N runs. P=6 in one CCD runs 2.1x serial today; across CCDs the barrier waits ~350 us a 20k block, so credits that cross CCDs are batched per slice |
 | State writes (emit) | ~0.7 on L: final values into L's node state and the early r3 stream; receipts 0.26 of it (SCHED) | inside execution | 0 / **0.8** / 0.8 | The execution lanes append their write-set slices (40 B entries); the arenas are authoritative and the node-state apply runs in its own process, behind L |
 | State roots | r3 workers 3.39 no bloat / 3.95 at 10 GiB (R=8, 40k tx per 400 ms block, 2bb4cb10, N=3); close-to-root 10-12 ms. L's root wait 0.69 with 4 workers, 2.27 with 2 (969bc404, N=3). Sealer roots (tx, receipts, bloom) 1.1-1.4 on a dev machine, no box number (ROOTS) | 0.02 / 3.5 + 0.8 / 4.3 | 0 / **4.0 + 1.2** / 5.2 | Deferred root (TL_XE_DEFER=1): L closes N and starts N+1, the sealer waits on r3. Per-shard incremental roots aligned with the execution lanes' account ranges. The sealer's two ordered tries on two cores |
-| Receipts and the RPC store | Receipt-log encoding ~0.4 on the validator's thread. The JSON-RPC block store keeps 0.46 KB/tx for the whole phase (ALLOC, 68355a9a..b1720276): 27 GB per minute at 1M. Block store writer 0.36-0.38 in its own process (TL_BS_W=1, 88e77ad, N=3) | inside block build | 0 / **1.0** / 1.0 | Receipts as fixed result cells, encoded on read in the RPC process; the store bounded by bytes, not blocks; a word-speed checksum in the block store |
-| Block build, seal, finalize | Seal 0.7 on L (SCHED; 1.19 at e95b0a5); finalize ~0 since its second decode left (1.20 at e95b0a5) | 0.05 / 0.5 / 0.55 | 0.05 / **0.5** / 0.5 | A sealer process builds the block from the XR refs and result cells and seals once r3's root arrives; the raw bytes are concatenated once and shared with broadcast and the block store |
-| Consensus and propagation | Broadcast 0.12 on L; consensus, poll and feed ~1.9 of L's thread (2026-11-29 split). Networked (AWS, W6 netprof): ~1.9 on the consensus thread, 0.75 of it the cipher | 0.2 / 1.5 / 1.7 | 0.1 / **0.5** / 0.5 on one box | Per block only on L. On one box consensus is loopback; across machines short ids in block parts and the cipher on a pool (ENGINE.md 10.6) |
-| Validator import (verify) | **Not measurable today**: xe_box.sh verify exits 62 in genesis synthesis before block 1 on every xe chain (468aef0b); the verifier fix is ADMIT's priority 1. Sequential import on AWS: 14.7-14.9 (netbench_gap.md) | 1.0 serial | 1.0 serial, ~7 parallel on its own box | The follower runs the execution lanes, r3 and a root compare; transactions it admitted from gossip are already recovered, so recovery is not paid twice. On the bench box verify runs after the load and is not in the 48 threads |
-| **Total** | **L 7.3 serial; node 62 core-us/tx** at 47k (be06ba86, N=3, chain not import-verified) | L 0.27 + 0.73 reserve; 22.4 core-us; ~24 cores | **~0.5 serial + 0.5 reserve; ~20 lone-core us/tx, ~20 of 24 cores (~32 of 48 threads at the SMT estimate)** | |
+| Receipts and the RPC store | Receipt-log encoding ~0.4 on the validator's thread; the RPC store's decode and compression 3.44 on L at 2,500 MHz (ARCH's profile). The JSON-RPC block store keeps 0.46 KB/tx for the whole phase (ALLOC, 68355a9a..b1720276): 27 GB per minute at 1M. Block store writer 0.36-0.38 in its own process (TL_BS_W=1, 88e77ad, N=3) | inside block build | 0 / **1.0** / 1.0 | Receipts as fixed result cells, encoded on read in the RPC process; the store bounded by bytes, not blocks; a word-speed checksum in the block store |
+| Block build, seal, finalize | Seal 0.7 on L (SCHED; 1.19 at e95b0a5); finalize ~0 since its second decode left (1.20 at e95b0a5; SCHED). ARCH's profile at 0d54265d still shows finalize 1.27 and seal 1.05 on L at 2,500 MHz | 0.05 / 0.5 / 0.55 | 0.05 / **0.5** / 0.5 | A sealer process builds the block from the XR refs and result cells and seals once r3's root arrives; the raw bytes are concatenated once and shared with broadcast and the block store |
+| Consensus and propagation | Broadcast 0.12 on L; consensus, poll and feed ~1.9 of L's thread (2026-11-29 split). Networked (AWS, W6 netprof): ~1.9 on the consensus thread, 0.75 of it the cipher. ARCH's profile (one validator, no peers): consensus 0.18, np_poll 0.75, framing 0.13 at 2,500 MHz; propagation is not measurable on one box | 0.2 / 1.5 / 1.7 | 0.1 / **0.5** / 0.5 on one box | Per block only on L. On one box consensus is loopback; across machines short ids in block parts and the cipher on a pool (ENGINE.md 10.6) |
+| Validator import (verify) | **Not measurable today**: xe_box.sh verify exits 62 in genesis synthesis before block 1 on every xe chain (468aef0b); the verifier fix is ADMIT's priority 1. Sequential import on AWS: 14.7-14.9 (netbench_gap.md). ARCH's profile: a full validator imports a tip20-shaped chain at 35.0-35.4 us/tx at 2,500 MHz (~30-32k tx/s, N=2, all roots checked) | 1.0 serial | 1.0 serial, ~7 parallel on its own box | The follower runs the execution lanes, r3 and a root compare; transactions it admitted from gossip are already recovered, so recovery is not paid twice. On the bench box verify runs after the load and is not in the 48 threads |
+| **Total** | **L 7.3 serial; node 62 core-us/tx** at 47k (be06ba86, N=3, chain not import-verified); ~72 at 2,500 MHz (0d54265d, ARCH's profile) | L 0.27 + 0.73 reserve; 22.4 core-us; ~24 cores | **~0.5 serial + 0.5 reserve; ~20 lone-core us/tx, ~20 of 24 cores (~32 of 48 threads at the SMT estimate)** | |
 
 Where xe in memory differs from ENGINE 10.1:
 
@@ -66,13 +66,54 @@ Where xe in memory differs from ENGINE 10.1:
 
 1. **L, the serial path: 7.3 -> 0.7 us/tx, 10x** (7.3x to the 1 us cap). Today L alone caps the node at ~137k tx/s at 100% busy and ~96k at 70%. What leaves: fill (~0.6, prefetched a block ahead), emit (~0.7, to the execution lanes and the apply process), the root wait (0.69, deferred root), seal (0.7, to a sealer), consensus, poll and feed (~1.9, to their own thread), and records and the kernel (~0.3, to the execution lanes). Owners: SCHED (TL_XE=4, docs/engine/xe_shard_exec.md, in progress), ROOTS, ADMIT, IFACE.
 2. **Front-end ingress: ~21-27 -> 3 us/tx without recovery, 7-9x.** One transaction per HTTP request costs ~10-13 us of kernel time on its own. At today's cost the fronts take 21-34 cores at 1M. Owners: SHARD (JSON-RPC batches of 64 vs 1), TPC (io_uring multishot vs epoll, zero-copy receive).
-3. **The nonce ring: 3M entries / 10 s windows = 300k, 3.3x short of 1M** (1.7x short of 500k). Owner: CONS (windows <= 3 s, or a larger ring).
+3. **The nonce ring: 3M entries / 10 s windows = 300k, 3.3x short of 1M** (1.7x short of 500k). Owner: CONS (windows <= 3 s, or a larger ring). txgen's window is settable since 030817d0 (TXGEN_VALID_SECS).
 
 Named floors and blockers that are not factor gaps:
 
 - **Sender recovery** at 7.1-7.3 us/tx is 7.2 cores at 1M on every validator: a third of the parallel budget. Owner: SHARD (recovery parallel across admission shards, batches kept full).
 - **Verification.** No xe row is verified yet; every milestone waits on the verifier fix (ADMIT).
 - **The RPC store's memory.** 0.46 KB/tx kept for the whole phase is 27 GB per minute at 1M; it must be bounded by bytes (ALLOC, with the harness reading only what it checks).
+
+### ARCH's profile of the scoreboard config (0d54265d)
+
+Measured to fill the cells nobody had a number for. One m4-metal-large in FRA2, main 0d54265d, the ~78k config (TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPCW=6 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 TL_NETPROF=1, MEM_CAP=24G, CPUS=0-7, 150k offered, bloat1gf), N=3. Each run: a system-wide perf record -F 999 -g on CPUs 0-7 for 10 s in steady state, every process's utime + stime from /proc over the same window, us/tx = process CPU / landed transactions in that window (P lines), split by each process's own perf samples. Medians [range].
+
+Two caveats make this a profile of shares, not a scoreboard row:
+
+- **The box's clock was capped at 2,500 MHz** on CPUs 0-7 (acpi-cpufreq, scaling_max_freq 2.9 GHz; raising it had no effect), against 4,040-4,070 MHz in every other bench-box row. Absolute us/tx are ~1.6x what a normal box gives *(est., by clock ratio)*; the shares stand. Landed 34,522 [34,407-34,748]. xe_box.sh gate reported the 2,500 MHz before the runs; a run on such a box is a profile, never a row.
+- **The bundle was packed without FULL_R3=1** (xe_box.sh pack does not set it), so r3's workers did nothing and the state root ran inline on L (store/mpt_mem.tl st_root_mm). The root row below is the inline root's cost, not r3's.
+
+Verify failed in all three runs before importing a block (sx_validator: fail 62, right after the state files' root is read), as at 468aef0b.
+
+| Process: stage | us/tx at 2,500 MHz | Notes |
+|---|---|---|
+| **L (consensus process): total** | **25.53** [24.81-25.67] | 0.94 core: saturated (NETPROF idle 37-49 ms in 20 s) |
+| L: state root, inline (no r3) | 7.38 + 0.79 unattributed keccak | 42% keccak |
+| L: receipts and RPC store (rpc_after_block: rs_decode, lz_*) | **3.44** [3.21-3.52] | on L, serial: not in the 2026-11-29 L split |
+| L: emit (xe_hot_put, st_put_slot) | 2.38 | |
+| L: admission (xe_adm_one: dedup, balance read, hot queue) | **2.23** [2.16-2.35] | 40% keccak (xsn_bal_read, xe_adm_hot) |
+| L: intake (node_intake, xin_drain), main loop, np_poll, consensus | 1.88 + 1.10 + 0.75 + 0.18 | ~70% of intake and loop time is kernel (clock_gettime, getrusage, poll) |
+| L: exec (fill, ring_need, kernel, keys) | 1.35 | xe_tx itself ~0.1 |
+| L: finalize (vt_fin_ovl: block decode, overlay, commit) | 1.27 | |
+| L: seal (xe_seal_block) | 1.05 | |
+| L: receipts and tx tries in imp_execute | 0.85 | 68% keccak |
+| L: block store (bs_put, bs_sum; TL_BS_W off) | 0.51 | |
+| **Front workers (6): total** | **45.55** [42.23-46.09] | 1.68 cores, ~0.28 each |
+| front: syscalls | **16.61** | sendto 11.05, epoll_wait 3.98, recvfrom 1.47: the per-transaction answer is the largest item |
+| front: secp256k1 recovery | ~18.7 (13.61 attributed + 5.05 JIT without a caller) | ~11.6 at 4,050 MHz *(est.)*, above 7.1-7.3 at full batches of 256: batches are not full at this rate |
+| front: HTTP, JSON, hex, RLP, answers | 5.24 | |
+| front: kernel entry, faults, irq; clocks | 2.95 + 0.70 | |
+| front: keccak; rings | 1.13; 0.18 | |
+| other processes (2 rcw pollers, idle helpers) | 0.96 | |
+| **Whole node** | **~72.0** | 2.65 cores at ~36.8k tx/s in the window |
+
+**Validator import** (verify blocked, so scripts/node-build/bench.sh CHECK=1 TXG=1 ACCOUNTS=20000 PER=8 FEED=20000 VALID=25 TASKSET=0-7, same box and clock): a STATE_FILES=full validator (default TL_FULL_R3, TL_PAR=0) imported 160,000 tip20-shaped transactions in 7 blocks from genesis, every root checked (all_ok=1). Execution 35.03 / 35.44 us/tx (N=2), 20k-transaction blocks in 623-669 ms (~30-32k tx/s), root 4.47 us/tx; with senders recovered beforehand (PREWARM=1, N=1) 29.04 us/tx. A 20k-account localnet, not bloat1gf: the same transaction shape, not the scoreboard's chain. At ~22 us/tx *(est. at 4,050 MHz)* the full validator imports ~45k tx/s: verify of a 1M-tx/s chain takes ~20x its load's time, and a follower cannot keep up past ~45k until the xe verify path (lanes, r3, root compare) exists.
+
+What it changes in the model:
+
+- **L carries more than its 2026-11-29 split showed**: the RPC store's decode and compression (3.44, ~2.1 at 4,050 MHz *(est.)*) and admission (2.23, ~1.4 *(est.)*, not the batch's 0.20) are on L in this config. Both leave L at 1M: receipts as result cells (TigerBeetle row 19) and admission in its own processes (row 16).
+- **The front's largest item is sendto** (11.05 of 16.61 us/tx of syscalls): one HTTP answer per transaction. Batched requests (row 14) cut it by the batch size.
+- **Recovery is ~1.6x its full-batch cost** at this offer *(est.)*: keeping batches full is worth ~4 us/tx of front CPU before any new code.
 
 ### Not covered yet
 
