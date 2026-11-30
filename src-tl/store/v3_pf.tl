@@ -11,10 +11,12 @@
 //      (store/v2_index.tl, in RAM) names its page: id and checksum. Page
 //      ids are deduplicated (keys of one owner or one account page share
 //      one read);
-//   3. read: pages v2's own page cache holds (v2_pget's hit rule: same id,
-//      checksum and kind) are copied, the rest read in one v2d_read_batch;
-//   4. check: each page against its kind and the checksum its index entry
-//      names (v2_pget's check). Only v3p_check makes a V3pPage (a sealed
+//   3. read: pages v2's own page cache holds (v2_pc_hit, v2_pget's hit
+//      rule: same id, checksum, kind and reuse stamp) are read in place
+//      (no copy), the rest read in one v2d_read_batch;
+//   4. check: each page read against its kind and the checksum its index
+//      entry names (v2_pget's check); a cached page was checked when it
+//      was filled, and its slot must still hit when it is used. Only v3p_check makes a V3pPage (a sealed
 //      token), and the decoders take one, so no record is decoded from a
 //      page that failed or was never read; a failure is v2_corrupt(2)
 //      (fail-stop exits 94, as every v2 read), and the key reads absent;
@@ -413,8 +415,13 @@ fn v3p_rdpages() -> u64 {
         let p = v3p_ppp(j);
         let pid = pf_r64(p, V3P_PE, 0);
         let st = V3P_PG_IO;
-        if v3p_nopc == 0 && v2_pc_hit(pid, pf_r64(p, V3P_PE, 8), pf_r64(p, V3P_PE, 16)) != V2_NONE {
-            st = V3P_PG_PC;
+        if v3p_nopc == 0 {
+            let s = v2_pc_hit(pid, pf_r64(p, V3P_PE, 8), pf_r64(p, V3P_PE, 16));
+            if s != V2_NONE {
+                // answered in place: the area index holds the cache slot
+                st = V3P_PG_PC;
+                pf_w64(p, V3P_PE, 24, s);
+            }
         }
         pf_w64(p, V3P_PE, 32, st);
         if st == V3P_PG_IO {
@@ -427,22 +434,6 @@ fn v3p_rdpages() -> u64 {
         }
         j = j + 1;
     }
-    let a = m;
-    j = 0;
-    while j < np fuel V3P_PCAP {
-        let p2 = v3p_ppp(j);
-        if pf_r64(p2, V3P_PE, 32) == V3P_PG_PC {
-            if a >= V3P_PCAP {
-                return v3p_halt(V3P_HALT);
-            }
-            let s2 = pf_r64(p2, V3P_PE, 0) & (V2_PCN - 1);
-            pf_w64(p2, V3P_PE, 24, a);
-            rlp_copy_from(v3p_areap(a), 4096, 0, v2_pcp(s2), 4096, 0, 4096);
-            v3p_pchits = wadd(v3p_pchits, 1);
-            a = a + 1;
-        }
-        j = j + 1;
-    }
     if m > 0 {
         let bad = v2d_read_batch(v3p_offs, v3p_area, V3P_AB, m);
         v3p_short = wadd(v3p_short, bad);
@@ -452,20 +443,17 @@ fn v3p_rdpages() -> u64 {
     j = 0;
     while j < np fuel V3P_PCAP {
         let p3 = v3p_ppp(j);
-        let pg = v3p_areap(pf_r64(p3, V3P_PE, 24));
-        let pid3 = pf_r64(p3, V3P_PE, 0);
-        let cs3 = pf_r64(p3, V3P_PE, 8);
-        let st3 = pf_r64(p3, V3P_PE, 32);
-        if pf_page_ok(pg, 4096, pf_r64(p3, V3P_PE, 16)) == 0 || pf_r32(pg, 4096, 12) != cs3 {
-            pf_w64(p3, V3P_PE, 32, V3P_PG_BAD);
-            v3p_bad = wadd(v3p_bad, 1);
-            v2_corrupt(2);
+        if pf_r64(p3, V3P_PE, 32) == V3P_PG_PC {
+            // the cache holds only checked pages (v2_pget's check, or
+            // this file's before v3p_fill): not checked again
+            pf_w64(p3, V3P_PE, 32, V3P_PG_OK + 16);
+            v3p_pchits = wadd(v3p_pchits, 1);
         } else {
-            if st3 == V3P_PG_IO && v3p_warm == 1 {
-                v2_pc_fill(pid3, cs3, pg);
-            }
-            if st3 == V3P_PG_PC {
-                pf_w64(p3, V3P_PE, 32, V3P_PG_OK + 16);
+            let pg = v3p_areap(pf_r64(p3, V3P_PE, 24));
+            if pf_page_ok(pg, 4096, pf_r64(p3, V3P_PE, 16)) == 0 || pf_r32(pg, 4096, 12) != pf_r64(p3, V3P_PE, 8) {
+                pf_w64(p3, V3P_PE, 32, V3P_PG_BAD);
+                v3p_bad = wadd(v3p_bad, 1);
+                v2_corrupt(2);
             } else {
                 pf_w64(p3, V3P_PE, 32, V3P_PG_OK);
             }
@@ -474,6 +462,25 @@ fn v3p_rdpages() -> u64 {
     }
     v3p_pages = wadd(v3p_pages, np);
     return m;
+}
+
+// With v3p_warm, the pages the batch read and checked into v2's page
+// cache (v2_pc_fill), once every key is answered: a fill never replaces a
+// page the batch answers in place.
+fn v3p_fill() -> u64 {
+    if v3p_warm != 1 {
+        return 0;
+    }
+    let np = v3p_np;
+    let j = 0;
+    while j < np && j < V3P_PCAP fuel V3P_PCAP {
+        let p = v3p_ppp(j);
+        if pf_r64(p, V3P_PE, 32) == V3P_PG_OK {
+            v2_pc_fill(pf_r64(p, V3P_PE, 0), pf_r64(p, V3P_PE, 8), v3p_areap(pf_r64(p, V3P_PE, 24)));
+        }
+        j = j + 1;
+    }
+    return 0;
 }
 
 // Page slot j as a checked page: j + 1, or 0 when it failed its check or
@@ -490,8 +497,18 @@ fn v3p_check(j: u64) -> V3pPage {
     return ok;
 }
 
+// A page from v2's cache is read where it is: its slot must still hit
+// (tag, kind and the page id's reuse stamp, v2_pc_hit) when it is used.
 @span(return, 4096) fn v3p_pg(ok: V3pPage) -> u64 {
-    return v3p_areap(pf_r64(v3p_ppp(wsub(ok, 1)), V3P_PE, 24));
+    let p = v3p_ppp(wsub(ok, 1));
+    if pf_r64(p, V3P_PE, 32) == V3P_PG_OK + 16 {
+        let s = pf_r64(p, V3P_PE, 24);
+        if v2_pc_hit(pf_r64(p, V3P_PE, 0), pf_r64(p, V3P_PE, 8), pf_r64(p, V3P_PE, 16)) != s {
+            return v3p_halt(V3P_HALT);
+        }
+        return v2_pcp(s);
+    }
+    return v3p_areap(pf_r64(p, V3P_PE, 24));
 }
 
 // 5. Key i's record from its checked page.
@@ -571,6 +588,7 @@ fn v3p_run() -> u64 {
         v3p_finish(i);
         i = i + 1;
     }
+    v3p_fill();
     return m;
 }
 
