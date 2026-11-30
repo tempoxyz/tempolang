@@ -213,6 +213,38 @@ fn xt_fill(off: u64, n: u64) -> u64 {
     return 0;
 }
 
+// xsl_mpt_root over xt_vals's n values put into mpt.tl: keys 0..n-1 give
+// the reference root (n >= 2; 0 otherwise), keys 1..n are refused (0).
+@trusted("the reference trie's values: offsets and lengths xt_vals wrote inside the pool") fn xt_mroot(n: u64) -> u64 {
+    let o = mpt_sl(bufaddr(xt_out), 320, 32, 32);
+    let b = 0;
+    while b < 2 fuel 2 {
+        let m = mpt_mark();
+        let k = 0;
+        while k < n && k < XT_MAXN fuel XT_MAXN {
+            enc_init();
+            enc_u64(k + b);
+            let kl = wp;
+            mpt_put(enc_at(0, kl), kl, xt_p(xt_off[k], xt_len[k]), xt_len[k]);
+            k = k + 1;
+        }
+        let r = xsl_mpt_root(m, o);
+        mpt_truncate(m);
+        if b == 0 && n >= 2 {
+            if r != 1 {
+                return xt_fail(4, n, r);
+            }
+            if xt_eq(o, mpt_sl(bufaddr(xt_ref), 64, 0, 32), 32) != 1 {
+                return xt_fail(5, n, 0);
+            }
+        } else if r != 0 {
+            return xt_fail(6, n, b);
+        }
+        b = b + 1;
+    }
+    return 0;
+}
+
 @trusted("test driver: counters") fn xt_trie(n: u64, tiny: u64) -> u64 {
     xt_vals(n, tiny);
     xt_ref_root(0, n, 0);
@@ -224,6 +256,7 @@ fn xt_fill(off: u64, n: u64) -> u64 {
     if xt_eq(mpt_sl(o, 320, 0, 32), mpt_sl(bufaddr(xt_ref), 64, 0, 32), 32) != 1 {
         return xt_fail(3, n, tiny);
     }
+    xt_mroot(n);
     xt_n_ok = xt_n_ok + 1;
     return 0;
 }

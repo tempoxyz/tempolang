@@ -83,7 +83,9 @@
 // status, gas used, fee)
 // or xsl_put_gen (any other: its raw bytes and its receipt's bytes, gas used
 // and bloom), then xsl_block(n, out). xsl_val and xsl_root are the ordered
-// trie alone over (address, length) values.
+// trie alone over (address, length) values; xsl_mpt_root is xsl_root over
+// store/mpt.tl's entries since a mark when their keys are 0..n-1 in order
+// (the node's receipts trie: xe_pipe.tl xe_rroot).
 
 @deterministic;
 
@@ -1750,6 +1752,95 @@ fn xsl_val(k: u64, p: u64, l: u64) -> u64 {
         return e;
     }
     return xsl_hash(0, out);
+}
+
+// ---- the node's open ordered trie (store/mpt.tl's entries) ----
+
+// 1 when mpt.tl entry e's key is rlp(k) (the keys above: the byte k for
+// 1 <= k < 128, 0x80 for 0, 0x81 k below 256, 0x82 and two bytes below
+// 2^16, 0x83 and three bytes below 2^24), else 0.
+fn xsl_mkey(e: u64, k: u64) -> u64 {
+    let kl = mpt_kl(e);
+    if k < 128 {
+        if kl != 1 {
+            return 0;
+        }
+        let b = load8(mpt_kp(e, 1));
+        if k == 0 {
+            if b == 0x80 {
+                return 1;
+            }
+            return 0;
+        }
+        if b == k {
+            return 1;
+        }
+        return 0;
+    }
+    if k < 256 {
+        if kl != 2 {
+            return 0;
+        }
+        let p = mpt_kp(e, 2);
+        if load8(p) == 0x81 && load8(p + 1) == k {
+            return 1;
+        }
+        return 0;
+    }
+    if k < 65536 {
+        if kl != 3 {
+            return 0;
+        }
+        let p = mpt_kp(e, 3);
+        if load8(p) == 0x82 && load8(p + 1) == k >> 8 && load8(p + 2) == (k & 255) {
+            return 1;
+        }
+        return 0;
+    }
+    if k >= 16777216 || kl != 4 {
+        return 0;
+    }
+    let p = mpt_kp(e, 4);
+    if load8(p) == 0x83 && load8(p + 1) == k >> 16 && load8(p + 2) == ((k >> 8) & 255) && load8(p + 3) == (k & 255) {
+        return 1;
+    }
+    return 0;
+}
+
+// The ordered trie of mpt.tl's entries m .. mpt_n - 1 (the entries put
+// since a mark, as store/trie_iface.tl's trie_begin takes one) by
+// xsl_root, when entry m + k's key is rlp(k) for every k and there are 2
+// to XSL_MAXN of them: their root into out and 1, else 0 (out untouched).
+// The values are read in place, in mpt.tl's arena (unchanged until this
+// returns); the entries stay. The root is mpt_root's of the same entries
+// byte for byte: an ordered trie's shape is a function of n alone (above)
+// and both encode the same nodes; xsl_root only skips the sort and the
+// top-down walk, and hashes each level in keccak256_many batches.
+@span(out, 32) fn xsl_mpt_root(m: u64, out: u64) -> u64 {
+    if xsl_ready == 0 || m >= mpt_n {
+        return 0;
+    }
+    let n = mpt_n - m;
+    if n < 2 || n > XSL_MAXN {
+        return 0;
+    }
+    let k = 0;
+    while k < n fuel XSL_MAXN {
+        let e = wadd(m, k);
+        if xsl_mkey(e, k) == 0 {
+            return 0;
+        }
+        let vl = mpt_vl(e);
+        if xsl_val(k, mpt_vp(e, vl), vl) != 0 {
+            xsl_bad = 0;
+            return 0;
+        }
+        k = k + 1;
+    }
+    if xsl_root(n, out) != 0 {
+        return 0;
+    }
+    return 1;
 }
 
 // The block of transactions 0..n-1 (each put since the last block):
