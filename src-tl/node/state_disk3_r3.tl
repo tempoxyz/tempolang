@@ -943,8 +943,9 @@ fn d3s_xrestart() -> u64 {
         w = w + 1;
     }
     let pq = d3x_r3_request(d3s_nw, d3s_flush);
+    let e = 0;
     if pq == D3X_NONE {
-        return d3s_fail(D3S_E_XACK);
+        e = D3S_E_XACK;
     }
     if d3s_xcan == 2 {
         pq = wadd(pq, 1);
@@ -955,14 +956,18 @@ fn d3s_xrestart() -> u64 {
     d3s_np = 0;
     d3s_top = V3T_NONE;
     d3s_fins = 0;
-    if d3x_stream == 1 {
+    if d3x_stream == 1 && e == 0 {
         // the workers read the pages as the stager had them: its finalized
         // layers above them first (node/state_disk3_stx.tl d3x_r3_layers)
         let lm = d3x_r3_layers();
         if lm == D3X_NONE {
-            return d3s_fail(D3S_E_XVIEW);
+            e = D3S_E_XVIEW;
+        } else {
+            d3s_n_xcatch = wadd(d3s_n_xcatch, lm);
         }
-        d3s_n_xcatch = wadd(d3s_n_xcatch, lm);
+    }
+    if e != 0 {
+        return d3s_fail(e);
     }
     d3s_xcatch(pq, d3x_put);
     d3s_warm(0);

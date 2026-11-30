@@ -290,12 +290,17 @@ fn d3r_lag_view(need: u64) -> u64 {
 // A store read at the view taken for ev holds: the store's epoch still ev
 // (store/v3_rt.tl), or with the stager its started epoch
 // (node/state_disk3_stx.tl).
-fn d3r_miss_ok(ev: u64) -> u64 {
-    // TL_D3R_SXOWN: the stager may rewrite any bank under this process, so
-    // a read that went through one must not hold
+// TL_D3R_SXOWN: the stager may rewrite any bank under this process, so
+// a read through one must not hold (exit 98).
+fn d3r_nobank() -> u64 {
     if d3_sxown == 1 && v2sx_inbank() == 1 {
         exit(98);
     }
+    return 0;
+}
+
+fn d3r_miss_ok(ev: u64) -> u64 {
+    d3r_nobank();
     if d3r_lag == 1 {
         let u = d3r_vu;
         if v2e_adoptions() != d3r_vad {
@@ -394,9 +399,7 @@ fn d3r_start(slot: u64) -> u64 {
     if d3_sxown == 1 && v2sx_inbank() == 1 && v2sx_canary != 3 {
         v2e_rgen = V2_NONE;
         sd2r_advance();
-        if v2sx_inbank() == 1 {
-            exit(98);
-        }
+        d3r_nobank();
     }
     d3r_init();
     d3r_on = 1;

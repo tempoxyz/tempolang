@@ -5126,16 +5126,10 @@ fn v2sx_hw(i: u64, v: u64) -> u64 {
 
 // Bank b (halts unless mapped).
 @span(return, V2SX_BB) fn v2sx_bank(b: u64) -> u64 {
-    if b == 1 {
-        if v2sx_b1 == 0 {
-            exit(V2X_HALT);
-        }
+    if b == 1 && v2sx_b1 != 0 {
         return mpt_sl(v2sx_b1, V2SX_BB, 0, V2SX_BB);
     }
-    if b == 2 {
-        if v2sx_b2 == 0 {
-            exit(V2X_HALT);
-        }
+    if b == 2 && v2sx_b2 != 0 {
         return mpt_sl(v2sx_b2, V2SX_BB, 0, V2SX_BB);
     }
     if b != 0 || v2sx_b0 == 0 {
