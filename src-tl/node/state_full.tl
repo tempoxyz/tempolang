@@ -230,6 +230,28 @@ fn prestate_reset() -> u64 {
         sf_gen = 0;
         sf_al_seal();
         sf_bl_seal = wsub(sf_ms(), t0);
+        sf_gnm_check();
+    }
+    return 0;
+}
+
+// The NonceManager's storage in the genesis state as sealed above (the
+// alloc and its state files: the state block 1 runs on, which every later
+// state of this process descends from by blocks; after the seal no
+// prestate line or state file loads), checked once there: 0 not checked
+// (no genesis sealed by prestate_reset, or a store that fetches), 1 none,
+// 2 some. xe's clean-genesis token reads it (src-tl/xe/xe_nst.tl xn_gnm,
+// xe_x3.tl x3_gclean).
+var sf_gnm: u64;
+var sf_gnm_a: [u8; 20] = "NONCE";      // 0x4e4f4e4345 then 15 zero bytes
+fn sf_gnm_check() -> u64 {
+    if sf_gnm != 0 || st_fetch != 0 {
+        return 0;
+    }
+    if bk_state_has_storage(bufaddr(sf_gnm_a)) == 0 {
+        sf_gnm = 1;
+    } else {
+        sf_gnm = 2;
     }
     return 0;
 }

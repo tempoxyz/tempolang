@@ -152,6 +152,12 @@ var x3_vskip: u64;                 // xe_hot_skip: the block's leading transacti
 var x3_k2: [u8; 16] = "TL_XE3_ARRIVAL=";
 var x3_k3: [u8; 16] = "TL_XE3_NOR3E=";
 var x3_k4: [u8; 16] = "TL_XE3_R3E_N=";
+// TL_XE3_COLD=<k> (a test knob: tests/node/xe_x3's gpf input): the first k
+// proposals run with x3 off, as before T12, so blocks write the node's
+// ring before the cache's first epoch
+var x3_k5: [u8; 16] = "TL_XE3_COLD=";
+var x3_coldn: u64;
+var x3_coldk: u64;
 var x3_arr: u64;                   // TL_XE3_ARRIVAL=1: the block in arrival order, the hot segment its leading run
 
 // x3_why's reasons, one per transaction of a block that the kernel did not
@@ -554,6 +560,7 @@ fn x3_init() -> u64 {
     if x3_r3n == 0 {
         x3_r3n = X3_R3E_N;
     }
+    x3_coldn = xe_getenv(bufaddr(x3_k5), 12);
     x3_ep = 0;
     x3_valid = 0;
     let s = x3_sbm();
@@ -1419,15 +1426,20 @@ fn x3_seen_clear() -> u64 {
 // is evicted; nothing else writes the NonceManager's seen, ring or pointer.
 // So (P) holds for a chain whose genesis holds no NonceManager storage, and
 // for every state descending from one. A GenesisClean is minted only by
-// x3_gclean, at the cache's first epoch, from the state that epoch starts
-// on: no NonceManager storage at all (state_has_storage: no nonzero slot;
-// so no seen entry, no ring slot, pointer 0). A state with none has
-// ancestors with none (a nonzero slot of the NonceManager never goes back
-// to zero but for an evicted seen entry, whose ring slot keeps a hash), so
-// genesis had none and (P) holds for every state x3 meets later on this
-// chain, rewinds and forks included. Any other state (a genesis or
-// datadir that holds NonceManager storage, a node started past blocks that
-// used it, a snapshot) gets no token, and the reads stay.
+// x3_gclean, at the cache's first epoch, when either
+//   - the genesis state this process sealed held none (node/state_full.tl
+//     sf_gnm, checked on the loaded alloc and state files when the genesis
+//     load ends: every state the node runs on descends from it by blocks,
+//     however many blocks used the ring before the cache's first epoch), or
+//   - the state that epoch starts on holds none at all (state_has_storage:
+//     no nonzero slot; so no seen entry, no ring slot, pointer 0). A state
+//     with none has ancestors with none (a nonzero slot of the NonceManager
+//     never goes back to zero but for an evicted seen entry, whose ring
+//     slot keeps a hash), so genesis had none.
+// (P) then holds for every state x3 meets later on this chain, rewinds and
+// forks included. Any other state (a genesis or datadir that holds
+// NonceManager storage, a disk3 node started from a datadir past blocks
+// that used it, a snapshot) gets no token, and the reads stay.
 // TL_XE3_CANARY=3 mints the token without the check (a test: on a genesis
 // holding a live seen entry outside the ring the chain must then differ).
 sealed GenesisClean = x3_gclean;
@@ -1436,11 +1448,15 @@ var x3_gc: GenesisClean;           // the token, once minted (0: none)
 var x3_gtry: u64;                  // 1: x3_gclean ran (once a process)
 var x3_et: u64;                    // with the token: the node's ring slots from here to XE_RN were empty when the epoch began (XE_RN: not known)
 
-// The token: the node state the cache's first epoch starts on holds no
-// NonceManager storage. 0 otherwise.
+// The token: the genesis this process sealed, or the node state the
+// cache's first epoch starts on, holds no NonceManager storage. 0
+// otherwise.
 fn x3_gclean() -> GenesisClean {
     if tcx_x3() == 3 {
         return 1;                    // the canary: minted without the check
+    }
+    if xn_gnm() == 1 {
+        return 1;                    // the sealed genesis held none
     }
     if state_has_storage(xe_fixa_nm()) != 0 {
         return 0;
@@ -1567,7 +1583,9 @@ fn x3_drop() -> u64 {
         if x3_gtry == 0 {
             x3_gtry = 1;
             x3_gc = x3_gclean();
-            fresh = 1;
+            if state_has_storage(xe_fixa_nm()) == 0 {
+                fresh = 1;           // (no slot written yet, whatever minted the token)
+            }
         }
         let gc = x3_gc;
         if gc != 0 {
@@ -2371,6 +2389,11 @@ fn x3_keys(h: u64) -> u64 {
     let fk = na_tempo(hf);
     if imp_px_w != 0 || imp_pa_on != 0 || fork_before(fk, Fork.T12) || fork_after(fk, Fork.T15) || gas_zone != 0 || hf_num(hf) >= 4294967296 {
         // (TL_PAR workers would read the state before the segment's writes)
+        x3_lwhy[X3_W_OFF] = n;
+        return 0;
+    }
+    if x3_coldk < x3_coldn {
+        x3_coldk = wadd(x3_coldk, 1);    // TL_XE3_COLD
         x3_lwhy[X3_W_OFF] = n;
         return 0;
     }
