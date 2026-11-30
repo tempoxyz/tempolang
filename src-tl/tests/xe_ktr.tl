@@ -772,3 +772,4 @@ fn xk_chain(seed: u64) -> u64 {
     }
     return 0;
 }
+@halts("a test or tool: bad input or a failed check stops it");

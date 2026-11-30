@@ -241,12 +241,12 @@ fn ev_pc_add(n: u64) -> u64 {
 
 // Byte i of the n-byte buffer at p (code, a JUMPDEST map, memory,
 // scratch), halting past n as an array index would.
-@total @span(p, n) fn ev_ld8(p: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn ev_ld8(p: u64, n: u64, i: u64) -> u64 {
     if i >= n { rt_fatal(99); }
     return load8(p + i);
 }
 
-@total @span(p, n) fn ev_st8(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn ev_st8(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n || v > 255 { rt_fatal(99); }
     store8(p + i, v);
     return 0;

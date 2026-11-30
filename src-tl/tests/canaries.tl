@@ -189,7 +189,7 @@ fn cn_to_src(at: u64, w: u64, off: u64, n: u64) -> u64 {
 
 // The checked child: check.tl over src[0..len], its canonical output on
 // stdout (the parent's pipe), then exit.
-fn cn_child() -> u64 {
+fn cn_child() -> ! {
     if lex() != 0 {
         fail(K_SYNTAX, lex_line);
     }

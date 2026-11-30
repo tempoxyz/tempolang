@@ -195,7 +195,7 @@ var nd_shm_sparse: u64;       // 1 while nd_mmap_sparse maps: nd_mmap_shared's a
 
 // A shared anonymous mapping, made before a fork so the children share it;
 // halts (97) when the mapping fails.
-@total @span(return, n) fn nd_mmap_shared(n: u64) -> u64 {
+@halts("unreviewed") @span(return, n) fn nd_mmap_shared(n: u64) -> u64 {
     let m = nd_map(n, 1);
     if m == 0 {
         rt_fatal(97);
@@ -442,7 +442,7 @@ var nd_pp: [u8; 64];          // 1 once val_glue.tl printed the entry
 // 64 random bits from getrandom(2), once per keyed table at its init (the
 // node's rand seam: the simulation world derives them from its seed).
 var nd_rb: [u8; 8];
-@total fn nd_random64() -> u64 {
+@halts("unreviewed") fn nd_random64() -> u64 {
     let it = 0;
     while it < 64 fuel 64 {
         let r = syscall6(318, bufaddr(nd_rb), 8, 0, 0, 0, 0);

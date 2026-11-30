@@ -207,17 +207,17 @@ var imp_gas_sum: Gas;
 
 // The buffers imp_init maps, as spans (span globals: each is 0 until
 // imp_init's nd_alloc, and these halt on 0).
-@total @span(return, 64) fn imp_tmp_m() -> u64 { if imp_tmp == 0 { exit(95); } return imp_tmp; }
-@total @span(return, 32) fn imp_eo_m() -> u64 { if imp_empty_ommers == 0 { exit(95); } return imp_empty_ommers; }
-@total @span(return, 32) fn imp_er_m() -> u64 { if imp_empty_root == 0 { exit(95); } return imp_empty_root; }
-@total @span(return, BE_SIZE) fn imp_env_m() -> u64 { if imp_env == 0 { exit(95); } return imp_env; }
-@total @span(return, 256) fn imp_bloom_m() -> u64 { if imp_bloom == 0 { exit(95); } return imp_bloom; }
-@total @span(return, 256) fn imp_rbloom_m() -> u64 { if imp_rbloom == 0 { exit(95); } return imp_rbloom; }
-@total @span(return, 32) fn imp_root_m() -> u64 { if imp_root == 0 { exit(95); } return imp_root; }
-@total @span(return, 32) fn imp_p_hash_m() -> u64 { if imp_p_hash == 0 { exit(95); } return imp_p_hash; }
-@total @span(return, IMP_MAX_TX) fn imp_sys_m() -> u64 { if imp_sys == 0 { exit(95); } return imp_sys; }
-@total @span(return, 32) fn imp_bal_m() -> u64 { if imp_bal == 0 { exit(95); } return imp_bal; }
-@total @span(return, 32) fn imp_ehash_m() -> u64 { if imp_ehash == 0 { exit(95); } return imp_ehash; }
+@halts("unreviewed") @span(return, 64) fn imp_tmp_m() -> u64 { if imp_tmp == 0 { exit(95); } return imp_tmp; }
+@halts("unreviewed") @span(return, 32) fn imp_eo_m() -> u64 { if imp_empty_ommers == 0 { exit(95); } return imp_empty_ommers; }
+@halts("unreviewed") @span(return, 32) fn imp_er_m() -> u64 { if imp_empty_root == 0 { exit(95); } return imp_empty_root; }
+@halts("unreviewed") @span(return, BE_SIZE) fn imp_env_m() -> u64 { if imp_env == 0 { exit(95); } return imp_env; }
+@halts("unreviewed") @span(return, 256) fn imp_bloom_m() -> u64 { if imp_bloom == 0 { exit(95); } return imp_bloom; }
+@halts("unreviewed") @span(return, 256) fn imp_rbloom_m() -> u64 { if imp_rbloom == 0 { exit(95); } return imp_rbloom; }
+@halts("unreviewed") @span(return, 32) fn imp_root_m() -> u64 { if imp_root == 0 { exit(95); } return imp_root; }
+@halts("unreviewed") @span(return, 32) fn imp_p_hash_m() -> u64 { if imp_p_hash == 0 { exit(95); } return imp_p_hash; }
+@halts("unreviewed") @span(return, IMP_MAX_TX) fn imp_sys_m() -> u64 { if imp_sys == 0 { exit(95); } return imp_sys; }
+@halts("unreviewed") @span(return, 32) fn imp_bal_m() -> u64 { if imp_bal == 0 { exit(95); } return imp_bal; }
+@halts("unreviewed") @span(return, 32) fn imp_ehash_m() -> u64 { if imp_ehash == 0 { exit(95); } return imp_ehash; }
 
 fn imp_init(chain: u64) -> u64 {
     imp_chain = chain;
@@ -585,7 +585,7 @@ unit InnerHdr;
 // Ordered-list root through the trie hooks for list slot lst, items
 // encoded by enc_tx_2718_2 (txs) or enc_field2 (others). IF_* status; the root
 // goes to out32.
-@total @grant(decode) @span(out32, 32) fn imp_list_root(lst: u64, is_tx: u64, out32: u64) -> u64 {
+@halts("unreviewed") @grant(decode) @span(out32, 32) fn imp_list_root(lst: u64, is_tx: u64, out32: u64) -> u64 {
     let s = trie_begin();
     if s != IF_OK {
         return s;
@@ -1227,7 +1227,7 @@ fn imp_keep_tx(k: u64) -> u64 {
 // TempoConsensus::validate_block_pre_execution (crates/evm/src/consensus):
 // every system tx is valid; the last expected_count txs hold exactly
 // expected_count system txs, addressed in SYSTEM_TX_ADDRESSES order.
-@total fn imp_pre_execution(blk: u64) -> u64 {
+@halts("unreviewed") fn imp_pre_execution(blk: u64) -> u64 {
     let hdr = fld(blk, 0);
     let txs = fld(blk, B_TXS);
     let n = pool_l(txs);
@@ -2038,7 +2038,7 @@ var imp_px_opid: u64;       // the process whose workers imp_px_pid names (px_pa
 // and reaps every worker first, so none outlives the process even without
 // its death signal; a forked process's copy (not imp_px_opid's) names its
 // parent's workers and is only forgotten.
-@total fn px_exit(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn px_exit(code: u64) -> ! {
     let own = imp_px_opid == nd_getpid();
     let w = 0;
     while w < PX_MAXK fuel PX_MAXK {
@@ -2074,14 +2074,14 @@ session FxChild {
     callers;
     outlives;
 }
-@total fn pr_fx_unpark(i: u64) -> FxLive { let c = pr_fx_pid[i % PR_FX_Z]; pr_fx_pid[i % PR_FX_Z] = 0; return c; }
+@halts("unreviewed") fn pr_fx_unpark(i: u64) -> FxLive { let c = pr_fx_pid[i % PR_FX_Z]; pr_fx_pid[i % PR_FX_Z] = 0; return c; }
 // The child c killed and reaped.
 @total fn pr_fx_end(c: FxLive) -> u64 { syscall6(62, c, 9, 0, 0, 0, 0); syscall6(61, c, bufaddr(pr_fx_wst), 0, 0, 0, 0); return 0; }   // SIGKILL, wait4
 @total fn pr_fx_not_ours(c: FxLive) -> u64 { return 0; }
 // The drain: an exit of code that reaches the slot kills and reaps the
 // child first, so it does not outlive the validator even without its
 // death signal.
-@total fn fx_exit(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn fx_exit(code: u64) -> ! {
     let own = pr_fx_opid == nd_getpid();
     let i = 0;
     while i < PR_FX_Z fuel PR_FX_Z {
@@ -2134,18 +2134,18 @@ session FxChild {
 const PX_HREG = 4718592;          // PX_HDR * IMP_MAX_TX
 const PX_SLOT0 = 4299685888;      // PX_HREG + PX_MAXW * PX_WREG
 const PX_MEMSZ = 4299689984;      // PX_SLOT0 + 4096
-@total @span(return, PX_MEMSZ) fn ipx_mem() -> u64 {
+@halts("unreviewed") @span(return, PX_MEMSZ) fn ipx_mem() -> u64 {
     if imp_px_mem == 0 { exit(95); }
     return imp_px_mem;
 }
 // Tx k's header.
-@total @span(return, PX_HDR) fn ipx_h(k: u64) -> u64 {
+@halts("unreviewed") @span(return, PX_HDR) fn ipx_h(k: u64) -> u64 {
     let m = ipx_mem();
     if k >= IMP_MAX_TX { exit(95); }
     return m + PX_HDR * k;
 }
 // Worker w's record region.
-@total @span(return, PX_WREG) fn ipx_reg(w: u64) -> u64 {
+@halts("unreviewed") @span(return, PX_WREG) fn ipx_reg(w: u64) -> u64 {
     let m = ipx_mem();
     if w >= PX_MAXW { exit(95); }
     return m + PX_HREG + PX_WREG * w;
@@ -2173,64 +2173,64 @@ const PX_HCSZ = 2162688;          // 8 * PX_HTN + 17 * IMP_MAX_TX
 const PX_TG0 = 1048576;           // 8 * PX_HTN
 const PX_HU0 = 1572864;           // PX_TG0 + 8 * IMP_MAX_TX
 const PX_HK0 = 2097152;           // PX_HU0 + 8 * IMP_MAX_TX
-@total @span(return, PX_HTSZ) fn ipx_htm() -> u64 {
+@halts("unreviewed") @span(return, PX_HTSZ) fn ipx_htm() -> u64 {
     if imp_px_ht == 0 { exit(95); }
     return imp_px_ht;
 }
-@total @span(return, PX_HCSZ) fn ipx_hcm() -> u64 {
+@halts("unreviewed") @span(return, PX_HCSZ) fn ipx_hcm() -> u64 {
     if imp_px_hc == 0 { exit(95); }
     return imp_px_hc;
 }
-@total fn ipx_ht_ld(i: u64) -> u64 {
+@halts("unreviewed") fn ipx_ht_ld(i: u64) -> u64 {
     let m = ipx_htm();
     if i >= PX_HTN { exit(95); }
     return load64(m + 8 * i);
 }
-@total fn ipx_ht_st(i: u64, v: u64) -> u64 {
+@halts("unreviewed") fn ipx_ht_st(i: u64, v: u64) -> u64 {
     let m = ipx_htm();
     if i >= PX_HTN { exit(95); }
     store64(m + 8 * i, v);
     return 0;
 }
-@total fn ipx_hc_ld(i: u64) -> u64 {
+@halts("unreviewed") fn ipx_hc_ld(i: u64) -> u64 {
     let m = ipx_hcm();
     if i >= PX_HTN { exit(95); }
     return load64(m + 8 * i);
 }
-@total fn ipx_hc_st(i: u64, v: u64) -> u64 {
+@halts("unreviewed") fn ipx_hc_st(i: u64, v: u64) -> u64 {
     let m = ipx_hcm();
     if i >= PX_HTN { exit(95); }
     store64(m + 8 * i, v);
     return 0;
 }
-@total fn ipx_tg_ld(k: u64) -> u64 {
+@halts("unreviewed") fn ipx_tg_ld(k: u64) -> u64 {
     let m = ipx_hcm();
     if k >= IMP_MAX_TX { exit(95); }
     return load64(m + PX_TG0 + 8 * k);
 }
-@total fn ipx_tg_st(k: u64, v: u64) -> u64 {
+@halts("unreviewed") fn ipx_tg_st(k: u64, v: u64) -> u64 {
     let m = ipx_hcm();
     if k >= IMP_MAX_TX { exit(95); }
     store64(m + PX_TG0 + 8 * k, v);
     return 0;
 }
-@total fn ipx_hu_ld(j: u64) -> u64 {
+@halts("unreviewed") fn ipx_hu_ld(j: u64) -> u64 {
     let m = ipx_hcm();
     if j >= IMP_MAX_TX { exit(95); }
     return load64(m + PX_HU0 + 8 * j);
 }
-@total fn ipx_hu_st(j: u64, v: u64) -> u64 {
+@halts("unreviewed") fn ipx_hu_st(j: u64, v: u64) -> u64 {
     let m = ipx_hcm();
     if j >= IMP_MAX_TX { exit(95); }
     store64(m + PX_HU0 + 8 * j, v);
     return 0;
 }
-@total fn ipx_hk_ld(k: u64) -> u64 {
+@halts("unreviewed") fn ipx_hk_ld(k: u64) -> u64 {
     let m = ipx_hcm();
     if k >= IMP_MAX_TX { exit(95); }
     return load8(m + PX_HK0 + k);
 }
-@total fn ipx_hk_st(k: u64, v: u64) -> u64 {
+@halts("unreviewed") fn ipx_hk_st(k: u64, v: u64) -> u64 {
     let m = ipx_hcm();
     if k >= IMP_MAX_TX { exit(95); }
     store8(m + PX_HK0 + k, v & 255);
@@ -2238,52 +2238,52 @@ const PX_HK0 = 2097152;           // PX_HU0 + 8 * IMP_MAX_TX
 }
 // imp_init's per-tx arena blocks: tx k's sender (32 bytes), its system,
 // skip and still-due bytes, its group and worker words.
-@total @span(return, 32) fn ipx_snd(k: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn ipx_snd(k: u64) -> u64 {
     let m = imp_senders_m();
     if k >= IMP_MAX_TX { exit(95); }
     return m + 32 * k;
 }
-@total fn ipx_sys(k: u64) -> u64 {
+@halts("unreviewed") fn ipx_sys(k: u64) -> u64 {
     let m = imp_sys_m();
     if k >= IMP_MAX_TX { exit(95); }
     return load8(m + k);
 }
-@total fn ipx_skip(k: u64) -> u64 {
+@halts("unreviewed") fn ipx_skip(k: u64) -> u64 {
     let m = imp_skip_m();
     if k >= IMP_MAX_TX { exit(95); }
     return load8(m + k);
 }
-@total fn ipx_need(k: u64) -> u64 {
+@halts("unreviewed") fn ipx_need(k: u64) -> u64 {
     let m = imp_px_need_m();
     if k >= IMP_MAX_TX { exit(95); }
     return load8(m + k);
 }
-@total fn ipx_need_set(k: u64, v: u64) -> u64 {
+@halts("unreviewed") fn ipx_need_set(k: u64, v: u64) -> u64 {
     let m = imp_px_need_m();
     if k >= IMP_MAX_TX { exit(95); }
     store8(m + k, v & 255);
     return 0;
 }
 const PX_W8SZ = 524288;           // 8 * IMP_MAX_TX
-@total @span(return, PX_W8SZ) fn ipx_gidm() -> u64 {
+@halts("unreviewed") @span(return, PX_W8SZ) fn ipx_gidm() -> u64 {
     if imp_px_gid == 0 { exit(95); }
     return imp_px_gid;
 }
-@total fn ipx_gid_ld(k: u64) -> u64 {
+@halts("unreviewed") fn ipx_gid_ld(k: u64) -> u64 {
     let m = ipx_gidm();
     if k >= IMP_MAX_TX { exit(95); }
     return load64(m + 8 * k);
 }
-@total @span(return, PX_W8SZ) fn ipx_wkm() -> u64 {
+@halts("unreviewed") @span(return, PX_W8SZ) fn ipx_wkm() -> u64 {
     if imp_px_wk == 0 { exit(95); }
     return imp_px_wk;
 }
-@total fn ipx_wk_ld(k: u64) -> u64 {
+@halts("unreviewed") fn ipx_wk_ld(k: u64) -> u64 {
     let m = ipx_wkm();
     if k >= IMP_MAX_TX { exit(95); }
     return load64(m + 8 * k);
 }
-@total fn ipx_wk_st(k: u64, v: u64) -> u64 {
+@halts("unreviewed") fn ipx_wk_st(k: u64, v: u64) -> u64 {
     let m = ipx_wkm();
     if k >= IMP_MAX_TX { exit(95); }
     store64(m + 8 * k, v);
@@ -2670,11 +2670,11 @@ const WM_IDLE_MS = 50;
     imp_wm_pay = nd_mmap_shared(WM_PAY);
     return 0;
 }
-@total @span(return, 4096) fn imp_wm_bx() -> u64 {
+@halts("unreviewed") @span(return, 4096) fn imp_wm_bx() -> u64 {
     if imp_wm_box == 0 { exit(95); }
     return imp_wm_box;
 }
-@total @span(return, WM_PAY) fn imp_wm_py() -> u64 {
+@halts("unreviewed") @span(return, WM_PAY) fn imp_wm_py() -> u64 {
     if imp_wm_pay == 0 { exit(95); }
     return imp_wm_pay;
 }
@@ -2682,7 +2682,7 @@ const WM_IDLE_MS = 50;
 // Builder: posts the block just decoded from raw (rl bytes, its hints in
 // imp_hint) to the persistent workers; 1 posted (imp_execute then commits
 // their records), else 0 (it runs alone).
-@nondeterministic("hands a build to the warm workers over shared memory, probing the other builder's process and forking and reaping (wait4) a child that ends the previous build; a refused hand runs the build serially") @total fn imp_wm_hand(raw: u64, rl: u64) -> u64 {
+@nondeterministic("hands a build to the warm workers over shared memory, probing the other builder's process and forking and reaping (wait4) a child that ends the previous build; a refused hand runs the build serially") @halts("unreviewed") fn imp_wm_hand(raw: u64, rl: u64) -> u64 {
     imp_wm_pend = 0;
     if imp_wm == 0 || imp_wm_box == 0 || imp_px_pool == 0 || imp_px_role != 0 || imp_px_w == 0 || imp_px_mem == 0 {
         return 0;
@@ -2816,7 +2816,7 @@ const WM_IDLE_MS = 50;
 }
 
 // Persistent worker w finished the block handed to it (or died): 1.
-@total fn imp_px_pdone(w: u64) -> u64 {
+@halts("unreviewed") fn imp_px_pdone(w: u64) -> u64 {
     if w >= PX_MAXW {
         px_exit(95);
         return 1;
@@ -2947,7 +2947,7 @@ var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec 
 // The summary's parallel fields (with TL_PAR only): blocks run in parallel,
 // records replayed, txs run on the committer.
 // Word k (< 4) of worker w's block-mean record in the shared block imp_wm_box.
-@total fn imp_wm_ld(w: u64, k: u64) -> u64 {
+@halts("unreviewed") fn imp_wm_ld(w: u64, k: u64) -> u64 {
     if w >= PX_MAXW || k >= 4 {
         rt_fatal(70);
         return 0;
@@ -3053,7 +3053,7 @@ var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec 
     return 0;
 }
 
-@total @span(p, n) fn imp_px_put(p: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn imp_px_put(p: u64, n: u64) -> u64 {
     if n > 64 {
         rt_fatal(70);
         return 0;
@@ -3219,7 +3219,7 @@ var pxs_t8v: u64;        // 1 + (the block is at T8 or later); 0 none yet
     return 0;
 }
 
-@total @span(return, 1048576) fn pxs_obm() -> u64 {
+@halts("unreviewed") @span(return, 1048576) fn pxs_obm() -> u64 {
     if pxs_ob == 0 { exit(95); }
     return pxs_ob;
 }
@@ -3381,7 +3381,7 @@ var pxs_lbl: [u8; 64] = " parx_sched= parx_sgrp= parx_smax= parx_spin= parx_sref
 
 // Phase 1 (exec/par_ahead.tl pax_keys): the predicted keys of parse slot t
 // into the PXS_EW words at e.
-@total @span(e, 32) fn imp_px_keys(t: u64, e: u64) -> u64 {
+@halts("unreviewed") @span(e, 32) fn imp_px_keys(t: u64, e: u64) -> u64 {
     store64(e + 8, 0);
     store64(e + 16, 0);
     store64(e + 24, 0);
@@ -3733,21 +3733,21 @@ var pxf_rf: u64;             // imp_pxs_call's flags for the call
 
 const PXS_ARRSZ = 134217728;     // 8 * PXS_TXW * 1048576
 const PXS_HTSZ = 33554432;       // 32 * PXS_HCAP
-@total @span(return, PXS_ARRSZ) fn pxs_arrm() -> u64 {
+@halts("unreviewed") @span(return, PXS_ARRSZ) fn pxs_arrm() -> u64 {
     if pxs_arr == 0 { exit(95); }
     return pxs_arr;
 }
-@total @span(return, PXS_HTSZ) fn pxs_htm() -> u64 {
+@halts("unreviewed") @span(return, PXS_HTSZ) fn pxs_htm() -> u64 {
     if pxs_ht == 0 { exit(95); }
     return pxs_ht;
 }
 // Word j of slice transaction x's entry.
-@total fn pxs_w(x: u64, j: u64) -> u64 {
+@halts("unreviewed") fn pxs_w(x: u64, j: u64) -> u64 {
     let a = pxs_arrm();
     if x >= 1048576 || j >= PXS_TXW { exit(95); }
     return load64(a + 8 * (PXS_TXW * x + j));
 }
-@total fn pxs_ws(x: u64, j: u64, v: u64) -> u64 {
+@halts("unreviewed") fn pxs_ws(x: u64, j: u64, v: u64) -> u64 {
     let a = pxs_arrm();
     if x >= 1048576 || j >= PXS_TXW { exit(95); }
     store64(a + 8 * (PXS_TXW * x + j), v);
@@ -3874,7 +3874,7 @@ const PXS_HTSZ = 33554432;       // 32 * PXS_HCAP
 // at most capp percent of the fair share; the counters to tab's words
 // from 1120. Mode 2 (TL_PX_SCHED=2) groups as 1 does, then spreads every
 // group over the workers.
-@total @span(hdr0, 75497472, sk, 33554432, tab, 1160) fn imp_px_sched(hdr0: u64, sk: u64, g0: u64, n: u64, nw: u64, capp: u64, gen: u64, tab: u64, mode: u64) -> u64 {
+@halts("unreviewed") @span(hdr0, 75497472, sk, 33554432, tab, 1160) fn imp_px_sched(hdr0: u64, sk: u64, g0: u64, n: u64, nw: u64, capp: u64, gen: u64, tab: u64, mode: u64) -> u64 {
     if nw < 2 || nw > 64 || n == 0 || g0 >= 1048576 || n > 1048576 - g0 {
         return 0;
     }
@@ -4200,7 +4200,7 @@ const PXS_HTSZ = 33554432;       // 32 * PXS_HCAP
 // first 8 bytes, "PXT <flags> <sender word>" (stdout, after the PXI line
 // TL_PAR_CANARY=2 prints for the read that sent it back).
 var pxs_wb: u64;
-@total @span(return, 64) fn pxs_wbm() -> u64 {
+@halts("unreviewed") @span(return, 64) fn pxs_wbm() -> u64 {
     if pxs_wb == 0 { exit(95); }
     return pxs_wb;
 }
@@ -4286,7 +4286,7 @@ var pxs_wb: u64;
 const IMP_ENVCAP = 1048576;   // /proc/self/environ bytes read
 var imp_envb: u64;
 var imp_envn: u64;
-@total @span(return, IMP_ENVCAP) fn imp_envm() -> u64 {
+@halts("unreviewed") @span(return, IMP_ENVCAP) fn imp_envm() -> u64 {
     if imp_envb == 0 { exit(95); }
     return imp_envb;
 }
@@ -4758,7 +4758,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 // The worker of tx k under sender affinity (txs 0..k-1 assigned before
 // it, in order): the worker of the sender's first tx, else the one with
 // the fewest txs so far (the lowest index among equals).
-@total fn imp_px_assign(k: u64) -> u64 {
+@halts("unreviewed") fn imp_px_assign(k: u64) -> u64 {
     if imp_px_gok == 1 {
         let g = ipx_gid_ld(k);
         let gw = 0;
@@ -4870,7 +4870,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 // then, once every tx's sender is known (byte 52 of its header), its own
 // txs in order, keeping their writes. Header word 64: w + 1, and 256 when
 // the tx wrote to this worker's node state.
-@nondeterministic("a forked TL_PAR worker's body: recovers senders and executes its share of the block into shared memory, spinning with sched_yield on the other workers' headers; the committer checks and merges the records in transaction order") @run(report) @total fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
+@nondeterministic("a forked TL_PAR worker's body: recovers senders and executes its share of the block into shared memory, spinning with sched_yield on the other workers' headers; the committer checks and merges the records in transaction order") @run(report) @halts("unreviewed") fn imp_px_child_aff(w: u64, txs: u64, n: u64, env: u64) -> u64 {
     let nw = imp_px_w;
     if n > IMP_MAX_TX || w >= PX_MAXW || nw == 0 || nw > PX_MAXW {
         exit(95);
@@ -5112,7 +5112,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 // Each worker wakes its own word's waiters after its store, and the kernel
 // compares the word under its futex lock, so a store before the wait
 // returns EAGAIN and a wake is never lost.
-@total fn imp_px_bar(off: Off, w: u64, ep: u64) -> u64 {
+@halts("unreviewed") fn imp_px_bar(off: Off, w: u64, ep: u64) -> u64 {
     let km = ipx_kmm();
     if off > 512 || w >= PX_MAXW {
         exit(95);
@@ -5141,7 +5141,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
 
 // Worker w of the sharded commit (see imp_px_kmem), after its n txs.
 const PX_KMSZ = 671158272;   // 4096 + PX_MAXW * (8 * PX_KLN + PX_KTB)
-@total @span(return, PX_KMSZ) fn ipx_kmm() -> u64 {
+@halts("unreviewed") @span(return, PX_KMSZ) fn ipx_kmm() -> u64 {
     if imp_px_kmem == 0 { exit(95); }
     return imp_px_kmem;
 }
@@ -5285,7 +5285,7 @@ var imp_px_lastn: u64;      // txs of the last parallel block
     return 0;
 }
 
-@run(report) @total fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
+@run(report) @halts("unreviewed") fn imp_px_child(w: u64, txs: u64, n: u64, env: u64) -> u64 {
     // the death signal is armed already (imp_pdeath: imp_px_start, imp_px_spawn)
     if_txquiet = 1;
     imp_px_fresh(w, n);
@@ -5577,7 +5577,7 @@ var imp_pd_canary: u64;
 // Worker w exited (reaped here). A worker still being forked counts as
 // live until its forker gave its pid, or its forker exited without giving
 // it (it never ran: a failure).
-@total fn imp_px_dead(w: u64) -> u64 {
+@halts("unreviewed") fn imp_px_dead(w: u64) -> u64 {
     if imp_px_pool == 1 {
         return imp_px_pdone(w);
     }
@@ -5616,7 +5616,7 @@ var imp_pd_canary: u64;
     return imp_px_reap(w);
 }
 
-@total fn imp_px_reap(w: u64) -> u64 {
+@halts("unreviewed") fn imp_px_reap(w: u64) -> u64 {
     if w >= PX_MAXK {
         px_exit(95);
         return 1;
@@ -5742,7 +5742,7 @@ var imp_pd_canary: u64;
 }
 
 // Recovers, in order, the senders still due; 0, or the sender error.
-@total fn imp_px_senders(blk: u64) -> u64 {
+@halts("unreviewed") fn imp_px_senders(blk: u64) -> u64 {
     let txs = fld(blk, B_TXS);
     let n = pool_l(txs);
     if n > IMP_MAX_TX {
@@ -5794,7 +5794,7 @@ var imp_pd_canary: u64;
 }
 
 // Transaction k's sender word (imp_senders: 32 bytes a transaction).
-@insns(20) @total @span(return, IMP_KEPT_REC) fn imp_senders_m() -> u64 { if imp_senders == 0 { exit(95); } return imp_senders; }
+@insns(20) @halts("unreviewed") @span(return, IMP_KEPT_REC) fn imp_senders_m() -> u64 { if imp_senders == 0 { exit(95); } return imp_senders; }
 @total @span(return, 32) @pre(k < IMP_MAX_TX) fn imp_sender_at(k: u64) -> u64 { return imp_senders_m() + 32 * k; }
 
 // The shared TL_PAR mappings imp_px_exec reads: written by worker
@@ -5802,7 +5802,7 @@ var imp_pd_canary: u64;
 // Tx k's PX_HDR-byte header: in imp_px_mem's header table (ipx_h) for
 // TL_PAR, or exec/par_ahead.tl's table (header imp_pa_g + k from
 // IMP_PA_HDR0 of imp_pa_tab) for TL_PARX.
-@total @span(return, PX_HDR) fn imp_px_hdr(k: u64) -> u64 {
+@halts("unreviewed") @span(return, PX_HDR) fn imp_px_hdr(k: u64) -> u64 {
     if imp_px_on == 2 {
         let g = imp_pa_g;
         if g >= 4294967296 || k >= IMP_MAX_TX { exit(95); }
@@ -5829,7 +5829,7 @@ var imp_pd_canary: u64;
 // optional receipt tail when bit 2 of byte 55 is set: a length word, then
 // that many bytes padded to 8): the index's offset, and its length (a count
 // word c, then 16 + 8 c bytes).
-@total @span(h, PX_HDR) fn imp_px_fxo(h: u64) -> u64 {
+@halts("unreviewed") @span(h, PX_HDR) fn imp_px_fxo(h: u64) -> u64 {
     let o = wadd(wadd(load64(h + 8), load64(h + 16)), 256);
     if (load8(h + 55) & 2) != 0 {
         let tl = load64(ipx_rec(o, 8));
@@ -5838,7 +5838,7 @@ var imp_pd_canary: u64;
     }
     return o;
 }
-@total fn imp_px_fxn(fo: u64) -> u64 {
+@halts("unreviewed") fn imp_px_fxn(fo: u64) -> u64 {
     let c = load64(ipx_rec(fo, 8));
     if c >= 67108864 { exit(95); }
     return 16 + 8 * c;
@@ -6138,11 +6138,11 @@ var imp_pd_canary: u64;
 // imp_px_init; these halt before those ran).
 const IMP_HINT_BYTES = 1376256;  // IMP_MAX_TX * 21
 const IMP_HX_BYTES = 2752512;    // IMP_MAX_TX * HD_HX
-@total @span(return, IMP_MAX_TX) fn imp_skip_m() -> u64 { if imp_skip == 0 { exit(95); } return imp_skip; }
-@total @span(return, IMP_MAX_TX) fn imp_px_need_m() -> u64 { if imp_px_need == 0 { exit(95); } return imp_px_need; }
-@total @span(return, IMP_HINT_BYTES) fn imp_hint_m() -> u64 { if imp_hint == 0 { exit(95); } return imp_hint; }
-@total @span(return, IMP_HX_BYTES) fn imp_hx_m() -> u64 { if imp_hx == 0 { exit(95); } return imp_hx; }
-@total @span(return, 32) fn imp_b_rroot_m() -> u64 { if imp_b_rroot == 0 { exit(95); } return imp_b_rroot; }
+@halts("unreviewed") @span(return, IMP_MAX_TX) fn imp_skip_m() -> u64 { if imp_skip == 0 { exit(95); } return imp_skip; }
+@halts("unreviewed") @span(return, IMP_MAX_TX) fn imp_px_need_m() -> u64 { if imp_px_need == 0 { exit(95); } return imp_px_need; }
+@halts("unreviewed") @span(return, IMP_HINT_BYTES) fn imp_hint_m() -> u64 { if imp_hint == 0 { exit(95); } return imp_hint; }
+@halts("unreviewed") @span(return, IMP_HX_BYTES) fn imp_hx_m() -> u64 { if imp_hx == 0 { exit(95); } return imp_hx; }
+@halts("unreviewed") @span(return, 32) fn imp_b_rroot_m() -> u64 { if imp_b_rroot == 0 { exit(95); } return imp_b_rroot; }
 // The block's state calls (node/iface.tl; the backends are @legacy).
 @trusted("node/iface.tl's state_begin_block: number, and 0 (no parent root: deferred) or the parent's 32-byte state root, which the backends take though its span names 32 bytes") fn imp_st_begin(number: BlockNum, proot: u64) -> u64 {
     return state_begin_block(number, proot);
@@ -6706,14 +6706,14 @@ const IMP_G_SLOT_BYTES = 67108864;    // IMP_G_SLOTS * 64
 }
 
 // imp_g_alloc's buffers (span globals; these halt before it ran).
-@total @span(return, 8) fn imp_g_nonce_m() -> u64 { if imp_g_nonce == 0 { exit(95); } return imp_g_nonce; }
-@total @span(return, 65536) fn imp_g_extra_m() -> u64 { if imp_g_extra == 0 { exit(95); } return imp_g_extra; }
-@total @span(return, 32) fn imp_g_mix_m() -> u64 { if imp_g_mix == 0 { exit(95); } return imp_g_mix; }
-@total @span(return, 32) fn imp_g_cb_m() -> u64 { if imp_g_cb == 0 { exit(95); } return imp_g_cb; }
-@total @span(return, IMP_G_ACCT_BYTES) fn imp_g_acct_m() -> u64 { if imp_g_acct == 0 { exit(95); } return imp_g_acct; }
-@total @span(return, IMP_G_SLOT_BYTES) fn imp_g_slot_m() -> u64 { if imp_g_slot == 0 { exit(95); } return imp_g_slot; }
-@total @span(return, 32) fn imp_g_root_m() -> u64 { if imp_genesis_root == 0 { exit(95); } return imp_genesis_root; }
-@total @span(return, 32) fn imp_p_sroot_m() -> u64 { if imp_p_state_root == 0 { exit(95); } return imp_p_state_root; }
+@halts("unreviewed") @span(return, 8) fn imp_g_nonce_m() -> u64 { if imp_g_nonce == 0 { exit(95); } return imp_g_nonce; }
+@halts("unreviewed") @span(return, 65536) fn imp_g_extra_m() -> u64 { if imp_g_extra == 0 { exit(95); } return imp_g_extra; }
+@halts("unreviewed") @span(return, 32) fn imp_g_mix_m() -> u64 { if imp_g_mix == 0 { exit(95); } return imp_g_mix; }
+@halts("unreviewed") @span(return, 32) fn imp_g_cb_m() -> u64 { if imp_g_cb == 0 { exit(95); } return imp_g_cb; }
+@halts("unreviewed") @span(return, IMP_G_ACCT_BYTES) fn imp_g_acct_m() -> u64 { if imp_g_acct == 0 { exit(95); } return imp_g_acct; }
+@halts("unreviewed") @span(return, IMP_G_SLOT_BYTES) fn imp_g_slot_m() -> u64 { if imp_g_slot == 0 { exit(95); } return imp_g_slot; }
+@halts("unreviewed") @span(return, 32) fn imp_g_root_m() -> u64 { if imp_genesis_root == 0 { exit(95); } return imp_genesis_root; }
+@halts("unreviewed") @span(return, 32) fn imp_p_sroot_m() -> u64 { if imp_p_state_root == 0 { exit(95); } return imp_p_state_root; }
 
 @total fn imp_genesis_header(nonce8: u64, ts: Timestamp, gl: Gas, bf: u64, extra: u64, extra_len: Len, mix32: u64, cb20: u64) -> u64 {
     imp_g_alloc();
@@ -6737,7 +6737,7 @@ const IMP_G_SLOT_BYTES = 67108864;    // IMP_G_SLOTS * 64
 }
 
 // One alloc account (balance 32 bytes big-endian, code bytes).
-@total fn imp_genesis_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: Len) -> u64 {
+@halts("unreviewed") fn imp_genesis_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: Len) -> u64 {
     imp_g_alloc();
     if imp_g_na == IMP_G_ACCTS {
         exit(77);
@@ -6758,7 +6758,7 @@ const IMP_G_SLOT_BYTES = 67108864;    // IMP_G_SLOTS * 64
 }
 
 // One storage slot of the last account read (its A line came first).
-@total @span(addr20, 20) fn imp_genesis_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
+@halts("unreviewed") @span(addr20, 20) fn imp_genesis_slot(addr20: u64, key32: u64, val32: u64) -> u64 {
     if imp_g_na == 0 || imp_g_ns == IMP_G_SLOTS {
         exit(78);
     }
@@ -6814,7 +6814,7 @@ const IMP_G_SLOT_BYTES = 67108864;    // IMP_G_SLOTS * 64
 // The state root of the alloc read since imp_genesis_reset into out32:
 // secure trie keccak(address) -> rlp([nonce, balance, storage root, code
 // hash]), storage tries keccak(slot) -> rlp(value), zero values skipped.
-@total @span(out32, 32) fn imp_genesis_state_root(out32: u64) -> u64 {
+@halts("unreviewed") @span(out32, 32) fn imp_genesis_state_root(out32: u64) -> u64 {
     let s = trie_begin();
     if s != IF_OK {
         return s;
@@ -7088,12 +7088,12 @@ var ta_hold: u64;
     return wadd(wmul(load64(t), 1000000000), load64(t + 8));
 }
 
-@total @span(return, CR_MAPSZ) fn cr_map_m() -> u64 {
+@halts("unreviewed") @span(return, CR_MAPSZ) fn cr_map_m() -> u64 {
     if cr_map == 0 { exit(95); }
     return cr_map;
 }
 // Slot s's event count word.
-@total @span(return, 8) fn cr_cnt_p(s: u64) -> u64 {
+@halts("unreviewed") @span(return, 8) fn cr_cnt_p(s: u64) -> u64 {
     let m = cr_map_m();
     if s >= CR_SLOTS { exit(95); }
     let o = s * CR_SZ;
@@ -7101,7 +7101,7 @@ var ta_hold: u64;
     return m + o;
 }
 // Event i of slot s: its time, then arg << 8 | kind.
-@total @span(return, 16) fn cr_evp(s: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(return, 16) fn cr_evp(s: u64, i: u64) -> u64 {
     let m = cr_map_m();
     if s >= CR_SLOTS || i >= CR_EVMAX { exit(95); }
     let o = s * CR_SZ + CR_HDR + 16 * i;
@@ -7342,12 +7342,12 @@ var cr_nb: u64;
 var cr_tsl: u64;              // the slot the walk ended in
 var cr_tb: u64;               // the report's tables (a span global: rt_mmap(CR_TBSZ)): words 0-4095 time per slot x state, 4096 path per class x state, 4608 this block's path, 5120 blocks by critical state, 5632 waits per class pair, 5696 the walk's place per slot
 
-@total @span(return, CR_TBSZ) fn cr_tb_m() -> u64 {
+@halts("unreviewed") @span(return, CR_TBSZ) fn cr_tb_m() -> u64 {
     if cr_tb == 0 { exit(95); }
     return cr_tb;
 }
 // Word o + i of cr_tb (halts past CR_TBN).
-@total fn cr_tbi(o: u64, i: u64) -> u64 {
+@halts("unreviewed") fn cr_tbi(o: u64, i: u64) -> u64 {
     let x = wadd(o, i);
     if x >= CR_TBN { exit(95); }
     return x;
@@ -7368,11 +7368,11 @@ var cr_tb: u64;               // the report's tables (a span global: rt_mmap(CR_
     return 0;
 }
 // The word at byte o of the n bytes at p (halts past them).
-@total @span(p, n) fn cr_ld(p: u64, n: u64, o: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn cr_ld(p: u64, n: u64, o: u64) -> u64 {
     if o >= n || n - o < 8 { exit(95); }
     return load64(p + o);
 }
-@total @span(p, n) fn cr_st(p: u64, n: u64, o: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn cr_st(p: u64, n: u64, o: u64, v: u64) -> u64 {
     if o >= n || n - o < 8 { exit(95); }
     store64(p + o, v);
     return 0;

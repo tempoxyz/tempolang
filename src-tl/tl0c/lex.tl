@@ -184,7 +184,7 @@ var err_dig: [u8; 20];
     return 0;
 }
 
-@total fn fail_at(code: u64, line: u64) -> u64 {
+@total fn fail_at(code: u64, line: u64) -> ! {
     let i = 0;
     while i < 12 fuel 12 {
         err_put(err_head[i]);
@@ -208,7 +208,7 @@ var lim_txt: [u8; 512] = "tokens|names|string bytes|files|types|structs|struct f
 
 // A program past one of tl0c's fixed tables (k: lim_txt's item): error
 // 45 naming it, "tl0c: error 45 line L: more T than tl0c holds".
-@total fn fail_lim(k: u64, line: u64) -> u64 {
+@total fn fail_lim(k: u64, line: u64) -> ! {
     let i = 0;
     while i < 12 fuel 12 {
         err_put(err_head[i]);
@@ -933,7 +933,7 @@ var ds0_eok: u64;
     return src[i];
 }
 
-@total fn ds0_fail(code: u64, line: u64, k: u64) -> u64 {
+@total fn ds0_fail(code: u64, line: u64, k: u64) -> ! {
     let i = 0;
     while i < 12 fuel 12 {
         err_put(err_head[i]);
@@ -2467,3 +2467,4 @@ var ds0_eok: u64;
     }
     return 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

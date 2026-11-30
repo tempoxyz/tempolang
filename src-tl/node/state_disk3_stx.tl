@@ -431,7 +431,7 @@ fn d3x_diag() -> u64 {
     return 0;
 }
 
-fn d3x_dead(st: u64) -> u64 {
+fn d3x_dead(st: u64) -> ! {
     let e = d3x_cr(D3X_ERR);
     if e == 0 && st != V2WD_RUN {
         e = st;
@@ -1266,7 +1266,7 @@ fn d3x_r3_fork(q: u64) -> u64 {
 
 // --- the stager -------------------------------------------------------------------------
 
-fn d3x_fail(code: u64) -> u64 {
+fn d3x_fail(code: u64) -> ! {
     d3x_cw(D3X_ERR, code);
     r3s_wake(d3x_cwp(D3X_TAKEN));
     flush();
@@ -1365,7 +1365,7 @@ fn d3x_apply(q: u64) -> u64 {
 }
 
 // The stager's loop (it never returns: it dies with the node).
-fn d3x_child(ppid: u64) -> u64 {
+fn d3x_child(ppid: u64) -> ! {
     v2wd_pdeath(ppid);
     d3x_on = 2;
     v2l_set_owner(r3s_getpid());

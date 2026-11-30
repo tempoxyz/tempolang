@@ -1650,10 +1650,4 @@ fn rnd() -> u64 {
     g_pre = z_num(14, 1);
     return exh(r, flush, z_num(6, 0), z_num(12, 0), parts, jobs);
 }
-
-
-
-
-
-
-
+@halts("a test or tool: bad input or a failed check stops it");

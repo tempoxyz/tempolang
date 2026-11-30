@@ -3084,7 +3084,7 @@ var st_par_ran: u64;
 }
 
 // Counts for reports: accounts and slot records held, writes refused.
-@total fn st_stats_accounts() -> u64 { return st_an; }
+@halts("unreviewed") fn st_stats_accounts() -> u64 { return st_an; }
 @total fn st_stats_slots() -> u64 { return st_sn; }
 @total fn st_stats_full() -> u64 { return st_n_full; }
 
@@ -3093,7 +3093,7 @@ var st_par_ran: u64;
 // node/state_full.tl name it. (The persistence hooks st_persist_root,
 // st_persist_block and st_persist_abort, and st_pmode, were datadir v1's and
 // disk2's, both deleted.)
-fn st_back(op: u64, x: u64, y: u64, z: u64) -> u64 {
+fn st_back(op: u64, x: u64, y: u64, z: u64) -> ! {
     exit(88);
     return 0;
 }

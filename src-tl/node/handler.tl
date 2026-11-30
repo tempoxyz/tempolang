@@ -327,7 +327,7 @@ var hd_ac: [u64; 512];
 }
 
 // state.tl entry of slot k32 (32 bytes) of account a20, loaded on first sight.
-@effect(rawstate) @total @span(a20, 20, k32, 32) fn hd_ent(a20: u64, k32: u64) -> u64 {
+@effect(rawstate) @halts("unreviewed") @span(a20, 20, k32, 32) fn hd_ent(a20: u64, k32: u64) -> u64 {
     let ai = hd_acct(a20);
     let kw = hd_tw(21);
     w_from_be(kw, k32, 0, 32);
@@ -351,7 +351,7 @@ var hd_ac: [u64; 512];
 // Storage reads and writes through the EVM storage provider warm the slot
 // and its account (storage/evm.rs sload_journal: account.warm()). e is
 // hd_ent's entry for a20, which holds a20's account index (field 0).
-@total fn hd_warm(a20: u64, e: u64) -> u64 {
+@halts("unreviewed") fn hd_warm(a20: u64, e: u64) -> u64 {
     if e >= SX_MAXS {
         rt_fatal(95); return 0;
     }
@@ -607,7 +607,7 @@ const HD_FM_COLLECTED = 2;
 }
 
 // Warm slot kw of account slot ai (an access list entry: intrinsic gas).
-@grant(rawstate) @effect(txstate) @total fn hd_tx_warm_slot(ai: u64, kw: u64) -> u64 {
+@grant(rawstate) @effect(txstate) @halts("unreviewed") fn hd_tx_warm_slot(ai: u64, kw: u64) -> u64 {
     let e = sx_sfind(0, ai, kw, 1);
     if e == 0 {
         rt_fatal(95); return 0;
@@ -620,7 +620,7 @@ const HD_FM_COLLECTED = 2;
 }
 
 // Transient slot kk of account slot ai := kv.
-@grant(rawstate) @effect(txstate) @total fn hd_tx_tset(ai: u64, kk: u64, kv: u64) -> u64 {
+@grant(rawstate) @effect(txstate) @halts("unreviewed") fn hd_tx_tset(ai: u64, kk: u64, kv: u64) -> u64 {
     let ke = sx_sfind(1, ai, kk, 1);
     if ke == 0 {
         rt_fatal(95); return 0;
@@ -1414,7 +1414,7 @@ var hd_fp_b: u64;     // 64 bytes scratch
     return 1;
 }
 
-@grant(rawstate) @total fn hd_fm_twrite(k32: u64, v32: u64) -> u64 {
+@grant(rawstate) @halts("unreviewed") fn hd_fm_twrite(k32: u64, v32: u64) -> u64 {
     let aw = hd_fpw(15);
     w_from_be(aw, hd_afm(), 0, 20);
     let ai = sx_slot(aw);
@@ -1595,7 +1595,7 @@ fn hd_gas_limit(tx: u64) -> Gas {
 
 var hd_env: u64;        // block env of the current tx (BE_* record)
 // Seams to callees in @legacy files (not checked yet).
-@total fn hdl_tlg_nonce_mark(h: u64, vb: u64) -> u64 { return tlg_nonce_do_check_and_mark_expiring_nonce(h, vb); }
+@halts("unreviewed") fn hdl_tlg_nonce_mark(h: u64, vb: u64) -> u64 { return tlg_nonce_do_check_and_mark_expiring_nonce(h, vb); }
 @total fn hdl_tlg_nonce_incr(a: u64, k: u64) -> u64 { return tlg_nonce_do_increment_nonce(a, k); }
 
 @trusted("hd_env is 0 or the BE_SIZE-byte block env record hd_aa was given (its only assignment); halts on 0") @span(return, BE_SIZE) fn hd_envp() -> u64 {

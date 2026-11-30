@@ -130,7 +130,7 @@ var v2i_keep: u64;                // V2I_KEEPB: survivors (record ids, sorted)
 var v2i_pg: u64;                  // V2I_PGB: the partition's pages
 var v2i_pgk: u64;                 // V2I_PGKB: k1 | k2 per page
 
-@total fn v2i_halt(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn v2i_halt(code: u64) -> ! {
     exit(code);
     return 0;
 }

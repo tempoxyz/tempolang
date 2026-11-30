@@ -38,7 +38,7 @@ var xe_sh_n: u64;      // its length (XE_RT, or XE_RT2 for transferWithMemo)
     return if_rtail;
 }
 
-fn xe_sh_fail(k: u64, c: u64, got: u64, want: u64) -> u64 {
+fn xe_sh_fail(k: u64, c: u64, got: u64, want: u64) -> ! {
     put('x'); put('e'); put(' '); put('s'); put('h'); put('a'); put('d'); put('o'); put('w'); put(':');
     put(' '); put('t'); put('x'); put(' '); put_num(k);
     put(' '); put('c'); put('h'); put('e'); put('c'); put('k'); put(' '); put_num(c);

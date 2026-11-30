@@ -226,7 +226,7 @@ var pax_dline: u64;          // set before pax_init: a D line's root processes (
 
 // Halts on a state the committer and workers never reach (each check stands
 // where the unchecked code trapped or read past a buffer).
-fn pax_bad() -> u64 {
+fn pax_bad() -> ! {
     rt_fatal(PAX_BAD);
     return 0;
 }
@@ -254,7 +254,7 @@ fn pax_bad() -> u64 {
     return pax_bn;
 }
 
-@total @span(return, 64) fn pax_g_snd() -> u64 {
+@halts("unreviewed") @span(return, 64) fn pax_g_snd() -> u64 {
     if pax_snd == 0 {
         return pax_bad();
     }
@@ -1394,7 +1394,7 @@ fn pax_after() -> u64 {
 
 // Entry e (a pax_lg_put result, not 0) as a span of its n bytes. Halts
 // unless e lies in the write logs with n bytes after it.
-@total @span(return, n) fn pax_lg_ent(e: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(return, n) fn pax_lg_ent(e: u64, n: u64) -> u64 {
     if e < pax_lgm {
         return pax_bad();
     }

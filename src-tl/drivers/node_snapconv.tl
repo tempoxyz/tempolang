@@ -318,7 +318,7 @@ fn cvp_grow() -> u64 {
 }
 
 // Prints "no_preimage 0x<h32>" and exits 14.
-@span(h32, 32) fn cv_nopre(h32: u64) -> u64 {
+@span(h32, 32) fn cv_nopre(h32: u64) -> ! {
     flush();
     cv_word(13);
     sn_root(h32);

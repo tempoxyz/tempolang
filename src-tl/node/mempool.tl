@@ -177,7 +177,7 @@ var mp_cmp_on: u64;               // 0 not read yet, 1 off, 2 on
 }
 
 // The included set: key k (nonzero) present, 1.
-@keyed(mp_hk) @total fn mp_incx_has(k: u64) -> u64 {
+@keyed(mp_hk) @halts("unreviewed") fn mp_incx_has(k: u64) -> u64 {
     let i = mp_home(k, MP_INCXN) & (MP_INCXN - 1);
     let n = 0;
     while n < MP_INCXN && mp_incx[i] != 0 fuel MP_INCXN {
@@ -325,7 +325,7 @@ fn mp_enable() -> u64 {
 }
 
 // read(2) from the source into mp_lb's bytes [ll, MP_LB).
-@total fn mp_read_lb(ll: u64) -> u64 {
+@halts("unreviewed") fn mp_read_lb(ll: u64) -> u64 {
     if mp_lb == 0 || ll > MP_LB { rt_fatal(99); return 0; }
     return syscall6(0, mp_fd, mp_lb + ll, MP_LB - ll, 0, 0, 0);
 }

@@ -351,7 +351,7 @@ fn rwp_poll_done(p: u64) -> u64 {
 
 // In a worker: whether a fresh generation took over.
 const RWP_LIVE = 8192;      // rwp_live's mapping (rwp_fresh)
-@total @span(return, RWP_LIVE) fn rwp_livep() -> u64 {
+@halts("unreviewed") @span(return, RWP_LIVE) fn rwp_livep() -> u64 {
     if rwp_live == 0 { exit(95); }
     return rwp_live;
 }
@@ -416,7 +416,7 @@ const RWP_LIVE = 8192;      // rwp_live's mapping (rwp_fresh)
 // idle connection while every other client waits.
 // armed: its death signal (imp_pdeath: it dies with the follower, at once
 // when the follower died before the prctl), made after the clone (#518)
-@nondeterministic("an RPC read worker's loop: epoll wait on the shared listener set, accept, the parent check: serves clients") fn rwp_child(armed: PdArmed) -> u64 {
+@nondeterministic("an RPC read worker's loop: epoll wait on the shared listener set, accept, the parent check: serves clients") fn rwp_child(armed: PdArmed) -> ! {
     n_out = 0;
     rwp_role = 1;
     let lfd = wsub(rh_lfd, 1);

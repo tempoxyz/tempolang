@@ -110,7 +110,7 @@ unit NpSigHash;
 
 // ---- transient context ------------------------------------------------------
 
-@grant(rawstate) @total fn ca_tset(key: u64, v20: u64, small: u64) -> u64 {
+@grant(rawstate) @halts("unreviewed") fn ca_tset(key: u64, v20: u64, small: u64) -> u64 {
     let aw = ca_w(0);
     w_from_be(aw, ca_a, 0, 20);
     let ai = sx_slot(aw);
@@ -801,7 +801,7 @@ var ca_sactb: [u8; 20];
 // 3000, P256 8000, WebAuthn 8000 + its webauthn_data's calldata gas), the
 // calldata gas of rlp(account) || rlp(config), and the hashes of the
 // commitment and the approval digest preimages.
-@total fn ca_sig_vgas(c: u64) -> u64 {
+@halts("unreviewed") fn ca_sig_vgas(c: u64) -> u64 {
     ca_sig_load(c);
     let sigs = fld(c, 2);
     let ns = pool_l(sigs);
@@ -866,7 +866,7 @@ var ca_rh: u64;          // 32: the witness's commitment (bufaddr(ca_rhb))
 var ca_rhb: [u8; 32];
 var ca_hb: [u8; 32];     // ca_commit_ok's account hash
 
-@total fn ca_role_gas(c: u64, si: u64, creation_paid: u64) -> Gas {
+@halts("unreviewed") fn ca_role_gas(c: u64, si: u64, creation_paid: u64) -> Gas {
     ca_reg = 0;
     if si >= SX_MAXA {
         rt_fatal(99);                           // unreachable: account slots are below SX_MAXA
@@ -905,7 +905,7 @@ var ca_hb: [u8; 32];     // ca_commit_ok's account hash
 // (slot si) at its initial config: the commitment ca_role_gas hashed and
 // the [0xef] code (both journaled), and ConfigurableAccountConfigUpdated
 // with version zero. Unmetered: the tx paid for it in intrinsic gas.
-@total fn ca_register(c: u64, si: u64) -> u64 {
+@halts("unreviewed") fn ca_register(c: u64, si: u64) -> u64 {
     if si >= SX_MAXA {
         rt_fatal(99);                           // unreachable: account slots are below SX_MAXA
         return 0;
@@ -937,7 +937,7 @@ var ca_hb: [u8; 32];     // ca_commit_ok's account hash
 // register_commitments for the configurable signature c's account (slot
 // si): the witness's commitment into ca_rh (ca_commit_ok), then
 // ca_register.
-@total fn ca_register_commit(c: u64, si: u64) -> u64 {
+@halts("unreviewed") fn ca_register_commit(c: u64, si: u64) -> u64 {
     if si >= SX_MAXA {
         rt_fatal(99);                           // unreachable: account slots are below SX_MAXA
         return 0;
@@ -954,7 +954,7 @@ var ca_hb: [u8; 32];     // ca_commit_ok's account hash
 // config or, unregistered, the version-zero config deriving the named
 // account. Leaves the witness's commitment in ca_rh.
 // (arr: ca_sig_load's result, the owner array at bufaddr(ca_sab).)
-@total @span(cc, 32) fn ca_commit_ok(arr: u64, cc: u64) -> u64 {
+@halts("unreviewed") @span(cc, 32) fn ca_commit_ok(arr: u64, cc: u64) -> u64 {
     let n = ca_sn;
     if n > CA_MAX_OWNERS {
         rt_fatal(99);                           // unreachable: ca_validate allows 48

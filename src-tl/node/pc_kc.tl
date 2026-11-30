@@ -456,7 +456,7 @@ const KC_MAXN = 4294967296;
 var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
 
 // kc_efh and the buffers made with it, on first use.
-@total @once fn kc_efh_once() -> u64 {
+@halts("unreviewed") @once fn kc_efh_once() -> u64 {
     if kc_efh == 0 {
         kc_efh = nd_alloc(33);
         if kc_efh == 0 { exit(99); }   // nd_alloc halts rather than return 0
@@ -470,7 +470,7 @@ var kc_efh: u64;         // keccak256([0xef]) (32), then the preimage byte
 // commitment, else exactly [0xef]; for code the witness left out (its code
 // hash is never the empty one), that hash against keccak256([0xef]). Shared
 // with pc_ca.tl.
-@total fn kc_code_ok(i: u64) -> u64 {
+@halts("unreviewed") fn kc_code_ok(i: u64) -> u64 {
     if i >= SX_MAXA { exit(99); }   // an account slot
     if tp_cmiss[i] == 1 {
         if hd_iszero(tp_cc_ptr(i), 32) {
@@ -1002,7 +1002,7 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
     return np_o();
 }
 
-@total @span(d, db) @pre(db <= KC_DDMAX) fn kc_dd_ld(d: u64, db: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(d, db) @pre(db <= KC_DDMAX) fn kc_dd_ld(d: u64, db: u64, i: u64) -> u64 {
     if i >= db {
         rt_fatal(97);                   // unreachable: callers index below db / 8
         return 0;
@@ -1010,7 +1010,7 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
     return mem_get_le64(mem_sl(d, db, 8 * i, 8));
 }
 
-@total @span(d, db) @pre(db <= KC_DDMAX) fn kc_dd_st(d: u64, db: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(d, db) @pre(db <= KC_DDMAX) fn kc_dd_st(d: u64, db: u64, i: u64, v: u64) -> u64 {
     if i >= db {
         rt_fatal(97);                   // unreachable: callers index below db / 8
         return 0;
@@ -1019,7 +1019,7 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
 }
 
 // Entry i: the key at offset off.
-@total @span(d, db) @pre(db <= KC_DDMAX) fn kc_dd_put(d: u64, db: u64, i: u64, off: Off) -> u64 {
+@halts("unreviewed") @span(d, db) @pre(db <= KC_DDMAX) fn kc_dd_put(d: u64, db: u64, i: u64, off: Off) -> u64 {
     if off >= KC_MAXN || i >= KC_MAXN {
         rt_fatal(97);                   // unreachable: both are below n <= KC_MAXN
         return 0;
@@ -1106,7 +1106,7 @@ const KC_DDMAX = 34359738368;   // 8 * KC_MAXN
 
 // The first repeat among cnt keys of klen bytes at offsets base, base +
 // stride, ... of [p, p + n); KC_NOF past KC_DDN keys.
-@total @span(p, n) @pre(n <= KC_MAXN && klen <= 32) fn kc_first_dup(p: u64, n: u64, base: u64, cnt: u64, stride: u64, klen: u64) -> u64 {
+@halts("unreviewed") @span(p, n) @pre(n <= KC_MAXN && klen <= 32) fn kc_first_dup(p: u64, n: u64, base: u64, cnt: u64, stride: u64, klen: u64) -> u64 {
     if cnt < 2 {
         return cnt;
     }
@@ -1614,7 +1614,7 @@ const KC_USE20_MAX = 922337203685477580;   // u64 max / 20
 
 // The current value of keychain slot k32 into out32, unmetered: a slot
 // this call already read (a set element read again).
-@grant(rawstate) @total @span(k32, 32, out32, 32) fn kc_peek(k32: u64, out32: u64) -> u64 {
+@grant(rawstate) @halts("unreviewed") @span(k32, 32, out32, 32) fn kc_peek(k32: u64, out32: u64) -> u64 {
     let e = hd_ent(bufaddr(np_akc), k32);
     if e >= SX_MAXS {
         rt_fatal(95); return 0;

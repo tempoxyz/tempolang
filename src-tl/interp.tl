@@ -1419,4 +1419,4 @@ fn st_hash() -> u64 {
     }
     return pa_ty[j];
 }
-
+@halts("the compiler: a bad program or a full table stops it with its error code");

@@ -179,7 +179,7 @@ var v2r_key2: [u8; 16] = "TL_V2_AHEAD=";
 var v2r_key3: [u8; 16] = "TL_V2_RECHECK=";
 var v2r_key4: [u8; 16] = "TL_V2_SEAL2=";
 
-@total fn v2r_halt(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn v2r_halt(code: u64) -> ! {
     exit(code);
     return 0;
 }
@@ -220,7 +220,7 @@ world v2_root_os { spawn: v2r_shm, v2r_fork, v2r_pdeath, v2r_getpid, v2r_reap, v
     return syscall6(39, 0, 0, 0, 0, 0, 0);
 }
 
-@total fn v2r_exit(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn v2r_exit(code: u64) -> ! {
     syscall6(231, code, 0, 0, 0, 0, 0);
     return 0;
 }
@@ -563,14 +563,14 @@ fn v2r_lviw(i: u64, v: u64) -> u64 {
 }
 
 // The word at p[i..i + 8) of the n-byte span p (halts outside it).
-@total @span(p, n) fn v2r_ld(p: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn v2r_ld(p: u64, n: u64, i: u64) -> u64 {
     if i > n || n - i < 8 {
         return v2r_halt(V2R_HALT);
     }
     return load64(p + i);
 }
 
-@total @span(p, n) fn v2r_st(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn v2r_st(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i > n || n - i < 8 {
         return v2r_halt(V2R_HALT);
     }

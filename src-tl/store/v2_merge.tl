@@ -492,7 +492,7 @@ fn v2e_adoptions() -> u64 {
 // --- the job ---------------------------------------------------------------------
 
 // In the child: the merge, then exit with its code (never returns).
-fn v2m_child(ppid: u64) -> u64 {
+fn v2m_child(ppid: u64) -> ! {
     v2wd_pdeath(ppid);
     // the kept (unfinalized) segments are this copy's to undo: the merge
     // roots the finalized state
@@ -565,7 +565,7 @@ fn v2m_kill(c: MjLive) -> u64 {
     return 0;
 }
 
-fn v2m_abort(code: u64) -> u64 {
+fn v2m_abort(code: u64) -> ! {
     let i = 0;
     while i < 1 fuel 1 {
         let c = v2m_unpark(i);

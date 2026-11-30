@@ -57,7 +57,7 @@ var ra_ki: u64;              // AL_KMAX u64: key indices, sorted by (address, ke
 
 // The address of key j (halts past the tables, never: al_add_key keeps its
 // owner an address index).
-@total @span(return, 20) fn ra_key_addr(j: u64) -> u64 {
+@halts("unreviewed") @span(return, 20) fn ra_key_addr(j: u64) -> u64 {
     if j >= AL_KMAX {
         rt_fatal(99);
         return al_aat(0);
@@ -146,7 +146,7 @@ fn ra_lt(x: u64, y: u64, kind: u64) -> u64 {
 }
 
 // The k-th sorted key's index (halts past the table, never).
-@total fn ra_kidx(k: u64) -> u64 {
+@halts("unreviewed") fn ra_kidx(k: u64) -> u64 {
     if k >= AL_KMAX {
         rt_fatal(99);
         return 0;
@@ -160,7 +160,7 @@ fn ra_lt(x: u64, y: u64, kind: u64) -> u64 {
 }
 
 // The i-th sorted address's index (halts past the table, never).
-@total fn ra_aidx(i: u64) -> u64 {
+@halts("unreviewed") fn ra_aidx(i: u64) -> u64 {
     if i >= AL_AMAX {
         rt_fatal(99);
         return 0;
@@ -183,7 +183,7 @@ fn ra_lt(x: u64, y: u64, kind: u64) -> u64 {
 }
 
 // The 32 bytes of the k-th sorted key.
-@total @span(return, 32) fn ra_kbytes(k: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn ra_kbytes(k: u64) -> u64 {
     let x = ra_kidx(k);
     if x >= AL_KMAX {
         rt_fatal(99);           // never: ra_kidx
@@ -193,7 +193,7 @@ fn ra_lt(x: u64, y: u64, kind: u64) -> u64 {
 }
 
 // The 20 bytes of the i-th sorted address.
-@total @span(return, 20) fn ra_abytes(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 20) fn ra_abytes(i: u64) -> u64 {
     let x = ra_aidx(i);
     if x >= AL_AMAX {
         rt_fatal(99);           // never: ra_aidx

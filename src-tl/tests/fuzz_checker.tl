@@ -694,7 +694,7 @@ fn fc_diag_is(d: u64, op: u64) -> u64 {
 
 // The child: parse the program in src and fuzz every operation; prints
 // "R acc calls sem just other wrong rng" and one "W" line per wrong ok.
-fn fc_child() -> u64 {
+fn fc_child() -> ! {
     if lex() != 0 {
         exit(9);
     }

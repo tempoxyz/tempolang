@@ -907,7 +907,7 @@ fn tlc_diag(path: u64, i: u64) -> u64 {
 // which runs gen0's module of the program.)
 var tlc_usage_s: [u8; 256] = "usage: tlc check <file.tl> | tlc run <file.tl> | tlc cost <file.tl> | tlc facts <file.tl> | tlc build0\n";
 
-@total fn tlc_usage() -> u64 {
+@total fn tlc_usage() -> ! {
     let i = 0;
     while i < 256 && tlc_usage_s[i] != 0 fuel 256 {
         put(tlc_usage_s[i]);
@@ -3234,4 +3234,4 @@ fn main() -> u64 {
     }
     return tlc_usage();
 }
-
+@halts("the compiler: a bad program or a full table stops it with its error code");

@@ -278,7 +278,7 @@ world state_r3_os { env: sr3_slurp; spawn: sr3_memfd, sr3_mapsh; disk: sr3_pwrit
     return 0;
 }
 
-fn sr3_fail(e: u64) -> u64 {
+fn sr3_fail(e: u64) -> ! {
     flush();
     sr3_say(bufaddr(sr3_m_err), 40);
     put_num(e);

@@ -155,7 +155,7 @@ fn jm_putdec(v: u64) -> u64 {
     return 0;
 }
 
-@total fn jm_halt() -> u64 {
+@halts("halt primitive: stops the process") fn jm_halt() -> ! {
     exit(70);
 }
 

@@ -124,14 +124,14 @@ fn nfin_init() -> u64 {
     return nfin_ids;
 }
 
-@total @span(return, 4096) fn nfin_bufp() -> u64 {
+@halts("unreviewed") @span(return, 4096) fn nfin_bufp() -> u64 {
     if nfin_buf == 0 {
         exit(72);
     }
     return nfin_buf;
 }
 
-@total @span(return, 96) fn nfin_ltidp() -> u64 {
+@halts("unreviewed") @span(return, 96) fn nfin_ltidp() -> u64 {
     if nfin_lt_id == 0 {
         exit(72);
     }

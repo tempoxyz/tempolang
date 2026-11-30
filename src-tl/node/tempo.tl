@@ -252,7 +252,7 @@ const T_SIG = 14;
 // A transaction inside a block's list. Pool slot i: pv = first child (the
 // tx struct), po = type, pl = 1; the struct child holds the fields.
 // tx_off/tx_len keep the EIP-2718 bytes of the last decoded tx for hashing.
-@total @rec(DEC_DEP) @span(p, n) fn dec_tx(dep: u64, i: u64, p: u64, n: u64) -> u64 {
+@halts("unreviewed") @rec(DEC_DEP) @span(p, n) fn dec_tx(dep: u64, i: u64, p: u64, n: u64) -> u64 {
     if dep == 0 {
         return fail(RLP_E_CUSTOM, p);   // never: no schema nests DEC_DEP deep
     }
@@ -345,7 +345,7 @@ const T_SIG = 14;
 // takes canonical RLP only, so they are what enc_tx_2718 writes, as
 // codec.tl enc_txl takes them); POOL when t holds none (not decoded by
 // dec_tx: kept as its bytes, or built).
-@total fn dec_tx_raw(t: u64) -> u64 {
+@halts("unreviewed") fn dec_tx_raw(t: u64) -> u64 {
     if t >= POOL { exit(99); }
     if pk[t] != K_TX {
         return POOL;
@@ -369,7 +369,7 @@ const T_SIG = 14;
 }
 
 // Writes the EIP-2718 encoding of tx slot i (no block-list wrapping).
-@effect(decode) @total fn enc_tx_2718(i: u64) -> u64 {
+@effect(decode) @halts("unreviewed") fn enc_tx_2718(i: u64) -> u64 {
     if i >= POOL {
         exit(72);                       // never: a tx slot from the pool
     }
@@ -381,7 +381,7 @@ const T_SIG = 14;
 
 // enc_len of tx slot i in its block-list form (enc_tx: a typed tx wrapped
 // as a string); enc_plen[i] = its EIP-2718 length.
-@total @rec(DEC_DEP) fn enc_tx_len(dep: u64, i: u64) -> Len {
+@halts("unreviewed") @rec(DEC_DEP) fn enc_tx_len(dep: u64, i: u64) -> Len {
     if dep == 0 || i >= POOL {
         exit(72);                       // never: pool trees nest under DEC_DEP
     }
@@ -396,7 +396,7 @@ const T_SIG = 14;
 }
 
 // enc_put of tx slot i after enc_tx_len: the bytes enc_tx writes.
-@total @rec(DEC_DEP) fn enc_tx_put(dep: u64, i: u64) -> u64 {
+@halts("unreviewed") @rec(DEC_DEP) fn enc_tx_put(dep: u64, i: u64) -> u64 {
     if dep == 0 || i >= POOL {
         exit(72);                       // never: pool trees nest under DEC_DEP
     }
@@ -432,7 +432,7 @@ fn tx_sbn(t: u64) -> u64 {
 }
 
 // The bytes enc_tx_2718(i) writes, two-pass (codec.tl enc_field2).
-@effect(decode) @total fn enc_tx_2718_2(i: u64) -> u64 {
+@effect(decode) @halts("unreviewed") fn enc_tx_2718_2(i: u64) -> u64 {
     if i >= POOL {
         exit(72);                       // never: a tx slot from the pool
     }
@@ -457,7 +457,7 @@ fn tx_sbn(t: u64) -> u64 {
     return enc_put(DEC_DEP, pv[i]);
 }
 
-@total @rec(DEC_DEP) fn enc_tx(dep: u64, i: u64) -> u64 {
+@halts("unreviewed") @rec(DEC_DEP) fn enc_tx(dep: u64, i: u64) -> u64 {
     if dep == 0 || i >= POOL {
         exit(72);                       // never: pool trees nest under DEC_DEP
     }

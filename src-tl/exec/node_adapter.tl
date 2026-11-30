@@ -96,7 +96,7 @@ fn na_init() -> u64 {
 // code trapped.
 const NA_BAD = 97;
 
-fn na_bad() -> u64 {
+fn na_bad() -> ! {
     rt_fatal(NA_BAD);
     return 0;
 }

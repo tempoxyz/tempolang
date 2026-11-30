@@ -118,7 +118,7 @@ fn r3s_wstatus() -> u64 {
     return syscall6(62, pid, sig, 0, 0, 0, 0);
 }
 
-@total fn r3s_exit(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn r3s_exit(code: u64) -> ! {
     exit(code);
     return 0;
 }

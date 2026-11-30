@@ -61,7 +61,7 @@ var np_b_buf: [u8; 4096];
 var np_out: u64;          // return / revert data
 var np_out_len: Len;
 
-@total @span(return, NP_OUTCAP) fn np_o() -> u64 {
+@halts("unreviewed") @span(return, NP_OUTCAP) fn np_o() -> u64 {
     if np_out == 0 {
         rt_fatal(98);                   // used before np_init: halt, never a read near address 0
     }
@@ -232,7 +232,7 @@ sealed Tip20Addr = np_is_tip20(a20);
     return sx_sfind(t, ai, kw, 1);
 }
 
-@grant(rawstate) @total @after(ev_use) fn np_cold_skip(a20: u64, k32: u64) -> u64 {
+@grant(rawstate) @halts("unreviewed") @after(ev_use) fn np_cold_skip(a20: u64, k32: u64) -> u64 {
     if gas_tempo < Fork.T4 || cf_gas >= wsub(gp(GP_COLD_SLOAD), gp(GP_WARM)) {
         return 0;
     }
@@ -255,7 +255,7 @@ sealed Tip20Addr = np_is_tip20(a20);
 }
 
 // SLOAD of a20 at k32 into out32 (sload_inner).
-@total @span(a20, 20, k32, 32) fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
+@halts("unreviewed") @span(a20, 20, k32, 32) fn np_sload(a20: u64, k32: u64, out32: u64) -> u64 {
     if ev_use(gp(GP_WARM)) == 0 {
         return NP_OOG;
     }
@@ -281,7 +281,7 @@ sealed Tip20Addr = np_is_tip20(a20);
 
 // SSTORE of v32 to a20 at k32 (sstore_inner): the opcode's gas, TIP-1060
 // credits, T4+ refund.
-@grant(rawstate) @total @span(a20, 20, k32, 32, v32, 32) fn np_sstore(a20: u64, k32: Slot, v32: u64) -> u64 {
+@grant(rawstate) @halts("unreviewed") @span(a20, 20, k32, 32, v32, 32) fn np_sstore(a20: u64, k32: Slot, v32: u64) -> u64 {
     if tp_pc_is_static() == 1 {
         return NP_OOG;                       // ensure_not_static: halt
     }
@@ -407,7 +407,7 @@ var np_nc_s2: u64;       // 32 bytes
 
 // initialize(fee_payer, fee_token, keychain_fee_key): s1 the payer's balance
 // slot, s2 (when haskey) the key's remaining-limit slot.
-@total @span(tok20, 20, kc20, 20, s1, 32, s2, 32) fn np_noncred_set(tok20: u64, kc20: u64, s1: u64, haskey: u64, s2: u64) -> u64 {
+@halts("unreviewed") @span(tok20, 20, kc20, 20, s1, 32, s2, 32) fn np_noncred_set(tok20: u64, kc20: u64, s1: u64, haskey: u64, s2: u64) -> u64 {
     np_noncred_init();
     if np_nc_tok == 0 || np_nc_kc == 0 || np_nc_s1 == 0 || np_nc_s2 == 0 { exit(99); }   // np_noncred_init allocates all four
     np_nc_on = 1;
@@ -437,7 +437,7 @@ var np_nc_s2: u64;       // 32 bytes
 // sstore_storage_credits for an x -> 0 clear with minting off: the credit
 // balance of owner word aw is read (warm read, cold surcharge) and left as
 // is. 0 when out of gas.
-@total fn np_credit_read(aw: u64) -> u64 {
+@halts("unreviewed") fn np_credit_read(aw: u64) -> u64 {
     if w_eq(aw, tp_cred) {
         return 1;
     }
@@ -462,7 +462,7 @@ var np_nc_s2: u64;       // 32 bytes
 
 // Warms the account of a20 (free: storage access loads it) and slot e;
 // 1 when the slot was cold.
-@total fn np_warm(a20: u64, e: u64) -> u64 {
+@halts("unreviewed") fn np_warm(a20: u64, e: u64) -> u64 {
     // e is hd_ent's entry for a20, which holds a20's account index
     if e >= SX_MAXS {
         rt_fatal(95); return 0;
@@ -476,7 +476,7 @@ var np_nc_s2: u64;       // 32 bytes
 }
 
 // TLOAD of a20 at k32 into out32.
-@total fn np_tload(a20: u64, k32: u64, out32: u64) -> u64 {
+@halts("unreviewed") fn np_tload(a20: u64, k32: u64, out32: u64) -> u64 {
     if ev_use(gp(GP_WARM)) == 0 {
         return NP_OOG;
     }
@@ -497,7 +497,7 @@ var np_nc_s2: u64;       // 32 bytes
 }
 
 // TSTORE of v32 to a20 at k32 (100).
-@total fn np_tstore(a20: u64, k32: u64, v32: u64) -> u64 {
+@halts("unreviewed") fn np_tstore(a20: u64, k32: u64, v32: u64) -> u64 {
     if tp_pc_is_static() == 1 {
         return NP_OOG;                       // ensure_not_static: halt
     }
@@ -797,7 +797,7 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
 
 // The gas a call used: what it was given less what its frame has left
 // (cf_gas only goes down while a precompile runs); halts otherwise.
-@total fn np_gas_used(gas: Gas, left: Gas) -> u64 {
+@halts("unreviewed") fn np_gas_used(gas: Gas, left: Gas) -> u64 {
     if left > gas {
         rt_fatal(99); return 0;
     }

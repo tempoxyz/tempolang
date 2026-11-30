@@ -65,7 +65,7 @@ var js_msg: [u8; 64];
 }
 
 // "json: error at byte p" on stderr, then exit 1.
-fn js_fail_at(p: u64) -> u64 {
+fn js_fail_at(p: u64) -> ! {
     flush();
     js_msg[0] = 'j';
     js_msg[1] = 's';
@@ -106,7 +106,7 @@ fn js_fail_at(p: u64) -> u64 {
     return rt_fatal(1);
 }
 
-fn js_fail() -> u64 {
+fn js_fail() -> ! {
     return js_fail_at(js_pos);
 }
 
@@ -1016,7 +1016,7 @@ fn j_put_msg(k: u64) -> u64 {
     return 0;
 }
 
-fn j_fail(what: u64, at: u64) -> u64 {
+fn j_fail(what: u64, at: u64) -> ! {
     put('e'); put('r'); put('r'); put('o'); put('r'); put(' ');
     if what == JE_HEX || what == JE_LONG {
         put('h'); put('e'); put('x');

@@ -92,7 +92,7 @@ var sd_dropped: u64;
 }
 
 // The durable image's bytes off..off + k (halts past the device).
-@total @span(return, k) fn sd_durp(off: Off, k: u64) -> u64 {
+@halts("unreviewed") @span(return, k) fn sd_durp(off: Off, k: u64) -> u64 {
     let sz = sd_size;
     if off > sz || k > sz - off {
         exit(74);
@@ -102,7 +102,7 @@ var sd_dropped: u64;
 }
 
 // The current image's bytes off..off + k (halts past the device).
-@total @span(return, k) fn sd_curp(off: Off, k: u64) -> u64 {
+@halts("unreviewed") @span(return, k) fn sd_curp(off: Off, k: u64) -> u64 {
     let sz = sd_size;
     if off > sz || k > sz - off || sz > SD_MAXSIZE {
         exit(74);
@@ -112,7 +112,7 @@ var sd_dropped: u64;
 }
 
 // The written mark of sector s (the map after the cache's data).
-@total fn sd_wget(s: u64) -> u64 {
+@halts("unreviewed") fn sd_wget(s: u64) -> u64 {
     let sz = sd_size;
     if sz > SD_MAXSIZE || s > sz {
         exit(74);
@@ -122,7 +122,7 @@ var sd_dropped: u64;
     return load8(p);
 }
 
-@total fn sd_wset(s: u64) -> u64 {
+@halts("unreviewed") fn sd_wset(s: u64) -> u64 {
     let sz = sd_size;
     if sz > SD_MAXSIZE || s > sz {
         exit(74);
@@ -134,7 +134,7 @@ var sd_dropped: u64;
 }
 
 // The pending data's bytes off..off + k (halts past the cache).
-@total @span(return, k) fn sd_datp(off: Off, k: u64) -> u64 {
+@halts("unreviewed") @span(return, k) fn sd_datp(off: Off, k: u64) -> u64 {
     let sz = sd_size;
     if off > SD_PEND_BYTES || k > SD_PEND_BYTES - off || sz > SD_MAXSIZE {
         exit(74);
@@ -174,7 +174,7 @@ var sd_dropped: u64;
 
 // A fresh, zeroed device of size bytes whose faults follow seed. Fault
 // settings (sd_rot_pct, sd_mis_pct, sd_faults) persist.
-@total fn sd_init(size: u64, seed: u64) -> u64 {
+@halts("unreviewed") fn sd_init(size: u64, seed: u64) -> u64 {
     if size % SD_SECTOR != 0 || size > SD_MAXSIZE {
         exit(71);
         return 0;
@@ -233,7 +233,7 @@ var sd_dropped: u64;
 }
 
 // n bytes of src reach the durable image at off; marks them written.
-@total @span(src, n) fn sd_land(off: Off, src: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(src, n) fn sd_land(off: Off, src: u64, n: u64) -> u64 {
     if off > SD_MAXSIZE || n > SD_MAXSIZE {
         exit(74);
         return 0;
@@ -272,7 +272,7 @@ var sd_dropped: u64;
     return 0;
 }
 
-@total @span(src, n) fn sd_push(off: Off, src: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(src, n) fn sd_push(off: Off, src: u64, n: u64) -> u64 {
     if n > SD_PEND_BYTES {
         exit(75);
         return 0;
@@ -300,7 +300,7 @@ var sd_dropped: u64;
     return 0;
 }
 
-@total @span(src, n) fn sd_write(off: Off, src: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(src, n) fn sd_write(off: Off, src: u64, n: u64) -> u64 {
     if off % SD_SECTOR != 0 || n % SD_SECTOR != 0 || n == 0 || off > sd_size || n > sd_size - off {
         exit(73);
         return 0;
@@ -329,7 +329,7 @@ var sd_dropped: u64;
     return 1;
 }
 
-@total @span(dst, n) fn sd_read(off: Off, dst: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(dst, n) fn sd_read(off: Off, dst: u64, n: u64) -> u64 {
     if off > sd_size || n > sd_size - off {
         exit(74);
         return 0;
@@ -367,7 +367,7 @@ var sd_dropped: u64;
 
 // Torn write p: a prefix of its sectors, then half the time a garbage
 // sector after it (3); outcome bits as sd_drain_one's.
-@total @pre(p < SD_PEND_MAX) fn sd_torn(p: u64) -> u64 {
+@halts("unreviewed") @pre(p < SD_PEND_MAX) fn sd_torn(p: u64) -> u64 {
     let rng = bufaddr(sd_rngw);
     let off = sd_p_off[p];
     let ln = sd_p_len[p];
@@ -403,7 +403,7 @@ var sd_dropped: u64;
 }
 
 // Scattered write p: each of its sectors lands or not.
-@total @pre(p < SD_PEND_MAX) fn sd_scatter(p: u64) -> u64 {
+@halts("unreviewed") @pre(p < SD_PEND_MAX) fn sd_scatter(p: u64) -> u64 {
     let rng = bufaddr(sd_rngw);
     let off = sd_p_off[p];
     let dat = sd_p_dat[p];
@@ -632,7 +632,7 @@ var sd_xw: [u8; 64];
 }
 
 // Pending write p per sd_sel[p]; outcome bits as sd_drain_one's.
-@total @pre(p < SD_PEND_MAX) fn sd_drain_sel(p: u64) -> u64 {
+@halts("unreviewed") @pre(p < SD_PEND_MAX) fn sd_drain_sel(p: u64) -> u64 {
     let c = sd_sel[p];
     let ln = sd_p_len[p];
     if ln > SD_PEND_BYTES || sd_p_off[p] > SD_MAXSIZE {
@@ -722,7 +722,7 @@ world simdisk_os { disk: sd_wall, sd_rall; }
 
 // The durable image to fd: its size, its sector map, then each run of
 // written sectors (in order). 0, or 1.
-@total fn sd_send_img(fd: u64) -> u64 {
+@halts("unreviewed") fn sd_send_img(fd: u64) -> u64 {
     let sz = sd_size;
     if sz > SD_MAXSIZE {
         exit(74);
@@ -892,7 +892,7 @@ world simdisk_os { disk: sd_wall, sd_rall; }
 
 // Crash point k (see sd_cm_on) to sd_cm_fd; halts (76) when the
 // receiver is gone.
-@total fn sd_cm_emit(k: u64) -> u64 {
+@halts("unreviewed") fn sd_cm_emit(k: u64) -> u64 {
     let img = 0;
     if sd_cm_sent != wadd(sd_landed, 1) {
         img = 1;
@@ -930,7 +930,7 @@ var sd_batches: u64;
     return 0;
 }
 
-@total @span(offs, n * 8, bufs, n * 8) fn sd_get_batch(offs: u64, bufs: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(offs, n * 8, bufs, n * 8) fn sd_get_batch(offs: u64, bufs: u64, n: u64) -> u64 {
     if n > 4294967296 {
         exit(74);
     }

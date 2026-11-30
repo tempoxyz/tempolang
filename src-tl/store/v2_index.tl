@@ -67,7 +67,7 @@ var v2x_ready: u64;
 var v2x_gone: u64;               // V2X_FREEB
 @range(1048577) var v2x_ngone: u64;
 
-@total fn v2x_halt(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn v2x_halt(code: u64) -> ! {
     exit(code);
     return 0;
 }
@@ -132,7 +132,7 @@ var v2x_gone: u64;               // V2X_FREEB
     return mpt_sl(v2x_g, V2X_GB, i * V2X_IE, V2X_IE);
 }
 
-@total fn v2x_nchunks(x: u64) -> u64 {
+@halts("unreviewed") fn v2x_nchunks(x: u64) -> u64 {
     if x > 1 {
         return v2x_halt(V2X_HALT);
     }

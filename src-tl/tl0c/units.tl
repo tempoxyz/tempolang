@@ -2352,3 +2352,4 @@ fn un_meter0() -> u64 {
     put(10);
     return 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

@@ -252,7 +252,7 @@ const RLP_BAD = 70;
 // builds link no runtime).
 var rlp_bad_code: u64;
 
-@trusted("traps: it never returns") fn rlp_bad() -> u64 {
+@trusted("traps: it never returns") fn rlp_bad() -> ! {
     rlp_bad_code = RLP_BAD;
     let z = 0;
     return RLP_BAD / z;

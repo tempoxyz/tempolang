@@ -309,7 +309,7 @@ var rk_m_ops: [u8; 64] = "sstore|set_account|set_code|set_cc|destroy|checkpoint|
 }
 
 // The run stops: the difference, the trail, exit 1.
-@trusted("refinement checker: test-only driver code") fn rk_fail(what: u64, a: u64, s: u64, e: u64, r: u64, n: u64) -> u64 {
+@trusted("refinement checker: test-only driver code") fn rk_fail(what: u64, a: u64, s: u64, e: u64, r: u64, n: u64) -> ! {
     rk_puts(bufaddr(rk_m_diff));
     rk_engine_name();
     rk_puts(bufaddr(rk_m_differs));
@@ -1332,7 +1332,7 @@ var rk_ptrs: [u8; 16384];
 var rk_selfp: [u8; 16] = "/proc/self/exe";
 var rk_envp: [u8; 24] = "/proc/self/environ";
 
-@trusted("raw syscalls: reads /proc/self/environ and the arguments into this file's buffers and execve(2)s /proc/self/exe with the env= variables first; returns only when execve fails") fn rk_reexec() -> u64 {
+@trusted("raw syscalls: reads /proc/self/environ and the arguments into this file's buffers and execve(2)s /proc/self/exe with the env= variables first; returns only when execve fails") fn rk_reexec() -> ! {
     let np = 0;
     let ab = bufaddr(rk_argb);
     let ao = 0;

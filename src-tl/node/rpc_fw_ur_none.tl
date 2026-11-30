@@ -11,5 +11,5 @@ var ur_sk_res: [u64; 256];
 fn ur_on() -> u64 { return 0; }
 @span(key, klen) fn ur_env_zero(key: u64, klen: u64) -> u64 { return 1; }
 fn ur_sk_room() -> u64 { return 0; }
-@span(p, n) fn ur_sk_push(op: u64, fd: u64, p: u64, n: u64, ud: u64) -> u64 { exit(77); return 0; }
+@span(p, n) fn ur_sk_push(op: u64, fd: u64, p: u64, n: u64, ud: u64) -> ! { exit(77); return 0; }
 fn ur_sk_run() -> u64 { return 0; }

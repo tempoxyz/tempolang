@@ -32,6 +32,12 @@ check0 < tests/safety/ok_must_loop.tl => tests/safety/ok_must_loop.report
 !1 check0 < tests/safety/reject_total_div.tl => tests/safety/reject_total_div.report
 !1 build0 < tests/safety/reject_total_index.tl => tests/safety/reject_total_index.out
 !1 check0 < tests/safety/reject_total_index.tl => tests/safety/reject_total_index.report
+!1 build0 < tests/safety/reject_total_halt.tl => tests/safety/reject_total_halt.out
+!1 check0 < tests/safety/reject_total_halt.tl => tests/safety/reject_total_halt.report
+!1 build0 < tests/safety/reject_halt_untyped.tl => tests/safety/reject_halt_untyped.out
+!1 check0 < tests/safety/reject_halt_untyped.tl => tests/safety/reject_halt_untyped.report
+build0 < tests/safety/ok_halts.tl
+check0 < tests/safety/ok_halts.tl => tests/safety/ok_halts.report
 !1 build0 < tests/safety/reject_infer_trusted_caller.tl => tests/safety/reject_infer_trusted_caller.out
 !1 check0 < tests/safety/reject_infer_trusted_caller.tl => tests/safety/reject_infer_trusted_caller.report
 !1 build0 < tests/safety/reject_infer_widen.tl => tests/safety/reject_infer_widen.out

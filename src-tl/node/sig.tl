@@ -308,7 +308,7 @@ var ca_top: [u64; 8];
 // Codec hook (K_SIG): nested configurable signatures re-enter sig_parse, so
 // the globals are saved around it.
 var sgs: [u64; 18];
-@total @rec(DEC_DEP) @span(a, n) fn sig_check(dep: u64, a: u64, n: u64, mode: u64) -> u64 {
+@halts("unreviewed") @rec(DEC_DEP) @span(a, n) fn sig_check(dep: u64, a: u64, n: u64, mode: u64) -> u64 {
     let d0 = sg_depth;
     if d0 > 2 {
         return SIG_E_CA;

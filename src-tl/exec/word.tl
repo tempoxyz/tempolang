@@ -683,7 +683,7 @@ const W_CDR = 93;
 }
 
 // a / b and a % b into DQ and DR (b != 0); returns 1 when b is zero.
-@total fn w_udivmod(a: u64, b: u64) -> u64 {
+@halts("unreviewed") fn w_udivmod(a: u64, b: u64) -> u64 {
     w_todig(W_CDU, a);
     w_todig(W_CDV, b);
     let n = w_dlen(W_CDV, 8);
@@ -786,7 +786,7 @@ const W_CDR = 93;
 }
 
 // d = (DU's first mmax digits) mod (DV's 8 digits); 0 when DV is zero.
-@total @pre(mmax <= 18) fn w_modfin(d: u64, mmax: u64) -> u64 {
+@halts("unreviewed") @pre(mmax <= 18) fn w_modfin(d: u64, mmax: u64) -> u64 {
     let n = w_dlen(W_CDV, 8);
     if n < 1 {
         return w_zero(d);
@@ -842,7 +842,7 @@ const W_CDR = 93;
 @total @span(d, 32, base, 32, e, 32) fn w_exp(d: u64, base: u64, e: u64) -> u64 {
     return w_exp_s(w_s(), d, base, e);
 }
-@total @span(s, 1024, d, 32, base, 32, e, 32) fn w_exp_s(s: u64, d: u64, base: u64, e: u64) -> u64 {
+@halts("unreviewed") @span(s, 1024, d, 32, base, 32, e, 32) fn w_exp_s(s: u64, d: u64, base: u64, e: u64) -> u64 {
     let r = s + W_T1;
     let b = s + W_T2;
     let x = s + W_T3;
@@ -999,7 +999,7 @@ const W_CDR = 93;
     return w_shr_fill(d, shift, v, fill);
 }
 
-@total @span(d, 32, a, 32) fn w_clz(d: u64, a: u64) -> u64 {
+@halts("unreviewed") @span(d, 32, a, 32) fn w_clz(d: u64, a: u64) -> u64 {
     let bl = w_bitlen(a);
     if bl > 256 {
         rt_fatal(99); return 0;

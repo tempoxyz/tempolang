@@ -102,7 +102,7 @@ var lv_msgs: [u8; LV_MSG_LEN] = "live: cannot write the trace\nlive: tl-ref clos
     return 0;
 }
 
-@total fn lv_die(code: u64) -> u64 {
+@total fn lv_die(code: u64) -> ! {
     flush();
     exit(code);
     return 0;
@@ -1451,4 +1451,4 @@ fn lv_seed(fork: u64, seed: u64, steps: u64) -> u64 {
     lv_put(306, 5);
     return wadd(rp_div, rn_div);
 }
-
+@halts("a test or tool: bad input or a failed check stops it");

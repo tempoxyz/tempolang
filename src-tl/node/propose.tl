@@ -3577,7 +3577,7 @@ fn pr_fx_reap(st: u64) -> u64 {
     return 0;
 }
 
-@total fn pr_fx_park(c: FxLive) -> u64 { pr_fx_pid[0] = c; pr_fx_opid = pr_ppid; return 0; }   // pr_fx_spawn set pr_ppid to this process
+@halts("unreviewed") fn pr_fx_park(c: FxLive) -> u64 { pr_fx_pid[0] = c; pr_fx_opid = pr_ppid; return 0; }   // pr_fx_spawn set pr_ppid to this process
 @total fn pr_fx_zpark(c: FxLive) -> u64 { pr_fx_pid[pr_fx_zslot() % PR_FX_Z] = c; return 0; }   // a free slot 1.. (pr_fx_reap checked one is free)
 @total fn pr_fx_zslot() -> u64 { let i = pr_fx_zfree(); if i == 0 { return 1; } return i; }
 // Finished child c, which a wait4 reaped (or which was not ours).
@@ -3603,7 +3603,7 @@ fn pr_fx_reap(st: u64) -> u64 {
 }
 
 // The child: builds and reports, then exits.
-@run(report) fn pr_fx_child(parent: u64, view: View, ts_ms: Millis, armed: PdArmed) -> u64 {
+@run(report) fn pr_fx_child(parent: u64, view: View, ts_ms: Millis, armed: PdArmed) -> ! {
     pb_fx_kid();                                   // TL_BP=1: its stream into the mapping, never sent from here
     if imp_wm_box != 0 && imp_px_pool == 1 {
         imp_px_pub = 0;                            // TL_WARM_BUILD: the verifier's workers (node/vpx.tl), not its hands

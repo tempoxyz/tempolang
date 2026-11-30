@@ -137,7 +137,7 @@ var codec_err_at: u64;
 // Child k of struct slot i (a constant-time read).
 // Halts (99) on an index past the pool, in a body short enough to inline
 // (tl0c/gen.tl IL_SMALL): a child past the pool halts at its first read.
-@total @bound(16) fn fld(i: u64, k: u64) -> u64 {
+@halts("unreviewed") @bound(16) fn fld(i: u64, k: u64) -> u64 {
     if i >= POOL { exit(99); }
     return wadd(pv[i], k);
 }
@@ -145,23 +145,23 @@ var codec_err_at: u64;
 // Slot i's value (or first child), span offset, span length (or child
 // count) and present flag: an index past the pool halts where pv[i], po[i],
 // pl[i] or pp[i] trapped.
-@total @bound(16) fn pool_v(i: u64) -> u64 {
+@halts("unreviewed") @bound(16) fn pool_v(i: u64) -> u64 {
     if i >= POOL { exit(99); }
     return pv[i];
 }
-@total @bound(16) fn pool_o(i: u64) -> u64 {
+@halts("unreviewed") @bound(16) fn pool_o(i: u64) -> u64 {
     if i >= POOL { exit(99); }
     return po[i];
 }
-@untrusted @total @bound(16) fn pool_l(i: u64) -> u64 {
+@untrusted @halts("unreviewed") @bound(16) fn pool_l(i: u64) -> u64 {
     if i >= POOL { exit(99); }
     return pl[i];
 }
-@total @bound(16) fn pool_p(i: u64) -> u64 {
+@halts("unreviewed") @bound(16) fn pool_p(i: u64) -> u64 {
     if i >= POOL { exit(99); }
     return pp[i];
 }
-@total @bound(16) fn pool_k(i: u64) -> u64 {
+@halts("unreviewed") @bound(16) fn pool_k(i: u64) -> u64 {
     if i >= POOL { exit(99); }
     return pk[i];
 }
@@ -345,7 +345,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
 
 // Recursively validates the item at p (canonical headers everywhere); dep
 // counts down from TREE_DEP.
-@total @rec(TREE_DEP) fn tree_check(dep: u64, p: u64, lim: u64) -> u64 {
+@halts("unreviewed") @rec(TREE_DEP) fn tree_check(dep: u64, p: u64, lim: u64) -> u64 {
     if dep == 0 {
         return fail(RLP_E_CUSTOM, p);
     }
@@ -377,7 +377,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
     return 0;
 }
 
-@total @rec(TREE_DEP) @span(p, n) fn tree_enc(dep: u64, p: u64, n: u64) -> u64 {
+@halts("unreviewed") @rec(TREE_DEP) @span(p, n) fn tree_enc(dep: u64, p: u64, n: u64) -> u64 {
     if dep == 0 {
         exit(72);                       // never: tree_check bounds the depth
     }
@@ -416,7 +416,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
 
 // Decodes one field of kind/arg at p into pool slot i; sets rd_end to the
 // next position. The field lies in the n bytes at p (the old lim is p + n).
-@total @rec(DEC_DEP) @span(p, n) fn dec_field(dep: u64, kind: u64, arg: u64, i: u64, p: u64, n: u64) -> u64 {
+@halts("unreviewed") @rec(DEC_DEP) @span(p, n) fn dec_field(dep: u64, kind: u64, arg: u64, i: u64, p: u64, n: u64) -> u64 {
     if dep == 0 {
         return fail(RLP_E_CUSTOM, p);   // never: no schema nests DEC_DEP deep
     }
@@ -515,7 +515,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
 
 // dec_field without its fast paths: every kind through the strict decoder
 // (drivers/node_dec_fast.tl checks the fast paths against it).
-@total @rec(DEC_DEP) @span(p, n) fn dec_field_strict(dep: u64, kind: u64, arg: u64, i: u64, p: u64, n: u64) -> u64 {
+@halts("unreviewed") @rec(DEC_DEP) @span(p, n) fn dec_field_strict(dep: u64, kind: u64, arg: u64, i: u64, p: u64, n: u64) -> u64 {
     if dep == 0 {
         return fail(RLP_E_CUSTOM, p);   // never: no schema nests DEC_DEP deep
     }
@@ -641,7 +641,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
 }
 
 // A list against schema sc into pool slot i (children allocated in the pool).
-@total @rec(DEC_DEP) @span(p, n) fn dec_struct(dep: u64, sc: u64, i: u64, p: u64, n: u64) -> u64 {
+@halts("unreviewed") @rec(DEC_DEP) @span(p, n) fn dec_struct(dep: u64, sc: u64, i: u64, p: u64, n: u64) -> u64 {
     if dep == 0 {
         return fail(RLP_E_CUSTOM, p);   // never: no schema nests DEC_DEP deep
     }
@@ -727,7 +727,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
     return 0;
 }
 
-@total @rec(DEC_DEP) @span(p, n) fn dec_listof(dep: u64, sc: u64, i: u64, p: u64, n: u64) -> u64 {
+@halts("unreviewed") @rec(DEC_DEP) @span(p, n) fn dec_listof(dep: u64, sc: u64, i: u64, p: u64, n: u64) -> u64 {
     if dep == 0 {
         return fail(RLP_E_CUSTOM, p);   // never: no schema nests DEC_DEP deep
     }
@@ -866,7 +866,7 @@ fn dec_txl_tbyte(t: u64) -> u64 {
     return 0;
 }
 
-@total @rec(DEC_DEP) fn enc_field(dep: u64, i: u64) -> u64 {
+@halts("unreviewed") @rec(DEC_DEP) fn enc_field(dep: u64, i: u64) -> u64 {
     if dep == 0 || i >= POOL {
         exit(72);                       // never: pool trees nest under DEC_DEP
     }
@@ -938,7 +938,7 @@ var enc_plen: [u64; POOL];
 }
 
 // Encoded size of tree_enc's output for the item at p.
-@total @rec(TREE_DEP) @span(p, n) fn tree_len(dep: u64, p: u64, n: u64) -> Len {
+@halts("unreviewed") @rec(TREE_DEP) @span(p, n) fn tree_len(dep: u64, p: u64, n: u64) -> Len {
     if dep == 0 {
         exit(72);                       // never: tree_check bounds the depth
     }
@@ -976,7 +976,7 @@ var enc_plen: [u64; POOL];
 
 // Encoded size of slot i (what enc_field writes); a list's payload length
 // goes to enc_plen.
-@total @rec(DEC_DEP) fn enc_len(dep: u64, i: u64) -> Len {
+@halts("unreviewed") @rec(DEC_DEP) fn enc_len(dep: u64, i: u64) -> Len {
     if dep == 0 || i >= POOL {
         exit(72);                       // never: pool trees nest under DEC_DEP
     }
@@ -1049,7 +1049,7 @@ var enc_plen: [u64; POOL];
 // A header for a payload of len bytes at wp, written straight to the buffer
 // (enc_field2 checked the room first, enc_at halts past it; no fault:
 // enc_field2 runs none).
-@total fn enc_put_hdr(base: u64, len: Len) -> u64 {
+@halts("unreviewed") fn enc_put_hdr(base: u64, len: Len) -> u64 {
     if base > 0xc0 {
         exit(72);                       // never: 0x80 or 0xc0
     }
@@ -1079,7 +1079,7 @@ var enc_plen: [u64; POOL];
 
 // Writes slot i after enc_len(i): lists as a header of enc_plen bytes, then
 // their children in place; leaves as enc_field writes them.
-@total @rec(DEC_DEP) fn enc_put(dep: u64, i: u64) -> u64 {
+@halts("unreviewed") @rec(DEC_DEP) fn enc_put(dep: u64, i: u64) -> u64 {
     if dep == 0 || i >= POOL {
         exit(72);                       // never: pool trees nest under DEC_DEP
     }

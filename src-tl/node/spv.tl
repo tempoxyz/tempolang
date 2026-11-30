@@ -49,19 +49,19 @@ var spv_l_drain: u64;         // the last drain's records (the P line's dr=)
 world spv_os { clock: spv_nanosleep; }
 // Raw syscalls without memory arguments, and the calls into files that are
 // not checked yet, each a one-line audited forwarder.
-@total fn spv_nanosleep() -> u64 { return syscall6(35, bufaddr(spv_ts), 0, 0, 0, 0, 0); }
-@total fn spv_exit_group() -> u64 { return syscall6(231, 0, 0, 0, 0, 0, 0); }
+@halts("unreviewed") fn spv_nanosleep() -> u64 { return syscall6(35, bufaddr(spv_ts), 0, 0, 0, 0, 0); }
+@halts("halt primitive: stops the process") fn spv_exit_group() -> ! { return syscall6(231, 0, 0, 0, 0, 0, 0); }
 
 // The state ring, the record payload buffer and the state record header
 // as spans (the shared words: node/val_rpc.tl spv_ctlp).
-@total @span(return, SPV_M2) fn spv_m2p() -> u64 { if spv_m2 == 0 { exit(72); } return spv_m2; }
-@total @span(return, SPV_SB) fn spv_sbp() -> u64 {
+@halts("unreviewed") @span(return, SPV_M2) fn spv_m2p() -> u64 { if spv_m2 == 0 { exit(72); } return spv_m2; }
+@halts("unreviewed") @span(return, SPV_SB) fn spv_sbp() -> u64 {
     if spv_sb == 0 {
         exit(72);
     }
     return spv_sb;
 }
-@total @span(return, SPV_EH) fn spv_ehp() -> u64 {
+@halts("unreviewed") @span(return, SPV_EH) fn spv_ehp() -> u64 {
     if spv_eh == 0 {
         exit(72);
     }

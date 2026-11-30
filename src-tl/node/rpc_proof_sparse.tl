@@ -32,7 +32,7 @@ var pf_miss: u64;     // 1: the request reached a node the witness lacks
 var pf_misses: u64;   // proof_miss lines printed
 
 // ws_post's root (state_store.tl maps it with the witness state).
-@total @span(return, 32) fn pf_post_rootp() -> u64 {
+@halts("unreviewed") @span(return, 32) fn pf_post_rootp() -> u64 {
     if ws_post_root == 0 {
         exit(SV_HALT);
     }

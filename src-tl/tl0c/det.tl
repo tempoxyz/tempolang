@@ -1153,3 +1153,4 @@ var dt_rtxt: [u8; 192] = "determinism roots \0 reach \0 seams \0 seam_calls \0 t
     }
     return 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

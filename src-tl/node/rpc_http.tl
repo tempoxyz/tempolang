@@ -149,7 +149,7 @@ fn rh_ready(fd: u64) -> u64 {
 }
 
 // Whether the follower's input holds a complete line (or ended).
-@total fn rh_line_ready() -> u64 {
+@halts("unreviewed") fn rh_line_ready() -> u64 {
     if fol_eof == 1 {
         return 1;
     }

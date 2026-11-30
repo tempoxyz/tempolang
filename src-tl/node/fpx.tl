@@ -90,7 +90,7 @@ world fpx_os { clock: fpx_nap; }
     return 0;
 }
 
-@total @span(return, 8) fn fpx_done_w(w: u64) -> u64 {
+@halts("unreviewed") @span(return, 8) fn fpx_done_w(w: u64) -> u64 {
     if w >= PX_MAXW {
         exit(95);
     }
@@ -115,23 +115,23 @@ fn fpx_init() -> u64 {
     return 0;
 }
 // The mappings fpx_init made (each 0 before it).
-@total @span(return, 4096) fn fpx_ctlm() -> u64 {
+@halts("unreviewed") @span(return, 4096) fn fpx_ctlm() -> u64 {
     if fpx_ctl == 0 { exit(95); }
     return fpx_ctl;
 }
-@total @span(return, FPX_LOG) fn fpx_logm() -> u64 {
+@halts("unreviewed") @span(return, FPX_LOG) fn fpx_logm() -> u64 {
     if fpx_log == 0 { exit(95); }
     return fpx_log;
 }
-@total @span(return, FPX_BUF) fn fpx_paym() -> u64 {
+@halts("unreviewed") @span(return, FPX_BUF) fn fpx_paym() -> u64 {
     if fpx_pay == 0 { exit(95); }
     return fpx_pay;
 }
-@total @span(return, FPX_BUF) fn fpx_bufm() -> u64 {
+@halts("unreviewed") @span(return, FPX_BUF) fn fpx_bufm() -> u64 {
     if fpx_buf == 0 { exit(95); }
     return fpx_buf;
 }
-@total @span(return, FPX_HDR) fn fpx_ehm() -> u64 {
+@halts("unreviewed") @span(return, FPX_HDR) fn fpx_ehm() -> u64 {
     if fpx_eh == 0 { exit(95); }
     return fpx_eh;
 }

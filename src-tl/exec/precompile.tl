@@ -101,7 +101,7 @@ fn pc_init() -> u64 {
     return sha256_to(p, len, out);
 }
 
-@total @span(p, len) fn pc_x_sha_blocks(p: u64, len: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(p, len) fn pc_x_sha_blocks(p: u64, len: u64, n: u64) -> u64 {
     if n > len / 64 {
         rt_fatal(SPAN_BAD); return 0;
     }

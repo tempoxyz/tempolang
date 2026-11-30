@@ -2103,3 +2103,4 @@ fn rg_gcap_ok(g: u64, c: u64) -> u64 {
     }
     return d == 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

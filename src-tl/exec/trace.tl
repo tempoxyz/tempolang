@@ -206,19 +206,19 @@ fn tr_begin() -> u64 {
 }
 
 // Frame f's record (node/rpc_trace*.tl read it).
-@total fn tr_fr(f: u64) -> u64 {
+@halts("unreviewed") fn tr_fr(f: u64) -> u64 {
     if f >= TR_PIDX { rt_fatal(99); return 0; }
     return tr_f + TR_FS * f;
 }
 
 // Word w of frame f's record, and a store to it.
-@total fn tr_fw(f: u64, w: u64) -> u64 {
+@halts("unreviewed") fn tr_fw(f: u64, w: u64) -> u64 {
     if f >= TR_MAXF { rt_fatal(99); return 0; }
     if w >= TR_FSW { rt_fatal(99); return 0; }
     return span_ld64(tr_fm(), TR_FW, f * TR_FSW + w);
 }
 
-@total fn tr_fsw(f: u64, w: u64, v: u64) -> u64 {
+@halts("unreviewed") fn tr_fsw(f: u64, w: u64, v: u64) -> u64 {
     if f >= TR_MAXF { rt_fatal(99); return 0; }
     if w >= TR_FSW { rt_fatal(99); return 0; }
     span_st64(tr_fm(), TR_FW, f * TR_FSW + w, v);
@@ -226,7 +226,7 @@ fn tr_begin() -> u64 {
 }
 
 // Byte off of frame f's record, with 32 bytes from there inside it.
-@total fn tr_fp(f: u64, off: u64) -> u64 {
+@halts("unreviewed") fn tr_fp(f: u64, off: u64) -> u64 {
     if f >= TR_MAXF { rt_fatal(99); return 0; }
     if off > TR_FS32 { rt_fatal(99); return 0; }
     return tr_f + TR_FS * f + off;
@@ -340,7 +340,7 @@ fn tr_exit(st: u64, left: Gas, out: u64, outn: u64) -> u64 {
 }
 
 // The open frame's halt reason (set before tr_exit; the first one stays).
-@total fn tr_fail(h: Halt) -> u64 {
+@halts("unreviewed") fn tr_fail(h: Halt) -> u64 {
     let cur = tr_cur;
     if cur == 0 {
         return 0;
@@ -368,7 +368,7 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
 }
 
 // The open frame calls a precompile.
-@total fn tr_mark_pre() -> u64 {
+@halts("unreviewed") fn tr_mark_pre() -> u64 {
     let cur = tr_cur;
     if cur != 0 {
         if cur > TR_MAXF { rt_fatal(99); return 0; }
@@ -381,7 +381,7 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
 // (evm.tl ev_exec_frame, before it restores the caller): the reasons revm
 // names, from the same checks ev_run makes.
 // op is a byte, stk an arena stack of at most 1024 words.
-@total @pre(op < 256 && sp <= 1024 && stk < 140737488355328) fn tr_halt(op: u64, gas: Gas, sp: u64, stat: u64, stk: u64, rdlen: u64) -> u64 {
+@halts("unreviewed") @pre(op < 256 && sp <= 1024 && stk < 140737488355328) fn tr_halt(op: u64, gas: Gas, sp: u64, stat: u64, stk: u64, rdlen: u64) -> u64 {
     let h = Halt.OutOfGas;
     let t = ev_tab[op];
     // CALL's value word is zero (a CALL that got here has its 7 words)
@@ -468,7 +468,7 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
 }
 
 // A store to word w of log record l.
-@total fn tr_lsw(l: u64, w: u64, v: u64) -> u64 {
+@halts("unreviewed") fn tr_lsw(l: u64, w: u64, v: u64) -> u64 {
     if l >= TR_MAXL { rt_fatal(99); return 0; }
     if w >= TR_LSW { rt_fatal(99); return 0; }
     span_st64(tr_lm(), TR_LW, l * TR_LSW + w, v);
@@ -478,31 +478,31 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
 // ---- touched state ---------------------------------------------------------
 
 // Account and slot records (node/rpc_trace*.tl read them).
-@total fn tr_acct(j: u64) -> u64 {
+@halts("unreviewed") fn tr_acct(j: u64) -> u64 {
     if j >= TR_PIDX { rt_fatal(99); return 0; }
     return tr_a + TR_AS * j;
 }
 
-@total fn tr_slot(j: u64) -> u64 {
+@halts("unreviewed") fn tr_slot(j: u64) -> u64 {
     if j >= TR_PIDX { rt_fatal(99); return 0; }
     return tr_s + TR_SS * j;
 }
 
 // Byte off of account j's record, with 32 bytes from there inside it.
-@total fn tr_ap(j: u64, off: u64) -> u64 {
+@halts("unreviewed") fn tr_ap(j: u64, off: u64) -> u64 {
     if j >= TR_MAXA { rt_fatal(99); return 0; }
     if off > TR_AS32 { rt_fatal(99); return 0; }
     return tr_a + TR_AS * j + off;
 }
 
 // Word w of account j's record, and a store to it.
-@total fn tr_ar(j: u64, w: u64) -> u64 {
+@halts("unreviewed") fn tr_ar(j: u64, w: u64) -> u64 {
     if j >= TR_MAXA { rt_fatal(99); return 0; }
     if w >= TR_ASW { rt_fatal(99); return 0; }
     return span_ld64(tr_am(), TR_AW, j * TR_ASW + w);
 }
 
-@total fn tr_asw(j: u64, w: u64, v: u64) -> u64 {
+@halts("unreviewed") fn tr_asw(j: u64, w: u64, v: u64) -> u64 {
     if j >= TR_MAXA { rt_fatal(99); return 0; }
     if w >= TR_ASW { rt_fatal(99); return 0; }
     span_st64(tr_am(), TR_AW, j * TR_ASW + w, v);
@@ -510,7 +510,7 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
 }
 
 // Byte off of slot e's record, with 32 bytes from there inside it.
-@total fn tr_sp(e: u64, off: u64) -> u64 {
+@halts("unreviewed") fn tr_sp(e: u64, off: u64) -> u64 {
     if e >= TR_MAXS { rt_fatal(99); return 0; }
     if off > TR_SS32 { rt_fatal(99); return 0; }
     return tr_s + TR_SS * e + off;
@@ -527,7 +527,7 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
     return jr_w + 32 * j;
 }
 
-@total fn tr_ep(e: u64, off: u64) -> u64 {
+@halts("unreviewed") fn tr_ep(e: u64, off: u64) -> u64 {
     if e >= SX_MAXS { rt_fatal(99); return 0; }
     if off > TR_SE32 { rt_fatal(99); return 0; }
     if sx_sto == 0 { rt_fatal(99); return 0; }      // before sx_init
@@ -687,24 +687,24 @@ var tr_pend: [u64; 1026];    // per frame depth: its open step + 1
 @trusted("tr_heap is 0 or the TR_HEAP-byte mapping tr_init made (its only assignment); halts on 0") @span(return, TR_HEAP) fn tr_hm() -> u64 { if tr_heap == 0 { rt_fatal(99); return 0; } return tr_heap; }
 
 // Step i's records (node/rpc_trace*.tl read them).
-@total fn tr_sr(i: u64) -> u64 {
+@halts("unreviewed") fn tr_sr(i: u64) -> u64 {
     if i >= TR_PIDX { rt_fatal(99); return 0; }
     return tr_st + TR_STS * i;
 }
 
-@total fn tr_sr2(i: u64) -> u64 {
+@halts("unreviewed") fn tr_sr2(i: u64) -> u64 {
     if i >= TR_PIDX { rt_fatal(99); return 0; }
     return tr_st2 + TR_STS2 * i;
 }
 
 // Word w of step i's first record, and a store to it.
-@total fn tr_s1(i: u64, w: u64) -> u64 {
+@halts("unreviewed") fn tr_s1(i: u64, w: u64) -> u64 {
     if i >= TR_MAXST { rt_fatal(99); return 0; }
     if w >= TR_STSW { rt_fatal(99); return 0; }
     return span_ld64(tr_stm(), TR_STW, i * TR_STSW + w);
 }
 
-@total fn tr_s1w(i: u64, w: u64, v: u64) -> u64 {
+@halts("unreviewed") fn tr_s1w(i: u64, w: u64, v: u64) -> u64 {
     if i >= TR_MAXST { rt_fatal(99); return 0; }
     if w >= TR_STSW { rt_fatal(99); return 0; }
     span_st64(tr_stm(), TR_STW, i * TR_STSW + w, v);
@@ -712,13 +712,13 @@ var tr_pend: [u64; 1026];    // per frame depth: its open step + 1
 }
 
 // Word w of step i's second record, and a store to it.
-@total fn tr_s2(i: u64, w: u64) -> u64 {
+@halts("unreviewed") fn tr_s2(i: u64, w: u64) -> u64 {
     if i >= TR_MAXST { rt_fatal(99); return 0; }
     if w >= TR_STS2W { rt_fatal(99); return 0; }
     return span_ld64(tr_st2m(), TR_ST2W, i * TR_STS2W + w);
 }
 
-@total fn tr_s2w(i: u64, w: u64, v: u64) -> u64 {
+@halts("unreviewed") fn tr_s2w(i: u64, w: u64, v: u64) -> u64 {
     if i >= TR_MAXST { rt_fatal(99); return 0; }
     if w >= TR_STS2W { rt_fatal(99); return 0; }
     span_st64(tr_st2m(), TR_ST2W, i * TR_STS2W + w, v);
@@ -726,7 +726,7 @@ var tr_pend: [u64; 1026];    // per frame depth: its open step + 1
 }
 
 // Byte off of step i's second record, with 32 bytes from there inside it.
-@total fn tr_s2p(i: u64, off: u64) -> u64 {
+@halts("unreviewed") fn tr_s2p(i: u64, off: u64) -> u64 {
     if i >= TR_MAXST { rt_fatal(99); return 0; }
     if off > TR_STS232 { rt_fatal(99); return 0; }
     return tr_st2 + TR_STS2 * i + off;
@@ -734,7 +734,7 @@ var tr_pend: [u64; 1026];    // per frame depth: its open step + 1
 
 // The running frame's stack word k from the top (k at most its height):
 // the stack is at most 1024 words in user memory.
-@total fn tr_stk(k: u64) -> u64 {
+@halts("unreviewed") fn tr_stk(k: u64) -> u64 {
     let sp = cf_sp;
     let stk = cf_stk;
     if sp > 1024 { rt_fatal(99); return 0; }
@@ -744,7 +744,7 @@ var tr_pend: [u64; 1026];    // per frame depth: its open step + 1
 }
 
 // The running frame's memory bytes (below 2^47).
-@total fn tr_msz() -> u64 {
+@halts("unreviewed") fn tr_msz() -> u64 {
     let mw = cf_mwords;
     if mw > TR_MAXMW { rt_fatal(99); return 0; }
     return 32 * mw;
@@ -816,7 +816,7 @@ fn tr_step_end(i: u64, gas: Gas) -> u64 {
 // on the stack (revm-inspectors memory_write_range): its offset into
 // *off, length returned, TRS_NONE for none.
 var tr_moff: u64;
-@total fn tr_mem_range(op: u64) -> u64 {
+@halts("unreviewed") fn tr_mem_range(op: u64) -> u64 {
     let a = 0;
     let b = 0;
     let fixed = 0;
@@ -944,7 +944,7 @@ fn tr_step(pc: u64, op: u64) -> u64 {
 
 // The running frame's open step took the gas up to now (a call or create
 // forwarded its gas).
-@total fn tr_step_cost() -> u64 {
+@halts("unreviewed") fn tr_step_cost() -> u64 {
     let d = cf_depth;
     if d >= 1026 { rt_fatal(99); return 0; }
     let pe = tr_pend[d];

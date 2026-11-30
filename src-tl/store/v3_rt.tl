@@ -268,7 +268,7 @@ var v3t_wof0: u64;                       // the owner's handle page (v3t_wof, in
 var v3t_m_own: [u8; 64] = "\nv3_rt: a write outside the table's owner (forked), site ";
 const V3T_E_OWN = 92;                    // v3t_own's exit
 
-@total fn v3t_halt(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn v3t_halt(code: u64) -> ! {
     exit(code);
     return 0;
 }
@@ -311,7 +311,7 @@ world v3_rt_os { spawn: v3t_wof, v3t_shm; clock: v3t_rd_nap; }
 
 // The owner's token, for a write by the caller at site (a number its
 // file lists; 0 the drivers); outside the owner: a message and exit 92.
-@total fn v3t_own(site: u64) -> V3Own {
+@halts("unreviewed") fn v3t_own(site: u64) -> V3Own {
     if v3t_wof0 == 0 || pf_r64(v3t_wp(), 4096, 0) != 1 {
         flush();
         let i = 0;
@@ -692,7 +692,7 @@ fn v3t_ahead() -> u64 {
 }
 
 // 32 bytes at d + doff (d of dn bytes) from s + soff (s of sn bytes).
-@total @span(d, dn, s, sn) fn v3t_cp32(d: u64, dn: u64, doff: u64, s: u64, sn: u64, soff: u64) -> u64 {
+@halts("unreviewed") @span(d, dn, s, sn) fn v3t_cp32(d: u64, dn: u64, doff: u64, s: u64, sn: u64, soff: u64) -> u64 {
     if doff > dn || dn - doff < 32 || soff > sn || sn - soff < 32 {
         return v3t_halt(V3T_HALT);
     }
@@ -711,7 +711,7 @@ fn v3t_ahead() -> u64 {
     return 0;
 }
 
-@total @span(d, dn) fn v3t_z32(d: u64, dn: u64, doff: u64) -> u64 {
+@halts("unreviewed") @span(d, dn) fn v3t_z32(d: u64, dn: u64, doff: u64) -> u64 {
     if doff > dn || dn - doff < 32 {
         return v3t_halt(V3T_HALT);
     }
@@ -720,7 +720,7 @@ fn v3t_ahead() -> u64 {
 }
 
 // 1 when the 32 bytes at a + aoff and b + boff are equal.
-@total @span(a, an, b, bn) fn v3t_eq32(a: u64, an: u64, aoff: u64, b: u64, bn: u64, boff: u64) -> u64 {
+@halts("unreviewed") @span(a, an, b, bn) fn v3t_eq32(a: u64, an: u64, aoff: u64, b: u64, bn: u64, boff: u64) -> u64 {
     if aoff > an || an - aoff < 32 || boff > bn || bn - boff < 32 {
         return v3t_halt(V3T_HALT);
     }
@@ -898,7 +898,7 @@ fn v3t_gate_map() -> u64 {
 }
 
 // 1 when entry span p (n bytes) holds the 20-byte address at off.
-@total @span(p, n, addr, 20) fn v3t_aeq(p: u64, n: u64, off: u64, addr: u64) -> u64 {
+@halts("unreviewed") @span(p, n, addr, 20) fn v3t_aeq(p: u64, n: u64, off: u64, addr: u64) -> u64 {
     if off > n || n - off < 24 {
         return v3t_halt(V3T_HALT);
     }
@@ -911,7 +911,7 @@ fn v3t_gate_map() -> u64 {
     return 1;
 }
 
-@total @span(p, n, addr, 20) fn v3t_aset(p: u64, n: u64, off: u64, addr: u64) -> u64 {
+@halts("unreviewed") @span(p, n, addr, 20) fn v3t_aset(p: u64, n: u64, off: u64, addr: u64) -> u64 {
     if off > n || n - off < 24 {
         return v3t_halt(V3T_HALT);
     }
@@ -1029,7 +1029,7 @@ fn v3t_gate_map() -> u64 {
     return 1;
 }
 
-@total fn v3t_table_full() -> u64 {
+@halts("halt primitive: stops the process") fn v3t_table_full() -> ! {
     return v3t_halt(V3T_HALT);
 }
 

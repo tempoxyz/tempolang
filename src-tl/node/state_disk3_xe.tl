@@ -140,7 +140,7 @@ var d3e_m_bad: [u8; 48] = "\nstate_disk3: xe seam: a call outside it, site ";
 var d3e_m_reuse: [u8; 64] = "\nstate_disk3: xe stager: a kid freed before its block, kid ";
 var d3e_m_rblk: [u8; 8] = " block ";
 
-@total fn d3e_bad(site: u64) -> u64 {
+@halts("halt primitive: stops the process") fn d3e_bad(site: u64) -> ! {
     flush();
     d3_say(bufaddr(d3e_m_bad), 48);
     put_num(site);
@@ -1562,7 +1562,7 @@ fn d3_fv_take() -> u64 {
     return 0;
 }
 
-fn d3e_fv_chkbad(kind: u64) -> u64 {
+fn d3e_fv_chkbad(kind: u64) -> ! {
     flush();
     d3_say(bufaddr(d3e_m_fvchk), 41);
     put_num(kind);

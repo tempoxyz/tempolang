@@ -91,7 +91,7 @@ var ep_pathn: u64;          // the byte length of the last ep_path string
 }
 
 // A height past 2^64 halts (rt_fatal 70), as its overflow trapped.
-@total fn ep_first(e: u64) -> u64 {
+@halts("unreviewed") fn ep_first(e: u64) -> u64 {
     let l = ep_len;
     if l == 0 {
         return 0;
@@ -107,7 +107,7 @@ var ep_pathn: u64;          // the byte length of the last ep_path string
     return x;
 }
 
-@total fn ep_last(e: u64) -> u64 {
+@halts("unreviewed") fn ep_last(e: u64) -> u64 {
     let l = ep_len;
     if l != 0 && l <= 0xffffffff && e < 0xffffffff {
         return (e + 1) * l - 1;
@@ -141,7 +141,7 @@ var ep_pathn: u64;          // the byte length of the last ep_path string
 }
 
 // -1 / 0 / 1 as 0 / 1 / 2 for a < b, a == b, a > b over n bytes.
-@total @span(a, n, b, n) fn ep_cmp(a: u64, b: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(a, n, b, n) fn ep_cmp(a: u64, b: u64, n: u64) -> u64 {
     // past 4096 bytes the loop ran out of fuel (trapped) unless the bytes
     // differ earlier: compare the first 4096 and halt where it trapped
     let i = 0;
@@ -169,7 +169,7 @@ var ep_pathn: u64;          // the byte length of the last ep_path string
     return 0;
 }
 
-@total @span(d, n, s, n) fn ep_cpy(d: u64, s: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(d, n, s, n) fn ep_cpy(d: u64, s: u64, n: u64) -> u64 {
     if n > 1048576 {
         rt_fatal(70);
         return 0;
@@ -184,7 +184,7 @@ var ep_pathn: u64;          // the byte length of the last ep_path string
 
 // A set at cw_pos of buf (UInt n in lo..EP_MAXSET, then n strictly
 // increasing 32-byte keys); n, cw_err on a violation.
-@total @pre(buf < EP_AMAX) @span(buf, bn)
+@halts("unreviewed") @pre(buf < EP_AMAX) @span(buf, bn)
 fn ep_set(buf: u64, bn: Len, lo: u64) -> u64 {
     let n = cw_uint_s(buf, bn, 32);
     if cw_err != 0 || n < lo || n > EP_MAXSET {
@@ -242,7 +242,7 @@ fn ep_set(buf: u64, bn: Len, lo: u64) -> u64 {
 }
 
 // Index of the 32-byte key k in the set encoding at s (count n), or U64_ALL.
-@total @span(s, sn, k, 32) fn ep_set_find(s: u64, sn: u64, n: u64, k: u64) -> u64 {
+@halts("unreviewed") @span(s, sn, k, 32) fn ep_set_find(s: u64, sn: u64, n: u64, k: u64) -> u64 {
     if n > EP_MAXSET {
         rt_fatal(70);
         return U64_ALL;
@@ -270,7 +270,7 @@ fn ep_set(buf: u64, bn: Len, lo: u64) -> u64 {
         | ((mem_ld8(g, m, 3) & 255) << 8) | (mem_ld8(g, m, 4) & 255);
 }
 
-@total @span(a, n) fn ep_outcome(a: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(a, n) fn ep_outcome(a: u64, n: u64) -> u64 {
     if a >= EP_AMAX || n >= EP_AMAX {
         rt_fatal(70);
         return 0;
@@ -504,7 +504,7 @@ fn ep_set(buf: u64, bn: Len, lo: u64) -> u64 {
 }
 
 // Byte i of the dn bytes at d; halts when i is out of range.
-@total @span(d, dn) fn ep_get8(d: u64, dn: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(d, dn) fn ep_get8(d: u64, dn: u64, i: u64) -> u64 {
     if i >= dn {
         rt_fatal(70);
         return 0;
@@ -513,7 +513,7 @@ fn ep_set(buf: u64, bn: Len, lo: u64) -> u64 {
 }
 
 // Byte i of the dn bytes at d set to v; halts when i or v is out of range.
-@total @span(d, dn) fn ep_put8(d: u64, dn: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(d, dn) fn ep_put8(d: u64, dn: u64, i: u64, v: u64) -> u64 {
     if i >= dn || v > 255 {
         rt_fatal(70);
         return 0;
@@ -524,7 +524,7 @@ fn ep_set(buf: u64, bn: Len, lo: u64) -> u64 {
 
 // Index of the first 0 in the sn bytes at s; halts when none is within
 // min(sn, 4096) bytes.
-@total @span(s, sn) fn ep_strlen(s: u64, sn: u64) -> u64 {
+@halts("unreviewed") @span(s, sn) fn ep_strlen(s: u64, sn: u64) -> u64 {
     let n = 0;
     while n < 4096 && n < sn fuel 4096 {
         if mem_ld8(s, sn, n) == 0 {
@@ -539,7 +539,7 @@ fn ep_set(buf: u64, bn: Len, lo: u64) -> u64 {
 
 // "base.<tag><e>" (base and tag 0-terminated strings in their bsn and tsn
 // bytes; no <e> when e is U64_ALL) as a new arena string of ep_pathn bytes.
-@total @span(base, bsn, tag, tsn) fn ep_path(base: u64, bsn: u64, tag: u64, tsn: u64, e: u64) -> u64 {
+@halts("unreviewed") @span(base, bsn, tag, tsn) fn ep_path(base: u64, bsn: u64, tag: u64, tsn: u64, e: u64) -> u64 {
     let bn = ep_strlen(base, bsn);
     let tn = ep_strlen(tag, tsn);
     if bn > 4096 || tn > 4096 {

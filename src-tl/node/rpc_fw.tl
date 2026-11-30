@@ -68,14 +68,14 @@ var vr_n_fr: u64;            // and the calls it admitted from the rings
 var fw_efd: [u64; 16];       // and its eventfd + 1
 
 // Worker s's header, and its entry for ring position i.
-@total @span(return, 128) fn rfr_hdr(s: u64) -> u64 {
+@halts("unreviewed") @span(return, 128) fn rfr_hdr(s: u64) -> u64 {
     if fw_ring == 0 || s >= 64 {
         rt_fatal(93);
     }
     return mem_sl(fw_ring, FW_RING, 128 * s, 128);
 }
 
-@total @span(return, RFR_ES) fn rfr_ent(s: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(return, RFR_ES) fn rfr_ent(s: u64, i: u64) -> u64 {
     if fw_ring == 0 || s >= FW_MAX {
         rt_fatal(93);
     }
@@ -355,14 +355,14 @@ var fw_k_ur: [u8; 16] = "TL_FW_URING=";
 }
 
 // Connection c's request and answer buffers.
-@total @span(return, FW_IB) fn fw_ibuf(c: u64) -> u64 {
+@halts("unreviewed") @span(return, FW_IB) fn fw_ibuf(c: u64) -> u64 {
     if fw_ib == 0 || c >= FW_CN {
         rt_fatal(93);
     }
     return mem_sl(fw_ib, FW_IBT, c * FW_IB, FW_IB);
 }
 
-@total @span(return, FW_OB) fn fw_obuf(c: u64) -> u64 {
+@halts("unreviewed") @span(return, FW_OB) fn fw_obuf(c: u64) -> u64 {
     if fw_ob == 0 || c >= FW_CN {
         rt_fatal(93);
     }
@@ -373,7 +373,7 @@ var fw_k_ur: [u8; 16] = "TL_FW_URING=";
 // rendered when every call was staged, each with its hash as its result
 // (node/rpc_pool.tl rfr_dispatch), which is the answer when the validator
 // admitted them all (fw_answer).
-@total @span(return, FW_PAB) fn fw_pacell(c: u64, j: u64) -> u64 {
+@halts("unreviewed") @span(return, FW_PAB) fn fw_pacell(c: u64, j: u64) -> u64 {
     if fw_pa == 0 || c >= FW_CN {
         rt_fatal(93);
     }
@@ -394,7 +394,7 @@ var fw_k_ur: [u8; 16] = "TL_FW_URING=";
     return 1;
 }
 
-@total @span(return, FW_SB) fn fw_sbuf() -> u64 {
+@halts("unreviewed") @span(return, FW_SB) fn fw_sbuf() -> u64 {
     if fw_sb == 0 {
         rt_fatal(93);
     }

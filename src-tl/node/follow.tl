@@ -30,7 +30,7 @@ world follow_os { clock: fol_now_us; }
 
 // Moves inb[ip..in_len] to the front (fol_line calls it with ip <= fol_scan
 // <= in_len <= IN_CAP).
-@total fn fol_compact() -> u64 {
+@halts("unreviewed") fn fol_compact() -> u64 {
     let m = in_len;
     let p = ip;
     if m > IN_CAP || p > m || fol_scan < p {
@@ -197,7 +197,7 @@ var fol_r_root: StateRoot;   // 32 per slot
 }
 
 // Forgets ring blocks above num (they are on the abandoned branch).
-@total fn fol_ring_drop_above(num: u64, upto: u64) -> u64 {
+@halts("unreviewed") fn fol_ring_drop_above(num: u64, upto: u64) -> u64 {
     if num == 0xffffffffffffffff || upto == 0xffffffffffffffff {
         rt_fatal(97);                   // num + 1 or the walk past upto overflows: halts as the old loop trapped
         return 0;

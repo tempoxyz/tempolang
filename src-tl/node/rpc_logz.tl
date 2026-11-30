@@ -124,7 +124,7 @@ var lz_k_chk: [u8; 16] = "TL_RPC_LZ_CHECK=";
 }
 
 // Dictionary value id (32 bytes; halts past the dictionary).
-@total @span(return, 32) fn lz_val(id: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn lz_val(id: u64) -> u64 {
     if lz_dict == 0 || id >= lz_n || id >= LZ_DCAP {
         rt_fatal(99);
     }
@@ -664,7 +664,7 @@ var rs_lgenc: u64;           // 1: it is lz_scr's decoded copy (at lz_dp)
 // The receipt logs of tx entry e (RS_TX bytes) of slot s as their RLP list:
 // its length (0: no logs), decoding an encoded list into lz_scr, where
 // rs_logs_at finds it until the next rs_logs_len.
-@total @span(e, 128) fn rs_logs_len(s: u64, e: u64) -> Len {
+@halts("unreviewed") @span(e, 128) fn rs_logs_len(s: u64, e: u64) -> Len {
     let w = load64(e + 120);
     let n = w & LZ_LEN;
     rs_lgn = n;
@@ -684,7 +684,7 @@ var rs_lgenc: u64;           // 1: it is lz_scr's decoded copy (at lz_dp)
 
 // Its n bytes (n the length rs_logs_len gave for the same s and e; halts
 // otherwise).
-@total @span(e, 128, return, n) fn rs_logs_at(s: u64, e: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(e, 128, return, n) fn rs_logs_at(s: u64, e: u64, n: u64) -> u64 {
     if n != rs_lgn {
         rt_fatal(99);
     }

@@ -257,7 +257,7 @@ var rk_m_rel: [u8; 16] = "release";
     return 0;
 }
 
-@trusted("refinement checker: reads the frames' ops up to rk_d") fn rk_fail(ph: u64, what: u64, key: u64) -> u64 {
+@trusted("refinement checker: reads the frames' ops up to rk_d") fn rk_fail(ph: u64, what: u64, key: u64) -> ! {
     rk_puts(bufaddr(rk_m_head));
     rk_phase(ph);
     mv_put(' '); mv_put('w'); mv_put('h'); mv_put('a'); mv_put('t'); mv_put('=');

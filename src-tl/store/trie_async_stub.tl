@@ -25,7 +25,7 @@ var ta_idle_us: u64;
 var ta_max_us: u64;
 var ta_nbig: u64;
 
-@trusted("stub: a follower build without the full state refuses an A line and halts (exit 8)") fn ta_start() -> u64 {
+@trusted("stub: a follower build without the full state refuses an A line and halts (exit 8)") fn ta_start() -> ! {
     exit(8);
     return 1;
 }

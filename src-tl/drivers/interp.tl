@@ -621,4 +621,4 @@ var di_ab: u64;
     }
     return pa_ty[j];
 }
-
+@halts("a test or tool: bad input or a failed check stops it");

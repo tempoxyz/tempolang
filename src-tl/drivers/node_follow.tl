@@ -1397,7 +1397,7 @@ fn ys_ring_new() -> u64 {
 }
 
 // Re-executes the follower in a child just forked (exit 127 when that fails).
-@trusted("execve(2) of the exec block ys_execblk wrote at s (s + 64 the NUL-terminated path, s the argv array, s + 16 the envp array, their strings inside its 512 bytes), in a child just forked, then exit_group(2) 127 when execve returns") fn ys_exec(s: u64) -> u64 {
+@trusted("execve(2) of the exec block ys_execblk wrote at s (s + 64 the NUL-terminated path, s the argv array, s + 16 the envp array, their strings inside its 512 bytes), in a child just forked, then exit_group(2) 127 when execve returns") fn ys_exec(s: u64) -> ! {
     syscall6(59, s + 64, s, s + 16, 0, 0, 0);
     return syscall6(231, 127, 0, 0, 0, 0, 0);
 }
@@ -2106,7 +2106,7 @@ fn ys_stop() -> u64 {
 
 // The drain: an exit while workers may be running (do_block's first bad
 // block, a pipelined verifier's fork failing) ends every worker first.
-fn ys_exit(code: u64) -> u64 {
+fn ys_exit(code: u64) -> ! {
     let w = 0;
     while w < YS_MAXW fuel YS_MAXW {
         let c = ys_unpark(w);
@@ -3230,3 +3230,4 @@ fn main() -> u64 {
     }
     return 0;
 }
+@halts("a test or tool: bad input or a failed check stops it");

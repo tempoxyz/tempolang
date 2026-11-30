@@ -634,3 +634,4 @@ fn ln_ge(a: u64, b: u64) -> u64 {
     ln_eoff = ln_skip(i, e);
     return LN_E_FULL;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

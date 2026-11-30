@@ -189,7 +189,7 @@ var rp_edits: u64;
 var rp_okref: u64;
 var cov_ok: [u64; MAX_OPS];
 
-@total fn tr_die(code: u64) -> u64 {
+@total fn tr_die(code: u64) -> ! {
     flush();
     exit(code);
     return 0;
@@ -1249,3 +1249,4 @@ var sc_cells: u64;
     put_msg(633, 9); // " permits\n"
     return 0;
 }
+@halts("a test or tool: bad input or a failed check stops it");

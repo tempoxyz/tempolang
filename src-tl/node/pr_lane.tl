@@ -75,7 +75,7 @@ fn prl_short(l: u64) -> u64 {
 // pr_lmin's walk of lane l from its first live entry p found the earliest
 // arrival m: the loose lane's must be p's own (TL_LOOSE_KEY=0, the check).
 @insns(37)
-@total fn prl_walked(l: u64, p: u64, m: u64) -> u64 {
+@halts("unreviewed") fn prl_walked(l: u64, p: u64, m: u64) -> u64 {
     if l == PR_LOOSE && m != pr_seq(p) {
         rt_fatal(98);
     }

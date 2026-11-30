@@ -267,7 +267,7 @@ fn pf_snappy_on() -> u64 {
     return argv(i, pf_pa, 0, 4095);
 }
 
-@total fn pf_exit(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn pf_exit(code: u64) -> ! {
     exit(code);
     return 0;
 }
@@ -1277,7 +1277,7 @@ fn pf_batch_run() -> u64 {
     return 0;
 }
 
-fn main() -> u64 {
+fn main() -> ! {
     if argc() < 6 {
         pf_exit(1);
     }

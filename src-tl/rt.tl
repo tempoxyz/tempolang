@@ -40,7 +40,7 @@ world rt { out: flush, rt_retry; env: read_all; }
 
 // Write out[0..n_out] to stdout, looping on short writes, EINTR and EAGAIN;
 // exits 2 on any other error.
-@total fn flush() -> u64 {
+@halts("unreviewed") fn flush() -> u64 {
     let k = 0;
     let n = n_out;
     if n > OUT_CAP {
@@ -107,7 +107,7 @@ var rt_nd: [u8; 20];
 }
 
 // The source bytes s..e.
-@total fn put_src(s: u64, e: u64) -> u64 {
+@halts("unreviewed") fn put_src(s: u64, e: u64) -> u64 {
     if e > MAX_SRC {
         rt_fatal(1);
     }
@@ -120,7 +120,7 @@ var rt_nd: [u8; 20];
 }
 
 // The byte at i, or 0 past the end.
-@total fn at(i: u64) -> u64 {
+@halts("unreviewed") fn at(i: u64) -> u64 {
     if i < len {
         if i >= MAX_SRC {
             rt_fatal(1);
@@ -133,7 +133,7 @@ var rt_nd: [u8; 20];
 // Exit with code 2 (stdin cannot be read) or 3 (stdin fills src, MAX_SRC
 // bytes), saying which on stderr.
 var rt_msg: [u8; 64] = "error: cannot read stdin\n\0error: input exceeds MAX_SRC bytes\n";
-fn rt_die(code: u64) -> u64 {
+fn rt_die(code: u64) -> ! {
     if code == 2 {
         write(2, rt_msg, 0, 25);
     } else {
@@ -182,7 +182,7 @@ fn read_all() -> u64 {
 // exit code, a fresh zeroed mapping and a call into generated code. The SPF
 // core builds with src-tl/spf/rt_core.tl instead, where rt_fatal traps,
 // rt_mmap bumps the arena and rt_call2 traps (no syscalls, no generated code).
-@total fn rt_fatal(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn rt_fatal(code: u64) -> ! {
     exit(code);
     return 0;
 }

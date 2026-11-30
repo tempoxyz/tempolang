@@ -68,6 +68,14 @@ var sf_dflt: [u8; SF_FN];
     }
     let f = sf_file_of(tp);
     dt_module_attr(f);
+    if sf_phalt {
+        // @halts("reason");: the file's @total functions may halt.
+        if f >= MAX_FILES1 {
+            fail_at(1, 0);
+        }
+        sf_fileh[f] = 1;
+        sf_phalt = 0;
+    }
     if sf_plg {
         if f >= MAX_FILES1 {
             fail_at(1, 0);
@@ -150,6 +158,8 @@ var mt_l1: [u64; SF_FN];
 var mt_sym: [u64; SF_FN];
 var mt_tot: [u8; SF_FN];
 var mt_tr: [u64; SF_FN];
+// Whether it carries @halts("reason") (checked like @total, may halt).
+var mt_h: [u8; SF_FN];
 var mt_det: [u8; SF_FN];        // 1 @deterministic, 2 @nondeterministic (tl0c/det.tl)
 // @refines(REF, ABS): REF's token + 1 and ABS's (0: none); @unrefined:
 // its reason's token + 1 (scripts/meter.sh's refinement lines)
@@ -260,6 +270,7 @@ fn tl0c_meter0() -> u64 {
     let prf = 0;
     let pra = 0;
     let pru = 0;
+    let ph = 0;
     let dmode = 0;
     mt_n = 0;
     // Each pass consumes a token and the EOF token is below MAX_TOK, so
@@ -307,6 +318,10 @@ fn tl0c_meter0() -> u64 {
                 if w == 4 || w == 6 {
                     ptot = 1;
                 }
+                if w == 46 {
+                    ptot = 1;
+                    ph = 1;
+                }
                 if w == 10 {
                     ptr = 1;
                 }
@@ -337,6 +352,7 @@ fn tl0c_meter0() -> u64 {
                 pdet = 0;
                 pl = 0;
                 ptot = 0;
+                ph = 0;
                 ptr = 0;
                 prs = 0;
                 t = t + 1;
@@ -373,6 +389,8 @@ fn tl0c_meter0() -> u64 {
             mt_sym[mt_n] = un_tv(t + 1);
             // ptot is 0 or 1.
             mt_tot[mt_n] = ptot != 0;
+            mt_h[mt_n] = ph != 0;
+            ph = 0;
             mt_det[mt_n] = pdet & 3;
             pdet = 0;
             mt_rf[mt_n] = prf;
@@ -545,6 +563,23 @@ fn tl0c_meter0() -> u64 {
         }
         i = i + 1;
     }
+    // h <first line> <last line> <1 if @halts>: each checked function,
+    // for scripts/meter.sh's halt count (calls of exit and of "-> !"
+    // functions in its lines).
+    i = 0;
+    while i < mt_n fuel SF_FN {
+        if mt_tot[i] || (mode == 0 && mt_tr[i] == 0) {
+            put('h');
+            put(' ');
+            put_num(mt_l0[i]);
+            put(' ');
+            put_num(mt_l1[i]);
+            put(' ');
+            put_num(mt_h[i]);
+            put(10);
+        }
+        i = i + 1;
+    }
     if (mode & SF_M_TRUSTED) != 0 && (mode & SF_M_LEGACY) == 0 {
         put('m');
         put(' ');
@@ -556,3 +591,4 @@ fn tl0c_meter0() -> u64 {
     flush();
     return 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

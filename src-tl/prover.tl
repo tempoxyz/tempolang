@@ -722,3 +722,4 @@ fn prove_nonneg(n: u64) -> u64 {
     }
     return infeasible(n + 1);
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

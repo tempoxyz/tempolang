@@ -950,7 +950,7 @@ fn d3r_batch_fill() -> u64 {
     return 0;
 }
 
-fn d3r_cchk_bad(kind: u64) -> u64 {
+fn d3r_cchk_bad(kind: u64) -> ! {
     d3_say(bufaddr(d3r_m_cchk), 43);
     put_num(kind);
     put(10);

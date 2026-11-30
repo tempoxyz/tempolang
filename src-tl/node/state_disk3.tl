@@ -213,7 +213,7 @@ var d3_m_mem5: [u8; 16] = " budget MiB ";
     return 0;
 }
 
-@total fn d3_die(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn d3_die(code: u64) -> ! {
     if code == 89 {
         d3_say(bufaddr(d3_m_store), 48);
     }
@@ -229,7 +229,7 @@ var d3_m_mem5: [u8; 16] = " budget MiB ";
 }
 
 // rc of store call tag: a message and exit 90 + rc % 10.
-@total fn d3_rc(rc: u64, tag: u64) -> u64 {
+@halts("unreviewed") fn d3_rc(rc: u64, tag: u64) -> u64 {
     if rc != 0 {
         flush();
         d3_say(bufaddr(d3_m_rc), 32);
@@ -959,7 +959,7 @@ fn d3_rd() -> u64 {
     return 1;
 }
 
-@total fn d3_nord() -> u64 {
+@halts("halt primitive: stops the process") fn d3_nord() -> ! {
     flush();
     d3_say(bufaddr(d3_m_nord), 80);
     put_num(d3_getpid());

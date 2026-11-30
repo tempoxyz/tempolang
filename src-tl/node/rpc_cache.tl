@@ -121,7 +121,7 @@ world rpc_cache_clock { clock: rjc_now; }
 }
 
 // n bytes of the ring from offset o of the part at b (rjc_ptr's value - 1).
-@total @span(return, n) fn rjc_span(b: u64, o: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(return, n) fn rjc_span(b: u64, o: u64, n: u64) -> u64 {
     if rjc_mem != 0 {
         if b < RJC_CAP {
             if o <= RJC_CAP - b {
@@ -205,7 +205,7 @@ world rpc_cache_clock { clock: rjc_now; }
 }
 
 // n bytes from offset o of the scratch table (halts outside it).
-@total @span(return, n) fn rjc_tabsl(o: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(return, n) fn rjc_tabsl(o: u64, n: u64) -> u64 {
     if rjc_tab != 0 {
         return mem_sl(rjc_tab, RJC_TABB, o, n);
     }
@@ -214,7 +214,7 @@ world rpc_cache_clock { clock: rjc_now; }
 }
 
 // Cell i (a byte offset) of rjc_at (w 0), rjc_len (1) or rjc_off (2).
-@total @span(return, 8) fn rjc_ix(w: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(return, 8) fn rjc_ix(w: u64, i: u64) -> u64 {
     if w == 0 && rjc_at != 0 {
         return mem_sl(rjc_at, RJC_IDXB, i, 8);
     }
@@ -229,7 +229,7 @@ world rpc_cache_clock { clock: rjc_now; }
 }
 
 // The bloom bits of the filter's address i < 14.
-@total @span(return, 256) fn rjc_fbits(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 256) fn rjc_fbits(i: u64) -> u64 {
     if rjc_fb != 0 && i < 14 {
         return mem_sl(rjc_fb, RJC_FBB, i * 256, 256);
     }

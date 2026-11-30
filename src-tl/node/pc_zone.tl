@@ -224,7 +224,7 @@ const ZC_T_CREATED = 5;
 }
 
 // 1 when a20 is one of the c addresses of the input list at offset o.
-@total @span(inp, n, a20, 20) fn zc_in(inp: u64, n: u64, o: u64, c: u64, a20: u64) -> u64 {
+@halts("unreviewed") @span(inp, n, a20, 20) fn zc_in(inp: u64, n: u64, o: u64, c: u64, a20: u64) -> u64 {
     if c > ZF_FUEL {
         rt_fatal(97);                           // unreachable: zc_list bounds every list
         return 0;
@@ -292,7 +292,7 @@ var zc_r: u64;
 
 // Vec<Address>::store at length slot s32 of a20 (FULL: T5+ clears a longer
 // old tail first): the c addresses of the list at byte o of (base, bn).
-@total @span(a20, 20, s32, 32, base, bn) fn zc_store_list(a20: u64, s32: u64, base: u64, bn: Len, o: u64, c: u64) -> u64 {
+@halts("unreviewed") @span(a20, 20, s32, 32, base, bn) fn zc_store_list(a20: u64, s32: u64, base: u64, bn: Len, o: u64, c: u64) -> u64 {
     if c > ZF_FUEL {
         rt_fatal(97);                           // unreachable: zc_list bounds every list
         return 0;
@@ -362,7 +362,7 @@ var zc_r: u64;
 
 // Read-modify-write of nb bytes (value val, big-endian at byte index off)
 // of slot 'slot' of a20.
-@total @span(a20, 20) fn zc_put(a20: u64, slot: u64, off: Off, nb: u64, val: u64) -> u64 {
+@halts("unreviewed") @span(a20, 20) fn zc_put(a20: u64, slot: u64, off: Off, nb: u64, val: u64) -> u64 {
     if off > 32 || nb > 8 || nb > 32 - off {
         rt_fatal(97);                   // unreachable: callers name fixed fields
         return 0;
@@ -389,7 +389,7 @@ var zc_r: u64;
 }
 
 // The same for a 20-byte address at bytes off..off+19.
-@total @span(a20, 20, x20, 20) fn zc_put_addr(a20: u64, slot: u64, off: Off, x20: u64) -> u64 {
+@halts("unreviewed") @span(a20, 20, x20, 20) fn zc_put_addr(a20: u64, slot: u64, off: Off, x20: u64) -> u64 {
     if off > 12 {
         rt_fatal(97);                   // unreachable: callers name fixed fields
         return 0;
@@ -416,7 +416,7 @@ var zc_r: u64;
 
 // Event topic t (ZC_T_*) as topic 0 and the topics and data built in
 // zc_evtb / zc_evb, emitted by a20.
-@total @span(a20, 20) @pre(t < 6 && ntop <= 4) fn zc_emit(a20: u64, t: u64, ntop: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(a20, 20) @pre(t < 6 && ntop <= 4) fn zc_emit(a20: u64, t: u64, ntop: u64, n: u64) -> u64 {
     if n > ZC_EVN {
         rt_fatal(97);                   // unreachable: every event's data fits
         return 0;
@@ -425,7 +425,7 @@ var zc_r: u64;
     return np_emit(a20, ntop, bufaddr(zc_evtb), bufaddr(zc_evb), n);
 }
 
-@total @span(a20, 20) fn zc_t_addr(k: u64, a20: u64) -> u64 {
+@halts("unreviewed") @span(a20, 20) fn zc_t_addr(k: u64, a20: u64) -> u64 {
     if k > 3 {
         rt_fatal(97);                   // unreachable: topics 1..3
         return 0;
@@ -438,7 +438,7 @@ var zc_r: u64;
 
 // An ABI address[] of the c (at most 8) addresses of the input list at
 // offset o, at byte at of the event data; returns the bytes written.
-@total @span(inp, n) fn zc_d_list(at: u64, inp: u64, n: u64, o: u64, c: u64) -> u64 {
+@halts("unreviewed") @span(inp, n) fn zc_d_list(at: u64, inp: u64, n: u64, o: u64, c: u64) -> u64 {
     if at > 4096 {
         rt_fatal(97);                   // unreachable: callers pass 64 or 224
         return 0;
@@ -460,7 +460,7 @@ var zc_r: u64;
 
 // Token string i as ABI bytes at byte at of the event data; returns the
 // bytes written.
-@total @pre(i < 3) fn zc_d_str(at: u64, i: u64) -> u64 {
+@halts("unreviewed") @pre(i < 3) fn zc_d_str(at: u64, i: u64) -> u64 {
     let l = zc_sl[i];
     if at > 4096 {
         rt_fatal(97);                   // unreachable: at most 160 + 3 x 64
@@ -600,7 +600,7 @@ var zc_r: u64;
 // earlier entry of its own list (the RoleUpdated events' previous role).
 // 2: more entries than ZC_MAXM, past what any input within the gas cap
 // holds (out of gas).
-@total @span(inp, n) fn zc_closed_loop(inp: u64, n: u64, aln: u64, gwn: u64, sqn: u64) -> u64 {
+@halts("unreviewed") @span(inp, n) fn zc_closed_loop(inp: u64, n: u64, aln: u64, gwn: u64, sqn: u64) -> u64 {
     if aln > ZC_MAXM {
         return 2;
     }

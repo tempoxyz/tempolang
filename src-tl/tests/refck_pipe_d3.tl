@@ -164,7 +164,7 @@ var rkd_txt: [u8; 256] = "TL_PIPE=1|TL_D3_R3=1|TL_D3_R3_WARM=0|REFCK_PIPE_X=1|TL
     return 0;
 }
 
-@trusted("test driver: writes the message into its own 512-byte rkd_env") fn rkd_fail() -> u64 {
+@trusted("test driver: writes the message into its own 512-byte rkd_env") fn rkd_fail() -> ! {
     let e = rkd_cat(bufaddr(rkd_env), 10);
     store8(e, 0);
     let i = 0;

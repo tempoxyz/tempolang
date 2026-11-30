@@ -80,7 +80,7 @@ var mv_arg: [u8; 64];
     return 0;
 }
 
-@total fn mv_read_all() -> u64 {
+@halts("unreviewed") fn mv_read_all() -> u64 {
     let l = mv_len;
     let it = 0;
     while l < MV_IN && it < MV_IN fuel MV_IN {
@@ -153,7 +153,7 @@ var mv_arg: [u8; 64];
     return 0;
 }
 
-@total fn mv_hexv(c: u64) -> u64 {
+@halts("unreviewed") fn mv_hexv(c: u64) -> u64 {
     if c >= '0' && c <= '9' { return c - '0'; }
     if c >= 'a' && c <= 'f' { return c - 'a' + 10; }
     if c >= 'A' && c <= 'F' { return c - 'A' + 10; }
@@ -164,7 +164,7 @@ var mv_arg: [u8; 64];
 // Decode the current token as hex (optional 0x, "-" is empty, odd length
 // gets a leading zero nibble) into the cap-byte span dst; returns the byte
 // count. Exits 5 when it needs more than cap bytes.
-@total @span(dst, cap) fn mv_unhex(dst: u64, cap: u64) -> u64 {
+@halts("unreviewed") @span(dst, cap) fn mv_unhex(dst: u64, cap: u64) -> u64 {
     let s = mv_tok_s;
     let e = mv_tok_e;
     if e > MV_IN || s >= e || cap > MV_IN {

@@ -197,7 +197,7 @@ var en_msg: [u8; 640] = "match on | misses |expected |, found |a number or plain
     return 0;
 }
 
-@total fn en_end() -> u64 {
+@total fn en_end() -> ! {
     err_put('\n');
     err_flush();
     rt_fatal(1);
@@ -224,7 +224,7 @@ var en_msg: [u8; 640] = "match on | misses |expected |, found |a number or plain
     return 0;
 }
 
-@total fn en_fail(code: u64, line: u64, k: u64) -> u64 {
+@total fn en_fail(code: u64, line: u64, k: u64) -> ! {
     en_err(code, line);
     en_m(k);
     en_end();
@@ -1985,3 +1985,4 @@ fn t0_enum() -> u64 {
     }
     return 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

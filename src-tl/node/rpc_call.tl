@@ -83,7 +83,7 @@ fn rcl_begin(number: BlockNum) -> u64 { return state_begin_block(number, 0); }
 // Address i of the request's access list (its 20 bytes).
 // (halts before rc_init and on i >= RC_ALMAX)
 
-@total @span(return, 20) fn rc_al_at(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 20) fn rc_al_at(i: u64) -> u64 {
     if rc_al_a == 0 {
         rt_fatal(99);
     }
@@ -165,7 +165,7 @@ var rc_fhave: u64;              // 32: and balance
     return 0;
 }
 
-@total @pre(k <= 15) @span(return, 32) fn rc_tw(k: u64) -> u64 {
+@halts("unreviewed") @pre(k <= 15) @span(return, 32) fn rc_tw(k: u64) -> u64 {
     if rc_w == 0 {
         rt_fatal(99);
     }
@@ -186,7 +186,7 @@ var rc_fhave: u64;              // 32: and balance
     return 0;
 }
 
-@total fn rc_m_b(c: u64) -> u64 {
+@halts("unreviewed") fn rc_m_b(c: u64) -> u64 {
     let n = rc_mn;
     if n < 65536 {
         if rc_msg == 0 {
@@ -2246,7 +2246,7 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 }
 
 // Key k of the request's access list (32 bytes).
-@total @span(return, 32) fn rc_ak_at(k: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_ak_at(k: u64) -> u64 {
     if rc_ak == 0 {
         rt_fatal(99);
     }
@@ -2257,7 +2257,7 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 }
 
 // The to word of call i of an AA request (20 bytes used).
-@total @span(return, 32) fn rc_c_to_at(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_c_to_at(i: u64) -> u64 {
     if rc_c_to == 0 {
         rt_fatal(99);
     }
@@ -2268,7 +2268,7 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 }
 
 // The value word of call i of an AA request.
-@total @span(return, 32) fn rc_c_val_at(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_c_val_at(i: u64) -> u64 {
     if rc_c_val == 0 {
         rt_fatal(99);
     }
@@ -2279,7 +2279,7 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 }
 
 // m bytes of the call data buffer at offset off.
-@total @span(return, m) fn rc_data_at(off: u64, m: u64) -> u64 {
+@halts("unreviewed") @span(return, m) fn rc_data_at(off: u64, m: u64) -> u64 {
     if rc_data == 0 {
         rt_fatal(99);
     }
@@ -2287,7 +2287,7 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 }
 
 // The message buffer (rc_m_b writes its first 65536 bytes).
-@total @span(return, RC_MSGB) fn rc_msgp() -> u64 {
+@halts("unreviewed") @span(return, RC_MSGB) fn rc_msgp() -> u64 {
     if rc_msg == 0 {
         rt_fatal(99);
     }
@@ -2295,7 +2295,7 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 }
 
 // The return data buffer.
-@total @span(return, RC_OUTCAP) fn rc_outp() -> u64 {
+@halts("unreviewed") @span(return, RC_OUTCAP) fn rc_outp() -> u64 {
     if rc_out == 0 {
         rt_fatal(99);
     }
@@ -2303,7 +2303,7 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 }
 
 // The synthetic transaction's encoding buffer.
-@total @span(return, RC_TXB) fn rc_txbp() -> u64 {
+@halts("unreviewed") @span(return, RC_TXB) fn rc_txbp() -> u64 {
     if rc_txb == 0 {
         rt_fatal(99);
     }
@@ -2311,91 +2311,91 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 }
 
 // The env of the simulated block.
-@total @span(return, BE_SIZE) fn rc_envp() -> u64 {
+@halts("unreviewed") @span(return, BE_SIZE) fn rc_envp() -> u64 {
     if rc_env == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_env, BE_SIZE, 0, BE_SIZE);
 }
 
-@total @span(return, 32) fn rc_p_to() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_to() -> u64 {
     if rc_to == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_to, 32, 0, 32);
 }
 
-@total @span(return, 32) fn rc_p_gp() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_gp() -> u64 {
     if rc_gp == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_gp, 32, 0, 32);
 }
 
-@total @span(return, 32) fn rc_p_mf() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_mf() -> u64 {
     if rc_mf == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_mf, 32, 0, 32);
 }
 
-@total @span(return, 32) fn rc_p_mp() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_mp() -> u64 {
     if rc_mp == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_mp, 32, 0, 32);
 }
 
-@total @span(return, 32) fn rc_p_value() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_value() -> u64 {
     if rc_value == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_value, 32, 0, 32);
 }
 
-@total @span(return, 32) fn rc_p_bal() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_bal() -> u64 {
     if rc_bal == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_bal, 32, 0, 32);
 }
 
-@total @span(return, 32) fn rc_p_ch() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_ch() -> u64 {
     if rc_ch == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_ch, 32, 0, 32);
 }
 
-@total @span(return, 32) fn rc_p_ka() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_ka() -> u64 {
     if rc_ka == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_ka, 32, 0, 32);
 }
 
-@total @span(return, 32) fn rc_p_freq() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_freq() -> u64 {
     if rc_freq == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_freq, 32, 0, 32);
 }
 
-@total @span(return, 32) fn rc_p_fhave() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_fhave() -> u64 {
     if rc_fhave == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_fhave, 32, 0, 32);
 }
 
-@total @span(return, 32) fn rc_p_ft() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_ft() -> u64 {
     if rc_ft == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_ft, 32, 0, 32);
 }
 
-@total @span(return, 32) fn rc_p_nk() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_nk() -> u64 {
     if rc_nk == 0 {
         rt_fatal(99);
     }
@@ -2408,7 +2408,7 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 }
 
 // A u64 field of the head's env (import.tl imp_env; halts before the first import).
-@total @pre(off <= 192) fn rc_imp64(off: Off) -> u64 {
+@halts("unreviewed") @pre(off <= 192) fn rc_imp64(off: Off) -> u64 {
     if imp_env == 0 {
         rt_fatal(99);
     }

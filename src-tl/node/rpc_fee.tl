@@ -163,7 +163,7 @@ var rf_e: u64;               // its binary exponent + 2048 (v = m * 2^(e-2048))
 // even, as rf_m * 2^(rf_e - 2048); 0 when u is 0. The rt_fatal(99) checks
 // hold the invariants (r < d, m < 2^nb) the arithmetic relies on: they never
 // fire inside the contract, and u > d * 2^52 halts.
-@total @pre(d > 0 && d < 4611686018427387904) fn rf_to_double(u: u64, d: u64) -> u64 {
+@halts("unreviewed") @pre(d > 0 && d < 4611686018427387904) fn rf_to_double(u: u64, d: u64) -> u64 {
     if u == 0 {
         return 0;
     }
@@ -541,7 +541,7 @@ var rf_neg: u64;
 // fake_exponential(1, excess, RF_BLOB_FRAC) (EIP-4844). An overflow or a
 // series past 4096 terms halts (rt_fatal(99)), where it trapped before.
 const RF_U64_MAX = 18446744073709551615;
-@total fn rf_blob_fee(excess: u64) -> u64 {
+@halts("unreviewed") fn rf_blob_fee(excess: u64) -> u64 {
     if excess == 0 {
         return 1;
     }
@@ -565,7 +565,7 @@ const RF_U64_MAX = 18446744073709551615;
 }
 
 // Receipt k < ntx (checked) of the open block as its EIP-2718 hex string.
-@total fn rpc_rcpt_hex(k: u64) -> u64 {
+@halts("unreviewed") fn rpc_rcpt_hex(k: u64) -> u64 {
     if rs_bloom == 0 {
         return 0;
     }

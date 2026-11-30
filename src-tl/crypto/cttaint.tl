@@ -2353,3 +2353,4 @@ fn tt_list_globals() -> u64 {
     }
     return 0;
 }
+@halts("the constant-time checker: a bad program or a full table stops it with its error code");

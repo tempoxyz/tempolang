@@ -131,7 +131,7 @@ var tm_kmv: [u8; 16] = "moved";
 
 // A full index table (argument ix: mp_ix, inc: mp_incx): a put or a
 // lookup must halt with 97, never drop the insert or answer absent.
-fn tm_full(m: u64) -> u64 {
+fn tm_full(m: u64) -> ! {
     let j = 0;
     while j < MP_IXN fuel MP_IXN {
         mp_ix[j] = 1;

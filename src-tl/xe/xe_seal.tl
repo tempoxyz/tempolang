@@ -196,7 +196,7 @@ var xsl_hroot: [u8; 32];
 
 // ---- small helpers ----
 
-@total fn xsl_halt() -> u64 {
+@halts("halt primitive: stops the process") fn xsl_halt() -> ! {
     exit(XSL_HALT);
     return 0;
 }
@@ -377,7 +377,7 @@ var xsl_hroot: [u8; 32];
 
 // Node cnt: the sorted positions [lo, hi) at depth d, its kind set when
 // xsl_shape reaches it; returns cnt + 1.
-@total fn xsl_add(cnt: u64, lo: u64, hi: u64, d: u64) -> u64 {
+@halts("unreviewed") fn xsl_add(cnt: u64, lo: u64, hi: u64, d: u64) -> u64 {
     if cnt >= XSL_MAXND {
         return xsl_halt();
     }
@@ -504,7 +504,7 @@ fn xsl_shape(n: u64) -> u64 {
 // An RLP header (base 0x80 a string, 0xc0 a list) for a payload of len
 // bytes (below 2^24): its bytes packed as xsl_hpw's, their count (1 to 4)
 // in the top byte.
-@total fn xsl_hw(base: u64, len: Len) -> u64 {
+@halts("unreviewed") fn xsl_hw(base: u64, len: Len) -> u64 {
     if len <= 55 {
         return ((base + len) & 255) | (1 << 56);
     }
@@ -581,7 +581,7 @@ fn xsl_shape(n: u64) -> u64 {
 // Hot receipt k's length: 0x76, 0xf9 and two length bytes, then the
 // payload: status, cumulative gas, the bloom (0xb9 0x01 0x00 and 256
 // bytes), the log list.
-@total fn xsl_rlen(k: u64) -> u64 {
+@halts("unreviewed") fn xsl_rlen(k: u64) -> u64 {
     if k >= XSL_MAXN {
         return xsl_halt();
     }
@@ -606,7 +606,7 @@ fn xsl_shape(n: u64) -> u64 {
 }
 
 // Value i's length in trie t (at most XSL_VMAX: the puts refuse longer).
-@total fn xsl_vlen(t: u64, i: u64) -> u64 {
+@halts("unreviewed") fn xsl_vlen(t: u64, i: u64) -> u64 {
     if i >= XSL_MAXN {
         return xsl_halt();
     }
@@ -825,7 +825,7 @@ fn xsl_vhlen(t: u64, i: u64, vl: u64) -> u64 {
 }
 
 // Node x's reference length (1..33), once its level is hashed.
-@total fn xsl_rl(x: u64) -> u64 {
+@halts("unreviewed") fn xsl_rl(x: u64) -> u64 {
     if x >= XSL_MAXND {
         return xsl_halt();
     }

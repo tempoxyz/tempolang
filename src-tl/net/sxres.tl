@@ -200,7 +200,7 @@ fn sq_init() -> u64 {
     return sq_tx;
 }
 
-@total fn sq_select(i: u64) -> u64 {
+@halts("unreviewed") fn sq_select(i: u64) -> u64 {
     if i < SQ_NI {
         sq_inst = i;
         return 0;

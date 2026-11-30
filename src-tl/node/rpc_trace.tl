@@ -309,7 +309,7 @@ fn trf_sacct(e: u64) -> u64 {
 }
 
 // Word w of log record l.
-@total fn trf_lw(l: u64, w: u64) -> u64 {
+@halts("unreviewed") fn trf_lw(l: u64, w: u64) -> u64 {
     if l >= TR_MAXL { rt_fatal(99); return 0; }
     if w >= TR_LSW { rt_fatal(99); return 0; }
     return span_ld64(tr_lm(), TR_LW, l * TR_LSW + w);
