@@ -20,7 +20,7 @@ load on one lone validator each.
 
 ## xe at 400k asked: the baseline row of record at 401256e05, two-box, Rust-replayed (2026-11-30)
 
-**xe includes 151,339 tx/s at 400k asked (7.2x Rust tempo, 2.9x the in-memory node): node-bound at ~266k offered, its leader busy 4.1 us per transaction.**
+**xe includes 151,339 tx/s at 400k asked (7.2x Rust tempo, 2.9x the in-memory node): node-bound at ~266k offered, its leader busy 5.0 us per transaction (XP 4.1 + finalize 0.9).**
 Main 401256e05 (TL_XE_FULL=2 the default). The row of record's method (the f5c1d1db8 section below): one
 m4-metal-large node box in AMS, txgen on a second m4-metal-large (TXGEN_SSH, txgen_remote=1), bloat1gf, tip20 hot,
 `--max-pending 0`, node CPUS=0-7, MEM_CAP=24G (memory.max 25.77 GB), cold phase 30 s, N=3 interleaved (rounds
@@ -45,7 +45,7 @@ At 400k the generator runs 8 pipes over the txgen box's 48 CPUs with LOAD_ACCOUN
 | in-memory node | 51,330 / 50,161 / 52,224 | **51,330** | 55.4-55.7k | 364-366 / 459-469 ms | 57.7-58.4 us | 2.9-3.0 | 23.0-23.1 GB | 19.7 GB | Rust all_ok 3/3 |
 | Rust tempo | 20,975 / 21,764 / 20,864 | **20,975** | 24.1-25.1k | 290-295 / 486-669 ms | 319-326 us | 6.8-6.9 | 13.2-13.6 GB | 9.6-10.0 GB | |
 
-| xe leader, serial us per tx | total | select | execute | seal | finalize |
+| xe leader, XP window us per tx (F finalize: next bullet) | XP total | select | execute | seal | xe_fin_poll |
 |---|---|---|---|---|---|
 | 400k (3 runs) | **4.06-4.12** | 0.014-0.015 | 3.49-3.51 | 0.50-0.55 | 0.008-0.009 |
 | 250k, one run (cf250k-xe-r1: 149,863 tx/s) | 4.14 | 0.014 | 3.56 | 0.55 | 0.008 |
@@ -53,8 +53,11 @@ At 400k the generator runs 8 pipes over the txgen box's 48 CPUs with LOAD_ACCOUN
 
 - xe is node-bound: it refused 3.17-3.21M sends at 400k; 250k (one run) is within 1% of 400k, so ~150k is the
   lone-validator ceiling at this commit.
-- The leader's serial work is ~131 ms of a ~188 ms block (4.1 us x ~31.9k txs): about 70% of the block interval,
-  execution 85% of it. The rest of the interval is not on the leader's serial path.
+- **Correction (finalize):** the XP line's fin_us counts only xe_fin_poll. The leader's real finalize
+  (node_finalized: vt_fin_ovl and the RPC store, the F line's fin_us) runs on its thread between proposals, outside
+  the XP window: 0.92-0.93 us/tx in every run here (median over full blocks of F fin_us over the block's txs). The
+  leader's serial path is XP + F: **4.98-5.06 us/tx at 400k** (5.12 at 250k, 4.48 at 150k), execution ~70% of it;
+  ~160 ms of a ~188 ms block (5.0 us x ~31.9k txs), about 85% of the interval.
 - Two-box at 150k includes 134,396 tx/s (one run) against 125,872 on-box at f5c1d1db8 (median of 3): the commits
   and the generator's box both differ, so this is not an A/B.
 - The in-memory node and Rust took everything they were sent; their own intake paced the offer.
