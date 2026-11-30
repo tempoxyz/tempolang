@@ -50,6 +50,23 @@ Per block, and summed over the range:
              each one writes is then its own)
   writes     written keys per transaction and distinct written keys per
              block (the write set's size before and after coalescing)
+  trackb     Track B's rule, P = 2, 4, 6, 8 shards by sender (the hash above):
+             a credit is a commutative delta, so a transaction falls back only
+             when a balance it debits might not cover it without a credit
+             from another shard. Per storage slot a transaction lowers (a
+             debit: its sender's or fee payer's balance), with the slot's
+             value before the block B (TIP-20 tokens' slots only:
+             the nonce precompile's ring and seen slots fall too), own-shard
+             credits C (transactions of
+             the same shard, earlier in the block) and every earlier debit D:
+             it falls back when B + C - D < its own debit (the debit it made:
+             a lower bound of gas limit * max fee + amount). Reported: the
+             fallback share; the share whose debited slot is credited in the
+             block by another shard (any index: an upper bound on who could
+             depend on one); and the margin, the smallest B - (the block's
+             debits of the slot) over debited slots, with the smallest
+             B / debits (a margin above 0 means no fallback whatever the
+             credits)
 """
 import gzip, hashlib, json, os, sys, urllib.request
 
@@ -114,6 +131,7 @@ FEE_MANAGER = '0xfeec' + '0' * 36
 NONCE = '0x4e4f4e4345' + '0' * 30
 RING_PTR = '0x' + '0' * 63 + '3'
 RING_CAP = 3000000
+TIP20 = '0x20c0'      # TIP-20 tokens' address prefix: Track B's balances
 
 
 def slot_hex(s):
@@ -263,6 +281,78 @@ def fetch(n):
     return blk, pre, dif
 
 
+def _sv(v):
+    return _hv(v) or 0
+
+
+def trackb(pre, dif, sid):
+    """Track B's sender-shard fallback, from the plain and diffMode traces"""
+    T = len(dif)
+    deb, cred = [], []
+    first = {}    # a slot's value before the block: its first toucher's prestate
+    for i in range(T):
+        for addr, acct in (pre[i]['result'] or {}).items():
+            for sl, v in (acct.get('storage') or {}).items():
+                first.setdefault((norm(addr), slot_hex(sl)), _sv(v))
+        r = dif[i]['result']
+        dp, dq = r.get('pre') or {}, r.get('post') or {}
+        d, c = {}, {}
+        for addr in set(dp) | set(dq):
+            ps = (dp.get(addr) or {}).get('storage') or {}
+            qs = (dq.get(addr) or {}).get('storage') or {}
+            for sl in set(ps) | set(qs):
+                # a slot in pre and not in post was cleared (writes_of)
+                a, b = _sv(ps.get(sl)), _sv(qs.get(sl))
+                k = (norm(addr), slot_hex(sl))
+                first.setdefault(k, a)
+                if not k[0].startswith(TIP20):
+                    continue
+                if b < a:
+                    d[k] = a - b
+                elif b > a:
+                    c[k] = b - a
+        deb.append(d)
+        cred.append(c)
+    tot = {}
+    for d in deb:
+        for k, v in d.items():
+            tot[k] = tot.get(k, 0) + v
+    margin, ratio = None, None
+    for k, v in tot.items():
+        b = first.get(k, 0)
+        m = b - v
+        margin = m if margin is None or m < margin else margin
+        rr = b / v if v else float('inf')
+        ratio = rr if ratio is None or rr < ratio else ratio
+    out = {'margin': margin, 'ratio': ratio}
+    for P in (2, 4, 6, 8):
+        sh = [x % P for x in sid]
+        cr = {}       # per slot: credits so far, by shard
+        db = {}       # per slot: debits so far
+        crs = {}      # per slot: shards that credit it anywhere in the block
+        for i in range(T):
+            for k in cred[i]:
+                crs.setdefault(k, set()).add(sh[i])
+        fb = xs = 0
+        for i in range(T):
+            bad = other = False
+            for k, v in deb[i].items():
+                own = cr.get(k, {}).get(sh[i], 0)
+                if first.get(k, 0) + own - db.get(k, 0) < v:
+                    bad = True
+                if crs.get(k, set()) - {sh[i]}:
+                    other = True
+            fb += bad
+            xs += other
+            for k, v in deb[i].items():
+                db[k] = db.get(k, 0) + v
+            for k, v in cred[i].items():
+                e = cr.setdefault(k, {})
+                e[sh[i]] = e.get(sh[i], 0) + v
+        out[P] = (fb, xs)
+    return out
+
+
 def block_stats(n):
     blk, pre, dif = fetch(n)
     txs = blk['transactions']
@@ -352,11 +442,12 @@ def block_stats(n):
                 cross += bad
             res.append(cross)
         shard[P] = res
+    tb = trackb(pre, dif, sid)
     top = sorted(conflict_keys, key=lambda k: -tcount[k])[:12]
     return {'block': n, 'txs': T, 'ww': ww, 'any': anyc, 'largest': big, 'largest_after_commutative': big_c,
             'shards': shard, 'commutative_keys': len(commut), 'pre_only': pre_only,
             'writes': sum(len(w) for w in write), 'distinct_writes': len(wcount),
-            'ring': wcount.get((NONCE, RING_PTR), 0),
+            'ring': wcount.get((NONCE, RING_PTR), 0), 'trackb': tb,
             'top_keys': [{'key': '%s:%s' % k, 'label': labels[k], 'writers': wcount.get(k, 0), 'touchers': tcount[k],
                           'commutative': k in commut} for k in top]}
 
@@ -396,6 +487,13 @@ def main():
     rmax = max(r['ring'] for r in rows)
     print('ring: expiring-nonce transactions per block max %d of the ring\'s %d slots: %s' % (
         rmax, RING_CAP, 'no slot taken twice in a block' if rmax < RING_CAP else 'a block wraps onto its own slots'))
+    for P in (2, 4, 6, 8):
+        print('trackb P=%d (sender shards): fallback %.3f%%, debited slot credited by another shard %.2f%%' % (
+            P, 100 * sum(r['trackb'][P][0] for r in rows) / T, 100 * sum(r['trackb'][P][1] for r in rows) / T))
+    ms = [r['trackb']['margin'] for r in rows if r['trackb']['margin'] is not None]
+    rs = [r['trackb']['ratio'] for r in rows if r['trackb']['ratio'] is not None]
+    if ms:
+        print('trackb margin: smallest (balance before the block - the block\'s debits) over debited slots %d; smallest balance / debits %.3g' % (min(ms), min(rs)))
     for P in (2, 4, 6, 8):
         print('shards P=%d: cross-shard conflicting %.2f%% before, %.2f%% after commutative deltas' % (
             P, 100 * sum(r['shards'][P][0] for r in rows) / T, 100 * sum(r['shards'][P][1] for r in rows) / T))
