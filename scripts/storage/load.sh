@@ -76,8 +76,20 @@ export TXGEN_CPUS=${TXGEN_CPUS:-} TXGEN_WORKERS=${TXGEN_WORKERS:-8}
 # TXGEN_CPUS (a taskset list, e.g. 8-23 or 8-15,32-39). TXGEN_SEND_ARGS: extra
 # arguments for bench send (e.g. "--max-pending 0": no inclusion tracking,
 # which otherwise holds the offered rate near what the node includes).
-# TXGEN_PIPES=1 with TXGEN_SEND_ARGS unset runs exactly as before.
+# TXGEN_PIPES=1 with TXGEN_SEND_ARGS unset runs as before, less bench send's
+# receipt metrics (below).
 TXGEN_PIPES=${TXGEN_PIPES:-1}; TXGEN_SEND_ARGS=${TXGEN_SEND_ARGS:-}
+# bench send's receipt metrics (fetched after the send; bench-core's
+# collector can panic there, exiting the pipeline nonzero) feed only its own
+# report, which nothing here reads: off when this bench send has the switch
+# and TXGEN_SEND_ARGS does not set it (LOAD_RECEIPT_METRICS=1 keeps them).
+# Each pipeline's exit status and its sent/s are reported (load_offer.py:
+# pipes_died, pipes_failed, p<i>_sent_tps); one pipeline's exit never stops
+# the others or the phase.
+case "${LOAD_RECEIPT_METRICS:-0} $TXGEN_SEND_ARGS" in
+  1\ * | *collect-receipt-metrics*) ;;
+  *) ! "${TXGEN_BENCH_BIN:-bench}" send --help 2> /dev/null | grep -q -- --collect-receipt-metrics || TXGEN_SEND_ARGS="$TXGEN_SEND_ARGS --collect-receipt-metrics=false" ;;
+esac
 case $TXGEN_PIPES in '' | *[!0-9]* | 0) sb_die "load: TXGEN_PIPES must be a positive integer" ;; esac
 # pipe_cpus i: pipeline i's share of TXGEN_CPUS (empty: no pinning)
 pipe_cpus() {
@@ -321,7 +333,8 @@ for phase in ${PHASES:-cold warm}; do
     ( TXGEN_TEMPO_BIN=$pd/txgen-tempo TXGEN_BENCH_BIN=$pd/bench tnu pipeline --preset "$PRESET" --preset-path "$pspec" \
       --accounts "$LOAD_ACCOUNTS" --rpc-url "$url" --metrics-url "http://127.0.0.1:$((PORT + 2))/metrics" --report-path "$out/report-$phase$sfx.json" \
       --tps "$ptps" --duration "$DURATION" --bloat-mib "$bloat_mib" --phase "$phase" --git-ref "$SB_IMPL_VERSION" \
-      > "$out/txgen-$phase$sfx.log" 2>&1 || echo "storage: load $impl $ds $phase: txgen exit $? ($out/txgen-$phase$sfx.log)" >&2 ) &
+      > "$out/txgen-$phase$sfx.log" 2>&1 && rc=0 || rc=$?; echo $rc > "$out/exit-$phase$sfx"
+      [ $rc = 0 ] || echo "storage: load $impl $ds $phase: txgen pipeline $i exit $rc ($out/txgen-$phase$sfx.log)" >&2 ) &
     pids="$pids $!"; i=$((i + 1))
   done
   for _p in $pids; do wait "$_p" || :; done
@@ -348,21 +361,18 @@ for phase in ${PHASES:-cold warm}; do
   # submissions rejected for want of fee token (0 unless the phase outran its accounts' funding)
   sb_emit "${ax}_$phase" "$impl" "$ds" funding_failures "$(cat "$out/txgen-$phase.log" "$out"/txgen-$phase-p*.log 2> /dev/null | grep -c 'insufficient funds' || :)" 1
   # what txgen offered: every pipeline's bench send totals (its log's last
-  # "Bench send completed" line: sent = calls the RPC answered, ok or not;
-  # send_failed = of which errors; its JSON report can be missing when the
-  # receipt collection after the send fails), over DURATION
-  python3 -I - "$DURATION" "$out/txgen-$phase.log" "$out"/txgen-$phase-p*.log << 'EOF' > "$out/offer-$phase" || :
-import re, sys
-s = f = 0
-for p in sys.argv[2:]:
-    try: t = re.sub(r"\x1b\[[0-9;]*m", "", open(p, errors="replace").read())
-    except OSError: continue
-    m = re.findall(r"Bench send completed; starting post-processing sent=(\d+) success=\d+ failed=(\d+)", t)
-    if m: s += int(m[-1][0]); f += int(m[-1][1])
-print("sent", s); print("send_failed", f); print("offered_tps", round(s / float(sys.argv[1]), 1))
-EOF
+  # "Bench send completed" line), over DURATION, and each pipeline's sent/s;
+  # pipes_died > 0 marks a phase in which a pipeline died during its send
+  # (scripts/storage/load_offer.py)
+  i=0; pl=
+  while [ $i -lt "$TXGEN_PIPES" ]; do
+    sfx=; [ $i = 0 ] || sfx=-p$i
+    pl="$pl $out/txgen-$phase$sfx.log:$out/exit-$phase$sfx"; i=$((i + 1))
+  done
+  # shellcheck disable=SC2086
+  python3 -I "$SB_ROOT/scripts/storage/load_offer.py" "$DURATION" $pl > "$out/offer-$phase" || :
   while read -r m v; do
-    case $m in offered_tps) u=tx/s ;; *) u=1 ;; esac
+    case $m in offered_tps | p*_sent_tps) u=tx/s ;; *) u=1 ;; esac
     sb_emit "${ax}_$phase" "$impl" "$ds" "$m" "$v" "$u"
   done < "$out/offer-$phase"
   while read -r m v; do
