@@ -463,7 +463,7 @@ fn vpx_idle() -> u64 {
         return 0;                // as pn > VPX_BUF below
     }
     let pad = (rl + 7) / 8 * 8;
-    let pn = 24 + pad + 21 * nh;
+    let pn = 24 + pad + 21 * nh + PX_CGB;
     if pn > VPX_BUF {
         return 0;
     }
@@ -476,6 +476,7 @@ fn vpx_idle() -> u64 {
     if nh > 0 {
         mem_copy(vpx_sl(py, VPX_BUF, 24 + pad, 21 * nh), imp_hint, 21 * nh);
     }
+    imp_px_cg_put(vpx_sl(py, VPX_BUF, 24 + pad + 21 * nh, PX_CGB));
     if sf_ml_op(4, d, pd, vt_num[s], py, pn) == 0 {
         vpx_stop();
         vpx_restarts = wadd(vpx_restarts, 1);
@@ -560,6 +561,9 @@ fn vpx_w_seal(wn: u64) -> u64 {
         mem_copy(imp_hint, vpx_sl(p, VPX_BUF, 24 + pad, 21 * nh), 21 * nh);
         imp_hint_n = nh;
     }
+    if 24 + pad + 21 * nh + PX_CGB <= VPX_BUF {
+        imp_px_cg_get(vpx_sl(p, VPX_BUF, 24 + pad + 21 * nh, PX_CGB));   // the hander's hot contracts
+    }
     let i = 0;
     while i < 256 fuel 256 {
         if_bh_num[i] = 0;
@@ -624,6 +628,9 @@ fn vpx_w_seal(wn: u64) -> u64 {
     if nh > 0 && nh == vpx_txs() {
         mem_copy(imp_hint, vpx_sl(p, WM_PAY, WM_RAW + pad, 21 * nh), 21 * nh);
         imp_hint_n = nh;
+    }
+    if WM_RAW + pad + 21 * nh + PX_CGB <= WM_PAY {
+        imp_px_cg_get(vpx_sl(p, WM_PAY, WM_RAW + pad + 21 * nh, PX_CGB));   // the builder's hot contracts
     }
     let i = 0;
     while i < 256 fuel 256 {

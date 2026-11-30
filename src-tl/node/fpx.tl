@@ -333,7 +333,7 @@ fn fpx_hand(raw: u64, rl: u64) -> u64 {
         return 0;
     }
     let pad = (rl + 7) / 8 * 8;
-    let pn = 24 + pad + 21 * nh;
+    let pn = 24 + pad + 21 * nh + PX_CGB;
     if pn > FPX_BUF {
         return 0;
     }
@@ -346,6 +346,7 @@ fn fpx_hand(raw: u64, rl: u64) -> u64 {
     if nh > 0 {
         mem_copy(pay + 24 + pad, imp_hint, 21 * nh);
     }
+    imp_px_cg_put(mem_sl(pay, FPX_BUF, 24 + pad + 21 * nh, PX_CGB));
     if ovl_mirror_op(4, bufaddr(imp_hash), bufaddr(imp_hash), 0, pay, pn) == 0 {
         fpx_stop();
         fpx_restarts = wadd(fpx_restarts, 1);
@@ -433,6 +434,9 @@ fn fpx_w_exec(w: u64) -> u64 {
     if nh > 0 && nh <= IMP_MAX_TX && nh == pool_l(fld(0, B_TXS)) {
         mem_copy(imp_hint, p + 24 + pad, 21 * nh);
         imp_hint_n = nh;
+    }
+    if nh <= IMP_MAX_TX && 24 + pad + 21 * nh + PX_CGB <= FPX_BUF {
+        imp_px_cg_get(mem_sl(p, FPX_BUF, 24 + pad + 21 * nh, PX_CGB));   // the hander's hot contracts
     }
     let i = 0;
     while i < 256 fuel 256 {
