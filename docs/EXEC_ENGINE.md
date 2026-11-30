@@ -815,3 +815,5 @@ The same table's rows for xe in memory (STATE_FILES=xe, section 0's cost model),
 | 21 | **A VOPR over the pipelined topology** | [vopr.zig:379](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/vopr.zig#L379) options_swarm; src/testing/storage.zig fault probabilities | seeded DST for contracts, r3 against mpt_mem, xe_prop's 2,000 adversarial blocks; the VOPR over the real Simplex voter (6978e86a). None interleaves L, admission, the sealer and r3, or their ring capacities and crashes | none directly: the gate for rows 9-12, which deepen pipelines (E_GAS_SUM was such an ordering bug) | IFACE | the simulation at be06ba86 must find E_GAS_SUM within N seeds and pass at the fix; then rows 9-12 gated on 10k seeds without a root mismatch | - |
 
 Rows 1, 3, 4 and 5 above apply to xe in memory as written; for xe their owners are SHARD (row 1: JSON-RPC batches) and TPC (row 1: io_uring), ALLOC (row 3), IFACE (row 4: finalize reading XR in place, TL_FIN_XR) and SCHED (row 5). In memory, row 4's gain is small: finalize's second decode already left L (section 0).
+
+<!-- end: docs/EXEC_ENGINE.md -->

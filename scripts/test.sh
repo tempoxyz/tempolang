@@ -709,6 +709,12 @@ if want harness/guards; then
 ' ' ' | cut -c1-200)"
 fi
 took guards
+
+# The tree's own files (scripts/lint-tree.sh): long docs end with their end
+# line (a rewrite from a cut-off copy fails), no merge conflict markers
+if want lint/tree; then
+  if sh scripts/lint-tree.sh > "$T/lint_tree" 2>&1; then ok "lint/tree (doc ends, merge markers)"; else bad lint/tree "$(grep -v ': ok$' "$T/lint_tree" | head -3 | tr '\n' ' ' | cut -c1-300)"; fi
+fi
 fi
 
 # HOOK: translation validation of gen0's modules (scripts/tv0.sh,

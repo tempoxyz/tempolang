@@ -12,6 +12,9 @@
 #                 both chains the same wrong way), is refused
 #   bench_self    scripts/node-build/bench.sh CHECK=1 refuses a checker
 #                 that roots with the builder's engine (r3 both)
+#   doc_cut       scripts/lint-tree.sh refuses docs/REAL_STATE.md rewritten
+#                 from a cut-off copy (its tail lost, as e28baa34 and
+#                 a433e0cd8 did) and a committed merge conflict marker
 #   unverified    show labels a row's tx/s UNVERIFIED when its chain did not
 #                 import all_ok (a verifier import failure), SELF when only
 #                 a self-check passed, INLINE for an inline-root leader
@@ -72,6 +75,19 @@ if want bench_self; then
   if CHECK=1 FULL_R3=1 VR3=1 W=$T/bw sh scripts/node-build/bench.sh > "$T/bs" 2>&1; then bad bench_self "CHECK ran a checker with the builder's own r3"
   elif grep -q "CHECK refused: the importing validator would root with the builder's own engine" "$T/bs"; then pass "bench_self (CHECK with the builder's engine)"
   else bad bench_self "refused for another reason: $(head -c 200 "$T/bs")"; fi
+fi
+if want doc_cut; then
+  ok=1; L=$T/lt; mkdir -p "$L/docs" "$L/tests"
+  for f in docs/REAL_STATE.md docs/EXEC_ENGINE.md docs/ARCHITECTURE.md docs/BUGS.md docs/TYPES_LEDGER.md; do cp "$f" "$L/$f"; done
+  sh scripts/lint-tree.sh "$L" > /dev/null 2>&1 || { ok=0; bad doc_cut "the lint refused the tree's own docs"; }
+  n=$(wc -l < docs/REAL_STATE.md); head -n $((n - 520)) docs/REAL_STATE.md > "$L/docs/REAL_STATE.md"; echo "Measured (dev-georgios, " >> "$L/docs/REAL_STATE.md"
+  if sh scripts/lint-tree.sh "$L" > "$T/lc" 2>&1; then ok=0; bad doc_cut "a REAL_STATE.md without its last 520 lines passed"
+  elif ! grep -q 'docs/REAL_STATE.md has no end line' "$T/lc"; then ok=0; bad doc_cut "refused for another reason: $(head -c 200 "$T/lc")"; fi
+  cp docs/REAL_STATE.md "$L/docs/REAL_STATE.md"
+  printf 'a\n<<<<<<< HEAD\nb\n=======\nc\n>>>>>>> topic\n' > "$L/tests/p384.sh"
+  if sh scripts/lint-tree.sh "$L" > "$T/lm" 2>&1; then ok=0; bad doc_cut "a merge conflict marker passed"
+  elif ! grep -q 'merge conflict markers in: tests/p384.sh' "$T/lm"; then ok=0; bad doc_cut "markers refused for another reason: $(head -c 200 "$T/lm")"; fi
+  [ $ok = 0 ] || pass "doc_cut (a cut-off REAL_STATE.md, a merge marker)"
 fi
 if want unverified; then
   ok=1; mkdir -p "$T/sd/results"

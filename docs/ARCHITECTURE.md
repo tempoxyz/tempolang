@@ -2001,7 +2001,7 @@ its ratchet, ok or FAIL ("ok, can move to N" when the ratchet trails it).
 
 Corpus ratchet: bugrev >= 135 cases (tests/bugrev/*.rev: past bugs put back into the real tree, each refused by the build or a named test; docs/BUGS.md; scripts/meter.d/corpus.sh).
 
-Corpus ratchet: corpus_open <= 5 rows (docs/TYPES_LEDGER.md's target corpus rows with no rule that rejects them yet).
+Corpus ratchet: corpus_open <= 78 rows (docs/TYPES_LEDGER.md's target corpus rows with no regression yet: no bugrev or harness case that puts the bug back and shows it refused; it only falls).
 
 Raised to 93.8% when gen.tl, tv.tl and their drivers were retired (370,914 of 395,188 function lines, 93.85%). Raised to 87.4% when crypto/bls12381_jit.tl and its bench driver drivers/bls_bench.tl dropped @legacy (304,370 of 348,203 function lines, 87.41%). Raised to 86.4% when crypto/bn254_jit.tl dropped @legacy (299,336 of
 346,179 function lines, 86.47%).
@@ -11049,3 +11049,5 @@ tempo/1 on by default. The hosted Hand cannot reach their p2p ports
 `scripts/node-replay/tempo-snap.sh` for a snapshot, then
 `START=<snapshot> scripts/node-follow/p2p.sh <presto genesis> <bootnodes>`.
 
+
+<!-- end: docs/ARCHITECTURE.md -->
