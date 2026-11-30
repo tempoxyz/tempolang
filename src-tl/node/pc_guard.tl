@@ -32,7 +32,7 @@ const GD_E_INVALID_CLAIM_ADDR = 0x1f842a90;
 const GD_E_UNAUTHORIZED = 0x5c4aa7dc;
 
 var gd_inited: u64;
-var gd_b: u64;           // 1024 scratch bytes
+var gd_b: [u8; 512];     // scratch bytes (words 0..15: gd_bw)
 var gd_rc: u64;          // receipt, 320 bytes
 var gd_t_blocked: u64;
 var gd_t_claimed: u64;
@@ -70,7 +70,6 @@ var gd_rbbb: [u8; 32];
         return 0;
     }
     gd_inited = 1;
-    gd_b = nd_alloc(1024);
     gd_rc = bufaddr(gd_rcb);
     gd_orig = bufaddr(gd_origb);
     gd_to = bufaddr(gd_tob);
@@ -87,8 +86,8 @@ var gd_rbbb: [u8; 32];
     return 0;
 }
 
-@trusted("word k of gd_b, gd_init: arena_alloc(1024); k <= 15; before the init gd_b is 0 and the word is below 64 KiB, so a use faults") @span(return, 32) @pre(k <= 15) fn gd_bw(k: u64) -> u64 {
-    return gd_b + 32 * k;      // k < 16 (gd_b + 512.. is event data)
+@total @span(return, 32) @pre(k <= 15) fn gd_bw(k: u64) -> u64 {
+    return bufaddr(gd_b) + 32 * k;      // k < 16
 }
 
 // check_receive_policy blocked orig20 -> to20: its reason and recovery
