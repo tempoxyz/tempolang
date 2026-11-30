@@ -287,3 +287,268 @@ at 24G), load.sh tip20 at 150k offered, bloat1gf, CPUS=0-7, MEM_CAP=24G.
 Open: admission in a process of its own reading only xe's arenas (today it runs between the leader's steps, so a
 single sender pipe's answers wait up to a build: W8 measured ~34.2k vs ~41.2k offered on one pipe at 50k);
 front-worker syscalls (~10 us/tx of kernel for the loopback answer).
+
+
+## Ideas from TigerBeetle (disk engine, toward 1M tx/s)
+
+Status: v0, 2026-11-29, design and A/B plans; nothing here is measured yet. Credit: [TigerBeetle](https://github.com/tigerbeetle/tigerbeetle), the financial transactions database by the TigerBeetle team, read at commit [0aeb3065](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72) (its code, [docs/ARCHITECTURE.md](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/docs/ARCHITECTURE.md) and docs/internals). Every TigerBeetle reference below is a file and line at that commit; every tempolang reference is main 8ec68d95 unless it names another commit. Numbers marked *(est.)* are estimates; every other number cites the run that measured it.
+
+This is the disk engine's (disk3 and xe over disk3) share of a shared idea table. xe's ARCH lane adds its rows to the same table, in the same columns, rather than a second section.
+
+**What 1M tx/s means here.** On the 8 cores of the scoreboard (CPUS=0-7), 1M tx/s is 8 us of CPU per transaction in all and at most 1 us on any serial stage. A 400 ms block then holds 400,000 transactions. Two protocol facts bound it before any code does: the 3M-entry expiring-nonce ring with txgen's 10 s validity window caps sustained throughput at 300k tx/s (ENGINE.md section 2), so 1M needs a shorter window or a larger ring; and the per-block interval today is a fixed part plus a per-transaction part (docs/engine/netbench_gap.md), whose per-transaction part must fall under ~1 us.
+
+**The shared A/B method** (every row below, unless the row says otherwise): a bench box (m4-metal-large, performance governor, clock gate passed), the xe-over-disk3 bundle (`STATE_FILES=xe XE_COLD=disk3 sh scripts/harness/pack.sh`) or disk3's where the row says, both arms built from the same main with the change behind a switch, arms rotated A B | B A | A B (N=3 interleaved), `scripts/storage/run.sh <dataset> load` with CPUS=0-7 MEM_CAP=24G COLD=1, both phases at DURATION=90; 50k offered with LOAD_ACCOUNTS=2000 and one sender pipe; 150k with TXGEN_PIPES=4 TXGEN_CPUS=8-23 LOAD_ACCOUNTS=1250 `--max-pending 0`; bloat10gf, and bloat75gf where the row says "75". Report medians with [min-max], node CPU per transaction from scripts/bench-box/budget.py, L's per-area us/tx from a perf profile of every node process (as in docs/REAL_STATE.md "Where xe over disk3 beats disk3"), and the commit. "cold-heavy" is `WORKLOAD=cold` at bloat10gf, 50k (docs/engine/coldload.md).
+
+### Summary
+
+| # | Idea | Verdict | Owner | The A/B that decides it |
+|---|---|---|---|---|
+| 1 | Batch everything | adopt (block level, in place); test (the wire) | ADMIT | JSON-RPC batches of 64 vs 1, and io_uring multishot vs epoll in the front workers: front-worker us/tx (user, sys), syscalls/tx, tx/s; 50k and 150k at 10 |
+| 2 | Prefetch, then execute | **test first, adopt if it passes** | W8 | P stage on (TL_XE_PF=1) vs off: L's store-read us/tx, misses on L per block, tx/s, block p99; 50k and 150k at 10 and 75, and cold-heavy |
+| 3 | Static allocation | adopt (xe, done); test (disk3, r3) | ALLOC | disk3's and r3's regions planned at startup vs today: faults per block per process, cgroup peak, block p99, tx/s; 150k at 75 and cold-heavy |
+| 4 | Fixed-size records, parsed in place | adopt inside the node (mostly done); reject on the wire | IFACE | finalize reading the block's XR records in place vs its second decode: L's finalize and decode us/tx, tx/s; 50k and 150k at 10 |
+| 5 | One deterministic core and io_uring | adopt (serial L for the hot shape); test (io_uring writes); reject (threads) | SCHED | xe_par_block P=8 vs serial on tip20 and public-mix; merge-child page writes through io_uring O_DIRECT vs pwrite + fdatasync at 75 |
+| 6 | Paced, manifest-level compaction | **test first, adopt if it passes** (pacing); reject (an LSM layout) | W1 | A0 instrument, A1 restart without the in-line merge, A2 paced merge vs whole merge: restart-block root, RPC stalls, adoption ms, block p99, bytes written per tx, tx/s; 50k and 150k at 10 and 75, and cold-heavy |
+| 7 | Group commit, pipelined replication, checksums | adopt (in place); test (pipelining depth, O_DSYNC WAL) | W3 | PIPE_PROPOSE=1 vs 0 on 4 AWS validators and on the box at 150k; WAL O_DIRECT\|O_DSYNC vs write + fdatasync: finalize latency, tx/s |
+| 8 | VOPR at scale | adopt | W7 | the VOPR with disk3 nodes (stager, merges, r3 restarts, storage faults) vs today's: canaries caught, seeds to catch each, seeds per core-hour |
+
+### 6. Paced, manifest-level compaction that never stalls commit (W1)
+
+**What TigerBeetle does.**
+
+- The unit of time is the op: one prepare of up to 8,190 transfers. A bar is `lsm_compaction_ops` = 32 ops ([config.zig:164](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/config.zig#L164)), split into two half-bars of 16 beats ([lsm/compaction.zig:76](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/lsm/compaction.zig#L76)).
+- After every commit the replica runs one beat of compaction as a commit stage: `CommitStage` .compact ([vsr/replica.zig:83-113](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/vsr/replica.zig#L83-L113)), `commit_compact` ([vsr/replica.zig:4967](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/vsr/replica.zig#L4967)), `Forest.compact(op)` ([lsm/forest.zig:384-438](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/lsm/forest.zig#L384-L438)). The next op executes only after that beat. Compaction is not asynchronous; it is bounded per op.
+- Pacing is `compact_trees_start` ([lsm/forest.zig:440-515](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/lsm/forest.zig#L440-L515)). At the first beat of each half-bar every active (tree, level) compaction reports its whole input (`half_bar_commence`, [lsm/compaction.zig:565](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/lsm/compaction.zig#L565)). The forest sums the inputs. Each beat's quota is `div_ceil(input left, beats left)` ([lsm/forest.zig:505-512](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/lsm/forest.zig#L505-L512)). `beat_commence` caps each compaction at that quota ([lsm/compaction.zig:903-920](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/lsm/compaction.zig#L903-L920)), and `compaction_dispatch` stops when `beat_exhausted` ([lsm/compaction.zig:382-386](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/lsm/compaction.zig#L382-L386)). Quotas count input values, not IO, so they are deterministic across replicas ([lsm/compaction.zig:366-378](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/lsm/compaction.zig#L366-L378)).
+- Levels alternate by half-bar (`level_active`, [lsm/forest.zig:1093](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/lsm/forest.zig#L1093)), so a level is never input and output of two compactions at once.
+- Each beat's grid blocks are reserved up front (`compact_trees_reserve_grid_blocks`, [lsm/forest.zig:520-575](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/lsm/forest.zig#L520-L575); `Grid.reserve`, [vsr/grid.zig:678](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/vsr/grid.zig#L678)), so a beat never waits on allocation.
+- The mutable table's sort is also spread over the beats (`Tree.compact`, [lsm/tree.zig:554](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/lsm/tree.zig#L554)).
+- The manifest log compacts on each half-bar's last beat with its own pace ([lsm/manifest_log.zig:660](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/lsm/manifest_log.zig#L660), `Pace` [lsm/manifest_log.zig:1076](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/lsm/manifest_log.zig#L1076)).
+- Tables carry snapshot ranges in the manifest, so a reader sees a consistent level set while compaction moves tables.
+- Why: "compaction work is evenly spread throughout the operation, bounding the worst-case latencies" ([docs/ARCHITECTURE.md "Determinism"](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/docs/ARCHITECTURE.md#L281-L306); [docs/internals/lsm.md "Compaction"](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/docs/internals/lsm.md#L37-L139)).
+
+**What disk3 does today.**
+
+- The store is datadir v2's radix-bucketed hashed pages, with delta layers in shared memory and a WAL (one record per block). The stager (TL_D3_STX=1, src-tl/node/state_disk3_stx.tl; docs/engine/disk3.md section 11) owns it: it takes blocks from a 1 GiB ring of 1,024 entries (stx.tl:58-62), stages, finalizes and syncs the WAL.
+- **A merge is all at once.** `v2m_after` (src-tl/store/v2_merge.tl:669) calls `v2m_start` (:598) when the finalized layers reach K, layer bytes pass half the budget, or the live WAL passes a quarter. K is `v2w_kk`, default 32 blocks (v2_wal.tl:112), about 13 s at the 400 ms cadence; the budget is `v2w_bud`, 2 GiB (:119). `v2m_fork` (v2_merge.tl:508) forks a child that rewrites every finalized layer as one batch: copy-on-write pages, index chunks and the meta chain, a sync, then the superblock flip (`v2m_write` :120; the Merge session :1-21).
+- **Adoption is all at once.** `v2m_poll` (:628) and `v2m_adopt` (:995) re-read the superblock, the meta chain and the whole index on the stager, mark every page and rebuild the free list. That costs 0.4-0.5 s of CPU and ~55k minor faults at 10 GiB, and 0.6-1.3 s and 110-160k faults at 75 GiB (docs/engine/disk3_profile.md "10 vs 75 GiB", bench box, no commit or N recorded). The stager finalizes nothing meanwhile, and the split mempool process waits in `d3x_pin_wait` (stx.tl:1493). At 75 GiB the RPC stalls 0.9-1.8 s at each adoption (every ~10 s), and 4.7-6.6 s of intake is lost per 60 s phase, against 1.9-3.4 s at 10 GiB (disk3.md section 11). The forked merges themselves run 2-10 s at 75 GiB warm, 23% of it in `v2d_read`. Letting the reader lag instead of waiting (TL_D3R_LAG=1) took bloat75gf cold from 25,061 to 29,317 tx/s (N=2). That is the size of the prize.
+- **An r3 restart waits for a whole merge.** Since 32bd412c r3 restarts when a worker passes TL_D3_R3_MIB (1,536 MiB; docs/engine/r3_bound.md). `d3x_r3_settle` (stx.tl:1184) first waits for a merge in flight, then merges every layer in-line, and only then does `d3x_r3_fork` (:1207) fork the new workers. Recent box runs timed that in-line merge at 5.3-8.4 s; it is not a REAL_STATE row yet, and A0 records it.
+- The cold-heavy run at 32bd412c (docs/REAL_STATE.md, N=3) shows the cost:
+  - 6-7 restart blocks per run, with roots of 5.8-20.8 s against a 73-85 ms median;
+  - 92-95 s of root time over a ~300 s run (31%);
+  - a warm block p99 of 13.9 s.
+- Write volume is estimated only (docs/engine/store_structures.md): ~33 MB/s for the tip20 load and ~300-400 MB/s at 10-100 GiB recipients *(calc)*. At 1M tx/s that is 10-25x more per merge *(est.)*, so an all-at-once merge or adoption grows with throughput and with the store.
+
+**Proposed change: merge and adopt in beats.**
+
+1. **Bar and beats.** A bar is K finalized blocks (today's 32), and each finalized block is a beat. The bucket space (the hashed key's top bits) splits into S slices (S = K to start).
+2. **Quota per beat.** At a bar's first block the stager counts each slice's entries in the layers left by the bar before (it already has each entry's buckets, `v2g_buckets`). The input is their sum, and each beat's quota is `div_ceil(input left, beats left)`, TigerBeetle's rule.
+3. **One beat.** After each finalization the merge rewrites whole slices until the quota is met: their dirty buckets copy-on-write, their index chunks, a sync, then a flip that records "slice s merged through block b" in the meta chain (a per-slice manifest entry). The bar's pages are reserved from the free list at its start, so a beat never searches for free pages.
+4. **Reads.** A lookup reads the layers newer than its slice's mark, then the pages, as TigerBeetle's snapshot ranges do. A layer is dropped once every slice has merged past it, so live layers stay under two bars: a fixed memory limit.
+5. **Adoption by slice.** Readers reload only the flipped slices' index chunks, ~1/S of today's reload per block *(est. 20-40 ms at 75 GiB, against 0.6-1.3 s at once)*, so no reader pins wait seconds.
+6. **r3 restarts without a merge.** New workers fork over the pages at the slices' marks and stream the layers above them. That is what `v3p_catchup` already does without the stager (disk3.md section 4), and here it is at most two bars of layers. `d3x_r3_settle` then waits for at most the current beat.
+
+The first, smaller step (A1) needs no new merge: under the stager, `d3x_r3_settle` streams the layers to the new workers instead of merging them in-line, as the path without the stager does.
+
+LSM itself stays rejected for disk3's layout (ENGINE.md section 3: 20-30x write amplification, and the trie would need a second keyspace). What disk3 takes is the pacing, the per-slice manifest and the up-front reservation, not the levels.
+
+**Expected effect** *(est.)*:
+
+- At 75 GiB: the 0.9-1.8 s RPC stalls go, and so do the 4.7-6.6 s of intake lost per 60 s (8-11% of intake time). Est. +5-10% at 150k, as TL_D3R_LAG's +17% bounds it from above.
+- Cold-heavy: restart-block roots under 1 s instead of 5.8-20.8 s, and the warm p99 from 13.9 s to under 1 s.
+- Toward 1M: the stager's serial work per block becomes a bounded fraction of a bar's input, the only form that stays bounded as the write rate grows 10-25x.
+
+**A/B (box, N=3 interleaved; the shared method).**
+
+- **A0, instrument at main (no behaviour change).**
+  - What it adds to the stager's line: adoption ms per block, the stager's finalize gap, `d3x_pin_wait` ms, each merge child's duration and bytes written (/proc/<pid>/io write_bytes), and `d3x_r3_settle` ms.
+  - Where it runs: disk3 and xe over disk3, at 150k on 10 and 75, and cold-heavy.
+  - It settles the 5.3-8.4 s figure and gives write bytes per transaction.
+- **A1, the restart's settle streams the layers instead of merging (TL_D3X_SETTLE=stream vs merge).**
+  - Where: cold-heavy, and 150k at 75 with TL_D3_R3_MIB lowered to 512 to force restarts.
+  - Metrics: restart-block root p50 and max, the sum of restart root time, cold and warm tx/s, block p99.
+  - Pass: every restart block's root under 1 s, tx/s not lower.
+- **A2, paced merge (TL_V2M_PACE=1 vs 0, S=32).**
+  - Where: 50k and 150k at 10 and 75, and cold-heavy.
+  - Metrics: tx/s, block p50 and p99, RPC polls over 200 ms summed per phase, adoption ms p99, bytes written per transaction, the merge's CPU.
+  - Pass: at 75, block p99 within 1.5x of p50 and no polls over 500 ms; at 10, tx/s within 1% of base or better.
+  - Correctness before the box: tests/store/v2_dst.sh with power loss at every disk op of a beat, and canaries for a slice flipped before its pages sync and a lookup that skips a slice's newer layers. tests/node/state_disk3's stager restarts must stay alike to full mode.
+
+### 2. Prefetch every object a block touches, then execute (W8)
+
+**What TigerBeetle does.**
+
+- A commit runs as stages: prefetch, stall, reply_setup, execute, compact (`CommitStage`, [vsr/replica.zig:83-113](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/vsr/replica.zig#L83-L113); `commit_dispatch` [vsr/replica.zig:4398](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/vsr/replica.zig#L4398)). `commit_prefetch` ([vsr/replica.zig:4739](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/vsr/replica.zig#L4739)) calls `StateMachine.prefetch` ([state_machine.zig:1220](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/state_machine.zig#L1220); the call at [vsr/replica.zig:4778](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/vsr/replica.zig#L4778)), and only then does execute call `StateMachine.commit` ([vsr/replica.zig:5460](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/vsr/replica.zig#L5460)).
+- For create_transfers the footprint resolves in two rounds (`prefetch_create_transfers`, [state_machine.zig:1381-1475](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/state_machine.zig#L1381-L1475)).
+  - Round 1: every transfer id, plus the pending id of a post or void.
+  - Round 2: the debit and credit accounts. For a post or void they come from the pending transfer round 1 read ([state_machine.zig:1436-1448](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/state_machine.zig#L1436-L1448)), so this is a footprint of depth 1.
+- `Groove.prefetch_enqueue` ([lsm/groove.zig:961](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/lsm/groove.zig#L961)) dedups keys in a map of fixed capacity (`getOrPutAssumeCapacity`). It answers keys already in the object cache or the mutable table at once ([lsm/groove.zig:985-1080](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/lsm/groove.zig#L985-L1080)). Only misses become storage reads, up to `read_iops_max` in parallel (`Groove.prefetch`, [lsm/groove.zig:1304](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/lsm/groove.zig#L1304)).
+- Execution reads only the cache: `Groove.get` ([lsm/groove.zig:840](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/lsm/groove.zig#L840)), `get_account` ([state_machine.zig:4469](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/state_machine.zig#L4469)). An update hard-unwraps the cached object ([lsm/groove.zig:1776](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/lsm/groove.zig#L1776)), and verify builds assert that every key looked up was enqueued ([state_machine.zig:3607-3609](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/state_machine.zig#L3607-L3609)).
+- The prefetch capacity is derived from the batch limit ([state_machine.zig:4574-4636](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/state_machine.zig#L4574-L4636)).
+- Why: commit "doesn't do any reading from storage" ([docs/ARCHITECTURE.md "Synchronous Execution"](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/docs/ARCHITECTURE.md#L424-L434)).
+
+**What tempolang does today.**
+
+- **Two prefetches lost on the box, and both lost for reasons TigerBeetle's design avoids.**
+  - disk3's admission prefetch (`d3pf_admit` in the split mempool process; `v3p_run`, src-tl/store/v3_pf.tl:584: one `keccak256_many` and one io_uring batch of up to 16,384 keys) capped the mempool process. It has been off since 5a44c733. Off won every cell at 0420b199 (N=3), e.g. bloat75gf 150k warm 19,587 -> 24,801 tx/s (disk3.md section 5).
+  - The block-begin batch (`d3pf_block`, node/state_disk3_pftx.tl:23, TL_V3_PF=4) ran on the serial thread and cost 9% at 10 GiB 150k (28.3-28.5k vs 30.6-31.3k, 8100c46a). 99.6% of the block's keys were already resident, so it hashed and probed for nothing.
+  - TigerBeetle's prefetch is a stage of its own, and it drops resident keys before any hashing or IO.
+- **xe over disk3: L reads the store itself.** In the profile at 335d47ea (10 GiB, 150k, N=3), L's state reads from the store are 4.83 us/tx against disk3's 1.19. L is 18.0 us/tx in all (REAL_STATE "Where xe over disk3 beats disk3").
+  - `d3_fill_ahead` (src-tl/node/state_disk3_xe.tl:345) takes the forked reader's answers first (`d3_fv_take`), then admission's batch or the miss path, one key at a time. Per key, `d3e_fill1` is @insns(1795) and `xc_fill` (:418) @insns(1461).
+  - The forked reader (`d3_fv_post` / `d3_fv_take`, state_disk3_xe.tl ~1320-1345, 16,384 requests in flight) is already the shape of a prefetch stage, but L posts to it as it fills, not a block ahead.
+- **Footprints exist and nothing reads them yet.** Admission keeps a general-tier record's footprint: gen0's depth-0 storage keys of its op, 128 B entries in region XM_R_FP (`xe_adm_fps`, src-tl/xe/xe_adm.tl:1250). L interns them before the general segment (`xfp_intern`, src-tl/xe/xe_fp.tl:172; `xpp_fp`, src-tl/xe/xe_pipe.tl:667). xe_fp.tl says "Execution is unchanged: nothing reads them yet". 203 of 243 ops have a footprint fixed by calldata (docs/engine/xe_state_iface.md).
+- **The hot shape's keys are known from the record.** They are the sender's and recipient's balances, the fee payer, the receive policy and the nonce slots (ENGINE.md section 2). Ring slot j of a block is ring_ptr + j, and since 8f4f3866 disk3's nonce-ring tables answer the ring and seen slots.
+- **Cold-heavy** is where reads are real: disk3 4,530 tx/s cold at 32bd412c and 6,048 at 630a535a, against Rust's 5,417 and 5,619, with 6.1 KB/tx read cold.
+
+**Proposed change: a P stage one block ahead of L.**
+
+1. **Input.** For block N+1, while L executes N, a forked process P takes the admitted records' keys in selection order:
+   - the hot shape's keys, taken from the XR record's fields;
+   - the general tier's footprints, from XM_R_FP;
+   - not the ring and seen slots, which disk3's nonce-ring tables answer.
+2. **Dedup and drop resident keys first.** A fixed-capacity key set per block, sized from PR_MAXTX x the largest footprint, dedups the keys. A key already resident in the record table, or xe-owned, is dropped after one batched probe. Only misses are hashed (one `keccak256_many`) and read (one io_uring batch, `v3p_run`).
+3. **Answers.** Each answer, with its epoch, goes into the fv answer ring, which `d3_fill_ahead` already takes first under the epoch rule (`v3t_rd_lag_need`). L never reads the device.
+4. **Footprints of depth 1.** Ops whose keys depend on a value read (gen0's `$_FPD_OP` > 0, like TigerBeetle's pending transfers) get a second round in P. Ops with no fixed depth (255) keep the miss path.
+5. **Misses are counted, and strict mode checks them.** A fill that takes the miss path for a key of the block's footprint counts as a P miss in the block line. TL_XE_PF_STRICT=1 halts on one, as TigerBeetle's verify assertion does, for tests and DST. ENGINE.md section 5's property, that a prefetch miss changes timing and never results, is tested with strict mode off and P dropping a seeded fraction of its keys.
+
+**Expected effect** *(est.)*:
+
+- L's store reads go from 4.83 to ≤1 us/tx at 10 GiB 150k, and L from ~18 to ~14 us/tx.
+- The largest gain is at 75 GiB warm 150k, where xe over disk3 fell to 21,539 tx/s with 3.8 KB/tx of warm device reads (X1 at f049e15b, unverified rows).
+- Cold-heavy: each dependent miss's ~60 us of device latency (ENGINE.md section 8) leaves L.
+- Toward 1M: L's 1 us/tx budget leaves no room for any device read or store probe on L, so P is required, not optional. A 400k-transaction block is ~2M keys before dedup. At 19-26 ns per batched probe (EXEC_ENGINE.md "Allocation and layout"), the residence check is ~40-50 ms of P's 400 ms per block, plus 3-5 us of CPU per real miss through io_uring.
+
+**A/B (box, N=3 interleaved; the shared method).**
+
+- **B0, at main.** Add misses on L per block and L's store-read us/tx (perf areas) to the block line. Run 150k at 10 and 75, and cold-heavy.
+- **B1, P on (TL_XE_PF=1) vs off, with xe over disk3 and TL_XE_SRC as the scoreboard sets it.**
+  - Where: 50k and 150k at 10 and 75, and cold-heavy.
+  - Metrics: tx/s, L's us/tx and its store-read share, misses on L per block, device read bytes per transaction, block p50 and p99, node CPU per transaction.
+  - Pass: L's store reads under 1.5 us/tx at 10 GiB 150k with tx/s not lower; 75 GiB 150k warm at 30k or more; cold-heavy not lower than base.
+  - Correctness before the box: pipe_devnet xe_d3 with TL_XE_PF_STRICT=1 and TL_D3H_CHECK=1, every root checked against the full node.
+- Ownership: W8 owns the stage and L's side; W4 (disk3 intake) and ADMIT supply the key lists.
+
+### 1. Batching everything (ADMIT)
+
+- **TigerBeetle.**
+  - A request body is `message_size_max` (1 MiB, [config.zig:159](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/config.zig#L159)) less the 256 B header: up to 8,190 transfers of 128 B ([constants.zig:646-648](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/constants.zig#L646-L648); `batch_max`, [state_machine.zig:349](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/state_machine.zig#L349)). Multi-batch packs several batches into one message ([vsr/multi_batch.zig:1-37](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/vsr/multi_batch.zig#L1-L37)).
+  - Each prepare costs one consensus round, one WAL write and one prefetch; the LSM's mutable table fills once per 32 prepares.
+  - Homogeneous batches lift the event-kind branch out of the inner loop ([docs/ARCHITECTURE.md "Batching", "Mechanical Sympathy"](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/docs/ARCHITECTURE.md#L329-L376)).
+- **tempolang today.**
+  - The block is the batch: up to PR_MAXTX = 32,768 transactions (src-tl/node/propose.tl:113) at the 400 ms cadence, ~17-20k per block at 45-59k tx/s. Each block costs one WAL record with its fdatasync, one r3 close and one seal.
+  - Sender recovery batches 256 (29.2 -> 7.3 us/tx, docs/engine/xe_intake.md, 8e72567f). xe's admission takes batches (`xe_adm_batch`, xe_adm.tl:939). L runs a block as [hot][general] segments.
+  - **The wire is not batched:** one transaction per HTTP request. The front workers cost 40 us/tx, 13 of it system time, in the in-memory node at 150k (xe_intake.md 1a, 8e72567f), with ~10 us/tx of kernel for the loopback answer.
+  - At 1M tx/s, one request per transaction at ~10 us of kernel is 10 cores: more than the box has.
+- **Change.**
+  - Accept JSON-RPC batch arrays (many `eth_sendRawTransaction` calls in one request), decode each into XR in one pass, and answer with one write.
+  - For clients that send one transaction per request, use io_uring multishot receive and batched sends (store/uring.tl has socket send and receive) so syscalls amortize across connections.
+  - Keep admission and L in batches of 256 or more and segments homogeneous.
+- **Expected** *(est.)*: front-worker system time from 13 to 1-2 us/tx at 64 transactions a request; with multishot alone, about half that cut.
+- **A/B.**
+  - txgen at 64 transactions a JSON-RPC batch vs 1 (a load.sh switch; txgen sends single requests today, so this needs one), and multishot vs epoll, on the in-memory xe node and xe over disk3.
+  - Where: 50k and 150k at 10 (intake does not touch state size).
+  - Metrics: front-worker user and system us/tx, syscalls per transaction (perf trace -s), tx/s.
+- **Verdict.** Adopt at block level (in place); test at the wire. Real senders send one transaction at a time, so batches help relays and load generators, and multishot is the general fix.
+
+### 3. Static allocation, explicit limits (ALLOC)
+
+- **TigerBeetle.**
+  - `StaticAllocator` moves from init to static at the end of the replica's open ([static_allocator.zig:12-78](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/static_allocator.zig#L12-L78); [vsr/replica.zig:739](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/vsr/replica.zig#L739)). In static, every alloc, resize and free asserts.
+  - Every limit is a config constant: 8 prepares in flight, 1,024 journal slots, 1 MiB messages, 512 KiB blocks, a 1 GiB grid cache and a 128 MiB account cache ([config.zig:130-164](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/config.zig#L130-L164), [config.zig:222-228](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/config.zig#L222-L228)) ([docs/ARCHITECTURE.md "Static Memory Allocation"](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/docs/ARCHITECTURE.md#L189-L231)).
+- **tempolang today.**
+  - xe has it: one startup plan (`xm_plan`, `xm_open`, src-tl/xe/xe_mem.tl:93, :169), prefaulted. tests/xe_mem enforces 0 faults per steady-state block.
+  - disk3 does not. v2's buffers are NORESERVE spans, and the stager's 1 GiB ring is NORESERVE with pages given back by MADV_REMOVE (`d3x_reclaim`, stx.tl:308).
+  - r3's worker pools grow with the keys an epoch touches: 1.2 -> 4.5 GB per worker in 100 s cold. That was OOM at ac94599e and is bounded only by restarts since 32bd412c.
+  - Adoption takes 110-160k faults at 75 GiB.
+- **Change.**
+  - Put disk3's record table, the layers' budget, the stager ring, the fv rings and each r3 worker's pool in a startup plan with fixed caps.
+  - Run the fault meter (`xm_fault_begin` / `xm_fault_end`) per block in L, the stager, the r3 workers and the fv reader.
+  - In tests, a region that would grow past its cap halts.
+  - A fixed r3 pool replaces restarts only together with idea 6. Eviction under pinned reader epochs is unsound today (r3_bound.md), but a pool that restarts at a bar boundary over the slices' marks is not.
+- **Expected:** the memory peak known at start, against the 24G cap; 0 faults per block on L *(est.)*. Adoption's faults are idea 6's.
+- **A/B.**
+  - Where: 150k at 75, and cold-heavy.
+  - Metrics: faults per block per process, cgroup peak, block p99, tx/s.
+- **Verdict.** Adopt for xe (done); test for disk3 and r3.
+
+### 4. Fixed-size, cache-aligned records parsed in place (IFACE)
+
+- **TigerBeetle.**
+  - `Account` and `Transfer` are 128 B extern structs with comptime size, alignment and no-padding asserts ([tigerbeetle.zig:26-32](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/tigerbeetle.zig#L26-L32)). The message `Header` is 256 B ([vsr/message_header.zig:71-73](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/vsr/message_header.zig#L71-L73)).
+  - A batch is cast in place (`stdx.bytes_as_slice`, [state_machine.zig:1384-1388](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/state_machine.zig#L1384-L1388)) from sector-aligned message buffers. A Transfer is two cache lines.
+- **tempolang today.**
+  - Inside the node, xe already does this. Front workers decode each transaction once into a 256 B XR record, which admission, L and the sealer read in place (src-tl/xe/xe_rec.tl). Account index cells are 32 B and seen cells 8 B; the stager ring's entries are 32 B with a 128 B header (stx.tl:58-69).
+  - The external wire is Ethereum's (RLP in JSON hex) and stays.
+  - What is left: L decodes 1.37 us/tx (profile at 335d47ea), and finalize decodes the block a second time (L's split: seal 1.19, finalize 1.20 us/tx).
+- **Change.**
+  - Finalize, the block-store writer and the follower path read the block's XR records in place, keeping RLP only for the network and the block store's bytes.
+  - Every record type shared across processes gets a compile-time size check.
+- **Expected** *(est.)*: finalize from 1.2 to ~0.4 us/tx on L.
+- **A/B.**
+  - Arms: TL_FIN_XR=1 vs 0.
+  - Where: 50k and 150k at 10.
+  - Metrics: L's finalize and decode us/tx, tx/s.
+- **Verdict.** Adopt inside the node (mostly done); reject for the wire, which the protocol fixes.
+
+### 5. A single-threaded deterministic core with io_uring, against our sharded leader (SCHED)
+
+- **TigerBeetle.**
+  - One thread runs replica, network and storage: `replica.tick(); io.run_for_ns(...)` ([tigerbeetle/main.zig:592-593](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/tigerbeetle/main.zig#L592-L593)).
+  - All IO goes through io_uring ([stdx/io/linux.zig:51](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/stdx/io/linux.zig#L51), `run_for_ns` [stdx/io/linux.zig:100](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/stdx/io/linux.zig#L100)), with direct IO and O_DSYNC writes ([docs/ARCHITECTURE.md "Single Thread", "io_uring", "Direct IO"](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/docs/ARCHITECTURE.md#L168-L187)).
+  - It works because the per-event work is tiny and everything around it is batched.
+- **tempolang today.**
+  - tl0 has no threads by design. Stages are pinned forked processes joined by SPSC rings (8.5 ns a record within a CCD, 35 across; table 4).
+  - The hot kernel runs ~8M tx/s on one core (table 3), so sharding the hot shape buys nothing. xe_par_block is kept for heavy segments.
+  - L's exec window is 4.29 us/tx.
+  - io_uring covers reads and sockets (store/uring.tl). The WAL and merges write with plain writes and fdatasync.
+- **Change.**
+  - Keep one serial L for the hot segment, and shard only heavy segments.
+  - Move the merge child's page writes to batched io_uring O_DIRECT writes.
+  - The TigerBeetle lesson for 1M: one core does it all only if everything else is batched and off it. L's 1 us/tx budget is the kernel's 0.1 plus handoffs: emit, roots, seal and finalize all leave L.
+- **A/B.**
+  - xe_par_block P=8 vs serial: the X-M2 bench and 150k at 10, on tip20 and public-mix. Keep serial unless parallel wins on the mix.
+  - Merge writes through io_uring vs pwrite: the merge's duration and CPU, block p99, 150k at 75.
+- **Verdict.** Adopt the serial L; test io_uring writes; reject threads.
+
+### 7. Group commit, pipelined replication, checksums on every block (W3)
+
+- **TigerBeetle.**
+  - Up to `pipeline_prepare_queue_max` = 8 prepares are in flight ([config.zig:155](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/config.zig#L155); `primary_pipeline_prepare`, [vsr/replica.zig:7307](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/vsr/replica.zig#L7307)).
+  - Each prepare is one journal write plus one redundant header sector (`write_prepare`, [vsr/journal.zig:1789](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/vsr/journal.zig#L1789)), with O_DSYNC and no separate fsync.
+  - Header and body carry Aegis128L checksums ([vsr/message_header.zig:17-35](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/vsr/message_header.zig#L17-L35)). There are 4 superblock copies ([config.zig:160](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/config.zig#L160)), and grid blocks are checked against the parent's checksum ([vsr/grid.zig:91](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/vsr/grid.zig#L91)) ([docs/ARCHITECTURE.md "Hash-Chaining", "Protocol Aware Recovery"](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/docs/ARCHITECTURE.md#L540-L607)).
+- **tempolang today.**
+  - Group commit is the block: one WAL record per block (512 B header and body, checksum at +504, a 1 GiB mirrored ring, src-tl/store/v2_wal.tl:1-50), with fdatasync on a syncer. At 1M tx/s and 400 ms blocks that is 2.5 fsyncs a second.
+  - Pages are checked against their parent's checksum (src-tl/store/v2.tl:680), and there are two superblocks.
+  - Pipelined propose (PIPE_PROPOSE=1, block N+1 executing while N roots) has not won under load yet (REAL_STATE "Pipelined disk3 with the cadence rule", 3676ce55).
+  - ENGINE.md section 8 measured an O_DIRECT|O_DSYNC 4 KiB write at 14.5 us p50, against 17 us for fdatasync on a pre-written file.
+- **Change.** Nothing for group commit or checksums, which are in place. Test the pipelining depth (blocks in flight past N+1) where network round trips matter, and the WAL through O_DIRECT|O_DSYNC.
+- **A/B.**
+  - PIPE_PROPOSE=1 vs 0 on 4 AWS validators (scripts/netbench/aws.sh) at 50k and 150k, and on the box at 150k at 10. Metrics: tx/s, block interval p50 and p99, time to finalize.
+  - WAL O_DSYNC vs write + fdatasync. Metrics: the syncer's latency per block, tx/s.
+- **Verdict.** Adopt (in place); test the depth and O_DSYNC.
+
+### 8. VOPR, deterministic simulation at scale (W7)
+
+- **TigerBeetle.**
+  - Seed and setup: one seed seeds one PRNG ([vopr.zig:127-155](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/vopr.zig#L127-L155)), swarm options vary the cluster ([vopr.zig:379](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/vopr.zig#L379)), and the whole cluster ticks on one thread ([vopr.zig:847-851](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/vopr.zig#L847-L851)).
+  - Faults:
+    - storage: read and write faults, misdirected writes and crash faults, with an atlas that keeps one intact copy of each block ([testing/storage.zig:51-83](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/testing/storage.zig#L51-L83));
+    - network: loss, replay, delay, partitions and clogs ([testing/packet_simulator.zig:21-49](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/testing/packet_simulator.zig#L21-L49)).
+  - Checks: a state checker on every commit ([testing/cluster/state_checker.zig:213-219](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/testing/cluster/state_checker.zig#L213-L219)), with storage, grid and manifest checkers comparing replicas byte for byte, then a liveness phase ([vopr.zig:309-355](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/src/vopr.zig#L309-L355)).
+  - It runs continuously on about a thousand cores ([docs/ARCHITECTURE.md "Simulation Testing"](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/docs/ARCHITECTURE.md#L309-L328); [docs/internals/vopr.md](https://github.com/tigerbeetle/tigerbeetle/blob/0aeb306561365e21b97775c729bfc439f6c16d72/docs/internals/vopr.md)).
+- **tempolang today.**
+  - src-tl/drivers/vopr.tl over src-tl/world/sim.tl runs the real Simplex voter as 4 validators in one process: 20 s of virtual time for safety, then 30 s for liveness (vopr.tl:60-61).
+    - Faults: loss, replay, delay, clogs, partitions, torn journal writes, read failures, crash and restart, pauses, clock drift.
+    - Checks: conflicting or out-of-order finalization, state hash, double notarize.
+    - tests/vopr.run: a 300-seed swarm, two replays and mutant swarms M1-M5.
+  - The storage DST is separate: tests/store/v2_dst.sh (power loss, bit rot, misdirected writes; SEEDS=4 by default) and v2_kill.sh.
+  - tl0c's determinism pass makes nondeterminism a compile error (docs/HILLCLIMB.md "How TigerBeetle does it, and what is adopted", which already adopted TigerBeetle's seams, PRNG, virtual time and fault model).
+  - The gap: no VOPR node runs disk3's stager, merges, r3 restarts or xe, and a run is hundreds of seeds, not millions.
+- **Change.**
+  - A VOPR mode whose nodes run disk3 over store/simdisk.tl, with the stager, merges and r3 restarts as simulated processes under storage faults, and each finalization's store root and pages compared across nodes (TigerBeetle's storage checker).
+  - A standing swarm on idle bench-box cores, with a ledger of seeds per commit.
+  - New canaries: a merge flipped before its sync, a restart without the catch-up, and idea 6's early slice flip.
+- **A/B** (not throughput).
+  - A is today's tests/vopr.run; B adds the disk3 mode.
+  - Metrics: canaries caught, seeds until each is caught, seeds per core-hour, CI wall time.
+  - Node tx/s is unchanged (the mode is build-time).
+- **Verdict.** Adopt.
