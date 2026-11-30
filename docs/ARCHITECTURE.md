@@ -1034,6 +1034,9 @@ allocation). Their facts change the machine code in one way, proven sums
 (below); otherwise a program without attributes compiles as before:
 
 - `@run` (a run-phase entry: nothing it reaches allocates) and `@init`;
+  `@run(report)` has the same reach but counts it instead of requiring it
+  (check0's `runalloc` lines, no 61), for a block-path entry whose reach
+  does not hold yet (see "Static allocation on the block path");
 - `@once`: a first-use initializer. Its body opens with a guard on a global
   (`if G == 1 { return ...; }`, `if G != 0 { return ...; }`, or the body in
   `if G == 0 { ... }`), and what follows the guard is not run-phase
@@ -3303,6 +3306,89 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/xe/xe_topo.tl` | `xn_sh` | xn_sh0 is 0 or the XN_SHB-byte shared mapping xn_init made with xo_map (its only assignment); halts on 0 |
 | `src-tl/xe/xe_topo.tl` | `xn_wp` | xn_sh() maps XN_SHB bytes; i <= XN_SHB - 8 is checked (halts otherwise), so the word at sh + i lies inside it |
 <!-- trusted:end -->
+
+
+#### Static allocation on the block path
+
+Nothing on the block path may allocate, map, grow a buffer or touch a fresh
+page: every allocation is sized and made at startup (from declared
+capacities and the cgroup's memory budget) and prefaulted before the
+node's long-lived forks. The check is `@run`'s reach, made the default for
+the block path by its entries rather than per function: the block pipeline
+(`pr_build`, `xg_propose`, `xe_seal_block`, `xe_fin_poll`, `exec_tx`,
+`imp_execute1`, `vt_apply`, `state_root`, `r3_close`, `r3_root`,
+`r3_drain`, `r3_warm_step`, `sr3_post`, `sr3_take`, the import and verify
+children `imp_px_child`, `imp_px_child_aff`, `imp_wm_done`, `vpx_w_build`,
+`vpx_w_exec`, `st_hash_range`, `st_par_work`, the speculative build
+`vg_spec_run` and `pr_fx_child`), the leader's loop steps (`node_intake`,
+`node_idle`, `xin_lstep`, `vd_on_block`, `vd_sync`) and every forked
+worker's per-iteration function (admission `xin_aloop`, front workers
+`fw_loop`, recovery `rcw_worker`, vote verify `vs_worker`, the block-store
+writer `bs_wloop`, the network sender `nq_run`, the split validator's
+`spv_replay` and `rpc_admit_flush`, `x4_zserve`) are entries, beside the
+consensus handlers' `@run` (`sx_on_*`, `dk_on_*`, `rv_*`): `@run` where the reach
+already holds in every build that links the file (`xg_propose`,
+`xe_seal_block`, `xe_fin_poll`, `state_root`, `r3_close`, `r3_root`,
+`r3_drain`, `sr3_post`, `sr3_take`, `bs_wloop`, `nq_run`, `vd_on_block`), so an
+allocation reintroduced under them is error 61, and `@run(report)` for the
+rest (`exec_tx`, `imp_execute1`, `vt_apply` and `pr_build` reach store/state_store.tl's
+per-contract `rt_alloc` and witness.tl's flag-guarded inits in the follower
+and witness builds). Every function they reach is checked with no
+annotation of its own. tests/bugrev r3_restart_jit, v2f_tables_first_use
+and r3s_proc_nr put three fixed run-phase allocations back (61).
+
+tl0c (`sf_alloc_meter`, safety.tl) then lists, for every function that
+reach holds, what still allocates (`tlc check0`):
+
+- `runalloc F line L`: a direct allocation a `@run(report)` entry reaches
+  (under `@run` it is error 61);
+- `lazy F line L kind K`: an allocation `@run` lets through: an `@once`
+  region's (kind `once`), a first-use block that is its function's first
+  statement with only `P == 0` terms (kind `first`), a high-water or other
+  guarded block (kind `grow`), each by a direct site or a call of a function
+  that may allocate (a site anywhere in its body, guarded or not, or in any
+  callee), and a mapping 61 does not count (MAP_FIXED, or unmapped in the
+  same function: kind `map`);
+- `warm F line L`: an `@once` region or first-use block that surely ran
+  at startup, so the run phase only tests its guard, by either rule, for
+  every run-phase entry that reaches it: main's startup prefix for that
+  entry (main's top-level statements before the first that may reach the
+  entry, followed into a plain call such as `node_start(gen);` that does)
+  surely calls it (a call statement at the top level of main or of a
+  function it surely calls, before any statement that may leave that
+  function; in main an early return ends the program; an `@once` function's
+  region counts as its body), or the entry is `@after(I)` with `I` an
+  `@init` function that reaches it (tl0c/after.tl proves `I` ran first). 73
+  and 74 keep the guard var set (a guard var a `@run(report)` reach resets
+  makes its first-use blocks never warm). A high-water block is never warm:
+  a later call may outgrow it;
+- `prefix R line L`: where entry R's startup prefix ends (the first
+  statement that may reach it: a fork of its worker, or the loop);
+- `static run_report N alloc_in_run_report N run_lazy N run_alloc_fns N
+  warm N prefix_end L` after the summary.
+
+`scripts/meter.d/static_alloc.sh` runs check0 over the validator builds (full
+state, and `FULL_R3=1 STATE_FILES=xe`, the bench node) and prints "meter
+static_alloc N": the functions with a `runalloc` or `lazy` line
+in either build, counted once by name, by kind. `--check` holds the ratchet
+below; it only goes down, to 0. tests/safety `ok_run_report.tl`,
+`ok_run_warm.tl` and `reject_run_report_word.tl` pin the rules, and
+`ok_once_grow.tl`, `ok_run_mmap.tl` and the other `@once` and high-water
+cases list their lazy sites. The pass is one fixpoint over the call graph
+and, per entry, a walk of the reversed graph, a scan of main's prefix and
+a walk of its reach: on the xe validator build (6.5 s of build0 on a
+loaded Hand) it adds ~0.35 s with its 53 run-phase entries, ~0.1 s
+with the consensus handlers' alone. The follower and validator ELFs are
+byte-identical with it and with the entries' attributes.
+
+At introduction (main e0265fd8): 222 functions (once 130, first 62, grow
+21, map 2, direct 9: nd_alloc, nd_mmap, nd_mmap_shared, mpt_block,
+xo_jit_init, rv_sy_alloc, rv_dv_alloc, ax_new, kx_new), with 36 warm sites
+left out; the run-phase reach is 6,067 functions in the full build and
+6,728 in the xe build (5,050 and 5,519 from the consensus handlers alone at
+47b1a659). docs/TYPES_LEDGER.md lists them by file and lane.
+
+Static allocation ratchet: static_alloc <= 222 block-path functions that may allocate (scripts/meter.d/static_alloc.sh; it only falls, to 0: lower it in the push that removes one).
 
 #### tl0 sum types: enums, exhaustive match and enum-indexed tables
 
