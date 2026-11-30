@@ -2639,6 +2639,21 @@ XFS; not the Samsung PM9A3 above), performance governor:
   p99.9 on this disk, against a ~300 ms block. Sequential write bandwidth
   is ~5.1 GB/s, against ENGINE.md's estimate of ~24 MB/s of WAL at 100k tx/s.
 
+## Networked: 4 validators, where the time goes (2026-11-30; DEV and TL_ONLY rows, not results)
+
+scripts/netbench/stages.py splits each height's interval into build, propagate, verify and the
+vote rounds, and reports each validator's us per transaction by stage and its link use
+([engine/netbench_stages.md](engine/netbench_stages.md)). **Not network-bound:** the next
+leader's verify is 45-50% of the interval and the leader's build 37-43%, propagate is 6-7%, and the
+links carry under 1% of 12.5 Gbit/s.
+
+| run | tx/s | interval = build + propagate + verify + rest (ms) | status |
+|---|---|---|---|
+| AWS 4 x c6id.8xlarge, xe-d3 e16c2469, 50k offered, run 46511974476 (2 phases) | 29,758 / 30,183 | 441 = 162 + 28 + 219 + 32; 460 = 171 + 30 + 234 + 26 | DEV: N=1, not replayed; mempool process 1.00 cores (33.3 us/tx) |
+| same harness, Rust 1.19.0 untuned, run 46515631381 | 13,173 / 12,856 | | reference arm, untuned |
+| bench box, 4 xe validators f37d377d, ab.sh landed, N=3 | 32,409 | 704 = 259 + 48 + 357 + 33 | TL_ONLY: four agree on every digest |
+| same, TL_XE_VERIFY=1 | 35,980 (+11.0%) | 629 = 268 + 44 + 280 + 36 | TL_ONLY |
+
 ## Networked: AWS 4 validators (2026-11-27)
 
 tempoxyz/tempo-multi-region-benchmark's bench-e2e-multi-region workflow on
