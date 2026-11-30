@@ -33,9 +33,12 @@ jobs:
           persist-credentials: false
       - name: meter
         run: sh scripts/meter.sh --check
+      # Each check runs even when one before it failed.
       - name: scorecard
+        if: ${{ !cancelled() }}
         run: sh scripts/scorecard.sh --check
       - name: lint-tree
+        if: ${{ !cancelled() }}
         run: sh scripts/lint-tree.sh
 
   bugrev:
