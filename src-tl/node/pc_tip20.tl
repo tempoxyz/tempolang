@@ -778,20 +778,12 @@ var np_lg_mw: u64;       // 1: in np_lg_mint (total_supply written in its window
 const NP_STR_MAX = 16777088;             // NP_OUTCAP - 128: longest string read
 const NP_STR_MAXW = 524284;              // its data words
 var np_sl: u64;                           // length of the last np_t20_load_str
-var np_ls: u64;                           // its scratch: key, value, 2 words, 1 chunk
-var np_sbuf: u64;                         // NP_OUTCAP bytes for a whole string
+var np_lsb: [u8; 160];                    // its scratch: key, value, 2 words, 1 chunk
+var np_sbufb: [u8; NP_OUTCAP];            // NP_OUTCAP bytes for a whole string (bss)
 
-// np_sbuf, mapped on first use.
-@once @total @span(return, NP_OUTCAP) fn np_t20_sbuf() -> u64 {
-    if np_sbuf != 0 {
-        return np_sbuf;
-    }
-    np_sbuf = nd_mmap(NP_OUTCAP);
-    if np_sbuf != 0 {
-        return np_sbuf;
-    }
-    // unreachable: nd_mmap halts rather than return 0
-    return nd_mmap(NP_OUTCAP);
+// np_sbufb's address.
+@total @span(return, NP_OUTCAP) fn np_t20_sbuf() -> u64 {
+    return bufaddr(np_sbufb);
 }
 
 // load_bytes_like of the string at slot s of tok: the base SLOAD, then for a
@@ -865,17 +857,8 @@ var np_sbuf: u64;                         // NP_OUTCAP bytes for a whole string
 }
 
 // np_t20_load_str's scratch: key, value, 2 words, 1 chunk.
-@once @total @span(return, 160) fn np_t20_ls() -> u64 {
-    if np_ls != 0 {
-        return np_ls;
-    }
-    np_ls = nd_alloc(160);
-    if np_ls != 0 {
-        hd_zero(np_ls, 160);
-        return np_ls;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(160);
+@total @span(return, 160) fn np_t20_ls() -> u64 {
+    return bufaddr(np_lsb);
 }
 
 // Calldata shorter than the call's static arguments, or a call whose

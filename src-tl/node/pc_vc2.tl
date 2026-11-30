@@ -81,28 +81,30 @@ const V2_M_IP = 1;
 const V2_M_LONG = 2;
 const V2_M_MAPPED = 3;
 
+const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
 var v2_inited: u64;
-var v2_a: u64;           // 0xcccccccc00..01
-var v2_topics: u64;      // V2_NT topics, 32 bytes each
-var v2_txb: u64;         // v2_txt copied to the arena
+var v2_a_ok: u64;        // 1 once v2_acct wrote v2_ab
+var v2_ab: [u8; 32];     // 0xcccccccc00..01
+var v2_top_ok: u64;      // 1 once v2_topb decoded v2_topm
+var v2_topm: [u8; 352];  // V2_NT topics, 32 bytes each
 var v2_b: u64;           // scratch words v2_b + 32k, k < 40
 var v2_b_buf: [u8; 1280];
-var v2_ev: u64;          // event data / signed message (two strings and a head)
-var v2_evt: u64;         // event topics buffer (4 words)
+var v2_evm: [u8; V2_EVN]; // event data / signed message (two strings and a head; bss)
+var v2_evtm: [u8; 128];  // event topics buffer (4 words)
 // the loaded record (v2_rec_load), also the record v2_rec_store writes
-var v2_pk: u64;
-var v2_ad: u64;          // validator address (20)
-var v2_in: u64;
+var v2_pkm: [u8; 32];
+var v2_adm: [u8; 32];    // validator address (20)
+var v2_inm: [u8; VC_STRBUF];
 var v2_inl: u64;
-var v2_eg: u64;
+var v2_egm: [u8; VC_STRBUF];
 var v2_egl: u64;
-var v2_fee: u64;         // fee recipient (20)
+var v2_feem: [u8; 32];   // fee recipient (20)
 var v2_idx: u64;
 var v2_aidx: u64;
 var v2_added: u64;
 var v2_deact: u64;
 var v2_sl: u64;          // v2_load_str: length
-var v2_ip: u64;          // ingress_key preimage (at most 22)
+var v2_ipm: [u8; 32];    // ingress_key preimage (at most 22)
 
 @once @total fn v2_init() -> u64 {
     if v2_inited == 1 {
@@ -111,155 +113,69 @@ var v2_ip: u64;          // ingress_key preimage (at most 22)
     v2_inited = 1;
     v2_acct();
     v2_topb();
-    let t = nd_alloc(V2_TXT_LEN + 1);
-    let i = 0;
-    while i < V2_TXT_LEN fuel V2_TXT_LEN {
-        store8(t + i, v2_txt[i]);
-        i = i + 1;
-    }
-    v2_txb = t;
     v2_b = bufaddr(v2_b_buf);
-    v2_evd();
-    v2_evb();
-    v2_pkb();
-    v2_adb();
-    v2_inb();
-    v2_egb();
-    v2_feeb();
-    v2_ipb();
     return 0;
 }
 
-@once @span(return, 32) fn v2_ipb() -> u64 {
-    if v2_ip != 0 {
-        return v2_ip;
-    }
-    v2_ip = nd_alloc(32);
-    if v2_ip != 0 {
-        return v2_ip;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(32);
+@total @span(return, 32) fn v2_ipb() -> u64 {
+    return bufaddr(v2_ipm);
 }
 
-// The event topics (v2_th decoded), data and topics buffers, allocated on
-// first use (v2_init's order).
+// The event topics (v2_th decoded on first use), data and topics buffers.
 @once @span(return, 352) fn v2_topb() -> u64 {
-    if v2_topics != 0 {
-        return v2_topics;
-    }
-    v2_topics = nd_alloc(352);
-    if v2_topics != 0 {
+    if v2_top_ok == 0 {
+        v2_top_ok = 1;
+        let t = bufaddr(v2_topm);
         let i = 0;
         while i < 352 fuel 352 {
-            store8(v2_topics + i, (hex_val(v2_th[2 * i]) * 16 + hex_val(v2_th[2 * i + 1])) & 255);
+            store8(t + i, (hex_val(v2_th[2 * i]) * 16 + hex_val(v2_th[2 * i + 1])) & 255);
             i = i + 1;
         }
-        return v2_topics;
     }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(352);
+    return bufaddr(v2_topm);
 }
 
-const V2_EVN = 16778240;                 // 2 VC_STRCAP + 1024
-
-@once @span(return, V2_EVN) fn v2_evd() -> u64 {
-    if v2_ev != 0 {
-        return v2_ev;
-    }
-    v2_ev = nd_mmap(V2_EVN);
-    if v2_ev != 0 {
-        return v2_ev;
-    }
-    // unreachable: nd_mmap halts rather than return 0
-    return nd_mmap(V2_EVN);
+@total @span(return, V2_EVN) fn v2_evd() -> u64 {
+    return bufaddr(v2_evm);
 }
 
-@once @span(return, 128) fn v2_evb() -> u64 {
-    if v2_evt != 0 {
-        return v2_evt;
-    }
-    v2_evt = nd_alloc(128);
-    if v2_evt != 0 {
-        return v2_evt;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(128);
+@total @span(return, 128) fn v2_evb() -> u64 {
+    return bufaddr(v2_evtm);
 }
 
-// The precompile's account (0xcccccccc00..01) and the loaded record's
-// buffers (v2_rec_load), allocated on first use (v2_init's order).
+// The precompile's account (0xcccccccc00..01, written on first use) and the
+// loaded record's buffers (v2_rec_load).
 @once @span(return, 32) fn v2_acct() -> u64 {
-    if v2_a != 0 {
-        return v2_a;
+    if v2_a_ok == 0 {
+        v2_a_ok = 1;
+        let a = bufaddr(v2_ab);
+        store8(a, 0xcc);
+        store8(a + 1, 0xcc);
+        store8(a + 2, 0xcc);
+        store8(a + 3, 0xcc);
+        store8(a + 19, 1);
     }
-    v2_a = np_c20(0xcccccccc);
-    if v2_a != 0 {
-        store8(v2_a + 19, 1);
-        return v2_a;
-    }
-    // unreachable: np_c20 halts rather than return 0
-    return np_c20(0xcccccccc);
+    return bufaddr(v2_ab);
 }
 
-@once @span(return, 32) fn v2_pkb() -> u64 {
-    if v2_pk != 0 {
-        return v2_pk;
-    }
-    v2_pk = nd_alloc(32);
-    if v2_pk != 0 {
-        return v2_pk;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(32);
+@total @span(return, 32) fn v2_pkb() -> u64 {
+    return bufaddr(v2_pkm);
 }
 
-@once @span(return, 32) fn v2_adb() -> u64 {
-    if v2_ad != 0 {
-        return v2_ad;
-    }
-    v2_ad = nd_alloc(32);
-    if v2_ad != 0 {
-        return v2_ad;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(32);
+@total @span(return, 32) fn v2_adb() -> u64 {
+    return bufaddr(v2_adm);
 }
 
-@once @span(return, VC_STRBUF) fn v2_inb() -> u64 {
-    if v2_in != 0 {
-        return v2_in;
-    }
-    v2_in = nd_mmap(VC_STRBUF);
-    if v2_in != 0 {
-        return v2_in;
-    }
-    // unreachable: nd_mmap halts rather than return 0
-    return nd_mmap(VC_STRBUF);
+@total @span(return, VC_STRBUF) fn v2_inb() -> u64 {
+    return bufaddr(v2_inm);
 }
 
-@once @span(return, VC_STRBUF) fn v2_egb() -> u64 {
-    if v2_eg != 0 {
-        return v2_eg;
-    }
-    v2_eg = nd_mmap(VC_STRBUF);
-    if v2_eg != 0 {
-        return v2_eg;
-    }
-    // unreachable: nd_mmap halts rather than return 0
-    return nd_mmap(VC_STRBUF);
+@total @span(return, VC_STRBUF) fn v2_egb() -> u64 {
+    return bufaddr(v2_egm);
 }
 
-@once @span(return, 32) fn v2_feeb() -> u64 {
-    if v2_fee != 0 {
-        return v2_fee;
-    }
-    v2_fee = nd_alloc(32);
-    if v2_fee != 0 {
-        return v2_fee;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(32);
+@total @span(return, 32) fn v2_feeb() -> u64 {
+    return bufaddr(v2_feem);
 }
 
 @total @span(return, 32) @pre(k <= 38) fn v2_w(k: u64) -> u64 {
