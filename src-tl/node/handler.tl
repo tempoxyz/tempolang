@@ -43,6 +43,7 @@ var hd_a_dex: u64;
 var hd_topic: u64;      // Transfer(address,address,uint256) topic, 32 bytes
 var hd_fee_token: Addr20;  // 20 bytes: resolved fee token of the current tx
 var hd_fee_payer: Addr20;  // 20 bytes
+var hd_fp_live: u64;       // 1: hd_fee_payer is the executing transaction's (node/import.tl imp_keep_tx)
 var hd_fee_amt: u64;    // 32 bytes big-endian: actual spending
 var hd_fee_log: u64;    // 1: append the fee Transfer log
 var hd_val_tok: Addr20;    // 20 bytes: validator token of the beneficiary
@@ -2614,6 +2615,8 @@ sealed IntrOk = hd_intr_ok;
             return hd_inv(12);       // SelfSponsoredFeePayer
         }
     }
+    // hd_fpay is this transaction's until node/import.tl imp_keep_tx keeps it
+    hd_fp_live = 1;
     // the transaction's journal
     let txj = hd_tx_open();
     ev_ftop = 0;

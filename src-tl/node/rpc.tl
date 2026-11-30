@@ -107,6 +107,7 @@ var rpc_k_finw: [u8; 16] = "TL_XE_FIN_W=";
     rs_tmp = nd_alloc(256);
     rs_bloom = nd_alloc(256);
     imp_kept = nd_mmap(IMP_KEPT_REC);
+    imp_kept_fp = nd_mmap(IMP_KEPT_REC);
     imp_kept_logs = nd_mmap(IMP_KEPT_CAP);
     nd_pool_note(imp_kept_logs, IMP_KEPT_CAP, ND_P_IMP_KEPT_LOGS);
     imp_keep = 1;
@@ -479,6 +480,21 @@ fn rs_p_end() -> u64 {
     return wadd(RS_HDR + ntx * RS_TX + n, logs_n + certlen);
 }
 
+// Tx k's fee payer from its execution (node/import.tl imp_kept_fp) into
+// out20 when it is kept for this block: 1, else 0.
+@span(out20, 20) fn rs_kept_fp(k: u64, out20: u64) -> u64 {
+    if imp_kept_fp == 0 || k >= IMP_MAX_TX {
+        return 0;
+    }
+    let f = mem_sl(imp_kept_fp_m(), IMP_KEPT_REC, k * 32, 32);
+    let kn: u64 = imp_kept_num;
+    if kn == 0 || load64(f + 24) != kn {
+        return 0;
+    }
+    mem_copy(out20, f, 20);
+    return 1;
+}
+
 // A reorg or a re-sent block num: every stored block from num to the head
 // dropped.
 fn rs_drop_from(num: u64) -> u64 {
@@ -660,7 +676,9 @@ fn rs_drop_from(num: u64) -> u64 {
         let tempo = 0;
         if dec_txl_type(t) == 0x76 {
             tempo = 1;
-            if pk[t] == K_TXL && (rs_txl_feep(t) == 0 || rs_txl_dec(t) != 0) {
+            if rc != 0 && rs_kept_fp(k, e + 64) == 1 {
+                tempo = 0;          // its execution's fee payer, kept (node/import.tl imp_kept_fp)
+            } else if pk[t] == K_TXL && (rs_txl_feep(t) == 0 || rs_txl_dec(t) != 0) {
                 tempo = 0;
             }
         }

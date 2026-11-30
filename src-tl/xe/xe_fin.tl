@@ -11,9 +11,9 @@
 // and xe's intake), does all but the filing:
 //
 //   leader  vt_committed -> xfw_post: the block's bytes and the receipts
-//           its execution kept (imp_senders, imp_kept, imp_kept_logs)
-//           copied once into the job ring. Nothing decoded, hashed or
-//           encoded.
+//           its execution kept (imp_senders, imp_kept, the fee payers
+//           imp_kept_fp, imp_kept_logs) copied once into the job ring.
+//           Nothing decoded, hashed, recovered or encoded.
 //   filer   xfw_loop: each job's receipts back where rpc_after_block reads
 //           them, node/rpc.tl rs_prep (the decode, the receipts flag) and
 //           rs_fill (the record: header, raw block, logs, one RS_TX entry
@@ -400,7 +400,8 @@ fn xfw_loop() -> u64 {
     let k = kn * 32;
     let o = XFW_JH + pad;
     let ko = o + k;
-    let lo = ko + k;
+    let fo = ko + k;
+    let lo = fo + k;
     let lu = lo + used;
     if lu > len || XFW_JH + n > len {
         return xfw_rnone();          // never: xfw_post sized it
@@ -409,6 +410,7 @@ fn xfw_loop() -> u64 {
         if k > 0 {
             vt_copy(mem_sl(imp_senders_m(), IMP_KEPT_REC, 0, k), mem_sl(q, len, o, k), k, k);
             vt_copy(mem_sl(imp_kept_m(), IMP_KEPT_REC, 0, k), mem_sl(q, len, ko, k), k, k);
+            vt_copy(mem_sl(imp_kept_fp_m(), IMP_KEPT_REC, 0, k), mem_sl(q, len, fo, k), k, k);
         }
         if used > 0 {
             vt_copy(mem_sl(imp_kept_logs_m(), IMP_KEPT_CAP, 0, used), mem_sl(q, len, lo, used), used, used);
@@ -522,7 +524,8 @@ fn xfw_rnone() -> u64 {
     let k = kn * 32;
     let o = XFW_JH + pad;
     let ko = o + k;
-    let lo = ko + k;
+    let fo = ko + k;
+    let lo = fo + k;
     let hn0 = 0;
     if xfh_n != XFH_NONE && xfh_n <= IMP_MAX_TX {
         hn0 = xfh_n;
@@ -556,6 +559,7 @@ fn xfw_rnone() -> u64 {
     if k > 0 {
         vt_copy(mem_sl(q, tot, o, k), imp_senders_m(), IMP_KEPT_REC, k);
         vt_copy(mem_sl(q, tot, ko, k), imp_kept_m(), IMP_KEPT_REC, k);
+        vt_copy(mem_sl(q, tot, fo, k), imp_kept_fp_m(), IMP_KEPT_REC, k);
     }
     if used > 0 {
         vt_copy(mem_sl(q, tot, lo, used), imp_kept_logs_m(), IMP_KEPT_CAP, used);

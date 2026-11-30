@@ -2088,10 +2088,11 @@ var vt_rx_next: u64;
 var vt_n_rxsave: u64;
 var vt_n_rxhit: u64;
 
-// An entry's mapping: the most a block keeps (n * 64 + u + 8 with n <=
-// IMP_MAX_TX, u <= IMP_KEPT_CAP: 2 * IMP_KEPT_REC + IMP_KEPT_CAP + 8),
+// An entry's mapping: the most a block keeps (n * 96 + u + 8 with n <=
+// IMP_MAX_TX, u <= IMP_KEPT_CAP: the senders, the kept words, the logs,
+// then the fee payers, 3 * IMP_KEPT_REC + IMP_KEPT_CAP + 8),
 // mapped once (its pages are touched only as used).
-const VT_RXCAP = 71303176;
+const VT_RXCAP = 73400328;
 @trusted("vt_rx_mem[e] / vt_rx_cap[e] are assigned together only in vt_init and vt_rx_save, to nd_mmap(VT_RXCAP) / VT_RXCAP, and never unmapped, so vt_rx_mem[e] maps vt_rx_cap[e] bytes; halts unless e < VT_RXN, vt_rx_mem[e] != 0 and off + k <= vt_rx_cap[e]") @span(return, k) fn vtx_rxm(e: u64, off: u64, k: u64) -> u64 {
     if e >= VT_RXN || vt_rx_mem[e] == 0 || off > vt_rx_cap[e] || k > vt_rx_cap[e] - off { rt_fatal(70); return 0; }
     return vt_rx_mem[e] + off;
@@ -2130,6 +2131,9 @@ fn vt_rx_save(d32: u64, reached: u64) -> u64 {
     vt_copy(vtx_rxm(e, 0, k), imp_senders_m(), IMP_KEPT_REC, k);
     vt_copy(vtx_rxm(e, k, k), imp_kept_m(), IMP_KEPT_REC, k);
     vt_copy(vtx_rxm(e, n * 64, u), imp_kept_logs_m(), IMP_KEPT_CAP, u);
+    if imp_kept_fp != 0 {
+        vt_copy(vtx_rxm(e, n * 64 + u, k), imp_kept_fp_m(), IMP_KEPT_REC, k);   // the fee payers (node/import.tl imp_kept_fp)
+    }
     mem_copy(bufaddr(vt_rx_dig) + 32 * e, d32, 32);
     vt_rx_num[e] = imp_kept_num;
     vt_rx_n[e] = n;
@@ -2222,6 +2226,9 @@ var vt_rxh: [u8; 24];
             vt_copy(mem_sl(imp_senders_m(), IMP_KEPT_REC, 0, k), vtx_rxm(e, 0, k), k, k);
             vt_copy(mem_sl(imp_kept_m(), IMP_KEPT_REC, 0, k), vtx_rxm(e, k, k), k, k);
             vt_copy(mem_sl(imp_kept_logs_m(), IMP_KEPT_CAP, 0, u), vtx_rxm(e, n * 64, u), u, u);
+            if imp_kept_fp != 0 {
+                vt_copy(mem_sl(imp_kept_fp_m(), IMP_KEPT_REC, 0, k), vtx_rxm(e, n * 64 + u, k), k, k);
+            }
             imp_kept_num = vt_rx_num[e];
             imp_kept_n = n;
             imp_kept_used = u;
