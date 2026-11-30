@@ -221,6 +221,37 @@ L: per-block XP/P lines over the whole run.
   a block of disk3's commit, finalize and view advance on L. With TL_XE_SRC=0 the same reads were 0.11-0.16 per
   transaction (386fc444's counters, same box).
 
+## xe leader: finalize takes a sealed block's hashes from its refs (2026-11-30)
+
+*Scope: lone validator, tip20 hot shape, bloat1gf, 150k offered, TL_XE_FULL=1 (blocks proposed at once when full), 60 s cold. Not a node-vs-node comparison.*
+
+A counter build of main (finalize decodes, kept-hash hits and clock reads on the F line) found the pool's one-block
+hash slot (mp_hx) missing for 249 of 371 finalizations with TL_XE_FULL=1 (42 of 329 at the default cadence): the next
+seal (xe_seal_keep) takes the slot before the previous block finalizes, so vt_fin_ovl decoded the block and mp_txh
+hashed every transaction again (6.8M rehashes over the run). 3dea43ab (#783) fills the slot from the sealed block's refs
+(XR_HASH), still held until the next xe_fin_poll; the XP line's fhx= counts it (257-263 of 374 per run).
+
+m4-metal-large AMS (EPYC 9254, server sv_zrPm0d4860KOw), gate 4,060 MHz before every run; xe_box.sh run with the
+settings of "the RPC store's finalize work pruned" plus TL_XE_FULL=1; main 4b98620e (before #783) against 3c8f3561, the same mechanism with a per-ref ownership check (closed as #815 once #783 landed), each arm at
+text pads 0, 1024 and 2048 (one per round), rounds interleaved; every chain replayed all_ok by a STATE_FILES=full
+validator.
+
+| round (pad) | main: landed / L CPU / finalize us/tx | head: landed / L CPU / finalize us/tx |
+|---|---|---|
+| 1 (0) | 115,495 / 5.76 / 1.66 | 115,689 / 5.33 / 1.16 |
+| 2 (1024) | 115,371 / 5.71 / 1.64 | 116,098 / 5.34 / 1.16 |
+| 3 (2048) | 115,518 / 5.74 / 1.61 | 116,254 / 5.29 / 1.15 |
+
+L does 0.4 us/tx less (-7%); landed is flat to +0.6% because L is 70-75% busy and no longer the bound at 150k.
+
+**The same run's profile of L (perf, main at TL_XE_FULL=1, 5.77 us/tx, JIT samples given to their caller):** execution
+2.68 (x3_hot 1.31 of it: x3_ring_need 0.64, x3_put_nonce 0.34, x3_prep 0.34, x3_keys 0.10), finalize 1.42
+(rpc_after_block 0.64, receipt-log encoding lz_pend_step 0.43 since there is no idle loop at this pace, the decode and
+rehash above 0.39, ovl_commit 0.12), seal 0.85 (receipts root mpt_root 0.65 is in execution; xpp_txroot 0.29,
+vt_rewind_to/ovl_home 0.24), the next block's open (vt_at 0.16), admission's drain 0.13 (xin_lref 0.11),
+xin_lsealed 0.09. Syscalls on L in 8 s (strace -c): 18,317 clock_gettime (~520 a block, ~0.002 us/tx), 1,171
+getrusage, 1,164 poll, 944 futex, 542 madvise, 105 fdatasync.
+
 ## disk3: the seal decodes only the header of the block it built (2026-11-30)
 
 *Scope: lone validator, disk3 (STATE_FILES=disk3), txgen tip20, bloat1gf, 150k offered, cold phase. Not a node-vs-node comparison.*
