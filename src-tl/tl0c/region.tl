@@ -475,7 +475,7 @@ var rg_fcd: [u64; SYM_CAP];
         // A span global (rg_gspans) the interval prover knows nonzero.
         let k = rg_gsp[n];
         if k != 0 && sf_vlo[n] != 0 && k <= SF_ADDR_TOP {
-            sf_pv_gs();
+            sf_pv_gs(n);
             let c = rg_gcs[n];
             if c != 0 {
                 // K times the cap global's value (fixed before g is
@@ -585,8 +585,16 @@ fn rg_rok() -> u64 {
 }
 
 // "return <expr>;" at line just walked, its form in rg_x* (dv: the
-// expression is a call that never returns).
-fn rg_return(line: u64, dv: u64) -> u64 {
+// expression is a call that never returns; dead: the return follows a
+// statement that leaves, so it is never reached and adds nothing to the
+// function's return summary).
+fn rg_return(line: u64, dv: u64, dead: u64) -> u64 {
+    if dead != 0 {
+        if rg_crk != 0 {
+            sf_site(1, line);
+        }
+        return 0;
+    }
     if rg_xk == RG_AVAIL {
         rg_rmin = sf_min(rg_rmin, rg_xv);
     } else if rg_xk == RG_SPAN {
@@ -1663,6 +1671,13 @@ var rg_gcap: u64;
 // Per symbol: 1 when it is some span global's cap (rg_gcs).
 var rg_giscap: [u8; SYM_CAP];
 var rg_gval: u64;
+// Declared span globals ("@span(K) var g: u64;"): per symbol, the token
+// after the attribute's "(" (rg_vsp, sf_attr_var), and 1 once
+// rg_gspans folded K (rg_gdec). g's every store, in every function, must
+// prove its value has K bytes or is 0 (rg_gstore, 65); where the prover
+// knows g nonzero its value has K bytes, as an allocated span global's.
+var rg_vsp: [u64; SYM_CAP];
+var rg_gdec: [u8; SYM_CAP];
 
 @total fn rg_gcand(s: u64) -> u64 {
     if s >= SYM_CAP {
@@ -1747,39 +1762,133 @@ fn rg_gargn(l: u64, want: u64) -> u64 {
     return rg_gcand(s) && rg_gshd[s] == 0;
 }
 
-// An allocation's size argument, tokens [t, u): a literal or constant
-// (rg_gval, rg_gcap 0), or "c", "K * c" or "c * K" with c a cap global
-// and K a literal or constant (rg_gval K, rg_gcap c + 1).
-fn rg_garg(t: u64, u: u64) -> u64 {
-    rg_gcap = 0;
-    if t >= MAX_TOK - 3 || u > MAX_TOK {
+// A parenthesized constant sum of products at token x (before u): the
+// token after its ")" with its value in rg_gval, else 0. No nesting: the
+// inside is literals and unshadowed constants joined by * and +.
+fn rg_gparen(x: u64, u: u64) -> u64 {
+    if x >= u || u > MAX_TOK || !sf_isp(x, P_LP) {
         return 0;
     }
-    if u == t + 1 {
-        if rg_gnum(t) {
-            return 1;
-        }
-        if sf_tk(t) == TK_IDENT && rg_gcapc(sf_ts(t)) {
-            rg_gval = 1;
-            rg_gcap = sf_ts(t) + 1;
-            return 1;
-        }
+    let e = sf_match(x);
+    if e >= u || e <= x + 1 {
         return 0;
     }
-    if u != t + 3 || !sf_isp(t + 1, P_STAR) {
-        return 0;
-    }
-    let c = t + 2;
-    if !rg_gnum(t) {
-        if !rg_gnum(t + 2) {
+    let sum = 0;
+    let prod = 1;
+    let want = 1;
+    let y = x + 1;
+    let k = 0;
+    while y < e && k < 64 fuel 64 {
+        k = k + 1;
+        if want {
+            if !rg_gnum(y) {
+                return 0;
+            }
+            let v = rg_gval;
+            if v == 0 {
+                prod = 0;
+            } else {
+                if prod > SF_ADDR_TOP / v {
+                    return 0;
+                }
+                prod = prod * v;
+            }
+            want = 0;
+        } else if sf_isp(y, P_STAR) {
+            want = 1;
+        } else if sf_isp(y, P_PLUS) {
+            if prod > SF_ADDR_TOP {
+                return 0;
+            }
+            if sum > SF_ADDR_TOP - prod {
+                return 0;
+            }
+            sum = sum + prod;
+            prod = 1;
+            want = 1;
+        } else {
             return 0;
         }
-        c = t;
+        y = y + 1;
     }
-    if sf_tk(c) != TK_IDENT || !rg_gcapc(sf_ts(c)) {
+    if want || y != e || prod > SF_ADDR_TOP || sum > SF_ADDR_TOP - prod {
         return 0;
     }
-    rg_gcap = sf_ts(c) + 1;
+    rg_gval = sum + prod;
+    return e + 1;
+}
+
+// An allocation's size argument, tokens [t, u): a constant expression
+// (literals and unshadowed constants joined by * and +, products binding
+// tighter, folded into rg_gval; rg_gcap 0), or a product of such factors
+// with one cap global c among them, K * c in any order (rg_gval the
+// constant factors' product K, rg_gcap c + 1). Any value past SF_ADDR_TOP,
+// any other token, or a cap beside a + is no size (0).
+fn rg_garg(t: u64, u: u64) -> u64 {
+    rg_gcap = 0;
+    if t >= u || u > MAX_TOK {
+        return 0;
+    }
+    let sum = 0;
+    let prod = 1;
+    let cap = 0;
+    let plus = 0;
+    let want = 1;
+    let x = t;
+    let k = 0;
+    while x < u && k < 64 fuel 64 {
+        k = k + 1;
+        if want {
+            let pv = rg_gparen(x, u);
+            if pv != 0 || rg_gnum(x) {
+                let v = rg_gval;
+                if pv != 0 {
+                    // a parenthesized constant sum of products
+                    x = pv - 1;
+                }
+                if v == 0 {
+                    prod = 0;
+                } else {
+                    if prod > SF_ADDR_TOP / v {
+                        return 0;
+                    }
+                    prod = prod * v;
+                }
+            } else if sf_tk(x) == TK_IDENT && rg_gcapc(sf_ts(x)) && cap == 0 {
+                cap = sf_ts(x) + 1;
+            } else {
+                return 0;
+            }
+            want = 0;
+        } else if sf_isp(x, P_STAR) {
+            want = 1;
+        } else if sf_isp(x, P_PLUS) {
+            if prod > SF_ADDR_TOP {
+                return 0;
+            }
+            if sum > SF_ADDR_TOP - prod {
+                return 0;
+            }
+            sum = sum + prod;
+            prod = 1;
+            plus = 1;
+            want = 1;
+        } else {
+            return 0;
+        }
+        x = x + 1;
+    }
+    if want || x != u || prod > SF_ADDR_TOP {
+        return 0;
+    }
+    if (cap != 0 && plus != 0) || cap > SYM_CAP {
+        return 0;
+    }
+    if sum > SF_ADDR_TOP - prod {
+        return 0;
+    }
+    rg_gval = sum + prod;
+    rg_gcap = cap;
     return 1;
 }
 
@@ -1919,6 +2028,33 @@ fn rg_gspans() -> u64 {
         }
         t = t + 1;
     }
+    // Declared spans: K a constant expression (rg_garg); a declared
+    // global named by an unmapping call, with a nonzero initializer or
+    // shadowed by a local, parameter or field is 65 at its declaration.
+    let sd = 0;
+    while sd < SYM_CAP fuel SYM_CAP {
+        let vt = rg_vsp[sd];
+        if vt != 0 {
+            // vt: the first token inside the attribute's parentheses
+            let a0 = vt;
+            if a0 < 1 || a0 >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            let e0 = sf_match(a0 - 1);
+            if !rg_gcand(sd) || !rg_garg(a0, e0) || rg_gcap != 0 || rg_gval == 0 {
+                tp = a0;
+                t0_fail(60);
+            }
+            if rg_gbad[sd] != 0 {
+                sf_viol(65, tok_line[a0]);
+            } else {
+                rg_gsp[sd] = rg_gval;
+                rg_gcs[sd] = 0;
+                rg_gdec[sd] = 1;
+            }
+        }
+        sd = sd + 1;
+    }
     // Assignments, until no K changes: a global's K comes from its
     // allocations and the globals it is assigned from.
     let round = 0;
@@ -1930,7 +2066,7 @@ fn rg_gspans() -> u64 {
         while t < n && t + 2 < n fuel MAX_TOK {
             if sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && !sf_iskw(t - 1, S_LET) {
                 let s = sf_ts(t);
-                if rg_gcand(s) && rg_gbad[s] == 0 {
+                if rg_gcand(s) && rg_gbad[s] == 0 && rg_gdec[s] == 0 {
                     let k = rg_grhs(t + 2);
                     let kc = rg_gcap;
                     if rg_gdep != 0 {
@@ -1979,7 +2115,7 @@ fn rg_gspans() -> u64 {
         while t < n && t + 2 < n fuel MAX_TOK {
             if sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) && !sf_iskw(t - 1, S_LET) {
                 let s = sf_ts(t);
-                if rg_gcand(s) && rg_gbad[s] == 0 {
+                if rg_gcand(s) && rg_gbad[s] == 0 && rg_gdec[s] == 0 {
                     rg_grhs(t + 2);
                     if rg_gdep != 0 {
                         let h = rg_gdep - 1;
@@ -2023,6 +2159,41 @@ fn rg_gspans() -> u64 {
         }
         g = g + 1;
     }
+    return 0;
+}
+
+// A store "s = <value>;" just walked (the value's first token a), its
+// form in rg_x* and its interval in sf_rlo / sf_rhi: a declared span
+// global's value has its K bytes (an arena block, a mapped region or a
+// declared span of at least K), is 0, or is another span global of at
+// least K bytes (itself 0 or its bytes), in every function (65), so the
+// declaration holds for every read in the program.
+fn rg_gstore(s: u64, line: u64, a: u64) -> u64 {
+    if s >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if rg_gdec[s] == 0 || sf_quiet || sf_infer {
+        return 0;
+    }
+    if sf_rhi == 0 {
+        return 0;
+    }
+    // "g = h;" with h a span global of at least K bytes (allocated or
+    // declared): h is 0 or K' >= K bytes, and so is g after it.
+    if a < MAX_TOK - 1 && sf_tk(a) == TK_IDENT && sf_isp(a + 1, P_SEMI) {
+        let h = sf_ts(a);
+        if h < SYM_CAP && !rg_local(h) && rg_gsp[h] >= rg_gsp[s] && rg_gcs[h] == 0 && rg_gsp[h] <= SF_ADDR_TOP {
+            sf_pa_add(sf_cur, s, 3, h);
+            return 0;
+        }
+    }
+    let k = rg_gsp[s];
+    if (rg_xk == RG_AVAIL || rg_xk == RG_SPAN) && k != 0 && k <= SF_ADDR_TOP && rg_has(rg_xk, rg_xv, rg_xr, k) {
+        // the store's region rests on this function's facts (rule 5)
+        sf_pa_add(sf_cur, s, 2, 0);
+        return 0;
+    }
+    sf_viol(65, line);
     return 0;
 }
 

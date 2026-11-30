@@ -58,7 +58,10 @@
 //     (82), a vote's parent view is its block's (83);
 //   a finalization the voter reports is finalized in model node j's
 //     knowledge, or an ancestor of such a block (84);
-//   an equivocation drop drops a signer's second vote of a view (85);
+//   an equivocation drop drops a signer's second vote of a view (85), and
+//     a signer's second vote of another block in a view is dropped while
+//     its first stays counted (91: the model counts every block a vote
+//     names, so this rule is checked on the voter's own tally);
 //   bounded liveness: from every state, a GST continuation (every message
 //     delivered in order, no drops, hooks answer ok, no crash, node 3
 //     silent, timeouts only once all is delivered) must make every honest
@@ -77,7 +80,7 @@
 // D drops (1), U dups (0), Q certificates (1), mode (0: the default suite,
 // then the five SXM_* mutants; 4: the heavy suite and the mutants; 1: one
 // byzantine run of the arguments; 2: one honest run; 3: the mutants), K
-// (3), workers (0: one per CPU), visited table log2 (20), only mutant (99:
+// (3), workers (0: one per CPU), visited table log2 (24), only mutant (99:
 // all), liveness (1: from every state; N: every Nth; 0: off), debug (0).
 // The suites ignore V..Q (see su_row). Exit 1 on any violation, a
 // truncated search, a lint failure or a mutant not caught. The last line
@@ -214,8 +217,10 @@ var d_gen: [u8; 64];
 // nd_mmap_shared), so past their guards the checker knows their spans and
 // every access below is checked, with no trusted code of its own.
 const ARB = 536870912;
-const TABN = 16777216;
-const TABB = 134217728;
+// The visited table's region holds 2^27 fingerprints; a run uses the first
+// tab_n = 2^tlog of them (argv's table log2, at most 27).
+const TABN = 134217728;
+const TABB = 1073741824;
 // The workers' shared output: WMAX slices of OUTW words.
 const SHW = 134217728;
 const SHB = 1073741824;
@@ -335,7 +340,7 @@ fn sh_st(i: u64, v: u64) -> u64 {
 
 // --- strings -----------------------------------------------------------------
 
-var tx: [u8; 4096] = "deliver \0drop \0dup \0timeout n\0verify n\0certify n\0crash+restore n\0byzantine n3 -> n\0certificate -> n\0 ok\0 reject\0notarize \0nullify v\0finalize \0 n\0->n\0start\0GST continuation (every message delivered, hooks ok, timeouts once all is delivered)\0 a vote the model forbids (model node not in that view, or a rule of F1-F4 broken)\0 a finalize vote the model does not journal (finalize after its nullify)\0 a retransmission of a vote not in the model's journal\0 a restore the model does not allow\0 restore re-entered a view the journal does not give (model restored_view)\0 hook context wrong (epoch, view, parent view or leader)\0 a proposal by a node that does not lead the view\0 a vote broadcast before it is in the journal\0 a finalize vote before node_certify answered ok\0 a notarize vote before node_verify answered ok\0 a vote names a parent view its block does not have\0 a reported finalization the model's knowledge does not finalize\0 an equivocation drop of a vote with no conflicting vote of its signer\0 safety: two different blocks finalized at one height\0 liveness: an honest node finalized no new block within K rounds after GST\0 time invariant broken (deadline != now + timeout)\0 a view the model cannot reach\0 a snapshot the voter's sessions cannot restore\0lint: consensus/simplex.tl global \0 is not in sx_mc's state map (sx_known)\0lint: @run handler \0 is not driven by sx_mc\0 was never driven\0notarize vote\0nullify on timeout\0nullify on certify reject\0finalize vote\0view advance on notarization\0view advance on nullification\0jump past views\0finalization by votes\0finalization by certificate\0ancestor reporting\0proposal\0retransmission\0restore from journal\0equivocation drop\0sxmc byzantine run:\0sxmc honest run:\0 states \0 transitions \0 depth \0 liveness K=\0 (GST from \0 states) workers \0 time_ms \0 TRUNCATED\0 VIOLATION\0 ok\0sxmc mutant \0 caught\0 NOT CAUGHT\0coverage (exercised refined):\0meter: sxmc transitions \0 of \0 refined, \0 states, bound n=4 v=\0 c=\0, liveness \0 s\0 unrestorable=\0 handlers vote cert seed block timeout:\0 byz=\0 hooks=\0 e=\0 d=\0 q=\0lint: ok, \0 globals classified, 5 handlers driven\0 the state replayed from the start differs from the restored one (a voter variable the snapshot misses)\0";
+var tx: [u8; 4096] = "deliver \0drop \0dup \0timeout n\0verify n\0certify n\0crash+restore n\0byzantine n3 -> n\0certificate -> n\0 ok\0 reject\0notarize \0nullify v\0finalize \0 n\0->n\0start\0GST continuation (every message delivered, hooks ok, timeouts once all is delivered)\0 a vote the model forbids (model node not in that view, or a rule of F1-F4 broken)\0 a finalize vote the model does not journal (finalize after its nullify)\0 a retransmission of a vote not in the model's journal\0 a restore the model does not allow\0 restore re-entered a view the journal does not give (model restored_view)\0 hook context wrong (epoch, view, parent view or leader)\0 a proposal by a node that does not lead the view\0 a vote broadcast before it is in the journal\0 a finalize vote before node_certify answered ok\0 a notarize vote before node_verify answered ok\0 a vote names a parent view its block does not have\0 a reported finalization the model's knowledge does not finalize\0 an equivocation drop of a vote with no conflicting vote of its signer\0 safety: two different blocks finalized at one height\0 liveness: an honest node finalized no new block within K rounds after GST\0 time invariant broken (deadline != now + timeout)\0 a view the model cannot reach\0 a snapshot the voter's sessions cannot restore\0lint: consensus/simplex.tl global \0 is not in sx_mc's state map (sx_known)\0lint: @run handler \0 is not driven by sx_mc\0 was never driven\0notarize vote\0nullify on timeout\0nullify on certify reject\0finalize vote\0view advance on notarization\0view advance on nullification\0jump past views\0finalization by votes\0finalization by certificate\0ancestor reporting\0proposal\0retransmission\0restore from journal\0equivocation drop\0sxmc byzantine run:\0sxmc honest run:\0 states \0 transitions \0 depth \0 liveness K=\0 (GST from \0 states) workers \0 time_ms \0 TRUNCATED\0 VIOLATION\0 ok\0sxmc mutant \0 caught\0 NOT CAUGHT\0coverage (exercised refined):\0meter: sxmc transitions \0 of \0 refined, \0 states, bound n=4 v=\0 c=\0, liveness \0 s\0 unrestorable=\0 handlers vote cert seed block timeout:\0 byz=\0 hooks=\0 e=\0 d=\0 q=\0lint: ok, \0 globals classified, 5 handlers driven\0 the state replayed from the start differs from the restored one (a voter variable the snapshot misses)\0 a second vote of a signer in one view kept or counted (its first vote of the view not kept, or a vote of another block not dropped)\0";
 
 // The k-th NUL-terminated string of tx.
 fn ps(k: u64) -> u64 {
@@ -380,6 +385,8 @@ fn viol_text(code: u64) -> u64 {
         ps(35);
     } else if code == 90 {
         ps(87);
+    } else if code == 91 {
+        ps(88);
     } else if code >= 100 && code < 200 {
         ps(34);
     }
@@ -776,6 +783,26 @@ fn after(j: u64, v0: u64) -> u64 {
                     mk = K_FIN;
                 }
                 if s_view[j] != v || node_enabled(j, mk, arg) == 0 {
+                    if c_dbg > 1 {
+                        // the forbidden vote: kind, view, block, its parent
+                        // view, and the model node's view
+                        put('F'); put_num(kind); put(' '); put_num(v); put(' '); put_num(arg); put(' ');
+                        put_num(sx_ob_parent[o]); put(' '); put_num(s_view[j]); put(' '); put_num(j);
+                        if kind == VoteKind.Notarize && arg < MAXB {
+                            // the model's notarize guards (kmode 1, node j)
+                            let p = b_parent[arg];
+                            put(' '); put('p'); put_num(p); put('/'); put_num(notarized(p));
+                            put(' '); put('l'); put_num(proposed(arg));
+                            put(' '); put('j'); put_num(s_notar[j * VS + v]);
+                            let w = b_view[p] + 1;
+                            while w < v && w <= VMAX fuel VMAX {
+                                put(' '); put('n'); put_num(w); put('/'); put_num(nullified(w));
+                                w = w + 1;
+                            }
+                        }
+                        put(10);
+                        flush();
+                    }
                     fail(kind + 1);
                 } else {
                     node_apply(j, mk, arg);
@@ -876,6 +903,29 @@ fn begin(j: u64) -> u64 {
 
 // --- transitions -------------------------------------------------------------------
 
+// The selected voter's vote of kind (notarize or finalize) by signer i in
+// slot s: its proposal index + 1, or 0.
+fn eq_held(s: u64, i: u64, kind: u64) -> u64 {
+    if s >= SX_NS || i >= SX_NMAX {
+        return 0;
+    }
+    if kind == VoteKind.Notarize {
+        return vt_notar[s * SX_NMAX + i];
+    }
+    return vt_fin[s * SX_NMAX + i];
+}
+
+// The sum of voter j's fault counters (every dropped vote counts one).
+fn faults_of(j: u64) -> u64 {
+    let t = 0;
+    let r = 0;
+    while r < SX_NF && j < SX_NI fuel SX_NF {
+        t = wadd(t, sx_faults[j * SX_NF + r]);
+        r = r + 1;
+    }
+    return t;
+}
+
 fn deliver(j: u64, from: u64, kind: u64, arg: u64) -> u64 {
     if j >= c_na || j >= SX_NI || from >= MN || kind > 2 {
         rt_fatal(70);
@@ -890,9 +940,39 @@ fn deliver(j: u64, from: u64, kind: u64, arg: u64) -> u64 {
     if kind == VoteKind.Nullify {
         b = 0;
     }
+    // The signer's vote of this kind in view v the voter held before (its
+    // proposal index + 1, 0 for none): one notarize and one finalize per
+    // signer and view, the first kept (proto/simplex.tl's F1 for byzantine
+    // signers: the model counts a vote of each block it names, the voter
+    // only the first, so a second vote of another block must be dropped).
+    let s0 = SX_NS;
+    let p0 = 0;
+    if kind != VoteKind.Nullify && from < SX_NMAX {
+        s0 = sxv_slot(v);
+        if s0 < SX_NS {
+            p0 = eq_held(s0, from, kind);
+        }
+    }
+    let f0 = faults_of(j);
     hnd[0] = wadd(hnd[0], 1);
     sx_on_vote(0, VoteKind(kind), from, 0, v, arg_parent(kind, arg), dig_of(b));
+    let dropped = 0;
     if sx_faults[j * SX_NF + SX_F_EQUIV] != eq0 {
+        dropped = 1;
+    }
+    if p0 != 0 && s0 < SX_NS && sv_view[s0] == v {
+        // a second vote of another block is dropped (as an equivocation,
+        // or as stale in a view already finalized) and the first kept
+        let k = p0 - 1;
+        let other = 1;
+        if k < SX_P && blk_of(sx_pdig(s0, k)) == b {
+            other = 0;
+        }
+        if eq_held(s0, from, kind) != p0 || (other == 1 && faults_of(j) == f0) {
+            fail(91);
+        }
+    }
+    if dropped == 1 {
         // the signer's other vote of view v must be known to model node j
         let ok = 0;
         if v < VS && kind != VoteKind.Nullify {
@@ -1004,6 +1084,35 @@ fn cert(j: u64, kind: u64, arg: u64) -> u64 {
 }
 
 // Crash node j and restart it from its journal (as simplex_dst's dcrash).
+// What a restart keeps besides the anchor: the voter journals its older
+// anchors too (SX_ALTANC: a notarized view and the nullified run after it),
+// and sx_restore rebuilds them, so model node j keeps that knowledge: the
+// older anchor's block (1 when b is one) and the views of its run (w in
+// (sa_v, sa_to]).
+fn alt_null(j: u64, w: u64) -> u64 {
+    let a = 0;
+    while a < SX_ALT && j < SX_NI fuel SX_ALT {
+        let e = j * SX_ALT + a;
+        if sa_ok[e] == 1 && sa_v[e] < w && w <= sa_to[e] {
+            return 1;
+        }
+        a = a + 1;
+    }
+    return 0;
+}
+
+fn alt_block(j: u64, b: u64) -> u64 {
+    let a = 0;
+    while a < SX_ALT && j < SX_NI fuel SX_ALT {
+        let e = j * SX_ALT + a;
+        if sa_ok[e] == 1 && sa_v[e] != 0 && blk_of(mem_sl(sa_dig_m(), SX_SAN, e * 32, 32)) == b {
+            return 1;
+        }
+        a = a + 1;
+    }
+    return 0;
+}
+
 fn crash(j: u64) -> u64 {
     if j >= N || j >= SX_NI {
         rt_fatal(70);
@@ -1049,7 +1158,7 @@ fn crash(j: u64) -> u64 {
     while i < N fuel N {
         let b = 0;
         while b < MAXB fuel MAXB {
-            if b != anc || sx_anc_v[j] == 0 {
+            if (b != anc || sx_anc_v[j] == 0) && alt_block(j, b) == 0 {
                 r_notar[(j * N + i) * MAXB + b] = 0;
                 r_fin[(j * N + i) * MAXB + b] = 0;
             }
@@ -1057,7 +1166,7 @@ fn crash(j: u64) -> u64 {
         }
         let w = 0;
         while w < VS fuel VS {
-            if w <= sx_anc_v[j] || w > sx_null_to[j] {
+            if (w <= sx_anc_v[j] || w > sx_null_to[j]) && alt_null(j, w) == 0 {
                 r_null[(j * N + i) * VS + w] = 0;
             }
             w = w + 1;
@@ -1891,7 +2000,11 @@ fn ss_load(off: u64) -> u64 {
 // 1 when fp is new (inserted); 0 when seen, or the table is 70% full
 // (st_trunc: the search is then not exhaustive and fails).
 fn tab_insert(fp: u64) -> u64 {
-    let n = TABN;
+    let n = tab_n;
+    if n == 0 || n > TABN {
+        rt_fatal(70);
+        return 0;
+    }
     let s = fp & (n - 1);
     let t = 0;
     while t < n && t < 1099511627776 fuel 1099511627776 {
@@ -2716,7 +2829,7 @@ fn search() -> u64 {
     let pused = tab_used;
     tabs = nd_mmap_shared(TABB);
     let ti = 0;
-    while ti < TABN fuel TABN {
+    while ti < tab_n && ti < TABN fuel TABN {
         let e = w_ld(tabg(), TABN, ti);
         if e != 0 {
             tab = tabs;
@@ -3115,18 +3228,20 @@ fn put_run(k: u64, r: u64) -> u64 {
     return 0;
 }
 
-// The suites (mode 0: the default, about 20 s of CPU; mode 4: heavy, about
-// 15 CPU minutes, visited table log2 24): per row byzantine (1) or four
+// The suites (mode 0: the default, about 15 CPU minutes, 75 s on 12
+// workers; mode 4: heavy, visited table log2 26): per row byzantine (1) or four
 // honest voters (0), V, C, E, hooks, D, U, Q, liveness (1 every state, N
 // every Nth by fingerprint). Each row is its own exhaustive search within
 // its bounds (budgets are upper bounds, so a row covers the smaller ones).
-//   default: V 1 base; one drop; one crash; hooks pending
-//   heavy:   V 2 with a certificate; V 1 with two byzantine votes; hooks
-//            pending with a certificate; one crash and one drop with GST
-//            from every state
+//   default: V 1 base; one drop; one crash; hooks pending; two byzantine
+//            votes (equivocation drops); V 2 with a certificate (jumps
+//            past views): every coverage row exercised and refined
+//   heavy:   V 2 with a certificate and V 1 with two byzantine votes, GST
+//            from every state; hooks pending with a certificate; one
+//            crash, one drop, and V 2 with one drop, GST from every state
 const SU_W = 9;
-const SU0_N = 4;
-const SU4_N = 5;
+const SU0_N = 6;
+const SU4_N = 6;
 
 // Row row of a suite, 4 bits per field (field 0 lowest).
 fn su_row(heavy: u64, row: u64) -> u64 {
@@ -3142,11 +3257,17 @@ fn su_row(heavy: u64, row: u64) -> u64 {
     if heavy == 0 && row == 3 {
         return 0x800010011;
     }
+    if heavy == 0 && row == 4 {
+        return 0x800002011;
+    }
+    if heavy == 0 && row == 5 {
+        return 0x810000021;
+    }
     if heavy == 1 && row == 0 {
-        return 0xf10000021;
+        return 0x110000021;
     }
     if heavy == 1 && row == 1 {
-        return 0xf00002011;
+        return 0x100002011;
     }
     if heavy == 1 && row == 2 {
         return 0xf10010011;
@@ -3156,6 +3277,9 @@ fn su_row(heavy: u64, row: u64) -> u64 {
     }
     if heavy == 1 && row == 4 {
         return 0x100100011;
+    }
+    if heavy == 1 && row == 5 {
+        return 0x100100021;
     }
     rt_fatal(70);
     return 0;
@@ -3212,12 +3336,13 @@ fn main() -> u64 {
     let mode = arg(8, 0);
     c_k = arg(9, 3);
     c_workers = arg(10, 0);
-    let tl = arg(11, 20);
-    if tl < 10 || tl > 34 || c_k > 6 {
+    let tl = arg(11, 24);
+    if tl < 10 || tl > 27 || c_k > 6 {
         rt_fatal(2);
         return 2;
     }
     c_tlog = tl;
+    tab_n = TABN >> (27 - tl);
     let only = arg(12, 99);
     c_live = arg(13, 1);
     c_dbg = arg(14, 0);

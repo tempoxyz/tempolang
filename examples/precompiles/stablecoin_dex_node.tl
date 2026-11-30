@@ -194,6 +194,22 @@ extern level_key_at: bytes32;
 // pairKey's witness: keccak(token_a || token_b), set by the host
 extern pair_key_of: bytes32;
 
+// Ledger properties (docs/PROPERTIES.md), proven by tlc check on this
+// program, the one the node's module is generated from.
+// stablecoin_dex.tl's conservation (base_internal, quote_internal: the
+// internal balances sum to their totals; base_escrow, quote_escrow: open
+// orders' remainders sum to the escrow) has no counterpart here: this
+// program keeps no totals and runs none of the ops that move value between
+// balances and orders (place, cancel, swap and their fills stay the node's
+// hand-written np_dex_rest), and withdraw's token transfer out of the DEX
+// is the node's step after the op. What holds of the generated module is
+// the weaker one-way fact: no op of it ever credits an internal balance
+// (balance_down), and withdraw debits exactly the amount it hands the
+// transfer. The pair list only grows, within its u32 length.
+invariant balance_down[u: address][t: address]: balances[u][t] <= old(balances[u][t]);
+invariant books_bound: book_keys_len <= 4294967295;
+invariant books_mono: old(book_keys_len) <= book_keys_len;
+
 op min_tick() {
     out = MIN_TICK_WORD;
 }
@@ -269,7 +285,10 @@ op pair_key(token_a: address, token_b: address, key: bytes32) {
 
 // create_pair(base, key): key the witness (see slice 9), pair_quote the
 // base's quote token
-op create_pair(base: address, key: bytes32) rollback {
+op create_pair(base: address, key: bytes32) rollback
+    modifies book_base[key], book_quote[key], book_ticks[key], book_keys_len, out, out_base, out_quote, out_key
+    ensures book_base[key] == base && book_quote[key] == pair_quote && book_keys_len == old(book_keys_len) + 1
+{
     out_base = book_base[key];
     out_quote = book_quote[key];
     let w = book_ticks[key];
@@ -310,7 +329,9 @@ op create_pair(base: address, key: bytes32) rollback {
 // reads the length and the element metered, as the reference, and the
 // element is the key. The id's field (bytes 4..7 from the low end of word
 // 4) is replaced, the word's other bytes kept.
-op set_book_index(index: u64, key: bytes32) rollback {
+op set_book_index(index: u64, key: bytes32) rollback
+    modifies book_ticks[key], out_base, out_quote
+{
     require kept else Unreachable;
     let n = book_keys_len;
     require index < n else PairDoesNotExist;
@@ -507,7 +528,10 @@ op get_tick_level(base: address, tick: u64, is_bid: u64, key: bytes32) rollback 
     }
 }
 
-op withdraw(user: address, token: address, amount: u256) {
+op withdraw(user: address, token: address, amount: u256)
+    modifies balances[user][token]
+    ensures balances[user][token] == old(balances[user][token]) - amount
+{
     require kept else Unreachable;
     let bal = balances[user][token];
     require bal >= amount else InsufficientBalance;

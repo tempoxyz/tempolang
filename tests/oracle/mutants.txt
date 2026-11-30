@@ -223,3 +223,21 @@ module|r-blacklist-if|examples/precompiles/tip403_registry.tl|tip403_registry-T1
 module|r-compound-if|examples/precompiles/tip403_registry.tl|tip403_registry-T15|create_compound_policy|0
 source|mint-cap-lt|examples/tip20.tl|tip20-T15-0|    require amount <= supply_cap - total_supply else SupplyCapExceeded;|    require amount < supply_cap - total_supply else SupplyCapExceeded;
 source|mint-no-overflow|examples/tip20.tl|tip20-T15-9|    require amount <= max_u256 - total_supply else UnderOverflow;|
+# Node-bound specs (examples/precompiles/*_node.tl, the programs gen0 generates
+# the node's modules from): a dropped debit, a credit to the wrong cell, a
+# dropped bound; tlc check rejects each (static.txt), so the trace never runs.
+source|fm-node-burn-no-supply-debit|examples/precompiles/fee_manager_node.tl|fee_manager-T15|    total_supply[pool_id] = ts2 - liquidity;|
+source|fm-node-burn-no-lp-debit|examples/precompiles/fee_manager_node.tl|fee_manager-T15|    liquidity_balances[pool_id][sender] = bal - liquidity;|
+source|fm-node-mint-credits-sender|examples/precompiles/fee_manager_node.tl|fee_manager-T15|    liquidity_balances[pool_id][to] = lb + out;|    liquidity_balances[pool_id][sender] = lb + out;
+source|fm-node-mint-no-min-lock|examples/precompiles/fee_manager_node.tl|fee_manager-T15|        out_b = ts + MIN_LIQUIDITY;|        out_b = ts;
+source|fm-node-rebalance-no-user-debit|examples/precompiles/fee_manager_node.tl|fee_manager-T15|    pool_user[pool_id] = ru - amount_out;|
+source|fm-node-distribute-no-zero|examples/precompiles/fee_manager_node.tl|fee_manager-T15|        collected_fees[validator][token] = 0;|
+source|dex-node-withdraw-no-debit|examples/precompiles/stablecoin_dex_node.tl|stablecoin_dex-T15|    balances[user][token] = cur - amount;|
+source|dex-node-withdraw-wrong-cell|examples/precompiles/stablecoin_dex_node.tl|stablecoin_dex-T15|    balances[user][token] = cur - amount;|    balances[token][user] = cur - amount;
+source|dex-node-create-pair-no-len|examples/precompiles/stablecoin_dex_node.tl|stablecoin_dex-T15|    book_keys_len = n + 1;|
+source|t20-node-cap-below-supply|examples/precompiles/tip20_node.tl|tip20-T7-0|    require cap >= total_supply else InvalidSupplyCap;|
+source|t20-node-cap-past-u128|examples/precompiles/tip20_node.tl|tip20-T7-0|    require cap <= U128_MAX else SupplyCapExceeded;|
+source|t20-node-mint-credits-in-module|examples/precompiles/tip20_node.tl|tip20-T7-0|op mint(sender: address, to: address, amount: u256, memo: bytes32, kind: u64) {|op mint(sender: address, to: address, amount: u256, memo: bytes32, kind: u64) { balances[to] = amount;
+source|t20-node-approve-wrong-cell|examples/precompiles/tip20_node.tl|tip20-T7-0|    allowances[owner][spender] = amount;|    allowances[spender][owner] = amount;
+source|cr-node-view-writes|examples/precompiles/tip20_channel_reserve_node.tl|tip20_channel_reserve-T15|    out = ch_settled[channel_id];|    ch_settled[channel_id] = 0;
+source|v2-node-transfer-uninit|examples/precompiles/validator_config_v2_node.tl|validator_config_v2-T15|    is_init = 1;|    is_init = 0;

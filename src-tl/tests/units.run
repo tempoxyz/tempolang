@@ -101,4 +101,7 @@ build0 < tests/session/ok_park_tail.tl
 build0 < tests/session/ok_handshake.tl
 build0 < tests/session/ok_use_ret.tl
 build0 < tests/session/ok_else_checked.tl
+build0 < tests/session/ok_ghost_token.tl
+!1 build0 < tests/session/reject_ghost_token_closed.tl => tests/session/reject_ghost_token_closed.out
+!1 build0 < tests/session/reject_ghost_open_plain.tl => tests/session/reject_ghost_open_plain.out
 !1 build0 < tests/units/reject_fuel_nounit.tl => tests/units/reject_fuel_nounit.out

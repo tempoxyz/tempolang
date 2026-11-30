@@ -29,6 +29,19 @@ state out: u256;
 state out_b: u256;
 state out_c: u256;
 
+// Ledger properties (docs/PROPERTIES.md), proven by tlc check on this
+// program, the one the node's module is generated from.
+// tip20_channel_reserve.tl's conservation (holders: sum(balance) == held;
+// reserved: sum(escrow) == reserve_balance) has no counterpart here: the
+// generated selectors are views, and open, settle, top_up, close and
+// withdraw (every op that moves a deposit) stay the node's hand-written
+// np_chan_rest. What holds of the generated module is that it writes no
+// channel or credit cell at all.
+invariant settled_kept[c: bytes32]: ch_settled[c] == old(ch_settled[c]);
+invariant deposit_kept[c: bytes32]: ch_deposit[c] == old(ch_deposit[c]);
+invariant close_at_kept[c: bytes32]: ch_close_at[c] == old(ch_close_at[c]);
+invariant credits_kept[a: address]: channel_storage_credits[a] == old(channel_storage_credits[a]);
+
 op close_grace_period() {
     out = CLOSE_GRACE_PERIOD;
 }

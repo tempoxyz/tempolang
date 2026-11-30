@@ -13,6 +13,7 @@ src-tl/node/sighash.tl tx_keyid tx
 src-tl/exec/tx.tl tz_chain_ok tx
 src-tl/exec/tx.tl tx_run tx
 src-tl/exec/tx.tl tz_apply tx
+src-tl/exec/tx.tl tz_tempo_tx_post tx
 src-tl/node/handler.tl tempo_tx_pre tx
 src-tl/node/handler.tl hd_aa tx
 src-tl/node/handler.tl hd_chain_ok tx
@@ -22,6 +23,10 @@ src-tl/node/handler.tl hd_aa_collect tx
 src-tl/node/handler.tl hd_tx_open tx
 src-tl/node/handler.tl hd_tx_close tx
 src-tl/node/handler.tl hd_tx_drop tx
+src-tl/node/handler.tl hd_ka_apply tx
+src-tl/node/handler.tl hd_auth_apply tx
+src-tl/node/handler_ft.tl hd_ftt_call tx
+src-tl/node/handler_ft.tl hd_ftf_post tx
 src-tl/node/mempool.tl mp_add tx
 src-tl/node/rpc_pool.tl pl_admit tx
 src-tl/node/adm_fast.tl af_admit tx
@@ -100,6 +105,8 @@ src-tl/xe/xe_pipe.tl xe_seal_block xe
 src-tl/xe/xe_pipe.tl xe_fin_keep xe
 src-tl/xe/xe_st.tl xw_begin xe
 src-tl/xe/xe_st.tl xw_end xe
+src-tl/xe/xe_x4.tl x4_fin xe
+src-tl/xe/xe_x4.tl x4_take xe
 # consensus: peer blocks, certificates, our votes
 src-tl/net/resolver.tl rv_body_ok consensus
 src-tl/net/resolver.tl rv_take consensus
