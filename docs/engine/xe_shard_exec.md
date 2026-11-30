@@ -2,7 +2,8 @@
 
 Status: 2026-11-30, SCHED. Decided: option A, one batch core for the hot segment (section 4's result, from the
 xe-tb lane's A/B, docs/engine/xe_tigerbeetle.md); no account sharding for the hot shape. Built behind TL_XE=4:
-stage 1, the sealer (section 6), and the stage interface every off-L stage builds on (section 7). Everything
+stage 1, the sealer (section 6), the stage interface every off-L stage builds on (section 7), and stage 2, the
+ring and seen table exact in xe's arenas, with the decision on store/state.tl's owner (section 8). Everything
 here that is not cited to a run is marked (est.).
 
 Goal context: 1M tx/s in memory on one bench box (m4-metal-large, EPYC 9254, 24 cores in four CCDs of six:
@@ -338,7 +339,8 @@ After the decision (section 4) every stage below runs in processes of its own ag
 |---|---|---|---|
 | framework | per-block slots, epochs and phases, done words, outputs, the key-hash split, back-pressure, failure | SCHED: src-tl/xe/xe_stage.tl | interface built (section 7) |
 | 1, sealer | the hot segment's receipts, bloom and receipts root (and its kept log lists for the RPC) off L | SCHED: src-tl/xe/xe_x4.tl | built (section 6); the seal stage's receipts part, ADMIT's from here |
-| emit/keys | the hot segment's final values leave L as the write set (kids, section 7); the node-state writes and the keys in stage processes split by key hash; the ring and seen table authoritative in xe's arenas (x3's per-block fill goes) | SCHED | next |
+| 2, ring and seen | the ring and seen table exact in xe's arenas: x3_ring_need reads nothing per block (section 8, step 1) | SCHED: src-tl/xe/xe_x4.tl | built (section 8): L 6.68 -> 6.33 us/tx |
+| emit/keys | the hot segment's final values leave L as the write set (kids, section 7) and r3 reads it (WSR); then the state owner S applies it with the general segment (section 8, steps 2 and 3) | SCHED | next |
 | roots | r3 fed from the write set (WSR ranges, streamed through ws_fin), and the deferred root: L never waits for r3 | ROOTS | ROOTS's (deferred root first) |
 | seal + finalize | the transactions root and block bytes (Z already computes the tx root, TL_XE4_TXR=1), receipts, header, the RPC's store, logs, finalize's commit and second decode | ADMIT (the RPC store with ALLOC) | ADMIT's |
 | block store, consensus bookkeeping | net/bstore.tl's writer (TL_BS_W=1 already off L), the voter's per-block work | ADMIT / consensus | later |
@@ -484,3 +486,93 @@ signal for an abandoned candidate (DROPPED, with the epoch to roll back to).
 What the interface does not cover yet: the stages' own processes and pinning (xe_topo.tl's xn_ roles, one per
 stage process, fork once at startup), and how the emit/keys stage gets the write set out of the kernel (today
 x3 writes into store/state.tl directly; the emit stage is the next build).
+
+## 8. Who owns store/state.tl (decided for the emit/keys stage)
+
+**Decision.** store/state.tl keeps one writer in one process, and that owner leaves L in steps; the hot keys
+first stop needing it on L's hot path.
+
+1. **Now (stage 2, built): the ring and seen table exact in xe's arenas.** Under TL_XE=4, once every ring slot
+   has been held in the current epoch (x3_hln reaches 3,000,000), every live seen entry has a cell: a live entry
+   belongs to the hash some slot last inserted; when that slot was held (read, its hash's seen value read and a
+   cell put when nonzero; or written by the kernel or x3_ring_sync, which put the inserted hash's cell) the entry
+   got its cell, and after that it changes only by an insert (a cell put or renamed) or an eviction (the cell
+   deleted). So x3_ring_need's three reads a transaction (its slot, the evicted hash's seen entry, its own seen
+   entry) answer nothing new and are skipped (xe_x4.tl x4_covered, x4_ring_skip): a held slot holds the node's
+   hash, and a hash with no cell has seen value 0. The in-memory node loads the whole ring once, at TL_XE=4's
+   first hot segment (x3_ring_sync over it, oldest first; 1.64-1.67 s on the bench box, counted in x3_once_us, a
+   one-time cost kept out of the per-transaction cost the selection learns); over disk3 (xn_pf_on) the reads stay
+   on demand until the ring has come round. A drop (a new epoch) falls back to the on-demand reads until every
+   slot is held again, and x3 drops at any hot segment whose parent is not the last block it sealed with one (a
+   block with no hot segment, an empty one among them, a block another validator built, a fork switch), so the
+   gain holds for a validator that keeps leading with hot blocks, as the lone validator below; a multi-validator
+   node needs x3 to carry its arenas across those blocks first. state.tl still takes the hot segment's writes
+   from L, so the general segment, the RPC, the overlays and finalize read it as before. Measured below: L's CPU
+   6.68 -> 6.33 us/tx at TL_XE=4.
+2. **Next (stage 3): the write set out of L.** The hot segment's final values go out as xe_st.tl write-set
+   entries (kid, kind, value, old value) through the stage region (xsg_post, xsg_ws, xsg_close); r3 takes the
+   same ranges (WSR, the roots stage), so the hot keys' r3 stream and their keys leave L (x3_r3s_us 0.12 us/tx and
+   x3_keys 0.40 us a hot transaction with stage 2, below; 0.08 and 0.15 in the ~105k profile, docs/REAL_STATE.md
+   "xe leader at ~105k"): a seen key's trie
+   key comes from the front worker's keccak batch beside XR_SEEN, its kid from admission (XR_SEEN_KID, reserved
+   in the record), the ring slots' 3,000,000 kids are interned once.
+3. **Then (stage 4): the state owner S**, one process that owns store/state.tl and everything that reads or
+   writes it: it applies each block's write set (today's emit: 0.60 us a hot transaction with stage 2, 0.44 us/tx
+   in the ~105k profile), runs the general segment after it (sequential order: the hot segment, then the
+   general), keeps the overlays (the proposal's open at its parent, the seal's ovl_seal and the return to the
+   committed head: 0.11, 0.19 and 0.32 us/tx in the ~105k profile),
+   answers the RPC's state reads and does finalize's commit (0.17). L then never touches state.tl on the hot
+   path. S is one process (its writes are not split by key hash: np = 1) until state.tl's slot slab is shared
+   and its records preallocated per kid; the stage interface carries np > 1 for that.
+
+**Stage 2 measured** (a lone validator, tip20's hot shape; bench box m4-metal-large AMS, EPYC 9254, 4,059-4,064 MHz
+all-core on CPUs 0-7 by xe_box.sh gate, before each set and after the second; scripts/engine/xe_box.sh run: txgen
+tip20 at 150k offered, bloat1gf, MEM_CAP=24G, TL_XE_SRC=1 TL_RPCW=8 TL_FULL_R3=1 TL_FULL_R3_W=4 TL_PAR=0
+TL_WARM_BUILD=0 TL_BS_W=1 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000, admission in its own process, the default
+since 29a20b37). Two sets, each interleaved. Set 1: one `FULL_R3=1 STATE_FILES=xe` bundle built from 4b39d946 (this
+change on main 29a20b37), TL_XE=3 (b) against TL_XE=4 (t), w1 b1 t1 b2 t2 b3 t3 (w1, TL_XE=4, a warm-up, dropped);
+every t run's chain replayed by a STATE_FILES=full validator with every root checked (xe_box.sh verify: all_ok on
+all three). Set 2: TL_XE=4 from two bundles, stage 1 alone (a: built from main 29a20b37) against stages 1 and 2 (h:
+built from 4b39d946), a1 h1 a2 h2 a3 h3. Landed tx/s from the node's P lines and L's CPU from psamp (loadprof
+breakdown.py serial_us_tx), both over the busy phase; the rest from the XP lines over blocks of 5,000+
+transactions: the ring and seen reads (x3_rfill_us) per landed transaction, fill (those reads included), keys and
+emit (x3_fill_ns, x3_k_ns, x3_emit_ns) in us per hot transaction, and the blocks at the 8 MiB byte cap (31,890
+tip20 transactions).
+
+| arm | landed tx/s | L CPU us/tx | ring/seen reads | fill | keys | emit | byte-full blocks |
+|---|---|---|---|---|---|---|---|
+| TL_XE=3 b1 / b2 / b3 | 108,477 / 107,844 / 108,731 | 7.62 / 7.65 / 7.61 | 0.41 / 0.43 / 0.43 | 0.84 / 0.87 / 0.87 | 0.33 / 0.33 / 0.34 | 0.77 / 0.77 / 0.77 | 0 / 1 / 11 of 246 / 245 / 247 |
+| TL_XE=4 t1 / t2 / t3 | 109,602 / 99,329 / 99,111 | 6.71 / 6.19 / 6.39 | 0.001 / 0.001 / 0.001 | 0.44 / 0.45 / 0.44 | 0.40 / 0.42 / 0.40 | 0.59 / 0.58 / 0.59 | 0 / 138 / 93 of 248 / 207 / 212 |
+| TL_XE=4, stage 1 a1 / a2 / a3 | 109,152 / 109,688 / 109,312 | 6.66 / 6.68 / 6.69 | 0.42 / 0.41 / 0.43 | 0.86 / 0.85 / 0.87 | 0.34 / 0.34 / 0.34 | 0.56 / 0.52 / 0.55 | 0 / 3 / 0 of 247 / 249 / 247 |
+| **TL_XE=4, stages 1 and 2 h1 / h2 / h3** | 105,514 / 115,356 / 116,666 | **6.48 / 6.33 / 6.21** | **0.001 / 0.001 / 0.001** | 0.44 / 0.43 / 0.44 | 0.40 / 0.40 / 0.40 | 0.61 / 0.62 / 0.60 | 49 / 77 / 111 of 232 / 250 / 247 |
+
+Medians of set 2: L's CPU 6.68 -> **6.33 us/tx (-0.35, -5%)**, landed 109,312 -> 115,356 tx/s (+5.5%; h1 105.5k,
+with the byte-full blocks below). The reads leave L (0.42 -> 0.001 us/tx), and two items take back part of them:
+keys +0.06 (x3_keys now hashes the slots' and evicted hashes' keys, which the reads used to) and emit +0.06 (its
+writes to the slots' and seen entries' records miss the cache lines the reads had brought in). Set 1, both stages
+against TL_XE=3 (b against t medians): 7.62 -> 6.39 us/tx (-1.23, -16%). Z (the sealer, section 6): 0.53-0.65 us
+of CPU a transaction in the TL_XE=4 runs.
+
+With stage 2, landed tx/s stops following L. The proposer keeps a 400 ms cadence (VG_BLOCK_MS; node/val_glue.tl
+vg_pace_wait): a block is due 400 ms after its parent's timestamp, less the last build's time, of which at most
+200 ms counts, so a proposer that builds slower than 200 ms never waits and one that builds faster waits out the
+rest (docs/EXEC_ENGINE.md "The block's byte cap and cadence"). With stage 2, L builds a block at the byte cap in
+under 200 ms: in five of the six runs with stage 2 (all but t1), 21-67% of the busy blocks are byte-full, and the
+proposals after them waited 92-194 ms on average. TL_XE=3 and stage 1 alone stay under the cap and build back to
+back. Landed tx/s then follows that wait (t2, t3: 175-194 ms, 99k; h2, h3: 92-94 ms, 115-117k) rather than L's
+CPU: on this shape the cadence and the byte cap, not L, now bound throughput.
+
+What each consumer needs, with S: the general segment runs in S after the block's write set (it reads the hot
+keys the block's hot segment wrote); RPC state reads are S's, at its applied block ("latest" behind the tip by
+at most the pipeline's depth); finalize is S's ovl_commit and the write set's range release; forks are S's
+overlays, with xe's arenas undone from the write set's old values (until then, x3's drop and refill); restarts
+are S replaying the block store, then xe loading its arenas (the ring and seen table in one x3_ring_sync pass).
+
+Rejected: (a) emit processes writing disjoint key partitions of a shared state.tl: its record allocator, slot
+table, journal, dirty lists and overlay positioning are process-private and single-writer; a hot write outside
+the journal leaves the overlays and the committed-head positioning (every proposal opens at its parent and
+returns to the head) wrong, and every transaction's new seen record needs the allocator. (b) L keeps state.tl
+while emit feeds r3 and a shared hot-key store: every state.tl reader of a hot key (the general segment's
+exec and its nonce lane, the RPC, proofs, memory images) needs a redirect, and store/state_r3.tl's catch-up
+for proofs would find r3's root and the tries apart (exit 76). (c) state.tl's writes batched on L: still L's
+CPU.
