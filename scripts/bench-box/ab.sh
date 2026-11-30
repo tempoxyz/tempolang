@@ -67,7 +67,12 @@
 #      command run before each of that arm's runs, for machine settings an
 #      environment cannot carry, e.g. PRE_B="echo advise | sudo tee
 #      /sys/kernel/mm/transparent_hugepage/shmem_enabled"; give the other
-#      arm the setting's old value so every run starts from its own)
+#      arm the setting's old value so every run starts from its own),
+#      VAL_STATE (the validators' STATE_FILES for landed and lone, e.g. xe; unset:
+#      build-validator.sh's default; its binary is kept as val-VAL_STATE)
+# Each landed or lone run also leaves scripts/netbench/stages.py's per-validator
+# stage accounting of its validators' logs (stages.txt, stages.json; VXLOG=1 and
+# TL_NETPROF=1 in ENV_A / ENV_B fill its verify and link columns).
 set -euo pipefail
 R=$(cd "$(dirname "$0")/../.." && pwd); cd "$R"
 A=${1:?usage: ab.sh <ref a> <ref b>}; B=${2:?usage: ab.sh <ref a> <ref b>}
@@ -81,6 +86,7 @@ RC=${REPLAY_CORES:-$([ "$P" -ge 16 ] && echo 16 || echo "$P")}
 BLOCKS=${BLOCKS:-200}; TXS=${TXS:-16000}; SACC=${SYNTH_ACCOUNTS:-100000}
 ENV_A=${ENV_A:-}; ENV_B=${ENV_B:-}; BLAST_ENV=${BLAST_ENV:-}
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+VB=val${VAL_STATE:+-$VAL_STATE}
 L=$WORK/localnet
 case " $MODES " in *" landed "*) [ -s "$L/funded" ] || { echo "ab.sh: no funded localnet at $L: run scripts/bench-box/setup.sh first" >&2; exit 2; };; esac
 case " $MODES " in *" lone "*) [ -s "$WORK/localnet1/funded" ] || { echo "ab.sh: no funded localnet at $WORK/localnet1: run scripts/bench-box/setup.sh first" >&2; exit 2; };; esac
@@ -93,10 +99,10 @@ build() { # build <arm> <ref>: prints the arm's commit
   t=$WORK/src/$sha
   [ -d "$t" ] || git worktree add -q --detach "$t" "$sha" >&2
   mkdir -p "$WORK/bin/$sha"
-  if [ ! -x "$WORK/bin/$sha/val" ]; then
-    (cd "$t" && sh scripts/node-devnet/build-validator.sh seed/tlc "$WORK/bin/$sha/val.tmp" > "$WORK/bin/$sha/val.log" 2>&1) \
-      || { echo "ab.sh: arm $arm ($ref) validator build failed: $(tail -3 "$WORK/bin/$sha/val.log")" >&2; exit 1; }
-    mv "$WORK/bin/$sha/val.tmp" "$WORK/bin/$sha/val"
+  if [ ! -x "$WORK/bin/$sha/$VB" ]; then
+    (cd "$t" && env ${VAL_STATE:+STATE_FILES=$VAL_STATE} sh scripts/node-devnet/build-validator.sh seed/tlc "$WORK/bin/$sha/$VB.tmp" > "$WORK/bin/$sha/$VB.log" 2>&1) \
+      || { echo "ab.sh: arm $arm ($ref) validator build failed: $(tail -3 "$WORK/bin/$sha/$VB.log")" >&2; exit 1; }
+    mv "$WORK/bin/$sha/$VB.tmp" "$WORK/bin/$sha/$VB"
   fi
   if [ ! -x "$WORK/bin/$sha/nf" ]; then
     (cd "$t" && STATE_FILES=full sh scripts/node-follow/build.sh tests/crypto/tlc.sh "$WORK/bin/$sha/nf.tmp" > "$WORK/bin/$sha/nf.log" 2>&1) \
@@ -132,7 +138,7 @@ landed() { # landed <arm> <round>
   [ ! -d "$NET/run" ] || sh scripts/mixnet/down.sh > /dev/null 2>&1 || true
   rm -rf "$NET"; mkdir -p "$NET"
   # the validators inherit up.sh's CPU list
-  env ${LANDED_ENV:-} $(env_of "$arm") VALS="$(printf 'tl %.0s' $(seq 1 "$NV"))" FOLS="" TL_HTTP=1 TL_VAL_BIN="$WORK/bin/$sha/val" \
+  env ${LANDED_ENV:-} $(env_of "$arm") VALS="$(printf 'tl %.0s' $(seq 1 "$NV"))" FOLS="" TL_HTTP=1 TL_VAL_BIN="$WORK/bin/$sha/$VB" \
     taskset -c "$VAL_CPUS" sh scripts/mixnet/up.sh "$L" > "$lg/up.log" 2>&1 || v=0
   rpcs=$(cat "$NET"/run/v*/http 2> /dev/null | paste -sd, -)
   t0=$(date +%s)
@@ -160,6 +166,9 @@ landed() { # landed <arm> <round>
   blocks=$(echo "$ll" | sed -n 's/.* blocks=\([0-9]*\) .*/\1/p'); blocks=${blocks:-0}
   [ "$conf" = 0 ] && [ "$fail" = 0 ] && [ "$blocks" -gt 0 ] || v=0
   for d in "$NET"/run/v*/; do cp "$d/out" "$lg/$(basename "$d").log" 2> /dev/null || true; done
+  # the same window as landed.sh's (its lo= and hi= heights)
+  sw=$(echo "$ll" | sed -n 's/.* lo=\([0-9]*\) hi=\([0-9]*\).*/\1:\2/p')
+  python3 scripts/netbench/stages.py ${sw:+--blocks $sw} --json "$lg/stages.json" "$lg" > "$lg/stages.txt" 2>&1 || true
   # the built blocks' medians (P lines with transactions): txs, build ms
   # (b=), execution ms (x=); failed proposals (P <view> fail)
   bs=$(cat "$NET"/run/v*/out 2> /dev/null | awk '$1 == "P" && / t=[0-9]/ { for (i = 4; i <= NF; i++) { split($i, kv, "="); if (kv[1] == "t" || kv[1] == "b" || kv[1] == "x") print kv[1], kv[2] } }' \

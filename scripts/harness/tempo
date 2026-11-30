@@ -48,6 +48,10 @@
 #   --tl.vxlog 1 "U 1"   --tl.rpc-ring N  (H's ring bytes)
 #   --tl.timeout-ms N (2000)  --tl.fetch-ms N (300)  --tl.alone-ms N (20000)
 #   --tl.verbose N (0)        validator arguments, as tl-validator-full.sh's
+#   --tl.env K=V[,K=V...]     TL_* knobs exported before the defaults below, for
+#                             harnesses that pass node args only (the AWS
+#                             workflow: scripts/netbench/aws.sh TL_ENV); a name
+#                             that is not TL_[A-Z0-9_]* is refused
 #   TL_SPLITVAL               defaults to 1 for a v2 bundle (bin/DATADIR_V2: disk3)
 #   TL_V3_PF, TL_V3_PF_BLK    default to 0 and 1 for a v2 bundle (disk3's admission prefetch off)
 #   TL_GOSSIP_DEEP            defaults to 0 with --trusted-peers (every transaction gossiped; node/val_rpc.tl)
@@ -130,6 +134,7 @@ Options:
       --tl.fetch-ms <MS>
       --tl.alone-ms <MS>
       --tl.verbose <N>
+      --tl.env <TL_K=V[,TL_K=V...]>
       --tl.dry-run
   -h, --help
 Any other reth or consensus flag is accepted and ignored.
@@ -170,6 +175,18 @@ show_verification_key() {
 }
 
 hostport_port() { echo "${1##*:}"; }
+# --tl.env K=V[,K=V...]: export each TL_* knob (a knob with its own --tl.*
+# flag above is read before the flags, so give that flag instead)
+tl_env() {
+  local kv k
+  local IFS=,
+  for kv in $1; do
+    k=${kv%%=*}
+    [[ $kv == *=* && $k =~ ^TL_[A-Z0-9_]+$ ]] || { echo "tempo: --tl.env: $kv is not TL_NAME=value" >&2; return 1; }
+    export "$k=${kv#*=}"
+    echo "tempo: --tl.env $k=${kv#*=}" >&2
+  done
+}
 
 # the enode id (64-byte secp256k1 public key, hex) of a devp2p key file
 enode_id() {
@@ -257,6 +274,7 @@ run_node() {
       --tl.fetch-ms) fetch=$v ;;
       --tl.alone-ms) alone=$v ;;
       --tl.verbose) verbose=$v ;;
+      --tl.env) tl_env "$v" || return 1 ;;
       --tl.dry-run) dry=1 ;;
       -h|--help) node_help; return 0 ;;
       *) ignored+=("$a${v:+=$v}") ;;
