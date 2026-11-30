@@ -25,7 +25,11 @@
 // "node: caught up ...". Without block 0 it exits 1 (fail 60). An "E" line
 // (node/genesis.sh with no RPC) in place of B 0 and R builds block 0 from
 // the genesis file and the alloc (vg_gen_synth): a validator then starts
-// from genesis with no tempo node. "F <path>" lines after the A/S lines
+// from genesis with no tempo node; "N <root, 64 hex>" before the first B
+// line names block 0's header state root instead of the alloc's (a v0
+// datadir after tempo regenesis: the new genesis's alloc-only root over
+// the datadir's state; node/state_full.tl prestate_header_root), and
+// block 1 starts from the state's root (the alias). "F <path>" lines after the A/S lines
 // load genesis state files (a state-bloat dump) into the alloc; "L ..."
 // sizes the state ("genesis state files" below).
 // "G *" (every peer) or "G <ed25519 key>" (that peer; one line each) names
@@ -795,11 +799,19 @@ var vg_e_root: [u8; 64];         // 32
 // sha256 of nothing: EIP-7685's requests hash with no requests
 var vg_e_req: [u8; 64] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 var vg_m_egen: [u8; 32] = " genesis built, state root ";
+var vg_hr: [u8; 64];             // the N line's root (32)
 
-fn vg_gen_line() -> u64 {
-    if get_hex(bufaddr(vg_e_nonce), 64) != 8 {
+// Exits 61 unless got is want: a malformed E or N line (the node input's
+// genesis lines), the one halt site those checks share.
+fn vg_line_is(got: u64, want: u64) -> u64 {
+    if got != want {
         vd_die(61);
     }
+    return 0;
+}
+
+fn vg_gen_line() -> u64 {
+    vg_line_is(get_hex(bufaddr(vg_e_nonce), 64), 8);
     vg_e_ts = get_dec();
     vg_e_gl = get_dec();
     vg_e_bf = get_dec();
@@ -1862,6 +1874,10 @@ fn node_start(gen: u64) -> u64 {
             num = 0;
             prestate_reset();
             vg_gen_line();
+        } else if tag == 'N' {
+            // N <root>: block 0's header state root (regenesis)
+            vg_line_is(get_hex(bufaddr(vg_hr), 64), 32);
+            vg_line_is(prestate_header_root(bufaddr(vg_hr)), 0);
         } else if tag == 'F' {
             vg_state_file();
         } else if tag == 'A' {

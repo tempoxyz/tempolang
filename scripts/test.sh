@@ -975,7 +975,9 @@ fi
 # the validator (full, xe and disk3 builds) refuses crafted bodies: a
 # transactions or withdrawals root that differs from its header's, any
 # withdrawal, and a transactions root that cannot be computed (body_roots).
-for g in abi_boundary adm_fast benef body_roots ca chan check0 devnet difffuzz dkg fee fee_floor fetch_blocks fetch_live fetch_witness fin fork_schedule ip_fmt_hex utf8_step keychain launcher load_offer loadgen_accounting mempool keyed mixnet mixnet_follow par parx_recovery paths replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_line_ready rpc_pool rpc_shed rpc_ws rpc_tx senders sig_normalize_v snap snapconv state state_full val_rpc witness_fix pc pc/dex pc/p384 pcvec; do
+# tempo regenesis on a v0 and a v2 datadir: block 0's header root and
+# hash, the state root and a chain's block 1 as Rust tempo's (regenesis).
+for g in abi_boundary adm_fast benef body_roots ca chan check0 devnet difffuzz dkg fee fee_floor fetch_blocks fetch_live fetch_witness fin fork_schedule ip_fmt_hex utf8_step keychain launcher load_offer loadgen_accounting mempool keyed mixnet mixnet_follow par parx_recovery paths regenesis replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_line_ready rpc_pool rpc_shed rpc_ws rpc_tx senders sig_normalize_v snap snapconv state state_full val_rpc witness_fix pc pc/dex pc/p384 pcvec; do
   case $g in
     fetch_blocks) set -- sh tests/node/fetch_blocks/run.sh --compiler "$TL0C" --out "$T/fetch-blocks" --phase all ;;
     fetch_live) set -- sh tests/node/fetch_live/run.sh "$TL0C" ;;

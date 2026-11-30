@@ -496,6 +496,10 @@ L: per-block XP/P lines over the whole run.
   alike) and the same pre-genesis state root 0e5f58bc. Until the importers agree, disk3 rows are verified by disk3's
   own replayer (every block re-executed through imp_execute, every root checked), which checks x3 against disk3's
   general path but not disk3's store or r3 against the full node's.
+  Since fixed: v2's block 0 is Rust tempo 1.19.0's (regenesis writes the new genesis's own header, whose state root is
+  that genesis's alloc-only root, over the datadir's state), and v0's took the root of its state alloc instead. v0's
+  node input now names the header root in an N line (tests/node/regenesis/run.sh: both importers, both validators and
+  Rust agree on block 0's hash and the state root, and the full validator imports a chain built on that block 0).
 - The gap's two parts: ~0.5 slot reads per transaction on L that go to the store (in memory nothing misses), and ~30 ms
   a block of disk3's commit, finalize and view advance on L. With TL_XE_SRC=0 the same reads were 0.11-0.16 per
   transaction (386fc444's counters, same box).

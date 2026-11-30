@@ -70,6 +70,11 @@
 #      never sees TL_XE)
 #      BENCH_BIN (a directory of prebuilt keys, load, nb and val binaries,
 #      default W/bin-<the sources' hash>)
+#      GLINES (a file of genesis lines in place of genesis.sh's of GENESIS,
+#      for the bench and the CHECK validator, without F lines (the bench's
+#      fund accounts): a v0 datadir's node input
+#      after regenesis, whose N line names block 0's header root;
+#      tests/node/regenesis)
 #      REPLAY ("k d": every k-th transaction line that is a 0x76 again d
 #      lines later, its signature's v byte 27 or 28 written as 0 or 1:
 #      another transaction hash, the same sender and replay hash, so the
@@ -96,6 +101,9 @@ if [ "$CHECK" = 1 ] && [ "$VR3" != 0 ] && [ "${CHECK_SELF:-0}" != 1 ]; then
   echo "bench: CHECK refused: the importing validator would root with r3 (VR3=$VR3); leave VR3 unset, or CHECK_SELF=1 for a self-check" >&2; exit 1
 fi
 mkdir -p "$W"
+GLINES=${GLINES:-}
+# the genesis lines: GLINES, else genesis.sh's of $W/genesis.json
+glines() { if [ -n "$GLINES" ]; then cat "$GLINES"; else sh src-tl/node/genesis.sh "$W/genesis.json" -; fi; }
 # CANARIES=1 (node/sources.sh): the builder a test build, with the canaries'
 # test-only halves (src-tl/tests/canary.tl, tempo_canary.tl, xe_canary.tl):
 # binaries of their own (bin-SRC hashes the flag and those files). CHECK's
@@ -143,7 +151,7 @@ if [ "$BH" != 0 ]; then
   mv "$W/genesis.json.tmp" "$W/genesis.json"
 fi
 # the input: genesis lines (the E line's gas limit replaced), F, X
-KEY=$(echo "n1 $ACCOUNTS $PER $GAS $GAS_LIMIT $VALID $MIX6 txg$TXG${ZMIX:+ z$ZMIX} $(sha256sum < "$W/genesis.json") $(sha256sum < "$B/load") $(sha256sum < "$B/keys")" | sha256sum | cut -c1-12)
+KEY=$(echo "n1 $ACCOUNTS $PER $GAS $GAS_LIMIT $VALID $MIX6 txg$TXG${ZMIX:+ z$ZMIX} $(sha256sum < "$W/genesis.json")${GLINES:+ $(sha256sum < "$GLINES")} $(sha256sum < "$B/load") $(sha256sum < "$B/keys")" | sha256sum | cut -c1-12)
 IN=$W/in-$KEY
 if [ ! -s "$IN" ]; then
   t0=$(date +%s)
@@ -162,7 +170,7 @@ if [ ! -s "$IN" ]; then
       "$7" | grep "^X " > "$1/x$g"' _ "$D" "$ACCOUNTS" "$NG" "$B/keys" "$GAS" "$PER" "$B/load" "$BH" $BHC1 $BHC2 "$VALID $MIX6" "$TXG" "$ZMIX"
   # genesis.sh first, on its own: in a pipeline its failure (no jq on the
   # box) went unseen and node_build failed later on a chain with no genesis
-  sh src-tl/node/genesis.sh "$W/genesis.json" - > "$W/genesis.v" || { echo "bench: genesis.sh failed" >&2; exit 1; }
+  glines > "$W/genesis.v" || { echo "bench: genesis.sh failed" >&2; exit 1; }
   {
     awk -v gl="$GAS_LIMIT" '$1 == "E" { $4 = gl } $1 == "G" { $4 = gl } { print }' "$W/genesis.v"
     cat "$D"/k* | awk '{ print "F", $3 }'
@@ -217,7 +225,7 @@ if [ "$CHECK" = 1 ]; then
     echo "bench: CHECK refused: the chain to import is not the measured one: $d" >&2; exit 1
   fi
   # genesis lines, the funding slots, then B/R per block
-  { sh src-tl/node/genesis.sh "$W/genesis.json" - | grep -v '^E ' | awk -v gl="$GAS_LIMIT" '$1 == "G" { $4 = gl } { print }'; cat "$W/chain.raw"; } > "$W/chain.tmp"
+  { glines | grep -v '^E ' | awk -v gl="$GAS_LIMIT" '$1 == "G" { $4 = gl } { print }'; cat "$W/chain.raw"; } > "$W/chain.tmp"
   # PREWARM=1: the validator's mempool holds the transactions first (U 2:
   # read and classified before the first block, senders recovered by its
   # VRCW recovery workers), as the pool of a validator verifying proposals

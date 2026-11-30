@@ -38,7 +38,12 @@
 #                      copied: the harness deletes its file after the import)
 #   run/               the validator's journal and block store, mempool file
 # The node input is genesis.sh's lines for the header genesis with the state
-# alloc (synced accounts replaced), then "F <dump>" when there is a dump.
+# alloc (synced accounts replaced), then, when regenesis gave a header
+# genesis whose alloc-only root is not the state alloc's, "N <root>": block
+# 0's header carries the new genesis's own root, as tempo regenesis keeps
+# the new genesis's header (its hash is the new genesis's) over the
+# datadir's state (node/val_glue.tl; the root from the datadir tool's
+# alloc-root), then "F <dump>" when there is a dump.
 #
 # v2 (Store Format 3, docs/DISK_NODE.md; Rust semantics RUST_SEMANTICS.md)
 # keeps the state in a store that the datadir tool
@@ -240,10 +245,23 @@ do_db_state() {
                  | if $limit then .[:$limit] else . end)}'
 }
 
+# block 0's header root after regenesis (tempo regenesis writes the new
+# genesis's header: its state root is the new genesis's alloc-only root),
+# as an N line when it is not the state alloc's (in G, the merged genesis)
+v0_header_root() {
+  local d=$1 g=$2 hr sr
+  if cmp -s "$d/genesis.json" "$d/alloc.json"; then return 0; fi
+  hr=$(genesis_lines "$d/genesis.json" | tool alloc-root) || die "alloc-root of $d/genesis.json failed"
+  sr=$(genesis_lines "$g" | tool alloc-root) || die "alloc-root of the state alloc failed"
+  case $hr in 0x????????????????????????????????????????????????????????????????) ;; *) die "alloc-root gave '$hr'" ;; esac
+  if [ "$hr" != "$sr" ]; then echo "N $hr"; fi
+}
+
 do_node_input() {
   need_init
   local d g; d=$(v0); g=$(merged_genesis "$d" "$d/alloc.json")
-  sh "$GENESIS_SH" "$g" -
+  genesis_lines "$g"
+  v0_header_root "$d" "$g"
   if [ -f "$d/dump" ]; then echo "F $d/dump"; fi
 }
 

@@ -1,8 +1,9 @@
 #!/bin/sh
 # Packs scripts/harness into ONE self-contained file for the benchmark
 # harness (uploaded as s3://.../tempolang/<sha>/tempo): a bash stub with a
-# tar.gz of the front, tl-datadir (with STATE_FILES=disk3, the default, its
-# datadir tool, bin/datadir_tool, for Store Format 3 datadirs), genesis.sh/forks.sh and the static
+# tar.gz of the front, tl-datadir and its datadir tool (bin/datadir_tool:
+# Store Format 3 datadirs with STATE_FILES=disk3, the default; v0's block-0
+# header root after regenesis otherwise), genesis.sh/forks.sh and the static
 # sx_validator_full ELF appended. On first run the stub unpacks next to
 # itself (bin/.tempolang/<id>), or under $HOME/.cache/tempolang or
 # $TMPDIR/tempolang-<uid> when that is not writable, and execs the front.
@@ -67,13 +68,14 @@ ROOT=mpt_mem
 if grep -aq 'state_full: r3 roots, workers ' "$ELF" || [ "$STATE_FILES" = disk3 ] || [ "$XE_D3" = 1 ]; then ROOT=r3; fi
 echo "$ROOT" > "$B/bin/ROOT"
 ELFSHA=$(sha256sum "$ELF" | cut -c1-16)
-# STATE_FILES=disk3: the node opens datadir v2, so the tool is v2's and
-# tl-datadir makes v2 datadirs (bin/DATADIR_V2); a full bundle makes v0
-# datadirs, which need no tool
+# the datadir tool in every bundle: STATE_FILES=disk3's node opens datadir
+# v2 (the tool's store), so tl-datadir makes v2 datadirs there
+# (bin/DATADIR_V2); a full bundle makes v0 datadirs, whose node input
+# after regenesis names block 0's header root (the tool's alloc-root)
+(cd "$R" && sh scripts/harness/build-datadir.sh "$B/bin/datadir_tool")
+chmod 0755 "$B/bin/datadir_tool"
 if [ "$STATE_FILES" = disk3 ] || [ "$XE_D3" = 1 ]; then
-  (cd "$R" && sh scripts/harness/build-datadir.sh "$B/bin/datadir_tool")
   echo 3 > "$B/bin/DATADIR_V2"
-  chmod 0755 "$B/bin/datadir_tool"
 fi
 cp "$R/scripts/harness/tempo" "$R/scripts/harness/tl-datadir" "$B/"
 cp "$R/src-tl/node/genesis.sh" "$R/src-tl/node/forks.sh" "$B/node/"

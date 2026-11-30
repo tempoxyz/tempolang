@@ -4,6 +4,9 @@
 // and no network. stdin:
 //   C, V, A and S lines and the E line of src-tl/node/genesis.sh <genesis> -
 //     (block 0 is built from the alloc's state root, as val_glue does)
+//   N <root, 64 hex>           block 0's header state root instead (a v0
+//                              datadir's node input after regenesis,
+//                              node/val_glue.tl)
 //   F <address, 40 hex>        an alloc account at nonce 1 holding 2^100
 //                              units of pathUSD (0x20c0..00) and of
 //                              AlphaUSD (0x20c0..01)
@@ -84,6 +87,8 @@ var nb_e_xb: u64;
 var nb_e_diff: [u8; 64];    // 32
 var nb_e_mix: [u8; 64];     // 32
 var nb_e_cb: [u8; 64];      // 32 (20 used)
+var nb_hr: [u8; 64];        // the N line's root (32)
+var nb_hr_on: u64;
 const NB_EXN = 65536;
 var nb_e_extra: [u8; NB_EXN];
 var nb_e_xn: u64;
@@ -447,7 +452,12 @@ fn nb_gen_line() -> u64 {
 // Block 0 from the E line over the loaded alloc, into nb_g0; its length
 // (node/val_glue.tl vg_gen_synth).
 fn nb_gen_synth() -> u64 {
-    if state_root(bufaddr(nb_e_root)) != IfRes.Ok {
+    // the N line's root, through the backend (its regenesis alias)
+    if nb_hr_on == 1 {
+        if state_genesis_root(bufaddr(nb_e_root)) != IfRes.Ok {
+            exit(62);
+        }
+    } else if state_root(bufaddr(nb_e_root)) != IfRes.Ok {
         exit(62);
     }
     let i = 0;
@@ -2053,6 +2063,11 @@ fn main() -> u64 {
             get_hex(pb, 64);
             get_hex(pc, 1048576);
             prestate_slot(pa, pb, pc);
+        } else if tag == 'N' {
+            if get_hex(bufaddr(nb_hr), 64) != 32 || prestate_header_root(bufaddr(nb_hr)) != 0 {
+                px_exit(41);
+            }
+            nb_hr_on = 1;
         } else if tag == 'F' {
             get_hex(pa, 64);
             nb_fund(pa);

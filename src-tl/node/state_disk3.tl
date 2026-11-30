@@ -2270,6 +2270,19 @@ fn prestate_bloat_begin() -> u64 {
     return 0;
 }
 
+// Block 0's header root given by the node input ("N <root>", regenesis;
+// node/state_full.tl prestate_header_root): the alias's from-root in place
+// of the alloc's. 0 ok, 1 when the genesis load is sealed already.
+@span(root32, 32) fn prestate_header_root(root32: StateRoot) -> u64 {
+    d3_init();
+    if d3_al_sealed == 1 {
+        return 1;
+    }
+    v3t_cp32(bufaddr(d3_al_from), 32, 0, root32, 32, 0);
+    d3_al_on = 1;
+    return 0;
+}
+
 // The state root block 0's header carries.
 @span(out32, 32) fn state_genesis_root(out32: u64) -> u64 {
     d3_init();

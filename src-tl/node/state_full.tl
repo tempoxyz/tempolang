@@ -2380,6 +2380,15 @@ var sf_m2why: u64;            // which check set sf_m2bad
 // dump the alias is off and nothing changes. state_genesis_root gives the
 // root block 0's header must carry (node/val_glue.tl vg_gen_synth).
 //
+// Regenesis (tempo regenesis, bin/tempo/src/regenesis.rs) does the same
+// without a dump: block 0's header becomes the new genesis's own, whose
+// state root is the new genesis's alloc-only root, while the state stays
+// the datadir's (init's alloc and dump, the synced accounts replaced).
+// prestate_header_root (node input "N <root>", node/val_glue.tl; v0
+// datadirs, scripts/harness/tl-datadir) names that header root: it is
+// then block 0's (state_genesis_root) and the alias's from-root, and the
+// seal keeps the state's root as the to-root, with or without a dump.
+//
 // Loader entry points (also for other genesis state formats, e.g.
 // node/store_load.tl), between the genesis A/S lines and the first block:
 //   prestate_bloat_begin()   0, or 1 when the genesis load is sealed already;
@@ -2421,20 +2430,48 @@ var sf_al_sealed: u64;        // 1: sf_al_tb set
 var sf_al_fb: [u8; 32];       // the alloc-only root (block 0's header)
 var sf_al_tb: [u8; 32];       // the bloated root (block 1's parent state)
 var sf_bl_n: u64;             // dump entries read (stats)
+// Where block 0's header root comes from.
+enum SfHdrRoot {
+    Load,   // the genesis load: the state's root, or the alloc-only root with a dump
+    Given,  // the node input's N line (regenesis; prestate_header_root)
+}
+var sf_hr_from: SfHdrRoot;
+var sf_hr: [u8; 32];          // the N line's root (prestate_header_root)
+
+// Block 0's header root, given by the node input (regenesis: the new
+// genesis's alloc-only root) in place of the one the genesis load makes.
+// Before the genesis load is sealed; 0 ok, 1 when it is sealed already.
+@span(root32, 32) fn prestate_header_root(root32: StateRoot) -> u64 {
+    sf_init();
+    if sf_al_sealed == 1 {
+        return 1;
+    }
+    st_cp32(bufaddr(sf_hr), root32);
+    sf_hr_from = SfHdrRoot.Given;
+    return 0;
+}
+
+// The root block 0's header carries, as the alias's from-root.
+@total @span(return, 32) fn sf_al_from() -> u64 {
+    if sf_hr_from == SfHdrRoot.Given {
+        return bufaddr(sf_hr);
+    }
+    return bufaddr(sf_al_fb);
+}
 
 // parent_root32 as the state block number must start from (the alias).
 @span(parent_root32, 32, return, 32) fn sf_parent_root(number: BlockNum, parent_root32: StateRoot) -> u64 {
-    if parent_root32 != 0 && number == 1 && sf_al_sealed == 1 && st_eq(parent_root32, bufaddr(sf_al_fb), 32) == 1 {
+    if parent_root32 != 0 && number == 1 && sf_al_sealed == 1 && st_eq(parent_root32, sf_al_from(), 32) == 1 {
         return bufaddr(sf_al_tb);
     }
     return parent_root32;
 }
 
-// The state root block 0's header carries: the alloc-only root when a dump
-// was loaded, else the state's.
+// The state root block 0's header carries: the given header root, else the
+// alloc-only root when a dump was loaded, else the state's.
 @span(out32, 32) fn state_genesis_root(out32: u64) -> u64 {
-    if sf_al_on == 1 {
-        st_cp32(out32, bufaddr(sf_al_fb));
+    if sf_hr_from == SfHdrRoot.Given || sf_al_on == 1 {
+        st_cp32(out32, sf_al_from());
         return IfRes.Ok;
     }
     return state_root(out32);
@@ -2443,7 +2480,7 @@ var sf_bl_n: u64;             // dump entries read (stats)
 // Keeps the bloated root once the genesis load is sealed (prestate_reset).
 var sf_bl_seal: u64;          // ms the genesis load's seal took (stats)
 fn sf_al_seal() -> u64 {
-    if sf_al_on == 1 && sf_al_sealed == 0 {
+    if (sf_al_on == 1 || sf_hr_from == SfHdrRoot.Given) && sf_al_sealed == 0 {
         state_root(bufaddr(sf_al_tb));
         sf_al_sealed = 1;
     }
@@ -2756,7 +2793,7 @@ fn sf_file_size(path: u64) -> u64 {
 }
 
 @total fn sf_bl_root() -> u64 {
-    if sf_al_sealed == 0 {
+    if sf_al_sealed == 0 || sf_al_on == 0 {
         return 0;
     }
     return bufaddr(sf_al_tb);

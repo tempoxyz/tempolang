@@ -5,8 +5,11 @@
 # (keccak(holder . 9)) of n distinct holders spread over tokens
 # 0x20c0..0000-0003, 1 apiece, then each token's slot 2 at 1 (the alloc may
 # set it larger: the merge keeps the larger) and one zero entry (skipped).
-# A third argument breaks it (tests/node/bloat/run.sh).
-# usage: dump.py <out> <n> [magic|version|flags|empty|trunc|trunchdr|account|nofile]
+# A third argument breaks it (tests/node/bloat/run.sh), or with nototal
+# leaves out the slot 2 entries, whose merge with the alloc's an import of
+# a dump this small leaves to an unstable sort in Rust tempo
+# (tests/node/regenesis/run.sh).
+# usage: dump.py <out> <n> [magic|version|flags|empty|trunc|trunchdr|account|nofile|nototal]
 import hashlib, struct, sys
 
 def k256(b):
@@ -48,7 +51,8 @@ for i in range(n):
     holder = hashlib.sha256(b'bloat holder %d' % i).digest()[:20]
     per[i % 4].append((k256(b'\x00' * 12 + holder + (9).to_bytes(32, 'big')), (1).to_bytes(32, 'big')))
 for t in range(4):
-    per[t].append(((2).to_bytes(32, 'big'), (1).to_bytes(32, 'big')))
+    if mode != 'nototal':
+        per[t].append(((2).to_bytes(32, 'big'), (1).to_bytes(32, 'big')))
 per[0].append(((12345).to_bytes(32, 'big'), bytes(32)))
 b = bytearray()
 for t in range(4):
