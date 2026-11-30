@@ -24,10 +24,13 @@
 // else zero; with no visible wipe, its version or its committed value.
 // Write positions (v3t_wp) only grow, and a block opens after its parent
 // sealed, so a position orders writes along any path. A committed wipe
-// zeroes the committed value of every slot entry of the account (a scan of
-// the slot slab, only when the account has slot entries: destroys of
-// accounts with stored storage are rare and, without slot preimages, stop
-// the node anyway).
+// zeroes the committed value of every slot entry of the account that holds
+// a non-zero one: each account entry counts those (v3t_anz, kept at every
+// write of a committed slot value: v3t_snz_mv), so the wipe costs nothing
+// when the count is 0, which every destroy EIP-6780 allows is (an account
+// created in the same transaction had empty storage, EIP-7610, as does an
+// empty account EIP-161 deletes), and otherwise a scan of the slot slab
+// that stops at the last one (v3t_wipe_scan).
 //
 // Memory: every region is MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE,
 // mapped by v3t_init before anything forks, so a forked reader (a
@@ -237,7 +240,7 @@ var v3t_n_xorel: u64;                    // xe marks cleared (v3t_xo_end)
 var v3t_n_wscan: u64;
 var v3t_n_xo: u64;                       // entries xe-owned now (v3t_xo_*)
 var v3t_rd_xo: u64;                      // a forked reader: 1 when a probe since v3t_rd_xo_clear met an xe-owned entry
-var v3t_canary: u64;                     // tests only: 11 eviction drops an xe-owned entry, 12 a reader trusts one, 13 a lagging reader answers one from a lagging view; 1 a read ignores the wipe, 2 a revert keeps created versions, 3 eviction drops a dirty entry, 4 a reader ignores the seqlock, 5 a reader trusts every miss, 6 a batched probe loses a group's first key, 7 a lagging reader ignores eviction's limit, 8 the move sequence, 9 a lagging slot read ignores the last wipe, 10 a fill trusts a stale miss (another key's, or index cells changed since), 14 a lagging reader probes while the move sequence is odd, 15 a fill's move keeps its cell's bucket flag and spill count
+var v3t_canary: u64;                     // tests only: 11 eviction drops an xe-owned entry, 12 a reader trusts one, 13 a lagging reader answers one from a lagging view; 1 a read ignores the wipe, 2 a revert keeps created versions, 3 eviction drops a dirty entry, 4 a reader ignores the seqlock, 5 a reader trusts every miss, 6 a batched probe loses a group's first key, 7 a lagging reader ignores eviction's limit, 8 the move sequence, 9 a lagging slot read ignores the last wipe, 10 a fill trusts a stale miss (another key's, or index cells changed since), 14 a lagging reader probes while the move sequence is odd, 15 a fill's move keeps its cell's bucket flag and spill count, 20 a commit leaves a slot made non-zero out of its account's count (v3t_anz), 18 a wipe scans every slot entry, 19 an xe mark leaves its account's count known
 // The last miss (v3t_sfind / v3t_afind, in the probing process's private
 // memory): the key a probe did not find, its hash, its home's header and
 // cell of its tag (v3t_mcell: the fill takes the home's first free lane
@@ -1099,7 +1102,8 @@ fn v3t_mcell(six: u64, h: u64, hd: u64, tc: u64) -> u64 {
 // 0 flags (1 used, 2 referenced, 4 hk set) | 8 version head | 16 hash |
 // 24 addr (20) | 48 hk (32) | 80 exists | 88 nonce | 96 balance |
 // 128 code hash | 160 cc | 192 storage (0 unknown, 1 empty, 2 not) |
-// 200 slot entries naming it | 208 stamp | 216 free list link
+// 200 slot entries naming it | 208 stamp | 216 free list link while free;
+// while live, its slot entries whose committed value is not zero (v3t_anz)
 
 // The entry of addr, or 0.
 // v3t_sfind's form (its comment): the index and slab read from their span
@@ -1314,6 +1318,66 @@ fn v3t_aset_srne(o: V3Own, e: u64, v: u64) -> u64 {
 
 fn v3t_anslots(e: u64) -> u64 {
     return v3t_r(v3t_a(e), V3T_AE, 200);
+}
+
+// The slot entries of account entry e whose committed value is not zero
+// (word 216 while live; v3t_anew zeroes it, and an account is evicted only
+// with no slot entry naming it). A committed wipe zeroes exactly these, so
+// with 0 it writes nothing (v3t_wipe_scan).
+// The count unknown (word 216 at V3T_ANZ_UNK): an xe mark of one of the
+// account's slot entries (v3t_xo_mark_s) sets it, since xe's hand-back
+// (v3t_xo_rel_s) writes the committed value without moving the count
+// (d3_release's instruction budget); from then on until the entry is
+// evicted, a wipe of the account scans the slot slab whole, as before the
+// count, and no write moves it (v3t_snz_mv).
+const V3T_ANZ_UNK = 4611686018427387904;
+fn v3t_anz(e: u64) -> u64 {
+    return v3t_r(v3t_a(e), V3T_AE, 216);
+}
+
+// 1 when the 32 bytes at p + off (p of n bytes) are not all zero: one
+// bounds check for the four words.
+@span(p, n) fn v3t_nz32(p: u64, n: u64, off: u64) -> u64 {
+    if off > n || n - off < 32 {
+        // outside the entry (its callers pass constants inside it): not
+        // known zero, so the account keeps its wipe
+        return 1;
+    }
+    let q = p + off;
+    if (load64(q) | load64(q + 8) | load64(q + 16) | load64(q + 24)) != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+// 1 when slot entry p's committed value is not zero.
+@span(p, V3T_SE) fn v3t_snz(p: u64) -> u64 {
+    return v3t_nz32(p, V3T_SE, 128);
+}
+
+// Account entry a's count (v3t_anz) after a committed slot value of it
+// went from non-zero was (1) or zero (0) to now: every write of a slot
+// entry's committed value (v3t_sfill1, v3t_collapse_s, v3t_wipe_scan) and
+// every slot eviction (v3t_evict_s1) passes here, but xe's hand-back
+// (v3t_xo_rel_s), whose account's count its mark made unknown
+// (V3T_ANZ_UNK), which stays. A count that would go below zero halts: it
+// named an entry that was not there.
+fn v3t_snz_mv(o: V3Own, a: u64, was: u64, now: u64) -> u64 {
+    if was == now {
+        return 0;
+    }
+    let pa = v3t_a(a);
+    let c = v3t_r(pa, V3T_AE, 216);
+    if c >= V3T_ANZ_UNK {
+        return 0;
+    }
+    if now != 0 {
+        return v3t_w(pa, V3T_AE, 216, wadd(c, 1));
+    }
+    if c == 0 {
+        return v3t_halt(V3T_HALT);
+    }
+    return v3t_w(pa, V3T_AE, 216, c - 1);
 }
 
 // --- slot entries -----------------------------------------------------------------
@@ -1751,6 +1815,7 @@ fn v3t_cell_put(o: V3Own, six: u64, cell: u64, c: u64) -> u64 {
     v3t_cp32(p, V3T_SE, 64, slot, 32, 0);
     v3t_cp32(p, V3T_SE, 128, val, 32, 0);
     v3t_w(pa, V3T_AE, 200, wadd(v3t_r(pa, V3T_AE, 200), 1));
+    v3t_snz_mv(o, a, 0, v3t_snz(p));
     v3t_sq_put(p, V3T_SE, w0, 3, v3t_fill_stamp());
     v3t_ix_put(o, 1, cell, h, e);
     return e;
@@ -2557,9 +2622,7 @@ fn v3t_commit1(o: V3Own, x: u64) -> u64 {
         if v3t_r(q, V3T_AV, 40) != 0 {
             v3t_wep = v3t_nst;
             v3t_w(p, V3T_AE, 192, 0);
-            if v3t_r(p, V3T_AE, 200) > 0 {
-                v3t_wipe_scan(o, e);
-            }
+            v3t_wipe_scan(o, e);
         }
         v3t_sq_off(p, V3T_AE, w0, v3t_nst);
         v = v3t_r(q, V3T_AV, 24);
@@ -2600,7 +2663,12 @@ fn v3t_commit1(o: V3Own, x: u64) -> u64 {
         }
         let w0 = v3t_sq_on(p, V3T_SE);
         if w == 0 || v3t_r(q, V3T_SV, 32) > w {
+            let was = v3t_snz(p);
             v3t_cp32(p, V3T_SE, 128, q, V3T_SV, 40);
+            if v3t_canary != 20 || was != 0 {
+                // canary 20: a zero value made non-zero goes uncounted
+                v3t_snz_mv(o, a, was, v3t_nz32(q, V3T_SV, 40));
+            }
         }
         v3t_sq_off(p, V3T_SE, w0, v3t_nst);
         // its account's storage changed: its mark and stamp with it
@@ -2662,16 +2730,31 @@ fn v3t_awipe_in(a: u64, x: u64) -> u64 {
     return 0;
 }
 
-// Every slot entry of account entry a committed as zero (a committed wipe).
+// Every slot entry of account entry a committed as zero (a committed wipe):
+// only those whose committed value is not zero change (stamped with the
+// commit's epoch), and account a counts them (v3t_anz), so with none
+// nothing is read and otherwise the scan of the slot slab stops at the
+// last one (an entry already zero keeps its stamp: its committed value is
+// the same at every epoch since). A count xe made unknown (V3T_ANZ_UNK)
+// never reaches 0 here: the whole slab. Canary 18: every slot entry
+// scanned, as before the count, for tests/store/v3_rt.sh's timing check.
 fn v3t_wipe_scan(o: V3Own, a: u64) -> u64 {
+    let left = v3t_anz(a);
+    if left == 0 && v3t_canary != 18 {
+        return 0;
+    }
     v3t_n_wscan = wadd(v3t_n_wscan, 1);
     let i = 1;
-    while i <= v3t_shw && i < V3T_SMAX fuel V3T_SMAX {
+    while i <= v3t_shw && i < V3T_SMAX && (left > 0 || v3t_canary == 18) fuel V3T_SMAX {
         let p = v3t_s(i);
-        if (v3t_r(p, V3T_SE, 0) & 1) == 1 && v3t_r(p, V3T_SE, 24) == a {
+        if (v3t_r(p, V3T_SE, 0) & 1) == 1 && v3t_r(p, V3T_SE, 24) == a && v3t_snz(p) == 1 {
             let w0 = v3t_sq_on(p, V3T_SE);
             v3t_z32(p, V3T_SE, 128);
             v3t_sq_off(p, V3T_SE, w0, v3t_nst);
+            v3t_snz_mv(o, a, 1, 0);
+            if left > 0 {
+                left = left - 1;
+            }
         }
         i = i + 1;
     }
@@ -3229,6 +3312,38 @@ fn v3t_ix_bad(six: u64) -> u64 {
     return bad;
 }
 
+// Tests (store/drivers/v3_rt_dst.tl): the first live account entry whose
+// counts differ from its live slot entries (v3t_anslots: those naming it;
+// v3t_anz: those of them with a non-zero committed value), or 0 when none
+// does or the table is larger than the tests' (a walk of every pair).
+fn v3t_anz_bad() -> u64 {
+    if v3t_ahw > 4096 || v3t_shw > 65536 {
+        return 0;
+    }
+    let a = 1;
+    while a <= v3t_ahw && a <= 4096 fuel 4097 {
+        let pa = v3t_a(a);
+        if (v3t_r(pa, V3T_AE, 0) & 1) == 1 {
+            let n = 0;
+            let nz = 0;
+            let i = 1;
+            while i <= v3t_shw && i <= 65536 fuel 65537 {
+                let p = v3t_s(i);
+                if (v3t_r(p, V3T_SE, 0) & 1) == 1 && v3t_r(p, V3T_SE, 24) == a {
+                    n = wadd(n, 1);
+                    nz = wadd(nz, v3t_snz(p));
+                }
+                i = i + 1;
+            }
+            let c = v3t_r(pa, V3T_AE, 216);
+            if n != v3t_r(pa, V3T_AE, 200) || (c < V3T_ANZ_UNK && nz != c) {
+                return a;
+            }
+        }
+        a = a + 1;
+    }
+    return 0;
+}
 
 // Index cell i (masked to the index) of index six (1 slots, 0 accounts),
 // read or written straight from the index's span global (v3t_ixw: the
@@ -3412,8 +3527,10 @@ fn v3t_evict_s1(o: V3Own, e: u64) -> u64 {
         return 0;
     }
     v3t_ix_del(o, 1, v3t_r(p, V3T_SE, 16), e);
-    let pa = v3t_a(v3t_r(p, V3T_SE, 24));
+    let a = v3t_r(p, V3T_SE, 24);
+    let pa = v3t_a(a);
     v3t_w(pa, V3T_AE, 200, wsub(v3t_r(pa, V3T_AE, 200), 1));
+    v3t_snz_mv(o, a, v3t_snz(p), 0);
     v3t_sq_put(p, V3T_SE, fl, 0, 0);
     v3t_w(p, V3T_SE, 8, v3t_sfree);
     v3t_sfree = e;
@@ -3522,6 +3639,10 @@ fn v3t_xo_mark_s(o: V3Own, e: u64) -> u64 {
     if v3t_asrne(a) == 1 {
         v3t_aset_srne(o, a, 0);
     }
+    if v3t_canary != 19 {
+        // canary 19: the count stays known across xe's hand-back
+        v3t_w(v3t_a(a), V3T_AE, 216, V3T_ANZ_UNK);
+    }
     return v3t_xo_set(o, v3t_s(e), V3T_SE);
 }
 
@@ -3582,9 +3703,7 @@ fn v3t_xe_wipe(o: V3Own, a: u64) -> u64 {
     let wa = v3t_sq_on(pa, V3T_AE);
     v3t_w(pa, V3T_AE, 192, 0);
     v3t_sq_off(pa, V3T_AE, wa, wa >> V3T_STS);
-    if v3t_r(pa, V3T_AE, 200) > 0 {
-        v3t_wipe_scan(o, a);
-    }
+    v3t_wipe_scan(o, a);
     return 0;
 }
 
@@ -4205,3 +4324,4 @@ unitless v3t_sq_off "ends a seqlocked change (the seqlock's busy bit off) and re
 unitless v3t_eq32.bn "a length, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
 unitless v3t_aeq.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
 unitless v3t_aset.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";
+unitless v3t_nz32.off "an offset, kept u64: callers pass it constants, which the inliner binds only to a parameter spelled u64 (gen.tl il_pu64), so a unit would change the node code";

@@ -53,9 +53,26 @@ V2 datadir tool imports for disk3 too.
 - **Destroys**: an account version carries a wipe mark (the write position of its block's last destroy). A
   slot reads its newest visible version only when written after the account's newest visible wipe, else
   zero. Write positions only grow and a block opens after its parent sealed, so positions order writes
-  along any path. A committed wipe zeroes the committed value of every slot entry of the account (a scan
-  of the slot slab, only when it has slot entries). Slot reads look at the account only while some live
-  version carries a wipe (`v3t_nwipe`).
+  along any path. A committed wipe zeroes the committed value of every slot entry of the account that
+  holds a non-zero one. Each account entry counts those (`v3t_anz`, word 216 while live, kept at every
+  write of a committed slot value and every slot eviction: `v3t_snz_mv`), so a wipe of an account whose
+  count is 0 reads nothing, and otherwise `v3t_wipe_scan` scans the slot slab until it has zeroed that many.
+  xe's hand-back of a slot (`v3t_xo_rel_s`, under `d3_release`'s instruction budget) writes the committed
+  value without the count, so xe's mark of a slot entry makes its account's count unknown
+  (`V3T_ANZ_UNK`) until the account entry is evicted: a wipe of such an account scans the slab whole, as
+  before the count (canary 19, a mark that leaves the count known, fails tests/store/v3_rt.sh).
+  Every destroy EIP-6780 allows has count 0: the account was created in the same transaction, so its
+  storage was empty (EIP-7610), as is an empty account EIP-161 deletes. Before the count the scan ran
+  whenever the account had any slot entry, and d3_slot fills one for a zero answer too, so a create,
+  SSTORE and SELFDESTRUCT in one transaction scanned the slab at its commit: ~10 ns an entry on the
+  hosted Hand (store/drivers/v3_rt_bench.tl mode 12, min of 16: 9.6 ms at 1M entries, 42 ms at 4M,
+  157 ms at 16M, 538 ms at 32M with a 1.1 s average; 2-3 s extrapolated at 100M). With it: 2.2-3.8 us
+  min at 65,536 to 32M entries. A wipe of an
+  account with committed non-zero slots (mode 13: not reachable under EIP-6780 except an empty account
+  holding storage) still scans: 45 ms at 4M. tests/store/v3_rt.sh checks the counts against the slab at
+  every full check (kind 37; canary 20, an uncounted slot, fails), and that a destroy's commit over 4M
+  slot entries (DESTROY_N) costs at most 4x one over 65,536 plus 50 us (canary 18, a scanning wipe,
+  fails). Slot reads look at the account only while some live version carries a wipe (`v3t_nwipe`).
 - **Seal** keeps the open slot; **drop** unlinks a slot's versions and its descendants'; **commit**
   (`v3t_commit1`, a child of the head) collapses its versions into the committed values, re-parents its
   children to the head and drops every other subtree of the head. Slot versions are collapsed, unlinked
