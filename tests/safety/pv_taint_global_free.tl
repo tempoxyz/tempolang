@@ -1,3 +1,5 @@
+// (gen.tl t0_span_entry: give8 checks its span on entry, so nothing is
+// marked here either.)
 // pv_taint_global.tl with gset's caller proving its @span(p, 64): no
 // assignment of the span global g rests on a marked function's facts, so
 // gload's g + 9 is proven with no jb trap (tl0c/safety.tl sf_pv_taint,

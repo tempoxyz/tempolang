@@ -1,3 +1,5 @@
+// (gen.tl t0_span_entry: sum8 checks its span on entry, so it is not marked
+// either.)
 // Taint (tl0c/safety.tl sf_pv_taint), rule 3 stops at a callee whose
 // only region contract is its @span(return, ...): tcall (@trusted)
 // passes sum8 a pointer with no span (rule 1), and sum8 calls tail16,

@@ -1,3 +1,7 @@
+// Now that a checked function checks a @span some call leaves unproven at
+// its entry (gen.tl t0_span_entry), give8 is checked rather than marked and
+// no sum below keeps a trap; pv_taint_caller_u.tl has the marks below with
+// give8 unchecked.
 // Taint (tl0c/safety.tl sf_pv_taint), rules 2 and 4: tcall (@trusted)
 // passes give8 a pointer with no span, so give8 is marked (rule 1), and
 // the region tcall's walk gave give8's result rests on nothing, whoever

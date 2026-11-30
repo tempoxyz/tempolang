@@ -1,3 +1,7 @@
+// Now that a checked function checks a @span some call leaves unproven at
+// its entry (gen.tl t0_span_entry), gset is checked rather than marked and
+// gload's g + 9 is proven; pv_taint_global_u.tl has the mark below with gset
+// unchecked.
 // Taint (tl0c/safety.tl sf_pv_taint), rule 5: tset (@trusted) passes
 // gset a pointer with no span, so gset's region facts rest on nothing,
 // and so may the region of keep's result it stores in the span global g

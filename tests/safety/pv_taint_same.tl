@@ -1,3 +1,6 @@
+// Now that walk checks its @span on entry (gen.tl t0_span_entry) it is not
+// marked and fill and walk keep no trap; the unchecked-root tests
+// (pv_taint_*_u.tl) pin the marks.
 // Taint (tl0c/safety.tl sf_pv_taint): a function the narrower rules still
 // mark keeps exactly the marks the wider rules gave its callees. tcall
 // (@trusted) passes walk a pointer with no span: walk's @span(p, n) is

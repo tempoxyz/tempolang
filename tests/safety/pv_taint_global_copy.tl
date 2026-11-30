@@ -1,3 +1,7 @@
+// Now that a checked function checks a @span some call leaves unproven at
+// its entry (gen.tl t0_span_entry), gset is checked rather than marked and
+// both loads are proven; pv_taint_global_copy_u.tl has the marks below with
+// gset unchecked.
 // Taint rule 5 per span global through a copy: g is unsound (as in
 // pv_taint_global_per), and h = g; copies its region, so h is too: both
 // loads keep their jb traps. Runs: exit 42.
