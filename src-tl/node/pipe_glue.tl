@@ -156,6 +156,25 @@ var ppg_k23: [u8; 8] = "full";
     vg_block_ms = ppg_bms;
     let nv = vd_n;
     if nv > 1 {
+        // TL_PIPE_NET=1: the block a verification built on this parent
+        // (vgl_verify_root), its root taken and its header sealed now
+        let rn = 0;
+        if ppn_on != 0 && pp_tok[0] != 0 {
+            pp_xok = 0;
+            if vt_extra_n != 0 && vt_extra_n == vd_dlogn && vt_extra == bufaddr(vd_dlog) {
+                pp_xok = 1;
+            }
+            if vt_extra_n == 0 || pp_xok == 1 {
+                rn = ppn_propose(parent, view, ts_ms, out);
+            }
+            pp_xok = 0;
+        }
+        if rn == 1 {
+            pr_pre = 3;
+            ppg_pline(view, out, 1);
+            ppc_keep(out);
+            return ppc_voted();
+        }
         pp_flush();
         pp_n_idle = wadd(pp_n_idle, 1);
         if pp_xpropose(parent, view, ts_ms, out) != 1 {
@@ -182,6 +201,15 @@ var ppg_k23: [u8; 8] = "full";
     if pp_last_piped == 1 {
         pr_pre = 3;
     }
+    ppg_pline(view, out, 0);
+    // durable before the voter journals its notarize vote for it
+    ppc_keep(out);
+    return ppc_voted();
+}
+
+// The PP line of a pipelined proposal (net 1: TL_PIPE_NET's, a block built
+// in the verification of its parent).
+@span(out, 32) fn ppg_pline(view: View, out: u64, net: u64) -> u64 {
     let s = vt_find(out);
     put('P');
     put('P');
@@ -214,8 +242,10 @@ var ppg_k23: [u8; 8] = "full";
     vg_kv(bufaddr(ppg_k20), 8, vt_n_rxhit);
     vg_kv(bufaddr(ppg_k21), 8, pp_n_hx);
     vg_kv(bufaddr(ppg_k22), 8, mp_n_hxhit);
+    vg_kv(bufaddr(ppg_k24), 8, net);
     put(10);
-    // durable before the voter journals its notarize vote for it
-    ppc_keep(out);
-    return ppc_voted();
+    return 0;
 }
+
+// the PP line's net= key (a block built in a verification: node/pipe_net.tl)
+var ppg_k24: [u8; 8] = "net";
