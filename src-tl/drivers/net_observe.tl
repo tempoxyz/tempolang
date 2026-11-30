@@ -69,7 +69,7 @@ fn main() -> u64 {
     let port = na_num(2);
     let sk = mem_alloc8(32);
     let peer = mem_alloc8(32);
-    na_hex_s(3, sk, 32);
+    na_hex_key(3, sk, 32);
     na_hex_s(4, peer, 32);
     let secs = 30;
     let count = 18446744073709551615;

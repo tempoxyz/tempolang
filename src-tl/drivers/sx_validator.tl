@@ -661,20 +661,6 @@ fn vd_die(code: u64) -> ! {
     return U64_ALL;
 }
 
-// The n hex digits at s decoded into dst (dn bytes); the bytes written.
-@span(s, n, dst, dn) @pre(dn <= 1048576) fn vd_unhex(s: u64, n: u64, dst: u64, dn: u64) -> u64 {
-    let k = 0;
-    while k < dn fuel 1048576 {
-        let q = 2 * k;
-        if q >= n || n - q < 2 {
-            break;
-        }
-        store8(dst + k, (na_nib(load8(s + q)) * 16 + na_nib(load8(s + q + 1))) & 255);
-        k = k + 1;
-    }
-    return k;
-}
-
 // --- blocks (channel 3): the RLP execution block, TempoHeader ---------------
 
 const VD_NB = 64;
@@ -3242,7 +3228,7 @@ fn main() -> u64 {
     if xl / 2 > VD_OCAP {
         vd_die(3);
     }
-    let un = vd_unhex(x, xn, bufaddr(vd_cur), VD_OCAP);
+    let un = na_unhex(x, xn, bufaddr(vd_cur), VD_OCAP);
     if un > VD_OCAP {
         vd_die(3);
         return 0;
@@ -3309,7 +3295,7 @@ fn main() -> u64 {
             if shn < 68 {
                 vd_die(5);
             }
-            vd_unhex(sh + 2, 66, raw, 40);
+            na_unhex(sh + 2, 66, raw, 40);
             if load8(raw) != gme {
                 vd_die(6);
             }

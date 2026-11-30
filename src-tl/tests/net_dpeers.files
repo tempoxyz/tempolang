@@ -20,5 +20,6 @@ net/rlpx.tl
 net/snappy.tl
 net/forkid.tl
 net/devp2p.tl
+net/args.tl
 net/dpeers.tl
 tests/net_dpeers.tl

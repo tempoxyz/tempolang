@@ -47,7 +47,7 @@ fn main() -> u64 {
     let mode = na_arg(1);
     if mode == 2 && na_a[0] == 112 {
         // pk SK: the ed25519 public key
-        na_hex_s(2, bufaddr(ne_s), 32);
+        na_hex_key(2, bufaddr(ne_s), 32);
         ed25519_pubkey(bufaddr(ne_s), bufaddr(ne_p));
         let i = 0;
         while i < 32 fuel 32 {
@@ -67,7 +67,7 @@ fn main() -> u64 {
     let sk = mem_alloc8(32);
     let peer = mem_alloc8(32);
     let ns = mem_alloc8(4096);
-    na_hex_s(6, sk, 32);
+    na_hex_key(6, sk, 32);
     na_hex_s(7, peer, 32);
     let nsn = na_hex_s(8, ns, 2048);
     let c = mem_alloc8(NS_BYTES);
