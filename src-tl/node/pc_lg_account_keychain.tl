@@ -2149,7 +2149,7 @@ var tlg_account_keychain_w: u64;
 }
 // ---- node bindings (gen0, from the program's node declarations) ----
 
-var tlg_account_keychain_nb: u64;
+var tlg_account_keychain_nb: [u8; 864];
 var tlg_account_keychain_m: u64;
 var tlg_account_keychain_err: PcStatus;
 
@@ -2168,7 +2168,7 @@ var tlg_account_keychain_a0: [u8; 32];
 var tlg_account_keychain_gx: [u8; 128];
 var tlg_account_keychain_tl: u64;
 var tlg_account_keychain_td: u64;
-var tlg_account_keychain_pb: u64;
+var tlg_account_keychain_pb: [u8; 288];
 var tlg_account_keychain_pl: u64;
 var tlg_account_keychain_pd: u64;
 var tlg_account_keychain_pc: u64;
@@ -2182,17 +2182,8 @@ var tlg_account_keychain_in_limit_key_of: [u8; 32];
 var tlg_account_keychain_in_next_end_of: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-@once @span(return, 864) fn tlg_account_keychain_nw() -> u64 {
-    if tlg_account_keychain_nb != 0 {
-        return tlg_account_keychain_nb;
-    }
-    tlg_account_keychain_nb = nd_alloc(864);
-    if tlg_account_keychain_nb != 0 {
-        hd_zero(tlg_account_keychain_nb, 864);
-        return tlg_account_keychain_nb;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(864);
+@total @span(return, 864) fn tlg_account_keychain_nw() -> u64 {
+    return bufaddr(tlg_account_keychain_nb);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.
@@ -2595,17 +2586,8 @@ fn tlg_account_keychain_tsput(n: u64, v: u64) -> u64 {
 // three words it read and did not write (slot and word at + 96, + 160,
 // + 224), as the reference reads a struct once into a local: a read of one
 // of them is not loaded again; any write forgets them.
-@once @span(return, 288) fn tlg_account_keychain_pbuf() -> u64 {
-    if tlg_account_keychain_pb != 0 {
-        return tlg_account_keychain_pb;
-    }
-    tlg_account_keychain_pb = nd_alloc(288);
-    if tlg_account_keychain_pb != 0 {
-        hd_zero(tlg_account_keychain_pb, 288);
-        return tlg_account_keychain_pb;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(288);
+@total @span(return, 288) fn tlg_account_keychain_pbuf() -> u64 {
+    return bufaddr(tlg_account_keychain_pb);
 }
 
 @grant(rawstate) @span(return, 32) fn tlg_account_keychain_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {
