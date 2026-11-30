@@ -154,10 +154,7 @@ var v2_ipm: [u8; 32];    // ingress_key preimage (at most 22)
     if v2_a_ok == 0 {
         v2_a_ok = 1;
         let a = bufaddr(v2_ab);
-        store8(a, 0xcc);
-        store8(a + 1, 0xcc);
-        store8(a + 2, 0xcc);
-        store8(a + 3, 0xcc);
+        np_put20(a, 0xcccccccc);
         store8(a + 19, 1);
     }
     return bufaddr(v2_ab);
