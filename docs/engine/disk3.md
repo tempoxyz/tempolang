@@ -970,7 +970,10 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   ~16% more admitted, a1b957b5 survives with 49.2k cold / 46.5k warm). Tests: tests/node/state_disk3/run.sh
   runs the stager with merges every block at TL_D3X_WARM=1, 2 and 0, alike, each warmer printing its line
   "state_disk3: merge read-ahead pages P batches B ms T skip S naps N".
-- **The ring resident** (TL_D3X_RING=N MiB, 64..1024, default 512; 0: given back as above): the ring
+- **The ring resident** (TL_D3X_RING=N MiB, 64..1024, default the record budget's MiB / 16 within 512..1024:
+  640 at 10 GiB; 0: given back as above). One block's entries and the kept chain must fit in it
+  (`d3x_room` exits 95 when they cannot), so a node whose blocks carry many more transactions than the
+  box's ~30k sets it higher or a larger budget. The ring
   wraps at N MiB of its mapping, populated whole at the open before anything forks and never given back,
   so `d3x_reclaim` does nothing and entry writes fault no page; N MiB of shared memory stay resident. Bench
   box (xe over disk3, 150k offered, bloat10gf, N=3 interleaved, this lane's knobs against none):
