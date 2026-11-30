@@ -10813,7 +10813,7 @@ tests/conc/unmodeled.txt. `scripts/meter.sh` (its plugin scripts/meter.d/conc.sh
 futex functions, M model-checked, U unmodeled, N unlisted; H harnesses" and
 meter conc_checked, and `--check` fails on an unlisted one or when M drops below the ratchet.
 
-Concurrency ratchet: conc_checked >= 65 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
+Concurrency ratchet: conc_checked >= 67 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
 
 What it rests on: the bound (PB preemptions, the workloads' sizes; no case
 is unbounded), x86-TSO as the memory model (non-temporal stores' weaker

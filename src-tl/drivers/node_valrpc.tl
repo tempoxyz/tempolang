@@ -32,7 +32,7 @@
 // differs from the block after the first, the parent hash being in state
 // by EIP-2935) and one summary line.
 
-var wv: [u8; 512] = "valrpc blocks proposed propose_ok same_txs same_receipts same_state txs_input txs_built committed commit_fail rpc_sink rpc_del rpc_blocks mp_in mp_dup mp_inc mp_bad mp_seen mp_strike own_blocks extra_proposals rx_kept rx_again hx_keep hx_hit ";
+var wv: [u8; 512] = "valrpc blocks proposed propose_ok same_txs same_receipts same_state txs_input txs_built committed commit_fail rpc_sink rpc_del rpc_blocks mp_in mp_dup mp_inc mp_bad mp_seen mp_strike own_blocks extra_proposals rx_kept rx_again hx_keep hx_hit r3_proofs r3_proofs_bad ";
 
 var mode: u64;
 var pout: [u8; 64];
@@ -465,6 +465,10 @@ fn main() -> u64 {
     kv(23, vt_n_rx);
     kv(24, vt_n_hxkeep);
     kv(25, mp_n_hxhit);
+    // proofs answered from r3's workers, and answers that were not the
+    // trie's (store/state_r3.tl sr3_stat 14, 15; 0 without r3)
+    kv(26, sr3_stat(14));
+    kv(27, sr3_stat(15));
     put(10);
     flush();
     return 0;

@@ -71,6 +71,18 @@
 #    the worker that frees it, with no sleep ended by the backstop while
 #    work waited; canaries 27 (a publish never wakes) and 28 (a worker
 #    never wakes the producer) must fail.
+#  - proofs (PF 1, docs/engine/r3.md "Proofs"): after every root a batch
+#    of eth_getProof paths (store/r3.tl r3_pf_add / r3_pf_run /
+#    r3_pf_get: accounts present, deleted and absent, keys one nibble off a
+#    present one, slots live, deleted and absent, storage tries of one
+#    leaf), each against mpt_mem's nodes on that key's path in the model's
+#    trie from scratch, byte for byte, with the root node's hash and the
+#    leaf's value, over summaries, leaves and a mix (so through stubs,
+#    lazy children and slots never loaded), inline and at 1..16 workers,
+#    hash-ahead on and off, with bucket records and with the warm-up;
+#    with regions (SPLIT 2) too, where a storage trie with a split slot
+#    falls back to the tries (r3_pf_split); canary 29 (a path cut after a
+#    branch) must fail.
 # Usage: sh tests/store/r3_dst.sh [SEEDS] [BLOCKS]
 set -u
 cd "$(dirname "$0")/../.."
@@ -124,6 +136,33 @@ for a in "101 3 4 0" "102 3 0 0" "103 3 8 50000"; do
     out=$(timeout 300 "$T/dst" $1 $2 $3 $4 0 100000 1 1 2>&1); rc=$?
     runs=$((runs + 1))
     case "$out" in *" bad=0 "*) [ $rc -eq 0 ] || { echo "r3 FAIL big rc=$rc: $out"; fail=1; } ;; *) echo "r3 FAIL big rc=$rc ($a): $out"; fail=1 ;; esac
+done
+# proofs from the resident tries (PF 1): every proof against mpt_mem's
+# walk of the model, through summaries, leaves and both (LEAVES 0..2)
+npf=0
+for s in 1 2 3 4 5 6; do
+    for r in 0 1 2 4 8 16; do
+        f=$(( (s + r) % 3 * 5 ))
+        lv=$(( (s + r) % 3 ))
+        out=$(timeout 300 "$T/dst" $s "$BLOCKS" $r $f 0 1500 $lv 0 0 2 $(( (s + r) % 4 )) $(( s % 2 )) 0 0 0 0 0 0 0 1 2>&1); rc=$?
+        runs=$((runs + 1)); npf=$((npf + 1))
+        case "$out" in *" bad=0 "*" pf="*" pfbad=0 "*) [ $rc -eq 0 ] || { echo "r3 FAIL pf rc=$rc seed=$s R=$r: $out"; fail=1; } ;; *) echo "r3 FAIL pf rc=$rc seed=$s R=$r flush=$f leaves=$lv: $out"; fail=1 ;; esac
+    done
+done
+# and with regions (SPLIT 2: a split or move at every close of 16 writes):
+# a storage trie with a split slot falls back (pfsp), every other proof
+# is the model's
+for s in 1 2; do
+    for r in 2 4 8; do
+        lv=$(( (s + r) % 3 ))
+        out=$(timeout 300 "$T/dst" $s 40 $r 0 0 1500 $lv 0 0 5 0 0 0 0 0 0 0 1 2 1 2>&1); rc=$?
+        runs=$((runs + 1)); npf=$((npf + 1))
+        case "$out" in *" bad=0 "*" pf="*" pfbad=0 "*" splits="*) [ $rc -eq 0 ] || { echo "r3 FAIL pf split rc=$rc seed=$s R=$r: $out"; fail=1; } ;; *) echo "r3 FAIL pf split rc=$rc seed=$s R=$r leaves=$lv: $out"; fail=1 ;; esac
+    done
+done
+for r in 0 4; do
+    timeout 120 "$T/dst" 1 12 $r 0 29 800 0 0 0 2 0 0 0 0 0 0 0 0 0 1 >/dev/null 2>&1; rc=$?
+    if [ $rc -eq 0 ]; then echo "r3 FAIL canary 29 (a cut proof path) at R=$r was not caught"; fail=1; fi
 done
 # 12-14: v2 bucket records (BKD 2): none made, counts that never change,
 # each area's first record dropped
@@ -341,5 +380,5 @@ while read -r name root; do
         [ $rc -eq 0 ] || { echo "r3 FAIL genesis $name R=$r: $out (want $root)"; fail=1; }
     done
 done < tests/store/vectors/state_roots.txt
-[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nwrap of 640 blocks with leaves written again 255..512 closes after a hot close, $nlong of 2000 blocks with restarts and a hot set, $nev with evictions, $nspl with regions split and moved), 32 canaries caught (22: the close number wraps, in r3_fork and the DST; 23: a close's exports rewritten under the old tag; 27 and 28: a lost wake), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
+[ $fail -eq 0 ] && echo "r3_dst: ok ($runs DST runs ($nwrap of 640 blocks with leaves written again 255..512 closes after a hot close, $nlong of 2000 blocks with restarts and a hot set, $nev with evictions, $nspl with regions split and moved, $npf with every proof against mpt_mem), 33 canaries caught (22: the close number wraps, in r3_fork and the DST; 23: a close's exports rewritten under the old tag; 27 and 28: a lost wake; 29: a cut proof path), branch, leaf and batch encoders vs their loops, genesis roots, $nfork forked-child runs)" || echo "r3_dst: FAILED"
 exit $fail

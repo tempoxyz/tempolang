@@ -283,6 +283,7 @@ fn main() -> u64 {
     sf_canary = d_arg_num(3, 0);
     d_full = d_arg_num(4, 16);
     d_defer = d_arg_num(5, 0);
+    d_pfe = d_arg_num(7, 0);
     prestate_reset();
     let t0 = d_now_us();
     let ga = 0;
@@ -309,6 +310,11 @@ fn main() -> u64 {
             get_hex(pb, 64);
             get_hex(pc, 1048576);
             prestate_slot(pa, pb, pc);
+            if d_gsn < 64 && gs % 7 == 0 {
+                rlp_copy(mem_sl(bufaddr(d_gso), 2048, 32 * d_gsn, 20), pa, 20);
+                rlp_copy(mem_sl(bufaddr(d_gsk), 2048, 32 * d_gsn, 32), pb, 32);
+                d_gsn = d_gsn + 1;
+            }
             gs = wadd(gs, 1);
         } else {
             skip_line();
@@ -350,6 +356,9 @@ fn main() -> u64 {
                     d_switches = wadd(d_switches, 1);
                 }
                 d_check(d_parent_root(p), 'P', s);
+                if d_pfe != 0 && s % d_pfe == 0 {
+                    d_proofs('P', s);
+                }
                 if state_begin_block(s, d_parent_root(p)) != IfRes.Ok {
                     d_fail('B', s);
                 }
@@ -435,6 +444,7 @@ fn main() -> u64 {
                 }
                 d_check(bufaddr(d_head_root), 'H', s);
                 d_committed = wadd(d_committed, 1);
+
             }
         }
         s = s + 1;
@@ -465,6 +475,8 @@ fn main() -> u64 {
     // give the same roots and are committed together
     let st = rt_alloc(96);
     let r2 = rt_alloc(96);
+    let oh = rt_alloc(32);
+    st_cp32(oh, bufaddr(d_head_root));
     let seed = d_rng;
     let round = 0;
     while round < 2 fuel 2 {
@@ -498,6 +510,12 @@ fn main() -> u64 {
             state_commit();
             st_cp32(bufaddr(d_head_root), st + 64);
             d_check(bufaddr(d_head_root), 'c', 0);
+            if d_pfe != 0 {
+                // the state before the three blocks, through the history
+                // they were filed in (sfh_file_journal), and back
+                ovl_home();
+                d_hist(steps, oh, 0);
+            }
         }
         round = round + 1;
     }
@@ -612,10 +630,345 @@ fn main() -> u64 {
         put_num(sr3_stat(8));
         put('\n');
     }
+    if d_pfe != 0 {
+        d_pf_line();
+        if sr3_stat(15) != 0 {
+            d_fail('Q', 0);
+        }
+    }
     flush();
     if d_bad > 0 {
         exit(1);
     }
+    return 0;
+}
+
+// ---- proofs (argument 7: every that many steps; store/state_r3.tl sr3_pf_*) ----
+// With r3's roots, eth_getProof's nodes come from r3's workers
+// (sr3_pf_*). At a check (the state as it stands: an overlay's parent, a
+// pending block of the pipeline mid-block, an older committed block
+// through the history), every request's answer is kept, then the tries are
+// caught up (sr3_mm_cur, the old way) and each answer must equal the
+// nodes on its key's path in the tries (node/rpc_proof_full.tl's pf_walk)
+// byte for byte, with the account's storage root; requests: accounts of
+// the genesis, of new ones, absent ones, their genesis slots, small keys
+// the blocks write and keys nobody wrote. Prints "state_full proofs" with
+// the counts; any difference is an M line (tag 'Q').
+var d_pfe: u64;            // check every this many steps (0: none)
+var d_pfn: u64;            // proofs compared
+var d_pfc: u64;            // checks
+var d_pfh: u64;            // checks at an older block
+var d_pfhx: u64;           // older blocks the history did not reach
+var d_pfa: [u8; 640];      // the check's addresses (20 bytes at 32 i)
+var d_pfk: [u8; 8192];     // its keys (32 each: 8 per address)
+var d_pfx: [u64; 256];     // the answers' offsets in d_pfb (0: none)
+var d_pfb: [u8; 4194304];  // the answers (sr3_pf_get's layout each)
+var d_pfw: [u8; 65536];    // a walk of the tries
+var d_pfs: [u8; 640];      // each address's storage root from r3's leaf
+var d_pfe2: [u8; 4096];    // a node's encoding
+var d_gso: [u8; 2048];     // genesis slots: owner (20 bytes at 32 i)
+var d_gsk: [u8; 2048];     // and key (32 at 32 i)
+@range(64) var d_gsn: u64;
+var d_pw2: [u8; 112] = "state_full proofs checks=| historical=| unreached=| compared=| from_r3=| not_trie=|";
+
+@pre(i < 20) @span(return, 20) fn d_pfap(i: u64) -> u64 {
+    return bufaddr(d_pfa) + 32 * i;
+}
+
+@pre(i < 256) @span(return, 32) fn d_pfkp(i: u64) -> u64 {
+    return bufaddr(d_pfk) + 32 * i;
+}
+
+// The record of addr20 when it exists, else 0.
+@span(addr20, 20) fn d_rec(addr20: u64) -> u64 {
+    let a = st_aget(addr20);
+    if a == 0 || load64(st_ar(a) + ST_A_EXISTS) == 0 {
+        return 0;
+    }
+    return a;
+}
+
+// The tries' nodes on keccak(k)'s path from node n into d_pfw (count,
+// then length and bytes of each), as pf_walk reads them.
+@span(k, kl) @pre(kl <= 32) fn d_walk(n: u64, k: u64, kl: u64) -> u64 {
+    let h = bufaddr(d_tmp) + 400;
+    st_keccak256(k, kl, h);
+    let o = 8;
+    let cnt = 0;
+    let d = 0;
+    let it = 0;
+    while n != 0 && it < 130 fuel 130 {
+        it = it + 1;
+        if mm_bound(n) > 4096 || o > 65536 - 656 {
+            exit(96);
+        }
+        let el = mm_enc(n, bufaddr(d_pfe2), 4096);
+        if el > 640 {
+            exit(96);
+        }
+        store64(mem_sl(bufaddr(d_pfw), 65536, o, 8), el);
+        rlp_copy_from(bufaddr(d_pfw), 65536, wadd(o, 8), bufaddr(d_pfe2), 4096, 0, el);
+        o = wadd(wadd(o, 8), (el + 7) & 18446744073709551608);
+        cnt = wadd(cnt, 1);
+        let t = mm_w(n, 0);
+        if t == MmKind.Branch {
+            if d >= 64 {
+                break;
+            }
+            let b = load8(mem_sl(h, 32, d / 2, 1));
+            let nb = b & 15;
+            if d % 2 == 0 {
+                nb = b >> 4;
+            }
+            n = mm_w(n, MM_CH + nb);
+            d = d + 1;
+        } else if t == MmKind.Ext {
+            let pl = mm_w(n, MM_PL);
+            if d > 64 || pl > 64 - d {
+                break;
+            }
+            let pa = mm_at(mm_w(n, MM_PA), pl);
+            let same = 1;
+            let j = 0;
+            while j < pl && j < 64 fuel 64 {
+                let q = wadd(d, j);
+                let b2 = 0;
+                if q < 64 {
+                    b2 = load8(mem_sl(h, 32, q / 2, 1));
+                }
+                let nb2 = b2 & 15;
+                if q % 2 == 0 {
+                    nb2 = b2 >> 4;
+                }
+                if load8(pa + j) != nb2 {
+                    same = 0;
+                }
+                j = j + 1;
+            }
+            if same == 0 {
+                break;
+            }
+            d = d + pl;
+            n = mm_w(n, MM_XC);
+        } else {
+            break;
+        }
+    }
+    store64(bufaddr(d_pfw), cnt);
+    return o;
+}
+
+// 1 when the answer at d_pfb + x has the walk's nodes, byte for byte.
+fn d_pf_same(x: u64) -> u64 {
+    if x > 4194304 - 65536 {
+        return 0;
+    }
+    let n = load64(mem_sl(bufaddr(d_pfb), 4194304, x, 8));
+    if n != load64(bufaddr(d_pfw)) || n > 130 {
+        return 0;
+    }
+    let o = 8;
+    let k = 0;
+    while k < n && k < 130 fuel 130 {
+        if o > 65536 - 656 {
+            return 0;
+        }
+        let l = load64(mem_sl(bufaddr(d_pfb), 4194304, wadd(x, o), 8));
+        if l != load64(mem_sl(bufaddr(d_pfw), 65536, o, 8)) || l == 0 || l > 640 {
+            return 0;
+        }
+        let pa = mem_sl(bufaddr(d_pfb), 4194304, wadd(wadd(x, o), 8), 640);
+        let pb = mem_sl(bufaddr(d_pfw), 65536, wadd(o, 8), 640);
+        let j = 0;
+        while j < l && j < 640 fuel 640 {
+            if load8(pa + j) != load8(pb + j) {
+                return 0;
+            }
+            j = j + 1;
+        }
+        o = wadd(wadd(o, 8), (l + 7) & 18446744073709551608);
+        k = k + 1;
+    }
+    return 1;
+}
+
+// One check (tag, step): r3's answers kept, the tries caught up, compared.
+fn d_proofs(tag: u64, step: u64) -> u64 {
+    if sr3_pf_mode() != 1 {
+        return 0;
+    }
+    d_pfc = wadd(d_pfc, 1);
+    let root = bufaddr(d_tmp) + 448;
+    state_root(root);
+    // 12 addresses: pool ones (genesis, new, untouched), genesis slots'
+    // owners, one nobody has; 8 keys each
+    let na = 12;
+    let gn = d_gsn;
+    if gn > 64 {
+        gn = 64;
+    }
+    let i = 0;
+    while i < na fuel 12 {
+        let ap = d_pfap(i);
+        if i < 8 {
+            rlp_copy(ap, d_addr(d_rand() % D_NADDR), 20);
+        } else if i < 11 && gn > 0 {
+            rlp_copy(ap, bufaddr(d_gso) + 32 * (d_rand() % gn), 20);
+        } else {
+            d_word(ap, 20);
+            store64(ap, 0xDEADBEEF + step);
+        }
+        let j = 0;
+        while j < 8 fuel 8 {
+            let kp = d_pfkp(8 * i + j);
+            d_word(kp, 32);
+            if j < 3 && gn > 0 {
+                rlp_copy(kp, bufaddr(d_gsk) + 32 * (d_rand() % gn), 32);
+            } else if j < 6 {
+                store64(kp, d_rand() % 80);
+            } else {
+                store64(kp, d_rand());
+                store64(kp + 8, d_rand());
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    // r3's answers, one batch per address (its account, then its keys)
+    let ob = 0;
+    i = 0;
+    while i < na fuel 12 {
+        let ap = d_pfap(i);
+        let ex = 0;
+        if d_rec(ap) != 0 {
+            ex = 1;
+        }
+        sr3_pf_begin();
+        sr3_pf_add(0, ap, root);
+        let j = 0;
+        while ex == 1 && j < 8 fuel 8 {
+            sr3_pf_add(1, ap, d_pfkp(8 * i + j));
+            j = j + 1;
+        }
+        if sr3_pf_run() != 0 {
+            d_fail('Q', step);
+            return 0;
+        }
+        let q = 0;
+        while q < 9 fuel 9 {
+            let x = 9 * i + q;
+            d_pfx[x] = 0;
+            if q == 0 || ex == 1 {
+                if ob > 4194304 - 65536 {
+                    exit(97);
+                }
+                let dst = mem_sl(bufaddr(d_pfb), 4194304, ob, 65536);
+                let rc = 0;
+                if q == 0 {
+                    rc = sr3_pf_get(q, root, dst, 65536);
+                } else {
+                    rc = sr3_pf_get(q, mem_sl(bufaddr(d_pfs), 640, 32 * i, 32), dst, 65536);
+                }
+                if rc != 0 {
+                    d_fail('Q', step);
+                } else {
+                    d_pfx[x] = wadd(ob, 1);
+                    let n = load64(mem_sl(bufaddr(d_pfb), 4194304, ob, 8));
+                    let o = 8;
+                    let k = 0;
+                    while k < n && k < 130 && o < 65536 - 8 fuel 130 {
+                        let l = load64(mem_sl(bufaddr(d_pfb), 4194304, wadd(ob, o), 8));
+                        o = wadd(wadd(o, 8), wadd(l, 7) & 18446744073709551608);
+                        k = k + 1;
+                    }
+                    ob = wadd(ob, wadd(o, 63) & 18446744073709551552);
+                }
+                if q == 0 && sr3_pf_sroot(mem_sl(bufaddr(d_pfs), 640, 32 * i, 32)) != ex {
+                    d_fail('Q', step);
+                }
+            }
+            q = q + 1;
+        }
+        i = i + 1;
+    }
+    // the tries caught up (they stay at r3's base otherwise), then the walks
+    sr3_mm_cur();
+    i = 0;
+    while i < na fuel 12 {
+        let ap = d_pfap(i);
+        let a = d_rec(ap);
+        let x0 = d_pfx[9 * i];
+        if x0 != 0 {
+            d_walk(st_atrie, ap, 20);
+            d_pfn = wadd(d_pfn, 1);
+            if d_pf_same(x0 - 1) == 0 {
+                d_fail('Q', step);
+            }
+        }
+        if a != 0 {
+            let sn = load64(st_ar(a) + ST_A_SNODE);
+            let sr = bufaddr(d_tmp) + 480;
+            mm_root_at(sn, sr);
+            if sn == 0 {
+                // an empty storage trie: its root is keccak(0x80)
+                store8(sr, 0x80);
+                st_keccak256(sr, 1, sr);
+            }
+            if st_eq(sr, mem_sl(bufaddr(d_pfs), 640, 32 * i, 32), 32) == 0 {
+                d_fail('Q', step);
+            }
+            let j = 0;
+            while j < 8 fuel 8 {
+                let x = d_pfx[9 * i + 1 + j];
+                if x != 0 {
+                    d_walk(sn, d_pfkp(8 * i + j), 32);
+                    d_pfn = wadd(d_pfn, 1);
+                    if d_pf_same(x - 1) == 0 {
+                        d_fail('Q', step);
+                    }
+                }
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// At the committed head: the state at block b (the history: the records
+// of every block since written back), its root want32, a check there, and
+// back at the head.
+@span(want32, 32) fn d_hist(b: u64, want32: u64, step: u64) -> u64 {
+    if sfh_goto(b) != 0 {
+        d_pfhx = wadd(d_pfhx, 1);
+        return 0;
+    }
+    d_pfh = wadd(d_pfh, 1);
+    d_check(want32, 'h', step);
+    d_proofs('h', step);
+    sfh_home();
+    d_check(bufaddr(d_head_root), 'g', step);
+    return 1;
+}
+
+fn d_pf_line() -> u64 {
+    let k = 0;
+    let i = 0;
+    while k < 6 fuel 6 {
+        while i < 112 && d_pw2[i] != '|' fuel 112 {
+            put(d_pw2[i]);
+            i = i + 1;
+        }
+        i = wadd(i, 1);
+        if k == 0 { put_num(d_pfc); }
+        if k == 1 { put_num(d_pfh); }
+        if k == 2 { put_num(d_pfhx); }
+        if k == 3 { put_num(d_pfn); }
+        if k == 4 { put_num(sr3_stat(14)); }
+        if k == 5 { put_num(sr3_stat(15)); }
+        k = k + 1;
+    }
+    put('\n');
     return 0;
 }
 
@@ -630,6 +983,10 @@ fn main() -> u64 {
     let t = sr3_post();
     d_posts = wadd(d_posts, 1);
     d_block(step);
+    if d_pfe != 0 && step % d_pfe == 3 {
+        // proofs between the post and the take
+        d_proofs('D', step);
+    }
     sr3_take(t, r);
     if st_eq(r, e, 32) == 0 {
         d_fail('T', step);
@@ -722,7 +1079,12 @@ fn d_pipe(steps: u64) -> u64 {
             st_cp32(bufaddr(d_head_root), e);
             d_check(bufaddr(d_head_root), 'c', 0);
         } else if k == 2 && b % 3 == 0 {
-            sr3_mm_cur();
+            if d_pfe != 0 && b % 2 == 0 {
+                // proofs mid-block, a root posted (they read it first)
+                d_proofs('q', b);
+            } else {
+                sr3_mm_cur();
+            }
             tries = wadd(tries, 1);
         }
         b = b + 1;
