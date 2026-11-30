@@ -175,6 +175,36 @@ fn tvi_divtest(b: u64, lim: u64) -> u64 {
             return dv;
         }
     }
+    // x's coefficients may all share d0's factors (x = 96 * i: u = 32 * i):
+    // then the divisors lim stands for, floor((2^64 - 1) / d) == lim, d =
+    // d0 << k, each with inv = d0^-1 (the identity holds for every one).
+    // Only past a rotation (an even d): a plain lim < u is also true of
+    // some odd d, but it is most often the source's own comparison, which
+    // must stay as it is to meet x86's.
+    if k == 0 || lim == 0 || lim >= TVT_MAXK {
+        return TVI_NOM;
+    }
+    let dlo = wadd(TVT_MAXK / (lim + 1), 1);
+    let dhi = TVT_MAXK / lim;
+    let d = dlo;
+    let n = 0;
+    while d <= dhi && n < 64 fuel 64 {
+        let d0 = d >> k;
+        if (d0 << k) == d && (d0 & 1) == 1 {
+            let inv = d0;
+            let i = 0;
+            while i < 6 fuel 6 {
+                inv = wmul(inv, wsub(2, wmul(d0, inv)));
+                i = i + 1;
+            }
+            let dv = tvi_divtest1(u, k, lim, inv);
+            if dv != TVI_NOM {
+                return dv;
+            }
+        }
+        d = wadd(d, 1);
+        n = n + 1;
+    }
     return TVI_NOM;
 }
 
