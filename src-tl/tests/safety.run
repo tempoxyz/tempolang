@@ -1059,3 +1059,7 @@ mem0 < tests/safety/ok_mem_paths.tl => tests/safety/ok_mem_paths.mem
 check0 < tests/safety/ok_mem_paths.tl => tests/safety/ok_mem_paths.report
 !1 mem0 < tests/safety/reject_mem_paths.tl => tests/safety/reject_mem_paths.mem
 !1 check0 < tests/safety/reject_mem_paths.tl => tests/safety/reject_mem_paths.report
+build0 < tests/safety/ok_cell_specs.tl
+check0 < tests/safety/ok_cell_specs.tl => tests/safety/ok_cell_specs.report
+!1 build0 < tests/safety/reject_cell_unspecced.tl => tests/safety/reject_cell_unspecced.out
+!1 check0 < tests/safety/reject_cell_unspecced.tl => tests/safety/reject_cell_unspecced.report

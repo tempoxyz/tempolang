@@ -160,8 +160,8 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-const SF_WBUF = 384;     // sf_words's bytes
-var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined untrusted mem_input mem_budget halts mem_fill mem_once mem_grow ";
+const SF_WBUF = 400;     // sf_words's bytes
+var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined untrusted mem_input mem_budget halts mem_fill mem_once mem_grow cell unspecced ";
 // @modifies_assumed("reason") per function symbol, and the pending one: the
 // function's call2 sites run generated code assumed to store no tl0 global
 // (tests/jit_stores checks the generated code; scripts/scorecard.sh counts
@@ -662,6 +662,7 @@ fn sf_attrs() -> u64 {
     cy_pn = 0;
     gn_reset_p();
     dt_reset_p();
+    sp_reset_p();
     tn_p = 0;
     let any = 0;
     let seen = 0;
@@ -938,10 +939,15 @@ fn sf_attrs() -> u64 {
             mm_attr(5);
         } else if w == 49 {
             mm_attr(4);
+        } else if w == 50 {
+            // @cell(K[, G]), @unspecced("why"): tl0c/specs.tl
+            sp_attr(0);
+        } else if w == 51 {
+            sp_attr(1);
         }
     }
     if any && tk_is_p(P_SEMI) {
-        if es_pe != 0 || es_pm != 0 || sf_prf != 0 || tn_p != 0 {
+        if es_pe != 0 || es_pm != 0 || sf_prf != 0 || tn_p != 0 || sp_pending() {
             t0_fail(60);
         }
         bg_not_fn();
@@ -969,13 +975,17 @@ fn sf_attrs() -> u64 {
                 t0_fail(60);
             }
             want = S_VAR;
-            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || bg_n != bg_p0 || sf_proot != 0 || ic_pending() || gn_ppure != 0 || es_pe != 0 || es_pm != 0 || sf_pc2 != 0 || sf_prf != 0 || mm_pending_fn() || sf_phalt != 0 {
+            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || bg_n != bg_p0 || sf_proot != 0 || ic_pending() || gn_ppure != 0 || es_pe != 0 || es_pm != 0 || sf_pc2 != 0 || sf_prf != 0 || mm_pending_fn() || sf_phalt != 0 || sp_pu != 0 {
                 tp = j;
                 t0_fail(60);
             }
         }
         // @keyed(K) alone may come before a var (tl0c/det.tl).
         if want == S_FN && dt_var_only() && sf_pa == 0 && sf_prf == 0 && sf_pon == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && sf_proot == 0 && rg_pspan == 0 && sf_psl == 0 && bg_n == bg_p0 && ic_pending() == 0 && es_pe == 0 && es_pm == 0 && sf_iskw(j, S_VAR) {
+            want = S_VAR;
+        }
+        // @cell(K) alone may come before a var (tl0c/specs.tl).
+        if want == S_FN && sp_var_only() && sf_pa == 0 && sf_prf == 0 && sf_pon == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && sf_proot == 0 && rg_pspan == 0 && sf_psl == 0 && bg_n == bg_p0 && ic_pending() == 0 && es_pe == 0 && es_pm == 0 && sf_iskw(j, S_VAR) {
             want = S_VAR;
         }
         // @stage alone may come before a var or a const (tl0c/gens.tl).
@@ -1011,6 +1021,7 @@ fn sf_attrs() -> u64 {
     cy_attr_var(name);
     dt_attr_var(name);
     mm_attr_var(name);
+    sp_attr_var(name);
     return 0;
 }
 
@@ -1043,6 +1054,7 @@ fn sf_attrs() -> u64 {
     ef_attr_fn(name);
     af_attr_fn(name);
     es_attr_fn(name);
+    sp_attr_fn(name);
     bg_attr_fn(name);
     ic_attr_fn(name);
     dt_attr_fn(name);
@@ -9340,6 +9352,7 @@ fn sf_check() -> u64 {
     ef_check();
     af_check();
     es_check();
+    sp_check();
     cy_check();
     sf_halt_decls();
     sf_once_reach();
@@ -10041,6 +10054,7 @@ fn sf_report() -> u64 {
     tn_report();
     af_report();
     es_report();
+    sp_report();
     sf_roots_report();
     cy_report();
     flush();
