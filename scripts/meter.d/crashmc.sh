@@ -9,8 +9,14 @@
 set -eu
 out=$METER_DIR/crashmc.out
 s=$(date +%s)
-if ! TL0C=$TL0C sh tests/store/crashmc.sh > "$out" 2>&1; then
-    echo "crashmc: the enumerator failed: $(grep -m 3 'FAIL' "$out" | tr '\n' ' ' | cut -c1-300)" >&2
+rc=0
+TL0C=$TL0C sh tests/store/crashmc.sh > "$out" 2>&1 || rc=$?
+if [ "$rc" != 0 ]; then
+    # The FAIL lines when the enumerator printed any, else its exit status
+    # and last lines (a lane killed or a run cut short prints no FAIL).
+    why=$(grep -m 3 'FAIL' "$out" | tr '\n' ' ' | cut -c1-300 || :)
+    [ -n "$why" ] || why="exit $rc, no FAIL line; last lines: $(tail -n 3 "$out" | tr '\n' ' ' | cut -c1-300)"
+    echo "crashmc: the enumerator failed: $why" >&2
     exit 1
 fi
 l=$(grep '^meter: crashmc ' "$out" | tail -1)
