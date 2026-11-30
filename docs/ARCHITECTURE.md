@@ -1764,6 +1764,50 @@ total T` per fork reached from main, its block's own arena and mappings
 and its process's bound (the parent's whole bound, which bounds what the
 parent holds at the fork, plus its own; the arena at most its mapping).
 
+Phase 3 (every node build bounded). The followers had one cause each,
+main's input loop of 10^9 lines around a handler that maps per call; the
+validators' bounds were finite but some 10^15 to 10^17 bytes, the same
+loops (10^8 lines in node_start) times handlers that map per line. The
+default-on rules that remove those multiplicities:
+
+- a fork whose parent returns (`let pid = syscall6(57, ...); ... if pid !=
+  0 { ...; return ...; }`, no break or continue in that block, at the
+  fork's depth) leaves the rest of the block holding the fork to the
+  child, its own process (drivers/node_follow.tl par_fork, an X line's
+  chunk: its import was counted in the parent once per line);
+- a local with several assignments (`let mx = TC_MAX; if ... { mx =
+  wmul(TC_RATIO, rs_cap); }`, no other declaration and no element
+  store) holds one of their values, so its form is the largest of their
+  forms, slot by slot (node/rpc_trace_state.tl trs_init's ring, sized by
+  the rpc_ring input instead of no bound);
+- a transient mapping: `let x = A(N);` with A a mapping intrinsic or a
+  wrapper that maps one region of its first parameter's bytes and returns
+  it (`return mmap(n);`, or a @trusted wrapper whose literal returns mean
+  the mapping failed), then `U(x, N);` later in the same block with U an
+  unmap (`syscall6(11, x, N, ...)` or a function whose body unmaps its two
+  parameters), with no return, no assignment to x or to a name in N, and
+  no break or continue that leaves the block between: at most one is live
+  at a time, so it counts once in the process rather than once per call
+  (node/state_full.tl prestate_bloat_file's three scratch mappings, per F
+  line). A function's own `@mem_budget` does not see it (it is not held
+  after the call).
+
+Four code changes make a once explicit where no rule could (each on a
+path that runs once per input line, not per block): node/snap.tl
+snap_load runs once per process (a snapshot loads into the empty state;
+a second U line fails with exit 9 instead of mapping the file again);
+drivers/node_follow.tl ys_ring_map tries the Y ring's mapping once (a ring
+that cannot be mapped leaves later Y lines without workers, as the first);
+node/rpc_http.tl rh_listen maps RH_BUF only while it is 0 (a listen that
+failed mapped it again on every J or H line); store/trie_async.tl
+ta_start keeps the verifier ring's mmap in a local until it succeeds (its
+`ta_buf = 0` on failure made the first-use block unproven). node/snap.tl's
+sn_lsize, the snapshot file's size, is `@mem_input("snapshot")`: where the
+file cannot be mapped, sn_map_ro reads it into an anonymous mapping of
+that size (a term of the follower's bound, not 2^47 bytes). tests/safety
+ok_mem_phase3 and reject_mem_transient (a return between the mapping and
+its unmap: 212) pin the rules.
+
 Arena regrowth (215, default on, every function): a high-water block that
 replaces an arena buffer (`if CAP < n ... { BUF = ALLOC(c); CAP = c; }`,
 ALLOC arena_alloc or a wrapper of it that never returns 0) must set CAP to
@@ -1789,9 +1833,9 @@ where a bound comes from.
 
 Memory ratchet: mem_bounded >= 130 programs (scripts/meter.d/mem.sh through scripts/mem-meter.sh: of the 133 test driver programs, src-tl/tests/*.files, those whose whole process bound, `mem total`, tlc mem0 proves finite; it only rises; the 102 -> 100 dip after #787 was three refinement drivers that stopped building without the canary no-op stubs, fixed in 23d5c368 (103); 130 with phase 2's rules).
 
-Memory ratchet: mem_node_causes <= 2 sites (the sites that leave a node build's mappings without a bound: the follower lite 7 and full 8, the validator full 2, xe 26 and disk3 2 at the first count; 2 since phase 2, one in each follower: main's input loop of 10^9 lines around a handler that maps per call; it only falls).
+Memory ratchet: mem_node_causes <= 0 sites (the sites that leave a node build's mappings without a bound: the follower lite 7 and full 8, the validator full 2, xe 26 and disk3 2 at the first count; 2 since phase 2, one in each follower: main's input loop of 10^9 lines around a handler that maps per call; 0 since phase 3; it only falls).
 
-Memory ratchet: mem_node_bounded >= 3 builds (of the node builds, follower lite and full, validator full, xe and disk3, those whose whole bound `mem total` is finite as a form in their inputs: 0 at phase 1, 3 since phase 2, the validator builds; it only rises).
+Memory ratchet: mem_node_bounded >= 5 builds (of the node builds, follower lite and full, validator full, xe and disk3, those whose whole bound `mem total` is finite as a form in their inputs: 0 at phase 1, 3 since phase 2, the validator builds; 5 since phase 3; it only rises).
 
 Memory ratchet: mem_escapes <= 6 annotations (@mem_once and @mem_grow in src-tl outside the tests: fpx_init and pax_init, and the four arena regrowths 215 found; it only falls).
 
