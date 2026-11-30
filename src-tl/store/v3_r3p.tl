@@ -378,3 +378,33 @@ fn v3p_catchup(n: u64) -> u64 {
     return m;
 }
 
+// r3's eviction (store/r3.tl r3_evict), in a forked worker: its view moved
+// to the store's newest generation (pages alone, as at its fork: under given
+// roots every layer is merged before the workers fork), which must be at
+// least view, the generation the producer names (one whose pages hold every
+// block up to the eviction's close). 0, or 1 when it cannot be: an inline
+// engine (it reads the node's live view), no reader slot, or no generation
+// that new. Counted (v3p_n_adv).
+var v3p_n_adv: u64;
+
+fn r3p_advance(view: u64) -> u64 {
+    if r3_inline == 1 || r3_isw == 0 {
+        return 1;
+    }
+    v3p_hold();
+    let w = r3_w;
+    if w >= 16 || v3p_slot[w] == 0 || v3p_canary == 2 {
+        return 1;
+    }
+    if v2_gen < view && v2e_advance_gen(v3p_slot[w]) != 0 {
+        return 1;
+    }
+    if v2_gen < view {
+        return 1;
+    }
+    // the leaves of the last answer are of the old view
+    v3p_ok = 0;
+    v3p_n_adv = wadd(v3p_n_adv, 1);
+    return 0;
+}
+unitless r3p_advance.view "the provider's own view token (disk3: a store generation; the test driver: a slot index), not a quantity";

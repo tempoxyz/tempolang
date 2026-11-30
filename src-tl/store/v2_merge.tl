@@ -444,6 +444,42 @@ fn v2e_advance_lim(slot: u64, lim: u64) -> u64 {
     return 1;
 }
 
+// In a reader that reads the pages alone (a slot from v2e_reserve_gen: r3's
+// workers under given roots, store/v3_r3p.tl): its view moved to the
+// node's newest generation, pinned before it is loaded (v2_rd_load: the
+// index, meta chain and tries), no layer taken. A torn or changing view, or
+// a page freed before the pin was seen, is tried again. 0, or 1 when no
+// generation was taken in V2E_TRIES tries.
+fn v2e_advance_gen(slot: u64) -> u64 {
+    if slot == 0 || slot > V2E_SLOTS {
+        return 1;
+    }
+    let i = slot - 1;
+    let t = 0;
+    while t < V2E_TRIES fuel V2E_TRIES {
+        t = t + 1;
+        let s1 = v2l_view_seq();
+        if (s1 & 1) == 1 {
+            v2wd_nap(50);
+        } else {
+            let g = v2l_view_word(1);
+            pf_w64(v2e_sp(i), 16, 0, wadd(g, 1));
+            if v2l_view_seq() == s1 {
+                if g == v2e_rgen {
+                    return 0;
+                }
+                if v2_rd_load(g) == 0 {
+                    v2e_rgen = g;
+                    v2e_advances = wadd(v2e_advances, 1);
+                    return 0;
+                }
+                v2e_rgen = V2_NONE;
+            }
+        }
+    }
+    return 1;
+}
+
 // The view a reader holds (after v2e_advance) into out: 0 its superblock
 // generation | 8 layers | 16 finalized ones | 24 the pending layer's id + 1
 // (0: none; read it with store/v2_delta.tl's v2l_id_* accessors) | 32 its

@@ -1,7 +1,7 @@
 // r3_dst.tl: the r3 root engine (store/r3.tl) against store/mpt_mem.tl's
 // root of a model, from scratch, every block.
 //
-//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM [WS [WRAP [RESTART [HOT]]]]]]]]
+//   r3_dst SEED BLOCKS R FLUSH CANARY OPS LEAVES LAG [MASK [AHK [BKD [WARM [WS [WRAP [RESTART [HOT [EVICT [IDLE]]]]]]]]]]
 //
 // A random base state (accounts, some with large storage; keys random or
 // clustered under long shared prefixes, down to the last nibble, so tries
@@ -60,6 +60,17 @@
 // CANARY 90 (with RESTART): a restart keeps the old base (as eviction over
 // a view pinned at the workers' fork would read written prefixes at their
 // old content): a root must differ.
+// EVICT P (forked workers, LAG 0, no WS, WARM or RESTART): every P blocks
+// the base is frozen afresh from the model into one of two shared slots
+// (point i: slot i & 1, the model after that point's close), and r3 is
+// told to evict (store/r3.tl r3_evict) with the previous point's close as
+// e and its slot as the view: each worker copies that slot into its base
+// (r3p_advance) and frees every storage trie untouched since e and for IDLE
+// closes (default 1). The view so lags the newest close by P blocks, and an
+// owner written after e must stay. Prints " evicted=" (tries freed, every
+// worker). CANARY 91: the workers keep their view (r3p_advance copies
+// nothing), so tries come back at the base's content; CANARY 24
+// (store/r3.tl): eviction ignores e: each must make a root differ.
 
 const DA = 1024;          // accounts
 const DS = 262144;        // slot entries
@@ -86,6 +97,13 @@ var d_sdead: [u64; 262144]; // 1: off its account's list (wiped)
 var d_akl: u64;           // account key shape
 var d_hotp: u64;          // HOT: percent of picks from the hot set
 var d_nrs: u64;           // RESTART: restarts made
+var d_evp: u64;           // EVICT: blocks between eviction points
+var d_evk: u64;           // IDLE closes
+var d_evi: u64;           // eviction points so far
+var d_evc: u64;           // the last point's close
+var d_snap: u64;          // the two shared base slots (D_SNB bytes each)
+var d_dcan: u64;          // this driver's canary (90, 91)
+var d_evn: u64;           // tries the workers evicted (r3_wstat 24, summed)
 var d_foot: u64;          // the largest worker's pool footprint at the end (units; printed " foot=" MiB)
 var d_flive: u64;         // the largest worker's live units at the end (printed " live=" MiB)
 
@@ -1566,6 +1584,18 @@ fn main() -> u64 {
     d_wrap = d_num(14, 0);
     let rsk = d_num(15, 0);
     d_hotp = d_num(16, 0);
+    d_evp = d_num(17, 0);
+    d_evk = d_num(18, 1);
+    d_dcan = canary;
+    if d_evp != 0 && (lag != 0 || d_ws != 0 || rsk != 0 || r == 0 || d_num(12, 0) != 0) {
+        put_num(96);
+        flush();
+        return 2;
+    }
+    if d_evp != 0 {
+        // shared before r3_start: the workers inherit the mapping
+        d_snap = r3s_shm(D_SNB2);
+    }
     if rsk != 0 && (lag != 0 || d_ws != 0) {
         put_num(97);
         flush();
@@ -1582,7 +1612,7 @@ fn main() -> u64 {
     b_freeze();
     // CANARY 90 (this driver's): a restart keeps the old base, so the new
     // workers reveal written prefixes at their old content
-    if canary != 90 {
+    if canary != 90 && canary != 91 {
         r3_config(canary, 0);
     }
     let inl = 0;
@@ -1690,6 +1720,9 @@ fn main() -> u64 {
                 ok = wadd(ok, 1);
             }
         }
+        if d_evp != 0 && n > 0 && n % d_evp == 0 {
+            d_evict_point(wadd(bn, n));
+        }
         n = n + 1;
     }
     if lag == 1 && blocks > 0 {
@@ -1721,6 +1754,7 @@ fn main() -> u64 {
     // the largest worker's pool footprint and live units, MiB (r3_wstat 23, 7)
     let fw = 0;
     while fw < r && fw < 16 fuel 16 {
+        d_evn = wadd(d_evn, r3_wstat(fw, 24));
         if r3_wstat(fw, 23) > d_foot {
             d_foot = r3_wstat(fw, 23);
         }
@@ -1796,6 +1830,9 @@ fn d_print(seed: u64, r: u64, blocks: u64, total: u64, ok: u64, bad: u64, first:
         put(' '); put('w'); put('s'); put('s'); put('k'); put('i'); put('p'); put('='); put_num(d_wsnoise);
         put(' '); put('w'); put('s'); put('c'); put('a'); put('r'); put('='); put_num(d_wcar);
     }
+    if d_evp != 0 {
+        put(' '); put('e'); put('v'); put('i'); put('c'); put('t'); put('e'); put('d'); put('='); put_num(d_evn);
+    }
     if d_nrs != 0 {
         put(' '); put('r'); put('e'); put('s'); put('t'); put('a'); put('r'); put('t'); put('s'); put('='); put_num(d_nrs);
     }
@@ -1811,3 +1848,112 @@ fn d_print(seed: u64, r: u64, blocks: u64, total: u64, ok: u64, bad: u64, first:
     flush();
     return 0;
 }
+
+// ---- EVICT: the base in two shared slots ----
+// A slot: b_ak | b_ae | b_av | b_avl | b_sk | b_sv | b_sa | b_ord | b_lo |
+// b_hi | b_aord | b_na, b_ns, b_nao (a word each).
+const D_SNB = 21241920;
+const D_SNB2 = 42483840;
+
+// The base into slot q (put 1) or slot q into the base (put 0).
+fn d_snap_io(q: u64, put: u64) -> u64 {
+    if d_snap == 0 {
+        return 1;
+    }
+    if (q & 1) == 1 {
+        return d_slot_io(mpt_sl(d_snap, D_SNB2, D_SNB, D_SNB), put);
+    }
+    return d_slot_io(mpt_sl(d_snap, D_SNB2, 0, D_SNB), put);
+}
+
+@span(sl, 21241920) fn d_slot_io(sl: u64, put: u64) -> u64 {
+    d_cpb(sl, 0, bufaddr(b_ak), 32768, put);
+    d_cpb(sl, 40960, bufaddr(b_av), 196608, put);
+    d_cpb(sl, 245760, bufaddr(b_sk), 8388608, put);
+    d_cpb(sl, 8634368, bufaddr(b_sv), 8388608, put);
+    // the word arrays, a word at a time
+    let k = 0;
+    while k < 1024 fuel 1024 {
+        if put == 1 {
+            pf_w64(sl, D_SNB, 32768 + 8 * k, b_ae[k]);
+            pf_w64(sl, D_SNB, 237568 + 8 * k, b_avl[k]);
+            pf_w64(sl, D_SNB, 21217280 + 8 * k, b_lo[k]);
+            pf_w64(sl, D_SNB, 21225472 + 8 * k, b_hi[k]);
+            pf_w64(sl, D_SNB, 21233664 + 8 * k, b_aord[k]);
+        } else {
+            b_ae[k] = pf_r64(sl, D_SNB, 32768 + 8 * k);
+            b_avl[k] = pf_r64(sl, D_SNB, 237568 + 8 * k);
+            b_lo[k] = pf_r64(sl, D_SNB, 21217280 + 8 * k);
+            b_hi[k] = pf_r64(sl, D_SNB, 21225472 + 8 * k);
+            b_aord[k] = pf_r64(sl, D_SNB, 21233664 + 8 * k);
+        }
+        k = k + 1;
+    }
+    let m = 0;
+    while m < 262144 fuel 262144 {
+        if put == 1 {
+            pf_w64(sl, D_SNB, 17022976 + 8 * m, b_sa[m]);
+            pf_w64(sl, D_SNB, 19120128 + 8 * m, b_ord[m]);
+        } else {
+            b_sa[m] = pf_r64(sl, D_SNB, 17022976 + 8 * m);
+            b_ord[m] = pf_r64(sl, D_SNB, 19120128 + 8 * m);
+        }
+        m = m + 1;
+    }
+    if put == 1 {
+        pf_w64(sl, D_SNB, 21241856, b_na);
+        pf_w64(sl, D_SNB, 21241864, b_ns);
+        pf_w64(sl, D_SNB, 21241872, b_nao);
+        return 0;
+    }
+    let na = pf_r64(sl, D_SNB, 21241856);
+    let ns = pf_r64(sl, D_SNB, 21241864);
+    let nao = pf_r64(sl, D_SNB, 21241872);
+    if na > 1024 || ns > 262144 || nao > 1025 {
+        return 1;
+    }
+    b_na = na;
+    b_ns = ns;
+    b_nao = nao;
+    return 0;
+}
+
+// n bytes between slot sl at off and the array at a (put 1: into the slot).
+@span(sl, 21241920, a, n) fn d_cpb(sl: u64, off: Off, a: u64, n: u64, put: u64) -> u64 {
+    if off > D_SNB || n > D_SNB - off {
+        return 1;
+    }
+    if put == 1 {
+        rlp_copy_from(sl, D_SNB, off, a, n, 0, n);
+    } else {
+        rlp_copy_from(a, n, 0, sl, D_SNB, off, n);
+    }
+    return 0;
+}
+
+// An eviction point after close c (LAG 0: its root read, every worker past
+// it): the base frozen from the model into this point's slot, then r3 told
+// to evict with the previous point's close and slot.
+fn d_evict_point(c: u64) -> u64 {
+    b_freeze();
+    d_snap_io(d_evi & 1, 1);
+    if d_evi >= 1 {
+        r3_evict(r3_prod(0), d_evc, wadd(c, 1), d_evk, (d_evi - 1) & 1);
+    }
+    d_evc = c;
+    d_evi = wadd(d_evi, 1);
+    return 0;
+}
+
+// r3's eviction (store/r3.tl r3_evict), in a worker: its base from slot
+// view (canary 91: kept).
+@total fn r3p_advance(view: u64) -> u64 {
+    if d_snap == 0 {
+        return 1;
+    }
+    if d_dcan != 91 {
+        return d_snap_io(view & 1, 0);
+    }
+    return 0;
+}
+unitless r3p_advance.view "the provider's own view token (disk3: a store generation; the test driver: a slot index), not a quantity";

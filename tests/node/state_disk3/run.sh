@@ -381,6 +381,39 @@ xrest_one() { # tag env...
   if [ "$rx" = 0 ] && [ "${xr:-0}" -ge 1 ] && [ "${xc:-0}" -ge 1 ] && [ "$xu" = 0 ]; then cmp_runs "$t seed $s ($xr restarts, $xc records caught up, $(stx "$W/x.out" taken) taken)" "$W/f.out" "$W/x.out"
   else bad "$t seed $s: exit $rx restarts ${xr:-none} caught up ${xc:-none} unreaped ${xu:-none} $(grep -m1 'state_disk3' "$W/x.out" || :)"; fi
 }
+# r3's eviction under the stager (store/r3.tl r3_evict, node/state_disk3_r3.tl
+# d3s_evict; docs/engine/r3_bound.md "Eviction"): TL_D3_R3_EVICT=1 with
+# TL_D3_R3_EVALL=1 (at every generation the stager publishes) and merges
+# after every block (TL_D3_MERGE_K=1), so each worker moves its view to the
+# newest generation and frees the storage tries untouched since the close of
+# the block its pages hold, many times a run: at 1, 2 and 4 workers every
+# G, E, R and C line alike, evictions asked, tries freed and none refused.
+# Canary TL_D3_R3_EVCAN=1 (the newest close named instead of the
+# generation's) must be caught. EVICT_ONLY=1: only these.
+evict_one() { # tag env...
+  local t=$1; shift
+  "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
+  cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+  rx=0
+  env TL_D3_R3=1 TL_D3_STX=1 TL_D3_R3_EVICT=1 TL_D3_R3_EVALL=1 TL_D3_MERGE_K=1 "$@" "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+  el=$(grep '^state_disk3: r3 evictions ' "$W/x.out" | tail -1 || :)
+  en=$(echo "$el" | awk '{print $4}'); et=$(echo "$el" | awk '{print $6}'); ef=$(echo "$el" | awk '{print $8}')
+}
+evict_runs() {
+  for R in 1 2 4; do
+    for s in 1 2; do
+      evict_one "stager eviction R=$R" TL_D3_R3_W=$R
+      if [ "$rx" = 0 ] && [ "${en:-0}" -ge 1 ] && [ "${et:-0}" -ge 1 ] && [ "${ef:-1}" = 0 ]; then cmp_runs "stager eviction R=$R seed $s ($en evictions, $et tries freed)" "$W/f.out" "$W/x.out"
+      else bad "stager eviction R=$R seed $s: exit $rx evictions ${en:-none} tries ${et:-none} refused ${ef:-none} $(grep -m1 'state_disk3: r3 failed' "$W/x.out" || :)"; fi
+    done
+  done
+  caught=0
+  for s in 1 2 3; do
+    evict_one "stager eviction canary" TL_D3_R3_W=2 TL_D3_R3_EVCAN=1
+    if [ "$rx" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null; then caught=$((caught + 1)); fi
+  done
+  if [ "$caught" -ge 1 ]; then ok "stager eviction canary (the newest close named) caught in $caught of 3 seeds"; else bad "stager eviction canary not caught"; fi
+}
 xrest_runs() {
   for R in 1 2; do
     for s in 1 2; do
@@ -487,6 +520,12 @@ if [ "$1" = "0/1/$p1" ] && [ "$2" = "0/1/$p2" ] && [ "$p2" -ge $((p1 + 300)) ] 2
 }
 if [ -n "${SX_ONLY:-}" ]; then
   sx_runs
+  echo "state_disk3: $PASS passed, $FAIL failed"
+  [ "$FAIL" = 0 ]
+  exit
+fi
+if [ -n "${EVICT_ONLY:-}" ]; then
+  evict_runs
   echo "state_disk3: $PASS passed, $FAIL failed"
   [ "$FAIL" = 0 ]
   exit
@@ -996,6 +1035,7 @@ fi
 if part c; then
 sx_runs
 xrest_runs
+evict_runs
 # workers that live long after a restart (a budget of 1,500 units: a restart
 # every ~40 closes) over 4x the steps at 4 workers: alike, at least two
 # restarts. Canary TL_D3S_XCAN=3 (r3's own region read-only in the workers

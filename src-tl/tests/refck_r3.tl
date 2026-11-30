@@ -1652,3 +1652,9 @@ fn rnd() -> u64 {
 }
 @halts("a test or tool: bad input or a failed check stops it");
 @kinds("a test or tool driver: compares its OP_ kinds as numbers");
+
+// r3's eviction (store/r3.tl r3_evict): this provider keeps one view, so
+// it refuses to move it and nothing is evicted.
+@total fn r3p_advance(view: u64) -> u64 {
+    return 1;
+}
