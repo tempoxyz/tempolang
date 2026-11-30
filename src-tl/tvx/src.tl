@@ -465,6 +465,10 @@ var tvs_esz: u64;
         if ty == TY_U8 {
             return tvc_load(TVC_SRC, tvt_k(gv_addr[s]), 1);
         }
+        if ty < MAX_TY && ty_kind[ty] == TYK_ARR {
+            // a global array as an argument: its address (gen_byte_buf)
+            return tvt_k(gv_addr[s]);
+        }
         tvs_stop(TSR_ARR);
         return 0;
     }
@@ -645,6 +649,67 @@ fn tvs_params(f: u64, inl: u64, cb: u64) -> u64 {
     return 0;
 }
 
+// Function f's @span lengths on entry, as gen.tl t0_span_entry checks
+// them: @span(p, n * K) with n a parameter traps when n > 2^47 / K. The
+// parameters are the run's (inl 0) or the inlined call's arguments at
+// tvs_cav[cb..].
+fn tvs_span(f: u64, inl: u64, cb: u64) -> u64 {
+    if f >= MAX_FN {
+        return 0;
+    }
+    let y = fl_sym[f];
+    if y >= SYM_CAP {
+        return 0;
+    }
+    let np = fn_np[y];
+    let t = rg_spn[y];
+    if t == 0 || t >= MAX_TOK {
+        return 0;
+    }
+    let e = sf_match(t - 1);
+    let g = 0;
+    while g < 256 && t < MAX_TOK - 8 && t + 2 < e fuel 256 {
+        g = g + 1;
+        let pk = SF_NONE;
+        if sf_iskw(t, S_RETURN) == 0 {
+            pk = rg_pof(f, tok_val[t]);
+        }
+        let lk = rg_slen(f, t + 2);
+        let nk = rg_sc;
+        let ss = rg_ss;
+        let sw = rg_sw;
+        if pk != SF_NONE && lk == 2 && nk < np && nk < 64 && ss >= 1 && ss <= RG_SMAX {
+            // the non-ghost index of parameter nk
+            let j = 0;
+            let ng = 0;
+            while j < nk && j < 64 fuel 64 {
+                if md_ghost_arg(y, j) == 0 {
+                    ng = wadd(ng, 1);
+                }
+                j = j + 1;
+            }
+            let v = tvt_param(ng);
+            if inl {
+                let ci = wadd(cb, ng);
+                if ci >= TVS_CAV {
+                    tvs_stop(TSR_SPAN);
+                    return 0;
+                }
+                v = tvs_cav[ci];
+            }
+            if tvs_trap(tvt_ult(tvt_k(SF_ADDR_TOP / ss), v), MAX_TOK) {
+                return 0;
+            }
+        }
+        let st = 4;
+        if sw == 3 {
+            st = 6;
+        }
+        t = t + st;
+    }
+    return 0;
+}
+
 // Function f's @pre, when tl0c checks it on entry (sf_pv_ck): its
 // condition false traps.
 @rec(TVS_DEP) fn tvs_pre(dep: u64, f: u64) -> u64 {
@@ -792,7 +857,7 @@ fn tvs_params(f: u64, inl: u64, cb: u64) -> u64 {
         }
         tvs_pre(dep - 1, f);
         if s < SYM_CAP && sf_pv_sck(f) && sf_pv_cs(at) == 0 && rg_spn[s] != 0 {
-            tvs_stop(TSR_SPAN);
+            tvs_span(f, 1, cb);
         }
         if tvs_st != 0 {
             return 0;
@@ -1176,8 +1241,10 @@ fn tvs_run(i: u64) -> u64 {
         return 0;
     }
     if sf_pv_sck(i) && rg_spn[s] != 0 {
-        tvs_stop(TSR_SPAN);
-        return 0;
+        tvs_span(i, 0, 0);
+        if tvs_st != 0 {
+            return 0;
+        }
     }
     tvs_pre(TVS_DEP, i);
     if tvs_st != 0 {

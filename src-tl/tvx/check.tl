@@ -427,6 +427,10 @@ fn tvc_putskip() -> u64 {
         put('c');
         put('-');
         tvs_rname(tvc_ov[1]);
+        if tvc_ov[1] == TSR_INTR && tvs_isym != 0 {
+            put('-');
+            tvx_put_sym(tvs_isym);
+        }
         return 0;
     }
     if w == 100 {
