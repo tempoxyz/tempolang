@@ -67,7 +67,9 @@
 # sealer's transactions root equal to the seal's (TL_XE4_TXR=1: the run
 # halts otherwise), the sealer used (x4_blk > 0), and on txg and mix the
 # canary TL_XE4_CANARY=1 (the sealer's first hot receipt one gas higher)
-# changes the chain; on mix, the same with the sealer 3 ms late on every
+# changes the chain; where no cache drop happens the ring is loaded once and
+# exact (x4_cov > 0, x3_rfill_n 0), and on evf TL_XE4_CANARY=2 (coverage
+# claimed without the load) changes the chain; on mix, the same with the sealer 3 ms late on every
 # request (TL_XE4_LAG=3000: a block's FIN post reaches it before its HOT
 # is read), in both orders.
 # Canaries, each must change the mix chain in both orders: TL_XE3_CANARY=1
@@ -157,6 +159,11 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
   x4b=$(grep '^RESULT blocks=' "$W/$inp.q4" | head -1 | tr ' ' '\n' | sed -n 's/^x4_blk=//p')
   if cmp -s "$W/$inp.p" "$W/$inp.q"; then echo "xe_x3: $inp: TL_XE=4: chain identical to TL_XE=3's (x4_blk=$x4b)"; else f "$inp: the TL_XE=4 chain differs from TL_XE=3's: $(cmp "$W/$inp.p" "$W/$inp.q" 2>&1 | head -1)"; fi
   [ -n "$x4b" ] && [ "$x4b" -gt 0 ] || f "$inp: TL_XE=4: the sealer sealed no block (x4_blk=$x4b)"
+  # the ring loaded once and exact: no fill read where no cache drop happened
+  x4r=$(grep '^RESULT blocks=' "$W/$inp.q4" | head -1)
+  if [ "$decoy" = 0 ]; then
+    [ "$(kv x4_cov "$x4r")" -gt 0 ] && [ "$(kv x3_rfill_n "$x4r")" = 0 ] && echo "xe_x3: $inp: TL_XE=4: ring covered (x4_cov=$(kv x4_cov "$x4r") x4_load_us=$(kv x4_load_us "$x4r"), no fill read)" || f "$inp: TL_XE=4: ring not covered (x4_cov=$(kv x4_cov "$x4r") x3_rfill_n=$(kv x3_rfill_n "$x4r"))"
+  fi
   TL_XE=4 TL_XE4_TXR=1 TL_XE3_ARRIVAL=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.qb" || f "$inp: TL_XE=4 arrival-order chain run failed"
   cmp -s "$W/$inp.b" "$W/$inp.qb" && echo "xe_x3: $inp: TL_XE=4 arrival order: chain identical" || f "$inp: the TL_XE=4 arrival-order chain differs"
   case $inp in
@@ -164,6 +171,11 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
       TL_XE=4 TL_XE4_CANARY=1 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.qc" || :
       if cmp -s "$W/$inp.p" "$W/$inp.qc"; then f "$inp: the canary TL_XE4_CANARY=1 did not change the chain"; else echo "xe_x3: $inp: canary TL_XE4_CANARY=1 caught"; fi ;;
   esac
+  if [ "$inp" = evf ]; then
+    # coverage claimed without the load: the live slot's seen entry is missed
+    TL_XE=4 TL_XE4_CANARY=2 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.qc" || :
+    if cmp -s "$W/$inp.p" "$W/$inp.qc"; then f "$inp: the canary TL_XE4_CANARY=2 did not change the chain"; else echo "xe_x3: $inp: canary TL_XE4_CANARY=2 caught"; fi
+  fi
   if [ "$inp" = mix ]; then
     # the sealer 3 ms late on every request: blocks' FIN posts reach it before their HOT is read
     TL_XE=4 TL_XE4_TXR=1 TL_XE4_LAG=3000 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.ql" || f "$inp: TL_XE=4 TL_XE4_LAG chain run failed"

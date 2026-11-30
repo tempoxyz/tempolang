@@ -49,7 +49,9 @@
 // block, rather than seal a receipts root it does not have.
 //
 // TL_XE4_CANARY=1: Z adds 1 to the first hot receipt's cumulative gas, so
-// the chain must differ (tests/node/xe_x3/run.sh). TL_XE4_LAG=<us>: Z waits
+// the chain must differ (tests/node/xe_x3/run.sh); TL_XE4_CANARY=2 claims
+// the ring covered without loading it (x4_covered), so a live seen entry
+// the arenas never read is missed and the chain must differ. TL_XE4_LAG=<us>: Z waits
 // that long before reading each request, so L often posts a block's FIN
 // before Z read its HOT (Z then builds both: x4_zserve).
 
@@ -141,6 +143,11 @@ var x4_n_wus: u64;
 var x4_n_zns: u64;
 var x4_n_post: u64;                // posts
 var x4_n_early: u64;               // FIN posts x4_leave made (before the block's roots)
+var x4_loaded: u64;                // 1 once TL_XE=4 tried its one ring load (x4_ring_load)
+var x4_n_cov: u64;                 // blocks whose ring and seen fill read nothing (x4_covered)
+var x4_l_lus: u64;                 // us of the ring load in this proposal (a one-time cost)
+var x4_n_lus: u64;                 // us of the ring load in all
+var x4_n_lrd: u64;                 // values the ring load read
 
 @span(return, X4_SHB) fn x4_shm() -> u64 {
     if x4_sh == 0 { exit(X4_HALT); }
@@ -553,6 +560,76 @@ fn x4_take(t0: u64) -> u64 {
     return 0;
 }
 
+// ---- the ring and seen table, exact in xe's arenas (stage 2) -------------------------
+
+// 1 when xe's ring and seen table are exact (TL_XE=4): every ring slot held
+// in this epoch (x3_hln counts them, once each), so every live seen entry
+// has a cell. A live entry belongs to the hash some slot last inserted;
+// when that slot was held (read: its hash's seen value read and a cell put
+// when nonzero; or written by the kernel or x3_ring_sync, which put the
+// inserted hash's cell) the entry got its cell, and after that it changes
+// only by an insert (a cell put or renamed) or an eviction (the cell
+// deleted). So x3_ring_need's three reads a transaction (its slot, the
+// evicted hash's seen entry, its own seen entry) answer nothing new: a
+// slot is held, a hash with no cell has seen value 0. A drop (x3_drop: a
+// new epoch, x3_hln 0) falls back to the on-demand reads until every slot
+// is held again (one wrap of the ring).
+@total fn x4_covered() -> u64 {
+    if xe_x4 == 1 && (x3_hln >= XE_RN || (x4_can == 2 && x4_loaded == 1)) {
+        return 1;
+    }
+    return 0;
+}
+
+// x3_ring_need's answer when covered: every candidate kept (a live replay
+// has a cell, which the kernel refuses), no read, and no key left for
+// x3_keys to reuse (x3_rkp, x3_okp: it hashes the slots' and evicted
+// hashes' keys itself).
+fn x4_ring_skip(nc: u64) -> u64 {
+    let j = 0;
+    while j < nc && j < PR_MAXTX fuel PR_MAXTX {
+        x3_rkp[j] = 0;
+        x3_okp[j] = 0;
+        j = j + 1;
+    }
+    x4_n_cov = wadd(x4_n_cov, 1);
+    return nc;
+}
+
+// Once, at TL_XE=4's first hot segment on the in-memory node (a backend
+// that does not batch its reads: xn_pf_on 0; over disk3 the whole ring is
+// tens of seconds, so the reads stay on demand): every ring slot and its
+// hash's seen value read into the arenas (x3_ring_sync over the whole ring
+// from the kernel's pointer, oldest first), which makes them exact
+// (x4_covered). Its time is a one-time cost (x3_once_us), its reads apart
+// from x3_rfill_n. 1 when the ring is covered.
+fn x4_ring_load() -> u64 {
+    x4_l_lus = 0;
+    if xe_x4 == 0 || x4_loaded == 1 {
+        return x4_covered();
+    }
+    x4_loaded = 1;
+    x4_init();
+    if xn_pf_on() == 1 || x4_can == 2 {
+        return x4_covered();
+    }
+    let p0 = load64(xe_misc() + XM_PTR);
+    if p0 >= XE_RN {
+        return 0;
+    }
+    let t0 = imp_now_us();
+    let rn = x3_l_rfn;
+    let ok = x3_ring_sync(p0, XE_RN);
+    x4_n_lrd = wadd(x4_n_lrd, wsub(x3_l_rfn, rn));
+    x3_l_rfn = rn;
+    x4_l_lus = wsub(imp_now_us(), t0);
+    x4_n_lus = wadd(x4_n_lus, x4_l_lus);
+    if ok == 0 {
+        return 0;
+    }
+    return x4_covered();
+}
+
 // " x4_blk=... x4_wait_us=... x4_z_ns=..." on the XP line (t 0: the last
 // proposal's) or the builder's RESULT line (t 1: totals; x4_z_ns there a
 // receipt).
@@ -566,6 +643,10 @@ fn x4_print(t: u64) -> u64 {
     put_num(x4_n_gen);
     put(' '); put('x'); put('4'); put('_'); put('e'); put('a'); put('r'); put('l'); put('y'); put('=');
     put_num(x4_n_early);
+    put(' '); put('x'); put('4'); put('_'); put('c'); put('o'); put('v'); put('=');
+    put_num(x4_n_cov);
+    put(' '); put('x'); put('4'); put('_'); put('l'); put('o'); put('a'); put('d'); put('_'); put('u'); put('s'); put('=');
+    put_num(x4_n_lus);
     put(' '); put('x'); put('4'); put('_'); put('w'); put('a'); put('i'); put('t'); put('_'); put('u'); put('s'); put('=');
     if t == 1 {
         put_num(x4_n_wus);
