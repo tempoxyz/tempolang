@@ -788,7 +788,7 @@ fn v2r_ov_merge(j: u64, nl: u64, wipe: u64) -> u64 {
             it3 = it3 + 1;
         }
         let fe = v2f_get(t, d, b);
-        if fe != V2_NONE && v2f_chk == 0 {
+        if fe != V2_NONE && v2f_chk == 0 && v2f_samp(t, b) == 0 {
             // r3's record of the bucket (v2f_get): a reused job
             let jf = v2r_job(2, x, d, b, owner, 0);
             v2r_st(v2r_jp(jf), V2R_JE, 64, V2R_SKIP);
@@ -2951,10 +2951,13 @@ fn v2r_apply_bucket(t: u64, j: u64) -> u64 {
     let o = v2r_op(j);
     let s = mpt_sl(bufaddr(v2r_pay), 640, 0, V2_SE);
     v2_s_cp(s, mpt_sl(o, V2R_OE, 48, V2_SE));
-    if v2f_chk == 1 && pf_r64(e, V2R_JE, 0) == 0 {
+    if pf_r64(e, V2R_JE, 0) == 0 && (v2f_chk == 1 || v2f_samp(t, pf_r64(e, V2R_JE, 24)) == 1) {
         // self-check: the rebuilt bucket against r3's record
         let fe = v2f_get(t, pf_r64(e, V2R_JE, 16), pf_r64(e, V2R_JE, 24));
         if fe != V2_NONE {
+            if v2f_chk == 0 {
+                v2f_nsamp = wadd(v2f_nsamp, 1);
+            }
             v2f_check(fe, s);
             if v2_s_kind(s) == V2Kind.Leaf {
                 v2f_checkv(fe, mpt_sl(o, V2R_OE, 128, V2_VE));
@@ -3345,12 +3348,17 @@ fn v2r_fix_all(acct: u64) -> u64 {
 // trie) runs as before, and the merge's root check against the given root
 // still holds every installed hash to account. A bucket without a record
 // is rebuilt from its leaves, so records are only ever an optimization.
-// Self-check (v2f_chk, every TL_V2_RECHECK-th merge, default 16, and
-// every merge when store/v2_merge.tl's v2g_selfcheck is 1, as the test
-// drivers set it): every dirty bucket is rebuilt and each record that
+// Self-check (v2f_chk, every TL_V2_RECHECK-th merge, default 16, at most
+// 64, and every merge when store/v2_merge.tl's v2g_selfcheck is 1, as the
+// test drivers set it): every dirty bucket is rebuilt and each record that
 // would have been installed is compared with the rebuilt summary
 // (v2f_check: kind, lcp, cnt; a NODE's hash and the first lcp nibbles of
-// its key; a LEAF's key and value); a mismatch halts (V2_HALT + 26).
+// its key; a LEAF's key and value); a mismatch halts (V2_HALT + 26). The
+// merges between check one in TL_V2_RECHECK of their dirty buckets the
+// same way (v2f_samp, drawn afresh each merge from the trie, the bucket and
+// the merge's generation), so no merge installs only records it checked
+// against r3's own root. v2g_selfcheck 2 (tests of the install path)
+// checks none.
 
 const V2F_RE = 296;
 const V2F_E = 320;                // an entry: key u64 | block u64 | live u64 | the record (V2F_RE) @24
@@ -3858,12 +3866,36 @@ var v2f_m_sp: [u8; 4] = " ";
     return 0;
 }
 
-// Merges between full re-roots: TL_V2_RECHECK (1..9999), read once.
+// Merges between full re-roots: TL_V2_RECHECK (1..64), read once.
 fn v2f_recheck() -> u64 {
     if v2f_every == 0 {
-        v2f_every = v2r_envv(2, V2F_DEF, 1, 9999);
+        v2f_every = v2r_envv(2, V2F_DEF, 1, 64);
     }
     return v2f_every;
+}
+
+// 1 when bucket b of trie t is rebuilt and its record checked in a merge
+// that installs records (the sample between full checks: 1 in
+// TL_V2_RECHECK buckets, drawn afresh each merge). The merge's serial
+// planner (v2.tl) and its batched one (v2r_plan_trie, v2r_apply_bucket)
+// draw the same buckets.
+var v2f_nsamp: u64;               // buckets the sample rebuilt and checked
+var v2f_sampoff: u64;             // 1: no sample (store/v2_merge.tl v2g_selfcheck 2, set at each merge's start)
+
+fn v2f_samp(t: u64, b: u64) -> u64 {
+    if v2f_sampoff == 1 {
+        return 0;
+    }
+    let n = v2f_recheck();
+    if n <= 1 {
+        return 1;
+    }
+    let h = wmul(((t << 24) | (b & 0xFFFFFF)) ^ wmul(wadd(v2_gen, 1), 0x9E3779B97F4A7C15), 0xBF58476D1CE4E5B9);
+    h = h ^ (h >> 31);
+    if h % n == 0 {
+        return 1;
+    }
+    return 0;
 }
 
 // Counters for the drivers: 0 installed, 1 checked, 2 kept by

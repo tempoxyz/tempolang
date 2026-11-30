@@ -3927,8 +3927,12 @@ fn main() -> u64 {
     vd_ahead = vd_arg(15, 0);
     // every merge rebuilds each bucket it takes a record for and checks
     // the record (store/v2_root.tl's self-check), unless argument 16 is 1
+    // (none checked: the install path alone, v2g_selfcheck 2)
     vd_fast = vd_arg(16, 0);
-    v2g_selfcheck = 1 - (vd_fast & 1);
+    v2g_selfcheck = 1;
+    if (vd_fast & 1) == 1 {
+        v2g_selfcheck = 2;
+    }
     let mevery = vd_arg(13, 0);
     vd_dbg = vd_arg(17, 0);
     if vd_ahead == 1 {
