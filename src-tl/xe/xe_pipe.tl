@@ -864,8 +864,16 @@ fn xpp_txroot() -> u64 {
 
 // The block's hashes kept for its finalization (node/pr_hx.tl pr_hx_seal's,
 // from the records: TL_FIN_HX as there).
+var xpp_fhx: u64;                    // TL_FIN_HX + 1, read once (0 unread)
+fn xpp_fhx_mode() -> u64 {
+    if xpp_fhx == 0 {
+        xpp_fhx = wadd(imp_env(bufaddr(pr_hx_k), 10, 1), 1);
+    }
+    return wsub(xpp_fhx, 1);
+}
+
 @span(d32, 32) fn xe_seal_keep(d32: u64) -> u64 {
-    let mode = imp_env(bufaddr(pr_hx_k), 10, 1);
+    let mode = xpp_fhx_mode();
     let n = xpp_n;
     if mode == 0 || imp_b_defer == 1 || mp_on == 0 || mp_h == 0 || n > PR_MAXTX || n > MP_HXN {
         return 0;
@@ -886,6 +894,45 @@ fn xpp_txroot() -> u64 {
     vt_n_hxkeep = wadd(vt_n_hxkeep, 1);
     return 0;
 }
+
+// node/voter.tl vt_fin_ovl, when the pool's mp_hx no longer holds block
+// d32's hashes (one block's: the next seal took it, as when blocks are
+// proposed back to back, TL_XE_FULL=1): our sealed block of that digest
+// still holds its refs until the next xe_fin_poll, and each ref's record
+// its hash (XR_HASH), so mp_hx is filled from them, keyed to d32, instead
+// of the block being decoded and every transaction hashed again. 1 when
+// filled; 0 (the caller decodes) when the block is not ours, a ref went
+// to another block, or TL_FIN_HX is 0 or 2 (the canary's path).
+@span(d32, 32) fn xe_fin_hx(d32: u64) -> u64 {
+    if xpp_fhx_mode() != 1 || mp_on == 0 || mp_h == 0 {
+        return 0;
+    }
+    let i = xfn_find(d32);
+    if i >= XFN_N {
+        return 0;
+    }
+    let id = xfn_id[i];
+    let n = xfn_cnt[i];
+    if n > PR_MAXTX || n > MP_HXN {
+        return 0;
+    }
+    mp_hx_ok = 0;
+    let k = 0;
+    while k < n && k < MP_HXN fuel PR_MAXTX {
+        let r = xe_ld32(bufaddr(xfn_refs) + (wadd(xfn_off[i], k) % XFN_RN) * 4);
+        if r >= XSV_N || xpp_own[r] != id {
+            return 0;
+        }
+        mem_copy(mp_hxp(k), xe_src_rec(r) + XR_HASH, 32);
+        k = k + 1;
+    }
+    mp_hx_n = n;
+    mem_copy(bufaddr(mp_hx_d), d32, 32);
+    mp_hx_ok = 1;
+    xpp_n_fhx = wadd(xpp_n_fhx, 1);
+    return 1;
+}
+var xpp_n_fhx: u64;                  // finalizations whose hashes came from the refs
 
 // Seal: 1 with the digest at out, the block kept as a verified candidate
 // on parent; else 0 (vt_propose_code).

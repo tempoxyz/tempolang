@@ -2275,11 +2275,12 @@ var vt_rxh: [u8; 24];
         }
         vt_code[c] = 0;
         // its transactions leave the mempool: by the hashes its
-        // verification kept (mempool.tl mp_seen_kept), else decoded again
+        // verification kept (mempool.tl mp_seen_kept), or xe's sealed
+        // block's refs (xe_pipe.tl xe_fin_hx), else decoded again
         if mp_on == 1 {
             mp_tr_num = vt_num[c];
             mp_hx_for(d);
-            if mp_seen_kept() == 0 && vt_decode(vt_raw[c], vt_len[c]) == 0 {
+            if mp_seen_kept() == 0 && (xe_fin_hx(d) == 0 || mp_seen_kept() == 0) && vt_decode(vt_raw[c], vt_len[c]) == 0 {
                 mp_seen(0);
             }
         }

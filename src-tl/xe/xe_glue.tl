@@ -111,6 +111,7 @@ fn xgg_full_after(ok: u64) -> u64 {
 var xgg_k19: [u8; 8] = "stale";
 var xgg_k20: [u8; 8] = "held";
 var xgg_k21: [u8; 8] = "fnote";
+var xgg_k22: [u8; 8] = "fhx";
 @pre(n > 1) fn xgg_nospec_multi(n: u64) -> u64 {
     if vg_spec != 0 {
         vg_spec = 0;
@@ -167,6 +168,7 @@ var xgg_k21: [u8; 8] = "fnote";
     vg_kv(bufaddr(xgg_k15), 8, xe_src_live());
     vg_kv(bufaddr(xgg_k16), 8, xpp_n_slow);
     vg_kv(bufaddr(xgg_k17), 8, xg_n_old);
+    vg_kv(bufaddr(xgg_k22), 8, xpp_n_fhx);   // finalizations whose hashes came from our refs (xe_pipe.tl xe_fin_hx)
     if xgg_full == 2 {
         vg_kv(bufaddr(xgg_k18), 8, xgg_n_full);
     }
