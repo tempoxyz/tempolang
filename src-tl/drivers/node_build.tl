@@ -1335,6 +1335,12 @@ const NB_DECOY_VIEW = 1000000000;
 // next blocks), a per-block cap that holds whatever the clock does.
 var nb_ek8: [u8; 16] = "NB_MAXTX=";
 var nb_maxtx: u64;
+// NB_EMPTY=<k> (sequential loop, xe's pipeline): every k-th block is
+// proposed empty (propose.tl vt_build_empty: nothing selected), the pool
+// left for the next one: blocks with no hot segment between hot ones
+// (tests/node/xe_x3's empty input).
+var nb_ek14: [u8; 16] = "NB_EMPTY=";
+var nb_empty: u64;
 var nb_ek7: [u8; 16] = "NB_DECOY=";
 var nb_decoy: u64;
 var nb_ndecoy: u64;
@@ -2108,6 +2114,7 @@ fn main() -> u64 {
     nbk_rng = wadd(wmul(imp_env(bufaddr(nb_ek5), 13, 1), 2654435761), 1);
     nb_bdl = imp_env(bufaddr(nb_ek6), 12, 0);
     nb_decoy = imp_env(bufaddr(nb_ek7), 9, 0);
+    nb_empty = imp_env(bufaddr(nb_ek14), 9, 0);
     nb_maxtx = imp_env(bufaddr(nb_ek8), 9, 0);
     nb_extra = imp_env(bufaddr(nb_ek9), 9, 0);
     // the proposer key from T14: ValidatorConfigV2's first record (node/propose.tl)
@@ -2193,7 +2200,12 @@ fn main() -> u64 {
             vt_extra = bufaddr(nb_xd);
             vt_extra_n = NB_XN;
         }
+        let ek = nb_empty;
+        if ek > 0 && num % ek == 0 {
+            vt_build_empty = 1;
+        }
         let pr = nb_propose(bh, num, ts, out);
+        vt_build_empty = 0;
         vt_extra_n = 0;
         let td = nb_us();
         let fd = nb_minflt();

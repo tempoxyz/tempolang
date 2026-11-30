@@ -92,6 +92,7 @@ var vt_extra: u64;          // extra data of the next proposal (set by the glue)
 var vt_extra_n: u64;
 var vt_build_ms: Millis;    // build deadline in ms (0: none; set by the glue)
 var vt_build_maxtx: u64;    // seal after this many executed txs (0: no cap; drivers)
+var vt_build_empty: u64;    // 1: select nothing, an empty block (drivers: NB_EMPTY)
 var vt_sel_ms: Millis;      // the selection's own time budget in ms (0: none; set by the glue)
 var vt_self_check: u64;     // 1: verify each own block as a peer's (drivers)
 var pr_b_ts: Millis;        // pr_begin's header timestamp (ms)
