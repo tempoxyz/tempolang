@@ -16,11 +16,18 @@
 //             handshake deadline
 //   outbound  a "peer" target is dialed, the handshake runs as recipient
 //             here, and the target is not dialed again while connected
+//   bounds    a Hello with 1,100 capabilities before eth/68 is read whole;
+//             GetBlockHeaders with a skip of 2^64 - 1 or one past the last
+//             number gives the first header alone, one with a 9-byte
+//             origin gets no reply; a Transactions message of DW_LOOP + 1
+//             items drops the peer (Disconnect 2)
 
 const TC_MAX = 1000000;
 // tc_b's bytes, and the big Transactions buffer's
 const TC_BN = 65536;
 const TC_BIG = 1048576;
+// the over-long Transactions message's buffer (DW_LOOP + 1 one-byte items)
+const TC_HUGE = 1052672;
 @capacity(TC_MAX, drop) var tc_pass: u64;
 @capacity(TC_MAX, drop) var tc_fail: u64;
 var tc_kpath: [u8; 64] = "/tmp/tl_net_dpeers_key_";
@@ -76,7 +83,13 @@ fn tc_check(ok: u64, id: u64) -> u64 {
     return 0;
 }
 
+// block 5 by number: [[]] (a header that is an empty list)
+var tc_blk: [u8; 8];
 fn node_dw_block(h: u64, num: u64) -> u64 {
+    if h == 0 && num == 5 {
+        dw_gp = bufaddr(tc_blk);
+        return 2;
+    }
     return 0;
 }
 
@@ -376,6 +389,39 @@ fn tc_wsend_big(c: u64, fd: u64, id: u64, b: u64, s: u64, k: u64) -> u64 {
     return dp_send(c, fd, id, b + s - h, k + h);
 }
 
+// tc_wsend on the TC_HUGE-byte buffer.
+@span(c, RX_SIZE, b, TC_HUGE)
+fn tc_wsend_huge(c: u64, fd: u64, id: u64, b: u64, s: u64, k: u64) -> u64 {
+    let h = rlp_put_hdr_len(k);
+    if h > 9 || h > s || s > 64 || k > TC_HUGE - 128 {
+        rt_fatal(70);
+        return 0;
+    }
+    rlp_put_hdr_s(b + s - h, 9, 0, 0xc0, k);
+    return dp_send(c, fd, id, b + s - h, k + h);
+}
+
+// GetBlockHeaders [rid, [5, 2, skip, 0]] with skip 0xffffffffffffff00 |
+// last, sent on c; its reply's id.
+@span(c, RX_SIZE, b, TC_BN)
+fn tc_hdrs_skip(c: u64, fd: u64, b: u64, rid: u64, last: u64) -> u64 {
+    let s = 64;
+    let k = tc_short(rlp_put_u64_s(b + s, 9, 0, rid));
+    store8(b + s + k, 0xcc);
+    store8(b + s + k + 1, 5);
+    store8(b + s + k + 2, 2);
+    store8(b + s + k + 3, 0x88);
+    let j = 0;
+    while j < 7 fuel 7 {
+        store8(b + s + k + 4 + j, 0xff);
+        j = j + 1;
+    }
+    store8(b + s + k + 11, last & 255);
+    store8(b + s + k + 12, 0x80);
+    tc_wsend(c, fd, 0x13, b, s, k + 13);
+    return tc_recv(c, fd);
+}
+
 // --- the tests ----------------------------------------------------------------
 
 fn tc_keys() -> u64 {
@@ -532,6 +578,31 @@ fn tc_inbound() -> u64 {
     tc_wsend(c, fd, 0x13, b, s, k);
     id = tc_recv(c, fd);
     tc_check(id == 0x14 && dp_n == 3 && tc_byte(0) == 0xc2 && tc_byte(1) == 9 && tc_byte(2) == 0xc0, 19);
+    // GetBlockHeaders [10, [5, 2, 2^64 - 1, 0]]: block 5's header, then no
+    // number past 2^64 - 1 -> BlockHeaders [10, [[]]]
+    id = tc_hdrs_skip(c, fd, b, 10, 0xff);
+    tc_check(id == 0x14 && dp_n == 4 && tc_byte(0) == 0xc3 && tc_byte(1) == 10 && tc_byte(2) == 0xc1 && tc_byte(3) == 0xc0, 26);
+    // [11, [5, 2, 2^64 - 6, 0]]: 5 + 2^64 - 5 is past 2^64 - 1 -> [11, [[]]]
+    id = tc_hdrs_skip(c, fd, b, 11, 0xfa);
+    tc_check(id == 0x14 && dp_n == 4 && tc_byte(0) == 0xc3 && tc_byte(1) == 11 && tc_byte(2) == 0xc1 && tc_byte(3) == 0xc0, 27);
+    // [12, [a 9-byte origin, 1, 0, 0]]: neither a hash nor a number, no
+    // reply; the Ping after it is answered
+    s = 64;
+    k = tc_short(rlp_put_u64_s(b + s, 9, 0, 12));
+    store8(b + s + k, 0xcd);
+    store8(b + s + k + 1, 0x89);
+    let oi = 0;
+    while oi < 9 fuel 9 {
+        store8(b + s + k + 2 + oi, oi + 1);
+        oi = oi + 1;
+    }
+    store8(b + s + k + 11, 1);
+    store8(b + s + k + 12, 0x80);
+    store8(b + s + k + 13, 0x80);
+    tc_wsend(c, fd, 0x13, b, s, k + 14);
+    store8(b, 0xc0);
+    dp_send(c, fd, 2, b, 1);
+    tc_check(tc_recv(c, fd) == 3, 28);
     // our announcement: NewPooledTransactionHashes [[2], [41], [a]]
     dw_announce(bufaddr(tc_txa), 41, bufaddr(tc_ha));
     id = tc_recv(c, fd);
@@ -599,6 +670,73 @@ fn tc_inbound() -> u64 {
         t = t + 1;
     }
     tc_check(dw_n_live == 0 && dw_disc_last == 8, 25);
+    sys_close(fd);
+    return 0;
+}
+
+// A Hello with 1,100 capabilities ahead of eth/68 (3,381 bytes): [5, "x",
+// [[[], 0] x 1100, ["eth", 68]], 0, 64 key bytes]; read whole.
+fn tc_hello_caps() -> u64 {
+    let m = rt_alloc(4096);
+    store8(m, 0xf9);
+    store8(m + 1, 0x0d);
+    store8(m + 2, 0x32);
+    store8(m + 3, 5);
+    store8(m + 4, 0x78);
+    store8(m + 5, 0xf9);
+    store8(m + 6, 0x0c);
+    store8(m + 7, 0xea);
+    let i = 0;
+    while i < 1100 fuel 1100 {
+        store8(m + 8 + i * 3, 0xc2);
+        store8(m + 9 + i * 3, 0x80);
+        store8(m + 10 + i * 3, 0x80);
+        i = i + 1;
+    }
+    let p = m + 3308;
+    store8(p, 0xc5);
+    store8(p + 1, 0x83);
+    store8(p + 2, 'e');
+    store8(p + 3, 't');
+    store8(p + 4, 'h');
+    store8(p + 5, 68);
+    store8(p + 6, 0x80);
+    store8(p + 7, 0xb8);
+    store8(p + 8, 64);
+    i = 0;
+    while i < 64 fuel 64 {
+        store8(p + 9 + i, i + 1);
+        i = i + 1;
+    }
+    tc_check(dp_read_hello(m, 3381) == DpErr.None && dp_has68 == 1 && dp_pver == 5, 33);
+    return 0;
+}
+
+// Transactions with DW_LOOP + 1 one-byte items: the first DW_LOOP reach
+// the pool hook, then the peer is dropped (Disconnect 2).
+fn tc_txs_cap() -> u64 {
+    let c = rx_blk();
+    let up = tc_dial(c, 3, bufaddr(tc_gen));
+    let fd = tc_fd;
+    tc_check(up != 0 && tc_recv(c, fd) == 0x10, 34);
+    if up == 0 {
+        return 0;
+    }
+    let big = rt_alloc(TC_HUGE);
+    let s = 16;
+    let k = DW_LOOP + 1;
+    let i = 0;
+    while i < k fuel 1048577 {
+        store8(big + s + i, 1);
+        i = i + 1;
+    }
+    let n0 = dw_n_txin;
+    tc_wsend_huge(c, fd, 0x12, big, s, k);
+    let id = tc_recv(c, fd);
+    if id == 0x18 {
+        id = tc_recv(c, fd);
+    }
+    tc_check(id == 1 && tc_reason_in() == 2 && dw_n_txin >= n0 && dw_n_txin - n0 == DW_LOOP, 35);
     sys_close(fd);
     return 0;
 }
@@ -786,6 +924,8 @@ fn main() -> u64 {
     tc_txb[1] = 1;
     tc_txb[2] = 2;
     tc_txb[3] = 3;
+    tc_blk[0] = 0xc1;
+    tc_blk[1] = 0xc0;
     keccak256(bufaddr(tc_txa), 41, bufaddr(tc_ha));
     keccak256(bufaddr(tc_txb), 4, bufaddr(tc_hb));
     tc_hc[0] = 0x77;
@@ -797,7 +937,9 @@ fn main() -> u64 {
     tc_cfg_num('p', 'o', 'r', 't', tc_port);
     tc_line(bufaddr(tc_fk), 32);
     tc_check(dw_start(bufaddr(tc_gen), 4217) == 0 && dw_on == 1 && dw_net == 4217, 7);
+    tc_hello_caps();
     tc_inbound();
+    tc_txs_cap();
     tc_silent();
     tc_outbound();
     tc_rate();
