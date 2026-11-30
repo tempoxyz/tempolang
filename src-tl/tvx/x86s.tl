@@ -931,6 +931,8 @@ const TVX86_R_STEPS = 12;     // the path ran past its instruction budget
 const TVX86_R_NARROW = 13;    // an 8/16/32-bit form it does not model
 const TVX86_R_ENTRY = 14;     // the function's label is outside its code
 const TVX86_R_FULL = 15;      // the effect or term tables filled
+const TVX86_R_LINV = 17;      // a loop cut found a location it did not havoc changed (tvx/loop.tl)
+const TVX86_R_LSHAPE = 18;    // a loop without its body or end event
 const TVX86_B_SAVED = 20;     // BAD: a callee-saved register (or r10) not restored at ret
 const TVX86_B_RSP = 21;       // BAD: rsp at ret is not the entry rsp
 const TVX86_B_END = 22;       // BAD: execution ran off the end of the code
@@ -982,7 +984,7 @@ var tvx86_ready: u64;
 var tvx86_mono: u64;          // tvx86_fpos increases
 var tvx86_ninsn: u64;         // instructions run (all paths)
 
-var tvx86_names: [u8; 512] = "insn\0loop\0call2\0syscall\0vector\0sys\0flags\0stack\0jump\0rtcall\0div\0steps\0narrow\0entry\0full\0shift-count\0\0\0\0callee-saved\0rsp\0end\0ud2\0";
+var tvx86_names: [u8; 512] = "insn\0loop\0call2\0syscall\0vector\0sys\0flags\0stack\0jump\0rtcall\0div\0steps\0narrow\0entry\0full\0shift-count\0loop-inv\0loop-shape\0\0callee-saved\0rsp\0end\0ud2\0";
 
 // Put the name of reason code c.
 fn tvx86_rname(c: u64) -> u64 {
@@ -1192,6 +1194,7 @@ fn tvx86_greg(r: u64, sz: u64) -> u64 {
         tvx86_skip(TVX86_R_STACK);
         return tvt_k(0);
     }
+    tvl_rdnote(tvx86_r[i]);
     let lb = tvx86_lb[i];
     if sz == 1 && lb != 0 {
         return lb - 1;
@@ -1206,6 +1209,7 @@ fn tvx86_sreg(r: u64, v: u64) -> u64 {
     tvx86_r[i] = v;
     tvx86_rs[i] = 0;
     tvx86_lb[i] = 0;
+    tvl_wreg(i);
     return 0;
 }
 
@@ -1221,6 +1225,7 @@ fn tvx86_wreg(r: u64, sz: u64, v: u64) -> u64 {
         return tvx86_skip(TVX86_R_STACK);
     }
     let old = tvx86_r[i];
+    tvl_wreg(i);
     if sz == 1 {
         tvx86_r[i] = tvt_or(tvt_and(old, tvt_k(0xffffffffffffff00)), v);
         if v < 0xffffffffffffffff {
@@ -1256,6 +1261,7 @@ fn tvx86_fget(k: u64) -> u64 {
     }
     if tvx86_fg[k] == tvx86_gen {
         tvx86_eas = tvx86_fs[k];
+        tvl_rdnote(tvx86_fv[k]);
         return tvx86_fv[k];
     }
     let a = TVX86_FLO + 8 * k;
@@ -1285,6 +1291,7 @@ fn tvx86_fset(k: u64, v: u64, s: u64) -> u64 {
     tvx86_fg[k] = tvx86_gen;
     tvx86_fv[k] = v;
     tvx86_fs[k] = s;
+    tvl_wcell(k);
     return 0;
 }
 
@@ -2067,7 +2074,7 @@ fn tvx86_step(pc: u64, a: u64, b: u64) -> u64 {
             }
             return 0;
         }
-        if t <= pc {
+        if t <= pc && tvl_backok(t) == 0 {
             return tvx86_skip(TVX86_R_LOOP);
         }
         if t >= b || t < a {
@@ -2084,7 +2091,7 @@ fn tvx86_step(pc: u64, a: u64, b: u64) -> u64 {
             tvc_out(TVC_X86, TVO_TRAP, 0);
             return 0;
         }
-        if t <= pc {
+        if t <= pc && tvl_backok(t) == 0 {
             return tvx86_skip(TVX86_R_LOOP);
         }
         if t >= b || t < a {
@@ -2162,6 +2169,7 @@ fn tvx86_run(i: u64) -> u64 {
     }
     let np = tvc_fn_np(i);
     tvx86_np = np;
+    tvl_x_begin(i, np);
     // the entry state: arguments 1..3 in rax, rcx, rdx (the last in rax),
     // the depth in r10, the caller's registers unknowns, rsp the entry
     // stack address
@@ -2201,6 +2209,9 @@ fn tvx86_run(i: u64) -> u64 {
         if pc >= b {
             return tvx86_bad(TVX86_B_END);
         }
+        if tvl_x_at(pc) != 0 {
+            return 0;
+        }
         let l = tvx86_dec(pc);
         if l == 0 || l > 15 {
             return tvx86_skip(TVX86_R_INSN);
@@ -2211,6 +2222,7 @@ fn tvx86_run(i: u64) -> u64 {
             tvx86_mhit = 1;
         }
         tvx86_step(pc, a, b);
+        tvl_prev = pc;
         if tvx86_tron != 0 {
             put(' ');
             put(' ');

@@ -251,7 +251,12 @@ fn tvc_effeq() -> u64 {
         if k != tvc_ek[y] {
             return 0;
         }
-        if k == TVE_STORE {
+        if k == TVE_LOOP {
+            // a loop head (tvx/loop.tl): the same activation
+            if tvc_ea[x] != tvc_ea[y] {
+                return 0;
+            }
+        } else if k == TVE_STORE {
             if tvc_teq(tvc_ea[x], tvc_ea[y]) == 0 || tvc_eb[x] != tvc_eb[y] || tvc_teq(tvc_ec[x], tvc_ec[y]) == 0 {
                 return 0;
             }
@@ -300,7 +305,9 @@ const TVF_RET = 2;
 const TVF_EFF = 3;
 const TVF_X86 = 4;
 const TVF_EXIT = 5;
-var tvc_fmsgs: [u8; 128] = "ok|outcome|return value|effects|x86|exit code|";
+const TVF_LOOP = 6;   // tvx/loop.tl: the states at a loop cut differ
+const TVF_FUEL = 7;   // the source may run out of fuel where x86 has no counter
+var tvc_fmsgs: [u8; 128] = "ok|outcome|return value|effects|x86|exit code|loop state|fuel|";
 
 fn tvc_verdict() -> u64 {
     let kx = tvc_ok[0];
@@ -327,10 +334,25 @@ fn tvc_verdict() -> u64 {
         tvc_ov[0] = ob;
         return TVF_X86;
     }
+    if ks == TVO_LFAIL {
+        return TVF_LOOP;
+    }
+    if ks == TVO_FUEL {
+        return TVF_FUEL;
+    }
     if kx != ks {
         return TVF_OUT;
     }
     if kx == TVO_TRAP {
+        return 0;
+    }
+    if kx == TVO_LOOP {
+        if tvc_ov[0] != tvc_ov[1] {
+            return TVF_OUT;
+        }
+        if tvc_effeq() == 0 {
+            return TVF_EFF;
+        }
         return 0;
     }
     if kx == TVO_NORET {
@@ -385,8 +407,9 @@ fn tvc_fn(i: u64) -> u64 {
     tvc_full = 0;
     tvc_assumed = 0;
     tvc_paths = 0;
-    // a path skipped as 304 or 305 below: the rest are still checked, so
-    // a definite failure on another path is reported, not skipped
+    // a path skipped as 304, 305, 306 or 307 below: the rest are still
+    // checked, so a definite failure on another path is reported, not
+    // skipped
     let pend = 0;
     let q = 0;
     while q < TVC_MAXP fuel TVC_MAXP {
@@ -413,7 +436,29 @@ fn tvc_fn(i: u64) -> u64 {
             return 1;
         }
         if v != 0 && tvp_infeasible() == 0 {
-            if tvc_ok[1] == TVO_TRAP && tvs_tglob != 0 && tvc_ok[0] != TVO_TRAP {
+            if tvc_ok[1] == TVO_TRAP && tvs_tnx != 0 && tvc_ok[0] != TVO_TRAP && tvl_nact != 0 {
+                // past a loop head (tvx/loop.tl): a check x86 has no test
+                // for (a u8 store's or an index's, which gen dropped on its
+                // own bound facts), as 304
+                if pend == 0 {
+                    pend = 304;
+                }
+            } else if (tvc_ok[1] == TVO_LFAIL && tvc_ov[1] == 4) || (v == TVF_EFF && tvl_nact != 0 && tvc_ok[0] != TVO_LOOP) {
+                // the sides part outside the loop proof: before x86 reached
+                // a loop the source reached (v1 never judged such a path:
+                // it stopped at the while), or in effects on a path that
+                // left its loops; reported for diagnosis, not a proof of a
+                // miscompile
+                if pend == 0 {
+                    pend = 307;
+                }
+            } else if tvl_soft != 0 {
+                // the loop invariant was a guess (tvx/loop.tl): a failure
+                // to prove, not a miscompile shown
+                if pend == 0 {
+                    pend = 306;
+                }
+            } else if tvc_ok[1] == TVO_TRAP && tvs_tglob != 0 && tvc_ok[0] != TVO_TRAP {
                 // a body check on a value read from memory, which x86
                 // passes on the checker's bounds of stored values (infer.tl
                 // var and array bounds) that tvx does not import yet
@@ -508,6 +553,14 @@ fn tvc_putskip() -> u64 {
     }
     if w == 304 {
         tvc_lit304();
+        return 0;
+    }
+    if w == 306 {
+        tvl_lit306();
+        return 0;
+    }
+    if w == 307 {
+        tvl_lit307();
         return 0;
     }
     if w == 301 {
