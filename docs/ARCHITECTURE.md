@@ -2512,7 +2512,7 @@ Crypto lane ratchet: crypto_trusted <= 132 functions, and Crypto lines ratchet b
 
 Crypto lines ratchet: crypto_trusted_lines <= 2575 function lines of @trusted functions in src-tl/crypto.
 
-Ratchet: constant time >= 1860 secret-handling functions in the crypto, consensus and transport programs and the node's validator, validator_xe and follower programs (the BLS threshold share and the DKG's secrets declared; 1571 before), each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
+Ratchet: constant time >= 1956 secret-handling functions in the crypto, consensus and transport programs and the node's validator, validator_xe and follower programs (the BLS threshold share and the DKG's secrets declared, the secp256k1 key followed into the nonce derivation; 1571 before), each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
 
 Ratchet: x86 unattributed jumps <= 0 in the validator's whole program, 0 in the 21 programs (tests/crypto/ctlint/run.sh: a conditional jump of a secret-handling function whose target no cost event names, not an if, loop, && or || of its source, is a ctx86 violation; the 7 memo hit tests gens.tl puts at the entry of hd_ftg_ring and hd_ftg_vt left the secret-handling set once cttaint followed the hash state per call tree; it only goes down).
 
@@ -2628,19 +2628,20 @@ programs of src-tl/tests/crypto_ctx86.run (the crypto drivers, the
 consensus validator build sx_validator, the transport net_stream, the
 devp2p client net_rlpx and its key files net_dpeers, net_echo) and on the node's whole programs: the validator
 (scripts/node-devnet/build-validator.sh KEEP_SRC, which keeps the `// ct-`
-lines), the validator over xe (STATE_FILES=xe) and the follower: 1860
+lines), the validator over xe (STATE_FILES=xe) and the follower: 1956
 secret-handling functions, every one proven at source and at x86 (the
-ratchet above; 438 of them in the validator (319 before the share was declared), where the flow-insensitive
+ratchet above; 457 of them in the validator (319 before the share was declared), where the flow-insensitive
 pass of before flagged 14,219 sites through the hash state signing and
 public code share), about 11 s per node program. tests/crypto/ctlint/cttbad.tl
 plants every rule once, ctslot.tl the `@slots` regions' and ctsbad.tl every way a scratch read stays
 secret (a stale state, a kill on one path, a partial or breakable
 overwrite, a read through a parameter) beside the kills that make it
-public; tests/bugrev ct_* put back eleven timing bugs (the variable-time
+public; tests/bugrev ct_* put back seventeen timing bugs (the variable-time
 ECIES multiplication on the node key that 11beed37 removed, early-exit tag
 and MAC compares, ladder branches on scalar bits, secret table indexes and
-loop bounds; ct_dk_scalar_ok the DKG's share range check, ct_sm_lookup_index
-a share-digit table read) and cttaint rejects each on its line. The BLS
+loop bounds; ct_dk_scalar_ok the DKG's share range check, ct_dk_share_eq
+the resent dealing's share compare, ct_sm_lookup_index a share-digit table
+read) and cttaint rejects each on its line. The BLS
 threshold share is declared at consensus/sign.tl's cws_set_share, the DKG's
 secrets at dk_take's and dk_deal_start's share and the mappings that hold
 shares and the dealing polynomial (dk_priv_m, dk_share_m, dk_dpoly_m,
@@ -2652,7 +2653,21 @@ declared reset. Declaring them found dk_reack comparing a resent dealing's
 share with ep_eq (an early exit at the first differing byte); it compares
 in constant time now. With the flow-insensitive per-program flags of before,
 the share flagged 2,089 sites; per slot it flags none: the validator's
-secret-handling functions went from 319 to 438, every one proven.
+secret-handling functions went from 319 to 457, every one proven
+(sx_validator: 268).
+
+A `// ct-declassify` before a statement that calls publishes what the
+calls write, not only the statement's value. secp256k1_sign.tl's sign_hash
+had its verdict's declassify on `let bad = ct_sg_sign(..)`, which published
+the key's way into sg_msg, the RFC 6979 HMAC and the nonce; the nonce's
+functions were found secret only because the whole field array was, and
+following slots per region dropped them (35 to 15 handling a secret in
+crypto_sign, and bugrev ct_sg_* passing their bugs). The declassify is on
+the `if bad != 0` now (ctlint accepts it before an if in a ct-entry
+shell), and the 35 are back. The variable-time byte compares
+consensus/epoch.tl's ep_cmp and ep_eq are `// ct-public-fn`, and rule
+pubfn is reported at the call that passes them a secret (dk_reack's share
+compare, dk_scalar_ok's range check), not at the callee.
 
 What it assumes: x86's integer instructions (mul, adc, shifts) and the
 vector `veq` / `viszero` (straight-line, gen.tl t0_vop) take data-independent
