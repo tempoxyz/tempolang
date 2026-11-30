@@ -349,7 +349,7 @@ var flt_tv: u64;
 // flt_voff / flt_vn (inside o), 0 when absent or malformed.
 var flt_voff: u64;
 var flt_vn: u64;
-@total @span(o, n) fn flt_get(o: u64, n: u64, k: u64) -> u64 {
+@cstr(k, 65536) @total @span(o, n) fn flt_get(o: u64, n: u64, k: u64) -> u64 {
     if rq_get(o, n, k) != 1 {
         return 0;
     }
@@ -369,7 +369,7 @@ var flt_vn: u64;
 }
 
 // flt_tag of key k of o[0..n]: 3 when absent.
-@total @span(o, n) fn flt_tag_of(o: u64, n: u64, k: u64) -> u64 {
+@cstr(k, 65536) @total @span(o, n) fn flt_tag_of(o: u64, n: u64, k: u64) -> u64 {
     if flt_get(o, n, k) == 0 {
         return 3;
     }

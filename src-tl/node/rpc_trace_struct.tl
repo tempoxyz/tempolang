@@ -122,7 +122,7 @@ fn trl_parse(i: u64) -> u64 {
 }
 
 // 1 when the options object o[0..n] sets key k to true.
-@span(o, n) fn trl_opt(o: u64, n: u64, k: u64) -> u64 {
+@cstr(k, 65536) @span(o, n) fn trl_opt(o: u64, n: u64, k: u64) -> u64 {
     if rq_get(o, n, k) != 1 {
         return 0;
     }
@@ -291,7 +291,7 @@ fn trl_storage(i: u64) -> u64 {
             x = x + 1;
         }
         trl_kb[66] = 0;
-        rj_key(bufaddr(trl_kb));
+        rj_keyn(bufaddr(trl_kb), 66);
         rj_hex(trl_s2b(trl_sm_last[q - 1], 40, 32), 32);
         q = trl_sm_next[q - 1];
         w = w + 1;

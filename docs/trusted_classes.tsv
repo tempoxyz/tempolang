@@ -493,9 +493,7 @@ src-tl/node/rpc.tl	rs_fdmap	syscall	sys
 src-tl/node/rpc_fw.tl	fw_rlimit	syscall	sys
 src-tl/node/rpc_fw.tl	fw_ep	syscall	sys
 src-tl/node/rpc_http.tl	rhl_req	call_unchecked	regions
-src-tl/node/rpc_json.tl	rj_lit	byte_loop	crypto
 src-tl/node/rpc_json.tl	rq_at	region_param	regions
-src-tl/node/rpc_json.tl	rq_eq_at	byte_loop	crypto
 src-tl/node/rpc_pool.tl	pl_rawn	region_global	regions
 src-tl/node/rpc_trace.tl	trf_code	region_param	regions
 src-tl/node/snap.tl	sn_tab	region_global	regions
