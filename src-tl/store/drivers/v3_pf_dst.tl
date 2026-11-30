@@ -18,8 +18,16 @@
 // simulated device (store/v2_sim_batch.tl: page by page); else a datadir
 // file (store/v2_file_batch.tl: io_uring, or pread with URING 0).
 // ARG 8: a store/v3_pf.tl canary (v3p_pfcanary), which must make it fail.
+// ARG 10: k (1..31): v2's page cache tags match on the page id and the
+// checksum's low k bits only (store/v2.tl v2_pc_tbits), so a reused page id
+// often meets its old tag: a hit on a page other than the one named, in
+// this process or any it forked (merges, root workers: three over a real
+// file), counts in pc_stale, which must stay 0 (the reuse stamp turns them
+// into misses). ARG 11 1: the stamp ignored (v2_pc_canary, the rule before
+// it), which must make it fail.
 // The last line: "v3_pf_dst seed= blocks= checks= keys= layer= pages=
-// shared= pchits= ios= bad= kept= pops= ring= urpreads= fail=" (ring: 1
+// shared= pchits= ios= bad= kept= pops= ring= urpreads= side_hits=
+// side_stale= side_bad= pc_stale= pc_refused= fail=" (ring: 1
 // the io_uring ring was up, 2 pread only), exit status 0 when fail=0.
 
 const PD_NA = 48;
@@ -51,18 +59,18 @@ var pd_file: u64;
 var pd_kept: u64;
 var pd_pops: u64;
 var pd_put: [u8; 48];           // this batch: 1 put, 2 wiped, 3 wiped then put
-var pd_words: [u8; 200] = "v3_pf_dst seed=| blocks=| checks=| keys=| layer=| pages=| shared=| pchits=| ios=| bad=| kept=| pops=| ring=| urpreads=| side_hits=| side_stale=| side_bad=| fail=|";
+var pd_words: [u8; 186] = "v3_pf_dst seed=| blocks=| checks=| keys=| layer=| pages=| shared=| pchits=| ios=| bad=| kept=| pops=| ring=| urpreads=| side_hits=| side_stale=| side_bad=| pc_stale=| pc_refused=| fail=|";
 
 fn pd_word(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 200 && w < k fuel 200 {
+    while i < 186 && w < k fuel 186 {
         if pd_words[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 200 && pd_words[i] != '|' fuel 200 {
+    while i < 186 && pd_words[i] != '|' fuel 186 {
         put(pd_words[i]);
         i = i + 1;
     }
@@ -292,7 +300,8 @@ fn pd_check(n: u64) -> u64 {
         pd_ok(r != V3P_NONE, 10);
         i = i + 1;
     }
-    if pd_below(3) == 0 {
+    if pd_below(3) == 0 && v2_pc_tbits == 0 {
+        // (kept under the knob: old tags meet reused ids more often)
         v2_pc_clear();
     }
     v3p_nopc = 0;
@@ -456,7 +465,7 @@ fn pd_torn(n: u64) -> u64 {
     if v3p_pfcanary != 6 {
         pd_ok(v3p_sstat(1) > 0, 62);
     }
-    pd_word(17);
+    pd_word(19);
     put_num(pd_fail);
     put(10);
     flush();
@@ -477,6 +486,8 @@ fn main() -> u64 {
     let uring = pd_arg(6, 1);
     let kept = pd_arg(7, 1);
     v3p_pfcanary = pd_arg(8, 0);
+    v2_pc_tbits = pd_arg(10, 0);
+    v2_pc_canary = pd_arg(11, 0);
     if pd_arg(9, 0) == 1 {
         pd_rng = wadd(seed, 77);
         return pd_torn(blocks);
@@ -501,7 +512,12 @@ fn main() -> u64 {
     pd_rng = wadd(wmul(seed, 2654435761), 12345);
     mm_init();
     v2_config(bucket);
-    v2r_config(1, 1 - file);
+    if file == 1 && v2_pc_tbits != 0 {
+        // persistent forked root workers, with page caches of their own
+        v2r_config(3, 0);
+    } else {
+        v2r_config(1, 1 - file);
+    }
     v2wd_reserve(8388608);
     v2w_config(1 + seed % 7, 65536 + (seed % 3) * 262144, 0);
     let i = 0;
@@ -613,6 +629,15 @@ fn main() -> u64 {
     pd_word(16);
     put_num(pd_bad);
     pd_word(17);
+    put_num(v2_pc_stale(0));
+    pd_ok(v2_pc_stale(0) == 0, 70);
+    if pd_file == 1 && v2_pc_tbits != 0 {
+        // the root workers ran (their caches are under the knob too)
+        pd_ok(v2r_stat(3) > 0, 71);
+    }
+    pd_word(18);
+    put_num(v2_pc_stale(1));
+    pd_word(19);
     put_num(pd_fail);
     put(10);
     flush();
