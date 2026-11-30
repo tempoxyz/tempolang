@@ -67,4 +67,16 @@ mutant fused_jumpi_next_bound 1 'sq >= ((tq >> 32) & 255)' '1 == 1'
 mutant jump_next_sp 1 'let sx = cf_sp;' 'let sx = wadd(cf_sp, 1);'   # the first landing's sp
 mutant shl_fold_gas 1 'cf_gas = wsub(cf_gas, gf);' ''
 mutant shl_fold_carry 1 'sa >> (64 - ks)' 'sa >> (63 - ks)'
+# blocks (ev_bx): the block's gas, its stack bounds, the gas given back
+# when an op hands over, a jump that skips the JUMPDEST check, a memory
+# expansion left uncharged, a block that runs on past its JUMP, and a
+# block's lowest height left at 0
+mutant block_gas 1 '        gas = gas - g;' ''
+mutant block_lo 1 'sp < ((e >> 24) & 255) || ' ''
+mutant block_hi 1 ' || sp > ((e >> 32) & 2047)' ''
+mutant block_giveback 1 'gas = wadd(gas, ev_bt_gas(cb, cl, pc, rem));' ''
+mutant block_jumpdest 1 'if x >= cf_clen || x >= cl || load8(jd + x) != 1 {' 'if x >= cf_clen || x >= cl {'
+mutant block_mem_gas 1 '                            gas = cf_gas;' ''
+mutant block_past_jump 1 '        if c == 2 {' '        if c == 9 {'
+mutant block_need 1 '            lo = need;' ''
 exit $fail

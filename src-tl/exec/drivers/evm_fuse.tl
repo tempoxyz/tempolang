@@ -1,7 +1,8 @@
 // evm_fuse: ev_run's fused pairs (a PUSH, DUP or SWAP and the op after it
 // in one step, the JUMPDEST a jump lands on in the same step; evm.tl
-// ev_an_build marks them) against ev_run with fusion off (ev_trace 4, no
-// output). Random programs (PUSH0..PUSH32, DUP, SWAP, arithmetic, MLOAD and
+// ev_an_build marks them) and its blocks (ev_bx: one gas and stack check a
+// straight-line run), each on and off (ev_bx_off), against ev_run with
+// fusion off (ev_trace 4, no output). Random programs (PUSH0..PUSH32, DUP, SWAP, arithmetic, MLOAD and
 // MSTORE, GAS, POP, forward, backward and bad jumps, JUMPDESTs), each run
 // from the frame heap and from a copy kept by code hash at a sweep of gas
 // limits, so it runs out of gas at every point, between the two ops of a
@@ -130,6 +131,10 @@ fn fz_runk(p: u64, n: u64, g: u64, tr: u64) -> u64 {
     fz_keep(fz_run(code, cap, n, g, 4));
     fz_check(fz_same(fz_run(code, cap, n, g, 0)), 1);
     fz_check(fz_same(fz_runk(p, n, g, 0)), 2);
+    // fused one op at a time (no blocks: evm.tl ev_bx)
+    ev_bx_off = 1;
+    fz_check(fz_same(fz_run(code, cap, n, g, 0)), 3);
+    ev_bx_off = 0;
     return 0;
 }
 
@@ -278,7 +283,11 @@ fn fz_gen(code: u64) -> u64 {
             }
             n = fz_b(code, n, 0x57);
         } else {
-            n = fz_b(code, n, 0x58);
+            // PC, MSIZE and context reads (ev_bx runs them in a block)
+            let e = fz_next() % 6;
+            let o = 0x58;
+            if e == 1 { o = 0x59; } else if e == 2 { o = 0x34; } else if e == 3 { o = 0x36; } else if e == 4 { o = 0x30; } else if e == 5 { o = 0x33; }
+            n = fz_b(code, n, o);
         }
         k = k + 1;
     }

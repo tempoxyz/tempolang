@@ -791,7 +791,8 @@ var ev_tab_ver: u64;             // gas_ver + 1 of the tables ev_tab was built f
 // the rest, so the pass condition is one load and one compare
 var ev_lim: [u64; 256];
 // ev_bx's block class by op (ev_tab_build): 0 ends a block before it, 1 runs
-// inside one, 2 ends one after it (JUMP, JUMPI), 3 starts one (JUMPDEST).
+// inside one (a JUMPDEST too: a jump to it starts a block of its own), 2
+// ends one after it (JUMP, JUMPI).
 // Class 1 ops have static gas only (DynKind.None), but for MLOAD and MSTORE,
 // whose expansion ev_bx leaves to the per-op path, and none can halt once
 // the block's stack bounds hold: the arithmetic of ev_arith but EXP, the
@@ -801,7 +802,7 @@ var ev_bk: [u64; 256];
 
 @total fn ev_bk_class(op: u64) -> u64 {
     if op == 0x5b {
-        return 3;
+        return 1;
     }
     if op == 0x56 || op == 0x57 {
         return 2;
@@ -1171,14 +1172,14 @@ fn ev_pac_init() -> u64 {
 // height is at most 1024. A mask (EV_PCM, EV_SPM) bounds pc and the height
 // where a compare would otherwise: it costs one instruction and changes no
 // value a frame reaches.
-@span(cb, cl, jd, cl, bt, btn * 8, stk, EV_STKB) @rec(EV_REC) @pre(r >= 2 && cl >= 48) fn ev_loop(r: u64, cb: u64, cl: u64, jd: u64, bt: u64, btn: u64, stk: u64) -> EvStatus {
+@span(cb, cl, jd, cl, bt, btn * 8, stk, EV_STKB) @rec(EV_REC) @pre(r >= 2 && cl >= 48 && cl < 2147483648 && cb < 140737488355328 && jd < 140737488355328 && bt < 140737488355328 && stk < 140737488355328) fn ev_loop(r: u64, cb: u64, cl: u64, jd: u64, bt: u64, btn: u64, stk: u64) -> EvStatus {
     let code = cb + 8;
     let sbase = stk + EV_SLO;
     let nst = 0;
     // blocks (ev_bx) when not tracing, from a block table of the current
     // ev_tab (one an older ev_tab filled starts over)
     let bxon = 0;
-    if ev_trace == 0 && btn >= 2 && btn < 1073741824 && EV_BX != 0 {
+    if ev_trace == 0 && btn >= 2 && btn < 1073741824 && ev_bx_off == 0 {
         if load64(bt) != ev_tab_ver {
             let zi = 1;
             while zi < btn fuel 1073741824 {
@@ -1761,7 +1762,7 @@ fn ev_pac_init() -> u64 {
 // Entry: bit 63 set; op count (0: the op at pc is not class 1) in bits
 // 0..7, static gas in 8..23, lowest height in 24..31, highest in 32..42.
 const EV_BTV = 9223372036854775808;   // 1 << 63
-const EV_BX = 1;                      // 0: no blocks (ev_loop steps every op)
+var ev_bx_off: u64;                   // 1: no blocks, ev_loop steps every op (drivers/evm_fuse.tl)
 
 // The block table entry for a block starting at pc0 (code is cb + 8,
 // clen bytes of it before the padding), from the current ev_tab.
@@ -1778,7 +1779,7 @@ const EV_BX = 1;                      // 0: no blocks (ev_loop steps every op)
         }
         let op = load8(cb + 8 + p);
         let c = ev_bk[op];
-        if c == 0 || (c == 3 && n > 0) {
+        if c == 0 {
             break;
         }
         let t = ev_tab[op];
@@ -1850,7 +1851,7 @@ const EV_BX = 1;                      // 0: no blocks (ev_loop steps every op)
 // cf_gas where the per-op path takes over (an op that is not class 1, a
 // block whose checks fail, or a handed-over op). bt: btn words, the version
 // word then one a pc (ev_loop checked the version).
-@span(cb, cl, jd, cl, bt, btn * 8, stk, EV_STKB) @pre(cl >= 48) fn ev_bx(cb: u64, cl: u64, jd: u64, bt: u64, btn: u64, stk: u64) -> u64 {
+@span(cb, cl, jd, cl, bt, btn * 8, stk, EV_STKB) @pre(cl >= 48 && cl < 2147483648 && cb < 140737488355328 && jd < 140737488355328 && bt < 140737488355328 && stk < 140737488355328) fn ev_bx(cb: u64, cl: u64, jd: u64, bt: u64, btn: u64, stk: u64) -> u64 {
     let code = cb + 8;
     let sbase = stk + EV_SLO;
     let pc = cf_pc & EV_PCM;
@@ -1874,31 +1875,33 @@ const EV_BX = 1;                      // 0: no blocks (ev_loop steps every op)
             break;
         }
         gas = gas - g;
+        // k: the ops left after this one; rem (k + 1, k then 0) hands the
+        // op at pc over, its gas and the rest's given back
         let k = e & 255;
-        let back = 0;                // 1: hand the op at pc over (its gas and the rest's given back)
+        let rem = 0;
         while k > 0 fuel 256 {
             k = k - 1;
             pc = pc & EV_PCM;
             sp = sp & EV_SPM;
             if pc + 48 > cl {
-                back = 1;            // never
-                break;
+                rem = k + 1;
+                break;               // never
             }
             let op = load8(code + pc);
             let top = sbase + (sp << 5);
             if op >= 0x60 && op < 0x80 {
-                let nq = op - 0x5f;
-                if nq <= 8 {
-                    store64(top, w_bswap(load64(code + pc + 1)) >> (64 - 8 * nq));
+                if op <= 0x67 {
+                    store64(top, w_bswap(load64(code + pc + 1)) >> ((0x67 - op) << 3));
                     vzero(top + 8, 24);
                 } else {
-                    w_push_be(top, code + pc + 1 + nq, nq);
+                    w_push_be(top, code + pc + (op - 0x5e), op - 0x5f);
                 }
                 sp = (sp + 1) & EV_SPM;
-                pc = pc + 1 + nq;
+                pc = pc + (op - 0x5e);
             } else if op >= 0x80 {
                 if op >= 0xa0 {
-                    back = 1;        // never: no class-1 op here
+                    rem = k + 1;
+                break;        // never: no class-1 op here
                 } else if op >= 0x90 {
                     let wb = top - ((op - 0x8e) << 5);
                     let wt = bufaddr(ev_swt);
@@ -1916,11 +1919,13 @@ const EV_BX = 1;                      // 0: no blocks (ev_loop steps every op)
                         sp = wsub(sp, 2) & EV_SPM;
                         pc = pc + 1;
                     } else if !viszero(top - 24, 24) {
-                        back = 1;
+                        rem = k + 1;
+                break;
                     } else {
                         let x = load64(top - 32);
                         if x >= cf_clen || x >= cl || load8(jd + x) != 1 {
-                            back = 1;
+                            rem = k + 1;
+                break;
                         } else {
                             sp = wsub(sp, 1 + (op == 0x57)) & EV_SPM;
                             pc = x;
@@ -1947,13 +1952,14 @@ const EV_BX = 1;                      // 0: no blocks (ev_loop steps every op)
                     } else {
                         cf_gas = gas;
                         if ev_mem_u(om, 32) == 0 {
-                            back = 1;
+                            rem = k + 1;
+                break;
                         } else {
                             gas = cf_gas;
                             pm = wadd(cf_mem, ev_moff);
                         }
                     }
-                    if back == 0 {
+                    if rem == 0 {
                         if op == 0x51 {
                             w_load_be32(om, pm);
                         } else {
@@ -1972,7 +1978,8 @@ const EV_BX = 1;                      // 0: no blocks (ev_loop steps every op)
                     sp = (sp + 1) & EV_SPM;
                     pc = pc + 1;
                 } else {
-                    back = 1;        // never: no other class-1 op here
+                    rem = k + 1;
+                break;        // never: no other class-1 op here
                 }
             } else if op >= 0x20 {
                 cf_sp = sp;
@@ -2053,12 +2060,9 @@ const EV_BX = 1;                      // 0: no blocks (ev_loop steps every op)
                 sp = cf_sp & EV_SPM;
                 pc = cf_pc;
             }
-            if back != 0 {
-                break;
-            }
         }
-        if back != 0 {
-            gas = wadd(gas, ev_bt_gas(cb, cl, pc, k + 1));
+        if rem != 0 {
+            gas = wadd(gas, ev_bt_gas(cb, cl, pc, rem));
             break;
         }
     }
