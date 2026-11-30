@@ -223,7 +223,7 @@ xe_kern() { # xe_kern <arm> <pad> <round>
     # the mode: xe_kern-a<accounts>, with -p<parts> unless XK_PARTS is the default 7
     v=1; mo=xe_kern-a$a; [ "$XK_PARTS" = 7 ] || mo=$mo-p$pp
     pre "$O/$mo-$arm-$pad-$r.perf"
-    line=$(env $(env_of "$arm") "${PRE[@]}" taskset -c "$CPU" "$(bin_of "$arm" "$pad")/xkb" 0 "$XK_TXS" "$a" "$XK_PF" "$pp" "$XK_HUGE" 1 1 1 0 2>&1 | grep '^xe_kern bench=kernel' | tail -1) || v=0
+    line=$(env $(env_of "$arm") "${PRE[@]}" taskset -c "$CPU" "$(bin_of "$arm" "$pad")/xkb" 0 "$XK_TXS" "$a" "$XK_PF" "$pp" "$XK_HUGE" 1 1 1 0 < /dev/null 2>&1 | grep '^xe_kern bench=kernel' | tail -1) || v=0
     ns=$(echo "$line" | tr ' ' '\n' | sed -n 's/^ns_tx=//p'); [ -n "$ns" ] || { ns=0; v=0; }
     echo "$line" | grep -q ' inv=0' || v=0
     echo "$mo $arm $pad $r $ns $v $(echo "$line" | tr ' ' '\n' | grep -E '^(huge|ok|inv)=' | paste -sd' ' -) mhz=$(mhz "$CPU")" | tee -a "$RES"
