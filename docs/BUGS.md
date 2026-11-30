@@ -355,9 +355,15 @@ finalize after our nullify, code 12), bugrev/sxmc_notar_twice
 a view, code 1), bugrev/sxmc_fin_uncertified (a finalize vote while
 node_certify is still pending, code 81), bugrev/sxmc_restore_view (a
 restart re-enters the view of its last finalize vote, code 60),
-bugrev/sxmc_null_unjournaled (nullify votes skip the journal, code 80) and
+bugrev/sxmc_null_unjournaled (nullify votes skip the journal, code 80),
 bugrev/sxmc_any_proposer (a notarize without the leader's vote, which
-safety alone does not catch: code 1).
+safety alone does not catch: code 1), bugrev/sxmc_jump_any_vote (the jump
+past later views takes any later view a vote arrived for, not only a
+notarized or nullified one: code 102, a view the model cannot reach),
+bugrev/sxmc_equiv_repeat (a repeated vote is dropped and counted as an
+equivocation: code 85) and bugrev/sxmc_equiv_kept (a signer's second
+notarize of a view replaces its first, which the model's vote counting
+does not see: code 91).
 
 ## Planted xe ring bugs (no past bug)
 

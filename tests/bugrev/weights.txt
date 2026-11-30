@@ -87,6 +87,9 @@ ws_notify_buf 7
 vt_verdict_unchecked 7
 v2f_tables_first_use 7
 sxmc_any_proposer 7
+sxmc_jump_any_vote 7
+sxmc_equiv_repeat 7
+sxmc_equiv_kept 7
 spec_lone_rpc 7
 rfr_unstaged 7
 r3s_proc_nr 7
