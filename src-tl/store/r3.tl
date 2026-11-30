@@ -172,6 +172,9 @@ const R3_BKE = 296;
 const R3_BKCAP = 131072;
 const R3_BKB = 38797376;   // 64 + R3_BKCAP * R3_BKE
 const R3_SHB = 1795192832; // R3_BOFF + 32 * R3_BKB
+// The last offsets of a word and of a 128-byte record in the R3_SHB span.
+const R3_SHB_W = R3_SHB - 8;
+const R3_SHB_REC = R3_SHB - 128;
 
 // ring record kinds
 const R3_R_SLOT = 1;
@@ -334,12 +337,12 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 }
 
 @insns(32)
-@total fn r3_shr(off: u64) -> u64 {
+@total @pre(off <= R3_SHB_W) fn r3_shr(off: u64) -> u64 {
     return pf_r64(r3_sh(), R3_SHB, off);
 }
 
 @insns(60)
-@total fn r3_shw(off: u64, v: u64) -> u64 {
+@total @pre(off <= R3_SHB_W) fn r3_shw(off: u64, v: u64) -> u64 {
     return pf_w64(r3_sh(), R3_SHB, off, v);
 }
 
@@ -4246,7 +4249,7 @@ var r3_twait: u64;
 
 // Wait until every worker's word at ctl offset k is at least v (a worker
 // that failed: its error).
-@total fn r3_wait_all(k: u64, v: u64) -> u64 {
+@total @pre(k <= 1016) fn r3_wait_all(k: u64, v: u64) -> u64 {
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
         let off = 1024 * w + k;
@@ -4419,7 +4422,7 @@ var r3_wkk: [u64; 64];
 }
 
 // Start walker s on the SLOT record at shared offset at.
-@total fn r3_wk_start(s: u64, at: u64) -> u64 {
+@total @pre(at <= R3_SHB_REC) fn r3_wk_start(s: u64, at: u64) -> u64 {
     let rp = mpt_sl(r3_sh(), R3_SHB, at, 128);
     if load64(rp) != R3_R_SLOT {
         r3_wkn[s & 15] = 0;
