@@ -524,14 +524,14 @@ fn vpx_idle() -> u64 {
 // A sealed overlay of the verifier's: the same overlay here; 0 done.
 fn vpx_w_seal(wn: u64) -> u64 {
     let e = vpx_ehp();
-    if vtx_ovl_open(vpx_at(e, VPX_HDR, 48)) != IF_OK {
+    if vtx_ovl_open(vpx_at(e, VPX_HDR, 48)) != IfRes.Ok {
         return 1;
     }
-    if vpl_state_begin_block(vpx_ld64(e, VPX_HDR / 8, 10), 0) != IF_OK {
+    if vpl_state_begin_block(vpx_ld64(e, VPX_HDR / 8, 10), 0) != IfRes.Ok {
         vtx_ovl_drop(0);
         return 1;
     }
-    if ovl_load(vpx_bufp(), wn) != IF_OK || vtx_ovl_seal(vpx_at(e, VPX_HDR, 16)) != IF_OK {
+    if ovl_load(vpx_bufp(), wn) != IfRes.Ok || vtx_ovl_seal(vpx_at(e, VPX_HDR, 16)) != IfRes.Ok {
         vtx_ovl_drop(0);
         return 1;
     }
@@ -548,7 +548,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
         return 1;                // not an entry vpx_hand wrote (24 + rl + hints <= VPX_BUF)
     }
     let pad = (rl + 7) / 8 * 8;
-    if vtx_ovl_open(vpx_at(vpx_ehp(), VPX_HDR, 48)) != IF_OK && (imp_px_vcan == 0 || vtx_ovl_open(0) != IF_OK) {
+    if vtx_ovl_open(vpx_at(vpx_ehp(), VPX_HDR, 48)) != IfRes.Ok && (imp_px_vcan == 0 || vtx_ovl_open(0) != IfRes.Ok) {
         return 1;
     }
     if vt_decode(vpx_at(p, VPX_BUF, 24), rl) != 0 {
@@ -613,7 +613,7 @@ fn vpx_w_seal(wn: u64) -> u64 {
         return 1;                // not a payload node/import.tl's imp_wm_hand wrote
     }
     let pad = (rl + 7) / 8 * 8;
-    if vtx_ovl_open(vpx_at(p, WM_PAY, 40)) != IF_OK {
+    if vtx_ovl_open(vpx_at(p, WM_PAY, 40)) != IfRes.Ok {
         return 1;
     }
     if vpx_w_decode(vpx_at(p, WM_PAY, WM_RAW), rl) != 0 {
@@ -760,14 +760,14 @@ fn vpx_worker(w: u64, armed: PdArmed) -> u64 {
             }
         } else if op == 2 && imp_px_vcan == 0 {
             if vpx_stale == 0 {
-                if vtx_ovl_commit(vpx_at(eh, VPX_HDR, 16)) != IF_OK {
+                if vtx_ovl_commit(vpx_at(eh, VPX_HDR, 16)) != IfRes.Ok {
                     vpx_stale = 1;
                 }
                 state_par_settle();
             }
         } else if op == 3 && imp_px_vcan == 0 {
             if vpx_stale == 0 {
-                if vtx_ovl_drop(vpx_at(eh, VPX_HDR, 16)) != IF_OK {
+                if vtx_ovl_drop(vpx_at(eh, VPX_HDR, 16)) != IfRes.Ok {
                     vpx_stale = 1;
                 }
                 state_par_settle();
@@ -794,4 +794,3 @@ fn vpl_imp_px_hot(txs: u64, n: u64) -> u64 { return imp_px_hot(txs, n); }
 
 unitless vpx_sl.off "a byte offset in a span, kept u64: callers pass 24 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
 unitless vpl_state_begin_block.parent_root32 "the parent state root, kept u64: callers pass 0 (none) and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

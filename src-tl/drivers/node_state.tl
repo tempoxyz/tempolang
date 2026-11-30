@@ -133,7 +133,7 @@ fn main() -> u64 {
                 n_st_noh = wadd(n_st_noh, 1);
             } else {
                 let r = state_root(bufaddr(sr_out));
-                if r != IF_OK {
+                if r != IfRes.Ok {
                     // one line per missing collapse sibling (or one bare
                     // line): "state_unavailable <n> <misses> <addr> <1 storage
                     // | 0 account trie> <nibble path>"
@@ -225,4 +225,3 @@ fn put_str_ok() -> u64 { return sr_word(3); }
 fn put_str_bad2() -> u64 { return sr_word(4); }
 fn put_str_un2() -> u64 { return sr_word(5); }
 fn put_str_noh() -> u64 { return sr_word(6); }
-@kinds("a test or tool driver: compares its IF_ kinds as numbers");

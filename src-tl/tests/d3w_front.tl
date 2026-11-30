@@ -327,7 +327,7 @@ fn dkw_verify(step: u64) -> u64 {
     }
     let c = dkc_c();
     let wn = pf_r64(c, DKC_CB, 0);
-    if wn > DKC_WB || ovl_load(dkc_w(), wn) != IF_OK {
+    if wn > DKC_WB || ovl_load(dkc_w(), wn) != IfRes.Ok {
         put_num(step);
         put(10);
         flush();
@@ -641,7 +641,7 @@ fn dkw_bench1(k: u64, n: u64, step: u64) -> u64 {
     ovl_open(0);
     let b = 0;
     while b < k && b < 3 fuel 3 {
-        if bk_state_begin_block(wadd(step, b), 0) != IF_OK {
+        if bk_state_begin_block(wadd(step, b), 0) != IfRes.Ok {
             exit(77);
         }
         let i = 0;
@@ -663,7 +663,7 @@ fn dkw_bench1(k: u64, n: u64, step: u64) -> u64 {
         pf_w64(dg, 32, 0, 0xBE7C4B1E);
         pf_w64(dg, 32, 8, wadd(wmul(step, 4), b));
         state_root(mpt_sl(v, 96, 64, 32));
-        if ovl_seal(dg) != IF_OK || ovl_open(dg) != IF_OK {
+        if ovl_seal(dg) != IfRes.Ok || ovl_open(dg) != IfRes.Ok {
             exit(77);
         }
         b = b + 1;
@@ -887,4 +887,3 @@ fn dkw_val(k: u64) -> u64 {
     }
     return dkw_rhands;
 }
-@kinds("a test or tool driver: compares its IF_ kinds as numbers");

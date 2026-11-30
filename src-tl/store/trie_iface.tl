@@ -2,7 +2,7 @@
 // trie_root) over mpt.tl, for transactions_root, receipts_root and
 // withdrawals_root. Build after crypto/keccak.tl, crypto/keccak_f.tl,
 // rlp.tl, store/mpt.tl, in place of iface.tl's trie_* stubs. Call
-// trie_init() once at startup (it allocates); trie_begin exits 73 before it. Returns 0 (IF_OK). trie_put copies key
+// trie_init() once at startup (it allocates); trie_begin exits 73 before it. Returns 0 (IfRes.Ok). trie_put copies key
 // and value (mpt_put does), so callers may reuse their buffers. Values must
 // be non-empty (an empty value is a delete in mpt.tl). Calls nest like marks:
 // each trie_begin starts a trie that the next trie_root closes.

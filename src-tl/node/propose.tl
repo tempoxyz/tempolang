@@ -147,7 +147,7 @@ var pr_fx_kid: u64;                // 1 in the forked child (pr_fx_child)
 // The build's stages in us (pr_begin zeroes them; a forked child's come
 // back through its header, an inline speculative build's through
 // pr_sp_stg): PR_G_CLS the selection's classification of new arrivals,
-// PR_G_LRES its lanes' nonce reads at the parent (pr_lresolve), PR_G_MERGE
+// PR_G_LRES its lanes' nonce reads at the parent (pr_lresolve, sampled), PR_G_MERGE
 // its merge, PR_G_ROOT the execution's receipts and state roots (part of
 // pr_ms_exec), PR_G_SEAL the seal (pr_seal), and PR_G_LANES the lanes the
 // selection read (a count). The glue prints them on its P lines.
@@ -391,9 +391,7 @@ var pr_rhx: [u8; 64] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b
     pr_ccgen = 1;
     hd_aa_init();
     mp_init();
-    if vt_fee_recipient == 0 {
-        vt_fee_recipient = nd_alloc(32);
-    }
+    pr_fee_buf();
     let i = 0;
     while i < 32 fuel 32 {
         mem_st8(bufaddr(pr_rh), 32, i, (hex_val(pr_rhx[2 * i]) * 16 + hex_val(pr_rhx[2 * i + 1])) & 255);
@@ -488,6 +486,13 @@ fn pr_open() -> u64 {
 }
 
 fn pr_close() -> u64 {
+    return pr_close_n(0);
+}
+
+// pr_close of a list whose payload runs x bytes past what is written: its
+// header counts them, and they are written after it without moving
+// (pr_block_w's transactions and empty lists).
+fn pr_close_n(x: u64) -> u64 {
     let sp = pr_sp;
     if sp == 0 || sp > 16 { rt_fatal(97); return 0; }
     sp = sp - 1;
@@ -499,7 +504,7 @@ fn pr_close() -> u64 {
     if s > PR_CAP || s > e9 { rt_fatal(97); return 0; }
     let pay = e9 - s;
     pr_p = s;
-    pr_hdr(0xc0, pay);
+    pr_hdr(0xc0, wadd(pay, x));
     let q = pr_p;
     if q < s { rt_fatal(97); return 0; }
     let h = q - s;
@@ -535,6 +540,12 @@ fn pr_block_w(ts_ms: Millis, view: View, sr32: u64, txr32: u64, rr32: u64, bloom
         shared = 0;
     }
     let general = imp_general_gas(f, gl, shared);
+    // the block's list is closed after its header item, counting the
+    // transactions' list and the empty ones still to come (pr_close_n):
+    // only the header item moves down to follow the block's list header;
+    // the transactions' list header is written from their summed lengths
+    // (pr_item_w), so neither list's bytes move (pr_close's copy of the
+    // whole block and of the whole transaction list before)
     pr_p = 0;
     pr_sp = 0;
     pr_open();                      // block
@@ -581,35 +592,70 @@ fn pr_block_w(ts_ms: Millis, view: View, sr32: u64, txr32: u64, rr32: u64, bloom
         pr_close();
     }
     pr_close();
-    pr_open();                      // transactions: a legacy tx as its RLP
-    let i = 0;                      // list, a typed one as a string
+    // a selection past PR_MAXTX, or lengths that disagree below, make a
+    // block of 0 bytes, which every caller's decode refuses (vt_decode,
+    // vt_decode_s)
     let nsel = pr_nsel;
-    if nsel > PR_MAXTX { rt_fatal(97); return 0; }
+    if nsel > PR_MAXTX { return 0; }
+    let tp = 0;                     // the transactions' list payload
+    let i = 0;
     while i < nsel fuel PR_MAXTX {
-        pr_item(pr_sel[i]);
+        tp = wadd(tp, pr_item_w(pr_sel[i], 0));
         i = i + 1;
     }
-    pr_close();
-    pr_open();                      // ommers
-    pr_close();
-    pr_open();                      // withdrawals
-    pr_close();
-    pr_close();
+    // the transactions list, then the ommers and withdrawals lists (empty:
+    // 0xc0 each), written after the block's close
+    let x = wadd(wadd(pr_rlp_hlen(tp), tp), 2);
+    pr_close_n(x);                  // block
+    let e = wadd(pr_p, x);
+    pr_hdr(0xc0, tp);               // transactions: a legacy tx as its RLP
+    i = 0;                          // list, a typed one as a string
+    while i < nsel fuel PR_MAXTX {
+        pr_item_w(pr_sel[i], 1);
+        i = i + 1;
+    }
+    pr_b(0xc0);                     // ommers
+    pr_b(0xc0);                     // withdrawals
+    // the lengths pr_item_w counted are the bytes it wrote (one function)
+    if pr_p != e { return 0; }
     return pr_p;
 }
 
-// Entry s as a block's list item at pr_p: a legacy transaction as its
-// RLP list, a typed one as a string.
-fn pr_item(s: u64) -> u64 {
+// The bytes of an RLP length header for a payload of n bytes.
+@total fn pr_rlp_hlen(n: u64) -> u64 {
+    if n < 56 {
+        return 1;
+    }
+    return wadd(be_len(n), 1);
+}
+
+// Entry s as a block's list item, its length in bytes: written at pr_p
+// when w is 1 (a legacy transaction as its RLP list, a typed one as a
+// string), else only counted (pr_block_w's transactions' list header).
+fn pr_item_w(s: u64, w: u64) -> Len {
     if s >= MP_N { rt_fatal(97); return 0; }
     let n = mp_len[s];
     let raw = mp_raw_of(s, n);
     if n != 0 && mem_ld8(raw, n, 0) >= 0xc0 {
-        mem_copy(pr_b_at(n), raw, n);
-        pr_p = wadd(pr_p, n);
-        return 0;
+        if w == 1 {
+            mem_copy(pr_b_at(n), raw, n);
+            pr_p = wadd(pr_p, n);
+        }
+        return n;
     }
-    return pr_str(raw, n);
+    if w == 1 {
+        pr_str(raw, n);
+    }
+    if n == 1 && mem_ld8(raw, n, 0) < 0x80 {
+        return 1;
+    }
+    return wadd(pr_rlp_hlen(n), n);
+}
+
+// Entry s as a block's list item at pr_p.
+fn pr_item(s: u64) -> u64 {
+    pr_item_w(s, 1);
+    return 0;
 }
 
 // The max fee per gas field of a decoded transaction (a legacy or 2930
@@ -977,7 +1023,7 @@ fn pr_cls_nhead(t: u64, s: u64, hf: Hardfork, h32: u64) -> u64 {
     } else {
         sch = sc_get(mp_hash_of(s));
         if sch != 0 {
-            rs = IF_OK;
+            rs = IfRes.Ok;
             mem_copy(pr_from_at(s), vtx_sc_from(sch), 20);
         } else {
             let dfr = 0;
@@ -1003,11 +1049,11 @@ fn pr_cls_nhead(t: u64, s: u64, hf: Hardfork, h32: u64) -> u64 {
         }
     }
     rcw_jp[s] = 0;
-    if rs != IF_OK && rs != IF_UNAVAILABLE {
+    if rs != IfRes.Ok && rs != IfRes.Unavailable {
         mp_reject(s);                // no valid signature: never imports
         return 0;
     }
-    if rs == IF_OK {
+    if rs == IfRes.Ok {
         pr_hs[s] = 1;
         // a keychain signature: its access key (recover_sender left it in
         // sh_buf + 64) and its inner signature type
@@ -1084,7 +1130,7 @@ fn pr_dresolve(hf: Hardfork) -> u64 {
         let s = pr_dq_s[i];
         let qp = pr_dq_p[i];
         if s >= MP_N || qp >= 256 { rt_fatal(97); return 0; }
-        if srq_rc[qp] != IF_OK {
+        if srq_rc[qp] != IfRes.Ok {
             mp_reject(s);
         } else {
             // pr_fee_class took the sender as the fee payer before it was
@@ -1474,11 +1520,20 @@ fn pr_gap_lane(l: u64, s: u64) -> u64 {
 // (dropped when the parent is the finalized tip; an unfinalized ancestor's
 // block may be nullified, and then the entry is needed again), and back on
 // the heap at its entry at that nonce.
+// Its time goes to PR_G_LRES sampled: every PR_LRES_EVERY-th lane is
+// timed and counts for that many (two clock_gettime syscalls a lane were
+// a quarter of the stage's time on the builder bench).
+const PR_LRES_EVERY = 16;
 fn pr_lresolve(l: u64) -> u64 {
+    let n = pr_stg[PR_G_LANES];
+    pr_stg[PR_G_LANES] = wadd(n, 1);
+    if n % PR_LRES_EVERY != 0 {
+        pr_lres(l);
+        return 0;
+    }
     let t = imp_now_us();
     pr_lres(l);
-    pr_stg[PR_G_LRES] = wadd(pr_stg[PR_G_LRES], wsub(imp_now_us(), t));
-    pr_stg[PR_G_LANES] = wadd(pr_stg[PR_G_LANES], 1);
+    pr_stg[PR_G_LRES] = wadd(pr_stg[PR_G_LRES], wmul(wsub(imp_now_us(), t), PR_LRES_EVERY));
     return 0;
 }
 
@@ -1497,12 +1552,12 @@ fn pr_lres(l: u64) -> u64 {
         let k = pr_lkey_at(l);
         let kd = PrNonce(load64(k + 24));
         if kd == PrNonce.Acct {
-            if tp_if_account(k, bufaddr(pr_acct), mem_sl(bufaddr(pr_acct), 64, 32, 32)) == IF_OK {
+            if tp_if_account(k, bufaddr(pr_acct), mem_sl(bufaddr(pr_acct), 64, 32, 32)) == IfRes.Ok {
                 pr_lst[l] = if_nonce;
             }
         } else {
             hd_nonce_slot(bufaddr(pr_k), k, k + 32);
-            if tp_if_sload(pr_anon(), bufaddr(pr_k), bufaddr(pr_v)) == IF_OK && hd_iszero(bufaddr(pr_v), 24) == 1 {
+            if tp_if_sload(pr_anon(), bufaddr(pr_k), bufaddr(pr_v)) == IfRes.Ok && hd_iszero(bufaddr(pr_v), 24) == 1 {
                 pr_lst[l] = hd_be64(bufaddr(pr_v));
             }
         }
@@ -1613,7 +1668,7 @@ fn pr_covers(tok20: u64, holder20: u64, w: u64) -> u64 {
     let c = pr_cc_find(tok20, holder20);
     if load64(pr_cck_at(c) + 40) != pr_ccgen {
         prl_slot(bufaddr(pr_k), holder20);    // node/pr_lane.tl: the worker's slot
-        if tp_if_sload(tok20, bufaddr(pr_k), bufaddr(pr_v)) != IF_OK {
+        if tp_if_sload(tok20, bufaddr(pr_k), bufaddr(pr_v)) != IfRes.Ok {
             return 1;
         }
         mem_copy(pr_cck_at(c), tok20, 20);
@@ -1653,7 +1708,7 @@ fn pr_cc_find(tok20: u64, holder20: u64) -> u64 {
 fn pr_usd(tok20: u64) -> u64 {
     hd_zero(bufaddr(pr_k), 32);
     store8(bufaddr(pr_k) + 31, HD_T20_CURRENCY);
-    if tp_if_sload(tok20, bufaddr(pr_k), bufaddr(pr_v)) != IF_OK {
+    if tp_if_sload(tok20, bufaddr(pr_k), bufaddr(pr_v)) != IfRes.Ok {
         return 0;
     }
     if load8(bufaddr(pr_v)) != 0x55 || load8(bufaddr(pr_v) + 1) != 0x53 || load8(bufaddr(pr_v) + 2) != 0x44 || load8(bufaddr(pr_v) + 31) != 6 {
@@ -1679,7 +1734,7 @@ fn pr_usd(tok20: u64) -> u64 {
         return pr_covers(bufaddr(pr_tok), payer, w);
     }
     hd_map(bufaddr(pr_k), payer, 20, HD_FM_USER);
-    if tp_if_sload(hd_afm(), bufaddr(pr_k), bufaddr(pr_v)) != IF_OK {
+    if tp_if_sload(hd_afm(), bufaddr(pr_k), bufaddr(pr_v)) != IfRes.Ok {
         pr_tok_ok = 0;
         return 1;
     }
@@ -1720,7 +1775,7 @@ fn pr_usd(tok20: u64) -> u64 {
     if k == PrKey.Key {
         hd_map(bufaddr(pr_k), snd, 20, HD_KC_KEYS);
         hd_map2(bufaddr(pr_k), kid, 20, bufaddr(pr_k));
-        if tp_if_sload(hd_akc(), bufaddr(pr_k), bufaddr(pr_v)) != IF_OK {
+        if tp_if_sload(hd_akc(), bufaddr(pr_k), bufaddr(pr_v)) != IfRes.Ok {
             return 1;
         }
         if load8(bufaddr(pr_v) + 21) != 0 {
@@ -1776,14 +1831,14 @@ fn pr_usd(tok20: u64) -> u64 {
     keccak256(pr_xbuf, 40, bufaddr(pr_k));
     hd_map(bufaddr(pr_k), bufaddr(pr_k), 32, HD_KC_LIMITS);
     hd_map2(bufaddr(pr_k), bufaddr(pr_tok), 20, bufaddr(pr_k));
-    if tp_if_sload(hd_akc(), bufaddr(pr_k), bufaddr(pr_v)) != IF_OK {
+    if tp_if_sload(hd_akc(), bufaddr(pr_k), bufaddr(pr_v)) != IfRes.Ok {
         return 1;
     }
     w_from_be(bufaddr(pr_bw), bufaddr(pr_v), 0, 32);
     if hf_at(pr_shf, Hardfork.T3) {
         let rmax = hd_is_max32(bufaddr(pr_v));
         hd_add32(bufaddr(pr_k), bufaddr(pr_k), 1);
-        if tp_if_sload(hd_akc(), bufaddr(pr_k), bufaddr(pr_v)) != IF_OK {
+        if tp_if_sload(hd_akc(), bufaddr(pr_k), bufaddr(pr_v)) != IfRes.Ok {
             return 1;
         }
         if hd_iszero(bufaddr(pr_v) + 8, 8) == 0 {
@@ -1811,7 +1866,7 @@ fn pr_usd(tok20: u64) -> u64 {
 @pre(s < MP_N) fn pr_seen(s: u64) -> u64 {
     if mh_held(s) == 1 { return 1; }   // an unfinalized ancestor's: node/pr_held.tl
     hd_seen_at(bufaddr(pr_k), pr_xh_at(s), pr_xs_at(s), mp_hash_of(s), pr_xs != 0);
-    if tp_if_sload(pr_anon(), bufaddr(pr_k), bufaddr(pr_v)) != IF_OK {
+    if tp_if_sload(pr_anon(), bufaddr(pr_k), bufaddr(pr_v)) != IfRes.Ok {
         return 0;
     }
     let v = hd_be64(bufaddr(pr_v));
@@ -1945,7 +2000,8 @@ fn pr_usd(tok20: u64) -> u64 {
 // 24 recover_sender's code, 32 sender (20), 56 keychain user flag, 57
 // inner signature type, 58 1 when the sender came with the job (the
 // validator's sender cache: not a 0x76 one, the worker only classifies
-// it), 64 access key id (20), 96 hash (32), then
+// it), 59 1 when the worker only recovers the sender (pr_cls_skip: no
+// rcw_cls), 64 access key id (20), 96 hash (32), then
 // rcw_cls's: 128 the fork + 1 it classified under (0: not classified), 136
 // gas limit, 144 max fee per gas (saturated), 152 is_payment, 160 nonce,
 // 168 nonce check (PR_N_*), 176 fee check (PR_F_*), 184 its token (20),
@@ -1969,6 +2025,15 @@ const RCW_A_H = 288;
 const RCW_A_ON = 320;
 const RCW_A_XS = 384;
 var vt_n_rcw_cls: u64;             // classifications that took a worker's
+// 1 while this validator proposes through xe's pipeline (xe/xe_glue.tl,
+// a lone validator), which takes only an entry's sender from the mempool
+// (xe/xe_src.tl xsv_v0_sender: the sender cache's, else a worker's): no
+// entry is classified ahead of a build (pr_preclassify), a worker gets no
+// job whose sender the cache holds, and recovers the others without
+// classifying them (rcw_cls). 0 (every other build and validator): as
+// before. A proposal through the old path (a whole execution failed)
+// classifies in its own selection (pr_select).
+var pr_cls_skip: u64;
 const RCW_MAXW = 16;
 const RCW_WAIT_MS = 100;           // a job older than this is not waited for
 var rcw_n: u64;                    // workers (0: none)
@@ -2097,8 +2162,9 @@ var rcw_bpos: [u64; 256];          // batch job k: its queue position + 1, 0 rec
             let bp = rcw_bpos[k];
             if bp > 256 { rt_fatal(97); return 0; }
             if bp != 0 {
-                store64(jk + 24, srq_rc[bp - 1]); if prl_late(jk) == 1 { rcw_one(jk); }   // node/pr_lane.tl
+                store64(jk + 24, srq_rc[bp - 1]); if load8(jk + 59) == 0 && prl_late(jk) == 1 { rcw_one(jk); }   // node/pr_lane.tl
             }
+            store8(jk + 59, 0);              // clear for the job's next poster (not all set it)
             store64(jk + 8, wadd(q, 1));
             k = k + 1;
             q = wadd(q, rcw_n);
@@ -2135,16 +2201,16 @@ var rcw_bpos: [u64; 256];          // batch job k: its queue position + 1, 0 rec
     let t = vt_decode_tx(pr_buf, pr_p);
     if t != 0 {
         if load8(j + 58) == 1 {
-            rc = IF_OK;              // the sender came with the job (a 0x76 one's not through a keychain)
+            rc = IfRes.Ok;              // the sender came with the job (a 0x76 one's not through a keychain)
         } else {
             rc = recover_sender(t, j + 32);
-            if TxType(pool_o(t)) == TxType.Tempo && rc == IF_OK && sg_user != 0 {
+            if TxType(pool_o(t)) == TxType.Tempo && rc == IfRes.Ok && sg_user != 0 {
                 store8(j + 56, 1);
                 store8(j + 57, sg_prim & 255);   // (an SG_* type)
                 mem_copy(j + 64, sh_buf + 64, 20);
             }
         }
-        if rc == IF_OK {
+        if rc == IfRes.Ok && load8(j + 59) == 0 {
             rcw_cls(t, j, len);
         }
     }
@@ -2282,7 +2348,7 @@ fn rcw_dispatch() -> u64 {
             ce = e;
             kc = load8(e + 52);
         }
-        if ce != 0 && load8(mp_raw_of(s, 1)) == 0x76 && kc != 0 {
+        if ce != 0 && (pr_cls_skip == 1 || (load8(mp_raw_of(s, 1)) == 0x76 && kc != 0)) {
             vt_n_rcw_cached = wadd(vt_n_rcw_cached, 1);
         } else if mp_st[s] == MpState.New && mp_len[s] <= RCW_PAY && rcw_state(s) == 0 {
             let p = rcw_post;
@@ -2295,6 +2361,7 @@ fn rcw_dispatch() -> u64 {
             let n = mp_len[s];
             mem_copy(j + RCW_HDR, mp_raw_of(s, n), n);
             store64(j + 16, n);
+            store8(j + 59, pr_cls_skip & 1);
             mem_copy(j + 96, mp_hash_of(s), 32);
             if ce != 0 {
                 mem_copy(j + 32, ce + 32, 20);
@@ -2381,6 +2448,10 @@ var pr_pcq: u64;                   // ring position classified up to
 var vt_n_preclass: u64;            // entries classified ahead of a build
 fn pr_preclassify(ts_ms: u64, max_ms: Millis) -> u64 {
     if mp_live == 0 {
+        return 0;
+    }
+    if pr_cls_skip == 1 {
+        rcw_dispatch();              // xe's proposals: senders only (pr_cls_skip)
         return 0;
     }
     pr_init();
@@ -2660,12 +2731,12 @@ fn pr_root(ts: Millis, view: View) -> u64 {
     pr_rt_n = PR_MAXTX + 1;
     let r = trie_begin();
     let k = 0;
-    while r == IF_OK && k < pr_nsel && k < PR_MAXTX fuel PR_MAXTX {
+    while r == IfRes.Ok && k < pr_nsel && k < PR_MAXTX fuel PR_MAXTX {
         pr_rt_sel[k] = pr_sel[k];
         r = vt_root_put(k, pr_sel[k]);
         k = k + 1;
     }
-    if r != IF_OK || trie_root(bufaddr(pr_txroot)) != IF_OK {
+    if r != IfRes.Ok || trie_root(bufaddr(pr_txroot)) != IfRes.Ok {
         return ImpErr.UnavTrie;
     }
     pr_rt_n = pr_nsel;
@@ -2789,12 +2860,12 @@ var pr_rt_n: u64;
             } else {
                 let k = pr_lkey_at(l);
                 if load64(k + 24) == PrNonce.Acct {
-                    if tp_if_account(k, bufaddr(pr_acct), mem_sl(bufaddr(pr_acct), 64, 32, 32)) == IF_OK {
+                    if tp_if_account(k, bufaddr(pr_acct), mem_sl(bufaddr(pr_acct), 64, 32, 32)) == IfRes.Ok {
                         st = if_nonce;
                     }
                 } else {
                     hd_nonce_slot(bufaddr(pr_k), k, k + 32);
-                    if hd_a_nonce != 0 && tp_if_sload(pr_anon(), bufaddr(pr_k), bufaddr(pr_v)) == IF_OK && hd_iszero(bufaddr(pr_v), 24) == 1 {
+                    if hd_a_nonce != 0 && tp_if_sload(pr_anon(), bufaddr(pr_k), bufaddr(pr_v)) == IfRes.Ok && hd_iszero(bufaddr(pr_v), 24) == 1 {
                         st = hd_be64(bufaddr(pr_v));
                     }
                 }
@@ -2903,9 +2974,20 @@ var pr_rt_n: u64;
         }
         if e == 0 {
             pr_hx_seal(out, imp_env(bufaddr(pr_hx_k), 10, 1));   // its digest at out, its hashes kept: node/pr_hx.tl
-            vt_node_keep(out, pr_buf, len, imp_u(hdr, I_NUMBER), imp_ms(hdr), vtx_po(fld(imp_inner(hdr), I_PARENT)));
+            let num = imp_u(hdr, I_NUMBER);
+            let ms = imp_ms(hdr);
+            vt_node_keep(out, pr_buf, len, num, ms, vtx_po(fld(imp_inner(hdr), I_PARENT)));
             let s = vt_find(out);
             if s < VT_N && mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 1 {
+                // its parent record from the header just decoded (no blob
+                // gas: pr_block writes both blob fields 0), as xe's seal
+                // keeps it (xe/xe_pipe.tl): neither the next proposal on it
+                // nor its finalization (vt_parent_at) decodes it again
+                pr_ad_gl = imp_u(hdr, I_GAS_LIMIT);
+                pr_ad_gu = imp_u(hdr, I_GAS_USED);
+                pr_ad_bf = imp_u(hdr, I_BASE_FEE);
+                mem_copy(bufaddr(pr_ad_dig), out, 32);
+                vt_ad_built(out, bufaddr(pr_sr), num, ms, pr_ad_gl, pr_ad_gu, pr_ad_bf);
                 if vt_st[s] != VtSt.Valid && ovl_on() == 1 {
                     vtx_ovl_seal(out);
                 }
@@ -2916,7 +2998,9 @@ var pr_rt_n: u64;
                 vt_mark_ok(s);
                 vt_code[s] = 0;
                 vt_n_self = wadd(vt_n_self, 1);
-                if pr_fx_kid == 0 { vt_rewind(); }   // the forked child's state ends with it
+                // the state back at the tip by the tip's kept record, no
+                // decode of the tip (the forked child's state ends with it)
+                if pr_fx_kid == 0 { vt_rewind_rec(); }
                 return 1;
             }
         }
@@ -2959,6 +3043,15 @@ var pr_rt_n: u64;
 // State and parent record at parent: the tip, or a verified candidate
 // with its unfinalized ancestors applied. The number of those ancestors,
 // else VT_NONE with vt_propose_code set (the state rewound).
+// vt_fee_recipient on first use (pr_init and node/val_glue.tl nd_warm make
+// it at startup).
+@total fn pr_fee_buf() -> u64 {
+    if vt_fee_recipient == 0 {
+        vt_fee_recipient = nd_alloc(32);
+    }
+    return 0;
+}
+
 @span(parent, 32) fn pr_at_parent(parent: u64, ts_ms: Millis) -> u64 {
     let n = 0;
     let c = 0;
@@ -3030,9 +3123,7 @@ fn pr_fee_own(ts_ms: u64, ok: u64) -> u64 {
     if hd_iszero(bufaddr(vt_ctx_leader), 32) == 1 {
         return 0;
     }
-    if vt_fee_recipient == 0 {
-        vt_fee_recipient = nd_alloc(32);
-    }
+    pr_fee_buf();
     let r = dkg_fee_recipient(wadd(imp_p_number, 1), bufaddr(vt_ctx_leader), mem_sl(bufaddr(pr_fr), 32, 0, 20));
     if r != 0 {
         vt_n_fee_none = wadd(vt_n_fee_none, 1);
@@ -3234,7 +3325,7 @@ fn pr_dk_fix() -> u64 {
     store8(k + 30, x >> 8);
     store8(k + 31, x & 255);
     let real = mem_sl(d, PR_DK_SZ, PR_DK_H + 32 * (p % 256), 32);
-    if tp_if_sload(a, k, v) == IF_OK && mem_eq(v, imp_p_hash_m(), 32) == 1 {
+    if tp_if_sload(a, k, v) == IfRes.Ok && mem_eq(v, imp_p_hash_m(), 32) == 1 {
         tp_if_sstore(a, k, real);
     }
     pr_dk_sync();
@@ -3428,6 +3519,14 @@ var pr_sp_nsel: u64;
 var pr_sp_cap: u64;
 var vt_n_spec_built: u64;          // speculative blocks built
 var vt_n_spec_used: u64;           // ... of them proposed
+// The parent record pr_seal kept for the block it sealed last (vt_ad_built):
+// its digest and the header's gas limit, gas used and base fee (the state
+// root is pr_sr), for a forked child to hand to the validator (pr_fx_child,
+// header 368).
+var pr_ad_dig: [u8; 32];
+var pr_ad_gl: Gas;
+var pr_ad_gu: Gas;
+var pr_ad_bf: GasPrice;
 
 // The block this validator would propose at view on parent (the glue set
 // the consensus context): kept for vt_node_propose. 1 built, else 0.
@@ -3487,16 +3586,35 @@ var vt_n_spec_used: u64;           // ... of them proposed
 // would die with it: pr_fx_est keeps them, so the selection cap fits what
 // the children's parallel builds take, not the last inline build), 216
 // its pr_stg (PR_FX_STG), 320 / 328 the block's number and header ms
-// (vt_node_keep: the block stored without decoding it again); the block at PR_FX_HDR, the write set at
-// PR_FX_HDR + PR_FX_RAW.
+// (vt_node_keep: the block stored without decoding it again), 368 1 when
+// 376 / 384 / 392 / 400 hold its header's gas limit, gas used, base fee
+// and state root (32) from its seal (vt_ad_built: its parent record, so its
+// finalization decodes nothing), 432 the end of its write set and
+// receipts past PR_FX_HDR + PR_FX_RAW (the next child pre-faults that much);
+// the block at PR_FX_HDR, the write set at PR_FX_HDR + PR_FX_RAW.
 const PR_FX_SZ = 125829120;
 const PR_FX_HDR = 4096;
 const PR_FX_RAW = 33554432;
 const PR_FX_WAIT_MS = 200;         // past the build deadline, the child is not waited for
 const PR_FX_STG = 216;             // header: the child's pr_stg (PR_G_N words)
 const PR_FX_RX = 296;              // header: where the child's receipts are (0: none): count, log bytes, number, senders, kept, logs
-var pr_fx: u64;                    // the shared mapping, 0 none (pr_fork: nd_mmap_shared(PR_FX_SZ), its only assignment)
+var pr_fx: u64;                    // the shared mapping, 0 none (pr_fx_init: nd_region(PR_FX_SZ, 1), its only assignment)
 @span(return, PR_FX_SZ) fn pr_fxm() -> u64 { if pr_fx == 0 { exit(95); } return pr_fx; }
+var pr_fx_eb: u64;                 // the last taken child's block bytes (pr_fx_child pre-faults that much)
+var pr_fx_ee: u64;                 // and its write set's and receipts' end past PR_FX_HDR + PR_FX_RAW (header 432)
+
+// The mapping at startup (node/val_glue.tl, before any fork), mapped and
+// pre-faulted once (node/hex.tl nd_region): pr_fork maps nothing and the
+// validator's reads of a child's block, write set and receipts take no
+// first-touch fault. 0 when the mapping failed (pr_fork then builds in this
+// process, as pr_sp_build).
+fn pr_fx_init() -> u64 {
+    if pr_fx == 0 {
+        pr_fx = nd_region(PR_FX_SZ, 1);
+        nd_pool_note(pr_fx, PR_FX_SZ, ND_P_PR_FX);
+    }
+    return pr_fx;
+}
 var pr_ppid: u64;                  // the validator's pid: rcw workers and the build child die with it
 // The build child (pr_fork's) waits in pr_fx_pid[0] (node/import.tl)
 // from its fork until pr_fx_reap takes it out, and that token must end:
@@ -3639,6 +3757,17 @@ fn pr_fx_reap(st: u64) -> u64 {
     rcw_ro = 1; pr_fx_kid = 1;                     // the recovery ring's posts are the validator's; pr_seal leaves the state at the block
     rcw_own(); state_cow_own();                    // and its workers; its trie writes copy the paths it shares
     let h = pr_fxm();
+    // the pages it writes, mapped in one call per range: a shared
+    // mapping's page tables are not copied at fork (docs/ENGINE.md 10.10),
+    // so each would be a fault here otherwise; the header and as much of
+    // the block, the write set and the receipts as the last child wrote
+    let eb = pr_fx_eb;
+    if eb > PR_FX_RAW { eb = PR_FX_RAW; }
+    let ee = pr_fx_ee;
+    if ee > PR_FX_SZ - PR_FX_HDR - PR_FX_RAW { ee = PR_FX_SZ - PR_FX_HDR - PR_FX_RAW; }
+    nd_prefault(mem_sl(h, PR_FX_SZ, 0, PR_FX_HDR), PR_FX_HDR, 0);
+    nd_prefault(mem_sl(h, PR_FX_SZ, PR_FX_HDR, eb), eb, 0);
+    nd_prefault(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, ee), ee, 0);
     let st = 3;
     let pb = imp_px_blocks;
     let pp = imp_px_rep;
@@ -3664,6 +3793,14 @@ fn pr_fx_reap(st: u64) -> u64 {
                 mem_copy(h + PR_FX_HDR, vt_raw[s], vt_len[s]);
                 store64(h + 16, vt_len[s]);
                 store64(h + 320, vt_num[s]); store64(h + 328, vt_ms[s]);
+                // its parent record (pr_seal's vt_ad_built), so the
+                // validator's finalization of it decodes nothing
+                store64(h + 368, 0);
+                if mem_eq(bufaddr(pr_ad_dig), h + 136, 32) == 1 {
+                    store64(h + 376, pr_ad_gl); store64(h + 384, pr_ad_gu); store64(h + 392, pr_ad_bf);
+                    mem_copy(h + 400, bufaddr(pr_sr), 32);
+                    store64(h + 368, 1);
+                }
                 store64(h + 24, w);
                 store64(h + 64, pr_ms);
                 store64(h + 72, pr_ms_sel);
@@ -3679,7 +3816,11 @@ fn pr_fx_reap(st: u64) -> u64 {
                 // its receipts (pr_seal's vt_rx_save) after the write set:
                 // the validator keeps them for its RPC, so vt_fin_ovl
                 // commits the block without executing it again for them
-                vt_rx_put(h + 136, h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW + (w + 7) / 8 * 8, PR_FX_RX);
+                let e = (w + 7) / 8 * 8;
+                if vt_rx_put(h + 136, h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW + e, PR_FX_RX) == 1 {
+                    e = wadd(e, wadd(24, wadd(wmul(imp_kept_n, 64), imp_kept_used)));
+                }
+                store64(h + 432, e);           // the write set's and receipts' end (pr_fx_ee)
             }
         }
     }
@@ -3711,8 +3852,7 @@ fn pr_fx_reap(st: u64) -> u64 {
         return pr_sp_build(parent, view, ts_ms);
     }
     if pr_fx == 0 {
-        pr_fx = nd_mmap_shared(PR_FX_SZ);
-        nd_pool_note(pr_fx, PR_FX_SZ, ND_P_PR_FX);
+        return pr_sp_build(parent, view, ts_ms);     // no mapping (pr_fx_init): built here
     }
     let h = pr_fxm();
     pr_fx_gen = wadd(pr_fx_gen, 1);
@@ -3724,6 +3864,7 @@ fn pr_fx_reap(st: u64) -> u64 {
     store64(h + 56, ts_ms);
     mem_copy(h + 104, parent, 32);
     store64(h + PR_FX_RX, 0);
+    store64(h + 368, 0);
     pr_fx_t0 = imp_now_ms();
     pb_fx_fork(view);                               // TL_BP=1: the child's parts, when we lead view (node/pr_bp.tl)
     let c = pr_fx_spawn(parent, view, ts_ms);
@@ -3755,13 +3896,34 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
     let h = pr_fxm();
     let ok = 0;
     let wn = mem_ld64(h, PR_FX_SZ / 8, 3);      // the write set's length (a bad one: not loaded)
-    if vtx_ovl_open(at) == IF_OK && pr_x_begin_block(s) == IF_OK && wn <= PR_FX_SZ - PR_FX_HDR - PR_FX_RAW && ovl_load(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, wn), wn) == IF_OK && vtx_ovl_seal(mem_sl(h, PR_FX_SZ, 136, 32)) == IF_OK { ok = 1; }
-    vt_rewind();
+    if vtx_ovl_open(at) == IfRes.Ok && pr_x_begin_block(s) == IfRes.Ok && wn <= PR_FX_SZ - PR_FX_HDR - PR_FX_RAW && ovl_load(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, wn), wn) == IfRes.Ok && vtx_ovl_seal(mem_sl(h, PR_FX_SZ, 136, 32)) == IfRes.Ok { ok = 1; }
+    vt_rewind_rec();                            // the tip by its kept record (no decode)
     if ok == 0 { vt_n_spec_lost = wadd(vt_n_spec_lost, 1); return 0; }
     vt_mark_ok(s);
     vt_code[s] = 0;
     vt_n_self = wadd(vt_n_self, 1);
     return 1;
+}
+
+// The child's finished block at dig kept (pr_fx_take: the child decoded
+// it), its slot returned (VT_N when not kept). On parent: the next child
+// pre-faults as much as this one wrote (pr_fx_child), and its parent
+// record comes from the child's seal (vt_ad_built).
+@span(dig, 32, parent, 32) fn pr_fx_keep(dig: u64, parent: u64) -> u64 {
+    let h = pr_fxm();
+    vt_node_keep(dig, h + PR_FX_HDR, load64(h + 16), load64(h + 320), load64(h + 328), h + 104);
+    let s = vt_find(dig);
+    if s >= VT_N || mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 0 {
+        return s;
+    }
+    pr_fx_eb = load64(h + 16);
+    if pr_fx_eb > PR_FX_RAW { pr_fx_eb = PR_FX_RAW; }
+    pr_fx_ee = load64(h + 432);
+    if pr_fx_ee > PR_FX_SZ - PR_FX_HDR - PR_FX_RAW { pr_fx_ee = PR_FX_SZ - PR_FX_HDR - PR_FX_RAW; }
+    if load64(h + 368) == 1 {
+        vt_ad_built(dig, h + 400, load64(h + 320), load64(h + 328), load64(h + 376), load64(h + 384), load64(h + 392));
+    }
+    return s;
 }
 
 // Takes the child's block for view on parent (1, its digest at out), else
@@ -3815,8 +3977,7 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
     imp_px_rep = wadd(imp_px_rep, load64(h + 176));
     imp_px_run = wadd(imp_px_run, load64(h + 184));
     let dig = h + 136;
-    vt_node_keep(dig, h + PR_FX_HDR, load64(h + 16), load64(h + 320), load64(h + 328), h + 104);   // the child decoded it
-    let s = vt_find(dig);
+    let s = pr_fx_keep(dig, parent);
     if s >= VT_N || mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 0 {
         vt_n_spec_lost = wadd(vt_n_spec_lost, 1);
         return 0;
@@ -3892,4 +4053,3 @@ unitless pr_spec_classify.ts "milliseconds, divided by 1000 inline into imp_hf_a
 unitless pr_block_decode.gas "gas used, kept u64: this one-line forwarder is inlined where callers pass the literal 0, and tl0c binds a literal argument as an immediate only for a parameter spelled u64 (a unit here changes the ELF)";
 unitless pr_block.gas "gas used, kept u64: this one-line forwarder is inlined where callers pass the literal 0, and tl0c binds a literal argument as an immediate only for a parameter spelled u64 (a unit here changes the ELF)";
 unitless pr_fee_own.ts_ms "milliseconds, kept plain: its copy ts goes to imp_hf_at's Timestamp divided by 1000, and typing it would need a typed let, which stops tl0c inlining this function (an ELF change)";
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

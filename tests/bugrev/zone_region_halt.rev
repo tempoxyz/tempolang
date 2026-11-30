@@ -9,5 +9,5 @@ class=capacity
 fix="#460 f7e06ea4"
 file=node/pc_zone.tl
 edit='s/    if m > ZC_MAXM \{\n        return 2;\n    \}\n/    if m > ZC_MAXM {\n        rt_fatal(2);\n    }\n/'
-test='sh scripts/meter.sh --halts'
-want='halts_input [0-9]+ sites is not <= the ratchet'
+test='sh scripts/meter.sh --halts-in src-tl/node/pc_zone.tl:zc_closed_loop 1'
+want='zc_closed_loop has [0-9]+ halt sites, more than 1'

@@ -194,7 +194,7 @@ sb_collect() {
   SB_WPROC=$(awk '{ w[$1] = $2 } END { for (p in w) s += w[p]; print s + 0 }' "$SB_WF" 2> /dev/null)
   SB_CPU_PROC=$(awk -v hz="$(getconf CLK_TCK)" '{ c[$1] = $3 } END { for (p in c) s += c[p]; print int(s * 1000 / hz) }' "$SB_WF" 2> /dev/null)
   rm -f "$SB_WF" "$SB_WF.s"
-  SB_CPU_MS= SB_CG_PEAK= SB_WCG= SB_RCG= SB_OOM=0
+  SB_CPU_MS= SB_CG_PEAK= SB_CG_MAX= SB_CG_HIGHEV= SB_CG_MAXEV= SB_CG_OOMEV= SB_WCG= SB_RCG= SB_OOM=0
   if [ -z "$SB_CG" ]; then
     SB_CPU_MS=$SB_CPU_PROC # sampled: misses up to SB_TICK of each process's end
   else
@@ -202,6 +202,14 @@ sb_collect() {
     SB_CG_PEAK=$(cat "$SB_CG/memory.peak" 2> /dev/null || :)
     SB_WCG=$(sb_cg_io wbytes); SB_RCG=$(sb_cg_io rbytes)
     _k=$(awk '$1 == "oom_kill" { print $2 }' "$SB_CG/memory.events" 2> /dev/null || :)
+    # the cap as the cgroup held it (memory.max, bytes: MEM_CAP) and its
+    # memory.events: high (over memory.high, throttled; none is set here),
+    # max (an allocation met memory.max and reclaimed to go on), oom (the
+    # cap could not be met)
+    SB_CG_MAX=$(cat "$SB_CG/memory.max" 2> /dev/null || :)
+    SB_CG_HIGHEV=$(awk '$1 == "high" { print $2 }' "$SB_CG/memory.events" 2> /dev/null || :)
+    SB_CG_MAXEV=$(awk '$1 == "max" { print $2 }' "$SB_CG/memory.events" 2> /dev/null || :)
+    SB_CG_OOMEV=$(awk '$1 == "oom" { print $2 }' "$SB_CG/memory.events" 2> /dev/null || :)
     [ "${_k:-0}" = 0 ] || SB_OOM=1
     for p in $(cat "$SB_CG/cgroup.procs" 2> /dev/null); do kill -KILL "$p" 2> /dev/null || :; done
     sleep 0.2; rmdir "$SB_CG" 2> /dev/null || :

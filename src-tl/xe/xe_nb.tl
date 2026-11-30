@@ -455,7 +455,7 @@ fn xe_init() -> u64 {
         return xe_hot_put(ok, env);
     }
     xe_bwhy = 1;
-    if xe_mode == 0 || ok == 0 || n == 0 || n > IMP_MAX_TX {
+    if xe_mode == 0 || ok != 1 || n == 0 || n > IMP_MAX_TX {
         return 0;
     }
     xe_bwhy = 2;
@@ -1675,7 +1675,7 @@ fn xe_leave() -> u64 {
 
 // ---- the hook --------------------------------------------------------------
 
-// Block transaction k (pool slot t): IF_OK with exec_tx's outputs when xe
+// Block transaction k (pool slot t): IfRes.Ok with exec_tx's outputs when xe
 // ran it, else XE_PASS with xe's writes in the node state and exec's cache
 // dropped (xe_leave), and the caller runs exec_tx.
 @span(env, BE_SIZE) fn xe_run_tx(k: u64, t: u64, env: u64) -> u64 {
@@ -1692,7 +1692,7 @@ fn xe_leave() -> u64 {
         if k == xe_k0 + xe_nt && xe_nt < xe_ne && xe_nt < XE_RUNMAX {
             xe_take(xe_nt);
             xe_nt = xe_nt + 1;
-            return IF_OK;
+            return IfRes.Ok;
         }
         // the transaction the kernel stopped at, after the loop took every
         // one before it: the state is the one the kernel refused it in, so
@@ -1717,7 +1717,7 @@ fn xe_leave() -> u64 {
         return XE_PASS;
     }
     if xe_in == 0 {
-        if tp_bat_flush() != IF_OK {
+        if tp_bat_flush() != IfRes.Ok {
             xe_pass1(1);
             return XE_PASS;
         }
@@ -1750,7 +1750,7 @@ fn xe_leave() -> u64 {
     xe_ne = e;
     xe_take(0);
     xe_nt = 1;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // Block transaction k is the next of xe's run (xe_run_tx takes it from the
@@ -1830,4 +1830,3 @@ fn xe_summary() -> u64 {
     return 0;
 }
 unitless xe_ts "the address of run transaction i's XE_TS-byte scratch (xe_tsm's), not a timestamp";
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

@@ -30,14 +30,14 @@ fn gv_quantity(p: u64) -> u64 {
 
 fn gv_account() -> u64 {
     let addr = js_t0;
-    js_want(JS_STR);
-    js_want(JS_COLON);
+    js_want(JsTok.Str);
+    js_want(JsTok.Colon);
     let bal = JS_NONE;
     let nonce = JS_NONE;
     let code = JS_NONE;
     let st = JS_NONE;
-    js_want(JS_LBRACE);
-    if js_tok != JS_RBRACE {
+    js_want(JsTok.LBrace);
+    if js_tok != JsTok.RBrace {
         let lp = 0;
         while lp < JS_STEPS fuel JS_STEPS {
             lp = lp + 1;
@@ -45,9 +45,9 @@ fn gv_account() -> u64 {
             let k_nonce = js_str_is(5, js_w('n', 'o', 'n', 'c', 'e', 0, 0, 0));
             let k_code = js_str_is(4, js_w('c', 'o', 'd', 'e', 0, 0, 0, 0));
             let k_st = js_str_is(7, js_w('s', 't', 'o', 'r', 'a', 'g', 'e', 0));
-            js_want(JS_STR);
-            js_want(JS_COLON);
-            if js_tok != JS_NULL {
+            js_want(JsTok.Str);
+            js_want(JsTok.Colon);
+            if js_tok != JsTok.Null {
                 if k_bal {
                     bal = js_t0;
                 }
@@ -62,14 +62,14 @@ fn gv_account() -> u64 {
                 }
             }
             js_skip_value();
-            if js_tok == JS_COMMA {
+            if js_tok == JsTok.Comma {
                 js_next();
                 continue;
             }
             break;
         }
     }
-    js_want(JS_RBRACE);
+    js_want(JsTok.RBrace);
     let resume = js_t0;
     js_seek(addr);
     put('A');
@@ -89,36 +89,36 @@ fn gv_account() -> u64 {
     put(10);
     if st <= JS_CAP {
         js_seek(st);
-        js_want(JS_LBRACE);
-        if js_tok != JS_RBRACE {
+        js_want(JsTok.LBrace);
+        if js_tok != JsTok.RBrace {
             let lp = 0;
             while lp < JS_STEPS fuel JS_STEPS {
                 lp = lp + 1;
                 put('K');
                 put(' ');
                 js_put_hexfield(64);
-                js_want(JS_STR);
-                js_want(JS_COLON);
+                js_want(JsTok.Str);
+                js_want(JsTok.Colon);
                 put(' ');
                 js_put_hexfield(0);
-                js_want(JS_STR);
+                js_want(JsTok.Str);
                 put(10);
-                if js_tok == JS_COMMA {
+                if js_tok == JsTok.Comma {
                     js_next();
                     continue;
                 }
                 break;
             }
         }
-        js_want(JS_RBRACE);
+        js_want(JsTok.RBrace);
     }
     js_seek(resume);
     return 0;
 }
 
 fn gv_alloc() -> u64 {
-    js_want(JS_LBRACE);
-    if js_tok == JS_RBRACE {
+    js_want(JsTok.LBrace);
+    if js_tok == JsTok.RBrace {
         js_next();
         return 0;
     }
@@ -126,39 +126,39 @@ fn gv_alloc() -> u64 {
     while lp < JS_STEPS fuel JS_STEPS {
         lp = lp + 1;
         gv_account();
-        if js_tok == JS_COMMA {
+        if js_tok == JsTok.Comma {
             js_next();
             continue;
         }
         break;
     }
-    js_want(JS_RBRACE);
+    js_want(JsTok.RBrace);
     return 0;
 }
 
 fn main() -> u64 {
     js_init();
-    js_want(JS_LBRACE);
-    if js_tok != JS_RBRACE {
+    js_want(JsTok.LBrace);
+    if js_tok != JsTok.RBrace {
         let lp = 0;
         while lp < JS_STEPS fuel JS_STEPS {
             lp = lp + 1;
             let k_alloc = js_str_is(5, js_w('a', 'l', 'l', 'o', 'c', 0, 0, 0));
-            js_want(JS_STR);
-            js_want(JS_COLON);
+            js_want(JsTok.Str);
+            js_want(JsTok.Colon);
             if k_alloc {
                 gv_alloc();
             } else {
                 js_skip_value();
             }
-            if js_tok == JS_COMMA {
+            if js_tok == JsTok.Comma {
                 js_next();
                 continue;
             }
             break;
         }
     }
-    js_want(JS_RBRACE);
+    js_want(JsTok.RBrace);
     js_end();
     if argc() > 1 {
         let n = gv_argv1();
@@ -191,4 +191,3 @@ fn main() -> u64 {
     flush();
     return 0;
 }
-@kinds("a test or tool driver: compares its JS_ kinds as numbers");

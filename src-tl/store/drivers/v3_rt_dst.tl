@@ -108,7 +108,8 @@
 // their step and kind (1-6 account fields and aexists, 7 a slot, 11-12
 // the position, 13-20 an operation's result, 21 live versions or wipes
 // left after every block was dropped, 22 entries left after evicting
-// everything). Exit status 1 when N > 0.
+// everything, 33 an idle eviction pass right after one that ended over
+// budget walked instead of skipping). Exit status 1 when N > 0.
 
 const RD_NA = 12;
 const RD_NS = 24;
@@ -1119,6 +1120,17 @@ fn rd_commit() -> u64 {
 fn rd_evict(abud: u64, sbud: u64) -> u64 {
     rr_lag_lim();
     rd_evicted = wadd(rd_evicted, v3t_evict(v3t_own(0), abud, sbud));
+    if v3t_open == V3T_NONE && (v3t_stat(0) > abud || v3t_stat(1) > sbud) {
+        // over budget: what is left is pinned or was referenced in the
+        // pass's first round, so the idle pass at once skips (no walk)
+        let k = v3t_stat(14);
+        let g = v3t_evict_idle(v3t_own(0), abud, sbud);
+        if g != 0 || v3t_stat(14) != wadd(k, 1) {
+            rd_bad(33, abud, sbud, g, v3t_stat(14));
+        }
+    } else {
+        rd_evicted = wadd(rd_evicted, v3t_evict_idle(v3t_own(0), abud, sbud));
+    }
     rd_xe_chk();
     return 0;
 }

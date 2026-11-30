@@ -50,10 +50,17 @@ var rg_nv: u64;
 
 // The cache entry of store slot s (s < RS_SLOTS), filled from its block
 // when stale: its first word in rg_cache. A slot past RS_SLOTS halts.
-fn rg_block(s: u64) -> u64 {
+// rg_block's cache, mapped on first use (at startup by node/val_glue.tl
+// nd_warm).
+@total fn rg_cache_buf() -> u64 {
     if rg_cache == 0 {
         rg_cache = nd_mmap(RG_CN);
     }
+    return 0;
+}
+
+fn rg_block(s: u64) -> u64 {
+    rg_cache_buf();
     if s >= RS_SLOTS {
         exit(99);
     }

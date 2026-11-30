@@ -22,7 +22,7 @@
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
 #              engine's drivers, src-tl/tests/xe_*, also in drivers,
-#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/big.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
+#              tests/xe/run.sh when present, tests/xe/fe.sh, tests/xe/fp.sh, tests/xe/in.sh (twice: TL_XE_ADM_PROC=0 too), tests/xe/big.sh, tests/xe/vfy.sh, tests/xe/lat.sh, tests/xe/multi.sh, and xe's block
 #              pipeline tests/node/xe_pipe, also in val_full, and the xe
 #              validators on tests/node/pipe_devnet: xe_d3, xe_rpc),
 #              val_full (and par), sync_bench, fin_follow; tlnet, bloat and rpconly run only when named
@@ -956,6 +956,17 @@ if [ -f tests/node/val_full/run.sh ] && grp val_full && want val_full; then
   took val_full
 fi
 
+# The split full validator's RPC with r3's roots (tests/node/spv_rpc/run.sh:
+# tests/node/pipe_devnet, TL_FULL_R3=1): a proof and calls at an older block
+# answered (unavailable in the mempool process, which cannot take r3's
+# roots, instead of halting it), eth_blockNumber within a second after
+# them, and the node stopping when its mempool process dies.
+if [ -f tests/node/spv_rpc/run.sh ] && grp val_full && want spv_rpc && command -v python3 > /dev/null; then
+  if bash tests/node/spv_rpc/run.sh > "$T/spv_rpc.log" 2>&1; then ok "spv_rpc ($(grep -c '^spv_rpc: ok ' "$T/spv_rpc.log") checks)"; else bad spv_rpc "$(grep FAIL "$T/spv_rpc.log" | head -n 3 | tr '
+' ' ')"; fi
+  took spv_rpc
+fi
+
 # In-block parallel execution (tests/node/par/run.sh): TL_PAR=2 and 3 import
 # the mixed devnet run with the same blk lines as the sequential import, the
 # unchecked canary breaks the chain, and tests/node/run.sh passes under TL_PAR.
@@ -1311,14 +1322,45 @@ if [ -f tests/xe/big.sh ] && grp xe && want xe_big; then
   took xe_big
 fi
 
+# The verifier's regression test (tests/xe/vfy.sh): an xe chain's block store
+# replayed by a STATE_FILES=full FULL_R3=0 validator (xe_box.sh verify's,
+# no r3), clean, then with one block's state root corrupted twice: the
+# replay stops at that block, the self-consistent copy with E_STATE_ROOT
+if [ -f tests/xe/vfy.sh ] && grp xe && want xe_vfy; then
+  if bash tests/xe/vfy.sh > "$T/xe_vfy.log" 2>&1; then ok "xe_vfy ($(tail -n 1 "$T/xe_vfy.log" | cut -c1-200))"; else bad xe_vfy "$(grep FAIL "$T/xe_vfy.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_vfy
+fi
+
 # xe on every validator of a four-validator network (tests/xe/multi.sh:
-# TL_XE=3 TL_XE_MULTI=1 on each, load fed to two validators' mempools at
+# TL_XE=3 with TL_XE_MULTI on (its default) on each, load fed to two validators' mempools at
 # once; the same digests, the same chain over all four RPCs, every validator
 # proposing through xe, the full node importing the chain with every root
 # checked).
 if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi; then
   if bash tests/xe/multi.sh > "$T/xe_multi.log" 2>&1; then ok "xe_multi ($(grep 'xe proposals with' "$T/xe_multi.log" | head -n 1 | cut -c10-200))"; else bad xe_multi "$(grep FAIL "$T/xe_multi.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_multi
+fi
+# The same network with TL_XE_VERIFY=1 (tests/xe/multi.sh VERIFY=1: each
+# validator verifies the others' blocks through xe's kernel and keeps its
+# cache across them; the receipts of the biggest block the same over all
+# four RPCs), and NEG=1: one validator's canary block (a balance one
+# higher, so a wrong state root) refused by the other three through xe's
+# verify path with E_STATE_ROOT.
+if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi_verify; then
+  if VERIFY=1 bash tests/xe/multi.sh > "$T/xe_multi_verify.log" 2>&1; then ok "xe_multi_verify ($(grep 'xe verify (' "$T/xe_multi_verify.log" | head -n 1 | cut -c10-220))"; else bad xe_multi_verify "$(grep FAIL "$T/xe_multi_verify.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_multi_verify
+fi
+if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi_neg; then
+  if NEG=1 bash tests/xe/multi.sh > "$T/xe_multi_neg.log" 2>&1; then ok "xe_multi_neg ($(grep 'canary block' "$T/xe_multi_neg.log" | head -n 1 | cut -c20-220))"; else bad xe_multi_neg "$(grep FAIL "$T/xe_multi_neg.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_multi_neg
+fi
+# Hot transactions gossiped (tests/xe/multi.sh GOSSIP=1 VERIFY=1: xe's
+# intake with TL_XE_GOSSIP=1 on every validator, the hot transfers sent to
+# one validator's RPC only; every validator then leads blocks with hot
+# transactions, so the other three had them by gossip).
+if [ -f tests/xe/multi.sh ] && grp xe && want xe_multi_gossip; then
+  if GOSSIP=1 VERIFY=1 bash tests/xe/multi.sh > "$T/xe_multi_gossip.log" 2>&1; then ok "xe_multi_gossip ($(grep 'xe proposals with' "$T/xe_multi_gossip.log" | head -n 1 | cut -c10-200))"; else bad xe_multi_gossip "$(grep FAIL "$T/xe_multi_gossip.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took xe_multi_gossip
 fi
 
 # One keep-alive sender's answer latency through xe's intake (tests/xe/lat.sh:

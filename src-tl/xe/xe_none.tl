@@ -16,8 +16,16 @@
 @total fn xe_leave() -> u64 { return 0; }
 @total fn xe_summary() -> u64 { return 0; }
 @total fn xe_hot_base() -> u64 { return 0; }
+@total fn xe_hot_skip() -> u64 { return 0; }
+// node/voter.tl vt_apply, around a block's imp_execute: xe/xe_x3v.tl's
+// verify path (TL_XE_VERIFY=1)
+@total fn xe_vfy_begin(hdr: u64) -> u64 { return 0; }
+@total fn xe_vfy_end(e: u64) -> u64 { return 0; }
 // node/voter.tl: a block finalized (its digest); xe_pipe.tl's frees the refs of
 // xe's sealed block with that digest
 @total @span(d32, 32) fn xe_fin_note(d32: u64) -> u64 { return 0; }
 // node/voter.tl: a finalized block's kept hashes from xe's records (xe_pipe.tl); none here
 @total @span(d32, 32) fn xe_fin_hx(d32: u64) -> u64 { return 0; }
+// node/val_glue.tl node_start's startup call: xe's buffers mapped before the
+// forks (src-tl/xe/xe_glue.tl xe_warm); nothing without xe.
+@init @total fn xe_warm() -> u64 { return 0; }

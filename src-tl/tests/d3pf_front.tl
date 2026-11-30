@@ -208,7 +208,7 @@ fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
     // the forked seen-slot reader (src-tl/tests/d3rs_front.tl, TL_D3RS_T)
     drs_tick();
     d3pf_init();
-    if r == IF_OK && d3pf_on != 0 && d3pf_on != 3 && d_addrs != 0 {
+    if r == IfRes.Ok && d3pf_on != 0 && d3pf_on != 3 && d_addrs != 0 {
         dpf_split();
         if d3pf_blk == 0 {
             // the draw made all the same, so later blocks draw as without
@@ -218,7 +218,7 @@ fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
             dpf_keys();
         }
     }
-    if r == IF_OK && d3pf_on != 0 && d3pf_may() == 1 {
+    if r == IfRes.Ok && d3pf_on != 0 && d3pf_may() == 1 {
         d3pf_tick();
     }
     return r;
@@ -239,4 +239,3 @@ fn state_abort() -> u64 { return bk_state_abort(); }
 @span(addr20, 20) fn state_exists(addr20: u64) -> u64 { return bk_state_exists(addr20); }
 @span(addr20, 20) fn state_has_storage(addr20: u64) -> u64 { return bk_state_has_storage(addr20); }
 @span(addr20, 20) fn state_destroy(addr20: u64) -> u64 { return bk_state_destroy(addr20); }
-@kinds("a test or tool driver: compares its IF_ kinds as numbers");

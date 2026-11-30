@@ -3061,30 +3061,30 @@ fn tlg_tip403_registry_compound_policy_data(a: u64) -> u64 {
     return 0;
 }
 
+var tlg_tip403_registry_wb: [u8; 1216];
 var tlg_tip403_registry_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1216) fn tlg_tip403_registry_ws() -> u64 {
+@once @span(return, 1216) fn tlg_tip403_registry_ws() -> u64 {
     if tlg_tip403_registry_w == 0 {
-        tlg_tip403_registry_w = arena_alloc(1216);
-        lr_zero(tlg_tip403_registry_w);
-        lr_set(tlg_tip403_registry_w + 544, 0, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 576, 2, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 608, 18446744073709551615, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 640, 0, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 672, 1, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 704, 2, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 736, 0, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 768, 1, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 800, 0, 0, 2970353664, 0);
-        lr_set(tlg_tip403_registry_w + 832, 1, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 864, 2, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 896, 3, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 928, 4, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 960, 0, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 992, 1, 0, 0, 0);
-        lr_set(tlg_tip403_registry_w + 1024, 2, 0, 0, 0);
+        tlg_tip403_registry_w = 1;
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 544, 0, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 576, 2, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 608, 18446744073709551615, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 640, 0, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 672, 1, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 704, 2, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 736, 0, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 768, 1, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 800, 0, 0, 2970353664, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 832, 1, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 864, 2, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 896, 3, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 928, 4, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 960, 0, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 992, 1, 0, 0, 0);
+        lr_set(bufaddr(tlg_tip403_registry_wb) + 1024, 2, 0, 0, 0);
     }
-    return tlg_tip403_registry_w;
+    return bufaddr(tlg_tip403_registry_wb);
 }
 
 @pre(c < 16) @span(return, 32) fn tlg_tip403_registry_const(c: u64) -> u64 {
@@ -3154,7 +3154,7 @@ var tlg_tip403_registry_w: u64;
 }
 // ---- node bindings (gen0, from the program's node declarations) ----
 
-var tlg_tip403_registry_nb: u64;
+var tlg_tip403_registry_nb: [u8; 864];
 var tlg_tip403_registry_m: u64;
 var tlg_tip403_registry_err: PcStatus;
 
@@ -3170,26 +3170,17 @@ var tlg_tip403_registry_a0: [u8; 32];
     rt_fatal(98);
     return bufaddr(tlg_tip403_registry_a0);
 }
-var tlg_tip403_registry_pb: u64;
+var tlg_tip403_registry_pb: [u8; 288];
 var tlg_tip403_registry_pl: u64;
 var tlg_tip403_registry_pd: u64;
 var tlg_tip403_registry_pc: u64;
 // Mutable account words have their own scratch, separate from the
 // precompile slot and the caller's key/value words. No slot-only cache:
 // account identity is part of every access, including a read before write.
-var tlg_tip403_registry_ab: u64;
+var tlg_tip403_registry_ab: [u8; 128];
 
-@once @span(return, 128) fn tlg_tip403_registry_abuf() -> u64 {
-    if tlg_tip403_registry_ab != 0 {
-        return tlg_tip403_registry_ab;
-    }
-    tlg_tip403_registry_ab = nd_alloc(128);
-    if tlg_tip403_registry_ab != 0 {
-        hd_zero(tlg_tip403_registry_ab, 128);
-        return tlg_tip403_registry_ab;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(128);
+@total @span(return, 128) fn tlg_tip403_registry_abuf() -> u64 {
+    return bufaddr(tlg_tip403_registry_ab);
 }
 
 @grant(rawstate) @span(d, 32, k0, 32) @pre(off <= 32 && width <= 32) fn tlg_tip403_registry_aget(d: u64, k0: u64, slot: u64, off: u64, width: u64) -> u64 {
@@ -3267,17 +3258,8 @@ var tlg_tip403_registry_in_invalid_recovery_authority: u64;
 var tlg_tip403_registry_in_factory_is_tip20: u64;
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-@once @span(return, 864) fn tlg_tip403_registry_nw() -> u64 {
-    if tlg_tip403_registry_nb != 0 {
-        return tlg_tip403_registry_nb;
-    }
-    tlg_tip403_registry_nb = nd_alloc(864);
-    if tlg_tip403_registry_nb != 0 {
-        hd_zero(tlg_tip403_registry_nb, 864);
-        return tlg_tip403_registry_nb;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(864);
+@total @span(return, 864) fn tlg_tip403_registry_nw() -> u64 {
+    return bufaddr(tlg_tip403_registry_nb);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.
@@ -3659,17 +3641,8 @@ var tlg_tip403_registry_in_factory_is_tip20: u64;
 // three words it read and did not write (slot and word at + 96, + 160,
 // + 224), as the reference reads a struct once into a local: a read of one
 // of them is not loaded again; any write forgets them.
-@once @span(return, 288) fn tlg_tip403_registry_pbuf() -> u64 {
-    if tlg_tip403_registry_pb != 0 {
-        return tlg_tip403_registry_pb;
-    }
-    tlg_tip403_registry_pb = nd_alloc(288);
-    if tlg_tip403_registry_pb != 0 {
-        hd_zero(tlg_tip403_registry_pb, 288);
-        return tlg_tip403_registry_pb;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(288);
+@total @span(return, 288) fn tlg_tip403_registry_pbuf() -> u64 {
+    return bufaddr(tlg_tip403_registry_pb);
 }
 
 @grant(rawstate) @span(return, 32) fn tlg_tip403_registry_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {

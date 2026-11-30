@@ -404,8 +404,10 @@ var dp_rkey: u64;
     q = rd_end;
     dp_has68 = 0;
     dp_has_tempo = 0;
+    // every capability is read (EIP-8: unknown ones are skipped); each
+    // takes at least one byte, so the message's length bounds the count
     let it = 0;
-    while cq < ce && it < 1024 fuel 1024 {
+    while cq < ce && it < DP_CAP fuel 4194304 {
         it = it + 1;
         if rlp_list(cq, ce) != 0 {
             return DpErr.Hello;
@@ -435,9 +437,8 @@ var dp_rkey: u64;
         cq = nx;
     }
     if cq < ce {
-        // past 1024 capabilities the old loop ran out of fuel (trapped)
-        rt_fatal(70);
-        return DpErr.None;
+        // more capabilities than the message has bytes: not reached
+        return DpErr.Hello;
     }
     if rlp_u64(q, le) != 0 {
         return DpErr.Hello;

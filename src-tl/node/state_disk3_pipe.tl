@@ -55,8 +55,6 @@ var d3p_have: u64;                 // 1: its root collected (d3p_root)
 var d3p_stale: u64;                // 1: the deferred block was written after its close
 var d3p_root: [u8; 32];
 var d3p_key: [u8; 16] = "TL_PIPE=";
-var d3p_kcn: [u8; 16] = "TL_D3P_CANARY=";
-var d3p_canary: u64;               // tests: 1 the keep at an attach stages with the open block shown, 2 the 5th root taken off by a bit
 // counters
 var d3p_n_defer: u64;
 var d3p_n_refuse: u64;
@@ -82,7 +80,8 @@ fn d3p_open() -> u64 {
     if d3_env_num(bufaddr(d3p_key), 8, 0, 0) == 1 {
         d3p_on = 1;
     }
-    d3p_canary = d3_env_num(bufaddr(d3p_kcn), 14, 0, 0);
+    // the test builds' canary knob (tests/d3_canary.tl; a no-op here)
+    d3t_p_env();
     d3p_clear();
     return 0;
 }
@@ -156,7 +155,7 @@ fn d3p_keep1(x: u64) -> u64 {
         if v3t_par(o) != x {
             return 0;
         }
-        if d3p_canary != 1 {
+        if d3t_p_shown() == 0 {
             v3t_veil(0);
         }
         d3s_keep(x);
@@ -205,9 +204,8 @@ fn d3p_take(keep: u64) -> u64 {
         d3s_take(d3p_bn, bufaddr(d3p_root));
         d3p_waitns = wadd(d3p_waitns, wsub(r3s_now(), t0));
         d3p_have = 1;
-        if d3p_canary == 2 && d3p_n_defer == 5 {
-            d3p_root[31] = d3p_root[31] ^ 1;
-        }
+        // the test builds' canary: a root off by a bit (tests/d3_canary.tl)
+        d3t_p_root(d3p_n_defer, bufaddr(d3p_root));
     }
     return d3p_apply(keep);
 }

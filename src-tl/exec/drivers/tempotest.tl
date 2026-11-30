@@ -250,7 +250,7 @@ fn tn_tx(to: u64, create: u64, data: u64, dlen: u64, value: u64, nonce: Nonce) -
     sx_touch_j(ei);
     sx_tx_end();
     chk(1202, acct_gone(ei), 1);
-    chk(1203, tp_write_back(), IF_OK);
+    chk(1203, tp_write_back(), IfRes.Ok);
     chk(1204, tn_acct(ea), 0);
     chk(1205, tn_sget(ea, 5), 0);
     chk(1206, acct_gone(ei), 0);
@@ -373,7 +373,7 @@ fn tn_tx(to: u64, create: u64, data: u64, dlen: u64, value: u64, nonce: Nonce) -
     chk(1501, tt_sval(cae), 9);
     tt_swrite(cae, w64(11));
     sx_tx_end();
-    chk(1502, tp_write_back(), IF_OK);
+    chk(1502, tp_write_back(), IfRes.Ok);
     chk(1503, tn_sget(ca, 5), 11);
     tp_miss = 0;                         // fresh addresses: nothing to load
     let round = 0;
@@ -389,7 +389,7 @@ fn tn_tx(to: u64, create: u64, data: u64, dlen: u64, value: u64, nonce: Nonce) -
             maxn = tt_acct_count();
         }
         sx_tx_end();
-        chk(1504, tp_write_back(), IF_OK);
+        chk(1504, tp_write_back(), IfRes.Ok);
         round = round + 1;
     }
     chk(1505, maxn < 65536, 1);

@@ -19,7 +19,10 @@
 //                      || and return anywhere are allowed on public
 //                      conditions, and a loop condition need only be public
 //   // ct-declassify: why   before a let or assignment: its value is
-//                      published on purpose (a verification verdict)
+//                      published on purpose (a verification verdict);
+//                      before an if in a ct-entry shell: its condition is
+//                      (as in crypto/cttaint.tl, which then still follows
+//                      what the calls before it wrote)
 //   // ct-trusted: why  before a statement: it may call functions outside
 //                      the checked ones (public table setup, the SHA-NI
 //                      JIT); counted in the summary
@@ -894,7 +897,8 @@ fn check_fn(f: u64, entry: u64) -> u64 {
             t = t + 1;
         } else if entry && id_is(t, W_IF) {
             let c = cond_end(t);
-            if !pub_range(t + 1, c) {
+            // (a declassified condition: a verdict the shell returns)
+            if !pub_range(t + 1, c) && tk_before(t) != T_DECL {
                 viol(t, R_BRANCH);
             }
             check_expr(t + 1, c, 1, 1);

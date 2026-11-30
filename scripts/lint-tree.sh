@@ -15,6 +15,12 @@
 #                   says so (check which table they belong in).
 #   merge markers   no tracked text file has a conflict marker line
 #                   (0b400075: tests/node/pc/p384.sh was committed with one)
+#   units copy      src-tl/units.tl declares the same domain units as
+#                   src-tl/rt.tl, line for line: programs that do not list
+#                   rt.tl (the store drivers and canaries) list units.tl,
+#                   and a unit added to one alone broke the other's builds
+#                   (9c96a0f7 declared them in rt.tl only: the store group
+#                   stopped building, error 24).
 #   generic env     no script takes BIN or ONLY from the environment
 #                   (${BIN:-...}, ${ONLY-...}) but the few whose interface
 #                   they are: scripts/test.sh and its runners select tests
@@ -61,5 +67,8 @@ g=$(printf '%s\n' "$files" | grep -E '[.](sh|run|heavy)$' | while read -r f; do
   [ -f "$f" ] && grep -nE '[$][{](BIN|ONLY)(:?[-=?+])' "$f" | grep -v '^[0-9]*:[[:space:]]*#' | sed "s|^|$f:|" | head -2
 done | head -5)
 [ -z "$g" ] || { echo "lint-tree: a script takes a generic name from the environment (test.sh selects tests by ONLY; BIN is whatever the host set): $(echo "$g" | cut -c1-120 | tr '\n' ';') name it for what it is (FOLLOW_BIN, TL_VAL_BIN, XE_M1_INPUTS)"; bad=1; }
+if [ -f src-tl/units.tl ] && [ -f src-tl/rt.tl ] && [ "$(grep '^unit ' src-tl/rt.tl)" != "$(grep '^unit ' src-tl/units.tl)" ]; then
+  echo "lint-tree: src-tl/units.tl and src-tl/rt.tl declare different units: keep their 'unit' lines identical"; bad=1
+fi
 [ $bad = 0 ] && echo "lint-tree: ok"
 exit $bad

@@ -25,7 +25,7 @@
 //
 // Status of every np_* step, the enum PcStatus: Ok, Rev (revert, np_out
 // holds the revert data), Oog (out of gas: exceptional halt, all gas
-// consumed), Uns (a path not modelled yet: the seam answers IF_UNAVAILABLE
+// consumed), Uns (a path not modelled yet: the seam answers IfRes.Unavailable
 // so the block counts as unavailable instead of wrong), NotPc: no precompile.
 //
 // Call context (tl-exec tempo.tl tp_pc_is_static / tp_pc_is_delegate, set
@@ -39,7 +39,7 @@
 enum PcStatus { Ok,     // the step succeeded: go on
     Rev,                // revert: np_out holds the revert data
     Oog,                // out of gas: exceptional halt, all gas consumed
-    Uns,                // a path not modelled yet (IF_UNAVAILABLE)
+    Uns,                // a path not modelled yet (IfRes.Unavailable)
     NotPc, }
 
 @deterministic;
@@ -47,7 +47,7 @@ enum PcStatus { Ok,     // the step succeeded: go on
 
 const NP_DEBUG = 0;       // 1: print "PCG <addr> <selector> <gas used> <status>" per call
 
-// Return or revert data: mmap reserves it and pages fill in as written, so the
+// Return or revert data: a static array whose pages fill in as written, so the
 // cap only bounds outputs no block gas limit could pay for (getAllowedCalls
 // reads one storage slot per word it returns).
 const NP_OUTCAP = 16777216;
@@ -59,8 +59,13 @@ var np_inited: u64;
 var np_w_buf: [u8; 2048];
 var np_b: u64;            // 4096 scratch bytes (np_pb: 0..2047, np_tb: 2048..)
 var np_b_buf: [u8; 4096];
-var np_out: u64;          // return / revert data
+var np_out: u64;          // return / revert data: bufaddr(np_outb), set by np_init
 var np_out_len: Len;
+var np_outb: [u8; NP_OUTCAP];
+
+@total @span(return, NP_OUTCAP) fn np_outb_at() -> u64 {
+    return bufaddr(np_outb);
+}
 
 @halts("unreviewed") @span(return, NP_OUTCAP) fn np_o() -> u64 {
     if np_out == 0 {
@@ -75,7 +80,7 @@ var np_now: u64;          // the block timestamp of the call (np_env's BE_TIMEST
 var np_bn: BlockNum;           // the block number of the call (np_env's BE_NUMBER)
 var np_flag: u64;         // boolean results of the np_* checks
 var np_pid: u64;          // transfer policy id result
-var np_nuns: u64;         // calls answered IF_UNAVAILABLE
+var np_nuns: u64;         // calls answered IfRes.Unavailable
 var np_nomint: u64;       // 1: TIP-1060 x->0 clears mint no credit (set_tip1060_storage_credit_minting(false))
 var np_uns_why: u64;      // reason code of the last PcStatus.Uns
 var np_ncalls: u64;
@@ -110,6 +115,29 @@ var np_evb: [u8; 160];
 var np_evdb: [u8; 256];
 var np_k: u64;            // 32-byte key scratch
 var np_v: u64;            // 32-byte value scratch
+// The 32-byte words np_init points the globals above at (np_cw): the
+// constant addresses (20 bytes, 12 zero) and ISSUER_ROLE, np_k and np_v,
+// and np_noncred_init's four.
+const NP_C_403 = 0;
+const NP_C_ZV = 1;
+const NP_C_FDC0 = 2;
+const NP_C_CRED = 3;
+const NP_C_CC = 4;
+const NP_C_VC = 5;
+const NP_C_DEX = 6;
+const NP_C_ISSUER = 7;
+const NP_C_K = 8;
+const NP_C_V = 9;
+const NP_C_NCTOK = 10;
+const NP_C_NCKC = 11;
+const NP_C_NCS1 = 12;
+const NP_C_NCS2 = 13;
+const NP_C_N = 14;
+var np_cb: [u8; 448];     // NP_C_N words of 32 bytes
+
+@total @span(return, 32) @pre(k < NP_C_N) fn np_cw(k: u64) -> u64 {
+    return bufaddr(np_cb) + 32 * k;
+}
 
 @once @total fn np_init() -> u64 {
     if np_inited == 1 {
@@ -118,18 +146,25 @@ var np_v: u64;            // 32-byte value scratch
     np_inited = 1;
     hd_init();
     np_b = bufaddr(np_b_buf);
-    np_out = nd_mmap(NP_OUTCAP);
-    np_a_403 = np_c20(0x403c0000);
-    hd_copy(bufaddr(np_akc), np_c20(0xaaaaaaaa), 32);
+    np_out = np_outb_at();
+    np_put20(np_cw(NP_C_403), 0x403c0000);
+    np_a_403 = np_cw(NP_C_403);
+    np_put20(bufaddr(np_akc), 0xaaaaaaaa);
     np_a_kc = np_akc_at();
-    np_a_zv = np_c20(0x5a560000);
-    hd_copy(bufaddr(np_agd), np_c20(0xb10c0000), 32);
+    np_put20(np_cw(NP_C_ZV), 0x5a560000);
+    np_a_zv = np_cw(NP_C_ZV);
+    np_put20(bufaddr(np_agd), 0xb10c0000);
     np_a_guard = np_agd_at();
-    np_a_fdc0 = np_c20(0xfdc00000);
-    np_a_cred = np_c20(0x10600000);
-    np_a_cc = np_c20(0xc077e000);
-    np_a_vc = np_c20(0xcccccccc);
-    np_a_dex = np_c20(0xdec00000);
+    np_put20(np_cw(NP_C_FDC0), 0xfdc00000);
+    np_a_fdc0 = np_cw(NP_C_FDC0);
+    np_put20(np_cw(NP_C_CRED), 0x10600000);
+    np_a_cred = np_cw(NP_C_CRED);
+    np_put20(np_cw(NP_C_CC), 0xc077e000);
+    np_a_cc = np_cw(NP_C_CC);
+    np_put20(np_cw(NP_C_VC), 0xcccccccc);
+    np_a_vc = np_cw(NP_C_VC);
+    np_put20(np_cw(NP_C_DEX), 0xdec00000);
+    np_a_dex = np_cw(NP_C_DEX);
     np_zf_a();
     np_put32(bufaddr(np_topb) + 32 * NP_T_TRANSFER, 0xddf252ad1be2c89b, 0x69c2b068fc378daa, 0x952ba7f163c4a116, 0x28f55a4df523b3ef);
     np_put32(bufaddr(np_topb) + 32 * NP_T_APPROVAL, 0x8c5be1e5ebec7d5b, 0xd14f71427d1e84f3, 0xdd0314c0f7b2291e, 0x5b200ac8c7c3b925);
@@ -143,11 +178,12 @@ var np_v: u64;            // 32-byte value scratch
     np_put32(bufaddr(np_topb) + 32 * NP_T_QTU, 0xa2bc96949c0ac82a, 0x2c9b213d46c45d74, 0x5e1e2567d1496b5e, 0x117d9c808ef004f3);
     np_put32(bufaddr(np_topb) + 32 * NP_T_LOGO, 0x85e241dac85a2158, 0x68931b91ac54f59c, 0xbac1b80f05dbc678, 0xb4376e4f2ce4c835);
     np_put32(bufaddr(np_topb) + 32 * NP_T_BAT, 0x9272a54543b703f7, 0x620d2c151ff14b83, 0x0f777d251b5f5667, 0x8d191a9009ee9f35);
-    np_r_issuer = np_c32(0x114e74f6ea3bd819, 0x998f78687bfcb11b, 0x140da08e9b7d222f, 0xa9c1f1ba1f2aa122);
+    np_put32(np_cw(NP_C_ISSUER), 0x114e74f6ea3bd819, 0x998f78687bfcb11b, 0x140da08e9b7d222f, 0xa9c1f1ba1f2aa122);
+    np_r_issuer = np_cw(NP_C_ISSUER);
     np_ev = bufaddr(np_evb);
     np_evd = bufaddr(np_evdb);
-    np_k = nd_alloc(32);
-    np_v = nd_alloc(32);
+    np_k = np_cw(NP_C_K);
+    np_v = np_cw(NP_C_V);
     return 0;
 }
 
@@ -169,6 +205,17 @@ var np_v: u64;            // 32-byte value scratch
 // bufaddr(np_agd), the guard's address np_a_guard, for checked code.
 @total @span(return, 32) fn np_agd_at() -> u64 {
     return bufaddr(np_agd);
+}
+
+// The 20-byte address whose first 4 bytes are hi32, the rest zero, into the
+// 32 bytes at p (np_c20 without the allocation).
+@total @span(p, 32) fn np_put20(p: u64, hi32: u64) -> u64 {
+    hd_zero(p, 32);
+    store8(p, (hi32 >> 24) & 255);
+    store8(p + 1, (hi32 >> 16) & 255);
+    store8(p + 2, (hi32 >> 8) & 255);
+    store8(p + 3, hi32 & 255);
+    return 0;
 }
 
 // 20-byte address whose first 4 bytes are hi32, the rest zero (32 allocated).
@@ -217,7 +264,11 @@ sealed Tip20Addr = np_is_tip20(a20);
 // T4+ (storage/evm.rs skip_cold_load): once the static part is paid, a
 // slot that is not warm while the frame has less gas than the cold
 // surcharge is not loaded at all and the access runs out of gas; its
-// account is still warmed. 1 when that happens to a20 / k32.
+// account is still warmed. 1 when that happens to a20 / k32. An account
+// with no slot in state.tl yet has no warm storage, so the access is
+// skipped without making it one (sx_lookup, as evm.tl ev_cold_acct_skip):
+// the warming would be taken back with the failed call, and the account
+// table only takes accounts whose cold surcharge was paid.
 // The charged accessors' raw lookups (docs/PROPERTIES.md, @after): every
 // call of these comes after an ev_use (a gas charge) on every path of its
 // caller (132 otherwise), and the accessors that use them (np_sload,
@@ -239,7 +290,10 @@ sealed Tip20Addr = np_is_tip20(a20);
     }
     let aw = np_tw(60);
     w_from_be(aw, a20, 0, 20);
-    let ai = sx_slot(aw);
+    if sx_lookup(aw) == 0 {
+        return 1;
+    }
+    let ai = sx_slot(aw);        // the slot it has
     let kw = np_tw(61);
     w_from_be(kw, k32, 0, 32);
     let e = sx_sfind(0, ai, kw, 0);
@@ -385,18 +439,21 @@ sealed Tip20Addr = np_is_tip20(a20);
 // x -> 0 clear of either mints no credit.
 var np_nc_on: u64;
 var np_nc_haskey: u64;
-var np_nc_tok: u64;      // 20 bytes
+var np_nc_tok: u64;      // 20 bytes (of np_cw's 32)
 var np_nc_kc: u64;       // 20 bytes: the keychain address
 var np_nc_s1: u64;       // 32 bytes
 var np_nc_s2: u64;       // 32 bytes
+var np_nc_inited: u64;
 
 @once @total fn np_noncred_init() -> u64 {
-    if np_nc_tok == 0 {
-        np_nc_tok = nd_alloc(20);
-        np_nc_kc = nd_alloc(20);
-        np_nc_s1 = nd_alloc(32);
-        np_nc_s2 = nd_alloc(32);
+    if np_nc_inited == 1 {
+        return 0;
     }
+    np_nc_inited = 1;
+    np_nc_tok = np_cw(NP_C_NCTOK);
+    np_nc_kc = np_cw(NP_C_NCKC);
+    np_nc_s1 = np_cw(NP_C_NCS1);
+    np_nc_s2 = np_cw(NP_C_NCS2);
     return 0;
 }
 
@@ -410,7 +467,7 @@ var np_nc_s2: u64;       // 32 bytes
 // slot, s2 (when haskey) the key's remaining-limit slot.
 @halts("unreviewed") @span(tok20, 20, kc20, 20, s1, 32, s2, 32) fn np_noncred_set(tok20: u64, kc20: u64, s1: u64, haskey: u64, s2: u64) -> u64 {
     np_noncred_init();
-    if np_nc_tok == 0 || np_nc_kc == 0 || np_nc_s1 == 0 || np_nc_s2 == 0 { exit(99); }   // np_noncred_init allocates all four
+    if np_nc_tok == 0 || np_nc_kc == 0 || np_nc_s1 == 0 || np_nc_s2 == 0 { exit(99); }   // np_noncred_init sets all four
     np_nc_on = 1;
     hd_copy(np_nc_tok, tok20, 20);
     hd_copy(np_nc_kc, kc20, 20);
@@ -562,20 +619,42 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
     return np_sstore(a20, k, v32);
 }
 
+// 1 when the account at word aw is warm in this transaction, read without
+// making it a slot: its slot's flag, or with no slot yet, whether its slot
+// would start warm (a precompile: tempo.tl tp_miss_acct).
+@total @span(aw, 32) fn np_acct_warm(aw: u64) -> u64 {
+    let f = sx_lookup(aw);
+    if f == 0 {
+        if tp_pcw_on == 1 && tp_pcw_is_s(aw) == 1 {
+            return 1;
+        }
+        return 0;
+    }
+    if f > SX_MAXA {
+        return 0;
+    }
+    return sx_warm[f - 1];
+}
+
 // with_account_info: sets np_flag = 1 when a20 has code (non-empty code hash;
 // code a lazy witness left out, tp_cmiss, has a non-empty hash).
+// The cold surcharge is charged before the account takes a slot in
+// state.tl, so an account the frame cannot pay for is not read and takes
+// no slot (with_loaded_account's skip of a cold load); the gas charged and
+// the out-of-gas answer are the same either way.
 @total fn np_acct_code(a20: u64) -> PcStatus {
     if ev_use(gp(GP_WARM)) == 0 {
         return PcStatus.Oog;
     }
     let aw = np_tw(62);
     w_from_be(aw, a20, 0, 20);
-    let i = sx_slot(aw);
-    if sx_warm_acct(i) {
+    if np_acct_warm(aw) == 0 {
         if ev_use(wsub(gp(GP_COLD_ACCOUNT), gp(GP_WARM))) == 0 {
             return PcStatus.Oog;
         }
     }
+    let i = sx_slot(aw);
+    sx_warm_acct(i);
     np_flag = 0;
     if acct_code_len(i) > 0 || tp_cmiss[i] == 1 {
         np_flag = 1;
@@ -832,10 +911,10 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
     }
     if st == PcStatus.Uns {
         np_nuns = wadd(np_nuns, 1);
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if st == PcStatus.NotPc {
-        return IF_NOT_PRECOMPILE;
+        return IfRes.NotPrecompile;
     }
     if_pc_out = np_out;
     if_pc_out_len = np_out_len;
@@ -843,7 +922,7 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
         if_pc_gas = gas;
         if_pc_out_len = 0;
         if_pc_success = 2;
-        return IF_OK;
+        return IfRes.Ok;
     }
     if_pc_gas = np_gas_used(gas, left);
     if st == PcStatus.Ok {
@@ -851,7 +930,7 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
     } else {
         if_pc_success = 0;
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // TIP-1114 configurable accounts (T14+): the [0xef] account code's shim
@@ -871,7 +950,7 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
     cf_gas = saved;
     if st == PcStatus.Uns {
         np_nuns = wadd(np_nuns, 1);
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if_pc_out = np_out;
     if_pc_out_len = np_out_len;
@@ -879,7 +958,7 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
         if_pc_gas = gas;
         if_pc_out_len = 0;
         if_pc_success = 2;
-        return IF_OK;
+        return IfRes.Ok;
     }
     if_pc_gas = np_gas_used(gas, left);
     if st == PcStatus.Ok {
@@ -887,7 +966,7 @@ var np_glb: [u8; 32];     // the group load's value (read, then dropped)
     } else {
         if_pc_success = 0;
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 // store_bytes_like(p[0..l]) at slot s32 of account a20: the one string store
 // the precompiles use (tf_store_str, the validator configs, zones). full = 1

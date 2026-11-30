@@ -884,6 +884,7 @@ fn ct_sm_divc(q: u64, s: u64) -> u64 {
 // The base-c digits of the low 256 bits of raw slot k: sm_s[8] = a0,
 // sm_s[9] = a1, sm_s[10] = a2, sm_s[4], sm_s[5] = a3 (low, high word).
 // ct-public: k
+// ct-reset: sm_s: every word of sm_s a scalar multiplication reads is written after this begins (0..10 here; the parts and their parity flags, SM_K .. SM_E + 3, by ct_sm_split1 and ct_sm_split2 before ct_sm_digit and the final selects read them; 28..31 are never read)
 @slots(fe, k)
 @pre(k < NSLOT)
 fn ct_sm_digits(k: u64) -> u64 {

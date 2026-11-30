@@ -10,12 +10,12 @@
 #
 # kind key value
 max hand_written_lines 0
-max trusted_lines 7517
-max trusted_fns 833
+max trusted_lines 7511
+max trusted_fns 831
 max forwarders 4
 max legacy_files 0
 max cost_assumed 13
-max cost_events 6
+max cost_events 8
 max duplicates 35
 max modifies_assumed 21
 max dup_names 0
@@ -23,7 +23,10 @@ max dup_renames 0
 max dup_bodies 35
 max spec_only 8
 max spec_only_twins 6
-min proven_lines 24727
+# proven_lines went from 24727 to 24376 with the same 18 modules proven: gen0
+# emits its scratch accessors and P_ws over static arrays, one-line bodies
+# where each allocated on first use.
+min proven_lines 24376
 
 # Files the node's build scripts name that no counted build links (the
 # scorecard fails on any other such file: scripts/scorecard.sh counts every

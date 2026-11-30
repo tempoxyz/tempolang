@@ -31,10 +31,33 @@
 //     one (an "R y" line) and at the one after, a root at the pending
 //     block itself (ovl_open of it, "R w"), both before the pending
 //     block's attach, so the store settles it early (0: none, the default).
+//   [wrap] (argument 12): w > 0 runs the nonce op in every block, the
+//     pointer wrapping at w as a pre-T11 ring's wraps at 300,000, with
+//     w * 5 / 8 + 1 marks per block (fewer than w: one block never laps
+//     the ring; several between two syncs do). 0 (the default): one mark,
+//     the pointer never wraps.
+//   [ahead] [marks] [hint] (arguments 13-15): ahead k > 0 reads, before a
+//     nonce op's marks, ring[p] to ring[p + marks + k - 1] (the pointer
+//     wrapping at the wrap argument, else at 3,000,000), as xe's ring fill
+//     reads a whole block's ring slots ahead of the pointer (xe/xe_x3.tl
+//     x3_ring_need, past the nonce feeder's window); hint 0 offers each
+//     read its index as xe's does (the build's d_ring_rd: disk3 sets
+//     node/handler_ft.tl's hd_ringh/hd_ringk around it, xe/xe_nst_d3.tl
+//     xn_ring_rd), 1 the next index instead (the canary: check mode must
+//     stop at it), 2 none (the tables' own prediction). marks m > 0: m
+//     marks a block in place of the wrap argument's rule. 0 (the default):
+//     nothing more is read or drawn. With print 1, an "N <reads that went
+//     past the ring's last index>" line at the end.
 // Same summary line and exit status as node_state_full.
-const IF_OK = 0;
-const IF_UNAVAILABLE = 1;
-const IF_INVALID = 2;
+// The node/iface.tl seam's results (a state backend, the precompile
+// dispatch): node/iface.tl declares them, and a program that links a
+// stub in its place declares the same enum.
+enum IfRes {
+    Ok,
+    Unavailable,
+    Invalid,
+    NotPrecompile,
+}
 var if_nonce: u64;
 var if_rec: u64;          // node/iface.tl's, which store/state.tl writes
 var if_code: u64;
@@ -79,6 +102,11 @@ var d_stray: u64;         // argument 11: roots out of turn every k-th pipeline 
 var d_sr: [u8; 32];
 var d_nonce: u64;         // 1: d_nonce_op in a quarter of the blocks
 var d_nk: u64;            // ring slots the dump holds (the pointer's start)
+var d_nwrap: u64;         // argument 12: the pointer wraps at it (0: never)
+var d_nahead: u64;        // argument 13: ring slots read past a nonce op's marks (0: none)
+var d_nmarks: u64;        // argument 14: marks a nonce op makes (0: the wrap argument's rule)
+var d_nhint: u64;         // argument 15: 0 the index offered, 1 the next one (canary), 2 none
+var d_nrw: u64;           // ahead reads that went past the ring's last index to ring[0]
 var d_naddr: [u8; 32] = "NONCE";
 var d_nb: [u8; 512];
 var d_pipe: u64;          // argument 9: the pipeline phase pipelined (d_pipe_phase)
@@ -148,7 +176,7 @@ fn d_set_dig(p: u64, n: u64, t: u64) -> u64 {
 }
 
 // The code state_code left in if_code and if_code_len.
-@trusted("if_code holds if_code_len bytes once state_code returned IF_OK (the backend sets them together); read only right after that call") @span(return, n) fn d_code(n: u64) -> u64 {
+@trusted("if_code holds if_code_len bytes once state_code returned IfRes.Ok (the backend sets them together); read only right after that call") @span(return, n) fn d_code(n: u64) -> u64 {
     return if_code;
 }
 
@@ -288,7 +316,7 @@ fn d_pipe_phase(steps: u64) -> u64 {
         if qn > 0 {
             par = wadd(q0, qn - 1) % 4;
         }
-        if ovl_open(d_parent_dig(par)) != IF_OK {
+        if ovl_open(d_parent_dig(par)) != IfRes.Ok {
             d_fail('o', pk);
         }
         let num = wadd(wadd(steps, 10), pk);
@@ -298,7 +326,7 @@ fn d_pipe_phase(steps: u64) -> u64 {
             // whether or not the store deferred it)
             proot = 0;
         }
-        if state_begin_block(num, proot) != IF_OK {
+        if state_begin_block(num, proot) != IfRes.Ok {
             d_fail('b', pk);
         }
         d_block(num);
@@ -348,15 +376,15 @@ fn d_pipe_phase(steps: u64) -> u64 {
             state_root(d_ov_root(slot));
             d_rline(d_ov_root(slot), 'z', num);
         }
-        if ovl_seal(d_ov_dig(slot)) != IF_OK {
+        if ovl_seal(d_ov_dig(slot)) != IfRes.Ok {
             d_fail('s', pk);
         }
-        if ovl_home() != IF_OK {
+        if ovl_home() != IfRes.Ok {
             d_fail('h', pk);
         }
         if d_stray > 0 && pend != SD_OV && pk % d_stray == 1 {
             // a root out of turn at the pending block, before its attach
-            if ovl_open(d_ov_dig(pend)) != IF_OK {
+            if ovl_open(d_ov_dig(pend)) != IfRes.Ok {
                 d_fail('w', pk);
             }
             state_root(bufaddr(d_sr));
@@ -369,7 +397,7 @@ fn d_pipe_phase(steps: u64) -> u64 {
             if pp_st_drop(pnum) != 0 {
                 d_fail('d', pk);
             }
-            if ovl_drop(d_ov_dig(pend)) != IF_OK {
+            if ovl_drop(d_ov_dig(pend)) != IfRes.Ok {
                 d_fail('D', pk);
             }
             pend = SD_OV;
@@ -378,7 +406,7 @@ fn d_pipe_phase(steps: u64) -> u64 {
             let cq = 0;
             while cq < 8 && qn >= 2 && q0 != pend fuel 8 {
                 cq = cq + 1;
-                if ovl_commit(d_ov_dig(q0)) != IF_OK {
+                if ovl_commit(d_ov_dig(q0)) != IfRes.Ok {
                     d_fail('c', pk);
                 }
                 st_cp32(bufaddr(d_head_root), d_ov_root(q0));
@@ -401,7 +429,7 @@ fn d_pipe_phase(steps: u64) -> u64 {
     let cq = 0;
     while cq < 8 && qn > 0 fuel 8 {
         cq = cq + 1;
-        if ovl_commit(d_ov_dig(q0)) != IF_OK {
+        if ovl_commit(d_ov_dig(q0)) != IfRes.Ok {
             d_fail('c', 48);
         }
         st_cp32(bufaddr(d_head_root), d_ov_root(q0));
@@ -508,39 +536,99 @@ fn d_nonce_op(step: u64) -> u64 {
         state_sload(n, b + 160, b + 192);
         d_fold(b + 192, 32);
     }
-    let h = b + 64;
-    store64(h, d_rand());
-    store64(h + 8, d_rand());
-    store64(h + 16, d_rand());
-    store64(h + 24, d_rand());
-    d_nslot(h, 1, b + 160);
-    // noted as a seen slot, as selection and the handler's mark note theirs
-    // (node/handler.tl hd_seen_note; the build's d_seen_note)
-    d_seen_note(b + 160);
-    state_sload(n, b + 160, b + 192);
-    d_fold(b + 192, 32);
-    // ring[p] and the seen slot of the hash it held
-    d_be(b + 96, p);
-    d_nslot(b + 96, 2, b + 128);
-    state_sload(n, b + 128, b + 224);
-    d_fold(b + 224, 32);
-    if (load64(b + 224) | load64(b + 232) | load64(b + 240) | load64(b + 248)) != 0 {
-        d_nslot(b + 224, 1, b + 256);
-        state_sload(n, b + 256, b + 288);
-        d_fold(b + 288, 32);
-        d_word(b + 288, 32);
-        state_sstore(n, b + 256, b + 288);
+    let m = 1;
+    if d_nwrap > 0 {
+        m = wadd(wmul(d_nwrap, 5) / 8, 1);
     }
-    state_sstore(n, b + 128, h);
-    d_be(b + 288, wadd(step, 1000));
-    state_sstore(n, b + 160, b + 288);
-    d_be(b + 288, wadd(p, 1));
+    if d_nmarks > 0 {
+        m = d_nmarks;
+    }
+    if d_nahead > 0 {
+        d_nonce_ahead(p, wadd(m, d_nahead));
+    }
+    let r = 0;
+    while r < m && r < 65536 fuel 65536 {
+        let h = b + 64;
+        store64(h, d_rand());
+        store64(h + 8, d_rand());
+        store64(h + 16, d_rand());
+        store64(h + 24, d_rand());
+        d_nslot(h, 1, b + 160);
+        // noted as a seen slot, as selection and the handler's mark note theirs
+        // (node/handler.tl hd_seen_note; the build's d_seen_note)
+        d_seen_note(b + 160);
+        state_sload(n, b + 160, b + 192);
+        d_fold(b + 192, 32);
+        // ring[p] and the seen slot of the hash it held
+        d_be(b + 96, p);
+        d_nslot(b + 96, 2, b + 128);
+        state_sload(n, b + 128, b + 224);
+        d_fold(b + 224, 32);
+        if (load64(b + 224) | load64(b + 232) | load64(b + 240) | load64(b + 248)) != 0 {
+            d_nslot(b + 224, 1, b + 256);
+            state_sload(n, b + 256, b + 288);
+            d_fold(b + 288, 32);
+            d_word(b + 288, 32);
+            state_sstore(n, b + 256, b + 288);
+        }
+        state_sstore(n, b + 128, h);
+        d_be(b + 288, wadd(step, 1000));
+        state_sstore(n, b + 160, b + 288);
+        p = wadd(p, 1);
+        if d_nwrap > 0 && p >= d_nwrap {
+            p = 0;
+        }
+        r = r + 1;
+    }
+    d_be(b + 288, p);
     state_sstore(n, s3, b + 288);
     return 0;
 }
 
+// The ring's capacity as the driver wraps the pointer (the wrap argument,
+// else the T11 ring's 3,000,000).
+fn d_ncap() -> u64 {
+    if d_nwrap > 0 {
+        return d_nwrap;
+    }
+    return 3000000;
+}
+
+// ring[p] to ring[p + k - 1] read into the checksum, each with an index
+// offered (argument 15) as xe's ring fill offers its own.
+fn d_nonce_ahead(p0: u64, k: u64) -> u64 {
+    let b = bufaddr(d_nb);
+    let n = bufaddr(d_naddr);
+    let cap = d_ncap();
+    let i = p0;
+    let j = 0;
+    while j < k && j < 65536 fuel 65536 {
+        if i >= cap {
+            i = 0;
+            d_nrw = wadd(d_nrw, 1);
+        }
+        d_be(b + 320, i);
+        d_nslot(b + 320, 2, b + 352);
+        let h = wadd(i, 1);
+        if d_nhint == 1 {
+            // the canary: the next index, its raw slot not this one's
+            h = wadd(i, 2);
+            if h > cap {
+                h = 1;
+            }
+        } else if d_nhint >= 2 {
+            h = 0;
+        }
+        d_ring_rd(h, n, b + 352, b + 448);
+        d_fold(b + 448, 32);
+        i = wadd(i, 1);
+        j = j + 1;
+    }
+    return 0;
+}
+
 fn d_block(step: u64) -> u64 {
-    if d_nonce != 0 && d_rand() % 4 == 0 {
+    if d_nonce != 0 && (d_nwrap > 0 || d_rand() % 4 == 0) {
         d_nonce_op(step);
     }
     let ops = 1 + d_rand() % 24;
@@ -581,7 +669,7 @@ fn d_block(step: u64) -> u64 {
             d_fold(w + 64, 64);
             store64(w + 64, if_nonce);
             d_fold(w + 64, 8);
-            if state_code(w + 96) == IF_OK {
+            if state_code(w + 96) == IfRes.Ok {
                 let cl = if_code_len;
                 if cl <= 33554432 {
                     d_fold(d_code(cl), cl);
@@ -677,6 +765,10 @@ fn main() -> u64 {
     d_pipe = d_arg_num(9, 0);
     d_nokill = d_arg_num(10, 0);
     d_stray = d_arg_num(11, 0);
+    d_nwrap = d_arg_num(12, 0);
+    d_nahead = d_arg_num(13, 0);
+    d_nmarks = d_arg_num(14, 0);
+    d_nhint = d_arg_num(15, 0);
     d_addrs = rt_alloc(D_ADDRB);
     d_gs = rt_alloc(D_GSB);
     prestate_reset();
@@ -771,7 +863,7 @@ fn main() -> u64 {
                 let p = d_pick();
                 let a0 = sf_stats_applied();
                 let ta = d_now_us();
-                if ovl_open(d_parent_dig(p)) != IF_OK {
+                if ovl_open(d_parent_dig(p)) != IfRes.Ok {
                     d_fail('O', s);
                 }
                 d_open_us = wadd(d_open_us, wsub(d_now_us(), ta));
@@ -784,7 +876,7 @@ fn main() -> u64 {
                 let ha = d_addr(d_rand() % D_NADDR);
                 store64(bufaddr(d_tmp) + 200, wadd(wmul(state_exists(ha), 2), state_has_storage(ha)));
                 d_fold(bufaddr(d_tmp) + 200, 8);
-                if state_begin_block(s, d_parent_root(p)) != IF_OK {
+                if state_begin_block(s, d_parent_root(p)) != IfRes.Ok {
                     d_fail('B', s);
                 }
                 // disk3's forked build child (src-tl/tests/d3c_front.tl,
@@ -810,7 +902,7 @@ fn main() -> u64 {
                     d_set_dig(slot, s, 0x5EA1);
                     state_root(d_ov_root(slot));
                     let tb = d_now_us();
-                    if ovl_seal(d_ov_dig(slot)) != IF_OK {
+                    if ovl_seal(d_ov_dig(slot)) != IfRes.Ok {
                         d_fail('S', s);
                     }
                     d_seal_us = wadd(d_seal_us, wsub(d_now_us(), tb));
@@ -822,7 +914,7 @@ fn main() -> u64 {
         } else if k < 13 {
             let p = d_pick();
             if p < SD_OV {
-                if ovl_drop(d_ov_dig(p)) != IF_OK {
+                if ovl_drop(d_ov_dig(p)) != IfRes.Ok {
                     d_fail('D', s);
                 }
                 // mirror: p and its descendants (by asking the state)
@@ -842,7 +934,7 @@ fn main() -> u64 {
             let p = d_pick();
             if p < SD_OV {
                 let tc = d_now_us();
-                if ovl_commit(d_ov_dig(p)) != IF_OK {
+                if ovl_commit(d_ov_dig(p)) != IfRes.Ok {
                     d_fail('C', s);
                 }
                 d_open_us = wadd(d_open_us, wsub(d_now_us(), tc));
@@ -903,24 +995,24 @@ fn main() -> u64 {
         if qn > 0 {
             par = wadd(q0, qn - 1) % 4;
         }
-        if ovl_open(d_parent_dig(par)) != IF_OK {
+        if ovl_open(d_parent_dig(par)) != IfRes.Ok {
             d_fail('o', pk);
         }
         let num = wadd(wadd(steps, 10), pk);
-        if state_begin_block(num, d_parent_root(par)) != IF_OK {
+        if state_begin_block(num, d_parent_root(par)) != IfRes.Ok {
             d_fail('b', pk);
         }
         d_block(num);
         let slot = wadd(q0, qn) % 4;
         d_set_dig(slot, num, 0x919E);
         state_root(d_ov_root(slot));
-        if ovl_seal(d_ov_dig(slot)) != IF_OK {
+        if ovl_seal(d_ov_dig(slot)) != IfRes.Ok {
             d_fail('s', pk);
         }
         d_check(d_ov_root(slot), 'z', pk);
         // the proposer's rewind after sealing (voter.tl vt_rewind): home,
         // every record of the sealed blocks written back
-        if ovl_home() != IF_OK {
+        if ovl_home() != IfRes.Ok {
             d_fail('h', pk);
         }
         qn = wadd(qn, 1);
@@ -931,7 +1023,7 @@ fn main() -> u64 {
         let cq = 0;
         while cq < 8 && (qn >= 2 || (left == 1 && qn > 0)) fuel 8 {
             cq = cq + 1;
-            if ovl_commit(d_ov_dig(q0)) != IF_OK {
+            if ovl_commit(d_ov_dig(q0)) != IfRes.Ok {
                 d_fail('c', pk);
             }
             st_cp32(bufaddr(d_head_root), d_ov_root(q0));
@@ -968,7 +1060,7 @@ fn main() -> u64 {
             if b > 0 {
                 par = st + 32 * (b - 1);
             }
-            if state_begin_block(wadd(wadd(steps, 1), b), par) != IF_OK {
+            if state_begin_block(wadd(wadd(steps, 1), b), par) != IfRes.Ok {
                 d_fail('b', b);
             }
             d_block(wadd(wadd(steps, 1), b));
@@ -1003,7 +1095,7 @@ fn main() -> u64 {
     store64(bd, 0x6b636f6c62676962);
     store64(bd + 8, steps);
     ovl_open(0);
-    if state_begin_block(wadd(steps, 4), bufaddr(d_head_root)) != IF_OK {
+    if state_begin_block(wadd(steps, 4), bufaddr(d_head_root)) != IfRes.Ok {
         d_fail('B', 0);
     }
     let w = bufaddr(d_tmp) + 128;
@@ -1017,20 +1109,28 @@ fn main() -> u64 {
         i = i + 1;
     }
     state_root(br);
-    if ovl_seal(bd) != IF_OK {
+    if ovl_seal(bd) != IfRes.Ok {
         d_fail('S', 0);
     }
     ovl_home();
     d_check(bufaddr(d_head_root), 'H', 0);
     ovl_open(bd);
     d_check(br, 'O', 0);
-    if ovl_commit(bd) != IF_OK {
+    if ovl_commit(bd) != IfRes.Ok {
         d_fail('C', 0);
     }
     st_cp32(bufaddr(d_head_root), br);
     d_commit_print(wadd(steps, 4));
     d_check(bufaddr(d_head_root), 'K', 0);
     let t4 = d_now_us();
+    // "N <reads past the ring's last index>" (the ahead argument)
+    if d_print == 1 && d_nahead > 0 {
+        put('N');
+        put(' ');
+        put_num(d_nrw);
+        put('
+');
+    }
     put_w(0);
     put_num(ga);
     put_w(1);
@@ -1093,4 +1193,3 @@ fn put_w(k: u64) -> u64 {
     }
     return 0;
 }
-@kinds("a test or tool driver: compares its IF_ kinds as numbers");

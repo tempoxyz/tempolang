@@ -46,7 +46,8 @@
 //   pubarg   an argument in a callee's "// ct-public: ..." position is not
 //            S (ctlint's contract: the callee's loop bounds and addresses
 //            depend on it)
-//   pubfn    no caller passes an S or P argument to a ct-public-fn function
+//   pubfn    no call passes an S or P argument to a ct-public-fn function
+//            (reported at the call)
 // Escapes, each counted in the summary line:
 //   // ct-declassify: why   before a let, an assignment or a return: the
 //                           value is published on purpose (a tag check's
@@ -1233,6 +1234,24 @@ fn tt_mark(g: u64, k: u64, m: u64) -> u64 {
     if m == 0 || g >= SYM_CAP {
         return 0;
     }
+    if k == CT_K_P && tt_slotc[g] != 0 {
+        // a region's slots are also those of every region it overlaps
+        // (the parts of one region)
+        let c = tt_ovh[g];
+        let n = 0;
+        while c != 0 && c <= CT_OV && n < CT_OV fuel CT_OV {
+            tt_mark1(ov_s[c - 1], k, m);
+            c = ov_nx[c - 1];
+            n = n + 1;
+        }
+    }
+    return tt_mark1(g, k, m);
+}
+
+fn tt_mark1(g: u64, k: u64, m: u64) -> u64 {
+    if m == 0 || g >= SYM_CAP {
+        return 0;
+    }
     if tt_isl[g] == 4 {
         // a scratch global: the current function's view
         return tt_sg_mark(g, k, m);
@@ -1328,7 +1347,11 @@ fn tt_gather(a: u64, b: u64) -> u64 {
         } else if tt_id(t) {
             let s = sf_ts(t);
             let lk = tt_local(s);
-            if lk == 2 {
+            if tt_gaddr != 0 && (lk == 1 || lk == 2) && tt_scale(t) {
+                // what is multiplied or shifted is an offset (32 * d), not
+                // a base: no address is scaled
+                t = t + 1;
+            } else if lk == 2 {
                 tt_addb(s, 2);
                 t = t + 1;
             } else if lk == 1 {
@@ -1518,13 +1541,19 @@ fn tt_mark_bases(g: u64, m: u64) -> u64 {
 var tt_m_whole: [u8; 32] = "cttaint whole array: ";
 var tt_m_ae: [u8; 32] = "cttaint array effect: ";
 
+// tt_gather of an address (not an array index, whose scaled parameters
+// name slots): what is multiplied is an offset.
+var tt_gaddr: u64;
+
 // The memory the address tokens a..b point to receives a secret under m.
 fn tt_mark_addr(a: u64, b: u64, m: u64) -> u64 {
     if m == 0 {
         return 0;
     }
     tt_nb = 0;
+    tt_gaddr = 1;
     tt_gather(a, b);
+    tt_gaddr = 0;
     let k = 0;
     while k < tt_nlt && k < CT_LT fuel CT_LT {
         let s = tt_lt[k];
@@ -1959,6 +1988,11 @@ fn tt_region(n: u64) -> u64 {
 
 const CT_SG = 1024;
 const CT_SGW = 16;
+// The walk's kill vector: the scratch ids' CT_SGW words, then one word per
+// slot parameter (the first CT_SPK): the offsets of its slots the walk has
+// overwritten (see "slot scratch").
+const CT_SPK = 8;
+const CT_KW = 24;
 const CT_KD = 128;
 const CT_KP = 64;
 const CT_NONE = 18446744073709551615;
@@ -1978,9 +2012,9 @@ var tt_kd: [u64; 1048576];
 // The walk's kills, its block stack, the kills at every return, the
 // global a loop's block kills when it closes (K3) and the partial kills
 // (K2 elements, K4 bytes) of each block level.
-var tt_kk: [u64; CT_SGW];
-var tt_kret: [u64; CT_SGW];
-var tt_ks: [u64; 2048];
+var tt_kk: [u64; CT_KW];
+var tt_kret: [u64; CT_KW];
+var tt_ks: [u64; 3072];
 // Kills a loop makes when its block closes: (global, bits (0: all of
 // it), the block's depth).
 // An if's arms: per block depth, the block's kind (1: an if or else
@@ -1989,7 +2023,7 @@ var tt_ks: [u64; 2048];
 // plain else closes it.
 var kb_kind: [u8; CT_KD];
 var kb_ret: [u8; CT_KD];
-var tt_kja: [u64; 2048];
+var tt_kja: [u64; 3072];
 var kb_fin: [u8; CT_KD];
 var tt_knk: u64;
 var kq_g: [u64; CT_KP];
@@ -2073,8 +2107,11 @@ fn tt_sg_add(g: u64) -> u64 {
     if g >= SYM_CAP {
         return 0;
     }
-    if tt_sgid[g] != 0 || gv_def[g] == 0 || tt_gs[g] != 0 || tt_gp[g] != 0 || tt_gpub[g] != 0 {
+    if tt_sgid[g] != 0 || (gv_def[g] == 0 && tt_rgn(g) == 0) || tt_gs[g] != 0 || tt_gp[g] != 0 || tt_gpub[g] != 0 {
         return 0;
+    }
+    if gv_def[g] == 0 {
+        tt_nslot = tt_inc(tt_nslot);
     }
     let n = tt_nsg;
     if n >= CT_SG {
@@ -2132,12 +2169,32 @@ fn tt_kconst(t: u64) -> u64 {
     }
     if tt_id(t) {
         let s = sf_ts(t);
+        // a counter or parameter the walk binds (see "slot scratch")
+        let j = 0;
+        while j < tt_nku && j < 16 fuel 16 {
+            if ku_s[j] == s && ku_lo[j] < t && t < ku_hi[j] {
+                return ku_v[j];
+            }
+            j = j + 1;
+        }
         if cn_def[s] != 0 && tt_isl[s] == 0 {
             return cn_val[s];
+        }
+        // a let-once local of a constant (let ny = m / 3 with m bound)
+        let x = tt_lini[s];
+        if tt_isl[s] == 1 && x != 0 && x != CT_PAL_NO && x < MAX_TOK && tt_kcdep < 4 {
+            tt_kcdep = tt_kcdep + 1;
+            let ok = tt_le(x - 1, tt_stmt_end(x - 1, tt_b1));
+            tt_kcdep = tt_kcdep - 1;
+            if ok && le_b == 0 {
+                return le_c;
+            }
         }
     }
     return CT_NONE;
 }
+
+var tt_kcdep: u64;
 
 // n low bits set (n <= 64).
 @total fn tt_ones(n: u64) -> u64 {
@@ -2218,6 +2275,7 @@ fn tt_kpart(g: u64, u: u64, b: u64, f: u64) -> u64 {
 
 var tt_m_op: [u8; 32] = "cttaint opens: ";
 var tt_dbgg: u64;
+var tt_dbgf: u64;
 
 // argv k into tt_dbg (through ctx86's cx_arg, then argv 1 back there):
 // its length, or 0 past 120 bytes.
@@ -2253,6 +2311,17 @@ fn tt_dbg_sym() -> u64 {
 
 // The current function reads scratch global g here.
 fn tt_kread(g: u64) -> u64 {
+    return tt_kread_m(g, CT_ALL, CT_ALL, CT_ALL, CT_ALL);
+}
+
+// tt_kread of the slots m0..m3 of region g (all of a global).
+fn tt_kread_m(g: u64, m0: u64, m1: u64, m2: u64, m3: u64) -> u64 {
+    if tt_kmode == 2 && g < SYM_CAP && tt_slotc[g] != 0 {
+        let q0 = tt_sgq(g);
+        if q0 < CT_SG && !tt_khas(q0) {
+            tt_ro_or(tt_cur, g, m0, m1, m2, m3);
+        }
+    }
     if tt_kmode == 4 {
         // an alias walk: only its global matters
         let q4 = tt_sgq(g);
@@ -2275,6 +2344,8 @@ fn tt_kread(g: u64) -> u64 {
         cx_put_sym(sf_fs(tt_cur));
         put(' ');
         put_num(tt_kround);
+        put(' ');
+        tt_put_where(tt_curt);
         put('\n');
     }
     let x = tt_sgw(tt_cur, q >> 6);
@@ -2294,6 +2365,9 @@ fn tt_kcall(g: u64) -> u64 {
         let x = tt_sgw(g, w);
         if tt_kmode == 2 {
             let o = (tt_op[x] | tt_kk[w]) ^ tt_kk[w];
+            if o != 0 {
+                o = tt_ro_call(g, w, o);
+            }
             let y = tt_sgw(tt_cur, w);
             if (tt_op[y] | o) != tt_op[y] {
                 tt_op[y] = tt_op[y] | o;
@@ -2311,6 +2385,152 @@ fn tt_kcall(g: u64) -> u64 {
         w = w + 1;
     }
     return 0;
+}
+
+
+// ---- the slots a function opens ----
+//
+// A region a function reads before overwriting is opened as a whole (its
+// pseudo-parameter), but per slot too (tt_ro*): a caller that overwrote
+// those slots at its own level before the call does not open it through
+// the callee (k6_jadd writes K6_T + 14 before k6_addtail reads it).
+
+const CT_RO = 65536;
+const CT_ALL = 18446744073709551615;
+var ro_g: [u64; CT_RO];
+var ro_m: [u64; 262144];
+var ro_nx: [u64; CT_RO];
+var tt_roh: [u64; MAX_FN];
+@capacity(CT_RO, fatal) var tt_nro: u64;
+// Region opens tt_ro_or had no room for: each fails the pass.
+var tt_roover: u64;
+var tt_m_roover: [u8; 64] = "cttaint: region opens over capacity (CT_RO)";
+
+// The entry + 1 of (function f, region g), or 0.
+fn tt_ro_find(f: u64, g: u64) -> u64 {
+    if f >= MAX_FN {
+        return 0;
+    }
+    let c = tt_roh[f];
+    let n = 0;
+    while c != 0 && c <= CT_RO && n < CT_RO fuel CT_RO {
+        if ro_g[c - 1] == g {
+            return c;
+        }
+        c = ro_nx[c - 1];
+        n = n + 1;
+    }
+    return 0;
+}
+
+// Function f opens slots m0..m3 of region g.
+fn tt_ro_or(f: u64, g: u64, m0: u64, m1: u64, m2: u64, m3: u64) -> u64 {
+    if f >= MAX_FN {
+        return 0;
+    }
+    let c = tt_ro_find(f, g);
+    if c == 0 {
+        let j = tt_nro;
+        if j >= CT_RO {
+            // over capacity: the pass refuses (a violation), it does not
+            // guess
+            tt_roover = tt_inc(tt_roover);
+            return 0;
+        }
+        ro_g[j] = g;
+        ro_m[j * 4] = 0;
+        ro_m[j * 4 + 1] = 0;
+        ro_m[j * 4 + 2] = 0;
+        ro_m[j * 4 + 3] = 0;
+        ro_nx[j] = tt_roh[f];
+        tt_roh[f] = j + 1;
+        tt_nro = j + 1;
+        c = j + 1;
+    }
+    let x = (c - 1) * 4;
+    if x + 3 >= 262144 {
+        return 0;
+    }
+    let o0 = ro_m[x];
+    let o1 = ro_m[x + 1];
+    let o2 = ro_m[x + 2];
+    let o3 = ro_m[x + 3];
+    ro_m[x] = o0 | m0;
+    ro_m[x + 1] = o1 | m1;
+    ro_m[x + 2] = o2 | m2;
+    ro_m[x + 3] = o3 | m3;
+    if ro_m[x] != o0 || ro_m[x + 1] != o1 || ro_m[x + 2] != o2 || ro_m[x + 3] != o3 {
+        tt_kchg = 1;
+    }
+    return 0;
+}
+
+// The opens o (word w of the scratch ids) a call of g makes in the
+// walked function: a region whose opened slots this function overwrote
+// at its level is dropped; the rest pass up, per slot.
+fn tt_ro_call(g: u64, w: u64, o: u64) -> u64 {
+    let r = o;
+    let b = 0;
+    while b < 64 fuel 64 {
+        if ((o >> b) & 1) == 1 {
+            let q = w * 64 + b;
+            if q < tt_nsg {
+                let s = sg_sym[q];
+                if s < SYM_CAP && tt_slotc[s] != 0 {
+                    let c = tt_ro_find(g, s);
+                    let m0 = CT_ALL;
+                    let m1 = CT_ALL;
+                    let m2 = CT_ALL;
+                    let m3 = CT_ALL;
+                    if c != 0 && c <= CT_RO {
+                        let x = (c - 1) * 4;
+                        m0 = ro_m[x];
+                        m1 = ro_m[x + 1];
+                        m2 = ro_m[x + 2];
+                        m3 = ro_m[x + 3];
+                    }
+                    // less what this function overwrote at its level
+                    let j = 0;
+                    while j < tt_nsp && j < CT_KP fuel CT_KP {
+                        if sp_g[j] == s {
+                            m0 = (m0 | sp_b[j * 4]) ^ sp_b[j * 4];
+                            m1 = (m1 | sp_b[j * 4 + 1]) ^ sp_b[j * 4 + 1];
+                            m2 = (m2 | sp_b[j * 4 + 2]) ^ sp_b[j * 4 + 2];
+                            m3 = (m3 | sp_b[j * 4 + 3]) ^ sp_b[j * 4 + 3];
+                        }
+                        j = j + 1;
+                    }
+                    // (slots past the region's are not its)
+                    let rg = tt_rgn(s);
+                    if rg != 0 && ow_rl[rg - 1] <= 256 {
+                        let n = ow_rl[rg - 1];
+                        m0 = m0 & tt_ones(tt_min64(n, 0));
+                        m1 = m1 & tt_ones(tt_min64(n, 64));
+                        m2 = m2 & tt_ones(tt_min64(n, 128));
+                        m3 = m3 & tt_ones(tt_min64(n, 192));
+                    }
+                    if (m0 | m1 | m2 | m3) == 0 {
+                        r = r ^ (1 << b);
+                    } else {
+                        tt_ro_or(tt_cur, s, m0, m1, m2, m3);
+                    }
+                }
+            }
+        }
+        b = b + 1;
+    }
+    return r;
+}
+
+// The bits of a region of n slots in its word starting at slot lo (0..64).
+@total fn tt_min64(n: u64, lo: u64) -> u64 {
+    if n <= lo {
+        return 0;
+    }
+    if n - lo >= 64 {
+        return 64;
+    }
+    return n - lo;
 }
 
 // ---- alias walks ----
@@ -2403,6 +2623,10 @@ fn tt_tq(f: u64, k: u64, g: u64) -> u64 {
 // callee read, then the call.
 var ka_k: [u64; 2112];
 var ka_g: [u64; 2112];
+// and its slot arguments: (position, base, offset)
+var ks_k: [u64; 2112];
+var ks_b: [u64; 2112];
+var ks_c: [u64; 2112];
 
 @rec(64) fn tt_kargs(dep: u64, g: u64, lp: u64) -> u64 {
     if dep == 0 || dep > 64 {
@@ -2413,23 +2637,89 @@ var ka_g: [u64; 2112];
     let x = wadd(lp, 1);
     let k = 0;
     let na = 0;
+    let ns = 0;
+    if tt_dbgg != 0 && tt_kmode == 2 && sf_fs(tt_cur) == tt_dbgf && g < MAX_FN {
+        cx_puts(tt_m_srd, 32);
+        put('c');
+        put(' ');
+        tt_put_where(lp);
+        put(' ');
+        cx_put_sym(sf_fs(g));
+        put('\n');
+    }
     let st = 0;
     // up to CT_NP2 aliased arguments: (position, global + 1)
     while x < c && x < MAX_TOK && st < MAX_TOK fuel MAX_TOK {
         st = st + 1;
         let y = tt_arg_end(x, c);
+        if tt_dbgg != 0 && tt_kmode == 2 && sf_fs(tt_cur) == tt_dbgf && g < MAX_FN {
+            let fa = tt_fparr(g, k);
+            let ok = tt_le(x, y);
+            cx_puts(tt_m_srd, 32);
+            put('g');
+            put(' ');
+            put_num(k);
+            put(' ');
+            put_num(fa);
+            put(' ');
+            put_num(ok);
+            put(' ');
+            put_num(le_b);
+            put(' ');
+            put_num(le_k);
+            put(' ');
+            put_num(le_a);
+            put(' ');
+            put_num(le_c);
+            put('\n');
+        }
         let ag = tt_kalias_of(x, y);
         if ag != 0 && na < CT_NP2 {
             ka_k[base + na] = k;
             ka_g[base + na] = ag;
             na = na + 1;
+        } else if ns < CT_NP2 && tt_slot_arg(g, k, x, y) {
+            // a slot argument B + c: what the callee reads and
+            // overwrites of its slots
+            ks_k[base + ns] = k;
+            ks_b[base + ns] = wsub(le_b, 1);
+            ks_c[base + ns] = le_c;
+            ns = ns + 1;
         } else {
             tt_kr_d(dep - 1, x, y);
         }
         k = wadd(k, 1);
         x = wadd(y, 1);
     }
+    // the callee's specialization for constant arguments that bound its
+    // loops
+    let gi = g;
+    if ns != 0 {
+        gi = tt_spec_of(g, lp);
+    }
+    if tt_dbgg != 0 && tt_kmode == 2 && sf_fs(tt_cur) == tt_dbgf {
+        cx_puts(tt_m_srd, 32);
+        put('n');
+        put(' ');
+        put_num(ns);
+        put(' ');
+        put_num(gi);
+        put(' ');
+        put_num(tt_swm(gi, 0, 1));
+        put(' ');
+        put_num(tt_pwidth(g, 0));
+        put('\n');
+    }
     let j = 0;
+    while j < ns && j < CT_NP2 fuel CT_NP2 {
+        let sb = ks_b[base + j];
+        let sk = ks_k[base + j];
+        let sc = ks_c[base + j];
+        tt_slot_rd(sb, tt_srm(gi, sk), sc);
+        tt_slot_rdw(sb, sc, tt_swm(gi, sk, 0));
+        j = j + 1;
+    }
+    j = 0;
     while j < na && j < CT_NP2 fuel CT_NP2 {
         let pk = ka_k[base + j];
         let ag = ka_g[base + j];
@@ -2448,6 +2738,34 @@ var ka_g: [u64; 2112];
         j = j + 1;
     }
     tt_kcall(g);
+    j = 0;
+    while j < ns && j < CT_NP2 fuel CT_NP2 {
+        let sb = ks_b[base + j];
+        let sk = ks_k[base + j];
+        let sc = ks_c[base + j];
+        tt_slot_kl(sb, tt_skm(gi, sk), sc);
+        tt_slot_wrm(sb, sc, tt_swm(gi, sk, 1), tt_pwidth(g, sk));
+        if tt_dbgg != 0 && sb < SYM_CAP && tt_dbgg == sb + 1 && tt_kmode == 2 {
+            cx_puts(tt_m_srd, 32);
+            put('a');
+            put(' ');
+            cx_put_sym(sf_fs(g));
+            put(' ');
+            put_num(gi);
+            put(' ');
+            put_num(sk);
+            put(' ');
+            put_num(sc);
+            put(' ');
+            put_num(tt_skm(gi, sk));
+            put(' ');
+            put_num(tt_swm(gi, sk, 1));
+            put(' ');
+            put_num(tt_pwidth(g, sk));
+            put('\n');
+        }
+        j = j + 1;
+    }
     j = 0;
     while j < na && j < CT_NP2 fuel CT_NP2 {
         let pk = ka_k[base + j];
@@ -2506,6 +2824,12 @@ fn tt_kr(a: u64, b: u64) -> u64 {
                 if ag != 0 {
                     tt_kread(ag - 1);
                 }
+                // a slot parameter, or a local naming a slot, used as a
+                // value: any of its slots may be read (compared, it is
+                // not)
+                if !tt_isp(t + 1, P_EQEQ) && !tt_isp(t + 1, P_NE) && !(t >= 1 && (tt_isp(t - 1, P_EQEQ) || tt_isp(t - 1, P_NE))) {
+                    tt_slot_use(s);
+                }
                 t = t + 1;
             } else if tt_isp(t + 1, P_LP) {
                 let c = sf_match(t + 1);
@@ -2517,6 +2841,10 @@ fn tt_kr(a: u64, b: u64) -> u64 {
                     tt_kr_d(dep - 1, t + 2, c);
                 }
                 t = wadd(c, 1);
+            } else if tt_isp(t + 1, P_LS) && tt_isl[s] == 0 && tt_is_arr(s) && tt_slot_ix(t) {
+                // A[B * W + c]: a read of limb c % W of slot B + c / W
+                tt_slot_rdw(wsub(le_b, 1), tt_lof, tt_lwm);
+                t = wadd(sf_match(t + 1), 1);
             } else {
                 if tt_sgid[s] != 0 {
                     tt_kread(s);
@@ -2990,6 +3318,7 @@ fn tt_kstmt(t: u64, e: u64) -> u64 {
     if t >= MAX_TOK - 8 {
         return 0;
     }
+    tt_curt = t;
     let d = tt_kdep;
     if d >= CT_KD {
         return 0;
@@ -2997,11 +3326,13 @@ fn tt_kstmt(t: u64, e: u64) -> u64 {
     kb_ret[d] = 0;
     if sf_iskw(t, S_IF) {
         tt_knk = 1;
+        tt_nzcond(t);
         if t < 1 || !sf_iskw(t - 1, S_ELSE) {
             // a new chain
+            tt_slot_jclear(d);
             let w = 0;
-            while w < CT_SGW fuel CT_SGW {
-                tt_kja[d * CT_SGW + w] = 18446744073709551615;
+            while w < CT_KW fuel CT_KW {
+                tt_kja[d * CT_KW + w] = 18446744073709551615;
                 w = w + 1;
             }
             kb_fin[d] = 0;
@@ -3016,9 +3347,29 @@ fn tt_kstmt(t: u64, e: u64) -> u64 {
         kb_ret[d] = 1;
         tt_kr(t + 1, e);
         let w = 0;
-        while w < CT_SGW fuel CT_SGW {
+        while w < CT_KW fuel CT_KW {
             tt_kret[w] = tt_kret[w] & tt_kk[w];
             w = w + 1;
+        }
+        // the kills on the paths that do not return 0 (return CALL: with
+        // the call's own)
+        let z = sf_tk(t + 1) == TK_NUM && sf_tv(t + 1) == 0 && e == t + 2;
+        if !z {
+            let fwd = tt_id(t + 1) && tt_isp(t + 2, P_LP) && tt_is_fn(sf_ts(t + 1)) && wadd(sf_match(t + 2), 1) == e;
+            w = 0;
+            while w < CT_KW fuel CT_KW {
+                tt_ksv[w] = tt_kk[w];
+                w = w + 1;
+            }
+            if fwd {
+                tt_knz(t + 2);
+            }
+            w = 0;
+            while w < CT_KW fuel CT_KW {
+                tt_kretnz[w] = tt_kretnz[w] & tt_kk[w];
+                tt_kk[w] = tt_ksv[w];
+                w = w + 1;
+            }
         }
         return 0;
     }
@@ -3033,6 +3384,12 @@ fn tt_kstmt(t: u64, e: u64) -> u64 {
             // let p = bufaddr(G): an address, read where p is used
             return 0;
         }
+        let li = tt_lini[sf_ts(t + 1)];
+        if li != 0 && li != CT_PAL_NO && tt_le(li - 1, e) && le_b != 0 {
+            // let x = B + c (or B * W + c): a slot's name, read where x
+            // is used
+            return 0;
+        }
     }
     if !tt_id(t) {
         return tt_kr(t, e);
@@ -3040,6 +3397,20 @@ fn tt_kstmt(t: u64, e: u64) -> u64 {
     let s = sf_ts(t);
     if tt_isl[s] == 0 && tt_is_arr(s) && tt_isp(t + 1, P_LS) {
         let c = sf_match(t + 1);
+        if c < e && c < MAX_TOK - 2 && tt_isp(c + 1, P_EQ) && tt_slot_ix(t) {
+            // A[B * W + c] = e: limb c % W of slot B + c / W (a limb
+            // range: none overwritten for sure)
+            let sb = wsub(le_b, 1);
+            let so = tt_lof;
+            let sw = tt_lwd;
+            let sn = tt_lw;
+            let rg = tt_lrng;
+            tt_kr(c + 2, e);
+            if rg == 0 {
+                tt_slot_wrm(sb, so, 1 << sw, sn);
+            }
+            return 0;
+        }
         if c < e && c < MAX_TOK - 2 && tt_isp(c + 1, P_EQ) {
             tt_kr(t + 2, c);
             tt_kr(c + 2, e);
@@ -3106,30 +3477,16 @@ fn tt_kstmt(t: u64, e: u64) -> u64 {
     return tt_kr(t, e);
 }
 
-// Walk function i's body: register what kills overwrite (mode 0), find
-// what it kills on every path (mode 1) or what it opens (mode 2).
-fn tt_kwalk(i: u64) -> u64 {
-    tt_nosg = 1;
-    tt_begin(i);
-    tt_nosg = 0;
-    tt_kpal();
-    let w = 0;
-    while w < CT_SGW fuel CT_SGW {
-        // a declared reset begins the new instance on entry
-        tt_kk[w] = tt_kd[tt_sgw(i, w)];
-        tt_kret[w] = 18446744073709551615;
-        w = w + 1;
+// The walk of tokens a..b of the current function's body (tt_kwalk): its
+// blocks, statements and the loops it walks inline.
+@rec(8) fn tt_kblk(dep: u64, a: u64, b: u64) -> u64 {
+    if dep == 0 {
+        tt_kover = 1;
+        return 0;
     }
-    tt_kdep = 0;
-    tt_kover = 0;
-    tt_nkp = 0;
-    tt_nkq = 0;
-    tt_knk = 0;
-    kb_kind[0] = 0;
-    kb_fin[0] = 0;
-    let t = tt_b0;
+    let t = a;
     let st = 0;
-    while t < tt_b1 && t < MAX_TOK - 8 && st < MAX_TOK fuel MAX_TOK {
+    while t < b && t < MAX_TOK - 8 && st < MAX_TOK fuel MAX_TOK {
         st = st + 1;
         if tt_isp(t, P_LB) {
             let d = tt_kdep;
@@ -3139,15 +3496,24 @@ fn tt_kwalk(i: u64) -> u64 {
                 tt_kover = 1;
                 d = CT_KD - 2;
             }
-            w = 0;
-            while w < CT_SGW fuel CT_SGW {
-                tt_ks[d * CT_SGW + w] = tt_kk[w];
+            let w = 0;
+            while w < CT_KW fuel CT_KW {
+                tt_ks[d * CT_KW + w] = tt_kk[w];
                 w = w + 1;
             }
             tt_kdep = d + 1;
             kb_kind[d + 1] = tt_knk;
             kb_ret[d + 1] = 0;
             tt_knk = 0;
+            // an if on calls that fail (CALL == 0 || ..): their kills on
+            // success after its arm, when the arm returns
+            kb_nzn[d + 1] = tt_pnzn;
+            let q = 0;
+            while q < tt_pnzn && q < 4 fuel 4 {
+                kb_nzlp[(d + 1) * 4 + q] = tt_pnzlp[q];
+                q = q + 1;
+            }
+            tt_pnzn = 0;
             t = t + 1;
         } else if tt_isp(t, P_RB) {
             let d = tt_kdep;
@@ -3160,13 +3526,23 @@ fn tt_kwalk(i: u64) -> u64 {
             let arm = kb_kind[d] == 1;
             let aret = kb_ret[d] != 0;
             let more = t + 1 < MAX_TOK && sf_iskw(t + 1, S_ELSE);
-            w = 0;
-            while w < CT_SGW fuel CT_SGW {
+            let fin = arm && !more && kb_fin[d - 1] != 0;
+            let nzn = 0;
+            if arm && aret && !more {
+                nzn = kb_nzn[d];
+            }
+            kb_nzn[d] = 0;
+            if arm && !aret {
+                // the regions' slots this arm overwrites join the chain's
+                tt_slot_arm(d);
+            }
+            let w = 0;
+            while w < CT_KW fuel CT_KW {
                 let ka = tt_kk[w];
                 if aret {
                     ka = 18446744073709551615;
                 }
-                let x = (d - 1) * CT_SGW + w;
+                let x = (d - 1) * CT_KW + w;
                 if arm {
                     tt_kja[x] = tt_kja[x] & ka;
                 }
@@ -3194,6 +3570,17 @@ fn tt_kwalk(i: u64) -> u64 {
                 j = j + 1;
             }
             tt_nkp = k;
+            tt_slot_close(d);
+            let q = 0;
+            while q < nzn && q < 4 fuel 4 {
+                tt_knz(kb_nzlp[d * 4 + q]);
+                q = q + 1;
+            }
+            if fin {
+                tt_slot_join(d - 1);
+            } else if arm && !more {
+                tt_slot_jclear(d - 1);
+            }
             // the kills of the loop whose body closes here
             j = 0;
             k = 0;
@@ -3216,8 +3603,60 @@ fn tt_kwalk(i: u64) -> u64 {
             }
             tt_nkq = k;
             t = t + 1;
+        } else if tt_stmt_start(t) && sf_iskw(t, S_IF) && tt_twinb(t, b) != 0 {
+            // if on { call2(..); return 0; } return f_tl(..): the JIT's
+            // arm does what its tl0 twin after it does
+            let lb = tt_cond_lb(t + 1);
+            tt_kr(t + 1, lb);
+            t = wadd(sf_match(lb), 1);
+        } else if tt_stmt_start(t) && sf_iskw(t, S_WHILE) && dep > 1 && tt_kinline(t, b) != 0 && (tt_klk == 1 || tt_nku < 16) {
+            // (a counting loop past 16 nested ones is walked as one loop)
+            // a JIT dispatch or a counting loop, walked inline
+            let lb = tt_cond_lb(t + 1);
+            let me = sf_match(lb);
+            if tt_klk == 1 {
+                // the JIT dispatch: its tl0 twin only, as straight-line
+                // code (the condition reads what it reads)
+                tt_kr(t + 1, lb);
+                let m2 = sf_match(tt_kl2);
+                tt_kblk(dep - 1, wadd(tt_kl2, 1), m2);
+                t = wadd(m2, 1);
+            } else {
+                // every iteration of a counting loop, its counter bound;
+                // K3's kills of the loop after the last
+                let iv = tt_k3i;
+                let s0 = tt_k3s;
+                let n0 = tt_k3n;
+                tt_ubud = wsub(tt_ubud, wsub(n0, s0));
+                tt_kr(t + 1, lb);
+                // (below 16: the branch is taken only then)
+                let c = tt_nku & 15;
+                let tag = wadd(CT_KD + 1, c);
+                let q0 = tt_nkq;
+                tt_kloop(t, lb);
+                let q = q0;
+                while q < tt_nkq && q < CT_KP fuel CT_KP {
+                    kq_d[q] = tag;
+                    q = q + 1;
+                }
+                ku_s[c] = iv;
+                ku_lo[c] = lb;
+                ku_hi[c] = me;
+                tt_nku = c + 1;
+                let v = s0;
+                let it = 0;
+                while v < n0 && it < CT_UNR fuel CT_UNR {
+                    ku_v[c] = v;
+                    tt_kblk(dep - 1, wadd(lb, 1), me);
+                    v = v + 1;
+                    it = it + 1;
+                }
+                tt_nku = c;
+                tt_kq_apply(tag);
+                t = wadd(me, 1);
+            }
         } else if tt_stmt_start(t) {
-            let e = tt_stmt_end(t, tt_b1);
+            let e = tt_stmt_end(t, b);
             tt_kstmt(t, e);
             if e > t {
                 t = e;
@@ -3228,21 +3667,131 @@ fn tt_kwalk(i: u64) -> u64 {
             t = t + 1;
         }
     }
+    return 0;
+}
+
+// Walk function i's body: register what kills overwrite (mode 0), find
+// what it kills on every path (mode 1) or what it opens (mode 2).
+fn tt_kwalk(i: u64) -> u64 {
+    tt_nosg = 1;
+    tt_begin(i);
+    tt_nosg = 0;
+    tt_kpal();
+    tt_klin();
+    let w = 0;
+    while w < CT_KW fuel CT_KW {
+        // a declared reset begins the new instance on entry
+        tt_kk[w] = 0;
+        if w < CT_SGW {
+            tt_kk[w] = tt_kd[tt_sgw(i, w)];
+        }
+        tt_kret[w] = 18446744073709551615;
+        tt_kretnz[w] = 18446744073709551615;
+        w = w + 1;
+    }
+    tt_pnzn = 0;
+    tt_nwp = 0;
+    tt_nsp = 0;
+    tt_nsj = 0;
+    tt_nku = 0;
+    tt_ubud = CT_UBUD;
+    tt_sumi = i;
+    if tt_spec != 0 && tt_spec <= tt_nsc {
+        // a specialization: its constant parameters bound
+        let j = tt_spec - 1;
+        tt_sumi = wadd(tt_nfn, j);
+        let k = 0;
+        while k < CT_SPK fuel CT_SPK {
+            if ((sc_m[j] >> k) & 1) == 1 && tt_nku < 16 {
+                let ps = tt_psym(k);
+                if ps < SYM_CAP {
+                    ku_s[tt_nku] = ps;
+                    let vx = wadd(wmul(j, CT_SPK), k);
+                    ku_v[tt_nku] = 0;
+                    if vx < 16384 {
+                        ku_v[tt_nku] = sc_v[vx];
+                    }
+                    ku_lo[tt_nku] = wsub(tt_b0, 1);
+                    ku_hi[tt_nku] = wadd(tt_b1, 1);
+                    tt_nku = tt_nku + 1;
+                }
+            }
+            k = k + 1;
+        }
+    }
+    let nk0 = tt_nku;
+    tt_kdep = 0;
+    tt_kover = 0;
+    tt_nkp = 0;
+    tt_nkq = 0;
+    tt_knk = 0;
+    kb_kind[0] = 0;
+    kb_fin[0] = 0;
+    tt_kblk(8, tt_b0, tt_b1);
     let k = 0;
     while k < tt_nlt && k < CT_LT fuel CT_LT {
         let s = tt_lt[k];
         if s < SYM_CAP {
             tt_pal[s] = 0;
+            tt_lini[s] = 0;
         }
         k = k + 1;
     }
     if tt_kmode == 1 && tt_kover == 0 {
+        // the slots its slot parameters name that it overwrites on every
+        // path
+        let p = 0;
+        let np = 0;
+        if i < MAX_FN {
+            np = tt_npf[i];
+        }
+        while p < CT_SPK && p < np fuel CT_SPK {
+            let v = tt_kk[CT_SGW + p] & tt_kret[CT_SGW + p];
+            if ((tt_pasg >> p) & 1) == 1 {
+                v = 0;
+            }
+            let x = wadd(wmul(tt_sumi, CT_SPK), p);
+            if x < 524288 && (tt_skl[x] | v) != tt_skl[x] {
+                tt_skl[x] = tt_skl[x] | v;
+                tt_kchg = 1;
+            }
+            let vz = tt_kretnz[CT_SGW + p];
+            if tt_lastret == 0 {
+                vz = vz & tt_kk[CT_SGW + p];
+            }
+            if ((tt_pasg >> p) & 1) == 1 {
+                vz = 0;
+            }
+            if x < 524288 && (tt_sknz[x] | vz) != tt_sknz[x] {
+                tt_sknz[x] = tt_sknz[x] | vz;
+                tt_kchg = 1;
+            }
+            // the limbs of its slot p it writes at the top level, when
+            // only its last statement returns
+            let lw = 0;
+            if tt_early == 0 && ((tt_pasg >> p) & 1) == 0 {
+                lw = tt_wp_top(tt_psym(p));
+            }
+            if x < 524288 && (tt_skw[x] | lw) != tt_skw[x] {
+                tt_skw[x] = tt_skw[x] | lw;
+                tt_kchg = 1;
+            }
+            p = p + 1;
+        }
         w = 0;
-        while w < CT_SGW fuel CT_SGW {
+        while w < CT_SGW && tt_spec == 0 fuel CT_SGW {
             let v = tt_kk[w] & tt_kret[w];
             let x = tt_sgw(i, w);
             if (tt_kl[x] | v) != tt_kl[x] {
                 tt_kl[x] = tt_kl[x] | v;
+                tt_kchg = 1;
+            }
+            let vz = tt_kretnz[w];
+            if tt_lastret == 0 {
+                vz = vz & tt_kk[w];
+            }
+            if (tt_klnz[x] | vz) != tt_klnz[x] {
+                tt_klnz[x] = tt_klnz[x] | vz;
                 tt_kchg = 1;
             }
             w = w + 1;
@@ -3345,6 +3894,1707 @@ fn tt_dbg_paths(n: u64) -> u64 {
     return 0;
 }
 
+// ---- slot scratch: @slots regions followed per call tree ----
+//
+// A region R (tl0c/own.tl: @slots(A, N) const R = S owns slots S..S+N-1
+// of a shared array A, such as bls12381's fe) is scratch state like a
+// global: a function that overwrites every slot of R before it reads one
+// does not see what another call tree left there, so the public pairing
+// and the signing that share SM_T, T_G1 or T2M are not joined. Slots are
+// written and read through slot parameters (ct_fp_copy(d, a) overwrites
+// slot d and reads slot a), so each function has, per slot parameter p
+// (the first CT_SPK), the offsets o of slots p + o it overwrites on every
+// path (tt_skl) and those it may read before it overwrites them (tt_srl;
+// CT_ANY: any slot, through a use the walk does not follow or past offset
+// 62). The base case is A[e] for a slot array A whose indexes all scale
+// their slot by one width W (fe: NL limbs), e = B * W + c with B a slot
+// parameter or a region (through let-once locals): a read of slot
+// B + c / W, a write of its limb c % W; every limb written at one block
+// level overwrites the slot. A call's slot argument B + c (B, c as above,
+// for a slot parameter of the callee) reads the callee's read offsets
+// moved by c, then overwrites its overwritten ones; a region of at most
+// 256 slots is killed when every one of its slots is overwritten at one
+// block level. Any other use of a slot parameter reads any slot, of a
+// region (or a local naming one) reads it: an open.
+// Counting loops (tt_k3form) of at most CT_UNR iterations are walked once
+// per iteration with the counter bound (ct_g1_mul's table t0 + 3 * j), at
+// most CT_UBUD iterations a function; the JIT dispatch
+//   let j = 0; while j < on fuel 1 { .. call2(..) ..; j = j + 1; }
+//   while j < 1 fuel 1 { tl0 twin; j = j + 1; }
+// runs exactly one of its bodies, and its tl0 one is walked as
+// straight-line code (the JIT computes what the tl0 path beside it
+// computes, as everywhere in cttaint). Regions overlap when they are parts
+// of one region: a store into a region marks every region it overlaps.
+
+const CT_UNR = 64;
+const CT_UBUD = 4096;
+const CT_OV = 65536;
+const CT_ANY = 9223372036854775808;
+
+// Per function and slot parameter (i * CT_SPK + p): overwritten, read.
+var tt_skl: [u64; 524288];
+var tt_srl: [u64; 524288];
+// Per array: 1 + the width its slot indexes use (CT_NONE: two disagree).
+var tt_slw: [u64; SYM_CAP];
+// The counters of the loops walked inline: symbol, value, body.
+var ku_s: [u64; 16];
+var ku_v: [u64; 16];
+var ku_lo: [u64; 16];
+var ku_hi: [u64; 16];
+var tt_nku: u64;
+var tt_ubud: u64;
+// tt_le's result: base + 1 (0: none), scale, offset, the base's array + 1.
+var le_b: u64;
+var le_k: u64;
+var le_c: u64;
+var le_a: u64;
+var le_err: u64;
+// tt_slot_ix's slot offset, limb and width.
+var tt_lof: u64;
+var tt_lwd: u64;
+var tt_lw: u64;
+// Partial writes at a block level: limbs of (base, offset), slots of a
+// region (four words: at most 256 slots).
+const CT_WP = 256;
+var wp_b: [u64; CT_WP];
+var wp_o: [u64; CT_WP];
+var wp_w: [u64; CT_WP];
+var wp_d: [u64; CT_WP];
+var tt_nwp: u64;
+var sp_g: [u64; CT_KP];
+var sp_b: [u64; 256];
+var sp_d: [u64; CT_KP];
+var tt_nsp: u64;
+// Per region: the regions it overlaps (a chain).
+var tt_ovh: [u64; SYM_CAP];
+var ov_s: [u64; CT_OV];
+var ov_nx: [u64; CT_OV];
+@capacity(CT_OV, drop) var tt_nov: u64;
+// Per local of the walked function: 1 + its let's first initializer
+// token when it is let once and never assigned (CT_PAL_NO: otherwise);
+// the walked function's parameters assigned in its body.
+var tt_lini: [u64; SYM_CAP];
+var tt_pasg: u64;
+// tt_kinline's kind (1: a JIT dispatch, its twin's '{' in tt_kl2; 2: a
+// counting loop).
+var tt_klk: u64;
+var tt_kl2: u64;
+var tt_nslot: u64;
+var tt_ntwin: u64;
+var tt_nunr: u64;
+var tt_nslov: u64;
+
+// Region + 1 of symbol s (an @slots const of own.tl's), or 0.
+fn tt_rgn(s: u64) -> u64 {
+    if s >= SYM_CAP || tt_slotc[s] == 0 {
+        return 0;
+    }
+    let r = ow_ri[s];
+    if r == 0 || r > OW_CAP || r > ow_nr {
+        return 0;
+    }
+    return r;
+}
+
+// The array + 1 of function i's parameter k when it is a slot parameter
+// (@slots(A, ..) fn), or 0.
+fn tt_fparr(i: u64, k: u64) -> u64 {
+    if i >= MAX_FN || k >= 64 {
+        return 0;
+    }
+    let f = sf_fs(i);
+    if f >= SYM_CAP {
+        return 0;
+    }
+    if ow_fa[f] != 0 && ((ow_fm[f] >> k) & 1) == 1 {
+        return ow_fa[f];
+    }
+    if ow_fb[f] != 0 && ((ow_fq[f] >> k) & 1) == 1 {
+        return ow_fb[f];
+    }
+    if k < CT_SPK {
+        return tt_ifa[i * CT_SPK + k];
+    }
+    return 0;
+}
+
+// Per function and parameter (the first CT_SPK): the array + 1 it passes
+// the parameter on as a slot of (p or p + c to a callee's slot parameter):
+// a forwarder without @slots (consensus/verify.tl's cwx_ calls into
+// crypto) has its slots followed too.
+var tt_ifa: [u64; 524288];
+
+// Function i (tt_begin'd): its parameters passed on as slots. 1 when one
+// was found.
+fn tt_infer_slots(i: u64) -> u64 {
+    if i >= MAX_FN {
+        return 0;
+    }
+    let chg = 0;
+    let t = tt_b0;
+    while t < tt_b1 && t < MAX_TOK - 4 fuel MAX_TOK {
+        if tt_id(t) && tt_isp(t + 1, P_LP) && tt_is_fn(sf_ts(t)) && (t < 1 || !tt_isp(t - 1, P_DOT)) {
+            let g = sf_fn_of(sf_ts(t));
+            let c = sf_match(t + 1);
+            let x = t + 2;
+            let k = 0;
+            let st = 0;
+            while x < c && x < MAX_TOK - 2 && st < 64 fuel 64 {
+                st = st + 1;
+                let y = tt_arg_end(x, c);
+                if tt_id(x) && (y == x + 1 || tt_isp(x + 1, P_PLUS)) {
+                    let p = sf_ts(x);
+                    let pk = tt_pk[p];
+                    if tt_isl[p] == 2 && pk < CT_SPK {
+                        let a = tt_fparr(g, k);
+                        let ix = i * CT_SPK + pk;
+                        if a != 0 && tt_fparr(i, pk) == 0 {
+                            tt_ifa[ix] = a;
+                            chg = 1;
+                        }
+                    }
+                }
+                k = k + 1;
+                x = wadd(y, 1);
+            }
+        }
+        t = t + 1;
+    }
+    return chg;
+}
+
+// Every region pair of one array that overlaps, as chains.
+fn tt_ov_init() -> u64 {
+    let i = 0;
+    while i < ow_nr && i < OW_CAP fuel OW_CAP {
+        let j = 0;
+        while j < ow_nr && j < OW_CAP fuel OW_CAP {
+            if i != j && ow_ra[i] == ow_ra[j] && ow_rs[i] < wadd(ow_rs[j], ow_rl[j]) && ow_rs[j] < wadd(ow_rs[i], ow_rl[i]) {
+                let a = ow_rn[i];
+                let n = tt_nov;
+                if a < SYM_CAP && n < CT_OV {
+                    ov_s[n] = ow_rn[j];
+                    ov_nx[n] = tt_ovh[a];
+                    tt_ovh[a] = n + 1;
+                    tt_nov = n + 1;
+                }
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The let-once locals and the assigned parameters of the walked function.
+fn tt_klin() -> u64 {
+    tt_pasg = 0;
+    tt_early = 0;
+    tt_lastret = 0;
+    let t = tt_b0;
+    while t < tt_b1 && t < MAX_TOK - 4 fuel MAX_TOK {
+        if sf_iskw(t, S_RETURN) {
+            if wadd(tt_stmt_end(t, tt_b1), 1) != tt_b1 {
+                tt_early = 1;
+            } else {
+                tt_lastret = 1;
+            }
+        }
+        if sf_iskw(t, S_LET) && tt_id(t + 1) {
+            let s = sf_ts(t + 1);
+            if tt_lini[s] != 0 || !tt_isp(t + 2, P_EQ) {
+                tt_lini[s] = CT_PAL_NO;
+            } else {
+                tt_lini[s] = t + 4;
+            }
+        } else if tt_id(t) && tt_isp(t + 1, P_EQ) && tt_after_stmt(t) {
+            let s = sf_ts(t);
+            if tt_isl[s] == 1 {
+                tt_lini[s] = CT_PAL_NO;
+            } else if tt_isl[s] == 2 {
+                let pk = tt_pk[s];
+                if pk < 64 {
+                    tt_pasg = tt_pasg | (1 << pk);
+                }
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// Tokens p.. (to e) at level lvl (0: a sum, 1: a product, 2: an operand)
+// as k * B + c (le_*): literals, consts, the inline loops' counters (in
+// their bodies), one base (a region or a slot parameter of the walked
+// function), let-once locals, parentheses, + and *, and - of a constant.
+// The token after it; le_err when it is not one.
+@rec(24) fn tt_lx(dep: u64, lvl: u64, p: u64, e: u64) -> u64 {
+    if dep == 0 || le_err != 0 || p >= e || p >= MAX_TOK - 2 {
+        le_err = 1;
+        return e;
+    }
+    if lvl >= 2 {
+        if tt_isp(p, P_LP) {
+            let c = sf_match(p);
+            if c >= e {
+                le_err = 1;
+                return e;
+            }
+            let q = tt_lx(dep - 1, 0, p + 1, c);
+            if q != c {
+                le_err = 1;
+            }
+            return c + 1;
+        }
+        le_b = 0;
+        le_k = 0;
+        le_c = 0;
+        le_a = 0;
+        if sf_tk(p) == TK_NUM {
+            le_c = sf_tv(p);
+            if le_c > 4294967296 {
+                le_err = 1;
+            }
+            return p + 1;
+        }
+        if !tt_id(p) || tt_isp(p + 1, P_LP) || tt_isp(p + 1, P_LS) || tt_isp(p + 1, P_DOT) || (p >= 1 && tt_isp(p - 1, P_DOT)) {
+            le_err = 1;
+            return e;
+        }
+        let s = sf_ts(p);
+        let j = 0;
+        while j < tt_nku && j < 16 fuel 16 {
+            if ku_s[j] == s && ku_lo[j] < p && p < ku_hi[j] {
+                le_c = ku_v[j];
+                return p + 1;
+            }
+            j = j + 1;
+        }
+        let r = tt_rgn(s);
+        if r != 0 && tt_isl[s] == 0 {
+            le_b = s + 1;
+            le_k = 1;
+            le_a = ow_ra[r - 1] + 1;
+            return p + 1;
+        }
+        if tt_isl[s] == 2 {
+            let pk = tt_pk[s];
+            let a = 0;
+            if pk < 64 && ((tt_pasg >> pk) & 1) == 0 {
+                a = tt_fparr(tt_cur, pk);
+            }
+            if a == 0 {
+                le_err = 1;
+                return e;
+            }
+            le_b = s + 1;
+            le_k = 1;
+            le_a = a;
+            return p + 1;
+        }
+        if tt_isl[s] == 1 {
+            let x = tt_lini[s];
+            if x == 0 || x == CT_PAL_NO || x >= MAX_TOK {
+                le_err = 1;
+                return e;
+            }
+            let ie = tt_stmt_end(x - 1, tt_b1);
+            let q = tt_lx(dep - 1, 0, x - 1, ie);
+            if q != ie {
+                le_err = 1;
+            }
+            return p + 1;
+        }
+        if tt_isl[s] == 0 && tt_is_cn(s) && !tt_is_gv(s) {
+            le_c = cn_val[s];
+            if le_c > 4294967296 {
+                le_err = 1;
+            }
+            return p + 1;
+        }
+        le_err = 1;
+        return e;
+    }
+    let q = tt_lx(dep - 1, lvl + 1, p, e);
+    let vb = le_b;
+    let vk = le_k;
+    let vc = le_c;
+    let va = le_a;
+    let go = 1;
+    let n = 0;
+    while go == 1 && le_err == 0 && q < e && q < MAX_TOK && n < 64 fuel 64 {
+        n = n + 1;
+        if lvl == 0 && (tt_isp(q, P_PLUS) || tt_isp(q, P_MINUS)) {
+            let minus = tt_isp(q, P_MINUS);
+            q = tt_lx(dep - 1, 1, q + 1, e);
+            if le_err == 0 {
+                if minus {
+                    if le_b != 0 || le_c > vc {
+                        le_err = 1;
+                    } else {
+                        vc = wsub(vc, le_c);
+                    }
+                } else if vb != 0 && le_b != 0 {
+                    le_err = 1;
+                } else {
+                    if le_b != 0 {
+                        vb = le_b;
+                        vk = le_k;
+                        va = le_a;
+                    }
+                    vc = wadd(vc, le_c);
+                    if vc > 4294967296 {
+                        le_err = 1;
+                    }
+                }
+            }
+        } else if lvl == 1 && (tt_isp(q, P_SLASH) || tt_isp(q, P_PCT)) {
+            let dv = tt_isp(q, P_SLASH);
+            q = tt_lx(dep - 1, 2, q + 1, e);
+            if le_err == 0 {
+                if vb != 0 || le_b != 0 || le_c == 0 {
+                    le_err = 1;
+                } else if dv {
+                    vc = vc / le_c;
+                } else {
+                    vc = vc % le_c;
+                }
+            }
+        } else if lvl == 1 && tt_isp(q, P_STAR) {
+            q = tt_lx(dep - 1, 2, q + 1, e);
+            if le_err == 0 {
+                if vb != 0 && le_b != 0 {
+                    le_err = 1;
+                } else if vc > 65536 || vk > 65536 || le_c > 65536 || le_k > 65536 {
+                    le_err = 1;
+                } else if le_b != 0 {
+                    vb = le_b;
+                    va = le_a;
+                    vk = wmul(vc, le_k);
+                    vc = wmul(vc, le_c);
+                } else {
+                    vk = wmul(vk, le_c);
+                    vc = wmul(vc, le_c);
+                }
+            }
+        } else {
+            go = 0;
+        }
+    }
+    le_b = vb;
+    le_k = vk;
+    le_c = vc;
+    le_a = va;
+    return q;
+}
+
+// Tokens a..b as k * B + c (le_*): 1 when they are one.
+fn tt_le(a: u64, b: u64) -> u64 {
+    le_err = 0;
+    le_b = 0;
+    le_k = 0;
+    le_c = 0;
+    le_a = 0;
+    if a >= b || b >= MAX_TOK {
+        return 0;
+    }
+    let q = tt_lx(24, 0, a, b);
+    if le_err != 0 || q != b {
+        le_b = 0;
+        return 0;
+    }
+    return 1;
+}
+
+// Is argument k (tokens x..y) of a call of function g a slot argument
+// B + c of the array g's parameter k is a slot of (le_b, le_c)?
+fn tt_slot_arg(g: u64, k: u64, x: u64, y: u64) -> u64 {
+    let a = tt_fparr(g, k);
+    if a == 0 || !tt_le(x, y) || le_b == 0 || le_k != 1 || le_a != a {
+        return 0;
+    }
+    let bs = wsub(le_b, 1);
+    if tt_kmode == 0 && bs < SYM_CAP && tt_isl[bs] == 0 {
+        // a region passed as a slot: a scratch state a kill may overwrite
+        tt_sg_add(bs);
+    }
+    return 1;
+}
+
+@total fn tt_srm(g: u64, k: u64) -> u64 {
+    if g >= MAX_FN || k >= CT_SPK {
+        return CT_ANY;
+    }
+    let x = wadd(wmul(g, CT_SPK), k);
+    if x >= 524288 {
+        return CT_ANY;
+    }
+    return tt_srl[x];
+}
+
+@total fn tt_skm(g: u64, k: u64) -> u64 {
+    if g >= MAX_FN || k >= CT_SPK {
+        return 0;
+    }
+    let x = wadd(wmul(g, CT_SPK), k);
+    if x >= 524288 {
+        return 0;
+    }
+    return tt_skl[x];
+}
+
+// Is slot v of region b overwritten at this block level or an outer one?
+fn tt_sp_has(b: u64, v: u64) -> u64 {
+    if v >= 256 {
+        return 0;
+    }
+    let j = 0;
+    while j < tt_nsp && j < CT_KP fuel CT_KP {
+        if sp_g[j] == b && ((sp_b[j * 4 + (v >> 6)] >> (v & 63)) & 1) == 1 {
+            return 1;
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The walk reads the slots of base b at offsets m (CT_ANY: any) moved by c.
+fn tt_slot_rd(b: u64, m: u64, c: u64) -> u64 {
+    if m == 0 || b >= SYM_CAP {
+        return 0;
+    }
+    if tt_isl[b] == 2 {
+        if tt_kmode != 2 {
+            return 0;
+        }
+        let pk = tt_pk[b];
+        if pk >= CT_SPK {
+            return 0;
+        }
+        let r = CT_ANY;
+        if (m & CT_ANY) == 0 && c < 63 && (m >> (63 - c)) == 0 {
+            let w = tt_kk[CT_SGW + pk];
+            r = ((m << c) | w) ^ w;
+        }
+        let x = wadd(wmul(tt_sumi, CT_SPK), pk);
+        if x < 524288 && (tt_srl[x] | r) != tt_srl[x] {
+            if tt_dbgg != 0 && (r & CT_ANY) != 0 && (tt_srl[x] & CT_ANY) == 0 && tt_fparr(tt_cur, pk) != 0 {
+                cx_puts(tt_m_sany, 32);
+                put('@');
+                put(' ');
+                cx_put_sym(sf_fs(tt_cur));
+                put(' ');
+                put_num(pk);
+                put(' ');
+                tt_put_where(tt_curt);
+                put('\n');
+            }
+            tt_srl[x] = tt_srl[x] | r;
+            tt_kchg = 1;
+        }
+        return 0;
+    }
+    let q = tt_sgq(b);
+    if q >= CT_SG || tt_khas(q) {
+        return 0;
+    }
+    let rg = tt_rgn(b);
+    if rg == 0 || (m & CT_ANY) != 0 || c >= 256 || ow_rl[rg - 1] > 256 {
+        tt_slot_dbg(b, m, c, 0);
+        tt_kread(b);
+        return 0;
+    }
+    let n = ow_rl[rg - 1];
+    let u0 = 0;
+    let u1 = 0;
+    let u2 = 0;
+    let u3 = 0;
+    let o = 0;
+    while o < 63 fuel 63 {
+        if ((m >> o) & 1) == 1 {
+            let v = wadd(o, c);
+            if v >= n {
+                // past the region (another one's slot): read as the region
+                if tt_kmode == 2 {
+                    tt_nslov = tt_inc(tt_nslov);
+                }
+                tt_kread(b);
+                return 0;
+            }
+            if !tt_sp_has(b, v) {
+                tt_slot_dbg(b, m, c, wadd(v, 1));
+                let bit = 1 << (v & 63);
+                if v < 64 {
+                    u0 = u0 | bit;
+                } else if v < 128 {
+                    u1 = u1 | bit;
+                } else if v < 192 {
+                    u2 = u2 | bit;
+                } else {
+                    u3 = u3 | bit;
+                }
+            }
+        }
+        o = o + 1;
+    }
+    if (u0 | u1 | u2 | u3) != 0 {
+        tt_kread_m(b, u0, u1, u2, u3);
+    }
+    return 0;
+}
+
+var tt_m_srd: [u8; 32] = "cttaint slot read: ";
+
+// ctx86 LIST -v FN G: why a read of region G opens it (its offsets m moved
+// by c; v: 1 + the slot not overwritten, 0: not followed).
+fn tt_slot_dbg(b: u64, m: u64, c: u64, v: u64) -> u64 {
+    if tt_dbgg == 0 || tt_dbgg != b + 1 || tt_kmode != 2 {
+        return 0;
+    }
+    cx_puts(tt_m_srd, 32);
+    cx_put_sym(sf_fs(tt_cur));
+    put(' ');
+    tt_put_where(tt_curt);
+    put(' ');
+    put_num(m);
+    put(' ');
+    put_num(c);
+    put(' ');
+    put_num(v);
+    put('\n');
+    return 0;
+}
+
+// The walk overwrites the slots of base b at offsets m moved by c.
+fn tt_slot_kl(b: u64, m: u64, c: u64) -> u64 {
+    if m == 0 || b >= SYM_CAP || (m & CT_ANY) != 0 || tt_kover != 0 {
+        return 0;
+    }
+    if tt_isl[b] == 2 {
+        let pk = tt_pk[b];
+        if pk >= CT_SPK || c >= 63 {
+            return 0;
+        }
+        tt_kk[CT_SGW + pk] = tt_kk[CT_SGW + pk] | ((m << c) & (CT_ANY - 1));
+        return 0;
+    }
+    if tt_kmode == 0 {
+        tt_sg_add(b);
+        return 0;
+    }
+    let q = tt_sgq(b);
+    let rg = tt_rgn(b);
+    if q >= CT_SG || rg == 0 || c >= 256 {
+        return 0;
+    }
+    let n = ow_rl[rg - 1];
+    if n > 256 || n == 0 {
+        return 0;
+    }
+    let j = 0;
+    let f = CT_KP;
+    while j < tt_nsp && j < CT_KP fuel CT_KP {
+        if sp_g[j] == b && sp_d[j] == tt_kdep {
+            f = j;
+        }
+        j = j + 1;
+    }
+    if f == CT_KP {
+        f = tt_nsp;
+        if f >= CT_KP {
+            return 0;
+        }
+        sp_g[f] = b;
+        sp_d[f] = tt_kdep;
+        sp_b[f * 4] = 0;
+        sp_b[f * 4 + 1] = 0;
+        sp_b[f * 4 + 2] = 0;
+        sp_b[f * 4 + 3] = 0;
+        tt_nsp = f + 1;
+    }
+    let o = 0;
+    while o < 63 fuel 63 {
+        let v = wadd(o, c);
+        if ((m >> o) & 1) == 1 && v < n {
+            sp_b[f * 4 + (v >> 6)] = sp_b[f * 4 + (v >> 6)] | (1 << (v & 63));
+        }
+        o = o + 1;
+    }
+    // every slot of the region: killed
+    let full = 1;
+    let wi = 0;
+    while wi < 4 fuel 4 {
+        let lo = wi * 64;
+        let want = 0;
+        if n > lo {
+            want = tt_ones(n - lo);
+        }
+        if (sp_b[f * 4 + wi] & want) != want {
+            full = 0;
+        }
+        wi = wi + 1;
+    }
+    if full == 1 {
+        tt_kill(b);
+    }
+    return 0;
+}
+
+// Limbs lm of slot o of base b (w limbs a slot) are written at this level.
+fn tt_slot_wrm(b: u64, o: u64, lm: u64, w: u64) -> u64 {
+    if lm == 0 || b >= SYM_CAP || w == 0 || w > 64 {
+        return 0;
+    }
+    if tt_dbgg != 0 && tt_dbgg == b + 1 && tt_kmode == 2 {
+        cx_puts(tt_m_srd, 32);
+        put('w');
+        put(' ');
+        tt_put_where(tt_curt);
+        put(' ');
+        put_num(o);
+        put(' ');
+        put_num(lm);
+        put(' ');
+        put_num(w);
+        put(' ');
+        put_num(tt_kdep);
+        put('\n');
+    }
+    let full = tt_ones(w);
+    if (lm & full) == full {
+        // the whole slot: no partial to keep
+        return tt_slot_kl(b, 1, o);
+    }
+    let j = 0;
+    while j < tt_nwp && j < CT_WP fuel CT_WP {
+        if wp_b[j] == b && wp_o[j] == o && wp_d[j] == tt_kdep {
+            let was = wp_w[j];
+            wp_w[j] = was | (lm & full);
+            if (was & full) != full && (wp_w[j] & full) == full {
+                tt_slot_kl(b, 1, o);
+            }
+            return 0;
+        }
+        j = j + 1;
+    }
+    let n = tt_nwp;
+    if n >= CT_WP {
+        return 0;
+    }
+    wp_b[n] = b;
+    wp_o[n] = o;
+    wp_w[n] = lm & full;
+    wp_d[n] = tt_kdep;
+    tt_nwp = n + 1;
+    if (wp_w[n] & full) == full {
+        tt_slot_kl(b, 1, o);
+    }
+    return 0;
+}
+
+// The limbs of slot o of base b written at this block level or an outer
+// one.
+fn tt_wp_get(b: u64, o: u64) -> u64 {
+    let r = 0;
+    let j = 0;
+    while j < tt_nwp && j < CT_WP fuel CT_WP {
+        if wp_b[j] == b && wp_o[j] == o {
+            r = r | wp_w[j];
+        }
+        j = j + 1;
+    }
+    return r;
+}
+
+// The limbs of slot b + 0 written at the top level (depth 0).
+fn tt_wp_top(b: u64) -> u64 {
+    let r = 0;
+    let j = 0;
+    while j < tt_nwp && j < CT_WP fuel CT_WP {
+        if wp_b[j] == b && wp_o[j] == 0 && wp_d[j] == 0 {
+            r = r | wp_w[j];
+        }
+        j = j + 1;
+    }
+    return r;
+}
+
+// The walk reads limbs lm of slot o of base b.
+fn tt_slot_rdw(b: u64, o: u64, lm: u64) -> u64 {
+    if lm == 0 || b >= SYM_CAP {
+        return 0;
+    }
+    let wl = tt_wp_get(b, o);
+    if (lm | wl) == wl {
+        return 0;
+    }
+    if tt_isl[b] == 2 && o == 0 {
+        if tt_kmode != 2 {
+            return 0;
+        }
+        let pk = tt_pk[b];
+        if pk >= CT_SPK || (tt_kk[CT_SGW + pk] & 1) == 1 {
+            return 0;
+        }
+        let x = wadd(wmul(tt_sumi, CT_SPK), pk);
+        let r = (lm | wl) ^ wl;
+        if x < 524288 && (tt_srw[x] | r) != tt_srw[x] {
+            tt_srw[x] = tt_srw[x] | r;
+            tt_kchg = 1;
+        }
+        return 0;
+    }
+    return tt_slot_rd(b, 1, o);
+}
+
+// The symbol of the walked function's parameter at position k, or SYM_CAP.
+fn tt_psym(k: u64) -> u64 {
+    let j = 0;
+    while j < tt_nlt && j < CT_LT fuel CT_LT {
+        let s = tt_lt[j];
+        if s < SYM_CAP && tt_isl[s] == 2 && tt_pk[s] == k {
+            return s;
+        }
+        j = j + 1;
+    }
+    return SYM_CAP;
+}
+
+// Function (or specialization) g's limbs of slot parameter k at offset 0:
+// read before written (w 0) or written on every path (w 1).
+fn tt_swm(g: u64, k: u64, w: u64) -> u64 {
+    if k >= CT_SPK {
+        return 0;
+    }
+    let x = wadd(wmul(g, CT_SPK), k);
+    if x >= 524288 {
+        return 0;
+    }
+    if w == 0 {
+        return tt_srw[x];
+    }
+    return tt_skw[x];
+}
+
+// The slot width (limbs) of the array function g's parameter k is a slot
+// of, or 0.
+fn tt_pwidth(g: u64, k: u64) -> u64 {
+    let a = tt_fparr(g, k);
+    if a == 0 || a > SYM_CAP {
+        return 0;
+    }
+    let w = tt_slw[a - 1];
+    if w == 0 || w == CT_NONE {
+        return 0;
+    }
+    return w - 1;
+}
+
+// Specializations: a call whose constant arguments bound the callee's
+// loops (ct_g1_lookup's ct_sm_lookup_tl(d, t, b, 16, 3)) uses the
+// summaries of the callee walked with those parameters bound.
+const CT_SPC = 2048;
+var sc_g: [u64; CT_SPC];
+var sc_m: [u64; CT_SPC];
+var sc_v: [u64; 16384];
+@capacity(CT_SPC, drop) var tt_nsc: u64;
+// Per function: the parameters (of the first CT_SPK) a loop's bound names.
+var tt_bndm: [u64; MAX_FN];
+var tt_sumi: u64;
+var tt_spec: u64;
+var tt_nfn: u64;
+var tt_early: u64;
+// The walked function's last statement returns (its end is no path).
+var tt_lastret: u64;
+var tt_skw: [u64; 524288];
+var tt_srw: [u64; 524288];
+var sv_v: [u64; CT_SPK];
+
+// Function i's parameters that bound a loop: while x < p.
+fn tt_bnd_scan(i: u64) -> u64 {
+    if i >= MAX_FN {
+        return 0;
+    }
+    let m = 0;
+    let t = tt_b0;
+    while t < tt_b1 && t < MAX_TOK - 4 fuel MAX_TOK {
+        if sf_iskw(t, S_WHILE) && tt_id(t + 1) && tt_isp(t + 2, P_LT) && tt_id(t + 3) {
+            let s = sf_ts(t + 3);
+            let pk = tt_pk[s];
+            if tt_isl[s] == 2 && pk < CT_SPK {
+                m = m | (1 << pk);
+            }
+        }
+        t = t + 1;
+    }
+    tt_bndm[i] = m;
+    return 0;
+}
+
+// The summary index of the call of g whose '(' is lp: a specialization
+// for its constant arguments at g's loop-bound parameters (registered in
+// mode 0), else g.
+fn tt_spec_of(g: u64, lp: u64) -> u64 {
+    if g >= MAX_FN || tt_bndm[g] == 0 {
+        return g;
+    }
+    let pm = tt_bndm[g];
+    let c = sf_match(lp);
+    let x = wadd(lp, 1);
+    let k = 0;
+    let got = 0;
+    let st = 0;
+    while x < c && x < MAX_TOK && k < CT_SPK && st < 64 fuel 64 {
+        st = st + 1;
+        let y = tt_arg_end(x, c);
+        sv_v[k] = 0;
+        if ((pm >> k) & 1) == 1 {
+            if tt_le(x, y) && le_b == 0 {
+                sv_v[k] = le_c;
+                got = got | (1 << k);
+            }
+        }
+        k = k + 1;
+        x = wadd(y, 1);
+    }
+    if got != pm {
+        return g;
+    }
+    let j = 0;
+    while j < tt_nsc && j < CT_SPC fuel CT_SPC {
+        if sc_g[j] == g && sc_m[j] == pm {
+            let same = 1;
+            let q = 0;
+            while q < CT_SPK fuel CT_SPK {
+                if ((pm >> q) & 1) == 1 && sc_v[j * CT_SPK + q] != sv_v[q] {
+                    same = 0;
+                }
+                q = q + 1;
+            }
+            if same == 1 {
+                return wadd(tt_nfn, j);
+            }
+        }
+        j = j + 1;
+    }
+    if tt_kmode != 0 {
+        return g;
+    }
+    let n = tt_nsc;
+    if n >= CT_SPC || wadd(tt_nfn, n) >= MAX_FN {
+        return g;
+    }
+    sc_g[n] = g;
+    sc_m[n] = pm;
+    let q = 0;
+    while q < CT_SPK fuel CT_SPK {
+        sc_v[n * CT_SPK + q] = sv_v[q];
+        q = q + 1;
+    }
+    tt_nsc = n + 1;
+    return wadd(tt_nfn, n);
+}
+
+// Walk every specialization (after the functions, in modes 1 and 2).
+fn tt_kspecs() -> u64 {
+    let j = 0;
+    while j < tt_nsc && j < CT_SPC fuel CT_SPC {
+        tt_spec = j + 1;
+        tt_kwalk(sc_g[j]);
+        tt_spec = 0;
+        j = j + 1;
+    }
+    tt_spec = 0;
+    return 0;
+}
+
+// An if chain's arms: per chain depth, the slots of each region every arm
+// so far (that does not return) overwrites at its own level.
+var sj_g: [u64; CT_KP];
+var sj_b: [u64; 256];
+var sj_d: [u64; CT_KP];
+var sjf: [u8; CT_KD];
+var tt_nsj: u64;
+
+fn tt_slot_jclear(d: u64) -> u64 {
+    let j = 0;
+    let k = 0;
+    while j < tt_nsj && j < CT_KP fuel CT_KP {
+        if sj_d[j] != d && k < CT_KP {
+            sj_g[k] = sj_g[j];
+            sj_d[k] = sj_d[j];
+            sj_b[k * 4] = sj_b[j * 4];
+            sj_b[k * 4 + 1] = sj_b[j * 4 + 1];
+            sj_b[k * 4 + 2] = sj_b[j * 4 + 2];
+            sj_b[k * 4 + 3] = sj_b[j * 4 + 3];
+            k = k + 1;
+        }
+        j = j + 1;
+    }
+    tt_nsj = k;
+    if d < CT_KD {
+        sjf[d] = 0;
+    }
+    return 0;
+}
+
+// The arm at depth d closes (it does not return): its regions' slots meet
+// the chain's (at d - 1).
+fn tt_slot_arm(d: u64) -> u64 {
+    if d == 0 || d >= CT_KD {
+        return 0;
+    }
+    let c = d - 1;
+    if sjf[c] == 0 {
+        sjf[c] = 1;
+        let j = 0;
+        while j < tt_nsp && j < CT_KP fuel CT_KP {
+            if sp_d[j] == d && tt_nsj < CT_KP {
+                let n = tt_nsj;
+                sj_g[n] = sp_g[j];
+                sj_d[n] = c;
+                sj_b[n * 4] = sp_b[j * 4];
+                sj_b[n * 4 + 1] = sp_b[j * 4 + 1];
+                sj_b[n * 4 + 2] = sp_b[j * 4 + 2];
+                sj_b[n * 4 + 3] = sp_b[j * 4 + 3];
+                tt_nsj = n + 1;
+            }
+            j = j + 1;
+        }
+        return 0;
+    }
+    let j = 0;
+    while j < tt_nsj && j < CT_KP fuel CT_KP {
+        if sj_d[j] == c {
+            let w = 0;
+            while w < 4 fuel 4 {
+                let m = 0;
+                let i = 0;
+                while i < tt_nsp && i < CT_KP fuel CT_KP {
+                    if sp_d[i] == d && sp_g[i] == sj_g[j] {
+                        m = m | sp_b[i * 4 + w];
+                    }
+                    i = i + 1;
+                }
+                sj_b[j * 4 + w] = sj_b[j * 4 + w] & m;
+                w = w + 1;
+            }
+        }
+        j = j + 1;
+    }
+    return 0;
+}
+
+// The chain at depth d ends with a plain else: what every arm overwrote is
+// overwritten after it.
+fn tt_slot_join(d: u64) -> u64 {
+    let j = 0;
+    while j < tt_nsj && j < CT_KP fuel CT_KP {
+        if sj_d[j] == d {
+            let w = 0;
+            while w < 4 fuel 4 {
+                let m = sj_b[j * 4 + w];
+                let o = 0;
+                while o < 64 && m != 0 fuel 64 {
+                    if ((m >> o) & 1) == 1 {
+                        tt_slot_kl(sj_g[j], 1, wadd(w * 64, o));
+                    }
+                    o = o + 1;
+                }
+                w = w + 1;
+            }
+        }
+        j = j + 1;
+    }
+    tt_slot_jclear(d);
+    return 0;
+}
+
+// A block at depth d closes: its partial writes end with it.
+fn tt_slot_close(d: u64) -> u64 {
+    let j = 0;
+    let k = 0;
+    while j < tt_nwp && j < CT_WP fuel CT_WP {
+        if wp_d[j] < d && k < CT_WP {
+            wp_b[k] = wp_b[j];
+            wp_o[k] = wp_o[j];
+            wp_w[k] = wp_w[j];
+            wp_d[k] = wp_d[j];
+            k = k + 1;
+        }
+        j = j + 1;
+    }
+    tt_nwp = k;
+    j = 0;
+    k = 0;
+    while j < tt_nsp && j < CT_KP fuel CT_KP {
+        if sp_d[j] < d && k < CT_KP {
+            sp_g[k] = sp_g[j];
+            sp_d[k] = sp_d[j];
+            sp_b[k * 4] = sp_b[j * 4];
+            sp_b[k * 4 + 1] = sp_b[j * 4 + 1];
+            sp_b[k * 4 + 2] = sp_b[j * 4 + 2];
+            sp_b[k * 4 + 3] = sp_b[j * 4 + 3];
+            k = k + 1;
+        }
+        j = j + 1;
+    }
+    tt_nsp = k;
+    return 0;
+}
+
+// A[e] at t ('[' at t + 1, A a slot array): 1 when e is B * W + c (W the
+// width A's slot indexes all use), with le_b the base and tt_lof, tt_lwd
+// the slot offset and limb.
+fn tt_slot_ix(t: u64) -> u64 {
+    if t >= MAX_TOK - 3 {
+        return 0;
+    }
+    let a = sf_ts(t);
+    let c = sf_match(t + 1);
+    tt_lrng = 0;
+    if a >= SYM_CAP {
+        return 0;
+    }
+    if !tt_le(t + 2, c) {
+        // B * W + c + R or B * W + c - R with R bounded: a limb range
+        if tt_slot_ixr(a, t + 2, c) == 0 {
+            return 0;
+        }
+    }
+    if le_b == 0 || le_a != a + 1 || le_k == 0 || le_k > 64 {
+        return 0;
+    }
+    let w = tt_slw[a];
+    if tt_kmode == 0 {
+        if w == 0 {
+            tt_slw[a] = le_k + 1;
+        } else if w != le_k + 1 {
+            tt_slw[a] = CT_NONE;
+        }
+    } else if w != le_k + 1 {
+        return 0;
+    }
+    tt_lw = le_k;
+    tt_lof = le_c / le_k;
+    tt_lwd = le_c % le_k;
+    tt_lwm = 1 << tt_lwd;
+    if tt_lrng != 0 {
+        // the limbs lo .. hi of one slot
+        let lo = tt_lwd;
+        let hi = tt_lwd;
+        if tt_lrng == 1 {
+            hi = wadd(tt_lwd, tt_lrv);
+        } else {
+            if tt_lrv > tt_lwd {
+                return 0;
+            }
+            lo = tt_lwd - tt_lrv;
+        }
+        if hi >= le_k {
+            return 0;
+        }
+        tt_lwm = tt_ones(hi + 1) ^ tt_ones(lo);
+    }
+    return 1;
+}
+
+// tt_slot_ix's range: 0 none, 1 c + R, 2 c - R (R <= tt_lrv); the limbs.
+var tt_lrng: u64;
+var tt_lrv: u64;
+var tt_lwm: u64;
+
+// Index tokens a..b as P + R or P - R (P linear with a base, R bounded, at
+// the last top-level + or -): 1 with le_* P's and tt_lrng, tt_lrv.
+fn tt_slot_ixr(g: u64, a: u64, b: u64) -> u64 {
+    let u = a;
+    let cut = 0;
+    let st = 0;
+    while u < b && u < MAX_TOK && st < 4096 fuel 4096 {
+        st = st + 1;
+        if tt_isp(u, P_LP) || tt_isp(u, P_LS) {
+            u = wadd(sf_match(u), 1);
+        } else {
+            if tt_isp(u, P_PLUS) || tt_isp(u, P_MINUS) {
+                cut = u;
+            }
+            u = u + 1;
+        }
+    }
+    if cut <= a {
+        return 0;
+    }
+    let r = tt_ub(cut + 1, b);
+    if r == CT_NONE {
+        return 0;
+    }
+    if !tt_le(a, cut) || le_b == 0 {
+        return 0;
+    }
+    tt_lrv = r;
+    tt_lrng = 1;
+    if tt_isp(cut, P_MINUS) {
+        tt_lrng = 2;
+    }
+    return 1;
+}
+
+// A use of symbol s the walk does not follow: a slot parameter, or a
+// let-once local naming a slot, may read any of its base's slots.
+fn tt_slot_use(s: u64) -> u64 {
+    if s >= SYM_CAP {
+        return 0;
+    }
+    if tt_isl[s] == 2 {
+        return tt_slot_rd(s, CT_ANY, 0);
+    }
+    let x = tt_lini[s];
+    if tt_isl[s] == 1 && x != 0 && x != CT_PAL_NO && x < MAX_TOK {
+        if tt_le(x - 1, tt_stmt_end(x - 1, tt_b1)) && le_b != 0 {
+            tt_slot_rd(wsub(le_b, 1), CT_ANY, 0);
+        }
+    }
+    return 0;
+}
+
+// The body lb..me of a loop on counter j: its last statement j = j + 1;,
+// no break, continue or return, j used nowhere else; 1 when it holds and
+// it has a call2 exactly when jit is 1.
+fn tt_twbody(j: u64, lb: u64, me: u64, jit: u64) -> u64 {
+    if me < lb + 7 || me >= MAX_TOK {
+        return 0;
+    }
+    let z = me - 6;
+    if !tt_id(z) || sf_ts(z) != j || !tt_isp(z + 1, P_EQ) || !tt_id(z + 2) || sf_ts(z + 2) != j || !tt_isp(z + 3, P_PLUS) || sf_tk(z + 4) != TK_NUM || sf_tv(z + 4) != 1 || !tt_isp(z + 5, P_SEMI) || !tt_after_stmt(z) {
+        return 0;
+    }
+    let has = 0;
+    let u = lb + 1;
+    while u < z && u < MAX_TOK fuel MAX_TOK {
+        if sf_iskw(u, S_BREAK) || sf_iskw(u, S_CONTINUE) || sf_iskw(u, S_RETURN) {
+            return 0;
+        }
+        if tt_id(u) && sf_ts(u) == j {
+            return 0;
+        }
+        if sf_iskw(u, S_CALL2) || (tt_id(u) && tt_isp(u + 1, P_LP) && tt_c2fn(sf_ts(u))) {
+            has = 1;
+        }
+        u = u + 1;
+    }
+    return has == jit;
+}
+
+// Per function: 2 when its body calls call2 directly (rt_call2), 1 not.
+var tt_c2: [u8; MAX_FN];
+
+// Does function symbol s call generated code itself (call2 in its body)?
+fn tt_c2fn(s: u64) -> u64 {
+    if !tt_is_fn(s) {
+        return 0;
+    }
+    let g = sf_fn_of(s);
+    if g >= MAX_FN {
+        return 0;
+    }
+    if tt_c2[g] == 0 {
+        tt_c2[g] = 1;
+        let lp = sf_ft(g);
+        if lp < MAX_TOK - 1 {
+            let lb = t0_find_lb(sf_match(lp));
+            if lb < MAX_TOK - 1 {
+                let e = sf_match(lb);
+                let u = lb;
+                while u < e && u < MAX_TOK fuel MAX_TOK {
+                    if sf_iskw(u, S_CALL2) {
+                        tt_c2[g] = 2;
+                    }
+                    u = u + 1;
+                }
+            }
+        }
+    }
+    return tt_c2[g] == 2;
+}
+
+// Is the while at t ('{' at lb) the first loop of a JIT dispatch? Its
+// twin's '{', or 0.
+fn tt_twin(t: u64, lb: u64) -> u64 {
+    if t < 2 || t >= MAX_TOK - 16 || lb < 3 || lb >= MAX_TOK - 16 || !tt_id(t + 1) || !tt_isp(t + 2, P_LT) {
+        return 0;
+    }
+    if !sf_iskw(lb - 2, S_FUEL) || sf_tk(lb - 1) != TK_NUM || sf_tv(lb - 1) != 1 {
+        return 0;
+    }
+    let j = sf_ts(t + 1);
+    if tt_isl[j] != 1 || !tt_isp(t - 1, P_SEMI) || tt_kstart(j, t - 1) != 0 {
+        return 0;
+    }
+    let me = sf_match(lb);
+    if me >= MAX_TOK - 16 || !tt_twbody(j, lb, me, 1) {
+        return 0;
+    }
+    let u = me + 1;
+    if !sf_iskw(u, S_WHILE) || !tt_id(u + 1) || sf_ts(u + 1) != j || !tt_isp(u + 2, P_LT) || sf_tk(u + 3) != TK_NUM || sf_tv(u + 3) != 1 || !sf_iskw(u + 4, S_FUEL) || sf_tk(u + 5) != TK_NUM || sf_tv(u + 5) != 1 || !tt_isp(u + 6, P_LB) {
+        return 0;
+    }
+    let l2 = u + 6;
+    if !tt_twbody(j, l2, sf_match(l2), 0) {
+        return 0;
+    }
+    return l2;
+}
+
+// Is function symbol s a forwarder to call2: its body return call2(..)?
+fn tt_c2fwd(s: u64) -> u64 {
+    if !tt_is_fn(s) {
+        return 0;
+    }
+    let g = sf_fn_of(s);
+    if g >= MAX_FN {
+        return 0;
+    }
+    let lp = sf_ft(g);
+    if lp >= MAX_TOK - 1 {
+        return 0;
+    }
+    let lb = t0_find_lb(sf_match(lp));
+    if lb >= MAX_TOK - 4 {
+        return 0;
+    }
+    if !sf_iskw(lb + 1, S_RETURN) || !sf_iskw(lb + 2, S_CALL2) || !tt_isp(lb + 3, P_LP) {
+        return 0;
+    }
+    let c = sf_match(lb + 3);
+    return c < MAX_TOK - 2 && tt_isp(c + 1, P_SEMI) && tt_isp(c + 2, P_RB);
+}
+
+// Is the if at t (inside tokens ..b) a JIT dispatch's arm: its block a
+// call2 (or a call of a function that calls one) and a return of a
+// literal, no else, and a return of a call after it?
+fn tt_twinb(t: u64, b: u64) -> u64 {
+    let lb = tt_cond_lb(t + 1);
+    if lb >= b || lb >= MAX_TOK - 8 {
+        return 0;
+    }
+    let me = sf_match(lb);
+    if me >= b || me < lb + 4 || me >= MAX_TOK - 4 || sf_iskw(me + 1, S_ELSE) {
+        return 0;
+    }
+    // the arm's last top-level statement returns
+    let u = lb + 1;
+    let last = 0;
+    let has = 0;
+    let st = 0;
+    while u < me && u < MAX_TOK && st < MAX_TOK fuel MAX_TOK {
+        st = st + 1;
+        if sf_iskw(u, S_BREAK) || sf_iskw(u, S_CONTINUE) {
+            return 0;
+        }
+        if sf_iskw(u, S_CALL2) || (tt_id(u) && tt_isp(u + 1, P_LP) && tt_c2fn(sf_ts(u))) {
+            has = 1;
+        }
+        if tt_isp(u, P_LB) {
+            // a nested block: its statements are not the arm's last
+            last = 0;
+            let m2 = sf_match(u);
+            let v = u + 1;
+            while v < m2 && v < MAX_TOK fuel MAX_TOK {
+                if sf_iskw(v, S_BREAK) || sf_iskw(v, S_CONTINUE) {
+                    return 0;
+                }
+                if sf_iskw(v, S_CALL2) || (tt_id(v) && tt_isp(v + 1, P_LP) && tt_c2fn(sf_ts(v))) {
+                    has = 1;
+                }
+                v = v + 1;
+            }
+            u = wadd(m2, 1);
+        } else {
+            if tt_stmt_start(u) {
+                last = sf_iskw(u, S_RETURN);
+            }
+            u = u + 1;
+        }
+    }
+    if has == 1 && last == 1 {
+        if tt_kmode == 0 {
+            tt_ntwin = tt_inc(tt_ntwin);
+        }
+        return 1;
+    }
+    return 0;
+}
+
+// Is the while at t (inside tokens ..b) walked inline: a JIT dispatch
+// (tt_klk 1) or a counting loop of at most CT_UNR iterations (2)? 0 when
+// it is walked as a block.
+fn tt_kinline(t: u64, b: u64) -> u64 {
+    tt_klk = 0;
+    let lb = tt_cond_lb(t + 1);
+    if lb >= b || lb >= MAX_TOK - 8 {
+        return 0;
+    }
+    let l2 = tt_twin(t, lb);
+    if l2 != 0 {
+        tt_klk = 1;
+        tt_kl2 = l2;
+        if tt_kmode == 0 {
+            tt_ntwin = tt_inc(tt_ntwin);
+        }
+        return 1;
+    }
+    if tt_nku < 16 && tt_k3form(4, t, lb) && tt_k3s < tt_k3n && tt_k3n - tt_k3s <= CT_UNR && tt_k3n - tt_k3s <= tt_ubud {
+        tt_klk = 2;
+        if tt_kmode == 0 {
+            tt_nunr = tt_inc(tt_nunr);
+        }
+        return 2;
+    }
+    return 0;
+}
+
+// The K3 kills tagged tag (a loop walked inline): applied now.
+fn tt_kq_apply(tag: u64) -> u64 {
+    let j = 0;
+    let k = 0;
+    let nq = tt_nkq;
+    while j < nq && j < CT_KP fuel CT_KP {
+        if kq_d[j] == tag {
+            let g = kq_g[j];
+            if kq_b[j] == 0 {
+                tt_kill(g);
+            } else {
+                tt_kpart(g, 0, kq_b[j], tt_ones(tt_fpl(g)));
+            }
+        } else if k < CT_KP {
+            kq_g[k] = kq_g[j];
+            kq_b[k] = kq_b[j];
+            kq_d[k] = kq_d[j];
+            k = k + 1;
+        }
+        j = j + 1;
+    }
+    tt_nkq = k;
+    return 0;
+}
+
+
+// ---- kills on success ----
+//
+// A function's kills on the paths that do not return a literal 0 (its
+// success paths: tt_klnz for scratch globals and regions, tt_sknz for its
+// slot parameters' slots) hold after if CALL == 0 { .. return; } or if
+// CALL != 1 { .. return; } (disjuncts of ||, no else): the walk goes on
+// only when the call succeeded (dk_g2_in kills its slot d unless it
+// returns 0). return CALL forwards the call's.
+
+var tt_klnz: [u64; 1048576];
+var tt_sknz: [u64; 524288];
+var tt_kretnz: [u64; CT_KW];
+var tt_ksv: [u64; CT_KW];
+var tt_pnzn: u64;
+var tt_pnzlp: [u64; 4];
+var kb_nzn: [u64; CT_KD];
+var kb_nzlp: [u64; 512];
+var tt_nnz: u64;
+
+// The if at t: its condition's calls that each fail with 0 (CALL == 0,
+// CALL != 1), when every disjunct is one; into tt_pnz*.
+fn tt_nzcond(t: u64) -> u64 {
+    tt_pnzn = 0;
+    let lb = tt_cond_lb(t + 1);
+    if lb >= tt_b1 || lb >= MAX_TOK - 2 {
+        return 0;
+    }
+    let u = t + 1;
+    let n = 0;
+    let st = 0;
+    while u < lb && u < MAX_TOK - 4 && st < 8 fuel 8 {
+        st = st + 1;
+        if !tt_id(u) || !tt_isp(u + 1, P_LP) || !tt_is_fn(sf_ts(u)) {
+            tt_pnzn = 0;
+            return 0;
+        }
+        let c = sf_match(u + 1);
+        if c >= lb - 1 || n >= 4 {
+            tt_pnzn = 0;
+            return 0;
+        }
+        let ok = (tt_isp(c + 1, P_EQEQ) && sf_tk(c + 2) == TK_NUM && sf_tv(c + 2) == 0) || (tt_isp(c + 1, P_NE) && sf_tk(c + 2) == TK_NUM && sf_tv(c + 2) == 1);
+        if !ok {
+            tt_pnzn = 0;
+            return 0;
+        }
+        tt_pnzlp[n] = u + 1;
+        n = n + 1;
+        u = c + 3;
+        if u == lb {
+            tt_pnzn = n;
+            return n;
+        }
+        if !tt_isp(u, P_OROR) {
+            tt_pnzn = 0;
+            return 0;
+        }
+        u = u + 1;
+    }
+    tt_pnzn = 0;
+    return 0;
+}
+
+// The call whose '(' is lp succeeded: its success kills, here.
+fn tt_knz(lp: u64) -> u64 {
+    if tt_kmode == 0 || lp < 1 || lp >= MAX_TOK - 1 || tt_kover != 0 {
+        return 0;
+    }
+    let s = sf_ts(lp - 1);
+    if !tt_is_fn(s) {
+        return 0;
+    }
+    let g = sf_fn_of(s);
+    if g >= MAX_FN {
+        return 0;
+    }
+    let w = 0;
+    while w < CT_SGW fuel CT_SGW {
+        tt_kk[w] = tt_kk[w] | tt_klnz[tt_sgw(g, w)];
+        w = w + 1;
+    }
+    let gi = tt_spec_of(g, lp);
+    let c = sf_match(lp);
+    let x = wadd(lp, 1);
+    let k = 0;
+    let st = 0;
+    while x < c && x < MAX_TOK && st < 64 fuel 64 {
+        st = st + 1;
+        let y = tt_arg_end(x, c);
+        if k < CT_SPK && tt_slot_arg(g, k, x, y) {
+            let b = wsub(le_b, 1);
+            let o = le_c;
+            let xi = wadd(wmul(gi, CT_SPK), k);
+            if xi < 524288 {
+                tt_slot_kl(b, tt_sknz[xi], o);
+            }
+        }
+        k = k + 1;
+        x = wadd(y, 1);
+    }
+    return 0;
+}
+
+// ---- upper bounds of limb offsets ----
+//
+// A[B * W + R] with R free of slot bases and below W (fe[a * NL + j / 8]
+// with @pre(j < 48), fe[t * NL + i] in a loop on i < NL): a read of slot
+// B's limbs c .. c + max R. Bounds: literals and consts, the inline loops'
+// counters, a loop counter (while i < N, i assigned only by the body's
+// last statement i = i + 1) inside its body, a parameter's @pre(p < N) or
+// (p <= N), let-once locals; + * / % >> & and - (a - b <= a: tl0's checked
+// - traps below 0).
+
+// The innermost while around token t counting v below a const: its bound,
+// or CT_NONE.
+fn tt_ctr_ub(v: u64, t: u64) -> u64 {
+    let u = t;
+    let d = 0;
+    let n = 0;
+    while u > tt_b0 && u < MAX_TOK && n < MAX_TOK fuel MAX_TOK {
+        n = n + 1;
+        u = u - 1;
+        if tt_isp(u, P_RB) {
+            d = wadd(d, 1);
+        } else if tt_isp(u, P_LB) {
+            if d > 0 {
+                d = d - 1;
+            } else {
+                // the block around t opens at u: a while on v?
+                let w = u;
+                let k = 0;
+                while w > tt_b0 && k < 16 && !sf_iskw(w, S_WHILE) fuel 16 {
+                    w = w - 1;
+                    k = k + 1;
+                }
+                if sf_iskw(w, S_WHILE) && tt_id(w + 1) && sf_ts(w + 1) == v && tt_isp(w + 2, P_LT) && (tt_isp(w + 4, P_LB) || sf_iskw(w + 4, S_FUEL)) && tt_cond_lb(w + 1) == u {
+                    let me = sf_match(u);
+                    let z = 0;
+                    if me < MAX_TOK && me >= 8 {
+                        z = me - 6;
+                    }
+                    if z != 0 && me > wadd(u, 7) && tt_id(z) && sf_ts(z) == v && tt_isp(z + 1, P_EQ) && tt_id(z + 2) && sf_ts(z + 2) == v && tt_isp(z + 3, P_PLUS) && sf_tk(z + 4) == TK_NUM && sf_tv(z + 4) == 1 && tt_isp(z + 5, P_SEMI) && t < z {
+                        // v assigned nowhere else in the body
+                        let q = u + 1;
+                        let ok = 1;
+                        while q < z && q < MAX_TOK fuel MAX_TOK {
+                            if tt_id(q) && sf_ts(q) == v && (tt_isp(q + 1, P_EQ) || sf_iskw(q - 1, S_LET)) {
+                                ok = 0;
+                            }
+                            q = q + 1;
+                        }
+                        let nb = tt_kconst(w + 3);
+                        if ok == 1 && nb != CT_NONE && nb != 0 {
+                            return nb - 1;
+                        }
+                    }
+                }
+                // a block of another kind: look further out
+            }
+        }
+    }
+    return CT_NONE;
+}
+
+// Parameter s's bound from the walked function's @pre: p < N or p <= N.
+fn tt_pre_ub(s: u64) -> u64 {
+    let lp = sf_ft(tt_cur);
+    if lp < 3 || lp >= MAX_TOK {
+        return CT_NONE;
+    }
+    let u = lp - 2;
+    let n = 0;
+    while u > 1 && n < 2048 fuel 2048 {
+        n = n + 1;
+        u = u - 1;
+        if tt_isp(u, P_SEMI) || tt_isp(u, P_RB) {
+            return CT_NONE;
+        }
+        if tt_id(u) && sf_ts(u) == s && u < MAX_TOK - 3 && (tt_isp(u + 1, P_LT) || tt_isp(u + 1, P_LE)) {
+            let v = tt_kconst(u + 2);
+            if v != CT_NONE {
+                if tt_isp(u + 1, P_LT) {
+                    if v == 0 {
+                        return CT_NONE;
+                    }
+                    return v - 1;
+                }
+                return v;
+            }
+        }
+    }
+    return CT_NONE;
+}
+
+var ub_err: u64;
+
+// The upper bound of tokens p.. (to e) at level lvl (0: + -, 1: * / % >>
+// &, 2: an operand), or ub_err; the token after it.
+@rec(16) fn tt_ubx(dep: u64, lvl: u64, p: u64, e: u64) -> u64 {
+    if dep == 0 || ub_err != 0 || p >= e || p >= MAX_TOK - 2 {
+        ub_err = 1;
+        return e;
+    }
+    if lvl >= 2 {
+        if tt_isp(p, P_LP) {
+            let c = sf_match(p);
+            if c >= e {
+                ub_err = 1;
+                return e;
+            }
+            let q = tt_ubx(dep - 1, 0, p + 1, c);
+            if q != c {
+                ub_err = 1;
+            }
+            return c + 1;
+        }
+        ub_v = 0;
+        if sf_tk(p) == TK_NUM {
+            ub_v = sf_tv(p);
+            return p + 1;
+        }
+        if !tt_id(p) || tt_isp(p + 1, P_LP) || tt_isp(p + 1, P_LS) || tt_isp(p + 1, P_DOT) {
+            ub_err = 1;
+            return e;
+        }
+        let s = sf_ts(p);
+        let v = tt_kconst(p);
+        if v == CT_NONE && tt_rgn(s) == 0 {
+            if tt_isl[s] == 2 {
+                v = tt_pre_ub(s);
+            } else if tt_isl[s] == 1 {
+                v = tt_ctr_ub(s, p);
+                let x = tt_lini[s];
+                if v == CT_NONE && x != 0 && x != CT_PAL_NO && x < MAX_TOK {
+                    let ie = tt_stmt_end(x - 1, tt_b1);
+                    let q = tt_ubx(dep - 1, 0, x - 1, ie);
+                    if q == ie && ub_err == 0 {
+                        v = ub_v;
+                    }
+                }
+            }
+        } else if tt_rgn(s) != 0 {
+            v = CT_NONE;
+        }
+        if v == CT_NONE || v > 4294967296 {
+            ub_err = 1;
+            return e;
+        }
+        ub_v = v;
+        return p + 1;
+    }
+    let q = tt_ubx(dep - 1, lvl + 1, p, e);
+    let a = ub_v;
+    let go = 1;
+    let n = 0;
+    while go == 1 && ub_err == 0 && q < e && q < MAX_TOK && n < 64 fuel 64 {
+        n = n + 1;
+        if lvl == 0 && tt_isp(q, P_PLUS) {
+            q = tt_ubx(dep - 1, 1, q + 1, e);
+            a = wadd(a, ub_v);
+        } else if lvl == 0 && tt_isp(q, P_MINUS) {
+            q = tt_ubx(dep - 1, 1, q + 1, e);
+        } else if lvl == 1 && tt_isp(q, P_STAR) {
+            q = tt_ubx(dep - 1, 2, q + 1, e);
+            if a > 4294967296 || ub_v > 4294967296 {
+                ub_err = 1;
+            }
+            a = wmul(a, ub_v);
+        } else if lvl == 1 && (tt_isp(q, P_SLASH) || tt_isp(q, P_PCT) || tt_isp(q, P_SHR) || tt_isp(q, P_AMP)) {
+            let op = q;
+            let r = q + 1;
+            if r >= e || tt_kconst(r) == CT_NONE {
+                ub_err = 1;
+            } else {
+                let c = tt_kconst(r);
+                if tt_isp(op, P_SLASH) && c != 0 {
+                    a = a / c;
+                } else if tt_isp(op, P_PCT) && c != 0 {
+                    if c - 1 < a {
+                        a = c - 1;
+                    }
+                } else if tt_isp(op, P_SHR) && c < 64 {
+                    a = a >> c;
+                } else if tt_isp(op, P_AMP) {
+                    if c < a {
+                        a = c;
+                    }
+                } else {
+                    ub_err = 1;
+                }
+            }
+            q = r + 1;
+        } else {
+            go = 0;
+        }
+    }
+    ub_v = a;
+    return q;
+}
+
+var ub_v: u64;
+
+// The upper bound of tokens a..b, or CT_NONE.
+fn tt_ub(a: u64, b: u64) -> u64 {
+    ub_err = 0;
+    ub_v = 0;
+    if a >= b || b >= MAX_TOK {
+        return CT_NONE;
+    }
+    let q = tt_ubx(16, 0, a, b);
+    if ub_err != 0 || q != b {
+        return CT_NONE;
+    }
+    return ub_v;
+}
+
 // ---- footprints ----
 //
 // An array whose every access in the program is at a constant index below
@@ -3377,6 +5627,7 @@ fn tt_fp_fn(i: u64) -> u64 {
     tt_nosg = 1;
     tt_begin(i);
     tt_nosg = 0;
+    tt_bnd_scan(i);
     // the counting loops' bounded accesses
     let t = tt_b0;
     while t < tt_b1 && t < MAX_TOK - 8 fuel MAX_TOK {
@@ -3439,6 +5690,8 @@ fn tt_fpl(g: u64) -> u64 {
 // resets and every global a kill overwrites; then the kills (mode 1) and
 // the opens (mode 2), each to its least fixed point.
 fn tt_scratch(n: u64) -> u64 {
+    tt_ov_init();
+    tt_nfn = n;
     let c = 0;
     while c < tt_npg && c < CT_CL fuel CT_CL {
         tt_sg_add(pg_s[c]);
@@ -3451,8 +5704,33 @@ fn tt_scratch(n: u64) -> u64 {
         tt_fp_fn(i);
         i = i + 1;
     }
+    let ir = 0;
+    let ic = 1;
+    while ic == 1 && ir < 4 fuel 4 {
+        ic = 0;
+        ir = ir + 1;
+        i = 0;
+        while i < n && i < MAX_FN fuel MAX_FN {
+            tt_nosg = 1;
+            tt_begin(i);
+            tt_nosg = 0;
+            if tt_infer_slots(i) == 1 {
+                ic = 1;
+            }
+            i = i + 1;
+        }
+    }
     if argc() > 4 {
         tt_dbgg = tt_dbg_sym();
+        let n3 = tt_argvk(3);
+        if n3 != 0 && n3 <= 120 {
+            let k3 = 0;
+            while k3 < n3 && k3 < 128 fuel 128 {
+                en_nbuf[k3] = tt_dbg[k3];
+                k3 = k3 + 1;
+            }
+            tt_dbgf = sym_intern(2, 0, n3);
+        }
     }
     tt_kmode = 0;
     i = 0;
@@ -3477,6 +5755,7 @@ fn tt_scratch(n: u64) -> u64 {
             tt_kwalk(i);
             i = i + 1;
         }
+        tt_kspecs();
     }
     tt_kround = r;
     tt_kmode = 2;
@@ -3493,6 +5772,7 @@ fn tt_scratch(n: u64) -> u64 {
             tt_kwalk(i);
             i = i + 1;
         }
+        tt_kspecs();
         tt_kalias_round();
     }
     tt_oround = r;
@@ -3541,6 +5821,13 @@ fn tt_scratch(n: u64) -> u64 {
             }
             x = x + 1;
         }
+        // (the slots opened too)
+        let rj = 0;
+        while rj < MAX_FN fuel MAX_FN {
+            tt_roh[rj] = 0;
+            rj = rj + 1;
+        }
+        tt_nro = 0;
         // (the triples again, from nothing)
         let j = 0;
         while j < tt_ntq && j < CT_TQ fuel CT_TQ {
@@ -3557,6 +5844,7 @@ fn tt_scratch(n: u64) -> u64 {
                 tt_kwalk(i);
                 i = i + 1;
             }
+            tt_kspecs();
             tt_kalias_round();
         }
         tt_oround = tt_oround + r;
@@ -3602,6 +5890,11 @@ fn tt_sg_note(g: u64, k: u64) -> u64 {
     tt_pk[g] = k;
     tt_ls[g] = v;
     tt_lp[g] = v;
+    if tt_slotc[g] != 0 {
+        // a region's name is a slot number, never secret: only its slots
+        // are (its view's P set)
+        tt_ls[g] = 0;
+    }
     return 0;
 }
 
@@ -3672,6 +5965,26 @@ fn tt_sg_begin(i: u64, np: u64) -> u64 {
             }
         }
         t = t + 1;
+    }
+    // the regions that overlap a region it names (a store into one marks
+    // them)
+    let lt = tt_nlt;
+    let k = 0;
+    while k < lt && k < CT_LT fuel CT_LT {
+        let s = tt_lt[k];
+        if s < SYM_CAP && tt_isl[s] == 4 && tt_slotc[s] != 0 {
+            let o = tt_ovh[s];
+            let no = 0;
+            while o != 0 && o <= CT_OV && no < CT_OV fuel CT_OV {
+                let d = ov_s[o - 1];
+                if d < SYM_CAP && tt_sgid[d] != 0 {
+                    tt_sg_note(d, CT_NONE);
+                }
+                o = ov_nx[o - 1];
+                no = no + 1;
+            }
+        }
+        k = k + 1;
     }
     let c = tt_smh[i];
     let n = 0;
@@ -4244,8 +6557,31 @@ fn tt_rule_at(t: u64) -> u64 {
             if tt_any_arg(0) {
                 tt_viol(t, CT_R_CALL);
             }
+        } else if tt_is_fn(s) && tt_c2fwd(s) && !cx_is_ct(s) {
+            // a forwarder to call2 (rt_call2; a ct_ JIT entry is checked
+            // as its own kind): call2's rule here
+            tt_args(t + 1);
+            if tt_any_arg(1) {
+                tt_viol(t, CT_R_CALL);
+            }
         } else if tt_is_fn(s) {
             let g = sf_fn_of(s);
+            if tt_pfn[g] != 0 {
+                // pubfn at the call that passes the secret (its scratch
+                // state, the pseudo-parameters, is what the escape covers)
+                tt_args(t + 1);
+                let k = 0;
+                let bad = 0;
+                while k < tt_na && k < tt_npf[g] && k < CT_NP fuel CT_NP {
+                    if tt_sec(tt_as[k] | tt_ap[k]) {
+                        bad = 1;
+                    }
+                    k = k + 1;
+                }
+                if bad != 0 {
+                    tt_viol(t, CT_R_PUBFN);
+                }
+            }
             let pm = tt_pubm[g];
             if pm != 0 {
                 tt_args(t + 1);
@@ -4444,12 +6780,7 @@ fn tt_run() -> u64 {
     i = 0;
     while i < n fuel MAX_FN {
         if tt_pfn[i] != 0 && tt_insc[i] != 0 {
-            tt_begin(i);
-            // (its parameters: the scratch state it opens is what the
-            // escape covers)
-            if (tt_cx[i] & tt_ones(wmul(2, tt_npf[i])) & (CT_C - 1)) != 0 {
-                tt_viol(sf_ft(i), CT_R_PUBFN);
-            }
+            // (pubfn is checked at its callers' calls: tt_rule_at)
             tt_npfn = tt_inc(tt_npfn);
         }
         let harn = tt_insc[i] == 0;
@@ -4477,6 +6808,11 @@ fn tt_run() -> u64 {
             }
         }
         i = i + 1;
+    }
+    if tt_roover != 0 {
+        cx_puts(tt_m_roover, 64);
+        put('\n');
+        tt_nv = tt_inc(tt_nv);
     }
     return tt_nv;
 }
@@ -4541,6 +6877,40 @@ var tt_m_dl: [u8; 32] = "cttaint scratch view: ";
 
 // ctx86 LIST -v FN: function FN's scratch locals and their S and P sets in
 // its summary.
+var tt_m_slsum: [u8; 32] = "cttaint slot summary: ";
+
+// ctx86 LIST -v FN: FN's (or a specialization's, x) slot summaries: per
+// slot parameter, overwritten, read, limbs written, limbs read.
+fn tt_dump_slots(i: u64, x: u64) -> u64 {
+    let k = 0;
+    while k < CT_SPK && i < MAX_FN && k < tt_npf[i] fuel CT_SPK {
+        if tt_fparr(i, k) != 0 {
+            cx_puts(tt_m_slsum, 32);
+            cx_put_sym(sf_fs(i));
+            put(' ');
+            put_num(x);
+            put(' ');
+            put_num(k);
+            put(' ');
+            put_num(tt_skm(x, k));
+            put(' ');
+            put_num(tt_srm(x, k));
+            put(' ');
+            put_num(tt_swm(x, k, 1));
+            put(' ');
+            put_num(tt_swm(x, k, 0));
+            put(' ');
+            let xz = wadd(wmul(x, CT_SPK), k);
+            if xz < 524288 {
+                put_num(tt_sknz[xz]);
+            }
+            put('\n');
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
 fn tt_dump_fn() -> u64 {
     let n = tt_argvk(3);
     if n == 0 || n > 120 {
@@ -4563,6 +6933,14 @@ fn tt_dump_fn() -> u64 {
                 k = k + 1;
             }
             if same {
+                tt_dump_slots(i, i);
+                let sj = 0;
+                while sj < tt_nsc && sj < CT_SPC fuel CT_SPC {
+                    if sc_g[sj] == i {
+                        tt_dump_slots(i, wadd(tt_nfn, sj));
+                    }
+                    sj = sj + 1;
+                }
                 tt_begin(i);
                 tt_locals();
                 put_num(tt_cx[i]);
@@ -4590,8 +6968,33 @@ fn tt_dump_fn() -> u64 {
 
 // ctx86 -v: every global and field const that holds a secret, and the
 // function whose store made it so.
+var tt_m_sany: [u8; 32] = "cttaint slot any: ";
+
+// ctx86 LIST -v: the slot parameters a function may read any slot of.
+fn tt_list_any() -> u64 {
+    let i = 0;
+    while i < n_fl && i < MAX_FN fuel MAX_FN {
+        let k = 0;
+        while k < CT_SPK && k < tt_npf[i] fuel CT_SPK {
+            if tt_fparr(i, k) != 0 && (tt_srm(i, k) & CT_ANY) != 0 {
+                cx_puts(tt_m_sany, 32);
+                cx_put_sym(sf_fs(i));
+                put(' ');
+                put_num(k);
+                put(' ');
+                tt_put_where(sf_ft(i));
+                put('\n');
+            }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
 fn tt_list_globals() -> u64 {
     tt_list_scratch();
+    tt_list_any();
     if argc() > 3 {
         tt_dump_fn();
     }

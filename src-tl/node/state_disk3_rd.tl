@@ -106,6 +106,7 @@ var d3r_m4: [u8; 8] = " repins=";
 var d3r_m5: [u8; 8] = " waits=";
 var d3r_m6: [u8; 8] = " lagged=";
 var d3r_m7: [u8; 8] = " ahead=";
+var d3r_m8: [u8; 16] = " pinwait_ms=";
 // Admission's batched reads ahead (node/state_disk3_pfb.tl d3pf_admit_list,
 // d3r_batch_fill): keys whose answers went into the epoch's cache, and
 // batches whose answers did not (the miss rule failed for the batch).
@@ -237,10 +238,11 @@ fn d3r_pin() -> u64 {
     return ev;
 }
 
-// "state_disk3: rd lag= pins= reads= misses= repins= waits= lagged=" (the
-// mempool process's own line, every 262144 pins: waits are pins that
-// waited for the stager, lagged the misses a view behind the pinned epoch
-// answered).
+// "state_disk3: rd lag= pins= reads= misses= repins= waits= lagged=
+// ahead= pinwait_ms=" (the mempool process's own line, every 262144 pins:
+// waits are pins that waited for the stager, lagged the misses a view
+// behind the pinned epoch answered, pinwait_ms the ms those waits took,
+// node/state_disk3_stx.tl d3x_pin_wait).
 fn d3r_line() -> u64 {
     d3_say(bufaddr(d3r_m), 24);
     put_num(d3r_lag);
@@ -258,6 +260,8 @@ fn d3r_line() -> u64 {
     put_num(d3r_n_lag);
     d3_say(bufaddr(d3r_m7), 8);
     put_num(d3r_n_bfill);
+    d3_say(bufaddr(d3r_m8), 16);
+    put_num(d3x_pwns / 1000000);
     put(10);
     return flush();
 }
@@ -286,7 +290,17 @@ fn d3r_lag_view(need: u64) -> u64 {
 // A store read at the view taken for ev holds: the store's epoch still ev
 // (store/v3_rt.tl), or with the stager its started epoch
 // (node/state_disk3_stx.tl).
+// TL_D3R_SXOWN: the stager may rewrite any bank under this process, so
+// a read through one must not hold (exit 98).
+fn d3r_nobank() -> u64 {
+    if d3_sxown == 1 && v2sx_inbank() == 1 {
+        exit(98);
+    }
+    return 0;
+}
+
 fn d3r_miss_ok(ev: u64) -> u64 {
+    d3r_nobank();
     if d3r_lag == 1 {
         let u = d3r_vu;
         if v2e_adoptions() != d3r_vad {
@@ -371,7 +385,22 @@ fn d3r_start(slot: u64) -> u64 {
     if d3s_env(bufaddr(d3r_k_scan), 12, d3_env_read(), 1) != 0 {
         d3r_scan = v2l_rd_scan();
     }
+    // TL_D3R_SXOWN=1: this slot reads no shared index bank, so the stager
+    // leaves its pin out of the bank rule (node/state_disk3_stx.tl
+    // d3x_sx_min) and an idle mempool process holding an old generation
+    // no longer stops the banks from filling. An index inherited from the
+    // node that is a bank's (the stager may have rewritten it since) is
+    // loaded again here, before any read: nothing in this process read the
+    // store before its first state call.
+    if d3_sxown == 1 {
+        v2sx_refuse();
+    }
     sd2r_start(slot);
+    if d3_sxown == 1 && v2sx_inbank() == 1 && v2sx_canary != 3 {
+        v2e_rgen = V2_NONE;
+        sd2r_advance();
+        d3r_nobank();
+    }
     d3r_init();
     d3r_on = 1;
     d3r_vev = 0;
@@ -483,7 +512,11 @@ fn d3r_start(slot: u64) -> u64 {
 }
 
 // The overlay emptied (a block's end); with a base layer, back to the base.
+// The codes set here go with it: only the block's records name them (a
+// base's codes are in the node's shared cache, node/state_disk3_kid.tl).
 fn d3r_clear() -> u64 {
+    d3r_cn = 0;
+    d3r_cbn = 0;
     if d3r_bon == 1 {
         return d3r_to_base();
     }
@@ -1144,7 +1177,7 @@ fn d3r_begin_block(number: BlockNum) -> u64 {
         d3r_pin();
         d3r_inblk = 1;
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 fn d3r_abort() -> u64 {
@@ -1152,7 +1185,7 @@ fn d3r_abort() -> u64 {
         d3r_clear();
         d3r_inblk = 0;
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20, bal32, 32, codehash32, 32) fn d3r_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
@@ -1162,12 +1195,12 @@ fn d3r_abort() -> u64 {
         if_nonce = 0;
         v3t_z32(bal32, 32, 0);
         v3t_cp32(codehash32, 32, 0, bufaddr(d3_kempty), 32, 0);
-        return IF_OK;
+        return IfRes.Ok;
     }
     if_nonce = v3t_r(o, 128, 8);
     v3t_cp32(bal32, 32, 0, o, 128, 16);
     v3t_cp32(codehash32, 32, 0, o, 128, 48);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20, out32, 32) fn d3r_config_commitment(addr20: u64, out32: u64) -> u64 {
@@ -1177,7 +1210,7 @@ fn d3r_abort() -> u64 {
         return v3t_z32(out32, 32, 0);
     }
     v3t_cp32(out32, 32, 0, o, 128, 80);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20) fn d3r_exists(addr20: u64) -> u64 {
@@ -1188,7 +1221,7 @@ fn d3r_abort() -> u64 {
 
 @span(addr20, 20, slot32, 32, out32, 32) fn d3r_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     d3r_sget(addr20, slot32, out32);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // EIP-7610 as bk_state_has_storage, over the overlay and the committed
@@ -1250,22 +1283,22 @@ fn d3r_abort() -> u64 {
 
 @span(addr20, 20, bal32, 32, codehash32, 32) fn d3r_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
     if d3r_need_block() == 1 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let o = bufaddr(d3r_out);
     d3r_aget(addr20, o);
     d3r_aput(addr20, 1, nonce, bal32, codehash32, mpt_sl(o, 128, 80, 32));
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20, slot32, 32, val32, 32) fn d3r_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     if d3r_need_block() == 1 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let cur = bufaddr(d3r_sv);
     d3r_sget(addr20, slot32, cur);
     if d3r_exists(addr20) == 1 && v3t_eq32(cur, 32, 0, val32, 32, 0) == 1 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     d3r_touch(addr20);
     let r = d3r_sfind(addr20, slot32, 1);
@@ -1275,33 +1308,33 @@ fn d3r_abort() -> u64 {
     v3t_w(p, D3R_SE, 56, 3);
     v3t_w(p, D3R_SE, 64, d3r_wp);
     v3t_cp32(p, D3R_SE, 72, val32, 32, 0);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20) fn d3r_destroy(addr20: u64) -> u64 {
     if d3r_need_block() == 1 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if d3r_exists(addr20) == 0 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     let z = bufaddr(d3r_sv2);
     v3t_z32(z, 32, 0);
     let r = d3r_aput(addr20, 0, 0, z, bufaddr(d3_kempty), z);
     d3r_wp = wadd(d3r_wp, 1);
     v3t_w(d3r_a(r), D3R_AE, 144, d3r_wp);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20, h32, 32) fn d3r_set_config_commitment(addr20: u64, h32: u64) -> u64 {
     if d3r_need_block() == 1 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     d3r_touch(addr20);
     let o = bufaddr(d3r_out);
     d3r_aget(addr20, o);
     d3r_aput(addr20, 1, v3t_r(o, 128, 8), mpt_sl(o, 128, 16, 32), mpt_sl(o, 128, 48, 32), h32);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // --- codes ------------------------------------------------------------------------
@@ -1341,32 +1374,40 @@ fn d3r_abort() -> u64 {
 
 @span(addr20, 20, code, code_len) fn d3r_set_code(addr20: u64, code: u64, code_len: Len) -> u64 {
     if d3r_need_block() == 1 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
-    if code_len > D3R_CODE_CAP {
-        return d3_die(96);
-    }
+    // 96 a code past the cap, 95 the private area full (one halt for both)
+    let dc = 0;
     let ch = bufaddr(d3r_ch);
-    st_keccak256(code, code_len, ch);
-    if code_len > 0 && d3r_cfind(ch) == 0 && d3_cfind(ch) == 0 {
-        // codes set here live until the area is full, then start over
-        if d3r_cn >= D3R_CC || d3r_cbn > D3R_CBYTES - D3R_CODE_CAP {
-            d3r_cn = 0;
-            d3r_cbn = 0;
+    if code_len > D3R_CODE_CAP {
+        dc = 96;
+    } else {
+        st_keccak256(code, code_len, ch);
+        if code_len > 0 && d3r_cfind(ch) == 0 && d3_cfind(ch) == 0 {
+            // codes set here live until the block's end (d3r_clear):
+            // records of this block name them, so a full area is the
+            // overlay full
+            if d3r_cn >= D3R_CC || d3r_cbn > D3R_CBYTES - D3R_CODE_CAP {
+                dc = 95;
+            } else {
+                d3r_cn = wadd(d3r_cn, 1);
+                let e = d3r_ce(d3r_cn);
+                v3t_cp32(e, D3R_CE, 0, ch, 32, 0);
+                v3t_w(e, D3R_CE, 32, d3r_cbn);
+                v3t_w(e, D3R_CE, 40, code_len);
+                rlp_copy_from(d3r_cbytes(d3r_cbn, code_len), code_len, 0, code, code_len, 0, code_len);
+                d3r_cbn = wadd(d3r_cbn, (code_len + 7) / 8 * 8);
+            }
         }
-        d3r_cn = wadd(d3r_cn, 1);
-        let e = d3r_ce(d3r_cn);
-        v3t_cp32(e, D3R_CE, 0, ch, 32, 0);
-        v3t_w(e, D3R_CE, 32, d3r_cbn);
-        v3t_w(e, D3R_CE, 40, code_len);
-        rlp_copy_from(d3r_cbytes(d3r_cbn, code_len), code_len, 0, code, code_len, 0, code_len);
-        d3r_cbn = wadd(d3r_cbn, (code_len + 7) / 8 * 8);
+    }
+    if dc != 0 {
+        return d3_die(dc);
     }
     d3r_touch(addr20);
     let o = bufaddr(d3r_out);
     d3r_aget(addr20, o);
     d3r_aput(addr20, 1, v3t_r(o, 128, 8), mpt_sl(o, 128, 16, 32), ch, mpt_sl(o, 128, 80, 32));
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // The code with hash: the node's cache (shared; an entry is written before
@@ -1376,13 +1417,13 @@ fn d3r_abort() -> u64 {
     if v3t_eq32(codehash32, 32, 0, bufaddr(d3_kempty), 32, 0) == 1 {
         if_code = bufaddr(d3_kempty);
         if_code_len = 0;
-        return IF_OK;
+        return IfRes.Ok;
     }
     let c = d3_cfind(codehash32);
     if c != 0 {
         if_code = d3_cptr(c);
         if_code_len = v3t_r(d3_ce(c), D3_CE, 40);
-        return IF_OK;
+        return IfRes.Ok;
     }
     let m = d3r_cfind(codehash32);
     if m != 0 {
@@ -1390,18 +1431,18 @@ fn d3r_abort() -> u64 {
         let len = v3t_r(e, D3R_CE, 40);
         if_code = d3r_cbytes(v3t_r(e, D3R_CE, 32), len);
         if_code_len = len;
-        return IF_OK;
+        return IfRes.Ok;
     }
     let dst = d3r_rbuf();
     let n = sd2r_code(codehash32, dst, D3R_CODE_CAP);
     if n == 0 || n > D3R_CODE_CAP + 1 {
         if_code = 0;
         if_code_len = 0;
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     if_code = dst;
     if_code_len = n - 1;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // --- checkpoints ---------------------------------------------------------------------
@@ -1412,13 +1453,13 @@ fn d3r_abort() -> u64 {
 
 fn d3r_revert(cp: u64) -> u64 {
     if d3r_inblk == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if cp > d3r_jn {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     d3r_undo_to(cp);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // --- the split mempool process's stream, in the node --------------------------------

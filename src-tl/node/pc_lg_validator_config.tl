@@ -397,16 +397,16 @@ fn tlg_validator_config_validators_of(a: u64) -> u64 {
     return 0;
 }
 
+var tlg_validator_config_wb: [u8; 1152];
 var tlg_validator_config_w: u64;
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1152) fn tlg_validator_config_ws() -> u64 {
+@once @span(return, 1152) fn tlg_validator_config_ws() -> u64 {
     if tlg_validator_config_w == 0 {
-        tlg_validator_config_w = arena_alloc(1152);
-        lr_zero(tlg_validator_config_w);
-        lr_set(tlg_validator_config_w + 544, 0, 0, 0, 0);
-        lr_set(tlg_validator_config_w + 576, 0, 0, 0, 0);
+        tlg_validator_config_w = 1;
+        lr_set(bufaddr(tlg_validator_config_wb) + 544, 0, 0, 0, 0);
+        lr_set(bufaddr(tlg_validator_config_wb) + 576, 0, 0, 0, 0);
     }
-    return tlg_validator_config_w;
+    return bufaddr(tlg_validator_config_wb);
 }
 
 @pre(c < 2) @span(return, 32) fn tlg_validator_config_const(c: u64) -> u64 {
@@ -443,7 +443,7 @@ var tlg_validator_config_w: u64;
 }
 // ---- node bindings (gen0, from the program's node declarations) ----
 
-var tlg_validator_config_nb: u64;
+var tlg_validator_config_nb: [u8; 864];
 var tlg_validator_config_m: u64;
 var tlg_validator_config_err: PcStatus;
 
@@ -459,7 +459,7 @@ var tlg_validator_config_a0: [u8; 32];
     rt_fatal(98);
     return bufaddr(tlg_validator_config_a0);
 }
-var tlg_validator_config_pb: u64;
+var tlg_validator_config_pb: [u8; 288];
 var tlg_validator_config_pl: u64;
 var tlg_validator_config_pd: u64;
 var tlg_validator_config_pc: u64;
@@ -504,7 +504,7 @@ fn tlg_validator_config_rsa(h: u64, t: u64) -> u64 {
 // A once scalar cell is read once per call and kept (tlg_validator_config_cv) until the call
 // writes a cell outside the record, as the reference reads it into a
 // local (and a Vec's push reads its length again).
-var tlg_validator_config_rb: u64;
+var tlg_validator_config_rb: [u8; 736];
 var tlg_validator_config_rl: u64;
 var tlg_validator_config_rd: u64;
 var tlg_validator_config_rp: u64;
@@ -513,17 +513,8 @@ var tlg_validator_config_rm: [u64; 2];
 var tlg_validator_config_cl: u64;
 var tlg_validator_config_cv: [u8; 32];
 
-@once @span(return, 736) fn tlg_validator_config_rbuf() -> u64 {
-    if tlg_validator_config_rb != 0 {
-        return tlg_validator_config_rb;
-    }
-    tlg_validator_config_rb = nd_alloc(736);
-    if tlg_validator_config_rb != 0 {
-        hd_zero(tlg_validator_config_rb, 736);
-        return tlg_validator_config_rb;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(736);
+@total @span(return, 736) fn tlg_validator_config_rbuf() -> u64 {
+    return bufaddr(tlg_validator_config_rb);
 }
 
 // The record at key k0, loaded on the call's first access of it: its
@@ -773,20 +764,11 @@ fn tlg_validator_config_risr(s: u64) -> u64 {
 // word, a string as its offset and tail. tlg_validator_config_vb: the record's base slot 0,
 // word slot 32, word 64, string data base 96, data slot 128, data word
 // 160, list base 192, list slot 224.
-var tlg_validator_config_vb: u64;
+var tlg_validator_config_vb: [u8; 256];
 var tlg_validator_config_verr: PcStatus;
 
-@once @span(return, 256) fn tlg_validator_config_vbuf() -> u64 {
-    if tlg_validator_config_vb != 0 {
-        return tlg_validator_config_vb;
-    }
-    tlg_validator_config_vb = nd_alloc(256);
-    if tlg_validator_config_vb != 0 {
-        hd_zero(tlg_validator_config_vb, 256);
-        return tlg_validator_config_vb;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(256);
+@total @span(return, 256) fn tlg_validator_config_vbuf() -> u64 {
+    return bufaddr(tlg_validator_config_vb);
 }
 
 // The string whose head word is slot s32, as an ABI string at np_o() + at
@@ -987,17 +969,8 @@ fn tlg_validator_config_veach() -> PcStatus {
 }
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-@once @span(return, 864) fn tlg_validator_config_nw() -> u64 {
-    if tlg_validator_config_nb != 0 {
-        return tlg_validator_config_nb;
-    }
-    tlg_validator_config_nb = nd_alloc(864);
-    if tlg_validator_config_nb != 0 {
-        hd_zero(tlg_validator_config_nb, 864);
-        return tlg_validator_config_nb;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(864);
+@total @span(return, 864) fn tlg_validator_config_nw() -> u64 {
+    return bufaddr(tlg_validator_config_nb);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.
@@ -1204,17 +1177,8 @@ fn tlg_validator_config_veach() -> PcStatus {
 // three words it read and did not write (slot and word at + 96, + 160,
 // + 224), as the reference reads a struct once into a local: a read of one
 // of them is not loaded again; any write forgets them.
-@once @span(return, 288) fn tlg_validator_config_pbuf() -> u64 {
-    if tlg_validator_config_pb != 0 {
-        return tlg_validator_config_pb;
-    }
-    tlg_validator_config_pb = nd_alloc(288);
-    if tlg_validator_config_pb != 0 {
-        hd_zero(tlg_validator_config_pb, 288);
-        return tlg_validator_config_pb;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(288);
+@total @span(return, 288) fn tlg_validator_config_pbuf() -> u64 {
+    return bufaddr(tlg_validator_config_pb);
 }
 
 @grant(rawstate) @span(return, 32) fn tlg_validator_config_pword(s: u64, k0: u64, k1: u64, rd: u64) -> u64 {

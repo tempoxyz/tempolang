@@ -444,8 +444,8 @@ fn sign_hash(hash32: u64, key32: u64, out65: u64) -> u64 {
         ct_sk_copy(SG_KEY, SK_ZERO);
         return 2;
     }
-    // ct-declassify: r or s zero is the result
     let bad = ct_sg_sign(hash32, key32, out65);
+    // ct-declassify: r or s zero is the result
     if bad != 0 {
         return 3;
     }

@@ -122,13 +122,15 @@ const TR_SE32 = 160;         // SX_SE - 32
 var tr_on: u64;
 var tr_ready: u64;
 @range(140737488355328) var tr_f: u64;
-@capacity(TR_MAXF, fatal) var tr_nf: u64;
+@capacity(TR_MAXF, drop) var tr_nf: u64;
 @range(262144) var tr_cur: u64;             // open frame + 1
 @range(140737488355328) var tr_heap: u64;
 var tr_hp: u64;
 @range(140737488355328) var tr_l: u64;
 @capacity(TR_MAXL, drop) var tr_nl: u64;
 var tr_over: u64;            // a table filled up: the trace is incomplete
+var tr_fdrop: u64;           // a frame was dropped: the frame table was full (trf_result answers an error)
+@capacity(TR_MAXF, drop) var tr_skip: u64;   // frames opened past the full table, still open: hooks record nothing
 var tr_tw: u64;              // scratch
 @range(140737488355328) var tr_a: u64;               // account records
 @range(65536) var tr_na: u64;
@@ -197,6 +199,8 @@ fn tr_begin() -> u64 {
     tr_hp = 0;
     tr_nl = 0;
     tr_over = 0;
+    tr_fdrop = 0;
+    tr_skip = 0;
     tr_na = 0;
     tr_ns = 0;
     tr_post = 0;
@@ -262,9 +266,19 @@ fn tr_bytes(p: u64, n: u64) -> u64 {
 
 // Opens a frame of kind from account word from_w to account word to_w
 // carrying value word value_w (0: none), input n bytes at inp, gas.
+// Past TR_MAXF frames in one transaction the frame and every frame opened
+// inside it are dropped: tr_skip counts the dropped frames still open, so
+// tr_exit closes them without touching a record, and the hooks for the open
+// frame (tr_fail, tr_mark_pre, tr_selfdestruct, tr_log, tr_frame_code) do
+// nothing while one is open. The trace is then answered with an error
+// (node/rpc_trace.tl trf_result); execution does not depend on it.
 fn tr_enter(kind: TraceKind, from_w: u64, to_w: u64, value_w: u64, inp: u64, n: u64, gas: Gas) -> u64 {
     if tr_nf == TR_MAXF {
-        rt_fatal(91);
+        tr_fdrop = 1;
+        tr_over = 1;
+        if tr_skip < TR_MAXF {
+            tr_skip = tr_skip + 1;
+        }
         return 0;
     }
     let f = tr_nf;
@@ -316,6 +330,10 @@ fn tr_enter(kind: TraceKind, from_w: u64, to_w: u64, value_w: u64, inp: u64, n: 
 
 // Closes the open frame: status st, gas left, output.
 fn tr_exit(st: EvStatus, left: Gas, out: u64, outn: u64) -> u64 {
+    if tr_skip != 0 {
+        tr_skip = tr_skip - 1;       // a dropped frame (tr_enter)
+        return 0;
+    }
     let cur = tr_cur;
     if cur == 0 {
         return 0;
@@ -342,7 +360,7 @@ fn tr_exit(st: EvStatus, left: Gas, out: u64, outn: u64) -> u64 {
 // The open frame's halt reason (set before tr_exit; the first one stays).
 @halts("unreviewed") fn tr_fail(h: Halt) -> u64 {
     let cur = tr_cur;
-    if cur == 0 {
+    if cur == 0 || tr_skip != 0 {
         return 0;
     }
     if cur > TR_MAXF { rt_fatal(99); return 0; }
@@ -357,7 +375,7 @@ fn tr_exit(st: EvStatus, left: Gas, out: u64, outn: u64) -> u64 {
 // (revm's selfdestruct inspector: fields of the frame, not a frame).
 fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
     let cur = tr_cur;
-    if cur == 0 {
+    if cur == 0 || tr_skip != 0 {
         return 0;
     }
     let f = cur - 1;
@@ -370,7 +388,7 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
 // The open frame calls a precompile.
 @halts("unreviewed") fn tr_mark_pre() -> u64 {
     let cur = tr_cur;
-    if cur != 0 {
+    if cur != 0 && tr_skip == 0 {
         if cur > TR_MAXF { rt_fatal(99); return 0; }
         span_st64(tr_fm(), TR_FW, (cur - 1) * TR_FSW + TRF_PRE / 8, 1);
     }
@@ -426,7 +444,7 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
 
 // A log the open frame emitted (logs.tl lg_put): k is its index among the
 // transaction's logs so far; the record at rec (logs.tl layout) is copied.
-@span(rec, rl) fn tr_log(k0: u64, rec: u64, rl: u64) -> u64 {
+@event("trace mode only: debug/RPC tracing, not the block path") @span(rec, rl) fn tr_log(k0: u64, rec: u64, rl: u64) -> u64 {
     let k = tr_logk;                 // the inspector's count: logs of frames that failed are taken back
     if k >= TR_MAXK { rt_fatal(99); return 0; }
     tr_logk = k + 1;
@@ -436,7 +454,7 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
     }
     let nl = tr_nl;
     let cur = tr_cur;
-    if cur == 0 {
+    if cur == 0 || tr_skip != 0 {
         return 0;
     }
     // the record's header: journal position, ntop, data length (logs.tl
@@ -969,7 +987,7 @@ fn tr_step(pc: u64, op: u64) -> u64 {
 // The code the open frame runs (vmTrace), copied.
 fn tr_frame_code(code: u64, n: u64) -> u64 {
     let cur = tr_cur;
-    if cur == 0 {
+    if cur == 0 || tr_skip != 0 {
         return 0;
     }
     let f = cur - 1;

@@ -25,14 +25,10 @@ fn tlg_current_committee_set_committee_members(a: u64) -> u64 {
     return 0;
 }
 
-var tlg_current_committee_w: u64;
+var tlg_current_committee_wb: [u8; 1056];
 
-@once @trusted("the words of this program, allocated here on first use") @span(return, 1056) fn tlg_current_committee_ws() -> u64 {
-    if tlg_current_committee_w == 0 {
-        tlg_current_committee_w = arena_alloc(1056);
-        lr_zero(tlg_current_committee_w);
-    }
-    return tlg_current_committee_w;
+@total @span(return, 1056) fn tlg_current_committee_ws() -> u64 {
+    return bufaddr(tlg_current_committee_wb);
 }
 
 @pre(c < 1) @span(return, 32) fn tlg_current_committee_const(c: u64) -> u64 {
@@ -48,7 +44,7 @@ var tlg_current_committee_w: u64;
 }
 // ---- node bindings (gen0, from the program's node declarations) ----
 
-var tlg_current_committee_nb: u64;
+var tlg_current_committee_nb: [u8; 864];
 var tlg_current_committee_m: u64;
 var tlg_current_committee_err: PcStatus;
 
@@ -74,37 +70,20 @@ var tlg_current_committee_a0: [u8; 32];
 var tlg_current_committee_lp: u64;
 var tlg_current_committee_ln: u64;
 var tlg_current_committee_c: u64;
-var tlg_current_committee_lb: u64;
-var tlg_current_committee_lw: u64;
+var tlg_current_committee_lb: [u8; 256];
+var tlg_current_committee_lw: [u8; 2097152];
 var tlg_current_committee_lf: u64;
 
 // The list parameter's elements, copied (P_lst, P_lraw): at most 65536
 // words; P_lf when it had more (a list cell's write is then unsupported).
-@once @span(return, 2097152) fn tlg_current_committee_lwb() -> u64 {
-    if tlg_current_committee_lw != 0 {
-        return tlg_current_committee_lw;
-    }
-    tlg_current_committee_lw = nd_mmap(2097152);
-    if tlg_current_committee_lw != 0 {
-        return tlg_current_committee_lw;
-    }
-    // unreachable: nd_mmap halts rather than return 0
-    return nd_mmap(2097152);
+@total @span(return, 2097152) fn tlg_current_committee_lwb() -> u64 {
+    return bufaddr(tlg_current_committee_lw);
 }
 
 // The lists' scratch: length slot 0, data base 32, value 64, element
 // slot 96, words 128 and 160, stored value 192.
-@once @span(return, 256) fn tlg_current_committee_lbuf() -> u64 {
-    if tlg_current_committee_lb != 0 {
-        return tlg_current_committee_lb;
-    }
-    tlg_current_committee_lb = nd_alloc(256);
-    if tlg_current_committee_lb != 0 {
-        hd_zero(tlg_current_committee_lb, 256);
-        return tlg_current_committee_lb;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(256);
+@total @span(return, 256) fn tlg_current_committee_lbuf() -> u64 {
+    return bufaddr(tlg_current_committee_lb);
 }
 
 // Slot word k32 := the word at v32, unmetered and without warming it.
@@ -263,17 +242,8 @@ fn tlg_current_committee_cput(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
 }
 
 // The module's scratch words: key 0, slot 2, value 3, arguments 4..11, log 12..19, ghosts 20..23
-@once @span(return, 864) fn tlg_current_committee_nw() -> u64 {
-    if tlg_current_committee_nb != 0 {
-        return tlg_current_committee_nb;
-    }
-    tlg_current_committee_nb = nd_alloc(864);
-    if tlg_current_committee_nb != 0 {
-        hd_zero(tlg_current_committee_nb, 864);
-        return tlg_current_committee_nb;
-    }
-    // unreachable: nd_alloc halts rather than return 0
-    return nd_alloc(864);
+@total @span(return, 864) fn tlg_current_committee_nw() -> u64 {
+    return bufaddr(tlg_current_committee_nb);
 }
 
 // The storage slot of cell (s, keys at k0, k1), at P_nw() + 64.

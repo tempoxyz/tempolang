@@ -599,7 +599,7 @@ fn pl_rec_batch() -> u64 {
         if (load64(e + 8) & 1) == 1 && mem_eq(e + 16, h32, 32) == 1 {
             mem_copy(out20, e + 48, 20);
             vr_n_fr_rec = wadd(vr_n_fr_rec, 1);
-            return IF_OK;
+            return IfRes.Ok;
         }
         return 99;
     }
@@ -650,7 +650,7 @@ fn pl_rec_batch() -> u64 {
 
 // A peer's transaction from the intake queue with the sender its pool
 // recovered (node/val_glue.tl, channel 6 batches of version 2): pl_admit
-// takes it (IF_OK) instead of recovering, else 99. It is the pool's alone:
+// takes it (IfRes.Ok) instead of recovering, else 99. It is the pool's alone:
 // it never reaches the builder's sender cache, and the recovery job posted
 // for the transaction (vr_claim_jp, linked to its mempool entry) gives the
 // builder the sender it recovers itself, before the block takes it.
@@ -667,18 +667,18 @@ var vr_n_claim: u64;
         vr_rec_jp = vr_claim_jp;
     }
     vr_n_claim = wadd(vr_n_claim, 1);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // The builder's sender cache (node/mempool.tl sc_*) for pl_admit: the
-// sender it holds for hash h32 into out20 (IF_OK), else 99; and a sender
+// sender it holds for hash h32 into out20 (IfRes.Ok), else 99; and a sender
 // pl_admit found for decoded tx t (with the keychain fields recover_sender
 // left, for a 0x76 one), kept for the mempool entry's classification.
 @span(h32, 32, out20, 20) fn pl_sc_take(h32: u64, out20: u64) -> u64 {
     if sc_take20(h32, out20) == 0 {
         return 99;
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 fn pl_sc_note(t: u64, h32: u64, from20: u64) -> u64 {

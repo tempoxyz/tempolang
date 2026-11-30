@@ -37,6 +37,11 @@ const CH_E_ROOT_RETIRED = 0x5eb7b977;    // RootKeyRetired(address)
 var ch_inited: u64;
 var ch_a: u64;           // 0x4d50.. (20 of 32 bytes), for the generated module; this file names ch_ab
 var ch_ab: [u8; 32];     // the reserve's address
+var ch_acb: [u8; 32];    // the same 32 bytes, ch_a's (the generated module's)
+
+@total @span(return, 32) fn ch_acb_at() -> u64 {
+    return bufaddr(ch_acb);
+}
 var ch_b_buf: [u8; 1024]; // scratch words (ch_bw)
 var ch_idb: [u8; 32];    // channel id
 var ch_skb: [u8; 32];    // channel state slot
@@ -61,7 +66,8 @@ var ch_domb: [u8; 160];  // domain_separator_inner's ABI encoding
         return 0;
     }
     ch_inited = 1;
-    ch_a = np_c20(0x4d505000);
+    np_put20(ch_acb_at(), 0x4d505000);
+    ch_a = ch_acb_at();
     store8(bufaddr(ch_ab), 0x4d);
     store8(bufaddr(ch_ab) + 1, 0x50);
     store8(bufaddr(ch_ab) + 2, 0x50);

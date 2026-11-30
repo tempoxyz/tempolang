@@ -577,19 +577,19 @@ fn main() -> u64 {
 }
 
 var cx_m_lst: [u8; 32] = "cttaint handles a secret: ";
-var cx_m_sum: [u8; 384] = " fn handle secrets| ct_)| sources| proven at source| proven at x86 (| more scanned,| if/loop jumps,| unattributed)| declassify| trusted| v (| rounds,| harness,| public-fn,| public region,| public fields)| scratch (| kills,| reset,| demoted,| over,| rounds)\n";
+var cx_m_sum: [u8; 448] = " fn handle secrets| ct_)| sources| proven at source| proven at x86 (| more scanned,| if/loop jumps,| unattributed)| declassify| trusted| v (| rounds,| harness,| public-fn,| public region,| public fields)| scratch (| kills,| reset,| demoted,| over,| rounds,| slots,| twins,| unrolled)\n";
 
 // cx_m_sum's part k (parts end at '|' or a newline, which is printed).
 fn cx_part(k: u64) -> u64 {
     let i = 0;
     let w = 0;
-    while i < 383 && w < k fuel 384 {
+    while i < 447 && w < k fuel 448 {
         if cx_m_sum[i] == '|' {
             w = w + 1;
         }
         i = i + 1;
     }
-    while i < 383 && cx_m_sum[i] != '|' && cx_m_sum[i] != 0 fuel 384 {
+    while i < 447 && cx_m_sum[i] != '|' && cx_m_sum[i] != 0 fuel 448 {
         put(cx_m_sum[i]);
         i = i + 1;
     }
@@ -682,6 +682,15 @@ fn cx_sumline(ntx: u64, nxok: u64) -> u64 {
     put(' ');
     put_num(tt_kround + tt_oround);
     cx_part(21);
+    put(' ');
+    put_num(tt_nslot);
+    cx_part(22);
+    put(' ');
+    put_num(tt_ntwin);
+    cx_part(23);
+    put(' ');
+    put_num(tt_nunr);
+    cx_part(24);
     return 0;
 }
 @kinds("outside the node: compares its IC_ kinds as numbers");

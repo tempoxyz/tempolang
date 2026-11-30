@@ -45,4 +45,7 @@ xe/xe_x3.tl
 # TL_XE=4: the leader only orders (docs/engine/xe_shard_exec.md); stage 1,
 # the sealer process: the hot segment's receipts and receipts root off L
 xe/xe_x4.tl
+# TL_XE_VERIFY=1: a peer's block's leading hot run on the kernel and the
+# cache kept across it (node/voter.tl vt_apply's xe_vfy_begin, xe_vfy_end)
+xe/xe_x3v.tl
 xe/xe_glue.tl

@@ -326,6 +326,12 @@ var xt_frec: [u8; 256];              // part 5: a synthetic general record
     return load8(a + 19) | (load8(a + 18) << 8);
 }
 
+// xe_aix.tl's find (xe_adm_one looks a sender up before it pays): every
+// address has the index xe_adm_idx gives it, as before.
+@span(a, 20) fn xai_find(a: u64) -> u64 {
+    return xe_adm_idx(a);
+}
+
 @span(a, 20) fn xe_adm_col(a: u64) -> u64 {
     return load8(a + 19) & 3;
 }
@@ -886,13 +892,15 @@ fn main() -> u64 {
         xt_load();
     }
     xt_vary = 1;
-    if xm_plan(XM_R_RECS, XAD_MEMB, 2097152) != 0 || xm_plan(XM_R_FP, XFP_REGB, 2097152) != 0 || xs_plan(65536, 1024) != 0 {
+    if xm_plan(XM_R_RECS, XAD_PMIN * XAD_SLOTB, 2097152) != 0 || xm_plan(XM_R_FP, XFP_REGB, 2097152) != 0 || xs_plan(65536, 1024) != 0 {
         return xt_fail(1);
     }
     if xm_open(XO_POP) != 0 || xs_open(65536, 1024) != 0 {
         return xt_fail(2);
     }
-    xe_adm_init(xm_at(XM_R_RECS, XAD_MEMB));
+    if xe_adm_init(xm_at(XM_R_RECS, XAD_PMIN * XAD_SLOTB), XAD_PMIN * XAD_SLOTB, XAD_PMIN) != 0 {
+        return xt_fail(3);
+    }
     if xe_adm_fp_init() != 0 || xe_adm_fpcount(3) != XFP_NS {
         return xt_fail(3);
     }
