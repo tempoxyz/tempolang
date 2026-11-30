@@ -297,3 +297,50 @@ and 142-262k recovery jobs a validator a phase are never posted.
 - **Included tx/s ties (+0.5%)**: txgen sent ~26.1-26.6k/s in every phase and every send was included, so the offered rate caps both arms. This A/B cannot show a throughput gain.
 - **What changed is the block pipeline**: the build left the validator thread (5-7 ms vs 253-259 ms), the interval's per-transaction slope fell from ~28.7 to ~10.5-12.7 us/tx (its fitted asymptote from ~35k to ~79-95k tx/s), blocks came 10% more often, and inclusion p99 fell ~12%. The fixed part of the interval rose (305-329 vs 125-131 ms): the cadence (400 ms after the parent) is now what spaces blocks.
 - To measure the throughput effect, the offered load must exceed ~26k sends/s (more txgen pipes or senders), so the node rather than txgen is the cap.
+
+## Heights: no cadence wait on a network (2026-11-30)
+
+Where the time between two consecutive blocks goes, on the validator that
+builds the next one: python3 scripts/netbench/heights.py <run dir> splits
+each height into delivery (the proposal to its arrival), verify (arrival to
+the verdict, the vx line), post (verdict to the proposal: the notarization
+and the speculative child's build of the next block, forked at the
+verdict), pace (the cadence's wait in node_propose) and build (node_propose's
+wait for the child). Matrix setup (4 x c6id.8xlarge, us-east-1, bloat 10 GiB,
+txgen tip20 at 50,000 offered for 90 s, --max-pending 0), disk3, TL_VXLOG=1.
+
+Before (main 3236d620), the next leader often had its parent notarized and
+its block built and waited for the 400 ms cadence alone: pace was 7-26% of
+each height's time (6.7, 8.4 and 26.1% in three phases; 12-40% at a 250 or
+400 ms cadence in runs 46509620361 and 46509629545), and the interval
+followed the cadence rather than the work (334-415 ms mean). TL_TRACE=1
+(run 46513727447) splits post: the notarization comes 6-12 ms (p50) after
+the next leader's own verdict, p90 100-130 ms; the rest of post is the
+child's build.
+
+TL_PACE_NET (default 1; node/val_glue.tl vg_pace_net): on a
+network the cadence waits only while the builder's mempool is empty. A/B,
+both phase orders, main 3236d620 against it:
+
+| Run / phase | Arm | Included tx/s | Interval mean / p50 | Pace (idle) | Inclusion p50 / p99 | tx a block |
+|---|---|---|---|---|---|---|
+| 46518589201 ph1 | main | 32,326 | 408 / 386 ms | 8.4% | 1.14 / 2.41 s | 13,285 |
+| 46518589201 ph2 | **pace net** | **32,707** (+1.2%) | **357 / 360 ms** | **0.0%** | 1.08 / 2.59 s | 12,526 |
+| 46521829520 ph1 | **pace net** | **30,635** (+0.3%) | **209 / 200 ms** | **0.1%** | 0.57 / 1.31 s | 6,442 |
+| 46521829520 ph2 | main | 30,553 | 334 / 312 ms | 26.1% | 0.83 / 1.87 s | 10,147 |
+
+- Every send was included in every phase: txgen's offer (30.6-33.2k/s)
+  caps both arms, so included tx/s ties (+1.2%, +0.3%) and the gain shows
+  as the pipeline: the interval -12% and -37%, inclusion p50 -5% and -31%,
+  the cadence's idle gone. Blocks get smaller at the same offer; their
+  verify and build shrink with them.
+- With the cadence gone a height is delivery + verify + post back to back
+  (phase 46521829520 ph1: 20 + 93 + 111 ms of 209). post is the serial
+  part left: the next leader builds n + 1 only after it has executed n.
+  Overlapping them needs n's write set at the next leader before its
+  verify ends (the child then builds on it while the thread verifies), or
+  faster verify and build.
+- --tl.block-ms 0 (no cadence at all, empty pool included) on the same
+  hosts (46514434800): 30,557 vs 30,855 tx/s, interval 402 vs 415 ms, pace
+  0.3% vs 6.7%; that phase's blocks were large (13k), where the cadence
+  rarely binds.

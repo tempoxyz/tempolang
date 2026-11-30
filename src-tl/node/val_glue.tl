@@ -630,6 +630,7 @@ fn vg_tr_init() -> u64 {
     mp_tr = t;
     vd_tr = t;
     vd_es_on = imp_env(bufaddr(vd_es_k), 6, 1);
+    vg_pace_on = imp_env(bufaddr(vg_pace_k), 12, 1);
     vd_rx3_on = imp_env(bufaddr(vd_rx3_k), 7, 0);
     vg_ew_ms = imp_env(bufaddr(vg_ew_k), 14, 0);
     return 0;
@@ -5631,11 +5632,37 @@ var vg_cpar: [u8; 32];
     return 0;
 }
 
+// On a network (vd_n > 1) the cadence waits only while the pool is
+// empty (TL_PACE_NET=1, the default; 0 waits for it always, as a lone
+// validator does): with transactions to take, the next leader builds as
+// soon as its parent is verified and proposes once it is notarized, so no
+// stage waits on a clock. Under load a height on four validators is
+// arrival, verify, build and delivery back to back, and the cadence only
+// added idle on top: on AWS (4 validators, disk3, txgen tip20 uncapped)
+// the next leader had its parent notarized and its block built and waited
+// for the cadence alone 12-40% of each height's time (scripts/netbench/
+// heights.py, its pace row). An empty pool still waits for the cadence,
+// so an idle network does not make empty blocks back to back (d90e57f4).
+// mp_live counts the builder's own mempool as the last drain left it
+// (node/spv.tl spv_drain, before each selection), including entries held
+// by blocks not yet finalized: what a load keeps above zero.
+var vg_pace_k: [u8; 16] = "TL_PACE_NET=";
+var vg_pace_on: u64;               // TL_PACE_NET, read at the start (vg_tr_init)
+fn vg_pace_net(n: u64) -> u64 {
+    if vg_pace_on == 0 || n <= 1 || mp_live == 0 {
+        return 0;
+    }
+    return 1;
+}
+
 // ms until a block on parent is due to be built (the cadence above), 0
 // when now: its timestamp plus vg_block_ms, less the last build's time
 // (at most half the cadence).
 fn vg_pace_wait(parent: u64, now: u64) -> u64 {
     if vg_block_ms == 0 {
+        return 0;
+    }
+    if vg_pace_net(vd_n) == 1 {
         return 0;
     }
     // the parent: a candidate, or the finalized tip (a block finalizes
