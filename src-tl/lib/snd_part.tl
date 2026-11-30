@@ -38,7 +38,7 @@ var snd_seeded: u64;                     // 1 once snd_seed is set
 // three words (bytes 0-7, 8-15 and 16-19, little-endian) xored with the
 // seed; its Fibonacci product's high 32 bits h scale to [0, n) as
 // (h * n) >> 32 (no division).
-@insns(27)
+@insns(31)
 @total @span(a20, 20) @pre(n >= 1 && n <= 64) fn snd_part(a20: u64, n: u64) -> u64 {
     let k = load64(a20) ^ load64(a20 + 8) ^ (load64(a20 + 12) >> 32) ^ snd_seed;
     let h = wmul(k, 0x9E3779B97F4A7C15) >> 32;
