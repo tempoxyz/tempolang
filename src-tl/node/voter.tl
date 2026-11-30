@@ -2285,6 +2285,7 @@ var vt_rxh: [u8; 24];
         if mp_on == 1 {
             mp_tr_num = vt_num[c];
             mp_hx_for(d);
+            xe_fin_hx(d);            // xe: from its sealed block's records (src-tl/xe/xe_pipe.tl)
             if mp_seen_kept() == 0 && vt_decode(vt_raw[c], vt_len[c]) == 0 {
                 mp_seen(0);
             }

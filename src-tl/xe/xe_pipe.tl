@@ -173,6 +173,7 @@ var xpp_l_held: u64;
 var xpp_n_gone: u64;                 // totals
 var xpp_n_held: u64;
 var xpp_n_fnote: u64;
+var xpp_n_finhx: u64;                // finalizations whose hashes xe_fin_hx kept from the records
 
 
 @once fn xpp_init() -> u64 {
@@ -882,6 +883,57 @@ fn xpp_txroot() -> u64 {
     mem_copy(bufaddr(mp_hx_d), d32, 32);
     mp_hx_ok = 1;
     vt_n_hxkeep = wadd(vt_n_hxkeep, 1);
+    return 0;
+}
+
+// node/voter.tl vt_fin_ovl, before the mempool's removal of finalized
+// block d32's transactions: its hashes into mp_hx from the records its
+// sealed entry still holds (xe_fin_keep), when mp_hx does not hold them
+// already (xe_seal_keep kept them at the seal, but the next block's seal
+// keeps its own over them before this one finalizes), so the removal takes
+// them by hash (mempool.tl mp_seen_kept) instead of decoding the block and
+// hashing every transaction again. Nothing for a block that is not ours or
+// whose entry gave a ref back (xfn_back), and with TL_FIN_HX=0 (=2: the
+// tests' canary, as xe_seal_keep).
+@span(d32, 32) fn xe_fin_hx(d32: u64) -> u64 {
+    if mp_hx_ok == 1 && mem_eq(bufaddr(mp_hx_d), d32, 32) == 1 {
+        return 0;
+    }
+    let mode = imp_env(bufaddr(pr_hx_k), 10, 1);
+    if mode == 0 || mp_on == 0 || mp_h == 0 {
+        return 0;
+    }
+    let i = xfn_find(d32);
+    if i >= XFN_N {
+        return 0;
+    }
+    let n = xfn_cnt[i];
+    let id = xfn_id[i];
+    if n > PR_MAXTX || n > MP_HXN || n > XFN_RN {
+        return 0;
+    }
+    let k = 0;
+    while k < n fuel PR_MAXTX {
+        let r = xe_ld32(bufaddr(xfn_refs) + (wadd(xfn_off[i], k) % XFN_RN) * 4);
+        if r >= XSV_N || xpp_own[r] != id {
+            return 0;
+        }
+        k = k + 1;
+    }
+    mp_hx_ok = 0;
+    k = 0;
+    while k < n && k < MP_HXN fuel PR_MAXTX {
+        let r = xe_ld32(bufaddr(xfn_refs) + (wadd(xfn_off[i], k) % XFN_RN) * 4);
+        mem_copy(mp_hxp(k), xe_src_rec(r) + XR_HASH, 32);
+        k = k + 1;
+    }
+    if mode == 2 && n > 1 {
+        mem_copy(mp_hxp(1), mp_hxp(0), 32);
+    }
+    mp_hx_n = n;
+    mem_copy(bufaddr(mp_hx_d), d32, 32);
+    mp_hx_ok = 1;
+    xpp_n_finhx = wadd(xpp_n_finhx, 1);
     return 0;
 }
 

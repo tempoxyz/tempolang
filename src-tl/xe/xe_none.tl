@@ -17,3 +17,6 @@
 // node/voter.tl: a block finalized (its digest); xe_pipe.tl's frees the refs of
 // xe's sealed block with that digest
 @total @span(d32, 32) fn xe_fin_note(d32: u64) -> u64 { return 0; }
+// node/voter.tl: before the mempool takes a finalized block's transactions
+// out; xe_pipe.tl's keeps its hashes from xe's sealed block of that digest
+@total @span(d32, 32) fn xe_fin_hx(d32: u64) -> u64 { return 0; }

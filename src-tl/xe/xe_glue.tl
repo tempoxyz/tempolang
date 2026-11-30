@@ -20,7 +20,10 @@
 //     rounds=<executions> struck=<failed, back to the queue's tail> cut=<
 //     left for the next block> freed=<refs finalized> back=<refs of dead
 //     blocks queued again> ready=<refs queued> live=<refs not free>
-//     slow=<blocks verified as a peer's> old=<proposals the old path built>,
+//     slow=<blocks verified as a peer's> old=<proposals the old path built>
+//     hxhit=<finalizations whose transactions left the mempool by kept
+//     hashes, mempool.tl mp_n_hxhit> finhx=<of them kept from the sealed
+//     block's records at its finalization, xe_pipe.tl xe_fin_hx>,
 //     then the kernel's counters (xe_nb.tl xe_summary: xe= xe_tx= xe_pass= ...,
 //     with TL_XE=1), TL_XE=3's (xe_x3.tl x3_summary) and the general
 //     segment's footprints (xe_fp.tl xfp_summary: xfp_n= xfp_keys=
@@ -109,6 +112,8 @@ fn xgg_full_after(ok: u64) -> u64 {
 var xgg_k19: [u8; 8] = "stale";
 var xgg_k20: [u8; 8] = "held";
 var xgg_k21: [u8; 8] = "fnote";
+var xgg_k22: [u8; 8] = "hxhit";
+var xgg_k23: [u8; 8] = "finhx";
 @pre(n > 1) fn xgg_nospec_multi(n: u64) -> u64 {
     if vg_spec != 0 {
         vg_spec = 0;
@@ -165,6 +170,8 @@ var xgg_k21: [u8; 8] = "fnote";
     vg_kv(bufaddr(xgg_k15), 8, xe_src_live());
     vg_kv(bufaddr(xgg_k16), 8, xpp_n_slow);
     vg_kv(bufaddr(xgg_k17), 8, xg_n_old);
+    vg_kv(bufaddr(xgg_k22), 8, mp_n_hxhit);
+    vg_kv(bufaddr(xgg_k23), 8, xpp_n_finhx);
     if xgg_full == 2 {
         vg_kv(bufaddr(xgg_k18), 8, xgg_n_full);
     }
