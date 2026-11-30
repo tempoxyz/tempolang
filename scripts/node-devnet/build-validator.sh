@@ -68,6 +68,9 @@ done
 # them (disk3) links the stub, as the follower build does
 SNAP=$S/node/snap.tl
 case " $ST " in *"/state_full.tl "*) ;; *) SNAP="$S/node/snap_stub.tl";; esac
+# disk3's speculative build child (node/state_disk3_fx.tl, which calls into
+# node/propose.tl) in place of sources.sh's stubs for the store-only builds
+if [ "${SF_DISK:-0}" = 3 ]; then HOOKS=$(echo " $HOOKS " | sed "s| $S/node/state_disk3_fxs.tl | $S/node/state_disk3_fx.tl |; s|^ *||; s| *$||"); fi
 VGP="$S/node/val_glue_prop.tl"
 # the store interface: the in-memory fake for STATE_FILES=full only; disk3
 # (sources.sh SF_DISK=3) links its own pp_st_* (node/state_disk3_pipe.tl),

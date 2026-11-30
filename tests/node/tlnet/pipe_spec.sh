@@ -15,8 +15,12 @@
 #  - no proposal fails verification (each slot's last "verify
 #    ok/invalid/pending" has invalid 0, and no X line);
 #  - speculative blocks were built and proposed: the five's "spec
-#    built/used" sums are above 0, and with VAL_STATE=full so are their "spec
-#    forks" (disk3 builds the child on the thread, no fork).
+#    built/used" sums are above 0, and so are their "spec forks" (on
+#    disk3 with TL_D3_FX=1 or TL_D3_PW=1 in VAL_ENV the child is
+#    node/state_disk3_kid.tl's forked reader or the persistent worker, its
+#    root deferred to the take: node/state_disk3_fx.tl; without them, the
+#    default, disk3 builds the speculative block on the validator's thread,
+#    forks 0).
 # Before node/pipe_glue.tl turned vg_spec off only on the lone path, the
 # first pipelined call turned it off for good, so every count was 0/0
 # (bugrev/pipe_spec_multi is the compile rule that keeps it there).
@@ -147,8 +151,10 @@ echo "  total: verified $nv, proposals $np (txs $ntx), pipelined (PP lines) $npp
 [ "$nb" = 0 ] && [ "$nx" = 0 ] && [ "$nv" -gt 0 ] && r=ok || r=bad
 check "every proposal verified ($nv verified)" $r "($nb invalid, $nx X lines)"
 if [ "$SMIN" != 0 ]; then
-  # full forks the child (pr_fork); disk3 builds it inline
-  [ "$sb" -gt 0 ] && [ "$su" -gt 0 ] && { [ "$sf" -gt 0 ] || [ "$ST" != full ]; } && r=ok || r=bad
+  # both fork the child (pr_fork; disk3's through node/state_disk3_fx.tl,
+  # only with TL_D3_FX=1 or TL_D3_PW=1 in VAL_ENV: off, disk3 builds inline)
+  NF=1; case "$ST: $VE " in "disk3:"*" TL_D3_FX=1 "*|"disk3:"*" TL_D3_PW=1 "*|full:*) ;; *) NF=0 ;; esac
+  [ "$sb" -gt 0 ] && [ "$su" -gt 0 ] && { [ "$sf" -gt 0 ] || [ $NF = 0 ]; } && r=ok || r=bad
   check "speculative blocks built and proposed (spec built/used $sb/$su, forks $sf)" $r
 fi
 [ $fail = 0 ] || [ -z "${KEEP:-}" ] || { mkdir -p "$KEEP"; cp "$OUT"/o? "$OUT"/e? "$KEEP"/ 2> /dev/null || :; }
