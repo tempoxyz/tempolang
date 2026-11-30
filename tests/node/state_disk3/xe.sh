@@ -23,7 +23,10 @@
 # block holds (a rejected block) streams none of its old values, 5
 # d3_fv_take inserts answers without the epoch rule (evict-all, checked):
 # each caught; 6 a committed block's kid freed in the block before it: the
-# stager stops (95) with its message. Every 4th commit a forked reader (d3_xe_reserve,
+# stager stops (95) with its message. r3 restarted under the stager past a
+# small memory budget (catch-up of the xe blocks waiting in the stager's
+# ring and of the pending blocks below r3's position): alike, with canaries
+# TL_D3S_XCAN=1 and TL_D3E_CAN=7 caught. Every 4th commit a forked reader (d3_xe_reserve,
 # d3_xe_reader) reads every key through d3_read while the owner waits, each
 # value the committed state's; the runs must meet stale xe-owned entries
 # there ("XR checks held stale"). Every run also has a forked reader
@@ -61,7 +64,8 @@ ROOT2=$(sed -n 's/.* root=0x\([0-9a-f]*\).*/\1/p' "$W/imp.out" | head -1)
 x3run() { # out seed [env...]
   local o=$1 s=$2; shift 2
   cp --sparse=always "$W/a.v2" "$W/p.v2"; rm -f "$W/p.v2.wal"
-  env TL_D3_STX=1 TL_D3_R3=1 "$@" "$W/x3" "$STEPS" "$s" "$W/p.v2" < "$W/g.lines" > "$o" 2> "$o.err"
+  # shellcheck disable=SC2086
+  env TL_D3_STX=1 TL_D3_R3=1 "$@" "$W/x3" "$STEPS" "$s" "$W/p.v2" ${XARGS:-} < "$W/g.lines" > "$o" 2> "$o.err"
 }
 cmp_runs() { # tag full.out disk.out
   if [ "$(grep -c '^[RC] ' "$2")" -gt 0 ] && diff <(grep '^[GERCJ] ' "$2") <(grep '^[GERCJ] ' "$3") > "$W/diff"; then
@@ -120,6 +124,39 @@ fi
 "$W/xf" "$STEPS" 1 "$W/d1.bin" < "$W/g.lines" > "$W/f.out"
 rc=0; x3run "$W/d.out" 1 TL_V3_RT_MIB=1 || rc=$?
 if [ "$rc" = 0 ]; then cmp_runs "1 MiB budget seed 1" "$W/f.out" "$W/d.out"; else bad "1 MiB budget: exit $rc"; fi
+
+# r3 restarted under the stager past its memory budget (TL_D3_R3_XU=64 live
+# units: a restart at most idles; TL_D3X_SLOW=2 and the stager's store
+# checked every 8th commit, so entries wait in its ring at some restarts):
+# the workers stop, the stager forks new ones over its pages, the waiting xe
+# blocks stream in from xe's ring (d3e_xcatch), then the pending blocks
+# below r3's position (d3e_xpath). At 1 and 4 workers every line alike,
+# with restarts and restarts that caught entries up. Canaries: the catch-up
+# streams nothing (TL_D3S_XCAN=1), the pending blocks are not streamed
+# (TL_D3E_CAN=7): each caught.
+T_XRS=0; T_XRC=0
+for s in $(seq 1 "$SEEDS"); do
+  "$W/xf" "$STEPS" "$s" "$W/d1.bin" < "$W/g.lines" > "$W/f.out"
+  for R in 1 4; do
+    rc=0; XARGS="0 0 8" x3run "$W/d.out" "$s" TL_D3_R3_W=$R TL_D3_R3_XU=64 TL_D3X_SLOW=2 || rc=$?
+    t="r3 restarts seed $s R=$R"
+    if [ "$rc" != 0 ]; then bad "$t: exit $rc: $(grep -h -m1 'state_disk3\|xe ' "$W/d.out.err" "$W/d.out" | head -1)"; continue; fi
+    cmp_runs "$t ($(grep -c '^state_disk3: r3 restart ' "$W/d.out") restarts)" "$W/f.out" "$W/d.out"
+    [ "$(last "$W/d.out" fail)" = 0 ] || bad "$t: driver checks: $(tail -1 "$W/d.out")"
+    T_XRS=$((T_XRS + $(grep -c '^state_disk3: r3 restart ' "$W/d.out")))
+    T_XRC=$((T_XRC + $(awk '$1 == "state_disk3:" && $3 == "restart" && $6 > 0' "$W/d.out" | wc -l)))
+  done
+done
+if [ "$T_XRS" -gt 0 ] && [ "$T_XRC" -gt 0 ]; then ok "r3 restarts: $T_XRS, $T_XRC with entries caught up"; else bad "r3 restarts: $T_XRS, $T_XRC with entries caught up (each must be > 0)"; fi
+for ce in TL_D3S_XCAN=1 TL_D3E_CAN=7; do
+  caught=0
+  for s in $(seq 1 "$SEEDS"); do
+    "$W/xf" "$STEPS" "$s" "$W/d1.bin" < "$W/g.lines" > "$W/f.out"
+    rc=0; XARGS="0 0 8" x3run "$W/d.out" "$s" TL_D3_R3_XU=64 TL_D3X_SLOW=2 $ce || rc=$?
+    if [ "$rc" != 0 ] || [ "$(last "$W/d.out" fail)" != 0 ] || ! diff <(grep '^[GERCJ] ' "$W/f.out") <(grep '^[GERCJ] ' "$W/d.out") > /dev/null; then caught=1; break; fi
+  done
+  if [ "$caught" = 1 ]; then ok "restart canary $ce caught (seed $s)"; else bad "restart canary $ce not caught"; fi
+done
 
 # canaries: each must change a root, fail a driver check or stop the run
 for c in 1 2 3 4 5; do
