@@ -180,3 +180,304 @@ fn tvi_divtest(b: u64, lim: u64) -> u64 {
     let x = tvt_scale(u, d0);
     return tvt_ne(tvt_urem(x, tvt_k(d)), tvt_k(0));
 }
+
+// ---- system intrinsics, the runtime routines and call2 ----
+//
+// Each is one ordered effect (TVE_SYS) with its argument terms and a fresh
+// result CALLRES(n): the next memory epoch starts after it, as after an
+// opaque call. A syscall's number is its nr term; the runtime routines
+// (gen.tl gen_runtime: l_arena, l_mmap, l_argv) and call2 get the marker
+// numbers below, which no syscall number reaches. Their own checks (the
+// arena's overflow and limit, mmap's failure, argv's index and length)
+// are inside the routines and are part of the effect on both sides;
+// read, write and argv's buffer checks are inline (asm_sys_rw), on both
+// sides. tvc_effeq compares a syscall's arguments up to the source's
+// count: the x86 side passes all six argument registers, a read or write
+// three (what the kernel reads for it).
+
+const TVI_RT_ARENA = 4294967297;
+const TVI_RT_MMAP = 4294967298;
+const TVI_RT_ARGV = 4294967299;
+const TVI_RT_CALL2 = 4294967300;
+
+var tvi_res: u64;
+var tvi_av: [u64; 8];
+var tvi_bufn: u64;      // the buffer argument's length (bytes)
+var tvi_bufa: u64;      // and address
+
+// The arguments of an intrinsic (after its "("): n of them into tvi_av,
+// argument bp (n when none) a u8 global array (its address and length into
+// tvi_bufa, tvi_bufn; its slot gets the address). 1 when they parsed.
+@rec(TVS_DEP) fn tvi_sargs(dep: u64, n: u64, bp: u64) -> u64 {
+    if dep == 0 || n > 8 {
+        tvs_stop(TSR_DEEP);
+        return 0;
+    }
+    let k = 0;
+    while k < n && k < 8 fuel 8 {
+        if k > 0 && tvs_wantp(P_COMMA) == 0 {
+            return 0;
+        }
+        if k == bp {
+            let t = tvs_tp;
+            let s = tvs_val(t);
+            if tvs_kind(t) != TK_IDENT || s >= SYM_CAP || gv_def[s] == 0 {
+                tvs_stop(TSR_INTR);
+                return 0;
+            }
+            let ty = gv_ty[s];
+            if ty >= MAX_TY || ty_kind[ty] != TYK_ARR {
+                tvs_stop(TSR_INTR);
+                return 0;
+            }
+            let ea = ty_a[ty];
+            if ea >= MAX_TY || ty_kind[ea] != TYK_U8 {
+                tvs_stop(TSR_INTR);
+                return 0;
+            }
+            tvi_bufa = gv_addr[s];
+            tvi_bufn = ty_b[ty];
+            tvi_av[k] = tvt_k(gv_addr[s]);
+            tvs_adv();
+        } else {
+            let v = tvs_expr(dep - 1, 1);
+            if tvs_st != 0 {
+                return 0;
+            }
+            tvi_av[k] = v;
+        }
+        k = k + 1;
+    }
+    if tvs_wantp(P_RP) == 0 {
+        return 0;
+    }
+    return 1;
+}
+
+// The effect of a syscall or runtime routine nr with arguments
+// tvi_av[0..n) on the source side.
+fn tvi_seff(nr: u64, n: u64) -> u64 {
+    let k = 0;
+    while k < n && k < 8 fuel 8 {
+        tvc_arg(TVC_SRC, tvi_av[k]);
+        k = k + 1;
+    }
+    return tvc_eff_sys(TVC_SRC, nr);
+}
+
+// read, write, argv's buffer checks: off + len carries, or passes the
+// buffer's end, traps (asm_sys_rw); 1 when the path traps.
+fn tvi_sbuf(off: u64, len: u64) -> u64 {
+    if tvs_trap(tvt_cadd(off, len), MAX_TOK) {
+        return 1;
+    }
+    if tvs_trap(tvt_ult(tvt_k(tvi_bufn), tvt_add(off, len)), MAX_TOK) {
+        return 1;
+    }
+    return 0;
+}
+
+// A system intrinsic, call2 or prefetch s at its "(" + 1 (lp the "("):
+// 1 when s is one (its value in tvi_res, or tvs_st set), else 0.
+@rec(TVS_DEP) fn tvi_src(dep: u64, s: u64, lp: u64) -> u64 {
+    if dep == 0 {
+        tvs_stop(TSR_DEEP);
+        return 1;
+    }
+    tvi_res = tvt_k(0);
+    if s == S_SYSCALL6 {
+        if tvi_sargs(dep - 1, 7, 8) == 0 {
+            return 1;
+        }
+        let nr = tvi_av[0];
+        if tvt_isk(nr) && tvt_kval(nr) == 60 {
+            tvs_st = 1;
+            tvc_out(TVC_SRC, TVO_EXIT, tvi_av[1]);
+            return 1;
+        }
+        let k = 0;
+        while k < 6 fuel 6 {
+            tvc_arg(TVC_SRC, tvi_av[k + 1]);
+            k = k + 1;
+        }
+        tvi_res = tvc_eff_sys(TVC_SRC, nr);
+        return 1;
+    }
+    if s == S_READ || s == S_WRITE || s == S_ARGV {
+        // (fd or i, buf, off, len): the kernel's or l_argv's (fd, buf +
+        // off, len)
+        if tvi_sargs(dep - 1, 4, 1) == 0 {
+            return 1;
+        }
+        let off = tvi_av[2];
+        let len = tvi_av[3];
+        if tvi_sbuf(off, len) {
+            return 1;
+        }
+        tvi_av[1] = tvt_add(tvt_k(tvi_bufa), off);
+        tvi_av[2] = len;
+        let nr = tvt_k(0);
+        if s == S_WRITE {
+            nr = tvt_k(1);
+        } else if s == S_ARGV {
+            nr = tvt_k(TVI_RT_ARGV);
+        }
+        tvi_res = tvi_seff(nr, 3);
+        return 1;
+    }
+    if s == S_MPROTECT {
+        if tvi_sargs(dep - 1, 3, 8) == 0 {
+            return 1;
+        }
+        let r = tvi_seff(tvt_k(10), 3);
+        // a negative result traps (js)
+        if tvs_trap(tvt_ult(tvt_k(0x7fffffffffffffff), r), MAX_TOK) {
+            return 1;
+        }
+        tvi_res = r;
+        return 1;
+    }
+    if s == S_CALL2 {
+        if tvi_sargs(dep - 1, 3, 8) == 0 {
+            return 1;
+        }
+        tvi_res = tvi_seff(tvt_k(TVI_RT_CALL2), 3);
+        return 1;
+    }
+    if s == S_ARENA || s == S_MMAP {
+        if tvi_sargs(dep - 1, 1, 8) == 0 {
+            return 1;
+        }
+        let nr = TVI_RT_ARENA;
+        if s == S_MMAP {
+            nr = TVI_RT_MMAP;
+        }
+        tvi_res = tvi_seff(tvt_k(nr), 1);
+        return 1;
+    }
+    if s == S_ARGC {
+        if tvi_sargs(dep - 1, 0, 8) == 0 {
+            return 1;
+        }
+        // the entry rsp _start keeps at rt_vars + 16, and argc at it
+        let sp = tvc_load(TVC_SRC, tvt_k(wadd(rt_vars, 16)), 8);
+        tvi_res = tvc_load(TVC_SRC, sp, 8);
+        return 1;
+    }
+    if s == S_PREFETCH {
+        // a hint: no effect, no fault, the value 0
+        if tvi_sargs(dep - 1, 1, 8) == 0 {
+            return 1;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+
+// ---- the x86 side of the system intrinsics ----
+
+// Havoc register r (a register the operation clobbers).
+fn tvi_hv(r: u64) -> u64 {
+    return tvx86_sreg(r, tvc_havoc(TVC_X86));
+}
+
+// syscall with number nr (not exit): the six argument registers rdi, rsi,
+// rdx, r10, r8, r9; rax its result; rcx and r11 clobbered (the kernel's
+// return address and flags); the flags kept.
+fn tvi_x86_sys(nr: u64) -> u64 {
+    tvc_arg(TVC_X86, tvx86_greg(7, 8));
+    tvc_arg(TVC_X86, tvx86_greg(6, 8));
+    tvc_arg(TVC_X86, tvx86_greg(2, 8));
+    tvc_arg(TVC_X86, tvx86_greg(10, 8));
+    tvc_arg(TVC_X86, tvx86_greg(8, 8));
+    tvc_arg(TVC_X86, tvx86_greg(9, 8));
+    let res = tvc_eff_sys(TVC_X86, nr);
+    tvx86_sreg(0, res);
+    tvi_hv(1);
+    tvi_hv(11);
+    return 0;
+}
+
+// A call to code offset t that is no function: one of the runtime
+// routines (arena_alloc and mmap take rax; argv rdi, rsi, rdx), an effect
+// whose result is rax, every register the routine or its syscalls write
+// clobbered (rcx, rdx, rsi, rdi, r8-r11; the caller's rc_save_vol pops
+// put r8-r11 back), the flags undefined; else a skip.
+fn tvi_x86_rt(t: u64) -> u64 {
+    let nr = 0;
+    if t == tvx86_lpos(l_arena) {
+        nr = TVI_RT_ARENA;
+    } else if t == tvx86_lpos(l_mmap) {
+        nr = TVI_RT_MMAP;
+    } else if t == tvx86_lpos(l_argv) {
+        nr = TVI_RT_ARGV;
+    } else {
+        return tvx86_skip(TVX86_R_RTCALL);
+    }
+    if nr == TVI_RT_ARGV {
+        tvc_arg(TVC_X86, tvx86_greg(7, 8));
+        tvc_arg(TVC_X86, tvx86_greg(6, 8));
+        tvc_arg(TVC_X86, tvx86_greg(2, 8));
+    } else {
+        tvc_arg(TVC_X86, tvx86_greg(0, 8));
+    }
+    let res = tvc_eff_sys(TVC_X86, tvt_k(nr));
+    tvx86_sreg(0, res);
+    tvi_hv(1);
+    tvi_hv(2);
+    tvi_hv(6);
+    tvi_hv(7);
+    tvi_hv(8);
+    tvi_hv(9);
+    tvi_hv(10);
+    tvi_hv(11);
+    tvx86_setf(TVX86_F_UNDEF, 0, 0, 0, 8);
+    tvx86_fcfk = 2;
+    return 0;
+}
+
+// call2's call (gen.tl kind 5): at pc, mov rdx, rsp; and rsp, -16; push
+// rdx; push rdx; call rax; pop rsp. The foreign function rax gets rdi,
+// rsi; rsp comes back as it was (pop rsp of the saved copy); every other
+// register but rbp is clobbered (the caller pushed rbx, r12-r15 and r8-r11
+// before and pops them after). 1 when the bytes are this sequence (it ran:
+// tvx86_next is past it), else 0.
+fn tvi_x86_call2(pc: u64) -> u64 {
+    // the 12 bytes, little-endian: 48 89 e2 48 83 e4 f0 52 | 52 ff d0 5c
+    let w0 = 0;
+    let w1 = 0;
+    let i = 0;
+    while i < 8 fuel 8 {
+        w0 = w0 | (tvx86_byte(wadd(pc, i)) << (8 * i));
+        if i < 4 {
+            w1 = w1 | (tvx86_byte(wadd(pc, i + 8)) << (8 * i));
+        }
+        i = i + 1;
+    }
+    tvx86_bad = 0;
+    if w0 != 0x52f0e48348e28948 || w1 != 0x5cd0ff52 {
+        return 0;
+    }
+    if tvx86_rs[4] == 0 {
+        tvx86_skip(TVX86_R_STACK);
+        return 1;
+    }
+    tvc_arg(TVC_X86, tvx86_greg(0, 8));
+    tvc_arg(TVC_X86, tvx86_greg(7, 8));
+    tvc_arg(TVC_X86, tvx86_greg(6, 8));
+    let res = tvc_eff_sys(TVC_X86, tvt_k(TVI_RT_CALL2));
+    let r = 0;
+    while r < 16 fuel 16 {
+        if r != 4 && r != 5 {
+            tvi_hv(r);
+        }
+        r = r + 1;
+    }
+    tvx86_sreg(0, res);
+    tvx86_setf(TVX86_F_UNDEF, 0, 0, 0, 8);
+    tvx86_fcfk = 2;
+    tvx86_next = wadd(pc, 12);
+    return 1;
+}
+

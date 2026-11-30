@@ -1754,7 +1754,8 @@ fn tvx86_shift_ex() -> u64 {
 fn tvx86_call_ex(t: u64) -> u64 {
     let j = tvx86_fn_at(t);
     if j >= MAX_FN || j >= n_fl {
-        return tvx86_skip(TVX86_R_RTCALL);
+        // a runtime routine (tvx/intr.tl)
+        return tvi_x86_rt(t);
     }
     let np = tvc_fn_np(j);
     if np > 64 {
@@ -1807,6 +1808,10 @@ fn tvx86_step(pc: u64, a: u64, b: u64) -> u64 {
         return 0;
     }
     if o == TVX86_O_MOV {
+        if tvx86_sk == TVX86_K_REG && tvx86_sr == 4 && tvi_x86_call2(pc) {
+            // call2's call (tvx/intr.tl)
+            return 0;
+        }
         if tvx86_sk == TVX86_K_REG && tvx86_rs[tvx86_sr & 15] != 0 {
             // mov rbp, rsp and mov rsp, rbp: stack addresses
             if sz == 8 && tvx86_dk == TVX86_K_REG {
@@ -2101,7 +2106,8 @@ fn tvx86_step(pc: u64, a: u64, b: u64) -> u64 {
             tvc_out(TVC_X86, TVO_EXIT, tvx86_greg(7, 8));
             return 0;
         }
-        return tvx86_skip(TVX86_R_SYSCALL);
+        // any other syscall (tvx/intr.tl)
+        return tvi_x86_sys(nr);
     }
     if o == TVX86_O_UD2 {
         return tvx86_bad(TVX86_B_TRAPPC);
