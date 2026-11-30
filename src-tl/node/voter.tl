@@ -610,7 +610,7 @@ var vt_vs_wus: u64;                // and the time spent waiting for jobs
 // of a 13,400-transaction block on 4 AWS validators); execution recovered
 // each of those senders on this thread, ~2,300-3,500 a block, ~30 ms
 // between the block's arrival and its verdict. vt_vs_start forks vs_n
-// workers (TL_VSW, default half the CPUs, at most VS_MAXW) over a shared
+// workers (TL_VSW, default vs_count's, at most VS_MAXW) over a shared
 // ring of VS_N jobs: vt_vs_block posts the bytes of each missing
 // transaction (vs_post), worker w takes positions w, w + vs_n, ... in
 // batches of up to VS_B, decodes each one alone (vt_decode_tx) and
@@ -659,23 +659,155 @@ var vt_n_vsw_wus: u64;             // time vs_take waited for jobs (us)
     return mem_sl(vs_ring, VS_RING, VS_N * VS_JOB, 8);
 }
 
-// Forks the workers (TL_VSW of them; unset: half this process's CPUs, at
-// least 1), once, from the validator's process: how many, 0 when none.
+// The CPUs this process may use: those it may run on (sched_getaffinity),
+// at most its cgroup's cpu.max quota (cgroup v2: "0::path" in
+// /proc/self/cgroup, then /sys/fs/cgroup/path/cpu.max, "max" or quota and
+// period, rounded up), at least 1. The one function a shared sizing helper
+// replaces.
+var vs_cgp: [u8; 4096];            // a path (NUL-terminated)
+var vs_cgb: [u8; 4096];            // a file read
+var vs_cgself: [u8; 24] = "/proc/self/cgroup";
+var vs_cgroot: [u8; 16] = "/sys/fs/cgroup";
+var vs_cgmax: [u8; 16] = "/cpu.max";
+// The file at vs_cgp into vs_cgb: the bytes read (0 none), at most 4095.
+@insns(119) fn vs_cg_read() -> u64 {
+    let fd = syscall6(2, bufaddr(vs_cgp), 0, 0, 0, 0, 0);
+    if slt(fd, 0) == 1 {
+        return 0;
+    }
+    let r = syscall6(0, fd, bufaddr(vs_cgb), 4095, 0, 0, 0);
+    syscall6(3, fd, 0, 0, 0, 0, 0);
+    if slt(r, 1) == 1 || r > 4095 {
+        return 0;
+    }
+    return r;
+}
+// The decimal at vs_cgb[at..n): its value and digits (vs_cgd), 0 / 0 none.
+var vs_cgd: u64;
+@insns(501) fn vs_cg_num(at: u64, n: u64) -> u64 {
+    let v = 0;
+    let x = at;
+    vs_cgd = 0;
+    while x < n && x < 4095 && vs_cgd < 19 fuel 19 {
+        let c = vs_cgb[x];
+        if c < '0' || c > '9' {
+            break;
+        }
+        v = wadd(wmul(v, 10), c - '0');
+        vs_cgd = vs_cgd + 1;
+        x = x + 1;
+    }
+    return v;
+}
+// The cgroup's cpu.max as CPUs (quota / period, rounded up), 0 when it
+// has none ("max") or it cannot be read.
+@insns(155629) fn vs_cg_cpus() -> u64 {
+    let i = 0;
+    while i < 17 fuel 17 {
+        vs_cgp[i] = vs_cgself[i];
+        i = i + 1;
+    }
+    vs_cgp[17] = 0;
+    let n = vs_cg_read();
+    let st = 0;
+    let j = 0;
+    let nl = 1;
+    while j < n && j < 4093 fuel 4096 {
+        if nl == 1 && vs_cgb[j] == '0' && vs_cgb[j + 1] == ':' && vs_cgb[j + 2] == ':' {
+            st = j + 3;
+            break;
+        }
+        nl = 0;
+        if vs_cgb[j] == 10 {
+            nl = 1;
+        }
+        j = j + 1;
+    }
+    if st == 0 {
+        return 0;
+    }
+    let w = 0;
+    while w < 14 fuel 14 {
+        vs_cgp[w] = vs_cgroot[w];
+        w = w + 1;
+    }
+    let q = st;
+    while q < n && q < 4095 && w < 4000 fuel 4096 {
+        let c = vs_cgb[q];
+        if c == 10 {
+            break;
+        }
+        vs_cgp[w] = c;
+        w = w + 1;
+        q = q + 1;
+    }
+    let k = 0;
+    while k < 8 && w < 4080 fuel 8 {
+        vs_cgp[w] = vs_cgmax[k];
+        w = w + 1;
+        k = k + 1;
+    }
+    vs_cgp[w] = 0;
+    let m = vs_cg_read();
+    let quota = vs_cg_num(0, m);
+    let qd = vs_cgd;
+    if qd == 0 || qd >= m || vs_cgb[qd] != ' ' {
+        return 0;                // "max", or unreadable
+    }
+    let period = vs_cg_num(qd + 1, m);
+    if vs_cgd == 0 || period == 0 || quota == 0 {
+        return 0;
+    }
+    return wadd(quota, period - 1) / period;
+}
+@insns(179255) fn vs_cpus() -> u64 {
+    let nb = nd_getaff(bufaddr(vs_cpu));
+    let nc = 0;
+    if slt(nb, 1) == 0 && nb <= 128 {
+        let i = 0;
+        while i < 1024 && i < nb * 8 fuel 1024 {
+            nc = wadd(nc, (vs_cpu[i / 8] >> (i % 8)) & 1);
+            i = i + 1;
+        }
+    }
+    let q = vs_cg_cpus();
+    if q != 0 && q < nc {
+        nc = q;
+    }
+    if nc == 0 {
+        nc = 1;
+    }
+    return nc;
+}
+
+// The workers' default count from the machine: half the CPUs vs_cpus
+// gives, leaving at least VS_RESV of them to the validator's own thread
+// and the sealer (node/val_glue.tl TL_NSEND's sender process), at least
+// 1, at most VS_MAXW. 32 CPUs (the AWS validators' c6id.8xlarge): 16; a
+// 16-CPU host under an 8-CPU cpu.max: 4; 3 CPUs: 1.
+const VS_RESV = 2;
+@insns(179282) fn vs_count() -> u64 {
+    let c = vs_cpus();
+    let w = c / 2;
+    if c > VS_RESV && c - VS_RESV < w {
+        w = c - VS_RESV;
+    }
+    if w == 0 {
+        w = 1;
+    }
+    if w > VS_MAXW {
+        w = VS_MAXW;
+    }
+    return w;
+}
+
+// Forks the workers (TL_VSW of them; unset: vs_count, from the machine),
+// once, from the validator's process: how many, 0 when none.
 fn vt_vs_start() -> u64 {
     if vs_n != 0 || vs_ring != 0 {
         return 0;
     }
-    nd_getaff(bufaddr(vs_cpu));
-    let nc = 0;
-    let i = 0;
-    while i < 1024 fuel 1024 {
-        nc = wadd(nc, (vs_cpu[i / 8] >> (i % 8)) & 1);
-        i = i + 1;
-    }
-    let def = nc / 2;
-    if def == 0 {
-        def = 1;
-    }
+    let def = vs_count();
     let n = imp_env(bufaddr(vs_k), 7, def);     // TL_VSW=0: none
     if n == 0 {
         return 0;
