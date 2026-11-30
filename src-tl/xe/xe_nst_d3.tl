@@ -39,6 +39,12 @@ const XN_NOREC = 18446744073709551615;
 
 // xn_wr of a slot whose trie key t32 is given (xe_nst.tl's): offered,
 // then written.
+// 0: disk3 takes no trie key at a write (state_disk3.tl bk_state_hslot_offer
+// keeps none), so x3 does not hash them ahead (x3_keys).
+@total fn xn_tkeys_on() -> u64 {
+    return 0;
+}
+
 @span(a20, 20, k32, 32, t32, 32, v32, 32) fn xn_wr_h(a20: u64, k32: u64, t32: u64, v32: u64) -> u64 {
     xn_offer(k32, t32);
     return xn_wr(a20, k32, 0, v32);
