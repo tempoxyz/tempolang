@@ -6,5 +6,5 @@
 # change, with the figure and where it was measured.
 #
 # input budget  figure  measured
-expiring 50724 49729 main + proven fuel, accessor guards the checker proves, depth-free functions (tl0c), hosted Hand, AMD EPYC, Nov 29 2026 (main 078c60f2: 51254)
-txg 53786 52731 main + proven fuel, accessor guards the checker proves, depth-free functions (tl0c), hosted Hand, AMD EPYC, Nov 29 2026 (main 078c60f2: 54295)
+expiring 44779 43901 main + wide memory forms (vcopy / vzero / viszero / veq), hosted Hand, AMD EPYC, Nov 30 2026 (main 442d389cf: 49729)
+txg 47521 46589 main + wide memory forms (vcopy / vzero / viszero / veq), hosted Hand, AMD EPYC, Nov 30 2026 (main 442d389cf: 52731)
