@@ -46,7 +46,9 @@
 // with the JSON-RPC on (vt_wants_receipts) each finalized block is
 // executed once more on the committed state for its receipts. Between
 // hooks the state is always the committed tip's (vt_rewind: ovl_home), as
-// the RPC, the pool and the glue read it.
+// the RPC, the pool and the glue read it; after our own seal only lazily
+// (vt_rewind_lazy: those readers position it first, node/state_full.tl
+// ovl_settle).
 //
 // Blocks live in VT_N slots keyed by digest; slots at or below the tip's
 // number are freed when the tip moves. vt_used counts the taken slots: a
@@ -950,7 +952,7 @@ fn vt_vs_block() -> u64 {
 // Rewinds the state to the finalized tip and makes the tip the import's
 // parent record.
 fn vt_rewind() -> u64 {
-    return vt_rewind_to(0);
+    return vt_rewind_to(0, 0);
 }
 
 // vt_rewind for the voter's own paths, whose next import decodes its block
@@ -958,12 +960,26 @@ fn vt_rewind() -> u64 {
 // instead of decoding the tip into pool slot 0 again. (vt_rewind's other
 // callers may read the tip's decoded block or imp_hash after it.)
 fn vt_rewind_rec() -> u64 {
-    return vt_rewind_to(1);
+    return vt_rewind_to(1, 0);
 }
 
-@grant(decode) fn vt_rewind_to(rec: u64) -> u64 {
+// vt_rewind_rec after a block was sealed (xe/xe_pipe.tl xe_seal_block's
+// own build, vt_settle's and vt_node_verify's verified ones): the state at
+// the tip lazily (node/state_full.tl ovl_home_lazy), the sealed overlays'
+// records left applied, since the next proposal on the block or its
+// finalization starts from there; a reader of the head in between
+// positions it first (ovl_settle). Disk3's ovl_home_lazy is its ovl_home.
+fn vt_rewind_lazy() -> u64 {
+    return vt_rewind_to(1, 1);
+}
+
+@grant(decode) fn vt_rewind_to(rec: u64, lazy: u64) -> u64 {
     state_abort();
-    ovl_home();
+    if lazy == 1 {
+        ovl_home_lazy();
+    } else {
+        ovl_home();
+    }
     if vt_have_tip == 0 {
         imp_have_parent = 0;
         return 0;
@@ -1755,7 +1771,7 @@ fn vt_settle(site: VtSite) -> u64 {
         }
         vt_ds_sl = wsub(imp_now_us(), t1);
     }
-    vt_rewind_rec();
+    vt_rewind_lazy();               // the overlay stays applied for its finalization
     vt_ds_us = wsub(imp_now_us(), t0);
     return 1;
 }
@@ -1955,7 +1971,7 @@ fn vt_prune() -> u64 {
     let e = vt_at(n, 1, 1);
     q = imp_now_us();
     if vt_ds == 0 {
-        vt_rewind_rec();
+        vt_rewind_lazy();           // its overlays stay applied (vt_at rewound a failure)
     }
     vt_nv(17, q);
     vt_last_code = e;
