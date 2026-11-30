@@ -1733,6 +1733,7 @@ var rr_on: u64;
 var rr_ring: u64;                // RR * RR_W words, shared
 var rr_ctl: u64;                 // shared: 0 store epoch | 8 done | 16.. counts | 128.. first fail
 var rr_pid: u64;
+var rr_ppid: u64;                        // the owner's pid, for its reader (rr_lag_view)
 var rr_path: u64;                // 0 a resident value, 100 the store's (a fail's kind adds it)
 var rr_out: [u8; 128];
 var rr_v: [u8; 32];
@@ -2080,6 +2081,11 @@ fn rr_lag_view(need: u64) -> u64 {
     while rr_c(12) < need && rr_c(1) == 0 && it < 100000000 fuel 100000000 {
         v3t_rd_nap();
         it = it + 1;
+        if (it & 255) == 0 && syscall6(110, 0, 0, 0, 0, 0, 0) != rr_ppid {
+            // the owner is gone (it stopped on a failure without the stop
+            // word): the reader sets it, so each of its loops ends
+            rr_cset(1, 1);
+        }
     }
     rr_lagd = rr_c(12);
     if rr_lagd < need {
@@ -2238,6 +2244,7 @@ fn rr_map() -> u64 {
 
 fn rr_fork() -> u64 {
     flush();
+    rr_ppid = syscall6(39, 0, 0, 0, 0, 0, 0);
     let pid = syscall6(57, 0, 0, 0, 0, 0, 0);
     if pid == 0 {
         rr_child();
