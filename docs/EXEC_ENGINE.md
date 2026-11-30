@@ -22,15 +22,17 @@ A milestone is landed tx/s of txgen's tip20 shape in memory on one bench box, N 
 
 Rules for every row (the lead's decisions, 2026-11-30):
 
+- **The r3 fix.** Every bench binary is built at or after 1812e072, which fixed a wrong state root in r3: a leaf's 8-bit block tag aliased every 256 blocks, so long-lived r3 workers missed dirty leaves. xe and the full node share r3, so a run on an older binary does not count, verified or not, and an import by an older full validator verifies nothing.
+
 - **The clock.** A run whose xe_box.sh gate reports below 3,900 MHz all-core on the node's CPUs is INVALID; xe_box.sh records the MHz with the row.
 - **The bundle.** xe_box.sh pack carries xe's defaults (FULL_R3=1, 4 r3 workers) and prints the node's environment with each row (IFACE).
 - **The load generator.** From 200k up, txgen runs on a second bench box; two-box mode and what it changes at 100k are being measured. Every row says where txgen ran.
 
 | Milestone | Box config | Node CPU per tx | Serial cap per tx (100% / 70% busy) | Nonce window | Verified tx/s (median [runs]) | Commit | Verify passed |
 |---|---|---|---|---|---|---|---|
-| **verified baseline** | scoreboard, TL_RPCW=8, 4 r3 workers, txgen on the same box | | | 10 s | **81,291 [80,551, 81,291, 81,301]**; in-memory full node 37,531 (+116.6%) | a1b957b51's tree on 809f5648 (ADMIT) | **yes**: every chain imported, all_ok |
-| best so far | scoreboard, TL_RPCW=6 | | | 10 s | 78,114 [78,114, 78,210, 77,969], **UNVERIFIED** | 468aef0b | **no**: import_ok=0 on every chain (verify exits 62 in genesis synthesis, before block 1) |
-| best so far, admission in its own process | scoreboard, TL_XE_ADM_PROC=1 (SHARD) | | L 7.9 us/tx serial, 90% busy | 10 s | 105.7k (N=1), **UNVERIFIED** | 4619a824 | **no**: not import-verified |
+| verified baseline, **WITHDRAWN** (binary before 1812e072) | scoreboard, TL_RPCW=8, 4 r3 workers, txgen on the same box | | | 10 s | 81,291 [80,551, 81,291, 81,301]; in-memory full node 37,531 (+116.6%) | a1b957b51's tree on 809f5648 (ADMIT) | imported all_ok, but r3's aliasing bug was in both arms and in the importer: does not count; rerun past 1812e072 |
+| best so far | scoreboard, TL_RPCW=6 | | | 10 s | 78,114 [78,114, 78,210, 77,969], **UNVERIFIED** | 468aef0b (before 1812e072: does not count) | **no**: import_ok=0 on every chain (verify exits 62 in genesis synthesis, before block 1) |
+| best so far, admission in its own process | scoreboard, TL_XE_ADM_PROC=1 (SHARD) | | L 7.9 us/tx serial, 90% busy | 10 s | 105.7k (N=1), **UNVERIFIED** | 4619a824 (before 1812e072: does not count) | **no**: not import-verified |
 | 100k | scoreboard: CPUS=0-7 (8 cores), MEM_CAP=24G | <= 80 core-us | 10 / 7 us | 10 s | - | - | - |
 | 200k | scoreboard: CPUS=0-7 (8 cores), MEM_CAP=24G | <= 40 core-us | 5 / 3.5 us | 10 s | - | - | - |
 | 500k | whole box: 24 cores / 48 threads | <= 96 thread-us (~60 core-us, est.) | 2 / 1.4 us | **<= 6 s** | - | - | - |
@@ -45,6 +47,9 @@ What the budget is at 500k and 1M:
 - **The nonce ring.** The expiring-nonce ring holds 3M entries, so sustained tx/s <= 3M / validity window (ENGINE.md section 2): 300k at txgen's 10 s windows. 500k needs windows <= 6 s and 1M <= 3 s, or a larger ring (a protocol change; owner: CONS, the consensus lane).
 
 ### The stages
+
+Every measured cell below ran before 1812e072. They stand as costs until re-measured; r3's rows (worker CPU, close-to-root, L's root wait) can move with the fix, since workers now process the leaves they used to skip, and are re-measured first (ROOTS).
+
 
 Today: bench box, scoreboard config (TL_XE=3 TL_XE_SRC=1 TL_FULL_R3=1, MEM_CAP=24G, CPUS=0-7, tip20 at 150k offered), per landed tx, unless the cell says otherwise. ENGINE 10.1: that table's 1M cell (L us/tx / parallel core-us/tx / cores). xe at 1M: serial us/tx / parallel lone-core us/tx / cores of the box's 24 *(target)*.
 
