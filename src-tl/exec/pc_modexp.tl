@@ -823,17 +823,17 @@ var pcf_n0: u64;
 }
 
 // pcm_r (n limbs) as ms big-endian bytes of the output.
-fn pcm_out(ms: u64, n: u64) -> u64 {
+fn pcm_out(olen: u64, n: u64) -> u64 {
     let i = 0;
-    while i < ms fuel PCM_F4 {
+    while i < olen fuel PCM_F4 {
         let q = i / 4;
         let c = 0;
         if q < n {
             c = (pcm_ld(pcm_rp(), q) >> (8 * (i % 4))) & 255;
         }
         let i1 = i + 1;
-        if i1 <= ms {
-            span_st8(pc_outp(), PC_OUT_CAP, ms - i1, c & 255);   // c is a byte already
+        if i1 <= olen {
+            span_st8(pc_outp(), PC_OUT_CAP, olen - i1, c & 255);   // c is a byte already
         }
         i = i + 1;
     }
