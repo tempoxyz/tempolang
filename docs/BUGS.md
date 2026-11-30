@@ -594,4 +594,4 @@ name bugrev/NAME in the bug's row above. Classes already closed with a small
 program keep their tests/safety or tests/units reject_ case; bugrev is for
 showing the rule catches the bug where it was, in the real file.
 
-<!-- end: docs/BUGS.md -->
+<!-- end: docs/BUGS.md; add new rows and sections above this line -->

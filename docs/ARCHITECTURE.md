@@ -11261,4 +11261,4 @@ tempo/1 on by default. The hosted Hand cannot reach their p2p ports
 `START=<snapshot> scripts/node-follow/p2p.sh <presto genesis> <bootnodes>`.
 
 
-<!-- end: docs/ARCHITECTURE.md -->
+<!-- end: docs/ARCHITECTURE.md; add new rows and sections above this line -->

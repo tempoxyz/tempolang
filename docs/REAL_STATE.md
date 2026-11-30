@@ -2858,4 +2858,4 @@ on cores 0-7, syscall tracepoints, the node's P and F lines):
 Measured (dev-georgios, 
 [stdout cut after its first 131072 bytes: the command printed 169559 bytes in all, stdout and stderr together, and /tmp/nanocode/local/tasks/btj8l7n4x.output holds them]
 
-<!-- end: docs/REAL_STATE.md -->
+<!-- end: docs/REAL_STATE.md; add new rows and sections above this line -->
