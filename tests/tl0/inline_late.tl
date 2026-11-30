@@ -1,14 +1,13 @@
 // expect: exit 0
 // expect: stdout "1\n2\n3\n123\n6\n5\n9\n5\n3\n2\n8\n45\n242\n1041\n77\n42\n1\n0\n4\n1100\n1\n0\n1\n0\n7\n"
-// Calls of functions defined later in the source, which tl0c inlines in
-// the caller's own body (src-tl/tl0c/gen.tl, il_order), behave as calls:
-// arguments run once each, in order (note prints its argument); a
-// parameter bound to the caller's local, one the body assigns, early
-// returns, a loop in the body, nested inlining of a later function whose
-// body calls earlier and later ones, globals the body reads and writes
-// while the caller has a local of the same name, a bounds check in the
-// body, results used as conditions, and mutual recursion between a
-// function and a later one (each inlines the other once at most).
+// Calls of @total functions on no call-graph cycle defined later in the
+// source, which tl0c inlines in the caller's own body (src-tl/tl0c/gen.tl,
+// il_order), behave as calls: arguments run once each, in order (note
+// prints its argument); a parameter bound to the caller's local, one the
+// body assigns, early returns, a loop in the body, nested inlining of a
+// later function whose body calls later ones, globals the body reads and
+// writes while the caller has a local of the same name, a bounds check in
+// the body, results used as conditions; ev and od, a cycle, stay calls.
 
 var obuf: [u8; 32];
 var g: u64;
@@ -64,23 +63,23 @@ fn print(v: u64) -> u64 {
 
 fn note(v: u64) -> u64 { print(v); return v; }
 fn ev(n: u64) -> u64 { if n == 0 { return 1; } return od(n - 1); }
-fn quad(x: u64) -> u64 { return twice(twice(x)); }
-fn twice(x: u64) -> u64 { return add3(0, x, x); }
-fn add3(a: u64, b: u64, c: u64) -> u64 { return a * 100 + b * 10 + c; }
-fn first(a: u64, b: u64) -> u64 { return a; }
-fn bump(a: u64) -> u64 { a = a + 1; return a; }
-fn clamp(x: u64, hi: u64) -> u64 { if x > hi { return hi; } return x; }
-fn sum_to(n: u64) -> u64 {
+@total fn quad(x: u64) -> u64 { return twice(twice(x)); }
+@total fn twice(x: u64) -> u64 { return add3(0, x, x); }
+@total fn add3(a: u64, b: u64, c: u64) -> u64 { return wadd(wadd(wmul(a, 100), wmul(b, 10)), c); }
+@total fn first(a: u64, b: u64) -> u64 { return a; }
+@total fn bump(a: u64) -> u64 { a = wadd(a, 1); return a; }
+@total fn clamp(x: u64, hi: u64) -> u64 { if x > hi { return hi; } return x; }
+@total @pre(n <= 100) fn sum_to(n: u64) -> u64 {
     let s = 0;
     let i = 0;
-    while i < n fuel 100 { s = s + i; i = i + 1; }
+    while i < n fuel 100 { s = wadd(s, i); i = i + 1; }
     return s;
 }
-fn getg() -> u64 { return g; }
-fn setg(v: u64) -> u64 { g = v; return 0; }
-fn at(i: u64) -> u64 { return arr[i]; }
-fn addg(x: u64) -> u64 { g = g + x; }
-fn lt3(x: u64) -> u64 { if x == 0 { return 1; } return x < 3; }
+@total fn getg() -> u64 { return g; }
+@total fn setg(v: u64) -> u64 { g = v; return 0; }
+@total @pre(i < 8) fn at(i: u64) -> u64 { return arr[i]; }
+@total fn addg(x: u64) -> u64 { g = wadd(g, x); }
+@total fn lt3(x: u64) -> u64 { if x == 0 { return 1; } return x < 3; }
 fn od(n: u64) -> u64 { if n == 0 { return 0; } return ev(n - 1); }
-fn small(x: u64) -> u64 { if x == 0 { arr[7] = 7; return 7; } return x & 1; }
+@total fn small(x: u64) -> u64 { if x == 0 { arr[7] = 7; return 7; } return x & 1; }
 @legacy;
