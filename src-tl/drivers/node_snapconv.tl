@@ -508,11 +508,12 @@ fn cv_open() -> u64 {
 }
 
 @span(addr20, 20, hk, 32, bal, 32, ch, 32) fn cv_account(addr20: u64, hk: u64, nonce: u64, bal: u64, ch: u64) -> u64 {
-    if st_load_acct(addr20, hk, nonce, bal, ch) == 0 {
+    let e = st_load_acct(addr20, hk, nonce, bal, ch);
+    if e == 0 {
         exit(8);
     }
     cv_na = wadd(cv_na, 1);
-    return 0;
+    return e;
 }
 
 // The n code bytes at src stored under their keccak (into h32); exits 8
@@ -572,6 +573,7 @@ var tm_code: u64;          // 16 MiB
 var tm_vn: u64;            // the size of the value tm_val found
 var tm_na: u64;
 var tm_ns: u64;
+var tm_ncc: u64;           // accounts with a config commitment (account-ext)
 var tk_tab: u64;           // hashed keys: 64-byte entries, hash 32 | preimage 32
 var tk_fl: u64;            // per entry: 0 empty, 1 a key, 2 its preimage written
 var tk_cap: u64;
@@ -850,7 +852,10 @@ fn tm_item(k: u64, v: u64, n: u64) -> u64 {
         let nl = f & 15;
         let bl = (f >> 4) & 63;
         let hc = (f >> 10) & 1;
-        if nl > 8 || bl > 32 || 2 + nl + bl + 32 * hc != n {
+        // then, with reth's account-ext (T14+), u16 (big-endian) 33 and the
+        // extension: TIP-1108's config commitment, tag 0x00 and its hash
+        let base = 2 + nl + bl + 32 * hc;
+        if nl > 8 || bl > 32 || (base != n && base + 35 != n) {
             exit(15);
         }
         let nonce = tm_be(v + 2, nl);
@@ -861,7 +866,14 @@ fn tm_item(k: u64, v: u64, n: u64) -> u64 {
         } else {
             st_cp32(pc, bufaddr(st_keb));
         }
-        cv_account(tk_get(kp), kp, nonce, pb, pc);
+        let e = cv_account(tk_get(kp), kp, nonce, pb, pc);
+        if base != n {
+            if tm_be(v + base, 2) != 33 || tm_u8(v + base + 2) != 0 {
+                exit(15);
+            }
+            st_load_cc(e, tm_at(v + base + 3, 32));
+            tm_ncc = wadd(tm_ncc, 1);
+        }
     } else if tm_mode == 5 {
         // reth's Bytecode: u32 length, bytes, kind (2: analyzed, then
         // the original length; 4: EIP-7702)
