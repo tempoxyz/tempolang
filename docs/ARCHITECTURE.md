@@ -3914,7 +3914,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/node/state_full.tl` | `sf_unmap` | munmap(2) of the n bytes at p that the caller mapped and drops after (prestate_bloat_file's mmap(n), node/snap.tl's sn_map_ro(fd, n)) |
 | `src-tl/node/val_glue.tl` | `vg_rawb` | vg_rawa is the RAW_CAP-byte arena block node_start allocated into raw (its only assignment, made with raw's; the arena never frees); halts unless raw is that block |
 | `src-tl/node/val_glue.tl` | `vg_gbp` | vg_gb is 0 or the VG_GB_CAP-byte block vg_gb_buf allocated (its only assignment); halts on 0 and on n > VG_GB_CAP |
-| `src-tl/node/val_glue.tl` | `vgl_sf_bl_root` | the state backend's sf_bl_root (node/state_full.tl, node/state_disk3.tl) is 0 or its 32-byte bloated root (bufaddr of a 32-byte global): the state files' root into the 32 bytes at out32, 0 when none was loaded |
 | `src-tl/node/val_glue.tl` | `vgl_vr_anchor` | node/val_rpc.tl's vr_anchor of the vt_tip_len block bytes at vt_tip_raw (the voter's tip block, a pointer without a span) |
 | `src-tl/node/voter.tl` | `vt_rawb` | vt_raw[i] / vt_cap[i] are assigned together only in vt_init, to nd_mmap(VT_SLOTB) / VT_SLOTB (never unmapped), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i] |
 | `src-tl/node/voter.tl` | `vtx_ovl_has` | the state backend's ovl_has for node/vpx.tl and node/pipe.tl: d32 is 32 bytes (vpx_vdig, vpx_vpar and pp_dg slot digests, which carry no span) |
