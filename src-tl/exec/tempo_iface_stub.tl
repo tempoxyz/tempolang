@@ -101,7 +101,7 @@ fn tns_reset() -> u64 {
         tns_s = s;
         tns_eh = h;
         tns_dl = d;
-        keccak256(tns_eh, 0, tns_eh);
+        keccak256(h, 0, h);
     }
     tns_na = 0;
     tns_ns = 0;

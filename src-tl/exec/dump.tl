@@ -914,7 +914,7 @@ fn dp_lt(mode: u64, a: u64, b: u64) -> u64 {
         put(' ');
         put_word(acct_balance(a));
         put(' ');
-        keccak256(acct_code(a), acct_code_len(a), dp_hash);
+        keccak256_raw(acct_code(a), acct_code_len(a), dp_hash);
         let h = 0;
         while h < 32 fuel 32 {
             dp_put_byte(span_ld8(dp_hb(), 32, h));
