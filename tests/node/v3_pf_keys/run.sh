@@ -18,6 +18,14 @@
 # BLOCKS (default 4), TLC (default tests/crypto/tlc.sh)
 set -u
 cd "$(dirname "$0")/../../.."
+# Two inputs: the transfers alone, then transfers and transferWithMemo
+# calls interleaved (drivers/node_load.tl's Z line, ZMIX "1 1 0 0"), whose
+# recipients' balances and receive policies are derived alike.
+if [ -z "${V3PF_ONE:-}" ]; then
+  V3PF_ONE=1 ZMIX= sh "$0" || exit 1
+  V3PF_ONE=1 ZMIX="1 1 0 0" sh "$0" || exit 1
+  exit 0
+fi
 T=${TMPDIR:-/tmp}/tl-v3pfkeys.$$
 mkdir -p "$T"
 [ -n "${KEEP:-}" ] || trap 'rm -rf "$T"' EXIT

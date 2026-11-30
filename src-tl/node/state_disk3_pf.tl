@@ -274,18 +274,28 @@ fn v3k_hset(c: u64, v: u64) -> u64 {
 }
 
 // A call of the transaction to with n bytes of data: a TIP-20 transfer
-// (transfer(address,uint256), a9059cbb) reads the sender's and the
-// recipient's balances and the recipient's TIP-403 receive policy.
+// (transfer(address,uint256), a9059cbb) or transferWithMemo
+// (transferWithMemo(address,uint256,bytes32), 95777d59, 100 bytes) reads
+// the sender's and the recipient's balances and the recipient's TIP-403
+// receive policy; mint (mint(address,uint256), 40c10f19) and mintWithMemo
+// (e44f0b12) the recipient's balance and receive policy (the issuer's
+// role and the supply words are the same few slots in every mint).
 @span(sender, 20, to, 20, data, n) fn v3k_call(sender: u64, to: u64, data: u64, n: u64) -> u64 {
     if v3k_is_tip20(to) == 0 || n < 68 {
         return 0;
     }
-    if pf_r8(data, n, 0) != 0xa9 || pf_r8(data, n, 1) != 0x05 || pf_r8(data, n, 2) != 0x9c || pf_r8(data, n, 3) != 0xbb {
+    let sel = (pf_r8(data, n, 0) << 24) | (pf_r8(data, n, 1) << 16) | (pf_r8(data, n, 2) << 8) | pf_r8(data, n, 3);
+    let xfer = 0;
+    if sel == 0xa9059cbb || (sel == 0x95777d59 && n >= 100) {
+        xfer = 1;
+    } else if sel != 0x40c10f19 && (sel != 0xe44f0b12 || n < 100) {
         return 0;
     }
     let rcpt = mpt_sl(data, n, 16, 20);
     v3k_token(to);
-    v3k_map(to, sender, 20, V3K_TIP20_BAL);
+    if xfer == 1 {
+        v3k_map(to, sender, 20, V3K_TIP20_BAL);
+    }
     v3k_map(to, rcpt, 20, V3K_TIP20_BAL);
     v3k_map(v3k_c20(0x403c0000, 0), rcpt, 20, V3K_TIP403_RECV);
     return 0;
