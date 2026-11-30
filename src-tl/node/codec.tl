@@ -315,11 +315,13 @@ fn dec_txl_texp(t: u64) -> u64 {
 // The gas limit of FieldKind.TxL slot t's transaction, read from its bytes without
 // decoding it: field 2 of a legacy list, 3 of a 0x01 or 0x76 payload, 4 of
 // the others (the field node/import.tl imp_tx_gaslim reads of a decoded
-// one). 2^64 - 1 when they do not parse that far or the field is longer
+// one). 2^64 - 1 when t is not a pool slot, they do not parse that far or the field is longer
 // than 8 bytes (such a transaction fails where it is decoded).
 fn dec_txl_gaslim(t: u64) -> u64 {
-    if t >= POOL { exit(99); }
     let bad = 18446744073709551615;
+    if t >= POOL {
+        return bad;              // not a pool slot: the gas limit does not fit
+    }
     if pk[t] != FieldKind.TxL {
         return bad;
     }
