@@ -1,0 +1,787 @@
+# disk3's state machines
+
+Status: 2026-11-30, inventory at main 3c2d60a. Every implicit state machine in disk3 and in the xe-over-disk3 seam. An
+implicit machine is state kept in flags, small integers, booleans, counters, 0-means-none fields, TL_* modes or
+calling-order conventions instead of a tl session (docs/TYPESTATE.md). For each machine this page gives:
+
+- its states and how each is encoded today;
+- its transitions, with file:function:line and the owner that runs them;
+- its invariants and what checks each one today;
+- its typing plan: a session, or a DST, model-checker or canary check where compile time can't reach.
+
+The machines are typed in the order of section 9. Fusions come after that (section 10): each fuses adjacent
+transitions of a graph drawn here. Lines are at 3c2d60a. When a line moves, update this page in the same commit.
+
+Abbreviations: sd3 = src-tl/node/state_disk3.tl, stx = state_disk3_stx.tl, r3 = state_disk3_r3.tl, xe =
+state_disk3_xe.tl, hot = state_disk3_hot.tl, rds = state_disk3_rds.tl, rd = state_disk3_rd.tl, kid =
+state_disk3_kid.tl, par = state_disk3_par.tl, pipe = state_disk3_pipe.tl, sh = state_disk3_sh.tl, dix =
+state_disk3_dix.tl, pfb = state_disk3_pfb.tl, v3 = src-tl/store/v3_rt.tl, merge = store/v2_merge.tl, delta =
+store/v2_delta.tl, d2rd = node/state_disk2_rd.tl, xst = src-tl/xe/xe_st.tl.
+
+Owners:
+
+- **L**: the leader's serial thread.
+- **S**: the stager process (d3x_child). It owns the v2 shared regions after v2l_set_owner (stx:2627).
+- **R**: the r3 workers.
+- **F**: the hot tables' builder child, which becomes their feeder.
+- **K**: the forked build child (kid).
+- **W**: the verifier workers (par).
+- **M**: the split mempool process (TL_SPLITVAL).
+- **X**: a forked reader (d3r_*).
+
+## 0. The machines at a glance
+
+"Typed" means a session exists today. The lane that owns each machine's stage is the one to agree its typing with.
+
+| # | machine | owner | encoded today | typed | plan |
+|---|---|---|---|---|---|
+| 1 | block phase (d3) | L | d3_inblk, d3_ovopen, d3_root_ok, d3_stg, d3_kept/d3_nk | no | session at the bk_state_* seam (API change) or runtime |
+| 2 | overlay slot (v3t) | L | v3t_ov_st[x] 0/1/2, v3t_open, v3t_on[x], v3t_tip | no | peek-and-step session, parks v3t_ov_st |
+| 3 | version chain | L (W13 under phase 2) | entry word 8 chain, per-slot lists | no | follows 2: writes take OvOpen |
+| 4 | open-block journal | L | v3t_jn, checkpoint as plain u64 | no | Jcp session; block epoch in cp |
+| 5 | finalize and commit sequence, idle sequence | L | call order in d3_commit1 / d3_idle | no | linear stack session (Fin, Idle) |
+| 6 | xe pending block and close | L | d3e_st[x], d3e_lok, d3e_r3* | no | XClosed token; peek-and-step over d3e_st |
+| 7 | block write range (phase 2) | L, then S/R | XwBlock (xst:849), xs_set_committed, xw_release | open only | extend XwBlock to Closed, Coalesced, Staged, Released |
+| 8 | xe-owned entry mark | L | V3T_XO bit, v3t_n_xo | no | runtime and DST (lives in a slab) |
+| 9 | pending-digest index | L | d3e_st with d3d_in | no | peek session, parks d3e_st |
+| 10 | stager ring entry | L, S | q against d3x_alloc / d3x_put / D3X_TAKEN | no | D3xEnt with parks d3x_kq; FIFO by mc |
+| 11 | stager ring bytes | L, S | d3x_pa, d3x_head, D3X_HMAX, tail, d3x_pz | no | watermarks: runtime asserts and DST |
+| 12 | kept-entry copy validity | K, W | D3X_CUTLO, HMAX lap | partly (D3cKid) | arm/kentry take D3cArmed; ring_ok runtime |
+| 13 | reader slot (epoch table) | parent, then child | v2e_tab state/epoch, v2l pin (id+1, pid) | V2Pin only | V2Slot parks per consumer; child Held |
+| 14 | reader-process mode (sd2r) | X, K, W, M, F | sd2r_on, sd2r_adopt, sd2r_sxt0 | no | RdView token from sd2r_start |
+| 15 | reader index generation | readers | v2e_rgen, v2sx_in | no | value state: DST |
+| 16 | published view seqlock | S (or L) writes, readers read | v2l ctl word 0 odd/even | no | trusted primitive and DST |
+| 17 | L's view under the stager | L | d3x_v, d3x_vadopt, d3x_sxt0 | no | Drained token from d3x_drain; @after on reserve |
+| 18 | forked reader's epoch view | X | d3r_on, d3r_ev, d3r_vev | no | Reader token from d3r_start |
+| 19 | hot tables lifecycle | L, F | d3h_st 0/1/2/3, d3h_why | no | peek tokens; builder an outlives session |
+| 20 | builder and feeder protocol | L, F | shared header words, d3hf_seq | no | FeedReq locally; cross-process by DST |
+| 21 | hot sync window | L | d3rs_g odd/even, d3rs_d depth, d3h_p0... | no | D3Sync: sync -> evict -> after_evict |
+| 22 | answer prediction cursor | L | d3h_exp/ev/sv/hkv | no | hkv linear; the rest stays as caches |
+| 23 | feeder residency window | L | d3hf_cs/cn, rcs/rcn/rmk | no | none (performance only), DST |
+| 24 | r3 engine lifecycle | L, R | d3s_up, d3s_top, d3s_ncap, d3s_wpend | no | R3Up outlives, parks v3p_slot |
+| 25 | r3 close and root | L, R | d3s_bn/cbn, d3_pre_bn, d3p_bn | unit only | R3Close parks, drained on restart |
+| 26 | pipeline root deferral (d3p) | L | d3p_blk/have/stale/x | no | D3pDef parks d3p_tok[1] |
+| 27 | build child (both sides) | L, K | d3c_armed, d3c_tok, d3c_taint, d3c_flive; d3c_kid, d3c_sealed | D3cKid | D3cWatch; child Claimed -> Blk -> Sealed |
+| 28 | verifier worker and hand | L, W | D3W_C_W 0/1/2, d3w_v[7/10]; hand SEQ/MARK/HSTART | D3wKid, D3wBlk | sealed D3wHeld from d3w_end |
+| 29 | shadow measurement | L, child | d3sh_k/t0/kid/after, page word | no | low value; drain at end |
+| 30 | prefetch key list | L, M, K | v3k_n, v3k_nres, d3pf_apend | no | KeyList token reset -> consumer |
+| 31 | record-cache reset and eviction limit | L | st_tab_reset (no callers); v3t_evlim, v3t_hpass | no | Drained token for evict_lim; d3_nk == 0 pre |
+| 32 | stager publisher role | L, then the finalize stage | control word D3X_PUBH | D3XPub (landing) | forward-only; already a token |
+
+Already typed in scope, so outside this list: D3cKid (kid:81), D3wKid and D3wBlk (par:119, :133), BlockPipe and Build
+(pipe.tl:396, :172), R3Close (store/r3.tl:4609, as a unit), XwBlock (xst:849, open state only), and V2Pin and V2MJob
+(merge:238-253).
+
+## 1. The block on L
+
+These five machines run in one stack of calls on L for each block, which is why most of them can be typed today.
+
+\`\`\`
+ovl_open ─> Positioned ─d3_begin─> Open ─ovl_seal / bk_state_commit─> Sealed(x) ─d3_keep─> Kept ─d3_commit_to─> Committed
+                │                   │  └─bk_state_abort─> Idle                     └──────────d3_commit_to────────────┘
+                │                   └─ writes: d3_slot / bk_state_sstore / bk_state_set_account ─> version chain (machine 3)
+                └─ ovl_drop: pop kept layers, d3s_drop ─> Idle
+\`\`\`
+
+### 1. Block phase (d3)
+
+- **Encoding**:
+  - d3_inblk (sd3:103), d3_ovopen (:106), d3_root_ok (:107) and d3_stg (:151);
+  - d3_number and d3_first for stacked blocks;
+  - per slot d3_oroot_ok[x], d3_onum and d3_ofirst, and the digest at d3_digp(x);
+  - the kept layers d3_kept[] and d3_nk (sd3:146-152).
+- **States**:
+  - Idle;
+  - Positioned (ovopen = 1);
+  - Open (inblk = 1; stacked blocks reuse the slot, sd3:1677-1683);
+  - Sealed(x);
+  - Kept (in d3_kept);
+  - Committed.
+- **Transitions** (all L):
+  - ovl_open (sd3:1992) aborts any open block, then calls v3t_position.
+  - bk_state_begin_block (sd3:1620) calls d3_begin (sd3:1636). It checks the parent root (d3_root_is), then runs d3x_pre, d3sh_begin and d3pf_block, in that order.
+  - bk_state_abort (sd3:1695) ends an Open block.
+  - ovl_seal (sd3:2010) and bk_state_commit (sd3:1954) both reach d3_seal_open (sd3:1716).
+  - d3_seal_open calls d3_keep (sd3:1739) when the root is ok. d3_keep keeps x when its parent is the last kept layer, it has no wipes and d3_stg = 1, or else through d3s_keep (r3:1271) when r3 is up.
+  - ovl_drop (sd3:2031) runs d3_kpop_to and d3s_drop. ovl_home is at sd3:2076.
+- **Invariants**:
+  - Every write clears d3_root_ok and d3_stg (d3_wrote, sd3:883). That is a convention, not tied to the slot.
+  - The kept layers are a prefix of one path, checked by hand in d3_keep and nowhere else.
+  - d3_owner (exit 93) compares pids.
+- **Typing**:
+  - The session would be Blk: -> BPos by ovl_open; BPos -> BOpen by d3_begin; BOpen -> by bk_state_abort; BOpen -> BSealed by ovl_seal; BSealed -> by d3_commit_to.
+  - The callers of the bk_state_* interface (import, propose, pipe) hold no token today, so this needs a token-carrying interface. Until then the flags stay, with runtime checks.
+  - "No write since the root" (d3_root_ok, d3_stg) is a flow property that sessions can't express. It stays a runtime check.
+
+### 2. Overlay slot (v3t)
+
+- **Encoding**: v3t_ov_st[x] is 0 free, 1 open or 2 sealed. With it go v3t_open = x, v3t_on[x] (on the path), v3t_tip and v3t_ov_par[x] (V3T_NONE marks a child of the head) (v3:218-228).
+- **Transitions** (all L, the table owner):
+
+| transition | function | notes |
+|---|---|---|
+| Free -> Open | v3t_begin (v3:2353) | halts 95 when a slot is already open; V3T_NONE when the table is full; resets the version lists and v3t_jn |
+| Open -> Sealed | v3t_seal (v3:2378) | sets the tip to x and jn to 0 |
+| Open -> Free | v3t_abort (v3:2435) | through v3t_free_slot (v3:2423) |
+| Sealed subtree -> Free | v3t_drop (v3:2461) | repositions to the parent when the tip is inside the subtree |
+| Sealed, child of head, on path -> Free (committed) | v3t_commit1 (v3:2493) | |
+| path move | v3t_position (v3:2326) | halts when a slot is open, or when a slot on the path is not sealed |
+| veil | v3t_veil (v3:2294) | clears v3t_on[open] |
+
+- **Invariants**:
+  - At most one slot is open (a halt).
+  - v3t_commit1 needs a sealed slot whose parent is NONE, no open slot, and on[x] = 1. Otherwise it returns 1, and d3s_commit10 turns that into d3_die(95) (sd3:1849).
+  - **Unchecked:** v3t_veil's rule that "nothing may write while hidden".
+  - v3t_begin, v3t_seal and v3t_position take no V3Own; only a comment justifies that (v3:139).
+- **Typing**:
+  - A peek-and-step session in the VtSlot and DwPeer style, with parks v3t_ov_st.
+    - Peeks: -> OvOpen by v3t_open_of; -> OvSealed by v3t_sealed_of.
+    - Steps: OvOpen -> OvSealed by v3t_seal; OvOpen -> by v3t_abort; OvSealed -> by v3t_commit1 and by v3t_drop.
+  - The writes become uses of OvOpen (machine 3).
+  - "Child of head" and "on path" are walks over par[], so they stay runtime checks plus v3_rt_dst.
+
+### 3. Version chain
+
+- **Encoding**:
+  - The entry's word 8 is the head of its chain, newest first.
+  - A version holds the next version in the entry (word 0), the entry (8), the owning slot (16), the next version in the slot's list (24), the write position (32), the wipe (40, accounts only) and its values (48 on) (v3:2034-2180).
+  - Each slot keeps lists v3t_ov_ah/sh[x] with counts v3t_ov_na/ns/nw[x].
+- **States of one (key, block) version**: Absent, Created, Overwritten, Sealed (its slot is sealed), then either Collapsed (into the entry's committed value, then freed) or Freed (by a drop or an undo).
+- **Transitions** (all L):
+  - v3t_aown (v3:2054) and v3t_sown (v3:2104) make a version when the head's slot is not the open one (journal kinds 3 and 4). Otherwise they journal the old value (kinds 1 and 2).
+  - v3t_aput (v3:2137), v3t_sput (v3:2174) and v3t_akill (v3:2153) write fields and bump v3t_wp. A wipe also bumps v3t_nwipe and ov_nw.
+  - v3t_collapse_a (v3:2544) and v3t_collapse_s (v3:2578) fold versions into the entry at commit. The slot collapse frees each version as it walks (TL_D3_CFUSE).
+  - v3t_avis and v3t_svis (v3:1820) answer with the newest version on the path.
+- **Callers**:
+  - bk_state_sstore (sd3:1243) runs d3_need_block, then d3_slot_hinted (sd3:819). That calls d3_slot (sd3:836), which fills a miss under v3t_own(Slot).
+  - It then skips the write when the value is unchanged and the account exists. Otherwise it calls d3_wrote (sd3:883), d3_touch (sd3:938) and d3s_sput (r3:684).
+  - bk_state_set_account (sd3:1228) runs d3_acct, then d3s_aput (r3:675).
+  - The d3s_* writers first run d3s_own (r3:668; exit 93), then v3t_own (exit 92 in a forked process), then d3s_live (r3:645), which streams the write to r3 or syncs r3.
+- **Invariants**:
+  - A write needs an open slot: d3_need_block answers Unavailable (sd3:931), and v3t_aown and v3t_sown halt 95.
+  - One writer: V3Own is a unit until a fork (v3:147, tl0c 118), and the MADV_WIPEONFORK handle checks it at run time.
+  - A version made in this block is its chain's head. v3t_undo_av and v3t_undo_sv halt otherwise.
+  - A slot write after a wipe in the same block survives (write position > wipe position, v3:2601).
+  - Canaries 1 and 2 (v3:240, :1925, :2202) and v3_rt_dst cover these.
+- **Phase 2**: under phase 2 (state_iface.md 7), L stops making a version per write. Its writes go to xe's arena and write set (machine 7), and finalize makes one version per key per block from the coalesced range.
+  - What then stays on L is machine 7's block-level machine.
+  - TL_XE_D3P2 and xw_coalesce don't exist at 3c2d60a. The version-chain lane is landing them in src-tl/xe/xe_gw_d3.tl and in the d3_xe_on() branches of d3_slot, bk_state_sstore and bk_state_set_account.
+- **Typing**: making v3t_aown and v3t_sown uses of OvOpen turns "a write without an open block" from a halt into a compile error. The chain's order and the wipe position stay under DST. Type this only after machine 7's split is agreed with the version-chain lane, which owns those branches.
+
+### 4. Open-block journal
+
+- **Encoding**: v3t_jn counts 144-byte records v3t_j(i) of kinds 1-4 (v3:2036-2052). V3T_JMAX is 8,388,608, and reaching it halts 95. A checkpoint is a plain u64 from v3t_checkpoint (v3:2183), reached through state_checkpoint (sd3:1347).
+- **Transitions**:
+  - v3t_jpush (v3:2042) records.
+  - v3t_revert (v3:2266) undoes back to a checkpoint, through d3s_revert (r3:751), which first copies the keys out for r3.
+  - v3t_begin, v3t_seal and v3t_abort reset jn to 0.
+  - state_revert (sd3:1354) needs d3_inblk = 1.
+- **Invariants**:
+  - Undo is LIFO.
+  - **Unchecked:** a checkpoint taken in an earlier block that is ≤ the current jn is accepted silently, because a checkpoint carries no block epoch.
+- **Typing**:
+  - Jcp: -> Cp by v3t_checkpoint; Cp -> by v3t_revert; Cp -> by a keep, borrowing OvOpen.
+  - handler.tl's TxJournal (handler.tl:3281) already types the transaction side. Either its tokens carry the disk3 checkpoint, or the checkpoint gains a block-epoch tag that is checked at run time. The runtime tag is cheap and lands first.
+
+### 5. Finalize and commit sequence, idle sequence
+
+**Finalize.** d3_commit_to0 (sd3:1874) walks the slots up to x, oldest first. It returns 1 when x is not sealed, and **both callers ignore that return**. For each slot it calls d3_commit1 (sd3:1782), which runs these steps on L:
+
+1. d3c_commit and d3w_commit kill the build child and the verifier workers that are off the path (machines 27-28).
+2. v3t_position(x).
+3. d3p_take(1), when the pipeline deferred x (machine 26).
+4. One of two branches:
+   - when x is the bottom kept layer: v3t_store_ahead, then d3x_publish(q, epoch+1) when the stager is on, or else d3s_bk_kept and v2_finalize_kept; then the kept layers shift down;
+   - otherwise: d3_kpop_to(0), then d3s_fin when r3 is up, or else d3_stage_path and v2_finalize.
+5. d3x_sync, when x has wipes.
+6. The code cache's committed bits.
+7. d3h_commit(x) (hot:1015): wipes of the precompile turn the nonce tables off, and d3h_track follows the advance (machine 21).
+8. d3s_commit1 (r3:839), which runs v3t_commit1. That function's own order (v3:2501-2540) is:
+   1. nst = epoch+1;
+   2. free the forks;
+   3. collapse the accounts, then the slots;
+   4. free x;
+   5. reparent its children;
+   6. epoch = nst;
+   7. v3t_store_set;
+   8. header word 24 (wep) is written **before** header word 0 (epoch).
+9. d3p_committed.
+
+After the loop it runs v3t_position(NONE), d3_root_at_tip and d3_idle.
+
+**Idle.** d3_idle (sd3:1904) runs in this order:
+
+1. d3x_tick;
+2. v3t_ahead;
+3. d3_evict_idle (sd3:1919): d3h_sync, then the eviction, then d3h_after_evict;
+4. d3hf_step, the nonce feeder's adopt, which must come after the eviction;
+5. d3s_warm_poll;
+6. d3c_fold.
+
+- **Invariants**: readers rely on wep being written before epoch, which DST checks. The order of the other steps is a convention, checked only by canaries (tests/d3_canary).
+- **Modes**: TL_D3_STX, TL_D3_R3*, TL_PIPE, TL_D3H_FEED, TL_D3HF_KEEP, TL_D3H_WAIT, TL_D3_CFUSE.
+- **Typing**:
+  - Fin: -> FPos by the position step; FPos -> FStaged by the staging branch; FStaged -> FHot by d3h_commit; FHot -> by d3s_commit1.
+  - Idle: -> IEv by d3h_sync; IEv -> IAfter by the eviction; IAfter -> by d3h_after_evict, with d3hf_step taking IAfter.
+  - Both live on one function's stack, with no globals, so they can be typed today.
+  - The ignored return of d3_commit_to0 becomes a sealed result that the callers must check. That changes what a failed commit does (exit rather than go on), so it lands as its own commit.
+
+## 2. The xe seam
+
+### 6. xe pending block and close
+
+- **Encoding**:
+  - d3e_st[x] is 0 free or 1 pending, with d3e_par and the free stack d3e_fs/d3e_fsn.
+  - d3e_lok is 1 from d3_xe_close (xe:947) until d3_block_ws (xe:1114) uses it.
+  - The stream to r3 is d3e_r3part, d3e_r3hw, d3e_r3x and d3e_r3pos (xe:103-106).
+  - The root ring is d3e_rbn[bn % 1024] = bn+1.
+- **Transitions** (all L, guarded by d3e_owner):
+  - d3_r3_range (xe:649) streams part of the range. It checks that the offset equals r3hw (xe:657).
+  - xc_block (xe:691) streams the rest. xc_undo (xe:760) takes it back.
+  - d3_xe_close (xe:940) closes. d3_xe_root (xe:978) gives the root.
+  - d3_block_ws (xe:1076) moves Free -> Pending. It needs lok = 1, a known parent, and a digest that isn't already pending.
+  - d3_xe_drop (xe:1172) drops a pending block.
+  - d3_commit (xe:1225) moves Pending (child of head) -> Free. It runs, in order:
+    1. d3e_wipes;
+    2. v3t_store_ahead;
+    3. d3x_build_xe and d3x_publish;
+    4. v3t_xe_commit (v3:3593);
+    5. drop the blocks that aren't descendants;
+    6. reparent;
+    7. d3x_sync, when the block had wipes.
+- **Invariants**: d3e_bad exits 77 with a site number. DST in tests/refck_d3xe and tests/d3xe_seam.
+- **Typing**:
+  - d3e_lok becomes a linear token: -> XClosed by d3_xe_close; XClosed -> by d3_block_ws. This is plain stack flow once the caller passes the token along, and it is the first commit of section 9.
+  - The pending table becomes a peek-and-step session with parks d3e_st.
+
+### 7. Block write range (xe's write set, phase 2)
+
+- **Today**:
+  - session XwBlock (xst:849-855) types only the open range: -> XwOpen by xw_begin; uses xw_put, xw_put_kk and xw_take; XwOpen -> by xw_end. Its token is n+1, and 0 when the ring is full.
+  - Closed -> Released runs through xs_set_committed (xst:429) and xw_release(o, i) (xst:953). Both take plain indices.
+  - Outside tests, **nothing calls xw_release or xs_set_committed**.
+- **States under phase 2**, named as the version-chain lane will use them:
+  1. **Open**: entries are put in program order.
+  2. **Closed**: the range is closed (xw_end).
+  3. **Coalesced**: one entry per key per block (xw_coalesce).
+  4. **Staged**: streamed to R and staged by S.
+  5. **Released**: S's watermark passed the block.
+- **Owners** (state_iface.md 7.1): L for Open and Closed. The finalize stage, off L, coalesces (xw_coalesce, IFACE), streams to R (xc_block) and registers (d3_block_ws, W8). S stages from the range (W1b). Released comes once finalize has acknowledged both r3's close and the stager's done for the block (xs_set_committed, xw_release, xk_reclaim; W8). Until TL_XE_D3P2=1 is the default, phase 1 (bk_state on L, machine 3) stays the live path.
+- **Typing**:
+  - Extend XwBlock: xw_end returns XwClosed, then XwClosed -> XwCoalesced by xw_coalesce, XwCoalesced -> XwReg by d3_block_ws, XwReg -> XwStaged by d3_commit, and XwStaged -> by xw_release.
+  - Blocks that wait across turns are parked in a per-pending-block array next to d3e_st.
+  - Release after the watermark is a cross-process fact (the stager's DBLK), so it stays a runtime check.
+  - The version-chain lane owns these files. It types them, and this page names the states.
+
+### 8. xe-owned entry mark
+
+- **Encoding**: V3T_XO (bit 16) in an entry's word 0, counted by v3t_n_xo (v3:105).
+- **States**: Resident, XeOwned, Released.
+- **Transitions** (L):
+  - v3t_xo_set (v3:3506), reached through d3e_hold and xc_fill, marks an entry.
+  - v3t_xo_rel_a and v3t_xo_rel_s (v3:3541), reached through d3_release* (xe:452, :468), clear the mark. They return 1 when the entry wasn't marked.
+- **Invariants**:
+  - Eviction never drops a marked entry, and readers treat a marked entry as stale (canaries 11-13).
+  - **Comment only (xe:20):** a release comes after the key's last write is finalized.
+- **Typing**: the marks live in a slab, and tl parks tokens only in u64 array globals. This stays a runtime mark with DST, plus a runtime check that the release epoch is at least the epoch of the key's last write.
+
+### 9. xe pending-digest index
+
+- **Encoding**: d3e_st[x] and the free stack, with d3d_in[x] placed in a cell or the stash (dix).
+- **Transitions** (L):
+  - d3d_put (dix:142), from d3_block_ws (xe:1099), returns 1 or 2 when it refuses.
+  - d3d_del (dix:211), from d3e_free (xe:1043), exits 77 when x is in neither the table nor the stash.
+- **Invariants**: d3e_st and d3d_in agree, checked by d3e_bad (sites 9, 11 and 15) and tests/d3e_dix.
+- **Typing**: a peek session: -> XpFree by a free peek; XpFree -> by the put; -> XpPend by a pending peek; XpPend -> by d3e_free; parks d3e_st. It shares the table with machine 6, so both land in one commit.
+
+## 3. The stager
+
+### 10. Stager ring entry
+
+There is no staging-page object. Staging is the stager's shared ring: entries indexed by q (this machine), over byte
+pages (machine 11).
+
+| state | encoding |
+|---|---|
+| Free | q >= d3x_alloc; the slot is reused as q % D3X_RN (stx:338-344) |
+| Built | d3x_put <= q < d3x_alloc; er(q, 0..2) hold the start, bytes and block; the epoch (header @8, er(q,3)) is still 0; a kept slot x has d3x_kq[x] = q; xe entries carry D3X_FXE (header @48) |
+| Published | q < d3x_put; the control word D3X_PUT; the epoch is written |
+| Applying | S's d3x_q = q; D3X_STARTED = ep before v2_finalize_given (stx:2028) |
+| Taken | q < D3X_TAKEN; D3X_DONE = ep (stx:2043), D3X_TAKEN = q+1 (stx:2511) |
+| Dead | below d3x_tail() (stx:807) |
+| Cut | built entries from q on are dropped: d3x_alloc = q, d3x_head = er(q,0) (stx:1250-1267) |
+
+- **Transitions**:
+  - Free -> Built:
+    - d3x_build and d3x_build0 (stx:1072, :1079), from d3s_keep (r3:1313), for kept layers. Owner: L.
+    - d3x_build_xe (stx:1185), from xe:1244. Owner: L.
+  - Built -> Published:
+    - d3x_publish (stx:1232) at commit, through d3_commit1 (sd3:1806). Owner: L.
+    - d3s_fin builds and publishes at once (r3:1393-1394), and so does the xe commit (xe:1245). Owner: L.
+  - Built -> Cut: d3x_cut(d3x_kq[kx]), from d3_kpop_to (sd3:892-899). Owner: L.
+  - Published -> Applying -> Taken: d3x_child's loop (stx:2477-2515) runs d3x_apply (stx:1961). Owner: S.
+  - L waits for Taken in d3x_wait1 (stx:610), d3x_drain (:622) and d3x_sync (:728).
+- **Invariants**:
+  - Publish order: q == d3x_put and q < d3x_alloc, else exit 95 (stx:1233).
+  - Kept slots commit in chain order. That is a convention.
+  - At most D3X_RN - 1 entries are outstanding. The build spins, or exits 95 when nothing is publishable (stx:1083-1092, :1189-1196).
+  - Byte room: d3x_room (stx:818).
+  - A cut touches only unpublished entries. Otherwise it returns 0 silently (stx:1251).
+  - The cut point (D3X_CUTLO and d3w_cut) is published before the head moves back (stx:1258-1263).
+  - S's parse checks call d3x_fail(95) (stx:1974-2009). d3x_check (stx:597) exits 76 when S dies.
+  - tests/mc_d3x models publish, drain, the stager and restart.
+- **Modes**: TL_D3_STX (d3x_on is 1 in L and 2 in S), TL_D3X_SLOW, TL_D3X_LOG and TL_D3X_SETTLE.
+- **Typing**:
+  - D3xEnt: -> Built by d3x_build; Built -> Pub by d3x_publish; Built -> by d3x_cut; parks d3x_kq.
+  - Pub -> Taken happens in another process and stays a counter.
+  - FIFO publish order and cut-from-the-top stay under mc_d3x. tl gap: a session can't say "the oldest Built publishes first", or "a cut ends every token at or above q".
+
+### 11. Stager ring bytes
+
+- **Encoding**: in byte positions over D3X_PG = 4096:
+  - Absent or Punched: below d3x_pz, or beyond d3x_pa;
+  - Present: below d3x_pa;
+  - Written: below d3x_head. D3X_HMAX is the write end's high-water mark;
+  - Live: at or after d3x_tail(d3x_head);
+  - Dead: below the tail.
+- **Transitions**:
+  - d3x_open (stx:2528) populates the ring before any fork. Owner: L.
+  - d3x_reclaim0 (stx:457-488) populates ahead, from d3x_tick (stx:739) and d3_idle. Owner: L.
+  - d3x_app, d3x_app_op and d3x_rsv (stx:839-884) write. The write end is published first (d3x_pub_end, stx:310). Owner: L.
+  - Written -> Dead when D3X_TAKEN advances. Owner: S.
+  - d3x_span(lo, hi, 1) (stx:497-498) punches. Owner: L.
+- **Invariants**:
+  - HMAX never decreases. d3x_cw exits 95 otherwise (stx:289-301).
+  - No punch while a build child is armed. This is checked with the boolean d3c_armed (stx:489), not the D3cArmed token, so the two can disagree.
+  - Nothing at or above the oldest untaken entry is punched. The canary d3t_x_hi punches up to the head on purpose.
+- **Modes**: TL_D3X_RING (resident by default: d3x_res = 1 and reclaim does nothing) and TL_D3X_PUNCH.
+- **Typing**:
+  - These are watermarks: tail ≤ head, pz ≤ tail, HMAX monotonic. They get runtime asserts and DST. tl gap: it has no monotonic integer type.
+  - The one typed change: d3x_reclaim0 observes the parked D3cKid token instead of the boolean.
+
+### 12. Kept-entry copy validity
+
+- **States**:
+  - Armed: D3X_CUTLO = u64::MAX, set by d3x_kid_arm (stx:1290), called at kid:455.
+  - Cut-since-arm: D3X_CUTLO < the position.
+  - Lapped: D3X_HMAX > smin + ringb.
+- **Transitions**:
+  - K copies the entries that d3x_kentry names (kid:460). W does the same (par:449).
+  - d3c_ring_check and d3x_ring_ok (kid:678-694, stx:1317) then exit 81 when the copy may be torn.
+- **Invariants**: the arm comes before any d3x_kentry read. That is ordering only. Checked by exit 81, mc_d3w and the canary d3t_c_ring.
+- **Typing**: d3x_kid_arm and d3x_kentry take the D3cArmed token. ring_ok is a race check and stays runtime.
+
+## 4. Views and readers
+
+\`\`\`
+parent:  v2e_reserve ─> Reserved ──fork──> child: v2e_hold / sd2r_start ─> Held ⇄ Advanced (v2e_advance_lim / sd2r_advance)
+parent:  reap ─> v2e_release ─> Free           L under S: d3x_drain ─> d3x_advance (sd2r_advance, v3t_evict_lim = DONE+1)
+\`\`\`
+
+### 13. Reader slot (shared epoch table)
+
+- **Encoding**: v2e_tab in shared memory (V2E_TB). Slot i, at 64+16i, holds its epoch (gen+1, 0 for none) and its state (1 = reserved). Its layer pin, at v2l control 1024+16i, is (id+1, pid).
+- **States**: Free; Reserved (full); Reserved, generation only; Reserved, unpinned; Held; Advanced.
+- **Transitions**:
+  - v2e_reserve (merge:319): Free -> Reserved. The parent runs it before the fork. It returns 0 when all 64 slots are taken.
+  - v2e_reserve_gen (merge:1665): -> Reserved, generation only. L or S run it, for R.
+  - v2e_hold (merge:353), sd2r_start (d2rd:69) and v3p_hold: Reserved -> Held. The child runs them. v2e_take (merge:337) does the same but returns Pinned.
+  - v2e_advance_lim (merge:400) and v2e_advance_gen (:453): Held -> Advanced. The reader runs them.
+  - d3c_unpin_slot (kid:557): -> Reserved, unpinned. Run by L in d3c_open, d3c_release, d3c_unarm and d3w_reserve, and by W in d3w_unpin (par:819).
+  - v2e_release (merge:375): -> Free, run by the parent after the reap.
+
+| slot | reserved | released |
+|---|---|---|
+| d3_rslot (M) | sd3:2348 | never: it lives as long as the process |
+| d3x_slot (L as a reader) | stx:2546 | only when the fork fails (stx:2622) |
+| d3c_slot | kid:267 | released and reserved again in d3c_arm (kid:484-485) |
+| d3w_slot[k] | par:347 | released and reserved again in d3w_arm1 (par:640-641) |
+| v3p_slot[w] | r3:254, stx:1901 under S | d3s_stop (r3:350) when d3x_on != 1; d3x_r3_fork (stx:1876-1884) |
+| d3h_slot | hot:401 | hot:404 and :421 on failure; :433 in d3h_adopt |
+| d3_xe_reserve (xe:535) | xe:535 | **only tests/d3xe_seam releases it; production code never does** |
+
+- **Invariants**:
+  - One writer per word, handed over at the fork (merge:233-236). Unchecked.
+  - v2e_hold checks only that the epoch is nonzero. It doesn't check state == 1, the pid, or a second hold.
+  - v2e_min (merge:503) skips dead pids. v2l_minpin (delta:252-262) clears their pins.
+  - Pages are freed at the adopt, below v2e_min (merge:1052).
+  - d3_rd (sd3:967) exits 92 in a forked process without a held slot.
+  - DST in store/drivers/v2_dst.tl (:1439-1528). Canaries v2l_canary = 3, v3p_canary = 2 and v2e_canary = 1.
+- **Typing**:
+  - V2Slot: -> Rsv by v2e_reserve; Rsv -> by v2e_release, with a parks table for each consumer and outlives.
+  - On the child's side: -> Held by v2e_hold; uses for the advance.
+  - Tying the release to the reaped child's token (V2MJob style) types "release only after the reap".
+  - Ownership by pid and the single hold are runtime asserts in v2e_hold: state == 1 and pin pid 0.
+  - The unreleased d3_xe_reserve is a leak to fix before typing.
+
+### 14. Reader-process mode (sd2r)
+
+- **Encoding**: sd2r_on, sd2r_slot_id, sd2r_adopt, sd2r_sxt0, v2_bad, v2_soft and v2_rd_idx (d2rd:25-140; store/v2.tl:5021-5040).
+- **States**: Owner (off), Current (sd2r_adopt == v2e_adoptions()), Behind, and Behind with a deferral running (sd2r_sxt0 != 0).
+- **Transitions** (run by the reader):
+  - sd2r_start (d2rd:65), from d3r_start (rd:442), d3h_child (hot:382), d3x_open (stx:2631, on L) and the disk2 paths.
+  - sd2r_advance (d2rd:45) exits 98 when the advance fails.
+  - sd2r_begin (d2rd:77) advances when sd2r_ready (:96) allows it. The deferral lasts up to SD2R_SXW = 250 ms.
+  - sd2r_retry (d2rd:128) retries up to 8 times, then exits 98.
+- **Invariants**:
+  - "No reads before the start" is checked only by d3_rd.
+  - "No roots, exports or merges after v2_rd_index_only" is a comment (v2.tl:5029).
+  - sd2r_start has no guard of its own against a second start.
+- **Typing**: RdView: -> Cur by sd2r_start, with the advance and the reads as uses. That makes the read-before-start bug a compile error. Behind and Current are a shared counter, so they stay runtime.
+
+### 15. Reader index generation
+
+- **Encoding**: v2e_rgen (V2_NONE when stale), v2_gen, and v2sx_in (the index is in a shared bank).
+- **States**: Loaded(g) in a private index; Loaded(g) in a bank; Stale.
+- **Transitions**:
+  - v2_rd_load (v2.tl:5385-5425) resets, then installs a bank (v2sx_install), or calls v2_load_index (v2.tl:4787) when v2_rd_idx = 1, or else v2_load_pages.
+  - A failure leaves the index Stale (merge:427).
+  - d3r_start forces Stale under TL_D3R_SXOWN (rd:444).
+  - d3c_unpin_slot saves and restores v2e_rgen (kid:559-564).
+- **Invariants**:
+  - The epoch is pinned before the load (merge:422, then :425).
+  - The superblock's generation is checked again (v2.tl:5391), and the sequence number after the load (merge:436).
+  - A bank is overwritten only below v2e_min or d3x_sx_min.
+  - Canaries v2e_canary = 1 and v2sx_canary 1-3.
+- **Typing**: these are value states, a load that proves its generation. They stay under DST.
+
+### 16. Published view seqlock
+
+- **Encoding**: v2l control word 0 holds the sequence number, odd while a write is running. After it come gen, n, fin, pend, pendb, oldest and next, with the layer ids from 8192 on (delta:275-297, :371-470).
+- **Transitions**:
+  - v2l_publish writes, when v2l_mine() holds (S under the stager, else L). v2l_veiled gates it.
+  - The readers in v2e_advance_lim nap while the word is odd, copy, then compare the word. They try up to V2E_TRIES = 256 times.
+- **Invariants**: one writer (v2l_mine, v2l_set_owner at stx:2627). It relies on x86 TSO, with no fences.
+- **Typing**: this is not a session. It stays a trusted primitive with DST.
+
+### 17. L's view under the stager
+
+- **Encoding**: d3x_on, d3x_v, d3x_vadopt and d3x_sxt0 (D3X_SXW = 250 ms, stx:257).
+- **States**: Off; Current; Behind an adoption; Behind by 64 or more epochs; Deferring.
+- **Transitions** (L):
+  - d3x_advance (stx:714) reads D3X_DONE, runs sd2r_advance, then sets v3t_evict_lim to DONE+1.
+  - d3x_pre (stx:758) runs at d3_begin (sd3:1650) and before d3c_arm's fork (kid:481). It advances when the view is behind and d3x_sx_ready holds.
+  - d3x_tick (stx:739) runs at idle.
+  - d3x_sync (stx:728) drains, then advances. Wipes call it, and so do xe reads that hit an xe-owned entry (xe:520, :527).
+- **Invariants**:
+  - The advance comes before the block's reads and after S finalized. That is ordering only.
+  - d3c_arm needs d3x_pre to run before v2e_reserve, so that the child inherits the parsed index (kid:478-485). Nothing checks this.
+- **Typing**:
+  - d3x_drain returns a Drained token, and d3x_advance takes it: Live -> Drained -> Live.
+  - An @after(d3x_pre) on the reserve inside d3c_arm makes that order a compile error.
+  - The view-advance lane owns these functions, so they are typed with it.
+
+### 18. Forked reader's epoch view (d3r)
+
+- **Encoding**: d3r_on, d3r_ev (the pinned epoch), d3r_vev (the view's epoch + 1, 0 for none), d3r_lag, and d3r_vd/vad/vu.
+- **States**: Unstarted; Viewless; Viewed(ev); Lag-viewed(d).
+- **Transitions** (X):
+  - d3r_start (rd:424) sets v2e_finonly, runs sd2r_start, then d3r_pin. Its callers are d3_rd (sd3:978), d3c_claim (kid:631), d3w_take (par:766) and d3_xe_reader (xe:545).
+  - d3r_pin (rd:261) runs at each block (rd:1441). When the view is old, it calls d3x_pin_wait(ev) (stx:2643, exit 98 when its naps run out) and then sd2r_advance.
+  - d3r_lag_view (rd:317).
+  - d3w_unpin resets d3r_vev (par:822).
+- **Invariant**: S's DONE ≥ ev before the view is taken, enforced by a wait or an exit.
+- **Typing**: d3r_start returns a Reader token, which d3r_pin and the reads take. The epoch relation stays a runtime wait.
+
+## 5. The nonce hot tables
+
+### 19. Hot tables lifecycle
+
+- **Encoding**: d3h_st (hot:89) is 0 not built, 1 held, 2 off or 3 building. d3h_why gives the reason it is off (1-13). While building, d3h_cpid is the builder's pid and d3h_slot its reader slot.
+- **Transitions**:
+  - d3h_init (hot:255) at store open.
+  - d3h_open (hot:480) calls d3h_start (hot:399): it forks and sets the state to building (:427).
+  - d3h_adopt (hot:431) moves building to held (:445), or to off (10) when the builder failed. It is reached from d3h_poll (hot:455), which is polled from d3h_answer1, d3hf_step0, d3h_sync, d3h_commit, xn_d3h_holds and TL_D3H_WAIT.
+  - d3h_sync (hot:821) moves held to not built when the ring may have come round.
+  - d3h_after_evict (hot:992) builds synchronously when the tables are not built.
+  - d3h_off (hot:271) is reached from any state. Starting xe sets off (13).
+- **Invariants**:
+  - Only the owner pid answers or moves the state (d3h_me, hot:79).
+  - A forked reader never answers (st_fork_rd == 3, hot:683).
+  - Off is terminal. That is true by inspection only.
+- **Typing**:
+  - Peek tokens (-> D3hHeld by a held peek), steps from building to held to stale, and d3h_off ending any state. Answers and the sync take D3hHeld.
+  - The builder child becomes an outlives session. Today it ends by its stop word and the parent-death signal, and it is not clear that anything reaps it.
+  - tl gap: d3h_st must become [u64; 1] to be parked.
+  - The ring-fill lane owns this.
+
+### 20. Builder and feeder protocol
+
+- **Encoding**:
+  - The builder's status word at header +0: 0 running, 1 built, 2 failed (d3h_child, hot:377).
+  - Once built, the builder becomes the feeder (d3hf_feed, hot:1187).
+  - The feeder's header words:
+    - +0: request sequence number
+    - +8: first index
+    - +16: count
+    - +24: stop
+    - +64: last request done
+  - On L, d3hf_seq selects the buffer (seq & 1).
+- **Transitions**:
+  - d3hf_step0 (hot:1455) asks, writing the sequence number last. It asks only when done == seq. Owner: L, between blocks, after the eviction.
+  - d3hf_fill (hot:1154) fills the buffer, then publishes done (:1201). Owner: F.
+  - d3hf_adopt (hot:1351) adopts the previous buffer. Owner: L.
+  - d3hf_stop (hot:1130) stops the feeder, from d3h_off.
+- **Invariants**:
+  - One writer per word, and a buffer is read only once done == seq. This is a comment (hot:1076-1080).
+  - A torn read is tolerated: the index and the hash are compared again (hot:1395, :1412), and refusals are counted in d3hf_nx.
+  - TL_D3H_CHECK=1 recomputes every value (d3hf_check, hot:1238; exit 75).
+- **Typing**: a local FeedReq session, from the ask to done to the adopt. The cross-process words stay under DST, over the state_disk3_hot_os world (hot:152).
+
+### 21. Hot sync window
+
+- **Encoding**:
+  - d3rs_g is odd while the tables change or aren't held, and even while they are still.
+  - d3rs_h is the held flag and d3rs_d the lock depth.
+  - The window is d3h_p0, d3h_adv, d3h_wrap0 and d3h_small (hot:101-108).
+- **Transitions** (L):
+  - d3h_sync opens the window with d3rs_lock (hot:831).
+  - d3h_after_evict closes it with d3rs_unlock (hot:1012), after v3t_evict_idle (sd3:1933 -> :1941).
+  - d3h_seen_set nests a lock and an unlock (hot:736).
+  - d3rs_unheld (rds:151) resets the depth to 0 even inside an open window, so the later unlock does nothing.
+  - d3h_track0 runs at build (hot:950) and d3h_track at each commit (hot:1025).
+- **Invariants**:
+  - A sync and an after_evict come in strict pairs, with only the eviction between them. Early returns (hot:835, :842) leave the window for after_evict to close, and nothing checks the pairing.
+  - The commit reaches d3h_track before v3t_commit1. That is ordering only.
+  - The readers' argument is prose (rds:41-60), checked by TL_D3H_CHECK and rds's canary mode 3.
+- **Typing**: D3Sync: -> SyOpen by d3h_sync; the eviction and d3h_seen_set as uses; SyOpen -> by d3h_after_evict. A missing after_evict becomes error 124, and an eviction outside a sync stops compiling. It lands together with machine 5's Idle.
+
+### 22. Answer prediction cursor
+
+- **Encoding**:
+  - d3h_exp is the predicted ring index.
+  - d3h_ev = 1 when d3h_eraw holds the slot of ring[exp].
+  - d3h_sv = 1 when d3h_sraw holds the seen slot.
+  - d3h_hkv = 1 when d3h_hk is keccak(d3h_raw2).
+  - The handler's hint hd_ringh is index+1, or 0 for none.
+- **Transitions** (L):
+  - Build, adopt and sync reset them (hot:306, :443, :832).
+  - d3h_ring_at (hot:532) and d3h_answer1 (hot:678) set and advance them.
+  - d3h_hk_of (hot:1035) uses hkv right after d3h_answer in d3_slot (sd3:851 -> :861).
+  - d3_prefetch also calls d3h_answer (pfb:346), without using hkv.
+- **Invariants**: a wrong prediction only falls back to the store. The hint is checked under the check mode (d3h_hint_chk, hot:521), and hkv by comparing raw2 (hot:1036).
+- **Typing**: hkv becomes a linear token from d3h_answer to v3t_sfill_h. That is also the seam the ring-fill fusion uses (section 10). exp, ev and sv stay as caches.
+
+### 23. Feeder residency window
+
+- **Encoding**: d3hf_cs and d3hf_cn (cn = 0 means no window), d3hf_rcs, d3hf_rcn and d3hf_rmk, and d3hf_rst and d3hf_rshw.
+- **Transitions**:
+  - d3hf_adopt sets the window.
+  - It is invalidated by d3hf_rmark (hot:1277) and d3hf_lap_ok (hot:1286).
+  - d3hf_stop clears it.
+- **Invariant**: a wrong "resident" only sends the read to the store.
+- **Typing**: none, since it only affects performance. DST covers it.
+
+## 6. Roots
+
+### 24. r3 engine lifecycle
+
+- **Encoding**:
+  - d3s_up and d3s_inl;
+  - the position d3s_top (V3T_NONE at the head) and d3s_p[];
+  - the capture count d3s_ncap;
+  - the warm-up flag d3s_wpend.
+- **Transitions** (L):
+  - d3s_start (r3:381) calls d3s_go (r3:318).
+  - Restarts run between blocks inside d3s_post: d3s_stop (r3:345) with d3s_regp (r3:330), or d3s_xrestart (r3:999) under S. Both reset the position.
+  - The position moves in d3s_sync (r3:602), d3s_abort (r3:799) and d3s_commit10 (r3:846).
+  - d3s_revert and d3s_abort fill the capture, and d3s_flush_cap (r3:721) flushes it.
+  - d3s_warm (r3:272) and d3s_warm_poll (r3:302) run the warm-up.
+- **Invariants**:
+  - One producer: d3s_own exits 93 in a fork.
+  - A capture overflow exits 95, and a failed worker exits 74.
+  - d3s_live syncs before it streams (runtime).
+  - d3s_drop positions at the parent before v3t_drop (r3:823). That is ordering only.
+- **Typing**:
+  - R3Up: -> R3Live by d3s_go; R3Live -> R3Live by the restarts; R3Live -> by d3s_stop; outlives, with parks v3p_slot.
+  - The capture becomes a token that must reach d3s_flush_cap.
+
+### 25. r3 close and root
+
+- **Encoding**:
+  - d3s_bn is the next close, and d3s_cbn and d3s_ctop the last one.
+  - The early close is d3_pre_bn (bn+1), with d3_pre_top, d3_pre_wv and d3_pre_rs.
+  - The deferred close is d3p_bn.
+- **Transitions**:
+  - d3s_post (r3:1097) posts a close (r3_close at :1132).
+  - d3s_take (r3:1218), d3s_root (r3:1078) and d3s_take_pre (r3:1086) take one.
+  - state_root_pre (sd3:1543) posts early. state_root takes that close only while d3_pre_ok holds (sd3:1576). Otherwise it posts again, and the early root is dropped unread (sd3:1497-1507).
+  - d3s_post settles a pending pipe root before a restart, or when the pipe root is 32 or more closes behind (r3:1116-1118). r3 keeps only 64 closes, and a restart forgets them.
+  - d3s_keep needs the last close to have been at x (r3:1290).
+- **Invariants**:
+  - A take must name a close posted since the last restart and within 64 of the newest. tl doesn't check this, and r3 exits 74.
+  - A root that disagrees with the sealed one exits 73 (d3s_fin, r3:1382).
+- **Typing**: R3Close already exists as a unit. Give it a session with parks over the open closes: -> Posted by d3s_post; Posted -> by d3s_take; Posted -> by an abandon. A restart must then drain every parked close, so forgetting a root across a restart stops compiling. The 64-close window stays a runtime check.
+
+### 26. Pipeline root deferral (d3p)
+
+- **Encoding**: d3p_blk (block+1, 0 for none), d3p_have, d3p_stale, d3p_x and d3p_bn.
+- **States**: None; Deferred; Collected; Stale; Finalized (d3p_x = D3_OV).
+- **Transitions** (L):
+  - pp_st_defer (pipe:222), inside pp_post, defers. It needs no deferral pending, an open block and no root yet.
+  - d3p_take (pipe:179) collects, through d3p_settle (pipe:200), d3s_post and d3_commit1 (sd3:1794).
+  - d3p_wrote (pipe:89) marks the deferral stale on any write to the open slot.
+  - d3p_committed (pipe:107) finalizes.
+  - pp_st_attach (pipe:250; returns 9 when stale), pp_st_drop (pipe:316) and d3p_gone (pipe:97) end it.
+- **Invariants**:
+  - One deferral at a time.
+  - The defer comes before ovl_seal (a comment, pipe:16).
+  - The keep at the attach needs the next block open with x as its parent. Otherwise it is skipped silently and x is finalized from staging.
+  - Canaries d3t_p_root and d3t_p_shown.
+- **Typing**: D3pDef with parks d3p_tok[1]. pp_st_defer starts it, the attach and the drop end it, and settle is a use. A stale deferral is triggered from unrelated store paths, so it stays runtime. This is BlockPipe's half on the store side.
+
+## 7. Child processes
+
+### 27. Build child (both sides)
+
+- **Validator side** (kid):
+  - States: Idle; Armed (d3c_armed = 1); Parked (d3c_tok[0], d3c_cpid); Watch (d3c_flive = 1 after the release); Tainted (d3c_taint).
+  - d3c_arm (kid:414) refuses in many states (:416-437) and sets armed (:497-507).
+  - d3c_park (kid:518), d3c_unarm (:527), d3c_reaped (:571) and d3c_commit (:590) make the other moves. d3c_commit, from d3_commit1 (sd3:1789), taints the child and SIGKILLs it when its slot is off the path.
+  - taint holds back the child's write set (ovl_load answers Invalid, :911; d3c_fold stops, :1068). Both checks run at run time.
+  - The D3cKid session covers arm, park and release. Taint and watch are flags.
+- **Child side** (all run by K):
+  - Forked: d3c_kid = 0.
+  - Claimed: d3c_claim (kid:622) exits 83 unless armed. It then runs d3r_start and d3c_preload (exits 81 and 84).
+  - In block: state_begin_block.
+  - Sealed: d3c_seal (kid:818).
+  - Dumped: ovl_dump (kid:832).
+  - d3c_kid and d3w_v[7] exclude each other (par:757).
+- **Typing**:
+  - D3cWatch, started by d3c_arm, with d3c_commit as a use. ovl_load and d3c_fold take a Clean peek.
+  - On the child's side: Claimed -> Blk -> Sealed -> by ovl_dump.
+  - The block calls go through the bk_state_* interface it shares with L, so this needs a child-only interface (machine 1's gap).
+
+### 28. Verifier worker and hand descriptor
+
+- **Worker** (par):
+  - The control word D3W_C_W (par:91) is 0 free, 1 armed or 2 parked, with d3w_tok[k].
+  - On the worker's side, d3w_v[7] is the claim and d3w_v[10] the block it is in.
+  - d3w_arm1 (par:630), d3w_park (:656), d3w_unarm (:665), d3w_free (:669) and d3w_reaped (:696) run on L.
+  - d3w_take (par:756) and d3w_claim (:737) run on W.
+  - d3w_begin (par:785) and d3w_end (:808) run on W. d3w_end returns d3w_live, and the caller must drop its records when that is 0. Nothing enforces that.
+- **Hand descriptor**:
+  - States: Unpublished; Live (SEQ == h, MARK == 0, HSTART < h+64; d3w_live, par:503); Marked; Recycled; Cut.
+  - d3w_hand (par:414) and d3w_commit (:530) run on L. d3w_cut (:587) runs on S. d3w_hand_of (:774) runs on W.
+  - Publish words come in order: HSTART before the descriptor, and MARK before the commit's writes.
+  - **Convention only:** xe commits skip d3_commit1, so workers and the xe seam must never run together (disk3.md section 14).
+- **Typing**: d3w_end returns a sealed D3wHeld, and the records are taken only with it. The descriptor's validity varies over time in shared memory, so it stays runtime with mc_d3w. A runtime check that d3w is off whenever xe is on makes the convention an exit.
+
+### 29. Shadow measurement
+
+- **Encoding**: d3sh_k, d3sh_t0, d3sh_kid and d3sh_after, plus a shared page word (1 armed, 2 the child is done).
+- **Transitions**:
+  - d3sh_begin (sh:117) calls d3sh_run (:146), which arms, forks and claims.
+  - d3sh_end (sh:237) is reached from state_root, ovl_seal and pp_st_defer. In the child it writes the page and exits.
+- **Invariant**: the child reaches a root, a seal or a defer before any write-set or r3 effect. That is a convention.
+- **Typing**: low value. At most, the child's end becomes a drain.
+
+### 30. Prefetch key list
+
+- **Encoding**:
+  - v3k_n (0 for empty; it flushes at D3PF_FLUSH);
+  - v3k_nres, set to 1 when the nonce keys are skipped because d3h is held (pfb:519-522);
+  - d3pf_apend and d3pf_sd.
+- **Transitions**:
+  - d3pf_txs (pfb:493) resets, adds and calls d3_prefetch (pfb:258). L runs it at begin_block.
+  - d3pf_admit, d3pf_aflush and d3pf_admit_list (pfb:697-800) run on M.
+  - d3pf_rd_txs (pfb:877) runs on K.
+  - d3pf_run (pfb:370) retries over S's view.
+- **Invariants**: only the owner fills (d3pf_may, pfb:219). A prefetch never changes an answer: DST against STATE_FILES=full, and the TL_V3_PF canaries 8-11.
+- **Typing**: a KeyList token that runs from the reset to a consumer. v3k_nres takes a D3hHeld peek instead of reading d3h_st.
+
+### 31. Record-cache reset and the eviction limit
+
+- st_tab_reset (store/state.tl:3127) belongs to the in-memory store's slab, and **nothing calls it**. Its precondition (the node drained, every sealed block finalized, no layers kept) is checked nowhere.
+- disk3's equivalent is v3t's eviction:
+  - v3t_evict (v3:3293) runs only between blocks (v3t_open == V3T_NONE).
+  - It never evicts an entry stamped at or after v3t_evlim (v3t_evict_lim, v3:3271), which d3x_advance sets to DONE+1 after d3x_drain.
+  - v3t_hpass is odd while a pass runs, and handles stamped before a pass are refused.
+  - v3t_rd_lag_ok checks this under canaries and DST.
+- **Typing**:
+  - v3t_evict_lim takes machine 17's Drained token, with an @pre that d3_nk == 0 (no kept layers) wherever a reset needs it.
+  - "Every sealed block finalized" (D3X_TAKEN == d3x_put) is a count across processes, so it stays a runtime check.
+  - Give st_tab_reset the same @pre before anything calls it.
+
+### 32. Stager publisher role
+
+- **Encoding**: control word D3X_PUBH in stx, written as the named constants D3X_PUB_OWNER and D3X_PUB_HANDED (landing from the finalize/commit lane).
+- **States**, forward only:
+  1. **Owner** (0): the validator publishes, from the store's open.
+  2. **Handed** (1): d3x_pub_hand, run before the fork of xe's finalize stage.
+  3. **Claimed** (the stage's pid): d3x_pub_claim, run by the finalize stage.
+- **Typing**: its token is D3XPub, a unit until the fork. The phases that follow it in finalize take the names this page uses: COMMIT posted, r3 Closed, Published, Durable (D3X_DBLK >= N), then Released (machine 7). The finalize/commit lane owns the file.
+
+## 8. What the inventory found unchecked
+
+Each item is a behavior question or a latent bug, not a typing question. Each lands as its own commit, with a test,
+before the machine it belongs to is typed:
+
+- d3_commit_to0 returns 1 when x is not sealed, and both callers ignore it (machine 5).
+- v3t_veil's rule that "nothing writes while hidden" has no check (machine 2).
+- v2e_hold checks only that the epoch is nonzero: not state == 1, the pid, or a second hold (machine 13).
+- No production path releases d3_xe_reserve's reader slot (machine 13).
+- d3x_reclaim0 tests the boolean d3c_armed, not D3cKid's token, so the two can disagree (machines 11 and 27).
+- A checkpoint from an earlier block is accepted when it is ≤ jn (machine 4).
+- d3rs_unheld resets the lock depth inside an open window (machine 21).
+- Outside tests, nothing calls xw_release or xs_set_committed (machine 7).
+- d3w and the xe seam must not run together, and nothing checks it (machine 28).
+- The hot builder child may never be reaped after the feeder exits (machine 19).
+
+## 9. Typing order
+
+Each step is one commit per machine, pushed to main after the full gates on the rebased head. The behavior stays
+byte-identical: the same roots and receipts, checked by Rust 1.19.0 replay, the disk3 replayer and TL_D3H_CHECK=1. An
+illegal step must fail to compile (TYPESTATE.md errors 120-127). Where compile time can't reach, it trips the DST,
+model-checker or canary check this page names.
+
+Machines that are stack flow on L, with nothing to park, come first:
+
+1. Machine 6: XClosed (d3_xe_close -> d3_block_ws). Agree it with the seam lane.
+2. Machines 5 and 21: Fin and Idle, with D3Sync. Agree them with the finalize/commit lane and the ring-fill lane.
+3. Machine 22's hkv token (ring-fill lane).
+4. Machine 4: Jcp, plus the checkpoint's block-epoch runtime check.
+5. Machine 17's Drained token, with machine 31's limit (view-advance lane).
+
+Next come the machines that park in an existing u64 array:
+
+6. Machine 10: D3xEnt (store lane).
+7. Machines 25 and 26: R3Close parks and D3pDef.
+8. Machine 2: the overlay slot (peek-and-step), then machine 3's writes as uses of OvOpen. Agree these with the version-chain lane.
+9. Machines 6 and 9: the pending table (seam lane).
+10. Machine 13: V2Slot per consumer, after its leak is fixed.
+11. Machine 19 (ring-fill lane).
+
+tl0's machine declarations, now being built (tl0c/machine.tl), cover state held in a place: a global, an array slot or a local. Sessions refuse that state (122). Machines 1, 10, 13, 19, 26 and 27's flags are such places, and they move there once the checker is on main:
+
+- Each machine keeps its numeric values, so the ELF stays byte-identical (cmp).
+- What a machine still can't check is state in a shared mapping word that another process reads or writes (machines 10, 11, 13, 16, 20 and 28) and invariants over several places (machine 31: reset only when every slot is drained). Those keep a DST or canary check.
+
+The rest go behind compiler work:
+
+- Machine 1 and the child side of machine 27 need a token-carrying bk_state_* interface, or a child-only interface.
+- Machine 19 needs a scalar token global, or a [u64; 1] table.
+- Machine 10's FIFO order and its cut-from-the-top need an "oldest first" or "drop everything at or above q" form.
+- Machines 11, 15 and 16 need monotonic or seqlock primitives.
+
+Until the compiler has these, each of those machines keeps its runtime check and gains a DST check. Each feature is
+filed with the compiler coordinator when its machine comes up.
+
+## 10. Fusions on this graph
+
+After the typing, adjacent transitions that touch the same record while it is cache-hot are fused. Each fusion keeps
+the states above: two steps are merged only where no other owner can observe the state between them. Each fusion is
+kept only when it wins a box A/B (N=3, or N ≥ 6 over K=4 layout pads when the gain is under ~4%).
+
+- **Ring fill with the read that misses**:
+  - Machine 22: d3h_answer, then d3h_hk_of, then v3t_sfill_h, inside d3_slot (sd3:851-861). That makes one probe and one hash per key.
+  - Machine 30's v3k_nres decision moves onto the same peek.
+  - Owner: the ring-fill lane.
+- **Version-chain append with the staging write**:
+  - Machine 3: v3t_sown/v3t_sput and d3s_sput's r3 stream, together with machine 10's d3x_build at the keep.
+  - Under phase 2 this becomes machine 7's Coalesced -> Staged step: the one pass over the coalesced range both makes each key's version and writes its staging record.
+  - Owner: the version-chain lane together with the store lane.
+- **View advance with commit**:
+  - Machine 17's d3x_advance after machine 5's last step: v3t_commit1's epoch publish and d3h_track.
+  - When S is already done, the drain, the advance and the eviction limit fold into the commit's own epoch bump instead of the next block's d3x_pre.
+  - Owner: the view-advance lane together with the finalize/commit lane.
