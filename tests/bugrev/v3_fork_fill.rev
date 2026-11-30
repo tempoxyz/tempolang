@@ -12,7 +12,7 @@
 class=resource-lifecycle
 fix="this change (v3t_own, V3Own until fork, MADV_WIPEONFORK handle; d3_rd routes a forked process to the reader path or halts)"
 file=store/v3_rt.tl
-edit='s/(fn v3t_wof\(\) -> u64 \{\n(?:.*\n){4})    if syscall6\(28, p, 4096, 18, 0, 0, 0\) != 0 \{/$1    if p == 0 {/'
+edit='s/if p <= 18446744073709547520 && syscall6\(28, p, 4096, 18, 0, 0, 0\) == 0 \{/if p <= 18446744073709547520 {/'
 build=files:v3_rt_fork
 run='3 3'
 want='a forked child inserted'
