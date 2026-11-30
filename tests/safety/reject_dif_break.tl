@@ -1,7 +1,7 @@
 // A break that leaves with off past n: nothing proves n - off after the
-// loop (and the if's join drops off <= n at the body's end, so the head's
-// n - off is unproven too).
-// Expected: tl0c: error 65 line 10 (the head's n - off; check0 lists line 18 too)
+// loop. (The head's n - off proves: the branch that sets off past n always
+// leaves, so off <= n still holds where the pass steps it.)
+// Expected: tl0c: error 65 line 18
 var buf: [u8; 64];
 
 @total @span(src, n) fn f(src: u64, n: u64) -> u64 {
