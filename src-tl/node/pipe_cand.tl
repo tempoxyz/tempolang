@@ -1,7 +1,9 @@
 // node/pipe_cand.tl: our own proposals made durable before we vote for them
 // (PIPE_PROPOSE=1 validators: scripts/node-devnet/build-validator.sh links it
 // after node/pipe.tl and the store's pipe_st_*.tl, before node/pipe_glue.tl;
-// never into the shipped STATE_FILES=full validator).
+// STATE_FILES=xe validators: before src-tl/xe/xe_glue.tl, whose
+// vgl_vt_node_propose keeps every proposal it returns the same way; never
+// into the shipped STATE_FILES=full validator).
 //
 // The bug it closes. The block store (JOURNAL.blocks, net/bstore.tl) holds
 // finalized blocks only, while the voter journals its notarize vote for its
@@ -275,7 +277,7 @@ fn ppc_restore() -> u64 {
         return 0;
     }
     let n = sz;
-    let bb = pp_xbytes(PPC_BMAX);
+    let bb = mem_sl(pr_bufm(), PR_CAP, 0, PPC_BMAX);
     let h = bufaddr(ppc_rhdr);
     let off = 0;
     let k = 0;

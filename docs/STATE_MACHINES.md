@@ -55,7 +55,7 @@ Owners (the process or role that takes a transition):
 | x3 cache tag (X3Prop) | xe_x3 | nothing | ghost session X3Prop; x3_keep `@after(x3_after1)` | yes |
 | Follower verify through xe | xe_x3v, voter, import | VtLink | `@after(xe_vfy_begin)`, `sealed ImpOk` | yes |
 | Block slot and per-view verdicts | voter, simplex | VtSlot, VtSt match, SxParentOk | enum SxAsk | yes |
-| Own proposal kept before our vote (JOURNAL.cand) | pipe_cand | `@after` (PIPE_PROPOSE=1 only) | the same tail in xe's glue | no (an fsync) |
+| Own proposal kept before our vote (JOURNAL.cand) | pipe_cand, pipe_glue, xe_glue | `@after` (PIPE_PROPOSE=1 and STATE_FILES=xe) | done | no (an fsync) |
 | Block store writer (TL_BS_W) | bstore | world seams | `unit BsP`, reserve/publish session | check cmp |
 | Classic pipeline (TL_PIPE=1) and propose.tl | propose, pipe | Build, BlockPipe, @effect(build) | enum PpWhy | yes |
 | **Roots, seal and the state seam** | | | | |
@@ -108,7 +108,6 @@ flowchart TB
 
 Each of these is a missing edge or an accepted state that no check rejects today. They are listed here so their owners can decide on a fix before their machine is typed. None has been changed.
 
-- xe's own proposal is notarized without a JOURNAL.cand copy. A STATE_FILES=xe validator links xe_glue.tl's vgl_vt_node_propose, which returns 1 with no ppc_keep (Own proposal kept before our vote, below).
 - With the vote journal full (sx_journal returns 0, SX_F_FULL), our partial stays counted in vt_* though it was neither journaled nor sent (BkSt, below).
 - TL_XE>=5 is accepted: xe_block_begin takes mode 1's path while the other readers treat it as x3-class (TL_XE, below).
 - x3_hot tests xe_mode before it calls xe_init, so on a node whose first import is its own first proposal, that block skips the hot segment (TL_XE, below).
@@ -1043,10 +1042,9 @@ At 3c2d60a0 (main). The paths are under src-tl/. "Typed" means a tl0c session, s
 - Typed: which vote may be cast (Sv*). Journal, then queue, then send is a convention. See the BkSt edges above for the proposed forms.
 
 ### Own proposal kept before our vote (JOURNAL.cand)
-- Where: pipe_cand.tl ppc_keep:350, ppc_voted:430 (@after(ppc_keep) @pre(k == 1)), ppc_drop:418 (@after(bs_durable)); called from pipe_glue.tl:149/:168/:227.
-- Typed for PIPE_PROPOSE=1 builds.
-- Gap: a STATE_FILES=xe validator links xe_glue.tl's vgl_vt_node_propose instead (scripts/node-devnet/build-validator.sh:80-83). That function returns 1 with no ppc_keep, so its own proposal is notarized before it is durable (the crash class in pipe_cand.tl's header).
-- Proposed: the same ppc_keep/ppc_voted tail in xe's glue. One fdatasync per own block, so it needs a bench A/B.
+- Where: pipe_cand.tl ppc_keep, ppc_voted (@after(ppc_keep) @pre(k == 1)), ppc_drop (@after(bs_durable)), ppc_init (the restore, the first call of each glue); called from pipe_glue.tl's three returns and from xe_glue.tl's xgg_keep, which every proposal xe's vgl_vt_node_propose returns goes through (xe's lone and multi paths and the classic fallbacks).
+- Typed for PIPE_PROPOSE=1 and STATE_FILES=xe builds (scripts/node-devnet/build-validator.sh links pipe_cand.tl before xe_glue.tl). Checked by node_mc's P3 over pipe_glue.tl and by node_mc_xe's over xe_glue.tl.
+- Cost: one fdatasync per own block on xe's path, as on the pipelined one (not benched).
 
 ### Finalization and commit order
 - Where: sx_report:1475 -> val_fin.tl node_finalized:41 -> vg_commit:136 (bs_put loop, bs_durable) -> vg_fin_state:200 -> voter.tl vt_node_finalized:2329 / vt_fin_ovl:2254. For each link: vt_apply (or ovl_commit), mempool removal, state_commit, xe_fin_note, vt_set_tip (@effect(final)), vt_mark_ok, vt_committed. Then vt_free_below; vg_keep_block, vgc_cert, vg_fline (@after(vt_node_finalized), #159).
@@ -1081,7 +1079,6 @@ At 3c2d60a0 (main). The paths are under src-tl/. "Typed" means a tl0c session, s
 - Proposed: Posted: pp_pend_full as a declared use, and enum PpWhy. Both are byte-identical.
 
 Open questions
-- xe's own proposal is notarized without a JOURNAL.cand copy. Add pipe_cand's tail before moving bookkeeping off L?
 - With the journal full (SX_F_FULL), our partial stays in vt_* and can count toward a certificate while it is neither journaled nor sent. Should the vt_* store move after sx_emit succeeds?
 - @after(bs_durable) types only that bs_durable was called. Add sealed BsDur?
 - "Stored -> Durable by the TL_BS_W writer's fdatasync" differs from main, where L does the fdatasync after draining the writer. Does the stage take bs_sync too, and which word publishes the durable height to L's commit?

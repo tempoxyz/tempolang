@@ -31,6 +31,15 @@
 // stages; the P line's t=, b=, s=, x=, cls_us (the feed), merge_us (the
 // selection), lres_us (the finalization poll), root_us and seal_us are
 // xe's too (xe_pipe.tl, and the @budget lines there).
+// Every proposal it returns, xe's or the old path's, is first kept in
+// JOURNAL.cand (node/pipe_cand.tl ppc_keep, fdatasync'd, linked before this
+// file: the voter journals its notarize vote for it once this returns; one
+// that could not be kept is declined, 0 with vt_propose_code 96, and xe's
+// refs of a declined block go back to its queue at the next finalization
+// poll, as a block that never finalizes does), and the first call after a
+// start restores the blocks kept there above the committed tip (ppc_init),
+// so a restart never holds a notarize vote for a block it cannot serve, as
+// node/pipe_glue.tl does.
 
 @deterministic;
 
@@ -163,14 +172,34 @@ var xgg_k22: [u8; 8] = "fhx";
     return 0;
 }
 
+// A proposal (r 1: out) kept in JOURNAL.cand before the voter journals its
+// notarize vote for it: 1 kept, 0 declined (not kept: vt_propose_code
+// PPC_E_UNKEPT); any other r as it was.
+@span(out, 32) fn xgg_keep(r: u64, out: u64) -> u64 {
+    if r != 1 {
+        return r;
+    }
+    let k = ppc_keep(out);
+    if k != 1 {
+        return 0;
+    }
+    return ppc_voted(k);
+}
+
 @budget(stage=xe_glue, us_tx=0.3, ratchet=5.0, field=P.wait_us-P.b*1000, per=P.t)
 @span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
+    // the blocks our journal may have voted for, held again after a restart
+    // (node/pipe_cand.tl): the voter asks again, with the parent known
+    if ppc_init() == 1 {
+        vt_propose_code = PPC_E_RESTORED;
+        return 0;
+    }
     let nv = vd_n;
     xpp_nv = nv;                    // xpp_multi_on's count (xe_pipe.tl)
     if nv > 1 {
         pr_cls_skip = 0;             // peers' blocks' verification takes the classified senders (node/voter.tl)
         if xpp_multi_on() == 0 {
-            return vt_node_propose(parent, view, ts_ms, out);
+            return xgg_keep(vt_node_propose(parent, view, ts_ms, out), out);
         }
         xgg_nospec_multi(nv);
     } else {
@@ -184,7 +213,7 @@ var xgg_k22: [u8; 8] = "fhx";
         if xpp_xfail == 1 {
             // its execution failed whole: the old path builds this one
             xg_n_old = wadd(xg_n_old, 1);
-            return vt_node_propose(parent, view, ts_ms, out);
+            return xgg_keep(vt_node_propose(parent, view, ts_ms, out), out);
         }
         return r;
     }
@@ -230,7 +259,8 @@ var xgg_k22: [u8; 8] = "fhx";
     xfp_summary();                  // the general segment's footprints (src-tl/xe/xe_fp.tl)
     xn_lreads();                    // store reads on L over disk3 (src-tl/xe/xe_nst_d3.tl)
     put(10);
-    return 1;
+    // durable before the voter journals its notarize vote for it
+    return xgg_keep(1, out);
 }
 
 // Startup (node/val_glue.tl node_start calls it first, before any fork):

@@ -79,8 +79,9 @@ PST=${PIPE_ST-}
 [ "${SF_DISK:-0}" = 3 ] || PST="$PST $S/node/pipe_st_sf.tl"
 [ "${PIPE_PROPOSE:-0}" = 1 ] && VGP="$S/node/pipe.tl $PST $S/node/pipe_cand.tl $S/node/pipe_glue.tl"
 # STATE_FILES=xe: xe's glue (sources.sh XE_GLUE, src-tl/xe/xe_glue.tl), a
-# lone validator proposing through xe's pipeline
-[ -n "${XE_GLUE:-}" ] && VGP="$XE_GLUE"
+# lone validator proposing through xe's pipeline, after node/pipe_cand.tl
+# (every proposal kept in JOURNAL.cand before the vote, as PIPE_PROPOSE=1's)
+[ -n "${XE_GLUE:-}" ] && VGP="$S/node/pipe_cand.tl $XE_GLUE"
 SD2=$(mktemp -d)
 HEAD="$S/rt.tl $S/world/os.tl $S/sys.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"

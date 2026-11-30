@@ -49,6 +49,10 @@
 // fresh node replays the finalized blocks (taken as durable) and makes its
 // first propose call (ppc_init restores JOURNAL.cand): every block the
 // journal voted for above the tip must then be held and verified.
+// node_mc_xe (src-tl/tests/node_mc_xe.files) is this driver built with
+// src-tl/xe/xe_glue.tl in place of node/pipe_glue.tl (drivers/node_mc_xe.tl:
+// xe's pipeline the plain build), so P3 checks a STATE_FILES=xe validator's
+// glue too: its paths 0 and 2 are xe's lone path, 1 xe's among several.
 //
 // Two findings that main had, still counted as "nodemc: known: ..." if
 // they come back (failures with parts 4, the default run's): a write,
@@ -554,9 +558,6 @@ fn pp_init() -> u64 { return 0; }
 fn pp_flush() -> u64 { return 0; }
 fn pp_pend_ms() -> u64 { return 0; }
 fn pp_pend_full() -> u64 { return 0; }
-@span(return, n) fn pp_xbytes(n: u64) -> u64 {
-    return rt_alloc(n);
-}
 @span(parent, 32, out, 32) fn pp_xpropose(parent: u64, view: u64, ts_ms: u64, out: u64) -> u64 {
     return vt_node_propose(parent, view, ts_ms, out);
 }

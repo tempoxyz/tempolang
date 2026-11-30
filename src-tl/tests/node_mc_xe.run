@@ -1,0 +1,2 @@
+# node_mc's P3 (strict) over src-tl/xe/xe_glue.tl (drivers/node_mc_xe.tl; drivers/node_mc.tl's header): every block a STATE_FILES=xe validator's journal voted for is held and verified after a restart at every crash point and power-loss file, and no proposal reaches the voter unkept when JOURNAL.cand's write, fdatasync or open fails. Before xe_glue.tl kept its proposals (node/pipe_cand.tl ppc_keep) this exited 1: "P3 violated: path 0 crash state 1 after op 6 file bytes 0: the journal voted for p1", io unkept 21 of 21.
+5 0 6 < tests/node_mc/chain3.txt
