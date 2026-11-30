@@ -85,6 +85,8 @@ src-tl/store/r3.tl r3_close_p2 root
 src-tl/store/r3.tl r3_close_end root
 src-tl/drivers/node_follow.tl fol_root_ok root
 src-tl/drivers/node_follow.tl fol_all_ok root
+src-tl/drivers/node_follow.tl fol_root_bad root
+src-tl/drivers/node_follow.tl fol_all_off root
 src-tl/drivers/rpc_call_check.tl fol_root_ok root
 src-tl/drivers/rpc_call_check.tl fol_all_ok root
 # store: the datadir v2 block log
