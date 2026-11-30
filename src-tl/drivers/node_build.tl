@@ -2015,6 +2015,7 @@ fn nb_p50(num: u64) -> u64 {
 }
 
 fn main() -> u64 {
+    xsd_warm();                        // TL_XE_SHARD: xe's shard pool, before anything maps xe's arenas (src-tl/xe/xe_shard.tl)
     tempo_schemas();
     raw = nd_alloc(RAW_CAP);
     let bh = nd_alloc(64);

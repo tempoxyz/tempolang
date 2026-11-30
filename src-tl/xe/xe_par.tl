@@ -1630,7 +1630,7 @@ fn xy_open(m: u64, np: u64, spin: u64) -> u64 {
         if cc != 0 && cc <= 1024 {
             cpu = cc - 1;
         }
-        let pid = xh_fork();
+        let pid = xo_fork();
         if pid == 0 {
             xh_child(s, cpu, ppid);
             xy_worker(s);
