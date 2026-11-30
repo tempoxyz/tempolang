@@ -257,6 +257,48 @@ in node/pc_tip20.tl, and rpc_pool.tl's pl_free_slot, pl_put and pl_remove
 counters; bugrev/lg_mint_rw_owed (130) and bugrev/lg_init_hidden_store
 (131) put plausible bugs back into them.
 
+Gas and fork state on the node path (each proven on every validator
+build, modular per function, from the walk's intervals and relations; none
+is a whole-block or whole-chain statement):
+
+- node/import.tl imp_tx_gas_fits: `result` <= 1`, and
+  `used <= gl when result != 0` (a transaction admitted to a block was
+  admitted while the block's gas so far was within its limit).
+  bugrev/gas_fits_over.
+- imp_lanes_begin: the block's section is `ImpSec.Start` and every block
+  lane total (incentive gas, payment and non-payment counts and gas) is 0
+  at its return, with a `@modifies` of the lane state.
+  bugrev/lanes_incentive_kept.
+- imp_lanes_tx: `imp_section != ImpSec.Start` after any committed
+  transaction (the section never goes back to Start), same frame.
+  bugrev/lanes_section_back. imp_lanes_end: `@modifies` of the run totals
+  only (it never writes the block's lane state or the gas sum).
+- imp_exec_system_tx: `if_gas_used == 0 && if_success == 1 when
+  result == 0` (a system transaction adds no gas to the block's sum).
+  bugrev/sysgas_used_kept.
+- exec/evm.tl ev_use: `result <= 1 && cf_gas <= old(cf_gas)` and
+  `cf_gas == old(cf_gas) when result == 0`, `@modifies(cf_gas)` (a charge
+  only lowers the gas left, and a refused one changes nothing).
+  bugrev/ev_use_wrap.
+- imp_hf_at: `imp_hf_gen == old(imp_hf_gen)` and
+  `@modifies(imp_hf_c_gen, imp_hf_c_lo, imp_hf_c_hi, imp_hf_c_f)` (a fork
+  lookup writes only its one-entry cache, never the schedule).
+  bugrev/hf_at_schedule_write (131).
+
+Not stated, because today's fragment cannot: the block sum's rise
+(`imp_gas_sum = wadd(imp_gas_sum, if_gas_used)`: only `g = g + e` keeps
+`g >= old(g)`, and a wadd may wrap), the header compare (the header's gas
+used is a call, `imp_u(hdr, I_GAS_USED)`, not a term), per-transaction
+`used <= gl` and the refund cap (gl, used and the cap are locals of hd_aa;
+tz_apply has gl as a parameter but its trap paths return `TxErr(0)` after
+`rt_fatal`, which the return check still visits), a max ratchet such as
+imp_lanes_end's `imp_lane_np_gas_max >= old(..)` (old(g) loses its symbol
+once g is stored), relations between two scalar globals (`pr_gas ==
+imp_b_gas` after `pr_gas = imp_b_gas;`), and any clause on a gated enum
+(Hardfork, Fork: error 161 on `result == imp_hf_c_f`), so fork
+monotonicity (imp_hf_at monotone in ts) is a two-call property with no
+form here.
+
 ### Path properties over the call graph
 
 A path property says what must, or must not, come before a call on every

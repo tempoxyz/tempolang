@@ -392,6 +392,8 @@ fn imp_init(chain: SchedChain) -> u64 {
 // The answer f holds for every timestamp t with imp_hf_ts[f] <= t (any t for
 // f = 0) and t < imp_hf_ts[g] for each later fork g: the scan passed those g,
 // so it keeps their least activation as the cache's upper bound.
+@ensures(imp_hf_gen == old(imp_hf_gen))
+@modifies(imp_hf_c_gen, imp_hf_c_lo, imp_hf_c_hi, imp_hf_c_f)
 @total @bound(8 * HF_N) fn imp_hf_at(ts: Timestamp) -> Hardfork {
     if imp_hf_c_gen == imp_hf_gen && ts >= imp_hf_c_lo && ts < imp_hf_c_hi && imp_hf_gen != 0 {
         return imp_hf_c_f;
@@ -1383,6 +1385,7 @@ fn imp_keep_tx(k: u64) -> u64 {
 // receipt's gas are 0, and a call into an account without code changes no
 // state (the zero address has no code and no balance on Tempo). A target
 // with code needs the EVM's system call: ImpErr.UnavExec until the exec lane has one.
+@ensures(if_gas_used == 0 && if_success == 1 when result == 0)
 @total fn imp_exec_system_tx(t: u64) -> u64 {
     // it reads the node state: the block's batched writes go first
     if tp_bat_flush() != IfRes.Ok {
@@ -1770,6 +1773,8 @@ fn imp_is_payment(t: u64, hf: Hardfork) -> u64 {
 // same without it. A tx the committer keeps as its bytes (FieldKind.TxL: TL_PARX's
 // workers decode it) has its gas limit read from them (codec.tl
 // dec_txl_gaslim). 1 when it fits.
+@ensures(result <= 1)
+@ensures(used <= gl when result != 0)
 fn imp_tx_gas_fits(t: u64, gl: Gas, used: Gas) -> u64 {
     if used > gl {
         return 0;
@@ -1783,6 +1788,8 @@ fn imp_tx_gas_fits(t: u64, gl: Gas, used: Gas) -> u64 {
     return lim <= gl - used;
 }
 
+@ensures(result == 0 && imp_section == ImpSec.Start && imp_incentive_gas == 0 && imp_blk_pay == 0 && imp_blk_nonpay == 0 && imp_blk_np_gas == 0 && imp_blk_pay_gas == 0)
+@modifies(imp_section, imp_nonshared_left, imp_nonpay_left, imp_incentive_gas, imp_blk_pay, imp_blk_nonpay, imp_blk_np_gas, imp_blk_pay_gas)
 @total @bound(IMP_STEP_COST) fn imp_lanes_begin(hdr: u64) -> u64 {
     imp_section = ImpSec.Start;
     let gl = imp_u(hdr, I_GAS_LIMIT);
@@ -1801,6 +1808,8 @@ fn imp_tx_gas_fits(t: u64, gl: Gas, used: Gas) -> u64 {
 }
 
 // next_section + record_committed_tx for a committed non-system tx of g gas.
+@ensures(result == 0 && imp_section != ImpSec.Start)
+@modifies(imp_section, imp_nonshared_left, imp_nonpay_left, imp_incentive_gas, imp_blk_pay, imp_blk_nonpay, imp_blk_np_gas, imp_blk_pay_gas)
 @total @bound(IMP_STEP_COST) fn imp_lanes_tx(pay: u64, g: u64) -> u64 {
     if imp_section == ImpSec.Start || imp_section == ImpSec.Nonshared {
         if g > imp_nonshared_left || (pay == 0 && g > imp_nonpay_left) {
@@ -1831,6 +1840,7 @@ fn imp_tx_gas_fits(t: u64, gl: Gas, used: Gas) -> u64 {
 
 // finish_with_block_access_list: ImpErr.IncentiveGas from T4 when any tx
 // spilled into the incentive section. Adds the block to the lane totals.
+@modifies(imp_lane_pay, imp_lane_nonpay, imp_lane_sys, imp_lane_np_gas_max, imp_lane_incentive)
 @total @bound(IMP_STEP_COST) fn imp_lanes_end(hf: Hardfork, nsys: u64) -> u64 {
     imp_lane_pay = wadd(imp_lane_pay, imp_blk_pay);
     imp_lane_nonpay = wadd(imp_lane_nonpay, imp_blk_nonpay);

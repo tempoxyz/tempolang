@@ -572,6 +572,15 @@ store to mint's window flag np_lg_mw, which np_lg_init's `@modifies` does
 not list: 131 at the store) and bugrev/tip20_credit_from
 (examples/tip20_core.tl's transfer credits from instead of to: supply is
 conserved, so only transfer's ensures catches it, error[ensures]).
+The gas and fork-state specs (docs/PROPERTIES.md, tl0 properties) have
+six: bugrev/sysgas_used_kept (imp_exec_system_tx keeps the previous
+transaction's if_gas_used, so the block's sum counts it twice: 130),
+bugrev/lanes_incentive_kept (imp_lanes_begin no longer clears the
+incentive section's gas: 130), bugrev/gas_fits_over (imp_tx_gas_fits answers
+fits when the gas used so far already passes the limit: 130), bugrev/lanes_section_back (imp_lanes_tx puts a fitting transaction
+back in the Start section: 130), bugrev/ev_use_wrap (ev_use charges with
+wsub past the gas left: 130) and bugrev/hf_at_schedule_write (imp_hf_at
+writes the fork schedule it only reads: 131).
 
 ## Planted bugs (tests/oracle/mutants.txt)
 
