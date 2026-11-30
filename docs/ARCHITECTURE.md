@@ -2454,8 +2454,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/keccak_jit.tl` | `kj_ctl` | the AVX-512 control block (XJK_CTL bytes), once: 64-byte aligned inside the 960-byte k_jit_ctlb; raw stores at constant offsets inside it |
 | `src-tl/crypto/keccak_jit.tl` | `kj8_ctl` | the 8-way control block (K8_SIZE bytes), once: 64-byte aligned inside the 6912-byte k8_ctlb; raw stores at constant offsets inside it |
 | `src-tl/crypto/keccak_stream.tl` | `kx_new` | a new KX_SIZE-byte context in the arena; arena_alloc halts when the arena is full |
-| `src-tl/crypto/secp256k1.tl` | `ct_sk_mulraw` | sk_u column accumulators below 2^40 across the product loops, a bound the interval prover does not keep |
-| `src-tl/crypto/secp256k1.tl` | `ct_sk_foldn` | sk_u column accumulators below 2^40 across the fold loops, a bound the interval prover does not keep |
 | `src-tl/crypto/secp256k1.tl` | `ec_wnaf` | wNAF digit loop: bit skips and window steps keep bit <= nb <= 263 and words below 2^w, which the fuel and interval proofs do not see |
 | `src-tl/crypto/secp256k1.tl` | `k6_pdbl` | dispatches to JIT-generated code through call2 on k6v addresses |
 | `src-tl/crypto/secp256k1.tl` | `k6_pmadd` | dispatches to JIT-generated code through call2 on k6v addresses |
