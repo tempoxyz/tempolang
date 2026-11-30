@@ -224,7 +224,7 @@ done < "$T/ratchets"
 echo "meters:"
 printf '  %-16s %-18s %-12s %s\n' checked "$((share / 10)).$((share % 10))%" ">= $((want / 10)).$((want % 10))%" "$cst"
 printf '  %-16s %-18s %-12s %s\n' legacy "$nleg files" "<= $wleg" "$lst"
-printf '  %-16s %-18s %-12s %s\n' trusted "$(wc -l < "$T/rows") functions" "= table" "$tst"
+printf '  %-16s %-18s %-12s %s\n' trusted_table "$(wc -l < "$T/rows") functions" "= doc table" "$tst"
 awk -F '\t' '{ printf "  %-16s %-18s %-12s %s%s\n", $1, $2, $3, $4, ($5 != "" ? " (" $5 ")" : "") }' "$T/mst"
 [ "$mode" = --check ] || exit 0
 [ $ok = 0 ] && echo "meter: ok: every meter at or past its ratchet, trusted table current"
