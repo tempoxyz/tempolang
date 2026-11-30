@@ -159,6 +159,54 @@ fn tvp_lo0(t: u64) -> u64 {
     return tvp_blo[i];
 }
 
+// An upper bound of t from t alone, one level deep (a constant, its
+// recorded bound, an AND with a constant, a load's width, a bool): for the
+// operands of an OR or XOR in tvp_hi0.
+fn tvp_hi1(t: u64) -> u64 {
+    if tvt_isk(t) {
+        return tvt_kval(t);
+    }
+    let h = TVT_MAXK;
+    let i = tvp_bslot(t);
+    if i < TVP_FH {
+        h = tvp_bhi[i];
+    }
+    let k = tvt_kind(t);
+    if k == TVK_BOOL && h > 1 {
+        h = 1;
+    }
+    if k == TVK_AND && tvt_isk(tvt_tb(t)) && h > tvt_kval(tvt_tb(t)) {
+        h = tvt_kval(tvt_tb(t));
+    }
+    if k == TVK_AND && tvt_isk(tvt_ta(t)) && h > tvt_kval(tvt_ta(t)) {
+        h = tvt_kval(tvt_ta(t));
+    }
+    if k == TVK_VAR && tvt_ta(t) == TVV_LOAD {
+        let sz = tvt_tb(t) & 15;
+        if sz == 1 && h > 255 {
+            h = 255;
+        }
+        if sz == 2 && h > 65535 {
+            h = 65535;
+        }
+        if sz == 4 && h > 0xffffffff {
+            h = 0xffffffff;
+        }
+    }
+    return h;
+}
+
+// Every bit at or below the highest set bit of m.
+fn tvp_smear(m: u64) -> u64 {
+    let x = m | (m >> 1);
+    x = x | (x >> 2);
+    x = x | (x >> 4);
+    x = x | (x >> 8);
+    x = x | (x >> 16);
+    x = x | (x >> 32);
+    return x;
+}
+
 fn tvp_hi0(t: u64) -> u64 {
     if tvt_isk(t) {
         return tvt_kval(t);
@@ -175,6 +223,13 @@ fn tvp_hi0(t: u64) -> u64 {
     }
     if k == TVK_AND && tvt_isk(tvt_tb(t)) && h > tvt_kval(tvt_tb(t)) {
         h = tvt_kval(tvt_tb(t));
+    }
+    // an OR or XOR sets no bit above its operands' highest
+    if k == TVK_OR || k == TVK_XOR {
+        let m = tvp_smear(tvp_hi1(tvt_ta(t)) | tvp_hi1(tvt_tb(t)));
+        if h > m {
+            h = m;
+        }
     }
     if k == TVK_VAR && tvt_ta(t) == TVV_LOAD {
         let sz = tvt_tb(t) & 15;
