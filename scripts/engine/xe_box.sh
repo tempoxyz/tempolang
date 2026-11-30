@@ -122,7 +122,10 @@ setup)
   # prep packs a disk3 bundle unless TL_FRONT_DISK3 names one: a placeholder
   ph=$SD/xe_box_placeholder; mkdir -p "$SD"; printf '#!/bin/sh\nexit 0\n' > "$ph"; chmod +x "$ph"
   env DS=$DS SIZE_MIB=1024 BLOAT_BALANCE=16777215 TL_FRONT_DISK3=$ph sh scripts/storage/stage100.sh prep &&
-    env DS=$DS SIZE_MIB=1024 BLOAT_BALANCE=16777215 sh scripts/storage/stage100.sh data ;;
+    env DS=$DS SIZE_MIB=1024 BLOAT_BALANCE=16777215 sh scripts/storage/stage100.sh data || exit 1
+  # prep formats /data as root: hand $SD back to the user sudo ran as, so
+  # pack (not root) can write its bundle there
+  [ -z "${SUDO_USER:-}" ] || chown "$SUDO_USER:" "$SD" ;;
 gate)
   pids=; for c in 0 1 2 3 4 5 6 7; do taskset -c $c sh -c 'while :; do :; done' & pids="$pids $!"; done
   sleep 3; turbostat --quiet --show CPU,Busy%,Bzy_MHz,PkgWatt --num_iterations 1 --interval 3 2>&1 | head -10
@@ -130,7 +133,8 @@ gate)
 pack)
   # xe's bundles root through r3 (FULL_R3=1), as the bench runs them; a
   # bundle without it roots inline on the leader, which run refuses
-  out=${1:?pack OUT}; mkdir -p "$(dirname "$out")"
+  out=${1:?pack OUT}; mkdir -p "$(dirname "$out")" 2> /dev/null
+  [ -w "$(dirname "$out")" ] || { echo "xe_box: pack: $(dirname "$out") is not writable by $(id -un) (a root setup's $SD: rerun xe_box.sh setup, or chown it)" >&2; exit 1; }
   if [ "${STATE_FILES:-}" = xe ] || [ "${STATE_FILES:-}" = full ]; then export FULL_R3=${FULL_R3:-1}; fi
   TL_SYMS=1 sh scripts/harness/pack.sh "$out" ;;
 guard-run)

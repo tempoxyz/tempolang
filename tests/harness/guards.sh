@@ -24,6 +24,9 @@
 #   unverified    show labels a row's tx/s UNVERIFIED when its chain did not
 #                 import all_ok (a verifier import failure), SELF when only
 #                 a self-check passed, INLINE for an inline-root leader
+#   pack_owner    xe_box.sh pack into a directory it cannot write (a root
+#                 setup's $SD, as the first Rust replay run found) is
+#                 refused up front with the fix, not a bare write error
 #
 # usage: sh tests/harness/guards.sh [CASE...]   prints PASS/FAIL harness/CASE
 set -u
@@ -186,5 +189,16 @@ if want rustreplay; then
   grep -q '^bad .* rust_first_bad=3 .* rust_field=state_root$' "$T/rs" || { ok=0; bad rustreplay "the disagreement's block and field not shown: $(grep '^bad ' "$T/rs")"; }
   grep -q '^good tps=120000 .*verify_n=5 rust_import_ok=1 rust_blocks=5 ' "$T/rs" || { ok=0; bad rustreplay "Rust's full replay lost its tx/s: $(grep '^good ' "$T/rs")"; }
   [ $ok = 0 ] || pass "rustreplay (a tempolang-only import, Rust with 0 blocks, Rust disagreeing, refused as verified)"
+fi
+if want pack_owner; then
+  # root writes anywhere: the case needs a user whose -w can fail
+  if [ "$(id -u)" = 0 ]; then pass "pack_owner (skipped as root)"
+  else
+    mkdir -p "$T/ro"; chmod 555 "$T/ro"
+    if STATE_FILES=xe $X pack "$T/ro/bundle" > "$T/po" 2>&1; then bad pack_owner "pack into an unwritable directory passed"
+    elif ! grep -q "xe_box: pack: $T/ro is not writable by $(id -un)" "$T/po"; then bad pack_owner "refused for another reason: $(head -c 200 "$T/po")"
+    else pass "pack_owner (an unwritable output directory refused up front)"; fi
+    chmod 755 "$T/ro"
+  fi
 fi
 exit $fail
