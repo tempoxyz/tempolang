@@ -63,7 +63,8 @@
 // own memory (page tables, sockets, pipes); fork (counted: forks): a child
 // is its own process, whose copy-on-write pages count in it. Pages a
 // program touches inside a mapping are not seen: the mapping's size bounds
-// them.
+// them, unless the mapping carries @mem_fill (the resident bound, at the
+// end of this file).
 
 const MM_NI = 8;                 // inputs a form names
 const MM_V = 17;                 // a form: 0 constant, 1..8 inputs, 9..16 parameters
@@ -392,6 +393,9 @@ fn mm_attr(w: u64) -> u64 {
     if eat_p(P_LP) == 0 {
         t0_fail(60);
     }
+    if w == 2 {
+        return mm_attr_fill();
+    }
     if w == 0 {
         if sf_tk(tp) != TK_STR {
             t0_fail(60);
@@ -414,7 +418,7 @@ fn mm_attr(w: u64) -> u64 {
 }
 
 @total fn mm_pending_var() -> u64 {
-    return mm_pin != 0;
+    return mm_pin != 0 || mm_pfg != 0;
 }
 
 @total fn mm_pending_fn() -> u64 {
@@ -436,6 +440,7 @@ fn mm_attr(w: u64) -> u64 {
         mm_ni = k;
     }
     mm_pin = 0;
+    mm_res_attr(name);
     return 0;
 }
 
@@ -1893,6 +1898,9 @@ fn mm_take(f: u64, t: u64, dest: u64, l0: u64, m: u64) -> u64 {
                 mm_noparam(c, f);
             }
             if mm_mode == 0 && dest == 1 && mm_rm[f] {
+                if kk == 1 {
+                    mm_res_take(t, c, m);
+                }
                 mm_addk(mm_wb(MM_WO + kk), c, m);
                 if kk != 0 && mm_isinf(c) && mm_ub_once == 0 && t < T0_U64_MAX {
                     mm_ub_once = t + 1;
@@ -2306,6 +2314,7 @@ fn mm_check() -> u64 {
         mm_zero(mm_wb(w));
         w = w + 1;
     }
+    mm_res_prep();
     mm_mode = 0;
     let k = 0;
     while k < sf_nord && k < SF_FN fuel SF_FN {
@@ -2358,6 +2367,7 @@ fn mm_check() -> u64 {
     tot = sf_sadd(tot, MM_STACK);
     tot = sf_sadd(tot, mm_arena);
     mm_tot = sf_sadd(tot, mm_maps);
+    mm_res_fin();
     // attribution: calls from main, callers first (reverse postorder)
     mm_mode = 1;
     mm_mul[mm_main] = 1;
@@ -2401,7 +2411,7 @@ fn mm_budget(f: u64, n: u64) -> u64 {
     let u = 0;
     let big = mm_bigt[f];
     if f == mm_main {
-        tot = mm_tot;
+        tot = mm_rtot;
         u = mm_unb;
         let i = 0;
         let best = 0;
@@ -2638,6 +2648,7 @@ fn mm_report() -> u64 {
         put('\n');
     }
     mm_why();
+    mm_res_report();
     let done = 0;
     let n = 0;
     while n < MM_TOP fuel MM_TOP {
@@ -2840,6 +2851,484 @@ fn tl0c_mem0() -> u64 {
     flush();
     if bad {
         rt_fatal(1);
+    }
+    return 0;
+}
+
+// ---- resident bounds inside fixed mappings ----
+//
+//     @mem_fill(C, K, W, "reason") var g: u64;
+//                 g holds a fixed mapping (one assignment in the program,
+//                 from a mapping counted once: an @once region or a
+//                 first-use block) whose touched bytes are at most
+//                 C * K + W: entries of K bytes handed out by the fill
+//                 counter C, and a window of W bytes past them (pages
+//                 populated ahead). The reason says why every index the
+//                 program uses with g is one C handed out (indexes read
+//                 back from memory are trusted: the claim is the escape,
+//                 counted). Checked (error 214 where it fails): g's one
+//                 mapping is counted once in the process; C is an
+//                 @mem_input (a capacity: g is indexed below it), or a
+//                 fill counter: every assignment is "C = C + 1;", in a
+//                 function that also reaches g (it calls a function that
+//                 names g, or names it), each held by a guard before it,
+//                 "if N >= CAP { ... return ...; }" at the function's top
+//                 level with "N = N + 1;" in it when the increment is in
+//                 the else of "if E != 0" (a free list: entries are reused
+//                 before C grows, so C is at most the live count's
+//                 capacity), else "if C >= CAP { ... return ...; }" in its
+//                 own block; and CAP's form names an input (a capacity
+//                 derived from a budget, not the mapping's own size: 214
+//                 on the guard's line otherwise).
+//
+// The resident bound is the mapped one with each claimed mapping's
+// bytes replaced by min(its size, C's form * K + W + a page): "mem
+// resident" and "mem fill" lines; main's @mem_budget checks it (it is
+// the mapped bound when nothing is claimed).
+
+const MM_RC = 16;                // claims
+const MM_WRX = 72;               // scratch: the claims' resident forms, as counted
+const MM_WRT = 73;               // scratch: the resident maps total
+const MM_WRC = 74;               // scratch: claim i's resident form (74 .. 89)
+var mm_pfg: u64;                 // pending @mem_fill: the counter's token + 1
+var mm_pfk: u64;
+var mm_pfw: u64;
+var mm_pfr: u64;
+var mm_rcg: [u64; MM_RC];        // per claim: the mapping's global
+var mm_rct: [u64; MM_RC];        // the counter's token
+var mm_rck: [u64; MM_RC];        // entry bytes
+var mm_rcw: [u64; MM_RC];        // the window
+var mm_rcr: [u64; MM_RC];        // the reason's token
+var mm_rcok: [u8; MM_RC];        // 1: it holds
+var mm_rcm: [u64; MM_RC];        // the mapping's call token + 1
+var mm_rcs: [u64; MM_RC];        // the mapping's bytes as counted (0: not counted once)
+var mm_rcgl: [u64; MM_RC];       // its capacity guard's line (0: an input)
+var mm_rcv: [u64; MM_RC];        // its resident bytes (numeric)
+@capacity(MM_RC, fatal) var mm_nrc: u64;
+var mm_rsub: u64;                // the claimed mappings' bytes taken out
+var mm_rtot: u64;                // the resident bound
+var mm_rmaps: u64;
+var mm_rgl: u64;                 // the last guard's line
+var mm_rbad: u64;                // the token where a counter failed, + 1
+var mm_rtxt: [u8; 112] = "mem resident \0mem resident form maps \0mem fill \0 line \0 mapped \0 resident \0 by \0 cap line \0 form \0";
+
+@total fn mm_rputw(w: u64) -> u64 {
+    let i = 0;
+    let k = 0;
+    while k < w && i < 112 fuel 112 {
+        if mm_rtxt[i] == 0 {
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    while i < 112 && mm_rtxt[i] != 0 fuel 112 {
+        put(mm_rtxt[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// @mem_fill(C, K, W, "reason"), after its "(".
+fn mm_attr_fill() -> u64 {
+    if sf_tk(tp) != TK_IDENT {
+        t0_fail(60);
+    }
+    let tc = tp;
+    if tc >= MAX_TOK - 1 {
+        fail_at(1, 0);
+    }
+    tp = tc + 1;
+    want_p(P_COMMA);
+    let k = ce_value(ce_expr(1));
+    want_p(P_COMMA);
+    let w = ce_value(ce_expr(1));
+    want_p(P_COMMA);
+    if sf_tk(tp) != TK_STR || k == 0 || k >= T0_U64_MAX || w >= T0_U64_MAX {
+        t0_fail(60);
+    }
+    let tr = tp;
+    if tr >= MAX_TOK - 1 {
+        fail_at(1, 0);
+    }
+    if tok_len[tr] == 0 {
+        t0_fail(60);
+    }
+    mm_pfg = tc + 1;
+    mm_pfk = k;
+    mm_pfw = w;
+    mm_pfr = tr + 1;
+    tp = tr + 1;
+    want_p(P_RP);
+    return 0;
+}
+
+@total fn mm_res_attr(name: u64) -> u64 {
+    if mm_pfg == 0 || mm_pfr == 0 {
+        mm_pfg = 0;
+        return 0;
+    }
+    if mm_nrc >= MM_RC {
+        t0_fail(60);
+    }
+    let i = mm_nrc;
+    mm_rcg[i] = name;
+    mm_rct[i] = mm_pfg - 1;
+    mm_rck[i] = mm_pfk;
+    mm_rcw[i] = mm_pfw;
+    mm_rcr[i] = mm_pfr - 1;
+    mm_nrc = i + 1;
+    mm_pfg = 0;
+    return 0;
+}
+
+// Whether function h holds "v = v + 1;".
+fn mm_res_inc(h: u64, v: u64) -> u64 {
+    if h >= SF_FN {
+        fail_at(1, 0);
+    }
+    let t = sf_bs[h];
+    let e = sf_be[h];
+    if t == 0 || e > MAX_TOK - 8 {
+        return 0;
+    }
+    while t < e fuel MAX_TOK {
+        if sf_tk(t) == TK_IDENT && sf_tv(t) == v && sf_isp(t + 1, P_EQ) && sf_tk(t + 2) == TK_IDENT && sf_tv(t + 2) == v && sf_isp(t + 3, P_PLUS) && sf_tk(t + 4) == TK_NUM && sf_tv(t + 4) == 1 && sf_isp(t + 5, P_SEMI) {
+            return 1;
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// The first statement "if N >= CAP { ... return ...; }" of [s, e) in h, at
+// the range's own level (N == v, or with v SF_NONE any N that h
+// increments): its "if" (CAP's form in scratch MM_WE, its line mm_rgl),
+// else SF_NONE.
+fn mm_res_guard(h: u64, s: u64, e: u64, v: u64) -> u64 {
+    if e > MAX_TOK - 4 {
+        return SF_NONE;
+    }
+    let j = s;
+    let steps = 0;
+    while steps < MAX_TOK && j < e fuel MAX_TOK {
+        steps = steps + 1;
+        if sf_isp(j, P_LB) || sf_isp(j, P_LP) || sf_isp(j, P_LS) {
+            let m = sf_match(j);
+            if m <= j {
+                return SF_NONE;
+            }
+            j = m;
+        } else if sf_iskw(j, S_IF) && sf_tk(j + 1) == TK_IDENT && sf_isp(j + 2, P_GE) {
+            let n = sf_tv(j + 1);
+            let lb = mm_body(j, e);
+            if lb != SF_NONE && lb > j + 3 && mm_ereturn(lb) && (n == v || (v == SF_NONE && mm_res_inc(h, n))) {
+                mm_arg(h, j + 3, lb, MM_WE);
+                mm_rgl = sf_tl(j);
+                return j;
+            }
+        }
+        j = j + 1;
+    }
+    return SF_NONE;
+}
+
+// The "{" of the innermost block of h holding t, else SF_NONE.
+fn mm_res_open(h: u64, t: u64) -> u64 {
+    if h >= SF_FN {
+        fail_at(1, 0);
+    }
+    let b = sf_bs[h];
+    if t >= MAX_TOK || b == 0 || t <= b {
+        return SF_NONE;
+    }
+    let j = t;
+    let d = 0;
+    while j > b fuel MAX_TOK {
+        j = j - 1;
+        if sf_isp(j, P_RB) {
+            d = sf_sadd(d, 1);
+        } else if sf_isp(j, P_LB) {
+            if d == 0 {
+                return j;
+            }
+            d = d - 1;
+        }
+    }
+    return b;
+}
+
+// The capacity of the increment of counter c at t in h: 1 with its form
+// in scratch MM_WE (its guard's line mm_rgl), else 0.
+fn mm_res_cap(h: u64, t: u64, c: u64) -> u64 {
+    if h >= SF_FN {
+        fail_at(1, 0);
+    }
+    let b0 = sf_bs[h];
+    if b0 >= MAX_TOK {
+        return 0;
+    }
+    let lb = mm_res_open(h, t);
+    if lb == SF_NONE || lb < 2 {
+        return 0;
+    }
+    if sf_iskw(lb - 1, S_ELSE) && sf_isp(lb - 2, P_RB) {
+        // a free list's else: "if E != 0 { ... } else { ... C = C + 1; }"
+        let li = mm_res_open(h, lb - 2);
+        if li != SF_NONE && li >= 4 && li < lb && sf_isp(li - 2, P_NE) && sf_tk(li - 1) == TK_NUM && sf_tv(li - 1) == 0 && sf_tk(li - 3) == TK_IDENT && sf_iskw(li - 4, S_IF) {
+            let gi = mm_res_guard(h, b0 + 1, li - 4, SF_NONE);
+            if gi != SF_NONE {
+                return 1;
+            }
+        }
+    }
+    let g2 = mm_res_guard(h, lb + 1, t, c);
+    return g2 != SF_NONE;
+}
+
+// Whether h names global g or calls a function that does.
+fn mm_res_link(h: u64, g: u64) -> u64 {
+    if h >= SF_FN {
+        fail_at(1, 0);
+    }
+    let t = sf_bs[h];
+    let e = sf_be[h];
+    if t == 0 || e > MAX_TOK - 2 {
+        return 0;
+    }
+    while t < e fuel MAX_TOK {
+        if sf_tk(t) == TK_IDENT && sf_tv(t) == g {
+            return 1;
+        }
+        if sf_tk(t) == TK_IDENT && sf_isp(t + 1, P_LP) && sf_user(sf_tv(t)) {
+            let a = sf_fn_of(sf_tv(t));
+            if a >= SF_FN {
+                fail_at(1, 0);
+            }
+            let u = sf_bs[a];
+            let ue = sf_be[a];
+            if u != 0 && ue <= MAX_TOK - 2 {
+                while u < ue fuel MAX_TOK {
+                    if sf_tk(u) == TK_IDENT && sf_tv(u) == g {
+                        return 1;
+                    }
+                    u = u + 1;
+                }
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+// Counter c of claim i (mapping global g): 1 with its capacity's form in
+// claim i's scratch, else 0 (mm_rbad: where it failed).
+fn mm_res_counter(i: u64, c: u64, g: u64) -> u64 {
+    let b = mm_wb(MM_WRC + i);
+    let n = 0;
+    let link = 0;
+    let f = 0;
+    while f < n_fl && f < SF_FN fuel SF_FN {
+        let t = sf_bs[f];
+        let e = sf_be[f];
+        if t != 0 && e <= MAX_TOK - 8 {
+            while t < e fuel MAX_TOK {
+                if t > 0 && sf_tk(t) == TK_IDENT && sf_tv(t) == c && sf_isp(t + 1, P_EQ) && !sf_isp(t - 1, P_DOT) {
+                    if mm_haslet(f, c) {
+                        mm_rbad = t + 1;
+                        return 0;
+                    }
+                    if !(sf_tk(t + 2) == TK_IDENT && sf_tv(t + 2) == c && sf_isp(t + 3, P_PLUS) && sf_tk(t + 4) == TK_NUM && sf_tv(t + 4) == 1 && sf_isp(t + 5, P_SEMI)) {
+                        mm_rbad = t + 1;
+                        return 0;
+                    }
+                    if mm_res_cap(f, t, c) == 0 {
+                        mm_rbad = t + 1;
+                        return 0;
+                    }
+                    if mm_isc(mm_wb(MM_WE)) && mm_rcgl[i] == 0 {
+                        // held by a constant: the line the claim fails on
+                        mm_rcgl[i] = mm_rgl;
+                    }
+                    mm_maxin(b, mm_wb(MM_WE));
+                    n = sf_sadd(n, 1);
+                    if mm_res_link(f, g) {
+                        link = 1;
+                    }
+                }
+                t = t + 1;
+            }
+        }
+        f = f + 1;
+    }
+    if n == 0 || link == 0 {
+        mm_rbad = mm_rct[i] + 1;
+        return 0;
+    }
+    return 1;
+}
+
+// Claim i before the walk: 1 when it holds (its resident form in its
+// scratch), else 214 where it fails.
+fn mm_res_one(i: u64) -> u64 {
+    if i >= MM_RC || i >= MM_W - MM_WRC {
+        fail_at(1, 0);
+    }
+    let line = sf_tl(mm_rct[i]);
+    let g = mm_rcg[i];
+    if g >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    let ga = mm_gsa[g];
+    if ga < 2 || ga == SF_NONE || ga > MAX_TOK - 1 || sf_tk(ga - 1) != TK_IDENT || !sf_isp(ga, P_LP) {
+        sf_viol(214, line);
+        return 0;
+    }
+    mm_rcm[i] = ga;
+    let c = sf_ts(mm_rct[i]);
+    let b = mm_wb(MM_WRC + i);
+    mm_zero(b);
+    mm_rcgl[i] = 0;
+    let k = mm_inp[c];
+    if k != 0 {
+        mm_put(b, k, MM_ONE);
+    } else {
+        mm_rbad = 0;
+        if gv_def[c] == 0 || mm_res_counter(i, c, g) == 0 {
+            if mm_rbad > 0 && mm_rbad <= MAX_TOK {
+                line = sf_tl(mm_rbad - 1);
+            }
+            sf_viol(214, line);
+            return 0;
+        }
+        if mm_isc(b) {
+            if mm_rcgl[i] != 0 {
+                line = mm_rcgl[i];
+            }
+            sf_viol(214, line);
+            return 0;
+        }
+    }
+    let r = mm_wb(MM_WE);
+    mm_zero(r);
+    mm_addk(r, b, mm_rck[i]);
+    mm_put(r, 0, sf_sadd(mm_at(r, 0), sf_sadd(mm_rcw[i], 4095)));
+    mm_copy(b, r);
+    mm_rcok[i] = 1;
+    return 1;
+}
+
+// Before the walk (after mm_prep and the scratch zeroed).
+fn mm_res_prep() -> u64 {
+    mm_rsub = 0;
+    let i = 0;
+    while i < mm_nrc && i < MM_RC fuel MM_RC {
+        mm_rcok[i] = 0;
+        mm_rcs[i] = 0;
+        mm_rcv[i] = 0;
+        mm_res_one(i);
+        i = i + 1;
+    }
+    return 0;
+}
+
+// mm_take's once site at t (anonymous mappings c, m times): a claimed
+// mapping's bytes come out of the resident bound and its resident form
+// goes in.
+fn mm_res_take(t: u64, c: u64, m: u64) -> u64 {
+    let i = 0;
+    while i < mm_nrc && i < MM_RC fuel MM_RC {
+        if mm_rcok[i] == 1 && mm_rcm[i] == t + 1 && mm_isc(c) && i < MM_W - MM_WRC {
+            let s = sf_smul(mm_at(c, 0), m);
+            mm_rcs[i] = sf_sadd(mm_rcs[i], s);
+            mm_rsub = sf_sadd(mm_rsub, s);
+            mm_addk(mm_wb(MM_WRX), mm_wb(MM_WRC + i), m);
+            let v = sf_smul(mm_num(mm_wb(MM_WRC + i), SF_NONE), m);
+            if v > s {
+                v = s;
+            }
+            mm_rcv[i] = sf_sadd(mm_rcv[i], v);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// After the totals: the resident bound (the mapped one when nothing is
+// claimed); 214 for a claim whose mapping was not counted once.
+fn mm_res_fin() -> u64 {
+    mm_rtot = mm_tot;
+    mm_rmaps = mm_maps;
+    if mm_nrc == 0 {
+        return 0;
+    }
+    let rt = mm_wb(MM_WRT);
+    mm_copy(rt, mm_wb(MM_WT + 1));
+    let c0 = mm_at(rt, 0);
+    if c0 < SF_INF && c0 >= mm_rsub {
+        mm_put(rt, 0, c0 - mm_rsub);
+    }
+    mm_addk(rt, mm_wb(MM_WRX), 1);
+    let i = 0;
+    let add = 0;
+    while i < mm_nrc && i < MM_RC fuel MM_RC {
+        if mm_rcok[i] == 1 && mm_rcs[i] == 0 {
+            sf_viol(214, sf_tl(mm_rct[i]));
+        }
+        add = sf_sadd(add, mm_rcv[i]);
+        i = i + 1;
+    }
+    if mm_maps < SF_INF && mm_maps >= mm_rsub {
+        mm_rmaps = sf_sadd(mm_maps - mm_rsub, add);
+        let tot = sf_sadd(data_size, asm_len);
+        tot = sf_sadd(tot, MM_STACK);
+        tot = sf_sadd(tot, mm_arena);
+        mm_rtot = sf_sadd(tot, mm_rmaps);
+    }
+    return 0;
+}
+
+// mem0's lines: "mem resident B maps M", its form when it names an input,
+// and per claim "mem fill G line L mapped S resident R by C [cap line L]".
+fn mm_res_report() -> u64 {
+    if mm_nrc == 0 {
+        return 0;
+    }
+    mm_rputw(0);
+    mm_putv(mm_rtot);
+    mm_putw(5);
+    mm_putv(mm_rmaps);
+    put('\n');
+    if mm_isc(mm_wb(MM_WRT)) == 0 {
+        mm_rputw(1);
+        mm_putform(mm_wb(MM_WRT));
+        put('\n');
+    }
+    let i = 0;
+    while i < mm_nrc && i < MM_RC fuel MM_RC {
+        mm_rputw(2);
+        sf_put_name(mm_rcg[i]);
+        mm_rputw(3);
+        put_num(sf_tl(mm_rct[i]));
+        mm_rputw(4);
+        mm_putv(mm_rcs[i]);
+        mm_rputw(5);
+        if mm_rcok[i] == 1 && mm_rcs[i] != 0 {
+            mm_putv(mm_rcv[i]);
+        } else {
+            mm_putw(7);
+        }
+        mm_rputw(6);
+        sf_put_name(sf_ts(mm_rct[i]));
+        if mm_rcgl[i] != 0 {
+            mm_rputw(7);
+            put_num(mm_rcgl[i]);
+        }
+        if mm_rcok[i] == 1 && i < MM_W - MM_WRC {
+            mm_rputw(8);
+            mm_putform(mm_wb(MM_WRC + i));
+        }
+        put('\n');
+        i = i + 1;
     }
     return 0;
 }

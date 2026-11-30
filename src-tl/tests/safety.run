@@ -939,3 +939,11 @@ check0 < tests/safety/ok_mem_bound.tl => tests/safety/ok_mem_bound.report
 !1 check0 < tests/safety/reject_mem_over.tl => tests/safety/reject_mem_over.report
 !1 mem0 < tests/safety/reject_mem_unbounded.tl => tests/safety/reject_mem_unbounded.mem
 !1 check0 < tests/safety/reject_mem_unbounded.tl => tests/safety/reject_mem_unbounded.report
+# Resident bounds (tl0c/mem.tl @mem_fill): a fixed mapping counted at its
+# fill counter's capacity (an input) in the resident bound, which main's
+# @mem_budget checks; 214 when the counter is held only by a constant.
+build0 < tests/safety/ok_mem_fill.tl
+mem0 < tests/safety/ok_mem_fill.tl => tests/safety/ok_mem_fill.mem
+check0 < tests/safety/ok_mem_fill.tl => tests/safety/ok_mem_fill.report
+!1 mem0 < tests/safety/reject_mem_fill.tl => tests/safety/reject_mem_fill.mem
+!1 check0 < tests/safety/reject_mem_fill.tl => tests/safety/reject_mem_fill.report

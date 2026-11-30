@@ -1,0 +1,6 @@
+mem bound 75503432 data 72 text 1793 stack 8388608 arena 0 maps 67112959 files 0 sites 1 trusted_sys 0 call2 0 forks 0 budget 16777216
+mem init 75503432 arena 0 maps 67112959 files 0
+mem resident 75503432 maps 67112959
+mem fill tab line 11 mapped 0 resident unbounded by hw cap line 31
+violation 214 line 31
+violation 212 line 56
