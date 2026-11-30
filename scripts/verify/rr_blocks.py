@@ -20,6 +20,9 @@ tempo's tempo-reth import (scripts/verify/rust_replay.sh).
   python3 -I rr_blocks.py tamper OUTDIR N FIELD OUT.br
       Blocks 1..N of a split chain as a .br, block N's FIELD (state_root,
       tx_root, receipts_root or logs_bloom) changed: a negative control.
+  python3 -I rr_blocks.py tie OUTDIR/index.tsv BLOCKS.jsonl
+      load_sum.py's RPC blocks (blocks-<phase>.jsonl) against the chain: same
+      tx count and gas used at every height RPC served.
   python3 -I rr_blocks.py txs OUTDIR N
       Block N's transactions: index, type, tx hash, bytes (for a divergence).
 Stdlib only (keccak256 in pure Python: header and tx hashes only).
@@ -250,11 +253,44 @@ def tamper(outdir, n, field, dst):
     return 0
 
 
+def tie(index, blocks):
+    """The blocks load_sum.py counted over RPC (its blocks-<phase>.jsonl:
+    number, txs, gas) against the split chain's index.tsv: every RPC height
+    must be in the replayed chain with the same tx count and gas used."""
+    ix = {}
+    with open(index) as fh:
+        next(fh)
+        for line in fh:
+            p = line.rstrip('\n').split('\t')
+            ix[int(p[0])] = (int(p[9]), int(p[6]))
+    import json
+    n = bad = txs = 0
+    first = None
+    with open(blocks) as fh:
+        for line in fh:
+            if not line.strip():
+                continue
+            b = json.loads(line)
+            k = int(b['number'])
+            n += 1
+            txs += int(b['txs'])
+            got = ix.get(k)
+            if got is None or got[0] != int(b['txs']) or got[1] != int(b['gas']):
+                bad += 1
+                if first is None:
+                    first = (k, b['txs'], b['gas'], got)
+    print('rr_blocks: tie: %d RPC blocks (%d txs), %d differ from the chain%s' % (
+        n, txs, bad, '' if first is None else ' (first: height %d rpc txs %s gas %s, chain %s)' % first))
+    return 1 if bad or n == 0 else 0
+
+
 def main(a):
     if len(a) >= 4 and a[0] == 'split' and a[1] in ('--store', '--br'):
         return split(a[1], a[2], a[3], '--checksum' in a[4:])
     if len(a) == 5 and a[0] == 'tamper' and a[3] in FIELDS:
         return tamper(a[1], int(a[2]), a[3], a[4])
+    if len(a) == 3 and a[0] == 'tie':
+        return tie(a[1], a[2])
     if len(a) == 3 and a[0] == 'txs':
         return txs(a[1], int(a[2]))
     print(__doc__, file=sys.stderr)
