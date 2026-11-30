@@ -18,6 +18,47 @@ load on one lone validator each.
 - **Networked:** N3b's 2.15x reproduces on its harness (29,228 vs 13,282) but its Rust arm was untuned; against the tuned arm disk3 is 1.69x (28,949 vs 17,080), load-generator-bound. Public-mix: disk3 0.45x Rust at a matched 6k offer.
 - **CPU per transaction** in rows below (node CPU over the run / (tx/s x 60 s)) includes startup and drain: over the counted window it is 45% lower on the same run (75.7 vs 109.7 us/tx). Quote load_<phase>.cpu_us_tx.
 
+## Review finding: admission's balance refresh from the kernel's cache (2026-11-30; measured, not landed)
+
+The finding: at each finalization the leader read each finalized sender's pathUSD balance again from the state
+for admission's balance cell (xe_in.tl xin_lref -> xe_seam_node.tl xsn_bal_read: the account, a keccak and a slot
+read), right after the kernel had written that balance. Real: on the bench box the refresh (xsa_flush, inclusive)
+was 1.16% of L's samples, 0.16 µs/tx at 13.7 µs/tx. Measured on one m4-metal-large (FRA), base bfebaec0 and that
+base + the change (both trees from its tarball), xe in memory, TL_XE_SRC=1 TL_RPCW=8 TL_XE=3 TL_FULL_R3=1
+TL_FULL_R3_W=4 TL_PAR=0 TL_WARM_BUILD=0 TL_BS_W=1, MEM_CAP=24G, tip20 150k offered on bloat1gf, cold phase 60 s,
+xe_box.sh run; tx/s landed from the P lines, L µs/tx from loadprof breakdown.py serial_us_tx, shares from perf -g
+on L's thread (25 s a run, every arm). All 21 runs' chains were replayed all_ok, every root checked, by a
+STATE_FILES=full verifier packed at the base with FULL_R3=0 and run without TL_FULL_R3. None of its logs has
+'state_full: r3 roots'.
+
+| arm (interleaved with base on the same box) | landed tx/s (runs) | L µs/tx (runs) | refresh share of L | refreshes from the cache |
+|---|---|---|---|---|
+| base bfebaec0 (9 runs) | 71,831 [69,026..72,947] | 13.74 [13.51..14.36] | 1.16% (0.16 µs/tx) | none |
+| as proposed: the cache's value taken as refs go back (3) | 71,426 [70,426, 71,564, 72,289] | 13.80 [13.64..13.98] | 1.16% | 0.1% of refs (x3_pubt 4.3M of 4.3M missed) |
+| seal-time snapshot per ref (3) | 73,093 [72,430..73,539] | 13.48 [13.38..13.60] | 0.90% (snapshot 0.72%) | 96-98% |
+| seal-time snapshot once a seal a sender (3) | 70,265 [67,951, 73,479, 69,366] | 14.09 [13.42, 14.26, 14.59] | 0.33% (0.05 µs/tx) | 96-99% |
+
+- The finding as proposed doesn't work under load. When a block's refs go back (the next proposal's
+  xe_fin_poll), the finalized tip is behind the block the cache reflects, so the cache's value is not the
+  committed one that xsn_bal_read reads at the finalized tip (voter.tl vt_rewind_rec) for 99.9% of refs. It only
+  held on the small lone tests (tests/xe/in.sh).
+- The change (branch xe-rv-bal, d2e42da0): at each seal, right after x3_sealed while the cache is that block's post-state (xin_lsealed), the
+  leader keeps each sender's balance from its pathUSD cell (once a seal a sender) when the cell is the state's:
+  filled this epoch and kept since, with the general segment's writes refreshed by x3_inv; no code, under 2^128, and
+  not a fixed account or the fee manager (xe_x3.tl x3_bal_pub). xin_lref publishes that balance when the ref's
+  block is the finalized tip (x3_ser_tip, by digest), and otherwise reads the state as before. That leaves
+  xsn_bal_read off the refresh path: refresh plus snapshot fell from 1.16% to 0.33% of L (-0.11 µs/tx).
+- End to end, the effect is below this box's run-to-run spread. Base L µs/tx spanned 13.51-14.36 over 9 runs, and
+  the deduped arm's three runs were 13.42, 14.26 and 14.59, so no tx/s or L µs/tx gain is claimed; the perf share
+  is the measurement that resolves it.
+- Correctness: TL_XE3_PUBCHK=1 compares every published balance with xsn_bal_read at the refresh and counts any
+  difference on the XP line (x3_pbad). The check-mode run of each arm compared 593,873 (per-ref) and 617,208
+  (deduped) refreshes; on the box that build still halted on a difference, and no run halted. As the refs go back
+  while the cache is the tip's, it also checks the cache against the state in the offline builder:
+  tests/node/xe_x3's mix, t15mix, noacct, decoy, cap, evm and r3mix compared 772-1,556 senders each, with 0
+  differences. tests/xe/in.sh passed with the check on.
+- Not landed: main's 72e6685d (#824) has since taken the keccak and the index lookup out of the same refresh (the record's XR_IDX and xi's XA_BKEY) and removed the leader's seal pass (xin_lsealed) that the snapshot used. Rebasing would add a per-seal pass over the block's refs back onto L, to save only the remaining two state reads. That remainder needs its own A/B against #824 before it is worth the code.
+
 ## xe over disk3 against xe in memory at X-M4's settings: the disk tier costs L 4.7 µs/tx (2026-11-30)
 
 One m4-metal-large (AMS, EPYC 9254; clock gate 4,059-4,060 MHz before every run), main 8202b934, scripts/engine/xe_box.sh
