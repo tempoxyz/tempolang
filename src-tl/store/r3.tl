@@ -5759,19 +5759,22 @@ var r3_stat_every: u64;
     }
     w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
-        if r3_remote == 1 {
-            // another process's worker: until it left on the STOP (or is
-            // gone), at most about 10 s, then killed
-            let t = 0;
-            while r3_wdead(w) == 0 && t < 10000 fuel 10000 {
-                r3s_wait(mpt_sl(r3_sh(), R3_SHB, 1024 * w + R3_C_GONE, 8), 0, 1000000);
-                t = t + 1;
-            }
-            if r3_wdead(w) == 0 {
+        // until the worker left on the STOP (or is gone), at most about
+        // 10 s, then killed: a worker waiting on one that died (a halt)
+        // never reads its STOP
+        let t = 0;
+        while r3_wdead(w) == 0 && t < 10000 fuel 10000 {
+            r3s_wait(mpt_sl(r3_sh(), R3_SHB, 1024 * w + R3_C_GONE, 8), 0, 1000000);
+            t = t + 1;
+        }
+        if r3_wdead(w) == 0 {
+            if r3_remote == 1 {
+                // another process's worker
                 r3s_kill(r3_shr(1024 * w + R3_C_PID), 9);
+            } else if r3_pid[w] != 0 {
+                r3s_kill(r3_pid[w], 9);
+                r3s_reap(r3_pid[w], 0);
             }
-        } else {
-            r3s_reap(r3_pid[w], 0);
         }
         w = w + 1;
     }
