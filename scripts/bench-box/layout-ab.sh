@@ -37,7 +37,12 @@
 # miss rate and frontend share of empty dispatch slots derived. The events
 # share the core's counters (multiplexed and scaled by perf).
 #
-# usage: scripts/bench-box/layout-ab.sh <ref a> <ref b>   (from the repository root)
+# usage: scripts/bench-box/layout-ab.sh <arm a> <arm b>   (from the repository root)
+#   an arm is <ref> (that tree, built by its own seed/tlc) or <ref>@<seed ref>
+#   (that tree built by the other ref's seed/tlc: two compilers on one
+#   source tree, e.g. fff869b7c@fff869b7c fff869b7c@7adeab03a, when a
+#   branch's seed cannot compile newer sources); TL0C_A / TL0C_B (a
+#   compiler file) override an arm's compiler the same way
 # env: N (rounds, default 8), PADS (default "0 16 32 48"), K and PAD_SEED
 #      (K > 0 with PADS unset: 0 and K - 1 random multiples of 16 below
 #      4096 from PAD_SEED, default 1), LAYOUT_A / LAYOUT_B (the arm's other
@@ -47,7 +52,13 @@
 #      SYNTH_ACCOUNTS (as ab.sh's), CPU (xe_kern's core, default 2), XK_TXS
 #      (1000000), XK_ACCTS ("20000"), XK_PF (8), XK_HUGE (1: 2 MiB pages
 #      when sudo -n can reserve them), BUILD_PAR (parallel builds, default
-#      4), BUILD_ONLY=1, SHUFFLE_SEED (default 1).
+#      4), BUILD_ONLY=1, SHUFFLE_SEED (default 1), SERVER_ID (the box's
+#      id, printed in the header with each run's MHz), ANNOTATE (function
+#      names, e.g. "xe_tx xe_batch": after the rounds, one xe_kern run per
+#      arm at the first pad under perf record for each of ANN_EVENTS
+#      (default cycles:u), and each function's disassembly with its samples
+#      per instruction in O/annotate-<arm>-<event>-<fn>.txt, from tlc build0
+#      syms' addresses: tl0c's ELF has no symbol table for perf annotate).
 #
 # A ref whose tlc build0 predates the layout options builds the same bytes
 # at every pad; that stops the run (rebase it onto a main that has them, or
@@ -75,11 +86,28 @@ key_of() { echo "$1" | tr -c 'A-Za-z0-9=\n' '_' | sed 's/TL_//g; s/^$/default/';
 
 # --- the trees, keyed by commit (ab.sh's worktrees) ---
 git fetch -q origin '+refs/heads/*:refs/remotes/origin/*' '+refs/pull/*/head:refs/remotes/pr/*' 2> /dev/null || true
-SA=$(git rev-parse --verify "$A^{commit}"); SB=$(git rev-parse --verify "$B^{commit}")
+SA=$(git rev-parse --verify "${A%%@*}^{commit}"); SB=$(git rev-parse --verify "${B%%@*}^{commit}")
 for s in $SA $SB; do [ -d "$WORK/src/$s" ] || git worktree add -q --detach "$WORK/src/$s" "$s" >&2; done
 sha_of() { if [ "$1" = a ]; then echo "$SA"; else echo "$SB"; fi; }
+# the arm's compiler: TL0C_A / TL0C_B, else <seed ref>'s seed/tlc, else
+# empty (the tree's own seed/tlc)
+comp_for() { # comp_for <arm spec> <override>
+  local seed c
+  if [ -n "$2" ]; then [ -x "$2" ] || { echo "layout-ab.sh: no compiler $2" >&2; exit 2; }; echo "$2"; return; fi
+  case $1 in *@*) ;; *) return;; esac
+  seed=$(git rev-parse --verify "${1#*@}^{commit}"); c=$WORK/tl0c/$seed/tlc
+  if [ ! -x "$c" ]; then mkdir -p "${c%/*}"; git show "$seed:seed/tlc" > "$c.tmp" && chmod +x "$c.tmp" && mv "$c.tmp" "$c"; fi
+  echo "$c"
+}
+CA=$(comp_for "$A" "${TL0C_A:-}"); CB=$(comp_for "$B" "${TL0C_B:-}")
+comp_of() { if [ "$1" = a ]; then echo "$CA"; else echo "$CB"; fi; }
+ckey() { local c; c=$(comp_of "$1"); [ -z "$c" ] || echo "-c$(sha256sum < "$c" | cut -c1-12)"; }
 # bin_of <arm> <pad>: the arm's build directory at that pad
-bin_of() { echo "$WORK/lbin/$(sha_of "$1")/$(key_of "$(lay_of "$1")")-p$2"; }
+bin_of() { echo "$WORK/lbin/$(sha_of "$1")$(ckey "$1")/$(key_of "$(lay_of "$1")")-p$2"; }
+# mhz <cpu list>: the mean current clock of those CPUs
+mhz() { local c f s=0 n=0; for c in $(echo "$1" | tr ',' '\n' | awk -F- 'NF == 2 { for (i = $1; i <= $2; i++) print i; next } { print $1 }'); do
+  f=$(cat /sys/devices/system/cpu/cpu$c/cpufreq/scaling_cur_freq 2> /dev/null || echo 0); s=$((s + f)); n=$((n + 1)); done
+  [ "$n" -gt 0 ] && [ "$s" -gt 0 ] && echo $((s / n / 1000)) || awk '/^cpu MHz/ { s += $4; n++ } END { printf "%d", n ? s / n : 0 }' /proc/cpuinfo; }
 
 # --- builds: every (arm, pad), BUILD_PAR at once ---
 build_one() { # build_one <arm> <pad>
@@ -87,7 +115,7 @@ build_one() { # build_one <arm> <pad>
   d=$(bin_of "$arm" "$pad"); t=$WORK/src/$(sha_of "$arm"); mkdir -p "$d"
   case " $MODES " in *" replay "*)
     if [ ! -x "$d/nf" ]; then
-      (cd "$t" && env $(lay_of "$arm") TL_TEXT_PAD="$pad" STATE_FILES=full sh scripts/node-follow/build.sh tests/crypto/tlc.sh "$d/nf.tmp" > "$d/nf.log" 2>&1) \
+      (cd "$t" && env $(lay_of "$arm") TL0C="$(comp_of "$arm")" TL_TEXT_PAD="$pad" STATE_FILES=full sh scripts/node-follow/build.sh tests/crypto/tlc.sh "$d/nf.tmp" > "$d/nf.log" 2>&1) \
         || { echo "layout-ab.sh: arm $arm pad $pad follower build failed: $(tail -3 "$d/nf.log")" >&2; return 1; }
       mv "$d/nf.tmp" "$d/nf"
     fi;;
@@ -96,7 +124,7 @@ build_one() { # build_one <arm> <pad>
     if [ ! -x "$d/xkb" ]; then
       files=$(sed -n 's/^sh scripts\/build0.sh -o "\$T\/xkb" \(.*\) || .*/\1/p' "$t/scripts/engine/xe_kern.sh")
       [ -n "$files" ] || { echo "layout-ab.sh: no xkb build line in $t/scripts/engine/xe_kern.sh" >&2; return 1; }
-      (cd "$t" && env $(lay_of "$arm") TL_TEXT_PAD="$pad" sh scripts/build0.sh -o "$d/xkb.tmp" $files > "$d/xkb.log" 2>&1 && "$d/xkb.tmp" 1 >> "$d/xkb.log" 2>&1) \
+      (cd "$t" && env $(lay_of "$arm") TL0C="$(comp_of "$arm")" TL_TEXT_PAD="$pad" sh scripts/build0.sh -o "$d/xkb.tmp" $files > "$d/xkb.log" 2>&1 && "$d/xkb.tmp" 1 >> "$d/xkb.log" 2>&1) \
         || { echo "layout-ab.sh: arm $arm pad $pad xe_kern build or check failed: $(tail -3 "$d/xkb.log")" >&2; return 1; }
       mv "$d/xkb.tmp" "$d/xkb"
     fi;;
@@ -125,7 +153,8 @@ done
 
 ID=$(date -u +%Y%m%dT%H%M%SZ)-layout-${SA:0:8}-${SB:0:8}; O=$WORK/runs/$ID; mkdir -p "$O"; RES=$O/results
 {
-  echo "layout-ab a=$A ($SA)${LAYOUT_A:+ layout: $LAYOUT_A}${ENV_A:+ env: $ENV_A} b=$B ($SB)${LAYOUT_B:+ layout: $LAYOUT_B}${ENV_B:+ env: $ENV_B}"
+  echo "layout-ab a=$A ($SA)${CA:+ tl0c: $(sha256sum < "$CA" | cut -c1-12)}${LAYOUT_A:+ layout: $LAYOUT_A}${ENV_A:+ env: $ENV_A} b=$B ($SB)${CB:+ tl0c: $(sha256sum < "$CB" | cut -c1-12)}${LAYOUT_B:+ layout: $LAYOUT_B}${ENV_B:+ env: $ENV_B}"
+  echo "server id=${SERVER_ID:-unset} mhz_all=$(mhz "0-$((P - 1))") mhz_replay=$(mhz "0-$((RC - 1))") mhz_xe=$(mhz "$CPU") max_mhz=$(( $(cat /sys/devices/system/cpu/cpu$CPU/cpufreq/cpuinfo_max_freq 2> /dev/null || echo 0) / 1000 ))"
   echo "box host=$(hostname) cpus=$P mem_gb=$(free -g | awk '/^Mem/ { print $2 }') cpu=\"$(awk -F': ' '/^model name/ { print $2; exit }' /proc/cpuinfo)\" kernel=$(uname -r) governor=$(cat /sys/devices/system/cpu/cpu$CPU/cpufreq/scaling_governor 2> /dev/null || echo unknown)"
   echo "settings N=$N pads=\"$PADS\" modes=\"$MODES\" replay_cores=$RC synth=${BLOCKS}x$TXS/$SACC xe_kern=cpu$CPU/txs$XK_TXS/accts\"$XK_ACCTS\"/pf$XK_PF/huge$XK_HUGE perf=$PERF"
 } | tee "$O/header"
@@ -168,7 +197,7 @@ replay() { # replay <arm> <pad> <round>
   g() { echo "$sm" | tr ' ' '\n' | sed -n "s/^$1=//p"; }
   [ "$(g all_ok)" = "$nb" ] && [ "$(g state_ok)" = "$nb" ] && [ "$(g rcpt_ok)" = "$nb" ] && [ "$(g bloom_ok)" = "$nb" ] || v=0
   m=$(awk -v x="$(g mgas_per_s_x100)" 'BEGIN { printf "%.1f", x / 100 }')
-  echo "replay $arm $pad $r $m $v all_ok=$(g all_ok)/$nb wall_ms=$(g wall_ms)" | tee -a "$RES"
+  echo "replay $arm $pad $r $m $v all_ok=$(g all_ok)/$nb wall_ms=$(g wall_ms) mhz=$(mhz "0-$((RC - 1))")" | tee -a "$RES"
 }
 
 # --- xe_kern: the kernel binary, one run per account count ---
@@ -192,7 +221,7 @@ xe_kern() { # xe_kern <arm> <pad> <round>
     line=$(env $(env_of "$arm") "${PRE[@]}" taskset -c "$CPU" "$(bin_of "$arm" "$pad")/xkb" 0 "$XK_TXS" "$a" "$XK_PF" 7 "$XK_HUGE" 1 1 1 0 2>&1 | grep '^xe_kern bench=kernel' | tail -1) || v=0
     ns=$(echo "$line" | tr ' ' '\n' | sed -n 's/^ns_tx=//p'); [ -n "$ns" ] || { ns=0; v=0; }
     echo "$line" | grep -q ' inv=0' || v=0
-    echo "xe_kern-a$a $arm $pad $r $ns $v $(echo "$line" | tr ' ' '\n' | grep -E '^(huge|ok|inv)=' | paste -sd' ' -)" | tee -a "$RES"
+    echo "xe_kern-a$a $arm $pad $r $ns $v $(echo "$line" | tr ' ' '\n' | grep -E '^(huge|ok|inv)=' | paste -sd' ' -) mhz=$(mhz "$CPU")" | tee -a "$RES"
   done
 }
 
@@ -200,7 +229,7 @@ xe_kern() { # xe_kern <arm> <pad> <round>
 xe_sys() { # xe_sys <arm> <pad> <round>
   local arm=$1 pad=$2 r=$3 t lg=$O/xe_sys-$1-$2-$3.log
   t=$WORK/src/$(sha_of "$arm")
-  (cd "$t" && env $(lay_of "$arm") $(env_of "$arm") TL_TEXT_PAD="$pad" N=1 LANGS=tl BENCHES="${XS_BENCHES:-probe bal}" sh scripts/engine/xe_sys.sh > "$lg" 2>&1) || true
+  (cd "$t" && env $(lay_of "$arm") $(env_of "$arm") TL0C="$(comp_of "$arm")" TL_TEXT_PAD="$pad" N=1 LANGS=tl BENCHES="${XS_BENCHES:-probe bal}" sh scripts/engine/xe_sys.sh > "$lg" 2>&1) || true
   awk -v arm="$arm" -v pad="$pad" -v r="$r" '$1 == "xe_sys" && / lang=tl / && / ns_med=/ {
       k = ""; v = ""
       for (i = 2; i <= NF; i++) { split($i, kv, "="); if (kv[1] == "ns_med") v = kv[2]; else if (kv[1] != "N" && kv[1] != "range" && kv[1] != "lang" && kv[1] !~ /^(got|huge_mb|round)$/) k = k (k == "" ? "" : ":") kv[2] }
@@ -217,8 +246,42 @@ for r in $(seq 0 $((N - 1))); do
     echo "$order" | while read -r arm pad; do "$m" "$arm" "$pad" "$r"; done
   done
 done
+# --- annotate: samples per instruction of the named functions ---
+annotate() { # annotate <arm>
+  local arm=$1 p0 d t c files e ef fn rng lo hi
+  p0=$(echo $PADS | cut -d' ' -f1); d=$(bin_of "$arm" "$p0"); t=$WORK/src/$(sha_of "$arm")
+  c=$(comp_of "$arm"); [ -n "$c" ] || c=$t/seed/tlc
+  files=$(sed -n 's/^sh scripts\/build0.sh -o "\$T\/xkb" \(.*\) || .*/\1/p' "$t/scripts/engine/xe_kern.sh")
+  if [ ! -s "$d/xkb.syms" ]; then
+    (cd "$t" && for f in $files; do cat "$f"; printf '\n\034'; done | env $(lay_of "$arm") TL_TEXT_PAD="$p0" "$c" build0 syms > "$d/xkb.syms.tmp" 2> /dev/null) && mv "$d/xkb.syms.tmp" "$d/xkb.syms" || true
+  fi
+  [ -s "$d/xkb.syms" ] || { echo "layout-ab.sh: no syms for arm $arm" >&2; return 0; }
+  for e in ${ANN_EVENTS:-cycles:u}; do
+    ef=$(echo "$e" | tr -c 'A-Za-z0-9_.\n' '_')
+    env $(env_of "$arm") perf record -q -o "$O/annotate-$arm-$ef.data" -e "$e" -- taskset -c "$CPU" "$d/xkb" 0 "$XK_TXS" "$(echo $XK_ACCTS | cut -d' ' -f1)" "$XK_PF" 7 "$XK_HUGE" 1 1 1 0 > /dev/null 2>&1 || { echo "layout-ab.sh: perf record $e failed" >&2; continue; }
+    perf script -i "$O/annotate-$arm-$ef.data" -F ip 2> /dev/null | awk '{ c[$1]++ } END { for (a in c) print a, c[a] }' > "$O/annotate-$arm-$ef.ips"
+    for fn in $ANNOTATE; do
+      # [lo, hi): the function's address and the next one's
+      rng=$(awk -v f="$fn" '$1 ~ /^[0-9a-f]+$/ && NF == 2 { if (hit && !hi) hi = $1; if ($2 == f) { lo = $1; hit = 1 } } END { if (lo != "") print lo, (hi != "" ? hi : lo) }' "$d/xkb.syms")
+      [ -n "$rng" ] || { echo "layout-ab.sh: arm $arm has no function $fn" >&2; continue; }
+      lo=$((0x${rng% *})); hi=$((0x${rng#* }))
+      objdump -D -b binary -m i386:x86-64 --adjust-vma=0x400000 --start-address=$lo --stop-address=$hi "$d/xkb" 2> /dev/null \
+        | awk -v ips="$O/annotate-$arm-$ef.ips" -v fn="$fn" -v ev="$e" -v arm="$arm" '
+          BEGIN { while ((getline l < ips) > 0) { split(l, x, " "); a = x[1]; sub(/^0x/, "", a); sub(/^0+/, "", a); c[a] = x[2]; tot += x[2] } }
+          /^ *[0-9a-f]+:\t/ { a = $1; sub(/:$/, "", a); sub(/^0+/, "", a); n = c[a] + 0; s += n; line[++k] = sprintf("%8d %6.2f%%  %s", n, (tot ? 100 * n / tot : 0), $0) }
+          END { printf "annotate arm=%s fn=%s event=%s samples=%d of %d (%.2f%%)\n", arm, fn, ev, s, tot, (tot ? 100 * s / tot : 0); for (i = 1; i <= k; i++) print line[i] }' \
+        > "$O/annotate-$arm-$ef-$fn.txt"
+      head -1 "$O/annotate-$arm-$ef-$fn.txt" | tee -a "$O/annotate.summary"
+    done
+  done
+}
+if [ -n "${ANNOTATE:-}" ]; then
+  command -v perf > /dev/null || { echo "layout-ab.sh: ANNOTATE needs perf" >&2; exit 2; }
+  case " $MODES " in *" xe_kern "*) annotate a; annotate b;; *) echo "layout-ab.sh: ANNOTATE needs MODES with xe_kern" >&2;; esac
+fi
 echo "== summary ($O)" | tee "$O/summary"
 awk -f scripts/bench-box/layout-stats.awk "$RES" | tee -a "$O/summary"
+[ ! -s "$O/annotate.summary" ] || { echo "== annotate ($O/annotate-*.txt)"; cat "$O/annotate.summary"; } | tee -a "$O/summary"
 if [ "$PERF" = 1 ]; then
   echo "== counters (means over rounds; b/a = arm b over arm a, averaged over pads)" | tee -a "$O/summary"
   for f in "$O"/*.perf; do
