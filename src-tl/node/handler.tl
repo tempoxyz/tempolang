@@ -2068,7 +2068,7 @@ var hd_au_b: u64;        // 3 words + 64 bytes: authority, delegated address, ch
 // address, cleared for the zero address) and bump its nonce. Returns the
 // regular refund: TxEip7702AuthRefund per applied entry whose authority
 // existed or was touched (the sender). The sg_* globals are kept.
-@once fn hd_auth_apply(auths: u64, sender: u64) -> u64 {
+@once @ghost(j) fn hd_auth_apply(auths: u64, sender: u64, j: TxOpen) -> u64 {
     if hd_au_b == 0 {
         hd_au_b = nd_alloc(192);
     }
@@ -2169,7 +2169,7 @@ fn hd_chain_ok(s: u64, env: u64) -> AaChainOk {
     return 1;
 }
 
-fn hd_aa_collect(cok: AaChainOk, coll: AmountW) -> u64 {
+@span(coll, 32) @ghost(j) fn hd_aa_collect(cok: AaChainOk, coll: AmountW, j: TxOpen) -> u64 {
     return hd_fee_pre(coll);
 }
 
@@ -2615,7 +2615,7 @@ sealed IntrOk = hd_intr_ok;
         }
     }
     // the transaction's journal
-    let txj = hd_tx_open();
+    let txj = hd_tx_open(cok, iok);
     ev_ftop = 0;
     ev_logs = 0;
     ev_fork = FORK_OSAKA;
@@ -2885,7 +2885,7 @@ sealed IntrOk = hd_intr_ok;
         ftc = hd_ftf_pre(ft, cok, coll);      // node/handler_ft.tl: 2 not taken
     }
     if ftc == 2 {
-        ftc = hd_aa_collect(cok, coll);
+        ftc = hd_aa_collect(cok, coll, txj);
     }
     if ftc != 0 {
         return hd_tx_drop(txj, hd_inv(19));
@@ -2893,7 +2893,7 @@ sealed IntrOk = hd_intr_ok;
     // apply_key_authorization: after fee collection, outside the batch
     // checkpoint, unmetered (T1B+: intrinsic only)
     if has_ka {
-        let ar = hd_ka_apply(ka, sender, now);
+        let ar = hd_ka_apply(ka, sender, now, txj);
         if ar == 2 {
             return hd_tx_drop(txj, hd_inv(68));       // KeychainPrecompileError
         }
@@ -2926,7 +2926,7 @@ sealed IntrOk = hd_intr_ok;
     // commitments and the batch; its refund joins the batch's (record_refund)
     let au_rf = 0;
     if nau != 0 {
-        au_rf = hd_auth_apply(auths, sender);
+        au_rf = hd_auth_apply(auths, sender, txj);
     }
     // register_commitments: an unregistered signing account gets its
     // initial commitment and marker, outside the batch checkpoint
@@ -3023,7 +3023,7 @@ sealed IntrOk = hd_intr_ok;
                     let fs = HD_FTT_NO;
                     if ft != 0 {
                         // node/handler_ft.tl: the one call, its 68 bytes
-                        fs = hd_ftt_call(ft, t, si, hd_cdata_at(0, 68), remaining, env, now);
+                        fs = hd_ftt_call(ft, t, si, hd_cdata_at(0, 68), remaining, env, now, txj);
                     }
                     if fs == HD_FTT_NO {
                         st = ev_precompile(t, d, dl, remaining);
@@ -3088,7 +3088,7 @@ sealed IntrOk = hd_intr_ok;
     hd_spend(actual, used, price);
     let ftp = 1;
     if ft != 0 {
-        ftp = hd_ftf_post(ft, actual, coll, env);   // node/handler_ft.tl: 1 not taken
+        ftp = hd_ftf_post(ft, actual, coll, env, txj);   // node/handler_ft.tl: 1 not taken
     }
     if ftp != 0 {
         hd_fee_post(actual, coll, env);
@@ -3247,14 +3247,26 @@ fn hd_t14_roles(si: u64, keychain: u64, has_ka: u64, sponsored: u64) -> u64 {
 // docs/TYPESTATE.md): opened once the static checks pass, then on every path
 // either dropped (its writes reverted, for an invalid or unavailable exit)
 // or closed (kept). A return that forgets either is error 124, a second
-// end is 123: no rejected transaction's writes reach the block.
+// end is 123: no rejected transaction's writes reach the block. It opens
+// only with the checks' tokens, validate_chain_id's AaChainOk and the
+// intrinsic gas check's IntrOk (a plain value there is 115), so no state is
+// written for a 0x76 tx before both passed; and the steps that write the
+// transaction's state (the fee collection, apply_key_authorization,
+// apply_authorization_list, and the fast lanes' TIP-20 call and settlement in
+// node/handler_ft.tl) are uses of the open journal, so one run before it
+// opens or after it ended has no token (123) and its writes could not be
+// reverted with the rest. The tokens are ghost parameters (tl0c/modes.tl):
+// erased, so the ELF is byte for byte the one without them.
 session TxJournal {
     -> TxOpen by hd_tx_open;
     TxOpen -> by hd_tx_drop;
     TxOpen -> by hd_tx_close;
+    TxOpen: hd_aa_collect;
+    TxOpen: hd_ka_apply;
+    TxOpen: hd_auth_apply;
 }
 
-fn hd_tx_open() -> TxOpen {
+@ghost(cok, iok) fn hd_tx_open(cok: AaChainOk, iok: IntrOk) -> TxOpen {
     tx_reset();
     sx_tx_begin();
     return 1;
@@ -4009,7 +4021,7 @@ var hd_sn: u64;          // length of the last hd_set_len
 // authorize_key for sender at time now (validated by hd_ka_check): the key
 // row, its limits and call-scope tree, and KeyAuthorized. 0, or 1 when the
 // state is not what a fresh key needs (unavailable).
-@grant(txstate) fn hd_ka_apply(ka: u64, sender: u64, now: u64) -> u64 {
+@grant(txstate) @span(sender, 20) @ghost(j) fn hd_ka_apply(ka: u64, sender: u64, now: u64, j: TxOpen) -> u64 {
     hd_ka_init();
     let a = fld(ka, 0);
     if hd_ka_kid == 0 || hd_kab == 0 || hd_ka_topic == 0 { exit(99); }   // hd_ka_init allocated them

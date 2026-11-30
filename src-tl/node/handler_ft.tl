@@ -51,6 +51,14 @@ var hd_ft_b: u64;
 // Anything else runs the generic path from the start, as before.
 sealed FtTx = hd_ft_admit;
 
+// The fast lanes' steps that write the transaction's state run inside hd_aa's
+// open journal (node/handler.tl session TxJournal): each takes its TxOpen as
+// a ghost parameter (erased).
+session TxJournal {
+    TxOpen: hd_ftt_call;
+    TxOpen: hd_ftf_post;
+}
+
 fn hd_ft_admit(sender20: u64, keychain: u64, has_ka: u64, expiring: u64) -> FtTx {
     if HD_FT != 1 || px_rec != 0 || hd_rpc != 0 || gas_tempo < Fork.T12 || expiring != 1 || keychain != 0 || has_ka != 0 {
         return 0;
@@ -1028,7 +1036,7 @@ var hd_ftf_t: u64;       // 32 bytes: the fee token the lane resolves (named or 
 // 1 not taken (run hd_fee_post). The batch may have moved either balance;
 // each is read again from its entry, and the validator token must still be
 // the fee token.
-@grant(rawstate) @effect(txstate) @span(env, BE_SIZE) fn hd_ftf_post(ft: FtTx, actual: AmountW, coll: AmountW, env: u64) -> u64 {
+@grant(rawstate) @effect(txstate) @span(env, BE_SIZE) @ghost(j) fn hd_ftf_post(ft: FtTx, actual: AmountW, coll: AmountW, env: u64, j: TxOpen) -> u64 {
     if hd_ftf_on != 2 {
         return 1;
     }
@@ -1273,7 +1281,7 @@ fn hd_ftt_sld(e: u64) -> u64 {
 // with gas (env and now: hd_aa's block env and timestamp): the frame status
 // with ev_r_* set as ev_precompile leaves them, or HD_FTT_NO with nothing
 // done.
-@grant(rawstate) @effect(txstate) @span(d, 68) @pre(t < SX_MAXA && si < SX_MAXA) fn hd_ftt_call(ft: FtTx, t: u64, si: u64, d: u64, gas: Gas, env: u64, now: u64) -> u64 {
+@grant(rawstate) @effect(txstate) @span(d, 68) @pre(t < SX_MAXA && si < SX_MAXA) @ghost(j) fn hd_ftt_call(ft: FtTx, t: u64, si: u64, d: u64, gas: Gas, env: u64, now: u64, j: TxOpen) -> u64 {
     // ---- the context, from what is at hand
     if tr_on != 0 || ev_pc_static != 0 || ev_pc_delegate != 0 || np_inited != 1 {
         return HD_FTT_NO;

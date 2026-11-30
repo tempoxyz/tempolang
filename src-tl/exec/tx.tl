@@ -468,7 +468,9 @@ fn tz_madd(a: u64, g: u64, n: u64) -> u64 {
     return tempo_tx_pre(chain, sender, gl);
 }
 
-@total fn tz_tempo_tx_post(sender: u64, used: Gas, gl: Gas) -> u64 {
+// chain (a ghost parameter, erased): fees are settled only on a path that
+// holds tz_chain_ok's check, as tz_tempo_tx_pre collects them.
+@total @ghost(chain) fn tz_tempo_tx_post(sender: u64, used: Gas, gl: Gas, chain: ChainOk) -> u64 {
     return tempo_tx_post(sender, used, gl);
 }
 
@@ -839,7 +841,7 @@ fn tx_run() -> u64 {
     tz_gas_used = used;
     if tempo {
         lg_sync();
-        tz_tempo_tx_post(sender, used, gl);   // fee settlement (post-refund), node handler.tl
+        tz_tempo_tx_post(sender, used, gl, chain);   // fee settlement (post-refund), node handler.tl
         lg_sync();
         sx_tx_end();
         return 0;
