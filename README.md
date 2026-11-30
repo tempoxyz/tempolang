@@ -129,9 +129,10 @@ A light gate (.github/workflows/light-gate.yml) runs on every push to main
 and every pull request: `sh scripts/meter.sh --check`, `sh
 scripts/scorecard.sh --check` and `sh scripts/lint-tree.sh` in one job, and
 `tests/bugrev/run.sh` in six shards (`SHARD=i/6`, split by the case times
-in tests/bugrev/weights.txt). Each job takes about 5 minutes or less (at
-fc1e2ff0: checks 5m02s, shards 2m42s to 4m51s), and a newer push to the
-same branch cancels the run before it. It is non-blocking: no
+in tests/bugrev/weights.txt). Each job takes about 5 minutes or less (main's
+first green run, d28a4d16: checks 5m12s, shards 2m35s to 3m48s). A newer
+push to a pull request cancels its running run; on main the running run
+finishes and a newer push replaces only the one queued behind it. It is non-blocking: no
 branch rule requires it. The full suite still runs locally: whoever opens a
 pull request runs `bash scripts/test.sh` and `sh scripts/scorecard.sh
 --check` (the ratchet in docs/scorecard.txt) on the branch rebased onto

@@ -43,13 +43,17 @@ and corpus_open (corpus.sh).
 CI: the light gate (.github/workflows/light-gate.yml, non-blocking) runs
 `meter.sh --check`, `scorecard.sh --check` and `lint-tree.sh` in one job
 and bugrev in six shards on every push to main and every pull request; a
-newer push to the same branch cancels the run before it. The shards split
+newer push to a pull request cancels its running run, and on main the
+running run finishes while a newer push replaces only the queued one. The shards split
 the cases by measured time (tests/bugrev/weights.txt; each case's
 "time bugrev/NAME Ns" line, with free disk, memory and processes before
 and after it), keep the big state suites one per shard, and run a solo
 case (bugrev/d3_vpx_churn: five disk3 validators) alone after the
-shard's four lanes. Main at fc1e2ff0 (ubuntu-latest): checks 5m02s,
-bugrev 1/6 4m23s, 2/6 4m08s, 3/6 3m22s, 4/6 4m51s, 5/6 3m44s, 6/6 2m42s
+shard's four lanes. Main's first green run, d28a4d16 (ubuntu-latest,
+run 46481348993): checks 5m12s, bugrev 1/6 3m48s, 2/6 3m25s, 3/6 3m08s,
+4/6 2m35s, 5/6 2m52s, 6/6 3m07s (at fc1e2ff0, before the stale cases were
+re-pointed: checks 5m02s, 1/6 4m23s, 2/6 4m08s, 3/6 3m22s, 4/6 4m51s,
+5/6 3m44s, 6/6 2m42s)
 (the first main run, cf8f0d41, took 18m47s in its longest shard).
 bugrev/d3_vpx_churn took 37s alone and bugrev/d3h_owner_wipe 28s.
 
