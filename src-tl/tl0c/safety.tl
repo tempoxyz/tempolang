@@ -4804,12 +4804,18 @@ fn sf_set(s: u64, l: u64, lo: u64, hi: u64) -> u64 {
     return 0;
 }
 
-// After sf_undo(m) from log top nl, in a walk with @ensures clauses
-// (tl0c/ensures.tl): the entries m..nl were the then block's, so each
-// symbol whose version it moved gets a fresh one. The else path holds the
-// values from before the if, so no fact keyed to a then block version
-// (a store's exact change, a copy, an open when-clause) reaches it.
+// After sf_undo(m) from log top nl: the entries m..nl were a block's (an
+// if's then block, a loop body), and the path that starts now (the else
+// path, the way out of the loop) holds the values from before it. In a
+// walk with @ensures clauses (tl0c/ensures.tl) each symbol whose version
+// the block moved gets a fresh one, so no fact keyed to a version of the
+// block (a store's exact change, a copy, an open when-clause) reaches the
+// path; in every walk a when-clause open on a local the block moved is
+// closed (es_pmoved), since a caller's facts take its C whether or not
+// the caller has clauses of its own.
 @total fn sf_rebase(m: u64, nl: u64) -> u64 {
+    // In every walk: no when-clause open on what the block moved survives.
+    es_pmoved(m, nl);
     if es_cur == 0 {
         return 0;
     }
@@ -8759,8 +8765,11 @@ fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64, fv: u6
         sf_lcce = oce;
         sf_lcbe = obe;
         sf_lcmv = omv;
+        let fnl = sf_nlg;
         sf_undo(m);
         sf_nrl = rm;
+        // Nothing this pass learned at the body's versions outlives it.
+        sf_rebase(m, fnl);
         sf_lastx = lx;
         sf_ecost = ec;
         sf_ijn = ijn;
@@ -8900,8 +8909,10 @@ fn sf_while() -> u64 {
             }
             k = k + 1;
         }
+        let qnl = sf_nlg;
         sf_undo(m0);
         sf_nrl = rm0;
+        sf_rebase(m0, qnl);
         sf_quiet = q;
         sf_ecost = ec;
         tp = cs;
@@ -8960,8 +8971,14 @@ fn sf_while() -> u64 {
     let cb = sf_block_d(dep - 1);
     sf_bkk = 0;
     sf_loop_reads(cs, be);
+    let bnl = sf_nlg;
     sf_undo(m);
     sf_nrl = rm;
+    // The way out of the loop (no iteration, or the condition failing at
+    // the head) holds the head's state: each symbol the body moved gets a
+    // fresh version, so nothing the body learned at its own versions (a
+    // when-clause it opened, a copy, an exact change) reaches it.
+    sf_rebase(m, bnl);
     sf_gh_span(cs, be);
     if sf_has_kw(bs, be, S_BREAK) == 0 {
         sf_assume(cs, ce, 0);

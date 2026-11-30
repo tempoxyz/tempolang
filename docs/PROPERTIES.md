@@ -266,7 +266,33 @@ a number or const).
   state before the then block: nothing the then block learned (an exact
   change, a copy, an open when-clause) reaches it, which closes a false
   proof where an else branch's return took the then block's
-  `g = g + 1;` as its own.
+  `g = g + 1;` as its own (main before #908 accepted it). Past 64 nested
+  ifs (ES_IFD) or 32 clause symbols (ES_SL) the else path drops what the
+  then block moved to unknown rather than keep it. A while loop's body is
+  walked from the head's state (everything the body or its calls may store
+  havocked), and the way out of the loop (no iteration, the condition
+  failing at the head, a break) holds that state, not the body's: nothing
+  the body learned at its own versions (an open when-clause, an exact
+  change, a copy) reaches the code after it, and a return inside the body
+  proves its clause from the head's state, which covers every iteration.
+  In every function, clauses or not, a when-clause opened on a local in a
+  then block or loop body is closed on the else path and past the loop:
+  main and #908 both let `r = f(i);` in a loop body (or then block) give r
+  f's `result < 8 when result != 0` after the loop with no iteration (or on
+  the else path), which proved `t[r]` in bounds and the built program read
+  past t (reject_ensures_loop_index, reject_ensures_loop_else_index), and
+  the same leak proved `@ensures(result == 5)` from a loop that never ran
+  (reject_ensures_loop_{when,break,param}). A call in a short-circuit
+  condition narrows only in the branch where every atom of its `&&` holds,
+  never through `||`, and loop fuel that runs out traps. No clause on the
+  node depended on an unsound join: every node clause proves with these
+  rules, and the validator (full, xe, disk3, pipelined propose) and
+  follower ELFs are byte-identical. The node's one when-clause assumption
+  that came through one (pr_end in node/propose.tl took pr_build_retry's
+  `pr_gas == imp_b_gas` on the path that skips the fallback block, where
+  pr_build_retry did not run) backed no proof: check0 now assumes 32
+  when-clauses on the validator where it assumed 33, with the same
+  violations.
 - Array elements (cell terms): `g[x]` is element x of an array global g
   of integers (any unit) at the return, x a parameter (its value on entry),
   a number or a const; `old(g[x])`, `old(g[x]) + K` and `old(g[x]) - K` are
@@ -301,8 +327,9 @@ a number or const).
 Tests: tests/safety/ok_ensures, ok_ensures_delta, ok_ensures_cell,
 reject_ensures_cell_{value,index,after,call,term} and
 reject_{ensures_path,ensures_old,ensures_delta,ensures_term,modifies,modifies_addr},
-ok_ensures_{dead,copy,copy_cap,ratchet,gcopy} and
+ok_ensures_{dead,copy,copy_cap,ratchet,gcopy,loop} and
 reject_ensures_{dead,copy,copy_stale,ratchet,gcopy,else},
+reject_ensures_loop_{when,break,param,deep,index,else_index},
 tests/tl0/ensures and ensures_reject. On the node: np_lg_init
 (`np_lg_kn == 0`, and a `@modifies` of the glue state it sets) and np_lg_mint
 in node/pc_tip20.tl, and rpc_pool.tl's pl_free_slot, pl_put and pl_remove

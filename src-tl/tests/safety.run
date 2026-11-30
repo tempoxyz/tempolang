@@ -752,6 +752,26 @@ build0 < tests/safety/ok_ensures_gcopy.tl
 !1 check0 < tests/safety/reject_ensures_gcopy.tl => tests/safety/reject_ensures_gcopy.report
 !1 build0 < tests/safety/reject_ensures_else.tl => tests/safety/reject_ensures_else.out
 !1 check0 < tests/safety/reject_ensures_else.tl => tests/safety/reject_ensures_else.report
+# The way out of a while loop holds the head's state, not the body's, and
+# past ES_IFD nested ifs the else path drops the then block's facts; a
+# when-clause opened in a then block or loop body is closed on the else
+# path and the way out of the loop in every function, so it no longer
+# proves an index in bounds there (tl0c/ensures.tl, "Paths, copies and
+# joins").
+check0 < tests/safety/ok_ensures_loop.tl => tests/safety/ok_ensures_loop.report
+build0 < tests/safety/ok_ensures_loop.tl
+!1 build0 < tests/safety/reject_ensures_loop_when.tl => tests/safety/reject_ensures_loop_when.out
+!1 check0 < tests/safety/reject_ensures_loop_when.tl => tests/safety/reject_ensures_loop_when.report
+!1 build0 < tests/safety/reject_ensures_loop_break.tl => tests/safety/reject_ensures_loop_break.out
+!1 check0 < tests/safety/reject_ensures_loop_break.tl => tests/safety/reject_ensures_loop_break.report
+!1 build0 < tests/safety/reject_ensures_loop_param.tl => tests/safety/reject_ensures_loop_param.out
+!1 check0 < tests/safety/reject_ensures_loop_param.tl => tests/safety/reject_ensures_loop_param.report
+!1 build0 < tests/safety/reject_ensures_loop_deep.tl => tests/safety/reject_ensures_loop_deep.out
+!1 check0 < tests/safety/reject_ensures_loop_deep.tl => tests/safety/reject_ensures_loop_deep.report
+!1 build0 < tests/safety/reject_ensures_loop_index.tl => tests/safety/reject_ensures_loop_index.out
+!1 check0 < tests/safety/reject_ensures_loop_index.tl => tests/safety/reject_ensures_loop_index.report
+!1 build0 < tests/safety/reject_ensures_loop_else_index.tl => tests/safety/reject_ensures_loop_else_index.out
+!1 check0 < tests/safety/reject_ensures_loop_else_index.tl => tests/safety/reject_ensures_loop_else_index.report
 !1 build0 < tests/safety/reject_modifies.tl => tests/safety/reject_modifies.out
 !1 check0 < tests/safety/reject_modifies.tl => tests/safety/reject_modifies.report
 !1 build0 < tests/safety/reject_modifies_addr.tl => tests/safety/reject_modifies_addr.out
