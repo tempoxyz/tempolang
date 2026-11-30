@@ -640,7 +640,12 @@ fn imp_body(blk: u64) -> u64 {
         imp_tx_root_checked = 1;
     } else if imp_pa_txok() == 1 {
         imp_tx_root_checked = 1;         // a TL_PARX worker matched it
-    } else if imp_list_root(txs, 1, imp_root_m()) == IF_OK {
+    } else {
+        // a root that cannot be computed (a trie hook's failure) refuses the
+        // block: it is never taken as checked
+        if imp_list_root(txs, 1, imp_root_m()) != IF_OK {
+            return E_TX_ROOT;
+        }
         if mem_eq(pool_span(txf, 32), imp_root_m(), 32) == 0 {
             return E_TX_ROOT;
         }
@@ -657,7 +662,10 @@ fn imp_body(blk: u64) -> u64 {
         if mem_eq(pool_span(wdf, 32), imp_er_m(), 32) == 0 {
             return E_WD_ROOT;
         }
-    } else if imp_list_root(wds, 0, imp_root_m()) == IF_OK {
+    } else {
+        if imp_list_root(wds, 0, imp_root_m()) != IF_OK {
+            return E_WD_ROOT;
+        }
         if mem_eq(pool_span(wdf, 32), imp_root_m(), 32) == 0 {
             return E_WD_ROOT;
         }
