@@ -1277,7 +1277,7 @@ fn xin_drain() -> u64 {
     }
     let f0 = xo_faults();
     xin_pub_facts();
-    let tb0 = xo_now();
+    let tb0 = imp_fast_ns();
     let nf = xin_fins();
     let gl = 0;
     if imp_env != 0 {
@@ -1308,7 +1308,7 @@ fn xin_drain() -> u64 {
         total = wadd(total, xin_drain1(s));
         s = s + 1;
     }
-    let tb1 = xo_now();
+    let tb1 = imp_fast_ns();
     let nh = wadd(total, nf);
     // the mempool's new entries, 255 a batch, up to 16 batches a step
     let m = 0;
@@ -1320,15 +1320,16 @@ fn xin_drain() -> u64 {
         }
         m = m + 1;
     }
-    let tb2 = xo_now();
+    let tb2 = imp_fast_ns();
     xin_ready();
+    let tb3 = imp_fast_ns();
     if nh != 0 {
-        xin_abusy = wadd(xin_abusy, wadd(wsub(tb1, tb0), wsub(xo_now(), tb2)));
+        xin_abusy = wadd(xin_abusy, wadd(wsub(tb1, tb0), wsub(tb3, tb2)));
     }
     xsa_pump();
     store64(xin_ctlp() + 40, xe_adm_pooled());
     xin_fx = wadd(xin_fx, wsub(xo_faults(), f0));
-    let now = imp_now_ms();
+    let now = tb3 / 1000000;
     if now >= xin_said {
         xin_said = wadd(now, 1000);
         if xin_role == XinRole.Lead {
@@ -2101,7 +2102,7 @@ fn xin_astep() -> u64 {
         }
         return 0;
     }
-    let tb0 = xo_now();
+    let tb0 = imp_fast_ns();
     let total = xin_fins();
     // the parked records the leader's fills decide, before the newer ones
     total = wadd(total, xin_wretry());
@@ -2112,7 +2113,7 @@ fn xin_astep() -> u64 {
     }
     total = wadd(total, xin_ready());
     if total != 0 {
-        xin_abusy = wadd(xin_abusy, wsub(xo_now(), tb0));
+        xin_abusy = wadd(xin_abusy, wsub(imp_fast_ns(), tb0));
     }
     store64(xin_ctlp() + 40, xe_adm_pooled());   // the leader's XIN_GEN slots count as pooled here
     if total != 0 || (xin_n_pass & 1023) == 0 {

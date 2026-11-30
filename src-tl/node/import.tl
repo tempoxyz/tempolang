@@ -312,6 +312,7 @@ enum SchedChain gate() {
     imp_p_state_root = nd_alloc(32);
     imp_sys = nd_alloc(IMP_MAX_TX);
     imp_skip = nd_alloc(IMP_MAX_TX);
+    imp_clk_init();
     imp_zero20 = nd_alloc(32);
     imp_ehash = nd_alloc(32);
     imp_bal = nd_alloc(32);
@@ -2083,7 +2084,216 @@ var imp_b_defer: u64;
 var imp_b_preal: u64;     // 32: the real hash of the parent, 0 not yet known
 var imp_skip: u64;        // 1 byte per tx
 var imp_n_skip: u64;
-var imp_clk: [u8; 16];    // clock_gettime(2)'s timespec
+var imp_clkb: [u8; 16];   // the clock's timespec
+
+// The fast clock (imp_fast_ns, imp_fast_us: the intake's and the RPC's
+// loops, node/val_glue.tl, node/val_rpc.tl, xe/xe_in.tl): CLOCK_MONOTONIC
+// through the vDSO, the kernel's own clock_gettime that Linux maps into
+// every process (its ELF image at the auxiliary vector's AT_SYSINFO_EHDR),
+// which reads the kernel's time data and the TSC in user space: the value
+// clock_gettime(2) returns (imp_now_us; the kernel's mult, shift and NTP
+// adjustment; it makes the syscall itself where its clock source has no
+// user-space reader), without the kernel entry and its mitigations (a
+// syscall read costs several times a vDSO one: tests/node/clk prints both
+// on the machine it runs on). Its call2 counts as
+// storing any global (no @modifies_assumed: it is kernel code), so only
+// those loops call it and the rest of the node reads imp_now_us. imp_vck
+// is __vdso_clock_gettime's address, found once at start-up (imp_clk_init,
+// from imp_init) and kept by every process forked after it (fork keeps the
+// mapping); 0 where there is no vDSO, it lacks the symbol or its first read
+// is not between two syscall reads, and the fast clock is the syscall.
+// tests/node/clk: the two clocks over many reads.
+var imp_vck: u64;
+var imp_fastb: [u8; 16];
+const IMP_AUXCAP = 4096;      // /proc/self/auxv bytes read
+var imp_auxb: [u8; 4096];
+const IMP_VIMG = 16384;       // the vDSO image's bytes read at most (x86-64's: 8 KiB)
+var imp_vimg: [u8; 16384];
+var imp_vsym: [u8; 24] = "__vdso_clock_gettime";
+// Instructions one call into the vDSO's clock_gettime runs (its seqlock
+// read: one pass unless the kernel updates the time data meanwhile, once a
+// tick, when it reads again), with call2's saves: the @jit form of
+// imp_fast_ns; tests/node/clk measures a read's instructions:u under it.
+const IMP_VCK_INS = 160;
+
+// The 8 bytes at off in the vDSO image's copy (imp_vimg), 0 past it.
+@total fn imp_v64(off: Off) -> u64 {
+    if off > IMP_VIMG - 8 {
+        return 0;
+    }
+    return load64(bufaddr(imp_vimg) + off);
+}
+
+// AT_SYSINFO_EHDR (33) of the auxiliary vector (/proc/self/auxv): the vDSO
+// image's address, 0 when there is none.
+@total fn imp_vdso_base() -> u64 {
+    let n = imp_proc_read(1, 0, bufaddr(imp_auxb), IMP_AUXCAP);
+    let k = 0;
+    while k < 256 && k * 16 + 16 <= n fuel 256 {
+        let t = load64(bufaddr(imp_auxb) + k * 16);
+        if t == 0 {
+            return 0;
+        }
+        if t == 33 {
+            return load64(bufaddr(imp_auxb) + k * 16 + 8);
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// __vdso_clock_gettime's address in the vDSO image at base, 0 when not
+// found: the image read into imp_vimg (/proc/self/mem at base), its ELF64
+// x86-64 header, its first PT_LOAD (file offset 0: the image's p_memsz bytes
+// from base) and PT_DYNAMIC, the dynamic section's DT_HASH (its chain count
+// is the symbol count), DT_SYMTAB, DT_STRTAB and DT_STRSZ, then the defined
+// function symbol of that name, inside the image.
+@total fn imp_vdso_sym(base: u64) -> u64 {
+    if base == 0 || (base & 4095) != 0 || base >= 140737488355328 {
+        return 0;
+    }
+    let got = imp_proc_read(2, base, bufaddr(imp_vimg), IMP_VIMG);
+    // \x7f E L F, ELFCLASS64, little-endian, version 1; e_machine EM_X86_64
+    if got < 4096 || (imp_v64(0) & 0xffffffffffffff) != 0x010102464c457f || ((imp_v64(16) >> 16) & 0xffff) != 62 {
+        return 0;
+    }
+    let phoff = imp_v64(32);
+    let phn = imp_v64(56) & 0xffff;
+    if (imp_v64(54) & 0xffff) != 56 || phoff > 4096 || phn > 16 {
+        return 0;
+    }
+    let size = 0;
+    let lo = 0;
+    let dva = 0;
+    let dsz = 0;
+    let k = 0;
+    while k < phn && k < 16 fuel 16 {
+        let ph = phoff + k * 56;
+        let ty = imp_v64(ph) & 0xffffffff;
+        if ty == 1 && size == 0 {
+            if imp_v64(ph + 8) != 0 {
+                return 0;
+            }
+            lo = wsub(base, imp_v64(ph + 16));
+            size = imp_v64(ph + 40);
+            if size == 0 {
+                return 0;
+            }
+        }
+        if ty == 2 {
+            dva = imp_v64(ph + 16);
+            dsz = imp_v64(ph + 40);
+        }
+        k = k + 1;
+    }
+    // offsets in the copy: an address less base, all within the image's read bytes
+    if size > got {
+        size = got;
+    }
+    let d = wsub(wadd(dva, lo), base);
+    if size < 4096 || dsz == 0 || d >= size || dsz > size - d {
+        return 0;
+    }
+    let hash = 0;
+    let strt = 0;
+    let symt = 0;
+    let strsz = 0;
+    let syme = 0;
+    let j = 0;
+    while j < 4096 && j + 16 <= dsz fuel 256 {
+        let tag = imp_v64(d + j);
+        let v = wsub(wadd(imp_v64(d + j + 8), lo), base);
+        if tag == 0 {
+            break;
+        }
+        if tag == 4 { hash = v; }
+        if tag == 5 { strt = v; }
+        if tag == 6 { symt = v; }
+        if tag == 10 { strsz = imp_v64(d + j + 8); }
+        if tag == 11 { syme = imp_v64(d + j + 8); }
+        j = j + 16;
+    }
+    if hash == 0 || strt == 0 || symt == 0 || syme != 24 || hash > size - 8 || strt >= size || strsz > size - strt {
+        return 0;
+    }
+    let nsym = imp_v64(hash) >> 32;
+    if symt >= size || nsym > (size - symt) / 24 {
+        return 0;
+    }
+    let s = 0;
+    while s < nsym && s < IMP_VIMG fuel IMP_VIMG {
+        let sy = symt + s * 24;
+        let nm = imp_v64(sy) & 0xffffffff;
+        // STT_FUNC, defined (st_shndx not SHN_UNDEF), the name and its NUL inside the string table
+        if (imp_v64(sy + 4) & 15) == 2 && ((imp_v64(sy + 6) & 0xffff) != 0) && nm < strsz && strsz - nm >= 21 {
+            let c = 0;
+            let eq = 1;
+            while c < 21 fuel 21 {
+                if (imp_v64(strt + nm + c) & 255) != imp_vsym[c] {
+                    eq = 0;
+                    break;
+                }
+                c = c + 1;
+            }
+            let a = wsub(wadd(imp_v64(sy + 8), lo), base);
+            if eq == 1 && a < size {
+                return base + a;
+            }
+        }
+        s = s + 1;
+    }
+    return 0;
+}
+
+// The vDSO's clock_gettime for the fast clock (imp_init): only when its
+// first read lies between two syscall reads. 1 when it reads through the
+// vDSO.
+@total fn imp_clk_init() -> u64 {
+    imp_vck = 0;
+    let f = imp_vdso_sym(imp_vdso_base());
+    if f == 0 {
+        return 0;
+    }
+    let a = imp_now_ns();
+    imp_vck = f;
+    let v = imp_fast_ns();
+    let b = imp_now_ns();
+    if v < a || v > b {
+        imp_vck = 0;
+        return 0;
+    }
+    return 1;
+}
+
+// The monotonic clock in ns since boot: clock_gettime(2) (CLOCK_MONOTONIC)
+// into imp_clkb.
+@bound(IMP_STEP_COST) @total fn imp_now_ns() -> u64 {
+    syscall6(228, 1, bufaddr(imp_clkb), 0, 0, 0, 0);
+    return wadd(wmul(load64(bufaddr(imp_clkb)), 1000000000), load64(bufaddr(imp_clkb) + 8));
+}
+
+// The vDSO's clock_gettime (CLOCK_MONOTONIC) at imp_vck into imp_fastb: 0.
+@bound(IMP_STEP_COST) @jit(IMP_VCK_INS, "the vDSO's clock_gettime(CLOCK_MONOTONIC): one seqlock pass, again only while the kernel updates its time data (tests/node/clk measures a read's instructions:u under IMP_VCK_INS)") @trusted("call2 into the vDSO's clock_gettime at imp_vck (imp_clk_init found it in the image at AT_SYSINFO_EHDR and checked it against the syscall) with CLOCK_MONOTONIC and its own 16-byte imp_fastb, which it fills as struct timespec") fn imp_vck_read() -> u64 {
+    call2(imp_vck, 1, bufaddr(imp_fastb));
+    return 0;
+}
+// The same clock through the vDSO when imp_vck holds its clock_gettime,
+// else clock_gettime(2).
+@bound(IMP_STEP_COST) @total fn imp_fast_ns() -> u64 {
+    let r = 1;
+    if imp_vck != 0 {
+        r = imp_vck_read();
+    }
+    if r != 0 {
+        syscall6(228, 1, bufaddr(imp_fastb), 0, 0, 0, 0);
+    }
+    return wadd(wmul(load64(bufaddr(imp_fastb)), 1000000000), load64(bufaddr(imp_fastb) + 8));
+}
+
+// The fast clock in us, the same floor as imp_now_us.
+@bound(IMP_STEP_COST) @total fn imp_fast_us() -> u64 {
+    return imp_fast_ns() / 1000;
+}
 
 // The monotonic clock in ms: imp_now_us / 1000, the same floor as
 // seconds * 1000 + ns / 10^6.
@@ -2096,17 +2306,16 @@ var imp_clk: [u8; 16];    // clock_gettime(2)'s timespec
 // setpgid, barrier, parent-death signal, affinity), stderr, the environment
 // and the critical-path profile's file.
 world import_os {
-    clock: imp_now_us, imp_ins_now, imp_px_clkc, cr_now, cr_slowdown;
-    spawn: px_kill, pr_fx_end, imp_px_futex, imp_px_proc, imp_wm_alive, imp_px_pdone, imp_px_bar, imp_pdeath, imp_px_reap, imp_px_waitall, imp_rc_pin, imp_px_wait4, imp_px_kill;
+    clock: imp_now_ns, imp_fast_ns, imp_ins_now, imp_px_clkc, cr_now, cr_slowdown;
+    spawn: px_kill, pr_fx_end, imp_px_futex, imp_px_proc, imp_wm_alive, imp_px_pdone, imp_px_bar, imp_pdeath, imp_px_reap, imp_px_waitall, imp_px_wait4, imp_px_kill;
     out: imp_pxs_oflush;
-    env: imp_env_read;
-    disk: cr_open, cr_wr, cr_write;
+    env: imp_proc_read;
+    disk: cr_wr, cr_write;
 }
-// The monotonic clock in us (the parallel import's timings too).
-// clock_gettime(CLOCK_MONOTONIC) into the 16-byte imp_clk, read back as us.
+// The monotonic clock in us (the parallel import's timings too): the same
+// floor as seconds * 10^6 + ns / 1000.
 @bound(IMP_STEP_COST) @total fn imp_now_us() -> u64 {
-    syscall6(228, 1, bufaddr(imp_clk), 0, 0, 0, 0);
-    return wadd(wmul(load64(bufaddr(imp_clk)), 1000000), load64(bufaddr(imp_clk) + 8) / 1000);
+    return imp_now_ns() / 1000;
 }
 
 // The offline builder's instruction counter (drivers/node_build.tl, its
@@ -3364,7 +3573,11 @@ var imp_st_lbl: [u8; 128] = " st_io st_dec st_hdr st_body st_snd st_pre st_exec 
     }
     return 0;
 }
-var imp_px_env: [u8; 4096] = "/proc/self/environ";   // 4096: the open contract reads PATH_MAX bytes at a path
+// imp_proc_read's paths, 24 bytes each: /proc/self/environ, auxv and mem
+// 4096: the open contract reads PATH_MAX bytes at a path (tl0c/intrinsics.tl)
+var imp_pp_env: [u8; 4096] = "/proc/self/environ";
+var imp_pp_aux: [u8; 4096] = "/proc/self/auxv";
+var imp_pp_mem: [u8; 4096] = "/proc/self/mem";
 var imp_px_k1: [u8; 8] = "TL_PAR=";
 var imp_px_k2: [u8; 16] = "TL_PAR_MIN=";
 var imp_px_k4: [u8; 16] = "TL_PAR_AFF=";
@@ -4593,30 +4806,42 @@ var imp_envn: u64;
     if imp_envb == 0 { exit(95); }
     return imp_envb;
 }
-// open(2), read(2) and close(2) of /proc/self/environ (the NUL-terminated
-// path imp_px_env) into the IMP_ENVCAP-byte span b: its length, at most
-// IMP_ENVCAP.
-@span(b, IMP_ENVCAP) fn imp_env_read(b: u64) -> u64 {
+// Up to cap bytes of /proc/self/environ, /proc/self/auxv or /proc/self/mem
+// (w 0, 1, 2), read-only from offset off (lseek(2) when off != 0), into the
+// cap-byte span b: how many (0 when the open or the seek failed).
+@total @span(b, cap) @pre(w < 3) fn imp_proc_read(w: u64, off: Off, b: u64, cap: u64) -> u64 {
     let n = 0;
-    let fd = syscall6(2, bufaddr(imp_px_env), 0, 0, 0, 0, 0);
-    if slt(fd, 0) == 0 {
-        let it = 0;
-        while n < IMP_ENVCAP && it < 1024 fuel 1024 {
-            it = it + 1;
-            let r = syscall6(0, fd, b + n, IMP_ENVCAP - n, 0, 0, 0);
-            if slt(r, 1) == 1 || r > IMP_ENVCAP - n {
-                break;
-            }
-            n = n + r;
-        }
-        syscall6(3, fd, 0, 0, 0, 0, 0);
+    let fd = 0;
+    if w == 0 {
+        fd = syscall6(2, bufaddr(imp_pp_env), 0, 0, 0, 0, 0);
+    } else if w == 1 {
+        fd = syscall6(2, bufaddr(imp_pp_aux), 0, 0, 0, 0, 0);
+    } else {
+        fd = syscall6(2, bufaddr(imp_pp_mem), 0, 0, 0, 0, 0);
     }
+    if slt(fd, 0) == 1 {
+        return 0;
+    }
+    if off != 0 && syscall6(8, fd, off, 0, 0, 0, 0) != off {
+        syscall6(3, fd, 0, 0, 0, 0, 0);
+        return 0;
+    }
+    let it = 0;
+    while n < cap && it < 1024 fuel 1024 {
+        it = it + 1;
+        let r = syscall6(0, fd, b + n, cap - n, 0, 0, 0);
+        if slt(r, 1) == 1 || r > cap - n {
+            break;
+        }
+        n = n + r;
+    }
+    syscall6(3, fd, 0, 0, 0, 0, 0);
     return n;
 }
 @total @span(key, klen) fn imp_env(key: u64, klen: u64, def: u64) -> u64 {
     if imp_envb == 0 {
         imp_envb = nd_mmap(IMP_ENVCAP);
-        imp_envn = imp_env_read(imp_envm());
+        imp_envn = imp_proc_read(0, 0, imp_envm(), IMP_ENVCAP);
     }
     let n = imp_envn;
     if n > IMP_ENVCAP {
@@ -8047,14 +8272,8 @@ fn cr_report() -> u64 {
 // event count and events; then the block count and per block its number,
 // shipped time (ns), critical class x 64 + kind and that state's share of
 // the block's path in thousandths.
-// open(2) of the NUL-terminated name in its own cr_fn (tl-crit.bin),
-// O_WRONLY | O_CREAT | O_TRUNC, mode 0644: the fd or a negative errno.
-@total fn cr_open() -> u64 {
-    return syscall6(2, bufaddr(cr_fn), 577, 420, 0, 0, 0);
-}
-
 @span(bt, btn) fn cr_write(bt: u64, btn: u64) -> u64 {
-    let fd = cr_open();
+    let fd = syscall6(2, bufaddr(cr_fn), 577, 420, 0, 0, 0);   // open(2) of cr_fn (tl-crit.bin), O_WRONLY | O_CREAT | O_TRUNC, mode 0644
     if slt(fd, 0) == 1 {
         return 0;
     }

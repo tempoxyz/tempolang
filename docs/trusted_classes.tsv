@@ -358,6 +358,7 @@ src-tl/node/hex.tl	nd_prefault	syscall	sys
 src-tl/node/import.tl	imp_logs_of	region_global	regions
 src-tl/node/import.tl	imp_rt_put	region_param	regions
 src-tl/node/import.tl	imp_rq_roots	region_param	regions
+src-tl/node/import.tl	imp_vck_read	jit_cpu	sys
 src-tl/node/import.tl	imp_pa_at	region_global	regions
 src-tl/node/mempool.tl	mp_raw_of	region_global	regions
 src-tl/node/pc.tl	np_arg	region_param	regions
@@ -543,7 +544,6 @@ src-tl/xe/xe_st.tl	xs_ctlp	region_global	regions
 src-tl/xe/xe_sys.tl	xo_map	syscall	sys
 src-tl/xe/xe_sys.tl	xo_unmap	syscall	sys
 src-tl/xe/xe_sys.tl	xo_reap	syscall	sys
-src-tl/xe/xe_sys.tl	xo_environ	syscall	sys
 src-tl/exec/forks.tl	fk_rt_bufp	region_global	regions
 src-tl/exec/forks.tl	fk_rt_hbp	region_global	regions
 src-tl/xe/xe_adm.tl	xad_at	region_global	regions

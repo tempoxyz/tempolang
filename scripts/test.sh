@@ -1246,6 +1246,16 @@ if [ -f tests/node/xe_pipe/run.sh ] && { grp xe || grp val_full; } && want xe_pi
   took xe_pipe
 fi
 
+# The node's clock (tests/node/clk/run.sh, src-tl/node/import.tl
+# imp_clk_init): the vDSO's clock_gettime against clock_gettime(2) over a
+# million reads, each between two syscall reads and never back, the syscall
+# fallback the same, and a vDSO read's instructions:u within its @jit
+# bound. In the xe group and val_full.
+if [ -f tests/node/clk/run.sh ] && { grp xe || grp val_full; } && want clk; then
+  if sh tests/node/clk/run.sh "$TL0C" > "$T/clk.log" 2>&1; then ok "clk ($(tail -n 1 "$T/clk.log"))"; else cat "$T/clk.log"; bad clk "complete log above"; fi
+  took clk
+fi
+
 # TL_XE=3 on xe's pipeline (tests/node/xe_x3/run.sh, src-tl/xe/xe_x3.tl):
 # the leader runs each block's leading hot segment on the xe kernel over the
 # selection's records, its arenas a cache of the node state across blocks;

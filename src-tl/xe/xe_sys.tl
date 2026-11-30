@@ -386,16 +386,18 @@ var xo_amask: [u8; 128];
 
 // /proc/self/environ (NUL-separated NAME=value entries) into b[0..cap):
 // its length, 0 when it cannot be read.
-var xo_envp: [u8; 24] = "/proc/self/environ";
-@trusted("raw syscalls: open(2) of the NUL-terminated path in its own xo_envp read-only, read(2) into the caller's cap bytes at b (its declared span), close(2)") @span(b, cap) fn xo_environ(b: u64, cap: u64) -> u64 {
+var xo_envp: [u8; 4096] = "/proc/self/environ";   // the open contract's PATH_MAX bytes
+@span(b, cap) fn xo_environ(b: u64, cap: u64) -> u64 {
     let n = 0;
     let fd = syscall6(2, bufaddr(xo_envp), 0, 0, 0, 0, 0);
     if sk_bad(fd) == 1 {
         return 0;
     }
-    while n < cap fuel 4096 {
+    let it = 0;
+    while n < cap && it < 4096 fuel 4096 {
+        it = it + 1;
         let r = syscall6(0, fd, b + n, cap - n, 0, 0, 0);
-        if sk_bad(r) == 1 || r == 0 {
+        if sk_bad(r) == 1 || r == 0 || r > cap - n {
             break;
         }
         n = n + r;
