@@ -6,5 +6,5 @@
 # change, with the figure and where it was measured.
 #
 # input budget  figure  measured
-expiring 44779 43901 main + wide memory forms (vcopy / vzero / viszero / veq), hosted Hand, AMD EPYC, Nov 30 2026 (main 442d389cf: 49729)
-txg 47521 46589 main + wide memory forms (vcopy / vzero / viszero / veq), hosted Hand, AMD EPYC, Nov 30 2026 (main 442d389cf: 52731)
+expiring 44230 43363 main + later-defined @total callees inlined, hosted Hand, AMD EPYC, Nov 30 2026 (main 321c28ad0: 43803 on the bench box, branch 43361)
+txg 46990 46069 main + later-defined @total callees inlined, hosted Hand, AMD EPYC, Nov 30 2026 (main 321c28ad0: 46519 on the bench box, branch 46067)
