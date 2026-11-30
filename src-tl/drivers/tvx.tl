@@ -23,9 +23,19 @@ var tvx_mut_set: u64;
 var tvx_mut_fn: u64;
 var tvx_verbose: u64;
 
-@trusted("copies argv k into tvx_arg[0..511]")
+// Argument k into tvx_arg (through sys.tl's sys_argv_raw); its length, or
+// 512 when it does not fit.
 fn tvx_argv(k: u64) -> u64 {
-    return argv(k, tvx_arg, 0, 511);
+    let n = sys_argv_raw(k);
+    if n > 511 {
+        return 512;
+    }
+    let i = 0;
+    while i < n fuel 512 {
+        tvx_arg[i] = sys_arg[i];
+        i = i + 1;
+    }
+    return n;
 }
 
 fn tvx_put_sym(s: u64) -> u64 {
