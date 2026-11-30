@@ -21,6 +21,53 @@ New numbers come from scripts/bench-box/ab.sh, whose replay is the
 reproducible synth chain (scripts/node-replay/synth.sh), so its Mgas/s is
 a new series, not comparable to 6,152.
 
+### Cross-client scorecard (Nov 28, perf-base)
+
+The numbers every perf lane aims at: tempo, zempo and the tempolang node on
+the same workloads and the same box: an m4-metal-small class box, AMD EPYC
+4245P, 6 cores / 12 CPUs, 46 GB; every number below is on 12 CPUs. Clients: tempo v1.18.3 (the release setup.sh's TAG names),
+zempo f79f9d4 (scripts/mixnet/zempo-build.sh, ReleaseSafe, native), tl main
+56fd043 (box ref tl-main, 85b74824) and hillclimb/all e8af3de (box ref
+hc-all, cf27344d, the same tree). tl state backend in every tl number:
+STATE_FILES=full (the in-memory full state that ab.sh, build-validator.sh
+and bench-*.sh build on 56fd043), not disk3. Every tl replay run matched
+every block's state root, receipts root, bloom and gas; every lone run had
+conflicts=0 fail=0.
+
+| Workload (12 CPUs) | tempo v1.18.3 | zempo f79f9d4 | tl main 56fd043 | tl hillclimb/all | tl vs tempo / zempo | 2x means |
+|---|---|---|---|---|---|---|
+| Real chain, 1 core: mainnet 51,248,117..51,260,274 (12,158 blocks, 7,003 txs) from tempo's 51,248,116 snapshot, ms | import 7,142; Execution stage 1,384 (no roots); + MerkleExecute 337 = 1,721 | not run (no reth-snapshot path short of legacy-import, ~1 h 40 min) | 859.7 ±0.6 ms, 1,456.8 ±0.4 Mgas/s (N=3) | 852.9 ms, 1,468.3 ±0.6 Mgas/s (N=3): +0.79%, CI [+10.4, +12.6] Mgas/s, win | 1.61x Execution, 2.00x Execution + MerkleExecute, 8.3x import | tl <= 692 ms on one core (2x tempo's Execution stage): -19% from 853 ms |
+| Real chain: mainnet 1..30,000 (30,098 txs, 9.3 Mgas; startup-bound), ms | import 746; re-execute 1 task 312, 12 tasks 88 | not run | 1 core 157; 12 chunks 84 | 1 core 157; 12 chunks 82 | 1.99x re-execute 1 task; 1.05x at 12 | <= 156 ms on 1 core, <= 44 ms on 12 |
+| Synth replay 200 x 16,000 (3,216,000 txs, 170.7 Ggas), ab.sh replay, 12 cores, TL_PARX=11, Mgas/s | cannot replay it (chain 1337 from tl's val_full genesis) | cannot | 11,490 ±47 (N=3) | 11,810 ±38 (N=3): +2.78%, CI [115, 525], win | n/a | n/a: tl-only series (PERF target 16,000 at 16 cores) |
+| Lone validator, landed tx/s: localnet1, CPUs 0-7, blast 50,000 offered from 8-11, MIX "1 0 0 0 1", SECS=40, WARM=10 | 50,261 (N=1; RPC count; = offered, short=0: offer-bound); at 100,000 offered (SECS=20, WARM=5: the same nonces a sender) 61,801 (N=1; 159,394 refused): its ceiling on this box | 24,568 (N=1; RPC count; 263,992 refused) | 40,765 ±1,302 (N=3, ab.sh lone, landed.sh); at 100,000 offered (SECS=20) 44,600 (N=1) | 36,697 ±3,003 (N=3): -9.98%, CI [-14,408, +6,272], noise (lower in all 3 pairs) | 0.72x tempo at their ceilings (44,600 / 61,801); 1.66x zempo | >= 123,602 landed (2x tempo's 61,801; needs a driver offering more, from more senders); >= 49,136 vs zempo |
+| Mixed devnet ramp.sh, VALS "tempo tl zempo tempo" (4-validator localnet, 1.5G gas), 8 load.sh loaders, landed tx/s at 3k / 6k / 10k offered | network-wide 3,009 / 5,755 / 9,138: the loaders are the ceiling, every client kept up | | | not run | | a higher-rate driver first (blast.sh into the mixnet) |
+| Mixed devnet: validator CPU per landed tx, us (cores) at 6k / 10k | 190 (0.93) / 189-192 (1.40-1.42) | 153 (0.74) / 146 (1.08) | 111 (0.54) / 134 (0.99) | not run | 1.42x tempo, 1.09x zempo at 10k | tl <= 95 us/tx (vs tempo), <= 73 us/tx (vs zempo) at 10k |
+
+Also measured, not a scoreboard row: 100,000 tx/s offered of EIP-1559 only
+(MIX=1: 400 sequential nonces a sender) collapses tempo (0 landed in the
+window; 440,640 of 3,987,449 accepted landed overall) and zempo (0 in the
+window; 249,272 of 2,400,000), while tl main lands 51,635 tx/s and
+hillclimb/all 43,055 (N=1 each; tl refuses ~1M at intake). Deep nonce
+queues per sender are a pool workload tempo and zempo do not serve, so the
+cross-client lone row uses the canonical mix at 50,000.
+
+Where tl stands: 1.6x tempo on one-core real-chain execution with every
+root checked (2.0x against Execution plus its range root), 1.4x less
+validator CPU per transaction on the mixnet, but behind tempo on the lone
+build path (0.72x: 44,600 against tempo's 61,801 at 100,000 offered): its RPC admission caps the offer (short=95k-386k,
+wait_ms 1.3-3.1 s) while tempo takes all 50,000 with short=0. That row is
+the one furthest from 2x.
+
+Reproduce (box): sh scripts/bench-box/setup.sh; N=3 MODES=replay and
+N=3 MODES=lone SECS=40 WARM=10 bash scripts/bench-box/ab.sh tl-main hc-all;
+W=~/bl RUNS=3 BIN=<nf> TEMPO=~/devnet/bin/tempo sh
+scripts/node-replay/bench-later.sh tests/crypto/tlc.sh 12158 (and
+bench-rust.sh ... 30000 for 1..30,000); VALS="tempo tl zempo tempo"
+ACCOUNTS=4000 LOADERS=8 bash scripts/mixnet/ramp.sh ~/bench-box/localnet
+"3000 6000 10000" 60; tempo and zempo lone: one validator on localnet1 by
+up.sh (VALS=tempo or zempo, taskset 0-7), the same blast.sh, landed counted
+from RPC block timestamps in [first accepted second + WARM, last].
+
 ## Measuring
 
     sh scripts/bench-box/setup.sh            # once per box: tools, localnet, funded senders
