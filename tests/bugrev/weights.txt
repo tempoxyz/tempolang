@@ -204,4 +204,4 @@ fetch_retry_exit_669 1
 dw_live_unchecked 1
 dw_eth_unlive 1
 drv_fuel_nounit 1
-d3h_owner_wipe 1100 mem
+d3h_owner_wipe 60 mem

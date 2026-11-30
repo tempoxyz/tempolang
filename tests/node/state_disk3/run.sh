@@ -59,6 +59,8 @@
 # past their wrap with small sizes, at the end.
 # The shared index's banks (store/v2.tl v2sx_*): see sx_runs. SX_ONLY=1:
 # only these.
+# DESTROYS_ONLY="2 4": only the nonce runs with destroys of the
+# precompile, for those seeds (see destroy_runs).
 # PART=a, b or c: only that third of the rest (no section above; the wrap
 # script runs in c); the three and every section above run what one run
 # without them does.
@@ -559,6 +561,30 @@ if [ -n "${PIPE_ONLY:-}" ]; then
   [ "$FAIL" = 0 ]
   exit
 fi
+# the nonce runs with destroys (part b, below): the store with the ring
+# (h.v2, d2.bin) made first; DESTROYS_ONLY=SEEDS runs only these, for those
+# seeds (bugrev/d3h_owner_wipe), and NS is STEPS * 10 as there
+destroy_runs() {
+for s in "$@"; do
+  cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
+  rf=0; rh=0
+  "$W/sf" "$NS" "$s" 0 16 "$W/d2.bin" 1 2 400 < "$W/g.lines" > "$W/f.out" || rf=$?
+  TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" "$NS" "$s" 0 16 "$W/i.v2" 1 2 400 < "$W/g.lines" > "$W/h.out" || rh=$?
+  if [ "$rf/$rh" = 0/0 ]; then cmp_runs "nonce seed $s with destroys ($(grep -c ' off 12' "$W/h.out" || :) off-12 lines)" "$W/f.out" "$W/h.out"
+  else bad "nonce seed $s with destroys: exit full=$rf disk3=$rh: $(grep '^state_disk3: nonce' "$W/h.out" | tail -n 1)"; fi
+done
+}
+if [ -n "${DESTROYS_ONLY:-}" ]; then
+  NS=$((STEPS * 10))
+  cp "$W/d1.bin" "$W/d2.bin"
+  python3 -I tests/node/state_disk3/nonce_dump.py "$W/d2.bin" 400 3
+  TL_V2_BUCKET=16 "$W/dt2" import "$W/h.v2" "$W/d2.bin" < "$W/g.lines" > /dev/null
+  # shellcheck disable=SC2086
+  destroy_runs $DESTROYS_ONLY
+  echo "state_disk3: $PASS passed, $FAIL failed"
+  [ "$FAIL" = 0 ]
+  exit
+fi
 part() { [ -z "${PART:-}" ] || [ "$PART" = "$1" ]; }
 # helpers more than one part uses
 pfline() { grep '^state_disk3: pf blocks ' "$1" | tail -1; }
@@ -907,14 +933,7 @@ if [ "$rh" = 75 ] && grep -q '^state_disk3: hinted key differs' "$W/h.out"; then
 else bad "hint canary not caught: exit $rh"; fi
 # and with destroys of the precompile among the workload's (no chain makes
 # one): a committed one drops the tables (off 12), alike before and after
-for s in 2 4; do
-  cp --sparse=always "$W/h.v2" "$W/i.v2"; rm -f "$W/i.v2.wal"
-  rf=0; rh=0
-  "$W/sf" "$NS" "$s" 0 16 "$W/d2.bin" 1 2 400 < "$W/g.lines" > "$W/f.out" || rf=$?
-  TL_V3_RT_MIB=1 TL_D3H_CHECK=1 "$W/s3" "$NS" "$s" 0 16 "$W/i.v2" 1 2 400 < "$W/g.lines" > "$W/h.out" || rh=$?
-  if [ "$rf/$rh" = 0/0 ]; then cmp_runs "nonce seed $s with destroys ($(grep -c ' off 12' "$W/h.out" || :) off-12 lines)" "$W/f.out" "$W/h.out"
-  else bad "nonce seed $s with destroys: exit full=$rf disk3=$rh: $(grep '^state_disk3: nonce' "$W/h.out" | tail -n 1)"; fi
-done
+destroy_runs 2 4
 # the split mempool process's seen answers (node/state_disk3_rds.tl): a
 # forked reader (TL_SPLITVAL=1 with TL_D3RS_T=1: src-tl/tests/d3rs_front.tl,
 # st_fork_rd 3 as the mempool process) reads ring slots, the seen slots of
