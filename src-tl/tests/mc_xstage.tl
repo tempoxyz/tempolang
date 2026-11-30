@@ -26,20 +26,14 @@
 // Shims (tests/conc/xstage.files): XSG_NB is 2 (so epoch 3 reuses
 // epoch 1's slot), the waits spin 0 polls before they sleep (xsg_spin),
 // the stage processes are registered with pid 0 (the model checker forks
-// them; xsg_alive's wait4 skips pid 0), and xe_cp32 (xe/xe_nb.tl, which
-// xsg_sealed calls) is copied here.
+// them; xsg_alive's wait4 skips pid 0), and std::bytes (std_bytes_cp32,
+// which xsg_sealed calls) is linked by tests/conc/run.sh.
+
+use std::bytes;
 
 var ms_e: u64;
 var ms_np0: u64;
 var ms_drop: u64;
-
-@total @span(d, 32, s, 32) fn xe_cp32(d: u64, s: u64) -> u64 {
-    store64(d, load64(s));
-    store64(d + 8, load64(s + 8));
-    store64(d + 16, load64(s + 16));
-    store64(d + 24, load64(s + 24));
-    return 0;
-}
 
 @trusted("mc harness: the run root's setup with the real xe_stage code: the region (xsg_open), then its ranges") fn mch_setup() -> u64 {
     xsg_open();

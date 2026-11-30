@@ -22,6 +22,8 @@
 // in every run and TL_XE_CANARY=2 leaves out the write-back's zeroing
 // of evicted seen entries, so a chain comparison must fail.
 
+use std::bytes;
+
 @deterministic;
 
 const XE_RUNMAX = 4096;          // transactions a run
@@ -266,13 +268,6 @@ var xe_iw: u64;
     store64(out32 + 8, 0);
     store64(out32 + 16, bswap(hi));
     store64(out32 + 24, bswap(lo));
-    return 0;
-}
-
-@total @span(a, 32) fn xe_w32z(a: u64) -> u64 {
-    if (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0 {
-        return 1;
-    }
     return 0;
 }
 
@@ -737,7 +732,7 @@ fn xe_detect(k: u64) -> u64 {
         plain = 0;                   // no code: uninitialized (the call reverts)
     }
     hd_u64_32(k, HD_T20_PAUSED);
-    if xn_rd(a, k, load64(r + XT_HPAU), v) == 0 || xe_w32z(v) == 0 {
+    if xn_rd(a, k, load64(r + XT_HPAU), v) == 0 || std_bytes_is_zero32(v) == 0 {
         ok = 0;                      // paused
     }
     store64(r + XT_HPAU, xn_find(a, k));
@@ -761,7 +756,7 @@ fn xe_detect(k: u64) -> u64 {
     let vk = mem_sl(s, XE_SB, XB_VTK, 32);
     if xn_rd(fm, vk, xe_hvt, v) == 0 {
         fee = 0;
-    } else if xe_w32z(v) == 1 {
+    } else if std_bytes_is_zero32(v) == 1 {
         if xi_eqw(r, xi_fixa(XFA_PATH)) == 0 {
             fee = 0;
         }
@@ -825,7 +820,7 @@ fn xe_detect(k: u64) -> u64 {
             if xn_cc(r + 12, v) == 0 {
                 return 0;
             }
-            if xe_w32z(v) == 0 {
+            if std_bytes_is_zero32(v) == 0 {
                 fl = fl | XF_SLOW;
             }
         }
@@ -993,7 +988,7 @@ fn xe_detect(k: u64) -> u64 {
             if xn_rd(xi_fixa(XFA_FM) + 12, sr + XA_UKEY, load64(sr + XA_HU), sv) == 0 {
                 return xe_gno(45);
             }
-            store64(sr + XA_UNZ, 1 - xe_w32z(sv));
+            store64(sr + XA_UNZ, 1 - std_bytes_is_zero32(sv));
             store64(sr + XA_URUN, xe_run);
         }
         if load64(sr + XA_UNZ) != 0 {
@@ -1003,7 +998,7 @@ fn xe_detect(k: u64) -> u64 {
     let hr = hd_ftk_rec(k);
     let x = xe_ts(i);
     hd_copy(x + XNB_SEEN, mem_sl(hr, HD_FTK_REC, 64, 32), 32);
-    if xn_rd(xi_fixa(XFA_NM) + 12, x + XNB_SEEN, 0, sv) == 0 || xe_w32z(sv) == 0 {
+    if xn_rd(xi_fixa(XFA_NM) + 12, x + XNB_SEEN, 0, sv) == 0 || std_bytes_is_zero32(sv) == 0 {
         return xe_gno(46);
     }
     // the record (src-tl/xe/xe_kern.tl xe_tx's comment)
@@ -1130,7 +1125,7 @@ fn xe_gnonce(m: u64) -> u64 {
         }
         hd_copy(xe_ring(p2), x2 + XNB_OLD, 32);
         hd_u64_32(x2 + XNB_PRE, HD_SEEN);
-        if xe_w32z(x2 + XNB_OLD) == 0 {
+        if std_bytes_is_zero32(x2 + XNB_OLD) == 0 {
             store64(x2 + XNB_FL, 1);
         }
         i2 = i2 + 1;
@@ -1387,22 +1382,6 @@ fn xe_go(k: u64, m: u64) -> u64 {
 
 // ---- the outputs -------------------------------------------------------------
 
-// The 32 and 20 bytes at s to d (not overlapping).
-@total @span(d, 32, s, 32) fn xe_cp32(d: u64, s: u64) -> u64 {
-    store64(d, load64(s));
-    store64(d + 8, load64(s + 8));
-    store64(d + 16, load64(s + 16));
-    store64(d + 24, load64(s + 24));
-    return 0;
-}
-
-@total @span(d, 20, s, 20) fn xe_cp20(d: u64, s: u64) -> u64 {
-    store64(d, load64(s));
-    store64(d + 8, load64(s + 8));
-    store64(d + 12, load64(s + 12));
-    return 0;
-}
-
 // The receipt bloom of a transfer (m 0) or transferWithMemo (m 1) in token
 // t with its fee in token f, but for its accounts' and memo's bits: the
 // token, the topics, the fee token and the fee manager (account fm), the
@@ -1462,20 +1441,20 @@ fn xe_go(k: u64, m: u64) -> u64 {
         hd_bl_bits(bl2, load64(tr + XA_BLOOM));
         hd_bl_bits(bl2, xe_bl3(x + XNB_MDIG));
         let p2 = b2 + 270;
-        xe_cp20(p2 + 3, kr + 12);
-        xe_cp32(p2 + 59, sr);
-        xe_cp32(p2 + 92, tr);
+        std_bytes_cp20(p2 + 3, kr + 12);
+        std_bytes_cp32(p2 + 59, sr);
+        std_bytes_cp32(p2 + 92, tr);
         xe_put128(p2 + 125, load64(r + XR_AMT), load64(r + XR_AMT + 8));
         let m2 = b2 + 427;
-        xe_cp20(m2 + 3, kr + 12);
-        xe_cp32(m2 + 59, sr);
-        xe_cp32(m2 + 92, tr);
-        xe_cp32(m2 + 125, x + XNB_MEMO);
+        std_bytes_cp20(m2 + 3, kr + 12);
+        std_bytes_cp32(m2 + 59, sr);
+        std_bytes_cp32(m2 + 92, tr);
+        std_bytes_cp32(m2 + 125, x + XNB_MEMO);
         xe_put128(m2 + 158, load64(r + XR_AMT), load64(r + XR_AMT + 8));
         let q2 = b2 + 617;
-        xe_cp20(q2 + 3, fk + 12);
-        xe_cp32(q2 + 59, sr);
-        xe_cp32(q2 + 92, fr);
+        std_bytes_cp20(q2 + 3, fk + 12);
+        std_bytes_cp32(q2 + 59, sr);
+        std_bytes_cp32(q2 + 92, fr);
         xe_put128(q2 + 125, xe_res_fee(xe_mm(), r, cw), 0);
         if_success = 1;
         if_gas_used = cw >> 8;
@@ -1492,14 +1471,14 @@ fn xe_go(k: u64, m: u64) -> u64 {
     hd_bl_bits(bl, load64(sr + XA_BLOOM));
     hd_bl_bits(bl, load64(tr + XA_BLOOM));
     let p = b + 270;
-    xe_cp20(p + 3, kr + 12);
-    xe_cp32(p + 59, sr);
-    xe_cp32(p + 92, tr);
+    std_bytes_cp20(p + 3, kr + 12);
+    std_bytes_cp32(p + 59, sr);
+    std_bytes_cp32(p + 92, tr);
     xe_put128(p + 125, load64(r + XR_AMT), load64(r + XR_AMT + 8));
     let q = b + 427;
-    xe_cp20(q + 3, fk + 12);
-    xe_cp32(q + 59, sr);
-    xe_cp32(q + 92, fr);
+    std_bytes_cp20(q + 3, fk + 12);
+    std_bytes_cp32(q + 59, sr);
+    std_bytes_cp32(q + 92, fr);
     xe_put128(q + 125, xe_res_fee(xe_mm(), r, cw), 0);
     if_success = 1;
     if_gas_used = cw >> 8;

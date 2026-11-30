@@ -12,6 +12,8 @@
 // must be the newest layer's: a merge that would make another state halts.
 // On a real file it runs in a forked process (the section below).
 
+use std::bytes;
+
 @deterministic;
 
 session Merge {
@@ -1672,11 +1674,11 @@ fn v2g_bk_final(block: u64) -> u64 {
         let sh = 64;
         let own = bufaddr(v2m_own);
         let lk = 0;
-        v2_zero32(own);
+        std_bytes_zero32(own);
         while s < ns && s < V2_SSCAP fuel V2_SSCAP {
             let r = v2l_se(l, s);
             if s == 0 || v2_eq32(r, own) == 0 {
-                v2_cp32(own, mpt_sl(r, V2_SSE, 0, 32));
+                std_bytes_cp32(own, mpt_sl(r, V2_SSE, 0, 32));
                 t = v2_trie_find(own);
                 sh = 64;
                 if t != V2_NONE && t < V2_TCAP {

@@ -11,6 +11,6 @@
 class=parity-semantics
 fix=cc292429
 file=xe/xe_cold_mem.tl
-edit='s/\n        let p = wsub\(i, 1\);\n        if xw_kind\(p\) == XsKind.ACh && xw_kid\(p\) == kid && xc_z32\(xc_vp\(p, old\)\) == 1 \{\n            return 1;\n        \}//'
+edit='s/\n        let p = wsub\(i, 1\);\n        if xw_kind\(p\) == XsKind.ACh && xw_kid\(p\) == kid && std_bytes_is_zero32\(xc_vp\(p, old\)\) == 1 \{\n            return 1;\n        \}//'
 test='for f in $(cat src-tl/tests/refck_xecold.files); do cat "src-tl/$f"; printf "\n\034"; done > refck.src && "$TL0C" build0 < refck.src > refck && chmod +x refck && ./refck 0 2'
 want='refck_xecold: REJECT phase=[a-z]+ what=abs[.][a-z]+'

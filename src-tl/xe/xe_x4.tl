@@ -55,6 +55,9 @@
 // that long before reading each request, so L often posts a block's FIN
 // before Z read its HOT (Z then builds both: x4_zserve).
 
+use std::bytes;
+use std::mem;
+
 @deterministic;
 
 const X4_HALT = 91;
@@ -255,7 +258,7 @@ fn x4_fork_skip(on: u64) -> u64 {
         return 0;
     }
     x4_fork_skip(0);
-    if xo_bad(pid) == 1 {
+    if sk_bad(pid) == 1 {
         exit(X4_HALT);
     }
     x4_pid = pid;
@@ -306,7 +309,7 @@ fn x4_post(op: u64) -> u64 {
     store64(d + 8, 0);
     store64(d + 16, 0);
     store64(d + 24, 0);
-    xe_cp20(d, s);
+    std_bytes_cp20(d, s);
     return 0;
 }
 
@@ -529,7 +532,7 @@ fn x4_take(t0: X4Fin) -> u64 {
     if e != 0 {
         exit(X4_HALT);
     }
-    xe_cp32(imp_b_rroot_m(), x4_c32(X4_C_RR));
+    std_bytes_cp32(imp_b_rroot_m(), x4_c32(X4_C_RR));
     let bl = imp_bloom_m();
     let sb = mem_sl(x4_shm(), X4_SHB, X4_C_BL, 256);
     let i = 0;
@@ -686,7 +689,7 @@ fn x4_print(t: u64) -> u64 {
         store64(w0 + 8, 0);
         store64(w0 + 16, 0);
         store64(w0 + 24, 0);
-        xe_cp20(w0 + 12, a);
+        std_bytes_cp20(w0 + 12, a);
         return xsl_bits1(w0, 32);
     }
     let e = mem_sl(x4_bcm(), X4_BCB, wmul(i, 32), 32);
@@ -699,7 +702,7 @@ fn x4_print(t: u64) -> u64 {
     store64(w + 8, 0);
     store64(w + 16, 0);
     store64(w + 24, 0);
-    xe_cp20(w + 12, a);
+    std_bytes_cp20(w + 12, a);
     let m = xsl_bits1(w, 32);
     store64(e, load64(a));
     store64(e + 8, load64(a + 8));
@@ -716,20 +719,20 @@ fn x4_zfacts() -> u64 {
         let a = x4_c32(X4_C_TOK + 32 * t);
         let c = mem_sl(bufaddr(x4_tad), 128, 32 * t, 32);
         if x4_tbits[t] == 0 || xe_eq32(a, c) == 0 {
-            xe_cp32(c, a);
+            std_bytes_cp32(c, a);
             x4_tbits[t] = xsl_bits1(mem_sl(a, 32, 0, 20), 20);
         }
         t = t + 1;
     }
     let f = x4_c32(X4_C_FM);
     if x4_fmbits == 0 || xe_eq32(f, bufaddr(x4_fmad)) == 0 {
-        xe_cp32(bufaddr(x4_fmad), f);
+        std_bytes_cp32(bufaddr(x4_fmad), f);
         let w = bufaddr(x4_w);
         store64(w, 0);
         store64(w + 8, 0);
         store64(w + 16, 0);
         store64(w + 24, 0);
-        xe_cp20(w + 12, f);
+        std_bytes_cp20(w + 12, f);
         x4_fmbits = xsl_bits1(w, 32);
     }
     return 0;

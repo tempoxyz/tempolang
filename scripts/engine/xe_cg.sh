@@ -27,7 +27,7 @@ ${CC:-gcc} -O2 -w -o "$T/steptrace" $D/steptrace.c
 tlb() { # tlb OUT FILES...: the ELF and OUT.syms
     o=$1; shift
     TL0C=$TL0C sh scripts/build0.sh -o "$o" "$@"
-    for f in "$@"; do cat "$f"; printf '\n\034'; done | "$TL0C" build0 syms > "$o.syms"
+    for f in $(sh scripts/std.sh expand "$@"); do cat "$f"; printf '\n\034'; done | "$TL0C" build0 syms > "$o.syms"
 }
 for M in 99 8 16; do
     sed -e "s/let err = xb_prun(t, tb, mask, a, ab, cell, q, qb, nq, mode);/let err = 0; if mode == $M { err = xb_prun(t, tb, mask, a, ab, cell, q, qb, nq, mode); }/" \

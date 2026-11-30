@@ -72,6 +72,8 @@
 // role; a step in a process of another role halts (XN_HALT) naming the pid
 // and the call site.
 
+use std::mem;
+
 @deterministic;
 
 const XN_HALT = 96;       // a topology call in the wrong process, or a bad table
@@ -764,7 +766,7 @@ fn xn_start() -> u64 {
         if pid == 0 {
             return xn_child(r);
         }
-        if xo_bad(pid) == 1 {
+        if sk_bad(pid) == 1 {
             return xn_exit(XN_HALT);
         }
         let c = xn_live(pid);
@@ -859,7 +861,7 @@ fn xn_supervise(deadline_ns: u64) -> u64 {
             }
         }
         let p = xo_wait4(18446744073709551615, 1);
-        if xo_bad(p) == 1 {
+        if sk_bad(p) == 1 {
             // no child left
             return 0;
         }

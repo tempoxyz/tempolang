@@ -50,6 +50,8 @@
 // published: the producer waits for its sleep count to move, then 20 us),
 // MODE 1 spin (the consumer polls). ns is the mean, min_ns the least.
 
+use std::mem;
+
 const XV_FUEL = 1099511627776;
 
 var xv_s_qring: [u8; 8] = "qring";
@@ -562,7 +564,7 @@ fn xv_qring() -> u64 {
         xv_cons(q, qb, n, b, esz, pp, polls, run, res);
         xo_exit(0);
     }
-    if xo_bad(pid) == 1 {
+    if sk_bad(pid) == 1 {
         return xb_halt();
     }
     xo_pin(acpu);
@@ -891,7 +893,7 @@ fn xv_qarena() -> u64 {
         xv_acons(q, a, n, polls, run, res);
         xo_exit(0);
     }
-    if xo_bad(pid) == 1 {
+    if sk_bad(pid) == 1 {
         return xb_halt();
     }
     xo_pin(acpu);
@@ -962,7 +964,7 @@ fn xv_qbar() -> u64 {
             me = i;
             break;
         }
-        if xo_bad(pid) == 1 {
+        if sk_bad(pid) == 1 {
             return xb_halt();
         }
         i = i + 1;
@@ -1124,7 +1126,7 @@ fn xv_qwake() -> u64 {
         xv_wcons(q, qb, rounds, polls, res);
         xo_exit(0);
     }
-    if xo_bad(pid) == 1 {
+    if sk_bad(pid) == 1 {
         return xb_halt();
     }
     xo_pin(acpu);

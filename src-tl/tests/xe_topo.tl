@@ -16,6 +16,8 @@
 //   xe_topo [records per front worker] [block at which S1 dies]
 // Prints a summary line per part; exit 0 iff every check passed.
 
+use std::mem;
+
 const XU_NF = 2;
 const XU_NSLOT = 65536;        // record slots A fills, L gives back
 const XU_BMAX = 1024;          // refs per block
@@ -820,7 +822,7 @@ fn xu_wrong(c: u64) -> u64 {
         xq_avail(ca);
         return xo_exit(0);
     }
-    if xo_bad(pid) == 1 {
+    if sk_bad(pid) == 1 {
         return 255;
     }
     xo_wait4(pid, 0);
@@ -869,7 +871,7 @@ fn xu_run(kill: u64) -> u64 {
         let q = 1;
         while q <= xn_roles() && q < XN_RMAX fuel 64 {
             let p = xn_counter(q, XN_W_PID);
-            if p != 0 && xo_bad(xo_kill(p, 0)) == 1 {
+            if p != 0 && sk_bad(xo_kill(p, 0)) == 1 {
                 gone = wadd(gone, 1);
             }
             q = q + 1;
@@ -969,7 +971,7 @@ fn xu_part(kill: u64) -> u64 {
     if pid == 0 {
         return xn_exit(xu_run(kill));
     }
-    if xo_bad(pid) == 1 {
+    if sk_bad(pid) == 1 {
         return 255;
     }
     xo_wait4(pid, 0);

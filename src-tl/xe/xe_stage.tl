@@ -68,6 +68,8 @@
 // wait that sees a registered stage process gone (xo_wait4) halts L (exit
 // XSG_HALT): a block's stage work is never skipped silently.
 
+use std::bytes;
+
 @deterministic;
 
 const XSG_HALT = 92;
@@ -307,7 +309,7 @@ fn xsg_close(e: u64, n: u64) -> u64 {
 // Epoch e sealed with digest d32 (kept as a candidate).
 @span(d32, 32) fn xsg_sealed(e: u64, d32: u64) -> u64 {
     let s = xsg_slot(e);
-    xe_cp32(s + XSG_B_DIG, d32);
+    std_bytes_cp32(s + XSG_B_DIG, d32);
     store64(s + XSG_B_PHASE, load64(s + XSG_B_PHASE) | XSG_P_SEALED);
     xsg_cwr(XSG_C_SEAL, e);
     xo_wake(mem_sl(xsg_m(), XSG_REGB, XSG_C_POST, 8), 64);

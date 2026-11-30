@@ -15,6 +15,8 @@
 // the word it waits on, against the writer's word store then its load of
 // the flag): put xo_fence() between the store and the load on both sides.
 
+use std::mem;
+
 @deterministic;
 
 const XO_HALT = 87;
@@ -38,10 +40,6 @@ enum XoGot {
 const XO_MAXB = 1099511627776; // the largest mapping xo_map takes (1 TiB)
 var xo_got: XoGot;
 var xo_popok: u64;          // 1 when the last XO_POP used MADV_POPULATE_WRITE, 0 when it fell back to touching
-
-@total fn xo_bad(r: u64) -> u64 {
-    return r >= 0xfffffffffffff000;
-}
 
 // n rounded up to a whole number of 2 MiB pages.
 @total @pre(n < XO_MAXB) fn xo_r2m(n: u64) -> u64 {
@@ -92,7 +90,7 @@ world xe_os {
     if (opt & XO_HUGETLB) != 0 && (opt & XO_HUGE1G) != 0 {
         // MAP_ANONYMOUS 0x20 | MAP_HUGETLB 0x40000 | MAP_HUGE_1GB (30 << 26)
         let g = syscall6(9, 0, xo_r1g(n), 3, share | 32 | 262144 | 2013265920, 18446744073709551615, 0);
-        if xo_bad(g) == 0 {
+        if sk_bad(g) == 0 {
             p = g;
             xo_got = XoGot.Huge1G;
         }
@@ -100,7 +98,7 @@ world xe_os {
     if p == 0 && (opt & XO_HUGETLB) != 0 {
         // MAP_ANONYMOUS 0x20 | MAP_HUGETLB 0x40000 | MAP_HUGE_2MB (21 << 26)
         let q = syscall6(9, 0, xo_r2m(n), 3, share | 32 | 262144 | 1409286144, 18446744073709551615, 0);
-        if xo_bad(q) == 0 {
+        if sk_bad(q) == 0 {
             p = q;
             xo_got = XoGot.HugeTlb;
         }
@@ -108,7 +106,7 @@ world xe_os {
     if p == 0 {
         // MAP_ANONYMOUS 0x20 | MAP_NORESERVE 0x4000
         p = syscall6(9, 0, n, 3, share | 32 | 16384, 18446744073709551615, 0);
-        if xo_bad(p) == 1 {
+        if sk_bad(p) == 1 {
             exit(XO_HALT);
         }
         if (opt & (XO_THP | XO_HUGETLB)) != 0 {
@@ -372,7 +370,7 @@ var xo_amask: [u8; 128];
         xo_amask[i] = 0;
         i = i + 1;
     }
-    if xo_bad(syscall6(204, 0, 128, bufaddr(xo_amask), 0, 0, 0)) == 1 {
+    if sk_bad(syscall6(204, 0, 128, bufaddr(xo_amask), 0, 0, 0)) == 1 {
         return 0;
     }
     let n = 0;
@@ -417,12 +415,12 @@ var xo_envp: [u8; 24] = "/proc/self/environ";
 @trusted("raw syscalls: open(2) of the NUL-terminated path in its own xo_envp read-only, read(2) into the caller's cap bytes at b (its declared span), close(2)") @span(b, cap) fn xo_environ(b: u64, cap: u64) -> u64 {
     let n = 0;
     let fd = syscall6(2, bufaddr(xo_envp), 0, 0, 0, 0, 0);
-    if xo_bad(fd) == 1 {
+    if sk_bad(fd) == 1 {
         return 0;
     }
     while n < cap fuel 4096 {
         let r = syscall6(0, fd, b + n, cap - n, 0, 0, 0);
-        if xo_bad(r) == 1 || r == 0 {
+        if sk_bad(r) == 1 || r == 0 {
             break;
         }
         n = n + r;
@@ -442,12 +440,12 @@ var xo_fbuf: [u8; 64];
 @total fn xo_readf() -> u64 {
     xo_path[127] = 0;
     let fd = syscall6(2, bufaddr(xo_path), 0, 0, 0, 0, 0);
-    if xo_bad(fd) == 1 {
+    if sk_bad(fd) == 1 {
         return 0;
     }
     let r = syscall6(0, fd, bufaddr(xo_fbuf), 63, 0, 0, 0);
     syscall6(3, fd, 0, 0, 0, 0, 0);
-    if xo_bad(r) == 1 || r > 63 {
+    if sk_bad(r) == 1 || r > 63 {
         return 0;
     }
     return r;

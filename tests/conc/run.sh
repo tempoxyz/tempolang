@@ -43,6 +43,16 @@ build() {
   [ -f "$lst" ] || { echo "conc: no list $lst"; return 1; }
   : > "$T/$h.src"; : > "$T/$h.map"
   fid=0
+  # the std modules the list's files use (scripts/std.sh), each as a plain
+  # entry just before the first file that uses it
+  seen=
+  while read -r f rest; do
+    case $f in ''|'#'*|edit) continue ;; esac
+    g=${f#!}
+    for m in $(cd "$ROOT/src-tl" && sh "$ROOT/scripts/std.sh" deps --prefix '' $seen "$g"); do printf '%s\n' "$m"; seen="$seen $m"; done
+    seen="$seen $g"
+    printf '%s\n' "$f"
+  done < "$lst" > "$T/$h.lst"
   while read -r f rest; do
     case $f in ''|'#'*|edit) continue ;; esac
     case $f in
@@ -70,7 +80,7 @@ build() {
       *) perl -pe 's/^\@deterministic;[ \t]*$//; s/\@deterministic[ \t]+(?=(?:\@\S.*?\s)?fn\s)//g' "$ROOT/src-tl/$f" >> "$T/$h.src" || return 1 ;;
     esac
     printf '\n\034' >> "$T/$h.src"
-  done < "$lst"
+  done < "$T/$h.lst"
   "$TL0C" build0 < "$T/$h.src" > "$T/$h.part" 2> "$T/$h.err" || { echo "conc: $h does not build: $(head -c 300 "$T/$h.err")"; return 1; }
   # a fresh inode for the program: a process that still holds the build's
   # output open for writing (ETXTBSY at exec) holds the old one

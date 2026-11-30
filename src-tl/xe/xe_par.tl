@@ -88,6 +88,9 @@
 // (condition 5: the kernel checks each transaction's own limit; the builder
 // checks the sum).
 
+use std::bytes;
+use std::mem;
+
 @deterministic;
 
 const XY_PMAX = 16;
@@ -776,7 +779,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
     }
     let ring = m + XE_RING + 32 * slot;
     let evict = 0;
-    if xe_zero32(ring) == 0 {
+    if std_bytes_is_zero32(ring) == 0 {
         evict = 1;
         if xe_seen_val(m, ring) > now {
             return xy_flag_a(j, XY_F_RING);
@@ -1619,7 +1622,7 @@ fn xy_open(m: u64, np: u64, spin: u64) -> u64 {
             xy_worker(s);
             exit(0);
         }
-        if xo_bad(pid) == 1 {
+        if sk_bad(pid) == 1 {
             exit(XY_HALT);
         }
         xh_forked(s, pid);

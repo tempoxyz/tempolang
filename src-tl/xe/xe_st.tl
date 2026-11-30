@@ -62,6 +62,8 @@
 // entry of that owner in the block: the owner's own entries go first in a
 // block's range.
 
+use std::bytes;
+
 @deterministic;
 
 const XS_HALT = 93;
@@ -176,31 +178,6 @@ world xe_st_os {
 
 @total fn xs_getpid() -> u64 {
     return syscall6(39, 0, 0, 0, 0, 0, 0);
-}
-
-// d[0..32) = s[0..32)
-@total @span(d, 32, s, 32) fn xs_cp32(d: u64, s: u64) -> u64 {
-    store64(d, load64(s));
-    store64(d + 8, load64(s + 8));
-    store64(d + 16, load64(s + 16));
-    store64(d + 24, load64(s + 24));
-    return 0;
-}
-
-// as three words, the last at 12 (bytes 12..19, overlapping the second)
-@total @span(d, 20, s, 20) fn xs_cp20(d: u64, s: u64) -> u64 {
-    store64(d, load64(s));
-    store64(d + 8, load64(s + 8));
-    store64(d + 12, load64(s + 12));
-    return 0;
-}
-
-@total @span(d, 32) fn xs_zero32(d: u64) -> u64 {
-    store64(d, 0);
-    store64(d + 8, 0);
-    store64(d + 16, 0);
-    store64(d + 24, 0);
-    return 0;
 }
 
 // ---- the regions (each base was set once by xs_open) ----
@@ -593,15 +570,15 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
         return 0;
     }
     let e = xk_ent(kid);
-    xs_cp20(e + XS_K_ADDR, addr20);
-    xs_cp32(e + XS_K_SLOTB, slot32);
+    std_bytes_cp20(e + XS_K_ADDR, addr20);
+    std_bytes_cp32(e + XS_K_SLOTB, slot32);
     store8(e + XS_K_KIND, kind | XS_K_PEND);
     store8(e + XS_K_NIB, 0);
     store64(e + XS_K_FREED, 0);
     // pending: first on the owner's list (next @0, previous @8 of the
     // hashed owner, which xk_hseal overwrites)
     let ph = xs_ph;
-    xs_zero32(e + XS_K_HOWN);
+    std_bytes_zero32(e + XS_K_HOWN);
     store64(e + XS_K_HOWN, ph);
     if ph != 0 {
         store64(xk_ent(ph) + XS_K_HOWN + 8, kid);
@@ -641,7 +618,7 @@ fn xk_hseal(o: XsOwn) -> u64 {
                 store64(bufaddr(xs_hdst) + 8 * m, e + XS_K_HSLOT);
                 m = m + 1;
             } else {
-                xs_zero32(e + XS_K_HSLOT);
+                std_bytes_zero32(e + XS_K_HSLOT);
             }
             xs_hkid[nk] = k;
             nk = nk + 1;
@@ -905,8 +882,8 @@ session XwBlock {
     }
     let e = xw_ent(h);
     store64(e + XS_W_KK, kk);
-    xs_cp32(e + XS_W_VAL, val32);
-    xs_cp32(xw_oldp(h), old32);
+    std_bytes_cp32(e + XS_W_VAL, val32);
+    std_bytes_cp32(xw_oldp(h), old32);
     store64(xs_ctlp() + XS_C_HEAD, wadd(h, 1));
     return 0;
 }
@@ -929,8 +906,8 @@ session XwBlock {
     }
     let e = xw_ent(h);
     store64(e + XS_W_KK, xw_kk(kid, kind));
-    xs_cp32(e + XS_W_VAL, val32);
-    xs_cp32(xw_oldp(h), old32);
+    std_bytes_cp32(e + XS_W_VAL, val32);
+    std_bytes_cp32(xw_oldp(h), old32);
     store64(ctl + XS_C_HEAD, wadd(h, 1));
     return 0;
 }
@@ -1187,8 +1164,8 @@ const XS_SLE = 128;
         return 1;
     }
     store64(e + XS_W_KK, xw_kk(kid, kind));
-    xs_cp32(e + XS_W_VAL, val32);
-    xs_cp32(e + XS_S_OLD, old32);
+    std_bytes_cp32(e + XS_W_VAL, val32);
+    std_bytes_cp32(e + XS_S_OLD, old32);
     return 0;
 }
 

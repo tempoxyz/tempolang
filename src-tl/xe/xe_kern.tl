@@ -50,6 +50,8 @@
 // the state untouched, so the generic handler can run it from the start.
 // No allocation per transaction; no hashing.
 
+use std::bytes;
+
 @deterministic;
 
 const XE_NTOK = 4;
@@ -207,13 +209,6 @@ const XE_MEMO_LOG = 2131;
         return 0;
     }
     return 1;
-}
-
-@total @span(a, 32) fn xe_zero32(a: u64) -> u64 {
-    if (load64(a) | load64(a + 8) | load64(a + 16) | load64(a + 24)) == 0 {
-        return 1;
-    }
-    return 0;
 }
 
 // The seen cell holding hash h (its 32 bytes at h): the cell index + 1, or
@@ -871,7 +866,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
                     st = XeStat.InvReplay;
                 }
             }
-            if st == XeStat.Ok && xe_zero32(ring) == 0 {
+            if st == XeStat.Ok && std_bytes_is_zero32(ring) == 0 {
                 evict = 1;
                 oldc = xe_seen_kfind(m, ring);
                 if oldc == XE_SRUN {
@@ -1140,7 +1135,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
         }
         let ring = m + XE_RING + 32 * ptr;
         let hr = 0;
-        if xe_zero32(ring) == 0 {
+        if std_bytes_is_zero32(ring) == 0 {
             hr = xe_seen_find(m, ring);
         }
         store64(mi + XM_SHH, xe_seen_find(m, r + XR_REPLAY));
