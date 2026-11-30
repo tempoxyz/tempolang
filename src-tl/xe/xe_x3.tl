@@ -2617,7 +2617,11 @@ fn x3_sh_round(j: u64, nc: u64, h: u64, left: u64) -> u64 {
         let hq = wadd(h, q);
         if p < XE_RN && hq < PR_MAXTX {
             let x = x3_tsp(hq);
-            hd_copy(x + X3_TOLD, xe_ring(p), 32);
+            let rg = xe_ring(p);
+            store64(x + X3_TOLD, load64(rg));
+            store64(x + X3_TOLD + 8, load64(rg + 8));
+            store64(x + X3_TOLD + 16, load64(rg + 16));
+            store64(x + X3_TOLD + 24, load64(rg + 24));
             store64(x + X3_TEXP, load64(mem_sl(mm, XE_BYTES, XE_EXP + 8 * p, 8)));
             store64(x + X3_TPOS, p);
         }

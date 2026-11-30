@@ -184,11 +184,10 @@ fn xsd_on() -> u64 {
 }
 
 // Startup (xe_glue.tl xe_warm, first, before any other fork): the pool
-// when TL_XE_SHARD is set.
+// when TL_XE_SHARD is set. A plain call, so the startup surely runs
+// xsd_start's region (its allocations are not the block path's).
 fn xsd_warm() -> u64 {
-    if xsd_on() != 0 {
-        xsd_start();
-    }
+    xsd_start();
     return 0;
 }
 
