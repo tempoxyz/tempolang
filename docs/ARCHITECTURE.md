@@ -1493,6 +1493,27 @@ keeps its quantities:
   (one parameter), `unitless "why";` (the file). The name in an escape is
   no use of the function as a value (region.tl's address-taken scan skips
   it).
+- Two declaration files. rt.tl declares the domain units for every
+  program that lists it; src-tl/units.tl declares the same units for the
+  programs that do not (store drivers, canaries, small test programs). A
+  program lists exactly one of the two: both is 114, and a program that
+  uses a unit and lists neither stops with 24 (an unknown type). A new
+  domain unit goes into both files in the same change (scripts/lint-tree.sh,
+  in core, fails when their `unit` lines differ). A subsystem unit
+  declared in its own file (R3Close, ForkHash) needs neither.
+- Gates for a change to the units, to tl0c/units.tl, or to the units a file
+  carries. Units change no code, so a bad change shows up as a program that
+  no longer compiles somewhere, and every build that lists a units-bearing
+  file is a gate. Run `GROUP=core,drivers,store,node,fee,state_full,disk,xe,evm
+  bash scripts/test.sh`. `node` leaves out `fee` and `state_full`, and
+  net's and consensus' drivers run in `drivers`. Add `GROUP=tlnet` when
+  consensus/ or net/ changed. Also run `sh scripts/meter.sh --check` (the
+  units ratchets, error 148), `sh scripts/scorecard.sh --check`, and the
+  five node ELFs compared byte for byte with main's (follower; validator
+  full, STATE_FILES=xe, STATE_FILES=disk3, PIPE_PROPOSE=1). The domain-units
+  commits ran only core, drivers and the ELF comparison. tests/node/state
+  (its own `unit Nonce;`, 114; #811) and the store group (drivers without
+  rt.tl, 24; the canary build, 114; #825) broke on main after they landed.
 
 Measured at the commit that landed it (on main 24f49b627): of the 1,353
 domain-named declarations in those directories, 59 carried a unit before
