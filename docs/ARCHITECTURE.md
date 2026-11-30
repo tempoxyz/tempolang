@@ -2015,6 +2015,25 @@ Corpus ratchet: bugrev >= 153 cases (tests/bugrev/*.rev: past bugs put back into
 
 Corpus ratchet: corpus_open <= 76 rows (docs/TYPES_LEDGER.md's target corpus rows with no regression yet: no bugrev or harness case that puts the bug back and shows it refused; it only falls).
 
+Test-only code: a file under src-tl/tests/, or one whose first line is
+`// @test_only`, links only into test builds. The node builds
+(scripts/node-devnet/build-validator.sh, scripts/node-follow/build.sh, but
+not its DRIVER, which tests swap for theirs) pass their whole file list to
+scripts/testonly.sh's `testonly_refuse` before tlc build0 and stop when it
+holds one. A canary a test needs in node code goes behind a seam: the node
+links a no-op file ahead of the callers (so each call inlines to nothing)
+and the test build links the test-only file in its place, which holds the
+canary's knobs and state, so node code that names them again does not
+compile. disk3's root, record and side-table canaries (TL_D3_R3_CANARY,
+TL_D3_R3_PCAN, TL_V3_PF=9) are the first: node/state_disk3_canary_none.tl
+in the node, tests/d3_canary.tl in tests/node/state_disk/build.sh's build
+(bugrev/testonly_linked, bugrev/d3_canary_node). The meter,
+scripts/meter.d/testonly.sh, reads each node build's list (TL_NODE_LIST:
+the build writes it and compiles nothing) and also counts the canary knobs
+still read in node files (its env_canary_keys line, no ratchet yet).
+
+Testonly ratchet: testonly_linked <= 0 files (test-only files in any node build's file list, scripts/meter.d/testonly.sh; the builds refuse them too).
+
 Raised to 93.8% when gen.tl, tv.tl and their drivers were retired (370,914 of 395,188 function lines, 93.85%). Raised to 87.4% when crypto/bls12381_jit.tl and its bench driver drivers/bls_bench.tl dropped @legacy (304,370 of 348,203 function lines, 87.41%). Raised to 86.4% when crypto/bn254_jit.tl dropped @legacy (299,336 of
 346,179 function lines, 86.47%).
 Raised to 85.4% when the hash drivers (keccak, keccak_many, sha256,

@@ -233,11 +233,9 @@ fn d3pf_open() -> u64 {
         v3p_open_epoch();
         v3p_sfirst = 1;
         d3pf_sd = 1;
-        // tests/node/state_disk3's canary: the side table's rule not
-        // applied (entries of older views taken)
-        if d3pf_on == 9 {
-            v3p_pfcanary = 5;
-        }
+        // tests/node/state_disk3's canary (TL_V3_PF=9 in the test builds,
+        // tests/d3_canary.tl): the side table's rule not applied
+        d3t_pf_side(d3pf_on);
     }
     return v2d_batch_open();
 }

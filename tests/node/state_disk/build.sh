@@ -87,7 +87,10 @@ fn d_pipe_stat() -> u64 {
     return 0;
 }
 EOF
-  SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |")
+  # the canaries tests/node/state_disk3 runs (TL_D3_R3_CANARY, TL_D3_R3_PCAN,
+  # TL_V3_PF=9): src-tl/tests/d3_canary.tl in place of the node's no-op seam
+  SF=$(echo " $ST " | sed "s| $T/mpt.tl | |; s| [^ ]*/sf_exec.tl | $TMPD/sf_exec.tl |; s| $S/node/state_disk3_canary_none.tl | $S/tests/d3_canary.tl |")
+  case " $SF " in *" $S/tests/d3_canary.tl "*) ;; *) echo "state_disk/build.sh: no node/state_disk3_canary_none.tl in sources.sh's disk3 list" >&2; exit 1;; esac
   # (the JIT keccak for r3, the roots of TL_D3_R3=1)
   # the front: node/state_api.tl's forwarders, and with TL_V3_PF=1 a
   # prefetch before every block of keys the workload reads
