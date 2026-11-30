@@ -1128,9 +1128,27 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   workers' (`d3x_sx_min`; those the stager forks read through its own index, those forked at the open
   predate the banks): a reader pins a generation before it installs its bank, a forked child inherits
   its parent's pointers with a slot pinned at that generation or older, pins only grow, and a bank is
-  written whole before its state word names it, so no process reads a bank being rewritten. An advance
-  an adoption asks for (`d3x_pre`, `d3x_tick`, `sd2r_begin`) waits up to 250 ms for the stager to have
-  handled the newest generation (`v2sx_view_ready`), so it takes the bank. Memory: three banks of the
+  written whole before its state word names it, so no process reads a bank being rewritten. The stager
+  publishes a generation's bank right after the adoption (`d3x_sx_pub` after `d3x_adopt_pre`, before
+  the entry's staging and finalization, and again after the finalization for an adoption made there),
+  and the validator's view moves after an adoption only once the stager handled the newest generation
+  (`d3x_sx_ready`, `v2sx_view_ready`): until then it stays where it is, with no timeout (its slot pins
+  that view's layers and pages, so its reads stay valid, and the record table's eviction limit stays with
+  it), at the idle (`d3x_tick`) or the next block's begin (`d3x_pre`), never on a read (`sd2r_hold`;
+  the mempool process's reads still move its own view). An advance an eviction forces (`d3_evict_idle`)
+  or a sync is taken at once and loads the index itself when there is no bank; the v2sx line counts the
+  deferred advances (dfr) and those (dto). Tests: sx_runs' late case (canary TL_V2SX_CAN=4: the stager
+  publishes every other bank from the next entry on, or never when that entry adopts again), alike, the
+  view deferred (dfr 17-21 of ~56 generations) and most generations still from a bank. Bench box (xe over
+  disk3, bloat1gf, 150k, the A/B settings of docs/REAL_STATE.md, server sv_XDO7NYJGD5Pgw, 4,058-4,061
+  MHz): main 92,192 / 92,233 / 93,668 included tx/s against 93,277-94,840 (median 93,682, N=7) with
+  this, +1.6%, within noise (under 3% and not over layout pads); on L `d3x_pre` 0.47-0.57 -> 0.19-0.37
+  us/tx and `d3_commit_to` 0.44-0.49 -> 0.58-0.78 (the advance moves into the idle that follows the
+  stager's publish), view advances 0.46-0.57 either way: the wait cost nothing, the advance does. A
+  profile of L (perf record, 12 s, 55k samples) puts that advance's cost in the layers' union
+  (`v2l_view_set` 5.4% of L, `v2lu_add` 5.3%): `v2_rd_load`'s reset empties the reader's union at each
+  new generation and the view merges every live layer back, a gallop per entry; the index (ldi_us) and
+  meta chain (ldm_us) are 0.02 and 0.01 us/tx. Memory: three banks of the
   index's size (~80 MB each at 10 GiB). Bench box (xe over disk3, 150k offered, bloat10gf, the same
   binary with TL_V2_SHX=0 and 1, N=1 and N=2): `d3x_pre` 0.68 -> 0.53 and 0.46 us/tx on L, the indexes'
   share of `v2_rd_load` 1.07 s -> 0.61-0.64 s a minute, with 12 of ~31 generations taken from a bank:
