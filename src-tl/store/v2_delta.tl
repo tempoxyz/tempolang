@@ -101,7 +101,7 @@ var v2l_hits: u64;
 var v2l_veiled: u64;              // 1: the top layer is hidden (v2l_veil)
 var v2l_rscan: u64;               // 1: a reader that keeps no union (v2l_rd_scan)
 
-@total fn v2l_halt(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn v2l_halt(code: u64) -> ! {
     exit(code);
     return 0;
 }

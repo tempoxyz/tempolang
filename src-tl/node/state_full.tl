@@ -124,7 +124,7 @@ var sf_tgen: u64;
 var sf_n_tclean: u64;         // positionings that kept the root (stats)
 
 // Record i of the pool; past SF_POOL halts (92) like the filing that fills it.
-@total @span(return, SF_REC) fn sf_rec(i: u64) -> u64 {
+@halts("unreviewed") @span(return, SF_REC) fn sf_rec(i: u64) -> u64 {
     if sf_pool == 0 || i >= SF_POOL / SF_REC {
         exit(92);
         return bufaddr(sfh_zrec);
@@ -2179,7 +2179,7 @@ var sf_cfg_set: u64;
     sf_cfg_set = 1;
     return 0;
 }
-@total fn prestate_bloat_presize(bytes: u64) -> u64 {
+@halts("unreviewed") fn prestate_bloat_presize(bytes: u64) -> u64 {
     if sf_cfg_set == 1 || bytes == 0 {
         return 0;
     }

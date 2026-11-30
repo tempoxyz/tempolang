@@ -244,7 +244,7 @@ const RN_WIDE = 29;
 }
 
 // A mismatch: printed, then exit 1 (one counterexample ends the proof).
-@trusted("test driver: bounded model checker arithmetic and table indexes over its own small universe") fn rx_bad(check: u64, model: u64, kernel: u64) -> u64 {
+@trusted("test driver: bounded model checker arithmetic and table indexes over its own small universe") fn rx_bad(check: u64, model: u64, kernel: u64) -> ! {
     rx_w(RW_HEAD);
     rx_w(RW_MIS);
     put_num(rx_lane);

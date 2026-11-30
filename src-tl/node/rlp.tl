@@ -99,7 +99,7 @@ var enc_nh: u64;
     return 0;
 }
 
-@total fn enc_byte(b: u64) -> u64 {
+@halts("unreviewed") fn enc_byte(b: u64) -> u64 {
     let p = wp;
     if p >= ENC_CAP {
         return cap_hit(CAP_ENC);
@@ -132,7 +132,7 @@ var enc_nh: u64;
     return n;
 }
 
-@total fn enc_be(v: u64, n: u64) -> u64 {
+@halts("unreviewed") fn enc_be(v: u64, n: u64) -> u64 {
     if n > 8 {
         exit(72);
     }
@@ -144,7 +144,7 @@ var enc_nh: u64;
 }
 
 // A header for a payload of len bytes (base 0x80 strings, 0xc0 lists).
-@total fn enc_hdr(base: u64, len: Len) -> u64 {
+@halts("unreviewed") fn enc_hdr(base: u64, len: Len) -> u64 {
     if base > 0xc0 {
         exit(72);
     }

@@ -79,19 +79,19 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
     return lg_tab;
 }
 // Heap bytes and words by offset.
-@total fn lg_hb(off: Off) -> u64 {
+@halts("unreviewed") fn lg_hb(off: Off) -> u64 {
     if off >= LG_HEAP { rt_fatal(93); return 0; }
     return span_ld8(lg_h(), LG_HEAP, off);
 }
 
-@total fn lg_sb(off: Off, v: u64) -> u64 {
+@halts("unreviewed") fn lg_sb(off: Off, v: u64) -> u64 {
     if off >= LG_HEAP { rt_fatal(93); return 0; }
     if v > 255 { rt_fatal(93); return 0; }
     span_st8(lg_h(), LG_HEAP, off, v);
     return 0;
 }
 
-@total fn lg_sw(off: Off, v: u64) -> u64 {
+@halts("unreviewed") fn lg_sw(off: Off, v: u64) -> u64 {
     let w = off / 8;
     if w >= LG_HEAPW { rt_fatal(93); return 0; }
     span_st64(lg_h(), LG_HEAPW, w, v);
@@ -99,7 +99,7 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
 }
 
 // Byte off of the cap bytes at out.
-@total @span(out, cap) fn lg_w8(out: u64, cap: u64, off: Off, v: u64) -> u64 {
+@halts("unreviewed") @span(out, cap) fn lg_w8(out: u64, cap: u64, off: Off, v: u64) -> u64 {
     if off >= cap { rt_fatal(93); return 0; }
     if v > 255 { rt_fatal(93); return 0; }
     span_st8(out, cap, off, v);
@@ -124,7 +124,7 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
     return lg_n;
 }
 
-@total fn lg_sync() -> u64 {
+@halts("unreviewed") fn lg_sync() -> u64 {
     let n = lg_n;
     let c = 0;
     while c < LG_MAX fuel LG_MAX {
@@ -270,7 +270,7 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
 }
 
 // Heap offset of log k's record.
-@total fn lg_ro(k: u64) -> u64 {
+@halts("unreviewed") fn lg_ro(k: u64) -> u64 {
     if k > LG_MAX { rt_fatal(93); return 0; }
     let o = span_ld64(lg_t(), LG_MAX + 1, k);
     if o >= LG_RTOP { rt_fatal(93); return 0; }
@@ -279,13 +279,13 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
 
 // The record's 20-byte address at +24 (lg_head reserved the whole record, so
 // a real one always ends inside the heap).
-@total @span(return, 20) fn lg_addr(k: u64) -> u64 {
+@halts("unreviewed") @span(return, 20) fn lg_addr(k: u64) -> u64 {
     let o = lg_ro(k);
     if o > LG_HEAP - 44 { rt_fatal(93); return lg_h(); }
     return lg_h() + o + 24;
 }
 
-@total @pre(k <= LG_MAX) fn lg_ntop(k: u64) -> u64 {
+@halts("unreviewed") @pre(k <= LG_MAX) fn lg_ntop(k: u64) -> u64 {
     let o = span_ld64(lg_t(), LG_MAX + 1, k);
     if o >= LG_RTOP { rt_fatal(93); return 0; }
     let w = o / 8;
@@ -293,7 +293,7 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
 }
 
 // Topic t's 32 bytes at +44 + 32t (inside the heap for a real record).
-@total @span(return, 32) fn lg_topic(k: u64, t: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn lg_topic(k: u64, t: u64) -> u64 {
     let o = lg_ro(k);
     if t >= 4 { rt_fatal(93); return lg_h(); }
     let e = o + 44 + 32 * t;
@@ -301,14 +301,14 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
     return lg_h() + e;
 }
 
-@total @pre(k <= LG_MAX) fn lg_dlen(k: u64) -> u64 {
+@halts("unreviewed") @pre(k <= LG_MAX) fn lg_dlen(k: u64) -> u64 {
     let o = span_ld64(lg_t(), LG_MAX + 1, k);
     if o >= LG_RTOP { rt_fatal(93); return 0; }
     let w = o / 8;
     return span_ld64(lg_h(), LG_HEAPW, w + 2);
 }
 
-@total fn lg_data(k: u64) -> u64 {
+@halts("unreviewed") fn lg_data(k: u64) -> u64 {
     let o = lg_ro(k);
     if o >= LG_RTOP { rt_fatal(93); return 0; }
     let ntop = span_ld64(lg_h(), LG_HEAPW, o / 8 + 1);
@@ -348,7 +348,7 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
 
 // Writes an RLP header (base 0x80 string, 0xc0 list) at out; returns its length.
 // base is 0x80 or 0xc0; the header is at most 9 bytes.
-@total @pre(base <= 0xc0) @span(out, 9) fn lg_hdr(out: u64, base: u64, len: Len) -> u64 {
+@halts("unreviewed") @pre(base <= 0xc0) @span(out, 9) fn lg_hdr(out: u64, base: u64, len: Len) -> u64 {
     if len < 56 {
         span_st8(out, 9, 0, base + len);
         return 1;
@@ -374,7 +374,7 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
 }
 
 // lg_hdr at byte off of the cap bytes at out; returns its length.
-@total @pre(base <= 0xc0) @span(out, cap) fn lg_hdr_at(out: u64, cap: u64, off: Off, base: u64, len: Len) -> u64 {
+@halts("unreviewed") @pre(base <= 0xc0) @span(out, cap) fn lg_hdr_at(out: u64, cap: u64, off: Off, base: u64, len: Len) -> u64 {
     if cap > LG_HEAP { rt_fatal(93); return 0; }
     if off >= cap { rt_fatal(93); return 0; }
     if len < 56 {
@@ -401,7 +401,7 @@ const LG_TABB = 8388616;      // 8 * (LG_MAX + 1): lg_tab's bytes
 }
 
 // Payload length of log k's list.
-@total @pre(k <= LG_MAX) fn lg_plen(k: u64) -> u64 {
+@halts("unreviewed") @pre(k <= LG_MAX) fn lg_plen(k: u64) -> u64 {
     let o = span_ld64(lg_t(), LG_MAX + 1, k);
     if o >= LG_RTOP { rt_fatal(93); return 0; }
     let w = o / 8;

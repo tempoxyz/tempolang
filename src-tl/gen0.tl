@@ -3038,7 +3038,7 @@ fn g0_account_overlap(a: u64, b: u64) -> u64 {
     return base <= sl && g0_sk[b] == sl - base;
 }
 
-@total fn g0_nbad() -> u64 {
+@total fn g0_nbad() -> ! {
     flush();
     exit(4);
     return 0;
@@ -3415,7 +3415,7 @@ fn g0_pcover(i: u64) -> u64 {
 // Packed cell i's word has bytes no cell or pad holds: whether a write keeps
 // them (the reference writes fields) or clears them from T4 (it writes the
 // struct whole, #672) is the program's to say. Exits 4.
-fn g0_nunused(i: u64) -> u64 {
+fn g0_nunused(i: u64) -> ! {
     n_out = 0;
     g0_pf(5);
     put_num(line_at(g0_sv[i]));
@@ -8262,7 +8262,7 @@ fn g0_stale() -> u64 {
 
 // error[width_view] at token t: cell c is published as a uint64 (a node
 // view's return, a node read's load64) but may hold a wider value. Exits 4.
-fn g0_wview(t: u64, c: u64) -> u64 {
+fn g0_wview(t: u64, c: u64) -> ! {
     n_out = 0;
     g0_pf(14);
     put_num(line_at(t));
@@ -11402,3 +11402,4 @@ fn g0_fpemit() -> u64 {
     g0_fpf(27);
     return 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

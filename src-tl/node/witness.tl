@@ -101,35 +101,35 @@ fn wt_init() -> u64 {
 }
 
 // The blocks wt_init allocates (each global's only assignment; halts before it).
-@total @span(return, WT_DATA) fn wt_datap() -> u64 {
+@halts("unreviewed") @span(return, WT_DATA) fn wt_datap() -> u64 {
     if wt_data == 0 {
         exit(81);
     }
     return wt_data;
 }
 
-@total @span(return, WT_SCR) fn wt_scrp() -> u64 {
+@halts("unreviewed") @span(return, WT_SCR) fn wt_scrp() -> u64 {
     if wt_scr == 0 {
         exit(82);
     }
     return wt_scr;
 }
 
-@total @span(return, WT_TDATA) fn wt_tdatap() -> u64 {
+@halts("unreviewed") @span(return, WT_TDATA) fn wt_tdatap() -> u64 {
     if wt_tdata == 0 {
         exit(85);
     }
     return wt_tdata;
 }
 
-@total @span(return, 32) fn wt_emptyp() -> u64 {
+@halts("unreviewed") @span(return, 32) fn wt_emptyp() -> u64 {
     if wt_empty_root == 0 {
         exit(81);
     }
     return wt_empty_root;
 }
 
-@total @span(return, WT_NEEDB) fn wt_needp() -> u64 {
+@halts("unreviewed") @span(return, WT_NEEDB) fn wt_needp() -> u64 {
     if wt_need == 0 {
         exit(81);
     }
@@ -202,14 +202,14 @@ fn wt_dup(src: u64, n: u64) -> u64 {
 }
 
 // Child nib of a branch's 16-id array.
-@total @span(ch, 128) fn wt_chld(ch: u64, nib: u64) -> u64 {
+@halts("unreviewed") @span(ch, 128) fn wt_chld(ch: u64, nib: u64) -> u64 {
     if nib > 15 {
         exit(WT_HALT);
     }
     return load64(ch + 8 * nib);
 }
 
-@total @span(ch, 128) fn wt_chst(ch: u64, nib: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(ch, 128) fn wt_chst(ch: u64, nib: u64, v: u64) -> u64 {
     if nib > 15 {
         exit(WT_HALT);
     }
@@ -218,7 +218,7 @@ fn wt_dup(src: u64, n: u64) -> u64 {
 }
 
 // Nibble i of the n-nibble path at p.
-@total @span(p, n) fn wt_nib(p: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn wt_nib(p: u64, n: u64, i: u64) -> u64 {
     if i >= n {
         exit(WT_HALT);
     }

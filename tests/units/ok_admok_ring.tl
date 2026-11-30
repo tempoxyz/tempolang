@@ -26,14 +26,14 @@ var picked: u64;
 }
 
 // Word i of the n-word span at base (one load: the value may change after).
-@total @span(base, n * 8) @pre(i < n) fn ring_ld(base: u64, n: u64, i: u64) -> u64 {
+@halts("stops the process") @span(base, n * 8) @pre(i < n) fn ring_ld(base: u64, n: u64, i: u64) -> u64 {
     if i >= n {
         exit(70);
     }
     return load64(base + i * 8);
 }
 
-@total @span(base, n * 8) @pre(i < n) fn ring_st(base: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("stops the process") @span(base, n * 8) @pre(i < n) fn ring_st(base: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n {
         exit(70);
     }
@@ -42,7 +42,7 @@ var picked: u64;
 }
 
 // Copy ring record k into private copy i; returns i.
-@total @span(ring, RING_B) fn adm_take(ring: u64, k: u64, i: u64) -> u64 {
+@halts("stops the process") @span(ring, RING_B) fn adm_take(ring: u64, k: u64, i: u64) -> u64 {
     if k >= RING_N || i >= PRIV_N {
         exit(70);
     }

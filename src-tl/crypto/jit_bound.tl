@@ -669,7 +669,7 @@ world jit_bound_os {
 }
 
 // Writes the message to stderr and halts (exit 22).
-@span(b, JB_SZ) fn jb_halt(b: u64) -> u64 {
+@span(b, JB_SZ) fn jb_halt(b: u64) -> ! {
     jb_pc(b, 10);
     let n = jb_g(b, JB_W_MN);
     if n > 256 {

@@ -428,7 +428,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
 // The offset in this shard's arena ar of the next entry (esz bytes) of
 // list (d, k); the caller checks it at most XY_ARB - 48 (it always is: a
 // chunk or the slack page follows every chunk).
-@total @span(ar, XY_ARB) fn xy_put(ar: u64, d: u64, k: u64, esz: u64) -> u64 {
+@halts("unreviewed") @span(ar, XY_ARB) fn xy_put(ar: u64, d: u64, k: u64, esz: u64) -> u64 {
     if d >= XY_PMAX || k >= 8 || esz == 0 || esz > 48 {
         exit(XY_HALT);
     }
@@ -511,7 +511,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
 
 // The entry of key, made (all zero, min j at its maximum) when absent;
 // always below XY_DE.
-@total @span(pv, XY_PVB) fn xy_dget(pv: u64, key: u64) -> u64 {
+@halts("unreviewed") @span(pv, XY_PVB) fn xy_dget(pv: u64, key: u64) -> u64 {
     let c = xy_dhash(key);
     let n = 0;
     while n < XY_DT fuel XY_DT {
@@ -563,7 +563,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
 // The cell holding the insert of hash h (32 bytes) + 1, or 0; when absent
 // and add != 0, the message a (position j) takes the empty cell and the
 // result is 0.
-@total @span(pv, XY_PVB, h, 32) fn xy_nfind(pv: u64, h: u64, a: u64, j: u64, add: u64) -> u64 {
+@halts("unreviewed") @span(pv, XY_PVB, h, 32) fn xy_nfind(pv: u64, h: u64, a: u64, j: u64, add: u64) -> u64 {
     let h0 = load64(h);
     let c = load64(h + 8) & XY_NTM;
     let n = 0;
@@ -598,7 +598,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
 
 // List the debit/credit cell at c (key tok << 24 | idx) when it is still
 // zero: B writes and clears exactly the listed cells.
-@total @span(pv, XY_PVB, c, 32) fn xy_touch(pv: u64, c: u64, key: u64) -> u64 {
+@halts("unreviewed") @span(pv, XY_PVB, c, 32) fn xy_touch(pv: u64, c: u64, key: u64) -> u64 {
     if (load64(c) | load64(c + 8) | load64(c + 16) | load64(c + 24)) != 0 {
         return 0;
     }
@@ -663,7 +663,7 @@ var xy_k_mut: u64;                // mutants: 1 no recipient zero rule, 2 insert
 // Budget: ~150 ns/tx of one core (the kernel's own xe_tx is 144-172 ns on
 // the Hand with prefetch): its reads and checks, two map entries for its
 // writes, three list entries.
-@total @span(m, XE_BYTES, pv, XY_PVB, ar, XY_ARB, dc, XY_DCB) @pre(j < XY_NMAX) fn xy_txa(m: u64, pv: u64, ar: u64, dc: u64, j: u64) -> u64 {
+@halts("unreviewed") @span(m, XE_BYTES, pv, XY_PVB, ar, XY_ARB, dc, XY_DCB) @pre(j < XY_NMAX) fn xy_txa(m: u64, pv: u64, ar: u64, dc: u64, j: u64) -> u64 {
     let r = xy_rec(j);
     let mi = m + XE_MISC;
     let a0 = load64(r + XR_IDX);
@@ -1232,7 +1232,7 @@ fn xy_ph_m(o: XhOwn) -> u64 {
 }
 
 // One write-set entry of four words into this shard's slice.
-@total fn xy_ws4(a: u64, b: u64, c: u64, dd: u64) -> u64 {
+@halts("unreviewed") fn xy_ws4(a: u64, b: u64, c: u64, dd: u64) -> u64 {
     let off = xy_wso;
     if off > XY_SLEL {
         exit(XY_HALT);               // a slice holds a block's worst case
@@ -1255,7 +1255,7 @@ fn xy_ph_m(o: XhOwn) -> u64 {
 // (list k, the message with bit 0 set when L is to emit seen[h] = 0). The
 // write set gets seen[h] = 0 when emit != 0: the owner passes 1 unless the
 // hash is inserted again in the block (it then emits the insert's value).
-@total @span(m, XE_BYTES, h, 32) fn xy_evict(m: u64, d: u64, h: u64, a: u64, k: u64, emit: u64) -> u64 {
+@halts("unreviewed") @span(m, XE_BYTES, h, 32) fn xy_evict(m: u64, d: u64, h: u64, a: u64, k: u64, emit: u64) -> u64 {
     if d != XY_PMAX && xy_safe(m, d, xe_seen_home(load64(h))) == 0 {
         let ar = xy_arena(d);
         let eo = xy_put(ar, 0, k, 8);
@@ -1278,7 +1278,7 @@ fn xy_ph_m(o: XhOwn) -> u64 {
 
 // Insert the hash at h (message a, position j, expiry vb) at its ring slot
 // (written first when ring != 0), when its run is safe, else defer it to L.
-@total @span(m, XE_BYTES, h, 32) fn xy_insert(m: u64, d: u64, h: u64, a: u64, j: u64, vb: u64, k: u64, ring: u64) -> u64 {
+@halts("unreviewed") @span(m, XE_BYTES, h, 32) fn xy_insert(m: u64, d: u64, h: u64, a: u64, j: u64, vb: u64, k: u64, ring: u64) -> u64 {
     let slot = xy_ptr0 + j;
     if slot >= XE_RN {
         slot = slot - XE_RN;

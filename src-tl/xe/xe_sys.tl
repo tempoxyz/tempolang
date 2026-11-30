@@ -220,7 +220,7 @@ const XO_STKF = 2048;
     return syscall6(61, pid, 0, 0, 0, 0, 0);
 }
 
-@total fn xo_exit(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn xo_exit(code: u64) -> ! {
     exit(code);
     return 0;
 }

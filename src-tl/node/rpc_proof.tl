@@ -78,7 +78,7 @@ var pf_sroot: [u8; 32];
 const PF_MSGN = 256;
 
 // pf_msg, the error message buffer (pf_buf_init maps it first).
-@total @span(return, PF_MSGN) fn pf_msgp() -> u64 {
+@halts("unreviewed") @span(return, PF_MSGN) fn pf_msgp() -> u64 {
     if pf_msg == 0 {
         exit(99);
     }
@@ -86,7 +86,7 @@ const PF_MSGN = 256;
 }
 
 // Key i's 32 bytes in pf_keys (i < PF_MAXK).
-@total @span(return, 32) fn pf_keyp(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn pf_keyp(i: u64) -> u64 {
     if i >= PF_MAXK {
         exit(99);
     }

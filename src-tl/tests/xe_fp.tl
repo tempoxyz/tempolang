@@ -70,7 +70,7 @@ var xt_k1: [u8; 384];                // part 4: a block's distinct kids
 var xt_k2: [u8; 384];
 var xt_frec: [u8; 256];              // part 5: a synthetic general record
 
-@total fn xt_fail(c: u64) -> u64 {
+@total fn xt_fail(c: u64) -> ! {
     put('x'); put('e'); put('_'); put('f'); put('p'); put(' ');
     put('F'); put('A'); put('I'); put('L'); put(' ');
     put_num(c);
@@ -1038,3 +1038,4 @@ fn main() -> u64 {
     flush();
     return 0;
 }
+@halts("a test or tool: bad input or a failed check stops it");

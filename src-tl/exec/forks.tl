@@ -72,7 +72,7 @@ fn fk_init() -> u64 {
 }
 
 // Every caller clears one 32-byte cell.
-@total fn fk_zero(d: u64, n: u64) -> u64 {
+@halts("unreviewed") fn fk_zero(d: u64, n: u64) -> u64 {
     if n != 32 { rt_fatal(99); return 0; }
     w_zero(d);
     return 0;
@@ -150,7 +150,7 @@ fn fk_deploy(slot: u64) -> u64 {
     return fk_deploy(0);
 }
 
-@total fn fk_hexval(c: u64) -> u64 {
+@halts("unreviewed") fn fk_hexval(c: u64) -> u64 {
     if c >= 97 {
         return c - 87;
     }

@@ -281,7 +281,7 @@ var vt_ap_ntx: u64;         // vt_apply: the decoded block's transactions
 // one-line forwarders below, and the raw memory it reads through the
 // accessors after them.
 
-@total fn vtx_imp_seal(blk: u64) -> u64 { return imp_seal(blk); }
+@halts("unreviewed") fn vtx_imp_seal(blk: u64) -> u64 { return imp_seal(blk); }
 // Slot i's block (vt_raw / vt_len) as a span of its n bytes.
 @trusted("vt_raw[i] / vt_cap[i] are assigned together only in vt_init, to nd_mmap(VT_SLOTB) / VT_SLOTB (never unmapped), and in vt_keep_slot, to nd_alloc(c) / c (an arena block; the arena never frees), so vt_raw[i] maps vt_cap[i] bytes; halts unless i < VT_N, vt_raw[i] != 0, n is vt_len[i] and n <= vt_cap[i]") @span(return, n) fn vt_rawb(i: u64, n: u64) -> u64 {
     if i >= VT_N || vt_raw[i] == 0 || n != vt_len[i] || n > vt_cap[i] {
@@ -649,13 +649,13 @@ var vt_n_vsw_wus: u64;             // time vs_take waited for jobs (us)
 
 // The job at ring position p, and the wake word. Budgets (@insns): today's
 // static bounds, ratchets that only go down (target: the mem_sl call's).
-@insns(61) @total @span(return, VS_JOB) fn vs_job(p: u64) -> u64 {
+@insns(61) @halts("unreviewed") @span(return, VS_JOB) fn vs_job(p: u64) -> u64 {
     if vs_ring == 0 {
         rt_fatal(93);
     }
     return mem_sl(vs_ring, VS_RING, (p % VS_N) * VS_JOB, VS_JOB);
 }
-@insns(59) @total @span(return, 8) fn vs_wakew() -> u64 {
+@insns(59) @halts("unreviewed") @span(return, 8) fn vs_wakew() -> u64 {
     if vs_ring == 0 {
         rt_fatal(93);
     }
@@ -696,7 +696,7 @@ fn vt_vs_start() -> u64 {
 
 // Worker w of n: recovers the senders of its positions' jobs until the
 // validator exits.
-@run(report) @grant(decode) fn vs_worker(w: u64, n: u64, armed: PdArmed) -> u64 {
+@run(report) @grant(decode) fn vs_worker(w: u64, n: u64, armed: PdArmed) -> ! {
     let p = w;
     let idle = 0;
     while n > 0 fuel 18446744073709551615 {

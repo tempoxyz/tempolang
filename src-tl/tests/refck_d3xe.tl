@@ -304,7 +304,7 @@ var xsk_m_ok: [u8; 32] = "refck_d3xe: ok mode=";
     return 0;
 }
 
-@trusted("refinement checker: reads the sequence's letters up to xsk_dn") fn xsk_fail(ph: u64, what: u64, key: u64) -> u64 {
+@trusted("refinement checker: reads the sequence's letters up to xsk_dn") fn xsk_fail(ph: u64, what: u64, key: u64) -> ! {
     flush();
     xsk_puts(bufaddr(xsk_m_head));
     xsk_phase(ph);
@@ -1681,7 +1681,7 @@ var xsd_sfs: [u8; 128];
     return 0;
 }
 
-@trusted("test driver: writes the message into its own 512-byte xsd_env") fn xsd_fail() -> u64 {
+@trusted("test driver: writes the message into its own 512-byte xsd_env") fn xsd_fail() -> ! {
     let e = xsd_cat(bufaddr(xsd_env), 10);
     store8(e, 0);
     let i = 0;

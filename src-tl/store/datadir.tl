@@ -227,7 +227,7 @@ var dd_pfx: [u8; 16] = "tl-datadir: \n";
     return 0;
 }
 
-@total fn dd_fail(k: u64, code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn dd_fail(k: u64, code: u64) -> ! {
     flush();
     dd_emsg(k);
     dd_enl();
@@ -251,7 +251,7 @@ var dd_hexd: [u8; 16] = "0123456789abcdef";
     return 0;
 }
 
-@span(p, n) @pre(n <= 32) fn dd_fail_hex(k: u64, p: u64, n: u64, code: u64) -> u64 {
+@span(p, n) @pre(n <= 32) fn dd_fail_hex(k: u64, p: u64, n: u64, code: u64) -> ! {
     flush();
     dd_emsg(k);
     dd_ehex(p, n);
@@ -260,7 +260,7 @@ var dd_hexd: [u8; 16] = "0123456789abcdef";
     return 0;
 }
 
-fn dd_fail_num(k: u64, v: u64, code: u64) -> u64 {
+fn dd_fail_num(k: u64, v: u64, code: u64) -> ! {
     flush();
     dd_emsg(k);
     store8(bufaddr(dd_x), ' ');

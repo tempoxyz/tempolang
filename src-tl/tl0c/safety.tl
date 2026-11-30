@@ -155,7 +155,7 @@ var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
 const SF_WBUF = 352;     // sf_words's bytes
-var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined untrusted mem_input mem_budget ";
+var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined untrusted mem_input mem_budget halts ";
 // @modifies_assumed("reason") per function symbol, and the pending one: the
 // function's call2 sites run generated code assumed to store no tl0 global
 // (tests/jit_stores checks the generated code; scripts/scorecard.sh counts
@@ -316,6 +316,12 @@ var sf_noret: [u8; SF_FN];
 // (sf_dead: what follows is unreachable).
 var sf_cretr: u64;
 var sf_dead: u64;
+// @halts("reason") (docs/ARCHITECTURE.md, "Halts are counted sites"):
+// pending while attributes are read; per function symbol, set by
+// @halts before it; per file, set by the module form @halts("reason");.
+var sf_phalt: u64;
+var sf_fnh: [u8; SYM_CAP];
+var sf_fileh: [u8; MAX_FILES1];
 // Parameter ranges from the calls (sf_param_ranges): per priv function
 // (all its callers are in its file, so the ranges are the same in every
 // build) and parameter (the first SF_PK), the join of the arguments every
@@ -863,6 +869,21 @@ fn sf_attrs() -> u64 {
             mm_attr(0);
         } else if w == 45 {
             mm_attr(1);
+        } else if w == 46 {
+            // @halts("reason"): the reason is required.
+            if eat_p(P_LP) == 0 {
+                t0_fail(60);
+            }
+            if sf_tk(tp) != TK_STR {
+                t0_fail(60);
+            }
+            let tq = tp;
+            if tq >= MAX_TOK {
+                fail_at(1, 0);
+            }
+            tp = tq + 1;
+            want_p(P_RP);
+            sf_phalt = 1;
         }
     }
     if any && tk_is_p(P_SEMI) {
@@ -894,7 +915,7 @@ fn sf_attrs() -> u64 {
                 t0_fail(60);
             }
             want = S_VAR;
-            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || bg_n != bg_p0 || sf_proot != 0 || ic_pending() || gn_ppure != 0 || es_pe != 0 || es_pm != 0 || sf_pc2 != 0 || sf_prf != 0 || mm_pending_fn() {
+            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || bg_n != bg_p0 || sf_proot != 0 || ic_pending() || gn_ppure != 0 || es_pe != 0 || es_pm != 0 || sf_pc2 != 0 || sf_prf != 0 || mm_pending_fn() || sf_phalt != 0 {
                 tp = j;
                 t0_fail(60);
             }
@@ -941,6 +962,13 @@ fn sf_attrs() -> u64 {
     let pa = sf_pa;
     if pa > 255 {
         fail_at(1, 0);
+    }
+    if sf_phalt {
+        // @halts is @total that may halt: checked, an attribute (no
+        // inferred parameter ranges, tl0c/infer.tl), its halt sites allowed.
+        pa = pa | SF_A_TOTAL;
+        sf_fnh[name] = 1;
+        sf_phalt = 0;
     }
     sf_attr[name] = pa;
     sf_bnd[name] = sf_pb;
@@ -4374,6 +4402,97 @@ fn sf_sitek(ok: u64, line: u64, k: u64) -> u64 {
     return sf_site(ok, line);
 }
 
+// Halt sites (docs/ARCHITECTURE.md, "Halts are counted sites"): a call to
+// exit or to a function that never returns (tl0c/capck.tl cy_die) stops
+// the process. That is no trap, but it is no proof either: a checked
+// function's halt is counted per function (check0 "halts N") and listed
+// ("halt L").
+const SF_HS = 65536;
+var sf_nhalt: [u64; SF_FN];
+var sf_hsl: [u64; SF_HS];
+@capacity(SF_HS, drop) var sf_nhs: u64;
+
+// Whether the call of symbol n halts: exit, or a function that never returns.
+@total fn sf_halts_sym(n: u64) -> u64 {
+    if n >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if n == S_EXIT {
+        return 1;
+    }
+    let fi = sf_fi[n];
+    if fi == 0 || fi > SF_FN {
+        return 0;
+    }
+    return cy_die[fi - 1] != 0;
+}
+
+// Whether function i's file carries the module attribute @halts("reason");.
+@total fn sf_halt_file(i: u64) -> u64 {
+    if i >= SF_FN {
+        fail_at(1, 0);
+    }
+    let f = sf_file_of(fl_tok[i]);
+    if f >= MAX_FILES1 {
+        fail_at(1, 0);
+    }
+    return sf_fileh[f] != 0;
+}
+
+// Every function that never returns (tl0c/capck.tl cy_die) is a halt
+// primitive and says so in its type, "fn f(..) -> !" (tl0c/lex.tl, 183
+// checks it): 225 at its name otherwise, outside @legacy; files. So the
+// halt primitives are the declared ones, which scripts/meter.sh counts
+// calls to.
+@total fn sf_halt_decls() -> u64 {
+    let i = 0;
+    while i < n_fl && i < SF_FN fuel SF_FN {
+        if cy_die[i] != 0 && cy_bang[i] == 0 {
+            let f = sf_file_of(fl_tok[i]);
+            if f >= MAX_FILES1 {
+                fail_at(1, 0);
+            }
+            if (sf_fmode[f] & SF_M_LEGACY) == 0 {
+                sf_viol(225, sf_tl(fl_tok[i]));
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The call of symbol n, its first argument at token at, at line: count it
+// when it halts (exit, syscall6(60 or 231, ...), or a function that never
+// returns).
+@total fn sf_halt_at(n: u64, at: u64, line: u64) -> u64 {
+    if sf_quiet || sf_infer || sf_cur >= SF_FN {
+        return 0;
+    }
+    if sf_halts_sym(n) == 0 && !(n == S_SYSCALL6 && at >= 2 && cy_dies_at(at - 2)) {
+        return 0;
+    }
+    let c = sf_nhalt[sf_cur];
+    if c >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
+    sf_nhalt[sf_cur] = c + 1;
+    // @total (or @consensus) written on a function means it cannot stop
+    // the process: a halt there is 224 unless the function or its file
+    // says why it may (@halts("reason")).
+    let fs = fl_sym[sf_cur];
+    if fs >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    if sf_dflt[sf_cur] == 0 && (sf_attr[fs] & SF_A_TOTAL) != 0 && sf_fnh[fs] == 0 && sf_halt_file(sf_cur) == 0 {
+        sf_viol(224, line);
+    }
+    if sf_rep && sf_nhs < SF_HS {
+        sf_hsl[sf_nhs] = line;
+        sf_nhs = sf_nhs + 1;
+    }
+    return 0;
+}
+
 @total fn sf_raw(line: u64) -> u64 {
     if sf_quiet || sf_infer {
         return 0;
@@ -6080,6 +6199,7 @@ fn sf_call(n: u64) -> u64 {
     let line = sf_tl(sf_csub(tp, 1));
     let at = tp;
     let base = sf_asp;
+    sf_halt_at(n, at, line);
     let na = 0;
     let a1 = 0;
     let a2 = 0;
@@ -8866,6 +8986,7 @@ fn sf_check() -> u64 {
     af_check();
     es_check();
     cy_check();
+    sf_halt_decls();
     sf_once_reach();
     sf_once_assigns();
     sf_dfs();
@@ -9250,6 +9371,67 @@ fn sf_infer_report() -> u64 {
 
 // ---- the report (tlc check0) ----
 
+var sf_htxt: [u8; 24] = " halts \0halt \0halts \0";
+
+// " halts " (k 0), "halt " (k 1) or "halts " (k 2).
+@total fn sf_put_htxt(k: u64) -> u64 {
+    let i = 0;
+    if k == 1 {
+        i = 8;
+    } else if k == 2 {
+        i = 14;
+    }
+    while i < 24 && sf_htxt[i] != 0 fuel 24 {
+        put(sf_htxt[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+@total fn sf_put_halts() -> u64 {
+    return sf_put_htxt(0);
+}
+
+// check0's halt lines: "halt L" per site, then "halts N fns M" when any.
+@total fn sf_halt_report() -> u64 {
+    let n = 0;
+    let f = 0;
+    let i = 0;
+    while i < n_fl && i < SF_FN fuel SF_FN {
+        let c = sf_nhalt[i];
+        if c != 0 {
+            if n > T0_U64_MAX - c {
+                fail_at(1, 0);
+            }
+            n = n + c;
+            if f < SF_FN {
+                f = f + 1;
+            }
+        }
+        i = i + 1;
+    }
+    if n == 0 {
+        return 0;
+    }
+    let u = 0;
+    while u < sf_nhs && u < SF_HS fuel SF_HS {
+        sf_put_htxt(1);
+        put_num(sf_hsl[u]);
+        put(10);
+        u = u + 1;
+    }
+    sf_put_htxt(2);
+    put_num(n);
+    put(' ');
+    put('f');
+    put('n');
+    put('s');
+    put(' ');
+    put_num(f);
+    put(10);
+    return 0;
+}
+
 @total fn sf_putw(w: u64) -> u64 {
     let i = 0;
     let k = 0;
@@ -9343,6 +9525,10 @@ fn sf_report() -> u64 {
         sf_putn(4, sf_ntr[i]);
         sf_putn(5, sf_nun[i]);
         sf_putn(6, sf_nraw[i]);
+        if sf_nhalt[i] != 0 {
+            sf_put_halts();
+            put_num(sf_nhalt[i]);
+        }
         if sf_cyc[i] {
             sf_putw(26);
             if nrec >= T0_U64_MAX {
@@ -9491,6 +9677,7 @@ fn sf_report() -> u64 {
         }
         sf_putw(24);
     }
+    sf_halt_report();
     ef_report();
     bg_report();
     dt_report();
@@ -9552,4 +9739,4 @@ fn tl0c_check0() -> u64 {
     }
     return 0;
 }
-
+@halts("the compiler: a bad program or a full table stops it with its error code");

@@ -417,7 +417,7 @@ var tc_fd: u64;
 }
 
 // Child peer who (1 or 2): dial the resolver, answer for ms milliseconds.
-@span(sk, 32, lpk, 32) fn tr_child(who: u64, port: u64, sk: u64, lpk: u64) -> u64 {
+@span(sk, 32, lpk, 32) fn tr_child(who: u64, port: u64, sk: u64, lpk: u64) -> ! {
     let c = rt_alloc(NS_BYTES);
     let buf = rt_alloc(TC_BUF);
     let tx = rt_alloc(TC_BUF);

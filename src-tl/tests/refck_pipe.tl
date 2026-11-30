@@ -290,7 +290,7 @@ fn rk_fail_head(what: u64, num: u64) -> u64 {
     return 0;
 }
 
-fn rk_fail_end() -> u64 {
+fn rk_fail_end() -> ! {
     put(10);
     flush();
     rk_cleanup();
@@ -299,13 +299,13 @@ fn rk_fail_end() -> u64 {
 }
 
 // The rejection: "refck_pipe: REJECT <what> sched= step= block=" and exit 1.
-fn rk_fail(what: u64, num: u64) -> u64 {
+fn rk_fail(what: u64, num: u64) -> ! {
     rk_fail_head(what, num);
     return rk_fail_end();
 }
 
 // The same with the key and the values read and wanted.
-fn rk_fail_kv(what: u64, num: u64, key: u64, got: u64, want: u64) -> u64 {
+fn rk_fail_kv(what: u64, num: u64, key: u64, got: u64, want: u64) -> ! {
     rk_fail_head(what, num);
     rk_say(20);
     put_num(key);
@@ -317,7 +317,7 @@ fn rk_fail_kv(what: u64, num: u64, key: u64, got: u64, want: u64) -> u64 {
 }
 
 // A root rejected: both roots printed.
-fn rk_fail_root(what: u64, num: u64, got: u64, want: u64) -> u64 {
+fn rk_fail_root(what: u64, num: u64, got: u64, want: u64) -> ! {
     rk_fail_head(what, num);
     rk_say(21);
     rk_hex32(got);

@@ -140,20 +140,20 @@ fn tp_init() -> u64 {
 
 // Gas sums: a + b and a * b, halting where the sum would wrap (as an
 // unchecked + or * traps).
-@total fn tp_add(a: u64, b: u64) -> u64 {
+@halts("unreviewed") fn tp_add(a: u64, b: u64) -> u64 {
     let s = wadd(a, b);
     if s < a {
         rt_fatal(99); return 0;
     }
     return s;
 }
-@total fn tp_sub(a: u64, b: u64) -> u64 {
+@halts("unreviewed") fn tp_sub(a: u64, b: u64) -> u64 {
     if a < b {
         rt_fatal(99); return 0;
     }
     return a - b;
 }
-@total fn tp_mul(a: u64, b: u64) -> u64 {
+@halts("unreviewed") fn tp_mul(a: u64, b: u64) -> u64 {
     if mulhi(a, b) != 0 {
         rt_fatal(99); return 0;
     }
@@ -301,7 +301,7 @@ var tp_bh_hit: u64;
 }
 
 // A slot state.tl first sees without the node's lazy loads: no commitment.
-@total fn tp_cc_fresh(i: u64) -> u64 {
+@halts("unreviewed") fn tp_cc_fresh(i: u64) -> u64 {
     if i >= SX_MAXA {
         rt_fatal(99); return 0;
     }
@@ -333,7 +333,7 @@ fn tp_cc_set(i: u64, h32: u64) -> u64 {
     return 0;
 }
 
-@total fn tp_cc_undo(i: u64, reg: u64, w: u64) -> u64 {
+@halts("unreviewed") fn tp_cc_undo(i: u64, reg: u64, w: u64) -> u64 {
     if i >= SX_MAXA || reg > 1 {
         rt_fatal(99); return 0;
     }
@@ -348,7 +348,7 @@ fn tp_cc_set(i: u64, h32: u64) -> u64 {
 // asked. The commitment is the account extension of Tempo's state
 // (node/iface.tl state_config_commitment); a status other than IF_OK
 // leaves the account unregistered and sets tp_cc_bad.
-@span(addr20, 20) @total fn tp_cc_load(i: u64, addr20: u64) -> u64 {
+@span(addr20, 20) @halts("unreviewed") fn tp_cc_load(i: u64, addr20: u64) -> u64 {
     if i >= SX_MAXA {
         rt_fatal(99); return 0;
     }
@@ -2162,7 +2162,7 @@ var px_hm_h1: u64;
 // entry. With tp_miss on (node_adapter.tl), they fill it from the node's
 // state_account / state_code / state_sload, unjournaled, as pre-tx state.
 // An account with nonce 0, balance 0 and no code stays not live (EIP-161).
-@total fn tp_miss_acct(i: u64) -> u64 {
+@halts("unreviewed") fn tp_miss_acct(i: u64) -> u64 {
     if i >= SX_MAXA {
         rt_fatal(99); return 0;
     }
@@ -2272,7 +2272,7 @@ var px_hm_h1: u64;
 
 // state.tl: account slot i was found already there. A soft load of it that
 // failed is retried (the iface reports the database error unless soft).
-@total fn tp_hit_acct(i: u64) -> u64 {
+@halts("unreviewed") fn tp_hit_acct(i: u64) -> u64 {
     if i >= SX_MAXA {
         rt_fatal(99); return 0;
     }
@@ -2318,7 +2318,7 @@ var px_hm_h1: u64;
 
 // The backend's handle of slot entry e's read (node/iface.tl if_shint),
 // kept for the write-back (tp_wb_run).
-@total fn tp_shint_keep(e: u64) -> u64 {
+@halts("unreviewed") fn tp_shint_keep(e: u64) -> u64 {
     if e >= SX_MAXS {
         rt_fatal(99); return 0;
     }
@@ -2334,7 +2334,7 @@ var px_hm_h1: u64;
 }
 
 // Slot entry e's hint when it was kept in this cache generation, else 0.
-@total fn tp_shint_get(e: u64) -> u64 {
+@halts("unreviewed") fn tp_shint_get(e: u64) -> u64 {
     if e >= SX_MAXS {
         rt_fatal(99); return 0;
     }
@@ -2449,7 +2449,7 @@ fn tp_miss_slot_post(e: u64, st: u64) -> u64 {
 // earlier in the block was already destroyed there. Known gap: slots the
 // running tx zeroed that the node still holds read as storage (the node is
 // written back only after the tx).
-@total fn tp_miss_has_storage(i: u64) -> u64 {
+@halts("unreviewed") fn tp_miss_has_storage(i: u64) -> u64 {
     if tp_miss == 0 {
         return 0;
     }

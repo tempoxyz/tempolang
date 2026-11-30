@@ -29,12 +29,12 @@ var fds: [u8; 8];
     return 0;
 }
 
-@total fn done(code: u64) -> u64 {
+@halts("stops the process") fn done(code: u64) -> ! {
     exit(code);
     return 0;
 }
 
-fn main() -> u64 {
+fn main() -> ! {
     put_all();
     put_rest(bufaddr(buf), 16, 16);
     closes();

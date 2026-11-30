@@ -4450,7 +4450,7 @@ fn ic_top(f: u64) -> u64 {
 // build0's rejection of a budget: "tl0c: error <code> line <line>" as
 // fail_at writes it (fuzz_mut and the tests read a rejection's first line),
 // then the function's insns line, out[k0, k1); exits 1.
-fn ic_fail(code: u64, line: u64, k0: u64, k1: u64) -> u64 {
+fn ic_fail(code: u64, line: u64, k0: u64, k1: u64) -> ! {
     let i = 0;
     while i < 12 fuel 12 {
         err_put(err_head[i]);
@@ -4721,3 +4721,4 @@ fn tl0c_insns() -> u64 {
     flush();
     return 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

@@ -172,6 +172,6 @@ fn node_tx_in(p: u64, n: u64) -> u64 {
 
 // node/import.tl's drain of the parallel workers (PxWorker): the stub
 // node forks none, so vd_sync's exits only exit.
-@total fn px_exit(code: u64) -> u64 { return rt_fatal(code); }
+@halts("halt primitive: stops the process") fn px_exit(code: u64) -> ! { return rt_fatal(code); }
 
 @deterministic;

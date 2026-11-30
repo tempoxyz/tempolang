@@ -130,7 +130,7 @@ fn flt_now() -> u64 {
 }
 
 // The 16-byte id of slot i (flt_init mapped flt_id first; halts otherwise).
-@total @span(return, 16) @pre(i < FLT_MAX) fn flt_ida(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 16) @pre(i < FLT_MAX) fn flt_ida(i: u64) -> u64 {
     if flt_id != 0 {
         return mem_sl(flt_id, FLT_IDB, i * 16, 16);
     }
@@ -537,7 +537,7 @@ var flt_vn: u64;
 
 // The filter JSON of log filter slot i: its first n bytes (halts past the
 // table; flt_init mapped it first).
-@total @span(return, n) @pre(i < FLT_MAX && n <= FLT_JCAP) fn flt_obj(i: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(return, n) @pre(i < FLT_MAX && n <= FLT_JCAP) fn flt_obj(i: u64, n: u64) -> u64 {
     if flt_json != 0 {
         return mem_sl(flt_json, FLT_JB, i * FLT_JCAP, n);
     }

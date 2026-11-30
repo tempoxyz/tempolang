@@ -87,7 +87,7 @@ fn xb_num(i: u64, def: u64) -> u64 {
     return v;
 }
 
-@total fn xb_halt() -> u64 {
+@halts("halt primitive: stops the process") fn xb_halt() -> ! {
     let c: u64 = XB_HALT;
     exit(c);
     return 0;
@@ -102,14 +102,14 @@ fn xb_num(i: u64, def: u64) -> u64 {
 }
 
 // p[i..i + 8) as a u64, and its store: checked against the span.
-@total @span(p, n) fn xb_r64(p: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn xb_r64(p: u64, n: u64, i: u64) -> u64 {
     if i > n || n - i < 8 {
         return xb_halt();
     }
     return load64(p + i);
 }
 
-@total @span(p, n) fn xb_w64(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn xb_w64(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i > n || n - i < 8 {
         return xb_halt();
     }

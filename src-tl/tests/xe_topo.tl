@@ -90,7 +90,7 @@ var xu_bad: u64;
 
 // ---- F: synthetic records into its ring to A ----
 
-fn xu_front(me: XnMe, f: u64) -> u64 {
+fn xu_front(me: XnMe, f: u64) -> ! {
     let q = xu_qf[f % XU_NF];
     let p = xq_prod(q, 100);
     let cs = xn_cq(me, q, 1);
@@ -211,7 +211,7 @@ fn xu_a_take(me: XnMe, c: XqC, f: u64, pa: XqP, cs: u64, ps: u64) -> u64 {
     return m;
 }
 
-fn xu_adm(me: XnMe) -> u64 {
+fn xu_adm(me: XnMe) -> ! {
     let c0 = xq_cons(xu_qf[0], 200);
     let c1 = xq_cons(xu_qf[1], 201);
     let pa = xq_prod(xu_qa, 202);
@@ -264,7 +264,7 @@ fn xu_adm(me: XnMe) -> u64 {
 
 // ---- L: blocks of refs to the shard pool, then back to A and on to Z ----
 
-fn xu_lead(me: XnMe) -> u64 {
+fn xu_lead(me: XnMe) -> ! {
     let ca = xq_cons(xu_qa, 300);
     let pl = xq_prod(xu_ql, 301);
     let pz = xq_prod(xu_qz, 302);
@@ -683,7 +683,7 @@ fn xu_shard(me: XnMe, k: u64) -> u64 {
 
 // ---- Z: blocks in order ----
 
-fn xu_seal(me: XnMe) -> u64 {
+fn xu_seal(me: XnMe) -> ! {
     let cz = xq_cons(xu_qz, 500);
     let sz = xn_cq(me, xu_qz, 0);
     let want = 1;

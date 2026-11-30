@@ -992,7 +992,7 @@ fn nbp_put(k: u64) -> u64 {
 }
 
 // The selector process: never returns.
-fn nbp_selector(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> u64 {
+fn nbp_selector(bms: u64, feed: u64, nw: u64, maxb: u64, ts0: u64) -> ! {
     imp_pdeath(nbp_ppid);               // PR_SET_PDEATHSIG, SIGKILL
     let h = nbp_m();
     if nw > 0 {

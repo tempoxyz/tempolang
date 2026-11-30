@@ -243,7 +243,7 @@ fn nm_flushcnt() -> u64 {
     nm_fresh();
     return 0;
 }
-fn nm_exit(code: u64) -> u64 {
+fn nm_exit(code: u64) -> ! {
     nm_flushcnt();
     syscall6(231, code, 0, 0, 0, 0, 0);
     return 0;
@@ -706,7 +706,7 @@ var p1_m1: [u8; 64] = "nodemc: P1 violated: ";
 var p1_m2: [u8; 64] = " answered ";
 var p1_m3: [u8; 64] = " after";
 var p1_m4: [u8; 64] = " (b: arrives, v: verify, c: certify)";
-@span(why, 64) fn p1_bad(why: u64, e: u64, r: u64, n: u64) -> u64 {
+@span(why, 64) fn p1_bad(why: u64, e: u64, r: u64, n: u64) -> ! {
     nm_s(bufaddr(p1_m1), 64);
     nm_s(why, 64);
     nm_c(58);

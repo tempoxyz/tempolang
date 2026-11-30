@@ -64,7 +64,7 @@ fn dpf_keys() -> u64 {
 
 // The child: admission's reads ahead of each block the parent asks for,
 // until the parent is gone.
-fn dpf_child() -> u64 {
+fn dpf_child() -> ! {
     st_fork_rd = 3;
     let pp = nd_getppid();
     let it = 0;

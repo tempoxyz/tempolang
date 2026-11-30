@@ -189,7 +189,7 @@ fn dkw_worker(step: u64, w: u64, nw: u64) -> u64 {
 
 // Worker 0 of mode 1 after the driver executed the block: its write set
 // left for this process; it exits.
-fn dkw_kid_end(step: u64) -> u64 {
+fn dkw_kid_end(step: u64) -> ! {
     let c = dkc_c();
     let wn = ovl_dump(0, dkc_w(), DKC_WB);
     pf_w64(c, DKC_CB, 0, wn);
@@ -457,7 +457,7 @@ fn dkw_scrib1(cp: u64) -> u64 {
 
 // The shared words: 0 the job, 8 its hand id, 16 stop, 24 keys, 32 workers;
 // 64 + 16 w: worker w's last job and its answer.
-fn dkw_pworker(w: u64) -> u64 {
+fn dkw_pworker(w: u64) -> ! {
     dkw_kid = 1;
     let c = dkw_c();
     let seen = 0;

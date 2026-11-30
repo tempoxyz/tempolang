@@ -243,7 +243,7 @@ var r3_eroot: [u8; 32];   // keccak(0x80)
 // ---- small helpers ----
 
 // A halt: a worker first says so in its err word (its parent stops waiting).
-@total fn r3_halt(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn r3_halt(code: u64) -> ! {
     if r3_sh0 != 0 && r3_isw == 1 {
         r3_shw(1024 * (r3_w & 15) + 384, 100 + code);
     }
@@ -307,7 +307,7 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 
 // The producer's token, for a publish by the caller at site (a number its
 // file lists); outside the producer: a message and exit 100.
-@total fn r3_prod(site: u64) -> R3Prod {
+@halts("unreviewed") fn r3_prod(site: u64) -> R3Prod {
     if r3_isprod() == 0 {
         flush();
         let i = 0;
@@ -350,14 +350,14 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 }
 
 // Pool word k of node id.
-@total fn r3_g(id: u64, k: u64) -> u64 {
+@halts("unreviewed") fn r3_g(id: u64, k: u64) -> u64 {
     if id >= R3_PU - 16 || k >= 160 {
         return r3_halt(R3_HALT);
     }
     return r3_pw[(id << 4) + k];
 }
 
-@total fn r3_s(id: u64, k: u64, v: u64) -> u64 {
+@halts("unreviewed") fn r3_s(id: u64, k: u64, v: u64) -> u64 {
     if id >= R3_PU - 16 || k >= 160 {
         return r3_halt(R3_HALT);
     }
@@ -419,7 +419,7 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 }
 
 // Nibble i of node id's key (sample).
-@total fn r3_nib(id: u64, i: u64) -> u64 {
+@halts("unreviewed") fn r3_nib(id: u64, i: u64) -> u64 {
     if i >= 64 {
         return r3_halt(R3_HALT);
     }
@@ -427,7 +427,7 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
     return (w >> (60 - ((i & 15) << 2))) & 15;
 }
 
-@total fn r3_knib(i: u64) -> u64 {
+@halts("unreviewed") fn r3_knib(i: u64) -> u64 {
     if i >= 64 {
         return r3_halt(R3_HALT);
     }
@@ -540,7 +540,7 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 }
 
 // Byte offset of node id's byte k in the pool.
-@total fn r3_bo(id: u64, k: u64) -> u64 {
+@halts("unreviewed") fn r3_bo(id: u64, k: u64) -> u64 {
     if id >= R3_PU - 16 || k >= 1280 {
         return r3_halt(R3_HALT);
     }
@@ -564,7 +564,7 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 
 // ---- allocation ----
 
-@total fn r3_alloc(units: u64) -> u64 {
+@halts("unreviewed") fn r3_alloc(units: u64) -> u64 {
     if units > 16 || units == 0 {
         return r3_halt(R3_HALT);
     }
@@ -637,7 +637,7 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 // (Its header read once, the units worked out in place: a free is on
 // the walks' paths.)
 @insns(90)
-@total fn r3_free(id: u64) -> u64 {
+@halts("unreviewed") fn r3_free(id: u64) -> u64 {
     if id == 0 {
         return 0;
     }
@@ -680,7 +680,7 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 
 // A leaf of key r3_kw and value r3_vb[0..vl).
 @insns(4600)
-@total fn r3_new_leaf(vl: u64) -> u64 {
+@halts("unreviewed") fn r3_new_leaf(vl: u64) -> u64 {
     if vl > R3_VMAX {
         r3_err = R3_E_VALUE;
         return r3_halt(R3_HALT + R3_E_VALUE);
@@ -738,7 +738,7 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 // Leaf id takes value r3_vb[0..vl): the same node, or a new one of the
 // right size (the old one freed).
 @insns(4800)
-@total fn r3_setval(id: u64, vl: u64) -> u64 {
+@halts("unreviewed") fn r3_setval(id: u64, vl: u64) -> u64 {
     if vl > R3_VMAX {
         r3_err = R3_E_VALUE;
         return r3_halt(R3_HALT + R3_E_VALUE);
@@ -926,7 +926,7 @@ var r3_rpb: [u8; 576];    // r3_repack's copy of the packed references
 // Branch p (held at pool word loc) moved into a new node of u units (its
 // children fit): repacked, its words copied, the new node in loc, p freed.
 // The new node's id.
-@total fn r3_bresize(p: u64, loc: u64, u: u64) -> u64 {
+@halts("unreviewed") fn r3_bresize(p: u64, loc: u64, u: u64) -> u64 {
     let ou = r3_units(p);
     r3_repack(p);
     if u < 3 || u > 6 || ou < 3 || ou > 6 || r3_wget(loc) != p || r3_pc16(r3_g(p, 0) >> 48) > r3_ucap(u) {
@@ -956,7 +956,7 @@ var r3_rpb: [u8; 576];    // r3_repack's copy of the packed references
 }
 
 // The full branch r3_walk_put found (at pool word r3_sloc) a size up.
-@total fn r3_grow() -> u64 {
+@halts("unreviewed") fn r3_grow() -> u64 {
     let loc = r3_sloc;
     let p = r3_wget(loc);
     let u = r3_units(p);
@@ -969,7 +969,7 @@ var r3_rpb: [u8; 576];    // r3_repack's copy of the packed references
 
 // Child x (not 0) at nibble i of branch p, which has none there and room
 // for one more (its reference slot comes with the next repack).
-@total fn r3_kid_ins(p: u64, i: u64, x: u64) -> u64 {
+@halts("unreviewed") fn r3_kid_ins(p: u64, i: u64, x: u64) -> u64 {
     let pn = r3_nd(p);
     if load64(pn + 88 + ((i & 15) << 3)) != 0 {
         return r3_halt(R3_HALT + 53);
@@ -981,7 +981,7 @@ var r3_rpb: [u8; 576];    // r3_repack's copy of the packed references
 
 // Branch p's child at nibble i is gone (its slot goes with the next
 // repack).
-@total fn r3_kid_del(p: u64, i: u64) -> u64 {
+@halts("unreviewed") fn r3_kid_del(p: u64, i: u64) -> u64 {
     let pn = r3_nd(p);
     if load64(pn + 88 + ((i & 15) << 3)) == 0 {
         return r3_halt(R3_HALT + 54);
@@ -991,14 +991,14 @@ var r3_rpb: [u8; 576];    // r3_repack's copy of the packed references
     return 0;
 }
 
-@total fn r3_child(id: u64, i: u64) -> u64 {
+@halts("unreviewed") fn r3_child(id: u64, i: u64) -> u64 {
     if i >= 16 {
         return r3_halt(R3_HALT);
     }
     return r3_g(id, R3_W_KID + i);
 }
 
-@total fn r3_setchild(id: u64, i: u64, c: u64) -> u64 {
+@halts("unreviewed") fn r3_setchild(id: u64, i: u64, c: u64) -> u64 {
     if i >= 16 {
         return r3_halt(R3_HALT);
     }
@@ -1043,7 +1043,7 @@ var r3_ops: u64;          // writes since the last flush
     return 0;
 }
 
-@total fn r3_push(b: u64, i: u64, loc: u64) -> u64 {
+@halts("unreviewed") fn r3_push(b: u64, i: u64, loc: u64) -> u64 {
     let p = r3_np;
     if p >= R3_PATH - 1 {
         return r3_halt(R3_HALT);
@@ -1056,21 +1056,21 @@ var r3_ops: u64;          // writes since the last flush
 }
 
 // The pool word of child i of node id (a branch or root block).
-@total fn r3_cloc(id: u64, i: u64) -> u64 {
+@halts("unreviewed") fn r3_cloc(id: u64, i: u64) -> u64 {
     if id >= R3_PU - 16 || i >= 16 {
         return r3_halt(R3_HALT);
     }
     return (id << 4) + R3_W_KID + i;
 }
 
-@total fn r3_wget(loc: u64) -> u64 {
+@halts("unreviewed") fn r3_wget(loc: u64) -> u64 {
     if loc >= R3_PW {
         return r3_halt(R3_HALT);
     }
     return r3_pw[loc];
 }
 
-@total fn r3_wset(loc: u64, v: u64) -> u64 {
+@halts("unreviewed") fn r3_wset(loc: u64, v: u64) -> u64 {
     if loc >= R3_PW {
         return r3_halt(R3_HALT);
     }
@@ -1082,7 +1082,7 @@ var r3_ops: u64;          // writes since the last flush
 // done, or the stub (or R3_LZ, a lazy child) that must be revealed first
 // (stubs 0: halt instead).
 @insns(33800)
-@total fn r3_walk_put(rb: u64, vl: u64, stubs: u64) -> u64 {
+@halts("unreviewed") fn r3_walk_put(rb: u64, vl: u64, stubs: u64) -> u64 {
     r3_np = 0;
     r3_wd = 0;
     let n0 = r3_knib(0);
@@ -1327,7 +1327,7 @@ var r3_hlfull: u64;
 
 // Mark the path to the leaf of key r3_kw in the trie of root block rb, if
 // that leaf is there.
-@total fn r3_walk_mark(rb: u64) -> u64 {
+@halts("unreviewed") fn r3_walk_mark(rb: u64) -> u64 {
     r3_np = 0;
     let n0 = r3_knib(0);
     r3_push(rb, n0, 0);
@@ -1377,7 +1377,7 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
 
 // Delete key r3_kw from the trie of root block rb: 0 when done (or absent),
 // or the stub to reveal first.
-@total fn r3_walk_del(rb: u64) -> u64 {
+@halts("unreviewed") fn r3_walk_del(rb: u64) -> u64 {
     r3_np = 0;
     r3_wd = 0;
     let n0 = r3_knib(0);
@@ -1496,7 +1496,7 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
 
 // The leaf of key r3_kw in the trie of root block rb: its id (0: absent),
 // or (stub id) + R3_PU when a stub must be revealed first.
-@total fn r3_walk_get(rb: u64) -> u64 {
+@halts("unreviewed") fn r3_walk_get(rb: u64) -> u64 {
     let loc = r3_cloc(rb, r3_knib(0));
     let d = 1;
     let it = 0;
@@ -1552,7 +1552,7 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
 }
 
 // A node from the summary in r3_sb (EMPTY: 0); the key words come from it.
-@total fn r3_from_sum(kind: u64) -> u64 {
+@halts("unreviewed") fn r3_from_sum(kind: u64) -> u64 {
     if kind == R3_EMPTY {
         return 0;
     }
@@ -1585,7 +1585,7 @@ var r3_nhot: u64;         // hot leaves the hash-ahead passes left to the close
 }
 
 // Insert the n leaves in r3_lvb into the trie of rb (no stubs may be met).
-@total fn r3_put_leaves(rb: u64, n: u64) -> u64 {
+@halts("unreviewed") fn r3_put_leaves(rb: u64, n: u64) -> u64 {
     if n > R3_LVCAP {
         r3_err = R3_E_LEAVES;
         return r3_halt(R3_HALT + R3_E_LEAVES);
@@ -1691,7 +1691,7 @@ var r3_vbs: [u8; 256];
 var r3_sloc: u64;         // the pool word holding the stub a walk returned
 var r3_sld: u64;          // its depth, when it is a lazy child (R3_LZ)
 
-@total fn r3_reveal(rb: u64, s1: u64) -> u64 {
+@halts("unreviewed") fn r3_reveal(rb: u64, s1: u64) -> u64 {
     // a lazy child (the walk's key's first r3_sld nibbles) a stub first
     let s0 = s1;
     if s1 == R3_LZ {
@@ -1774,7 +1774,7 @@ var r3_nlazy: u64;        // lazy children made (r3_wstat 22: made, not yet aske
 // sample that prefix (a stub reads only its sample's first b nibbles: the
 // extension, the reveal's prefixes, a bucket record's key). The stub's id,
 // its parent's reference made at depth d; nothing else changes.
-@total fn r3_lazy_mat(loc: u64, pid: u64, d: u64, x: u64) -> u64 {
+@halts("unreviewed") fn r3_lazy_mat(loc: u64, pid: u64, d: u64, x: u64) -> u64 {
     if r3_wget(loc) != R3_LZ || d < 1 || d > 63 || loc < 16 * 16 + R3_W_KID {
         return r3_halt(R3_HALT + 55);
     }
@@ -1819,7 +1819,7 @@ var r3_nlazy: u64;        // lazy children made (r3_wstat 22: made, not yet aske
 }
 
 // Put / delete / get with reveals. The key is r3_kw (put: value r3_vb).
-@total fn r3_put(rb: u64, vl: u64) -> u64 {
+@halts("unreviewed") fn r3_put(rb: u64, vl: u64) -> u64 {
     r3_need_slot(rb, r3_knib(0));
     let it = 0;
     while it < 70 fuel 70 {
@@ -1837,7 +1837,7 @@ var r3_nlazy: u64;        // lazy children made (r3_wstat 22: made, not yet aske
     return r3_halt(R3_HALT + 31);
 }
 
-@total fn r3_del(rb: u64) -> u64 {
+@halts("unreviewed") fn r3_del(rb: u64) -> u64 {
     r3_need_slot(rb, r3_knib(0));
     let it = 0;
     while it < 70 fuel 70 {
@@ -1851,7 +1851,7 @@ var r3_nlazy: u64;        // lazy children made (r3_wstat 22: made, not yet aske
     return r3_halt(R3_HALT + 32);
 }
 
-@total fn r3_get(rb: u64) -> u64 {
+@halts("unreviewed") fn r3_get(rb: u64) -> u64 {
     r3_need_slot(rb, r3_knib(0));
     let it = 0;
     while it < 70 fuel 70 {
@@ -1987,7 +1987,7 @@ var r3_nhash: Len;
 // The pool byte of child i's reference in branch (or root block) p.
 // (The slot's popcount is written out here and in r3_collect_run: a call
 // a reference costs more than the reference.)
-@total fn r3_crb(p: u64, i: u64) -> u64 {
+@halts("unreviewed") fn r3_crb(p: u64, i: u64) -> u64 {
     if i >= 16 || p >= R3_PU - 16 {
         return r3_halt(R3_HALT);
     }
@@ -2609,7 +2609,7 @@ fn r3_bbj_build() -> u64 {
 // its reference for par (its parent link, r3_par; or the node's own bref
 // when the batch runs with sel 0); a message under 32 bytes is its own
 // reference (no hash).
-@total fn r3_q(id: u64, s: u64, par: u64) -> u64 {
+@halts("unreviewed") fn r3_q(id: u64, s: u64, par: u64) -> u64 {
     if r3_mn >= R3_MN {
         return r3_halt(R3_HALT + 38);
     }
@@ -2723,7 +2723,7 @@ var r3_bsp: [u64; 4194304];
 var r3_bc: [u64; 66];
 var r3_stp: [u64; 4194304];
 
-@total fn r3_jleaf(id: u64, d: u64, par: u64) -> u64 {
+@halts("unreviewed") fn r3_jleaf(id: u64, d: u64, par: u64) -> u64 {
     if r3_nl >= R3_JCAP {
         r3_err = R3_E_JOBS;
         return r3_halt(R3_HALT + R3_E_JOBS);
@@ -2735,7 +2735,7 @@ var r3_stp: [u64; 4194304];
     return 0;
 }
 
-@total fn r3_jbranch(id: u64, d: u64, eonly: u64, par: u64) -> u64 {
+@halts("unreviewed") fn r3_jbranch(id: u64, d: u64, eonly: u64, par: u64) -> u64 {
     if r3_nbj >= R3_JCAP {
         r3_err = R3_E_JOBS;
         return r3_halt(R3_HALT + R3_E_JOBS);
@@ -2758,7 +2758,7 @@ var r3_stp: [u64; 4194304];
 }
 
 // The pool byte of the reference slot of par.
-@total fn r3_crs(par: u64) -> u64 {
+@halts("unreviewed") fn r3_crs(par: u64) -> u64 {
     let p = par >> 9;
     if p >= R3_PU - 16 || ((par >> 8) & 1) == 0 {
         return r3_halt(R3_HALT + 57);
@@ -2769,7 +2769,7 @@ var r3_stp: [u64; 4194304];
 
 // The length byte of the reference par's parent holds for it (0: none
 // yet). (No calls: the collect runs it for most nodes it visits.)
-@total fn r3_pref(par: u64) -> u64 {
+@halts("unreviewed") fn r3_pref(par: u64) -> u64 {
     let p = par >> 9;
     if p >= R3_PU - 16 {
         return r3_halt(R3_HALT);
@@ -2798,7 +2798,7 @@ const R3_QPF = 16;
     return 0;
 }
 
-@total fn r3_qpush(x: u64, d: u64, par: u64) -> u64 {
+@halts("unreviewed") fn r3_qpush(x: u64, d: u64, par: u64) -> u64 {
     let q = r3_qt;
     if q >= R3_SCAP - 1 {
         r3_err = R3_E_JOBS;
@@ -2823,7 +2823,7 @@ const R3_QPF = 16;
 // Collect the dirty nodes under the queued slots: a node is redone when it
 // changed, sits at another depth than its reference was made at, or its
 // parent holds no reference to it yet.
-@total fn r3_collect_run() -> u64 {
+@halts("unreviewed") fn r3_collect_run() -> u64 {
     let it = 0;
     while r3_qh < r3_qt && it < 4194304 fuel 4194304 {
         it = it + 1;
@@ -2975,7 +2975,7 @@ const R3_QPF = 16;
 
 // r3_bown through the generated batch loop (r3_bbj): the jobs it declines
 // encoded by r3_branch_loop, a full batch hashed, then the rest.
-@total fn r3_bown_j(c0: u64, c1: u64) -> u64 {
+@halts("unreviewed") fn r3_bown_j(c0: u64, c1: u64) -> u64 {
     r3_bcb[0] = c0;
     r3_bcb[1] = c1;
     r3_bcb[2] = r3_mn;
@@ -3012,7 +3012,7 @@ const R3_QPF = 16;
 }
 
 // Their references at their depth, into their parents.
-@total fn r3_beref(c0: u64, c1: u64) -> u64 {
+@halts("unreviewed") fn r3_beref(c0: u64, c1: u64) -> u64 {
     let j = c0;
     let k = 0;
     while j < c1 && j < R3_JCAP && k < R3_MN fuel 4096 {
@@ -3304,7 +3304,7 @@ var r3_oc: [u64; 64];
     return rb0;
 }
 
-@total fn r3_owner_slow() -> u64 {
+@halts("unreviewed") fn r3_owner_slow() -> u64 {
     let i = r3_dhash();
     let l = 0;
     while l < R3_DCAP && r3_dir[i] != 0 fuel 2097152 {
@@ -3362,7 +3362,7 @@ var r3_blk: u64;          // the block being applied (its number + 1; 0 before t
 var r3_cur: R3Close;      // epoch of the block being applied (its close count + 1)
 
 @insns(85)
-@total fn r3_touch(rb: u64) -> u64 {
+@halts("unreviewed") fn r3_touch(rb: u64) -> u64 {
     if rb >= R3_PU - 16 {
         return r3_halt(R3_HALT);
     }
@@ -3378,7 +3378,7 @@ var r3_cur: R3Close;      // epoch of the block being applied (its close count +
     return 0;
 }
 
-@total fn r3_pend(rb: u64) -> u64 {
+@halts("unreviewed") fn r3_pend(rb: u64) -> u64 {
     if r3_g(rb, 6) != r3_cur {
         if r3_nal >= R3_TCAP {
             r3_err = R3_E_EXPORT;
@@ -3549,7 +3549,7 @@ var r3_cur: R3Close;      // epoch of the block being applied (its close count +
 
 // The account leaf for rb into r3_vb: RLP[nonce, balance, sroot (32 bytes
 // at r3_dg), codehash, cc ext]: its length.
-@total fn r3_acct_enc(pb: u64) -> u64 {
+@halts("unreviewed") fn r3_acct_enc(pb: u64) -> u64 {
     let pay = 8;
     let o = pay;
     let vb = bufaddr(r3_one);
@@ -3578,7 +3578,7 @@ var r3_cur: R3Close;      // epoch of the block being applied (its close count +
 
 // The offset of the storage root (32 bytes after 0xa0) in leaf id's
 // account value, past the list header, the nonce and the balance.
-@total fn r3_sroot_off(id: u64) -> Off {
+@halts("unreviewed") fn r3_sroot_off(id: u64) -> Off {
     let vl = r3_vlen(id);
     let base = r3_bo(id, R3_B_VAL);
     if vl < 70 || vl > R3_VMAX {
@@ -3657,7 +3657,7 @@ var r3_xs: [u8; 2048];
 
 // The storage root of rb from its cache into r3_dg (through r3_xs's 16
 // records).
-@total fn r3_cache_root(rb: u64) -> u64 {
+@halts("unreviewed") fn r3_cache_root(rb: u64) -> u64 {
     let cb = r3_g(rb, 8);
     if cb == 0 {
         return r3_halt(R3_HALT + 45);
@@ -3681,7 +3681,7 @@ var r3_xs: [u8; 2048];
 }
 
 // Phase 1 of a close: flush the touched slots, export their summaries.
-@total fn r3_phase1(q: u64) -> u64 {
+@halts("unreviewed") fn r3_phase1(q: u64) -> u64 {
     r3_hot_mark_all();
     let i = 0;
     while i < r3_ntl && i < R3_TCAP fuel 1048576 {
@@ -3768,7 +3768,7 @@ var r3_blk_q: u64;        // the block whose close runs (for its exports' tag)
 // order). A reader that crossed that window, which the callers' ordering
 // rules out (each reads bn before it publishes close bn + 2), halts rather
 // than return another block's record.
-@total fn r3_tag_is(off: Off, bn: R3Close) -> u64 {
+@halts("unreviewed") fn r3_tag_is(off: Off, bn: R3Close) -> u64 {
     if off > R3_SHB_W || r3_shr(off) != wadd(bn, 1) {
         return r3_halt(R3_HALT + 58);
     }
@@ -4169,7 +4169,7 @@ var r3_bkrec: [u8; 296];
 // Phase 2: the accounts of this worker's nibbles.
 var r3_acs: [u8; 2048];   // this worker's account slots' summaries (16 records)
 
-@total fn r3_phase2(q: u64) -> u64 {
+@halts("unreviewed") fn r3_phase2(q: u64) -> u64 {
     // the storage slots every worker exported, for the owners whose account
     // nibble is mine
     let v = 0;
@@ -4722,7 +4722,7 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
 
 // Apply the records in this worker's ring: returns 1 after a CLOSE (its
 // block done), 2 on STOP, 0 when the ring is empty.
-@run @total fn r3_drain() -> u64 {
+@run @halts("unreviewed") fn r3_drain() -> u64 {
     let ro = 1024 * (r3_w & 15);
     let head = r3_shr(ro);
     let tail = r3_shr(ro + 128);
@@ -4868,7 +4868,7 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
 }
 
 // A forked worker's life.
-@total fn r3_wmain(w: u64, ppid: u64) -> u64 {
+@halts("unreviewed") fn r3_wmain(w: u64, ppid: u64) -> u64 {
     r3s_pdeath(ppid);
     r3_w = w;
     r3_wsetup();
@@ -4967,7 +4967,7 @@ const R3_WS_KMASK = 4294959359; // word 0 >> 32 without the nibble bits: 0 for a
 // W1's disk3 rebases r3 on its store between blocks): the shared mapping of
 // the first start (a first-use allocation) and the JIT keccak r3_start set
 // up are reused. Returns as r3_start.
-@total fn r3_respawn(r: u64, inline: u64, flush_ops: u64) -> u64 {
+@halts("unreviewed") fn r3_respawn(r: u64, inline: u64, flush_ops: u64) -> u64 {
     if r3_started == 1 {
         return 0;
     }
@@ -5191,7 +5191,7 @@ var r3_ahset: u64;
 // engine drains its rings itself). A cold path: the rings hold a block's
 // records, and the wait is the workers' time, not this process's work.
 @event("ring full: waits for r3's workers (the inline engine drains them)")
-@total fn r3_slot_wait(w: u64) -> u64 {
+@halts("unreviewed") fn r3_slot_wait(w: u64) -> u64 {
     if w >= R3_WMAX {
         return r3_halt(R3_HALT + 49);
     }
@@ -5218,7 +5218,7 @@ var r3_ahset: u64;
     return 0;
 }
 
-@total fn r3_slot_at(w: u64) -> u64 {
+@halts("unreviewed") fn r3_slot_at(w: u64) -> u64 {
     if w >= R3_WMAX {
         return r3_halt(R3_HALT + 49);
     }
@@ -5424,7 +5424,7 @@ var r3_wq_steps: u64;      // stats: steps taken
 }
 
 // One step: the next prefix of the owner being revealed.
-@run(report) @total fn r3_warm_step() -> u64 {
+@run(report) @halts("unreviewed") fn r3_warm_step() -> u64 {
     let q = r3_wq_i;
     if q >= r3_wq_n || q >= R3_WQ {
         return 0;

@@ -140,11 +140,11 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
 }
 // lib/mem.tl's span accessors, here for the builds that do not link it
 // (scripts/node-build/build.sh)
-@total @span(base, n * 8) @pre(i < n) fn vpx_ld64(base: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(base, n * 8) @pre(i < n) fn vpx_ld64(base: u64, n: u64, i: u64) -> u64 {
     if i >= n { rt_fatal(70); return 0; }
     return load64(base + i * 8);
 }
-@total @span(base, n * 8) @pre(i < n) fn vpx_st64(base: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(base, n * 8) @pre(i < n) fn vpx_st64(base: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n { rt_fatal(70); return 0; }
     store64(base + i * 8, v);
     return 0;
@@ -153,13 +153,13 @@ var vpx_r_bad: u64;              // of those, the mirror missed an operation
     if off > n || k > n - off { rt_fatal(70); return 0; }
     return base + off;
 }
-@total @span(base, n) @pre(i <= n) fn vpx_at(base: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(base, n) @pre(i <= n) fn vpx_at(base: u64, n: u64, i: u64) -> u64 {
     if i > n { rt_fatal(70); return 0; }
     return base + i;
 }
 @trusted("mmap (tl's builtin) of n private bytes, at start-up only (vpx_init)") fn vpx_mmap(n: u64) -> u64 { return mmap(n); }
 @trusted("arena_alloc (tl's builtin) of n zeroed bytes, at start-up only (vpx_init)") fn vpx_alloc(n: u64) -> u64 { return arena_alloc(n); }
-@total fn vpx_exit(c: u64) -> u64 { return syscall6(60, c, 0, 0, 0, 0, 0); }
+@halts("halt primitive: stops the process") fn vpx_exit(c: u64) -> ! { return syscall6(60, c, 0, 0, 0, 0, 0); }
 
 // World seam (tl0c/det.tl): the sleep.
 world vpx_os { clock: vpx_nap; }

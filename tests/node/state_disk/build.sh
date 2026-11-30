@@ -35,7 +35,7 @@ SFULL=$S/node/state_full.tl
 echo 'fn eng_kept_fast() -> u64 { return 0; }' > "$TMPD/kept0.tl"
 # eng_root: the store's own root, which the driver reads only over a disk
 # store (st_fetch 1); full mode has none
-echo 'fn eng_root(out: u64) -> u64 { exit(88); return 0; }' >> "$TMPD/kept0.tl"
+echo 'fn eng_root(out: u64) -> ! { exit(88); return 0; }' >> "$TMPD/kept0.tl"
 # the pipelined validator's store interface (W3) for the driver's pipeline
 # phase: full roots at pp_st_defer and keep the root for
 # pp_st_attach

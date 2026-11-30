@@ -203,7 +203,7 @@ var d3s_m_sr: [u8; 80] = "\nstate_disk3: r3's storage roots disagree with the st
     return def;
 }
 
-@total fn d3s_fail(e: u64) -> u64 {
+@halts("halt primitive: stops the process") fn d3s_fail(e: u64) -> ! {
     flush();
     d3_say(bufaddr(d3s_m_err), 40);
     put_num(e);

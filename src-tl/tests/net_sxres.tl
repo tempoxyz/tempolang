@@ -525,7 +525,7 @@ var tl_vf: u64;
     return tl_on(c, tx, mx, out, mem_sl(buf, TL_BUF, tl_off, n), n, who, fi);
 }
 
-@span(sk, 32, lpk, 32) fn tr_child(who: u64, port: u64, sk: u64, lpk: u64) -> u64 {
+@span(sk, 32, lpk, 32) fn tr_child(who: u64, port: u64, sk: u64, lpk: u64) -> ! {
     let c = rt_alloc(NS_BYTES);
     let buf = rt_alloc(1048576);
     let tx = rt_alloc(1048576);

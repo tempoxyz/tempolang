@@ -211,7 +211,7 @@ const XE_MEMO_LOG = 2131;
 
 // The seen cell holding hash h (its 32 bytes at h): the cell index + 1, or
 // 0 when absent.
-@total @span(m, XE_BYTES, h, 32) fn xe_seen_find(m: u64, h: u64) -> u64 {
+@halts("unreviewed") @span(m, XE_BYTES, h, 32) fn xe_seen_find(m: u64, h: u64) -> u64 {
     let h0 = load64(h);
     let tag = h0 >> 22;
     let i = tag & XE_SMASK;
@@ -254,7 +254,7 @@ const XE_MEMO_LOG = 2131;
 // The backward shift from the hole at cell hole with cell j next, to the
 // run's empty cell (xe_seen_del's, or the rest of one xe_seen_kdel
 // stopped).
-@total @span(m, XE_BYTES) @pre(h0 < XE_SCAP && j0 < XE_SCAP) fn xe_seen_drun(m: u64, h0: u64, j0: u64) -> u64 {
+@halts("unreviewed") @span(m, XE_BYTES) @pre(h0 < XE_SCAP && j0 < XE_SCAP) fn xe_seen_drun(m: u64, h0: u64, j0: u64) -> u64 {
     let hole = h0;
     let j = j0;
     let n = 0;
@@ -280,7 +280,7 @@ const XE_MEMO_LOG = 2131;
 // updated to name pos (a hash reused while still in an older slot keeps
 // one cell, naming the newest slot), or the first empty cell of its run
 // taken; exp[pos] = ex.
-@total @span(m, XE_BYTES, h, 32) @pre(pos < XE_RN) fn xe_seen_put(m: u64, h: u64, pos: u64, ex: u64) -> u64 {
+@halts("unreviewed") @span(m, XE_BYTES, h, 32) @pre(pos < XE_RN) fn xe_seen_put(m: u64, h: u64, pos: u64, ex: u64) -> u64 {
     let h0 = load64(h);
     let tag = h0 >> 22;
     let i = tag & XE_SMASK;
@@ -442,7 +442,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 // A lookup that read XE_SK cells: the exact answer xe_tx1 left at misc
 // word o (XM_SHH, XM_SHR) while it runs the transaction again, else
 // XE_SRUN.
-@insns(30) @total @span(m, XE_BYTES) @pre(o <= 504) fn xe_seen_hint(m: u64, o: u64) -> u64 {
+@insns(30) @halts("unreviewed") @span(m, XE_BYTES) @pre(o <= 504) fn xe_seen_hint(m: u64, o: u64) -> u64 {
     if load64(m + XE_MISC + XM_SHINT) == 0 {
         return XE_SRUN;
     }
@@ -722,7 +722,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 // straight-line transaction (~1,850, the bound before the seen probes'
 // cap) plus two xe_seen_kfind, one xe_seen_kdel and one xe_seen_kput at
 // XE_SK cells each. A probe past XE_SK cells is xe_tx1's (off this budget).
-@refines(rx_ref_tx, rx_abs) @insns(9450) @total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
+@refines(rx_ref_tx, rx_abs) @insns(9450) @halts("unreviewed") @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_tx(m: u64, r: u64, res: u64, w: u64, wo: u64) -> u64 {
     let mi = m + XE_MISC;
     let parts = load64(mi + XM_PARTS);
     let a0 = load64(r + XR_IDX);
@@ -1079,7 +1079,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 // which nothing caps (hashes ground to one home build them; the hot
 // probes' comment puts a probe past XE_SK cells at about one transaction
 // in 3.6 million), so xe_tx1's and xe_batch's budgets count it 0.
-@event("probe overflow: counted, not budgeted") @total @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_seen_fix(m: u64, r: u64, res: u64, w: u64, wo: u64, o: u64) -> u64 {
+@event("probe overflow: counted, not budgeted") @halts("unreviewed") @span(m, XE_BYTES, r, XR_SZ, res, XE_RES, w, XE_WSB) @pre(wo <= XE_WSL_TX) fn xe_seen_fix(m: u64, r: u64, res: u64, w: u64, wo: u64, o: u64) -> u64 {
     let mi = m + XE_MISC;
     store64(mi + XM_SRUN, wadd(load64(mi + XM_SRUN), 1));
     let wn = o;
@@ -1192,7 +1192,7 @@ const XE_PFR_K = 1;
 // Budget: linear in n, the static bound rounded up (at aca1aa76's
 // compiler: 41 + 9,733 * n in the node's xe build, 41 + 6,825 * n in the
 // kernel bench and tests; xe_seen_fix an @event, as in xe_tx1).
-@insns(50 + 9900 * n) @refines(rx_ref_tx, rx_abs) @total @span(m, XE_BYTES, slab, ns * XR_SZ, refs, nr * 4, res, nr * XE_RES, w, XE_WSB) @pre(n <= XE_BATCH && pf <= 64) fn xe_batch(m: u64, slab: u64, ns: u64, refs: u64, nr: u64, i0: u64, n: u64, res: u64, w: u64, pf: u64) -> u64 {
+@insns(50 + 9900 * n) @refines(rx_ref_tx, rx_abs) @halts("unreviewed") @span(m, XE_BYTES, slab, ns * XR_SZ, refs, nr * 4, res, nr * XE_RES, w, XE_WSB) @pre(n <= XE_BATCH && pf <= 64) fn xe_batch(m: u64, slab: u64, ns: u64, refs: u64, nr: u64, i0: u64, n: u64, res: u64, w: u64, pf: u64) -> u64 {
     let wo = 0;
     if i0 >= nr || n > nr - i0 {
         rt_fatal(98);                    // positions outside the block
@@ -1255,7 +1255,7 @@ const XE_PFR_K = 1;
 // 2 * XE_NTOK + 1 entries); returns the new offset.
 // measured ~200 (static bound 369 in the node's build at 49cb677b, 321 in
 // the kernel bench; 532 before 13034ada)
-@refines(rx_ref_close, rx_abs) @insns(375) @total @span(m, XE_BYTES, w, XE_WSB) @pre(wo <= XE_WSL_CL) fn xe_close(m: u64, w: u64, wo: u64) -> u64 {
+@refines(rx_ref_close, rx_abs) @insns(375) @halts("unreviewed") @span(m, XE_BYTES, w, XE_WSB) @pre(wo <= XE_WSL_CL) fn xe_close(m: u64, w: u64, wo: u64) -> u64 {
     let mi = m + XE_MISC;
     let fm = load64(mi + XM_FM);
     let o = wo;

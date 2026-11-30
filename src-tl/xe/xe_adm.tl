@@ -1048,7 +1048,7 @@ fn xe_adm_drop(ref: u64) -> u64 {
 
 // A popped ref the kernel deferred: popped again before anything else.
 @insns(37)
-@total fn xe_adm_requeue(ref: u64) -> u64 {
+@halts("unreviewed") fn xe_adm_requeue(ref: u64) -> u64 {
     if wsub(xad_lt, xad_lh) >= XAD_POOL {
         exit(XAD_HALT);              // never: at most XAD_POOL refs exist
     }

@@ -457,7 +457,7 @@ fn bt_names_init() -> u64 {
 }
 
 // Flips bits x of header byte o.
-@total @pre(o < H_SIZE && x <= 255) fn bt_hflip(h: u64, o: u64, x: u64) -> u64 {
+@halts("unreviewed") @pre(o < H_SIZE && x <= 255) fn bt_hflip(h: u64, o: u64, x: u64) -> u64 {
     let v = bt_hld8(h, o) ^ x;
     if v > 255 { rt_fatal(99); return 0; }
     return bt_hst8(h, o, v);
@@ -467,7 +467,7 @@ fn bt_names_init() -> u64 {
     return bt_wp() + 32 * k;
 }
 
-@total @span(d, n) fn bt_zero(d: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(d, n) fn bt_zero(d: u64, n: u64) -> u64 {
     if n > 1099511627776 { rt_fatal(99); return 0; }
     let nw = n / 8;
     let k = 0;
@@ -483,7 +483,7 @@ fn bt_names_init() -> u64 {
     return 0;
 }
 
-@total @span(a, n, b, n) fn bt_eq(a: u64, b: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(a, n, b, n) fn bt_eq(a: u64, b: u64, n: u64) -> u64 {
     if n > 1099511627776 { rt_fatal(99); return 0; }
     let i = 0;
     while i < n fuel 1099511627776 {
@@ -495,7 +495,7 @@ fn bt_names_init() -> u64 {
     return 1;
 }
 
-@total @span(a, n) fn bt_is_zero(a: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(a, n) fn bt_is_zero(a: u64, n: u64) -> u64 {
     if n > 1099511627776 { rt_fatal(99); return 0; }
     let i = 0;
     while i < n fuel 1099511627776 {
@@ -516,7 +516,7 @@ fn bt_names_init() -> u64 {
 // ---- network and fork ids ----
 
 // Fork id of the name p[off..off + n] (p a span of l bytes), or BF_NONE.
-@total @span(p, l) fn bt_fork_named(p: u64, l: u64, off: Off, n: u64) -> u64 {
+@halts("unreviewed") @span(p, l) fn bt_fork_named(p: u64, l: u64, off: Off, n: u64) -> u64 {
     if n >= 64 { return BF_NONE; }
     if off >= BT_LEN { rt_fatal(99); return 0; }
     let i = 0;
@@ -557,7 +557,7 @@ fn bt_names_init() -> u64 {
 }
 
 // Byte i of the l-byte span p (i < l; halts otherwise).
-@total @span(p, l) fn bt_at(p: u64, l: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(p, l) fn bt_at(p: u64, l: u64, i: u64) -> u64 {
     if i >= l { rt_fatal(99); return 0; }
     return st_ld8(p, l, i);
 }

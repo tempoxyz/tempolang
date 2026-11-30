@@ -210,7 +210,7 @@ var v2wd_sfly: u64;               // 1: a request is not answered yet
 var v2wd_sp: [u8; 16];
 var v2wd_sm: [u8; 8];
 
-@trusted("raw syscalls, in the forked syncer only: read 8 bytes from the request pipe rq into its own 8-byte v2wd_sm (retried on EINTR), fdatasync of the open WAL file, write one status byte to the answer pipe ws; exit_group(0) on EOF, a short read or a 0 request; never returns") fn v2wd_syncer_loop(rq: u64, ws: u64) -> u64 {
+@trusted("raw syscalls, in the forked syncer only: read 8 bytes from the request pipe rq into its own 8-byte v2wd_sm (retried on EINTR), fdatasync of the open WAL file, write one status byte to the answer pipe ws; exit_group(0) on EOF, a short read or a 0 request; never returns") fn v2wd_syncer_loop(rq: u64, ws: u64) -> ! {
     let it = 0;
     while it < 18446744073709551615 fuel 18446744073709551615 {
         it = it + 1;
@@ -232,7 +232,7 @@ var v2wd_sm: [u8; 8];
     return 0;
 }
 
-@total fn v2wd_syncer_start() -> u64 {
+@halts("unreviewed") fn v2wd_syncer_start() -> u64 {
     let p = bufaddr(v2wd_sp);
     if syscall6(293, p, 524288, 0, 0, 0, 0) != 0 {
         return 1;
@@ -418,7 +418,7 @@ const V2WD_RUN = 18446744073709551615;
     return 0;
 }
 
-@trusted("raw syscall: exit_group(code), without flushing the output buffer the forking process still owns") fn v2wd_exit(code: u64) -> u64 {
+@trusted("raw syscall: exit_group(code), without flushing the output buffer the forking process still owns") fn v2wd_exit(code: u64) -> ! {
     syscall6(231, code & 255, 0, 0, 0, 0, 0);
     return 0;
 }

@@ -6,7 +6,7 @@
 
 @deterministic;
 
-fn sr3_root() -> u64 {
+fn sr3_root() -> ! {
     exit(88);
     return 0;
 }

@@ -1650,7 +1650,7 @@ fn hd_ftp_sigpay(tx: u64) -> u64 {
 // ((x & 0x7f..7f) + 0x7f..7f) | x (each byte's sum is at most 0xfe, so no
 // byte carries into the next), the zero bytes' marks summed by the
 // multiply (at most 8, in the top byte).
-@total @span(a, n) @pre(n <= 16777216) fn hd_ft_tokens(a: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(a, n) @pre(n <= 16777216) fn hd_ft_tokens(a: u64, n: u64) -> u64 {
     let z = 0;
     let i = 0;
     while i < n && n - i >= 8 fuel 2097152 {

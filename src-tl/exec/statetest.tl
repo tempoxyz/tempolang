@@ -868,7 +868,7 @@ fn st_check_hex(root: u64) -> u64 {
     return 0;
 }
 
-@total @span(a, n, b, n) fn st_bytes_eq(a: u64, b: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(a, n, b, n) fn st_bytes_eq(a: u64, b: u64, n: u64) -> u64 {
     if n > J_STEPS { rt_fatal(99); return 0; }
     let i = 0;
     while i < n fuel J_STEPS {
@@ -887,12 +887,12 @@ fn st_check_hex(root: u64) -> u64 {
 }
 
 // Byte access to a harness buffer p[0..n) (words: p[0..8n)): @pre and a halting check keep it inside.
-@total @span(p, n) @pre(i < n) fn st_ld8(p: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(p, n) @pre(i < n) fn st_ld8(p: u64, n: u64, i: u64) -> u64 {
     if i >= n { rt_fatal(99); return 0; }
     return load8(p + i);
 }
 
-@total @span(p, n) @pre(i < n && v <= 255) fn st_st8(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(p, n) @pre(i < n && v <= 255) fn st_st8(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n || v > 255 { rt_fatal(99); return 0; }
     store8(p + i, v);
     return 0;

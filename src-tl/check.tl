@@ -7503,3 +7503,4 @@ fn fx_width(d: u64, st: u64, v: u64) -> u64 {
     ck_limline = sll;
     return 0;
 }
+@halts("the compiler: a bad program or a full table stops it with its error code");

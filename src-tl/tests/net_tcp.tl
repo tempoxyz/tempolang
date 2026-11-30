@@ -38,7 +38,7 @@ fn tt_key(dst: u64, seed: u64) -> u64 {
 
 // The child: accept one connection, handshake, echo until a 0-byte message
 // (echoed too); exit 0 on success, else 10 + the failing code.
-fn tt_child(lfd: u64, sv: u64, cv: u64, sk: u64, want: u64) -> u64 {
+fn tt_child(lfd: u64, sv: u64, cv: u64, sk: u64, want: u64) -> ! {
     let fd = sk_accept(lfd);
     let c = rt_alloc(NS_BYTES);
     let r = nc_listen(c, fd, sv, cv, sk, bufaddr(tt_ns), 6, want);

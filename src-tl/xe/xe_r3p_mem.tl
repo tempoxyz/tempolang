@@ -133,7 +133,7 @@ var xpm_n: [u64; 8];
 
 // A question the store cannot answer (a dirty node, a malformed trie): the
 // worker stops with r3's provider error.
-@total fn xpm_bad() -> u64 {
+@halts("halt primitive: stops the process") fn xpm_bad() -> ! {
     r3_err = R3_E_PROV;
     return r3_halt(R3_HALT + R3_E_PROV);
 }

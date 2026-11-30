@@ -98,63 +98,63 @@ fn sv_init() -> u64 {
 // ---- the byte columns: each global's only assignment is sv_init's or
 // ws_init's block; the getters halt before it and past the table ----
 
-@total @span(return, 20) fn sv_ap(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 20) fn sv_ap(i: u64) -> u64 {
     if sv_addr == 0 || i >= SV_MAXA {
         exit(SV_HALT);
     }
     return sv_addr + 20 * i;
 }
 
-@total @span(return, 32) fn sv_bp(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn sv_bp(i: u64) -> u64 {
     if sv_bal == 0 || i >= SV_MAXA {
         exit(SV_HALT);
     }
     return sv_bal + 32 * i;
 }
 
-@total @span(return, 32) fn sv_hp(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn sv_hp(i: u64) -> u64 {
     if sv_ch == 0 || i >= SV_MAXA {
         exit(SV_HALT);
     }
     return sv_ch + 32 * i;
 }
 
-@total @span(return, 32) fn sv_cp(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn sv_cp(i: u64) -> u64 {
     if sv_cc == 0 || i >= SV_MAXA {
         exit(SV_HALT);
     }
     return sv_cc + 32 * i;
 }
 
-@total @span(return, 32) fn ss_kp(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn ss_kp(i: u64) -> u64 {
     if ss_key == 0 || i >= SV_MAXS {
         exit(SV_HALT);
     }
     return ss_key + 32 * i;
 }
 
-@total @span(return, 32) fn ss_vp(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn ss_vp(i: u64) -> u64 {
     if ss_val == 0 || i >= SV_MAXS {
         exit(SV_HALT);
     }
     return ss_val + 32 * i;
 }
 
-@total @span(return, 32) fn sj_1p(j: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn sj_1p(j: u64) -> u64 {
     if sj_w1 == 0 || j >= SV_MAXJ {
         exit(SV_HALT);
     }
     return sj_w1 + 32 * j;
 }
 
-@total @span(return, 32) fn sj_2p(j: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn sj_2p(j: u64) -> u64 {
     if sj_w2 == 0 || j >= SV_MAXJ {
         exit(SV_HALT);
     }
     return sj_w2 + 32 * j;
 }
 
-@total @span(return, 32) fn sv_ecp() -> u64 {
+@halts("unreviewed") @span(return, 32) fn sv_ecp() -> u64 {
     if sv_empty_ch == 0 {
         exit(SV_HALT);
     }
@@ -864,77 +864,77 @@ fn ws_init() -> u64 {
     return 0;
 }
 
-@total @span(return, 32) fn ws_parentp() -> u64 {
+@halts("unreviewed") @span(return, 32) fn ws_parentp() -> u64 {
     if ws_parent == 0 {
         exit(SV_HALT);
     }
     return ws_parent;
 }
 
-@total @span(return, 64) fn ws_keyp() -> u64 {
+@halts("unreviewed") @span(return, 64) fn ws_keyp() -> u64 {
     if ws_key == 0 {
         exit(SV_HALT);
     }
     return ws_key;
 }
 
-@total @span(return, 64) fn ws_skeyp() -> u64 {
+@halts("unreviewed") @span(return, 64) fn ws_skeyp() -> u64 {
     if ws_skey == 0 {
         exit(SV_HALT);
     }
     return ws_skey;
 }
 
-@total @span(return, 256) fn ws_bufp() -> u64 {
+@halts("unreviewed") @span(return, 256) fn ws_bufp() -> u64 {
     if ws_buf == 0 {
         exit(SV_HALT);
     }
     return ws_buf;
 }
 
-@total @span(return, 32) fn ws_balp() -> u64 {
+@halts("unreviewed") @span(return, 32) fn ws_balp() -> u64 {
     if ws_bal == 0 {
         exit(SV_HALT);
     }
     return ws_bal;
 }
 
-@total @span(return, 32) fn ws_srootp() -> StorageRoot {
+@halts("unreviewed") @span(return, 32) fn ws_srootp() -> StorageRoot {
     if ws_sroot == 0 {
         exit(SV_HALT);
     }
     return ws_sroot;
 }
 
-@total @span(return, 32) fn ws_chp() -> u64 {
+@halts("unreviewed") @span(return, 32) fn ws_chp() -> u64 {
     if ws_ch == 0 {
         exit(SV_HALT);
     }
     return ws_ch;
 }
 
-@total @span(return, 32) fn ws_ccp() -> u64 {
+@halts("unreviewed") @span(return, 32) fn ws_ccp() -> u64 {
     if ws_cc == 0 {
         exit(SV_HALT);
     }
     return ws_cc;
 }
 
-@total @span(return, 32) fn ws_zerop() -> u64 {
+@halts("unreviewed") @span(return, 32) fn ws_zerop() -> u64 {
     if ws_zero32 == 0 {
         exit(SV_HALT);
     }
     return ws_zero32;
 }
 
-@total @span(return, 32) fn ws_valp() -> u64 {
+@halts("unreviewed") @span(return, 32) fn ws_valp() -> u64 {
     if ws_val == 0 {
         exit(SV_HALT);
     }
     return ws_val;
 }
 
-@total @span(return, WS_POSTB) fn ws_postp() -> u64 {
+@halts("unreviewed") @span(return, WS_POSTB) fn ws_postp() -> u64 {
     if ws_post_st == 0 {
         exit(SV_HALT);
     }

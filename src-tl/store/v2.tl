@@ -221,7 +221,7 @@ var v2_it_hs: [u8; 32];           // the hslot v2_next_page returned last
 var v2_ai_hk: [u8; 32];           // the haddr v2_next_account_page returned last
 var v2_rehash: Len;
 
-@total fn v2_halt(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn v2_halt(code: u64) -> ! {
     exit(code);
     return 0;
 }
@@ -303,7 +303,7 @@ var v2_rehash: Len;
 }
 
 // A checksum, kind or owner mismatch: never a wrong state.
-@total fn v2_corrupt(code: u64) -> u64 {
+@halts("unreviewed") fn v2_corrupt(code: u64) -> u64 {
     if v2_bad == 0 {
         v2_bad = code;
     }
@@ -551,7 +551,7 @@ fn v2_plw(a: u64, i: u64, v: u64) -> u64 {
     return v;
 }
 
-@total fn v2_p16(k: u64) -> u64 {
+@halts("unreviewed") fn v2_p16(k: u64) -> u64 {
     if k > 15 {
         return v2_halt(V2_HALT);
     }
@@ -559,7 +559,7 @@ fn v2_plw(a: u64, i: u64, v: u64) -> u64 {
 }
 
 // The first entry of level k in a trie's level array: (16^k - 1) / 15.
-@total fn v2_lbase(k: u64) -> u64 {
+@halts("unreviewed") fn v2_lbase(k: u64) -> u64 {
     if k > 15 {
         return v2_halt(V2_HALT);
     }

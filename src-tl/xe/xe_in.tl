@@ -458,7 +458,7 @@ fn xin_afork() -> u64 {
 // CPUs this process may use), builds its own generated code (as a front worker does: it forks
 // before the node sets its up), takes its role, its pool slots, the
 // leader's caches for its seams, and runs.
-fn xin_achild(pp: u64) -> u64 {
+fn xin_achild(pp: u64) -> ! {
     xo_pdeath(pp);
     let c = imp_env(bufaddr(xin_k_cpu), 14, ly_hot_cpu(LY_R_ADM));
     if c < 1024 {
@@ -498,7 +498,7 @@ fn xin_achild(pp: u64) -> u64 {
 // Admission's process: passes until the consensus process is gone
 // (PR_SET_PDEATHSIG); after XIN_ASPIN passes that found nothing, each
 // further one waits XIN_ANAP first.
-@run(report) fn xin_aloop() -> u64 {
+@run(report) fn xin_aloop() -> ! {
     let k = 0;
     while k < XQ_FUEL fuel XQ_FUEL {
         let n = xin_astep();

@@ -15,7 +15,7 @@
     return s;
 }
 
-fn halt(code: u64) -> u64 {
+fn halt(code: u64) -> ! {
     exit(code);
     return 0;
 }

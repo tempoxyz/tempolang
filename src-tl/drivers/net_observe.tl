@@ -35,7 +35,7 @@ var no_hello: [u8; 8] = "hello";
 var no_hexd: [u8; 16] = "0123456789abcdef";
 var no_nsb: [u8; 4096];
 
-fn no_die(code: u64) -> u64 {
+fn no_die(code: u64) -> ! {
     na_eputs(bufaddr(no_fail), 32);
     na_enum(code);
     na_eput(10);

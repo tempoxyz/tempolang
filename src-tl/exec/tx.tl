@@ -104,7 +104,7 @@ fn tz_init() -> u64 {
     return tz_data;
 }
 
-@total fn env_set(k: u64, w: u64) -> u64 {
+@halts("unreviewed") fn env_set(k: u64, w: u64) -> u64 {
     if k >= ENV_N { rt_fatal(99); return 0; }
     w_copy(ev_env + 32 * k, w);
     return 0;
@@ -124,7 +124,7 @@ fn tz_init() -> u64 {
     return 0;
 }
 
-@total fn tx_set(k: u64, w: u64) -> u64 {
+@halts("unreviewed") fn tx_set(k: u64, w: u64) -> u64 {
     if k >= TX_N { rt_fatal(99); return 0; }
     w_copy(tz_w + 32 * k, w);
     return 0;

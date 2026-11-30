@@ -115,7 +115,7 @@ const V2WD_RUN = 18446744073709551615;
     return 0;
 }
 
-@total fn v2wd_fork() -> u64 {
+@halts("halt primitive: stops the process") fn v2wd_fork() -> ! {
     exit(78);
     return 0;
 }
@@ -136,7 +136,7 @@ const V2WD_RUN = 18446744073709551615;
     return 0;
 }
 
-@total fn v2wd_exit(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn v2wd_exit(code: u64) -> ! {
     exit(code & 255);
     return 0;
 }

@@ -182,7 +182,7 @@ fn sx_dl_on() -> u64 {
 
 // Each account and entry is listed once per serial, so a list never
 // passes its table's size.
-@total fn sx_dl_acct(i: u64) -> u64 {
+@halts("unreviewed") fn sx_dl_acct(i: u64) -> u64 {
     let n = sx_dln;
     if i >= SX_MAXA || n >= SX_MAXA {
         rt_fatal(99); return 0;
@@ -195,7 +195,7 @@ fn sx_dl_on() -> u64 {
     return 0;
 }
 
-@total fn sx_dl_ent(e: u64) -> u64 {
+@halts("unreviewed") fn sx_dl_ent(e: u64) -> u64 {
     let n = sx_dlen;
     if e >= SX_MAXS || n >= SX_MAXS {
         rt_fatal(99); return 0;
@@ -216,7 +216,7 @@ fn sx_dl_on() -> u64 {
     return 0;
 }
 
-@total fn sx_nl_add(i: u64) -> u64 {
+@halts("unreviewed") fn sx_nl_add(i: u64) -> u64 {
     let n = sx_nln;
     if i >= SX_MAXA || n >= SX_MAXA {
         rt_fatal(99); return 0;
@@ -515,7 +515,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
 // A probe past SX_MAXP cells continues here from h0 + p0 to the end of its
 // table (t: 0 the addresses, k the address; 1 storage, 2 transient, account
 // i and key k), returning the key's cell or the empty cell where it goes.
-@event("probe overflow: counted, not budgeted") @total fn sx_p_far(t: u64, i: u64, k: u64, h0: u64, p0: u64) -> u64 {
+@event("probe overflow: counted, not budgeted") @halts("unreviewed") fn sx_p_far(t: u64, i: u64, k: u64, h0: u64, p0: u64) -> u64 {
     sx_n_far = wadd(sx_n_far, 1);
     let p = p0;
     if t == 0 {
@@ -580,7 +580,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
 }
 
 // A new slot for address w at its empty cell h (sx_slot's miss).
-@total @pre(h <= SX_AMASK) fn sx_anew(w: u64, h: u64) -> u64 {
+@halts("unreviewed") @pre(h <= SX_AMASK) fn sx_anew(w: u64, h: u64) -> u64 {
     let i = sx_n;
     if i >= SX_MAXA {
         rt_fatal(96); return 0;
@@ -608,7 +608,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
 }
 
 // A new storage entry for (account i, key k) at its empty cell h (sx_slookup's miss).
-@total @pre(h <= SX_SMASK) fn sx_snew(i: u64, k: u64, h: u64) -> u64 {
+@halts("unreviewed") @pre(h <= SX_SMASK) fn sx_snew(i: u64, k: u64, h: u64) -> u64 {
     let n = sx_sn;
     if n >= SX_MAXS || i >= SX_MAXA {
         rt_fatal(95); return 0;
@@ -632,7 +632,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
 }
 
 // A new transient entry for (account i, key k) at its empty cell h (sx_tfind's miss).
-@total @pre(h <= SX_TMASK) fn sx_tnew(i: u64, k: u64, h: u64) -> u64 {
+@halts("unreviewed") @pre(h <= SX_TMASK) fn sx_tnew(i: u64, k: u64, h: u64) -> u64 {
     let n = sx_tn;
     if n >= SX_MAXT {
         rt_fatal(95); return 0;
@@ -649,7 +649,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
 
 // index + 1 of the slot for address w, or 0 when it never had one.
 @insns(28748)
-@total fn sx_lookup(w: u64) -> u64 {
+@halts("unreviewed") fn sx_lookup(w: u64) -> u64 {
     let h0 = sx_ahash_of(w) & SX_AMASK;
     let p = 0;
     while p < SX_MAXP fuel SX_MAXP {
@@ -674,7 +674,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
 }
 
 // The slot for address w, allocated (not live) when new.
-@total fn sx_slot(w: u64) -> u64 {
+@halts("unreviewed") fn sx_slot(w: u64) -> u64 {
     let h0 = sx_ahash_of(w) & SX_AMASK;
     let p = 0;
     while p < SX_MAXP fuel SX_MAXP {
@@ -712,7 +712,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
     return 0;
 }
 
-@total fn acct_get(w: u64) -> u64 {
+@halts("unreviewed") fn acct_get(w: u64) -> u64 {
     let i = sx_slot(w);
     if i >= SX_MAXA {
         rt_fatal(96); return 0;
@@ -908,7 +908,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 }
 
 @insns(41162)
-@total fn sx_tfind(i: u64, k: u64, create: u64) -> u64 {
+@halts("unreviewed") fn sx_tfind(i: u64, k: u64, create: u64) -> u64 {
     let h0 = sx_shash_of(i, k) & SX_TMASK;
     let p = 0;
     while p < SX_MAXP fuel SX_MAXP {
@@ -957,7 +957,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 
 // The link after entry e1 - 1 on account i's chain, checked: e1 names an
 // entry of i below sx_sn, and the next link is below e1 (so a walk ends).
-@total fn sx_snx(i: u64, e1: u64) -> u64 {
+@halts("unreviewed") fn sx_snx(i: u64, e1: u64) -> u64 {
     if e1 == 0 || e1 > sx_sn || e1 > SX_MAXS {
         rt_fatal(95); return 0;
     }
@@ -1007,7 +1007,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 // sx_sidx_check each time the table has doubled since the last check (and
 // from 64 entries after a reset): amortized O(1) per entry made. Halts
 // with 95 when the index is broken.
-@grant(cachescan) @total fn sx_sidx_due() -> u64 {
+@grant(cachescan) @halts("unreviewed") fn sx_sidx_due() -> u64 {
     if sx_sn < sx_sidx_at {
         return 0;
     }
@@ -1046,7 +1046,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return 0;
 }
 
-@total fn sto_count_nonzero(i: u64) -> u64 {
+@halts("unreviewed") fn sto_count_nonzero(i: u64) -> u64 {
     if i >= SX_MAXA {
         return 0;
     }
@@ -1070,7 +1070,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 
 // The k-th non-zero slot of account i in entry order (oldest first): the
 // chain is newest first, so it is the (count - 1 - k)-th on the chain.
-@total fn sto_slot(i: u64, k: u64, key_out: u64, val_out: u64) -> u64 {
+@halts("unreviewed") fn sto_slot(i: u64, k: u64, key_out: u64, val_out: u64) -> u64 {
     let n = sto_count_nonzero(i);
     if k >= n {
         return 0;
@@ -1106,7 +1106,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 // Any non-zero storage (EIP-7610 collision). Cached slots first (i's
 // chain); with tp_miss on, slots never loaded live in the node state
 // (tempo.tl).
-@total fn sx_has_storage(i: u64) -> u64 {
+@halts("unreviewed") fn sx_has_storage(i: u64) -> u64 {
     if i >= SX_MAXA {
         rt_fatal(95); return 0;
     }
@@ -1178,7 +1178,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 
 // ---- journal ----
 
-@total @pre(k <= 255) fn jr_push(k: u64, a: u64, b: u64) -> u64 {
+@halts("unreviewed") @pre(k <= 255) fn jr_push(k: u64, a: u64, b: u64) -> u64 {
     let j = jr_n;
     if j >= SX_JMAX {
         rt_fatal(94); return 0;
@@ -1197,7 +1197,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return jr_w + 32 * j;
 }
 
-@total fn jr_revert(snap: u64) -> u64 {
+@halts("unreviewed") fn jr_revert(snap: u64) -> u64 {
     let c = 0;
     while c < SX_JMAX fuel SX_JMAX {
         let j = jr_n;
@@ -1373,7 +1373,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 // The mask's entries go on the dirty entry list (J_CMASK lists the
 // account), so the transaction's boundaries and write-back still visit
 // only its lists.
-@total @pre(i < SX_MAXA) fn sx_mask_created(i: u64) -> u64 {
+@halts("unreviewed") @pre(i < SX_MAXA) fn sx_mask_created(i: u64) -> u64 {
     if sx_cmask[i] == 1 {
         return 0;
     }
@@ -1403,7 +1403,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 // at zero gets its prior value back (it was never committed), one it left
 // non-zero keeps it; originals return to the prior ones either way, so a
 // node write-back sees what changed.
-@total @pre(i < SX_MAXA) fn sx_unmask(i: u64, keep: u64) -> u64 {
+@halts("unreviewed") @pre(i < SX_MAXA) fn sx_unmask(i: u64, keep: u64) -> u64 {
     sx_cmask[i] = 0;
     let e1 = sx_shd(i);
     let c1 = 0;
@@ -1451,7 +1451,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return 0;
 }
 
-@total @pre(i < SX_MAXA) fn sx_delete(i: u64) -> u64 {
+@halts("unreviewed") @pre(i < SX_MAXA) fn sx_delete(i: u64) -> u64 {
     sx_live[i] = 0;
     sx_gone[i] = 1;
     sx_nonce[i] = 0;
@@ -1474,7 +1474,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 }
 
 // A destroyed created account's mask marks go (sx_tx_end).
-@total @pre(i < SX_MAXA) fn sx_clear_marks(i: u64) -> u64 {
+@halts("unreviewed") @pre(i < SX_MAXA) fn sx_clear_marks(i: u64) -> u64 {
     let e1 = sx_shd(i);
     let c1 = 0;
     while e1 != 0 && c1 < SX_MAXS fuel SX_MAXS {
@@ -1502,7 +1502,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return 0;
 }
 
-@total fn sx_tx_begin() -> u64 {
+@halts("unreviewed") fn sx_tx_begin() -> u64 {
     if sx_lists == 1 && sx_dfull == 0 {
         let q = 0;
         let dn = sx_dln;

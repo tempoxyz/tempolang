@@ -236,15 +236,15 @@ fn pl_init() -> u64 {
 }
 
 // The pool's buffers as spans (pl_init maps each once; 0 before it halts).
-@total @span(return, 512) fn pl_wp() -> u64 {
+@halts("unreviewed") @span(return, 512) fn pl_wp() -> u64 {
     if pl_w == 0 { exit(99); }
     return pl_w;
 }
-@total @span(return, 4096) fn pl_msgp() -> u64 {
+@halts("unreviewed") @span(return, 4096) fn pl_msgp() -> u64 {
     if pl_msg == 0 { exit(99); }
     return pl_msg;
 }
-@total @span(return, PL_TXBN) fn pl_txbp() -> u64 {
+@halts("unreviewed") @span(return, PL_TXBN) fn pl_txbp() -> u64 {
     if pl_txb == 0 { exit(99); }
     return pl_txb;
 }
@@ -252,53 +252,53 @@ fn pl_init() -> u64 {
 // build (@legacy, not checked yet), node/rpc_sink_none.tl's elsewhere: one
 // audited forwarder each until val_rpc.tl is checked.
 
-@total @span(return, PL_BUFCAP) fn pl_bufp() -> u64 {
+@halts("unreviewed") @span(return, PL_BUFCAP) fn pl_bufp() -> u64 {
     if pl_buf == 0 { exit(99); }
     return pl_buf;
 }
-@total @span(return, BE_SIZE) fn pl_envp() -> u64 {
+@halts("unreviewed") @span(return, BE_SIZE) fn pl_envp() -> u64 {
     if pl_env == 0 { exit(99); }
     return pl_env;
 }
-@total @span(return, BE_SIZE) fn pl_xenvp() -> u64 {
+@halts("unreviewed") @span(return, BE_SIZE) fn pl_xenvp() -> u64 {
     if pl_xenv == 0 { exit(99); }
     return pl_xenv;
 }
-@total @span(return, 32) fn plf_nkp() -> u64 {
+@halts("unreviewed") @span(return, 32) fn plf_nkp() -> u64 {
     if plf_nk == 0 { exit(99); }
     return plf_nk;
 }
 // Word off of the head block's env (pl_env), and of the validation env.
-@total fn pl_envw(off: u64) -> u64 {
+@halts("unreviewed") fn pl_envw(off: u64) -> u64 {
     if off > BE_SIZE - 8 { exit(99); }
     return load64(mem_sl(pl_envp(), BE_SIZE, off, 8));
 }
-@total fn pl_xenv_set(off: u64, v: u64) -> u64 {
+@halts("unreviewed") fn pl_xenv_set(off: u64, v: u64) -> u64 {
     if off > BE_SIZE - 8 { exit(99); }
     store64(mem_sl(pl_xenvp(), BE_SIZE, off, 8), v);
     return 0;
 }
 // Entry i's hash, sender (32, 20 used) and nonce key (i < PL_N, else a halt).
 const PL_N32 = 4194304;            // PL_N x 32
-@total @span(return, 32) fn pl_hashp(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn pl_hashp(i: u64) -> u64 {
     if pl_hash == 0 || i >= PL_N { exit(99); }
     return pl_hash + 32 * i;
 }
-@total @span(return, 32) fn pl_fromp(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn pl_fromp(i: u64) -> u64 {
     if pl_from == 0 || i >= PL_N { exit(99); }
     return pl_from + 32 * i;
 }
-@total @span(return, 32) fn pl_nkp(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn pl_nkp(i: u64) -> u64 {
     if pl_nk == 0 || i >= PL_N { exit(99); }
     return pl_nk + 32 * i;
 }
 // Cell i of key table w (0 pl_hx, 1 pl_sx, 2 pl_ax; PL_HN cells each).
 const PL_HB = 2097152;             // PL_HN x 8
-@total fn pl_cell(w: u64, i: u64) -> u64 {
+@halts("unreviewed") fn pl_cell(w: u64, i: u64) -> u64 {
     if i >= PL_HN { exit(99); }
     return load64(pl_tab(w) + 8 * i);
 }
-@total fn pl_cell_set(w: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") fn pl_cell_set(w: u64, i: u64, v: u64) -> u64 {
     if i >= PL_HN { exit(99); }
     store64(pl_tab(w) + 8 * i, v);
     return 0;
@@ -733,11 +733,11 @@ var pl_txerr: u64;
 var pl_inv: u64;
 var pl_bal: u64;                   // 32
 var pl_ch: u64;                    // 32
-@total @span(return, 32) fn pl_balp() -> u64 {
+@halts("unreviewed") @span(return, 32) fn pl_balp() -> u64 {
     if pl_bal == 0 { exit(99); }
     return pl_bal;
 }
-@total @span(return, 32) fn pl_chp() -> u64 {
+@halts("unreviewed") @span(return, 32) fn pl_chp() -> u64 {
     if pl_ch == 0 { exit(99); }
     return pl_ch;
 }
@@ -1240,11 +1240,11 @@ var pl_gadm: u64;                  // 1 while rpool_gossip_in admits
 var pl_cn: [u64; 6];
 var pl_cb: [u64; 6];
 // Subpool sub's entries and raw bytes, both origins (sub <= PL_QUEUED).
-@total fn pl_scn(sub: u64) -> u64 {
+@halts("unreviewed") fn pl_scn(sub: u64) -> u64 {
     if sub > PL_QUEUED { exit(99); }
     return wadd(pl_cn[2 * sub], pl_cn[2 * sub + 1]);
 }
-@total fn pl_scb(sub: u64) -> u64 {
+@halts("unreviewed") fn pl_scb(sub: u64) -> u64 {
     if sub > PL_QUEUED { exit(99); }
     return wadd(pl_cb[2 * sub], pl_cb[2 * sub + 1]);
 }
@@ -1311,7 +1311,7 @@ var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropp
     return 0;
 }
 
-@keyed(pl_hk) @total @span(return, PL_HB) fn pl_tab(w: u64) -> u64 {
+@keyed(pl_hk) @halts("unreviewed") @span(return, PL_HB) fn pl_tab(w: u64) -> u64 {
     if w == 0 {
         if pl_hx == 0 { exit(99); }
         return pl_hx;
@@ -2058,7 +2058,7 @@ fn pl_key(i: u64) -> u64 {
     return pl_mkkey(pl_loc[i], pl_depth(i), pl_mf[i], pl_sub[i], pl_seq[i]);
 }
 
-@total fn pl_kswap(a: u64, b: u64) -> u64 {
+@halts("unreviewed") fn pl_kswap(a: u64, b: u64) -> u64 {
     if a >= PL_N {
         exit(99);                  // never: slots are below PL_N
     }
@@ -2078,7 +2078,7 @@ fn pl_key(i: u64) -> u64 {
 // first, at lo0..k (a quickselect with three-way partitions; its rounds
 // are counted under the fuel, so a key order that needs more stops it with
 // a partial selection rather than running the loop out of steps).
-@total fn pl_qsel(lo0: u64, hi0: u64, k: u64) -> u64 {
+@halts("unreviewed") fn pl_qsel(lo0: u64, hi0: u64, k: u64) -> u64 {
     let lo = lo0;
     let hi = hi0;
     if hi > PL_N {
@@ -2565,7 +2565,7 @@ var pl_pfh: [u8; 32];
 var pl_n_pf: u64;                  // transactions posted
 
 
-@total @span(return, PL_BUFCAP) fn pl_pfbp() -> u64 {
+@halts("unreviewed") @span(return, PL_BUFCAP) fn pl_pfbp() -> u64 {
     if pl_pfb == 0 { exit(99); }
     return pl_pfb;
 }
@@ -2673,7 +2673,7 @@ fn m_send_raw() -> u64 {
 }
 
 // node/rpc.tl's error message buffer (rpc_err_init's 4096 bytes).
-@total @span(return, 4096) fn pl_emsgp() -> u64 {
+@halts("unreviewed") @span(return, 4096) fn pl_emsgp() -> u64 {
     if rpc_emsg == 0 { exit(99); }
     return rpc_emsg;
 }
@@ -2829,7 +2829,7 @@ var pl_zero: [u8; 32];
 // The object at rj + at..rj_n in reth's pending form (fill_pending): null
 // block hash, number and index, no block timestamp, and no gasPrice for the
 // types without one of their own (keep_gp 0).
-@total @span(return, RJ_CAP) fn pl_tmpp() -> u64 {
+@halts("unreviewed") @span(return, RJ_CAP) fn pl_tmpp() -> u64 {
     if pl_tmp == 0 { exit(99); }
     return pl_tmp;
 }

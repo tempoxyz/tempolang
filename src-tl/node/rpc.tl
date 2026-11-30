@@ -558,14 +558,14 @@ const RPC_EDATA_CAP = 16777216;
 
 // The error message and data buffers (rpc_err_init maps both before any
 // request; halts on 0).
-@total @span(return, 4096) fn rpc_emsg_mem() -> u64 {
+@halts("unreviewed") @span(return, 4096) fn rpc_emsg_mem() -> u64 {
     if rpc_emsg == 0 {
         rt_fatal(99);
     }
     return mem_sl(rpc_emsg, 4096, 0, 4096);
 }
 
-@total @span(return, RPC_EDATA_CAP) fn rpc_edata_mem() -> u64 {
+@halts("unreviewed") @span(return, RPC_EDATA_CAP) fn rpc_edata_mem() -> u64 {
     if rpc_edata == 0 {
         rt_fatal(99);
     }
@@ -784,7 +784,7 @@ var rpc_root: u64;          // pool slot of the decoded block being written
 }
 
 // "to" of tx slot t into out20: 1 when it has one, 0 for a create.
-@total fn rpc_tx_to(t: u64, out20: u64) -> u64 {
+@halts("unreviewed") fn rpc_tx_to(t: u64, out20: u64) -> u64 {
     if t >= POOL {
         rt_fatal(99);                   // never: t is a pool index (rpc_tx_slot)
         return 0;
@@ -838,7 +838,7 @@ var rpc_root: u64;          // pool slot of the decoded block being written
 
 // The n bytes at address a inside the open block's record (rpc_open's
 // rpc_rs), where every log rpc_logs_of walks lies; halts outside it.
-@total @span(return, n) fn rpc_lg_at(a: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(return, n) fn rpc_lg_at(a: u64, n: u64) -> u64 {
     // or in rs_logs' decoded copy (node/rpc_logz.tl)
     if lz_scr != 0 && a >= lz_scr {
         let zo = a - lz_scr;
@@ -862,7 +862,7 @@ var rpc_root: u64;          // pool slot of the decoded block being written
 }
 
 // One log (RLP [address, [topics], data] at p..lim) as JSON.
-@total fn rpc_log_json(p: u64, lim: u64, k: u64, li: u64) -> u64 {
+@halts("unreviewed") fn rpc_log_json(p: u64, lim: u64, k: u64, li: u64) -> u64 {
     rlp_list(p, lim);
     let le = rd_end;
     rlp_fixed(rd_off, le, 20);
@@ -950,7 +950,7 @@ var rpc_lg_end: u64;
 }
 
 var rpc_to20b: [u8; 32];
-@total fn rpc_receipt_json(k: u64, first_log: u64) -> u64 {
+@halts("unreviewed") fn rpc_receipt_json(k: u64, first_log: u64) -> u64 {
     if rs_bloom == 0 || rs_tmp == 0 {
         rt_fatal(99);                   // never: rpc_init maps both
         return 0;

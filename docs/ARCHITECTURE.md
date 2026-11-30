@@ -35,6 +35,7 @@ document until it has them.
 
 | Claim | Number | PR | Merge commit | Run |
 |---|---|---|---|---|
+| Halts are counted sites: a call of exit, a raw exit syscall or a `fn ... -> !` is a halt site (check0 `halts N`, `halt L`); `@total`/`@consensus` cannot halt without `@halts("reason")` (224); every never-returning function says `-> !` (225); the meter counts checked functions that can halt apart ("Halts are counted sites") | src-tl function lines checked (no trap and no halt) 268,584 of 440,695 (60.9%, from 97.9% when halting code counted as checked), 163,176 (37.0%) in 5,110 functions that can stop the process (9,808 halt sites, 4,614 input-facing, 652 `@halts`); follower, follower (full), validator, validator (xe) and validator (disk3) ELFs byte-identical | (this PR) | pending | Hand: scripts/meter.sh --check; tests/node/check0/run.sh; bash scripts/test.sh GROUP=core; sh scripts/scorecard.sh --check; tests/bugrev pool_al_halt (224), zone_region_halt (halt ratchet) |
 | The meter counts only what builds check, and a gen0 module's @trusted lines as trusted: scripts/meter.sh fails on a counted src-tl file that no build list or script names (it found 7: crypto/aes_gcm.tl and exec/aot_prof_off.tl, left from the deleted Zone SPF port, are deleted; lib/cap.tl and the hand-run exec/drivers/pctest.tl, exec/drivers/createbench.tl, store/drivers/v2_given_bench.tl and store/drivers/v2_root_bench.tl get src-tl/tests lists, check0 0 violations each); gen0 modules count only their checked lines as checked and proven | on 58a91344: checked 420,595 -> 420,193 of 429,473 -> 429,275 function lines (97.93% -> 97.88%; the ratchet reads 97.9% -> 97.8%, above 96.6%), @trusted 8,878 -> 9,082 lines (1,106 functions, unchanged; trusted ratchet raised to 9,082 with its reason), proven 24,727 -> 24,523 (5.8% -> 5.7%), legacy 0; of the 402 checked lines dropped, 204 are the pc_lg_*.tl modules' @trusted lines and 198 the deleted files (191 + 7); follower (stub and STATE_FILES=full) and validator ELFs byte-identical | this PR | squash of this PR | Hand: scripts/meter.sh --check before and after; GROUP=drivers ONLY= each new list (exec_createbench 1000 10, store_v2_given_bench 4 8 2 2, exec_pctest, lib_cap; store_v2_root_bench builds only); tlc check0 on each new list's build; node-follow/build.sh and build-validator.sh with one seed/tlc on both trees, cmp |
 | Mempool admission cost per transaction: a sender's queued count kept on its first pool entry (node/rpc_pool.tl pl_aq) instead of a walk of its list on each admission; front workers answer staged eth_sendRawTransaction calls without decoding their hex again (node/rpc_workers.tl rfr_cs); JSON string scans step over 8-byte words with no quote or backslash (node/rpc_json.tl rq_plain8) | tlnet (5 tl validators, split on, TL_RPC_HOLD=0), 60,000 signed transfers from 5 senders blasted into one over 8 connections, four interleaved pairs on the shared 5-core Hand (load 12-17): acked 32,206 / 31,266 / 43,541 / 37,783 tx/s against main's 21,329 / 23,103 / 26,338 / 34,013 (mean 36.2k against 26.2k, +38%); 43.9k against 31.6k admitted per mempool-process CPU-second (+39%); digests agree at every height in all eight | this PR | squash of this PR | Hand: tlnet blast with per-thread /proc CPU, perf on the front workers |
 | TL_PARX windows sized by transactions (exec/par_ahead.tl pax_auto: 16,384 per worker, at least two blocks; every transaction in a window), the importer never waiting on a worker, on synth.sh's 200 x 16,000 chain | every block all_ok (3,216,000 txs, 170.7 Ggas, parx_txs=3,216,000); replay Mgas/s on the shared 5-core Hand, two sessions: sequential 762 and 1,088 (1 core); TL_PARX=3 at 4 cores (2 workers, async roots) 2,348 (3.08x) and 2,891 / 2,830 (2.6x), main's 1,240 in the first; TL_PARX=1 at 2 cores 1,531 (2.01x; main's TL_PARX_WIN=13 was 856) | this PR | squash of this PR | Hand: q/bj-38 CORES='1 2 4' TXS_SWEEP=65536 SKIP_SYNTH=1 over ~/lanes/r-bench-out/h200, then 4 runs, under ~/lanes/.replay.lock |
@@ -1057,8 +1058,11 @@ allocation). Their facts change the machine code in one way, proven sums
   MAP_FIXED, or whose result the same function unmaps, is not allocation;
 - `@bound(N)`: worst-case steps, callees included, at most N (loops count
   by fuel or a proven iteration bound);
-- `@total`: every trap site in it is proven unreachable and it calls only
-  `@total` functions; `@consensus` is `@run` and `@total`; the checker
+- `@total`: every trap site in it is proven unreachable, it calls only
+  `@total` functions, and it cannot stop the process: a call of `exit`
+  or of a function that never returns in a function that says `@total`
+  (or `@consensus`) is error 224 unless the function or its file says why
+  it may (`@halts("reason")`; "Halts are counted sites" below); `@consensus` is `@run` and `@total`; the checker
   sees an assignment as the tokens `x =` or `g[k] =`, so a target starts
   with its name and `(x) = E` or `(g)[k] = E` is error 36 (tests/safety
   reject_paren_assign, reject_paren_place);
@@ -1789,6 +1793,57 @@ unbacked region facts and those that check their `@pre` on entry
 `@span`, whose `p + i` keeps its trap; tests/tl0 pv_trusted_*_trap: an
 unchecked caller passing past a contract traps).
 
+#### Halts are counted sites
+
+A halt is not a proof. `if i >= n { rt_fatal(1); }` before `a[i]` makes the
+index proven, and a node that halts on a malformed message stops as
+surely as one that traps (tests/safety/reject_total_index.tl's class). So
+tl0c counts halts as their own site kind, and "checked" in the meter means
+no trap and no halt:
+
+- A halt site is a call of `exit`, of `syscall6(60, ...)` or
+  `syscall6(231, ...)`, or of a function that never returns (tl0c/capck.tl
+  `cy_die`). check0 prints `halts N` on each function's line, a `halt L`
+  line per site and `halts N fns M` after the summary.
+- Every function that never returns says so in its type, `fn f(..) -> !`
+  (183 checks that it never returns): 225 at its name otherwise, outside
+  `@legacy;` files. The halt primitives are therefore the declared ones.
+- `@total` and `@consensus` written on a function mean it cannot stop the
+  process: a halt site in one is 224, unless the function carries
+  `@halts("reason")` (checked like `@total`, its halts allowed and counted)
+  or its file the module form `@halts("reason");`.
+- The meter (scripts/meter.sh) moves every checked function that calls a
+  halt primitive (exit, a raw exit syscall, a `-> !` function whose every
+  definition is one) or says `@halts` from checked to a `halts` bucket,
+  prints its lines and sites per directory, and `--check` enforces
+  "Halt ratchet: halts_input <= N" (scripts/meter.d/halts.sh) over node/, store/, exec/, xe/,
+  net/, consensus/, proto/, crypto/, lib/ and world/ (a peer's block,
+  message or transaction reaches them): a new halt there fails it unless
+  another goes, and the ratchet only goes down. `--halts` runs that part
+  alone (seconds, for tests/bugrev).
+
+Landing it: the 612 functions in input-facing files that said `@total`
+and halt now say `@halts("unreviewed")` (`@halts` blocks parameter inference
+exactly as `@total` does, so the follower, validator, validator (xe) and
+validator (disk3) ELFs are byte-identical), 168 never-returning functions
+under src-tl gained `-> !`, 40 halt primitives among them say
+`@halts("halt primitive: stops the process")`, and 59 compiler and tool
+files carry the module form (a bad program, flag or input stops them with
+an error code; the launcher's startup halts say so). Review moves a
+function from "unreviewed" to a reason or, better, to an error value the
+caller handles, and the ratchet follows. tests/safety reject_total_halt.tl (224: reject_total_index.tl's
+bug with its fix spelled as a halt), reject_halt_untyped.tl (225) and
+ok_halts.tl pin the rules; bugrev/pool_al_halt puts the pool's access-list
+walk back under its old 4,096-step budget with a halt in place of the bound
+(224), and bugrev/zone_region_halt puts #460's zone region check back as a
+halt (the input-facing halt ratchet).
+
+Caveats: a halt counts in the function that calls the primitive, not in its
+callers (a checked function that calls a `@halts` accessor stays checked),
+and the walk does not prune a branch its own facts rule out, so a halt
+behind a guard a `@pre` already decides still counts; such a guard is
+dropped instead (src-tl/prover.tl's row helpers).
+
 #### Region facts and inference
 
 Raw memory sites (load64, store64, load8, store8) were never provable, so
@@ -2027,7 +2082,8 @@ form of a span of n bytes that holds only where the prover knows h below
 2^47 (no hint, so a mapping lies below; -errno lies above): after
 `if h >= 2^47 { ... return }` or inside `if h < 2^47 { ... }` (region.tl
 `rg_let`, `rg_name`). `exit`
-is proven: it halts as asked. Others, such as execve (a path),
+is no trap: it halts as asked, a counted halt site ("Halts are counted
+sites"). Others, such as execve (a path),
 writev, sendmsg and recvmsg (their iovecs point anywhere), other mmaps,
 munmap, mremap and mprotect (they unmap or remap pages regions rely on),
 stay raw. `tests/safety/ok_sys_path.tl`, `reject_sys_mmap_unchecked.tl`,
@@ -2070,7 +2126,11 @@ comment line, by its path, the end of its path after a variable
 (`node/pc*.tl`). A hand-run driver gets a src-tl/tests/NAME.files list (a
 `.run` of comments only builds it without running it).
 
-Ratchet: checked >= 97.9% of src-tl function lines.
+Ratchet: checked >= 60.5% of src-tl function lines.
+
+Halt ratchet: halts_input <= 4614 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
+
+Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
 Trusted ratchet: trusted <= 1099 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 

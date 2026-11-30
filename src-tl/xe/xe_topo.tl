@@ -171,7 +171,7 @@ var xn_m_fold: [u8; 32] = "xe_topo: pin folded onto ";
 }
 
 // sh[i..i + 8) as a u64, and its store, checked against the mapping.
-@total fn xn_r(i: u64) -> u64 {
+@halts("unreviewed") fn xn_r(i: u64) -> u64 {
     if i > XN_SHB - 8 {
         exit(XN_HALT);
         return 0;
@@ -179,7 +179,7 @@ var xn_m_fold: [u8; 32] = "xe_topo: pin folded onto ";
     return load64(xn_sh() + i);
 }
 
-@total fn xn_w(i: u64, v: u64) -> u64 {
+@halts("unreviewed") fn xn_w(i: u64, v: u64) -> u64 {
     if i > XN_SHB - 8 {
         exit(XN_HALT);
         return 0;
@@ -600,7 +600,7 @@ unit XnMe = xn_me until fork;
 
 // A topology call in a process whose role does not allow it: a message
 // naming the pid, its role and the call site, then exit XN_HALT.
-@total fn xn_wrong(r: u64, site: u64) -> u64 {
+@halts("halt primitive: stops the process") fn xn_wrong(r: u64, site: u64) -> ! {
     flush();
     let i = 0;
     while i < 40 fuel 40 {
@@ -627,7 +627,7 @@ unit XnMe = xn_me until fork;
 }
 
 @insns(27)  // target: one load of the role word + a range check (~10)
-@total fn xn_me(site: u64) -> XnMe {
+@halts("unreviewed") fn xn_me(site: u64) -> XnMe {
     let r = xq_role();
     if r == 0 || r > xn_nrole {
         xn_wrong(r, site);
@@ -638,7 +638,7 @@ unit XnMe = xn_me until fork;
 
 // The calling process's role id, halting unless it is of kind (site names
 // the caller).
-@total fn xn_need(kind: u64, site: u64) -> u64 {
+@halts("unreviewed") fn xn_need(kind: u64, site: u64) -> u64 {
     let r = xq_role();
     if r == 0 || r > xn_nrole || xn_kind[r % XN_RMAX] != kind {
         xn_wrong(r, site);
@@ -668,7 +668,7 @@ session XnChild {
     outlives;
 }
 var xn_pid: [u64; XN_RMAX];
-@total fn xn_live(p: u64) -> XnLive { return p; }
+@halts("unreviewed") fn xn_live(p: u64) -> XnLive { return p; }
 @total fn xn_park(r: u64, c: XnLive) -> u64 { xn_pid[r % XN_RMAX] = c; xn_opid = xo_getpid(); return 0; }
 @total fn xn_unpark(r: u64) -> XnLive { let c = xn_pid[r % XN_RMAX]; xn_pid[r % XN_RMAX] = 0; return c; }
 @total fn xn_reaped(c: XnLive) -> u64 { return 0; }
@@ -677,7 +677,7 @@ var xn_pid: [u64; XN_RMAX];
 
 // The drain: every exit of the supervisor's code, and of each role (whose
 // copy holds nothing), goes through here.
-@total fn xn_exit(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn xn_exit(code: u64) -> ! {
     let own = xn_opid == xo_getpid();
     let r = 0;
     while r < XN_RMAX fuel 64 {
@@ -923,7 +923,7 @@ fn xn_supervise(deadline_ns: u64) -> u64 {
 // A role's end: its clocks into its counter block; with code 0 it waits
 // (asleep) for L's stop first, so a role done early is not taken for dead.
 // Never returns.
-@total fn xn_leave(me: XnMe, code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn xn_leave(me: XnMe, code: u64) -> ! {
     let r = xq_role();
     if r != 0 && r <= xn_nrole {
         xn_w(xn_cbo(r, XN_W_T1), xo_now());
@@ -1223,7 +1223,7 @@ session XnBlock {
 
 // A token's process check: its high byte is the role that minted it.
 @insns(31)  // target: one role load, a shift and a compare (~8)
-@total fn xn_tok(t: u64, site: u64) -> u64 {
+@halts("unreviewed") fn xn_tok(t: u64, site: u64) -> u64 {
     let r = xq_role();
     if (t >> 56) != r || r == 0 {
         xn_wrong(r, site);
@@ -1249,7 +1249,7 @@ session XnBlock {
 // The posted command for this shard (xn_epoch_wait said it is there; a
 // call before halts); 0 once L stopped the pool.
 @insns(76)  // target: role check, 3 loads (~30)
-@total fn xn_epoch_begin(me: XnMe, site: u64) -> XnShOwn {
+@halts("unreviewed") fn xn_epoch_begin(me: XnMe, site: u64) -> XnShOwn {
     let r = xn_need(XN_K_S, site);
     if r == 0 {
         return 0;
@@ -1358,7 +1358,7 @@ var xn_bg: u64;           // this shard's phase-A generation (xn_phase_a)
 // L: the posted block, which every shard ended (xn_blk_wait said so; a
 // call before halts).
 @insns(501)  // target: token check + one load per shard (~15 + 5 per shard)
-@total fn xn_blk_join(t: XnPosted) -> u64 {
+@halts("unreviewed") fn xn_blk_join(t: XnPosted) -> u64 {
     let g = xn_tok(t | 0, 8);
     let r = xq_role();
     let ns = xn_kn[XN_K_S];

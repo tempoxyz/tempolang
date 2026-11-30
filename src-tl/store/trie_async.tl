@@ -185,7 +185,7 @@ fn ta_await() -> u64 {
 }
 
 // The verifier: reads blocks until EOF, checks each one's root; exits.
-@trusted("verifier child: raw loads of the records ta_take finds in the ring, bounded by its token before use; shared-page stores; exits") fn ta_verify() -> u64 {
+@trusted("verifier child: raw loads of the records ta_take finds in the ring, bounded by its token before use; shared-page stores; exits") fn ta_verify() -> ! {
     // the helpers fork once the first block is in the pipe, so they inherit
     // the CPUs the executor pinned the verifier to after ta_start
     // (exec/par_ahead.tl pax_dpin)
@@ -235,7 +235,7 @@ fn ta_await() -> u64 {
 // bloom against its header's, in order; at the first bad one its code (2
 // the root, 3 the bloom) and block go to the shared page (offsets 40, 48)
 // and it stops; checked blocks at 56, busy microseconds at 64.
-@trusted("receipts verifier child: raw loads of the messages ta_take finds in the ring, bounded by its token before use; shared-page stores; exits") fn ta_rverify() -> u64 {
+@trusted("receipts verifier child: raw loads of the messages ta_take finds in the ring, bounded by its token before use; shared-page stores; exits") fn ta_rverify() -> ! {
     let root = ta_tmp;
     let bl = ta_tmp + 128;
     while ta_take(1, ta_rfd, ta_rbuf, TA_RHDR) == 0 fuel 1099511627776 {
@@ -1304,7 +1304,7 @@ fn pv_bget(k8: u64) -> u64 {
 }
 
 // A helper: blocks as the verifier publishes them, until it quits.
-@nondeterministic("a forked root helper's main loop: sets PR_SET_PDEATHSIG inline, then applies each block the verifier publishes") @trusted("prctl(PR_SET_PDEATHSIG); raw loads of the shared page; exits") fn pv_helper() -> u64 {
+@nondeterministic("a forked root helper's main loop: sets PR_SET_PDEATHSIG inline, then applies each block the verifier publishes") @trusted("prctl(PR_SET_PDEATHSIG); raw loads of the shared page; exits") fn pv_helper() -> ! {
     syscall6(157, 1, 9, 0, 0, 0, 0);
     let k = 1;
     while 1 == 1 fuel 18446744073709551615 {
@@ -1439,7 +1439,7 @@ fn pv_bget(k8: u64) -> u64 {
 // references every process published before this block's barrier), so
 // no process waits for the slowest one's phase A; the last block's root
 // after every process is done.
-@trusted("verifier: messages ta_take finds in the ring, bounded by their token, copied into the shared message; shared-page stores; exits") fn pv_verify() -> u64 {
+@trusted("verifier: messages ta_take finds in the ring, bounded by their token, copied into the shared message; shared-page stores; exits") fn pv_verify() -> ! {
     let want = ta_tmp + 64;
     let pwant = pv_scr + 2112;
     let pnum = 0;

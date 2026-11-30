@@ -38,7 +38,7 @@ var rj_buf: u64;                // the first buffer (rpc_writer swaps rj)
 
 // The response buffer: rj_buf, or rpc_ws.tl's notification buffer while a
 // notification is written (both RJ_CAP-byte mappings); halts on 0.
-@total @span(return, RJ_CAP) fn rj_mem() -> u64 {
+@halts("unreviewed") @span(return, RJ_CAP) fn rj_mem() -> u64 {
     if rj == 0 {
         rt_fatal(92);
     }

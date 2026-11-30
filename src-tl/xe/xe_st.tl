@@ -277,7 +277,7 @@ unit XsOwn = xs_own until fork;
 
 // An owner call outside the owner: the message, then exit XS_HALT. Never
 // returns, so its path costs nothing in xs_own's bound (tl0c ic_halt).
-fn xs_own_die(site: u64) -> u64 {
+fn xs_own_die(site: u64) -> ! {
     flush();
     let i = 0;
     while i < 40 fuel 40 {
@@ -298,7 +298,7 @@ fn xs_own_die(site: u64) -> u64 {
 }
 
 @insns(31)
-@total fn xs_own(site: u64) -> XsOwn {
+@halts("unreviewed") fn xs_own(site: u64) -> XsOwn {
     if xs_isown() == 0 {
         xs_own_die(site);
         return 0;

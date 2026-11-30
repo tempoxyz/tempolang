@@ -261,3 +261,4 @@ fn mf_owned_assign(pool: u64, cap: u64, key: u64, n: u64, value: u64, m: u64) ->
     }
     return value;
 }
+@halts("a test or tool: bad input or a failed check stops it");

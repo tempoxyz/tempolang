@@ -207,7 +207,7 @@ fn pp_big(d: u64) -> u64 {
     return 0;
 }
 
-fn pp_bad(code: u64) -> u64 {
+fn pp_bad(code: u64) -> ! {
     put_str_pp(code);
     flush();
     exit(3);

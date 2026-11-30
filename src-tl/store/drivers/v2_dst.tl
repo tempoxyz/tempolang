@@ -2962,7 +2962,7 @@ fn vd_cm_check(orc: u64) -> u64 {
 // Reports [code, ops recovery took, block, recoveries] on rep and exits:
 // code 0 passed, 1 failed (printed), 3 power lost at op j and the image
 // sent on q, 4 recovery took fewer than j ops.
-fn vd_cm_wrun(rep: u64, q: u64) -> u64 {
+fn vd_cm_wrun(rep: u64, q: u64) -> ! {
     sd_selon = 1;
     sd_crash();
     sd_ops = 0;
@@ -3004,7 +3004,7 @@ fn vd_cm_wrun(rep: u64, q: u64) -> u64 {
 
 // The second recovery (after power was lost in the first): the image read
 // from q, opened and checked; reports as vd_cm_wrun (code 5: no image).
-fn vd_cm_hrun(rep: u64, q: u64) -> u64 {
+fn vd_cm_hrun(rep: u64, q: u64) -> ! {
     let rc = sd_recv_img(q);
     let code = 0;
     if rc == 2 {
@@ -3117,7 +3117,7 @@ fn vd_cm_run1() -> u64 {
 // MODEL b (a slot follows), POINT (simdisk sd_cm_emit's), QUIT (the
 // totals answered).
 var vd_cm_halt: u64;            // 1 once a point failed with STOP 1: later points are read, not run
-fn vd_cm_serve() -> u64 {
+fn vd_cm_serve() -> ! {
     let it = 0;
     while it < 1099511627776 fuel 1099511627776 {
         it = it + 1;
@@ -3580,7 +3580,7 @@ fn vd_cm_work(blocks: u64) -> u64 {
 
 // One lane: its server forked first, then the workload; its totals and
 // the workload's op count to out.
-fn vd_cm_lane(lane: u64, lanes: u64, blocks: u64, out: u64) -> u64 {
+fn vd_cm_lane(lane: u64, lanes: u64, blocks: u64, out: u64) -> ! {
     let rq = vd_cm_pipe();
     let rs = vd_cm_pipe();
     vd_cm_req = rq >> 32;

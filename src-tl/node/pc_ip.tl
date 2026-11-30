@@ -348,7 +348,7 @@ var ip_g4: u64;      // ip_groups: 1 when an IPv4 tail ended them
 }
 
 // Ipv4Addr Display of the 4 octets at o into dst: the length (at most 15).
-@total @span(dst, 15, o, 4) fn ip_fmt4(dst: u64, o: u64) -> u64 {
+@halts("unreviewed") @span(dst, 15, o, 4) fn ip_fmt4(dst: u64, o: u64) -> u64 {
     let n = 0;
     let k = 0;
     while k < 4 fuel 4 {
@@ -390,7 +390,7 @@ var ip_g4: u64;      // ip_groups: 1 when an IPv4 tail ended them
 
 // Groups [a, b) of the parsed address colon-separated at dst + n (dst holds
 // 39 bytes): the new n.
-@total @span(dst, 39) fn ip_fmt_groups(dst: u64, n: u64, a: u64, b: u64) -> u64 {
+@halts("unreviewed") @span(dst, 39) fn ip_fmt_groups(dst: u64, n: u64, a: u64, b: u64) -> u64 {
     if b > 8 || a > b {
         return mem_bad();                       // unreachable: callers pass group ranges within the 8
     }
@@ -416,7 +416,7 @@ var ip_g4: u64;      // ip_groups: 1 when an IPv4 tail ended them
 
 // IpAddr Display of the parsed address (kind 4 or 6) into dst: the length
 // (at most 39).
-@total @span(dst, 39) fn ip_fmt(dst: u64, kind: u64) -> u64 {
+@halts("unreviewed") @span(dst, 39) fn ip_fmt(dst: u64, kind: u64) -> u64 {
     let o = ip_ob();
     if kind == 4 {
         return ip_fmt4(mem_sl(dst, 39, 0, 15), mem_sl(o, 32, 0, 4));

@@ -88,19 +88,19 @@ const PF_FS_PRE = 2;
 
 // --- bytes --------------------------------------------------------------------
 
-@total fn pf_halt(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn pf_halt(code: u64) -> ! {
     exit(code);
     return 0;
 }
 
-@total @span(p, n) fn pf_r8(p: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn pf_r8(p: u64, n: u64, i: u64) -> u64 {
     if i >= n {
         return pf_halt(PF_HALT);
     }
     return load8(p + i);
 }
 
-@total @span(p, n) fn pf_w8(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn pf_w8(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n {
         return pf_halt(PF_HALT);
     }
@@ -108,14 +108,14 @@ const PF_FS_PRE = 2;
     return 0;
 }
 
-@total @span(p, n) fn pf_r16(p: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn pf_r16(p: u64, n: u64, i: u64) -> u64 {
     if i >= n || n - i < 2 {
         return pf_halt(PF_HALT);
     }
     return load8(p + i) | (load8(p + i + 1) << 8);
 }
 
-@total @span(p, n) fn pf_w16(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn pf_w16(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n || n - i < 2 {
         return pf_halt(PF_HALT);
     }
@@ -126,7 +126,7 @@ const PF_FS_PRE = 2;
 
 // p[i..i + 4) as a little-endian u32: one word load when 8 bytes from i
 // are inside the span (x86-64 is little-endian), else the bytes.
-@total @span(p, n) fn pf_r32(p: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn pf_r32(p: u64, n: u64, i: u64) -> u64 {
     if i >= n || n - i < 4 {
         return pf_halt(PF_HALT);
     }
@@ -136,7 +136,7 @@ const PF_FS_PRE = 2;
     return load8(p + i) | (load8(p + i + 1) << 8) | (load8(p + i + 2) << 16) | (load8(p + i + 3) << 24);
 }
 
-@total @span(p, n) fn pf_w32(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn pf_w32(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n || n - i < 4 {
         return pf_halt(PF_HALT);
     }
@@ -148,7 +148,7 @@ const PF_FS_PRE = 2;
 }
 
 // v as 8 little-endian bytes at p[i..i + 8).
-@total @span(p, n) fn pf_w64(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn pf_w64(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i > n || n - i < 8 {
         if i < n && n - i >= 4 {
             pf_w32(p, n, i, v & 0xFFFFFFFF);
@@ -160,7 +160,7 @@ const PF_FS_PRE = 2;
 }
 
 // p[i..i + 8) as a little-endian u64: one word load.
-@total @span(p, n) fn pf_r64(p: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn pf_r64(p: u64, n: u64, i: u64) -> u64 {
     if i > n || n - i < 8 {
         return pf_halt(PF_HALT);
     }
@@ -279,7 +279,7 @@ const PF_FS_PRE = 2;
 }
 
 // Nibble i (< 64) of the 32-byte key k.
-@total @span(k, 32) fn pf_nib(k: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(k, 32) fn pf_nib(k: u64, i: u64) -> u64 {
     if i >= 64 {
         return pf_halt(PF_HALT);
     }
@@ -342,7 +342,7 @@ const PF_FS_PRE = 2;
 }
 
 // Seal: generation and checksum.
-@total @span(pg, psz) fn pf_seal(pg: u64, psz: u64, gen: u64) -> u64 {
+@halts("unreviewed") @span(pg, psz) fn pf_seal(pg: u64, psz: u64, gen: u64) -> u64 {
     if pf_psz_ok(psz) == 0 {
         return pf_halt(PF_HALT);
     }
@@ -754,7 +754,7 @@ var pf_ab: [u8; 32];
 }
 
 // The size of the FA entry for record a after sp shared key bytes.
-@total @span(a, PF_AR) fn pf_fa_esz(a: u64, sp: u64) -> u64 {
+@halts("unreviewed") @span(a, PF_AR) fn pf_fa_esz(a: u64, sp: u64) -> u64 {
     if sp > 32 {
         return pf_halt(PF_HALT);
     }
@@ -982,7 +982,7 @@ var pf_ab: [u8; 32];
 }
 
 // Entry i of the index ix[0..cap): key8, page id, checksum.
-@total @span(ix, cap) fn pf_ix_put(ix: u64, cap: u64, i: u64, key8: u64, pid: u64, cs: u64) -> u64 {
+@halts("unreviewed") @span(ix, cap) fn pf_ix_put(ix: u64, cap: u64, i: u64, key8: u64, pid: u64, cs: u64) -> u64 {
     if i >= cap / PF_IE {
         return pf_halt(PF_HALT);
     }
@@ -992,21 +992,21 @@ var pf_ab: [u8; 32];
     return 0;
 }
 
-@total @span(ix, cap) fn pf_ix_key(ix: u64, cap: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(ix, cap) fn pf_ix_key(ix: u64, cap: u64, i: u64) -> u64 {
     if i >= cap / PF_IE {
         return pf_halt(PF_HALT);
     }
     return pf_r64(ix, cap, i * PF_IE);
 }
 
-@total @span(ix, cap) fn pf_ix_pid(ix: u64, cap: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(ix, cap) fn pf_ix_pid(ix: u64, cap: u64, i: u64) -> u64 {
     if i >= cap / PF_IE {
         return pf_halt(PF_HALT);
     }
     return pf_r32(ix, cap, i * PF_IE + 8);
 }
 
-@total @span(ix, cap) fn pf_ix_cs(ix: u64, cap: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(ix, cap) fn pf_ix_cs(ix: u64, cap: u64, i: u64) -> u64 {
     if i >= cap / PF_IE {
         return pf_halt(PF_HALT);
     }
@@ -1015,7 +1015,7 @@ var pf_ab: [u8; 32];
 
 // The last of the n entries with key8 <= k (0 when none is): the page a key
 // would be in; callers step back over equal key8s by the page's first key.
-@total @span(ix, cap) fn pf_ix_find(ix: u64, cap: u64, n: u64, k: u64) -> u64 {
+@halts("unreviewed") @span(ix, cap) fn pf_ix_find(ix: u64, cap: u64, n: u64, k: u64) -> u64 {
     if n > cap / PF_IE {
         return pf_halt(PF_HALT);
     }
@@ -1038,7 +1038,7 @@ var pf_ab: [u8; 32];
 }
 
 // The first of the n entries with key8 >= k (n when none is).
-@total @span(ix, cap) fn pf_ix_lower(ix: u64, cap: u64, n: u64, k: u64) -> u64 {
+@halts("unreviewed") @span(ix, cap) fn pf_ix_lower(ix: u64, cap: u64, n: u64, k: u64) -> u64 {
     if n > cap / PF_IE {
         return pf_halt(PF_HALT);
     }

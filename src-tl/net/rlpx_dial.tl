@@ -67,7 +67,7 @@ var dl_s_tx: [u8; 32] = "sent tx ";
 var dl_s_ann: [u8; 32] = "announced tx ";
 var dl_s_get: [u8; 32] = "served GetPooledTransactions\n";
 
-fn dl_fail(code: u64) -> u64 {
+fn dl_fail(code: u64) -> ! {
     dl_puts(bufaddr(dl_s_err), 32);
     put_num(code);
     put(10);
@@ -77,7 +77,7 @@ fn dl_fail(code: u64) -> u64 {
 }
 
 // The peer's Disconnect: its reason, then exit 1.
-fn dl_disc() -> u64 {
+fn dl_disc() -> ! {
     dl_puts(bufaddr(dl_s_disc), 32);
     put_num(dp_reason(dp_msg, dp_n));
     put(10);

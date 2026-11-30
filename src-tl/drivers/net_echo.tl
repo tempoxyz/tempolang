@@ -18,7 +18,7 @@ var ne_ping: [u8; 8] = "ping0";
 var ne_echo: [u8; 8] = "echo:";
 var ne_bye: [u8; 8] = "bye";
 
-fn ne_die(code: u64) -> u64 {
+fn ne_die(code: u64) -> ! {
     na_eputs(bufaddr(ne_fail), 32);
     na_enum(code);
     na_eput(10);

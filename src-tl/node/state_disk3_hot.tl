@@ -124,7 +124,7 @@ fn d3h_zero() -> u64 {
 
 // exit_group(2) of the builder (no memory argument; checked: tl0c/safety.tl
 // sf_sys_ok).
-@total fn d3h_exit(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn d3h_exit(code: u64) -> ! {
     syscall6(231, code, 0, 0, 0, 0, 0);
     return 0;
 }
@@ -351,7 +351,7 @@ fn d3h_ptr_store() -> u64 {
 
 // In the builder: the tables read over the reserved slot, its status in
 // the header (1 held, 2 not), then exit.
-fn d3h_child(slot: u64, ppid: u64) -> u64 {
+fn d3h_child(slot: u64, ppid: u64) -> ! {
     // it dies with the node (store/v2_wal_file.tl v2wd_pdeath)
     v2wd_pdeath(ppid);
     d3h_nice();

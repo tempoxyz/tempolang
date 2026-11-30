@@ -1418,3 +1418,4 @@ fn main() -> u64 {
     }
     return tf_garble_run();
 }
+@halts("a test or tool: bad input or a failed check stops it");

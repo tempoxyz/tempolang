@@ -797,7 +797,7 @@ const SPV_C_GDROP = 96;       // gin records refused (consensus)
 const SPV_C_TIP = 104;        // the mempool process's RPC head
 const SPV_C_PID = 112;
 
-@total @span(base, cap, src, n) fn spv_cp(base: u64, cap: u64, p: u64, src: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(base, cap, src, n) fn spv_cp(base: u64, cap: u64, p: u64, src: u64, n: u64) -> u64 {
     if cap == 0 {
         exit(9);
     }
@@ -836,14 +836,14 @@ fn spv_map() -> u64 {
 // The shared words (SPV_C_*): spv_ctl is 0 or the 4096-byte mapping
 // spv_map made (drivers/engine_admit.tl: its own), never unmapped; read
 // only once the split runs.
-@total @span(return, 4096) fn spv_ctlp() -> u64 {
+@halts("unreviewed") @span(return, 4096) fn spv_ctlp() -> u64 {
     if spv_ctl == 0 {
         exit(72);
     }
     return spv_ctl;
 }
 
-@total @span(base, cap, dst, n) fn spv_cg(base: u64, cap: u64, p: u64, dst: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(base, cap, dst, n) fn spv_cg(base: u64, cap: u64, p: u64, dst: u64, n: u64) -> u64 {
     if cap == 0 {
         exit(9);
     }

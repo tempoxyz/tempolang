@@ -106,7 +106,7 @@ var v3p_short: u64;               // pages the device could not read whole
 var v3p_sfirst: u64;              // 1 (the validator only): v3p_run takes the side table's answers first
 var v3p_sside: u64;               // keys the side table answered in v3p_run
 
-@total fn v3p_halt(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn v3p_halt(code: u64) -> ! {
     exit(code);
     return 0;
 }

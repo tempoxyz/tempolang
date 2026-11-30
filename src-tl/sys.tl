@@ -153,7 +153,7 @@ fn sys_load_src(path: u64) -> u64 {
 // Write n bytes at addr to the file path (created or truncated); 1 on failure.
 // Halts (70) on more than 2^40 bytes, if write(2) reports more bytes than
 // asked, or after 2^30 rounds without finishing (the old fuel trap).
-@total @span(addr, n) fn sys_write_file(path: u64, addr: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(addr, n) fn sys_write_file(path: u64, addr: u64, n: u64) -> u64 {
     if n > 1099511627776 {
         rt_fatal(70);
         return 1;

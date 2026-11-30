@@ -157,7 +157,7 @@ const DX_CDIXN = 1048576;       // 16 DX_CD_CAP
 // np_a_dex (np_init's 0xdec0.. address) for checked code, as the generated
 // module's account accessor reads it; the hosts that map nothing (no
 // dx_init) name the DEX through it.
-@total @span(return, 20) fn dx_npa() -> u64 {
+@halts("unreviewed") @span(return, 20) fn dx_npa() -> u64 {
     if np_a_dex != 0 {
         return np_a_dex;
     }
@@ -1368,7 +1368,7 @@ var dx_cd_ix: u64;        // 2 * DX_CD_CAP indices (merge sort)
 }
 
 // Add i's entry (i < DX_CD_CAP): maker at +0, slots at +32.
-@total @span(return, 40) fn dx_cde(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 40) fn dx_cde(i: u64) -> u64 {
     if i < DX_CD_CAP {
         return mem_sl(dx_cdb(), 40 * DX_CD_CAP, 40 * i, 40);
     }
@@ -1482,12 +1482,12 @@ var dx_price_args: [u8; 128];
 var dx_price_state: [u8; 128];
 
 // All four model cells are private scalar scratch, not protocol storage.
-@total @span(d, 32) fn tlg_dex_price_kernel_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
+@halts("unreviewed") @span(d, 32) fn tlg_dex_price_kernel_get(d: u64, s: u64, k0: u64, k1: u64) -> u64 {
     if s > 3 { exit(94); }
     return lr_copy(d, bufaddr(dx_price_state) + 32 * s);
 }
 
-@total @span(v, 32) fn tlg_dex_price_kernel_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(v, 32) fn tlg_dex_price_kernel_put(s: u64, k0: u64, k1: u64, v: u64) -> u64 {
     if s > 3 { exit(94); }
     return lr_copy(bufaddr(dx_price_state) + 32 * s, v);
 }
@@ -2538,7 +2538,7 @@ var dx_route: u64;
 var dx_rn: u64;
 
 // Hop i of the route (i < DX_RCAP).
-@total @span(return, 40) fn dx_hop(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 40) fn dx_hop(i: u64) -> u64 {
     if i < DX_RCAP {
         return mem_sl(dx_routeb(), 40 * DX_RCAP, 40 * i, 40);
     }

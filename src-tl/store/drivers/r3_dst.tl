@@ -524,7 +524,7 @@ var d_wnr: u64;             // groups' closes GAP later
 
 // A new account of the base the random operations leave alone (slot keys
 // under an l-nibble shared prefix).
-@total fn d_wacct(l: u64) -> u64 {
+@halts("unreviewed") fn d_wacct(l: u64) -> u64 {
     let it = 0;
     while it < 16 fuel 16 {
         let a = d_new_acct();
@@ -539,7 +539,7 @@ var d_wnr: u64;             // groups' closes GAP later
 }
 
 // The groups' accounts and leaves, in the base (before b_freeze).
-@total fn d_wsetup() -> u64 {
+@halts("unreviewed") fn d_wsetup() -> u64 {
     let h0 = d_wacct(0);
     let h1 = d_wacct(20);
     let i = 0;
@@ -877,7 +877,7 @@ var d_bkh: [u8; 32];
     return 0;
 }
 
-@total fn d_ref_sroot(a: u64) -> u64 {
+@halts("unreviewed") fn d_ref_sroot(a: u64) -> u64 {
     mm_reset();
     let n = 0;
     let e = d_ah[a % DA];
@@ -1062,7 +1062,7 @@ var d_bkh: [u8; 32];
 
 // Freeze the model as the base: copies, storage roots, account values,
 // sorted orders.
-@total fn b_freeze() -> u64 {
+@halts("unreviewed") fn b_freeze() -> u64 {
     rlp_copy_from(bufaddr(b_ak), 32768, 0, bufaddr(d_ak), 32768, 0, 32768);
     rlp_copy_from(bufaddr(b_sk), 8388608, 0, bufaddr(d_sk), 8388608, 0, 8388608);
     rlp_copy_from(bufaddr(b_sv), 8388608, 0, bufaddr(d_sv), 8388608, 0, 8388608);

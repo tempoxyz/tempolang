@@ -608,7 +608,7 @@ var vd_share: [u8; 32];
 const VD_DCAP = 1048576;
 var vd_dbuf: [u8; VD_DCAP];
 
-fn vd_die(code: u64) -> u64 {
+fn vd_die(code: u64) -> ! {
     na_eputs(bufaddr(vd_m_die), 32);
     na_enum(code);
     na_eput(10);
@@ -3623,3 +3623,4 @@ fn main() -> u64 {
     }
     return 0;
 }
+@halts("a test or tool: bad input or a failed check stops it");
