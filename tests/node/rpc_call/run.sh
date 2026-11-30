@@ -26,7 +26,7 @@ OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
 export FIN=1 STATE_FILES=full
 . "$S/node/sources.sh" > /dev/null
-"$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl \
+"$TLC" build0 $S/rt.tl $S/node/hex.tl $CRYPTO $S/rlp.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl \
   $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl $S/node/iface.tl $HOOKS $TRIE $FINS $S/node/import.tl \
   $S/node/follow.tl $S/node/snap.tl $S/node/rpc_json.tl $S/node/rpc_err_stub.tl $S/node/rpc_call.tl \
   $S/drivers/rpc_call_check.tl -o "$OUT/rcc" > /dev/null

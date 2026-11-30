@@ -47,6 +47,8 @@
 //
 // Exits: 75 a table accessor outside the mapping.
 
+@deterministic;
+
 const D3H_CAP = 3000000;            // ring capacity (T11; 300,000 before, within it)
 const D3H_QB = 201326592;           // seen table: 4,194,304 cells of V2Q_E (48)
 const D3H_RB = 96000000;            // ring values: D3H_CAP * 32
@@ -92,7 +94,7 @@ var d3h_ha: u64;
 var d3h_hn: u64;                    // of them: a new hash's, noted (d3h_noted)
 var d3h_fall: u64;
 var d3h_n_rhint: u64;              // ring misses answered at the fast lane's pointer (d3h_ring_at)
-var d3h_ms: u64;
+var d3h_ms: Millis;
 var d3h_syncs: u64;
 var d3h_why: u64;
 var d3h_naddr: [u8; 32] = "NONCE";
@@ -122,10 +124,13 @@ fn d3h_zero() -> u64 {
 
 // exit_group(2) of the builder (no memory argument; checked: tl0c/safety.tl
 // sf_sys_ok).
-@total fn d3h_exit(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn d3h_exit(code: u64) -> ! {
     syscall6(231, code, 0, 0, 0, 0, 0);
     return 0;
 }
+
+// the world seam: thin syscall wrappers a simulation world replaces
+world state_disk3_hot_os { spawn: d3h_nice, d3h_wait; }
 
 @trusted("raw syscall: setpriority(PRIO_PROCESS, this process, 10): the builder yields the cores to the node; no memory argument") fn d3h_nice() -> u64 {
     syscall6(141, 0, 0, 10, 0, 0, 0);
@@ -250,6 +255,7 @@ fn d3h_off(why: u64) -> u64 {
     d3h_log(0);
     return 0;
 }
+unitless d3h_off "turns the hot lane off and returns 0; off is the verb, not an offset";
 
 // Owner hk's slots the seen table names, from the store, into vals.
 @span(oh, 32, vals, vb) fn d3h_scan(oh: u64, vals: u64, vb: u64) -> u64 {
@@ -345,7 +351,7 @@ fn d3h_ptr_store() -> u64 {
 
 // In the builder: the tables read over the reserved slot, its status in
 // the header (1 held, 2 not), then exit.
-fn d3h_child(slot: u64, ppid: u64) -> u64 {
+fn d3h_child(slot: u64, ppid: u64) -> ! {
     // it dies with the node (store/v2_wal_file.tl v2wd_pdeath)
     v2wd_pdeath(ppid);
     d3h_nice();
@@ -463,13 +469,13 @@ fn d3h_open() -> u64 {
     let oh = bufaddr(d3h_ohk);
     st_keccak256(bufaddr(d3h_naddr), 20, oh);
     let k1 = v2_k8(oh);
-    let pos = v2x_find(V2X_FS, k1, 0);
+    let pos = v2x_find(V2Idx.Fs, k1, 0);
     if pos == V2X_NONE {
-        pos = v2x_next(V2X_FS, V2X_NONE);
-    } else if v2x_k1(v2x_at(V2X_FS, pos)) != k1 {
-        pos = v2x_next(V2X_FS, pos);
+        pos = v2x_next(V2Idx.Fs, V2X_NONE);
+    } else if v2x_k1(v2x_at(V2Idx.Fs, pos)) != k1 {
+        pos = v2x_next(V2Idx.Fs, pos);
     }
-    if pos == V2X_NONE || v2x_k1(v2x_at(V2X_FS, pos)) != k1 {
+    if pos == V2X_NONE || v2x_k1(v2x_at(V2Idx.Fs, pos)) != k1 {
         return d3h_off(6);
     }
     return d3h_start();
@@ -516,6 +522,29 @@ fn d3h_open() -> u64 {
         }
     }
     if p < D3H_CAP && d3hf_covers(p) == 1 {
+        // the window's slots are resident, so this miss is no ring slot
+        // in it, but it may be one past it: xe's ring fill (xe/xe_x3.tl
+        // x3_ring_need) reads a whole block's ring slots ahead, well past
+        // the feeder's window. Predicted: the next index after the last one
+        // answered when that lies past the window, else the window's end
+        // (one keccak, as an uncovered pointer's prediction costs; a miss
+        // that is no ring slot then compares with it above, no keccak)
+        let e = d3h_exp;
+        if e >= D3H_CAP || d3hf_covers(e) == 1 {
+            e = wadd(d3hf_cs, d3hf_cn);
+            if e >= D3H_CAP {
+                e = wsub(e, D3H_CAP);
+            }
+        }
+        if d3h_ev == 1 && e == d3h_exp {
+            return D3H_CAP;             // compared above
+        }
+        d3h_exp = e;
+        d3h_rslot(e, er);
+        d3h_ev = 1;
+        if v3t_eq32(raw, 32, 0, er, 32, 0) == 1 {
+            return e;
+        }
         return D3H_CAP;
     }
     if d3h_ev == 0 {
@@ -1166,7 +1195,7 @@ fn d3hf_adopt(b: u64, p: u64) -> u64 {
             let rr = mpt_sl(t, D3HF_TE, 32, 32);
             if v3t_sfind(own, rr) == 0 {
                 d3hf_check(t, 32, d3h_rv(i));
-                v3t_sfill_h(v3t_own(D3_O_FEED), a, own, rr, d3h_rv(i), mpt_sl(t, D3HF_TE, 64, 32));
+                v3t_sfill_h(v3t_own(D3Site.Feed), a, own, rr, d3h_rv(i), mpt_sl(t, D3HF_TE, 64, 32));
                 d3hf_nr = wadd(d3hf_nr, 1);
             }
             let h = d3h_rv(i);
@@ -1179,7 +1208,7 @@ fn d3hf_adopt(b: u64, p: u64) -> u64 {
                         let q = v2q_get(d3h_q(), D3H_QB, mpt_sl(t, D3HF_TE, 160, 32));
                         if q != V2_NONE && q < D3H_CAP {
                             d3hf_check(t, 128, d3h_svv(q));
-                            v3t_sfill_h(v3t_own(D3_O_FEED), a, own, sr, d3h_svv(q), mpt_sl(t, D3HF_TE, 160, 32));
+                            v3t_sfill_h(v3t_own(D3Site.Feed), a, own, sr, d3h_svv(q), mpt_sl(t, D3HF_TE, 160, 32));
                             d3hf_ns = wadd(d3hf_ns, 1);
                         }
                     }
@@ -1344,3 +1373,5 @@ fn d3h_log(n: u64) -> u64 {
     flush();
     return 0;
 }
+
+unitless d3hf_check.off "a byte offset in a tuple, kept u64: callers pass 32 and 128 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";

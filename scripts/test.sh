@@ -90,7 +90,7 @@ x86_elf    rt.tl elf.tl drivers/x86_elf.tl
 x86_exe    rt.tl x86.tl elf.tl drivers/x86_exe.tl
 interp     rt.tl u256.tl num.tl lex.tl parse.tl interp.tl drivers/interp.tl drivers/interp_main.tl
 dst        rt.tl sys.tl u256.tl num.tl lex.tl parse.tl interp.tl errs.tl prover.tl lin.tl aara.tl costw.tl gen0.tl dst/rng.tl dst/store.tl dst/native_g0.tl dst/modes.tl dst/steer2.tl dst/main.tl dst/stdin.tl
-tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl x86dec.tl tl0c/target_zen4.tl tl0c/gen.tl tl0c/safety.tl tl0c/region.tl tl0c/units.tl tl0c/session.tl tl0c/gens.tl tl0c/modes.tl tl0c/capck.tl tl0c/effects.tl tl0c/cost.tl tl0c/det.tl tl0c/after.tl tl0c/ensures.tl tl0c/pure.tl tl0c/own.tl tl0c/checked.tl tl0c/infer.tl tl0c/compile.tl tl0c/main.tl
+tl0c       rt.tl x86.tl elf.tl tl0c/lex.tl tl0c/scope.tl tl0c/enum.tl tl0c/parse.tl x86dec.tl tl0c/target_zen4.tl tl0c/gen.tl tl0c/safety.tl tl0c/region.tl tl0c/units.tl tl0c/session.tl tl0c/gens.tl tl0c/modes.tl tl0c/taint.tl tl0c/capck.tl tl0c/effects.tl tl0c/cost.tl tl0c/mem.tl tl0c/det.tl tl0c/after.tl tl0c/ensures.tl tl0c/pure.tl tl0c/own.tl tl0c/checked.tl tl0c/infer.tl tl0c/compile.tl tl0c/main.tl
 progs      rt.tl tests/lib/progs.tl sys.tl drivers/progs.tl
 u256       rt.tl u256.tl ../tests/drivers/u256_limbs.tl
 parse_tables rt.tl u256.tl lex.tl parse.tl drivers/parse_tables.tl
@@ -618,6 +618,16 @@ if [ -n "$drivers" ]; then
   took drivers
   echo "slowest drivers (s): $(sort -rn "$T/driver_times" | head -n 12 | tr '\n' ' ')"
 fi
+# tests/taint (src-tl/tl0c/taint.tl): each ok_X.tl, built by the drivers'
+# tlc (t_taint), runs to exit 0: a size from input bounded by a guard, a
+# @capacity counter, a callee's @pre or a @span, or not from input at all.
+if [ -x "$T/t_taint" ]; then
+  for f in tests/taint/ok_*.tl; do
+    "$T/t_taint" build0 < "$f" > "$T/taint_ok" 2> "$T/taint_ok.err" && chmod +x "$T/taint_ok" && "$T/taint_ok"
+    code=$?
+    if [ $code = 0 ]; then ok "tests/taint run ${f##*/}"; else bad "tests/taint run ${f##*/}" "exit $code: $(head -c 200 "$T/taint_ok.err")"; fi
+  done
+fi
 # tests/gens (src-tl/tl0c/gens.tl): each ok_X.tl, built by the drivers' tlc
 # (t_gens), runs to exit 0: a memo, a cache the ender empties or a stage
 # the compiler got wrong shows here, not only a build.
@@ -686,16 +696,58 @@ took mutants
 # compile rule yet, a test must catch it).
 # run.sh filters the cases by ONLY itself (bugrev/NAME).
 if [ -f tests/bugrev/run.sh ]; then
-  TL0C="$TL0C" ONLY="${ONLY:-}" sh tests/bugrev/run.sh > "$T/bugrev" 2>&1
+  SHARD= LIST= TL0C="$TL0C" ONLY="${ONLY:-}" sh tests/bugrev/run.sh > "$T/bugrev" 2>&1
   while IFS= read -r l; do
     case $l in "PASS "*) ok "${l#PASS }" ;; "FAIL "*) n=${l#FAIL }; bad "${n%%:*}" "${n#*: }" ;; esac
   done < "$T/bugrev"
-  # No line at all is a failure only when ONLY did not filter the cases out.
-  case ${ONLY:-bugrev} in *bugrev*)
-    grep -q '^\(PASS\|FAIL\) ' "$T/bugrev" || bad bugrev "$(tail -n 2 "$T/bugrev" | tr '\n' ' ' | cut -c1-200)" ;;
-  esac
+  # No line at all is a failure only when ONLY left some case to run (so
+  # ONLY=bugrev/shards, which names no case, is not one).
+  if [ -n "$(SHARD= LIST=1 ONLY="${ONLY:-}" sh tests/bugrev/run.sh)" ]; then
+    grep -q '^\(PASS\|FAIL\) ' "$T/bugrev" || bad bugrev "$(tail -n 2 "$T/bugrev" | tr '\n' ' ' | cut -c1-200)"
+  fi
 fi
 took bugrev
+# Its shards (the light CI gate, .github/workflows/light-gate.yml, runs
+# several) are disjoint and together every case, for 2, 3, 4 and 6 shards.
+if [ -f tests/bugrev/run.sh ] && want bugrev/shards; then
+  LIST=1 SHARD= ONLY= sh tests/bugrev/run.sh | sort > "$T/bsh.all"
+  r=""
+  for n in 2 3 4 6; do
+    i=0; : > "$T/bsh.$n"
+    while [ $i -lt $n ]; do i=$((i + 1)); LIST=1 SHARD=$i/$n ONLY= sh tests/bugrev/run.sh >> "$T/bsh.$n"; done
+    sort "$T/bsh.$n" | cmp -s - "$T/bsh.all" || r="$r $n"
+  done
+  if [ -s "$T/bsh.all" ] && [ -z "$r" ]; then ok "bugrev/shards ($(wc -l < "$T/bsh.all") cases in 2, 3, 4 and 6 shards)"; else bad bugrev/shards "the shards of$r are not every case once"; fi
+fi
+
+# The bench harness's refusals (tests/harness/guards.sh, docs/BUGS.md's
+# harness rows): a leader that roots inline, a verifier that is the
+# producer's build or root engine, tx/s from a chain that did not verify
+if want harness/guards; then
+  sh tests/harness/guards.sh > "$T/guards" 2>&1 || :
+  while IFS= read -r l; do
+    case $l in "PASS "*) ok "${l#PASS }" ;; "FAIL "*) n=${l#FAIL }; bad "${n%%:*}" "${n#*: }" ;; esac
+  done < "$T/guards"
+  grep -q '^PASS ' "$T/guards" || bad harness/guards "$(tail -n 2 "$T/guards" | tr '
+' ' ' | cut -c1-200)"
+fi
+took guards
+
+# The tree's own files (scripts/lint-tree.sh): long docs end with their end
+# line (a rewrite from a cut-off copy fails), no merge conflict markers
+if want lint/tree; then
+  if sh scripts/lint-tree.sh > "$T/lint_tree" 2>&1; then ok "lint/tree (doc ends, merge markers)"; else bad lint/tree "$(grep -v ': ok$' "$T/lint_tree" | head -3 | tr '\n' ' ' | cut -c1-300)"; fi
+fi
+# Memory bounds against configurations (tests/mem/run.sh, tl0c/mem.tl):
+# xe in memory's bound at bloat10gf is over 24 GiB, at bloat1gf within it.
+if [ -f tests/mem/run.sh ] && want mem; then
+  TL0C="$TL0C" sh tests/mem/run.sh > "$T/mem" 2>&1
+  while IFS= read -r l; do
+    case $l in "PASS "*) ok "${l#PASS }" ;; "FAIL "*) n=${l#FAIL }; bad "${n%%:*}" "${n#*: }" ;; esac
+  done < "$T/mem"
+  grep -q '^\(PASS\|FAIL\) ' "$T/mem" || bad mem "$(tail -n 2 "$T/mem" | tr '\n' ' ' | cut -c1-200)"
+fi
+took mem
 fi
 
 # HOOK: translation validation of gen0's modules (scripts/tv0.sh,
@@ -1201,6 +1253,30 @@ fi
 if [ -f tests/xe/fe.sh ] && grp xe && want xe_fe; then
   if TL0C="$TL0C" sh tests/xe/fe.sh "$ROOT/tests/crypto/tlc.sh" > "$T/xe_fe.log" 2>&1; then ok "xe_fe ($(tail -n 2 "$T/xe_fe.log" | head -n 1 | cut -c1-200))"; else bad xe_fe "$(tail -n 3 "$T/xe_fe.log" | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_fe
+fi
+
+# The intake's refinement check (tests/xe/refck_xein.sh: src-tl/tests/
+# refck_xein.tl over the STATE_FILES=xe validator's own source, a list a
+# NAME.files cannot give; its runs are src-tl/tests/refck_xein.run, and
+# refck_xein.heavy with TL_HEAVY=1): the facts the workers stage with, the
+# staged, ring and pooled records and admission's verdicts against the
+# node's view of each transaction at its head, exhaustive to depth 7.
+if [ -f tests/xe/refck_xein.sh ] && { grp xe || grp drivers; } && want refck_xein; then
+  if TL0C="$TL0C" sh tests/xe/refck_xein.sh > "$T/refck_xein.log" 2>&1; then ok "refck_xein ($(grep -c '^ok ' "$T/refck_xein.log") runs)"; else bad refck_xein "$(grep '^FAIL' "$T/refck_xein.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took refck_xein
+fi
+
+# TL_XE=3's refinement check (tests/xe/refck_x3.sh: src-tl/tests/refck_x3.tl
+# over the offline builder's own source with STATE_FILES=xe XE_PIPE=1, a
+# generated list a NAME.files cannot give; its runs are src-tl/tests/
+# refck_x3.run, and refck_x3.heavy with TL_HEAVY=1): each block step (the
+# hot segment on the kernel, x3_undo, x3_order, the general segment,
+# x3_after, the seal) against the node's generic import of the same block,
+# the node state, the RPC's receipts and senders and the kernel's cache
+# read back after every step, exhaustive to depth 3.
+if [ -f tests/xe/refck_x3.sh ] && { grp xe || grp drivers; } && want refck_x3; then
+  if TL0C="$TL0C" sh tests/xe/refck_x3.sh > "$T/refck_x3.log" 2>&1; then ok "refck_x3 ($(grep -c '^ok ' "$T/refck_x3.log") runs)"; else bad refck_x3 "$(grep '^FAIL' "$T/refck_x3.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
+  took refck_x3
 fi
 
 # General-tier footprints (tests/xe/fp.sh: admission's footprint slots

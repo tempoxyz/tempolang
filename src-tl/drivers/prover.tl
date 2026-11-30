@@ -31,10 +31,7 @@ fn get_num() -> u64 {
     return v;
 }
 
-fn get_value(s: u64) -> u64 {
-    if s >= W_LIMBS / 8 {
-        rt_fatal(1);
-    }
+@pre(s < W_SLOTS) fn get_value(s: u64) -> u64 {
     let k = get_num();
     if k > 8 {
         exit(5);
@@ -55,7 +52,7 @@ fn get_value(s: u64) -> u64 {
     return 0;
 }
 
-fn get_row(b: u64) -> u64 {
+@pre(b <= P_ROW) fn get_row(b: u64) -> u64 {
     p_zero_row(b);
     let nz = get_num();
     if nz > MAX_VARS {

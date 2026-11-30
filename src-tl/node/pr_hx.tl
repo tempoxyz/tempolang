@@ -21,6 +21,8 @@
 // hash kept for transaction 1 as well, so a block's second transaction
 // stays in the pool after the block finalized.
 
+@deterministic;
+
 var pr_hx_k: [u8; 16] = "TL_FIN_HX=";   // propose.tl reads it (imp_env)
 var vt_n_hxkeep: u64;                   // seals whose hashes were kept
 

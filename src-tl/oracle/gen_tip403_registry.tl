@@ -100,7 +100,7 @@ fn gt_say(o: u64, n: u64) -> u64 {
     return 0;
 }
 
-fn gt_lacks(o: u64, n: u64) -> u64 {
+fn gt_lacks(o: u64, n: u64) -> ! {
     gt_say(236, 39);
     gt_say(o, n);
     put('\n');

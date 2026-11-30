@@ -22,6 +22,8 @@
 // checks, and FEE_CHARGE (nothing collected, no balance check); the nonce is
 // the sender's own. An eth_call with no fee (gas price 0) runs with base fee 0.
 
+@deterministic;
+
 const RC_GASCAP = 50000000;     // reth RPC_DEFAULT_GAS_CAP (--rpc.gascap)
 const RC_DCAP = 16777216;       // call data bytes
 const RC_OUTCAP = 16777216;     // return data bytes
@@ -37,11 +39,13 @@ const RC_MSGB = 65792;          // rc_msg's bytes (65536 written, rc_m_b)
 const RC_TXB = 17825792;        // RC_DCAP + 1048576: rc_txb's bytes
 
 // rc_exec outcomes
-const RC_OK = 0;                // success: rc_out / rc_on
-const RC_REVERT = 1;            // revert: rc_out / rc_on the revert data
-const RC_HALT = 2;              // exceptional halt (rc_halt)
-const RC_INVALID = 3;           // not executable: rc_txerr / rc_fee_err
-const RC_NA = 4;                // the node cannot execute it (unavailable seam)
+enum RcOutcome {
+    Ok,      // success: rc_out / rc_on
+    Revert,  // revert: rc_out / rc_on the revert data
+    Halt,    // exceptional halt (rc_halt)
+    Invalid, // not executable: rc_txerr / rc_fee_err
+    Na,      // the node cannot execute it (unavailable seam)
+}
 
 var rc_inited: u64;
 var rc_w: u64;                  // scratch words rc_w + 32k, k < 16
@@ -51,7 +55,7 @@ var rc_has_to: u64;
 var rc_data: u64;               // mmap RC_DCAP
 var rc_dlen: u64;
 var rc_has_gas: u64;
-var rc_gas: u64;
+var rc_gas: Gas;
 var rc_has_gp: u64;
 var rc_gp: u64;                 // 32-byte BE words
 var rc_has_mf: u64;
@@ -76,12 +80,12 @@ var rc_na: [u8; 32];
 
 // A simulated block over the head state: state_begin_block with no parent
 // root (0).
-fn rcl_begin(number: u64) -> u64 { return state_begin_block(number, 0); }
+fn rcl_begin(number: BlockNum) -> u64 { return state_begin_block(number, 0); }
 
 // Address i of the request's access list (its 20 bytes).
 // (halts before rc_init and on i >= RC_ALMAX)
 
-@total @span(return, 20) fn rc_al_at(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 20) fn rc_al_at(i: u64) -> u64 {
     if rc_al_a == 0 {
         rt_fatal(99);
     }
@@ -104,9 +108,9 @@ var rc_out: u64;                // mmap RC_OUTCAP
 var rc_on: u64;
 var rc_used: u64;               // gas used (refund applied, floor)
 var rc_refund: u64;
-var rc_txerr: u64;              // TXERR_* of an RC_INVALID
-var rc_fee_err: u64;            // handler.tl hd_fc_last of an RC_INVALID (1 not TIP-20, 2 not USD); 4: no fee token covers the fee
-var rc_halt: u64;               // RC_HALT reason (RH_*)
+var rc_txerr: u64;              // TXERR_* of an RcOutcome.Invalid
+var rc_fee_err: u64;            // handler.tl hd_fc_last of an RcOutcome.Invalid (1 not TIP-20, 2 not USD); 4: no fee token covers the fee
+var rc_halt: RcHalt;            // an RcOutcome.Halt's reason
 var rc_bal: u64;                // 32
 var rc_ch: u64;                 // 32
 var rc_msg: u64;                // message buffer
@@ -163,7 +167,7 @@ var rc_fhave: u64;              // 32: and balance
     return 0;
 }
 
-@total @pre(k <= 15) @span(return, 32) fn rc_tw(k: u64) -> u64 {
+@halts("unreviewed") @pre(k <= 15) @span(return, 32) fn rc_tw(k: u64) -> u64 {
     if rc_w == 0 {
         rt_fatal(99);
     }
@@ -184,7 +188,7 @@ var rc_fhave: u64;              // 32: and balance
     return 0;
 }
 
-@total fn rc_m_b(c: u64) -> u64 {
+@halts("unreviewed") fn rc_m_b(c: u64) -> u64 {
     let n = rc_mn;
     if n < 65536 {
         if rc_msg == 0 {
@@ -763,7 +767,7 @@ fn rc_enc_al() -> u64 {
 // into a codec pool slot; returns the slot, or POOL when it does not decode.
 // The bytes live in rc_txb (the pool's spans point there), not in the
 // shared encoder buffer the handler reuses.
-fn rc_build_tx(nonce: u64, gl: u64) -> u64 {
+fn rc_build_tx(nonce: Nonce, gl: u64) -> u64 {
     if rc_aa == 1 {
         return rc_build_aa(nonce, gl);
     }
@@ -865,7 +869,7 @@ var rc_sig65: [u8; 72];         // the mock signature: r = s = 0, v = 27
 
 // The AA request as a 0x76 transaction (S_TEMPO): gasPrice sets both fee
 // caps (reth_compat.rs try_into_tx_env), calls ++ [to call], no sponsor.
-fn rc_build_aa(nonce: u64, gl: u64) -> u64 {
+fn rc_build_aa(nonce: Nonce, gl: u64) -> u64 {
     enc_init();
     rc_ty = TxType.Tempo;
     let b = enc_list_begin();
@@ -926,7 +930,7 @@ fn rc_build_aa(nonce: u64, gl: u64) -> u64 {
 // key, the 2D key's stored nonce, else the account's (an open block).
 var rc_ns: [u8; 32];
 var rc_nv: [u8; 32];
-fn rc_aa_nonce(acct_nonce: u64) -> u64 {
+fn rc_aa_nonce(acct_nonce: Nonce) -> Nonce {
     let nk = rc_p_nk();
     if rc_aa == 0 || hd_iszero(nk, 32) {
         return acct_nonce;
@@ -950,54 +954,56 @@ fn rc_aa_nonce(acct_nonce: u64) -> u64 {
 
 // ---- execution -----------------------------------------------------------------
 
-const RH_OOG = 0;
-const RH_FE = 1;
-const RH_NOTFOUND = 2;
-const RH_UNDER = 3;
-const RH_OVER = 4;
-const RH_JUMP = 5;
-const RH_PCOOG = 6;             // PrecompileOOG
-const RH_CSIZE = 7;             // CreateContractSizeLimit (evm.tl ev_halt_create 1)
-const RH_CEF = 8;               // CreateContractStartingWithEF (2)
-const RH_CDEP = 9;              // code deposit out of gas (3): OutOfGas
+enum RcHalt {
+    Oog,
+    Fe,
+    NotFound,
+    Under,
+    Over,
+    Jump,
+    PcOog,    // PrecompileOOG
+    CSize,    // CreateContractSizeLimit (evm.tl ev_halt_create 1)
+    Cef,      // CreateContractStartingWithEF (2)
+    CDep,     // code deposit out of gas (3): OutOfGas
+}
 
 // Why a top-level frame halted, from evm.tl's ev_halt_* (the op it stopped
 // at): ev_run checks an op's static gas before its stack bounds.
-@total fn rc_halt_reason() -> u64 {
+@total fn rc_halt_reason() -> RcHalt {
     if ev_halt_set == 0 {
-        return RH_OOG;
+        return RcHalt.Oog;
     }
     let op = ev_halt_op;
     if op == 0xfe {
-        return RH_FE;
+        return RcHalt.Fe;
     }
     if op_valid[op] == 0 {
-        return RH_NOTFOUND;
+        return RcHalt.NotFound;
     }
     let t = ev_tab[op];
     if t >= EV_TBAD {
-        return RH_NOTFOUND;
+        return RcHalt.NotFound;
     }
     if ev_halt_gas < (t & EV_M32) {
-        return RH_OOG;
+        return RcHalt.Oog;
     }
     let sp = ev_halt_sp;
     if sp < ((t >> 32) & 255) {
-        return RH_UNDER;
+        return RcHalt.Under;
     }
     if sp > (t >> 40) {
-        return RH_OVER;
+        return RcHalt.Over;
     }
     if op == 0x56 || op == 0x57 {
-        return RH_JUMP;
+        return RcHalt.Jump;
     }
-    return RH_OOG;
+    return RcHalt.Oog;
 }
 
 // The address from creates at nonce, into rc_ka.
 var rc_cb: [u8; 64];
 var rc_ch2: [u8; 32];
-fn rc_create_addr(nonce: u64) -> u64 {
+fn rc_create_addr(nonce: Nonce) -> u64 {
     let nl = 1;
     if nonce >= 0x80 {
         let bl = be_len(nonce);
@@ -1086,7 +1092,7 @@ fn rc_open() -> u64 {
     store64(env + BE_NUMBER, nb);
     ro_begin(nb);
     ro_apply();
-    gas_set_fork(FORK_OSAKA, na_tempo(load64(env + BE_HARDFORK)));
+    gas_set_fork(FORK_OSAKA, na_tempo(hf_load(env + BE_HARDFORK)));
     return 0;
 }
 
@@ -1148,21 +1154,21 @@ fn rc_close() -> u64 {
 // the block is dropped).
 var rc_trace: u64;
 var rc_tr: u64;
-@grant(txstate) fn rc_exec(gl: u64) -> u64 {
+@grant(txstate) fn rc_exec(gl: u64) -> RcOutcome {
     rc_on = 0;
     rc_used = 0;
     rc_refund = 0;
-    rc_txerr = 0;
+    rc_txerr = TxErr.None;
     rc_fee_err = 0;
     if rc_open() != 0 {
-        return RC_NA;
+        return RcOutcome.Na;
     }
     tp_if_account(bufaddr(rc_from), rc_p_bal(), rc_p_ch());
     let nonce = if_nonce;
     let t = rc_build_tx(rc_aa_nonce(nonce), gl);
     if t >= POOL {
         rc_close();
-        return RC_NA;
+        return RcOutcome.Na;
     }
     hd_rpc = 1;
     hd_inv_last = 0;
@@ -1173,7 +1179,7 @@ var rc_tr: u64;
     ev_halt_create = 0;
     ev_r_out = 0;
     ev_r_len = 0;
-    na_txerr = 0;
+    na_txerr = TxErr.None;
     hd_fc_last = 0;
     let et = ev_trace;
     if rc_trace != 0 {
@@ -1193,12 +1199,12 @@ var rc_tr: u64;
         rc_tr_done(t);
     }
     if_txquiet = rc_save_q;
-    let k = RC_NA;
+    let k = RcOutcome.Na;
     if r == IF_OK {
         rc_used = if_gas_used;
         rc_refund = tz_refund;
-        if tz_status == EV_OK {
-            k = RC_OK;
+        if tz_status == EvStatus.Ok {
+            k = RcOutcome.Ok;
             if rc_is_create() {
                 // a create answers the deployed code
                 rc_create_addr(nonce);
@@ -1210,34 +1216,34 @@ var rc_tr: u64;
             } else {
                 rc_take_out(ev_r_out, ev_r_len);
             }
-        } else if tz_status == EV_REVERT {
-            k = RC_REVERT;
+        } else if tz_status == EvStatus.Revert {
+            k = RcOutcome.Revert;
             if rc_aa == 1 {
                 rc_take_out(hd_aa_out, hd_aa_outn);
             } else {
                 rc_take_out(ev_r_out, ev_r_len);
             }
         } else {
-            k = RC_HALT;
+            k = RcOutcome.Halt;
             rc_halt = rc_halt_reason();
             if ev_halt_set == 0 {
                 if ev_halt_create != 0 && ev_halt_create <= 3 {
-                    rc_halt = RH_CSIZE + ev_halt_create - 1;
+                    rc_halt = RcHalt(RcHalt.CSize + ev_halt_create - 1);
                 } else {
                     // no frame halted: a top-level precompile ran out of gas
-                    rc_halt = RH_PCOOG;
+                    rc_halt = RcHalt.PcOog;
                 }
             }
         }
     } else if r == IF_INVALID && rc_aa == 1 {
-        k = RC_INVALID;
+        k = RcOutcome.Invalid;
         rc_inv = hd_inv_last;
-        rc_txerr = 0;
+        rc_txerr = TxErr.None;
         rc_fee_err = 0;
         if rc_inv == 10 {
-            rc_txerr = TXERR_INTRINSIC_GAS;
+            rc_txerr = TxErr.IntrinsicGas;
         } else if rc_inv == 25 {
-            rc_txerr = TXERR_NONCE;
+            rc_txerr = TxErr.Nonce;
         } else if rc_inv == 31 {
             rc_fee_err = hd_fc_last;
         } else if rc_inv == 13 {
@@ -1245,10 +1251,10 @@ var rc_tr: u64;
             rc_fee_numbers();
         }
     } else if r == IF_INVALID {
-        k = RC_INVALID;
+        k = RcOutcome.Invalid;
         rc_txerr = na_txerr;
-        if rc_txerr == TXERR_FUNDS && hd_rpc_ferr != 0 {
-            rc_txerr = 0;
+        if rc_txerr == TxErr.Funds && hd_rpc_ferr != 0 {
+            rc_txerr = TxErr.None;
             rc_fee_err = hd_rpc_ferr;
             if rc_fee_err == 4 {
                 rc_fee_numbers();
@@ -1290,30 +1296,30 @@ var rc_m_feebal2: [u8; 24] = ", but only have ";
 var rc_m_feebal1: [u8; 48] = "insufficient fee token balance: required ";
 
 // reth from_evm_halt(reason, gas_limit).
-fn rc_fail_halt(reason: u64, gl: u64) -> u64 {
+fn rc_fail_halt(reason: RcHalt, gl: u64) -> u64 {
     rc_m_reset();
-    if reason == RH_OOG || reason == RH_CDEP {
+    if reason == RcHalt.Oog || reason == RcHalt.CDep {
         rc_m_lit(rc_m_oog, 40);
         rc_m_dec(gl);
         return rc_fail_msg(1, 32003);
     }
-    if reason == RH_PCOOG {
+    if reason == RcHalt.PcOog {
         rc_m_lit(rc_m_pcoog, 80);
         rc_m_dec(gl);
         return rc_fail_msg(1, 32003);
     }
     rc_m_lit(rc_m_evm, 16);
-    if reason == RH_CSIZE {
+    if reason == RcHalt.CSize {
         rc_m_lit(rc_h_csize, 32);
-    } else if reason == RH_CEF {
+    } else if reason == RcHalt.Cef {
         rc_m_lit(rc_h_cef, 32);
-    } else if reason == RH_FE {
+    } else if reason == RcHalt.Fe {
         rc_m_lit(rc_h_fe, 24);
-    } else if reason == RH_NOTFOUND {
+    } else if reason == RcHalt.NotFound {
         rc_m_lit(rc_h_nf, 24);
-    } else if reason == RH_UNDER {
+    } else if reason == RcHalt.Under {
         rc_m_lit(rc_h_under, 24);
-    } else if reason == RH_OVER {
+    } else if reason == RcHalt.Over {
         rc_m_lit(rc_h_over, 24);
     } else {
         rc_m_lit(rc_h_jump, 16);
@@ -1354,7 +1360,7 @@ var rc_m_replay: [u8; 48] = "expiring nonce transaction already included";
 fn rc_fail_expiring() -> u64 {
     let now = rc_be64(BE_TIMESTAMP);
     let maxs = 30;
-    if gas_tempo >= Fork.T11 {
+    if tempo_at(Fork.T11) {
         maxs = 300;
     }
     rc_m_reset();
@@ -1381,9 +1387,9 @@ fn rc_fail_expiring() -> u64 {
     return rc_fail_msg(1, 32003);
 }
 
-// The error of an RC_INVALID outcome.
+// The error of an RcOutcome.Invalid outcome.
 fn rc_fail_invalid() -> u64 {
-    if rc_aa == 1 && rc_txerr == 0 && rc_fee_err == 0 {
+    if rc_aa == 1 && rc_txerr == TxErr.None && rc_fee_err == 0 {
         if rc_inv == 7 {
             return rpc_fail(1, 32003, rc_m_aavalue, 56);
         }
@@ -1413,25 +1419,25 @@ fn rc_fail_invalid() -> u64 {
         }
         return rpc_fail(1, 32003, rc_m_rejected, 24);
     }
-    if rc_txerr == TXERR_INTRINSIC_GAS {
+    if rc_txerr == TxErr.IntrinsicGas {
         return rpc_fail(1, 32000, rc_m_intr, 24);
     }
-    if rc_txerr == TXERR_NONCE {
+    if rc_txerr == TxErr.Nonce {
         return rpc_fail(1, 32003, rc_m_nonce, 24);
     }
-    if rc_txerr == TXERR_INITCODE {
+    if rc_txerr == TxErr.Initcode {
         return rpc_fail(1, 32003, rc_m_initcode, 32);
     }
-    if rc_txerr == TXERR_SENDER_CODE {
+    if rc_txerr == TxErr.SenderCode {
         return rpc_fail(1, 32003, rc_m_eoa, 24);
     }
-    if rc_txerr == TXERR_TYPE {
+    if rc_txerr == TxErr.Type {
         return rpc_fail(1, 32003, rc_m_type, 32);
     }
-    if rc_txerr == TXERR_FEE {
+    if rc_txerr == TxErr.Fee {
         return rpc_fail(1, 32003, rc_m_tip, 64);
     }
-    if rc_txerr != 0 {
+    if rc_txerr != TxErr.None {
         // root-key retirement, an empty 7702 list (value is checked first)
         return rpc_fail(1, 32003, rc_m_rejected, 24);
     }
@@ -2028,7 +2034,7 @@ var rc_gl: u64;
     }
     let gl = rc_gl;
     let k = rc_exec(gl);
-    if k == RC_OK {
+    if k == RcOutcome.Ok {
         let on = rc_on;
         if on > RC_OUTCAP {
             on = RC_OUTCAP;     // never: rc_take_out caps it
@@ -2036,13 +2042,13 @@ var rc_gl: u64;
         rj_hex(rc_outp(), on);
         return 0;
     }
-    if k == RC_REVERT {
+    if k == RcOutcome.Revert {
         return rc_fail_revert();
     }
-    if k == RC_HALT {
+    if k == RcOutcome.Halt {
         return rc_fail_halt(rc_halt, gl);
     }
-    if k == RC_INVALID {
+    if k == RcOutcome.Invalid {
         return rc_fail_invalid();
     }
     return rpc_fail(1, 32603, rc_m_na, 40);
@@ -2055,22 +2061,22 @@ var rc_gl: u64;
 // plain transfer, the 64/63 optimistic limit, then a binary search that
 // stops once the range is within 1.5% of the highest limit.
 
-@total fn rc_gas_low(k: u64) -> u64 {
-    return k == RC_INVALID && rc_txerr == TXERR_INTRINSIC_GAS;
+@total fn rc_gas_low(k: RcOutcome) -> u64 {
+    return k == RcOutcome.Invalid && rc_txerr == TxErr.IntrinsicGas;
 }
 
 // map_out_of_gas_result of a retry at the max limit.
-fn rc_map_oog(k: u64, req: u64) -> u64 {
-    if k == RC_OK {
-        return rc_fail_halt(RH_OOG, req);
+fn rc_map_oog(k: RcOutcome, req: u64) -> u64 {
+    if k == RcOutcome.Ok {
+        return rc_fail_halt(RcHalt.Oog, req);
     }
-    if k == RC_REVERT {
+    if k == RcOutcome.Revert {
         return rc_fail_revert();
     }
-    if k == RC_HALT {
+    if k == RcOutcome.Halt {
         return rc_fail_halt(rc_halt, req);
     }
-    if k == RC_INVALID {
+    if k == RcOutcome.Invalid {
         return rc_fail_invalid();
     }
     return rpc_fail(1, 32603, rc_m_na, 40);
@@ -2102,7 +2108,7 @@ var rc_runs: u64;               // executions of the last estimate (stats)
     // the block's base fee stays (eth_call zeroes it); BASE_FEE_CHECK is off
     rc_zero_bf = 0;
     let bgl = rc_be64(BE_GAS_LIMIT);
-    gas_set_fork(FORK_OSAKA, na_tempo(rc_be64(BE_HARDFORK)));
+    gas_set_fork(FORK_OSAKA, na_tempo(rc_be_hf()));
     let cap = gp(GP_TX_GAS_CAP);
     let maxgl = bgl;
     if cap != 0 && cap < maxgl {
@@ -2156,7 +2162,7 @@ var rc_runs: u64;               // executions of the last estimate (stats)
     if basic == 1 {
         let kb = rc_exec(rc_min(RC_MIN_GAS, maxgl));
         rc_runs = wadd(rc_runs, 1);
-        if kb == RC_OK {
+        if kb == RcOutcome.Ok {
             rj_qty(rc_used);
             return 0;
         }
@@ -2167,19 +2173,19 @@ var rc_runs: u64;               // executions of the last estimate (stats)
     if rc_gas_low(k) {
         return rc_fail_allow(hi);
     }
-    if k == RC_INVALID {
+    if k == RcOutcome.Invalid {
         return rc_fail_invalid();
     }
-    if k == RC_NA {
+    if k == RcOutcome.Na {
         return rpc_fail(1, 32603, rc_m_na, 40);
     }
-    if k == RC_REVERT {
+    if k == RcOutcome.Revert {
         if retry {
             return rc_map_oog(rc_exec(maxgl), hi);
         }
         return rc_fail_revert();
     }
-    if k == RC_HALT {
+    if k == RcOutcome.Halt {
         return rc_fail_halt(rc_halt, hi);
     }
     let used = rc_used;
@@ -2198,17 +2204,17 @@ var rc_runs: u64;               // executions of the last estimate (stats)
     if opt < hi {
         let ko = rc_exec(opt);
         rc_runs = wadd(rc_runs, 1);
-        if ko == RC_INVALID {
+        if ko == RcOutcome.Invalid {
             return rc_fail_invalid();
         }
-        if ko == RC_NA {
+        if ko == RcOutcome.Na {
             return rpc_fail(1, 32603, rc_m_na, 40);
         }
         used = rc_used;
         if used > RC_GASCAP {
             used = RC_GASCAP;   // never, as above
         }
-        if ko == RC_OK {
+        if ko == RcOutcome.Ok {
             hi = opt;
         } else {
             lo = opt;
@@ -2228,11 +2234,11 @@ var rc_runs: u64;               // executions of the last estimate (stats)
         rc_runs = wadd(rc_runs, 1);
         if rc_gas_low(km) {
             lo = mid;
-        } else if km == RC_INVALID {
+        } else if km == RcOutcome.Invalid {
             return rc_fail_invalid();
-        } else if km == RC_NA {
+        } else if km == RcOutcome.Na {
             return rpc_fail(1, 32603, rc_m_na, 40);
-        } else if km == RC_OK {
+        } else if km == RcOutcome.Ok {
             hi = mid;
         } else {
             lo = mid;
@@ -2244,7 +2250,7 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 }
 
 // Key k of the request's access list (32 bytes).
-@total @span(return, 32) fn rc_ak_at(k: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_ak_at(k: u64) -> u64 {
     if rc_ak == 0 {
         rt_fatal(99);
     }
@@ -2255,7 +2261,7 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 }
 
 // The to word of call i of an AA request (20 bytes used).
-@total @span(return, 32) fn rc_c_to_at(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_c_to_at(i: u64) -> u64 {
     if rc_c_to == 0 {
         rt_fatal(99);
     }
@@ -2266,7 +2272,7 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 }
 
 // The value word of call i of an AA request.
-@total @span(return, 32) fn rc_c_val_at(i: u64) -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_c_val_at(i: u64) -> u64 {
     if rc_c_val == 0 {
         rt_fatal(99);
     }
@@ -2277,7 +2283,7 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 }
 
 // m bytes of the call data buffer at offset off.
-@total @span(return, m) fn rc_data_at(off: u64, m: u64) -> u64 {
+@halts("unreviewed") @span(return, m) fn rc_data_at(off: u64, m: u64) -> u64 {
     if rc_data == 0 {
         rt_fatal(99);
     }
@@ -2285,7 +2291,7 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 }
 
 // The message buffer (rc_m_b writes its first 65536 bytes).
-@total @span(return, RC_MSGB) fn rc_msgp() -> u64 {
+@halts("unreviewed") @span(return, RC_MSGB) fn rc_msgp() -> u64 {
     if rc_msg == 0 {
         rt_fatal(99);
     }
@@ -2293,7 +2299,7 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 }
 
 // The return data buffer.
-@total @span(return, RC_OUTCAP) fn rc_outp() -> u64 {
+@halts("unreviewed") @span(return, RC_OUTCAP) fn rc_outp() -> u64 {
     if rc_out == 0 {
         rt_fatal(99);
     }
@@ -2301,7 +2307,7 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 }
 
 // The synthetic transaction's encoding buffer.
-@total @span(return, RC_TXB) fn rc_txbp() -> u64 {
+@halts("unreviewed") @span(return, RC_TXB) fn rc_txbp() -> u64 {
     if rc_txb == 0 {
         rt_fatal(99);
     }
@@ -2309,91 +2315,91 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 }
 
 // The env of the simulated block.
-@total @span(return, BE_SIZE) fn rc_envp() -> u64 {
+@halts("unreviewed") @span(return, BE_SIZE) fn rc_envp() -> u64 {
     if rc_env == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_env, BE_SIZE, 0, BE_SIZE);
 }
 
-@total @span(return, 32) fn rc_p_to() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_to() -> u64 {
     if rc_to == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_to, 32, 0, 32);
 }
 
-@total @span(return, 32) fn rc_p_gp() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_gp() -> u64 {
     if rc_gp == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_gp, 32, 0, 32);
 }
 
-@total @span(return, 32) fn rc_p_mf() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_mf() -> u64 {
     if rc_mf == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_mf, 32, 0, 32);
 }
 
-@total @span(return, 32) fn rc_p_mp() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_mp() -> u64 {
     if rc_mp == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_mp, 32, 0, 32);
 }
 
-@total @span(return, 32) fn rc_p_value() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_value() -> u64 {
     if rc_value == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_value, 32, 0, 32);
 }
 
-@total @span(return, 32) fn rc_p_bal() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_bal() -> u64 {
     if rc_bal == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_bal, 32, 0, 32);
 }
 
-@total @span(return, 32) fn rc_p_ch() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_ch() -> u64 {
     if rc_ch == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_ch, 32, 0, 32);
 }
 
-@total @span(return, 32) fn rc_p_ka() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_ka() -> u64 {
     if rc_ka == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_ka, 32, 0, 32);
 }
 
-@total @span(return, 32) fn rc_p_freq() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_freq() -> u64 {
     if rc_freq == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_freq, 32, 0, 32);
 }
 
-@total @span(return, 32) fn rc_p_fhave() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_fhave() -> u64 {
     if rc_fhave == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_fhave, 32, 0, 32);
 }
 
-@total @span(return, 32) fn rc_p_ft() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_ft() -> u64 {
     if rc_ft == 0 {
         rt_fatal(99);
     }
     return mem_sl(rc_ft, 32, 0, 32);
 }
 
-@total @span(return, 32) fn rc_p_nk() -> u64 {
+@halts("unreviewed") @span(return, 32) fn rc_p_nk() -> u64 {
     if rc_nk == 0 {
         rt_fatal(99);
     }
@@ -2401,12 +2407,16 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 }
 
 // A u64 field of the call's env (rc_set_env's copy).
-@total @pre(off <= 192) fn rc_be64(off: u64) -> u64 {
+@total @pre(off <= 192) fn rc_be64(off: Off) -> u64 {
     return load64(bufaddr(rc_benvb) + off);
 }
 
+// The head env's hardfork ordinal (imp_hf_at's, stored by import.tl); on
+// Hardfork's gate list.
+@expand fn rc_be_hf() -> Hardfork { return Hardfork(rc_be64(BE_HARDFORK)); }
+
 // A u64 field of the head's env (import.tl imp_env; halts before the first import).
-@total @pre(off <= 192) fn rc_imp64(off: u64) -> u64 {
+@halts("unreviewed") @pre(off <= 192) fn rc_imp64(off: Off) -> u64 {
     if imp_env == 0 {
         rt_fatal(99);
     }
@@ -2414,7 +2424,7 @@ var rc_runs: u64;               // executions of the last estimate (stats)
 }
 
 // The message's length (rc_m_b stops at 65536 bytes).
-@total fn rc_m_len() -> u64 {
+@total fn rc_m_len() -> Len {
     let n = rc_mn;
     if n > 65536 {
         n = 65536;              // never
@@ -2494,7 +2504,7 @@ fn rc_enc_data() -> u64 {
 }
 
 // A u64 field of rc_base (rc_set_env's copy).
-@total @pre(off <= 192) fn rc_base64(off: u64) -> u64 {
+@total @pre(off <= 192) fn rc_base64(off: Off) -> u64 {
     return load64(bufaddr(rc_basev) + off);
 }
 
@@ -2516,6 +2526,10 @@ fn rc_enc_data() -> u64 {
 }
 
 // The m bytes of rc_errtab at off (halts past it, never: rc_et_init's offsets).
-@span(return, m) fn rc_et_bytes(off: u64, m: u64) -> u64 {
+@span(return, m) fn rc_et_bytes(off: Off, m: u64) -> u64 {
     return mem_sl(bufaddr(rc_errtab), 4096, off, m);
 }
+
+unitless rc_has_gas "a 0/1 flag: the request named a gas limit";
+unitless rc_data_at.off "a byte offset, kept u64: this small accessor is inlined, and tl0c binds a literal or lone-local argument only to a parameter spelled u64 (a unit here changes the ELF)";
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

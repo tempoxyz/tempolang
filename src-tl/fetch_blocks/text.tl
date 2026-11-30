@@ -19,7 +19,7 @@ var fb_cache: u64;
 var fb_digits: [u8; 64];
 var fb_number: [u8; 8];
 var fb_error: [u8; 14] = "fetch failed\n";
-fn wf_die(code: u64) -> u64 {
+fn wf_die(code: u64) -> ! {
     syscall6(1, 2, bufaddr(fb_error), 13, 0, 0, 0); return rt_fatal(code);
 }
 // The heap, the output buffer and the string cache (main's first step).
@@ -368,3 +368,4 @@ fn fb_emit(k: u64) -> u64 {
     }
     return 0;
 }
+@kinds("outside the node: compares its J_ kinds as numbers");

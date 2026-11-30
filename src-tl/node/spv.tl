@@ -12,6 +12,8 @@
 // vt_committed would. Off (or when a ring cannot be mapped) the validator
 // is one process, as before. Names spv_.
 
+@deterministic;
+
 var spv_ppid: u64;
 var spv_pid: u64;
 var spv_m2: u64;
@@ -31,23 +33,35 @@ var spv_c_rep: u64;
 const SPV_SB = 268435456;
 const SPV_EH = 88;            // node/state_full.tl SF_MLE
 const SPV_PUMP_US = 1500;     // a pump's time slice
+// Before each proposal (node/val_glue.tl node_propose, through spv_drain)
+// the ready ring is drained into the builder's mempool for up to this long,
+// not one slice: between back-to-back proposals (no cadence wait) the loop
+// ran node_intake once, so a block was built from one slice's ~4,500
+// records while the ring held 25-30k (a 10-12 MB backlog), and each such
+// block paid a block's fixed costs for a fifth of its arrivals.
+const SPV_DRAIN_US = 40000;
+var spv_n_drain: u64;         // records spv_drain took
+var spv_drain_us: u64;        // and its time (us)
+var spv_l_drain: u64;         // the last drain's records (the P line's dr=)
 
 
+// World seam (tl0c/det.tl): the sleep.
+world spv_os { clock: spv_nanosleep; }
 // Raw syscalls without memory arguments, and the calls into files that are
 // not checked yet, each a one-line audited forwarder.
-@total fn spv_nanosleep() -> u64 { return syscall6(35, bufaddr(spv_ts), 0, 0, 0, 0, 0); }
-@total fn spv_exit_group() -> u64 { return syscall6(231, 0, 0, 0, 0, 0, 0); }
+@halts("unreviewed") fn spv_nanosleep() -> u64 { return syscall6(35, bufaddr(spv_ts), 0, 0, 0, 0, 0); }
+@halts("halt primitive: stops the process") fn spv_exit_group() -> ! { return syscall6(231, 0, 0, 0, 0, 0, 0); }
 
 // The state ring, the record payload buffer and the state record header
 // as spans (the shared words: node/val_rpc.tl spv_ctlp).
-@total @span(return, SPV_M2) fn spv_m2p() -> u64 { if spv_m2 == 0 { exit(72); } return spv_m2; }
-@total @span(return, SPV_SB) fn spv_sbp() -> u64 {
+@halts("unreviewed") @span(return, SPV_M2) fn spv_m2p() -> u64 { if spv_m2 == 0 { exit(72); } return spv_m2; }
+@halts("unreviewed") @span(return, SPV_SB) fn spv_sbp() -> u64 {
     if spv_sb == 0 {
         exit(72);
     }
     return spv_sb;
 }
-@total @span(return, SPV_EH) fn spv_ehp() -> u64 {
+@halts("unreviewed") @span(return, SPV_EH) fn spv_ehp() -> u64 {
     if spv_eh == 0 {
         exit(72);
     }
@@ -180,6 +194,27 @@ fn spv_take(typ: u64) -> u64 {
 // mempool for at most SPV_PUMP_US; 2 or 1 while it is busy (as
 // vr_poll_until's), 0 when it was empty.
 fn spv_pump(now: u64) -> u64 {
+    return spv_pump_for(SPV_PUMP_US);
+}
+
+// Before a proposal: the ready ring drained for at most SPV_DRAIN_US (the
+// records taken).
+fn spv_drain() -> u64 {
+    spv_l_drain = 0;
+    if spv_role != 1 {
+        return 0;
+    }
+    let t0 = imp_now_us();
+    let k0 = spv_n_take;
+    spv_pump_for(SPV_DRAIN_US);
+    spv_l_drain = wsub(spv_n_take, k0);
+    spv_n_drain = wadd(spv_n_drain, spv_l_drain);
+    spv_drain_us = wadd(spv_drain_us, wsub(imp_now_us(), t0));
+    return spv_l_drain;
+}
+
+// The ready ring into the builder's mempool for at most slice us.
+fn spv_pump_for(slice: u64) -> u64 {
     let t0 = imp_now_us();
     let k = 0;
     let more = 0;
@@ -193,7 +228,7 @@ fn spv_pump(now: u64) -> u64 {
         }
         spv_take(typ);
         k = wadd(k, 1);
-        if (k & 31) == 0 && imp_now_us() >= wadd(t0, SPV_PUMP_US) {
+        if (k & 31) == 0 && imp_now_us() >= wadd(t0, slice) {
             more = 1;
             break;
         }
@@ -225,6 +260,7 @@ fn spv_pump(now: u64) -> u64 {
 
 var spv_m_stale: [u8; 48] = "node: splitval mempool process stale ";
 var spv_m_st: [u8; 96] = " spv blk/drop take/add gin/drop st/bad/stale pump_ms mp_busy_ms/rep_ms ";
+var spv_m_dr: [u8; 16] = " drain/ms ";
 
 // The consensus process's part of the stats line.
 @total fn spv_stats() -> u64 {
@@ -255,6 +291,10 @@ var spv_m_st: [u8; 96] = " spv blk/drop take/add gin/drop st/bad/stale pump_ms m
     na_enum(spv_c_busy / 1000);
     na_eput(47);
     na_enum(spv_c_rep / 1000);
+    na_eputs(bufaddr(spv_m_dr), 16);
+    na_enum(spv_n_drain);
+    na_eput(47);
+    na_enum(spv_drain_us / 1000);
     return 0;
 }
 
@@ -289,7 +329,7 @@ fn spv_apply(op: u64, pn: u64) -> u64 {
     return 0;
 }
 
-fn spv_replay() -> u64 {
+@run(report) fn spv_replay() -> u64 {
     let k = 0;
     while k < 64 fuel 64 {
         let c = spv_ctlp();
@@ -451,3 +491,4 @@ fn spv_child(armed: PdArmed) -> u64 {
     return 0;
 }
 
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

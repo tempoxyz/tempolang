@@ -12,4 +12,4 @@ file=store/v3_pf.tl
 edit='s/    let id = v3p_hz\(v2l_next, 0\);/    let id = v2l_next;/'
 build=files:v3_pf
 expect=115
-at='v3p_lw_max\(0, v3p_kh\(V3P_ACCT, hk, z\), id\)'
+at='v3p_lw_max\(0, v3p_kh\(V3pKey\.Acct, hk, z\), id\)'

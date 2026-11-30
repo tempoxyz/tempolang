@@ -67,7 +67,7 @@ var dl_s_tx: [u8; 32] = "sent tx ";
 var dl_s_ann: [u8; 32] = "announced tx ";
 var dl_s_get: [u8; 32] = "served GetPooledTransactions\n";
 
-fn dl_fail(code: u64) -> u64 {
+fn dl_fail(code: u64) -> ! {
     dl_puts(bufaddr(dl_s_err), 32);
     put_num(code);
     put(10);
@@ -77,7 +77,7 @@ fn dl_fail(code: u64) -> u64 {
 }
 
 // The peer's Disconnect: its reason, then exit 1.
-fn dl_disc() -> u64 {
+fn dl_disc() -> ! {
     dl_puts(bufaddr(dl_s_disc), 32);
     put_num(dp_reason(dp_msg, dp_n));
     put(10);
@@ -113,7 +113,7 @@ fn dl_sub(a: u64, b: u64) -> u64 {
     return a - b;
 }
 
-fn dl_ms(secs: u64) -> u64 {
+fn dl_ms(secs: u64) -> Millis {
     if secs > 18446744073709551 {
         rt_fatal(70);
         return 0;
@@ -198,7 +198,7 @@ var dl_b: [u8; 8192];
 
 // Transactions: [tx] (a typed transaction is an RLP string of its bytes,
 // a legacy one its own list) at dl_b[off..].
-fn dl_txlist(off: u64) -> u64 {
+fn dl_txlist(off: Off) -> u64 {
     let b = bufaddr(dl_body);
     let k = 0;
     if dl_tx[0] >= 0xc0 {
@@ -244,24 +244,24 @@ fn main() -> u64 {
     let c = rx_new(keys, bufaddr(dl_rpub));
     rx_set_eph(c, mem_at(keys, 512, 32), mem_at(keys, 512, 64));
     let r = dp_dial(c, fd, mem_at(keys, 512, 96));
-    if r != 0 {
+    if r != DpErr.None {
         dl_fail(r);
     }
     let t1 = sk_now_ms();
     dl_puts(bufaddr(dl_s_hs), 32);
     let b = bufaddr(dl_b);
     let n = dp_hello(b, mem_sl(c, RX_SIZE, RX_PUB, 64));
-    if dp_send(c, fd, 0, b, n) != 0 {
+    if dp_send(c, fd, 0, b, n) != DpErr.None {
         dl_fail(101);
     }
     r = dp_recv(c, fd, 10000);
-    if r != 0 {
+    if r != DpErr.None {
         dl_fail(r);
     }
     if dp_id == 1 {
         dl_disc();
     }
-    if dp_id != 0 || dp_read_hello(dp_msg, dp_n) != 0 {
+    if dp_id != 0 || dp_read_hello(dp_msg, dp_n) != DpErr.None {
         dl_fail(102);
     }
     dl_puts(bufaddr(dl_s_hello), 32);
@@ -299,7 +299,7 @@ fn main() -> u64 {
     let fh = fi_compute(bufaddr(dl_gen), 0, 0, t0 / 1000);
     let fnx = fi_next;
     n = dp_status(b, netid, dl_head, dl_gen, fh, fnx);
-    if dp_send(c, fd, 0x10, b, n) != 0 {
+    if dp_send(c, fd, 0x10, b, n) != DpErr.None {
         dl_fail(104);
     }
     // the peer's Status (skipping anything else first)
@@ -310,7 +310,7 @@ fn main() -> u64 {
             break;
         }
         r = dp_recv(c, fd, 10000);
-        if r != 0 {
+        if r != DpErr.None {
             dl_fail(r);
         }
         if dp_id == 1 {
@@ -325,7 +325,7 @@ fn main() -> u64 {
         // the old loop's fuel ran out
         rt_fatal(70);
     }
-    if dp_read_status(dp_msg, dp_n) != 0 {
+    if dp_read_status(dp_msg, dp_n) != DpErr.None {
         dl_fail(105);
     }
     let t2 = sk_now_ms();
@@ -380,7 +380,7 @@ fn main() -> u64 {
     put_num(dl_sub(t2, t0));
     put(10);
     flush();
-    if fv != 0 || dl_same(dp_sgen, bufaddr(dl_gen), 32) == 0 || dp_snet != netid {
+    if fv != ForkIdCheck.Ok || dl_same(dp_sgen, bufaddr(dl_gen), 32) == 0 || dp_snet != netid {
         dl_fail(106);
     }
     // gossip
@@ -388,7 +388,7 @@ fn main() -> u64 {
         keccak256(bufaddr(dl_tx), dl_txn, bufaddr(dl_txh));
         if mode == 1 {
             n = dl_txlist(0);
-            if dp_send(c, fd, 0x12, b, n) != 0 {
+            if dp_send(c, fd, 0x12, b, n) != DpErr.None {
                 dl_fail(107);
             }
             dl_puts(bufaddr(dl_s_tx), 32);
@@ -421,7 +421,7 @@ fn main() -> u64 {
                 rt_fatal(70);
             }
             rlp_put_hdr_s(dl_b, 8192, 4 - h, 0xc0, ln);
-            if dp_send(c, fd, 0x18, mem_at(b, 8192, 4 - h), ln + h) != 0 {
+            if dp_send(c, fd, 0x18, mem_at(b, 8192, 4 - h), ln + h) != DpErr.None {
                 dl_fail(108);
             }
             dl_puts(bufaddr(dl_s_ann), 32);
@@ -443,14 +443,14 @@ fn main() -> u64 {
             break;
         }
         if sk_now_ms() >= dl_add(last, 5000) {
-            if dp_send(c, fd, 2, ping, 1) != 0 {
+            if dp_send(c, fd, 2, ping, 1) != DpErr.None {
                 dl_fail(109);
             }
             pings = dl_inc(pings);
             last = sk_now_ms();
         }
         r = dp_recv(c, fd, 500);
-        if r == 0 {
+        if r == DpErr.None {
             if dp_id == 1 {
                 dl_disc();
             }
@@ -502,7 +502,7 @@ fn main() -> u64 {
                 dl_seen[id] = dl_inc(dl_seen[id]);
             }
         } else {
-            if r != DP_TIMEOUT {
+            if r != DpErr.Timeout {
                 dl_fail(r);
             }
         }

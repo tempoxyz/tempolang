@@ -43,6 +43,8 @@
 // through accessors that halt outside them; the raw syscalls are the
 // @trusted leaves below (rows in ARCHITECTURE.md's trusted table).
 
+@deterministic;
+
 const V2I_RS = 104;               // spool record: hslot 32 | value 32 | raw 32 | owner u32 | 0 u32
 const V2I_WMAX = 32;
 const V2I_PCAP = 65536;           // partitions
@@ -128,12 +130,17 @@ var v2i_keep: u64;                // V2I_KEEPB: survivors (record ids, sorted)
 var v2i_pg: u64;                  // V2I_PGB: the partition's pages
 var v2i_pgk: u64;                 // V2I_PGKB: k1 | k2 per page
 
-@total fn v2i_halt(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn v2i_halt(code: u64) -> ! {
     exit(code);
     return 0;
 }
 
 // --- syscalls -------------------------------------------------------------------
+
+// The import's OS seam: its forked workers, their shared memory and pipes,
+// spool files, the CPU count (the default worker count) and the clock
+// (timings only).
+world v2_import_os { spawn: v2i_shm, v2i_fork, v2i_pdeath, v2i_getpid, v2i_wait, v2i_pipe, v2i_wmsg, v2i_rmsg, v2i_close; disk: v2i_spool_open, v2i_pread1, v2i_pwrite1; env: v2i_ncpu; clock: v2i_now; }
 
 @trusted("raw syscall: mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS | MAP_NORESERVE); halts when it fails, so the result maps n bytes shared with the processes forked after it") @span(return, n) fn v2i_shm(n: u64) -> u64 {
     let p = syscall6(9, 0, n, 3, 16417, 18446744073709551615, 0);
@@ -221,34 +228,12 @@ var v2i_pgk: u64;                 // V2I_PGKB: k1 | k2 per page
     return fd;
 }
 
-@trusted("raw syscall: pread64(fd) of at most n bytes at off into the n-byte span dst") @span(dst, n) fn v2i_pread1(fd: u64, dst: u64, n: u64, off: u64) -> u64 {
+@trusted("raw syscall: pread64(fd) of at most n bytes at off into the n-byte span dst") @span(dst, n) fn v2i_pread1(fd: u64, dst: u64, n: u64, off: Off) -> u64 {
     return syscall6(17, fd, dst, n, off, 0, 0);
 }
 
-@trusted("raw syscall: pwrite64(fd) of at most n bytes of the n-byte span src at off") @span(src, n) fn v2i_pwrite1(fd: u64, src: u64, n: u64, off: u64) -> u64 {
+@trusted("raw syscall: pwrite64(fd) of at most n bytes of the n-byte span src at off") @span(src, n) fn v2i_pwrite1(fd: u64, src: u64, n: u64, off: Off) -> u64 {
     return syscall6(18, fd, src, n, off, 0, 0);
-}
-
-@trusted("raw syscall: sched_getaffinity(0, 64, mask) into its own 64-byte v2i_hdr; the number of CPUs this process may run on (at least 1)") fn v2i_ncpu() -> u64 {
-    let m = bufaddr(v2i_hdr);
-    let r = syscall6(204, 0, 64, m, 0, 0, 0);
-    if slt(r, 1) == 1 {
-        return 1;
-    }
-    let n = 0;
-    let i = 0;
-    while i < 64 && i < r fuel 64 {
-        let b = load8(m + i);
-        while b != 0 fuel 8 {
-            n = n + (b & 1);
-            b = b >> 1;
-        }
-        i = i + 1;
-    }
-    if n == 0 {
-        return 1;
-    }
-    return n;
 }
 
 @trusted("raw syscall: clock_gettime(CLOCK_MONOTONIC) into its own 16-byte v2i_ms") fn v2i_now() -> u64 {
@@ -265,7 +250,7 @@ var v2i_pgk: u64;                 // V2I_PGKB: k1 | k2 per page
 }
 
 // n bytes at off of fd into dst: 0, or 1 on a short read or an error.
-@span(dst, n) fn v2i_pread(fd: u64, dst: u64, n: u64, off: u64) -> u64 {
+@span(dst, n) fn v2i_pread(fd: u64, dst: u64, n: u64, off: Off) -> u64 {
     let k = 0;
     let t = 0;
     while k < n && t < 1048576 fuel 1048576 {
@@ -285,7 +270,7 @@ var v2i_pgk: u64;                 // V2I_PGKB: k1 | k2 per page
     return 0;
 }
 
-@span(src, n) fn v2i_pwrite(fd: u64, src: u64, n: u64, off: u64) -> u64 {
+@span(src, n) fn v2i_pwrite(fd: u64, src: u64, n: u64, off: Off) -> u64 {
     let k = 0;
     let t = 0;
     while k < n && t < 1048576 fuel 1048576 {
@@ -371,7 +356,7 @@ fn v2i_off_at(w: u64, r: u64, p: u64) -> u64 {
     return i * 8;
 }
 
-fn v2i_off(w: u64, r: u64, p: u64) -> u64 {
+fn v2i_off(w: u64, r: u64, p: u64) -> Off {
     let o = v2i_off_at(w, r, p);
     if v2i_offs == 0 {
         exit(V2I_HALT);
@@ -615,7 +600,7 @@ fn v2i_pgks(i: u64, w: u64, v: u64) -> u64 {
 
 // The dump's block header at off into v2i_hdr: its pair count (the header
 // is checked by datadir_import.tl's dd_sb_validate before the import).
-fn v2i_header(off: u64) -> u64 {
+fn v2i_header(off: Off) -> u64 {
     if v2i_pread(v2i_dfd, mpt_sl(bufaddr(v2i_hdr), 64, 0, 40), 40, off) != 0 {
         return v2i_halt(V2I_HALT + 2);
     }
@@ -1497,7 +1482,7 @@ fn v2i_assemble() -> u64 {
         let q = 0;
         while q < k && q < V2I_PGCAP fuel V2I_PGCAP {
             let ie = v2i_ixe(wadd(e0, q));
-            v2x_bulk_add(V2X_FS, pf_r64(ie, 24, 0), pf_r64(ie, 24, 8), pf_r32(ie, 24, 16), pf_r32(ie, 24, 20));
+            v2x_bulk_add(V2Idx.Fs, pf_r64(ie, 24, 0), pf_r64(ie, 24, 8), pf_r32(ie, 24, 16), pf_r32(ie, 24, 20));
             q = q + 1;
         }
         p = p + 1;
@@ -1576,7 +1561,11 @@ var v2i_sfx: [u8; 8] = ".spool.";
     v2i_owners();
     let w = workers;
     if w == 0 {
-        w = v2i_ncpu();
+        // one per CPU, at most what memory holds (lib/layout.tl)
+        w = ly_count(LY_V2IMP);
+    }
+    if w == 0 {
+        w = 1;
     }
     if w > V2I_WMAX {
         w = V2I_WMAX;
@@ -1654,9 +1643,11 @@ var v2i_sfx: [u8; 8] = ".spool.";
     return v2i_entries;
 }
 
-@total fn v2i_time(i: u64) -> u64 {
+@total fn v2i_time(i: u64) -> Millis {
     if i >= 8 {
         return 0;
     }
     return v2i_t[i];
 }
+
+unitless v2i_root "the base of the shared table of 32-byte roots (V2I_RTB), indexed; not one root";

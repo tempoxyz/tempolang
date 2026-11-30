@@ -11,7 +11,7 @@ var t_lg: [u64; 128];
 var t_nl: u64;
 
 fn np_use(c: u64) -> u64 {
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 fn np_input_cost(n: u64) -> u64 {
@@ -78,7 +78,7 @@ fn np_rev(sel: u64) -> u64 {
 }
 
 fn np_ret64(v: u64) -> u64 {
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 fn hd_put64be(p: u64, v: u64) -> u64 {
@@ -113,7 +113,7 @@ fn np_emit(a20: u64, ntop: u64, topics: u64, data: u64, n: u64) -> u64 {
         i = i + 1;
     }
     t_nl = t_nl + 1;
-    return NP_OK;
+    return PcStatus.Ok;
 }
 
 fn t_set(c20: u64, v: u64) -> u64 {
@@ -140,7 +140,7 @@ fn main() -> u64 {
     hd_zero(me, 20);
     store8(me + 19, 5);
     // a new value: written, one log (sender) v
-    t_want(1, t_set(me, 7), NP_OK);
+    t_want(1, t_set(me, 7), PcStatus.Ok);
     t_want(2, t_nl, 1);
     t_want(3, t_l(0, 0), 2);
     t_want(4, t_l(0, 2), 0x44);
@@ -148,10 +148,10 @@ fn main() -> u64 {
     t_want(6, t_l(0, 1), 32);
     t_want(7, t_l(0, 5), 7);
     // the same value: changed 0, no log
-    t_want(8, t_set(me, 7), NP_OK);
+    t_want(8, t_set(me, 7), PcStatus.Ok);
     t_want(9, t_nl, 0);
     // another: a log again
-    t_want(10, t_set(me, 9), NP_OK);
+    t_want(10, t_set(me, 9), PcStatus.Ok);
     t_want(11, t_nl, 1);
     t_want(12, t_l(0, 5), 9);
     exit(t_fail);

@@ -81,7 +81,7 @@ fn bytes_eq(s1: u64, e1: u64, s2: u64, e2: u64) -> u64 {
 
 // The host is gone (EOF on its stdout): exit with the script's status (128
 // + the signal when the host trapped), or 79 when it exited 0.
-@total fn dn_dead() -> u64 {
+@total fn dn_dead() -> ! {
     flush();
     write(2, dn_dead_m, 0, 34);
     let st = sys_wait(dn_pid);
@@ -410,3 +410,4 @@ fn dn_walk_err(s: u64) -> u64 {
     dn_walk_e = ne + 1;
     return ne + 1;
 }
+@halts("a test or tool: bad input or a failed check stops it");

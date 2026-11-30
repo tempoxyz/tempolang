@@ -802,3 +802,4 @@ fn ml_run() -> u64 {
     flush();
     return bad != 0;
 }
+@kinds("a test or tool driver: compares its MK_ kinds as numbers");

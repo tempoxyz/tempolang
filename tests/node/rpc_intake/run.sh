@@ -38,7 +38,7 @@ STATE_FILES=full sh scripts/node-follow/build.sh "$TLC" "$OUT/follow" > /dev/nul
 S=src-tl
 "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/crypto/keccak.tl $S/crypto/keccak_f.tl $S/crypto/sha256.tl $S/crypto/secp256k1.tl \
   $S/crypto/secp256k1_sign.tl $S/drivers/node_load.tl -o "$OUT/node_load"
-"$TLC" build0 $S/rt.tl $S/lib/mem.tl $S/node/hex.tl $S/sys.tl $S/drivers/loadgen.tl -o "$OUT/loadgen"
+"$TLC" build0 $S/rt.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/hex.tl $S/sys.tl $S/drivers/loadgen.tl -o "$OUT/loadgen"
 fail=0
 check() { if [ "$2" = ok ]; then echo "$1: ok"; else echo "$1: FAIL $3"; fail=1; fi; }
 call() { curl -s -m 30 -X POST -H 'content-type: application/json' --data "$1" "http://127.0.0.1:$PORT"; }

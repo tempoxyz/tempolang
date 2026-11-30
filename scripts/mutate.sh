@@ -66,6 +66,10 @@ area() {
       # reject and ok programs, the ok ones run, and the ghost erasure
       MFILES="src-tl/tl0c/modes.tl"
       PROGS="tlc=@tlc"; TEST=t_modes ;;
+    taint)
+      # size taint (tl0c/taint.tl): tests/taint's reject and ok programs
+      MFILES="src-tl/tl0c/taint.tl"
+      PROGS="tlc=@tlc"; TEST=t_taint ;;
     gen0)
       MFILES="src-tl/gen0.tl src-tl/errs.tl"
       PROGS="gen0=rt.tl,sys.tl,u256.tl,num.tl,lex.tl,parse.tl,prover.tl,check.tl,flow.tl,errs.tl,lin.tl,aara.tl,costw.tl,gen0.tl,drivers/gen0.tl tv0=rt.tl,sys.tl,u256.tl,lex.tl,parse.tl,tv0.tl,drivers/tv0.tl dst=@tests:dst"; TEST=t_gen0 ;;
@@ -73,7 +77,7 @@ area() {
       MFILES="src-tl/proto/simplex.tl src-tl/consensus/simplex.tl src-tl/consensus/codec.tl src-tl/consensus/verify.tl"
       PROGS="simplex_codec=@tests:simplex_codec simplex_dst=@tests:simplex_dst simplex_elect=@tests:simplex_elect proto_dst=@tests:proto_dst proto_mc=@tests:proto_mc proto_mc_sym=@tests:proto_mc_sym proto_ext_dst=@tests:proto_ext_dst"
       TEST=t_tltests ;;
-    *) echo "mutate: unknown area $1 (areas: exec fee store tl0c gens modes gen0 consensus)" >&2; exit 2 ;;
+    *) echo "mutate: unknown area $1 (areas: exec fee store tl0c gens modes taint gen0 consensus)" >&2; exit 2 ;;
   esac
 }
 
@@ -351,6 +355,16 @@ t_modes() {
   timeout 600 python3 "$ROOT/tests/modes/fuzz_stage.py" "$MB/tlc" 40 7 > "$W/mf.$TLMUT" 2>&1 || { echo "modes fuzz_stage: $(tail -1 "$W/mf.$TLMUT")"; return 1; }
 }
 
+# tests/taint against the mutant compiler: its reject programs stop with
+# their errors and its ok programs build and run to exit 0.
+t_taint() {
+  local f
+  runlines taint "$MB/tlc" || return 1
+  for f in "$ROOT"/tests/taint/ok_*.tl; do
+    timeout 60 "$MB/tlc" build0 < "$f" > "$W/tk.$TLMUT" 2> /dev/null && chmod +x "$W/tk.$TLMUT" && timeout 60 "$W/tk.$TLMUT" || { echo "taint run ${f##*/}"; return 1; }
+  done
+}
+
 # gen0's modules of the node's programs (src-tl/node/pc_lg_*.tl): the
 # mutant gen0 must print each committed module byte for byte, or a module
 # tv0 validates against its program; then the DST, which runs gen0's
@@ -559,7 +573,7 @@ ledger_report() { # OUT
 
 case ${1:-} in
   sites) shift; sites "$@" ;;
-  areas) for a in exec fee store tl0c gens gen0 consensus; do area $a; echo "$a: $MFILES"; done
+  areas) for a in exec fee store tl0c gens taint gen0 consensus; do area $a; echo "$a: $MFILES"; done
     echo "ledger: the programs of tests/oracle/traces.txt (scripts/mutate.sh ledger)" ;;
   run)
     AREA=${2:?area}; N=${3:-60}; SEED=${4:-1}
@@ -610,7 +624,7 @@ case ${1:-} in
       build_prog "$name" $list || exit 1
     done
     ROOT=$W
-    export -f t_evm t_tl0c t_gens t_gen0 t_tltests tl0_progs runlines
+    export -f t_evm t_tl0c t_gens t_taint t_gen0 t_tltests tl0_progs runlines
     export W MB ROOT PROGS TIMEOUT OUT TEST EXTRA
     TLMUT=0 $TEST > "$OUT/base.log" 2>&1 || { echo "mutate: the unmutated build fails $AREA's tests: $(tail -3 "$OUT/base.log")"; exit 1; }
     runone() {

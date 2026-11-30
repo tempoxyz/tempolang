@@ -6,7 +6,7 @@
 
 var tc_av: [u8; 528];
 
-fn main() -> u64 {
+fn main() -> ! {
     let n = argc();
     if n < 2 || n > 65 {
         exit(2);

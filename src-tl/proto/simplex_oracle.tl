@@ -62,7 +62,7 @@ var or_only_c: u64;
 // Counters halt past 2^62 instead of overflowing (never reached).
 const OR_CAP = 4611686018427387904;
 
-@total fn or_exit(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn or_exit(code: u64) -> ! {
     exit(code);
     return 0;
 }
@@ -633,3 +633,4 @@ fn or_main(seeds: u64, views: u64, base: u64, cfg: u64) -> u64 {
 
 
 @deterministic;
+@kinds("outside the node: compares its K_ kinds as numbers");

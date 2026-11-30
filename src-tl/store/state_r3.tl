@@ -55,9 +55,10 @@
 //            node/propose.tl builds in this process.
 // Knobs (read once, by sr3_cfg from node/state_full.tl's sf_init):
 // TL_FULL_R3 (default 0; 1: on), TL_FULL_R3_W (workers; 0: inline, in this
-// process at each close; default SR3_WDEF, which node/sources.sh generates
-// at build time: 4 in an xe build, STATE_FILES=xe, 2 in a STATE_FILES=full
-// one), TL_FULL_R3_FLUSH (writes per worker between
+// process at each close; default half the CPUs, no more than the cgroup's
+// memory holds at SR3_WMIB MiB each, lib/layout.tl ly_r3, SR3_WMIB generated
+// by node/sources.sh: 6144 in an xe build, 12288 in a STATE_FILES=full one,
+// so 4 and 2 at 8 CPUs and 24G), TL_FULL_R3_FLUSH (writes per worker between
 // hash-ahead passes, default 4096), TL_FULL_R3_STATS (r3's "r3:" timing
 // line every that many roots, 0 none), TL_FULL_R3_MAXMB (the workers'
 // resident nodes, MiB in all, that restart them: sr3_cap; default 8192, 0
@@ -94,17 +95,17 @@
 // posted root, once read, is the tables' root (st_rootb). A write after the
 // post sets it to 0, so the take never passes N's root off as N + 1's.
 
+@deterministic;
+
 const SR3_ENVB = 65536;
-const SR3_MAPB = 4194304;          // /proc/self/maps bytes read (sr3_scan)
-const SR3_NR = 4096;               // mappings left out of the workers at most
-const SR3_SKIPMIN = 16777216;      // smaller mappings fork with the workers
-const SR3_LOW = 68719476736;       // 2^36: the program's own image lies below
 const SR3_PMAX = 2097152;          // catch-up list entries: half of ST_D_CAP, as the catch-up adds the slots' accounts to the account list
 // r3_prod's sites (its exit 100 message names one)
-const SR3_P_ACCT = 11;             // sr3_stream's accounts
-const SR3_P_SLOT = 12;             // its slots
-const SR3_P_CLOSE = 13;            // sr3_root's close
-const SR3_P_STOP = 14;             // sr3_stop
+enum Sr3Site {
+    Acct = 11,           // sr3_stream's accounts
+    Slot,                // its slots
+    Close,               // sr3_root's close
+    Stop,                // sr3_stop
+}
 
 var sr3_envpath: [u8; 32] = "/proc/self/environ";
 var sr3_env: [u8; 65536];
@@ -114,6 +115,7 @@ var sr3_k_w: [u8; 16] = "TL_FULL_R3_W=";
 var sr3_k_fl: [u8; 24] = "TL_FULL_R3_FLUSH=";
 var sr3_k_st: [u8; 24] = "TL_FULL_R3_STATS=";
 var sr3_k_mx: [u8; 24] = "TL_FULL_R3_MAXMB=";
+var sr3_k_onl: [u8; 24] = "TL_FULL_R3_ONL=";
 var sr3_m_on: [u8; 40] = "state_full: r3 roots, workers ";
 var sr3_m_err: [u8; 40] = "\nstate_full: r3 failed, error ";
 var sr3_m_cur: [u8; 64] = "\nstate_full: the tries' root differs from r3's\n";
@@ -124,7 +126,7 @@ var sr3_up: u64;                   // 1: r3 runs (its base: the tries)
 var sr3_nw: u64;
 var sr3_inl: u64;
 var sr3_flush: u64;
-var sr3_bn: u64;                   // the next close
+var sr3_bn: R3Close;                   // the next close
 var sr3_maxu: u64;                 // r3's resident nodes (128-byte units, every worker's) that restart it (0: never; TL_FULL_R3_MAXMB)
 var sr3_n_cap: u64;                // restarts for sr3_maxu
 var sr3_pa: u64;                   // the catch-up lists: account records
@@ -133,14 +135,9 @@ var sr3_ps: u64;                   // and slot records
 @capacity(ST_D_CAP, drop) var sr3_psn: u64;
 var sr3_pfull: u64;                // 1: a list filled up (the catch-up rebuilds)
 var sr3_rt: [u8; 32];
-var sr3_mapsp: [u8; 16] = "/proc/self/maps";
-var sr3_maps: [u8; 4194304];
-var sr3_ra: [u64; 4096];           // sr3_scan's mappings: start
-var sr3_rl: [u64; 4096];           // and length
-@range(4096) var sr3_nr: u64;
 var sr3_n_skip: u64;               // mappings the last start left out of the workers
 // counters
-var sr3_n_roots: u64;
+var sr3_n_roots: Len;
 var sr3_n_acct: u64;
 var sr3_n_del: u64;
 var sr3_n_slot: u64;
@@ -156,6 +153,11 @@ var sr3_pst: u64;                  // 0 none, 1 posted (r3_close(sr3_pbn), not r
 var sr3_pbn: u64;                  // its close
 var sr3_seq: u64;                  // the latest ticket
 var sr3_prt: [u8; 32];             // its root, once read
+
+// r3's system calls on the store side: sr3_slurp reads a whole /proc file
+// (environ, maps) by path; sr3_memfd and sr3_mapsh make and map the pool's
+// shared memfd; sr3_pwrite copies pool bytes into it (pwrite until done).
+world state_r3_os { env: sr3_slurp; spawn: sr3_memfd, sr3_mapsh; disk: sr3_pwrite; }
 
 // The file at the NUL-terminated path read into p[0..n): the bytes read,
 // 0 when it cannot be opened or read (node/state_full.tl's sf_sys_open and
@@ -216,7 +218,7 @@ var sr3_prt: [u8; 32];             // its root, once read
 }
 
 // The knobs, once (node/state_full.tl sf_init, before any root): st_r3 1
-// unless TL_FULL_R3 is set to another number than 1. Returns st_r3.
+// only when TL_FULL_R3=1 (default 0: inline mpt_mem roots). Returns st_r3.
 @once fn sr3_cfg() -> u64 {
     if sr3_cfgd == 1 {
         return st_r3;
@@ -226,13 +228,19 @@ var sr3_prt: [u8; 32];             // its root, once read
     if sr3_getenv(bufaddr(sr3_k_on), 11, 0) != 1 {
         return 0;
     }
-    sr3_nw = sr3_getenv(bufaddr(sr3_k_w), 13, SR3_WDEF);
+    sr3_nw = sr3_getenv(bufaddr(sr3_k_w), 13, ly_r3(SR3_WMIB));
     if sr3_nw > R3_WMAX {
         sr3_nw = R3_WMAX;
     }
+    ly_use(LY_R3, sr3_nw);
     sr3_flush = sr3_getenv(bufaddr(sr3_k_fl), 17, 4096);
     r3_stat_every = sr3_getenv(bufaddr(sr3_k_st), 17, 0);
     sr3_maxu = wmul(sr3_getenv(bufaddr(sr3_k_mx), 17, 8192), 8192);
+    // the workers on the pool's CPUs and the leader's core (lib/layout.tl):
+    // at a block's close the leader waits for them, and on the pool's CPUs
+    // alone they queued behind the front workers (bench box, 8 CPUs: root
+    // wait 1.55 -> 1.10 us/tx); TL_FULL_R3_ONL=0 keeps them off it
+    r3_onl = sr3_getenv(bufaddr(sr3_k_onl), 15, 1);
     sr3_pa = mpt_block(ST_D_B, 1);
     sr3_ps = mpt_block(ST_D_B, 1);
     sr3_pid = r3s_getpid();
@@ -272,7 +280,7 @@ var sr3_prt: [u8; 32];             // its root, once read
     return 0;
 }
 
-fn sr3_fail(e: u64) -> u64 {
+fn sr3_fail(e: u64) -> ! {
     flush();
     sr3_say(bufaddr(sr3_m_err), 40);
     put_num(e);
@@ -300,47 +308,9 @@ fn sr3_here() -> u64 {
     return r3_isprod();
 }
 
-// A hex digit's value, 16 for any other byte.
-@total fn sr3_hexd(c: u64) -> u64 {
-    if c >= '0' && c <= '9' {
-        return c - '0';
-    }
-    if c >= 'a' && c <= 'f' {
-        return c - 'a' + 10;
-    }
-    return 16;
-}
-
-// Mapping [a, b) with perms rw (1: rw-p; sh 1: shared) kept for
-// sr3_fork_skip when it is one the workers never read, and sr3_shok
-// cleared when it lies over the shared pool's range but is not shared
-// (sr3_scan).
-fn sr3_keep(a: u64, b: u64, rw: u64, sh: u64) -> u64 {
-    if sh == 0 && sr3_shend > mm_pool && sr3_over(a, b, mm_pool, wsub(sr3_shend, mm_pool)) == 1 {
-        sr3_shok = 0;
-    }
-    if rw == 1 && b > a && wsub(b, a) >= SR3_SKIPMIN && a >= SR3_LOW && sr3_over(a, b, mm_pool, mm_map()) == 0 {
-        let q = sr3_nr;
-        if q < SR3_NR {
-            sr3_ra[q] = a;
-            sr3_rl[q] = wsub(b, a);
-            sr3_nr = q + 1;
-        }
-    }
-    return 0;
-}
-
-// 1 when [a, b) and [c, c + n) overlap.
-@total fn sr3_over(a: u64, b: u64, c: u64, n: u64) -> u64 {
-    if n == 0 || b <= c || a >= wadd(c, n) {
-        return 0;
-    }
-    return 1;
-}
-
 // The mappings r3's workers fork without (sr3_fork_skip): every private
-// writable mapping of SR3_SKIPMIN bytes or more outside the program's own
-// image (below SR3_LOW: its text, data and bss, which hold r3's pool, the
+// writable mapping of FKS_MIN bytes or more outside the program's own image
+// (below FKS_LOW: its text, data and bss, which hold r3's pool, the
 // provider's index and the JIT keccak's blocks) but the node pool, which
 // the workers share (sr3_share; the provider reads nothing else of the
 // store: xe/xe_r3p_mem.tl copies what it needs of the account records into
@@ -349,58 +319,18 @@ fn sr3_keep(a: u64, b: u64, rw: u64, sh: u64) -> u64 {
 // and code slabs, journal and lists, node/state_full.tl's overlay record
 // pool, history ring and capture sets, and whatever else the node mapped
 // (shared mappings, r3's rings among them, are not private: they fork as
-// they are). The ranges into sr3_ra / sr3_rl.
+// they are). store/fork_skip.tl lists them (fks_scan, the node pool's
+// whole mapping left out), and sr3_shok is cleared when a private mapping
+// lies over the shared pool's range [mm_pool, sr3_shend).
 fn sr3_scan() -> u64 {
-    sr3_nr = 0;
-    let n = sr3_slurp(bufaddr(sr3_mapsp), bufaddr(sr3_maps), SR3_MAPB);
-    // per line "start-end perms ...": st 0 the start, 1 the end, 2 the
-    // perms (pc of them read), 3 the rest
-    let st = 0;
-    let a = 0;
-    let b = 0;
-    let pc = 0;
-    let rw = 1;
-    let sh = 0;
-    sr3_shok = 1;
-    let i = 0;
-    while i < n && i < SR3_MAPB fuel SR3_MAPB {
-        let c = sr3_maps[i];
-        if c == 10 {
-            sr3_keep(a, b, rw, sh);
-            st = 0;
-            a = 0;
-            b = 0;
-            pc = 0;
-            rw = 1;
-            sh = 0;
-        } else if st == 0 {
-            if c == '-' {
-                st = 1;
-            } else {
-                a = (a << 4) | (sr3_hexd(c) & 15);
-            }
-        } else if st == 1 {
-            if c == ' ' {
-                st = 2;
-            } else {
-                b = (b << 4) | (sr3_hexd(c) & 15);
-            }
-        } else if st == 2 {
-            if c == ' ' {
-                st = 3;
-            } else {
-                if (pc == 0 && c != 'r') || (pc == 1 && c != 'w') || (pc == 3 && c != 'p') {
-                    rw = 0;
-                }
-                if pc == 3 && c == 's' {
-                    sh = 1;
-                }
-                pc = wadd(pc, 1);
-            }
-        }
-        i = i + 1;
+    let n = sr3_slurp(fks_path(), fks_buf(), FKS_MAPB);
+    let wan = 0;
+    if sr3_shend > mm_pool {
+        wan = wsub(sr3_shend, mm_pool);
     }
-    return sr3_nr;
+    let k = fks_scan(n, mm_pool, mm_map(), mm_pool, wan);
+    sr3_shok = 1 - (fks_priv & 1);
+    return k;
 }
 
 // Around r3's forks: the mappings the workers never read left out of them
@@ -408,16 +338,11 @@ fn sr3_scan() -> u64 {
 // fault for a page a long-lived worker still shares (a fault and a page
 // the worker then holds for as long as it lives: on a large state the
 // node's written memory twice over). on 1 before the fork (the scan), 0
-// after (the same ranges forked again).
+// after (the same ranges forked again): store/fork_skip.tl fks_fork,
+// madvise(2) MADV_DONTFORK / MADV_DOFORK (store/mpt_mem.tl mm_fork_idle,
+// mm_madv).
 fn sr3_fork_skip(on: u64) -> u64 {
-    let n = sr3_nr;
-    let q = 0;
-    while q < n && q < SR3_NR fuel SR3_NR {
-        // madvise(2) MADV_DONTFORK (10) on 1, MADV_DOFORK (11) on 0
-        mm_madv(sr3_ra[q], sr3_rl[q], 11 - on);
-        q = q + 1;
-    }
-    sr3_n_skip = n;
+    sr3_n_skip = fks_fork(on);
     return 0;
 }
 
@@ -454,7 +379,7 @@ var sr3_n_share: u64;              // bytes copied into it (stats)
     return fd;
 }
 
-@trusted("pwrite(2) of the n bytes at p, a range of the node pool this process maps (sr3_share), to fd at offset off, until all are written: 0, or 1 when a write fails") fn sr3_pwrite(fd: u64, p: u64, n: u64, off: u64) -> u64 {
+@trusted("pwrite(2) of the n bytes at p, a range of the node pool this process maps (sr3_share), to fd at offset off, until all are written: 0, or 1 when a write fails") fn sr3_pwrite(fd: u64, p: u64, n: u64, off: Off) -> u64 {
     let k = 0;
     let t = 0;
     while k < n && t < 1048576 fuel 1048576 {
@@ -471,7 +396,7 @@ var sr3_n_share: u64;              // bytes copied into it (stats)
     return 0;
 }
 
-@trusted("mmap(2) of [at, at + n), a page-aligned range of the node pool this process maps, MAP_SHARED | MAP_FIXED from fd at offset off, where sr3_pwrite just put the same bytes: the range stays mapped with its contents; 0, or 1 when mmap fails") fn sr3_mapsh(at: u64, n: u64, fd: u64, off: u64) -> u64 {
+@trusted("mmap(2) of [at, at + n), a page-aligned range of the node pool this process maps, MAP_SHARED | MAP_FIXED from fd at offset off, where sr3_pwrite just put the same bytes: the range stays mapped with its contents; 0, or 1 when mmap fails") fn sr3_mapsh(at: u64, n: u64, fd: u64, off: Off) -> u64 {
     let p = syscall6(9, at, n, 3, 17, fd, off);
     if p != at {
         return 1;
@@ -578,7 +503,7 @@ fn sr3_go() -> u64 {
         }
     }
     if e != 0 {
-        return sr3_fail(R3_E_DEAD);
+        return sr3_fail(R3Err.Dead);
     }
     sr3_up = 1;
     sr3_bn = 0;
@@ -598,7 +523,7 @@ fn sr3_stop() -> u64 {
         return 0;
     }
     sr3_wait();
-    r3_stop(r3_prod(SR3_P_STOP));
+    r3_stop(r3_prod(Sr3Site.Stop));
     sr3_up = 0;
     return 0;
 }
@@ -639,7 +564,7 @@ fn sr3_rebase() -> u64 {
         return 0;
     }
     if sr3_inl == 1 {
-        return sr3_fail(R3_E_SEQ);
+        return sr3_fail(R3Err.Seq);
     }
     return sr3_stop();
 }
@@ -695,7 +620,7 @@ fn sr3_stream1(early: u64) -> u64 {
     let i = 0;
     if an > 0 {
         let dl = st_da_s();
-        let p = r3_prod(SR3_P_ACCT);
+        let p = r3_prod(Sr3Site.Acct);
         while i < an fuel ST_D_CAP {
             let a = st_ar(load64(dl + 8 * i));
             store64(a + ST_A_DIRTY, 0);
@@ -719,7 +644,7 @@ fn sr3_stream1(early: u64) -> u64 {
     let kept = 0;
     if dn > 0 {
         let ds = st_ds_s();
-        let q = r3_prod(SR3_P_SLOT);
+        let q = r3_prod(Sr3Site.Slot);
         while i < dn fuel ST_D_CAP {
             let s = st_sr(load64(ds + 8 * i));
             let o = st_ar(load64(s + ST_S_ACCT));
@@ -774,7 +699,7 @@ fn sr3_close1() -> u64 {
     sr3_stream();
     st_tgen = wadd(st_tgen, 1);
     let bn = sr3_bn;
-    r3_close(r3_prod(SR3_P_CLOSE), bn);
+    r3_close(r3_prod(Sr3Site.Close), bn);
     sr3_bn = wadd(bn, 1);
     sr3_ns_stream = wadd(sr3_ns_stream, wsub(r3s_now(), t0));
     return bn;
@@ -804,7 +729,7 @@ fn sr3_wait() -> u64 {
 }
 
 // The first half of state_root (the API above): N's root posted, a ticket.
-fn sr3_post() -> u64 {
+@run fn sr3_post() -> u64 {
     if st_ready == 0 {
         return 0;
     }
@@ -832,9 +757,9 @@ fn sr3_post() -> u64 {
 
 // The second half: ticket t's root (sr3_post's latest) into out32, waited
 // for when it is still being computed. 0; halts (74) on any other ticket.
-@span(out32, 32) fn sr3_take(t: u64, out32: u64) -> u64 {
+@run @span(out32, 32) fn sr3_take(t: u64, out32: u64) -> u64 {
     if t == 0 || t != sr3_seq || sr3_pst == 0 {
-        return sr3_fail(R3_E_SEQ);
+        return sr3_fail(R3Err.Seq);
     }
     if sr3_wait() == 1 {
         sr3_cap();
@@ -855,7 +780,7 @@ fn sr3_root() -> u64 {
     if sr3_up == 0 {
         if sr3_shend > mm_pool && r3s_getpid() != sr3_pid {
             // forked over the shared pool: its inserts would be the node's
-            return sr3_fail(R3_E_PROD);
+            return sr3_fail(R3Err.Prod);
         }
         st_root_mm();
         // r3's base: the tries at this root (see "start")
@@ -1009,7 +934,11 @@ fn sr3_img_ready() -> u64 {
     return st_img_ready();
 }
 
-// sr3_mm_cur right after a root (no dirty record): the catch-up.
+// sr3_mm_cur right after a root (no dirty record): the catch-up. An inline
+// engine (TL_FULL_R3_W=0) goes on over the caught-up or rebuilt tries
+// without a restart: r3 holds every write the tries took, and its provider
+// reads each storage trie's root node from the account record at each
+// question (xe/xe_r3p_mem.tl xpm_live), since the catch-up moves them.
 fn sr3_mm_root() -> u64 {
     sr3_n_cur = wadd(sr3_n_cur, 1);
     st_cp32(bufaddr(sr3_rt), bufaddr(st_rootb));

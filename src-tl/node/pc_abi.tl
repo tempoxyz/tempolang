@@ -59,6 +59,8 @@
 // selector, so a typo shows up as a selector no handler knows, and files
 // it under (gid, selector).
 
+@deterministic;
+
 const PA_TIP20 = 1;       // 0x20c0.. tokens: ITIP20 + IRolesAuth
 const PA_FACTORY = 2;     // 0x20fc..
 const PA_TIP403 = 3;      // 0x403c..
@@ -79,17 +81,19 @@ const PA_ZF = 17;         // 0x5af2.. ZoneFactory
 const PA_ZV = 18;         // 0x5a56.. ZoneVerifier
 const PA_SHIM = 19;       // the 0xef account shim (validate only, trailing allowed)
 
-const PA_UINT = 1;        // + byte count
-const PA_INT = 2;         // + byte count
-const PA_FB = 3;          // + byte count (bytesN)
-const PA_ADDR = 4;
-const PA_BOOL = 5;
-const PA_BYTES = 6;
-const PA_STR = 7;
-const PA_ENUM = 8;        // + variant count
-const PA_DARR = 9;        // + element
-const PA_FARR = 10;       // + count (2 bytes) + element
-const PA_TUP = 11;        // + member count + members
+enum PaTy {
+    Uint = 1,        // + byte count
+    Int,         // + byte count
+    Fb,          // + byte count (bytesN)
+    Addr,
+    Bool,
+    Bytes,
+    Str,
+    Enum,        // + variant count
+    Darr,        // + element
+    Farr,       // + count (2 bytes) + element
+    Tup,        // + member count + members
+}
 
 const PA_NCODE = 4096;
 const PA_HSIZE = 1024;
@@ -132,8 +136,8 @@ var pa_size: [u64; 4096]; // size_of::<Token>() (WordToken 32, PackedSeqToken 16
 var pa_end: [u64; 4096];  // position after the node's subtree
 var pa_hk: [u64; 1024];   // (gid << 32) | selector, 0: empty
 var pa_hd: [u64; 1024];   // descriptor (the parameter tuple's position)
-var pa_hs: [u64; 1024];   // dispatched from this gas_tempo on (0: always)
-var pa_hu: [u64; 1024];   // dispatched below this gas_tempo (0: no end)
+var pa_hs: [Fork; 1024];  // dispatched from this gas_tempo on (Fork.None: always)
+var pa_hu: [Fork; 1024];  // dispatched below this gas_tempo (Fork.None: no end)
 var pa_suf: [u64; 64];    // the parser's array suffix stack
 var pa_sufn: u64;
 var pa_hbb: [u8; 256];    // signature text to hash
@@ -141,13 +145,13 @@ var pa_hhb: [u8; 32];     // its keccak
 
 // decoder state: the Decoder stack (children are made and dropped LIFO)
 var pa_data: u64;         // calldata after the selector
-var pa_len: u64;          // its length
+var pa_len: Len;          // its length
 var pa_strict: u64;
 var pa_valid: u64;
 var pa_mem: u64;          // memory_used
 var pa_v: u64;            // value of the last pa_take_off / pa_num
 var pa_base: [u64; 20];   // a decoder's buffer start in pa_data (it runs to the end)
-var pa_off: [u64; 20];    // its offset
+var pa_off: [Off; 20];    // its offset
 var pa_next: [u64; 20];   // its strict_next_offset
 var pa_start: [u64; 20];  // its start in its parent's buffer
 
@@ -184,7 +188,7 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
 // ---- descriptor table -------------------------------------------------------
 
 // TEMPO_Tk for a schedule note's k.
-@total fn pa_fork(k: u64) -> u64 {
+@total fn pa_fork(k: u64) -> Fork {
     if k == 0 { return Fork.T0; }
     if k == 1 { return Fork.T1; }
     if k == 2 { return Fork.T2; }
@@ -202,7 +206,7 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
     if k == 14 { return Fork.T14; }
     if k == 15 { return Fork.T15; }
     pa_err = wadd(pa_err, 1);
-    return 0;
+    return Fork.None;
 }
 
 @total fn pa_digit(c: u64) -> u64 {
@@ -326,9 +330,9 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
         pa_sufn = j;
         let kb = pa_suf[j];
         if kb == 0 {
-            pa_emit(PA_DARR);
+            pa_emit(PaTy.Darr);
         } else {
-            pa_emit(PA_FARR);
+            pa_emit(PaTy.Farr);
             pa_emit(((kb - 1) >> 8) & 255);
             pa_emit((kb - 1) & 255);
         }
@@ -336,7 +340,7 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
     }
     let c0 = pa_ch(t, tn, p);
     if c0 == 40 {
-        pa_emit(PA_TUP);
+        pa_emit(PaTy.Tup);
         let cpos = pa_nc;
         pa_emit(0);
         let m = 0;
@@ -367,31 +371,31 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
     }
     let c1 = pa_ch(t, tn, wadd(p, 1));
     if c0 == 97 && ln == 7 {
-        pa_emit(PA_ADDR);                       // address
+        pa_emit(PaTy.Addr);                       // address
     } else if c0 == 98 && c1 == 111 && ln == 4 {
-        pa_emit(PA_BOOL);                       // bool
+        pa_emit(PaTy.Bool);                       // bool
     } else if c0 == 115 && ln == 6 {
-        pa_emit(PA_STR);                        // string
+        pa_emit(PaTy.Str);                        // string
     } else if c0 == 98 && c1 == 121 && ln == 5 {
-        pa_emit(PA_BYTES);                      // bytes
+        pa_emit(PaTy.Bytes);                      // bytes
     } else if c0 == 98 && c1 == 121 {
         pa_num(t, tn, wadd(p, 5));              // bytesN
-        pa_emit(PA_FB);
+        pa_emit(PaTy.Fb);
         pa_emit(pa_v & 255);
         if pa_v == 0 || pa_v > 32 { pa_err = wadd(pa_err, 1); }
     } else if c0 == 117 {
         pa_num(t, tn, wadd(p, 4));              // uintN
-        pa_emit(PA_UINT);
+        pa_emit(PaTy.Uint);
         pa_emit((pa_v / 8) & 255);
         if pa_v == 0 || pa_v > 256 || pa_v % 8 != 0 { pa_err = wadd(pa_err, 1); }
     } else if c0 == 105 {
         pa_num(t, tn, wadd(p, 3));              // intN
-        pa_emit(PA_INT);
+        pa_emit(PaTy.Int);
         pa_emit((pa_v / 8) & 255);
         if pa_v == 0 || pa_v > 256 || pa_v % 8 != 0 { pa_err = wadd(pa_err, 1); }
     } else if c0 == 101 {
         pa_num(t, tn, wadd(p, 4));              // enumK: a uint8 enum of K variants
-        pa_emit(PA_ENUM);
+        pa_emit(PaTy.Enum);
         pa_emit(pa_v & 255);
         if pa_v == 0 || pa_v > 255 { pa_err = wadd(pa_err, 1); }
     } else {
@@ -407,22 +411,22 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
         pa_err = wadd(pa_err, 1);               // unreachable: pa_ptype nests and emits less
         return PA_NCODE;
     }
-    let k = pa_code[pos];
+    let k = PaTy(pa_code[pos]);
     let e = pos + 1;
     pa_dyn[pos] = 0;
     pa_minw[pos] = 1;
     pa_hw[pos] = 0;
     pa_size[pos] = 32;
-    if k == PA_UINT || k == PA_INT || k == PA_FB || k == PA_ENUM {
+    if k == PaTy.Uint || k == PaTy.Int || k == PaTy.Fb || k == PaTy.Enum {
         e = pos + 2;
-    } else if k == PA_BYTES || k == PA_STR {
+    } else if k == PaTy.Bytes || k == PaTy.Str {
         pa_dyn[pos] = 1;
         pa_size[pos] = 16;
-    } else if k == PA_DARR {
+    } else if k == PaTy.Darr {
         e = pa_info(dep - 1, pos + 1);
         pa_dyn[pos] = 1;
         pa_size[pos] = 24;
-    } else if k == PA_FARR {
+    } else if k == PaTy.Farr {
         let n = (pa_code[pos + 1] << 8) | pa_code[pos + 2];
         let el = pos + 3;
         e = pa_info(dep - 1, el);
@@ -432,7 +436,7 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
         if pa_dyn[pos] == 0 {
             pa_minw[pos] = pa_hw[pos];
         }
-    } else if k == PA_TUP {
+    } else if k == PaTy.Tup {
         let m = pa_code[pos + 1];
         let r = pos + 2;
         let i = 0;
@@ -458,7 +462,7 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
         if dy == 0 {
             pa_minw[pos] = hw;
         }
-    } else if k != PA_ADDR && k != PA_BOOL {
+    } else if k != PaTy.Addr && k != PaTy.Bool {
         pa_err = wadd(pa_err, 1);
     }
     pa_end[pos] = e;
@@ -471,7 +475,7 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
     return (s ^ (s >> 11) ^ (s >> 21) ^ ((key >> 32) * 131)) & (PA_HSIZE - 1);
 }
 
-@total fn pa_put(key: u64, desc: u64, since: u64, until: u64) -> u64 {
+@total fn pa_put(key: u64, desc: u64, since: Fork, until: Fork) -> u64 {
     let h = pa_slot(key);
     let i = 0;
     while i < PA_HSIZE fuel 1024 {
@@ -574,8 +578,8 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
         keccak256(hb, hn, bufaddr(pa_hhb));
         let sel = np_be(bufaddr(pa_hhb), 4);
         pa_info(PA_TDEPTH, root);
-        let since = 0;
-        let until = 0;
+        let since = Fork.None;
+        let until = Fork.None;
         let k4 = 0;
         while k4 < 4 fuel 4 {
             let c2 = pa_ch(t, tn, e);
@@ -745,27 +749,27 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
     if t >= PA_NCODE - 1 {
         return 0;                               // unreachable: t is a node pa_ptype emitted
     }
-    let k = pa_code[t];
-    if k == PA_ADDR {
+    let k = PaTy(pa_code[t]);
+    if k == PaTy.Addr {
         return hd_iszero(w, 12);
     }
-    if k == PA_BOOL {
+    if k == PaTy.Bool {
         return hd_iszero(w, 31) && load8(w + 31) <= 1;
     }
     let nb = pa_code[t + 1];
-    if k == PA_UINT || k == PA_FB {
+    if k == PaTy.Uint || k == PaTy.Fb {
         if nb > 32 {
             return 0;                           // unreachable: pa_ptype files at most 32 bytes
         }
-        if k == PA_UINT {
+        if k == PaTy.Uint {
             return hd_iszero(w, 32 - nb);
         }
         return hd_iszero(w + nb, 32 - nb);
     }
-    if k == PA_ENUM {
+    if k == PaTy.Enum {
         return hd_iszero(w, 31) && load8(w + 31) < nb;
     }
-    if k == PA_INT {
+    if k == PaTy.Int {
         if nb == 32 {
             return 1;
         }
@@ -831,8 +835,8 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
         pa_off[s] = of + nb;
         return 1;
     }
-    let k = pa_code[t];
-    if k == PA_TUP {
+    let k = PaTy(pa_code[t]);
+    if k == PaTy.Tup {
         if pa_dyn[t] == 0 {
             return pa_seq(dep - 1, d, n, t, s);
         }
@@ -841,7 +845,7 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
         }
         return pa_drop(s + 1);
     }
-    if k == PA_FARR {
+    if k == PaTy.Farr {
         if pa_dyn[t] == 0 {
             return pa_fseq(dep - 1, d, n, t, s);
         }
@@ -850,7 +854,7 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
         }
         return pa_drop(s + 1);
     }
-    if k == PA_BYTES || k == PA_STR {
+    if k == PaTy.Bytes || k == PaTy.Str {
         // PackedSeqToken: offset, length, data, zero padding (strict)
         if pa_indir(d, n, s) == 0 {
             return 0;
@@ -888,12 +892,12 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
         if ln > PA_MEMLIMIT || pa_reserve(ln) == 0 {
             return 0;                           // MemoryLimitExceeded
         }
-        if pa_valid == 1 && k == PA_STR && pa_utf8_at(d + st, n - st, ln) == 0 {
+        if pa_valid == 1 && k == PaTy.Str && pa_utf8_at(d + st, n - st, ln) == 0 {
             return 0;
         }
         return pa_drop(c);
     }
-    if k == PA_DARR {
+    if k == PaTy.Darr {
         // DynSeqToken: offset, length, then the elements in a raw child
         if pa_indir(d, n, s) == 0 {
             return 0;
@@ -1062,14 +1066,14 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
         return 1;                               // unreachable: pa_find returns a slot + 1
     }
     h = h - 1;
-    if gas_tempo < pa_hs[h] || (pa_hu[h] != 0 && gas_tempo >= pa_hu[h]) {
+    if tempo_before(pa_hs[h]) || (fork_isnt(pa_hu[h], Fork.None) && tempo_at(pa_hu[h])) {
         return 1;                               // not dispatched at this fork
     }
     let v = 0;
     if gid == PA_SHIM {
         v = np_abi_check(inp, n, pa_hd[h], 0, 1, 1);
     } else {
-        v = np_abi_check(inp, n, pa_hd[h], gas_tempo >= Fork.T11, gas_tempo >= Fork.T11, gas_tempo >= Fork.T12);
+        v = np_abi_check(inp, n, pa_hd[h], tempo_at(Fork.T11), tempo_at(Fork.T11), tempo_at(Fork.T12));
     }
     np_abi_bad = v == 0;
     return v;
@@ -1086,7 +1090,7 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
 // maximal invalid subsequence starting at i.
 // A missing continuation byte reads as 0, which no lead byte accepts, so
 // each "i >= len" exit below returns what the byte checks would.
-@span(p, len) @pre(i < len) @total fn pa_utf8_step(p: u64, i: u64, len: u64) -> u64 {
+@span(p, len) @pre(i < len) @total fn pa_utf8_step(p: u64, i: u64, len: Len) -> u64 {
     let b = load8(p + i);
     i = i + 1;
     if b < 128 {
@@ -1130,7 +1134,7 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
     return bad | i;
 }
 
-@total @span(p, len) @pre(len <= PA_FUEL) fn np_abi_utf8(p: u64, len: u64) -> u64 {
+@total @span(p, len) @pre(len <= PA_FUEL) fn np_abi_utf8(p: u64, len: Len) -> u64 {
     let i = 0;
     let k = 0;                                  // steps taken: each reads at least one byte, so k <= i
     while i < len && k < len fuel PA_FUEL {
@@ -1146,3 +1150,6 @@ var np_abi_bad: u64;      // 1 after np_abi_ok found a decode error in this call
     }
     return 1;
 }
+
+unitless pa_take_off "a 0/1 status (the offset it reads goes to pa_v), not an offset";
+@kinds("compares PA_ kinds as numbers: those families are not enums yet");

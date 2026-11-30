@@ -235,7 +235,7 @@ fn journal_persist(addr: u64, len: u64) -> u64 {
 // --- checks --------------------------------------------------------------------
 
 // Voter instance i (1: V0, 2: V1), active, me = 0 of n = 4, at epoch e.
-@pre(i < 4) fn ce_voter(i: u64, e: u64, mode: u64) -> u64 {
+@pre(i < 4) fn ce_voter(i: u64, e: u64, mode: SxElect) -> u64 {
     sxv_init(i, 4, 0, 0, e, 0, 1000, ce_genp());
     sx_elector(i, mode);
     sx_participants(i, ce_pksp(), 4 * 32);
@@ -289,12 +289,12 @@ fn ce_line_g() -> u64 {
     let l0 = ce_num();
     let l1 = ce_num();
     sxv_init(0, n, 0, 1, e, 0, 1000, ce_genp());
-    sx_elector(0, SX_EL_V0);
+    sx_elector(0, SxElect.V0);
     sx_select(0);
     if sx_leader(1) != l0 {
         return ce_bad(1);
     }
-    sx_elector(0, SX_EL_V1);
+    sx_elector(0, SxElect.V1);
     if sx_leader(1) != l1 {
         return ce_bad(2);
     }
@@ -311,14 +311,14 @@ fn ce_line_e() -> u64 {
     if cw_decode_cert(ce_certp(n), n) != 1 || cw_kind != VoteKind.Nullify || cw_epoch != e || cw_view != v {
         return ce_bad(3);
     }
-    if sx_elect_seed(SX_EL_V0, cw_ssig_s(), 4) != l0 || sx_elect_seed(SX_EL_V1, cw_ssig_s(), 4) != l1 {
+    if sx_elect_seed(SxElect.V0, cw_ssig_s(), 4) != l0 || sx_elect_seed(SxElect.V1, cw_ssig_s(), 4) != l1 {
         return ce_bad(4);
     }
     ce_n_e = mem_inc(ce_n_e);
     if mem_add(v, 2) < SX_W {
         if v == 1 || ce_epoch[1] != e {
-            ce_voter(1, e, SX_EL_V0);
-            ce_voter(2, e, SX_EL_V1);
+            ce_voter(1, e, SxElect.V0);
+            ce_voter(2, e, SxElect.V1);
         }
         // A nullification names no digest: the voter is handed zeros.
         ce_run(1, VoteKind.Nullify, e, v, 0, ce_zerop(), n, l0);
@@ -339,7 +339,7 @@ fn ce_line_s() -> u64 {
         return 0;
     }
     let seed = ce_certp(SX_SEEDLEN);
-    if sx_elect_seed(SX_EL_V0, seed, n) != l0 || sx_elect_seed(SX_EL_V1, seed, n) != l1 {
+    if sx_elect_seed(SxElect.V0, seed, n) != l0 || sx_elect_seed(SxElect.V1, seed, n) != l1 {
         return ce_bad(6);
     }
     ce_n_s = mem_inc(ce_n_s);
@@ -358,7 +358,7 @@ fn ce_line_z() -> u64 {
     if cw_decode_cert(ce_certp(n), n) != 1 || cw_kind != VoteKind.Finalize || cw_view != v || cw_parent != p || sx_eq(cw_payload_s(), pay, 32) != 1 {
         return ce_bad(7);
     }
-    ce_voter(3, e, SX_EL_V1);
+    ce_voter(3, e, SxElect.V1);
     ce_fin_n = 0;
     ce_run(3, VoteKind.Finalize, e, v, p, pay, n, l1);
     if ce_fin_n != 1 || ce_fin_epoch != e || ce_fin_view != v || ce_fin_len != n || n > CE_FCN {
@@ -368,7 +368,7 @@ fn ce_line_z() -> u64 {
         return ce_bad(8);
     }
     // Finalized by votes: node_finalized gets cert = 0 (the node fetches it).
-    ce_voter(3, e, SX_EL_V1);
+    ce_voter(3, e, SxElect.V1);
     sx_select(3);
     ce_fin_n = 0;
     sx_on_vote(1, VoteKind.Finalize, 1, e, v, p, pay);
@@ -377,7 +377,7 @@ fn ce_line_z() -> u64 {
     if ce_fin_n != 1 || ce_fin_len != 0 || ce_fin_view != v {
         return ce_bad(9);
     }
-    if sx_elect_seed(SX_EL_V0, cw_ssig_s(), 4) != l0 {
+    if sx_elect_seed(SxElect.V0, cw_ssig_s(), 4) != l0 {
         return ce_bad(10);
     }
     ce_n_z = mem_inc(ce_n_z);

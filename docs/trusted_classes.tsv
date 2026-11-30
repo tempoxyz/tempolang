@@ -162,7 +162,7 @@ src-tl/crypto/chacha20poly1305.tl	ct_py_jcall	jit_cpu	crypto
 src-tl/crypto/chacha20poly1305.tl	ct_cc16_jcall	jit_cpu	crypto
 src-tl/crypto/chacha20poly1305.tl	ct_pz_jcall	jit_cpu	crypto
 src-tl/crypto/ctx86.tl	cx_open	syscall	crypto
-src-tl/crypto/ctx86.tl	cx_argv1	argv	crypto
+src-tl/crypto/ctx86.tl	cx_argv	argv	crypto
 src-tl/crypto/drivers/bls_bench.tl	bb_argv	argv	crypto
 src-tl/crypto/drivers/keccak_many.tl	km_guard	syscall	crypto
 src-tl/crypto/hooks.tl	srq_flush	region_param	crypto
@@ -609,11 +609,8 @@ src-tl/net/dpeers.tl	dw_sys_send	syscall	sys
 src-tl/net/dpeers.tl	dw_sys_soerr	syscall	sys
 src-tl/net/dpeers.tl	dw_sys_accept	syscall	sys
 src-tl/net/dpeers.tl	dw_sys_poll	syscall	sys
-src-tl/net/dpeers.tl	dw_have	hook	regions
-src-tl/net/dpeers.tl	dw_get	hook	regions
-src-tl/net/dpeers.tl	dw_tx	hook	regions
 src-tl/net/dpeers.tl	dw_live	hook	regions
-src-tl/net/dpeers.tl	dw_block	hook	regions
+src-tl/net/dpeers.tl	dw_block_n	hook	regions
 src-tl/net/dpeers.tl	dw_cpw	region_param	regions
 src-tl/net/dpeers.tl	dw_gp_at	region_global	regions
 src-tl/net/dpeers.tl	dw_bld_at	region_global	regions
@@ -714,8 +711,8 @@ src-tl/node/handler_par_tail.tl	px_exec_tx	hook	regions
 src-tl/node/handler_par_tail.tl	px_hint_find	hook	regions
 src-tl/node/hex.tl	nd_alloc	arena_alloc	regions
 src-tl/node/hex.tl	nd_mmap	arena_alloc	regions
-src-tl/node/hex.tl	nd_mmap_shared	syscall	sys
-src-tl/node/hex.tl	nd_shm	syscall	sys
+src-tl/node/hex.tl	nd_map	syscall	sys
+src-tl/node/hex.tl	nd_prefault	syscall	sys
 src-tl/node/hex.tl	nd_reap	syscall	sys
 src-tl/node/import.tl	imp_logs_of	region_global	regions
 src-tl/node/import.tl	imp_rt_put	region_param	regions
@@ -726,7 +723,6 @@ src-tl/node/import.tl	imp_px_futex	futex_atomic	sys
 src-tl/node/import.tl	imp_px_proc	syscall	sys
 src-tl/node/import.tl	imp_pa_at	region_global	regions
 src-tl/node/import.tl	imp_env_read	syscall	sys
-src-tl/node/import.tl	imp_px_pop	syscall	sys
 src-tl/node/import.tl	imp_pdeath	syscall	sys
 src-tl/node/import.tl	imp_sb_commit_rec	region_global	regions
 src-tl/node/import.tl	imp_st_begin	hook	regions
@@ -843,7 +839,7 @@ src-tl/proto/mc_hc.tl	hc_qat	region_global	regions
 src-tl/proto/mc_hc.tl	hc_chat	region_global	regions
 src-tl/proto/mc_hc.tl	hc_sp	region_global	regions
 src-tl/proto/simplex_sym.tl	sy_sp	region_global	regions
-src-tl/rlp.tl	rlp_hdr	byte_loop	crypto
+src-tl/rlp.tl	rlp_at	region_param	regions
 src-tl/rlp.tl	rlp_uint	byte_loop	crypto
 src-tl/rlp.tl	rlp_bad	other	regions
 src-tl/rlp.tl	rlp_copy_from	byte_loop	crypto

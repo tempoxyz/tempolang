@@ -1,0 +1,6 @@
+mem bound 17188259554 data 128 text 1634 stack 8388608 arena 17179869184 maps 0 files 0 sites 2 trusted_sys 0 call2 0 forks 0 trusted_once 0 trusted_grow 1
+mem init 8390370 arena 0 maps 0 files 0
+mem total 17188259554
+mem why line 32 fn keep arena x1 nalloc=7+1*p0<?
+mem site line 14 bytes unbounded kind arena
+violation 215 line 39

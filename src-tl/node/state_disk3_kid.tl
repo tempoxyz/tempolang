@@ -57,13 +57,17 @@
 //
 // Checked.
 
+@deterministic;
+
 const D3C_XB = 134217728;          // the export's op buffer (private, inherited by the child)
 const D3C_PN = 1040;               // path slots at most (the table's overlay slots)
 const D3C_OB = 192;                // an op's scratch (node/state_disk3_stx.tl D3X_OB)
-const D3C_X_MOVED = 81;
-const D3C_X_HS = 82;
-const D3C_X_BAD = 83;
-const D3C_X_FULL = 84;
+enum D3cExit {
+    Moved = 81,
+    Hs,
+    Bad,
+    Full,
+}
 const D3C_WS_NONE = 18446744073709551615;
 
 // One child at a time. A token is the armed reader slot (v2e_reserve's id
@@ -241,7 +245,7 @@ fn d3c_tip() -> u64 {
 }
 
 // The op in d3c_ob (kind, its bytes n) started.
-fn d3c_op(kind: u64, n: u64) -> u64 {
+fn d3c_op(kind: D3xOp, n: u64) -> u64 {
     let o = bufaddr(d3c_ob);
     pf_zero(o, D3C_OB);
     pf_w64(o, D3C_OB, 0, kind);
@@ -311,17 +315,17 @@ fn d3c_export_list(from: u64, to: u64, sink: u64) -> u64 {
         let k = 0;
         while v != 0 && k < V3T_AVMAX fuel V3T_AVMAX {
             let e = v3t_av_ent(v);
-            if v3t_stamp(v3t_own(D3_O_KID), 1, e, ep) == 1 {
+            if v3t_stamp(v3t_own(D3Site.Kid), 1, e, ep) == 1 {
                 v3t_aget(e, b);
                 if v3t_awipe(e) != 0 {
-                    d3c_op(D3X_OPDEL, 72);
+                    d3c_op(D3xOp.Del, 72);
                     rlp_copy_from(o, D3C_OB, 16, v3t_aaddr(e), 20, 0, 20);
                     if d3c_put(sink) != 0 {
                         return 1;
                     }
                 }
                 if v3t_r(b, 112, 0) == 1 {
-                    d3c_op(D3X_OPPUT, 176);
+                    d3c_op(D3xOp.Put, 176);
                     rlp_copy_from(o, D3C_OB, 16, v3t_aaddr(e), 20, 0, 20);
                     pf_w64(o, D3C_OB, 72, v3t_r(b, 112, 8));
                     rlp_copy_from(o, D3C_OB, 80, b, 112, 16, 32);
@@ -343,8 +347,8 @@ fn d3c_export_list(from: u64, to: u64, sink: u64) -> u64 {
         let k2 = 0;
         while u != 0 && k2 < V3T_SVMAX fuel V3T_SVMAX {
             let s = v3t_sv_ent(u);
-            if v3t_stamp(v3t_own(D3_O_KID), 2, s, ep) == 1 {
-                d3c_op(D3X_OPSLOT, 168);
+            if v3t_stamp(v3t_own(D3Site.Kid), 2, s, ep) == 1 {
+                d3c_op(D3xOp.Slot, 168);
                 rlp_copy_from(o, D3C_OB, 16, v3t_aaddr(v3t_sacct(s)), 20, 0, 20);
                 rlp_copy_from(o, D3C_OB, 72, v3t_sslot32(s), 32, 0, 32);
                 v3t_sget(s, mpt_sl(o, D3C_OB, 136, 32));
@@ -574,7 +578,7 @@ fn d3c_commit(x: u64) -> u64 {
 // (81, 83, 84) when it cannot.
 fn d3c_claim(a: D3cArmed) -> u64 {
     if v3t_isown() == 1 || d3r_on != 0 || d3c_armed != 1 || d3c_slot == 0 {
-        exit(D3C_X_BAD);
+        exit(D3cExit.Bad);
     }
     d3c_kid = 1;
     // it dies with the validator (exits 79 at once if that one is gone)
@@ -589,13 +593,13 @@ fn d3c_claim(a: D3cArmed) -> u64 {
     v3t_rdhold_set();
     if d3c_can == 4 {
         // a write to the table: the owner's token halts here (92)
-        v3t_own(D3_O_KID);
-        exit(D3C_X_BAD);
+        v3t_own(D3Site.Kid);
+        exit(D3cExit.Bad);
     }
     if d3c_can == 5 && d3s_up == 1 {
         // r3's stream: its producer's token halts here (100)
-        r3_prod(D3S_P_CLOSE);
-        exit(D3C_X_BAD);
+        r3_prod(D3sProd.Close);
+        exit(D3cExit.Bad);
     }
     let t0 = r3s_now();
     let nops = d3c_xo;
@@ -668,7 +672,7 @@ fn d3c_ring_check(smin: u64, emax: u64, code: u64) -> u64 {
         d3c_wait_moved();
     }
     if d3x_ring_ok(smin, emax) == 0 {
-        exit(D3C_X_MOVED);
+        exit(D3cExit.Moved);
     }
     if code != 0 {
         exit(code);
@@ -679,23 +683,23 @@ fn d3c_ring_check(smin: u64, emax: u64, code: u64) -> u64 {
 // One op (its kind, n bytes at q) into the base: 0, or the exit code for a
 // malformed op (83) or a full overlay (84). nowipe 1: a delete's wipe
 // dropped (the canaries TL_D3C_CAN=2, TL_D3W_CAN=2).
-@span(q, n) fn d3c_op1(kind: u64, q: u64, n: u64, nowipe: u64) -> u64 {
+@span(q, n) fn d3c_op1(kind: D3xOp, q: u64, n: u64, nowipe: u64) -> u64 {
     if d3r_base_room() == 0 {
-        return D3C_X_FULL;
+        return D3cExit.Full;
     }
-    if kind == D3X_OPDEL && n >= 72 {
+    if kind == D3xOp.Del && n >= 72 {
         let wipe = 1;
         if nowipe == 1 {
             wipe = 0;
         }
         d3r_base_del(mpt_sl(q, n, 16, 20), wipe);
-    } else if kind == D3X_OPPUT && n >= 176 {
+    } else if kind == D3xOp.Put && n >= 176 {
         d3r_base_put(mpt_sl(q, n, 16, 20), pf_r64(q, n, 72), mpt_sl(q, n, 80, 32), mpt_sl(q, n, 112, 32), mpt_sl(q, n, 144, 32));
-    } else if kind == D3X_OPSLOT && n >= 168 {
+    } else if kind == D3xOp.Slot && n >= 168 {
         d3r_base_slot(mpt_sl(q, n, 16, 20), mpt_sl(q, n, 72, 32), mpt_sl(q, n, 136, 32));
-    } else if kind != D3X_OPCODE {
+    } else if kind != D3xOp.Code {
         // (a code is in the shared cache already: set before the fork)
-        return D3C_X_BAD;
+        return D3cExit.Bad;
     }
     d3c_nops[0] = wadd(d3c_nops[0], 1);
     return 0;
@@ -724,13 +728,13 @@ fn d3c_ring_apply(src: u64, pos: u64, nb: u64, nops: u64, nowipe: u64) -> u64 {
     let i = 0;
     while i < nops && i < 4294967296 fuel 4294967296 {
         if p > nb || nb - p < 16 {
-            return D3C_X_BAD;
+            return D3cExit.Bad;
         }
         d3c_get(src, wadd(pos, p), 0, 16);
-        let kind = pf_r64(o, D3C_OB, 0);
+        let kind = D3xOp(pf_r64(o, D3C_OB, 0));
         let n = pf_r64(o, D3C_OB, 8);
         if n < 16 || n > D3C_OB || n > nb - p {
-            return D3C_X_BAD;
+            return D3cExit.Bad;
         }
         d3c_get(src, wadd(pos, wadd(p, 16)), 16, n - 16);
         let rc = d3c_op1(kind, mpt_sl(o, D3C_OB, 0, n), n, nowipe);
@@ -741,7 +745,7 @@ fn d3c_ring_apply(src: u64, pos: u64, nb: u64, nops: u64, nowipe: u64) -> u64 {
         i = i + 1;
     }
     if p != nb {
-        return D3C_X_BAD;
+        return D3cExit.Bad;
     }
     return 0;
 }
@@ -752,18 +756,18 @@ fn d3c_xapply(nb: u64, nops: u64, nowipe: u64) -> u64 {
     d3c_nops[0] = 0;
     let buf = d3c_xbuf();
     if nb > D3C_XB {
-        return D3C_X_BAD;
+        return D3cExit.Bad;
     }
     let p = 0;
     let i = 0;
     while i < nops && i < 4294967296 fuel 4294967296 {
         if p > nb || nb - p < 16 {
-            return D3C_X_BAD;
+            return D3cExit.Bad;
         }
-        let kind = pf_r64(buf, D3C_XB, p);
+        let kind = D3xOp(pf_r64(buf, D3C_XB, p));
         let n = pf_r64(buf, D3C_XB, wadd(p, 8));
         if n < 16 || n > D3C_OB || n > nb - p {
-            return D3C_X_BAD;
+            return D3cExit.Bad;
         }
         let rc = d3c_op1(kind, mpt_sl(buf, D3C_XB, p, n), n, nowipe);
         if rc != 0 {
@@ -773,7 +777,7 @@ fn d3c_xapply(nb: u64, nops: u64, nowipe: u64) -> u64 {
         i = i + 1;
     }
     if p != nb {
-        return D3C_X_BAD;
+        return D3cExit.Bad;
     }
     return 0;
 }
@@ -784,7 +788,7 @@ fn d3c_xapply(nb: u64, nops: u64, nowipe: u64) -> u64 {
 fn d3c_inexact() -> u64 {
     if d3c_kid == 1 || d3w_v[7] == 1 {
         flush();
-        exit(D3C_X_HS);
+        exit(D3cExit.Hs);
     }
     return 0;
 }
@@ -888,7 +892,7 @@ fn ovl_load(p: u64, n: u64) -> u64 {
                 return IF_INVALID;
             }
             if len > 0 {
-                d3_cadd(v3t_own(D3_O_LOAD), hash, code, len, 0);
+                d3_cadd(v3t_own(D3Site.Load), hash, code, len, 0);
             }
             w = wadd(w, wadd(48, pad));
         } else {

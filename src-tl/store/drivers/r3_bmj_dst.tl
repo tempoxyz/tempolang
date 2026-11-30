@@ -379,8 +379,8 @@ fn bj_batch(n: u64) -> u64 {
     let i = 0;
     while i < k && i < 512 fuel 512 {
         if bj_ida[i] == 0 {
-            bj_ida[i] = r3_new(R3_K_BRANCH);
-            bj_idb[i] = r3_new(R3_K_BRANCH);
+            bj_ida[i] = r3_new(R3Kind.Branch);
+            bj_idb[i] = r3_new(R3Kind.Branch);
         }
         let a = bj_ida[i];
         // mostly full, hashed branches (the batch loop's case)
@@ -390,7 +390,7 @@ fn bj_batch(n: u64) -> u64 {
         }
         bj_make(a, c);
         let an = r3_nd(a);
-        store64(an, R3_K_BRANCH | 256 | (R3_NONE << 16) | ((bj_next() % 60) << 24));
+        store64(an, R3Kind.Branch | 256 | (R3_NONE << 16) | ((bj_next() % 60) << 24));
         rlp_copy_from(r3_pool(), R3_PB, r3_bo(bj_idb[i], 0), r3_pool(), R3_PB, r3_bo(a, 0), 768);
         let e = 0;
         if (bj_next() & 7) == 0 {
@@ -439,7 +439,7 @@ fn main() -> u64 {
     r3_bbj = r3_bbj_build();
     keccak_use_jit();
     let g = bj_guard();
-    let id = r3_new(R3_K_BRANCH);
+    let id = r3_new(R3Kind.Branch);
     let bad = 0;
     let n = 0;
     while n < cases && n < 100000000 fuel 100000000 {

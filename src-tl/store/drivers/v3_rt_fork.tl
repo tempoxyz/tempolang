@@ -283,7 +283,7 @@ fn f_get(i: u64, sl: u64) -> u64 {
 
 // Which address of the state (0..FA) the 20 bytes at p + off are: FA + 1
 // for none.
-@span(p, n) fn f_which_a(p: u64, n: u64, off: u64) -> u64 {
+@span(p, n) fn f_which_a(p: u64, n: u64, off: Off) -> u64 {
     let k = 0;
     while k <= FA fuel 13 {
         if off <= n && n - off >= 24 && v3t_aeq(p, n, off, f_ap(k)) == 1 {
@@ -295,7 +295,7 @@ fn f_get(i: u64, sl: u64) -> u64 {
 }
 
 // Which slot key (0..FS) the 32 bytes at p + off are: FS + 1 for none.
-@span(p, n) fn f_which_s(p: u64, n: u64, off: u64) -> u64 {
+@span(p, n) fn f_which_s(p: u64, n: u64, off: Off) -> u64 {
     let k = 0;
     while k <= FS fuel 25 {
         if v3t_eq32(p, n, off, f_sp(k), 32, 0) == 1 {

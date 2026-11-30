@@ -265,7 +265,7 @@ fn tc_recv(c: u64, fd: u64) -> u64 {
         if tc_pump(fd) == 0 {
             return U64_ALL;
         }
-        if dp_recv(c, fd, 2000) != 0 {
+        if dp_recv(c, fd, 2000) != DpErr.None {
             return U64_ALL;
         }
         if dp_id != 2 {
@@ -318,7 +318,7 @@ fn tc_dial(c: u64, seed: u64, g: u64) -> u64 {
         return 0;
     }
     let sz = (load8(b) << 8) | load8(b + 1);
-    if sz > TC_BN - 2 || sk_read_exact(fd, b + 2, sz, 2000) != 0 || rx_read_ack(c, b, sz + 2) != 0 {
+    if sz > TC_BN - 2 || sk_read_exact(fd, b + 2, sz, 2000) != 0 || rx_read_ack(c, b, sz + 2) != RxErr.None {
         return 0;
     }
     n = tc_short(dp_hello(b, c + RX_PUB));
@@ -620,7 +620,7 @@ fn tc_silent() -> u64 {
     let used = 0;
     let j = 0;
     while j < DW_MAX fuel DW_MAX {
-        if dw_st[j] == DW_AUTHW && used < DW_MAX {
+        if dw_st[j] == DwState.Authw && used < DW_MAX {
             used = used + 1;
         }
         j = j + 1;
@@ -630,7 +630,7 @@ fn tc_silent() -> u64 {
     used = 0;
     j = 0;
     while j < DW_MAX fuel DW_MAX {
-        if dw_st[j] != DW_FREE && used < DW_MAX {
+        if dw_st[j] != DwState.Free && used < DW_MAX {
             used = used + 1;
         }
         j = j + 1;
@@ -717,7 +717,7 @@ fn tc_outbound() -> u64 {
     let b = tc_b;
     let ok = tc_pump(fd) == 1 && sk_read_exact(fd, b, 2, 2000) == 0;
     let sz = (load8(b) << 8) | load8(b + 1);
-    ok = ok && sz <= TC_BN - 2 && sk_read_exact(fd, b + 2, sz, 2000) == 0 && rx_read_auth(c, b, sz + 2) == 0;
+    ok = ok && sz <= TC_BN - 2 && sk_read_exact(fd, b + 2, sz, 2000) == 0 && rx_read_auth(c, b, sz + 2) == RxErr.None;
     tc_check(ok && dw_eq(c + RX_RPUB, bufaddr(dw_pub), 64) == 1, 44);
     tc_key(bufaddr(tc_rnd), 79);
     let n = rx_ack(c, bufaddr(tc_rnd), 50);

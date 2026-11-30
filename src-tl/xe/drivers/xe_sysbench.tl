@@ -87,7 +87,7 @@ fn xb_num(i: u64, def: u64) -> u64 {
     return v;
 }
 
-@total fn xb_halt() -> u64 {
+@halts("halt primitive: stops the process") fn xb_halt() -> ! {
     let c: u64 = XB_HALT;
     exit(c);
     return 0;
@@ -102,14 +102,14 @@ fn xb_num(i: u64, def: u64) -> u64 {
 }
 
 // p[i..i + 8) as a u64, and its store: checked against the span.
-@total @span(p, n) fn xb_r64(p: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn xb_r64(p: u64, n: u64, i: u64) -> u64 {
     if i > n || n - i < 8 {
         return xb_halt();
     }
     return load64(p + i);
 }
 
-@total @span(p, n) fn xb_w64(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn xb_w64(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i > n || n - i < 8 {
         return xb_halt();
     }
@@ -118,7 +118,7 @@ fn xb_num(i: u64, def: u64) -> u64 {
 }
 
 // base + off as a span of k bytes inside the span (base, n).
-@trusted("base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes") @span(base, n, return, k) fn xb_sl(base: u64, n: u64, off: u64, k: u64) -> u64 {
+@trusted("base maps n bytes (its declared span); off <= n and k <= n - off are checked (halts otherwise), so base + off maps k bytes") @span(base, n, return, k) fn xb_sl(base: u64, n: u64, off: Off, k: u64) -> u64 {
     if off > n || k > n - off {
         return xb_halt();
     }
@@ -236,13 +236,13 @@ fn xb_pages(pg: u64) -> u64 {
     return 0;
 }
 
-fn xb_got(g: u64) -> u64 {
+fn xb_got(g: XoGot) -> u64 {
     xb_ps(xb_k_got, 8);
-    if g == XO_GOT_HUGETLB {
+    if g == XoGot.HugeTlb {
         xb_ps(xb_s_htlb, 8);
-    } else if g == XO_GOT_THP {
+    } else if g == XoGot.Thp {
         xb_ps(xb_s_thp, 8);
-    } else if g == XO_GOT_4K {
+    } else if g == XoGot.Small4K {
         xb_ps(xb_s_4k, 8);
     } else {
         xb_ps(xb_s_plain, 8);
@@ -465,7 +465,7 @@ fn xb_hugekb() -> u64 {
     return err;
 }
 
-fn xb_probe_line(na: u64, pg: u64, got: u64, cell: u64, mode: u64, ns100: u64, hkb: u64, err: u64) -> u64 {
+fn xb_probe_line(na: u64, pg: u64, got: XoGot, cell: u64, mode: u64, ns100: u64, hkb: u64, err: u64) -> u64 {
     xb_ps(xb_s_head, 16);
     xb_ps(xb_s_probe, 8);
     xb_ps(xb_k_size, 8);
@@ -651,7 +651,7 @@ var xb_bfail: u64;
     return coll;
 }
 
-fn xb_bal_line(na: u64, pg: u64, got: u64, w: u64, hot: u64, mode: u64, ns100: u64, hkb: u64, err: u64) -> u64 {
+fn xb_bal_line(na: u64, pg: u64, got: XoGot, w: u64, hot: u64, mode: u64, ns100: u64, hkb: u64, err: u64) -> u64 {
     xb_ps(xb_s_head, 16);
     xb_ps(xb_s_bal, 8);
     xb_ps(xb_k_size, 8);
@@ -787,7 +787,7 @@ fn xb_bal() -> u64 {
 
 // Polls the word at sh[off] until it is at least v; its value. PAUSE 1:
 // one xo_pause per poll.
-@span(sh, shb) fn xb_until(sh: u64, shb: u64, off: u64, v: u64, pause: u64) -> u64 {
+@span(sh, shb) fn xb_until(sh: u64, shb: u64, off: Off, v: u64, pause: u64) -> u64 {
     let x = xb_r64(sh, shb, off);
     let k = 0;
     while x < v && k < XB_SPIN fuel XB_SPIN {
@@ -1193,7 +1193,7 @@ fn xb_fault() -> u64 {
     xo_unmap(c, n, xo_got);
     // hugetlb, when reserved: populate one, first-touch another
     let d = xo_map(n, XO_HUGETLB);
-    if xo_got == XO_GOT_HUGETLB {
+    if xo_got == XoGot.HugeTlb {
         t0 = xo_now();
         xo_populate(d, n);
         t1 = xo_now();
@@ -1201,7 +1201,7 @@ fn xb_fault() -> u64 {
     }
     xo_unmap(d, n, xo_got);
     let e = xo_map(n, XO_HUGETLB);
-    if xo_got == XO_GOT_HUGETLB {
+    if xo_got == XoGot.HugeTlb {
         t0 = xo_now();
         xb_touch(e, n);
         t1 = xo_now();

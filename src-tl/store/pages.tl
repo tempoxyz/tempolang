@@ -55,10 +55,22 @@
 // owner[0..4) path[0..4); a lookup bisects to the last key8 <= the key's and
 // reads that page (equal key8s step back by the page's own first key).
 
-const PF_FS = 1;
-const PF_FA = 2;
-const PF_FP = 3;
-const PF_TP = 4;
+enum PageKind {
+    Fs = 1,
+    Fa,
+    Fp,
+    Tp,
+    // datadir v2 page kinds (store/v2.tl): code chunks, top-table summaries,
+    // index chunks and the meta chain. Their payload is the v2 engine's; a page
+    // of any kind has the same header, seal and checksum.
+    Code,
+    Tt,
+    Ix,
+    Meta,
+}
+
+@deterministic;
+
 const PF_HDR = 48;
 const PF_FPH = 80;
 const PF_TPH = 88;
@@ -74,31 +86,24 @@ const PF_IE = 16;
 const PF_REC = 70;
 const PF_PAY = 560;
 const PF_LMAX = 1099511627776;
-// datadir v2 page kinds (store/v2.tl): code chunks, top-table summaries,
-// index chunks and the meta chain. Their payload is the v2 engine's; a page
-// of any kind has the same header, seal and checksum.
-const PF_CODE = 5;
-const PF_TT = 6;
-const PF_IX = 7;
-const PF_META = 8;
 const PF_FS_BIS = 1;
 const PF_FS_PRE = 2;
 
 // --- bytes --------------------------------------------------------------------
 
-@total fn pf_halt(code: u64) -> u64 {
+@halts("halt primitive: stops the process") fn pf_halt(code: u64) -> ! {
     exit(code);
     return 0;
 }
 
-@total @span(p, n) fn pf_r8(p: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn pf_r8(p: u64, n: u64, i: u64) -> u64 {
     if i >= n {
         return pf_halt(PF_HALT);
     }
     return load8(p + i);
 }
 
-@total @span(p, n) fn pf_w8(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn pf_w8(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n {
         return pf_halt(PF_HALT);
     }
@@ -106,14 +111,14 @@ const PF_FS_PRE = 2;
     return 0;
 }
 
-@total @span(p, n) fn pf_r16(p: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn pf_r16(p: u64, n: u64, i: u64) -> u64 {
     if i >= n || n - i < 2 {
         return pf_halt(PF_HALT);
     }
     return load8(p + i) | (load8(p + i + 1) << 8);
 }
 
-@total @span(p, n) fn pf_w16(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn pf_w16(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n || n - i < 2 {
         return pf_halt(PF_HALT);
     }
@@ -124,7 +129,7 @@ const PF_FS_PRE = 2;
 
 // p[i..i + 4) as a little-endian u32: one word load when 8 bytes from i
 // are inside the span (x86-64 is little-endian), else the bytes.
-@total @span(p, n) fn pf_r32(p: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn pf_r32(p: u64, n: u64, i: u64) -> u64 {
     if i >= n || n - i < 4 {
         return pf_halt(PF_HALT);
     }
@@ -134,7 +139,7 @@ const PF_FS_PRE = 2;
     return load8(p + i) | (load8(p + i + 1) << 8) | (load8(p + i + 2) << 16) | (load8(p + i + 3) << 24);
 }
 
-@total @span(p, n) fn pf_w32(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn pf_w32(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i >= n || n - i < 4 {
         return pf_halt(PF_HALT);
     }
@@ -146,7 +151,7 @@ const PF_FS_PRE = 2;
 }
 
 // v as 8 little-endian bytes at p[i..i + 8).
-@total @span(p, n) fn pf_w64(p: u64, n: u64, i: u64, v: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn pf_w64(p: u64, n: u64, i: u64, v: u64) -> u64 {
     if i > n || n - i < 8 {
         if i < n && n - i >= 4 {
             pf_w32(p, n, i, v & 0xFFFFFFFF);
@@ -158,7 +163,7 @@ const PF_FS_PRE = 2;
 }
 
 // p[i..i + 8) as a little-endian u64: one word load.
-@total @span(p, n) fn pf_r64(p: u64, n: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(p, n) fn pf_r64(p: u64, n: u64, i: u64) -> u64 {
     if i > n || n - i < 8 {
         return pf_halt(PF_HALT);
     }
@@ -277,7 +282,7 @@ const PF_FS_PRE = 2;
 }
 
 // Nibble i (< 64) of the 32-byte key k.
-@total @span(k, 32) fn pf_nib(k: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(k, 32) fn pf_nib(k: u64, i: u64) -> u64 {
     if i >= 64 {
         return pf_halt(PF_HALT);
     }
@@ -340,7 +345,7 @@ const PF_FS_PRE = 2;
 }
 
 // Seal: generation and checksum.
-@total @span(pg, psz) fn pf_seal(pg: u64, psz: u64, gen: u64) -> u64 {
+@halts("unreviewed") @span(pg, psz) fn pf_seal(pg: u64, psz: u64, gen: u64) -> u64 {
     if pf_psz_ok(psz) == 0 {
         return pf_halt(PF_HALT);
     }
@@ -373,9 +378,9 @@ const PF_FS_PRE = 2;
 
 // Bytes in use: header, entries and directory (FS, FA) or nodes (TP, FP).
 @total @span(pg, psz) fn pf_used(pg: u64, psz: u64) -> u64 {
-    let k = pf_r8(pg, psz, 0);
+    let k = PageKind(pf_r8(pg, psz, 0));
     let u = pf_end(pg, psz);
-    if k == PF_FS || k == PF_FA {
+    if k == PageKind.Fs || k == PageKind.Fa {
         u = u + 2 * pf_n(pg, psz);
     }
     return u;
@@ -397,7 +402,7 @@ var pf_raw0: [u8; 32];       // zero: pf_fs_add's raw slot
     if mode > 3 {
         return pf_halt(PF_HALT);
     }
-    pf_page_init(pg, psz, PF_FS, mode, PF_HDR, owner);
+    pf_page_init(pg, psz, PageKind.Fs, mode, PF_HDR, owner);
     return 0;
 }
 
@@ -482,7 +487,7 @@ var pf_raw0: [u8; 32];       // zero: pf_fs_add's raw slot
 
 // Decode the FS entry at off against base (the previous or first key, by
 // the page's mode) to key and val (32 bytes each): its size, or PF_BAD.
-@total @span(pg, psz, base, 32, key, 32, val, 32) fn pf_fs_ent(pg: u64, psz: u64, off: u64, end: u64, base: u64, key: u64, val: u64) -> u64 {
+@total @span(pg, psz, base, 32, key, 32, val, 32) fn pf_fs_ent(pg: u64, psz: u64, off: Off, end: u64, base: u64, key: u64, val: u64) -> u64 {
     if end > psz || off >= end {
         return PF_BAD;
     }
@@ -529,7 +534,7 @@ var pf_raw0: [u8; 32];       // zero: pf_fs_add's raw slot
 // pf_fs_decode to rsz-byte records (64, or 96: the raw slot at 64, zero on
 // a page without preimages).
 @span(pg, psz, out, ocap) fn pf_fs_decode_r(pg: u64, psz: u64, out: u64, ocap: u64, rsz: u64) -> u64 {
-    if pf_page_ok(pg, psz, PF_FS) == 0 {
+    if pf_page_ok(pg, psz, PageKind.Fs) == 0 {
         return PF_BAD;
     }
     return pf_fs_decode_v(pg, psz, out, ocap, rsz);
@@ -540,7 +545,7 @@ var pf_raw0: [u8; 32];       // zero: pf_fs_add's raw slot
 // checksum again. Entries decode straight into their records; the order
 // check compares each key with the previous record's.
 @span(pg, psz, out, ocap) fn pf_fs_decode_v(pg: u64, psz: u64, out: u64, ocap: u64, rsz: u64) -> u64 {
-    if pf_psz_ok(psz) == 0 || pf_r8(pg, psz, 0) != PF_FS {
+    if pf_psz_ok(psz) == 0 || pf_r8(pg, psz, 0) != PageKind.Fs {
         return PF_BAD;
     }
     if rsz != PF_DE && rsz != 96 {
@@ -676,7 +681,7 @@ var pf_raw0: [u8; 32];       // zero: pf_fs_add's raw slot
 // --- FP -------------------------------------------------------------------------
 
 @span(pg, psz, owner, 32, first, 32) fn pf_fp_init(pg: u64, psz: u64, owner: u64, first: u64) -> u64 {
-    pf_page_init(pg, psz, PF_FP, 0, PF_FPH, owner);
+    pf_page_init(pg, psz, PageKind.Fp, 0, PF_FPH, owner);
     rlp_copy_from(pg, psz, PF_HDR, first, 32, 0, 32);
     return 0;
 }
@@ -700,7 +705,7 @@ var pf_raw0: [u8; 32];       // zero: pf_fs_add's raw slot
 // Decode FP page pg to out (32-byte raw keys, left-padded): the count, or
 // PF_BAD.
 @span(pg, psz, out, ocap) fn pf_fp_decode(pg: u64, psz: u64, out: u64, ocap: u64) -> u64 {
-    if pf_page_ok(pg, psz, PF_FP) == 0 {
+    if pf_page_ok(pg, psz, PageKind.Fp) == 0 {
         return PF_BAD;
     }
     let n = pf_n(pg, psz);
@@ -736,7 +741,7 @@ var pf_ab: [u8; 32];
 
 @span(pg, psz) fn pf_fa_init(pg: u64, psz: u64) -> u64 {
     pf_zero(bufaddr(pf_ab), 32);
-    pf_page_init(pg, psz, PF_FA, 0, PF_HDR, bufaddr(pf_ab));
+    pf_page_init(pg, psz, PageKind.Fa, 0, PF_HDR, bufaddr(pf_ab));
     return 0;
 }
 
@@ -752,7 +757,7 @@ var pf_ab: [u8; 32];
 }
 
 // The size of the FA entry for record a after sp shared key bytes.
-@total @span(a, PF_AR) fn pf_fa_esz(a: u64, sp: u64) -> u64 {
+@halts("unreviewed") @span(a, PF_AR) fn pf_fa_esz(a: u64, sp: u64) -> u64 {
     if sp > 32 {
         return pf_halt(PF_HALT);
     }
@@ -844,7 +849,7 @@ var pf_ab: [u8; 32];
 
 // Decode the FA entry at off (after the previous key in pf_dp) to the
 // record a: its size, or PF_BAD.
-@span(pg, psz, a, PF_AR) fn pf_fa_ent(pg: u64, psz: u64, off: u64, end: u64, a: u64) -> u64 {
+@span(pg, psz, a, PF_AR) fn pf_fa_ent(pg: u64, psz: u64, off: Off, end: u64, a: u64) -> u64 {
     if end > psz || off >= end {
         return PF_BAD;
     }
@@ -917,7 +922,7 @@ var pf_ab: [u8; 32];
 // Decode every entry of FA page pg to out (PF_AR-byte records): the count,
 // or PF_BAD.
 @span(pg, psz, out, ocap) fn pf_fa_decode(pg: u64, psz: u64, out: u64, ocap: u64) -> u64 {
-    if pf_page_ok(pg, psz, PF_FA) == 0 {
+    if pf_page_ok(pg, psz, PageKind.Fa) == 0 {
         return PF_BAD;
     }
     return pf_fa_decode_v(pg, psz, out, ocap);
@@ -925,7 +930,7 @@ var pf_ab: [u8; 32];
 
 // pf_fa_decode of a page whose kind and checksum the caller checked.
 @span(pg, psz, out, ocap) fn pf_fa_decode_v(pg: u64, psz: u64, out: u64, ocap: u64) -> u64 {
-    if pf_psz_ok(psz) == 0 || pf_r8(pg, psz, 0) != PF_FA {
+    if pf_psz_ok(psz) == 0 || pf_r8(pg, psz, 0) != PageKind.Fa {
         return PF_BAD;
     }
     let n = pf_n(pg, psz);
@@ -980,7 +985,7 @@ var pf_ab: [u8; 32];
 }
 
 // Entry i of the index ix[0..cap): key8, page id, checksum.
-@total @span(ix, cap) fn pf_ix_put(ix: u64, cap: u64, i: u64, key8: u64, pid: u64, cs: u64) -> u64 {
+@halts("unreviewed") @span(ix, cap) fn pf_ix_put(ix: u64, cap: u64, i: u64, key8: u64, pid: u64, cs: u64) -> u64 {
     if i >= cap / PF_IE {
         return pf_halt(PF_HALT);
     }
@@ -990,21 +995,21 @@ var pf_ab: [u8; 32];
     return 0;
 }
 
-@total @span(ix, cap) fn pf_ix_key(ix: u64, cap: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(ix, cap) fn pf_ix_key(ix: u64, cap: u64, i: u64) -> u64 {
     if i >= cap / PF_IE {
         return pf_halt(PF_HALT);
     }
     return pf_r64(ix, cap, i * PF_IE);
 }
 
-@total @span(ix, cap) fn pf_ix_pid(ix: u64, cap: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(ix, cap) fn pf_ix_pid(ix: u64, cap: u64, i: u64) -> u64 {
     if i >= cap / PF_IE {
         return pf_halt(PF_HALT);
     }
     return pf_r32(ix, cap, i * PF_IE + 8);
 }
 
-@total @span(ix, cap) fn pf_ix_cs(ix: u64, cap: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(ix, cap) fn pf_ix_cs(ix: u64, cap: u64, i: u64) -> u64 {
     if i >= cap / PF_IE {
         return pf_halt(PF_HALT);
     }
@@ -1013,7 +1018,7 @@ var pf_ab: [u8; 32];
 
 // The last of the n entries with key8 <= k (0 when none is): the page a key
 // would be in; callers step back over equal key8s by the page's first key.
-@total @span(ix, cap) fn pf_ix_find(ix: u64, cap: u64, n: u64, k: u64) -> u64 {
+@halts("unreviewed") @span(ix, cap) fn pf_ix_find(ix: u64, cap: u64, n: u64, k: u64) -> u64 {
     if n > cap / PF_IE {
         return pf_halt(PF_HALT);
     }
@@ -1036,7 +1041,7 @@ var pf_ab: [u8; 32];
 }
 
 // The first of the n entries with key8 >= k (n when none is).
-@total @span(ix, cap) fn pf_ix_lower(ix: u64, cap: u64, n: u64, k: u64) -> u64 {
+@halts("unreviewed") @span(ix, cap) fn pf_ix_lower(ix: u64, cap: u64, n: u64, k: u64) -> u64 {
     if n > cap / PF_IE {
         return pf_halt(PF_HALT);
     }
@@ -1092,7 +1097,7 @@ var pf_root0: [u8; 32];
 
 // The RLP string of the hex-prefix encoding of nibbles [s, 64) of key k
 // (leaf) at buf[off..]: its length.
-@span(buf, cap, k, 32) fn pf_hp_key(buf: u64, cap: u64, off: u64, k: u64, s: u64) -> u64 {
+@span(buf, cap, k, 32) fn pf_hp_key(buf: u64, cap: u64, off: Off, k: u64, s: u64) -> u64 {
     if s > 64 {
         return pf_halt(PF_HALT);
     }
@@ -1114,7 +1119,7 @@ var pf_root0: [u8; 32];
 }
 
 // The same for pf_path's nibbles [s, t) (an extension).
-@span(buf, cap) fn pf_hp_path(buf: u64, cap: u64, off: u64, s: u64, t: u64) -> u64 {
+@span(buf, cap) fn pf_hp_path(buf: u64, cap: u64, off: Off, s: u64, t: u64) -> u64 {
     if s > t || t > 64 {
         return pf_halt(PF_HALT);
     }
@@ -1302,7 +1307,7 @@ var pf_town: [u8; 32];
     let e = pf_tb_end;
     if np == 0 || e > psz || sz > psz - e {
         let pn0 = mpt_sl(tb, tcap, wmul(np, psz), psz);
-        pf_page_init(pn0, psz, PF_TP, pf_tb_fl, PF_TPH, bufaddr(pf_town));
+        pf_page_init(pn0, psz, PageKind.Tp, pf_tb_fl, PF_TPH, bufaddr(pf_town));
         pf_w8(pn0, psz, 48, d);
         let i = 0;
         while i < d && i < 64 fuel 64 {
@@ -1503,7 +1508,7 @@ var pf_hc: [u8; 32];
 // the hash rebuilt from the pages below it and the leaves, every page's
 // checksum, position and path; pf_mis counts what differs.
 var pf_tv_pg: u64;
-var pf_tv_off: u64;
+var pf_tv_off: Off;
 var pf_tv_left: u64;
 var pf_tv_np: u64;
 var pf_tv_li: u64;
@@ -1533,7 +1538,7 @@ var pf_tv_psz: u64;
             return PF_BAD;
         }
         let pv0 = mpt_sl(tb, tcap, wmul(pf_tv_pg, psz), psz);
-        if pf_page_ok(pv0, psz, PF_TP) == 0 {
+        if pf_page_ok(pv0, psz, PageKind.Tp) == 0 {
             return PF_BAD;
         }
         if pf_r8(pv0, psz, 48) != d {

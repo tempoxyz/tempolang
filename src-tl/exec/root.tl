@@ -5,6 +5,8 @@
 // Storage is walked straight over state.tl's slot table (sx_ent, as
 // sto_slot does, but in one pass per account instead of one per slot).
 
+@deterministic;
+
 var er_b: [u8; 160];      // address || balance || code hash || slot key || value
 var er_ready: u64;
 
@@ -63,7 +65,7 @@ fn er_init() -> u64 {
     return sr_begin();
 }
 
-@trusted("store/state_root.tl's sr_account: 20- and 32-byte arguments in er_b") fn er_sr_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: u64) -> u64 {
+@trusted("store/state_root.tl's sr_account: 20- and 32-byte arguments in er_b") fn er_sr_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
     return sr_account(addr20, nonce, bal32, codehash32);
 }
 

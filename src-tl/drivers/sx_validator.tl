@@ -608,7 +608,7 @@ var vd_share: [u8; 32];
 const VD_DCAP = 1048576;
 var vd_dbuf: [u8; VD_DCAP];
 
-fn vd_die(code: u64) -> u64 {
+fn vd_die(code: u64) -> ! {
     na_eputs(bufaddr(vd_m_die), 32);
     na_enum(code);
     na_eput(10);
@@ -659,20 +659,6 @@ fn vd_die(code: u64) -> u64 {
         i = i + 1;
     }
     return U64_ALL;
-}
-
-// The n hex digits at s decoded into dst (dn bytes); the bytes written.
-@span(s, n, dst, dn) @pre(dn <= 1048576) fn vd_unhex(s: u64, n: u64, dst: u64, dn: u64) -> u64 {
-    let k = 0;
-    while k < dn fuel 1048576 {
-        let q = 2 * k;
-        if q >= n || n - q < 2 {
-            break;
-        }
-        store8(dst + k, (na_nib(load8(s + q)) * 16 + na_nib(load8(s + q + 1))) & 255);
-        k = k + 1;
-    }
-    return k;
 }
 
 // --- blocks (channel 3): the RLP execution block, TempoHeader ---------------
@@ -1325,6 +1311,8 @@ fn vd_seed_drain(now: u64) -> u64 {
 // once we hold the view's notarization); val_glue adds the rest.
 var vd_tr: u64;
 var vd_trts: [u8; 16];
+// The driver's world seam (tl0c/det.tl): its clock read.
+world sx_validator_os { clock: vd_clock; }
 @total @span(ts, 16) fn vd_clock(ts: u64) -> u64 {
     return syscall6(228, 0, ts, 0, 0, 0, 0);
 }
@@ -1708,7 +1696,7 @@ var vd_dv_last: u64;
     return mem_sl(rv_sy_digg(), RV_SY_DIGN, wsub(rv_sy_d, rv_sy_digg()), 32);
 }
 
-fn vd_sync(now: u64) -> u64 {
+@run(report) fn vd_sync(now: u64) -> u64 {
     if vd_sy_later != 0 && vd_sy_later <= vd_epoch {
         vd_sy_later = 0;
         node_sync_later(vd_epoch, 0, now);
@@ -2029,7 +2017,7 @@ fn vd_dv_tick(max: u64) -> u64 {
     return 0;
 }
 
-@span(b, n) fn vd_on_block(now: u64, b: u64, n: u64) -> u64 {
+@run @span(b, n) fn vd_on_block(now: u64, b: u64, n: u64) -> u64 {
     let e = sb_next % VD_NB;
     sb_len[e] = 0;
     if sb_parse(e, b, n) == 0 {
@@ -2552,7 +2540,7 @@ fn vd_not_next() -> u64 {
         vd_sp_v[spi] = 0;
         spi = spi + 1;
     }
-    sx_elector(0, SX_EL_V1);
+    sx_elector(0, SxElect.V1);
     let pnb = wmul(n, 32);
     sx_participants(0, mem_sl(pset, pn, 1, pnb), pnb);
     sx_now[0] = now;
@@ -2701,7 +2689,7 @@ fn vd_transition(now: u64, c: u64) -> u64 {
             ok = 1;
             ep_cpy(dk_share_m(), bufaddr(vd_share), 32);
         }
-        dk_why = DK_W_ROUND;
+        dk_why = DkWhy.Round;
     } else {
         let ocn = ep_o_cn;
         let opn2088 = ep_o_playersn;
@@ -3240,7 +3228,7 @@ fn main() -> u64 {
     if xl / 2 > VD_OCAP {
         vd_die(3);
     }
-    let un = vd_unhex(x, xn, bufaddr(vd_cur), VD_OCAP);
+    let un = na_unhex(x, xn, bufaddr(vd_cur), VD_OCAP);
     if un > VD_OCAP {
         vd_die(3);
         return 0;
@@ -3307,7 +3295,10 @@ fn main() -> u64 {
             if shn < 68 {
                 vd_die(5);
             }
-            vd_unhex(sh + 2, 66, raw, 40);
+            // a share file whose key is not 33 bytes of hex is refused
+            if na_unhex(sh + 2, 66, raw, 40) != 33 {
+                vd_die(5);
+            }
             if load8(raw) != gme {
                 vd_die(6);
             }
@@ -3621,3 +3612,4 @@ fn main() -> u64 {
     }
     return 0;
 }
+@halts("a test or tool: bad input or a failed check stops it");

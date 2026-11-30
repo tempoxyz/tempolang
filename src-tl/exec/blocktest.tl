@@ -30,6 +30,8 @@
 // rejected as expected, "REJECT <network> <name> block <i> <reason> | <the
 // fixture's expectException>". Prefix bt_.
 
+@deterministic;
+
 var bt_pool: [u8; 256] = "network|genesisRLP|blocks|rlp|postState|postStateHash|lastblockhash|config|chainid|blobSchedule|target|max|baseFeeUpdateFraction|BPO1|BPO2|BPO3|BPO4|";
 const BK_NETWORK = 45;      // after statetest.tl's 45 names
 const BK_GENESIS = 46;
@@ -144,7 +146,7 @@ const BT_EXMAX = 17293822569102704639;  // 2^64 - 2^60 - 1: excess blob gas belo
 var bt_pass: u64;
 var bt_fail: u64;
 var bt_skip: u64;
-var bt_chainid: u64;
+var bt_chainid: ChainId;
 var bt_fa: u64;             // fork before the transition (or the only one)
 var bt_fb: u64;             // fork from timestamp 15000 on
 var bt_target: [u64; 8];    // blob schedule per fork id
@@ -455,7 +457,7 @@ fn bt_names_init() -> u64 {
 }
 
 // Flips bits x of header byte o.
-@total @pre(o < H_SIZE && x <= 255) fn bt_hflip(h: u64, o: u64, x: u64) -> u64 {
+@halts("unreviewed") @pre(o < H_SIZE && x <= 255) fn bt_hflip(h: u64, o: u64, x: u64) -> u64 {
     let v = bt_hld8(h, o) ^ x;
     if v > 255 { rt_fatal(99); return 0; }
     return bt_hst8(h, o, v);
@@ -465,7 +467,7 @@ fn bt_names_init() -> u64 {
     return bt_wp() + 32 * k;
 }
 
-@total @span(d, n) fn bt_zero(d: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(d, n) fn bt_zero(d: u64, n: u64) -> u64 {
     if n > 1099511627776 { rt_fatal(99); return 0; }
     let nw = n / 8;
     let k = 0;
@@ -481,7 +483,7 @@ fn bt_names_init() -> u64 {
     return 0;
 }
 
-@total @span(a, n, b, n) fn bt_eq(a: u64, b: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(a, n, b, n) fn bt_eq(a: u64, b: u64, n: u64) -> u64 {
     if n > 1099511627776 { rt_fatal(99); return 0; }
     let i = 0;
     while i < n fuel 1099511627776 {
@@ -493,7 +495,7 @@ fn bt_names_init() -> u64 {
     return 1;
 }
 
-@total @span(a, n) fn bt_is_zero(a: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(a, n) fn bt_is_zero(a: u64, n: u64) -> u64 {
     if n > 1099511627776 { rt_fatal(99); return 0; }
     let i = 0;
     while i < n fuel 1099511627776 {
@@ -514,7 +516,7 @@ fn bt_names_init() -> u64 {
 // ---- network and fork ids ----
 
 // Fork id of the name p[off..off + n] (p a span of l bytes), or BF_NONE.
-@total @span(p, l) fn bt_fork_named(p: u64, l: u64, off: u64, n: u64) -> u64 {
+@halts("unreviewed") @span(p, l) fn bt_fork_named(p: u64, l: u64, off: Off, n: u64) -> u64 {
     if n >= 64 { return BF_NONE; }
     if off >= BT_LEN { rt_fatal(99); return 0; }
     let i = 0;
@@ -555,7 +557,7 @@ fn bt_names_init() -> u64 {
 }
 
 // Byte i of the l-byte span p (i < l; halts otherwise).
-@total @span(p, l) fn bt_at(p: u64, l: u64, i: u64) -> u64 {
+@halts("unreviewed") @span(p, l) fn bt_at(p: u64, l: u64, i: u64) -> u64 {
     if i >= l { rt_fatal(99); return 0; }
     return st_ld8(p, l, i);
 }
@@ -607,7 +609,7 @@ fn bt_network(n: u64) -> u64 {
     return 0;
 }
 
-@total fn bt_fork_at(ts: u64) -> u64 {
+@total fn bt_fork_at(ts: Timestamp) -> u64 {
     if ts >= 15000 {
         return bt_fb;
     }
@@ -679,7 +681,7 @@ fn bt_config(test: u64) -> u64 {
 // ---- header ----
 
 // Offset of 32-byte hash field i, or H_SIZE when field i is not one.
-@total fn bt_hash_off(i: u64) -> u64 {
+@total fn bt_hash_off(i: u64) -> Off {
     if i == 0 { return H_PARENT; }
     if i == 1 { return H_OMMERS; }
     if i == 3 { return H_STATE; }
@@ -992,7 +994,7 @@ fn bt_recover(n: u64, y: u64) -> u64 {
 
 // Writes the header of a list of len payload bytes at dst (an mmap'd buffer:
 // it is built in bt_hb and copied, as rlp_copy copies payloads); its length.
-@span(buf, cap) fn bt_put_lhdr(buf: u64, cap: u64, o: u64, len: u64) -> u64 {
+@span(buf, cap) fn bt_put_lhdr(buf: u64, cap: u64, o: u64, len: Len) -> u64 {
     let h = rlp_put_hdr_s(bt_hb, BT_HB, 0, 0xc0, len);
     if h > 9 { rt_fatal(99); return 0; }
     rlp_copy_from(buf, cap, o, bt_hb, BT_HB, 0, h);
@@ -1352,13 +1354,13 @@ fn bt_syscall(aw: u64, d: u64, n: u64, fork: u64, checked: u64) -> u64 {
     w_zero(zero);
     let tcl = sx_clen[t];
     let st = ev_exec_frame(EV_REC, ev_sxcode(t, tcl), tcl, t, sys, zero, d, n, 0, BT_SYS_GAS, 0);
-    if st != EV_OK {
+    if st != EvStatus.Ok {
         jr_revert(0);
     }
     lg_sync();
     sx_tx_end();
     lg_reset();
-    if checked && st != EV_OK {
+    if checked && st != EvStatus.Ok {
         return 1;
     }
     return 0;
@@ -1699,13 +1701,13 @@ fn bt_root(m: u64, out: u64) -> u64 {
             bt_errn = evm_unsupported;
             return bt_fail_blk(BE_UNSUPPORTED);
         }
-        if r != 0 {
+        if r != TxErr.None {
             bt_errn = r;
             return bt_fail_blk(BE_TXERR);
         }
         cum = wadd(cum, tz_gas_used);
         cumblob = cumblob + bg;
-        if bt_receipt(i, tz_status == EV_OK, cum, f) != 0 {
+        if bt_receipt(i, tz_status == EvStatus.Ok, cum, f) != 0 {
             return bt_fail_blk(BE_DEPOSIT);
         }
         lg_reset();
@@ -2003,7 +2005,7 @@ fn bt_run_test(test: u64) -> u64 {
     return 0;
 }
 
-fn bt_main() -> u64 {
+@nondeterministic("the blocktest command's entry: reads argc to choose the why, count or mutants mode; the tests it runs come from stdin and every function it calls is checked") fn bt_main() -> u64 {
     exec_init();
     er_init();
     j_init();
@@ -2494,3 +2496,4 @@ fn bt_mutants() -> u64 {
     return sha256_to(src, n, dst);
 }
 
+@kinds("compares BE_, BK_ kinds as numbers: those families are not enums yet");

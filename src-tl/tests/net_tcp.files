@@ -1,5 +1,6 @@
 rt.tl world/os.tl
 lib/mem.tl
+lib/layout.tl
 sys.tl
 crypto/blake3.tl
 crypto/transcript.tl

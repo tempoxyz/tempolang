@@ -739,7 +739,7 @@ var lpa_o: [u8; 4] = "-o";
     lpa_sent = sent + r; return 0;
 }
 // Called in fork child only; all pointers/argv are prepared before fork.
-fn lp_age_child(exe: u64, slavepath: u64) -> u64 {
+fn lp_age_child(exe: u64, slavepath: u64) -> ! {
     sys_close(lpa_master); sys_close(lpa_ctl);
     if lp_bad(lp_scalar_abi(112, 0, 0, 0)) { exit(126); }
     // Session leader explicitly acquires this terminal, never caller's tty.
@@ -905,3 +905,4 @@ fn lp_age(age: u64, source: u64, output: u64, secret: u64, secret_n: u64) -> u64
     lp_age_erase(secret_n);
     return result;
 }
+@halts("startup: a bad flag or environment stops the launcher");

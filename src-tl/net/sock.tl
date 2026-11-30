@@ -151,7 +151,7 @@ world sock {
     let ns = load64(bufaddr(sk_ts) + 8);
     return s * 1000000 + ns / 1000;
 }
-fn sk_now_ms() -> u64 { return sk_now_us() / 1000; }
+fn sk_now_ms() -> Millis { return sk_now_us() / 1000; }
 
 @trusted("getrandom(2) loop into the caller's buffer buf..buf+n") fn sk_random(buf: u64, n: u64) -> u64 {
     let k = 0;
@@ -165,11 +165,14 @@ fn sk_now_ms() -> u64 { return sk_now_us() / 1000; }
     return 0;
 }
 
-@total fn sk_sleep_ms(ms: u64) -> u64 {
+@total fn sk_sleep_ms(ms: Millis) -> u64 {
     store64(bufaddr(sk_ts), ms / 1000);
     store64(bufaddr(sk_ts) + 8, (ms % 1000) * 1000000);
     syscall6(SK_NANOSLEEP, bufaddr(sk_ts), 0, 0, 0, 0, 0);
     return 0;
 }
 
+unitless sk_sleep_ms "returns a status (0), not a time; its parameter ms is the Millis to sleep";
+unitless sk_read_exact.ms "the poll timeout in Millis, kept u64: tl0c inlines sk_read_exact and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
+unitless sk_wait.ms "the poll timeout in Millis, kept u64: tl0c inlines sk_wait and binds a literal or lone-local argument only to a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
 @deterministic;

@@ -20,7 +20,7 @@ S=src-tl
 OUT=$(mktemp -d)
 FPID=; CPID=
 trap '[ -z "$FPID" ] || kill $FPID 2> /dev/null; [ -z "$CPID" ] || kill $CPID 2> /dev/null; rm -rf "$OUT"' EXIT
-"$TLC" build0 $S/rt.tl $S/crypto/sha1.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/hex.tl $S/node/ws.tl $S/drivers/ws_client.tl -o "$OUT/wsc" > /dev/null
+"$TLC" build0 $S/rt.tl $S/crypto/sha1.tl $S/lib/mem.tl $S/lib/layout.tl $S/node/rlp.tl $S/node/hex.tl $S/node/ws.tl $S/drivers/ws_client.tl -o "$OUT/wsc" > /dev/null
 sh scripts/node-follow/build.sh "$TLC" "$OUT/follow" > /dev/null
 gzip -dc "$D/input.txt.gz" > "$OUT/in"
 gzip -dc "$D/expected_rpc.jsonl.gz" > "$OUT/rrpc"

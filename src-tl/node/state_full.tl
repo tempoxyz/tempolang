@@ -68,6 +68,8 @@
 // Build (sources.sh STATE_FILES): store mpt_mem.tl, state.tl, then this
 // file.
 
+@deterministic;
+
 const SF_NONE = 18446744073709551615;
 const SF_OV_MAX = 1024;
 const SF_REC = 240;           // kind, rec, before (nonce, exists, balance 32, code hash 32, commitment 32), after (same)
@@ -98,13 +100,14 @@ var sf_hb: [u8; 32];          // the committed head's digest
 var sf_set_key: u64;          // capture set: record pointers
 var sf_set_ep: u64;           // capture set: epoch of each cell
 var sf_epoch: u64;
+unitless sf_epoch "the capture set's generation counter, each cell stamped with it; not a consensus epoch";
 var sf_applied: u64;          // records written by switches (stats)
 var sf_cm: [u64; SF_OV_MAX];  // sf_compact's marks
 var sf_cgen: u64;
 var sf_canary: u64;           // tests only: 1 seal loses a record, 2 drop leaves the dropped writes applied
-var sf_blk_first: u64;        // number of the first block of the open stack
-var sf_ov_num: [u64; SF_OV_MAX];   // an overlay's block number
-var sf_ov_first: [u64; SF_OV_MAX]; // and the first block its records cover
+var sf_blk_first: BlockNum;        // number of the first block of the open stack
+var sf_ov_num: [BlockNum; SF_OV_MAX];   // an overlay's block number
+var sf_ov_first: [BlockNum; SF_OV_MAX]; // and the first block its records cover
 // Where the tries are (sf_tpos): a block's state_root leaves them holding
 // the tables' values exactly (no dirty record), and ovl_seal keeps that
 // position as the overlay's slot + 2 (1: the committed head, once
@@ -121,7 +124,7 @@ var sf_tgen: u64;
 var sf_n_tclean: u64;         // positionings that kept the root (stats)
 
 // Record i of the pool; past SF_POOL halts (92) like the filing that fills it.
-@total @span(return, SF_REC) fn sf_rec(i: u64) -> u64 {
+@halts("unreviewed") @span(return, SF_REC) fn sf_rec(i: u64) -> u64 {
     if sf_pool == 0 || i >= SF_POOL / SF_REC {
         exit(92);
         return bufaddr(sfh_zrec);
@@ -182,7 +185,7 @@ fn prestate_reset() -> u64 {
     return 0;
 }
 
-@span(addr20, 20, bal32, 32, code, code_len) fn prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: u64) -> u64 {
+@span(addr20, 20, bal32, 32, code, code_len) fn prestate_account(addr20: u64, bal32: u64, nonce: Nonce, code: u64, code_len: Len) -> u64 {
     sf_init();
     if sf_gen == 0 {
         return 0;
@@ -271,7 +274,7 @@ var sf_stacked: u64;          // blocks stacked on an open one (stats)
     return p;
 }
 
-fn bk_state_begin_block(number: u64, parent_root32_in: u64) -> u64 {
+@refines(rs_begin, rk_check_all) fn bk_state_begin_block(number: BlockNum, parent_root32_in: StateRoot) -> u64 {
     sf_init();
     sf_exec_full();
     // block 1 over a state-bloat dump: block 0's header root names the
@@ -313,7 +316,7 @@ fn bk_state_begin_block(number: u64, parent_root32_in: u64) -> u64 {
         return 0;
     }
     if st_fetch == 1 && load64(ar + ST_A_PSEQ) == 0 {
-        st_back(ST_BK_LOADALL, a, 0, 0);
+        st_back(StBack.LoadAll, a, 0, 0);
     }
     let s = load64(ar + ST_A_SLOTS);
     let n = 0;
@@ -495,7 +498,7 @@ fn sf_undirty() -> u64 {
     return IF_OK;
 }
 
-fn ovl_open(d32: u64) -> u64 {
+@refines(rs_ovl_open, rk_check_all) fn ovl_open(d32: u64) -> u64 {
     sf_init();
     if sf_gen == 1 && sf_gen_n > 0 {
         st_load_done(0);
@@ -537,6 +540,7 @@ fn sf_set_epoch(n: u64) -> u64 {
     sf_set_m = m - 1;
     return 0;
 }
+unitless sf_set_epoch "starts a new generation of the capture set's cells and returns 0; that generation is not a consensus epoch";
 
 // 1 when record pointer e is new to the capture set this epoch.
 fn sf_set_add(e: u64) -> u64 {
@@ -563,7 +567,7 @@ fn sf_set_add(e: u64) -> u64 {
     return 0;
 }
 
-@span(d32, 32) fn ovl_seal(d32: u64) -> u64 {
+@refines(rs_ovl_seal, rk_check_all) @span(d32, 32) fn ovl_seal(d32: u64) -> u64 {
     sf_init();
     if sf_open == 0 || st_in_block == 0 || sf_find(d32) != SF_NONE {
         return IF_INVALID;
@@ -687,7 +691,7 @@ fn sf_under(i: u64, x: u64) -> u64 {
     return 0;
 }
 
-fn ovl_drop(d32: u64) -> u64 {
+@refines(rs_ovl_drop, rk_check_all) fn ovl_drop(d32: u64) -> u64 {
     sf_init();
     if d32 == 0 {
         if st_in_block == 1 {
@@ -735,7 +739,7 @@ fn ovl_drop(d32: u64) -> u64 {
     return IF_OK;
 }
 
-@span(d32, 32) fn ovl_commit(d32: u64) -> u64 {
+@refines(rs_ovl_commit, rk_check_all) @span(d32, 32) fn ovl_commit(d32: u64) -> u64 {
     sf_init();
     let x = sf_find(d32);
     if x >= SF_OV_MAX || st_in_block == 1 {
@@ -744,7 +748,7 @@ fn ovl_drop(d32: u64) -> u64 {
     sf_position(x);
     if st_fetch == 1 {
         // the disk store (node/state_disk2.tl): the path is final
-        st_back(ST_BK_FINAL, sf_ov_num[x], 0, 0);
+        st_back(StBack.Final, sf_ov_num[x], 0, 0);
     }
     // the mempool process's stream: each overlay on the committed path,
     // oldest first, as a commit's write set (op 5)
@@ -807,11 +811,11 @@ fn ovl_drop(d32: u64) -> u64 {
     if sf_ml != 0 {
         sf_ml_op(2, d32, d32, 0, bufaddr(sf_mlhb), 0);
     }
-    if st_fetch == 1 { st_back(ST_BK_IDLE, 0, 0, 0); }
+    if st_fetch == 1 { st_back(StBack.Idle, 0, 0, 0); }
     return IF_OK;
 }
 
-// ovl_commit ends with ST_BK_IDLE on a disk store (st_fetch 1), as
+// ovl_commit ends with StBack.Idle on a disk store (st_fetch 1), as
 // store/state.tl's st_commit_one does: the commit is over, and
 // STATE_FILES=disk2 may empty the tables there (node/state_disk2_ev.tl).
 
@@ -889,7 +893,7 @@ fn sf_compact() -> u64 {
     return bufaddr(sf_ov_dg) + 32 * i;
 }
 
-fn ovl_home() -> u64 {
+@refines(rs_ovl_home, rk_check_all) fn ovl_home() -> u64 {
     sf_init();
     if sf_gen == 1 && sf_gen_n > 0 {
         st_load_done(0);
@@ -1093,10 +1097,10 @@ fn sf_store_block() -> u64 {
     if st_fetch == 0 {
         return 0;
     }
-    return st_back(ST_BK_BLOCK, 0, 0, 0);
+    return st_back(StBack.Block, 0, 0, 0);
 }
 
-fn bk_state_commit() -> u64 {
+@refines(rs_commit, rk_check_all) fn bk_state_commit() -> u64 {
     sf_init();
     if st_in_block == 1 && sf_gen == 0 && if_nohist == 0 {
         sfh_file_journal();      // only node/rpc_proof_full.tl reads it
@@ -1107,7 +1111,7 @@ fn bk_state_commit() -> u64 {
     sf_tpos = 0;
     if st_fetch == 1 && st_in_block == 1 {
         // the disk store (node/state_disk2.tl): the block is final
-        st_back(ST_BK_FINAL, st_number, 0, 0);
+        st_back(StBack.Final, st_number, 0, 0);
     }
     return st_commit_one();
 }
@@ -1268,7 +1272,7 @@ var sf_ws_code: u64;
 
 // Write set records: account a's address with these values, slot s's
 // address and slot with value v32.
-@span(p, SF_WS_A, a, ST_A_SIZE, bal32, 32, ch32, 32, cc32, 32) fn sf_ws_acct(p: u64, a: u64, nonce: u64, exists: u64, bal32: u64, ch32: u64, cc32: u64) -> u64 {
+@span(p, SF_WS_A, a, ST_A_SIZE, bal32, 32, ch32, 32, cc32, 32) fn sf_ws_acct(p: u64, a: u64, nonce: Nonce, exists: u64, bal32: u64, ch32: u64, cc32: u64) -> u64 {
     store64(p, 1);
     st_zero(p + 8, 24);
     rlp_copy(p + 8, a + ST_A_ADDR, 20);
@@ -1535,7 +1539,7 @@ fn ovl_mirror_commits(on: u64) -> u64 {
 // The open block's write set from its journal (each record's first entry
 // holds its value before the block), changed values only, as op 5; a
 // changed code hash carries its code (sf_ml_code).
-fn sf_ml_commit() -> u64 {
+@nondeterministic("logs the committed block's write set to the TL_PAR mirror and mempool streams only in the process that opened them (an inline getpid compare); the write set itself comes from the block") fn sf_ml_commit() -> u64 {
     let r1 = 0;
     if sf_ml != 0 && sf_mlc == 1 && sf_mlbad == 0 && syscall6(39, 0, 0, 0, 0, 0, 0) == sf_mlpid {
         r1 = 1;
@@ -1661,7 +1665,7 @@ fn sf_ml_commit1() -> u64 {
 }
 
 // The entry's header (SF_MLE bytes at sf_mlhb).
-@span(d32, 32, par32, 32) fn sf_ml_hdr(len: u64, op: u64, d32: u64, par32: u64, num: u64) -> u64 {
+@span(d32, 32, par32, 32) fn sf_ml_hdr(len: Len, op: u64, d32: u64, par32: u64, num: BlockNum) -> u64 {
     let h = bufaddr(sf_mlhb);
     store64(h, len);
     store64(h + 8, op);
@@ -1737,7 +1741,7 @@ var sf_m2why: u64;            // which check set sf_m2bad
 @total fn ovl_mirror2_bad() -> u64 { return sf_m2bad + 2 * sf_m2why; }
 @total fn ovl_mirror2_n() -> u64 { return sf_m2n; }
 
-@total fn sf_m2on() -> u64 {
+@nondeterministic("whether the mempool stream is on in this process: an inline getpid compare, so a forked child never writes the parent's stream") @total fn sf_m2on() -> u64 {
     if sf_m2 == 0 || sf_m2bad == 1 {
         return 0;
     }
@@ -1862,26 +1866,28 @@ var sf_m2why: u64;            // which check set sf_m2bad
 //                            spill files, as in every harness dump; within
 //                            one buffer, a dump under ~100 MB, reth-etl's
 //                            unstable sort leaves the winner undefined,
-//                            which zempo and this follow as greater). 0 ok; SB_E_ACCT when
+//                            which zempo and this follow as greater). 0 ok; SbErr.Acct when
 //                            addr20 is no genesis account (the reference's
 //                            "state bloat references account ... that is
-//                            missing from genesis"); SB_E_FULL when the slot
+//                            missing from genesis"); SbErr.Full when the slot
 //                            slab is full (size it with the node input's L
 //                            line). A zero value is skipped, as the
 //                            reference's import skips it
 // prestate_account / prestate_slot (above) overwrite instead.
-const SB_E_OPEN = 1;
-const SB_E_READ = 2;
-const SB_E_TRUNC = 3;
-const SB_E_MAGIC = 4;
-const SB_E_VERSION = 5;
-const SB_E_FLAGS = 6;
-const SB_E_EMPTYBLK = 7;
-const SB_E_EMPTY = 8;
-const SB_E_ACCT = 9;
-const SB_E_FULL = 10;
-const SB_E_SEALED = 11;
-const SB_E_FORMAT = 12;     // not a state-bloat dump (node/val_glue.tl dispatch)
+enum SbErr {
+    Open = 1,
+    Read,
+    Trunc,
+    Magic,
+    Version,
+    Flags,
+    Emptyblk,
+    Empty,
+    Acct,
+    Full,
+    Sealed,
+    Format,     // not a state-bloat dump (node/val_glue.tl dispatch)
+}
 var sf_al_on: u64;            // 1: a dump was loaded, the alias is on
 var sf_al_sealed: u64;        // 1: sf_al_tb set
 var sf_al_fb: [u8; 32];       // the alloc-only root (block 0's header)
@@ -1889,7 +1895,7 @@ var sf_al_tb: [u8; 32];       // the bloated root (block 1's parent state)
 var sf_bl_n: u64;             // dump entries read (stats)
 
 // parent_root32 as the state block number must start from (the alias).
-@span(parent_root32, 32, return, 32) fn sf_parent_root(number: u64, parent_root32: u64) -> u64 {
+@span(parent_root32, 32, return, 32) fn sf_parent_root(number: BlockNum, parent_root32: StateRoot) -> u64 {
     if parent_root32 != 0 && number == 1 && sf_al_sealed == 1 && st_eq(parent_root32, bufaddr(sf_al_fb), 32) == 1 {
         return bufaddr(sf_al_tb);
     }
@@ -1918,7 +1924,9 @@ fn sf_al_seal() -> u64 {
 
 // CLOCK_MONOTONIC in ms.
 var sf_tsb: [u8; 16];
-fn sf_ms() -> u64 {
+// the world seam: thin syscall wrappers a simulation world replaces
+world state_full_os { clock: sf_ms; disk: sf_bl_read, sf_sys_open, sf_sys_stat, sf_unmap; }
+fn sf_ms() -> Millis {
     let ts = bufaddr(sf_tsb);
     syscall6(228, 1, ts, 0, 0, 0, 0);
     return wadd(wmul(load64(ts), 1000), load64(ts + 8) / 1000000);
@@ -1969,7 +1977,7 @@ fn prestate_bloat_begin() -> u64 {
     }
     let ne = st_snew(a, key32, c);
     if ne == ST_FULL {
-        return SB_E_FULL;
+        return SbErr.Full;
     }
     let s = st_sr(ne);
     st_cp32(s + ST_S_HSLOT, hkey32);
@@ -1979,15 +1987,15 @@ fn prestate_bloat_begin() -> u64 {
 
 @span(addr20, 20, key32, 32, hkey32, 32, val32, 32) fn prestate_bloat_slot(addr20: u64, key32: u64, hkey32: u64, val32: u64) -> u64 {
     if sf_gen == 0 {
-        return SB_E_SEALED;
+        return SbErr.Sealed;
     }
     let a = st_aget(addr20);
     if a == 0 {
-        return SB_E_ACCT;
+        return SbErr.Acct;
     }
     let ar = st_ar(a);
     if load64(ar + ST_A_EXISTS) == 0 {
-        return SB_E_ACCT;
+        return SbErr.Acct;
     }
     sf_bl_n = wadd(sf_bl_n, 1);
     if st_is_zero32(val32) == 1 {
@@ -2044,17 +2052,17 @@ var sf_bl_magic: [u8; 8] = "TEMPOSB";
 // state: blocks of a 40-byte header ("TEMPOSB\0", version u16 BE = 1,
 // flags u16 = 0, account 20 bytes, pairs u64 BE > 0) and pairs x (slot 32,
 // value 32 BE); at least one block. Rejects what the reference rejects
-// (zempo src/sync/bloat/dump.zig): a short header or pair (SB_E_TRUNC), bad
+// (zempo src/sync/bloat/dump.zig): a short header or pair (SbErr.Trunc), bad
 // magic, version or flags, a block of 0 pairs, an empty file; then an
-// account that is no genesis account. 0, or an SB_E_ code; on an error the
+// account that is no genesis account. 0, or an SbErr; on an error the
 // caller stops the node (the state is partly loaded).
-fn prestate_bloat_file(path: u64) -> u64 {
+@nondeterministic("loads the genesis state-bloat dump from its file and closes the fd inline: the loaded state depends only on the file's bytes") fn prestate_bloat_file(path: u64) -> u64 {
     if prestate_bloat_begin() != 0 {
-        return SB_E_SEALED;
+        return SbErr.Sealed;
     }
     let fd = sf_sys_open(path);
     if slt(fd, 0) == 1 {
-        return SB_E_OPEN;
+        return SbErr.Open;
     }
     let buf = nd_mmap(SF_BL_BUF);
     let src = nd_mmap(SF_BL_IDX);
@@ -2069,45 +2077,45 @@ fn prestate_bloat_file(path: u64) -> u64 {
         it = it + 1;
         let g = sf_bl_read(fd, h, 40);
         if g == SF_NONE {
-            err = SB_E_READ;
+            err = SbErr.Read;
             break;
         }
         if g == 0 {
             if blocks == 0 {
-                err = SB_E_EMPTY;
+                err = SbErr.Empty;
             }
             break;
         }
         if g < 40 {
-            err = SB_E_TRUNC;
+            err = SbErr.Trunc;
             break;
         }
         if st_eq(h, bufaddr(sf_bl_magic), 8) == 0 {
-            err = SB_E_MAGIC;
+            err = SbErr.Magic;
             break;
         }
         if load8(h + 8) != 0 || load8(h + 9) != 1 {
-            err = SB_E_VERSION;
+            err = SbErr.Version;
             break;
         }
         if load8(h + 10) != 0 || load8(h + 11) != 0 {
-            err = SB_E_FLAGS;
+            err = SbErr.Flags;
             break;
         }
         let pairs = sf_be64(h + 32);
         if pairs == 0 {
-            err = SB_E_EMPTYBLK;
+            err = SbErr.Emptyblk;
             break;
         }
         blocks = wadd(blocks, 1);
         let a = st_aget(h + 12);
         if a == 0 {
-            err = SB_E_ACCT;
+            err = SbErr.Acct;
             break;
         }
         let ar = st_ar(a);
         if load64(ar + ST_A_EXISTS) == 0 {
-            err = SB_E_ACCT;
+            err = SbErr.Acct;
             break;
         }
         let left = pairs;
@@ -2120,11 +2128,11 @@ fn prestate_bloat_file(path: u64) -> u64 {
             }
             let got = sf_bl_read(fd, buf, 64 * m);
             if got == SF_NONE {
-                err = SB_E_READ;
+                err = SbErr.Read;
                 break;
             }
             if got != 64 * m {
-                err = SB_E_TRUNC;
+                err = SbErr.Trunc;
                 break;
             }
             let q = 0;
@@ -2173,7 +2181,7 @@ var sf_cfg_set: u64;
     sf_cfg_set = 1;
     return 0;
 }
-@total fn prestate_bloat_presize(bytes: u64) -> u64 {
+@halts("unreviewed") fn prestate_bloat_presize(bytes: u64) -> u64 {
     if sf_cfg_set == 1 || bytes == 0 {
         return 0;
     }
@@ -2195,13 +2203,13 @@ fn sf_file_size(path: u64) -> u64 {
 
 // A genesis state file (the node input's F line): a state-bloat dump v1
 // (magic "TEMPOSB\0", prestate_bloat_file), else node/store_load.tl's
-// format (sb_store_load: 0 ok, else its own error code, SB_E_FORMAT from
+// format (sb_store_load: 0 ok, else its own error code, SbErr.Format from
 // the stub when the build has no store_load.tl). Either way block 0 keeps
 // the alloc-only root (the alias above). 0, or the error.
-fn prestate_load_file(path: u64) -> u64 {
+@nondeterministic("opens the genesis state file to read its magic, closes the fd inline, and loads it by its format: depends only on the file's bytes") fn prestate_load_file(path: u64) -> u64 {
     let fd = sf_sys_open(path);
     if slt(fd, 0) == 1 {
-        return SB_E_OPEN;
+        return SbErr.Open;
     }
     let m = bufaddr(sf_tb) + 192;
     let g = sf_bl_read(fd, m, 8);
@@ -2214,7 +2222,7 @@ fn prestate_load_file(path: u64) -> u64 {
         return prestate_bloat_file(path);
     }
     if prestate_bloat_begin() != 0 {
-        return SB_E_SEALED;
+        return SbErr.Sealed;
     }
     return sb_store_load(path);
 }
@@ -2226,3 +2234,6 @@ fn prestate_load_file(path: u64) -> u64 {
     return bufaddr(sf_al_tb);
 }
 
+
+unitless sf_mlat.off "an offset in the write-set scratch, kept u64: callers pass 0 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");

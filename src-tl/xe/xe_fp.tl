@@ -54,6 +54,8 @@
 // table beside the slab, never in the record: bytes 252-255 are
 // XR_FP_SLOT's.)
 
+@deterministic;
+
 const XFP_KN = 262144;               // kids a block keeps: XFP_RN x XFP_EMAX
 const XFP_RN = 32768;                // general records a block (PR_MAXTX)
 const XFP_SITE = 1401;               // xs_own's site

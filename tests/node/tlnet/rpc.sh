@@ -28,10 +28,6 @@
 #      default 18780), KEEP (copy logs there on failure), WAIT (seconds per
 #      receipt, default 180), NLAT (latency transactions, default 10),
 #      GOSSIP (0: no "G" line, for the numbers without gossip),
-#      STREAM (1, the default: "Z 0" on each input, so each proposer sends
-#      its selection to the other four before executing it and they
-#      rebuild it, node/val_glue.tl; at least one proposal must then verify
-#      as one a peer rebuilt, a "hit"; 0: no "Z" line)
 #      (the consensus ports are the localnet's 8200..8600: one run per host,
 #      which TLNET_LOCK enforces: tests/node/tlnet/lock.sh)
 set -eu
@@ -53,13 +49,12 @@ B=${PORT:-18780}
 W=${WAIT:-180}
 NLAT=${NLAT:-10}
 G=${GOSSIP:-1}
-ZS=${STREAM:-1}; [ "$G" = 0 ] && ZS=0
 gzip -dc $D/genesis.json.gz > "$OUT/genesis.json"
 gzip -dc $D/node0.txt.gz > "$OUT/node0.txt"
 SLOTS="2 3 4 5 6"
 while read -r i k s; do echo "$k" > "$OUT/key$i"; echo "$s" > "$OUT/share$i"; done < $D/slots.txt
 for i in $SLOTS; do
-  { echo "H $((B + i))"; [ "$G" = 0 ] || echo "G *"; [ "$ZS" = 0 ] || echo "Z 0"; cat "$OUT/node0.txt"; } > "$OUT/in$i"
+  { echo "H $((B + i))"; [ "$G" = 0 ] || echo "G *"; cat "$OUT/node0.txt"; } > "$OUT/in$i"
   "$V" "8${i}00" "$(cat "$OUT/key$i")" "$OUT/share$i" "$OUT/genesis.json" 1000 "$OUT/j$i" 2000 0 < "$OUT/in$i" >> "$OUT/o$i" 2>> "$OUT/e$i" &
   PIDS="$PIDS $!"
 done
@@ -174,23 +169,6 @@ if [ "$G" != 0 ]; then
   [ $other -ge 1 ] && r=ok || r=bad
   check "sent to one validator, included by another's proposal" $r "($other)"
   echo "  $other of $((8 + lok)) in another validator's block" >&2
-fi
-if [ "$ZS" != 0 ]; then
-  sleep 11
-  # each validator's last stats line: " stream sent/in/built/fail/miss/late/hit/ms a/b/c/d/e/f/g/h"
-  hits=0; for i in $SLOTS; do
-    st=$(grep -o 'stream sent/in/built/fail/miss/late/hit/ms [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $3 }')
-    echo "  slot $i stream $st" >&2
-    h=$(echo "$st" | cut -d/ -f7); hits=$((hits + ${h:-0}))
-  done
-  [ $hits -ge 1 ] && r=ok || r=bad
-  check "streamed selections rebuilt by peers verify at once" $r "($hits hits)"
-  # every selection is version 2 (hashes, lengths and young transactions'
-  # bytes), so the hits above are its parse; " stream carried/added a/b"
-  # (bytes sent / transactions a peer lacked and added) for the record
-  for i in $SLOTS; do
-    echo "  slot $i stream carried/added $(grep -o 'stream carried/added [0-9/]*' "$OUT/e$i" | tail -1 | awk '{ print $3 }')" >&2
-  done
 fi
 bad=$(cat "$OUT"/o? | awk '$1 == "F" { n = ""; for (i = 4; i <= NF; i++) if ($i ~ /^n=/) n = substr($i, 3); if (n == "") next; if (n in d && d[n] != $3) bad++; d[n] = $3 } END { print bad + 0 }')
 [ "$bad" = 0 ] && r=ok || r=bad

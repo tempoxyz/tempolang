@@ -107,7 +107,7 @@ fn mf_init() -> u64 {
     if status != 0 { return rt_fatal(status); }
     return 0;
 }
-fn mf_exec() -> u64 {
+fn mf_exec() -> ! {
     mf_exec_abi(bufaddr(mf_envexe), mf_av, mf_env); return rt_fatal(127);
 }
 // Run inherited stdout (0), stdout -> stderr (1), discard stdout (2).

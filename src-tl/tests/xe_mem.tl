@@ -337,7 +337,7 @@ fn main() -> u64 {
     if pid2 < 18446744073709547520 {
         nf = xmt_wait(pid2);
     }
-    if nf == 0 && xm_got != XO_GOT_HUGETLB && xm_got != XO_GOT_HUGE1G {
+    if nf == 0 && xm_got != XoGot.HugeTlb && xm_got != XoGot.Huge1G {
         xmt_fail(7, 0);
     }
     xmt_word(0); put_num(nb);

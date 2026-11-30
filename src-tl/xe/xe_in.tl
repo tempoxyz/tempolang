@@ -32,8 +32,8 @@
 // The worker answers a request once the ring's tail passed its record, in
 // order per connection with its other requests (node/rpc_fw.tl
 // fw_answer_conn): admitted, the answer xe_fe writes ({"jsonrpc","id",
-// "result"}, rpc_one's bytes); already pending (XAD_R_DUP) or the pool
-// full (XAD_R_FULL), rpc_one's error ("already known" -32000, "txpool is
+// "result"}, rpc_one's bytes); already pending (XadRej.Dup) or the pool
+// full (XadRej.Full), rpc_one's error ("already known" -32000, "txpool is
 // full" -32003, as node/rpc_pool.tl pl_admit refuses them); any other
 // refusal, the request goes on today's path from there (fw_rpc staging,
 // pl_admit), so its answer is pl_admit's byte for byte, whatever it says.
@@ -67,10 +67,12 @@
 // it at its next step, asked on a request ring; the leader refreshes each
 // finalized ref's sender before it gives the ref back. A transaction today's
 // path decided before (refused here for a reason pl_admit may not share) goes
-// there again (XIN_R_FWD), so its answer stays pl_admit's. The head's facts the hot shape takes
+// there again (XadRej.Fwd), so its answer stays pl_admit's. The head's facts the hot shape takes
 // (chain id, gas constants) go from admission to the workers on a shared
 // page (xin_ctl, a version word odd while written), with admission's
 // pooled count at offset 40.
+
+@deterministic;
 
 const XIN_N = 4096;            // ring entries per worker (XR records)
 const XIN_NM = 4095;
@@ -84,14 +86,13 @@ const XIN_RAWB = 524288;       // XFE_B * XIN_RAWS
 const XIN_IDB = 262144;        // XIN_N * XFE_IDMAX
 const XIN_ANS = 4096;          // an answer's room
 const XIN_QN = 131072;         // the ready and fin rings' u32 refs (XAD_POOL)
-const XIN_R_INCL = 14;         // a verdict of xe_in's: the head shows it included (pl_admit's replay error)
 const XIN_FULL = 126976;       // pooled refs from which a hot request is answered "txpool is full" (XAD_POOL - XIN_N)
 const XIN_RAP = 3;             // admission's own process's role (TL_XE_ADM_PROC=1)
 const XIN_GEN = 16384;         // with it: the pool slots the consensus process keeps for general records (the top ones)
 const XIN_FPA = 8192;          // and the footprint slots admission's process takes (the rest are the consensus process's)
 const XIN_ALO = 114688;        // XAD_POOL - XIN_GEN: refs below are admission's process's
 const XIN_RQN = 16384;         // the request ring's entries (xe_seam_node.tl XSN_RQE bytes each)
-const XIN_C_HEAD = 512;        // control page: the leader's head facts: seq @512, timestamp @520, gas limit @528, number @536
+const XIN_C_HEAD = 512;        // control page: the leader's head facts: seq @512, timestamp @520, gas limit @528, number @536, per-tx gas cap @544
 const XIN_C_A = 2560;          // admission's process's counters (its own lines): 16 words
 const XIN_C_AR = 2688;         // and its refusals by code: 16 words
 const XIN_C_NAP = 4088;        // a word nobody writes: admission's process sleeps on it (a timed wait)
@@ -99,7 +100,6 @@ const XIN_ASPIN = 64;          // passes that found nothing before it sleeps
 const XIN_ANAP = 50000;        // its sleep (ns): the longest a published record waits for it when busy lately
 const XIN_AIDLE = 2048;        // passes in a row with nothing after which it sleeps XIN_ANAPL instead
 const XIN_ANAPL = 1000000;     // (an idle node's admission wakes 1,000 times a second, not 20,000)
-const XIN_R_FWD = 15;          // a verdict of xe_in's: today's path decided this transaction before
 const XIN_FWN = 65536;         // admission's process: transactions it sent today's path (direct-mapped)
 const XIN_FWM = 65535;
 
@@ -118,7 +118,7 @@ var xin_k_ap: [u8; 16] = "TL_XE_ADM_PROC=";
 var xin_k_cpu: [u8; 16] = "TL_XE_ADM_CPU=";
 var xin_ahd: [u64; 4];         // admission's process: the head facts it took (seq, timestamp, gas limit, number)
 var xin_aidle: u64;            // passes in a row that found nothing
-var xin_n_wait: u64;           // records that waited for a balance, sent today's path again (XIN_R_FWD), passes, sleeps
+var xin_n_wait: u64;           // records that waited for a balance, sent today's path again (XadRej.Fwd), passes, sleeps
 var xin_n_fwd: u64;
 var xin_n_pass: u64;
 var xin_n_nap: u64;
@@ -382,7 +382,14 @@ fn xin_want() -> u64 {
 // xin_start to fork them after xe's rings; else vr_listen's as without it.
 fn xin_listen() -> u64 {
     if xin_want() == 1 {
-        vr_fr_k = imp_env(bufaddr(vr_k_rpcw), 8, wadd(VR_FR_K, wmul(VR_FR_KD - VR_FR_K, st_fetch)));  // st_fetch: 0 or 1
+        // the leader (this process) and admission's process take a core
+        // each on one L3 (lib/layout.tl) before the front workers are
+        // counted on the rest
+        ly_hot(LY_R_LEADER);
+        if imp_env(bufaddr(xin_k_ap), 15, 1) != 0 {
+            ly_hot(LY_R_ADM);
+        }
+        vr_fr_k = ly_use(LY_FRONT, imp_env(bufaddr(vr_k_rpcw), 8, ly_count(LY_FRONT)));
         vr_fr_pend = 0;
         return 0;
     }
@@ -405,9 +412,14 @@ fn xin_start() -> u64 {
             // after the workers: it wakes them (their eventfds and ring
             // header), and it reads no state either
             xin_afork();
+            ly_use(LY_ADM, 1);
         }
         vh_fork_idle(0);
     }
+    // the leader on its own core from now on (lib/layout.tl; nothing when
+    // there are too few cores): every worker forked later narrows itself
+    // to the pool's CPUs (ly_child)
+    ly_pin(LY_R_LEADER);
     xin_role_a();
     return 0;
 }
@@ -439,14 +451,15 @@ fn xin_afork() -> u64 {
 }
 
 // Admission's process after its fork: it dies with the consensus process,
-// pins itself (TL_XE_ADM_CPU=c: CPU c; else role A's CPU in xe_topo.tl's
-// table, XE_TOPO or its default, folded onto the CPUs this process may
-// use), builds its own generated code (as a front worker does: it forks
+// pins itself (TL_XE_ADM_CPU=c: CPU c; else the core lib/layout.tl
+// reserved for it beside the leader's; with too few cores for one, role
+// A's CPU in xe_topo.tl's table, XE_TOPO or its default, folded onto the
+// CPUs this process may use), builds its own generated code (as a front worker does: it forks
 // before the node sets its up), takes its role, its pool slots, the
 // leader's caches for its seams, and runs.
-fn xin_achild(pp: u64) -> u64 {
+fn xin_achild(pp: u64) -> ! {
     xo_pdeath(pp);
-    let c = imp_env(bufaddr(xin_k_cpu), 14, 1048576);
+    let c = imp_env(bufaddr(xin_k_cpu), 14, ly_hot_cpu(LY_R_ADM));
     if c < 1024 {
         if xo_pin(c) == 0 {
             xin_acpu = c + 1;
@@ -456,7 +469,7 @@ fn xin_achild(pp: u64) -> u64 {
             xn_spec_default();
         }
         if xn_parse() == 0 && xn_assign() == 0 {
-            let r = xn_rid(XN_K_A, 0);
+            let r = xn_rid(XnRole.Adm, 0);
             let cpu = xn_cpu_of(r);
             if r != 0 && cpu < 1024 && xo_pin(cpu) == 0 {
                 xin_acpu = cpu + 1;
@@ -484,7 +497,7 @@ fn xin_achild(pp: u64) -> u64 {
 // Admission's process: passes until the consensus process is gone
 // (PR_SET_PDEATHSIG); after XIN_ASPIN passes that found nothing, each
 // further one waits XIN_ANAP first.
-fn xin_aloop() -> u64 {
+@run(report) fn xin_aloop() -> ! {
     let k = 0;
     while k < XQ_FUEL fuel XQ_FUEL {
         let n = xin_astep();
@@ -617,7 +630,7 @@ fn xin_role_f(s: u64) -> u64 {
 
 // Admission: the chain id and gas constants of its head env.
 @insns(104)
-fn xin_pub_facts() -> u64 {
+@refines(rfxi_ref_facts, rfxi_abs_intake) fn xin_pub_facts() -> u64 {
     if imp_env == 0 {
         return 0;
     }
@@ -630,7 +643,7 @@ fn xin_pub_facts() -> u64 {
     // worker stages with these, and a record staged with a zero base gas
     // carries only the expiring nonce's part of its intrinsic gas, which
     // TL_XE=3's kernel trusts and charges (the block's gas sum then differs
-    // from an import's: E_GAS_SUM). Until then every request takes today's
+    // from an import's: ImpErr.GasSum). Until then every request takes today's
     // path (xe_fe without the chain id takes none).
     if chain == 0 || gtx == 0 || gz == 0 || (load64(c + 8) == chain && load64(c + 16) == gtx && load64(c + 24) == gz && load64(c + 32) == gf) {
         return 0;
@@ -647,7 +660,7 @@ fn xin_pub_facts() -> u64 {
 
 // A worker: the facts into xe_fe when they changed.
 @insns(68)
-fn xin_take_facts() -> u64 {
+@refines(rfxi_ref_facts, rfxi_abs_intake) fn xin_take_facts() -> u64 {
     let c = xin_ctlp();
     let v = load64(c);
     if v == xin_cv || (v & 1) == 1 {
@@ -692,7 +705,7 @@ fn xin_take_facts() -> u64 {
         return 0;
     }
     let st = xe_fe_stage(mem_sl(fw_ibuf(c), FW_IB, pos, n), n, mem_sl(xin_rawm(), XIN_RAWB, i * XIN_RAWS, XIN_RAWS), XIN_RAWS);
-    if st != XFE_OK {
+    if st != XfeStat.Ok {
         return 0;
     }
     let x = xe_fe_rec(i);
@@ -716,7 +729,7 @@ fn xin_take_facts() -> u64 {
         hd_copy(mem_sl(xin_idp(p), XFE_IDMAX, 0, idn), mem_sl(xe_fe_idp(i), XFE_IDMAX, 0, idn), idn);
         xe_fe_drop_last();
         xin_n_full = wadd(xin_n_full, 1);
-        xin_rj_err(mem_sl(xin_idp(p), XFE_IDMAX, 0, idn), idn, XAD_R_FULL);
+        xin_rj_err(mem_sl(xin_idp(p), XFE_IDMAX, 0, idn), idn, XadRej.Full);
         if fw_immediate(c, 1) != 0 {
             return 1;
         }
@@ -744,7 +757,7 @@ fn xin_take_facts() -> u64 {
 // The staged batch completed (xe_fe_batch) and published on the ring: each
 // record copied into its entry, its raw bytes into the arena (raw_ref the
 // arena offset, pos the bytes' end, for the release).
-fn xin_fw_flush() -> u64 {
+@refines(rfxi_refview, rfxi_abs_intake) fn xin_fw_flush() -> u64 {
     let n = xe_fe_count();
     if xin_role != 2 || n == 0 || xin_s >= 16 {
         return 0;
@@ -823,7 +836,7 @@ fn xin_fw_ready(c: u64) -> u64 {
     let x = xin_ent(p);
     let fl = xr_flags(x);
     let code = (fl >> 8) & 255;
-    if (fl & XR_F_ADMIT) != 0 || code == XAD_R_DUP || code == XAD_R_FULL || code == XIN_R_INCL {
+    if (fl & XR_F_ADMIT) != 0 || code == XadRej.Dup || code == XadRej.Full || code == XadRej.Incl {
         return 1;
     }
     // today's path from here
@@ -920,7 +933,7 @@ fn xin_fw_answer(c: u64) -> u64 {
 }
 
 // rpc_one's error answer for request id[0..idn) into rj: "txpool is full"
-// (-32003) for XAD_R_FULL, else "already known" (-32000).
+// (-32003) for XadRej.Full, else "already known" (-32000).
 @span(id, idn) fn xin_rj_err(id: u64, idn: u64, code: u64) -> u64 {
     rj_init();
     rj_obj();
@@ -932,10 +945,10 @@ fn xin_fw_answer(c: u64) -> u64 {
     rj_pre();
     rj_b('-');
     rj_afterkey = 1;
-    if code == XAD_R_FULL {
+    if code == XadRej.Full {
         rj_num(32003);
         rj_key(rk_message); rj_str(bufaddr(xin_m_full), 14);
-    } else if code == XIN_R_INCL {
+    } else if code == XadRej.Incl {
         rj_num(32000);
         rj_key(rk_message); rj_str(bufaddr(xin_m_incl), 43);
     } else {
@@ -1065,7 +1078,7 @@ fn xin_drain() -> u64 {
     }
     // the fee cap floor as the base fee: a hot record under it is refused
     // and takes pl_admit's path, which refuses it to the client
-    xe_adm_head(ts, XIN_FEE_FLOOR, gl);
+    xe_adm_head(ts, XIN_FEE_FLOOR, xin_gcap(gl, gp(GP_TX_GAS_CAP)));
     let total = 0;
     let s = 0;
     while s < xin_k && s < 16 fuel 16 {
@@ -1143,7 +1156,7 @@ fn xin_ready() -> u64 {
 
 // Worker s's ring: up to 255 records admitted in place (xe_adm_one, as
 // xe_adm_batch does each) and released, and their arena bytes.
-fn xin_drain1(s: u64) -> u64 {
+@refines(rfxi_ref_admit, rfxi_abs_intake) fn xin_drain1(s: u64) -> u64 {
     if s >= 16 {
         return 0;
     }
@@ -1176,21 +1189,21 @@ fn xin_drain1(s: u64) -> u64 {
         if xin_role == 3 && (xin_fwd_has(r) == 1 || xsn_kv_get(XSN_T_MP, r + XR_HASH) > xad_now) {
             // today's path decided it before (it forwarded it, or the
             // leader's mempool holds it): there again
-            xad_refuse(r, XIN_R_FWD);
+            xad_refuse(r, XadRej.Fwd);
             xin_n_fwd = wadd(xin_n_fwd, 1);
         } else if xin_role != 3 && mp_find(r + XR_HASH) != MP_NONE {
             // already pending as a general record (today's path took it,
             // xin_mfeed pools it: no pending cell of admission's), as
             // pl_admit's "already known" (admission's own process cannot
             // read the mempool: its forward table stands in, xin_fwd_has)
-            xad_refuse(r, XAD_R_DUP);
+            xad_refuse(r, XadRej.Dup);
         } else {
             xsn_unk = 0;
             ref = xe_adm_one(r, raw, XIN_AB);
             if ref == XAD_NONE && xsn_unk == 1 {
                 // its sender's balance not published yet: it waits (and
                 // the records behind it), the later ones' senders asked too
-                xe_adm_unref(XAD_R_ACCT);
+                xe_adm_unref(XadRej.Acct);
                 xin_n_wait = wadd(xin_n_wait, 1);
                 wt = 1;
                 break;
@@ -1244,30 +1257,30 @@ fn xin_drain1(s: u64) -> u64 {
 }
 
 
-// A record admission refused as already pending (XAD_R_DUP) answers as
+// A record admission refused as already pending (XadRej.Dup) answers as
 // pl_admit would: its pl_validate (the expiring nonce's window, expiry and
 // replay against the committed state) runs before its "already known". So
 // one whose valid_before passed or lies past the window, or that the head
 // already shows included (seen), goes on today's path instead (its error
 // is pl_admit's: "expiring nonce transaction already included", ...).
 // A transaction the head shows included (seen), in its window, is answered
-// at once with pl_admit's replay error (XIN_R_INCL: "expiring nonce
+// at once with pl_admit's replay error (XadRej.Incl: "expiring nonce
 // transaction already included"), as pl_fail_expiring words it.
 @span(r, XR_SZ) fn xin_dup(r: u64) -> u64 {
     let code = (xr_flags(r) >> 8) & 255;
     let now = xad_now;
     let vb = load64(r + XR_VB);
-    if code == XAD_R_SEEN {
-        xad_refuse(r, XIN_R_INCL);   // in its window: xe_adm_one checked that first
+    if code == XadRej.Seen {
+        xad_refuse(r, XadRej.Incl);   // in its window: xe_adm_one checked that first
         return 0;
     }
-    if code != XAD_R_DUP {
+    if code != XadRej.Dup {
         return 0;
     }
     if vb <= now || vb - now > XAD_EXPIRY {
-        xad_refuse(r, XAD_R_SEEN);   // today's path: pl_admit's expiry errors
+        xad_refuse(r, XadRej.Seen);   // today's path: pl_admit's expiry errors
     } else if xe_adm_seen(r + XR_SEEN) > now {
-        xad_refuse(r, XIN_R_INCL);
+        xad_refuse(r, XadRej.Incl);
     }
     return 0;
 }
@@ -1305,12 +1318,12 @@ fn xin_mfeed() -> u64 {
     while c < 4096 && k < 255 && q < mp_tail fuel 4096 {
         c = c + 1;
         let s = mp_slot(q);
-        if mp_st[s] != MP_FREE && xin_aon == 1 {
+        if mp_st[s] != MpState.Free && xin_aon == 1 {
             // admission's own process cannot read the mempool: its hash in
             // the leader's table instead (xe_seam_node.tl XSN_T_MP)
             xsn_kv_put(XSN_T_MP, mp_hash_of(s), wadd(xin_lts(), XSN_MPT), xin_lts());
         }
-        if mp_st[s] != MP_FREE {
+        if mp_st[s] != MpState.Free {
             let n = mp_len[s & (MP_N - 1)];
             if n == 0 || n > XAD_RAWC {
                 xin_n_big = wadd(xin_n_big, 1);
@@ -1611,9 +1624,20 @@ fn xin_astep() -> u64 {
     return 0;
 }
 
+// The gas limit admission caps a transaction's at, at a head of block gas
+// limit gl and per-transaction gas cap cap (gp(GP_TX_GAS_CAP), 0: none):
+// the lower of the two, as af_hchk refuses gl > glh || (gcap != 0 &&
+// gl > gcap).
+@total fn xin_gcap(gl: u64, cap: u64) -> u64 {
+    if cap != 0 && cap < gl {
+        return cap;
+    }
+    return gl;
+}
+
 // Admission's process: the head facts the leader published (xin_lhead),
 // taken when they changed. 1 when they did.
-fn xin_ahead() -> u64 {
+@refines(rfxi_ref_admit, rfxi_abs_intake) fn xin_ahead() -> u64 {
     let c = xin_ctlp();
     let v = load64(c + XIN_C_HEAD);
     if v == xin_ahd[0] || (v & 1) == 1 {
@@ -1622,6 +1646,7 @@ fn xin_ahead() -> u64 {
     let ts = load64(c + XIN_C_HEAD + 8);
     let gl = load64(c + XIN_C_HEAD + 16);
     let num = load64(c + XIN_C_HEAD + 24);
+    let cap = load64(c + XIN_C_HEAD + 32);
     if load64(c + XIN_C_HEAD) != v {
         return 0;
     }
@@ -1629,7 +1654,7 @@ fn xin_ahead() -> u64 {
     xin_ahd[1] = ts;
     xin_ahd[2] = gl;
     xin_ahd[3] = num;
-    xe_adm_head(ts, 0, gl);
+    xe_adm_head(ts, 0, xin_gcap(gl, cap));
     xsn_hd = num;
     return 1;
 }
@@ -1688,7 +1713,7 @@ fn xin_apub() -> u64 {
     }
     let fl = xr_flags(r);
     let code = (fl >> 8) & 255;
-    if (fl & (XR_F_HOT | XR_F_SENDER)) != (XR_F_HOT | XR_F_SENDER) || code == 0 || code == XAD_R_DUP || code == XAD_R_FULL || code == XIN_R_INCL {
+    if (fl & (XR_F_HOT | XR_F_SENDER)) != (XR_F_HOT | XR_F_SENDER) || code == 0 || code == XadRej.Dup || code == XadRej.Full || code == XadRej.Incl {
         return 0;
     }
     let k = load64(r + XR_REPLAY) | 1;
@@ -1707,7 +1732,7 @@ fn xin_apub() -> u64 {
 // the leader, admission's ready refs moved onto the leader's queue and the
 // finalized ones sent back (xe_src_adm.tl xsa_pump, each A ref's sender's
 // balance refreshed first), the stats line. What it did.
-fn xin_lstep() -> u64 {
+@run(report) fn xin_lstep() -> u64 {
     if xin_popd == 0 {
         xin_popd = 1;
         xin_pop_tables();
@@ -1746,7 +1771,7 @@ fn xin_lstep() -> u64 {
 // The leader: its head's facts on the control page (timestamp, gas limit,
 // number) when they changed, and the token policies read again at a new
 // number.
-fn xin_lhead() -> u64 {
+@refines(rfxi_ref_admit, rfxi_abs_intake) fn xin_lhead() -> u64 {
     if imp_env == 0 {
         return 0;
     }
@@ -1756,15 +1781,20 @@ fn xin_lhead() -> u64 {
     }
     let ts = load64(imp_env_m() + BE_TIMESTAMP);
     let num = load64(imp_env_m() + BE_NUMBER);
+    // the fork's per-transaction gas cap from the head's gas table (0:
+    // none), as af_facts takes it for af_hchk: admission's process has no
+    // table of its own
+    let cap = gp(GP_TX_GAS_CAP);
     let c = xin_ctlp();
     let v = load64(c + XIN_C_HEAD);
-    if v != 0 && load64(c + XIN_C_HEAD + 8) == ts && load64(c + XIN_C_HEAD + 16) == gl && load64(c + XIN_C_HEAD + 24) == num {
+    if v != 0 && load64(c + XIN_C_HEAD + 8) == ts && load64(c + XIN_C_HEAD + 16) == gl && load64(c + XIN_C_HEAD + 24) == num && load64(c + XIN_C_HEAD + 32) == cap {
         return 0;
     }
     store64(c + XIN_C_HEAD, wadd(v | 1, 0));
     store64(c + XIN_C_HEAD + 8, ts);
     store64(c + XIN_C_HEAD + 16, gl);
     store64(c + XIN_C_HEAD + 24, num);
+    store64(c + XIN_C_HEAD + 32, cap);
     store64(c + XIN_C_HEAD, wadd(v | 1, 1));
     if v == 0 {
         // the two tokens admission's columns fix (pathUSD, AlphaUSD) in the

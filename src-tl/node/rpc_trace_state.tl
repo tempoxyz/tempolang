@@ -9,7 +9,7 @@
 // are filed under the block's number at state_commit (dropped at
 // state_abort). Records live in a ring and code in a table by hash.
 //
-// Code: a block's first read of a code hash adds a TK_CODE record (the
+// Code: a block's first read of a code hash adds a TrsKind.Code record (the
 // hash at @56) and one reference to the table's entry; the references go
 // when the block's records do (the ring wraps over them, a re-import of
 // its number, a block that was not filed or aborted), and an entry with
@@ -40,18 +40,24 @@
 // state build alike, without touching the backend. A read the records lack
 // sets trs_miss (the replay is unavailable) and answers IF_UNAVAILABLE.
 
+@deterministic;
+
 const TC_RATIO = 4;             // capture ring bytes at most, per block ring byte
 const TC_MAX = 4294967296;      // and at most this many bytes
 const TC_STAGE = 33554432;      // one block's records while it imports (and a replay's)
 const TC_SLOTS = 65536;         // blocks indexed by number % TC_SLOTS
-const TK_ACCT = 1;
-const TK_SLOT = 2;
-const TK_CC = 3;
-const TK_EXISTS = 4;
-const TK_HASST = 5;
+// A record's kind (its first word).
+enum TrsKind {
+    Acct = 1,
+    Slot,
+    Cc,
+    Exists,
+    HasSt,
+    Code = 7, // a code hash the block read (hash @56)
+}
+
 const TR_REC = 120;             // record: kind | status | nonce or value @16 | pad | addr 20 (24) @32 | key 32 @56 (an account's code hash) | value 32 @88 (a balance)
 const TS_N = 1048576;           // seen / replay map entries (power of two)
-const TK_CODE = 7;              // a code hash the block read (hash @56)
 const TC_CODE_N = 131072;       // code table entries (power of two)
 const TC_CE = 64;               // entry: hash 32 | heap offset + 1 | length | references | temp (a replay's)
 const TC_CODE_HEAP = 134217728; // default heap bytes
@@ -461,7 +467,7 @@ fn tc_code_del(e: u64) -> u64 {
             break;
         }
         let r = mem_sl(p, n, o, TR_REC);
-        if load64(r) == TK_CODE {
+        if load64(r) == TrsKind.Code {
             tc_code_unref(r + 56);
         }
         o = o + TR_REC;
@@ -525,7 +531,7 @@ fn tc_code_tmp_clear() -> u64 {
 
 // ---- capture -------------------------------------------------------------------
 
-fn tc_begin(number: u64) -> u64 {
+fn tc_begin(number: BlockNum) -> u64 {
     trs_init();
     if tc_on == 1 {
         tc_release_stage();
@@ -555,7 +561,7 @@ fn tc_first(h: u64) -> u64 {
 
 // A staged record (zeroed): its stage offset + 1, or 0 when the stage is
 // full.
-@span(a20, 20) fn tc_rec(kind: u64, st: u64, a20: u64) -> u64 {
+@span(a20, 20) fn tc_rec(kind: TrsKind, st: u64, a20: u64) -> u64 {
     let sn = tc_sn;
     if sn > TC_STAGE_LAST || tc_stage == 0 {
         tc_over = 1;
@@ -756,8 +762,8 @@ fn tc_commit() -> u64 {
 // The records of block number: their ring offset + 1 (length in
 // tc_found_len), or 0 when they were not kept or the ring has overwritten
 // them.
-var tc_found_len: u64;
-fn tc_block(number: u64) -> u64 {
+var tc_found_len: Len;
+fn tc_block(number: BlockNum) -> u64 {
     if trs_ready == 0 {
         return 0;
     }
@@ -809,7 +815,7 @@ fn tc_block(number: u64) -> u64 {
 }
 
 // Loads block number's records into the map: 0 ok, 1 not kept.
-fn trs_load(number: u64) -> u64 {
+fn trs_load(number: BlockNum) -> u64 {
     let p1 = tc_block(number);
     if p1 == 0 {
         return 1;
@@ -835,13 +841,13 @@ fn trs_load(number: u64) -> u64 {
         }
         let r = mem_sl(a, TC_STAGE, o, TR_REC);
         mem_copy(r, src + o, TR_REC);
-        let kind = load64(r);
-        if kind == TK_SLOT {
+        let kind = TrsKind(load64(r));
+        if kind == TrsKind.Slot {
             let e = ts_find(trs_hash_k(kind, r + 32, r + 56), 1);
             if e != TS_N {
                 ts_set(e, r);
             }
-        } else if kind != TK_CODE && kind <= TK_CODE {
+        } else if kind != TrsKind.Code && kind <= TrsKind.Code {
             let e2 = ts_find(trs_hash(kind, r + 32), 1);
             if e2 != TS_N {
                 ts_set(e2, r);
@@ -858,7 +864,7 @@ fn trs_load(number: u64) -> u64 {
 // status IF_OK) when create; 0 when absent.
 @span(a20, 20, k32, 32) @pre(kind <= 7) fn trs_get(kind: u64, a20: u64, k32: u64, create: u64) -> u64 {
     let h = 0;
-    if kind == TK_SLOT {
+    if kind == TrsKind.Slot {
         h = trs_hash_k(kind, a20, k32);
     } else {
         h = trs_hash(kind, a20);
@@ -885,7 +891,7 @@ fn trs_load(number: u64) -> u64 {
     }
     store64(rp, kind);
     mem_copy(rp + 32, a20, 20);
-    if kind == TK_SLOT {
+    if kind == TrsKind.Slot {
         mem_copy(rp + 56, k32, 32);
     }
     ts_set(e, rp);
@@ -918,7 +924,7 @@ fn trs_load(number: u64) -> u64 {
 var trs_fb: u64;
 var trs_bnum: u64;              // the replayed block (trs_load)
 
-@span(a20, 20, k32, 32) fn trs_fb_find(kind: u64, a20: u64, k32: u64) -> u64 {
+@span(a20, 20, k32, 32) fn trs_fb_find(kind: TrsKind, a20: u64, k32: u64) -> u64 {
     if trs_fb == 0 {
         return 0;
     }
@@ -948,14 +954,14 @@ var trs_bnum: u64;              // the replayed block (trs_load)
                 break;
             }
             let r = mem_sl(p, n, o, TR_REC);
-            if load64(r) != TK_CODE && mem_eq(r + 32, a20, 20) == 1 {
+            if load64(r) != TrsKind.Code && mem_eq(r + 32, a20, 20) == 1 {
                 let kd = load64(r);
-                if kd == kind && (kind != TK_SLOT || mem_eq(r + 56, k32, 32) == 1) {
+                if kd == kind && (kind != TrsKind.Slot || mem_eq(r + 56, k32, 32) == 1) {
                     return r;
                 }
                 // (tempo.tl's write-back reads a commitment before it
                 // writes one, so a block without its record left it)
-                if kind != TK_SLOT && kind != TK_CC && (kind == TK_HASST || kd != TK_SLOT) {
+                if kind != TrsKind.Slot && kind != TrsKind.Cc && (kind == TrsKind.HasSt || kd != TrsKind.Slot) {
                     seen = 1;
                 }
             }
@@ -979,7 +985,7 @@ var trs_bnum: u64;              // the replayed block (trs_load)
 
 // ---- the iface.tl state calls ----------------------------------------------------
 
-fn state_begin_block(number: u64, parent_root32: u64) -> u64 {
+fn state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
     if rpc_on == 1 && trs_mode == 0 {
         tc_begin(number);
     }
@@ -1017,9 +1023,9 @@ fn state_abort() -> u64 {
     return r;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn state_account(addr20: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
     if trs_mode == 2 {
-        let r = trs_get(TK_ACCT, addr20, bufaddr(tc_z32), 0);
+        let r = trs_get(TrsKind.Acct, addr20, bufaddr(tc_z32), 0);
         if r == 0 {
             if trs_is_wiped(addr20) == 1 {
                 if_nonce = 0;
@@ -1027,7 +1033,7 @@ fn state_abort() -> u64 {
                 mem_copy(codehash32, imp_ehash, 32);
                 return IF_OK;
             }
-            let fr = trs_fb_find(TK_ACCT, addr20, bufaddr(tc_z32));
+            let fr = trs_fb_find(TrsKind.Acct, addr20, bufaddr(tc_z32));
             if fr == 1 {
                 return bk_state_account(addr20, bal32, codehash32);
             }
@@ -1047,8 +1053,8 @@ fn state_abort() -> u64 {
         return load64(q2 + 8);
     }
     let st = bk_state_account(addr20, bal32, codehash32);
-    if tc_on == 1 && tc_first(trs_hash(TK_ACCT, addr20)) == 1 {
-        let x = tc_rec(TK_ACCT, st, addr20);
+    if tc_on == 1 && tc_first(trs_hash(TrsKind.Acct, addr20)) == 1 {
+        let x = tc_rec(TrsKind.Acct, st, addr20);
         if x != 0 {
             let r2 = tc_srec(x);
             store64(r2 + 16, if_nonce);
@@ -1059,9 +1065,9 @@ fn state_abort() -> u64 {
     return st;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn state_set_account(addr20: u64, nonce: u64, bal32: u64, codehash32: u64) -> u64 {
+@span(addr20, 20, bal32, 32, codehash32, 32) fn state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
     if trs_mode == 2 {
-        let r = trs_get(TK_ACCT, addr20, bufaddr(tc_z32), 1);
+        let r = trs_get(TrsKind.Acct, addr20, bufaddr(tc_z32), 1);
         if r == 0 {
             return trs_missed();
         }
@@ -1070,15 +1076,15 @@ fn state_abort() -> u64 {
         store64(q + 16, nonce);
         mem_copy(q + 88, bal32, 32);
         mem_copy(q + 56, codehash32, 32);
-        let x = trs_get(TK_EXISTS, addr20, bufaddr(tc_z32), 1);
+        let x = trs_get(TrsKind.Exists, addr20, bufaddr(tc_z32), 1);
         if x != 0 {
             store64(trs_rec(x) + 16, 1);
         }
         return IF_OK;
     }
     if tc_on == 1 {
-        tc_first(trs_hash(TK_ACCT, addr20));
-        tc_first(trs_hash(TK_EXISTS, addr20));
+        tc_first(trs_hash(TrsKind.Acct, addr20));
+        tc_first(trs_hash(TrsKind.Exists, addr20));
     }
     let r2 = bk_state_set_account(addr20, nonce, bal32, codehash32);
     if pax_wl == 1 {
@@ -1090,13 +1096,13 @@ fn state_abort() -> u64 {
 
 @span(addr20, 20, slot32, 32, out32, 32) fn state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 {
     if trs_mode == 2 {
-        let r = trs_get(TK_SLOT, addr20, slot32, 0);
+        let r = trs_get(TrsKind.Slot, addr20, slot32, 0);
         if r == 0 {
             if trs_is_wiped(addr20) == 1 {
                 hd_zero(out32, 32);
                 return IF_OK;
             }
-            let fr = trs_fb_find(TK_SLOT, addr20, slot32);
+            let fr = trs_fb_find(TrsKind.Slot, addr20, slot32);
             if fr == 1 {
                 return bk_state_sload(addr20, slot32, out32);
             }
@@ -1112,8 +1118,8 @@ fn state_abort() -> u64 {
         return load64(q2 + 8);
     }
     let st = bk_state_sload(addr20, slot32, out32);
-    if tc_on == 1 && tc_first(trs_hash_k(TK_SLOT, addr20, slot32)) == 1 {
-        let x = tc_rec(TK_SLOT, st, addr20);
+    if tc_on == 1 && tc_first(trs_hash_k(TrsKind.Slot, addr20, slot32)) == 1 {
+        let x = tc_rec(TrsKind.Slot, st, addr20);
         if x != 0 {
             let r2 = tc_srec(x);
             mem_copy(r2 + 56, slot32, 32);
@@ -1125,7 +1131,7 @@ fn state_abort() -> u64 {
 
 @span(addr20, 20, slot32, 32, val32, 32) fn state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
     if trs_mode == 2 {
-        let r = trs_get(TK_SLOT, addr20, slot32, 1);
+        let r = trs_get(TrsKind.Slot, addr20, slot32, 1);
         if r == 0 {
             return trs_missed();
         }
@@ -1135,7 +1141,7 @@ fn state_abort() -> u64 {
         return IF_OK;
     }
     if tc_on == 1 {
-        tc_first(trs_hash_k(TK_SLOT, addr20, slot32));
+        tc_first(trs_hash_k(TrsKind.Slot, addr20, slot32));
     }
     let r2 = bk_state_sstore(addr20, slot32, val32);
     if pax_wl == 1 {
@@ -1150,7 +1156,7 @@ fn state_abort() -> u64 {
     return 0;
 }
 
-@span(codehash32, 32) fn state_code(codehash32: u64) -> u64 {
+@span(codehash32, 32) fn state_code(codehash32: CodeHash) -> u64 {
     if trs_mode == 2 {
         let e = tc_code_find(codehash32);
         let live = 0;
@@ -1177,11 +1183,11 @@ fn state_abort() -> u64 {
         return IF_OK;
     }
     let st = bk_state_code(codehash32);
-    if tc_on == 1 && st == IF_OK && tc_first(trs_hash_k(TK_CODE, bufaddr(tc_z32), codehash32)) == 1 {
+    if tc_on == 1 && st == IF_OK && tc_first(trs_hash_k(TrsKind.Code, bufaddr(tc_z32), codehash32)) == 1 {
         if tc_code_ref(codehash32, if_code, if_code_len) == 0 {
             tc_over = 1;
         } else {
-            let x = tc_rec(TK_CODE, IF_OK, bufaddr(tc_z32));
+            let x = tc_rec(TrsKind.Code, IF_OK, bufaddr(tc_z32));
             if x == 0 {
                 tc_code_unref(codehash32);
             } else {
@@ -1192,7 +1198,7 @@ fn state_abort() -> u64 {
     return st;
 }
 
-@span(addr20, 20, code, code_len) fn state_set_code(addr20: u64, code: u64, code_len: u64) -> u64 {
+@span(addr20, 20, code, code_len) fn state_set_code(addr20: u64, code: u64, code_len: Len) -> u64 {
     if trs_mode == 2 {
         if trs_tmp == 0 {
             return IF_OK;
@@ -1223,13 +1229,13 @@ fn state_abort() -> u64 {
 
 @span(addr20, 20, out32, 32) fn state_config_commitment(addr20: u64, out32: u64) -> u64 {
     if trs_mode == 2 {
-        let r = trs_get(TK_CC, addr20, bufaddr(tc_z32), 0);
+        let r = trs_get(TrsKind.Cc, addr20, bufaddr(tc_z32), 0);
         if r == 0 {
             if trs_is_wiped(addr20) == 1 {
                 hd_zero(out32, 32);
                 return IF_OK;
             }
-            let fr = trs_fb_find(TK_CC, addr20, bufaddr(tc_z32));
+            let fr = trs_fb_find(TrsKind.Cc, addr20, bufaddr(tc_z32));
             if fr == 1 {
                 return bk_state_config_commitment(addr20, out32);
             }
@@ -1245,8 +1251,8 @@ fn state_abort() -> u64 {
         return load64(q2 + 8);
     }
     let st = bk_state_config_commitment(addr20, out32);
-    if tc_on == 1 && tc_first(trs_hash(TK_CC, addr20)) == 1 {
-        let x = tc_rec(TK_CC, st, addr20);
+    if tc_on == 1 && tc_first(trs_hash(TrsKind.Cc, addr20)) == 1 {
+        let x = tc_rec(TrsKind.Cc, st, addr20);
         if x != 0 {
             mem_copy(tc_srec(x) + 88, out32, 32);
         }
@@ -1256,7 +1262,7 @@ fn state_abort() -> u64 {
 
 @span(addr20, 20, h32, 32) fn state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
     if trs_mode == 2 {
-        let r = trs_get(TK_CC, addr20, bufaddr(tc_z32), 1);
+        let r = trs_get(TrsKind.Cc, addr20, bufaddr(tc_z32), 1);
         if r == 0 {
             return trs_missed();
         }
@@ -1266,7 +1272,7 @@ fn state_abort() -> u64 {
         return IF_OK;
     }
     if tc_on == 1 {
-        tc_first(trs_hash(TK_CC, addr20));
+        tc_first(trs_hash(TrsKind.Cc, addr20));
     }
     let r2 = bk_state_set_config_commitment(addr20, h32);
     if pax_wl == 1 {
@@ -1278,12 +1284,12 @@ fn state_abort() -> u64 {
 
 @span(addr20, 20) fn state_exists(addr20: u64) -> u64 {
     if trs_mode == 2 {
-        let r = trs_get(TK_EXISTS, addr20, bufaddr(tc_z32), 0);
+        let r = trs_get(TrsKind.Exists, addr20, bufaddr(tc_z32), 0);
         if r == 0 {
             if trs_is_wiped(addr20) == 1 {
                 return 0;
             }
-            let fr = trs_fb_find(TK_EXISTS, addr20, bufaddr(tc_z32));
+            let fr = trs_fb_find(TrsKind.Exists, addr20, bufaddr(tc_z32));
             if fr == 1 {
                 return bk_state_exists(addr20);
             }
@@ -1296,8 +1302,8 @@ fn state_abort() -> u64 {
         return load64(trs_rec(r) + 16);
     }
     let v = bk_state_exists(addr20);
-    if tc_on == 1 && tc_first(trs_hash(TK_EXISTS, addr20)) == 1 {
-        let x = tc_rec(TK_EXISTS, IF_OK, addr20);
+    if tc_on == 1 && tc_first(trs_hash(TrsKind.Exists, addr20)) == 1 {
+        let x = tc_rec(TrsKind.Exists, IF_OK, addr20);
         if x != 0 {
             store64(tc_srec(x) + 16, v);
         }
@@ -1320,7 +1326,7 @@ fn state_abort() -> u64 {
             break;
         }
         let s = mem_sl(a, TC_STAGE, o, TR_REC);
-        if load64(s) == TK_SLOT && mem_eq(s + 32, addr20, 20) == 1 {
+        if load64(s) == TrsKind.Slot && mem_eq(s + 32, addr20, 20) == 1 {
             if clear == 1 {
                 hd_zero(s + 88, 32);
             } else if hd_iszero(s + 88, 32) == 0 {
@@ -1343,9 +1349,9 @@ fn state_abort() -> u64 {
         if w == 1 {
             return 0;
         }
-        let r = trs_get(TK_HASST, addr20, bufaddr(tc_z32), 0);
+        let r = trs_get(TrsKind.HasSt, addr20, bufaddr(tc_z32), 0);
         if r == 0 {
-            let fr = trs_fb_find(TK_HASST, addr20, bufaddr(tc_z32));
+            let fr = trs_fb_find(TrsKind.HasSt, addr20, bufaddr(tc_z32));
             if fr == 1 {
                 return bk_state_has_storage(addr20);
             }
@@ -1358,8 +1364,8 @@ fn state_abort() -> u64 {
         return load64(trs_rec(r) + 16);
     }
     let v = bk_state_has_storage(addr20);
-    if tc_on == 1 && tc_first(trs_hash(TK_HASST, addr20)) == 1 {
-        let x = tc_rec(TK_HASST, IF_OK, addr20);
+    if tc_on == 1 && tc_first(trs_hash(TrsKind.HasSt, addr20)) == 1 {
+        let x = tc_rec(TrsKind.HasSt, IF_OK, addr20);
         if x != 0 {
             store64(tc_srec(x) + 16, v);
         }
@@ -1371,7 +1377,7 @@ fn state_abort() -> u64 {
     if trs_mode == 2 {
         trs_get(6, addr20, bufaddr(tc_z32), 1);
         trs_slots_of(addr20, 1);
-        let r = trs_get(TK_ACCT, addr20, bufaddr(tc_z32), 1);
+        let r = trs_get(TrsKind.Acct, addr20, bufaddr(tc_z32), 1);
         if r != 0 {
             let q = trs_rec(r);
             store64(q + 8, IF_OK);
@@ -1379,23 +1385,23 @@ fn state_abort() -> u64 {
             hd_zero(q + 88, 32);
             mem_copy(q + 56, imp_ehash, 32);
         }
-        r = trs_get(TK_CC, addr20, bufaddr(tc_z32), 1);
+        r = trs_get(TrsKind.Cc, addr20, bufaddr(tc_z32), 1);
         if r != 0 {
             let q2 = trs_rec(r);
             store64(q2 + 8, IF_OK);
             hd_zero(q2 + 88, 32);
         }
-        r = trs_get(TK_EXISTS, addr20, bufaddr(tc_z32), 1);
+        r = trs_get(TrsKind.Exists, addr20, bufaddr(tc_z32), 1);
         if r != 0 {
             store64(trs_rec(r) + 16, 0);
         }
         return IF_OK;
     }
     if tc_on == 1 {
-        tc_first(trs_hash(TK_ACCT, addr20));
-        tc_first(trs_hash(TK_CC, addr20));
-        tc_first(trs_hash(TK_EXISTS, addr20));
-        tc_first(trs_hash(TK_HASST, addr20));
+        tc_first(trs_hash(TrsKind.Acct, addr20));
+        tc_first(trs_hash(TrsKind.Cc, addr20));
+        tc_first(trs_hash(TrsKind.Exists, addr20));
+        tc_first(trs_hash(TrsKind.HasSt, addr20));
     }
     let r2 = bk_state_destroy(addr20);
     if pax_wl == 1 {
@@ -1404,3 +1410,4 @@ fn state_abort() -> u64 {
     }
     return r2;
 }
+@kinds("compares IF_ kinds as numbers: those families are not enums yet");
