@@ -83,12 +83,54 @@ var lz_k_chk: [u8; 16] = "TL_RPC_LZ_CHECK=";
 }
 
 @total fn lz_hash() -> u64 {
-    let v = lz_vp();
+    return lz_hashp(lz_vp());
+}
+
+// The index hash of the 32-byte value at v.
+@total @span(v, 32) fn lz_hashp(v: u64) -> u64 {
     let h = wmul(load64(mem_sl(v, 32, 24, 8)), 11400714819323198485);
     h = wmul(h ^ load64(mem_sl(v, 32, 16, 8)), 11400714819323198485);
     h = wmul(h ^ load64(mem_sl(v, 32, 8, 8)), 11400714819323198485);
     h = wmul(h ^ load64(mem_sl(v, 32, 0, 8)), 11400714819323198485);
     return h >> 20;
+}
+
+// ---- prefetch ------------------------------------------------------------------
+//
+// A transfer's recipient (the first log's third topic, bytes 95..127 of a
+// 317-byte list of lz_xshape's shape) is the one value of its two logs the
+// caches below miss, and its lookup reads a random index cell and then the
+// dictionary entry it names: two cache misses a list. lz_pend_step asks for
+// both ahead: list k + LZ_PF2's index cell (lz_pf_cell), then list
+// k + LZ_PF1's entry from that cell, read by then (lz_pf_ent). Hints only:
+// a wrong guess costs a load, never a different answer.
+const LZ_PF1 = 2;
+const LZ_PF2 = 4;
+var lz_pfe: [u64; 8];        // per list (k & 7) its recipient's index cell + 1 (0: none)
+
+// List k (n bytes at src): its recipient's index cell, prefetched.
+@total @span(src, n) fn lz_pf_cell(k: u64, src: u64, n: u64) -> u64 {
+    let e = 0;
+    if n == 317 && lz_ix != 0 {
+        let i = lz_hashp(mem_sl(src, n, 95, 32)) % LZ_HT;
+        prefetch(wadd(lz_ix, i * 8));
+        e = i + 1;
+    }
+    lz_pfe[k & 7] = e;
+    return 0;
+}
+
+// List k's dictionary entry, from the cell lz_pf_cell prefetched.
+@total fn lz_pf_ent(k: u64) -> u64 {
+    let e = lz_pfe[k & 7];
+    if e == 0 || e > LZ_HT || lz_ix == 0 || lz_dict == 0 {
+        return 0;
+    }
+    let c = load64(mem_sl(lz_ix, LZ_HTB, (e - 1) * 8, 8));
+    if c != 0 && c <= LZ_DCAP {
+        prefetch(wadd(lz_dict, (c - 1) * 32));
+    }
+    return 0;
 }
 
 // lz_v's id: found, else added while the dictionary has room; LZ_NONE
@@ -173,11 +215,18 @@ var lz_op: u64;              // lz_enc's position in lz_eb
 // (lz_tid its dictionary id for kind 3, the value added when new).
 var lz_tid: u64;
 var lz_tj: u64;              // lz_ekind: the topic's position
-var lz_lt: [u8; 128];        // per position the last value found in the dictionary
-var lz_ltid: [u64; 4];       // and its id + 1 (0: none)
-var lz_la: [u8; 20];         // the last log address found, its id + 1
-var lz_laid: u64;
-var lz_tp: [u64; 4];         // lz_elog: each topic's address and id
+var lz_li: u64;              // lz_eemit: the log's position in its list
+// The values found last, so a repeated one costs no hash or probe: per
+// log position (0..3, later logs share 3's) and topic position the last
+// topic, and per log position the last two log addresses (a transfer's
+// token, and its fee token in the next log). A hit gives the id lz_find
+// would: a value enters the dictionary once and its id never changes.
+var lz_lt: [u8; 512];        // 16 topics: log position * 4 + topic position
+var lz_ltid: [u64; 16];      // and their ids + 1 (0: none)
+var lz_la: [u8; 160];        // 8 addresses: log position * 2 + way
+var lz_laid: [u64; 8];       // and their ids + 1
+var lz_lar: [u64; 4];        // per log position the way the next miss replaces
+var lz_tp: [u64; 4];         // lz_eemit: each topic's address and id
 var lz_ti: [u64; 4];
 @total @span(t, 32, s20, 20) fn lz_ekind(t: u64, s20: u64) -> u64 {
     let pad = 0;
@@ -187,10 +236,10 @@ var lz_ti: [u64; 4];
             return 2;
         }
     }
-    // the value this position held last (most logs repeat the event's
-    // signature, the fee manager): no hash, no probe
-    let j = lz_tj & 3;
-    let lt = mem_sl(lz_ltp(), 128, j * 32, 32);
+    // the value this log and topic position held last (most logs repeat
+    // the event's signature, the fee manager): no hash, no probe
+    let j = ((lz_li & 3) << 2) | (lz_tj & 3);
+    let lt = mem_sl(lz_ltp(), 512, j * 32, 32);
     if lz_ltid[j] != 0 && mem_eq(lt, t, 32) == 1 {
         lz_tid = wsub(lz_ltid[j], 1);
         return 3;
@@ -206,8 +255,62 @@ var lz_ti: [u64; 4];
     return pad;
 }
 
-@total @span(return, 128) fn lz_ltp() -> u64 {
-    return mem_sl(bufaddr(lz_lt), 128, 0, 128);
+@total @span(return, 512) fn lz_ltp() -> u64 {
+    return mem_sl(bufaddr(lz_lt), 512, 0, 512);
+}
+
+// The dictionary id of log address a (LZ_NONE: none) at log position
+// lz_li: one of the two found last there, else lz_find.
+@total @span(a, 20) fn lz_aid(a: u64) -> u64 {
+    let i = lz_li & 3;
+    let la = mem_sl(bufaddr(lz_la), 160, i * 40, 40);
+    if lz_laid[2 * i] != 0 && mem_eq(mem_sl(la, 40, 0, 20), a, 20) == 1 {
+        return wsub(lz_laid[2 * i], 1);
+    }
+    if lz_laid[2 * i + 1] != 0 && mem_eq(mem_sl(la, 40, 20, 20), a, 20) == 1 {
+        return wsub(lz_laid[2 * i + 1], 1);
+    }
+    lz_pad(a);
+    let id = lz_find();
+    if id != LZ_NONE {
+        let w = lz_lar[i] & 1;
+        mem_copy(mem_sl(la, 40, w * 20, 20), a, 20);
+        lz_laid[2 * i + w] = wadd(id, 1);
+        lz_lar[i] = w ^ 1;
+    }
+    return id;
+}
+
+// 1 when the n-byte list at b is two logs of a TIP-20 transfer's shape
+// (xe/xe_nb.tl xe_rt_xlog's layout, each 157 bytes: [0xf8 155, 0x94 address,
+// [0xf8 99, 3 x (0xa0 topic)], 0xa0 data]), whose RLP walk (lz_enc, lz_elog)
+// finds the address at +3, the topics at +26, +59, +92 and 32 data bytes
+// at +125 of each log: lz_enc encodes it from those offsets, unwalked.
+@total @span(b, n) fn lz_xshape(b: u64, n: u64) -> u64 {
+    if n != 317 {
+        return 0;
+    }
+    // f9 01 3a (a 314-byte list), then the first log's f8 9b 94
+    if (load64(mem_sl(b, n, 0, 8)) & 281474976710655) != 163397605392889 {
+        return 0;
+    }
+    if (load64(mem_sl(b, n, 160, 8)) & 16777215) != 9739256 {
+        return 0;
+    }
+    let o = 3;
+    let i = 0;
+    while i < 2 fuel 2 {
+        // f8 63 a0 (the topics' 99-byte list, the first topic), a0 a0, then a0 (the data)
+        if (load64(mem_sl(b, n, o + 23, 8)) & 16777215) != 10511352 {
+            return 0;
+        }
+        if load8(mem_sl(b, n, o + 58, 1)) != 160 || load8(mem_sl(b, n, o + 91, 1)) != 160 || load8(mem_sl(b, n, o + 124, 1)) != 160 {
+            return 0;
+        }
+        o = o + 157;
+        i = i + 1;
+    }
+    return 1;
 }
 
 // Encodes the n-byte RLP log list at b (a tx whose sender is s20) into
@@ -216,6 +319,26 @@ var lz_ti: [u64; 4];
 @total @span(b, n, s20, 20) fn lz_enc(b: u64, n: u64, s20: u64) -> u64 {
     if lz_dict == 0 || lz_chk == 0 || lz_eb == 0 || n == 0 || n > LZ_SCR {
         return LZ_NONE;
+    }
+    if lz_xshape(b, n) == 1 {
+        lz_op = 0;
+        lz_putv(2);
+        let o = 3;
+        let i = 0;
+        while i < 2 fuel 2 {
+            let j = 0;
+            while j < 3 fuel 3 {
+                lz_tp[j] = wadd(b, o + 26 + 33 * j);
+                j = j + 1;
+            }
+            lz_li = i;
+            if lz_eemit(b, n, o + 3, 3, o + 125, 32, s20) != 0 {
+                return LZ_NONE;
+            }
+            o = o + 157;
+            i = i + 1;
+        }
+        return lz_enc_end(b, n, s20);
     }
     let lim = wadd(b, n);
     if rlp_list(b, lim) != 0 || rd_end != lim {
@@ -240,13 +363,23 @@ var lz_ti: [u64; 4];
     q = q0;
     let i = 0;
     while i < c && i < 1048576 fuel 1048576 {
+        lz_li = i;
+        if i > 3 {
+            lz_li = 3;
+        }
         if lz_elog(q, qe, s20, b, n) != 0 {
             return LZ_NONE;
         }
         q = lz_ep;
         i = i + 1;
     }
-    if lz_op >= n || lz_op > LZ_SCR {
+    return lz_enc_end(b, n, s20);
+}
+
+// lz_enc after the logs: the encoded length, or LZ_NONE when it would not
+// shrink or its round trip (checked for one list in LZ_VS) differs.
+@total @span(b, n, s20, 20) fn lz_enc_end(b: u64, n: u64, s20: u64) -> u64 {
+    if lz_op >= n || lz_op > LZ_SCR || n > LZ_SCR {
         return LZ_NONE;
     }
     // the round trip: every list with TL_RPC_LZ_CHECK=1 (the tests), else
@@ -297,6 +430,9 @@ var lz_ti: [u64; 4];
         if rlp_fixed(t, te, 32) != 0 {
             return 1;
         }
+        if nt < 4 {
+            lz_tp[nt] = rd_off;
+        }
         t = rd_end;
         nt = nt + 1;
     }
@@ -311,19 +447,19 @@ var lz_ti: [u64; 4];
     if d < b || dn > n || d - b > n - dn {
         return 1;
     }
-    let h = nt;
-    let la = mem_sl(bufaddr(lz_la), 20, 0, 20);
-    let aid = LZ_NONE;
-    if lz_laid != 0 && mem_eq(la, a, 20) == 1 {
-        aid = wsub(lz_laid, 1);
-    } else {
-        lz_pad(a);
-        aid = lz_find();
-        if aid != LZ_NONE {
-            mem_copy(la, a, 20);
-            lz_laid = wadd(aid, 1);
-        }
+    return lz_eemit(b, n, wsub(a, b), nt, d - b, dn, s20);
+}
+
+// One log's encoding into lz_eb: its address at b + ao, its nt topics at
+// lz_tp's addresses (inside b..b+n), its dn data bytes at b + dof; lz_li is
+// its position in the list. 1 for a shape outside the form.
+@total @span(b, n, s20, 20) fn lz_eemit(b: u64, n: u64, ao: u64, nt: u64, dof: u64, dn: u64, s20: u64) -> u64 {
+    if nt > 4 || ao > n || n - ao < 20 || dof > n || dn > n - dof {
+        return 1;
     }
+    let a = mem_sl(b, n, ao, 20);
+    let h = nt;
+    let aid = lz_aid(a);
     if aid != LZ_NONE {
         h = h | 8;
     }
@@ -341,16 +477,12 @@ var lz_ti: [u64; 4];
     // the kinds (one dictionary lookup a topic), then the topics' bytes
     let k = 0;
     let j = 0;
-    t = t0;
     while j < nt && j < 4 fuel 4 {
-        rlp_fixed(t, te, 32);
-        let tv = mem_sl(b, n, wsub(rd_off, b), 32);
+        let tv = mem_sl(b, n, wsub(lz_tp[j], b), 32);
         lz_tj = j;
         let kj = lz_ekind(tv, s20);
         k = k | (kj << (2 * j));
-        lz_tp[j] = rd_off;
         lz_ti[j] = lz_tid;
-        t = rd_end;
         j = j + 1;
     }
     lz_put(k);
@@ -367,32 +499,17 @@ var lz_ti: [u64; 4];
         }
         j = j + 1;
     }
-    let dd = mem_sl(b, n, d - b, dn);
+    let dd = mem_sl(b, n, dof, dn);
     if words == 1 {
         let nw = dn / 32;
         lz_putv(nw);
         let w = 0;
         while w < nw && w < 33554432 fuel 33554432 {
-            let z = 0;
             let wo = wmul(w, 32);
-            if load64(mem_sl(dd, dn, wo, 8)) == 0 {
-                z = 8;
-                if load64(mem_sl(dd, dn, wadd(wo, 8), 8)) == 0 {
-                    z = 16;
-                    if load64(mem_sl(dd, dn, wadd(wo, 16), 8)) == 0 {
-                        z = 24;
-                    }
-                }
-            }
-            while z < 32 && pa_ch(dd, dn, wadd(wo, z)) == 0 fuel 32 {
-                z = z + 1;
-            }
-            if z > 32 {
-                z = 32;
-            }
+            let z = lz_wlz(mem_sl(dd, dn, wo, 32));
             let r = 32 - z;
             lz_put(z);
-            lz_putn(mem_sl(dd, dn, wadd(wmul(w, 32), z), r), r);
+            lz_putn(mem_sl(dd, dn, wadd(wo, z), r), r);
             w = w + 1;
         }
     } else {
@@ -400,6 +517,31 @@ var lz_ti: [u64; 4];
         lz_putn(dd, dn);
     }
     return 0;
+}
+
+// The leading zero bytes of the 32-byte word at p (32 when all are).
+@total @span(p, 32) fn lz_wlz(p: u64) -> u64 {
+    let c = 0;
+    while c < 4 fuel 4 {
+        let v = bswap(load64(mem_sl(p, 32, c * 8, 8)));
+        if v != 0 {
+            let z = c * 8;
+            if v < 4294967296 {
+                z = z + 4;
+                v = v << 32;
+            }
+            if v < 281474976710656 {
+                z = z + 2;
+                v = v << 16;
+            }
+            if v < 72057594037927936 {
+                z = z + 1;
+            }
+            return z;
+        }
+        c = c + 1;
+    }
+    return 32;
 }
 
 // ---- decoder -------------------------------------------------------------------
@@ -741,9 +883,14 @@ var rs_lgenc: u64;           // 1: it is lz_scr's decoded copy (at lz_dp)
 // node/rpc.tl stores a block's lists raw (a copy, as before this file) and
 // marks the block pending; lz_pend_step encodes its lists into lz_stage a
 // slice at a time, from the validator's idle loop (node/val_glue.tl
-// node_idle: the encoder costs about 0.4 us a transfer, which on the commit
-// path took 3% of the xe arm's tx/s), and once all are staged rewrites the
-// record in place: the staged lists over the raw ones, the certificate
+// node_idle: the encoder cost about 0.4 us a transfer, which on the commit
+// path took 3% of the xe arm's tx/s; with blocks proposed back to back
+// there is no idle time and the next block's rpc_after_block finishes it,
+// so the encoder keeps its per-list work small: lz_xshape's lists skip the
+// RLP walk, the caches above lz_ekind skip all lookups but the
+// recipient's, and lz_pf_cell / lz_pf_ent fetch that one ahead), and
+// once all are staged rewrites the record in place: the staged lists over
+// the raw ones, the certificate
 // moved down after them, each tx's offset and length word, and the ring's
 // head pulled back to the record's new end. A record is rewritten only
 // while it is the ring's newest (node/rpc.tl finishes a pending block,
@@ -790,6 +937,19 @@ fn lz_pend_step(budget: u64) -> u64 {
     let u = lz_pend_u;
     let c = 0;
     while k < ntx && c < budget && k < IMP_MAX_TX && c < IMP_MAX_TX fuel IMP_MAX_TX {
+        let kf = k + LZ_PF2;
+        if kf < ntx && kf < IMP_MAX_TX {
+            let ef = rs_at(s, RS_HDR + kf * RS_TX, RS_TX);
+            let nf = load64(ef + 120) & LZ_LEN;
+            if nf == 317 {
+                lz_pf_cell(kf, rs_at(s, load64(ef + 112), nf), nf);
+            } else {
+                lz_pfe[kf & 7] = 0;
+            }
+        }
+        if k + LZ_PF1 < ntx {
+            lz_pf_ent(k + LZ_PF1);
+        }
         let e = rs_at(s, RS_HDR + k * RS_TX, RS_TX);
         let n = load64(e + 120) & LZ_LEN;
         let src = rs_at(s, load64(e + 112), n);
