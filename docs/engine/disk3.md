@@ -919,8 +919,33 @@ the box, docs/engine/disk3_profile.md). Off by default until a box A/B.
   r3 MiB s max m table MiB t budget MiB b ring MiB r freed MiB f": r3's workers' trie nodes in use
   (r3_wstat 7, 128 bytes a unit) summed and the largest worker's, the record table's entries and its
   budget, the stager ring's bytes not taken yet, and given back so far.
+- **Timings** (A0 of docs/EXEC_ENGINE.md idea 6; no behaviour change but the one below). The stager watches
+  each merge child it forks (`d3x_mwatch`, each turn of its loop and before each entry: /proc/<pid>/stat for its
+  state and CPU, /proc/<pid>/io for write_bytes, counted as the child dirties pages, final once it is a zombie) and
+  adopts a child it saw end before the next entry, timed (`d3x_adopt_pre`; `v2m_after` would adopt it at the end
+  of that entry's finalization, so the order of entries and adoptions is the same). A child that ends during a
+  finalization is still adopted there (counted as adin, untimed). With **TL_D3X_LOG=1** (default 0) the stager
+  prints one line per entry, "X n=<block> q=<entry> lag=<entries waiting> fin_us=<the entry's staging and
+  finalization, adoption included> gap_us=<since the last finalization> ad_us=<its timed adoption, 0 none>
+  w=<unix ms>", one per merge child it reaps, "X merge n=<store block> k=<layers> dur_ms=<fork to exit as seen>
+  wb=<bytes written> cpu_ms=<user + system> exact=<1: read as a zombie> w=", one per restart it settles, "X settle
+  q=<entry> wait_ms=<a merge in flight waited for; stream: the fork to the validator's hold> merge_ms=<the in-line
+  merge> k=<layers> mode=<0 merge, 1 stream> w=", and the mempool process one per pin that waited 10 ms or more,
+  "X pinwait ev=<epoch> ms= w=" (every wait's ms summed on its "rd" line as pinwait_ms=). Each line is one write;
+  the P lines' root_us gives each restart block's root.
+- **TL_D3X_SETTLE=stream** (A1; default merge). A restart under the stager forks the new workers over the pages as
+  they are, at generation G, instead of merging every layer first (`d3x_r3_settle`, 5.3-8.4 s in box runs): the
+  stager publishes G (D3X_R3G), forks, answers P = q, and takes no entry and adopts nothing until the validator
+  holds its store (D3X_R3HELD). The validator moves its view to the stager's newest (`d3x_advance`: every entry
+  before P, generation G; exit 74 with error 123 when the view is not that store), holds it (its reader slot pins
+  the layers and the pages), streams the finalized layers above the pages into r3 (`d3x_r3_layers`, store/v3_r3p.tl
+  `v3p_catchup`, as a restart without the stager does, section 4), then the entries from P (`d3s_xcatch`). A merge in
+  flight goes on beside the restart: it writes only pages no superblock names, and the workers' slots pin G. Tests:
+  the stager restart section at 1 and 2 workers and with a merge forked every block, alike to full mode; canaries
+  1 and 2 in both modes and 4 (the newest layer not streamed) caught.
 - Counters: the line "stx built= kpub= fpub= cut= drains= advances= waits= bytes= stms= rec= taken=
-  xrest= xcat= unreaped= punched= padv= views= viewus= radv= radvus=" after r3's (`d3s_report`):
+  xrest= xcat= unreaped= punched= padv= views= viewus= radv= radvus= adopts= adms= admax= adin= merges= mergems=
+  mergemax= mergemb= mergecpu= settles= settlems= settlemax= gapmax=" after r3's (`d3s_report`):
   padv the views moved at a block's begin (`d3x_pre`), views and viewus every view advance and the us
   in them (`sd2r_advance`), radv and radvus those a read made (`sd2r_begin`).
 - Tests (tests/node/state_disk3/run.sh, the stager section): every G, E, R and C line alike at 1 and 4

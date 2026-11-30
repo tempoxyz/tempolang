@@ -354,7 +354,14 @@ fi
 # No old worker left unreaped at a fork (unreaped=0: a pid the stager forgets
 # stays a zombie, and enough of them stop fork: bugrev/d3x_r3_zombie).
 # Canaries: the catch-up streams nothing (TL_D3S_XCAN=1) or starts one entry
-# late (TL_D3S_XCAN=2): caught. XREST_ONLY=1: only these.
+# late (TL_D3S_XCAN=2): caught. The same with TL_D3X_SETTLE=stream (the
+# stager forks the workers over its pages as they are and the validator
+# streams the finalized layers above them first), where a merge in flight
+# goes on beside the restart, and its canary (TL_D3S_XCAN=4: the newest
+# layer not streamed) caught too. One stream run with TL_D3X_LOG=1 prints
+# the stager's X lines (an entry's, a merge's, a settle's), at least one
+# for each merge and settle the last stx line counts (the run goes on
+# after it). XREST_ONLY=1: only these.
 xrest_one() { # tag env...
   local t=$1; shift
   "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
@@ -376,16 +383,33 @@ xrest_runs() {
   for s in 1 2; do
     xrest_one "stager restart R=2 TL_D3_MERGE_K=1" TL_D3_R3_W=2 TL_D3_MERGE_K=1 TL_V2_RECHECK=1
   done
-  for c in 1 2; do
-    caught=0
-    for s in 1 2 3; do
-      "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
-      cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
-      rx=0
-      TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_D3_R3_XU=64 TL_D3X_SLOW=2 TL_D3S_XCAN=$c "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
-      if [ "$rx" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null; then caught=$((caught + 1)); fi
+  for R in 1 2; do
+    for s in 1 2; do
+      xrest_one "stager restart stream R=$R" TL_D3_R3_W=$R TL_D3X_SETTLE=stream
     done
-    [ "$caught" -ge 1 ] && ok "stager restart canary $c caught in $caught of 3 seeds" || bad "stager restart canary $c not caught"
+  done
+  for s in 1 2; do
+    xrest_one "stager restart stream R=2 TL_D3_MERGE_K=1" TL_D3_R3_W=2 TL_D3_MERGE_K=1 TL_V2_RECHECK=1 TL_D3X_SETTLE=stream
+  done
+  s=1
+  xrest_one "stager restart stream R=2 TL_D3X_LOG=1" TL_D3_R3_W=2 TL_D3X_SETTLE=stream TL_D3X_LOG=1
+  xm=$(stx "$W/x.out" merges || :)
+  xs=$(stx "$W/x.out" settles || :)
+  if grep -q '^X n=[0-9]* q=[0-9]* lag=[0-9]* fin_us=[0-9]* gap_us=[0-9]* ad_us=[0-9]* w=[0-9]*$' "$W/x.out" && grep -q '^X settle q=[0-9]* wait_ms=[0-9]* merge_ms=0 k=[0-9]* mode=1 w=' "$W/x.out" && [ "${xs:-0}" -ge 1 ] && [ "$(grep -c '^X settle ' "$W/x.out")" -ge "$xs" ] && [ "$(grep -c '^X merge ' "$W/x.out")" -ge "${xm:-0}" ]; then ok "stager X lines: $(grep -c '^X n=' "$W/x.out") entries, $xm merges, $xs settles"
+  else bad "stager X lines: merges ${xm:-none} settles ${xs:-none} $(grep -m2 '^X ' "$W/x.out" | tr '\n' ' ')"; fi
+  for c in 1 2 4; do
+    for mode in merge stream; do
+      [ "$c" = 4 ] && [ "$mode" = merge ] && continue
+      caught=0
+      for s in 1 2 3; do
+        "$W/sf" "$STEPS" "$s" 0 16 "$W/d1.bin" 1 < "$W/g.lines" > "$W/f.out" || :
+        cp --sparse=always "$W/a.v2" "$W/x.v2"; rm -f "$W/x.v2.wal"
+        rx=0
+        TL_D3_R3=1 TL_D3_R3_W=2 TL_D3_STX=1 TL_D3_R3_XU=64 TL_D3X_SLOW=2 TL_D3S_XCAN=$c TL_D3X_SETTLE=$mode "$W/s3" "$STEPS" "$s" 0 16 "$W/x.v2" 1 < "$W/g.lines" > "$W/x.out" 2>&1 || rx=$?
+        if [ "$rx" != 0 ] || ! diff <(grep '^[GERC] ' "$W/f.out") <(grep '^[GERC] ' "$W/x.out") > /dev/null; then caught=$((caught + 1)); fi
+      done
+      [ "$caught" -ge 1 ] && ok "stager restart canary $c ($mode) caught in $caught of 3 seeds" || bad "stager restart canary $c ($mode) not caught"
+    done
   done
 }
 if [ -n "${XREST_ONLY:-}" ]; then
