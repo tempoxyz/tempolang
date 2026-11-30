@@ -339,6 +339,8 @@ adoption that does not read the whole index again (only the chunks the merge rew
 exporting them), and readers that take the new view's index the same way; W4, admission's read-ahead
 (d3pf_admit, flushed after the slice validated today) issued before the slice validates, so
 pl_validate's misses hit the page cache instead of a pread chain per transaction.
+(2026-11-30, W1: the stager's adoption now applies the merger child's delta, its index ops and freed
+pages, instead of the whole read: docs/DISK_NODE.md 9.3. Readers still reload the whole index.)
 
 Startup (ce3170ca): ready went 2.43 -> 5.45 s with r3's warm-up, which the store's open waits for (2.15 s
 at 75 GiB, "state_disk3: r3 warm-up done ms 2153"). The warm-up only reveals and hashes the Nonce
