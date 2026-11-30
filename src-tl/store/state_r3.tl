@@ -806,9 +806,12 @@ fn sr3_root() -> u64 {
     return 0;
 }
 
-// TL_FULL_R3_MAXMB's default: 8192, or a quarter of the memory the process
-// has (cg MiB: its memory cgroup's limit or the machine's RAM, the smaller,
-// lib/layout.tl ly_mib) when that is less, at least 1024.
+// TL_FULL_R3_MAXMB's default, every worker's pool footprint together
+// (store/r3.tl r3_foot: resident pages, free lists and the prefaulted step
+// included): a quarter of the memory the process has (cg MiB: its memory
+// cgroup's limit or the machine's RAM, the smaller, lib/layout.tl ly_mib)
+// when that is under 8192, at least 1024: the old default's levels, now in
+// footprint (a worker's private memory) rather than live units.
 fn sr3_maxmb_def(cg: u64) -> u64 {
     if cg == 0 || cg / 4 >= 8192 {
         return 8192;
@@ -821,8 +824,10 @@ fn sr3_maxmb_def(cg: u64) -> u64 {
 
 // r3's workers keep every node they revealed or made (no eviction:
 // docs/engine/r3.md), so random writes into a large state grow them for as
-// long as they live. Past sr3_maxu units in all (TL_FULL_R3_MAXMB, default
-// 8192 MiB, less under a memory cgroup: sr3_maxmb_def) they start again over the tries brought up to this root
+// long as they live. Past sr3_maxu units of pool footprint in all
+// (TL_FULL_R3_MAXMB, default sr3_maxmb_def: a quarter of the process's
+// memory, at most 8192)
+// they start again over the tries brought up to this root
 // (sr3_mm_cur: the catch-up, which costs this thread what mpt_mem's roots
 // of those records would have), so their memory stays bounded. Not inline.
 fn sr3_cap() -> u64 {
@@ -841,8 +846,9 @@ fn sr3_cap() -> u64 {
     return 0;
 }
 
-// 1 when r3's workers hold more than sr3_maxu units (as of their last
-// close): sr3_cap restarts them.
+// 1 when r3's workers' pool footprints (r3_wstat 23: resident pages, not
+// live nodes) pass sr3_maxu units in all (as of their last close):
+// sr3_cap restarts them.
 fn sr3_capd() -> u64 {
     if sr3_maxu == 0 || sr3_inl == 1 || sr3_up == 0 {
         return 0;
@@ -850,7 +856,7 @@ fn sr3_capd() -> u64 {
     let u = 0;
     let w = 0;
     while w < r3_r && w < R3_WMAX fuel 16 {
-        u = wadd(u, r3_wstat(w, 7));
+        u = wadd(u, r3_wstat(w, 23));
         w = w + 1;
     }
     if u <= sr3_maxu {

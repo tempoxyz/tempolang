@@ -86,6 +86,8 @@ var d_sdead: [u64; 262144]; // 1: off its account's list (wiped)
 var d_akl: u64;           // account key shape
 var d_hotp: u64;          // HOT: percent of picks from the hot set
 var d_nrs: u64;           // RESTART: restarts made
+var d_foot: u64;          // the largest worker's pool footprint at the end (units; printed " foot=" MiB)
+var d_flive: u64;         // the largest worker's live units at the end (printed " live=" MiB)
 
 // the base (the provider's): copies at the start, sorted
 var b_ak: [u8; 32768];
@@ -1716,6 +1718,17 @@ fn main() -> u64 {
         }
     }
     let hs = r3_wstat(0, 5);
+    // the largest worker's pool footprint and live units, MiB (r3_wstat 23, 7)
+    let fw = 0;
+    while fw < r && fw < 16 fuel 16 {
+        if r3_wstat(fw, 23) > d_foot {
+            d_foot = r3_wstat(fw, 23);
+        }
+        if r3_wstat(fw, 7) > d_flive {
+            d_flive = r3_wstat(fw, 7);
+        }
+        fw = fw + 1;
+    }
     r3_stop(r3_prod(0));
     d_print(seed, r, blocks, total, ok, bad, first, hs);
     if bad != 0 {
@@ -1785,6 +1798,10 @@ fn d_print(seed: u64, r: u64, blocks: u64, total: u64, ok: u64, bad: u64, first:
     }
     if d_nrs != 0 {
         put(' '); put('r'); put('e'); put('s'); put('t'); put('a'); put('r'); put('t'); put('s'); put('='); put_num(d_nrs);
+    }
+    if d_foot != 0 {
+        put(' '); put('f'); put('o'); put('o'); put('t'); put('='); put_num(d_foot / 8192);
+        put(' '); put('l'); put('i'); put('v'); put('e'); put('='); put_num(d_flive / 8192);
     }
     if d_wrap != 0 {
         put(' '); put('w'); put('h'); put('o'); put('t'); put('='); put_num(d_wnh);

@@ -339,25 +339,22 @@ fn d3s_stop() -> u64 {
     return 0;
 }
 
-// TL_D3_R3_MIB's default, a worker's budget: 1536, or three fifths of the
-// memory the process has (cg MiB: its memory cgroup's limit or the
-// machine's RAM, the smaller, lib/layout.tl ly_mib) shared by the nw
-// workers when that is less (at least 256). With layout's worker count (at
-// most a quarter of it over 1536) it is 1536; it binds when TL_D3_R3_W asks
-// for more workers than the memory holds. At a 10 GiB cap the cold-heavy
-// load ran with no OOM at 1536 to 2560 a worker and was killed at 3072
-// (docs/engine/r3_bound.md).
+// TL_D3_R3_MIB's default, a worker's resident budget (its pool footprint):
+// a quarter of the memory the process has (cg MiB: its memory cgroup's
+// limit or the machine's RAM, the smaller, lib/layout.tl ly_mib) shared by
+// the nw workers, at least 384: 1536 at a 24 GiB cap and 4 workers, the
+// live budget the 10 GiB cold-heavy load ran with (3072 was OOM-killed in
+// its warm phase). The 75 GiB 150k load holds each worker at a 1,280 MiB
+// footprint, under it; a restart every few blocks there (a 768 MiB budget)
+// stopped the chain (docs/engine/r3_bound.md).
 fn d3s_mib_def(cg: u64, nw: u64) -> u64 {
-    let dv = wmul(nw, 5);
+    let dv = wmul(nw, 4);
     if cg == 0 || dv == 0 {
         return 1536;
     }
-    let m = wmul(cg, 3) / dv;
-    if m >= 1536 {
-        return 1536;
-    }
-    if m < 256 {
-        return 256;
+    let m = cg / dv;
+    if m < 384 {
+        return 384;
     }
     return m;
 }
@@ -853,19 +850,26 @@ fn d3s_commit10(x: u64) -> u64 {
 
 // --- roots ----------------------------------------------------------------------------
 
-// 1 when a worker's resident tries passed TL_D3_R3_MIB (its live units of
-// 128 bytes, r3_wstat 7, as of its last close).
+// 1 when a worker's resident tries passed TL_D3_R3_MIB: its pool footprint
+// in units of 128 bytes (r3_wstat 23, store/r3.tl r3_foot: what its pages
+// hold, free lists and the prefaulted step included), as of its last close.
+// At 75 GiB, 150k offered, a worker's footprint (1,280 MiB) matched its
+// private dirty memory (1,324 MiB); the rest of its RSS (884 MiB) was pages
+// shared with the stager and its siblings, counted once. TL_D3_R3_XU
+// (tests) counts live units (r3_wstat 7) instead.
 fn d3s_over() -> u64 {
     if d3s_mib == 0 && d3s_xu == 0 {
         return 0;
     }
     let lim = wmul(d3s_mib, 8192);
+    let k = 23;
     if d3s_xu != 0 {
         lim = d3s_xu;
+        k = 7;
     }
     let w = 0;
     while w < d3s_nw && w < 16 fuel 16 {
-        if r3_wstat(w, 7) > lim {
+        if r3_wstat(w, k) > lim {
             return 1;
         }
         w = w + 1;

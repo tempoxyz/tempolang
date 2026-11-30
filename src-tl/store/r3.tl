@@ -284,6 +284,7 @@ var r3_ppid: u64;         // the producer's pid (r3_prod's message)
 const R3_C_PID = 720;
 const R3_C_SLOT = 728;
 const R3_C_GONE = 736;
+const R3_C_FOOT = 744;    // the worker's pool footprint in units (r3_foot), as of its last close (r3_wstat 23)
 var r3_remote: u64;       // producer: 1 while its workers are another process's children
 var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
 
@@ -619,6 +620,20 @@ var r3_m_prod: [u8; 48] = "\nr3: a publish outside the producer: pid ";
     }
     r3_live = wadd(r3_live, units);
     return id;
+}
+
+// This worker's pool footprint in units: what its pages hold resident,
+// rounded up to the 32 MiB steps r3_alloc faults ahead (huge-page
+// multiples), so freed nodes on the free lists and the prefaulted step
+// count. It is the worker's own memory (its private dirty pages): the rest
+// of its RSS is pages shared with the process that forked it. An upper
+// estimate below the first step.
+@total fn r3_foot() -> u64 {
+    let f = wmul(wadd(r3_top / 262144, 2), 262144);
+    if f > R3_PU {
+        return R3_PU;
+    }
+    return f;
 }
 
 @total fn r3_kunits(k: R3Kind) -> u64 {
@@ -4428,6 +4443,7 @@ fn r3_close_end(c: R3Combined, q: u64, bn: R3Close) -> u64 {
         r3_shw(1024 * (r3_w & 15) + 448 + (s << 3), r3_stat[s]);
         s = s + 1;
     }
+    r3_shw(1024 * (r3_w & 15) + R3_C_FOOT, r3_foot());
     r3_pub_nk();
     r3_cur = wadd(r3_cur, 1);
     return 0;
@@ -5708,8 +5724,11 @@ var r3_stat_every: u64;
 // its live nodes by kind at the last close (leaves, branches, stubs, long
 // leaves, root blocks), k 22 its lazy children.
 @total fn r3_wstat(w: u64, k: u64) -> u64 {
-    if w >= R3_WMAX || k > 22 {
+    if w >= R3_WMAX || k > 23 {
         return 0;
+    }
+    if k == 23 {
+        return r3_shr(1024 * w + R3_C_FOOT);
     }
     if k > 16 {
         return r3_shr(1024 * w + 576 + ((k - 16) << 3));

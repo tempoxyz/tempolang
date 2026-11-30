@@ -206,6 +206,7 @@ var d3_memev: u64;
 var d3_memn: u64;
 var d3_m_mem: [u8; 32] = "state_disk3 mem: r3 MiB ";
 var d3_m_mem1: [u8; 16] = " max ";
+var d3_m_mem8: [u8; 16] = " resident max ";
 var d3_m_mem2: [u8; 16] = " table MiB ";
 var d3_m_mem3: [u8; 16] = " ring MiB ";
 var d3_m_mem4: [u8; 16] = " freed MiB ";
@@ -422,6 +423,7 @@ fn d3_memline() -> u64 {
     d3_memn = 0;
     let sum = 0;
     let mx = 0;
+    let rx = 0;
     if d3s_up == 1 && d3s_inl == 0 {
         let w = 0;
         while w < d3s_nw && w < 16 fuel 16 {
@@ -430,6 +432,9 @@ fn d3_memline() -> u64 {
             if u > mx {
                 mx = u;
             }
+            if r3_wstat(w, 23) > rx {
+                rx = r3_wstat(w, 23);
+            }
             w = w + 1;
         }
     }
@@ -437,6 +442,8 @@ fn d3_memline() -> u64 {
     put_num(sum / 8192);
     d3_say(bufaddr(d3_m_mem1), 16);
     put_num(mx / 8192);
+    d3_say(bufaddr(d3_m_mem8), 16);
+    put_num(rx / 8192);
     d3_say(bufaddr(d3_m_mem2), 16);
     put_num(wadd(wmul(v3t_stat(0), V3T_AE), wmul(v3t_stat(1), V3T_SE)) / 1048576);
     d3_say(bufaddr(d3_m_mem5), 16);
