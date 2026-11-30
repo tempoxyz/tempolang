@@ -86,6 +86,16 @@ fn spv_start() -> u64 {
     }
     spv_sb = nd_mmap(SPV_SB);
     nd_pool_note(spv_sb, SPV_SB, ND_P_SPV_SB);
+    // The state ring takes every finalized block's records (node/
+    // state_disk3_rd.tl d3m_put, from vt_committed's spv_post_block) and
+    // wraps only after its SPV_M2 bytes, so each page of its first lap was a
+    // fault on the consensus thread's finalization, through a whole
+    // benchmark (~4,800 a validator in 25 s of tests/node/tlnet/
+    // verify_net.sh's load, the most of any site). Its pages are faulted in
+    // here, once (MADV_POPULATE_WRITE), before the mempool process forks
+    // and maps the same pages; the ring holds them after its first lap
+    // anyway.
+    imp_px_pop(spv_m2, SPV_M2);
     spv_eh = nd_alloc(SPV_EH);
     ovl_mirror_init();
     flush();
