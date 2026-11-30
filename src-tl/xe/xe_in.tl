@@ -106,6 +106,12 @@ const XIN_FWM = 65535;
 const XIN_FINC = 2147483648;   // a fin ring word's bit 31: its ref was finalized (included), else dropped (refs < 2^19, XAD_PMAX)
 const XIN_C_AS = 2816;         // control page: admission's process's seen cells put, overwritten early (2 words)
 const XIN_C_SX = 2832;         // and the records it sent today's path for a seen value it could not know
+const XIN_WN = 4096;           // admission's process: records parked waiting for a balance (a copy each, with its raw bytes)
+const XIN_WNM = 4095;
+const XIN_WRB = 1048576;       // XIN_WN * XR_SZ
+const XIN_WXB = 2097152;       // XIN_WN * XAD_RAWC
+const XIN_WBM = 16383;         // its sender buckets (XIN_WBM + 1)
+const XIN_WGAP = 100000;       // ns between its walks over the parked records
 
 var xin_on: u64;               // 1: the rings exist (xin_init ran)
 var xin_k: u64;                // workers with rings
@@ -129,7 +135,7 @@ var xin_k_cpu: [u8; 16] = "TL_XE_ADM_CPU=";
 var xin_k_sb: [u8; 16] = "TL_XE_SEEN_SB=";   // a test's: the seen cache's buckets (xe_seam_node.tl xsn_ap_map)
 var xin_ahd: [u64; 4];         // admission's process: the head facts it took (seq, timestamp, gas limit, number)
 var xin_aidle: u64;            // passes in a row that found nothing
-var xin_n_wait: u64;           // records that waited for a balance, sent today's path again (XadRej.Fwd), passes, sleeps
+var xin_n_wait: u64;           // passes a ring waited for a balance (the parked table full), records sent today's path again (XadRej.Fwd), passes, sleeps
 var xin_n_fwd: u64;
 var xin_n_pass: u64;
 var xin_n_nap: u64;
@@ -156,6 +162,10 @@ var xin_hc: [u64; 4096];       // staged requests in staging order: connection, 
 var xin_hp: [u64; 4096];
 var xin_hh: u64;
 @capacity(XIN_N, full) var xin_hn: u64;
+var xin_bc: [u64; 4096];       // decided requests held behind a parked record (their own, or their connection's first): connection, position
+var xin_bp: [u64; 4096];
+@capacity(XIN_N, drop) var xin_nheld: u64;
+var xin_bk: [u8; 4096];        // per position: 1 while it is held there
 var xin_cv: u64;               // the facts' version this worker took
 var xin_raw0: u64;             // XIN_RAWB: staged raw bytes (nd_mmap)
 var xin_id0: u64;              // XIN_IDB: ids per position
@@ -176,6 +186,20 @@ var xin_n_big: u64;
 var xin_n_fp: u64;
 var xin_mq: u64;               // the mempool ring position fed up to (xin_mfeed)
 var xin_fb: [u8; 1024];        // a pass's pooled refs (u32 each), for xe_adm_fps
+var xin_wr: [u8; 1048576];     // admission's process: parked records (XR_SZ each), their raw bytes (XAD_RAWC each)
+var xin_wx: [u8; 2097152];
+var xin_wsv: [u64; 4096];      // per slot: its worker + 1 (0: free), its ring position
+var xin_wpv: [u64; 4096];
+var xin_wo: [u64; 4096];       // the parked slots in arrival order
+@capacity(XIN_WN, full) var xin_wn: u64;
+var xin_wfs: [u64; 4096];      // the free slots (a stack, filled at the first park)
+@capacity(XIN_WN, drop) var xin_wfn: u64;
+var xin_wini: u64;
+var xin_wb: [u64; 16384];      // parked records per sender bucket
+var xin_wbs: [u64; 16384];     // per bucket: the walk that found a record of it still waiting
+var xin_ww: u64;               // walks, the last one's time (ns)
+var xin_wt: u64;
+var xin_n_park: u64;           // records parked
 var xin_mrec: [u8; 256];       // the record xin_mfeed builds (XR_SZ)
 var xin_now0: u64;
 var xin_k_src: [u8; 16] = "TL_XE_SRC=";
@@ -892,7 +916,7 @@ fn xin_fw_ready(c: u64) -> u64 {
         return 1;
     }
     let p = fw_qg(c, 0, 2);
-    if xin_decided(p) == 0 {
+    if xin_decided(p) == 0 || xin_parked(p) == 1 {
         return 0;
     }
     let x = xin_ent(p);
@@ -1022,9 +1046,37 @@ fn xin_fw_answer(c: u64) -> u64 {
     return 0;
 }
 
+// 1 when position p's record (the ring's tail passed it) is parked in
+// admission's process: its verdict comes later, written into its entry.
+fn xin_parked(p: u64) -> u64 {
+    if ((xr_flags(xin_ent(p)) >> 8) & 255) == XadRej.Wait {
+        return 1;
+    }
+    return 0;
+}
+
+// 1 when connection c's request at position p, decided but not answered,
+// waits on a parked record: its own, or its connection's first request's.
+fn xin_held(c: u64, p: u64) -> u64 {
+    if xin_parked(p) == 1 {
+        return 1;
+    }
+    if fw_cg(c, FC_QN) != 0 && (fw_qg(c, 0, 0) & 8) != 0 {
+        let q = fw_qg(c, 0, 2);
+        if xin_decided(q) == 1 && xin_parked(q) == 1 {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 // After node/rpc_fw.tl fw_loop's answers: every connection whose xe
 // request the ring's tail passed, answered in order (fw_answer_conn), and
-// the answered positions freed for reuse.
+// the answered positions freed for reuse. A request held behind a parked
+// record is set aside (xin_bc, xin_bp) and answered once that record's
+// verdict came, so the requests behind it on other connections are
+// answered meanwhile and the oldest unanswered one (xin_fw_due) is never
+// a parked one.
 fn xin_fw_answers(d: u64) -> u64 {
     if xin_role != 2 {
         return 0;
@@ -1033,12 +1085,19 @@ fn xin_fw_answers(d: u64) -> u64 {
     while xin_hn > 0 && k < XIN_N fuel XIN_N {
         let hi = xin_hh & XIN_NM;
         let p = xin_hp[hi];
+        let c = xin_hc[hi];
         if xin_decided(p) == 0 {
             break;
         }
-        fw_answer_conn(xin_hc[hi], d);
-        if xin_ab[p & XIN_NM] == 0 && fw_cg(xin_hc[hi], FC_FD) != 0 {
-            break;
+        fw_answer_conn(c, d);
+        if xin_ab[p & XIN_NM] == 0 && fw_cg(c, FC_FD) != 0 {
+            if xin_nheld >= XIN_N || xin_held(c, p) == 0 {
+                break;
+            }
+            xin_bc[xin_nheld & XIN_NM] = c;
+            xin_bp[xin_nheld & XIN_NM] = p;
+            xin_bk[p & XIN_NM] = 1;
+            xin_nheld = xin_nheld + 1;
         }
         xin_hh = wadd(xin_hh, 1);
         if xin_hn > 0 {
@@ -1046,16 +1105,46 @@ fn xin_fw_answers(d: u64) -> u64 {
         }
         k = k + 1;
     }
+    xin_fw_held(d);
     k = 0;
     while xin_free != xin_next && k < XIN_N fuel XIN_N {
         let i = xin_free & XIN_NM;
-        if xin_ab[i] == 0 || xin_decided(xin_free) == 0 {
+        if xin_ab[i] == 0 || xin_bk[i] == 1 || xin_decided(xin_free) == 0 || xin_parked(xin_free) == 1 {
             break;
         }
         xin_ab[i] = 0;
         xin_free = wadd(xin_free, 1);
         k = k + 1;
     }
+    return 0;
+}
+
+// The held requests whose parked record has its verdict now answered, in
+// staging order (each connection's in request order), then the answered
+// ones (or a closed connection's: xin_fw_closed) dropped from the list.
+fn xin_fw_held(d: u64) -> u64 {
+    let i = 0;
+    while i < xin_nheld && i < XIN_N fuel XIN_N {
+        let p = xin_bp[i];
+        if xin_ab[p & XIN_NM] == 0 && xin_parked(p) == 0 {
+            fw_answer_conn(xin_bc[i], d);
+        }
+        i = i + 1;
+    }
+    let w = 0;
+    i = 0;
+    while i < xin_nheld && i < XIN_N fuel XIN_N {
+        let p = xin_bp[i];
+        if xin_ab[p & XIN_NM] == 0 && w < XIN_N {
+            xin_bc[w] = xin_bc[i];
+            xin_bp[w] = p;
+            w = w + 1;
+        } else {
+            xin_bk[p & XIN_NM] = 0;
+        }
+        i = i + 1;
+    }
+    xin_nheld = w;
     return 0;
 }
 
@@ -1272,9 +1361,11 @@ fn xin_ready() -> u64 {
     let end = 0;
     let k = 0;
     let wt = 0;
+    let pos0 = xq_stat(xin_q[s], 7);   // the run's first ring position (the tail)
     while j < n && j < 255 fuel 255 {
         let r = xq_at(c, f, j, XR_SZ);
         let ref = XAD_NONE;
+        let pk = 0;
         if xin_role == 3 && (xin_fwd_has(r) == 1 || xsn_kv_get(XSN_T_MP, r + XR_HASH) > xad_now) {
             // today's path decided it before (it forwarded it, or the
             // leader's mempool holds it): there again
@@ -1286,19 +1377,35 @@ fn xin_ready() -> u64 {
             // pl_admit's "already known" (admission's own process cannot
             // read the mempool: its forward table stands in, xin_fwd_has)
             xad_refuse(r, XadRej.Dup);
-        } else {
-            xsn_unk = 0;
-            ref = xe_adm_one(r, raw, XIN_AB);
-            if ref == XAD_NONE && xsn_unk == 1 {
-                // its sender's balance not published yet: it waits (and
-                // the records behind it), the later ones' senders asked too
-                xe_adm_unref(XadRej.Acct);
+        } else if xin_wn > 0 && xin_wb[xin_wbk(r)] != 0 && xin_rawok(r) == 1 {
+            // a record of its sender (or of one in its bucket) is parked:
+            // parked behind it, so a sender's records are decided in
+            // arrival order
+            if xin_park(s, wadd(pos0, j), r, raw) == 0 {
                 xin_n_wait = wadd(xin_n_wait, 1);
                 wt = 1;
                 break;
             }
+            pk = 1;
+        } else {
+            xsn_unk = 0;
+            ref = xe_adm_one(r, raw, XIN_AB);
+            if ref == XAD_NONE && xsn_unk == 1 {
+                // its sender's balance not published yet (asked for):
+                // parked, and the records behind it go on (xin_wretry
+                // decides it once the leader filled the cell); with the
+                // parked table full it waits in its ring (and the records
+                // behind it), the later ones' senders asked too
+                xe_adm_unref(XadRej.Acct);
+                if xin_park(s, wadd(pos0, j), r, raw) == 0 {
+                    xin_n_wait = wadd(xin_n_wait, 1);
+                    wt = 1;
+                    break;
+                }
+                pk = 1;
+            }
         }
-        if ref == XAD_NONE {
+        if ref == XAD_NONE && pk == 0 {
             xin_dup(r);
             xin_fwd_note(r);
         }
@@ -1346,6 +1453,173 @@ fn xin_ready() -> u64 {
     return j;
 }
 
+
+// ---- admission's parked records (its own process) ------------------------------
+
+// Parked slot e's record copy.
+@span(return, XR_SZ) fn xin_wrec(e: u64) -> u64 {
+    return mem_sl(bufaddr(xin_wr), XIN_WRB, XR_SZ * (e & XIN_WNM), XR_SZ);
+}
+
+// Record r's sender bucket.
+@total @span(r, XR_SZ) fn xin_wbk(r: u64) -> u64 {
+    return (wmul(load64(r + XR_SENDER), 0x9E3779B97F4A7C15) >> 50) & XIN_WBM;
+}
+
+// 1 when record r has the hot shape and its recovered sender, and its raw
+// bytes lie in its worker's arena within XAD_RAWC (else xe_adm_one refuses
+// its shape, and it is never parked).
+@total @span(r, XR_SZ) fn xin_rawok(r: u64) -> u64 {
+    if (xr_flags(r) & (XR_F_HOT | XR_F_SENDER)) != (XR_F_HOT | XR_F_SENDER) {
+        return 0;
+    }
+    let len = xr_raw_len(r);
+    let off = load64(r + XR_RAW);
+    if len > XAD_RAWC || off > XIN_AB || len > XIN_AB - off {
+        return 0;
+    }
+    return 1;
+}
+
+// Admission's process: record r, at position pos of worker s's ring
+// (its raw bytes in raw, the worker's arena), parked until the leader
+// publishes its sender's balance: copied with its raw bytes, so its ring
+// entry and arena bytes are released with the run, and its entry marked
+// XadRej.Wait, which its worker takes as not decided yet. 1, or 0 when the
+// parked table is full (nothing done).
+@must @span(r, XR_SZ, raw, XIN_AB) fn xin_park(s: u64, pos: u64, r: u64, raw: u64) -> u64 {
+    if xin_role != 3 || s >= 16 || xin_rawok(r) == 0 {
+        return 0;
+    }
+    if xin_wini == 0 {
+        xin_wini = 1;
+        let i = 0;
+        while i < XIN_WN fuel XIN_WN {
+            xin_wfs[i & XIN_WNM] = XIN_WNM - (i & XIN_WNM);
+            i = i + 1;
+        }
+        xin_wfn = XIN_WN;
+    }
+    if xin_wn >= XIN_WN || xin_wfn == 0 || xin_wfn > XIN_WN {
+        return 0;
+    }
+    let len = xr_raw_len(r);
+    let off = load64(r + XR_RAW);
+    if len > XAD_RAWC || off > XIN_AB || len > XIN_AB - off {
+        return 0;
+    }
+    xin_wfn = xin_wfn - 1;
+    let e = xin_wfs[xin_wfn & XIN_WNM] & XIN_WNM;
+    let x = xin_wrec(e);
+    mem_copy(x, r, XR_SZ);
+    mem_copy(mem_sl(bufaddr(xin_wx), XIN_WXB, XAD_RAWC * e, len), mem_sl(raw, XIN_AB, off, len), len);
+    store64(x + XR_RAW, XAD_RAWC * e);
+    xin_wsv[e] = s + 1;
+    xin_wpv[e] = pos;
+    let b = xin_wbk(x);
+    xin_wb[b] = wadd(xin_wb[b], 1);
+    xin_wo[xin_wn & XIN_WNM] = e;
+    xin_wn = xin_wn + 1;
+    xin_n_park = wadd(xin_n_park, 1);
+    // its entry: not decided yet (the code bits, as xad_refuse writes them,
+    // without counting a refusal)
+    let fl = (xr_flags(r) & XAD_FLKEEP) | (XadRej.Wait << 8);
+    store64(r + XR_COLF, (load64(r + XR_COLF) & 4294967295) | (fl << 32));
+    return 1;
+}
+
+// Admission's process, at most once per XIN_WGAP ns while records are
+// parked: each parked record whose sender's cell the leader filled since
+// decided (xe_adm_one, in arrival order: a record stays behind an earlier
+// one of its bucket still waiting), its verdict (the whole flags word)
+// written into its ring entry, and its worker woken. How many decided.
+fn xin_wretry() -> u64 {
+    if xin_wn == 0 {
+        return 0;
+    }
+    let now = xo_now();
+    if wsub(now, xin_wt) < XIN_WGAP {
+        return 0;
+    }
+    xin_wt = now;
+    xin_ww = wadd(xin_ww, 1);
+    let raw = mem_sl(bufaddr(xin_wx), XIN_WXB, 0, XIN_WXB);
+    let wake = 0;
+    let done = 0;
+    let k = 0;
+    let w = 0;
+    let i = 0;
+    while i < xin_wn && i < XIN_WN fuel XIN_WN {
+        let e = xin_wo[i] & XIN_WNM;
+        let x = xin_wrec(e);
+        let b = xin_wbk(x);
+        let left = 1;
+        if xin_wbs[b] != xin_ww {
+            // its cell known now? (an unknown one is asked again, at most
+            // every XSN_RQMS; a sender with no index yet by address, as
+            // xe_adm_one finds it: indexed only once admitted)
+            let si = xai_find(x + XR_SENDER);
+            if si >= XAD_NOIX {
+                si = XR_NOIDX;
+            }
+            xsn_unk = 0;
+            xe_adm_bal(x + XR_SENDER, si, bufaddr(xin_tmp16));
+            if xsn_unk == 0 {
+                let ref = xe_adm_one(x, raw, XIN_WXB);
+                if ref == XAD_NONE && xsn_unk == 1 {
+                    xe_adm_unref(XadRej.Acct);
+                } else {
+                    left = 0;
+                    if ref == XAD_NONE {
+                        xin_dup(x);
+                        xin_fwd_note(x);
+                    } else {
+                        xin_n_adm = wadd(xin_n_adm, 1);
+                        if k == 255 {
+                            xin_fps(k);
+                            k = 0;
+                        }
+                        xe_st32(mem_sl(bufaddr(xin_fb), 1024, (k & 255) * 4, 4), ref);
+                        k = (k & 255) + 1;
+                    }
+                    let s = wsub(xin_wsv[e], 1) & 15;
+                    let q = xq_ent(xin_q[s], xin_wpv[e], XR_SZ);
+                    store64(q + XR_COLF, load64(x + XR_COLF));
+                    wake = wake | (1 << s);
+                    xin_wsv[e] = 0;
+                    xin_wb[b] = wsub(xin_wb[b], 1);
+                    if xin_wfn < XIN_WN {
+                        xin_wfs[xin_wfn & XIN_WNM] = e;
+                        xin_wfn = xin_wfn + 1;
+                    }
+                    done = wadd(done, 1);
+                }
+            }
+            xsn_unk = 0;
+        }
+        if left == 1 && w < XIN_WN {
+            xin_wbs[b] = xin_ww;
+            xin_wo[w] = e;
+            w = w + 1;
+        }
+        i = i + 1;
+    }
+    xin_wn = w;
+    xin_fps(k);
+    if wake != 0 {
+        // the verdicts before the workers' asleep words are read (as
+        // xq_rel fences between its tail store and that read)
+        xo_fence();
+        let s = 0;
+        while s < xin_k && s < 16 fuel 16 {
+            if ((wake >> s) & 1) == 1 {
+                rfr_wake(s);
+            }
+            s = s + 1;
+        }
+    }
+    return done;
+}
 
 // A record admission refused as already pending (XadRej.Dup) answers as
 // pl_admit would: its pl_validate (the expiring nonce's window, expiry and
@@ -1593,13 +1867,15 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
     na_eput(47);
     na_enum(wadd(xin_n_fp, xin_sv(ap, 5, 0)));
     if ap == 1 {
-        // admission's process: cpu + 1, records that waited for a balance,
+        // admission's process: cpu + 1, passes a ring waited behind a record
+        // whose sender's balance is not published (the parked table full),
         // sent today's path again, asks (dropped), the leader's fills on
         // asks, refreshes at finalization, token reads, key table cells
         // put (admission's seen values, the leader's mempool hashes), taken
         // back, overwritten early (both), records sent today's path for a
-        // seen value the cache could not know, its passes, sleeps, page faults
-        na_eputs(bufaddr(xin_m_ap), 64);
+        // seen value the cache could not know, its passes, sleeps, page
+        // faults, records parked for a balance
+        na_eputs(bufaddr(xin_m_ap), 69);
         na_enum(xin_sv(1, 12, 0));
         na_eput(47);
         na_enum(xin_sv(1, 6, 0));
@@ -1629,6 +1905,8 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
         na_enum(xin_sv(1, 11, 0));
         na_eput(47);
         na_enum(xin_sv(1, 13, 0));
+        na_eput(47);
+        na_enum(xin_sv(1, 15, 0));
     }
     // admission's time in passes that had work (us)
     na_eputs(bufaddr(xin_m_ab), 10);
@@ -1639,7 +1917,7 @@ var xin_m_flt: [u8; 24] = " flt proc/xe/fw/fwxe ";
 }
 
 var xin_m_ab: [u8; 16] = " abusy_us ";
-var xin_m_ap: [u8; 72] = " ap cpu/wait/fwd/ask/askd/fill/ref/tok/sp/sd/ev/sx/pass/nap/flt ";
+var xin_m_ap: [u8; 72] = " ap cpu/wait/fwd/ask/askd/fill/ref/tok/sp/sd/ev/sx/pass/nap/flt/park ";
 
 // The stats line's counter i: admission's process's (its control page
 // words) when ap is 1, else v.
@@ -1694,6 +1972,8 @@ fn xin_astep() -> u64 {
     }
     let tb0 = xo_now();
     let total = xin_fins();
+    // the parked records the leader's fills decide, before the newer ones
+    total = wadd(total, xin_wretry());
     let s = 0;
     while s < xin_k && s < 16 fuel 16 {
         total = wadd(total, xin_drain1(s));
@@ -1713,7 +1993,7 @@ fn xin_astep() -> u64 {
 // Admission's process: 1 when a worker's ring or the fin ring holds
 // entries it has not released (two shared words a ring, no clock read).
 @total fn xin_apend() -> u64 {
-    if wsub(xq_stat(xin_fq, 6), xq_stat(xin_fq, 7)) != 0 {
+    if xin_wn != 0 || wsub(xq_stat(xin_fq, 6), xq_stat(xin_fq, 7)) != 0 {
         return 1;
     }
     let s = 0;
@@ -1785,6 +2065,7 @@ fn xin_apub() -> u64 {
     store64(c + XIN_C_AS, xsn_count(5));
     store64(c + XIN_C_AS + 8, xsn_count(7));
     store64(mem_sl(c, 4096, XIN_C_SX, 8), xsn_count(8));
+    store64(c + XIN_C_A + 120, xin_n_park);
     if (xin_n_pass & 1023) == 0 {
         store64(c + XIN_C_A + 104, wsub(xo_faults(), xin_f0));
     }
