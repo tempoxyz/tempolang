@@ -7,6 +7,7 @@ xe/xe_rec.tl
 std/bytes.tl
 xe/xe_kern.tl
 xe/xe_pool.tl
+xe/xe_shfb.tl
 xe/xe_par.tl
 xe/xe_ref.tl
 tests/refck_xekern.tl

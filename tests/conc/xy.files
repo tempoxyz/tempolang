@@ -7,6 +7,7 @@ xe/xe_mem.tl
 xe/xe_rec.tl
 !xe/xe_kern.tl
 !xe/xe_pool.tl
+!xe/xe_shfb.tl
 !xe/xe_par.tl
 edit xe/xe_par.tl s/(    let s = 1;\n    while s < )np( && s < XY_PMAX fuel XY_PMAX \{\n        let cpu = s;)/${1}1$2/
 edit xe/xe_par.tl s/    xo_pin\(c0\);\n/\n/
