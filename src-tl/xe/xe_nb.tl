@@ -68,9 +68,10 @@ const XB_CK = 288;     // collected_fees[coinbase]'s inner key
 const XB_MTOPIC = 320; // the TransferWithMemo topic
 
 var xe_k1: [u8; 8] = "TL_XE=";
-var xe_mode: u64;      // TL_XE: 0 off, 1 on, 2 shadow
+var xe_mode: u64;      // TL_XE: 0 off, 1 on, 2 shadow, 3 the hot segment (4: 3 with xe_x4)
 var xe_x4: u64;        // TL_XE=4: TL_XE=3 (xe_mode 3) with the hot segment's receipts and receipts root off the leader (src-tl/xe/xe_x4.tl)
 var xe_ready: u64;
+var xe_bad: u64;       // 1: TL_XE named no mode (xe_init refused it)
 var xe_m: u64;         // the kernel's arenas (XE_BYTES)
 var xe_recs: u64;      // the run's records (XR, a private slab as admission's) and result cells
 var xe_tsc: u64;       // the run's per-transaction scratch
@@ -353,13 +354,60 @@ fn xe_rt_init() -> u64 {
     return imp_env(key, klen, 0);
 }
 
-// TL_XE and the arenas, once (from xe_seed or after the genesis).
+// TL_XE's mode: 0 off, 1 on (X-M1), 2 shadow, 3 the hot segment, 4 the hot
+// segment with the sealer; any other value names no mode and comes back as
+// XE_MODE_BAD, after the line "xe: TL_XE=<n> is not a mode (0-4): refused".
+// A node refuses to start on it (xe_mode_bad: the validator, before
+// node_start; xe_init: the offline builder, after the genesis) rather than
+// run it as some other mode.
+const XE_MODE_BAD = 255;
+var xe_m_bad1: [u8; 16] = "xe: TL_XE=";
+var xe_m_bad2: [u8; 40] = " is not a mode (0-4): refused";
+fn xe_mode_env() -> u64 {
+    let v = xe_getenv(bufaddr(xe_k1), 6);
+    if v <= 4 {
+        return v;
+    }
+    flush();
+    let i = 0;
+    while i < 16 && xe_m_bad1[i] != 0 fuel 16 {
+        put(xe_m_bad1[i]);
+        i = i + 1;
+    }
+    put_num(v);
+    i = 0;
+    while i < 40 && xe_m_bad2[i] != 0 fuel 40 {
+        put(xe_m_bad2[i]);
+        i = i + 1;
+    }
+    put(10);
+    flush();
+    return XE_MODE_BAD;
+}
+
+// 1 when TL_XE names no mode (the validator's start, node/val_glue.tl
+// node_refuse), else 0.
+fn xe_mode_bad() -> u64 {
+    if xe_mode_env() == XE_MODE_BAD {
+        return 1;
+    }
+    return 0;
+}
+
+// TL_XE and the arenas, once (from xe_seed or after the genesis): 1 when
+// TL_XE names no mode (xe_mode_env: xe stays off and the caller refuses
+// to start), else 0.
 fn xe_init() -> u64 {
     if xe_ready == 1 {
-        return 0;
+        return xe_bad;
     }
     xe_ready = 1;
-    xe_mode = xe_getenv(bufaddr(xe_k1), 6);
+    xe_mode = xe_mode_env();
+    if xe_mode == XE_MODE_BAD {
+        xe_mode = 0;
+        xe_bad = 1;
+        return 1;
+    }
     if xe_mode == 4 {
         xe_mode = 3;
         xe_x4 = 1;
