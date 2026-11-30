@@ -1609,7 +1609,7 @@ disk3's slabs past their budget) is bounded only by the mapping's size.
 tests/safety ok_mem_bound, reject_mem_over and reject_mem_unbounded pin
 the rules.
 
-Memory ratchet: mem_bounded >= 100 programs (scripts/meter.d/mem.sh through scripts/mem-meter.sh: of the 130 test driver programs, src-tl/tests/*.files, those whose whole process bound tlc mem0 proves finite; it only rises; 102 -> 100 when #787 moved three bounded test-only canary programs out of the node builds, no bound lost).
+Memory ratchet: mem_bounded >= 103 programs (scripts/meter.d/mem.sh through scripts/mem-meter.sh: of the 133 test driver programs, src-tl/tests/*.files, those whose whole process bound tlc mem0 proves finite; it only rises; the 102 -> 100 dip after #787 was three refinement drivers that stopped building without the canary no-op stubs, fixed in 23d5c368).
 
 Memory ratchet: mem_node_causes <= 45 sites (the sites that leave a node build's mappings without a bound: the follower lite 7 and full 8, the validator full 2, xe 26 and disk3 2 at the first count, the validator's and disk3's two in the RPC front's serving loops; it only falls as bounds land).
 
