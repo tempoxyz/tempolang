@@ -738,6 +738,10 @@ check0 < tests/safety/pv_sums.tl => tests/safety/pv_sums.report
 build0 sums < tests/safety/pv_sums.tl => tests/safety/pv_sums.sums
 check0 < tests/safety/pv_span_cut.tl => tests/safety/pv_span_cut.report
 build0 sums < tests/safety/pv_span_cut.tl => tests/safety/pv_span_cut.sums
+# A span length a marked caller bounds only by region facts is checked on
+# entry (pv_span_sl: dec_t's insns count holds the check, dec_u's not).
+check0 < tests/safety/pv_span_sl.tl => tests/safety/pv_span_sl.report
+build0 insns < tests/safety/pv_span_sl.tl => tests/safety/pv_span_sl.insns
 # Accessor guards (tl0c/safety.tl sf_gd_call): "guards proven P kept K",
 # the inlined accessors' halting ifs the checker proved false at the call.
 check0 < tests/safety/gd_sums.tl => tests/safety/gd_sums.report

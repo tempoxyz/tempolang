@@ -452,6 +452,13 @@ var sf_pvcs: [u8; MAX_TOK];
 var sf_pvat: u64;
 var sf_pvgs: [u8; SF_FN];
 var sf_pvtr: [u8; SF_FN];
+// Per call (the token after its "("): a real walk proved the callee's @pre
+// there only through a relation (sf_pvpr), or proved a @span(p, n * K) of
+// the callee whose length n's interval does not bound n * K below 2^47
+// (sf_pvsl). A relation or such a length may rest on region facts, so
+// under a caller in sf_pvtr those calls count as unproven (sf_pv_taint).
+var sf_pvpr: [u8; MAX_TOK];
+var sf_pvsl: [u8; MAX_TOK];
 var sf_pvrg: [u8; MAX_TOK];
 var sf_npvr: u64;
 var sf_npvc: u64;
@@ -4222,6 +4229,44 @@ fn sf_pv_taint() -> u64 {
         }
         r = r + 1;
     }
+    // A call from a function in sf_pvtr that proved its callee's @pre only
+    // through a relation (sf_pvpr), or a @span length only by a region
+    // fact (sf_pvsl), rests on facts that may not hold on that call: the
+    // callee checks that contract on entry (sf_pv_ck, sf_pv_sck), and no
+    // copy inlined at the call skips it (sf_pv_cs). Intervals and the
+    // lengths an interval bounds hold in any case (entry checks back every
+    // @pre and span length some call leaves unproven, by induction over
+    // the call graph).
+    i = 0;
+    while i < n_fl fuel SF_FN {
+        if sf_pvtr[i] {
+            let t1 = sf_bs[i];
+            let b1 = sf_be[i];
+            while t1 <= b1 && t1 < MAX_TOK fuel MAX_TOK {
+                if (sf_pvpr[t1] != 0 || sf_pvsl[t1] != 0) && t1 >= 2 && sf_tk(t1 - 2) == TK_IDENT && sf_isp(t1 - 1, P_LP) {
+                    let y1 = sf_ts(t1 - 2);
+                    if y1 >= SYM_CAP {
+                        fail_at(1, 0);
+                    }
+                    if sf_fi[y1] != 0 {
+                        let j1 = sf_fn_of(y1);
+                        if j1 >= SF_FN {
+                            fail_at(1, 0);
+                        }
+                        if sf_pvpr[t1] != 0 {
+                            sf_pvub[j1] = 1;
+                        }
+                        if sf_pvsl[t1] != 0 {
+                            sf_pvus[j1] = 1;
+                        }
+                        sf_pvcs[t1] = 2;
+                    }
+                }
+                t1 = t1 + 1;
+            }
+        }
+        i = i + 1;
+    }
     sf_npvr = 0;
     sf_npvc = 0;
     i = 0;
@@ -6606,6 +6651,7 @@ fn sf_pre_site(j: u64, base: u64, na: u64, line: u64) -> u64 {
     let s = sf_pret[sf_fs(j)];
     let e = sf_match(sf_csub(s, 1));
     let ok = 1;
+    let byrel = 0;
     let a = s;
     let t = s;
     if e >= MAX_TOK {
@@ -6623,6 +6669,8 @@ fn sf_pre_site(j: u64, base: u64, na: u64, line: u64) -> u64 {
                 if sf_pre_term(j, a + 2, base, na) {
                     if sf_pre_holds(tok_val[a + 1], alo, ahi, la, sf_rlo, sf_rhi, sf_rsym) == 0 {
                         ok = 0;
+                    } else if sf_pre_holds(tok_val[a + 1], alo, ahi, SF_NONE, sf_rlo, sf_rhi, SF_NONE) == 0 {
+                        byrel = 1;
                     }
                 } else {
                     ok = 0;
@@ -6637,6 +6685,9 @@ fn sf_pre_site(j: u64, base: u64, na: u64, line: u64) -> u64 {
     sf_pv_ub(j, ok);
     if sf_quiet || sf_infer {
         return 0;
+    }
+    if ok && byrel && sf_pvat < MAX_TOK {
+        sf_pvpr[sf_pvat] = 1;
     }
     let ic2 = sf_ntr[sf_cur];
     if ic2 >= T0_U64_MAX {
