@@ -25,6 +25,13 @@
 #     the tables' after N + 1's writes) are mutants of store/state_r3.tl
 #     that must each be caught on presto (an M line, or exit 76: the
 #     tries' root differs from r3's).
+#     The wrap run (the driver's argument 6): 640 blocks, keys hot in one
+#     block (r3's mid-block stream between their two writes) and written
+#     again 255, 256, 257, 511 and 512 blocks later, every root posted,
+#     taken after the next block's first writes and against
+#     state_root_full, at 2 and 4 workers and inline; canary 6 (a mutant
+#     of store/r3.tl: a leaf's count goes on from its 8-bit close number
+#     alone) must be caught at block 259.
 #     drivers/node_state_cc_full.tl: TIP-1108 config commitments in the
 #     account leaves (roots against alloy-trie's, incremental and
 #     state_root_full), the journal and overlay switches.
@@ -102,6 +109,32 @@ mkdir -p "$OUT/m3" "$OUT/m4" "$OUT/m5"
 mutant 3 's/(return sr3_fail\(R3_E_SEQ\);\n    \}\n)    if sr3_wait\(\) == 1 \{\n        sr3_cap\(\);\n    \}\n/$1/'
 mutant 4 's/(    sr3_stream1\(1\);\n(    \/\/[^\n]*\n)*)    st_tgen = wadd\(st_tgen, 1\);\n/$1/'
 mutant 5 's/    if st_root_ok == 2 \{\n        st_cp32\(bufaddr\(st_rootb\)/    if st_root_ok != 1 {\n        st_cp32(bufaddr(st_rootb)/'
+# r3's leaf close numbers coming round (the driver's wrap run, argument 6:
+# keys hot in one block, written twice with r3's mid-block stream between,
+# then again 255, 256, 257, 511 and 512 blocks later; 640 blocks, each
+# root posted, taken after the next block's first writes and checked
+# against state_root_full, no r3 restart): at 2 and 4 workers (hash-ahead
+# every 3 writes) and inline (no mid-block stream there, so no key is hot).
+# Canary 6, a mutant of store/r3.tl (store/r3.tl canary 22: a leaf's count
+# goes on from its 8-bit close number alone, the rule before R3_H_HL), must
+# fail from the take of block 259 on (a group written again 256 blocks
+# after its hot block) at 2 workers.
+for cfg in 'TL_FULL_R3=1' 'TL_FULL_R3=1 TL_FULL_R3_W=4 TL_FULL_R3_FLUSH=3' 'TL_FULL_R3=1 TL_FULL_R3_W=0'; do
+  rc=0
+  env $cfg "$OUT/sf" 0 2 0 0 1 640 < "$OUT/presto_genesis.txt" > "$OUT/wlog" 2>&1 || rc=$?
+  grep '^state_full wrap' "$OUT/wlog" | sed "s|^|presto_genesis $cfg: |"
+  grep -q '^state_full wrap blocks=640 hot=26 gap=16 takes=640 mismatches=0 r3_starts=0$' "$OUT/wlog" && [ $rc = 0 ] || { echo "presto_genesis wrap $cfg: exit $rc, $(grep -v '^state_full: r3' "$OUT/wlog" | head -n 3 | tr '\n' ' ')"; fail=1; }
+done
+mkdir -p "$OUT/m6"
+perl -0pe 's/r3_canary == 22\)/1 == 1)/g' "$T/r3.tl" > "$OUT/m6/r3.tl"
+if [ "$(grep -c '|| 1 == 1)' "$OUT/m6/r3.tl")" != 2 ]; then echo "canary 6: mutant not applied"; fail=1; else
+  MSF=$(echo " $SF " | sed "s| $T/r3.tl | $OUT/m6/r3.tl |")
+  if "$TLC" build0 $S/rt.tl $S/node/hex.tl $S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/vectors.tl $K $T/mpt.tl $T/state_root.tl $MSF \
+    $S/node/state_full.tl $S/node/state_api.tl $S/sys.tl $S/drivers/node_state_full.tl -o "$OUT/m6/sf" > /dev/null; then
+    TL_FULL_R3=1 "$OUT/m6/sf" 0 2 0 0 1 300 < "$OUT/presto_genesis.txt" > "$OUT/m6/log" 2>&1 || true
+    if [ "$(grep -m 1 '^M ' "$OUT/m6/log")" = "M W 260" ]; then echo "presto_genesis: canary 6 caught (the take of block 259)"; else echo "presto_genesis: canary 6 NOT caught at block 259: $(head -n 3 "$OUT/m6/log" | tr '\n' ' ')"; fail=1; fi
+  else echo "canary 6: build failed"; fail=1; fi
+fi
 HEAD="$S/rt.tl $S/node/hex.tl"
 CODEC="$S/rlp.tl $S/lib/mem.tl $S/node/rlp.tl $S/node/codec.tl $S/node/tempo.tl $S/node/sig.tl"
 "$TLC" build0 $HEAD $CRYPTO $CODEC $S/node/vectors.tl $S/node/sighash.tl $S/node/authhash.tl \

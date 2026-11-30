@@ -21,7 +21,12 @@
 // are positioned on again before their parent's root; then a pipeline of
 // stacked blocks, each one's writes before the previous one's take, with
 // drops of posted blocks, commits and tries catch-ups (sr3_mm_cur): roots
-// against state_root_full; run with TL_FULL_R3=1).
+// against state_root_full; run with TL_FULL_R3=1), wrap blocks (0 none; a
+// run of that many blocks after the stacked ones, d_wrap below: keys hot in
+// one block, written twice with r3's mid-block stream between, written
+// again 255, 256, 257, 511 and 512 blocks later, every root posted, taken
+// after the next block's first writes and checked against state_root_full;
+// then no pipeline and no big block).
 // Prints one summary line with timings; exit 0 iff no mismatch.
 
 const IF_OK = 0;
@@ -493,6 +498,14 @@ fn main() -> u64 {
     // the deferred root's pipeline (before the big block's 32768 slots,
     // which would make every state_root_full slow)
     let tries = 0;
+    let wn = d_arg_num(6, 0);
+    if wn > 0 {
+        d_wrap(wn, steps);
+        if d_bad > 0 {
+            exit(1);
+        }
+        return 0;
+    }
     if d_defer == 1 {
         tries = d_pipe(steps);
         ovl_home();
@@ -720,6 +733,187 @@ fn d_pipe(steps: u64) -> u64 {
     }
     d_check(bufaddr(d_head_root), 'p', 0);
     return tries;
+}
+
+// ---- the wrap run (argument 6): r3's leaf close numbers come round ----
+//
+// r3 counts a leaf's writes in a close from the close number in its
+// header, 8 bits (store/r3.tl r3_heat, R3_H_HL): a leaf written twice in a
+// close is listed and only the close marks its path. Ten groups of three
+// slots (of two accounts no other write touches, slot keys the random
+// blocks never write) and, in the even groups, one account: group g is hot
+// in block g + 1 (each key written twice, r3's mid-block stream sr3_early
+// between the two rounds so r3 takes both, random blocks before, between
+// and after them), then written again GAP blocks later (once in even
+// groups, twice in odd ones), GAP 255, 256, 257, 511 or 512 by g / 2, and
+// the cycle repeats every GAP + 3 + g / 2 blocks. Each block is one r3
+// close: its root posted (sr3_post) at its end, taken after the next
+// block's first writes, and against state_root_full at the post; each
+// block committed. With fewer than 260 blocks no key is written 256 closes
+// after its hot close. Prints "state_full wrap blocks= hot= gap= takes=
+// mismatches= r3_starts=" (r3_starts: no restart during the run).
+var d_waddr: [u8; 320];       // 0, 1: the slots' accounts; 2 + g / 2: group g's account
+var d_wk: [u8; 32];
+var d_wv: [u8; 32];
+var d_wnon: [u64; 16];
+var d_wnh: u64;
+var d_wnr: u64;
+var d_wtk: u64;
+var d_wsay: [u8; 80] = "state_full wrap blocks=| hot=| gap=| takes=| mismatches=| r3_starts=|";
+
+@pre(i < 16) @span(return, 20) fn d_wa(i: u64) -> u64 {
+    return bufaddr(d_waddr) + 20 * i;
+}
+
+@total fn d_wgap(g: u64) -> u64 {
+    let k = (g / 2) % 5;
+    if k == 0 {
+        return 255;
+    }
+    if k == 1 {
+        return 256;
+    }
+    if k == 2 {
+        return 257;
+    }
+    if k == 3 {
+        return 511;
+    }
+    return 512;
+}
+
+// Group g's writes in block b: 2 hot, 1 GAP after a hot block, 0 none.
+@total fn d_wev(g: u64, b: u64) -> u64 {
+    let s = g + 1;
+    if b < s {
+        return 0;
+    }
+    let gap = d_wgap(g);
+    let t = (b - s) % (gap + 3 + g / 2);
+    if t == 0 {
+        return 2;
+    }
+    if t == gap {
+        return 1;
+    }
+    return 0;
+}
+
+// Round k (0, 1) of block b's writes to the groups' keys.
+fn d_wround(b: u64, k: u64) -> u64 {
+    let g = 0;
+    while g < 10 fuel 10 {
+        let ev = d_wev(g, b);
+        if ev == 2 || (ev == 1 && (k == 0 || g % 2 == 1)) {
+            if k == 0 && ev == 2 {
+                d_wnh = wadd(d_wnh, 1);
+            } else if k == 0 {
+                d_wnr = wadd(d_wnr, 1);
+            }
+            let i = 0;
+            while i < 3 fuel 3 {
+                d_word(bufaddr(d_wk), 32);
+                store64(bufaddr(d_wk) + 8, 0x7A11 + g * 3 + i);
+                d_word(bufaddr(d_wv), 32);
+                store64(bufaddr(d_wv) + 24, 1 + d_rand() % 1000000);
+                if d_rand() % 4 == 0 {
+                    // a longer value: the leaf's encoding changes length
+                    store64(bufaddr(d_wv), d_rand());
+                }
+                state_sstore(d_wa((g * 3 + i) % 2), bufaddr(d_wk), bufaddr(d_wv));
+                i = i + 1;
+            }
+            if g % 2 == 0 {
+                let x = 2 + g / 2;
+                d_wnon[x % 16] = wadd(d_wnon[x % 16], 1);
+                d_word(bufaddr(d_wv), 32);
+                store64(bufaddr(d_wv) + 24, d_rand());
+                state_set_account(d_wa(x % 16), d_wnon[x % 16], bufaddr(d_wv), bufaddr(st_keb));
+            }
+        }
+        g = g + 1;
+    }
+    return 0;
+}
+
+fn d_wrap(nb: u64, steps: u64) -> u64 {
+    let e = rt_alloc(32);
+    let r = rt_alloc(32);
+    let i = 0;
+    while i < 16 fuel 16 {
+        d_word(d_wa(i), 20);
+        store64(d_wa(i), 0xBEEF0000 + i);
+        i = i + 1;
+    }
+    let n0 = sr3_stat(8);
+    let tk = 0;
+    let takes = 0;
+    let b = 0;
+    while b < nb && b < 100000 fuel 100000 {
+        let num = wadd(steps, 16 + b);
+        if state_begin_block(num, 0) != IF_OK {
+            d_fail('b', b);
+        }
+        d_block(num);
+        if tk != 0 {
+            sr3_take(tk, r);
+            takes = wadd(takes, 1);
+            if st_eq(r, e, 32) == 0 {
+                d_fail('W', b);
+            }
+        }
+        d_wround(b, 0);
+        d_block(num);
+        // r3 takes the first round in this close (as xe's chunks do)
+        d_early = wadd(d_early, sr3_early());
+        d_wround(b, 1);
+        d_block(num);
+        state_root_full(e);
+        tk = sr3_post();
+        d_posts = wadd(d_posts, 1);
+        state_commit();
+        b = b + 1;
+    }
+    if tk != 0 {
+        sr3_take(tk, r);
+        takes = wadd(takes, 1);
+        if st_eq(r, e, 32) == 0 {
+            d_fail('W', nb);
+        }
+    }
+    st_cp32(bufaddr(d_head_root), e);
+    d_check(bufaddr(d_head_root), 'w', 0);
+    d_wsw(0);
+    put_num(nb);
+    d_wsw(1);
+    put_num(d_wnh);
+    d_wsw(2);
+    put_num(d_wnr);
+    d_wsw(3);
+    put_num(takes);
+    d_wsw(4);
+    put_num(d_bad);
+    d_wsw(5);
+    put_num(wsub(sr3_stat(8), n0));
+    put('\n');
+    flush();
+    return 0;
+}
+
+// Word k of d_wsay ('|' separated).
+fn d_wsw(k: u64) -> u64 {
+    let i = 0;
+    while k > 0 && i < 80 fuel 4096 {
+        if d_wsay[i] == '|' {
+            k = k - 1;
+        }
+        i = i + 1;
+    }
+    while i < 80 && d_wsay[i] != '|' fuel 4096 {
+        put(d_wsay[i]);
+        i = i + 1;
+    }
+    return 0;
 }
 
 // Word k of d_dw ('|' separated).

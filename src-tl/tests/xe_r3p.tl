@@ -15,6 +15,9 @@
 //   line, exit 1 on any mismatch. canary 1 (a NODE answer's reference off
 //   by a bit) and 2 (a branch with an inline encoding answered as NODE)
 //   must fail.
+// mode 2: mode 0 with keys hot in one block and written again 255, 256,
+//   257, 511 and 512 blocks later (t_wround below; canary 22 is r3's, the
+//   rule before store/r3.tl's R3_H_HL, and must fail).
 // mode 1: costs (direction only off the bench box): the provider's answers
 //   in this process over a large base (ns per r3p_sum, index build), then
 //   r3 over it at R workers with blocks of ops random slot writes into the
@@ -386,7 +389,7 @@ fn t_live() -> u64 {
     let it = 0;
     while it < 64 fuel 64 {
         let a = t_below(t_na);
-        if t_ex[a % TA] == 1 {
+        if t_ex[a % TA] == 1 && t_hot[a % TA] == 0 {
             return a;
         }
         it = it + 1;
@@ -401,7 +404,7 @@ fn t_op() -> u64 {
         // an existing entry: a new value, the same one, or a delete
         let s = t_below(t_ns);
         let a = t_sa[s % TS] % TA;
-        if t_ex[a] == 0 {
+        if t_ex[a] == 0 || t_hot[a] == 1 {
             return 0;
         }
         if t_below(8) != 0 {
@@ -536,10 +539,135 @@ fn t_fail(what: u64, b: u64) -> u64 {
 var t_s1: [u8; 16] = "xe_r3p ";
 var t_s2: [u8; 16] = " bad=";
 
-fn t_dst(seed: u64, r: u64, blocks: u64, ops: u64, canary: u64, flush: u64) -> u64 {
+// ---- mode 2: r3's leaf close numbers come round (store/r3.tl r3_heat,
+// R3_H_HL) ----
+//
+// Block 1 makes two accounts with 15 slots each and five more accounts,
+// which the random ops leave alone (t_hot). Ten groups of three of those
+// slots and, in the even groups, one of the five accounts: group g is hot
+// in block g + 2 (each key written twice, to the store and r3 at once, the
+// two rounds a third and two thirds into the block's random ops), then
+// written again GAP blocks later (once in even groups, twice in odd ones),
+// GAP 255, 256, 257, 511 or 512 by g / 2, and the cycle repeats every
+// GAP + 3 + g / 2 blocks; one r3 close a block. Run 600 blocks or more.
+// CANARY 22 (store/r3.tl r3_config: a leaf's count goes on from its 8-bit
+// close number alone) must fail, from block 259 on.
+var t_hot: [u64; 262144];     // 1: an account the random ops leave alone
+var t_wgs: [u64; 30];         // group g's slot entries, g * 3 + i
+var t_wga: [u64; 10];         // group g's account (TA: none)
+var t_wnh: u64;
+var t_wnr: u64;
+
+fn t_wgap(g: u64) -> u64 {
+    let k = (g / 2) % 5;
+    if k == 0 {
+        return 255;
+    }
+    if k == 1 {
+        return 256;
+    }
+    if k == 2 {
+        return 257;
+    }
+    if k == 3 {
+        return 511;
+    }
+    return 512;
+}
+
+// Group g's writes in block b: 2 hot, 1 GAP after a hot block, 0 none.
+fn t_wev(g: u64, b: u64) -> u64 {
+    let s = g + 2;
+    if b < s {
+        return 0;
+    }
+    let gap = t_wgap(g);
+    let t = (b - s) % (gap + 3 + g / 2);
+    if t == 0 {
+        return 2;
+    }
+    if t == gap {
+        return 1;
+    }
+    return 0;
+}
+
+// Block 1: the groups' accounts and slots.
+fn t_wsetup() -> u64 {
+    let h0 = t_new_acct(0);
+    t_hot[h0 % TA] = 1;
+    t_put_acct(h0);
+    let h1 = t_new_acct(0);
+    t_hot[h1 % TA] = 1;
+    t_put_acct(h1);
+    let i = 0;
+    while i < 30 fuel 30 {
+        let a = h0;
+        if i % 2 == 1 {
+            a = h1;
+        }
+        let s = t_new_slot(a, 0, 0);
+        t_word(t_svp(s), wadd(1, t_below(1000)));
+        t_put_slot(s);
+        t_wgs[i] = s;
+        i = i + 1;
+    }
+    let g = 0;
+    while g < 10 fuel 10 {
+        t_wga[g] = TA;
+        if g % 2 == 0 {
+            let x = t_new_acct(0);
+            t_hot[x % TA] = 1;
+            t_put_acct(x);
+            t_wga[g] = x;
+        }
+        g = g + 1;
+    }
+    return 0;
+}
+
+// Round k (0, 1) of block b's writes to the groups' keys.
+fn t_wround(b: u64, k: u64) -> u64 {
+    let g = 0;
+    while g < 10 fuel 10 {
+        let ev = t_wev(g, b);
+        if ev == 2 || (ev == 1 && (k == 0 || g % 2 == 1)) {
+            if k == 0 && ev == 2 {
+                t_wnh = wadd(t_wnh, 1);
+            } else if k == 0 {
+                t_wnr = wadd(t_wnr, 1);
+            }
+            let i = 0;
+            while i < 3 fuel 3 {
+                let s = t_wgs[(g * 3 + i) % 30];
+                if t_below(4) == 0 {
+                    t_rand(t_svp(s));
+                } else {
+                    t_word(t_svp(s), wadd(1, t_below(1000000)));
+                }
+                t_put_slot(s);
+                i = i + 1;
+            }
+            let a = t_wga[g % 10];
+            if a < TA {
+                t_non[a] = wadd(t_non[a], 1);
+                t_put_acct(a);
+            }
+        }
+        g = g + 1;
+    }
+    return 0;
+}
+
+fn t_dst(seed: u64, r: u64, blocks: u64, ops: u64, canary: u64, flush: u64, wrap: u64) -> u64 {
     t_base(wadd(30, t_below(50)), 1000, 1);
     state_root(bufaddr(t_st));
-    xpm_config(canary);
+    let xc = canary;
+    if wrap == 1 {
+        r3_config(canary, 0);
+        xc = 0;
+    }
+    xpm_config(xc);
     let inl = 0;
     let rr = r;
     if r == 0 {
@@ -554,9 +682,28 @@ fn t_dst(seed: u64, r: u64, blocks: u64, ops: u64, canary: u64, flush: u64) -> u
         st_begin_any(b);
         let n = wadd(1, t_below(ops));
         let i = 0;
+        let wk = 0;
+        if wrap == 1 && b == 1 {
+            t_wsetup();
+        }
         while i < n && i < 1000000 fuel 1000000 {
+            if wrap == 1 && wk == 0 && i == n / 3 {
+                t_wround(b, 0);
+                wk = 1;
+            }
+            if wrap == 1 && wk == 1 && i == wmul(2, n) / 3 {
+                t_wround(b, 1);
+                wk = 2;
+            }
             t_op();
             i = i + 1;
+        }
+        if wrap == 1 && wk == 0 {
+            t_wround(b, 0);
+            wk = 1;
+        }
+        if wrap == 1 && wk == 1 {
+            t_wround(b, 1);
         }
         // forked workers read the base whenever the store roots; an inline
         // engine reads the store's live tries at its close, so the store
@@ -579,8 +726,9 @@ fn t_dst(seed: u64, r: u64, blocks: u64, ops: u64, canary: u64, flush: u64) -> u
         if t_eq(bufaddr(t_r3), bufaddr(t_st)) == 0 {
             t_fail(1, b);
         }
-        // the model from scratch every few blocks (and at the last)
-        if b % 5 == 0 || b == blocks {
+        // the model from scratch every few blocks (and at the last; every
+        // block in mode 2)
+        if b % 5 == 0 || b == blocks || wrap == 1 {
             t_model_root(bufaddr(t_mr));
             if t_eq(bufaddr(t_mr), bufaddr(t_st)) == 0 {
                 st_cp32(bufaddr(t_r3), bufaddr(t_mr));
@@ -597,6 +745,9 @@ fn t_dst(seed: u64, r: u64, blocks: u64, ops: u64, canary: u64, flush: u64) -> u
     mv_put(' '); mv_put('a'); mv_num(t_na); mv_put(' '); mv_put('s'); mv_num(t_ns);
     mv_put(' '); mv_put('v'); mv_num(rv);
     mv_put(' '); mv_put('l'); mv_num(xpm_stat(4));
+    if wrap == 1 {
+        mv_put(' '); mv_put('h'); mv_num(t_wnh); mv_put(' '); mv_put('g'); mv_num(t_wnr);
+    }
     t_str(bufaddr(t_s2), 5); mv_num(t_bad); mv_put(10);
     if t_bad != 0 {
         return 1;
@@ -861,7 +1012,7 @@ fn main() -> u64 {
     if mode == 1 {
         rc = t_cost(r, blocks, ops, na, canary, flush);
     } else {
-        rc = t_dst(seed, r, blocks, ops, canary, flush);
+        rc = t_dst(seed, r, blocks, ops, canary, flush, mode / 2);
     }
     mv_flush();
     return rc;

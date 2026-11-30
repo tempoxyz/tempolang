@@ -12,3 +12,15 @@
 # is inline answered as NODE (seed 4 reveals such branches)
 !1 0 1 4 20 60 1 0
 !1 0 4 4 20 60 2 0
+# mode 2: keys hot in one block (written twice) and written again 255, 256,
+# 257, 511 and 512 blocks later, when r3's 8-bit close number in a leaf's
+# header has come round (store/r3.tl r3_heat, R3_H_HL), 640 blocks, every
+# root against state.tl's and the model's from scratch, forked workers
+# with and without hash-ahead; r3's canary 22 (the rule before R3_H_HL)
+# must fail (from block 260: a group written again 256 blocks after its
+# hot block)
+2 1 1 640 100 0 3
+2 2 4 640 100 0 0
+2 3 16 640 100 0 6
+!1 2 1 4 300 100 22 0
+!1 2 2 1 300 100 22 3
