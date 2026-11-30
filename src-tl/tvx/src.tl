@@ -380,8 +380,8 @@ fn tvs_apply(p: u64, a: u64, b: u64, t: u64) -> u64 {
 
 // Skip an expression at precedence >= min without evaluating it (the
 // right side of a short-circuited && or ||): to the token where a
-// binary operator of lower precedence, ')', ',', ';', ']' or '{' at depth
-// 0 is.
+// binary operator of lower precedence, ')', ',', ';', ']', '{' or a while's
+// "fuel" at depth 0 is.
 fn tvs_skipexpr(min: u64) -> u64 {
     let q = 0;
     while q < MAX_TOK fuel MAX_TOK {
@@ -397,7 +397,7 @@ fn tvs_skipexpr(min: u64) -> u64 {
                 return 0;
             }
             tvs_tp = e + 1;
-        } else if tvs_isp(t, P_RP) || tvs_isp(t, P_COMMA) || tvs_isp(t, P_SEMI) || tvs_isp(t, P_RS) || tvs_isp(t, P_LB) || tvs_kind(t) == TK_EOF {
+        } else if tvs_isp(t, P_RP) || tvs_isp(t, P_COMMA) || tvs_isp(t, P_SEMI) || tvs_isp(t, P_RS) || tvs_isp(t, P_LB) || tvs_kind(t) == TK_EOF || tvs_iskw(t, S_FUEL) {
             return 0;
         } else {
             let b = tvs_binop(t);
