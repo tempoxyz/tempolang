@@ -26,6 +26,8 @@
 // its reads are its own and the table is the one the validator had at the
 // block's begin.
 
+@deterministic;
+
 const D3SH_MINTX = 64;             // smaller blocks are not shadowed
 const D3SH_B = 4096;               // the shared result page
 
@@ -52,19 +54,20 @@ var d3sh_m: [u8; 16] = "state_disk3: sh ";
     return 0;
 }
 
-@span(return, D3SH_B) fn d3sh_page() -> u64 {
-    if d3sh_pg == 0 {
-        exit(95);
-    }
-    return mpt_sl(d3sh_pg, D3SH_B, 0, D3SH_B);
-}
-
+// Word i of the shared page. Only an armed shadow reads or writes it, and
+// arming needs the page (d3sh_begin); without one a read is 0 and a write
+// does nothing.
 @pre(i < 512) fn d3sh_r(i: u64) -> u64 {
-    return pf_r64(d3sh_page(), D3SH_B, i * 8);
+    if d3sh_pg == 0 {
+        return 0;
+    }
+    return pf_r64(mpt_sl(d3sh_pg, D3SH_B, 0, D3SH_B), D3SH_B, i * 8);
 }
 
 @pre(i < 512) fn d3sh_w(i: u64, v: u64) -> u64 {
-    pf_w64(d3sh_page(), D3SH_B, i * 8, v);
+    if d3sh_pg != 0 {
+        pf_w64(mpt_sl(d3sh_pg, D3SH_B, 0, D3SH_B), D3SH_B, i * 8, v);
+    }
     return 0;
 }
 
@@ -107,7 +110,7 @@ fn d3sh_ctr(i: u64) -> u64 {
 // bk_state_begin_block, the block open on its parent in the validator: a
 // shadowed block first runs in the child (which returns from here into the
 // block's execution), then the validator's own run is timed.
-fn d3sh_begin(number: u64) -> u64 {
+fn d3sh_begin(number: BlockNum) -> u64 {
     if d3sh_k == 0 || d3sh_pg == 0 || d3sh_kid == 1 || v3t_isown() == 0 {
         return 0;
     }
@@ -139,7 +142,7 @@ fn d3sh_begin(number: u64) -> u64 {
 }
 
 // The child forked on the block's parent and waited for; 1 when it ran.
-fn d3sh_run(number: u64, n: u64) -> u64 {
+fn d3sh_run(number: BlockNum, n: u64) -> u64 {
     flush();
     let a = d3c_arm(d3c_tip());
     if a == 0 {

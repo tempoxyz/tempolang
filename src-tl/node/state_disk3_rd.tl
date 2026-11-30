@@ -1856,6 +1856,7 @@ fn ovl_mirror2_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) ->
 }
 
 unitless d3r_aput.nonce "the account nonce, kept u64: callers pass the literal 0 and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
+unitless d3r_aput_r.nonce "the account nonce, kept u64 as d3r_aput's: callers pass the literal 0, which the inliner binds only to a parameter spelled u64";
 
 unitless d3r_lag_view "moves the reader's store view on (a v3_rt snapshot, not a consensus view) and returns 0";
 unitless d3r_view "the v3_rt store epoch the reader pinned (v3t_rd_epoch), not a consensus view";

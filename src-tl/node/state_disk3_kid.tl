@@ -247,12 +247,6 @@ var d3c_n_fns: u64;                // ns folding
     return d3c_nc;
 }
 
-@span(return, D3C_XB) fn d3c_xbuf() -> u64 {
-    if d3c_xb == 0 {
-        exit(95);
-    }
-    return mpt_sl(d3c_xb, D3C_XB, 0, D3C_XB);
-}
 
 // --- the validator ------------------------------------------------------------------
 
@@ -311,10 +305,11 @@ fn d3c_put(sink: u64) -> u64 {
 fn d3c_xput() -> u64 {
     let o = bufaddr(d3c_ob);
     let n = pf_r64(o, D3C_OB, 8);
-    if n > D3C_OB || d3c_xn > D3C_XB - n {
+    // no buffer (mapped at the first arm, d3c_init) fits nothing
+    if n > D3C_OB || d3c_xn > D3C_XB - n || d3c_xb == 0 {
         return 1;
     }
-    rlp_copy_from(d3c_xbuf(), D3C_XB, d3c_xn, o, D3C_OB, 0, n);
+    rlp_copy_from(mpt_sl(d3c_xb, D3C_XB, 0, D3C_XB), D3C_XB, d3c_xn, o, D3C_OB, 0, n);
     d3c_xn = wadd(d3c_xn, n);
     d3c_xo = wadd(d3c_xo, 1);
     return 0;
@@ -332,10 +327,7 @@ fn d3c_export(from: u64, to: u64) -> u64 {
 
 // Path slot i of the build child's path (sink 0) or the hand being made
 // (1: node/state_disk3_par.tl d3w_path).
-fn d3c_pslot(sink: u64, i: u64) -> u64 {
-    if i >= D3C_PN {
-        exit(95);
-    }
+@pre(i < D3C_PN) fn d3c_pslot(sink: u64, i: u64) -> u64 {
     if sink == 1 {
         return d3w_path[i];
     }
@@ -509,7 +501,7 @@ fn d3c_arm(d32: u64) -> D3cArmed {
     // the fill log empty for this child (written before the fork)
     d3c_flive = 0;
     if d3c_lg != 0 {
-        pf_w64(d3c_lgp(), D3C_LGB, 0, D3C_LG0);
+        pf_w64(mpt_sl(d3c_lg, D3C_LGB, 0, D3C_LGB), D3C_LGB, 0, D3C_LG0);
         d3c_fpos = D3C_LG0;
         d3c_flive = 1;
     }
@@ -781,10 +773,10 @@ fn d3c_ring_apply(src: u64, pos: u64, nb: u64, nops: u64, nowipe: u64) -> u64 {
 // 83 or 84.
 fn d3c_xapply(nb: u64, nops: u64, nowipe: u64) -> u64 {
     d3c_nops[0] = 0;
-    let buf = d3c_xbuf();
-    if nb > D3C_XB {
+    if nb > D3C_XB || d3c_xb == 0 {
         return D3cExit.Bad;
     }
+    let buf = mpt_sl(d3c_xb, D3C_XB, 0, D3C_XB);
     let p = 0;
     let i = 0;
     while i < nops && i < 4294967296 fuel 4294967296 {
@@ -994,11 +986,13 @@ fn ovl_load(p: u64, n: u64) -> u64 {
 
 // --- the fill log ----------------------------------------------------------------------
 
-@span(return, D3C_LGB) fn d3c_lgp() -> u64 {
-    if d3c_lg == 0 {
-        exit(95);
+
+// The fill log's end (its word 0) published as v, the log mapped.
+fn d3c_lgpub(v: u64) -> u64 {
+    if d3c_lg != 0 {
+        pf_w64(mpt_sl(d3c_lg, D3C_LGB, 0, D3C_LGB), D3C_LGB, 0, v);
     }
-    return mpt_sl(d3c_lg, D3C_LGB, 0, D3C_LGB);
+    return 0;
 }
 
 // 1 in a claimed child whose reads are logged.
@@ -1029,15 +1023,16 @@ fn d3c_lgroom(n: u64) -> u64 {
         return 0;
     }
     let o = d3c_lgroom(D3C_LGA);
-    if o == 0 {
+    // the log's page is mapped (d3c_lgk)
+    if o == 0 || d3c_lg == 0 {
         return 0;
     }
-    let r = mpt_sl(d3c_lgp(), D3C_LGB, o, D3C_LGA);
+    let r = mpt_sl(d3c_lg, D3C_LGB, o, D3C_LGA);
     pf_w64(r, D3C_LGA, 0, 1);
     rlp_copy_from(r, D3C_LGA, 8, addr, 20, 0, 20);
     rlp_copy_from(r, D3C_LGA, 32, out, 128, 0, 128);
     d3c_lgend = wadd(o, D3C_LGA);
-    pf_w64(d3c_lgp(), D3C_LGB, 0, d3c_lgend);
+    d3c_lgpub(d3c_lgend);
     d3c_n_lg = wadd(d3c_n_lg, 1);
     return 0;
 }
@@ -1049,16 +1044,17 @@ fn d3c_lgroom(n: u64) -> u64 {
         return 0;
     }
     let o = d3c_lgroom(D3C_LGS);
-    if o == 0 {
+    // the log's page is mapped (d3c_lgk)
+    if o == 0 || d3c_lg == 0 {
         return 0;
     }
-    let r = mpt_sl(d3c_lgp(), D3C_LGB, o, D3C_LGS);
+    let r = mpt_sl(d3c_lg, D3C_LGB, o, D3C_LGS);
     pf_w64(r, D3C_LGS, 0, 2);
     rlp_copy_from(r, D3C_LGS, 8, addr, 20, 0, 20);
     rlp_copy_from(r, D3C_LGS, 32, slot, 32, 0, 32);
     rlp_copy_from(r, D3C_LGS, 64, v, 32, 0, 32);
     d3c_lgend = wadd(o, D3C_LGS);
-    pf_w64(d3c_lgp(), D3C_LGB, 0, d3c_lgend);
+    d3c_lgpub(d3c_lgend);
     d3c_n_lg = wadd(d3c_n_lg, 1);
     return 0;
 }
@@ -1069,10 +1065,10 @@ fn d3c_lgroom(n: u64) -> u64 {
 // there is nothing to fold or it may not (another process, no child armed
 // since the last fold may run, a commit off its path).
 fn d3c_fold(max: u64) -> u64 {
-    if d3c_lg == 0 || d3c_flive == 0 || d3c_taint == 1 || v3t_isown() == 0 || d3_store != 1 {
+    if d3c_flive == 0 || d3c_taint == 1 || v3t_isown() == 0 || d3_store != 1 || d3c_lg == 0 {
         return 0;
     }
-    let lg = d3c_lgp();
+    let lg = mpt_sl(d3c_lg, D3C_LGB, 0, D3C_LGB);
     // the child's published end: every record below it is written (it
     // raises the word after the record's bytes), and a record is folded
     // only when it ends at or below it
