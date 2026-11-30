@@ -195,7 +195,7 @@ xn_full_die_l xtopo 2 f 2 1 1 0 0 0 0 0 2
 !assert xn_go_nowake xtopo_nogo 1 t 2 0 0 0 0 0
 !deadlock xn_died_nokill xtopo_nokill 1 t 2 0 0 0 0 0 0 0 2
 #
-# xe_stage (src-tl/xe/xe_stage.tl, src-tl/tests/mc_xstage.tl): E NP0 DROP PB RUNS TOUT
+# xe_stage (src-tl/xe/xe_stage.tl, src-tl/tests/mc_xstage.tl): E NP0 DROP PB RUNS TOUT SEAL
 # no timeouts (TOUT 0) but xsg_backstop's; three findings, fixed, each
 # case a must-fail one before: xsg_wait_free slept on L's own posted word,
 # which no stage wakes (only its 1 ms timeout ended the wait), and now
@@ -212,6 +212,8 @@ xsg_drop xstage 1 3 1 1 0
 xsg_pb1 xstage 4 3 1 0 1
 xsg_np2 xstage 5 2 2 0 1
 xsg_drop_pb1 xstage 4 3 1 1 1
+# SEAL 1: L closes every epoch and seals it once the seal stage finished it
+xsg_seal xstage 4 3 1 0 1 0 0 1
 # planted: xsg_done without its wake
 !deadlock xsg_done_nowake xstage_nowake 1 3 1 0 1
 #

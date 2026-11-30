@@ -15,13 +15,18 @@
 //     (xsg_wait_done), reads it, writes its own and marks it done.
 //     DROP 1: L posts 1 and 2, drops 2 back to 1 (xsg_drop), then posts 3
 //     (E is 3).
+//     SEAL 1 (with DROP 0): L closes each epoch right after it posts it
+//     (xsg_close), and seals epoch e - 1 after posting e, and the last at
+//     the end, once the seal stage finished it (xsg_wait_done), with that
+//     stage's output as its digest (xsg_sealed).
 //
 // Checks: the slots' headers and output areas are data (races: L reuses
 // slot E % XSG_NB only once every stage process finished E - XSG_NB; a
 // stage reads another's output only once it finished); every shared word
 // has one writer; check 1: a stage read a slot holding another epoch;
 // check 2: the seal stage read a roots output of another epoch; check 3:
-// L read a seal output of another epoch, or its wait failed.
+// L read a seal output of another epoch, or its wait failed; check 4 (SEAL
+// 1): the last epoch's slot does not hold its phases and digest.
 //
 // Shims (tests/conc/xstage.files): XSG_NB is 2 (so epoch 3 reuses
 // epoch 1's slot), the waits spin 0 polls before they sleep (xsg_spin),
@@ -32,6 +37,8 @@
 var ms_e: u64;
 var ms_np0: u64;
 var ms_drop: u64;
+var ms_seal: u64;
+var ms_dig: [u8; 32];
 
 @total @span(d, 32, s, 32) fn xe_cp32(d: u64, s: u64) -> u64 {
     store64(d, load64(s));
@@ -77,16 +84,44 @@ var ms_drop: u64;
         if ms_drop == 1 && e == 2 {
             xsg_drop(2, 1);
         }
+        if ms_seal == 1 {
+            xsg_close(e, wmul(e, 3));
+            if e > 1 {
+                ms_seal1(e - 1);
+            }
+        }
         e = e + 1;
     }
     if xsg_wait_done(1, ms_e) != 1 {
         mc_fail(3, ms_e, 0);
+    }
+    if ms_seal == 1 {
+        ms_seal1(ms_e);
+        let s = xsg_slot(ms_e);
+        let ph = mc_hld(s + XSG_B_PHASE);
+        if (ph & XSG_P_CLOSED) == 0 || (ph & XSG_P_SEALED) == 0 || mc_hld(s + XSG_B_DIG) != wmul(ms_e, 13) || mc_hld(s + XSG_B_WSN) != wmul(ms_e, 3) {
+            mc_fail(4, ms_e, ph);
+        }
     }
     let v = mc_hld(xsg_out(ms_e, 1));
     if v != wmul(ms_e, 13) {
         mc_fail(3, ms_e, v);
     }
     mc_result(v);
+    return 0;
+}
+
+@trusted("mc harness: L seals epoch e once the seal stage finished it, its output the digest (copied through the hooks)") fn ms_seal1(e: u64) -> u64 {
+    if xsg_wait_done(1, e) != 1 {
+        mc_fail(3, e, 1);
+    }
+    let o = xsg_out(e, 1);
+    let i = 0;
+    while i < 4 fuel 4 {
+        store64(bufaddr(ms_dig) + 8 * i, mc_hld(o + 8 * i));
+        i = i + 1;
+    }
+    xsg_sealed(e, bufaddr(ms_dig));
     return 0;
 }
 
@@ -153,11 +188,13 @@ fn main() -> u64 {
     let pb = mv_argnum(4, 2);
     let runs = mv_argnum(5, 1000000);
     let tout = mv_argnum(6, 0);
+    ms_seal = mv_argnum(7, 0);
     if ms_e == 0 || ms_e > 16 || ms_np0 == 0 || ms_np0 > 2 {
         return 2;
     }
     if ms_drop == 1 {
         ms_e = 3;
+        ms_seal = 0;
     }
     if runs == 0 {
         runs = 1000000;
