@@ -26,7 +26,12 @@
 #      src-tl/tl0c/gen.tl (docs/BUGS.md 179f9a92, 00520437), a tlc and a tvx
 #      built from the edited copy; the edit must change the witness
 #      program's code, tvx built from the fixed tree must validate the
-#      witness, and tvx built from the edited copy must FAIL on it.
+#      witness, and tvx built from the edited copy must FAIL on it;
+#   4. refutes planted intrinsic edits (tests/tvx/intr_mut.sh): wrong
+#      constants, shifts, conditions or register orders in tl0c's lowering
+#      of constant division, the divisibility test, syscalls, write,
+#      mprotect, call2 and the volatile register saves, each of which a tvx
+#      built from the edited copy must FAIL in tests/tvx/intr.tl.
 #
 #   TL0C=path/to/tlc JOBS=n MUTANTS=n scripts/tvx.sh
 #   scripts/tvx.sh --prog FILE...    only build tvx and validate these tl0
@@ -285,5 +290,14 @@ gmut pre-entry tl0c/gen.tl 's/(    if sf_pv_ck\(i\) == 0) \{\n        return 0;/
 gmut span-entry tl0c/gen.tl 's/    if sf_pv_sck\(i\) && sf_pv_cs\(cs\) == 0 \{\n        t0_span_entry\(i\);\n    \}\n//' \
     tests/tl0/pv_trusted_spanlen_trap.tl tests/tl0/pv_trusted_spanlen_const_trap.tl
 echo "tvx gen mutants refuted $gk/$gn"
+
+# 4. planted intrinsic edits
+if [ -f tests/tvx/intr_mut.sh ]; then
+    if TL0C="$TL0C" sh tests/tvx/intr_mut.sh > "$OUT/tmp/intr_mut" 2>&1; then
+        tail -n 1 "$OUT/tmp/intr_mut"
+    else
+        bad=$((bad + 1)); grep '^FAIL' "$OUT/tmp/intr_mut" | head -n 11; tail -n 1 "$OUT/tmp/intr_mut"
+    fi
+fi
 rm -rf "$OUT/tmp"
 [ $bad = 0 ]
