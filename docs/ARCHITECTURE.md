@@ -10447,7 +10447,7 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | protocol | harness | properties | planted bugs and corpus bugs it rejects |
 |---|---|---|---|
 | xe_ring's SPSC ring, byte arena, flat and central barriers, xq_bstep (xe/xe_ring.tl) | mc_xq | no lost wake with timeouts off, payload race-free, one writer per word, entries in order | its 3 canaries; its 3 fences removed (xq_kick, xq_barrive, the central release): lost wakes |
-| xe_pool's control page (xe/xe_pool.tl) | mc_xh | no lost wake (the wakers' fences carry it; the waiter's is redundant), one writer, step payload race-free | bugrev/xh_wake_nofence, xh_mark_nofence |
+| xe_pool's control page (xe/xe_pool.tl) | mc_xh | no lost wake (the wakers' fences carry it; the waiter's is redundant), one writer, step payload race-free, a dead worker halts L | bugrev/xh_wake_nofence, xh_mark_nofence; found and fixed: L waited forever on a worker that died |
 | xe_par's sharded block (xe/xe_par.tl over xe_pool and xe_kern's seen table) | mc_xy | data-race freedom under the barriers' happens-before; the block's result (return, result cells, digest, state, seen cells) the same in every schedule; equal to xe_ser_block's (seen compared logically) or the flag with the state unchanged | bugrev/xy_def1_early (race), xy_insert_first (differs from serial); tests/xe_par's 3 mutants |
 | xe_topo's shard pool, start gate, stop and supervisor (xe/xe_topo.tl) | mc_xtopo | xn_wait1/xn_post's Dekker pair loses no wake, every role dying handled, one writer | bugrev/xn_post_fence |
 | xe_stage's waits (xe/xe_stage.tl, no caller yet) | mc_xstage | no lost wake, no slot reused early | xsg_done without its wake; found and fixed: xsg_wait_done's sleep on a stale read of the word, xsg_wait_free's on a word no stage wakes, a slot reused after a drop |
@@ -10472,8 +10472,7 @@ check is a load, then the post's stores, so the validator and its
 speculative child can both post one generation (two committers on one set of
 headers); TL_PAR's publish/nap is an unfenced Dekker pair whose lost wake
 costs one PX_NAP_NS nap (by design; a hardware litmus saw none in 1.7M
-naps); xe_pool's leader waits forever on a worker that died (xe_par is
-linked only by tests and a bench). Redundant: xq_sleep's, xh_until's and
+naps). Redundant: xq_sleep's, xh_until's and
 xn_wait1's waiter-side fences (the futex syscall drains the store buffer
 before it compares the word). Fixed: r3_stop slept out a 1 ms timeout on
 almost every stop of stager-forked workers (C_GONE was stored without a
@@ -10488,6 +10487,9 @@ the laggard's done word. xsg_wait_free freed a slot whenever the last
 drop was at or past its epoch, so a drop of epoch 2 back to 1 let epoch 3
 take epoch 1's slot before every stage read it; it frees one early only
 for an epoch the drop abandoned (past the epoch it rolls back to).
+xe_pool's leader waited forever on a worker that died (xe_par is linked
+only by tests and a bench); after each nap of its gather it polls that
+worker with wait4 and halts (XH_HALT) on its exit (xh_alive).
 
 The rule, on by default: every function under src-tl (but src-tl/tests)
 that makes a futex call (tests/conc/futex_fns.sh: xo_wait, xo_wake, a raw
