@@ -2247,12 +2247,13 @@ var rv_sy_bad: u64;
 var rv_sy_app: u64;
 var rv_m_sy: [u8; 48] = " sync req/got/err/tmo/bad/applied ";
 
-@trusted("arena allocation of the catch-up window's buffers on first use") fn rv_sy_alloc() -> u64 {
+// The catch-up window's arena blocks, on first use.
+fn rv_sy_alloc() -> u64 {
     if rv_sy_buf == 0 {
-        rv_sy_buf = arena_alloc(RV_SY_SLOT * RV_SY_W);
-        rv_sy_dig = arena_alloc(32 * RV_SY_W);
-        rv_sy_tip = arena_alloc(32);
-        rv_sy_hb = arena_alloc(32);
+        rv_sy_buf = rt_alloc(RV_SY_SLOT * RV_SY_W);
+        rv_sy_dig = rt_alloc(32 * RV_SY_W);
+        rv_sy_tip = rt_alloc(32);
+        rv_sy_hb = rt_alloc(32);
     }
     return 0;
 }
@@ -2920,9 +2921,10 @@ var rv_dv_c: u64;
 var rv_dv_ccl: u64;
 var rv_dv_hh: u64;
 
-@trusted("arena allocation of the deferred finalizations on first use") fn rv_dv_alloc() -> u64 {
+// The deferred finalizations' arena block, on first use.
+fn rv_dv_alloc() -> u64 {
     if rv_dv_buf == 0 {
-        rv_dv_buf = arena_alloc(RV_DV_CL * RV_DV_N);
+        rv_dv_buf = rt_alloc(RV_DV_CL * RV_DV_N);
     }
     return 0;
 }
