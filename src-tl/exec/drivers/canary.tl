@@ -129,7 +129,7 @@ fn cpush_addr(w: u64) -> u64 {
 
 // ---- state and tx helpers ----
 
-fn setup(fork: u64, tempo: Fork) -> u64 {
+@unspecced("test driver: seeds nonces through acct_set_nonce") fn setup(fork: u64, tempo: Fork) -> u64 {
     tx_reset();
     sx_reset();
     tx_set_fork(fork);
@@ -287,7 +287,7 @@ fn batch_call_memory_starts_empty() -> u64 {
 // sent value in tx 2 of the same block keeps no storage; the state root
 // equals one rebuilt from the expected accounts ----
 
-fn destroyed_account_refunded_keeps_storage_wiped() -> u64 {
+@unspecced("test driver: seeds an account through the cell setters") fn destroyed_account_refunded_keeps_storage_wiped() -> u64 {
     setup(FORK_CANCUN, Fork.None);
     let s = acct_get(sender());
     let aw = w_new();
@@ -658,7 +658,7 @@ fn stack_bounds_of_every_opcode() -> u64 {
 // ---- 9xx: an account slot reused after sx_reset starts empty (a state
 // test or block that follows another one in the same process) ----
 
-@grant(rawstate) fn reused_slot_starts_empty() -> u64 {
+@unspecced("test driver: seeds an account through the cell setters") @grant(rawstate) fn reused_slot_starts_empty() -> u64 {
     setup(FORK_CANCUN, Fork.None);
     let x = acct_get(wl(0, 0x5107a000, 0, 1));
     w_set64(acct_balance(x), 7);

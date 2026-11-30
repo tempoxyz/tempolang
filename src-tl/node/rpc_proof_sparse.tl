@@ -185,7 +185,7 @@ fn pf_walk(id: u64, emit: u64) -> u64 {
 }
 
 // 1 exists (pf_nonce, pf_bal, pf_ch, pf_sroot), 0 absent, 2 unavailable.
-@span(addr20, 20) fn pf_account(addr20: u64) -> u64 {
+@unspecced("pf_nonce is decoded from a proof trie leaf: no term names a decoded field") @span(addr20, 20) fn pf_account(addr20: u64) -> u64 {
     pf_key_nibs(addr20, 20);
     let r = pf_walk(ws_post, 0);
     if r != 1 {

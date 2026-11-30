@@ -461,7 +461,7 @@ var np_lg_rwbb: [u8; 32];
     return r;
 }
 
-@total @span(a20, 20, k32, 32, v32, 32) fn np_lg_bst(a20: u64, k32: u64, v32: u64) -> PcStatus {
+@unspecced("a TIP-20 balance is a storage slot written through np_sstore: no term names a storage slot") @cell(balance) @total @span(a20, 20, k32, 32, v32, 32) fn np_lg_bst(a20: u64, k32: u64, v32: u64) -> PcStatus {
     let r = np_lg_rwstep();
     if r != PcStatus.Ok {
         return r;
@@ -477,7 +477,7 @@ var np_lg_rwbb: [u8; 32];
 
 // total_supply's store: burn's in its delta window, mint's (np_lg_mw) in a
 // capped window, checked after the module (px_ucheck).
-@total @span(a20, 20, k32, 32, v32, 32) fn np_lg_tsst(a20: u64, k32: u64, v32: u64) -> PcStatus {
+@unspecced("total_supply (and the balance a burn debits) are storage slots written through np_sstore: no term names a storage slot") @cell(supply) @total @span(a20, 20, k32, 32, v32, 32) fn np_lg_tsst(a20: u64, k32: u64, v32: u64) -> PcStatus {
     if np_lg_mw == 0 {
         return np_lg_bst(a20, k32, v32);
     }

@@ -67,7 +67,7 @@ fn tempo_blockhash(d: u64, n: u64) -> u64 {
 // off in exec builds, so these are never reached there; tempotest turns on
 // tns_on for a small in-memory node state (64 accounts, 256 slots) to test
 // node_adapter's write-back (tempo.tl tp_write_back) and lazy loads.
-var if_nonce: Nonce;
+@cell(nonce) var if_nonce: Nonce;
 var if_code: u64;
 var if_shint: u64;
 var if_code_len: Len;
@@ -241,7 +241,7 @@ fn tns_si(addr20: u64, slot32: u64, mk: u64) -> u64 {
     return j;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
+@unspecced("if_nonce is the nonce word of a stub account record: no term names it") @span(addr20, 20, bal32, 32, codehash32, 32) fn state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
     if tns_on == 0 {
         return IfRes.Unavailable;
     }

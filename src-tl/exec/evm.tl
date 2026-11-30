@@ -605,7 +605,7 @@ fn ev_is_precompile_w(a: u64) -> u64 {
 }
 
 // Balance transfer from -> to (journaled); the caller checked funds.
-@pre(from < SX_MAXA && to < SX_MAXA) fn ev_transfer(from: u64, to: u64, v: u64) -> u64 {
+@unspecced("moves value between heap balance words through sx_set_bal, which no  term names") @pre(from < SX_MAXA && to < SX_MAXA) fn ev_transfer(from: u64, to: u64, v: u64) -> u64 {
     if w_is_zero(v) {
         return 0;
     }
@@ -2759,7 +2759,7 @@ var ev_tr_c2: u64;          // 1 while ev_create runs a CREATE2 (the tracer's fr
     return ev_do_create1(r - 1, sender, t, value, init, n, gas, depth);
 }
 
-@span(value, 32, init, n) @rec(EV_REC) @pre(r >= 5 && sender < SX_MAXA && t < SX_MAXA && depth <= 1025) fn ev_do_create1(r: u64, sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> EvStatus {
+@unspecced("sets sx_nonce[t] of the created account to 1 through sx_set_nonce: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @span(value, 32, init, n) @rec(EV_REC) @pre(r >= 5 && sender < SX_MAXA && t < SX_MAXA && depth <= 1025) fn ev_do_create1(r: u64, sender: u64, t: u64, value: u64, init: u64, n: u64, gas: Gas, depth: u64) -> EvStatus {
     // EIP-7610 storage collision: Ethereum forks only. Tempo's EVM (evm2,
     // crates/evm2/src/evm/state/mod.rs:761-767 create_account) checks nonce
     // and code hash, never storage, and the chain follows it.
@@ -2854,7 +2854,7 @@ fn ev_create_pre(op: u64) -> EvStatus {
     return ev_push64(0) + EvStatus.Cont;
 }
 
-@rec(EV_REC) fn ev_create(r: u64, op: u64) -> u64 {
+@unspecced("bumps sx_nonce[cf_self] through sx_set_nonce: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @rec(EV_REC) fn ev_create(r: u64, op: u64) -> u64 {
     if ev_create_pre(op) != EvStatus.Cont {
         return EvStatus.Err;
     }
@@ -2908,7 +2908,7 @@ fn ev_create_pre(op: u64) -> EvStatus {
 }
 
 // EIP-6780 SELFDESTRUCT.
-fn ev_selfdestruct() -> EvStatus {
+@unspecced("moves the balance through sx_set_bal (heap words no  term names)") fn ev_selfdestruct() -> EvStatus {
     if cf_static {
         return EvStatus.Err;
     }

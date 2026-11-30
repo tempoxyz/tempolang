@@ -336,6 +336,55 @@ imp_b_gas` after `pr_gas = imp_b_gas;`), and any clause on a gated enum
 monotonicity (imp_hf_at monotone in ts) is a two-call property with no
 form here.
 
+### Cells: specs by default
+
+Implemented in src-tl/tl0c/specs.tl (after es_check in safety.tl's checks),
+error 139. A *cell* is state whose every write must state its effect:
+
+- `@cell(nonce)` (or `balance`, `supply`) before a `var`: the global is a
+  cell. A function writes it when it assigns it, stores an element or field
+  of it, or takes the address of a non-scalar one (what @modifies counts as
+  a store, es_store_at). Every Nonce-unit global in node/, exec/ and xe/
+  carries `@cell(nonce)`; scripts/meter.d/specs.sh fails on one without.
+- `@cell(K, G)` or `@cell(K)` before a `fn`: a cell primitive, the one
+  place a cell kept in raw memory (a heap word, a storage slot, a store
+  record) is stored. The primitive and every function that calls it write
+  that cell. G, a global, is the name an @ensures states the cell by
+  (`sx_nonce` for acct_set_nonce and sx_set_nonce); without G the cell has
+  no name a term can state yet, so its writers escape.
+
+Rule: a function that writes a cell carries an `@ensures` whose clause
+names each cell it writes (the global, or the primitive's G), or
+`@unspecced("why")`, else 139 at the function: `F writes the K cell C
+with no @ensures naming G and no @unspecced(reason)`. The clause is proven
+at every build like any other (130), so a writer whose clause names its
+cell has a checked claim about it. Only direct writers owe one: a caller of
+a writer relies on the writer's clause. gen0's host hooks (named `tlg_*`)
+owe nothing: their module is the TIP-20 ledger compiled from its spec, and
+meter.sh proves it regenerates byte for byte; the meter counts them as
+generated. `tlc check0` prints `spec NAME KINDS STATUS` per writer
+(ensured, unspecced, generated, missing; stale for an `@unspecced` that
+nothing needs) and `specs cells C writers W ensured E unspecced U
+generated G missing M stale S`.
+
+Declared today: the Nonce globals (exec/state.tl sx_nonce;
+node/state_store.tl sv_nonce, sj_nonce, ws_nonce; node/rpc_pool.tl
+pl_nonce, plf_nonce; node/rpc_proof.tl pf_nonce; node/rpc_override.tl
+ro_nonce; node/iface.tl and exec/tempo_iface_stub.tl if_nonce), the nonce
+primitives acct_set_nonce, sx_set_nonce (G sx_nonce) and xe/xe_x3.tl
+x3_put_nonce, the balance primitives exec/state.tl sx_set_bal, xe/xe_x3.tl
+x3_put_bal and node/pc_tip20.tl np_lg_bst, and the supply primitive
+np_lg_tsst. Not seen yet: a write through a pointer accessor that both
+reads and writes (acct_balance, node/state_store.tl's sv_bp, xe's
+xe_cell), and TIP-20 balance or supply slots stored with np_sstore outside
+np_lg_bst and np_lg_tsst (the fee manager, rewards, the burns' glue).
+acct_set_nonce and sx_set_nonce are proven writers (`@ensures(sx_nonce[i]
+== n && result == 0)`); every other current writer escapes, most because
+the element's index or value is no parameter, a call or loop ends the cell
+fact, or the cell is a heap word. A name in a `@cell(K, G)` list, like one
+in a `@modifies` list, takes no address, so it leaves G's cell facts on.
+Tests: tests/safety/ok_cell_specs, ok_cell_elem and reject_cell_unspecced.
+
 ### Path properties over the call graph
 
 A path property says what must, or must not, come before a call on every
@@ -407,6 +456,7 @@ tl0c reserves 130 to 139 for properties:
 | 133 | `@not_after(A)`: a call reachable after A |
 | 134 | a malformed property (unknown function, a bad `@ensures` term, `old` of something other than a parameter or scalar global, a `@modifies` name that is no global) |
 | 135 | `@refines`: the function and the spec op differ |
+| 139 | a cell writer (it stores a `@cell` global or calls a `@cell` primitive) with no `@ensures` naming the cell and no `@unspecced("why")` |
 
 ## Bug classes and bugrev
 

@@ -12213,4 +12213,31 @@ tempo/1 on by default. The hosted Hand cannot reach their p2p ports
 `START=<snapshot> scripts/node-follow/p2p.sh <presto genesis> <bootnodes>`.
 
 
+## Specs by default on the node path
+
+Every function in src-tl/node/, exec/ and xe/ (and store/) that stores a
+nonce, balance or supply cell states its effect on the cell in an
+`@ensures`, proven at every build (130), or carries a counted
+`@unspecced("why")`; otherwise the build stops with error 139 naming the
+function and the cell (src-tl/tl0c/specs.tl; docs/PROPERTIES.md, "Cells:
+specs by default", says what a cell and a writer are and what is not seen
+yet). A cell is declared where it lives: `@cell(nonce)` on every Nonce-unit
+global (the meter fails on one without), and `@cell(K[, G])` on the
+primitives that store a cell kept in raw memory (acct_set_nonce,
+sx_set_nonce, x3_put_nonce; sx_set_bal, x3_put_bal, np_lg_bst; np_lg_tsst).
+scripts/meter.d/specs.sh runs `tlc check0` over the node builds (validator
+full, xe and disk3, and the follower) and counts each writer once by name,
+so it counts only functions a node build links: specs_proven (writers whose
+clause names every cell they write), specs_escaped (writers with
+`@unspecced`); gen0's TIP-20 host hook counts as generated, in a module the
+meter proves regenerates. Escapes are reasons, not debt hidden. The nonce
+setters acct_set_nonce and sx_set_nonce are proven (`sx_nonce[i] == n`,
+array-element terms); most other escapes say the element's index or value
+is no parameter, or a call or loop ends the cell fact, or that the cell is
+a heap word (balances), and fall as `@ensures` learns those.
+
+Specs ratchet: specs_proven >= 2 functions (cell writers whose @ensures names every cell they write; scripts/meter.d/specs.sh). It only rises.
+
+Specs escape ratchet: specs_escaped <= 35 functions (cell writers with @unspecced; scripts/meter.d/specs.sh). It only falls.
+
 <!-- end: docs/ARCHITECTURE.md; add new rows and sections above this line -->

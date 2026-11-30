@@ -1452,7 +1452,7 @@ fn d3r_abort() -> u64 {
     return IfRes.Ok;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn d3r_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
+@unspecced("if_nonce is the nonce word of a disk3 account record: no term names a stored record") @span(addr20, 20, bal32, 32, codehash32, 32) fn d3r_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
     let o = bufaddr(d3r_out);
     d3r_aget(addr20, o);
     if v3t_r(o, 128, 0) == 0 {
