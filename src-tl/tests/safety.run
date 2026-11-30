@@ -1030,6 +1030,26 @@ build0 sums < tests/safety/pv_taint_same.tl => tests/safety/pv_taint_same.sums
 # the inlined accessors' halting ifs the checker proved false at the call.
 check0 < tests/safety/gd_sums.tl => tests/safety/gd_sums.report
 build0 sums < tests/safety/gd_sums.tl => tests/safety/gd_sums.sums
+# Scaled bounds (tl0c/ensures.tl es_sc_*): a fact (m + C) * K <= N from a
+# @pre conjunct or an evaluated condition, c = A & m (kept at a loop's head
+# while the body only masks c by m) and o = c * K0 give o + K <= N, which
+# folds accessor guards (gd_scaled) and proves @pre (ok_sc_pre); none from
+# a scale too small at a call or for the step, an unmasked index, a loop
+# step that does not mask, or a @pre bounding a product from below.
+check0 < tests/safety/gd_scaled.tl => tests/safety/gd_scaled.report
+build0 sums < tests/safety/gd_scaled.tl => tests/safety/gd_scaled.sums
+build0 < tests/safety/ok_sc_pre.tl
+check0 < tests/safety/ok_sc_pre.tl => tests/safety/ok_sc_pre.report
+!1 build0 < tests/safety/reject_sc_pre_k.tl => tests/safety/reject_sc_pre_k.out
+!1 check0 < tests/safety/reject_sc_pre_k.tl => tests/safety/reject_sc_pre_k.report
+!1 build0 < tests/safety/reject_sc_narrow.tl => tests/safety/reject_sc_narrow.out
+!1 check0 < tests/safety/reject_sc_narrow.tl => tests/safety/reject_sc_narrow.report
+!1 build0 < tests/safety/reject_sc_unmasked.tl => tests/safety/reject_sc_unmasked.out
+!1 check0 < tests/safety/reject_sc_unmasked.tl => tests/safety/reject_sc_unmasked.report
+!1 build0 < tests/safety/reject_sc_loop.tl => tests/safety/reject_sc_loop.out
+!1 check0 < tests/safety/reject_sc_loop.tl => tests/safety/reject_sc_loop.report
+!1 build0 < tests/safety/reject_sc_pre_shape.tl => tests/safety/reject_sc_pre_shape.out
+!1 check0 < tests/safety/reject_sc_pre_shape.tl => tests/safety/reject_sc_pre_shape.report
 # @insns static instruction budgets (tl0c/cost.tl): within budget with an
 # assumed @cost callee, over budget (136), unbounded through a fuel-only
 # loop (137), and its fix by @cost.

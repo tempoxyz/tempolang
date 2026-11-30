@@ -570,7 +570,8 @@ var sf_rls: [u64; SF_REL];
 // m's version for a fit-guard bound entry (SF_FIT_BND).
 var sf_rlvm: [u64; SF_REL];
 @capacity(SF_REL, drop) var sf_nrl: u64;
-// The relation an accessor guard's call left (sf_gd_call): 1, else 0.
+// The relation an accessor guard's call left (sf_gd_call): 1; one that
+// rests on no region fact (tl0c/ensures.tl es_rel_x): 2; else 0.
 var sf_rlg: [u8; SF_REL];
 var sf_pms: [u64; SF_PM];
 @capacity(SF_PM, drop) var sf_npm: u64;
@@ -4441,8 +4442,8 @@ fn sf_gd_fn(j: u64) -> u64 {
     return 1;
 }
 
-// The largest d with a + d <= b an accessor guard's call left, plus one
-// (0: none).
+// The largest d with a + d <= b an accessor guard's call left, or another
+// relation that rests on no region fact (sf_rlg 2), plus one (0: none).
 @total fn sf_gd_rel(a: u64, b: u64) -> u64 {
     let best = 0;
     let i = 0;
@@ -5972,6 +5973,8 @@ fn sf_atom(s: u64, e: u64, pos: u64) -> u64 {
         rg_atom5(s, pos);
         sf_atom_fit(s, pos);
     }
+    // A scaled bound "(m + C) * K <= N" (tl0c/ensures.tl es_sc_atom).
+    es_sc_atom(s, e, pos);
     if sf_isp(s, P_LP) && sf_match(s) == e - 1 {
         return sf_assume_d(dep - 1, s + 1, e - 1, pos);
     }
@@ -7324,7 +7327,8 @@ fn sf_pre_site(j: u64, base: u64, na: u64, line: u64) -> u64 {
                 } else {
                     ok = 0;
                 }
-            } else {
+            } else if es_sc_pre(j, a, t, base, na) == 0 {
+                // a scaled bound (tl0c/ensures.tl) that does not hold
                 ok = 0;
             }
             a = t + 1;
@@ -7371,15 +7375,18 @@ fn sf_pre_ok(s: u64, e: u64) -> u64 {
     }
     while t <= e fuel MAX_TOK {
         if t == e || sf_isp(t, P_ANDAND) {
-            if !(sf_csub(t, a) == 3 && sf_tk(a) == TK_IDENT && sf_loc[sf_ts(a)] != 0 && sf_tk(a + 1) == TK_P && sf_cmp_op(sf_tv(a + 1))) {
+            if es_sc_pre_ok(a, t) {
+                // "(p + C) * K <= t" and its other shapes (tl0c/ensures.tl)
+            } else if !(sf_csub(t, a) == 3 && sf_tk(a) == TK_IDENT && sf_loc[sf_ts(a)] != 0 && sf_tk(a + 1) == TK_P && sf_cmp_op(sf_tv(a + 1))) {
                 return 0;
-            }
-            let b = a + 2;
-            if b >= MAX_TOK {
-                fail_at(1, 0);
-            }
-            if !(sf_tk(b) == TK_NUM || (sf_tk(b) == TK_IDENT && (sf_loc[sf_ts(b)] != 0 || cn_def[sf_ts(b)]))) {
-                return 0;
+            } else {
+                let b = a + 2;
+                if b >= MAX_TOK {
+                    fail_at(1, 0);
+                }
+                if !(sf_tk(b) == TK_NUM || (sf_tk(b) == TK_IDENT && (sf_loc[sf_ts(b)] != 0 || cn_def[sf_ts(b)]))) {
+                    return 0;
+                }
             }
             a = t + 1;
         }
@@ -9225,6 +9232,9 @@ fn sf_while() -> u64 {
             }
         }
     }
+    // c <= m live here, put back after the head's havoc where the body
+    // only masks c by m (tl0c/ensures.tl es_lp_pre, es_lp_post).
+    let lpb = es_lp_pre(bs, be);
     // Each condition local's lower bound on entry, before the havoc
     // forgets it (sf_iters: a local the body only steps up keeps it).
     // Entries past the stack's room stay unrecorded (lower bound 0).
@@ -9334,6 +9344,8 @@ fn sf_while() -> u64 {
         }
         sf_gh_span(cs, be);
     }
+    // after the havoc and the invariant's new versions
+    es_lp_post(lpb);
     sf_nwx = w0;
     sf_ij_put(b, kj);
     sf_ijn = b;
