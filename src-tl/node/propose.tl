@@ -2873,13 +2873,30 @@ var pr_rt_n: u64;
 // peer's.
 @after(pr_fee_own) @grant(decode) @span(parent, 32, out, 32) fn pr_seal(parent: u64, ts: u64, view: u64, out: u64) -> u64 {
     let len = pr_block(ts, view, bufaddr(pr_sr), bufaddr(pr_txroot), bufaddr(pr_rr), bufaddr(pr_bl), pr_gas);
-    if pr_skipped == 0 && vt_self_check == 0 && vt_decode(pr_buf, len) == 0 {
+    // imp_body checks the body only when its transactions root is not
+    // pr_root's of exactly these bytes (pr_rt_same; the sealer's
+    // pr_body_ok) and the seal is not deferred. Without that check nothing
+    // here reads a transaction, which pr_build decoded whole from the same
+    // bytes: the header alone is decoded, the transactions kept as their
+    // bytes (node/codec.tl dec_lazy, as node/pipe.tl's seals). A block not
+    // kept verified here is decoded whole below, as a peer's.
+    let body = imp_b_defer == 0 && pr_body_ok == 0 && pr_rt_same() == 0;
+    let de0 = 1;
+    if pr_skipped == 0 && vt_self_check == 0 {
+        let dl = dec_lazy;
+        if dl == 0 && body == 0 {
+            dec_lazy = 1;
+        }
+        de0 = vt_decode(pr_buf, len);
+        dec_lazy = dl;
+    }
+    if de0 == 0 {
         let hdr = fld(0, 0);
         let e = imp_header_alone(hdr);
         if e == 0 && imp_have_parent == 1 {
             e = imp_header_parent(hdr);
         }
-        if e == 0 && imp_b_defer == 0 && pr_body_ok == 0 && pr_rt_same() == 0 {
+        if e == 0 && body == 1 {
             e = imp_body(0);     // (else its transactions root is pr_root's)
         }
         if e == 0 {
