@@ -2086,6 +2086,33 @@ held at 2,500 MHz was rejected), two runs per arm alternating:
   decides the mix.
 - Rust still stalls (block p99 7.6-8.8 s); disk3's p99 stays near 530 ms.
 
+### Node-level layout spread: xe over disk3 at 150k, K=4 pads (2026-11-30)
+
+How much code placement alone moves included tx/s at the node level. One m4-metal-large in AMS (EPYC 9254, server
+sv_mgWeN6wZO5Yd7, performance governor, loopback NOTRACK, clock gate before every run: cores 0-7 4,050-4,075 MHz). Main
+6abe7071, the xe-over-disk3 bundle (`STATE_FILES=xe XE_COLD=disk3`, its defaults) packed four times at TL_TEXT_PAD 0, 928,
+1824 and 2784 bytes (the whole program moved; the syms show every function shifted by the pad). scripts/engine/xe_box.sh
+d3run: bloat10gf, txgen tip20 at 150k offered (4 pipelines on TXGEN_CPUS=8-23), cold phase 60 s, node CPUS=0-7, MEM_CAP=24G.
+Two runs per pad, eight in a shuffled order. The first run's chain was replayed by Rust 1.19.0 (scripts/verify/rust_replay.sh:
+302 blocks, every header, root, receipt and bloom matched); the other seven ran without a replay (~20 min each), so this is
+a method measurement, not a scoreboard row.
+
+| Pad (bytes) | Included tx/s (2 runs) | Mean | Offered (RPC answered) | Block p50 / p99 | Node CPU / tx |
+|---|---|---|---|---|---|
+| 0 | 64,502 / 61,631 | 63,066 | 66.3-66.9k | 238-244 / 447-449 ms | 76-79 us |
+| 928 | 60,581 / 61,708 | 61,144 | 65.5-66.4k | 236-240 / 448 ms | 79 us |
+| 1824 | 62,126 / 61,166 | 61,646 | 65.5-67.1k | 236-242 / 448-454 ms | 79 us |
+| 2784 | 60,940 / 62,032 | 61,486 | 65.6-66.5k | 236 / 447-448 ms | 79 us |
+
+- Across pads: mean 61,836, sd_pads 847 (1.4%), range 3.1% (61,144-63,066). Within a pad the two runs differ by up to
+  2,870 (pooled noise_sd 1,206, 2.0%), larger than sd_pads: at N=2 per pad the layout effect is not separated from
+  run-to-run noise, and no pad stands out beyond it (pad 0's mean rests on one high run).
+- These runs are bound by the offer: txgen's four pipelines on 16 cores of the node's box deliver ~66k tx/s, of which the
+  node includes ~93%.
+- For node-level A/Bs on this method: run-to-run noise (~2%) is the larger term, so an A/B claiming under ~3-4% needs more
+  runs per arm (N >= 6, interleaved) whatever the layout; adding K=4 pads costs nothing extra at that N and covers the
+  ~1.4% placement term.
+
 ### X2 at 386fc444: xe over disk3 (TL_XE_SRC=0 TL_V3_PF=4) vs disk3, UNVERIFIED (2026-11-29)
 
 *Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees; xe over disk3 on the dataset and phases given below. Not a node-vs-node comparison: xe has not run with peers.*
