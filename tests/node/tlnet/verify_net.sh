@@ -87,6 +87,11 @@ if [ "$ST" != full ]; then
   # (its merges are forked from it, not from the validator) and the
   # mempool process's reads lag the table
   [ "$ST" != disk3 ] || SV="$SV TL_D3_STX=${TL_D3_STX:-1} TL_D3R_LAG=${TL_D3R_LAG:-1}"
+  # disk3's record table and the stager's resident ring sized to this
+  # run's few thousand accounts, not the host's defaults (8 GiB of table,
+  # partly populated at the open, and 512 MiB of ring, each validator):
+  # the five took some 20 GB at the defaults, 12 GB so
+  [ "$ST" != disk3 ] || SV="$SV TL_V3_RT_MIB=${TL_V3_RT_MIB:-256} TL_D3X_RING=${TL_D3X_RING:-64}"
 fi
 # the localnet's test keys 0..4 (tests/node/tlnet/rpc.sh) and their addresses
 KEYS="ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80 59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d 5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a 7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6 47e179ec197488593b187f80a00eb0da91f1b9d0b13f8733639f19c30a34926a"
