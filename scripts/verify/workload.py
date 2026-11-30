@@ -5,6 +5,7 @@
 # account state. Runs under uv (workload.sh): eth-account (rlp, keccak,
 # secp256k1).
 #   workload.py spec OUT CHAIN_ID A0 A1 TOKENS ABI      the fixed spec (protocol nonces)
+#   workload.py spec-exp OUT PRESET CHAIN_ID A0 A1 TOKENS ABI   tempo's tip20 preset (expiring)
 #   workload.py scan FILE OUTDIR [RECOVER_EVERY]        hashes, senders, recipients, expected deltas
 #   workload.py chain URL OUTDIR [FROM]                 every block's txs and receipts over RPC
 #   workload.py state URL OUTDIR ADDRS_FILE TOKENS      nonce and token balances per address
@@ -165,6 +166,25 @@ mix:
     open(out, "w").write(s)
 
 
+def cmd_spec_exp(out, preset, chain_id, a0, a1, tokens, abi):
+    # tempo's tip20 preset as it is (expiring nonces, valid_for_secs 10), its
+    # pipeline variables filled in: generated with --defer-signing, so bench
+    # send signs each transaction (valid_before = send time + 10 s) as it sends
+    t = open(preset).read()
+    t = t.replace("${TXGEN_ACCOUNTS}", str(a1)).replace("${TXGEN_TIP20_TOKENS}", json.dumps(tokens.split(",")))
+    lines = []
+    for l in t.splitlines():
+        if l.startswith("chain_id:"):
+            l = "chain_id: %s" % chain_id
+        if l.strip().startswith("ERC20:"):
+            l = "  ERC20: %s" % abi
+        lines.append(l)
+    t = "\n".join(lines) + "\n"
+    # the users range starts at a0
+    t = t.replace("range:\n      - 0\n", "range:\n      - %s\n" % a0, 1)
+    open(out, "w").write("# scripts/verify/workload.sh EXP=1: tempo v1.19.0 presets/tip20.yml\n" + t)
+
+
 def cmd_scan(path, od, recover_every=0):
     os.makedirs(od, exist_ok=True)
     h = hashlib.sha256()
@@ -176,12 +196,24 @@ def cmd_scan(path, od, recover_every=0):
             d = json.loads(line)
             if d.get("phase", "workload") != "workload":
                 continue
-            raw = bytes.fromhex(d["raw"][2:])
-            it, fl = tx_fields(raw)
             snd = d["sender"].lower()
-            if recover_every and n % recover_every == 0 and recover(it) != snd:
-                bad += 1
-            hashes.append(hx(keccak(raw)))
+            if d.get("late_sign"):
+                # a deferred-signing record: identity (sender, nonce key, nonce)
+                q = d["late_sign"]["payload"]["request"]
+                fl = {"nonce": int(q["nonce"], 16), "calls": []}
+                for c in q["calls"]:
+                    inp = bytes.fromhex((c.get("input") or "0x")[2:])
+                    cc = {"to": c["to"]}
+                    if inp[:4] == TRANSFER and len(inp) == 68:
+                        cc["recipient"] = hx(inp[16:36]); cc["amount"] = b2i(inp[36:68])
+                    fl["calls"].append(cc)
+                hashes.append("%s %d %d" % (snd, int(q.get("nonceKey") or "0x0", 16), fl["nonce"]))
+            else:
+                raw = bytes.fromhex(d["raw"][2:])
+                it, fl = tx_fields(raw)
+                if recover_every and n % recover_every == 0 and recover(it) != snd:
+                    bad += 1
+                hashes.append(hx(keccak(raw)))
             nonces.setdefault(snd, []).append(fl["nonce"])
             touched.add(snd)
             for c in fl["calls"]:
@@ -212,12 +244,17 @@ def cmd_scan(path, od, recover_every=0):
     print(json.dumps(meta))
 
 
-def cmd_chain(url, od, frm=1):
+def cmd_chain(url, od, frm=1, full=False):
     os.makedirs(od, exist_ok=True)
+    ids = []
     head = int(must(url, "eth_blockNumber", []), 16)
 
     def one(n):
-        b = must(url, "eth_getBlockByNumber", [hex(n), False])
+        b = must(url, "eth_getBlockByNumber", [hex(n), full])
+        if full:
+            ids.extend("%s %d %d" % ((t.get("from") or "?").lower(), int(t.get("nonceKey") or "0x0", 16), int(t.get("nonce") or "0x0", 16))
+                       for t in b.get("transactions") or [])
+            b["transactions"] = [t["hash"] for t in b.get("transactions") or []]
         rc, e = rpc(url, "eth_getBlockReceipts", [hex(n)])
         return n, b, rc
 
@@ -239,6 +276,8 @@ def cmd_chain(url, od, frm=1):
                     (r.get("from") or "?").lower(), int(r.get("effectiveGasPrice") or "0x0", 16)))
     open(os.path.join(od, "blocks"), "w").write("\n".join(blocks) + "\n")
     open(os.path.join(od, "txs"), "w").write("\n".join(txs) + "\n")
+    if full:
+        open(os.path.join(od, "ids"), "w").write("\n".join(sorted(ids)) + "\n")
     print(json.dumps({"head": head, "blocks": len(blocks), "txs": len(txs)}))
 
 
@@ -273,7 +312,8 @@ def load_state(p):
 
 def cmd_compare(scan, dirs):
     exp = set(l.strip() for l in open(os.path.join(scan, "hashes")) if l.strip())
-    rep = {"expected_txs": len(exp), "chains": {}}
+    by_id = bool(exp) and " " in next(iter(exp))
+    rep = {"expected_txs": len(exp), "key": "sender nonce_key nonce" if by_id else "tx hash", "chains": {}}
     states = {}
     for d in dirs:
         name = os.path.basename(os.path.normpath(d))
@@ -286,11 +326,14 @@ def cmd_compare(scan, dirs):
             got[f[0]] = f
             failed += f[2] != "1"
         gs = set(got)
+        if by_id:
+            ids = [l.strip() for l in open(os.path.join(d, "ids")) if l.strip()]
+            dup = len(ids) - len(set(ids)); gs = set(ids)
         miss = sorted(exp - gs); extra = sorted(gs - exp)
         rep["chains"][name] = {"included": len(gs), "duplicates": dup, "failed_status": failed,
                                "missing": len(miss), "extra": len(extra),
                                "missing_sample": miss[:10], "extra_sample": extra[:10],
-                               "gas_used_total": sum(int(g[3]) for g in got.values() if g[0] in exp),
+                               "gas_used_total": sum(int(g[3]) for g in got.values() if by_id or g[0] in exp),
                                "miners": sorted(set(l.split()[4] for l in open(os.path.join(d, "blocks")) if l.split()))}
         open(os.path.join(d, "missing"), "w").write("\n".join(miss) + "\n")
         open(os.path.join(d, "extra"), "w").write("\n".join(extra) + "\n")
@@ -306,7 +349,7 @@ def cmd_compare(scan, dirs):
             if f:
                 g[f[0]] = (f[2], f[3])
         gots[os.path.basename(os.path.normpath(d))] = g
-    gn = list(gots)
+    gn = [] if by_id else list(gots)
     for b in gn[1:]:
         a = gn[0]
         diff = [[h, v, gots[b].get(h)] for h, v in gots[a].items() if h in gots[b] and gots[b][h] != v]
@@ -328,8 +371,10 @@ def main():
         cmd_spec(*a[1:7])
     elif c == "scan":
         cmd_scan(a[1], a[2], int(a[3]) if len(a) > 3 else 0)
+    elif c == "spec-exp":
+        cmd_spec_exp(*a[1:8])
     elif c == "chain":
-        cmd_chain(a[1], a[2], int(a[3]) if len(a) > 3 else 1)
+        cmd_chain(a[1], a[2], int(a[3]) if len(a) > 3 else 1, len(a) > 4 and a[4] == "full")
     elif c == "state":
         cmd_state(a[1], a[2], a[3], a[4], a[5] if len(a) > 5 else "latest")
     elif c == "compare":

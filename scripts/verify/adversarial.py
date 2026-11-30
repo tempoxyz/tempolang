@@ -172,6 +172,8 @@ def main():
     add("gas_above_block_gas_limit", build(9014, chain_id=cid, gas=5_000_000_001), "reject", addr(9014))
     add("gas_u64_max", build(9015, chain_id=cid, gas=2 ** 64 - 1), "reject", addr(9015))
     add("max_fee_below_base_fee", build(9016, chain_id=cid, max_fee=1, prio=0), "not_included", addr(9016))
+    add("max_fee_below_floor_expiring", build(9030, chain_id=cid, nonce_key=U256MAX, nonce=4343, valid_before=now + 20, max_fee=1, prio=0), "reject", addr(9030))
+    add("max_fee_at_floor_expiring", build(9031, chain_id=cid, nonce_key=U256MAX, nonce=4344, valid_before=now + 20, max_fee=600000000, prio=0), "not_included_or_included", addr(9031))
     add("prio_above_max_fee", build(9017, chain_id=cid, max_fee=100 * GWEI, prio=200 * GWEI), "reject", addr(9017))
     add("expiring_valid_before_past", build(9018, chain_id=cid, nonce_key=U256MAX, nonce=12345, valid_before=now - 60), "reject", addr(9018))
     add("expiring_valid_before_too_far", build(9020, chain_id=cid, nonce_key=U256MAX, nonce=12346, valid_before=now + 100000), "reject", addr(9020))

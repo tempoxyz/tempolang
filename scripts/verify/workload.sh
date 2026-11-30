@@ -15,7 +15,8 @@
 # holders [A0, A1) (default [0, 8000); each holds 16,777,215 of every
 # token on bloat1gf), so every node starts from the same funded state.
 #
-#   bash scripts/verify/workload.sh gen OUT N [SEED]   generate N txs into OUT (NDJSON, txgen's
+#   [EXP=1] bash scripts/verify/workload.sh gen OUT N [SEED]
+#                                                      generate N txs into OUT (NDJSON, txgen's
 #                                                      generate | bench send format), then
 #                                                      OUT.scan/ (meta.json: sha256, count,
 #                                                      hash-set sha256; hashes; touched;
@@ -42,6 +43,11 @@
 # SIGNERS (16: generate's signing workers), WL_ADV (1: run
 # scripts/verify/adversarial.py's invalid transactions against the node
 # before its chain is read; their results in $SD/results/TAG.wl/adversarial.json).
+# EXP=1: tempo's tip20 preset unchanged (expiring nonces, the claimed runs'
+# workload), generated with --defer-signing: the file holds each
+# transaction's fields and signer, and bench send signs it as it sends
+# (valid_before = send time + 10 s), so hashes differ between runs and the
+# checks key on (sender, nonce key, nonce) instead.
 # A run replaces load.sh's txgen generate with scripts/verify/replay-txgen,
 # which streams shard i of OUT to pipeline i (load.sh moves generate's seed
 # by the pipeline's index); load.sh's bench send, drain, LOAD_STORE and
@@ -62,9 +68,12 @@ gen)
   cid=$(jq -r .config.chainId "$SD/$DS/genesis.json")
   abi=$SD/src/tempo/contrib/bench/txgen/tip20.abi.json
   [ -f "$abi" ] || { echo "workload: no $abi (tempo's source: scripts/engine/xe_box.sh setup)" >&2; exit 1; }
-  py spec "$out.yml" "$cid" "$A0" "$A1" "$TOKENS" "$abi"
+  df=
+  if [ "${EXP:-0}" = 1 ]; then
+    py spec-exp "$out.yml" "$SD/src/tempo/contrib/bench/txgen/presets/tip20.yml" "$cid" "$A0" "$A1" "$TOKENS" "$abi"; df=--defer-signing
+  else py spec "$out.yml" "$cid" "$A0" "$A1" "$TOKENS" "$abi"; fi
   t0=$(date +%s)
-  "$tx" generate -s "$out.yml" -n "$n" --seed "$seed" --signing-workers "${SIGNERS:-16}" -o "$out.tmp"
+  "$tx" generate -s "$out.yml" -n "$n" --seed "$seed" --signing-workers "${SIGNERS:-16}" $df -o "$out.tmp"
   mv "$out.tmp" "$out"
   echo "workload: generated $n txs in $(( $(date +%s) - t0 )) s (chain $cid, seed $seed, accounts [$A0, $A1))" >&2
   py scan "$out" "$out.scan" 1000
@@ -77,7 +86,7 @@ for l in open(out):
     fs[int(json.loads(l)["sender"], 16) % p].write(l)
 ' "$out" "$PIPES"
   { echo "seed=$seed"; echo "chain_id=$cid"; echo "accounts=$A0..$A1"; echo "count=$n"
-    echo "txgen_ref=${TXGEN_REF:-ca43732}"; echo "txgen_sha256=$(sha256sum "$tx" | cut -c1-64)"
+    echo "mode=$([ "${EXP:-0}" = 1 ] && echo expiring-deferred-signing || echo protocol-nonce-presigned)"; echo "txgen_ref=${TXGEN_REF:-ca43732}"; echo "txgen_sha256=$(sha256sum "$tx" | cut -c1-64)"
     echo "file_sha256=$(sha256sum "$out" | cut -c1-64)"; } > "$out.info"
   cat "$out.info" ;;
 run)
@@ -87,6 +96,10 @@ run)
   # load.sh runs LOAD_AFTER with WL_URL before it stops the node
   export WL_FILE=$out WL_PIPES=$PIPES WL_TXGEN=${TXGEN_TEMPO_BIN:-$SD/bin/txgen-tempo}
   export TXGEN_TEMPO_BIN=$R/scripts/verify/replay-txgen
+  # an EXP=1 file (deferred signing): bench send signs as it sends
+  if grep -q '"late_sign"' "$out.p0.of$PIPES" 2> /dev/null; then
+    export WL_LATE_SPEC=$out.yml WL_BENCH=${TXGEN_BENCH_BIN:-$SD/bin/bench} TXGEN_BENCH_BIN=$R/scripts/verify/replay-bench WL_FULL=full
+  fi
   export LOAD_AFTER="bash '$R/scripts/verify/workload.sh' dump '$wd' '$out'"
   export TPS=${TPS:-15000} TXGEN_PIPES=$PIPES
   # WL_EARLY=1: chain id 0 transfers from the moment the node's RPC answers
@@ -113,7 +126,7 @@ dump)
   if [ "${WL_ADV:-0}" = 1 ]; then
     uv run -q --no-project --with eth-account==0.13.7 --with 'eth-hash[pycryptodome]' python3 "$R/scripts/verify/adversarial.py" "$WL_URL" "$wd"       "$(jq -r .config.chainId "$SD/$DS/genesis.json")" > "$wd/adversarial.log" 2>&1 || echo "workload: adversarial cases failed ($wd/adversarial.log)" >&2
   fi
-  py chain "$WL_URL" "$wd" > "$wd/chain.log" 2>&1 || echo "workload: chain dump failed ($wd/chain.log)" >&2
+  py chain "$WL_URL" "$wd" 1 "${WL_FULL:-}" > "$wd/chain.log" 2>&1 || echo "workload: chain dump failed ($wd/chain.log)" >&2
   { cat "$out.scan/touched"; awk '{ print $5 }' "$wd/blocks" 2> /dev/null; echo 0xfeec000000000000000000000000000000000000; } | sort -u | grep '^0x' > "$wd/addrs"
   py state "$WL_URL" "$wd" "$wd/addrs" "$TOKENS" > "$wd/state.log" 2>&1 || echo "workload: state dump failed ($wd/state.log)" >&2
   cat "$wd/chain.log" "$wd/state.log" >&2 ;;
