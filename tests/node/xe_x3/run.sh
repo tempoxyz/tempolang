@@ -58,6 +58,14 @@
 #          began) and later ones hold the slots the ring never reached as
 #          empty without reading them (x3_esk > 0); each replay after a
 #          drop is still refused (x3_why 56 > 0: its seen entry read)
+#   gpf    gcl with its first 8 proposals run with x3 off (TL_XE3_COLD=8,
+#          xe_x3.tl; x3_why 1 > 0), as before T12: their blocks write the
+#          ring before the cache's first epoch, so that epoch starts on
+#          NonceManager storage; the token comes from the sealed
+#          genesis (node/state_full.tl sf_gnm: x3_gclean=1), the slots past
+#          the pointer are held as empty without a read (x3_esk > 0), and
+#          the replays of the prefix's transactions are still refused
+#          (x3_why 56 > 0; TL_XE3_CANARY=2 must change the chain)
 #   gsn    txg on val_full's genesis plus one NonceManager seen entry, live
 #          (2^40), for the replay hash of the last hot transaction of block
 #          4 of txg's chain (drivers/node_build_xe.tl TL_NB_SEENK=4), a hash
@@ -88,7 +96,7 @@
 # is read), in both orders.
 # Canaries, each must change the mix chain in both orders: TL_XE3_CANARY=1
 # (the general segment's refresh skipped) and TL_XE_CANARY=1 (one balance
-# the kernel writes one higher); rpl's and gcl's in both orders:
+# the kernel writes one higher); rpl's, gcl's and gpf's in both orders:
 # TL_XE3_CANARY=2 (the candidates' seen entries not read: a replay runs
 # hot); and gsn's in both orders: TL_XE3_CANARY=3 (the clean-genesis token
 # minted without its check: the genesis entry's replay runs hot).
@@ -109,6 +117,7 @@ gzip -dc tests/node/val_full/genesis.json.gz | jq '.config.t14Time = 0 | .config
 # block 4's last hot transaction in txg's chain (the same transactions:
 # bench.sh signs them from the accounts and the C line alone)
 gsn_gen() {
+  TL_XE3_COLD=0                      # (gpf's, exported)
   o=$(W=$W ACCOUNTS=800 PER=2 TXG=1 MIX=1 BMS=500 FEED=0 RCW=0 SIGNERS=4 VALID=25 GENESIS=tests/node/val_full/genesis.json.gz XE_PIPE=1 XE=3 CHECK=0 CANARIES=1 TLC=tests/crypto/tlc.sh sh scripts/node-build/bench.sh 2>&1) || return 1
   gi=$(echo "$o" | sed -n 's/^bench: input //p' | tail -1)
   gb=$(ls -td "$W"/bin-*/ | head -1)nb-xe-xepipe
@@ -116,8 +125,8 @@ gsn_gen() {
   [ -n "$sk" ] || return 1
   gzip -dc tests/node/val_full/genesis.json.gz | jq --arg k "$sk" '.alloc["0x4e4f4e4345000000000000000000000000000000"].storage = {($k): "0x10000000000"}' > "$W/genesis-seen.json"
 }
-for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm rpl gcl gsn r3 r3mix}; do
-  acc=800; per=2; txg=1; mix=1; zmix=; decoy=0; gl=4000000000; ring=0; live=0; noacct=0; accts=; bms=500; feed=0; rpl=; r3=0
+for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm rpl gcl gpf gsn r3 r3mix}; do
+  acc=800; per=2; txg=1; mix=1; zmix=; decoy=0; gl=4000000000; ring=0; live=0; noacct=0; accts=; bms=500; feed=0; rpl=; r3=0; cold=0
   gen=tests/node/val_full/genesis.json.gz; check=1
   case $inp in
     txg) ;;
@@ -134,12 +143,13 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
     evm) acc=2000; per=4; txg=0; mix="1 1 1 1 4 1"; ring=4000; bms=2000; feed=1500 ;;
     rpl) acc=2000; per=4; ring=7000; bms=2000; feed=1500; decoy=3; rpl="40 900" ;;
     gcl) acc=2000; per=4; bms=2000; feed=1500; decoy=3; rpl="40 900" ;;
+    gpf) acc=2000; per=4; bms=2000; feed=1500; decoy=3; rpl="40 900"; cold=8 ;;
     gsn) gen=$W/genesis-seen.json; [ -s "$gen" ] || gsn_gen || { f "gsn: no seen key for its genesis"; continue; } ;;
     r3) r3=1 ;;
     r3mix) acc=600; per=3; txg=0; mix="1 1 1 1 30 1"; r3=1 ;;
     *) f "unknown input $inp"; continue ;;
   esac
-  export NB_MAXTX=150 NB_DECOY=$decoy TL_NB_RING=$ring TL_NB_RING_LIVE=$live TL_NB_NOACCT=$noacct
+  export NB_MAXTX=150 NB_DECOY=$decoy TL_NB_RING=$ring TL_NB_RING_LIVE=$live TL_NB_NOACCT=$noacct TL_XE3_COLD=$cold
   if [ -n "$accts" ]; then export TL_XE_ACCTS=$accts; else unset TL_XE_ACCTS; fi
   # r3: the builder linked with r3's roots (its own binary: bench.sh's
   # -r3), the validator on its mpt_mem roots
@@ -173,15 +183,19 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
     gcl) v=$(kv x3_why "$r" | tr ',' '\n' | sed -n 's/^56://p'); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: no replay refused (x3_why=$(kv x3_why "$r"))"
          v=$(kv x3_drop "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_drop=$v (want > 0)"
          v=$(kv x3_esk "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_esk=$v (want > 0: empty slots held without a read)" ;;
+    gpf) v=$(kv x3_why "$r" | tr ',' '\n' | sed -n 's/^56://p'); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: no replay refused (x3_why=$(kv x3_why "$r"))"
+         v=$(kv x3_why "$r" | tr ',' '\n' | sed -n 's/^1://p'); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: no block before T12 ran with x3 off (x3_why=$(kv x3_why "$r"))"
+         v=$(kv x3_esk "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_esk=$v (want > 0: empty slots held without a read)" ;;
     gsn) v=$(kv x3_why "$r" | tr ',' '\n' | sed -n 's/^56://p'); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: the genesis entry's replay was not refused (x3_why=$(kv x3_why "$r"))" ;;
   esac
   # the clean-genesis token: on every input on a genesis with no
-  # NonceManager storage (the first epoch then reads nothing: x3_cov > 0),
-  # never on one with any (TL_NB_RING's rings, gsn's entry)
+  # NonceManager storage (the first epoch then reads nothing: x3_cov > 0,
+  # but on gpf's, whose first epoch starts past the ring's prefix), never
+  # on one with any (TL_NB_RING's rings, gsn's entry)
   gc=$(kv x3_gclean "$r")
   if [ "$ring" = 0 ] && [ "$inp" != gsn ]; then
     [ "$gc" = 1 ] || f "$inp: x3_gclean=$gc on a genesis with no NonceManager storage (want 1)"
-    v=$(kv x3_cov "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_cov=$v (want > 0: the first epoch read no ring slot or seen entry)"
+    [ "$inp" = gpf ] || { v=$(kv x3_cov "$r"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: x3_cov=$v (want > 0: the first epoch read no ring slot or seen entry)"; }
   else
     [ "$gc" = 0 ] || f "$inp: x3_gclean=$gc on a genesis holding NonceManager storage (want 0)"
   fi
@@ -236,7 +250,7 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
     v=$(kv x3_ring "$ra"); [ -n "$v" ] && [ "$v" -gt 0 ] || f "$inp: arrival order x3_ring=$v (want > 0)"
   fi
   cans=
-  case $inp in mix) cans="TL_XE3_CANARY=1 TL_XE_CANARY=1" ;; rpl|gcl) cans="TL_XE3_CANARY=2" ;; gsn) cans="TL_XE3_CANARY=3" ;; esac
+  case $inp in mix) cans="TL_XE3_CANARY=1 TL_XE_CANARY=1" ;; rpl|gcl|gpf) cans="TL_XE3_CANARY=2" ;; gsn) cans="TL_XE3_CANARY=3" ;; esac
   if [ -n "$cans" ]; then
     for c in $cans; do
       env TL_XE=3 TL_XE3_ARRIVAL=1 $c "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" 2> /dev/null | grep '^[ASBR] ' > "$W/$inp.c" || :
@@ -246,5 +260,5 @@ for inp in ${X3_ONLY:-txg mix memo decoy cut t15 t15mix cap noacct evt evf evm r
     done
   fi
 done
-unset NB_MAXTX NB_DECOY TL_NB_RING TL_NB_RING_LIVE TL_NB_NOACCT TL_XE_ACCTS TL_FULL_R3 TL_XE3_R3E_N
+unset NB_MAXTX NB_DECOY TL_NB_RING TL_NB_RING_LIVE TL_NB_NOACCT TL_XE3_COLD TL_XE_ACCTS TL_FULL_R3 TL_XE3_R3E_N
 [ $fail = 0 ] && echo "xe_x3: ok" || { echo "xe_x3: FAILED"; exit 1; }

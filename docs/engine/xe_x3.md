@@ -306,22 +306,36 @@ The check is a sealed type, `sealed GenesisClean = x3_gclean;` (tl0c's
 units pass: only x3_gclean makes one, error 115 elsewhere, and a value must
 be ruled nonzero before it is passed on, 116; tests/units
 reject_genesis_unchecked, reject_genesis_zero, ok_genesis_clean).
-x3_gclean runs once a process, at the cache's first epoch (x3_drop), on the
-state that epoch starts on: it mints the token when the NonceManager holds
-no storage there (state_has_storage, node/iface.tl: no nonzero slot; so no
-seen entry, no ring slot, pointer 0). A state with none has ancestors with
-none (a NonceManager slot that is nonzero never returns to zero but for an
-evicted seen entry, whose ring slot keeps a hash), so its genesis had none
-and (P) holds for every state the cache meets on that chain later, rewinds
-and forks included. It holds whichever loader built the state (A/S lines, a
-state file, a disk3 datadir at height 0). Any other start (a genesis or
-datadir that holds NonceManager storage, a node started past blocks that
-used the ring or 2D nonces) gets no token, and every read stays.
-x3_ring_need's skips take the token (x3_ring_cov, x3_ring_skip).
+x3_gclean runs once a process, at the cache's first epoch (x3_drop), and
+mints the token on either of two checks:
+
+- the genesis this process sealed held no NonceManager storage
+  (node/state_full.tl sf_gnm: prestate_reset checks state_has_storage when
+  the genesis load ends, on the alloc and its state files, the state block
+  1 runs on; after the seal no prestate line or state file loads, so every
+  state the node runs on descends from it by blocks). This is the check a
+  running chain needs: blocks before the cache's first epoch (the bench's
+  funding blocks, a block x3 skips) write the ring, and the first epoch's
+  state then holds NonceManager storage though (P) holds. Over disk3
+  (xe/xe_nst_d3.tl xn_gnm 0) it is never made: a datadir at any height
+  carries the same genesis lines.
+- the state that epoch starts on holds no NonceManager storage
+  (state_has_storage, node/iface.tl: no nonzero slot; so no seen entry, no
+  ring slot, pointer 0). A state with none has ancestors with none (a
+  NonceManager slot that is nonzero never returns to zero but for an
+  evicted seen entry, whose ring slot keeps a hash), so its genesis had
+  none. It holds whichever loader built the state (A/S lines, a state
+  file, a disk3 datadir at height 0).
+
+Either way (P) holds for every state the cache meets on that chain later,
+rewinds and forks included. Any other start (a genesis or datadir that
+holds NonceManager storage, a disk3 node started past blocks that used the
+ring or 2D nonces) gets no token, and every read stays. x3_ring_need's skips
+take the token (x3_ring_cov, x3_ring_skip).
 
 With the token each drop also records x3_et (x3_ring_tail): node slots
-from it on were empty when the epoch began. 0 at the epoch the token was
-minted (no storage: every slot empty); at a later drop the node's pointer
+from it on were empty when the epoch began. 0 at the first epoch when its
+state holds no NonceManager storage (every slot empty); at any other drop the node's pointer
 np when the ring never wrapped, else XE_RN (nothing known). Under (P) a
 slot is written only at the pointer, which moves by one and wraps at
 300,000 before T11 and XE_RN from T11, forks only moving forward, and a
@@ -690,6 +704,21 @@ candidate, which the skip leaves out too; not measured (it takes 3,000,000
 transactions in one epoch). After a drop (gcl, rpl's input on a clean
 genesis) the reads fall from rpl's 37,711 to 21,173: the slots past the
 pointer are held without a read, (b) and (c) stay.
+
+The token from the sealed genesis (the Hand, the offline builder XE_PIPE=1
+on TL_XE=3, TXG=1 on val_full's genesis, 160,000 transactions of 40,000
+accounts x 4, FEED=20000, BMS=500: 7 blocks of up to 32,264; the first k
+proposals with x3 off, TL_XE3_COLD=k, so they write the ring before the
+cache's first epoch; three runs each of the state-only check and this one
+on the same input): (a) is skipped from the pointer on, (c) stays.
+
+| | k | state-only check | the sealed genesis |
+|---|---|---|---|
+| x3_gclean | 1, 2 | 0 | 1 |
+| x3_rfill_n (hot transactions) | 1 (127,736) | 255,472 | 127,736 (x3_esk 127,736) |
+| x3_rfill_us | 1 | 68,717 / 157,584 / 70,286 | 47,628 / 44,663 / 46,142 |
+| x3_rfill_n (hot transactions) | 2 (100,000) | 200,000 | 100,000 (x3_esk 100,000) |
+| x3_rfill_us | 2 | 54,626 / 51,622 / 55,197 | 32,223 / 29,278 / 29,150 |
 
 The on-demand ring fill (the Hand, the offline builder XE_PIPE=1 XE=3 on
 evt's ring: TL_NB_RING=7000, 2,000 accounts x 4, TXG=1, BMS=2000; before
