@@ -3059,12 +3059,123 @@ fn tlc_cost_cmd(a: u64) -> u64 {
     return load8(a) == 'c' && load8(a + 1) == 'o' && load8(a + 2) == 's' && load8(a + 3) == 't' && load8(a + 4) == 0;
 }
 
+// tlc build0's layout options (tl0c/gen.tl t0_lay_set, target_zen4.tl
+// "code layout"): TL_ALIGN_FN, TL_ALIGN_LOOP and TL_TEXT_PAD from the
+// environment, read from /proc/self/environ (a tl0 program has no envp);
+// unset, or no /proc, leaves the target's defaults, so the ELF is the same
+// as without them. A value gen does not take is an error (exit 2).
+var tlc_env_p: [u8; 24] = "/proc/self/environ\0";
+var tlc_env_b: [u8; 4096];
+var tlc_env_e: [u8; 64];
+var tlc_lay_s: [u8; 48] = "TL_ALIGN_FN=\0TL_ALIGN_LOOP=\0TL_TEXT_PAD=\0";
+var tlc_lay_m: [u8; 104] = "tlc build0: TL_ALIGN_FN and TL_ALIGN_LOOP take 0 or 2..4096 (a power of two), TL_TEXT_PAD 0..65536\n";
+
+// 1 when the environment entry in tlc_env_e (n bytes) starts with
+// tlc_lay_s[o..o + l), an option's name.
+fn tlc_lay_pre(n: u64, o: u64, l: u64) -> u64 {
+    if l > n || l > 16 || o > 32 {
+        return 0;
+    }
+    let i = 0;
+    while i < l fuel 16 {
+        if tlc_env_e[i] != tlc_lay_s[o + i] {
+            return 0;
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// The decimal number in tlc_env_e[l..n), 1 to 6 digits; U64_ALL when it
+// is not one.
+fn tlc_lay_val(n: u64, l: u64) -> u64 {
+    if n <= l || n > 64 || n - l > 6 {
+        return U64_ALL;
+    }
+    let v = 0;
+    let j = l;
+    while j < n fuel 64 {
+        let c = tlc_env_e[j];
+        if c < '0' || c > '9' || v >= 100000000 {
+            return U64_ALL;
+        }
+        v = v * 10 + (c - '0');
+        j = j + 1;
+    }
+    return v;
+}
+
+// The environment entry in tlc_env_e (n bytes, the first 64 kept): when it
+// is TL_ALIGN_FN=, TL_ALIGN_LOOP= or TL_TEXT_PAD= its value is set (exit 2
+// when gen does not take it) and 1, else 0.
+fn tlc_lay_entry(n: u64) -> u64 {
+    let k = 3;
+    let l = 0;
+    if tlc_lay_pre(n, 0, 12) {
+        k = T0_LAY_FN;
+        l = 12;
+    } else if tlc_lay_pre(n, 13, 14) {
+        k = T0_LAY_LOOP;
+        l = 14;
+    } else if tlc_lay_pre(n, 28, 12) {
+        k = T0_LAY_PAD;
+        l = 12;
+    }
+    if k == 3 {
+        return 0;
+    }
+    let v = tlc_lay_val(n, l);
+    if v == U64_ALL || t0_lay_set(k, v) == 0 {
+        write(2, tlc_lay_m, 0, 99);
+        rt_fatal(2);
+    }
+    return 1;
+}
+
+fn tlc_env_layout() -> u64 {
+    let fd = sys_open(bufaddr(tlc_env_p), 0, 0);
+    if slt(fd, 0) == 1 {
+        return 0;
+    }
+    let n = 0;
+    let it = 0;
+    while it < 65536 fuel 65536 {
+        it = it + 1;
+        let r = syscall6(SYS_READ, fd, bufaddr(tlc_env_b), 4096, 0, 0, 0);
+        if r == 0 || slt(r, 0) == 1 || r > 4096 {
+            break;
+        }
+        let i = 0;
+        while i < r fuel 4096 {
+            let c = tlc_env_b[i];
+            if c == 0 {
+                tlc_lay_entry(n);
+                n = 0;
+            } else {
+                if n < 64 {
+                    tlc_env_e[n] = c;
+                }
+                n = n + 1;
+                if n > 65536 {
+                    n = 65536;
+                }
+            }
+            i = i + 1;
+        }
+    }
+    sys_close(fd);
+    return 0;
+}
+
 fn main() -> u64 {
     init_words();
     if argc() < 2 {
         return tlc_usage();
     }
     let cmd = sys_argv(1);
+    if tlc_is(cmd, TS_C_BUILD0) {
+        tlc_env_layout();
+    }
     if tlc_is(cmd, TS_C_BUILD0) && argc() == 2 {
         return tl0c_main();
     }

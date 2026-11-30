@@ -1439,6 +1439,35 @@ var ic_xd: [u8; XD_SZ];
     return c;
 }
 
+// 1 when the l-byte instruction at code position p is a NOP gen.tl's
+// t0_pad emits for code layout (90, or 0f 1f /0, after up to three 66
+// prefixes): layout, not work, so it counts nothing, and a function's bound
+// is the same under every layout (TL_ALIGN_FN, TL_ALIGN_LOOP, TL_TEXT_PAD)
+// as under the default, which pads nothing. gen emits these bytes for
+// nothing else.
+@total fn ic_padnop(p: u64, l: u64) -> u64 {
+    if l == 0 || l > TZ_NOP_MAX || p > ASM_CAP - 16 {
+        return 0;
+    }
+    let i = 0;
+    while i < 3 && i + 1 < l fuel 3 {
+        if asm_code[p + i] != 0x66 {
+            break;
+        }
+        i = i + 1;
+    }
+    if i >= l {
+        return 0;
+    }
+    if l - i == 1 {
+        return asm_code[p + i] == 0x90;
+    }
+    if l - i < 3 {
+        return 0;
+    }
+    return asm_code[p + i] == 0x0f && asm_code[p + i + 1] == 0x1f;
+}
+
 // Instructions in code [a, b): their count in ic_sn, their issue cost in
 // ic_sc (hundredths of a cycle); ic_sx when one calls through a pointer.
 var ic_sn: u64;
@@ -1465,8 +1494,10 @@ var ic_sxn: u64;                 // the calls through a pointer among them
             l = 1;
         }
         let k = xd_get(xs, XD_W_K);
-        n = sf_sadd(n, 1);
-        c = sf_sadd(c, ic_icost(k));
+        if ic_padnop(p, l) == 0 {
+            n = sf_sadd(n, 1);
+            c = sf_sadd(c, ic_icost(k));
+        }
         if k == TZ_K_ICALL {
             ic_sx = 1;
             ic_sxn = sf_sadd(ic_sxn, 1);

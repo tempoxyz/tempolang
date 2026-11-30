@@ -55,6 +55,140 @@ var r_ty: u64;
     return 0;
 }
 
+// ---- code layout (tl0c/target_zen4.tl, "code layout") ----
+// t0_lay[k], k = T0_LAY_FN, T0_LAY_LOOP, T0_LAY_PAD: the option's value + 1
+// when tlc build0's environment gave it (tlc.tl tlc_env_layout), else 0
+// and the target's default.
+const T0_LAY_FN = 0;
+const T0_LAY_LOOP = 1;
+const T0_LAY_PAD = 2;
+const T0_LAY_N = 3;
+const T0_PAD_MAX = 65536;
+var t0_lay: [u64; 4];
+
+// Set option k to v: 1, or 0 when v is not a value it takes (an alignment
+// 0 or a power of two from 2 to 4096, a pad at most T0_PAD_MAX bytes).
+@total fn t0_lay_set(k: u64, v: u64) -> u64 {
+    if k >= T0_LAY_N {
+        return 0;
+    }
+    if k == T0_LAY_PAD {
+        if v > T0_PAD_MAX {
+            return 0;
+        }
+    } else if v != 0 {
+        if v < 2 || v > 4096 {
+            return 0;
+        }
+        if (v & (v - 1)) != 0 {
+            return 0;
+        }
+    }
+    if v > T0_PAD_MAX {
+        return 0;
+    }
+    t0_lay[k] = v + 1;
+    return 1;
+}
+
+// Option k's value: given, else d.
+@total fn t0_lay_get(k: u64, d: u64) -> u64 {
+    if k >= T0_LAY_N {
+        fail_at(1, 0);
+    }
+    let x = t0_lay[k];
+    if x == 0 {
+        return d;
+    }
+    return x - 1;
+}
+
+// One NOP of n bytes, 1 <= n <= TZ_NOP_MAX: 90; 0f 1f 00; 0f 1f 40 00;
+// 0f 1f 44 00 00; 0f 1f 80 disp32; 0f 1f 84 00 disp32; the 2, 6, 9, 10
+// and 11 byte forms with 66 prefixes ahead of the 1, 5 and 8 byte ones.
+@total fn t0_nop(n: u64) -> u64 {
+    if n == 0 || n > TZ_NOP_MAX {
+        fail_at(1, 0);
+    }
+    let p = 0;
+    let m = n;
+    if n >= 9 {
+        p = n - 8;
+        m = 8;
+    } else if n == 2 {
+        p = 1;
+        m = 1;
+    } else if n == 6 {
+        p = 1;
+        m = 5;
+    }
+    let i = 0;
+    while i < p && i < 3 fuel 3 {
+        asm_byte(0x66);
+        i = i + 1;
+    }
+    if m == 1 {
+        asm_byte(0x90);
+        return 0;
+    }
+    asm_byte(0x0f);
+    asm_byte(0x1f);
+    if m == 3 {
+        asm_byte(0x00);
+    } else if m == 4 {
+        asm_byte(0x40);
+        asm_byte(0x00);
+    } else if m == 5 {
+        asm_byte(0x44);
+        asm_byte(0x00);
+        asm_byte(0x00);
+    } else if m == 7 {
+        asm_byte(0x80);
+        asm_u32(0);
+    } else {
+        asm_byte(0x84);
+        asm_byte(0x00);
+        asm_u32(0);
+    }
+    return 0;
+}
+
+// n bytes of NOPs, the longest first. Emitted before a label is bound
+// (never between an instruction and a peephole that looks back at it: the
+// bind after them stops those), and each NOP is whole, so cost.tl's events
+// stay on instruction boundaries (ic_align); cost.tl counts them as
+// nothing (ic_padnop).
+@total fn t0_pad(n: u64) -> u64 {
+    if n > T0_PAD_MAX {
+        fail_at(1, 0);
+    }
+    let q = n / TZ_NOP_MAX;
+    let i = 0;
+    while i < q fuel T0_PAD_MAX {
+        t0_nop(TZ_NOP_MAX);
+        i = i + 1;
+    }
+    let r = n % TZ_NOP_MAX;
+    if r != 0 {
+        t0_nop(r);
+    }
+    return 0;
+}
+
+// Pad to a multiple of a (0: none; else a power of two up to 4096) in the
+// code's address: the code starts at ELF_TEXT_BASE + ELF_HDR (elf.tl), a
+// multiple of 16 only.
+@total fn t0_align(a: u64) -> u64 {
+    if a == 0 {
+        return 0;
+    }
+    if a > 4096 {
+        fail_at(1, 0);
+    }
+    t0_pad(wsub(0, ELF_HDR + asm_len) & (a - 1));
+    return 0;
+}
+
 var t0_g_trap: u64;
 var g_ret: u64;
 // A leaf (a function whose body, inlined bodies included, makes no call
@@ -7813,7 +7947,11 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     let s0 = bm_n;
     // tl0c/cost.tl: a ct_ loop's condition runs trip + 1 times at the top
     let ct = t0_ct_fn();
+    let la = t0_lay_get(T0_LAY_LOOP, TZ_ALIGN_LOOP_DEFAULT);
     if ct {
+        // its back edge jumps to the head: the padding before it runs once,
+        // ahead of the condition's event
+        t0_align(la);
         ic_ev(IC_LOOPC, c0);
     }
     let lt0 = rc_loop_open();
@@ -7832,6 +7970,11 @@ fn t0_counted(j: u64, fv: u64) -> u64 {
     want_kw(S_FUEL);
     t0_adv();
     let body = asm_label();
+    if ct == 0 {
+        // the bottom condition's back edge jumps to the body: the padding
+        // runs once, after the top condition, in its cost segment
+        t0_align(la);
+    }
     asm_bind(body);
     if ct == 0 {
         ic_ev(IC_LOOP, c0);
@@ -8504,6 +8647,9 @@ fn gen_func(i: u64) -> u64 {
     if s >= SYM_CAP {
         fail_at(1, 0);
     }
+    // its entry aligned (TL_ALIGN_FN): between functions, where nothing
+    // falls through, outside both functions' cost ranges (ic_fn)
+    t0_align(t0_lay_get(T0_LAY_FN, TZ_ALIGN_FN_DEFAULT));
     if gn_memo_on(s) {
         // its memo, then its body (tl0c/gens.tl)
         asm_bind(gn_emit_memo(s));
@@ -9011,6 +9157,9 @@ fn gen_program() -> u64 {
     l_arena = asm_label();
     l_mmap = asm_label();
     l_argv = asm_label();
+    // TL_TEXT_PAD: NOPs at the entry point, before _start's code, so the
+    // whole program moves by that many bytes (they run once).
+    t0_pad(t0_lay_get(T0_LAY_PAD, 0));
     // _start: save the initial rsp (only with the runtime); rax = main();
     // exit(rax); then the trap and the runtime routines.
     if rt_used {

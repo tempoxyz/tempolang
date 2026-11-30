@@ -9,6 +9,8 @@
 # snapshot format and network identities.
 # usage: scripts/node-devnet/build-validator.sh <tlc build0 reading stdin, e.g. seed/tlc> <out bin>   (from the repository root)
 # env: as src-tl/node/sources.sh (CRYPTO_DIR, STORE_DIR, EXEC_DIR, ...);
+# TL_ALIGN_FN, TL_ALIGN_LOOP, TL_TEXT_PAD reach tlc build0 (the code
+# layout, scripts/build0.sh);
 # PIPE_PROPOSE=1 links the pipelined propose (node/pipe.tl, its store
 # interface PIPE_ST, default node/pipe_st_full.tl, the in-memory test fake,
 # for STATE_FILES=full only (a disk store links its own pp_st_*),

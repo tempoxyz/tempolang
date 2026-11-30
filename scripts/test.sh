@@ -356,6 +356,73 @@ for b in $tl0s; do
 done
 took tl0
 
+# Code layout (tl0c/target_zen4.tl, "code layout"): every tests/tl0 program
+# that runs builds under TL_ALIGN_FN/TL_ALIGN_LOOP 32 with TL_TEXT_PAD 16
+# and under 64 with no pad, and runs with the same exit status and stdout
+# as its default build (the first differs from it in bytes: the options
+# took effect). Its @insns bounds (tlc build0 insns) are the same under
+# TL_ALIGN_FN=64 TL_ALIGN_LOOP=64 TL_TEXT_PAD=48 (cost.tl counts the
+# padding as nothing, ic_padnop).
+tl0lay_one() {
+  local f=$1 b line mode=run stdin= args= c0 c1 L k
+  b=lay_${f##*/}; b=${b%.tl}
+  while IFS= read -r line; do
+    case $line in
+      "// expect: trap"*) mode=trap ;;
+      "// expect: reject"*|"// expect: error "*) mode=reject ;;
+      "// expect: args "*) args=${line#// expect: args } ;;
+      "// expect: stdin "*) stdin=${line#// expect: stdin }; stdin=${stdin#\"}; stdin=${stdin%\"} ;;
+    esac
+  done < "$f"
+  [ $mode != reject ] || { echo "SKIP"; return; }
+  { cat "$f"; printf '\n\034'; } > "$T/$b.src"
+  printf '%b' "$stdin" > "$T/$b.stdin"
+  "$TL0C" build0 < "$T/$b.src" > "$T/$b.0" 2> /dev/null || { echo "SKIP"; return; }
+  chmod +x "$T/$b.0"
+  # shellcheck disable=SC2086
+  { (cd "$T" && exec "./$b.0" $args) < "$T/$b.stdin" > "$T/$b.0.out"; } 2> /dev/null
+  c0=$?
+  k=0
+  for L in "TL_ALIGN_FN=32 TL_ALIGN_LOOP=32 TL_TEXT_PAD=16" "TL_ALIGN_FN=64 TL_ALIGN_LOOP=64"; do
+    k=$((k + 1))
+    # shellcheck disable=SC2086
+    env $L "$TL0C" build0 < "$T/$b.src" > "$T/$b.$k" 2> "$T/$b.$k.err" || { echo "FAIL ${f##*/} ($L): compile failed: $(head -c 150 "$T/$b.$k.err" | tr '\n' ' ')"; return; }
+    chmod +x "$T/$b.$k"
+    # shellcheck disable=SC2086
+    { (cd "$T" && exec "./$b.$k" $args) < "$T/$b.stdin" > "$T/$b.$k.out"; } 2> /dev/null
+    c1=$?
+    [ "$c1" = "$c0" ] || { echo "FAIL ${f##*/} ($L): exit $c1, default $c0"; return; }
+    cmp -s "$T/$b.0.out" "$T/$b.$k.out" || { echo "FAIL ${f##*/} ($L): stdout differs"; return; }
+    if [ $k = 1 ] && cmp -s "$T/$b.0" "$T/$b.$k"; then echo "FAIL ${f##*/} ($L): same bytes as the default"; return; fi
+  done
+  "$TL0C" build0 insns < "$T/$b.src" > "$T/$b.i0" 2> /dev/null || { echo "PASS"; return; }
+  TL_ALIGN_FN=64 TL_ALIGN_LOOP=64 TL_TEXT_PAD=48 "$TL0C" build0 insns < "$T/$b.src" > "$T/$b.i1" 2> /dev/null
+  cmp -s "$T/$b.i0" "$T/$b.i1" || { echo "FAIL ${f##*/}: @insns bounds differ under TL_ALIGN_FN=64 TL_ALIGN_LOOP=64 TL_TEXT_PAD=48"; return; }
+  echo "PASS"
+}
+if want tl0layout; then
+  lays=
+  for f in tests/tl0/*.tl; do
+    [ -f "$f" ] || continue
+    b=${f##*/}; b=${b%.tl}
+    lays="$lays $b"
+    tl0lay_one "$f" > "$T/lay_$b.res" &
+    throttle
+  done
+  wait
+  np=0; lbad=
+  for b in $lays; do
+    read -r line < "$T/lay_$b.res"
+    case $line in
+      PASS) np=$((np + 1)) ;;
+      SKIP) ;;
+      *) lbad="$lbad ${line#FAIL };" ;;
+    esac
+  done
+  if [ -z "$lbad" ]; then ok "tl0layout ($np programs x 2 layouts)"; else bad tl0layout "$(echo $lbad | cut -c1-400)"; fi
+  took tl0layout
+fi
+
 # The @insns bound walk's self-check over the validator builds
 # (tests/insns_mono/run.sh, tlc build0 insnsck): no function's bound is
 # below a cost a reached call adds to it, but for the listed calls on paths

@@ -4,6 +4,8 @@
 # EXEC_DIR, PC_FILES, STATE_FILES, HANDLER_FILES, plus FIN=1: sources.sh's
 # FINS (node/fin.tl, consensus codec + verify, CRYPTO_DIR's BLS12-381).
 # usage: scripts/node-follow/build.sh <tlc> <out binary>   (from the repo root)
+# TL_ALIGN_FN, TL_ALIGN_LOOP, TL_TEXT_PAD reach tlc build0 through <tlc>
+# (the code layout, scripts/build0.sh).
 # DRIVER: another driver over the same sources in place of
 # drivers/node_follow.tl (drivers/node_snapconv.tl).
 set -eu
