@@ -8,6 +8,38 @@ load on one lone validator each.
 
 **Nov 29 2026, 1812e072:** r3 (the state-root workers xe, the in-memory node and disk3 share) computed wrong state roots on long runs: a leaf's 8-bit block tag aliased every 256 blocks, so long-lived r3 workers missed dirty leaves. Every result below measured on a binary older than 1812e072 does not count, verified or not, until rerun on 1812e072 or later. That covers M2f (630a535a), X1 (f049e15b), X-M3a (be06ba86), the networked N3 matrix (d31c6a21) and everything before them.
 
+## xe over disk3 with xe's intake and admission in its own process, against xe in memory: the disk tier's cost (2026-11-30; DIAGNOSTIC box)
+
+DIAGNOSTIC, not a scoreboard row: the only box free (ASH m4-metal-large) ran 2,500 MHz all-core under load with the
+performance governor (a BIOS power limit, scaling_max_freq 2.9 GHz, package ~64 W), below the 3,900 MHz rule. Both arms
+on that box, same commit (wip/shard-v dfacc0b0: main 94ac7eb2 with TL_XE_ADM_PROC), same env: TL_XE=3 TL_XE_SRC=1
+TL_FULL_R3=1 TL_PAR=0 TL_WARM_BUILD=0 TL_XE_ACCTS=262144 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000 TL_RPCW=6
+TL_XE_ADM_PROC=1, 150k offered, 4 pipes, TXGEN_CPUS=8-23,32-47, CPUS=0-7, MEM_CAP=24G, cold phase 60 s, interleaved
+(mem, d3, d3, mem). xe in memory: scripts/engine/xe_box.sh run; xe over disk3: xe_box.sh d3run (the bundle's TL_V3_PF=4).
+L: per-block XP/P lines over the whole run.
+
+| bloat1gf, 150k | xe in memory | xe over disk3 | |
+|---|---|---|---|
+| included tx/s | 51,499 / 51,258 | 46,512 / 46,610 | **-9.6%** |
+| block interval, tx per block (medians) | 483 ms, 26.7k | 505 ms, 26.3k | |
+| build per block (execution / seal) | 339 ms (300 / 30) | 333 ms (284 / 45) | |
+| L outside the build per block | 144 ms | 174 ms | +30 ms (finalize, commit, block begin) |
+| store reads on L (l_ss) | none | 0.49-0.50 slots per tx, 3.66-3.69 µs/tx | inside execution |
+| cgroup peak | 23.9 GB | 22.1 GB | |
+| verify | all_ok, blocks 1..944 (full validator) | all_ok, blocks 1..292 (disk3 replayer, VERIFY_STATE=disk3) | |
+
+- bloat10gf: xe in memory is OOM-killed at startup under 24G (status 137); xe over disk3 ran 44,906 (511 blocks,
+  replayed all_ok by the disk3 replayer).
+- Admission in its own process works over disk3: 2.93M admitted, no exit.
+- A full validator cannot replay a disk3 chain on the bloat datasets: the v0 import's regenesis builds block 0 with
+  state root 7afc5fbe (hash 6bdace00), the v2 import's with 29c39c63 (hash 93e22e3c), from the same node input (G lines
+  alike) and the same pre-genesis state root 0e5f58bc. Until the importers agree, disk3 rows are verified by disk3's
+  own replayer (every block re-executed through imp_execute, every root checked), which checks x3 against disk3's
+  general path but not disk3's store or r3 against the full node's.
+- The gap's two parts: ~0.5 slot reads per transaction on L that go to the store (in memory nothing misses), and ~30 ms
+  a block of disk3's commit, finalize and view advance on L. With TL_XE_SRC=0 the same reads were 0.11-0.16 per
+  transaction (386fc444's counters, same box).
+
 ## xe leader at ~105k: build vs finalize (main 386fc444 + 4619a824, 2026-11-30)
 
 **Run.** m4-metal-large FRA (EPYC 9254), 4,060 MHz all-core on CPUs 0-7 (xe_box.sh gate, before and after), txgen on the same box
