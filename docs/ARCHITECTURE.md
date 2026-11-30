@@ -3928,7 +3928,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_root.tl` | `v2r_pair` | raw syscall: socketpair(AF_UNIX, SOCK_SEQPACKET   SOCK_CLOEXEC, 0, sv) into its own 16-byte v2r_ms; the two fds into v2r_ch at 2w (the parent's end) and 2w + 1 (the worker's; w < V2R_WMAX checked); 1 when it fails |
 | `src-tl/store/v2_root.tl` | `v2r_hash` | keccak256_many over the caller arrays v2r_ks, v2r_kl and v2r_kd (V2R_CH words each, v2r_bsetup mapped them), whose first cnt <= V2R_CH entries v2r_kset filled: messages inside v2r_mg, 32-byte digests inside v2r_lref, v2r_br or the result region |
 | `src-tl/store/v2_root.tl` | `v2r_env_read` | raw syscalls: open(/proc/self/environ, O_RDONLY), read into its own V2R_ENVB-byte v2r_envb, close; returns the bytes read |
-| `src-tl/store/v3_r3p.tl` | `v3p_khash` | keccak256_many over v3p_ks, v3p_kl and v3p_kd (V3P_CCAP words each), whose first cnt <= V3P_CCAP words v3p_crefs set: messages inside v3p_msg, 32-byte digests inside v3p_lref |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_open_fd` | raw syscalls: open(O_RDWR   O_CLOEXEC, with O_CREAT when create is 1) of v2wd_path, which v2wd_open NUL-terminates within its 4096 bytes; fstat into its own 256-byte v2wd_st (st_size at +48); close on failure |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_grow_fd` | raw syscalls: fallocate(fd, 0, 0, size), or ftruncate(fd, size) when the filesystem refuses fallocate, on the open WAL file |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_pread1` | raw syscall: pread64 of at most n bytes at off of the WAL file into the n-byte span dst |
@@ -3945,6 +3944,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/store/v2_wal_file.tl` | `v2wd_exit` | raw syscall: exit_group(code), without flushing the output buffer the forking process still owns |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_shm` | raw syscall: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE); halts (78) when it fails, so the result maps n bytes shared with the processes forked after it |
 | `src-tl/store/v2_wal_file.tl` | `v2wd_nap` | raw syscall: nanosleep of us microseconds (below 1 s) on its own 16-byte v2wd_ts |
+| `src-tl/store/v3_r3p.tl` | `v3p_khash` | keccak256_many over v3p_ks, v3p_kl and v3p_kd (V3P_CCAP words each), whose first cnt <= V3P_CCAP words v3p_crefs set: messages inside v3p_msg, 32-byte digests inside v3p_lref |
 | `src-tl/store/v3_rt.tl` | `v3t_wof` | raw syscalls: mmap(NULL, 4096, PROT_READ   PROT_WRITE, MAP_PRIVATE   MAP_ANONYMOUS), then madvise(p, 4096, MADV_WIPEONFORK); halts when either fails, so the result maps 4096 private bytes that every later fork's child sees as zero |
 | `src-tl/store/v3_rt.tl` | `v3t_wp` | v3t_wof0 is 0 or the 4096-byte private page v3t_wof made in v3t_init (its only assignment); halts on 0 |
 | `src-tl/store/v3_rt.tl` | `v3t_shm` | raw syscalls: mmap(NULL, n, PROT_READ   PROT_WRITE, MAP_SHARED   MAP_ANONYMOUS   MAP_NORESERVE), halting when it fails, so the result maps n bytes shared with the processes forked after it; then madvise(p, n, MADV_HUGEPAGE) of that mapping, its result ignored |

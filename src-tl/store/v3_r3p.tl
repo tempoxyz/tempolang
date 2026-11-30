@@ -53,7 +53,7 @@ var v3p_qd: u64;
 var v3p_qown: [u8; 32];
 var v3p_qkey: [u8; 32];
 var v3p_sum: [u8; 80];            // a summary built from leaves (V2_SE)
-var v3p_canary: u64;              // tests: 1 a NODE answer's hash is off by a bit, 2 no reader epoch held, 3 the layers read under given roots, 4 (node/state_disk3_r3.tl) no layer streamed at a restart, 5 a kept bucket's first leaf reference off by a bit
+var v3p_canary: u64;              // tests: 1 a NODE answer's hash is off by a bit, 2 no reader epoch held, 3 the layers read under given roots, 4 (node/state_disk3_r3.tl) no layer streamed at a restart, 5 (src-tl/tests/d3_canary.tl) a bucket record off by one, 6 a kept leaf's hashed reference off by a bit
 // counters (this process): summaries, leaf reads, leaves listed, builds
 var v3p_n_sum: u64;
 var v3p_n_lv: u64;
@@ -388,7 +388,7 @@ fn v3p_crefs(lo: u64, hi: u64) -> u64 {
         if v3p_khash(k) != 0 {
             return 1;
         }
-        if v3p_canary == 5 && q0 < V3P_CCAP {
+        if v3p_canary == 6 && q0 < V3P_CCAP {
             // tests: a hashed leaf reference off by a bit
             let rq = v3p_rp(q0);
             pf_w8(rq, V3P_RE, 5, pf_r8(rq, V3P_RE, 5) ^ 1);

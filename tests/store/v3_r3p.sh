@@ -64,9 +64,9 @@ while [ "$s" -le "$SEEDS" ]; do
 done
 echo "$LAST"
 # canary 1 (a wrong NODE hash) inline and forked; canary 2 (no reader
-# epoch) and 5 (a kept bucket's leaf reference off by a bit) with forked
+# epoch) and 6 (a kept leaf's hashed reference off by a bit) with forked
 # workers over a file
-for c in "1 sim 0 0" "1 file 2 F" "2 file 2 F" "5 file 2 F"; do
+for c in "1 sim 0 0" "1 file 2 F" "2 file 2 F" "6 file 2 F"; do
     set -- $c
     caught=0
     s=1

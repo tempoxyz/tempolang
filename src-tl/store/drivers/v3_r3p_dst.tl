@@ -24,7 +24,8 @@
 // (sums and leafreads: the inline provider's counters, 0 with forked
 // workers), exit status 0 when fail=0. CANARY (store/v3_r3p.tl
 // v3p_canary): 1 a NODE answer's hash off by a bit, 2 the workers hold no
-// reader epoch (the merger reuses pages their view names); each must fail.
+// reader epoch (the merger reuses pages their view names), 6 a kept leaf's
+// hashed reference off by a bit (store/v3_r3p.tl v3p_crefs); each must fail.
 // OFF: the provider's v3p_pmode (store/v3_r3p.tl: 3 as before its kept
 // buckets).
 
