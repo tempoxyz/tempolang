@@ -52,9 +52,11 @@ var rh_lb: u64;
 var rh_n_unav: u64;          // requests answered 503
 var rh_ts: [u8; 16];
 
-// rwp_req's head-only call passes p 0 with pn 0, which its span cannot
-// state: one audited forwarder.
-@trusted("node/rpc_workers.tl's rwp_req, @span(p, pn): p is 0 with pn 0 when only the head was read, else the request body's clen bytes inside rh_buf") fn rhl_req(fd: u64, n: u64, hlen: u64, p: u64, pn: u64) -> u64 { return rwp_req(fd, n, hlen, p, pn); }
+// rwp_req on a request whose body is the clen bytes at body in b (rh_buf's
+// RH_BUF bytes; rh_serve checked body + clen <= RH_BUF).
+@span(b, RH_BUF) fn rh_body_req(fd: u64, n: u64, body: u64, b: u64, clen: u64) -> u64 {
+    return rwp_req(fd, n, body, mem_sl(b, RH_BUF, body, clen), clen);
+}
 
 // A listening TCP socket on rh_addr:port (SO_REUSEADDR, backlog 65535,
 // which the kernel caps at net.core.somaxconn): its fd + 1, 0 when it
@@ -586,7 +588,7 @@ const RH_MORE = 32768;       // MSG_MORE
     }
     // a read worker hands WebSocket upgrades to the follower
     if rwp_role == 1 {
-        let hu = rhl_req(fd, n, body, 0, 0);
+        let hu = rwp_head(fd, n, body);
         if hu != 0 {
             return hu;
         }
@@ -653,7 +655,7 @@ const RH_MORE = 32768;       // MSG_MORE
     // worker hands the methods that change or read the follower's own pool,
     // filters or subscriptions to it; a front worker stages
     // eth_sendRawTransaction calls)
-    let hm = rhl_req(fd, n, body, mem_sl(b, RH_BUF, body, clen), clen);
+    let hm = rh_body_req(fd, n, body, b, clen);
     if hm != 0 {
         return hm;
     }
