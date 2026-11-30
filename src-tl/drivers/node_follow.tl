@@ -114,7 +114,6 @@ var n_gas_ok: u64;
 var n_rcpt_ok: u64;
 var n_bloom_ok: u64;
 var n_state_ok: u64;
-var n_all_ok: u64;
 var n_reorg: u64;
 var n_gap: u64;
 var n_txs: u64;
@@ -187,6 +186,40 @@ var fl_bh: [u8; 64];
 var fl_tmp: [u8; 64];
 var fl_tx: [u8; 32];
 
+
+// The state root's verdict and the summary's all ok count, as types
+// (docs/TYPESTATE.md): a block counts all ok only through fol_all_ok,
+// which takes a RootOk that only fol_root_ok makes, from the error code
+// imp_execute (or imp_genesis) gave the block, 0 when its state root was
+// compared with the header's and did not match. n_all_ok is a unit only
+// fol_all_ok makes, so a count written anywhere else is 115 and a verdict
+// passed on unchecked is 116 (bugrev/allok_root_mismatch).
+sealed RootOk = fol_root_ok;
+unit AllOkN = fol_all_ok;
+var n_all_ok: AllOkN;              // blocks counted all ok (fol_all_ok only)
+var n_all_ok_off: u64;             // taken back: counted before a pipelined verifier's reset, or
+                                   // shipped to the async verifier (D) and never checked
+
+// RootOk for a block that left imp_execute with error code e: 1 unless its
+// state root was compared and did not match (state=bad); a root deferred
+// to a covering check or unavailable (state=na) is not refuted here.
+fn fol_root_ok(e: u64) -> RootOk {
+    if e == ImpErr.StateRoot {
+        return 0;
+    }
+    return 1;
+}
+
+// One more block all ok, its root verdict r checked.
+fn fol_all_ok(r: RootOk) -> u64 {
+    n_all_ok = wadd(n_all_ok, 1);
+    return 0;
+}
+
+// The summary's all_ok: blocks counted, less those taken back.
+fn all_ok_n() -> u64 {
+    return wsub(n_all_ok, n_all_ok_off);
+}
 
 fn wch(which: u64, i: u64) -> u64 {
     if which == 0 {
@@ -334,7 +367,7 @@ fn summary() -> u64 {
     kv(29, n_rcpt_ok);
     kv(30, n_bloom_ok);
     kv(31, n_state_ok);
-    kv(32, n_all_ok);
+    kv(32, all_ok_n());
     kv(33, n_reorg);
     kv(34, n_gap);
     kv(39, n_txs);
@@ -733,7 +766,7 @@ fn root_eof() -> u64 {
             n_bloom_ok = wadd(n_bloom_ok, ta_checked);
         }
         // a block whose root was not checked is not all ok
-        n_all_ok = wsub(n_all_ok, wsub(ta_shipped, ta_checked));
+        n_all_ok_off = wadd(n_all_ok_off, wsub(ta_shipped, ta_checked));
         if imp_have_parent == 1 && imp_root_deferred == 1 && ta_bad == 1 && ta_first_bad == imp_p_number {
             root_say(imp_p_number, 0);
         }
@@ -955,7 +988,7 @@ fn pipe_fork(num: u64) -> u64 {
     n_rcpt_ok = 0;
     n_bloom_ok = 0;
     n_state_ok = 0;
-    n_all_ok = 0;
+    n_all_ok_off = n_all_ok;
     n_reorg = 0;
     n_gap = 0;
     n_txs = 0;
@@ -973,7 +1006,7 @@ fn pipe_end() -> u64 {
     if pipe_child == 1 {
         summary();
         flush();
-        if n_all_ok != n_blocks {
+        if all_ok_n() != n_blocks {
             exit(45);
         }
         exit(0);
@@ -2402,7 +2435,10 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         if e == 0 && hash_ok == 1 {
             w(15);
             n_genesis_ok = wadd(n_genesis_ok, imp_genesis_root_ok);
-            n_all_ok = wadd(n_all_ok, 1);
+            let gk = fol_root_ok(e);
+            if gk != 0 {
+                fol_all_ok(gk);
+            }
             imp_advance(0);
             fol_ring_save();
         } else {
@@ -2563,8 +2599,14 @@ fn do_block(num: u64, rawlen: u64) -> u64 {
         n_fin_na = wadd(n_fin_na, 1);
     }
     let fin_v = v;
+    // all ok: every check that ran passed; a state root compared with
+    // the header's that did not match (state=bad) is not ok, one deferred
+    // to a later covering check or unavailable (state=na) still counts
+    let rk = fol_root_ok(e);
     if gas_v == 0 && rcpt_v == 0 && bloom_v == 0 && first == 0 && hash_ok == 1 && linked + anchored > 0 {
-        n_all_ok = wadd(n_all_ok, 1);
+        if rk != 0 {
+            fol_all_ok(rk);
+        }
     }
     if first == 0 {
         first = e;
