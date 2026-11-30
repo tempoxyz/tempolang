@@ -13,7 +13,11 @@
 #      them, default 50); tvx must FAIL in the function the mutant names. A
 #      mutant in a function tvx skips does not count; one whose jump targets
 #      its own fall-through is an equivalent edit (tvx says so) and does not
-#      count either; any other mutant tvx validates survives;
+#      count either; any other mutant tvx validates survives (tvx's
+#      interface: TVX_MUT=0 prints "tvx: jcc sites J" and validates
+#      nothing; TVX_MUT=k prints "tvx: mutant k flips the jcc at offset O
+#      in NAME", with " (equivalent: target is the fall-through)" when its
+#      rel32 is 0, and validates that function alone);
 #   3. refutes planted tl0c edits: past miscompiles put back into
 #      src-tl/tl0c/gen.tl (docs/BUGS.md 179f9a92, 00520437), a tlc and a tvx
 #      built from the edited copy; the edit must change the witness
