@@ -60,6 +60,7 @@ var tve_nfeas: u64;
 var tve_nfold: u64;
 var tve_nl1: u64;
 var tve_nexit: u64;
+var tve_ndead: u64;     // paths src.tl dropped as contradicting a checker fact (TVO_DEAD)
 var tve_npre: u64;
 var tve_ul1: u64;
 var tve_ul2: u64;
@@ -621,6 +622,10 @@ fn tve_spend_path(fa: u64, fb: u64) -> u64 {
     if tve_bad || tve_deep {
         tve_skipr = 0;
         return 5;
+    }
+    if oka == TVO_DEAD || okb == TVO_DEAD {
+        tve_ndead = wadd(tve_ndead, 1);
+        return 0;
     }
     if oka == TVO_TRAP || okb == TVO_TRAP {
         // a trap path the path's own facts rule out

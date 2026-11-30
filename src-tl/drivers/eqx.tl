@@ -274,6 +274,21 @@ fn main() -> u64 {
     put_num(tve_ul3);
     eqx_lit(22);
     put_num(tve_nassume);
+    put(' ');
+    put('(');
+    put_num(tve_ndead);
+    put(' ');
+    put('p');
+    put('a');
+    put('t');
+    put('h');
+    put('s');
+    put(' ');
+    put('d');
+    put('e');
+    put('a');
+    put('d');
+    put(')');
     put(10);
     flush();
     if r != 0 || sp == 0 {
