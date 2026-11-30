@@ -698,4 +698,10 @@ Line numbers at those commits.
 | rh_listen maps RH_BUF again whenever listening fails; fpx_init's partial-failure path; snap_load's fallback mapping sized by the snapshot file | node/rpc_http.tl, node/fpx.tl, node/snap.tl | perf: static allocation on the block path |
 | BSS counted whole dominates the bounds (r3_pw is 16 GiB; 21.4 GB in the full-state validator); disk3's tables reach 1.5-3x their budget and evicted pages are never released | store/r3.tl, store/v3_rt.tl | perf: static allocation on the block path |
 
+Light gate, bugrev/d3h_owner_wipe: it now runs only the nonce run with
+destroys for seed 2 (`DESTROYS_ONLY=2 tests/node/state_disk3/run.sh 1 300`,
+about 21 s locally against the whole suite before), and its edit drops only
+d3h_commit's off 12: since 95c1d79b the call also tracks the ring pointer's
+advance, and without it every sync rebuilt the tables, hiding the stale read.
+
 <!-- end: docs/TYPES_LEDGER.md; add new rows and sections above this line -->
