@@ -2248,10 +2248,12 @@ var rv_sy_app: u64;
 var rv_m_sy: [u8; 48] = " sync req/got/err/tmo/bad/applied ";
 
 @trusted("arena allocation of the catch-up window's buffers on first use") fn rv_sy_alloc() -> u64 {
-    rv_sy_buf = arena_alloc(RV_SY_SLOT * RV_SY_W);
-    rv_sy_dig = arena_alloc(32 * RV_SY_W);
-    rv_sy_tip = arena_alloc(32);
-    rv_sy_hb = arena_alloc(32);
+    if rv_sy_buf == 0 {
+        rv_sy_buf = arena_alloc(RV_SY_SLOT * RV_SY_W);
+        rv_sy_dig = arena_alloc(32 * RV_SY_W);
+        rv_sy_tip = arena_alloc(32);
+        rv_sy_hb = arena_alloc(32);
+    }
     return 0;
 }
 
@@ -2307,9 +2309,7 @@ const RV_SY_DIGN = 2048;
         rv_sy_on = 0;
         return 0;
     }
-    if rv_sy_buf == 0 {
-        rv_sy_alloc();
-    }
+    rv_sy_alloc();
     rv_sy_on = 1;
     rv_sy_base = base;
     rv_cpy(rv_sy_tipg(), tip, 32);
@@ -2921,7 +2921,9 @@ var rv_dv_ccl: u64;
 var rv_dv_hh: u64;
 
 @trusted("arena allocation of the deferred finalizations on first use") fn rv_dv_alloc() -> u64 {
-    rv_dv_buf = arena_alloc(RV_DV_CL * RV_DV_N);
+    if rv_dv_buf == 0 {
+        rv_dv_buf = arena_alloc(RV_DV_CL * RV_DV_N);
+    }
     return 0;
 }
 
@@ -2951,9 +2953,7 @@ const RV_DV_BUFN = 65536;
     if cl == 0 {
         // a gap block: no finalization to check later
     } else if cl <= RV_DV_CL {
-        if rv_dv_buf == 0 {
-            rv_dv_alloc();
-        }
+        rv_dv_alloc();
         if rv_dv_count() == RV_DV_N {
             rv_dv_tail = mem_inc(rv_dv_tail);
             rv_dv_drop = mem_inc(rv_dv_drop);
