@@ -41,11 +41,11 @@
 // worker copying records and exports is not a spinner.
 //
 // TOUT 0 lets no futex wait time out: a wake that is lost deadlocks
-// (r3_stop's wait for a worker's C_GONE, which the worker wakes, needs no
-// timeout: r3_stop_gone). r3 leans on its timeouts in three places, each a
-// planted case on the real code (tests/conc/cases): r3_wait_all and r3_wait_p3 check
-// their word, then sleep on a second read of it, so a store between the
-// two is slept through (0.2 ms); r3_warm_wait sleeps on worker 0's
+// (r3_stop's wait for a worker's C_GONE, which the worker wakes, and
+// r3_wait_all's and r3_wait_p3's, which sleep on the value their check
+// read, need no timeout: r3_stop_gone, r3_bar_wake, r3_p3_wake). r3 leans
+// on its timeouts in two places, each a planted case on the real code
+// (tests/conc/cases): r3_warm_wait sleeps on worker 0's
 // warm-ups-done word, which nobody wakes (1 ms); r3_slot, r3_acct and
 // r3_delacct publish without a wake, so a full ring waits out its
 // worker's 1 ms nap (r3_slot_wait spins). So the passing cases over the

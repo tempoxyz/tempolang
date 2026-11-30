@@ -4570,14 +4570,17 @@ var r3_twait: u64;
     while w < r3_r && w < R3_WMAX fuel 16 {
         let off = 1024 * w + k;
         let it = 0;
-        while r3_shr(off) < v && it < 1099511627776 fuel 1099511627776 {
+        // the futex sleeps on the value the check read (a store since
+        // then returns it at once), never on a second read of the word
+        let cur = r3_shr(off);
+        while cur < v && it < 1099511627776 fuel 1099511627776 {
             let e = r3_shr(1024 * w + 384);
             if e != 0 {
                 return e;
             }
             it = it + 1;
             if it > r3_spin {
-                r3s_wait(mpt_sl(r3_sh(), R3_SHB, off, 8), r3_shr(off), 200000);
+                r3s_wait(mpt_sl(r3_sh(), R3_SHB, off, 8), cur, 200000);
                 if r3_isw == 0 && it % 64 == 0 && r3_inline == 0 {
                     let x = 0;
                     while x < r3_r && x < R3_WMAX fuel 16 {
@@ -4588,6 +4591,7 @@ var r3_twait: u64;
                     }
                 }
             }
+            cur = r3_shr(off);
         }
         w = w + 1;
     }
@@ -5953,7 +5957,9 @@ var r3_stat_every: u64;
 
 @total fn r3_wait_p3(v: u64) -> u64 {
     let it = 0;
-    while r3_shr(320) < v && it < 1099511627776 fuel 1099511627776 {
+    // the futex sleeps on the value the check read (r3_wait_all)
+    let cur = r3_shr(320);
+    while cur < v && it < 1099511627776 fuel 1099511627776 {
         let w = 0;
         while w < r3_r && w < R3_WMAX fuel 16 {
             let e = r3_shr(1024 * w + 384);
@@ -5964,7 +5970,7 @@ var r3_stat_every: u64;
         }
         it = it + 1;
         if it > r3_spin {
-            r3s_wait(mpt_sl(r3_sh(), R3_SHB, 320, 8), r3_shr(320), 200000);
+            r3s_wait(mpt_sl(r3_sh(), R3_SHB, 320, 8), cur, 200000);
             if r3_inline == 0 && it % 64 == 0 {
                 let x = 0;
                 while x < r3_r && x < R3_WMAX fuel 16 {
@@ -5975,6 +5981,7 @@ var r3_stat_every: u64;
                 }
             }
         }
+        cur = r3_shr(320);
     }
     return 0;
 }
