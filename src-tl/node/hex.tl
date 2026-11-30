@@ -172,7 +172,7 @@ const ND_HUGE = 2097152;
 // copy on write); 0 when the mapping fails. Mappings of ND_HUGE or more ask
 // for huge pages (4 KiB pages under nd_mmap_sparse). The one mmap behind
 // nd_mmap_shared, nd_mmap_sparse and nd_shm.
-var nd_shm_sparse: u64;       // 1 while nd_mmap_sparse maps: nd_mmap_shared's advice is MADV_NOHUGEPAGE (15)
+var nd_shm_sparse: u64;       // 1 while nd_mmap_sparse or nd_mmap_4k maps: nd_map's advice is MADV_NOHUGEPAGE (15)
 @trusted("mmap(2) of n read-write MAP_ANONYMOUS and MAP_NORESERVE bytes, MAP_SHARED when sh is 1 and MAP_PRIVATE otherwise; 0 when the mapping fails; then madvise(2) MADV_HUGEPAGE of a mapping of 2 MiB or more (ND_HUGE), MADV_NOHUGEPAGE under nd_mmap_sparse (nd_shm_sparse 1), a hint that changes no contents") @span(return, n) fn nd_map(n: u64, sh: u64) -> u64 {
     let m = syscall6(9, 0, n, 3, 16418 - (sh == 1), 18446744073709551615, 0);
     if m > 18446744073709547520 { return 0; }
@@ -190,6 +190,20 @@ var nd_shm_sparse: u64;       // 1 while nd_mmap_sparse maps: nd_mmap_shared's a
     nd_shm_sparse = 1;
     let m = nd_mmap_shared(n);
     nd_shm_sparse = 0;
+    return m;
+}
+
+// nd_mmap_sparse's private form: a MAP_PRIVATE mapping on 4 KiB pages, for
+// a table of fixed-size records of which a run touches a few pages each
+// (node/rpc_pool.tl pl_bigm: a longer transaction's slot). When it fails,
+// nd_mmap's (which halts when that fails too).
+@total @span(return, n) fn nd_mmap_4k(n: u64) -> u64 {
+    nd_shm_sparse = 1;
+    let m = nd_map(n, 0);
+    nd_shm_sparse = 0;
+    if m == 0 {
+        return nd_mmap(n);
+    }
     return m;
 }
 
