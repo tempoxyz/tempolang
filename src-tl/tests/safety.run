@@ -868,3 +868,10 @@ build0 insns < tests/safety/ok_insns_whole.tl => tests/safety/ok_insns_whole.ins
 # 137, "unbounded size n of w136").
 !1 build0 < tests/safety/reject_insns_lin_why.tl => tests/safety/reject_insns_lin_why.out
 !1 check0 < tests/safety/reject_insns_lin_why.tl => tests/safety/reject_insns_lin_why.report
+# The wide memory forms priced form by form (tl0c/cost.tl ic_icost with
+# tl0c/target_zen4.tl tz_f_cost): vmovdqu loads and stores, vpxor, vpor
+# and vptest, ymm and xmm, a base in r8-r15 among them (ok_insns_wide); the
+# instruction counts are the decoder's as before.
+build0 < tests/safety/ok_insns_wide.tl
+check0 < tests/safety/ok_insns_wide.tl => tests/safety/ok_insns_wide.report
+build0 insns < tests/safety/ok_insns_wide.tl => tests/safety/ok_insns_wide.insns

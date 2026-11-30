@@ -6417,7 +6417,8 @@ For other backend work it also gives TZ_WORD_BYTES (8) and TZ_WIDE_BYTES (TZ_VEC
 runs as two 256-bit halves, TZ_ZMM_SPLIT, and 256-bit loads issue TZ_WIDE_LOADS = 2 a cycle) for
 word-wise and vector compares and moves, the cost and latency of each ymm form they emit (TZ_F_*:
 vmovdqu load and store, vptest, vpxor, vpor, vpcmpeqb, vpmovmskb, in ymm and xmm; tz_f_cost, tz_f_lat, from uops.info's
-ZEN4 measurements), TZ_L1I and TZ_FETCH (32 bytes a cycle; tl0c aligns no
+ZEN4 measurements; @insns cycle estimates price each such VEX form by tz_f_cost, a memory source adding its
+load's, in place of TZ_K_VEC's flat cost: cost.tl ic_icost), TZ_L1I and TZ_FETCH (32 bytes a cycle; tl0c aligns no
 function or loop), and tz_lat(k), each class's latency beside tz_cost(k). The *_DERIVED values are not
 used: each replaces its hand-tuned value only after a same-box A/B. Measured on the bench box
 (docs/PERF.md, Nov 29): TZ_RC_MIN 2 and TZ_IL_SMALL 12 or 64 trip @insns budgets; TZ_LOOP_W_LOG2 2 and 3
