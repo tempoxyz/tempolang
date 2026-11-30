@@ -10530,53 +10530,48 @@ scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
 | TL_PAR's publish/nap, imp_px_bar, the phase marks, TL_PARX's phase-1 words, the warm-build mailbox (node/import.tl, exec/par_ahead.tl) | mc_px | the committer gives up a dead worker's records and never naps after; a fallback for every transaction given up pending (#654); one writer per barrier word; at most one warm-build post at a time | bugrev/mc_parx_sibling_654, mc_parx_push_654 (#654), mc_px_given_up, mc_wm_stale_done; the warm-build post's check-then-act, now an exclusive claim (px_wm_two_posts, px_wm_post_window: two posters raced before it) |
 | disk2's root workers and attach (retired; models from git history) | mc_model_v2r, mc_model_attach | own regions: results are f(own jobs); bump-and-flip: a reader's copy is whole | bugrev/sealer_shared_regions_mc, attach_inplace_mc |
 
-Findings (each a must-fail case today with the fix's variant passing with
-timeouts off; fixes land separately): TL_PAR's publish/nap is an unfenced Dekker pair whose lost wake
-costs one PX_NAP_NS nap (by design; a hardware litmus saw none in 1.7M
-naps). Redundant: xq_sleep's, xh_until's and
-xn_wait1's waiter-side fences (the futex syscall drains the store buffer
-before it compares the word). Fixed: r3_stop slept out a 1 ms timeout on
-almost every stop of stager-forked workers (C_GONE was stored without a
-wake; the worker now wakes it, and r3_stop_gone passes with timeouts off);
-xsg_wait_done (its case now passes on the real code) slept on whatever stage process 0's done word held
-after its check, so a done store between the check and that read was
-slept through until the 1 ms timeout; it sleeps on the first laggard's
-done word only while the value it read there is below the epoch
-(xsg_lagw). xsg_wait_free slept on L's own posted word, which no stage
-wakes (only its 1 ms timeout ended the wait); it sleeps the same way on
+Findings: one must-fail case is left, r3's full ring (r3_ring_nap): the
+producer spins on a full ring while its worker naps on a head nobody
+woke, until its 1 ms timeout (r3ringfix.files carries the proposed fix,
+and r3fix_ring passes with it). Each finding under Fixed has a case that
+passes on the real code with futex timeouts off. By design: TL_PAR's
+publish/nap is an unfenced Dekker pair whose lost wake costs one
+PX_NAP_NS nap (a hardware litmus saw none in 1.7M naps). Redundant:
+xq_sleep's, xh_until's and xn_wait1's waiter-side fences (the futex
+syscall drains the store buffer before it compares the word). Fixed:
+r3_stop slept out a 1 ms timeout on almost every stop of stager-forked
+workers (C_GONE was stored without a wake; the worker now wakes it:
+r3_stop_gone). r3_wait_all and r3_wait_p3 slept on a second read of
+their word, so a store between the check and that read was slept
+through until the 0.2 ms timeout; they sleep on the value the check
+read (r3_bar_wake, r3_p3_wake). r3_warm_wait had no waker (1 ms a
+check); each worker wakes its warm-ups-done word and the wait sleeps on
+the first worker not done, at the value it read (r3_warm_wake).
+xsg_wait_done slept on whatever stage process 0's done word held after
+its check; it sleeps on the first laggard's done word only while the
+value it read there is below the epoch (xsg_lagw). xsg_wait_free slept
+on L's own posted word, which no stage wakes; it sleeps the same way on
 the laggard's done word. xsg_wait_free freed a slot whenever the last
-drop was at or past its epoch, so a drop of epoch 2 back to 1 let epoch 3
-take epoch 1's slot before every stage read it; it frees one early only
-for an epoch the drop abandoned (past the epoch it rolls back to).
-xe_pool's leader waited forever on a worker that died (xe_par is linked
-only by tests and a bench); after each nap of its gather it polls that
-worker with wait4 and halts (XH_HALT) on its exit (xh_alive).
-r3_wait_all and r3_wait_p3 slept on a second read of their word (a store
-between the check and that read was slept through until the 0.2 ms
-timeout; they now sleep on the value the check read, and r3_bar_wake and
-r3_p3_wake pass with timeouts off); r3_warm_wait had no waker (1 ms a
-check: it slept on a second read of worker 0's warm-ups-done word, which
-nobody woke; each worker now wakes its word, the wait sleeps on the first
-worker not done at the value it read, and r3_warm_wake passes with
-timeouts off).
-The fv reader's and the block-store
-writer's stop woke their word without changing it, so a sleeper that read
-the flag 0 slept out its timeout, 2 ms and 1 ms (every post, put and stop
-now change the sleeper's futex word, D3E_FVC 192 and BS_W_WAKE: fv_stop,
-bs_stop); imp_wm_hand's holder check was a load, then the post's stores,
-so the validator and its speculative child could both post one generation
-(two committers on one set of headers): each builder now claims the post
-(its own claim word, a futex wake's full barrier, then the other's:
-px_wm_two_posts, px_wm_post_window).
-The stager loop checked R3REQ, then slept
-on PUT, which a restart request does not change (up to 100 ms on the close
-that restarts r3); it sleeps on a bell (D3X_BELL) that every publish and
-request ring, read before both words (d3x_req_woken); d3x_r3_request
-read ACK twice (an answer between the check and the wait's read slept
-through until the 1 ms timeout): it sleeps on the value it checked
-(d3x_ack_woken); d3x_r3_fork's TL_D3X_SETTLE=stream wait for HELD read it
-twice the same way (1 ms; d3x_stream, d3x_stream_idle and d3x_stream2 run
-that path).
+drop was at or past its epoch, so a drop of epoch 2 back to 1 let
+epoch 3 take epoch 1's slot before every stage read it; it frees one
+early only for an epoch the drop abandoned. xe_pool's leader waited
+forever on a worker that died; after each nap of its gather it polls
+that worker with wait4 and halts (XH_HALT) on its exit (xh_alive). The
+fv reader's and the block-store writer's stop woke their word without
+changing it, so a sleeper that read the flag 0 slept out its timeout,
+2 ms and 1 ms; every post, put and stop changes the sleeper's futex
+word (D3E_FVC 192, BS_W_WAKE: fv_stop, bs_stop). imp_wm_hand's holder
+check was a load, then the post's stores, so the validator and its
+speculative child could both post one generation (two committers on one
+set of headers); each builder claims the post first (its own claim
+word, a futex wake's full barrier, then the other's: px_wm_two_posts,
+px_wm_post_window). The stager loop checked R3REQ, then slept on PUT,
+which a restart request does not change (up to 100 ms on the close that
+restarts r3); it sleeps on a bell (D3X_BELL) that every publish and
+request rings, read before both words (d3x_req_woken). d3x_r3_request
+read ACK twice (1 ms); it sleeps on the value it checked
+(d3x_ack_woken). d3x_r3_fork's TL_D3X_SETTLE=stream wait read HELD
+twice the same way (1 ms; d3x_stream, d3x_stream_idle, d3x_stream2).
 
 The rule, on by default: every function under src-tl (but src-tl/tests)
 that makes a futex call (tests/conc/futex_fns.sh: xo_wait, xo_wake, a raw
