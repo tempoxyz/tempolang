@@ -1065,6 +1065,13 @@ allocation). Their facts change the machine code in one way, proven sums
   the body never declares a local of the parameter's name or assigns it (69,
   tests/safety reject_rec_rebind);
 - `@pre(...)`: preconditions assumed in the body and proven at each call;
+  a conjunct is "p op t" (p a parameter, t a parameter, number or const)
+  or a scaled bound "(p + C) * K <= t" or "p * K <= t" (also with <, or t
+  on the left with >= or >; C and K numbers or consts), which with
+  "c = A & p;" and "o = c * K0;" (K0 <= K) gives o + K <= t, so an inlined
+  accessor's guard at o + C2 folds for C2 + 8 <= K (src-tl/tl0c/ensures.tl
+  es_sc_*; tests/safety gd_scaled, ok_sc_pre, reject_sc_*); a condition
+  of the same shape the code evaluates gives the same fact;
   `@range(N)` on a var: every store is proven to keep it at most N
   (an `arena_alloc` or `mmap` result is known below 2^47: both are
   hint-less mappings whose runtime traps on failure, so
