@@ -1931,12 +1931,16 @@ fn d3x_r3_fork(q: u64) -> u64 {
     r3s_wake(d3x_cwp(D3X_R3ACK));
     if d3x_stream == 1 {
         // nothing taken or adopted until the validator holds this store
+        // (asleep on the HELD it checked: a store after that read changes
+        // the word, so the wait returns at once)
         let t = 0;
-        while d3x_cr(D3X_R3HELD) != req && t < 600000 fuel 600000 {
-            r3s_wait(d3x_cwp(D3X_R3HELD), d3x_cr(D3X_R3HELD), 1000000);
+        let h = d3x_cr(D3X_R3HELD);
+        while h != req && t < 600000 fuel 600000 {
+            r3s_wait(d3x_cwp(D3X_R3HELD), h, 1000000);
+            h = d3x_cr(D3X_R3HELD);
             t = t + 1;
         }
-        if d3x_cr(D3X_R3HELD) != req {
+        if h != req {
             return d3x_fail(97);
         }
         let t2 = r3s_now();

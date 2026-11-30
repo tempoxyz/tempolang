@@ -8,6 +8,7 @@ node/import.tl:imp_wm_hand
 node/state_disk3_stx.tl:d3x_child
 node/state_disk3_stx.tl:d3x_publish
 node/state_disk3_stx.tl:d3x_r3_fork
+node/state_disk3_stx.tl:d3x_r3_layers
 node/state_disk3_stx.tl:d3x_r3_request
 node/state_disk3_stx.tl:d3x_wait1
 node/state_disk3_xe.tl:d3_fv_loop

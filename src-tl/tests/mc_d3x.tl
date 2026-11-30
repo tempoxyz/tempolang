@@ -1,6 +1,7 @@
 // mc_d3x: disk3's stager and r3's restart under it (src-tl/node/
 // state_disk3_stx.tl: d3x_child, d3x_r3_fork, d3x_r3_settle, d3x_mwait,
-// d3x_mnote, d3x_adopt_pre, d3x_r3_request, d3x_publish, d3x_drain;
+// d3x_mnote, d3x_adopt_pre, d3x_r3_request, d3x_r3_layers, d3x_publish,
+// d3x_drain;
 // store/v2_merge.tl: v2m_start, v2m_poll, v2m_after and the
 // job's session), the real functions at their
 // own lines (tests/conc/d3x.files), under the model checker
@@ -10,8 +11,9 @@
 //       entries RQ names (bit e: before entry e, e < NE) a
 //       restart as state_disk3_r3.tl d3s_xrestart makes it (r3's control
 //       page reset, its own reader slots handed in R3_C_SLOT, then
-//       d3x_r3_request), after a d3x_drain when DR is 1 (a restart at a
-//       close, the stager idle); then d3x_drain.
+//       d3x_r3_request, then with ST 1 d3x_r3_layers), after a d3x_drain
+//       when DR is 1 (a restart at a close, the stager idle); then
+//       d3x_drain.
 //   p1  the stager S: d3x_child's loop as it is; d3x_apply is the model
 //       below (d3x_adopt_pre, STARTED, a layer finalized, v2m_after,
 //       d3x_mnote, DONE), so a merge is forked after every K layers
@@ -40,6 +42,9 @@
 //  12  past the model's pages
 //  13  r3's control page written past worker 0
 //  14  P is not every entry the stager had taken (DR 1: all of them)
+//  15  ST 1: the stager took an entry or adopted a merge before the
+//      validator held the new workers' store (HELD)
+//  16  ST 1: d3x_r3_layers found its view not the stager's store
 //  6xx v2_halt, 7xx d3x_fail, 8xx d3x_rc
 //
 // The stager's timings and logs (d3x_mnote's counters on the control page
@@ -48,8 +53,14 @@
 // d3x_mwatch, its /proc read, is modelled as a look at the child's EXIT.
 // Not modelled: the shared index (d3x_sx_pub, TL_V2_SHX: the validator's
 // view advance, which no participant here makes), the merge read-ahead
-// warmer (d3xw_after: none is forked, so d3xw_reap finds none), and
-// TL_D3X_SETTLE=stream (d3x_stream 0: every restart settles by merging).
+// warmer (d3xw_after: none is forked, so d3xw_reap finds none), and in
+// d3x_r3_layers the validator's view (it is the generation the stager
+// forked the workers over, R3G) and the layers it streams.
+//
+// ST 1 is TL_D3X_SETTLE=stream: the stager forks the new workers over the
+// pages as they are (a merge in flight goes on) and waits for the
+// validator's HELD before it takes an entry or adopts; ST 0 settles every
+// restart by merging.
 //
 // CF 0 is the simulated device (every merge in-line), CF 1 a real file
 // (merges forked). With TOUT 0 no futex wait times out: the stager's and
@@ -198,6 +209,7 @@ var md_root: [u8; 32];
 
 // The adoption: the superblock the merge flipped, its pages, its layers gone.
 @trusted("mc harness: model of store/v2_merge.tl v2m_adopt") fn v2m_adopt() -> u64 {
+    md_held();
     let g = mc_hld(md_st + MD_SBGEN);
     let lo = mc_hld(md_st + MD_SBLO);
     let n = mc_hld(md_st + MD_SBN);
@@ -224,6 +236,7 @@ var md_root: [u8; 32];
 
 @trusted("mc harness: model of node/state_disk3_stx.tl d3x_apply: a merge seen ended adopted first (d3x_adopt_pre), the entry finalized (a layer), v2m_after as v2_finalize_given runs it, then d3x_mnote") fn d3x_apply(q: u64) -> u64 {
     d3x_q = q;
+    md_held();
     d3x_adopt_pre();
     let ep = d3x_er(q, 3);
     mc_hst(d3x_c + D3X_STARTED, ep);
@@ -272,6 +285,33 @@ var md_root: [u8; 32];
 @trusted("mc harness: stub") fn d3x_ro_add(a: u64, n: u64) -> u64 { return 0; }
 @trusted("mc harness: stub") fn r3_sh() -> u64 { return 0; }
 @trusted("mc harness: stub (the test builds' canary hook: state_disk3_canary_none.tl's)") fn d3t_x_ro(ron: u64) -> u64 { return ron; }
+
+// ---- TL_D3X_SETTLE=stream: the validator's d3x_r3_layers (ST 1) ----
+
+@trusted("mc harness: stub (the shared index's view advance, not modelled)") fn d3x_advance() -> u64 { return 0; }
+@trusted("mc harness: model of store/v2_merge.tl v2e_view: the validator's view at the generation the stager forked the new workers over") fn v2e_view(out: u64) -> u64 {
+    v2_gen = mc_hld(d3x_c + D3X_R3G);
+    return 0;
+}
+@trusted("mc harness: stub (the test builds' canary hook: state_disk3_canary_none.tl's)") fn d3t_s_layers(n: u64) -> u64 { return n; }
+@trusted("mc harness: stub (store/v3_r3p.tl v3p_catchup: the layers streamed into r3)") fn v3p_catchup(n: u64) -> u64 { return n; }
+@trusted("mc harness: store/pages.tl's pf_r64 on the validator's private view buffer") fn pf_r64(p: u64, n: u64, i: u64) -> u64 {
+    if i > n || n - i < 8 {
+        exit(96);
+    }
+    return load64(p + i);
+}
+// ST 1: nothing taken or adopted between the new workers' fork and the
+// validator's HELD
+@trusted("mc harness: check 15") fn md_held() -> u64 {
+    if d3x_stream == 1 && md_nr3 > 0 {
+        let h = mc_hld(d3x_c + D3X_R3HELD);
+        if h != md_nr3 {
+            mc_fail(15, h, md_nr3);
+        }
+    }
+    return 0;
+}
 
 // ---- the stager's timings, logs and shared index (not the restart's) ----
 
@@ -366,11 +406,14 @@ var md_clk: u64;
 // The new workers fork here: the store they read is the pages alone, every
 // finalized entry in them.
 @trusted("mc harness: r3_fork_workers' precondition") fn r3_fork_workers(nw: u64, fl: u64, ro: u64, ron: u64) -> u64 {
-    if md_fc != 0 || v2m_busy != 0 || md_merged != md_napplied {
-        mc_fail(10, md_fc, md_merged);
-    }
-    if mc_hld(md_st + MD_SBGEN) != v2_gen {
-        mc_fail(10, v2_gen, 99);
+    // ST 1: over the pages as they are (layers left, a merge in flight)
+    if d3x_stream == 0 {
+        if md_fc != 0 || v2m_busy != 0 || md_merged != md_napplied {
+            mc_fail(10, md_fc, md_merged);
+        }
+        if mc_hld(md_st + MD_SBGEN) != v2_gen {
+            mc_fail(10, v2_gen, 99);
+        }
     }
     md_nr3 = md_nr3 + 1;
     return 0;
@@ -415,6 +458,9 @@ var md_clk: u64;
     if md_dr == 1 && pq != d3x_put {
         // drained first: the stager had taken every entry, so P is the end
         mc_fail(14, pq, d3x_put);
+    }
+    if d3x_stream == 1 && d3x_r3_layers() == D3X_NONE {
+        mc_fail(16, pq, 0);
     }
     return 0;
 }
@@ -479,7 +525,7 @@ var md_clk: u64;
     return md_merger();
 }
 
-// mc_d3x NE RQ DR K CF PB RUNS TOUT
+// mc_d3x NE RQ DR K CF PB RUNS TOUT ST
 @trusted("mc harness: the arguments, the exploration") fn md_main() -> u64 {
     md_ne = mv_argnum(1, 2);
     md_rq = mv_argnum(2, 2);
@@ -489,10 +535,11 @@ var md_clk: u64;
     let pb = mv_argnum(6, 2);
     let runs = mv_argnum(7, 1000000);
     let tout = mv_argnum(8, 0);
+    d3x_stream = mv_argnum(9, 0);
     // every restart before an entry: the stager's last wait is then for
     // an entry the validator publishes (a restart after the last entry
     // would leave it waiting for the next, which the harness never sends)
-    if md_ne > 8 || md_ne == 0 || md_k == 0 || (md_rq >> md_ne) != 0 {
+    if md_ne > 8 || md_ne == 0 || md_k == 0 || (md_rq >> md_ne) != 0 || d3x_stream > 1 {
         return 2;
     }
     if runs == 0 {
