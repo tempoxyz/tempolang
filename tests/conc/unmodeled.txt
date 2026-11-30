@@ -12,6 +12,10 @@ store/drivers/r3_fork.tl:x_main a test driver of r3's one-producer guard
 store/r3.tl:r3_wsr_w r3's write-set wake: mc_r3 links it, but no case publishes write-set records
 xe/drivers/xe_sysbench.tl:xb_brounds a benchmark driver of the barrier's futex round trip, no protocol of its own (xe_ring's barrier is model-checked)
 xe/drivers/xe_sysbench.tl:xb_bwait a benchmark driver of the barrier's futex round trip, no protocol of its own (xe_ring's barrier is model-checked)
+xe/xe_fin.tl:xfw_loop the RPC store's filer process: its wait on the job ring's head (a timed futex, 1 ms) and its wake of the job ring's tail; xe_fin links only in the STATE_FILES=xe node (TL_XE_FIN_W=1); no harness yet
+xe/xe_fin.tl:xfw_post the leader's job post to the filer (the entry's bytes, then the head, then FUTEX_WAKE): no harness yet
+xe/xe_fin.tl:xfw_room the leader's wait for room in a filer ring (a timed futex on its tail, draining records meanwhile): no harness yet
+xe/xe_fin.tl:xfw_take the leader's take of a filed record and its wake of the record ring's tail: no harness yet
 xe/xe_in.tl:xin_aloop admission's nap on a word nobody writes (XIN_C_NAP): a timed sleep, not a handshake; xe_in links only in the node
 xe/xe_stage.tl:xsg_close xe_stage's close post: mc_xstage links it, but no case closes a stage
 xe/xe_stage.tl:xsg_sealed xe_stage's seal post: mc_xstage links it, but no case seals a stage

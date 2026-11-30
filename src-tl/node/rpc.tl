@@ -69,6 +69,7 @@ var rpc_on: u64;
 var rpc_n_req: u64;
 var rpc_n_err: u64;
 var rpc_n_blocks: u64;
+var rpc_k_finw: [u8; 16] = "TL_XE_FIN_W=";
 
 // The ring's backing. A validator (drivers/sx_validator.tl) names a file
 // beside its journal (rs_fset: the journal's path + ".rpcring", in the
@@ -175,14 +176,31 @@ world rpc_ring_os { disk: rs_fmap, rs_fdmap; }
     rs_ht_num = nd_mmap(RS_HTB);
     rs_txht = rs_txht_cells(rs_cap);
     rs_tx_tab = nd_mmap(rs_txht * 16);
+    if FW_XE == 1 {
+        // an xe validator's tx hash table present from the start (node/
+        // hex.tl nd_prefault, before any fork): a block's inserts land at
+        // random, so their first touches were page faults on the commit
+        // path for the first blocks
+        nd_prefault(rs_tx_tab, rs_txht * 16, 1);
+    }
     rs_tmp = nd_alloc(256);
     rs_bloom = nd_alloc(256);
     imp_kept = nd_mmap(IMP_KEPT_REC);
     imp_kept_logs = nd_mmap(IMP_KEPT_CAP);
     nd_pool_note(imp_kept_logs, IMP_KEPT_CAP, ND_P_IMP_KEPT_LOGS);
     imp_keep = 1;
-    // node/rpc_logz.tl's dictionary, index and buffers
-    lz_dict = nd_mmap(LZ_DB);
+    // node/rpc_logz.tl's dictionary, index and buffers; the dictionary
+    // shared, its count in its last page (lz_nw), when xe's filer process
+    // will encode the logs (TL_XE_FIN_W=1, src-tl/xe/xe_fin.tl: it appends,
+    // every reader here and in a forked RPC process decodes)
+    if FW_XE == 1 && imp_env(bufaddr(rpc_k_finw), 12, 0) == 1 {
+        lz_dict = nd_mmap_shared(LZ_DBM);
+        if lz_dict != 0 {
+            lz_nw = 1;
+        }
+    } else {
+        lz_dict = nd_mmap(LZ_DBM);
+    }
     lz_ix = nd_mmap(LZ_HTB);
     lz_scr = nd_mmap(LZ_SCRB);
     lz_chk = nd_mmap(LZ_SCRB);
@@ -439,10 +457,6 @@ fn rs_txl_fp(t: u64) -> u64 {
 
 // The n transactions from pool slot base on, hashed into rs_hx.
 @grant(decode) fn rs_txh(base: u64, n: u64) -> u64 {
-    if n > IMP_MAX_TX {
-        rt_fatal(99);                   // the caller checked it
-        return 0;
-    }
     let m = 0;                          // entries waiting for keccak256_many
     enc_init();
     let k = 0;
@@ -468,8 +482,9 @@ fn rs_txl_fp(t: u64) -> u64 {
             let o = wp;
             enc_tx_2718(q);
             if wp < o {
-                rt_fatal(99);           // the writers only append
-                return 0;
+                // never (the writers only append): the batch's encodings
+                // may be gone, so every hash is taken again one at a time
+                return rs_txh1(base, n);
             }
             mem_st64(bufaddr(rs_hx_src), RS_HXB, m, wb + o);
             mem_st64(bufaddr(rs_hx_len), RS_HXB, m, wp - o);
@@ -482,37 +497,139 @@ fn rs_txl_fp(t: u64) -> u64 {
     return 0;
 }
 
+// rs_txh one transaction at a time (each encoding hashed on its own, the
+// encodings' buffer started again for each).
+@grant(decode) fn rs_txh1(base: u64, n: u64) -> u64 {
+    let k = 0;
+    while k < n && k < IMP_MAX_TX fuel IMP_MAX_TX {
+        enc_init();
+        let q = wadd(base, k);
+        let r = dec_tx_raw(q);
+        if rs_txl_env(q) == 1 {
+            mem_st64(bufaddr(rs_hx_src), RS_HXB, 0, rs_env_p);
+            mem_st64(bufaddr(rs_hx_len), RS_HXB, 0, rs_env_n);
+        } else if r < POOL {
+            let rn = pool_l(r);
+            mem_st64(bufaddr(rs_hx_src), RS_HXB, 0, pool_span(r, rn));
+            mem_st64(bufaddr(rs_hx_len), RS_HXB, 0, rn);
+        } else {
+            enc_tx_2718(q);
+            mem_st64(bufaddr(rs_hx_src), RS_HXB, 0, wb);
+            mem_st64(bufaddr(rs_hx_len), RS_HXB, 0, wp);
+        }
+        mem_st64(bufaddr(rs_hx_dst), RS_HXB, 0, rs_hxp(k));
+        rs_hx_flush(1);
+        k = k + 1;
+    }
+    return 0;
+}
+
 // After the follower imported (or failed) a block from raw..raw+n, with its
 // finalization certificate (cert, certlen; 0 when it came without one):
-// store it.
+// store it. Its steps: rs_prep decodes the block (each transaction kept as
+// its bytes until a field is read), works out its receipts flag and sizes
+// the record, rs_fill writes it (its lists raw, encoded later by node/
+// rpc_logz.tl lz_pend_step), rs_link files it (the tx and block hash
+// tables, its slot, the head) and rs_drop_from drops what a reorg replaced.
+// xe's filer process (TL_XE_FIN_W=1, src-tl/xe/xe_fin.tl) runs rs_prep and
+// rs_fill into its ring's bytes and encodes the lists there (lz_rec_enc,
+// lz_rec_put); rs_put files such a record here, never pending.
 @span(p, n, cert, certlen) fn rpc_after_block(p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
     if rpc_on == 0 {
         return 0;
     }
     lz_pend_finish();
+    let total = rs_prep(p, n, certlen, 1);
+    if total == RS_NONE {
+        return 0;
+    }
+    let o = rs_alloc(total);
+    if o == RS_NONE {
+        rs_p_end();
+        return 0;
+    }
+    // a reorg or a re-sent block: drop it and everything above it
+    rs_drop_from(rs_p_num);
+    if rs_mem == 0 {
+        rs_p_end();
+        return 0; // never: rpc_init maps it
+    }
+    // the record: o..o + total of the ring (rs_alloc keeps it inside; halts otherwise)
+    let rec = mem_sl(rs_mem, RS_MAX, o, total);
+    let rc = rs_p_rc;
+    let logs_n = rs_p_logs;
+    if rs_fill(rec, total, p, n, cert, certlen) != 0 {
+        return 0;
+    }
+    // its lists encoded later (node/rpc_logz.tl lz_pend_step), unless xe's
+    // filer is the dictionary's one writer (lz_noenc)
+    let pend = 0;
+    if rc != 0 && logs_n > 0 && lz_noenc == 0 {
+        pend = 1;
+    }
+    return rs_link(rec, o, total, pend);
+}
+
+// The block rs_prep decoded: its number, transactions, receipts flag, the
+// log lists' bytes and its hash; its decode stays in the pool (marked)
+// while rs_p_live, its transactions' pool slot in rs_p_txs.
+var rs_p_num: u64;
+var rs_p_ntx: u64;
+var rs_p_rc: u64;
+var rs_p_logs: u64;
+var rs_p_hash: [u8; 32];
+var rs_p_txs: u64;
+var rs_p_live: u64;
+
+// rs_prep's decode let go (rs_fill not to follow).
+fn rs_p_end() -> u64 {
+    if rs_p_live == 1 {
+        rs_p_live = 0;
+        rs_pool_release();
+    }
+    return 0;
+}
+
+// 1 when the store holds block num with hash h32 already, with its
+// receipts unless rc is 0 (the stored block again, a fetcher re-sending
+// from an ancestor: nothing changed, as reth sends nothing for a block
+// already canonical).
+@span(h32, 32) fn rs_same(num: u64, h32: u64, rc: u64) -> u64 {
+    let ss = num % RS_SLOTS;
+    if rs_have == 1 && num <= rs_head && rs_num[ss] == wadd(num, 1) && mem_eq(rs_rec(ss) + 32, h32, 32) == 1 && (rc == 0 || (load64(rs_rec(ss) + 24) & RS_F_RCPT) != 0) {
+        return 1;
+    }
+    return 0;
+}
+
+// The raw block p..p+n decoded once, its transactions kept as their bytes
+// (node/codec.tl dec_lazy 1: each decoded in rs_fill only when the store
+// needs its fields, a sender to recover or a fee payer), its receipts flag
+// (from imp_kept: what the execution kept): the record's bytes with
+// certlen more, RS_NONE when nothing is to be stored (chk 1: also when the
+// store holds it already, rs_same). rs_p_* hold the block, its decode
+// live for rs_fill.
+@span(p, n) fn rs_prep(p: u64, n: u64, certlen: u64, chk: u64) -> u64 {
     rs_pool_mark();
-    // its transactions kept as their bytes (node/codec.tl dec_lazy 1): the
-    // header decoded, each transaction decoded below only when the store
-    // needs its fields (a sender to recover, a fee payer)
     let dl = dec_lazy;
     dec_lazy = 1;
     let root = rs_decode(p, n);
     dec_lazy = dl;
     if root == RS_NONE {
         rs_pool_release();
-        return 0;
+        return RS_NONE;
     }
     let hdr = fld(root, 0);
     let num = imp_u(hdr, I_NUMBER);
     let txs = fld(root, B_TXS);
     if txs >= POOL {
         rs_pool_release();
-        return 0; // never: fld gives a pool index
+        return RS_NONE; // never: fld gives a pool index
     }
     let ntx = pl[txs];
     if ntx > IMP_MAX_TX {
         rs_pool_release();
-        return 0; // never: a decoded block holds at most IMP_MAX_TX transactions
+        return RS_NONE; // never: a decoded block holds at most IMP_MAX_TX transactions
     }
     let rc = 0;
     if imp_kept_num == wadd(num, 1) && imp_kept_n == ntx && imp_kept_over == 0 && imp_exec_reached >= 2 {
@@ -529,7 +646,7 @@ fn rs_txl_fp(t: u64) -> u64 {
         while d < ntx && d < IMP_MAX_TX fuel IMP_MAX_TX {
             if dec_txl(wadd(pv[txs], d)) != 0 {
                 rs_pool_release();
-                return 0;
+                return RS_NONE;
             }
             d = d + 1;
         }
@@ -540,24 +657,26 @@ fn rs_txl_fp(t: u64) -> u64 {
     }
     if logs_n > IMP_KEPT_CAP || imp_kept == 0 || imp_kept_logs == 0 {
         rs_pool_release();
-        return 0; // never: the kept logs fit IMP_KEPT_CAP, rpc_init maps both
+        return RS_NONE; // never: the kept logs fit IMP_KEPT_CAP, rpc_init maps both
     }
-    // the stored block again (a fetcher re-sending from an ancestor):
-    // nothing changed, as reth sends nothing for a block already canonical
     imp_seal(root);
-    let ss = num % RS_SLOTS;
-    if rs_have == 1 && num <= rs_head && rs_num[ss] == wadd(num, 1) && mem_eq(rs_rec(ss) + 32, bufaddr(imp_hash), 32) == 1 && (rc == 0 || (load64(rs_rec(ss) + 24) & RS_F_RCPT) != 0) {
+    mem_copy(bufaddr(rs_p_hash), bufaddr(imp_hash), 32);
+    if chk == 1 && rs_same(num, bufaddr(rs_p_hash), rc) == 1 {
         rs_pool_release();
-        return 0;
+        return RS_NONE;
     }
-    let lgo = RS_HDR + ntx * RS_TX + n;
-    let total = lgo + logs_n + certlen;
-    let o = rs_alloc(total);
-    if o == RS_NONE {
-        rs_pool_release();
-        return 0;
-    }
-    // a reorg or a re-sent block: drop it and everything above it
+    rs_p_num = num;
+    rs_p_ntx = ntx;
+    rs_p_rc = rc;
+    rs_p_logs = logs_n;
+    rs_p_txs = txs;
+    rs_p_live = 1;
+    return wadd(RS_HDR + ntx * RS_TX + n, logs_n + certlen);
+}
+
+// A reorg or a re-sent block num: every stored block from num to the head
+// dropped.
+fn rs_drop_from(num: u64) -> u64 {
     if rs_have == 1 && num <= rs_head {
         rws_on_reorg(num, rs_head);
         rjm_reorgs = wadd(rjm_reorgs, 1);
@@ -573,19 +692,41 @@ fn rs_txl_fp(t: u64) -> u64 {
             c = c + 1;
         }
     }
-    let s = num % RS_SLOTS;
-    if rs_mem == 0 {
-        rs_pool_release();
-        return 0; // never: rpc_init maps it
+    return 0;
+}
+
+// The record of the block rs_prep decoded (p..p+n, with its certificate)
+// written at rec (total bytes, as rs_prep sized it with certlen): the
+// header, the raw block, the kept log lists raw, the certificate, then one
+// RS_TX entry per transaction (its hash, sender, receipt fields and fee
+// payer). rs_prep's decode let go. 0 written, 1 not (never).
+@span(rec, total, p, n, cert, certlen) fn rs_fill(rec: u64, total: u64, p: u64, n: u64, cert: u64, certlen: u64) -> u64 {
+    let num = rs_p_num;
+    let ntx = rs_p_ntx;
+    let rc = rs_p_rc;
+    let logs_n = rs_p_logs;
+    let txs = rs_p_txs;
+    if rs_p_live == 0 || ntx > IMP_MAX_TX || logs_n > IMP_KEPT_CAP {
+        rs_p_end();
+        return 1; // never: rs_prep's
     }
-    // the record: o..o + total of the ring (rs_alloc keeps it inside; halts otherwise)
-    let rec = mem_sl(rs_mem, RS_MAX, o, total);
+    rs_p_live = 0;
+    let lgo = RS_HDR + ntx * RS_TX + n;
+    // never short: rs_prep sized it
+    if total < lgo {
+        rs_pool_release();
+        return 1;
+    }
+    let left = total - lgo;
+    if left < logs_n || left - logs_n < certlen {
+        rs_pool_release();
+        return 1;
+    }
     store64(rec, num);
     store64(rec + 8, ntx);
     store64(rec + 16, n);
     store64(rec + 24, rc);
-    imp_seal(root);
-    mem_copy(rec + 32, bufaddr(imp_hash), 32);
+    mem_copy(rec + 32, bufaddr(rs_p_hash), 32);
     let raw2 = mem_sl(rec, total, RS_HDR + ntx * RS_TX, n);
     mem_copy(raw2, p, n);
     if rc != 0 && lz_stage != 0 {
@@ -601,6 +742,15 @@ fn rs_txl_fp(t: u64) -> u64 {
     // transactions' hashes: those its seal or verification kept (rs_hx_has:
     // node/val_rpc.tl, the pool's for this digest), else hashed here once
     let kept = rs_hx_has(rec + 32, ntx);
+    if FW_XE == 1 {
+        // in xe's filer process: the hashes its job carried, the leader's
+        // pool's (src-tl/xe/xe_fin.tl xfh_has; FW_XE alone in the
+        // condition: the other builds link no xe_fin.tl)
+        if kept == 0 && xfh_has(num, ntx) == 1 {
+            kept = 2;
+        }
+        xfh_note(kept);
+    }
     if kept == 0 {
         rs_txh(pv[txs], ntx);
     }
@@ -617,7 +767,15 @@ fn rs_txl_fp(t: u64) -> u64 {
             i = i + 1;
         }
         if kept == 1 {
-            rs_hx_at(k, e + 32);
+            if rs_hx_at(k, e + 32) == 0 {
+                // never (rs_hx_has checked the count): hashed here
+                rs_txh(t, 1);
+                mem_copy(e + 32, rs_hxp(0), 32);
+            }
+        } else if kept == 2 {
+            if FW_XE == 1 {
+                xfh_get(num, ntx, k, e + 32);
+            }
         } else {
             mem_copy(e + 32, rs_hxp(k), 32);
         }
@@ -661,10 +819,32 @@ fn rs_txl_fp(t: u64) -> u64 {
                 }
             }
         }
-        rs_tx_put(e + 32, num, k);
         k = k + 1;
     }
     rs_pool_release();
+    return 0;
+}
+
+// The record at rec (total bytes at ring offset o, rs_fill's) filed: its
+// transactions in the tx hash table, its slot, the block hash table, the
+// head; then the RPC pool and the subscriptions told, and its lists marked
+// for encoding (pend 1: node/rpc_logz.tl lz_pend_step; a record already
+// encoded, xe's filer's, is not).
+@span(rec, total) fn rs_link(rec: u64, o: u64, total: u64, pend: u64) -> u64 {
+    if total < RS_HDR {
+        return 0; // never: rs_fill wrote the header
+    }
+    let num = load64(rec);
+    let ntx = load64(rec + 8);
+    let k = 0;
+    while k < ntx && k < IMP_MAX_TX fuel IMP_MAX_TX {
+        if RS_HDR + k * RS_TX + RS_TX > total {
+            break; // never: rs_fill wrote ntx entries
+        }
+        rs_tx_put(mem_sl(rec, total, RS_HDR + k * RS_TX + 32, 32), num, k);
+        k = k + 1;
+    }
+    let s = num % RS_SLOTS;
     rjc_drop(s);
     rs_num[s] = wadd(num, 1);
     rs_off[s] = o;
@@ -676,11 +856,46 @@ fn rs_txl_fp(t: u64) -> u64 {
     rpc_n_blocks = wadd(rpc_n_blocks, 1);
     rpool_on_block();
     rws_on_block(s);
-    // its lists encoded later (node/rpc_logz.tl lz_pend_step)
-    if rc != 0 && logs_n > 0 {
+    if pend == 1 {
         lz_pend_set(s, num);
     }
     return 0;
+}
+
+// A record rs_fill wrote elsewhere, its lists encoded (q, total bytes: xe's
+// filer process, src-tl/xe/xe_fin.tl), stored as rpc_after_block stores
+// one: 1 filed.
+@span(q, total) fn rs_put(q: u64, total: u64) -> u64 {
+    if rpc_on == 0 || total < RS_HDR || rs_mem == 0 {
+        return 0;
+    }
+    lz_pend_finish();
+    let num = load64(q);
+    let ntx = load64(q + 8);
+    if ntx > IMP_MAX_TX || RS_HDR + ntx * RS_TX > total {
+        return 0;
+    }
+    if rs_same(num, q + 32, load64(q + 24)) == 1 {
+        return 0;
+    }
+    let o = rs_alloc(total);
+    if o == RS_NONE {
+        return 0;
+    }
+    rs_drop_from(num);
+    if rs_mem == 0 {
+        return 0; // never: checked above
+    }
+    let rec = mem_sl(rs_mem, RS_MAX, o, total);
+    if FW_XE == 1 {
+        // a record is megabytes: crypto/x86_jit.tl xj_copy's rep movsb
+        // from 4 KiB on (node/voter.tl vt_copy)
+        vt_copy(rec, q, total, total);
+    } else {
+        mem_copy(rec, q, total);
+    }
+    rs_link(rec, o, total, 0);
+    return 1;
 }
 
 // ---- errors -----------------------------------------------------------------
