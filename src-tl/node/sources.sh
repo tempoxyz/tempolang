@@ -172,10 +172,14 @@ if [ "${STATE_FILES:-}" = disk3 ]; then
   else
     echo 'fn sf_exec_full() -> u64 { return 0; }' > "$SD3/sf_exec.tl"
   fi
-  STATE_FILES="$T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_file.tl $T/v2_wal_file.tl $T/uring.tl $T/v2_file_batch.tl $T/v3_pf.tl $T/seed.tl $T/v3_rt.tl $T/r3_sys.tl $T/r3.tl $T/v3_r3p.tl $S/node/state_disk3.tl $S/node/state_disk3_pf.tl $S/node/state_disk3_pfb.tl $S/node/state_disk3_r3.tl $S/node/state_disk3_pipe.tl $S/node/state_disk3_stx.tl $S/node/state_disk2_rd.tl $S/node/state_disk3_rd.tl $S/node/state_disk3_hot.tl $S/node/state_disk3_rds.tl $S/node/state_disk3_kid.tl $S/node/state_disk3_par.tl $D3XE $S/node/state_disk3_stub.tl $SD3/sf_exec.tl"
+  STATE_FILES="$T/pages.tl $T/v2_index.tl $T/v2.tl $T/v2_root.tl $T/v2_delta.tl $T/v2_wal.tl $T/v2_merge.tl $T/v2_file.tl $T/v2_wal_file.tl $T/uring.tl $T/v2_file_batch.tl $T/v3_pf.tl $T/seed.tl $T/v3_rt.tl $T/r3_sys.tl $T/fork_skip.tl $T/r3.tl $T/v3_r3p.tl $S/node/state_disk3.tl $S/node/state_disk3_pf.tl $S/node/state_disk3_pfb.tl $S/node/state_disk3_r3.tl $S/node/state_disk3_pipe.tl $S/node/state_disk3_stx.tl $S/node/state_disk2_rd.tl $S/node/state_disk3_rd.tl $S/node/state_disk3_hot.tl $S/node/state_disk3_rds.tl $S/node/state_disk3_kid.tl $S/node/state_disk3_par.tl $D3XE $S/node/state_disk3_stub.tl $SD3/sf_exec.tl"
 fi
 if [ "${STATE_FILES:-}" = full ]; then
-  STATE_FILES="$T/mpt_mem.tl $T/state.tl"
+  # store/fork_skip.tl (fork hygiene: state_r3.tl's workers and xe_x4.tl's
+  # sealer fork without the node's large private mappings) links into
+  # every full and disk3 build (an xe build without FULL_R3=1 links x4
+  # without r3), so each build with either caller has it once.
+  STATE_FILES="$T/mpt_mem.tl $T/state.tl $T/fork_skip.tl"
   # FULL_R3=1: state.tl's roots through r3 when the node runs with
   # TL_FULL_R3=1 (store/state_r3.tl; default 0, inline): the engine, its provider over
   # state.tl's tries (xe/xe_r3p_mem.tl) and the caller; r3 needs the JIT

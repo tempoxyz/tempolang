@@ -95,10 +95,6 @@
 // post sets it to 0, so the take never passes N's root off as N + 1's.
 
 const SR3_ENVB = 65536;
-const SR3_MAPB = 4194304;          // /proc/self/maps bytes read (sr3_scan)
-const SR3_NR = 4096;               // mappings left out of the workers at most
-const SR3_SKIPMIN = 16777216;      // smaller mappings fork with the workers
-const SR3_LOW = 68719476736;       // 2^36: the program's own image lies below
 const SR3_PMAX = 2097152;          // catch-up list entries: half of ST_D_CAP, as the catch-up adds the slots' accounts to the account list
 // r3_prod's sites (its exit 100 message names one)
 const SR3_P_ACCT = 11;             // sr3_stream's accounts
@@ -133,11 +129,6 @@ var sr3_ps: u64;                   // and slot records
 @capacity(ST_D_CAP, drop) var sr3_psn: u64;
 var sr3_pfull: u64;                // 1: a list filled up (the catch-up rebuilds)
 var sr3_rt: [u8; 32];
-var sr3_mapsp: [u8; 16] = "/proc/self/maps";
-var sr3_maps: [u8; 4194304];
-var sr3_ra: [u64; 4096];           // sr3_scan's mappings: start
-var sr3_rl: [u64; 4096];           // and length
-@range(4096) var sr3_nr: u64;
 var sr3_n_skip: u64;               // mappings the last start left out of the workers
 // counters
 var sr3_n_roots: u64;
@@ -300,47 +291,9 @@ fn sr3_here() -> u64 {
     return r3_isprod();
 }
 
-// A hex digit's value, 16 for any other byte.
-@total fn sr3_hexd(c: u64) -> u64 {
-    if c >= '0' && c <= '9' {
-        return c - '0';
-    }
-    if c >= 'a' && c <= 'f' {
-        return c - 'a' + 10;
-    }
-    return 16;
-}
-
-// Mapping [a, b) with perms rw (1: rw-p; sh 1: shared) kept for
-// sr3_fork_skip when it is one the workers never read, and sr3_shok
-// cleared when it lies over the shared pool's range but is not shared
-// (sr3_scan).
-fn sr3_keep(a: u64, b: u64, rw: u64, sh: u64) -> u64 {
-    if sh == 0 && sr3_shend > mm_pool && sr3_over(a, b, mm_pool, wsub(sr3_shend, mm_pool)) == 1 {
-        sr3_shok = 0;
-    }
-    if rw == 1 && b > a && wsub(b, a) >= SR3_SKIPMIN && a >= SR3_LOW && sr3_over(a, b, mm_pool, mm_map()) == 0 {
-        let q = sr3_nr;
-        if q < SR3_NR {
-            sr3_ra[q] = a;
-            sr3_rl[q] = wsub(b, a);
-            sr3_nr = q + 1;
-        }
-    }
-    return 0;
-}
-
-// 1 when [a, b) and [c, c + n) overlap.
-@total fn sr3_over(a: u64, b: u64, c: u64, n: u64) -> u64 {
-    if n == 0 || b <= c || a >= wadd(c, n) {
-        return 0;
-    }
-    return 1;
-}
-
 // The mappings r3's workers fork without (sr3_fork_skip): every private
-// writable mapping of SR3_SKIPMIN bytes or more outside the program's own
-// image (below SR3_LOW: its text, data and bss, which hold r3's pool, the
+// writable mapping of FKS_MIN bytes or more outside the program's own image
+// (below FKS_LOW: its text, data and bss, which hold r3's pool, the
 // provider's index and the JIT keccak's blocks) but the node pool, which
 // the workers share (sr3_share; the provider reads nothing else of the
 // store: xe/xe_r3p_mem.tl copies what it needs of the account records into
@@ -349,58 +302,18 @@ fn sr3_keep(a: u64, b: u64, rw: u64, sh: u64) -> u64 {
 // and code slabs, journal and lists, node/state_full.tl's overlay record
 // pool, history ring and capture sets, and whatever else the node mapped
 // (shared mappings, r3's rings among them, are not private: they fork as
-// they are). The ranges into sr3_ra / sr3_rl.
+// they are). store/fork_skip.tl lists them (fks_scan, the node pool's
+// whole mapping left out), and sr3_shok is cleared when a private mapping
+// lies over the shared pool's range [mm_pool, sr3_shend).
 fn sr3_scan() -> u64 {
-    sr3_nr = 0;
-    let n = sr3_slurp(bufaddr(sr3_mapsp), bufaddr(sr3_maps), SR3_MAPB);
-    // per line "start-end perms ...": st 0 the start, 1 the end, 2 the
-    // perms (pc of them read), 3 the rest
-    let st = 0;
-    let a = 0;
-    let b = 0;
-    let pc = 0;
-    let rw = 1;
-    let sh = 0;
-    sr3_shok = 1;
-    let i = 0;
-    while i < n && i < SR3_MAPB fuel SR3_MAPB {
-        let c = sr3_maps[i];
-        if c == 10 {
-            sr3_keep(a, b, rw, sh);
-            st = 0;
-            a = 0;
-            b = 0;
-            pc = 0;
-            rw = 1;
-            sh = 0;
-        } else if st == 0 {
-            if c == '-' {
-                st = 1;
-            } else {
-                a = (a << 4) | (sr3_hexd(c) & 15);
-            }
-        } else if st == 1 {
-            if c == ' ' {
-                st = 2;
-            } else {
-                b = (b << 4) | (sr3_hexd(c) & 15);
-            }
-        } else if st == 2 {
-            if c == ' ' {
-                st = 3;
-            } else {
-                if (pc == 0 && c != 'r') || (pc == 1 && c != 'w') || (pc == 3 && c != 'p') {
-                    rw = 0;
-                }
-                if pc == 3 && c == 's' {
-                    sh = 1;
-                }
-                pc = wadd(pc, 1);
-            }
-        }
-        i = i + 1;
+    let n = sr3_slurp(fks_path(), fks_buf(), FKS_MAPB);
+    let wan = 0;
+    if sr3_shend > mm_pool {
+        wan = wsub(sr3_shend, mm_pool);
     }
-    return sr3_nr;
+    let k = fks_scan(n, mm_pool, mm_map(), mm_pool, wan);
+    sr3_shok = 1 - (fks_priv & 1);
+    return k;
 }
 
 // Around r3's forks: the mappings the workers never read left out of them
@@ -408,16 +321,11 @@ fn sr3_scan() -> u64 {
 // fault for a page a long-lived worker still shares (a fault and a page
 // the worker then holds for as long as it lives: on a large state the
 // node's written memory twice over). on 1 before the fork (the scan), 0
-// after (the same ranges forked again).
+// after (the same ranges forked again): store/fork_skip.tl fks_fork,
+// madvise(2) MADV_DONTFORK / MADV_DOFORK (store/mpt_mem.tl mm_fork_idle,
+// mm_madv).
 fn sr3_fork_skip(on: u64) -> u64 {
-    let n = sr3_nr;
-    let q = 0;
-    while q < n && q < SR3_NR fuel SR3_NR {
-        // madvise(2) MADV_DONTFORK (10) on 1, MADV_DOFORK (11) on 0
-        mm_madv(sr3_ra[q], sr3_rl[q], 11 - on);
-        q = q + 1;
-    }
-    sr3_n_skip = n;
+    sr3_n_skip = fks_fork(on);
     return 0;
 }
 

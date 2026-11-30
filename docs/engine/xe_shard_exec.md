@@ -353,8 +353,8 @@ set; xe_leave calls x4_leave) and src-tl/xe/xe_src.tl (the v0 feed's slab and ra
 under TL_XE=4). TL_XE=3 and below run as before. Test: tests/node/xe_x3/run.sh's TL_XE=4 arms (GROUP=xe).
 
 **What runs.** The sealer Z is a process forked once, at TL_XE=4's first hot segment, without the leader's
-private mappings of 16 MiB or more (MADV_DONTFORK around the fork: store/state_r3.tl sr3_scan's rule for r3's
-workers, from /proc/self/maps: store/state.tl's tables among them), so no page L writes later is copied for it.
+private mappings of 16 MiB or more (MADV_DONTFORK around the fork: store/fork_skip.tl, the rule store/state_r3.tl
+uses for r3's workers, from /proc/self/maps: store/state.tl's tables among them), so no page L writes later is copied for it.
 It shares a 512 KiB control region, node/import.tl's kept receipts (imp_kept and imp_kept_logs, mapped shared in
 place of node/rpc.tl's private ones; imp_keep is on) and the records' slab. A post is L writing a request's
 payload into the control region, then its sequence number, then a futex wake; Z answers with the same number. A
