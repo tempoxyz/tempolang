@@ -116,7 +116,7 @@ fn srq_flush() -> u64 {
 }
 
 // sha256 of n bytes at src into the 32 bytes at out32.
-@trusted("call into crypto (sha256.tl)")
+@total @span(src, n, out32, 32)
 fn sha256(src: u64, n: u64, out32: u64) -> u64 {
     return sha256_to(src, n, out32);
 }
