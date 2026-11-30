@@ -1668,3 +1668,263 @@ in other files.
   main's file byte for byte (a #[facts] clause moves to its fn's line,
   state blocks keep their indentation, and handler_ft.tl has changed on
   main since), so main keeps the plain files.
+
+## Implemented: determinism
+
+Status: implemented. A tl0c pass
+([src-tl/tl0c/det.tl](../src-tl/tl0c/det.tl), checked by default, no
+`@trusted`) proves that code marked deterministic reaches no source of
+non-determinism except through a declared world seam; consensus/, proto/ and
+net/ are marked (all of it but one escaped program), the mempool's and the
+RPC pool's hash tables are keyed so no result depends on their layout, and a
+simulation world plus a VOPR run the real Simplex voter, four validators in
+one process, under network, storage, crash and scheduling faults, from a
+seed that replays byte for byte.
+
+### How TigerBeetle does it, and what is adopted
+
+TigerBeetle's replica is generic over its IO-facing parts: Storage,
+MessageBus, Time and the state machine are comptime parameters, so the VOPR
+(src/vopr.zig) instantiates the production replica with testing/storage.zig
+(in-memory sectors with read and write faults, misdirected writes and crash
+faults on pending writes, bounded per zone by a ClusterFaultAtlas so the
+cluster can always repair), testing/packet_simulator.zig (per-path queues,
+loss, replay, exponential delays, clogged paths, partitions of several
+modes, symmetric or not, with stability times) and TimeSim (ticks with
+linear, periodic, step or non-ideal drift). All memory is allocated at
+startup, the replica is a single-threaded event loop, and every random
+choice comes from one PRNG seeded from the command line. A seed first picks
+the fault options (swarm testing); a safety phase runs requests under faults
+with crashes, restarts and pauses; a liveness phase heals a core of replicas
+and demands convergence within a bound. Checkers compare replicas at every
+commit. Determinism is a discipline there: Zig does not check it.
+
+Adopted: the same seams (time, randomness, network, disk, processes,
+environment), swapped by the build list instead of comptime (the file that
+defines a seam's functions is the instantiation), one seeded PRNG, virtual
+time with per-node offset and linear drift, the packet simulator's fault
+model, crash faults confined to in-flight writes, crash and restart,
+pauses, swarm-picked options, safety and liveness phases, seed replay.
+Added: the compiler enforces it (tl0 has one call graph and no hidden
+runtime, so a transitive check is cheap and sound up to the gaps below).
+
+### Syntax
+
+- `@deterministic;` (a module attribute): every function of the file is a
+  root. `@deterministic` before a fn: that function is a root. The pass
+  reads these plain spellings only, and tests/det uses them.
+- `@nondeterministic("reason");`: the ratchet's escape; the file's
+  functions are not roots (code they reach from a root is still checked). A file may not carry both (208).
+- `world NAME { clock: f, g; rand: h; net: ..; disk: ..; spawn: ..; env: ..;
+  host: ..; out: ..; jit: ..; }`: the listed functions are the seam; a call
+  to one ends the reach and its body is the world's (never a root). A name
+  the program does not define is skipped, so one world file serves every
+  build ([src-tl/world/os.tl](../src-tl/world/os.tl) for rt.tl and sys.tl,
+  kept out of tlc's own sources so an older seed still builds them); a var
+  or const is 208. Seams sit next to the code they wrap: net/sock.tl,
+  peers.tl, bstore.tl, dpeers.tl, args.tl; consensus/verify.tl (batch
+  verification's random coefficients), epoch.tl, dkg.tl (their files);
+  crypto/jit_map.tl, bls12381_jit.tl, chacha20poly1305.tl (CPU features,
+  generated code); node/hex.tl (the node's process model and randomness);
+  node/mempool.tl (its feed, trace clock, environment switch);
+  node/val_glue.tl (the voter's host hooks in the full node).
+- `@keyed(K) var T`, `@keyed(K) fn f`, `@commutative fn f`, `@sorts fn f`:
+  keyed tables (below).
+
+A world item is one item in tl0c/parse.tl (dt_item_at, a three-line hunk
+in decls); the attributes are words of safety.tl's sf_attrs; the pass runs
+from checked.tl's sf_passes over every function, @legacy and @trusted ones
+too, like effects. tlc check0 prints `determinism roots R reach N seams S
+seam_calls C trusted_call2 K keyed_tables T keyed_fns F folds G` and one
+`det violation C line L fn F root R` per violation.
+
+### Error numbers (200-209) and what is enforced
+
+From every root, over the direct call graph, every function reached
+without passing a seam may not contain:
+
+| error | source |
+|---|---|
+| 200 | a syscall6 of another number, or one that is not one value; exit and exit_group are fine (nothing runs after them), and so is madvise with a literal hint that keeps memory's contents (normal, random, sequential, willneed, hugepage, nohugepage, cold, pageout, populate) |
+| 201 | reading or waiting on time: clock_gettime, gettimeofday, time, nanosleep, clock_nanosleep |
+| 202 | randomness: getrandom |
+| 203 | the environment: argc, argv, an open of a "/proc..." path |
+| 204 | an mmap or arena address in arithmetic that can reach output: `* / % \| ^ << >>` on it, or `&` with a mask of 4096 or more (the kernel picks the base; offsets within a page are fixed); the taint follows lets, stores to globals and returns, to a fixpoint |
+| 205 | processes and shared memory: fork, vfork, clone, clone3, futex, wait4, waitid, kill, a raw mmap |
+| 206 | a loop that touches a @keyed table outside the table's own @keyed functions and outside a @commutative fold |
+| 207 | in a fold's loop: an early exit (break, return), output (put, put_num, flush, a seam call), or an append (`X[n] =` with n stepped in the loop) unless the function also calls a @sorts function |
+| 208 | a read of a table key outside its @keyed functions; a malformed world; a file both deterministic and escaped |
+| 209 | call2 (an indirect call) outside a @trusted function and outside a jit seam |
+
+Memory never written reads the same in every run without a rule: a let has
+an initializer, globals are bss, arena_alloc and mmap return fresh zeroed
+pages and the arena never frees (tl0c/gen.tl gen_runtime).
+
+tests/det: 23 programs (each error, the escape, a keyed
+table with its fold and its sort, madvise hints), run by
+src-tl/tests/det.run. getrandom is now a typed syscall in safety.tl's table
+(n bytes at b; tests/safety/ok_sys_random, reject_sys_random_short), so the
+node's rand seam nd_random64 is @total and rpc_filter's flt_getrandom is no
+longer `@trusted`: the trusted table is one row shorter (1,217 -> 1,216).
+
+### Applied, and the meter
+
+scripts/meter.sh prints `deterministic D P (escapes E files)` and per
+directory `detdir` lines; `--check` holds docs/ARCHITECTURE.md's
+"Determinism ratchet: deterministic >= N function lines". Now 24,021 of
+387,018 function lines (6.2%), one escape (net/p2p_fetch.tl, the follower
+fetch program's main):
+
+| dir | deterministic function lines |
+|---|---|
+| consensus | 6,153 of 6,153 (100%) |
+| proto | 6,151 of 6,151 (100%) |
+| net | 9,611 of 10,690 (89.9%; p2p_fetch.tl escaped) |
+| node | 926 (node/mempool.tl) |
+| world, drivers | 311 (world/sim.tl), 869 (drivers/vopr.tl) |
+
+Every build that links these files passes: the 36 src-tl/tests lists that
+link one (consensus, proto, net, VOPR), the p2p follower
+(net/p2p_fetch.list) and the validator
+(scripts/node-devnet/build-validator.sh). net/sock.tl's sk_now_us,
+net/peers.tl's np_nodelay, proto/mc.tl's mc_arg (the model checkers'
+arguments) and node/val_glue.tl's vc_sload (consensus/vcfg.tl's read of the
+node's state) are seams too. Found on the way: the certificate
+sender (consensus/certs.tl cct_send_h) read the wall clock through
+net/sock.tl sk_now_ms; batch verification draws getrandom coefficients;
+the BLS JIT reads cpuid and an environment switch; below the voter's host
+hooks the full node reaches madvise, sched_yield, prctl, fork and /proc.
+
+### Keyed tables
+
+The rule: a deterministic function may probe a keyed table through the
+table's @keyed functions (their results do not depend on the key), but a
+loop that walks the table is an error (206) unless it is a @commutative
+fold that exits early, outputs or appends nowhere (207), an append being
+fine when the function then sorts by a key-independent order (@sorts).
+Reading the key elsewhere is 208.
+
+Applied: node/mempool.tl's mp_ix and mp_incx and node/rpc_pool.tl's pl_hx,
+pl_sx and pl_ax homed a key at (k ^ (k >> 29)) & mask of a transaction
+hash's or address's own bits, so keys with equal low bits shared one probe
+chain.
+Their home is now SipHash-1-3 (node/hex.tl nd_sip13, checked against the
+reference's vectors) under a 64-bit key drawn once at init from the world's
+rand (nd_random64: getrandom in production; a simulation derives it from
+the seed, so every seed also explores another bucket layout). mempool.tl
+is @deterministic, so its tables' rule is enforced; rpc_pool.tl is still
+@legacy and not a root (its @keyed annotations are in place).
+
+tests/node/keyed (scripts/test.sh's node group): 20,000 keys with one
+home under the old hash cost 199,990,000 probe steps in a table using it
+(n(n-1)/2) and 1,737, 1,712 and 1,748 in the mempool's real mp_incx under
+the random key and the fixed keys 1 and 99991 (0.09 a key);
+tests/node/mempool passes unchanged. Cost: a table operation is slower
+(mp_incx put, has and del, 7.2M operations on the loaded Hand: min 262 ms
+before, 631 ms after, about 50 ns an operation; the mempool does a few per
+transaction, beside microseconds of hashing and signature recovery). Not
+bench-boxed.
+
+### The simulation world
+
+[src-tl/world/sim.tl](../src-tl/world/sim.tl) (@deterministic, checked):
+splitmix64 from the seed; one virtual clock in ms, read by each node
+through its offset and a linear drift of up to 1,000 ppm; a packet
+simulator over 65,536 packets (loss, replay, a delay of min + uniform with
+a 1-in-20 tail ten times longer, so reordering; clogged paths; partitions
+of uniform size, isolating one node or uniform per node, symmetric or
+asymmetric, with stability times); per node a durable image (a write lands
+at once, or a prefix when the node crashes during it; reads fail
+transiently and are retried; latent sector corruption behind an option);
+per node up or down, restarting after a seed-chosen time, and pauses (its
+packets and timers wait, then run late). Which ready event runs next is
+the seed's choice: that is the interleaving and pausing, done at the world
+seam with the voter unchanged.
+
+### VOPR
+
+[src-tl/drivers/vopr.tl](../src-tl/drivers/vopr.tl) (@deterministic,
+checked): four instances of consensus/simplex.tl in one process over
+world/sim.tl. Blocks are digests (id, view, height, parent id) that a
+leader's node_propose creates; the node layer forms certificates at 2f + 1
+votes, gossips them and rebroadcasts them on timeouts, as commonware does
+(into sx_on_cert); journal_persist writes each 64-byte record to the node's
+durable image, which a restart reads back (dropping a torn tail) before
+sx_restore. Usage:
+
+    vopr seed S [M]      one run: steps, time, height, faults, trace hash, result
+    vopr replay S [M]    the run twice in one process; the hashes must match
+    vopr swarm S K [M]   seeds S .. S+K-1 (exit 1 when M = 0 and a seed fails,
+                         or M > 0 and none does: the mutant must be caught)
+    vopr trace S [M]     one line per event
+
+Checks at every event: no two blocks finalized at a height (1); every
+node's running hash over its finalized chain agrees at each height (2); a
+node finalizes only children of its last finalized block (3); from the
+simulator's own ledger of what each node sent, which a crash does not
+erase: no two notarize votes from one node in a view (4), no finalize after
+nullify (5), finalize and notarize agree (6); liveness (7): after the 20 s
+safety phase faults stop, every node restarts and unpauses, the network
+heals, and every node must finalize 3 more blocks within 30 s.
+
+A seed picks delays (min 0-30 ms, mean 30-100 ms), loss 0-30%, replay
+0-50%, clogs, partitions, read faults 0-10%, torn writes 0-10%, crashes,
+restarts within 3 s, pauses up to 2 s, pending verifies, timeouts of 300 to
+1,000 ms and each node's clock offset and drift.
+
+Results on the Hand: 20,000 seeds of the protocol, 0 failures (3 min 12 s
+on the loaded Hand; 2,000 seeds take 10.6 s). Mutants, 500 seeds each
+(caught, first seed, check): 1 the voter's SXM_FIN_AFTER_NULL 476, seed 1,
+check 5; 2 a dropped retransmit (the node drops its retransmitted votes
+and certificates) 484, seed 1, liveness; 3 a skipped fsync (journal_persist
+returns before the record is durable) 450, seed 1, check 4 (the restarted
+node votes again in a view); 4 the voter's SXM_QUORUM_2F 138, seed 3
+(liveness), a conflicting finalization first at seed 38 (check 1); 5 the
+voter's SXM_NO_JOURNAL 277, seed 1, check 4. Option 9, latent journal
+corruption (past the fault model: one copy cannot be repaired): 113, first
+seed 5, check 4. Replay: `vopr replay 174` gives trace hash b0aead4f14834a80
+twice in one process; `vopr trace 174` (6,988 lines) and `vopr swarm 1
+2000` give the same sha256 in separate processes. The first swarms found
+two harness bugs, fixed: writes after a node's death landed, and without
+certificates a restarted node never learned old notarizations (the
+cluster stalled).
+
+scripts/test.sh runs src-tl/tests/vopr.run (300 seeds, two replays, each
+mutant caught within 50 to 100 seeds; about 3 s); TL_HEAVY=1 adds
+vopr.heavy (20,000 seeds, 2,000 per mutant, option 9).
+
+### Production builds
+
+The annotations and world items generate no code: sx_validator,
+simplex_dst, cons_fuzz, proto_mc, net_sxres, dkg_outcome, net_devnet and
+simplex_devnet built from these sources by this compiler are byte-identical
+to the same programs built from the sources before it by the seed before
+it. Node builds change only by the keyed hashing (node/hex.tl's new
+functions and the two tables' homes). seed/ is bootstrap --update's output
+and a fixed point.
+
+### Gaps, and why
+
+- The node below the voter's host hooks is not deterministic: it forks
+  workers over shared memory (in-block parallel execution, the warm
+  builder, the RPC workers), spins on shared flags with sched_yield,
+  madvises, and reads /proc and its environment. In the full validator the
+  host hooks are a declared seam, so consensus is checked up to them.
+  Making the node a root means routing those calls through node/hex.tl's
+  node_os seam and running forked workers as resumable steps, which they
+  are not written as. VOPR interleaves nodes (each a cooperative actor
+  that the seed pauses and resumes), not one node's forked workers.
+- 204 is syntactic: an address operand must stand next to the operator
+  (a + b & m with only a an address is missed), relative comparisons of
+  addresses from different mmaps are allowed, and addresses passed through
+  memory (stored in a table, hashed later) are not followed.
+- A fold's totality is trusted: `if v < best` over ties keeps the first in
+  slot order; the checker does not prove the comparator total.
+- call2 in a @trusted function or a jit seam is counted, not checked: the
+  generated code is not on the call graph.
+- VOPR has no byzantine node (simplex_dst covers one) and no BLS: votes
+  carry no signatures and certificates no bytes. Its storage faults stop
+  at what one journal copy survives (torn in-flight writes, transient read
+  errors); latent corruption is an option that finds the expected double
+  vote. The full node (execution, state, the resolver) is not in it.
+- rpc_pool.tl is keyed but not a root (still @legacy).

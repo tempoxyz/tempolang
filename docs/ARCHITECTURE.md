@@ -1885,6 +1885,12 @@ Ratchet: checked >= 96.6% of src-tl function lines.
 
 Ratchet: legacy files <= 4 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
+Determinism ratchet: deterministic >= 24021 function lines (tl0c/det.tl:
+functions of `@deterministic` files and functions; docs/HILLCLIMB.md,
+"Implemented: determinism"; set when consensus/, proto/, net/ but
+p2p_fetch.tl, node/mempool.tl, world/sim.tl and drivers/vopr.tl were
+marked).
+
 Raised to 93.8% when gen.tl, tv.tl and their drivers were retired (370,914 of 395,188 function lines, 93.85%). Raised to 87.4% when crypto/bls12381_jit.tl and its bench driver drivers/bls_bench.tl dropped @legacy (304,370 of 348,203 function lines, 87.41%). Raised to 86.4% when crypto/bn254_jit.tl dropped @legacy (299,336 of
 346,179 function lines, 86.47%).
 Raised to 85.4% when the hash drivers (keccak, keccak_many, sha256,
