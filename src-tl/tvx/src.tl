@@ -52,8 +52,8 @@ var tvs_eb: u64;
 var tvs_fidx: [u64; SYM_CAP];
 // the intrinsic name stopped on
 var tvs_isym: u64;
-// the trap that ended the run was a body check the source forked on
-// (x86 never tested it, and no checker proof note covers it)
+// the trap that ended the run was a body check (an operator, index or
+// intrinsic check, which no checker proof note covers), not an entry check
 var tvs_tforked: u64;
 
 @total fn tvs_kind(t: u64) -> u64 {
@@ -171,13 +171,12 @@ fn tvs_trap(p: u64, tok: u64) -> u64 {
         tvs_nassume = wadd(tvs_nassume, 1);
         return 0;
     }
-    let forked = 0;
     if v == 2 {
         v = tvp_decide(p);
-        forked = tok < MAX_TOK;
     }
     if v == 1 {
-        tvs_tforked = forked;
+        // a body check (not an @pre/@span entry check)
+        tvs_tforked = tok < MAX_TOK;
         tvs_st = 1;
         tvc_out(TVC_SRC, TVO_TRAP, 0);
         return 1;

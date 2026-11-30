@@ -411,6 +411,27 @@ fn tvt_and(a: u64, b: u64) -> u64 {
     return tvt_c2(TVK_AND, a, b);
 }
 
+// (x << k) op (x >> (64 - k)) for op | or ^: rotl(x, k) (tl0c t0_rot_at);
+// 0 when a, b are not such a pair.
+fn tvt_rotpair(a: u64, b: u64) -> u64 {
+    if tvt_kind(a) != TVK_LIN || tvt_kind(b) != TVK_SHR {
+        return 0;
+    }
+    let r = tvt_tc(a);
+    if tvt_isk(r) == 0 || tvt_kval(r) != 0 || tvt_tb(a) != tvt_ta(b) || tvt_isk(tvt_tb(b)) == 0 {
+        return 0;
+    }
+    let c = tvt_ta(a);
+    let sh = tvt_kval(tvt_tb(b));
+    if sh < 1 || sh > 63 {
+        return 0;
+    }
+    if c != (1 << (64 - sh)) {
+        return 0;
+    }
+    return tvt_rotl(tvt_ta(b), tvt_k(64 - sh));
+}
+
 fn tvt_or(a: u64, b: u64) -> u64 {
     if tvt_isk(a) && tvt_isk(b) {
         return tvt_k(tvt_ta(a) | tvt_ta(b));
@@ -431,6 +452,13 @@ fn tvt_or(a: u64, b: u64) -> u64 {
             return b;
         }
         return tvt_node(TVK_OR, a, b, 0);
+    }
+    let rp = tvt_rotpair(a, b);
+    if rp == 0 {
+        rp = tvt_rotpair(b, a);
+    }
+    if rp != 0 {
+        return rp;
     }
     return tvt_c2(TVK_OR, a, b);
 }
@@ -459,6 +487,13 @@ fn tvt_xor(a: u64, b: u64) -> u64 {
             return tvt_bool(tvt_notp(tvt_ta(a)));
         }
         return tvt_node(TVK_XOR, a, b, 0);
+    }
+    let rp = tvt_rotpair(a, b);
+    if rp == 0 {
+        rp = tvt_rotpair(b, a);
+    }
+    if rp != 0 {
+        return rp;
     }
     return tvt_c2(TVK_XOR, a, b);
 }

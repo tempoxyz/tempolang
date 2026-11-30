@@ -193,6 +193,11 @@ fn tvp_hi0(t: u64) -> u64 {
         if s >= 1 && s <= 63 && h > (TVT_MAXK >> s) {
             h = TVT_MAXK >> s;
         }
+        // through the operand's own recorded bound
+        let j = tvp_bslot(tvt_ta(t));
+        if s <= 63 && j < TVP_FH && h > (tvp_bhi[j] >> s) {
+            h = tvp_bhi[j] >> s;
+        }
     }
     return h;
 }
