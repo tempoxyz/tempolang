@@ -315,6 +315,13 @@ fn tvc_verdict() -> u64 {
     if kx == TVO_DTRAP {
         return 0;
     }
+    // what the x86 side took as given (a shift count <= 63) must hold
+    let ob = tvx86_post();
+    if ob != 0 {
+        tvc_ok[0] = TVO_BAD;
+        tvc_ov[0] = ob;
+        return TVF_X86;
+    }
     if kx != ks {
         return TVF_OUT;
     }
