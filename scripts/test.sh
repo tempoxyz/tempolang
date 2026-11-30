@@ -836,7 +836,7 @@ fi
 nshard() {
   case $1 in
     node|ca|chan|check0|devnet|difffuzz|dkg|fin|ip_fmt_hex|utf8_step|keychain|mempool) echo 1 ;;
-    adm_fast|adm_fast_diff|par|mixnet|mixnet_follow|paths|replaybox|rpc|rpc_call) echo 2 ;;
+    adm_fast|adm_fast_diff|fee_floor|par|mixnet|mixnet_follow|paths|replaybox|rpc|rpc_call) echo 2 ;;
     *) echo 3 ;;
   esac
 }
@@ -880,7 +880,7 @@ fi
 # the validator (full, xe and disk3 builds) refuses crafted bodies: a
 # transactions or withdrawals root that differs from its header's, any
 # withdrawal, and a transactions root that cannot be computed (body_roots).
-for g in abi_boundary adm_fast benef body_roots ca chan check0 devnet difffuzz dkg fee fetch_blocks fetch_live fetch_witness fin fork_schedule ip_fmt_hex utf8_step keychain launcher load_offer loadgen_accounting mempool keyed mixnet mixnet_follow par parx_recovery paths replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_line_ready rpc_pool rpc_shed rpc_ws rpc_tx senders sig_normalize_v snap snapconv state state_full val_rpc witness_fix pc pc/dex pc/p384 pcvec; do
+for g in abi_boundary adm_fast benef body_roots ca chan check0 devnet difffuzz dkg fee fee_floor fetch_blocks fetch_live fetch_witness fin fork_schedule ip_fmt_hex utf8_step keychain launcher load_offer loadgen_accounting mempool keyed mixnet mixnet_follow par parx_recovery paths replaybox rpc rpc_call rpc_filter rpc_front rpc_intake rpc_line_ready rpc_pool rpc_shed rpc_ws rpc_tx senders sig_normalize_v snap snapconv state state_full val_rpc witness_fix pc pc/dex pc/p384 pcvec; do
   case $g in
     fetch_blocks) set -- sh tests/node/fetch_blocks/run.sh --compiler "$TL0C" --out "$T/fetch-blocks" --phase all ;;
     fetch_live) set -- sh tests/node/fetch_live/run.sh "$TL0C" ;;

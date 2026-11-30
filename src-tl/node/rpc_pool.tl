@@ -54,6 +54,7 @@ const PL_NONE = 18446744073709551615;
 const PL_LN = 65536;               // a power of two: dropped nonce lanes remembered (pl_lost_*)
 const PL_SHEDK = 8589934592;       // pl_key: below it only entries of a dropped lane
 const PL_MAXIN = 131072;           // reth DEFAULT_MAX_TX_INPUT_BYTES
+const PL_FEE_FLOOR = 600000000;    // tempo TEMPO_T7_BASE_FEE_FLOOR: the reference pool's minimum fee cap
 const PL_BUFCAP = 1048576;
 const PL_TXBN = 1048608;           // PL_BUFCAP + 32
 const PL_PENDING = 1;
@@ -163,6 +164,8 @@ var pm_empty: [u8; 24] = "empty transaction data";
 var pm_decode: [u8; 40] = "failed to decode signed transaction";
 var pm_sig: [u8; 40] = "invalid transaction signature";
 var pm_known: [u8; 16] = "already known";
+var pm_fcap: [u8; 48] = "fee cap less than base fee: max_fee_per_gas ";
+var pm_fbase: [u8; 16] = ", base_fee ";
 var pm_full: [u8; 16] = "txpool is full";
 var pm_shed: [u8; 64] = "txpool is full: an earlier nonce of the sender was dropped";
 var pm_repl: [u8; 40] = "replacement transaction underpriced";
@@ -1192,6 +1195,17 @@ fn pl_validate(n: u64) -> u64 {
         pl_m_dec(pl_envw(BE_CHAIN_ID));
         pl_m_lit(bufaddr(pm_got), 8);
         pl_m_dec(plf_chain);
+        return pl_fail_msg(32000);
+    }
+    // a fee cap under the base fee's floor (import.tl T7_FEE_FLOOR: no
+    // block's base fee is lower) never fits a block: refused, as the
+    // reference pool refuses it (its minimum fee cap), instead of pooled
+    if plf_mf < PL_FEE_FLOOR {
+        pl_m_reset();
+        pl_m_lit(bufaddr(pm_fcap), 48);
+        pl_m_dec(plf_mf);
+        pl_m_lit(bufaddr(pm_fbase), 16);
+        pl_m_dec(PL_FEE_FLOOR);
         return pl_fail_msg(32000);
     }
     if ty != TxType.Tempo {
