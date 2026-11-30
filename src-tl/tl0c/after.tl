@@ -24,12 +24,12 @@
 // slot's cold check before the static warm charge: from T4 the reference
 // charges the static part first).
 
-const AF_T = 8;         // distinct A functions in a program
+const AF_T = 32;        // distinct A functions in a program
 const AF_D = 256;       // nested blocks in one function
 
 var af_req: [u64; SYM_CAP];     // @after(A): A's symbol + 1 per function
 var af_line: [u64; SYM_CAP];    // the attribute's line
-var af_mc: [u8; SYM_CAP];       // bit k: calls af_tg[k] on every path
+var af_mc: [u64; SYM_CAP];      // bit k: calls af_tg[k] on every path
 var af_pp: u64;                 // pending, while pass 1 reads it
 var af_ppl: u64;
 var af_tg: [u64; AF_T];         // the distinct A symbols

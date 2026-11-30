@@ -39,7 +39,10 @@
 //                  (voter.tl vt_ad_built), so neither the next proposal on
 //                  it nor its finalization (vt_parent_at) decodes it, and
 //                  the state back at the tip by the tip's kept record
-//                  (vt_rewind_rec, no decode of the tip). A block executed
+//                  (vt_rewind_lazy, no decode of the tip; the tables left
+//                  at the block's overlay, which the next proposal on it
+//                  and its finalization start from, so its records are
+//                  not written back and again). A block executed
 //                  with a failure left in it is verified as a peer's
 //                  instead (pr_seal's slow path)
 //   xe_fin_keep    the sealed block's refs kept, keyed by its digest, until
@@ -1029,7 +1032,7 @@ fn xpp_txroot() -> u64 {
             // next proposal on it and its finalization (vt_parent_at)
             // decode nothing; the tip's from its last advance (no decode)
             vt_ad_built(out, bufaddr(xpp_sr), num, ts_ms, xpp_hgl, xpp_gas, xpp_hbf);
-            vt_rewind_rec();
+            vt_rewind_lazy();
             pr_stg[PR_G_SEAL] = wsub(imp_now_us(), t0);
             xpp_l_seal = pr_stg[PR_G_SEAL];
             return 1;
