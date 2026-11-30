@@ -9,3 +9,6 @@ import Tl0.Mutate
 import Tl0.Diff
 import Tl0.WordAddAst
 import Tl0.WordAdd
+import Tl0.WP
+import Tl0.Refine
+import Tl0.Commute

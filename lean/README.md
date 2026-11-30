@@ -18,6 +18,9 @@ lean/
   Tl0/Semantics.lean    the evaluator (gas-indexed big step), traps, events
   Tl0/Determinism.lean  gas monotonicity and determinism (proved)
   Tl0/Logic.lean        gas-free judgments and rules for proofs about tl0 code
+  Tl0/WP.lean           the axiomatic semantics: wp judgement, adequacy, structural wp (proved)
+  Tl0/Refine.lean       refinement as specification preservation, contexts, linking (proved)
+  Tl0/Commute.lean      the cell algebra's debit and credit commute under the window (proved)
   Tl0/WordAdd.lean      exec/word.tl's w_add_c_s computes the 256-bit sum (proved)
   Tl0/WordAddAst.lean   its AST, checked against the parser at build time
   Tl0/Parse.lean        tl0 source (core subset) to the AST: the bridge
@@ -26,6 +29,7 @@ lean/
   Tl0/Mutate.lean       mutants of real functions (word.tl, u256.tl, lib/mem.tl)
   Tl0/Diff.lean         Lean vs native: compare, classify, minimise
   Main.lean             the tl0lean binary
+  Axioms.lean           #print axioms for every theorem (scripts/lean-axioms.sh)
   examples/word_add.tl  the word.tl functions WordAdd.lean is about, verbatim
 ```
 
@@ -38,6 +42,7 @@ cd lean && lake build                      # library, proofs and tl0lean (~3 min
 .lake/build/bin/tl0lean gen 42             # the generated program for seed 42
 sh scripts/lean-diff.sh 1000 7 /tmp/ld     # 1000 programs from seed 7 (+250 mutants) vs native
 GROUP=lean sh scripts/test.sh              # the same, 200 programs, as a test (opt-in: needs elan)
+sh scripts/lean-axioms.sh                  # every theorem uses only propext, Quot.sound, Classical.choice
 ```
 
 Lean comes from elan (`~/.elan/bin`); nothing is fetched at build or test
@@ -186,6 +191,105 @@ does), one rule per construct, and memory lemmas (`read64_write64_same`,
 goal; a straight-line function goes through in seconds, leaving only the
 arithmetic.
 
+## The WP layer (Tl0/WP.lean)
+
+An axiomatic semantics for the same core, after Schäfer, Schneider and
+Smolka, "Axiomatic Semantics for Compiler Verification" (CPP 2016): a
+total-correctness judgement ⟨σ⟩ c ⟨Q⟩, written `Wp E c σ Q`, says c run from
+σ ends, and how it ends satisfies Q. As the paper's IC indexes
+postconditions by continuation labels, Q is indexed by an outcome label
+(`Out`): a value (a `Flow` for statements: fall through, break, continue,
+return v; the function's value for a call; the word for an expression) or a
+stop (`exit c`, `trap kind`, `ub`). The evaluator's gas is no label.
+
+The judgement is an inductive predicate with the paper's rules over the
+evaluator's one-step unfolding (`step`: a result, a jump to code, or code
+followed by a continuation): a result in Q; a jump whose target satisfies Q;
+and `c; k` with an interpolant P, where c satisfies P, P's values lead k to
+Q, and P's stops are Q's. The rule of each construct is a theorem, as an
+equivalence (the paper's Theorem 11):
+
+| construct | equation |
+| --- | --- |
+| `s; rest` | `wp_seq`: wp s Q[normal ↦ wp rest Q] |
+| `if c t f` | `wp_ite`: wp c (v ↦ wp t or wp f, by v ≠ 0, in their scope) |
+| `while c fuel n` | `wp_while`, `wp_loop`: unfolds at most n times, then the fuel trap |
+| `f(vs)` | `wp_call`: ub or the depth trap, else wp body from the entry state, its end mapped back |
+
+Proved (no sorry, no native_decide, no bv_decide; `scripts/lean-axioms.sh`):
+
+- `adequacy`, `adequacy_out` (the paper's Theorem 18): ⟨σ⟩ c ⟨Q⟩ iff the
+  evaluator, given enough gas, reaches a label ℓ and state τ with Q ℓ τ; by
+  `out_stable` every larger gas reaches the same. `wp_iff_lift`: once some
+  gas ends, the judgement is that end.
+- `wpf`: the predicate transformer computed by structural recursion, one
+  unfolding `wpF` per unit of budget (`wpf (g+1) = wpF (wpf g)`, the g-th
+  approximation from ⊥). `Wp` is a fixed point of the same `wpF` (`wp_fix`)
+  and the union of the approximations (`wp_iff_wpf`, the paper's Lemma 40);
+  `wpf_iff_run` says the g-th approximation is the evaluator at gas g. The
+  equations hold for every transformer that respects equivalent
+  postconditions (`F_seq`, `F_ite`, `F_loop`, `F_call`), so `wpf_seq`,
+  `wpf_ite`, `wpf_loop`, `wpf_call` are the same equations with the budget
+  stepping down. tl0 needs no general fixed point: loops carry fuel and calls
+  the depth limit.
+- From determinism: `wp_iInter` (the paper's Theorem 22, for every nonempty
+  family, `wp_and` the binary case), `wp_iUnion` (continuity, Lemma 38),
+  `wp_singleton` (Theorem 21), `wp_false` (Lemma 3); `Wp.mono` (Fact 10).
+
+## Refinement: what tl0tv proves per function (Tl0/Refine.lean)
+
+Refinement is specification preservation (the paper's section 7),
+`Refines X E c E' c'`: every postcondition the contract X admits that holds
+of c in E from σ holds of c' in E' from σ, i.e. wp c Q ⊆ wp c' Q. The
+contract is tl0tv's rule that ub and the traps the caller rules out carry no
+obligation (`Contract.excluded`): an admissible Q (`Post.Respects`) is
+false at ub and at every excluded trap, so ⟨σ⟩ c ⟨Q⟩ already says the source
+avoids them from σ and the target owes Q only where the source is defined;
+and at a halt Q reads only what a halt leaves observable (memory, events,
+carry, the arena: `State.forget` drops the frame's locals and depth), so an
+optimised function may trap with different locals. `refines_iff_runs`
+restates it on runs (the paper's Theorem 34, (2) ⇔ (4)): every end of the
+source with a defined label is an end of the target, with the same state
+(at a halt, the same observable state); `refines_iff_triples` is (3).
+
+Proved: a preorder (`Refines.refl`, `Refines.trans`), compatible with the
+statement contexts (`Refines.seq`, `Refines.cons_left`,
+`Refines.cons_right`, `Refines.ite`, `Refines.loop`, `Refines.while`), and
+validated functions compose across calls (`link`): if each function of E'
+meets its obligation against E's function of the same name, every piece of
+code, every call to main included, refines from E to E'.
+
+The per-function obligation is `FnRefines X E' fn fn'`: the same arity,
+and for every argument list and caller state σ (with depth to spare), and
+every admissible Q on the call's value and the caller's state,
+
+    ⟨σ.enter fn vs⟩ fn.body ⟨Post.leave σ Q⟩  →  ⟨σ.enter fn' vs⟩ fn'.body ⟨Post.leave σ Q⟩
+
+in the program E' whose callees are already the validated ones. That is the
+statement a translation validator discharges per function, with
+`Post.leave` the call's return (the value of a return, else 0, and the
+caller's locals and depth back). `link` is the direction of Theorem 34 the
+validator needs: per-function obligations give whole-program refinement
+without a separate argument about calls, recursion included.
+
+Worked example (`Examples.fold_refines`, `fold_prog`, `fold_call`):
+`fn f(x) { let y = 2 + 3; return x + y; }` against the constant-folded
+`fn f(x) { return x + 5; }`, under every contract and in every program: both
+return x + 5 or both trap on the add, the source's trap state holding the
+local y the target dropped. Every call to f then refines by `link`.
+
+## The cell algebra's commutation (Tl0/Commute.lean)
+
+docs/HILLCLIMB.md's cell algebra (section 3.2) says two delta ops on one
+cell commute when their windows hold in either order. Here the debit is
+`if a <= c { c = c - a; } else { exit(1); }` and the credit `c = c + b;` on a
+u64 global c: under the window a ≤ c and c + b < 2^64 (`Window`),
+`commute` proves wp (debit; credit) Q = wp (credit; debit) Q for every Q, both
+ending normally with c - a + b in the cell (`debit_credit_wp`,
+`credit_debit_wp`). `not_commute_outside_window` shows the window is
+needed: from c = 0 and a = b = 1 the debit reverts first but succeeds after
+the credit.
+
 ## Using this as the validator's specification (hillclimb/cert)
 
 The validator should prove, per function of a program tl0c accepts, that the
@@ -208,7 +312,8 @@ machine code refines `callFn`:
    rdi = c. `Halt.ub` is outside the refinement: the validator may assume it
    unreachable for code tl0c's @total checks accepted, and must not for
    @trusted or @legacy code.
-4. **Statement.** Use the gas-free judgments: for every s related to the
+4. **Statement.** The per-function obligation is `FnRefines` (above), with the
+   machine code's meaning in place of fn'. Equivalently, with the gas-free judgments: for every s related to the
    machine state at f's entry with arguments vs, `EvC E f vs s v s'` implies
    the machine returns related to (v, s'), and a trap halt implies it reaches
    ud2. Calls compose through the callee's proven statement (inlined calls
