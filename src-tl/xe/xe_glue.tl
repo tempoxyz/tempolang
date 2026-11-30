@@ -120,6 +120,11 @@ var xgg_k22: [u8; 8] = "fhx";
     return 0;
 }
 
+// node/pipe_glue.tl's networked deferred root (TL_PIPE_NET) is not xe's:
+// node_verify compares every root as it executes it
+@span(parent, 32, digest, 32) fn vgl_verify_want(parent: u64, digest: u64) -> u64 { return 0; }
+@span(parent, 32, digest, 32) fn vgl_verify_root(parent: u64, digest: u64, r: u64) -> u64 { return r; }
+
 @budget(stage=xe_glue, us_tx=0.3, ratchet=5.0, field=P.wait_us-P.b*1000, per=P.t)
 @span(parent, 32, out, 32) fn vgl_vt_node_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
     let nv = vd_n;

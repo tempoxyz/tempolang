@@ -21,7 +21,21 @@
 # first pipelined call turned it off for good, so every count was 0/0
 # (bugrev/pipe_spec_multi is the compile rule that keeps it there).
 # With SPEC_MIN=0 the last check only prints the counts (the old build, to
-# show the bug). With VAL_STATE=disk3 the validators are that
+# show the bug).
+# NET=1: the networked deferred root instead (TL_PIPE_NET, node/pipe.tl
+# ppn_*, docs/engine/disk3.md section 10.1; VAL_ENV defaults to
+# "TL_PIPE=1 TL_PIPE_NET=2" on full, whose speculative builds would fork,
+# "TL_PIPE=1 TL_PIPE_NET=1" on disk3) with no cadence ("T 0", BLOCK_MS), so
+# a verification ends past its block's build time: the next view's
+# validator verifies each peer block with its root posted, builds the next
+# block on it, then compares the root and votes, and proposes that block
+# with its root taken then. Checks, past the ones above (finalized, digests
+# agree, every transfer, every proposal verified): blocks built in
+# verifications (the PN lines' built), proposed (used, and PP lines with
+# net=1), no verified root unequal (bad 0). CANARY=1 adds
+# TL_PIPE_NET_CANARY=1 (every root taken compares unequal) and checks only
+# that the compare is live: PN lines with ok=0 and X lines (code 27,
+# E_STATE_ROOT), the chain need not finalize. With VAL_STATE=disk3 the validators are that
 # backend's build: each opens its own copy of one datadir v2 that the V2
 # datadir tool imported from the genesis and a small state-bloat dump
 # (tests/store/temposb_gen.py, PAIRS pairs a block, as
@@ -48,7 +62,16 @@ V=${TLNET_BIN:-}
 ST=${VAL_STATE:-full}
 case $ST in full|disk3) ;; *) echo "tlnet pipe_spec: VAL_STATE is full or disk3 (disk2 is retired)"; exit 2 ;; esac
 if [ -z "$V" ]; then V=$OUT/val; PIPE_PROPOSE=1 STATE_FILES=$ST sh scripts/node-devnet/build-validator.sh "$TLC" "$V"; fi
-VE=${VAL_ENV-TL_PIPE=1}
+NET=${NET:-0}
+CAN=${CANARY:-0}
+if [ "$NET" = 1 ]; then
+  if [ "$ST" = full ]; then VE=${VAL_ENV-TL_PIPE=1 TL_PIPE_NET=2}; else VE=${VAL_ENV-TL_PIPE=1 TL_PIPE_NET=1}; fi
+  [ "$CAN" != 1 ] || VE="$VE TL_PIPE_NET_CANARY=1"
+else
+  VE=${VAL_ENV-TL_PIPE=1}
+fi
+TL=""
+[ "$NET" != 1 ] || TL="T ${BLOCK_MS:-0}"
 for x in rt.tl node/hex.tl crypto/keccak.tl crypto/keccak_f.tl crypto/sha256.tl crypto/secp256k1.tl \
   crypto/secp256k1_sign.tl drivers/tx_sign.tl; do cat "$S/$x"; printf '\n\034'; done | "$TLC" build0 > "$OUT/sign"
 chmod +x "$OUT/sign"
@@ -57,9 +80,11 @@ tlnet_lock
 B=${PORT:-18980}
 W=${WAIT:-240}
 FIN=${FIN:-30}
-N=${NONCES:-240}
-CH=${CHUNK:-8}
-FMS=${FEED_MS:-300}
+# NET=1 feeds 125 transactions every 100 ms into every pool (25 nonces of
+# each key): blocks come back to back with no cadence, so at the plain feed
+# a verification finds the pool empty and builds nothing ahead (PN why=6)
+if [ "$NET" = 1 ]; then N=${NONCES:-1000}; CH=${CHUNK:-25}; FMS=${FEED_MS:-100}
+else N=${NONCES:-240}; CH=${CHUNK:-8}; FMS=${FEED_MS:-300}; fi
 SMIN=${SPEC_MIN:-1}
 gzip -dc $D/genesis.json.gz > "$OUT/genesis.json"
 gzip -dc $D/node0.txt.gz > "$OUT/node0.txt"
@@ -91,10 +116,10 @@ done
 for i in $SLOTS; do
   : > "$OUT/m$i"
   J=$OUT/j$i
-  if [ "$ST" = full ]; then { echo "M $OUT/m$i"; echo "H $((B + i))"; echo "G *"; cat "$OUT/node0.txt"; } > "$OUT/in$i"
+  if [ "$ST" = full ]; then { echo "M $OUT/m$i"; echo "H $((B + i))"; echo "G *"; [ -z "$TL" ] || echo "$TL"; cat "$OUT/node0.txt"; } > "$OUT/in$i"
   else
     cp -a "$OUT/dd" "$OUT/dd$i"; J=$(tld run-dir --datadir "$OUT/dd$i")/journal
-    { echo "M $OUT/m$i"; echo "H $((B + i))"; echo "G *"; tld node-input --datadir "$OUT/dd$i"; } > "$OUT/in$i"
+    { echo "M $OUT/m$i"; echo "H $((B + i))"; echo "G *"; [ -z "$TL" ] || echo "$TL"; tld node-input --datadir "$OUT/dd$i"; } > "$OUT/in$i"
   fi
   env $SV $VE "$V" "8${i}00" "$(cat "$OUT/key$i")" "$OUT/share$i" "$OUT/genesis.json" 1000 "$J" 2000 0 < "$OUT/in$i" >> "$OUT/o$i" 2>> "$OUT/e$i" &
   PIDS="$PIDS $!"
@@ -122,6 +147,15 @@ h=$(head_of 3); ld=$(landed)
 # a stats line comes every 10 s (node/val_glue.tl vg_stats)
 sleep 12
 stop
+if [ "$CAN" = 1 ]; then
+  pb=$(cat "$OUT"/o? | grep -ac '^PN .* ok=0' || :); xn=$(cat "$OUT"/o? | grep -ac '^X [0-9]* 27 ' || :)
+  echo "  canary: PN lines ok=0 $pb, X lines (code 27) $xn"
+  [ "$pb" -gt 0 ] && [ "$xn" -gt 0 ] && r=ok || r=bad
+  check "the canary's unequal roots refuse their blocks" $r
+  [ $fail = 0 ] || [ -z "${KEEP:-}" ] || { mkdir -p "$KEEP"; cp "$OUT"/o? "$OUT"/e? "$KEEP"/ 2> /dev/null || :; }
+  [ $fail = 0 ] && echo "tlnet pipe_spec: ok" || echo "tlnet pipe_spec: FAIL"
+  exit $fail
+fi
 echo "  finalized $h in $(($(date +%s) - t0))s" >&2
 [ "$h" -ge "$FIN" ] && r=ok || r=bad
 check "finalized height $h (want $FIN)" $r
@@ -146,11 +180,25 @@ done
 echo "  total: verified $nv, proposals $np (txs $ntx), pipelined (PP lines) $npp, spec built/used $sb/$su, spec forks $sf"
 [ "$nb" = 0 ] && [ "$nx" = 0 ] && [ "$nv" -gt 0 ] && r=ok || r=bad
 check "every proposal verified ($nv verified)" $r "($nb invalid, $nx X lines)"
-if [ "$SMIN" != 0 ]; then
+if [ "$NET" = 1 ]; then
+  ng=0; nn=0; nbt=0; nu=0; nbd=0; npn=0
+  for i in $SLOTS; do
+    l=$(grep -a '^PN ' "$OUT/o$i" | tail -1)
+    g=$(echo "$l" | tr ' ' '\n' | sed -n 's/^go_n=//p'); w=$(echo "$l" | tr ' ' '\n' | sed -n 's/^now_n=//p')
+    bt=$(echo "$l" | tr ' ' '\n' | sed -n 's/^built=//p'); u=$(echo "$l" | tr ' ' '\n' | sed -n 's/^used=//p'); bd=$(echo "$l" | tr ' ' '\n' | sed -n 's/^bad=//p')
+    pn=$(grep -ac '^PP .* net=1' "$OUT/o$i" || :)
+    w50=$(grep -a '^PN .* go=1' "$OUT/o$i" | sed -n 's/.* wait_us=\([0-9]*\).*/\1/p' | sort -n | awk '{ a[NR] = $1 } END { if (NR) print a[int((NR + 1) / 2)]; else print "-" }')
+    echo "  slot $i: PN go/now ${g:-0}/${w:-0} built/used ${bt:-0}/${u:-0} bad ${bd:-0} PP net=1 $pn wait_us p50 $w50"
+    ng=$((ng + ${g:-0})); nn=$((nn + ${w:-0})); nbt=$((nbt + ${bt:-0})); nu=$((nu + ${u:-0})); nbd=$((nbd + ${bd:-0})); npn=$((npn + pn))
+  done
+  echo "  net total: roots under the next block $ng, at once $nn, blocks built in verifications $nbt, proposed $nu (PP net=1 $npn), unequal $nbd"
+  [ "$nbt" -gt 0 ] && [ "$nu" -gt 0 ] && [ "$npn" = "$nu" ] && [ "$nbd" = 0 ] && r=ok || r=bad
+  check "blocks built in verifications and proposed (built/used $nbt/$nu, PP net=1 $npn, unequal $nbd)" $r
+elif [ "$SMIN" != 0 ]; then
   # full forks the child (pr_fork); disk3 builds it inline
   [ "$sb" -gt 0 ] && [ "$su" -gt 0 ] && { [ "$sf" -gt 0 ] || [ "$ST" != full ]; } && r=ok || r=bad
   check "speculative blocks built and proposed (spec built/used $sb/$su, forks $sf)" $r
 fi
-[ $fail = 0 ] || [ -z "${KEEP:-}" ] || { mkdir -p "$KEEP"; cp "$OUT"/o? "$OUT"/e? "$KEEP"/ 2> /dev/null || :; }
+[ $fail = 0 ] && [ -z "${KEEPALL:-}" ] || [ -z "${KEEP:-}" ] || { mkdir -p "$KEEP"; cp "$OUT"/o? "$OUT"/e? "$KEEP"/ 2> /dev/null || :; }
 [ $fail = 0 ] && echo "tlnet pipe_spec: ok" || echo "tlnet pipe_spec: FAIL"
 exit $fail

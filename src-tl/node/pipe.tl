@@ -835,6 +835,8 @@ fn pp_init() -> u64 {
     vt_init();
     pp_on = imp_env(bufaddr(pp_k_on), 8, 0);
     pp_tsstep = imp_env(bufaddr(pp_k_ts), 11, 0);
+    ppn_on = imp_env(bufaddr(ppn_k_on), 12, 0);
+    ppn_can = imp_env(bufaddr(ppn_k_can), 19, 0);
     return 0;
 }
 
@@ -994,4 +996,139 @@ fn pp_flush() -> u64 {
     pr_nsel = pp_ns[r];
     pr_gas = pp_gs[r];
     return 0;
+}
+
+// ---- the networked deferred root (TL_PIPE_NET=1 with TL_PIPE=1, more than
+// one validator; docs/engine/disk3.md section 10.1) ----
+// A block a leader proposes is sealed with its real root before it goes
+// out (the votes are on its digest), so with peers only two waits move:
+//   1. the verifier's: a validator that would propose the next view's block
+//      (node/pipe_glue.tl vgl_verify_want: the next leader, or not known
+//      yet) verifies a peer's block N without waiting for N's root
+//      (node/import.tl imp_v_post: receipts root and bloom checked, the
+//      state root posted, pp_st_defer), seals N's overlay under N's own
+//      digest (no rename: the digest is the proposer's), executes N + 1 on
+//      it (pp_exec PP_REAL: N's hash is known, so no BLOCKHASH re-execution
+//      and no history slot to rewrite), and only then takes N's root
+//      (pp_st_attach) and compares it with N's header: ppn_build. The
+//      verdict, so the vote, comes after the compare: a block whose root
+//      differs is never voted for, and N + 1, executed on it, is dropped.
+//   2. the proposer's: N + 1's root is posted (pp_post: provisional seal
+//      under d', never seen outside this process) and parked as the
+//      pipeline's pending block; the proposal of the next view on N
+//      (ppn_propose) takes the root (pp_attach), seals the real header with
+//      that call's consensus context (pp_seal: d' -> d) and returns d. No
+//      block executes ahead of it there: the view after is most often
+//      another validator's.
+// What changes for the network is only when this validator's vote for N
+// leaves (after N + 1's execution instead of after N's root) and that its
+// proposal of N + 1 is ready earlier; every vote, digest and block is the
+// one the plain path makes from the same transactions.
+var ppn_on: u64;                   // TL_PIPE_NET: 1 where builds run on the validator's thread (disk3, r3 roots), 2 everywhere (tests)
+var ppn_can: u64;                  // TL_PIPE_NET_CANARY=1 (tests): every root taken compares unequal
+var ppn_k_on: [u8; 16] = "TL_PIPE_NET=";
+var ppn_k_can: [u8; 24] = "TL_PIPE_NET_CANARY=";
+var ppn_rt: [u8; 32];              // the verified block's root from the store
+var ppn_built: u64;                // 1: the last ppn_build parked the next block
+var ppn_n_go: u64;                 // verified blocks whose root the next block's execution overlapped
+var ppn_n_now: u64;                // verified blocks rooted at once (the cadence not due, or the store refused)
+var ppn_n_built: u64;              // next blocks built in a verification and parked
+var ppn_n_used: u64;               // of those, proposed
+var ppn_n_bad: u64;                // verified blocks whose root did not compare equal (no vote)
+var ppn_l_wait: u64;               // the last overlapped root's wait after the next block's execution (us)
+var ppn_l_pre: Millis;              // the next block's selection and execution in that verification (ms)
+var ppn_l_nt: u64;                 // its transactions (0: none parked)
+
+// 1 when the root at ppn_rt is hroot's (the canary never).
+@span(hroot, 32) fn ppn_same(hroot: u64) -> u64 {
+    if ppn_can == 1 {
+        return 0;
+    }
+    return mem_eq(bufaddr(ppn_rt), hroot, 32);
+}
+
+// Block N + 1 executed on the verified block d32 (number num, its root
+// posted, its overlay sealed), then N's root taken and compared with its
+// header's (hroot); N + 1 posted and parked as the pending block when it
+// executed. 1 when the roots are equal, else 0 with N + 1 dropped. The state
+// is back at the tip either way.
+@span(d32, 32, hroot, 32) fn ppn_build(num: BlockNum, d32: u64, view: View, ts: Millis, hroot: u64) -> u64 {
+    ppn_built = 0;
+    ppn_l_nt = 0;
+    let nv = wadd(view, 1);
+    let t0 = imp_now_ms();
+    let b = pp_exec(0, d32, nv, ts, PP_REAL);
+    ppn_l_pre = wsub(imp_now_ms(), t0);
+    let t1 = imp_now_us();
+    let e = pp_st_attach(num, bufaddr(ppn_rt));
+    ppn_l_wait = wsub(imp_now_us(), t1);
+    if e != 0 || ppn_same(hroot) == 0 {
+        if b != 0 {
+            pp_drop_x(b);
+        }
+        vt_rewind();
+        ppn_n_bad = wadd(ppn_n_bad, 1);
+        return 0;
+    }
+    if b != 0 {
+        let p = pp_post(b, d32, nv);
+        if p != 0 {
+            ppn_l_nt = pp_ns[0];
+            ppn_built = 1;
+            ppn_n_built = wadd(ppn_n_built, 1);
+            pp_park(p);
+        }
+    }
+    vt_rewind();
+    return 1;
+}
+
+// The pending block on parent proposed at view: its root taken, its real
+// header sealed with this call's consensus context, its digest at out. 1,
+// else 0 with it dropped (the caller builds the old way).
+@span(parent, 32, out, 32) fn ppn_propose(parent: u64, view: View, ts_ms: Millis, out: u64) -> u64 {
+    pp_init();
+    pp_c_sel = 0;
+    pp_c_exe = 0;
+    pp_c_dfr = 0;
+    pp_c_psl = 0;
+    pp_why = 0;
+    let t0 = imp_now_us();
+    let a = pp_unpark();
+    if a == 0 {
+        return 0;
+    }
+    let q = pp_slot(a + 0);
+    if pp_fits(a, parent) == 0 || ts_ms > wadd(pp_tm[q], PR_SP_AGE_MS) {
+        pp_drop_p(a);
+        return 0;
+    }
+    // its beneficiary was resolved at its build (in the verification) and
+    // comes back with its record (pp_prec in pp_seal): nothing to resolve
+    pr_fee_own(ts_ms, 0);
+    let ro = pp_attach(a);
+    if ro == 0 {
+        vt_rewind();
+        return 0;
+    }
+    let sd = pp_seal(ro, view, out);
+    if sd == 0 {
+        vt_rewind();
+        return 0;
+    }
+    pp_done(sd);
+    pr_ntx();
+    pp_redone(out, q);
+    vt_rewind();
+    pp_last_piped = 1;
+    pp_last_pre_ms = ppn_l_pre;
+    pp_last_nt = 0;
+    pp_last_full = 0;
+    pp_n_piped = wadd(pp_n_piped, 1);
+    ppn_n_used = wadd(ppn_n_used, 1);
+    vt_propose_code = 0;
+    vt_n_propose = wadd(vt_n_propose, 1);
+    pp_hx_arm();
+    pp_c_call = wsub(imp_now_us(), t0);
+    return 1;
 }

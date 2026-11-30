@@ -239,6 +239,12 @@ var vt_nv_t: u64;
 // next vt_at executes it again (vt_n_dsfail: never on a healthy node,
 // tests/node/tlnet/verify_net.sh checks it).
 var vt_ds_want: u64;
+// 1 (node/val_glue.tl node_verify, from node/pipe_glue.tl
+// vgl_verify_want): the last block of the verification is left with its
+// state root posted, not compared (node/import.tl imp_v_post), for the
+// glue to compare once the next block executed on it (vgl_verify_root).
+// Only on the vt_ds path (the block left open after the vote's verdict).
+var vt_vr_want: u64;
 var vt_ds: u64;             // 1: block vt_ds_d executed on the state, not sealed yet
 var vt_ds_d: [u8; 32];
 var vt_ds_reached: u64;     // its imp_exec_reached (vt_rx_save)
@@ -1809,7 +1815,11 @@ fn vt_at(n: u64, mark: u64, ctx: u64) -> u64 {
             cx = 1;
         }
         let t0 = imp_now_us();
+        if ov == 1 && mark == 1 && vt_ds_want == 1 && vt_vr_want == 1 && i + 1 == n {
+            imp_v_post = 1;          // its state root left to the glue (node/import.tl)
+        }
         let e = vt_apply(c, cx);
+        imp_v_post = 0;
         let t1 = imp_now_us();
         if t1 < t0 {
             px_exit(70);       // imp_now_us went back

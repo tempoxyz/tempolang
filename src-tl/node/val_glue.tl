@@ -232,6 +232,10 @@ var vg_m_cc: [u8; 16] = " bal_cached ";
 const VG_SPEC = 2;
 var vg_spec: u64;
 var vg_sp_pend: u64;
+// 1: the last node_verify built the block this validator would propose
+// next on the verified one (node/pipe_glue.tl vgl_verify_root, TL_PIPE_NET=1),
+// so no speculative build follows it
+var vg_vr_built: u64;
 var vg_sp_par: [u8; 32];
 var vg_sp_view: u64;
 unitless vg_sp_view "the view after a VgView (vg_spec_want), handed on to View parameters: the seam between the narrowed VgView and View";
@@ -4075,8 +4079,19 @@ fn vg_inf_pub() -> u64 {
         vg_vx_snap();
     }
     vt_ds_want = 1;                  // its seal after the vote (voter.tl vt_ds)
+    imp_v_posted = 0;
+    vg_vr_built = 0;
+    vt_vr_want = vgl_verify_want(parent, digest);
     let r = vt_node_verify(parent, digest);
     vt_ds_want = 0;
+    vt_vr_want = 0;
+    if imp_v_posted == 1 {
+        // its state root posted, not compared yet: the next block built on
+        // it while the store roots it, then the compare (node/pipe_glue.tl
+        // vgl_verify_root; TL_PIPE_NET=1)
+        imp_v_posted = 0;
+        r = vgl_verify_root(parent, digest, r);
+    }
     if vg_vx != 0 && vt_vx_n > vx0 {
         vg_vx_vline(digest, r);
     }
@@ -4096,7 +4111,9 @@ fn vg_inf_pub() -> u64 {
     if r == 1 {
         vg_ver_ok = wadd(vg_ver_ok, 1);
         vd_ver_ok = wadd(vd_ver_ok, 1);
-        vg_spec_want(digest, sx_hook_view);
+        if vg_vr_built == 0 {
+            vg_spec_want(digest, sx_hook_view);
+        }
         vg_nv(5, q);
     } else if r == 0 {
         vg_ver_bad = wadd(vg_ver_bad, 1);
