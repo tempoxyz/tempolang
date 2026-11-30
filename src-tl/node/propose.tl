@@ -3584,16 +3584,32 @@ var pr_ad_bf: GasPrice;
 // (vt_node_keep: the block stored without decoding it again), 368 1 when
 // 376 / 384 / 392 / 400 hold its header's gas limit, gas used, base fee
 // and state root (32) from its seal (vt_ad_built: its parent record, so its
-// finalization decodes nothing); the block at PR_FX_HDR, the write set at
-// PR_FX_HDR + PR_FX_RAW.
+// finalization decodes nothing), 432 the end of its write set and
+// receipts past PR_FX_HDR + PR_FX_RAW (the next child pre-faults that much);
+// the block at PR_FX_HDR, the write set at PR_FX_HDR + PR_FX_RAW.
 const PR_FX_SZ = 125829120;
 const PR_FX_HDR = 4096;
 const PR_FX_RAW = 33554432;
 const PR_FX_WAIT_MS = 200;         // past the build deadline, the child is not waited for
 const PR_FX_STG = 216;             // header: the child's pr_stg (PR_G_N words)
 const PR_FX_RX = 296;              // header: where the child's receipts are (0: none): count, log bytes, number, senders, kept, logs
-var pr_fx: u64;                    // the shared mapping, 0 none (pr_fork: nd_mmap_shared(PR_FX_SZ), its only assignment)
+var pr_fx: u64;                    // the shared mapping, 0 none (pr_fx_init: nd_region(PR_FX_SZ, 1), its only assignment)
 @span(return, PR_FX_SZ) fn pr_fxm() -> u64 { if pr_fx == 0 { exit(95); } return pr_fx; }
+var pr_fx_eb: u64;                 // the last taken child's block bytes (pr_fx_child pre-faults that much)
+var pr_fx_ee: u64;                 // and its write set's and receipts' end past PR_FX_HDR + PR_FX_RAW (header 432)
+
+// The mapping at startup (node/val_glue.tl, before any fork), mapped and
+// pre-faulted once (node/hex.tl nd_region): pr_fork maps nothing and the
+// validator's reads of a child's block, write set and receipts take no
+// first-touch fault. 0 when the mapping failed (pr_fork then builds in this
+// process, as pr_sp_build).
+fn pr_fx_init() -> u64 {
+    if pr_fx == 0 {
+        pr_fx = nd_region(PR_FX_SZ, 1);
+        nd_pool_note(pr_fx, PR_FX_SZ, ND_P_PR_FX);
+    }
+    return pr_fx;
+}
 var pr_ppid: u64;                  // the validator's pid: rcw workers and the build child die with it
 // The build child (pr_fork's) waits in pr_fx_pid[0] (node/import.tl)
 // from its fork until pr_fx_reap takes it out, and that token must end:
@@ -3736,6 +3752,17 @@ fn pr_fx_reap(st: u64) -> u64 {
     rcw_ro = 1; pr_fx_kid = 1;                     // the recovery ring's posts are the validator's; pr_seal leaves the state at the block
     rcw_own(); state_cow_own();                    // and its workers; its trie writes copy the paths it shares
     let h = pr_fxm();
+    // the pages it writes, mapped in one call per range: a shared
+    // mapping's page tables are not copied at fork (docs/ENGINE.md 10.10),
+    // so each would be a fault here otherwise; the header and as much of
+    // the block, the write set and the receipts as the last child wrote
+    let eb = pr_fx_eb;
+    if eb > PR_FX_RAW { eb = PR_FX_RAW; }
+    let ee = pr_fx_ee;
+    if ee > PR_FX_SZ - PR_FX_HDR - PR_FX_RAW { ee = PR_FX_SZ - PR_FX_HDR - PR_FX_RAW; }
+    nd_prefault(mem_sl(h, PR_FX_SZ, 0, PR_FX_HDR), PR_FX_HDR, 0);
+    nd_prefault(mem_sl(h, PR_FX_SZ, PR_FX_HDR, eb), eb, 0);
+    nd_prefault(mem_sl(h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW, ee), ee, 0);
     let st = 3;
     let pb = imp_px_blocks;
     let pp = imp_px_rep;
@@ -3784,7 +3811,11 @@ fn pr_fx_reap(st: u64) -> u64 {
                 // its receipts (pr_seal's vt_rx_save) after the write set:
                 // the validator keeps them for its RPC, so vt_fin_ovl
                 // commits the block without executing it again for them
-                vt_rx_put(h + 136, h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW + (w + 7) / 8 * 8, PR_FX_RX);
+                let e = (w + 7) / 8 * 8;
+                if vt_rx_put(h + 136, h, PR_FX_SZ, PR_FX_HDR + PR_FX_RAW + e, PR_FX_RX) == 1 {
+                    e = wadd(e, wadd(24, wadd(wmul(imp_kept_n, 64), imp_kept_used)));
+                }
+                store64(h + 432, e);           // the write set's and receipts' end (pr_fx_ee)
             }
         }
     }
@@ -3816,8 +3847,7 @@ fn pr_fx_reap(st: u64) -> u64 {
         return pr_sp_build(parent, view, ts_ms);
     }
     if pr_fx == 0 {
-        pr_fx = nd_mmap_shared(PR_FX_SZ);
-        nd_pool_note(pr_fx, PR_FX_SZ, ND_P_PR_FX);
+        return pr_sp_build(parent, view, ts_ms);     // no mapping (pr_fx_init): built here
     }
     let h = pr_fxm();
     pr_fx_gen = wadd(pr_fx_gen, 1);
@@ -3868,6 +3898,27 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
     vt_code[s] = 0;
     vt_n_self = wadd(vt_n_self, 1);
     return 1;
+}
+
+// The child's finished block at dig kept (pr_fx_take: the child decoded
+// it), its slot returned (VT_N when not kept). On parent: the next child
+// pre-faults as much as this one wrote (pr_fx_child), and its parent
+// record comes from the child's seal (vt_ad_built).
+@span(dig, 32, parent, 32) fn pr_fx_keep(dig: u64, parent: u64) -> u64 {
+    let h = pr_fxm();
+    vt_node_keep(dig, h + PR_FX_HDR, load64(h + 16), load64(h + 320), load64(h + 328), h + 104);
+    let s = vt_find(dig);
+    if s >= VT_N || mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 0 {
+        return s;
+    }
+    pr_fx_eb = load64(h + 16);
+    if pr_fx_eb > PR_FX_RAW { pr_fx_eb = PR_FX_RAW; }
+    pr_fx_ee = load64(h + 432);
+    if pr_fx_ee > PR_FX_SZ - PR_FX_HDR - PR_FX_RAW { pr_fx_ee = PR_FX_SZ - PR_FX_HDR - PR_FX_RAW; }
+    if load64(h + 368) == 1 {
+        vt_ad_built(dig, h + 400, load64(h + 320), load64(h + 328), load64(h + 376), load64(h + 384), load64(h + 392));
+    }
+    return s;
 }
 
 // Takes the child's block for view on parent (1, its digest at out), else
@@ -3921,14 +3972,10 @@ var pr_fx_dd: u64;                 // 1 (val_glue node_propose): the overlay's l
     imp_px_rep = wadd(imp_px_rep, load64(h + 176));
     imp_px_run = wadd(imp_px_run, load64(h + 184));
     let dig = h + 136;
-    vt_node_keep(dig, h + PR_FX_HDR, load64(h + 16), load64(h + 320), load64(h + 328), h + 104);   // the child decoded it
-    let s = vt_find(dig);
+    let s = pr_fx_keep(dig, parent);
     if s >= VT_N || mem_eq(bufaddr(vt_par) + s * 32, parent, 32) == 0 {
         vt_n_spec_lost = wadd(vt_n_spec_lost, 1);
         return 0;
-    }
-    if load64(h + 368) == 1 {
-        vt_ad_built(dig, h + 400, load64(h + 320), load64(h + 328), load64(h + 376), load64(h + 384), load64(h + 392));   // its parent record, from the child's seal
     }
     if vt_st[s] != VtSt.Valid && pr_fx_dd == 1 { pr_fx_ps = 1; } else if pr_fx_load(s, parent) == 0 { return 0; }
     // the child's receipts, kept as pr_seal keeps a build's

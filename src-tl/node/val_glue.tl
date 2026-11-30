@@ -1735,6 +1735,14 @@ fn node_start(gen: u64) -> u64 {
     } else {
         vr_listen(1 << 33);
     }
+    // the speculative child's mappings (node/propose.tl pr_fork, node/
+    // pr_bp.tl), mapped and pre-faulted now: none on a block
+    if vg_spec == 2 {
+        pr_fx_init();
+        if vg_bp != 0 {
+            pb_xinit();
+        }
+    }
     vh_go();
     spv_start();
     if vg_fed() == 1 {
