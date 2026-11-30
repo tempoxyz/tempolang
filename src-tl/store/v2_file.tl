@@ -1,7 +1,9 @@
 // v2_file.tl: store/v2.tl's device on a real file (prefix v2d_). The raw
 // syscalls sit in the @trusted functions below (rows in ARCHITECTURE.md's
 // trusted table). The datadir file is opened read-write (created when
-// missing) with an exclusive flock, so a second process gets 6. It grows
+// missing) with an exclusive flock, so a second process gets 6. A file
+// opened empty has its directory fsynced (v2d_dsync) before anything is
+// written to it, so its name is durable before a superblock is. It grows
 // with fallocate in whole steps (v2d_grow); a filesystem that refuses
 // fallocate gets ftruncate (sparse).
 
@@ -15,10 +17,11 @@ var v2d_bytes: u64;
 var v2d_st: [u8; 256];
 var v2d_ts: [u8; 16];
 var v2d_path: [u8; 4096];
+var v2d_dir: [u8; 4096];          // v2d_path's directory (v2d_dirof)
 
 // The datadir file's syscalls (store/v2_sim.tl defines the same functions
 // over the simulated disk).
-world v2_file_os { disk: v2d_open_fd, v2d_grow_fd, v2d_pread1, v2d_pwrite1, v2d_sync, v2d_drop_fd, v2d_close; }
+world v2_file_os { disk: v2d_open_fd, v2d_dsync, v2d_grow_fd, v2d_pread1, v2d_pwrite1, v2d_sync, v2d_drop_fd, v2d_close; }
 
 // 0 opened with data, 1 opened empty (new), 6 locked, 7 cannot open (or
 // missing, without create).
@@ -69,7 +72,55 @@ world v2_file_os { disk: v2d_open_fd, v2d_grow_fd, v2d_pread1, v2d_pwrite1, v2d_
     return 0;
 }
 
-// create 1: make the file when it is missing (v2_create); else 7.
+// v2d_dir from v2d_path (NUL-terminated at n): everything before its
+// last '/' ("/" for a file in the root), or "." for a bare name.
+fn v2d_dirof(n: u64) -> u64 {
+    let cut = 4096;
+    let i = 0;
+    while i < n && i < 4095 fuel 4095 {
+        if v2d_path[i] == '/' {
+            cut = i;
+        }
+        i = i + 1;
+    }
+    if cut == 4096 {
+        v2d_dir[0] = '.';
+        v2d_dir[1] = 0;
+        return 0;
+    }
+    if cut == 0 {
+        cut = 1;
+    }
+    let j = 0;
+    while j < cut && j < 4095 fuel 4095 {
+        v2d_dir[j] = v2d_path[j];
+        j = j + 1;
+    }
+    if cut < 4096 {
+        v2d_dir[cut] = 0;
+    }
+    return 0;
+}
+
+// fsync of v2d_path's directory (open O_RDONLY | O_DIRECTORY | O_CLOEXEC,
+// fsync, close), so a file just created keeps its name across a power
+// loss: 0, or 1.
+fn v2d_dsync(n: u64) -> u64 {
+    v2d_dirof(n);
+    let dfd = syscall6(2, bufaddr(v2d_dir), 589824, 0, 0, 0, 0);
+    if slt(dfd, 0) == 1 {
+        return 1;
+    }
+    let rc = 0;
+    if syscall6(74, dfd, 0, 0, 0, 0, 0) != 0 {
+        rc = 1;
+    }
+    syscall6(3, dfd, 0, 0, 0, 0, 0);
+    return rc;
+}
+
+// create 1: make the file when it is missing (v2_create); else 7 (also
+// when an empty file's directory cannot be fsynced).
 @span(path, 4096) fn v2d_open(path: u64, create: u64) -> u64 {
     if v2d_isopen == 1 {
         return 6;
@@ -79,7 +130,12 @@ world v2_file_os { disk: v2d_open_fd, v2d_grow_fd, v2d_pread1, v2d_pwrite1, v2d_
         let c = load8(path + i);
         v2d_path[i] = c;
         if c == 0 {
-            return v2d_open_fd(create & 1);
+            let rc = v2d_open_fd(create & 1);
+            if rc == 1 && v2d_dsync(i) != 0 {
+                v2d_close();
+                return 7;
+            }
+            return rc;
         }
         i = i + 1;
     }
