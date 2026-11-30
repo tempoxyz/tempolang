@@ -268,6 +268,11 @@ fn tvc_effeq() -> u64 {
                 return 0;
             }
             let na = tvc_ec[x];
+            if k == TVE_SYS && na >= tvc_ec[y] {
+                // a syscall's arguments up to the source's count (the x86
+                // side passes every argument register; tvx/intr.tl)
+                na = tvc_ec[y];
+            }
             if na != tvc_ec[y] || na > TVC_NA {
                 return 0;
             }

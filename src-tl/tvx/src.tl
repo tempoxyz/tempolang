@@ -319,11 +319,8 @@ fn tvs_apply(p: u64, a: u64, b: u64, t: u64) -> u64 {
         return tvt_mul(a, b);
     }
     if p == P_SLASH || p == P_PCT {
-        let k = tvt_kval(b);
-        if tvt_isk(b) && k != 0 && (k & (k - 1)) != 0 {
-            tvs_stop(TSR_DIV);
-            return 0;
-        }
+        // a constant divisor: tl0c's multiply sequences meet UDIV through
+        // tvx/intr.tl's rewrites
         if tvs_trap(tvt_eq(b, tvt_k(0)), t) {
             return 0;
         }
@@ -991,6 +988,10 @@ fn tvs_span(f: u64, inl: u64, cb: u64) -> u64 {
         let v = tvs_bufaddr();
         tvs_wantp(P_RP);
         return v;
+    }
+    // system intrinsics, call2, prefetch (tvx/intr.tl)
+    if tvi_src(dep - 1, s, lp) {
+        return tvi_res;
     }
     let ok = s == S_EXIT || s == S_WADD || s == S_WSUB || s == S_WMUL || s == S_SAR || s == S_SLT || s == S_NEG || s == S_NOT || s == S_ROTL || s == S_ROTR || s == S_BSWAP || s == S_MULHI || s == S_LOAD8 || s == S_LOAD32 || s == S_LOAD64 || s == S_STORE8 || s == S_STORE32 || s == S_STORE64;
     if ok == 0 {
