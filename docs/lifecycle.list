@@ -79,6 +79,15 @@ src-tl/store/v2_wal.tl v2b_root store
 src-tl/store/v2_wal.tl v2b_log store
 src-tl/store/v2_wal.tl v2b_sync store
 src-tl/store/v2_wal.tl v2b_apply store
+src-tl/store/v2_merge.tl v2m_plan store
+src-tl/store/v2_merge.tl v2m_write store
+src-tl/store/v2_merge.tl v2m_sync store
+src-tl/store/v2_merge.tl v2m_flip store
+src-tl/store/v2_merge.tl v2m_done store
+src-tl/store/v2_wal.tl v2w_open store
+src-tl/store/v2.tl v2_load_chain store
+src-tl/store/v2.tl v2_sb_write store
+src-tl/store/v2_wal.tl v2w_close store
 # xe: intake, admission, the block
 src-tl/exec/gas.tl gas_set_fork xe
 src-tl/xe/xe_in.tl xin_pub_facts xe
@@ -99,3 +108,5 @@ src-tl/consensus/certs.tl cct_keep consensus
 src-tl/consensus/simplex.tl sx_vote_notarize consensus
 src-tl/consensus/simplex.tl sx_vote_nullify consensus
 src-tl/consensus/simplex.tl sx_vote_finalize consensus
+src-tl/consensus/simplex.tl sx_parent_ok consensus
+src-tl/consensus/simplex.tl sx_node_verify consensus

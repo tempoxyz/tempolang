@@ -1616,7 +1616,7 @@ holds each rule's reject_X and the ok_X shapes (run from
 src-tl/tests/units.run). `tlc check0` ends with "sessions: ..." when the
 program declares one.
 
-Lifecycle ratchet: lifecycle >= 44 functions typed of docs/lifecycle.list
+Lifecycle ratchet: lifecycle >= 51 functions typed of docs/lifecycle.list
 (scripts/meter.d/lifecycle.sh; docs/TYPESTATE.md, "Lifecycle coverage": a
 step of the transaction and block path that a session or a sealed or minted
 declaration names, or whose signature takes or returns a session state, a
@@ -2492,15 +2492,17 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 60.5% of src-tl function lines.
 
-Halt ratchet: halts_input <= 4598 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
+Halt ratchet: halts_input <= 4600 sites (calls of exit, of a raw exit syscall or of a `fn ... -> !` in node/, store/, exec/, xe/, net/, consensus/, proto/, crypto/, lib/ and world/; scripts/meter.d/halts.sh, checked by scripts/meter.sh --check and --halts). It only goes down.
 
 Raised from 4593 to 4599 when node/pipe_cand.tl's ppc_stop was declared `-> !` (rule 225: it never returns, it calls vd_die): its six calls stop the pipelined validator when JOURNAL.cand's contents are unknown (a failed fdatasync, cut, open or directory sync), the vote journal's policy (journal_persist); they are I/O failures, not refusals of a peer's input, and no halt site was added elsewhere. Lowered to 4598 when node/codec.tl's dec_txl_gaslim (added by #786) returned its does-not-fit value for a slot outside the pool instead of halting.
 
+Raised from 4598 to 4600 when a failed fdatasync of the block store stops the validator: vg_commit's vd_die(66) before the state commit (node/val_glue.tl) and ppc_drop's ppc_stop(11) before JOURNAL.cand is emptied (node/pipe_cand.tl), the same policy as the vote journal; after a failed fdatasync the kernel may have dropped the pages, so a retry cannot make the blocks durable.
+
 Lowered to 60.5% when halts became counted sites and "checked" came to mean no trap and no halt ("Halts are counted sites"): 268,584 of 440,695 function lines checked (60.9%, from 97.9%), 163,176 (37.0%) in functions that can stop the process (5,110 functions, 9,808 halt sites, 4,614 of them input-facing).
 
-Trusted ratchet: trusted <= 1075 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 1069 functions under src-tl (scripts/meter.d/trusted.sh; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
-Trusted lines ratchet: trusted_lines <= 8677 function lines of @trusted functions under src-tl (the same).
+Trusted lines ratchet: trusted_lines <= 8561 function lines of @trusted functions under src-tl (the same).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
@@ -2510,9 +2512,9 @@ Raised from 36 to 43 for the shared-memory intrinsics: mfence(), pause(), rdtsc(
 
 Raised from 43 to 44 for fence_sl(): lock or qword [rsp], 0, the store-before-load order on write-back memory; its test is tests/tl0 fence_sl (the store-buffering litmus over two processes).
 
-Crypto lane ratchet: crypto_trusted <= 130 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
+Crypto lane ratchet: crypto_trusted <= 124 functions, and Crypto lines ratchet below (scripts/meter.d/cryptolane.sh: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
 
-Crypto lines ratchet: crypto_trusted_lines <= 2566 function lines of @trusted functions in src-tl/crypto.
+Crypto lines ratchet: crypto_trusted_lines <= 2450 function lines of @trusted functions in src-tl/crypto.
 
 Ratchet: constant time >= 1956 secret-handling functions in the crypto, consensus and transport programs and the node's validator, validator_xe and follower programs (the BLS threshold share and the DKG's secrets declared, the secp256k1 key followed into the nonce derivation; 1571 before), each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
 
@@ -2724,7 +2726,7 @@ Enum share ratchet: enum_share >= 976 tenths of a percent of the kind comparison
 
 Kinds escape ratchet: kinds_escapes <= 10 files under those directories marked @kinds("why") (it only goes down).
 
-Schedule ratchet: builtin_scheds <= 6 calls of imp_sched_builtin outside node/import.tl (scripts/meter.d/kinds.sh: each runs a chain id's built-in fork schedule on purpose; it only goes down).
+Schedule ratchet: builtin_scheds <= 7 calls of imp_sched_builtin outside node/import.tl (scripts/meter.d/kinds.sh: each runs a chain id's built-in fork schedule on purpose, the seventh the model checker's TL_PAR harness, src-tl/tests/mc_px.tl; it only goes down).
 
 Class meters. Every meter but checked, legacy and trusted is a file of its
 own, `scripts/meter.d/NAME.sh` (determinism is `det.sh`), so a class adds
@@ -3201,12 +3203,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/sha256.tl` | `sha256_update` | streams len caller bytes at addr through s2blk; s2_fill < 64 between calls (sha256_init zeroes it, each call leaves it below 64) |
 | `src-tl/crypto/sha256.tl` | `sha256_final` | pads s2blk from s2_fill < 64 (kept by sha256_init and sha256_update) and writes s2out |
 | `src-tl/crypto/sha256_shani.tl` | `sha256_use_x86` | JIT code emission (x86_jit.tl's xj_sha256_build) and its 512-byte state, allocated once; arena_alloc halts when the arena is full |
-| `src-tl/crypto/x25519.tl` | `ct_x2_carry` | limb carry: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f |
-| `src-tl/crypto/x25519.tl` | `ct_x2_add` | limb add: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f |
-| `src-tl/crypto/x25519.tl` | `ct_x2_sub` | limb sub: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f |
-| `src-tl/crypto/x25519.tl` | `ct_x2_mul` | limb mul: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f |
-| `src-tl/crypto/x25519.tl` | `ct_x2_mul_a24` | limb mul by 121665: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f |
-| `src-tl/crypto/x25519.tl` | `ct_x2_tobytes` | limb carry and freeze; out is the caller's 32 bytes: limbs below 2^26 after every op keep each sum below 2^61 (header), which intervals cannot carry through x2_f |
 | `src-tl/crypto/x86_jit.tl` | `xj_b` | stores one byte at xj_pos in the JIT buffer xj_code (the 64 KiB page xj_begin maps); xj_pos is that page's fill counter, @capacity(XJ_PAGE, trusted) |
 | `src-tl/crypto/x86_jit.tl` | `xj_begin` | mmap(2) of a fresh XJ_PAGE-byte page for the function being built; xj_pos restarts at 0 in it |
 | `src-tl/crypto/x86_jit.tl` | `xj_end` | mprotect(2) of the XJ_PAGE-byte page xj_begin mapped to read+exec |
@@ -7169,7 +7165,7 @@ call's arguments run first). Like @effect it runs over every function,
 np_cold_skip: from T4 the static warm charge is paid before the cold check,
 and `@after(vt_node_finalized)` on val_glue.tl vg_fline, the F line's head
 (#159: the line is printed after the commit; vg_commit counts as the
-commit, so its halting branch does not return before it). A function an
+commit, so its halting branch does not return before it), and `@after(bs_durable)` on val_glue.tl vg_fin_state (vg_commit's state commit) and pipe_cand.tl ppc_drop (JOURNAL.cand emptied): the block store is drained and fdatasync'd before either. A function an
 attribute names gets no spans inferred from its callers, so name one with
 its own `@span` (vt_node_finalized) rather than one that relies on them
 (vg_commit). Tests: `tests/safety/ok_after` and `reject_after_{branch,loop,short,order,name}`.
@@ -10501,6 +10497,116 @@ the source):
 | `src-tl/xe/xe_x3.tl` | `x3_order` | `rx3_ref` | `rx3_abs` |
 | `src-tl/xe/xe_x3.tl` | `x3_after` | `rx3_ref` | `rx3_abs` |
 <!-- refines:end -->
+
+### Concurrency: model checking the real code
+
+The engine's processes share memory with plain loads and stores, fences and
+futexes (xe_sys.tl's rule: every shared word has one writer; a sleep/wake
+handshake fences between the flag store and the word load on both sides).
+No type or local check decides whether such a protocol loses a wake, races
+on a payload, deadlocks or gives a result that depends on the schedule, so
+`mc` (src-tl/tests/mc.tl) model-checks the protocols' real code:
+
+- tests/conc/inst.pl copies a protocol's source file with every load64,
+  store64, load8 and store8 turned into a hook, and xo_fence, xo_sfence,
+  xo_wait, xo_wake, raw futex syscalls, sched_yield, nanosleep, xo_tsc and
+  xo_now into theirs, each carrying its own line (every line stays where it
+  was, so a report names the real file's line). Outside a run, or on memory
+  the harness did not register as shared, a hook is the raw access.
+- A harness (src-tl/tests/mc_NAME.tl, its list tests/conc/NAME.files) sets
+  the protocol's shared regions up with the real code in a run root,
+  registers them (synchronization words; payload, checked for races; words
+  whose writer changes through synchronization; counters nobody
+  synchronizes on), and forks participants that call the real entry points
+  on a small workload. Where a file does not link alone (node/import.tl,
+  state_disk3_stx.tl, state_disk3_par.tl) the list keeps the named
+  functions at their own lines and blanks the rest, so the harness runs their
+  current text; the shims are edit lines that keep every line in place, and
+  guard edits stop the build when a step the harness copies is gone. Two
+  retired disk2 protocols are models of their code from git history
+  (src-tl/tests/mc_model_v2r.tl, mc_model_attach.tl).
+- One participant runs at a time. A load of a shared word, a futex wait and
+  a futex wake are scheduling points; a store enters its process's store
+  buffer (x86-TSO: FIFO, loads forward from their own buffer, a fence or a
+  futex call drains it) and reaches memory when the schedule picks that
+  buffer's flusher. The explorer runs every schedule with at most PB
+  preemptions (CHESS's bound: a switch away from an agent that could go
+  on), depth first, replaying each prefix in a fresh fork; several explorers
+  split a case's schedules by their first deviation. A participant can be
+  made to die at a chosen point (mc_die), so a protocol's recovery from a
+  dead sibling is explored too.
+- A run fails on a deadlock (no agent can move and a participant has not
+  finished: with futex timeouts off, a lost wake is one; the report names
+  the sleeper's line and the store whose wake never came), a race (two
+  accesses to a payload word, one a write, not ordered by happens-before:
+  program order, a load of a synchronization word reading a flushed store,
+  a wake to the woken, a reaped death to the reaper; vector clocks), two
+  writers of a word, the harness's own check, a participant's halt, a result
+  that differs between two complete schedules (schedule independence), or a
+  run past 16,384 points (a livelock). A protocol that leans on its futex
+  timeouts by design runs with the backstop on: a wait may time out when
+  nothing else can move.
+
+What tests/conc covers (tests/conc/cases, run by tests/conc/run.sh and
+scripts/test.sh GROUP=conc), every case exhaustive up to its bound (PB 1-3,
+2-4 participants, 1-4 items or blocks):
+
+| protocol | harness | properties | planted bugs and corpus bugs it rejects |
+|---|---|---|---|
+| xe_ring's SPSC ring, byte arena, flat and central barriers, xq_bstep (xe/xe_ring.tl) | mc_xq | no lost wake with timeouts off, payload race-free, one writer per word, entries in order | its 3 canaries; its 3 fences removed (xq_kick, xq_barrive, the central release): lost wakes |
+| xe_pool's control page (xe/xe_pool.tl) | mc_xh | no lost wake (the wakers' fences carry it; the waiter's is redundant), one writer, step payload race-free | bugrev/xh_wake_nofence, xh_mark_nofence |
+| xe_par's sharded block (xe/xe_par.tl over xe_pool and xe_kern's seen table) | mc_xy | data-race freedom under the barriers' happens-before; the block's result (return, result cells, digest, state, seen cells) the same in every schedule; equal to xe_ser_block's (seen compared logically) or the flag with the state unchanged | bugrev/xy_def1_early (race), xy_insert_first (differs from serial); tests/xe_par's 3 mutants |
+| xe_topo's shard pool, start gate, stop and supervisor (xe/xe_topo.tl) | mc_xtopo | xn_wait1/xn_post's Dekker pair loses no wake, every role dying handled, one writer | bugrev/xn_post_fence |
+| xe_stage's waits (xe/xe_stage.tl, no caller yet) | mc_xstage | with the proposed fix: no lost wake, no slot reused early | today: two waits woken only by their 1 ms timeout and a slot reused after a drop (must-fail cases) |
+| xe_seal's root helper (xe/xe_seal.tl) | mc_xseal | no lost wake, the answer ordered after the root, a dead helper survived | bugrev/xsl_answer_early |
+| r3's rings, close session (p1, barrier, p2, p3), root handoff, warm-up and stop (store/r3.tl) | mc_r3 | roots equal the inline engine's in every schedule, records and exports race-free, one producer | bugrev/r3_fork_mc (r3fork); 6 planted orders; 4 waits woken only by their timeout today (r3fix.files carries the fix) |
+| disk3's record table: one writer, forked readers (store/v3_rt.tl) | mc_v3 | every value a reader takes is the committed state at its pinned epoch; one writer; a forked child stays off the write paths | bugrev/mc_v3_miss_store_ahead (d3rd), mc_v3_fork_fill (d3fill), mc_v3_own_write (d3write); 8 reader canaries, 3 publication-order mutants |
+| disk3's stager and r3's restart under it (node/state_disk3_stx.tl, store/v2_merge.tl) | mc_d3x | never two flips from one base generation, at most one merge at a time, every finalized entry in the pages at the new workers' fork | bugrev/d3x_r3_merge_inflight_mc (r3bound); 2 waits woken only by their timeout today |
+| disk3's verifier workers (node/state_disk3_par.tl) | mc_d3w | a kept base holds exactly the hand's bytes; a kept block read no commit made after its hand | 7 planted check removals |
+| xe's forked fill reader and the block store's writer (node/state_disk3_xe.tl, net/bstore.tl) | mc_fv, mc_bs | requests and entries race-free | stop wakes woken only by their timeout (must-fail cases; fixes in fv_m_fix, bs_m_fix) |
+| TL_PAR's publish/nap, imp_px_bar, the phase marks, TL_PARX's phase-1 words, the warm-build mailbox (node/import.tl, exec/par_ahead.tl) | mc_px | the committer gives up a dead worker's records and never naps after; a fallback for every transaction given up pending (#654); one writer per barrier word | bugrev/mc_parx_sibling_654, mc_parx_push_654 (#654), mc_px_given_up, mc_wm_stale_done; the warm-build post's check-then-act (two posters race: must-fail case) |
+| disk2's root workers and attach (retired; models from git history) | mc_model_v2r, mc_model_attach | own regions: results are f(own jobs); bump-and-flip: a reader's copy is whole | bugrev/sealer_shared_regions_mc, attach_inplace_mc |
+
+Findings (each a must-fail case today with the fix's variant passing with
+timeouts off; fixes land separately): r3_stop sleeps out a 1 ms timeout on
+almost every stop of stager-forked workers (C_GONE is stored without a
+wake); r3_warm_wait has no waker (1 ms a check); r3_wait_all and
+r3_wait_p3 sleep on a second read of their word (a store between the check
+and that read is slept through until the 0.2 ms timeout); the stager loop
+checks R3REQ, then sleeps on PUT, which a restart request does not change
+(up to 100 ms on the close that restarts r3); d3x_r3_request reads ACK twice
+(1 ms); xe_stage's two waits sleep on the wrong word and a slot is reused
+after a drop; the fv reader's and the block-store writer's stop wake their
+word without changing it (2 ms and 1 ms, test paths); imp_wm_hand's holder
+check is a load, then the post's stores, so the validator and its
+speculative child can both post one generation (two committers on one set of
+headers); TL_PAR's publish/nap is an unfenced Dekker pair whose lost wake
+costs one PX_NAP_NS nap (by design; a hardware litmus saw none in 1.7M
+naps); xe_pool's leader waits forever on a worker that died (xe_par is
+linked only by tests and a bench). Redundant: xq_sleep's, xh_until's and
+xn_wait1's waiter-side fences (the futex syscall drains the store buffer
+before it compares the word).
+
+The rule, on by default: every function under src-tl (but src-tl/tests)
+that makes a futex call (tests/conc/futex_fns.sh: xo_wait, xo_wake, a raw
+futex syscall or a futex wrapper's call) is model-checked
+(tests/conc/covered.txt, which run.sh COV=1 checks against the lines the
+passing cases reach) or carries an escape with its reason in
+tests/conc/unmodeled.txt. `scripts/meter.sh` (its plugin scripts/meter.d/conc.sh) prints "concurrency: F
+futex functions, M model-checked, U unmodeled, N unlisted; H harnesses" and
+meter conc_checked, and `--check` fails on an unlisted one or when M drops below the ratchet.
+
+Concurrency ratchet: conc_checked >= 48 futex functions model-checked (tests/conc/covered.txt; scripts/meter.d/conc.sh, scripts/meter.sh --check; it only goes up).
+
+What it rests on: the bound (PB preemptions, the workloads' sizes; no case
+is unbounded), x86-TSO as the memory model (non-temporal stores' weaker
+order is not modelled: xo_ntcpy is plain stores), the harness's
+registration of which words are shared and which are payload, the code
+between two hooks running as one step (one process runs at a time and only
+hooked accesses touch shared memory), and, where a harness models a side
+(a worker's run of a transaction, the v2 store, the export ring), that model.
+It adds no code to any shipped build: only the instrumented copies in test
+builds change, so the follower and validator ELFs are byte-identical.
 
 ### Node scorecard
 

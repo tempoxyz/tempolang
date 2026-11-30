@@ -614,8 +614,10 @@ fn v2m_abort(code: u64) -> ! {
     return v2_halt(code);
 }
 
-// Every live trie's TT pages clean: the child writes the dirty ones.
-fn v2m_tt_clean() -> u64 {
+// Every live trie's TT pages clean: the child writes the dirty ones. Only
+// in the parent after the fork (a child forked after it would write none
+// of the pages changed since the last merge: 132 before v2m_fork).
+@after(v2m_fork) fn v2m_tt_clean() -> u64 {
     let t = 0;
     while t < v2_ntr && t < V2_TCAP fuel V2_TCAP {
         let r = v2_trp(t);
@@ -1029,8 +1031,10 @@ fn v2m_parse() -> u64 {
 }
 
 // The superblock the reaped child flipped to, adopted (see the section's
-// header): 0, or 4 when it is not there or does not parse.
-fn v2m_adopt() -> u64 {
+// header): 0, or 4 when it is not there or does not parse. Only after the
+// child is reaped (v2m_reap): a child still running may not have flipped
+// the superblock, or be writing its pages (132 otherwise).
+@after(v2m_reap) fn v2m_adopt() -> u64 {
     let g = wadd(v2m_gfork, 1);
     let sb = bufaddr(v2m_sb);
     if v2d_read((g % 2) * 4096, sb, 4096) != 0 || v2_sb_ok(sb) == 0 {

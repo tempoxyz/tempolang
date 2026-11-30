@@ -444,6 +444,12 @@ fn bs_sys_trunc(fd: u64, off: u64) -> u64 {
     nm_cp(NM_OP_TRUNC);
     return 0;
 }
+// net/bstore.tl's bs_durable (the block store drained and fdatasync'd),
+// which pipe_cand's ppc_drop is @after: the model assumes finalized blocks
+// durable (P3's caveat), so it has nothing to do here.
+fn bs_durable() -> u64 {
+    return 0;
+}
 fn sk_read_exact(fd: u64, buf: u64, n: u64, ms: u64) -> u64 {
     if fd != NM_RFD || nm_fn > NM_FMAX || nm_rpos > nm_fn || n > nm_fn - nm_rpos {
         return 1;
