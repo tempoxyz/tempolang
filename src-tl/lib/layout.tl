@@ -43,6 +43,10 @@
 //                   caps with room to spare, at most node/rpc_pool.tl's
 //                   PL_N and at most what m/8 holds at its bytes a slot
 //                   (ly_slots; pl_init prints it, "pool: ...")
+//   net senders     (f - R)/4, 1 to 16, at most ceil(p/4) and p for p
+//                   other members (ly_nsend; R the hot roles, 3, less the
+//                   cores already reserved, which f excludes)
+//                                        (net/peers.tl, TL_NSEND_N)
 // xe's roles (xe/xe_topo.tl) and the L3 of any CPU (ly_l3) come from here
 // too.
 
@@ -72,7 +76,8 @@ const LY_VSW = 7;              // block-verify sender workers (node/voter.tl; TL
 const LY_RCW = 8;              // sender recovery workers (node/propose.tl; the W line)
 const LY_PIPE = 9;             // pipelined verifier forks (drivers/node_follow.tl; the O line)
 const LY_BSW = 10;             // the block-store writer, 0 or 1 (net/bstore.tl; TL_BS_W)
-const LY_NP = 11;
+const LY_NSEND = 11;           // network sender processes (net/peers.tl np_nq_start; TL_NSEND_N)
+const LY_NP = 12;
 
 // memory budgets (ly_budget, ly_mem_use), MiB
 const LY_M_D3TAB = 0;          // disk3's record table (node/state_disk3.tl; TL_V3_RT_MIB)
@@ -96,7 +101,7 @@ var ly_rcpu: [u64; 4];         // each hot role's CPU, LY_NONE when none
 var ly_rcore: [u64; 4];        // its core
 var ly_nr: u64;                // cores reserved
 var ly_l3l: u64;               // the leader's L3
-var ly_act: [u64; 11];         // a pool's count as used, plus 1 (0: not started)
+var ly_act: [u64; 12];         // a pool's count as used, plus 1 (0: not started)
 var ly_mact: [u64; 1];         // a memory budget as used (MiB), plus 1 (0: not set)
 
 // ---- probing ---------------------------------------------------------------
@@ -662,7 +667,47 @@ fn ly_count(p: u64) -> u64 {
         }
         return 0;
     }
+    if p == LY_NSEND {
+        return ly_nsend(0);
+    }
     return 1;
+}
+
+// The network senders for p other members (0: no member cap; docs/engine/
+// sender.md, "Sizing"): one per LY_NS_K pool CPUs beyond the hot roles
+// (the consensus thread, the leader and the sealer: LY_NS_RES, less the
+// cores ly_hot reserved, which the pool's CPUs already exclude), and no
+// more than one per LY_NS_M members, rounded up; at least 1, at most p
+// and 16 (net/peers.tl NQ_SMAX). A member costs its sender ~0.12 us/tx of
+// seal and write (AWS: 0.37 us/tx for 3 members), so LY_NS_M members are
+// ~0.5 us/tx, half a core at 1M tx/s (est.); more senders than that only
+// add wake-ups (each sleeps between entries).
+const LY_NS_RES = 3;
+const LY_NS_K = 4;
+const LY_NS_M = 4;
+fn ly_nsend(p: u64) -> u64 {
+    let f = ly_pool();
+    let r = 0;
+    if ly_nr < LY_NS_RES {
+        r = LY_NS_RES - ly_nr;
+    }
+    let s = 1;
+    if f > r {
+        s = (f - r) / LY_NS_K;
+    }
+    if p > 0 {
+        let w = p / LY_NS_M;
+        if p % LY_NS_M != 0 {
+            w = wadd(w, 1);
+        }
+        if s > w {
+            s = w;
+        }
+        if s > p {
+            s = p;
+        }
+    }
+    return ly_clamp(s, 1, 16);
 }
 
 // r3's workers in the in-memory node when each costs mib MiB of the
@@ -897,7 +942,7 @@ fn ly_pin(r: u64) -> u64 {
 
 var ly_ob: [u8; 512];
 var ly_on: u64;
-var ly_k: [u8; 144] = "layout: cpus= cores= l3= quota= mem= leader= adm= seal= pool= front= adms= r3= r3d3= v2root= v2imp= par= vsw= rcw= pipe= bsw= d3tab=";
+var ly_k: [u8; 144] = "layout: cpus= cores= l3= quota= mem= leader= adm= seal= pool= front= adms= r3= r3d3= v2root= v2imp= par= vsw= rcw= pipe= bsw= nsend= d3tab=";
 
 @total fn ly_oc(c: u64) -> u64 {
     if ly_on < 511 {
@@ -1034,7 +1079,7 @@ fn ly_report_to(fd: u64) -> u64 {
     ly_label(8);
     ly_omask();
     let p = 0;
-    while p < LY_NP fuel 11 {
+    while p < LY_NP fuel 12 {
         ly_label(9 + p);
         ly_opool(p);
         p = p + 1;
