@@ -46,7 +46,8 @@
 //   pubarg   an argument in a callee's "// ct-public: ..." position is not
 //            S (ctlint's contract: the callee's loop bounds and addresses
 //            depend on it)
-//   pubfn    no caller passes an S or P argument to a ct-public-fn function
+//   pubfn    no call passes an S or P argument to a ct-public-fn function
+//            (reported at the call)
 // Escapes, each counted in the summary line:
 //   // ct-declassify: why   before a let, an assignment or a return: the
 //                           value is published on purpose (a tag check's
@@ -6565,6 +6566,22 @@ fn tt_rule_at(t: u64) -> u64 {
             }
         } else if tt_is_fn(s) {
             let g = sf_fn_of(s);
+            if tt_pfn[g] != 0 {
+                // pubfn at the call that passes the secret (its scratch
+                // state, the pseudo-parameters, is what the escape covers)
+                tt_args(t + 1);
+                let k = 0;
+                let bad = 0;
+                while k < tt_na && k < tt_npf[g] && k < CT_NP fuel CT_NP {
+                    if tt_sec(tt_as[k] | tt_ap[k]) {
+                        bad = 1;
+                    }
+                    k = k + 1;
+                }
+                if bad != 0 {
+                    tt_viol(t, CT_R_PUBFN);
+                }
+            }
             let pm = tt_pubm[g];
             if pm != 0 {
                 tt_args(t + 1);
@@ -6763,12 +6780,7 @@ fn tt_run() -> u64 {
     i = 0;
     while i < n fuel MAX_FN {
         if tt_pfn[i] != 0 && tt_insc[i] != 0 {
-            tt_begin(i);
-            // (its parameters: the scratch state it opens is what the
-            // escape covers)
-            if (tt_cx[i] & tt_ones(wmul(2, tt_npf[i])) & (CT_C - 1)) != 0 {
-                tt_viol(sf_ft(i), CT_R_PUBFN);
-            }
+            // (pubfn is checked at its callers' calls: tt_rule_at)
             tt_npfn = tt_inc(tt_npfn);
         }
         let harn = tt_insc[i] == 0;

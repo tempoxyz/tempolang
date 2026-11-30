@@ -141,6 +141,7 @@ var ep_pathn: u64;          // the byte length of the last ep_path string
 }
 
 // -1 / 0 / 1 as 0 / 1 / 2 for a < b, a == b, a > b over n bytes.
+// ct-public-fn: compares public bytes: it returns at the first byte that differs
 @halts("unreviewed") @span(a, n, b, n) fn ep_cmp(a: u64, b: u64, n: u64) -> u64 {
     // past 4096 bytes the loop ran out of fuel (trapped) unless the bytes
     // differ earlier: compare the first 4096 and halt where it trapped
@@ -162,6 +163,7 @@ var ep_pathn: u64;          // the byte length of the last ep_path string
     return 1;
 }
 
+// ct-public-fn: compares public bytes: ep_cmp returns at the first byte that differs
 @total @span(a, n, b, n) fn ep_eq(a: u64, b: u64, n: u64) -> u64 {
     if ep_cmp(a, b, n) == 1 {
         return 1;

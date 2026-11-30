@@ -2512,7 +2512,7 @@ Crypto lane ratchet: crypto_trusted <= 132 functions, and Crypto lines ratchet b
 
 Crypto lines ratchet: crypto_trusted_lines <= 2575 function lines of @trusted functions in src-tl/crypto.
 
-Ratchet: constant time >= 1571 secret-handling functions in the crypto, consensus and transport programs and the node's validator, validator_xe and follower programs, each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
+Ratchet: constant time >= 1860 secret-handling functions in the crypto, consensus and transport programs and the node's validator, validator_xe and follower programs (the BLS threshold share and the DKG's secrets declared; 1571 before), each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
 
 Ratchet: x86 unattributed jumps <= 0 in the validator's whole program, 0 in the 21 programs (tests/crypto/ctlint/run.sh: a conditional jump of a secret-handling function whose target no cost event names, not an if, loop, && or || of its source, is a ctx86 violation; the 7 memo hit tests gens.tl puts at the entry of hd_ftg_ring and hd_ftg_vt left the secret-handling set once cttaint followed the hash state per call tree; it only goes down).
 
@@ -2577,6 +2577,38 @@ gains nothing over one flag and is one. An array store's index that names an
 effect for them together, so a caller that names a slot for any of them
 names where it stores.
 
+`@slots` regions are scratch state the same way, followed per slot through
+slot parameters: the BLS scalar multiplications, inversions, hash to curve
+and pairing share regions such as SM_T, T_G1, T2M and T_CODEC between
+signing with the share and verifying, and a region carries no program-wide
+flag. Each function has, per slot parameter (the first 8), the slot offsets
+it overwrites on every path and those it may read before overwriting them;
+the base case is `A[B * W + c]` (W the one width every index of the slot
+array scales its slots by, fe's NL limbs; a bounded remainder may follow,
+`fe[a * NL + j / 8]` under `@pre(j < 48)`): a read of slot B + c / W's limbs or
+a write of limb c % W, every limb written at one block level overwriting
+the slot. A call's argument B + c (through let-once locals and the
+counters of loops walked once per iteration, at most 64 iterations) reads
+the callee's offsets moved by c and then overwrites its overwritten ones;
+a call whose constant arguments bound the callee's loops uses the callee
+walked with them bound (ct_g1_lookup's `ct_sm_lookup_tl(d, t, b, 16, 3)`).
+A region of at most 256 slots is killed when every slot is overwritten at
+one block level or on every arm of an if, and a callee's opens pass up per
+slot, less what the caller overwrote first. Kills on success hold after
+`if f(..) == 0 { return; }` (dk_g2_in overwrites its slot unless it fails),
+and through `return f(..)`. Forwarders without `@slots` (consensus/verify.tl's
+cwx_ calls) pass their parameters' slots on. The JIT dispatches
+(`while j < on fuel 1 { call2 } while j < 1 fuel 1 { tl0 }` and
+`if on { call2; return; }`) are walked as their tl0 twin, under the JIT
+assumption below. Parts of a region overlap: a store into one marks every
+region it overlaps. A region's name is a slot number, never secret, and an
+address's multiplied terms are offsets, not bases. tests/crypto/ctlint/ctslot.tl
+plants a read before the overwrite, a partial slot, a partial limb, an
+overwrite on one arm and a part's slot read through its region, beside the
+overwrites that make them public. The summary line counts the regions
+followed (slots), the dispatches walked as their twin (twins) and the loops
+walked per iteration (unrolled).
+
 Escapes are explicit and counted in each program's summary line:
 `// ct-declassify: why` (a published value: a tag check's verdict, a
 record's plaintext the protocol treats as public, a ciphertext or MAC on
@@ -2596,23 +2628,31 @@ programs of src-tl/tests/crypto_ctx86.run (the crypto drivers, the
 consensus validator build sx_validator, the transport net_stream, the
 devp2p client net_rlpx and its key files net_dpeers, net_echo) and on the node's whole programs: the validator
 (scripts/node-devnet/build-validator.sh KEEP_SRC, which keeps the `// ct-`
-lines), the validator over xe (STATE_FILES=xe) and the follower: 1571
+lines), the validator over xe (STATE_FILES=xe) and the follower: 1860
 secret-handling functions, every one proven at source and at x86 (the
-ratchet above; 319 of them in the validator, where the flow-insensitive
+ratchet above; 438 of them in the validator (319 before the share was declared), where the flow-insensitive
 pass of before flagged 14,219 sites through the hash state signing and
 public code share), about 11 s per node program. tests/crypto/ctlint/cttbad.tl
-plants every rule once and ctsbad.tl every way a scratch read stays
+plants every rule once, ctslot.tl the `@slots` regions' and ctsbad.tl every way a scratch read stays
 secret (a stale state, a kill on one path, a partial or breakable
 overwrite, a read through a parameter) beside the kills that make it
 public; tests/bugrev ct_* put back eleven timing bugs (the variable-time
 ECIES multiplication on the node key that 11beed37 removed, early-exit tag
 and MAC compares, ladder branches on scalar bits, secret table indexes and
-loop bounds) and cttaint rejects each on its line. The BLS threshold share
-(consensus/sign.tl, dkg.tl) is not declared yet: its G1/G2 scratch slots
-(`@slots` consts such as SM_T, T_G1, T2M) are shared with the public
-pairing and carry one flag each, so declaring it flags the consensus code
-by the thousand; slots need the kills above (per slot, through slot
-parameters) first.
+loop bounds; ct_dk_scalar_ok the DKG's share range check, ct_sm_lookup_index
+a share-digit table read) and cttaint rejects each on its line. The BLS
+threshold share is declared at consensus/sign.tl's cws_set_share, the DKG's
+secrets at dk_take's and dk_deal_start's share and the mappings that hold
+shares and the dealing polynomial (dk_priv_m, dk_share_m, dk_dpoly_m,
+dk_dpriv_m, // ct-secret: return); published values are declared where they
+become public (the partial signature's affine point, compressed public keys
+and commitments, a dealt share handed to the transport, a reveal in the
+dealer's log, the share check's verdict), and ct_sm_digits' sm_s words are a
+declared reset. Declaring them found dk_reack comparing a resent dealing's
+share with ep_eq (an early exit at the first differing byte); it compares
+in constant time now. With the flow-insensitive per-program flags of before,
+the share flagged 2,089 sites; per slot it flags none: the validator's
+secret-handling functions went from 319 to 438, every one proven.
 
 What it assumes: x86's integer instructions (mul, adc, shifts) and the
 vector `veq` / `viszero` (straight-line, gen.tl t0_vop) take data-independent
