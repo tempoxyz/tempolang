@@ -65,6 +65,11 @@
 #   T15        1: every fork the genesis leaves unscheduled at time 0 (T14,
 #              T15), as scripts/storage/load.sh's chain (default 0)
 #   VAL_ENV    extra environment for VAL, e.g. "TL_PIPE=1" (default empty)
+#   KEEP_FAIL  h: step 1's pipelined VAL runs with TL_PIPE_FAIL=h
+#              (node/pipe_cand.tl: the first append of block h to
+#              JOURNAL.cand fails as a short write would), and must decline
+#              that proposal (a "P <view> fail 96" line after "node:
+#              candidates fail 7"), never vote it, then keep and finalize h
 #   LONE_HOOK  a script step 1 runs once the lone validator's RPC is up
 #              (args: its RPC port, the run's file prefix, node_keys, node_load,
 #              its pid: the leader of its session)
@@ -528,13 +533,30 @@ xe_check() {
     [ "$zb" -gt 0 ] && ok "$1: TL_XE=4's sealer sealed $zb blocks" || bad "$1: TL_XE=4's sealer sealed no block (x4_blk 0)"
   fi
 }
+# keep_fail_check <name>: with KEEP_FAIL=h, the failed append of block h
+# (node: candidates fail 7, after h's P line: node_propose prints it before
+# the glue keeps the block) declined that proposal (the next P line is
+# "P <view> fail 96"), and h was proposed again, kept and finalized after
+keep_fail_check() {
+  [ -n "${KEEP_FAIL:-}" ] || return 0
+  local m
+  m=$(awk -v h="$KEEP_FAIL" 'NR == FNR { f[$2] = 1; next }
+    /^node: candidates fail 7$/ && !c { c = NR; next }
+    $1 == "P" && c && !n { n = 1; if ($3 == "fail" && $4 == 96) d = 1; next }
+    $1 == "P" && d && $3 + 0 == h && ($4 in f) { fin = 1 }
+    END { print (c > 0), d + 0, fin + 0 }' <(fins "$W/$1.out") "$W/$1.out")
+  if [ "$m" = "1 1 1" ]; then ok "$1: the failed append of block $KEEP_FAIL to JOURNAL.cand declined its proposal (fail 96), then $KEEP_FAIL was kept and finalized"
+  else bad "$1: KEEP_FAIL=$KEEP_FAIL: failed append seen, its proposal declined, $KEEP_FAIL finalized after: $m (want 1 1 1)"; fi
+}
 # ---------------------------------------------------------------- steps
 for s in $STEPS; do case $s in 1|2|3|4) ;; *) die "STEPS: 1 2 3 4" ;; esac; done
 has() { case " $STEPS " in *" $1 "*) return 0 ;; esac; return 1; }
 run_lone() { # run_lone <name>: on a fresh datadir copy, fed until drained
   local n=$1
   cp -a --sparse=always "$W/master-$VAL_STATE" "$W/dd-$n"
-  start "$n" "$VAL" "$VAL_STATE" "$W/dd-$n" $VPORT $SK2 "$D/signing.share" "$VRPC" "$VAL_ENV"
+  local e=$VAL_ENV
+  [ "$n" != lone ] || [ -z "${KEEP_FAIL:-}" ] || e="$e TL_PIPE_FAIL=$KEEP_FAIL"
+  start "$n" "$VAL" "$VAL_STATE" "$W/dd-$n" $VPORT $SK2 "$D/signing.share" "$VRPC" "$e"
   wait_rpc "$n" "$VRPC" || { bad "$n: the validator did not start"; return 1; }
   # LONE_HOOK: a script run with the RPC up (port, the run's file prefix,
   # node_keys, node_load), e.g. tests/xe/in_send.sh's eth_sendRawTransaction calls
@@ -574,7 +596,7 @@ verify_step() { # verify_step <name>: both proofs, over its RPC's chain and over
 if has 1 || has 2; then
   t=$(now_ms)
   echo "== 1. lone validator"
-  if run_lone lone; then collect lone "$VRPC" || :; cadence_check lone; xe_check lone; fi
+  if run_lone lone; then collect lone "$VRPC" || :; cadence_check lone; xe_check lone; keep_fail_check lone; fi
   stop lone
   # a pipelined block finalizes from its kept receipts, never executed again
   # (the PP line's rx=: node/voter.tl vt_n_rx)

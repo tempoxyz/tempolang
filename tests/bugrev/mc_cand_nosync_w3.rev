@@ -4,6 +4,6 @@
 class=out-of-order-state
 fix="w3/restart (fix(node): keep our proposals in JOURNAL.cand before the vote)"
 file=node/pipe_cand.tl
-edit='s/    if sk_bad\(dkx_fdatasync\(ppc_fd\)\) \{\n        ppc_say_fail\(8\);\n        return 0;\n    \}\n//'
+edit='s/    if sk_bad\(dkx_fdatasync\(ppc_fd\)\) \{\n        ppc_stop\(8\);\n        return 0;\n    \}\n//'
 test='sh tests/node_mc/run.sh "$TL0C" 2'
 want='nodemc: P3 violated: path 0 .*the restarted node does not hold it verified'

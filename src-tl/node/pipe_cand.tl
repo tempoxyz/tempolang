@@ -22,6 +22,24 @@
 // one declines (PPC_E_RESTORED) and the voter asks again, now with the
 // parent known to node_propose's epoch checks.
 //
+// A proposal that was not kept is declined, never voted: ppc_keep returns
+// a PpcKept (1 kept, 0 not) and ppc_voted takes it with @pre(k == 1), so
+// the glue must check it (72 otherwise: bugrev/cand_keep_unchecked). A
+// failed append (a short or failed write, or a file that had to be emptied
+// first and was not) is cut back to the last whole record and declined
+// (PPC_E_UNKEPT): the voter
+// asks again on its next step, and a disk that filled up for a moment
+// costs a view, not a vote for a block a restart could not serve. What
+// leaves the file's contents unknown stops the validator (vd_die 65), as
+// the vote journal does after its fdatasync (drivers/sx_validator.tl
+// journal_persist, 42): a failed fdatasync (the kernel may have dropped
+// the dirty pages and cleared the error, so a later fdatasync could
+// succeed with this record's bytes lost and every later record behind a
+// torn one), a failed cut (the torn record stays and hides every later one
+// from the restore), and a file or directory that cannot be opened or
+// synced at the start (the directory is fsync'd once after the open, so a
+// created JOURNAL.cand's entry is durable before its first record is).
+//
 // JOURNAL.cand (JOURNAL: the validator's journal path, argv 6; no file
 // without one), O_APPEND, one record per proposal (little-endian words):
 //   0 magic PPC_MAGIC   8 block length   16 block number   24 digest[32]
@@ -38,8 +56,8 @@
 // unfinalized that long loses older ones).
 // Prints "node: candidates <records> restored <verified> above <tip> cut
 // <bytes>" at the start when the file held any, and "node: candidates fail
-// <code>" when it cannot be opened, read or written (that proposal then
-// goes out unkept, as before this file).
+// <code>" when it cannot be opened, read or written (a proposal not kept
+// is declined; see above for the failures that stop the validator).
 //
 // Test knob (tests/node/pipe_devnet step 4 at fixed points): with
 // TL_PIPE_DIE=<h> and TL_PIPE_DIE_AT=<p>, armed only when JOURNAL.cand was
@@ -54,6 +72,10 @@
 //   4 the next proposal's call on parent h while h is not finalized
 //     (notarized and voted, not finalized: TL_PIPE_TS ahead of the clock
 //     keeps h's certification waiting)
+// and TL_PIPE_FAIL=<h> (armed the same way) fails the first append of
+// block h as a short write would: its header written, its body not, then
+// the failure path (the torn record cut, the proposal declined; the voter's
+// next ask keeps it). tests/node/pipe_devnet KEEP_FAIL=<h> checks that.
 
 @deterministic;
 
@@ -62,12 +84,14 @@ const PPC_MAGIC = 3550048448483970132;   // "TLPCAND1" little-endian
 const PPC_BMAX = 8388608;                // net/bstore.tl BS_BMAX (node/propose.tl PR_CAP)
 const PPC_FMAX = 33554432;               // the file's bytes at most
 const PPC_E_RESTORED = 97;               // vt_propose_code: candidates restored in this call, ask again
+const PPC_E_UNKEPT = 96;                 // vt_propose_code: the proposal could not be kept, declined
 
 var ppc_ready: u64;
 var ppc_fd: u64;                         // JOURNAL.cand (O_WRONLY | O_CREAT | O_APPEND); 0 none
 var ppc_size: u64;                       // its bytes
 var ppc_top: u64;                        // the highest block number it holds, 0 none
 var ppc_path: [u8; 4112];                // JOURNAL.cand, 0-terminated
+var ppc_dir: [u8; 4112];                 // its directory ("." when none), 0-terminated
 var ppc_hdr: [u8; 64];                   // the record ppc_keep appends
 var ppc_rhdr: [u8; 64];                  // the record ppc_restore reads
 var ppc_n_keep: u64;                     // records appended
@@ -84,6 +108,8 @@ var ppc_die_h: u64;                      // TL_PIPE_DIE (armed), 0 off
 var ppc_die_p: u64;                      // TL_PIPE_DIE_AT
 var ppc_k_dh: [u8; 16] = "TL_PIPE_DIE=";
 var ppc_k_dp: [u8; 16] = "TL_PIPE_DIE_AT=";
+var ppc_fail_h: u64;                     // TL_PIPE_FAIL (armed), 0 off
+var ppc_k_df: [u8; 16] = "TL_PIPE_FAIL=";
 
 // World seam (tl0c/det.tl): the process group's kill.
 world pipe_cand_os { spawn: ppc_kill_group; }
@@ -119,6 +145,61 @@ fn ppc_say_fail(code: u64) -> u64 {
     return 0;
 }
 
+// A failure that leaves JOURNAL.cand's contents unknown (see the header):
+// the validator stops.
+fn ppc_stop(code: u64) -> u64 {
+    ppc_say_fail(code);
+    vd_die(65);
+    return 0;
+}
+
+// JOURNAL.cand cut to off bytes, or the validator stops: a torn record
+// left in place would hide every record appended after it.
+fn ppc_cut(off: u64, code: u64) -> u64 {
+    if sk_bad(bs_sys_trunc(ppc_fd, off)) {
+        ppc_stop(code);
+    }
+    ppc_size = off;
+    return 0;
+}
+
+// The directory of ppc_path (its first n bytes) into ppc_dir, "." when it
+// names none; then that directory fsync'd, or the validator stops.
+fn ppc_sync_dir(n: u64) -> u64 {
+    let sl = 4096;               // none
+    let i = 0;
+    while i < n && i < 4096 fuel 4096 {
+        let c = ppc_path[i];
+        ppc_dir[i] = c;
+        if c == 47 {
+            sl = i;
+        }
+        i = i + 1;
+    }
+    if sl == 4096 {
+        ppc_dir[0] = 46;
+        ppc_dir[1] = 0;
+    } else if sl == 0 {
+        ppc_dir[1] = 0;
+    } else if sl < 4096 {
+        ppc_dir[sl] = 0;
+    }
+    // O_RDONLY | O_DIRECTORY
+    let dfd = sys_open(bufaddr(ppc_dir), 65536, 0);
+    if sk_bad(dfd) {
+        ppc_stop(9);
+        return 0;
+    }
+    // fdatasync of a directory fd flushes its entries, as fsync does
+    if sk_bad(dkx_fdatasync(dfd)) {
+        sys_close(dfd);
+        ppc_stop(9);
+        return 0;
+    }
+    sys_close(dfd);
+    return 0;
+}
+
 // Opens JOURNAL.cand and restores what it holds, once per process: 1 when
 // this call restored a block (the caller declines this proposal), else 0.
 fn ppc_init() -> u64 {
@@ -149,14 +230,18 @@ fn ppc_init() -> u64 {
     // O_WRONLY | O_CREAT | O_APPEND, 0644
     let fd = sys_open(bufaddr(ppc_path), 1089, 420);
     if slt(fd, 0) == 1 {
-        ppc_say_fail(1);
+        ppc_stop(1);
         return 0;
     }
     ppc_fd = fd;
+    // the file's entry durable (it may have been created just now) before
+    // any record in it is
+    ppc_sync_dir(i);
     let r = ppc_restore();
     if ppc_size == 0 && ppc_n_rec == 0 {
         ppc_die_h = imp_env(bufaddr(ppc_k_dh), 12, 0);
         ppc_die_p = imp_env(bufaddr(ppc_k_dp), 15, 0);
+        ppc_fail_h = imp_env(bufaddr(ppc_k_df), 13, 0);
     }
     return r;
 }
@@ -175,10 +260,7 @@ fn ppc_restore() -> u64 {
     }
     if sz > PPC_FMAX {
         // never written this large: start empty
-        if sk_bad(bs_sys_trunc(ppc_fd, 0)) {
-            ppc_say_fail(3);
-        }
-        ppc_size = 0;
+        ppc_cut(0, 3);
         return 0;
     }
     // read in order: each header into ppc_rhdr, each body into the
@@ -238,10 +320,7 @@ fn ppc_restore() -> u64 {
     let cut = 0;
     if off < n {
         cut = n - off;
-        if sk_bad(bs_sys_trunc(ppc_fd, off)) {
-            ppc_say_fail(5);
-        }
-        ppc_size = off;
+        ppc_cut(off, 5);
     }
     vga_puts(bufaddr(vg_m_node), 16);
     vga_puts(bufaddr(ppc_m), 16);
@@ -262,11 +341,15 @@ fn ppc_restore() -> u64 {
 
 // Our proposal out (its candidate slot's bytes) appended to JOURNAL.cand and
 // made durable, before the voter journals its notarize vote for it: what a
-// restarted validator's journal voted for, it holds.
-@span(out, 32) fn ppc_keep(out: u64) -> u64 {
+// restarted validator's journal voted for, it holds. 1 kept (or no
+// journal: a validator without one journals no vote either), 0 not kept
+// (the caller declines the proposal: vt_propose_code PPC_E_UNKEPT).
+unit PpcKept = ppc_keep;
+@span(out, 32) fn ppc_keep(out: u64) -> PpcKept {
     if ppc_fd == 0 {
-        return 0;
+        return 1;
     }
+    vt_propose_code = PPC_E_UNKEPT;
     let s = vt_find(out);
     if s >= VT_N {
         return 0;
@@ -279,6 +362,7 @@ fn ppc_restore() -> u64 {
     }
     let rec = wadd(PPC_HDR, bl);
     if (ppc_top != 0 && vt_have_tip == 1 && ppc_top <= vt_tip_num) || wadd(ppc_size, rec) > PPC_FMAX {
+        // nothing appended yet: a failed emptying leaves the file as it was
         if sk_bad(bs_sys_trunc(ppc_fd, 0)) {
             ppc_say_fail(6);
             return 0;
@@ -292,14 +376,24 @@ fn ppc_restore() -> u64 {
     mem_st64(h, 8, 2, num);
     mem_copy(mem_sl(h, PPC_HDR, 24, 32), out, 32);
     mem_st64(h, 8, 7, bs_fnv(BS_FNV0, h, 56));
-    if sys_write_all(ppc_fd, h, PPC_HDR) != 0 || sys_write_all(ppc_fd, vt_rawb(s, bl), bl) != 0 {
+    let wf = 0;
+    if sys_write_all(ppc_fd, h, PPC_HDR) != 0 {
+        wf = 1;
+    } else if ppc_fail_h != 0 && num == ppc_fail_h {
+        // the test knob: this append fails once, its body not written
+        ppc_fail_h = 0;
+        wf = 1;
+    } else if sys_write_all(ppc_fd, vt_rawb(s, bl), bl) != 0 {
+        wf = 1;
+    }
+    if wf == 1 {
         // a part written is cut, so the next record is not behind a torn one
-        bs_sys_trunc(ppc_fd, ppc_size);
         ppc_say_fail(7);
+        ppc_cut(ppc_size, 10);
         return 0;
     }
     if sk_bad(dkx_fdatasync(ppc_fd)) {
-        ppc_say_fail(8);
+        ppc_stop(8);
         return 0;
     }
     ppc_size = wadd(ppc_size, rec);
@@ -308,10 +402,12 @@ fn ppc_restore() -> u64 {
     }
     ppc_n_keep = wadd(ppc_n_keep, 1);
     ppc_die(2, num);
-    return 0;
+    vt_propose_code = 0;
+    return 1;
 }
 
-// vgl_vt_node_propose's "proposed" (1): only after ppc_keep kept it.
-@after(ppc_keep) @total fn ppc_voted() -> u64 {
+// vgl_vt_node_propose's "proposed" (1): only after ppc_keep kept it, with
+// its result: a proposal not kept is declined (k 0 does not reach here).
+@after(ppc_keep) @pre(k == 1) @total fn ppc_voted(k: PpcKept) -> u64 {
     return 1;
 }
