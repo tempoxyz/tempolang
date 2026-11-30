@@ -1,0 +1,2 @@
+equiv word_sdivnear/w_sdiv: fast == ref over 786 values x 510 divisors -(2^k), -(2^k+1) (400860 cases)
+equiv word_sdivnear/w_smod: fast == ref over 786 values x 510 divisors -(2^k), -(2^k+1) (400860 cases)

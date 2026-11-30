@@ -1,0 +1,2 @@
+equiv word_sdiv/w_sdiv: fast == ref over 6^4 x 6^4 limb-edge pairs (limbs 0,1,2^32-1,2^32,2^63,2^64-1) (1679616 cases)
+equiv word_sdiv/w_smod: fast == ref over 6^4 x 6^4 limb-edge pairs (limbs 0,1,2^32-1,2^32,2^63,2^64-1) (1679616 cases)

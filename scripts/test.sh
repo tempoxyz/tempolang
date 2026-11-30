@@ -17,7 +17,8 @@
 #              with the tl driver's output; only after a reviewed change to
 #              what a driver prints
 #   GROUP=a,b  run only these groups (CI runs one per job): core (the
-#              programs, goldens, tl0, bootstrap, list lint, mutants), tv,
+#              programs, goldens, tl0, bootstrap, list lint, mutants), tv
+#              (tv0.sh and tvx.sh),
 #              lang2, drivers (src-tl/tests), evm, oracle, node (tests/node
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
@@ -429,8 +430,7 @@ fi
 # below a cost a reached call adds to it, but for the listed calls on paths
 # a call that never returns cuts.
 if [ -f tests/insns_mono/run.sh ] && want insns_mono; then
-  if sh tests/insns_mono/run.sh "$TL0C" > "$T/insns_mono.log" 2>&1; then ok "insns_mono"; else bad insns_mono "$(grep -v ': insnsck checked' "$T/insns_mono.log" | head -n 6 | tr '
-' ' ' | cut -c1-300)"; fi
+  if sh tests/insns_mono/run.sh "$TL0C" > "$T/insns_mono.log" 2>&1; then ok "insns_mono"; else bad insns_mono "$(grep -v ': insnsck checked' "$T/insns_mono.log" | head -n 6 | tr '\n' ' ' | cut -c1-300)"; fi
   took insns_mono
 fi
 
@@ -784,6 +784,18 @@ if [ -f scripts/tv0.sh ] && grp tv && want tv0; then
     bad tv0 "$(grep '^FAIL' "$T/tv0" | head -n 3 | tr '\n' ' ') $(tail -n 2 "$T/tv0" | tr '\n' ' ')"
   fi
   took tv0
+fi
+
+# HOOK: translation validation of tl0c's x86-64 code (scripts/tvx.sh,
+# src-tl/tvx.tl: every function of the validator build against its tl0
+# body, path by path; planted tl0c edits each refuted).
+if [ -f scripts/tvx.sh ] && grp tv && want tvx; then
+  if TL0C="$TL0C" JOBS="$BUILD_JOBS" TL_TVX_OUT="$T/tvxo" sh scripts/tvx.sh > "$T/tvx" 2>&1; then
+    ok "tvx ($(grep '^tvx: [0-9]*/' "$T/tvx" | head -n 1 | sed 's/^tvx: //; s/ of the validator build translation-validated / validated /'); $(tail -n 1 "$T/tvx"))"
+  else
+    bad tvx "$(grep '^FAIL\|^tvx: FAIL' "$T/tvx" | head -n 3 | tr '\n' ' ') $(tail -n 2 "$T/tvx" | tr '\n' ' ')"
+  fi
+  took tvx
 fi
 
 # HOOK: the tl-ledger language tests (scripts/lang2-test.sh: tests/lang2
@@ -1174,8 +1186,7 @@ if [ -f tests/node/tlnet/run.sh ] && case ",${GROUP:-}," in *,tlnet,*) true ;; *
     # tests/node/tlnet/es_fault.sh: one of the five sends early seed
     # partials that are missing, bad, no point, of another epoch or
     # duplicated; the five finalize and agree, the others recover seeds
-    if TLNET_BIN=$T/tlnet_val sh tests/node/tlnet/es_fault.sh "$TL0C" > "$T/tlnet_es.log" 2>&1; then ok "tlnet_es_fault ($(grep -c ': ok$' "$T/tlnet_es.log") checks)"; else bad tlnet_es_fault "$(grep FAIL "$T/tlnet_es.log" | head -n 3 | tr '
-' ' ')"; fi
+    if TLNET_BIN=$T/tlnet_val sh tests/node/tlnet/es_fault.sh "$TL0C" > "$T/tlnet_es.log" 2>&1; then ok "tlnet_es_fault ($(grep -c ': ok$' "$T/tlnet_es.log") checks)"; else bad tlnet_es_fault "$(grep FAIL "$T/tlnet_es.log" | head -n 3 | tr '\n' ' ')"; fi
     took tlnet_es_fault
     # tests/node/tlnet/pipe_spec.sh: the pipelined build (PIPE_PROPOSE=1,
     # TL_PIPE=1) among the five, fed transfers: the pipeline idles and they
@@ -1407,8 +1418,7 @@ fi
 # a lone xe validator answering requests sent one at a time, every one
 # admitted, their mean answer time bounded).
 if [ -f tests/xe/lat.sh ] && grp xe && want xe_lat; then
-  if bash tests/xe/lat.sh > "$T/xe_lat.log" 2>&1; then ok "xe_lat ($(grep 'requests, one at a time' "$T/xe_lat.log" | head -n 1 | cut -c1-200))"; else bad xe_lat "$(grep FAIL "$T/xe_lat.log" | head -n 3 | tr '
-' ' ' | cut -c1-300)"; fi
+  if bash tests/xe/lat.sh > "$T/xe_lat.log" 2>&1; then ok "xe_lat ($(grep 'requests, one at a time' "$T/xe_lat.log" | head -n 1 | cut -c1-200))"; else bad xe_lat "$(grep FAIL "$T/xe_lat.log" | head -n 3 | tr '\n' ' ' | cut -c1-300)"; fi
   took xe_lat
 fi
 

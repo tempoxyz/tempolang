@@ -1,0 +1,5 @@
+# The store's hex-prefix encoders (mpt_mem.tl mm_hp, mm_hp_long; pages.tl
+# pf_hp_key, pf_hp_path; v2.tl v2_hp) == a hex-prefix spec, exhaustively over
+# path lengths, nibble ranges and single-nibble deviations
+# (src-tl/tests/equiv_store_hp.tl).
+=> tests/golden-tl/equiv_store_hp.out

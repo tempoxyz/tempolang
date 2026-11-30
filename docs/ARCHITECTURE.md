@@ -21,8 +21,9 @@ the compiler itself written in tempolang.
    its source by translation validation: the native code must agree with the
    interpreter.
    (tv0.tl validates every op of gen0's modules, the code the node links,
-   one level above tl0c; gen.tl and its validator tv.tl are retired, see
-   "One tl-ledger backend" under Verification.)
+   one level above tl0c; tvx.tl validates tl0c's x86-64 code function by
+   function against its tl0 source; gen.tl and its validator tv.tl are
+   retired, see "One tl-ledger backend" under Verification.)
 
 ## Results
 
@@ -2871,6 +2872,9 @@ halves read their knobs at their first call in each process.
 Testonly ratchet: testonly_linked <= 0 files (test-only files in any node build's file list, scripts/meter.d/testonly.sh; the builds refuse them too).
 
 Canaries ratchet: testonly_canaries <= 0 keys (canary env keys, ending CANARY= or CAN=, named by files the node builds link, scripts/meter.d/testonly.sh; 14 before disk3's moved behind their seams, 7 before the parallel import's and xe's did; it only falls).
+Equivalence ratchet: equivalence >= 214 functions (scripts/meter.d/equiv.sh: tests/equiv/registry.txt's rows, each proven by the driver it names, and the gen0 modules' ops scripts/tv0.sh validates against interp.tl; docs/TYPES_LEDGER.md, "Verification track"; set at 214: the 169 ops of the 18 modules the node links, r3's 5 hot-leaf functions and the 40 other functions of tests/equiv/registry.txt).
+
+tvx ratchet (scripts/tvx.sh, not meter.sh): validated >= 5088 functions of the validator build (scripts/tvx.sh in GROUP=tv enforces it, scripts/meter.d/equiv.sh prints it; set at 5088 of 8223, 4813 loop-free and 275 with loops, when tvx landed).
 
 Raised to 93.8% when gen.tl, tv.tl and their drivers were retired (370,914 of 395,188 function lines, 93.85%). Raised to 87.4% when crypto/bls12381_jit.tl and its bench driver drivers/bls_bench.tl dropped @legacy (304,370 of 348,203 function lines, 87.41%). Raised to 86.4% when crypto/bn254_jit.tl dropped @legacy (299,336 of
 346,179 function lines, 86.47%).
@@ -10780,7 +10784,105 @@ on its own:
 
    Decision: gen.tl and tv.tl are deleted together (step 4 with this step);
    tv0 is built and gated first, so per-op validation covers gen0's modules
-   before tv.tl goes. Group tv runs tv0 alone.
+   before tv.tl goes. Group tv runs tv0, and tvx (below) for tl0c itself.
+
+### tvx: tl0c's x86-64 code against the tl0 source
+
+Nothing checked tl0c's machine code against its source after tv.tl went
+(tl0c is trusted for every program the node runs, by its bootstrap fixed
+point, tests/tl0 and fuzz_tlc). **tvx** (src-tl/tvx.tl,
+src-tl/drivers/tvx.tl, scripts/tvx.sh, test group tv) validates, function
+by function, that the code at a function's address in an ELF computes what
+the function's tl0 body computes: `tvx ELF SYMS LABEL < SOURCE` (SOURCE the
+program tl0c read, SYMS its `tlc build0 syms`).
+
+- It links tl0c's files for the front end only (tokens, consts, structs,
+  global addresses: lex.tl and parse.tl's decls) and the checker's results
+  (sf_check: which trap sites it proved, sf_pvs, and which contracts tl0c
+  checks on entry, sf_pv_ck and sf_pv_sck); it reads the ELF's bytes and
+  decodes them itself (x86dec.tl for lengths, ModRM and branch targets,
+  its own prefixes and immediates), so gen.tl's internals are not trusted.
+- Both sides run symbolically over hash-consed 64-bit terms (arguments,
+  entry registers and memory, each call's and syscall's result and the
+  memory after it). Sums are linear forms mod 2^64 (lea, shl by a
+  constant, sub and the source's `a + b * 8` meet), a division by a
+  constant is recognized in its multiply forms by Granlund and
+  Montgomery's conditions (checked, not assumed), x - (x / d) * d is x % d,
+  (x << k) | (x >> (64 - k)) a rotate, shift counts are taken mod 64 after
+  the source's count check. Every comparison is one normalized atom
+  (x == c over a linear form, x < y unsigned or signed, x + y carries,
+  x * y carries; x + c and x * c carrying become x < K), so cmp/jcc,
+  setcc, add/jc, mul/jc, shr/jnz and the source's checks meet.
+- The machine runs first: a jcc or cmov on an atom the path has not
+  decided forks (paths enumerated depth first); the source then runs on
+  the same path, where every predicate must be decided, by a literal or by
+  the bounds the path's literals give (gen.tl's elided bounds and carry
+  checks). A check the checker proved (sf_pvs) is assumed where the path
+  does not decide it, and a path that breaks one is vacuous. A call the
+  machine does not make is the callee's body inlined; a callee that never
+  returns (its first statements exit) ends the path on both sides. The
+  contract checks tl0c compiles on entry (t0_pre_entry: a span length, an
+  unproven @pre) are part of the source's semantics, and an undecided one
+  forks: the branch that fails it must trap.
+- The two must agree on the outcome: the return value and the memory (its
+  store chain) at a return; the ordered calls (callee, arguments, memory)
+  and syscalls (number and arguments) on every path; a trap (the shared
+  ud2, or a divide error, which ends the process as the trap does) with the
+  calls before it; an exit. The recursion-depth guard (r10) is accepted
+  where the path says the depth is at least 1000 deep and the calls before
+  it agree. On a return the machine must have restored rsp, rbp, r10 and
+  rbx, r12-r15, r8, r9, r11 (what tl0c's callers keep); a value of the
+  frame or the depth reaching memory, a call or the result is unvalidated.
+- Loops run unrolled (at most 260 visits of an instruction a path) while
+  every path decides its trip count; a fork at an instruction the path
+  passed more than twice stops it (a trip count the path does not decide
+  is not unrolled into a proof). A loop with a constant trip count is thus
+  validated for every input; others are unvalidated (reason loop).
+- What tvx does not model makes a function unvalidated with a reason
+  (insn: an instruction it does not decode, mostly vcopy's and vzero's
+  vector moves and the adc/sbb carry; frame: a stack access off rsp's
+  slots, mostly call2's realigned calls through a register; hidden-code:
+  kept loads through unique spans and a generation's memo and ender code,
+  which the body does not say; elided-check: a check neither the path nor
+  the checker decides; undecided-branch; intrinsic: calldepth, argv,
+  call2, the vector and carry intrinsics; abi; escape: a frame or depth
+  value reaching memory, a call or the result; budget, paths). A
+  disagreement is a failure, printed with both sides' terms and the source
+  line. The intrinsics it models: wadd, wsub, wmul, mulhi, neg, not, slt,
+  sar, rotl, rotr, bswap, prefetch, load64, load8, store64, store8 (its
+  value is the value stored), exit, syscall6, read and write (their
+  offset and length checks against the buffer), mmap and arena_alloc
+  (calls of the runtime routine), bufaddr.
+- Gate (scripts/tvx.sh in group tv): 5,074 of the validator build's 8,196
+  functions validate (4,801 loop-free, 273 with loops; unvalidated: loop
+  2,188, insn 521, frame 230, undecided-branch 79, source 56, intrinsic
+  22, paths 13, budget 8, hidden-code 3, elided-check 2), over 66,803
+  machine paths, none disagreeing; so do 378 of the 617 functions of the
+  236 programs of tests/tl0 tl0c builds (963 paths); and each planted tl0c
+  edit (docs/BUGS.md, "Planted tl0c code generation bugs") is refuted on
+  tlc itself, built by tlc from the edited copy (only the functions whose
+  code the edit changed are validated, against the unedited build): 6 of
+  6 (a flipped jcc, a swapped sub operand, two off-by-one immediates, a
+  dropped store, a wrong shift count). bugrev/pre_entry_unchecked puts back
+  179f9a92's bug (the @pre entry check omitted) and tvx rejects tests/tl0
+  pv_trusted_chain_trap's tr: "outcome differs (machine returns, source
+  traps) line 6". tvx's own run on the validator takes 60 to 100 s in two
+  shards (JOBS) on a shared 5-core Hand, tests/tl0 38 s, the whole script
+  (building tvx, tlc, the validator, and tlc six times more for the edits)
+  about 7 min with JOBS=2.
+- The proof per validated function is for every input, not a bound: every
+  machine path is enumerated (loops included, only where each path decides
+  its trip count), and each is matched by the source's run on the same
+  decisions. It is modular: a call is an event, and the callee's own
+  validation (or its trust) covers its body.
+- What stays trusted: tl0c's front end (lexing, consts, struct layouts,
+  global addresses, which functions inline and their attributes' hidden
+  code), the checker's proofs (sf_pvs) and its choice of the contracts to
+  check on entry, the calling convention for a callee tvx does not validate
+  (its saved registers; validated ones are checked), x86dec.tl's lengths
+  and targets, the runtime routines (mmap, arena_alloc: one routine each,
+  bound at first use), and the assumption that memory reached through a
+  pointer never aliases the current frame (tl0 takes no local's address).
 
 ## Oracle
 

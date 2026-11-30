@@ -1,0 +1,13 @@
+# tl0c compiled a function whose @pre some call does not prove without
+# checking it on entry (179f9a92), though the checker had dropped a sum's
+# carry trap on the strength of that contract: an unchecked caller passing
+# past it wrapped instead of trapping. Put back (gen_func_body no longer
+# calls t0_pre_entry), tvx finds tr's code returning where its body traps:
+# tl0c owes that check (safety.tl sf_pv_ck), and on the path past the
+# contract the machine goes on.
+class=codegen
+fix="179f9a92 (proven sums hold whatever an unchecked caller passes)"
+file=tl0c/gen.tl
+edit='s/    t0_pre_entry\(T0_DEPTH256, i, MAX_TOK\);\n//'
+test='TL0C="$TL0C" TVX_MUTANTS=0 TL_TVX_OUT=tvxo sh scripts/tvx.sh tests/tl0/pv_trusted_chain_trap.tl'
+want='tvx: FAIL tr: outcome differs \(machine returns, source traps\) line 6'
