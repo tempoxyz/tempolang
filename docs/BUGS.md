@@ -296,6 +296,13 @@ its block's slot index across calls (a slot dropped and reused meanwhile
 would take the child's write set for another block): pr_fx_ps is a
 @range(1) flag and the load finds the block by digest, so the index is 71.
 
+## Planted header timestamp bugs (no past bug)
+
+The header checks' millis part rule (node/import.tl, docs/TYPESTATE.md
+TsOk) has no fixed bug of its own; bugrev/ts_millis_unchecked puts a
+plausible one into the real file: the standalone checks read the fork and
+gas limits the timestamp selects without the millis part check (116).
+
 ## Planted worker table bugs (#518's class)
 
 The parallel workers' table (docs/TYPESTATE.md, PxWorker) is #518's
