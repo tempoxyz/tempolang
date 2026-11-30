@@ -17,7 +17,8 @@
 #              with the tl driver's output; only after a reviewed change to
 #              what a driver prints
 #   GROUP=a,b  run only these groups (CI runs one per job): core (the
-#              programs, goldens, tl0, intrin, bootstrap, list lint, mutants), tv,
+#              programs, goldens, tl0, intrin, bootstrap, list lint, mutants,
+#              tests/std), tv,
 #              lang2, drivers (src-tl/tests), evm, oracle, node (tests/node
 #              and its groups but fee and state_full), fee, state_full,
 #              store, disk (the disk3 node against full), xe (the xe
@@ -685,6 +686,14 @@ fi
 # tlc (t_sugar, src-tl/tests/sugar.files); the misuses are sugar.run's.
 if [ -x "$T/t_sugar" ]; then
   if sh tests/sugar/run.sh "$T/t_sugar" > "$T/sugar_pairs.log" 2>&1; then ok "tests/sugar pairs ($(grep -c '^PASS' "$T/sugar_pairs.log") checks)"; else bad "tests/sugar pairs" "$(grep '^FAIL' "$T/sugar_pairs.log" | head -n 3 | tr '\n' ' ')"; fi
+fi
+
+# tests/std (docs/STD.md): each module's unit test, its halts and rejects,
+# check0 of every std function (@total, unproven 0), scripts/std.sh's use
+# resolution and the byte-identity of a program written with use and its
+# hand-listed twin, by the tlc built from src-tl/tlc.files.
+if grp core && [ -x "$T/tlc" ] && want std; then
+  if sh tests/std/run.sh "$T/tlc" > "$T/std.log" 2>&1; then ok "tests/std ($(grep -c '^PASS' "$T/std.log") checks)"; else bad "tests/std" "$(grep '^FAIL' "$T/std.log" | head -n 3 | tr '\n' ' ')"; fi
 fi
 
 if grp core; then

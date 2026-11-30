@@ -51,7 +51,8 @@ done
 # the drivers' programs
 for fl in src-tl/tests/*.files; do
   nm=$(basename "$fl" .files)
-  ( cd src-tl && for f in $(bash ../scripts/list.sh "tests/$nm.files" 2> /dev/null || cat "tests/$nm.files"); do cat "$f"; printf '\n\034'; done ) > "$T/p_$nm.tl" 2> /dev/null || continue
+  # with the std modules the files use (scripts/std.sh)
+  ( cd src-tl && for f in $(sh ../scripts/std.sh expand --prefix '' $(bash ../scripts/list.sh "tests/$nm.files" 2> /dev/null || cat "tests/$nm.files")); do cat "$f"; printf '\n\034'; done ) > "$T/p_$nm.tl" 2> /dev/null || continue
   echo "$nm"
 done > "$T/progs"
 xargs -P "$j" -I{} sh -c '"$1" mem0 < "$2/p_$3.tl" > "$2/p_$3.mem" 2>&1 || :' _ "$tlc" "$T" {} < "$T/progs"

@@ -3155,3 +3155,63 @@ Held permits across a body read (the RPC permit) are not typed yet.
   (src-tl/tl0c/suggest.tl offers none of them yet: a follow-up adds @capacity
   budgets from the inferred bytes, @drain(Q) from a loop's trip bound and
   @blocks from a function whose parameter reaches a wait's timeout).
+
+## Implemented: stdlib
+
+Status: on main. `src-tl/std/` is tempolang's standard library, linked by
+name through the Rust-style `use` sugar; docs/STD.md has the module list,
+every API and each module's contract.
+
+- Modules: std::bytes, std::hex, std::u256, std::span, std::fixed_vec,
+  std::ring, std::bitset, std::sort, std::table, std::fmt (new files under
+  src-tl/std, 54 functions), and std::mem, std::io, std::rlp, the existing
+  shared files lib/mem.tl, sys.tl and rlp.tl under std names
+  (src-tl/std/MODULES), so the audited leaves stay where every build
+  already links them. Every std function is `@total` with no unproven
+  site (tlc check0), takes its memory as `@span` arguments, bounds its
+  loops by `@pre`, and is `@must` where a full container answers 0; no
+  std file has `@trusted` or `@legacy`, so the trusted count does not
+  move. Each module opens with a contract (what each function guarantees
+  and which check proves it) that an auditor reads with the checker's
+  result instead of the body.
+- Sugar: `use std::ring;` and `use std::{span, u256};` at item level.
+  tl0c/lex.tl's ds0_use drops the line (its newline kept, so diagnostics keep
+  their lines; `tlc desugar0` prints the empty line); a malformed use is
+  error 185 ("use: write use std::NAME; or use std::{A, B}; at item level").
+  ds0_use is `@total` and proven (tlc check0 over tlc.files: violations 0,
+  unproven 13 as before).
+- Resolution: scripts/std.sh puts each used module into the file list once,
+  just before the first file that uses it, after the modules it uses
+  (std::u256 uses std::bytes, std::fmt uses std::hex), skipping a module
+  already listed by hand and leaving a list without use lines untouched.
+  scripts/build0.sh, scripts/list.sh (every src-tl/tests/*.files driver),
+  tests/crypto/tlc.sh (the node, crypto and store builds' front, and through
+  tests/store/tlc the store's) and scripts/node-follow/build-p2p.sh call
+  it. Zero cost: tests/std/same_use.tl (use) and same_plain.tl (the same
+  program with rt.tl, std/ring.tl, std/sort.tl, std/table.tl, std/hex.tl,
+  std/fmt.tl listed by hand) build to the same ELF bytes.
+- Method calls (`r.push(v)`) are not done: a receiver is a u64 address
+  with no nominal type, std's calls take the block length the receiver does
+  not carry, and `x.f` is already field access, so it cannot be a pure
+  token rewrite (docs/STD.md, "Method calls").
+- Reuse is metered: scripts/meter.sh's plugin scripts/meter.d/std.sh prints
+  std's function lines and every function elsewhere under src-tl whose
+  normalized body (scripts/fns.awk, now shared with scripts/scorecard.sh's
+  dup_bodies, which keeps its numbers) repeats a std function's, and --check
+  holds "Std reuse ratchet: std_reimpl <= N" (docs/ARCHITECTURE.md). Before the moves
+  below: 380 lines in 48 functions.
+- Moved onto std (bodies deleted, callers renamed, the same function body):
+  the hex digit of 12 files (crypto/drivers ecrecover, ecrecover_bench,
+  ecrecover_batch_bench, p256, p256_bench, sign; drivers engine_decode,
+  node_pc_p384, xe_intake; net/p2p_fetch.tl, store/datadir.tl,
+  store/drivers/r3_lines.tl) onto std_hex_val, and the four drivers' copies
+  of sk_bad (loadgen, loadsink, rpc_bench, ws_client) onto std::mem's:
+  reimplementations 380 -> 224 lines. The node's 32-byte helpers (st_cp32,
+  xs_cp32, ...: 25 copies) and the engine copies of the hex digit
+  (webauthn, json, xe_fe) stay until their builds, which concatenate files
+  outside these fronts, link std.
+- Tests: tests/std/run.sh (core group of scripts/test.sh): 11 unit tests
+  (one per module and the MODULES names), 5 halts (a bad index or header
+  stops with the module's code), 2 rejects (@must, error 64; a short
+  @span, error 65), check0 of all std functions, 7 resolver cases, desugar0
+  and error 185, and the byte-identity pair: 28 checks.

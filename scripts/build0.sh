@@ -16,6 +16,8 @@
 # (src-tl/tl0c/target_zen4.tl, "code layout"); unset, the ELF is the
 # default layout's. Every build script that runs tlc build0 passes them on
 # (scripts/bench-box/layout-ab.sh sets them per arm).
+# A file's "use std::NAME;" lines link the std modules it names
+# (scripts/std.sh: each once, before the first file that uses it).
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 tl0c=${TL0C:-$root/seed/tlc}
@@ -30,6 +32,11 @@ fi
 for f in "$@"; do
     [ -f "$f" ] || { echo "build0: no such file: $f" >&2; exit 2; }
 done
+if grep -q '^[[:space:]]*use[[:space:]][[:space:]]*std::' "$@"; then
+    files=$(sh "$root/scripts/std.sh" expand "$@") || exit 2
+    # shellcheck disable=SC2086
+    set -- $files
+fi
 tmp="$out.tmp.$$"
 if ! for f in "$@"; do cat "$f"; printf '\n\034'; done | "$tl0c" build0 > "$tmp"; then
     rm -f "$tmp"

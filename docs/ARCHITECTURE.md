@@ -3243,6 +3243,8 @@ measured 42.4% (135,815 of 319,763, rounded down to a tenth as the check
 reads it, Nov 22 2026) after the generated zone factory, dedup and session
 work landed.
 
+Std reuse ratchet: std_reimpl <= 334 lines (function lines under src-tl, src-tl/tests and src-tl/bench* aside, whose normalized body repeats a std function's: docs/STD.md; scripts/meter.d/std.sh). Set by stage 1 to its measured value; the dedupe lowers it. It only goes down, in the push that moves a copy onto std.
+
 Lowered from 39.3% (#754) when the sort-based bulk loader (#759) merged
 main: its external sorter (kv_xs_*), bottom-up build (kv_bulk_*) and
 streaming trie builder (td_sb_*) are about 1,000 lines in the still

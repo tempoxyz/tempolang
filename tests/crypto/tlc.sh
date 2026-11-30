@@ -12,6 +12,9 @@ while [ $# -gt 0 ]; do
   if [ "$1" = -o ]; then out=$2; shift 2; else files="$files $1"; shift; fi
 done
 [ -n "$out" ] || { echo "tlc.sh: no -o" >&2; exit 2; }
+# the std modules the files use (scripts/std.sh)
+# shellcheck disable=SC2086
+if grep -q '^[[:space:]]*use[[:space:]][[:space:]]*std::' $files; then files=$(sh "$root/scripts/std.sh" expand $files) || exit 2; fi
 tl0c=${TL0C:-$root/seed/tlc}
 # KEEP_SRC=FILE: also the program tl0c reads, in FILE (tests/bugrev/run.sh)
 if [ -n "${KEEP_SRC:-}" ]; then for f in $files; do cat "$f"; printf '\n\034'; done > "$KEEP_SRC"; fi
