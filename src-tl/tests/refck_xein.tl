@@ -55,7 +55,7 @@
 //   A  admission's pass (xin_ahead, xin_drain1(0))
 //   H  a new head (timestamp + RFXI_DT, number + 1)
 //   N  a block finalized (families and random runs only): the pooled refs'
-//      seen values put (xin_lsealed's put) and freed (xe_adm_fin)
+//      seen values put and freed (xin_fins's put, xe_adm_fin)
 //
 // usage: refck_xein MODE ARG...
 //   x D       exhaustive: every sequence of D steps over E G L T F A H, E
@@ -1209,7 +1209,7 @@ var rfxi_o: u64;                // the writer's position in its buffer
 }
 
 // N: a block holding every pooled transaction finalized: admission's refs'
-// seen values put (xin_lsealed's put) and freed (xe_adm_fin); today's
+// seen values put and freed (xin_fins's put, xe_adm_fin); today's
 // path's included as well (the mempool table answers for those)
 @trusted("test driver: finalization") fn rfxi_s_fin() -> u64 {
     let rb = bufaddr(rfxi_refs);
