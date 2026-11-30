@@ -204,6 +204,20 @@ property clauses (e_prop), and gen0 skips them where it scans expressions
 (its list-cell rules), so current_committee states `ids == public_keys` and
 the generated code is unchanged; the gen0 regeneration check guards that.
 
+The node-bound specs (examples/precompiles/*_node.tl, the programs the
+node's tip20, fee manager, DEX, channel reserve, factory and validator
+config v2 modules are generated from) state their own properties, so
+tlc check proves them on exactly the code the node links, not only on the
+oracle's models. Where the node splits an op between its generated module
+and a host step (a token move on another contract, a hand-written
+selector), a spec states what its module does: tip20_node's ops never
+write balances or total_supply (the moves are tip20_core's, which proves
+conserve), fee_manager_node keeps sum(liquidity_balances) <=
+sum(total_supply) and each op's exact pool, LP and fee effect,
+stablecoin_dex_node never credits an internal balance, and the channel
+reserve's views write no channel cell. Their mutants are tests/oracle/
+mutants.txt's lines whose names hold `-node-`.
+
 ## tl0 properties
 
 ### `@ensures` and `@modifies`
