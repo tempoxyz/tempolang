@@ -288,6 +288,11 @@ fi
 # included) that still carries @legacy; counts, and the count may only go
 # down ("Ratchet: legacy files <= N"); at 0 no @legacy; file may come back.
 nleg=$(grep -rl --include='*.tl' '^@legacy;' src-tl | wc -l | tr -d ' ')
+# constant time: the secret-handling functions cttaint proves (counted and
+# enforced by tests/crypto/ctlint/run.sh, which needs ctx86 built)
+wct=$(sed -n 's/^Ratchet: constant time >= \([0-9]*\) .*/\1/p' "$doc" | head -1)
+[ -n "$wct" ] || { echo "meter: FAIL: no 'Ratchet: constant time >= N ...' line in $doc" >&2; exit 1; }
+echo "meter: constant time: >= $wct secret-handling functions proven at source and x86 (tests/crypto/ctlint/run.sh)"
 wleg=$(sed -n 's/^Ratchet: legacy files <= \([0-9]*\) .*/\1/p' "$doc" | head -1)
 if [ -z "$wleg" ]; then
     echo "meter: FAIL: no 'Ratchet: legacy files <= N ...' line in $doc" >&2

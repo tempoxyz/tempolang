@@ -222,7 +222,7 @@ that reports them.
 | EVM execution and gas | tl-exec | every path terminates and is charged gas per the fork's schedule |
 | Consensus | tl-proto | safety invariants of the protocol's state machines over bounded instances; handlers never block |
 | Storage | tl-store | crash consistency under a fault model, bounded memory |
-| Crypto | tl0 today, generated later | functional correctness against reference vectors; constant time, by a lint on the source of `ct_` and `ct-entry` functions and a check of the machine code emitted for `ct_` functions |
+| Crypto | tl0 today, generated later | functional correctness against reference vectors; constant time, by a lint on the source of `ct_` and `ct-entry` functions, a secret taint that holds every function a declared secret reaches to the same rules (cttaint) and a check of the machine code emitted for both |
 | Systems code (the compiler, runtime, drivers) | tl0 | names and types resolve; overflow, bounds, loop fuel and recursion depth trap at run time; checks are on by default but 99.9% of function lines are still in `@legacy;` files (see "Checks on by default") |
 | autototal over the node builds after the loop-join fix (#409): @total on 19 more node, store and drivers functions tlc check0 proves in all 54 build inputs; autototal now ignores what @roots(report) lists (78), as build0 does | src-tl checked lines +162 (47,119 to 47,281 at the capture base), 19.6% on this head; follower and validator ELFs byte-identical | [#433](https://github.com/tempoxyz/tempolang/pull/433) | [f32e7c3d](https://github.com/tempoxyz/tempolang/commit/f32e7c3d417f07183384e25a51630b25b81534a5) | Hand: scripts/autototal.sh --apply over 54 captured node build inputs; tests/node/check0/run.sh builds=3 fail=0; follower and validator builds cmp main; scripts/meter.sh --check |
 
@@ -1899,6 +1899,74 @@ Raised from 8878 to 9082 function lines when the meter stopped counting gen0 mod
 Trusted base ratchet: intrinsics <= 36 (the compiler intrinsics whose contracts the checker assumes: src-tl/tl0c/intrinsics.tl's "// intrinsic NAME" entries once that registry exists, until then tl0c/lex.tl's builtins S_EXIT .. S_NW_LAST; a new intrinsic comes with its spec and differential test there, and raises this with a reason).
 
 Crypto lane ratchet: trusted <= 132 functions and src-tl/crypto <= 2575 function lines (scripts/meter.sh --check: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
+
+Ratchet: constant time >= 589 secret-handling functions in the crypto, consensus and transport programs, each proven at source and at x86 (tests/crypto/ctlint/run.sh, which scripts/test.sh core runs: computing the secrets' reach needs ctx86 built, so scripts/meter.sh does not; see "Constant time by default").
+
+#### Constant time by default
+
+`src-tl/crypto/cttaint.tl` (run by `ctx86`, on the tokens tl0c lexed for a
+whole program) holds every function a secret reaches to the constant-time
+rules, whatever its name. Secrets are declared once, where they live:
+`// ct-secret: a b` before a fn (the bytes its pointer parameters point to:
+the Ed25519 node key, X25519 and secp256k1 scalars, the ChaCha20-Poly1305
+and HMAC/HKDF keys, the transport's static and ephemeral keys in
+`ns_init`, `rx_keys`, `rx_set_eph`), `// ct-secret` before a var or a field
+const. From there a least fixed point over the whole program computes, per
+value, which sources make it secret (S) or a pointer into secret memory
+(P): function summaries are polymorphic in their parameters (a byte copy
+or `mem_ld8` is secret only where its caller passes a secret), stores make
+the memory they write secret (a global array, a struct field named by its
+offset const such as `NS_SKEY`, a slot named by an `@slots` const, or through
+a parameter the caller's argument), and locals join every assignment.
+A function handles a secret when any of its values is S or P in a
+caller's context. Each such function must have no `if`, `while`, `&&` or `||` on
+a secret (an early return is a branch; an `if` whose arm only halts is a
+guard, like tl0's own traps), no secret loop bound, index, address,
+division or `call2` / syscall argument, and pass no secret where a callee's
+parameter is `ct-public` (rules branch, loop, index, div, addr, call,
+pubarg, pubfn: `cttaint: FN FILE:LINE: RULE`). On the machine code, ctx86
+holds every such function to its jump rule: a `ct_` function as before; any
+other's conditional jumps go to the trap, a loop's head, body or exit, an
+`if`'s arm or end, or the epilogue (the labels gen.tl's cost events name),
+and a branch-free function's to the trap and loop exits only.
+
+Escapes are explicit and counted in each program's summary line:
+`// ct-declassify: why` (a published value: a tag check's verdict, a
+record's plaintext the protocol treats as public, a ciphertext or MAC on
+the wire), `// ct-trusted: why` (the SHA-NI, keccak and secp256k1 field JIT
+kernels, straight-line generated code), `// ct-public-out: a` (a signature, a
+public key, a ciphertext written through `a`), `// ct-public` before a var or
+const (public metadata inside secret state: hash counters, CTR position,
+transcript length) and `// ct-public-fn: why` (signature verification and
+recovery and the generator table, which share scratch slots with signing:
+they and the functions only they call are not checked, and no caller may
+pass them a secret, rule pubfn). Test harnesses (tests/, crypto/drivers/)
+are not checked; their known-answer checks compare secret outputs on
+purpose.
+
+tests/crypto/ctlint/run.sh (scripts/test.sh core) runs it on the 19
+programs of src-tl/tests/crypto_ctx86.run (the crypto drivers, the
+consensus validator build sx_validator, the transport net_stream and the
+devp2p client net_rlpx): 589 secret-handling functions, every one proven at
+source and at x86, 52 escapes (the ratchet above), in about 3 s on top of
+ctx86's own compile. tests/crypto/ctlint/cttbad.tl plants every rule once;
+tests/bugrev ct_* put back eleven timing bugs (the variable-time ECIES
+multiplication on the node key that 11beed37 removed, early-exit tag and MAC
+compares, ladder branches on scalar bits, secret table indexes and loop
+bounds) and cttaint rejects each on its line. It is measured, not yet
+gated, on the full validator's program (scripts/node-devnet/build-validator.sh
+KEEP_SRC, which now keeps the `// ct-` lines): there the flow-insensitive
+taint runs through hash and field scratch state that signing and public
+code share (the keccak and SHA-256 states, the secp256k1 and P-256 slots)
+and flags public code by the thousand. The BLS threshold share
+(consensus/sign.tl, dkg.tl) is not declared yet for the same reason.
+
+What it assumes: x86's integer instructions (mul, adc, shifts) and the
+vector `veq` / `viszero` (straight-line, gen.tl t0_vop) take data-independent
+time; memory reached through a pointer loaded from memory is not followed;
+cache timing of loads at public addresses is not modeled; the escapes hold.
+The check is source-and-binary, all inputs: it runs on the program, not on
+executions.
 
 Ratchet: legacy files <= 0 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
@@ -9218,18 +9286,19 @@ Bench commands (box or devnet):
   | generated | 0.36-1.4 us | 0.62-0.78 us | 1.27-1.30 us | 14.0-15.8 us |
 
   `tests/crypto/bench.sh` prints hash rates in CPU time. Constant time is
-  checked twice. `ctlint.tl` checks the source: `ct_` functions have no
-  branch, early return, secret loop bound, secret index or address, secret
-  division or call outside `ct_`; `// ct-entry` functions (the public
-  shells of signing, key agreement, AEAD and HMAC) may branch only on public
-  values; an argument passed where the callee's parameter is `ct-public`
-  must be public; and `tests/crypto/ctlint/required.tl` lists the secret
-  entry points that must stay checked. `ctx86.tl` runs tl0c's own passes on
-  every program that links the library (the crypto drivers, the validator,
-  the transport) and checks the emitted code of each `ct_` function: every
-  conditional jump goes to the trap or is a loop exit, and every call goes
-  to a `ct_` function, so neither the source nor the compiler's lowering
-  can add a data-dependent branch unseen.
+  checked three ways, the third by default. `ctlint.tl` checks the source:
+  `ct_` functions have no branch, early return, secret loop bound, secret
+  index or address, secret division or call outside `ct_`; `// ct-entry`
+  functions (the public shells of signing, key agreement, AEAD and HMAC)
+  may branch only on public values; an argument passed where the callee's
+  parameter is `ct-public` must be public. `ctx86.tl` runs tl0c's own
+  passes on every program that links the library (the crypto drivers, the
+  validator, the transport) and checks the emitted code of each `ct_`
+  function: every conditional jump goes to the trap or is a loop exit, and
+  every call goes to a `ct_` function, so neither the source nor the
+  compiler's lowering can add a data-dependent branch unseen. See
+  "Constant time by default" for `cttaint.tl`, which finds every function
+  a secret reaches, whatever its name, and holds it to both.
   BLS12-381 (`bls12381_*.tl`) keeps Fp on six 64-bit limbs (Montgomery
   2^384, mulhi/adc), the tower lazily reduced with straight-line wide
   products, and checks MinSig signatures as one two-pair Miller loop over
