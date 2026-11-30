@@ -310,11 +310,12 @@ const XO_J_NTCPY = 64;
 const XO_J_NTLEN = 40;
 var xo_jit: u64;
 
-@trusted("raw mmap(2) of one 4096-byte private page, 104 constant code bytes stored into its first 104, then mprotect(2) to read+exec; the page's address goes to xo_jit, which only this function sets") fn xo_jit_init() -> u64 {
+@once @trusted("raw mmap(2) of one 4096-byte private page, 104 constant code bytes stored into its first 104, then mprotect(2) to read+exec; the page's address goes to xo_jit, which only this function sets") fn xo_jit_init() -> u64 {
     if xo_jit != 0 {
         return xo_jit;
     }
-    let p = mmap(4096);
+    xo_jit = mmap(4096);
+    let p = xo_jit;
     store64(p, 0xe2c148310fe8ae0f);
     store64(p + 8, 0x909090c3d0094820);
     store64(p + 16, 0x9090909090c390f3);
@@ -332,7 +333,6 @@ var xo_jit: u64;
     store64(p + 88, 0x08c7834808c68348);
     store64(p + 96, 0x90c3e5eb08ea8348);
     mprotect(p, 4096, 5);
-    xo_jit = p;
     return p;
 }
 

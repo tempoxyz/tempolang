@@ -1466,6 +1466,7 @@ world node_host {
 
 
 fn node_start(gen: u64) -> u64 {
+    xe_warm();                      // xe's first-use buffers mapped before any fork (src-tl/xe/xe_glue.tl; a no-op without xe)
     // the history ring's MiB (node/state_full.tl sfh_init; 0: its default)
     nd_sfh_mb = imp_env(bufaddr(vg_k_sfh), 10, 0);
     if imp_env(bufaddr(vg_bsw_k), 8, ly_count(LY_BSW)) == 1 {
