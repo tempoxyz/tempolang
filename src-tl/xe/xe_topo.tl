@@ -23,15 +23,19 @@
 // shards are contiguous, so a barrier over them is role0 + k); 0 is the
 // supervisor, which has no role.
 //
-// The table comes from XE_TOPO in the environment, else the default
-//   L:0 S:1,2,3 A:4 Z:5 P:5 R:5,6,7 F:6,7
-// for CPUS=0-7 on the bench box (EPYC 9254: CPUs 0-5 are CCD0, 6-11 CCD1):
-// the per-block chain L -> S x3 (command, two barriers, merge) and A -> L
-// stay inside CCD0 (a line moves in ~15-40 ns there, ~100-200 ns across);
-// the front workers, whose rings to A carry batches of 64-256 records (one
-// line transfer per batch, not per record), take the far CCD; the cold
-// roles fill CPU 5 and share 6-7 with F. A list item is a CPU or a range
-// a-b; one item per process of that kind.
+// The table comes from XE_TOPO in the environment, else the default,
+// derived from this machine by lib/layout.tl's plan (xn_spec_default):
+// L, A and (with enough cores) Z on the cores layout.tl reserves for the
+// leader, admission and the sealer, on the L3 with the most allowed cores;
+// the shards on the next free cores of that L3, so the per-block chain
+// L -> S (command, two barriers, merge) and A -> L stay inside it (a line
+// moves in ~15-40 ns within a CCD, ~100-200 ns across); the cold roles on
+// the rest, the front workers, whose rings to A carry batches of 64-256
+// records (one line transfer per batch, not per record), on the other L3s
+// first. On the bench box (EPYC 9254, CPUS=0-7: 6 cores of CCD0, 2 of
+// CCD1) that is
+//   L:0 A:1 Z:5 P:5 S:2-4 R:5-7 F:6,7,5
+// A list item is a CPU or a range a-b; one item per process of that kind.
 //
 // Pinning: when a CPU of the table is not among the CPUs this process may
 // run on (a small Hand), the role takes allowed CPU (cpu mod n): the table
@@ -42,7 +46,7 @@
 // Rings: xn_qnew makes a ring like xq_new and adds XQ_O_NT (or
 // xn_set_xopt's options) when its two ends are pinned behind different L3
 // caches (xn_cross, from
-// sysfs at xn_init: CPUs 0-5 vs 6-11 on the bench box). The shard pool
+// lib/layout.tl's probe, ly_l3_of: CPUs 0-5 vs 6-11 on the bench box). The shard pool
 // (xn_pool) has the phase-A barrier and the shards' credit-delta rings;
 // xn_pool_ws adds one write-set ring per shard to L (xe_st.tl's XS_SLE
 // slots, taken with xw_take).
@@ -447,7 +451,7 @@ var xn_m_hot: [u8; 40] = "\nxe_topo: bad table: a hot role shares ";
             xn_pcpu[a] = xo_cpu_nth(c % xn_ncpu);
             xn_folded = 1;
         }
-        xn_l3[a] = xo_l3id(xn_pcpu[a]);
+        xn_l3[a] = ly_l3_of(xn_pcpu[a]);
         a = a + 1;
     }
     a = 1;
@@ -510,7 +514,144 @@ var xn_m_hot: [u8; 40] = "\nxe_topo: bad table: a hot role shares ";
     return 0;
 }
 
-@total fn xn_spec_default() -> u64 {
+// ---- the default table, from the machine (lib/layout.tl) ----
+//
+// Without XE_TOPO the table comes from layout.tl's plan of this machine:
+// L on the leader's reserved core (ly_hot_cpu(LY_R_LEADER)), A on
+// admission's, Z on the sealer's when one is reserved; the shards on the
+// next free cores of the leader's L3 (one kept for Z and P when the sealer
+// has no core of its own); Z (unreserved), P, R and F on the pool: the
+// allowed CPUs whose core no hot role holds, Z and P on the leader's L3
+// first, F on the other L3s first (their rings to A carry batches), R as
+// many as ly_count(LY_R3) and F as ly_count(LY_FRONT), at most one each
+// per pool CPU. With too few cores to reserve (fewer than 6: a small Hand)
+// L and A take the first two free cores the same way. With fewer than 4
+// cores (L, A, a shard and one cold CPU) the bench box's table
+//   L:0 S:1,2,3 A:4 Z:5 P:5 R:5,6,7 F:6,7
+// is folded onto the CPUs there are (xn_assign), as before.
+
+var xn_dc: [u64; 1024];   // a CPU per free core, the leader's L3 first
+var xn_dcl: [u64; 1024];  // its L3
+var xn_dn: u64;
+var xn_dp: [u64; 1024];   // the pool's CPUs
+var xn_dpl: [u64; 1024];  // their L3
+var xn_dnp: u64;
+var xn_hc: [u64; 32];     // the hot roles' cores
+var xn_nhc: u64;
+var xn_ds: [u64; 64];     // one group's CPUs, for xn_dput
+
+// The core of allowed CPU c (LY_NONE when not allowed).
+@total fn xn_core_of(c: u64) -> u64 {
+    let k = 0;
+    while k < ly_nall() && k < 1024 fuel 1024 {
+        if ly_at_cpu(k) == c {
+            return ly_at_core(k);
+        }
+        k = k + 1;
+    }
+    return LY_NONE;
+}
+
+@total fn xn_hot_add(c: u64) -> u64 {
+    if xn_nhc < 32 {
+        xn_hc[xn_nhc] = xn_core_of(c);
+        xn_nhc = xn_nhc + 1;
+    }
+    return 0;
+}
+
+@total fn xn_is_hotcore(co: u64) -> u64 {
+    let i = 0;
+    while i < xn_nhc && i < 32 fuel 32 {
+        if xn_hc[i] == co {
+            return 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// v in decimal at the end of the table's text (layout.tl's digits).
+@total fn xn_dnum(v: u64) -> u64 {
+    let k = ly_digits(v);
+    while k < 20 fuel 20 {
+        xn_spec_put(xn_specn, ly_dg[k]);
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Group K:a,b,c-d of the first n CPUs of xn_ds (runs of 3 or more as a
+// range), with a space before all but the first group; an item only while
+// 16 bytes of the text's 255 are left.
+@total fn xn_dput(k: u64, n: u64) -> u64 {
+    if n == 0 || xn_specn > 240 {
+        return 0;
+    }
+    if xn_specn > 0 {
+        xn_spec_put(xn_specn, ' ');
+    }
+    xn_spec_put(xn_specn, k);
+    xn_spec_put(xn_specn, ':');
+    // st: index of the current run's first CPU
+    let st = 0;
+    let i = 0;
+    while i < n && i < 64 fuel 64 {
+        let last = 1;
+        if i + 1 < n && i + 1 < 64 && xn_ds[i + 1] == wadd(xn_ds[i], 1) {
+            last = 0;
+        }
+        if i == st {
+            if i > 0 {
+                if xn_specn > 239 {
+                    break;
+                }
+                xn_spec_put(xn_specn, ',');
+            }
+            xn_dnum(xn_ds[i]);
+        }
+        if last == 1 {
+            if i >= st + 2 {
+                xn_spec_put(xn_specn, '-');
+                xn_dnum(xn_ds[i]);
+            } else if i == st + 1 {
+                xn_spec_put(xn_specn, ',');
+                xn_dnum(xn_ds[i]);
+            }
+            st = i + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A group of one CPU.
+@total fn xn_dput1(k: u64, v: u64) -> u64 {
+    xn_ds[0] = v;
+    return xn_dput(k, 1);
+}
+
+@total fn xn_min(a: u64, b: u64) -> u64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}
+
+// The pool CPU for Z and P: the first on the leader's L3, else the first.
+@total fn xn_dcold() -> u64 {
+    let i = 0;
+    while i < xn_dnp && i < 1024 fuel 1024 {
+        if xn_dpl[i] == ly_lead_l3() {
+            return xn_dp[i];
+        }
+        i = i + 1;
+    }
+    return xn_dp[0];
+}
+
+// The bench box's table, for fewer than 4 cores.
+@total fn xn_spec_bench() -> u64 {
     let i = 0;
     while i < 48 && xn_dflt[i] != 0 fuel 48 {
         xn_specb[i] = xn_dflt[i];
@@ -518,6 +659,165 @@ var xn_m_hot: [u8; 40] = "\nxe_topo: bad table: a hot role shares ";
     }
     xn_specn = i;
     return 0;
+}
+
+// The default table's text from layout.tl's plan (above), into xn_specb.
+// The hot roles' cores are reserved by xn_spec_hot; where none is, L and A
+// take free cores here (xe_in.tl's admission process reads it so).
+fn xn_spec_default() -> u64 {
+    xn_specn = 0;
+    let lc = ly_hot_cpu(LY_R_LEADER);
+    let ac = ly_hot_cpu(LY_R_ADM);
+    let zc = ly_hot_cpu(LY_R_SEAL);
+    let n = ly_nall();
+    let nc = 0;
+    let k = 0;
+    while k < n && k < 1024 fuel 1024 {
+        nc = wadd(nc, ly_at_first(k));
+        k = k + 1;
+    }
+    if nc < 4 {
+        return xn_spec_bench();
+    }
+    // the free cores, the leader's L3 first
+    xn_dn = 0;
+    let pass = 0;
+    while pass < 2 fuel 2 {
+        k = 0;
+        while k < n && k < 1024 fuel 1024 {
+            let far = 1;
+            if ly_at_l3(k) == ly_lead_l3() {
+                far = 0;
+            }
+            if ly_at_first(k) == 1 && ly_at_held(k) == 0 && far == pass && xn_dn < 1024 {
+                xn_dc[xn_dn] = ly_at_cpu(k);
+                xn_dcl[xn_dn] = ly_at_l3(k);
+                xn_dn = xn_dn + 1;
+            }
+            k = k + 1;
+        }
+        pass = pass + 1;
+    }
+    let i = 0;
+    if lc == LY_NONE && i < xn_dn {
+        lc = xn_dc[i];
+        i = i + 1;
+    }
+    if ac == LY_NONE && i < xn_dn {
+        ac = xn_dc[i];
+        i = i + 1;
+    }
+    // the shards: the leader's L3's free cores, one kept for the cold
+    // roles unless the sealer has its own; at least one, and one free core
+    // left for the pool
+    let s = 0;
+    let j = i;
+    while j < xn_dn && j < 1024 && xn_dcl[j] == ly_lead_l3() fuel 1024 {
+        s = s + 1;
+        j = j + 1;
+    }
+    if zc == LY_NONE && s > 0 {
+        s = s - 1;
+    }
+    if s == 0 {
+        s = 1;
+    }
+    if s > XN_SMAX {
+        s = XN_SMAX;
+    }
+    if wadd(i, s) >= xn_dn {
+        s = 0;
+        if xn_dn > wadd(i, 1) {
+            s = wsub(wsub(xn_dn, i), 1);
+        }
+    }
+    if s == 0 {
+        return xn_spec_bench();
+    }
+    xn_nhc = 0;
+    xn_hot_add(lc);
+    xn_hot_add(ac);
+    if zc != LY_NONE {
+        xn_hot_add(zc);
+    }
+    j = 0;
+    while j < s && j < XN_SMAX fuel 16 {
+        let q = wadd(i, j);
+        if q < 1024 {
+            xn_hot_add(xn_dc[q]);
+        }
+        j = j + 1;
+    }
+    // the pool: the allowed CPUs off every hot core
+    xn_dnp = 0;
+    k = 0;
+    while k < n && k < 1024 fuel 1024 {
+        if xn_is_hotcore(ly_at_core(k)) == 0 && xn_dnp < 1024 {
+            xn_dp[xn_dnp] = ly_at_cpu(k);
+            xn_dpl[xn_dnp] = ly_at_l3(k);
+            xn_dnp = xn_dnp + 1;
+        }
+        k = k + 1;
+    }
+    if xn_dnp == 0 {
+        return xn_spec_bench();
+    }
+    let cold = xn_dcold();
+    if zc == LY_NONE {
+        zc = cold;
+    }
+    xn_dput1('L', lc);
+    xn_dput1('A', ac);
+    xn_dput1('Z', zc);
+    xn_dput1('P', cold);
+    j = 0;
+    while j < s && j < XN_SMAX fuel 16 {
+        let q = wadd(i, j);
+        if q < 1024 {
+            xn_ds[j] = xn_dc[q];
+        }
+        j = j + 1;
+    }
+    xn_dput('S', s);
+    // R: the pool in order
+    let nr = xn_min(xn_min(ly_count(LY_R3), xn_dnp), XN_SMAX);
+    j = 0;
+    while j < nr && j < 64 fuel 64 {
+        xn_ds[j] = xn_dp[j];
+        j = j + 1;
+    }
+    xn_dput('R', nr);
+    // F: the pool off the leader's L3 first
+    let nf = xn_min(xn_min(ly_count(LY_FRONT), xn_dnp), XN_SMAX);
+    let m = 0;
+    pass = 0;
+    while pass < 2 fuel 2 {
+        k = 0;
+        while k < xn_dnp && k < 1024 && m < nf && m < 64 fuel 1024 {
+            let far = 0;
+            if xn_dpl[k] != ly_lead_l3() {
+                far = 1;
+            }
+            if far + pass == 1 {
+                xn_ds[m] = xn_dp[k];
+                m = m + 1;
+            }
+            k = k + 1;
+        }
+        pass = pass + 1;
+    }
+    xn_dput('F', m);
+    return 0;
+}
+
+// xn_spec_default after reserving the hot roles' cores (layout.tl ly_hot:
+// the leader's, admission's and the sealer's, each only with enough
+// cores), in the parent before any fork: xn_init's default.
+fn xn_spec_hot() -> u64 {
+    ly_hot(LY_R_LEADER);
+    ly_hot(LY_R_ADM);
+    ly_hot(LY_R_SEAL);
+    return xn_spec_default();
 }
 
 // The table (a spec set by xn_spec_put, else XE_TOPO, else the default),
@@ -529,12 +829,13 @@ fn xn_init() -> u64 {
     }
     if xn_specn == 0 {
         if xn_env() == 0 {
-            xn_spec_default();
+            xn_spec_hot();
         }
     }
     if xn_parse() != 0 {
         return 1;
     }
+    ly_probe();
     if xn_assign() != 0 {
         return 1;
     }
@@ -1427,24 +1728,24 @@ fn xn_pool_ws(cap: u64, esz: u64) -> u64 {
 
 // ---- rings across L3 caches ----
 //
-// Each role's pinned CPU has an L3 id (sysfs cache/index3/id, read at
-// xn_init; on Zen one L3 per CCD). A ring whose ends sit behind different
+// Each role's pinned CPU has an L3 id (sysfs cache/index3/id, from
+// lib/layout.tl's probe at xn_init; on Zen one L3 per CCD). A ring whose ends sit behind different
 // L3s moves every line across the fabric, so xn_qnew gives such rings
 // xe_ring.tl's non-temporal payload option XQ_O_NT (stores that skip the
 // producer's cache, then one sfence before the index), unless
 // xn_set_xopt chose other options.
 
-var xn_l3: [u64; 64];     // L3 id of each role's pinned CPU (XO_NOL3: unknown)
+var xn_l3: [u64; 64];     // L3 id of each role's pinned CPU (layout.tl ly_l3_of; 0: unknown)
 var xn_xopt: u64;         // options xn_qnew adds to a cross-L3 ring
 var xn_xset: u64;         // 1 once xn_set_xopt chose them (else XQ_O_NT)
 
-// 1 when roles r1 and r2 are pinned behind different L3 caches (both
-// known), else 0.
+// 1 when roles r1 and r2 are pinned behind different L3 caches, else 0
+// (an unknown L3 is 0, so a machine without sysfs reads as one L3).
 @insns(26)  // target: two table loads and a compare (~8)
 @total fn xn_cross(r1: u64, r2: u64) -> u64 {
     let a = xn_l3[r1 % XN_RMAX];
     let b = xn_l3[r2 % XN_RMAX];
-    if a == XO_NOL3 || b == XO_NOL3 || a == b {
+    if a == b {
         return 0;
     }
     return 1;

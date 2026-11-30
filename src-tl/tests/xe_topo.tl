@@ -11,7 +11,10 @@
 // topology with shard 1 killing itself at a block, which must take every
 // role down with XN_DEAD naming it; then a role step minted in the wrong
 // process (no role, a shard posting L's block, a front worker taking A's
-// ring), each of which must halt.
+// ring), each of which must halt; then the default table (xn_spec_default,
+// from lib/layout.tl's plan) of this machine and of made-up ones (the
+// bench node's 8 CPUs on two L3s must give its known table), each printed
+// and checked: on allowed CPUs, and no role on a hot role's core.
 //
 //   xe_topo [records per front worker] [block at which S1 dies]
 // Prints a summary line per part; exit 0 iff every check passed.
@@ -963,6 +966,175 @@ fn xu_num(i: u64, def: u64) -> u64 {
     return v;
 }
 
+// ---- the default table (xn_spec_default, from lib/layout.tl's plan) ----
+
+var xu_s_def: [u8; 24] = "xe_topo default ";
+var xu_s_bench: [u8; 40] = "L:0 A:1 Z:5 P:5 S:2-4 R:5-7 F:6,7,5";
+
+// A made-up machine for layout.tl (as tests/layout.tl's tl_machine): n
+// CPUs, cores of t SMT threads (CPU c's core is c mod (n/t)), l3n cores
+// an L3.
+fn xu_machine(n: u64, t: u64, l3n: u64) -> u64 {
+    ly_done = 1;
+    ly_n = n;
+    ly_q = 0;
+    ly_mem = 65536;
+    ly_nr = 0;
+    let r = 0;
+    while r < LY_RMAX fuel 4 {
+        ly_rcpu[r] = LY_NONE;
+        ly_rcore[r] = LY_NONE;
+        r = r + 1;
+    }
+    let cores = n / t;
+    let k = 0;
+    while k < n && k < LY_CMAX fuel 1024 {
+        ly_cpu[k] = k;
+        ly_core[k] = k % cores;
+        ly_l3v[k] = (k % cores) / l3n;
+        k = k + 1;
+    }
+    ly_topo();
+    return 0;
+}
+
+// 1 when CPU c is allowed (layout.tl's list).
+fn xu_allowed(c: u64) -> u64 {
+    let k = 0;
+    while k < ly_nall() && k < 1024 fuel 1024 {
+        if ly_at_cpu(k) == c {
+            return 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// The default table of the machine layout.tl holds now (hot cores
+// reserved first, as xn_init does), printed after label m; then checked:
+// it parses, every role has an allowed CPU, L, A, Z and P one each, at
+// least one shard, R and F, and no role on a hot role's core but that
+// role (the hot roles: L, A, the shards, and Z when it has a reserved
+// core). Fewer than 4 cores: the bench box's table, parsed only. 0 when
+// it holds, else 1.
+fn xu_dflt(m: u64) -> u64 {
+    xn_spec_hot();
+    let i = 0;
+    while i < 24 && xu_s_def[i] != 0 fuel 24 {
+        put(xu_s_def[i]);
+        i = i + 1;
+    }
+    put(m); put(':'); put(' ');
+    i = 0;
+    while i < xn_specn && i < 256 fuel 256 {
+        put(xn_specb[i]);
+        i = i + 1;
+    }
+    put(10);
+    flush();
+    if xn_parse() != 0 {
+        return 1;
+    }
+    let nc = 0;
+    let k = 0;
+    while k < ly_nall() && k < 1024 fuel 1024 {
+        nc = wadd(nc, ly_at_first(k));
+        k = k + 1;
+    }
+    if nc < 4 {
+        return 0;
+    }
+    if xn_kn[XnRole.Lead] != 1 || xn_kn[XnRole.Adm] != 1 || xn_kn[XnRole.Seal] != 1 || xn_kn[XnRole.Persist] != 1 {
+        return 1;
+    }
+    if xn_kn[XnRole.Shard] < 1 || xn_kn[XnRole.Root] < 1 || xn_kn[XnRole.Front] < 1 {
+        return 1;
+    }
+    let zhot = 0;
+    if ly_hot_cpu(LY_R_SEAL) != LY_NONE {
+        zhot = 1;
+    }
+    // every (kind, index) against every other
+    let a = 1;
+    while a < XN_KMAX fuel 16 {
+        let x = 0;
+        while x < xn_kn[a] && x < XN_RMAX fuel 64 {
+            let ca = xn_kc[a * XN_RMAX + x];
+            if xu_allowed(ca) == 0 {
+                return 1;
+            }
+            let ha = xn_hot(XnRole(a));
+            if XnRole(a) == XnRole.Seal {
+                ha = zhot;
+            }
+            let b = 1;
+            while b < XN_KMAX fuel 16 {
+                let y = 0;
+                while y < xn_kn[b] && y < XN_RMAX fuel 64 {
+                    let cb = xn_kc[b * XN_RMAX + y];
+                    let hb = xn_hot(XnRole(b));
+                    if XnRole(b) == XnRole.Seal {
+                        hb = zhot;
+                    }
+                    if (a != b || x != y) && (ha == 1 || hb == 1) && xn_core_of(ca) == xn_core_of(cb) {
+                        return 1;
+                    }
+                    y = y + 1;
+                }
+                b = b + 1;
+            }
+            x = x + 1;
+        }
+        a = a + 1;
+    }
+    return 0;
+}
+
+// The default table on this machine (pinned: neither folded nor crowded
+// from 4 cores), then on made-up ones; the bench node's (8 CPUs, 6 cores
+// on one L3 and 2 on another) must be xu_s_bench. 0 when all hold.
+fn xu_dflts() -> u64 {
+    let bad = xu_dflt('h');
+    if xn_assign() != 0 {
+        return 1;
+    }
+    let nc = 0;
+    let k = 0;
+    while k < ly_nall() && k < 1024 fuel 1024 {
+        nc = wadd(nc, ly_at_first(k));
+        k = k + 1;
+    }
+    if nc >= 4 && (xn_is_folded() != 0 || xn_is_crowded() != 0) {
+        bad = 1;
+    }
+    // the bench node
+    xu_machine(8, 1, 6);
+    bad = bad | xu_dflt('b');
+    let i = 0;
+    while i < 40 && xu_s_bench[i] != 0 fuel 40 {
+        if i >= xn_specn || xn_specb[i] != xu_s_bench[i] {
+            bad = 1;
+        }
+        i = i + 1;
+    }
+    if i != xn_specn {
+        bad = 1;
+    }
+    // a 5-core Hand, a 16-CPU two-L3 box, a whole m4-metal-large (48 CPUs,
+    // SMT, 4 L3s), 4 and 3 cores
+    xu_machine(5, 1, 8);
+    bad = bad | xu_dflt('5');
+    xu_machine(16, 1, 8);
+    bad = bad | xu_dflt('g');
+    xu_machine(48, 2, 6);
+    bad = bad | xu_dflt('m');
+    xu_machine(4, 1, 8);
+    bad = bad | xu_dflt('4');
+    xu_machine(3, 1, 8);
+    bad = bad | xu_dflt('3');
+    return bad;
+}
+
 // Run part kill (0: the full run) in a process of its own: its exit status.
 fn xu_part(kill: u64) -> u64 {
     let pid = xo_fork();
@@ -984,8 +1156,9 @@ fn main() -> u64 {
     }
     let a = xu_part(0);
     let b = xu_part(kb);
-    if a != 0 || b != XN_DEAD {
-        put('F'); put('A'); put('I'); put('L'); put(' '); put_num(a); put(' '); put_num(b); put(10);
+    let d = xu_dflts();
+    if a != 0 || b != XN_DEAD || d != 0 {
+        put('F'); put('A'); put('I'); put('L'); put(' '); put_num(a); put(' '); put_num(b); put(' '); put_num(d); put(10);
         flush();
         return 1;
     }

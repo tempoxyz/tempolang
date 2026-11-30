@@ -848,6 +848,11 @@ fn ly_hot_cpu(r: u64) -> u64 {
 // across L3s take non-temporal stores.
 fn ly_l3(cpu: u64) -> u64 {
     ly_probe();
+    return ly_l3_of(cpu);
+}
+
+// ly_l3 from the probe already taken (0 before it).
+@total fn ly_l3_of(cpu: u64) -> u64 {
     let k = 0;
     while k < ly_n && k < LY_CMAX fuel 1024 {
         if ly_cpu[k] == cpu {
@@ -856,6 +861,53 @@ fn ly_l3(cpu: u64) -> u64 {
         k = k + 1;
     }
     return 0;
+}
+
+// For xe's role table (xe/xe_topo.tl xn_spec_default), after the probe:
+// how many CPUs are allowed, and of the k-th one its CPU number, its core,
+// its L3 (LY_NONE past the end), whether it is its core's first allowed
+// CPU and whether a hot role holds its core; and the leader's L3.
+@total fn ly_nall() -> u64 {
+    return ly_n;
+}
+
+@total fn ly_at_cpu(k: u64) -> u64 {
+    if k >= ly_n || k >= LY_CMAX {
+        return LY_NONE;
+    }
+    return ly_cpu[k];
+}
+
+@total fn ly_at_core(k: u64) -> u64 {
+    if k >= ly_n || k >= LY_CMAX {
+        return LY_NONE;
+    }
+    return ly_core[k];
+}
+
+@total fn ly_at_l3(k: u64) -> u64 {
+    if k >= ly_n || k >= LY_CMAX {
+        return LY_NONE;
+    }
+    return ly_l3v[k];
+}
+
+@total fn ly_at_first(k: u64) -> u64 {
+    if k >= ly_n || k >= LY_CMAX {
+        return 0;
+    }
+    return ly_first_of_core(k);
+}
+
+@total fn ly_at_held(k: u64) -> u64 {
+    if k >= ly_n || k >= LY_CMAX {
+        return 0;
+    }
+    return ly_core_held(ly_core[k]);
+}
+
+@total fn ly_lead_l3() -> u64 {
+    return ly_l3l;
 }
 
 // sched_getaffinity (op 0) or sched_setaffinity (op 1) of process pid (0:
