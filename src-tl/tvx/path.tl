@@ -169,13 +169,13 @@ fn tvp_hi(t: u64) -> u64 {
     }
     let h = tvp_bhi[i];
     // structural bounds
-    if k == TK_BOOL && h > 1 {
+    if k == TVK_BOOL && h > 1 {
         h = 1;
     }
-    if k == TK_AND && tvt_isk(tvt_tb(t)) && h > tvt_kval(tvt_tb(t)) {
+    if k == TVK_AND && tvt_isk(tvt_tb(t)) && h > tvt_kval(tvt_tb(t)) {
         h = tvt_kval(tvt_tb(t));
     }
-    if k == TK_VAR && tvt_ta(t) == TVV_LOAD {
+    if k == TVK_VAR && tvt_ta(t) == TVV_LOAD {
         let sz = tvt_tb(t) & 15;
         if sz == 1 && h > 255 {
             h = 255;
@@ -187,7 +187,7 @@ fn tvp_hi(t: u64) -> u64 {
             h = 0xffffffff;
         }
     }
-    if k == TK_SHR && tvt_isk(tvt_tb(t)) {
+    if k == TVK_SHR && tvt_isk(tvt_tb(t)) {
         let s = tvt_kval(tvt_tb(t));
         if s >= 1 && s <= 63 && h > (TVT_MAXK >> s) {
             h = TVT_MAXK >> s;
@@ -218,16 +218,16 @@ fn tvp_bound(t: u64, lo: u64, hi: u64) -> u64 {
 var tvp_dk: u64;
 fn tvp_offatom(d: u64) -> u64 {
     tvp_dk = 0;
-    if tvt_kind(d) == TK_LIN && tvt_ta(d) == 1 && tvt_isk(tvt_tc(d)) {
+    if tvt_kind(d) == TVK_LIN && tvt_ta(d) == 1 && tvt_isk(tvt_tc(d)) {
         tvp_dk = tvt_kval(tvt_tc(d));
         return tvt_tb(d);
     }
-    if tvt_kind(d) == TK_LIN && tvt_ta(d) == TVT_MAXK && tvt_isk(tvt_tc(d)) {
+    if tvt_kind(d) == TVK_LIN && tvt_ta(d) == TVT_MAXK && tvt_isk(tvt_tc(d)) {
         // -x + k == 0 <=> x - k == 0
         tvp_dk = wsub(0, tvt_kval(tvt_tc(d)));
         return tvt_tb(d);
     }
-    if tvt_kind(d) != TK_LIN && tvt_kind(d) != TK_CONST {
+    if tvt_kind(d) != TVK_LIN && tvt_kind(d) != TVK_CONST {
         return d;
     }
     return 0;
@@ -236,7 +236,7 @@ fn tvp_offatom(d: u64) -> u64 {
 // Implied value of base predicate b from this path's facts: 0, 1 or 2.
 fn tvp_derive(b: u64) -> u64 {
     let k = tvt_kind(b);
-    if k == TK_ULT {
+    if k == TVK_ULT {
         let x = tvt_ta(b);
         let y = tvt_tb(b);
         if tvp_hi(x) < tvp_lo(y) {
@@ -258,7 +258,7 @@ fn tvp_derive(b: u64) -> u64 {
         }
         return 2;
     }
-    if k == TK_EQ {
+    if k == TVK_EQ {
         let d = tvt_ta(b);
         let x = tvp_offatom(d);
         if x != 0 {
@@ -280,7 +280,7 @@ fn tvp_derive(b: u64) -> u64 {
 fn tvp_learn(b: u64, v: u64) -> u64 {
     tvp_fset(b, v);
     let k = tvt_kind(b);
-    if k == TK_ULT {
+    if k == TVK_ULT {
         let x = tvt_ta(b);
         let y = tvt_tb(b);
         if tvt_isk(y) {
@@ -317,7 +317,7 @@ fn tvp_learn(b: u64, v: u64) -> u64 {
             tvp_bound(y, 0, tvp_hi(x));
         }
     }
-    if k == TK_EQ && v == 1 {
+    if k == TVK_EQ && v == 1 {
         let x = tvp_offatom(tvt_ta(b));
         if x != 0 {
             let c = wsub(0, tvp_dk);

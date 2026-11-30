@@ -1,4 +1,5 @@
 rt.tl
+sys.tl
 x86.tl
 elf.tl
 tl0c/lex.tl
@@ -29,5 +30,6 @@ tl0c/own.tl
 tvx/term.tl
 tvx/path.tl
 tvx/x86s.tl
+tvx/src.tl
 tvx/check.tl
 drivers/tvx.tl

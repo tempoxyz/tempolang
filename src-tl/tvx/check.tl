@@ -224,3 +224,223 @@ fn tvc_fn_np(i: u64) -> u64 {
     return md_np(s);
 }
 
+
+// ---- comparison ----
+
+// Equal terms on this path (the same id, or decided equal).
+fn tvc_teq(a: u64, b: u64) -> u64 {
+    if a == b {
+        return 1;
+    }
+    return tvp_known(tvt_eq(a, b)) == 1;
+}
+
+// The effects of the two sides agree (count, kinds, operands in order).
+fn tvc_effeq() -> u64 {
+    let n = tvc_ne[0];
+    if n != tvc_ne[1] || n > TVC_NE {
+        return 0;
+    }
+    let i = 0;
+    while i < n fuel TVC_NE {
+        let x = tvc_ei(0, i);
+        let y = tvc_ei(1, i);
+        let k = tvc_ek[x];
+        if k != tvc_ek[y] {
+            return 0;
+        }
+        if k == TVE_STORE {
+            if tvc_teq(tvc_ea[x], tvc_ea[y]) == 0 || tvc_eb[x] != tvc_eb[y] || tvc_teq(tvc_ec[x], tvc_ec[y]) == 0 {
+                return 0;
+            }
+        } else {
+            if k == TVE_CALL && tvc_ea[x] != tvc_ea[y] {
+                return 0;
+            }
+            if k == TVE_SYS && tvc_teq(tvc_ea[x], tvc_ea[y]) == 0 {
+                return 0;
+            }
+            let na = tvc_ec[x];
+            if na != tvc_ec[y] || na > TVC_NA {
+                return 0;
+            }
+            let ax = tvc_eb[x];
+            let ay = tvc_eb[y];
+            if ax > TVC_NA || ay > TVC_NA || na > TVC_NA - ax || na > TVC_NA - ay {
+                return 0;
+            }
+            let j = 0;
+            while j < na fuel TVC_NA {
+                let px = wadd(ax, j);
+                let py = wadd(ay, j);
+                if px >= TVC_NA || py >= TVC_NA {
+                    return 0;
+                }
+                if tvc_teq(tvc_av[px], tvc_av[TVC_NA + py]) == 0 {
+                    return 0;
+                }
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// The path's verdict: 0 ok, else a reason (TVF_*); 100 + r: skip.
+const TVF_OUT = 1;
+const TVF_RET = 2;
+const TVF_EFF = 3;
+const TVF_X86 = 4;
+const TVF_EXIT = 5;
+var tvc_fmsgs: [u8; 128] = "ok|outcome|return value|effects|x86|exit code|";
+
+fn tvc_verdict() -> u64 {
+    let kx = tvc_ok[0];
+    let ks = tvc_ok[1];
+    if ks == TVO_SKIP {
+        return 200;
+    }
+    if kx == TVO_SKIP {
+        return 100;
+    }
+    if kx == TVO_BAD {
+        return TVF_X86;
+    }
+    if kx == TVO_DTRAP {
+        return 0;
+    }
+    if kx != ks {
+        return TVF_OUT;
+    }
+    if kx == TVO_TRAP {
+        return 0;
+    }
+    if tvc_effeq() == 0 {
+        return TVF_EFF;
+    }
+    if kx == TVO_RET && tvc_teq(tvc_ov[0], tvc_ov[1]) == 0 {
+        return TVF_RET;
+    }
+    if kx == TVO_EXIT && tvc_teq(tvc_ov[0], tvc_ov[1]) == 0 {
+        return TVF_EXIT;
+    }
+    return 0;
+}
+
+@total fn tvc_putmsg(r: u64) -> u64 {
+    let k = 0;
+    let i = 0;
+    while i < 128 fuel 128 {
+        let c = tvc_fmsgs[i];
+        if c == 0 {
+            return 0;
+        }
+        if c == '|' {
+            k = wadd(k, 1);
+            if k > r {
+                return 0;
+            }
+        } else if k == r {
+            put(c);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+const TVC_MAXP = 4096;
+
+// Function i's result: 0 ok (tvc_paths, tvc_assumed), 1 skip, 2 fail.
+var tvc_paths: u64;
+var tvc_assumed: u64;
+var tvc_why: u64;
+
+fn tvc_fn(i: u64) -> u64 {
+    tvt_reset();
+    tvp_fn_begin();
+    tvc_full = 0;
+    tvc_assumed = 0;
+    tvc_paths = 0;
+    let q = 0;
+    while q < TVC_MAXP fuel TVC_MAXP {
+        tvp_path_begin();
+        tvc_side_reset(0);
+        tvc_side_reset(1);
+        tvx86_run(i);
+        if tvc_ok[0] == TVO_NONE {
+            tvc_out(0, TVO_BAD, 0);
+        }
+        tvs_run(i);
+        if tvt_ovf || tvp_ovf || tvc_full {
+            tvc_why = 301;
+            return 1;
+        }
+        if tvp_nondet {
+            tvc_why = 302;
+            return 1;
+        }
+        let v = tvc_verdict();
+        if v >= 100 {
+            tvc_why = v;
+            return 1;
+        }
+        if v != 0 {
+            tvc_why = v;
+            return 2;
+        }
+        tvc_assumed = wadd(tvc_assumed, tvs_nassume);
+        tvc_paths = wadd(tvc_paths, 1);
+        if tvp_next() == 0 {
+            return 0;
+        }
+        q = q + 1;
+    }
+    tvc_why = 303;
+    return 1;
+}
+
+// Print the skip reason tvc_why.
+fn tvc_putskip() -> u64 {
+    let w = tvc_why;
+    if w == 200 {
+        put('s');
+        put('r');
+        put('c');
+        put('-');
+        tvs_rname(tvc_ov[1]);
+        return 0;
+    }
+    if w == 100 {
+        put('x');
+        put('8');
+        put('6');
+        put('-');
+        tvx86_rname(tvc_ov[0]);
+        return 0;
+    }
+    if w == 301 {
+        put('t');
+        put('e');
+        put('r');
+        put('m');
+        put('s');
+        return 0;
+    }
+    if w == 302 {
+        put('n');
+        put('o');
+        put('n');
+        put('d');
+        put('e');
+        put('t');
+        return 0;
+    }
+    put('p');
+    put('a');
+    put('t');
+    put('h');
+    put('s');
+    return 0;
+}
+
