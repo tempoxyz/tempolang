@@ -20,7 +20,7 @@
 //                             is not in the write set)
 //   xc_stat(i)                fills (0), entries applied (1), undone (2),
 //                             refused (3: a malformed account group)
-// Each returns IF_OK, or the backend's IF_UNAVAILABLE / IF_INVALID.
+// Each returns IfRes.Ok, or the backend's IfRes.Unavailable / IfRes.Invalid.
 // Roots and commits stay the caller's (state_root, the backend's commit).
 
 @deterministic;
@@ -68,7 +68,7 @@ var xc_ch: [u8; 32];
     xc_count(0, 1);
     if (k == XsKind.Slot) != (xk_kind(kid) == XsKind.Slot) {
         xs_zero32(out32);
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     let a = xk_addr(kid);
     if k == XsKind.Slot {
@@ -81,7 +81,7 @@ var xc_ch: [u8; 32];
     if k == XsKind.Del || bk_state_exists(a) == 0 {
         // an absent account: every field zero, the code hash too (not
         // keccak of empty code), which is how xc_put knows to remove it
-        return IF_OK;
+        return IfRes.Ok;
     }
     let r = bk_state_account(a, bufaddr(xc_bal), bufaddr(xc_ch));
     if k == XsKind.ABal {
@@ -118,7 +118,7 @@ var xc_ch: [u8; 32];
     let v = xc_vp(i, old);
     let a = xk_addr(kid);
     if k == XsKind.Slot {
-        if bk_state_sstore(a, xk_slot(kid), v) != IF_OK {
+        if bk_state_sstore(a, xk_slot(kid), v) != IfRes.Ok {
             return 0;
         }
         return 1;
@@ -132,7 +132,7 @@ var xc_ch: [u8; 32];
         if xw_kind(p) == XsKind.ACh && xw_kid(p) == kid && xc_z32(xc_vp(p, old)) == 1 {
             return 1;
         }
-        if bk_state_set_config_commitment(a, v) != IF_OK {
+        if bk_state_set_config_commitment(a, v) != IfRes.Ok {
             return 0;
         }
         return 1;
@@ -143,7 +143,7 @@ var xc_ch: [u8; 32];
             // the cold tier's own versions bring it back
             return 0;
         }
-        if bk_state_destroy(a) != IF_OK {
+        if bk_state_destroy(a) != IfRes.Ok {
             return 0;
         }
         return 1;
@@ -155,12 +155,12 @@ var xc_ch: [u8; 32];
     let pc = xc_vp(wadd(i, 2), old);
     if load64(pc) == 0 && load64(pc + 8) == 0 && load64(pc + 16) == 0 && load64(pc + 24) == 0 {
         // a zero code hash: the account is absent (an undone creation)
-        if bk_state_destroy(a) != IF_OK {
+        if bk_state_destroy(a) != IfRes.Ok {
             return 0;
         }
         return 3;
     }
-    if bk_state_set_account(a, xc_unword(pn), v, pc) != IF_OK {
+    if bk_state_set_account(a, xc_unword(pn), v, pc) != IfRes.Ok {
         return 0;
     }
     return 3;
@@ -174,12 +174,12 @@ var xc_ch: [u8; 32];
         let t = xc_put(wadd(off, i), 0);
         if t == 0 {
             xc_count(3, 1);
-            return IF_INVALID;
+            return IfRes.Invalid;
         }
         i = wadd(i, t);
     }
     xc_count(1, n);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // The range's old values, groups whole, from the last entry back.
@@ -195,7 +195,7 @@ var xc_ch: [u8; 32];
         if i >= 3 && xw_kind(wadd(off, i)) == XsKind.Acc && xw_kind(wadd(off, i - 1)) == XsKind.ACh && xw_kind(wadd(off, i - 2)) == XsKind.ANonce && xw_kind(wadd(off, i - 3)) == XsKind.ABal && xw_kid(wadd(off, i - 1)) == xw_kid(wadd(off, i)) {
             if xc_put(wadd(off, i - 3), 1) != 3 || xc_put(wadd(off, i), 1) != 1 {
                 xc_count(3, 1);
-                return IF_INVALID;
+                return IfRes.Invalid;
             }
             j = i - 3;
             continue;
@@ -207,11 +207,10 @@ var xc_ch: [u8; 32];
         }
         if xc_put(wadd(off, i), 1) != t {
             xc_count(3, 1);
-            return IF_INVALID;
+            return IfRes.Invalid;
         }
         j = i;
     }
     xc_count(2, n);
-    return IF_OK;
+    return IfRes.Ok;
 }
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

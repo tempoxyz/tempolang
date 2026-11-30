@@ -28,7 +28,7 @@ fn pf_ready() -> u64 {
     }
     // a no-op after a block's own state_root; after an eth_call's abort it
     // replays the restored records (same values) into the tries
-    if state_root(bufaddr(pf_h)) != IF_OK {
+    if state_root(bufaddr(pf_h)) != IfRes.Ok {
         return 1;
     }
     // r3's roots (store/state_r3.tl): the tries brought up to this root
@@ -44,7 +44,7 @@ fn pf_ready() -> u64 {
     if sr3_here() == 0 || sfh_goto(b) != 0 {
         return 1;
     }
-    if state_root(bufaddr(pf_h)) != IF_OK || mem_eq(bufaddr(pf_h), root32, 32) == 0 {
+    if state_root(bufaddr(pf_h)) != IfRes.Ok || mem_eq(bufaddr(pf_h), root32, 32) == 0 {
         pf_home();
         return 1;
     }
@@ -59,7 +59,7 @@ fn pf_home() -> u64 {
         return 0;
     }
     sfh_home();
-    if state_root(bufaddr(pf_h)) != IF_OK || mem_eq(bufaddr(pf_h), bufaddr(pf_head_root), 32) == 0 {
+    if state_root(bufaddr(pf_h)) != IfRes.Ok || mem_eq(bufaddr(pf_h), bufaddr(pf_head_root), 32) == 0 {
         exit(93);
     }
     return 0;
@@ -150,7 +150,7 @@ fn pf_oldest() -> u64 {
 }
 
 @span(addr20, 20, key32, 32, out32, 32) fn pf_slot(addr20: u64, key32: u64, out32: u64) -> u64 {
-    if state_sload(addr20, key32, out32) != IF_OK {
+    if state_sload(addr20, key32, out32) != IfRes.Ok {
         return 1;
     }
     return 0;
@@ -163,4 +163,3 @@ fn pf_oldest() -> u64 {
     }
     return pf_walk(load64(mem_sl(st_ar(a), ST_A_SIZE, ST_A_SNODE, 8)), key32, 32);
 }
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

@@ -166,7 +166,7 @@ fn prl_short(l: u64) -> u64 {
 // run it again (rcw_one, the sender as the job's), else 0. Target 40.
 @insns(50)
 @span(j, RCW_SZ) fn prl_late(j: u64) -> u64 {
-    if load64(j + 24) != IF_OK || load64(j + RCW_C_HF) != 0 {
+    if load64(j + 24) != IfRes.Ok || load64(j + RCW_C_HF) != 0 {
         return 0;
     }
     if load8(j + 56) != 0 || load8(j + RCW_HDR) != 0x76 {
@@ -177,4 +177,3 @@ fn prl_short(l: u64) -> u64 {
     vt_n_prl_late = wadd(vt_n_prl_late, 1);
     return 1;
 }
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

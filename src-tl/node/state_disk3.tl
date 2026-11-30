@@ -1001,12 +1001,12 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
         if_nonce = 0;
         v3t_z32(bal32, 32, 0);
         v3t_cp32(codehash32, 32, 0, bufaddr(d3_kempty), 32, 0);
-        return IF_OK;
+        return IfRes.Ok;
     }
     if_nonce = v3t_r(b, 112, 8);
     v3t_cp32(bal32, 32, 0, b, 112, 16);
     v3t_cp32(codehash32, 32, 0, b, 112, 48);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // A cache prefetch ahead of a read of slot slot32 of addr20 (node/iface.tl;
@@ -1029,7 +1029,7 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     if d3_shint_on == 1 {
         if_shint = s;
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(codehash32, 32) fn bk_state_code(codehash32: CodeHash) -> u64 {
@@ -1040,17 +1040,17 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
     if v3t_eq32(codehash32, 32, 0, bufaddr(d3_kempty), 32, 0) == 1 {
         if_code = bufaddr(d3_kempty);
         if_code_len = 0;
-        return IF_OK;
+        return IfRes.Ok;
     }
     let c = d3_code_get(codehash32);
     if c == 0 {
         if_code = 0;
         if_code_len = 0;
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     if_code = d3_cptr(c);
     if_code_len = v3t_r(d3_ce(c), D3_CE, 40);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20, out32, 32) fn bk_state_config_commitment(addr20: u64, out32: u64) -> u64 {
@@ -1065,7 +1065,7 @@ fn mm_fork_idle(on: u64, a: u64, n: u64) -> u64 {
         return v3t_z32(out32, 32, 0);
     }
     v3t_cp32(out32, 32, 0, b, 112, 80);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20) fn bk_state_exists(addr20: u64) -> u64 {
@@ -1217,7 +1217,7 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
         return d3r_set_account(addr20, nonce, bal32, codehash32);
     }
     if d3_need_block() == 1 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let e = d3_acct(addr20);
     let b = bufaddr(d3_ab);
@@ -1232,14 +1232,14 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
         return d3r_sstore(addr20, slot32, val32);
     }
     if d3_need_block() == 1 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let s = d3_slot_hinted(addr20, slot32);
     let a = v3t_sacct(s);
     let cur = bufaddr(d3_sv);
     v3t_sget(s, cur);
     if v3t_aexists(a) == 1 && v3t_eq32(cur, 32, 0, val32, 32, 0) == 1 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     d3_wrote();
     d3_touch(a);
@@ -1276,7 +1276,7 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
         return d3r_set_code(addr20, code, code_len);
     }
     if d3_need_block() == 1 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if code_len > D3_CODE_CAP {
         return d3_die(96);
@@ -1304,7 +1304,7 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
         return d3r_set_config_commitment(addr20, h32);
     }
     if d3_need_block() == 1 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let e = d3_acct(addr20);
     d3_wrote();
@@ -1320,11 +1320,11 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
         return d3r_destroy(addr20);
     }
     if d3_need_block() == 1 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let e = d3_acct(addr20);
     if v3t_aexists(e) == 0 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     d3_wrote();
     return d3s_akill(e, bufaddr(d3_kempty));
@@ -1342,13 +1342,13 @@ fn d3_stored_left(e: u64, ep: u64) -> u64 {
         return d3r_revert(cp);
     }
     if d3_inblk == 0 {
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if d3s_revert(cp) != 0 {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     d3_wrote();
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // --- roots (the W2 seam: docs/engine/disk3.md) --------------------------------------
@@ -1573,7 +1573,7 @@ fn d3_pre_ok(x: u64) -> u64 {
     if d3_rd() == 1 {
         // the split mempool process roots nothing
         v3t_z32(out32, 32, 0);
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     d3_init();
     if d3_root_ok == 0 {
@@ -1606,7 +1606,7 @@ fn d3_pre_ok(x: u64) -> u64 {
     // no write-back hint crosses a block boundary (d3_slot_hinted)
     if_shint = 0;
     let r = d3_begin(number, parent_root32_in);
-    if r == IF_OK {
+    if r == IfRes.Ok {
         // the block's transactions' keys read ahead when node/import.tl
         // runs one (node/state_disk3_pftx.tl's d3pf_block; TL_V3_PF)
         d3pf_block();
@@ -1636,25 +1636,25 @@ fn d3_begin(number: BlockNum, parent_root32_in: StateRoot) -> u64 {
         if parent_root32_in != 0 {
             let p = d3_parent_root(number, d3_raw(parent_root32_in, 32));
             if d3_root_is(p) == 0 {
-                return IF_INVALID;
+                return IfRes.Invalid;
             }
         }
         if v3t_begin() == V3T_NONE {
-            return IF_INVALID;
+            return IfRes.Invalid;
         }
         d3_inblk = 1;
         d3_number = number;
         d3_first = number;
-        return IF_OK;
+        return IfRes.Ok;
     }
     if parent_root32_in != 0 {
         let p2 = d3_parent_root(number, d3_raw(parent_root32_in, 32));
         if d3_root_is(p2) == 0 {
-            return IF_INVALID;
+            return IfRes.Invalid;
         }
     }
     d3_number = number;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // The root as the position stands after a move: the tip's kept root, or
@@ -1689,7 +1689,7 @@ fn d3_root_at_tip() -> u64 {
         d3_root_at_tip();
         d3p_gone();
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // The open block sealed as a slot: its root kept when it is the root of
@@ -1917,15 +1917,15 @@ fn d3_evict_idle() -> u64 {
     d3_init();
     d3_owner();
     if d3_inblk == 0 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     let x = d3_seal_open();
     if x == V3T_NONE {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     d3_ovopen = 0;
     d3_commit_to(x);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // --- overlays (node/state_full.tl's header, node/iface.tl) -------------------------
@@ -1962,12 +1962,12 @@ fn d3_slot_of(d32: u64) -> u64 {
     d3_ovopen = 0;
     let x = d3_slot_of(d32);
     if x == D3_NONE - 1 {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     v3t_position(x);
     d3_root_at_tip();
     d3_ovopen = 1;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @refines(rs_ovl_seal, rk_check_all) @span(d32, 32) fn ovl_seal(d32: u64) -> u64 {
@@ -1978,15 +1978,15 @@ fn d3_slot_of(d32: u64) -> u64 {
         return d3c_seal(d32);
     }
     if d3_ovopen == 0 || d3_inblk == 0 || d3_find(d32) != D3_NONE {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     let x = d3_seal_open();
     if x == V3T_NONE {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     v3t_cp32(d3_digp(x), 32, 0, d32, 32, 0);
     d3_ovopen = 0;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @refines(rs_ovl_drop, rk_check_all) fn ovl_drop(d32: u64) -> u64 {
@@ -1996,11 +1996,11 @@ fn d3_slot_of(d32: u64) -> u64 {
             bk_state_abort();
         }
         d3_ovopen = 0;
-        return IF_OK;
+        return IfRes.Ok;
     }
     let x = d3_find(d3_raw(d32, 32));
     if x == D3_NONE || d3_inblk == 1 {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     let i = 0;
     while i < d3_nk && i < 64 fuel 64 {
@@ -2016,7 +2016,7 @@ fn d3_slot_of(d32: u64) -> u64 {
     if v3t_tip_slot() != t {
         d3_root_at_tip();
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @refines(rs_ovl_commit, rk_check_all) fn ovl_commit(d32: u64) -> u64 {
@@ -2024,14 +2024,14 @@ fn d3_slot_of(d32: u64) -> u64 {
     d3_owner();
     let x = d3_find(d3_raw(d32, 32));
     if x == D3_NONE || d3_inblk == 1 {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     d3_ovopen = 0;
     let t0 = r3s_now();
     d3_commit_to(x);
     d3p_commitns = wadd(d3p_commitns, wsub(r3s_now(), t0));
     v3t_cp32(bufaddr(d3_head), 32, 0, d3_raw(d32, 32), 32, 0);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @refines(rs_ovl_home, rk_check_all) fn ovl_home() -> u64 {
@@ -2043,7 +2043,7 @@ fn d3_slot_of(d32: u64) -> u64 {
     d3_ovopen = 0;
     v3t_position(V3T_NONE);
     d3_root_at_tip();
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @total fn ovl_on() -> u64 { return 1; }
@@ -2399,4 +2399,3 @@ fn sf_store_block() -> u64 {
 }
 
 unitless d3_cbytes.len "a byte length, kept u64: callers pass D3_CODE_CAP and the inliner binds a constant argument only to a parameter spelled u64, so a unit here changes the code";
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

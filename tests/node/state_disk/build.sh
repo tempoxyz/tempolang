@@ -75,7 +75,7 @@ var d_hkb: [u8; 32];
 @span(k32, 32) fn d_seen_note(k32: u64) -> u64 { let s = mem_sl(bufaddr(hd_snk), 2097152, 32 * (load64(k32 + 24) & 65535), 32); let i = 0; while i < 32 fuel 32 { store8(s + i, load8(k32 + i)); i = i + 1; } st_keccak256(k32, 32, bufaddr(d_hkb)); st_hk_hint(k32, bufaddr(d_hkb)); return 0; }
 fn sf_stats_applied() -> u64 { return 0; }
 fn sf_stats_records() -> u64 { return 0; }
-fn state_root_full(out32: u64) -> u64 { return IF_UNAVAILABLE; }
+fn state_root_full(out32: u64) -> u64 { return IfRes.Unavailable; }
 @span(a, n, b, n) @pre(n <= 512) fn st_eq(a: u64, b: u64, n: u64) -> u64 { return mem_eq(a, b, n); }
 @span(p, 32) fn st_zero32(p: u64) -> u64 { store64(p, 0); store64(p + 8, 0); store64(p + 16, 0); store64(p + 24, 0); return 0; }
 fn d_pipe_kill() -> u64 { return 0; }

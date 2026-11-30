@@ -125,7 +125,7 @@ fn fk_init() -> u64 {
 // code 0xef, nonce and balance kept; with slot = 1 also slot fk_k := fk_v.
 // Returns 1 when it deployed.
 fn fk_deploy(slot: u64) -> u64 {
-    if fk_if_account(fk_a, fk_bal, fk_ch) != IF_OK {
+    if fk_if_account(fk_a, fk_bal, fk_ch) != IfRes.Ok {
         return 0;
     }
     if fk_empty(fk_ch) == 0 {
@@ -216,7 +216,7 @@ fn fk_rt_byte(id: u64, i: u64) -> u64 {
     let n = zr_len(id);
     let code = fk_runtime(id);
     let h = fk_rt_hash[id];
-    if fk_if_account(fk_a, fk_bal, fk_ch) != IF_OK {
+    if fk_if_account(fk_a, fk_bal, fk_ch) != IfRes.Ok {
         return 0;
     }
     if fk_eq32(fk_ch, h) == 1 {
@@ -307,4 +307,3 @@ fn tempo_fork_markers(fork: Fork, genesis: Fork) -> u64 {
     return 0;
 }
 unitless fk_if_set_code.code_len "the code's byte length; kept u64: seed/tlc inlines this small helper and binds a literal or const argument as an immediate only for a parameter spelled u64 (tl0c/gen.tl il_pu64), so a unit here changes the node ELF";
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

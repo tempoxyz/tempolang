@@ -259,7 +259,7 @@ session Build {
     let x = (num - 1) % PP_HIST_N;
     store8(k + 30, x >> 8);
     store8(k + 31, x & 255);
-    if state_sload(a, k, v) == IF_OK && mem_eq(v, old32, 32) == 1 {
+    if state_sload(a, k, v) == IfRes.Ok && mem_eq(v, old32, 32) == 1 {
         state_sstore(a, k, new32);
         return 1;
     }
@@ -267,7 +267,7 @@ session Build {
 }
 // The state root into the 32 bytes at out32 (store/state.tl state_root); 0 ok.
 @span(out32, 32) fn pp_xroot(out32: u64) -> u64 {
-    if state_root(out32) != IF_OK {
+    if state_root(out32) != IfRes.Ok {
         return 1;
     }
     return 0;
@@ -995,4 +995,3 @@ fn pp_flush() -> u64 {
     pr_gas = pp_gs[r];
     return 0;
 }
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

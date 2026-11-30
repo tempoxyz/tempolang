@@ -542,7 +542,7 @@ fn d3c_reaped() -> u64 {
 // while a child is armed, its path's slots may commit, oldest first (each
 // the slot and digest the arm recorded); anything else kills the parked
 // child (SIGKILL, before the commit writes anything) and refuses its write
-// set (ovl_load answers IF_INVALID until the next arm), since an epoch
+// set (ovl_load answers IfRes.Invalid until the next arm), since an epoch
 // pinned after this commit would not be a prefix of its path.
 fn d3c_commit(x: u64) -> u64 {
     if d3c_armed == 0 || d3c_taint == 1 {
@@ -798,11 +798,11 @@ fn d3c_inexact() -> u64 {
 // (A verifier worker's block too: node/state_disk3_par.tl.)
 @span(d32, 32) fn d3c_seal(d32: u64) -> u64 {
     if d3r_inblk == 0 || d3c_sealed == 1 {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     v3t_cp32(bufaddr(d3c_sdig), 32, 0, d32, 32, 0);
     d3c_sealed = 1;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // --- write sets ------------------------------------------------------------------------
@@ -830,13 +830,13 @@ fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 {
 // block as execution writes (journaled, streamed into r3, kept by a seal):
 // kind 4 a destroy (of an account that exists), kind 1 an account (exists 0:
 // a destroy), kind 2 a slot (as an sstore: nothing when it holds the value),
-// kind 3 a code into the shared cache (its hash checked). IF_OK, or
-// IF_INVALID on a bad record, no block open, another process, or a child
+// kind 3 a code into the shared cache (its hash checked). IfRes.Ok, or
+// IfRes.Invalid on a bad record, no block open, another process, or a child
 // whose path a commit left (d3c_commit; the caller drops the block).
 fn ovl_load(p: u64, n: u64) -> u64 {
     d3_init();
     if v3t_isown() == 0 || d3_store != 1 || p == 0 || d3_need_block() == 1 || d3c_taint == 1 {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     d3_owner();
     let q = d3_raw(p, n);
@@ -846,7 +846,7 @@ fn ovl_load(p: u64, n: u64) -> u64 {
     while w < n && k < 4294967296 fuel 4294967296 {
         let left = n - w;
         if left < 8 {
-            return IF_INVALID;
+            return IfRes.Invalid;
         }
         let kind = pf_r64(q, n, w);
         if kind == 4 && left >= 32 {
@@ -883,24 +883,24 @@ fn ovl_load(p: u64, n: u64) -> u64 {
             let len = pf_r64(q, n, wadd(w, 40));
             let pad = wmul(wadd(len, 7) / 8, 8);
             if len > D3_CODE_CAP || pad > left - 48 {
-                return IF_INVALID;
+                return IfRes.Invalid;
             }
             let code = mpt_sl(q, n, wadd(w, 48), len);
             let hash = mpt_sl(q, n, wadd(w, 8), 32);
             st_keccak256(code, len, bufaddr(d3c_h));
             if v3t_eq32(bufaddr(d3c_h), 32, 0, hash, 32, 0) == 0 {
-                return IF_INVALID;
+                return IfRes.Invalid;
             }
             if len > 0 {
                 d3_cadd(v3t_own(D3Site.Load), hash, code, len, 0);
             }
             w = wadd(w, wadd(48, pad));
         } else {
-            return IF_INVALID;
+            return IfRes.Invalid;
         }
         d3c_n_lrec = wadd(d3c_n_lrec, 1);
         k = k + 1;
     }
     d3c_n_load = wadd(d3c_n_load, 1);
-    return IF_OK;
+    return IfRes.Ok;
 }

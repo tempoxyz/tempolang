@@ -275,7 +275,7 @@ fn dz_fv_end() -> u64 {
 // then undone (xc_undo) without d3_block_ws.
 @span(pd, 32, pr, 32, w, wb, out32, 32) fn dz_reject(num: u64, ph: u64, pd: u64, pr: u64, w: u64, wb: u64, n: u64, out32: u64) -> u64 {
     dz_range(num, w, wb, n, out32);
-    if xc_undo(xs_own(7), dz_roff, dz_rn) != IF_OK {
+    if xc_undo(xs_own(7), dz_roff, dz_rn) != IfRes.Ok {
         dx_bad(85, num);
     }
     return 0;
@@ -332,7 +332,7 @@ fn dz_undo(x: u64) -> u64 {
     if x >= DX_MB {
         return pf_halt(DX_E);
     }
-    if xc_undo(xs_own(3), dz_off[x], dz_n[x]) != IF_OK {
+    if xc_undo(xs_own(3), dz_off[x], dz_n[x]) != IfRes.Ok {
         dx_bad(84, x);
     }
     return 0;
@@ -500,4 +500,3 @@ fn dz_pools() -> u64 {
 fn dz_genesis() -> u64 {
     return 0;
 }
-@kinds("a test or tool driver: compares its IF_ kinds as numbers");

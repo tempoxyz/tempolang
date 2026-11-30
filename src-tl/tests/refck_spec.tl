@@ -21,7 +21,7 @@
 //            not existing, fields cleared, every slot zero). The EIP-161
 //            delete of an empty set_account is off, as st_eip161 is in
 //            every node build.
-//   blocks   rs_begin(number, parent_root32): IF_INVALID unless the parent
+//   blocks   rs_begin(number, parent_root32): IfRes.Invalid unless the parent
 //            root (0: unchecked) is the root of the state as it stands; a
 //            begin inside a block stacks on it. rs_checkpoint / rs_revert
 //            (copies of the open state), rs_abort drops every stacked block,
@@ -360,7 +360,7 @@ var rs_canary: u64;
         let r = bufaddr(rs_tb) + 96;
         rs_root(r);
         if rr_eq(r, parent_root32, 32) == 0 {
-            return IF_INVALID;
+            return IfRes.Invalid;
         }
     }
     if rs_inblk == 0 {
@@ -371,18 +371,18 @@ var rs_canary: u64;
     }
     rs_cpn = 0;
     rs_number = number;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @trusted("refinement checker: test-only driver code") fn rs_abort() -> u64 {
     rs_inblk = 0;
     rs_cpn = 0;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @trusted("test reference: copies states") fn rs_commit() -> u64 {
     if rs_inblk == 0 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     rr_cp(rs_s(0), rs_s(1), RS_SZ);
     rs_inblk = 0;
@@ -390,7 +390,7 @@ var rs_canary: u64;
     rs_hnum = rs_number;
     rs_pos = 0;
     rs_ovopen = 0;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @trusted("test reference: copies states") fn rs_checkpoint() -> u64 {
@@ -405,11 +405,11 @@ var rs_canary: u64;
 
 @trusted("test reference: copies states") fn rs_revert(c: u64) -> u64 {
     if c >= rs_cpn {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     rr_cp(rs_s(1), rs_s(2 + RS_OV + c), RS_SZ);
     rs_cpn = c + 1;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // ---- overlays ----
@@ -442,27 +442,27 @@ var rs_canary: u64;
     if rs_is_head(d32) == 1 {
         rs_pos = 0;
         rs_ovopen = 1;
-        return IF_OK;
+        return IfRes.Ok;
     }
     let k = rs_find(d32);
     if k == RS_OV {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     rs_pos = k + 1;
     rs_ovopen = 1;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @trusted("refinement checker: test-only driver code") fn rs_ovl_home() -> u64 {
     rs_abort();
     rs_ovopen = 0;
     rs_pos = 0;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @trusted("test reference: copies states") fn rs_ovl_seal(d32: u64) -> u64 {
     if rs_inblk == 0 || rs_viaopen == 0 || rs_find(d32) != RS_OV {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     let k = 0;
     while k < RS_OV && rs_ov_live[k] == 1 fuel 256 {
@@ -480,7 +480,7 @@ var rs_canary: u64;
     rs_cpn = 0;
     rs_pos = k + 1;
     rs_ovopen = 0;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // 1 when overlay k descends from position p (an overlay is its own).
@@ -504,11 +504,11 @@ var rs_canary: u64;
     if d32 == 0 {
         rs_abort();
         rs_ovopen = 0;
-        return IF_OK;
+        return IfRes.Ok;
     }
     let k = rs_find(d32);
     if k == RS_OV || rs_inblk == 1 {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     let pos_gone = 0;
     if rs_pos != 0 && rs_desc(rs_pos - 1, k + 1) == 1 {
@@ -525,13 +525,13 @@ var rs_canary: u64;
     if pos_gone == 1 {
         rs_pos = 0;
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @trusted("test reference: copies states") fn rs_ovl_commit(d32: u64) -> u64 {
     let k = rs_find(d32);
     if k == RS_OV || rs_inblk == 1 {
-        return IF_INVALID;
+        return IfRes.Invalid;
     }
     // descendants of k move onto the head; every other overlay goes
     let j = 0;
@@ -557,7 +557,7 @@ var rs_canary: u64;
     rs_ov_live[k] = 0;
     rs_pos = 0;
     rs_ovopen = 0;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @trusted("refinement checker: test-only driver code") fn rs_ovl_has(d32: u64) -> u64 {

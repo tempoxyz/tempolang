@@ -352,9 +352,9 @@ fn spv_apply(op: u64, pn: u64) -> u64 {
     let e = spv_ehp();
     if op == 5 {
         af_gen = wadd(af_gen, 1);    // node/adm_fast.tl's per-head facts are stale
-        if vpl_state_begin_block(load64(e + 80), 0) != IF_OK {
+        if vpl_state_begin_block(load64(e + 80), 0) != IfRes.Ok {
             bad = 1;
-        } else if ovl_ws_apply(mem_sl(spv_sbp(), SPV_SB, 0, pn), pn) != IF_OK {
+        } else if ovl_ws_apply(mem_sl(spv_sbp(), SPV_SB, 0, pn), pn) != IfRes.Ok {
             bad = 1;
         }
         state_par_settle();
@@ -524,4 +524,3 @@ fn spv_child(armed: PdArmed) -> u64 {
     return 0;
 }
 
-@kinds("compares IF_ kinds as numbers: those families are not enums yet");

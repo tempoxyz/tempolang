@@ -482,7 +482,7 @@ fn bk_state_begin_block(number: BlockNum, parent_root32: StateRoot) -> u64 {
     ws_ptrie = wt_trie(ws_parentp());
     ws_live = 1;
     ws_ext_bad_blk = 0;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // Sets account i's commitment (journaled).
@@ -519,30 +519,30 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
         }
         if sv_ccw[i] == 1 {
             mem_copy(out32, sv_cp(i), 32);
-            return IF_OK;
+            return IfRes.Ok;
         }
         if sv_st[i] == SvStatus.Gone || sv_wiped[i] == 1 {
-            return IF_OK;
+            return IfRes.Ok;
         }
     }
     if ws_live == 0 {
         if if_state_hf < IF_HF_T14 {
-            return IF_OK;
+            return IfRes.Ok;
         }
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     let r = ws_acct_leaf(addr20);
     if r == 0 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     if r != 1 {
         if ws_leaf_bad == 1 {
-            return IF_INVALID;
+            return IfRes.Invalid;
         }
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     mem_copy(out32, ws_cc, 32);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20, h32, 32) fn bk_state_set_config_commitment(addr20: u64, h32: u64) -> u64 {
@@ -550,7 +550,7 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
     let i = sv_get(addr20);
     sv_live(i);
     sv_set_cc(i, h32);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
@@ -563,7 +563,7 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
         if_nonce = 0;
         sv_zero(bal32, 32);
         mem_copy(codehash32, sv_ecp(), 32);
-        return IF_OK;
+        return IfRes.Ok;
     }
     if i >= SV_MAXA {
         exit(SV_HALT);
@@ -571,7 +571,7 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
     if_nonce = sv_nonce[i];
     mem_copy(bal32, sv_bp(i), 32);
     mem_copy(codehash32, sv_hp(i), 32);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20, bal32, 32, codehash32, 32) fn bk_state_set_account(addr20: u64, nonce: Nonce, bal32: u64, codehash32: CodeHash) -> u64 {
@@ -586,7 +586,7 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
     sv_nonce[i] = nonce;
     mem_copy(sv_bp(i), bal32, 32);
     mem_copy(sv_hp(i), codehash32, 32);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // No prefetch in this backend (a hint: node/iface.tl).
@@ -601,7 +601,7 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
         let s = ss_find(a, slot32);
         if s != SV_NONE {
             mem_copy(out32, ss_vp(s), 32);
-            return IF_OK;
+            return IfRes.Ok;
         }
         if a >= SV_MAXA {
             exit(SV_HALT);
@@ -609,7 +609,7 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
         if sv_wiped[a] == 1 {
             // destroyed this block: the parent storage is gone
             sv_zero(out32, 32);
-            return IF_OK;
+            return IfRes.Ok;
         }
     }
     sv_zero(out32, 32);
@@ -617,7 +617,7 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
         sv_get(addr20);
         prestate_slot(addr20, slot32, out32);
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 @span(addr20, 20, slot32, 32, val32, 32) fn bk_state_sstore(addr20: u64, slot32: u64, val32: u64) -> u64 {
@@ -650,7 +650,7 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
         exit(SV_HALT);
     }
     ss_dirty[s] = 1;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // The write-back's trie-key offer (exec/tempo.tl tp_hk): not taken here
@@ -664,18 +664,18 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
     if_code = 0;
     if_code_len = 0;
     if mem_eq(codehash32, sv_ecp(), 32) == 1 {
-        return IF_OK;
+        return IfRes.Ok;
     }
     let i = 0;
     while i < sv_n fuel SV_MAXA {
         if sv_codelen[i] > 0 && mem_eq(sv_hp(i), codehash32, 32) == 1 {
             if_code = sv_code[i];
             if_code_len = sv_codelen[i];
-            return IF_OK;
+            return IfRes.Ok;
         }
         i = i + 1;
     }
-    return IF_UNAVAILABLE;
+    return IfRes.Unavailable;
 }
 
 @span(addr20, 20, code, code_len) fn bk_state_set_code(addr20: u64, code: u64, code_len: Len) -> u64 {
@@ -697,7 +697,7 @@ fn sv_set_cc(i: u64, h32: u64) -> u64 {
     }
     sv_code[i] = c;
     sv_codelen[i] = code_len;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 fn state_checkpoint() -> u64 {
@@ -742,7 +742,7 @@ fn state_revert(cp: u64) -> u64 {
             }
         }
     }
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // No trie pool to keep out of worker forks (store/state.tl state_fork_skip).
@@ -785,7 +785,7 @@ fn bk_state_commit() -> u64 {
         ws_gen = wadd(ws_gen, 1);
     }
     ws_sim = 0;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 fn bk_state_abort() -> u64 {
@@ -1125,7 +1125,7 @@ fn ws_ext(q: u64, qe: u64) -> u64 {
     sv_flag(i, SvStatus.Gone, 1);
     sv_set[i] = 1;   // journaled by sv_flag (restored on revert)
     sv_set_cc(i, ws_zero32);
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 // 1 when addr20 exists: in the parent state (witness leaf; without the
@@ -1392,17 +1392,17 @@ fn ws_root(out32: u64) -> u64 {
     wt_root(root, out32);
     if ws_ext_bad_blk == 1 {
         ws_missing_blocks = wadd(ws_missing_blocks, 1);
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     if wt_missing > m_reads {
         ws_missing_blocks = wadd(ws_missing_blocks, 1);
-        return IF_UNAVAILABLE;
+        return IfRes.Unavailable;
     }
     ws_post = root;
     mem_copy(ws_post_root, out32, 32);
     ws_post_gen = ws_gen;
     ws_post_ok = 1;
-    return IF_OK;
+    return IfRes.Ok;
 }
 
 
@@ -1469,7 +1469,7 @@ fn ovl_has(d32: u64) -> u64 { return 0; }
 @total fn ovl_max() -> u64 { return 0; }
 @total fn ovl_nth(i: u64) -> u64 { return 0; }
 fn ovl_dump(d32: u64, out: u64, cap: u64) -> u64 { return 18446744073709551615; }
-fn ovl_load(p: u64, n: u64) -> u64 { return IF_INVALID; }
+fn ovl_load(p: u64, n: u64) -> u64 { return IfRes.Invalid; }
 fn ovl_mirror(base: u64, cap: u64, w: u64, a: u64, nw: u64) -> u64 { return 0; }
 @total fn ovl_mirror_bad() -> u64 { return 1; }
 fn ovl_mirror_init() -> u64 { return 0; }
@@ -1482,13 +1482,13 @@ fn ovl_mirror2(base: u64, cap: u64, w: u64, a: u64) -> u64 { return 0; }
 @total fn ovl_mirror2_bad() -> u64 { return 1; }
 @total fn ovl_mirror2_n() -> u64 { return 0; }
 fn ovl_mirror2_op(op: u64, d32: u64, par32: u64, num: u64, src: u64, wn: u64) -> u64 { return 0; }
-fn ovl_ws_apply(p: u64, n: u64) -> u64 { return IF_INVALID; }
-fn ovl_home() -> u64 { return IF_OK; }
-fn ovl_head(d32: u64) -> u64 { return IF_OK; }
-fn ovl_open(d32: u64) -> u64 { return IF_INVALID; }
-fn ovl_seal(d32: u64) -> u64 { return IF_INVALID; }
-fn ovl_drop(d32: u64) -> u64 { return IF_INVALID; }
-fn ovl_commit(d32: u64) -> u64 { return IF_INVALID; }
+fn ovl_ws_apply(p: u64, n: u64) -> u64 { return IfRes.Invalid; }
+fn ovl_home() -> u64 { return IfRes.Ok; }
+fn ovl_head(d32: u64) -> u64 { return IfRes.Ok; }
+fn ovl_open(d32: u64) -> u64 { return IfRes.Invalid; }
+fn ovl_seal(d32: u64) -> u64 { return IfRes.Invalid; }
+fn ovl_drop(d32: u64) -> u64 { return IfRes.Invalid; }
+fn ovl_commit(d32: u64) -> u64 { return IfRes.Invalid; }
 @total fn state_nojr(v: u64) -> u64 { return 0; }
 fn state_par_settle() -> u64 { return 1; }
 fn state_dirty_drop() -> u64 { return 1; }

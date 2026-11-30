@@ -601,7 +601,7 @@ unit InnerHdr;
 // goes to out32.
 @halts("unreviewed") @grant(decode) @span(out32, 32) fn imp_list_root(lst: u64, is_tx: u64, out32: u64) -> u64 {
     let s = trie_begin();
-    if s != IF_OK {
+    if s != IfRes.Ok {
         return s;
     }
     let n = pool_l(lst);
@@ -621,7 +621,7 @@ unit InnerHdr;
         }
         let vl = wsub(wp, kl);
         s = trie_put(enc_at(0, kl), kl, enc_at(kl, vl), vl);
-        if s != IF_OK {
+        if s != IfRes.Ok {
             return s;
         }
         k = k + 1;
@@ -660,7 +660,7 @@ fn imp_body(blk: u64) -> u64 {
         imp_tx_root_checked = 1;
     } else if imp_pa_txok() == 1 {
         imp_tx_root_checked = 1;         // a TL_PARX worker matched it
-    } else if imp_list_root(txs, 1, imp_root_m()) == IF_OK {
+    } else if imp_list_root(txs, 1, imp_root_m()) == IfRes.Ok {
         if mem_eq(pool_span(txf, 32), imp_root_m(), 32) == 0 {
             return ImpErr.TxRoot;
         }
@@ -677,7 +677,7 @@ fn imp_body(blk: u64) -> u64 {
         if mem_eq(pool_span(wdf, 32), imp_er_m(), 32) == 0 {
             return ImpErr.WdRoot;
         }
-    } else if imp_list_root(wds, 0, imp_root_m()) == IF_OK {
+    } else if imp_list_root(wds, 0, imp_root_m()) == IfRes.Ok {
         if mem_eq(pool_span(wdf, 32), imp_root_m(), 32) == 0 {
             return ImpErr.WdRoot;
         }
@@ -974,7 +974,7 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
     enc_u64(cum);
     let vl = wsub(wp, kl);
     // the header from wb, the tail in place (trie_put2: one value, not joined first)
-    if trie_put2(enc_at(0, kl), kl, enc_at(kl, vl), vl, q, tl) != IF_OK {
+    if trie_put2(enc_at(0, kl), kl, enc_at(kl, vl), vl, q, tl) != IfRes.Ok {
         return ImpErr.UnavTrie;
     }
     return 0;
@@ -1013,7 +1013,7 @@ fn imp_receipt_put(t: u64, k: u64, cum: u64) -> u64 {
     enc_copy(logs, ll);
     enc_list_end(s);
     let vl = wsub(wp, kl);
-    if trie_put(enc_at(0, kl), kl, enc_at(kl, vl), vl) != IF_OK {
+    if trie_put(enc_at(0, kl), kl, enc_at(kl, vl), vl) != IfRes.Ok {
         return ImpErr.UnavTrie;
     }
     return 0;
@@ -1092,7 +1092,7 @@ fn imp_rq_put(typ: u64, cum: u64) -> u64 {
         store64(bloom + i, 0);
         i = i + 8;
     }
-    if trie_begin() != IF_OK {
+    if trie_begin() != IfRes.Ok {
         return ImpErr.UnavTrie;
     }
     let k = 0;
@@ -1105,7 +1105,7 @@ fn imp_rq_put(typ: u64, cum: u64) -> u64 {
         p = p + 32 + (ll + 7) / 8 * 8;
         k = k + 1;
     }
-    if trie_root(root32) != IF_OK {
+    if trie_root(root32) != IfRes.Ok {
         return ImpErr.UnavTrie;
     }
     return e;
@@ -1373,7 +1373,7 @@ fn imp_keep_tx(k: u64) -> u64 {
 // with code needs the EVM's system call: ImpErr.UnavExec until the exec lane has one.
 @total fn imp_exec_system_tx(t: u64) -> u64 {
     // it reads the node state: the block's batched writes go first
-    if tp_bat_flush() != IF_OK {
+    if tp_bat_flush() != IfRes.Ok {
         return ImpErr.UnavExec;
     }
     if imp_is_create(t) == 1 {
@@ -1381,7 +1381,7 @@ fn imp_keep_tx(k: u64) -> u64 {
     }
     let ch = imp_tmp_m();
     let s = tp_if_account(pool_span(fld(pool_v(t), LG_TO), 20), imp_bal_m(), ch);
-    if s == IF_OK && mem_eq(ch, imp_ehash_m(), 32) == 0 {
+    if s == IfRes.Ok && mem_eq(ch, imp_ehash_m(), 32) == 0 {
         return ImpErr.UnavExec;
     }
     if_success = 1;
@@ -3189,7 +3189,7 @@ const IMP_PA_TRB = 1024;
         imp_px_kblk(0);
     }
     let txs = fld(0, B_TXS);
-    if root == 0 || pool_l(txs) == 0 || imp_list_root(txs, 1, imp_root_m()) != IF_OK {
+    if root == 0 || pool_l(txs) == 0 || imp_list_root(txs, 1, imp_root_m()) != IfRes.Ok {
         return 0;
     }
     let tr = fld(imp_inner(fld(0, 0)), I_TX_ROOT);
@@ -4347,7 +4347,7 @@ var imp_sq_p: [u64; 256];
     let e = 0;
     let i = 0;
     while i < imp_sqn fuel 256 {
-        if e == 0 && srq_rc[imp_sq_p[i]] != IF_OK {
+        if e == 0 && srq_rc[imp_sq_p[i]] != IfRes.Ok {
             imp_bad_tx = imp_sq_k[i];
             e = ImpErr.Sender;
         }
@@ -4372,7 +4372,7 @@ var imp_sq_p: [u64; 256];
     while i < nq && i < 256 fuel 256 {
         let k = imp_sq_k[i];
         let h = ipx_h(k);
-        if srq_rc[imp_sq_p[i]] != IF_OK {
+        if srq_rc[imp_sq_p[i]] != IfRes.Ok {
             imp_px_pub(h, 3);
         } else {
             mem_copy(h + 32, ipx_snd(k), 20);
@@ -4915,7 +4915,7 @@ fn imp_px_meta(t: u64, all: u64) -> u64 {
                 imp_sq_p[imp_sqn] = pos_1;
                 imp_sqn = imp_sqn + 1;
                 qd = 1;
-            } else if rc != IF_OK {
+            } else if rc != IfRes.Ok {
                 imp_px_pub(h_1, 3);
             } else {
                 mem_copy(h_1 + 32, sk, 20);
@@ -5326,7 +5326,7 @@ var imp_px_lastn: u64;      // txs of the last parallel block
             imp_px_pub(h, 2);
         } else if ipx_need(k) == 1 {
             let sk = ipx_snd(k);
-            if recover_sender(t, sk) != IF_OK {
+            if recover_sender(t, sk) != IfRes.Ok {
                 ok = 0;
                 imp_px_pub(h, 3);
             } else {
@@ -5770,10 +5770,10 @@ var imp_pd_canary: u64;
         if ipx_need(k) == 1 {
             let s = recover_sender(wadd(t0, k), ipx_snd(k));
             ipx_need_set(k, 0);
-            if s == IF_UNAVAILABLE {
+            if s == IfRes.Unavailable {
                 return ImpErr.UnavSender;
             }
-            if s != IF_OK {
+            if s != IfRes.Ok {
                 imp_bad_tx = k;
                 return ImpErr.Sender;
             }
@@ -6027,8 +6027,8 @@ var imp_pd_canary: u64;
     if load8(nd + k) == 1 {
         if (st != 0 || (imp_px_on == 2 && load64(h + 64) == imp_pa_gen)) && st != 3 && load64(h + 24) != 0 {
             hd_copy(snd, h + 32, 20);
-        } else if recover_sender(t, snd) != IF_OK {
-            return IF_UNAVAILABLE;       // imp_execute recovers it again and reports it
+        } else if recover_sender(t, snd) != IfRes.Ok {
+            return IfRes.Unavailable;       // imp_execute recovers it again and reports it
         }
         store8(nd + k, 0);
     }
@@ -6073,7 +6073,7 @@ var imp_pd_canary: u64;
             t1 = tm1;
         }
         if imp_px_on == 1 && imp_px_trust == 1 && imp_px_aff == 1 && full != 1 && imp_px_run == imp_px_run0 && imp_px_ndiv == imp_px_ndiv0 && imp_px_dall == 0 && (load8(h + 55) & 1) == 1 {
-            if imp_px_trust_rec(h, env, w + 1) == IF_OK {
+            if imp_px_trust_rec(h, env, w + 1) == IfRes.Ok {
                 let t3 = imp_px_us();
                 imp_px_tc = wsub(wadd(imp_px_tc, t3), t1);
                 imp_px_rep = wadd(imp_px_rep, 1);
@@ -6083,7 +6083,7 @@ var imp_pd_canary: u64;
                         imp_px_rt = wadd(imp_px_rb, 256);
                     }
                 }
-                return IF_OK;
+                return IfRes.Ok;
             }
         }
         if imp_px_on == 1 && full == 0 && imp_px_aff == 1 && load8(h + 53) == 1 && imp_px_run == imp_px_run0 && imp_px_ndiv == imp_px_ndiv0 {
@@ -6095,13 +6095,13 @@ var imp_pd_canary: u64;
         }
         let r = imp_px_commit_rec(h, env, 0);
         exec_par_own(0);
-        if imp_px_on == 2 && r == IF_INVALID {
+        if imp_px_on == 2 && r == IfRes.Invalid {
             imp_px_commit_rec(h, env, 1);    // refused: its writes stay in its worker's state
         }
         let t2 = imp_px_us();
         imp_px_tc = wsub(wadd(imp_px_tc, t2), t1);
         t1 = t2;
-        if r == IF_OK {
+        if r == IfRes.Ok {
             imp_px_rep = wadd(imp_px_rep, 1);
             if imp_px_on == 1 && load8(h + 54) == 1 {
                 imp_px_rb = wadd(wadd(imp_px_mem, load64(h + 8)), load64(h + 16));
@@ -6109,9 +6109,9 @@ var imp_pd_canary: u64;
                     imp_px_rt = wadd(imp_px_rb, 256);
                 }
             }
-            return IF_OK;
+            return IfRes.Ok;
         }
-        if r == IF_UNAVAILABLE {
+        if r == IfRes.Unavailable {
             return r;
         }
         if imp_px_on == 2 {
@@ -6279,7 +6279,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         let t0 = wadd(pool_v(txs), k);
         store8(sk + k, 0);
         store8(sy + k, imp_is_system(dec_txl_leg(t0)));
-        let s = IF_OK;
+        let s = IfRes.Ok;
         store8(nd + k, 0);
         let rec = hxb + k * HD_HX;
         let snd = imp_sender_at(k);
@@ -6299,7 +6299,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
             if qd == 1 && imp_sqn < 256 {
                 pos = srq_arm(snd);
             }
-            s = recover_sender(t0, snd);
+            s = IfRes(recover_sender(t0, snd));
             imp_sn_rec = wadd(imp_sn_rec, 1);
             srq_disarm();
             if qd == 1 && srq_n > pos && imp_sqn < 256 {
@@ -6307,22 +6307,22 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
                 imp_sq_p[imp_sqn] = pos;
                 imp_sqn = imp_sqn + 1;
             }
-            if s == IF_OK {
+            if s == IfRes.Ok {
                 hd_hx_fill(t0, snd, rec, 0);
             } else {
                 hd_hx_none(rec);
             }
         }
-        if s != IF_OK || imp_sqn >= nb {
+        if s != IfRes.Ok || imp_sqn >= nb {
             let qe1 = imp_sq_resolve();
             if qe1 != 0 {
                 return qe1;
             }
         }
-        if s == IF_UNAVAILABLE {
+        if s == IfRes.Unavailable {
             return ImpErr.UnavSender;
         }
-        if s != IF_OK {
+        if s != IfRes.Ok {
             if skipping == 0 {
                 imp_bad_tx = k;
                 return ImpErr.Sender;
@@ -6371,7 +6371,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     if imp_root_deferred == 1 || imp_b_defer == 1 {
         proot = 0;
     }
-    if imp_st_begin(num, proot) != IF_OK {
+    if imp_st_begin(num, proot) != IfRes.Ok {
         return ImpErr.UnavState;
     }
     // apply_pre_execution_changes: from T14 the beneficiary of a block with
@@ -6400,7 +6400,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         }
         imp_dkg_checked = wadd(imp_dkg_checked, dkg_ran);
     }
-    if exec_block_begin(env) != IF_OK {
+    if exec_block_begin(env) != IfRes.Ok {
         return ImpErr.UnavExec;
     }
     let bl = imp_bloom_m();
@@ -6414,7 +6414,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         imp_rq_n = 0;
         imp_rq_cnt = 0;
     } else {
-        if trie_begin() != IF_OK {
+        if trie_begin() != IfRes.Ok {
             return ImpErr.UnavTrie;
         }
         imp_trie_open = 1;
@@ -6547,10 +6547,10 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
             }
             ran = wadd(ran, 1);
         }
-        if s == IF_UNAVAILABLE {
+        if s == IfRes.Unavailable {
             return ImpErr.UnavExec;
         }
-        if s != IF_OK {
+        if s != IfRes.Ok {
             if skipping == 1 {
                 imp_skip_tx(k);
                 k = k + 1;
@@ -6594,7 +6594,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     if_extra_len = pool_l(xf);
     exec_par_sync();
     xe_leave();                  // xe's pending writes into the node state, exec's cache dropped
-    if exec_block_end(env) != IF_OK {
+    if exec_block_end(env) != IfRes.Ok {
         return ImpErr.UnavExec;
     }
     if if_bh_miss == 1 || tp_bh_hit == 1 {
@@ -6623,10 +6623,10 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         // the state's close first (disk3: r3's workers root it while this
         // thread hashes the receipts trie; a no-op elsewhere)
         state_root_pre();
-        if trie_root(imp_b_rroot_m()) != IF_OK {
+        if trie_root(imp_b_rroot_m()) != IfRes.Ok {
             return ImpErr.UnavTrie;
         }
-        if imp_st_root(imp_root_m()) != IF_OK {
+        if imp_st_root(imp_root_m()) != IfRes.Ok {
             return ImpErr.UnavStateRoot;
         }
         imp_b_root_us = imp_root_took(ru);
@@ -6645,7 +6645,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
         if imp_root_every <= 1 || imp_u(hdr, I_NUMBER) % imp_root_every == 0 {
             state_root_pre();
         }
-        if trie_root(imp_root_m()) != IF_OK {
+        if trie_root(imp_root_m()) != IfRes.Ok {
             return ImpErr.UnavTrie;
         }
         if mem_eq(imp_root_m(), pool_span(fld(inner, I_RECEIPTS_ROOT), 32), 32) == 0 {
@@ -6662,7 +6662,7 @@ fn imp_benef_check(hdr: TempoHdr, num: u64) -> u64 {
     }
     imp_root_deferred = 0;
     imp_st_mark(ST_RROOT);
-    if imp_st_root(imp_root_m()) != IF_OK {
+    if imp_st_root(imp_root_m()) != IfRes.Ok {
         return ImpErr.UnavStateRoot;
     }
     if r0 != 0 {
@@ -6831,7 +6831,7 @@ const IMP_G_SLOT_BYTES = 67108864;    // IMP_G_SLOTS * 64
 // hash]), storage tries keccak(slot) -> rlp(value), zero values skipped.
 @halts("unreviewed") @span(out32, 32) fn imp_genesis_state_root(out32: u64) -> u64 {
     let s = trie_begin();
-    if s != IF_OK {
+    if s != IfRes.Ok {
         return s;
     }
     let ga = imp_g_acct_m();
@@ -6969,7 +6969,7 @@ var imp_gh_moderato: [u8; 64] = "ba49153e6f3996a340f3fe3d69e7c0826b717ae672cb115
     }
     if imp_g_na > 0 {
         let gr = imp_g_root_m();
-        if imp_genesis_state_root(gr) != IF_OK {
+        if imp_genesis_state_root(gr) != IfRes.Ok {
             return ImpErr.UnavTrie;
         }
         if mem_eq(gr, pool_span(fld(inner, I_STATE_ROOT), 32), 32) == 0 {
@@ -7809,4 +7809,4 @@ unitless imp_pa_at.off "a byte offset kept u64: tl0c inlines this small helper a
 unitless imp_wm_idle.ms "a wait in milliseconds kept u64: tl0c inlines this small helper and binds a constant argument only to a parameter spelled u64 (gen.tl il_pu64), so a unit here would change the code";
 unitless imp_px_pop.len "a byte length kept u64: tl0c inlines this small helper and binds a constant argument only to a parameter spelled u64 (gen.tl il_pu64), so a unit here would change the code";
 unitless imp_st_begin.proot "the parent's state root address (or 0) kept u64: tl0c inlines this small helper and binds a constant argument only to a parameter spelled u64 (gen.tl il_pu64), so a unit here would change the code";
-@kinds("compares CR_, IF_ kinds as numbers: those families are not enums yet");
+@kinds("compares CR_ kinds as numbers: those families are not enums yet");

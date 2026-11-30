@@ -168,7 +168,7 @@ fn cd_call_at(target: u64) -> u64 {
     ev_pc_static = stat;
     let r = tp_if_precompile_call(target, caller, bufaddr(cd_bb), inp, n, gas, bufaddr(cd_envb));
     ev_pc_static = 0;
-    if r != IF_OK {
+    if r != IfRes.Ok {
         put(82); put(32); put(85); put(32); put_num(np_uns_why); put(10);
         return 0;
     }
@@ -213,7 +213,7 @@ fn cd_node_view() -> u64 {
     put(78); put(32); put_num(nonce); put(32);
     cd_hex_or_dash(if_code, if_code_len);
     put(32);
-    if st != IF_OK {
+    if st != IfRes.Ok {
         put(63);
     } else {
         put_hex(d, 32);
@@ -349,20 +349,20 @@ fn cd_tx() -> u64 {
     if_txquiet = 1;
     let r = exec_tx(t, d, env);
     put_num(r); put(32);
-    if r == IF_OK {
+    if r == IfRes.Ok {
         put_num(if_gas_used);
     } else {
         put(45);
     }
     put(32); put_hex(d, 20);
-    if r == IF_UNAVAILABLE {
+    if r == IfRes.Unavailable {
         put(32); put(85); put(32); put_num(hd_aa_unsup);
     }
-    if r == IF_INVALID {
+    if r == IfRes.Invalid {
         put(32); put(73); put(32); put_num(hd_inv_last);
     }
     put(10);
-    if r != IF_OK {
+    if r != IfRes.Ok {
         return 0;
     }
     put(83); put(32); put_num(if_success); put(32);
@@ -374,7 +374,7 @@ fn cd_tx() -> u64 {
 //   S <account> <gas> <calldata|->  the [0xef] account shim in account's frame: an R line
 //   Y <addr> <gas> <calldata>      any Tempo precompile, caller 0x80..08: an R line
 fn cd_r_line(r: u64) -> u64 {
-    if r != IF_OK {
+    if r != IfRes.Ok {
         put(82); put(32); put(85); put(32); put_num(np_uns_why); put(10);
         return 0;
     }
@@ -536,4 +536,3 @@ fn cd_any() -> u64 {
     flush();
     return 0;
 }
-@kinds("a test or tool driver: compares its IF_ kinds as numbers");
