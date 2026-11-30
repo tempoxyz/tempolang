@@ -47,7 +47,8 @@
 // Roles (xq_set_role): the consensus process XIN_RA (admission and the
 // leader), front worker s XIN_RF + s.
 //
-// TL_XE_ADM_PROC=1 (off by default until measured) moves admission into a
+// Admission runs in a process of its own by default (TL_XE_ADM_PROC=0 keeps
+// it in the consensus process, the old path): it moves admission into a
 // process of its own (role XIN_RAP), forked once from the consensus process
 // right after the front workers (so it holds their eventfds and ring header
 // to wake them) and, like them, without the node's state
@@ -109,7 +110,7 @@ var xin_rq: u64;               // the ready ring (A->L) and the fin ring (L->A):
 var xin_fq: u64;
 var xin_ctl: u64;              // 4096 shared bytes: version, chain, gtx, gzero, gfloor, pooled
 var xin_role: u64;             // this process: 0 none, 1 admission and the leader (only the leader when xin_aon), 2 a worker, 3 admission's own process
-var xin_aon: u64;              // 1: TL_XE_ADM_PROC=1, admission in a process of its own
+var xin_aon: u64;              // 1: admission in a process of its own (the default; TL_XE_ADM_PROC=0 clears it)
 var xin_apid: u64;             // its pid (the consensus process's)
 var xin_rqq: u64;              // the request ring (admission -> the leader)
 var xin_k_ap: [u8; 16] = "TL_XE_ADM_PROC=";
@@ -310,7 +311,7 @@ fn xin_init(k: u64) -> u64 {
     // general tier's footprints (xe_fp.tl)
     let acap = xin_acap();
     xin_aon = 0;
-    if imp_env(bufaddr(xin_k_ap), 15, 0) == 1 {
+    if imp_env(bufaddr(xin_k_ap), 15, 1) != 0 {
         xin_aon = 1;
     }
     let ar = XIN_RA;
