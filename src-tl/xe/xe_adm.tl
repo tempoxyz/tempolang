@@ -196,6 +196,7 @@ var xad_cap: u64;
 var xad_hok: u64;
 var xad_hgen: u64;             // heads seen (xe_adm_head calls): a seam's per-head cache key
 var xad_fcol: u64;
+var xad_vb: u64;               // the record's valid_before while xe_adm_seen runs (a seam may read it)
 var xad_hk0: [u64; 8];        // xad_hotq's cache: token words 0..8, 8..16, 12..20
 var xad_hk1: [u64; 8];
 var xad_hk2: [u64; 8];
@@ -791,6 +792,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
         return xad_refuse(r, XAD_R_FEE);
     }
     // (c) seen
+    xad_vb = vb;
     if xe_adm_seen(r + XR_SEEN) > now {
         return xad_refuse(r, XAD_R_SEEN);
     }
