@@ -98,6 +98,31 @@
 //                     that names no @span parameter (@modifies() included)
 //                     frames globals only and says nothing of the spans.
 //
+// Paths, copies and joins. A return past a statement that leaves on the
+// same path (exit, or a call of a function that never returns, as in
+// "rt_fatal(99); return 0;") is not reached and owes no clause.
+// "let j = g;" or "j = g;" (g a local, parameter or tracked scalar global)
+// makes j == g, and "g = y;" makes g == y: the two relations j <= g and
+// g <= j at the current versions (es_copy2), so a store to either, a call
+// that may store the global, or the end of the branch that made them ends
+// them. While they hold, narrowing one narrows the other (es_cpnarrow), a
+// conjunct a == b holds (es_holds: both relations, as an if condition's
+// atom "g1 == g2" also gives in its branch; a != b from a strict one), and
+// "g = j + K;" or "g = j - K;" with j equal to g's value before the store
+// counts as "g = g + K;" for g >= old(g), g <= old(g) and the exact change
+// (es_gcopy). "g = y;" or "g = y + K;" where g <= y is known (the
+// condition "y > g") keeps g >= old(g) while g's value before did, the
+// max ratchet "if v > g { g = v; }" ("g = y;" or "g = y - K;" with y <= g:
+// g <= old(g)). At the end of an if, a local or global its branches assign
+// keeps g >= old(g), g <= old(g) or its exact change when that held at the
+// end of every branch that reaches the end (es_ij_*). The else path (or
+// the way past a then block with no else) starts from the state before
+// the then block: sf_rebase gives each symbol the then block moved a fresh
+// version, so nothing learned there (an exact change, a copy, an open
+// when-clause) reaches the else path, and es_if_else gives the clause
+// symbols back what es_if_save kept of them before the then block (up to
+// ES_IFD ifs deep and ES_SL symbols; past that they are only dropped).
+//
 // Word facts. In a program that uses @modifies or u64at, the walk keeps a
 // few facts about memory words (es_m*): "the word at b + K", b a local or
 // parameter (at its current version) and K a number or const, is in
@@ -207,6 +232,39 @@ var es_tv: u64;
 var es_tneg: u64;
 var es_ti: u64;          // a g[x] term's x (its symbol, or the constant)
 var es_cbad: u64;
+// Copies (es_copy2): pairs a == b the walk made with "let a = b;", "a = b;"
+// or "g = b;", kept as the two relations a <= b and b <= a (so a branch's
+// join drops them and a store to either ends them); es_cpnarrow narrows
+// one to the other's interval while both relations hold.
+const ES_CP = 16;
+var es_cpa: [u64; ES_CP];
+var es_cpb: [u64; ES_CP];
+@capacity(ES_CP, drop) var es_ncp: u64;
+var es_cpn: u64;
+// The walked function's clause symbols (es_snap), and per open if (es_if_save,
+// up to ES_IFD deep) their versions and es_gev, es_lev, es_dv, es_dm,
+// es_dn and es_sver as they were before the then block, so the else path
+// (which starts from that state) gets them back at its fresh versions.
+const ES_SL = 32;
+const ES_IFD = 64;
+const ES_IFS = 2048;       // ES_SL * ES_IFD
+var es_sl: [u64; ES_SL];
+var es_nsl: u64;
+var es_ifd: u64;
+var es_fv: [u64; ES_IFS];
+var es_fg: [u64; ES_IFS];
+var es_fl: [u64; ES_IFS];
+var es_fd: [u64; ES_IFS];
+var es_fm: [u64; ES_IFS];
+var es_fn: [u64; ES_IFS];
+var es_fs: [u64; ES_IFS];
+// The if join (es_ij_*): per join entry (sf_ijx), whether some branch
+// reached the end (es_ija) and what held on every one that did (es_ijk:
+// 1 x >= old(x), 2 x <= old(x), 4 the exact change es_ijm, es_ijn).
+var es_ija: [u64; SF_IJ];
+var es_ijk: [u64; SF_IJ];
+var es_ijm: [u64; SF_IJ];
+var es_ijn: [u64; SF_IJ];
 var es_ai: u64;
 var es_bi: u64;
 // es_term met a malformed u64at( (134's word 11).
@@ -2490,6 +2548,10 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
         fail_at(1, 0);
     }
     es_pclear();
+    es_ncp = 0;
+    es_cpn = 0;
+    es_nsl = 0;
+    es_ifd = 0;
     // A new function: no word or cell fact of another walk is live.
     es_mkill();
     es_ckill(SF_NONE, ES_CC);
@@ -2587,6 +2649,27 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
         es_dv[x] = v + 1;
         es_dm[x] = 0;
         es_dn[x] = 0;
+        es_slput(x);
+    }
+    return 0;
+}
+
+// x is one of the walked function's clause symbols (es_sl); past ES_SL
+// es_nsl passes it and es_if_save keeps no frame.
+@total fn es_slput(x: u64) -> u64 {
+    let q = 0;
+    while q < es_nsl && q < ES_SL fuel ES_SL {
+        if es_sl[q] == x {
+            return 0;
+        }
+        q = q + 1;
+    }
+    let n = es_nsl;
+    if n < ES_SL {
+        es_sl[n] = x;
+    }
+    if n <= ES_SL {
+        es_nsl = n + 1;
     }
     return 0;
 }
@@ -2665,9 +2748,10 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // safety.tl stored scalar global g at statement s0, its version before
 // the store ov: "g = g + ..." and "g = g - ..." keep its order to entry.
 @total fn es_assigned(g: u64, s0: u64, ov: u64) -> u64 {
-    if es_cur == 0 || g >= SYM_CAP || s0 >= MAX_TOK - 4 || ov >= T0_U64_MAX {
+    if es_cur == 0 || g >= SYM_CAP || s0 >= MAX_TOK - 8 || ov >= T0_U64_MAX {
         return 0;
     }
+    es_gcopy(g, s0, ov);
     if !(tok_kind[s0] == TK_IDENT && tok_val[s0] == g && sf_isp(s0 + 1, P_EQ) && tok_kind[s0 + 2] == TK_IDENT && tok_val[s0 + 2] == g) {
         return 0;
     }
@@ -2839,6 +2923,16 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
     if la != SF_NONE && la == lb {
         return op == P_EQEQ || op == P_LE || op == P_GE;
     }
+    // a == b from a <= b and b <= a (a copy, an == condition); a != b
+    // from a < b or b < a.
+    if la < SYM_CAP && lb < SYM_CAP && (op == P_EQEQ || op == P_NE) {
+        if op == P_EQEQ && es_relv(la, sf_ver[la], lb, sf_ver[lb]) == 3 {
+            return 1;
+        }
+        if op == P_NE && (sf_rel2(la, lb, 1) || sf_rel2(lb, la, 1)) {
+            return 1;
+        }
+    }
     return sf_pre_holds(op, alo, ahi, la, blo, bhi, lb);
 }
 
@@ -2977,6 +3071,355 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
             es_fail130(line, t, u, w, e);
         }
         t = u + 1;
+    }
+    return 0;
+}
+
+// ---- copies, ratchets and the if join ----
+
+// What the relation table knows at versions va of a and vb of b: 1 when
+// a <= b, 2 when b <= a, 3 both (a == b), 0 neither.
+@total fn es_relv(a: u64, va: u64, b: u64, vb: u64) -> u64 {
+    let ab = 0;
+    let ba = 0;
+    let i = 0;
+    while i < sf_nrl fuel SF_REL {
+        let x = sf_rla[i];
+        let y = sf_rlb[i];
+        if x == a && y == b && sf_rlva[i] == va && sf_rlvb[i] == vb {
+            ab = 1;
+        }
+        if x == b && y == a && sf_rlva[i] == vb && sf_rlvb[i] == va {
+            ba = 1;
+        }
+        i = i + 1;
+    }
+    if ab != 0 && ba != 0 {
+        return 3;
+    }
+    if ab != 0 {
+        return 1;
+    }
+    if ba != 0 {
+        return 2;
+    }
+    return 0;
+}
+
+// a == b now (both at their current versions).
+@total fn es_releq(a: u64, b: u64) -> u64 {
+    if a >= SYM_CAP || b >= SYM_CAP {
+        fail_at(1, 0);
+    }
+    return es_relv(a, sf_ver[a], b, sf_ver[b]) == 3;
+}
+
+// a == b from here (a copy): both relations at the current versions, and
+// the pair for es_cpnarrow.
+@total fn es_copy2(a: u64, b: u64) -> u64 {
+    if a == b || a >= SYM_CAP || b >= SYM_CAP {
+        return 0;
+    }
+    sf_rel_add(a, b, 0);
+    sf_rel_add(b, a, 0);
+    let q = es_cpn;
+    if q >= ES_CP {
+        q = 0;
+    }
+    es_cpa[q] = a;
+    es_cpb[q] = b;
+    es_cpn = q + 1;
+    if es_ncp < ES_CP {
+        es_ncp = es_ncp + 1;
+    }
+    return 0;
+}
+
+// "let n = y;" or "n = y;" (s0..semi the right side, y a local, parameter
+// or tracked global): n == y while neither changes.
+@total fn es_lcopy(n: u64, s0: u64, semi: u64) -> u64 {
+    if es_cur == 0 || n >= SYM_CAP || s0 >= MAX_TOK - 1 {
+        return 0;
+    }
+    if semi != s0 + 1 || tok_kind[s0] != TK_IDENT {
+        return 0;
+    }
+    let y = tok_val[s0];
+    if y >= SYM_CAP || y == n || sf_loc[y] == 0 || sf_loc[n] == 0 {
+        return 0;
+    }
+    return es_copy2(n, y);
+}
+
+// x was narrowed: each copy of it (es_copy2, both relations still at the
+// current versions) gets the meet of the two intervals.
+@total fn es_cpnarrow(x: u64) -> u64 {
+    if es_ncp == 0 || x >= SYM_CAP || sf_loc[x] == 0 {
+        return 0;
+    }
+    let q = 0;
+    while q < es_ncp && q < ES_CP fuel ES_CP {
+        let y = SF_NONE;
+        if es_cpa[q] == x {
+            y = es_cpb[q];
+        } else if es_cpb[q] == x {
+            y = es_cpa[q];
+        }
+        if y < SYM_CAP && sf_loc[y] != 0 && es_releq(x, y) {
+            let lo = sf_max(sf_vlo[x], sf_vlo[y]);
+            let hi = sf_min(sf_vhi[x], sf_vhi[y]);
+            if lo <= hi && (lo != sf_vlo[y] || hi != sf_vhi[y]) {
+                sf_set(y, sf_loc[y], lo, hi);
+            }
+        }
+        q = q + 1;
+    }
+    return 0;
+}
+
+// safety.tl stored g at statement s0 (its version before ov, now
+// sf_ver[g]) as "g = y;", "g = y + K;" or "g = y - K;", y a local,
+// parameter or tracked global other than g. When y equals g's old value
+// (a copy "let y = g;" with no store to g since), the store is
+// "g = g +/- K;" for es_gev, es_lev and the exact change. Else "g = y;" or
+// "g = y + K;" with g <= y known keeps g >= old(g) while g's old value was
+// (the max ratchet "if v > g { g = v; }"), "g = y;" or "g = y - K;" with
+// y <= g keeps g <= old(g). "g = y;" also makes g == y (es_copy2).
+@total fn es_gcopy(g: u64, s0: u64, ov: u64) -> u64 {
+    if g >= SYM_CAP || s0 >= MAX_TOK - 8 || ov >= T0_U64_MAX {
+        return 0;
+    }
+    if tok_kind[s0] != TK_IDENT || tok_val[s0] != g || !sf_isp(s0 + 1, P_EQ) || tok_kind[s0 + 2] != TK_IDENT {
+        return 0;
+    }
+    let y = tok_val[s0 + 2];
+    if y >= SYM_CAP || y == g || sf_loc[y] == 0 {
+        return 0;
+    }
+    let bare = sf_isp(s0 + 3, P_SEMI);
+    let plus = 0;
+    let minus = 0;
+    let k = 0;
+    if bare == 0 {
+        plus = sf_isp(s0 + 3, P_PLUS);
+        minus = sf_isp(s0 + 3, P_MINUS);
+        if (plus == 0 && minus == 0) || !sf_isp(s0 + 5, P_SEMI) {
+            return 0;
+        }
+        if tok_kind[s0 + 4] == TK_NUM {
+            k = tok_val[s0 + 4];
+        } else if tok_kind[s0 + 4] == TK_IDENT && cn_def[sf_ts(s0 + 4)] {
+            k = cn_val[sf_ts(s0 + 4)];
+        } else {
+            return 0;
+        }
+    }
+    let v = sf_ver[g];
+    if v >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
+    let r = es_relv(g, ov, y, sf_ver[y]);
+    let up = bare || plus;
+    let down = bare || minus;
+    if r == 3 {
+        if up && es_gev[g] == ov + 1 {
+            es_gev[g] = v + 1;
+        }
+        if down && es_lev[g] == ov + 1 {
+            es_lev[g] = v + 1;
+        }
+        if es_dv[g] == ov + 1 && es_sadd(es_dm[g], es_dn[g], k, minus) {
+            es_dm[g] = es_lo;
+            es_dn[g] = es_hi;
+            es_dv[g] = v + 1;
+        }
+    } else if r == 1 && up && es_gev[g] == ov + 1 {
+        es_gev[g] = v + 1;
+    } else if r == 2 && down && es_lev[g] == ov + 1 {
+        es_lev[g] = v + 1;
+    }
+    if bare && sf_loc[g] != 0 {
+        es_copy2(g, y);
+    }
+    return 0;
+}
+
+// sf_if starts an if (its condition walked): a frame of the clause
+// symbols' state; its depth, SF_NONE when the walk has no clause.
+@total fn es_if_save() -> u64 {
+    if es_cur == 0 {
+        return SF_NONE;
+    }
+    let d = es_ifd;
+    if d >= T0_U64_MAX {
+        fail_at(1, 0);
+    }
+    es_ifd = d + 1;
+    if d >= ES_IFD || es_nsl > ES_SL {
+        return d;
+    }
+    let q = 0;
+    while q < es_nsl && q < ES_SL fuel ES_SL {
+        let s = es_sl[q];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        let ix = d * ES_SL + q;
+        if ix >= ES_IFS {
+            fail_at(1, 0);
+        }
+        es_fv[ix] = sf_ver[s];
+        es_fg[ix] = es_gev[s];
+        es_fl[ix] = es_lev[s];
+        es_fd[ix] = es_dv[s];
+        es_fm[ix] = es_dm[s];
+        es_fn[ix] = es_dn[s];
+        es_fs[ix] = es_sver[s];
+        q = q + 1;
+    }
+    return d;
+}
+
+@total fn es_if_done(fr: u64) -> u64 {
+    if fr != SF_NONE {
+        es_ifd = fr;
+    }
+    return 0;
+}
+
+// The else path of the if whose frame is fr starts (sf_rebase gave each
+// symbol the then block moved a fresh version): a clause symbol the then
+// block moved gets its state from before the if back at its new version.
+// With no frame (past ES_IFD, or more than ES_SL symbols) they stay stale.
+@total fn es_if_else(fr: u64) -> u64 {
+    if fr >= ES_IFD || es_nsl > ES_SL {
+        return 0;
+    }
+    let q = 0;
+    while q < es_nsl && q < ES_SL fuel ES_SL {
+        let s = es_sl[q];
+        if s >= SYM_CAP {
+            fail_at(1, 0);
+        }
+        let ix = fr * ES_SL + q;
+        if ix >= ES_IFS {
+            fail_at(1, 0);
+        }
+        let fv = es_fv[ix];
+        let v = sf_ver[s];
+        if v >= T0_U64_MAX || fv >= T0_U64_MAX {
+            fail_at(1, 0);
+        }
+        if v != fv {
+            es_gev[s] = 0;
+            es_lev[s] = 0;
+            es_dv[s] = 0;
+            if es_fg[ix] == fv + 1 {
+                es_gev[s] = v + 1;
+            }
+            if es_fl[ix] == fv + 1 {
+                es_lev[s] = v + 1;
+            }
+            if es_fd[ix] == fv + 1 {
+                es_dv[s] = v + 1;
+                es_dm[s] = es_fm[ix];
+                es_dn[s] = es_fn[ix];
+            }
+            if es_fs[ix] == fv && sf_loc[s] == 3 {
+                es_sver[s] = v;
+            }
+        }
+        q = q + 1;
+    }
+    return 0;
+}
+
+// The if's join entries b..b + k: no branch has reached the end yet.
+@total fn es_ij_init(b: u64, k: u64) -> u64 {
+    if es_cur == 0 {
+        return 0;
+    }
+    let ie = sf_ijend(b, k);
+    let i = b;
+    while i < ie fuel SF_IJ {
+        es_ija[i] = 0;
+        es_ijk[i] = 0;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A branch reaches the end of the if (sf_ij_take): what holds of each
+// joined local or global on it, met with the other branches'.
+@total fn es_ij_take(b: u64, k: u64) -> u64 {
+    if es_cur == 0 {
+        return 0;
+    }
+    let ie = sf_ijend(b, k);
+    let i = b;
+    while i < ie fuel SF_IJ {
+        let x = sf_ijx[i];
+        if x != 0 && x < SYM_CAP {
+            let v = sf_ver[x];
+            if v >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            let f = 0;
+            if es_gev[x] == v + 1 {
+                f = f + 1;
+            }
+            if es_lev[x] == v + 1 {
+                f = f + 2;
+            }
+            if es_dv[x] == v + 1 {
+                f = f + 4;
+            }
+            if es_ija[i] == 0 {
+                es_ija[i] = 1;
+                es_ijk[i] = f;
+                es_ijm[i] = es_dm[x];
+                es_ijn[i] = es_dn[x];
+            } else {
+                if es_ijm[i] != es_dm[x] || es_ijn[i] != es_dn[x] {
+                    f = f & 3;
+                }
+                es_ijk[i] = es_ijk[i] & f;
+            }
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// After the if's havoc (sf_ij_put): a joined local or global keeps, at its
+// new version, what held at the end of every branch that reached it.
+@total fn es_ij_put(b: u64, k: u64) -> u64 {
+    if es_cur == 0 {
+        return 0;
+    }
+    let ie = sf_ijend(b, k);
+    let i = b;
+    while i < ie fuel SF_IJ {
+        let x = sf_ijx[i];
+        if es_ija[i] != 0 && x != 0 && x < SYM_CAP && sf_loc[x] != 0 {
+            let v = sf_ver[x];
+            if v >= T0_U64_MAX {
+                fail_at(1, 0);
+            }
+            let f = es_ijk[i];
+            if (f & 1) != 0 {
+                es_gev[x] = v + 1;
+            }
+            if (f & 2) != 0 {
+                es_lev[x] = v + 1;
+            }
+            if (f & 4) != 0 {
+                es_dv[x] = v + 1;
+                es_dm[x] = es_ijm[i];
+                es_dn[x] = es_ijn[i];
+            }
+        }
+        i = i + 1;
     }
     return 0;
 }
@@ -3574,6 +4017,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // for es_narrowed.
 @total fn es_let(n: u64, s0: u64, semi: u64) -> u64 {
     es_clet(n, s0, semi);
+    es_lcopy(n, s0, semi);
     if es_lj == 0 || es_lseq != sf_ncall || n >= SYM_CAP {
         es_lj = 0;
         return 0;
@@ -3705,6 +4149,7 @@ var es_msg: [u8; 640] = "@ensures(\0) not proven at this return\0@modifies of \0
 // sf_constrain narrowed local x: an open when-clause on x whose condition
 // now holds (x and the call's globals unchanged since) is assumed.
 @total fn es_narrowed(x: u64) -> u64 {
+    es_cpnarrow(x);
     if es_npend == 0 || x >= SYM_CAP {
         return 0;
     }

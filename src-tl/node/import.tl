@@ -392,7 +392,7 @@ fn imp_init(chain: SchedChain) -> u64 {
 // The answer f holds for every timestamp t with imp_hf_ts[f] <= t (any t for
 // f = 0) and t < imp_hf_ts[g] for each later fork g: the scan passed those g,
 // so it keeps their least activation as the cache's upper bound.
-@ensures(imp_hf_gen == old(imp_hf_gen))
+@ensures(imp_hf_gen == old(imp_hf_gen) && imp_hf_c_gen == imp_hf_gen)
 @modifies(imp_hf_c_gen, imp_hf_c_lo, imp_hf_c_hi, imp_hf_c_f)
 @total @bound(8 * HF_N) fn imp_hf_at(ts: Timestamp) -> Hardfork {
     if imp_hf_c_gen == imp_hf_gen && ts >= imp_hf_c_lo && ts < imp_hf_c_hi && imp_hf_gen != 0 {
@@ -1840,6 +1840,7 @@ fn imp_tx_gas_fits(t: u64, gl: Gas, used: Gas) -> u64 {
 
 // finish_with_block_access_list: ImpErr.IncentiveGas from T4 when any tx
 // spilled into the incentive section. Adds the block to the lane totals.
+@ensures(imp_lane_np_gas_max >= old(imp_lane_np_gas_max))
 @modifies(imp_lane_pay, imp_lane_nonpay, imp_lane_sys, imp_lane_np_gas_max, imp_lane_incentive)
 @total @bound(IMP_STEP_COST) fn imp_lanes_end(hf: Hardfork, nsys: u64) -> u64 {
     imp_lane_pay = wadd(imp_lane_pay, imp_blk_pay);

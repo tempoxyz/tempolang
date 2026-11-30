@@ -1188,6 +1188,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 
 // ---- journal ----
 
+@ensures(jr_n == old(jr_n) + 1 when result != 0)
 @ensures(jr_n >= 1 when result != 0) @modifies(jr_k, jr_a, jr_b, jr_n, sx_dln, sx_dlen) @halts("unreviewed") @pre(k <= 255) fn jr_push(k: JrKind, a: u64, b: u64) -> u64 {
     let j = jr_n;
     if j >= SX_JMAX {
@@ -1512,6 +1513,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return 0;
 }
 
+@ensures(result == 0 && jr_n == 0 && sx_refund == 0)
 @halts("unreviewed") fn sx_tx_begin() -> u64 {
     if sx_lists == 1 && sx_dfull == 0 {
         let q = 0;
