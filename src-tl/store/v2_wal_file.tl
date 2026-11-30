@@ -4,7 +4,8 @@
 // ARCHITECTURE.md's trusted table). The state file's flock
 // (store/v2_file.tl) keeps a second process out of the datadir, and so out
 // of its WAL. The ring is the file but its last page (the header that names
-// the datadir's WAL id), grown once with fallocate.
+// the datadir's WAL id), grown once with fallocate. A WAL file opened empty
+// has its directory fsynced (v2wd_dsync) before the superblock names its id.
 
 @deterministic;
 
@@ -16,11 +17,12 @@ var v2wd_bytes: u64;
 var v2wd_st: [u8; 256];
 var v2wd_ts: [u8; 16];
 var v2wd_path: [u8; 4096];
+var v2wd_dir: [u8; 4096];         // v2wd_path's directory (v2wd_dirof)
 
 // The WAL file's syscalls, its forked syncer and the forked mergers' and
 // readers' process calls (store/v2_wal_sim.tl defines the same functions
 // over the simulated disk).
-world v2_wal_file_os { disk: v2wd_open_fd, v2wd_grow_fd, v2wd_pread1, v2wd_pwrite1, v2wd_sync, v2wd_syncer_loop, v2wd_close; spawn: v2wd_syncer_start, v2wd_sync_req, v2wd_sync_ans, v2wd_sync_close_fds, v2wd_fork, v2wd_wait, v2wd_kill, v2wd_getpid, v2wd_pdeath, v2wd_shm; rand: v2wd_nonce; clock: v2wd_nap; }
+world v2_wal_file_os { disk: v2wd_open_fd, v2wd_dsync, v2wd_grow_fd, v2wd_pread1, v2wd_pwrite1, v2wd_sync, v2wd_syncer_loop, v2wd_close; spawn: v2wd_syncer_start, v2wd_sync_req, v2wd_sync_ans, v2wd_sync_close_fds, v2wd_fork, v2wd_wait, v2wd_kill, v2wd_getpid, v2wd_pdeath, v2wd_shm; rand: v2wd_nonce; clock: v2wd_nap; }
 
 // open(O_RDWR | O_CLOEXEC, with O_CREAT when create is 1: a constant per
 // call) of v2wd_path, which v2wd_open NUL-terminates within its 4096 bytes;
@@ -46,6 +48,53 @@ world v2_wal_file_os { disk: v2wd_open_fd, v2wd_grow_fd, v2wd_pread1, v2wd_pwrit
     return 0;
 }
 
+// v2wd_dir from v2wd_path (NUL-terminated at n): everything before its
+// last '/' ("/" for a file in the root), or "." for a bare name.
+fn v2wd_dirof(n: u64) -> u64 {
+    let cut = 4096;
+    let i = 0;
+    while i < n && i < 4095 fuel 4095 {
+        if v2wd_path[i] == '/' {
+            cut = i;
+        }
+        i = i + 1;
+    }
+    if cut == 4096 {
+        v2wd_dir[0] = '.';
+        v2wd_dir[1] = 0;
+        return 0;
+    }
+    if cut == 0 {
+        cut = 1;
+    }
+    let j = 0;
+    while j < cut && j < 4095 fuel 4095 {
+        v2wd_dir[j] = v2wd_path[j];
+        j = j + 1;
+    }
+    if cut < 4096 {
+        v2wd_dir[cut] = 0;
+    }
+    return 0;
+}
+
+// fsync of v2wd_path's directory (open O_RDONLY | O_DIRECTORY | O_CLOEXEC,
+// fsync, close), so a file just created keeps its name across a power
+// loss: 0, or 1.
+fn v2wd_dsync(n: u64) -> u64 {
+    v2wd_dirof(n);
+    let dfd = syscall6(2, bufaddr(v2wd_dir), 589824, 0, 0, 0, 0);
+    if slt(dfd, 0) == 1 {
+        return 1;
+    }
+    let rc = 0;
+    if syscall6(74, dfd, 0, 0, 0, 0, 0) != 0 {
+        rc = 1;
+    }
+    syscall6(3, dfd, 0, 0, 0, 0, 0);
+    return rc;
+}
+
 // The WAL file at path (NUL-terminated within 4096 bytes): 0, or 7.
 @span(path, 4096) fn v2wd_open(path: u64, create: u64) -> u64 {
     if v2wd_isopen == 1 {
@@ -56,7 +105,12 @@ world v2_wal_file_os { disk: v2wd_open_fd, v2wd_grow_fd, v2wd_pread1, v2wd_pwrit
         let c = load8(path + i);
         v2wd_path[i] = c;
         if c == 0 {
-            return v2wd_open_fd(create & 1);
+            let rc = v2wd_open_fd(create & 1);
+            if rc == 0 && v2wd_bytes == 0 && v2wd_dsync(i) != 0 {
+                v2wd_close();
+                return 7;
+            }
+            return rc;
         }
         i = i + 1;
     }
