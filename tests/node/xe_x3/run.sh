@@ -104,7 +104,8 @@
 # the leader) on every input: its chain byte for byte TL_XE=3's, in both
 # orders (so the validator's import of TL_XE=3's chain covers it), the
 # sealer's transactions root equal to the seal's (TL_XE4_TXR=1: the run
-# halts otherwise), the sealer used (x4_blk > 0), and on txg and mix the
+# halts otherwise), and without TL_XE4_TXR the seal taking the sealer's
+# root (x4_txr > 0) with the same chain, the sealer used (x4_blk > 0), and on txg and mix the
 # canary TL_XE4_CANARY=1 (the sealer's first hot receipt one gas higher)
 # changes the chain; where no cache drop happens on a genesis with the
 # clean-genesis token (no NonceManager storage) the ring is loaded once and
@@ -269,6 +270,12 @@ for inp in ${X3_ONLY:-txg mix memo decoy empty empmix cut t15 t15mix cap noacct 
   x4b=$(grep '^RESULT blocks=' "$W/$inp.q4" | head -1 | tr ' ' '\n' | sed -n 's/^x4_blk=//p')
   if cmp -s "$W/$inp.p" "$W/$inp.q"; then echo "xe_x3: $inp: TL_XE=4: chain identical to TL_XE=3's (x4_blk=$x4b)"; else f "$inp: the TL_XE=4 chain differs from TL_XE=3's: $(cmp "$W/$inp.p" "$W/$inp.q" 2>&1 | head -1)"; fi
   [ -n "$x4b" ] && [ "$x4b" -gt 0 ] || f "$inp: TL_XE=4: the sealer sealed no block (x4_blk=$x4b)"
+  # without TL_XE4_TXR the seal takes the sealer's transactions root (no
+  # trie on the leader): the chain is still TL_XE=3's, and it took it
+  TL_XE=4 "$nb" $bms $feed 0 0 1 0 0 1 0 < "$in" > "$W/$inp.q5" 2> /dev/null || f "$inp: TL_XE=4 (the sealer's transactions root) chain run failed"
+  x4t=$(grep '^RESULT blocks=' "$W/$inp.q5" | head -1 | tr ' ' '\n' | sed -n 's/^x4_txr=//p')
+  if grep '^[ASBR] ' "$W/$inp.q5" | cmp -s "$W/$inp.p" -; then echo "xe_x3: $inp: TL_XE=4, the sealer's transactions root: chain identical to TL_XE=3's (x4_txr=$x4t)"; else f "$inp: TL_XE=4 with the sealer's transactions root: the chain differs from TL_XE=3's"; fi
+  [ -n "$x4t" ] && [ "$x4t" -gt 0 ] || f "$inp: TL_XE=4: no seal took the sealer's transactions root (x4_txr=$x4t)"
   # the ring loaded once and exact: no fill read where no cache drop happened
   x4r=$(grep '^RESULT blocks=' "$W/$inp.q4" | head -1)
   # (only with the clean-genesis token: a genesis holding NonceManager

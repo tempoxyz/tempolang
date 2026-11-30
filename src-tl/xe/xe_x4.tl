@@ -25,9 +25,11 @@
 //                  import's (which covered the general receipts alone) and
 //                  its hot bloom is ORed into the import's bloom, before
 //                  xe_pipe.tl's seal reads both.
-//   x3_sealed      with TL_XE4_TXR=1 Z computes the transactions root too,
-//                  and it must equal the seal's (xpp_txr): Z reads the same
-//                  raw bytes.
+//   seal           Z computes the transactions root too (from the same raw
+//                  bytes, in the block's order), and xe_pipe.tl's seal takes
+//                  it (x4_txroot) instead of building the trie on L; with
+//                  TL_XE4_TXR=1 L builds its own as before and x3_sealed
+//                  checks Z's equals it (x4_sealed).
 // Z's hot receipts come from the encoder x3_tail uses (xe_seal.tl
 // xsl_hhead, xsl_hbase, xsl_htail), so they are byte for byte those x3_tail
 // and node/import.tl's imp_receipt_tail put (0x76 || rlp([1, cumulative
@@ -74,7 +76,7 @@ field X4_C_N: Len;
 const X4_C_BF = 160;               // L: the block's base fee
 field X4_C_BF: GasPrice;
 const X4_C_FEE = 168;              // L: 1 when the kernel's fee part is on (xe_res_fee)
-const X4_C_TXR = 176;              // L: 1: the transactions root too (TL_XE4_TXR)
+const X4_C_TXR = 176;              // L: 1: Z computes the transactions root too (always under TL_XE=4)
 const X4_C_USED = 192;             // L: imp_kept_used after the block (with X4_OP_FIN)
 const X4_C_LAG = 200;              // L: TL_XE4_LAG: us Z waits before reading each request (tests: a FIN posted before Z read its HOT)
 const X4_C_NAP = 208;              // Z: the word its lag waits on (never written)
@@ -112,9 +114,16 @@ var x4_h: u64;                     // L: the hot segment that post covered
 var x4_used: u64;                  // L: the hot segment's kept log bytes (imp_kept_used after it)
 var x4_on: u64;                    // L: 1 while this proposal's hot segment is Z's (x4_hot to x4_fin)
 var x4_early: u64;                 // L: 1 when x4_leave posted this block's FIN (its import's last round)
-var x4_tk: u64;                    // L: 1 when this proposal took Z's answer (x4_take), for x4_sealed
+// L: whether this proposal took Z's answer (x4_take), for x4_txroot and x4_sealed.
+enum X4Took {
+    No,
+    Yes,
+}
+var x4_tk: X4Took;
 var x4_kforced: u64;               // L: 1 when x4_start turned imp_keep on (no RPC: x3_senders has nobody to keep senders for)
-var x4_txr: u64;                   // TL_XE4_TXR
+var x4_txr: u64;                   // TL_XE4_TXR=1: L computes its own transactions root too, and Z's must equal it
+var x4_n_txr: u64;                 // seals that took Z's transactions root
+var x4_can: u64;                   // TL_XE4_CANARY
 var x4_ready: u64;
 var x4_w: [u8; 32];                // Z: a topic word's scratch (pad32 of an address)
 var x4_k1: [u8; 16] = "TL_XE4_TXR=";
@@ -372,7 +381,7 @@ fn x4_hot(h: u64, n: u64) -> u64 {
         fe = 1;
     }
     x4_wr(X4_C_FEE, fe);
-    x4_wr(X4_C_TXR, x4_txr);
+    x4_wr(X4_C_TXR, 1);                 // Z always computes the transactions root under TL_XE=4
     x4_wr(X4_C_LAG, x4_lag);
     x4_wr(X4_C_USED, off);
     let t = 0;
@@ -545,15 +554,31 @@ fn x4_take(t0: X4Fin) -> u64 {
     x4_n_zns = wadd(x4_n_zns, x4_l_zns);
     x4_n_blk = wadd(x4_n_blk, 1);
     x4_n_hot = wadd(x4_n_hot, x4_h);
-    x4_tk = 1;
+    x4_tk = X4Took.Yes;
     return 0;
+}
+
+// xe_pipe.tl xe_seal_block: Z's transactions root for this proposal into
+// out32 when the proposal took Z's answer (x4_take) and the answer holds
+// one, unless TL_XE4_TXR=1 has L build its own to check them (x4_sealed):
+// 1, else 0 (the seal builds it, xpp_txroot).
+@span(out32, 32) fn x4_txroot(out32: u64) -> u64 {
+    if xe_x4 != 1 || x4_tk != X4Took.Yes || x4_txr == 1 || x4_seq == 0 {
+        return 0;
+    }
+    if x4_rd(X4_C_DONE) != x4_seq || x4_rd(X4_C_ERR) != 0 || x4_rd(X4_C_TXR) != 1 {
+        return 0;
+    }
+    std_bytes_cp32(out32, x4_c32(X4_C_TR));
+    x4_n_txr = wadd(x4_n_txr, 1);
+    return 1;
 }
 
 // With TL_XE4_TXR=1, after the seal: Z's transactions root is the seal's.
 @span(txr, 32) fn x4_sealed(ok: u64, txr: u64) -> u64 {
     let tk = x4_tk;
-    x4_tk = 0;
-    if xe_x4 == 1 && ok == 1 && tk == 1 && x4_txr == 1 && x4_seq != 0 && x4_rd(X4_C_DONE) == x4_seq && x4_rd(X4_C_ERR) == 0 && x4_rd(X4_C_TXR) == 1 {
+    x4_tk = X4Took.No;
+    if xe_x4 == 1 && ok == 1 && tk == X4Took.Yes && x4_txr == 1 && x4_seq != 0 && x4_rd(X4_C_DONE) == x4_seq && x4_rd(X4_C_ERR) == 0 && x4_rd(X4_C_TXR) == 1 {
         if xe_eq32(txr, x4_c32(X4_C_TR)) == 0 {
             exit(X4_HALT);
         }
@@ -658,6 +683,8 @@ fn x4_print(t: u64) -> u64 {
     put_num(x4_n_cov);
     put(' '); put('x'); put('4'); put('_'); put('l'); put('o'); put('a'); put('d'); put('_'); put('u'); put('s'); put('=');
     put_num(x4_n_lus);
+    put(' '); put('x'); put('4'); put('_'); put('t'); put('x'); put('r'); put('=');
+    put_num(x4_n_txr);
     put(' '); put('x'); put('4'); put('_'); put('w'); put('a'); put('i'); put('t'); put('_'); put('u'); put('s'); put('=');
     if t == 1 {
         put_num(x4_n_wus);

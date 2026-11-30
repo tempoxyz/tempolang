@@ -1122,7 +1122,12 @@ fn xpp_pooled(r: u64) -> u64 {
     xpp_gas = imp_b_gas;
     let reached = imp_reach_word();
     let num = wadd(imp_p_number, 1);
-    let te = xpp_txroot();
+    // TL_XE=4: the sealer Z's transactions root when it built one for this
+    // proposal (xe_x4.tl x4_txroot), else the trie on L
+    let te = 0;
+    if x4_txroot(bufaddr(xpp_txr)) == 0 {
+        te = xpp_txroot();
+    }
     if te != 0 {
         vt_rewind();
         vt_propose_code = te;
