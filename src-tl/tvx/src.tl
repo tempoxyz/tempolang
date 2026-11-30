@@ -44,6 +44,19 @@ var tvs_st: u64;        // nonzero once the run stopped (outcome set)
 var tvs_rflag: u64;     // a return was executed (in the current body)
 var tvs_rv: u64;        // its value
 var tvs_nassume: u64;   // checker facts assumed on this path
+// Modular @span contracts (tvs_contract, tvs_cdis): tvs_cmode set, a
+// function whose @span every call proved (no entry check, sf_pv_sck 0)
+// starts from its contract's bounds; every call of such a function a run
+// reaches is discharged from the caller's own path facts, and one that
+// is not is staged in tvs_stg (deduplicated by tvs_stgm against
+// tvs_stgr, the run's stamp; tvs_stgo past TVS_STG).
+const TVS_STG = 4096;
+var tvs_cmode: u64;
+var tvs_stg: [u64; TVS_STG];
+var tvs_nstg: u64;
+var tvs_stgo: u64;
+var tvs_stgr: u64;
+var tvs_stgm: [u64; MAX_FN];
 // locals: symbol and term, innermost last; tvs_eb is the current body's base
 var tvs_es: [u64; TVS_ENV];
 var tvs_ev: [u64; TVS_ENV];
@@ -764,10 +777,35 @@ fn tvs_params(f: u64, inl: u64, cb: u64) -> u64 {
     return 0;
 }
 
+// Parameter k of f's value on entry: the run's (inl 0) or the inlined
+// call's argument at tvs_cav[cb..], by its non-ghost index; MAX_TOK when
+// it is past tvs_cav (tvs_stop(TSR_SPAN) then).
+fn tvs_spv(f: u64, y: u64, k: u64, inl: u64, cb: u64) -> u64 {
+    let j = 0;
+    let ng = 0;
+    while j < k && j < 64 fuel 64 {
+        if md_ghost_arg(y, j) == 0 {
+            ng = wadd(ng, 1);
+        }
+        j = j + 1;
+    }
+    if inl {
+        let ci = wadd(cb, ng);
+        if ci >= TVS_CAV {
+            tvs_stop(TSR_SPAN);
+            return MAX_TOK;
+        }
+        return tvs_cav[ci];
+    }
+    return tvt_param(ng);
+}
+
 // Function f's @span lengths on entry, as gen.tl t0_span_entry checks
-// them: @span(p, n * K) with n a parameter traps when n > 2^47 / K. The
-// parameters are the run's (inl 0) or the inlined call's arguments at
-// tvs_cav[cb..].
+// them: @span(p, n * K) with n a parameter traps when n > 2^47 / K. In a
+// checked function (sf_is_checked) the region's end too: p + n * K
+// carrying, or at 2^47 or past, traps; @span(p, m) with m a constant
+// below 2^47 traps when p >= 2^47 - m. The parameters are the run's
+// (inl 0) or the inlined call's arguments at tvs_cav[cb..].
 fn tvs_span(f: u64, inl: u64, cb: u64) -> u64 {
     if f >= MAX_FN {
         return 0;
@@ -794,27 +832,162 @@ fn tvs_span(f: u64, inl: u64, cb: u64) -> u64 {
         let ss = rg_ss;
         let sw = rg_sw;
         if pk != SF_NONE && lk == 2 && nk < np && nk < 64 && ss >= 1 && ss <= RG_SMAX {
-            // the non-ghost index of parameter nk
-            let j = 0;
-            let ng = 0;
-            while j < nk && j < 64 fuel 64 {
-                if md_ghost_arg(y, j) == 0 {
-                    ng = wadd(ng, 1);
-                }
-                j = j + 1;
-            }
-            let v = tvt_param(ng);
-            if inl {
-                let ci = wadd(cb, ng);
-                if ci >= TVS_CAV {
-                    tvs_stop(TSR_SPAN);
-                    return 0;
-                }
-                v = tvs_cav[ci];
+            let v = tvs_spv(f, y, nk, inl, cb);
+            if v == MAX_TOK {
+                return 0;
             }
             if tvs_trap(tvt_ult(tvt_k(SF_ADDR_TOP / ss), v), MAX_TOK) {
                 return 0;
             }
+            if pk < np && pk < 64 && sf_is_checked(f) {
+                let pv = tvs_spv(f, y, pk, inl, cb);
+                if pv == MAX_TOK {
+                    return 0;
+                }
+                let w = v;
+                if ss > 1 {
+                    w = tvt_mul(v, tvt_k(ss));
+                }
+                // add rax (p), rcx (n * K): its carry, as x86s.tl reads CF
+                if tvs_trap(tvt_cadd(pv, w), MAX_TOK) {
+                    return 0;
+                }
+                let a = tvt_add(pv, w);
+                if tvs_trap(tvt_notp(tvt_ult(a, tvt_k(SF_ADDR_TOP))), MAX_TOK) {
+                    return 0;
+                }
+                // past both checks p + n * K < 2^47 with no carry: p and
+                // n * K each lie below 2^47, facts the emitted checks give
+                // (not the checker's), so the body's sums on them validate
+                // strict
+                tvp_bound(pv, 0, SF_ADDR_TOP - 1);
+                tvp_bound(w, 0, SF_ADDR_TOP - 1);
+                tvp_bound(a, 0, SF_ADDR_TOP - 1);
+            }
+        } else if pk != SF_NONE && pk < np && pk < 64 && lk == 1 && nk < SF_ADDR_TOP && sf_is_checked(f) {
+            let pv = tvs_spv(f, y, pk, inl, cb);
+            if pv == MAX_TOK {
+                return 0;
+            }
+            if tvs_trap(tvt_notp(tvt_ult(pv, tvt_k(SF_ADDR_TOP - nk))), MAX_TOK) {
+                return 0;
+            }
+            // past it p + m < 2^47, from the emitted check
+            tvp_bound(pv, 0, SF_ADDR_TOP - nk - 1);
+        }
+        let st = 4;
+        if sw == 3 {
+            st = 6;
+        }
+        t = t + st;
+    }
+    return 0;
+}
+
+// Whether f's @span is a modular contract: it has one, no call left it
+// unproven and nothing unwalked may call it (sf_pv_sck 0), so gen.tl
+// checks nothing on entry and its region facts rest on its callers.
+fn tvs_cfn(f: u64) -> u64 {
+    if f >= MAX_FN || f >= n_fl {
+        return 0;
+    }
+    let y = fl_sym[f];
+    if y >= SYM_CAP || rg_spn[y] == 0 {
+        return 0;
+    }
+    return sf_pv_sck(f) == 0;
+}
+
+// Stage callee f as a call this run did not discharge.
+fn tvs_stage(f: u64) -> u64 {
+    if f >= MAX_FN || tvs_stgm[f] == tvs_stgr {
+        return 0;
+    }
+    tvs_stgm[f] = tvs_stgr;
+    let n = tvs_nstg;
+    if n >= TVS_STG {
+        tvs_stgo = 1;
+        return 0;
+    }
+    tvs_stg[n] = f;
+    tvs_nstg = n + 1;
+    return 0;
+}
+
+// Function f's @span contract: as a fact on entry (mode 0: f's own run,
+// its parameters, the bounds tvs_span draws past the emitted checks) or
+// discharged at a call (mode 1: the arguments at tvs_cav[cb..], each
+// bound settled by the caller's path facts alone, else f is staged).
+fn tvs_contract(f: u64, mode: u64, cb: u64) -> u64 {
+    if f >= MAX_FN || tvs_cfn(f) == 0 {
+        return 0;
+    }
+    let y = fl_sym[f];
+    if y >= SYM_CAP {
+        return 0;
+    }
+    let np = fn_np[y];
+    let t = rg_spn[y];
+    if t == 0 || t >= MAX_TOK {
+        return 0;
+    }
+    let e = sf_match(t - 1);
+    let g = 0;
+    while g < 256 && t < MAX_TOK - 8 && t + 2 < e fuel 256 {
+        g = g + 1;
+        let pk = SF_NONE;
+        if sf_iskw(t, S_RETURN) == 0 {
+            pk = rg_pof(f, tok_val[t]);
+        }
+        let lk = rg_slen(f, t + 2);
+        let nk = rg_sc;
+        let ss = rg_ss;
+        let sw = rg_sw;
+        if pk != SF_NONE && pk < np && pk < 64 && lk == 2 && nk < np && nk < 64 && ss >= 1 && ss <= RG_SMAX {
+            let v = tvs_spv(f, y, nk, mode, cb);
+            let pv = tvs_spv(f, y, pk, mode, cb);
+            if v == MAX_TOK || pv == MAX_TOK {
+                if mode {
+                    tvs_stage(f);
+                }
+                return 0;
+            }
+            let w = v;
+            if ss > 1 {
+                w = tvt_mul(v, tvt_k(ss));
+            }
+            let a = tvt_add(pv, w);
+            if mode {
+                if tvp_known(tvt_ult(tvt_k(SF_ADDR_TOP / ss), v)) != 0 || tvp_known(tvt_cadd(pv, w)) != 0 || tvp_known(tvt_ult(a, tvt_k(SF_ADDR_TOP))) != 1 {
+                    tvs_stage(f);
+                    return 0;
+                }
+            } else {
+                tvp_bound(v, 0, SF_ADDR_TOP / ss);
+                tvp_bound(pv, 0, SF_ADDR_TOP - 1);
+                tvp_bound(w, 0, SF_ADDR_TOP - 1);
+                tvp_bound(a, 0, SF_ADDR_TOP - 1);
+            }
+        } else if pk != SF_NONE && pk < np && pk < 64 && lk == 1 && nk < SF_ADDR_TOP {
+            let pv = tvs_spv(f, y, pk, mode, cb);
+            if pv == MAX_TOK {
+                if mode {
+                    tvs_stage(f);
+                }
+                return 0;
+            }
+            if mode {
+                if tvp_known(tvt_ult(pv, tvt_k(SF_ADDR_TOP - nk))) != 1 {
+                    tvs_stage(f);
+                    return 0;
+                }
+            } else {
+                tvp_bound(pv, 0, SF_ADDR_TOP - nk - 1);
+            }
+        } else if pk != SF_NONE && mode {
+            // a contract this does not read: not discharged
+            tvs_stage(f);
+            return 0;
         }
         let st = 4;
         if sw == 3 {
@@ -941,6 +1114,9 @@ fn tvs_span(f: u64, inl: u64, cb: u64) -> u64 {
         if nk > 64 {
             tvs_stop(TSR_CALL);
             return 0;
+        }
+        if tvs_cmode && tvs_st == 0 && tvs_cfn(f) {
+            tvs_contract(f, 1, cb);
         }
         if tvs_eqx != 0 && s < SYM_CAP && tvs_eqw[s] != 0 && wadd(nk, tvs_eqw[s]) == 3 && cb < TVS_CAV - 1 {
             tvs_cn = cb;
@@ -1406,6 +1582,9 @@ fn tvs_run(i: u64) -> u64 {
         if tvs_st != 0 {
             return 0;
         }
+    }
+    if tvs_cmode == 2 && tvs_cfn(i) {
+        tvs_contract(i, 0, 0);
     }
     tvs_pre(TVS_DEP, i);
     if tvs_st != 0 {

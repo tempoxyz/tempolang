@@ -728,7 +728,7 @@ fn xe_adm_test_cap(pc: u64, sc: u64, hp: u64, hd: u64) -> u64 {
     return 0;
 }
 
-@insns(42)
+@insns(43)
 @total @span(p, n * 4) @pre(i < n) fn xad_ld32(p: u64, n: u64, i: u64) -> u64 {
     let a = p + i * 4;
     return load8(a) | (load8(a + 1) << 8) | (load8(a + 2) << 16) | (load8(a + 3) << 24);
@@ -1123,7 +1123,7 @@ fn xe_adm_drop(ref: u64) -> u64 {
 
 // The n refs at refs (u32 each) leave the pool (a finalized block's, or
 // dropped): O(n). The number freed (a ref not pooled is skipped).
-@insns(38 + 3364 * n)
+@insns(42 + 3364 * n)
 @span(refs, n * 4) fn xe_adm_fin(refs: u64, n: u64) -> u64 {
     let k = 0;
     let i = 0;

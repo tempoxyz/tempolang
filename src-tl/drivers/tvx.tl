@@ -22,6 +22,78 @@ var tvx_mut: u64;
 var tvx_mut_set: u64;
 var tvx_mut_fn: u64;
 var tvx_verbose: u64;
+// Modular @span contracts (tvx/src.tl tvs_contract), per function: its
+// ok result's paths and first-run assumptions, whether only its contract
+// made it strict (md), a callee some call did not discharge (cbad), a
+// caller whose undischarged calls overflowed (call), the verdict (st).
+var tvx_ok: [u8; MAX_FN];
+var tvx_pth: [u64; MAX_FN];
+var tvx_asm: [u64; MAX_FN];
+var tvx_md: [u8; MAX_FN];
+var tvx_cbad: [u8; MAX_FN];
+var tvx_call: [u8; MAX_FN];
+var tvx_st: [u8; MAX_FN];
+var tvx_stg1: [u64; 4096];
+
+// Commit the staged undischarged calls of caller i's chosen run.
+fn tvx_commit(i: u64, n: u64, from1: u64, ovf: u64) -> u64 {
+    if ovf && i < MAX_FN {
+        tvx_call[i] = 1;
+    }
+    let k = 0;
+    while k < n && k < 4096 fuel 4096 {
+        let f = tvs_stg[k];
+        if from1 {
+            f = tvx_stg1[k];
+        }
+        if f < MAX_FN {
+            tvx_cbad[f] = 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// The verdicts: a function only its contract made strict stays strict
+// while every call of it was discharged and every caller (sf_edge) is
+// strict and staged nothing past its cap; to the greatest fixed point.
+fn tvx_fix() -> u64 {
+    let n = n_fl;
+    if n > MAX_FN || n > SF_FN {
+        return 0;
+    }
+    let i = 0;
+    while i < n && i < MAX_FN fuel MAX_FN {
+        tvx_st[i] = tvx_ok[i] != 0 && ((tvx_asm[i] == 0 && tvx_md[i] == 0) || (tvx_md[i] != 0 && tvx_cbad[i] == 0));
+        i = i + 1;
+    }
+    let ch = 1;
+    let r = 0;
+    while ch && r < MAX_FN fuel MAX_FN {
+        ch = 0;
+        let c = 0;
+        while c < n && c < SF_FN && c < MAX_FN fuel MAX_FN {
+            let e0 = sf_ef[c];
+            let ne = sf_en[c];
+            let k = 0;
+            while k < ne && k < SF_MAXE fuel SF_MAXE {
+                let q = wadd(e0, k);
+                if q >= SF_MAXE {
+                    break;
+                }
+                let j = sf_edge[q];
+                if j < n && j < MAX_FN && tvx_md[j] != 0 && tvx_st[j] != 0 && (tvx_st[c] == 0 || tvx_call[c] != 0) {
+                    tvx_st[j] = 0;
+                    ch = 1;
+                }
+                k = k + 1;
+            }
+            c = c + 1;
+        }
+        r = r + 1;
+    }
+    return 0;
+}
 
 // Argument k into tvx_arg (through sys.tl's sys_argv_raw); its length, or
 // 512 when it does not fit.
@@ -461,72 +533,160 @@ fn main() -> u64 {
     while i < n_fl && i < MAX_FN fuel MAX_FN {
         let doit = tvx_mut_set == 0 || wadd(i, 1) == tvx_mut_fn;
         if doit {
+            let mdl = tvx_mut_set == 0;
+            tvs_cmode = mdl;
+            tvs_stgr = wadd(wmul(i, 2), 1);
+            tvs_nstg = 0;
+            tvs_stgo = 0;
             let r = tvc_fn(i);
-            tvx_pfx();
-            tvx_put_fn(i);
-            if r == 0 {
+            if mdl && r == 0 {
+                tvx_ok[i] = 1;
+                tvx_pth[i] = tvc_paths;
+                tvx_asm[i] = tvc_assumed;
+                let n1 = tvs_nstg;
+                let o1 = tvs_stgo;
+                let use1 = 1;
+                if tvc_assumed != 0 && tvs_cfn(i) {
+                    let k = 0;
+                    while k < n1 && k < 4096 fuel 4096 {
+                        tvx_stg1[k] = tvs_stg[k];
+                        k = k + 1;
+                    }
+                    tvs_cmode = 2;
+                    tvs_stgr = wadd(wmul(i, 2), 2);
+                    tvs_nstg = 0;
+                    tvs_stgo = 0;
+                    let r2 = tvc_fn(i);
+                    if r2 == 0 && tvc_assumed == 0 {
+                        tvx_md[i] = 1;
+                        tvx_pth[i] = tvc_paths;
+                        use1 = 0;
+                        tvx_commit(i, tvs_nstg, 0, tvs_stgo);
+                    }
+                }
+                if use1 {
+                    tvx_commit(i, n1, 1, o1);
+                }
+                tvs_cmode = 0;
+                r = 9;
+            }
+            tvs_cmode = 0;
+            if r != 9 {
+                tvx_pfx();
+                tvx_put_fn(i);
+                if r == 0 {
+                    nv = wadd(nv, 1);
+                    np = wadd(np, tvc_paths);
+                    tvx_lit(1);
+                    put_num(tvc_paths);
+                    tvx_lit(2);
+                    if tvc_assumed != 0 {
+                        na = wadd(na, 1);
+                        put(',');
+                        put(' ');
+                        put_num(tvc_assumed);
+                        tvx_lit(3);
+                    } else {
+                        ns = wadd(ns, 1);
+                    }
+                    put(')');
+                    if tvx86_mpos != 0 && tvx86_mhit == 0 {
+                        // no path of the function reaches the flipped jcc
+                        put(10);
+                        tvx_pfx();
+                        tvx_lit(16);
+                        put_num(tvx_mut);
+                        tvx_lit(17);
+                    }
+                } else if r == 1 {
+                    nk = wadd(nk, 1);
+                    tvx_lit(6);
+                    tvc_putskip();
+                } else {
+                    nf = wadd(nf, 1);
+                    tvx_lit(4);
+                    if tvc_why == TVF_X86 {
+                        put('x');
+                        put('8');
+                        put('6');
+                        put('-');
+                        tvx86_rname(tvc_ov[0]);
+                    } else {
+                        tvc_putmsg(tvc_why);
+                    }
+                    if tvc_why == TVF_OUT {
+                        put(' ');
+                        put('x');
+                        put('8');
+                        put('6');
+                        put('=');
+                        put_num(tvc_ok[0]);
+                        put(' ');
+                        put('s');
+                        put('r');
+                        put('c');
+                        put('=');
+                        put_num(tvc_ok[1]);
+                    }
+                    tvx_lit(5);
+                    tvp_put_path();
+                    if tvx_verbose {
+                        tvx_dump();
+                    }
+                }
+                put(10);
+            }
+        }
+        i = i + 1;
+    }
+    if tvx_mut_set == 0 {
+        tvx_fix();
+        if tvx_verbose {
+            // the modular contracts' verdicts: md, cbad, st
+            let j0 = 0;
+            while j0 < n_fl && j0 < MAX_FN fuel MAX_FN {
+                if tvx_ok[j0] != 0 && (tvx_asm[j0] != 0 || tvx_md[j0] != 0) && tvs_cfn(j0) {
+                    tvx_pfx();
+                    put('m');
+                    put(' ');
+                    tvx_put_fn(j0);
+                    put(' ');
+                    put_num(tvx_md[j0]);
+                    put_num(tvx_cbad[j0]);
+                    put_num(tvx_st[j0]);
+                    put(10);
+                }
+                j0 = j0 + 1;
+            }
+        }
+        let j = 0;
+        while j < n_fl && j < MAX_FN fuel MAX_FN {
+            if tvx_ok[j] != 0 {
                 nv = wadd(nv, 1);
-                np = wadd(np, tvc_paths);
+                np = wadd(np, tvx_pth[j]);
+                tvx_pfx();
+                tvx_put_fn(j);
                 tvx_lit(1);
-                put_num(tvc_paths);
+                put_num(tvx_pth[j]);
                 tvx_lit(2);
-                if tvc_assumed != 0 {
+                if tvx_st[j] == 0 {
                     na = wadd(na, 1);
                     put(',');
                     put(' ');
-                    put_num(tvc_assumed);
+                    let a1 = tvx_asm[j];
+                    if a1 == 0 {
+                        a1 = 1;
+                    }
+                    put_num(a1);
                     tvx_lit(3);
                 } else {
                     ns = wadd(ns, 1);
                 }
                 put(')');
-                if tvx86_mpos != 0 && tvx86_mhit == 0 {
-                    // no path of the function reaches the flipped jcc
-                    put(10);
-                    tvx_pfx();
-                    tvx_lit(16);
-                    put_num(tvx_mut);
-                    tvx_lit(17);
-                }
-            } else if r == 1 {
-                nk = wadd(nk, 1);
-                tvx_lit(6);
-                tvc_putskip();
-            } else {
-                nf = wadd(nf, 1);
-                tvx_lit(4);
-                if tvc_why == TVF_X86 {
-                    put('x');
-                    put('8');
-                    put('6');
-                    put('-');
-                    tvx86_rname(tvc_ov[0]);
-                } else {
-                    tvc_putmsg(tvc_why);
-                }
-                if tvc_why == TVF_OUT {
-                    put(' ');
-                    put('x');
-                    put('8');
-                    put('6');
-                    put('=');
-                    put_num(tvc_ok[0]);
-                    put(' ');
-                    put('s');
-                    put('r');
-                    put('c');
-                    put('=');
-                    put_num(tvc_ok[1]);
-                }
-                tvx_lit(5);
-                tvp_put_path();
-                if tvx_verbose {
-                    tvx_dump();
-                }
+                put(10);
             }
-            put(10);
+            j = j + 1;
         }
-        i = i + 1;
     }
     tvx_pfx();
     put_num(nv);

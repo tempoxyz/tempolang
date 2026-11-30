@@ -264,6 +264,43 @@ var tvp_h2: u64;
 fn tvp_linb(t: u64) -> u64 {
     tvp_l2 = 0;
     tvp_h2 = TVT_MAXK;
+    if tvt_kind(t) == TVK_LIN && tvt_isk(tvt_tc(t)) == 0 {
+        // c1 * x1 + c2 * x2 + ... + k, every c in 1..2^32: the sums of the
+        // atoms' bounds, when the high one cannot wrap
+        let lo = 0;
+        let hi = 0;
+        let u = t;
+        let q = 0;
+        while q < 64 fuel 64 {
+            q = q + 1;
+            if tvt_isk(u) {
+                let k = tvt_kval(u);
+                if hi > TVT_MAXK - k {
+                    return 0;
+                }
+                tvp_l2 = wadd(lo, k);
+                tvp_h2 = wadd(hi, k);
+                return 0;
+            }
+            if tvt_kind(u) != TVK_LIN {
+                return 0;
+            }
+            let c = tvt_ta(u);
+            if c == 0 || c >= 4294967296 {
+                return 0;
+            }
+            let x = tvt_tb(u);
+            let xl = tvp_lo0(x);
+            let xh = tvp_hi0(x);
+            if xl > xh || xh > (TVT_MAXK - hi) / c {
+                return 0;
+            }
+            lo = wadd(lo, wmul(xl, c));
+            hi = wadd(hi, wmul(xh, c));
+            u = tvt_tc(u);
+        }
+        return 0;
+    }
     if tvt_kind(t) != TVK_LIN || tvt_isk(tvt_tc(t)) == 0 {
         return 0;
     }
@@ -379,6 +416,18 @@ fn tvp_derive(b: u64) -> u64 {
         }
         return 2;
     }
+    if k == TVK_CADD {
+        // a + b carries iff a > 2^64 - 1 - b: settled by the bounds
+        let x = tvt_ta(b);
+        let y = tvt_tb(b);
+        if tvp_hi(x) <= TVT_MAXK - tvp_hi(y) {
+            return 0;
+        }
+        if tvp_lo(x) > TVT_MAXK - tvp_lo(y) {
+            return 1;
+        }
+        return 2;
+    }
     if k == TVK_EQ {
         let d = tvt_ta(b);
         let x = tvp_offatom(d);
@@ -460,6 +509,13 @@ fn tvp_lbounds(b: u64, v: u64) -> u64 {
             tvp_bound(x, tvp_lo(y), TVT_MAXK);
             tvp_bound(y, 0, tvp_hi(x));
         }
+    }
+    if k == TVK_CADD && v == 0 {
+        // no carry: each operand at most 2^64 - 1 - the other's low bound
+        let x = tvt_ta(b);
+        let y = tvt_tb(b);
+        tvp_bound(x, 0, TVT_MAXK - tvp_lo(y));
+        tvp_bound(y, 0, TVT_MAXK - tvp_lo(x));
     }
     if k == TVK_EQ {
         let x = tvp_offatom(tvt_ta(b));

@@ -10329,7 +10329,7 @@ fn gen_func(i: u64) -> u64 {
         let ss = rg_ss;
         let sw = rg_sw;
         il_kdo(il_kb, il_kn);
-        if pk != SF_NONE && lk == 2 && nk < np && ss >= 1 && ss <= RG_SMAX {
+        if pk != SF_NONE && pk < np && lk == 2 && nk < np && ss >= 1 && ss <= RG_SMAX {
             // rax = n; n >= 2^47 / K + 1 traps
             let pt = il_ptok(i, nk);
             if pt >= MAX_TOK - 1 || t0_simple_at(pt, P_COLON) == 0 {
@@ -10337,6 +10337,42 @@ fn gen_func(i: u64) -> u64 {
             }
             t0_load_simple(pt, P_COLON, RAX);
             asm_mov_imm(RCX, SF_ADDR_TOP / ss + 1);
+            asm_b3(0x48, 0x39, 0xc8);       // cmp rax, rcx
+            asm_jcc(CC_AE, t0_g_trap);
+            // rcx = n * K (no carry: n <= 2^47 / K); rax = p + rcx, a carry
+            // or an end at 2^47 or past traps: the region ends below 2^47,
+            // all its facts claim (region.tl, sf_pv_taint). Not in an
+            // unchecked function (@trusted, a @legacy file's): no real walk
+            // proves anything there by its region, and its callees count
+            // its calls as unproven.
+            if sf_is_checked(i) == 0 {
+                // nothing more
+            } else {
+            if ss > 1 {
+                asm_mov_imm(RCX, ss);
+                asm_byte(0x48);
+                asm_b3(0x0f, 0xaf, 0xc1);   // imul rax, rcx
+            }
+            asm_b3(0x48, 0x89, 0xc1);       // mov rcx, rax
+            let pp = il_ptok(i, pk);
+            if pp >= MAX_TOK - 1 || t0_simple_at(pp, P_COLON) == 0 {
+                fail_at(1, 0);
+            }
+            t0_load_simple(pp, P_COLON, RAX);
+            asm_b3(0x48, 0x01, 0xc8);       // add rax, rcx
+            asm_jcc(CC_B, t0_g_trap);
+            asm_mov_imm(RCX, SF_ADDR_TOP);
+            asm_b3(0x48, 0x39, 0xc8);       // cmp rax, rcx
+            asm_jcc(CC_AE, t0_g_trap);
+            }
+        } else if pk != SF_NONE && pk < np && lk == 1 && nk < SF_ADDR_TOP && sf_is_checked(i) != 0 {
+            // m bytes: p >= 2^47 - m traps
+            let pp = il_ptok(i, pk);
+            if pp >= MAX_TOK - 1 || t0_simple_at(pp, P_COLON) == 0 {
+                fail_at(1, 0);
+            }
+            t0_load_simple(pp, P_COLON, RAX);
+            asm_mov_imm(RCX, SF_ADDR_TOP - nk);
             asm_b3(0x48, 0x39, 0xc8);       // cmp rax, rcx
             asm_jcc(CC_AE, t0_g_trap);
         }
