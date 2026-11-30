@@ -165,6 +165,28 @@ L: per-block XP/P lines over the whole run.
   a block of disk3's commit, finalize and view advance on L. With TL_XE_SRC=0 the same reads were 0.11-0.16 per
   transaction (386fc444's counters, same box).
 
+## disk3: the seal decodes only the header of the block it built (2026-11-30)
+
+*Scope: lone validator, disk3 (STATE_FILES=disk3), txgen tip20, bloat1gf, 150k offered, cold phase. Not a node-vs-node comparison.*
+
+m4-metal-large AMS (EPYC 9254, server sv_w8MVao18eN23g), clock gate 4,060 MHz on CPUs 0-7 before every run.
+scripts/engine/xe_box.sh d3run with TL_RPCW=6 TL_RPC_HOLD=110000 TL_POOL_PENDING=120000, main 083e5c20 against the
+change on it, each arm built at text pads 0, 1024 and 2048 (one pad per round), rounds interleaved (base/head,
+head/base, base/head). P-line figures over the busy phase (P t >= 1000). Each chain replayed all_ok, every root
+checked, by disk3's replayer built from the other arm (xe_box.sh verify VERIFY_STATE=disk3 VERIFY_SELF=1: disk3's
+replayer roots with r3 like the producer, so the harness labels it a self-check; d3-head-3's first replay exited
+at start-up, code 8, before block 1, and passed on a rerun with each build).
+
+| round (pad) | main: landed / seal / build us/tx | head: landed / seal / build us/tx |
+|---|---|---|
+| 1 (0) | 47,049 / 1.93 / 15.49 | 49,873 / 1.60 / 14.87 |
+| 2 (1024) | 48,086 / 1.94 / 15.30 | 48,633 / 1.63 / 15.18 |
+| 3 (2048) | 48,301 / 1.94 / 15.35 | 48,278 / 1.61 / 15.13 |
+
+The seal is 0.31-0.34 us/tx cheaper in every round (-17%) and the build 0.17-0.62; landed tx/s is within noise
+(medians 48,086 against 48,633). The serial thread's psamp samples did not match the disk3 run's thread, so there is
+no L-CPU figure for these runs.
+
 ## xe leader: the RPC store's finalize work pruned (2026-11-30)
 
 *Scope: lone validator, tip20 hot shape, two tokens, pathUSD fees, bloat1gf, 150k offered, 60 s cold. Not a node-vs-node comparison.*

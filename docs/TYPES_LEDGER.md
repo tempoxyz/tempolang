@@ -211,6 +211,7 @@ didn't-pay, with its numbers.
 |---|---|---|---|---|
 | xe leader's finalize: the RPC store decoded each finalized block twice and re-encoded and keccaked every transaction, though the seal kept the hashes (node/rpc.tl rpc_after_block) | per block, lone xe validator: decodes 2 -> 1 (lazy: transactions as their bytes, a 0x76 decoded only for a fee payer), tx hashes 350/350 -> 0 (copied from mp_hx) | L CPU 7.18-7.56 -> 5.25-5.76 us/tx; finalize 2.80-3.25 -> 0.81-0.84; landed at TL_XE_FULL=1 111,450-112,526 -> 116,019-116,843 (+4.6%); at the default cadence 102,392-114,878 -> 102,886-105,295, paced (docs/REAL_STATE.md, "the RPC store's finalize work pruned") | pays | 2735524c (#789) |
 | full validator importing a final block (the verify replay, catch-up): ovl_open, execute, ovl_seal, ovl_open again, ovl_commit, then the block copied to the tip (node/voter.tl vt_fin_ovl) | per final block: overlay opens 2 -> 1, seals 1 -> 0, commits 1 -> 0, tip copies 1 -> 0 (tests/node/val_full catch-up and store replay, 200 blocks) | one stored 358-block chain (7.2M tx) replayed by main dc9da2e0 vs head full bundles, interleaved: 126 / 127 / 126 s against 126 / 127 / 125 s, all_ok | didn't-pay: execution dominates the replay (branch perf/verify-final-no-overlay, 10482be9, not landed) | |
+| disk3 seal: pr_seal decoded every transaction of the block pr_block had just built from the transactions pr_build decoded (node/propose.tl) | dec_tx calls inside pr_seal over 15 seals: 3,600 -> 0 (tests/node/pipe_devnet STEPS='1 2', disk3); local timer 192-197 -> 13-15 ns/tx | m4-metal-large AMS, 4,060 MHz, 150k offered, bloat1gf, main 083e5c20 vs head at text pads 0/1024/2048, N=3: P seal 1.93-1.94 -> 1.60-1.63 us/tx, build 15.30-15.49 -> 14.87-15.18 us/tx, landed 47,049 / 48,086 / 48,301 -> 49,873 / 48,633 / 48,278; every chain replayed all_ok by disk3's replayer of the other arm's build (VERIFY_SELF=1: disk3 has no second root engine) | pays | (this push) |
 
 Found by measurement or by reading, not yet fixed (us/tx are shares of the 110k profile in docs/REAL_STATE.md
 unless marked est.), for the owning lanes:
@@ -230,7 +231,7 @@ unless marked est.), for the owning lanes:
 - The block bytes are copied 3-4 more times on L (vt_keep_slot, rv_store, np_build; est. 0.06-0.1).
 - Fee payers and keychain key ids are recovered again at import and in the RPC store although admission
   recovered them (hints carry only the sender): one recovery, ~25 us, per sponsored or keychain transaction.
-- disk3: pr_seal decodes the whole block it just built (est. 0.34); the block store's FNV runs a byte at a time
+- disk3: the block store's FNV runs a byte at a time
   on the serial thread (bs_fnv); the nonce feeder refills each index ~3x; recovery workers redo admission's
   decode and keccaks (est. ~1.7, off the serial thread).
 - Clock reads are raw clock_gettime syscalls (imp_now_us, sk_now_us, r3s_clock: 72 ns against 21 ns through the
