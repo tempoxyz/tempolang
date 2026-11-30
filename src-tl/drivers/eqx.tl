@@ -18,9 +18,19 @@ var eqx_path: [u8; 512];
 var eqx_pre: [u8; 16] = "src-tl/";
 var eqx_verbose: u64;
 
-@trusted("copies argv k into eqx_arg[0..511]")
+// Argument k into eqx_arg (through sys.tl's sys_argv_raw); its length, or
+// 512 when it does not fit.
 fn eqx_argv(k: u64) -> u64 {
-    return argv(k, eqx_arg, 0, 511);
+    let n = sys_argv_raw(k);
+    if n > 511 {
+        return 512;
+    }
+    let i = 0;
+    while i < n fuel 512 {
+        eqx_arg[i] = sys_arg[i];
+        i = i + 1;
+    }
+    return n;
 }
 
 // Symbol s's name (check.tl prints skip reasons with it; drivers/tvx.tl
