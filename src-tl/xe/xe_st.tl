@@ -426,7 +426,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
 }
 
 // The index hash of (addr, slot, kind): never 0 in its high 32 bits.
-@total @span(addr20, 20, slot32, 32) fn xk_hash(addr20: u64, slot32: u64, kind: u64) -> u64 {
+@insns(105) @total @span(addr20, 20, slot32, 32) fn xk_hash(addr20: u64, slot32: u64, kind: u64) -> u64 {
     let h = xs_mix(kind, load64(addr20));
     h = xs_mix(h, load64(addr20 + 8));
     // bytes 16..19 as one little-endian word: the high half of the word at 12
@@ -467,7 +467,7 @@ fn xs_open_as(kcap: u64, wcap: u64, role: u64) -> u64 {
     return 0;
 }
 
-@total @span(e, XS_KE, addr20, 20, slot32, 32) fn xk_same(e: u64, addr20: u64, slot32: u64, kind: u64) -> u64 {
+@insns(88) @total @span(e, XS_KE, addr20, 20, slot32, 32) fn xk_same(e: u64, addr20: u64, slot32: u64, kind: u64) -> u64 {
     if (load8(e + XS_K_KIND) & 127) != kind {
         return 0;
     }
@@ -672,7 +672,7 @@ fn xk_hseal(o: XsOwn) -> u64 {
 
 // A pending kid off the owner's list (its reclaim): 1, or 0 when it was
 // sealed already.
-@total fn xk_unpend(kid: u64) -> u64 {
+@insns(100) @total fn xk_unpend(kid: u64) -> u64 {
     let e = xk_ent(kid);
     let kb = load8(e + XS_K_KIND);
     if (kb & XS_K_PEND) == 0 {
@@ -894,7 +894,7 @@ session XwBlock {
 
 // Release every ring entry before index i (a committed or dropped block's
 // range end). 0, or 1 when i is past the head or before the tail.
-@ensures(result <= 1)
+@insns(50) @ensures(result <= 1)
 @modifies()
 @total fn xw_release(o: XsOwn, i: u64) -> u64 {
     if i > xw_head() || i < xw_tail() {

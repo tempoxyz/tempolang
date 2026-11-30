@@ -232,11 +232,11 @@ var xe_iw: u64;
 
 // The kernel's balance cell of account i in token t (lo, hi), its flags
 // byte, its misc words and ring slot p.
-@span(return, 16) @pre(t < XE_NTOK && i < XE_MAXA) fn xe_cell(t: u64, i: u64) -> u64 {
+@insns(830) @span(return, 16) @pre(t < XE_NTOK && i < XE_MAXA) fn xe_cell(t: u64, i: u64) -> u64 {
     return mem_sl(xe_mm(), XE_BYTES, XE_COLB * t + 16 * i, 16);
 }
 
-@span(return, 1) @pre(i < XE_MAXA) fn xe_flg(i: u64) -> u64 {
+@insns(830) @span(return, 1) @pre(i < XE_MAXA) fn xe_flg(i: u64) -> u64 {
     return mem_sl(xe_mm(), XE_BYTES, XE_FLG + i, 1);
 }
 
@@ -1756,7 +1756,7 @@ fn xe_leave() -> u64 {
 // import.tl imp_is_payment) and not a sub-block's (its nonce key is the
 // expiring one), so node/import.tl takes imp_px_meta's 16 | 4 for it
 // without decoding it again (the shadow mode checks that answer).
-@total fn xe_owns(k: u64) -> u64 {
+@insns(28) @total fn xe_owns(k: u64) -> u64 {
     if xe_act == 1 && xe_mode == 1 && xe_nt < xe_ne && k == wadd(xe_k0, xe_nt) {
         return 1;
     }

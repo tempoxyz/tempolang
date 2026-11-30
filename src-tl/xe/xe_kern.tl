@@ -1115,7 +1115,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 }
 
 // Prefetch the three lines of the record at r xe_tx reads (lines 0-2).
-@total @span(r, XR_SZ) fn xe_pf_rec(r: u64) -> u64 {
+@insns(20) @total @span(r, XR_SZ) fn xe_pf_rec(r: u64) -> u64 {
     prefetch(r);
     prefetch(r + 64);
     prefetch(r + 128);
@@ -1124,7 +1124,7 @@ const XE_SP_DEFER = 2;            // XM_SPEND: finish the shift and the insert
 
 // Prefetch what xe_tx will read for the record at r (XR): the three
 // balance cells, the recipient's flags and the seen cell of its hash.
-@total @span(m, XE_BYTES, r, XR_SZ) fn xe_pf_tx(m: u64, r: u64) -> u64 {
+@insns(90) @total @span(m, XE_BYTES, r, XR_SZ) fn xe_pf_tx(m: u64, r: u64) -> u64 {
     let a0 = load64(r + XR_IDX);
     let s = a0 & 4294967295;
     let t = a0 >> 32;
@@ -1149,7 +1149,7 @@ const XE_PFR_K = 1;
 
 // Prefetch the seen cell of the hash in ring slot p (the one evicted when
 // the pointer reaches it).
-@total @span(m, XE_BYTES) @pre(p < XE_RN) fn xe_pf_ring(m: u64, p: u64) -> u64 {
+@insns(55) @total @span(m, XE_BYTES) @pre(p < XE_RN) fn xe_pf_ring(m: u64, p: u64) -> u64 {
     let h0 = load64(m + XE_RING + 32 * p);
     let c = m + XE_SEEN + 8 * ((h0 >> 22) & XE_SMASK);
     prefetch(c);

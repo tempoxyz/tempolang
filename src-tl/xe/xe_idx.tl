@@ -147,7 +147,7 @@ var xi_wpid: u64;      // with xi_ax: the process that may insert into the accou
 }
 
 // Account i's record.
-@span(return, XI_REC) @pre(i < XI_MAX) fn xi_rec(i: u64) -> u64 {
+@insns(830) @span(return, XI_REC) @pre(i < XI_MAX) fn xi_rec(i: u64) -> u64 {
     return mem_sl(xi_accm(), XI_RB, XI_REC * i, XI_REC);
 }
 
@@ -262,7 +262,7 @@ var xi_wpid: u64;      // with xi_ax: the process that may insert into the accou
 }
 
 // Fills account i's record for the address at a20.
-@span(a20, 20) @pre(i < XI_MAX) fn xi_fill(i: u64, a20: u64) -> u64 {
+@insns(178500) @span(a20, 20) @pre(i < XI_MAX) fn xi_fill(i: u64, a20: u64) -> u64 {
     let r = xi_rec(i);
     xi_pad(r, a20);
     xi_map(r + XA_BKEY, r, HD_T20_BALANCES);
@@ -417,7 +417,7 @@ var xi_wpid: u64;      // with xi_ax: the process that may insert into the accou
 
 // The id of the TIP-20 at a20 (taken on first sight), or XE_NTOK when the
 // ids are spent. With xi_ax: admission's column (xe_adm_tcol).
-@span(a20, 20) fn xi_tokid(a20: u64) -> u64 {
+@insns(87000) @span(a20, 20) fn xi_tokid(a20: u64) -> u64 {
     if xi_ax == 1 {
         let c = xe_adm_tcol(a20);
         if xi_ax_tok(c, a20) == 1 {

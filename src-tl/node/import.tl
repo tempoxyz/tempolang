@@ -1170,7 +1170,7 @@ fn imp_keep_tx(k: u64) -> u64 {
 }
 
 // TempoTxEnvelope::is_system_tx.
-@total @bound(IMP_STEP_COST) fn imp_is_system(t: u64) -> u64 {
+@insns(95) @total @bound(IMP_STEP_COST) fn imp_is_system(t: u64) -> u64 {
     if TxType(pool_o(t)) != TxType.Legacy {
         return 0;
     }
@@ -1715,7 +1715,7 @@ fn imp_is_payment(t: u64, hf: u64) -> u64 {
 }
 
 // The gas limit field of decoded tx t.
-@total @bound(IMP_STEP_COST) fn imp_tx_gaslim(t: u64) -> u64 {
+@insns(50) @total @bound(IMP_STEP_COST) fn imp_tx_gaslim(t: u64) -> u64 {
     let ty = TxType(pool_o(t));
     let c = pool_v(t);
     if ty == TxType.Legacy {
@@ -1909,7 +1909,7 @@ var imp_ins_r0: u64;
 }
 
 // Build mode with skipping: leaves out tx k.
-@total @pre(k < IMP_MAX_TX) @bound(IMP_STEP_COST) fn imp_skip_tx(k: u64) -> u64 {
+@insns(40) @total @pre(k < IMP_MAX_TX) @bound(IMP_STEP_COST) fn imp_skip_tx(k: u64) -> u64 {
     if imp_bad_tx == 18446744073709551615 {
         imp_bad_tx = k;
     }
@@ -5811,7 +5811,7 @@ var imp_sb_rerun: u64;          // records refused (run here)
 var imp_sb_norec: u64;          // builder: transactions run without a record
 
 // Transaction k's sender word (imp_senders: 32 bytes a transaction).
-@total @span(return, IMP_KEPT_REC) fn imp_senders_m() -> u64 { if imp_senders == 0 { exit(95); } return imp_senders; }
+@insns(20) @total @span(return, IMP_KEPT_REC) fn imp_senders_m() -> u64 { if imp_senders == 0 { exit(95); } return imp_senders; }
 @total @span(return, 32) @pre(k < IMP_MAX_TX) fn imp_sender_at(k: u64) -> u64 { return imp_senders_m() + 32 * k; }
 
 @pre(k < IMP_MAX_TX) fn imp_sb_run(k: u64, t: u64, env: u64) -> u64 {
