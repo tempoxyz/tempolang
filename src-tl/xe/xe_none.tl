@@ -34,3 +34,4 @@
 // node/val_glue.tl node_start's startup call: xe's buffers mapped before the
 // forks (src-tl/xe/xe_glue.tl xe_warm); nothing without xe.
 @init @total fn xe_warm() -> u64 { return 0; }
+@total fn xsd_warm() -> u64 { return 0; }
