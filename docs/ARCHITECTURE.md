@@ -2477,6 +2477,34 @@ span, a global array, a reset to 0, exit 0), `reject_span_global_decl_short.tl`
 (a `@trusted` setter storing an unproven pointer) and
 `reject_span_global_decl_zero.tl` (a read not known nonzero) pin it.
 
+Aligned carve-outs (tl0c/region.tl rg_align, rg_gnz). A block 64-byte
+aligned inside a global array (`k_jit_st = (bufaddr(k_jit_stb) + 63) &
+~63`, crypto/keccak_jit.tl) had no form past the `&`, so its declared span
+global could not be stored and every builder that filled it was
+`@trusted`. Now `x & m`, with m the constant 2^64 - A for A a power of two
+(the mask on either side), is x minus at most A - 1, as `rg_sub` of [0, A -
+1]: it keeps x's RG_AVAIL or RG_SPAN form, with no byte fewer left, when
+x's offset is known at least A - 1 (`bufaddr(g) + (A - 1)` is: the
+result stays at or above g's base with size(g) - (A - 1) bytes). Any other
+mask, a mask that is not one constant, or an offset below the slack
+(`+ 62` under `~63` can land a byte below the base) is no form. And a
+declared span global's store whose value proves its K >= 1 bytes by its
+own region (not `g = h;`) leaves g known nonzero (a mapped byte is never at
+address 0: Linux maps nothing below mmap_min_addr and tl programs never map
+at a fixed address), so the reads right after it in the same function
+get g's K bytes through rg_name, until a call that may store g or a join
+with a path that did not store it drops the fact as for any tracked global.
+`tests/safety/ok_span_global_align.tl` (an 880-byte block in 960 bytes
+filled in a loop, the mask on the left, 16- and 4-byte alignments, exit 0)
+is proven; `reject_span_global_align_*.tl` stay 65: a mask that is not
+~(A - 1) (`mask`), an array one byte short of K + A - 1 (`slack`), an
+offset one below the slack (`under`), another array's carve-out (`other`),
+a read before the store (`before`), a call that resets g between store and
+read (`reset`), a read first in a loop body (`loop`), g moved by 16 after
+the store (`moved`), a store one byte past K (`past`), a mask from a
+variable (`var`), a wrapping offset (`wrap`) and a second global set from
+a local copy plus 8 (`alias`).
+
 Word spans are checked, not trusted. A RG_SPAN form carries its scale in
 its length (K * SYM_CAP + n, read back by rg_sn and rg_sk), so every copy
 of a form (a let, an argument, a call result) keeps it. In the body of

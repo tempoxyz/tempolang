@@ -6262,6 +6262,17 @@ fn sf_expr(min: u64) -> u64 {
                 if rg_sub(fk, fv, fl, fr, sf_rlo, sf_rhi) && alo < sf_rhi {
                     sf_rgok = rg_sub_ok();
                 }
+            } else if op == P_AMP && (fk == RG_SPAN || fk == RG_AVAIL) {
+                // An address aligned down by a constant mask ~(A - 1).
+                rg_none();
+                rg_align(fk, fv, fl, fr, sf_rlo, sf_rhi);
+            } else if op == P_AMP && (rk == RG_SPAN || rk == RG_AVAIL) {
+                // The mask on the left: ~(A - 1) & address.
+                let rv = rg_xv;
+                let rl = rg_xl;
+                let rr = rg_xr;
+                rg_none();
+                rg_align(rk, rv, rl, rr, alo, ahi);
             } else {
                 rg_none();
             }
@@ -7539,12 +7550,19 @@ fn sf_stmt() -> u64 {
                 sf_viol(71, line);
             }
         }
+        let gnz = 0;
         if k == SFK_NAME && tv != SF_NONE {
+            gnz = rg_gnz(tv);
             rg_gstore(tv, line, sf_cadd(eqt, 1));
         }
         if gs != SF_NONE {
             let lo = sf_rlo;
             let hi = sf_min(sf_rhi, sf_ghi(gs));
+            if gnz && lo == 0 && hi >= 1 {
+                // A declared span global just stored its K bytes by its
+                // region: nonzero (region.tl rg_gnz).
+                lo = 1;
+            }
             sf_gtrack(gs);
             sf_set(gs, 3, lo, hi);
             if gs >= SYM_CAP {
