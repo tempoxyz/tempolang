@@ -6759,7 +6759,6 @@ fn sk_store_be(a: u64, off: u64) -> u64 {
 // Byte interface: ec_in = hash || r || s (32 bytes each, big-endian), v as
 // in the precompile (27 or 28; 0 and 1 are accepted as recovery ids).
 // Returns 1 with ec_out = X || Y (64 bytes), or 0 on failure.
-@trusted("v - 27 under (v == 27 or v == 28), a disjunction the prover does not narrow")
 fn ecrecover_bytes(v: u64) -> u64 {
     sk_init();
     let recid = v;

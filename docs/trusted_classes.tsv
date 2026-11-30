@@ -206,7 +206,6 @@ src-tl/crypto/secp256k1.tl	ecv_inv8p	region_global	crypto
 src-tl/crypto/secp256k1.tl	ecv_batch	jit_cpu	crypto
 src-tl/crypto/secp256k1.tl	ecv_sqrt	jit_cpu	crypto
 src-tl/crypto/secp256k1.tl	ec_recover_batch	crypto_core	crypto
-src-tl/crypto/secp256k1.tl	ecrecover_bytes	crypto_core	crypto
 src-tl/crypto/secp256k1_ecdh.tl	ct_ecdh_load_pt	region_param	crypto
 src-tl/crypto/secp256k1_jit.tl	kj_word	region_global	crypto
 src-tl/crypto/secp256k1_jit.tl	kj_cpuid	jit_cpu	crypto
