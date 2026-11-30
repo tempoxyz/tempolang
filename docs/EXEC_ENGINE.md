@@ -22,7 +22,8 @@ A milestone is landed tx/s of txgen's tip20 shape in memory on one bench box, N 
 
 Rules for every row (the lead's decisions, 2026-11-30):
 
-- **The r3 fix.** Every bench binary is built at or after 1812e072, which fixed a wrong state root in r3: a leaf's 8-bit block tag aliased every 256 blocks, so long-lived r3 workers missed dirty leaves. xe and the full node share r3, so a run on an older binary does not count, verified or not, and an import by an older full validator verifies nothing.
+- **The r3 fix.** Every bench binary is built at or after 1812e072, which fixed a wrong state root in r3: a leaf's 8-bit block tag aliased every 256 blocks, so long-lived r3 workers missed dirty leaves. xe and the full node share r3, so a run on an older binary does not count, verified or not.
+- **The import's roots** (IFACE, once it lands): each row carries xe_box.sh verify's import_roots field, the full validator's root check on every block with no r3 linked.
 
 - **The clock.** A run whose xe_box.sh gate reports below 3,900 MHz all-core on the node's CPUs is INVALID; xe_box.sh records the MHz with the row.
 - **The bundle.** xe_box.sh pack carries xe's defaults (FULL_R3=1, 4 r3 workers) and prints the node's environment with each row (IFACE).
@@ -30,7 +31,7 @@ Rules for every row (the lead's decisions, 2026-11-30):
 
 | Milestone | Box config | Node CPU per tx | Serial cap per tx (100% / 70% busy) | Nonce window | Verified tx/s (median [runs]) | Commit | Verify passed |
 |---|---|---|---|---|---|---|---|
-| verified baseline, **WITHDRAWN** (binary before 1812e072) | scoreboard, TL_RPCW=8, 4 r3 workers, txgen on the same box | | | 10 s | 81,291 [80,551, 81,291, 81,301]; in-memory full node 37,531 (+116.6%) | a1b957b51's tree on 809f5648 (ADMIT) | imported all_ok, but r3's aliasing bug was in both arms and in the importer: does not count; rerun past 1812e072 |
+| verified baseline, **WITHDRAWN** (binary before 1812e072) | scoreboard, TL_RPCW=8, 4 r3 workers, txgen on the same box | | | 10 s | 81,291 [80,551, 81,291, 81,301]; in-memory full node 37,531 (+116.6%) | a1b957b51's tree on 809f5648 (ADMIT) | imported all_ok, but the bench binary predates 1812e072, so it does not count; rerun past 1812e072. (That verify's full validator most likely ran without r3: state_r3 is off unless TL_FULL_R3=1 is exported in the sudo -E shell, and run passed TL_* only as load arguments.) |
 | best so far | scoreboard, TL_RPCW=6 | | | 10 s | 78,114 [78,114, 78,210, 77,969], **UNVERIFIED** | 468aef0b (before 1812e072: does not count) | **no**: import_ok=0 on every chain (verify exits 62 in genesis synthesis, before block 1) |
 | best so far, admission in its own process | scoreboard, TL_XE_ADM_PROC=1 (SHARD) | | L 7.9 us/tx serial, 90% busy | 10 s | 105.7k (N=1), **UNVERIFIED** | 4619a824 (before 1812e072: does not count) | **no**: not import-verified |
 | 100k | scoreboard: CPUS=0-7 (8 cores), MEM_CAP=24G | <= 80 core-us | 10 / 7 us | 10 s | - | - | - |
