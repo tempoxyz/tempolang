@@ -40,6 +40,8 @@
 // request (default 256, at most 1024). Exits 0 at SECS or COUNT, 1 on bad
 // arguments.
 
+use std::hex;
+
 const PF_MAXP = 32;
 const PF_RING = 256;          // certificates kept, by block hash
 const PF_CERT = 1024;         // tempo/1's MAX_FRAME_BYTES
@@ -439,19 +441,6 @@ fn pf_stat() -> u64 {
     return 1;
 }
 
-fn pf_nib(c: u64) -> u64 {
-    if c >= '0' && c <= '9' {
-        return c - '0';
-    }
-    if c >= 'a' && c <= 'f' {
-        return c - 'a' + 10;
-    }
-    if c >= 'A' && c <= 'F' {
-        return c - 'A' + 10;
-    }
-    return 16;
-}
-
 // Byte i of PEERS (pf_pa): pf_peers reads only below its length, < 4096.
 fn pf_pc(i: u64) -> u64 {
     if i < 4096 {
@@ -476,8 +465,8 @@ fn pf_peers(n: u64) -> u64 {
         i = i + 8;
         let k = 0;
         while k < 64 fuel 64 {
-            let h = pf_nib(pf_pc(i));
-            let l = pf_nib(pf_pc(pf_inc(i)));
+            let h = std_hex_val(pf_pc(i));
+            let l = std_hex_val(pf_pc(pf_inc(i)));
             if h <= 15 && l <= 15 {
                 pf_pkey[np * 64 + k] = h * 16 + l;
             } else {
