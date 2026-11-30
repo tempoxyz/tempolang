@@ -2186,6 +2186,13 @@ var px_hm_h1: u64;
 // entry. With tp_miss on (node_adapter.tl), they fill it from the node's
 // state_account / state_code / state_sload, unjournaled, as pre-tx state.
 // An account with nonce 0, balance 0 and no code stays not live (EIP-161).
+// Code longer than the initcode limit (evm.tl EV_PAC_CODEMAX: only a
+// genesis allocation holds it) copied to the state heap for this
+// transaction, outside the lazy load's budget.
+@event("code past the initcode limit: genesis allocations only") @span(d, n, s, n) fn tp_code_far(d: u64, s: u64, n: u64) -> u64 {
+    return sx_bytes_copy(d, s, n);
+}
+
 @halts("unreviewed") fn tp_miss_acct(i: u64) -> u64 {
     if i >= SX_MAXA {
         rt_fatal(99); return 0;
@@ -2227,8 +2234,13 @@ var px_hm_h1: u64;
         let code = tp_ifcode(cl);
         let c = ev_pac_get(h32, code, cl);
         if c == 0 {
-            c = sx_halloc(if_code_len);
-            sx_bytes_copy(c, if_code, if_code_len);
+            let d = sx_halloc(cl);
+            if cl <= EV_PAC_CODEMAX {
+                sx_bytes_copy(d, code, cl);
+            } else {
+                tp_code_far(d, code, cl);
+            }
+            c = d;
         }
         sx_code[i] = c;
         sx_clen[i] = if_code_len;

@@ -290,10 +290,9 @@ world state_disk3_os { env: d3_slurp; disk: d3_punch; }
     while t < 64 && k < cap fuel 65 {
         let r = syscall6(0, fd, dst + k, cap - k, 0, 0, 0);
         if r == 0 || slt(r, 0) == 1 || r > cap - k {
-            t = 64;
-        } else {
-            k = k + r;
+            break;
         }
+        k = k + r;
         t = t + 1;
     }
     syscall6(3, fd, 0, 0, 0, 0, 0);

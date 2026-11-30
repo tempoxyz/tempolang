@@ -595,7 +595,7 @@ fn hd_ftk_pf(k: u64, stage: u64) -> u64 {
             store64(a + 8 * (2 * HD_FTK_B + i), mem_sl(q, HD_FTK_QB, 32 * i, 32));
             i = i + 1;
         }
-        keccak256_many(HD_FTK_RN, a, a + 8 * HD_FTK_B, a + 16 * HD_FTK_B);
+        keccak256_many_short(HD_FTK_RN, a, a + 8 * HD_FTK_B, a + 16 * HD_FTK_B, 64);
         hd_ftk_rb = ptr + 1;
         o = 0;
     } else {

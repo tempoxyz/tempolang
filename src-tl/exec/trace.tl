@@ -444,7 +444,7 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
 
 // A log the open frame emitted (logs.tl lg_put): k is its index among the
 // transaction's logs so far; the record at rec (logs.tl layout) is copied.
-@span(rec, rl) fn tr_log(k0: u64, rec: u64, rl: u64) -> u64 {
+@event("trace mode only: debug/RPC tracing, not the block path") @span(rec, rl) fn tr_log(k0: u64, rec: u64, rl: u64) -> u64 {
     let k = tr_logk;                 // the inspector's count: logs of frames that failed are taken back
     if k >= TR_MAXK { rt_fatal(99); return 0; }
     tr_logk = k + 1;
