@@ -60,5 +60,18 @@ if [ -n "$rsteps" ]; then
         rok=1
     fi
 fi
+# Unbounded: a @refines whose ABS a checker defines that states its proof
+# holds for every depth ("// proof: unbounded" in its header); the rest of
+# the checkers are bounded (exhaustive within their stated scope).
+: > "$T/rubd"
+for f in src-tl/tests/refck_*.tl; do
+    [ -f "$f" ] || continue
+    if grep -q '^// proof: unbounded' "$f"; then
+        grep -oE '(^|[ )])fn [A-Za-z0-9_]+\(' "$f" | sed 's/.*fn \([A-Za-z0-9_]*\)(/\1/' >> "$T/rubd" || :
+    fi
+done
+runb=$(awk -v u="$T/rubd" 'BEGIN { while ((getline l < u) > 0) ub[l] = 1 } $1 == "R" && ($5 in ub) { n++ } END { print n + 0 }' "$T/refines")
+echo "refines: $runb @refines proven unbounded (checkers with '// proof: unbounded'), the rest bounded"
 echo "meter refines ${rhave:-0} functions engine step functions with @refines in scope"
+echo "meter refines_unbounded $runb functions with @refines whose checker's proof is unbounded"
 exit $rok

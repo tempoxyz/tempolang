@@ -46,6 +46,7 @@
 // So every write's path is marked in the block it happens in: at the write,
 // or by the close's walk.
 //
+// proof: unbounded (in the number of closes and every r3_cur history; per key)
 // THEOREM (unbounded). For every number of closes, every r3_cur history
 // (any start, any steps, the 8-bit wrap, restarts) and every interleaving of
 // the events above, in any order (the walk may even come before writes of

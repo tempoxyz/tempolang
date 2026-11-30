@@ -1265,7 +1265,7 @@ var r3_hlfull: u64;
 // After the walk wrote leaf l (key r3_kw) of root block rb: its path's
 // marks, or none when it is hot (listed the first time).
 @insns(5900)
-@total fn r3_written(rb: u64, l: u64) -> u64 {
+@refines(rh_ref_write, rh_abs) @total fn r3_written(rb: u64, l: u64) -> u64 {
     let h = r3_heat(l);
     if r3_nohot == 1 || h == 0 {
         return r3_mark(r3_np);
@@ -1298,7 +1298,7 @@ var r3_hlfull: u64;
 
 // The close: every listed hot leaf's current path marked (a leaf gone, or a
 // path ending at a stub or another leaf, needs nothing: its change marked).
-@total fn r3_hot_mark_all() -> u64 {
+@refines(rh_ref_close, rh_abs) @total fn r3_hot_mark_all() -> u64 {
     let n = r3_nhl;
     let i = 0;
     while i < n && i < R3_HLCAP fuel 262144 {
@@ -1357,7 +1357,7 @@ var r3_hlfull: u64;
     return r3_halt(R3_HALT + 51);
 }
 
-@total fn r3_hot(h: u64) -> u64 {
+@refines(rh_ref_pass, rh_abs) @total fn r3_hot(h: u64) -> u64 {
     if ((h >> 24) & 255) == (r3_cur & 255) && ((h >> 32) & 255) >= 2 && ((h & R3_H_HL) != 0 || r3_canary == 22) {
         return 1;
     }
