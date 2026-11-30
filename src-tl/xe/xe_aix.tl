@@ -92,12 +92,6 @@ fn xai_plan(cap: u64) -> u64 {
     return 0;
 }
 
-@total fn xai_mix(x: u64) -> u64 {
-    let z = wmul(x ^ (x >> 30), 0xbf58476d1ce4e5b9);
-    z = wmul(z ^ (z >> 27), 0x94d049bb133111eb);
-    return z ^ (z >> 31);
-}
-
 // After xm_open, before any fork: at most maxa accounts (at most cap / 2),
 // hash keys from seed. 0, or 1.
 fn xai_init(maxa: u64, seed: u64) -> u64 {
@@ -112,9 +106,9 @@ fn xai_init(maxa: u64, seed: u64) -> u64 {
     xai_maxa = maxa;
     xai_n = 0;
     xai_pc = XAI_PCAP;
-    xai_k0 = xai_mix(wadd(seed, 0x9e3779b97f4a7c15));
-    xai_k1 = xai_mix(wadd(seed, 0x3c6ef372fe94f82a));
-    xai_k2 = xai_mix(wadd(seed, 0xdaa66d2c7ddf743f));
+    xai_k0 = xo_mix(wadd(seed, 0x9e3779b97f4a7c15));
+    xai_k1 = xo_mix(wadd(seed, 0x3c6ef372fe94f82a));
+    xai_k2 = xo_mix(wadd(seed, 0xdaa66d2c7ddf743f));
     return 0;
 }
 
