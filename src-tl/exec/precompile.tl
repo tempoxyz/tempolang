@@ -37,17 +37,17 @@ fn pc_init() -> u64 {
     return 0;
 }
 
-@trusted("pc_out is 0 or the PC_OUT_CAP-byte block pc_init made (its only assignment); halts on 0") @span(return, PC_OUT_CAP) fn pc_outp() -> u64 {
+@span(return, PC_OUT_CAP) fn pc_outp() -> u64 {
     if pc_out == 0 { rt_fatal(SPAN_BAD); return 0; }
     return pc_out;
 }
 
-@trusted("pc_blk is 0 or the 256-byte block pc_init made (its only assignment); halts on 0") @span(return, PC_BLK_CAP) fn pc_blkp() -> u64 {
+@span(return, PC_BLK_CAP) fn pc_blkp() -> u64 {
     if pc_blk == 0 { rt_fatal(SPAN_BAD); return 0; }
     return pc_blk;
 }
 
-@trusted("pc_memo_buf is 0 or the PC_MEMO_CAP + 8-byte block pc_init made (its only assignment); halts on 0") @span(return, PC_MEMO_SZ) fn pc_memop() -> u64 {
+@span(return, PC_MEMO_SZ) fn pc_memop() -> u64 {
     if pc_memo_buf == 0 { rt_fatal(SPAN_BAD); return 0; }
     return pc_memo_buf;
 }
@@ -83,7 +83,7 @@ fn pc_init() -> u64 {
 
 // The input's address: the caller's buffer buf at offset off, with len
 // bytes mapped there (the span every precompile reads).
-@trusted("the caller's @span(buf, len) maps the input and every caller passes off 0 (pc_call's callers all do; halts otherwise)") @span(buf, len, return, len) fn pc_inp(buf: u64, off: Off, len: Len) -> u64 {
+@span(buf, len, return, len) fn pc_inp(buf: u64, off: Off, len: Len) -> u64 {
     if off != 0 { rt_fatal(SPAN_BAD); return 0; }
     return buf;
 }
@@ -232,7 +232,7 @@ var pc_memo_len: Len;
 var pc_memo_out: [u64; 4];
 
 // The n bytes at byte o of p, a span of len bytes, as a span of its own.
-@trusted("o + n <= len, checked: the window lies inside the span; halts otherwise") @span(p, len, return, n) fn pc_sub(p: u64, len: Len, o: u64, n: u64) -> u64 {
+@span(p, len, return, n) fn pc_sub(p: u64, len: Len, o: u64, n: u64) -> u64 {
     if o > len || n > len - o { rt_fatal(SPAN_BAD); return 0; }
     return p + o;
 }

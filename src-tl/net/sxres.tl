@@ -168,7 +168,7 @@ fn sq_init() -> u64 {
 
 // Getters for the buffers sq_init maps (each global's only assignment); they
 // halt on 0 (sq_init not run).
-@trusted("sq_zbuf is 0 or the SQ_ZB-byte block sq_init made (its only assignment); halts on 0") @span(return, SQ_ZB) fn sq_zb() -> u64 {
+@span(return, SQ_ZB) fn sq_zb() -> u64 {
     if sq_zbuf == 0 {
         rt_fatal(70);
         return 0;
@@ -176,7 +176,7 @@ fn sq_init() -> u64 {
     return sq_zbuf;
 }
 
-@trusted("sq_xbuf is 0 or the SQ_ZB-byte block sq_init made (its only assignment); halts on 0") @span(return, SQ_ZB) fn sq_xb() -> u64 {
+@span(return, SQ_ZB) fn sq_xb() -> u64 {
     if sq_xbuf == 0 {
         rt_fatal(70);
         return 0;
@@ -184,7 +184,7 @@ fn sq_init() -> u64 {
     return sq_xbuf;
 }
 
-@trusted("sq_fbuf is 0 or the SQ_FB-byte block sq_init made (its only assignment); halts on 0") @span(return, SQ_FB) fn sq_fb() -> u64 {
+@span(return, SQ_FB) fn sq_fb() -> u64 {
     if sq_fbuf == 0 {
         rt_fatal(70);
         return 0;
@@ -192,7 +192,7 @@ fn sq_init() -> u64 {
     return sq_fbuf;
 }
 
-@trusted("sq_tx is 0 or the SQ_TXN-byte block sq_init made (its only assignment); halts on 0") @span(return, SQ_TXN) fn sq_txb() -> u64 {
+@span(return, SQ_TXN) fn sq_txb() -> u64 {
     if sq_tx == 0 {
         rt_fatal(70);
         return 0;

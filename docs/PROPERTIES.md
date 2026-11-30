@@ -336,6 +336,126 @@ imp_b_gas` after `pr_gas = imp_b_gas;`), and any clause on a gated enum
 monotonicity (imp_hf_at monotone in ts) is a two-call property with no
 form here.
 
+### Cells: specs by default
+
+Implemented in src-tl/tl0c/specs.tl (after es_check in safety.tl's checks),
+error 139. A *cell* is state whose every write must state its effect:
+
+- `@cell(nonce)` (or `balance`, `supply`) before a `var`: the global is a
+  cell. A function writes it when it assigns it, stores an element or field
+  of it, or takes the address of a non-scalar one (what @modifies counts as
+  a store, es_store_at). Every Nonce-unit global in node/, exec/ and xe/
+  carries `@cell(nonce)`; scripts/meter.d/specs.sh fails on one without.
+- `@cell(K, G)` or `@cell(K)` before a `fn`: a cell primitive, the one
+  place a cell kept in raw memory (a heap word, a storage slot, a store
+  record) is stored. The primitive and every function that calls it write
+  that cell. G, a global, is the name an @ensures states the cell by
+  (`sx_nonce` for acct_set_nonce and sx_set_nonce); without G the cell has
+  no name a term can state yet, so its writers escape.
+
+Rule: a function that writes a cell carries an `@ensures` whose clause
+names each cell it writes (the global, or the primitive's G), or
+`@unspecced("why")`, else 139 at the function: `F writes the K cell C
+with no @ensures naming G and no @unspecced(reason)`. The clause is proven
+at every build like any other (130), so a writer whose clause names its
+cell has a checked claim about it. Only direct writers owe one: a caller of
+a writer relies on the writer's clause. gen0's host hooks (named `tlg_*`)
+owe nothing: their module is the TIP-20 ledger compiled from its spec, and
+meter.sh proves it regenerates byte for byte; the meter counts them as
+generated. `tlc check0` prints `spec NAME KINDS STATUS` per writer
+(ensured, unspecced, generated, missing; stale for an `@unspecced` that
+nothing needs) and `specs cells C writers W ensured E unspecced U
+generated G missing M stale S`.
+
+Declared today: the Nonce globals (exec/state.tl sx_nonce;
+node/state_store.tl sv_nonce, sj_nonce, ws_nonce; node/rpc_pool.tl
+pl_nonce, plf_nonce; node/rpc_proof.tl pf_nonce; node/rpc_override.tl
+ro_nonce; node/iface.tl and exec/tempo_iface_stub.tl if_nonce), the nonce
+primitives acct_set_nonce, sx_set_nonce (G sx_nonce) and xe/xe_x3.tl
+x3_put_nonce, the balance primitives exec/state.tl sx_set_bal, xe/xe_x3.tl
+x3_put_bal and node/pc_tip20.tl np_lg_bst, and the supply primitive
+np_lg_tsst. Not seen yet: a write through a pointer accessor that both
+reads and writes (acct_balance, node/state_store.tl's sv_bp, xe's
+xe_cell), and TIP-20 balance or supply slots stored with np_sstore outside
+np_lg_bst and np_lg_tsst (the fee manager, rewards, the burns' glue).
+acct_set_nonce and sx_set_nonce are proven writers (`@ensures(sx_nonce[i]
+== n && result == 0)`); every other current writer escapes, most because
+the element's index or value is no parameter, a call or loop ends the cell
+fact, or the cell is a heap word. A name in a `@cell(K, G)` list, like one
+in a `@modifies` list, takes no address, so it leaves G's cell facts on.
+Tests: tests/safety/ok_cell_specs, ok_cell_elem and reject_cell_unspecced.
+
+### Atomic revert on the exec journal
+
+exec/state.tl keeps the execution state's journal: jr_push appends an entry
+(kind jr_k, place jr_a, old scalar jr_b, old 32-byte word at jr_w + 32 * j)
+at jr_n, a snapshot is the value of jr_n, jr_revert(snap) pops entries back
+to snap and restores each, and sx_tx_end empties it. What is stated and
+proven, per function by safety.tl's interval and relation walk (modular:
+each function once, from its own body and its callees' clauses, so it holds
+for every input and every journal length, with no bound on entries or loop
+trips):
+
+- jr_push: `@ensures(jr_n >= 1 when result != 0)` and
+  `@modifies(jr_k, jr_a, jr_b, jr_n, sx_dln, sx_dlen)`: a push that returns
+  its entry's address has moved the counter past an entry, and it stores no
+  global but the journal and the dirty lists' fill counters. (The `when`
+  leaves out the full journal's `rt_fatal(94); return 0;`: ensures.tl still
+  visits a return after a call to a `-> !` function.)
+- jr_revert: `@ensures(result == 0)` and `@modifies(jr_n, sx_nonce,
+  sx_code, sx_clen, sx_warm, sx_live, sx_new, sx_dead, sx_touch, sx_refund,
+  sx_cmask, tp_cc, tp_reg)`: a revert, with everything it calls (sx_unmask,
+  tp_cc_undo, tp_cc_alloc, sx_ef_set, w_copy), stores no global outside the
+  tables the journal's kinds restore: never sx_gone (sx_tx_end's deletion
+  marks), the account and entry counts, the hash tables, the dirty lists or
+  anything of the node's.
+- sx_tx_end: `@ensures(result == 0 && jr_n == 0)`: every path ends the
+  transaction with the journal empty, so no revert in the next one reaches
+  back into it.
+
+Caveats, and what proving more would need:
+
+- The frame is over globals. What the journal restores through memory
+  (balances at sx_bal, storage words in sx_sto's entries, transient values
+  in sx_ts, tp_cc's commitment words, the journal's own old words at jr_w)
+  is arena bytes written by w_copy and sx_ef_set; `@modifies` frames bytes
+  only through a function's `@span` parameters and jr_revert has none, so
+  it says nothing about which of those bytes a revert writes.
+- The counter is not proven. `jr_n == snap when old(jr_n) >= snap` and
+  `jr_n == old(jr_n) when old(jr_n) <= snap` on jr_revert, and
+  `jr_n == old(jr_n) + 1` on jr_push, all fail (130): the walk keeps no
+  equality between `let j = jr_n;` and jr_n (so even `jr_n <= snap` fails
+  at the loop's early return), it has no loop invariant over trips (`jr_n
+  >= snap`), the fall off after the SX_JMAX-fuel loop knows nothing of
+  jr_n, and an exact change is kept only for a store written `g = g + K;`
+  while jr_push stores `jr_n = j + 1;`. Writing the code in the shapes the
+  walk follows (`if jr_n <= snap`, `jr_n = jr_n - 1;`) changes the
+  node's code (a toy of the loop compiles to a different ELF) and still
+  fails at the fall off, so the code stays. It would take local-to-global
+  equalities and a fuel loop's invariant (`c + jr_n == old(jr_n)`). So a
+  revert loop that stops one entry early is not caught.
+- Not proven: that each popped entry's old value goes back to the place it
+  names. That needs terms for the journal's contents and a quantifier over
+  the popped range: for every j in [snap, old(jr_n)), newest first,
+  `jr_k[j] == Nonce` gives `sx_nonce[old(jr_a[j])] == old(jr_b[j])` (the
+  oldest entry for a place wins), and the word kinds a term for the
+  32-byte word at `jr_w + 32 * j` on entry. Array-element terms (`g[x]`,
+  `old(g[x])`) name one entry; the range needs the quantifier, which the
+  fragment does not have.
+- sx_tx_begin states nothing: its `jr_n = 0;` and `sx_refund = 0;` hold
+  at its normal returns, but its dirty-list loops' `rt_fatal(99); return
+  0;` are returns the walk visits with no fact about jr_n, and every path
+  returns 0, so no `when` sets them apart.
+
+bugrev/jr_push_no_bump (130), bugrev/tx_end_journal_kept (130) and
+bugrev/jr_revert_gone_store (131) plant a bug against each clause
+(docs/BUGS.md). The node's ELFs are unchanged (the attributes sit on each
+function's own line, so no line moves). check0 over the validator
+(one 6.2 MB program, three runs each on a shared 5-CPU host under load):
+11.4, 11.4 and 12.2 s before, 10.0, 12.1 and 13.1 s with them, within
+the noise; it reports `ensures fns 35 returns 141 calls 87` (32, 124 and
+56 before) and `modifies fns 8 reached 40` (6 and 21).
+
 ### Path properties over the call graph
 
 A path property says what must, or must not, come before a call on every
@@ -407,6 +527,7 @@ tl0c reserves 130 to 139 for properties:
 | 133 | `@not_after(A)`: a call reachable after A |
 | 134 | a malformed property (unknown function, a bad `@ensures` term, `old` of something other than a parameter or scalar global, a `@modifies` name that is no global) |
 | 135 | `@refines`: the function and the spec op differ |
+| 139 | a cell writer (it stores a `@cell` global or calls a `@cell` primitive) with no `@ensures` naming the cell and no `@unspecced("why")` |
 
 ## Bug classes and bugrev
 

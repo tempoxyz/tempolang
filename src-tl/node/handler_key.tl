@@ -94,7 +94,7 @@
     return 0;
 }
 
-@trusted("hd_kc_topic is 0 or the 32-byte nd_alloc of hd_kc_init (its only assignment); halts on 0") @span(return, 32) fn hd_kct() -> u64 {
+@span(return, 32) fn hd_kct() -> u64 {
     if hd_kc_topic == 0 { rt_fatal(95); return 0; }
     return hd_kc_topic;
 }

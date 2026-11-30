@@ -1369,7 +1369,7 @@ fn bt_syscall(aw: u64, d: u64, n: u64, fork: u64, checked: u64) -> u64 {
 // ---- withdrawals ----
 
 // Applies the block's withdrawals and puts each into the trie from mark m.
-fn bt_withdrawals() -> u64 {
+@unspecced("credits withdrawals through sx_set_bal (heap words no  term names)") fn bt_withdrawals() -> u64 {
     let q = bt_wds;
     let i = 0;
     let a = bt_tw(16);

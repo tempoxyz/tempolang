@@ -60,7 +60,7 @@ var dp_hs: [u8; 1024];
 
 // The buffers dp_bufs made (their only assignments: DP_IN, DP_OUT and
 // DP_TMP bytes); each halts on 0.
-@trusted("dp_in is 0 or the DP_IN-byte block dp_bufs made (its only assignment); halts on 0") @span(return, DP_IN) fn dp_inb() -> u64 {
+@span(return, DP_IN) fn dp_inb() -> u64 {
     if dp_in == 0 {
         rt_fatal(70);
         return 0;

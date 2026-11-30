@@ -540,7 +540,7 @@ fn tr_selfdestruct(to_w: u64, v: u64) -> u64 {
     return tr_ep(e, 0);
 }
 
-@trusted("jr_w is 0 or the 32 * SX_JMAX-byte block sx_init made (its only assignment); halts on 0 or j >= SX_JMAX") @span(return, 32) fn tr_jw(j: u64) -> u64 {
+@span(return, 32) fn tr_jw(j: u64) -> u64 {
     if jr_w == 0 || j >= SX_JMAX { rt_fatal(99); return 0; }
     return jr_w + 32 * j;
 }

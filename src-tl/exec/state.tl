@@ -46,7 +46,7 @@ var sx_inited: u64;
 @range(140737488355328) var sx_bal: u64;
 @range(140737488355328) var sx_ahash: u64;
 var sx_aslot: [u64; SX_MAXA];
-var sx_nonce: [Nonce; SX_MAXA];
+@cell(nonce) var sx_nonce: [Nonce; SX_MAXA];
 var sx_code: [u64; SX_MAXA];
 var sx_clen: [u64; SX_MAXA];
 @range(1) var sx_live: [u8; SX_MAXA];
@@ -440,7 +440,7 @@ fn sx_rs_init() -> u64 {
     return sx_n > SX_MAXA / 2 || sx_sn > SX_MAXS / 2 || sx_htop > SX_HEAP / 2;
 }
 
-@trusted("sx_heap is 0 or the SX_HEAP-byte state heap sx_init made; halts on 0") @span(return, SX_HEAP) fn sx_heapb() -> u64 {
+@span(return, SX_HEAP) fn sx_heapb() -> u64 {
     if sx_heap == 0 { rt_fatal(97); return 0; }
     return sx_heap;
 }
@@ -590,7 +590,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
 }
 
 // A new slot for address w at its empty cell h (sx_slot's miss).
-@halts("unreviewed") @pre(h <= SX_AMASK) fn sx_anew(w: u64, h: u64) -> u64 {
+@unspecced("zeroes sx_nonce[i] of a new account slot: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @halts("unreviewed") @pre(h <= SX_AMASK) fn sx_anew(w: u64, h: u64) -> u64 {
     let i = sx_n;
     if i >= SX_MAXA {
         rt_fatal(96); return 0;
@@ -731,12 +731,12 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
     return i;
 }
 
-@trusted("sx_addr is 0 or sx_init's rt_alloc(32 * SX_MAXA) (its only assignment); halts on 0") @span(return, 32 * SX_MAXA) fn sx_addrp() -> u64 {
+@span(return, 32 * SX_MAXA) fn sx_addrp() -> u64 {
     if sx_addr == 0 { rt_fatal(99); return 0; }
     return sx_addr;
 }
 
-@trusted("sx_bal is 0 or sx_init's rt_alloc(32 * SX_MAXA) (its only assignment); halts on 0") @span(return, 32 * SX_MAXA) fn sx_balp() -> u64 {
+@span(return, 32 * SX_MAXA) fn sx_balp() -> u64 {
     if sx_bal == 0 { rt_fatal(99); return 0; }
     return sx_bal;
 }
@@ -753,7 +753,7 @@ var sx_n_far: u64;               // probes continued past SX_MAXP cells
     return sx_nonce[i];
 }
 
-@total @pre(i < SX_MAXA) @ensures(sx_nonce[i] == n && result == 0) @modifies(sx_nonce) fn acct_set_nonce(i: u64, n: Nonce) -> u64 {
+@cell(nonce, sx_nonce) @total @pre(i < SX_MAXA) @ensures(sx_nonce[i] == n && result == 0) @modifies(sx_nonce) fn acct_set_nonce(i: u64, n: Nonce) -> u64 {
     sx_nonce[i] = n;
     return 0;
 }
@@ -1188,7 +1188,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 
 // ---- journal ----
 
-@halts("unreviewed") @pre(k <= 255) fn jr_push(k: JrKind, a: u64, b: u64) -> u64 {
+@ensures(jr_n >= 1 when result != 0) @modifies(jr_k, jr_a, jr_b, jr_n, sx_dln, sx_dlen) @halts("unreviewed") @pre(k <= 255) fn jr_push(k: JrKind, a: u64, b: u64) -> u64 {
     let j = jr_n;
     if j >= SX_JMAX {
         rt_fatal(94); return 0;
@@ -1207,7 +1207,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return jr_w + 32 * j;
 }
 
-@halts("unreviewed") fn jr_revert(snap: u64) -> u64 {
+@unspecced("restores journaled sx_nonce[a] entries in a loop: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @ensures(result == 0) @modifies(jr_n, sx_nonce, sx_code, sx_clen, sx_warm, sx_live, sx_new, sx_dead, sx_touch, sx_refund, sx_cmask, tp_cc, tp_reg) @halts("unreviewed") fn jr_revert(snap: u64) -> u64 {
     let c = 0;
     while c < SX_JMAX fuel SX_JMAX {
         let j = jr_n;
@@ -1289,14 +1289,14 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
 
 // ---- journaled setters (used while a transaction runs) ----
 
-@total @pre(i < SX_MAXA) fn sx_set_bal(i: u64, w: u64) -> u64 {
+@unspecced("the balance is the heap word at sx_bal + 32 i, which no  term names") @cell(balance) @total @pre(i < SX_MAXA) fn sx_set_bal(i: u64, w: u64) -> u64 {
     let jw = jr_push(JrKind.Bal, i, 0);
     w_copy(jw, sx_bal + 32 * i);
     w_copy(sx_bal + 32 * i, w);
     return 0;
 }
 
-@total @pre(i < SX_MAXA) @ensures(sx_nonce[i] == n && result == 0) fn sx_set_nonce(i: u64, n: Nonce) -> u64 {
+@cell(nonce, sx_nonce) @total @pre(i < SX_MAXA) @ensures(sx_nonce[i] == n && result == 0) fn sx_set_nonce(i: u64, n: Nonce) -> u64 {
     jr_push(JrKind.Nonce, i, sx_nonce[i]);
     sx_nonce[i] = n;
     return 0;
@@ -1461,7 +1461,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return 0;
 }
 
-@halts("unreviewed") @pre(i < SX_MAXA) fn sx_delete(i: u64) -> u64 {
+@unspecced("zeroes sx_nonce[i] of a deleted account: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @halts("unreviewed") @pre(i < SX_MAXA) fn sx_delete(i: u64) -> u64 {
     sx_live[i] = 0;
     sx_gone[i] = 1;
     sx_nonce[i] = 0;
@@ -1576,7 +1576,7 @@ fn sx_slookup(i: u64, k: u64, create: u64) -> u64 {
     return load64(sx_dla + 8 * q);
 }
 
-fn sx_tx_end() -> u64 {
+@ensures(result == 0 && jr_n == 0) fn sx_tx_end() -> u64 {
     if tr_on == 1 {
         sx_h_tr_pre();               // trace.tl
     }

@@ -69,7 +69,7 @@ var pl_ready: u64;
 var pl_used: [u64; PL_N];
 var pl_len: [Len; PL_N];
 var pl_kind: [u64; PL_N];
-var pl_nonce: [Nonce; PL_N];
+@cell(nonce) var pl_nonce: [Nonce; PL_N];
 var pl_mf: [u64; PL_N];            // max fee per gas (gas price), saturated to u64
 var pl_mp: [u64; PL_N];            // max priority fee (0 for legacy / 2930)
 var pl_gas: [Gas; PL_N];
@@ -138,7 +138,7 @@ var pk_afast: [u8; 16] = "TL_ADM_FAST=";   // 0: no admission fast path (node/ad
 var pk_apre: [u8; 16] = "TL_ADM_PRE=";     // 0: the front workers' share of it unused
 
 // the decoded transaction's fields (pl_fields)
-var plf_nonce: Nonce;
+@cell(nonce) var plf_nonce: Nonce;
 var plf_gas: Gas;
 var plf_mf: u64;
 var plf_mp: u64;
@@ -652,7 +652,7 @@ fn pl_u64f(f: u64) -> u64 {
 }
 
 // Fields of the decoded transaction t into plf_*.
-fn pl_fields(t: u64) -> u64 {
+@unspecced("plf_nonce is decoded from the transaction RLP: no term names a decoded field") fn pl_fields(t: u64) -> u64 {
     let s = pool_v(t);
     let ty = TxType(pool_o(t));
     plf_kind = NonceKind.Proto;
@@ -1602,7 +1602,7 @@ fn pl_rawp(i: u64) -> u64 {
     return pl_rawp(i);
 }
 
-@mem_grow("pl_big[i] regrows to n + 64 bytes in the arena, which keeps every outgrown buffer: less than doubling (215), left for the block-path allocation work") @ensures(pl_count == old(pl_count) + 1 && pl_seqn == old(pl_seqn) + 1 && pl_nput == old(pl_nput) + 1) fn pl_put(i: u64, n: u64, h32: u64) -> u64 {
+@unspecced("pl_nonce[i] takes the decoded plf_nonce: no g[x] clause yet (its index or value is no parameter, or a call or loop ends the cell fact)") @mem_grow("pl_big[i] regrows to n + 64 bytes in the arena, which keeps every outgrown buffer: less than doubling (215), left for the block-path allocation work") @ensures(pl_count == old(pl_count) + 1 && pl_seqn == old(pl_seqn) + 1 && pl_nput == old(pl_nput) + 1) fn pl_put(i: u64, n: u64, h32: u64) -> u64 {
     if i >= PL_N || pl_count >= PL_N || n > PL_BUFCAP {
         exit(99);                  // never: slots are below PL_N, pl_count counts the used ones, n bytes came in pl_buf
     }

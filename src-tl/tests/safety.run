@@ -164,6 +164,10 @@ check0 < tests/safety/ok_loop_join.tl => tests/safety/ok_loop_join.report
 !1 check0 < tests/safety/reject_loop_join.tl => tests/safety/reject_loop_join.report
 build0 < tests/safety/ok_loop_down.tl
 check0 < tests/safety/ok_loop_down.tl => tests/safety/ok_loop_down.report
+!1 build0 < tests/safety/reject_or_eq.tl => tests/safety/reject_or_eq.out
+!1 check0 < tests/safety/reject_or_eq.tl => tests/safety/reject_or_eq.report
+build0 < tests/safety/ok_or_eq.tl
+check0 < tests/safety/ok_or_eq.tl => tests/safety/ok_or_eq.report
 build0 < tests/safety/ok_cap_shadow.tl
 check0 < tests/safety/ok_cap_shadow.tl => tests/safety/ok_cap_shadow.report
 !1 build0 < tests/safety/reject_loop_down.tl => tests/safety/reject_loop_down.out
@@ -649,6 +653,15 @@ check0 < tests/safety/ok_fit_f10b_mul.tl => tests/safety/ok_fit_f10b_mul.report
 !1 build0 < tests/safety/reject_paren_place.tl => tests/safety/reject_paren_place.out
 # fuel_cap.tl: loop fuel caps a top-level stepped local (sf_ijcap).
 !1 check0 < tests/safety/fuel_cap.tl => tests/safety/fuel_cap.report
+# wrap caps: a ring index stepped by K and reset at a multiple of K stays at most C - K (sf_wrap_ok).
+build0 < tests/safety/ok_wrap_cap.tl
+check0 < tests/safety/ok_wrap_cap.tl => tests/safety/ok_wrap_cap.report
+!1 build0 < tests/safety/reject_wrap_cap_entry.tl => tests/safety/reject_wrap_cap_entry.out
+!1 check0 < tests/safety/reject_wrap_cap_entry.tl => tests/safety/reject_wrap_cap_entry.report
+!1 build0 < tests/safety/reject_wrap_cap_mod.tl => tests/safety/reject_wrap_cap_mod.out
+!1 check0 < tests/safety/reject_wrap_cap_mod.tl => tests/safety/reject_wrap_cap_mod.report
+!1 build0 < tests/safety/reject_wrap_cap_else.tl => tests/safety/reject_wrap_cap_else.out
+!1 check0 < tests/safety/reject_wrap_cap_else.tl => tests/safety/reject_wrap_cap_else.report
 # global_mods.tl: a call havocs only the globals its callee may store (sf_mods).
 !1 check0 < tests/safety/global_mods.tl => tests/safety/global_mods.report
 # global_mods_span.tl: a call in an && / || right operand or an if havocs only its callee's globals.
@@ -1059,3 +1072,9 @@ mem0 < tests/safety/ok_mem_paths.tl => tests/safety/ok_mem_paths.mem
 check0 < tests/safety/ok_mem_paths.tl => tests/safety/ok_mem_paths.report
 !1 mem0 < tests/safety/reject_mem_paths.tl => tests/safety/reject_mem_paths.mem
 !1 check0 < tests/safety/reject_mem_paths.tl => tests/safety/reject_mem_paths.report
+build0 < tests/safety/ok_cell_specs.tl
+check0 < tests/safety/ok_cell_specs.tl => tests/safety/ok_cell_specs.report
+build0 < tests/safety/ok_cell_elem.tl
+check0 < tests/safety/ok_cell_elem.tl => tests/safety/ok_cell_elem.report
+!1 build0 < tests/safety/reject_cell_unspecced.tl => tests/safety/reject_cell_unspecced.out
+!1 check0 < tests/safety/reject_cell_unspecced.tl => tests/safety/reject_cell_unspecced.report

@@ -170,7 +170,7 @@ fn d3h_now() -> u64 {
     return r3s_clock(1) / 1000000;
 }
 
-@trusted("d3h_mem is 0 (halts) or the D3H_M-byte mapping nd_shm made (d3h_init): returned with that span") @span(return, D3H_M) fn d3h_tab() -> u64 {
+@span(return, D3H_M) fn d3h_tab() -> u64 {
     if d3h_mem == 0 {
         exit(75);
     }
@@ -1108,7 +1108,7 @@ var d3hf_t1: [u8; 32];
 var d3hf_t2: [u8; 32];
 var d3hf_m: [u8; 48] = "state_disk3: nonce feeder differs at";
 
-@trusted("d3hf_mem is 0 (halts) or the D3HF_M-byte mapping nd_shm made (d3h_init): returned with that span") @span(return, D3HF_M) fn d3hf_tab() -> u64 {
+@span(return, D3HF_M) fn d3hf_tab() -> u64 {
     if d3hf_mem == 0 {
         exit(75);
     }

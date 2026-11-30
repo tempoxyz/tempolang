@@ -361,7 +361,7 @@ const PR_XS = 16777216;             // MP_N * 128
 
 // Calls into node/import.tl, @trusted while those functions are not checked.
 fn pr_x_sigbatch() -> u64 { let n = imp_sigbatch(); if n > 256 { return 256; } return n; }
-@trusted("the state backend's state_begin_block of slot s's block number with no parent root pointer (0, which the backends read as the zero root)") @pre(s < VT_N) fn pr_x_begin_block(s: u64) -> u64 { return state_begin_block(vt_num[s], 0); }
+@pre(s < VT_N) fn pr_x_begin_block(s: u64) -> u64 { return state_begin_block(vt_num[s], 0); }
 
 var pr_rhx: [u8; 64] = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 

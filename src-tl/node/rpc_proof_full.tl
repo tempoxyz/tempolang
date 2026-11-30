@@ -85,7 +85,7 @@ fn pf_oldest() -> u64 {
 
 // 1 exists (fields into pf_nonce, pf_bal, pf_ch, pf_sroot), 0 absent (all
 // zero, as reth answers an absent account).
-@span(addr20, 20) fn pf_account(addr20: u64) -> u64 {
+@unspecced("pf_nonce is the nonce word of an account record: no term names a stored record") @span(addr20, 20) fn pf_account(addr20: u64) -> u64 {
     let a = pf_rec(addr20);
     if a == 0 {
         pf_nonce = 0;

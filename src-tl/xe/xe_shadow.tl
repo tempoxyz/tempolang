@@ -52,7 +52,7 @@ fn xe_sh_fail(k: u64, c: u64, got: u64, want: u64) -> ! {
 
 // node/import.tl imp_px_meta(t, 1) of block transaction t: its payment and
 // sub-block bits.
-@trusted("node/import.tl imp_px_meta (@legacy): reads the fields of decoded pool slot t (a transaction of the open block, which xe_admit decoded) and the block env's hardfork, and returns its facts as bits; it writes only the encoder's scratch (enc_init) when the transaction carries a key authorization, which xe's shape never does") fn xe_sh_meta(t: u64) -> u64 {
+fn xe_sh_meta(t: u64) -> u64 {
     return imp_px_meta(t, 1);
 }
 

@@ -70,7 +70,7 @@ fn sender() -> u64 {
 }
 
 // Call tx of type ty from sender() to 'to' with data; returns tx_run's code.
-fn call(to: u64, data: u64, dlen: u64, gl: u64, ty: u64) -> TxErr {
+@unspecced("test driver: seeds nonce 1 through acct_set_nonce") fn call(to: u64, data: u64, dlen: u64, gl: u64, ty: u64) -> TxErr {
     let s = acct_get(sender());
     w_set64(acct_balance(s), 1000000000000);
     if tt_fresh == 0 && acct_nonce(s) == 0 {
@@ -211,7 +211,7 @@ fn tn_tx(to: u64, create: u64, data: u64, dlen: u64, value: u64, nonce: Nonce) -
     return acct_count();
 }
 
-@grant(rawstate) fn tn_vectors() -> u64 {
+@unspecced("test driver: seeds nonce 1 through acct_set_nonce") @grant(rawstate) fn tn_vectors() -> u64 {
     // (11) EIP-6780: a create tx onto a balance-only address X (balance 7 in
     // the node state) whose initcode selfdestructs to 0xbb (60 bb ff). X is
     // deleted at tx end: the node state must lose it (state_destroy), not

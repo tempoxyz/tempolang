@@ -2010,7 +2010,7 @@ fn vg_gossip_line() -> u64 {
 // Sends one channel 6 message to the gossip peers (the "G" lines): the
 // number of peers it was queued for.
 // The "G <key>" peer j's 32-byte key.
-@trusted("vg_g_keys is 0 or the 32 * VG_GMAX-byte arena block vg_gossip_line allocated (its only assignment; the arena never frees); halts on 0 and on j >= VG_GMAX") @span(return, 32) fn vg_gkey(j: u64) -> u64 {
+@span(return, 32) fn vg_gkey(j: u64) -> u64 {
     if vg_g_keys == 0 || j >= VG_GMAX { rt_fatal(99); return 0; }
     return vg_g_keys + 32 * j;
 }
@@ -3795,7 +3795,7 @@ var vg_gen_raw: u64;    // block 0 (the store holds finalized blocks only)
 var vg_gen_n: u64;
 var vg_gen_h: [u8; 32];
 // The VG_DWB-byte block buffer, allocated on first use.
-@trusted("vg_dwb is 0 or the VG_DWB-byte block allocated here (its only assignment); nd_alloc halts rather than return 0") @span(return, VG_DWB) fn vg_dwbp() -> u64 {
+@span(return, VG_DWB) fn vg_dwbp() -> u64 {
     if vg_dwb == 0 {
         vg_dwb = nd_alloc(VG_DWB);
     }
@@ -5265,7 +5265,7 @@ fn node_sync(tip: u64, now: u64) -> u64 {
     st_cp32(out32, r);
     return 1;
 }
-@trusted("store/state.tl's state_sload in the validator build (STATE_FILES=full; node/state_store.tl's in the witness builds), @legacy, not checked yet") fn vgl_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { vt_settle(VtSite.Sload); return state_sload(addr20, slot32, out32); }
+fn vgl_state_sload(addr20: u64, slot32: u64, out32: u64) -> u64 { vt_settle(VtSite.Sload); return state_sload(addr20, slot32, out32); }
 @trusted("node/val_rpc.tl's vr_anchor of the vt_tip_len block bytes at vt_tip_raw (the voter's tip block, a pointer without a span)") fn vgl_vr_anchor(raw: u64, n: u64) -> u64 { return vr_anchor(raw, n); }
 
 unitless vga_nap.ts "the address of a 16-byte struct timespec for nanosleep(2), not a timestamp";

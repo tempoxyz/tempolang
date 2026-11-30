@@ -35,6 +35,8 @@
 //     116  a sealed value passed as an argument before it is checked: it
 //          must be a name X under "if X != 0 {", "if X == 1 {" or
 //          "if X {", or after "if X == 0 { ... return/break/continue; }"
+//          (also "X == 0" as one top-level "||" disjunct of the decision:
+//          checked in its else and past a then block that leaves)
 //          with no assignment to X since, in any block (the validator returns 0 for
 //          invalid; inside the validator itself anything goes). A
 //          parameter of a sealed type is checked on entry, since every
@@ -1850,6 +1852,45 @@ var un_pgt: u64;
     return 0;
 }
 
+// The disjuncts "X == 0" of the if's decision at token c that a top-level
+// "||" or the decision's end bounds on both sides (X a name; c up to the
+// "{" at paren depth 0): how many; with set, each X is marked checked (the
+// decision was false, so X != 0).
+fn un_orz(c: u64, set: u64) -> u64 {
+    let n = 0;
+    let d = 0;
+    let s = c;
+    let t = c;
+    let k = 0;
+    while k < MAX_TOK && t < MAX_TOK - 4 fuel MAX_TOK {
+        k = k + 1;
+        if d == 0 && t == s && un_tk(t) == TK_IDENT && un_isp(t + 1, P_EQEQ) && un_isnum(t + 2, 0) && (un_isp(t + 3, P_OROR) || un_isp(t + 3, P_LB)) {
+            if n < MAX_TOK {
+                n = n + 1;
+            }
+            if set {
+                un_set_chk(tok_val[t], 1);
+            }
+        }
+        if un_isp(t, P_LP) {
+            if d < MAX_TOK {
+                d = d + 1;
+            }
+        } else if un_isp(t, P_RP) {
+            if d == 0 {
+                return n;
+            }
+            d = d - 1;
+        } else if d == 0 && un_isp(t, P_LB) {
+            return n;
+        } else if d == 0 && un_isp(t, P_OROR) {
+            s = t + 1;
+        }
+        t = t + 1;
+    }
+    return n;
+}
+
 // After "if": a guard on a name X (116) is "X != 0", "X == 1" or "X"
 // (X is checked in the then block) or "X == 0" (X is checked in its else,
 // and after an if whose then block leaves); so is "p(X)" in place of X for a
@@ -1867,6 +1908,7 @@ fn un_if() -> u64 {
     let c = tp;
     let pos = 0;
     let neg = 0;
+    let nego = 0;
     if c >= MAX_TOK {
         fail_at(1, 0);
     }
@@ -1878,6 +1920,12 @@ fn un_if() -> u64 {
         } else if un_isp(c + 3, P_LB) && un_isp(c + 1, P_EQEQ) && un_isnum(c + 2, 0) {
             neg = 1;
         }
+    }
+    // "... || X == 0 || ...": every such X is non-zero in the else and past
+    // a then block that leaves (where the whole decision was false), but
+    // the then block says nothing of it
+    if neg == 0 && un_orz(c, 0) != 0 {
+        nego = 1;
     }
     // "p(X)" guards (un_pg): one, or two joined by "||" that both leave
     let k = un_pg(c);
@@ -1939,9 +1987,12 @@ fn un_if() -> u64 {
     if pos {
         ses_null(g);
     }
-    if (neg || k == 2) && lx && tk_is_kw(S_ELSE) == 0 {
+    if (neg || nego || k == 2) && lx && tk_is_kw(S_ELSE) == 0 {
         if neg {
             un_set_chk(tok_val[c], 1);
+        }
+        if nego {
+            un_orz(c, 1);
         }
         if k == 2 {
             un_set_ref(rn, rt);
@@ -1961,13 +2012,16 @@ fn un_if() -> u64 {
         if neg {
             un_set_chk(tok_val[c], 1);
         }
+        if nego {
+            un_orz(c, 1);
+        }
         if eat_kw(S_IF) {
             un_if_d(dep - 1);
         } else {
             un_block_d(dep - 1);
         }
         ex = un_lastx;
-        if neg && lx == 0 {
+        if (neg || nego) && lx == 0 {
             un_undo(m);
         }
     }

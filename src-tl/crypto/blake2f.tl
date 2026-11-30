@@ -39,7 +39,7 @@ var b2f_mc: [u64; 16];
 var b2f_tc: [u64; 2];
 // sigma, one hex digit each, 10 rows of 16
 var b2f_sigma: [u8; 161] = "0123456789abcdefea489fd61c02b753b8c052fdae3671947931dcbe265a40f8905724afe1bc683d2c6a0b834d75fe19c51fed4a0763928bdb7ec13950f4862a6fe9b308c2d714a5a2847615fb9e3cd0";
-var b2f_sg: [u64; 160];
+@range(15) var b2f_sg: [u64; 160];
 var b2f_ready: u64;
 
 @total fn b2f_iv(i: u64) -> u64 {
@@ -98,9 +98,10 @@ fn b2f_g(a: u64, b: u64, c: u64, d: u64, x: u64, y: u64) -> u64 {
 }
 
 // The compression loop, kept as it was (machine code unchanged): s steps by
-// 16 and wraps at 160, so s + 15 < 160 indexes b2f_sg, whose entries are
-// hex digits (< 16) indexing b2f_m; r < 2^32 (a BE u32) bounds the fuel.
-@trusted("b2f_sg[s + 15] with s a multiple of 16 below 160 (wraps at 160), entries < 16 index b2f_m; r < 2^32 rounds")
+// 16 and wraps at 160 (tl0c's wrap caps keep it a multiple of 16 at most 144
+// at the head), so s + 15 < 160 indexes b2f_sg, whose entries are hex
+// digits (@range(15)) indexing b2f_m; r < 2^32 (a BE u32) bounds the fuel.
+@total @pre(r < 4294967296)
 fn b2f_rounds(r: u64) -> u64 {
     b2f_init();
     let i = 0;

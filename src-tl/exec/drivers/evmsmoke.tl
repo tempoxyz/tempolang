@@ -21,7 +21,7 @@ fn sm_addr(d: u64, b: u64) -> u64 {
 var sm_code: u64;
 
 // sm_code as a span for the checker.
-@trusted("sm_code is 0 or rt_alloc(SM_CAP) (main, its only assignment); halts on 0") @span(return, SM_CAP) fn sm_g() -> u64 {
+@span(return, SM_CAP) fn sm_g() -> u64 {
     if sm_code == 0 { rt_fatal(SPAN_BAD); return 0; }
     return sm_code;
 }

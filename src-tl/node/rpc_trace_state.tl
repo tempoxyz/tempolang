@@ -1023,7 +1023,7 @@ fn state_abort() -> u64 {
     return r;
 }
 
-@span(addr20, 20, bal32, 32, codehash32, 32) fn state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
+@unspecced("if_nonce is the nonce word of a traced prestate record: no term names it") @span(addr20, 20, bal32, 32, codehash32, 32) fn state_account(addr20: u64, bal32: u64, codehash32: CodeHash) -> u64 {
     if trs_mode == 2 {
         let r = trs_get(TrsKind.Acct, addr20, bufaddr(tc_z32), 0);
         if r == 0 {

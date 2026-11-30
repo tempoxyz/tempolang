@@ -1119,12 +1119,12 @@ var vt_hm: [u64; 10];
     vt_hm[i] = wadd(vt_hm[i], n);
     return 0;
 }
-@trusted("imp_hint is the IMP_MAX_TX * 21-byte arena block imp_init allocates (node/import.tl, its only assignment; the arena never frees): stores v at byte 0 of hint k; halts on 0, on k >= IMP_MAX_TX and on v > 255") fn vtx_hint_flag(k: u64, v: u64) -> u64 {
+fn vtx_hint_flag(k: u64, v: u64) -> u64 {
     if imp_hint == 0 || k >= IMP_MAX_TX || v > 255 { rt_fatal(70); return 0; }
     store8(imp_hint + k * 21, v);
     return 0;
 }
-@trusted("imp_hint is the IMP_MAX_TX * 21-byte arena block imp_init allocates (node/import.tl, its only assignment; the arena never frees): bytes 1..21 of hint k, its sender; halts on 0 and on k >= IMP_MAX_TX") @span(return, 20) fn vtx_hint_from(k: u64) -> u64 {
+@span(return, 20) fn vtx_hint_from(k: u64) -> u64 {
     if imp_hint == 0 || k >= IMP_MAX_TX { rt_fatal(70); return 0; }
     return imp_hint + k * 21 + 1;
 }

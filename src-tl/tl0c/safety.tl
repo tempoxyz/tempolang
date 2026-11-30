@@ -160,8 +160,8 @@ var sf_bnd: [u64; SYM_CAP];
 var sf_pa: u64;
 var sf_pb: u64;
 var sf_orig: [u64; SYM_CAP];
-const SF_WBUF = 384;     // sf_words's bytes
-var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined untrusted mem_input mem_budget halts mem_fill mem_once mem_grow ";
+const SF_WBUF = 400;     // sf_words's bytes
+var sf_words: [u8; SF_WBUF] = "init run bound total must consensus rec range pre trusted legacy effect grant capacity roots report span once slots after budget insns cost pure_in stage cache ensures modifies event jit modifies_assumed deterministic nondeterministic commutative keyed sorts mode atomic zero_alloc ghost refines unrefined untrusted mem_input mem_budget halts mem_fill mem_once mem_grow cell unspecced ";
 // @modifies_assumed("reason") per function symbol, and the pending one: the
 // function's call2 sites run generated code assumed to store no tl0 global
 // (tests/jit_stores checks the generated code; scripts/scorecard.sh counts
@@ -662,6 +662,7 @@ fn sf_attrs() -> u64 {
     cy_pn = 0;
     gn_reset_p();
     dt_reset_p();
+    sp_reset_p();
     tn_p = 0;
     let any = 0;
     let seen = 0;
@@ -938,10 +939,15 @@ fn sf_attrs() -> u64 {
             mm_attr(5);
         } else if w == 49 {
             mm_attr(4);
+        } else if w == 50 {
+            // @cell(K[, G]), @unspecced("why"): tl0c/specs.tl
+            sp_attr(0);
+        } else if w == 51 {
+            sp_attr(1);
         }
     }
     if any && tk_is_p(P_SEMI) {
-        if es_pe != 0 || es_pm != 0 || sf_prf != 0 || tn_p != 0 {
+        if es_pe != 0 || es_pm != 0 || sf_prf != 0 || tn_p != 0 || sp_pending() {
             t0_fail(60);
         }
         bg_not_fn();
@@ -969,13 +975,17 @@ fn sf_attrs() -> u64 {
                 t0_fail(60);
             }
             want = S_VAR;
-            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || bg_n != bg_p0 || sf_proot != 0 || ic_pending() || gn_ppure != 0 || es_pe != 0 || es_pm != 0 || sf_pc2 != 0 || sf_prf != 0 || mm_pending_fn() || sf_phalt != 0 {
+            if sf_pa != 0 || sf_pon != 0 || ef_pc != 0 || ef_pg != 0 || af_pp != 0 || bg_n != bg_p0 || sf_proot != 0 || ic_pending() || gn_ppure != 0 || es_pe != 0 || es_pm != 0 || sf_pc2 != 0 || sf_prf != 0 || mm_pending_fn() || sf_phalt != 0 || sp_pu != 0 {
                 tp = j;
                 t0_fail(60);
             }
         }
         // @keyed(K) alone may come before a var (tl0c/det.tl).
         if want == S_FN && dt_var_only() && sf_pa == 0 && sf_prf == 0 && sf_pon == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && sf_proot == 0 && rg_pspan == 0 && sf_psl == 0 && bg_n == bg_p0 && ic_pending() == 0 && es_pe == 0 && es_pm == 0 && sf_iskw(j, S_VAR) {
+            want = S_VAR;
+        }
+        // @cell(K) alone may come before a var (tl0c/specs.tl).
+        if want == S_FN && sp_var_only() && sf_pa == 0 && sf_prf == 0 && sf_pon == 0 && ef_pc == 0 && ef_pg == 0 && af_pp == 0 && sf_proot == 0 && rg_pspan == 0 && sf_psl == 0 && bg_n == bg_p0 && ic_pending() == 0 && es_pe == 0 && es_pm == 0 && sf_iskw(j, S_VAR) {
             want = S_VAR;
         }
         // @stage alone may come before a var or a const (tl0c/gens.tl).
@@ -1011,6 +1021,7 @@ fn sf_attrs() -> u64 {
     cy_attr_var(name);
     dt_attr_var(name);
     mm_attr_var(name);
+    sp_attr_var(name);
     return 0;
 }
 
@@ -1043,6 +1054,7 @@ fn sf_attrs() -> u64 {
     ef_attr_fn(name);
     af_attr_fn(name);
     es_attr_fn(name);
+    sp_attr_fn(name);
     bg_attr_fn(name);
     ic_attr_fn(name);
     dt_attr_fn(name);
@@ -5735,9 +5747,45 @@ fn sf_span1(a: u64) -> u64 {
     return 0;
 }
 
+// A holding disjunction of equalities on one local, tokens s..e: each
+// disjunct is the three tokens "x == K" with the same local x and K one
+// number or name (no call in between can change x), so x lies in the join
+// of the Ks' intervals (v == 27 || v == 28: v in [27, 28]). Any other
+// disjunction gives nothing (tests/safety ok_or_eq, reject_or_eq).
+fn sf_or_eq(s: u64, e: u64) -> u64 {
+    if e >= MAX_TOK || s >= MAX_TOK || e < s + 7 {
+        return 0;
+    }
+    if sf_tk(s) != TK_IDENT {
+        return 0;
+    }
+    let x = tok_val[s];
+    let lo = T0_U64_MAX;
+    let hi = 0;
+    let t = s;
+    while t < e && t < MAX_TOK - 3 fuel MAX_TOK {
+        if sf_tk(t) != TK_IDENT || tok_val[t] != x || !sf_isp(t + 1, P_EQEQ) || t + 3 > e {
+            return 0;
+        }
+        if t + 3 < e && !sf_isp(t + 3, P_OROR) {
+            return 0;
+        }
+        sf_term(t + 2);
+        lo = sf_min(lo, sf_rlo);
+        hi = sf_max(hi, sf_rhi);
+        t = t + 4;
+    }
+    if t != e + 1 || sf_term(s) == 0 {
+        return 0;
+    }
+    sf_constrain(x, P_GE, lo, lo);
+    return sf_constrain(x, P_LE, hi, hi);
+}
+
 // Assume the condition in tokens s..e holds (pos) or fails: a holding
 // conjunction gives each conjunct, a failing disjunction each negated
-// disjunct; anything else gives nothing.
+// disjunct; a holding disjunction only sf_or_eq's; anything else gives
+// nothing.
 fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
     return sf_assume_d(ASM_MAX_DEPTH, s, e, pos);
 }
@@ -5788,7 +5836,8 @@ fn sf_assume(s: u64, e: u64, pos: u64) -> u64 {
         }
     }
     if pos && has_or {
-        return 0;
+        // Only x == K1 || x == K2 ... says something (sf_or_eq).
+        return sf_or_eq(s, e);
     }
     let sep = P_ANDAND;
     if pos == 0 {
@@ -8448,6 +8497,72 @@ fn sf_lw_up(hi: u64, cs: u64, ce: u64, be: u64) -> u64 {
     return best;
 }
 
+// The wrap bound C sf_wrap_ok last accepted.
+var sf_wrap_c: u64;
+
+// K when the body bs..be (a block) assigns the local x exactly twice: a
+// top-level "x = x + K;" (K >= 1 a number or const) and, as the very next
+// statement, "if x == C { x = 0; }" with no else, C a number or const that
+// K divides; it declares no x. Else 0. Sets sf_wrap_c to C. A ring index
+// that enters the loop at a multiple of K at most C - K then stays one at
+// the head (a continue before the step leaves it as it was; one after the
+// wrap sees it at most C - K): sf_lw_fix_d caps it at C - K, a bound
+// intervals alone cannot find (they join 0 with K..C - 1).
+fn sf_wrap_ok(x: u64, bs: u64, be: u64) -> u64 {
+    if x >= SYM_CAP || be >= MAX_TOK || bs >= MAX_TOK || bs >= be {
+        return 0;
+    }
+    if sf_loc[x] == 3 || sf_tt_ok == 0 || be >= t0_n_tok || !sf_isp(bs, P_LB) || sf_match(bs) != be {
+        return 0;
+    }
+    let k = sf_ix_lb(SF_IX_ASG, x, bs);
+    let ke = sf_ix_end(SF_IX_ASG, x);
+    if k >= ke || k + 1 >= ke {
+        return 0;
+    }
+    let t = sf_ix_at(SF_IX_ASG, k);
+    if t == 0 || t >= MAX_TOK - 17 || t <= bs || t > be || be - t < 16 {
+        return 0;
+    }
+    if sf_ix_at(SF_IX_ASG, k + 1) != t + 11 {
+        return 0;
+    }
+    if k + 2 < ke && sf_ix_at(SF_IX_ASG, k + 2) <= be {
+        return 0;
+    }
+    let dt = sf_bd[t];
+    let db = sf_bd[bs];
+    if dt <= db || dt - db != 1 || !(sf_isp(t - 1, P_SEMI) || sf_isp(t - 1, P_LB) || sf_isp(t - 1, P_RB)) {
+        return 0;
+    }
+    if !sf_isp(t + 1, P_EQ) || sf_tk(t + 2) != TK_IDENT || sf_tv(t + 2) != x || !sf_isp(t + 3, P_PLUS) || !sf_isp(t + 5, P_SEMI) {
+        return 0;
+    }
+    if !sf_iskw(t + 6, S_IF) || sf_tk(t + 7) != TK_IDENT || sf_tv(t + 7) != x || !sf_isp(t + 8, P_EQEQ) || !sf_isp(t + 10, P_LB) {
+        return 0;
+    }
+    if sf_tk(t + 11) != TK_IDENT || sf_tv(t + 11) != x || !sf_isp(t + 12, P_EQ) || sf_tk(t + 13) != TK_NUM || sf_tv(t + 13) != 0 || !sf_isp(t + 14, P_SEMI) || !sf_isp(t + 15, P_RB) || sf_iskw(t + 16, S_ELSE) {
+        return 0;
+    }
+    let kv = 0;
+    if sf_tk(t + 4) == TK_NUM {
+        kv = sf_tv(t + 4);
+    } else if sf_tk(t + 4) == TK_IDENT && cn_def[sf_ts(t + 4)] {
+        kv = cn_val[sf_ts(t + 4)];
+    }
+    let cv = 0;
+    if sf_tk(t + 9) == TK_NUM {
+        cv = sf_tv(t + 9);
+    } else if sf_tk(t + 9) == TK_IDENT && cn_def[sf_ts(t + 9)] {
+        cv = cn_val[sf_ts(t + 9)];
+    }
+    if kv == 0 || cv < kv || cv % kv != 0 {
+        return 0;
+    }
+    sf_wrap_c = cv;
+    return kv;
+}
+
 // The current state at a loop's end (or a continue) against its candidate
 // invariant, join entries b..b+k: widen each bound it lies past (a low
 // bound to 0, a high one by sf_lw_up over the loop's tokens cs..be)
@@ -8526,6 +8641,16 @@ fn sf_lw_fix(st: u64, cs: u64, ce: u64, bs: u64, be: u64, b: u64, k: u64, fv: u6
                     fail_at(1, 0);
                 }
                 sf_ijcap[ci] = eh + kf;
+            }
+            // Wrap caps: a ring index stepped by K from a multiple of K
+            // (its entry interval one value) stays at most C - K
+            // (sf_wrap_ok).
+            if kk == 0 {
+                let wk = sf_wrap_ok(cx, bs, be);
+                let wc = sf_wrap_c;
+                if wk != 0 && wc >= wk && sf_ijlo[ci] == eh && eh % wk == 0 && eh <= wc - wk {
+                    sf_ijcap[ci] = wc - wk;
+                }
             }
         }
         ci = ci + 1;
@@ -9340,6 +9465,7 @@ fn sf_check() -> u64 {
     ef_check();
     af_check();
     es_check();
+    sp_check();
     cy_check();
     sf_halt_decls();
     sf_once_reach();
@@ -10041,6 +10167,7 @@ fn sf_report() -> u64 {
     tn_report();
     af_report();
     es_report();
+    sp_report();
     sf_roots_report();
     cy_report();
     flush();

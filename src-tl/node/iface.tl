@@ -199,7 +199,7 @@ var if_bh_miss: u64;
 // Account of addr20: sets if_nonce and writes balance (32) to bal32 and the
 // code hash (32) to codehash32. A missing account reads as nonce 0, balance
 // 0, code hash keccak("").
-var if_nonce: Nonce;
+@cell(nonce) var if_nonce: Nonce;
 // The record the full state (store/state.tl) last wrote for
 // bk_state_set_account or bk_state_sstore, maybe stale: exec/par_ahead.tl
 // logs it as a hint the workers take only when it holds that key
