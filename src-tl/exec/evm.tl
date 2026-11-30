@@ -273,6 +273,11 @@ fn ev_pc_add(n: u64) -> u64 {
     return ev_add(cf_mem, off);
 }
 
+@trusted("cf_data maps cf_dlen bytes: ev_frame_enter sets them together from its data and dlen (the CALL input's ev_mwin window, the transaction's tz_datawin data, the handler's hd_cdata_at call data, or 0 and 0) and ev_restore_cf puts back a saved pair; n checked equal to cf_dlen; halts otherwise") @span(return, n) fn ev_cdwin(n: u64) -> u64 {
+    if n != cf_dlen { rt_fatal(99); return 0; }
+    return cf_data;
+}
+
 @trusted("sx_code[i] holds sx_clen[i] bytes (acct_set_code, sx_halloc); n checked equal to sx_clen[i]; halts otherwise") @span(return, n) @pre(i < SX_MAXA) fn ev_sxcode(i: u64, n: u64) -> u64 {
     if sx_clen[i] != n { rt_fatal(99); return 0; }
     return sx_code[i];
