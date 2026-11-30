@@ -46,6 +46,18 @@
 #            it must fail
 #   want=    an extended regex its output must match
 #
+# or, for a timing bug the constant-time checks rule out (file= and edit=
+# as above; crypto/ctx86.tl with crypto/cttaint.tl, built from the
+# checkout, on the edited copy):
+#
+#   ct=      files:NAME (src-tl/tests/NAME.files) or validator (the program
+#            scripts/node-devnet/build-validator.sh keeps in KEEP_SRC, with
+#            its // ct- annotations)
+#   diag=    a fixed string the first violation in file= must contain (its
+#            rule, such as ": branch" for cttaint or ": conditional jump"
+#            for the machine-code check)
+#   at=      an extended regex that violation's line of file= must match
+#
 # or, for a class no compile rule closes yet but a test catches at run time:
 #
 #   run=     the built program's arguments ($d: the case's directory)
@@ -116,7 +128,7 @@ one() {
   name=$1
   case "bugrev/$name" in *"${ONLY:-}"*) ;; *) return 0 ;; esac
   [ -f "$D/$name.rev" ] || { fail "$name" "no tests/bugrev/$name.rev"; return; }
-  class= fix= file= edit= build= expect= at= run= want= spec= diag= gen0= test=
+  class= fix= file= edit= build= expect= at= run= want= spec= diag= gen0= test= ct=
   . "$D/$name.rev"
   if [ -n "$test" ]; then
     for v in class fix file edit want; do
@@ -138,6 +150,35 @@ one() {
     if (cd "$d/tree" && eval "$test") < /dev/null > "$d/out" 2>&1; then fail "$name" "the reintroduced bug passed its test"; return; fi
     if grep -Eq -- "$want" "$d/out"; then pass "$name" "$class: $(grep -Eom1 -- "$want" "$d/out")"
     else fail "$name" "$(tail -n 2 "$d/out" | tr '\n' ' ' | cut -c1-200)"; fi
+    return
+  fi
+  if [ -n "$ct" ]; then
+    for v in class fix file edit diag at; do
+      eval "[ -n \"\${$v}\" ]" || { fail "$name" "$v= missing in $name.rev"; return; }
+    done
+    d=$T/$name; mkdir -p "$d" && cp -R "$ROOT/src-tl" "$d/src-tl" || { fail "$name" "could not copy src-tl"; return; }
+    f=$d/src-tl/$file
+    [ -f "$f" ] || { fail "$name" "no file src-tl/$file"; return; }
+    perl -0pe "$edit" "$ROOT/src-tl/$file" > "$f.new" && mv "$f.new" "$f"
+    if cmp -s "$ROOT/src-tl/$file" "$f"; then fail "$name" "edit did not apply to src-tl/$file"; return; fi
+    (cd "$ROOT/src-tl" && for x in $(cat "$ROOT/tests/crypto/ctlint/ctx86.files"); do cat "$x"; printf '\n\034'; done) > "$d/cx.src"
+    "$TL0C" build0 < "$d/cx.src" > "$d/ctx86" 2> "$d/log" && chmod +x "$d/ctx86" || { fail "$name" "ctx86 does not build"; return; }
+    case $ct in
+      files:*) lst=src-tl/tests/${ct#files:}.files; rel=$file ;;
+      validator)
+        printf '#!/bin/sh\ncat > /dev/null\n' > "$d/notlc"; chmod +x "$d/notlc"
+        (cd "$d" && KEEP_SRC="$d/val.tl" sh "$ROOT/scripts/node-devnet/build-validator.sh" "$d/notlc" "$d/val.bin") > "$d/log" 2>&1 || { fail "$name" "build-validator: $(tail -n 1 "$d/log")"; return; }
+        echo "$d/val.tl" > "$d/val.list"; lst=$d/val.list; rel=$d/val.tl ;;
+      *) fail "$name" "unknown ct=$ct"; return ;;
+    esac
+    if (cd "$d" && "$d/ctx86" "$lst") > "$d/out" 2>&1; then fail "$name" "the reintroduced bug passed ctx86 and cttaint"; return; fi
+    v=$(grep -m1 -F " $rel:" "$d/out")
+    [ -n "$v" ] || { fail "$name" "no violation in $file: $(grep -m1 '^ct' "$d/out" | cut -c1-160)"; return; }
+    echo "$v" | grep -qF -- "$diag" || { fail "$name" "want $diag, got: $v"; return; }
+    ln=$(echo "$v" | sed -n "s|.* $rel:\([0-9]*\):.*|\1|p")
+    src=$f; [ "$ct" = validator ] && src=$d/val.tl
+    sed -n "${ln:-0}p" "$src" | grep -Eq -- "$at" || { fail "$name" "on the wrong line: $v: $(sed -n "${ln:-0}p" "$src" | sed 's/^[[:space:]]*//' | cut -c1-80)"; return; }
+    pass "$name" "$class: $v"
     return
   fi
   if [ -n "$gen0" ]; then
