@@ -609,11 +609,8 @@ src-tl/net/dpeers.tl	dw_sys_send	syscall	sys
 src-tl/net/dpeers.tl	dw_sys_soerr	syscall	sys
 src-tl/net/dpeers.tl	dw_sys_accept	syscall	sys
 src-tl/net/dpeers.tl	dw_sys_poll	syscall	sys
-src-tl/net/dpeers.tl	dw_have	hook	regions
-src-tl/net/dpeers.tl	dw_get	hook	regions
-src-tl/net/dpeers.tl	dw_tx	hook	regions
 src-tl/net/dpeers.tl	dw_live	hook	regions
-src-tl/net/dpeers.tl	dw_block	hook	regions
+src-tl/net/dpeers.tl	dw_block_n	hook	regions
 src-tl/net/dpeers.tl	dw_cpw	region_param	regions
 src-tl/net/dpeers.tl	dw_gp_at	region_global	regions
 src-tl/net/dpeers.tl	dw_bld_at	region_global	regions
@@ -843,7 +840,7 @@ src-tl/proto/mc_hc.tl	hc_qat	region_global	regions
 src-tl/proto/mc_hc.tl	hc_chat	region_global	regions
 src-tl/proto/mc_hc.tl	hc_sp	region_global	regions
 src-tl/proto/simplex_sym.tl	sy_sp	region_global	regions
-src-tl/rlp.tl	rlp_hdr	byte_loop	crypto
+src-tl/rlp.tl	rlp_at	region_param	regions
 src-tl/rlp.tl	rlp_uint	byte_loop	crypto
 src-tl/rlp.tl	rlp_bad	other	regions
 src-tl/rlp.tl	rlp_copy_from	byte_loop	crypto

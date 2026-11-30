@@ -98,7 +98,7 @@ mutant inline_ref_short mpt_mem.tl 's/                    store8\(out \+ p \+ 32
 # An in-place path's string header counts one byte too many.
 mutant hp_inplace_len mpt_mem.tl 's/    store8\(h, 0x80 \+ o\);/    store8(h, 0x81 + o);/'
 # RLP: the declared length is not checked against the bytes present.
-mutant rlp_no_len_bound rlp.tl 's/    if len > lim - off \{\n        return RLP_E_SHORT;\n    \}\n//'
+mutant rlp_no_len_bound rlp.tl 's/    if off > n \|\| len > n - off \{/    if off > n {/'
 # (A bound computed as off + len cannot wrap here: rlp.tl rejects length
 # fields over 7 bytes, so it would be an equivalent mutant.)
 # RLP: no nesting bound (the walk's stack and both depth checks raised).

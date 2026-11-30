@@ -1892,13 +1892,13 @@ comment line, by its path, the end of its path after a variable
 
 Ratchet: checked >= 96.6% of src-tl function lines.
 
-Trusted ratchet: trusted <= 1106 functions and <= 9082 function lines under src-tl (scripts/meter.sh --check; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
+Trusted ratchet: trusted <= 1103 functions and <= 9011 function lines under src-tl (scripts/meter.sh --check; the goal is 0: each push that drops a @trusted lowers it, and raising it needs a reason here).
 
 Raised from 8878 to 9082 function lines when the meter stopped counting gen0 modules' @trusted lines as checked: the 204 @trusted lines of the 18 node/pc_lg_*.tl modules (such as pc_lg_tip20_node.tl's tlg_tip20_node_ws) were trusted all along and in the trusted table; no @trusted function was added.
 
 Trusted base ratchet: intrinsics <= 36 (the compiler intrinsics whose contracts the checker assumes: src-tl/tl0c/intrinsics.tl's "// intrinsic NAME" entries once that registry exists, until then tl0c/lex.tl's builtins S_EXIT .. S_NW_LAST; a new intrinsic comes with its spec and differential test there, and raises this with a reason).
 
-Crypto lane ratchet: trusted <= 133 functions and src-tl/crypto <= 2575 function lines (scripts/meter.sh --check: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
+Crypto lane ratchet: trusted <= 132 functions and src-tl/crypto <= 2575 function lines (scripts/meter.sh --check: its "crypto lane" line counts the @trusted functions of src-tl/crypto and the rows docs/trusted_classes.tsv gives lane crypto, the byte loops and arithmetic cores outside it, by class; the lines are those of src-tl/crypto; each push that frees one lowers it).
 
 Ratchet: legacy files <= 0 under src-tl (every .tl file that carries @legacy;, src-tl/tests and src-tl/bench* included; scripts/meter.sh --check). It only goes down, in the push that removes a marker or deletes a file; at 0 no @legacy; file can come back.
 
@@ -2714,11 +2714,8 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/net/dpeers.tl` | `dw_sys_soerr` | getsockopt(2) SO_ERROR into dw_sol (its length in dw_sol + 8) |
 | `src-tl/net/dpeers.tl` | `dw_sys_accept` | accept4(2) SOCK_NONBLOCK, the peer's address into dw_aaddr/dw_alen |
 | `src-tl/net/dpeers.tl` | `dw_sys_poll` | poll(2) on the k pollfds of dw_pfd (k <= 20), no wait |
-| `src-tl/net/dpeers.tl` | `dw_have` | the program's hook node_dw_have: 1 when the pool holds hash h |
-| `src-tl/net/dpeers.tl` | `dw_get` | the program's hook node_dw_get: the raw length of hash h's transaction (dw_gp its bytes, dw_gn their count) |
-| `src-tl/net/dpeers.tl` | `dw_tx` | the program's hook node_dw_tx: 1 when transaction raw (n bytes) entered the pool |
 | `src-tl/net/dpeers.tl` | `dw_live` | the program's hook node_dw_live: slot i turned live |
-| `src-tl/net/dpeers.tl` | `dw_block` | the program's hook node_dw_block: a held block's length by hash or number (dw_gp its bytes, dw_gn their count) |
+| `src-tl/net/dpeers.tl` | `dw_block_n` | node_dw_block's hash 0 asks by number: it reads no hash bytes |
 | `src-tl/net/dpeers.tl` | `dw_cpw` | halts unless word i (bytes 8i..8i+8) lies inside the n-byte spans dst and src |
 | `src-tl/net/dpeers.tl` | `dw_gp_at` | dw_gp maps dw_gn bytes (dw_get / dw_block recorded the hook's length); gn == dw_gn and a..a+n inside it are checked here; halts otherwise |
 | `src-tl/net/dpeers.tl` | `dw_bld_at` | dw_bld maps DW_BLDN bytes (its declaration); off + n <= DW_BLDN is checked here; halts otherwise |
@@ -2948,7 +2945,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/proto/mc_hc.tl` | `hc_chat` | hc_chain is 0 or the KW * 8 * HC_CHAIN-byte mapping hc_init made (its only assignment); halts on 0 or k past HC_CHAIN |
 | `src-tl/proto/mc_hc.tl` | `hc_sp` | hc_tmp, hc_cur, hc_viol_state, hc_target and hc_pred are 0 or the KW * 8 + 8-byte mappings hc_init made (their only assignments); halts on 0 or k past 5 |
 | `src-tl/proto/simplex_sym.tl` | `sy_sp` | sy_orig, sy_cand, sy_best and sy_save are 0 or KW * 8 + 8-byte mappings from mem_alloc8 (their only assignments); halts on 0 or k past 4 |
-| `src-tl/rlp.tl` | `rlp_hdr` | raw byte loads in [p, lim): each is checked against lim first |
+| `src-tl/rlp.tl` | `rlp_at` | [p, p + n) is the caller's buffer: rlp_hdr's callers decode inside bytes they hold and pass its end as lim |
 | `src-tl/rlp.tl` | `rlp_uint` | raw byte loads of rd_off..rd_off+rd_len, which rlp_str checked against lim |
 | `src-tl/rlp.tl` | `rlp_bad` | traps: it never returns |
 | `src-tl/rlp.tl` | `rlp_copy_from` | copies src[i..i + n] to buf[o..o + n]: buf and src are spans of cap and sn bytes, and o + n <= cap and i + n <= sn are checked (halts otherwise) |

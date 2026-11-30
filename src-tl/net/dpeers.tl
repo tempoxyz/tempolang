@@ -300,18 +300,22 @@ world dpeers_net { net: dw_sys_recv, dw_sys_send, dw_sys_opt, dw_sys_socket, dw_
 
 // The program's hooks into the node (the pool and its blocks): the host
 // seam (tl0c/det.tl), as node/val_glue.tl's voter hooks are.
-world dpeers_host { host: dw_have, dw_get, dw_tx, dw_live, dw_block; }
+world dpeers_host { host: dw_have, dw_get, dw_tx, dw_live, dw_block_h, dw_block_n; }
 
-@trusted("the program's hook node_dw_have: 1 when the pool holds hash h") fn dw_have(h: u64) -> u64 {
+// 1 when the pool holds hash h (node_dw_have).
+@span(h, 32) fn dw_have(h: u64) -> u64 {
     return node_dw_have(h);
 }
 
-@trusted("the program's hook node_dw_get: the raw length of hash h's transaction (dw_gp its bytes, dw_gn their count)") fn dw_get(h: u64) -> u64 {
+// The raw length of hash h's transaction (node_dw_get; dw_gp its bytes,
+// dw_gn their count).
+@span(h, 32) fn dw_get(h: u64) -> u64 {
     dw_gn = node_dw_get(h);
     return dw_gn;
 }
 
-@trusted("the program's hook node_dw_tx: 1 when transaction raw (n bytes) entered the pool") fn dw_tx(raw: u64, n: u64) -> u64 {
+// 1 when transaction raw (n bytes) entered the pool (node_dw_tx).
+@span(raw, n) fn dw_tx(raw: u64, n: u64) -> u64 {
     return node_dw_tx(raw, n);
 }
 
@@ -319,8 +323,16 @@ world dpeers_host { host: dw_have, dw_get, dw_tx, dw_live, dw_block; }
     return node_dw_live(i);
 }
 
-@trusted("the program's hook node_dw_block: a held block's length by hash or number (dw_gp its bytes, dw_gn their count)") fn dw_block(h: u64, num: u64) -> u64 {
-    dw_gn = node_dw_block(h, num);
+// A held block's length by hash h (node_dw_block; dw_gp its bytes, dw_gn
+// their count).
+@span(h, 32) fn dw_block_h(h: u64) -> u64 {
+    dw_gn = node_dw_block(h, 0);
+    return dw_gn;
+}
+
+// The same by number.
+@trusted("node_dw_block's hash 0 asks by number: it reads no hash bytes") fn dw_block_n(num: u64) -> u64 {
+    dw_gn = node_dw_block(0, num);
     return dw_gn;
 }
 
@@ -1420,14 +1432,18 @@ fn dw_txs(p: u64, e: u64) -> u64 {
             return 1;
         }
         let nx = rd_end;
-        let raw = q;
-        let n = mem_sub(rd_end, q);
-        if rd_list == 0 {
-            raw = rd_off;
-            n = rd_len;
-        }
         dw_n_txin = mem_inc(dw_n_txin);
-        dw_n_txnew = mem_add(dw_n_txnew, dw_tx(raw, n));
+        let got = 0;
+        if rd_list == 0 {
+            // a typed transaction: the string's payload
+            let n = rd_len;
+            got = dw_tx(dw_in_msg(rd_off, n), n);
+        } else {
+            // an untyped transaction: the whole list item
+            let n = mem_sub(nx, q);
+            got = dw_tx(dw_in_msg(q, n), n);
+        }
+        dw_n_txnew = mem_add(dw_n_txnew, got);
         q = nx;
         c = c + 1;
     }
@@ -1548,13 +1564,14 @@ fn dw_msg_end() -> u64 {
         let h = rd_off;
         hq = rd_end;
         dw_n_ain = mem_inc(dw_n_ain);
-        if dw_wn < DW_WANT && dw_have(h) == 0 && dw_fresh(dw_in_msg(h, 32)) == 1 {
+        let hp = dw_in_msg(h, 32);
+        if dw_wn < DW_WANT && dw_have(hp) == 0 && dw_fresh(hp) == 1 {
             let wn = dw_wn;
             if wn >= DW_WANT {
                 rt_fatal(70);
                 return 1;
             }
-            dw_cp2(dw_wantb(), DW_WANTB, 32 * wn, dw_in_msg(h, 32), 32, 0, 32);
+            dw_cp2(dw_wantb(), DW_WANTB, 32 * wn, hp, 32, 0, 32);
             dw_wn = wn + 1;
         }
         c = c + 1;
@@ -1659,7 +1676,7 @@ fn dw_msg_end() -> u64 {
         }
         let h = rd_off;
         hq = rd_end;
-        let n = dw_get(h);
+        let n = dw_get(dw_in_msg(h, 32));
         if n > 0 && mem_add(mem_add(k, n), 9) <= DW_REPLY {
             let g = dw_gp_at(dw_gp, n, n);
             if mem_ld8(g, n, 0) >= 0xc0 {
@@ -1732,7 +1749,7 @@ var dw_n_fin: u64;         // finalization certificates sent (tempo/1)
     let num = 0;
     let n = 0;
     if ol == 32 {
-        n = dw_block(ob, 0);
+        n = dw_block_h(dw_in_msg(ob, 32));
     } else {
         if ol > 8 {
             // the old loop's fuel ran out
@@ -1745,7 +1762,7 @@ var dw_n_fin: u64;         // finalization certificates sent (tempo/1)
             num = ((num & 72057594037927935) << 8) | (mem_ld8(obp, ol, k) & 255);
             k = k + 1;
         }
-        n = dw_block(0, num);
+        n = dw_block_n(num);
     }
     let used = 0;
     let got = 0;
@@ -1800,7 +1817,7 @@ var dw_n_fin: u64;         // finalization certificates sent (tempo/1)
         } else {
             num = mem_add(num, step);
         }
-        n = dw_block(0, num);
+        n = dw_block_n(num);
     }
     dw_n_hdrs = mem_add(dw_n_hdrs, got);
     return dw_reply_list(i, 0x14, rid, used);
@@ -1845,7 +1862,7 @@ var dw_n_fin: u64;         // finalization certificates sent (tempo/1)
         }
         let h = rd_off;
         hq = rd_end;
-        let n = dw_block(h, 0);
+        let n = dw_block_h(dw_in_msg(h, 32));
         if n == 0 || rlp_list(dw_gp, mem_add(dw_gp, n)) != 0 {
             break;
         }

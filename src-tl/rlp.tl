@@ -43,69 +43,74 @@ var rd_list: u64;
 var rd_end: u64;
 var rd_val: u64;
 
-// Reads the item header at p (items must end by lim).
-@trusted("raw byte loads in [p, lim): each is checked against lim first") fn rlp_hdr(p: u64, lim: u64) -> u64 {
+// The n bytes at p as a span: [p, p + n) is bytes the caller holds.
+@trusted("[p, p + n) is the caller's buffer: rlp_hdr's callers decode inside bytes they hold and pass its end as lim") @span(return, n) fn rlp_at(p: u64, n: u64) -> u64 {
+    return p;
+}
+
+// Reads the item header at p (items must end by lim): on 0, [rd_off,
+// rd_end) lies inside [p, lim).
+fn rlp_hdr(p: u64, lim: u64) -> u64 {
     if p >= lim {
         return RLP_E_SHORT;
     }
-    let b = load8(p);
+    let n = lim - p;
+    let q = rlp_at(p, n);
+    if n == 0 {
+        return RLP_E_SHORT;
+    }
+    let b = load8(q);
     if b < 0x80 {
-        rd_off = p;
+        rd_off = q;
         rd_len = 1;
         rd_list = 0;
-        rd_end = p + 1;
+        rd_end = q + 1;
         return 0;
     }
     let list = 0;
-    let short_base = 0x80;
+    let len = b - 0x80;
     if b >= 0xc0 {
         list = 1;
-        short_base = 0xc0;
+        len = b - 0xc0;
     }
-    let n = b - short_base;
-    let off = p + 1;
-    let len = 0;
-    if n <= 55 {
-        len = n;
-        if list == 0 && n == 1 {
-            if off >= lim {
+    let off = 1;
+    if len <= 55 {
+        if list == 0 && len == 1 {
+            if n < 2 {
                 return RLP_E_SHORT;
             }
-            if load8(off) < 0x80 {
+            if load8(q + 1) < 0x80 {
                 return RLP_E_NONCANON1;
             }
         }
     } else {
-        let nl = n - 55;
+        let nl = len - 55;
         if nl > 7 {
             return RLP_E_OVERFLOW;
         }
-        if off + nl > lim {
+        if nl >= n {
             return RLP_E_SHORT;
         }
-        if load8(off) == 0 {
+        if load8(q + 1) == 0 {
             return RLP_E_NONCANONSZ;
         }
-        let i = 0;
-        while i < nl fuel 8 {
-            len = (len << 8) | load8(off + i);
-            i = i + 1;
+        len = 0;
+        while off <= nl && off < n fuel 8 {
+            len = (len << 8) | load8(q + off);
+            off = off + 1;
         }
         if len <= 55 {
             return RLP_E_NONCANONSZ;
         }
-        off = off + nl;
     }
-    if len > lim - off {
+    if off > n || len > n - off {
         return RLP_E_SHORT;
     }
-    if off > lim {
-        return RLP_E_SHORT;
-    }
-    rd_off = off;
+    rd_off = q + off;
     rd_len = len;
     rd_list = list;
-    rd_end = off + len;
+    // off + len <= n (above), so this add stays inside [q, q + n]
+    rd_end = wadd(q + off, len);
     return 0;
 }
 
