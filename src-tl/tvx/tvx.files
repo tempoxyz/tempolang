@@ -29,7 +29,7 @@ tl0c/pure.tl
 tl0c/own.tl
 tvx/term.tl
 tvx/path.tl
-tvx/x86stub.tl
+tvx/x86s.tl
 tvx/src.tl
 tvx/check.tl
 drivers/tvx.tl
