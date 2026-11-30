@@ -2042,6 +2042,26 @@ blake2f.tl's round loop's shape) proves; reject_wrap_cap_entry.tl (enters
 at 8), reject_wrap_cap_mod.tl (wraps at 150) and reject_wrap_cap_else.tl
 (an else steps it again) keep their 65.
 
+Loop thresholds and fuel caps for counters (tlc check0, sf_lw_up and
+sf_gain_ok in tl0c/safety.tl): a loop-carried local whose bound still moves
+is widened to the next threshold, which now also takes the loop's fuel
+(a last-index local, last = i + 1 under i < n with n <= EB_MAX, keeps
+last <= EB_MAX) and the constants an == or != compares that very local
+with (a batch fill nv reset by if nv == 8 keeps nv <= 7, by the != 8 the
+else side narrows). A threshold is only a candidate the body walk must
+confirm, so it adds no unsound fact; == and != constants count only for
+their own local, since every unrelated constant below the true bound costs
+a pass of the 16 and would lose the loop's facts. The fuel cap (a local
+stepped once at the top level by x = x + K stays at most entry + K * fuel)
+also covers a local the body changes only by statements x = x + Ki, under
+an if or around a continue, outside nested loops: each pass adds at most
+the sum of the Ki, and the head sees at most fuel + 1 passes, so a
+conditional counter (if ok { c = c + 1; }) stays at most entry + fuel * sum.
+A step inside a nested loop, any other assignment of x, a let x in the
+body, a tracked global a call in the body may store, and an entry + fuel *
+sum past the top (it could wrap) each take the cap away: tests/safety
+ok_fuel_gain and reject_fuel_gain_nested, _exact, _wrap, _reset and _alias.
+
 Bounds by guess and check: one pass can bound a var or an array's elements
 only when every store's value is bounded with nothing assumed of loaded
 vars, so a table filled from another table (`slot[k] = sp - 1`, then
