@@ -1763,7 +1763,10 @@ fn node_start(gen: u64) -> u64 {
     }
     flush();
     // the machine, the cores held for the leader (and admission) and every
-    // pool's count: one line (lib/layout.tl)
+    // pool's count: one line (lib/layout.tl). TL_PAR's workers as
+    // node/import.tl imp_px_init started them (TL_PAR, or vg_par_default's
+    // ly_count), not the starred default.
+    ly_use(LY_PAR, imp_px_w);
     ly_report();
     vg_inrun = 1;
     return 0;
