@@ -944,7 +944,7 @@ fn dbx_drain() -> u64 {
 // staging its calls into worker 0's ring from position 0) and, with ph2,
 // phase 2's answer from the stage (fw_rpc 2, every call staged); staged
 // must be its call count.
-fn dbx_front(p: u64, n: u64, staged: u64, ph2: u64) -> u64 {
+@span(p, n) fn dbx_front(p: u64, n: u64, staged: u64, ph2: u64) -> u64 {
     fw_map();
     if fw_rpc(1, 0, RFR_MAXB, p, n) != staged || rfr_main != 0 || rfr_again != 0 {
         return dbx_bad(17);
@@ -1139,7 +1139,8 @@ fn dbx_st_front(ph2: u64) -> u64 {
         if bo > rn || rn > DBX_RQ {
             return dbx_bad(17);
         }
-        dbx_front(mem_sl(dbx_reqp(i), DBX_RQ, bo, rn - bo), rn - bo, 1, ph2);
+        let bn = rn - bo;
+        dbx_front(mem_sl(dbx_reqp(i), DBX_RQ, bo, bn), bn, 1, ph2);
         i = i + 1;
     }
     return 0;
@@ -1165,7 +1166,8 @@ fn dbx_st_bfront(ph2: u64) -> u64 {
         if bo > rn || rn > DBX_BRQ {
             return dbx_bad(20);
         }
-        dbx_front(mem_sl(dbx_breqp(i), DBX_BRQ, bo, rn - bo), rn - bo, DBX_B, ph2);
+        let bn = rn - bo;
+        dbx_front(mem_sl(dbx_breqp(i), DBX_BRQ, bo, bn), bn, DBX_B, ph2);
         i = i + 1;
     }
     return 0;
