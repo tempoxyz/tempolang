@@ -736,6 +736,8 @@ build0 < tests/safety/ok_ensures_dead.tl
 !1 check0 < tests/safety/reject_ensures_dead.tl => tests/safety/reject_ensures_dead.report
 check0 < tests/safety/ok_ensures_copy.tl => tests/safety/ok_ensures_copy.report
 build0 < tests/safety/ok_ensures_copy.tl
+check0 < tests/safety/ok_ensures_copy_cap.tl => tests/safety/ok_ensures_copy_cap.report
+build0 < tests/safety/ok_ensures_copy_cap.tl
 !1 build0 < tests/safety/reject_ensures_copy.tl => tests/safety/reject_ensures_copy.out
 !1 check0 < tests/safety/reject_ensures_copy.tl => tests/safety/reject_ensures_copy.report
 !1 build0 < tests/safety/reject_ensures_copy_stale.tl => tests/safety/reject_ensures_copy_stale.out

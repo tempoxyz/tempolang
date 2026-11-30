@@ -301,7 +301,7 @@ a number or const).
 Tests: tests/safety/ok_ensures, ok_ensures_delta, ok_ensures_cell,
 reject_ensures_cell_{value,index,after,call,term} and
 reject_{ensures_path,ensures_old,ensures_delta,ensures_term,modifies,modifies_addr},
-ok_ensures_{dead,copy,ratchet,gcopy} and
+ok_ensures_{dead,copy,copy_cap,ratchet,gcopy} and
 reject_ensures_{dead,copy,copy_stale,ratchet,gcopy,else},
 tests/tl0/ensures and ensures_reject. On the node: np_lg_init
 (`np_lg_kn == 0`, and a `@modifies` of the glue state it sets) and np_lg_mint
