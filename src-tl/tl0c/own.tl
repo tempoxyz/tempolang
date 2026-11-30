@@ -23,10 +23,11 @@
 //         @trusted function
 // Followed (ow_nck): a region R of A, R + K, R + any expression, the
 // caller's own slot parameter of A (+ anything; its callers are checked)
-// and a local let once from one of these and never assigned again (x,
-// x + anything or x - K, K a literal or const). The
-// rest, only in @trusted functions, is counted (ow_nun); the report's
-// summary gives both as slot_args and slot_trusted.
+// and a local or slot parameter whose every value is one of these: its let
+// and every later assignment of its name in the body, each followed in
+// turn (ow_ok's worklist); a local also as x - K (K a literal or const). The rest, only in @trusted functions, is
+// counted (ow_nun); the report's summary gives both as slot_args and
+// slot_trusted.
 
 const OW_CAP = 4096;
 var ow_rn: [u64; OW_CAP];
@@ -320,8 +321,8 @@ var ow_nun: u64;
 }
 
 // The first token of local t's initializer in function i's body: its
-// binding is the nearest let before t in a block around t, and nothing in
-// the body assigns that name again; else SF_NONE.
+// binding is the nearest let before t in a block around t; else SF_NONE.
+// Later assignments of the name are ow_asg's.
 @total fn ow_let(i: u64, t: u64) -> u64 {
     if i >= SF_FN || t >= MAX_TOK {
         fail_at(1, 0);
@@ -332,15 +333,7 @@ var ow_nun: u64;
     if b == 0 {
         fail_at(1, 0);
     }
-    let u = b;
-    let e = sf_be[i];
-    while u < e && u < MAX_TOK fuel MAX_TOK {
-        if tok_kind[u] == TK_IDENT && tok_val[u] == v && sf_isp(u + 1, P_EQ) && !(un_tk(u - 1) == TK_IDENT && un_tv(u - 1) == S_LET) {
-            return SF_NONE;
-        }
-        u = u + 1;
-    }
-    u = t;
+    let u = t;
     let d = 0;
     // u < MAX_TOK falls by one a step, so k never reaches MAX_TOK.
     let k = 0;
@@ -368,29 +361,127 @@ var ow_nun: u64;
     return SF_NONE;
 }
 
+// ow_ok's worklist: the value expressions s .. e still to follow, and the
+// bindings already expanded (a let's initializer token, or MAX_TOK + the
+// name for a slot parameter).
+const OW_W = 64;
+const OW_V = 32;
+var ow_ws: [u64; OW_W];
+var ow_we: [u64; OW_W];
+@capacity(OW_W, full) var ow_nw: u64;
+var ow_vb: [u64; OW_V];
+@capacity(OW_V, full) var ow_nv: u64;
+
+// The end (its ";", or the body's end) of the expression from token w in
+// function i's body.
+@total fn ow_end(i: u64, w: u64) -> u64 {
+    if i >= SF_FN {
+        fail_at(1, 0);
+    }
+    let be = sf_be[i];
+    let e = w;
+    // Each step moves e on by at least one token.
+    let k = 0;
+    while k < MAX_TOK && e < be && !sf_isp(e, P_SEMI) fuel MAX_TOK {
+        k = k + 1;
+        if sf_isp(e, P_LP) || sf_isp(e, P_LS) {
+            e = sf_match(e);
+        }
+        e = e + 1;
+    }
+    if k >= MAX_TOK {
+        fail_at(1, 0);
+    }
+    return e;
+}
+
+// Queue s .. e; 0 when the worklist is full.
+@total fn ow_wpush(s: u64, e: u64) -> u64 {
+    let n = ow_nw;
+    if n >= OW_W {
+        return 0;
+    }
+    ow_ws[n] = s;
+    ow_we[n] = e;
+    ow_nw = n + 1;
+    return 1;
+}
+
+// Queue the value of every assignment "v = ..." in function i's body (any
+// binding named v: a stricter superset of v's own); 0 when the worklist
+// is full.
+@total fn ow_asg(i: u64, v: u64) -> u64 {
+    if i >= SF_FN {
+        fail_at(1, 0);
+    }
+    let b = sf_bs[i];
+    // A body starts after its function's name, never at token 0.
+    if b == 0 {
+        fail_at(1, 0);
+    }
+    let u = b;
+    let e = sf_be[i];
+    while u < e && u < OW_TOK1 fuel MAX_TOK {
+        if tok_kind[u] == TK_IDENT && tok_val[u] == v && sf_isp(u + 1, P_EQ) && !(un_tk(u - 1) == TK_IDENT && un_tv(u - 1) == S_LET) {
+            if u + 2 >= e {
+                return 0;
+            }
+            if ow_wpush(u + 2, ow_end(i, u + 2)) == 0 {
+                return 0;
+            }
+        }
+        u = u + 1;
+    }
+    return 1;
+}
+
+// Whether binding key w was expanded already; else notes it (0 when the
+// table is full: ow_ok gives up).
+@total fn ow_seen(w: u64) -> u64 {
+    let j = 0;
+    let n = ow_nv;
+    while j < n && j < OW_V fuel OW_V {
+        if ow_vb[j] == w {
+            return 1;
+        }
+        j = j + 1;
+    }
+    if n >= OW_V {
+        return 2;
+    }
+    ow_vb[n] = w;
+    ow_nv = n + 1;
+    return 0;
+}
+
 // Whether a slot argument of array a in tokens s..e of function i's body
-// can be followed: a literal or const (99 unless a region of a), R + K or
-// R + any expression (R a region of a; the offset is its owner's), i's own
-// slot parameter of a alone or + anything (its callers are checked), or a
-// local let once from one of these and never assigned again (alone, plus
-// anything, or minus a literal or const).
+// can be followed: every value it can take is a literal or const (99
+// unless a region of a), R + K or R + any expression (R a region of a; the
+// offset is its owner's), or i's own slot parameter of a alone or +
+// anything (its callers are checked). A local or slot parameter (alone or
+// + anything) stands for its let's initializer and the value of every
+// assignment of its name in the body, each followed the same way; a
+// binding met again adds nothing (its values are queued already), so
+// "r = r + 1" keeps r's other values. Gives up (0) past OW_W values or
+// OW_V bindings.
 @total fn ow_ok(i: u64, a: u64, s0: u64, e0: u64, line: u64) -> u64 {
     if i >= SF_FN {
         fail_at(1, 0);
     }
-    let s = s0;
-    let e = e0;
-    let d = 0;
-    while d < 8 fuel 8 {
-        // s .. e is a nonempty argument or initializer inside the body.
-        if e < s || s >= OW_TOK1 {
-            fail_at(1, 0);
+    ow_nw = 0;
+    ow_nv = 0;
+    ow_wpush(s0, e0);
+    let q = 0;
+    while q < ow_nw && q < OW_W fuel OW_W {
+        let s = ow_ws[q];
+        let e = ow_we[q];
+        q = q + 1;
+        // s .. e is a nonempty argument or value inside the body.
+        if e <= s || s >= OW_TOK1 {
+            return 0;
         }
         let n = e - s;
         let plus = n == 1 || sf_isp(s + 1, P_PLUS);
-        if ow_pslot(i, a, s) && plus {
-            return 1;
-        }
         let lone = n == 1 || (n == 3 && sf_isp(s + 1, P_PLUS));
         if ow_rof(s) != 0 && n >= 3 && sf_isp(s + 1, P_PLUS) {
             lone = 1;
@@ -403,40 +494,47 @@ var ow_nun: u64;
             if r == 0 || ow_ra[r - 1] != a {
                 sf_viol(99, line);
             }
-            return 1;
-        }
-        // A local let once from a followed argument, plus anything or
-        // minus a literal or const (x - K names x's region, as R + i - K
-        // written out names R).
-        let minus = 0;
-        if n == 3 && s < OW_TOK1 - 1 && sf_isp(s + 1, P_MINUS) {
-            minus = tok_kind[s + 2] == TK_NUM || ow_iscn(s + 2);
-        }
-        if tok_kind[s] != TK_IDENT || !(plus || minus) {
-            return 0;
-        }
-        let v = ow_let(i, s);
-        if v == SF_NONE {
-            return 0;
-        }
-        s = v;
-        e = v;
-        let be = sf_be[i];
-        // Each step moves e on by at least one token.
-        let k = 0;
-        while k < MAX_TOK && e < be && !sf_isp(e, P_SEMI) fuel MAX_TOK {
-            k = k + 1;
-            if sf_isp(e, P_LP) || sf_isp(e, P_LS) {
-                e = sf_match(e);
+        } else {
+            // A local's value minus a literal or const names the same
+            // region (as R + i - K written out names R); a slot parameter
+            // is followed alone or plus anything only.
+            let minus = 0;
+            if n == 3 && s < OW_TOK1 - 1 && sf_isp(s + 1, P_MINUS) {
+                minus = tok_kind[s + 2] == TK_NUM || ow_iscn(s + 2);
             }
-            e = e + 1;
+            if tok_kind[s] != TK_IDENT || !(plus || minus) {
+                return 0;
+            }
+            let v = tok_val[s];
+            if v >= SYM_CAP {
+                fail_at(1, 0);
+            }
+            let w = ow_let(i, s);
+            let key = w;
+            if w == SF_NONE {
+                if minus || !ow_pslot(i, a, s) {
+                    return 0;
+                }
+                key = MAX_TOK + v;
+            }
+            let sn = ow_seen(key);
+            if sn == 2 {
+                return 0;
+            }
+            if sn == 0 {
+                if w != SF_NONE && ow_wpush(w, ow_end(i, w)) == 0 {
+                    return 0;
+                }
+                if ow_asg(i, v) == 0 {
+                    return 0;
+                }
+            }
         }
-        if k >= MAX_TOK {
-            fail_at(1, 0);
-        }
-        d = d + 1;
     }
-    return 0;
+    if q < ow_nw {
+        return 0;
+    }
+    return 1;
 }
 
 // A slot argument (ow_ok): one that cannot be followed is 100 outside
@@ -490,10 +588,6 @@ var ow_nun: u64;
             if k != SF_NONE && k >= ow_rl[r] {
                 sf_viol(98, tok_line[t]);
             }
-        }
-        if tok_kind[t] == TK_IDENT && tok_val[t] == S_CALL2 && sf_isp(t + 1, P_LP) {
-            // a call2 into a JIT entry passes its model's slots (tl0c/jitent.tl)
-            je_own(i, t + 1);
         }
         if tok_kind[t] == TK_IDENT && sf_isp(t + 1, P_LP) {
             let f = tok_val[t];

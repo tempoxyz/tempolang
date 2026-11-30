@@ -288,8 +288,8 @@ fn g1_on_curve(a: u64) -> u64 {
 // projective comparison at the end, no inversion. A chain that meets an
 // exceptional addition (acc = +-a) or infinity has a of order below 2^128,
 // not r: rejected. Public inputs (branches). Slots T_SG .. T_SG + 14.
-@trusted("a is p itself or its normalized copy at T_SG, chosen at run time")
 @slots(fe, p)
+@pre(p < BFP_NS3)
 fn g1_in_subgroup(p: u64) -> u64 {
     if ct_fp_is_zero(p + 2) == 1 {
         return 1;
@@ -582,8 +582,8 @@ fn g2_on_curve(a: u64) -> u64 {
 // and -Y_j conj(Z) == c_y conj(Y) W^3. Z = 1 takes p's own (X, Y). An
 // exceptional addition or infinity on the chain means an order below 2^64:
 // rejected. Public inputs (branches). Slots T_SG .. T_SG + 28.
-@trusted("a is p itself or its normalized copy at T_SG, chosen at run time")
 @slots(fe, p)
+@pre(p < BFP_NS6)
 fn g2_in_subgroup(p: u64) -> u64 {
     if ct_fp2_eq(p + 4, S_ZERO2) == 1 {
         return 1;

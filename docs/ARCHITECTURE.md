@@ -2449,7 +2449,7 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/consensus/verify.tl` | `cwx_h2c_q` | call into crypto (bls12381) |
 | `src-tl/consensus/verify.tl` | `cwv_nsp` | cwv_ns is 0 or the 256-byte mapping cwv_init made (its only assignment); halts on 0 |
 | `src-tl/consensus/verify.tl` | `cwv_nsk` | namespace k is inside the 256-byte cwv_nsp mapping at 64 k (k <= 3); halts unless n == cwv_nslen[k] and n <= 64 |
-| `src-tl/consensus/verify.tl` | `cwv_dstp` | h2c_dstpop is 0 or the 64-byte arena_alloc of h2c init (its only assignment), which holds the 43-byte DST; halts on 0 |
+| `src-tl/consensus/verify.tl` | `cwv_dstp` | h2c_dstpop is 0 or the address of the 43-byte bls_dst_pop that h2c_init stores (its only assignment); halts on 0 |
 | `src-tl/consensus/verify.tl` | `cwv_h2cb` | h2c_buf is 0 or the 1024-byte arena_alloc of h2c's init (its only assignment); halts on 0 |
 | `src-tl/consensus/verify.tl` | `cwv_bptr_of` | cwv_bptr[k] and cwv_blen[k] are set together from cw_cbuf and cw_clen (cwv_batch_add), a span cw_decode_cert got; halts unless n is cwv_blen[k] |
 | `src-tl/consensus/verify.tl` | `cwv_getrandom` | getrandom(2) into cwv_dg; a halting check keeps it inside |
@@ -2457,10 +2457,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/aes_ctr.tl` | `ax_new` | a new AX_SIZE-byte context in the arena; arena_alloc halts when the arena is full |
 | `src-tl/crypto/aes_ctr.tl` | `ax_iv8` | byte i < 16 of the caller's 16-byte IV, or 0 when iv is 0 |
 | `src-tl/crypto/bls12381_curve.tl` | `curve_init` | calls bj_init, the run-once JIT emitter |
-| `src-tl/crypto/bls12381_curve.tl` | `g1_in_subgroup` | a is p itself or its normalized copy at T_SG, chosen at run time |
-| `src-tl/crypto/bls12381_curve.tl` | `g2_in_subgroup` | a is p itself or its normalized copy at T_SG, chosen at run time |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_g1_flush` | q is a Straus table entry or its negation at EM_NEG, chosen per digit |
-| `src-tl/crypto/bls12381_eip2537.tl` | `em_g2_flush` | q is a Straus table entry or its negation at EM_NEG, chosen per digit |
 | `src-tl/crypto/bls12381_eip2537.tl` | `em_take` | point and bucket slots decoded from op, halted unless the bucket b < 704 with its 3g slots inside EM_BK's 2112 and xs, ys < BFP_NS2; em_bop holds only ops that passed |
 | `src-tl/crypto/bls12381_eip2537.tl` | `em_den` | point slot decoded from an em_bop op, which em_take bounds (bucket < 704 inside EM_BK, xs, ys < BFP_NS2) before storing it |
 | `src-tl/crypto/bls12381_eip2537.tl` | `em_apply` | point slots decoded from em_bop ops, which em_take bounds (bucket < 704 inside EM_BK, xs, ys < BFP_NS2) before storing them |
@@ -2472,9 +2468,6 @@ Trusted functions (`scripts/meter.sh --rows` prints these rows):
 | `src-tl/crypto/bls12381_jit.tl` | `ct_g2_lookup` | dispatches to JIT-generated code through call2 on fe slots |
 | `src-tl/crypto/bls12381_pairing.tl` | `miller_multi` | a pair's line table tb comes from bl_lb (BL_GEN or a BL_CACHE entry), set at run time |
 | `src-tl/crypto/bn254_jit.tl` | `bnj_protect` | mprotect(2) of the BNJ_PAGE-byte page p (bnj_code, rt_mmap's mapping of BNJ_PAGE bytes) to prot 5 (read + exec) or 3 (read + write): the page stays mapped, so its span holds; bnj_b writes it only between a prot 3 and the next prot 5, and bnj_init's prot 5 is the last |
-| `src-tl/crypto/bn254_precompile.tl` | `bnp_g1` | call into crypto (bn254.tl's Fp decode of bnp_buf[o..o+64), o <= 128, slot copies and curve check) |
-| `src-tl/crypto/bn254_precompile.tl` | `bnp_affine_be` | call into crypto (bn254.tl's bn_pt_affine and bn_fp_to_be writing the 64 bytes at out) |
-| `src-tl/crypto/bn254_precompile.tl` | `bnp_pair_one` | call into crypto (bn254.tl's Fp decode of bnp_buf[64..192), G2 curve and subgroup checks and bn_pair_add) |
 | `src-tl/crypto/chacha20poly1305.tl` | `ct_cc_jcall` | calls chacha_jit.tl's generated ChaCha20 code (cp_jit_cc, cj_cc_build): reads the control block c (cp_jctl) and the 256 ng bytes at its src and writes the 256 ng bytes at its dst |
 | `src-tl/crypto/chacha20poly1305.tl` | `ct_py_jcall` | calls chacha_jit.tl's generated Poly1305 code (cp_jit_py, cj_py_build): updates the accumulator in c (cp_jpc) and reads the 16 nb bytes at the address in its word 6 |
 | `src-tl/crypto/chacha20poly1305.tl` | `ct_cc16_jcall` | calls chacha_jit.tl's generated 16-block ChaCha20 code (cp_jit_cc16, cj_cc16_build): reads the control block c (cp_jctl) and the 1024 n16 bytes at its src and writes the 1024 n16 bytes at its dst |
@@ -3843,6 +3836,35 @@ Two checks need no attribute and run on every program tl0c builds:
   `reject_slots_minus.tl` for `a - l` and a slot parameter minus 1); any
   other is 100 outside `@trusted` functions,
   where it is counted (`tests/safety/reject_slots_follow.tl`).
+  `R + ` any expression, the caller's own slot parameter, or a local or
+  slot parameter (alone or `+` anything) whose every value is one of
+  these; any other is 100 outside `@trusted` functions, where it is
+  counted (`tests/safety/reject_slots_follow.tl`). A local's values are
+  its let's initializer and the value of every assignment of its name in
+  the body (any binding of that name, a superset), a slot parameter's are
+  its callers' argument and every assignment of it in the body; own.tl's
+  `ow_ok` follows them as a worklist (at most 64 values and 32 bindings,
+  else 100), a binding met again adding nothing, so `r = r + 1` keeps r's
+  other values. This follows a slot chosen at run time between regions,
+  such as a point that is the parameter or its normalized copy
+  (bls12381_curve.tl's subgroup checks), a Straus table entry or its
+  negation, or a bucket or its projective copy (bls12381_eip2537.tl), on
+  by default for every function. It rejects a later assignment of a raw
+  slot (99) or of a value with no region (100) on any path, an assignment
+  after the call that reaches it through a loop, a slot parameter given a
+  raw slot in its body (before, a slot parameter was taken as checked
+  even when the body assigned it), an inner binding of the same name
+  whose value flows out through another local, and a value built from
+  the local itself with no region below it
+  (`tests/safety/reject_slots_assign.tl`, one violation each;
+  `ok_slots_assign.tl`; `reject_slots_more.tl`'s 33-binding chain is
+  past the limit). On the validator build it checks 6,244 slot arguments
+  and counts 96 in `@trusted` functions (main: 6,222 and 118); `tlc
+  check0` on the follower build takes 9.2-12.1 s with it and 9.0-12.4 s
+  without it (shared Hand, three runs each: within noise); the follower
+  and validator ELFs are byte-identical. Functions that lose `@trusted`
+  with it change their machine code (their callees' contracts are then
+  proven at every call), so they leave separately after a bench A/B.
   `@slots(A, p, B, q) fn` takes slots of two arrays. Declared arrays:
   k6v and skf (secp256k1, ECDSA signing SG_* 430..504, ECDH EH_SK
   505..507), bn254's bnf and bls12381's fe, with their callers in

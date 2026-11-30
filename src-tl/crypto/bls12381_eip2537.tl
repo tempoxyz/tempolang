@@ -643,7 +643,6 @@ fn em_g2_table(t: u64, p: u64) -> u64 {
 }
 
 // EM_TOT += sum of the batch's terms (one shared doubling chain).
-@trusted("q is a Straus table entry or its negation at EM_NEG, chosen per digit")
 priv fn em_g1_flush() -> u64 {
     if em_nt == 0 {
         return 0;
@@ -659,7 +658,8 @@ priv fn em_g1_flush() -> u64 {
         while t < em_nt fuel 192 {
             let e = em_naf[t * EM_NS + i];
             if e != 0 {
-                let q = EM_TAB + 12 * t + 3 * (e >> 2);
+                // e is 2 m + s, m in 1, 3, 5, 7 (em_naf_term): e >> 2 < 4
+                let q = EM_TAB + 12 * t + 3 * ((e >> 2) & 3);
                 if (e & 1) == 1 {
                     ct_g1_neg(EM_NEG, q);
                     q = EM_NEG;
@@ -682,7 +682,6 @@ priv fn em_g1_flush() -> u64 {
     return 0;
 }
 
-@trusted("q is a Straus table entry or its negation at EM_NEG, chosen per digit")
 priv fn em_g2_flush() -> u64 {
     if em_nt == 0 {
         return 0;
@@ -698,7 +697,8 @@ priv fn em_g2_flush() -> u64 {
         while t < em_nt fuel EM_G1T {    // em_nt <= EM_G2T here (the flush above), EM_G1T its declared bound (tl0c 119)
             let e = em_naf[t * EM_NS + i];
             if e != 0 {
-                let q = EM_TAB + 24 * t + 6 * (e >> 2);
+                // e is 2 m + s, m in 1, 3, 5, 7 (em_naf_term): e >> 2 < 4
+                let q = EM_TAB + 24 * t + 6 * ((e >> 2) & 3);
                 if (e & 1) == 1 {
                     ct_g2_neg(EM_NEG, q);
                     q = EM_NEG;
@@ -797,7 +797,7 @@ fn em_g2_terms(s: u64) -> u64 {
 // additions queued per bucket (em_bhead lists over em_naf); the buckets
 // are then filled in rounds, one addition per bucket per round, in affine
 // coordinates, a round's additions sharing one inversion (Montgomery's
-// trick, the products at em_abase). An empty bucket takes the point as is,
+// trick, the products at EM_A1 or EM_A2). An empty bucket takes the point as is,
 // a bucket equal to the point doubles, and its negative empties the
 // bucket. When fewer than em_nmin buckets still have additions queued the
 // rest go in projective coordinates (complete formulas, no inversion) and
@@ -839,8 +839,9 @@ var em_nq: u64;
 var em_na: u64;
 var em_nmin: u64;
 var em_bmax: u64;
-var em_abase: u64;
-var em_bst: [u64; 704];
+// em_nw em_h <= 704 buckets are used; sized to em_nw's and em_h's
+// bounds (44 * 32), which em_reduce's w em_h + j stays below
+var em_bst: [u64; 1408];
 var em_bhead: [u64; 704];
 @range(703) var em_act: [u64; 704];
 var em_bop: [u64; 512];
@@ -1160,12 +1161,20 @@ priv fn em_apply(i: u64, inv: u64, g: u64) -> u64 {
 }
 
 // The n batch entries with one inversion.
-@trusted("products base em_abase is EM_A1 or EM_A2, set by em_pip at run time")
+@pre(g >= 1 && g <= 2)
 priv fn em_batch(n: u64, g: u64) -> u64 {
     if n == 0 {
         return 0;
     }
-    let a = em_abase;
+    // em_drain takes at most em_bmax <= EM_B1 = 512 entries a round
+    if n > EM_B1 {
+        rt_fatal(70);
+    }
+    // the products: EM_A1 for G1, EM_A2 for G2
+    let a = EM_A1;
+    if g == 2 {
+        a = EM_A2;
+    }
     let dt = EM_TP + 6;
     let ti = EM_TP + 8;
     em_den(a, 0, g);
@@ -1269,7 +1278,6 @@ fn em_drain(g: u64) -> u64 {
 }
 
 // EM_TOT = sum over windows w of 2^(c w) sum_j j B_(w, j).
-@trusted("q is a bucket or its projective copy at EM_TP + 10, chosen per bucket state")
 priv fn em_reduce(g: u64) -> u64 {
     let pz = EM_TP + 10;
     let rr = EM_TP + 16;
@@ -1347,14 +1355,12 @@ fn em_pip(inp: u64, n: u64, k: u64, g: u64) -> u64 {
     let bits = 128;
     let nt = 2 * k;
     em_bmax = EM_B1;
-    em_abase = EM_A1;
     em_nmin = EM_NMIN1;
     if g == 2 {
         cap = EM_C2;
         bits = 64;
         nt = 4 * k;
         em_bmax = EM_B2;
-        em_abase = EM_A2;
         em_nmin = EM_NMIN2;
     }
     let c = em_win(nt, g);
