@@ -52,6 +52,15 @@ fn tl_show(n: u64, t: u64, l3n: u64, q: u64, m: u64, hot: u64) -> u64 {
     return 0;
 }
 
+// The pool's plan for count caps p and q as node/rpc_pool.tl pl_init makes
+// it: its startup line on stdout.
+fn tl_pool(p: u64, q: u64) -> u64 {
+    let s = ly_slots(ly_clamp(p, q, 18446744073709551615), 1536, 131072, 524288);
+    let lim = wsub(s / 2, 1024);
+    ly_pool_report_to(1, s, ly_clamp(p, 1, lim), p, ly_clamp(q, 1, lim), q, 64, 64);
+    return 0;
+}
+
 fn main() -> u64 {
     let a = sys_argv_raw(1);
     if a == 5 && sys_arg[0] == 'p' && sys_arg[1] == 'r' {
@@ -75,5 +84,17 @@ fn main() -> u64 {
     // cores: it gets one
     tl_show(8, 1, 6, 0, 65536, 3);
     tl_show(9, 1, 6, 0, 65536, 3);
+    // the RPC pool's store (node/rpc_pool.tl: 1,536 bytes a slot, from
+    // 131,072 to 524,288): the defaults, the harness's 120,000, a cap past
+    // the most slots (clamped), and a small cgroup that holds fewer slots
+    // than the floor
+    tl_machine(8, 1, 6, 0, 24576);
+    tl_pool(50000, 50000);
+    tl_pool(120000, 50000);
+    tl_pool(900000, 0);
+    tl_machine(8, 1, 6, 0, 768);
+    tl_pool(120000, 50000);
+    tl_machine(8, 1, 6, 0, 4096);
+    tl_pool(120000, 50000);
     return 0;
 }

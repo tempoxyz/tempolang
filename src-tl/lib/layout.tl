@@ -39,12 +39,16 @@
 //   recovery        n/4, 2 to 16         (node/propose.tl, the W line)
 //   pipelined forks n/2, 1 to 16         (drivers/node_follow.tl O line)
 //   bstore writer   1 from 4 CPUs        (net/bstore.tl TL_BS_W)
+//   RPC pool slots  the power of two from 131,072 that holds both subpools'
+//                   caps with room to spare, at most node/rpc_pool.tl's
+//                   PL_N and at most what m/8 holds at its bytes a slot
+//                   (ly_slots; pl_init prints it, "pool: ...")
 // xe's roles (xe/xe_topo.tl) and the L3 of any CPU (ly_l3) come from here
 // too.
 
 // The world seam (tl0c/det.tl): the machine is the environment, the masks
 // set are the processes' placement, the startup line is output.
-world layout { env: ly_probe; spawn: ly_aff; out: ly_report_to; }
+world layout { env: ly_probe; spawn: ly_aff; out: ly_report_to, ly_pool_report_to; }
 
 const LY_NONE = 18446744073709551615;
 const LY_CMAX = 1024;          // CPUs a 128-byte mask names
@@ -671,6 +675,34 @@ fn ly_r3(mib: u64) -> u64 {
     return w;
 }
 
+// The RPC pool's store (node/rpc_pool.tl pl_init): slots for two subpools
+// of at most need entries each, each with 1,024 to spare for a promotion's
+// overflow (2 * (need + 1024)): the smallest power of two from lo that holds
+// them, at most hi (a power of two), and no more than an eighth of the
+// memory holds at b bytes a slot, but never below lo.
+fn ly_slots(need: u64, b: u64, lo: u64, hi: u64) -> u64 {
+    let want = wmul(wadd(need, 1024), 2);
+    let s = lo;
+    let k = 0;
+    while k < 64 && s < want && s < hi fuel 64 {
+        s = wmul(s, 2);
+        k = k + 1;
+    }
+    if s > hi {
+        s = hi;
+    }
+    let fit = LY_NONE;
+    if b > 0 {
+        fit = wmul(ly_mib() / 8, 1048576) / b;
+    }
+    k = 0;
+    while k < 64 && s > lo && s > fit fuel 64 {
+        s = s / 2;
+        k = k + 1;
+    }
+    return s;
+}
+
 // Pool p runs v workers (its env or ly_count): v, kept for the startup line.
 @total fn ly_use(p: u64, v: u64) -> u64 {
     if p < LY_NP {
@@ -950,6 +982,61 @@ fn ly_report_to(fd: u64) -> u64 {
         ly_opool(p);
         p = p + 1;
     }
+    ly_oc(10);
+    syscall6(1, fd, bufaddr(ly_ob), ly_on, 0, 0, 0);
+    return 0;
+}
+
+// The RPC pool's startup line (node/rpc_pool.tl pl_init) on file
+// descriptor fd: its slots, each subpool's count cap as in effect, with the
+// value its environment asked for when the store clamped it, and the byte
+// caps in MiB:
+//   pool: slots=262144 pending=120000 queued=50000 pending_mib=64 queued_mib=64
+//   pool: slots=524288 pending=261120(clamped TL_POOL_PENDING=900000) ...
+var ly_ps0: [u8; 16] = "pool: slots=";
+var ly_ps1: [u8; 16] = " pending=";
+var ly_ps2: [u8; 16] = " queued=";
+var ly_ps3: [u8; 16] = " pending_mib=";
+var ly_ps4: [u8; 16] = " queued_mib=";
+var ly_ps5: [u8; 32] = "(clamped TL_POOL_PENDING=";
+var ly_ps6: [u8; 32] = "(clamped TL_POOL_QUEUED=";
+
+// The NUL-terminated string of a k-byte global at s onto the line.
+@total @span(s, k) fn ly_ostr(s: u64, k: u64) -> u64 {
+    let j = 0;
+    while j < k && j < 64 fuel 64 {
+        let c = load8(s + j);
+        if c == 0 {
+            break;
+        }
+        ly_oc(c);
+        j = j + 1;
+    }
+    return 0;
+}
+
+fn ly_pool_report_to(fd: u64, slots: u64, cp: u64, rp: u64, cq: u64, rq: u64, mbp: u64, mbq: u64) -> u64 {
+    ly_on = 0;
+    ly_ostr(bufaddr(ly_ps0), 16);
+    ly_onum(slots);
+    ly_ostr(bufaddr(ly_ps1), 16);
+    ly_onum(cp);
+    if rp != cp {
+        ly_ostr(bufaddr(ly_ps5), 32);
+        ly_onum(rp);
+        ly_oc(')');
+    }
+    ly_ostr(bufaddr(ly_ps2), 16);
+    ly_onum(cq);
+    if rq != cq {
+        ly_ostr(bufaddr(ly_ps6), 32);
+        ly_onum(rq);
+        ly_oc(')');
+    }
+    ly_ostr(bufaddr(ly_ps3), 16);
+    ly_onum(mbp);
+    ly_ostr(bufaddr(ly_ps4), 16);
+    ly_onum(mbq);
     ly_oc(10);
     syscall6(1, fd, bufaddr(ly_ob), ly_on, 0, 0, 0);
     return 0;

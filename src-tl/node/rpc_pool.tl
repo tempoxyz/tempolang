@@ -46,7 +46,9 @@
 
 @deterministic;
 
-const PL_N = 131072;               // a power of two: the store, past both subpools' caps
+const PL_N = 524288;               // a power of two: the most slots the store takes (pl_n: the slots it has)
+const PL_NMIN = 131072;            // the fewest (a power of two)
+const PL_SLOTB = 1536;             // bytes a used slot costs: its PL_SMALL raw bytes, 32 x 3 keys, 31 words, 6 index cells
 const PL_SMALL = 1024;             // raw bytes kept in an entry's own slot
 const PL_NONE = 18446744073709551615;
 const PL_LN = 65536;               // a power of two: dropped nonce lanes remembered (pl_lost_*)
@@ -82,6 +84,9 @@ var pl_hash: u64;                  // PL_N x 32
 var pl_from: u64;                  // PL_N x 32 (20 used)
 var pl_nk: u64;                    // PL_N x 32: the nonce key (zero for the account nonce)
 @capacity(PL_N, fatal) var pl_count: u64;   // used slots; pl_put exits when all PL_N are
+var pl_n: u64;                     // the store's slots (pl_init: lib/layout.tl ly_slots), at most PL_N
+var pl_hw: u64;                    // slots below it were ever used: what a scan of the store reads
+var pl_hm: u64;                    // the index tables' mask: 2 * pl_n cells of their PL_HN
 var pl_seqn: u64;
 var pl_buf: u64;                   // PL_BUFCAP: the request's bytes
 var pl_txb: u64;                   // PL_BUFCAP + 32: the decode form
@@ -93,6 +98,11 @@ var pl_mn: u64;
 var pl_save_pn: u64;
 
 // Capacity (pl_init: the defaults, or TL_POOL_* in the environment): the
+// store has pl_n slots, the smallest power of two from PL_NMIN that holds
+// both count caps with 1,024 to spare each (lib/layout.tl ly_slots: at most
+// PL_N, and at most what an eighth of the memory holds at PL_SLOTB bytes a
+// slot); a cap it cannot hold is clamped to pl_n / 2 - 1,024, and the
+// startup line ("pool: slots= pending= queued= ...") says so. Then the
 // pending and queued subpools each hold at most a count and a byte total
 // of raw transactions; transactions a peer gossiped (rpool_gossip_in) take
 // at most PL_GPCT percent of each, so the rest stays for the node's own
@@ -192,26 +202,45 @@ fn pl_init() -> u64 {
     pl_ready = 1;
     pl_cap_p = imp_env(bufaddr(pk_cap_p), 16, PL_CAP_P);
     pl_cap_q = imp_env(bufaddr(pk_cap_q), 15, PL_CAP_Q);
-    pl_capb_p = wmul(imp_env(bufaddr(pk_capb_p), 19, PL_CAPB_MB), 1048576);
-    pl_capb_q = wmul(imp_env(bufaddr(pk_capb_q), 18, PL_CAPB_MB), 1048576);
+    let mbp = imp_env(bufaddr(pk_capb_p), 19, PL_CAPB_MB);
+    let mbq = imp_env(bufaddr(pk_capb_q), 18, PL_CAPB_MB);
+    pl_capb_p = wmul(mbp, 1048576);
+    pl_capb_q = wmul(mbq, 1048576);
     pl_slots = imp_env(bufaddr(pk_slots), 14, PL_SLOTS);
     pl_aqmax = imp_env(bufaddr(pk_aqmax), 23, PL_AQMAX);
     pl_gpct = imp_env(bufaddr(pk_gpct), 19, PL_GPCT);
     pl_xmode = imp_env(bufaddr(pk_xmode), 13, 0);
     af_on = imp_env(bufaddr(pk_afast), 12, 1);
     af_pre = imp_env(bufaddr(pk_apre), 11, 1);
-    // both subpools fit the store with room for a promotion's overflow
+    // the store sized for both subpools with room for a promotion's
+    // overflow, then each cap at most what it holds
+    let rp = pl_cap_p;
+    let rq = pl_cap_q;
+    let need = pl_cap_p;
+    if pl_cap_q > need {
+        need = pl_cap_q;
+    }
+    let sn = ly_slots(need, PL_SLOTB, PL_NMIN, PL_N);
+    if sn < PL_NMIN {
+        sn = PL_NMIN;                   // never: ly_slots answers from PL_NMIN to PL_N
+    }
+    if sn > PL_N {
+        sn = PL_N;
+    }
+    pl_n = sn;
+    pl_hm = 2 * sn - 1;
+    let lim = sn / 2 - 1024;
     if pl_cap_p < 1 {
         pl_cap_p = 1;
     }
     if pl_cap_q < 1 {
         pl_cap_q = 1;
     }
-    if pl_cap_p > PL_N / 2 - 1024 {
-        pl_cap_p = PL_N / 2 - 1024;
+    if pl_cap_p > lim {
+        pl_cap_p = lim;
     }
-    if pl_cap_q > PL_N / 2 - 1024 {
-        pl_cap_q = PL_N / 2 - 1024;
+    if pl_cap_q > lim {
+        pl_cap_q = lim;
     }
     if pl_gpct > 100 {
         pl_gpct = 100;
@@ -219,11 +248,12 @@ fn pl_init() -> u64 {
     pl_raw = nd_mmap(PL_N * PL_SMALL); nd_pool_note(pl_raw, PL_N * PL_SMALL, ND_P_PL_RAW);
     pl_ix_init();
     let f = 0;
-    while f < PL_N fuel PL_N {
-        pl_fr[f] = PL_N - 1 - f;
+    while f < sn && f < PL_N fuel PL_N {
+        pl_fr[f] = wsub(wsub(sn, 1), f);
         f = f + 1;
     }
-    pl_nfr = PL_N;
+    pl_nfr = sn;
+    pl_hw = 0;
     pl_hash = nd_mmap(PL_N32);
     pl_from = nd_mmap(PL_N32);
     pl_nk = nd_mmap(PL_N32);
@@ -234,6 +264,8 @@ fn pl_init() -> u64 {
     pl_xenv = nd_alloc(BE_SIZE);
     pl_msg = nd_alloc(4096);
     plf_nk = nd_alloc(32);
+    // the store and the caps in effect, one line (lib/layout.tl)
+    ly_pool_report_to(2, pl_n, pl_cap_p, rp, pl_cap_q, rq, mbp, mbq);
     return 0;
 }
 
@@ -284,7 +316,7 @@ fn pl_init() -> u64 {
     return 0;
 }
 // Entry i's hash, sender (32, 20 used) and nonce key (i < PL_N, else a halt).
-const PL_N32 = 4194304;            // PL_N x 32
+const PL_N32 = 16777216;           // PL_N x 32
 @halts("unreviewed") @span(return, 32) fn pl_hashp(i: u64) -> u64 {
     if pl_hash == 0 || i >= PL_N { exit(99); }
     return pl_hash + 32 * i;
@@ -298,7 +330,7 @@ const PL_N32 = 4194304;            // PL_N x 32
     return pl_nk + 32 * i;
 }
 // Cell i of key table w (0 pl_hx, 1 pl_sx, 2 pl_ax; PL_HN cells each).
-const PL_HB = 2097152;             // PL_HN x 8
+const PL_HB = 8388608;             // PL_HN x 8
 @halts("unreviewed") fn pl_cell(w: u64, i: u64) -> u64 {
     if i >= PL_HN { exit(99); }
     return load64(pl_tab(w) + 8 * i);
@@ -1204,7 +1236,7 @@ fn pl_validate(n: u64) -> u64 {
 // at its cap makes room by evicting worse entries before it refuses a
 // newcomer (the room section below).
 
-const PL_HN = 262144;              // index tables: 2 * PL_N, a power of two
+const PL_HN = 1048576;             // index tables: 2 * PL_N cells mapped, 2 * pl_n (pl_hm + 1) used
 var pl_hk: u64;                   // the index tables' key (nd_random64 at pl_init)
 @keyed(pl_hk) var pl_hx: u64;                   // PL_HN cells
 @keyed(pl_hk) var pl_sx: u64;                   // PL_HN cells
@@ -1280,7 +1312,7 @@ var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropp
 // once at pl_init), so the layout is not a fixed function of hashes and
 // sender addresses (tl0c/det.tl's @keyed; tests/node/keyed).
 @keyed(pl_hk) @total fn pl_home(k: u64) -> u64 {
-    return nd_khome(pl_hk, k, PL_HN);
+    return nd_khome(pl_hk, k, PL_HN) & pl_hm;
 }
 
 @total @span(a20, 20) fn pl_akey(a20: u64) -> u64 {
@@ -1331,14 +1363,14 @@ var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropp
 
 @keyed(pl_hk) fn pl_ix_put(w: u64, s: u64) -> u64 {
     let t = pl_tab(w);
-    let i = pl_home(pl_skey(w, s)) & (PL_HN - 1);
+    let i = pl_home(pl_skey(w, s)) & pl_hm;
     let it = 0;
-    while it < PL_HN && load64(t + 8 * i) != 0 fuel PL_HN {
-        i = (i + 1) & (PL_HN - 1);
+    while it <= pl_hm && load64(t + 8 * i) != 0 fuel PL_HN {
+        i = (i + 1) & pl_hm;
         it = it + 1;
     }
-    if it >= PL_HN || s >= PL_N {
-        exit(99);                       // never: the table holds at most PL_N of its PL_HN cells
+    if it > pl_hm || s >= pl_n {
+        exit(99);                       // never: the table holds at most pl_n of its 2 * pl_n cells
     }
     store64(t + 8 * i, s + 1);
     return 0;
@@ -1354,9 +1386,9 @@ var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropp
     let i = i0;
     let j = i;
     let it = 0;
-    while it < PL_HN fuel PL_HN {
+    while it <= pl_hm fuel PL_HN {
         it = it + 1;
-        j = (j + 1) & (PL_HN - 1);
+        j = (j + 1) & pl_hm;
         let v = load64(t + 8 * j);
         if v == 0 {
             break;
@@ -1374,9 +1406,9 @@ var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropp
 // The cell of table w holding slot s, PL_NONE when none does.
 @keyed(pl_hk) fn pl_ix_cell(w: u64, s: u64) -> u64 {
     let t = pl_tab(w);
-    let i = pl_home(pl_skey(w, s)) & (PL_HN - 1);
+    let i = pl_home(pl_skey(w, s)) & pl_hm;
     let it = 0;
-    while it < PL_HN fuel PL_HN {
+    while it <= pl_hm fuel PL_HN {
         let c = load64(t + 8 * i);
         if c == 0 {
             break;
@@ -1384,7 +1416,7 @@ var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropp
         if c == wadd(s, 1) {
             return i;
         }
-        i = (i + 1) & (PL_HN - 1);
+        i = (i + 1) & pl_hm;
         it = it + 1;
     }
     return PL_NONE;
@@ -1404,9 +1436,9 @@ var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropp
     }
     let k = load64(h32);
     let t = pl_tab(0);
-    let i = pl_home(k) & (PL_HN - 1);
+    let i = pl_home(k) & pl_hm;
     let it = 0;
-    while it < PL_HN fuel PL_HN {
+    while it <= pl_hm fuel PL_HN {
         it = it + 1;
         let c = load64(t + 8 * i);
         if c == 0 {
@@ -1419,7 +1451,7 @@ var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropp
         if pl_h64[s] == k && mem_eq(pl_hashp(s), h32, 32) == 1 {
             return s;
         }
-        i = (i + 1) & (PL_HN - 1);
+        i = (i + 1) & pl_hm;
     }
     return PL_NONE;
 }
@@ -1432,9 +1464,9 @@ var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropp
     }
     let k = pl_lkey(a20, kind, key32, n);
     let t = pl_tab(1);
-    let i = pl_home(k) & (PL_HN - 1);
+    let i = pl_home(k) & pl_hm;
     let it = 0;
-    while it < PL_HN fuel PL_HN {
+    while it <= pl_hm fuel PL_HN {
         it = it + 1;
         let c = load64(t + 8 * i);
         if c == 0 {
@@ -1447,7 +1479,7 @@ var pl_lnc: [u64; PL_LN];          // and the lowest nonce of it this pool dropp
         if pl_k64[s] == k && pl_kind[s] == kind && pl_nonce[s] == n && mem_eq(pl_fromp(s), a20, 20) == 1 && mem_eq(pl_nkp(s), key32, 32) == 1 {
             return s;
         }
-        i = (i + 1) & (PL_HN - 1);
+        i = (i + 1) & pl_hm;
     }
     return PL_NONE;
 }
@@ -1467,9 +1499,9 @@ unitless pl_has_nonce "a 0/1 answer (the pool holds this nonce), not a nonce";
 @keyed(pl_hk) fn pl_afirst(a20: u64) -> u64 {
     let k = pl_akey(a20);
     let t = pl_tab(2);
-    let i = pl_home(k) & (PL_HN - 1);
+    let i = pl_home(k) & pl_hm;
     let it = 0;
-    while it < PL_HN fuel PL_HN {
+    while it <= pl_hm fuel PL_HN {
         it = it + 1;
         let c = load64(t + 8 * i);
         if c == 0 {
@@ -1482,7 +1514,7 @@ unitless pl_has_nonce "a 0/1 answer (the pool holds this nonce), not a nonce";
         if pl_a64[s] == k && mem_eq(pl_fromp(s), a20, 20) == 1 {
             return s;
         }
-        i = (i + 1) & (PL_HN - 1);
+        i = (i + 1) & pl_hm;
     }
     return PL_NONE;
 }
@@ -1516,7 +1548,11 @@ unitless pl_has_nonce "a 0/1 answer (the pool holds this nonce), not a nonce";
         return PL_NONE;
     }
     pl_nfr = pl_nfr - 1;
-    return pl_fr[pl_nfr];
+    let s = pl_fr[pl_nfr];
+    if s >= pl_hw && s < PL_N {
+        pl_hw = s + 1;
+    }
+    return s;
 }
 
 // Entry i's raw bytes: in its PL_SMALL slot, or a buffer of its own when
@@ -1922,7 +1958,7 @@ fn pl_announce_new() -> u64 {
 // nonce gap or extends a pending chain is admitted while anything worse is
 // pooled, and "txpool is full" means the subpool holds only entries at
 // least as good. Each eviction makes 1/256 of the cap more room than it
-// needs, so the scan it costs (the store, PL_N entries) is shared by the
+// needs, so the scan it costs (the store, its slots below pl_hw) is shared by the
 // admissions after it.
 
 @total fn pl_mkkey(loc: u64, dep: u64, mf: u64, sub: u64, seq: u64) -> u64 {
@@ -2216,7 +2252,7 @@ fn pl_trim(sub: u64, need_n: u64, need_b: u64, gonly: u64, lim: u64, prot: u64) 
     let m = 0;
     let cb = 0;
     let i = 0;
-    while i < PL_N fuel PL_N {
+    while i < pl_hw && i < PL_N fuel PL_N {
         if pl_used[i] == 1 && pl_sub[i] == sub && i != prot && (gonly == 0 || pl_loc[i] == 0) {
             let k = pl_key(i);
             if k < lim && m < PL_N {
@@ -2518,7 +2554,7 @@ fn pl_fit(i: u64) -> u64 {
     }
     if all == 1 || pl_nexp > 0 {
         let i = 0;
-        while i < PL_N fuel PL_N {
+        while i < pl_hw && i < PL_N fuel PL_N {
             if pl_used[i] == 1 {
                 if pl_kind[i] == NonceKind.Expiring && pl_vb[i] != 0 && pl_vb[i] <= ts {
                     pl_remove(i);
@@ -2536,7 +2572,7 @@ fn pl_fit(i: u64) -> u64 {
     // and announced now)
     if pl_sink_lost() == 1 {
         let j2 = 0;
-        while j2 < PL_N fuel PL_N {
+        while j2 < pl_hw && j2 < PL_N fuel PL_N {
             if pl_used[j2] == 1 && pl_sub[j2] == PL_PENDING {
                 pl_sink_new = 1 - pl_gsp[j2];
                 pl_sink_miss = 0;
@@ -3178,7 +3214,7 @@ fn pl_same_key(a: u64, b: u64) -> u64 {
 @span(a20, 20) fn pl_collect(sub: u64, one: u64, a20: u64) -> u64 {
     pl_ordn = 0;
     let i = 0;
-    while i < PL_N fuel PL_N {
+    while i < pl_hw && i < PL_N fuel PL_N {
         if pl_used[i] == 1 && pl_sub[i] == sub && pl_ordn < PL_N && (one == 0 || mem_eq(pl_fromp(i), a20, 20) == 1) {
             let j = pl_ordn;
             while j > 0 && j < PL_N && pl_before(i, pl_ord[j - 1]) == 1 fuel PL_N {
