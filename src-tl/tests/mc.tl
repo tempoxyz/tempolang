@@ -106,13 +106,13 @@ const PS_BUF = 64;                  // MC_BUFN entries of 16 words: addr, val, w
 const PS_BUFW = 16;
 
 // process states
-const MP_NONE = 0;
-const MP_READY = 1;
-const MP_BLOCKED = 2;
-const MP_DONE = 3;
-const MP_DEAD = 4;                  // ended by mc_die (a death the harness injects)
+const MCP_NONE = 0;
+const MCP_READY = 1;
+const MCP_BLOCKED = 2;
+const MCP_DONE = 3;
+const MCP_DEAD = 4;                  // ended by mc_die (a death the harness injects)
 
-@kinds("a test harness: the model checker compares its MP_, MS_ and event kinds as numbers");
+@kinds("a test harness: the model checker compares its MCP_, MS_ and event kinds as numbers");
 
 // statuses
 const MS_IDLE = 0;
@@ -555,7 +555,7 @@ var mc_nap: [u8; 16];
     let m = 0;
     let p = 0;
     while p < n && p < MC_MAXP fuel MC_MAXP {
-        if pw(p, PS_STATE) == MP_READY {
+        if pw(p, PS_STATE) == MCP_READY {
             m = m | (1 << p);
         }
         if pw(p, PS_BH) != pw(p, PS_BT) {
@@ -576,7 +576,7 @@ var mc_nap: [u8; 16];
     let m = 0;
     let p = 0;
     while p < n && p < MC_MAXP fuel MC_MAXP {
-        if pw(p, PS_STATE) == MP_BLOCKED {
+        if pw(p, PS_STATE) == MCP_BLOCKED {
             m = m | (1 << p);
         }
         p = p + 1;
@@ -599,7 +599,7 @@ var mc_nap: [u8; 16];
     let n = mc_np();
     let p = 0;
     while p < n && p < MC_MAXP fuel MC_MAXP {
-        if pw(p, PS_STATE) != MP_DONE && pw(p, PS_STATE) != MP_DEAD {
+        if pw(p, PS_STATE) != MCP_DONE && pw(p, PS_STATE) != MCP_DEAD {
             return 0;
         }
         p = p + 1;
@@ -621,7 +621,7 @@ var mc_nap: [u8; 16];
     if me == MC_NONE {
         return 0;
     }
-    if pw(me, PS_STATE) == MP_DONE || pw(me, PS_STATE) == MP_DEAD {
+    if pw(me, PS_STATE) == MCP_DONE || pw(me, PS_STATE) == MCP_DEAD {
         return 0;
     }
     return mc_park();
@@ -646,7 +646,7 @@ var mc_nap: [u8; 16];
                 let p = 0;
                 let bp = MC_NONE;
                 while p < n && p < MC_MAXP fuel MC_MAXP {
-                    if pw(p, PS_STATE) == MP_BLOCKED && bp == MC_NONE {
+                    if pw(p, PS_STATE) == MCP_BLOCKED && bp == MC_NONE {
                         bp = p;
                     }
                     p = p + 1;
@@ -724,12 +724,12 @@ var mc_nap: [u8; 16];
         if ch >= 8 {
             mc_flush1(ch - 8);
         } else {
-            if pw(ch, PS_STATE) == MP_BLOCKED {
+            if pw(ch, PS_STATE) == MCP_BLOCKED {
                 // the schedule chose its futex wait's timeout
                 if base != en {
                     mws(MCH_NTO, mw(MCH_NTO) + 1);
                 }
-                pws(ch, PS_STATE, MP_READY);
+                pws(ch, PS_STATE, MCP_READY);
                 pws(ch, PS_WRES, 1);
             }
             if ch == me {
@@ -740,7 +740,7 @@ var mc_nap: [u8; 16];
             if me == MC_NONE {
                 return 0;
             }
-            if pw(me, PS_STATE) == MP_DONE || pw(me, PS_STATE) == MP_DEAD {
+            if pw(me, PS_STATE) == MCP_DONE || pw(me, PS_STATE) == MCP_DEAD {
                 return 0;
             }
             // wait for the baton
@@ -947,9 +947,9 @@ var mc_ldw: [u8; 8];
     mc_ev(p, ME_SLEEP, line, a, v);
     pws(p, PS_WADDR, a);
     pws(p, PS_WRES, 0);
-    pws(p, PS_STATE, MP_BLOCKED);
+    pws(p, PS_STATE, MCP_BLOCKED);
     mc_sched(p);
-    pws(p, PS_STATE, MP_READY);
+    pws(p, PS_STATE, MCP_READY);
     if pw(p, PS_WRES) == 1 {
         mc_ev(p, ME_TIMEOUT, line, a, 0);
         return 18446744073709551506;
@@ -972,8 +972,8 @@ var mc_ldw: [u8; 8];
     let q = 0;
     let np = mc_np();
     while q < np && q < MC_MAXP fuel MC_MAXP {
-        if k < n && pw(q, PS_STATE) == MP_BLOCKED && pw(q, PS_WADDR) == a {
-            pws(q, PS_STATE, MP_READY);
+        if k < n && pw(q, PS_STATE) == MCP_BLOCKED && pw(q, PS_WADDR) == a {
+            pws(q, PS_STATE, MCP_READY);
             pws(q, PS_WRES, 0);
             mc_join(q, MC_PB0 + p * MC_PBW + PS_VC);
             k = k + 1;
@@ -1029,7 +1029,7 @@ var mc_clock: u64;
     let p = mc_me - 1;
     pws(p, PS_BH, pw(p, PS_BT));
     mc_ev(p, ME_EXIT, 1, 0, 0);
-    pws(p, PS_STATE, MP_DEAD);
+    pws(p, PS_STATE, MCP_DEAD);
     mc_sched(p);
     mc_me = 0;
     return mc_exit_now(0);
@@ -1041,7 +1041,7 @@ var mc_clock: u64;
         return 0;
     }
     let s = pw(q, PS_STATE);
-    if s == MP_DEAD || s == MP_DONE {
+    if s == MCP_DEAD || s == MCP_DONE {
         return 0;
     }
     return 1;
@@ -1126,7 +1126,7 @@ var mc_clock: u64;
     mc_me = p + 1;
     pws(p, PS_VC + p, 1);
     pws(p, PS_KIND, ME_START);
-    pws(p, PS_STATE, MP_READY);
+    pws(p, PS_STATE, MCP_READY);
     mc_fwake(mwa(MCH_ENTERED));
     let i = 0;
     while mw(MCH_CUR) != p + 1 && i < MC_FUEL fuel MC_FUEL {
@@ -1139,7 +1139,7 @@ var mc_clock: u64;
     mc_ev(p, ME_START, 0, 0, 0);
     mch_proc(p);
     mc_ev(p, ME_EXIT, 0, 0, 0);
-    pws(p, PS_STATE, MP_DONE);
+    pws(p, PS_STATE, MCP_DONE);
     mc_sched(p);
     mc_me = 0;
     return mc_exit_now(0);
@@ -1149,7 +1149,7 @@ var mc_clock: u64;
     let k = 0;
     let p = 0;
     while p < n && p < MC_MAXP fuel MC_MAXP {
-        if pw(p, PS_STATE) == MP_READY {
+        if pw(p, PS_STATE) == MCP_READY {
             k = k + 1;
         }
         p = p + 1;
@@ -1210,7 +1210,7 @@ var mc_clock: u64;
             while q < n && q < MC_MAXP fuel MC_MAXP {
                 if pw(q, PS_PID) == r {
                     pws(q, PS_PID, 0);
-                    if pw(q, PS_STATE) != MP_DONE && pw(q, PS_STATE) != MP_DEAD && mw(MCH_STATUS) == MS_RUN {
+                    if pw(q, PS_STATE) != MCP_DONE && pw(q, PS_STATE) != MCP_DEAD && mw(MCH_STATUS) == MS_RUN {
                         mc_violate(MS_CRASH, q, pw(q, PS_LINE), mc_wstat(), 0, MC_NONE, 0);
                     }
                 }

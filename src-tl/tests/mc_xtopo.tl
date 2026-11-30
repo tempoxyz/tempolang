@@ -91,7 +91,7 @@ const MT_PID0 = 1000000;    // the pid xn_start's fork shim gives role r: MT_PID
     let q = mt_part(pid - MT_PID0);
     if mc_alive(q) == 1 {
         pws(q, PS_BH, pw(q, PS_BT));
-        pws(q, PS_STATE, MP_DEAD);
+        pws(q, PS_STATE, MCP_DEAD);
         mc_ev(q, ME_EXIT, 2, 0, 0);
     }
     return 0;
@@ -116,7 +116,7 @@ const MT_PID0 = 1000000;    // the pid xn_start's fork shim gives role r: MT_PID
             mc_fail(5, r, code);
         }
         mc_ev(p, ME_EXIT, 0, 0, 0);
-        pws(p, PS_STATE, MP_DONE);
+        pws(p, PS_STATE, MCP_DONE);
         mc_sched(p);
         mc_me = 0;
     }
@@ -141,7 +141,7 @@ const MT_PID0 = 1000000;    // the pid xn_start's fork shim gives role r: MT_PID
                 // supervisor's next (its vector clock joins), as wait4 does
                 mc_join(mc_me - 1, MC_PB0 + q * MC_PBW + PS_VC);
                 mt_seen[q] = 1;
-                if pw(q, PS_STATE) == MP_DEAD {
+                if pw(q, PS_STATE) == MCP_DEAD {
                     xo_wstat = 9;
                 } else {
                     let c = load64(mt_hq + 8 * q);
@@ -153,7 +153,7 @@ const MT_PID0 = 1000000;    // the pid xn_start's fork shim gives role r: MT_PID
                 return MT_PID0 + q;
             }
             left = left + 1;
-            if pw(q, PS_STATE) == MP_BLOCKED {
+            if pw(q, PS_STATE) == MCP_BLOCKED {
                 asleep = asleep + 1;
             }
         }
@@ -456,4 +456,4 @@ fn main() -> u64 {
     return r;
 }
 
-@kinds("a test harness: compares the model checker's MP_ kinds as numbers");
+@kinds("a test harness: compares the model checker's MCP_ kinds as numbers");

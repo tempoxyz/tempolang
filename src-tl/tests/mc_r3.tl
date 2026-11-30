@@ -172,7 +172,7 @@ var mr_out: [u8; 32];
     if mc_me != 0 && code == 0 {
         let p = mc_me - 1;
         mc_ev(p, ME_EXIT, 0, 0, 0);
-        pws(p, PS_STATE, MP_DONE);
+        pws(p, PS_STATE, MCP_DONE);
         mc_sched(p);
         mc_me = 0;
         mc_exit_now(0);

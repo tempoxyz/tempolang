@@ -2724,7 +2724,7 @@ Enum share ratchet: enum_share >= 976 tenths of a percent of the kind comparison
 
 Kinds escape ratchet: kinds_escapes <= 10 files under those directories marked @kinds("why") (it only goes down).
 
-Schedule ratchet: builtin_scheds <= 6 calls of imp_sched_builtin outside node/import.tl (scripts/meter.d/kinds.sh: each runs a chain id's built-in fork schedule on purpose; it only goes down).
+Schedule ratchet: builtin_scheds <= 7 calls of imp_sched_builtin outside node/import.tl (scripts/meter.d/kinds.sh: each runs a chain id's built-in fork schedule on purpose, the seventh the model checker's TL_PAR harness, src-tl/tests/mc_px.tl; it only goes down).
 
 Class meters. Every meter but checked, legacy and trusted is a file of its
 own, `scripts/meter.d/NAME.sh` (determinism is `det.sh`), so a class adds

@@ -13,4 +13,4 @@ fix="this change (tests/conc: xe_topo under the model checker)"
 file=xe/xe_topo.tl
 edit='s/(    xn_w\(off, v\);\n)    xo_fence\(\);\n/$1/'
 test='sh tests/conc/run.sh xn_pool'
-want='mc: error deadlock xe/xe_topo.tl:1143'
+want='mc: error deadlock xe/xe_topo.tl:1147'

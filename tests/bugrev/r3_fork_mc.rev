@@ -11,4 +11,4 @@ fix="this change (r3_prod, R3Prod until fork, MADV_WIPEONFORK handle)"
 file=store/r3_sys.tl
 edit='s/if syscall6\(28, p, 4096, 18, 0, 0, 0\) != 0 \{/if p == 0 {/'
 test='sh tests/conc/run.sh r3_fork_copy'
-want='mc: error writers store/pages.tl:156 p[0-9] word r[0-9]+\+[0-9]+ also p[0-9] store/pages.tl:156'
+want='mc: error writers store/pages.tl:161 p[0-9] word r[0-9]+\+[0-9]+ also p[0-9] store/pages.tl:161'

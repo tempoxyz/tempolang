@@ -126,7 +126,7 @@ const MX_FPID = 2147418112;
     let q = pid - MX_FPID;
     let s = pw(q, PS_STATE);
     if mch_gone(q) == 1 {
-        if s == MP_DEAD {
+        if s == MCP_DEAD {
             store64(bufaddr(imp_px_st), 9);
         } else {
             store64(bufaddr(imp_px_st), 0);
@@ -145,7 +145,7 @@ const MX_FPID = 2147418112;
         return 0;
     }
     let s = pw(q, PS_STATE);
-    if (s == MP_DONE || s == MP_DEAD) && pw(q, PS_BH) == pw(q, PS_BT) {
+    if (s == MCP_DONE || s == MCP_DEAD) && pw(q, PS_BH) == pw(q, PS_BT) {
         mc_join(mc_me - 1, MC_PB0 + q * MC_PBW + PS_VC);
         return 1;
     }
@@ -160,7 +160,7 @@ var mx_pids: u64;
 // never runs again; stores already in its buffer still reach memory.
 @trusted("mc harness: marks participant q dead in the MC page's process blocks") fn mch_kill(q: u64) -> u64 {
     if q < MC_MAXP && q < mc_np() && mc_alive(q) == 1 {
-        pws(q, PS_STATE, MP_DEAD);
+        pws(q, PS_STATE, MCP_DEAD);
         mc_ev(mc_me - 1, ME_EXIT, 2, q, 0);
     }
     return 0;
@@ -788,4 +788,4 @@ fn main() -> u64 {
 // the follower build's generated sf_exec.tl (node/sources.sh)
 fn sf_exec_full() -> u64 { return 0; }
 
-@kinds("a test harness: compares the model checker's MP_ kinds as numbers");
+@kinds("a test harness: compares the model checker's MCP_ kinds as numbers");

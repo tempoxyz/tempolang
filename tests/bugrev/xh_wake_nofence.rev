@@ -9,4 +9,4 @@ fix="none (planted: xe_pool.tl's design, fence before the flag reads)"
 file=xe/xe_pool.tl
 edit='s/(fn xh_wake_sh\(off: Off\) -> u64 \{\n)    xo_fence\(\);\n/$1/'
 test='sh tests/conc/run.sh xh_pool_w1'
-want='mc: error deadlock xe/xe_pool.tl:179 p1'
+want='mc: error deadlock xe/xe_pool.tl:181 p1'
