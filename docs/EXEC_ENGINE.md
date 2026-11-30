@@ -83,11 +83,11 @@ Each lane verifies its findings against the code, fixes the real ones (smallest 
 | Block parts (short-id v2 design) and the speculative build | CONS | kept |
 | Admission's flag mask cleared the calldata offset's low bit: hot transferWithMemo receipts had the wrong memo (correctness) | SHARD | fixed: 6abe7071 |
 | Refusals at 100k offered: the admission pool's size | SHARD | fixed: auto-sized from the box (467c04e0, 6a35aa33..21c5230e). At 100k offered, 94.1-95.7k landed with 43-125k refusals became 95.9-96.4k with 0; at 150k within noise, blocks 27.3k -> 31.1k transactions |
-| Account index fills | SHARD | pending: branch wip/aix-fix |
-| Base fee 0 in admission | SHARD | pending: branch wip/adm-fee |
-| The seen cache against the 300 s window | SHARD | pending: branch wip/seen-win |
-| The ring stall in admission | SHARD | pending: branch wip/adm-wait |
-| The pool reads the root cgroup's memory.max, not the node's | SHARD | pending |
+| Account index fills | SHARD | fixed: 7077120c (a sender is indexed only once admission admits it) |
+| Base fee 0 in admission | SHARD | fixed: 2db88bb5 (admission compares the max fee with the head's base fee) |
+| The seen cache against the 300 s window | SHARD | fixed: 577300f1 (a repeat whose seen cell was overwritten goes to today's path) |
+| The ring stall in admission | SHARD | pending: wip/review-land2 4b96e877, its A/B running |
+| The pool reads the root cgroup's memory.max, not the node's | SHARD | fixed: f19fcbd5 (the node's own cgroup; default stays 2^18) |
 | The hot path covers two tokens only | SHARD | pending: needs the realistic mix (headline milestone (b)) |
 | Admission shards | SHARD | pending: not a bound below ~500k |
 
