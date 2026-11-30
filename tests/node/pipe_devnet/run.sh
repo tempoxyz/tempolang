@@ -208,6 +208,8 @@ fi
 # an xe validator (STATE_FILES=xe: the in-memory node proposing through
 # xe's pipeline, src-tl/xe/xe_glue.tl) runs the full state's datadirs
 XE_X4=0
+XE_VAL=0
+case $VAL_STATE in xe|xe_r3|xe_d3) XE_VAL=1 ;; esac
 [ "$VAL_STATE" = xe_r3 ] && echo " $VAL_ENV " | grep -q ' TL_XE=4 ' && XE_X4=1
 case $VAL_STATE in xe|xe_r3) VAL_STATE=full ;; esac
 # xe over disk3 runs on disk3's datadir v2, its kernel on (TL_XE=1) and its
@@ -605,6 +607,22 @@ if has 1 || has 2; then
     [ "$RX" = 0 ] && ok "lone: no pipelined block executed again at its finalization (rx=0)" || bad "lone: $RX finalized blocks executed again for their receipts (PP rx=)"
   fi
   lap "step 1" "$t"
+  # an xe validator given a TL_XE that names no mode refuses to start
+  # (exit 2 and its line: src-tl/xe/xe_nb.tl xe_mode_env), rather than run
+  # it as some other mode
+  if [ "$XE_VAL" = 1 ]; then
+    cp -a --sparse=always "$W/master-$VAL_STATE" "$W/dd-badmode"
+    start badmode "$VAL" "$VAL_STATE" "$W/dd-badmode" $VPORT $SK2 "$D/signing.share" "$VRPC" "$VAL_ENV TL_XE=5"
+    bp=$(pid badmode); end=$(( $(now_ms) + 60000 ))
+    while kill -0 "$bp" 2> /dev/null && [ "$(now_ms)" -lt $end ]; do sleep 0.1; done
+    if kill -0 "$bp" 2> /dev/null; then stop badmode; bad "TL_XE=5 (no mode): the xe validator started and ran $(fin_h "$W/badmode.out") blocks"
+    else
+      bc=0; wait "$bp" || bc=$?
+      if [ "$bc" = 2 ] && grep -q '^xe: TL_XE=5 is not a mode (0-4): refused' "$W/badmode.out"; then ok "TL_XE=5 (no mode): the xe validator refused to start (exit 2)"
+      else bad "TL_XE=5 (no mode): the xe validator exited $bc without the refusal: $(tail -n 2 "$W/badmode.out" "$W/badmode.err" | tr '\n' ' ' | cut -c1-200)"; fi
+    fi
+    rm -rf "$W/dd-badmode"
+  fi
   if has 2; then echo "== 2. verify"; verify_step lone; fi
 fi
 if has 3; then

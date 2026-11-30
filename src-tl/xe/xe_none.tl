@@ -8,6 +8,7 @@
 @deterministic;
 
 @total fn xe_init() -> u64 { return 0; }
+@total fn xe_mode_bad() -> u64 { return 0; }
 @total @span(a20, 20) fn xe_seed(a20: u64) -> u64 { return 0; }
 @total fn xe_block_begin(t0: u64, n: u64, env: u64, ok: u64) -> u64 { return 0; }
 @total fn xe_run_tx(k: u64, t: u64, env: u64) -> u64 { return XE_PASS; }
